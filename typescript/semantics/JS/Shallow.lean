@@ -41,8 +41,8 @@ the call owns. The judgments `SimPure` (expressions without effects, through the
 `SimEff` (expression statements), `Sim` and `Sims` (statements and lists) state that from a
 represented state the deep evaluation completes as the shallow outcome says, in a represented
 state. There is one lemma per construct: `JS.Shallow.Expr`, `JS.Shallow.Math`, `JS.Shallow.Str`,
-`JS.Shallow.Alloc`, `JS.Shallow.Stmt`, `JS.Shallow.Loop`, `JS.Shallow.ForOf`, `JS.Shallow.Swap`,
-`JS.Shallow.Destructure` and `JS.Shallow.Effects`. `link_call` and `link_run` (`JS.Shallow.Call`)
+`JS.Shallow.Alloc`, `JS.Shallow.Stmt`, `JS.Shallow.Loop`, `JS.Shallow.ForOf`, `JS.Shallow.ForOfPairs`,
+`JS.Shallow.Swap`, `JS.Shallow.Destructure` and `JS.Shallow.Effects`. `link_call` and `link_run` (`JS.Shallow.Call`)
 turn a simulation of a function body into a statement about calls of the function's closure:
 `CallPost` gives the returned value and the final contents of the arrays the call writes.
 `JS.Shallow.Hoare` gives the rules for loop invariants over the models.

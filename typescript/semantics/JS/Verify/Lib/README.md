@@ -203,6 +203,8 @@ The following names are in `JS.Verify.Lib`. Length, lookup, membership and count
 | `seq_seq_ok` | A sequence whose first statement is a sequence continues after the inner first statement. |
 | `fill2_of`, `read2_of`, `upd2_of` | The table `new Array(n).fill(0).map(() => new Array(m).fill(w))`, `a[i][j]` and `a[i][j] = v` at in-bounds integer indices. |
 | `getElem!_replicate`, `getElem!_set!_self`, `getElem!_set!_ne`, `size_set!` | Reads of replicated and updated arrays, and the size of an update. |
+| `Runs`, `Runs.seq`, `Runs.step`, `Runs.skip`, `Runs.ret`, `Runs.ite`, `Runs.bindLift`, `Runs.mono` | `Runs m P Q R`: from every state of `P`, `m` completes in a state of `Q` or returns a value satisfying `R`; the rules compose a model's statements, with the pieces unified against the generated model. |
+| `Runs.forLoop`, `Runs.forOf`, `Runs.forOf₀` | Runs of `for` loops from an invariant whose iterations decrease the measure, and of `for-of` loops from an invariant indexed by the next element. |
 
 ## Automation
 
@@ -226,3 +228,22 @@ A kernel-checked theorem connecting a contract predicate to a library predicate 
 | `knap_optimal` | For nonnegative weights, no selection of weight at most the capacity has a larger value. |
 | `knap_abs_le` | The recurrence is bounded by the total magnitude of the first `n` values. |
 | `selSum_append`, `selSum_nonneg`, `take_succ_getElem!`, `sum_take_le` | Totals of extended selections, of nonnegative entries and of prefixes. |
+
+## Graphs
+
+`JS.Verify.Lib.Graph` states shortest distances in a weighted directed graph given by an edge relation `E u v w`. A walk is a list of edges `(u, v, w)` (`IsWalk E s t es`), its `cost` the sum of the weights; a path is a walk with distinct vertices (`IsPath`), a negative cycle a nonempty closed walk of negative cost reachable from the source (`NegCycle`). Distances are extended integers `D v : Option Int`, `none` for no known walk, encoded as Numbers by `encE`, `none` as `+∞`.
+
+| Definition or lemma in `JS.Verify.Lib` | Statement |
+| --- | --- |
+| `IsWalk.append`, `IsWalk.split`, `IsWalk.snoc`, `IsWalk.snoc_cases`, `IsWalk.split_at` | Walks concatenate and split at their vertices; a nonempty walk ends with an edge. |
+| `IsWalk.cycle_of_not_nodup`, `IsWalk.repeat` | A walk that repeats a vertex contains a cycle; a cycle repeats. |
+| `exists_path_le` | Without reachable negative cycles, every walk shortens to a path that costs at most as much. |
+| `exists_path_of_min` | A walk of least cost shortens to a path of the same cost. |
+| `IsPath.length_lt`, `nodup_length_le` | A path on the vertices `0, …, n - 1` has fewer than `n` edges. |
+| `Sound`, `UpTo`, `Relaxed` | Each known distance is a walk's cost; each distance is at most the cost of every walk of at most `k` edges; no edge lowers a distance. |
+| `Relaxed.le_cost`, `shortest_of_relaxed` | Relaxed sound distances, at most `0` at the source, are the least costs of walks, `none` exactly at the unreachable vertices, and achieved by paths. |
+| `Relaxed.not_negCycle` | Relaxed distances leave no reachable negative cycle. |
+| `negCycle_of_violation` | Sound distances that relax every walk of fewer than `n` edges and an edge that still lowers one show a reachable negative cycle. |
+| `relax`, `addE`, `ltE`, `Sound.relax`, `relax_mono`, `relax_edge` | One relaxation keeps the distances sound, raises none, and bounds the target by the source plus the weight. |
+| `encE`, `add_encE`, `lessThan_encE`, `add_posInf_ofInt`, `lessThan_ofInt_posInf`, `lessThan_posInf_ofInt` | Binary64 addition and comparison of encoded distances are exact on safe integers. |
+
