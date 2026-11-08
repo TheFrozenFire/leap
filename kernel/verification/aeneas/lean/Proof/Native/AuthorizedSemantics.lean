@@ -1,4 +1,5 @@
 import Proof.Native.SuccessfulLoading
+import Proof.Nbe.ProvenanceNative
 
 open Aeneas Aeneas.Std Result ConLeche ConLeche.SetTheory ConLeche.SetModel
 
@@ -19,6 +20,46 @@ omit [SetTheory V] in
 theorem readingMatches_authorizedWorld {W : World} {R : Reading V}
     (h : ReadingMatches W R) : ReadingMatches (authorizedWorld W R.t R.env) R :=
   ⟨h.nodes, h.levels, h.decls, h.known⟩
+
+/-- The generated authorization gate establishes `AuthorizedMeaning` from fixed
+successful-load certificates, the whole-package matcher, and the named model
+construction and structural dispatch bridges. Each reference witness comes
+from the accepting execution itself; the Arc model need not prove that all
+embedded loads succeed under every erased ownership choice. -/
+theorem authorizedMeaning_of_authorizedWorld {W : World} {R : Reading V}
+    (hR : ReadingMatches W R) (pins : ∀ version, SuccessfulLoaderCertificate version)
+    (sources : ∀ version, (pin : VersionReading version) → VersionCertificateSource pin)
+    (ha : Reader.NamesCoherent R.env)
+    (hd : ∀ n s, (Spec.arenaData R.env.names)[n.val]? = some s →
+      nbe.nat_op (alloc.sync.Arc.deref s) = ok (W.natOp n))
+    (hn : NativeDispatchNames W R)
+    (hr : Spec.EnvironmentReads R.t R.env R.image)
+    (hw : Spec.LookupCoherent R.t R.env R.image)
+    (clean : Name → Prop)
+    (hc : ModelConstructionHypothesis sources R.image R.cval clean) :
+    AuthorizedMeaning (authorizedWorld W R.t R.env) R := by
+  let W' := authorizedWorld W R.t R.env
+  have hn' : NativeDispatchNames W' R := hn
+  have hd' : ∀ n s, (Spec.arenaData R.env.names)[n.val]? = some s →
+      nbe.nat_op (alloc.sync.Arc.deref s) = ok (W'.natOp n) := hd
+  intro n d op us φ C hgate hop _ _ hC
+  obtain ⟨version, reference, loaded, hmatch⟩ := authorized_version hgate
+  let pin := (pins version).reading loaded
+  have hb : Reader.NamesCoherent reference.input.env :=
+    reference_load_names_coherent version.source_readable loaded
+  obtain ⟨ids, hchecked, hpackage, hoperation⟩ :=
+    matches_operation_package hmatch ha hb hd' hn' hop hr hw pin.reads
+  have hi : ∀ a b nm, Spec.CNameReads reference.input.env a nm →
+      Spec.CNameReads reference.input.env b nm → a = b := by
+    intro a b nm hA hB
+    obtain ⟨A, hA, heA⟩ := hA
+    obtain ⟨B, hB, heB⟩ := hB
+    exact hb.namesInjective a b A B hA hB (heA.symm.trans heB)
+  obtain ⟨hz, hs, hbool⟩ := hchecked.native_constructors pin.reads hi
+    ((pins version).packageLayout reference loaded) hoperation
+  exact binaryMeaning_of_conservative_support (readingMatches_authorizedWorld hR)
+    (pins version).referenceLayout hc hpackage hz hs op
+    hoperation hbool (hn' n op hop) hC
 
 /-- The generated authorization gate satisfies `SemWorld.native` from fixed
 successful-load certificates, the whole-package matcher, and the named model
@@ -41,28 +82,7 @@ theorem native_of_authorizedWorld {W : World} {R : Reading V}
       W'.decl n = some d → d.params.length = us.length → NativeResult W' op a b r →
       ∀ Δ θ C A B x, R.ConstDen n us θ.φ C → R.NatDen θ.φ a A → R.NatDen θ.φ b B →
         ValDenotes W' R Δ θ r x → appN C [A, B] = x := by
-  let W' := authorizedWorld W R.t R.env
-  have hn' : NativeDispatchNames W' R := hn
-  have hd' : ∀ n s, (Spec.arenaData R.env.names)[n.val]? = some s →
-      nbe.nat_op (alloc.sync.Arc.deref s) = ok (W'.natOp n) := hd
-  apply native_of_binaryMeaning
-  intro n d op us φ C hgate hop _ _ hC
-  obtain ⟨version, reference, loaded, hmatch⟩ := authorized_version hgate
-  let pin := (pins version).reading loaded
-  have hb : Reader.NamesCoherent reference.input.env :=
-    reference_load_names_coherent version.source_readable loaded
-  obtain ⟨ids, hchecked, hpackage, hoperation⟩ :=
-    matches_operation_package hmatch ha hb hd' hn' hop hr hw pin.reads
-  have hi : ∀ a b nm, Spec.CNameReads reference.input.env a nm →
-      Spec.CNameReads reference.input.env b nm → a = b := by
-    intro a b nm hA hB
-    obtain ⟨A, hA, heA⟩ := hA
-    obtain ⟨B, hB, heB⟩ := hB
-    exact hb.namesInjective a b A B hA hB (heA.symm.trans heB)
-  obtain ⟨hz, hs, hbool⟩ := hchecked.native_constructors pin.reads hi
-    ((pins version).packageLayout reference loaded) hoperation
-  exact binaryMeaning_of_conservative_support (readingMatches_authorizedWorld hR)
-    (pins version).referenceLayout hc hpackage hz hs op
-    hoperation hbool (hn' n op hop) hC
+  exact native_of_binaryMeaning
+    (authorizedMeaning_of_authorizedWorld hR pins sources ha hd hn hr hw clean hc)
 
 end Kernel.Proof.Native
