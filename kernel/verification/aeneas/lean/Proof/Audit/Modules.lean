@@ -790,7 +790,9 @@ import Proof.Nbe.ProjectionSupportBT
 import Proof.Nbe.ProjectionTypeBT
 import Proof.Nbe.ProofIrrelevance
 import Proof.Nbe.Provenance
+import Proof.Nbe.ProvenanceBody
 import Proof.Nbe.ProvenanceCases
+import Proof.Nbe.ProvenanceClosure
 import Proof.Nbe.ProvenanceCodomain
 import Proof.Nbe.ProvenanceEta
 import Proof.Nbe.ProvenanceGap
@@ -799,6 +801,7 @@ import Proof.Nbe.ProvenanceJoin
 import Proof.Nbe.ProvenanceLit
 import Proof.Nbe.ProvenanceNative
 import Proof.Nbe.ProvenanceProj
+import Proof.Nbe.ProvenanceSlot
 import Proof.Nbe.QuoteBinder
 import Proof.Nbe.QuoteBinders
 import Proof.Nbe.QuoteBodies

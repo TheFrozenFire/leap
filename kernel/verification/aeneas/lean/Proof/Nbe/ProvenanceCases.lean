@@ -14,13 +14,17 @@ arguments give linked results. The closures' λ correspondence comes from
 cell links plus both body evaluations, is strictly below the parent's budget
 `max nF nx + s₁ + s₂`. -/
 
+theorem Ctx.rescope_self (Δ : Ctx) : Δ.rescope Δ.params Δ.scope = Δ := rfl
+
 open Classical in
-/-- A `sameOcc` link from per-cell links bounded by `n`. -/
-theorem Prov.sameOcc_of_links {W : World} {Δ arg} {σ σ' : CEnv} {e c c' s s' n}
+/-- A `sameOcc` link from per-cell links bounded by `n`, for evaluations in
+rescopings of the frame. -/
+theorem Prov.sameOcc_of_links_rescope {W : World} {Δ arg} {σ σ' : CEnv} {e c c' s s' n ps sc ps' sc'}
     (hs : σ.subst = σ'.subst) (hsupp : ∀ i, Mentions W e i → ((σ.cell i).isSome ↔ (σ'.cell i).isSome))
     (hl : ∀ i c₀ c₀', Mentions W e i → σ.cell i = some c₀ → σ'.cell i = some c₀' →
       ∃ k, k ≤ n ∧ Prov W Δ arg c₀ c₀' k)
-    (he : DerivesS W Δ (.eval σ e c) s) (he' : DerivesS W Δ (.eval σ' e c') s') :
+    (he : DerivesS W (Δ.rescope ps sc) (.eval σ e c) s)
+    (he' : DerivesS W (Δ.rescope ps' sc') (.eval σ' e c') s') :
     Prov W Δ arg c c' (n + s + s') := by
   let P : Nat → Nat → Prop := fun i k => k ≤ n ∧ ∀ c₀ c₀', Mentions W e i → σ.cell i = some c₀ →
     σ'.cell i = some c₀' → Prov W Δ arg c₀ c₀' k
@@ -35,6 +39,16 @@ theorem Prov.sameOcc_of_links {W : World} {Δ arg} {σ σ' : CEnv} {e c c' s s' 
   · by_cases h : ∃ k, P i k
     · exact (hP i h).1
     · simp only [sz, dif_neg h]; exact Nat.zero_le _
+
+/-- A `sameOcc` link from per-cell links bounded by `n`. -/
+theorem Prov.sameOcc_of_links {W : World} {Δ arg} {σ σ' : CEnv} {e c c' s s' n}
+    (hs : σ.subst = σ'.subst) (hsupp : ∀ i, Mentions W e i → ((σ.cell i).isSome ↔ (σ'.cell i).isSome))
+    (hl : ∀ i c₀ c₀', Mentions W e i → σ.cell i = some c₀ → σ'.cell i = some c₀' →
+      ∃ k, k ≤ n ∧ Prov W Δ arg c₀ c₀' k)
+    (he : DerivesS W Δ (.eval σ e c) s) (he' : DerivesS W Δ (.eval σ' e c') s') :
+    Prov W Δ arg c c' (n + s + s') :=
+  Prov.sameOcc_of_links_rescope (ps := Δ.params) (sc := Δ.scope) (ps' := Δ.params) (sc' := Δ.scope)
+    hs hsupp hl he he'
 
 /-- The β rule is the only one applying a closure. -/
 theorem DerivesS.apply_lam_inv {W : World} {Δ d σ b a r s} (h : DerivesS W Δ (.apply (.lam d σ b) a r) s) :
