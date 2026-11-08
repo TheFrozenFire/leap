@@ -349,6 +349,8 @@ elab "ts_side" : tactic => do
       | (ts_lengths; simp only [ts_model, ts_measure, Array.size_extract, Array.size_push, Array.size_pop, Array.size_append,
           Array.length_toList, List.length_append, Array.toList_append] at *; omega)
       | (subst_vars; simp only [ts_model, ts_measure, Array.size_extract, Array.size_push, Array.size_pop, Array.size_append] at *; omega)
+      | (simp_all only [Array.size_push, Array.size_pop, Array.size_append, Array.size_extract, List.size_toArray,
+          List.length_cons, List.length_nil]; omega)
       | (simp_all [ts_simp, ts_model]; done)))
 
 /-- The model at the head of a call contract's result equation. -/

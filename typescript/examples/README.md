@@ -158,9 +158,9 @@ theorem Sorting.Merge.merge.loop_1.preserved -- sorting/mergeSort.ts:42:3: loop 
 | `EsToolkit/Sum` | 4 | 4 | 0 |
 | `EsToolkit/Mean` | 2 | 1 | 1 |
 | `Generated` (`bag.ts`) | 14 | 14 | 0 |
-| `TheAlgorithms/Heap` | 25 | 4 | 21 |
-| `TheAlgorithms/Stack` (`stack.ts`, `array_queue.ts`) | 14 | 12 | 2 |
-| total | 127 | 73 | 54 |
+| `TheAlgorithms/Heap` | 25 | 6 | 19 |
+| `TheAlgorithms/Stack` (`stack.ts`, `array_queue.ts`) | 14 | 11 | 3 |
+| total | 127 | 74 | 53 |
 
 In the shallow TheAlgorithms modules the loops carry no `@invariant`, so execution stops at them and the hand proofs supply the invariants. Recursive binary search's contract fixes the initial window, so its induction hypothesis does not apply to recursive subwindows; the hand proof strengthens the statement to arbitrary windows.
 

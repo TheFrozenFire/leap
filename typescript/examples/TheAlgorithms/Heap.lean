@@ -187,14 +187,6 @@ theorem «MinHeap.bubbleUp».ensures_2 := by
   intro r hr
   exact fun i hi => (bubbleUp_post this index hok_0 hok_1 requires_1 requires_2 requires_3 requires_4 requires_5 r hr).1 i _ hi (Or.inr rfl)
 
-theorem «MinHeap.bubbleUp».ensures_3 := by
-  intro r hr
-  exact of_noNaNs _ (bubbleUp_post this index hok_0 hok_1 requires_1 requires_2 requires_3 requires_4 requires_5 r hr).2.1
-
-theorem «MinHeap.bubbleUp».ensures_4 := by
-  intro r hr
-  exact (bubbleUp_post this index hok_0 hok_1 requires_1 requires_2 requires_3 requires_4 requires_5 r hr).2.2
-
 theorem down_of (a : Array JS.Number) (k : Int) (hk : 0 ≤ k)
     (h1 : ∀ (i : Nat), 2 * i + 1 < a.size ∧ (i : Int) ≠ k → le a[i]! a[2 * i + 1]!)
     (h2 : ∀ (i : Nat), 2 * i + 2 < a.size ∧ (i : Int) ≠ k → le a[i]! a[2 * i + 2]!)
