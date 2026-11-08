@@ -70,6 +70,9 @@ theorem link_call {s realm : State} {l : Loc} {o : Obj} {cl : Closure} {body : L
     (hdistinct : ∀ x ∈ params, ∀ y ∈ params, (Vars.val s₀ x.var).isObj = true →
       (Vars.val s₀ y.var).isObj = true → x.var ≠ y.var → (x.var ∈ writable ∨ y.var ∈ writable) →
         L x.var ≠ L y.var)
+    (hnest : ∀ x ∈ params, ∀ m ∈ (Vars.val s₀ x.var).inner s (L x.var), realm.objs.size ≤ m ∧ x.var ∉ writable ∧
+      ∀ y ∈ params, (Vars.val s₀ y.var).isObj = true → y.var ∈ writable →
+        L y.var ≠ m ∧ m ∉ (Vars.val s₀ y.var).inner s (L y.var))
     {m : SM σ ρ Unit} {scN : Scope ν}
     (hbody : Sims (fnCtx s realm l cl owned pins writable) [params ++ lex] body m [scN] (FnA params))
     (hns : m s₀ ≠ .stuck) {Q : Post Value} (hq : FnExit (fnCtx s realm l cl owned pins writable) params scN (m s₀) Q) :
@@ -99,8 +102,27 @@ theorem link_call {s realm : State} {l : Loc} {o : Obj} {cl : Closure} {body : L
     · exact ⟨sl, hsl, rfl⟩
     · rw [hlinit sl hsl] at hi; cases hi
   have hr : RepL Δ L [Δ.fenv] [params ++ lex] s₀ σ' := by
+    have hin : ∀ x, Live [params ++ lex] x → (Vars.val s₀ x).inner σ' (L x) = (Vars.val s₀ x).inner s (L x) := by
+      intro x hx
+      obtain ⟨sl, hsl, rfl⟩ := hlive x hx
+      by_cases hob : (Vars.val s₀ sl.var).isObj = true
+      · exact SVal.inner_kept (hobjs sl hsl hob).1 hF.ext.kept
+      · simp only [SVal.inner_scalar (by simpa using hob)]
     refine ⟨hrw, hF.world, hrx.trans hF.ext, KeepsBut.of_extends hF.ext, hrx, Nat.le_refl _,
-      hw.closure_env ho hk, .fn hrec, hnd, ?_, ?_, ?_, hpins, fun p hp => by cases hp⟩
+      hw.closure_env ho hk, .fn hrec, hnd, ?_, ?_, ?_, hpins, fun p hp => (by cases hp), ?_⟩
+    rotate_left 3
+    · intro x hx
+      obtain ⟨sl, hsl, rfl⟩ := hlive x hx
+      rw [hin _ hx]
+      refine ⟨fun m hm => ?_, fun hwx => ?_⟩
+      · obtain ⟨h1, h2, h3⟩ := hnest sl hsl m hm
+        refine ⟨h1, fun hwx => absurd hwx h2, fun p hp => (by cases hp), fun y hy hoy _ hwy => ?_⟩
+        obtain ⟨sl', hsl', rfl⟩ := hlive y hy
+        rw [hin _ hy]
+        exact h3 sl' hsl' hoy (hwy.resolve_left h2)
+      · cases hi : (Vars.val s₀ sl.var).inner s (L sl.var) with
+        | nil => simp
+        | cons m ms => exact absurd hwx (hnest sl hsl m (by rw [hi]; exact List.mem_cons_self ..)).2.1
     · intro x hx
       obtain ⟨sl, hsl, rfl⟩ := hlive x hx
       exact hoks sl hsl
@@ -174,6 +196,9 @@ theorem link_run {σ ν ρ : Type} [VarNames ν] [Vars σ ν] [Ret ρ] {s realm 
     (hdistinct : ∀ x ∈ params, ∀ y ∈ params, (Vars.val s₀ x.var).isObj = true →
       (Vars.val s₀ y.var).isObj = true → x.var ≠ y.var → (x.var ∈ writable ∨ y.var ∈ writable) →
         L x.var ≠ L y.var)
+    (hnest : ∀ x ∈ params, ∀ m ∈ (Vars.val s₀ x.var).inner s (L x.var), realm.objs.size ≤ m ∧ x.var ∉ writable ∧
+      ∀ y ∈ params, (Vars.val s₀ y.var).isObj = true → y.var ∈ writable →
+        L y.var ≠ m ∧ m ∉ (Vars.val s₀ y.var).inner s (L y.var))
     {m : SM σ ρ Unit} {scN : Scope ν}
     (hbody : Sims (fnCtx s realm l cl owned pins writable) [params ++ lex] body m [scN] (FnA params))
     {α : Type} {onRet : ρ → σ → Option α} {onOk : σ → Option α} {a : α} (hm : runModel m s₀ onRet onOk = some a)
@@ -186,9 +211,9 @@ theorem link_run {σ ν ρ : Type} [VarNames ν] [Vars σ ν] [Ret ρ] {s realm 
     Total (callFunction · (.object l) .undefined (params.map fun sl => (Vars.val s₀ sl.var).enc (L sl.var))) Q s := by
   rcases runModel_some hm with ⟨r, s', hb, hout⟩ | ⟨s', hb, hout⟩
   · exact link_call hw hrw hrx ho hk params lex hc hp hlex hlinit hnd L s₀ owned pins writable hpins hoks hobjs
-      hdistinct hbody (by rw [hb]; simp) (by rw [hb]; exact hret r s' hout)
+      hdistinct hnest hbody (by rw [hb]; simp) (by rw [hb]; exact hret r s' hout)
   · exact link_call hw hrw hrx ho hk params lex hc hp hlex hlinit hnd L s₀ owned pins writable hpins hoks hobjs
-      hdistinct hbody (by rw [hb]; simp) (by rw [hb]; exact hok s' hout)
+      hdistinct hnest hbody (by rw [hb]; simp) (by rw [hb]; exact hok s' hout)
 
 /-- A call returns a value satisfying `ret`, in a world that keeps the realm and every cell of the
 caller's state except the objects `owned`, which hold the given contents. -/

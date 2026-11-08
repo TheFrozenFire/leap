@@ -224,22 +224,43 @@ theorem RepL.afterCall {L : ν → Loc} {Es : List EnvLoc} {s : σ} {st : State}
     exact ⟨vs, h.holds (hlive p hp).1 hvs rfl⟩
   have hkept : ∀ m, m < st.objs.size → m ∉ eff.map (fun p => L p.1) → st'.obj? m = st.obj? m :=
     fun m hm hn => hk.obj m hm hn
-  have hkeep : ∀ (v : SVal) l, v.Holds st l → l ∉ eff.map (fun p => L p.1) → v.Holds st' l := by
-    intro v l hv hl
+  have hkeep : ∀ (v : SVal) l, v.Holds st l → l ∉ eff.map (fun p => L p.1) →
+      (∀ m ∈ v.inner st l, m ∉ eff.map (fun p => L p.1)) → v.Holds st' l ∧ v.inner st' l = v.inner st l := by
+    intro v l hv hl hin
     cases v with
-    | arr ws => simp only [SVal.Holds, DenseArray] at hv ⊢; rw [hkept l (lt_of_obj? hv) hl, hk.intrinsics]; exact hv
-    | record fs => simp only [SVal.Holds] at hv ⊢; rw [hkept l (lt_of_obj? hv) hl, hk.intrinsics]; exact hv
+    | arr ws => simp only [SVal.Holds, DenseArray] at hv ⊢; rw [hkept l (lt_of_obj? hv) hl, hk.intrinsics]; exact ⟨hv, rfl⟩
+    | record fs => simp only [SVal.Holds] at hv ⊢; rw [hkept l (lt_of_obj? hv) hl, hk.intrinsics]; exact ⟨hv, rfl⟩
     | records rs =>
       obtain ⟨refs, hdr, hn, hf⟩ := hv
-      refine ⟨refs, ?_, hn, fun p hp => ?_⟩
+      refine ⟨⟨refs, ?_, hn, fun p hp => ?_⟩, rfl⟩
       · simp only [DenseArray] at hdr ⊢; rw [hkept l (lt_of_obj? hdr) hl, hk.intrinsics]; exact hdr
       · have hr := hf p hp
         have hpn : p.1 ∉ eff.map (fun p => L p.1) := by
           intro hm; obtain ⟨vs, hvs⟩ := hdense _ hm; exact DenseArray.not_record hvs p.2 hr
         rw [hkept p.1 (lt_of_obj? hr) hpn, hk.intrinsics]; exact hr
-    | _ => trivial
+    | nest N =>
+      refine N.frame hv (fun m hm => hkept m (N.lt hv m hm) ?_) hk.intrinsics
+      rcases List.mem_cons.1 hm with rfl | hm
+      · exact hl
+      · exact hin m hm
+    | _ => exact ⟨trivial, rfl⟩
+  have hout : ∀ y, Live scs y → (Vars.val s y).isObj = true → y ∉ eff.map Prod.fst →
+      ∀ m ∈ (Vars.val s y).inner st (L y), m ∉ eff.map (fun p => L p.1) := by
+    intro y hy hoy hy' m hm hme
+    obtain ⟨p, hp, rfl⟩ := List.mem_map.1 hme
+    exact ((h.nest y hy).1 _ hm).2.2.2 p.1 (hlive p hp).1 (hobjp p hp)
+      (fun e => hy' (e ▸ List.mem_map_of_mem hp)) (.inr (hwr p hp)) |>.1 rfl
   refine ⟨h.realmWorld, hw, hrx, ?_, h.realm_s₀, h.fresh, h.menv,
-    (h.chain.congr_bindings hbind).extend hk.env, h.nodup, ?_, ?_, ?_, h.pins, ?_⟩
+    (h.chain.congr_bindings hbind).extend hk.env, h.nodup, ?_, ?_, ?_, h.pins, ?_, ?_⟩
+  rotate_left 5
+  · refine h.nest.transport (fun y hy hoy => ?_) rfl rfl rfl fun _ hp => hp
+    rw [hkind] at hoy
+    by_cases hy' : y ∈ eff.map Prod.fst
+    · obtain ⟨p, hp, rfl⟩ := List.mem_map.1 hy'
+      obtain ⟨vs, hvs⟩ := (hlive p hp).2
+      rw [hval p hp, hvs]; exact ⟨hy, rfl, rfl, rfl⟩
+    · rw [hother y hy']
+      exact ⟨hy, hoy, rfl, (hkeep _ _ (h.objs y hy hoy).1 (hne y hy hoy hy') (hout y hy hoy hy')).2⟩
   · refine ⟨Nat.le_trans h.keeps.objs_size hk.objs_size, Nat.le_trans h.keeps.envs_size hk.envs_size,
       fun l hl ho => ?_, fun e he => (hk.env e (Nat.lt_of_lt_of_le he h.keeps.envs_size)).trans (h.keeps.env e he),
       hk.intrinsics.trans h.keeps.intrinsics, hk.globalEnv.trans h.keeps.globalEnv⟩
@@ -264,7 +285,7 @@ theorem RepL.afterCall {L : ν → Loc} {Es : List EnvLoc} {s : σ} {st : State}
       exact ⟨hd p hp, h3, h4, h5⟩
     · rw [hother y hy'] at hoy ⊢
       obtain ⟨hdy, h3, h4, h5⟩ := h.objs y hy hoy
-      exact ⟨hkeep _ _ hdy (hne y hy hoy hy'), h3, h4, h5⟩
+      exact ⟨(hkeep _ _ hdy (hne y hy hoy hy') (hout y hy hoy hy')).1, h3, h4, h5⟩
   · intro y z hy hz hoy hoz hyz
     rw [hkind] at hoy hoz
     exact h.distinct y z hy hz hoy hoz hyz
@@ -417,6 +438,7 @@ theorem SVal.Holds.not_closure {st : State} {l : Loc} {v : SVal} (h : v.Holds st
   | arr vs => rw [show st.obj? l = _ from h] at ho; cases ho; simp [denseArray, arrayPrefix]
   | record fs => rw [show st.obj? l = _ from h] at ho; cases ho; simp [recordObject]
   | records rs => obtain ⟨_, hd, _⟩ := h; rw [show st.obj? l = _ from hd] at ho; cases ho; simp [denseArray, arrayPrefix]
+  | nest N => obtain ⟨_, hd⟩ := N.dense h l (List.mem_cons_self ..); rw [show st.obj? l = _ from hd] at ho; cases ho; simp [denseArray, arrayPrefix]
   | _ => simp [SVal.isObj] at hv
 
 /-- `return;` from a function returning `undefined`. -/

@@ -202,6 +202,23 @@ theorem sim_declHeadTail {α : Type} [Prim α] {kind : DeclKind} (hk : kind ≠ 
       · intro p hp e
         have := lt_of_obj? (hr.temps p hp).1
         lomega)
+    (fun _ => nestNew_flat (fun y hy hoy m hm => by
+      have hy' : Live (sc :: scs) y := by
+        rcases Live.of_initSlot hy with rfl | hy'
+        · rw [hvalH] at hoy; rw [hscal] at hoy; cases hoy
+        · exact hy'
+      have hys : y ≠ sh.var := by
+        rintro rfl; rw [hvalH] at hoy; rw [hscal] at hoy; cases hoy
+      rw [hotherH s _ y hys] at hoy hm
+      rw [SVal.inner_frame (hr.objs y hy' hoy).1 (fun k hk => by
+        simpa [State.obj?, writeBinding] using hkF.obj k ((hr.objs y hy' hoy).1.lt hoy |> fun _ =>
+          (show k < st.objs.size from by
+            rcases List.mem_cons.1 hk with rfl | hk
+            · exact (hr.objs y hy' hoy).1.lt hoy
+            · exact SVal.inner_lt (hr.objs y hy' hoy).1 k hk)))
+        (by simp [writeBinding, hkF.intrinsics])] at hm
+      have := SVal.inner_lt (hr.objs y hy' hoy).1 m hm
+      simp only [updL, ↓reduceIte]; lomega) (by rw [hvalT]; rfl))
     (.inl hpin)
   have hr2e : r2 = R' := by
     rw [writeBinding_env?] at hr2

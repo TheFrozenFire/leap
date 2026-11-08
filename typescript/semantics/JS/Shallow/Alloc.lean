@@ -520,9 +520,21 @@ theorem sim_declObj {α : Type} [Shape α] [DecidableEq ν] {kind : DeclKind} (h
       rcases hwy with hwx | hwy
       · exact absurd hwx (hweak hw)
       · exact hr1.distinct y z hy hz hoy hoz (fun e => hzw (e ▸ hwy)) (.inl hwy)
+  have hnest : (Vars.val (upd s a) sl.var).isObj = true →
+      NestNew Δ L (sc :: scs) s st1 sl.var (Vars.val (upd s a) sl.var) (updL L sl.var l sl.var) := by
+    intro _
+    rw [NestNew, hval, Shape.flat, hLx]
+    refine ⟨fun y hy hoy hwy hm => ?_, fun m hm => (by cases hm), fun _ => by simp⟩
+    rw [show (Vars.val s y).inner st1 (L y) = (Vars.val s y).inner st (L y) from
+      SVal.inner_kept (hr.objs y hy hoy).1 hx1.kept] at hm
+    rcases hfrom with hfr | ⟨hw, z, hz, hoz, hzw, rfl⟩
+    · exact absurd (Nat.lt_of_lt_of_le (SVal.inner_lt (hr.objs y hy hoy).1 _ hm) hfr) (Nat.lt_irrefl _)
+    · have hyw : y ∈ Δ.writable := hwy.resolve_left (hweak hw)
+      have hyz : z ≠ y := fun e => hzw (e ▸ hyw)
+      exact ((hr.nest y hy).1 _ hm).2.2.2 z hz hoz hyz (.inl hyw) |>.1 rfl
   obtain ⟨r, hrE, hlk, hr'⟩ := hr1.declareAt (L' := updL L sl.var l) hsl hun (hother s a) hL'
     (by rw [hLx, SVal.enc_obj hobj']; exact hd.lt (Shape.obj a))
-    (SVal.ok_of_obj hobj') hprem (.inl hpin)
+    (SVal.ok_of_obj hobj') hprem hnest (.inl hpin)
   rw [SVal.enc_obj hobj', hLx] at hr'
   exact bindPattern_ident hrE hlk (evalDecls_nil ⟨_, hr'⟩)
 
@@ -619,7 +631,7 @@ theorem eff_field {α β : Type} [Record α] [Enc β] {sl : Slot ν} (hsl : sl �
     · exact (hr.world.cells.objs _ _ hd).props _ hm
   have hr' := hr.writeObj ⟨sl, hsl, rfl, hinit⟩ hwr (by rw [hget]; rfl) hwf (s' := set s (setF (get s) b))
     (by rw [hval]; rfl) (by rw [hval]; simp [SVal.Holds, lt_of_obj? hd]) (by rw [hval]; trivial) (hother s _)
-    (fun y _ rs hrs => absurd hrs (hnorecs s y rs))
+    (fun y _ rs hrs => absurd hrs (hnorecs s y rs)) (fun _ _ => by rw [hget]; rfl) (fun _ _ => by rw [hval]; rfl)
   refine evalExpr_assign_record (encode := Record.fields) (x := get s) (y := setF (get s) b)
     (by simpa [evalPure] using hl) (by rw [evalPure_eq_evalP e hpe]; exact ev) hd hold (hrep _ _) ⟨_, ?_, L, hr'⟩
   simp [SM.step, hb]

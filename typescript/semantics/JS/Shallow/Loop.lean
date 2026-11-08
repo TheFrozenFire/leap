@@ -165,7 +165,7 @@ theorem RepL.copy {E e' : EnvLoc} {es : List EnvLoc} {sc : Scope ν} {scs : List
   have hx := Extends.pushEnv (s := st) (blockRec (sc.map (bindingOf L s)) e')
   refine ⟨h.realmWorld, h.world.pushEnv hwf, h.realm.trans hx, h.keeps.trans (KeepsBut.of_extends hx),
     h.realm_s₀, h.fresh, h.menv, .blk (by simp) (by lomega) (hc.extend hx.env), h.nodup,
-    h.oks, fun y hy ho => ?_, h.distinct, h.pins, fun p hp => ?_⟩
+    h.oks, fun y hy ho => ?_, h.distinct, h.pins, fun p hp => ?_, h.nest.of_objs (h.inner_of_objs (by rfl) (by rfl))⟩
   · obtain ⟨hd, h3, h4, h5⟩ := h.objs y hy ho
     exact ⟨hd.of_objs rfl rfl, h3, h4, h5⟩
   · obtain ⟨h1, h3⟩ := h.temps p hp
