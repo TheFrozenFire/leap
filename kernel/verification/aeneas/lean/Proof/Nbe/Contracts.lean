@@ -342,6 +342,15 @@ def ValContract (W : World) (names : verified_arena.Arena env.NameKey)
       EnginePost W names G Δ self out
         (fun Δ' G' => ValOut a.Below (G.handles.val v) (fun Δ'' b => rel Δ'' a b) Δ' G')
 
+/-- Unary evaluation with an origin-independent result and evidence. -/
+def IndependentValContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (rel : Ctx → CVal → CVal → Prop)
+    (f : nbe.Engine → nbe.V → Result (core.result.Result nbe.V nbe.Failure × nbe.Engine)) : Prop :=
+  ∀ self v out, f self v = ok out → ∀ G Δ a,
+    Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a → a.Below Δ.depth → G.UsableVal Δ v →
+    EnginePost W names G Δ self out
+      (fun Δ' G' => ValOut a.Below .independent (fun Δ'' b => rel Δ'' a b) Δ' G')
+
 /-- The contract of an operation on two usable values. -/
 def Val2Contract (W : World) (names : verified_arena.Arena env.NameKey)
     (rel : Ctx → CVal → CVal → CVal → Prop)
@@ -1481,7 +1490,7 @@ def eval_memo_closure_call_once (W : World)
       fs (env, e) self)
 def string_list (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
-  ∀ check, ValContract W names (StringListRel W check) (fun self s => Proof.Core.string_list fs self s check)
+  ∀ check, IndependentValContract W names (StringListRel W check) (fun self s => Proof.Core.string_list fs self s check)
 def string_list_loop (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
   ∀ (iter : core.iter.adapters.rev.Rev core.str.iter.Chars) (self : nbe.Engine)
@@ -2435,11 +2444,11 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
         · unfold EvalFootprintContract; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.string_list.admissible
-      (fun fn => ∀ check, ValContract W names (StringListRel W check) (fun self s => fn self s check))
+      (fun fn => ∀ check, IndependentValContract W names (StringListRel W check) (fun self s => fn self s check))
       (by
         apply admissible_pi
         intro check
-        unfold ValContract
+        unfold IndependentValContract
         admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.string_list_loop.admissible
@@ -3278,9 +3287,20 @@ theorem eval_memo_closure_call_once (h : CoreSpec W names fs) :
 theorem eval_memo_closure_call_once_footprint (h : CoreSpec W names fs) :
     EvalFootprintContract W names (fun self env e => Proof.Core.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once fs (env, e) self) :=
   h.eval_memo_closure_call_once_contract.2
-theorem string_list (h : CoreSpec W names fs) : Contract.string_list W names fs := by
+theorem string_list_independent (h : CoreSpec W names fs) : Contract.string_list W names fs := by
   unfold CoreSpec at h
   repeat' (first | exact h.1 | exact h | replace h := h.2)
+/-- Origin-independent string construction supplies evidence at every usable input origin. -/
+theorem string_list (h : CoreSpec W names fs) :
+    ∀ check, ValContract W names (StringListRel W check) (fun self s => Proof.Core.string_list fs self s check) := by
+  intro check self v out call G Δ a hi read bound usable
+  obtain ⟨G', Δ', hg, hf, hinv, hx, hq⟩ :=
+    h.string_list_independent check self v out call G Δ a hi read bound usable
+  refine ⟨G', Δ', hg, hf, hinv, hx, fun v hv => ?_⟩
+  obtain ⟨b, hb, hsc, hu, hd⟩ := hq v hv
+  exact ⟨b, hb, hsc, hu.trans (LocalOrigin.Refines.independent _),
+    hd.restrict (LocalOrigin.Refines.independent _)⟩
+
 theorem string_list_loop (h : CoreSpec W names fs) : Contract.string_list_loop W names fs := by
   unfold CoreSpec at h
   repeat' (first | exact h.1 | exact h | replace h := h.2)

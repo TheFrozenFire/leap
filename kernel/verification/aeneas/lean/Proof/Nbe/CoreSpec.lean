@@ -136,7 +136,6 @@ structure CoreObligations (names : verified_arena.Arena env.NameKey) : Prop wher
   beKeyEnv : ∀ W, NeedsBE.KeyEnvSpec W names
   beKeyEnvPrefix : ∀ W, NeedsBE.KeyEnvPrefixSpec W names
   beStringIterator : NeedsBE.StringIteratorSpec
-  btStringList : ∀ W, StringListBT W names Proof.Core.functions
   btConvNamed : ∀ W, ConvNamedBT W names Proof.Core.functions
   bcRecordComparisons : ∀ W, NeedsBC.RecordComparisonsSpec W names
   bcSameClosure : ∀ W, NeedsBC.SameClosureSpec W names
@@ -178,9 +177,6 @@ private theorem whnf_le {fs gs : Proof.Core.Functions} (h : fs ⊑ gs) :
 private theorem checked_type_le {fs gs : Proof.Core.Functions} (h : fs ⊑ gs) :
     Proof.Core.checked_type fs ⊑ Proof.Core.checked_type gs := h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
 
-private theorem string_list_le {fs gs : Proof.Core.Functions} (h : fs ⊑ gs) :
-    Proof.Core.string_list fs ⊑ Proof.Core.string_list gs := h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-
 private theorem conv_types_le {fs gs : Proof.Core.Functions} (h : fs ⊑ gs) :
     Proof.Core.conv_types fs ⊑ Proof.Core.conv_types gs := h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
 
@@ -205,9 +201,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
   have hchecked : NeedsBE.CheckedTypeFootprintSpec W names fs := by
     intro self v out call
     exact h.beCheckedTypeFootprint W self v out (ok_of_le (checked_type_le lower self v) call)
-  have hstring : StringListBT W names fs := by
-    intro self v out call
-    exact h.btStringList W self v out (ok_of_le (string_list_le lower self v true) call)
+  have hstring := stringList_of_coreBT ih
   have hconv : ConvNamedBT W names fs := by
     intro self a b out call
     exact h.btConvNamed W self a b out (ok_of_le (conv_types_le lower self a b) call)

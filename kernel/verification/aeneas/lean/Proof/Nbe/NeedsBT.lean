@@ -332,6 +332,19 @@ def StringListBT (W : World) (names : verified_arena.Arena env.NameKey)
       (fun Δ'' L => ∃ str, W.node e = some (.Str str) ∧
         Derives W Δ'' (.strList true (alloc.sync.Arc.deref str).toList L)) Δ' G')
 
+/-- The block's independent string-list contract supplies the typing caller directly. -/
+theorem stringList_of_coreBT {W names fs} (ih : CoreSpec W names fs) : StringListBT W names fs := by
+  intro self s out call G Δ e hi read usable
+  obtain ⟨G', Δ', hg, hf, hinv, hx, hq⟩ :=
+    ih.string_list_independent true self s out call G Δ (.str e) hi read trivial usable
+  refine ⟨G', Δ', hg, hf, hinv, hx, fun v hv => ?_⟩
+  obtain ⟨b, hb, hsc, hu, hd⟩ := hq v hv
+  refine ⟨b, hb, hsc, hu, ?_⟩
+  intro ctx hc ho hp hs
+  obtain ⟨e', text, he, hn, hd⟩ := hd ctx hc ho hp hs
+  cases he
+  exact ⟨text, hn, hd⟩
+
 /-- String constructor-name lookup preserves the invariant and identifies the
 world's `String.ofList` declaration. -/
 def StringPartsBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
