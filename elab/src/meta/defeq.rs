@@ -322,11 +322,7 @@ impl Meta {
             match self.st.get(e) {
                 E::Lam(_, _, _, b) => e = b,
                 E::App(f, _) => e = f,
-                E::MVar(m) => {
-                    return self.is_assignable(m)
-                        && self.mvars[m as usize].kind != MKind::SyntheticOpaque
-                        && !self.is_assigned(m);
-                }
+                E::MVar(m) => return !self.is_read_only_or_synthetic_opaque(m) && !self.is_assigned(m),
                 _ => return false,
             }
         }
@@ -361,9 +357,7 @@ impl Meta {
     pub(crate) fn is_eta_unassigned_mvar(&mut self, e: Expr) -> bool {
         match self.eta_expanded(e) {
             Some(x) => match self.st.get(x) {
-                E::MVar(m) => {
-                    self.is_assignable(m) && self.mvars[m as usize].kind != MKind::SyntheticOpaque && !self.is_assigned(m)
-                }
+                E::MVar(m) => !self.is_read_only_or_synthetic_opaque(m) && !self.is_assigned(m),
                 _ => false,
             },
             None => false,
@@ -371,9 +365,14 @@ impl Meta {
     }
     fn mvar_assignable(&self, e: Expr) -> bool {
         match self.st.get(e) {
-            E::MVar(m) => self.is_assignable(m) && self.mvars[m as usize].kind != MKind::SyntheticOpaque,
+            E::MVar(m) => !self.is_read_only_or_synthetic_opaque(m),
             _ => false,
         }
+    }
+    /// Lean's `MVarId.isReadOnlyOrSyntheticOpaque`: from an outer depth, or synthetic opaque unless
+    /// `assignSyntheticOpaque` is set.
+    pub(crate) fn is_read_only_or_synthetic_opaque(&self, m: u32) -> bool {
+        !self.is_assignable(m) || (self.mvars[m as usize].kind == MKind::SyntheticOpaque && !self.cfg.assign_synthetic_opaque)
     }
     fn mvar_is_assigned(&self, e: Expr) -> bool {
         match self.st.get(e) {
