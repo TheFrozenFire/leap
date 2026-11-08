@@ -84,6 +84,8 @@ import Proof.Inductive.InstantiateParameters
 import Proof.Inductive.IteratorFind
 import Proof.Inductive.IteratorQuantifiers
 import Proof.Inductive.IteratorRemaining
+import Proof.Inductive.KLikeMetadata
+import Proof.Inductive.KLikeRestoration
 import Proof.Inductive.LocalAllocationRenaming
 import Proof.Inductive.LocalRenamingConstructor
 import Proof.Inductive.LocalRenamingElimination
