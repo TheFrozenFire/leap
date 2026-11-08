@@ -438,6 +438,20 @@ theorem eff_indexAssignAE {α : Type} [Prim α] {ae : Expr} {get : σ → Array 
   exact ⟨_, fun call => run_putV_index hd (by simpa using hsize) (by simpa using hb.2),
     set s ((get s).set! k.toNat v), by simp [SM.step, upd, hb, hkv, hv], L, hr'⟩
 
+/-- `return e` with `e` an expression with effects whose value the result wraps. -/
+theorem simE_return_some [Ret ρ] {α : Type} [Enc α] {e : Expr} {m : σ → Option (α × σ)} (he : SimE Δ scs e m)
+    (w : α → ρ) (hg : ∀ s₀ ps (a : α) st, Enc.ok a → Ret.rel s₀ ps (w a) (Enc.enc a) st) :
+    Sim Δ scs (.return (some e)) (SM.retWith fun s => (m s).map fun p => (w p.1, p.2)) scs (· = scs) := by
+  intro E es s st ⟨L, hr⟩ hns
+  unfold SM.retWith at hns ⊢
+  cases hm : m s with
+  | none => simp [hm] at hns
+  | some p =>
+    obtain ⟨a, s₁⟩ := p
+    simp only [hm, Option.map_some]
+    exact evalStmt_labeled (evalLabeled_return (Total.mono (he L E es s st a s₁ hr hm)
+      (fun v st' ⟨hv, ok, hr'⟩ => ⟨L, scs, rfl, hr', by rw [hv]; exact hg _ _ _ _ ok⟩) (fun _ _ h => h.elim)))
+
 /-- A statement whose model is stuck, as `throw`: the simulation is vacuous. -/
 theorem sim_stuck [Ret ρ] {st : Stmt} (A : List (Scope ν) → Prop) :
     Sim (ρ := ρ) Δ scs st (SM.stuck (σ := σ)) scs A := by

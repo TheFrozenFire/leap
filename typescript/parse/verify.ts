@@ -1103,7 +1103,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       if (thisField(e)) {
         const fl = thisField(e)!;
         if (isObj(fl.ty)) fail(e, 'an object is used as a value');
-        return { kind: fl.ty.k as Kind, model: `some s.«this».${q(fl.name)}`, proof: `(pure_thisField ${S} ${str(fl.name)})` };
+        return { kind: fl.ty.k as Kind, model: `some s.«this».${q(fl.name)}`, proof: `(this_${fl.name}_P (scs := ${scsLit(scs)}) hrecv)` };
       }
       if (ts.isPropertyAccessExpression(e) && thisField(e.expression)?.ty.k === 'rec') {
         const fl = thisField(e.expression)!;
@@ -1340,7 +1340,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     /** A value of `number | null`. */
     function nullable(e: ts.Expression, scs: Scope[]): PE {
       e = strip(e);
-      if (e.kind === ts.SyntaxKind.NullKeyword) return { kind: 'int', model: 'some none', proof: `(pure_null ${SCS(scs)})` };
+      if (e.kind === ts.SyntaxKind.NullKeyword) return { kind: 'int', model: 'some none', proof: `(${result.ty.k === 'num' ? 'pure_nullN' : 'pure_null'} ${SCS(scs)})` };
       if (ts.isConditionalExpression(e)) {
         const c = cond(e.condition, scs);
         if (c.kind !== 'bool' || c.c) fail(e.condition, 'the condition of a conditional expression is a Boolean');
@@ -1349,9 +1349,8 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         return { kind: 'int', model: `(${c.model}).bind fun ${x} => if ${x} then ${a.model} else ${b.model}`, proof: `(pure_cond ${c.proof} ${a.proof} ${b.proof})` };
       }
       if (result.ty.k !== 'int' && result.ty.k !== 'num') fail(e, 'a nullable result is a number or null');
-      if (result.ty.k === 'num') fail(e, 'a linked nullable result is an integer or null');
       const v = stored(e, scs, result.ty as Ty);
-      return { kind: 'int', model: `(${v.model}).map some`, proof: `(pure_some ${v.proof})` };
+      return { kind: 'int', model: `(${v.model}).map some`, proof: `(${result.ty.k === 'num' ? 'pure_someN' : 'pure_some'} ${v.proof})` };
     }
     /** An expression stored in a scalar variable of type `t`. */
     function stored(e: ts.Expression, scs: Scope[], t: Ty): PE {
@@ -2234,7 +2233,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         return { model: eff.model, proof: `(sim_expr (ρ := R) ${eff.proof} ${A})`, after: scs };
       }
       if (ts.isThrowStatement(st)) {
-        return { model: 'SM.stuck', proof: mono(`(sim_stuck ${S} ${A})`), after: scs };
+        return { model: 'SM.stuck', proof: `(sim_stuck ${S} ${A})`, after: scs };
       }
       if (ts.isEmptyStatement(st)) return { model: 'SM.skip', proof: `(sim_empty (σ := State) (ρ := R) (Δ := Δ) (scs := ${scsLit(scs)}) ${A})`, after: scs };
       if (ts.isBlock(st)) {
@@ -2275,6 +2274,10 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
           }
           const o = obj(e, scs, rt as Ty);
           return { model: `SM.ret fun (s : State) => ${o.model}`, proof: mono(`(sim_returnObj ${o.proof})`), after: scs };
+        }
+        if (hasEffects(e) && result.nullable && !unitCall(e) && !ts.isConditionalExpression(e)) {
+          const v = effStored(e, scs, rt as Ty, false);
+          return { model: `SM.retWith fun (s : State) => (${v.model}).map fun p => (some p.1, p.2)`, proof: mono(`(simE_return_some ${v.proof} some (fun _ _ _ _ h => ⟨rfl, ${rt.k === 'num' ? 'trivial' : 'h'}⟩))`), after: scs };
         }
         if (hasEffects(e)) {
           const c = effE(e, scs, rt, result.nullable);
@@ -2450,6 +2453,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     if (cls && vars.has('this')) lines.push(`\n@[simp] theorem val_this (s : State) : Vars.val s .«this» = .inst (${q(cls.name + '_inst')} s.«this») := rfl`);
     // The array fields of the receiver, as the body reads and writes them.
     if (cls && vars.has('this')) cls.fields.forEach((fl, i) => {
+      if (fl.ty.k === 'int' || fl.ty.k === 'num' || fl.ty.k === 'bool' || fl.ty.k === 'str') lines.push(`\ntheorem this_${fl.name}_P {Δ : Fn Var} {scs : List (Scope Var)} (h : RecvAt Δ .«this») :\n    SimPure Δ scs (.member .this ${str(fl.name)}) (fun (s : State) => some s.«this».${q(fl.name)}) :=\n  pure_thisScalar h (fun (s : State) => ${q(cls.name + '_inst')} s.«this») (fun _ => rfl) ${i} ${str(fl.name)} (fun (s : State) => s.«this».${q(fl.name)}) (fun _ => rfl)`);
       if (fl.ty.k !== 'arr') return;
       const fields = `(fun (s : State) => ${q(cls.name + '_inst')} s.«this») (fun _ => rfl) ${i} ${str(fl.name)} (fun (s : State) => s.«this».${q(fl.name)}) (fun _ => rfl)`;
       lines.push(`\ntheorem this_${fl.name}_R {Δ : Fn Var} {scs : List (Scope Var)} (h : RecvAt Δ .«this») :\n    ArrR Δ scs (.member .this ${str(fl.name)}) (fun (s : State) => s.«this».${q(fl.name)}) :=\n  ArrR.this h ${fields}`);

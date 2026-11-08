@@ -114,6 +114,11 @@ instance : Ret Bool := Ret.scalar
 instance : Ret JSString := Ret.scalar
 instance : Ret Unit := Ret.scalar
 instance : Ret (Option Int) := Ret.scalar
+/-- A Number result of `number | null`: `none` is `null`, unlike an array read's `undefined`. -/
+def NullNum : Type := Option Number
+instance : Enc NullNum := ⟨fun | some n => .number n | none => .null, fun _ => True⟩
+instance : Ret NullNum := Ret.scalar
+instance : Ret (Option Number) := (inferInstance : Ret NullNum)
 instance (priority := low) {α : Type} [Shape α] : Ret α := Ret.object
 
 section judgments

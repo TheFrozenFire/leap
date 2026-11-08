@@ -731,6 +731,30 @@ theorem ArrW.this {α : Type} [Prim α] {r : ν} (hrecv : RecvAt Δ r) (hwr : r 
       (by simpa using ha) (fun w hw => by obtain ⟨x, -, rfl⟩ := List.mem_map.1 hw; exact Prim.valid x st)
       (by rw [hF, hset, hfi]) (hother s a)
 
+/-- A scalar field of the receiver. -/
+theorem pure_thisScalar {α : Type} [Slotted α] {r : ν} (hrecv : RecvAt Δ r) (F : σ → List (PropertyKey × SVal))
+    (hF : ∀ s, Vars.val s r = .inst (F s)) (i : Nat) (key : String) (get : σ → α)
+    (hi : ∀ s, (F s)[i]? = some (.string (ofString key), Slotted.toS (get s))) :
+    SimPure Δ scs (.member .this key) (fun s => some (get s)) := by
+  intro L E es s st c hr hc
+  cases hc
+  have hlt : i < (F s).length := by
+    have := hi s; rw [List.getElem?_eq_some_iff] at this; exact this.1
+  have hfi : (F s)[i]'hlt = (.string (ofString key), Slotted.toS (get s)) := by
+    have := hi s; rw [List.getElem?_eq_getElem hlt] at this; exact Option.some.inj this
+  obtain ⟨m, hm, -⟩ := hr.getMemberP_field (.inr hrecv.1) (hF s) hlt (by rw [hfi])
+  rw [hfi] at hm
+  have he := hr.evalP_recv hrecv
+  simp only [evalP] at he
+  have hok : (Slotted.toS (get s)).Ok := by
+    have := (hr.recv r hrecv.1).2.2.1
+    rw [hF s] at this
+    cases ht : Slotted.toS (get s) with
+    | int k => exact this _ (List.mem_of_getElem? (hi s)) k (by rw [ht])
+    | _ => first | trivial | exact absurd (Slotted.scalar (get s)) (by rw [ht]; simp [SVal.isObj])
+  refine ⟨?_, (Slotted.ok_iff _).1 hok⟩
+  simp only [evalP]; rw [he]; simpa [Slotted.enc_toS] using hm
+
 /-! ### Reads -/
 
 /-- `a[k]` of an array. -/
