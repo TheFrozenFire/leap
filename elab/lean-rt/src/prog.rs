@@ -275,7 +275,13 @@ pub enum Op {
     USet { x: u32, i: u32, y: u32 },
     SSet { x: u32, n: u32, off: u32, y: u32, sc: Sc },
     Inc { x: u32, n: u32 },
+    /// `inc` of the `n` pairs (variable, count) from `a`.
+    Incs { a: u32, n: u32 },
+    /// `proj` and `inc` of the result.
+    ProjInc { x: u32, i: u32, y: u32, n: u32 },
     Dec { x: u32 },
+    /// `dec` of the `n` variables from `a`.
+    Decs { a: u32, n: u32 },
     Del { x: u32 },
     Ret { y: u32 },
     /// Assign the arguments to the join point's parameters (`params` in `args`, `n` of each), continue at `to`.
@@ -365,12 +371,8 @@ impl Fl<'_> {
                 Instr::SSet(x, nn, off, y, ty) => {
                     self.op(Op::SSet { x: *x, n: *nn, off: *off, y: *y, sc: sc(ty) });
                 }
-                Instr::Inc(x, k, _) => {
-                    self.op(Op::Inc { x: *x, n: *k });
-                }
-                Instr::Dec(x, _, _) => {
-                    self.op(Op::Dec { x: *x });
-                }
+                Instr::Inc(x, k, _) => self.inc(start, *x, *k),
+                Instr::Dec(x, _, _) => self.dec(start, *x),
                 Instr::Del(x) => {
                     self.op(Op::Del { x: *x });
                 }
@@ -417,12 +419,63 @@ impl Fl<'_> {
                         None => true,
                     });
                     if let Some((_, &s)) = pick {
+                        // An alternative that only jumps, without arguments, goes to the join point directly.
+                        let s = match self.p.ops[s as usize] {
+                            Op::Jmp { to, n: 0, .. } => to,
+                            _ => s,
+                        };
                         self.p.tables[t as usize + tag] = s;
                     }
                 }
             }
         }
         start
+    }
+
+    /// The last operation emitted, if it belongs to the block starting at `start`.
+    fn last(&self, start: u32) -> Option<Op> {
+        if self.p.ops.len() as u32 > start { self.p.ops.last().copied() } else { None }
+    }
+
+    fn replace_last(&mut self, o: Op) {
+        *self.p.ops.last_mut().unwrap() = o;
+    }
+
+    /// `inc x k`, fused with the operation before it: the projection defining `x`, or other increments.
+    fn inc(&mut self, start: u32, x: u32, k: u32) {
+        let end = self.p.args.len() as u32;
+        match self.last(start) {
+            Some(Op::Proj { x: px, i, y }) if px == x => self.replace_last(Op::ProjInc { x, i, y, n: k }),
+            Some(Op::Inc { x: y, n }) => {
+                self.replace_last(Op::Incs { a: end, n: 2 });
+                self.p.args.extend([y, n, x, k]);
+            }
+            Some(Op::Incs { a, n }) if a + 2 * n == end => {
+                self.replace_last(Op::Incs { a, n: n + 1 });
+                self.p.args.extend([x, k]);
+            }
+            _ => {
+                self.op(Op::Inc { x, n: k });
+            }
+        }
+    }
+
+    /// `dec x`, fused with decrements before it.
+    fn dec(&mut self, start: u32, x: u32) {
+        let end = self.p.args.len() as u32;
+        match self.last(start) {
+            Some(Op::Dec { x: y }) => {
+                self.replace_last(Op::Decs { a: end, n: 2 });
+                self.p.args.extend([y, x]);
+            }
+            Some(Op::Decs { a, n }) if a + n == end => {
+                self.replace_last(Op::Decs { a, n: n + 1 });
+                self.p.args.push(x);
+            }
+            _ => {
+                self.op(Op::Dec { x });
+            }
+        }
     }
 
     fn join_point(&mut self, j: u32) -> u32 {

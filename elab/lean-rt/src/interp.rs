@@ -749,6 +749,22 @@ impl<H: Host> Rt<H> {
                 }
                 Op::Inc { x, n } => inc_n(rd!(x), n),
                 Op::Dec { x } => dec(rd!(x)),
+                Op::Incs { a, n } => {
+                    for p in sl!(a, 2 * n).chunks_exact(2) {
+                        inc_n(rd!(p[0]), p[1]);
+                    }
+                }
+                Op::Decs { a, n } => {
+                    for &y in sl!(a, n) {
+                        dec(rd!(y));
+                    }
+                }
+                Op::ProjInc { x, i, y, n } => {
+                    let o = rd!(y);
+                    let v = unsafe { if tag(o) == EXTERNAL { H::ext_proj(self, o, i as usize)? } else { ctor_get(o, i as usize) } };
+                    inc_n(v, n);
+                    wr!(x, v as u64);
+                }
                 Op::Case { y, obj, t, len } => {
                     let v = unsafe { *fp.add(y as usize) };
                     let tg = if obj {
