@@ -223,15 +223,18 @@ attribute [ts_model] Shallow.SM.seq Shallow.SM.bind Shallow.SM.step Shallow.SM.s
   Shallow.SM.ret Shallow.SM.retWith Shallow.SM.brk Shallow.SM.cont Shallow.runModel Shallow.safe Shallow.iadd
   Shallow.isub Shallow.imul Shallow.isar1 Shallow.ihalf Shallow.idx Shallow.read Shallow.upd Shallow.len
   Shallow.toIntP_floor_half Shallow.lt Shallow.gt Shallow.le Shallow.ge Shallow.eq beq_iff_eq Shallow.arrayOf Shallow.sliceA Shallow.pushA Shallow.slen Shallow.sidx Shallow.headTail Shallow.tmpl List.zip_cons_cons
-  List.zip_nil_left List.zip_nil_right JSString.length_append Option.bind_none Option.map_none
+  List.zip_nil_left List.zip_nil_right JSString.length_append Option.bind_none Option.map_none Option.map_id' Option.map_id
   List.size_toArray List.length_cons List.length_nil Array.size_empty Array.size_push Array.size_append Array.append_empty Array.empty_append Array.extract_size Nat.zero_le
-  Int.natAbs_zero Int.toNat_zero Int.toNat_one Int.toNat_natCast Option.getD_none Option.getD_some reduceIte reduceDIte
+  Int.natAbs_zero Int.natAbs_neg Int.toNat_zero Int.toNat_one Int.toNat_natCast Option.getD_none Option.getD_some reduceIte reduceDIte
+  Int.reduceAdd Int.reduceSub Int.reduceMul Int.reduceNeg Int.reduceLE Int.reduceLT Nat.reducePow Nat.reduceLeDiff
 
 @[ts_model] theorem Shallow.toNum_number (n : Number) : Shallow.Numeric.toNum n = n := rfl
 @[ts_model] theorem Shallow.toNum_int (i : Int) : Shallow.Numeric.toNum i = Number.ofInt i := rfl
 @[ts_model] theorem Shallow.toNum_option (x : Option Number) : Shallow.Numeric.toNum x = Shallow.num x := rfl
+@[ts_model] theorem Shallow.natAbs_lit (n : Nat) : Int.natAbs (no_index (OfNat.ofNat n : Int)) = OfNat.ofNat n := rfl
 @[ts_model] theorem Shallow.num_some (n : Number) : Shallow.num (some n) = n := rfl
 @[ts_model] theorem Shallow.eqU_some (n t : Number) : Shallow.eqU (some n) t = Number.equal n t := rfl
+@[ts_model] theorem Shallow.eqU_none (t : Number) : Shallow.eqU none t = false := rfl
 
 /-- The length of a string literal. -/
 dsimproc [ts_model] Shallow.reduceLiteralLength (JSString.length (JSString.ofString _)) := fun e => do
@@ -252,7 +255,7 @@ syntax "ts_model_simp" (Lean.Parser.Tactic.location)? : tactic
 macro_rules
   | `(tactic| ts_model_simp $[$loc]?) => `(tactic| simp (disch := first | assumption | omega | (simp only [ts_measure, Array.size_extract] at *; omega)) only [ts_model, Shallow.ite_pos,
       Shallow.ite_neg, Shallow.dite_pos, Shallow.dite_neg, decide_eq_true, decide_eq_false, decide_eq_true_eq, decide_eq_false_iff_not, Option.some.injEq, reduceCtorEq,
-      Shallow.Res.ok.injEq, Shallow.Res.ret.injEq, and_true, true_and, and_self, not_true_eq_false, not_false_eq_true,
+      Shallow.Res.ok.injEq, Shallow.Res.ret.injEq, Shallow.Res.brk.injEq, and_true, true_and, and_self, not_true_eq_false, not_false_eq_true,
       imp_false, false_implies, implies_true, Bool.true_eq_false, Bool.false_eq_true, exists_eq', exists_eq_left', and_imp,
       forall_eq', forall_apply_eq_imp_iff, id] $[$loc]?)
 
@@ -334,16 +337,44 @@ def useFact (f : Term) (call : Lean.Expr) : TacticM Bool := do
     s.restore
     return false
 
-/-- One step of `ts_exec` on the main goal: `ts_model_simp` at the goal or a hypothesis, else substituting an equation of a variable or taking apart a conjunction, existential or disjunction, else a case split on an open test or value, which the next steps decide by the new hypothesis. -/
+/-- One step of `ts_exec` on the main goal: `ts_model_simp` at the goal and the hypotheses, else substituting an equation of a variable or taking apart a conjunction, existential or disjunction, else a case split on an open test or value, which the next steps decide by the new hypothesis. -/
 def tsExecStep (facts : Array Term) : TacticM Bool := do
   let attempt (tac : Syntax) : TacticM Bool := do
     let s ← saveState
     if Contract.ts.traceObligations.get (← getOptions) then logInfo m!"ts_exec: {tac}"
     try evalTactic tac; return true catch _ => s.restore; return false
+  -- Hypotheses are referred to by name: shadowed and inaccessible ones get unique names first.
+  let mut g ← getMainGoal
+  let mut seen : NameSet := {}
+  for d in (← g.getDecl).lctx.decls.toList.reverse.filterMap id do
+    if d.isImplementationDetail then continue
+    if d.userName.hasMacroScopes || seen.contains d.userName then
+      g ← g.rename d.fvarId (← mkFreshUserName d.userName.eraseMacroScopes)
+    seen := seen.insert d.userName
+  replaceMainGoal [g]
   let hyps := (← getMainDecl).lctx.foldl (init := #[]) fun hs d => if d.isImplementationDetail then hs else hs.push d
-  if ← attempt (← `(tactic| ts_model_simp)) then return true
+  -- `ts_model_simp`, kept only when it changes the goals.
+  let simpAt (tac : Syntax) : TacticM Bool := do
+    let s ← saveState
+    let before ← getGoals
+    let types ← before.mapM fun g => do instantiateMVars (← g.getType)
+    let hyps ← before.mapM fun g => g.withContext do (← getLCtx).foldlM (init := #[]) fun hs d => do return hs.push (← instantiateMVars d.type)
+    unless ← attempt tac do return false
+    let after ← getGoals
+    if after.length == before.length then
+      let types' ← after.mapM fun g => do instantiateMVars (← g.getType)
+      let hyps' ← after.mapM fun g => g.withContext do (← getLCtx).foldlM (init := #[]) fun hs d => do return hs.push (← instantiateMVars d.type)
+      if types' == types && hyps' == hyps then
+        s.restore
+        return false
+    return true
+  -- One pass of `ts_model_simp` over the goal and every hypothesis.
+  let mut progress ← simpAt (← `(tactic| ts_model_simp))
   for d in hyps do
-    if ← attempt (← `(tactic| ts_model_simp at $(mkIdent d.userName):ident)) then return true
+    if (← getGoals).isEmpty then return true
+    if ((← getMainDecl).lctx.findFromUserName? d.userName).isNone then continue
+    if ← simpAt (← `(tactic| ts_model_simp at $(mkIdent d.userName):ident)) then progress := true
+  if progress then return true
   for d in hyps do
     let t ← whnfR (← instantiateMVars d.type)
     let h := mkIdent d.userName

@@ -13,6 +13,8 @@
  * Merge Sort is a recursive algorithm and time complexity can be expressed as following recurrence relation.
  * T(n) = 2T(n/2) + O(n)
  * The solution of the above recurrence is O(nLogn).
+ * @ensures permutation(result, array)
+ * @ensures !forall(i, i < array.length, !Number.isNaN(array[i])) || forall(a, a < result.length, forall(b, a < b && b < result.length, result[a] <= result[b]))
  */
 
 export function mergeSort(array: number[]): number[] {
@@ -25,11 +27,21 @@ export function mergeSort(array: number[]): number[] {
   return merge(mergeSort(left), mergeSort(right))
 }
 
+/**
+ * @requires left.length + right.length <= 4294967295
+ * @ensures permutation(result, [...left, ...right])
+ * @ensures !(forall(i, i < left.length, !Number.isNaN(left[i])) && forall(i, i < right.length, !Number.isNaN(right[i])) && forall(a, a < left.length, forall(b, a < b && b < left.length, left[a] <= left[b])) && forall(a, a < right.length, forall(b, a < b && b < right.length, right[a] <= right[b]))) || forall(a, a < result.length, forall(b, a < b && b < result.length, result[a] <= result[b]))
+ */
 function merge(left: number[], right: number[]): number[] {
   const result: number[] = []
   let leftIndex = 0
   let rightIndex = 0
 
+  /**
+   * @decreases left.length - leftIndex + (right.length - rightIndex)
+   * @invariant permutation([...result, ...left.slice(leftIndex), ...right.slice(rightIndex)], [...left, ...right])
+   * @invariant !(forall(i, i < left.length, !Number.isNaN(left[i])) && forall(i, i < right.length, !Number.isNaN(right[i])) && forall(a, a < left.length, forall(b, a < b && b < left.length, left[a] <= left[b])) && forall(a, a < right.length, forall(b, a < b && b < right.length, right[a] <= right[b]))) || (forall(a, a < result.length, forall(b, a < b && b < result.length, result[a] <= result[b])) && forall(a, a < result.length, forall(b, leftIndex <= b && b < left.length, result[a] <= left[b]) && forall(b, rightIndex <= b && b < right.length, result[a] <= right[b])))
+   */
   while (leftIndex < left.length && rightIndex < right.length) {
     if (left[leftIndex] < right[rightIndex]) {
       result.push(left[leftIndex])

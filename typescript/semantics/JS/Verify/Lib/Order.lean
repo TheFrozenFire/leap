@@ -73,6 +73,19 @@ theorem noNaN_bang_iff {xs : Array JS.Number} : (∀ i : Nat, i < xs.size → (!
   · simpa [getElem!_pos xs i hi] using h i hi
   · simpa [getElem!_pos xs i hi] using h i hi
 
+/-- `forall(a, a < xs.length, forall(b, a < b && b < xs.length, xs[a] <= xs[b]))`, with the contract's reads `xs[k]!` and its range curried. -/
+theorem sorted_bang_iff {xs : Array JS.Number} :
+    (∀ a : Nat, a < xs.size → ∀ b : Nat, a < b → b < xs.size → JS.Number.lessThan xs[b]! xs[a]! = some false) ↔ Sorted xs := by
+  unfold Sorted
+  rw [List.pairwise_iff_getElem]
+  constructor
+  · intro h a b ha hb hab
+    simpa [getElem!_pos xs a (by simpa using ha), getElem!_pos xs b (by simpa using hb)] using h a (by simpa using ha) b hab (by simpa using hb)
+  · intro h a ha b hab hb
+    have := h a b (by simpa using ha) (by simpa using hb) hab
+    simp only [Array.getElem_toList, le] at this
+    simpa [getElem!_pos xs a ha, getElem!_pos xs b hb] using this
+
 /-- Tests with the equations of the contracts' `isSorted` and `isSortedFrom`, which compare adjacent elements, decide `Sorted`. -/
 theorem isSorted_iff {isSortedFrom : JS.Number → Array JS.Number → Bool} {isSorted : Array JS.Number → Bool}
     (eqFrom : ∀ x xs, isSortedFrom x xs = if h : xs.size = 0 then true else

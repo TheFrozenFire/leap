@@ -45,9 +45,6 @@ lean_lib Sorting where
 lean_lib Generated where
   extraDepTargets := #[`generatedSources, `generator, `parser, `serializer, `contracts, `specDeclaration]
 
-lean_lib Lib where
-  weakLeanArgs := #["-j1"]
-
 @[default_target]
 lean_lib TheAlgorithms where
   weakLeanArgs := #["-j1"]

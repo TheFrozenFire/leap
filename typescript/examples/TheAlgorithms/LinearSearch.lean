@@ -1,78 +1,47 @@
-import TheAlgorithms.Models
-import Lib.Search
+import JS.Verify
+import JS.Verify.Lib
+
+/-!
+# Linear search
+
+`verify_ts` generates the model of `linear_search.ts`, its link to the reference semantics, and the obligations of its contract: the result is `-1` and no element strictly equals the target, or it is the first index of an element that does. The loop invariant's preservation and the postcondition are proved here; the first from the failed comparison at the current index, the second from how the loop ends, at a false test or at the `break` of a match.
+-/
 
 namespace TheAlgorithms
 
-open JS.Number Lib
+open JS.Number
 
-/-- The loop either finds the first match in its suffix or returns its initial result at the end. -/
-theorem linearSearchLoop_spec (xs : Array JS.Number) (target result : JS.Number) (i : Nat)
-    (hi : i ≤ xs.size) :
-    (∃ j, i ≤ j ∧ j < xs.size ∧ linearSearchLoop xs target result i = (ofNat j, j) ∧
-      Matches xs target j ∧ ∀ k, i ≤ k → k < j → ¬ Matches xs target k) ∨
-    (linearSearchLoop xs target result i = (result, xs.size) ∧
-      ∀ k, i ≤ k → ¬ Matches xs target k) := by
-  fun_induction linearSearchLoop xs target result i with
-  | case1 i h hm =>
-    exact Or.inl ⟨i, Nat.le_refl _, h, rfl, ⟨h, hm⟩, fun k hk hki => by omega⟩
-  | case2 i h hm ih =>
-    have hn : ¬ Matches xs target i := by rintro ⟨_, he⟩; exact hm he
-    rcases ih (by omega) with ⟨j, hij, hj, he, hmatch, hfirst⟩ | ⟨he, hnone⟩
-    · left
-      refine ⟨j, by omega, hj, he, hmatch, fun k hk hkj => ?_⟩
-      by_cases hki : k = i
-      · subst k; exact hn
-      · exact hfirst k (by omega) hkj
-    · right
-      refine ⟨he, fun k hk => ?_⟩
-      by_cases hki : k = i
-      · subst k; exact hn
-      · exact hnone k (by omega)
-  | case3 i h =>
-    have he : i = xs.size := by omega
-    right
-    refine ⟨by simp [he], ?_⟩
-    rintro k hk ⟨hb, _⟩
-    omega
+verify_ts "../thealgorithms/linear_search.ts"
 
-/-- Linear search returns the first JavaScript-equal element, or exactly -1 when none exists. -/
-theorem linearSearch_correct (xs : Array JS.Number) (target : JS.Number) :
-    (∃ i, FirstMatch xs target i ∧ linearSearch xs target = ofNat i) ∨
-    (linearSearch xs target = ofInt (-1) ∧ ∀ i, ¬ Matches xs target i) := by
-  obtain h | h := linearSearchLoop_spec xs target (ofInt (-1)) 0 (Nat.zero_le _)
-  · obtain ⟨i, _, _, he, hm, hf⟩ := h
-    exact Or.inl ⟨i, ⟨hm, fun j hj => hf j (Nat.zero_le _) hj⟩, by
-      simp only [linearSearch, zero_sub_one, he]⟩
-  · exact Or.inr ⟨by simp only [linearSearch, zero_sub_one, h.1],
-      fun i => h.2 i (Nat.zero_le _)⟩
+theorem linearSearch.loop_1.preserved := by
+  simp only [JS.Shallow.SM.ForStep, linearSearch.loop_1.cond, linearSearch.loop_1.body, linearSearch.loop_1.update, linearSearch.loop_1.measure, linearSearch.loop_1.frame, linearSearch.loop_1.invariant] at *
+  ts_exec []
+  rename_i hall _ hres habs _ _ _ _ _ hi0 hlt hne
+  refine ⟨⟨⟨habs, by omega, by omega, by omega, by omega, by omega, by omega⟩, ⟨by omega, hres⟩, fun k hk => ?_⟩, by omega⟩
+  rcases (show (k : Int) < s.i ∨ k = s.i.toNat by omega) with h | rfl
+  · exact hall k h
+  · rw [getElem!_pos s.array _ (by omega)]
+    simpa using hne
 
-/-- On JavaScript-sized arrays, -1 is returned exactly when there is no matching element. -/
-theorem linearSearch_notFound_iff {xs : Array JS.Number} (hs : xs.size ≤ 2^32 - 1)
-    (target : JS.Number) :
-    linearSearch xs target = ofInt (-1) ↔ ∀ i, ¬ Matches xs target i := by
-  rcases linearSearch_correct xs target with ⟨i, hm, he⟩ | ⟨he, hn⟩
-  · have hi := hm.1.choose
-    have hne := ofNat_ne_neg_one (i := i) (by omega)
-    constructor
-    · intro hn; exact False.elim (hne (he.symm.trans hn))
-    · intro hn; exact False.elim (hn i hm.1)
-  · simp [he, hn]
+/-- The loop body breaks exactly where the element equals the target, with the index as the result. -/
+theorem linearSearch.loop_1.body_brk (s s' : linearSearch.State) (h : linearSearch.loop_1.body s = .brk none s') :
+    s' = { s with result := s.i } ∧ ∃ h : s.i.toNat < s.array.size, 0 ≤ s.i ∧ JS.Number.equal s.array[s.i.toNat] s.target = true := by
+  unfold linearSearch.loop_1.body at h
+  simp only [ts_model] at h
+  ts_exec []
+  all_goals ts_auto [] []
 
-/-- A successful return identifies exactly the first occurrence, including duplicate inputs. -/
-theorem linearSearch_index_iff {xs : Array JS.Number} (hs : xs.size ≤ 2^32 - 1)
-    (target : JS.Number) {i : Nat} (hi : i < xs.size) :
-    linearSearch xs target = ofNat i ↔ FirstMatch xs target i := by
-  rcases linearSearch_correct xs target with ⟨j, hj, he⟩ | ⟨he, hn⟩
-  · constructor
-    · intro h
-      have hjb := hj.1.choose
-      have hij : j = i := (ofNat_inj (by omega) (by omega)).mp (he.symm.trans h)
-      simpa [hij] using hj
-    · intro h
-      rw [he, firstMatch_unique hj h]
-  · have hne := ofNat_ne_neg_one (i := i) (by omega)
-    constructor
-    · intro h; exact False.elim (hne (h.symm.trans he))
-    · intro h; exact False.elim (hn i h.1)
+theorem linearSearch.ensures_1 := by
+  intro r hr
+  unfold linearSearch at hr
+  simp only [ts_model, linearSearch.body] at *
+  ts_loop linearSearch.loop_1.measure (fun s h => linearSearch.loop_1.exit array target hok_0 s s (linearSearch.loop_1.init array target hok_0 s h)) [linearSearch.loop_1.entry, linearSearch.loop_1.frame, linearSearch.loop_1.invariant, linearSearch.loop_1.cond, linearSearch.loop_1.no_return, ts_model, linearSearch.body]
+  simp only [ts_model] at hr
+  rcases hexit with ⟨⟨⟨rfl, rfl, -⟩, ⟨hi, hres⟩, hall⟩, hc⟩ | ⟨s₀, ⟨⟨rfl, rfl, -⟩, -, hall⟩, -, hb⟩
+  · simp only [id, Option.some.injEq, decide_eq_false_iff_not] at hr hc
+    exact .inl ⟨by omega, fun k hk => hall k (by omega)⟩
+  · obtain ⟨rfl, hlt, hnn, heq⟩ := linearSearch.loop_1.body_brk s₀ _ hb
+    simp only [id, Option.some.injEq] at hr
+    refine .inr ⟨s₀.i.toNat, hlt, ⟨by omega, by rw [getElem!_pos s₀.array _ hlt]; exact heq⟩, fun m hm => hall m (by omega)⟩
 
 end TheAlgorithms

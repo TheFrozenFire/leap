@@ -4,18 +4,16 @@ open JS.Verify.Lib
 
 namespace Sorting.Merge
 
-open JS JS.Logic
+open JS JS.Logic JS.Shallow
 
-/-- The deep `mergeSort` returns a sorted permutation of its input when no element is NaN, preserving the input object exactly when it has at most one element. -/
-theorem mergeSort_sorts {s : State} {menv : EnvLoc} {msL sortedL fromL mergeL xsL : Loc} {xs : Array JS.Number}
-    (hw : World s) (henv : MergeSortEnv s menv msL sortedL fromL mergeL) (ha : DenseNumbers s xsL xs) (hn : NoNaN xs) :
-    ∃ k₀ out s' ys, (∀ k, k₀ ≤ k → run (callFunction k (.object msL) .undefined [.object xsL]) s =
-        (.ok (.object out), s')) ∧
-      DenseNumbers s' out ys ∧ Sorted ys ∧ ys.toList.Perm xs.toList ∧
-      (xs.size ≤ 1 → out = xsL) ∧ (1 < xs.size → s.objs.size ≤ out) ∧ World s' ∧ Extends s s' := by
-  obtain ⟨k₀, out, s', hk, hd, ⟨h1, h2⟩, hw', hx⟩ := mergeSort_call hw henv ha
-  obtain ⟨hp, hs⟩ := mergeSort_spec xs
-  exact ⟨k₀, out, s', mergeSort xs, hk, hd, (isSorted_sorted _).mp (hs (noNaN_iff.mpr hn)), hp, h1,
-    fun h => h2 (by omega), hw', hx⟩
+/-- A call of the deep `mergeSort` on an array of at most `2^32 - 1` elements without NaN returns an array holding a sorted permutation of it. -/
+theorem mergeSort_sorts {realm s : State} {menv : EnvLoc} {fromL sortedL mergeL msL mo xsL : Loc} {xs : Array JS.Number}
+    (hw : World s) (hr : World realm) (hx : Extends realm s) (henv : mergeSort_Env s menv realm fromL sortedL mergeL msL mo)
+    (ha : (Shape.toS xs).Holds s xsL) (hl : realm.objs.size ≤ xsL) (hok : xs.size ≤ 4294967295) (hn : NoNaN xs) :
+    ∃ ys, Sorted ys ∧ ys.toList.Perm xs.toList ∧
+      Total (callFunction · (.object msL) .undefined [.object xsL])
+        (CallPost s realm [] (fun v st' => Ret.rel s [xsL] ys v st')) s := by
+  obtain ⟨r, hm, hp, hs⟩ := mergeSort_spec xs hok
+  exact ⟨r, (isSorted_sorted r).mp (hs (noNaN_bang_iff.mpr hn)), hp, mergeSort_link hm s xsL hw hr hx henv ha hl⟩
 
 end Sorting.Merge
