@@ -79,7 +79,7 @@ theorem _root_.Kernel.Proof.Nbe.TermsWorldExtends.closed {W W' names locals} {be
 /-- The world of an engine satisfying the invariant is closed: the children of its nodes are its nodes. -/
 theorem inv_closed {W G Δ names en} (inv : Inv W G Δ names en) : W.Closed := by
   intro id node entry child member
-  obtain ⟨locals, wf, _, _, sub⟩ := inv.termStore
+  obtain ⟨locals, wf, _, _, sub, _⟩ := inv.termStore
   have stored := sub id node entry
   obtain ⟨expr, read⟩ := wf.reads id node stored
   obtain ⟨n, hn⟩ := Option.isSome_iff_exists.mp (readable_children stored read child member)

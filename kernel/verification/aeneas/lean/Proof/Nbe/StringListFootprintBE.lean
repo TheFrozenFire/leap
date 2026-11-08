@@ -13,7 +13,7 @@ set_option synthInstance.maxSize 1000000000000000
 theorem string_list_footprint_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
     (hnamed : NeedsBE.NamedSpec W names)
-    (hiterator : NeedsBE.StringIteratorSpec) (hnamedfp : NeedsBE.NamedFootprintSpec)
+    (hiterator : NeedsBE.StringIteratorSpec)
     (hcheckfp : NeedsBE.CheckedTypeFootprintSpec W names fs) :
     Contract.string_list_footprint W names (Proof.Core.body fs) := by
   intro check self s out h G Δ original hinv hreading hb hu bound hp hap
@@ -50,7 +50,7 @@ theorem string_list_footprint_body (W : World) (names : verified_arena.Arena env
         cases Result.ok_injective hempty
         rfl
       obtain ⟨⟨char_ty, self2⟩, hnamed2, h⟩ := bind_eq_ok h
-      have pp2 := named_footprint (bound := bound) hnamed hnamedfp hinv (hinv.world.declaredName hch.2) (by rw [he]; exact .nil) hnamed2
+      have pp2 := named_footprint (bound := bound) hnamed hinv (hinv.world.declaredName hch.2) (by rw [he]; exact .nil) hnamed2
       obtain ⟨G2, Δ2, hg2, hf2, hinv2, hs2, hq2⟩ :=
         named_closed (o := o) hnamed hinv (hinv.world.declaredName hch.2) (by rw [he]; exact .nil) hnamed2
       obtain ⟨ch2, hnch⟩ := hq2 char_ty rfl
@@ -58,7 +58,7 @@ theorem string_list_footprint_body (W : World) (names : verified_arena.Arena env
       obtain ⟨zero1, hzero1, h⟩ := bind_eq_ok h
       have hz1 : zero1.val = [0#u32] := by cases Result.ok_injective hzero1; rfl
       obtain ⟨⟨nil1, self3⟩, hnamed3, h⟩ := bind_eq_ok h
-      have pp3 := named_footprint (bound := bound) hnamed hnamedfp hinv2 (hinv2.world.declaredName hni.2) (by rw [hz1]; exact .cons (NeedsBE.zeroLevel_spec W names hinv2) .nil) hnamed3
+      have pp3 := named_footprint (bound := bound) hnamed hinv2 (hinv2.world.declaredName hni.2) (by rw [hz1]; exact .cons (NeedsBE.zeroLevel_spec W names hinv2) .nil) hnamed3
       obtain ⟨G3, Δ3, hg3, hf3, hinv3, hs3, hq3⟩ :=
         named_closed (o := o) hnamed hinv2 (hinv2.world.declaredName hni.2) (by rw [hz1]; exact .cons (NeedsBE.zeroLevel_spec W names hinv2) .nil) hnamed3
       obtain ⟨ni3, hnni⟩ := hq3 nil1 rfl
@@ -69,7 +69,7 @@ theorem string_list_footprint_body (W : World) (names : verified_arena.Arena env
       obtain ⟨zero2, hzero2, h⟩ := bind_eq_ok h
       have hz2 : zero2.val = [0#u32] := by cases Result.ok_injective hzero2; rfl
       obtain ⟨⟨cons1, self4⟩, hnamed4, h⟩ := bind_eq_ok h
-      have pp4 := named_footprint (bound := bound) hnamed hnamedfp hinv3 (hinv3.world.declaredName hco.2) (by rw [hz2]; exact .cons (NeedsBE.zeroLevel_spec W names hinv3) .nil) hnamed4
+      have pp4 := named_footprint (bound := bound) hnamed hinv3 (hinv3.world.declaredName hco.2) (by rw [hz2]; exact .cons (NeedsBE.zeroLevel_spec W names hinv3) .nil) hnamed4
       obtain ⟨G4, Δ4, hg4, hf4, hinv4, hs4, hq4⟩ :=
         named_closed (o := o) hnamed hinv3 (hinv3.world.declaredName hco.2) (by rw [hz2]; exact .cons (NeedsBE.zeroLevel_spec W names hinv3) .nil) hnamed4
       obtain ⟨co4, hnco⟩ := hq4 cons1 rfl
@@ -80,7 +80,7 @@ theorem string_list_footprint_body (W : World) (names : verified_arena.Arena env
       obtain ⟨empty1, hempty1, h⟩ := bind_eq_ok h
       have he1 : empty1.val = [] := by cases Result.ok_injective hempty1; rfl
       obtain ⟨⟨of_nat1, self5⟩, hnamed5, h⟩ := bind_eq_ok h
-      have pp5 := named_footprint (bound := bound) hnamed hnamedfp hinv4 (hinv4.world.declaredName hcn.2) (by rw [he1]; exact .nil) hnamed5
+      have pp5 := named_footprint (bound := bound) hnamed hinv4 (hinv4.world.declaredName hcn.2) (by rw [he1]; exact .nil) hnamed5
       obtain ⟨G5, Δ5, hg5, hf5, hinv5, hs5, hq5⟩ :=
         named_closed (o := o) hnamed hinv4 (hinv4.world.declaredName hcn.2) (by rw [he1]; exact .nil) hnamed5
       obtain ⟨cn5, hncn⟩ := hq5 of_nat1 rfl

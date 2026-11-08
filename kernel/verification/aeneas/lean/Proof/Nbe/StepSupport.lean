@@ -111,7 +111,7 @@ noncomputable def zeroAction : ConvAction := fun self x y => do
     if zy then ok (.inr (.Ok (.Done true), self)) else passAction self x y
   else passAction self x y
 
-theorem zeroAction_spec {W names} (hZero : NeedsBC.NatZeroSpec W names) :
+theorem zeroAction_spec (W : World) (names : verified_arena.Arena env.NameKey) :
     ActionContract W names zeroAction := by
   intro self x y out hc G Δ a b hi hx hy hba hbb hux huy
   unfold zeroAction at hc
@@ -129,6 +129,6 @@ theorem zeroAction_spec {W names} (hZero : NeedsBC.NatZeroSpec W names) :
       intro result hr
       cases hr
       exact fun _ _ _ _ _ _ =>
-        .convNatZero (hZero self view x a hv hx G Δ hi hzx) (hZero self view y b hv hy G Δ hi hzy)
+        .convNatZero (NeedsBC.natZero_spec W names self view x a hv hx G Δ hi hzx) (NeedsBC.natZero_spec W names self view y b hv hy G Δ hi hzy)
 
 end Kernel.Proof.Nbe

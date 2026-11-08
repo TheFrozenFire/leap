@@ -13,9 +13,7 @@ set_option maxHeartbeats 2000000
 /-- Full value typing checks the universes and binder bodies required by each
 value constructor before returning its type. -/
 theorem checked_type_closure_body (W : World) (names : verified_arena.Arena env.NameKey)
-    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
-    (huniv : UniverseConstructorsBT W names) (hsort : SortValueBT W names)
-    (hpush : PushLamTypeBT W names) (hallowed : LevelAllowedBT W names) :
+    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
     Contract.checked_type_closure_call_once W names (Proof.Core.body fs) := by
   intro self v out h G Δ a hinv ha hb hu
   dsimp only [Proof.Core.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFailure.call_once,
@@ -44,7 +42,7 @@ theorem checked_type_closure_body (W : World) (names : verified_arena.Arena env.
       cases Result.ok_injective h
       exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, StoreExtends.refl _, fun _ h => by cases h⟩
     | true =>
-      have hal := hallowed self _ G Δ _ hinv hl hallow
+      have hal := levelAllowed_of_invBT W names self _ G Δ _ hinv hl hallow
       obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := ih.value_type self v out h G Δ _ hinv ha0 hb hu
       refine ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun t ht => ?_⟩
       obtain ⟨T, hT, hsc, hut, hat⟩ := hq1 t ht
@@ -177,9 +175,9 @@ theorem checked_type_closure_body (W : World) (names : verified_arena.Arena env.
               rw [hg4.valBT hD]; exact huD'
             have hue4 : (G4.handles.env env).Refines (G.handles.val v) := by
               rw [hg04.envBT henv]; exact hrefenv
-            obtain ⟨G5, Δ5, hg5, hf5, hi5, hs5, hq5⟩ := hpush en4 d env body t en5 G4 Δ4 D σ hc5 hi4
+            obtain ⟨G5, Δ5, hg5, hf5, hi5, hs5, hq5⟩ := pushLamType_of_invBT W names en4 d env body t en5 G4 Δ4 D σ hc5 hi4
               (hD.mono hs4) (henv.mono hs04) (hscD _ (hf04.depth ▸ hb)) (hf04.depth ▸ hb)
-              (huD4 _ (LocalOrigin.allows_frameBT hu hf04)) (hue4 _ (LocalOrigin.allows_frameBT hu hf04)) (by rw [hf04.termLocals]; exact (hinv.termScopes.closures v _ hv hu).2)
+              (huD4 _ (LocalOrigin.allows_frameBT hu hf04)) (hue4 _ (LocalOrigin.allows_frameBT hu hf04)) (by rw [hf04.termLocals]; exact (hinv.termScopes.closures v _ hv hu).2) (hinv.termRoots.slots v _ hv).2
             obtain ⟨T, hT, hscT, hut, hat⟩ := hq5 t rfl
             have he := hat.here hi5.current
               (LocalOrigin.Refines.join (LocalOrigin.Refines.join huD4 hue4)
@@ -276,11 +274,11 @@ theorem checked_type_closure_body (W : World) (names : verified_arena.Arena env.
               exact .vPiFull (hdt Δ'' hc ho hp hscope) (hsort Δ'' hc ho hp hscope)
                 (hdom Δ'' hc ho hp hscope) hfσ hfD hbody hbs
             obtain ⟨⟨l, u'⟩, hc5, h⟩ := bind_eq_ok h
-            obtain ⟨hi5, hs5, hlu⟩ := huniv.2 en4 l1 l2 l u' G4 Δ4 u1 u2 hc5 hi4
+            obtain ⟨hi5, hs5, hlu⟩ := (universeConstructors_of_invBT W names).2 en4 l1 l2 l u' G4 Δ4 u1 u2 hc5 hi4
               (hs4.lvl (hs3.lvl hlu1)) hlu2
             obtain ⟨⟨t, en6⟩, hc6, h⟩ := bind_eq_ok h
             cases Result.ok_injective h
-            obtain ⟨G6, Δ6, hg6, hf6, hi6, hs6, hq6⟩ := hsort _ l t en6 G4 Δ4 _ hc6 hi5 hlu
+            obtain ⟨G6, Δ6, hg6, hf6, hi6, hs6, hq6⟩ := sortValue_of_invBT W names _ l t en6 G4 Δ4 _ hc6 hi5 hlu
             obtain ⟨T, hT, hscT, hut, hat⟩ := hq6 t rfl
             have he := hat.here hi6.current trivial
             subst T
@@ -349,10 +347,10 @@ theorem checked_type_closure_body (W : World) (names : verified_arena.Arena env.
             have hsort := (hatu1.grow hg3.locals).frameBT hf3
             exact .vLamTypeFull (hdt Δ'' hc ho hp hscope) (hsort Δ'' hc ho hp hscope) hfD hfσ hinst hbt hbs
           obtain ⟨⟨l, u'⟩, hc4, h⟩ := bind_eq_ok h
-          obtain ⟨hi4, hs4, hlu⟩ := huniv.2 en3 l1 l2 l u' G3 Δ3 u1 u2 hc4 hi3 (hs3.lvl hlu1) hlu2
+          obtain ⟨hi4, hs4, hlu⟩ := (universeConstructors_of_invBT W names).2 en3 l1 l2 l u' G3 Δ3 u1 u2 hc4 hi3 (hs3.lvl hlu1) hlu2
           obtain ⟨⟨t, en5⟩, hc5, h⟩ := bind_eq_ok h
           cases Result.ok_injective h
-          obtain ⟨G5, Δ5, hg5, hf5, hi5, hs5, hq5⟩ := hsort _ l t en5 G3 Δ3 _ hc5 hi4 hlu
+          obtain ⟨G5, Δ5, hg5, hf5, hi5, hs5, hq5⟩ := sortValue_of_invBT W names _ l t en5 G3 Δ3 _ hc5 hi4 hlu
           obtain ⟨T, hT, hscT, hut, hat⟩ := hq5 t rfl
           have he := hat.here hi5.current trivial
           subst T

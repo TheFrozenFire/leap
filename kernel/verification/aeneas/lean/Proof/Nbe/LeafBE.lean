@@ -42,9 +42,8 @@ theorem leaf_hit_value {W names G Δ self σ e subst key v}
 /-- Leaf evaluation supplies its semantic result and footprint under the term-store index bound. -/
 theorem eval_leaf_result (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
-    (hbound : NeedsBE.TermIndexBelowMax W)
     (himport : NeedsBE.ImportLevelSpec W names) (hsubst : NeedsBE.SubstLevelSpec W names)
-    (hsort : NeedsBE.SortSpec W names) (hlevels : NeedsBE.ConstLevelsSpec W names)
+    (hlevels : NeedsBE.ConstLevelsSpec W names)
     (hsubstList : NeedsBE.SubstListSpec W names) (hconstant : NeedsBE.ConstantSpec W names)
     (hliteral : NeedsBE.LiteralSpec W names)
     self env e out (h : Proof.Core.eval_leaf (Proof.Core.body fs) self env e = ok out)
@@ -66,7 +65,7 @@ theorem eval_leaf_result (W : World) (names : verified_arena.Arena env.NameKey)
   obtain ⟨view, hv, h⟩ := bind_eq_ok h
   obtain ⟨node, hnode, h⟩ := bind_eq_ok h
   have hn := hinv.world.terms view e node hv hnode
-  have heBound := hbound e node hn
+  have heBound := NeedsBE.termIndexBelowMax_of_inv hinv e node hn
   cases node with
   | Free i =>
     obtain ⟨G', Δ', hg, hf, hinv', hx, hq⟩ := ih.local self i out h G Δ hinv
@@ -99,7 +98,7 @@ theorem eval_leaf_result (W : World) (names : verified_arena.Arena env.NameKey)
       obtain ⟨⟨l1, self1⟩, h1, h⟩ := bind_eq_ok h
       obtain ⟨⟨l2, self2⟩, h2, h⟩ := bind_eq_ok h
       obtain ⟨⟨v, self3⟩, h3, h⟩ := bind_eq_ok h
-      have hpost := build_sort_leaf himport hsubst hsort hinv hσ hn h1 h2 h3
+      have hpost := build_sort_leaf himport hsubst hinv hσ hn h1 h2 h3
       obtain ⟨i, hi, h⟩ := bind_eq_ok h
       obtain ⟨storage, hstorage, h⟩ := bind_eq_ok h
       obtain ⟨base, hbase, h⟩ := bind_eq_ok h
@@ -156,13 +155,12 @@ theorem eval_leaf_result (W : World) (names : verified_arena.Arena env.NameKey)
 /-- Leaf evaluation meets its complete contract under the named store obligations. -/
 theorem eval_leaf_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
-    (hbound : NeedsBE.TermIndexBelowMax W)
     (himport : NeedsBE.ImportLevelSpec W names) (hsubst : NeedsBE.SubstLevelSpec W names)
-    (hsort : NeedsBE.SortSpec W names) (hlevels : NeedsBE.ConstLevelsSpec W names)
+    (hlevels : NeedsBE.ConstLevelsSpec W names)
     (hsubstList : NeedsBE.SubstListSpec W names) (hconstant : NeedsBE.ConstantSpec W names)
     (hliteral : NeedsBE.LiteralSpec W names) :
     Contract.eval_leaf W names (Proof.Core.body fs) := by
-  have h := eval_leaf_result W names fs ih hbound himport hsubst hsort hlevels hsubstList hconstant hliteral
+  have h := eval_leaf_result W names fs ih himport hsubst hlevels hsubstList hconstant hliteral
   exact ⟨fun self env e out hc G Δ σ hi he hb hu ht => (h self env e out hc G Δ σ hi he hb hu ht).1,
     fun self env e out hc G Δ σ hi he hb hu ht => (h self env e out hc G Δ σ hi he hb hu ht).2⟩
 

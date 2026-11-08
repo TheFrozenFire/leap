@@ -194,7 +194,6 @@ noncomputable def projectionNamedBT (fs : Proof.Core.Functions) (self : nbe.Engi
 
 /-- Structure-name, declaration-shape, arity, and telescope checks establish projection typing. -/
 theorem projectionNamed_specBT {W names fs} (ih : CoreSpec W names fs)
-    (hargs : NeutralArgsBT W names)
     {self view s st n i check val sn ls sp out G Δ S us cls es key o}
     (h : projectionNamedBT fs self view s st n i check val sn ls sp = ok out)
     (hi : Inv W G Δ names self) (hview : nbe.Engine.view self = ok view)
@@ -288,7 +287,7 @@ theorem projectionNamed_specBT {W names fs} (ih : CoreSpec W names fs)
                 obtain ⟨T, hT, hscT, hot, hatT⟩ := hq2 t rfl
                 obtain ⟨view2, hv2, h⟩ := bind_eq_ok h
                 obtain ⟨args, ha, h⟩ := bind_eq_ok h
-                obtain ⟨As, hAs, hreads⟩ := hargs en2 view2 val (.Const n ls cls) sp es args G2 Δ2 hv2 ha hi2
+                obtain ⟨As, hAs, hreads⟩ := neutralArgs_of_invBT W names en2 view2 val (.Const n ls cls) sp es args G2 Δ2 hv2 ha hi2
                   (hs02.vals _ _ hslot) (hes.mono hs02)
                 have hAsLen : As.length = params.val + indices.val := by
                   have hesLen := appArgs_lengthBT hAs
@@ -339,7 +338,7 @@ theorem Derives.projType_whnfBT {W Δ g S T U n i D}
 constructor parameters and fields at the requested checking grade. -/
 theorem projection_type_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
-    (hargs : NeutralArgsBT W names) :
+    :
     Contract.projection_type W names (Proof.Core.body fs) := by
   intro self s st n i check out h G Δ S T hi hS hT hbS hbT huS huT
   dsimp only [Proof.Core.projection_type, Proof.Core.body] at h
@@ -378,7 +377,7 @@ theorem projection_type_body (W : World) (names : verified_arena.Arena env.NameK
           exact LocalOrigin.Refines.join_left _ _
         have hov' : (G1.handles.val v).Refines o := hov.trans (LocalOrigin.Refines.join_right huS huT)
         change projectionNamedBT fs en1 view' s st n i check v sn ls sp = ok out at h
-        obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ := projectionNamed_specBT ih hargs (key := key) (o := o) h hi1 hvw'
+        obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ := projectionNamed_specBT ih (key := key) (o := o) h hi1 hvw'
           hv hnm hls hes (hS.mono hs1) (fun _ hk => hk.1) (fun k hk => hscV k hk.2)
           hos hov' ⟨hf1.depth ▸ hbS, hf1.depth ▸ hbT⟩ (LocalOrigin.allows_frameBT hu hf1)
         have hwhnf := (((hatV.restrict (LocalOrigin.Refines.join_right huS huT)).grow hg2.locals)).frameBT hf2

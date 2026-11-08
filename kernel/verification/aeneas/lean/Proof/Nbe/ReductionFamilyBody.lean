@@ -1,5 +1,6 @@
 import Proof.Nbe.ReductionFamily
 import Proof.Nbe.ReductionStep
+import Proof.Nbe.LevelListEquality
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -10,8 +11,7 @@ set_option maxHeartbeats 2000000
 
 /-- The same-family body checks equal heads, universes and every argument. -/
 theorem same_family_instance_body (W : World) (names : verified_arena.Arena env.NameKey)
-    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
-    (hlevels : NeedsBR.LevelsEqSpec W names) :
+    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
     Contract.same_family_instance W names (Proof.Core.body fs) := by
   intro self actual expected out h G Δ A E hinv hA hE hbA hbE huA huE
   have hoA := LocalOrigin.Refines.join_left (G.handles.val actual) (G.handles.val expected)
@@ -110,7 +110,7 @@ theorem same_family_instance_body (W : World) (names : verified_arena.Arena env.
                   have hlen : la = le := UScalar.eq_of_val_eq (by simpa using hlen)
                   obtain ⟨⟨ble, en3⟩, hlv, h⟩ := bind_eq_ok h
                   obtain ⟨G3, Δ3, hg3, hfg3, hinv3, hx3, hq3⟩ :=
-                    hlevels en2 al el _ hlv G2 Δ2 _ _ hinv2 (hx2.lvls hla) hle
+                    NeedsBR.levelsEq_spec W names en2 al el _ hlv G2 Δ2 _ _ hinv2 (hx2.lvls hla) hle
                   dsimp! at h
                   split at h
                   · rename_i htrue

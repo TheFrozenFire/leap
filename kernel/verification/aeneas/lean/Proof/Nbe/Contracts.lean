@@ -172,7 +172,7 @@ structure Inv (W : World) (G : Ghost) (Δ : Ctx) (names : verified_arena.Arena e
 /-- A constant node's structural name is present in the engine's environment. -/
 theorem Inv.constName {W G Δ names en e n us} (inv : Inv W G Δ names en)
     (node : W.node e = some (.Const n us)) : ∃ nm, Spec.CNameReads en.env n nm := by
-  obtain ⟨assignment, valid, _, _, source⟩ := inv.termStore
+  obtain ⟨assignment, valid, _, _, source, _⟩ := inv.termStore
   have stored := source e _ node
   obtain ⟨expr, read⟩ := valid.reads e _ stored
   obtain ⟨actual, raw, read⟩ := Terms.exprReads_node read
@@ -184,7 +184,7 @@ theorem Inv.constName {W G Δ names en e n us} (inv : Inv W G Δ names en)
 /-- A projection node's structural name is present in the engine's environment. -/
 theorem Inv.projName {W G Δ names en e n i a} (inv : Inv W G Δ names en)
     (node : W.node e = some (.Proj n i a)) : ∃ nm, Spec.CNameReads en.env n nm := by
-  obtain ⟨assignment, valid, _, _, source⟩ := inv.termStore
+  obtain ⟨assignment, valid, _, _, source, _⟩ := inv.termStore
   have stored := source e _ node
   obtain ⟨expr, read⟩ := valid.reads e _ stored
   obtain ⟨actual, raw, read⟩ := Terms.exprReads_node read

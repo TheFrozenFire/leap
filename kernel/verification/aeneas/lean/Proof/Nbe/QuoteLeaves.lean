@@ -34,7 +34,7 @@ theorem quote_continuation_str (W : World) (names : verified_arena.Arena env.Nam
     quote_reduce call
     cases Result.ok_injective call
     obtain ⟨str, node⟩ := inv.store.strings v e slot
-    have stored := inv.termStore.choose_spec.2.2.2 e _ node
+    have stored := inv.termStore.choose_spec.2.2.2.1 e _ node
     have storedRead : Spec.ExprReads self.t self.env (Spec.localTypes context) e
         (.lit (.strVal (alloc.sync.Arc.deref str))) := .str stored
     exact ⟨W, .refl W self.t self.env, ⟨rfl, List.prefix_rfl, List.prefix_rfl, rfl⟩,

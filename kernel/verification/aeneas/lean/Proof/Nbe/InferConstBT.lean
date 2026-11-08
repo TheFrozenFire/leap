@@ -9,7 +9,7 @@ set_option maxHeartbeats 2000000
 
 /-- Constant-cache hits recheck safety and universes when the checking scope
 changes, and then replace the stamp while retaining the cached declaration type. -/
-theorem inferConstHit_specBT {W names} (hcheck : CheckConstantBT W names)
+theorem inferConstHit_specBT {W names}
     {self check e n tus key t l old out G Δ σ subst}
     (h : inferConstHitBT self check n key (t, l, old) = ok out) (hi : Inv W G Δ names self)
     (hn : W.node e = some (.Const n tus))
@@ -48,7 +48,7 @@ theorem inferConstHit_specBT {W names} (hcheck : CheckConstantBT W names)
       else ok (core.result.Result.Ok t, self)) = ok out at h
     split at h
     · obtain ⟨⟨r, en⟩, hc, h⟩ := bind_eq_ok h
-      obtain ⟨hen, hchecked⟩ := hcheck self n l _ hc G Δ (us.map fun u φ => u (σ.subst φ)) hi hl
+      obtain ⟨hen, hchecked⟩ := checkConstant_of_invBT W names self n l _ hc G Δ (us.map fun u φ => u (σ.subst φ)) hi hl
       change en = self at hen
       subst en
       cases r with
@@ -74,8 +74,7 @@ theorem inferConstHit_specBT {W names} (hcheck : CheckConstantBT W names)
 /-- Constant inference indexes its cache by the environment's universe
 substitution, revalidates checked hits, and populates base-term misses. -/
 theorem inferConst_specBT {W names fs} (ih : CoreSpec W names fs)
-    (hlevels : ConstLevelsBT W names) (hsubst : SubstListBT W names) (hcheck : CheckConstantBT W names)
-    (hbound : NeedsBE.TermIndexBelowMax W)
+    (hlevels : ConstLevelsBT W names) (hsubst : SubstListBT W names)
     {self check env e n tus out G Δ σ}
     (h : inferConstBranchBT fs self check env e n = ok out) (hi : Inv W G Δ names self)
     (hn : W.node e = some (.Const n tus)) (he : EnvRep (Rd.ofEngine names self) env σ)
@@ -108,16 +107,16 @@ theorem inferConst_specBT {W names fs} (ih : CoreSpec W names fs)
   have hresult : EnginePost W names G Δ self out (fun Δ' G' =>
       ValOut σ.Below .independent (fun Δ'' T => InferD W Δ'' (if check then .full else .io) σ e T) Δ' G') := by
     cases entry with
-    | none => exact inferConstMiss_specBT ih hlevels hsubst hcheck h hi hn he hsub hp
+    | none => exact inferConstMiss_specBT ih hlevels hsubst h hi hn he hsub hp
     | some pair =>
       rcases pair with ⟨t, l, stamp⟩
-      have hne := packed_nonemptyBT (hbound e _ hn) hp
+      have hne := packed_nonemptyBT (NeedsBE.termIndexBelowMax_of_inv hi e _ hn) hp
       have hentry' := table_getBT hentry hne
       obtain ⟨subst', e', n', tus', us, f, T, hk, hsub', hn', ha, hl, ht, hsc, ho, hct, hev⟩ :=
         hi.cache.constInfer key t l stamp hentry'
       obtain ⟨hs, heq⟩ := pack_inj ((pack_val hp).symm.trans hk)
       subst subst' e'
-      exact inferConstHit_specBT hcheck h hi hn hsub hp ⟨n', tus', us, f, T, hsub', hn', ha, hl, ht, hsc, ho, hct, hev⟩
+      exact inferConstHit_specBT h hi hn hsub hp ⟨n', tus', us, f, T, hsub', hn', ha, hl, ht, hsc, ho, hct, hev⟩
   obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := hresult
   refine ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun t ht => ?_⟩
   obtain ⟨T, hT, hsc, ho, hat⟩ := hq1 t ht

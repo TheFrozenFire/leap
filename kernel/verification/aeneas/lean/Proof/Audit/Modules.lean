@@ -644,6 +644,7 @@ import Proof.Nbe.Bodies
 import Proof.Nbe.Bridge
 import Proof.Nbe.Cache
 import Proof.Nbe.CheckArgumentBT
+import Proof.Nbe.CheckConstantBT
 import Proof.Nbe.ClassCacheObstruction
 import Proof.Nbe.ClassGate
 import Proof.Nbe.Code
@@ -701,6 +702,7 @@ import Proof.Nbe.FrameGrowth
 import Proof.Nbe.Fresh
 import Proof.Nbe.GrowLocalsBE
 import Proof.Nbe.GuardBE
+import Proof.Nbe.HeadComparisonBC
 import Proof.Nbe.IORel
 import Proof.Nbe.InferAppsBT
 import Proof.Nbe.InferBT
@@ -734,6 +736,7 @@ import Proof.Nbe.LeafSentinelBE
 import Proof.Nbe.LeafValueBE
 import Proof.Nbe.LetFootprintBE
 import Proof.Nbe.LetLoopFootprintBE
+import Proof.Nbe.LevelListEquality
 import Proof.Nbe.LevelPrimitives
 import Proof.Nbe.LevelSupport
 import Proof.Nbe.LocalBE
@@ -781,6 +784,10 @@ import Proof.Nbe.ProjectionSupportBT
 import Proof.Nbe.ProjectionTypeBT
 import Proof.Nbe.ProofIrrelevance
 import Proof.Nbe.Provenance
+import Proof.Nbe.ProvenanceCases
+import Proof.Nbe.ProvenanceCodomain
+import Proof.Nbe.ProvenanceEta
+import Proof.Nbe.ProvenanceProj
 import Proof.Nbe.QuoteBinder
 import Proof.Nbe.QuoteBinders
 import Proof.Nbe.QuoteBodies
@@ -858,6 +865,8 @@ import Proof.Nbe.SemanticViews
 import Proof.Nbe.Signature
 import Proof.Nbe.SignatureSupport
 import Proof.Nbe.Sized
+import Proof.Nbe.SizedInversion
+import Proof.Nbe.SortPrimitiveBE
 import Proof.Nbe.SpineCollect
 import Proof.Nbe.SpineCollectSupport
 import Proof.Nbe.SpineDispatch
@@ -884,6 +893,8 @@ import Proof.Nbe.TableClearable
 import Proof.Nbe.TelescopeClosure
 import Proof.Nbe.TelescopeSignature
 import Proof.Nbe.TermGateBE
+import Proof.Nbe.TermMaskBC
+import Proof.Nbe.TermMetadataBE
 import Proof.Nbe.TermRootDefs
 import Proof.Nbe.TermRoots
 import Proof.Nbe.TermScope

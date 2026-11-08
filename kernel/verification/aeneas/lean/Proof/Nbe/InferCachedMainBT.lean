@@ -10,7 +10,7 @@ set_option maxHeartbeats 2000000
 /-- Compound inference normalizes its cache key, replays compatible entries,
 and records successful guarded inference at the selected checking stamp. -/
 theorem inferCached_specBT {W names fs} (ih : CoreSpec W names fs)
-    (hkey : KeyEnvBT W names) (hfree : HasFreeBT W names)
+    (hkey : KeyEnvBT W names)
     (hscope : ScopeIndependentInferBT W names) (hagree : InferAgreementBT W)
     {self check env view out G Δ σ} {e : Std.U32} (hbound : e.val < U32.max)
     (h : inferCachedBranchBT fs self check env e view = ok out) (hi : Inv W G Δ names self)
@@ -33,7 +33,7 @@ theorem inferCached_specBT {W names fs} (ih : CoreSpec W names fs)
       | .inr out => ok out
     | .inr err => ok err) = ok out at h
   obtain ⟨b, hhas, h⟩ := bind_eq_ok h
-  have hnofree := hfree self view e b G Δ hv hhas hi hterms
+  have hnofree := hasFree_of_invBT W names self view e b G Δ hv hhas hi hterms
   obtain ⟨phase, hphase, h⟩ := bind_eq_ok h
   have hpost := inferKey_specBT hkey hphase hi he hb hu
   cases phase with

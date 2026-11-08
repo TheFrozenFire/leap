@@ -38,7 +38,8 @@ theorem inv_withTerms {W G Δ names} {en : nbe.Engine} {t' : term.Terms} {locals
     (nodes : arenaData en.t.scope.nodes <+: arenaData t'.scope.nodes)
     (metas : arenaData en.t.scope.meta <+: arenaData t'.scope.meta)
     (levels : arenaData en.t.u.levels <+: arenaData t'.u.levels)
-    (hw : Terms.TermsWF t' en.env locals) :
+    (hw : Terms.TermsWF t' en.env locals)
+    (bound : (arenaData t'.scope.nodes).length ≤ U32.max) :
     TermsWorldExtends W (worldWithTerms W en t') en.t t' en.env ∧
       Inv (worldWithTerms W en t') G Δ names {en with t := t'} := by
   have roots := h.termRoots
@@ -47,7 +48,7 @@ theorem inv_withTerms {W G Δ names} {en : nbe.Engine} {t' : term.Terms} {locals
     ⟨arenaExtends_of_prefix nodes, arenaExtends_of_prefix levels, .refl _⟩
   have nodeRead : ∀ id node, W.node id = some node → (worldWithTerms W en t').node id = some node := by
     intro id node hn
-    exact growth.nodes _ _ (h.termStore.choose_spec.2.2.2 id node hn)
+    exact growth.nodes _ _ (h.termStore.choose_spec.2.2.2.1 id node hn)
   have levelRead : ∀ j u, W.level j = some u → (worldWithTerms W en t').level j = some u := by
     intro j u hj
     obtain ⟨u', hr, rfl⟩ := h.world.levels j u hj
@@ -115,6 +116,6 @@ theorem inv_withTerms {W G Δ names} {en : nbe.Engine} {t' : term.Terms} {locals
       obtain ⟨str, old⟩ := h.store.strings v e slot
       exact ⟨str, nodeRead _ _ old⟩
     · exact ⟨locals, hw, h.termStore.choose_spec.2.1.trans nodes,
-        h.termStore.choose_spec.2.2.1.trans metas, fun _ _ hn => hn⟩
+        h.termStore.choose_spec.2.2.1.trans metas, (fun _ _ hn => hn), bound⟩
 
 end Kernel.Proof.Inductive

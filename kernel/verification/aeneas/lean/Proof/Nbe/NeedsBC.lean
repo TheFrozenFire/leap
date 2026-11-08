@@ -1,5 +1,6 @@
 import Proof.Nbe.Contracts
 import Proof.Nbe.GuardBE
+import Proof.Nbe.ReductionSpines
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -263,5 +264,70 @@ def SameHeadGeneralSpec (W : World) (names : verified_arena.Arena env.NameKey) :
       ReadsVal (Rd.ofEngine names self) y b → G.UsableVal Δ x → G.UsableVal Δ y →
       EnginePost W names G Δ self (.Ok same, en) (fun _ _ _ r => r = true →
         ∃ hx ex hy ey, a = .neutral hx ex ∧ b = .neutral hy ey ∧ SameHead hx hy)
+
+/-- The generated zero test recognizes a literal zero or the known zero constructor. -/
+theorem natZero_spec (W : World) (names : verified_arena.Arena env.NameKey) :
+    NatZeroSpec W names := by
+  intro self view v a hv hr G Δ hi hz
+  cases Result.ok_injective hv
+  cases hr with
+  | neutral hs hh hsp =>
+    obtain ⟨view, hv, hval⟩ := engine_view_val hs
+    cases Result.ok_injective hv
+    unfold nbe.View.nat_zero at hz
+    rw [hval] at hz
+    simp only [bind_ok] at hz
+    cases hh with
+    | rigid => simp at hz
+    | loc => simp at hz
+    | @const n l c us hn hl =>
+      dsimp! at hz
+      cases hsp with
+      | nil =>
+        split at hz
+        · cases c <;> try { have hbad : (false : Bool) = true := Result.ok_injective hz; cases hbad }
+          change core.option.Option.Insts.CoreCmpPartialEqOption.eq core.cmp.PartialEqU32
+            (some n) self.known.nat_zero = ok true at hz
+          cases hk : self.known.nat_zero with
+          | none => simp [hk, core.option.Option.Insts.CoreCmpPartialEqOption.eq] at hz
+          | some z =>
+            simp only [hk, core.option.Option.Insts.CoreCmpPartialEqOption.eq,
+              core.cmp.impls.PartialEqU32.eq, Result.ok.injEq, decide_eq_true_eq] at hz
+            subst z
+            simpa only [NatZero, hi.world.known] using hk
+        · simp at hz
+      | @snoc sp node es e hne hn hs he =>
+        repeat' split at hz <;> simp_all only [Result.ok.injEq, Bool.false_eq_true]
+        all_goals exact False.elim (hne (by apply UScalar.eq_of_val_eq; rfl))
+  | nat hs hn =>
+    obtain ⟨view, hv, hval⟩ := engine_view_val hs
+    cases Result.ok_injective hv
+    unfold nbe.View.nat_zero at hz
+    rw [hval] at hz
+    simp only [bind_ok, lift] at hz
+    obtain ⟨_, hindex, hz⟩ := bind_eq_ok hz
+    have hindex' := vec_index hindex
+    rw [U32.cast_Usize_val_eq] at hindex'
+    obtain ⟨b, hb, rfl⟩ := hn
+    rw [hb] at hindex'
+    cases hindex'
+    simpa [NatZero, lift, bind_ok,
+      num_bigint.biguint.BigUint.Insts.Num_traitsIdentitiesZero.is_zero] using hz
+  | lam hs | pi hs | lamType hs | sort hs | str hs | unused hs =>
+    obtain ⟨view, hv, hval⟩ := engine_view_val hs
+    cases Result.ok_injective hv
+    simp [nbe.View.nat_zero, hval] at hz
+
+/-- Spine readings and coherent origins certify the generated argument reader. -/
+theorem neutralArguments_spec (W : World) (names : verified_arena.Arena env.NameKey) :
+    NeutralArgumentsSpec W names := by
+  intro self v rh sp ch es args hv hr ha G Δ key o hi hb ho
+  cases hr with
+  | neutral hv' hh hs =>
+    rw [hv] at hv'
+    cases Option.some.inj hv'
+    obtain ⟨vs, hes, hargs⟩ := args_in_spec hi.handles hs
+      ((hi.handles.part (.neutral hv)).trans ho) (fun k hk => (hb k hk).2) ha
+    exact ⟨vs, hes ▸ appArgs_appElims vs, hargs⟩
 
 end Kernel.Proof.Nbe.NeedsBC
