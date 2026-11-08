@@ -4,6 +4,7 @@ import Proof.Nbe.ApplyBE
 import Proof.Nbe.ApplyFootprintBE
 import Proof.Nbe.Bodies
 import Proof.Nbe.CheckArgumentBT
+import Proof.Nbe.ConstantPrimitiveBE
 import Proof.Nbe.Cold
 import Proof.Nbe.CompoundFootprintBE
 import Proof.Nbe.Congruent
@@ -179,7 +180,6 @@ structure CoreObligations (names : verified_arena.Arena env.NameKey) : Prop wher
   beSubstLevel : ∀ W, NeedsBE.SubstLevelSpec W names
   beConstLevels : ∀ W, NeedsBE.ConstLevelsSpec W names
   beSubstList : ∀ W, NeedsBE.SubstListSpec W names
-  beConstant : ∀ W, NeedsBE.ConstantSpec W names
   beLiteral : ∀ W, NeedsBE.LiteralSpec W names
   beKeyEnv : ∀ W, NeedsBE.KeyEnvSpec W names
   beKeyEnvPrefix : ∀ W, NeedsBE.KeyEnvPrefixSpec W names
@@ -265,7 +265,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     string_constructor_body W names fs ih (h.beNamed W),
     apply_body W names fs ih (NeedsBE.nat_spec W names) (h.beNeutralApp W),
     eval_body W names fs ih,
-    eval_leaf_body W names fs ih (h.beImportLevel W) (h.beSubstLevel W) (h.beConstLevels W) (h.beSubstList W) (h.beConstant W) (h.beLiteral W),
+    eval_leaf_body W names fs ih (h.beImportLevel W) (h.beSubstLevel W) (h.beConstLevels W) (h.beSubstList W) (NeedsBE.constant_spec W names) (h.beLiteral W),
     local_body W names fs ih,
     eval_memo_body W names fs ih (h.beKeyEnv W) (h.beKeyEnvPrefix W),
     eval_memo_closure_1_body W names fs ih,
@@ -339,13 +339,13 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     major_premise_body W names fs ih,
     major_premise_loop_body W names fs ih,
     iota_body W names fs ih (h.brLeadingArgs W) (h.brNatConstructor W) (h.brSubstRoot W) (h.brRuleSyntax W) (applyMany_of_core ih) (applyElims_of_core ih),
-    structure_eta_body W names fs ih (NeedsBR.constant_of_constant (h.beConstant W)) (applyMany_of_core ih) (h.brConstructorFieldsBound W valid),
+    structure_eta_body W names fs ih (NeedsBR.constant_of_constant (NeedsBE.constant_spec W names)) (applyMany_of_core ih) (h.brConstructorFieldsBound W valid),
     structure_eta_loop_body W names fs ih,
     proof_only_structure_body W names fs ih,
     proof_only_structure_loop_body W names fs ih,
     fields_are_proofs_body W names fs ih,
     fields_are_proofs_closure_body W names fs ih,
-    k_constructor_body W names fs ih (NeedsBR.constant_of_constant (h.beConstant W)) (applyMany_of_core ih),
+    k_constructor_body W names fs ih (NeedsBR.constant_of_constant (NeedsBE.constant_spec W names)) (applyMany_of_core ih),
     unfold_body W names fs ih (applyElims_of_core ih),
     definition_body W names fs ih (h.brSubstRoot W) (h.brDefinitionSyntax W),
     native_arithmetic_body W names fs ih (NeedsBR.nat_of_nat (NeedsBE.nat_spec W names)) (NeedsBR.namedEmpty_of_named (h.beNamed W)) (h.brShiftRight),
