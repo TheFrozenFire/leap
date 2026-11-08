@@ -10,18 +10,21 @@ use crate::name::Name;
 use crate::syntax::Syntax;
 
 pub mod dev;
+mod eqn_types;
 mod eqns;
 mod args_packer;
 mod fixed_params;
 mod guess_lex;
 mod match_eqs;
 mod matcher_app;
+mod nested_proofs;
 mod inhabitant;
 mod pprod;
 mod smart_unfolding;
 mod structural;
 pub(super) mod termination;
 mod wf;
+mod wf_preprocess;
 mod util;
 
 pub use matcher_app::MatcherApp;
@@ -108,7 +111,7 @@ impl<C: Core> Elab<C> {
                 if !p.termination.is_none() {
                     return err(format!("unused termination hints, function {} is not recursive", self.m.st_ref().names.display(p.name)));
                 }
-                if let Some(e) = self.add_non_rec(p, target, &[])? {
+                if let Some(e) = self.add_non_rec(p, target, &[], true)? {
                     out = Some(e);
                 }
             } else if clique.iter().any(|p| p.modifiers.unsafe_) {
@@ -162,41 +165,55 @@ impl<C: Core> Elab<C> {
         let mut out = None;
         let nr = self.structural_non_rec(clique, measures)?;
         for p in nr.preds {
-            if let Some(e) = self.add_non_rec(p, target, &nr.heights)? {
+            if let Some(e) = self.add_non_rec(p, target, &nr.heights, true)? {
                 out = Some(e);
             }
         }
         for (p, &pos) in clique.iter().zip(&nr.rec_arg_pos) {
-            let p = p.clone();
-            if self.m.is_prop(p.ty) {
+            if p.kind == DeclKind::Theorem || self.m.is_prop(p.ty) {
                 continue;
             }
+            let mut p = p.clone();
+            p.value = self.abstract_nested_proofs_pre_def(&p, true)?;
             let su = self.smart_unfolding_pre_def(&p, pos)?;
-            self.add_non_rec(su, target, &nr.heights)?;
+            self.add_non_rec(su, target, &nr.heights, true)?;
         }
         Ok(out)
     }
 
     /// Lean's `wfRecursion` without `wf_preprocess` and without the unfold lemmas it proves eagerly.
     pub(super) fn wf_recursion(&mut self, clique: &[PreDef], measures: Vec<Option<termination::TerminationMeasure>>, target: Name) -> R<Option<Elaborated>> {
-        let nr = self.wf_non_rec(clique, measures)?;
+        let mut nr = self.wf_non_rec(clique, measures)?;
         let mut out = None;
         let single = nr.unary.name == clique[0].name;
+        nr.unary.value = self.abstract_nested_proofs_pre_def(&nr.unary, false)?;
+        for p in nr.preds.iter_mut() {
+            p.value = self.abstract_nested_proofs_pre_def(p, false)?;
+        }
         let (unary_name, unary_value) = (nr.unary.name, nr.unary.value);
         let values: Vec<Expr> = nr.preds.iter().map(|p| p.value).collect();
-        if let Some(e) = self.add_non_rec(nr.unary, target, &[])? {
+        if let Some(e) = self.add_decl_non_rec(nr.unary, target, &[])? {
             out = Some(e);
         }
         if !single {
             for p in nr.preds {
-                if let Some(e) = self.add_non_rec(p, target, &[])? {
+                if let Some(e) = self.add_decl_non_rec(p, target, &[])? {
                     out = Some(e);
                 }
             }
         }
-        // The unfolding equations Lean proves eagerly: the unary function's, then each other function's from it.
-        if !self.m.is_prop(nr.unary_pre.ty) && self.wf_mk_unfold_eq(&nr.unary_pre, unary_name, unary_value, unary_value)? {
-            for (p, &v) in clique.iter().zip(&values) {
+        // `cleanPreDef`, then the unfolding equations Lean proves eagerly: the unary function's, then each other
+        // function's from it.
+        let mut unary_pre = nr.unary_pre;
+        unary_pre.value = self.abstract_nested_proofs_pre_def(&unary_pre, false)?;
+        let mut clean = Vec::new();
+        for p in clique {
+            let mut q = p.clone();
+            q.value = self.abstract_nested_proofs_pre_def(p, false)?;
+            clean.push(q);
+        }
+        if !self.m.is_prop(unary_pre.ty) && self.wf_mk_unfold_eq(&unary_pre, unary_name, unary_value, unary_value)? {
+            for (p, &v) in clean.iter().zip(&values) {
                 if p.name != unary_name && p.kind != DeclKind::Theorem && !self.m.is_prop(p.ty) {
                     self.wf_mk_binary_unfold_eq(p, v, unary_name)?;
                 }
@@ -207,7 +224,14 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `addNonRec` (no code generation): the target is returned, any other definition becomes an auxiliary
     /// declaration. `heights` overrides the definitional height of constants (`setDefHeightOverride`).
-    fn add_non_rec(&mut self, p: PreDef, target: Name, heights: &[(Name, u32)]) -> R<Option<Elaborated>> {
+    fn add_non_rec(&mut self, p: PreDef, target: Name, heights: &[(Name, u32)], cache_proofs: bool) -> R<Option<Elaborated>> {
+        let mut p = p;
+        p.value = self.abstract_nested_proofs_pre_def(&p, cache_proofs)?;
+        self.add_decl_non_rec(p, target, heights)
+    }
+
+    /// `addNonRec` after `abstractNestedProofs`.
+    fn add_decl_non_rec(&mut self, p: PreDef, target: Name, heights: &[(Name, u32)]) -> R<Option<Elaborated>> {
         let kind = match p.kind {
             DeclKind::Theorem => AuxKind::Thm,
             DeclKind::Opaque => AuxKind::Opaque,
@@ -220,6 +244,15 @@ impl<C: Core> Elab<C> {
         }
         self.add_aux_decl(AuxDecl { name: p.name, lparams: p.lparams, ty: p.ty, value: p.value, kind }, None, None);
         Ok(None)
+    }
+
+    /// Lean's `abstractNestedProofs` on a pre-definition: its value's nested proofs as auxiliary lemmas named after
+    /// it, except in theorems.
+    fn abstract_nested_proofs_pre_def(&mut self, p: &PreDef, cache: bool) -> R<Expr> {
+        if p.kind == DeclKind::Theorem {
+            return Ok(p.value);
+        }
+        self.with_aux_name_base(p.name, |me| me.abstract_nested_proofs(p.value, p.name, cache))
     }
 
     /// Lean's `addAndCompilePartial` without code generation: each function an opaque constant whose value is an
@@ -240,7 +273,7 @@ impl<C: Core> Elab<C> {
             })();
             self.m.set_lctx(saved);
             let q = PreDef { kind: DeclKind::Opaque, value: value?, ..p.clone() };
-            if let Some(e) = self.add_non_rec(q, target, &[])? {
+            if let Some(e) = self.add_non_rec(q, target, &[], true)? {
                 out = Some(e);
             }
         }

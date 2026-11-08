@@ -774,7 +774,7 @@ impl<C: Core> Elab<C> {
                     let y = self.m.push_local(x, t, Some(v), BI::Default, nd);
                     let b = self.m.st().instantiate1(b, y);
                     let b = self.replace_rec_apps(infos, positions, below, b)?;
-                    self.m.mk_lambda(&[y], b)
+                    Ok(self.let_close(y, b, false))
                 })();
                 self.m.set_lctx(saved);
                 r
@@ -988,50 +988,59 @@ impl<C: Core> Elab<C> {
         })
     }
 
-    /// Lean's `zetaReduce`: let-bound locals replaced by their values, with beta reduction.
+    /// Lean's `zetaReduce`: let-bound locals of the context replaced by their values, with beta reduction (a
+    /// `have` of the context stays), and the expression's own `let`s and `have`s by theirs.
     pub(super) fn zeta_reduce(&mut self, e: Expr) -> Expr {
-        if !self.m.st_ref().has_fvar(e) {
-            return e;
+        let mut memo = rustc_hash::FxHashMap::default();
+        self.zeta_reduce_memo(e, &mut memo)
+    }
+
+    fn zeta_reduce_memo(&mut self, e: Expr, memo: &mut rustc_hash::FxHashMap<Expr, Expr>) -> Expr {
+        if let Some(&r) = memo.get(&e) {
+            return r;
         }
         let (f, args) = self.m.st_ref().app_args(e);
-        if let E::FVar(x) = self.m.st_ref().get(f)
+        let r = if let E::FVar(x) = self.m.st_ref().get(f)
+            && !self.m.fdecl(x).nondep
             && let Some(v) = self.m.fdecl(x).val
         {
             let v = self.m.instantiate_mvars(v);
             let r = self.m.st().beta(v, &args);
-            return self.zeta_reduce(r);
-        }
-        match self.m.st_ref().get(e) {
-            E::App(..) => {
-                let f2 = self.zeta_reduce(f);
-                let args2: Vec<Expr> = args.iter().map(|&a| self.zeta_reduce(a)).collect();
-                self.m.st().apps(f2, &args2)
+            self.zeta_reduce_memo(r, memo)
+        } else {
+            match self.m.st_ref().get(e) {
+                E::App(..) => {
+                    let f2 = self.zeta_reduce_memo(f, memo);
+                    let args2: Vec<Expr> = args.iter().map(|&a| self.zeta_reduce_memo(a, memo)).collect();
+                    self.m.st().apps(f2, &args2)
+                }
+                E::Lam(x, bi, t, b) => {
+                    let t = self.zeta_reduce_memo(t, memo);
+                    let b = self.zeta_reduce_memo(b, memo);
+                    self.m.st().lam(x, bi, t, b)
+                }
+                E::Pi(x, bi, t, b) => {
+                    let t = self.zeta_reduce_memo(t, memo);
+                    let b = self.zeta_reduce_memo(b, memo);
+                    self.m.st().pi(x, bi, t, b)
+                }
+                E::Let(_, _, v, b, _) => {
+                    let v = self.zeta_reduce_memo(v, memo);
+                    let b = self.m.st().instantiate1(b, v);
+                    self.zeta_reduce_memo(b, memo)
+                }
+                E::MData(kv, x) => {
+                    let x = self.zeta_reduce_memo(x, memo);
+                    self.m.st().mdata(kv, x)
+                }
+                E::Proj(s, i, x) => {
+                    let x = self.zeta_reduce_memo(x, memo);
+                    self.m.st().mk(E::Proj(s, i, x))
+                }
+                _ => e,
             }
-            E::Lam(x, bi, t, b) => {
-                let t = self.zeta_reduce(t);
-                let b = self.zeta_reduce(b);
-                self.m.st().lam(x, bi, t, b)
-            }
-            E::Pi(x, bi, t, b) => {
-                let t = self.zeta_reduce(t);
-                let b = self.zeta_reduce(b);
-                self.m.st().pi(x, bi, t, b)
-            }
-            E::Let(x, t, v, b, nd) => {
-                let t = self.zeta_reduce(t);
-                let v = self.zeta_reduce(v);
-                let b = self.zeta_reduce(b);
-                self.m.st().mk(E::Let(x, t, v, b, nd))
-            }
-            E::MData(kv, x) => {
-                let x = self.zeta_reduce(x);
-                self.m.st().mdata(kv, x)
-            }
-            E::Proj(s, i, x) => {
-                let x = self.zeta_reduce(x);
-                self.m.st().mk(E::Proj(s, i, x))
-            }
-            _ => e,
-        }
+        };
+        memo.insert(e, r);
+        r
     }
 }

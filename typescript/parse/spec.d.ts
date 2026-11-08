@@ -20,6 +20,8 @@ declare function permutation<T>(a: readonly T[], b: readonly T[]): boolean;
 /** The number of consumed elements at the head of a `for-of` loop. */
 declare const iteration: number;
 
+/** The elements of `a` occur in `b` in the same order: `a` is `b` with some elements removed. */
+declare function subsequence<T>(a: readonly T[], b: readonly T[]): boolean;
 /** The value of an expression at entry to its annotated loop. */
 declare function snapshot<T>(value: T): T;
 /** In an `@ensures` of a function that may throw, whether the call threw; `result` is the returned value when it did not. */

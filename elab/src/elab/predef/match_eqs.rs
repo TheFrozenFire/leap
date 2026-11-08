@@ -8,15 +8,18 @@ use crate::info::MatcherInfo;
 use crate::meta::{R, err};
 use crate::name::Name;
 
-/// The error of `match_eqns` when it made the equations but not the splitter.
-pub(super) const SPLITTER_UNSUPPORTED: &str = "splitters of this matcher are not supported yet";
 
 /// A matcher's equations and splitter (Lean's `MatchEqns`).
 #[derive(Clone, Debug)]
 pub struct MatchEqns {
     pub eqn_names: Vec<Name>,
-    pub splitter: Name,
+    /// The splitter, realized when the matcher is its own splitter; one that needs a matcher of its own (with
+    /// overlapping alternatives or named patterns) awaits `mk_matcher`'s splitters.
+    pub splitter: Option<Name>,
     pub splitter_info: MatcherInfo,
+    /// The splitter's type: the matcher's, with each alternative taking its fields and the hypotheses that the
+    /// alternatives it overlaps do not match.
+    pub splitter_type: Expr,
 }
 
 impl<C: Core> Elab<C> {
@@ -30,7 +33,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `Match.unfoldNamedPattern`: `namedPattern x p h` replaced by `p` throughout.
-    pub(super) fn unfold_named_pattern(&mut self, e: Expr) -> Expr {
+    pub(in crate::elab) fn unfold_named_pattern(&mut self, e: Expr) -> Expr {
         let np = self.m.n("namedPattern");
         if !self.mentions_any(e, &[np]) {
             return e;
@@ -156,10 +159,10 @@ impl<C: Core> Elab<C> {
         let splitter = self.m.st().names.str(base, "splitter");
         let n_alts = mi.alt_num_params.len();
         let eqn_names: Vec<Name> = (1..=n_alts).map(|i| self.m.st().names.str(base, &format!("eq_{i}"))).collect();
-        if self.m.find(splitter).is_some() {
-            return Ok(MatchEqns { eqn_names, splitter, splitter_info: mi });
-        }
         let Some(c) = self.m.find(m).cloned() else { return err("unknown matcher") };
+        if self.m.find(splitter).is_some() {
+            return Ok(MatchEqns { eqn_names, splitter: Some(splitter), splitter_info: mi, splitter_type: c.ty });
+        }
         let num_discr_eqs = mi.discr_hnames.iter().filter(|h| h.is_some()).count();
         let us: Vec<crate::level::Level> = c.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
         let saved = self.m.lctx();
@@ -173,6 +176,8 @@ impl<C: Core> Elab<C> {
             let alts = xs[xs.len() - n_alts..].to_vec();
             let mut types = Vec::new();
             let mut not_alts: Vec<Expr> = Vec::new();
+            let mut splitter_alts = Vec::new();
+            let mut alt_infos = Vec::new();
             for i in 0..n_alts {
                 let ai = &mi.alt_infos[i];
                 let alt_ty = self.m.fdecl(self.m.fvar_id(alts[i])).ty;
@@ -232,38 +237,64 @@ impl<C: Core> Elab<C> {
                     bs.extend(ys.iter().copied());
                     bs.extend(alts2.iter().copied());
                     let t = self.m.mk_forall(&bs, t)?;
-                    Ok::<_, crate::meta::Ex>((self.unfold_named_pattern(t), not_alt))
+                    let has_unit_thunk = ys.is_empty() && hs.is_empty() && num_discr_eqs == 0;
+                    let info = crate::info::AltInfo { num_fields: ys.len() as u32, num_overlaps: hs.len() as u32, has_unit_thunk };
+                    let mut st = alt_result;
+                    for &h in hs.iter().rev() {
+                        st = self.mk_arrow(h, st)?;
+                    }
+                    let st = if has_unit_thunk {
+                        let unit = self.m.n("Unit");
+                        let unit = self.cnst(unit, &[]);
+                        self.mk_arrow(unit, st)?
+                    } else {
+                        self.m.mk_forall(&ys, st)?
+                    };
+                    Ok::<_, crate::meta::Ex>((self.unfold_named_pattern(t), not_alt, st, info))
                 })();
                 self.m.set_lctx(saved2);
-                let (t, na) = r?;
+                let (t, na, st, info) = r?;
                 types.push(t);
                 not_alts.push(na);
+                splitter_alts.push(st);
+                alt_infos.push(info);
             }
-            Ok::<_, crate::meta::Ex>(types)
+            // The splitter's type, over new alternatives of the splitter's alternative types.
+            let mut hs = Vec::new();
+            for (&a, &st) in alts.iter().zip(&splitter_alts) {
+                let d = self.m.fdecl(self.m.fvar_id(a)).clone();
+                hs.push(self.m.push_local(d.name, st, None, d.bi, false));
+            }
+            let mut res = self.m.st().apps(motive, &discrs);
+            let mut bs = params.clone();
+            bs.push(motive);
+            bs.extend(discrs.iter().copied());
+            bs.extend(hs);
+            res = self.m.mk_forall(&bs, res)?;
+            let res = self.unfold_named_pattern(res);
+            Ok::<_, crate::meta::Ex>((types, res, alt_infos))
         })();
         self.m.set_lctx(saved);
-        let types = r?;
+        let (types, splitter_type, alt_infos) = r?;
         for (n, t) in eqn_names.iter().zip(types) {
             self.add_realized(Const { name: *n, lparams: c.lparams.clone(), ty: t, kind: Kind::Axiom, unsafe_: false });
         }
         // Without overlaps or named patterns the matcher is its own splitter.
         let np = self.m.n("namedPattern");
-        if !mi.overlaps.is_empty() {
-            return err(format!("{SPLITTER_UNSUPPORTED}: overlapping alternatives"));
-        }
-        if self.mentions_any(c.ty, &[np]) {
-            return err(format!("{SPLITTER_UNSUPPORTED}: named patterns"));
+        let splitter_info = MatcherInfo { alt_infos, ..mi.clone() };
+        if !mi.overlaps.is_empty() || self.mentions_any(c.ty, &[np]) {
+            return Ok(MatchEqns { eqn_names, splitter: None, splitter_info, splitter_type });
         }
         let value = self.cnst(m, &us);
         self.add_realized(Const { name: splitter, lparams: c.lparams.clone(), ty: c.ty, kind: Kind::Def { value, hints: crate::env::Hints::Abbrev }, unsafe_: false });
-        Ok(MatchEqns { eqn_names, splitter, splitter_info: mi })
+        Ok(MatchEqns { eqn_names, splitter: Some(splitter), splitter_info, splitter_type: c.ty })
     }
 
     /// Lean's `simpH?` on the statement `∀ xs, eqs → False` with `num_eqs` equations: the hypothesis that an
     /// earlier alternative does not match, simplified as Lean's tactics do (equations whose sides agree dropped,
     /// pattern variables substituted, `HEq` made `Eq`, constructor equations split into their fields), `None` when
     /// it holds trivially (an equation between different constructors).
-    pub(super) fn simp_h(&mut self, h: Expr, num_eqs: usize) -> R<Option<Expr>> {
+    pub(in crate::elab) fn simp_h(&mut self, h: Expr, num_eqs: usize) -> R<Option<Expr>> {
         let saved = self.m.lctx();
         let r = self.simp_h_core(h, num_eqs);
         self.m.set_lctx(saved);
