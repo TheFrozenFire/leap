@@ -1623,9 +1623,10 @@ impl<C: Core> Elab<C> {
         let ca = self.m.n("congrArg");
         let ca = self.m.st().cnst(ca, &[u1, u2]);
         let prf = self.m.st().apps(ca, &[alpha, ety, lhs, rhs, motive, heq]);
-        // `postprocessAppMVars`.
+        // `postprocessAppMVars`: instance arguments unification left unassigned are synthesized
+        // (`tactic.skipAssignedInstances`).
         for (i, &mv) in ms.iter().enumerate() {
-            if bis[i] == BI::Inst {
+            if bis[i] == BI::Inst && !self.m.is_assigned(self.mvar_id(mv)) {
                 let ty = self.m.infer(mv)?;
                 let Some(v) = self.m.synth_instance(ty)? else {
                     return err(format!("rewrite: failed to synthesize {}", self.show(ty)));
