@@ -787,6 +787,7 @@ import Proof.Nbe.Provenance
 import Proof.Nbe.ProvenanceCases
 import Proof.Nbe.ProvenanceCodomain
 import Proof.Nbe.ProvenanceEta
+import Proof.Nbe.ProvenanceGap
 import Proof.Nbe.ProvenanceLit
 import Proof.Nbe.ProvenanceProj
 import Proof.Nbe.QuoteBinder
