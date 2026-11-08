@@ -270,7 +270,7 @@ impl<C: Core> Elab<C> {
         }
         // Structural recursion, with the other members of a mutual block in the order of their functionals in
         // the target's `.brecOn`.
-        let mut sunfold = |me: &mut Self, c: Name| -> Option<Expr> {
+        let sunfold = |me: &mut Self, c: Name| -> Option<Expr> {
             if !me.m.info().structural_rec.contains_key(&c) {
                 return None;
             }
