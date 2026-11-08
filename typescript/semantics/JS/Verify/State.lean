@@ -37,6 +37,9 @@ structure Obligation where
 
 initialize obligations : EnvExtension (Array Obligation) ← registerEnvExtension (pure #[]) (asyncMode := .local)
 
+/-- The obligations refuted in this file: a theorem proves the negation of each. -/
+initialize refuted : EnvExtension (Array Name) ← registerEnvExtension (pure #[]) (asyncMode := .local)
+
 /-- The `verify_ts` command whose generated commands are elaborating, for messages in the Lean file. -/
 initialize verifyRef : EnvExtension Syntax ← registerEnvExtension (pure .missing) (asyncMode := .local)
 

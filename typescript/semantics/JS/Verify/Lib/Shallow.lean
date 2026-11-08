@@ -175,6 +175,28 @@ theorem num_some (x : Number) : num (some x) = x := rfl
   simp only [Number.signedRightShift, Shallow.toInt32Int_ofInt hlo hhi]
   rfl
 
+/-- `a.pop()` of a nonempty array: its last element and the array without it. -/
+@[ts_simp] theorem popA_of_pos {a : Array Number} (h : 0 < a.size) :
+    popA a = some (some a[a.size - 1], a.pop) := by
+  simp [popA, Array.back?_eq_getElem?]
+
+/-- `a.shift()` of a nonempty array: its first element and the array without it. -/
+@[ts_simp] theorem shiftA_of_pos {a : Array Number} (h : 0 < a.size) :
+    shiftA a = some (some a[0], a.extract 1 a.size) := by
+  simp [shiftA, h]
+
+@[ts_simp] theorem pop_append_last {a : Array Number} (h : 0 < a.size) : a.pop ++ #[a[a.size - 1]] = a := by
+  rcases a with ⟨l⟩
+  simp only [List.size_toArray] at h
+  apply Array.toList_inj.1
+  simp only [Array.toList_append, Array.toList_pop, List.getElem_toArray, List.size_toArray]
+  have hne : l ≠ [] := by intro e; subst e; simp at h
+  rw [show l[l.length - 1] = l.getLast hne by simp [List.getLast_eq_getElem]]
+  exact List.dropLast_concat_getLast hne
+
+@[ts_simp] theorem first_append_shift {a : Array Number} (h : 0 < a.size) : #[a[0]] ++ a.extract 1 a.size = a :=
+  head_append_tail (by omega)
+
 attribute [ts_simp] seq_ok step_ok lift_ok ite_ok seq_ret iadd_of isub_of upd_of
 attribute [ts_simp] toNum_number toNum_option num_some read_nat upd_nat read_int upd_int
 

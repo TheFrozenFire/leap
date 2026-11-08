@@ -84,6 +84,8 @@ export function generate(file: string): string {
   const bodyIndex = new Map<ts.Node, number>();
   const classDecls: ts.ClassDeclaration[] = [];
   for (const s of source.statements) {
+    // Imports that TypeScript erases, of types only, are not part of the program.
+    if (ts.isImportDeclaration(s)) continue;
     if (ts.isFunctionDeclaration(s) || ts.isClassDeclaration(s)) bodyIndex.set(s, bodyIndex.size);
     if (ts.isClassDeclaration(s)) {
       if (!s.name) fail(s, 'a class has a name');
@@ -1161,7 +1163,8 @@ export function generate(file: string): string {
         const x = nm();
         return { kind: 'int', model: `(${c.model}).bind fun ${x} => if ${x} then ${a.model} else ${b.model}`, proof: `(pure_cond ${c.proof} ${a.proof} ${b.proof})` };
       }
-      if (result.ty.k !== 'int') fail(e, 'a nullable result is an integer or null');
+      if (result.ty.k !== 'int' && result.ty.k !== 'num') fail(e, 'a nullable result is a number or null');
+      if (result.ty.k === 'num' && linked) fail(e, 'a linked nullable result is an integer or null');
       const v = stored(e, scs, result.ty as Ty);
       return { kind: 'int', model: `(${v.model}).map some`, proof: `(pure_some ${v.proof})` };
     }
@@ -1517,6 +1520,10 @@ export function generate(file: string): string {
       }
       if (t.k === 'unit' || isObj(t as Ty)) fail(e, 'unsupported expression');
       if (hasEffects(e) && !nullableResult) return effStored(e, scs, t as Ty);
+      if (hasEffects(e)) {
+        const v = effStored(e, scs, t as Ty);
+        return { model: `(${v.model}).map fun p => (some p.1, p.2)`, proof: `(simE_some ${v.proof})` };
+      }
       const v = nullableResult ? nullable(e, scs) : stored(e, scs, t as Ty);
       return { model: `(${v.model}).map fun a => (a, s)`, proof: `(simE_pure ${v.proof})` };
     }
@@ -2290,7 +2297,7 @@ refine link_run (σ := ${q(name)}.State) (ρ := ${q(name)}.R) (s₀ := (${init} 
       const postNames = fc.ensures.map((_, i) => `ensures_${i + 1}`);
       if (r !== undefined) {
         const rv = effParams.length ? `${r}.1` : r;
-        const res = resultTy.k === 'unit' ? undefined : result.nullable ? { ...vOf(`(${rv}.getD 0)`, resultTy as Ty), opt: rv } : vOf(rv, resultTy as Ty);
+        const res = resultTy.k === 'unit' ? undefined : result.nullable ? { ...vOf(`(${rv}.getD ${resultTy.k === 'int' ? '0' : 'default'})`, resultTy as Ty), opt: rv } : vOf(rv, resultTy as Ty);
         const final = new Map(env);
         effParams.forEach((sl, i) => final.set(sl.v.name, vOf(`${r}${'.2'.repeat(i + 1)}${i + 1 === effParams.length ? '' : '.1'}`, sl.v.ty)));
         if (res) final.set('result', res);

@@ -129,11 +129,44 @@ open Command Term in
     liftTermElabM <| addDocString' o.name .missing (stx[0].getOptional?.map (⟨·⟩))
     discharge
 
+/-- Refutes the open obligation `name` of a `verify_ts` command earlier in this file: the term proves the negation of its statement, the theorem `name.refuted`. The obligations that wait for it, directly or through generated theorems, stay unproved without errors. -/
+syntax (name := tsRefute) (docComment)? "ts_refute " ident " := " term : command
+
+open Command Term in
+@[command_elab tsRefute] def elabRefute : CommandElab := fun stx => do
+  let id := stx[2].getId
+  let names := (← getCurrNamespace).components.foldl (fun ns c => (ns.head! ++ c) :: ns) [Name.anonymous] |>.map (· ++ id)
+  let some o := (obligations.getState (← Lean.getEnv)).find? fun o => !o.generated && names.contains o.name
+    | throwError "no open contract obligation named {id}"
+  let type := mkNot o.type
+  let proof : Term := ⟨stx[4]⟩
+  let value ← liftTermElabM do
+    let v ← elabTermEnsuringType proof type
+    synthesizeSyntheticMVarsNoPostponing
+    instantiateMVars v
+  if value.hasSorry || value.hasMVar then throwError "the refutation of {id} is incomplete"
+  modifyEnv fun env => obligations.modifyState env (·.filter (·.name != o.name))
+  modifyEnv fun env => refuted.modifyState env (·.push o.name)
+  addTheorem (o.name ++ `refuted) type value
+  liftTermElabM <| addDocString' (o.name ++ `refuted) .missing (stx[0].getOptional?.map (⟨·⟩))
+
+/-- The waiting obligations and generated theorems that use a refuted obligation, directly or through other waiting ones. -/
+partial def blocked (env : Environment) : NameSet :=
+  let os := obligations.getState env
+  let rec go (s : NameSet) : NameSet :=
+    let s' := os.foldl (fun s o => if o.deps.any s.contains then s.insert o.name else s) s
+    if s'.size == s.size then s else go s'
+  go ((refuted.getState env).foldl NameSet.insert {})
+
 @[command_elab Lean.Parser.Command.eoi] def elabEoi : CommandElab := fun _ => do
   let env ← Lean.getEnv
+  let blocked := blocked env
   for o in obligations.getState env do
     withScope (fun _ => o.scope) do
-      if o.residual then
+      if blocked.contains o.name then
+        if !o.generated then
+          logInfoAt o.ref m!"{o.pos}: {o.what} is not proved: it waits for {o.deps.filter (!env.contains ·)}, which use a refuted obligation"
+      else if o.residual then
         logErrorAt o.ref m!"{o.pos}: {o.what} not proved: prove `theorem {o.name} := …` in this file{indentExpr o.type}"
       else if !o.generated then
         logErrorAt o.ref m!"{o.pos}: {o.what} waits for {o.deps.filter (!env.contains ·)}"

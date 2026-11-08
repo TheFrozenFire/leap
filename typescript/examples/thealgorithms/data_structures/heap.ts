@@ -144,7 +144,7 @@ export class MinHeap {
 
     /**
      * @decreases this.heap.length - index
-     * @invariant index < this.heap.length || this.heap.length === 0
+     * @invariant 0 <= index && (index < this.heap.length || this.heap.length === 0)
      * @invariant leftChildIndex === 2 * index + 1 && rightChildIndex === 2 * index + 2
      * @invariant forall(i, 2 * i + 1 < this.heap.length && i !== index, this.heap[i] <= this.heap[2 * i + 1])
      * @invariant forall(i, 2 * i + 2 < this.heap.length && i !== index, this.heap[i] <= this.heap[2 * i + 2])

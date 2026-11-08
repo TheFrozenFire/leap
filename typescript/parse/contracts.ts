@@ -96,7 +96,8 @@ export function checkContracts(file: string, source: ts.SourceFile, contracts: C
   for (const [f, c] of contracts.functions) {
     if (!isCallable(f) || !f.body) continue;
     if (ts.isFunctionDeclaration(f) && !f.type) continue;
-    for (const t of [...c.requires, ...c.ensures, ...(c.decreases ? [c.decreases] : [])]) add(f.body.getStart() + 1, t, t.kind === 'ensures' && f.type ? f.type.getText(source) : '');
+    // A constructor's postconditions are checked where its body ends, with its fields assigned.
+    for (const t of [...c.requires, ...c.ensures, ...(c.decreases ? [c.decreases] : [])]) add(t.kind === 'ensures' && ts.isConstructorDeclaration(f) ? f.body.end - 1 : f.body.getStart() + 1, t, t.kind === 'ensures' && f.type ? f.type.getText(source) : '');
   }
   for (const [k, tags] of contracts.classes) for (const t of tags) add(k.members.pos, t, '', true);
   for (const [l, c] of contracts.loops) for (const t of [...c.invariant, ...(c.decreases ? [c.decreases] : [])]) add(l.getStart(), t, '');
