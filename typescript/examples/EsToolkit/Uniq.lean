@@ -18,11 +18,12 @@ open JS.Shallow
 theorem uniq_push (arr result : Array JS.Number) (i : Nat) (k : JS.Number) (hi : i < arr.size)
     (hk : k.sameValueZero arr[i] = true) (hnot : includesA result k = false)
     (hcov : ∀ j : Nat, j < i → includesA result arr[j]! = true)
-    (hfrom : ∀ j : Nat, j < result.size → includesA arr result[j]! = true)
-    (hnd : ∀ j : Nat, j < result.size → (!includesA (result.extract 0 j) result[j]!) = true) :
+    (hfrom : ∀ j : Nat, ∀ h : j < result.size, includesA arr result[j] = true)
+    (hnd : ∀ j : Nat, ∀ h : j < result.size, (!includesA (result.extract 0 j) result[j]) = true) :
     (∀ j : Nat, j < i + 1 → includesA (result.push k) arr[j]! = true) ∧
-    (∀ j : Nat, j < result.size + 1 → includesA arr (result.push k)[j]! = true) ∧
-    (∀ j : Nat, j < result.size + 1 → (!includesA ((result.push k).extract 0 j) (result.push k)[j]!) = true) := by
+    (∀ j : Nat, ∀ h : j < result.size + 1, includesA arr ((result.push k)[j]'(by simpa using h)) = true) ∧
+    (∀ j : Nat, ∀ h : j < result.size + 1,
+      (!includesA ((result.push k).extract 0 j) ((result.push k)[j]'(by simpa using h))) = true) := by
   refine ⟨fun j hj => ?_, fun j hj => ?_, fun j hj => ?_⟩
   · rw [includesA_push]
     rcases Nat.lt_or_ge j i with h | h
@@ -30,16 +31,15 @@ theorem uniq_push (arr result : Array JS.Number) (i : Nat) (k : JS.Number) (hi :
     · obtain rfl : j = i := by omega
       simp [getElem!_pos arr j hi, hk]
   · rcases Nat.lt_or_ge j result.size with h | h
-    · rw [getElem!_pos _ j (by simp; omega), Array.getElem_push_lt h, ← getElem!_pos result j h]; exact hfrom j h
+    · rw [Array.getElem_push_lt h]; exact hfrom j h
     · obtain rfl : j = result.size := by omega
-      rw [getElem!_pos _ _ (by simp), Array.getElem_push_eq, includesA_congr arr hk]
+      rw [Array.getElem_push_eq, includesA_congr arr hk]
       exact includesA_of_mem (Array.getElem_mem hi)
   · rcases Nat.lt_or_ge j result.size with h | h
-    · rw [getElem!_pos _ j (by simp; omega), Array.getElem_push_lt h, ← getElem!_pos result j h,
-        Array.extract_push, ite_eq_left (by omega)]
+    · rw [Array.getElem_push_lt h, Array.extract_push, ite_eq_left (by omega)]
       exact hnd j h
     · obtain rfl : j = result.size := by omega
-      rw [getElem!_pos _ _ (by simp), Array.getElem_push_eq, Array.extract_push, ite_eq_left (by omega), Array.extract_size, hnot]
+      rw [Array.getElem_push_eq, Array.extract_push, ite_eq_left (by omega), Array.extract_size, hnot]
       rfl
 
 theorem uniq.loop_1.preserved := by
@@ -50,8 +50,8 @@ theorem uniq.loop_1.preserved := by
     have hidx : s.i.toNat < s.arr.size := by omega
     have hcov : ∀ j : Nat, (j : Int) < s.i → includesA s.result s.arr[j]! = true := ‹_›
     have hcov' : ∀ j : Nat, j < s.i.toNat → includesA s.result s.arr[j]! = true := fun j hj => hcov j (by omega)
-    have hfrom : ∀ j : Nat, j < s.result.size → includesA s.arr s.result[j]! = true := ‹_›
-    have hnd : ∀ j : Nat, j < s.result.size → (!includesA (s.result.extract 0 j) s.result[j]!) = true := ‹_›
+    have hfrom : ∀ j : Nat, ∀ h : j < s.result.size, includesA s.arr s.result[j] = true := ‹_›
+    have hnd : ∀ j : Nat, ∀ h : j < s.result.size, (!includesA (s.result.extract 0 j) s.result[j]) = true := ‹_›
     have hlen : (s.result.size : Int) ≤ s.i := ‹_›
   all_goals first
     | -- the key is `0`, for an element equal to `0`
@@ -63,7 +63,7 @@ theorem uniq.loop_1.preserved := by
         | (have hnot : includesA s.result (JS.Number.ofInt 0) = false := by
              have : (!includesA s.result (JS.Number.ofInt 0)) = true := ‹_›; simpa using this
            obtain ⟨h1, h2, h3⟩ := uniq_push s.arr s.result s.i.toNat _ hidx hk hnot hcov' hfrom hnd
-           refine ⟨⟨⟨‹_›, by omega, by omega, by omega⟩, ⟨⟨⟨by omega, by simp; omega⟩, fun j hj => h1 j (by omega)⟩, h2⟩, h3⟩, by omega⟩)
+           refine ⟨⟨⟨‹_›, by omega, by omega, by omega⟩, ⟨⟨⟨by omega, by simp; omega⟩, fun j hj => h1 j (by omega)⟩, fun j hj => h2 j (by simpa using hj)⟩, fun j hj => h3 j (by simpa using hj)⟩, by omega⟩)
         | (have hin : includesA s.result (JS.Number.ofInt 0) = true := by
              have : ¬(!includesA s.result (JS.Number.ofInt 0)) = true := ‹_›; simpa using this
            refine ⟨⟨⟨‹_›, by omega, by omega, by omega⟩, ⟨⟨⟨by omega, by omega⟩, fun j hj => ?_⟩, hfrom⟩, hnd⟩, by omega⟩
@@ -76,7 +76,7 @@ theorem uniq.loop_1.preserved := by
         | (have hnot : includesA s.result s.arr[s.i.toNat] = false := by
              have : (!includesA s.result s.arr[s.i.toNat]) = true := ‹_›; simpa using this
            obtain ⟨h1, h2, h3⟩ := uniq_push s.arr s.result s.i.toNat _ hidx hk hnot hcov' hfrom hnd
-           refine ⟨⟨⟨‹_›, by omega, by omega, by omega⟩, ⟨⟨⟨by omega, by simp; omega⟩, fun j hj => h1 j (by omega)⟩, h2⟩, h3⟩, by omega⟩)
+           refine ⟨⟨⟨‹_›, by omega, by omega, by omega⟩, ⟨⟨⟨by omega, by simp; omega⟩, fun j hj => h1 j (by omega)⟩, fun j hj => h2 j (by simpa using hj)⟩, fun j hj => h3 j (by simpa using hj)⟩, by omega⟩)
         | (have hin : includesA s.result s.arr[s.i.toNat] = true := by
              have : ¬(!includesA s.result s.arr[s.i.toNat]) = true := ‹_›; simpa using this
            refine ⟨⟨⟨‹_›, by omega, by omega, by omega⟩, ⟨⟨⟨by omega, by omega⟩, fun j hj => ?_⟩, hfrom⟩, hnd⟩, by omega⟩

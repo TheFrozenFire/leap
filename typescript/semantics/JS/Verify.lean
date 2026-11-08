@@ -773,7 +773,12 @@ elab "ts_loop " μ:ident " (" exit:term ") " "[" eqs:term,* "]" : tactic => do
   evalTactic (← `(tactic| have $h := $exit $s (by ts_entry [$eqs,*])))
   let breaks := m.getPrefix ++ `breaks
   if (← Lean.getEnv).contains breaks then
-    evalTactic (← `(tactic| replace $h := Shallow.SM.LoopExit.withBreak $h $(mkIdent breaks)))
+    -- `breaks` takes the parameters of the loop's body, the models of callbacks and recursive calls
+    let some body := loop.getAppArgs.find? (·.getAppFn.isConstOf (m.getPrefix ++ `body))
+      | throwError "no body of the loop with the measure {m}"
+    let args ← body.getAppArgs.mapM fun a => Term.exprToSyntax a
+    let fact ← if args.isEmpty then `($(mkIdent breaks)) else `($(mkIdent breaks) $args*)
+    evalTactic (← `(tactic| replace $h := Shallow.SM.LoopExit.withBreak $h $fact))
   let result := mkIdent (← factName "loop_result")
   evalTactic (← `(tactic| generalize $call = $result:ident at *))
   let before := (← getMainDecl).lctx

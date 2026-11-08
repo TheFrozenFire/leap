@@ -180,11 +180,11 @@ theorem Sorting.Merge.merge.loop_1.preserved -- sorting/mergeSort.ts:42:3: loop 
 | `EsToolkit/Intersection` | 4 | 4 | 0 |
 | `EsToolkit/Compact` | 4 | 3 | 1 |
 | `EsToolkit/Uniq` | 6 | 5 | 1 |
-| `EsToolkit/TakeWhile` | 6 | 2 | 4 |
+| `EsToolkit/TakeWhile` | 6 | 4 | 2 |
 | `EsToolkit/DropWhile` | 4 | 2 | 2 |
 | `TheAlgorithms/Heap` | 25 | 6 | 19 |
 | `TheAlgorithms/Stack` (`stack.ts`, `array_queue.ts`) | 14 | 11 | 3 |
-| total | 208 | 148 (71.2%) | 60 |
+| total | 208 | 150 (72.1%) | 58 |
 
 Bubble sort, selection sort and iterative binary search carry their loop invariants as tags. Their loop inductions and semantic models are generated; hand proofs discharge preservation and the remaining entry or finishing obligations. Insertion sort states its held-value hole using loop-entry snapshots in nested-loop contracts. Recursive binary search's contract fixes the initial window, so its induction hypothesis does not apply to recursive subwindows; the hand proof strengthens the statement to arbitrary windows.
 
@@ -216,7 +216,7 @@ The hand proofs fall into the following groups. Names are relative to the namesp
 | `estoolkit/difference.ts` | `difference.ensures_4` | An element the second array does not include is a member of the filtered result. |
 | `estoolkit/compact.ts` | `compact.loop_1.preserved` | Extend the prefix filter, identifying the test `if (item)` with the contract's `x !== 0 && !Number.isNaN(x)`. |
 | `estoolkit/uniq.ts` | `uniq.loop_1.preserved` | Coverage, provenance and first occurrence after a push or a skip, with SameValueZero relating the key `0` to a signed zero. |
-| `estoolkit/takeWhile.ts` | `takeWhile.loop_1.preserved`, `takeWhile.ensures_1`, `takeWhile.ensures_2`, `takeWhile.ensures_3` | Extend the prefix by the accepted element; distinguish the normal loop exit from the `break` at a rejected element. |
+| `estoolkit/takeWhile.ts` | `takeWhile.loop_1.preserved`, `takeWhile.ensures_3` | Extend the prefix by the accepted element; distinguish the normal loop exit from the `break` at a rejected element. |
 | `estoolkit/dropWhile.ts` | `dropWhile.ensures_2`, `dropWhile.ensures_3` | Case on `findIndexI_spec`: no rejected element, or a first one at the start of the suffix. |
 | `thealgorithms/calculate_mean.ts` | `calculateMean.ensures_1` | `reduceI_eq` turns the model's `reduce` into the contract's `Array.foldl`. |
 

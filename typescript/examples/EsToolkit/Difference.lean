@@ -15,7 +15,7 @@ open JS.Shallow
 
 theorem difference.ensures_4 := by
   intro r hr i hi
-  rw [difference.ensures_1 firstArr secondArr hok_0 hok_1 r hr, getElem!_pos firstArr i hi]
+  rw [difference.ensures_1 firstArr secondArr hok_0 hok_1 r hr]
   by_cases hin : includesA secondArr firstArr[i] = true
   · exact .inl hin
   · exact .inr (includesA_of_mem (Array.mem_filter.2 ⟨Array.getElem_mem hi, by simpa using hin⟩))

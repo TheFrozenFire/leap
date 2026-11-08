@@ -4,7 +4,7 @@ import JS.Verify.Lib
 /-!
 # `takeWhile`
 
-`takeWhile` calls its predicate on each element with its index and the array, and stops at the first element the predicate rejects. The postconditions say that the result is a prefix of the array, that the predicate accepts every element of it, and that it ends at the end of the array or at a rejected element. The loop invariant's step is proved here, and how the loop ends, at a false test or at the `break`, gives the postconditions.
+`takeWhile` calls its predicate on each element with its index and the array, and stops at the first element the predicate rejects. The postconditions say that the result is a prefix of the array, that the predicate accepts every element of it, and that it ends at the end of the array or at a rejected element. The loop invariant's step is proved here, and how the loop ends, at a false test or at the `break` at a rejected element, gives the last postcondition.
 -/
 
 namespace EsToolkit
@@ -54,7 +54,7 @@ theorem takeWhile_result (arr : Array JS.Number) (p : JS.Number × JS.Number × 
   simp only [ts_model, takeWhile.body] at *
   ts_loop takeWhile.loop_1.measure (fun s h => takeWhile.loop_1.exit arr p hok_0 s s (takeWhile.loop_1.init arr p hok_0 s h)) [takeWhile.loop_1.entry, takeWhile.loop_1.frame, takeWhile.loop_1.invariant, takeWhile.loop_1.cond, takeWhile.loop_1.no_return, ts_model, takeWhile.body]
   simp only [ts_model] at hr
-  rcases hexit with ⟨⟨⟨harr, -, -, -, hi0⟩, ⟨hi, hres⟩, hall⟩, hc⟩ | ⟨s₀, ⟨⟨harr, -, -, -, hi0⟩, ⟨hi, hres⟩, hall⟩, -, hb⟩
+  rcases hexit with ⟨⟨⟨harr, -, -, -, hi0⟩, ⟨hi, hres⟩, hall⟩, hc⟩ | ⟨s₀, ⟨⟨harr, -, -, -, hi0⟩, ⟨hi, hres⟩, hall⟩, -, hb, -⟩
   · simp only [Option.some.injEq] at hr
     simp only [Option.some.injEq, decide_eq_false_iff_not] at hc
     subst harr hr
@@ -65,17 +65,6 @@ theorem takeWhile_result (arr : Array JS.Number) (p : JS.Number × JS.Number × 
     rw [← hr, hres', hres]
     refine ⟨s₀.i.toNat, by omega, rfl, fun j hj => hall j (by omega), .inr ⟨hlt, ?_⟩⟩
     rw [← Number.ofInt_eq_ofNat_toNat hi0]; exact hrej
-
-theorem takeWhile.ensures_1 := by
-  intro r hr
-  obtain ⟨k, hk, rfl, -, -⟩ := takeWhile_result arr shouldContinueTaking hok_0 r hr
-  rw [Array.size_extract, Nat.min_eq_left hk, Nat.sub_zero]
-
-theorem takeWhile.ensures_2 := by
-  intro r hr j hj
-  obtain ⟨k, hk, rfl, hall, -⟩ := takeWhile_result arr shouldContinueTaking hok_0 r hr
-  simp only [Array.size_extract, Nat.min_eq_left hk, Nat.sub_zero] at hj
-  exact hall j (by omega)
 
 theorem takeWhile.ensures_3 := by
   intro r hr

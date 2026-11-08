@@ -2190,8 +2190,8 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       };
       scanBreaks(st.statement);
       if (breakTests.length) {
-        pieceDefs.push(`\n/-- The tests established by the breaking branches of loop ${k}. -/\ndef ${L}.break_test (s : State) : Prop :=\n  ${breakTests.join(' ∨ ')}`);
-        pieceDefs.push(`\ntheorem ${L}.breaks${recBinders()} (s s' : State) (hb : ${L}.body${recNames()} s = .brk none s') : ${L}.break_test s' := by\n  simp only [${L}.body, ${L}.break_test, ts_model] at *\n  ts_exec []\n  all_goals ts_auto [] []`);
+        pieceDefs.push(`\n/-- The tests established by the breaking branches of loop ${k}. -/\ndef ${L}.break_test${recBinders()} (s : State) : Prop :=\n  ${breakTests.join(' ∨ ')}`);
+        pieceDefs.push(`\ntheorem ${L}.breaks${recBinders()} (s s' : State) (hb : ${L}.body${recNames()} s = .brk none s') : ${L}.break_test${recNames()} s' := by\n  simp only [${L}.body, ${L}.break_test, ts_model] at *\n  ts_exec []\n  all_goals ts_auto [] []`);
       }
       if (kind !== 'forOf') pieceDefs.push(`\n/-- The measure of the loop ${k} of \`${name}\`. -/\ndef ${L}.measure : State → Nat := ${mu}`);
       if (kind === 'forOf') {
