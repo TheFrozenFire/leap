@@ -37,7 +37,7 @@ theorem string_constructor_body (W : World) (names : verified_arena.Arena env.Na
       have hempty : empty.val = [] := by cases Result.ok_injective he; rfl
       obtain ⟨⟨olval, self3⟩, hnamed3, h⟩ := bind_eq_ok h
       obtain ⟨G3, Δ3, hg3, hf3, hinv3, hs3, hq3⟩ :=
-        named_closed (o := G.handles.val s) hnamed hinv1 (by rw [hempty]; exact .nil) hnamed3
+        named_closed (o := G.handles.val s) hnamed hinv1 (hinv1.world.declaredName hol.2) (by rw [hempty]; exact .nil) hnamed3
       obtain ⟨ol3, hnol⟩ := hq3 olval rfl
       have huo : (G.handles.val s).Allows Δ3 := (hf1.trans hf3).allows hu
       have hli : G3.UsableVal Δ3 li := by

@@ -22,6 +22,7 @@ theorem Inv.control {W G Δ names} {self : nbe.Engine} (h : Inv W G Δ names sel
   termScopes := h.termScopes
   prefixes := h.prefixes
   termStore := h.termStore
+  termRoots := h.termRoots.congr rfl rfl rfl rfl
 
 /-- The recursion guard preserves the step callback's specification on success and Rust error. -/
 theorem guarded_step_spec (W : World) (names : verified_arena.Arena env.NameKey)

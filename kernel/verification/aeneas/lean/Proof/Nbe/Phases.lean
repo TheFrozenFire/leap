@@ -147,19 +147,19 @@ Stated here, proved by the packages that own the generated functions. -/
 list) are coherent with the all-independent handle origins. -/
 def DefaultStoreSpec : Prop :=
   ∀ s, nbe.Store.Insts.CoreDefaultDefault.default = ok s → ∀ (names : verified_arena.Arena env.NameKey)
-    (W : World), CachesEmpty ⟨names, s⟩ ∧ (∀ n, Kernel.Model.FiniteMap.lookup s.native.contents n = none) ∧
+    (environment : env.Environment) (W : World), CachesEmpty ⟨names, s, environment⟩ ∧ (∀ n, Kernel.Model.FiniteMap.lookup s.native.contents n = none) ∧
       (∀ n, Kernel.Model.FiniteMap.lookup s.signatures.contents n = none) ∧ s.context = 0#u32 ∧
-      HandlesOK W ⟨fun _ => .independent, fun _ => .independent, fun _ => .independent⟩ ⟨names, s⟩ ∧
-      ExtendedOK ⟨names, s⟩
+      HandlesOK W ⟨fun _ => .independent, fun _ => .independent, fun _ => .independent⟩ ⟨names, s, environment⟩ ∧
+      ExtendedOK ⟨names, s, environment⟩
 
 /-- `Store::clear` empties the caches and keeps the native gate and the
 signatures exactly. -/
 def StoreClearSpec : Prop :=
-  ∀ s s', nbe.Store.clear s = ok s' → ∀ (names : verified_arena.Arena env.NameKey) (W : World),
-    CachesEmpty ⟨names, s'⟩ ∧ s'.native = s.native ∧ s'.signatures = s.signatures ∧
+  ∀ s s', nbe.Store.clear s = ok s' → ∀ (names : verified_arena.Arena env.NameKey) (environment : env.Environment) (W : World),
+    CachesEmpty ⟨names, s', environment⟩ ∧ s'.native = s.native ∧ s'.signatures = s.signatures ∧
       s'.context = 0#u32 ∧
-      HandlesOK W ⟨fun _ => .independent, fun _ => .independent, fun _ => .independent⟩ ⟨names, s'⟩ ∧
-      ExtendedOK ⟨names, s'⟩
+      HandlesOK W ⟨fun _ => .independent, fun _ => .independent, fun _ => .independent⟩ ⟨names, s', environment⟩ ∧
+      ExtendedOK ⟨names, s', environment⟩
 
 /-- **Reset at `generate_nested`.** After restoring the saved declarations and
 assigning `Store::default()`, every engine the restored block's redeclaration
@@ -168,16 +168,16 @@ evidence is discarded, not replayed. With `DefaultStoreSpec` this reduces to
 establishing `WorldMatches` for the restored environment. -/
 def GenerateNestedReset : Prop :=
   DefaultStoreSpec →
-    ∀ (W : World) (names : verified_arena.Arena env.NameKey) (s : nbe.Store),
+    ∀ (W : World) (names : verified_arena.Arena env.NameKey) (environment : env.Environment) (s : nbe.Store),
       nbe.Store.Insts.CoreDefaultDefault.default = ok s →
       ∀ G : Ghost, G.handles = ⟨fun _ => .independent, fun _ => .independent, fun _ => .independent⟩ →
-        CacheOK W G ⟨names, s⟩ ∧ HandlesOK W G.handles ⟨names, s⟩
+        CacheOK W G ⟨names, s, environment⟩ ∧ HandlesOK W G.handles ⟨names, s, environment⟩
 
 /-- The local half of `GenerateNestedReset`: given `DefaultStoreSpec`, the
 default store's evidence holds in every world for the initial ghost handles. -/
 theorem generateNested_reset : GenerateNestedReset := by
-  intro hdef W names s hs G hG
-  obtain ⟨he, hn, hsig, -, hh, -⟩ := hdef s hs names W
+  intro hdef W names environment s hs G hG
+  obtain ⟨he, hn, hsig, -, hh, -⟩ := hdef s hs names environment W
   refine ⟨CacheOK.of_reset he ⟨fun n h => ?_, fun n sig i h => ?_⟩, hG ▸ hh⟩
   · rw [hn n] at h; cases h
   · rw [hsig n] at h; cases h
@@ -186,10 +186,10 @@ theorem generateNested_reset : GenerateNestedReset := by
 `Store::clear`; the cleared store's evidence holds in the rewound world given
 the survivors' carried certificates, since a cleared store holds no entry that
 reads a scratch term or level. -/
-theorem clear_then_rewind {W W' : World} {G : Ghost} {names s s'} (hclear : StoreClearSpec)
-    (h : nbe.Store.clear s = ok s') (hsurv : SurvivorsOK W G.locals ⟨names, s⟩)
-    (hcarry : ClearCarries W W') : CacheOK W' G ⟨names, s'⟩ := by
-  obtain ⟨he, hnat, hsig, -, -, -⟩ := hclear s s' h names W'
+theorem clear_then_rewind {W W' : World} {G : Ghost} {names environment s s'} (hclear : StoreClearSpec)
+    (h : nbe.Store.clear s = ok s') (hsurv : SurvivorsOK W G.locals ⟨names, s, environment⟩)
+    (hcarry : ClearCarries W W') : CacheOK W' G ⟨names, s', environment⟩ := by
+  obtain ⟨he, hnat, hsig, -, -, -⟩ := hclear s s' h names environment W'
   refine CacheOK.of_reset he (SurvivorsOK.carry hcarry ?_)
   exact ⟨fun n hn => hsurv.native n (by simpa [hnat] using hn),
     fun n sig i hs hi => hsurv.signatures n sig i (by simpa [hsig] using hs) hi⟩

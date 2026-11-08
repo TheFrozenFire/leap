@@ -149,7 +149,7 @@ theorem apply_body (W : World) (names : verified_arena.Arena env.NameKey)
               cases Result.ok_injective h
               obtain ⟨ch, es, rfl, hhead, hsp⟩ := ha.neutral_inv hslot
               cases hhead with
-              | const hlevels =>
+              | const hnm hlevels =>
                 have he : es = [] := hsp.functional .nil
                 subst es
                 subst b

@@ -1,3 +1,4 @@
+import Proof.Nbe.StructuralNames
 import Proof.Nbe.Evaluation
 import Proof.Nbe.NeedsBE
 
@@ -164,11 +165,12 @@ theorem closed_apply {W names fs} (ih : CoreSpec W names fs)
 /-- Naming a constant gives a closed handle usable at the caller's origin. -/
 theorem named_closed {W names} (hnamed : NeedsBE.NamedSpec W names)
     {self n levels v self' G Δ us o} (hinv : Inv W G Δ names self)
+    (hnm : ∃ nm, Spec.CNameReads self.env n nm)
     (hlevels : List.Forall₂ (Rd.ofEngine names self).LvlReads levels.val us)
     (hcall : nbe.Engine.named self n levels = ok (v, self')) :
     EnginePost W names G Δ self (.Ok v, self') (fun _ G' R r =>
       ∃ hr : ClosedHandle G' R o r, W.Named n us hr.code) := by
-  obtain ⟨G', Δ', hg, hf, hi, hs, hq⟩ := hnamed _ _ _ _ _ hcall G Δ us hinv hlevels
+  obtain ⟨G', Δ', hg, hf, hi, hs, hq⟩ := hnamed _ _ _ _ _ hcall G Δ us hinv hnm hlevels
   refine ⟨G', Δ', hg, hf, hi, hs, fun r he => ?_⟩
   obtain ⟨a, ha, hc, ho, hn⟩ := hq r he
   exact ⟨⟨a, ha, hc, by rw [ho]; exact .independent _⟩, hn⟩

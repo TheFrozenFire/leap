@@ -92,7 +92,7 @@ theorem inv_withLevels {W G Δ names} {en : nbe.Engine} {t' : term.Terms} {local
       h.frame.created, h.frame.termLocals, h.frame.recorded⟩, h.current, h.scope, ?_,
       ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv, h.store.spines,
         h.store.universes, h.store.strings, h.store.bounds⟩,
-      h.cache.replay extends_ closed, ?_, ?_, ?_, ?_⟩
+      h.cache.replay extends_ closed, ?_, ?_, ?_, ?_, h.termRoots.congr rfl rfl rfl rfl⟩
     · intro i l hl
       obtain ⟨info, term, ht, hi, hidx, hv, hr, he⟩ := h.frame.locals i l hl
       exact ⟨info, term, ht, hi, hidx, hv, hr, extends_.derives closed he⟩
@@ -112,7 +112,9 @@ theorem inv_withLevels {W G Δ names} {en : nbe.Engine} {t' : term.Terms} {local
       · obtain ⟨image, installer⟩ := h.world.installer
         exact ⟨image, installer_terms_mono installer ⟨by rw [scope]; exact .refl _, levelGrowth, .refl _⟩⟩
       · intro n hn
-        exact h.world.authorized n (gate en.t t' en.env n (by rw [scope]) levels hn)
+        exact h.world.authorized n (gate en.t t' en.env n
+          ⟨h.world.installer.choose, h.world.installer.choose_spec.reading⟩
+          (by rw [scope]) levels hn)
       · exact NeedsBE.levelsComplete_of_construction hw.levels rfl
     · exact HandlesOK.congr (W := W) (W' := worldWithLevels W en t') rfl h.handles
     · exact FrameTermScopes.congr (W := W) (W' := worldWithLevels W en t') rfl h.termScopes

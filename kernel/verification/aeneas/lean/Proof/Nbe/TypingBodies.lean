@@ -1,5 +1,6 @@
 import Proof.Nbe.TypingCacheBT
 import Proof.Nbe.LevelPrimitives
+import Proof.Nbe.StructuralNames
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -319,7 +320,7 @@ theorem head_type_body (W : World) (names : verified_arena.Arena env.NameKey)
     refine ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, StoreExtends.refl _, fun t ht => ?_⟩
     cases ht
     exact ⟨τ, hty, fun _ h => h.1, href, fun _ _ _ _ _ => .headLoc⟩
-  | const hlevels =>
+  | const hnm hlevels =>
     obtain ⟨G', Δ', hg, hf, hi, hs, hq⟩ := ih.const_type self _ _ out hcall G Δ _ hinv hlevels
     refine ⟨G', Δ', hg, hf, hi, hs, fun t ht => ?_⟩
     obtain ⟨T, hT, hsc, huse, hat⟩ := hq t ht
@@ -625,7 +626,7 @@ theorem checked_head_type_body (W : World) (names : verified_arena.Arena env.Nam
     have hty := hat Δ'' hc ho hps hscope
     cases hty
     first | exact .headRigid | exact .headLoc
-  | @const n l c us hl =>
+  | @const n l c us hnm hl =>
     obtain ⟨⟨r, en1⟩, hcc, hcall⟩ := bind_eq_ok hcall
     obtain ⟨he, hsafe⟩ := hcheck self n l _ hcc G Δ us hinv hl
     change en1 = self at he
@@ -925,7 +926,7 @@ theorem value_type_body (W : World) (names : verified_arena.Arena env.NameKey)
         rfl
       obtain ⟨⟨t, en⟩, hnamedCall, h⟩ := bind_eq_ok h
       cases Result.ok_injective h
-      obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := hnamed self n levels t en G Δ hnamedCall hempty hinv
+      obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := hnamed self n levels t en G Δ hnamedCall hempty hinv (hinv.world.declaredName hkn'.2)
       obtain ⟨T, hT, hsc, hut, hat⟩ := hq1 t rfl
       exact ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun _ he => by
         cases he

@@ -11,9 +11,9 @@ set_option maxHeartbeats 2000000
 
 /-- A runtime neutral preserves the corresponding code reading. -/
 theorem neutral_of_runtime {names} {view : nbe.View} {v a rh sp}
-    (ha : ReadsVal ⟨names, view.s⟩ v a)
+    (ha : ReadsVal ⟨names, view.s, view.env⟩ v a)
     (hc : nbe.View.val view v = ok (.Neutral rh sp)) :
-    ∃ ch es, a = .neutral ch es ∧ Reads ⟨names, view.s⟩ .head rh ch ∧ Reads ⟨names, view.s⟩ .spine sp es := by
+    ∃ ch es, a = .neutral ch es ∧ Reads ⟨names, view.s, view.env⟩ .head rh ch ∧ Reads ⟨names, view.s, view.env⟩ .spine sp es := by
   cases ha with
   | neutral hs hh hsp =>
     obtain ⟨slot, hslot, hval⟩ := Option.map_eq_some_iff.mp hs
@@ -28,7 +28,7 @@ theorem neutral_of_runtime {names} {view : nbe.View} {v a rh sp}
 
 /-- A runtime lam preserves the corresponding code reading. -/
 theorem lam_of_runtime {names} {view : nbe.View} {v a d b env}
-    (ha : ReadsVal ⟨names, view.s⟩ v a)
+    (ha : ReadsVal ⟨names, view.s, view.env⟩ v a)
     (hc : nbe.View.val view v = ok (.Lam d env b)) :
     ∃ σ, a = .lam d σ b := by
   cases ha with
@@ -45,7 +45,7 @@ theorem lam_of_runtime {names} {view : nbe.View} {v a d b env}
 
 /-- A runtime pi preserves the corresponding code reading. -/
 theorem pi_of_runtime {names} {view : nbe.View} {v a d b env}
-    (ha : ReadsVal ⟨names, view.s⟩ v a)
+    (ha : ReadsVal ⟨names, view.s, view.env⟩ v a)
     (hc : nbe.View.val view v = ok (.Pi d env b)) :
     ∃ σ, a = .pi d σ b := by
   cases ha with
@@ -62,9 +62,9 @@ theorem pi_of_runtime {names} {view : nbe.View} {v a d b env}
 
 /-- A runtime sort preserves the corresponding code reading. -/
 theorem sort_of_runtime {names} {view : nbe.View} {v a l}
-    (ha : ReadsVal ⟨names, view.s⟩ v a)
+    (ha : ReadsVal ⟨names, view.s, view.env⟩ v a)
     (hc : nbe.View.val view v = ok (.Sort l)) :
-    ∃ u, a = .sort u ∧ (Rd.mk names view.s).LvlReads l u := by
+    ∃ u, a = .sort u ∧ (Rd.mk names view.s view.env).LvlReads l u := by
   cases ha with
   | sort hs hl =>
     obtain ⟨slot, hslot, hval⟩ := Option.map_eq_some_iff.mp hs
@@ -79,9 +79,9 @@ theorem sort_of_runtime {names} {view : nbe.View} {v a l}
 
 /-- A runtime nat preserves the corresponding code reading. -/
 theorem nat_of_runtime {names} {view : nbe.View} {v a idx}
-    (ha : ReadsVal ⟨names, view.s⟩ v a)
+    (ha : ReadsVal ⟨names, view.s, view.env⟩ v a)
     (hc : nbe.View.val view v = ok (.Nat idx)) :
-    ∃ n, a = .nat n ∧ (Rd.mk names view.s).NatAt idx n := by
+    ∃ n, a = .nat n ∧ (Rd.mk names view.s view.env).NatAt idx n := by
   cases ha with
   | nat hs hn =>
     obtain ⟨slot, hslot, hval⟩ := Option.map_eq_some_iff.mp hs
@@ -100,7 +100,7 @@ def congruentBinder (useApply : Bool) (d : U32) (σ : CEnv) (b : U32) : CVal :=
 
 /-- The runtime lambda test agrees with the binder's code constructor. -/
 theorem binder_test_of_runtime {names} {view : nbe.View} {v useApply d σ b runtime}
-    (ha : ReadsVal ⟨names, view.s⟩ v (congruentBinder useApply d σ b))
+    (ha : ReadsVal ⟨names, view.s, view.env⟩ v (congruentBinder useApply d σ b))
     (hc : nbe.View.val view v = ok runtime) :
     (match runtime with | .Lam .. => true | _ => false) = useApply := by
   cases useApply <;> simp only [congruentBinder, Bool.false_eq_true, ite_false, ite_true] at ha

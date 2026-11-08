@@ -1,4 +1,5 @@
 import Proof.Nbe.InferBranchesBT
+import Proof.Nbe.StructuralNames
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -139,7 +140,7 @@ theorem inferNat_specBT {W names fs} (hnamed : NamedEmptyBT W names)
     cases Result.ok_injective hls
     obtain ⟨⟨v, en⟩, hc, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := hnamed self n _ v en G Δ hc rfl hi
+    obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := hnamed self n _ v en G Δ hc rfl hi (hi.world.declaredName hk.2)
     refine ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun t ht => ?_⟩
     obtain ⟨T, hT, hscT, hoT, hatT⟩ := hq1 t ht
     exact ⟨T, hT, fun k _ => hscT k trivial, hoT.trans (LocalOrigin.Refines.independent _),
