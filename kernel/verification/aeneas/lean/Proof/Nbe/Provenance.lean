@@ -32,6 +32,10 @@ congruence:
   occurrence, the recorded conversion of the variable's type with the inferred
   type, run B's supplied evaluation of the occurrence to the argument, and the
   occurrence's captures linked;
+- `rigidVia`: a fresh rigid variable and the argument designated for it, by a
+  finite compatibility chain: a link from the variable's type to a domain,
+  recorded conversions from that domain to a type the argument was checked
+  at, and that checked typing;
 - `redLit`: the numeral a supplied reduction in run A gives a linked code;
 - `natSucc`: the predecessor of a numeral linked to a code that run B reduces to
   the successor of a field, and that field.
@@ -64,6 +68,13 @@ def CheckedTyping (W : World) (Δ : Ctx) (a ta : CVal) (s : Nat) : Prop :=
 does not depend on the designations. -/
 def DesigFresh (arg : Nat → CVal → Option CVal) (c : CVal) : Prop :=
   ∀ k D a, arg k D = some a → c.Fresh k
+
+/-- **A chain of recorded conversions** through the codes `zs`, in either
+orientation, of total size `n`. -/
+inductive ConvChain (W : World) (Δ : Ctx) : CVal → CVal → List CVal → Nat → Prop
+  | refl {x} : ConvChain W Δ x x [x] 0
+  | step {x y z zs s n} : (DerivesS W Δ (.conv x y) s ∨ DerivesS W Δ (.conv y x) s) →
+      ConvChain W Δ y z zs n → ConvChain W Δ x z (x :: zs) (s + n)
 
 /-- **Checking evidence of an argument at a domain**, of size `n`: a checked
 type `ta` of the argument and the recorded conversion of the domain `D` with
@@ -108,6 +119,8 @@ inductive Prov (W : World) (Δ : Ctx) (arg : Nat → CVal → Option CVal) : CVa
       (∀ i c₀ c₀', Mentions W e i → σg.cell i = some c₀ → σa.cell i = some c₀' →
         Prov W Δ arg c₀ c₀' (sz i)) → (∀ i, sz i ≤ n) →
       Prov W Δ arg (.rigidVar k D) a (n + si + sc + se)
+  | rigidVia {k D a D' ta zs m n s₁} : arg k D = some a → Prov W Δ arg D D' m → ConvChain W Δ D' ta zs n →
+      CheckedTyping W Δ a ta s₁ → Prov W Δ arg (.rigidVar k D) a (m + n + s₁)
   | redLit {c c' v n s} : Prov W Δ arg c c' n → DerivesS W Δ (.whnf c (.nat v)) s →
       Prov W Δ arg (.nat v) c' (n + s)
   | natSucc {j c' x n sw sc us'} : Prov W Δ arg (.nat (j + 1)) c' n → W.Known W.known.nat_succ sc →
