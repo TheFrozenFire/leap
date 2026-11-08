@@ -128,45 +128,64 @@ term, mentioned cells linked. -/
 def LamCorrB (W : World) (Δ : Ctx) (arg : Nat → CVal → Option CVal) (F F' : CVal) (B : Nat) : Prop :=
   ∃ d σ σ' b, F = .lam d σ b ∧ F' = .lam d σ' b ∧ CellsLinked W Δ arg (ClosureMentions W d b) σ σ' B
 
-/-- **Π exposures joined within evidence `B`**: corresponding Π-like codes
-(`PiCorrB`), Π-like codes a recorded comparison relates (`PiLinked`, which
-compares domains), and chains of both. A designated argument is related to its
-variable's type by a recorded conversion, not by one domain term, so the
-correspondence of Π types reached through it is a chain
-(`ProvenanceGap.corr_too_strong`). -/
-inductive PiJoinB (W : World) (Δ : Ctx) (arg : Nat → CVal → Option CVal) : CVal → CVal → Nat → Prop
-  | corr {P P' B} : PiCorrB W Δ arg P P' B → PiJoinB W Δ arg P P' B
-  | linked {P P' B} : PiLinked W Δ P P' ∨ PiLinked W Δ P' P → PiJoinB W Δ arg P P' B
-  | trans {P Q P' B} : PiJoinB W Δ arg P Q B → PiJoinB W Δ arg Q P' B → PiJoinB W Δ arg P P' B
+/-- **Type codes joined within evidence `B`**, between certified codes (`cert`:
+the formation and denotation facts their interpretation uses): corresponding
+Π-like codes (`PiCorrB`), a supplied conversion, a supplied weak head
+reduction, each of size at most `B`, and finite chains of these in either
+direction. A designated argument is related to its variable's type by a
+recorded conversion, not by one domain term (`ProvenanceGap.corr_too_strong`),
+so Π types reached through it are joined, not corresponding. Each edge records
+the full comparison or reduction, so the interpretation of a join equates
+whole denotations, codomains included (`PiJoinB.den_eq`); conversion edges
+between Π-like codes give domain links (`PiJoinB.conv_linked`). -/
+inductive PiJoinB (W : World) (Δ : Ctx) (arg : Nat → CVal → Option CVal) (cert : CVal → Prop) :
+    CVal → CVal → Nat → Prop
+  | corr {P P' B} : cert P → cert P' → PiCorrB W Δ arg P P' B → PiJoinB W Δ arg cert P P' B
+  | conv {x y s B} : cert x → cert y → DerivesS W Δ (.conv x y) s → s ≤ B → PiJoinB W Δ arg cert x y B
+  | red {x y s B} : cert x → cert y → DerivesS W Δ (.whnf x y) s → s ≤ B → PiJoinB W Δ arg cert x y B
+  | symm {x y B} : PiJoinB W Δ arg cert x y B → PiJoinB W Δ arg cert y x B
+  | trans {x y z B} : PiJoinB W Δ arg cert x y B → PiJoinB W Δ arg cert y z B →
+      PiJoinB W Δ arg cert x z B
 
-theorem PiJoinB.mono {W : World} {Δ arg P P' B B'} (h : PiJoinB W Δ arg P P' B) (hB : B ≤ B') :
-    PiJoinB W Δ arg P P' B' := by
+theorem PiJoinB.mono {W : World} {Δ arg cert x y B B'} (h : PiJoinB W Δ arg cert x y B) (hB : B ≤ B') :
+    PiJoinB W Δ arg cert x y B' := by
   induction h with
-  | corr h => exact .corr (PiCorrB.mono h hB)
-  | linked h => exact .linked h
+  | corr hc hc' h => exact .corr hc hc' (PiCorrB.mono h hB)
+  | conv hc hc' h hs => exact .conv hc hc' h (Nat.le_trans hs hB)
+  | red hc hc' h hs => exact .red hc hc' h (Nat.le_trans hs hB)
+  | symm _ ih => exact .symm (ih hB)
   | trans _ _ ih₁ ih₂ => exact .trans (ih₁ hB) (ih₂ hB)
+
+/-- The endpoints of a join are certified. -/
+theorem PiJoinB.certified {W : World} {Δ arg cert x y B} (h : PiJoinB W Δ arg cert x y B) :
+    cert x ∧ cert y := by
+  induction h with
+  | corr hc hc' => exact ⟨hc, hc'⟩
+  | conv hc hc' => exact ⟨hc, hc'⟩
+  | red hc hc' => exact ⟨hc, hc'⟩
+  | symm _ ih => exact ⟨ih.2, ih.1⟩
+  | trans _ _ ih₁ ih₂ => exact ⟨ih₁.1, ih₂.2⟩
 
 /-- **The Π-specific simulation below measure `N`**: linked codes with
 supplied weak head reductions ending in Π-like codes expose joined ones within
 the evidence and runs consumed. -/
-def PiSim (W : World) (Δ : Ctx) (arg : Nat → CVal → Option CVal) (N : Nat) : Prop :=
+def PiSim (W : World) (Δ : Ctx) (arg : Nat → CVal → Option CVal) (cert : CVal → Prop) (N : Nat) :
+    Prop :=
   ∀ c c' P P' n s s', Prov W Δ arg c c' n → DerivesS W Δ (.whnf c P) s →
     DerivesS W Δ (.whnf c' P') s' → IsPi P → IsPi P' → n + s + s' < N →
-    PiJoinB W Δ arg P P' (n + s + s')
+    PiJoinB W Δ arg cert P P' (n + s + s')
 
-/-- **Π reach through a recorded conversion below measure `N`**: when one side
-of a supplied conversion reduces to a Π-like code, the other reduces, within
-the conversion, to a Π-like code joined to it. -/
-def ConvReach (W : World) (Δ : Ctx) (arg : Nat → CVal → Option CVal) (N : Nat) : Prop :=
-  ∀ x y P sc s, DerivesS W Δ (.conv x y) sc → DerivesS W Δ (.whnf x P) s → IsPi P → sc + s < N →
-    ∃ y' sy, DerivesS W Δ (.whnf y y') sy ∧ IsPi y' ∧ sy ≤ sc ∧ PiJoinB W Δ arg P y' (sc + s)
+/-- **A value type of a value in a frame**: infer-only in the frame, or full in
+a rescoping of it, which keeps its locals (`ioOfFull`). -/
+def ValueTyping (W : World) (Δ : Ctx) (a τ : CVal) (s : Nat) : Prop :=
+  DerivesS W Δ (.vtype .io a τ) s ∨ ∃ ps sc, DerivesS W (Δ.rescope ps sc) (.vtype .full a τ) s
 
 /-- **Typing coherence below measure `N`**: a checked type and a value type of
-one value, reduced to Π-like codes by supplied runs, are joined. -/
-def TypeJoin (W : World) (Δ : Ctx) (arg : Nat → CVal → Option CVal) (N : Nat) : Prop :=
-  ∀ a ta τ Δ' g P P' s₁ sv s s', CheckedTyping W Δ a ta s₁ → DerivesS W Δ' (.vtype g a τ) sv →
-    DerivesS W Δ (.whnf ta P) s → DerivesS W Δ (.whnf τ P') s' → IsPi P → IsPi P' →
-    s₁ + sv + s + s' < N → PiJoinB W Δ arg P P' (s₁ + sv + s + s')
+one value, both certified, are joined. -/
+def TypeJoin (W : World) (Δ : Ctx) (arg : Nat → CVal → Option CVal) (cert : CVal → Prop) (N : Nat) :
+    Prop :=
+  ∀ a ta τ s₁ sv, CheckedTyping W Δ a ta s₁ → ValueTyping W Δ a τ sv → cert ta → cert τ →
+    s₁ + sv < N → PiJoinB W Δ arg cert ta τ (s₁ + sv)
 
 /-- **The constructor-exposure simulation below measure `N`**: as `PiSim`, for
 supplied reductions ending in constructor-headed codes. -/

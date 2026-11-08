@@ -789,10 +789,12 @@ import Proof.Nbe.ProjectionTypeBT
 import Proof.Nbe.ProofIrrelevance
 import Proof.Nbe.Provenance
 import Proof.Nbe.ProvenanceCases
+import Proof.Nbe.ProvenanceClosure
 import Proof.Nbe.ProvenanceCodomain
 import Proof.Nbe.ProvenanceEta
 import Proof.Nbe.ProvenanceGap
 import Proof.Nbe.ProvenanceInfer
+import Proof.Nbe.ProvenanceJoin
 import Proof.Nbe.ProvenanceLit
 import Proof.Nbe.ProvenanceNative
 import Proof.Nbe.ProvenanceProj
