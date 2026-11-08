@@ -22,6 +22,7 @@ import Proof.Inductive.CheckedConstructorFields
 import Proof.Inductive.CheckedConstructorLists
 import Proof.Inductive.CheckedConstructorParent
 import Proof.Inductive.CheckedConversion
+import Proof.Inductive.CheckedExtractionCount
 import Proof.Inductive.CheckedTypeConversion
 import Proof.Inductive.CheckerAmbientReset
 import Proof.Inductive.CheckerBinding
