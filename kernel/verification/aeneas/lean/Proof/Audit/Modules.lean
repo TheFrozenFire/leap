@@ -884,6 +884,7 @@ import Proof.Nbe.Signature
 import Proof.Nbe.SignatureSupport
 import Proof.Nbe.Sized
 import Proof.Nbe.SizedInversion
+import Proof.Nbe.SortFootprintBT
 import Proof.Nbe.SortLevelPrefix
 import Proof.Nbe.SortPrimitiveBE
 import Proof.Nbe.SpineCollect
