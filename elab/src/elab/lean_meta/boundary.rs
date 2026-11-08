@@ -555,6 +555,11 @@ fn eval_tactic<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     // `Tactic.State` has one field, so its reference holds the goal list itself.
     let mut goals = super::goals_of(&mut rt.host, unsafe { *cell_val(ts_ref) })?;
     let r = rt.host.elab().eval_tactic(&stx, &mut goals);
+    if rt.trace_frames
+        && let Err(e) = &r
+    {
+        eprintln!("[meta] evalTactic `{}` failed: {e:?}", rt.host.elab().text(&stx).chars().take(200).collect::<String>());
+    }
     let roots: Vec<Expr> = goals.iter().map(|&g| rt.host.elab().m.st().mvar(g)).collect();
     leave(rt, ms_ref, old, &roots)?;
     match r {
