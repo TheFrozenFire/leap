@@ -144,6 +144,13 @@ pub fn lines(m: &mut Meta, out: &str) {
         if head != n {
             aux.push(head);
         }
+        // The unfolding equations Lean proves eagerly.
+        for &g in group.iter().chain(std::iter::once(&head)) {
+            let ed = m.st.names.str(g, "eq_def");
+            if m.env.get(ed).is_some() && !aux.contains(&ed) {
+                aux.push(ed);
+            }
+        }
         let aux: Vec<serde_json::Value> = aux.iter().map(|&a| crate::run::name_json(&m.st.names, a)).collect();
         let line = serde_json::json!({
             "module": "dev",
@@ -756,5 +763,72 @@ fn wf_head(m: &Meta, c: Name) -> Option<Name> {
     match m.st.names.last_str(hn) {
         Some("_unary" | "_mutual") => Some(hn),
         _ => Some(c),
+    }
+}
+
+/// `match-eqs-check ENV`: for each matcher whose equations some module realized, its equations as leap-elab makes
+/// them against stock's, statement by statement up to binder names.
+pub fn match_eqs_check<C: Core>(e: &mut Elab<C>) {
+    // Stock's realized equations: `_private.<module>.0.<matcher>.eq_i`, keyed by the matcher.
+    let mut stock: rustc_hash::FxHashMap<Name, Vec<Name>> = Default::default();
+    let n = e.m.st_ref().names.len() as u32;
+    for i in 0..n {
+        let c = Name(i);
+        if e.m.env().get(c).is_none() || !e.m.st_ref().names.is_private(c) {
+            continue;
+        }
+        let Some(last) = e.m.st_ref().names.last_str(c).map(|s| s.to_string()) else { continue };
+        let Some(k) = last.strip_prefix("eq_").and_then(|d| d.parse::<usize>().ok()) else { continue };
+        let base = e.m.st_ref().names.prefix(c);
+        let m = e.private_to_user(base);
+        if !e.m.info().matchers.contains_key(&m) {
+            continue;
+        }
+        let v = stock.entry(m).or_default();
+        if v.len() < k {
+            v.resize(k, Name::ANON);
+        }
+        v[k - 1] = c;
+    }
+    let mut ms: Vec<Name> = stock.keys().copied().collect();
+    ms.sort_by_key(|&m| e.m.st_ref().names.display(m));
+    let (mut same, mut differ, mut failed) = (0, 0, 0);
+    let mut reasons: rustc_hash::FxHashMap<String, usize> = Default::default();
+    for m in ms {
+        e.reset();
+        let r = e.match_eqns(m);
+        if let Err(x) = &r {
+            *reasons.entry(format!("{x:?}")).or_default() += 1;
+        }
+        let base = e.mk_private_name(m);
+        let names: Vec<Name> = (1..=stock[&m].len()).map(|i| e.m.st().names.str(base, &format!("eq_{i}"))).collect();
+        if e.m.find(names[0]).is_none() {
+            failed += 1;
+            continue;
+        }
+        let mut ok = true;
+        for (k, &s) in stock[&m].iter().enumerate() {
+            if s == Name::ANON {
+                continue;
+            }
+            let ours = e.m.find(names[k]).map(|c| c.ty);
+            let theirs = e.m.env().get(s).map(|c| c.ty);
+            if let (Some(a), Some(b)) = (ours, theirs)
+                && !alpha_eq(e.m.st_ref(), a, b, &mut rustc_hash::FxHashSet::default())
+            {
+                ok = false;
+                if std::env::var_os("LEAP_PREDEF_SHOW").is_some() {
+                    let (x, y) = first_diff(e.m.st_ref(), a, b);
+                    eprintln!("{} eq_{}:\n  ours:  {}\n  stock: {}", e.m.st_ref().names.display(m), k + 1, e.show(x), e.show(y));
+                }
+            }
+        }
+        if ok { same += 1 } else { differ += 1 }
+    }
+    eprintln!("match equations: {same} matchers as stock, {differ} differ, {failed} not made; errors (splitters included):");
+    let mut rs: Vec<(String, usize)> = reasons.into_iter().collect();
+    rs.sort_by_key(|(_, k)| std::cmp::Reverse(*k));
+    for (r, k) in rs.iter().take(8) {
+        eprintln!("  {k} {}", &r[..r.len().min(150)]);
     }
 }
