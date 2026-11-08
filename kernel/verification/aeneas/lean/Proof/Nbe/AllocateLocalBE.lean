@@ -36,7 +36,22 @@ theorem allocate_local {W G Δ names self self2} (h : Inv W G Δ names self)
     exact hi
   have hinfo : locals.val[idLocal.val]? = some ⟨i, typeVal, value, v⟩ := by simp [hloc, hidval]
   have hpre := h.prefixes.appendLocal locals ⟨i, typeVal, value, v⟩ hloc a ha hclosed hap hvp
-  have hinv0 := h.appendLocals locals hold hpre
+  have rootValues : ∀ e, value = some e → (W.node e).isSome :=
+    (h.termRoots.declarations i.val ty value (h.frame.termLocals.symm ▸ ht)).2
+  have hinv0 := h.appendLocals locals hold hpre (by
+    intro j info raw e he
+    rw [hloc] at raw
+    by_cases old : j < self.s.locals.val.length
+    · rw [List.getElem?_append_left old] at raw
+      exact h.termRoots.locals j info raw e he
+    · rw [List.getElem?_append_right (by omega)] at raw
+      have atEnd : j = self.s.locals.val.length := by
+        have := (List.getElem?_eq_some_iff.mp raw).1
+        simp only [List.length_singleton] at this
+        omega
+      rw [atEnd, Nat.sub_self] at raw
+      cases Option.some.inj raw
+      exact rootValues e he)
   have hs0 := StoreExtends.appendLocals (Rd.ofEngine names self) locals hold
   have holdv : ∀ (j : Nat) slot, self.s.vals.val[j]? = some slot → vals.val[j]? = some slot := by
     intro j slot hj
@@ -70,7 +85,7 @@ theorem allocate_local {W G Δ names self self2} (h : Inv W G Δ names self)
       · intro he; cases he
       · refine ⟨_, hinfo, ?_⟩
         rw [h.frame.termLocals]
-        exact (List.getElem?_eq_some_iff.mp ht).1)
+        exact (List.getElem?_eq_some_iff.mp ht).1) trivial
   let localCode : LocalCode := ⟨idLocal.val, a, value⟩
   have hr : ReadsVal
       (Rd.ofEngine names { self with s := { self.s with locals := locals, vals := vals } }) v

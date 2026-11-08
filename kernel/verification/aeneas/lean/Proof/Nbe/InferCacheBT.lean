@@ -10,10 +10,10 @@ set_option maxHeartbeats 2000000
 /-- Updating only the infer table preserves every store reading. -/
 theorem inferStoreExtendsBT (R : Rd)
     (infer : table.Table (nbe.V × Std.U32)) :
-    StoreExtends R ⟨R.names, { R.s with infer }⟩ :=
+    StoreExtends R ⟨R.names, { R.s with infer }, R.environment⟩ :=
   ⟨.refl _, .refl _, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
     fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
-    fun _ _ h => h, fun _ _ h => h⟩
+    fun _ _ h => h, fun _ _ h => h, .refl _⟩
 
 /-- Replacing the infer table with justified entries preserves all cache evidence. -/
 theorem CacheOK.setInferBT {W G} {R : Rd}
@@ -23,8 +23,8 @@ theorem CacheOK.setInferBT {W G} {R : Rd}
       ∃ (env : nbe.EnvId) (e : Std.U32) (σ : CEnv) (τ : CVal), k.val = env.val * 2 ^ 32 + e.val ∧
         EnvRep R env σ ∧ ReadsVal R t τ ∧ ScopedBy σ.Below τ ∧
         UsableBy (G.handles.env env) (G.handles.val t) ∧ InferEvidence W G (G.handles.env env) stamp.val σ e τ) :
-    CacheOK W G ⟨R.names, { R.s with infer }⟩ := by
-  let R' : Rd := ⟨R.names, { R.s with infer }⟩
+    CacheOK W G ⟨R.names, { R.s with infer }, R.environment⟩ := by
+  let R' : Rd := ⟨R.names, { R.s with infer }, R.environment⟩
   have hx : StoreExtends R R' := inferStoreExtendsBT R infer
   exact {
   types := fun v t ht => by
@@ -143,7 +143,7 @@ theorem Inv.setInferBT {W G Δ names} {en : nbe.Engine}
   have hx := inferStoreExtendsBT (Rd.ofEngine names en) infer
   refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, h.store.spines, h.store.universes, h.store.strings, ⟨h.store.bounds.vals, h.store.bounds.envs, h.store.bounds.spines, h.store.bounds.lists⟩⟩,
     h.cache.setInferBT infer hinfer,
-    ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty, h.handles.localHeads⟩, ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore⟩
+    ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty, h.handles.localHeads⟩, ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl⟩
   · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_, h.frame.termLocals, h.frame.recorded⟩
     · intro i l hl
       obtain ⟨info, term, ht, hi, hidx, hv, hr, he⟩ := h.frame.locals i l hl
@@ -162,10 +162,10 @@ theorem Inv.setInferBT {W G Δ names} {en : nbe.Engine}
 /-- Updating only the const_infer table preserves every store reading. -/
 theorem const_inferStoreExtendsBT (R : Rd)
     (const_infer : table.Table (nbe.V × nbe.List × Std.U32)) :
-    StoreExtends R ⟨R.names, { R.s with const_infer }⟩ :=
+    StoreExtends R ⟨R.names, { R.s with const_infer }, R.environment⟩ :=
   ⟨.refl _, .refl _, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
     fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
-    fun _ _ h => h, fun _ _ h => h⟩
+    fun _ _ h => h, fun _ _ h => h, .refl _⟩
 
 /-- Replacing the const_infer table with justified entries preserves all cache evidence. -/
 theorem CacheOK.setConstInferBT {W G} {R : Rd}
@@ -178,8 +178,8 @@ theorem CacheOK.setConstInferBT {W G} {R : Rd}
         R.LvlsReads l (ls.map fun u φ => u (f φ)) ∧ ReadsVal R t τ ∧ Closed τ ∧
         G.handles.val t = .independent ∧ Evidence W G.locals .independent (.constType n (ls.map fun u φ => u (f φ)) τ) ∧
         ∀ σ : CEnv, σ.subst = f → InferEvidence W G .independent checked.val σ e τ) :
-    CacheOK W G ⟨R.names, { R.s with const_infer }⟩ := by
-  let R' : Rd := ⟨R.names, { R.s with const_infer }⟩
+    CacheOK W G ⟨R.names, { R.s with const_infer }, R.environment⟩ := by
+  let R' : Rd := ⟨R.names, { R.s with const_infer }, R.environment⟩
   have hx : StoreExtends R R' := const_inferStoreExtendsBT R const_infer
   exact {
   types := fun v t ht => by
@@ -299,7 +299,7 @@ theorem Inv.setConstInferBT {W G Δ names} {en : nbe.Engine}
   have hx := const_inferStoreExtendsBT (Rd.ofEngine names en) const_infer
   refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, h.store.spines, h.store.universes, h.store.strings, ⟨h.store.bounds.vals, h.store.bounds.envs, h.store.bounds.spines, h.store.bounds.lists⟩⟩,
     h.cache.setConstInferBT const_infer hconstInfer,
-    ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty, h.handles.localHeads⟩, ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore⟩
+    ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty, h.handles.localHeads⟩, ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl⟩
   · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_, h.frame.termLocals, h.frame.recorded⟩
     · intro i l hl
       obtain ⟨info, term, ht, hi, hidx, hv, hr, he⟩ := h.frame.locals i l hl

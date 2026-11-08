@@ -104,7 +104,7 @@ theorem structure_eta_body (W : World) (names : verified_arena.Arena env.NameKey
           rw [hslot, hx, hhead]
         obtain ⟨_, es, rfl, hh, hsp⟩ := reads_neutral hneutral hTW
         cases hh with
-        | @const _ _ _ us hus =>
+        | @const _ _ _ us hnm hus =>
           split at h
           · cases Result.ok_injective h
             exact same hg12 hfg12 hinv2 hx12
@@ -229,7 +229,7 @@ theorem structure_eta_body (W : World) (names : verified_arena.Arena env.NameKey
                         exact same hg1234 hfg1234 hinv4 hx1234
                       · obtain ⟨⟨c, en5⟩, hc, h⟩ := bind_eq_ok h
                         obtain ⟨G5, Δ5, hg5, hfg5, hinv5, hx5, hq5⟩ :=
-                          hconstant en4 ctor ls _ hc G4 Δ4 _ hinv4 ((hx3.trans hx4).lvls hus)
+                          hconstant en4 ctor ls _ hc G4 Δ4 _ hinv4 (hinv4.world.declName hcdi) ((hx3.trans hx4).lvls hus)
                         obtain ⟨CC, hCC, hscCC, huCC, hatCC⟩ := hq5 c rfl
                         have hnamed := hatCC.here hinv5.current trivial
                         obtain ⟨pre, hpre, h⟩ := bind_eq_ok h
@@ -267,6 +267,7 @@ theorem structure_eta_body (W : World) (names : verified_arena.Arena env.NameKey
                               (by rw [hg123456.val_read hm]; exact LocalOrigin.Refines.refl _) huACC
                               (hfg123456.depth ▸ hbm) (hfg123456.usable hum) (Nat.zero_le _)
                               (by have := hfields ctor cdi cparent cparams fields hcdi (hcread.kind.trans hckind); dsimp; omega)
+                              (hnm.imp fun _ h => (hx3.trans (hx4.trans (hx5.trans hx6))).cname h)
                           have htyped := ((((((hatT.grow hg2.locals).grow hg3.locals).grow hg4.locals).grow hg5.locals).grow hg6.locals).grow hg7.locals).frameGrows
                             (((((hfg2.trans hfg3).trans hfg4).trans hfg5).trans hfg6).trans hfg7)
                           have hwhnf := (((((hatTW.restrict huT).grow hg3.locals).grow hg4.locals).grow hg5.locals).grow hg6.locals).grow hg7.locals

@@ -113,7 +113,7 @@ theorem is_constructor_spec {names self v a b}
   | neutral hv hh he =>
     rw [hv] at hs; cases hs
     cases hh <;> simp_all [IsCtorV]
-    rename_i n ls cls us hl
+    rename_i n ls cls us hnm hl
     cases cls <;> simp_all [IsCtorV]
   | lam hv he | pi hv he | lamType hv hd he | sort hv hl | str hv | nat hv hn | unused hv =>
     rw [hv] at hs; cases hs

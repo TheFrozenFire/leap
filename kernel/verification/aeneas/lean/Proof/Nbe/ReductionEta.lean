@@ -37,7 +37,7 @@ theorem structure_eta_loop_body (W : World) (names : verified_arena.Arena env.Na
     Contract.structure_eta_loop W names (Proof.Core.body fs) := by
   intro iter self induct major ty ty1 i ls sp params ctors i1 v i2 params1 i3 b v1 b1 b2
     ctor fields type_args c r e s s1 e1 s2 s3 e2 s4 s5 e3 s6 s7 e4 s8 s9 e5 out h
-    G Δ m acc key o hinv hm ha hbm hba hum hua hk hu hle hbound
+    G Δ m acc key o hinv hm ha hbm hba hum hua hk hu hle hbound hnm
   dsimp only [Proof.Core.structure_eta_loop, Proof.Core.body] at h
   obtain ⟨⟨arg, iter'⟩, hi, h⟩ := bind_eq_ok h
   have hit := usize_range_next hi
@@ -65,7 +65,7 @@ theorem structure_eta_loop_body (W : World) (names : verified_arena.Arena env.Na
       simpa [Nat.mod_eq_of_lt hmax]
     obtain ⟨⟨rp, en1⟩, hp, h⟩ := bind_eq_ok h
     obtain ⟨G1, Δ1, hg1, hfg1, hinv1, hx1, hq1⟩ :=
-      ih.project self major induct field _ hp G Δ m hinv hm (hbm _ hk) (hum _ hu)
+      ih.project self major induct field _ hp G Δ m hinv hm (hbm _ hk) (hum _ hu) hnm
     cases rp with
     | Err err =>
       repeat' (first | dsimp! at h | simp only [bind_ok, Aeneas.Std.bind_assoc] at h)
@@ -105,7 +105,7 @@ theorem structure_eta_loop_body (W : World) (names : verified_arena.Arena env.Na
             params1 i3 b v1 b1 b2 ctor fields type_args c next e s s1 e1 s2 s3 e2 s4 s5 e3
             s6 s7 e4 s8 s9 e5 out h G2 Δ2 m A key o hinv2 ((hm.mono hx1).mono hx2) hA
             hbm hbm' hum' (huA.trans hj) (by rw [hfg2.depth, hfg1.depth]; exact hk)
-            (hfg2.usable (hfg1.usable hu)) (by rw [hstart, hend]; omega) (by rw [hend]; exact hbound)
+            (hfg2.usable (hfg1.usable hu)) (by rw [hstart, hend]; omega) (by rw [hend]; exact hbound) (hnm.imp fun _ h => (hx1.trans hx2).cname h)
         have hatP' := ((hatP.restrict hum).grow (hg2.trans hg3 hx2).locals).frameGrows
           (hfg2.trans hfg3)
         have hatA' := ((hatA.restrict hj).grow hg3.locals).frameGrows hfg3

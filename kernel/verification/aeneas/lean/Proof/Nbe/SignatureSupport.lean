@@ -13,10 +13,10 @@ abbrev SignatureMap := std.collections.hash.map.HashMap Std.U32 nbe.Signature
 
 /-- Signature-cache updates leave all represented data unchanged. -/
 theorem StoreExtends.signatures (R : Rd) (signatures : SignatureMap) :
-    StoreExtends R ⟨R.names, { R.s with signatures }⟩ :=
+    StoreExtends R ⟨R.names, { R.s with signatures }, R.environment⟩ :=
   ⟨Spec.ArenaExtends.refl _, Spec.ArenaExtends.refl _, fun _ _ h => h,
     fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
-    fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩
+    fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, .refl _⟩
 
 /-- Replacing the signature cache preserves every other cache certificate. -/
 theorem CacheOK.withSignatures {W G R} (h : CacheOK W G R) (signatures : SignatureMap)
@@ -24,7 +24,7 @@ theorem CacheOK.withSignatures {W G R} (h : CacheOK W G R) (signatures : Signatu
       Model.FiniteMap.lookup signatures.contents n = some sig → i < 64 →
         (sig.argument_props.val.testBit i = true → Evidence W G.locals .independent (.sigArg n i)) ∧
         (sig.absent.val.testBit i = true → AbsentArg W n i)) :
-    CacheOK W G ⟨R.names, { R.s with signatures }⟩ := by
+    CacheOK W G ⟨R.names, { R.s with signatures }, R.environment⟩ := by
   have hx := StoreExtends.signatures R signatures
   exact {
   types := fun v t ht => by
@@ -141,7 +141,7 @@ theorem Inv.withSignatures {W G Δ names} {en : nbe.Engine}
     Inv W G Δ names {en with s := {en.s with signatures}} := by
   have hx := StoreExtends.signatures (Rd.ofEngine names en) signatures
   refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, h.store.spines, h.store.universes, h.store.strings, ⟨h.store.bounds.vals, h.store.bounds.envs, h.store.bounds.spines, h.store.bounds.lists⟩⟩,
-    h.cache.withSignatures signatures hsig, ?_, ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore⟩
+    h.cache.withSignatures signatures hsig, ?_, ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl⟩
   · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_, h.frame.termLocals, h.frame.recorded⟩
     · intro i l hl
       obtain ⟨info, term, ht, hi, hidx, hv, hr, he⟩ := h.frame.locals i l hl

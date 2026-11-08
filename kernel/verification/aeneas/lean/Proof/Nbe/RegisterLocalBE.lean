@@ -71,7 +71,7 @@ theorem Inv.registerLocal {W G Δ names self} (h : Inv W G Δ names self)
       cases horig : G.handles.val w <;>
         simpa [Ghost.UsableVal, Ghost.withLocal, Ctx.withLocal, LocalOrigin.Allows, horig] using hu), fun w lid sp hw hu => h.termScopes.localHeads w lid sp hw (by
       cases horig : G.handles.val w <;>
-        simpa [Ghost.UsableVal, Ghost.withLocal, Ctx.withLocal, LocalOrigin.Allows, horig] using hu)⟩, h.prefixes.transfer hx rfl rfl, h.termStore⟩
+        simpa [Ghost.UsableVal, Ghost.withLocal, Ctx.withLocal, LocalOrigin.Allows, horig] using hu)⟩, h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl⟩
   · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, ?_, ?_, h.frame.termLocals, ?_⟩
     · intro j old hj
       by_cases hji : j = i.val

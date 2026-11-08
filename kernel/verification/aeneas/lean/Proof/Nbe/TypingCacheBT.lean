@@ -16,10 +16,10 @@ theorem value_eq_specBT : Kernel.Model.EqSpec nbe.V.Insts.CoreCmpEq := by
 /-- Updating only the proposition memo preserves every store reading. -/
 theorem props_store_extendsBT (R : Rd)
     (props : std.collections.hash.map.HashMap nbe.V Bool rustc_hash.FxBuildHasher alloc.alloc.Global) :
-    StoreExtends R ⟨R.names, { R.s with props }⟩ :=
+    StoreExtends R ⟨R.names, { R.s with props }, R.environment⟩ :=
   ⟨.refl _, .refl _, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
     fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
-    fun _ _ h => h, fun _ _ h => h⟩
+    fun _ _ h => h, fun _ _ h => h, .refl _⟩
 
 /-- Replacing the proposition memo with justified entries preserves all cache evidence. -/
 theorem CacheOK.setPropsBT {W G} {R : Rd}
@@ -27,8 +27,8 @@ theorem CacheOK.setPropsBT {W G} {R : Rd}
     (h : CacheOK W G R)
     (hprops : ∀ v b, Kernel.Model.FiniteMap.lookup props.contents v = some b →
       ∃ a, ReadsVal R v a ∧ Evidence W G.locals (G.handles.val v) (.isProp a b)) :
-    CacheOK W G ⟨R.names, { R.s with props }⟩ := by
-  let R' : Rd := ⟨R.names, { R.s with props }⟩
+    CacheOK W G ⟨R.names, { R.s with props }, R.environment⟩ := by
+  let R' : Rd := ⟨R.names, { R.s with props }, R.environment⟩
   have hx : StoreExtends R R' := props_store_extendsBT R props
   exact {
   types := fun v t ht => by
@@ -146,7 +146,7 @@ theorem Inv.setPropsBT {W G Δ names} {en : nbe.Engine}
   have hx := props_store_extendsBT (Rd.ofEngine names en) props
   refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, h.store.spines, h.store.universes, h.store.strings, ⟨h.store.bounds.vals, h.store.bounds.envs, h.store.bounds.spines, h.store.bounds.lists⟩⟩,
     h.cache.setPropsBT props hprops,
-    ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty, h.handles.localHeads⟩, ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore⟩
+    ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty, h.handles.localHeads⟩, ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl⟩
   · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_, h.frame.termLocals, h.frame.recorded⟩
     · intro i l hl
       obtain ⟨info, term, ht, hi, hidx, hv, hr, he⟩ := h.frame.locals i l hl
@@ -202,10 +202,10 @@ theorem Derives.prop_whnfBT {W Δ a b verdict} (hw : WhnfD W Δ a b)
 /-- Updating only the type memo preserves every store reading. -/
 theorem types_store_extendsBT (R : Rd)
     (types : std.collections.hash.map.HashMap nbe.V nbe.V rustc_hash.FxBuildHasher alloc.alloc.Global) :
-    StoreExtends R ⟨R.names, { R.s with types }⟩ :=
+    StoreExtends R ⟨R.names, { R.s with types }, R.environment⟩ :=
   ⟨.refl _, .refl _, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
     fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
-    fun _ _ h => h, fun _ _ h => h⟩
+    fun _ _ h => h, fun _ _ h => h, .refl _⟩
 
 /-- Replacing the type memo with justified entries preserves all cache evidence. -/
 theorem CacheOK.setTypesBT {W G} {R : Rd}
@@ -214,8 +214,8 @@ theorem CacheOK.setTypesBT {W G} {R : Rd}
     (htypes : ∀ v t, Kernel.Model.FiniteMap.lookup types.contents v = some t →
       ∃ a τ, ReadsVal R v a ∧ ReadsVal R t τ ∧ ScopedBy a.Below τ ∧
         UsableBy (G.handles.val v) (G.handles.val t) ∧ TypeEvidence W G.locals (G.handles.val v) a τ) :
-    CacheOK W G ⟨R.names, { R.s with types }⟩ := by
-  let R' : Rd := ⟨R.names, { R.s with types }⟩
+    CacheOK W G ⟨R.names, { R.s with types }, R.environment⟩ := by
+  let R' : Rd := ⟨R.names, { R.s with types }, R.environment⟩
   have hx : StoreExtends R R' := types_store_extendsBT R types
   exact {
   types := fun v t ht => by
@@ -334,7 +334,7 @@ theorem Inv.setTypesBT {W G Δ names} {en : nbe.Engine}
   have hx := types_store_extendsBT (Rd.ofEngine names en) types
   refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, h.store.spines, h.store.universes, h.store.strings, ⟨h.store.bounds.vals, h.store.bounds.envs, h.store.bounds.spines, h.store.bounds.lists⟩⟩,
     h.cache.setTypesBT types htypes,
-    ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty, h.handles.localHeads⟩, ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore⟩
+    ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty, h.handles.localHeads⟩, ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl⟩
   · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_, h.frame.termLocals, h.frame.recorded⟩
     · intro i l hl
       obtain ⟨info, term, ht, hi, hidx, hv, hr, he⟩ := h.frame.locals i l hl
@@ -371,10 +371,10 @@ theorem Inv.insertTypeBT {W G Δ names} {en : nbe.Engine} {v t old types a τ}
 /-- Updating only the checked-type memo preserves every store reading. -/
 theorem checked_store_extendsBT (R : Rd)
     (checked : table.Table nbe.V) :
-    StoreExtends R ⟨R.names, { R.s with checked }⟩ :=
+    StoreExtends R ⟨R.names, { R.s with checked }, R.environment⟩ :=
   ⟨.refl _, .refl _, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
     fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
-    fun _ _ h => h, fun _ _ h => h⟩
+    fun _ _ h => h, fun _ _ h => h, .refl _⟩
 
 /-- Replacing the checked-type memo with justified entries preserves all cache evidence. -/
 theorem CacheOK.setCheckedBT {W G} {R : Rd}
@@ -384,8 +384,8 @@ theorem CacheOK.setCheckedBT {W G} {R : Rd}
       ∃ (v sc : Std.U32) (a τ : CVal), k.val = v.val * 2 ^ 32 + sc.val ∧ ReadsVal R v a ∧ ReadsVal R t τ ∧
         ScopedBy a.Below τ ∧ UsableBy (G.handles.val v) (G.handles.val t) ∧
         ScopedEvidence W G (G.handles.val v) sc.val (.vtype .full a τ)) :
-    CacheOK W G ⟨R.names, { R.s with checked }⟩ := by
-  let R' : Rd := ⟨R.names, { R.s with checked }⟩
+    CacheOK W G ⟨R.names, { R.s with checked }, R.environment⟩ := by
+  let R' : Rd := ⟨R.names, { R.s with checked }, R.environment⟩
   have hx : StoreExtends R R' := checked_store_extendsBT R checked
   exact {
   types := fun v t ht => by
@@ -505,7 +505,7 @@ theorem Inv.setCheckedBT {W G Δ names} {en : nbe.Engine}
   have hx := checked_store_extendsBT (Rd.ofEngine names en) checked
   refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, h.store.spines, h.store.universes, h.store.strings, ⟨h.store.bounds.vals, h.store.bounds.envs, h.store.bounds.spines, h.store.bounds.lists⟩⟩,
     h.cache.setCheckedBT checked hchecked,
-    ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty, h.handles.localHeads⟩, ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore⟩
+    ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty, h.handles.localHeads⟩, ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl⟩
   · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_, h.frame.termLocals, h.frame.recorded⟩
     · intro i l hl
       obtain ⟨info, term, ht, hi, hidx, hv, hr, he⟩ := h.frame.locals i l hl
@@ -639,10 +639,10 @@ theorem Inv.insertCheckedBT {W G Δ names} {en : nbe.Engine} {v t k checked a τ
 /-- Updating only the constant-type memo preserves every store reading. -/
 theorem constTypes_store_extendsBT (R : Rd)
     (const_types : std.collections.hash.map.HashMap (Std.U32 × nbe.List) nbe.V rustc_hash.FxBuildHasher alloc.alloc.Global) :
-    StoreExtends R ⟨R.names, { R.s with const_types }⟩ :=
+    StoreExtends R ⟨R.names, { R.s with const_types }, R.environment⟩ :=
   ⟨.refl _, .refl _, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
     fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
-    fun _ _ h => h, fun _ _ h => h⟩
+    fun _ _ h => h, fun _ _ h => h, .refl _⟩
 
 /-- Replacing the constant-type memo with justified entries preserves all cache evidence. -/
 theorem CacheOK.setConstTypesBT {W G} {R : Rd}
@@ -651,8 +651,8 @@ theorem CacheOK.setConstTypesBT {W G} {R : Rd}
     (hconstTypes : ∀ n l t, Kernel.Model.FiniteMap.lookup const_types.contents (n, l) = some t →
       ∃ us τ, R.LvlsReads l us ∧ ReadsVal R t τ ∧ Closed τ ∧ G.handles.val t = .independent ∧
         Evidence W G.locals .independent (.constType n us τ)) :
-    CacheOK W G ⟨R.names, { R.s with const_types }⟩ := by
-  let R' : Rd := ⟨R.names, { R.s with const_types }⟩
+    CacheOK W G ⟨R.names, { R.s with const_types }, R.environment⟩ := by
+  let R' : Rd := ⟨R.names, { R.s with const_types }, R.environment⟩
   have hx : StoreExtends R R' := constTypes_store_extendsBT R const_types
   exact {
   types := fun v t ht => by
@@ -771,7 +771,7 @@ theorem Inv.setConstTypesBT {W G Δ names} {en : nbe.Engine}
   have hx := constTypes_store_extendsBT (Rd.ofEngine names en) const_types
   refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, h.store.spines, h.store.universes, h.store.strings, ⟨h.store.bounds.vals, h.store.bounds.envs, h.store.bounds.spines, h.store.bounds.lists⟩⟩,
     h.cache.setConstTypesBT const_types hconstTypes,
-    ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty, h.handles.localHeads⟩, ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore⟩
+    ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty, h.handles.localHeads⟩, ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl⟩
   · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_, h.frame.termLocals, h.frame.recorded⟩
     · intro i l hl
       obtain ⟨info, term, ht, hi, hidx, hv, hr, he⟩ := h.frame.locals i l hl
@@ -840,10 +840,10 @@ theorem get_constBT {V : Type} {m : std.collections.hash.map.HashMap (Std.U32 ×
 /-- Updating only the string-type memo preserves every store reading. -/
 theorem stringTypes_store_extendsBT (R : Rd)
     (string_types : std.collections.hash.map.HashMap (Std.U32 × Std.U32) nbe.V rustc_hash.FxBuildHasher alloc.alloc.Global) :
-    StoreExtends R ⟨R.names, { R.s with string_types }⟩ :=
+    StoreExtends R ⟨R.names, { R.s with string_types }, R.environment⟩ :=
   ⟨.refl _, .refl _, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
     fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
-    fun _ _ h => h, fun _ _ h => h⟩
+    fun _ _ h => h, fun _ _ h => h, .refl _⟩
 
 /-- Replacing the string-type memo with justified entries preserves all cache evidence. -/
 theorem CacheOK.setStringTypesBT {W G} {R : Rd}
@@ -852,8 +852,8 @@ theorem CacheOK.setStringTypesBT {W G} {R : Rd}
     (hstringTypes : ∀ e sc t, Kernel.Model.FiniteMap.lookup string_types.contents (e, sc) = some t →
       ∃ n, W.Known W.known.string n ∧ ∀ τ, W.Named n [] τ →
         ScopedEvidence W G .independent sc.val (.stringType .full (.str e) τ)) :
-    CacheOK W G ⟨R.names, { R.s with string_types }⟩ := by
-  let R' : Rd := ⟨R.names, { R.s with string_types }⟩
+    CacheOK W G ⟨R.names, { R.s with string_types }, R.environment⟩ := by
+  let R' : Rd := ⟨R.names, { R.s with string_types }, R.environment⟩
   have hx : StoreExtends R R' := stringTypes_store_extendsBT R string_types
   exact {
   types := fun v t ht => by
@@ -971,7 +971,7 @@ theorem Inv.setStringTypesBT {W G Δ names} {en : nbe.Engine}
   have hx := stringTypes_store_extendsBT (Rd.ofEngine names en) string_types
   refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, h.store.spines, h.store.universes, h.store.strings, ⟨h.store.bounds.vals, h.store.bounds.envs, h.store.bounds.spines, h.store.bounds.lists⟩⟩,
     h.cache.setStringTypesBT string_types hstringTypes,
-    ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty, h.handles.localHeads⟩, ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore⟩
+    ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty, h.handles.localHeads⟩, ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl⟩
   · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_, h.frame.termLocals, h.frame.recorded⟩
     · intro i l hl
       obtain ⟨info, term, ht, hi, hidx, hv, hr, he⟩ := h.frame.locals i l hl

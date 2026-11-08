@@ -6,10 +6,10 @@ namespace Kernel.Proof.Nbe
 
 /-- Writing the evaluation table leaves every representation reading unchanged. -/
 theorem StoreExtends.evalTable (R : Rd) (t : table.Table nbe.V) :
-    StoreExtends R ⟨R.names, { R.s with eval := t }⟩ :=
+    StoreExtends R ⟨R.names, { R.s with eval := t }, R.environment⟩ :=
   ⟨.refl _, .refl _, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
     fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
-    fun _ _ h => h, fun _ _ h => h⟩
+    fun _ _ h => h, fun _ _ h => h, .refl _⟩
 
 /-- Evaluation table insertion carries the supplied evidence and all old cache evidence. -/
 theorem CacheOK.setEval {W G R env e key v t σ a}
@@ -20,7 +20,7 @@ theorem CacheOK.setEval {W G R env e key v t σ a}
     (ha : ReadsVal R v a) (hsc : ScopedBy σ.Below a)
     (hu : UsableBy (G.handles.env env) (G.handles.val v))
     (hev : EvalEvidence W G.locals (G.handles.env env) σ e a) :
-    CacheOK W G ⟨R.names, { R.s with eval := t }⟩ := by
+    CacheOK W G ⟨R.names, { R.s with eval := t }, R.environment⟩ := by
   have hx := StoreExtends.evalTable R t
   exact {
   types := fun v t ht => by
@@ -135,7 +135,7 @@ theorem StorePrefixInv.setEval {W R env e key v t σ a}
     (hk : key.val = env.val * 2 ^ 32 + e.val) (hσ : EnvRep R env σ)
     (ha : ReadsVal R v a)
     (hp : ∀ n, TermScoped W n e → σ.LocalPrefix W n → a.LocalPrefix W n) :
-    StorePrefixInv W ⟨R.names, { R.s with eval := t }⟩ where
+    StorePrefixInv W ⟨R.names, { R.s with eval := t }, R.environment⟩ where
   locals := fun id info hi => by
     obtain ⟨a, ha, hc, hp, hv⟩ := h.locals id info hi
     exact ⟨a, ha.mono (StoreExtends.evalTable R t), hc, hp, hv⟩
@@ -180,6 +180,7 @@ theorem Inv.setEval {W G Δ names self env e key v t σ a}
   termScopes := ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩
   cache := h.cache.setEval hi hk hσ ha hsc hu hev
   termStore := h.termStore
+  termRoots := h.termRoots.congr rfl rfl rfl rfl
   prefixes := h.prefixes.setEval hi hk hσ ha hp
 
 end Kernel.Proof.Nbe
