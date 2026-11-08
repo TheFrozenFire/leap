@@ -50,13 +50,17 @@ def EvalCert (W : World) (Δ : Ctx) (arg : Nat → CVal → Option CVal) (cert :
       CellsLinked W Δ arg (ClosureMentions W d b) σs σ C ∧ sd + sb + C ≤ n + sg + sa ∧
       PiJoinB W Δ arg cert T (.lamType Ds σs b) (n + sg + sa)
 
-/-- **Typing coherence of closure bodies below measure `N`**, across the
-source and actual valuations: a generic full inference of a body, its actual
-evaluation under environments linked within `n`, and an infer-only value type
-of the result give equal denotations. -/
+/-- **Typing coherence of closure bodies below measure `N`**, across source and
+actual valuations binding the designations: a generic full inference of a
+body under captures that denote at the source valuation, its actual
+evaluation under captures that denote at the actual valuation, linked within
+`n`, and an infer-only value type of the result give equal denotations. -/
 def BodyCoherence (W : World) (R : Reading V) (Δ : Ctx) (arg : Nat → CVal → Option CVal)
     (θs θ : Valuation V) (N : Nat) : Prop :=
-  ∀ σg σa b bt r τ n sb se sv, CellsLinked W Δ arg (Mentions W b) σg σa n →
+  Binds W R Δ arg θs θ →
+  ∀ σg σa b bt r τ n sb se sv, (∀ i c, σg.cell i = some c → ∃ X, ValDenotes W R Δ θs c X) →
+    (∀ i c, σa.cell i = some c → ∃ X, ValDenotes W R Δ θ c X) →
+    CellsLinked W Δ arg (Mentions W b) σg σa n →
     DerivesS W Δ (.infer .full σg b bt) sb → DerivesS W Δ (.eval σa b r) se →
     DerivesS W Δ (.vtype .io r τ) sv → n + sb + se + sv < N →
     ∀ X Y, ValDenotes W R Δ θs bt X → ValDenotes W R Δ θ τ Y → X = Y

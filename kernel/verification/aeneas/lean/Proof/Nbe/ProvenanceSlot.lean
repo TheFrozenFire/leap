@@ -1,4 +1,5 @@
 import Proof.Nbe.ProvenanceClosure
+import Proof.Nbe.SemanticLemmas
 
 open Aeneas Aeneas.Std
 open ConLeche ConLeche.SetModel ConLeche.SetTheory
@@ -32,11 +33,19 @@ universe v
 
 variable {V : Type v} [SetTheory V]
 
-/-- A Π-like code corresponds to itself without evidence. -/
-theorem PiCorrB.refl {W : World} {Δ arg P} (hP : IsPi P) : PiCorrB W Δ arg P P 0 := by
+/-- A Π-like code fresh for every designated variable corresponds to itself
+without evidence. -/
+theorem PiCorrB.refl {W : World} {Δ arg P} (hP : IsPi P) (hf : DesigFresh arg P) :
+    PiCorrB W Δ arg P P 0 := by
   cases P with
-  | pi d σ b => exact Or.inl ⟨d, σ, σ, b, rfl, rfl, CellsLinked.of_eq σ⟩
-  | lamType D σ b => exact Or.inr ⟨D, D, σ, σ, b, 0, rfl, rfl, le_refl _, .refl, CellsLinked.of_eq σ⟩
+  | pi d σ b =>
+    exact Or.inl ⟨d, σ, σ, b, rfl, rfl, CellsLinked.of_eq σ fun i c hc k D a ha =>
+      CEnv.Fresh.cell (by simpa [CVal.Fresh] using hf k D a ha) hc⟩
+  | lamType D σ b =>
+    exact Or.inr ⟨D, D, σ, σ, b, 0, rfl, rfl, le_refl _,
+      .refl fun k D' a ha => (by simpa [CVal.Fresh] using hf k D' a ha : D.Fresh k ∧ _).1,
+      CellsLinked.of_eq σ fun i c hc k D' a ha =>
+        CEnv.Fresh.cell (by simpa [CVal.Fresh] using hf k D' a ha : D.Fresh k ∧ σ.Fresh k).2 hc⟩
   | _ => exact hP.elim
 
 /-- **Conversion soundness at a valuation below measure `N`**, on certified
@@ -66,7 +75,7 @@ theorem slot_result_coherent {W : World} {R : Reading V} {Δ arg θs θ cert}
     (hconv : ConvInterp W R Δ θs cert (C + nk + sP + sL + sc + sta + sv + 2))
     (hinst : InstDenotes W R Δ θs (C + nk + sP + sL + sc + sta + sv + 2))
     (hbind : Binds W R Δ arg θs θ)
-    (hP : IsPi P) (hPden : ∃ X, ValDenotes W R Δ θs P X)
+    (hP : IsPi P) (hPf : DesigFresh arg P) (hPden : ∃ X, ValDenotes W R Δ θs P X)
     (hLden : ∃ X, ValDenotes W R Δ θs (.lamType DL σL b) X)
     (hbP : DerivesS W Δ (.inst P (.rigidVar k dx) bP) sP)
     (hbL : DerivesS W Δ (.inst (.lamType DL σL b) (.rigidVar k dx) bL) sL)
@@ -92,7 +101,7 @@ theorem slot_result_coherent {W : World} {R : Reading V} {Δ arg θs θ cert}
     -- Generic left = generic right, at the source valuation.
     have h₂ := hconv _ _ _ _ _ hcP hcL hcmp (by omega) hGP hGL
     -- Generic right ↔ actual right.
-    obtain ⟨n, hn', hR⟩ := inst_link (PiCorrB.refl (W := W) (Δ := Δ) (arg := arg) hP) harg hchk hbP hta
+    obtain ⟨n, hn', hR⟩ := inst_link (PiCorrB.refl (W := W) (Δ := Δ) (arg := arg) hP hPf) harg hchk hbP hta
     have h₃ := hlink _ _ _ _ _ hR (by omega) hGP hY
     rw [← h₁, ← h₂, h₃]
 
