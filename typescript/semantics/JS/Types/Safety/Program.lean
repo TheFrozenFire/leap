@@ -18,6 +18,86 @@ namespace JS.Types
 open JS.Logic (run run_bind run_bind_ok run_pure run_throw)
 open _root_.JS.JSString (ofString)
 
+/-! ## Outcomes -/
+
+/-- An abort that is not an unmodelled case. -/
+def Modelled : Abort → Prop
+  | .unsupported _ => False
+  | _ => True
+
+/-- The outcome of a computation: a normal result satisfies `Q`, and an abort is modelled. -/
+def Sat {α : Type} (Q : α → State → Prop) : Except Abort α × State → Prop
+  | (.ok a, s) => Q a s
+  | (.error e, _) => Modelled e
+
+theorem sat_bind {α β : Type} {c : M α} {d : α → M β} {s : State} {Q₁ : α → State → Prop}
+    {Q : β → State → Prop} (h : Sat Q₁ (run c s)) (hd : ∀ a s', Q₁ a s' → Sat Q (run (d a) s')) :
+    Sat Q (run (c >>= d) s) := by
+  rw [run_bind]
+  rcases hr : run c s with ⟨r, s'⟩
+  rw [hr] at h
+  cases r with
+  | ok a => exact hd a s' h
+  | error e => exact h
+
+theorem sat_of_eq {α : Type} {c : M α} {s s' : State} {a : α} {Q : α → State → Prop}
+    (h : run c s = (.ok a, s')) (hq : Q a s') : Sat Q (run c s) := by
+  rw [h]; exact hq
+
+/-- A loop whose body keeps an invariant indexed by the number of elements done. -/
+theorem sat_forIn {α β : Type} (P : Nat → β → State → Prop) :
+    ∀ (l : List α) (f : α → β → M (ForInStep β)) (j : Nat),
+      (∀ i (hi : i < l.length) b σ, P (j + i) b σ →
+        Sat (fun r σ' => ∃ b', r = .yield b' ∧ P (j + i + 1) b' σ') (run (f l[i] b) σ)) →
+      ∀ b σ, P j b σ → Sat (fun b' σ' => P (j + l.length) b' σ') (run (forIn l b f) σ)
+  | [], f, j, _, b, σ, h => by simpa [Sat] using h
+  | a :: l, f, j, hf, b, σ, h => by
+    rw [List.forIn_cons]
+    refine sat_bind (hf 0 (by simp) b σ (by simpa using h)) (fun r σ' hr => ?_)
+    obtain ⟨b', rfl, hb'⟩ := hr
+    have := sat_forIn P l f (j + 1) (fun i hi b σ hP => by
+      have h1 := hf (i + 1) (by simp; omega) b σ (by rw [show j + (i + 1) = j + 1 + i by omega]; exact hP)
+      simp only [List.getElem_cons_succ] at h1
+      rwa [show j + (i + 1) + 1 = j + 1 + i + 1 by omega] at h1) b' σ' (by simpa using hb')
+    rwa [show j + 1 + l.length = j + (a :: l).length by simp; omega] at this
+
+/-- A loop without state whose body runs from the state of the elements done to that of one more. -/
+theorem run_forIn_unit {α : Type} (S : Nat → State) :
+    ∀ (l : List α) (f : α → PUnit → M (ForInStep PUnit)) (j : Nat),
+      (∀ i (hi : i < l.length), run (f l[i] ⟨⟩) (S (j + i)) = (.ok (.yield ⟨⟩), S (j + i + 1))) →
+      run (forIn l ⟨⟩ f) (S j) = (.ok ⟨⟩, S (j + l.length))
+  | [], f, j, _ => by simp
+  | a :: l, f, j, hf => by
+    have h0 := hf 0 (by simp)
+    simp only [List.getElem_cons_zero, Nat.add_zero] at h0
+    rw [List.forIn_cons, run_bind, h0]
+    dsimp only
+    rw [run_forIn_unit S l f (j + 1) (fun i hi => by
+      have := hf (i + 1) (by simp; omega)
+      simp only [List.getElem_cons_succ] at this
+      rw [show j + 1 + i = j + (i + 1) by omega, this])]
+    simp [Nat.add_assoc, Nat.add_comm 1]
+
+theorem mapM_some {α β : Type} {f : α → Option β} :
+    ∀ {l : List α} {r : List β}, l.mapM f = some r → r.length = l.length ∧
+      ∀ i (hi : i < l.length) (hr : i < r.length), f l[i] = some r[i]
+  | [], r, h => by simp at h; subst h; exact ⟨rfl, fun _ hi => by simp at hi⟩
+  | a :: l, r, h => by
+    rw [List.mapM_cons] at h
+    cases ha : f a with
+    | none => simp [ha] at h
+    | some b =>
+      cases hl : l.mapM f with
+      | none => simp [ha, hl] at h
+      | some bs =>
+        have h' : b :: bs = r := by simpa [ha, hl] using h
+        subst h'
+        obtain ⟨hlen, hget⟩ := mapM_some hl
+        refine ⟨by simp [hlen], fun i hi hr => ?_⟩
+        cases i with
+        | zero => exact ha
+        | succ i => exact hget i (by simpa using hi) (by simpa using hr)
+
 /-! ## Module records -/
 
 /-- A module record's static fields, on which ResolveExport depends. -/
@@ -87,6 +167,128 @@ def moduleThis : ThisBinding := { value := some .undefined, functionObject := no
 /-- The record of a module with its import bindings (NewModuleEnvironment, CreateImportBinding). -/
 def importRec (g : EnvLoc) (imports : List (String × (EnvLoc × String))) : EnvRec :=
   { outer := some g, thisBinding := some moduleThis, vars := importVars imports, indirect := imports }
+
+/-- The entry of an import binding a module record's import creates (InitializeEnvironment): a named
+import of an export that resolves to a binding of a module whose record exists. -/
+def importEntry (p : Program) (ms : Array ModuleRecord) (r : ModuleRecord) (ie : ImportEntry) :
+    Option (String × (EnvLoc × String)) :=
+  match ie.importName with
+  | .name n =>
+    match r.loaded.lookup ie.moduleRequest with
+    | some j =>
+      match p.resolveExport j n with
+      | some (.resolved (.binding k y)) => ((ms[k]?).bind (·.environment)).map fun t => (ie.localName, (t, y))
+      | _ => none
+    | none => none
+  | .namespaceObject => none
+
+theorem run_getModule {s : State} {m : Nat} {r : ModuleRecord} (h : s.modules[m]? = some r) :
+    run (getModule m) s = (.ok r, s) := by
+  simp [getModule, run_bind, Logic.run_get, h]
+
+/-- The state after NewModuleEnvironment of the module `m`: its empty record, and its module record
+with the record's location. -/
+def newModuleEnv (s : State) (m : Nat) (r : ModuleRecord) : State :=
+  { s with envs := s.envs.push (importRec s.globalEnv []),
+           modules := s.modules.set! m { r with environment := some s.envs.size } }
+
+theorem run_moduleEnvironment_new {s : State} {m : Nat} {r : ModuleRecord} (hm : s.modules[m]? = some r)
+    (henv : r.environment = none) :
+    run (moduleEnvironment m) s = (.ok s.envs.size, newModuleEnv s m r) := by
+  simp [moduleEnvironment, newModuleEnv, getModule, run_bind, Logic.run_map, hm, henv, Logic.run_get, Logic.run_allocEnv,
+    modifyModule, setModule, importRec, importVars, moduleThis]
+
+theorem run_moduleEnvironment_old {s : State} {m : Nat} {r : ModuleRecord} {t : EnvLoc}
+    (hm : s.modules[m]? = some r) (henv : r.environment = some t) : run (moduleEnvironment m) s = (.ok t, s) := by
+  simp [moduleEnvironment, run_bind, run_getModule hm, henv]
+
+theorem run_initializeEnvironment {p : Program} {s : State} {m : Nat} {r : ModuleRecord}
+    {ims : List (String × (EnvLoc × String))} (hrec : RecordsOf p s.modules) (hm : s.modules[m]? = some r)
+    (henv : r.environment = none)
+    (hind : r.source.indirectExports.all (fun e => p.resolveExport m e.exportName matches some (.resolved _)) = true)
+    (hims : r.source.imports.mapM (importEntry p s.modules r) = some ims)
+    (hvar : varNames r.source.body = [])
+    (hfresh : ∀ x ∈ (lexicalNames r.source.body).map (·.1) ++ (functionDecls r.source.body).map (·.1),
+      (importRec s.globalEnv ims).vars.lookup x = none)
+    (hnd : ((lexicalNames r.source.body).map (·.1) ++ (functionDecls r.source.body).map (·.1)).Nodup)
+    (hnorm : ∀ q ∈ functionDecls r.source.body, Logic.IsNormalFunction q.2) :
+    run (initializeEnvironment m) s =
+      (.ok (), { scopeState s (importRec s.globalEnv ims) r.source.body with
+        modules := s.modules.set! m { r with environment := some s.envs.size } }) := by
+  let ms₁ := s.modules.set! m { r with environment := some s.envs.size }
+  have hrec₁ : RecordsOf p ms₁ := hrec.set hm rfl
+  let S : Nat → State := fun i => { s with envs := s.envs.push (importRec s.globalEnv (ims.take i)), modules := ms₁ }
+  obtain ⟨hlen, hget⟩ := mapM_some hims
+  unfold initializeEnvironment
+  rw [run_bind, run_getModule hm]
+  dsimp only
+  rw [run_bind, run_forIn_unit (fun _ => s) r.source.indirectExports _ 0 (fun i hi => ?_)]
+  · dsimp only
+    rw [run_bind, run_moduleEnvironment_new hm henv]
+    dsimp only
+    rw [run_bind, show newModuleEnv s m r = S 0 by simp [S, newModuleEnv, ms₁], run_forIn_unit S _ _ 0
+      (fun i hi => ?_)]
+    · dsimp only
+      rw [hvar, run_bind, List.forIn_nil, run_pure]
+      dsimp only
+      have hS : S (0 + r.source.imports.length) = ({ s with modules := ms₁ } : State).pushEnv (importRec s.globalEnv ims) := by
+        simp [S, State.pushEnv, ← hlen]
+      rw [hS]
+      exact run_instantiate (s := { s with modules := ms₁ }) (r₀ := importRec s.globalEnv ims)
+        (body := r.source.body) hfresh hnd hnorm
+    · simp only [Nat.zero_add] at hi ⊢
+      have hie := hget i hi (by rw [hlen]; exact hi)
+      generalize hie' : r.source.imports[i] = ie at hie
+      unfold importEntry at hie
+      rw [run_bind]
+      cases hj : r.loaded.lookup ie.moduleRequest with
+      | none => cases hn : ie.importName <;> simp [hn, hj] at hie
+      | some j =>
+        have hij : run (importedModule r ie.moduleRequest) (S i) = (.ok j, S i) := by
+          simp [importedModule, ModuleRecord.importedModule?, hj]
+        rw [hij]
+        dsimp only
+        cases hn : ie.importName with
+        | namespaceObject => simp [hn] at hie
+        | name n =>
+          simp only [hn, hj] at hie
+          dsimp only
+          cases hres : p.resolveExport j n with
+          | none => simp [hres] at hie
+          | some res =>
+            rcases res with (⟨k, y⟩ | ⟨k⟩) | _ | _ <;> simp [hres] at hie
+            · obtain ⟨rk, hrk, hrkt⟩ := Option.bind_eq_some_iff.mp hie
+              obtain ⟨t, hrkt, hentry⟩ := Option.map_eq_some_iff.mp hrkt
+              have hrkt : rk.environment = some t := hrkt
+              have hkm : k ≠ m := by
+                rintro rfl; rw [hm] at hrk; cases hrk; rw [henv] at hrkt; cases hrkt
+              have hrk₁ : (S i).modules[k]? = some rk := by
+                simp only [S, ms₁, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds_ne (Ne.symm hkm)]
+                exact hrk
+              have hi' : i < ims.length := by rw [hlen]; exact hi
+              have htake : ims.take (i + 1) = ims.take i ++ [(ie.localName, (t, y))] := by
+                rw [List.take_add_one, List.getElem?_eq_getElem hi', hentry]; rfl
+              have hSi : (S i).env? s.envs.size = some (importRec s.globalEnv (ims.take i)) := by
+                simp [S, State.env?]
+              rw [run_bind, run_resolveExport (s := S i) hrec₁ hres]
+              dsimp only
+              rw [run_bind]
+              have hc : run (createImportBinding s.envs.size ie.localName k y) (S i) = (.ok (), S (i + 1)) := by
+                simp only [createImportBinding, run_bind, run_moduleEnvironment_old hrk₁ hrkt, Logic.run_getEnv hSi,
+                  setEnv, Logic.run_modify]
+                simp only [S, htake, push_set_size, importRec, importVars, List.map_append, List.map_cons,
+                  List.map_nil]
+              rw [hc]
+              rfl
+  · have h1 := List.all_eq_true.mp hind _ (List.getElem_mem hi)
+    cases hres : p.resolveExport m r.source.indirectExports[i].exportName with
+    | none => rw [hres] at h1; cases h1
+    | some res =>
+      cases res with
+      | resolved b =>
+        rw [run_bind, run_resolveExport hrec hres]
+        rfl
+      | _ => rw [hres] at h1; cases h1
 
 /-! ## The facts in a module's record -/
 
@@ -512,5 +714,77 @@ theorem module_entry (hs : StoreOK W s) (hl : LibraryOK W s) (hg : GlobalOuter s
       · simp [Logic.prototypeObj] at hk
 
 end entry
+
+/-! ## The promise of the evaluation -/
+
+theorem StoreOK.objs_none_of_le {W : StoreTy} {s : State} (hs : StoreOK W s) {l : Loc}
+    (hl : s.objs.size ≤ l) : W.objs l = none := by
+  cases h : W.objs l with
+  | none => rfl
+  | some d => obtain ⟨o, ho, _⟩ := hs.objs l d h; exact absurd (Logic.lt_of_obj? ho) (by lomega)
+
+/-- The objects of the promise capability of a module's evaluation at `n`, pending. -/
+structure CapabilityAt (s : State) (n : Nat) : Prop where
+  promise : s.obj? n = some (Logic.promiseObj s.intrinsics .pending)
+  record : s.obj? (n + 1) = some (Logic.alreadyResolvedObj false)
+  resolve : s.obj? (n + 2) = some (Logic.resolvingObj s.intrinsics (.promiseResolve n (n + 1)))
+  reject : s.obj? (n + 3) = some (Logic.resolvingObj s.intrinsics (.promiseReject n (n + 1)))
+
+/-- Settling the promise of the evaluation, which the store typing does not type, keeps the state
+typed. -/
+theorem settle_typed {W : StoreTy} {s : State} {n : Nat} {st : PromiseState} (hs : StoreOK W s)
+    (hl : LibraryOK W s) (hfc : FragmentClosures s) (hc : CapabilityAt s n)
+    (hw : W.objs n = none) (hw₁ : W.objs (n + 1) = none) (hlib : n ∉ libraryObjects s)
+    (hlib₁ : n + 1 ∉ libraryObjects s) (hne : s.intrinsics.objectPrototype ≠ n)
+    (hne₁ : s.intrinsics.objectPrototype ≠ n + 1) (hpp : s.intrinsics.promisePrototype < n) :
+    let s₁ : State := { s with objs := s.objs.set! (n + 1) (Logic.alreadyResolvedObj true) }
+    let τ : State := { s₁ with objs := s₁.objs.set! n (Logic.promiseObj s.intrinsics st) }
+    StoreOK W τ ∧ LibraryOK W τ ∧ FragmentClosures τ := by
+  intro s₁ τ
+  have hkr : KindGrows (Logic.alreadyResolvedObj false).kind (Logic.alreadyResolvedObj true).kind :=
+    .inr (.inr (.inr ⟨by simp [Logic.alreadyResolvedObj], by simp [Logic.alreadyResolvedObj],
+      by simp [Logic.alreadyResolvedObj], by simp [Logic.alreadyResolvedObj]⟩))
+  have hkp : KindGrows (Logic.promiseObj s.intrinsics .pending).kind (Logic.promiseObj s.intrinsics st).kind :=
+    .inr (.inr (.inr ⟨by simp [Logic.promiseObj], by simp [Logic.promiseObj], by simp [Logic.promiseObj],
+      by simp [Logic.promiseObj]⟩))
+  have hwfr : Logic.ObjWF s (n + 1) (Logic.alreadyResolvedObj true) :=
+    ⟨fun _ h => by simp [Logic.alreadyResolvedObj] at h, fun _ h => by simp [Logic.alreadyResolvedObj] at h, trivial⟩
+  have hs₁ : StoreOK W s₁ :=
+    setObj_storeOK hc.record hkr hs hl.toRealmOK hne₁ (fun d h => by rw [hw₁] at h; cases h) hwfr
+  have hl₁ : LibraryOK W s₁ := hl.setObj_other hc.record (fun b h => by simp [Logic.alreadyResolvedObj] at h) hlib₁
+  have hfc₁ : FragmentClosures s₁ := (setObj_closuresFrom hc.record hkr).fragment hfc
+  have hp₁ : s₁.obj? n = some (Logic.promiseObj s.intrinsics .pending) := by
+    rw [setObj_obj?_ne (show n ≠ n + 1 by omega)]; exact hc.promise
+  have hwfp : Logic.ObjWF s₁ n (Logic.promiseObj s.intrinsics st) :=
+    ⟨fun q h => by simp [Logic.promiseObj] at h; subst h; exact hpp, fun _ h => by simp [Logic.promiseObj] at h,
+      trivial⟩
+  exact ⟨setObj_storeOK hp₁ hkp hs₁ hl₁.toRealmOK hne (fun d h => by rw [hw] at h; cases h) hwfp,
+    hl₁.setObj_other hp₁ (fun b h => by simp [Logic.promiseObj] at h) hlib,
+    (setObj_closuresFrom hp₁ hkp).fragment hfc₁⟩
+
+/-- After the body: the module's record updated and the promise of the evaluation settled, the
+state stays typed and keeps its bindings. -/
+theorem finish_typed {W : StoreTy} {s₁ : State} {n : Nat} (ms : Array ModuleRecord) (st : PromiseState)
+    (hs : StoreOK W s₁) (hl : LibraryOK W s₁) (hfc : FragmentClosures s₁) (hcap : CapabilityAt s₁ n)
+    (hw : W.objs n = none) (hw₁ : W.objs (n + 1) = none) (hlib : ∀ l ∈ libraryObjects s₁, l < n)
+    (hpp : s₁.intrinsics.promisePrototype < n) :
+    let σE : State := { s₁ with modules := ms }
+    let objsτ := (σE.objs.set! (n + 1) (Logic.alreadyResolvedObj true)).set! n (Logic.promiseObj s₁.intrinsics st)
+    let τ : State := { σE with objs := objsτ }
+    StoreOK W τ ∧ LibraryOK W τ ∧ FragmentClosures τ ∧
+      ∀ env x l b, BindingAt s₁ env x l b → BindingAt τ env x l b := by
+  intro σE objsτ τ
+  have hg : Grows s₁ σE := ⟨fun _ => rfl, fun _ _ h => h, Nat.le_refl _, rfl, rfl, rfl⟩
+  have hc : Logic.CellsWF σE :=
+    ⟨fun l o h => Logic.ObjWF.mono (s := s₁) (Nat.le_refl _) (Nat.le_refl _) (hs.cells.objs l o h),
+      fun e r h => Logic.EnvWF.mono (s := s₁) (Nat.le_refl _) (hs.cells.envs e r h)⟩
+  have hcE : CapabilityAt σE n := ⟨hcap.promise, hcap.record, hcap.resolve, hcap.reject⟩
+  have hnl : n ∉ libraryObjects σE := fun h => Nat.lt_irrefl _ (hlib n h)
+  have hnl₁ : n + 1 ∉ libraryObjects σE := fun h => by have := hlib (n + 1) h; lomega
+  have hop : s₁.intrinsics.objectPrototype < n := hlib _ (by simp [libraryObjects])
+  obtain ⟨h₁, h₂, h₃⟩ := settle_typed (st := st) (hg.storeOK hs hc) (hl.grows hg) (fun l o c h hk => hfc l o c h hk)
+    hcE hw hw₁ hnl hnl₁ (Nat.ne_of_lt hop) (show s₁.intrinsics.objectPrototype ≠ n + 1 by lomega) hpp
+  refine ⟨h₁, h₂, h₃, fun env x l b hb => ?_⟩
+  exact setObj_binding.mpr (setObj_binding.mpr (hg.binding hb))
 
 end JS.Types
