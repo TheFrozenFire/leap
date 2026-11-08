@@ -69,6 +69,7 @@ import Proof.Inductive.ExportLevel
 import Proof.Inductive.ExportLevelInvariant
 import Proof.Inductive.GenerateInstallation
 import Proof.Inductive.GenerateNestedInstallation
+import Proof.Inductive.GeneratedKLike
 import Proof.Inductive.GeneratedPackageMetadata
 import Proof.Inductive.GeneratedRuleCertificates
 import Proof.Inductive.GenerationConstructorMetadata

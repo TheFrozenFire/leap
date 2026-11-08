@@ -4,11 +4,11 @@ open Aeneas Aeneas.Std Result Kernel.Proof.Spec Proof.Fixpoint
 
 namespace Kernel.Proof.Inductive
 
-/-- A generated recursor has the original parent's index count, the common parameter count, one motive per type former, and precisely the ordered rules built from the opened constructor arguments. -/
+/-- A generated recursor has the original parent's index count, the common parameter count, one motive per type former, the builder's exact K-like flag, and precisely the ordered rules built from the opened constructor arguments. -/
 def RecursorDeclarationMetadata (inds : Slice inductive.Ind) (parents : List inductive.Ind)
     (ctors : Slice inductive.Ctor) (arguments : Slice ConstructorArguments)
-    (minors : Usize) (declaration : env.Decl) : Prop :=
-  ∃ first parent rules k,
+    (minors : Usize) (k : Bool) (declaration : env.Decl) : Prop :=
+  ∃ first parent rules,
     Slice.index_usize inds 0#usize = ok first ∧ parent ∈ parents ∧
     declaration.kind = .Recursor first.params parent.indices (Slice.len inds) minors rules k parent.d.name ∧
     declaration.unsafe_ = false ∧ declaration.partial = false ∧
@@ -16,12 +16,12 @@ def RecursorDeclarationMetadata (inds : Slice inductive.Ind) (parents : List ind
       ((ctors.val.zip arguments.val).filter (fun entry => entry.1.induct == parent.d.name)).map
         (fun entry => (entry.1.d.name, entry.2.1.val.length))
 
-private theorem RecursorDeclarationMetadata.mono {inds parents parents' ctors arguments minors declaration}
-    (h : RecursorDeclarationMetadata inds parents ctors arguments minors declaration)
+private theorem RecursorDeclarationMetadata.mono {inds parents parents' ctors arguments minors k declaration}
+    (h : RecursorDeclarationMetadata inds parents ctors arguments minors k declaration)
     (subset : ∀ parent ∈ parents, parent ∈ parents') :
-    RecursorDeclarationMetadata inds parents' ctors arguments minors declaration := by
-  obtain ⟨first, parent, rules, k, head, member, rest⟩ := h
-  exact ⟨first, parent, rules, k, head, subset parent member, rest⟩
+    RecursorDeclarationMetadata inds parents' ctors arguments minors k declaration := by
+  obtain ⟨first, parent, rules, head, member, rest⟩ := h
+  exact ⟨first, parent, rules, head, subset parent member, rest⟩
 
 /-- Every new declaration in the recursor loop carries its exact source parent and rule metadata; accumulated declarations are retained verbatim. -/
 theorem recursor_declarations_loop_metadata (self : inductive.Recursors)
@@ -32,7 +32,7 @@ theorem recursor_declarations_loop_metadata (self : inductive.Recursors)
         ok (declarations, after) →
       ∀ declaration ∈ declarations.val, declaration ∈ accumulated.val ∨
         RecursorDeclarationMetadata inds (iter.iter.slice.val.drop iter.iter.i) ctors arguments
-          (Slice.len self.minors) declaration := by
+          (Slice.len self.minors) k declaration := by
   partial_induct inductive.Recursors.declarations_loop
   intro rec ih iter before accumulated minorIndex declarations after h
   dsimp only at h
@@ -64,7 +64,7 @@ theorem recursor_declarations_loop_metadata (self : inductive.Recursors)
       · exact .inl old
       · have equal := List.mem_singleton.mp current
         subst declaration
-        exact .inr ⟨first, parent, rules, k, head, by rw [remaining]; simp,
+        exact .inr ⟨first, parent, rules, head, by rw [remaining]; simp,
           rfl, rfl, rfl, recursor_rules_metadata rulesCall⟩
     · right
       apply fresh.mono
@@ -76,7 +76,7 @@ theorem recursor_declarations_loop_metadata (self : inductive.Recursors)
 theorem recursor_declarations_metadata {self before inds infos ctors arguments declarations after}
     (h : inductive.Recursors.declarations self before inds infos ctors arguments = ok (declarations, after)) :
     ∀ declaration ∈ declarations.val,
-      RecursorDeclarationMetadata inds inds.val ctors arguments (Slice.len self.minors) declaration := by
+      RecursorDeclarationMetadata inds inds.val ctors arguments (Slice.len self.minors) self.k declaration := by
   unfold inductive.Recursors.declarations at h
   simp only [core.slice.Slice.iter, core.iter.traits.iterator.Iterator.enumerate.trait_default,
     core.iter.traits.iterator.Iterator.enumerate.default, bind_ok] at h

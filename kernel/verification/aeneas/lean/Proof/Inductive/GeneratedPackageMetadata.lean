@@ -6,14 +6,14 @@ open Aeneas Aeneas.Std Result Kernel.Proof.Spec
 namespace Kernel.Proof.Inductive
 
 /-- Source constructor certificates and the declaration builder's exact rule metadata certify a complete mutual package. The opened fields agree with the declared counts before the package is installed. -/
-theorem generated_package_metadata {before inds ctors arguments first names recursive minors declarations}
+theorem generated_package_metadata {before inds ctors arguments first names recursive minors k declarations}
     (head : Slice.index_usize inds 0#usize = ok first)
     (lists : ∀ i ∈ inds.val,
       i.ctors.val = (ctors.val.filter (fun c => c.induct == i.d.name)).map (·.d.name))
     (parents : ∀ c ∈ ctors.val, ∃ i ∈ inds.val, i.d.name = c.induct)
     (fields : ∀ entry ∈ ctors.val.zip arguments.val, entry.2.1.val.length = entry.1.fields.val)
     (recursors : ∀ declaration ∈ declarations,
-      RecursorDeclarationMetadata inds inds.val ctors arguments minors declaration) :
+      RecursorDeclarationMetadata inds inds.val ctors arguments minors k declaration) :
     PackageMetadata before
       ((inds.val.map (formerDeclaration first.params names recursive) ++
         ctors.val.map (constructorDeclaration first.params)) ++ declarations) := by
@@ -25,7 +25,7 @@ theorem generated_package_metadata {before inds ctors arguments first names recu
     rcases present with old | ⟨member, nameEq⟩
     · exact .inl old
     · exact .inr ⟨List.mem_append_left _ member, nameEq⟩
-  · obtain ⟨first', parent, rules, k, head', parentMember, kind, _, _, order⟩ := recursors declaration generated
+  · obtain ⟨first', parent, rules, head', parentMember, kind, _, _, order⟩ := recursors declaration generated
     have firstEq : first' = first := Result.ok_injective (head'.symm.trans head)
     subst first'
     simp only [MetadataLinks, kind]

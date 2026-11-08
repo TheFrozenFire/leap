@@ -18,12 +18,12 @@ def KLikeInvariant (environment : env.Environment) : Prop :=
   ∀ handle declaration, lookupDecl environment handle = ok (some declaration) → KLikeGood declaration
 
 /-- The generated declaration builder's exact ordered metadata certifies its singleton, field-free rule when the block has one constructor of the selected parent and its opened field vector is empty. -/
-theorem RecursorDeclarationMetadata.kLike {inds parents ctors arguments minors declaration ctor opened}
-    (metadata : RecursorDeclarationMetadata inds parents ctors arguments minors declaration)
+theorem RecursorDeclarationMetadata.kLike {inds parents ctors arguments minors k declaration ctor opened}
+    (metadata : RecursorDeclarationMetadata inds parents ctors arguments minors k declaration)
     (oneConstructor : ctors.val = [ctor]) (oneArguments : arguments.val = [opened])
     (owner : ∀ parent ∈ parents, ctor.induct = parent.d.name)
     (fields : opened.1.val.length = 0) : KLikeGood declaration := by
-  obtain ⟨first, parent, rules, k, head, member, kind, safe, partial_, order⟩ := metadata
+  obtain ⟨first, parent, rules, head, member, kind, safe, partial_, order⟩ := metadata
   intro np ni nm nmin rules' parent' recursor
   rw [kind] at recursor
   cases recursor
