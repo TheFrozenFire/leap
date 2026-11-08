@@ -1,4 +1,5 @@
 import Proof.Nbe.ProvenanceInfer
+import Proof.Nbe.ProvenanceViews
 
 open Aeneas Aeneas.Std
 open ConLeche ConLeche.SetModel ConLeche.SetTheory

@@ -231,15 +231,6 @@ theorem lam_inst_link {W : World} {Δ arg b σs σt Ds k bt sb C' a nk ta si}
   | zero => simp
   | succ i => simpa using hc.2.1 i hm
 
-/-- **The source and actual valuations of a designation map**: they agree on
-universe assignments, locals and every rigid variable without a designation,
-and each designated rigid variable is bound to a denotation of its argument
-under the actual valuation. -/
-def Binds (W : World) (R : Reading V) (Δ : Ctx) (arg : Nat → CVal → Option CVal) (θs θ : Valuation V) :
-    Prop :=
-  θs.φ = θ.φ ∧ θs.loc = θ.loc ∧ (∀ k D, arg k D = none → θs.rigid k D = θ.rigid k D) ∧
-    ∀ k D a, arg k D = some a → ValDenotes W R Δ θ a (θs.rigid k D)
-
 /-- **The provenance interpretation across two valuations below measure `N`**:
 under valuations binding the designations, linked certified codes and
 corresponding certified Π-like codes below `N` denote equally, run A's at the
