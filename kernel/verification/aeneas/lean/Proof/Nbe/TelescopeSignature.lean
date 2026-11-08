@@ -202,7 +202,7 @@ theorem telescope_signature_body (W : World) (names : verified_arena.Arena env.N
                 have hD := (((hatD.evidence trivial).grow hg57.locals).grow hg8.locals).restrict huP
                 rcases hbit with hhere | htail
                 · obtain ⟨hprop, rfl⟩ := hsig2 i hhere
-                  have hzero := hq7 isProp rfl hprop
+                  have hzero := (hq7 isProp rfl).mp hprop
                   have hlevel := (((hatL.evidence trivial).grow hg7.locals).grow hg8.locals).restrict
                     (huD.trans huP)
                   exact .teleHere (hP Δ'' hcur ho) hpi (hD Δ'' hcur ho) (hlevel Δ'' hcur ho) hzero
