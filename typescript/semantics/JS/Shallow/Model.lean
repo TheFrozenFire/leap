@@ -67,6 +67,9 @@ instance : Monad (SM σ ρ) where
 /-- The empty statement. -/
 @[inline] def skip : SM σ ρ Unit := fun s => .ok () s
 
+/-- A statement that leaves the modelled fragment: `throw`. -/
+@[inline] def stuck : SM σ ρ α := fun _ => .stuck
+
 /-- `if (c) t else e`. -/
 @[inline] def ite (c : SM σ ρ Bool) (t e : SM σ ρ Unit) : SM σ ρ Unit :=
   SM.bind c fun b => if b then t else e
@@ -241,6 +244,20 @@ element, or `none` for `undefined` at a negative key or beyond the end. Other ke
 
 /-- `a.length`. -/
 @[inline] def len {α : Type} (a : Array α) : Int := a.size
+
+/-- `a.pop()`: the last element, `undefined` for an empty array, and the array without it. -/
+@[inline] def popA {α : Type} (a : Array α) : Option (Option α × Array α) := some (a.back?, a.pop)
+
+/-- `a.shift()`: the first element, `undefined` for an empty array, and the array without it. -/
+@[inline] def shiftA {α : Type} (a : Array α) : Option (Option α × Array α) := some (a[0]?, a.extract 1 a.size)
+
+/-- The truthiness of a Number: neither zero nor NaN. -/
+@[inline] def truthyN (n : Number) : Bool := !(n.isZero || n.isNaN)
+
+/-- The truthiness of an array read, where `undefined` is falsy. -/
+@[inline] def truthyU : Option Number → Bool
+  | some n => truthyN n
+  | none => false
 
 /-! ## Comparisons, as JavaScript's operators on Numbers -/
 
