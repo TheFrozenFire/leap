@@ -34,7 +34,7 @@ theorem iotaRuleChoice_footprint {W names fs} (ih : CoreSpec W names fs)
   | none =>
     simp only [found] at call
     obtain ⟨⟨r, en⟩, rooted, call⟩ := bind_eq_ok call
-    obtain ⟨G1, Δ1, _, _, inv1, growth1, result1⟩ := root self n levels _ rooted G Δ us d inv read decl
+    obtain ⟨G1, Δ1, _, _, inv1, growth1, result1⟩ := root self n levels _ rooted G Δ us d inv read decl arity
     have same := subst_root_prefix_state rooted
     have prefixes1 := prefixes.transfer growth1 same.2.1 same.2.2
     have foot1 : LocalFootprint bound self en := .of_eq (congrArg (·.contents) same.1)
