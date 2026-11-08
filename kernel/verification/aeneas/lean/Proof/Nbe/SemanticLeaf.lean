@@ -264,7 +264,7 @@ theorem Derives.leafSat {W : World} {R : Reading V} {θ : Valuation V} {Δ f} (h
       (ihL hfl)
   | strCtor _ _ _ holC _ ihL iha => intro hfl; exact iha hfl (ls_named holC) (ihL hfl)
   | stringIO _ hn => intro _; exact ls_named hn
-  | stringFull _ hn _ _ _ _ _ _ _ _ _ _ _ => intro _; exact ls_named hn
+  | stringFull _ hn _ _ _ _ _ _ _ _ _ _ _ _ => intro _; exact ls_named hn
   | whnfRefl => intro _ hv; exact hv
   | whnfStep _ _ ihs ihw => intro hfl hv; exact ihw hfl (ihs hfl hv)
   | stepLocal _ _ ihev ihel =>

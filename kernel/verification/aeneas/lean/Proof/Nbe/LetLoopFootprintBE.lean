@@ -39,7 +39,7 @@ theorem eval_let_loop_footprint_body (W : World) (names : verified_arena.Arena e
     obtain ⟨hs2, hok2, hr2, -, -, envs, ext, rfl, hold, hnew, hext2, hret⟩ :=
       extend_spec names self1 env val env2 self2 σ a hinv1.store.extended hext (henv.mono hs1) ha
     obtain ⟨G2, hinv2, hg2, -, -, -, hue2, href2⟩ :=
-      hinv1.extend hs2 hok2 hold hnew hext2 hret (EnvRep.isSome (henv.mono hs1))
+      hinv1.extend hs2 hok2 ((extend_clearable hinv1.clearable hext).extended) hold hnew hext2 hret (EnvRep.isSome (henv.mono hs1))
         (Reads.isSome ha) hue1 hua1
     have hp2 := hp1.transfer hs2 rfl rfl
     obtain ⟨view, hview, h⟩ := bind_eq_ok h

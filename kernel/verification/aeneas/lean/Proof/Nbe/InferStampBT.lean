@@ -95,7 +95,7 @@ theorem Inv.insertInferBT {W names G Δ self env e t stamp tab σ T key}
       (Pair.Insts.CoreDefaultDefault nbe.V.Insts.CoreDefaultDefault core.default.DefaultU32)
       self.s.infer key (t, stamp) = ok tab) :
     Inv W G Δ names { self with s := { self.s with infer := tab } } := by
-  apply hi.setInferBT tab
+  apply hi.setInferBT tab (hi.clearable.infer.insert h)
   intro k' t' stamp' hk
   rcases table_insertBT h hk with ⟨rfl, heq⟩ | hold
   · cases heq

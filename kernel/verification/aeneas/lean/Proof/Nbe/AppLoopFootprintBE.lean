@@ -109,7 +109,7 @@ theorem eval_app_loop_footprint_body (W : World) (names : verified_arena.Arena e
         obtain ⟨hs2, hok2, hr2, -, -, envs, ext, rfl, hold, hnew, hext2, hret⟩ :=
           extend_spec names self1 lenv val lenv1 self2 τ b hinv1.store.extended hext hτ hb
         obtain ⟨G2, hinv2, hg2, -, -, -, hul2, href2⟩ :=
-          hinv1.extend hs2 hok2 hold hnew hext2 hret hτ.isSome hb.isSome hul hub1
+          hinv1.extend hs2 hok2 ((extend_clearable hinv1.clearable hext).extended) hold hnew hext2 hret hτ.isSome hb.isSome hul hub1
         have huenv2 : G2.UsableEnv Δ1 env := by
           change (G2.handles.env env).Allows Δ1
           rw [(hg1.trans hg2 hs1).envOrigin hσ]; exact hf1.allows huσ
