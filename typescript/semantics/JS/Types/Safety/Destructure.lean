@@ -992,15 +992,15 @@ theorem FlowOK.of_envs {W : StoreTy} {s s' : State} {env : EnvLoc} {Γ : Ctx} {�
     FlowOK W s' env Γ σ Ψ := by
   refine ⟨fun x vt hx => ?_, fun y l bs t hr hw hm => h.scope y l bs t (hr.of_envs he.symm) hw hm, h.types,
     fun i a hi => ?_, ?_⟩
-  · obtain ⟨l, b, bs, hb, rest⟩ := h.vars x vt hx
-    exact ⟨l, b, bs, hb.of_envs he, rest⟩
+  · obtain ⟨l, b, bs, hb, hw, hm, hmut, hval, rest⟩ := h.vars x vt hx
+    exact ⟨l, b, bs, hb.of_envs he, hw, hm, hmut, fun v hv => hval v (bindingValue_of_envs he ▸ hv), rest⟩
   · obtain ⟨h1, h2, la, ba, loc, len, w, n, hb, hv, hk, hi', hn⟩ := h.bounds i a hi
-    refine ⟨h1, h2, la, ba, loc, len, w, n, hb.of_envs he, hv, ho _ _ _ hk, ?_, hn⟩
+    refine ⟨h1, h2, la, ba, loc, len, w, n, hb.of_envs he, bindingValue_of_envs he ▸ hv, ho _ _ _ hk, ?_, hn⟩
     cases i with
     | lit m => exact hi'
     | var y =>
       obtain ⟨l, b, v, hb', hbv, hr⟩ := hi'
-      exact ⟨l, b, v, hb'.of_envs he, hbv, hr⟩
+      exact ⟨l, b, v, hb'.of_envs he, bindingValue_of_envs he ▸ hbv, hr⟩
   · obtain ⟨v, hv, ht⟩ := h.this
     exact ⟨v, hv.of_envs he, ht⟩
 

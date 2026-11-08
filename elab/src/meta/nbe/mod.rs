@@ -149,9 +149,9 @@ pub struct Arena {
     term_heads: Vec<(Expr, u32, H)>,
     /// The declaration's generation, which stamps `term_heads`.
     decl: u32,
-    /// Whether `whnfCore` may reduce applications of a constant, for the session.
-    core_heads: Vec<(u32, bool)>,
-    /// Matcher values with nested `dite` unfolded.
+    /// Whether `whnfCore` may reduce applications of a constant, stamped with the declaration.
+    core_heads: Vec<(u32, u32, bool)>,
+    /// Matcher values with nested `dite` unfolded, for the declaration.
     dite: FxHashMap<Expr, Expr>,
 }
 
@@ -213,6 +213,7 @@ impl Arena {
         self.rhs.clear();
         self.sunfold_marked.clear();
         self.sunfold_contains.clear();
+        empty(&mut self.dite);
     }
 }
 

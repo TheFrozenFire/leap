@@ -16,13 +16,13 @@ use num_bigint::BigUint;
 pub struct Hybrid {
     pub n: Nbe,
     /// The kind of applications headed by a constant, by constant and transparency, direct-mapped
-    /// for the session.
-    heads: Vec<(u32, Transparency, HeadKind)>,
+    /// and stamped with the declaration.
+    heads: Vec<(u32, Transparency, u32, HeadKind)>,
 }
 
 impl Hybrid {
     pub fn new(m: Meta) -> Hybrid {
-        Hybrid { n: Nbe::new(m), heads: vec![(u32::MAX, Transparency::All, HeadKind::Inert); 1 << HEAD_BITS] }
+        Hybrid { n: Nbe::new(m), heads: vec![(u32::MAX, Transparency::All, 0, HeadKind::Inert); 1 << HEAD_BITS] }
     }
 
     /// Whether the value core is predicted to take `e` to weak head normal form in fewer
@@ -35,15 +35,16 @@ impl Hybrid {
         let head = match m.st.get(h) {
             E::Const(c, _) => {
                 let slot = ((c.0 ^ (t as u32) << 29).wrapping_mul(0x9E37_79B9) >> (32 - HEAD_BITS)) as usize;
-                let (k, kt, kind) = self.heads[slot];
-                if k == c.0 && kt == t {
+                let decl = self.n.a.decl;
+                let (k, kt, d, kind) = self.heads[slot];
+                if k == c.0 && kt == t && d == decl {
                     kind
                 } else {
                     let kind = match HeadKind::of_const(m, c) {
                         HeadKind::Reducible | HeadKind::Instance | HeadKind::Regular if !m.can_unfold_name(c) => HeadKind::Stuck,
                         k => k,
                     };
-                    self.heads[slot] = (c.0, t, kind);
+                    self.heads[slot] = (c.0, t, decl, kind);
                     kind
                 }
             }

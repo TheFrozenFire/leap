@@ -17,8 +17,13 @@ impl Meta {
         let (i, c) = self.env.get_indexed(n)?;
         match &self.visible {
             None => Some(c),
-            Some(v) => self.modules.as_ref().expect("modules").as_seen(v, i, c),
+            Some(v) => self.module_seen(v, i, c),
         }
+    }
+    /// Out of line, so that `find` stays small where every caller inlines it.
+    #[inline(never)]
+    fn module_seen<'a>(&'a self, v: &crate::modules::ModuleSet, i: usize, c: &'a crate::env::Const) -> Option<&'a crate::env::Const> {
+        self.modules.as_ref().expect("modules").as_seen(v, i, c)
     }
     /// The modules the current declaration sees (after `enter_module`), each with whether it sees the module's private
     /// part: Lean code run for it sees their entries at that level.

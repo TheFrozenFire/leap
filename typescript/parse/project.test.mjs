@@ -94,9 +94,9 @@ export { Shape };`;
 test('type imports erase, respecting verbatimModuleSyntax', () => projectTest((root, put) => {
   put('types.ts', 'export type T = number;');
   const file = put('main.ts', "import type { T } from './types'; export type { T } from './types'; export const n: T = 1;");
-  assert.equal(translateTyped(file).module.body.length, 1);
+  assert.equal(translateTyped(file).modules[0].module.body.length, 1);
   put('main.ts', "import { type T } from './types'; export const n: T = 1;");
-  assert.equal(translateTyped(file).module.body.length, 1);
+  assert.equal(translateTyped(file).modules[0].module.body.length, 1);
   put('values.ts', 'export const v = 1;');
   const unused = put('unused.ts', "import { v } from './values'; export const n = 1;");
   assert.deepEqual(translate(unused).modules.map(m => m.file), ['unused.ts']);
