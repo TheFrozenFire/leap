@@ -757,6 +757,7 @@ import Proof.Nbe.LocalGapBE
 import Proof.Nbe.LocalIdBE
 import Proof.Nbe.LocalMapBE
 import Proof.Nbe.LocalPrefixAllocBE
+import Proof.Nbe.LocalStepFootprint
 import Proof.Nbe.LogicalCases
 import Proof.Nbe.LogicalLemmas
 import Proof.Nbe.LogicalRelation
