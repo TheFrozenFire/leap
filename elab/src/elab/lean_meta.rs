@@ -9,6 +9,7 @@ mod boundary;
 mod env;
 mod handles;
 mod phm;
+mod routes;
 mod simp;
 pub use simp::{LeanDisch, LeanSimproc};
 mod state;
@@ -58,6 +59,8 @@ pub struct MetaHost<C: Core> {
     im: Images,
     /// `Simp.mainCore` calls on the native simp, and those that ran from IR by reason.
     simp_counts: simp::Counts,
+    /// Instructions synchronizing the engine and Lean's metavariable contexts in the declaration.
+    sync_instr: u64,
 }
 
 impl<C: Core> MetaHost<C> {
@@ -140,6 +143,7 @@ impl<C: Core> Meta<C> {
             runs: 0,
             im: Images::new(Vec::new()),
             simp_counts: simp::Counts::default(),
+            sync_instr: 0,
         };
         let (mut rt, mut im) = lean_rt::load::load(host, path.split(':').map(Into::into).collect(), &roots, |rt| {
             rt.over("leap.macro.expandMacro?", m_expand_macro::<C>, Own::Decl);
@@ -149,6 +153,7 @@ impl<C: Core> Meta<C> {
             rt.over("leap.macro.resolveGlobalName", m_resolve_global_name::<C>, Own::Decl);
             boundary::register(rt);
             simp::register(rt);
+            routes::register(rt);
             env::register(rt);
         })
         .unwrap_or_else(|e| panic!("loading the meta layer: {e}"));
@@ -199,7 +204,7 @@ impl<C: Core> Meta<C> {
         rt.trace = std::env::var_os("LEAP_TRACE_META_IR").is_some();
         rt.trace_frames = std::env::var_os("LEAP_TRACE_META").is_some();
         if std::env::var_os("LEAP_PROFILE_META").is_some() {
-            rt.profile = Some(lean_rt::interp::Profile::new(64, crate::instr::count));
+            rt.profile = Some(lean_rt::interp::Profile::new(4096, crate::instr::count));
         }
         let m = Box::new(Meta { rt, methods });
         if std::env::var_os("LEAP_META_SEGV").is_some() {
@@ -429,13 +434,34 @@ pub fn preload<C: Core>() {
 /// Forget the declaration's terms, metavariables and contexts: the store discards them.
 pub fn end_declaration<C: Core>() {
     if let Some(m) = Meta::<C>::get() {
+        let sync = std::mem::take(&mut m.rt.host.sync_instr);
         if let Some(p) = m.rt.profile.take() {
-            let top = |t: &FxHashMap<u32, u64>, k: usize| {
-                let mut v: Vec<_> = t.iter().map(|(&f, &n)| (n, f)).collect();
+            let top = |t: &FxHashMap<u32, u64>, k: usize, keep: &dyn Fn(u32) -> bool| {
+                let mut v: Vec<_> = t.iter().filter(|(f, _)| keep(**f)).map(|(&f, &n)| (n, f)).collect();
                 v.sort_unstable_by(|a, b| b.cmp(a));
                 v.into_iter().take(k).map(|(n, f)| format!("  {:8.1}M {}", n as f64 / 1e6, m.rt.name_of(f))).collect::<Vec<_>>().join("\n")
             };
-            eprintln!("meta layer profile, inclusive:\n{}\nself:\n{}", top(&p.incl, 60), top(&p.own, 30));
+            let rt = &m.rt;
+            let kind = |f: u32| match rt.fns[f as usize].kind {
+                _ if rt.fns[f as usize].host => 0,
+                lean_rt::interp::Kind::Ir => 2,
+                _ => 1,
+            };
+            let mut by = [0u64; 3];
+            for (&f, &n) in &p.own {
+                by[kind(f)] += n;
+            }
+            eprintln!(
+                "meta layer profile: host functions (engine, bridge, native simp) {:.1} M, of which synchronization {:.1} M; runtime primitives {:.1} M; interpreted IR {:.1} M\ninclusive:\n{}\nself, interpreted IR:\n{}\nself, host functions:\n{}\nself, runtime primitives:\n{}",
+                by[0] as f64 / 1e6,
+                sync as f64 / 1e6,
+                by[1] as f64 / 1e6,
+                by[2] as f64 / 1e6,
+                top(&p.incl, 60, &|_| true),
+                top(&p.own, 40, &|f| kind(f) == 2),
+                top(&p.own, 15, &|f| kind(f) == 0),
+                top(&p.own, 15, &|f| kind(f) == 1)
+            );
             m.rt.profile = Some(lean_rt::interp::Profile::new(p.every, p.clock));
         }
         if m.rt.host.exts.excluded > 0 {
