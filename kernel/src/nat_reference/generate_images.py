@@ -158,6 +158,18 @@ def generate(release):
         assert tag == 'def' and not d['levelParams']
         output += [f"theorem {suffix}_lookup : image.find? (operationName .{op}) = some {decl} := by rfl", ""]
 
+    output += ["/-- The pinned Boolean results are fieldless constructors without parameters. -/",
+               "theorem boolConstructors : ∀ n ∈ [boolTrueName, boolFalseName],",
+               "    ∃ cv, image.find? n = some (.ctorInfo cv 0 0) := by",
+               "  intro n hn", "  simp only [List.mem_cons, List.not_mem_nil, or_false] at hn",
+               "  rcases hn with rfl | rfl"]
+    for full in (('Bool', 'true'), ('Bool', 'false')):
+        _, tag, cv, d = by_name[full]
+        assert tag == 'ctors' and not d['levelParams']
+        assert d['numParams'] == 0 and d['numFields'] == 0
+        output += [f"  · exact ⟨{cv}, {('_'.join(full)).lower()}_lookup⟩"]
+    output += [""]
+
     output += ["/-- Kernel-checked head signatures for all fourteen dispatched operations",
                "and their Nat and Bool constructor results in this fixed syntax carrier. -/",
                "theorem referenceLayout : NativeReferenceLayout image where"]
@@ -250,6 +262,7 @@ def generate(release):
                "      GroupMapReads reference.input.env reference.group.contents groups) :",
                f"    SuccessfulLoaderCertificate .v{release.replace('.', '_')} where",
                "  image := image", "  reads := reads", "  referenceLayout := referenceLayout",
+               "  boolConstructors := boolConstructors",
                "  packageLayout reference loaded := packageLayout reference (by",
                "    intro a b nm ha hb",
                f"    have coherent := reference_load_names_coherent ReferenceVersion.v{release.replace('.', '_')}.source_readable loaded",

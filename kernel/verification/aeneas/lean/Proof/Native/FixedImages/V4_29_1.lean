@@ -54,6 +54,15 @@ theorem shiftLeft_lookup : image.find? (operationName .ShiftLeft) = some d391 :=
 
 theorem shiftRight_lookup : image.find? (operationName .ShiftRight) = some d377 := by rfl
 
+/-- The pinned Boolean results are fieldless constructors without parameters. -/
+theorem boolConstructors : ∀ n ∈ [boolTrueName, boolFalseName],
+    ∃ cv, image.find? n = some (.ctorInfo cv 0 0) := by
+  intro n hn
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at hn
+  rcases hn with rfl | rfl
+  · exact ⟨⟨n500, [], e2111⟩, bool_true_lookup⟩
+  · exact ⟨⟨n499, [], e2111⟩, bool_false_lookup⟩
+
 /-- Kernel-checked head signatures for all fourteen dispatched operations
 and their Nat and Bool constructor results in this fixed syntax carrier. -/
 theorem referenceLayout : NativeReferenceLayout image where
@@ -496,6 +505,7 @@ def loaderCertificate
   image := image
   reads := reads
   referenceLayout := referenceLayout
+  boolConstructors := boolConstructors
   packageLayout reference loaded := packageLayout reference (by
     intro a b nm ha hb
     have coherent := reference_load_names_coherent ReferenceVersion.v4_29_1.source_readable loaded

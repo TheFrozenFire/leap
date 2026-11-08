@@ -28,6 +28,16 @@ theorem embeddedImage_layout (version : ReferenceVersion) :
   · exact FixedImages.V4_34_1.referenceLayout
   · exact FixedImages.V4_35_0.referenceLayout
 
+/-- Every supported release pins both native Boolean results as fieldless
+constructors without parameters. -/
+theorem embeddedImage_boolConstructors (version : ReferenceVersion) :
+    ∀ n ∈ [boolTrueName, boolFalseName],
+      ∃ cv, (embeddedImage version).find? n = some (.ctorInfo cv 0 0) := by
+  cases version
+  · exact FixedImages.V4_29_1.boolConstructors
+  · exact FixedImages.V4_34_1.boolConstructors
+  · exact FixedImages.V4_35_0.boolConstructors
+
 /-- Complete structural group readings refine the fixed Nat and Bool group
 data to the actual generated private group maps for every supported release. -/
 theorem embeddedImage_packageLayout (version : ReferenceVersion) (reference : native.Reference)

@@ -14,6 +14,10 @@ structure SuccessfulLoaderCertificate (version : ReferenceVersion) where
   reads : ∀ reference, native.Reference.load version.source = ok reference →
     ReferenceReads reference image
   referenceLayout : NativeReferenceLayout image
+  /-- The two Boolean results pinned by authorization are fieldless
+  constructors of their fixed Boolean package. -/
+  boolConstructors : ∀ nm ∈ [boolTrueName, boolFalseName],
+    ∃ cv, image.find? nm = some (.ctorInfo cv 0 0)
   packageLayout : ∀ reference, native.Reference.load version.source = ok reference →
     NativePackageLayout reference image
 

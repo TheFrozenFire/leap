@@ -1,0 +1,136 @@
+import Proof.Native.AuthorizedSemantics
+import Proof.Nbe.StructuralNames
+
+open Aeneas Aeneas.Std Result ConLeche
+
+namespace Kernel.Proof.Native
+open Nbe
+
+/-- A complete constructor reading determines the world's current class.
+The declaration lookup, rather than a cached neutral's class, supplies it. -/
+theorem constructor_class_of_image {W : World} {names en image k nm cv np nf}
+    (world : WorldMatches W names en)
+    (reading : Spec.EnvironmentReads en.t en.env image)
+    (lookup : Spec.LookupCoherent en.t en.env image)
+    (present : (W.decl k).isSome) (hname : Spec.CNameReads en.env k nm)
+    (found : image.find? nm = some (.ctorInfo cv np nf)) : W.cls k = .Constructor := by
+  obtain ⟨raw, hr, read⟩ := (reading.lookup_iff lookup hname).mp found
+  rcases world.decls k with ⟨raw', info, hr', hi, hinfo⟩ | ⟨_, absent⟩
+  · cases Option.some.inj (Result.ok_injective (hr'.symm.trans hr))
+    cases read with
+    | decl signature kind =>
+      generalize hk : raw.kind = rawKind at kind
+      cases kind with
+      | constructorK => simp [World.cls, classOf, hi, hinfo.kind, hk]
+  · simp [absent] at present
+
+/-- Authorization of a native comparison checks both Boolean declarations
+in its whole pinned package. Their actual readings are parameter-free,
+fieldless constructors, including in inputs with unrelated unclean axioms. -/
+theorem authorized_bool_declarations {V : Type v} {W : World} {R : Reading V}
+    (hR : ReadingMatches W R) (pins : ∀ version, SuccessfulLoaderCertificate version)
+    (ha : Reader.NamesCoherent R.env)
+    (hd : ∀ n s, (Spec.arenaData R.env.names)[n.val]? = some s →
+      nbe.nat_op (alloc.sync.Arc.deref s) = ok (W.natOp n))
+    (hn : NativeDispatchNames W R)
+    (hr : Spec.EnvironmentReads R.t R.env R.image)
+    (hw : Spec.LookupCoherent R.t R.env R.image)
+    (gate : ∀ n, W.authorized n → native.authorized R.t R.env n = ok true) :
+    ∀ n op k, W.authorized n → W.natOp n = some op → (op = .Beq ∨ op = .Ble) →
+      W.Known W.known.bool_true k ∨ W.Known W.known.bool_false k →
+      ∃ nm cv, Spec.CNameReads R.env k nm ∧
+        R.image.find? nm = some (.ctorInfo cv 0 0) ∧ cv.levelParams = [] := by
+  intro n op k authorized operation comparison known
+  obtain ⟨version, reference, loaded, matched⟩ := authorized_version (gate n authorized)
+  let pin := (pins version).reading loaded
+  have coherent := reference_load_names_coherent version.source_readable loaded
+  have injective : ∀ a b nm, Spec.CNameReads reference.input.env a nm →
+      Spec.CNameReads reference.input.env b nm → a = b := by
+    intro a b nm hA hB
+    obtain ⟨A, hA, heA⟩ := hA
+    obtain ⟨B, hB, heB⟩ := hB
+    exact coherent.namesInjective a b A B hA hB (heA.symm.trans heB)
+  obtain ⟨ids, checked, package, member⟩ :=
+    matches_operation_package matched ha coherent hd hn operation hr hw pin.reads
+  have boolMembers := (checked.native_constructors pin.reads injective
+    ((pins version).packageLayout reference loaded) member).2.2 comparison
+  have boolReading : ∀ (nm : Name), nm ∈ [boolTrueName, boolFalseName] →
+      Spec.CNameReads R.env k nm →
+      ∃ cv, R.image.find? nm = some (.ctorInfo cv 0 0) ∧ cv.levelParams = [] := by
+    intro nm member hname
+    obtain ⟨a, b, actual, expected, equal⟩ := package nm (boolMembers nm member)
+    obtain ⟨cv, ctor⟩ := (pins version).boolConstructors nm member
+    cases Option.some.inj (expected.symm.trans ctor)
+    obtain ⟨ci, lookup, params⟩ := (pins version).referenceLayout.bools nm member
+    cases Option.some.inj (lookup.symm.trans ctor)
+    obtain ⟨cv', rfl⟩ := equal.constructor
+    refine ⟨cv', actual, List.eq_nil_of_length_eq_zero ?_⟩
+    change cv.levelParams = [] at params
+    have hlen := equal.1
+    change cv'.levelParams.length = cv.levelParams.length at hlen
+    simpa only [params, List.length_nil] using hlen
+  have nameReading : ∃ nm, nm ∈ [boolTrueName, boolFalseName] ∧ Spec.CNameReads R.env k nm := by
+    rcases known with ⟨trueName, _⟩ | ⟨falseName, _⟩
+    · exact ⟨boolTrueName, by simp,
+        hR.known (W.known.bool_true, boolTrueName) (by simp [knownNames]) k trueName⟩
+    · exact ⟨boolFalseName, by simp,
+        hR.known (W.known.bool_false, boolFalseName) (by simp [knownNames]) k falseName⟩
+  obtain ⟨nm, member, hname⟩ := nameReading
+  obtain ⟨cv, lookup, params⟩ := boolReading nm member hname
+  exact ⟨nm, cv, hname, lookup, params⟩
+
+/-- Authorization of a native comparison pins both Boolean result declarations
+as constructors in the actual world. -/
+theorem authorized_bool_constructors {V : Type v} {W : World} {R : Reading V}
+    {names en} (world : WorldMatches W names en)
+    (terms : R.t = en.t) (environment : R.env = en.env)
+    (hR : ReadingMatches W R) (pins : ∀ version, SuccessfulLoaderCertificate version)
+    (ha : Reader.NamesCoherent R.env)
+    (hd : ∀ n s, (Spec.arenaData R.env.names)[n.val]? = some s →
+      nbe.nat_op (alloc.sync.Arc.deref s) = ok (W.natOp n))
+    (hn : NativeDispatchNames W R)
+    (hr : Spec.EnvironmentReads R.t R.env R.image)
+    (hw : Spec.LookupCoherent R.t R.env R.image)
+    (gate : ∀ n, W.authorized n → native.authorized R.t R.env n = ok true) :
+    ∀ n op k, W.authorized n → W.natOp n = some op → (op = .Beq ∨ op = .Ble) →
+      W.Known W.known.bool_true k ∨ W.Known W.known.bool_false k →
+      W.cls k = .Constructor := by
+  intro n op k authorized operation comparison known
+  obtain ⟨nm, cv, hname, lookup, _⟩ :=
+    authorized_bool_declarations hR pins ha hd hn hr hw gate n op k authorized operation comparison known
+  exact constructor_class_of_image world
+    (by simpa only [terms, environment] using hr)
+    (by simpa only [terms, environment] using hw) (by rcases known with h | h <;> exact h.2)
+    (by simpa only [environment] using hname) lookup
+
+/-- The known results of an authorized comparison denote at every assignment.
+Existence follows from the matched parameter-free Boolean declarations;
+separation of the two resulting values is a model property. -/
+theorem authorized_bool_denotes {V : Type v} {W : World} {R : Reading V}
+    (hR : ReadingMatches W R) (pins : ∀ version, SuccessfulLoaderCertificate version)
+    (ha : Reader.NamesCoherent R.env)
+    (hd : ∀ n s, (Spec.arenaData R.env.names)[n.val]? = some s →
+      nbe.nat_op (alloc.sync.Arc.deref s) = ok (W.natOp n))
+    (hn : NativeDispatchNames W R)
+    (hr : Spec.EnvironmentReads R.t R.env R.image)
+    (hw : Spec.LookupCoherent R.t R.env R.image)
+    (gate : ∀ n, W.authorized n → native.authorized R.t R.env n = ok true) :
+    ∀ n op, W.authorized n → W.natOp n = some op → (op = .Beq ∨ op = .Ble) →
+      ∀ k φ, KnownBool W k → ∃ X, R.ConstDen k [] φ X := by
+  intro n op authorized operation comparison k φ known
+  obtain ⟨nm, cv, hname, lookup, params⟩ :=
+    authorized_bool_declarations hR pins ha hd hn hr hw gate n op k authorized operation comparison known
+  exact ⟨_, nm, .ctorInfo cv 0 0, hname, lookup, by change [].length = cv.levelParams.length; rw [params]; rfl, rfl⟩
+
+/-- Known character conversion and successor handles have distinct structural
+names. This holds independently of their declaration kinds and of native
+authorization, including in accepted environments containing unclean axioms. -/
+theorem charNotSucc_of_readingMatches {V : Type v} {W : World} {R : Reading V}
+    (hR : ReadingMatches W R) :
+    ∀ k, W.Known W.known.char_of_nat k → W.known.nat_succ ≠ some k := by
+  intro k hk hs
+  have hc := hR.known (W.known.char_of_nat, charOfNatName) (by simp [knownNames]) k hk.1
+  have hn := hR.known (W.known.nat_succ, natSuccName) (by simp [knownNames]) k hs
+  exact (by decide : charOfNatName ≠ natSuccName) (hc.functional hn)
+
+end Kernel.Proof.Native
