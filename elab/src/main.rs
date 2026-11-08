@@ -205,7 +205,35 @@ fn replay<C: core::Core + AsMut<meta::Meta>>(mut e: elab::Elab<C>, args: &[Strin
 pub fn load(env_dir: &str) -> meta::Meta {
     let dir = std::path::Path::new(env_dir);
     let (st, env, stamp) = env::load(dir);
-    let info = info::Info::read(dir, stamp);
+    let mut info = info::Info::read(dir, stamp);
+    // Deserialized maps are at their exact capacity, where the misses most lookups are probe far: room for as
+    // many entries again.
+    info.big_lits.reserve(info.big_lits.len());
+    info.red.reserve(info.red.len());
+    info.inst_index.reserve(info.inst_index.len());
+    info.default_instances.reserve(info.default_instances.len());
+    info.classes.reserve(info.classes.len());
+    info.structures.reserve(info.structures.len());
+    info.projections.reserve(info.projections.len());
+    info.matchers.reserve(info.matchers.len());
+    info.aux_recursors.reserve(info.aux_recursors.len());
+    info.match_patterns.reserve(info.match_patterns.len());
+    info.no_confusion.reserve(info.no_confusion.len());
+    info.elab_as_elim.reserve(info.elab_as_elim.len());
+    info.elab_without_expected_type.reserve(info.elab_without_expected_type.len());
+    info.coes.reserve(info.coes.len());
+    info.coe_decls.reserve(info.coe_decls.len());
+    info.aliases.reserve(info.aliases.len());
+    info.protected.reserve(info.protected.len());
+    info.namespaces.reserve(info.namespaces.len());
+    info.structural_rec.reserve(info.structural_rec.len());
+    info.custom_eliminators.reserve(info.custom_eliminators.len());
+    info.congr_thms.reserve(info.congr_thms.len());
+    info.no_index_keys.reserve(info.no_index_keys.len());
+    info.defeq.reserve(info.defeq.len());
+    info.eqns.reserve(info.eqns.len());
+    info.wf_rec.reserve(info.wf_rec.len());
+    info.partial_fixpoint.reserve(info.partial_fixpoint.len());
     let data_names = st.names.len() as u32;
     let mut m = meta::Meta::new(st, env, info);
     m.data_names = data_names;
