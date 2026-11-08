@@ -301,8 +301,9 @@ elab "ts_side" : tactic => withMainContext do
     if d.isImplementationDetail then continue
     if (← whnfR (← instantiateMVars d.type)).isAppOfArity ``List.Perm 3 then
       evalTactic (← `(tactic| have := List.Perm.length_eq $(mkIdent d.userName)))
-  let lengths ← `(tactic| (simp only [ts_model, ts_measure, Array.size_extract, Array.length_toList, List.length_append, Array.toList_append] at *; omega))
-  evalTactic (← `(tactic| first | assumption | omega | ($lengths:tactic) | (simp_all; done)))
+  let lengths ← `(tactic| (simp only [ts_model, ts_measure, Array.size_extract, Array.size_push, Array.size_pop, Array.size_append, Array.length_toList, List.length_append, Array.toList_append] at *; omega))
+  let substituted ← `(tactic| (simp_all only [Array.size_push, Array.size_pop, Array.size_append, Array.size_extract, List.size_toArray, List.length_cons, List.length_nil]; omega))
+  evalTactic (← `(tactic| first | assumption | omega | ($lengths:tactic) | ($substituted:tactic) | (simp_all [ts_simp, ts_model]; done)))
 
 /-- Applies the fact `f`, a theorem `∀ xs, hyps → ∃ r, g xs = some r ∧ post`, to the call `call` of `g`, proving `hyps` by `ts_side`, and rewrites the call to its result everywhere. -/
 def useFact (f : Term) (call : Lean.Expr) : TacticM Bool := do
@@ -419,7 +420,7 @@ syntax "ts_auto " "[" term,* "]" " [" term,* "]" : tactic
 macro_rules
   | `(tactic| ts_auto [$facts,*] [$eqs,*]) => do
     let simps ← facts.getElems.mapM fun f => `(Lean.Parser.Tactic.simpLemma| $f:term)
-    let simps := #[← `(Lean.Parser.Tactic.simpLemma| ts_simp), ← `(Lean.Parser.Tactic.simpLemma| ts_measure)] ++ simps
+    let simps := #[← `(Lean.Parser.Tactic.simpLemma| ts_simp), ← `(Lean.Parser.Tactic.simpLemma| ts_measure), ← `(Lean.Parser.Tactic.simpLemma| Shallow.len)] ++ simps
     let grinds ← (facts.getElems ++ eqs.getElems).mapM fun f => `(Lean.Parser.Tactic.grindParam| $f:term)
     let grinds := grinds.push (← `(Lean.Parser.Tactic.grindParam| List.Perm.length_eq))
     `(tactic|

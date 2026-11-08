@@ -535,9 +535,22 @@ export function generate(file: string): string {
       if (!ts.isClassDeclaration(d)) walk(d.body!);
       return r;
     }
+    // Contract expressions are parsed apart from the module: their receivers' classes come from
+    // the unit's class and its parameters' annotations.
+    const paramClass = new Map(unitParams(d).flatMap(p => ts.isIdentifier(p.name) && p.type && ts.isTypeReferenceNode(p.type) && ts.isIdentifier(p.type.typeName) && classes.has(p.type.typeName.text) ? [[p.name.text, classes.get(p.type.typeName.text)!] as const] : []));
+    const walkContract = (n: ts.Node) => {
+      if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && fnNames.has(n.expression.text)) r.add(n.expression.text);
+      if (ts.isPropertyAccessExpression(n)) {
+        const recv = strip(n.expression);
+        const k = recv.kind === ts.SyntaxKind.ThisKeyword ? c : ts.isIdentifier(recv) ? paramClass.get(recv.text) : undefined;
+        const u = k?.units.find(u => !isCtor(u) && nameOf(u) === `${k.name}.${n.name.text}`);
+        if (u) r.add(nameOf(u));
+      }
+      ts.forEachChild(n, walkContract);
+    };
     const fc = contractOf(d);
-    for (const t of [...fc.requires, ...fc.ensures]) walk(t.expr);
-    if (!ts.isClassDeclaration(d)) for (const [st, lc] of contracts.loops) if (d.body!.pos <= st.pos && st.end <= d.body!.end) for (const t of lc.invariant) walk(t.expr);
+    for (const t of [...fc.requires, ...fc.ensures]) walkContract(t.expr);
+    if (!ts.isClassDeclaration(d)) for (const [st, lc] of contracts.loops) if (d.body!.pos <= st.pos && st.end <= d.body!.end) for (const t of lc.invariant) walkContract(t.expr);
     return r;
   }
 
@@ -652,7 +665,9 @@ export function generate(file: string): string {
     if (recursive) for (let pass = 0; pass < 3; pass++) fs.forEach(f => fn(f, names, recursive, pass === 0, true));
     const parts = fs.map(f => fn(f, names, recursive));
     const opaque = recursive ? [] : parts.filter(p => !specFnNames.has(p.name)).map(p => at(p.f, `attribute [irreducible] ${q(p.name)}`));
-    return [...parts.map(p => p.decls), ...parts.map(p => p.declsB), ...linkCommands(parts, recursive), ...contractCommands(parts as CPart[], recursive), ...opaque];
+    // The automation unfolds the `@spec` methods and getters that contracts read.
+    const transparent = recursive ? [] : (parts as (Part & { specEq?: string })[]).filter(p => p.specEq).map(p => at(p.f, p.specEq!));
+    return [...parts.map(p => p.decls), ...parts.map(p => p.declsB), ...linkCommands(parts, recursive), ...contractCommands(parts as CPart[], recursive), ...opaque, ...transparent];
   }
 
   type CPart = Part & { contractInfo: { fc: FunctionContract; cspec: (xs: string[], r: string | undefined) => { ok: string[]; req: string[]; post: string[]; reqNames: string[]; postNames: string[] };
@@ -2234,6 +2249,11 @@ def Spec (realm : JS.State) (menv : EnvLoc) ${locs} ${pBinders} (r : ${outType})
       const ps = gi.params.map(p => q(p.name + "'")).join(' ');
       return `(fun ${ps} => if _h : ${q(g)}.measure ${ps} < ${q(name)}.measure ${pNames} then ${q(g)} ${ps} else none)`;
     }).join(' ') : '';
+    // A `@spec` method or getter that returns an expression: its value, which the automation unfolds.
+    const only = unitStmts(f)[0];
+    const specEq = cls && contractOf(f).spec && !recursive && unitStmts(f).length === 1 && ts.isReturnStatement(only) && only.expression && !hasEffects(only.expression) && resultTy.k !== 'unit' && !isObj(resultTy as Ty) && !result.nullable
+      ? `/-- The value of \`${name}\`. -/\n@[ts_simp] theorem ${q(name)}.eq ${pBinders} :\n    ${q(name)} ${pNames} = (fun (s : ${q(name)}.State) => ${stored(only.expression, [fnScope], resultTy as Ty).model}) ${init} := rfl`
+      : undefined;
     const model = `/-- \`${name}\`: the returned value${effParams.length ? ` and the final contents of ${effParams.map(sl => `\`${sl.v.name}\``).join(', ')}` : ''}; \`none\` where the model is stuck. -/\ndef ${q(name)} ${pBinders} : Option (${outType}) :=\n  runModel (${q(name)}.body${recArgs}) ${init}\n    ${onRet}\n    ${onOk}`;
     // The link: the hypotheses of `link_call` from those of `Spec`.
     const Lfun = `(fun (v : ${q(name)}.Var) => match v with ${arrParams.map(sl => `| .${q(sl.v.name)} => ${q(sl.v.name + 'L')} `).join('')}${arrParams.length < all.length ? '| _ => 0' : ''})`;
@@ -2290,6 +2310,9 @@ refine link_run (σ := ${q(name)}.State) (ρ := ${q(name)}.R) (s₀ := (${init} 
       const env = new Map<string, CV>(params.map((sl, i) => [sl.v.name, vOf(xs[i], sl.v.ty)]));
       const ok = params.flatMap((sl, i) => sl.v.ty.k === 'arr' || sl.v.ty.k === 'recs' ? [`${xs[i]}.size ≤ 4294967295`] : sl.v.ty.k === 'int' ? [`${xs[i]}.natAbs ≤ 2^53`] :
         sl.v.ty.k === 'cls' ? classes.get(sl.v.ty.name)!.fields.flatMap(fl => fl.ty.k === 'arr' ? [`${xs[i]}.${q(fl.name)}.size ≤ 4294967295`] : fl.ty.k === 'int' ? [`${xs[i]}.${q(fl.name)}.natAbs ≤ 2^53`] : []) : []);
+      // Instances other than the receiver satisfy their class invariants, as the arrays' bounds hold.
+      const instances = params.filter(sl => sl.v.name !== 'this' && sl.v.ty.k === 'cls' && classes.get(sl.v.ty.name)!.invariant.length);
+      for (const sl of instances) ok.push(`${q((sl.v.ty as { name: string }).name)}.Inv ${xs[params.indexOf(sl)]}`);
       const req = fc.requires.map(t => asProp(logic(t.expr, env, undefined), t.expr));
       const reqNames = req.map((_, i) => `requires_${i + 1}`);
       if (classInv && !isCtor(f)) { req.push(`${q(cls!.name)}.Inv ${xs[0]}`); reqNames.push('invariant'); }
@@ -2305,7 +2328,11 @@ refine link_run (σ := ${q(name)}.State) (ρ := ${q(name)}.R) (s₀ := (${init} 
         post = fc.ensures.map(t => asProp(logic(t.expr, final, env), t.expr));
         const finalThis = final.get('this');
         if (classInv && (isCtor(f) || info.writes[0])) { post.push(`${q(cls!.name)}.Inv ${finalThis!.code}`); postNames.push('invariant'); }
-      } else if (classInv && (isCtor(f) || info.writes[0])) postNames.push('invariant');
+        for (const sl of instances) if (info.writes[params.indexOf(sl)]) { post.push(`${q((sl.v.ty as { name: string }).name)}.Inv ${final.get(sl.v.name)!.code}`); postNames.push(`invariant_${sl.v.name}`); }
+      } else {
+        if (classInv && (isCtor(f) || info.writes[0])) postNames.push('invariant');
+        for (const sl of instances) if (info.writes[params.indexOf(sl)]) postNames.push(`invariant_${sl.v.name}`);
+      }
       return { ok, req, post, reqNames, postNames };
     }
     const contractInfo = { fc, cspec, pTypes, loops, topModels, callSites, init, prologue, recArgs: recArgs.trim(), classInv, invariant: (tags: Tag[]) => {
@@ -2315,7 +2342,7 @@ refine link_run (σ := ${q(name)}.State) (ρ := ${q(name)}.R) (s₀ := (${init} 
     } };
     return {
       f, name, info, decls: at(f, declsA.join('\n')), declsB: at(f, lines.join('\n')), measure: recursive ? `${q(name)}.measure ${pNames}` : '',
-      pBinders, pNames, recArgs, proof, specArgs, model, contractInfo,
+      pBinders, pNames, recArgs, proof, specArgs, model, contractInfo, specEq,
     } as Part & { model: string };
   }
 
@@ -2380,7 +2407,10 @@ ${cases.join('\n')}`));
       // The automation inlines the non-recursive `@spec` methods; `grind` takes the facts of functions.
       const method = (g: string) => decls.some(d => classOf.has(d) && nameOf(d) === g);
       const inline = specFns.filter(g => method(g) && !recursiveFn(g)).flatMap(g => [q(g), `${q(g)}.body`]);
-      return { deps: specs, specs, inline, facts: [...specs.filter((_, i) => !method(callees.filter(g => specNames.has(g))[i])), ...specFns.filter(g => !method(g) && !recursiveFn(g)).map(q)], eqs: specFns.filter(recursiveFn).map(q) };
+      // `grind` finds no patterns in the `_spec` theorems of units with instances.
+      const instances = (g: string) => [...infos.get(g)!.params.map(v => v.ty), infos.get(g)!.result.ty].some(t => t.k === 'cls');
+      const withSpecs = callees.filter(g => specNames.has(g));
+      return { deps: specs, specs, inline, facts: [...withSpecs.filter(g => !instances(g)).map(g => q(g + '_spec')), ...specFns.filter(g => !method(g) && !recursiveFn(g)).map(q)], eqs: specFns.filter(recursiveFn).map(q) };
     };
     /** The class invariants, which the automation unfolds. */
     const invs = [...classes.values()].filter(c => c.invariant.length).map(c => `${q(c.name)}.Inv`);
@@ -2464,8 +2494,9 @@ ${cases.join('\n')}`));
       out.push(at(p.f, `ts_obligation ${q(p.name)}.returns ${file} ${pos} "termination without leaving the model" [${loopDeps(ci.loops)}] ${binders} :\n  ∃ r, ${q(p.name)} ${xs.join(' ')} = some r := by\n  ${auto(`unfold ${q(p.name)}\n  `, ci.loops)}`));
       c.postNames.forEach((nmP, i) => {
         const t = ci.fc.ensures[i];
-        const where = t ? t.expr : classOf.get(p.f)!.node;
-        const what = t ? 'postcondition `' + t.text + '`' : 'class invariant';
+        const instance = p.info.params.find(v => `invariant_${v.name}` === nmP);
+        const where = t ? t.expr : instance ? instance.node : classOf.get(p.f)!.node;
+        const what = t ? 'postcondition `' + t.text + '`' : instance ? `class invariant of ${instance.name}` : 'class invariant';
         out.push(at(where, `ts_obligation ${q(p.name)}.${nmP} ${file} ${str(position(where))} ${str(what)} [${loopDeps(ci.loops)}] ${binders} :\n  ∀ r, ${q(p.name)} ${xs.join(' ')} = some r → ${c.post[i]} := by\n  intro r hr\n  ${auto(`unfold ${q(p.name)} at ${recursive ? 'hr' : '*'}\n  `, ci.loops)}`));
       });
     }

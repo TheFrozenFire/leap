@@ -26,10 +26,18 @@ export class Bag {
   }
 }
 
+/**
+ * @requires b.size < 4294967294
+ * @ensures b.size === old(b.size) + 2
+ */
+export function addTwice(b: Bag, x: number): void {
+  b.add(x)
+  b.add(x)
+}
+
 /** @ensures result === 2 */
 export function twoItems(): number {
   const b = new Bag()
-  b.add(1)
-  b.add(2)
+  addTwice(b, 1)
   return b.size
 }

@@ -18,7 +18,7 @@ The contracts of `insert`, `sort`, `merge` and `mergeSort` state that each retur
 
 Lake tracks the TypeScript sources and generator files as dependencies, so editing a program or the translator rechecks the generated links.
 
-The [TheAlgorithms case study](thealgorithms/README.md) pins fifteen real search/sort implementations. [`TheAlgorithms/`](TheAlgorithms) verifies linear search and merge sort with contracts; [`TheAlgorithmsShallow/`](TheAlgorithmsShallow) generates the models and links of nine more algorithms with in-place writes, swaps, nested loops and calls between helpers, and states the correctness of bubble, insertion and selection sort and of both binary searches as contracts whose obligations their hand proofs discharge.
+The [TheAlgorithms case study](thealgorithms/README.md) pins fifteen real search/sort implementations. [`TheAlgorithms/`](TheAlgorithms) verifies linear search and merge sort with contracts; [`TheAlgorithmsShallow/`](TheAlgorithmsShallow) generates the models and links of nine more algorithms with in-place writes, swaps, nested loops and calls between helpers, and states the correctness of bubble, insertion and selection sort and of both binary searches as contracts whose obligations their hand proofs discharge. Its [data structures](thealgorithms/README.md#data-structures) are classes: [`TheAlgorithms/Heap.lean`](TheAlgorithms/Heap.lean) verifies the min-heap, with the heap order as its class invariant and the multiset behavior of `insert` and `extract` as contracts, after fixing the [bug](thealgorithms/HEAP_BUG.md) that a zero-valued child stops `sinkDown`; [`TheAlgorithms/Stack.lean`](TheAlgorithms/Stack.lean) verifies the stack and the array queue.
 
 ## TypeScript display and counterexamples
 
@@ -47,6 +47,8 @@ A function's contract is a set of JSDoc tags on its declaration, and a loop's in
 | `@invariant e` | `while` or `for` loop at the top level of its function | the definitions `f.loop_k.invariant`, the conjunction of the loop's invariant tags over the state, and `f.loop_k.frame`, what the loop keeps (the variables it does not write, the parameters among them equal to the arguments, the size bounds of arrays and integers and the counters' signs), where `k` is the loop's index in its function; the obligations `f.loop_k.init` (both hold of the state at the loop, `f.loop_k.entry`) and `f.loop_k.preserved` (`SM.LoopStep`: from them an iteration whose test holds is not stuck, and keeps them and decreases the measure unless it leaves the loop); and the generated `f.loop_k.exit` (`SM.LoopExit`: the loop ends at a false test or by the body's `break` or `return`) |
 | `@decreases e` | recursive function or loop | the measure of the model's well-founded recursion or loop, replacing the sizes of the array parameters or the counter's distance to its bound |
 | `@spec` | function | the model stays reducible and has no obligations; contracts call it as a function |
+| `@invariant e` | class | the definition `C.Inv this`, the conjunction of the class's invariant tags over the instance's state `this`; the constructor's obligation `C.constructor.invariant` establishes it, every method assumes it as the hypothesis `invariant`, and a method that writes its receiver has the obligation `C.m.invariant` that preserves it; an instance passed to a function satisfies it, and a function that writes an instance parameter `x` has the obligation `f.invariant_x` |
+| `@noinvariant` | private or protected method | the method neither assumes nor preserves the class invariant, for helpers that run while it is broken |
 
 Every obligation also has the implicit hypotheses `hok_i` of its parameters: arrays have at most `2^32 - 1` elements and integers are safe. The models' pieces for the automation and for hand proofs are named: a loop's `f.loop_k.cond`, `.body`, `.update` and `.measure`, and for a loop body without `break` or `return` the rewrites `f.loop_k.no_break` and `f.loop_k.no_return`.
 
@@ -72,7 +74,9 @@ The meaning of a contract expression is its translation over the models, so a co
 | `exists(i, range, body)` | `∃ i : Nat, ⟦range⟧ ∧ ⟦body⟧` |
 | `same(a, b)` | `⟦a⟧ = ⟦b⟧`: the same numbers bit for bit, arrays element by element, records field by field |
 | `permutation(a, b)` | `⟦a⟧.toList.Perm ⟦b⟧.toList` |
-| `old(e)` | `⟦e⟧` over the arguments as passed; in `@ensures`, a parameter the function writes denotes its final contents |
+| `old(e)` | `⟦e⟧` over the arguments as passed; in `@ensures`, a parameter the function writes denotes its final contents; in a loop invariant, the arguments as passed |
+| `this`, `this.f` | the receiver's state `this : C` of a method and its field; in `@ensures`, the final state of a receiver the method writes, and of a constructor the constructed instance |
+| `x.m(...)`, `x.g` | `C.m x …`, a call of a method or getter that writes nothing, compared like `f(x)` |
 | `Number.isNaN(x)` | `x.isNaN` |
 | `String(n)` | `n.toJSString` |
 | `xs.toReversed()` | `xs.reverse` |
@@ -142,10 +146,18 @@ theorem Sorting.Merge.merge.loop_1.preserved -- sorting/mergeSort.ts:42:3: loop 
 | `thealgorithms/linear_search.ts` | 4 | 2: termination and the invariant on entry | 2: the invariant's preservation and the postcondition |
 | `thealgorithms/merge_sort.ts` | 9 | 4: termination of both functions, the invariant on entry, `merge`'s permutation | 5: as for `sorting/mergeSort.ts`, without the entry |
 | `thealgorithms/shallow/` (four modules) | 18 | 0 | 18: from the hand proofs of bubble, insertion and selection sort and of both binary searches |
-| total | 68 | 30 | 38 |
+| `generated/bag.ts` | 14 | 14: the class invariant, the methods' postconditions and termination, the instance function's and the client's | 0 |
+| `thealgorithms/data_structures/heap.ts` | 25 | 4: the constructor's two, `bubbleUp`'s termination and its invariant on entry | 21: the sift loops' invariants, `bubbleUp`'s and `sinkDown`'s postconditions and `sinkDown`'s termination, from `TheAlgorithms.HeapOrder`; `insert`'s and `extract`'s postconditions, invariant and termination, and the preconditions at their calls, from the sift postconditions |
+| `thealgorithms/data_structures/stack.ts` | 8 | 6: `pop`, `top` and the constructor | 2: `push`'s termination and postcondition, which compare the length plus one with the Number limit |
+| `thealgorithms/data_structures/array_queue.ts` | 6 | 6 | 0 |
+| total | 121 | 60 | 61 |
 
 Restricted to the obligations the contracts of `generated/` and `sorting/` had before termination and call-site preconditions were obligations (the postconditions and the invariant's two obligations), the automation proves 11 of 21; the invariant's entry in `merge` became residual, since its frame states the array bounds and its sortedness part needs `isSorted` of the empty array.
 
 The residual obligations are the inductive arguments about permutations and about order under the NaN condition, and capacities that follow from permutations' lengths. The hand proofs run the same tactics and finish with `JS.Verify.Lib`'s comparison, sortedness, permutation and invariant lemmas.
+
+[`generated/bag.ts`](generated/bag.ts) has a class with an invariant relating its two fields, a getter, a function that writes an instance parameter and a client that constructs an instance and passes it; the automation proves all of their obligations. The `@spec` methods and getters that return an expression have an equation `C.m.eq` that the automation unfolds.
+
+An obligation that is false is refuted by a proof of its negation, `ts_refute f.ensures_1 := …` after the `verify_ts` command: the theorem `f.ensures_1.refuted` records it, and the obligations and theorems that wait for it stay unproved without errors. The [heap bug](thealgorithms/HEAP_BUG.md) is refuted this way.
 
 The tags have these limits: a loop with `@invariant` is a `while` or `for` loop at the top level of its function, and a nested loop takes no tags; `for-of` loops take no tags; a call that obliges its caller is at the top level of the caller and outside its loops.
