@@ -114,6 +114,8 @@ import Proof.Inductive.Nested
 import Proof.Inductive.NestedPreparationFrame
 import Proof.Inductive.NodeEquality
 import Proof.Inductive.Package
+import Proof.Inductive.PackageAssembly
+import Proof.Inductive.PackageCertificates
 import Proof.Inductive.ParameterLevels
 import Proof.Inductive.ParameterTelescopeCount
 import Proof.Inductive.ProvisionalPhase
