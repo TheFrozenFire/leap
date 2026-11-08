@@ -5,6 +5,7 @@ mod expr;
 mod instr;
 mod info;
 mod ingest;
+mod json;
 mod known;
 mod level;
 mod meta;
@@ -32,11 +33,11 @@ fn command() {
             // build-env MODULES META DIR: the snapshot of an environment exported per module with its elaboration data,
             // reusing DIR's snapshot up to the first module that changed since it was built.
             let dir = std::path::Path::new(&args[4]);
-            let (mut st, env, modules) = ingest::build(std::path::Path::new(&args[2]), dir);
+            let (mut st, env, modules, table) = ingest::build(std::path::Path::new(&args[2]), dir);
             let env_names = st.names.len() as u32;
             let info = info::Info::load(&mut st.names, std::path::Path::new(&args[3]));
             eprintln!("{} constants, {} nodes, {} names, {} levels", env.len(), st.ex.len(), st.names.len(), st.lv.len());
-            let stamp = env::save(dir, &st, &env, env_names, &modules).expect("save");
+            let stamp = env::save(dir, &st, &env, env_names, &modules, &table).expect("save");
             info.save(dir, stamp).expect("save elaboration data");
         }
         Some("build-meta") => {

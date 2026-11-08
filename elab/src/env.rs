@@ -243,7 +243,7 @@ pub fn load_prefix(dir: &Path, bounds: &[u32; 8]) -> (Store, Vec<Const>) {
     assert!(lv.len() == levels && lv.list_len() == lists && bignats.len() == nbig && lit_strs.len() == nstr, "a prefix beyond the snapshot");
     let node_s: &'static [Node] = &bytemuck::cast_slice(map(&dir.join("nodes.bin")))[..nodes];
     let info: &'static [Info] = &bytemuck::cast_slice(map(&dir.join("info.bin")))[..nodes];
-    let table = Vec::leak(expr::build_table(&[info]));
+    let table = Vec::leak(prefix_table(dir, nodes));
     let mut ex = Exprs::new(Base { nodes: node_s, info, table }, bignats, lit_strs);
     ex.base_limits = [names as u32, levels as u32, lists as u32, nbig as u32, nstr as u32];
     let mut r = R(map(&dir.join("consts.bin")), 0);
@@ -251,9 +251,23 @@ pub fn load_prefix(dir: &Path, bounds: &[u32; 8]) -> (Store, Vec<Const>) {
     (Store { names: Names::map_prefix(dir, names, syms), lv, ex, pool: MapPool::default() }, consts)
 }
 
+/// The term table of the snapshot in `dir` as it was after its first `nodes` terms: its table, from which the later
+/// terms are removed, last first. The table keeps its size.
+pub fn prefix_table(dir: &Path, nodes: usize) -> Vec<u32> {
+    let path = dir.join("table.bin");
+    let mut f = std::fs::File::open(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let mut t = vec![0u32; f.metadata().expect("table.bin").len() as usize / 4];
+    std::io::Read::read_exact(&mut f, bytemuck::cast_slice_mut(&mut t)).expect("table.bin");
+    let info: &[Info] = bytemuck::cast_slice(map(&dir.join("info.bin")));
+    for id in (nodes..info.len()).rev() {
+        expr::table_remove_last(&mut t, id as u32, info[id].hash);
+    }
+    t
+}
+
 /// Write the snapshot of `st` and `env`, built from the modules `modules` records, to `dir`. Its `modules.bin`
 /// is removed first and written last, so that only a complete snapshot records its modules.
-pub fn save(dir: &Path, st: &Store, env: &Env, env_names: u32, modules: &[ModuleRec]) -> std::io::Result<u64> {
+pub fn save(dir: &Path, st: &Store, env: &Env, env_names: u32, modules: &[ModuleRec], table: &[u32]) -> std::io::Result<u64> {
     std::fs::create_dir_all(dir)?;
     match std::fs::remove_file(dir.join("modules.bin")) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
@@ -319,10 +333,9 @@ pub fn save(dir: &Path, st: &Store, env: &Env, env_names: u32, modules: &[Module
     // Expression nodes, infos and their index.
     let [n0, n1] = st.ex.node_parts();
     let [i0, i1] = st.ex.info_parts();
-    let table = expr::build_table(&[i0, i1]);
     replace_parts(&dir.join("nodes.bin"), &[bytemuck::cast_slice(n0), bytemuck::cast_slice(n1)])?;
     replace_parts(&dir.join("info.bin"), &[bytemuck::cast_slice(i0), bytemuck::cast_slice(i1)])?;
-    replace(&dir.join("table.bin"), bytemuck::cast_slice(&table))?;
+    replace(&dir.join("table.bin"), bytemuck::cast_slice(table))?;
     replace(&dir.join("modules.bin"), bytemuck::cast_slice(modules))?;
     Ok(stamp)
 }
