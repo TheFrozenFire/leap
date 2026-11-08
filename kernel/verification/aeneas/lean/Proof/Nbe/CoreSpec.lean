@@ -83,6 +83,7 @@ import Proof.Nbe.ReductionQuotBody
 import Proof.Nbe.ReductionStep
 import Proof.Nbe.ReductionStepBody
 import Proof.Nbe.ReductionUnfold
+import Proof.Nbe.SameClosureBC
 import Proof.Nbe.ShiftRightBR
 import Proof.Nbe.Signature
 import Proof.Nbe.SpineDispatch
@@ -188,7 +189,6 @@ structure CoreObligations (names : verified_arena.Arena env.NameKey) : Prop wher
   beKeyEnvPrefix : ∀ W, NeedsBE.KeyEnvPrefixSpec W names
   btStringList : ∀ W, StringListBT W names Proof.Core.functions
   btConvNamed : ∀ W, ConvNamedBT W names Proof.Core.functions
-  bcSameClosure : ∀ W, NeedsBC.SameClosureSpec W names
   bcEqualCacheReplay : ∀ W, NeedsBC.EqualCacheReplaySpec W names
   btHeadValue : ∀ W, HeadValueBT W names
   brSubstRoot : ∀ W, NeedsBR.SubstRootSpec W names
@@ -279,7 +279,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     string_type_body W names fs ih (namedEmpty_of_namedBT (NeedsBE.named_spec W names)) hstring hconv,
     conv_types_body W names fs ih,
     conv_body W names fs ih (NeedsBC.recordComparisons_spec W names),
-    conv_loop0_body W names fs ih (h.bcSameClosure W) (h.bcEqualCacheReplay W),
+    conv_loop0_body W names fs ih (NeedsBC.sameClosure_spec W names) (h.bcEqualCacheReplay W),
     conv_closure_body W names fs ih,
     conv_step_body W names fs ih (NeedsBC.natPredecessor_spec W names),
     conv_cold_body W names fs ih (NeedsBC.natConstructor_spec W names),
@@ -319,7 +319,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     conv_spines_loop1_body W names fs ih,
     probe_spines_body W names fs ih,
     probe_spines_loop1_body W names fs ih,
-    congruent_body W names fs ih (h.bcSameClosure W) (h.bcEqualCacheReplay W) (NeedsBC.recordCongruence_spec W names),
+    congruent_body W names fs ih (NeedsBC.sameClosure_spec W names) (h.bcEqualCacheReplay W) (NeedsBC.recordCongruence_spec W names),
     congruent_step_body W names fs ih,
     congruent_step_loop_body W names fs ih,
     conv_pis_body W names fs ih,

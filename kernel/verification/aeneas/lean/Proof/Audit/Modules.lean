@@ -865,6 +865,7 @@ import Proof.Nbe.ReductionUnfold
 import Proof.Nbe.RegisterLocalBE
 import Proof.Nbe.Rename
 import Proof.Nbe.RootEnv
+import Proof.Nbe.SameClosureBC
 import Proof.Nbe.Scope
 import Proof.Nbe.SemanticAgree
 import Proof.Nbe.SemanticCases
