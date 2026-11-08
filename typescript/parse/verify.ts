@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { dirname, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { translateProgram } from './ts2ast.ts';
@@ -181,9 +181,11 @@ function analyze(file: string, verified: Verified, ns: string): { text: string; 
     const resolved = prog.resolved[0].find(([r]) => r === request);
     const runtime = (local: string) => tr.module.imports.some(e => e.localName === local);
     for (const [exportName, local] of specs) {
-      // An import that TypeScript erases is not in the program: its relative specifier names the module.
-      const erased = !resolved && !runtime(local) && /^\.\.?\//.test(request) ? resolve(dirname(tr.file), request) : undefined;
-      const target = resolved ? prog.modules[resolved[1]].file : erased && verified.has(realpathSync(erased)) ? realpathSync(erased) : undefined;
+      // An import that TypeScript erases is not in the program: TypeScript's resolution of its specifier names the module.
+      const erasedFile = resolved || runtime(local) ? undefined : ts.resolveModuleName(request, tr.file,
+        { allowImportingTsExtensions: true, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler }, ts.sys).resolvedModule?.resolvedFileName;
+      const erased = erasedFile && realpathSync(erasedFile);
+      const target = resolved ? prog.modules[resolved[1]].file : erased && verified.has(erased) ? erased : undefined;
       if (!target && runtime(local)) fail(decl, `${request} does not resolve to a module`);
       if (!target) continue;
       const targetNs = verified.get(target);
