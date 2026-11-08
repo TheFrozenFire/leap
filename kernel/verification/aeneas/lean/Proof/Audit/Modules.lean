@@ -654,6 +654,8 @@ import Proof.Nbe.CodeRepCoherence
 import Proof.Nbe.Cold
 import Proof.Nbe.ColdLiterals
 import Proof.Nbe.ColdSupport
+import Proof.Nbe.Compat
+import Proof.Nbe.CompatSound
 import Proof.Nbe.CompoundFootprintBE
 import Proof.Nbe.Congruent
 import Proof.Nbe.CongruentBinder
@@ -667,6 +669,9 @@ import Proof.Nbe.ConvLoop
 import Proof.Nbe.Conversion
 import Proof.Nbe.ConversionActions
 import Proof.Nbe.ConversionEffects
+import Proof.Nbe.CoreApplications
+import Proof.Nbe.CoreOrder
+import Proof.Nbe.CoreSpec
 import Proof.Nbe.DeclInversion
 import Proof.Nbe.DeclRules
 import Proof.Nbe.DeclSubst
@@ -676,6 +681,7 @@ import Proof.Nbe.DelayedType
 import Proof.Nbe.Delta
 import Proof.Nbe.DeltaActions
 import Proof.Nbe.DeltaDefinitions
+import Proof.Nbe.DerivesCases
 import Proof.Nbe.ElimsBE
 import Proof.Nbe.ElimsFootprintBE
 import Proof.Nbe.ElimsLoopFootprintBE
@@ -693,6 +699,7 @@ import Proof.Nbe.Extend
 import Proof.Nbe.FootprintBE
 import Proof.Nbe.FootprintNeedsBE
 import Proof.Nbe.FrameGrowth
+import Proof.Nbe.Fresh
 import Proof.Nbe.GrowLocalsBE
 import Proof.Nbe.GuardBE
 import Proof.Nbe.HeadComparisonBC
@@ -716,6 +723,7 @@ import Proof.Nbe.InferLoopBT
 import Proof.Nbe.InferLoopSupportBT
 import Proof.Nbe.InferStampBT
 import Proof.Nbe.InferSupportBT
+import Proof.Nbe.Joint
 import Proof.Nbe.Judgments
 import Proof.Nbe.LamArgsFootprintBE
 import Proof.Nbe.LamArgsLoopFootprintBE
@@ -775,6 +783,7 @@ import Proof.Nbe.ProjectionSelectBT
 import Proof.Nbe.ProjectionSupportBT
 import Proof.Nbe.ProjectionTypeBT
 import Proof.Nbe.ProofIrrelevance
+import Proof.Nbe.Provenance
 import Proof.Nbe.QuoteBinder
 import Proof.Nbe.QuoteBinders
 import Proof.Nbe.QuoteBodies
@@ -861,6 +870,7 @@ import Proof.Nbe.SpinePairs
 import Proof.Nbe.StepDispatch
 import Proof.Nbe.StepShapes
 import Proof.Nbe.StepSupport
+import Proof.Nbe.StoreReset
 import Proof.Nbe.StringCodeBE
 import Proof.Nbe.StringConstructorBE
 import Proof.Nbe.StringConstructorFootprintBE
@@ -894,6 +904,19 @@ import Proof.Nbe.TypingSpineLoopBT
 import Proof.Nbe.TypingStateBT
 import Proof.Nbe.TypingStringBT
 import Proof.Nbe.TypingSupportBT
+import Proof.Nbe.Under
+import Proof.Nbe.UnderBool
+import Proof.Nbe.UnderCheckedLam
+import Proof.Nbe.UnderCheckedLamType
+import Proof.Nbe.UnderCheckedPi
+import Proof.Nbe.UnderEta
+import Proof.Nbe.UnderInferLam
+import Proof.Nbe.UnderInferPi
+import Proof.Nbe.UnderLambda
+import Proof.Nbe.UnderPi
+import Proof.Nbe.UnderProp
+import Proof.Nbe.UnderTelescope
+import Proof.Nbe.UnderTypeLevel
 import Proof.Nbe.Unit
 import Proof.Nbe.Use
 import Proof.QuoteBlock

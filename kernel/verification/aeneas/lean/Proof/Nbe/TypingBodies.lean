@@ -2,6 +2,8 @@ import Proof.Nbe.TypingCacheBT
 import Proof.Nbe.LevelPrimitives
 import Proof.Nbe.StructuralNames
 import Proof.Nbe.CheckConstantBT
+import Proof.Nbe.UnderTypeLevel
+import Proof.Nbe.UnderProp
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -199,8 +201,7 @@ theorem type_level_closure_closure_call_once_body (W : World)
 /-- The level closure derives the level of neutral, sort and binder types. -/
 theorem type_level_closure_call_once_body (W : World)
     (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions)
-    (ih : CoreSpec W names fs)
-    (hunder : UnderTypeLevelBT W names fs) :
+    (ih : CoreSpec W names fs) :
     Contract.type_level_closure_call_once W names (Proof.Core.body fs) := by
   intro self v out h G Δ a hinv ha hb hu
   dsimp only [Proof.Core.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Failure.call_once,
@@ -262,14 +263,14 @@ theorem type_level_closure_call_once_body (W : World)
       subst view0
       have he := Result.ok_injective (hslot.symm.trans hv2)
       subst slot
-      exact typeLevelBinder_specBT ih hunder (by unfold typeLevelBinderBT; convert h using 1) hi1 hp0 hbp hup1 trivial
+      exact typeLevelBinder_specBT ih (by unfold typeLevelBinderBT; convert h using 1) hi1 hp0 hbp hup1 trivial
     | lamType hv hd henv =>
       obtain ⟨view, hv1, hv2⟩ := engine_view_val hv
       have he := Result.ok_injective (hview0.symm.trans hv1)
       subst view0
       have he := Result.ok_injective (hslot.symm.trans hv2)
       subst slot
-      exact typeLevelBinder_specBT ih hunder (by unfold typeLevelBinderBT; convert h using 1) hi1 hp0 hbp hup1 trivial
+      exact typeLevelBinder_specBT ih (by unfold typeLevelBinderBT; convert h using 1) hi1 hp0 hbp hup1 trivial
     | sort hv hl =>
       obtain ⟨view, hv1, hv2⟩ := engine_view_val hv
       have he := Result.ok_injective (hview0.symm.trans hv1)
@@ -472,7 +473,7 @@ theorem levelEqZero_of_worldBT (W : World) (names : verified_arena.Arena env.Nam
 type shape, including equality and inequality with the zero universe. -/
 theorem is_prop_type_closure_call_once_body (W : World)
     (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions)
-    (ih : CoreSpec W names fs) (hunder : UnderPropBT W names fs) :
+    (ih : CoreSpec W names fs) :
     Contract.is_prop_type_closure_call_once W names (Proof.Core.body fs) := by
   have heq := levelEqZero_of_worldBT W names
   intro self p out h G Δ P hinv hp hb hu
@@ -527,7 +528,7 @@ theorem is_prop_type_closure_call_once_body (W : World)
     subst view0
     have he := Result.ok_injective (hslot.symm.trans hv2)
     subst slot
-    exact propBinder_specBT ih hunder (by unfold propBinderBT; convert h using 1) hinv hp0 hb hu trivial
+    exact propBinder_specBT ih (by unfold propBinderBT; convert h using 1) hinv hp0 hb hu trivial
   | sort hv hl =>
     obtain ⟨view, hv1, hv2⟩ := engine_view_val hv
     have he := Result.ok_injective (hview0.symm.trans hv1)
@@ -787,8 +788,7 @@ theorem ty_pi_body (W : World) (names : verified_arena.Arena env.NameKey)
 types and sorts, and derives literal and Π types from their checked operations. -/
 theorem value_type_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
-    (hnamed : NamedEmptyBT W names)
-    :
+    (hnamed : NamedEmptyBT W names) :
     Contract.value_type W names (Proof.Core.body fs) := by
   intro self v out h G Δ a hinv ha hb hu
   dsimp only [Proof.Core.value_type, Proof.Core.body] at h

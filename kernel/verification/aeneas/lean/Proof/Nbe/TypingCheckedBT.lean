@@ -1,4 +1,7 @@
 import Proof.Nbe.TypingBodies
+import Proof.Nbe.UnderCheckedLam
+import Proof.Nbe.UnderCheckedPi
+import Proof.Nbe.UnderCheckedLamType
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -10,10 +13,7 @@ set_option maxHeartbeats 2000000
 /-- Full value typing checks the universes and binder bodies required by each
 value constructor before returning its type. -/
 theorem checked_type_closure_body (W : World) (names : verified_arena.Arena env.NameKey)
-    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
-
-    (hulam : UnderCheckedLamBT W names fs) (hupi : UnderCheckedPiBT W names fs)
-    (hult : UnderCheckedLamTypeBT W names fs) :
+    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
     Contract.checked_type_closure_call_once W names (Proof.Core.body fs) := by
   intro self v out h G Δ a hinv ha hb hu
   dsimp only [Proof.Core.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFailure.call_once,
@@ -146,7 +146,7 @@ theorem checked_type_closure_body (W : World) (names : verified_arena.Arena env.
               (G.handles.val v) := LocalOrigin.Refines.join (LocalOrigin.Refines.join huD' hue)
                 (termOrigin_refines (LocalOrigin.allows_frameBT hu hf03) (fun hf => hfree (Or.inr hf)))
           obtain ⟨⟨r4, en4⟩, hc4, h⟩ := bind_eq_ok h
-          obtain ⟨G4, Δ4, hg4, hf4, hi4, hs4, hq4⟩ := hulam ih.checked_type_closure_closure_call_once
+          obtain ⟨G4, Δ4, hg4, hf4, hi4, hs4, hq4⟩ := under_checked_lam_spec W names fs ih.checked_type_closure_closure_call_once
             en3 d env body _ hc4 G3 Δ3 D σ hi3 hD (henv.mono hs03)
             (hscD _ (hf03.depth ▸ hb)) (hf03.depth ▸ hb)
             (huD' _ (LocalOrigin.allows_frameBT hu hf03)) (hue _ (LocalOrigin.allows_frameBT hu hf03))
@@ -249,7 +249,7 @@ theorem checked_type_closure_body (W : World) (names : verified_arena.Arena env.
               (G.handles.val v) := LocalOrigin.Refines.join (LocalOrigin.Refines.join huD' hue)
                 (termOrigin_refines (LocalOrigin.allows_frameBT hu hf03) (fun hf => hfree (Or.inr hf)))
           obtain ⟨⟨r4, en4⟩, hc4, h⟩ := bind_eq_ok h
-          obtain ⟨G4, Δ4, hg4, hf4, hi4, hs4, hq4⟩ := hupi ih.checked_type_closure_closure_1_call_once
+          obtain ⟨G4, Δ4, hg4, hf4, hi4, hs4, hq4⟩ := under_checked_pi_spec W names fs ih.checked_type_closure_closure_1_call_once
             en3 d env body _ hc4 G3 Δ3 D σ hi3 hD (henv.mono hs03)
             (hscD _ (hf03.depth ▸ hb)) (hf03.depth ▸ hb)
             (huD' _ (LocalOrigin.allows_frameBT hu hf03)) (hue _ (LocalOrigin.allows_frameBT hu hf03))
@@ -318,7 +318,7 @@ theorem checked_type_closure_body (W : World) (names : verified_arena.Arena env.
         have hatu1 := hatu1.restrict (huDT.trans hod)
         have hod2 : (G2.handles.val d).Refines (G.handles.val v) := by rw [hg02.valBT hd]; exact hod
         obtain ⟨⟨r3, en3⟩, hc3, h⟩ := bind_eq_ok h
-        obtain ⟨G3, Δ3, hg3, hf3, hi3, hs3, hq3⟩ := hult ih.checked_type_closure_closure_2_call_once
+        obtain ⟨G3, Δ3, hg3, hf3, hi3, hs3, hq3⟩ := under_checked_lam_type_spec W names fs ih.checked_type_closure_closure_2_call_once
           en2 d v _ hc3 G2 Δ2 D σ body hi2 (hd.mono hs02) (ha0.mono hs02)
           (hf02.depth ▸ hb.1) (hf02.depth ▸ hb.2)
           (hod2 _ (LocalOrigin.allows_frameBT hu hf02)) (by

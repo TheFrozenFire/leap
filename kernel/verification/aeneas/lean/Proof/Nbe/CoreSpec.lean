@@ -1,0 +1,408 @@
+import Proof.Nbe.AppFootprintBE
+import Proof.Nbe.AppLoopFootprintBE
+import Proof.Nbe.ApplyBE
+import Proof.Nbe.ApplyFootprintBE
+import Proof.Nbe.Bodies
+import Proof.Nbe.CheckArgumentBT
+import Proof.Nbe.Cold
+import Proof.Nbe.CompoundFootprintBE
+import Proof.Nbe.Congruent
+import Proof.Nbe.CongruentBinder
+import Proof.Nbe.CongruentClosure
+import Proof.Nbe.CongruentSpines
+import Proof.Nbe.CongruentStep
+import Proof.Nbe.Conv
+import Proof.Nbe.ConvClosure
+import Proof.Nbe.ConvLoop
+import Proof.Nbe.Conversion
+import Proof.Nbe.CoreApplications
+import Proof.Nbe.CoreOrder
+import Proof.Nbe.DeclaredSignature
+import Proof.Nbe.Delta
+import Proof.Nbe.ElimsBE
+import Proof.Nbe.ElimsFootprintBE
+import Proof.Nbe.ElimsLoopFootprintBE
+import Proof.Nbe.Eta
+import Proof.Nbe.EtaClosure
+import Proof.Nbe.EtaFields
+import Proof.Nbe.Evaluation
+import Proof.Nbe.FootprintBE
+import Proof.Nbe.InferBT
+import Proof.Nbe.InferCompoundBT
+import Proof.Nbe.InferLoopBT
+import Proof.Nbe.LamArgsFootprintBE
+import Proof.Nbe.LamArgsLoopFootprintBE
+import Proof.Nbe.LambdaClosure
+import Proof.Nbe.Lambdas
+import Proof.Nbe.LeafBE
+import Proof.Nbe.LetFootprintBE
+import Proof.Nbe.LetLoopFootprintBE
+import Proof.Nbe.LocalFootprintBE
+import Proof.Nbe.ManyBE
+import Proof.Nbe.ManyFootprintBE
+import Proof.Nbe.ManyLoopFootprintBE
+import Proof.Nbe.MemoClosure1FootprintBE
+import Proof.Nbe.MemoClosureFootprintBE
+import Proof.Nbe.MemoFootprintBE
+import Proof.Nbe.PiClosure
+import Proof.Nbe.Pis
+import Proof.Nbe.ProbeDispatch
+import Proof.Nbe.ProbePairs
+import Proof.Nbe.ProjectBE
+import Proof.Nbe.ProjectFootprintBE
+import Proof.Nbe.ProjectionFieldsBT
+import Proof.Nbe.ProjectionParamsBT
+import Proof.Nbe.ProjectionTypeBT
+import Proof.Nbe.ProofIrrelevance
+import Proof.Nbe.QuoteBodies
+import Proof.Nbe.Reduction
+import Proof.Nbe.ReductionDefinition
+import Proof.Nbe.ReductionEta
+import Proof.Nbe.ReductionEtaBody
+import Proof.Nbe.ReductionFamily
+import Proof.Nbe.ReductionFamilyBody
+import Proof.Nbe.ReductionFields
+import Proof.Nbe.ReductionIotaBody
+import Proof.Nbe.ReductionK
+import Proof.Nbe.ReductionMajor
+import Proof.Nbe.ReductionNat
+import Proof.Nbe.ReductionNativeBody
+import Proof.Nbe.ReductionProofOnly
+import Proof.Nbe.ReductionQuotBody
+import Proof.Nbe.ReductionStep
+import Proof.Nbe.ReductionStepBody
+import Proof.Nbe.ReductionUnfold
+import Proof.Nbe.Signature
+import Proof.Nbe.SpineDispatch
+import Proof.Nbe.SpinePairs
+import Proof.Nbe.StepDispatch
+import Proof.Nbe.StringConstructorBE
+import Proof.Nbe.StringConstructorFootprintBE
+import Proof.Nbe.StringListBE
+import Proof.Nbe.StringListFootprintBE
+import Proof.Nbe.StringLoopBE
+import Proof.Nbe.StringLoopFootprintBE
+import Proof.Nbe.StructureEta
+import Proof.Nbe.TelescopeClosure
+import Proof.Nbe.TelescopeSignature
+import Proof.Nbe.TypingBodies
+import Proof.Nbe.TypingCheckedBT
+import Proof.Nbe.TypingConstBT
+import Proof.Nbe.TypingSpineBT
+import Proof.Nbe.TypingSpineLoopBT
+import Proof.Nbe.TypingStringBT
+import Proof.Nbe.Unit
+
+open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint Lean.Order
+
+namespace Kernel.Proof.Nbe
+
+set_option maxRecDepth 30000
+set_option maxHeartbeats 4000000
+set_option synthInstance.maxSize 10000000
+
+/-- Empty-universe typing uses the general named-constant interner. -/
+theorem namedEmpty_of_namedBT {W names} (h : NeedsBE.NamedSpec W names) :
+    NamedEmptyBT W names := by
+  intro self n levels v en G Δ hc hempty hi hname
+  obtain ⟨G', Δ', hg, hf, hi', hx, hq⟩ := h self n levels v en hc G Δ [] hi hname
+    (by rw [hempty]; exact .nil)
+  refine ⟨G', Δ', hg, hf, hi', hx, fun r hr => ?_⟩
+  obtain ⟨a, ha, hs, ho, hn⟩ := hq r hr
+  exact ⟨a, ha, fun k _ => hs k, by rw [ho]; exact .refl _, fun _ _ _ _ _ => hn⟩
+
+/-- Native empty-universe construction uses the general named interner. -/
+theorem NeedsBR.namedEmpty_of_named {W names} (h : NeedsBE.NamedSpec W names) :
+    NeedsBR.NamedEmptySpec W names := by
+  intro self n out hc G Δ hi hname
+  exact namedEmpty_of_namedBT h self n _ out.1 out.2 G Δ hc rfl hi hname
+
+/-- Native numeral allocation uses the general numeral interner. -/
+theorem NeedsBR.nat_of_nat {W names} (h : NeedsBE.NatSpec W names) :
+    NeedsBR.NatSpec W names := by
+  intro self n out hc G Δ hi
+  obtain ⟨G', Δ', hg, hf, hi', hx, hq⟩ := h self n out.1 out.2 hc G Δ hi
+  refine ⟨G', Δ', hg, hf, hi', hx, fun r hr => ?_⟩
+  obtain ⟨ha, ho⟩ := hq r hr
+  exact ⟨.nat n.val, ha, fun _ _ => trivial, by rw [ho]; exact .refl _, fun _ _ _ _ _ => rfl⟩
+
+/-- Reduction's constant construction uses evaluation's class-fitting interner. -/
+theorem NeedsBR.constant_of_constant {W names} (h : NeedsBE.ConstantSpec W names) :
+    NeedsBR.ConstantSpec W names := by
+  intro self n levels out hc G Δ us hi hname hlevels
+  obtain ⟨⟨G', Δ', hg, hf, hi', hx, hq⟩, _⟩ := h self n levels out.1 out.2 hc G Δ us hi hname hlevels
+  refine ⟨G', Δ', hg, hf, hi', hx, fun r hr => ?_⟩
+  obtain ⟨c, hc, ha, ho⟩ := hq r hr
+  exact ⟨.neutral (.const n us c) [], ha, fun _ _ => by simp [CVal.Below, CHead.Below, CElim.BelowAll],
+    by rw [ho]; exact .refl _, fun _ _ _ _ _ => ⟨c, hc, rfl⟩⟩
+
+/-- Typing's neutral extension uses evaluation's interning specification. -/
+theorem neutralApp_of_neutralAppBT {W names} (h : NeedsBE.NeutralAppSpec W names) :
+    NeutralAppBT W names := by
+  intro self c e v en G Δ ch done ce o hc hi hval helim hco he ho
+  exact h self c e v en hc G Δ ch done ce o hi hval helim ho hco
+    (fun a h => by subst e; exact he)
+
+/-- Typing's environment normalization uses evaluation's agreement certificate. -/
+theorem keyEnv_of_keyEnvBT {W names} (h : NeedsBE.KeyEnvSpec W names) :
+    KeyEnvBT W names := by
+  intro self env e out G Δ σ hc hi he hb hu
+  obtain ⟨G', Δ', hg, hf, hi', hx, hq⟩ := h self env e out hc G Δ σ hi he hb hu
+  refine ⟨G', Δ', hg, hf, hi', hx, fun key hr => ?_⟩
+  obtain ⟨τ, hτ, hbτ, hoτ, ha⟩ := hq key hr
+  exact ⟨τ, hτ, hbτ, hoτ, ha.symm⟩
+
+/-- Typing's string-literal interner follows from literal evaluation at its frozen node. -/
+theorem stringLiteral_of_literalBT {W names} (h : NeedsBE.LiteralSpec W names) :
+    StringLiteralBT W names := by
+  intro self e s v en G Δ hc hi hn
+  obtain ⟨⟨G', Δ', hg, hf, hi', hx, hq⟩, _⟩ := h self e v en hc G Δ hi (.inr ⟨s, hn⟩)
+  refine ⟨G', Δ', hg, hf, hi', hx, fun r hr => ?_⟩
+  obtain ⟨a, ha, hs, ho, hev⟩ := hq r hr
+  have heval := hev (.mk id []) Δ' hi'.current trivial
+  have heq : a = .str e := by cases heval <;> simp_all
+  exact ⟨a, ha, fun k _ => hs k, by rw [ho]; exact .refl _, fun _ _ _ _ _ => heq⟩
+
+/-- External primitive, syntax, universe and strengthened recursive specifications used by the evaluator. Recursive specifications here concern only the generated fixed point; the induction transports them to its approximants. -/
+structure CoreObligations (names : verified_arena.Arena env.NameKey) : Prop where
+  btImportLevel : ∀ W, ImportLevelBT W names
+  btSubstLevel : ∀ W, SubstLevelBT W names
+  btConstLevels : ∀ W, ConstLevelsBT W names
+  btSubstList : ∀ W, SubstListBT W names
+  btScopeIndependentInfer : ∀ W, ScopeIndependentInferBT W names
+  btInferAgreement : ∀ W, InferAgreementBT W
+  brLeadingArgs : ∀ W, NeedsBR.LeadingArgsSpec W names
+  beNeutralApp : ∀ W, NeedsBE.NeutralAppSpec W names
+  beNamed : ∀ W, NeedsBE.NamedSpec W names
+  beNat : ∀ W, NeedsBE.NatSpec W names
+  beImportLevel : ∀ W, NeedsBE.ImportLevelSpec W names
+  beSubstLevel : ∀ W, NeedsBE.SubstLevelSpec W names
+  beConstLevels : ∀ W, NeedsBE.ConstLevelsSpec W names
+  beSubstList : ∀ W, NeedsBE.SubstListSpec W names
+  beConstant : ∀ W, NeedsBE.ConstantSpec W names
+  beLiteral : ∀ W, NeedsBE.LiteralSpec W names
+  beKeyEnv : ∀ W, NeedsBE.KeyEnvSpec W names
+  beKeyEnvPrefix : ∀ W, NeedsBE.KeyEnvPrefixSpec W names
+  beStringIterator : NeedsBE.StringIteratorSpec
+  btStringList : ∀ W, StringListBT W names Proof.Core.functions
+  btConvNamed : ∀ W, ConvNamedBT W names Proof.Core.functions
+  bcRecordComparisons : ∀ W, NeedsBC.RecordComparisonsSpec W names
+  bcSameClosure : ∀ W, NeedsBC.SameClosureSpec W names
+  bcEqualCacheReplay : ∀ W, NeedsBC.EqualCacheReplaySpec W names
+  bcNatPredecessor : ∀ W, NeedsBC.NatPredecessorSpec W names
+  bcNatConstructor : ∀ W, NeedsBC.NatConstructorSpec W names
+  btHeadValue : ∀ W, HeadValueBT W names
+  bcAbsentArguments : ∀ W, NeedsBC.AbsentArgumentsSpec W names
+  bcRecordCongruence : ∀ W, NeedsBC.RecordCongruenceSpec W names
+  brNatConstructor : ∀ W, NeedsBR.NatConstructorSpec W names
+  brSubstRoot : ∀ W, NeedsBR.SubstRootSpec W names
+  brRuleSyntax : ∀ W, NeedsBR.RuleSyntaxSpec W names
+  brConstructorFieldsBound : ∀ W, (∃ G Δ en, Inv W G Δ names en) → NeedsBR.ConstructorFieldsBound W
+  brDefinitionSyntax : ∀ W, NeedsBR.DefinitionSyntaxSpec W names
+  brShiftRight : NeedsBR.ShiftRightSpec
+  btPiUsesBinder : ∀ W, PiUsesBinderBT W names
+  btUnusedValue : ∀ W, UnusedValueBT W names
+  beWhnfFootprint : ∀ W, NeedsBE.WhnfFootprintSpec W names Proof.Core.functions
+  beCheckedTypeFootprint : ∀ W, NeedsBE.CheckedTypeFootprintSpec W names Proof.Core.functions
+
+private theorem whnf_le {fs gs : Proof.Core.Functions} (h : fs ⊑ gs) :
+    Proof.Core.whnf fs ⊑ Proof.Core.whnf gs := h.2.2.2.2.2.2.2.2.2.2.1
+
+private theorem checked_type_le {fs gs : Proof.Core.Functions} (h : fs ⊑ gs) :
+    Proof.Core.checked_type fs ⊑ Proof.Core.checked_type gs := h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+
+private theorem string_list_le {fs gs : Proof.Core.Functions} (h : fs ⊑ gs) :
+    Proof.Core.string_list fs ⊑ Proof.Core.string_list gs := h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+
+private theorem conv_types_le {fs gs : Proof.Core.Functions} (h : fs ⊑ gs) :
+    Proof.Core.conv_types fs ⊑ Proof.Core.conv_types gs := h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+
+private theorem coreSpec_of_no_inv {W names fs}
+    (none : ¬ ∃ G Δ en, Inv W G Δ names en) : CoreSpec W names fs := by
+  unfold CoreSpec
+  repeat' first
+    | exact False.elim (none ⟨_, _, _, by assumption⟩)
+    | apply And.intro
+    | intro
+
+/-- Every evaluator body satisfies its contract under the simultaneous recursive contracts. -/
+theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObligations names)
+    (fs : Proof.Core.Functions) (lower : fs ⊑ Proof.Core.functions)
+    (W : World) (ih : CoreSpec W names fs) : CoreSpec W names (Proof.Core.body fs) := by
+  classical
+  by_cases valid : ∃ G Δ en, Inv W G Δ names en
+  case neg => exact coreSpec_of_no_inv valid
+  have hwhnf : NeedsBE.WhnfFootprintSpec W names fs := by
+    intro self v out call
+    exact h.beWhnfFootprint W self v out (ok_of_le (whnf_le lower self v) call)
+  have hchecked : NeedsBE.CheckedTypeFootprintSpec W names fs := by
+    intro self v out call
+    exact h.beCheckedTypeFootprint W self v out (ok_of_le (checked_type_le lower self v) call)
+  have hstring : StringListBT W names fs := by
+    intro self v out call
+    exact h.btStringList W self v out (ok_of_le (string_list_le lower self v true) call)
+  have hconv : ConvNamedBT W names fs := by
+    intro self a b out call
+    exact h.btConvNamed W self a b out (ok_of_le (conv_types_le lower self a b) call)
+  exact ⟨
+    under01Boolcongruent_stepclosure_body W names fs ih,
+    congruent_step_closure_body W names fs ih,
+    instantiate_body W names fs ih,
+    infer_body W names fs ih (h.btImportLevel W) (h.btSubstLevel W) (namedEmpty_of_namedBT (h.beNamed W)) (stringLiteral_of_literalBT (h.beLiteral W)) (h.btConstLevels W) (h.btSubstList W) (keyEnv_of_keyEnvBT (h.beKeyEnv W)) (h.btScopeIndependentInfer W) (h.btInferAgreement W),
+    infer_closure_call_once_body W names fs ih,
+    infer_compound_body W names fs ih,
+    projection_type_body W names fs ih,
+    projection_type_loop0_body W names fs ih,
+    pi_apply_body W names fs ih,
+    ty_pi_body W names fs ih,
+    whnf_body W names fs ih,
+    whnf_loop_body W names fs ih,
+    step_body W names fs ih,
+    step_closure_body W names fs ih (applyElims_of_core ih),
+    quot_body W names fs ih (h.brLeadingArgs W) (applyMany_of_core ih) (applyElims_of_core ih),
+    apply_elims_body W names fs ih,
+    apply_elims_loop_body W names fs ih,
+    project_body W names fs ih (h.beNeutralApp W),
+    string_constructor_body W names fs ih (h.beNamed W),
+    apply_body W names fs ih (h.beNat W) (h.beNeutralApp W),
+    eval_body W names fs ih,
+    eval_leaf_body W names fs ih (h.beImportLevel W) (h.beSubstLevel W) (h.beConstLevels W) (h.beSubstList W) (h.beConstant W) (h.beLiteral W),
+    local_body W names fs ih,
+    eval_memo_body W names fs ih (h.beKeyEnv W) (h.beKeyEnvPrefix W),
+    eval_memo_closure_1_body W names fs ih,
+    eval_compound_body W names fs ih,
+    eval_let_body W names fs ih,
+    eval_let_loop_body W names fs ih,
+    eval_app_body W names fs ih,
+    eval_app_loop_body W names fs ih,
+    eval_lam_args_body W names fs ih,
+    eval_lam_args_loop_body W names fs ih,
+    eval_memo_closure_body W names fs ih,
+    string_list_body W names fs ih (h.beNamed W) (h.beStringIterator),
+    string_list_loop_body W names fs ih (h.beNat W),
+    checked_type_body W names fs ih,
+    checked_type_closure_body W names fs ih,
+    string_type_body W names fs ih (namedEmpty_of_namedBT (h.beNamed W)) hstring hconv,
+    conv_types_body W names fs ih,
+    conv_body W names fs ih (h.bcRecordComparisons W),
+    conv_loop0_body W names fs ih (h.bcSameClosure W) (h.bcEqualCacheReplay W),
+    conv_closure_body W names fs ih,
+    conv_step_body W names fs ih (h.bcNatPredecessor W),
+    conv_cold_body W names fs ih (h.bcNatConstructor W),
+    conv_unit_body W names fs ih,
+    value_type_body W names fs ih (namedEmpty_of_namedBT (h.beNamed W)),
+    type_level_body W names fs ih,
+    type_level_closure_call_once_body W names fs ih,
+    type_level_closure_closure_call_once_body W names fs ih,
+    lam_domain_correct W names fs ih,
+    sort_level_body W names fs ih,
+    value_type_closure_call_once_body W names fs ih,
+    spine_type_body W names fs ih (h.btHeadValue W),
+    spine_type_loop_body W names fs ih (neutralApp_of_neutralAppBT (h.beNeutralApp W)),
+    pi_domain_body W names fs ih,
+    ty_value_body W names fs ih,
+    head_type_body W names fs ih,
+    const_type_body W names fs ih (h.brSubstRoot W),
+    checked_head_type_body W names fs ih,
+    conv_structure_eta_body W names fs ih,
+    conv_structure_eta_loop_body W names fs ih,
+    conv_lambdas_body W names fs ih,
+    conv_lambdas_closure_body W names fs ih,
+    body_type_body W names fs ih,
+    conv_eta_body W names fs ih,
+    conv_eta_closure_body W names fs ih,
+    proof_irrelevant_body W names fs ih,
+    is_prop_type_body W names fs ih,
+    is_prop_type_closure_call_once_body W names fs ih,
+    is_prop_type_closure_closure_call_once_body W names fs ih,
+    static_proof_body W names fs ih,
+    signature_body W names fs ih (h.bcAbsentArguments W),
+    declared_signature_body W names fs ih,
+    telescope_signature_body W names fs ih,
+    telescope_signature_closure_body W names fs ih,
+    conv_delta_body W names fs ih,
+    conv_spines_body W names fs ih,
+    conv_spines_loop1_body W names fs ih,
+    probe_spines_body W names fs ih,
+    probe_spines_loop1_body W names fs ih,
+    congruent_body W names fs ih (h.bcSameClosure W) (h.bcEqualCacheReplay W) (h.bcRecordCongruence W),
+    congruent_step_body W names fs ih,
+    congruent_step_loop_body W names fs ih,
+    conv_pis_body W names fs ih,
+    conv_pis_closure_body W names fs ih,
+    checked_type_closure_closure_2_call_once_body W names fs ih,
+    checked_type_closure_closure_1_call_once_body W names fs ih,
+    checked_type_closure_closure_call_once_body W names fs ih,
+    apply_many_body W names fs ih,
+    apply_many_loop_body W names fs ih,
+    same_family_instance_body W names fs ih,
+    same_family_instance_loop_body W names fs ih,
+    major_premise_body W names fs ih,
+    major_premise_loop_body W names fs ih,
+    iota_body W names fs ih (h.brLeadingArgs W) (h.brNatConstructor W) (h.brSubstRoot W) (h.brRuleSyntax W) (applyMany_of_core ih) (applyElims_of_core ih),
+    structure_eta_body W names fs ih (NeedsBR.constant_of_constant (h.beConstant W)) (applyMany_of_core ih) (h.brConstructorFieldsBound W valid),
+    structure_eta_loop_body W names fs ih,
+    proof_only_structure_body W names fs ih,
+    proof_only_structure_loop_body W names fs ih,
+    fields_are_proofs_body W names fs ih,
+    fields_are_proofs_closure_body W names fs ih,
+    k_constructor_body W names fs ih (NeedsBR.constant_of_constant (h.beConstant W)) (applyMany_of_core ih),
+    unfold_body W names fs ih (applyElims_of_core ih),
+    definition_body W names fs ih (h.brSubstRoot W) (h.brDefinitionSyntax W),
+    native_arithmetic_body W names fs ih (NeedsBR.nat_of_nat (h.beNat W)) (NeedsBR.namedEmpty_of_named (h.beNamed W)) (h.brShiftRight),
+    as_nat_body W names fs ih,
+    as_nat_loop_body W names fs ih,
+    projection_type_loop0_loop0_body W names fs ih (h.btPiUsesBinder W) (h.btUnusedValue W),
+    infer_compound_closure_1_call_once_body W names fs ih,
+    infer_compound_closure_call_once_body W names fs ih,
+    infer_compound_loop_body W names fs ih (h.btPiUsesBinder W) (h.btUnusedValue W),
+    check_argument_body W names fs ih,
+    eval_let_footprint_body W names fs ih,
+    eval_let_loop_footprint_body W names fs ih,
+    eval_app_loop_footprint_body W names fs ih,
+    eval_lam_args_footprint_body W names fs ih,
+    eval_lam_args_loop_footprint_body W names fs ih,
+    apply_many_footprint_body W names fs ih,
+    apply_many_loop_footprint_body W names fs ih,
+    apply_elims_footprint_body W names fs ih,
+    apply_elims_loop_footprint_body W names fs ih hwhnf,
+    string_list_loop_footprint_body W names fs ih (h.beNat W) hchecked,
+    apply_footprint_body W names fs ih (h.beNat W) (h.beNeutralApp W),
+    project_footprint_body W names fs ih (h.beNeutralApp W) hwhnf,
+    string_constructor_footprint_body W names fs ih (h.beNamed W),
+    string_list_footprint_body W names fs ih (h.beNamed W) (h.beStringIterator) hchecked⟩
+
+/-- The generated evaluator satisfies all its contracts in every declaration world. -/
+theorem coreSpec (W : World) (names : verified_arena.Arena env.NameKey)
+    (h : CoreObligations names) : CoreSpec W names Proof.Core.functions := by
+  have simultaneous : Proof.Core.functions ⊑ Proof.Core.functions ∧
+      ∀ W, CoreSpec W names Proof.Core.functions := by
+    apply Proof.Core.induct (fun fs => fs ⊑ Proof.Core.functions ∧ ∀ W, CoreSpec W names fs)
+    · apply admissible_and
+      · intro c hc ih
+        exact csup_le hc ih
+      · apply admissible_pi
+        intro W
+        exact coreSpec_admissible W names
+    · intro fs ih
+      refine ⟨?_, fun W => core_body_cases names h fs ih.1 W (ih.2 W)⟩
+      rw [Proof.Core.functions_eq_body]
+      exact Proof.Core.body_monotone _ _ ih.1
+  exact simultaneous.2 W
+
+/-- Read-back for the generated evaluator and quotation blocks uses only the external obligations. -/
+theorem quoteCore_of_obligations (W : World) (names : verified_arena.Arena env.NameKey)
+    (h : CoreObligations names) : QuoteCore W names :=
+  quoteCore W names (fun W => coreSpec W names h)
+
+/-- The generated quotation block's simultaneous contracts, with evaluator contracts discharged. -/
+theorem quoteSpec_of_obligations (W : World) (names : verified_arena.Arena env.NameKey)
+    (h : CoreObligations names) : QuoteSpec W names Proof.Quote.functions :=
+  quote_functions_spec names (fun W => coreSpec W names h) W
+
+/-- Successful installer read-back follows from the generated evaluator and quotation proofs. -/
+theorem readback_of_obligations (names : verified_arena.Arena env.NameKey)
+    (h : CoreObligations names) : Inductive.Needs.Readback names :=
+  Inductive.Needs.readback (fun W => quoteCore_of_obligations W names h)
+
+end Kernel.Proof.Nbe
