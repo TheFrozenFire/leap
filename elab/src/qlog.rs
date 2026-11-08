@@ -10,6 +10,7 @@
 //! kinds are written whenever they change. A query record carries the core's configuration and
 //! inputs and is followed by its result and the state changes it made.
 use crate::core::Core;
+use crate::env::{Const, Hints, Kind};
 use crate::expr::{BI, E, Expr, KVal, KV};
 use crate::level::{LNode, Level, Levels};
 use crate::meta::{Ctx, CtxNode, Delayed, Ex, FVarDecl, LMVarDecl, MKind, MVarDecl, Meta, Postponed, R, Transparency};
@@ -37,6 +38,7 @@ const T_QUERY: u8 = 16;
 const T_RESULT: u8 = 17;
 const T_END: u8 = 18;
 const T_HIDDEN: u8 = 19;
+const T_AUX: u8 = 20;
 
 pub const Q_DEFEQ: u8 = 0;
 pub const Q_WHNF: u8 = 1;
@@ -140,6 +142,8 @@ pub struct QLog {
     n_ctx: usize,
     n_mvars: usize,
     n_lmvars: usize,
+    /// The number of auxiliary declarations written.
+    n_aux: usize,
     postponed: Vec<(u32, u32)>,
     scope: Option<(Vec<Name>, Vec<(Name, u32)>, Vec<Name>)>,
     /// The number of names right after the environment and elaboration data are loaded.
@@ -167,6 +171,7 @@ impl QLog {
             n_ctx: 0,
             n_mvars: 0,
             n_lmvars: 0,
+            n_aux: 0,
             postponed: Vec::new(),
             scope: None,
             name_base: m.data_names,
@@ -577,6 +582,33 @@ impl QLog {
             }
             self.scope = Some(scope);
         }
+        for k in self.n_aux..m.aux.len() {
+            let c = &m.aux[k];
+            let (value, kind) = match c.kind {
+                Kind::Def { value, hints: Hints::Opaque } => (value, 0),
+                Kind::Def { value, hints: Hints::Abbrev } => (value, 1),
+                Kind::Def { value, hints: Hints::Regular(h) } => (value, 2 + h as u64),
+                Kind::Thm { value } => (value, u64::MAX),
+                _ => panic!("query log: an auxiliary declaration is a definition or a theorem"),
+            };
+            self.name(m, c.name);
+            for &p in &c.lparams {
+                self.name(m, p);
+            }
+            self.expr(m, c.ty);
+            self.expr(m, value);
+            let o = &mut self.out;
+            o.b(T_AUX);
+            o.u(c.name.0 as u64);
+            o.u(c.lparams.len() as u64);
+            for &p in &c.lparams {
+                o.u(p.0 as u64);
+            }
+            o.u(c.ty.0 as u64);
+            o.u(value.0 as u64);
+            o.u(kind);
+        }
+        self.n_aux = m.aux.len();
     }
 
     fn write_file(&mut self) {
@@ -597,7 +629,7 @@ impl Meta {
     }
 
     /// Start the log of declaration `index`, after the core is reset for it.
-    pub fn qlog_start(&mut self, index: usize, target: Name) {
+    pub fn qlog_start(&mut self, index: usize) {
         let Some(mut q) = self.qlog.take() else { return };
         q.write_file();
         q.index = index;
@@ -610,6 +642,7 @@ impl Meta {
         q.n_ctx = self.ctx_nodes.len();
         q.n_mvars = self.mvars.len();
         q.n_lmvars = self.lmvars.len();
+        q.n_aux = 0;
         q.postponed.clear();
         q.scope = None;
         self.dirty_m.clear();
@@ -624,9 +657,14 @@ impl Meta {
         }
         o.u(q.n_fvars as u64);
         o.u(q.n_ctx as u64);
-        q.name(self, target);
+        for &h in &self.hidden {
+            q.name(self, h);
+        }
         q.out.b(T_HIDDEN);
-        q.out.u(target.0 as u64);
+        q.out.u(self.hidden.len() as u64);
+        for &h in &self.hidden {
+            q.out.u(h.0 as u64);
+        }
         self.qlog = Some(q);
     }
     pub fn qlog_finish(&mut self) {
@@ -837,6 +875,7 @@ enum Change {
     Kind(u32, MKind),
     Postponed(Vec<Postponed>),
     Scope(Vec<Name>, Vec<(Name, u32)>, Vec<Name>),
+    Aux(Const),
 }
 
 struct Query {
@@ -1108,7 +1147,8 @@ pub fn replay_file<C: Core + AsMut<Meta>>(c: &mut C, names: u32, bytes: &[u8], s
             }
             run_query(c, &q, res.unwrap(), changes, &mut lens, stats, index);
         } else if t == T_HIDDEN {
-            c.as_mut().hidden = Some(ids.name(d.u32()));
+            let n = d.u() as usize;
+            c.as_mut().hidden = (0..n).map(|_| ids.name(d.u32())).collect();
         } else if let Some(ch) = read_rec(t, &mut d, c.as_mut(), &mut ids) {
             apply(c.as_mut(), ch, &mut lens);
         }
@@ -1336,6 +1376,20 @@ fn read_rec(t: u8, d: &mut Dec, m: &mut Meta, ids: &mut Ids) -> Option<Change> {
                 .collect();
             Some(Change::Postponed(v))
         }
+        T_AUX => {
+            let name = ids.name(d.u32());
+            let n = d.u() as usize;
+            let lparams = (0..n).map(|_| ids.name(d.u32())).collect();
+            let ty = ids.expr(d.u32());
+            let value = ids.expr(d.u32());
+            let kind = match d.u() {
+                0 => Kind::Def { value, hints: Hints::Opaque },
+                1 => Kind::Def { value, hints: Hints::Abbrev },
+                u64::MAX => Kind::Thm { value },
+                h => Kind::Def { value, hints: Hints::Regular((h - 2) as u32) },
+            };
+            Some(Change::Aux(Const { name, lparams, ty, kind, unsafe_: false }))
+        }
         T_SCOPE => {
             let rd = |d: &mut Dec| -> Vec<Name> {
                 let n = d.u() as usize;
@@ -1414,6 +1468,7 @@ fn apply(m: &mut Meta, c: Change, lens: &mut (usize, usize, usize, usize)) {
         Change::Kind(i, k) => m.mvars[i as usize].kind = k,
         Change::Postponed(v) => m.postponed = v,
         Change::Scope(a, l, e) => m.set_scope(&a, &l, &e),
+        Change::Aux(c) => m.aux.push(c),
     }
     m.bump_epoch();
 }

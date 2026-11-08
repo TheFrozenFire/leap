@@ -123,8 +123,11 @@ impl Core for Hybrid {
     fn reset(&mut self) {
         self.n.reset()
     }
-    fn set_hidden(&mut self, n: Option<Name>) {
-        self.n.m.hidden = n;
+    fn set_hidden(&mut self, hidden: &[Name]) {
+        self.n.m.hidden = hidden.to_vec();
+    }
+    fn add_aux(&mut self, c: Const) {
+        self.n.m.aux.push(c);
     }
     fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]) {
         Meta::set_scope(&mut self.n.m, active, local, erased)
@@ -141,8 +144,8 @@ impl Core for Hybrid {
     fn tick(&mut self) -> bool {
         Meta::tick(&mut self.n.m)
     }
-    fn qlog_start(&mut self, index: usize, target: Name) {
-        Meta::qlog_start(&mut self.n.m, index, target)
+    fn qlog_start(&mut self, index: usize) {
+        Meta::qlog_start(&mut self.n.m, index)
     }
     fn qlog_finish(&mut self) {
         Meta::qlog_finish(&mut self.n.m)

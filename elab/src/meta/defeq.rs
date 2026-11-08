@@ -228,7 +228,7 @@ impl Meta {
         };
         if let Some(k) = &ckey
             && let Some((fi, found)) = self.dq.const_fun_info.get(k)
-            && !self.hidden.is_some_and(|h| found.borrow().contains(h))
+            && !self.hidden.iter().any(|&h| found.borrow().contains(h))
         {
             let fi = fi.clone();
             self.dq.fun_info.insert(key, fi.clone());
