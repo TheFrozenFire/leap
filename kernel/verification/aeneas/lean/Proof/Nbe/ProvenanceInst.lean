@@ -54,7 +54,7 @@ theorem Prov.rigidInst_of_links {W : World} {Δ arg k D a} {σg σa : CEnv} {e t
 variable's type there, through every certificate fitting it. -/
 def DesigTyped (W : World) (R : Reading V) (Δ : Ctx) (arg : Nat → CVal → Option CVal) (θs : Valuation V) :
     Prop :=
-  ∀ k D a κ w X, arg k D = some a → CertFits W Δ κ D w → Interp W R Δ κ θs D X → θs.rigid k D ∈ˢ X
+  ∀ k D a κ w X, arg k D = some a → ViewCert.OK W Δ κ D w → Interp W R Δ κ θs D X → θs.rigid k D ∈ˢ X
 
 /-- **Cross-valuation typing of a checked occurrence below measure `N`**: a
 generic full inference of an occurrence under captures linked within `n` to
@@ -63,7 +63,7 @@ the source valuation, through a certificate fitting it, all below `N`. -/
 def InstArgSound (W : World) (R : Reading V) (Δ : Ctx) (arg : Nat → CVal → Option CVal)
     (θs θ : Valuation V) (N : Nat) : Prop :=
   ∀ (σg σa : CEnv) e ta a n si se κ w T Y, CellsLinked W Δ arg (Mentions W e) σg σa n →
-    DerivesS W Δ (.infer .full σg e ta) si → DerivesS W Δ (.eval σa e a) se → CertFits W Δ κ ta w →
+    DerivesS W Δ (.infer .full σg e ta) si → DerivesS W Δ (.eval σa e a) se → ViewCert.OK W Δ κ ta w →
     n + si + se + w < N → Interp W R Δ κ θs ta T → ValDenotes W R Δ θ a Y → Y ∈ˢ T
 
 /-- **A checked instantiation types its designation**, from the occurrence's
@@ -76,7 +76,7 @@ theorem desig_typed_of_inst {W : World} {R : Reading V} {Δ arg θs θ cert} {k 
     (harg : arg k D = some a) (hcells : CellsLinked W Δ arg (Mentions W e) σg σa n)
     (hi : DerivesS W Δ (.infer .full σg e ta) si) (hc : ConvEither W Δ D ta sc)
     (he : DerivesS W Δ (.eval σa e a) se) (hcD : cert D) (hcta : cert ta)
-    (hfD : CertFits W Δ κD D wD) (hfta : CertFits W Δ κta ta wta)
+    (hfD : ViewCert.OK W Δ κD D wD) (hfta : ViewCert.OK W Δ κta ta wta)
     (hX : Interp W R Δ κD θs D X) (hT : Interp W R Δ κta θs ta T) : θs.rigid k D ∈ˢ X := by
   have hmem := hI _ _ _ _ _ _ _ _ _ _ _ _ hcells hi he hfta (by omega) hT (hbind.2.2.2 k D a harg)
   rcases hc with hc | hc

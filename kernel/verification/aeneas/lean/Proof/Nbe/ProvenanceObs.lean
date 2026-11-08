@@ -179,8 +179,8 @@ theorem obs_apply_sound {W : World} {R : Reading V} {Δ arg cert θs θ N}
     (hty : CheckedTyping W Δ z tz s₁) (hcz : ConvEither W Δ Dr tz s₂)
     (hout : DerivesS W Δ (.eval (σr.push z) b out) sβ) (hta : DerivesS W Δ (.infer .io (σr.push z) b ta) si)
     (hcd : cert d) (hcDr : cert Dr) (hctz : cert tz) (hcbt : cert bt) (hcta : cert ta)
-    (hfD : CertFits W Δ κD d wD) (hfDr : CertFits W Δ κDr Dr wDr) (hftz : CertFits W Δ κtz tz wtz)
-    (hfb : CertFits W Δ κb bt wb) (hfta : CertFits W Δ κta ta wta)
+    (hfD : ViewCert.OK W Δ κD d wD) (hfDr : ViewCert.OK W Δ κDr Dr wDr) (hftz : ViewCert.OK W Δ κtz tz wtz)
+    (hfb : ViewCert.OK W Δ κb bt wb) (hfta : ViewCert.OK W Δ κta ta wta)
     (hDr : ∃ Y, Interp W R Δ κDr θ Dr Y) (htz : ∃ Y, Interp W R Δ κtz θ tz Y)
     (hN : kD + wD + wDr < N ∧ s₂ + wDr + wtz < N ∧ s₁ + wtz < N ∧
       max B₅ (kD₅ + (s₂ + 0) + s₁) + sb + sβ + wb < N ∧
@@ -258,8 +258,8 @@ theorem obs_apply_sound_of_links {W : World} {R : Reading V} {Δ arg cert θs θ
         InstArgSound W R Δ (desigSet arg k' d z) (θs.bind k' d x) θ N →
         Binds W R Δ arg θs θ → ValDenotes W R Δ θ z x →
         cert d → cert Dr → cert tz → cert (bt.rename (Equiv.swap k k')) → cert ta →
-        CertFits W Δ κD d wD → CertFits W Δ κDr Dr wDr → CertFits W Δ κtz tz wtz →
-        CertFits W Δ κb (bt.rename (Equiv.swap k k')) wb → CertFits W Δ κta ta wta →
+        ViewCert.OK W Δ κD d wD → ViewCert.OK W Δ κDr Dr wDr → ViewCert.OK W Δ κtz tz wtz →
+        ViewCert.OK W Δ κb (bt.rename (Equiv.swap k k')) wb → ViewCert.OK W Δ κta ta wta →
         (∃ Y, Interp W R Δ κDr θ Dr Y) → (∃ Y, Interp W R Δ κtz θ tz Y) →
         (kD + wD + wDr < N ∧ s₂ + wDr + wtz < N ∧ s₁ + wtz < N ∧
           max B (kD + (s₂ + 0) + s₁) + sb + sβ + wb < N ∧

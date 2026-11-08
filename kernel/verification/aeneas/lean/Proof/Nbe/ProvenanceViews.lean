@@ -12,8 +12,9 @@ The interpretations relate codes through certificates (`Interp`): the atom
 certificate means a code's denotation, a Π certificate its selected view.
 Only λ types need Π certificates: an ordinary Π closure denotes through its
 source terms, and evaluation and reduction never produce λ types. An endpoint
-is certified (`CertFits`) by a recorded certificate fitting it, or, unless it
-is a λ type, by the atom certificate. The comparisons and links of the
+is certified by a recorded certificate fitting it (`ViewCert.OK`): the atom
+certificate unless it is a λ type, a recorded view, or an instantiation of a
+certified Π-like code. The comparisons and links of the
 interpretations carry their endpoints' certificates, whose sizes count in
 the measure (`ConvV`, `LinkV`, `CorrV`, `PiJoinV`), so every witness an
 interpretation reads is recorded and bounded: coherence is between recorded
@@ -26,18 +27,18 @@ variable {V : Type v} [SetTheory V]
 /-- A conversion with certified endpoints, of size `s`: the conversion's and
 the certificates'. -/
 def ConvV (W : World) (Δ : Ctx) (x y : CVal) (κx κy : ViewCert) (s : Nat) : Prop :=
-  ∃ sc wx wy, DerivesS W Δ (.conv x y) sc ∧ CertFits W Δ κx x wx ∧ CertFits W Δ κy y wy ∧ s = sc + wx + wy
+  ∃ sc wx wy, DerivesS W Δ (.conv x y) sc ∧ ViewCert.OK W Δ κx x wx ∧ ViewCert.OK W Δ κy y wy ∧ s = sc + wx + wy
 
 /-- A link with certified endpoints, of rank `n`: the link's and the
 certificates'. -/
 def LinkV (W : World) (Δ : Ctx) (arg : Nat → CVal → Option CVal) (x y : CVal) (κx κy : ViewCert)
     (n : Nat) : Prop :=
-  ∃ m wx wy, Prov W Δ arg x y m ∧ CertFits W Δ κx x wx ∧ CertFits W Δ κy y wy ∧ n = m + wx + wy
+  ∃ m wx wy, Prov W Δ arg x y m ∧ ViewCert.OK W Δ κx x wx ∧ ViewCert.OK W Δ κy y wy ∧ n = m + wx + wy
 
 /-- A Π correspondence with certified endpoints, within `B`. -/
 def CorrV (W : World) (Δ : Ctx) (arg : Nat → CVal → Option CVal) (P P' : CVal) (κ κ' : ViewCert)
     (B : Nat) : Prop :=
-  ∃ m w w', PiCorrB W Δ arg P P' m ∧ CertFits W Δ κ P w ∧ CertFits W Δ κ' P' w' ∧ B = m + w + w'
+  ∃ m w w', PiCorrB W Δ arg P P' m ∧ ViewCert.OK W Δ κ P w ∧ ViewCert.OK W Δ κ' P' w' ∧ B = m + w + w'
 
 /-- **Joins with certified endpoints**, within evidence `B`, between certified
 codes: Π correspondences, conversions and reductions, and chains of these,
@@ -48,8 +49,8 @@ inductive PiJoinV (W : World) (Δ : Ctx) (arg : Nat → CVal → Option CVal) (c
       PiJoinV W Δ arg cert P P' κ κ' B
   | conv {x y κx κy s B} : cert x → cert y → ConvV W Δ x y κx κy s → s ≤ B →
       PiJoinV W Δ arg cert x y κx κy B
-  | red {x y κx κy s wx wy B} : cert x → cert y → DerivesS W Δ (.whnf x y) s → CertFits W Δ κx x wx →
-      CertFits W Δ κy y wy → s + wx + wy ≤ B → PiJoinV W Δ arg cert x y κx κy B
+  | red {x y κx κy s wx wy B} : cert x → cert y → DerivesS W Δ (.whnf x y) s → ViewCert.OK W Δ κx x wx →
+      ViewCert.OK W Δ κy y wy → s + wx + wy ≤ B → PiJoinV W Δ arg cert x y κx κy B
   | symm {x y κx κy B} : PiJoinV W Δ arg cert x y κx κy B → PiJoinV W Δ arg cert y x κy κx B
   | trans {x y z κx κy κz B} : PiJoinV W Δ arg cert x y κx κy B → PiJoinV W Δ arg cert y z κy κz B →
       PiJoinV W Δ arg cert x z κx κz B
@@ -111,13 +112,13 @@ structure JoinSoundV (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V)
     Interp W R Δ κ θ P X → Interp W R Δ κ' θ P' Y → X = Y
   conv : ∀ x y κx κy s X Y, cert x → cert y → ConvV W Δ x y κx κy s → s < N →
     Interp W R Δ κx θ x X → Interp W R Δ κy θ y Y → X = Y
-  red : ∀ x y κx κy s wx wy X Y, cert x → cert y → DerivesS W Δ (.whnf x y) s → CertFits W Δ κx x wx →
-    CertFits W Δ κy y wy → s + wx + wy < N → Interp W R Δ κx θ x X → Interp W R Δ κy θ y Y → X = Y
-  means : ∀ x κ w, cert x → CertFits W Δ κ x w → ∃ X, Interp W R Δ κ θ x X
+  red : ∀ x y κx κy s wx wy X Y, cert x → cert y → DerivesS W Δ (.whnf x y) s → ViewCert.OK W Δ κx x wx →
+    ViewCert.OK W Δ κy y wy → s + wx + wy < N → Interp W R Δ κx θ x X → Interp W R Δ κy θ y Y → X = Y
+  means : ∀ x κ w, cert x → ViewCert.OK W Δ κ x w → ∃ X, Interp W R Δ κ θ x X
 
 /-- A join's endpoints are certified by their certificates. -/
 theorem PiJoinV.fits {W : World} {Δ arg cert x y κx κy B} (h : PiJoinV W Δ arg cert x y κx κy B) :
-    (∃ w, CertFits W Δ κx x w) ∧ ∃ w, CertFits W Δ κy y w := by
+    (∃ w, ViewCert.OK W Δ κx x w) ∧ ∃ w, ViewCert.OK W Δ κy y w := by
   induction h with
   | corr _ _ h => obtain ⟨_, w, w', -, hw, hw', -⟩ := h; exact ⟨⟨w, hw⟩, ⟨w', hw'⟩⟩
   | conv _ _ h => obtain ⟨_, w, w', -, hw, hw', -⟩ := h; exact ⟨⟨w, hw⟩, ⟨w', hw'⟩⟩

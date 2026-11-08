@@ -30,7 +30,7 @@ variable {V : Type v} [SetTheory V]
 types the value at its type, through a certificate fitting the type, both
 below `N`. -/
 def CheckedSound (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (N : Nat) : Prop :=
-  ∀ a ta s κ w T Y, CheckedTyping W Δ a ta s → CertFits W Δ κ ta w → s + w < N → Interp W R Δ κ θ ta T →
+  ∀ a ta s κ w T Y, CheckedTyping W Δ a ta s → ViewCert.OK W Δ κ ta w → s + w < N → Interp W R Δ κ θ ta T →
     ValDenotes W R Δ θ a Y → Y ∈ˢ T
 
 theorem ConvChain.head_mem {W : World} {Δ x y zs n} (h : ConvChain W Δ x y zs n) : x ∈ zs := by
@@ -47,7 +47,7 @@ certified by `κ` within `w`. -/
 theorem ConvChain.den_eq {W : World} {R : Reading V} {Δ θ cert N} {κ : CVal → ViewCert} {wof : CVal → Nat}
     {w : Nat} (hC : ConvInterpV W R Δ θ cert N) :
     ∀ {x y zs n}, ConvChain W Δ x y zs n → n + 2 * w + 1 < N → (∀ z ∈ zs, cert z) →
-      (∀ z ∈ zs, CertFits W Δ (κ z) z (wof z) ∧ wof z ≤ w) → (∀ z ∈ zs, ∃ X, Interp W R Δ (κ z) θ z X) →
+      (∀ z ∈ zs, ViewCert.OK W Δ (κ z) z (wof z) ∧ wof z ≤ w) → (∀ z ∈ zs, ∃ X, Interp W R Δ (κ z) θ z X) →
       ∀ X Y, Interp W R Δ (κ x) θ x X → Interp W R Δ (κ y) θ y Y → X = Y
   | x, _, _, _, .refl, hN, hc, hf, _, X, Y, hX, hY => by
     obtain ⟨hfx, hwx⟩ := hf x (by simp)
@@ -76,8 +76,8 @@ theorem desig_typed_of_via {W : World} {R : Reading V} {Δ arg θs θ cert} {k D
     (hC : ConvInterpV W R Δ θ cert (m + n + s₁ + wD + 2 * w + 2))
     (hS : CheckedSound W R Δ θ (m + n + s₁ + wD + 2 * w + 2)) (hbind : Binds W R Δ arg θs θ)
     (harg : arg k D = some a) (hlink : Prov W Δ arg D D' m) (hch : ConvChain W Δ D' ta zs n)
-    (hcD : cert D) (hcz : ∀ z ∈ zs, cert z) (hfD : CertFits W Δ κD D wD)
-    (hf : ∀ z ∈ zs, CertFits W Δ (κ z) z (wof z) ∧ wof z ≤ w) (hden : ∀ z ∈ zs, ∃ X, Interp W R Δ (κ z) θ z X)
+    (hcD : cert D) (hcz : ∀ z ∈ zs, cert z) (hfD : ViewCert.OK W Δ κD D wD)
+    (hf : ∀ z ∈ zs, ViewCert.OK W Δ (κ z) z (wof z) ∧ wof z ≤ w) (hden : ∀ z ∈ zs, ∃ X, Interp W R Δ (κ z) θ z X)
     (hty : CheckedTyping W Δ a ta s₁) (hX : Interp W R Δ κD θs D X) : θs.rigid k D ∈ˢ X := by
   obtain ⟨X', hX'⟩ := hden D' hch.head_mem
   obtain ⟨T, hT⟩ := hden ta hch.last_mem
