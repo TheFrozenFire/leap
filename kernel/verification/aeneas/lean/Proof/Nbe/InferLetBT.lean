@@ -150,7 +150,7 @@ theorem inferLet_specBT {W names fs} (ih : CoreSpec W names fs)
       have hoe2 : (G2.handles.env env).Refines o := by rw [hg02.envBT he]; exact hoe
       have hu2 := LocalOrigin.allows_frameBT huO hf02
       obtain ⟨G3, hi3, hg3, -, -, _, huse3, href3⟩ :=
-        hi2.extend hs3 hok3 hold hnew hext hret (EnvRep.isSome (he.mono hs02)) (Reads.isSome hA) (hoe2 _ hu2) (hoA _ hu2)
+        hi2.extend hs3 hok3 ((extend_clearable hi2.clearable hc3).extended) hold hnew hext hret (EnvRep.isSome (he.mono hs02)) (Reads.isSome hA) (hoe2 _ hu2) (hoA _ hu2)
       have hoe3 : (G3.handles.env inner).Refines o := href3.trans (LocalOrigin.Refines.join hoe2 hoA)
       obtain ⟨G4, Δ4, hg4, hf4, hi4, hs4, hq4⟩ := infer_stateBT (key := σ.Below) ih h hi3 he3
         (fun k hk => hk.push (hscA k hk)) hoe3 (by rw [termOrigin_frameBT hf02]; exact child _ (by simp))

@@ -1,3 +1,5 @@
+import Proof.Nbe.CoreFootprints
+import Proof.Nbe.DomainFootprintBE
 import Proof.Nbe.AppFootprintBE
 import Proof.Nbe.AppLoopFootprintBE
 import Proof.Nbe.ApplyBE
@@ -185,8 +187,6 @@ structure CoreObligations (names : verified_arena.Arena env.NameKey) : Prop wher
   beKeyEnv : ∀ W, NeedsBE.KeyEnvSpec W names
   beKeyEnvPrefix : ∀ W, NeedsBE.KeyEnvPrefixSpec W names
   beStringIterator : NeedsBE.StringIteratorSpec
-  btStringList : ∀ W, StringListBT W names Proof.Core.functions
-  btConvNamed : ∀ W, ConvNamedBT W names Proof.Core.functions
   bcRecordComparisons : ∀ W, NeedsBC.RecordComparisonsSpec W names
   bcSameClosure : ∀ W, NeedsBC.SameClosureSpec W names
   bcEqualCacheReplay : ∀ W, NeedsBC.EqualCacheReplaySpec W names
@@ -211,12 +211,6 @@ private theorem whnf_le {fs gs : Proof.Core.Functions} (h : fs ⊑ gs) :
 private theorem checked_type_le {fs gs : Proof.Core.Functions} (h : fs ⊑ gs) :
     Proof.Core.checked_type fs ⊑ Proof.Core.checked_type gs := h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
 
-private theorem string_list_le {fs gs : Proof.Core.Functions} (h : fs ⊑ gs) :
-    Proof.Core.string_list fs ⊑ Proof.Core.string_list gs := h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-
-private theorem conv_types_le {fs gs : Proof.Core.Functions} (h : fs ⊑ gs) :
-    Proof.Core.conv_types fs ⊑ Proof.Core.conv_types gs := h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-
 private theorem coreSpec_of_no_inv {W names fs}
     (none : ¬ ∃ G Δ en, Inv W G Δ names en) : CoreSpec W names fs := by
   unfold CoreSpec
@@ -238,12 +232,6 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
   have hchecked : NeedsBE.CheckedTypeFootprintSpec W names fs := by
     intro self v out call
     exact h.beCheckedTypeFootprint W self v out (ok_of_le (checked_type_le lower self v) call)
-  have hstring : StringListBT W names fs := by
-    intro self v out call
-    exact h.btStringList W self v out (ok_of_le (string_list_le lower self v true) call)
-  have hconv : ConvNamedBT W names fs := by
-    intro self a b out call
-    exact h.btConvNamed W self a b out (ok_of_le (conv_types_le lower self a b) call)
   exact ⟨
     under01Boolcongruent_stepclosure_body W names fs ih,
     congruent_step_closure_body W names fs ih,
@@ -282,7 +270,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     string_list_loop_body W names fs ih (h.beNat W),
     checked_type_body W names fs ih,
     checked_type_closure_body W names fs ih,
-    string_type_body W names fs ih (namedEmpty_of_namedBT (h.beNamed W)) hstring hconv,
+    string_type_body W names fs ih (namedEmpty_of_namedBT (h.beNamed W)),
     conv_types_body W names fs ih,
     conv_body W names fs ih (h.bcRecordComparisons W),
     conv_loop0_body W names fs ih (h.bcSameClosure W) (h.bcEqualCacheReplay W),
@@ -370,25 +358,46 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     apply_footprint_body W names fs ih (h.beNat W) (h.beNeutralApp W),
     project_footprint_body W names fs ih (h.beNeutralApp W) hwhnf,
     string_constructor_footprint_body W names fs ih (h.beNamed W),
-    string_list_footprint_body W names fs ih (h.beNamed W) (h.beStringIterator) hchecked⟩
+    string_list_footprint_body W names fs ih (h.beNamed W) (h.beStringIterator) hchecked,
+    lam_domain_footprint_body W names fs ih⟩
 
-/-- The generated evaluator satisfies all its contracts in every declaration world. -/
-theorem coreSpec (W : World) (names : verified_arena.Arena env.NameKey)
-    (h : CoreObligations names) : CoreSpec W names Proof.Core.functions := by
+private theorem coreSpec_and_footprints (names : verified_arena.Arena env.NameKey)
+    (h : CoreObligations names) :
+    ∀ W, CoreSpec W names Proof.Core.functions ∧ CoreFootprints W names Proof.Core.functions := by
   have simultaneous : Proof.Core.functions ⊑ Proof.Core.functions ∧
-      ∀ W, CoreSpec W names Proof.Core.functions := by
-    apply Proof.Core.induct (fun fs => fs ⊑ Proof.Core.functions ∧ ∀ W, CoreSpec W names fs)
+      ∀ W, CoreSpec W names Proof.Core.functions ∧ CoreFootprints W names Proof.Core.functions := by
+    apply Proof.Core.induct (fun fs => fs ⊑ Proof.Core.functions ∧
+      ∀ W, CoreSpec W names fs ∧ CoreFootprints W names fs)
     · apply admissible_and
       · intro c hc ih
         exact csup_le hc ih
       · apply admissible_pi
         intro W
-        exact coreSpec_admissible W names
+        apply admissible_and
+        · exact coreSpec_admissible W names
+        · exact coreFootprints_admissible W names
     · intro fs ih
-      refine ⟨?_, fun W => core_body_cases names h fs ih.1 W (ih.2 W)⟩
-      rw [Proof.Core.functions_eq_body]
-      exact Proof.Core.body_monotone _ _ ih.1
-  exact simultaneous.2 W
+      refine ⟨?_, fun W => ?_⟩
+      · rw [Proof.Core.functions_eq_body]
+        exact Proof.Core.body_monotone _ _ ih.1
+      · have hwhnf : NeedsBE.WhnfFootprintSpec W names fs := by
+          intro self v out call
+          exact h.beWhnfFootprint W self v out (ok_of_le (whnf_le ih.1 self v) call)
+        exact ⟨core_body_cases names h fs ih.1 W (ih.2 W).1,
+          core_footprint_body_cases W names fs (ih.2 W).1 (ih.2 W).2 (h.brSubstRoot W)
+            (NeedsBR.definitionSyntax_of_inv W names) (NeedsBR.nat_of_nat (h.beNat W))
+            (NeedsBR.namedEmpty_of_named (h.beNamed W)) h.brShiftRight hwhnf⟩
+  exact simultaneous.2
+
+/-- The generated evaluator satisfies all its contracts in every declaration world. -/
+theorem coreSpec (W : World) (names : verified_arena.Arena env.NameKey)
+    (h : CoreObligations names) : CoreSpec W names Proof.Core.functions :=
+  (coreSpec_and_footprints names h W).1
+
+/-- The generated helpers preserve local prefixes in the evaluator's simultaneous induction. -/
+theorem coreFootprints (W : World) (names : verified_arena.Arena env.NameKey)
+    (h : CoreObligations names) : CoreFootprints W names Proof.Core.functions :=
+  (coreSpec_and_footprints names h W).2
 
 /-- Read-back for the generated evaluator and quotation blocks uses only the external obligations. -/
 theorem quoteCore_of_obligations (W : World) (names : verified_arena.Arena env.NameKey)

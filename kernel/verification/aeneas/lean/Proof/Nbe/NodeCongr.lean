@@ -81,4 +81,12 @@ theorem StorePrefixInv.congr (h : W'.node = W.node) {R} (hp : StorePrefixInv W R
     exact ⟨env, e, σ, a, hkey, hσ, ha, fun n he hs => CVal.LocalPrefix.congr h
       (himp n (he.congr h.symm) (CEnv.LocalPrefix.congr h.symm hs))⟩
 
+/-- Identical source nodes preserve every domain memo's prefix certificate. -/
+theorem DomainPrefixes.congr {R} (hp : DomainPrefixes W R) (same : W'.node = W.node) :
+    DomainPrefixes W' R := by
+  intro v slot stored set
+  obtain ⟨a, D, ha, hD, bounded⟩ := hp v slot stored set
+  exact ⟨a, D, ha, hD, fun n within =>
+    CVal.LocalPrefix.congr same (bounded n (CVal.LocalPrefix.congr same.symm within))⟩
+
 end Kernel.Proof.Nbe

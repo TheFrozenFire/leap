@@ -1,4 +1,4 @@
-import Proof.Nbe.Bodies
+import Proof.Nbe.Extend
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 

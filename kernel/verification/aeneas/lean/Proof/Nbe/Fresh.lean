@@ -127,7 +127,7 @@ theorem CacheOK.setVars {W G R} (h : CacheOK W G R) (t : table.Table nbe.V)
     exact ⟨by rw [hx.vals _ _ hx']; rfl, ho⟩ }
 
 /-- Replacing the rigid-variable table with justified entries preserves the engine invariant. -/
-theorem Inv.setVars {W G Δ names self} (h : Inv W G Δ names self) (t : table.Table nbe.V)
+theorem Inv.setVars {W G Δ names self} (h : Inv W G Δ names self) (t : table.Table nbe.V) (ready : TableClearable t)
     (entries : ∀ k v, TableHas t k v → ∃ (level ty : U32) (τ : CVal),
       k.val = level.val * 2 ^ 32 + ty.val ∧ ReadsVal (Rd.ofEngine names self) ty τ ∧
       ReadsVal (Rd.ofEngine names self) v (.rigidVar level.val τ) ∧
@@ -156,6 +156,8 @@ theorem Inv.setVars {W G Δ names self} (h : Inv W G Δ names self) (t : table.T
   cache := h.cache.setVars t entries
   termStore := h.termStore
   termRoots := h.termRoots.congr rfl rfl rfl rfl
+  clearable := { h.clearable with vars := ready }
+  domainPrefixes := h.domainPrefixes.of_eq (StoreExtends.varsTable (Rd.ofEngine names self) t) rfl
   prefixes := h.prefixes.transfer (StoreExtends.varsTable (Rd.ofEngine names self) t) rfl rfl
 
 
@@ -167,7 +169,7 @@ theorem fresh_spec (W : World) (names : verified_arena.Arena env.NameKey) :
   obtain ⟨key, packed, call⟩ := bind_eq_ok call
   obtain ⟨⟨probe, table⟩, probed, call⟩ := bind_eq_ok call
   obtain ⟨subset, found⟩ := probe_has probed
-  have hi := inv.setVars table (fun k v h => inv.cache.vars k v (subset k v h))
+  have hi := inv.setVars table (inv.clearable.vars.probe probed) (fun k v h => inv.cache.vars k v (subset k v h))
   have hs := StoreExtends.varsTable (Rd.ofEngine names self) table
   cases probe with
   | Found v =>
@@ -217,7 +219,7 @@ theorem fresh_spec (W : World) (names : verified_arena.Arena env.NameKey) :
       simp only [Ghost.withVal, Function.update_self]
       exact fun _ h => h
     have typed1 := read.mono growth
-    have hi2 := hi1.setVars table' (by
+    have hi2 := hi1.setVars table' (TableClearable.insert_at inserted) (by
       intro k w entry
       rcases insert_at_has inserted entry with ⟨rfl, rfl⟩ | previous
       · refine ⟨i, dom, D, pack_val packed, typed1, read1, ?_⟩

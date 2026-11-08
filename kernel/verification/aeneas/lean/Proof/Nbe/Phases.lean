@@ -167,24 +167,6 @@ def DefaultStoreSpec : Prop :=
       HandlesOK W ⟨fun _ => .independent, fun _ => .independent, fun _ => .independent⟩ ⟨names, s, environment⟩ ∧
       ExtendedOK ⟨names, s, environment⟩
 
-/-- A zero-length table has no occupied slot, so skipping its clear is sound. -/
-def TableClearable {α : Type} (t : table.Table α) : Prop :=
-  t.len = 0#usize → ∀ k x, ¬ TableHas t k x
-
-/-- The table consistency used by the store reset. Hash maps and vectors are cleared unconditionally. -/
-structure StoreClearable (s : nbe.Store) : Prop where
-  infer : TableClearable s.infer
-  eval : TableClearable s.eval
-  equal : ∀ (i : Nat) (hi : i < 2), TableClearable (s.equal.val[i]'(by simpa using hi))
-  checked : TableClearable s.checked
-  consts : TableClearable s.consts
-  constInfer : TableClearable s.const_infer
-  vars : TableClearable s.vars
-  heads : TableClearable s.heads
-  apps : TableClearable s.apps
-  extended : TableClearable s.extended
-  frameIds : TableClearable s.frame_ids
-
 /-- Empty caches satisfy the table consistency required by a later reset. -/
 theorem CachesEmpty.clearable {R : Rd} (h : CachesEmpty R) : StoreClearable R.s :=
   ⟨fun _ => h.infer, fun _ => h.eval, fun i hi _ k x => by cases x; exact h.equal i hi k,
