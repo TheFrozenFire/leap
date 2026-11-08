@@ -228,7 +228,8 @@ theorem DerivesS.step_const_class {W : World} {Δ k us c es r t}
 
 /-- A native result is a literal or a Boolean constant. -/
 theorem NativeResult.shape {W : World} {op x y r} (h : NativeResult W op x y r) :
-    (∃ k, r = .nat k) ∨ ∃ k cl, (W.Known W.known.bool_true k ∨ W.Known W.known.bool_false k) ∧
+    (∃ k, r = .nat k) ∨ ∃ k cl, (op = .Beq ∨ op = .Ble) ∧
+      (W.Known W.known.bool_true k ∨ W.Known W.known.bool_false k) ∧
       W.ClassFits k cl ∧ r = .neutral (.const k [] cl) [] := by
   cases op <;> simp only [NativeResult] at h
   all_goals first
@@ -236,22 +237,23 @@ theorem NativeResult.shape {W : World} {op x y r} (h : NativeResult W op x y r) 
     | exact Or.inl ⟨_, h.2⟩
     | (rcases h with ⟨_, rfl⟩ | ⟨_, _, rfl⟩ <;> exact Or.inl ⟨_, rfl⟩)
     | (obtain ⟨k, hk, cl, hcl, rfl⟩ := h
-       refine Or.inr ⟨k, cl, ?_, hcl, rfl⟩
+       refine Or.inr ⟨k, cl, by simp, ?_, hcl, rfl⟩
        split at hk
        · exact Or.inl hk
        · exact Or.inr hk)
 
 /-- **A native step reaches no Π**: its result is a literal or a Boolean
 constructor, neither of which reduces. -/
-theorem native_no_pi {W : World} {Δ} (hwf : ReductionWF W) {op x y r P q}
+theorem native_no_pi {W : World} {Δ} (hwf : ReductionWF W) {n op x y r P q}
+    (ha : W.authorized n) (ho : W.natOp n = some op)
     (hr : NativeResult W op x y r) (hw : DerivesS W Δ (.whnf r P) q) (hP : IsPi P) : False := by
-  rcases hr.shape with ⟨k, rfl⟩ | ⟨k, cl, hk, hcl, rfl⟩
+  rcases hr.shape with ⟨k, rfl⟩ | ⟨k, cl, hop, hk, hcl, rfl⟩
   · rw [WhnfD.of_not_neutral hw.derives (by simp [CVal.IsNeutral])] at hP
     exact hP
   · cases hw with
     | whnfRefl => exact hP
     | whnfStep hs _ =>
-      have hc := hwf.boolCtor k hk
+      have hc := hwf.boolCtor n op k ha ho hop hk
       rcases hcl with rfl | rfl
       · rcases hs.step_const_class with h | h | h | h <;> simp_all [World.cls]
       · rcases hs.step_const_class with h | h | h | h <;> cases h
@@ -272,7 +274,7 @@ theorem def_step {W : World} {Δ} (hwf : ReductionWF W) {n us c es d value hints
     (hP : IsPi P) : ∃ h₀ e a, DerivesS W Δ (.eval (CEnv.root d.params us) value h₀) e ∧
       DerivesS W Δ (.applyElims h₀ es v) a ∧ t = e + a + 1 := by
   cases hs with
-  | stepNative _ _ _ _ _ hr => exact (native_no_pi hwf hr hw hP).elim
+  | stepNative _ ho ha _ _ hr => exact (native_no_pi hwf ha ho hr hw hP).elim
   | stepDelta hd' hk' _ _ he ha =>
     rw [hd] at hd'; cases hd'
     rw [hk] at hk'; cases hk'

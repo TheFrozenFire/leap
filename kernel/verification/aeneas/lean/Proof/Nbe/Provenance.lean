@@ -209,16 +209,15 @@ def QuotSim (W : World) (Δ : Ctx) (arg : Nat → CVal → Option CVal) (N : Nat
     DerivesS W Δ (.whnf c' (.neutral (.const mc' mus' .QuotMk) [.app x0', .app x1', .app rep'])) s' →
     n + s + s' < N → ∃ k, k ≤ n + s + s' ∧ Prov W Δ arg rep rep' k
 
-/-- **World premises of the reduction cases**, which the declarations the
-installer accepts satisfy: the Boolean constants native comparisons return
-and the string constructor are constructors, and the character constructor is
-not the successor; a K-like recursor has exactly one rule, whose constructor
-has no fields; and every recursor rule's constructor is a constructor of the
-recursor's inductive, recorded with that inductive as its parent. -/
+/-- World premises used by the reduction cases. Authorized native comparisons
+return Boolean constructors. The character conversion head differs from the
+successor, and installed recursors retain their constructor ownership. String
+literal expansion uses the actual known head with its fitting class. -/
 structure ReductionWF (W : World) : Prop where
-  boolCtor : ∀ k, W.Known W.known.bool_true k ∨ W.Known W.known.bool_false k →
+  boolCtor : ∀ n op k, W.authorized n → W.natOp n = some op →
+    (op = .Beq ∨ op = .Ble) →
+    W.Known W.known.bool_true k ∨ W.Known W.known.bool_false k →
     W.cls k = .Constructor
-  stringCtor : ∀ k, W.Known W.known.string_of_list k → W.cls k = .Constructor
   charNotSucc : ∀ k, W.Known W.known.char_of_nat k → W.known.nat_succ ≠ some k
   kLike : ∀ n d np ni nm nmin rules induct, W.decl n = some d →
     d.kind = .Recursor np ni nm nmin rules true induct → ∃ rule, rules.val = [rule] ∧ rule.nfields.val = 0

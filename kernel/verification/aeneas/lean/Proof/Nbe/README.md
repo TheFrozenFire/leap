@@ -210,7 +210,7 @@ Remaining, by owner:
 - Reader: `NeedsBE.ReaderTermsScoped`, `EntryPrefixSpec`.
 - Levels: `NeedsBE.WorldLevelConstruction`.
 - Model construction: `ModelConstructionHypothesis.cvalParameterLocality` (constant meanings depend only on the declaration's universe parameters, permitting positional universe transport) and `ModelConstructionHypothesis.conservativeSupportConstruction` (the chosen valuation interprets fixed same-version support and restricts to the actual environment, preserving clean memberships and actual lookups on name clashes). `Spec.SemanticCore.construct` carries these fields for the reading it constructs; they are independent of `CoreObligations`.
-- Native package (NAT), for the provenance simulation: the known-constant clauses of `ReductionWF` (`boolCtor`, `stringCtor`, `charNotSucc`); `AuthorizedMeaning` and `BoolObservation` (`ProvenanceNative.lean`).
+- Native package (NAT), for the provenance simulation: the authorized-comparison clause `ReductionWF.boolCtor`; `AuthorizedMeaning` and `BoolObservation` (`ProvenanceNative.lean`).
 - Installer (IND1), for the provenance simulation: the recursor clauses of `ReductionWF` (`kLike`, `ruleCtor`).
 
 `fresh_spec` in `Fresh.lean` proves `NeedsBC.FreshSpec` against the generated allocator. Cache hits recover the rigid level, type and usable origin from `CacheOK.vars`; cache misses append a slot with the type handle's origin and preserve the variable interning table. Read-back and congruence binder bodies use this theorem directly.
@@ -218,3 +218,5 @@ Remaining, by owner:
 `under_contract` in `Under.lean` proves the generated binder helper's allocation, callback invocation and depth restoration on success and Rust errors. `BinderEntry` transports captured readings, scope bounds and usable origins into the callback. The binder theorems in `Under*.lean` derive their named specifications from this shared lemma; consumers use these theorems directly.
 
 `PiUsesBinderBT` needs a conservative positive conclusion: a saturated codomain mask sets bit zero even when the term does not mention index zero (for example, a bound index of 64). Its positive `PiUses` conclusion and the judgment rules consuming that conclusion require a coordinated restatement; the negative avoidance conclusion is the sound optimization certificate.
+
+`ReductionWF` imposes no global class on `String.ofList`: `strCtor_link` links the actual kernel expansions, and `str_field_link` retains their supplied reductions. The projection simulation consumes these links and any constructor exposure from the supplied step. `Native.charNotSucc_of_readingMatches` derives `ReductionWF.charNotSucc` from the distinct structural known names, independently of declaration classes and authorization. `ReductionWF.boolCtor` applies only to an authorized native comparison; `Native.authorized_bool_constructors` derives it from the checked Boolean declarations in the matched pinned package.

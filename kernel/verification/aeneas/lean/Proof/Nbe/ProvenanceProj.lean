@@ -20,7 +20,7 @@ linked major to what it projected, the field, and the rest of the run.
 
 The case lemmas `pi_projRel` and `pi_projRelApp` call the constructor
 simulation on the two views and link the fields; two string literals are one
-literal (`LitSim`) whose projections take linked character lists; a string
+literal (`LitSim`) whose supplied projections have linked results; a string
 literal against a constructor is excluded (`StrCtorExcl`). With an application
 (`appRel` over a stuck projection), A applies its field to `x` inside its run:
 β against B's β goes through `beta_beta`, a neutral field gives an `appRel`
@@ -244,7 +244,7 @@ theorem proj_view {W : World} {Δ f K₀ n i g P s₀ s₁ s₂} (h₀ : Derives
       ((∃ c us ces d p fl, K = .neutral (.const c us .Constructor) ces ∧ W.decl c = some d ∧
           d.kind = .Constructor n p fl ∧ NoProj ces ∧ ces[p.val + i]? = some (.app F)) ∨
         ∃ e, K = .str e) ∧
-      DerivesS W Δ (.whnf F P) sq ∧ sK + sq < s₀ + s₁ + s₂ := by
+      DerivesS W Δ (.whnf F P) sq ∧ sK + sp + sq ≤ s₀ + s₁ + s₂ := by
   cases h₁ with
   | ctorProj hd hk hnp hix =>
     exact ⟨_, g, s₀, 1, s₂, h₀, .ctorProj hd hk hnp hix, Or.inl ⟨_, _, _, _, _, _, rfl, hd, hk, hnp, hix⟩,
@@ -270,7 +270,7 @@ theorem proj_view_app {W : World} {Δ f K₀ n i g x r P s₀ s₁ sa s₂} (h�
           d.kind = .Constructor n p fl ∧ NoProj ces ∧ ces[p.val + i]? = some (.app F)) ∨
         ∃ e, K = .str e) ∧
       DerivesS W Δ (.apply F x r₀) sa₀ ∧ DerivesS W Δ (.whnf r₀ P) sq ∧
-      ∃ t, sK ≤ s₀ + s₁ + t ∧ t + sa₀ + sq ≤ sa + s₂ := by
+      ∃ t, sK + sp ≤ s₀ + s₁ + t ∧ t + sa₀ + sq ≤ sa + s₂ := by
   cases h₁ with
   | ctorProj hd hk hnp hix =>
     exact ⟨_, g, r, s₀, 1, sa, s₂, h₀, .ctorProj hd hk hnp hix,
@@ -285,7 +285,7 @@ theorem proj_view_app {W : World} {Δ f K₀ n i g x r P s₀ s₁ sa s₂} (h�
     | elimsApp ha₀ hn =>
       cases hn
       obtain ⟨u, hu, hule⟩ := DerivesS.whnf_trans s₀ h₀ hK
-      exact ⟨K, F, _, u, sp, _, sq, hu, hpK, hshape, ha₀, hq, sK, by omega, by omega⟩
+      exact ⟨K, F, _, u, sp, _, sq, hu, hpK, hshape, ha₀, hq, sK + sp, by omega, by omega⟩
   | strProj h₁ h₂' h₃ =>
     exact ⟨_, g, r, s₀, _, sa, s₂, h₀, .strProj h₁ h₂' h₃, Or.inr ⟨_, rfl⟩, ha, h₂, 0, by omega,
       by omega⟩
@@ -300,7 +300,7 @@ theorem proj_view_stuck_app {W : World} {Δ f h es n i x P s₀ s₁ s}
           d.kind = .Constructor n p fl ∧ NoProj ces ∧ ces[p.val + i]? = some (.app F)) ∨
         ∃ e, K = .str e) ∧
       DerivesS W Δ (.apply F x r₀) sa₀ ∧ DerivesS W Δ (.whnf r₀ P) sq ∧
-      ∃ t, sK ≤ s₀ + s₁ + t ∧ t + sa₀ + sq < s := by
+      ∃ t, sK + sp ≤ s₀ + s₁ + t ∧ t + sa₀ + sq < s := by
   rw [List.append_assoc, List.singleton_append] at h₂
   obtain ⟨K, F, v, sK, sp, sr, sq, hK, hpK, hshape, hr, hq, hle⟩ :=
     proj_exposure (rest := [.app x]) (fun e h => ⟨x, by simpa using h⟩) s h₂ hP
@@ -309,31 +309,14 @@ theorem proj_view_stuck_app {W : World} {Δ f h es n i x P s₀ s₁ s}
   | elimsApp ha₀ hn =>
     cases hn
     obtain ⟨u, hu, hule⟩ := DerivesS.whnf_trans s₀ h₀ hK
-    exact ⟨K, F, _, u, sp, _, sq, hu, hpK, hshape, ha₀, hq, sK, by omega, by omega⟩
-
-/-- An inert result reaches no Π. -/
-theorem Inert.no_pi {W : World} {Δ v P s} (hv : Inert v) (h : DerivesS W Δ (.whnf v P) s) (hP : IsPi P) :
-    False := by
-  rw [hv.whnf h] at hP
-  obtain ⟨_, _, _, _, rfl, _⟩ := hv
-  exact hP
-
-/-- An application of an inert function reaches no Π. -/
-theorem Inert.apply_no_pi {W : World} {Δ v x r P sa s} (hv : Inert v) (ha : DerivesS W Δ (.apply v x r) sa)
-    (h : DerivesS W Δ (.whnf r P) s) (hP : IsPi P) : False := by
-  obtain ⟨k, us, cl, es, rfl, hcl⟩ := hv
-  cases ha with
-  | succLit =>
-    rw [WhnfD.of_not_neutral h.derives (by simp [CVal.IsNeutral])] at hP
-    exact hP
-  | neutralApp => exact Inert.no_pi ⟨_, _, _, _, rfl, hcl⟩ h hP
+    exact ⟨K, F, _, u, sp, _, sq, hu, hpK, hshape, ha₀, hq, sK + sp, by omega, by omega⟩
 
 /-- **The projection case of the Π simulation**: two supplied projections at
 one field of supplied reductions of linked majors (`projRel`), each run on to a
 Π. Each run's view finds the constructor or string literal it projected; the
 constructor simulation links the constructors' fields, a string literal
 against a constructor is excluded, and two string literals are one literal
-whose projections take linked character lists. -/
+whose supplied projections have linked results. -/
 theorem pi_projRel {W : World} {Δ arg} (hwf : ReductionWF W)
     {f f' K₀ K₀' n i g g' nf sa sp sb sq P P' s s'}
     (hpi : PiSim W Δ arg (nf + sa + sp + sb + sq + s + s'))
@@ -349,6 +332,7 @@ theorem pi_projRel {W : World} {Δ arg} (hwf : ReductionWF W)
   have hPn' : ¬ P'.IsNeutral := by cases P' <;> simp_all [IsPi, CVal.IsNeutral]
   obtain ⟨K, F, sK, spK, sqA, hK, hpK, hshape, hqA, hleA⟩ := proj_view ha hp hA hPn
   obtain ⟨K', F', sK', spK', sqB, hK', hpK', hshape', hqB, hleB⟩ := proj_view hb hq hB hPn'
+  have := hpK.pos; have := hpK'.pos
   rcases hshape with ⟨c, us, ces, d, p, fl, rfl, hd, hk, hnp, hix⟩ | ⟨e, rfl⟩ <;>
     rcases hshape' with ⟨c', us', ces', d', p', fl', rfl, hd', hk', hnp', hix'⟩ | ⟨e', rfl⟩
   · have hcorr := hctor _ _ _ _ _ _ _ hf hK hK' trivial trivial (by omega)
@@ -359,18 +343,15 @@ theorem pi_projRel {W : World} {Δ arg} (hwf : ReductionWF W)
   · exact (hstr _ _ _ _ _ _ _ hf hK hK' (Or.inr ⟨trivial, _, rfl⟩) (by omega)).elim
   · exact (hstr _ _ _ _ _ _ _ hf hK hK' (Or.inl ⟨⟨_, rfl⟩, trivial⟩) (by omega)).elim
   · cases hlit _ _ _ _ _ _ _ hf hK hK' trivial trivial (by omega)
-    rcases str_field_link (arg := arg) hwf hpK hpK' with hlink | hi | hi
-    · exact (hpi _ _ _ _ _ _ _ hlink hqA hqB hP hP' (by omega)).mono (by omega)
-    · exact (hi.no_pi hqA hP).elim
-    · exact (hi.no_pi hqB hP').elim
+    obtain ⟨k, hk, hlink⟩ := str_field_link (arg := arg) hwf hpK hpK'
+    exact (hpi _ _ _ _ _ _ _ hlink hqA hqB hP hP' (by omega)).mono (by omega)
 
 /-- **The projection-versus-field application case of the Π simulation**: run
 A's stuck projection applied to `x` (`appRel` over `projRel`), against B's
 supplied application of its projection's result to a linked `x'`. After the
 two views, the fields are linked as in `pi_projRel`; A applies its field to
 `x` inside its run: β against B's β goes through `beta_beta`, a neutral field
-gives an `appRel` link to B's result, and a successor literal or an inert
-field reaches no Π. When A's projection was not stuck, A's code is an
+gives an `appRel` link to B's result, and a successor literal reaches no Π. When A's projection was not stuck, A's code is an
 application of the neutral field itself, the general application case. -/
 theorem pi_projRelApp {W : World} {Δ arg} (hwf : ReductionWF W)
     {f f' h es K₀' n i g' x x' r' nf sa sp sb sq nx sx P P' s s'}
@@ -393,7 +374,7 @@ theorem pi_projRelApp {W : World} {Δ arg} (hwf : ReductionWF W)
   obtain ⟨K', F', r₀', sK', spK', sa₀', sqB, hK', hpK', hshape', ha₀', hqB, t', htK', hleB⟩ :=
     proj_view_app hb hq hap hB hPn'
   -- With the fields linked within `B`, A's application of its field gives the result.
-  have finish : ∀ k, k ≤ nf + sK + sK' → Prov W Δ arg F F' k →
+  have finish : ∀ k, k ≤ nf + sK + sK' + spK + spK' → Prov W Δ arg F F' k →
       PiJoinB W Δ arg P P' (max (nf + sa + sp + sb + sq) nx + sx + s + s') := by
     intro k hk hlink
     have := ha₀.pos; have := ha₀'.pos
@@ -404,19 +385,18 @@ theorem pi_projRelApp {W : World} {Δ arg} (hwf : ReductionWF W)
     · rw [WhnfD.of_not_neutral hqA.derives (by simp [CVal.IsNeutral])] at hP
       exact hP.elim
     · exact (hpi _ _ _ _ _ _ _ (.appRel hlink hx ha₀') hqA hqB hP hP' (by omega)).mono (by omega)
+  have := hpK.pos; have := hpK'.pos
   rcases hshape with ⟨c, us, ces, d, p, fl, rfl, hd, hk, hnp, hix⟩ | ⟨e, rfl⟩ <;>
     rcases hshape' with ⟨c', us', ces', d', p', fl', rfl, hd', hk', hnp', hix'⟩ | ⟨e', rfl⟩
   · have hcorr := hctor _ _ _ _ _ _ _ hf hK hK' trivial trivial (by omega)
     obtain ⟨_, _, _, _, _, he₁, he₂, -⟩ := id hcorr
     cases he₁; cases he₂
     obtain ⟨k, hk₀, hlink⟩ := ctor_field_link hcorr hd hk hnp hix hpK'
-    exact finish k hk₀ hlink
+    exact finish k (by omega) hlink
   · exact (hstr _ _ _ _ _ _ _ hf hK hK' (Or.inr ⟨trivial, _, rfl⟩) (by omega)).elim
   · exact (hstr _ _ _ _ _ _ _ hf hK hK' (Or.inl ⟨⟨_, rfl⟩, trivial⟩) (by omega)).elim
   · cases hlit _ _ _ _ _ _ _ hf hK hK' trivial trivial (by omega)
-    rcases str_field_link (arg := arg) hwf hpK hpK' with hlink | hi | hi
-    · exact finish 0 (Nat.zero_le _) hlink
-    · exact (hi.apply_no_pi ha₀ hqA hP).elim
-    · exact (hi.apply_no_pi ha₀' hqB hP').elim
+    obtain ⟨k, hk, hlink⟩ := str_field_link (arg := arg) hwf hpK hpK'
+    exact finish k (by omega) hlink
 
 end Kernel.Proof.Nbe

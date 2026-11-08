@@ -48,13 +48,16 @@ def IsBoolCtor (W : World) (k' : Std.U32) : Prop :=
   ∃ kb cd i p f dk p' f', KnownBool W kb ∧ W.decl k' = some cd ∧ cd.kind = .Constructor i p f ∧
     W.decl kb = some dk ∧ dk.kind = .Constructor i p' f'
 
-/-- **The Boolean observation**, a model obligation: the known Boolean
-constructors denote, and a constructor of the Boolean type applied to fields
-denotes a known Boolean constructor's denotation only as that constructor with
-no fields. -/
+/-- The Boolean observation under an authorized native comparison: the
+pinned Boolean constructors denote, and a constructor of their Boolean type
+applied to fields denotes one of those values only as the same fieldless
+constructor. The model construction supplies the interpretation of the
+authorized pinned Boolean package; unrelated known names impose no obligation. -/
 structure BoolObservation (W : World) (R : Reading V) : Prop where
-  denotes : ∀ k φ, KnownBool W k → ∃ X, R.ConstDen k [] φ X
-  distinct : ∀ Δ θ k k' us' es' Z, KnownBool W k → IsBoolCtor W k' → R.ConstDen k [] θ.φ Z →
+  denotes : ∀ n op, W.authorized n → W.natOp n = some op →
+    (op = .Beq ∨ op = .Ble) → ∀ k φ, KnownBool W k → ∃ X, R.ConstDen k [] φ X
+  distinct : ∀ n op, W.authorized n → W.natOp n = some op →
+    (op = .Beq ∨ op = .Ble) → ∀ Δ θ k k' us' es' Z, KnownBool W k → IsBoolCtor W k' → R.ConstDen k [] θ.φ Z →
     ValDenotes W R Δ θ (.neutral (.const k' us' .Constructor) es') Z → k' = k ∧ es' = []
 
 /-- **A native comparison against a δ run: the same Boolean constructor.**
@@ -81,11 +84,11 @@ theorem ctor_native_bool {W : World} {R : Reading V} {Δ θ arg B} (hsw : SemWor
   obtain ⟨C, A', hC, hA', rfl⟩ := ValDenotes.app_inv (es := []) hF
   have hm := hauth n d op us θ.φ C ha hop hd hl hC.const_inv
   -- A's native result is a Boolean constructor named by the comparison.
-  rcases hres.shape with ⟨_, rfl⟩ | ⟨k, cl, hk, hcl, rfl⟩
+  rcases hres.shape with ⟨_, rfl⟩ | ⟨k, cl, hcmp, hk, hcl, rfl⟩
   · exact hA.elim
   have hcl' : cl = .Constructor := by cases cl <;> simp_all [IsCtorV]
   subst hcl'
-  obtain ⟨X, hX⟩ := hobs.denotes k θ.φ hk
+  obtain ⟨X, hX⟩ := hobs.denotes n op ha hop hcmp k θ.φ hk
   have hZ : app (app C A') B' = X := by
     cases op <;> simp only [NativeResult] at hres <;> (try (simp at hres; done))
     all_goals
@@ -93,7 +96,7 @@ theorem ctor_native_bool {W : World} {R : Reading V} {Δ θ arg B} (hsw : SemWor
       cases he
       exact hm x y k A' B' X hk₀ (hx _ hA') (hy _ hB') hX
   rw [hZ] at hr'
-  obtain ⟨rfl, rfl⟩ := hobs.distinct Δ θ k k' us' es' X hk hsib hX hr'
+  obtain ⟨rfl, rfl⟩ := hobs.distinct n op ha hop hcmp Δ θ k k' us' es' X hk hsib hX hr'
   exact ⟨_, [], us', [], [], rfl, rfl, rfl, fun j e e' he => by simp at he⟩
 
 end Kernel.Proof.Nbe
