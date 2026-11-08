@@ -14,6 +14,7 @@ mod eqns;
 mod args_packer;
 mod fixed_params;
 mod guess_lex;
+mod match_eqs;
 mod matcher_app;
 mod inhabitant;
 mod pprod;
@@ -181,6 +182,8 @@ impl<C: Core> Elab<C> {
         let nr = self.wf_non_rec(clique, measures)?;
         let mut out = None;
         let single = nr.unary.name == clique[0].name;
+        let (unary_name, unary_value) = (nr.unary.name, nr.unary.value);
+        let values: Vec<Expr> = nr.preds.iter().map(|p| p.value).collect();
         if let Some(e) = self.add_non_rec(nr.unary, target, &[])? {
             out = Some(e);
         }
@@ -188,6 +191,14 @@ impl<C: Core> Elab<C> {
             for p in nr.preds {
                 if let Some(e) = self.add_non_rec(p, target, &[])? {
                     out = Some(e);
+                }
+            }
+        }
+        // The unfolding equations Lean proves eagerly: the unary function's, then each other function's from it.
+        if !self.m.is_prop(nr.unary_pre.ty) && self.wf_mk_unfold_eq(&nr.unary_pre, unary_name, unary_value, unary_value)? {
+            for (p, &v) in clique.iter().zip(&values) {
+                if p.name != unary_name && p.kind != DeclKind::Theorem && !self.m.is_prop(p.ty) {
+                    self.wf_mk_binary_unfold_eq(p, v, unary_name)?;
                 }
             }
         }
