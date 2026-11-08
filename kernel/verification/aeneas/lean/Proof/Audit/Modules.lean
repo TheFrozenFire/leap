@@ -743,6 +743,7 @@ import Proof.Nbe.InferConstBT
 import Proof.Nbe.InferConstMissBT
 import Proof.Nbe.InferConstPartsBT
 import Proof.Nbe.InferConstSupportBT
+import Proof.Nbe.InferLambdaFootprintBT
 import Proof.Nbe.InferLeavesBT
 import Proof.Nbe.InferLetBT
 import Proof.Nbe.InferLoopBT
