@@ -155,6 +155,140 @@ theorem RecordsOf.set {p : Program} {ms : Array ModuleRecord} (h : RecordsOf p m
       exact hs
     · rfl
 
+/-! ## Reachable modules -/
+
+/-- The module `k` is reachable from the module `m` of a program through module requests. -/
+inductive Reaches (p : Program) : Nat → Nat → Prop
+  | refl (m : Nat) : Reaches p m m
+  | step {m j k : Nat} {pm : ProgramModule} {r : String} : p.modules[m]? = some pm → r ∈ pm.module.requests →
+      pm.resolved.lookup r = some j → Reaches p j k → Reaches p m k
+
+/-- The requests of each module of a program cover those of its re-exports, as ParseModule
+computes them. -/
+def ReexportsRequested (p : Program) : Prop :=
+  ∀ (m : Nat) (pm : ProgramModule), p.modules[m]? = some pm →
+    (∀ e ∈ pm.module.indirectExports, e.moduleRequest ∈ pm.module.requests) ∧
+    ∀ r ∈ pm.module.starExports, r ∈ pm.module.requests
+
+theorem _root_.JS.Program.records_getElem? (p : Program) (m : Nat) :
+    p.records[m]? = (p.modules[m]?).map fun pm => { source := pm.module, loaded := pm.resolved } := by
+  simp [Program.records]
+
+theorem option_forIn_inv {α β : Type} (P : β → Prop) :
+    ∀ (l : List α) (f : α → β → Option (ForInStep β)) (b : β), P b →
+      (∀ a ∈ l, ∀ b, P b → ∀ r, f a b = some r → P (match r with | .done b' => b' | .yield b' => b')) →
+      ∀ r, forIn l b f = some r → P r
+  | [], f, b, hb, _, r, h => by
+    have : b = r := by simpa using h
+    subst this; exact hb
+  | a :: l, f, b, hb, hf, r, h => by
+    rw [List.forIn_cons] at h
+    cases ha : f a b with
+    | none => simp [ha] at h
+    | some x =>
+      have hx := hf a (by simp) b hb x ha
+      rw [ha] at h
+      cases x with
+      | done b' =>
+        have : b' = r := by simpa using h
+        subst this; exact hx
+      | yield b' =>
+        exact option_forIn_inv P l f b' hx (fun a' ha' => hf a' (by simp [ha'])) r (by simpa using h)
+
+/-- An export that resolves to a binding of the module `k` resolves through module requests. -/
+theorem resolveExportFrom_reaches {p : Program} (hp : ReexportsRequested p) :
+    ∀ bound m n set k y set', resolveExportFrom p.records bound m n set = some (.resolved (.binding k y), set') →
+      Reaches p m k
+  | 0, _, _, _, _, _, _, h => by simp [resolveExportFrom] at h
+  | bound + 1, m, n, set, k, y, set', h => by
+    simp only [resolveExportFrom] at h
+    split at h
+    · simp at h
+    cases hr : p.records[m]? with
+    | none => simp [hr] at h
+    | some r =>
+      rw [hr] at h
+      have hr' := hr
+      rw [p.records_getElem?] at hr'
+      obtain ⟨pm, hpm, rfl⟩ := Option.map_eq_some_iff.mp hr'
+      obtain ⟨hind, hstar⟩ := hp m pm hpm
+      dsimp only [bind, Option.bind] at h
+      have ihr := resolveExportFrom_reaches hp bound
+      split at h
+      · rename_i heq
+        simp only [pure, Option.some.injEq, Prod.mk.injEq, Resolution.resolved.injEq,
+          ResolvedBinding.binding.injEq] at h
+        obtain ⟨⟨rfl, rfl⟩, rfl⟩ := h
+        exact .refl m
+      · split at h
+        · rename_i e he
+          have hem := List.mem_of_find?_eq_some he
+          cases hj : pm.resolved.lookup e.moduleRequest with
+          | none => simp [ModuleRecord.importedModule?, hj] at h
+          | some j =>
+            simp only [ModuleRecord.importedModule?, hj] at h
+            split at h
+            · simp [pure] at h
+            · exact .step hpm (hind e hem) hj (ihr _ _ _ _ _ _ h)
+        · split at h
+          · simp [pure] at h
+          · split at h
+            · simp at h
+            · rename_i st hl
+              have hinv := option_forIn_inv (fun st : Option (Resolution × List (Nat × String)) × Option ResolvedBinding ×
+                  List (Nat × String) => (∀ x, st.1 = some x → x.1 = .ambiguous) ∧
+                    ∀ k' y', st.2.1 = some (.binding k' y') → Reaches p m k') pm.module.starExports _ _
+                ⟨fun _ h => (by cases h), fun _ _ h => (by cases h)⟩ (fun r hr st hst res hres => ?_) st hl
+              · simp only at h
+                split at h
+                · rename_i x hx
+                  have := hinv.1 x hx
+                  simp only [pure, Option.some.injEq] at h
+                  subst h
+                  cases this
+                · rename_i hx
+                  simp only [pure, Option.some.injEq, Prod.mk.injEq] at h
+                  obtain ⟨h1, _⟩ := h
+                  cases hb : st.2.1 with
+                  | none => rw [hb] at h1; cases h1
+                  | some b =>
+                    rw [hb] at h1
+                    simp only [Option.elim, Resolution.resolved.injEq] at h1
+                    subst h1
+                    exact hinv.2 k y hb
+              · cases hj : pm.resolved.lookup r with
+                | none => simp [ModuleRecord.importedModule?, hj] at hres
+                | some j =>
+                  simp only [ModuleRecord.importedModule?, hj, Option.bind_some] at hres
+                  cases hx : resolveExportFrom p.records bound j n st.2.2 with
+                  | none => simp [hx] at hres
+                  | some x =>
+                    simp only [hx, Option.bind_some] at hres
+                    obtain ⟨x₁, x₂⟩ := x
+                    simp only at hres
+                    split at hres
+                    · simp only [pure, Option.some.injEq] at hres
+                      subst hres
+                      exact ⟨fun z hz => by simp at hz; subst hz; rfl, hst.2⟩
+                    · simp only [pure, Option.some.injEq] at hres
+                      subst hres
+                      exact ⟨fun z hz => by simp at hz, hst.2⟩
+                    · rename_i b hb
+                      split at hres
+                      · simp only [pure, Option.some.injEq] at hres
+                        subst hres
+                        refine ⟨fun z hz => by simp at hz, fun k' y' hk => ?_⟩
+                        simp only [Option.some.injEq] at hk
+                        subst hk
+                        exact .step hpm (hstar r hr) hj (ihr _ _ _ _ _ _ hx)
+                      · split at hres
+                        · simp only [pure, Option.some.injEq] at hres
+                          subst hres
+                          exact ⟨fun z hz => by simp at hz; subst hz; rfl, hst.2⟩
+                        · simp only [pure, Option.some.injEq] at hres
+                          subst hres
+                          exact ⟨fun z hz => by simp at hz, hst.2⟩
+
 /-! ## Instantiating a module's scope -/
 
 /-- The bindings of a module's imports, uninitialized and immutable (CreateImportBinding). -/

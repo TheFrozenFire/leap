@@ -585,7 +585,8 @@ def _root_.JS.Program.importTy (p : Program) (D : List (List (String × VarTy)))
       | _ => none
 
 /-- The module `i` of a program whose modules declare `D` at top level, declaring `decls`, with the
-types of its local exports: its requests resolve to modules of the program, its imports are typed
+types of its local exports: its requests, those of its import and export declarations, resolve to
+modules of the program, its imports are typed
 from the declarations they resolve to (`Program.importTy`), its re-exports resolve, it has no
 top-level `await`, and its top level is a scope in the library context with its imports, which
 completes normally. -/
@@ -593,6 +594,8 @@ inductive HasModule (p : Program) (D : List (List (String × VarTy))) (i : Nat) 
     List (String × VarTy) → List (String × Ty) → Prop
   | mk : p.modules[i]? = some pm → m = pm.module →
       (∀ r ∈ m.requests, ∃ j, pm.resolved.lookup r = some j ∧ j < p.modules.length) →
+      (∀ ie ∈ m.imports, ie.moduleRequest ∈ m.requests) →
+      (∀ e ∈ m.indirectExports, e.moduleRequest ∈ m.requests) → (∀ r ∈ m.starExports, r ∈ m.requests) →
       m.imports.mapM (fun ie => (p.importTy D pm ie).map (ie.localName, ·)) = some imps →
       m.indirectExports.all (fun e => p.resolveExport i e.exportName matches some (.resolved _)) = true →
       Stmt.listSuspends m.body = false →

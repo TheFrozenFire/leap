@@ -1222,6 +1222,10 @@ def checkModule (p : Program) (D : List (List (String × VarTy))) (i : Nat) (pm 
     cases hj : pm.resolved.lookup r with
     | none => rw [hj] at this; cases this
     | some j => rw [hj] at this; exact ⟨j, rfl, by simpa using this⟩
+  let ⟨hci⟩ ← body (need (∀ ie ∈ m.imports, ie.moduleRequest ∈ m.requests) [] "internal: an import's request is missing")
+  let ⟨hce⟩ ← body (need (∀ e ∈ m.indirectExports, e.moduleRequest ∈ m.requests) []
+    "internal: a re-export's request is missing")
+  let ⟨hcs⟩ ← body (need (∀ r ∈ m.starExports, r ∈ m.requests) [] "internal: a re-export's request is missing")
   match himps : m.imports.mapM (fun ie => (p.importTy D pm ie).map (ie.localName, ·)) with
   | none =>
     let ie := (m.imports.find? fun ie => (p.importTy D pm ie).isNone).getD default
@@ -1246,7 +1250,7 @@ def checkModule (p : Program) (D : List (List (String × VarTy))) (i : Nat) (pm 
   let ⟨hJ⟩ ← body (need (J.isEmpty = true) [] "a jump out of the module body")
   let ⟨he⟩ ← body (need (m.exports.all (fun (_, l) => (decls.lookup l).isSome) = true) [] "an export of an undeclared name")
   let ⟨hn⟩ ← body (need (m.exports.map (·.1)).Nodup [] "an export name used twice")
-  pure ⟨_, .mk hpm rfl hreq himps hx hw h1 h2 h3 h4 rfl hf (List.isEmpty_iff.mp hJ ▸ hb) rfl he hn⟩
+  pure ⟨_, .mk hpm rfl hreq hci hce hcs himps hx hw h1 h2 h3 h4 rfl hf (List.isEmpty_iff.mp hJ ▸ hb) rfl he hn⟩
 
 /-- The rank of each module of a program: one more than the highest rank of the modules it
 requests, after as many rounds as there are modules, which is exact when the import graph is

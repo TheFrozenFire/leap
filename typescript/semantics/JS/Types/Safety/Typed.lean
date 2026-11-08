@@ -126,7 +126,7 @@ theorem HasModule.fragment {p : Program} {D : List (List (String × VarTy))} {i 
     (h : HasModule p D i decls sig) (hpm : p.modules[i]? = some pm) :
     Stmt.listInFragment pm.module.body = true := by
   cases h with
-  | mk hpm' hm _ _ _ _ _ _ _ _ _ _ hbody =>
+  | mk hpm' hm _ _ _ _ _ _ _ _ _ _ _ _ _ hbody =>
     rw [hpm] at hpm'
     cases hpm'
     subst hm
