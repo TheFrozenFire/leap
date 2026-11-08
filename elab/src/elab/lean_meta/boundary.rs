@@ -554,7 +554,9 @@ fn eval_tactic<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let stx = super::syntax::of_lean(&mut rt.host, a[0] as O);
     // `Tactic.State` has one field, so its reference holds the goal list itself.
     let mut goals = super::goals_of(&mut rt.host, unsafe { *cell_val(ts_ref) })?;
+    let outer = rt.host.core_state.replace(a[8] as O);
     let r = rt.host.elab().eval_tactic(&stx, &mut goals);
+    rt.host.core_state = outer;
     if rt.trace_frames
         && let Err(e) = &r
     {
@@ -590,7 +592,9 @@ fn elab_term<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let old = enter(rt, meta_ctx, ms_ref)?;
     let stx = super::syntax::of_lean(&mut rt.host, a[0] as O);
     let expected = if is_scalar(a[1] as O) { None } else { Some(to_expr(&mut rt.host, unsafe { ctor_get(a[1] as O, 0) })?) };
+    let outer = rt.host.core_state.replace(a[9] as O);
     let r = rt.host.elab().elab_term(&stx, expected, a[2] != 0, a[3] != 0);
+    rt.host.core_state = outer;
     leave(rt, ms_ref, old, r.as_ref().ok().copied().as_slice())?;
     match r {
         Ok(e) => ok(expr(&mut rt.host, e)),
@@ -607,7 +611,9 @@ fn postpone(b: u64) -> crate::elab::Postpone {
 // `synthesizeSyntheticMVars (postpone) (ignoreStuckTC)` and its contexts: the native synthesis loop.
 fn synthesize<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let old = enter(rt, a[4] as O, a[5] as O)?;
+    let outer = rt.host.core_state.replace(a[7] as O);
     let r = rt.host.elab().synthesize(postpone(a[0]));
+    rt.host.core_state = outer;
     leave(rt, a[5] as O, old, &[])?;
     match r {
         Ok(()) => ok(bx(0)),
