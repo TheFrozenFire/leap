@@ -5,7 +5,7 @@ open JS.Verify.Lib
 /-!
 # Insertion sort
 
-`sort.ts` imports `insert` from `insert.ts`, which `Sorting.Insert` verifies, and `isSorted` for its contract. `verify_ts` generates the model of `sort`, which calls `insert`'s model, its link, which uses `insert`'s link theorem for the call of the imported binding, and the obligations of its contract, whose generated proofs use `insert_spec`. The residual obligations are proved here by their generated names: the permutation and sortedness of `sort`, and `insert`'s capacity at its call in `sort`, which follows from the permutation.
+`sort.ts` imports `insert` from `insert.ts`, which `Sorting.Insert` verifies, and `isSorted` for its contract. `verify_ts` generates the model of `sort`, which calls `insert`'s model, its link, which uses `insert`'s link theorem for the call of the imported binding, and the obligations of its contract, whose generated proofs use `insert_spec`. The residual obligations are proved here by their generated names: the sortedness of `sort`, and `insert`'s capacity at its call in `sort`, which follows from the permutation.
 -/
 
 namespace Sorting.Insertion
@@ -17,7 +17,7 @@ verify_ts "../sorting/sort.ts"
 theorem sort.insert_1.requires := by
   intro s hs x2 hx2 x3 hx3
   simp only [sort.at_3, ts_model] at *
-  ts_exec [ih_sort]
+  ts_exec []
   have hlt := ‹sort.measure _ < sort.measure _›
   rw [← hs] at hx3 hlt
   obtain ⟨r, hr, hp⟩ := ih_sort _ (by simp; omega) hlt
@@ -27,17 +27,6 @@ theorem sort.insert_1.requires := by
   simp [sort.measure] at this hlt
   omega
 
-theorem sort.ensures_1 := by
-  intro r hr
-  unfold sort at hr; simp only [ts_model, sort.body] at *
-  ts_exec [ih_sort, insert_spec]
-  · simp_all
-  · have h0 : xs.size ≠ 0 := by omega
-    rw [toList_head_tail h0]
-    have hp := ‹List.Perm _ (#[xs[0]] ++ _).toList›
-    simp only [Array.toList_append, List.singleton_append] at hp
-    exact hp.trans (List.Perm.cons _ ‹List.Perm _ (xs.extract 1 xs.size).toList›)
-
 theorem sort.ensures_2 := by
   intro r hr hn
   rw [isSorted_sorted]
@@ -45,7 +34,7 @@ theorem sort.ensures_2 := by
   unfold sort at hr; simp only [ts_model, sort.body] at *
   ts_exec [ih_sort, insert_spec]
   · exact sorted_of_size_le_one (by simp)
-  · rename_i h0 r₁ _ hp₁ hs₁ _ _ _ hs
+  · rename_i h0 r₁ hp₁ hs₁ _ _ hs
     have h0 : xs.size ≠ 0 := by omega
     have htail : NoNaN (xs.extract 1 xs.size) := fun b hb => hn b (mem_tail h0 hb)
     rw [← isSorted_sorted]

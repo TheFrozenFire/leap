@@ -161,7 +161,7 @@ theorem run_hasProperty {o : Obj} {r : Option Property} (ho : s.obj? l = some o)
   simp only [run_bind, run_getObj ho]
   cases hc : o.kind <;> first
     | exact absurd hc (hk _ _)
-    | simp [run_bind, run_map, run_findProperty h]
+    | simp [run_findProperty h]
 
 /-- [[Set]] of an object other than a module namespace object: OrdinarySet. -/
 theorem run_objSet_nonNamespace {o : Obj} {call : CallFn} {v r : Value} (ho : s.obj? l = some o)
