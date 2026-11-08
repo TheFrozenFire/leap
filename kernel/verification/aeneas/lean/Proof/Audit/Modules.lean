@@ -678,6 +678,7 @@ import Proof.Nbe.ConvLoop
 import Proof.Nbe.Conversion
 import Proof.Nbe.ConversionActions
 import Proof.Nbe.ConversionEffects
+import Proof.Nbe.ConversionFootprint
 import Proof.Nbe.CoreApplications
 import Proof.Nbe.CoreFootprints
 import Proof.Nbe.CoreOrder
