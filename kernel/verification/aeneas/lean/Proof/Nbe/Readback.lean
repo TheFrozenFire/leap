@@ -1,10 +1,8 @@
-import Proof.Nbe.Contracts
+import Proof.Nbe.Cache
 
 open Aeneas Aeneas.Std Kernel.Proof.Spec
 
-namespace Kernel.Proof.Inductive
-
-open Nbe
+namespace Kernel.Proof.Nbe
 
 /-- A read-back phase may append expression nodes and term-universe levels. Declaration lookup, known constants and the native gate retain exactly their meanings. -/
 structure TermsWorldExtends (before after : World) (source target : term.Terms)
@@ -83,4 +81,4 @@ inductive SpineReadback (W : World) (t : term.Terms) (environment : env.Environm
 
 end
 
-end Kernel.Proof.Inductive
+end Kernel.Proof.Nbe

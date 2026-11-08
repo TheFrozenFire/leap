@@ -6,7 +6,7 @@ namespace Kernel.Proof.Nbe
 
 /-- The optional safety and universe-argument check for a constant. -/
 noncomputable def inferConstGuardBT (self2 : nbe.Engine) (check1 : Bool) (n1 : Std.U32) (levels1 : nbe.List) :
-    Result (Sum nbe.Engine (core.result.Result nbe.V error_ast.Error × nbe.Engine)) :=
+    Result (Sum nbe.Engine (core.result.Result nbe.V nbe.Failure × nbe.Engine)) :=
       if check1
       then
         do
@@ -19,8 +19,8 @@ noncomputable def inferConstGuardBT (self2 : nbe.Engine) (check1 : Bool) (n1 : S
 
 /-- The guarded insertion of a constant-inference cache entry for base terms. -/
 noncomputable def inferConstFinishBT (self4 : nbe.Engine) (check1 : Bool) (e : Std.U32)
-    (key : Std.U64) (val : nbe.V) (levels1 : nbe.List) (r : core.result.Result nbe.V error_ast.Error) :
-    Result (core.result.Result nbe.V error_ast.Error × nbe.Engine) := do
+    (key : Std.U64) (val : nbe.V) (levels1 : nbe.List) (r : core.result.Result nbe.V nbe.Failure) :
+    Result (core.result.Result nbe.V nbe.Failure × nbe.Engine) := do
         let i1 ← lift (UScalar.cast .Usize e)
         let s1 ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref self4.t
         let i2 ← verified_arena.Arena.base_len s1.nodes
@@ -48,10 +48,10 @@ noncomputable def inferConstFinishBT (self4 : nbe.Engine) (check1 : Bool) (e : S
 /-- The constant-inference cache-miss path. -/
 noncomputable def inferConstMissBT (fs : Proof.Core.Functions) (self : nbe.Engine) (check1 : Bool)
     (env1 : nbe.EnvId) (e n1 : Std.U32) (key : Std.U64) :
-    Result (core.result.Result nbe.V error_ast.Error × nbe.Engine) := do
+    Result (core.result.Result nbe.V nbe.Failure × nbe.Engine) := do
     let (levels, self1) ← nbe.Engine.const_levels self e
     let (levels1, self2) ← nbe.Engine.subst_list self1 env1 levels
-    let s : _root_.Sum _ ((core.result.Result nbe.V error_ast.Error) × _) ←
+    let s : _root_.Sum _ ((core.result.Result nbe.V nbe.Failure) × _) ←
       inferConstGuardBT self2 check1 n1 levels1
     match s with
     | Sum.inl self3 =>
@@ -65,7 +65,7 @@ noncomputable def inferConstMissBT (fs : Proof.Core.Functions) (self : nbe.Engin
 /-- The constant-inference cache-hit path, including scope revalidation. -/
 noncomputable def inferConstHitBT (self : nbe.Engine) (check1 : Bool) (n1 : Std.U32)
     (key : Std.U64) (t : nbe.V × nbe.List × Std.U32) :
-    Result (core.result.Result nbe.V error_ast.Error × nbe.Engine) := do
+    Result (core.result.Result nbe.V nbe.Failure × nbe.Engine) := do
     let (t1, levels, checked) := t
     if check1
     then

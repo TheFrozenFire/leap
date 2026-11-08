@@ -17,7 +17,7 @@ def NeedsBR.RuleSyntaxSpec (W : World) (names : verified_arena.Arena env.NameKey
 noncomputable def iotaRuleChoice (fs : Proof.Core.Functions) (self : nbe.Engine)
     (n : U32) (levels : nbe.List) (rule : env.Rule) :
     Result (Sum (nbe.Engine × nbe.V)
-      (core.result.Result (Option nbe.V) error_ast.Error × nbe.Engine)) := do
+      (core.result.Result (Option nbe.V) nbe.Failure × nbe.Engine)) := do
   let cached ← std.collections.hash.map.HashMap.get
     (TupleVUT.Insts.CoreCmpEq core.cmp.EqU32 core.cmp.EqU32 core.cmp.EqU32)
     (TupleTBC.Insts.CoreHashHash U32.Insts.CoreHashHash U32.Insts.CoreHashHash U32.Insts.CoreHashHash)

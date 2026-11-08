@@ -10,7 +10,7 @@ set_option maxHeartbeats 3000000
 
 /-- A continuation's engine postcondition composes with preceding store growth. -/
 theorem EnginePost.prepend {W names G Δ self en G1 Δ1} {α : Type}
-    {out : core.result.Result α error_ast.Error × nbe.Engine}
+    {out : core.result.Result α nbe.Failure × nbe.Engine}
     {Q : Ctx → Ghost → Rd → α → Prop}
     (hg : GhostExtends G G1 (Rd.ofEngine names self)) (hf : FrameGrows Δ Δ1)
     (hs : StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names en))
@@ -56,7 +56,7 @@ theorem Ghost.reversePair_refines {G : Ghost} {Δ : Ctx} {x y : nbe.V}
 
 /-- The final cold-conversion phase tries structure eta in each direction and unit types. -/
 noncomputable def coldFallback (fs : Proof.Core.Functions) (self : nbe.Engine) (x y : nbe.V) :
-    Result (core.result.Result nbe.Step error_ast.Error × nbe.Engine) := do
+    Result (core.result.Result nbe.Step nbe.Failure × nbe.Engine) := do
   let (r1, self2) ← Proof.Core.conv_structure_eta fs self x y
   match r1 with
   | .Ok val1 =>

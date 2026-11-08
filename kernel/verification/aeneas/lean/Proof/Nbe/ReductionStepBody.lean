@@ -15,7 +15,7 @@ theorem Inv.control {W G Δ names} {self : nbe.Engine} (h : Inv W G Δ names sel
   current := h.current
   scope := h.scope
   world := ⟨h.world.nameKeys, h.world.terms, h.world.levels, h.world.decls, h.world.installer,
-    h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors⟩
+    h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment⟩
   store := h.store
   cache := h.cache
   handles := h.handles
@@ -26,7 +26,7 @@ theorem Inv.control {W G Δ names} {self : nbe.Engine} (h : Inv W G Δ names sel
 /-- The recursion guard preserves the step callback's specification on success and Rust error. -/
 theorem guarded_step_spec (W : World) (names : verified_arena.Arena env.NameKey)
     (inst : core.ops.function.FnOnce nbe.Engine.step.closure nbe.Engine
-      (core.result.Result (Option nbe.V) error_ast.Error × nbe.Engine))
+      (core.result.Result (Option nbe.V) nbe.Failure × nbe.Engine))
     (hc : StepClosureContract W names inst.call_once) :
     StepClosureContract W names (fun c self => nbe.Engine.guarded inst self c) := by
   intro head sp v self out h G Δ a hinv hv ha hb hu
@@ -35,6 +35,7 @@ theorem guarded_step_spec (W : World) (names : verified_arena.Arena env.NameKey)
   split at h
   · obtain ⟨depth', _, h⟩ := bind_eq_ok h
     obtain ⟨message, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
     exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ,
       hinv.control self.probe self.aborted depth', StoreExtends.refl _, fun _ hv => by cases hv⟩
@@ -90,6 +91,7 @@ theorem step_body (W : World) (names : verified_arena.Arena env.NameKey)
         simp only [hp] at hchoice
         split at hchoice
         · obtain ⟨message, _, hchoice⟩ := bind_eq_ok hchoice
+          obtain ⟨_, -, hchoice⟩ := bind_eq_ok hchoice
           cases Result.ok_injective hchoice
           exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ,
             hinv.control (some left) true self.depth, StoreExtends.refl _, fun _ hv => by cases hv⟩
@@ -106,7 +108,7 @@ theorem step_body (W : World) (names : verified_arena.Arena env.NameKey)
       have hv : (Rd.ofEngine names self).slotVal v = some (.Neutral _ _) := hx.trans (congrArg some hval)
       obtain ⟨G1, Δ1, hg1, hfg1, hinv1, hx1, hq1⟩ :=
         guarded_step_spec W names
-          { call_once := Proof.Core.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultOptionVError.call_once fs }
+          { call_once := Proof.Core.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultOptionVFailure.call_once fs }
           ih.step_closure_call_once _ _ v { self with probe := probe } _ hguard G Δ a
           (hinv.control probe self.aborted self.depth) hv ha hb hu
       cases r with

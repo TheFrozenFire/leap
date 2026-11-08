@@ -14,7 +14,7 @@ theorem telescope_signature_closure_body (W : World)
     (ih : CoreSpec W names fs) :
     Contract.telescope_signature_closure_call_once W names (Proof.Core.body fs) := by
   intro p k self x out h G Δ P a hi hp hx hbP hba hup hux
-  dsimp only [Proof.Core.telescope_signature.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultSignatureError.call_once, Proof.Core.body] at h
+  dsimp only [Proof.Core.telescope_signature.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultSignatureFailure.call_once, Proof.Core.body] at h
   obtain ⟨⟨r, en1⟩, hc, h⟩ := bind_eq_ok h
   obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ :=
     ih.instantiate self p x _ hc G Δ P a hi hp hx hbP hba hup hux

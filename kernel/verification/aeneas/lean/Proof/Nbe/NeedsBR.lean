@@ -20,7 +20,7 @@ def ApplyElimsSpec (W : World) (names : verified_arena.Arena env.NameKey)
 def BinderBoolContract (W : World) (names : verified_arena.Arena env.NameKey)
     (rel : Ctx → CVal → CVal → Prop)
     (f : nbe.V → (nbe.Engine × nbe.V) →
-      Result (core.result.Result Bool error_ast.Error × nbe.Engine)) : Prop :=
+      Result (core.result.Result Bool nbe.Failure × nbe.Engine)) : Prop :=
   ∀ P self x out, f P (self, x) = ok out →
     ∀ G Δ a b, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) P a →
       ReadsVal (Rd.ofEngine names self) x b → a.Below Δ.depth → b.Below Δ.depth →
@@ -32,7 +32,7 @@ def BinderBoolContract (W : World) (names : verified_arena.Arena env.NameKey)
 This is the allocation helper obligation used by Reduction's binder test. -/
 def UnderBoolSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
   ∀ (inst : core.ops.function.FnOnce nbe.V (nbe.Engine × nbe.V)
-      (core.result.Result Bool error_ast.Error × nbe.Engine))
+      (core.result.Result Bool nbe.Failure × nbe.Engine))
     (rel : Ctx → CVal → CVal → Prop), BinderBoolContract W names rel inst.call_once →
     ∀ self dom P out, nbe.Engine.under inst self dom P = ok out →
     ∀ G Δ a D, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) P a →
