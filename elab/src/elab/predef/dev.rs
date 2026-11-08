@@ -59,38 +59,44 @@ pub fn lines(m: &mut Meta, out: &str) {
     use std::io::Write;
     let mut names: Vec<Name> = m.info.structural_rec.keys().copied().collect();
     names.sort_by_key(|&n| m.st.names.display(n));
+    let mut sunfolds: rustc_hash::FxHashMap<Name, Expr> = Default::default();
+    for &n in &names {
+        let su = m.st.names.str(n, "_sunfold");
+        if let Some(v) = m.env.get(su).and_then(|c| c.value()) {
+            sunfolds.insert(n, v);
+        }
+    }
     let mut w = std::io::BufWriter::new(std::fs::File::create(out).expect("out"));
     let mut count = 0;
     for n in names {
         let su = m.st.names.str(n, "_sunfold");
         let f = m.st.names.str(n, "_f");
         let Some(v) = m.env.get(su).and_then(|c| c.value()) else { continue };
-        // Mutual recursion: the value mentions another structurally recursive constant.
-        let mut others = false;
-        let mut stack = vec![v];
-        let mut seen = rustc_hash::FxHashSet::default();
-        while let Some(e) = stack.pop() {
-            if !seen.insert(e) {
-                continue;
-            }
-            match m.st.get(e) {
-                E::Const(c, _) => others |= c != n && m.info.structural_rec.contains_key(&c) && m.env.get(m.st.names.str(c, "_sunfold")).is_some(),
-                E::App(a, b) => stack.extend([a, b]),
-                E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => stack.extend([t, b]),
-                E::Let(_, t, x, b, _) => stack.extend([t, x, b]),
-                E::Proj(_, _, x) | E::MData(_, x) => stack.push(x),
-                _ => {}
-            }
-        }
-        if others {
+        // A mutual block appears once, under its first member.
+        let group = structural_group(n, &mut |c| sunfolds.get(&c).copied(), &m.st);
+        if group.iter().any(|&g| m.st.names.display(g) < m.st.names.display(n)) {
             continue;
         }
-        let ty = m.env.get(n).map(|c| c.ty).unwrap();
-        let mut aux = deps_under(m, n, &[ty, v]);
-        if m.env.get(f).is_some() {
-            aux.push(f);
+        let mut aux = Vec::new();
+        for &g in &group {
+            let ty = m.env.get(g).map(|c| c.ty).unwrap();
+            let gsu = m.st.names.str(g, "_sunfold");
+            let gv = m.env.get(gsu).and_then(|c| c.value()).unwrap();
+            if g != n {
+                aux.push(g);
+            }
+            for d in deps_under(m, g, &[ty, gv]) {
+                if !aux.contains(&d) {
+                    aux.push(d);
+                }
+            }
+            let gf = m.st.names.str(g, "_f");
+            if m.env.get(gf).is_some() {
+                aux.push(gf);
+            }
+            aux.push(gsu);
         }
-        aux.push(su);
+        let _ = (f, v);
         let aux: Vec<serde_json::Value> = aux.iter().map(|&a| crate::run::name_json(&m.st.names, a)).collect();
         let line = serde_json::json!({
             "module": "dev",
@@ -171,7 +177,8 @@ impl<C: Core> Elab<C> {
         self.m.set_hidden(&[]);
         let read = self.dev_read(target);
         self.m.set_hidden(hidden);
-        let (p, consts, measure) = read?;
+        let (preds, consts, measure) = read?;
+        let p = preds[0].clone();
         self.copy_aux(consts)?;
         match measure {
             Some(m) => {
@@ -201,13 +208,13 @@ impl<C: Core> Elab<C> {
                 self.dev_report(target, aux0, &d);
                 Ok(d)
             }
-            None => self.add_pre_definitions_dev(p),
+            None => self.add_pre_definitions_dev(preds),
         }
     }
 
     /// The stock pre-definition of `target`, the constants under it that it mentions, and for well-founded
     /// recursion its termination measure.
-    fn dev_read(&mut self, target: Name) -> R<(PreDef, Vec<crate::env::Const>, Option<TerminationMeasure>)> {
+    fn dev_read(&mut self, target: Name) -> R<(Vec<PreDef>, Vec<crate::env::Const>, Option<TerminationMeasure>)> {
         let Some(f) = self.m.find(target).cloned() else { return err("no target") };
         let mk = |value: Expr, partial: bool, num_section_vars: usize| PreDef {
             ref_: Syntax::missing(),
@@ -229,7 +236,7 @@ impl<C: Core> Elab<C> {
                 _ => None,
             });
             let deps = deps_under_find(self, target, &[f.ty]);
-            return Ok((mk(value, true, 0), deps, None));
+            return Ok((vec![mk(value, true, 0)], deps, None));
         }
         if self.m.info().wf_rec.contains(&target) {
             let ed = self.m.st().names.str(target, "eq_def");
@@ -245,13 +252,65 @@ impl<C: Core> Elab<C> {
             let consts = deps_under_find(self, target, &[f.ty, value]);
             let (value, consts, nsv) = self.dev_inline_proofs(target, value, consts);
             let measure = self.dev_wf_measure(target, &f)?;
-            return Ok((mk(value, false, nsv), consts, Some(measure)));
+            return Ok((vec![mk(value, false, nsv)], consts, Some(measure)));
         }
-        let su = self.m.st().names.str(target, "_sunfold");
-        let Some(Kind::Def { value, .. }) = self.m.find(su).map(|c| c.kind.clone()) else { return err("no _sunfold") };
-        let consts = deps_under_find(self, target, &[f.ty, value]);
-        let (value, consts, nsv) = self.dev_inline_proofs(target, value, consts);
-        Ok((mk(value, false, nsv), consts, None))
+        // Structural recursion, with the other members of a mutual block in the order of their functionals in
+        // the target's `.brecOn`.
+        let mut sunfold = |me: &mut Self, c: Name| -> Option<Expr> {
+            if !me.m.info().structural_rec.contains_key(&c) {
+                return None;
+            }
+            let su = me.m.st().names.str(c, "_sunfold");
+            me.m.find(su).and_then(|k| k.value())
+        };
+        let mut sus: rustc_hash::FxHashMap<Name, Expr> = Default::default();
+        let mut todo = vec![target];
+        while let Some(c) = todo.pop() {
+            if sus.contains_key(&c) {
+                continue;
+            }
+            let Some(v) = sunfold(self, c) else { continue };
+            sus.insert(c, v);
+            let st = self.m.st_ref();
+            let mut stack = vec![v];
+            let mut seen = rustc_hash::FxHashSet::default();
+            while let Some(e) = stack.pop() {
+                if !seen.insert(e) {
+                    continue;
+                }
+                match st.get(e) {
+                    E::Const(k, _) => todo.push(k),
+                    E::App(x, y) => stack.extend([x, y]),
+                    E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => stack.extend([t, b]),
+                    E::Let(_, t, x, b, _) => stack.extend([t, x, b]),
+                    E::Proj(_, _, x) | E::MData(_, x) => stack.push(x),
+                    _ => {}
+                }
+            }
+        }
+        let mut group = structural_group(target, &mut |c| sus.get(&c).copied(), self.m.st_ref());
+        if group.len() > 1 {
+            let fs: Vec<Name> = group.iter().map(|&g| self.m.st().names.str(g, "_f")).collect();
+            let order = self.used_among(f.value().ok_or_else(|| crate::meta::Ex::Error("target without value".into()))?, &fs);
+            let mut keyed: Vec<(usize, Name)> = group.iter().zip(&fs).map(|(&g, gf)| (order.iter().position(|o| o == gf).unwrap_or(usize::MAX), g)).collect();
+            keyed.sort_by_key(|&(k, _)| k);
+            group = keyed.into_iter().map(|(_, g)| g).collect();
+        }
+        let mut preds = Vec::new();
+        let mut all_consts: Vec<crate::env::Const> = Vec::new();
+        for &g in &group {
+            let Some(gc) = self.m.find(g).cloned() else { return err("no group member") };
+            let value = sus[&g];
+            let consts = deps_under_find(self, g, &[gc.ty, value]);
+            let (value, consts, nsv) = self.dev_inline_proofs(g, value, consts);
+            for c in consts {
+                if !all_consts.iter().any(|k| k.name == c.name) {
+                    all_consts.push(c);
+                }
+            }
+            preds.push(PreDef { name: g, lparams: gc.lparams.clone(), ty: gc.ty, ..mk(value, false, nsv) });
+        }
+        Ok((preds, all_consts, None))
     }
 
     /// Stock's abstracted proofs back inline: the pre-definition before `abstractNestedProofs`. A proof that takes
@@ -409,10 +468,10 @@ impl<C: Core> Elab<C> {
 
     /// `add_pre_definitions` on one pre-definition, reporting where the constants made differ from stock's beyond
     /// binder names.
-    fn add_pre_definitions_dev(&mut self, p: PreDef) -> R<Elaborated> {
-        let target = p.name;
+    fn add_pre_definitions_dev(&mut self, preds: Vec<PreDef>) -> R<Elaborated> {
+        let target = self.decl_name;
         let aux0 = self.aux_decls.len();
-        let d = self.add_pre_definitions(vec![p])?;
+        let d = self.add_pre_definitions(preds)?;
         self.dev_report(target, aux0, &d);
         Ok(d)
     }
@@ -502,3 +561,63 @@ fn first_diff(st: &crate::env::Store, a: Expr, b: Expr) -> (Expr, Expr) {
     }
     (a, b)
 }
+
+/// The members of `n`'s block of mutual structural recursion: the constants on a cycle with `n` of the "its
+/// `_sunfold` mentions" relation, `sunfold` giving each structurally recursive constant's value.
+fn structural_group(n: Name, sunfold: &mut dyn FnMut(Name) -> Option<Expr>, st: &crate::env::Store) -> Vec<Name> {
+    let mut succ: rustc_hash::FxHashMap<Name, Vec<Name>> = Default::default();
+    let mut todo = vec![n];
+    while let Some(a) = todo.pop() {
+        if succ.contains_key(&a) {
+            continue;
+        }
+        let Some(v) = sunfold(a) else {
+            succ.insert(a, Vec::new());
+            continue;
+        };
+        let mut out = Vec::new();
+        let mut stack = vec![v];
+        let mut seen = rustc_hash::FxHashSet::default();
+        while let Some(e) = stack.pop() {
+            if !seen.insert(e) {
+                continue;
+            }
+            match st.get(e) {
+                E::Const(c, _) if c != a && !out.contains(&c) => out.push(c),
+                E::App(x, y) => stack.extend([x, y]),
+                E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => stack.extend([t, b]),
+                E::Let(_, t, x, b, _) => stack.extend([t, x, b]),
+                E::Proj(_, _, x) | E::MData(_, x) => stack.push(x),
+                _ => {}
+            }
+        }
+        let out: Vec<Name> = out.into_iter().filter(|&c| sunfold(c).is_some()).collect();
+        todo.extend(out.iter().copied());
+        succ.insert(a, out);
+    }
+    // Those reachable from `n` that reach `n`.
+    let reaches_n = |start: Name| {
+        let mut seen = vec![start];
+        let mut todo = vec![start];
+        while let Some(a) = todo.pop() {
+            for &b in succ.get(&a).map(|v| v.as_slice()).unwrap_or(&[]) {
+                if b == n {
+                    return true;
+                }
+                if !seen.contains(&b) {
+                    seen.push(b);
+                    todo.push(b);
+                }
+            }
+        }
+        false
+    };
+    let mut group = vec![n];
+    for &c in succ.keys() {
+        if c != n && reaches_n(c) {
+            group.push(c);
+        }
+    }
+    group
+}
+
