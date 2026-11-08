@@ -10,7 +10,7 @@ use super::Elab;
 use crate::syntax::Syntax;
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
-use crate::level::Level;
+use crate::level::{Level, Levels};
 use crate::meta::discr::Trie;
 use crate::meta::{R, Transparency as T, err};
 use crate::name::Name;
@@ -89,7 +89,9 @@ pub enum LocalProof {
     ConstPre(Name, u32, bool),
     /// The equation theorem `f.eq_1 : ∀ xs, f xs = body` of a non-recursive definition.
     Eqn1(Name),
-    Term(Expr),
+    /// A term over the universe parameters given (`SimpTheorem.levelParams`), instantiated with fresh
+    /// universe levels at each use.
+    Term(Expr, Levels),
 }
 
 /// A theorem given to `simp` as an argument or hypothesis.
@@ -653,7 +655,7 @@ impl<C: Core> Elab<C> {
         let thm = self.const_fresh(t.name);
         let ty = self.m.infer(thm)?;
         let n = self.expected_num_args(ty).0;
-        let (xs, bis, ty) = self.meta_telescope(ty, n);
+        let (xs, _, ty) = self.meta_telescope(ty, n);
         if t.hyps.iter().any(|&i| i as usize >= xs.len()) {
             return Ok(None);
         }
@@ -685,7 +687,7 @@ impl<C: Core> Elab<C> {
                 Err(_) => return Ok(None),
             }
         }
-        if !modified || !self.synthesize_args(ctx, &xs, &bis)? {
+        if !modified || !self.synthesize_args(ctx, &xs)? {
             return Ok(None);
         }
         let e_new = self.m.instantiate_mvars(rhs);
@@ -1507,7 +1509,7 @@ impl<C: Core> Elab<C> {
             _ => None,
         };
         let raw = raw.and_then(|(t, ps, us)| self.binders_over_inductive(t).map(|n| (t, ps, us, n)));
-        let (ms, bis, ty) = match raw {
+        let (ms, _, ty) = match raw {
             Some((t, ps, us, n)) => {
                 let us: Vec<Level> = self.m.st_ref().lv.list_get(us).to_vec();
                 self.meta_telescope_lparams(t, n, &ps, &us)
@@ -1530,7 +1532,7 @@ impl<C: Core> Elab<C> {
             self.simp_last_unify_failed = true;
             return Ok(None);
         }
-        let args_ok = self.synthesize_args(ctx, &ms, &bis)?;
+        let args_ok = self.synthesize_args(ctx, &ms)?;
         // Discharging may have run simp again, which sets the flag for its own theorems.
         self.simp_last_unify_failed = false;
         if !args_ok {
@@ -1573,7 +1575,18 @@ impl<C: Core> Elab<C> {
 
     pub(super) fn local_proof(&mut self, p: LocalProof) -> R<Expr> {
         Ok(match p {
-            LocalProof::Term(e) => e,
+            LocalProof::Term(e, ps) => {
+                let ps: Vec<Name> = self.m.st_ref().lv.list_get(ps).iter().map(|&p| match self.m.st_ref().lv.get(p) {
+                    crate::level::LNode::Param(n) => n,
+                    _ => unreachable!("a local theorem's universe parameters are parameters"),
+                }).collect();
+                if ps.is_empty() {
+                    e
+                } else {
+                    let us: Vec<Level> = ps.iter().map(|_| self.m.new_lmvar()).collect();
+                    self.m.st().instantiate_lparams(e, &ps, &us)
+                }
+            }
             LocalProof::Const(c) => self.const_fresh_levels(c),
             LocalProof::ConstPre(c, i, inv) => {
                 let e = self.const_fresh_levels(c);
@@ -1719,16 +1732,12 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `synthesizeArgs`: instances synthesized, propositions discharged.
-    fn synthesize_args(&mut self, ctx: &mut SimpCtx, ms: &[Expr], bis: &[BI]) -> R<bool> {
-        for (i, &x) in ms.iter().enumerate() {
+    fn synthesize_args(&mut self, ctx: &mut SimpCtx, ms: &[Expr]) -> R<bool> {
+        // With `tactic.skipAssignedInstances` (its default), an instance argument that unification assigned is
+        // kept rather than synthesized again.
+        for &x in ms {
             let ty = self.m.infer(x)?;
             let ty = self.m.instantiate_mvars(ty);
-            if bis[i] == BI::Inst {
-                if !self.synth_arg(x, ty)? {
-                    return Ok(false);
-                }
-                continue;
-            }
             let xi = self.m.instantiate_mvars(x);
             if matches!(self.m.st_ref().get(xi), E::MVar(_)) {
                 if self.m.is_class(ty).is_some() && self.synth_arg(x, ty)? {
@@ -2391,8 +2400,8 @@ impl<C: Core> Elab<C> {
             // `elabSimpTheorem`, `synthesizeSyntheticMVars (postpone := .no) (ignoreStuckTC := true)`).
             let e = self.with_synthesize_as(super::Postpone::Partial, |el| el.elab_term(&term, None, true, true))?;
             let e = self.m.instantiate_mvars(e);
-            let e = self.abstract_term_mvars(e)?;
-            self.add_hyp_thm(&mut ctx, e, inv, !post)?;
+            let (e, ps) = self.abstract_term_mvars(e)?;
+            self.add_term_thm(&mut ctx, e, ps, inv, !post, None, DEFAULT_PRIO)?;
         }
         let _ = goal;
         Ok(ctx)
@@ -2513,10 +2522,46 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    /// Add a proof term (a hypothesis or an elaborated term) as the equations `preprocess` makes of it.
     /// Lean's `abstractMVars` on a simp term argument: its unassigned metavariables become the
-    /// binders of `fun xs => e`, each after those its type mentions; `e` itself when there are none.
-    fn abstract_term_mvars(&mut self, e: Expr) -> R<Expr> {
+    /// binders of `fun xs => e`, each after those its type mentions, and its universe metavariables
+    /// the universe parameters returned.
+    fn abstract_term_mvars(&mut self, e: Expr) -> R<(Expr, Levels)> {
+        let e = self.abstract_expr_mvars(e)?;
+        let mut lms = Vec::new();
+        self.collect_level_mvars(e, &mut lms, &mut FxHashSet::default());
+        let mut map: FxHashMap<u32, Level> = FxHashMap::default();
+        for &m in &lms {
+            let n = self.m.fresh_name("u");
+            map.insert(m, self.m.st().lv.param(n));
+        }
+        let e = if map.is_empty() {
+            e
+        } else {
+            self.m.st().replace(e, &mut |st, sub, _| {
+                if !st.ex.has_lmvar(sub) {
+                    return Some(sub);
+                }
+                match st.get(sub) {
+                    E::Sort(l) => {
+                        let l = subst_level_mvars(&mut st.lv, l, &map);
+                        Some(st.sort(l))
+                    }
+                    E::Const(c, us) => {
+                        let us: Vec<Level> = st.lv.list_get(us).to_vec();
+                        let us: Vec<Level> = us.into_iter().map(|u| subst_level_mvars(&mut st.lv, u, &map)).collect();
+                        Some(st.cnst(c, &us))
+                    }
+                    _ => None,
+                }
+            })
+        };
+        let ps: Vec<Level> = lms.iter().map(|m| map[m]).collect();
+        Ok((e, self.m.st().lv.list(&ps)))
+    }
+
+    /// The unassigned metavariables of `e` as the binders of `fun xs => e`, each after those its type
+    /// mentions; `e` itself when there are none.
+    fn abstract_expr_mvars(&mut self, e: Expr) -> R<Expr> {
         let ms = self.mvars_no_delayed_pub(e);
         if ms.is_empty() {
             return Ok(e);
@@ -2570,6 +2615,12 @@ impl<C: Core> Elab<C> {
     }
 
     pub(crate) fn add_hyp_thm_as(&mut self, ctx: &mut SimpCtx, h: Expr, inv: bool, pre: bool, origin: Option<Name>, prio: u32) -> R<()> {
+        let ps = self.m.st().lv.list(&[]);
+        self.add_term_thm(ctx, h, ps, inv, pre, origin, prio)
+    }
+
+    /// The theorems of the term `h` over the universe parameters `ps`.
+    fn add_term_thm(&mut self, ctx: &mut SimpCtx, h: Expr, ps: Levels, inv: bool, pre: bool, origin: Option<Name>, prio: u32) -> R<()> {
         for p in self.preprocess(h, inv)? {
             let Some((keys, perm)) = self.thm_keys(p)? else { continue };
             // `mkSimpTheoremFromExpr` indexes a proof term with `noIndexAtArgs`: the arguments of
@@ -2581,7 +2632,7 @@ impl<C: Core> Elab<C> {
             };
             let i = ctx.local.len() as u32;
             if pre { ctx.local_pre.insert(&keys, i) } else { ctx.local_post.insert(&keys, i) }
-            ctx.local.push(LocalThm { proof: LocalProof::Term(p), perm, rfl: false, origin, keys, prio });
+            ctx.local.push(LocalThm { proof: LocalProof::Term(p, ps), perm, rfl: false, origin, keys, prio });
         }
         Ok(())
     }
@@ -3123,4 +3174,28 @@ enum Kind {
     Eq,
     Cast,
     Subsingleton,
+}
+
+/// `l` with the universe metavariables of `map` replaced.
+fn subst_level_mvars(lv: &mut crate::level::LevelStore, l: Level, map: &FxHashMap<u32, Level>) -> Level {
+    use crate::level::LNode;
+    if !lv.has_mvar(l) {
+        return l;
+    }
+    match lv.get(l) {
+        LNode::MVar(m) => map.get(&m).copied().unwrap_or(l),
+        LNode::Succ(a) => {
+            let a = subst_level_mvars(lv, a, map);
+            lv.succ(a)
+        }
+        LNode::Max(a, b) => {
+            let (a, b) = (subst_level_mvars(lv, a, map), subst_level_mvars(lv, b, map));
+            lv.max_raw(a, b)
+        }
+        LNode::IMax(a, b) => {
+            let (a, b) = (subst_level_mvars(lv, a, map), subst_level_mvars(lv, b, map));
+            lv.imax_raw(a, b)
+        }
+        _ => l,
+    }
 }
