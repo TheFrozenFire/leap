@@ -118,6 +118,6 @@ theorem sort_callSafety {k : Nat} {v : Value} {s : State}
   have h : (sortProgram.modules[0]?).map (·.module.exports) = some [("sort", "sort")] := by
     unfold sortProgram; decide +kernel
   obtain ⟨pm, hpm, hex⟩ := Option.map_eq_some_iff.mp h
-  exact export_callSafety sort_hasProgram hpm rfl (by rw [hex]; simp) (by simp [sortSigs]) hk hev
+  exact export_callSafety sort_hasProgram hpm rfl (by rw [hex]; simp) (by simp) hk hev
 
 end Sorting

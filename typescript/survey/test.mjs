@@ -61,14 +61,14 @@ test('worker checks an actual verify_ts link and records frontend prerequisite f
     const good = execute();
     for (const stage of ['frontend', 'typedFrontend', 'typechecker', 'generator', 'verify']) assert.equal(good[stage].status, 'accepted', JSON.stringify(good));
     assert.ok(good.generator.bytes > 0);
-    writeFileSync(file, 'export default function identity(x: number): number { return x; }\n');
+    writeFileSync(file, 'export const run = eval;\n');
     const bad = execute();
     assert.equal(bad.frontend.status, 'rejected');
     assert.equal(bad.frontend.diagnostic.position.line, 1);
-    assert.match(bad.frontend.diagnostic.reason, /unsupported modifier default/);
+    assert.match(bad.frontend.diagnostic.reason, /eval is unsupported/);
     assert.deepEqual(bad.typechecker, { status: 'blocked', by: 'frontend' });
     assert.deepEqual(bad.verify, { status: 'blocked', by: 'frontend' });
-    assert.deepEqual(readFileSync(file, 'utf8'), 'export default function identity(x: number): number { return x; }\n');
+    assert.deepEqual(readFileSync(file, 'utf8'), 'export const run = eval;\n');
     writeFileSync(file, 'export function first(xs: number[]): number { const [x] = xs; return x; }\n');
     const unsafe = execute();
     assert.equal(unsafe.frontend.status, 'accepted');

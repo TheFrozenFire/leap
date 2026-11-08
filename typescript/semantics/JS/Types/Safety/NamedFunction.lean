@@ -232,7 +232,7 @@ theorem safe_named_function {k : Nat} {W : StoreTy} {s : State} {env : EnvLoc} {
       obtain ⟨b', hb, hvb⟩ := hv y t hm
       exact ⟨b', hb, fun v h => ValueHasType.mono hext _ (hvb v h)⟩
   have himports := hs.imports_new hext (fun _ h => selfState_env?_old h) rfl (fun l bs h h' => by
-    simp only [W', StoreTy.withObj, StoreTy.withEnv] at h
+    simp only [StoreTy.withObj, StoreTy.withEnv] at h
     split at h
     · rename_i hl
       subst hl
