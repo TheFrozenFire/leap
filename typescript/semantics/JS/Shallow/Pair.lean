@@ -147,7 +147,7 @@ theorem RepL.bindPair {α β : Type} [Prim α] [Prim β] {E : EnvLoc} {es : List
     | fn he =>
       rw [hrE] at he; cases he
       simp only [Fn.record]
-      rw [lookup_args_ne (hnd.2.2.2 sl hsl), lookup_scope hnd.2.1 hsl]; simp [bindingOf, hun]
+      rw [lookup_pre_ne (hnd.2.2.2 sl hsl), lookup_scope hnd.2.1 hsl]; simp [bindingOf, hun]
     | blk he _ _ =>
       rw [hrE] at he; cases he
       simp only [blockRec]

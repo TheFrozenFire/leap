@@ -320,8 +320,11 @@ theorem sim_forOfPairs {α β : Type} [Prim α] [Prim β] [DecidableEq α] [Deci
     fun _ _ h => by simp [arrayIterator] at h
   have hit_kind' : ∀ j, (arrayIterator Δ.realm.intrinsics.arrayIteratorPrototype m j).kind ≠ .ordinary :=
     fun _ h => by simp [arrayIterator] at h
+  have hit_kind'' : ∀ j c, (arrayIterator Δ.realm.intrinsics.arrayIteratorPrototype m j).kind ≠ .closure c :=
+    fun _ _ h => by simp [arrayIterator] at h
   have hnf_kind : ∀ n, fo.kind ≠ .array n true := fun _ h => by rw [hfk] at h; cases h
   have hnf_kind' : fo.kind ≠ .ordinary := fun h => by rw [hfk] at h; cases h
+  have hnf_kind'' : ∀ c, fo.kind ≠ .closure c := fun _ h => by rw [hfk] at h; cases h
   let R := SM.forOf [] getR set mb 0 s₀
   let I : Nat → State → Prop := fun j st => ∃ s L, RepL Δ L (E :: es) scs s st ∧ L sa.var = L₀ sa.var ∧
     getR s = getR s₀ ∧ st.obj? r.iterator = some (arrayIterator Δ.realm.intrinsics.arrayIteratorPrototype m j) ∧
@@ -343,7 +346,7 @@ theorem sim_forOfPairs {α β : Type} [Prim α] [Prim β] [DecidableEq α] [Deci
       (∃ j, st.obj? r.iterator = some (arrayIterator Δ.realm.intrinsics.arrayIteratorPrototype m j)) →
       RepL Δ L (E :: es) scs s st' := by
     intro st st' s L hr hw he hs hi hg hobj ⟨j, hiter⟩
-    refine hr.setOther hw he hs hi hg hobj (fun x hx ho => (hr.holds hx rfl ho).ne_of_kind ho hiter (hit_kind j) (hit_kind' j))
+    refine hr.setOther hw he hs hi hg hobj (fun x hx ho => (hr.holds hx rfl ho).ne_of_kind ho hiter (hit_kind j) (hit_kind' j) (hit_kind'' j))
       (fun p hp e => by have := htmp₀ p hp; rw [hrit] at e; lomega) (by rw [hrit]; exact hst₀) (fun fs e => ?_)
       (fun o e => by rw [hiter] at e; cases e; exact hit_kind j)
     rw [hiter] at e; cases e
@@ -438,10 +441,10 @@ theorem sim_forOfPairs {α β : Type} [Prim α] [Prim β] [DecidableEq α] [Deci
       rcases hq with rfl | rfl | hq
       · have ho : st''.obj? r.iterator = some (arrayIterator Δ.realm.intrinsics.arrayIteratorPrototype m (j + 1)) := by
           rw [hobj'' _ (lt_of_obj? hiter')]; exact hiter'
-        exact ⟨ho, fun y' hy ho' _ => ⟨(hr''.holds hy rfl ho').ne_of_kind ho' ho (hit_kind _) (hit_kind' _),
+        exact ⟨ho, fun y' hy ho' _ => ⟨(hr''.holds hy rfl ho').ne_of_kind ho' ho (hit_kind _) (hit_kind' _) (hit_kind'' _),
           SVal.not_mem_inner (hr''.holds hy rfl ho') ho (hit_kind _)⟩⟩
       · have ho : st''.obj? nf = some fo := by rw [hobj'' _ (lt_of_obj? hnfo')]; exact hnfo'
-        exact ⟨ho, fun y' hy ho' _ => ⟨(hr''.holds hy rfl ho').ne_of_kind ho' ho hnf_kind hnf_kind',
+        exact ⟨ho, fun y' hy ho' _ => ⟨(hr''.holds hy rfl ho').ne_of_kind ho' ho hnf_kind hnf_kind' hnf_kind'',
           SVal.not_mem_inner (hr''.holds hy rfl ho') ho hnf_kind⟩⟩
       · obtain ⟨hqG, hqo⟩ := mem_objsAt hq
         refine ⟨?_, hr''.unwritten hLive hsaO hnw (hGin _ hqG)⟩

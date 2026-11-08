@@ -206,6 +206,22 @@ The following names are in `JS.Verify.Lib`. Length, lookup, membership and count
 | `Runs`, `Runs.seq`, `Runs.step`, `Runs.skip`, `Runs.ret`, `Runs.ite`, `Runs.bindLift`, `Runs.mono` | `Runs m P Q R`: from every state of `P`, `m` completes in a state of `Q` or returns a value satisfying `R`; the rules compose a model's statements, with the pieces unified against the generated model. |
 | `Runs.forLoop`, `Runs.forOf`, `Runs.forOf₀` | Runs of `for` loops from an invariant whose iterations decrease the measure, and of `for-of` loops from an invariant indexed by the next element. |
 
+## Callbacks and array methods
+
+`JS.Verify.Lib.Callback` connects the models of the array methods (`JS.Shallow.Callback`) to Lean's library and states the facts the contracts of higher-order code use.
+
+| Lemma | Meaning |
+| --- | --- |
+| `filterI_eq`, `mapI_eq`, `someI_eq`, `everyI_eq`, `findIndexI_eq`, `reduceI_eq` | With a callback that ignores the index, the models are `Array.filter`, `Array.map`, `Array.any`, `Array.all`, `Array.findIdx?` and `Array.foldl` (`ts_simp`). |
+| `filterI_empty`, `mapI_empty`, `filterI_extract_size` | Filters of the empty array and of the full prefix (`ts_simp`). |
+| `filterI_extract`, `filterI_extract_succ`, `filter_extract_succ` | A filter of a prefix `xs.extract 0 i` is the prefix model `filterUpTo`, and extends by the next element when the callback selects it: the step of a loop invariant over prefixes. |
+| `extract_zero_of_size_le` | A prefix as long as the array is the array, as at a loop's exit (`grind`). |
+| `findIndexI_spec`, `findIndexI_ge`, `findIndexI_lt` | `findIndex` gives the first selected index or `-1`, within `-1 ≤ k < xs.size` (`grind`). |
+| `includesA_number`, `includesA_of_mem`, `includesA_push`, `includesA_congr` | `includes` on numbers is `Array.any` with SameValueZero; an element is found; appending an element; SameValueZero-equal values are found alike. |
+| `Number.sameValueZero_self`, `Number.sameValueZero_comm`, `Number.sameValueZero_trans` | SameValueZero is an equivalence relation, NaN included. |
+| `Number.equal_posZero`, `truthyN_eq` | A Number that is not NaN equals `0` exactly when it is a signed zero; truthiness is `x !== 0 && !Number.isNaN(x)`. |
+| `Number.ofInt_eq_ofNat_toNat` | A nonnegative integer index passed to a callback is the natural index the array methods pass. |
+
 ## Automation
 
 `ts_simp` is a global named simp set declared by `JS.Verify.Lib.Simp`. Use `simp [ts_simp]` or `simp_all [ts_simp]`; generators can add model equations with `@[ts_simp]` and use the set without importing contract state. `ts_auto` from `JS.Verify` consumes the same set. Number arithmetic rules carry their exactness bounds, and the checked integer operations carry their success conditions.
