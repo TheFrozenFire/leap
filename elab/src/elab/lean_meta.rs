@@ -134,9 +134,9 @@ fn builtin_entries<H: Host>(rt: &mut Rt<H>, attr: &str) -> Vec<(String, u32)> {
     out
 }
 
-/// A macro or tactic elaborator: its function, the namespace a scoped one needs active, and the module that adds
-/// it (`usize::MAX` for a builtin one).
-type Entry = (u32, Option<String>, usize);
+/// A macro or tactic elaborator: its function, the namespace a scoped one needs active, the module that adds it
+/// (`usize::MAX` for a builtin one), and whether its module's exported `.olean` has it.
+type Entry = (u32, Option<String>, usize, bool);
 
 /// The entries of a `KeyedDeclsAttribute` (a `ScopedEnvExtension` of `OLeanEntry { key, declName }`:
 /// `Entry.global e` or `Entry.scoped ns e`), over all modules in import order: the declaration, and the
@@ -145,13 +145,22 @@ fn keyed_entries<H: Host>(rt: &mut Rt<H>, im: &mut Images, ext: &str) -> FxHashM
     let mut t: FxHashMap<String, Vec<Entry>> = FxHashMap::default();
     for i in 0..im.modules.len() {
         let parts = im.olean(i).unwrap_or_else(|e| panic!("{e}"));
+        let mut exported = rustc_hash::FxHashSet::default();
+        if let Some(es) = Images::entries(parts[0].root, ext) {
+            for k in 0..unsafe { array_size(es) } {
+                let e = unsafe { array_get(es, k) };
+                let a = unsafe { if tag(e) == 0 { ctor_get(e, 0) } else { ctor_get(e, 1) } };
+                exported.insert((name_string(unsafe { ctor_get(a, 0) }), name_string(unsafe { ctor_get(a, 1) })));
+            }
+        }
         if let Some(es) = Images::entries(parts[2].root, ext) {
             for k in 0..unsafe { array_size(es) } {
                 let e = unsafe { array_get(es, k) };
                 let (ns, a) = unsafe { if tag(e) == 0 { (None, ctor_get(e, 0)) } else { (Some(name_string(ctor_get(e, 0))), ctor_get(e, 1)) } };
                 let (key, decl) = unsafe { (ctor_get(a, 0), ctor_get(a, 1)) };
                 let f = rt.fun_id(decl);
-                t.entry(name_string(key)).or_default().push((f, ns, i));
+                let x = exported.contains(&(name_string(key), name_string(decl)));
+                t.entry(name_string(key)).or_default().push((f, ns, i, x));
             }
         }
     }
@@ -252,8 +261,8 @@ impl<C: Core> Meta<C> {
             // Lean's table lists entries added later first, the builtin ones last; ours is in the opposite order.
             for (k, f) in es {
                 let v = t.entry(k).or_default();
-                if !v.iter().any(|&(g, _, _)| g == f) {
-                    v.insert(0, (f, None, usize::MAX));
+                if !v.iter().any(|&(g, _, _, _)| g == f) {
+                    v.insert(0, (f, None, usize::MAX, true));
                 }
             }
         }
@@ -329,8 +338,8 @@ impl<C: Core> Meta<C> {
         let visible = &self.rt.host.exts.visible;
         es.iter()
             .rev()
-            .filter(|(_, ns, m)| ns.as_ref().is_none_or(|ns| active.contains(ns)) && (*m == usize::MAX || visible.as_ref().is_none_or(|v| v.contains(m))))
-            .map(|(f, _, _)| *f)
+            .filter(|(_, ns, m, x)| ns.as_ref().is_none_or(|ns| active.contains(ns)) && (*m == usize::MAX || visible.as_ref().is_none_or(|v| v.get(m).is_some_and(|&p| p || *x))))
+            .map(|(f, _, _, _)| *f)
             .collect()
     }
 
@@ -487,12 +496,13 @@ pub fn goals_of<C: Core>(h: &mut MetaHost<C>, mut l: O) -> lean_rt::interp::R<Go
     Ok(v)
 }
 
-/// Elaborate the following declarations as declarations of `module`, as `Meta::enter_module` does on the engine's
-/// side: Lean code sees the extension entries, macros and tactic elaborators of its import closure and itself.
-pub fn enter_module<C: Core>(e: &Elab<C>, module: crate::name::Name) {
+/// Elaborate the following declarations as declarations of a module, as `Meta::enter_module` does on the engine's
+/// side: Lean code sees the extension entries, macros and tactic elaborators of the modules of `view` (the engine's
+/// `module_view`), each module's private ones only where the flag says its private part is visible.
+pub fn enter_module<C: Core>(e: &Elab<C>, view: &[(crate::name::Name, bool)]) {
     if let Some(m) = Meta::<C>::get() {
-        let name = e.m.st_ref().names.display(module);
-        env::enter_module(&mut m.rt, &name);
+        let view: Vec<(String, bool)> = view.iter().map(|&(n, p)| (e.m.st_ref().names.display(n), p)).collect();
+        env::enter_module(&mut m.rt, &view);
     }
 }
 

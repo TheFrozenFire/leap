@@ -36,9 +36,10 @@ pub struct Exts {
     pub excluded: u64,
     /// The module (its index in the images, as `importedEntries` are) of each constant, built on first use.
     pub module_of: Option<FxHashMap<NameKey, usize>>,
-    /// The modules (image indices) whose entries Lean code sees: the current module and its import closure, or all
-    /// when the declarations do not see their modules' environments.
-    pub visible: Option<rustc_hash::FxHashSet<usize>>,
+    /// The modules (image indices) whose entries Lean code sees, each with whether it sees the private ones (its
+    /// `.olean.private` part) rather than the exported ones (its `.olean`); all when the declarations do not see their
+    /// modules' environments.
+    pub visible: Option<FxHashMap<usize, bool>>,
 }
 
 impl Exts {
@@ -406,10 +407,13 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
     let mut per_module = Vec::with_capacity(n);
     for m in 0..n {
         let parts = rt.host.im.olean(m).map_err(|e| lean_rt::interp::Trap(format!("{e}")))?;
-        let seen = rt.host.exts.visible.as_ref().is_none_or(|v| v.contains(&m));
-        per_module.push(match lean_rt::images::Images::entries(parts[2].root, &name) {
-            Some(es) if seen => es,
-            _ => lean_rt::prims::array::mk_array(&[]),
+        let part = match rt.host.exts.visible.as_ref() {
+            None => Some(2),
+            Some(v) => v.get(&m).map(|&private| if private { 2 } else { 0 }),
+        };
+        per_module.push(match part.and_then(|p| lean_rt::images::Images::entries(parts[p].root, &name)) {
+            Some(es) => es,
+            None => lean_rt::prims::array::mk_array(&[]),
         });
     }
     let entries = lean_rt::prims::array::mk_array(&per_module);
@@ -425,25 +429,14 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
     Ok(mk(0, &[entries, st], 0))
 }
 
-/// See the entries of module `module` and its import closure from now on: extension states are built again from
-/// those on first access.
-pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, module: &str) {
-    let ms = &rt.host.im.modules;
-    let index: FxHashMap<String, usize> = ms.iter().enumerate().map(|(i, m)| (lean_rt::name::name_string(m.name), i)).collect();
-    let Some(&m0) = index.get(module) else { panic!("meta layer: module {module} is not among LEAP_LEAN_IMPORTS's") };
-    let mut visible = rustc_hash::FxHashSet::default();
-    let mut todo = vec![m0];
-    while let Some(i) = todo.pop() {
-        if !visible.insert(i) {
-            continue;
-        }
-        let imports = unsafe { ctor_get(ms[i].ir.root, lean_rt::region::module_data::IMPORTS) };
-        for k in 0..unsafe { array_size(imports) } {
-            let n = lean_rt::name::name_string(unsafe { ctor_get(array_get(imports, k), 0) });
-            if let Some(&j) = index.get(&n) {
-                todo.push(j);
-            }
-        }
+/// See the entries of the modules of `view` from now on, each module's private ones when its flag is set (the
+/// engine's `module_view`, Lean's import rules): extension states and constants are made again on first access.
+pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)]) {
+    let index: FxHashMap<String, usize> = rt.host.im.modules.iter().enumerate().map(|(i, m)| (lean_rt::name::name_string(m.name), i)).collect();
+    let mut visible = FxHashMap::default();
+    for (n, private) in view {
+        let Some(&i) = index.get(n) else { panic!("meta layer: module {n} is not among LEAP_LEAN_IMPORTS's") };
+        visible.insert(i, *private);
     }
     if rt.host.exts.visible.as_ref() == Some(&visible) {
         return;
