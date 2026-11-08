@@ -252,7 +252,7 @@ theorem definition_body (W : World) (names : verified_arena.Arena env.NameKey)
               exact hread.params.length_eq.symm.trans (hh.trans hrs.length_eq)
             obtain ⟨⟨r1, en1⟩, hsubst, h⟩ := bind_eq_ok h
             obtain ⟨G1, Δ1, hg1, hfg1, hinv1, hx1, hq1⟩ :=
-              hroot self n levels _ hsubst G Δ us di hinv hus hdi
+              hroot self n levels _ hsubst G Δ us di hinv hus hdi harity
             cases r1 with
             | Err err =>
               dsimp! at h

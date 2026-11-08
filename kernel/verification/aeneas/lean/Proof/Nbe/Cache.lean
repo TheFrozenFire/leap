@@ -239,8 +239,27 @@ theorem nonrecStructure (hx : WorldExtends W W') {n} (h : NonrecStructure W n) :
   obtain ⟨d, np, ctors, all, hd, hk, hl⟩ := h
   exact ⟨d, np, ctors, all, hx.decl _ _ hd, hk, hl⟩
 
+theorem variableMask (hx : WorldExtends W W') {e m} (h : VariableMask W e m) :
+    VariableMask W' e m := by
+  induction h <;> first
+    | exact .bound (hx.node _ _ ‹_›)
+    | exact .free (hx.node _ _ ‹_›)
+    | exact .sort (hx.node _ _ ‹_›)
+    | exact .const (hx.node _ _ ‹_›)
+    | exact .nat (hx.node _ _ ‹_›)
+    | exact .str (hx.node _ _ ‹_›)
+    | exact .app (hx.node _ _ ‹_›) ‹_› ‹_›
+    | exact .lam (hx.node _ _ ‹_›) ‹_› ‹_›
+    | exact .pi (hx.node _ _ ‹_›) ‹_› ‹_›
+    | exact .letE (hx.node _ _ ‹_›) ‹_› ‹_› ‹_›
+    | exact .proj (hx.node _ _ ‹_›) ‹_›
+
 theorem piUses (hx : WorldExtends W W') {P} (h : PiUses W P) : PiUses W' P := by
-  cases P <;> simp only [PiUses] at h ⊢ <;> exact hx.mentions h
+  cases P <;> simp only [PiUses] at h ⊢
+  all_goals obtain ⟨m, hm, hs | hu⟩ := h
+  all_goals first
+    | exact ⟨m, hx.variableMask hm, .inl hs⟩
+    | exact ⟨m, hx.variableMask hm, .inr (hx.mentions hu)⟩
 
 theorem piAvoids (hx : WorldExtends W W') {P} (h : PiAvoids W P) : PiAvoids W' P := by
   cases P <;> simp only [PiAvoids] at h ⊢ <;> exact hx.avoids h

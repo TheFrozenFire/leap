@@ -86,9 +86,14 @@ theorem const_type_footprint_body (W : World) (names : verified_arena.Arena env.
         obtain ⟨_, _, call⟩ := bind_eq_ok call
         cases Result.ok_injective call
         exact ⟨.refl _ _, prefixes, fun _ hr => by cases hr⟩
-      · obtain ⟨⟨r, en⟩, rooted, call⟩ := bind_eq_ok call
+      · rename_i hlen
+        have harity : di.params.length = us.length := by
+          have hh : decl.params.val.length = ls.val.length := by simpa using hlen
+          have hl := view_levels_lengthBT viewed listed read
+          omega
+        obtain ⟨⟨r, en⟩, rooted, call⟩ := bind_eq_ok call
         obtain ⟨G1, Δ1, _, frame1, inv1, growth1, result1⟩ :=
-          root self constant levels _ rooted G Δ us di inv read hdi
+          root self constant levels _ rooted G Δ us di inv read hdi harity
         have same := subst_root_prefix_state rooted
         have prefixes1 := prefixes.transfer growth1 same.2.1 same.2.2
         have foot1 : LocalFootprint n self en := .of_eq (congrArg (·.contents) same.1)
