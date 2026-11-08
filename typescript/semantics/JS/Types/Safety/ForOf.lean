@@ -299,7 +299,7 @@ theorem safe_forOfStmt {k : Nat} (ihe : ∀ j ≤ k, ExprSafe FragmentExpr j)
   have hflowT : FlowOK (W.withEnv s.envs.size [] []) (s.pushEnv rt) s.envs.size Γ σ Φ := by
     have h₂ := FlowOK.pushEnv (r := rt) (bs := []) (sh := []) ht.store ht.flow
     have := FlowOK.enter_rec (env := env) (Φ := Φ) (Ψ := Φ) (decls := []) (by simp [Ctx.fresh]) h₂.vars h₂.scope
-      h₂.types h₂.bounds pushEnv_env?_new rfl rfl (fun x _ hx => hrt x hx) (fun x vt h => by cases h)
+      h₂.types h₂.bounds pushEnv_env?_new rfl rfl rfl (fun x _ hx => hrt x hx) (fun x vt h => by cases h)
       (by simp [StoreTy.withEnv, blockTy]) (by simp [StoreTy.withEnv, blockShared]) rfl rfl hthis
     rwa [Ctx.extend_nil] at this
   have htT : Typed (W.withEnv s.envs.size [] []) (s.pushEnv rt) s.envs.size Γ σ Φ :=

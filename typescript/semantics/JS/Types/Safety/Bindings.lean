@@ -145,6 +145,61 @@ theorem nodup_mem_eq {bs : List (String × Ty)} (hnd : (bs.map (·.1)).Nodup) {x
     · subst hy; exact absurd ⟨_, h, rfl⟩ hnd.1
     · exact ih hnd.2 h h'
 
+/-- After a write of a value of its declared type, a typed binding's value still has its
+declared type; an import binding may import the written binding. -/
+theorem StoreOK.binding_write {bs bs' : List (String × Ty)} {t t' : Ty} {v v' : Value} {env l' : EnvLoc}
+    {y : String} {c : Binding} (hs : StoreOK W s) (he : s.env? l = some e) (hb : e.vars.lookup x = some b)
+    (hw : W.envs l = some bs) (hm : (x, t) ∈ bs) (hv : ValueHasType W v t) (hc : BindingAt s env y l' c)
+    (hw' : W.envs l' = some bs') (hm' : (y, t') ∈ bs')
+    (hv' : bindingValue (writeBinding s l e x { b with value := some v }) l' y c = some v') :
+    ValueHasType W v' t' := by
+  cases hcv : c.value with
+  | some w =>
+    rw [bindingValue_of_value hcv] at hv'
+    cases hv'
+    exact hs.binding hc hw' hm' (bindingValue_of_value hcv)
+  | none =>
+    obtain ⟨e₁, t₁, z, et, b₁, he₁, hx₁, het, hz, hv₁⟩ := bindingValue_import hcv hv'
+    obtain ⟨_, e₀, he₀, _⟩ := hc
+    have hi₀ : e₀.indirect.lookup y = some (t₁, z) := by
+      rw [writeBinding_env?' he] at he₁
+      split at he₁
+      · rename_i hl; subst hl; cases Option.some.inj (he.symm.trans he₀); cases he₁; exact hx₁
+      · rw [he₀] at he₁; cases he₁; exact hx₁
+    obtain ⟨e₂, he₂, himp⟩ := hs.imports l' bs' hw'
+    rw [he₀] at he₂
+    cases he₂
+    obtain ⟨ty, bs₁, et₀, hyty, hwt, hzty, _, het₀, _, hz₀'⟩ := (himp y t₁ z hi₀).target
+    obtain ⟨b₀, hz₀⟩ := Option.isSome_iff_exists.mp hz₀'
+    have htt : ty = t' := nodup_keys_eq (hs.envs l' bs' hw').1 hyty hm'
+    subst htt
+    rw [writeBinding_env?' he] at het
+    split at het
+    · rename_i hl
+      subst hl
+      cases Option.some.inj (he.symm.trans het₀)
+      cases het
+      rw [lookup_updateVars] at hz
+      split at hz
+      · rename_i hzx
+        subst hzx
+        rw [hb] at hz
+        cases hz
+        cases hv₁
+        rw [hw] at hwt
+        cases hwt
+        exact nodup_keys_eq (hs.envs l bs hw).1 hm hzty ▸ hv
+      · rw [hz₀] at hz
+        cases hz
+        exact hs.binding (env := l) ⟨.here he (by simp [hz₀]), e, he, hz₀⟩ hwt hzty
+          (bindingValue_of_value hv₁)
+    · rw [het₀] at het
+      cases het
+      rw [hz₀] at hz
+      cases hz
+      exact hs.binding (env := t₁) ⟨.here het₀ (by simp [hz₀]), _, het₀, hz₀⟩ hwt hzty
+        (bindingValue_of_value hv₁)
+
 /-- A write of a value of the binding's declared type keeps flow facts that have no current
 types or bounds, such as those a closure's environment matches. -/
 theorem FlowOK.write_declared {env : EnvLoc} {Γ : Ctx} {σ : List (String × Ty)} {Φ : Flow}
@@ -166,15 +221,17 @@ theorem FlowOK.write_declared {env : EnvLoc} {Γ : Ctx} {σ : List (String × Ty
       exact ht'.symm
     subst ht''
     rcases write_binding he hb hc' with ⟨rfl, rfl, rfl⟩ | ⟨_, e'', he'', hc''⟩
-    · cases hv'
+    · rw [bindingValue_of_value rfl] at hv'
+      cases hv'
       rw [hw] at hw'
       cases hw'
       obtain ⟨hnd, _⟩ := hs.envs _ _ hw
       exact (nodup_mem_eq hnd hm hm') ▸ hv
-    · obtain ⟨_, e0, he0, hc0⟩ := hc
+    · obtain ⟨hr0, e0, he0, hc0⟩ := hc
+      have he0' := he0
       cases Option.some.inj (he0.symm.trans he'')
       cases Option.some.inj (hc0.symm.trans hc'')
-      exact hval v' hv' _ ht'
+      exact hs.binding_write he hb hw hm hv ⟨hr0, _, he0', hc0⟩ hw' hm' hv'
   · obtain ⟨u, hu, hty'⟩ := h.this
     exact ⟨u, hp.this hu, hty'⟩
 
@@ -233,14 +290,8 @@ theorem StoreOK.write {bs : List (String × Ty)} {t : Ty} {v : Value} (hs : Stor
     rcases mem_updateVars hp with hp' | hp'
     · rw [hp'] at hv'; cases hv'; exact hvv
     · exact hwf.vars p hp' v' hv'
-  · obtain ⟨e', he', hi⟩ := hs.direct l' bs' hw'
-    rw [writeBinding_env?' he]
-    split
-    · rename_i hl
-      subst hl
-      cases Option.some.inj (he.symm.trans he')
-      exact ⟨_, rfl, hi⟩
-    · exact ⟨e', he', hi⟩
+  · exact hs.imports_preserve (Preserves.write (b' := { b with value := some v }) he hb rfl rfl)
+      (WorldExtends.refl W) l' bs' hw'
 
 end write
 

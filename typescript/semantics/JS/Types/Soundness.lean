@@ -68,25 +68,27 @@ built-ins by their contracts. -/
 def CallSafety : Prop :=
   ∀ W s f F, StoreOK W s → LibraryOK W s → ValueHasType W f F → CallOK W f F
 
-/-- The outcome of evaluating the program of a module with the given export types: a typed state
-whose library is intact, in which, when the module's evaluation did not throw, its exports are
-bound in its environment record to values of their types. -/
-def ModuleOutcome (m : Module) (sig : List (String × Ty)) : Except Abort Value × State → Prop
+/-- The outcome of evaluating a program whose modules have local exports of the types `sigs`: a
+typed state whose library is intact, in which the entry module is evaluated when its evaluation did
+not throw, and every module evaluated without throwing binds its local exports to values of their
+types. -/
+def ProgramOutcome (p : Program) (sigs : List (List (String × Ty))) : Except Abort Value × State → Prop
   | (.ok _, s') => ∃ W, StoreOK W s' ∧ LibraryOK W s' ∧
-      ((s'.modules[0]?).bind (·.evaluationError) = none → ∃ menv, (s'.modules[0]?).bind (·.environment) = some menv ∧
-        ∀ e l t, (e, l) ∈ m.exports → (e, t) ∈ sig → ∃ b v, BindingAt s' menv l menv b ∧ b.value = some v ∧
-          ValueHasType W v t)
+      ((s'.modules[0]?).bind (·.evaluationError) = none → (s'.modules[0]?).map (·.status) = some .evaluated) ∧
+      ∀ (i : Nat) (pm : ProgramModule) (sig : List (String × Ty)) (r : ModuleRecord), p.modules[i]? = some pm → sigs[i]? = some sig → s'.modules[i]? = some r →
+        r.status = .evaluated → r.evaluationError = none →
+        ∃ menv, r.environment = some menv ∧ ∀ e l t, (e, l) ∈ pm.module.exports → (e, t) ∈ sig →
+          ∃ b v, BindingAt s' menv l menv b ∧ b.value = some v ∧ ValueHasType W v t
   | (.error (.throw _), _) => True
   | (.error .outOfFuel, _) => True
   | (.error (.limit _), _) => True
   | (.error (.unsupported _), _) => False
 
-/-- The program of a typed module evaluates, from the initial realm, without reaching an
-unmodelled case, to exports of their types; with `CallSafety`, calls of its exports with arguments
-of their parameter types are safe. -/
-def ModuleSafety : Prop :=
-  ∀ m sig, HasModule m sig → ∀ file k,
-    ModuleOutcome m sig ((evalProgram k ⟨[⟨file, m, []⟩]⟩).run initialState)
+/-- A typed program evaluates, from the initial realm, without reaching an unmodelled case, to
+exports of their types; with `CallSafety`, calls of its exports with arguments of their parameter
+types are safe. -/
+def ProgramSafety : Prop :=
+  ∀ p D sigs, HasProgram p D sigs → ∀ k, ProgramOutcome p sigs ((evalProgram k p).run initialState)
 
 /-! ## Basic facts -/
 
