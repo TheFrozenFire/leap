@@ -361,7 +361,8 @@ impl<H: Host> Rt<H> {
         }
         let head = self.fns[f as usize].head.take().unwrap();
         let tree = unsafe { decode_code(&head, &mut Res(self)) };
-        let c: &'static Prog = Box::leak(Box::new(flatten(f, &tree)));
+        let bi = |g: u32| self.builtin(g);
+        let c: &'static Prog = Box::leak(Box::new(flatten(f, &tree, &bi)));
         let fun = &mut self.fns[f as usize];
         fun.head = Some(head);
         fun.code = Some(c);
@@ -369,6 +370,20 @@ impl<H: Host> Rt<H> {
             self.entry[f as usize] = Entry::Ir(c);
         }
         c
+    }
+
+    /// The inline form of calls of `f`: a primitive of lean-rt's (not one the host registered with `over`) with an inline
+    /// form, which either consumes its owned arguments as the inline form does or has only borrowed object parameters.
+    fn builtin(&self, f: u32) -> Option<Bi> {
+        let fun = &self.fns[f as usize];
+        let h = fun.head.as_ref()?;
+        let Kind::Prim(_, own) = fun.kind else { return None };
+        if fun.host || h.params.len() > 4 {
+            return None;
+        }
+        let bi = builtin(&name_string(fun.name))?;
+        let owned = h.params.iter().any(|p| p.ty.is_obj() && !p.borrow);
+        if bi.consumes() { (own == Own::Decl).then_some(bi) } else { (!owned).then_some(bi) }
     }
 
     pub fn arity(&self, f: u32) -> Option<usize> {
@@ -672,6 +687,8 @@ impl<H: Host> Rt<H> {
 
     fn run_loop(&mut self, mut f: u32, mut p: &'static Prog, mut fp: *mut u64, base: usize) -> R<u64> {
         let (mut ops, mut args, mut tables) = (&p.ops[..], &p.args[..], &p.tables[..]);
+        // Inline primitives run unless calls are traced or sampled (set when the layer loads, constant during a run).
+        let inline = !self.trace && self.profile.is_none();
         // Argument list `n` from `a` of the side array.
         macro_rules! sl {
             ($a:expr, $n:expr) => {{
@@ -780,6 +797,38 @@ impl<H: Host> Rt<H> {
                         })
                     };
                     pc = to as usize;
+                }
+                Op::Bi { x, bi, a, n, f: g } => {
+                    #[cfg(feature = "rc-check")]
+                    let _ = (bi, inline);
+                    #[cfg(not(feature = "rc-check"))]
+                    if inline {
+                        let mut v = [0u64; 4];
+                        for (d, &y) in v.iter_mut().zip(sl!(a, n)) {
+                            *d = unsafe { val(fp, y) };
+                        }
+                        if let Some(r) = eval_bi_obj(bi, &v) {
+                            self.calls += 1;
+                            wr!(x, r);
+                            continue;
+                        }
+                    }
+                    let v = self.invoke(g, fp, sl!(a, n))?;
+                    wr!(x, v);
+                }
+                Op::Bi2 { x, bi, y, z, n, f: g } => {
+                    #[cfg(feature = "rc-check")]
+                    let _ = bi;
+                    #[cfg(not(feature = "rc-check"))]
+                    if inline && let Some(r) = eval_bi(bi, unsafe { [val(fp, y), val(fp, z)] })
+                    {
+                        self.calls += 1;
+                        wr!(x, r);
+                        continue;
+                    }
+                    let ys = [y, z];
+                    let v = self.invoke(g, fp, &ys[..n as usize])?;
+                    wr!(x, v);
                 }
                 Op::TailSelf { a, n } => {
                     unsafe {

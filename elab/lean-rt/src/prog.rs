@@ -38,6 +38,220 @@ pub fn sc(t: &Ty) -> Sc {
     }
 }
 
+/// A primitive that runs inline in its common case, with the result and the reference counting of lean-rt's primitive
+/// there: `Nat` operations on small numbers, fixed-width unsigned operations (of `bits` bits), `mixHash`, array reads
+/// and updates, `ST.Ref` reads. Each mirrors the primitive of its name in `prims/`, and changes with it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Bi {
+    NatAdd,
+    NatSub,
+    NatMul,
+    NatDiv,
+    NatMod,
+    NatEq,
+    NatLt,
+    NatLe,
+    Add(u8),
+    Sub(u8),
+    Mul(u8),
+    Land(u8),
+    Lor(u8),
+    Xor(u8),
+    Shl(u8),
+    Shr(u8),
+    Eq(u8),
+    Lt(u8),
+    Le(u8),
+    ToNat(u8),
+    /// A conversion between unsigned widths: the low `bits` bits.
+    Trunc(u8),
+    MixHash,
+    ArraySize,
+    ArrayUSize,
+    /// `Array.getInternal` and `Array.uget` (owned element), their `Borrowed` forms, by a `Nat` or a `USize` index.
+    Get { owned: bool, usize: bool },
+    /// `Array.get!InternalBorrowed`, and `Array.get!Internal` in bounds.
+    GetD { owned: bool },
+    Push,
+    /// `Array.set` (by a `Nat` index) and `Array.uset` (by a `USize` index).
+    Set { usize: bool },
+    RefGet,
+}
+
+impl Bi {
+    /// Whether the primitive consumes its owned arguments itself (`Own::Decl`), as the inline form does.
+    pub fn consumes(self) -> bool {
+        matches!(self, Bi::Push | Bi::Set { .. })
+    }
+    /// Whether it reads at most its first two arguments and touches no reference counts ([`eval_bi`]), as opposed to
+    /// the array and reference forms ([`eval_bi_obj`]).
+    pub fn scalar(self) -> bool {
+        !matches!(self, Bi::Get { .. } | Bi::GetD { .. } | Bi::Push | Bi::Set { .. } | Bi::RefGet)
+    }
+}
+
+/// The inline form of the primitive named `name`, if it has one.
+pub fn builtin(name: &str) -> Option<Bi> {
+    Some(match name {
+        "Nat.add" => Bi::NatAdd,
+        "Nat.sub" => Bi::NatSub,
+        "Nat.mul" => Bi::NatMul,
+        "Nat.div" => Bi::NatDiv,
+        "Nat.mod" => Bi::NatMod,
+        "Nat.decEq" | "Nat.beq" => Bi::NatEq,
+        "Nat.decLt" | "Nat.blt" => Bi::NatLt,
+        "Nat.decLe" | "Nat.ble" => Bi::NatLe,
+        "Array.size" => Bi::ArraySize,
+        "Array.usize" => Bi::ArrayUSize,
+        "mixHash" => Bi::MixHash,
+        "Array.getInternal" => Bi::Get { owned: true, usize: false },
+        "Array.getInternalBorrowed" => Bi::Get { owned: false, usize: false },
+        "Array.uget" => Bi::Get { owned: true, usize: true },
+        "Array.ugetBorrowed" => Bi::Get { owned: false, usize: true },
+        "Array.get!Internal" => Bi::GetD { owned: true },
+        "Array.get!InternalBorrowed" => Bi::GetD { owned: false },
+        "Array.push" => Bi::Push,
+        "Array.set" | "Array.set!" | "Array.setIfInBounds" => Bi::Set { usize: false },
+        "Array.uset" => Bi::Set { usize: true },
+        "ST.Prim.Ref.get" => Bi::RefGet,
+        _ => {
+            let (t, op) = name.split_once('.')?;
+            let bits = match t {
+                "UInt8" => 8,
+                "UInt16" => 16,
+                "UInt32" => 32,
+                "UInt64" | "USize" => 64,
+                _ => return None,
+            };
+            match op {
+                "add" => Bi::Add(bits),
+                "sub" => Bi::Sub(bits),
+                "mul" => Bi::Mul(bits),
+                "land" => Bi::Land(bits),
+                "lor" => Bi::Lor(bits),
+                "xor" => Bi::Xor(bits),
+                "shiftLeft" => Bi::Shl(bits),
+                "shiftRight" => Bi::Shr(bits),
+                "decEq" => Bi::Eq(bits),
+                "decLt" => Bi::Lt(bits),
+                "decLe" => Bi::Le(bits),
+                "toNat" => Bi::ToNat(bits),
+                "toUInt8" => Bi::Trunc(8),
+                "toUInt16" => Bi::Trunc(16),
+                "toUInt32" => Bi::Trunc(32),
+                "toUInt64" | "toUSize" => Bi::Trunc(64),
+                _ => return None,
+            }
+        }
+    })
+}
+
+const MAX_SMALL_NAT: u64 = (usize::MAX >> 1) as u64;
+
+/// `mk_nat_u64` where it gives a boxed scalar.
+#[inline(always)]
+fn small_nat(r: u64) -> Option<u64> {
+    if r <= MAX_SMALL_NAT { Some(bx(r as usize) as u64) } else { None }
+}
+
+/// The value of scalar form `bi` on its first two argument words `a`, where it runs inline.
+#[inline(always)]
+pub fn eval_bi(bi: Bi, a: [u64; 2]) -> Option<u64> {
+    let mask = |bits: u8, x: u64| if bits == 64 { x } else { x & ((1u64 << bits) - 1) };
+    let nat2 = |a: [u64; 2]| {
+        let (x, y) = (a[0] as O, a[1] as O);
+        if is_scalar(x) && is_scalar(y) { Some((unbx(x) as u64, unbx(y) as u64)) } else { None }
+    };
+    match bi {
+        Bi::NatAdd => nat2(a).and_then(|(x, y)| x.checked_add(y)).and_then(small_nat),
+        Bi::NatSub => nat2(a).and_then(|(x, y)| small_nat(x.saturating_sub(y))),
+        Bi::NatMul => nat2(a).and_then(|(x, y)| x.checked_mul(y)).and_then(small_nat),
+        Bi::NatDiv => nat2(a).and_then(|(x, y)| small_nat(if y == 0 { 0 } else { x / y })),
+        Bi::NatMod => nat2(a).and_then(|(x, y)| small_nat(if y == 0 { x } else { x % y })),
+        Bi::NatEq => {
+            let (x, y) = (a[0] as O, a[1] as O);
+            if is_scalar(x) || is_scalar(y) { Some((x == y) as u64) } else { None }
+        }
+        Bi::NatLt => nat2(a).map(|(x, y)| (x < y) as u64),
+        Bi::NatLe => nat2(a).map(|(x, y)| (x <= y) as u64),
+        Bi::Add(b) => Some(mask(b, a[0].wrapping_add(a[1]))),
+        Bi::Sub(b) => Some(mask(b, a[0].wrapping_sub(a[1]))),
+        Bi::Mul(b) => Some(mask(b, a[0].wrapping_mul(a[1]))),
+        Bi::Land(b) => Some(mask(b, a[0] & a[1])),
+        Bi::Lor(b) => Some(mask(b, a[0] | a[1])),
+        Bi::Xor(b) => Some(mask(b, a[0] ^ a[1])),
+        Bi::Shl(b) => Some(mask(b, a[0] << (a[1] % b as u64) as u32)),
+        Bi::Shr(b) => Some(mask(b, a[0] >> (a[1] % b as u64))),
+        Bi::Eq(_) => Some((a[0] == a[1]) as u64),
+        Bi::Lt(_) => Some((a[0] < a[1]) as u64),
+        Bi::Le(_) => Some((a[0] <= a[1]) as u64),
+        Bi::ToNat(_) => small_nat(a[0]),
+        Bi::Trunc(b) => Some(mask(b, a[0])),
+        Bi::MixHash => Some(crate::name::mix_hash(a[0], a[1])),
+        Bi::ArraySize => Some(bx(unsafe { array_size(a[1] as O) }) as u64),
+        Bi::ArrayUSize => Some(unsafe { array_size(a[1] as O) } as u64),
+        _ => unreachable!("{bi:?} is not a scalar inline form"),
+    }
+}
+
+/// The value of array or reference form `bi` on argument words `a`, where it runs inline; out of line, so as not to
+/// weigh on the interpreter's loop.
+#[inline(never)]
+pub fn eval_bi_obj(bi: Bi, a: &[u64]) -> Option<u64> {
+    match bi {
+        Bi::Get { owned, usize } => {
+            let i = if usize { a[2] as usize } else { unbx(a[2] as O) };
+            let x = unsafe { array_get(a[1] as O, i) };
+            if owned {
+                inc(x);
+            }
+            Some(x as u64)
+        }
+        Bi::GetD { owned } => {
+            let (d, arr, i) = (a[1] as O, a[2] as O, a[3] as O);
+            let i = if is_scalar(i) { unbx(i) } else { usize::MAX };
+            if i < unsafe { array_size(arr) } {
+                let x = unsafe { array_get(arr, i) };
+                if owned {
+                    inc(x);
+                }
+                Some(x as u64)
+            } else if owned {
+                // `Array.get!Internal` reports the panic: the primitive's path.
+                None
+            } else {
+                Some(d as u64)
+            }
+        }
+        Bi::Push => unsafe {
+            let r = crate::prims::array::exclusive(a[1] as O, 1);
+            let n = array_size(r);
+            *array_data(r).add(n) = a[2] as O;
+            set_array_size(r, n + 1);
+            Some(r as u64)
+        },
+        Bi::Set { usize } => unsafe {
+            let (arr, v) = (a[1] as O, a[3] as O);
+            let i = if usize { a[2] as usize } else if is_scalar(a[2] as O) { unbx(a[2] as O) } else { usize::MAX };
+            if i >= array_size(arr) {
+                dec(v);
+                return Some(arr as u64);
+            }
+            let r = crate::prims::array::exclusive(arr, 0);
+            let p = array_data(r).add(i);
+            dec(*p);
+            *p = v;
+            Some(r as u64)
+        },
+        Bi::RefGet => {
+            let v = unsafe { *cell_val(a[2] as O) };
+            inc(v);
+            Some(v as u64)
+        }
+        _ => unreachable!("{bi:?} is a scalar inline form"),
+    }
+}
+
 /// An operation. `x` is the variable defined or updated, `a` the start of an argument list of `n` in [`Prog::args`].
 #[derive(Clone, Copy, Debug)]
 pub enum Op {
@@ -68,6 +282,10 @@ pub enum Op {
     Jmp { to: u32, params: u32, a: u32, n: u32 },
     /// Continue at `tables[t + tag]`, `tables[t + len]` for a tag past the table (`NONE`: no alternative).
     Case { y: u32, obj: bool, t: u32, len: u32 },
+    /// A call of primitive `f` that runs inline when its arguments allow ([`Bi`]), and as a call otherwise.
+    Bi { x: u32, bi: Bi, a: u32, n: u32, f: u32 },
+    /// The same for a scalar form, with its `n` arguments `y` and `z` (`y` again for one argument).
+    Bi2 { x: u32, bi: Bi, y: u32, z: u32, n: u32, f: u32 },
     /// A call of the function itself in tail position: rebind the parameters and start over.
     TailSelf { a: u32, n: u32 },
     Unreachable,
@@ -86,6 +304,8 @@ pub struct Prog {
 
 struct Fl<'a> {
     f: u32,
+    /// The inline form of a call of each function, if any.
+    bi: &'a dyn Fn(u32) -> Option<Bi>,
     code: &'a Code,
     p: Prog,
     /// The start of each join point, once emitted.
@@ -235,7 +455,14 @@ impl Fl<'_> {
             Expr::SProj(nn, off, y) => Op::SProj { x, n: *nn, off: *off, y: *y, sc: sc(ty) },
             Expr::Fap(g, ys) => {
                 let a = self.args(ys);
-                Op::Fap { x, f: *g, a, n: ys.len() as u32 }
+                match (self.bi)(*g) {
+                    Some(bi) if bi.scalar() && (1..=2).contains(&ys.len()) => {
+                        let (y, z) = (self.p.args[a as usize], self.p.args[a as usize + ys.len() - 1]);
+                        Op::Bi2 { x, bi, y, z, n: ys.len() as u32, f: *g }
+                    }
+                    Some(bi) => Op::Bi { x, bi, a, n: ys.len() as u32, f: *g },
+                    None => Op::Fap { x, f: *g, a, n: ys.len() as u32 },
+                }
             }
             Expr::Pap(g, ys) => {
                 let a = self.args(ys);
@@ -267,8 +494,8 @@ impl Fl<'_> {
 }
 
 /// The flattened form of function `f`'s body.
-pub fn flatten(f: u32, code: &Code) -> Prog {
-    let mut fl = Fl { f, code, p: Prog { ops: Vec::new(), args: Vec::new(), tables: Vec::new(), nvars: code.nvars + 1, params: code.params.clone() }, jp_at: vec![NONE; code.jps.len()] };
+pub fn flatten(f: u32, code: &Code, bi: &dyn Fn(u32) -> Option<Bi>) -> Prog {
+    let mut fl = Fl { f, bi, code, p: Prog { ops: Vec::new(), args: Vec::new(), tables: Vec::new(), nvars: code.nvars + 1, params: code.params.clone() }, jp_at: vec![NONE; code.jps.len()] };
     fl.block(&code.body);
     fl.p
 }
