@@ -61,14 +61,19 @@ impl Buf {
         }
     }
 }
-/// The values of arguments `a` (variables of the frame at `fp`, or `ERASED`).
+/// `k` of the values of arguments `a` (variables of the frame at `fp`, or `ERASED`).
 #[inline(always)]
-unsafe fn gather(fp: *mut u64, a: &[u32]) -> Buf {
-    let mut b = Buf::with_len(a.len());
-    for (d, &a) in b.slice_mut().iter_mut().zip(a) {
-        *d = unsafe { val(fp, a) };
+unsafe fn with_vals<T>(fp: *mut u64, a: &[u32], k: impl FnOnce(&[u64]) -> T) -> T {
+    if a.len() <= INLINE {
+        let mut b = [0u64; INLINE];
+        for (d, &a) in b.iter_mut().zip(a) {
+            *d = unsafe { val(fp, a) };
+        }
+        k(&b[..a.len()])
+    } else {
+        let v: Vec<u64> = a.iter().map(|&a| unsafe { val(fp, a) }).collect();
+        k(&v)
     }
-    b
 }
 
 #[inline(always)]
@@ -197,6 +202,9 @@ pub struct Rt<H: Host> {
     /// Initializers: a nullary declaration's value is computed by the `IO` action of its `[init]` function.
     pub inits: FxHashMap<u32, u32>,
     stack: Stack,
+    /// By function id, the body of a function that runs from IR with parameters, once decoded (null otherwise): what
+    /// a call from IR runs directly.
+    fast: Vec<*const Prog>,
     pub host: H,
     /// Calls made, for the trace of what ran.
     pub calls: u64,
@@ -218,7 +226,7 @@ pub struct Rt<H: Host> {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { fns: Vec::new(), by_name: FxHashMap::default(), prims: FxHashMap::default(), overrides: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), host, calls: 0, trace: false, trace_frames: false, profile: None, frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default() }
+        Rt { fns: Vec::new(), by_name: FxHashMap::default(), prims: FxHashMap::default(), overrides: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), fast: Vec::new(), host, calls: 0, trace: false, trace_frames: false, profile: None, frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default() }
     }
 
     /// Register the primitive implementing the extern `name` (Lean's C runtime), before the IR is added.
@@ -246,6 +254,7 @@ impl<H: Host> Rt<H> {
                 && !matches!(self.fns[r as usize].kind, Kind::Prim(..))
             {
                 self.fns[r as usize].kind = Kind::Expand(f as u32);
+                self.fast[r as usize] = std::ptr::null();
             }
         }
     }
@@ -290,6 +299,7 @@ impl<H: Host> Rt<H> {
         };
         let host = self.overrides.contains_key(&s);
         self.fns.push(Fun { name, head: None, kind, code: None, cval: None, host });
+        self.fast.push(std::ptr::null());
         self.by_name.insert(NameKey(name), i);
         i
     }
@@ -318,6 +328,9 @@ impl<H: Host> Rt<H> {
         let fun = &mut self.fns[f as usize];
         fun.head = Some(head);
         fun.code = Some(c);
+        if matches!(fun.kind, Kind::Ir) && !c.params.is_empty() {
+            self.fast[f as usize] = c;
+        }
         c
     }
 
@@ -557,11 +570,9 @@ impl<H: Host> Rt<H> {
     fn invoke(&mut self, g: u32, fp: *mut u64, a: &[u32]) -> R<u64> {
         #[cfg(not(feature = "rc-check"))]
         {
-            let fun = &self.fns[g as usize];
-            if let (Kind::Ir, Some(p)) = (&fun.kind, fun.code)
-                && !p.params.is_empty()
-                && !self.trace
-            {
+            let p = self.fast[g as usize];
+            if !p.is_null() && !self.trace {
+                let p: &'static Prog = unsafe { &*p };
                 self.calls += 1;
                 if let Some(pr) = &mut self.profile
                     && self.calls % pr.every == 0
@@ -581,8 +592,7 @@ impl<H: Host> Rt<H> {
                 return r;
             }
         }
-        let vs = unsafe { gather(fp, a) };
-        self.call(g, vs.get())
+        unsafe { with_vals(fp, a, |vs| self.call(g, vs)) }
     }
 
     /// Run function `f`'s body `p` in the frame at `fp`.
@@ -635,17 +645,23 @@ impl<H: Host> Rt<H> {
                 },
                 Op::Val { x, v } => set(x, v),
                 Op::Jmp { to, params, a, n } => {
-                    let vs = unsafe { gather(fp, &args[a as usize..(a + n) as usize]) };
-                    for (&x, &v) in args[params as usize..(params + n) as usize].iter().zip(vs.get()) {
-                        set(x, v);
-                    }
+                    unsafe {
+                        with_vals(fp, &args[a as usize..(a + n) as usize], |vs| {
+                            for (&x, &v) in args[params as usize..(params + n) as usize].iter().zip(vs) {
+                                set(x, v);
+                            }
+                        })
+                    };
                     pc = to as usize;
                 }
                 Op::TailSelf { a, n } => {
-                    let vs = unsafe { gather(fp, &args[a as usize..(a + n) as usize]) };
-                    for (&x, &v) in p.params.iter().zip(vs.get()) {
-                        set(x, v);
-                    }
+                    unsafe {
+                        with_vals(fp, &args[a as usize..(a + n) as usize], |vs| {
+                            for (&x, &v) in p.params.iter().zip(vs) {
+                                set(x, v);
+                            }
+                        })
+                    };
                     pc = 0;
                 }
                 Op::Reset { x, n, y } => unsafe {
@@ -705,8 +721,7 @@ impl<H: Host> Rt<H> {
                     }
                 }
                 Op::Ap { x, c, a, n } => {
-                    let vs = unsafe { gather(fp, &args[a as usize..(a + n) as usize]) };
-                    let r = self.apply(var(c), unsafe { &*(vs.get() as *const [u64] as *const [O]) })?;
+                    let r = unsafe { with_vals(fp, &args[a as usize..(a + n) as usize], |vs| self.apply(var(c), &*(vs as *const [u64] as *const [O]))) }?;
                     set(x, r as u64);
                 }
                 Op::Box { x, y, sc } => set(x, box_sc(sc, unsafe { *fp.add(y as usize) }) as u64),

@@ -214,7 +214,17 @@ pub unsafe fn alloc_ctor(tag: u8, num_objs: usize, scalar_sz: usize) -> O {
     unsafe {
         let o = raw_alloc(sz);
         init(o, tag, num_objs as u8, sz as u16);
-        ptr::write_bytes((o as *mut u8).add(8 + 8 * num_objs), 0, sz - 8 - 8 * num_objs);
+        // The scalar area is whole words, usually few.
+        let w = (o as *mut u64).add(1 + num_objs);
+        match (sz - 8 - 8 * num_objs) / 8 {
+            0 => {}
+            1 => *w = 0,
+            2 => {
+                *w = 0;
+                *w.add(1) = 0;
+            }
+            n => ptr::write_bytes(w, 0, n),
+        }
         watch(o, "alloc_ctor");
         o
     }
