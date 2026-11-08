@@ -849,10 +849,13 @@ import Proof.Nbe.ProofIrrelevance
 import Proof.Nbe.ProofOnlyFootprint
 import Proof.Nbe.PropFootprintBT
 import Proof.Nbe.Provenance
+import Proof.Nbe.ProvenanceAlign
 import Proof.Nbe.ProvenanceBody
 import Proof.Nbe.ProvenanceCases
 import Proof.Nbe.ProvenanceClosure
 import Proof.Nbe.ProvenanceCodomain
+import Proof.Nbe.ProvenanceDesig
+import Proof.Nbe.ProvenanceDeterminacy
 import Proof.Nbe.ProvenanceEta
 import Proof.Nbe.ProvenanceGap
 import Proof.Nbe.ProvenanceInfer
@@ -862,6 +865,7 @@ import Proof.Nbe.ProvenanceJoin
 import Proof.Nbe.ProvenanceLit
 import Proof.Nbe.ProvenanceNative
 import Proof.Nbe.ProvenanceOrder
+import Proof.Nbe.ProvenanceOrderCases
 import Proof.Nbe.ProvenanceProj
 import Proof.Nbe.ProvenanceSlot
 import Proof.Nbe.QuotFootprint
