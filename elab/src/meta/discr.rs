@@ -17,7 +17,7 @@ pub fn dfs_order(a: &[Key], b: &[Key]) -> std::cmp::Ordering {
     Ordering::Equal
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Key {
     Star,
     Other,
@@ -31,7 +31,46 @@ pub enum Key {
     Proj(Name, u32, u32),
 }
 
+/// A key as stored in a snapshot.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct KeyRec {
+    tag: u32,
+    a: u32,
+    b: u32,
+    c: u32,
+}
+
 impl Key {
+    pub fn rec(self) -> KeyRec {
+        let r = |tag, a, b, c| KeyRec { tag, a, b, c };
+        match self {
+            Key::Star => r(0, 0, 0, 0),
+            Key::Other => r(1, 0, 0, 0),
+            Key::Arrow => r(2, 0, 0, 0),
+            Key::Lit(k) => r(3, k as u32, (k >> 32) as u32, 0),
+            Key::BigLit(i) => r(4, i, 0, 0),
+            Key::Str => r(5, 0, 0, 0),
+            Key::Const(n, a) => r(6, n.0, a, 0),
+            Key::FVar(x, a) => r(7, x, a, 0),
+            Key::Proj(n, i, a) => r(8, n.0, i, a),
+        }
+    }
+    #[inline]
+    pub fn of_rec(r: KeyRec) -> Key {
+        match r.tag {
+            0 => Key::Star,
+            1 => Key::Other,
+            2 => Key::Arrow,
+            3 => Key::Lit(r.a as u64 | (r.b as u64) << 32),
+            4 => Key::BigLit(r.a),
+            5 => Key::Str,
+            6 => Key::Const(Name(r.a), r.b),
+            7 => Key::FVar(r.a, r.b),
+            8 => Key::Proj(Name(r.a), r.b, r.c),
+            _ => unreachable!("bad key record"),
+        }
+    }
     pub fn arity(self) -> u32 {
         match self {
             Key::Const(_, a) | Key::FVar(_, a) => a,
@@ -42,7 +81,7 @@ impl Key {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct Node {
     vals: Vec<u32>,
     star: Option<u32>,
@@ -54,6 +93,145 @@ struct Node {
 /// Nodes with at least this many children also index them by key.
 const INDEX_MIN: usize = 8;
 
+/// What the matchers read of a discrimination tree, whose root is node 0: an in-memory [`Trie`] or a
+/// [`FlatTrie`] mapped from a snapshot.
+pub trait TrieRead {
+    fn vals(&self, n: u32) -> &[u32];
+    fn star(&self, n: u32) -> Option<u32>;
+    /// The children of `n` other than the star, in the order they were inserted.
+    fn children(&self, n: u32) -> impl Iterator<Item = (Key, u32)> + '_;
+    fn child(&self, n: u32, k: Key) -> Option<u32>;
+    /// Whether `n` has no children, the star included.
+    fn is_leaf(&self, n: u32) -> bool;
+    /// Lean's `mayMatchPrefix`: whether a pattern's root is the head of key `k` with fewer arguments.
+    fn may_match_prefix(&self, k: Key) -> bool {
+        match k {
+            Key::Const(c, a) => (0..a).any(|i| self.child(0, Key::Const(c, i)).is_some()),
+            Key::FVar(x, a) => (0..a).any(|i| self.child(0, Key::FVar(x, i)).is_some()),
+            Key::Proj(s, j, a) => (0..a).any(|i| self.child(0, Key::Proj(s, j, i)).is_some()),
+            _ => false,
+        }
+    }
+}
+
+impl TrieRead for Trie {
+    #[inline]
+    fn vals(&self, n: u32) -> &[u32] {
+        &self.nodes[n as usize].vals
+    }
+    #[inline]
+    fn star(&self, n: u32) -> Option<u32> {
+        self.nodes[n as usize].star
+    }
+    fn children(&self, n: u32) -> impl Iterator<Item = (Key, u32)> + '_ {
+        self.nodes[n as usize].children.iter().copied()
+    }
+    #[inline]
+    fn child(&self, n: u32, k: Key) -> Option<u32> {
+        Trie::child(self, n, k)
+    }
+    #[inline]
+    fn is_leaf(&self, n: u32) -> bool {
+        let node = &self.nodes[n as usize];
+        node.star.is_none() && node.children.is_empty()
+    }
+}
+
+/// A node of a [`FlatTrie`]: ranges of its arrays.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct FlatNode {
+    vals_start: u32,
+    vals_len: u32,
+    /// The star child, or `u32::MAX`.
+    star: u32,
+    kids_start: u32,
+    kids_len: u32,
+    /// For nodes with at least [`INDEX_MIN`] children, an open-addressing table of them by key in `table`: its
+    /// start and power-of-two length (0 for other nodes).
+    table_start: u32,
+    table_len: u32,
+}
+
+impl KeyRec {
+    /// A hash fixed across builds, as the tables are written to disk.
+    #[inline]
+    fn slot(self, len: u32) -> usize {
+        let x = (self.tag as u64 | (self.a as u64) << 32).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (self.b as u64 | (self.c as u64) << 32);
+        (x.wrapping_mul(0xBF58_476D_1CE4_E5B9) >> 32) as usize & (len as usize - 1)
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Kid {
+    key: KeyRec,
+    node: u32,
+}
+
+/// The arrays of flattened tries, which [`FlatTrie`]s view: written by [`Trie::flatten`] into a snapshot.
+#[derive(Default)]
+pub struct FlatArrays {
+    pub nodes: Vec<FlatNode>,
+    pub vals: Vec<u32>,
+    pub kids: Vec<Kid>,
+    /// Slots of the nodes' tables: one more than the child's position in `kids`, 0 for an empty slot.
+    pub table: Vec<u32>,
+}
+
+/// A discrimination tree read in place: its nodes (numbered from its root) and the arrays they index.
+#[derive(Clone, Copy)]
+pub struct FlatTrie<'a> {
+    pub nodes: &'a [FlatNode],
+    pub vals: &'a [u32],
+    pub kids: &'a [Kid],
+    pub table: &'a [u32],
+}
+
+impl TrieRead for FlatTrie<'_> {
+    #[inline]
+    fn vals(&self, n: u32) -> &[u32] {
+        let x = &self.nodes[n as usize];
+        &self.vals[x.vals_start as usize..(x.vals_start + x.vals_len) as usize]
+    }
+    #[inline]
+    fn star(&self, n: u32) -> Option<u32> {
+        let s = self.nodes[n as usize].star;
+        (s != u32::MAX).then_some(s)
+    }
+    fn children(&self, n: u32) -> impl Iterator<Item = (Key, u32)> + '_ {
+        let x = &self.nodes[n as usize];
+        self.kids[x.kids_start as usize..(x.kids_start + x.kids_len) as usize].iter().map(|k| (Key::of_rec(k.key), k.node))
+    }
+    #[inline]
+    fn child(&self, n: u32, k: Key) -> Option<u32> {
+        let x = &self.nodes[n as usize];
+        let r = k.rec();
+        if x.table_len > 0 {
+            let t = &self.table[x.table_start as usize..(x.table_start + x.table_len) as usize];
+            let mut i = r.slot(x.table_len);
+            loop {
+                let s = t[i];
+                if s == 0 {
+                    return None;
+                }
+                let kd = &self.kids[s as usize - 1];
+                if kd.key == r {
+                    return Some(kd.node);
+                }
+                i = (i + 1) & (t.len() - 1);
+            }
+        }
+        self.kids[x.kids_start as usize..(x.kids_start + x.kids_len) as usize].iter().find(|kd| kd.key == r).map(|kd| kd.node)
+    }
+    #[inline]
+    fn is_leaf(&self, n: u32) -> bool {
+        let x = &self.nodes[n as usize];
+        x.star == u32::MAX && x.kids_len == 0
+    }
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Trie {
     nodes: Vec<Node>,
 }
@@ -177,14 +355,37 @@ impl Trie {
         }
         node.children.iter().find(|(k2, _)| *k2 == k).map(|&(_, c)| c)
     }
-    /// Lean's `mayMatchPrefix`: whether a pattern's root is the head of key `k` with fewer arguments.
-    fn may_match_prefix(&self, k: Key) -> bool {
-        match k {
-            Key::Const(c, a) => (0..a).any(|i| self.child(0, Key::Const(c, i)).is_some()),
-            Key::FVar(x, a) => (0..a).any(|i| self.child(0, Key::FVar(x, i)).is_some()),
-            Key::Proj(s, j, a) => (0..a).any(|i| self.child(0, Key::Proj(s, j, i)).is_some()),
-            _ => false,
+    /// Append the trie to `out`, its root first: the range of `out.nodes` it takes.
+    pub fn flatten(&self, out: &mut FlatArrays) -> (u32, u32) {
+        let start = out.nodes.len() as u32;
+        for node in &self.nodes {
+            let kids_start = out.kids.len() as u32;
+            out.kids.extend(node.children.iter().map(|&(k, c)| Kid { key: k.rec(), node: c }));
+            let table_start = out.table.len() as u32;
+            let table_len = if node.children.len() >= INDEX_MIN { (2 * node.children.len()).next_power_of_two() as u32 } else { 0 };
+            out.table.resize(out.table.len() + table_len as usize, 0);
+            if table_len > 0 {
+                let t = &mut out.table[table_start as usize..];
+                for (j, &(k, _)) in node.children.iter().enumerate() {
+                    let mut i = k.rec().slot(table_len);
+                    while t[i] != 0 {
+                        i = (i + 1) & (table_len as usize - 1);
+                    }
+                    t[i] = kids_start + j as u32 + 1;
+                }
+            }
+            out.nodes.push(FlatNode {
+                vals_start: out.vals.len() as u32,
+                vals_len: node.vals.len() as u32,
+                star: node.star.unwrap_or(u32::MAX),
+                kids_start,
+                kids_len: node.children.len() as u32,
+                table_start,
+                table_len,
+            });
+            out.vals.extend_from_slice(&node.vals);
         }
+        (start, self.nodes.len() as u32)
     }
 }
 
@@ -338,7 +539,7 @@ impl Meta {
     }
 
     /// Candidates of the trie that may unify with `e`, in Lean's traversal order.
-    pub fn dt_get_unify(&mut self, trie: &Trie, e: Expr) -> R<Vec<u32>> {
+    pub fn dt_get_unify<Tr: TrieRead + ?Sized>(&mut self, trie: &Tr, e: Expr) -> R<Vec<u32>> {
         self.with_transparency(T::Reducible, |m| {
             let (k, args) = m.dt_key_args(e, true)?;
             let mut out = Vec::new();
@@ -347,8 +548,8 @@ impl Meta {
                 m.dt_all(trie, 0, &mut out);
                 return Ok(out);
             }
-            if let Some(s) = trie.nodes[0].star {
-                out.extend_from_slice(&trie.nodes[s as usize].vals);
+            if let Some(s) = trie.star(0) {
+                out.extend_from_slice(trie.vals(s));
             }
             if let Some(c) = trie.child(0, k) {
                 let mut todo = args;
@@ -357,43 +558,41 @@ impl Meta {
             Ok(out)
         })
     }
-    fn dt_all(&self, trie: &Trie, n: u32, out: &mut Vec<u32>) {
-        let node = &trie.nodes[n as usize];
-        out.extend_from_slice(&node.vals);
-        if let Some(s) = node.star {
+    fn dt_all<Tr: TrieRead + ?Sized>(&self, trie: &Tr, n: u32, out: &mut Vec<u32>) {
+        out.extend_from_slice(trie.vals(n));
+        if let Some(s) = trie.star(n) {
             self.dt_all(trie, s, out);
         }
-        for &(_, c) in &node.children {
+        for (_, c) in trie.children(n) {
             self.dt_all(trie, c, out);
         }
     }
     /// Lean's `getUnify` traversal from node `n`, with `todo` the terms still to match (restored on return).
-    fn dt_process(&mut self, trie: &Trie, skip: u32, todo: &mut Vec<Expr>, n: u32, out: &mut Vec<u32>) -> R<()> {
-        let node = &trie.nodes[n as usize];
+    fn dt_process<Tr: TrieRead + ?Sized>(&mut self, trie: &Tr, skip: u32, todo: &mut Vec<Expr>, n: u32, out: &mut Vec<u32>) -> R<()> {
         if skip > 0 {
-            if let Some(s) = node.star {
+            if let Some(s) = trie.star(n) {
                 self.dt_process(trie, skip - 1, todo, s, out)?;
             }
-            for &(k, c) in &node.children {
+            for (k, c) in trie.children(n) {
                 self.dt_process(trie, skip - 1 + k.arity(), todo, c, out)?;
             }
             return Ok(());
         }
         if todo.is_empty() {
-            out.extend_from_slice(&node.vals);
+            out.extend_from_slice(trie.vals(n));
             return Ok(());
         }
-        if node.star.is_none() && node.children.is_empty() {
+        if trie.is_leaf(n) {
             return Ok(());
         }
         let e = todo.pop().unwrap();
         let (k, args) = self.dt_key_args(e, false)?;
-        if let Some(s) = node.star {
+        if let Some(s) = trie.star(n) {
             self.dt_process(trie, 0, todo, s, out)?;
         }
         if k == Key::Star {
             // The star edge was visited above; now every other edge, skipping its arguments.
-            for &(k2, c) in &node.children {
+            for (k2, c) in trie.children(n) {
                 self.dt_process(trie, k2.arity(), todo, c, out)?;
             }
         } else if let Some(c) = trie.child(n, k) {
@@ -408,15 +607,15 @@ impl Meta {
 
     /// Lean's `getMatch`: the values of patterns that `e` is an instance of, at reducible
     /// transparency.
-    pub fn dt_get_match(&mut self, trie: &Trie, e: Expr) -> R<Vec<u32>> {
+    pub fn dt_get_match<Tr: TrieRead + ?Sized>(&mut self, trie: &Tr, e: Expr) -> R<Vec<u32>> {
         Ok(self.dt_get_match_core(trie, e)?.1)
     }
     /// The matches of `e` and the key of `e` (Lean's `getMatchCore`).
-    fn dt_get_match_core(&mut self, trie: &Trie, e: Expr) -> R<(Key, Vec<u32>)> {
+    fn dt_get_match_core<Tr: TrieRead + ?Sized>(&mut self, trie: &Tr, e: Expr) -> R<(Key, Vec<u32>)> {
         self.with_transparency(T::Reducible, |m| {
             let mut out = Vec::new();
-            if let Some(s) = trie.nodes[0].star {
-                out.extend_from_slice(&trie.nodes[s as usize].vals);
+            if let Some(s) = trie.star(0) {
+                out.extend_from_slice(trie.vals(s));
             }
             let (k, args) = m.dt_key_args_mode(e, true, true)?;
             if k != Key::Star && let Some(c) = trie.child(0, k) {
@@ -426,17 +625,16 @@ impl Meta {
             Ok((k, out))
         })
     }
-    fn dt_match_loop(&mut self, trie: &Trie, todo: &mut Vec<Expr>, n: u32, out: &mut Vec<u32>) -> R<()> {
-        let node = &trie.nodes[n as usize];
+    fn dt_match_loop<Tr: TrieRead + ?Sized>(&mut self, trie: &Tr, todo: &mut Vec<Expr>, n: u32, out: &mut Vec<u32>) -> R<()> {
         if todo.is_empty() {
-            out.extend_from_slice(&node.vals);
+            out.extend_from_slice(trie.vals(n));
             return Ok(());
         }
-        if node.star.is_none() && node.children.is_empty() {
+        if trie.is_leaf(n) {
             return Ok(());
         }
         let e = todo.pop().unwrap();
-        if let Some(s) = node.star {
+        if let Some(s) = trie.star(n) {
             self.dt_match_loop(trie, todo, s, out)?;
         }
         let (k, args) = self.dt_key_args_mode(e, false, true)?;
@@ -451,7 +649,7 @@ impl Meta {
     }
     /// Lean's `getMatchWithExtra`: matches of `e` and of its application prefixes, with the number of
     /// arguments left out.
-    pub fn dt_get_match_with_extra(&mut self, trie: &Trie, e: Expr) -> R<Vec<(u32, u32)>> {
+    pub fn dt_get_match_with_extra<Tr: TrieRead + ?Sized>(&mut self, trie: &Tr, e: Expr) -> R<Vec<(u32, u32)>> {
         let (k, found) = self.dt_get_match_core(trie, e)?;
         let mut out: Vec<(u32, u32)> = found.into_iter().map(|v| (v, 0)).collect();
         if !matches!(self.st.get(e), E::App(..)) || !trie.may_match_prefix(k) {

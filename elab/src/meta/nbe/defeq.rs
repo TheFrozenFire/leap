@@ -405,7 +405,7 @@ impl Nbe {
         }
         let (h, n) = self.st.app_head(e);
         match self.st.get(h) {
-            E::Let(..) => true,
+            E::Let(..) | E::MData(..) => true,
             E::Lam(..) => n > 0,
             _ => false,
         }

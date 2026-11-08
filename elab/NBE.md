@@ -16,7 +16,7 @@ The metavariable context, local contexts, saved states and caches keyed by terms
 
 ## Query logs
 
-`leap-elab replay ENV META LOG --core nbe` runs the value core over a [query log](REPORT.md#query-log), checks each answer and state change exactly, and checks mismatches up to definitional equality with the reference in the logged state. The logs are the reference's, recorded on the term-mode part of the [verification corpus](../bench/verif-elab.md) (CompPoly 159, CompStark 153 and Aeneas 196 declarations) and on the [term-mode Mathlib corpus](../bench/term-elab.md) (991 declarations, Mathlib's options). Instructions are counted in-process, without profile guidance, which would favor the code it was trained on.
+`leap-elab replay ENV LOG --core nbe` runs the value core over a [query log](REPORT.md#query-log), checks each answer and state change exactly, and checks mismatches up to definitional equality with the reference in the logged state. The logs are the reference's, recorded on the term-mode part of the [verification corpus](../bench/verif-elab.md) (CompPoly 159, CompStark 153 and Aeneas 196 declarations) and on the [term-mode Mathlib corpus](../bench/term-elab.md) (991 declarations, Mathlib's options). Instructions are counted in-process, without profile guidance, which would favor the code it was trained on.
 
 Current numbers, reference → value core (M instructions):
 

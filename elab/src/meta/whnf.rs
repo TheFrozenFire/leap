@@ -152,7 +152,8 @@ impl Meta {
                 let r = self.st.instantiate1(b, v);
                 self.whnf_core(r)
             }
-            E::App(..) => self.whnf_core_app(e),
+            // An annotated term goes through the application path, which looks through it.
+            E::App(..) | E::MData(..) => self.whnf_core_app(e),
             E::Proj(_, i, c) => {
                 let c2 = self.whnf(c);
                 match self.project_core(c2, i) {
@@ -182,6 +183,10 @@ impl Meta {
             return e;
         }
         let (f, args) = self.st.app_args(e);
+        if args.is_empty() {
+            let E::MData(_, x) = self.st.get(e) else { unreachable!("an application has arguments") };
+            return self.whnf_core(x);
+        }
         let f2 = self.whnf_core(f);
         if let E::Lam(..) = self.st.get(f2) {
             let r = self.st.beta(f2, &args);
@@ -295,8 +300,7 @@ impl Meta {
         match n.to_u64() {
             Some(k) => self.st.nat_lit(k),
             None => {
-                let i = self.st.ex.bignats.len() as u32;
-                self.st.ex.bignats.push(n);
+                let i = self.st.ex.bignats.intern(n);
                 self.st.mk(E::BigNat(i))
             }
         }
@@ -616,7 +620,7 @@ impl Meta {
             E::App(f, a) => self.mff_go(f, first, seen) || self.mff_go(a, first, seen),
             E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => self.mff_go(t, first, seen) || self.mff_go(b, first, seen),
             E::Let(_, t, v, b, _) => self.mff_go(t, first, seen) || self.mff_go(v, first, seen) || self.mff_go(b, first, seen),
-            E::Proj(_, _, x) => self.mff_go(x, first, seen),
+            E::Proj(_, _, x) | E::MData(_, x) => self.mff_go(x, first, seen),
             _ => false,
         };
         if !r {
@@ -844,7 +848,7 @@ impl Meta {
             E::Let(_, t, v, b, _) => {
                 self.rec_arg_bound_inside_go(t, f, pos, d, memo) || self.rec_arg_bound_inside_go(v, f, pos, d, memo) || self.rec_arg_bound_inside_go(b, f, pos, d + 1, memo)
             }
-            E::Proj(_, _, x) => self.rec_arg_bound_inside_go(x, f, pos, d, memo),
+            E::Proj(_, _, x) | E::MData(_, x) => self.rec_arg_bound_inside_go(x, f, pos, d, memo),
             _ => false,
         };
         memo.insert((e, d, f), r);
@@ -872,7 +876,7 @@ impl Meta {
             E::Let(_, t, v, b, _) => {
                 self.sunfold_contains_marked(t, f, pos) || self.sunfold_contains_marked(v, f, pos) || self.sunfold_contains_marked(b, f, pos)
             }
-            E::Proj(_, _, x) => self.sunfold_contains_marked(x, f, pos),
+            E::Proj(_, _, x) | E::MData(_, x) => self.sunfold_contains_marked(x, f, pos),
             _ => false,
         }
     }

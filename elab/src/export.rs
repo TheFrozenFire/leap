@@ -150,6 +150,7 @@ impl<'a> Writer<'a> {
                 E::BigNat(i) => format!("\"natVal\":\"{}\"", self.st.ex.bignats[i as usize]),
                 E::Str(i) => format!("\"strVal\":{}", serde_json::to_string(&*self.st.ex.strs[i as usize]).unwrap()),
                 E::FVar(_) | E::MVar(_) => panic!("free or meta variable in exported term"),
+                E::MData(..) => panic!("metadata in exported term: lean4export removes it"),
             };
             let i = self.fresh();
             let mut s = String::new();

@@ -279,6 +279,7 @@ impl<C: Core> Elab<C> {
     fn conv_arg(&mut self, i: i64, explicit: bool, goals: &mut Goals) -> R<()> {
         let g = self.main_goal(goals)?;
         let (lhs, rhs) = self.conv_sides(g)?;
+        let lhs = self.cleanup_annotations(lhs);
         if !matches!(self.m.st_ref().get(lhs), E::App(..)) {
             return err("conv arg: application expected");
         }
@@ -315,6 +316,7 @@ impl<C: Core> Elab<C> {
     fn conv_congr_tac(&mut self, goals: &mut Goals) -> R<()> {
         let g = self.main_goal(goals)?;
         let (lhs, rhs) = self.conv_sides(g)?;
+        let lhs = self.cleanup_annotations(lhs);
         if !matches!(self.m.st_ref().get(lhs), E::App(..)) {
             return err("conv congr: application expected");
         }

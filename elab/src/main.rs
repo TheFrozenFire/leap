@@ -29,14 +29,28 @@ fn command() {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
         Some("build-env") => {
-            let f = std::fs::File::open(&args[2]).expect("open export");
-            let (st, env) = ingest::build(std::io::BufReader::with_capacity(1 << 22, f));
-            eprintln!("{} constants, {} nodes, {} names, {} levels", env.consts.len(), st.ex.len(), st.names.len(), st.lv.len());
-            env::save(std::path::Path::new(&args[3]), &st, &env).expect("save");
+            // build-env MODULES META DIR: the snapshot of an environment exported per module with its elaboration data.
+            let (mut st, env) = ingest::build(std::path::Path::new(&args[2]));
+            let env_names = st.names.len() as u32;
+            let m = std::fs::File::open(&args[3]).expect("open meta");
+            let info = info::Info::load(&mut st.names, std::io::BufReader::new(m));
+            eprintln!("{} constants, {} nodes, {} names, {} levels", env.len(), st.ex.len(), st.names.len(), st.lv.len());
+            let dir = std::path::Path::new(&args[4]);
+            let stamp = env::save(dir, &st, &env, env_names).expect("save");
+            info.save(dir, stamp).expect("save elaboration data");
+        }
+        Some("build-meta") => {
+            // build-meta META DIR: replace the elaboration data of the snapshot in DIR by META's.
+            let dir = std::path::Path::new(&args[3]);
+            let mut names = env::env_names(dir);
+            let m = std::fs::File::open(&args[2]).expect("open meta");
+            let info = info::Info::load(&mut names, std::io::BufReader::new(m));
+            let stamp = env::save_names(dir, &names).expect("save names");
+            info.save(dir, stamp).expect("save elaboration data");
         }
         Some("rehash") => env::rehash(std::path::Path::new(&args[2])).expect("rehash"),
         Some("lparams") => {
-            let (mut st, env) = env::load(std::path::Path::new(&args[2]));
+            let (mut st, env, _) = env::load(std::path::Path::new(&args[2]));
             for a in &args[3..] {
                 let n = st.names.of(a);
                 match env.get(n) {
@@ -46,8 +60,8 @@ fn command() {
             }
         }
         Some("run") => {
-            // run ENV META CORPUS OUT [--only RANGES] [--qlog DIR] [--core term|nbe|hybrid] [-Dname=value] [-v]
-            let m = load(&args[2], &args[3]);
+            // run ENV CORPUS OUT [--only RANGES] [--qlog DIR] [--core term|nbe|hybrid] [-Dname=value] [-v]
+            let m = load(&args[2]);
             match core_arg(&args) {
                 "nbe" => run(elab::Elab::new(meta::nbe::Nbe::new(m)), &args),
                 "hybrid" => run(elab::Elab::new(meta::nbe::hybrid::Hybrid::new(m)), &args),
@@ -55,8 +69,8 @@ fn command() {
             }
         }
         Some("replay") => {
-            // replay ENV META LOGDIR [--only RANGES] [--core term|nbe|hybrid] [--repeat N] [-v]: run a core over a query log.
-            let m = load(&args[2], &args[3]);
+            // replay ENV LOGDIR [--only RANGES] [--core term|nbe|hybrid] [--repeat N] [-v]: run a core over a query log.
+            let m = load(&args[2]);
             match core_arg(&args) {
                 "nbe" => replay(elab::Elab::new(meta::nbe::Nbe::new(m)), &args),
                 "hybrid" => replay(elab::Elab::new(meta::nbe::hybrid::Hybrid::new(m)), &args),
@@ -64,8 +78,8 @@ fn command() {
             }
         }
         Some("type") => {
-            let m = load(&args[2], &args[3]);
-            for a in &args[4..] {
+            let m = load(&args[2]);
+            for a in &args[3..] {
                 let mut m2 = m;
                 let n = m2.st.names.of(a);
                 let t = m2.env.get(n).map(|c| (c.ty, c.value()));
@@ -82,11 +96,11 @@ fn command() {
             }
         }
         Some("probe") => {
-            let mut m = load(&args[2], &args[3]);
+            let mut m = load(&args[2]);
             probe::run(&mut m);
         }
         _ => {
-            eprintln!("usage: leap-elab build-env EXPORT DIR");
+            eprintln!("usage: leap-elab build-env MODULES META DIR");
             std::process::exit(2);
         }
     }
@@ -104,7 +118,7 @@ fn core_arg(args: &[String]) -> &str {
 fn run<C: core::Core + AsMut<meta::Meta>>(mut e: elab::Elab<C>, args: &[String]) {
     let mut only = None;
     let mut verbose = false;
-    let mut i = 6;
+    let mut i = 5;
     while i < args.len() {
         match args[i].as_str() {
             "--only" => {
@@ -125,7 +139,7 @@ fn run<C: core::Core + AsMut<meta::Meta>>(mut e: elab::Elab<C>, args: &[String])
         }
         i += 1;
     }
-    run::run(&mut e, &args[4], &args[5], &run::Options { only, verbose });
+    run::run(&mut e, &args[3], &args[4], &run::Options { only, verbose });
     let x = &e.m.as_mut().xcache;
     eprintln!("instance answers from earlier declarations: {} reused, {} not read for the hidden target, {} stored", x.hits, x.refused, x.stores);
     let x = &e.m.as_mut().xcands;
@@ -138,6 +152,8 @@ fn run<C: core::Core + AsMut<meta::Meta>>(mut e: elab::Elab<C>, args: &[String])
     if let Some(q) = &e.m.as_mut().qlog {
         eprintln!("query log: {} queries, {:.1} MB", q.queries, q.bytes as f64 / 1e6);
     }
+    // The process ends here; tearing the environment down would only cost time.
+    std::mem::forget(e);
 }
 
 fn replay<C: core::Core + AsMut<meta::Meta>>(mut e: elab::Elab<C>, args: &[String]) {
@@ -145,7 +161,7 @@ fn replay<C: core::Core + AsMut<meta::Meta>>(mut e: elab::Elab<C>, args: &[Strin
     let only = args.iter().position(|a| a == "--only").map(|i| parse_ranges(&args[i + 1]));
     let verbose = args.iter().any(|a| a == "-v");
     let repeat: usize = args.iter().position(|a| a == "--repeat").map_or(1, |i| args[i + 1].parse().unwrap());
-    let mut files: Vec<_> = std::fs::read_dir(&args[4]).expect("log dir").map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "qlog")).collect();
+    let mut files: Vec<_> = std::fs::read_dir(&args[3]).expect("log dir").map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "qlog")).collect();
     files.sort();
     let files: Vec<_> = (0..repeat).flat_map(|_| files.iter().cloned()).collect();
     let mut stats = qlog::Stats::default();
@@ -187,28 +203,15 @@ fn replay<C: core::Core + AsMut<meta::Meta>>(mut e: elab::Elab<C>, args: &[Strin
     }
 }
 
-/// Record what the base part of the store can mention.
-fn m_limits(st: &mut env::Store) {
-    st.ex.base_limits = [
-        st.names.len() as u32,
-        st.lv.len() as u32,
-        st.lv.list_len() as u32,
-        st.ex.bignats.len() as u32,
-        st.ex.strs.len() as u32,
-    ];
-}
-
-/// Load the environment snapshot and the elaboration data.
-pub fn load(env_dir: &str, meta: &str) -> meta::Meta {
-    let (mut st, env) = env::load(std::path::Path::new(env_dir));
-    m_limits(&mut st);
-    let f = std::fs::File::open(meta).expect("open meta");
-    let info = info::Info::load(&mut st.names, std::io::BufReader::new(f));
+/// Load the environment snapshot and its elaboration data.
+pub fn load(env_dir: &str) -> meta::Meta {
+    let dir = std::path::Path::new(env_dir);
+    let (st, env, stamp) = env::load(dir);
+    let info = info::Info::read(dir, stamp);
     let data_names = st.names.len() as u32;
     let mut m = meta::Meta::new(st, env, info);
     m.data_names = data_names;
-    let keys = std::mem::take(&mut m.info.inst_keys);
-    m.build_instance_index(&keys);
+    m.inst_trie = std::mem::take(&mut m.info.inst_trie);
     m.prepare_instance_indexes();
     m.st.lv.checkpoint();
     m.st.ex.set_checkpoint();

@@ -310,7 +310,7 @@ impl Meta {
             E::App(f, a) => self.mentions_fvar(f, x) || self.mentions_fvar(a, x),
             E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => self.mentions_fvar(t, x) || self.mentions_fvar(b, x),
             E::Let(_, t, v, b, _) => self.mentions_fvar(t, x) || self.mentions_fvar(v, x) || self.mentions_fvar(b, x),
-            E::Proj(_, _, y) => self.mentions_fvar(y, x),
+            E::Proj(_, _, y) | E::MData(_, y) => self.mentions_fvar(y, x),
             _ => false,
         }
     }
@@ -652,7 +652,7 @@ impl Meta {
             E::App(f, a) => self.occurs_go(m, f, seen) || self.occurs_go(m, a, seen),
             E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => self.occurs_go(m, t, seen) || self.occurs_go(m, b, seen),
             E::Let(_, t, v, b, _) => self.occurs_go(m, t, seen) || self.occurs_go(m, v, seen) || self.occurs_go(m, b, seen),
-            E::Proj(_, _, x) => self.occurs_go(m, x, seen),
+            E::Proj(_, _, x) | E::MData(_, x) => self.occurs_go(m, x, seen),
             _ => false,
         }
     }
@@ -693,7 +693,7 @@ impl Meta {
                     todo.push(v);
                     todo.push(b)
                 }
-                E::Proj(_, _, x) => todo.push(x),
+                E::Proj(_, _, x) | E::MData(_, x) => todo.push(x),
                 _ => {}
             }
         }
@@ -717,7 +717,7 @@ impl Meta {
                     && self.ca_quick(m, lctx, fvars, hcl, v, seen)
                     && self.ca_quick(m, lctx, fvars, hcl, b, seen)
             }
-            E::Proj(_, _, x) => self.ca_quick(m, lctx, fvars, hcl, x, seen),
+            E::Proj(_, _, x) | E::MData(_, x) => self.ca_quick(m, lctx, fvars, hcl, x, seen),
             E::FVar(x) => {
                 self.ctx_contains(lctx, x)
                     || (self.fvars[x as usize].val.is_none() || self.fvars[x as usize].nondep) && fvars.contains(&x)
@@ -756,6 +756,10 @@ impl Meta {
             E::Proj(s, i, x) => {
                 let x2 = self.ca_check(m, lctx, fvars, hcl, x, cache)?;
                 self.st.mk(E::Proj(s, i, x2))
+            }
+            E::MData(kv, x) => {
+                let x2 = self.ca_check(m, lctx, fvars, hcl, x, cache)?;
+                self.st.mdata(kv, x2)
             }
             E::Lam(x, bi, t, b) => {
                 let t2 = self.ca_check(m, lctx, fvars, hcl, t, cache)?;
@@ -1099,6 +1103,7 @@ impl Meta {
                 self.lctx = saved;
                 r
             }
+            E::MData(_, x) => self.check_go(x, seen),
             _ => Ok(()),
         }
     }
@@ -1208,10 +1213,6 @@ impl Meta {
         let t = self.consume_let(t);
         let s = self.consume_let(s);
         match (self.st.get(t), self.st.get(s)) {
-            // Literals are equal by value (Lean's `Literal` BEq); naturals beyond `u64` and strings
-            // are not shared in the store.
-            (E::BigNat(_), E::BigNat(_)) => Ok(lb(t == s || self.nat_value(t) == self.nat_value(s))),
-            (E::Str(i), E::Str(j)) => Ok(lb(t == s || self.st.ex.strs[i as usize] == self.st.ex.strs[j as usize])),
             (E::Nat(_) | E::BigNat(_) | E::Str(_), E::Nat(_) | E::BigNat(_) | E::Str(_)) => Ok(lb(t == s)),
             (E::Sort(u), E::Sort(v)) => Ok(lb(self.is_level_defeq(u, v))),
             (E::Lam(..), E::Lam(..)) | (E::Pi(..), E::Pi(..)) => {

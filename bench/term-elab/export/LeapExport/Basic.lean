@@ -8,6 +8,7 @@ module
 prelude
 public import Lean
 public import Std.Data.HashMap.Basic
+import LeapExport.Binary
 
 /-!
 # Writer for the Lean 4 NDJSON export format
@@ -58,6 +59,11 @@ public structure State where
   exportMData : Bool := false
   exportUnsafe : Bool := false
   ignoreMissing : Bool := false
+  /-- Whether records are written in their binary form (`LeapExport.Binary`, as `dumpModules` writes them) rather
+  than as JSON lines. -/
+  binary : Bool := false
+  /-- The module whose constants are dumped, the others' being referenced by name only (`dumpModules`). -/
+  module? : Option Nat := none
   /-- Maps the name of an inductive type to a list of names of corresponding recursors.
   This is used to facilitate exporting of related inductives, constructors, and recursors as a unit. -/
   recursorMap : NameMap NameSet := {}
@@ -92,20 +98,33 @@ public def initState (env : Environment) (cliOptions : List String := []) : M Un
     recursorMap
   }
 
+/-- A record of a name, level or expression: its JSON object without the index, or its binary form. -/
+inductive Rec where
+  | json (j : Json)
+  | bin (b : ByteArray)
+  deriving Inhabited
+
+/-- The record in the form being written. -/
+@[inline]
+def record (bin : Unit → ByteArray) (json : Unit → Json) : M Rec := do
+  return if (← get).binary then .bin (bin ()) else .json (json ())
+
 /--
 For a given primitive (name, level, expr) to be exported:
 IFF it's been seen before, return its index within the export file
 IFF it has not been seen before, add it to the cache, print it into the export, and return its cache index.
 -/
 @[inline]
-def getIdx [Hashable α] [BEq α] (x : α) (namespaced: String) (getM : State → HashMap α Nat) (setM : State → HashMap α Nat → State) (rec : M Json) : M Nat := do
+def getIdx [Hashable α] [BEq α] (x : α) (namespaced: String) (getM : State → HashMap α Nat) (setM : State → HashMap α Nat → State) (rec : M Rec) : M Nat := do
   let m ← getM <$> get
   if let some idx := m[x]? then
     return idx
   let s ← rec
   let m ← getM <$> get
   let idx := m.size
-  IO.println (s.setObjVal! namespaced idx).compress
+  match s with
+  | .bin b => (← IO.getStdout).write b
+  | .json s => IO.println (s.setObjVal! namespaced idx).compress
   modify fun st => setM st ((getM st).insert x idx)
   return idx
 
@@ -113,16 +132,18 @@ def dumpName (n : Name) : M Nat := getIdx n "in" (·.visitedNames) ({ · with vi
   match n with
   | .anonymous => unreachable!
   | .str n s =>
-    return .mkObj [
+    let pre ← dumpName n
+    record (fun _ => Binary.str (Binary.nat (Binary.tag 1) pre) s) fun _ => .mkObj [
       ("str", .mkObj [
-        ("pre", ← dumpName n),
+        ("pre", pre),
         ("str", s)
       ])
     ]
   | .num n i =>
-    return .mkObj [
+    let pre ← dumpName n
+    record (fun _ => Binary.nat (Binary.nat (Binary.tag 2) pre) i) fun _ => .mkObj [
       ("num", .mkObj [
-        ("pre", ← dumpName n),
+        ("pre", pre),
         ("i", i)
       ])
     ]
@@ -130,10 +151,20 @@ def dumpName (n : Name) : M Nat := getIdx n "in" (·.visitedNames) ({ · with vi
 def dumpLevel (l : Level) : M Nat := getIdx l "il" (·.visitedLevels) ({ · with visitedLevels := · }) do
   match l with
   | .zero | .mvar _ => unreachable!
-  | .succ l => return .mkObj [("succ", ← dumpLevel l)]
-  | .max l1 l2 => return .mkObj [("max", Json.arr #[← dumpLevel l1, ← dumpLevel l2])]
-  | .imax l1 l2 => return .mkObj [("imax", Json.arr #[← dumpLevel l1, ← dumpLevel l2])]
-  | .param n => return .mkObj [("param", ← dumpName n)]
+  | .succ l =>
+    let a ← dumpLevel l
+    record (fun _ => Binary.nat (Binary.tag 3) a) fun _ => .mkObj [("succ", a)]
+  | .max l1 l2 =>
+    let a ← dumpLevel l1
+    let b ← dumpLevel l2
+    record (fun _ => Binary.nat (Binary.nat (Binary.tag 4) a) b) fun _ => .mkObj [("max", Json.arr #[a, b])]
+  | .imax l1 l2 =>
+    let a ← dumpLevel l1
+    let b ← dumpLevel l2
+    record (fun _ => Binary.nat (Binary.nat (Binary.tag 5) a) b) fun _ => .mkObj [("imax", Json.arr #[a, b])]
+  | .param n =>
+    let a ← dumpName n
+    record (fun _ => Binary.nat (Binary.tag 6) a) fun _ => .mkObj [("param", a)]
 
 def dumpUparams (uparams : List Name) : M Json := do
   let nameIdxs ← uparams.mapM dumpName
@@ -176,60 +207,85 @@ public partial def dumpExprAux (e : Expr) : M Nat := do
     match e with
     | .fvar .. | .mvar .. => panic! "cannot export free variables or metavariables"
     | .mdata a e' =>
-      return .mkObj [
+      let x ← dumpExprAux e'
+      record (fun _ => Binary.nat (Binary.tag 10) x) fun _ => .mkObj [
         ("mdata", .mkObj [
             ("data", a.toJson),
-            ("expr", ← dumpExprAux e')
+            ("expr", x)
         ])
       ]
-    | .bvar i => return .mkObj [("bvar", i)]
-    | .lit (.natVal i) => dumpNatDeps; return .mkObj [("natVal", s!"{i}")]
-    | .lit (.strVal s) => dumpStrDeps; return .mkObj [("strVal", s)]
-    | .sort l => return .mkObj [("sort", ← dumpLevel l)]
-    | .const n us => return .mkObj [
-      ("const", .mkObj [
-        ("name", ← dumpName n),
-        ("us", (← us.mapM dumpLevel).toJson)
-      ])
-    ]
-    | .app f a => return .mkObj [
-      ("app", .mkObj [
-        ("fn", ← dumpExprAux f),
-        ("arg", ← dumpExprAux a)
-      ])
-    ]
-    | .lam n d b bi => return .mkObj [
-      ("lam", .mkObj [
-        ("name", ← dumpName n),
-        ("type", ← dumpExprAux d),
-        ("body", ← dumpExprAux b),
-        ("binderInfo", bi.toJson)
-      ])
-    ]
-    | .forallE n d b bi => return .mkObj [
-      ("forallE", .mkObj [
-        ("name", ← dumpName n),
-        ("type", ← dumpExprAux d),
-        ("body", ← dumpExprAux b),
-        ("binderInfo", bi.toJson)
-      ])
-    ]
-    | .letE n d v b nondep => return .mkObj [
-      ("letE", .mkObj [
-        ("name", ← dumpName n),
-        ("type", ← dumpExprAux d),
-        ("value", ← dumpExprAux v),
-        ("body", ← dumpExprAux b),
-        ("nondep", nondep)
-      ])
-    ]
-    | .proj s i e => return .mkObj [
-      ("proj", .mkObj [
-        ("typeName", ← dumpName s),
-        ("idx", i),
-        ("struct", ← dumpExprAux e)
-      ])
-    ]
+    | .bvar i => record (fun _ => Binary.nat (Binary.tag 11) i) fun _ => .mkObj [("bvar", i)]
+    | .lit (.natVal i) => dumpNatDeps; record (fun _ => Binary.nat (Binary.tag 12) i) fun _ => .mkObj [("natVal", s!"{i}")]
+    | .lit (.strVal s) => dumpStrDeps; record (fun _ => Binary.str (Binary.tag 13) s) fun _ => .mkObj [("strVal", s)]
+    | .sort l =>
+      let l ← dumpLevel l
+      record (fun _ => Binary.nat (Binary.tag 14) l) fun _ => .mkObj [("sort", l)]
+    | .const n us =>
+      let n ← dumpName n
+      let us ← us.mapM dumpLevel
+      record (fun _ => Binary.nats (Binary.nat (Binary.tag 15) n) us.toArray) fun _ => .mkObj [
+        ("const", .mkObj [
+          ("name", n),
+          ("us", us.toJson)
+        ])
+      ]
+    | .app f a =>
+      let f ← dumpExprAux f
+      let a ← dumpExprAux a
+      record (fun _ => Binary.nat (Binary.nat (Binary.tag 16) f) a) fun _ => .mkObj [
+        ("app", .mkObj [
+          ("fn", f),
+          ("arg", a)
+        ])
+      ]
+    | .lam n d b bi =>
+      let n ← dumpName n
+      let d ← dumpExprAux d
+      let b ← dumpExprAux b
+      record (fun _ => Binary.binderInfo (Binary.nat (Binary.nat (Binary.nat (Binary.tag 17) n) d) b) bi) fun _ => .mkObj [
+        ("lam", .mkObj [
+          ("name", n),
+          ("type", d),
+          ("body", b),
+          ("binderInfo", bi.toJson)
+        ])
+      ]
+    | .forallE n d b bi =>
+      let n ← dumpName n
+      let d ← dumpExprAux d
+      let b ← dumpExprAux b
+      record (fun _ => Binary.binderInfo (Binary.nat (Binary.nat (Binary.nat (Binary.tag 18) n) d) b) bi) fun _ => .mkObj [
+        ("forallE", .mkObj [
+          ("name", n),
+          ("type", d),
+          ("body", b),
+          ("binderInfo", bi.toJson)
+        ])
+      ]
+    | .letE n d v b nondep =>
+      let n ← dumpName n
+      let d ← dumpExprAux d
+      let v ← dumpExprAux v
+      let b ← dumpExprAux b
+      record (fun _ => Binary.bool (Binary.nat (Binary.nat (Binary.nat (Binary.nat (Binary.tag 19) n) d) v) b) nondep) fun _ => .mkObj [
+        ("letE", .mkObj [
+          ("name", n),
+          ("type", d),
+          ("value", v),
+          ("body", b),
+          ("nondep", nondep)
+        ])
+      ]
+    | .proj s i e =>
+      let s ← dumpName s
+      let e ← dumpExprAux e
+      record (fun _ => Binary.nat (Binary.nat (Binary.nat (Binary.tag 20) s) i) e) fun _ => .mkObj [
+        ("proj", .mkObj [
+          ("typeName", s),
+          ("idx", i),
+          ("struct", e)
+        ])
+      ]
 where
   dumpNatDeps : M Unit := do
     let nat := ``Nat
@@ -245,7 +301,9 @@ where
 
 public partial def dumpExpr (e : Expr) : M Nat := do
     let aux (e : Expr) : M Expr := do
-      modify (fun st => { st with noMDataExprs := HashMap.emptyWithCapacity })
+      -- Per module the results are kept for the module's other constants.
+      if (← get).module?.isNone then
+        modify (fun st => { st with noMDataExprs := HashMap.emptyWithCapacity })
       removeMData e
     dumpExprAux <| ← if (← get).exportMData then pure e else aux e
 
@@ -254,6 +312,9 @@ public partial def dumpConstant (c : Name) : M Unit := do
     | if (← get).ignoreMissing then return else panic! s!"Constant {c} not found in environment."
   if (declar.isUnsafe && !(← get).exportUnsafe) || (← get).visitedConstants.contains c then
     return
+  if let some m := (← get).module? then
+    if ((← read).env.getModuleIdxFor? c).map ModuleIdx.toNat != some m then
+      return
   modify fun st => { st with visitedConstants := st.visitedConstants.insert c }
   match declar with
   | .axiomInfo val => do
@@ -425,8 +486,11 @@ where
       ("nfields", rule.nfields),
       ("rhs", ← dumpExpr rule.rhs),
     ]
-  dumpObj (fields : List (String × Json)) : M Unit :=
-    IO.println <| Json.mkObj fields |>.compress
+  dumpObj (fields : List (String × Json)) : M Unit := do
+    if (← get).binary then
+      (← IO.getStdout).write (Binary.constant (Json.mkObj fields))
+    else
+      IO.println <| Json.mkObj fields |>.compress
 
 end
 
@@ -471,5 +535,29 @@ public def dumpEnv
     for c in constants do
       modify fun st => { st with noMDataExprs := {} }
       dumpConstant c
+
+/--
+Exports the constants of each module of `env`'s import closure to its own file in `dir`, `i.bin` for the
+`i`-th module in import order (whose names `modules.txt` lists), in binary; of the modules `only?` names if
+given. A file holds the module's constants and the names, levels and expressions they mention, numbered from
+its start; constants of other modules are referenced by name only.
+-/
+public def dumpModules (env : Environment) (dir : System.FilePath) (only? : Option (List Name))
+    (cliOptions : List String := []) : IO Unit := do
+  IO.FS.createDirAll dir
+  let modules := env.header.moduleNames
+  IO.FS.writeFile (dir / "modules.txt") (String.join (modules.toList.map (s!"{·}\n")))
+  M.run env do
+    let _ ← initState env cliOptions
+    modify fun st => { st with binary := true }
+    for i in [0:modules.size] do
+      if only?.any (!·.contains modules[i]!) then continue
+      modify fun st => { st with
+        visitedNames := ({} : HashMap Name Nat).insert .anonymous 0, visitedLevels := ({} : HashMap Level Nat).insert .zero 0,
+        visitedExprs := {}, visitedConstants := {}, noMDataExprs := {}, module? := some i }
+      let h ← IO.FS.Handle.mk (dir / s!"{i}.bin") .write
+      IO.withStdout (.ofHandle h) do
+        for c in env.header.moduleData[i]!.constNames do
+          dumpConstant c
 
 end LeapExport

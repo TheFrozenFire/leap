@@ -220,6 +220,10 @@ impl Meta {
                 let x2 = self.imv(x, cache);
                 if x2 == x { e } else { self.st.mk(E::Proj(s, i, x2)) }
             }
+            E::MData(kv, x) => {
+                let x2 = self.imv(x, cache);
+                if x2 == x { e } else { self.st.mk(E::MData(kv, x2)) }
+            }
             _ => e,
         };
         cache.put(e, 0, r);
@@ -275,7 +279,7 @@ impl Meta {
                 self.collect_mvars_go(v, out, seen);
                 self.collect_mvars_go(b, out, seen);
             }
-            E::Proj(_, _, x) => self.collect_mvars_go(x, out, seen),
+            E::Proj(_, _, x) | E::MData(_, x) => self.collect_mvars_go(x, out, seen),
             _ => {}
         }
     }
@@ -353,6 +357,10 @@ impl Meta {
             E::Proj(s, i, x) => {
                 let x2 = self.elim(xs, x, cache)?;
                 self.st.mk(E::Proj(s, i, x2))
+            }
+            E::MData(kv, x) => {
+                let x2 = self.elim(xs, x, cache)?;
+                self.st.mk(E::MData(kv, x2))
             }
             E::Pi(x, bi, t, b) => {
                 let t2 = self.elim(xs, t, cache)?;
@@ -535,7 +543,7 @@ impl Meta {
                     todo.push(v);
                     todo.push(b);
                 }
-                E::Proj(_, _, x) => todo.push(x),
+                E::Proj(_, _, x) | E::MData(_, x) => todo.push(x),
                 _ => {}
             }
         }

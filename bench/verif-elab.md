@@ -24,7 +24,7 @@ A few computation-heavy declarations carry much of the total (one CompPoly decla
 
 Declarations exclude `match`, `do`, `let rec`, `where` and termination hints, as in the term-mode benchmark, but keep `by` blocks, whose terms have their macros expanded while tactic syntax stays as written (Lean tries a tactic's macro alternatives in turn); each corpus line also lists the syntax kinds inside its `by` blocks. The most used tactics, by number of declarations, are `simp` (276), `rw` (259), `exact` (188), `have` (171), `intro`, `omega` (91), `apply`, `rcases`/`obtain`, `induction`, `unfold`, `rfl`, `simpa`, `cases`, `refine`, `grind` and `decide`.
 
-Each corpus line carries `project`. A project's environment is all its built modules, as listed in the `imports.txt` that corpus.sh writes; [env.sh](verif-elab/env.sh) exports it as lean4export NDJSON with binder information kept and as the elaboration data of `TermElab.lean meta`. clean and evm-asm, profiled with the others, are on Lean 4.33 and not in the corpus.
+Each corpus line carries `project`. A project's environment is all its built modules, as listed in the `imports.txt` that corpus.sh writes; [env.sh](verif-elab/env.sh) exports it as lean4export NDJSON with binder information kept, the same records per module in binary for leap-elab, and the elaboration data of `TermElab.lean meta`. clean and evm-asm, profiled with the others, are on Lean 4.33 and not in the corpus.
 
 ## Building it
 

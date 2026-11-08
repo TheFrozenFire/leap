@@ -1,6 +1,7 @@
-//! Mathlib's `rw!` (`Mathlib.Tactic.DepRewrite`), with its default configuration: like `rw`, but
-//! subterms whose types depend on the rewritten term are cast (only proofs, `castMode := .proofs`),
-//! so the motive is type correct; the refl-casts are cleaned up afterwards. Lean marks the casts it
+//! Mathlib's `rw!` (`Mathlib.Tactic.DepRewrite`), with its `castMode` configuration: like `rw`, but
+//! subterms whose types depend on the rewritten term are cast (only proofs with `castMode := .proofs`,
+//! the default, any term with `.all`), so the motive is type correct; the refl-casts are cleaned up
+//! afterwards. Lean marks the casts it
 //! inserts with metadata; here their motives' first binder carries the name `_depRewriteCast`.
 use super::Elab;
 use super::tactic::{Goals, Rule};
@@ -22,6 +23,14 @@ struct DCtx {
     dlets: Vec<u32>,
     head: (Option<Head>, usize),
     cache: FxHashMap<Expr, Expr>,
+    cast_mode: CastMode,
+}
+
+/// Mathlib's `CastMode`: which terms `rw!` may cast.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CastMode {
+    Proofs,
+    All,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -39,9 +48,7 @@ enum Head {
 impl<C: Core> Elab<C> {
     /// `rw! [rules] (at loc)?`: `rewrite!` with each rule, then the refl-casts cleaned up.
     pub(super) fn tac_dep_rw(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
-        if stx.arg(1).arg(0).nargs() > 0 {
-            return err("rw!: configuration is not supported");
-        }
+        let cast_mode = self.dep_rw_config(&stx.arg(1))?;
         let loc = stx.arg(3);
         self.with_rw_rules(&stx.arg(2), goals, |me, rule, symm, gs| {
             let Some((hyps, target)) = me.expand_location(&loc) else { return err("rw! at *: not supported") };
@@ -51,20 +58,40 @@ impl<C: Core> Elab<C> {
                 let Some(n) = h.ident_name() else { return err("rw! at: hypothesis expected") };
                 let Some((x, _)) = me.resolve_local(n) else { return err("rw! at: unknown hypothesis") };
                 let x = me.m.fvar_id(x);
-                me.dep_rw_hyp(rule, symm, x, gs)?;
+                me.dep_rw_hyp(rule, symm, cast_mode, x, gs)?;
             }
             if target {
-                me.dep_rw_target(rule, symm, gs)?;
+                me.dep_rw_target(rule, symm, cast_mode, gs)?;
             }
             Ok(())
         })
     }
 
+    /// The configuration of `rw!`: `castMode` (`.proofs` by default), no other options.
+    fn dep_rw_config(&mut self, cfg: &Syntax) -> R<CastMode> {
+        let mut mode = CastMode::Proofs;
+        for item in cfg.arg(0).args() {
+            let it = item.arg(0);
+            let key = it.arg(1).ident_name().map(|n| self.m.st_ref().names.display(n).to_string());
+            if it.kind() != self.m.n("Lean.Parser.Tactic.valConfigItem") || key.as_deref() != Some("castMode") {
+                return err("rw!: unsupported configuration");
+            }
+            let v = it.arg(3);
+            let val = (v.kind() == self.k.dot_ident).then(|| v.arg(1).ident_name()).flatten().map(|n| self.m.st_ref().names.display(n).to_string());
+            mode = match val.as_deref() {
+                Some("proofs") => CastMode::Proofs,
+                Some("all") => CastMode::All,
+                _ => return err("rw!: castMode .proofs or .all expected"),
+            };
+        }
+        Ok(mode)
+    }
+
     /// `depRwTarget`.
-    fn dep_rw_target(&mut self, rule: Rule, symm: bool, goals: &mut Goals) -> R<()> {
+    fn dep_rw_target(&mut self, rule: Rule, symm: bool, cast_mode: CastMode, goals: &mut Goals) -> R<()> {
         let g = self.main_goal(goals)?;
         let target = self.enter_goal(g);
-        let (e_new, prf, new) = self.with_synthesize(|el| el.dep_rewrite(target, rule, symm))?;
+        let (e_new, prf, new) = self.with_synthesize(|el| el.dep_rewrite(target, rule, symm, cast_mode))?;
         self.replace_target_eq(g, target, e_new, prf, new, goals)?;
         let g = self.main_goal(goals)?;
         let t = self.goal_type(g);
@@ -78,12 +105,12 @@ impl<C: Core> Elab<C> {
     }
 
     /// `depRwLocalDecl`.
-    fn dep_rw_hyp(&mut self, rule: Rule, symm: bool, x: u32, goals: &mut Goals) -> R<()> {
+    fn dep_rw_hyp(&mut self, rule: Rule, symm: bool, cast_mode: CastMode, x: u32, goals: &mut Goals) -> R<()> {
         let g = self.main_goal(goals)?;
         let target = self.enter_goal(g);
         let xty = self.m.fdecl(x).ty;
         let xty = self.m.instantiate_mvars(xty);
-        let (e_new, prf, new) = self.with_synthesize(|el| el.dep_rewrite(xty, rule, symm))?;
+        let (e_new, prf, new) = self.with_synthesize(|el| el.dep_rewrite(xty, rule, symm, cast_mode))?;
         let e_clean = self.cleanup_casts(e_new)?;
         // The hypothesis is replaced by `Eq.mp prf x`, at the cleaned-up (defeq) type.
         let prf = if e_clean == e_new {
@@ -96,7 +123,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// `MVarId.depRewrite` on `e`: the new term, the proof of `e = eNew` and the new goals.
-    fn dep_rewrite(&mut self, e: Expr, rule: Rule, symm: bool) -> R<(Expr, Expr, Goals)> {
+    fn dep_rewrite(&mut self, e: Expr, rule: Rule, symm: bool, cast_mode: CastMode) -> R<(Expr, Expr, Goals)> {
         let mark = self.m.num_mvars() as u32;
         let heq_in = match rule {
             Rule::Stx(stx) => self.with_synthesize_partial(|el| el.elab_term(stx, None, true, true))?,
@@ -137,7 +164,7 @@ impl<C: Core> Elab<C> {
         let h = self.m.push_local(hn, eq, None, BI::Default, false);
         let (xi, hi) = (self.m.fvar_id(x), self.m.fvar_id(h));
         let head = self.dr_head(lhs);
-        let mut cx = DCtx { p: lhs, x: xi, h: hi, delta: Vec::new(), dlets: Vec::new(), head, cache: FxHashMap::default() };
+        let mut cx = DCtx { p: lhs, x: xi, h: hi, delta: Vec::new(), dlets: Vec::new(), head, cache: FxHashMap::default(), cast_mode };
         let r = (|| {
             let body = self.dr_visit(&mut cx, e, None)?;
             if !self.m.st_ref().has_fvar(body) || !(self.mentions_fvar(body, xi) || self.mentions_fvar(body, hi)) {
@@ -158,8 +185,8 @@ impl<C: Core> Elab<C> {
             let bt = self.m.infer(body)?;
             let motive = self.m.mk_lambda(&[x, h], bt)?;
             let (e_new, prf) = if is_dep {
-                if !self.m.is_prop(bt) {
-                    return err("rw!: will not cast a term that is not a proof");
+                if cx.cast_mode == CastMode::Proofs && !self.m.is_prop(bt) {
+                    return err("rw!: will not cast a term that is not a proof (castMode := .proofs)");
                 }
                 let Some(cb) = self.dr_cast_back(&mut cx, body, bt)? else { return err("rw!: internal error: the body should mention the pattern") };
                 let e_new = self.dr_replace(cb, &[xi, hi], &[rhs, heq]);
@@ -339,7 +366,7 @@ impl<C: Core> Elab<C> {
         if self.dr_defeq_default(te2, et)? {
             return Ok(e2);
         }
-        if !self.m.is_prop(te2) {
+        if cx.cast_mode == CastMode::Proofs && !self.m.is_prop(te2) {
             return err("rw!: will not cast a term that is not a proof (castMode := .proofs)");
         }
         match self.dr_cast_back(cx, e2, te2)? {
@@ -449,6 +476,10 @@ impl<C: Core> Elab<C> {
                 self.m.set_lctx(saved);
                 r
             }
+            E::MData(kv, b) => {
+                let b2 = self.dr_visit_cast(cx, b, et)?;
+                Ok(self.m.st().mdata(kv, b2))
+            }
             _ => Ok(e),
         }
     }
@@ -516,6 +547,10 @@ impl<C: Core> Elab<C> {
             E::Proj(n, i, x) => {
                 let x2 = self.cleanup_go(x, cache)?;
                 if x2 == x { cur } else { self.m.st().mk(E::Proj(n, i, x2)) }
+            }
+            E::MData(kv, x) => {
+                let x2 = self.cleanup_go(x, cache)?;
+                if x2 == x { cur } else { self.m.st().mdata(kv, x2) }
             }
             _ => cur,
         };

@@ -19,6 +19,7 @@ pub struct Options {
 
 pub fn run<C: Core>(e: &mut Elab<C>, corpus: &str, out_dir: &str, opts: &Options) {
     std::fs::create_dir_all(out_dir).expect("out dir");
+    crate::elab::lean_meta::preload::<C>();
     let lines: Vec<String> = std::io::BufReader::new(std::fs::File::open(corpus).expect("corpus")).lines().map(|l| l.unwrap()).collect();
     let mut frag = std::io::BufWriter::new(std::fs::File::create(format!("{out_dir}/fragments.ndjson")).unwrap());
     let mut res = std::io::BufWriter::new(std::fs::File::create(format!("{out_dir}/elab.jsonl")).unwrap());
@@ -42,6 +43,7 @@ pub fn run<C: Core>(e: &mut Elab<C>, corpus: &str, out_dir: &str, opts: &Options
         ));
         let preamble: Vec<syntax::Syntax> = v["preamble"].as_array().unwrap().iter().map(|p| syntax::of_json(&mut e.m.st().names, p)).collect();
         let decl = syntax::of_json(&mut e.m.st().names, &v["decl"]);
+        crate::elab::lean_meta::end_declaration::<C>();
         e.reset();
         crate::stack::take_exceeded();
         e.module = module;
@@ -59,8 +61,10 @@ pub fn run<C: Core>(e: &mut Elab<C>, corpus: &str, out_dir: &str, opts: &Options
         let tname = e.m.st().names.display(target);
         let header = |err: Option<String>| json!({"leapGate": {"index": i, "target": v["name"], "error": err}}).to_string();
         match r {
-            Ok(d) => {
+            Ok(mut d) => {
                 ok += 1;
+                d.ty = e.m.st().strip_mdata(d.ty);
+                d.value = e.m.st().strip_mdata(d.value);
                 let gate = e.m.st().names.of("leap.gate");
                 let me = e.m.st().names.str(gate, &format!("d{i}"));
                 let ty_name = e.m.st().names.str(me, "ty");
