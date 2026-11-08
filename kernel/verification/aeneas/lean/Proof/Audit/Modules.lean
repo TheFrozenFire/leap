@@ -12,6 +12,7 @@ import Proof.Inductive.AddInstallation
 import Proof.Inductive.AddInstallerInvariant
 import Proof.Inductive.AllocatedFieldCount
 import Proof.Inductive.AmbientLocals
+import Proof.Inductive.AppendTermInvariant
 import Proof.Inductive.ArgumentSlices
 import Proof.Inductive.Arity
 import Proof.Inductive.BinderInterval
@@ -849,6 +850,7 @@ import Proof.Nbe.TableBE
 import Proof.Nbe.TelescopeClosure
 import Proof.Nbe.TelescopeSignature
 import Proof.Nbe.TermGateBE
+import Proof.Nbe.TermRoots
 import Proof.Nbe.TermScope
 import Proof.Nbe.TermStore
 import Proof.Nbe.TransportObstruction
