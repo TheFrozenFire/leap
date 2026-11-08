@@ -861,6 +861,7 @@ import Proof.Nbe.SpinePairs
 import Proof.Nbe.StepDispatch
 import Proof.Nbe.StepShapes
 import Proof.Nbe.StepSupport
+import Proof.Nbe.StoreReset
 import Proof.Nbe.StringCodeBE
 import Proof.Nbe.StringConstructorBE
 import Proof.Nbe.StringConstructorFootprintBE
