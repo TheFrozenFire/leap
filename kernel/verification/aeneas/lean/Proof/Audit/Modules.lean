@@ -47,6 +47,7 @@ import Proof.Inductive.CloseInterval
 import Proof.Inductive.CloseLocals
 import Proof.Inductive.ComputationCheckingFrame
 import Proof.Inductive.ConsecutiveLocals
+import Proof.Inductive.ConstructorArityBound
 import Proof.Inductive.ConstructorCheckingFrame
 import Proof.Inductive.ConstructorFieldArity
 import Proof.Inductive.ConstructorGenerationTransport
