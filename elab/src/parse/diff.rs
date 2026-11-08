@@ -2,10 +2,10 @@
 //! parser, header and commands, against stock's trees with their source information, and the builtin parsing
 //! tables leap rebuilds against stock's.
 use super::engine::Behavior;
-use super::eval::{NsScope, Rt};
-use super::module::File;
-use super::parsers::{Entry, Parsers, Src, add_parser, behavior_of, remove_parser};
-use super::state::{Export, header_imports, name_in};
+use super::eval::NsScope;
+use super::module::Frontend;
+use super::parsers::{Parsers, Src, add_parser, remove_parser};
+use super::state::{Entry, Export, behavior_of, name_in};
 use super::stx::{Info, Stx};
 use crate::name::{Name, Names, Part};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -215,8 +215,10 @@ fn apply_stock_state(ps: &mut Parsers, src: &mut Src, scope: &mut super::engine:
         }
         if !scope.cats.contains_key(&cat) {
             let entry = Entry::Category { cat, decl: name_in(src.names, &c["decl"]), behavior: behavior_of(&c["behavior"]) };
-            if let Err(e) = ps.register(src, scope, &entry, None) {
-                ps.failures.push((cat, e));
+            let cats = scope.cats.keys().copied().collect();
+            match ps.read(src, &cats, &entry) {
+                Ok(x) => scope.apply(&x),
+                Err(e) => ps.failures.push((cat, e)),
             }
         }
         for d in c["del"].as_array().into_iter().flatten() {
@@ -243,13 +245,8 @@ fn apply_stock_state(ps: &mut Parsers, src: &mut Src, scope: &mut super::engine:
 /// changes stock's commands make are applied after each command (measurement scaffolding only).
 #[allow(clippy::too_many_arguments)]
 pub fn diff_file(ps: &mut Parsers, srcenv: &mut Src, namespaces: &FxHashSet<Name>, export: &Export, src: &str, stock: &str, scaffold: bool, name: &str, st: &mut Stats) {
-    let i0 = crate::instr::count();
-    let scope = ps.scope(srcenv, export, &header_imports(src));
-    st.scope_instr += crate::instr::count() - i0;
-    let mut scope = Rc::new(scope);
     let mut ns = NsTrack { cur: Name::ANON, opened: Vec::new(), stack: Vec::new(), namespaces };
-    let mut file = File::new(src);
-    let text: Rc<str> = src.into();
+    let mut fe = None;
     let mut ok = true;
     for (idx, line) in stock.lines().enumerate() {
         let v = parse_json(line);
@@ -265,28 +262,22 @@ pub fn diff_file(ps: &mut Parsers, srcenv: &mut Src, namespaces: &FxHashSet<Name
             &v["stx"]
         };
         let i0 = crate::instr::count();
-        let mark = file.mark();
-        let got = loop {
-            let got = {
-                let mut rt = Rt::new(srcenv.names, srcenv.ex, srcenv.env, &ps.k, text.clone(), &ns);
-                if idx == 0 { file.header(ps, &mut rt) } else { file.command(ps, &mut rt, &scope) }
-            };
-            if file.needed.is_empty() {
-                break got;
+        let got = match &mut fe {
+            None => {
+                let (f, h) = Frontend::new(ps, srcenv, src, &ns);
+                fe = Some(f);
+                h
             }
-            let cats = scope.cats.keys().copied().collect();
-            for d in std::mem::take(&mut file.needed) {
-                if let Err(e) = ps.parser_of_decl(srcenv, &cats, d) {
-                    ps.failures.push((d, e));
-                    let u = ps.g.add(super::engine::P::Unsupported(d));
-                    ps.g.info(u);
-                    ps.g.decls.insert(d, u);
-                }
-            }
-            file.rewind(mark);
+            Some(f) => f.next_command(ps, srcenv, &ns),
         };
-        ns.update(srcenv.names, &got);
         st.ours_instr += crate::instr::count() - i0;
+        let fe = fe.as_mut().unwrap();
+        if idx == 0 {
+            let i0 = crate::instr::count();
+            fe.start(ps, srcenv, export);
+            st.scope_instr += crate::instr::count() - i0;
+        }
+        ns.update(srcenv.names, &got);
         let got = stx_json(srcenv.names, &got);
         st.commands += 1;
         if got == *want {
@@ -304,15 +295,17 @@ pub fn diff_file(ps: &mut Parsers, srcenv: &mut Src, namespaces: &FxHashSet<Name
             *st.reasons.entry(reason).or_default() += 1;
             // Go on from where stock's command ends.
             if let Some(e) = stock_end(want) {
-                file.pos = e as u32;
+                fe.file.pos = e as u32;
             }
         }
         if scaffold && let Some(s) = v.get("state") {
-            apply_stock_state(ps, srcenv, Rc::make_mut(&mut scope), s);
+            apply_stock_state(ps, srcenv, Rc::make_mut(fe.scopes.last_mut().unwrap()), s);
         }
     }
-    for (n, k) in std::mem::take(&mut file.unsupported) {
-        *st.unsupported.entry(srcenv.names.display(n)).or_default() += k;
+    if let Some(fe) = &mut fe {
+        for (n, k) in std::mem::take(&mut fe.file.unsupported) {
+            *st.unsupported.entry(srcenv.names.display(n)).or_default() += k;
+        }
     }
     st.files += 1;
     st.files_ok += ok as usize;
@@ -376,7 +369,7 @@ fn check_builtin(ps: &Parsers, names: &mut Names, export: &Export) -> Vec<String
         check(names, &mut out, format!("{cname} leadingParsers"), &t["leadingParsers"], &ours.tables.leading_parsers);
         check(names, &mut out, format!("{cname} trailingParsers"), &t["trailingParsers"], &ours.tables.trailing_parsers);
     }
-    for tk in &export.builtin_tokens {
+    for tk in export.builtin["tokens"].as_array().unwrap().iter().filter_map(Value::as_str) {
         if !ps.builtin.tokens.contains(tk) {
             out.push(format!("builtin token {tk:?} missing"));
         }
@@ -394,9 +387,10 @@ pub fn main(args: &[String]) {
         let mut it = a.splitn(3, '=');
         let (Some(p), Some(root), Some(snap)) = (it.next(), it.next(), it.next()) else { continue };
         let dir = format!("{stock_dir}/{p}");
-        let export = Export::load(&format!("{dir}/export.jsonl"));
+        let export_path = format!("{dir}/export.jsonl");
         let (mut store, env, stamp) = crate::env::load(std::path::Path::new(snap));
         let namespaces = crate::info::Info::read(std::path::Path::new(snap), stamp).namespaces;
+        let export = Export::load(&export_path, &mut store.names);
         let mut srcenv = Src { names: &mut store.names, ex: &store.ex, env: &env };
         let i0 = crate::instr::count();
         let mut ps = Parsers::new(&mut srcenv, &export);

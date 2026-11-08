@@ -5,13 +5,12 @@
 //! definitions.
 use super::engine::{Behavior, Category, Ctx, Graph, Kinds, P, Pid, Scope, Scoped, Tables};
 use super::eval::{Eval, Head, Memo, V};
-use super::state::{Export, name_in};
+use super::state::{Entry, Export, name_in};
 use super::tokens::TokenTable;
 use crate::env::Env;
 use crate::expr::{E, Expr, Exprs};
 use crate::name::{Name, Names};
 use rustc_hash::{FxHashMap, FxHashSet};
-use serde_json::Value;
 use std::rc::Rc;
 
 type R<T> = Result<T, String>;
@@ -81,15 +80,6 @@ impl Consts {
             alias_ctors,
         }
     }
-}
-
-/// A parser-extension entry (Lean's `ParserExtension.OLeanEntry` without node kinds): the parser of a
-/// `Parser`, `TrailingParser`, `ParserDescr` or `TrailingParserDescr` declaration is read from the
-/// environment.
-pub enum Entry {
-    Token(Rc<str>),
-    Category { cat: Name, decl: Name, behavior: Behavior },
-    Parser { cat: Name, decl: Name, prio: u32 },
 }
 
 /// The parsers of an environment.
@@ -375,36 +365,20 @@ impl Parsers {
         let mut out = Vec::new();
         // The categories syntax may refer to: those in scope, and those the module declares before.
         let mut cats: FxHashSet<Name> = scope.cats.keys().copied().collect();
-        for e in &export.modules[m].entries {
-            let ns = e.get("scoped").map(|ns| name_in(src.names, ns));
-            match self.entry(src, &cats, e) {
-                Ok(Some(x)) => {
+        for (ns, e) in &export.modules[m].entries {
+            match self.read(src, &cats, e) {
+                Ok(x) => {
                     if let Scoped::Category(c, _) = &x {
                         cats.insert(*c);
                     }
-                    out.push((ns, x))
+                    out.push((*ns, x))
                 }
-                Ok(None) => {}
                 Err(err) => self.failures.push((Name::ANON, format!("{m}: {err}"))),
             }
         }
         let out = Rc::new(out);
         self.modules.insert(m.to_string(), out.clone());
         out
-    }
-
-    /// An exported entry (`ParseExport.lean`'s form): node kinds are none of the parser's business.
-    fn entry(&mut self, src: &mut Src, cats: &FxHashSet<Name>, e: &Value) -> R<Option<Scoped>> {
-        let entry = if let Some(t) = e.get("token").and_then(Value::as_str) {
-            Entry::Token(t.into())
-        } else if let Some(c) = e.get("category") {
-            Entry::Category { cat: name_in(src.names, c), decl: name_in(src.names, &e["decl"]), behavior: behavior_of(&e["behavior"]) }
-        } else if let Some(d) = e.get("parser") {
-            Entry::Parser { cat: name_in(src.names, &e["cat"]), decl: name_in(src.names, d), prio: e["prio"].as_u64().expect("priority") as u32 }
-        } else {
-            return Ok(None);
-        };
-        self.read(src, cats, &entry).map(Some)
     }
 
     /// An entry with its parser read (`ParserExtension.OLeanEntry.toEntry`), the categories in scope being
@@ -425,34 +399,17 @@ impl Parsers {
         })
     }
 
-    /// Register an entry the file makes (`parserExtension.add`): global entries take effect at once, scoped
-    /// ones when their namespace is active.
-    pub fn register(&mut self, src: &mut Src, scope: &mut Scope, e: &Entry, scoped: Option<Name>) -> R<()> {
-        let cats = scope.cats.keys().copied().collect();
-        let x = self.read(src, &cats, e)?;
-        match scoped {
-            None => scope.apply(&x),
-            Some(ns) => {
-                Rc::make_mut(&mut scope.scoped).entry(ns).or_default().push(x.clone());
-                if scope.active.contains(&ns) {
-                    scope.apply(&x);
-                }
-            }
-        }
-        Ok(())
+    /// Record a parser declaration that cannot be read, so that a parse naming it fails rather than asks
+    /// for it again.
+    pub fn mark_unsupported(&mut self, d: Name) {
+        let u = self.g.add(P::Unsupported(d));
+        self.g.info(u);
+        self.g.decls.insert(d, u);
     }
 
     /// The context a command is parsed in.
     pub fn ctx(scope: Rc<Scope>) -> Ctx {
         Ctx { prec: 0, quot_depth: 0, suppress_inside_quot: false, saved_pos: None, forbidden: Rc::new(Vec::new()), scope, verso: false, verso_module: None }
-    }
-}
-
-pub fn behavior_of(v: &Value) -> Behavior {
-    match v.as_str() {
-        Some("default") => Behavior::Default,
-        Some("symbol") => Behavior::Symbol,
-        _ => Behavior::Both,
     }
 }
 
