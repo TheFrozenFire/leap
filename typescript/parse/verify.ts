@@ -15,7 +15,9 @@ type Ty =
   | { k: 'cls'; name: string }
   /** A function value: a callback of parameters of the given types, whose model is a total
   Lean function of the tuple of its arguments. */
-  | { k: 'fn'; params: Ty[]; res: Prim };
+  | { k: 'fn'; params: Ty[]; res: Prim }
+  /** A pair of arrays of primitives, as a result: a new two-element array of the arrays. */
+  | { k: 'pair'; el: Prim };
 /** The kind of a pure expression: a scalar, or an array read, which is an element or `undefined`. */
 type Kind = 'int' | 'num' | 'bool' | 'str' | 'numU' | 'boolU' | 'strU';
 type Var = { name: string; ty: Ty; param: boolean; node: ts.Node };
@@ -420,6 +422,11 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       const a = L(e.expression), i = L(e.argumentExpression);
       const t = a.ty;
       const idx = isNat(i.ty) ? asVal(i) : tk(i.ty) === 'int' ? `(${asVal(i)}).toNat` : fail(e.argumentExpression, 'an index is an integer');
+      if (typeof t === 'object' && t.k === 'pair') {
+        const k = strip(e.argumentExpression);
+        if (!ts.isNumericLiteral(k) || !['0', '1'].includes(k.text)) fail(e.argumentExpression, 'a component of a pair is 0 or 1');
+        return { code: `${asVal(a)}.${k.text === '0' ? '1' : '2'}`, ty: { k: 'arr', el: t.el } };
+      }
       if (typeof t === 'object' && t.k === 'arr') return { code: `${asVal(a)}[${idx}]!`, ty: { k: t.el } };
       if (typeof t === 'object' && t.k === 'recs') return { code: `${asVal(a)}[${idx}]!`, ty: { k: 'rec', name: t.name } };
       return fail(e, 'indexing in a contract reads arrays');
@@ -467,6 +474,18 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       }
       if (ts.isPropertyAccessExpression(c) && ts.isIdentifier(c.expression) && c.expression.text === 'Number' && c.name.text === 'isNaN') return { code: `(${asNumber(L(args[0]), args[0])}).isNaN`, ty: { k: 'bool' } };
       if (ts.isPropertyAccessExpression(c) && c.name.text === 'toReversed') { const a = L(c.expression); return { code: `${asVal(a)}.reverse`, ty: a.ty }; }
+      if (ts.isPropertyAccessExpression(c) && c.name.text === 'reduce') {
+        const a = L(c.expression);
+        if (typeof a.ty !== 'object' || a.ty.k !== 'arr' || a.ty.el !== 'num') fail(c.expression, 'reduce of an array of numbers in a contract');
+        const fnE = strip(args[0]);
+        if (args.length !== 2 || !ts.isArrowFunction(fnE) || fnE.parameters.length !== 2 || !ts.isExpression(fnE.body)) fail(e, 'reduce takes an arrow function of the accumulator and the element, and an initial value');
+        const [acc, x] = (fnE as ts.ArrowFunction).parameters.map(p => ts.isIdentifier(p.name) ? p.name.text : fail(p, 'callback parameters are identifiers'));
+        const inner = new Map(env);
+        inner.set(acc, { code: q(acc), ty: { k: 'num' } });
+        inner.set(x, { code: q(x), ty: { k: 'num' } });
+        const body = asNumber(logic((fnE as ts.ArrowFunction).body as ts.Expression, inner, old), fnE);
+        return { code: `(${asVal(a)}.foldl (fun (${q(acc)} ${q(x)} : JS.Number) => ${body}) ${asNumber(L(args[1]), args[1])})`, ty: { k: 'num' } };
+      }
       if (ts.isPropertyAccessExpression(c) && ['includes', 'indexOf', 'filter', 'map', 'some', 'every'].includes(c.name.text)) {
         const a = L(c.expression);
         if (typeof a.ty !== 'object' || a.ty.k !== 'arr') fail(c.expression, `${c.name.text} of an array in a contract`);
@@ -545,6 +564,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         return { code: `(${code})`, ty: 'prop' };
       }
       if (op === '+' && tk(a.ty) === 'str' && tk(b.ty) === 'str') return { code: `(${asVal(a)} ++ ${asVal(b)})`, ty: { k: 'str' } };
+      if (op === '/') return { code: `(JS.Number.div ${asNumber(a, e.left)} ${asNumber(b, e.right)})`, ty: { k: 'num' } };
       if (['+', '-', '*'].includes(op)) {
         if (isNat(a.ty) && isNat(b.ty) && op !== '-') return { code: `(${asVal(a)} ${op} ${asVal(b)})`, ty: 'nat' };
         if (isIntish(a.ty) && isIntish(b.ty)) return { code: `(${cInt(a)} ${op} ${cInt(b)})`, ty: { k: 'int' } };
@@ -789,6 +809,10 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     if (ts.isTypeReferenceNode(t) && ts.isIdentifier(t.typeName) && records.has(t.typeName.text)) return { k: 'rec', name: t.typeName.text };
     if (ts.isTypeReferenceNode(t) && ts.isIdentifier(t.typeName) && classes.has(t.typeName.text)) return { k: 'cls', name: t.typeName.text };
     if (ts.isTypeOperatorNode(t) && t.operator === ts.SyntaxKind.ReadonlyKeyword && ts.isArrayTypeNode(t.type)) return typeOf(t.type, node);
+    if (ts.isTupleTypeNode(t) && t.elements.length === 2) {
+      const [a, b] = t.elements.map(x => typeOf(ts.isNamedTupleMember(x) ? x.type : x, node));
+      if (a?.k === 'arr' && b?.k === 'arr' && a.el === b.el) return { k: 'pair', el: a.el };
+    }
     if (ts.isFunctionTypeNode(t)) {
       if (t.typeParameters) fail(t, 'callback types are not generic');
       const ps = t.parameters.map(p => {
@@ -837,6 +861,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       case 'rec': case 'cls': return ref(t.name);
       case 'recs': return `Array ${ref(t.name)}`;
       case 'fn': return `(${t.params.map(leanType).join(' × ')} → ${primLean[t.res]})`;
+      case 'pair': return `(Array ${primLean[t.el]} × Array ${primLean[t.el]})`;
     }
   }
   /** The shallow value of a variable `x` of the state `s`. */
@@ -851,6 +876,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       case 'recs': return `.records (${x}.toList.map JS.Shallow.Record.fields)`;
       case 'cls': return '.inst';
       case 'fn': return '.fn';
+      case 'pair': return fail(source, 'a pair of arrays is a result');
     }
   }
   function zero(t: Ty): string {
@@ -860,7 +886,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       case 'bool': return 'false';
       case 'str': return '(JS.JSString.ofString "")';
       case 'arr': case 'recs': return '#[]';
-      case 'rec': case 'cls': case 'fn': return 'default';
+      case 'rec': case 'cls': case 'fn': case 'pair': return 'default';
     }
   }
 
@@ -1259,8 +1285,9 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         const c = cond(e.condition, scs);
         if (c.kind !== 'bool') fail(e.condition, 'a condition must be a Boolean');
         const a = pure(e.whenTrue, scs), b = pure(e.whenFalse, scs);
-        const k = a.kind === 'int' && b.kind === 'int' ? 'int' : a.kind === b.kind ? a.kind : (a.kind === 'int' || a.kind === 'num') && (b.kind === 'int' || b.kind === 'num') ? 'num' : fail(e, 'the branches of a conditional have one type');
-        const ca = k === 'num' && a.kind === 'int' ? toNum(a) : a, cb = k === 'num' && b.kind === 'int' ? toNum(b) : b;
+        const numeric = (x: PE) => x.kind === 'int' || x.kind === 'num' || x.kind === 'numU';
+        const k = a.kind === b.kind ? a.kind : numeric(a) && numeric(b) ? 'num' : fail(e, 'the branches of a conditional have one type');
+        const ca = k === 'num' && a.kind !== 'num' ? asNum(a, e.whenTrue) : a, cb = k === 'num' && b.kind !== 'num' ? asNum(b, e.whenFalse) : b;
         const x = nm();
         return { kind: k, model: `(${c.model}).bind fun ${x} => if ${x} then ${ca.model} else ${cb.model}`, proof: `(pure_cond ${c.proof} ${ca.proof} ${cb.proof})` };
       }
@@ -1916,6 +1943,8 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         const x = nm();
         return { model: `(${c.model}).bind fun ${x} => if ${x} then ${a.model} else ${b.model}`, proof: `(simE_cond ${c.proof} ${a.proof} ${b.proof})` };
       }
+      const am = arrayMethod(e, scs);
+      if (am) return am.kind === t.k ? am : effStored(e, scs, t as Ty);
       if (ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && ['slice', 'startsWith', 'includes', 'indexOf'].includes(e.expression.name.text)) {
         const m = e.expression.name.text;
         const recv = e.expression.expression;
@@ -2481,6 +2510,12 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         }
         if (!st.expression) fail(st, 'a return without a value from a function with a result');
         const e = strip(st.expression);
+        if (rt.k === 'pair') {
+          const xs = ts.isArrayLiteralExpression(e) && e.elements.length === 2 ? e.elements.map(x => strip(x)) : fail(e, 'a pair of arrays is returned as [x, y] of array variables');
+          const [sx, sy] = xs.map(x => ts.isIdentifier(x) ? find(scs, x) : fail(x, 'an element of a returned pair is an array variable'));
+          for (const sl of [sx, sy]) if (!tyEq(sl.v.ty, { k: 'arr', el: rt.el })) fail(e, 'the pair holds arrays of its element type');
+          return { model: `SM.ret fun (s : State) => some (s.${q(sx.v.name)}, s.${q(sy.v.name)})`, proof: mono(`(sim_return_pair ${S} (Δ := Δ) (sx := ${slotLit(sx)}) (sy := ${slotLit(sy)}) ${inScope} rfl ${inScope} rfl ${getter(sx.v)} ${getter(sy.v)} ${hget} ${hget})`), after: scs };
+        }
         if (isObj(rt as Ty)) {
           if (ts.isIdentifier(e)) {
             const sl = find(scs, e);
@@ -2715,7 +2750,7 @@ def Spec (realm : JS.State) (menv : EnvLoc) ${locs} ${pBinders} (r : ${outType})
       (CallPost s realm ${ownedList} ${retPred}) s`);
     if (recursive) lines.push(`\n@[ts_measure] def measure ${pBinders} : Nat := ${measureBody}`);
     lines.push(...pieceDefs);
-    lines.push(`\n/-- The shallow model of the body of \`${name}\`${recursive ? ', with the calls of its component as arguments' : ''}. -/\ndef body ${recs.join(' ')}${cbBinders} : SM State R Unit :=\n${indent(bodyModel)}`);
+    lines.push(`\n/-- The shallow model of the body of \`${name}\`${recursive ? ', with the calls of its component as arguments' : ''}. -/\n${arrowInfo ? '@[ts_model, ts_simp] ' : ''}def body ${recs.join(' ')}${cbBinders} : SM State R Unit :=\n${indent(bodyModel)}`);
     lines.push(`\nend ${q(name)}`);
     const declsA = lines.splice(0);
     lines.push(`namespace ${q(name)}`);

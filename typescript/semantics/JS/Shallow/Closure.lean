@@ -22,7 +22,8 @@ callback to a module function, and `simObj_filter`, `simObj_map`, `simE_arrSome`
 `simE_arrFind`, `simE_arrFindIndex`, `simE_arrReduce`, `simE_arrIncludes` and `simE_arrIndexOf` call the
 methods of arrays. `SimCond` is a condition whose evaluation may call callbacks or test the
 truthiness of a number, with `sim_ifC` and `sim_if_thenC`; `sim_throw` is a `throw`, which the
-models leave the fragment at.
+models leave the fragment at. A function may return a pair of arrays as a new two-element array
+of their objects (`sim_return_pair`).
 -/
 
 namespace JS.Shallow
@@ -767,5 +768,54 @@ theorem sim_throw {ρ : Type} [Ret ρ] {e : Expr} (A : List (Scope ν) → Prop)
   exact absurd rfl hns
 
 end judgments
+
+/-! ## Pairs of arrays as results -/
+
+/-- A pair of arrays of primitives, as a function returns it: a new two-element array of the
+arrays' objects, each allocated by the call or a parameter's. -/
+instance {α : Type} [Prim α] : Ret (Array α × Array α) :=
+  ⟨fun s₀ ps r v st => ∃ l la lb, v = .object l ∧ DenseArray st l [.object la, .object lb] ∧
+      (Shape.toS r.1).Holds st la ∧ (Shape.toS r.2).Holds st lb ∧ s₀.objs.size ≤ l ∧
+      (s₀.objs.size ≤ la ∨ la ∈ ps) ∧ (s₀.objs.size ≤ lb ∨ lb ∈ ps),
+   fun _ _ _ _ _ _ hps ⟨l, la, lb, hv, hd, ha, hb, hl, hla, hlb⟩ =>
+    ⟨l, la, lb, hv, hd, ha, hb, hl, hla.elim .inl (fun h => hps _ h), hlb.elim .inl (fun h => hps _ h)⟩⟩
+
+section pair
+
+variable {σ ν : Type} [VarNames ν] [Vars σ ν] {Δ : Fn ν} {scs : List (Scope ν)}
+
+/-- `return [x, y]` for two array variables: a new array of their objects. -/
+theorem sim_return_pair {α : Type} [Prim α] {sx sy : Slot ν} (hsx : sx ∈ scs.flatten) (hix : sx.init = true)
+    (hsy : sy ∈ scs.flatten) (hiy : sy.init = true) (gx gy : σ → Array α)
+    (hgx : ∀ s, Vars.val s sx.var = Shape.toS (gx s)) (hgy : ∀ s, Vars.val s sy.var = Shape.toS (gy s)) :
+    Sim Δ scs (.return (some (.array [.expr (.ident (VarNames.name sx.var)), .expr (.ident (VarNames.name sy.var))])))
+      (SM.ret (ρ := Array α × Array α) fun s => some (gx s, gy s)) scs (· = scs) := by
+  intro E es s st ⟨L, hr⟩ _
+  have hlx := hr.read_obj hsx hix (hgx s) (Shape.obj _)
+  have hly := hr.read_obj hsy hiy (hgy s) (Shape.obj _)
+  obtain ⟨hdx, -, -, hox⟩ := hr.objs sx.var ⟨sx, hsx, rfl, hix⟩ (by rw [hgx]; exact Shape.obj _)
+  obtain ⟨hdy, -, -, hoy⟩ := hr.objs sy.var ⟨sy, hsy, rfl, hiy⟩ (by rw [hgy]; exact Shape.obj _)
+  rw [hgx] at hdx; rw [hgy] at hdy
+  have hargs : evalPureArgs st E [.expr (.ident (VarNames.name sx.var)), .expr (.ident (VarNames.name sy.var))] =
+      some [.object (L sx.var), .object (L sy.var)] := by
+    simp only [evalPureArgs, evalPure_eq_evalP (.ident (VarNames.name sx.var)) rfl,
+      evalPure_eq_evalP (.ident (VarNames.name sy.var)) rfl, evalP, hlx, hly]; rfl
+  let vals : List Value := [.object (L sx.var), .object (L sy.var)]
+  have hwf : ObjWF { st with objs := st.objs.push (denseArray st.intrinsics.arrayPrototype vals) } st.objs.size
+      (denseArray st.intrinsics.arrayPrototype vals) :=
+    ObjWF.denseArray hr.world.arrayPrototype_lt (by simp [vals]) fun w hw => by
+      simp only [vals, List.mem_cons, List.not_mem_nil, or_false] at hw
+      rcases hw with rfl | rfl
+      · exact Nat.lt_of_lt_of_le (hdx.lt (Shape.obj _)) (by simp)
+      · exact Nat.lt_of_lt_of_le (hdy.lt (Shape.obj _)) (by simp)
+  have hw' := hr.world.pushObj hwf
+  have hx' : Extends st { st with objs := st.objs.push (denseArray st.intrinsics.arrayPrototype vals) } := Extends.pushObj _
+  refine evalStmt_labeled (evalLabeled_return (evalExpr_array (evalElems_pure (vs := vals) hargs ⟨by simp [vals], ?_⟩)))
+  rw [literalArray_some]
+  refine ⟨L, scs, rfl, hr.extend hw' hx', st.objs.size, L sx.var, L sy.var, rfl, ?_, hdx.kept hx'.kept, hdy.kept hx'.kept,
+    hr.keeps.objs_size, hox, hoy⟩
+  simp [DenseArray, State.obj?, vals]
+
+end pair
 
 end JS.Shallow
