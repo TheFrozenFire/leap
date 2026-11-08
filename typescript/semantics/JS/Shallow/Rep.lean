@@ -1009,6 +1009,12 @@ theorem NestOk.of_objs {Δ : Fn ν} {L : ν → Loc} {scs : List (Scope ν)} {s 
     NestOk Δ L scs s st' :=
   h.transport (fun x hx ho => ⟨hx, ho, rfl, hin x hx⟩) rfl rfl rfl fun _ hp => hp
 
+omit [VarNames ν] in
+/-- `NestOk` where no variable holds a nested array. -/
+theorem NestOk.of_flat {Δ : Fn ν} {L : ν → Loc} {scs : List (Scope ν)} {s : σ} {st : State}
+    (hflat : ∀ (s : σ) y st l, (Vars.val s y).inner st l = []) : NestOk Δ L scs s st :=
+  fun x _ => ⟨fun m hm => by simp [hflat] at hm, fun _ => by simp [hflat]⟩
+
 end nestOk
 
 namespace RepL
@@ -1119,8 +1125,9 @@ theorem ext_changes {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es
   · have hrx := hxr' r hr
     obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := h.recv r hr
     rw [hother r hrx]
-    exact ⟨h1, h2, h3, h4.frame hobj hint (hneR r (.inr hr) h2 hrx) (fun rs e m hm => by
-        obtain ⟨x, hx, rfl⟩ := List.mem_map.1 hm; exact hrecs r (.inr hr) rs e x hx) (hnin r (.inr hr)), h5, h6,
+    exact ⟨h1, h2, h3, h4.frame hobj hint (hneR r (.inr hr) (isObj_of_inst h2) hrx) (fun rs e m hm => by
+        obtain ⟨x, hx, rfl⟩ := List.mem_map.1 hm; exact hrecs r (.inr hr) rs e x hx)
+        (fun m _ => by obtain ⟨fs, hfs⟩ := h2; rw [hfs]; exact List.not_mem_nil) (hnin r (.inr hr)), h5, h6,
       fun z hz hoz => by rw [hkind] at hoz; exact h7 z hz hoz, h8⟩
   · have hyx : y ∉ xs := by intro hm'; rw [hinx y hm'] at hm; cases hm
     rw [hin y hy hyx] at hm
@@ -1313,8 +1320,9 @@ theorem assign {E : EnvLoc} {es : List EnvLoc} {scs : List (Scope ν)} (h : RepL
   have hne : ∀ x, (Vars.val s' x).isObj = true → x ≠ sl.var := fun x hx e => by
     subst e; rw [hscalar'] at hx; cases hx
   have hslive : Live scs sl.var := ⟨sl, hsl, rfl, hinit⟩
-  obtain ⟨hre, hin, hpr⟩ := h.ext_scalar (scs' := scs) (fun y hy => .inr hy)
-    (fun r hr e => h.live_ne_recv hslive hr e.symm) hother hscalar' rfl rfl
+  obtain ⟨hre, hin, hpr⟩ := h.ext_scalar (scs' := scs)
+    (st' := writeBinding st e r (VarNames.name sl.var) ⟨some ((Vars.val s' sl.var).enc (L sl.var)), sl.mutable⟩)
+    (fun y hy => .inr hy) (fun r hr e => h.live_ne_recv hslive hr e.symm) hother hscalar' rfl rfl
   refine ⟨h.realmWorld, hw, hx, ?_, h.realm_s₀, h.fresh, h.menv, hc, h.nodup, ?_, ?_, ?_, h.pins, ?_, ?_,
     hre, hin, hpr⟩
   · exact h.keeps.of_objs rfl (by simp) (fun e' he' => by
@@ -1454,7 +1462,7 @@ theorem writeInner {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es 
     (hholds : (Vars.val s' x).Holds { st with objs := st.objs.set! m o } (L x))
     (hinner : (Vars.val s' x).inner { st with objs := st.objs.set! m o } (L x) = (Vars.val s x).inner st (L x))
     (hok : (Vars.val s' x).Ok)
-    (hother : ∀ y, y ≠ x → Vars.val s' y = Vars.val s y) :
+    (hother : ∀ y, y ≠ x → Vars.val s' y = Vars.val s y) (hni : ∀ (s : σ) y fs, Vars.val s y ≠ .inst fs) :
     RepL Δ L Es scs s' { st with objs := st.objs.set! m o } := by
   obtain ⟨hd, hrealm, hown, horig⟩ := h.objs x hx hobj
   obtain ⟨hn1, hnd⟩ := h.nest x hx
@@ -1477,12 +1485,18 @@ theorem writeInner {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es 
     obtain ⟨vs, hdm⟩ := SVal.inner_dense hd m hm
     exact DenseArray.not_record hdm
   refine ⟨h.realmWorld, hw, hxr, ?_, h.realm_s₀, h.fresh, h.menv,
-    (h.chain.congr_bindings hbind).extend fun _ _ => rfl, h.nodup, ?_, ?_, ?_, h.pins, ?_, ?_⟩
+    (h.chain.congr_bindings hbind).extend fun _ _ => rfl, h.nodup, ?_, ?_, ?_, h.pins, ?_, ?_,
+    fun r hr => absurd (h.recv r hr).2.1.choose_spec (hni s r _),
+    fun y _ m hm => by simp [SVal.fieldLocs.eq_def, hni s' y] at hm,
+    fun p _ _ fs hfs => absurd hfs (hni s' p.1 fs)⟩
   · refine ⟨by simpa using h.keeps.objs_size, by simpa using h.keeps.envs_size,
-      fun l hl ho' => ?_, fun e he => h.keeps.env e he, h.keeps.intrinsics, h.keeps.globalEnv⟩
-    have hne : m ≠ l := by rintro rfl; lomega
-    simp only [obj?_setObj, hne, ↓reduceIte]
-    exact h.keeps.obj l hl ho'
+      fun l hl ho' => ?_, fun e he => h.keeps.env e he, h.keeps.intrinsics, h.keeps.globalEnv, fun l hl => ?_⟩
+    · have hne : m ≠ l := by rintro rfl; lomega
+      simp only [obj?_setObj, hne, ↓reduceIte]
+      exact h.keeps.obj l hl ho'
+    · have hne : m ≠ l := by rintro rfl; lomega
+      simp only [protoOf, obj?_setObj, hne, ↓reduceIte]
+      exact h.keeps.proto l hl
   · intro y hy
     by_cases hye : y = x
     · subst hye; exact hok
@@ -1494,7 +1508,7 @@ theorem writeInner {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es 
     · rw [hother y hye] at hoy ⊢
       obtain ⟨hdy, h3, h4, h5⟩ := h.objs y hy hoy
       obtain ⟨hne, hnin⟩ := hmy y hy hoy hye (.inl hwr)
-      exact ⟨hdy.setObj hne (fun _ _ => hnotrec) hnin, h3, h4, h5⟩
+      exact ⟨hdy.setObj hne (fun _ _ => hnotrec) hnin (by simp [SVal.fieldLocs.eq_def, hni s y]), h3, h4, h5⟩
   · intro y z hy hz hoy hoz hne
     rw [hkind] at hoy hoz
     exact h.distinct y z hy hz hoy hoz hne

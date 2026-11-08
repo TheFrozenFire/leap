@@ -203,7 +203,7 @@ theorem sim_declHeadTail {α : Type} [Prim α] {kind : DeclKind} (hk : kind ≠ 
       · intro _ p hp e
         have := lt_of_obj? (hr.temps p hp).1
         lomega
-      · have := (hr.recv r hrr).2.2.2.1.lt (hr.recv r hrr).2.1
+      · have := (hr.recv r hrr).2.2.2.1.lt (isObj_of_inst (hr.recv r hrr).2.1)
         lomega
       · by_cases hys : y = sh.var
         · subst hys; rw [hvalH] at hm

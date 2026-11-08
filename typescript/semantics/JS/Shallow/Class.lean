@@ -195,13 +195,14 @@ theorem RepL.ofInstCall {L : ν → Loc} {Es : List EnvLoc} {s : σ} {st : State
     {fs : List (PropertyKey × SVal)} (hfs : Vars.val s x = .inst fs)
     {fs' : List (PropertyKey × SVal)} {s' : σ} (hx' : Vars.val s' x = .inst fs')
     (hother : ∀ y, y ≠ x → Vars.val s' y = Vars.val s y) (hnorecs : ∀ y rs, Vars.val s y ≠ .records rs)
+    (hflat : ∀ (s : σ) y st l, (Vars.val s y).inner st l = [])
     {fv thisV : Value} {vs : List Value} {ret Q : Value → State → Prop}
     (hq : ∀ v st', ret v st' → RepL Δ L Es scs s' st' → Q v st')
-    (ht : Total (callFunction · fv thisV vs) (CallPost st Δ.realm [(L x, .inst fs')] ret) st) :
+    (ht : Total (callFunction · fv thisV vs) (CallPost st Δ.realm [(L x, .inst fs')] ret False) st) :
     Total (callFunction · fv thisV vs) ⟨Q, fun _ _ => False⟩ st := by
-  refine Total.mono ht (fun v st' ⟨hret, hw, hrx, hk, hd⟩ => hq v st' hret ?_) (fun _ _ h => h)
+  refine Total.mono ht (fun v st' ⟨hret, hw, hrx, hk, hd⟩ => hq v st' hret ?_) (fun _ _ h => h.1)
   obtain ⟨hd, hok, hprov⟩ := hd _ (List.mem_singleton_self _)
-  refine h.afterInstCall hx hwr hfs hx' hother hok hnorecs hw hrx ?_ hd ?_
+  refine h.afterInstCall hx hwr hfs hx' hother hok hnorecs hflat hw hrx ?_ hd ?_
   · exact hk.mono fun l hl => by simpa [ownedLocs, SVal.fieldLocs] using hl
   · intro m hm
     rcases hprov m hm with h1 | h1
@@ -240,6 +241,9 @@ theorem link_method {s realm : State} {l : Loc} {o : Obj} {cl : Closure} {body :
     (hflat : ∀ sl ∈ params, ∀ fs, Vars.val s₀ sl.var ≠ .inst fs)
     (hsep : ∀ sl ∈ params, (Vars.val s₀ sl.var).isObj = true →
       L sl.var ≠ thisL ∧ L sl.var ∉ (SVal.inst fs).fieldLocs s thisL)
+    (hnest : ∀ x ∈ params, ∀ m ∈ (Vars.val s₀ x.var).inner s (L x.var), realm.objs.size ≤ m ∧ x.var ∉ writable ∧
+      ∀ y ∈ params, (Vars.val s₀ y.var).isObj = true → y.var ∈ writable →
+        L y.var ≠ m ∧ m ∉ (Vars.val s₀ y.var).inner s (L y.var))
     {m : SM σ ρ Unit} {scN : Scope ν}
     (hbody : Sims (fnCtxR s realm l cl (.object thisL) (some r) [(r, P)] owned pins writable) [params ++ lex]
       body m [scN] (FnA params))
@@ -248,6 +252,9 @@ theorem link_method {s realm : State} {l : Loc} {o : Obj} {cl : Closure} {body :
     (hret : ∀ r' s', onRet r' s' = some a → ∀ L sc st' w, sc.take params.length = params →
       RepL (fnCtxR s realm l cl (.object thisL) (some r) [(r, P)] owned pins writable) L [s.envs.size] [sc] s' st' →
         Ret.rel s (pins.map Prod.snd) r' w st' → Q.ok w st')
+    (hthrow : ∀ r' s', onRet r' s' = some a → Ret.thrown r' → ∀ L sc st' w, sc.take params.length = params →
+      RepL (fnCtxR s realm l cl (.object thisL) (some r) [(r, P)] owned pins writable) L [s.envs.size] [sc] s' st' →
+        Q.throw w st')
     (hok : ∀ s', onOk s' = some a → ∀ L st',
       RepL (fnCtxR s realm l cl (.object thisL) (some r) [(r, P)] owned pins writable) L [s.envs.size] [scN] s' st' →
         Q.ok .undefined st') :
@@ -266,11 +273,11 @@ theorem link_method {s realm : State} {l : Loc} {o : Obj} {cl : Closure} {body :
     | inst fs' => exact absurd hv (hflat sl hsl fs')
     | _ => rfl
   have hfsi : (Vars.val s₀ r).fieldLocs s (L r) = (SVal.inst fs).fieldLocs s thisL := by rw [hfs, hrl]
-  refine link_runR hw hrw hrx (by exact hlt) ho hk params lex hc hp hlex hlinit hnd L s₀ owned pins writable hpins
-    hoks hobjs hdistinct ?_ ?_ ?_ hbody hm hret hok
+  refine link_runR (thisV := .object thisL) hw hrw hrx hlt ho hk params lex hc hp hlex hlinit hnd L s₀ owned pins
+    writable hpins hoks hobjs hdistinct hnest ?_ ?_ ?_ hbody hm hret hthrow hok
   · intro r' hr'
     cases hr'
-    refine ⟨hname, by rw [hfs]; rfl, by rw [hfs]; exact hok', by rw [hfs, hrl]; exact hd, by rw [hrl]; exact hrealm,
+    refine ⟨hname, ⟨fs, hfs⟩, by rw [hfs]; exact hok', by rw [hfs, hrl]; exact hd, by rw [hrl]; exact hrealm,
       fun hwr => .inr (by rw [hrl]; exact (hown hwr).1), fun y hy hoy => ?_, fun p hp => by cases hp⟩
     obtain ⟨sl, hsl, rfl⟩ := hlive y hy
     rw [hrl]; exact (hsep sl hsl hoy).1
@@ -301,7 +308,7 @@ section client
 /-- An instance after a call of a method that writes it: it holds the fields the call leaves. -/
 theorem InstAt.ofCallPost {s realm st' : State} {l P : Loc} {fs fs' : List (PropertyKey × SVal)}
     {ret : Value → State → Prop} {v : Value} (h : InstAt s realm l P fs)
-    (hp : (CallPost s realm [(l, .inst fs')] ret).ok v st') :
+    (hp : (CallPost s realm [(l, .inst fs')] ret False).ok v st') :
     InstAt st' realm l P fs' ∧ ret v st' ∧ World st' ∧ Extends realm st' ∧
       KeepsBut s st' (ownedLocs s [(l, .inst fs')]) := by
   obtain ⟨hret, hw, hx, hk, hd⟩ := hp
@@ -316,7 +323,7 @@ theorem InstAt.ofCallPost {s realm st' : State} {l P : Loc} {fs fs' : List (Prop
 /-- An instance after a call that writes no object it holds. -/
 theorem InstAt.ofCallPost_nil {s realm st' : State} {l P : Loc} {fs : List (PropertyKey × SVal)}
     {ret : Value → State → Prop} {v : Value} (h : InstAt s realm l P fs)
-    (hp : (CallPost s realm [] ret).ok v st') :
+    (hp : (CallPost s realm [] ret False).ok v st') :
     InstAt st' realm l P fs ∧ ret v st' ∧ World st' ∧ Extends realm st' ∧ Extends s st' := by
   obtain ⟨hret, hw, hx, hk, -⟩ := hp
   have hx' : Extends s st' := KeepsBut.extends_nil (by simpa [ownedLocs] using hk)
@@ -346,7 +353,7 @@ theorem callPost_exitM {s realm : State} {l : Loc} {cl : Closure} {thisV : Value
     (hflat : ∀ p ∈ ws, p.1 ≠ r → ∀ fs, Vars.val s' p.1 ≠ .inst fs)
     (howned : ∀ x ∈ owned, x ∈ ownedLocs s (ws.map fun p => (p.2, Vars.val s' p.1)))
     {ret : Value → State → Prop} {v : Value} (hret : ret v st') :
-    (CallPost s realm (ws.map fun p => (p.2, Vars.val s' p.1)) ret).ok v st' := by
+    (CallPost s realm (ws.map fun p => (p.2, Vars.val s' p.1)) ret False).ok v st' := by
   have hliveR : ∀ p ∈ ws, LiveR (fnCtxR s realm l cl thisV (some r) [(r, P)] owned pins writable) [sc] p.1 := by
     intro p hp
     rcases (hlive p hp).1 with he | ⟨sl, hsl, hv, hi⟩

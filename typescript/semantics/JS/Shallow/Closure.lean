@@ -102,7 +102,7 @@ variable {σ ν ρ : Type} [VarNames ν] [Vars σ ν] [Ret ρ]
 /-- The fixed parts of a call of the arrow function `cl` from `s`, which is its own realm: the
 body keeps every cell of the caller's state and writes no object of it. -/
 def arrowCtx (s : State) (cl : Closure) : Fn ν :=
-  ⟨s, s, s.envs.size, cl.env, ⟨none, none, .undefined⟩, 0, [], [], [], [], true⟩
+  ⟨s, s, s.envs.size, cl.env, ⟨none, none, .undefined⟩, 0, [], [], [], [], true, none, []⟩
 
 theorem paramBindings_valid {s : State} {params : Scope ν} {L : ν → Loc} {s₀ : σ} {args : List Value}
     (hscalar : ∀ sl ∈ params, (Vars.val s₀ sl.var).isObj = false)
@@ -124,7 +124,7 @@ theorem link_arrow {s : State} {l : Loc} {o : Obj} {cl : Closure} {body : List S
     (hc : ArrowFunction cl (params.map fun sl => VarNames.name sl.var) body)
     (hlex : lexicalNames body = lex.map fun sl => (VarNames.name sl.var, sl.mutable))
     (hlinit : ∀ sl ∈ lex, sl.init = false)
-    (hnd : ("arguments" :: names [params ++ lex]).Nodup)
+    (hnd : ("arguments" :: "this" :: names [params ++ lex]).Nodup)
     (L : ν → Loc) (s₀ : σ)
     (hscalar : ∀ sl ∈ params, (Vars.val s₀ sl.var).isObj = false)
     (hoks : ∀ sl ∈ params, (Vars.val s₀ sl.var).Ok)
@@ -158,7 +158,8 @@ theorem link_arrow {s : State} {l : Loc} {o : Obj} {cl : Closure} {body : List S
   have hr : RepL Δ L [Δ.fenv] [params ++ lex] s₀ { s with envs := s.envs.push R } := by
     refine ⟨hw, hw', Extends.pushEnv R, KeepsBut.of_extends (Extends.pushEnv R), Extends.refl s, Nat.le_refl _,
       hw.closure_env ho hk, .fn (by rw [← hrec]; exact env?_top), hnd, ?_, ?_, ?_, (fun p hp => by cases hp),
-      (fun p hp => by cases hp), ?_⟩
+      (fun p hp => by cases hp), ?_, fun r hr => by simp [Δ, arrowCtx] at hr, ?_,
+      fun p hp => by simp [Δ, arrowCtx] at hp⟩
     · intro x hx
       obtain ⟨sl, hsl, rfl⟩ := hlive x hx
       exact hoks sl hsl
@@ -171,6 +172,11 @@ theorem link_arrow {s : State} {l : Loc} {o : Obj} {cl : Closure} {body : List S
       obtain ⟨sl, hsl, rfl⟩ := hlive x hx
       rw [SVal.inner_of_not_obj (hscalar sl hsl)]
       exact ⟨fun m hm => (by cases hm), fun _ => by simp⟩
+    · rintro x (hx | hx) m hm
+      · obtain ⟨sl, hsl, rfl⟩ := hlive x hx
+        have := hscalar sl hsl
+        cases hv : Vars.val s₀ sl.var <;> simp_all [SVal.isObj, SVal.fieldLocs]
+      · simp [Δ, arrowCtx] at hx
   refine Total.mono (hbody Δ.fenv [] s₀ _ ⟨L, hr⟩ hns) (fun cpl st' hcpl => ?_) (fun v st' hv => ?_)
   · revert hq hcpl
     cases m s₀ with
@@ -200,7 +206,7 @@ theorem Callback.of_arrow {α β : Type} [Args α] [Prim β] [Ret β] {st₀ : S
     (hc : ArrowFunction cl (params.map fun sl => VarNames.name sl.var) body)
     (hlex : lexicalNames body = lex.map fun sl => (VarNames.name sl.var, sl.mutable))
     (hlinit : ∀ sl ∈ lex, sl.init = false)
-    (hnd : ("arguments" :: names [params ++ lex]).Nodup)
+    (hnd : ("arguments" :: "this" :: names [params ++ lex]).Nodup)
     (init : α → σ) (mdl : α → β)
     (hscalar : ∀ a, ∀ sl ∈ params, (Vars.val (init a) sl.var).isObj = false)
     (hoks : ∀ a, ∀ sl ∈ params, (Vars.val (init a) sl.var).Ok)
@@ -300,10 +306,10 @@ theorem evalExpr_call_arrayMethod {st : State} {E : EnvLoc} {obj : Expr} {name :
   obtain ⟨f, fo, hf, hfo, hk⟩ := hd.getPropP_method (key := .string (ofString name))
     (name := "Array.prototype." ++ name) hw (by
       simp only [arrayMethodNames, List.mem_cons, List.not_mem_nil, or_false] at hn
-      rcases hn with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide)
+      rcases hn with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide)
     (by
       simp only [arrayMethodNames, List.mem_cons, List.not_mem_nil, or_false] at hn
-      rcases hn with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide)
+      rcases hn with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide)
     (fun o ho => by
       obtain ⟨am, ham, hm⟩ := hw.realm.arrayMethods
       rw [ham] at ho; cases ho; exact hm name hn)

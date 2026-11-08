@@ -2144,7 +2144,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       const apply = `(${linkOf(g)} hcall st (L .«this») hr.world hr.realmWorld hr.realm hc0 (hr.instAt (.inr hrecv.1) rfl (by rw [hprotos]; simp)) ${specHyps.join(' ')})`;
       const final = writes
         ? `exact RepL.ofInstCall hr (.inr hrecv.1) (by rw [hwr]; decide) rfl rfl (by intro y hy; cases y <;> first | rfl | exact absurd rfl hy)
-    (by intro y rs h; cases y <;> cases h) ${mode === 'stmt' ? '(fun _ _ _ h => h)' : "(fun _ _ h h' => ⟨h.1, h.2, h'⟩)"}
+    (by intro y rs h; cases y <;> cases h) hrecv.2.2.2 ${mode === 'stmt' ? '(fun _ _ _ h => h)' : "(fun _ _ h h' => ⟨h.1, h.2, h'⟩)"}
     ${apply}`
         : mode === 'stmt'
           ? `exact Total.mono ${apply}\n    (fun v st' hp => hr.extend hp.2.1 (KeepsBut.extends_nil (by simpa using hp.2.2.2.1))) (fun _ _ h => h)`
@@ -2669,7 +2669,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
           const [x, y, z, w] = [nm(), nm(), nm(), nm()];
           return {
             model: `SM.step fun (s : State) => (${row.key.model}).bind fun ${x} => (${kj.model}).bind fun ${y} => (${v.model}).bind fun ${z} => (upd2 s.${q(row.sl.v.name)} ${x} ${y} ${z}).map fun ${w} => ${upd(row.sl.v, w)}`,
-            proof: `(eff_index2_assign ${S} (sl := ${slotLit(row.sl)}) ${inScope} rfl (by rw [hwr]; decide) ${getter(row.sl.v)} ${hget} ${row.key.proof} ${kj.proof} ${v.proof} ${setter(row.sl.v)} (fun _ _ => rfl) ${hother(row.sl.v)})`,
+            proof: `(eff_index2_assign ${S} (sl := ${slotLit(row.sl)}) ${inScope} rfl (by rw [hwr]; decide) ${getter(row.sl.v)} ${hget} ${row.key.proof} ${kj.proof} ${v.proof} ${setter(row.sl.v)} (fun _ _ => rfl) ${hother(row.sl.v)} (by intro s y fs h; cases y <;> cases h))`,
           };
         }
         if (ts.isElementAccessExpression(e.left) && ts.isIdentifier(e.left.expression) && op === '=') {
@@ -3333,10 +3333,13 @@ refine link_method (σ := ${q(name)}.State) (ρ := ${q(name)}.R) (L := (fun (v :
     ${params.some(sl => sl.v.name !== 'this') ? `(by intro x hx y hy ha; simp only [List.mem_cons, List.not_mem_nil, or_false] at hx; rcases hx with ${params.filter(sl => sl.v.name !== 'this').map(() => 'rfl').join(' | ')} <;> (cases ha; done))` : '(by intro x hx; simp at hx)'}
     ${overParams('hsl fs h', '(cases h; done)')}
     ${overParams('hsl ho', '(cases ho; done)')}
-    (${q(name)}.body_sim _ henv ⟨rfl, _, rfl, by simp [fnCtxR]⟩ rfl rfl rfl) hm ?_ ?_
+    ${nestProof}
+    (${q(name)}.body_sim _ henv ⟨rfl, ⟨_, rfl, by simp [fnCtxR]⟩, rfl, fun s y st l => by cases y <;> rfl⟩ rfl rfl rfl) hm ?_ ?_ ?_
 · intro x s' hout L sc st' w hpre hr hrel
   cases hout
   exact ${exitM} ${resultTy.k === 'unit' ? '⟨by cases x; exact hrel.1, trivial⟩' : 'hrel'}
+· intro x s' hout ht L sc st' w hpre hr
+  exact (ht : False).elim
 · intro s' hout${resultTy.k === 'unit' ? ` L st' hr
   cases hout
   exact ${exitM.replace('hr hpre', 'hr (by decide)')} ⟨rfl, trivial⟩` : `

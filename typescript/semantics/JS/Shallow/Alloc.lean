@@ -518,7 +518,7 @@ theorem sim_declObj {α : Type} [Shape α] [DecidableEq ν] {kind : DeclKind} (h
       · intro _ p hp e
         exact absurd e.symm (Nat.ne_of_lt (Nat.lt_of_lt_of_le (lt_of_obj? (hr.temps p hp).1) hfr))
       · intro r hrr e
-        have := (hr.recv r hrr).2.2.2.1.lt (hr.recv r hrr).2.1
+        have := (hr.recv r hrr).2.2.2.1.lt (isObj_of_inst (hr.recv r hrr).2.1)
         lomega
       · intro y hy hm
         rw [hr.fieldLocs_eq hx1.obj hy] at hm
