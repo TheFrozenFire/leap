@@ -990,6 +990,7 @@ import Proof.Nbe.ScalarBinderFootprint
 import Proof.Nbe.Scope
 import Proof.Nbe.SemanticAgree
 import Proof.Nbe.SemanticCases
+import Proof.Nbe.SemanticCert
 import Proof.Nbe.SemanticComplete
 import Proof.Nbe.SemanticCompleteRuns
 import Proof.Nbe.SemanticFresh

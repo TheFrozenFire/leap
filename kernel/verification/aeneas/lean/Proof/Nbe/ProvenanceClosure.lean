@@ -238,7 +238,7 @@ the certificate below `N`. It is the joint induction's conclusion at smaller
 measure. -/
 def InferDenotes (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (N : Nat) : Prop :=
   ∀ σ e τ s κ w, (∀ i c, σ.cell i = some c → ∃ X, ValDenotes W R Δ θ c X) →
-    DerivesS W Δ (.infer .full σ e τ) s → CertFits W Δ κ τ w → s + w < N → ∃ X, Interp W R Δ κ θ τ X
+    DerivesS W Δ (.infer .full σ e τ) s → ViewCert.OK W Δ κ τ w → s + w < N → ∃ X, Interp W R Δ κ θ τ X
 
 /-- **A certificate's generic body type means something** through a fitting
 certificate, under a valuation of its rigid variable whose source captures
@@ -246,7 +246,7 @@ denote, by inference soundness at the certificate's own size. -/
 theorem cert_denotes {W : World} {R : Reading V} {Δ θs N} {σs : CEnv} {k Ds b bt sb κ w}
     (hD : InferDenotes W R Δ θs N)
     (hcells : ∀ i c, σs.cell i = some c → ∃ X, ValDenotes W R Δ θs c X)
-    (hb : DerivesS W Δ (.infer .full (σs.push (.rigidVar k Ds)) b bt) sb) (hf : CertFits W Δ κ bt w)
+    (hb : DerivesS W Δ (.infer .full (σs.push (.rigidVar k Ds)) b bt) sb) (hf : ViewCert.OK W Δ κ bt w)
     (hN : sb + w < N) : ∃ G, Interp W R Δ κ θs bt G := by
   refine hD _ _ _ _ _ _ (fun i c hc => ?_) hb hf hN
   cases i with
@@ -269,7 +269,7 @@ theorem lam_result_coherent {W : World} {R : Reading V} {Δ arg cert θs θ}
     {d σ b σs σt Ds k bt sb C C' a nk d₂ b₂ r τ sr sv ta si κbt κτ κta wbt wτ wta}
     (hI : ProvInterpV W R Δ arg cert θs θ (C + C' + nk + sb + si + sv + wbt + wτ + wta + 2))
     (hcbt : cert bt) (hcτ : cert τ) (hcta : cert ta)
-    (hfbt : CertFits W Δ κbt bt wbt) (hfτ : CertFits W Δ κτ τ wτ) (hfta : CertFits W Δ κta ta wta)
+    (hfbt : ViewCert.OK W Δ κbt bt wbt) (hfτ : ViewCert.OK W Δ κτ τ wτ) (hfta : ViewCert.OK W Δ κta ta wta)
     (hD : InferDenotes W R Δ θs (C + C' + nk + sb + si + sv + wbt + wτ + wta + 2))
     (hbind : Binds W R Δ arg θs θ)
     (hcells : ∀ i c, σs.cell i = some c → ∃ X, ValDenotes W R Δ θs c X)

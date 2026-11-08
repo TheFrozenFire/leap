@@ -1,6 +1,6 @@
+import Proof.Nbe.SemanticCert
 import Proof.Nbe.SemanticRename
 import Proof.Nbe.SemanticComplete
-import Proof.Nbe.Sized
 
 open Aeneas Aeneas.Std
 open ConLeche ConLeche.SetModel ConLeche.SetTheory
@@ -11,18 +11,23 @@ namespace Kernel.Proof.Nbe
 
 A Π-like type code realizes through a body chosen per fresh level (`rPi`
 evaluates it, `rLamType` infers it), and neither evaluation nor inference is
-functional. A **view certificate** (`ViewCert`) fixes that witness, recursively:
-for a Π-like code `P`, its recorded domain `D`, a level `k` fresh for both,
-the recorded instantiation `inst P (rigidVar k D) β`, and certificates for
-`D` and `β` (`ViewCert.OK`). The **selected view** (`ViewDen`) interprets a
-certified code through its certificate: an atom (a sort or a neutral type) by
+functional. A **view certificate** (`ViewCert`, fitting a code: `ViewCert.OK`)
+fixes the witnesses, recursively: the atom certificate for a code that is not
+a λ type; for a Π-like code `P`, its recorded domain `D`, a level `k` fresh
+for both, the recorded instantiation `inst P (rigidVar k A) β`, and
+certificates for `D` and `β`; and for an instantiation result, the
+instantiated certified Π-like code and the argument. The **selected view**
+(`ViewDen`) interprets a certified code through its certificate: an atom by
 its denotation, a Π-like code by its domain's view and, at every domain
-member `x`, the view of `β` under the valuation binding `k : D` to `x`.
-A certificate fixes its view up to structural agreement, given determinate
-neutral atoms (`ViewDen.equivalent`).
+member `x`, the view of `β` under the valuation binding `k : A` to `x`, and an
+instantiation by the instantiated code's fibre at the argument's denotation,
+which must lie in its domain. A certificate fixes its view up to structural
+agreement, given determinate denotations of the codes that are not λ types
+(`ViewDen.equivalent`).
 
-The selected view is one admissible realization (`ViewDen.realizes`): the
-other fresh levels' witnesses are the certificate's, renamed
+A directly witnessed certificate's view is one admissible realization
+(`ViewCert.Direct`, `ViewDen.realizes`): the other fresh levels' witnesses
+are the certificate's, renamed
 (`TypeRealizes.pi_of_one`, `TypeRealizes.lamType_of_one`). A λ type therefore
 denotes its view's meaning (`ViewDen.lamType_denotes`). An ordinary Π closure
 denotes through its source terms instead (`Sem.pi`), so its bridge
@@ -38,70 +43,11 @@ universe v
 
 variable {V : Type v} [SetTheory V]
 
-/-- The witness tree of a selected view: for a Π-like code, its domain `D`,
-the level `k` and type `A` of the rigid variable the body is instantiated at
-(a comparison instantiates both sides at one side's domain), the instantiated
-body `β`, and certificates of the domain and the body. -/
-inductive ViewCert where
-  | atom
-  | pi (D : CVal) (k : Nat) (A β : CVal) (dom body : ViewCert)
-
-/-- A certificate fits a code, with the total size `w` of the derivations it
-records: an atom certifies a sort or a neutral type; a Π certificate records
-the code's domain, a level fresh for the code and the binder type, the
-instantiation there, and certificates of the domain and the instantiated
-body. -/
-inductive ViewCert.OK (W : World) (Δ : Ctx) : ViewCert → CVal → Nat → Prop
-  | sort {u} : ViewCert.OK W Δ .atom (.sort u) 0
-  | neutral {h es} : ViewCert.OK W Δ .atom (.neutral h es) 0
-  | pi {P D k A β dc bc sD sβ wD wβ} : IsPi P → DerivesS W Δ (.dom P D) sD → P.Fresh k → A.Fresh k →
-      DerivesS W Δ (.inst P (.rigidVar k A) β) sβ → ViewCert.OK W Δ dc D wD → ViewCert.OK W Δ bc β wβ →
-      ViewCert.OK W Δ (.pi D k A β dc bc) P (sD + sβ + wD + wβ + 1)
-
-/-- A certificate whose rigid variables are typed by their Π's own domain. -/
-def ViewCert.Canon : ViewCert → Prop
-  | .atom => True
-  | .pi D _ A _ dc bc => A = D ∧ dc.Canon ∧ bc.Canon
-
-/-- **The selected view** of a code through a certificate: an atom by its
-denotation; a Π-like code by its domain's selected view and the selected
-views of the instantiated body under the valuation binding the certificate's
-level to each domain member. -/
-inductive ViewDen (W : World) (R : Reading V) (Δ : Ctx) :
-    ViewCert → Valuation V → CVal → TypeShape CVal V → Prop
-  | atom {θ c X} : ValDenotes W R Δ θ c X → ViewDen W R Δ .atom θ c (.atom X)
-  | pi {θ P D k A β dc bc DV} {BV : V → TypeShape CVal V} : ViewDen W R Δ dc θ D DV →
-      (∀ x, x ∈ˢ DV.meaning → ViewDen W R Δ bc (θ.bind k A x) β (BV x)) →
-      ViewDen W R Δ (.pi D k A β dc bc) θ P (.pi P DV.meaning BV)
-
-/-- A code means `X` through a certificate: the meaning of its selected view. -/
-def Interp (W : World) (R : Reading V) (Δ : Ctx) (cert : ViewCert) (θ : Valuation V) (c : CVal) (X : V) :
-    Prop :=
-  ∃ T, ViewDen W R Δ cert θ c T ∧ T.meaning = X
-
-/-- A λ type code. -/
-def CVal.IsLamType : CVal → Prop
-  | .lamType .. => True
-  | _ => False
-
-/-- A certificate fits a code, with its recorded size: a fitting view
-certificate, or the atom certificate of a code that is not a λ type. -/
-def CertFits (W : World) (Δ : Ctx) (κ : ViewCert) (c : CVal) (w : Nat) : Prop :=
-  ViewCert.OK W Δ κ c w ∨ (κ = .atom ∧ ¬ c.IsLamType ∧ w = 0)
-
-/-- Through the atom certificate a code means its denotation. -/
-theorem Interp.atom_iff {W : World} {R : Reading V} {Δ θ c X} :
-    Interp W R Δ .atom θ c X ↔ ValDenotes W R Δ θ c X := by
-  constructor
-  · rintro ⟨T, h, rfl⟩
-    cases h with
-    | atom h => exact h
-  · exact fun h => ⟨_, .atom h, rfl⟩
-
 /-- **A certificate fixes its view** up to structural agreement, hence its
-meaning, given determinate neutral atoms. -/
+meaning, given determinate denotations of the codes that are not λ types,
+under a reading that is the world's. -/
 theorem ViewDen.equivalent {W : World} {R : Reading V} {Δ : Ctx}
-    (hatom : ∀ θ h es, Determinate W R Δ θ (.neutral h es)) {cert θ c T}
+    (hatom : ∀ θ c, ¬ c.IsLamType → Determinate W R Δ θ c) (hR : ReadingMatches W R) {cert θ c T}
     {w} (h : ViewDen W R Δ cert θ c T) (hok : ViewCert.OK W Δ cert c w) :
     ∀ {T'}, ViewDen W R Δ cert θ c T' → T.Equivalent T' := by
   induction h generalizing w with
@@ -110,8 +56,7 @@ theorem ViewDen.equivalent {W : World} {R : Reading V} {Δ : Ctx}
     cases h' with
     | atom hY =>
       cases hok with
-      | sort => rw [hX.sort_inv, hY.sort_inv]; exact .atom
-      | neutral => rw [hatom _ _ _ _ _ hX hY]; exact .atom
+      | atom hc => rw [hatom _ _ hc _ _ hX hY]; exact .atom
   | pi _ _ ihD ihB =>
     cases hok with
     | pi _ _ _ _ _ hokD hokB =>
@@ -121,24 +66,52 @@ theorem ViewDen.equivalent {W : World} {R : Reading V} {Δ : Ctx}
         have hm := (ihD hokD hD').meaning_eq
         rw [← hm]
         exact .pi fun x hx => ihB x hx hokB (hB' x (hm ▸ hx))
+  | instView hP hx hxD ih =>
+    cases hok with
+    | inst _ hokP ha _ _ =>
+      intro T' h'
+      cases h' with
+      | instView hP' hx' hxD' =>
+        obtain rfl := hatom _ _ ha _ _ hx hx'
+        cases ih hokP hP' with
+        | pi hB => exact hB _ hxD
+      | instClosure => cases hP
+  | @instClosure θ d σ b a τ ρ D x Y hc hD hx hxD hY =>
+    cases hok with
+    | inst _ _ ha hcells _ =>
+      intro T' h'
+      cases h' with
+      | instView hP' => cases hP'
+      | @instClosure _ _ _ _ _ _ ρ' D' x' Y' hc' hD' hx' hxD' hY' =>
+        obtain rfl := hatom _ _ ha _ _ hx hx'
+        have hρ : ∀ i, ClosureMentions W d b i → ρ i = ρ' i := by
+          intro i hm
+          obtain ⟨c, hcell, hcL⟩ := hcells d σ b rfl rfl i hm
+          exact hatom _ _ hcL _ _ (hc i c hm hcell) (hc' i c hm hcell)
+        obtain rfl : D = D' := (hD.local hR fun i hm => hρ i (Or.inl hm)).functional hD'
+        obtain rfl : Y = Y' :=
+          (hY.local hR (push_agree (P := Mentions W b) fun i hm => hρ i (Or.inr hm))).functional hY'
+        exact .atom
 
-/-- **A selected view is a realization** of the certified code, in a frame
-whose local types mention no rigid variable. -/
+/-- **A selected view is a realization** of the certified code, for a directly
+witnessed certificate, in a frame whose local types mention no rigid
+variable. -/
 theorem ViewDen.realizes {W : World} {R : Reading V} {Δ : Ctx}
     (hfr : ∀ i l, Δ.locals i = some l → l.ty.Below 0) {cert θ P T}
-    {w} (h : ViewDen W R Δ cert θ P T) (hok : ViewCert.OK W Δ cert P w) (hc : cert.Canon) :
+    {w} (h : ViewDen W R Δ cert θ P T) (hok : ViewCert.OK W Δ cert P w) (hd : cert.Direct P) :
     TypeRealizes W Δ R θ P T := by
   induction h generalizing w with
   | atom hX =>
-    cases hok with
+    cases hd with
     | sort => rw [hX.sort_inv]; exact .rSort
     | neutral => exact .rNeutral hX
   | @pi θ P D k A β dc bc DV BV _ _ ihD ihB =>
-    obtain ⟨rfl, hcD, hcB⟩ := hc
+    cases hd with
+    | pi hdD hdB =>
     cases hok with
     | pi hP hdom hPk hDk hinst hokD hokB =>
-      have hD := ihD hokD hcD
-      have hB := fun x hx => ihB x hx hokB hcB
+      have hD := ihD hokD hdD
+      have hB := fun x hx => ihB x hx hokB hdB
       cases P with
       | pi d σ b =>
         cases hdom with
@@ -152,13 +125,15 @@ theorem ViewDen.realizes {W : World} {R : Reading V} {Δ : Ctx}
         | instLamType hb =>
           exact TypeRealizes.lamType_of_one hfr hD hPk.1 hPk.2 hb.derives hB
       | _ => exact hP.elim
+  | instView => cases hd
+  | instClosure => cases hd
 
 /-- **A λ type denotes its selected view's meaning.** -/
 theorem ViewDen.lamType_denotes {W : World} {R : Reading V} {Δ : Ctx}
     (hfr : ∀ i l, Δ.locals i = some l → l.ty.Below 0) {cert θ d σ b T}
     {w} (h : ViewDen W R Δ cert θ (.lamType d σ b) T) (hok : ViewCert.OK W Δ cert (.lamType d σ b) w)
-    (hc : cert.Canon) : ValDenotes W R Δ θ (.lamType d σ b) T.meaning :=
-  .lamType (h.realizes hfr hok hc)
+    (hd : cert.Direct (.lamType d σ b)) : ValDenotes W R Δ θ (.lamType d σ b) T.meaning :=
+  .lamType (h.realizes hfr hok hd)
 
 /-- **Evaluation soundness for selected views below measure `N`**, at a
 valuation: a supplied evaluation below `N` of a term under cells denoting
