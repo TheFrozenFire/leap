@@ -62,7 +62,7 @@ theorem instantiate_body (W : World) (names : verified_arena.Arena env.NameKey)
 reduction, and preserves the engine invariant on errors as well as success. -/
 theorem sort_level_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
-    Contract.sort_level W names (Proof.Core.body fs) := by
+    Contract.sort_level_semantics W names (Proof.Core.body fs) := by
   intro self v out h G Δ a hinv ha hb hu
   dsimp only [Proof.Core.sort_level, Proof.Core.body] at h
   obtain ⟨⟨r, self1⟩, hw, h⟩ := bind_eq_ok h
@@ -106,7 +106,7 @@ theorem infer_closure_call_once_body (W : World) (names : verified_arena.Arena e
 captured term. Both branches preserve the engine invariant. -/
 theorem ty_value_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
-    Contract.ty_value W names (Proof.Core.body fs) := by
+    Contract.ty_value_semantics W names (Proof.Core.body fs) := by
   constructor
   · intro self v out h G Δ a hinv ha hb hu
     cases Result.ok_injective h
@@ -118,7 +118,7 @@ theorem ty_value_body (W : World) (names : verified_arena.Arena env.NameKey)
 its derived domain, using the domain memo when present. -/
 theorem pi_domain_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
-    Contract.pi_domain W names (Proof.Core.body fs) := by
+    Contract.pi_domain_semantics W names (Proof.Core.body fs) := by
   refine ⟨?_, ?_, ?_⟩
   · intro b
     exact ih.eval_contract
@@ -297,7 +297,7 @@ theorem type_level_closure_call_once_body (W : World)
 constant typing, retaining the containing neutral's origin. -/
 theorem head_type_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
-    Contract.head_type W names (Proof.Core.body fs) := by
+    Contract.head_type_semantics W names (Proof.Core.body fs) := by
   intro self h out hcall G Δ ch v hinv hh hb ho hu
   dsimp only [Proof.Core.head_type, Proof.Core.body] at hcall
   cases hh with
@@ -615,7 +615,7 @@ theorem is_prop_type_body (W : World) (names : verified_arena.Arena env.NameKey)
 arguments; rigid and local heads keep their stored types. -/
 theorem checked_head_type_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
-    Contract.checked_head_type W names (Proof.Core.body fs) := by
+    Contract.checked_head_type_semantics W names (Proof.Core.body fs) := by
   intro self h out hcall G Δ ch v hinv hh hb ho hu
   dsimp only [Proof.Core.checked_head_type, Proof.Core.body] at hcall
   have hh0 := hh

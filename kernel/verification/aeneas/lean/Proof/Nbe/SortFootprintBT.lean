@@ -5,15 +5,6 @@ open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
 namespace Kernel.Proof.Nbe
 
-/-- A helper's state stays inside its input prefix on success and Rust error. -/
-def ScalarFootprintContract {α : Type} (W : World) (names : verified_arena.Arena env.NameKey)
-    (f : nbe.Engine → nbe.V → Result (core.result.Result α nbe.Failure × nbe.Engine)) : Prop :=
-  ∀ self v out, f self v = ok out → ∀ G Δ a,
-    Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a →
-    a.Below Δ.depth → G.UsableVal Δ v → ∀ n,
-    StorePrefixInv W (Rd.ofEngine names self) → a.LocalPrefix W n →
-    LocalFootprint n self out.2 ∧ StorePrefixInv W (Rd.ofEngine names out.2)
-
 /-- Sort inspection inherits reduction's footprint, including a failed sort test. -/
 theorem sort_level_footprint_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions)

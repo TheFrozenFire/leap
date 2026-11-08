@@ -80,7 +80,7 @@ theorem conv_types {W names} (h : EvaluatorCore W names) :
 /-- The evaluator supplies the reduced sort's universe to `Checker.infer_sort` and `Checker.sort`. -/
 theorem sort_level {W names} (h : EvaluatorCore W names) :
     LevelContract W names (fun Δ a u => WhnfD W Δ a (.sort u)) nbe.Engine.sort_level := by
-  simpa only [Nbe.Contract.sort_level, Proof.Core.sort_level.eq_functions] using Nbe.CoreSpec.sort_level h
+  simpa only [Nbe.Contract.sort_level_semantics, Proof.Core.sort_level.eq_functions] using Nbe.CoreSpec.sort_level h
 
 /-- Proposition testing for large elimination has derivation evidence for either Boolean result. -/
 theorem is_prop_type {W names} (h : EvaluatorCore W names) :
