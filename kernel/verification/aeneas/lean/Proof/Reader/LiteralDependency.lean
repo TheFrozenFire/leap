@@ -29,6 +29,62 @@ theorem HistoryInstalled.original_dependency {history : DeclHistory} {finalState
 theorem string_literal_a_uses_natSucc : ExprUses (.lit (.strVal "a")) ConLeche.natSuccName :=
   .str (.appRight (.appLeft (.appRight (.appRight (.nat (.appLeft .const))))))
 
+/-- Every constructor-expanded natural literal dependency is a natural constructor. -/
+theorem nat_literal_dependency {value : Nat} {nm : ConLeche.Name}
+    (used : ExprUses (.lit (.natVal value)) nm) :
+    nm = ConLeche.natZeroName ∨ nm = ConLeche.natSuccName := by
+  induction value with
+  | zero =>
+    cases used with
+    | nat used => cases used; exact .inl rfl
+  | succ value ih =>
+    cases used with
+    | nat used =>
+      cases used with
+      | appLeft used => cases used; exact .inr rfl
+      | appRight used => exact ih used
+
+/-- Structural names needed by the complete constructor expansion of a string literal. -/
+def stringLiteralSupport : List ConLeche.Name :=
+  [ConLeche.stringOfListName, ConLeche.listNilName, ConLeche.listConsName,
+    ConLeche.charName, ConLeche.charOfNatName, ConLeche.natZeroName, ConLeche.natSuccName]
+
+private theorem string_list_dependency (characters : List Char) {nm : ConLeche.Name}
+    (used : ExprUses (characters.foldr
+      (fun c tail => .app (.app (.app (.const ConLeche.listConsName [.zero])
+        (.const ConLeche.charName []))
+        (.app (.const ConLeche.charOfNatName []) (.lit (.natVal c.toNat)))) tail)
+      (.app (.const ConLeche.listNilName [.zero]) (.const ConLeche.charName []))) nm) :
+    nm ∈ stringLiteralSupport := by
+  induction characters with
+  | nil =>
+    cases used with
+    | appLeft used => cases used; simp [stringLiteralSupport]
+    | appRight used => cases used; simp [stringLiteralSupport]
+  | cons character characters ih =>
+    cases used with
+    | appLeft used =>
+      cases used with
+      | appLeft used =>
+        cases used with
+        | appLeft used => cases used; simp [stringLiteralSupport]
+        | appRight used => cases used; simp [stringLiteralSupport]
+      | appRight used =>
+        cases used with
+        | appLeft used => cases used; simp [stringLiteralSupport]
+        | appRight used =>
+          rcases nat_literal_dependency used with rfl | rfl <;> simp [stringLiteralSupport]
+    | appRight used => exact ih used
+
+/-- The string support list contains every dependency, including the recursively expanded character numerals. -/
+theorem string_literal_dependency {text : String} {nm : ConLeche.Name}
+    (used : ExprUses (.lit (.strVal text)) nm) : nm ∈ stringLiteralSupport := by
+  cases used with
+  | str used =>
+    cases used with
+    | appLeft used => cases used; simp [stringLiteralSupport]
+    | appRight used => exact string_list_dependency text.toList used
+
 /-- The history specification requires a stored `Nat.succ` declaration for every original body equal to the string literal `"a"`. -/
 theorem HistoryInstalled.string_literal_a_natSucc {history : DeclHistory} {finalState : parse.Input} {idx : Nat}
     {entry : HistoryEntry} {source : SourceDecl}

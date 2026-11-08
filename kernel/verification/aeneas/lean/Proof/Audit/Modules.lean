@@ -1198,6 +1198,7 @@ import Proof.Reader.LevelRecords
 import Proof.Reader.Levels
 import Proof.Reader.Lines
 import Proof.Reader.LiteralDependency
+import Proof.Reader.LiteralSupport
 import Proof.Reader.NameAllocation
 import Proof.Reader.NameCoherence
 import Proof.Reader.NameDecoder
