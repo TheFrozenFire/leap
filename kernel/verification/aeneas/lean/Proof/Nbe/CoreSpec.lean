@@ -1,3 +1,4 @@
+import Proof.Nbe.CoreFootprints
 import Proof.Nbe.DomainFootprintBE
 import Proof.Nbe.AppFootprintBE
 import Proof.Nbe.AppLoopFootprintBE
@@ -360,23 +361,43 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     string_list_footprint_body W names fs ih (h.beNamed W) (h.beStringIterator) hchecked,
     lam_domain_footprint_body W names fs ih⟩
 
-/-- The generated evaluator satisfies all its contracts in every declaration world. -/
-theorem coreSpec (W : World) (names : verified_arena.Arena env.NameKey)
-    (h : CoreObligations names) : CoreSpec W names Proof.Core.functions := by
+private theorem coreSpec_and_footprints (names : verified_arena.Arena env.NameKey)
+    (h : CoreObligations names) :
+    ∀ W, CoreSpec W names Proof.Core.functions ∧ CoreFootprints W names Proof.Core.functions := by
   have simultaneous : Proof.Core.functions ⊑ Proof.Core.functions ∧
-      ∀ W, CoreSpec W names Proof.Core.functions := by
-    apply Proof.Core.induct (fun fs => fs ⊑ Proof.Core.functions ∧ ∀ W, CoreSpec W names fs)
+      ∀ W, CoreSpec W names Proof.Core.functions ∧ CoreFootprints W names Proof.Core.functions := by
+    apply Proof.Core.induct (fun fs => fs ⊑ Proof.Core.functions ∧
+      ∀ W, CoreSpec W names fs ∧ CoreFootprints W names fs)
     · apply admissible_and
       · intro c hc ih
         exact csup_le hc ih
       · apply admissible_pi
         intro W
-        exact coreSpec_admissible W names
+        apply admissible_and
+        · exact coreSpec_admissible W names
+        · exact coreFootprints_admissible W names
     · intro fs ih
-      refine ⟨?_, fun W => core_body_cases names h fs ih.1 W (ih.2 W)⟩
-      rw [Proof.Core.functions_eq_body]
-      exact Proof.Core.body_monotone _ _ ih.1
-  exact simultaneous.2 W
+      refine ⟨?_, fun W => ?_⟩
+      · rw [Proof.Core.functions_eq_body]
+        exact Proof.Core.body_monotone _ _ ih.1
+      · have hwhnf : NeedsBE.WhnfFootprintSpec W names fs := by
+          intro self v out call
+          exact h.beWhnfFootprint W self v out (ok_of_le (whnf_le ih.1 self v) call)
+        exact ⟨core_body_cases names h fs ih.1 W (ih.2 W).1,
+          core_footprint_body_cases W names fs (ih.2 W).1 (ih.2 W).2 (h.brSubstRoot W)
+            (h.brDefinitionSyntax W) (NeedsBR.nat_of_nat (h.beNat W))
+            (NeedsBR.namedEmpty_of_named (h.beNamed W)) h.brShiftRight hwhnf⟩
+  exact simultaneous.2
+
+/-- The generated evaluator satisfies all its contracts in every declaration world. -/
+theorem coreSpec (W : World) (names : verified_arena.Arena env.NameKey)
+    (h : CoreObligations names) : CoreSpec W names Proof.Core.functions :=
+  (coreSpec_and_footprints names h W).1
+
+/-- The generated helpers preserve local prefixes in the evaluator's simultaneous induction. -/
+theorem coreFootprints (W : World) (names : verified_arena.Arena env.NameKey)
+    (h : CoreObligations names) : CoreFootprints W names Proof.Core.functions :=
+  (coreSpec_and_footprints names h W).2
 
 /-- Read-back for the generated evaluator and quotation blocks uses only the external obligations. -/
 theorem quoteCore_of_obligations (W : World) (names : verified_arena.Arena env.NameKey)

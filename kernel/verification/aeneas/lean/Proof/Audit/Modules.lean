@@ -673,6 +673,7 @@ import Proof.Nbe.Conversion
 import Proof.Nbe.ConversionActions
 import Proof.Nbe.ConversionEffects
 import Proof.Nbe.CoreApplications
+import Proof.Nbe.CoreFootprints
 import Proof.Nbe.CoreOrder
 import Proof.Nbe.CoreSpec
 import Proof.Nbe.DeclInversion
