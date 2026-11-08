@@ -47,11 +47,28 @@ pub struct SimpCfg {
     /// The hypotheses of an implication, and binders that are proofs, become local theorems for
     /// what is under them (`withNewLemmas`).
     pub contextual: bool,
+    /// Definitions to unfold are unfolded also when partially applied.
+    pub unfold_partial_app: bool,
+    /// Closed propositions are decided (`simpUsingDecide`).
+    pub decide: bool,
+    /// Linear arithmetic normalization (`simpArith`).
+    pub arith: bool,
 }
 
 impl Default for SimpCfg {
     fn default() -> Self {
-        SimpCfg { max_steps: 100_000, max_discharge_depth: 2, dsimp: true, fail_if_unchanged: true, zeta_delta: false, neutral: false, contextual: false }
+        SimpCfg {
+            max_steps: 100_000,
+            max_discharge_depth: 2,
+            dsimp: true,
+            fail_if_unchanged: true,
+            zeta_delta: false,
+            neutral: false,
+            contextual: false,
+            unfold_partial_app: false,
+            decide: false,
+            arith: false,
+        }
     }
 }
 
@@ -389,7 +406,41 @@ impl<C: Core> Elab<C> {
         if let Some(s) = self.lean_simproc(ctx, e, false)? {
             return Ok(s);
         }
+        if let Some(s) = self.simp_using_decide(ctx, e)? {
+            return Ok(s);
+        }
         Ok(Step::Continue(None))
+    }
+
+    /// Lean's `simpUsingDecide` (with `decide := true`): a closed proposition `decide` evaluates to `true` or
+    /// `false` becomes `True` or `False`.
+    fn simp_using_decide(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<Option<Step>> {
+        if !ctx.cfg.decide || self.m.st_ref().has_fvar(e) || self.m.st_ref().ex.has_any_mvar(e) || self.is_true(e) || self.is_false(e) {
+            return Ok(None);
+        }
+        let dec = self.mk_const_app("Decidable", &[], &[e]);
+        let s = self.m.save();
+        let inst = match self.m.synth_instance(dec) {
+            Ok(Some(i)) => i,
+            _ => {
+                self.m.restore(s);
+                return Ok(None);
+            }
+        };
+        let d = self.mk_const_app("Decidable.decide", &[], &[e, inst]);
+        let r = self.m.with_transparency(T::Default, |m| m.whnf(d));
+        let one = self.m.st().lv.one();
+        let bool_ty = self.mk_const_app("Bool", &[], &[]);
+        for (lit, prop, thm) in [("Bool.true", "True", "eq_true_of_decide"), ("Bool.false", "False", "eq_false_of_decide")] {
+            let l = self.mk_const_app(lit, &[], &[]);
+            if r == l {
+                let rfl = self.mk_const_app("Eq.refl", &[one], &[bool_ty, l]);
+                let p = self.mk_const_app(thm, &[], &[e, inst, rfl]);
+                let t = self.mk_const_app(prop, &[], &[]);
+                return Ok(Some(Step::Done(SRes { expr: t, proof: Some(p) })));
+            }
+        }
+        Ok(None)
     }
 
     fn simp_post(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<Step> {
@@ -410,6 +461,12 @@ impl<C: Core> Elab<C> {
             return Ok(s);
         }
         if let Some(s) = self.lean_simproc(ctx, e, true)? {
+            return Ok(s);
+        }
+        if let Some(s) = self.simp_arith(ctx, e)? {
+            return Ok(s);
+        }
+        if let Some(s) = self.simp_using_decide(ctx, e)? {
             return Ok(s);
         }
         // Lean's `postDefault` continues when nothing applies, so a term the step changed is
@@ -481,7 +538,10 @@ impl<C: Core> Elab<C> {
                         arity += 1;
                         v = b;
                     }
-                    if arity <= args.len() && self.m.info().red(c) != crate::info::Red::Irreducible {
+                    // Lean's issue #2042 rule: partial applications only with `unfoldPartialApp` or smart unfolding.
+                    let sunfold = self.m.st().names.str(c, "_sunfold");
+                    let partial_ok = ctx.cfg.unfold_partial_app || self.m.find(sunfold).is_some();
+                    if (partial_ok || arity <= args.len()) && self.m.info().red(c) != crate::info::Red::Irreducible {
                         if let Some(r) = self.m.with_transparency(T::All, |m| m.unfold_definition(e)) {
                             return Ok(r);
                         }
@@ -2323,8 +2383,84 @@ impl<C: Core> Elab<C> {
     /// Lean's `mkSimpContext` and `elabSimpArgs`: the simp sets (`@[simp]` unless `only`, which
     /// starts from `eq_self` and `iff_self`) and the arguments: lemmas (`←` reversed), definitions to
     /// unfold, simp sets, hypotheses (`*`), erasures (`-x`).
-    pub(super) fn simp_ctx(&mut self, only: bool, args: &Syntax, goal: u32) -> R<SimpCtx> {
-        let mut ctx = SimpCtx::new(if only { Vec::new() } else { vec![self.m.n("simp")] }, SimpCfg::default());
+    /// Lean's `elabSimpConfig`: the `optConfig` items `+x`, `-x`, `(x := v)` and `(config := { … })` set on the
+    /// default configuration. A field the native simp does not implement is accepted at its default value only.
+    pub(super) fn simp_config(&mut self, opt: &Syntax) -> R<SimpCfg> {
+        let mut cfg = SimpCfg::default();
+        for item in opt.arg(0).args() {
+            let it = item.arg(0);
+            let k = it.kind();
+            let (field, val) = if k == self.k.pos_config_item {
+                (it.arg(1), Syntax::ident(self.m.n("true")))
+            } else if k == self.k.neg_config_item {
+                (it.arg(1), Syntax::ident(self.m.n("false")))
+            } else if k == self.k.val_config_item {
+                (it.arg(1), it.arg(3))
+            } else {
+                return err("simp: unsupported configuration item");
+            };
+            let name = field.ident_name().map(|n| self.m.st_ref().names.display(n)).unwrap_or_default();
+            if name == "config" {
+                if val.kind() != self.k.struct_inst {
+                    return err("simp: `config :=` must be a structure instance");
+                }
+                for f in val.arg(2).args() {
+                    if f.kind() != self.k.struct_inst_field {
+                        continue;
+                    }
+                    let fname = f.arg(0).arg(0).ident_name().map(|n| self.m.st_ref().names.display(n)).unwrap_or_default();
+                    let fv = f.arg(1).arg(1);
+                    self.set_simp_field(&mut cfg, &fname, &fv)?;
+                }
+            } else {
+                self.set_simp_field(&mut cfg, &name, &val)?;
+            }
+        }
+        Ok(cfg)
+    }
+
+    fn set_simp_field(&mut self, cfg: &mut SimpCfg, name: &str, val: &Syntax) -> R<()> {
+        let b = |me: &Self| match val.ident_name().map(|n| me.m.st_ref().names.display(n)).as_deref() {
+            Some("true" | "Bool.true") => Ok(true),
+            Some("false" | "Bool.false") => Ok(false),
+            _ => err(format!("simp: `{name}` expects `true` or `false`")),
+        };
+        let n = |_: &Self| -> R<u32> {
+            let lit = val.arg(0);
+            let s = lit.atom_val().or(val.atom_val()).unwrap_or("").to_string();
+            s.parse().map_err(|_| crate::meta::Ex::Error(format!("simp: `{name}` expects a numeral")))
+        };
+        match name {
+            "maxSteps" => cfg.max_steps = n(self)?,
+            "maxDischargeDepth" => cfg.max_discharge_depth = n(self)?,
+            "contextual" => cfg.contextual = b(self)?,
+            "dsimp" => cfg.dsimp = b(self)?,
+            "failIfUnchanged" => cfg.fail_if_unchanged = b(self)?,
+            "zetaDelta" => cfg.zeta_delta = b(self)?,
+            "unfoldPartialApp" => cfg.unfold_partial_app = b(self)?,
+            "decide" => cfg.decide = b(self)?,
+            "arith" => cfg.arith = b(self)?,
+            // The fields at their default value: true.
+            "zeta" | "beta" | "eta" | "iota" | "proj" | "memoize" | "index" | "implicitDefEqProofs" | "zetaUnused" | "letToHave"
+            | "congrConsts" | "bitVecOfNat" | "catchRuntime" | "warnExponents" => {
+                if !b(self)? {
+                    return err(format!("simp: `-{name}` is not supported"));
+                }
+            }
+            // The fields at their default value: false.
+            "singlePass" | "ground" | "autoUnfold" | "suggestions" | "locals" => {
+                if b(self)? {
+                    return err(format!("simp: `+{name}` is not supported"));
+                }
+            }
+            _ => return err(format!("simp: unknown configuration field `{name}`")),
+        }
+        Ok(())
+    }
+
+    pub(super) fn simp_ctx(&mut self, only: bool, config: &Syntax, args: &Syntax, goal: u32) -> R<SimpCtx> {
+        let cfg = self.simp_config(config)?;
+        let mut ctx = SimpCtx::new(if only { Vec::new() } else { vec![self.m.n("simp")] }, cfg);
         ctx.simprocs = !only;
         for set in ctx.sets.clone() {
             self.add_set_unfolds(&mut ctx, set);
@@ -2765,7 +2901,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn tac_simp(&mut self, stx: &Syntax, goals: &mut Vec<u32>) -> R<()> {
         let g = self.main_goal_pub(goals)?;
         let only = stx.arg(3).nargs() > 0;
-        let mut ctx = self.simp_ctx(only, &stx.arg(4), g)?;
+        let mut ctx = self.simp_ctx(only, &stx.arg(1), &stx.arg(4), g)?;
         ctx.disch = Self::discharger(&stx.arg(2));
         let loc = stx.arg(5);
         self.simp_location(&mut ctx, &loc, goals)
@@ -2909,7 +3045,7 @@ impl<C: Core> Elab<C> {
         }
         let g = self.main_goal_pub(goals)?;
         let only = stx.arg(3).nargs() > 0;
-        let mut ctx = self.simp_ctx(only, &stx.arg(4), g)?;
+        let mut ctx = self.simp_ctx(only, &stx.arg(1), &stx.arg(4), g)?;
         ctx.disch = Self::discharger(&stx.arg(2));
         let fail = ctx.cfg.fail_if_unchanged;
         ctx.cfg.fail_if_unchanged = false;
@@ -3092,7 +3228,7 @@ impl<C: Core> Elab<C> {
         let g = self.main_goal_pub(goals)?;
         let only = rest.arg(2).nargs() > 0;
         let args = if rest.arg(3).nargs() > 0 { rest.arg(3).arg(0) } else { Syntax::node(self.k.null, vec![]) };
-        let mut ctx = self.simp_ctx(only, &args, g)?;
+        let mut ctx = self.simp_ctx(only, &rest.arg(0), &args, g)?;
         ctx.disch = Self::discharger(&rest.arg(1));
         ctx.cfg.fail_if_unchanged = false;
         let using = rest.arg(4);
@@ -3218,7 +3354,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn tac_dsimp(&mut self, stx: &Syntax, goals: &mut Vec<u32>) -> R<()> {
         let g = self.main_goal_pub(goals)?;
         let only = stx.arg(3).nargs() > 0;
-        let mut ctx = self.simp_ctx(only, &stx.arg(4), g)?;
+        let mut ctx = self.simp_ctx(only, &stx.arg(1), &stx.arg(4), g)?;
         if stx.arg(5).nargs() > 0 {
             return self.dsimp_at(&mut ctx, &stx.arg(5), goals);
         }

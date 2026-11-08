@@ -62,6 +62,11 @@ pub fn run<C: Core + AsMut<crate::meta::Meta>>(e: &mut Elab<C>, corpus: &str, ou
         }
         e.m.set_hidden(&hidden);
         e.decl_name = target;
+        e.aux_name_base = target;
+        e.aux_name_idx = 1;
+        // Lean's `elabMutualDef`: a private declaration is elaborated outside the exporting context.
+        e.exporting = e.m.st_ref().names.display(e.m.st_ref().names.root(target)) != "_private";
+        e.module_file = v["moduleFile"].as_bool().unwrap_or(false);
         e.module_matchers = v["matchers"].as_array().map_or(Vec::new(), |ms| ms.iter().map(|m| syntax::name_of_json(&mut e.m.st().names, m)).collect());
         e.m.qlog_start(i);
         let i0 = crate::instr::count();

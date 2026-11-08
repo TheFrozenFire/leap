@@ -744,7 +744,12 @@ impl<C: Core> Elab<C> {
             if !names.sym_str(s).starts_with("_sparseCasesOn_") {
                 continue;
             }
-            if self.sparse_cases_on_ctors(n)?.is_some_and(|(i, cs)| i == ind && cs == ctors) {
+            let found = self.sparse_cases_on_ctors(n)?;
+            if self.trace {
+                let shown = found.as_ref().map(|(i, cs)| format!("{} {:?}", self.m.st_ref().names.display(*i), cs.iter().map(|c| self.m.st_ref().names.display(*c)).collect::<Vec<_>>()));
+                eprintln!("sparse casesOn reuse: {} {:?}", self.m.st_ref().names.display(n), shown);
+            }
+            if found.is_some_and(|(i, cs)| i == ind && cs == ctors) {
                 return Ok(Some(n));
             }
         }
@@ -800,19 +805,6 @@ impl<C: Core> Elab<C> {
             t = self.m.st().instantiate1(b, x);
         }
         (xs, t)
-    }
-
-    /// Lean's `mkAuxDeclName kind`: `D.kind_i` for the current declaration `D`, the first `i` not taken.
-    pub(super) fn mk_aux_decl_name(&mut self, kind: &str) -> Name {
-        let base = self.decl_name;
-        let mut i = 1;
-        loop {
-            let n = self.m.st().names.str(base, &format!("{kind}_{i}"));
-            if self.aux_decls.iter().all(|d| d.name != n) && (self.m.is_hidden(n) || self.m.find(n).is_none()) {
-                return n;
-            }
-            i += 1;
-        }
     }
 
     /// Lean's `mkHasNotBit`: `Nat.hasNotBit mask e` with the bits `ns` of `mask` set.
