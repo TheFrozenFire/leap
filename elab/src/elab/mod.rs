@@ -12,6 +12,7 @@ pub mod goal;
 pub mod induction;
 pub mod match_elab;
 pub mod matcher;
+pub mod solve_overlap;
 pub mod pattern_vars;
 pub mod meta_cases;
 pub mod norm_cast;

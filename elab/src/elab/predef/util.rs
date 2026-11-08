@@ -77,7 +77,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `instantiateForall`: the body of `t`'s binders instantiated with `args`.
-    pub(super) fn instantiate_forall(&mut self, t: Expr, args: &[Expr]) -> R<Expr> {
+    pub(in crate::elab) fn instantiate_forall(&mut self, t: Expr, args: &[Expr]) -> R<Expr> {
         let mut t = t;
         for &a in args {
             if !matches!(self.m.st_ref().get(t), E::Pi(..)) {

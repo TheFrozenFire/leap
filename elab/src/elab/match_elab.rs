@@ -211,6 +211,7 @@ impl<C: Core> Elab<C> {
             match_type,
             discr_infos: discrs.iter().map(|d| DiscrInfo { h_name: d.h }).collect(),
             lhss: lhss.clone(),
+            is_splitter: None,
         })?;
         if !res.counter_examples.is_empty() {
             let shown: Vec<String> = res.counter_examples.iter().take(5).cloned().collect();

@@ -30,7 +30,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `Match.unfoldNamedPattern`: `namedPattern x p h` replaced by `p` throughout.
-    pub(super) fn unfold_named_pattern(&mut self, e: Expr) -> Expr {
+    pub(in crate::elab) fn unfold_named_pattern(&mut self, e: Expr) -> Expr {
         let np = self.m.n("namedPattern");
         if !self.mentions_any(e, &[np]) {
             return e;
@@ -263,7 +263,7 @@ impl<C: Core> Elab<C> {
     /// earlier alternative does not match, simplified as Lean's tactics do (equations whose sides agree dropped,
     /// pattern variables substituted, `HEq` made `Eq`, constructor equations split into their fields), `None` when
     /// it holds trivially (an equation between different constructors).
-    pub(super) fn simp_h(&mut self, h: Expr, num_eqs: usize) -> R<Option<Expr>> {
+    pub(in crate::elab) fn simp_h(&mut self, h: Expr, num_eqs: usize) -> R<Option<Expr>> {
         let saved = self.m.lctx();
         let r = self.simp_h_core(h, num_eqs);
         self.m.set_lctx(saved);
