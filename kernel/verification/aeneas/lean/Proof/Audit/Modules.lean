@@ -971,6 +971,7 @@ import Proof.Nbe.SemanticRename
 import Proof.Nbe.SemanticSpec
 import Proof.Nbe.SemanticStorage
 import Proof.Nbe.SemanticSupport
+import Proof.Nbe.SemanticView
 import Proof.Nbe.SemanticViews
 import Proof.Nbe.ShiftRightBR
 import Proof.Nbe.Signature
