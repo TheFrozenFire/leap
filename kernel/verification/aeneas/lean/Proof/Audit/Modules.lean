@@ -759,6 +759,7 @@ import Proof.Nbe.MemoClosure1FootprintBE
 import Proof.Nbe.MemoClosureFootprintBE
 import Proof.Nbe.MemoFootprintBE
 import Proof.Nbe.Milestone
+import Proof.Nbe.NatConstructorNames
 import Proof.Nbe.NeedsBC
 import Proof.Nbe.NeedsBE
 import Proof.Nbe.NeedsBR
@@ -933,6 +934,7 @@ import Proof.Reader.BytewiseNatural
 import Proof.Reader.Cursor
 import Proof.Reader.CursorEncoding
 import Proof.Reader.DecimalBytes
+import Proof.Reader.DecimalRendering
 import Proof.Reader.DeclarationCapture
 import Proof.Reader.DeclarationHeight
 import Proof.Reader.DeclarationInterface
@@ -994,6 +996,7 @@ import Proof.Reader.NameAllocation
 import Proof.Reader.NameCoherence
 import Proof.Reader.NameDecoder
 import Proof.Reader.NameEnvironment
+import Proof.Reader.NameEscape
 import Proof.Reader.NameFast
 import Proof.Reader.NameFrames
 import Proof.Reader.NameLifecycle
@@ -1004,6 +1007,7 @@ import Proof.Reader.NamePackages
 import Proof.Reader.NameParent
 import Proof.Reader.NameReachability
 import Proof.Reader.NameRecords
+import Proof.Reader.NameRendering
 import Proof.Reader.NameSnapshots
 import Proof.Reader.NameStrings
 import Proof.Reader.Natural
