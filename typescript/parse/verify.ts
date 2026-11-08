@@ -7,12 +7,14 @@ import { numberBits } from './serialize.mjs';
 import { checkContracts, readContracts, type FunctionContract, type Tag } from './contracts.ts';
 
 /** The type of a variable: a scalar, an array of primitives, a record, an array of records, or an
-array of nested arrays, whose elements are arrays or tuples of primitives or nested arrays. */
+array of nested arrays, whose elements are arrays or tuples of primitives or nested arrays. A tuple
+is a tuple type of two primitives, `[number, string]`: an array of two elements. */
 type Prim = 'num' | 'bool' | 'str';
 type Ty =
   | { k: 'int' } | { k: 'num' } | { k: 'bool' } | { k: 'str' }
   | { k: 'arr'; el: Prim }
   | { k: 'nest'; el: Ty }
+  | { k: 'tuple'; fst: Prim; snd: Prim }
   | { k: 'rec'; name: string }
   | { k: 'recs'; name: string }
   | { k: 'cls'; name: string }
@@ -82,7 +84,8 @@ const q = (s: string) => `«${s}»`;
 const str = JSON.stringify;
 const indent = (s: string, n = 2) => s.split('\n').map(l => l ? ' '.repeat(n) + l : l).join('\n');
 const numberLit = (v: number) => `(⟨0x${numberBits(v)}⟩ : JS.Number)`;
-const isObj = (t: Ty) => t.k === 'arr' || t.k === 'nest' || t.k === 'rec' || t.k === 'recs' || t.k === 'cls';
+const isObj = (t: Ty) => t.k === 'arr' || t.k === 'nest' || t.k === 'tuple' || t.k === 'rec' || t.k === 'recs' || t.k === 'cls';
+const isPrim = (t: Ty | undefined): t is { k: Prim } => !!t && (t.k === 'num' || t.k === 'bool' || t.k === 'str');
 const isFn = (t: Ty | { k: 'unit' }) => t.k === 'fn';
 const primLean: { [k in Prim]: string } = { num: 'JS.Number', bool: 'Bool', str: 'JS.JSString' };
 const tyEq = (a: Ty, b: Ty) => JSON.stringify(a) === JSON.stringify(b);
@@ -870,8 +873,9 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     if (ts.isTypeReferenceNode(t) && ts.isIdentifier(t.typeName) && records.has(t.typeName.text)) return { k: 'rec', name: t.typeName.text };
     if (ts.isTypeReferenceNode(t) && ts.isIdentifier(t.typeName) && classes.has(t.typeName.text)) return { k: 'cls', name: t.typeName.text };
     if (ts.isTypeOperatorNode(t) && t.operator === ts.SyntaxKind.ReadonlyKeyword && ts.isArrayTypeNode(t.type)) return typeOf(t.type, node);
-    if (ts.isTupleTypeNode(t) && t.elements.length === 2) {
+    if (ts.isTupleTypeNode(t) && t.elements.length === 2 && t.elements.every(x => ts.isNamedTupleMember(x) ? !x.questionToken && !x.dotDotDotToken : !ts.isOptionalTypeNode(x) && !ts.isRestTypeNode(x))) {
       const [a, b] = t.elements.map(x => typeOf(ts.isNamedTupleMember(x) ? x.type : x, node));
+      if (isPrim(a) && isPrim(b)) return { k: 'tuple', fst: a.k, snd: b.k };
       if (a?.k === 'arr' && b?.k === 'arr' && a.el === b.el) return { k: 'pair', el: a.el };
     }
     if (ts.isFunctionTypeNode(t)) {
@@ -893,9 +897,9 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       const e = typeOf(el, node);
       if (e && (e.k === 'num' || e.k === 'bool' || e.k === 'str')) return { k: 'arr', el: e.k };
       if (e && e.k === 'rec') return { k: 'recs', name: e.name };
-      if (e && (e.k === 'arr' || e.k === 'nest')) return { k: 'nest', el: e };
+      if (e && (e.k === 'arr' || e.k === 'nest' || e.k === 'tuple')) return { k: 'nest', el: e };
     }
-    return fail(node, 'verification supports numbers, Booleans, strings, records, arrays of these and arrays of arrays');
+    return fail(node, 'verification supports numbers, Booleans, strings, records, pairs of primitives, arrays of these and arrays of arrays');
   }
   /** The type of a TypeScript type the checker infers. */
   function checkedType(ty: ts.Type, node: ts.Node): Ty {
@@ -905,14 +909,19 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     const sym = ty.aliasSymbol ?? ty.getSymbol();
     if (sym && records.has(sym.name)) return { k: 'rec', name: sym.name };
     if (sym && classes.has(sym.name)) return { k: 'cls', name: sym.name };
+    if (tr.checker.isTupleType(ty)) {
+      const target = (ty as ts.TypeReference).target as ts.TupleType;
+      const els = tr.checker.getTypeArguments(ty as ts.TypeReference).map(x => checkedType(x, node));
+      if (els.length === 2 && target.elementFlags.every(fl => fl === ts.ElementFlags.Required) && isPrim(els[0]) && isPrim(els[1])) return { k: 'tuple', fst: els[0].k, snd: els[1].k };
+    }
     if (tr.checker.isArrayType(ty)) {
       const [el] = tr.checker.getTypeArguments(ty as ts.TypeReference);
       const e = el && checkedType(el, node);
       if (e && (e.k === 'num' || e.k === 'bool' || e.k === 'str')) return { k: 'arr', el: e.k };
       if (e && e.k === 'rec') return { k: 'recs', name: e.name };
-      if (e && (e.k === 'arr' || e.k === 'nest')) return { k: 'nest', el: e };
+      if (e && (e.k === 'arr' || e.k === 'nest' || e.k === 'tuple')) return { k: 'nest', el: e };
     }
-    return fail(node, `verification supports numbers, Booleans, strings, records, arrays of these and arrays of arrays, not ${tr.checker.typeToString(ty)}`);
+    return fail(node, `verification supports numbers, Booleans, strings, records, pairs of primitives, arrays of these and arrays of arrays, not ${tr.checker.typeToString(ty)}`);
   }
   function leanType(t: Ty): string {
     switch (t.k) {
@@ -922,6 +931,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       case 'str': return 'JS.JSString';
       case 'arr': return `Array ${primLean[t.el]}`;
       case 'nest': return `Array (${leanType(t.el)})`;
+      case 'tuple': return `(${primLean[t.fst]} × ${primLean[t.snd]})`;
       case 'rec': case 'cls': return ref(t.name);
       case 'recs': return `Array ${ref(t.name)}`;
       case 'fn': return `(${t.params.map(leanType).join(' × ')} → ${primLean[t.res]})`;
@@ -938,7 +948,8 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       case 'arr': return `.arr (${x}.toList.map Enc.enc)`;
       case 'rec': return `.record (JS.Shallow.Record.fields ${x})`;
       case 'recs': return `.records (${x}.toList.map JS.Shallow.Record.fields)`;
-      case 'nest': return `.nest (Nest.of ${x})`;
+      case 'nest': return `SVal.nest (Nest.of ${x})`;
+      case 'tuple': return `.arr [Enc.enc ${x}.1, Enc.enc ${x}.2]`;
       case 'cls': return '.inst';
       case 'fn': return '.fn';
       case 'pair': return fail(source, 'a pair of arrays is a result');
@@ -951,6 +962,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       case 'bool': return 'false';
       case 'str': return '(JS.JSString.ofString "")';
       case 'arr': case 'recs': case 'nest': return '#[]';
+      case 'tuple': return `(${zero({ k: t.fst })}, ${zero({ k: t.snd })})`;
       case 'rec': case 'cls': case 'fn': case 'pair': return 'default';
     }
   }
@@ -1057,13 +1069,38 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     const walk = (n: ts.Node) => {
       if (ts.isVariableDeclarationList(n)) {
         if (!(n.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const))) fail(n, 'verification requires let or const declarations');
+        // The head `const [x, y]` of a `for-of` loop over pairs: the names have the pair's element types.
+        if (ts.isForOfStatement(n.parent) && n.parent.initializer === n) {
+          const d = n.declarations[0];
+          if (!(n.flags & ts.NodeFlags.Const) || n.declarations.length !== 1 || !ts.isArrayBindingPattern(d.name)) fail(n, 'a for-of declaration is const [x, y] of pairs');
+          const els = d.name.elements;
+          if (els.length !== 2 || !els.every(x => ts.isBindingElement(x) && !x.dotDotDotToken && !x.initializer && ts.isIdentifier(x.name))) fail(d, 'a for-of declaration is const [x, y] of pairs');
+          const pt = checkedType(tr.checker.getTypeAtLocation(n.parent.expression), n.parent.expression);
+          if (pt.k !== 'nest' || pt.el.k !== 'tuple') fail(n.parent.expression, 'a for-of declaration const [x, y] iterates an array of pairs');
+          const pair = pt.el as { fst: Prim; snd: Prim };
+          [pair.fst, pair.snd].forEach((k, i) => {
+            const x = (els[i] as ts.BindingElement).name as ts.Identifier;
+            declare(x, { k }, false);
+            fixed.add(x.text);
+          });
+          return;
+        }
         for (const d of n.declarations) {
           if (ts.isArrayBindingPattern(d.name)) {
             if (!d.initializer) fail(d, 'a destructuring declaration has an initializer');
             const els = d.name.elements;
-            if (els.length !== 2 || !ts.isBindingElement(els[0]) || !ts.isBindingElement(els[1]) || els[0].dotDotDotToken || !els[1].dotDotDotToken ||
-                !ts.isIdentifier(els[0].name) || !ts.isIdentifier(els[1].name) || els[0].initializer || els[1].initializer) fail(d, 'destructuring declarations have the form [head, ...tail]');
+            if (els.length !== 2 || !ts.isBindingElement(els[0]) || !ts.isBindingElement(els[1]) || els[0].dotDotDotToken ||
+                !ts.isIdentifier(els[0].name) || !ts.isIdentifier(els[1].name) || els[0].initializer || els[1].initializer) fail(d, 'destructuring declarations have the form [head, ...tail] or [x, y]');
             const at = checkedType(tr.checker.getTypeAtLocation(d.initializer!), d.initializer!);
+            if (!els[1].dotDotDotToken) {
+              if (at.k !== 'tuple') fail(d.initializer!, 'a destructured [x, y] is a pair');
+              const pt = at as { fst: Prim; snd: Prim };
+              [pt.fst, pt.snd].forEach((k, i) => {
+                declare((els[i] as ts.BindingElement).name as ts.Identifier, { k }, false);
+                fixed.add(((els[i] as ts.BindingElement).name as ts.Identifier).text);
+              });
+              continue;
+            }
             if (at.k !== 'arr') fail(d.initializer!, 'a destructured array is an array of primitives');
             declare(els[0].name as ts.Identifier, { k: at.el }, false);
             fixed.add((els[0].name as ts.Identifier).text);
@@ -1072,7 +1109,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
           }
           if (!ts.isIdentifier(d.name) || !d.initializer) fail(d, 'verification requires initialized identifier declarations');
           const filled = fillOf(d.initializer);
-          const k = typeOf(d.type, d) ?? (filled && !filled.map ? { k: 'arr', el: checkedType(tr.checker.getTypeAtLocation(filled.value), filled.value).k as Prim } as Ty : checkedType(tr.checker.getTypeAtLocation(d.name), d));
+          const k = typeOf(d.type, d) ?? (filled && !filled.map ? { k: 'arr', el: checkedType(tr.checker.getTypeAtLocation(filled.value), filled.value).k as Prim } as Ty : declaredType(d));
           declare(d.name, k, false);
           defs.set(d.name.text, [...(defs.get(d.name.text) ?? []), d.initializer]);
         }
@@ -1093,6 +1130,24 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         else uc.args.forEach((a, i) => { if (infos.get(g)!.params[i + off]?.ty.k === 'int') demandInt(a); });
       }
       ts.forEachChild(n, walk);
+    };
+    /** The type of an unannotated declaration: TypeScript's, or for an initializer TypeScript types
+    as `any`, the type of its reads of the variables declared before it. */
+    const declaredType = (d: ts.VariableDeclaration): Ty => {
+      const t = tr.checker.getTypeAtLocation(d.name);
+      if (!(t.flags & ts.TypeFlags.Any)) return checkedType(t, d);
+      const of = (e: ts.Expression): Ty | undefined => {
+        e = strip(e);
+        if (ts.isNumericLiteral(e)) return { k: 'num' };
+        if (ts.isIdentifier(e)) { const v = vars.get(e.text); return v && (v.ty.k === 'int' ? { k: 'num' } : v.ty); }
+        if (ts.isElementAccessExpression(e)) { const a = of(e.expression); return a?.k === 'arr' ? { k: a.el } : a?.k === 'nest' ? a.el : undefined; }
+        if (ts.isBinaryExpression(e) && ['+', '-', '*', '/'].includes(e.operatorToken.getText(source))) {
+          const [a, b] = [of(e.left), of(e.right)];
+          return a?.k === 'num' && b?.k === 'num' ? { k: 'num' } : undefined;
+        }
+        return undefined;
+      };
+      return of(d.initializer!) ?? checkedType(t, d);
     };
     const demandInt = (e: ts.Expression): void => {
       e = strip(e);
@@ -1204,6 +1259,28 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     };
     let fresh = 0;
     const nm = () => `x${fresh++}`;
+    /** A pair without effects: a pair variable or an element `a[i]` of an array of pairs; its element
+    types, its shallow value as a Lean term of type `Option (α × β)`, and the proof of its `SimPair`
+    judgment. */
+    const pairExpr = (e: ts.Expression, scs: Scope[]): { fst: Prim; snd: Prim; model: string; proof: string } | undefined => {
+      e = strip(e);
+      const S = SCS(scs);
+      if (ts.isIdentifier(e) && V(e.text)?.ty.k === 'tuple') {
+        const sl = find(scs, e);
+        const t = sl.v.ty as { fst: Prim; snd: Prim };
+        return { fst: t.fst, snd: t.snd, model: `some s.${q(sl.v.name)}`, proof: `(pair_var ${S} (sl := ${slotLit(sl)}) ${inScope} rfl ${getter(sl.v)} ${hget})` };
+      }
+      if (ts.isElementAccessExpression(e) && ts.isIdentifier(strip(e.expression))) {
+        const v = V((strip(e.expression) as ts.Identifier).text);
+        if (v?.ty.k !== 'nest' || v.ty.el.k !== 'tuple') return undefined;
+        const sl = find(scs, strip(e.expression));
+        const t = v.ty.el as { fst: Prim; snd: Prim };
+        const k = asInt(pure(e.argumentExpression, scs), e.argumentExpression);
+        const x = nm();
+        return { fst: t.fst, snd: t.snd, model: `(${k.model}).bind fun ${x} => idx s.${q(sl.v.name)} ${x}`, proof: `(pair_elem ${S} (sl := ${slotLit(sl)}) ${inScope} rfl ${getter(sl.v)} ${hget} ${k.proof})` };
+      }
+      return undefined;
+    };
     const getter = (v: Var) => `(fun (s : State) => s.${q(v.name)})`;
     const hget = '(fun _ => rfl)';
     /** Constructs whose simulation lemmas the links do not have yet: modules with classes, which have no links, use them. */
@@ -1352,6 +1429,15 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         const k = asInt(pure(e.argumentExpression, scs), e.argumentExpression);
         const x = nm();
         return { kind: `${r.el}U` as Kind, model: `(${k.model}).bind fun ${x} => read ${r.get} ${x}`, proof: `(pure_thisIndex ${S} ${str(r.field!.name)} ${k.proof})` };
+      }
+      if (ts.isElementAccessExpression(e) && pairExpr(e.expression, scs)) {
+        const pe = pairExpr(e.expression, scs)!;
+        const c = strip(e.argumentExpression);
+        if (!ts.isNumericLiteral(c) || (c.text !== '0' && c.text !== '1')) fail(e.argumentExpression, 'an element of a pair is read at 0 or 1');
+        const k = pure(c, scs);
+        return c.text === '0'
+          ? { kind: pe.fst, model: `(${pe.model}).map Prod.fst`, proof: `(pure_fst ${pe.proof} ${k.proof})` }
+          : { kind: pe.snd, model: `(${pe.model}).map Prod.snd`, proof: `(pure_snd ${pe.proof} ${k.proof})` };
       }
       if (ts.isElementAccessExpression(e) && nestRow(e.expression, scs)) {
         const row = nestRow(e.expression, scs)!;
@@ -1767,6 +1853,12 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         const n = asInt(pure(filled.length, scs), filled.length), v = stored(filled.value, scs, { k: want.el });
         const x = nm(), y = nm();
         return { ty: want, model: `(${n.model}).bind fun ${x} => (${v.model}).bind fun ${y} => fillA ${x} ${y}`, proof: `(simObj_fill ${S} henv.${q('Array_env')} (by decide) ${filled.isNew} ${n.proof} ${v.proof})`, weak: false };
+      }
+      if (want.k === 'tuple' && ts.isArrayLiteralExpression(e)) {
+        if (e.elements.length !== 2 || e.elements.some(x => ts.isSpreadElement(x) || ts.isOmittedExpression(x))) fail(e, 'a pair literal has two elements');
+        const a = stored(e.elements[0], scs, { k: want.fst }), b = stored(e.elements[1], scs, { k: want.snd });
+        const x = nm(), y = nm();
+        return { ty: want, model: `(${a.model}).bind fun ${x} => (${b.model}).map fun ${y} => (${x}, ${y})`, proof: `(simObj_pair ${a.proof} ${b.proof})`, weak: false };
       }
       if (want.k === 'arr' && ts.isArrayLiteralExpression(e)) {
         const el = want.el;
@@ -2609,6 +2701,17 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
           return { model: `SM.step fun (s : State) => ${model}`, proof: `(sim_decls (ρ := R) ${proof}\n  ${A})`, after: cur };
         }
         const d = decls[0];
+        if (ts.isArrayBindingPattern(d.name) && !(d.name.elements[1] as ts.BindingElement).dotDotDotToken) {
+          const [x, y] = d.name.elements.map(e => V(((e as ts.BindingElement).name as ts.Identifier).text)!);
+          const pe = pairExpr(d.initializer!, scs) ?? fail(d.initializer!, 'a destructured [x, y] is a pair variable or an element of an array of pairs');
+          const sx = scs[0].find(sl => sl.v === x)!, sy = scs[0].find(sl => sl.v === y)!;
+          const toS = (v: Var) => ({ num: '.num', bool: '.bool', str: '.str' } as { [k: string]: string })[v.ty.k];
+          return {
+            model: `SM.step fun (s : State) => (${pe.model}).map fun p => ${setter(y)} (${setter(x)} s p.1) p.2`,
+            proof: `(sim_declPair ${declS} (ρ := R) (kind := ${kind}) (by decide) (sc := ${scopeLit(scs[0])}) (sx := ${slotLit(sx)}) (sy := ${slotLit(sy)}) (by decide) (by decide) rfl rfl (by decide)\n  ${pe.proof}\n  ${toS(x)} (fun _ _ => rfl) (fun _ => rfl) (fun _ => trivial) ${setter(x)} (fun _ _ => rfl) ${hother(x)}\n  ${toS(y)} (fun _ _ => rfl) (fun _ => rfl) (fun _ => trivial) ${setter(y)} (fun _ _ => rfl) ${hother(y)} ${noFn} ${A})`,
+            after: initHead(initHead(scs, x), y),
+          };
+        }
         if (ts.isArrayBindingPattern(d.name)) {
           const [h, t] = d.name.elements.map(e => V(((e as ts.BindingElement).name as ts.Identifier).text)!);
           const xs = strip(d.initializer!);
@@ -2820,6 +2923,34 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
           after: scs,
         };
       }
+      if (ts.isForOfStatement(st) && ts.isVariableDeclarationList(st.initializer)) {
+        // `for (const [x, y] of a[k])` over a row of an array of arrays of pairs.
+        if (contracts.loops.get(st)?.invariant.length) fail(st, 'for-of loops over rows of pairs have no contracts');
+        const els = (st.initializer.declarations[0].name as ts.ArrayBindingPattern).elements.map(e => V(((e as ts.BindingElement).name as ts.Identifier).text)!);
+        const xa = strip(st.expression);
+        const tdz: Scope = els.map(v => ({ v, mutable: true, init: false }));
+        const row = ts.isElementAccessExpression(xa) ? nestRow(xa, [tdz, ...scs]) : undefined;
+        if (!row) fail(st.expression, 'a for-of declaration iterates a row a[k] of an array variable');
+        const sa = row!.sl;
+        if (sa.v.ty.k !== 'nest' || sa.v.ty.el.k !== 'nest' || sa.v.ty.el.el.k !== 'tuple') fail(st.expression, 'a for-of declaration iterates a row of pairs');
+        if (writable.includes(sa.v)) fail(st.expression, 'the array of rows is not written');
+        if (inForOf) fail(st, 'nested for-of loops are not supported');
+        const inner: Scope = els.map(v => ({ v, mutable: false, init: true }));
+        inForOf = true;
+        const b = stmt(st.statement, [inner, ...scs]);
+        inForOf = false;
+        const toS = (v: Var) => ({ num: '.num', bool: '.bool', str: '.str' } as { [k: string]: string })[v.ty.k];
+        const ctx = `(Δ.forOfCtx ${varLit(sa.v)} l ts)`;
+        const pinsList = `[${[sa.v, ...arrParams.map(sl => sl.v)].map(varLit).join(', ')}]`;
+        const bodyProof = b.proof.split('(Δ := Δ)').join(`(Δ := ${ctx})`);
+        const [x, y] = els;
+        const k = nm();
+        return {
+          model: `SM.bind (SM.lift fun (s : State) => (${row!.key.model}).bind (rowKey s.${q(sa.v.name)})) fun ${k} =>\n${indent(`SM.forOf [] (fun (s : State) => s.${q(sa.v.name)}[${k}]!) (fun s p => ${setter(y)} (${setter(x)} s p.1) p.2)\n${indent(`(${b.model}) 0`)}`)}`,
+          proof: mono(`(sim_forOfPairs ${SCS(scs)} (ρ := R) (sa := ${slotLit(sa)}) ${inScope} rfl ${getter(sa.v)} ${hget} (by rw [hwr]; decide) (x := ${varLit(x)}) (y := ${varLit(y)}) (by decide)\n  ${row!.key.proof}\n  ${toS(x)} (fun _ _ => rfl) (fun _ => rfl) (fun _ => trivial) ${setter(x)} (fun _ _ => rfl) ${hother(x)}\n  ${toS(y)} (fun _ _ => rfl) (fun _ => rfl) (fun _ => trivial) ${setter(y)} (fun _ _ => rfl) ${hother(y)}\n  (fun l ts => by\n    have hwr : ${ctx}.writable = [${writable.map(varLit).join(', ')}] := hwr\n    have hpins : ${ctx}.pins.map Prod.fst = ${pinsList} := by simp [Fn.forOfCtx, hpins]\n    exact\n${indent(bodyProof, 4)})\n  (fun _ h => (h : False)))`),
+          after: scs,
+        };
+      }
       if (ts.isForOfStatement(st)) {
         if (ts.isVariableDeclarationList(st.initializer)) fail(st.initializer, 'a for-of loop assigns an enclosing let variable');
         const xi = strip(st.initializer as ts.Expression), xa = strip(st.expression);
@@ -2858,7 +2989,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     }
     const resultTy = result.ty;
     const scalar = resultTy.k === 'unit' ? undefined : leanType(resultTy as Ty);
-    const R0 = resultTy.k === 'unit' ? 'Unit' : result.nullable ? `(Option ${scalar})` : scalar!;
+    const R0 = resultTy.k === 'unit' ? 'Unit' : result.nullable ? `(Option (${scalar}))` : scalar!;
     const R = result.throws ? `(Thrown ${R0})` : R0;
     const arrParams = params.filter(sl => isObj(sl.v.ty));
     const effParams = params.filter((sl, i) => info.writes[i]);
@@ -2957,7 +3088,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       } else if (sl.v.ty.k === 'nest') {
         // An array of arrays: its arrays, also those inside it, are allocated after the realm.
         specHyps.push(`(${sval(sl.v.ty, x)}).Holds s ${q(sl.v.name + 'L')}`, `realm.objs.size ≤ ${q(sl.v.name + 'L')}`,
-          `∀ m ∈ (${sval(sl.v.ty, x)}).inner s ${q(sl.v.name + 'L')}, realm.objs.size ≤ m`);
+          `(∀ m ∈ (${sval(sl.v.ty, x)}).inner s ${q(sl.v.name + 'L')}, realm.objs.size ≤ m)`);
         specHypNames.push(q('h' + sl.v.name), q('h' + sl.v.name + '_own'), q('h' + sl.v.name + '_inner'));
         args.push(`.object ${q(sl.v.name + 'L')}`);
       } else if (isObj(sl.v.ty)) {
@@ -3086,7 +3217,7 @@ refine link_run (σ := ${q(name)}.State) (ρ := ${q(name)}.R) (s₀ := (${init} 
     ⟨hkind, ⟨_, _, by rw [hcode, ${q(name)}.fn_eq]; rfl⟩, by rfl, by rfl, by decide, by decide⟩
     (by decide) (by rfl) (by decide) (by decide) (by simp)
     (by intro sl hsl; simp only [List.mem_cons, List.not_mem_nil, or_false] at hsl
-        rcases hsl with ${params.map(() => 'rfl').join(' | ')} <;> first | trivial${params.filter(sl => sl.v.ty.k === 'int').map(sl => ` | exact ${q('h' + sl.v.name)}`).join('')})
+        rcases hsl with ${params.map(() => 'rfl').join(' | ')} <;> first | exact True.intro${params.filter(sl => sl.v.ty.k === 'int').map(sl => ` | exact ${q('h' + sl.v.name)}`).join('')})
     (by intro sl hsl ho; simp only [List.mem_cons, List.not_mem_nil, or_false] at hsl
         rcases hsl with ${params.map(() => 'rfl').join(' | ')} <;> first | (cases ho; done)${arrParams.map(sl => ` | exact ⟨${q('h' + sl.v.name)}, ${q('h' + sl.v.name + '_own')}, by simp, by simp⟩`).join('')}${fnParams.map(sl => ` | exact ⟨${q('h' + sl.v.name)}.closure, ${q('h' + sl.v.name + '_own')}, by simp, by simp⟩`).join('')})
     (by intro x hx y hy ha hb hne hwx; simp only [List.mem_cons, List.not_mem_nil, or_false] at hx hy

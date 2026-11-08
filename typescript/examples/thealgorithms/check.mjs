@@ -27,10 +27,9 @@ function runLean(source) {
 }
 
 const blocked = [
-  ['counting_sort.ts', 'verification supports numbers, Booleans, strings, records, arrays of these and arrays of arrays, not any'],
+  ['counting_sort.ts', 'verification supports numbers, Booleans, strings, records, pairs of primitives, arrays of these and arrays of arrays, not any'],
   ['cycle_sort.ts', 'cannot find a measure for this loop; add a @decreases tag'],
   ['quick_sort.ts', 'unsupported Math.random'],
-  ['bellman_ford.ts', 'verification supports numbers, Booleans, strings, records, arrays of these and arrays of arrays'],
 ];
 
 try {
@@ -52,6 +51,12 @@ try {
     assert.equal(accepted.output.trim(), '', 'TheAlgorithms/Knapsack.lean: accepted proofs must be warning-free');
   }
   console.log('Verified semantic links, contracts and optimality: knapsack');
+  {
+    const accepted = runLean(readFileSync(join(examples, 'TheAlgorithms/BellmanFord.lean'), 'utf8'));
+    assert.equal(accepted.status, 0, accepted.output);
+    assert.equal(accepted.output.trim(), '', 'TheAlgorithms/BellmanFord.lean: accepted proofs must be warning-free');
+  }
+  console.log('Verified semantic link and shortest walks or negative cycles: bellmanFord');
 
   // The upstream heap's loop condition: the postcondition of sinkDown is refuted at the input
   // [1, 0], which #ts_check finds, and inserting 0, 0, 1 extracts 0, 1, 0.
@@ -265,7 +270,6 @@ end Unfixed
   const originalKnapsack = (await load(original('dynamic_programming/knapsack.ts'))).knapsack;
   const patchedKnapsack = (await load(readFileSync(join(here, 'dynamic_programming', 'knapsack.ts'), 'utf8'))).knapsack;
   const best = (await load(readFileSync(join(here, 'dynamic_programming', 'knapsack_spec.ts'), 'utf8'))).best;
-  const outcome = f => { try { return ['ok', f()]; } catch (e) { return ['throw', e.message]; } };
   let knapsackRuns = 0;
   const items = (n, xs) => n === 0 ? [[]] : items(n - 1, xs).flatMap(r => xs.map(x => [...r, x]));
   for (let n = 0; n <= 4; n++) {
@@ -293,6 +297,39 @@ end Unfixed
     }
   }
   console.log(`Differential checks of knapsack: ${knapsackRuns} runs against the original, the recurrence and the best selection`);
+  // Bellman-Ford: random graphs of up to five vertices with multiple edges, self-loops and integer
+  // weights in -3..5, from every start, compared with the original and with brute force: a negative
+  // cycle reachable from the start exactly when the result is undefined, and otherwise the least
+  // cost of a walk of fewer than n edges to each vertex, which is the least cost of any walk.
+  const originalBellmanFord = (await load(original('graph/bellman_ford.ts'))).bellmanFord;
+  const patchedBellmanFord = (await load(readFileSync(join(here, 'graph', 'bellman_ford.ts'), 'utf8'))).bellmanFord;
+  let seed = 0x9e3779b9;
+  const random = n => { seed = (Math.imul(seed ^ (seed >>> 15), 0x2c1b3c6d) + 0x6d2b79f5) >>> 0; return seed % n; };
+  let bellmanFordRuns = 0, negativeCycles = 0;
+  for (let t = 0; t < 4000; t++) {
+    const n = 1 + random(5);
+    const graph = Array.from({ length: n }, () => Array.from({ length: random(4) }, () => [random(n), random(9) - 3]));
+    // The vertices reachable from each vertex, and whether a simple cycle through it costs less than zero.
+    const reach = u => { const seen = new Set([u]); const todo = [u]; while (todo.length) for (const [v] of graph[todo.pop()]) if (!seen.has(v)) { seen.add(v); todo.push(v); } return seen; };
+    const negativeAt = x => {
+      const walk = (u, cost, visited) => graph[u].some(([v, w]) => (v === x && cost + w < 0) || (!visited.has(v) && walk(v, cost + w, new Set([...visited, v]))));
+      return walk(x, 0, new Set([x]));
+    };
+    for (let start = 0; start < n; start++) {
+      bellmanFordRuns++;
+      const expected = originalBellmanFord(graph, start);
+      const actual = patchedBellmanFord(graph, start);
+      assert.ok(expected === undefined ? actual === undefined : actual !== undefined && actual.length === expected.length && actual.every((d, i) => Object.is(d, expected[i])), `bellmanFord mismatch for ${JSON.stringify(graph)} ${start}`);
+      const negative = [...reach(start)].some(negativeAt);
+      assert.equal(actual === undefined, negative, `bellmanFord negative cycle for ${JSON.stringify(graph)} ${start}`);
+      if (negative) { negativeCycles++; continue; }
+      const best = Array(n).fill(Infinity);
+      const walks = (u, cost, edges) => { best[u] = Math.min(best[u], cost); if (edges < n - 1) for (const [v, w] of graph[u]) walks(v, cost + w, edges + 1); };
+      walks(start, 0, 0);
+      assert.deepEqual(actual, best, `bellmanFord distances for ${JSON.stringify(graph)} ${start}`);
+    }
+  }
+  console.log(`Differential checks of bellmanFord: ${bellmanFordRuns} runs against the original and brute force, ${negativeCycles} with a reachable negative cycle`);
   console.log(`Differential checks of the data structures: ${heapRuns} MinHeap runs (the fix changes ${heapBugs}), ${stackRuns} Stack runs, ${queueRuns} ArrayQueue runs`);
 } finally {
   rmSync(temporary, { recursive: true, force: true });

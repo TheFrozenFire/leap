@@ -3,8 +3,8 @@
 use super::super::Elab;
 use crate::core::Core;
 use crate::env::{Const, Kind};
-use crate::expr::{E, Expr};
-use crate::meta::{R, Transparency, err};
+use crate::expr::Expr;
+use crate::meta::{R, Transparency};
 use crate::name::Name;
 
 impl<C: Core> Elab<C> {
