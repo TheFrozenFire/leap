@@ -1416,7 +1416,17 @@ impl<C: Core> Elab<C> {
                 }
                 let merge = !cands.is_empty() && !found.is_empty();
                 for (i, extra) in found {
-                    cands.push((None, i, extra, ctx.local[i as usize].prio, ctx.local[i as usize].keys.clone()));
+                    let l = &ctx.local[i as usize];
+                    // `insertVal`: an argument with the proof of one of the set's theorems replaces that
+                    // entry in place.
+                    let same = cands.iter().position(|c| {
+                        c.0.is_some_and(|set| matches!(l.proof, LocalProof::Const(p) if p == self.m.info().simp_sets[&set].thm(c.1).proof)) && c.2 == extra
+                    });
+                    let cand = (None, i, extra, l.prio, l.keys.clone());
+                    match same {
+                        Some(k) => cands[k] = cand,
+                        None => cands.push(cand),
+                    }
                 }
                 if merge {
                     // `getMatchWithExtra` on the shared tree: by extra arguments, then in the order
