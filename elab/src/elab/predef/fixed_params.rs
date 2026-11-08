@@ -388,7 +388,7 @@ impl<C: Core> Elab<C> {
         for p in perm {
             match p {
                 Some(k) => {
-                    let (ys, t2) = self.forall_bounded(t, 1);
+                    let (ys, t2) = self.forall_bounded_clean(t, 1);
                     if ys.len() != 1 {
                         return err("FixedParamPerm.forallTelescope: not a function type");
                     }

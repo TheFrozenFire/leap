@@ -389,3 +389,210 @@ pub fn replace_with<C: Core>(rt: &mut Rt<H<C>>, e: O, f: O) -> R<O> {
         Ok(Some(v))
     })
 }
+
+/// `Expr.lt` (`hash` false) and `Expr.quickLt` (`hash` true): `is_lt` of Lean's `library/expr_lt.cpp`, a total
+/// order on terms by kind, then (with `hash`) hash, then structure; names by `name::cmp`.
+pub fn lt<C: Core>(rt: &mut Rt<H<C>>, a: O, b: O, hash: bool) -> R<bool> {
+    if a == b {
+        return Ok(false);
+    }
+    let (ta, tb) = (tag_of(rt, a)?, tag_of(rt, b)?);
+    if ta != tb {
+        return Ok(ta < tb);
+    }
+    if hash {
+        let (ha, hb) = (expr_data(rt, a)? as u32, expr_data(rt, b)? as u32);
+        if ha != hb {
+            return Ok(ha < hb);
+        }
+    }
+    if eq(rt, a, b, false)? {
+        return Ok(false);
+    }
+    let f = |rt: &mut Rt<H<C>>, o: O, i: usize| field(rt, o, i);
+    // The first of the fields `is` on which the terms differ decides.
+    macro_rules! first_diff {
+        ($($i:expr),*) => {{
+            $(
+                let (x, y) = (f(rt, a, $i)?, f(rt, b, $i)?);
+                if !eq(rt, x, y, false)? {
+                    return lt(rt, x, y, hash);
+                }
+            )*
+            Ok(false)
+        }};
+    }
+    match ta {
+        BVAR => Ok(nat_lt(f(rt, a, 0)?, f(rt, b, 0)?)),
+        FVAR | MVAR => Ok(name_cmp(f(rt, a, 0)?, f(rt, b, 0)?).is_lt()),
+        3 => {
+            let (x, y) = (f(rt, a, 0)?, f(rt, b, 0)?);
+            level_lt(rt, x, y, hash)
+        }
+        4 => {
+            let c = name_cmp(f(rt, a, 0)?, f(rt, b, 0)?);
+            if c.is_ne() {
+                return Ok(c.is_lt());
+            }
+            let (x, y) = (f(rt, a, 1)?, f(rt, b, 1)?);
+            levels_lt(rt, x, y, hash)
+        }
+        APP => first_diff!(0, 1),
+        LAM | FORALL => first_diff!(1, 2),
+        LET => {
+            let (x, y) = (binder_byte(rt, a, 4)?, binder_byte(rt, b, 4)?);
+            if x != y {
+                return Ok(x < y);
+            }
+            first_diff!(1, 2, 3)
+        }
+        MDATA => {
+            let (x, y) = (f(rt, a, 1)?, f(rt, b, 1)?);
+            if !eq(rt, x, y, false)? {
+                return lt(rt, x, y, hash);
+            }
+            Ok(kvmap_lt(f(rt, a, 0)?, f(rt, b, 0)?))
+        }
+        PROJ => {
+            let (x, y) = (f(rt, a, 2)?, f(rt, b, 2)?);
+            if !eq(rt, x, y, false)? {
+                return lt(rt, x, y, hash);
+            }
+            let c = name_cmp(f(rt, a, 0)?, f(rt, b, 0)?);
+            if c.is_ne() {
+                return Ok(c.is_lt());
+            }
+            Ok(nat_lt(f(rt, a, 1)?, f(rt, b, 1)?))
+        }
+        // Literals: `natVal` before `strVal`, then by value.
+        _ => {
+            let (x, y) = (f(rt, a, 0)?, f(rt, b, 0)?);
+            Ok(unsafe {
+                if tag(x) != tag(y) {
+                    tag(x) < tag(y)
+                } else if tag(x) == 0 {
+                    nat_lt(ctor_get(x, 0), ctor_get(y, 0))
+                } else {
+                    str_bytes(ctor_get(x, 0)) < str_bytes(ctor_get(y, 0))
+                }
+            })
+        }
+    }
+}
+fn nat_lt(x: O, y: O) -> bool {
+    if is_scalar(x) && is_scalar(y) { x < y } else { lean_rt::prims::num::big(x) < lean_rt::prims::num::big(y) }
+}
+/// `name::cmp`: component-wise from the root, a numeral before a string, a prefix first.
+fn name_cmp(a: O, b: O) -> std::cmp::Ordering {
+    use lean_rt::name::{Comp, components};
+    use std::cmp::Ordering;
+    let (x, y) = unsafe { (components(a), components(b)) };
+    for (p, q) in x.iter().zip(&y) {
+        let c = match (p, q) {
+            (Comp::Num(m), Comp::Num(n)) => m.cmp(n),
+            (Comp::Str(s), Comp::Str(t)) => s.as_bytes().cmp(t.as_bytes()),
+            (Comp::Num(_), Comp::Str(_)) => Ordering::Less,
+            (Comp::Str(_), Comp::Num(_)) => Ordering::Greater,
+        };
+        if c.is_ne() {
+            return c;
+        }
+    }
+    x.len().cmp(&y.len())
+}
+/// A level's data word (`Level.data`): hash in the low 32 bits, depth from bit 40.
+fn level_data_of<C: Core>(rt: &mut Rt<H<C>>, l: O) -> R<u64> {
+    if is_scalar(l) {
+        Ok(rt.call(rt.host.hs.level_data_fn, &[bx(0) as u64])?)
+    } else if unsafe { tag(l) } == EXTERNAL {
+        super::handles::level_data(rt, l)
+    } else {
+        Ok(unsafe { *(ctor_scalar(l, ctor_num_objs(l), 0) as *const u64) })
+    }
+}
+/// `is_lt` on levels (`kernel/level.cpp`): by depth, kind, (with `hash`) hash, then structure.
+fn level_lt<C: Core>(rt: &mut Rt<H<C>>, a: O, b: O, hash: bool) -> R<bool> {
+    if a == b {
+        return Ok(false);
+    }
+    let (da, db) = (level_data_of(rt, a)?, level_data_of(rt, b)?);
+    if da >> 40 != db >> 40 {
+        return Ok(da >> 40 < db >> 40);
+    }
+    let (ta, fa) = level_view(rt, a)?;
+    let (tb, fb) = level_view(rt, b)?;
+    if ta != tb {
+        return Ok(ta < tb);
+    }
+    if hash && da as u32 != db as u32 {
+        return Ok((da as u32) < db as u32);
+    }
+    if level_eq(rt, a, b)? {
+        return Ok(false);
+    }
+    if ta >= 4 {
+        return Ok(name_cmp(fa[0], fb[0]).is_lt());
+    }
+    for (x, y) in fa.into_iter().zip(fb) {
+        if !level_eq(rt, x, y)? {
+            return level_lt(rt, x, y, hash);
+        }
+    }
+    Ok(false)
+}
+fn levels_lt<C: Core>(rt: &mut Rt<H<C>>, mut a: O, mut b: O, hash: bool) -> R<bool> {
+    loop {
+        if is_scalar(a) {
+            return Ok(!is_scalar(b));
+        }
+        if is_scalar(b) {
+            return Ok(false);
+        }
+        let (x, y) = unsafe { (ctor_get(a, 0), ctor_get(b, 0)) };
+        if !level_eq(rt, x, y)? {
+            return level_lt(rt, x, y, hash);
+        }
+        a = unsafe { ctor_get(a, 1) };
+        b = unsafe { ctor_get(b, 1) };
+    }
+}
+/// `kvmap`'s `<`: entries in order, each by key, then value (`data_value`'s `<`: by kind, then string, `Bool`,
+/// name or `Nat` value; `Int` and `Syntax` values compare equal).
+fn kvmap_lt(mut a: O, mut b: O) -> bool {
+    unsafe {
+        while !is_scalar(a) && !is_scalar(b) {
+            if a == b {
+                return false;
+            }
+            let (p, q) = (ctor_get(a, 0), ctor_get(b, 0));
+            let c = name_cmp(ctor_get(p, 0), ctor_get(q, 0));
+            if c.is_ne() {
+                return c.is_lt();
+            }
+            let (v, w) = (ctor_get(p, 1), ctor_get(q, 1));
+            let (lt, gt) = if tag(v) != tag(w) {
+                (tag(v) < tag(w), tag(v) > tag(w))
+            } else {
+                match tag(v) {
+                    0 => (str_bytes(ctor_get(v, 0)) < str_bytes(ctor_get(w, 0)), str_bytes(ctor_get(v, 0)) > str_bytes(ctor_get(w, 0))),
+                    1 => {
+                        let (x, y) = (*ctor_scalar(v, 0, 0), *ctor_scalar(w, 0, 0));
+                        (x < y, x > y)
+                    }
+                    2 => {
+                        let c = name_cmp(ctor_get(v, 0), ctor_get(w, 0));
+                        (c.is_lt(), c.is_gt())
+                    }
+                    3 => (nat_lt(ctor_get(v, 0), ctor_get(w, 0)), nat_lt(ctor_get(w, 0), ctor_get(v, 0))),
+                    _ => (false, false),
+                }
+            };
+            if lt || gt {
+                return lt;
+            }
+            a = ctor_get(a, 1);
+            b = ctor_get(b, 1);
+        }
+        is_scalar(a) && !is_scalar(b)
+    }
+}
