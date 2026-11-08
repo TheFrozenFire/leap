@@ -45,6 +45,8 @@ import Proof.Nbe.LiteralPrimitiveBE
 import Proof.Nbe.LocalFootprintBE
 import Proof.Nbe.NamedPrimitiveBE
 import Proof.Nbe.NeutralPrimitiveBE
+import Proof.Nbe.NatConstructorBC
+import Proof.Nbe.NatPredecessorBC
 import Proof.Nbe.NatPrimitiveBE
 import Proof.Nbe.ManyBE
 import Proof.Nbe.ManyFootprintBE
@@ -186,11 +188,8 @@ structure CoreObligations (names : verified_arena.Arena env.NameKey) : Prop wher
   btConvNamed : ∀ W, ConvNamedBT W names Proof.Core.functions
   bcSameClosure : ∀ W, NeedsBC.SameClosureSpec W names
   bcEqualCacheReplay : ∀ W, NeedsBC.EqualCacheReplaySpec W names
-  bcNatPredecessor : ∀ W, NeedsBC.NatPredecessorSpec W names
-  bcNatConstructor : ∀ W, NeedsBC.NatConstructorSpec W names
   btHeadValue : ∀ W, HeadValueBT W names
   bcAbsentArguments : ∀ W, NeedsBC.AbsentArgumentsSpec W names
-  brNatConstructor : ∀ W, NeedsBR.NatConstructorSpec W names
   brSubstRoot : ∀ W, NeedsBR.SubstRootSpec W names
   brRuleSyntax : ∀ W, NeedsBR.RuleSyntaxSpec W names
   brConstructorFieldsBound : ∀ W, (∃ G Δ en, Inv W G Δ names en) → NeedsBR.ConstructorFieldsBound W
@@ -282,8 +281,8 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     conv_body W names fs ih (NeedsBC.recordComparisons_spec W names),
     conv_loop0_body W names fs ih (h.bcSameClosure W) (h.bcEqualCacheReplay W),
     conv_closure_body W names fs ih,
-    conv_step_body W names fs ih (h.bcNatPredecessor W),
-    conv_cold_body W names fs ih (h.bcNatConstructor W),
+    conv_step_body W names fs ih (NeedsBC.natPredecessor_spec W names),
+    conv_cold_body W names fs ih (NeedsBC.natConstructor_spec W names),
     conv_unit_body W names fs ih,
     value_type_body W names fs ih (namedEmpty_of_namedBT (NeedsBE.named_spec W names)),
     type_level_body W names fs ih,
@@ -334,7 +333,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     same_family_instance_loop_body W names fs ih,
     major_premise_body W names fs ih,
     major_premise_loop_body W names fs ih,
-    iota_body W names fs ih (h.brLeadingArgs W) (h.brNatConstructor W) (h.brSubstRoot W) (h.brRuleSyntax W) (applyMany_of_core ih) (applyElims_of_core ih),
+    iota_body W names fs ih (h.brLeadingArgs W) (NeedsBC.natConstructor_spec W names) (h.brSubstRoot W) (h.brRuleSyntax W) (applyMany_of_core ih) (applyElims_of_core ih),
     structure_eta_body W names fs ih (NeedsBR.constant_of_constant (NeedsBE.constant_spec W names)) (applyMany_of_core ih) (h.brConstructorFieldsBound W valid),
     structure_eta_loop_body W names fs ih,
     proof_only_structure_body W names fs ih,

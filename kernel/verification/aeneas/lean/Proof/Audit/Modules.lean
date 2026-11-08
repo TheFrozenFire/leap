@@ -767,6 +767,8 @@ import Proof.Nbe.MemoClosureFootprintBE
 import Proof.Nbe.MemoFootprintBE
 import Proof.Nbe.Milestone
 import Proof.Nbe.NamedPrimitiveBE
+import Proof.Nbe.NatConstructorBC
+import Proof.Nbe.NatPredecessorBC
 import Proof.Nbe.NatPrimitiveBE
 import Proof.Nbe.NeedsBC
 import Proof.Nbe.NeedsBE
