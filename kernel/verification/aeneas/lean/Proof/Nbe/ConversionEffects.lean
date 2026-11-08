@@ -22,7 +22,7 @@ theorem AtOrigin.reframe {G o Δ Δ' P} (h : AtOrigin G o Δ P) (hf : FrameGrows
 
 /-- A false runtime type-or-literal test excludes exactly the corresponding codes. -/
 theorem not_typeOrLit {names} {view : nbe.View} {v a}
-    (ha : ReadsVal ⟨names, view.s⟩ v a)
+    (ha : ReadsVal ⟨names, view.s, view.env⟩ v a)
     (hc : nbe.View.is_type_or_literal view v = ok false) : ¬ IsTypeOrLit a := by
   cases ha with
   | neutral | lam | unused => exact not_false

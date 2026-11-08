@@ -73,6 +73,28 @@ structure WorldMatches (W : World) (names : verified_arena.Arena env.NameKey)
   storage : en.t = W.terms
   environment : en.env = W.environment
 
+/-- A declared constant's handle has the structural name read by its declaration. -/
+theorem WorldMatches.declName {W names en n di} (world : WorldMatches W names en)
+    (declared : W.decl n = some di) : ∃ nm, Spec.CNameReads en.env n nm := by
+  rcases world.decls n with ⟨d, info, lookup, _, _⟩ | ⟨lookup, absent⟩
+  · obtain ⟨image, installer⟩ := world.installer
+    have reading := installer.reading
+    cases reading with
+    | image coverage slots =>
+      obtain ⟨slot, _, read⟩ := Spec.forall₂_mem_left slots (List.mem_range.mpr (coverage n d lookup))
+      cases read with
+      | missing bound missing =>
+        have eq : U32.ofNat n.val bound = n := UScalar.eq_of_val_eq rfl
+        rw [eq, lookup] at missing
+        cases Result.ok_injective missing
+      | present bound found read =>
+        have eq : U32.ofNat n.val bound = n := UScalar.eq_of_val_eq rfl
+        rw [eq, lookup] at found
+        cases Result.ok_injective found
+        exact ⟨_, installer.lookup.keys n d lookup ▸ read.name⟩
+  · rw [declared] at absent
+    cases absent
+
 /-- The engine's checking frame: its binder depth, checking scope and universe
 parameters, local context, and term-level locals. Each local of the frame is the
 store's local for the engine's local of that index, of the type its term
@@ -143,6 +165,30 @@ structure Inv (W : World) (G : Ghost) (Δ : Ctx) (names : verified_arena.Arena e
   termStore : TermViewWF W en
   /-- Every stored closure, local definition and frame declaration references occupied source syntax. -/
   termRoots : TermRoots W (Rd.ofEngine names en) Δ
+
+/-- A constant node's structural name is present in the engine's environment. -/
+theorem Inv.constName {W G Δ names en e n us} (inv : Inv W G Δ names en)
+    (node : W.node e = some (.Const n us)) : ∃ nm, Spec.CNameReads en.env n nm := by
+  obtain ⟨assignment, valid, _, _, source⟩ := inv.termStore
+  have stored := source e _ node
+  obtain ⟨expr, read⟩ := valid.reads e _ stored
+  obtain ⟨actual, raw, read⟩ := Terms.exprReads_node read
+  rw [stored] at raw
+  cases raw
+  cases read with
+  | const hn _ => exact ⟨_, ⟨_, hn, rfl⟩⟩
+
+/-- A projection node's structural name is present in the engine's environment. -/
+theorem Inv.projName {W G Δ names en e n i a} (inv : Inv W G Δ names en)
+    (node : W.node e = some (.Proj n i a)) : ∃ nm, Spec.CNameReads en.env n nm := by
+  obtain ⟨assignment, valid, _, _, source⟩ := inv.termStore
+  have stored := source e _ node
+  obtain ⟨expr, read⟩ := valid.reads e _ stored
+  obtain ⟨actual, raw, read⟩ := Terms.exprReads_node read
+  rw [stored] at raw
+  cases raw
+  cases read with
+  | proj hn _ => exact ⟨_, ⟨_, hn, rfl⟩⟩
 
 /-- A frame after a call: the same depth, scope and local context, with more locals. -/
 structure FrameGrows (Δ Δ' : Ctx) : Prop where
@@ -257,6 +303,7 @@ def ProjectFootprintContract (W : World) (names : verified_arena.Arena env.NameK
     (f : nbe.Engine → nbe.V → U32 → U32 → Result (core.result.Result nbe.V nbe.Failure × nbe.Engine)) : Prop :=
   ∀ self v decl field out, f self v decl field = ok out → ∀ G Δ a,
     Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a → a.Below Δ.depth → G.UsableVal Δ v →
+    (∃ nm, Spec.CNameReads self.env decl nm) →
     ∀ n, StorePrefixInv W (Rd.ofEngine names self) → a.LocalPrefix W n → PrefixPost W names n self out
 
 /-- Lazy local lookup returns the current context's stored local at the requested index. -/
@@ -537,7 +584,7 @@ def ProjectContract (W : World) (names : verified_arena.Arena env.NameKey)
       Result (core.result.Result nbe.V nbe.Failure × nbe.Engine)) : Prop :=
   ∀ (self : nbe.Engine) v n i out, f self v n i = ok out →
     ∀ G Δ a, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a → a.Below Δ.depth →
-      G.UsableVal Δ v →
+      G.UsableVal Δ v → (∃ nm, Spec.CNameReads self.env n nm) →
       EnginePost W names G Δ self out
         (fun Δ' G' => ValOut a.Below (G.handles.val v)
           (fun Δ'' b => Derives W Δ'' (.project a n i.val b)) Δ' G')
@@ -804,6 +851,7 @@ def StructureEtaLoopContract (W : World) (names : verified_arena.Arena env.NameK
       ReadsVal (Rd.ofEngine names self) major m → ReadsVal (Rd.ofEngine names self) r acc →
       ScopedBy key m → ScopedBy key acc → UsableBy o (G.handles.val major) →
       UsableBy o (G.handles.val r) → key Δ.depth → o.Allows Δ → iter.start.val ≤ iter.end.val → iter.end.val ≤ U32.max + 1 →
+      (∃ nm, Spec.CNameReads self.env induct nm) →
       EnginePost W names G Δ self
         (match out with | .inl (v, en) => (.Ok v, en) | .inr p => p)
         (fun d g => ValOut key o
@@ -1059,6 +1107,7 @@ def ProjectionFieldsContractBT (W : World) (names : verified_arena.Arena env.Nam
       key Δ.depth → o.Allows Δ →
       TyRepBT W G Δ (Rd.ofEngine names self) key o ty tc →
       iter.end = i → iter.start.val ≤ i.val →
+      (∃ nm, Spec.CNameReads self.env n nm) →
       EnginePost W names G Δ self (projectionLoopResultBT out) (fun Δ' G' =>
         ValOut key o (fun Δ'' D => ProjectionFieldsBT W Δ'' S n prop iter.start.val i.val tc D) Δ' G')
 
@@ -1113,6 +1162,7 @@ def ProjectionParamsContractBT (W : World) (names : verified_arena.Arena env.Nam
       TyRepBT W G Δ (Rd.ofEngine names self) key o ty tc →
       List.Forall₂ (fun a A => ReadsVal (Rd.ofEngine names self) a A ∧
         ScopedBy key A ∧ (G.handles.val a).Refines o) (iter.slice.val.drop iter.i) As →
+      (∃ nm, Spec.CNameReads self.env n nm) →
       EnginePost W names G Δ self (projectionLoopResultBT out) (fun Δ' G' =>
         ValOut key o (fun Δ'' D => ProjectionParamsBT W Δ'' S n prop As i.val tc D) Δ' G')
 
@@ -1579,6 +1629,7 @@ def conv_structure_eta_loop (W : World) (names : verified_arena.Arena env.NameKe
       ScopedBy key X → UsableBy o (G.handles.val x) → key Δ.depth → o.Allows Δ →
       ArgsIn (Rd.ofEngine names self) G key o args.data.val vs →
       iter.end = fields → vs.length = params.val + fields.val → fields.val ≤ U32.max →
+      (∃ nm, Spec.CNameReads self.env induct nm) →
       EnginePost W names G Δ self
         (match out with | .inl en => (.Ok true, en) | .inr p => p)
         (fun Δ' G' _ result => result = true → AtOrigin G' o Δ' fun Δ'' =>
@@ -2560,6 +2611,7 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
       ScopedBy key X → UsableBy o (G.handles.val x) → key Δ.depth → o.Allows Δ →
       ArgsIn (Rd.ofEngine names self) G key o args.data.val vs →
       iter.end = fields → vs.length = params.val + fields.val → fields.val ≤ U32.max →
+      (∃ nm, Spec.CNameReads self.env induct nm) →
       EnginePost W names G Δ self
         (match out with | .inl en => (.Ok true, en) | .inr p => p)
         (fun Δ' G' _ result => result = true → AtOrigin G' o Δ' fun Δ'' =>

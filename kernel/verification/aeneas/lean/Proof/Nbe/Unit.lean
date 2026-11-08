@@ -10,7 +10,7 @@ set_option maxHeartbeats 2000000
 
 /-- A false runtime type test excludes the type-code constructors. -/
 theorem not_isTypeV {names} {view : nbe.View} {v a}
-    (ha : ReadsVal ⟨names, view.s⟩ v a)
+    (ha : ReadsVal ⟨names, view.s, view.env⟩ v a)
     (hc : nbe.View.is_type view v = ok false) : ¬ IsTypeV a := by
   cases ha with
   | neutral | lam | nat | str | unused => exact not_false
@@ -65,7 +65,7 @@ theorem nonrec_structure_of_test {W G Δ names self n}
 
 /-- A constant-neutral runtime slot reads as a constant-neutral code. -/
 theorem constNeutral_of_runtime {names} {view : nbe.View} {v a n l c sp}
-    (ha : ReadsVal ⟨names, view.s⟩ v a)
+    (ha : ReadsVal ⟨names, view.s, view.env⟩ v a)
     (hc : nbe.View.val view v = ok (.Neutral (.Const n l c) sp)) :
     ∃ us es, a = .neutral (.const n us c) es := by
   cases ha with

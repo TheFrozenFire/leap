@@ -65,7 +65,8 @@ def LevelsEqSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :
 /-- Constant interning returns an independent named constant and preserves the engine invariant. -/
 def ConstantSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
   ∀ self n levels out, nbe.Engine.constant self n levels = ok out →
-    ∀ G Δ us, Inv W G Δ names self → (Rd.ofEngine names self).LvlsReads levels us →
+    ∀ G Δ us, Inv W G Δ names self → (∃ nm, Spec.CNameReads self.env n nm) →
+      (Rd.ofEngine names self).LvlsReads levels us →
       EnginePost W names G Δ self (.Ok out.1, out.2)
         (fun d g => ValOut (fun _ => True) .independent (fun _ a => W.Named n us a) d g)
 

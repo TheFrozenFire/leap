@@ -115,10 +115,10 @@ theorem HandlesOK.creatingContext {W H R} (h : HandlesOK W H R) {a Δ}
 /-- Allocating a value preserves local-head tags when a new local takes a dependent origin.
 Interning hits keep their existing handle and origin. -/
 theorem push_localHeads {names} {self self' : nbe.Engine} {x : nbe.Val} {v : nbe.V}
-    {H : Handles} {o : LocalOrigin} (hm : LocalHeads H ⟨names, self.s⟩)
+    {H : Handles} {o : LocalOrigin} (hm : LocalHeads H ⟨names, self.s, self.env⟩)
     (ho : ∀ i sp, x = .Neutral (.Local i) sp → o ≠ .independent)
     (h : nbe.Engine.push self x = ok (v, self')) :
-    LocalHeads { H with val := Function.update H.val v o } ⟨names, self'.s⟩ := by
+    LocalHeads { H with val := Function.update H.val v o } ⟨names, self'.s, self'.env⟩ := by
   unfold nbe.Engine.push at h
   obtain ⟨v', hv', h⟩ := bind_eq_ok h
   have hid := id_val hv'

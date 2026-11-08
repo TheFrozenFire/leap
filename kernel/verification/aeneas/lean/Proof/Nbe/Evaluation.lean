@@ -205,7 +205,7 @@ theorem eval_compound_semantics (W : World) (names : verified_arena.Arena env.Na
         huse Δ1 (hf1.allows (LocalOrigin.join_allows hu (termOrigin_allows W Δ s)))
       obtain ⟨G2, Δ2, hg2, hf2, hinv2, hs2, hq2⟩ :=
         ih.project self1 val n i out h G1 Δ1 a hinv1 ha
-          (by rw [hf1.depth]; exact hsc _ hb) hua
+          (by rw [hf1.depth]; exact hsc _ hb) hua (hinv1.projName hn)
       have ho : (G.termOrigin W Δ env s).Refines (G.termOrigin W Δ env e) :=
         LocalOrigin.Refines.join (LocalOrigin.Refines.join_left _ _)
           ((termOrigin_subterm (fun hf => HasFree.sub hn (by simp [nodeChildren]) hf)).trans

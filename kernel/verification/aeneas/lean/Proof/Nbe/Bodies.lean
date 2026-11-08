@@ -17,7 +17,7 @@ its slots, environments and extension table, given the evidence of the memo
 fields, the extension table and the pruning memos of the new store. -/
 theorem CacheOK.transfer {W G} {R R' : Rd} {vals : alloc.vec.Vec nbe.Slot}
     {envs : alloc.vec.Vec nbe.EnvNode} {ext : table.Table nbe.EnvId}
-    (hR : R' = ⟨R.names, { R.s with vals := vals, envs := envs, extended := ext }⟩)
+    (hR : R' = ⟨R.names, { R.s with vals := vals, envs := envs, extended := ext }, R.environment⟩)
     (h : CacheOK W G R) (hx : StoreExtends R R')
     (hdom : ∀ (v : nbe.V) (slot : nbe.Slot), R'.s.vals.val[v.val]? = some slot →
       slot.dom ≠ nbe.NONE → ∃ a D, ReadsVal R' v a ∧ ReadsVal R' slot.dom D ∧ ScopedBy a.Below D ∧
@@ -510,7 +510,7 @@ theorem StoreBounds.setVal {s : nbe.Store} (h : StoreBounds s) (i : Std.Usize) (
 
 theorem slotVal_setDom (R : Rd) (i : Std.Usize) (slot : nbe.Slot)
     (hs : R.s.vals.val[i.val]? = some slot) (dom : Std.U32) (w : nbe.V) :
-    Rd.slotVal ⟨R.names, { R.s with vals := R.s.vals.set i { slot with dom := dom } }⟩ w =
+    Rd.slotVal ⟨R.names, { R.s with vals := R.s.vals.set i { slot with dom := dom } }, R.environment⟩ w =
       R.slotVal w := by
   simp only [Rd.slotVal, alloc.vec.Vec.set_val_eq]
   by_cases hw : w.val = i.val
@@ -538,7 +538,7 @@ theorem CacheOK.setDom {W G} {R : Rd} {v : nbe.V} {i : Std.Usize} (hi : i.val = 
     (h : CacheOK W G R) (ha : ReadsVal R v a) (hd : ReadsVal R dom D)
     (hsc : ScopedBy a.Below D) (hu : UsableBy (G.handles.val v) (G.handles.val dom))
     (hev : DomainEvidence W G.locals (G.handles.val v) a D) :
-    CacheOK W G ⟨R.names, { R.s with vals := R.s.vals.set i { slot with dom := dom } }⟩ := by
+    CacheOK W G ⟨R.names, { R.s with vals := R.s.vals.set i { slot with dom := dom } }, R.environment⟩ := by
   have hx := StoreExtends.memo R i slot hs dom
   have back : ∀ (w : nbe.V) s', (R.s.vals.set i { slot with dom := dom }).val[w.val]? = some s' →
       (w = v ∧ s' = { slot with dom := dom }) ∨ (w ≠ v ∧ R.s.vals.val[w.val]? = some s') := by
@@ -572,7 +572,7 @@ theorem CacheOK.setDom {W G} {R : Rd} {v : nbe.V} {i : Std.Usize} (hi : i.val = 
 /-- A memo write keeps handle coherence: the slots keep their values. -/
 theorem HandlesOK.setDom {W H} {R : Rd} {i : Std.Usize} {slot : nbe.Slot}
     (hs : R.s.vals.val[i.val]? = some slot) {dom : Std.U32} (h : HandlesOK W H R) :
-    HandlesOK W H ⟨R.names, { R.s with vals := R.s.vals.set i { slot with dom := dom } }⟩ := by
+    HandlesOK W H ⟨R.names, { R.s with vals := R.s.vals.set i { slot with dom := dom } }, R.environment⟩ := by
   have hx := StoreExtends.memo R i slot hs dom
   have hsv := slotVal_setDom R i slot hs dom
   refine ⟨fun w s' hw => ?_, fun e node hn => ?_, fun sp node hne hsp => ?_, h.root, h.empty, h.localHeads.congr hsv rfl⟩

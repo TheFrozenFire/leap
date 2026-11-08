@@ -19,10 +19,10 @@ theorem rule_key_eq_spec : Model.EqSpec
 
 /-- Rule memos preserve all representation data. -/
 theorem StoreExtends.setRules (R : Rd) (memo) :
-    StoreExtends R ⟨R.names, { R.s with rules := memo }⟩ :=
+    StoreExtends R ⟨R.names, { R.s with rules := memo }, R.environment⟩ :=
   ⟨Spec.ArenaExtends.refl _, Spec.ArenaExtends.refl _, fun _ _ h => h,
     fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
-    fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩
+    fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, .refl _⟩
 
 /-- A rule memo retains evidence for its recursor owner and universe arguments. -/
 theorem Inv.setRules {W G Δ names} {en : nbe.Engine} {n levels rhs value old memo}

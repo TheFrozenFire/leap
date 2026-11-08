@@ -13,10 +13,10 @@ abbrev SignatureMap := std.collections.hash.map.HashMap Std.U32 nbe.Signature
 
 /-- Signature-cache updates leave all represented data unchanged. -/
 theorem StoreExtends.signatures (R : Rd) (signatures : SignatureMap) :
-    StoreExtends R ⟨R.names, { R.s with signatures }⟩ :=
+    StoreExtends R ⟨R.names, { R.s with signatures }, R.environment⟩ :=
   ⟨Spec.ArenaExtends.refl _, Spec.ArenaExtends.refl _, fun _ _ h => h,
     fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
-    fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩
+    fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, .refl _⟩
 
 /-- Replacing the signature cache preserves every other cache certificate. -/
 theorem CacheOK.withSignatures {W G R} (h : CacheOK W G R) (signatures : SignatureMap)
@@ -24,7 +24,7 @@ theorem CacheOK.withSignatures {W G R} (h : CacheOK W G R) (signatures : Signatu
       Model.FiniteMap.lookup signatures.contents n = some sig → i < 64 →
         (sig.argument_props.val.testBit i = true → Evidence W G.locals .independent (.sigArg n i)) ∧
         (sig.absent.val.testBit i = true → AbsentArg W n i)) :
-    CacheOK W G ⟨R.names, { R.s with signatures }⟩ := by
+    CacheOK W G ⟨R.names, { R.s with signatures }, R.environment⟩ := by
   have hx := StoreExtends.signatures R signatures
   exact {
   types := fun v t ht => by

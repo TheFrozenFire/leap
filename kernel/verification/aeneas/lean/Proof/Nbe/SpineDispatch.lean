@@ -10,9 +10,9 @@ set_option maxHeartbeats 3000000
 
 /-- A returned spine exposes exactly its neutral value's head and elimination reading. -/
 theorem view_spine_reads {names view v h es rh sp}
-    (hr : ReadsVal ⟨names, view.s⟩ v (.neutral h es))
+    (hr : ReadsVal ⟨names, view.s, view.env⟩ v (.neutral h es))
     (hc : nbe.View.spine view v = ok (rh, sp)) :
-    Reads ⟨names, view.s⟩ .head rh h ∧ Reads ⟨names, view.s⟩ .spine sp es ∧
+    Reads ⟨names, view.s, view.env⟩ .head rh h ∧ Reads ⟨names, view.s, view.env⟩ .spine sp es ∧
       nbe.View.val view v = ok (.Neutral rh sp) := by
   cases hr with
   | neutral hs hh hsp =>
@@ -40,7 +40,7 @@ theorem spineMask_spec {W names fs self rh sp ch G Δ en mask}
     EnginePost W names G Δ self (.Ok mask, en)
       (fun _ G' _ m => IgnorableMask W G'.locals ch m) := by
   cases hh with
-  | const hl =>
+  | const hnm hl =>
     unfold spineMask at hc
     obtain ⟨⟨sig, en1⟩, hs, hc⟩ := bind_eq_ok hc
     simp only [nbe.Signature.ignorable, bind_ok] at hc
