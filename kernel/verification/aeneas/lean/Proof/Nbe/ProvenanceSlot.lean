@@ -53,7 +53,7 @@ valuation: a supplied instantiation of a Π-like code that means something,
 at an argument that denotes, gives a code meaning something through every
 certificate fitting it, the instantiation and the certificates below `N`. -/
 def InstDenotes (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (N : Nat) : Prop :=
-  ∀ P x τ s κP wP κ w, DerivesS W Δ (.inst P x τ) s → CertFits W Δ κP P wP → CertFits W Δ κ τ w →
+  ∀ P x τ s κP wP κ w, DerivesS W Δ (.inst P x τ) s → ViewCert.OK W Δ κP P wP → ViewCert.OK W Δ κ τ w →
     s + wP + w < N → (∃ X, Interp W R Δ κP θ P X) → (∃ X, ValDenotes W R Δ θ x X) →
     ∃ Y, Interp W R Δ κ θ τ Y
 
@@ -72,13 +72,13 @@ theorem slot_result_coherent {W : World} {R : Reading V} {Δ arg θs θ cert}
     (hconv : ConvInterpV W R Δ θs cert (C + nk + sP + sL + sc + sta + sv + wP + wL + wbP + wbL + wτ + wta + 2))
     (hinst : InstDenotes W R Δ θs (C + nk + sP + sL + sc + sta + sv + wP + wL + wbP + wbL + wτ + wta + 2))
     (hbind : Binds W R Δ arg θs θ)
-    (hP : IsPi P) (hPf : DesigFresh arg P) (hfP : CertFits W Δ κP P wP) (hPden : ∃ X, Interp W R Δ κP θs P X)
-    (hfL : CertFits W Δ κL (.lamType DL σL b) wL) (hLden : ∃ X, Interp W R Δ κL θs (.lamType DL σL b) X)
+    (hP : IsPi P) (hPf : DesigFresh arg P) (hfP : ViewCert.OK W Δ κP P wP) (hPden : ∃ X, Interp W R Δ κP θs P X)
+    (hfL : ViewCert.OK W Δ κL (.lamType DL σL b) wL) (hLden : ∃ X, Interp W R Δ κL θs (.lamType DL σL b) X)
     (hbP : DerivesS W Δ (.inst P (.rigidVar k dx) bP) sP)
     (hbL : DerivesS W Δ (.inst (.lamType DL σL b) (.rigidVar k dx) bL) sL)
     (hcmp : DerivesS W Δ (.conv bP bL) sc) (hcP : cert bP) (hcL : cert bL) (hcτ : cert τ)
-    (hcta : cert ta) (hfbP : CertFits W Δ κbP bP wbP) (hfbL : CertFits W Δ κbL bL wbL)
-    (hfτ : CertFits W Δ κτ τ wτ) (hfta : CertFits W Δ κta ta wta)
+    (hcta : cert ta) (hfbP : ViewCert.OK W Δ κbP bP wbP) (hfbL : ViewCert.OK W Δ κbL bL wbL)
+    (hfτ : ViewCert.OK W Δ κτ τ wτ) (hfta : ViewCert.OK W Δ κta ta wta)
     (hc : CellsLinked W Δ arg (ClosureMentions W d b) σL σ C)
     (harg : arg k dx = some a) (hchk : ArgChecked W Δ dx a nk)
     (hta : DerivesS W Δ (.inst P a ta) sta)

@@ -93,25 +93,38 @@ theorem ReadyCaptures.typed {V : Type v} [SetTheory V] {W : World} {R : Reading 
     obtain ⟨A, hA, -⟩ := hc.2.2 i a hm ha
     exact (hRS Δ θ a A hSW hFS hA (hc.2.1 i a hm ha)).2.2⟩
 
-/-- A rigid variable at an evaluation of a domain term is ready at the term. -/
-theorem readyVal_rigidVar {W : World} {Δ σ d k dc} (hd : EvalD W Δ σ d dc) :
+/-- A code reducing to a sort is not a λ type. -/
+theorem whnf_sort_not_lamType {W : World} {Δ x u} (h : WhnfD W Δ x (.sort u)) : ¬ x.IsLamType := by
+  intro hx
+  cases x with
+  | lamType d σ b =>
+    change Derives W Δ (.whnf (.lamType d σ b) (.sort u)) at h
+    cases h with
+    | whnfStep hs _ => cases hs
+  | _ => exact hx
+
+/-- A rigid variable at an evaluation of a domain term that is not a λ type is
+ready at the term. -/
+theorem readyVal_rigidVar {W : World} {Δ σ d k dc} (hd : EvalD W Δ σ d dc) (hdc : ¬ dc.IsLamType) :
     ReadyVal W Δ (.rigidVar k dc) ⟨.term σ d, []⟩ :=
-  .code (.inst (ps := Δ.params) (sc := Δ.scope) .nil (.vNeutral .headRigid .spineNil)
+  .code (.inst (ps := Δ.params) (sc := Δ.scope) (w := 0) .nil (.vNeutral .headRigid .spineNil) (.atom hdc)
     (.same fun _ hj => by simp [instLevels] at hj)) hd
 
 variable {V : Type v} [SetTheory V]
 
 /-- **The ordinary-Π case of `InstSound`**, from evaluation soundness, the
 typed fundamental lemma, realization meeting denotation, ready terms'
-denotations and fresh-variable invariance. -/
+denotations and fresh-variable invariance, for a Π whose domain does not
+evaluate to a λ type. -/
 theorem instSound_pi {W : World} {R : Reading V} (hE : EvalSound W R) (hRS : ReadySound W R)
     (hRD : RealizesDenote W R) (hWD : ReadyWellDenoted W R) (hFI : FreshInvariant W R) :
     ∀ Δ θ d σ b a τ code D B x T, SemWorld W R → FrameSat W R Δ θ →
       LeafSat W R Δ θ (.pi d σ b) → LeafSat W R Δ θ a →
       TypeRealizes W Δ R θ (.pi d σ b) (.pi code D B) → ValDenotes W R Δ θ a x → x ∈ˢ D →
       PiCapturesSat W R Δ θ (.pi d σ b) → InstCompatible W Δ (.pi d σ b) a →
+      (∀ dc, EvalD W Δ σ d dc → ¬ dc.IsLamType) →
       InstD W Δ (.pi d σ b) a τ → TypeRealizes W Δ R θ τ T → T.meaning = (B x).meaning := by
-  intro Δ θ d σ b a τ code D B x T hSW hFS hLp hLa hp hx hxD hPC hc hi hT
+  intro Δ θ d σ b a τ code D B x T hSW hFS hLp hLa hp hx hxD hPC hc hdomL hi hT
   have hrf : ∀ i l, Δ.locals i = some l → l.ty.Below 0 := fun i l hl => (hFS i l hl).1
   cases hp with
   | @rPi _ _ _ _ _ dc D' β Bk _ hd hD' hβ hB he =>
@@ -144,7 +157,8 @@ theorem instSound_pi {W : World} {R : Reading V} (hE : EvalSound W R) (hRS : Rea
   have hRTd : ReadyTerm W Δ σ d _ [] := ⟨σ, _, _, .nil, hdt, envInst_self⟩
   obtain ⟨yd, hyd⟩ := (hWD Δ θ σ d _ [] ρ hSW hFS hcap hRTd).2
   obtain ⟨hvdc, hRdc, hgdc, hLdc, -⟩ := hE Δ θ σ d _ [] dc ρ yd hSW hFS hcap hRTd hyd hd
-  have hRTdc : ReadyTypeSat W R Δ θ dc := ReadySat.type ⟨hRdc, fun _ h => by cases h⟩ hdts
+  have hRTdc : ReadyTypeSat W R Δ θ dc := ReadySat.type
+    ⟨hRdc .atom 0 (.atom (whnf_sort_not_lamType hdts)), fun _ h => by cases h⟩ hdts
   have hDm : D'.meaning = yd := hRD Δ θ dc D' yd hSW hFS hLdc hgdc hRTdc hD' hvdc
   -- The fibre, at a level fresh for everything it depends on.
   obtain ⟨k, hkK, hk1, hk2⟩ := exists_fresh [dc] [σ] K
@@ -159,7 +173,7 @@ theorem instSound_pi {W : World} {R : Reading V} (hE : EvalSound W R) (hRS : Rea
     rw [hRD Δ θ dc T' yd hSW hFS hLdc hgdc hRTdc hT'θ hvdc, ← hDm]
     exact hxD
   have hLv₂ := LeafSat.rigidVar hHS hLdc₂
-  have hRv : ReadyVal W Δ (.rigidVar k dc) ⟨.term σ d, []⟩ := readyVal_rigidVar hd
+  have hRv : ReadyVal W Δ (.rigidVar k dc) ⟨.term σ d, []⟩ := readyVal_rigidVar hd (hdomL _ hd)
   have hvv₂ : ValDenotes W R Δ (θ.bind k dc x) (.rigidVar k dc) x := by
     have h := Sem.rigid (W := W) (R := R) (Δ := Δ) (θ := θ.bind k dc x) (k := k) (ty := dc)
     rwa [Valuation.bind_rigid] at h
@@ -200,7 +214,7 @@ theorem instSound_pi {W : World} {R : Reading V} (hE : EvalSound W R) (hRS : Rea
   obtain ⟨yb, hyb⟩ := (hWD Δ _ _ b _ _ _ hSW hFS₂ hcap₂ hRTb₂).2
   have hβk := hβ k hσk hdck
   obtain ⟨hvβ, hRβ, hgβ, hLβ, -⟩ := hE Δ _ _ b _ _ (β k) _ yb hSW hFS₂ hcap₂ hRTb₂ hyb hβk
-  have hRTβ : ReadyTypeSat W R Δ (θ.bind k dc x) (β k) := ReadySat.type ⟨hRβ, fun e he => by
+  have hRTβ : ReadyTypeSat W R Δ (θ.bind k dc x) (β k) := ReadySat.type ⟨hRβ .atom 0 (.atom (whnf_sort_not_lamType hbts)), fun e he => by
     simp only [List.mem_singleton] at he; subst he; exact hLv₂⟩ hbts
   have hBm : (Bk k x).meaning = yb :=
     hRD Δ _ (β k) (Bk k x) yb hSW hFS₂ hLβ hgβ hRTβ (hB k hσk hdck x hxD) hvβ
@@ -230,7 +244,7 @@ theorem instSound_pi {W : World} {R : Reading V} (hE : EvalSound W R) (hRS : Rea
   have hRTba : ReadyTerm W Δ (σ.push a) b _ [⟨_, _, .term σ d, a⟩] :=
     ⟨_, _, _, .cons .nil (by simp [instLevels]) hD₁ haR, hbt, envInst_push hσ₁⟩
   obtain ⟨hvτ, hRτ, hgτ, hLτ, -⟩ := hE Δ θ _ b _ _ τ _ yb hSW hFS hcapa hRTba hyb hτ
-  have hRTτ : ReadyTypeSat W R Δ θ τ := ReadySat.type ⟨hRτ, fun e he => by
+  have hRTτ : ReadyTypeSat W R Δ θ τ := ReadySat.type ⟨hRτ .atom 0 (.atom (whnf_sort_not_lamType hbts)), fun e he => by
     simp only [List.mem_singleton] at he; subst he; exact hLa⟩ hbts
   rw [hRD Δ θ τ T yb hSW hFS hLτ hgτ hRTτ hT hvτ, (he k hσk hdck x hxD).meaning_eq.symm, hBm]
 

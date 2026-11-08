@@ -41,7 +41,7 @@ theorem readyViewsGraded {W : World} {R : Reading V} (hRS : ReadySound W R)
     obtain ⟨u, ι, hr, hent⟩ := hτ
     obtain ⟨θ₁, hθ₁⟩ := InstVal.exists hRS hSW hFS hr.readyInst hent
     have hrel := (hRS _ _ _ _ hSW hFS ⟨hr, hent⟩ hL).2.1 _ hX
-    exact IsTy_of_mem_univ (hrel.2.2.2 θ₁ hθ₁ _ .sort)
+    exact IsTy_of_mem_univ (hrel.2.2.2 θ₁ hθ₁ _ (Interp.atom_iff.mpr .sort))
   | @rPi Δ θ d σ b dc D β Bk B hd hD hβ hB he ihD ihB =>
     intro _ _ _ _ heq hFS hL hτ
     cases heq

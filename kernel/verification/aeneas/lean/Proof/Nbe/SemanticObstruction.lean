@@ -235,18 +235,18 @@ theorem frame_types_headless : ∀ i l, frame.locals i = some l → ∀ h, ¬ He
     cases hin with | pi _ hc _ => simp [σ0, CEnv.cell, CEnv.cells] at hc
   · simp [frame, h0, h1] at hl
 
-theorem ready_lt : ∃ u, ReadyVal world frame lt.ty ⟨.code (.sort u), []⟩ :=
-  ⟨_, .inst (ps := []) (sc := 0) .nil (.vSortFull fun _ _ _ => rfl)
+theorem ready_lt : ∃ u, ReadyVal world frame lt.ty ⟨.code (.sort u) .atom, []⟩ :=
+  ⟨_, .inst (ps := []) (sc := 0) (w := 0) .nil (.vSortFull fun _ _ _ => rfl) (.atom fun h => h)
     (.same fun _ h => by simp [instLevels] at h)⟩
 
-theorem ready_lT : ∃ u, ReadyVal world frame lT.ty ⟨.code (.sort u), []⟩ := by
+theorem ready_lT : ∃ u, ReadyVal world frame lT.ty ⟨.code (.sort u) .atom, []⟩ := by
   have hl : world.level 1#u32 = some fun _ => 1 := by simp [world]
   have hfr : (σ0 : CEnv).Fresh 0 := by simp [σ0, CEnv.Fresh, CEnv.FreshCells]
   have hdf : (lt.code 0).Fresh 0 := by
     simp [lt, LocalCode.code, CVal.Fresh, CHead.Fresh, CElim.FreshAll]
   exact ⟨_, .inst (ps := []) (sc := 0) .nil
     (.vPiFull (.inferFree node2 rfl (.vNeutral .headLoc .spineNil)) .whnfRefl (.domPi (.free node2 rfl))
-      hfr hdf (.inferSort node1 hl (fun _ _ _ _ => rfl) rfl) .whnfRefl)
+      hfr hdf (.inferSort node1 hl (fun _ _ _ _ => rfl) rfl) .whnfRefl) (w := 0) (.atom fun h => h)
     (.same fun _ h => by simp [instLevels] at h)⟩
 
 theorem graded_lT : ValGraded world (reading (V := V)) frame val lT.ty := by

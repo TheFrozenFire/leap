@@ -10,7 +10,7 @@ namespace Kernel.Proof.Nbe
 
 The statements of `SemanticSpec.lean` that relate denotations of arbitrary
 codes are restated over certified interpretations (`Interp` through a
-certificate fitting the code, `CertFits`): a raw denotation of a λ type is
+certificate fitting the code, `ViewCert.OK`): a raw denotation of a λ type is
 one of the realizations its body admits, and its witnesses are not recorded.
 For codes that are not λ types the atom certificate is the denotation, so
 the restated statements give the raw ones there (`ConvSound.denotes`).
@@ -27,7 +27,7 @@ leaves the kernel identifies mean equally through their certificates unless
 one of them is the proof point. -/
 def ConvSound (W : World) (R : Reading V) : Prop :=
   ∀ Δ θ a b κa κb wa wb x y, SemWorld W R → FrameSat W R Δ θ → LeafSat W R Δ θ a → LeafSat W R Δ θ b →
-    ValGraded W R Δ θ a → ValGraded W R Δ θ b → CertFits W Δ κa a wa → CertFits W Δ κb b wb →
+    ValGraded W R Δ θ a → ValGraded W R Δ θ b → ViewCert.OK W Δ κa a wa → ViewCert.OK W Δ κb b wb →
     Interp W R Δ κa θ a x → Interp W R Δ κb θ b y → ConvD W Δ a b → x ≠ pt → y ≠ pt → x = y
 
 /-- **Conversion of codes that are not λ types** relates their denotations. -/
@@ -36,7 +36,7 @@ theorem ConvSound.denotes {W : World} {R : Reading V} (h : ConvSound W R) {Δ θ
     (hga : ValGraded W R Δ θ a) (hgb : ValGraded W R Δ θ b) (ha : ¬ a.IsLamType) (hb : ¬ b.IsLamType)
     (hx : ValDenotes W R Δ θ a x) (hy : ValDenotes W R Δ θ b y) (hc : ConvD W Δ a b) (hxpt : x ≠ pt)
     (hypt : y ≠ pt) : x = y :=
-  h Δ θ a b .atom .atom 0 0 x y hSW hFS hla hlb hga hgb (Or.inr ⟨rfl, ha, rfl⟩) (Or.inr ⟨rfl, hb, rfl⟩)
+  h Δ θ a b .atom .atom 0 0 x y hSW hFS hla hlb hga hgb (.atom ha) (.atom hb)
     (Interp.atom_iff.mpr hx) (Interp.atom_iff.mpr hy) hc hxpt hypt
 
 /-- **The fundamental theorem**, proved by one structural induction: evaluation,
