@@ -42,6 +42,9 @@ impl TokenTable {
         self.nodes[n].end = true;
     }
     /// Remove a token: the trie is rebuilt, as removals are rare (scoped and local syntax going out of scope).
+    pub fn contains(&self, tk: &str) -> bool {
+        self.set.contains(tk)
+    }
     pub fn remove(&mut self, tk: &str) {
         if !self.set.remove(tk) {
             return;

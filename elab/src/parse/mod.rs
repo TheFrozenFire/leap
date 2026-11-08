@@ -4,6 +4,11 @@
 //! elaborator consumes, the same trees stock Lean's parser makes.
 pub mod chars;
 pub mod diff;
+pub mod engine;
+pub mod eval;
 pub mod lex;
+pub mod module;
+pub mod parsers;
 pub mod state;
+pub mod stx;
 pub mod tokens;

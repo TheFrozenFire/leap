@@ -1,65 +1,177 @@
-//! The parse diff against stock Lean's syntax trees (`bench/file-build/parse.sh`): for each file, each command's
-//! leaves (atoms, identifiers and literals, with their source information) against what leap's parser makes.
-use super::lex::{Kind, Lexer, Tok};
-use super::state::{Export, header_imports, header_tokens, name_of};
-use serde_json::Value;
-
-/// A leaf of a stock tree: its kind, and `start..stop` with whitespace to `trail`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Leaf {
-    kind: Kind,
-    start: usize,
-    stop: usize,
-    trail: usize,
-}
+//! The parse diff against stock Lean's syntax trees (`bench/file-build/parse.sh`): each file parsed by leap's
+//! parser, header and commands, against stock's trees with their source information, and the builtin parsing
+//! tables leap rebuilds against stock's.
+use super::engine::Behavior;
+use super::eval::{NsScope, Rt};
+use super::module::File;
+use super::parsers::{Parsers, Src, add_parser, remove_parser};
+use super::state::{Export, header_imports, name_in};
+use super::stx::{Info, Stx};
+use crate::name::{Name, Names, Part};
+use rustc_hash::{FxHashMap, FxHashSet};
+use serde_json::{Value, json};
+use std::rc::Rc;
 
 /// One JSON line: syntax trees nest deeper than serde_json's default limit.
-fn json(line: &str) -> Value {
+fn parse_json(line: &str) -> Value {
     use serde::Deserialize;
     let mut de = serde_json::Deserializer::from_str(line);
     de.disable_recursion_limit();
     Value::deserialize(&mut de).expect("stock line")
 }
 
-fn lit_kind(k: &str) -> Option<Kind> {
-    Some(match k {
-        "num" | "fieldIdx" => Kind::Num,
-        "scientific" => Kind::Scientific,
-        "str" => Kind::Str,
-        "char" => Kind::Char,
-        "name" => Kind::Name,
-        _ => return None,
-    })
+fn name_json(names: &Names, n: Name) -> Value {
+    Value::Array(names.parts(n).into_iter().map(|p| match p {
+        Part::Str(s) => json!(names.sym_str(s)),
+        Part::Num(k) => json!(k),
+    }).collect())
 }
 
-fn info(v: &Value) -> Option<(usize, usize, usize)> {
-    let a = v.as_array()?;
-    if a.first()?.as_str()? != "o" {
-        return None;
+fn info_json(i: Info) -> Value {
+    match i {
+        Info::None => Value::Null,
+        Info::Orig { lead, pos, trail, end } => json!(["o", lead, pos, trail, end]),
+        Info::Synth { pos, end, canonical } => json!(["s", pos, end, canonical]),
     }
-    let n = |i: usize| a[i].as_u64().unwrap() as usize;
-    Some((n(2), n(4), n(3)))
 }
 
-fn leaves(v: &Value, lit: Option<Kind>, out: &mut Vec<Leaf>) {
-    if v.get("a").is_some() {
-        // The end of input is an empty atom.
-        if let Some((start, stop, trail)) = info(&v["s"])
-            && stop > start
-        {
-            out.push(Leaf { kind: lit.unwrap_or(Kind::Atom), start, stop, trail });
+/// A tree as `ParseDump.lean` writes it.
+pub fn stx_json(names: &Names, s: &Stx) -> Value {
+    match s {
+        Stx::Missing => Value::Null,
+        Stx::Atom(i, v) => json!({"a": &**v, "s": info_json(*i)}),
+        Stx::Ident(i, _, v) => json!({"i": name_json(names, *v), "s": info_json(*i), "p": []}),
+        Stx::Node(i, k, a) => {
+            let mut m = serde_json::Map::new();
+            m.insert("k".into(), name_json(names, *k));
+            m.insert("c".into(), Value::Array(a.iter().map(|x| stx_json(names, x)).collect()));
+            if *i != Info::None {
+                m.insert("s".into(), info_json(*i));
+            }
+            Value::Object(m)
         }
-    } else if v.get("i").is_some() {
-        if let Some((start, stop, trail)) = info(&v["s"])
-            && stop > start
-        {
-            out.push(Leaf { kind: Kind::Ident, start, stop, trail });
+    }
+}
+
+fn kind_str(v: &Value) -> String {
+    if v.is_null() {
+        return "missing".into();
+    }
+    if let Some(a) = v.get("a") {
+        return format!("atom {a}");
+    }
+    if v.get("i").is_some() {
+        return "ident".into();
+    }
+    v["k"].as_array().map_or("?".into(), |a| a.iter().map(|p| p.as_str().map_or_else(|| p.to_string(), str::to_string)).collect::<Vec<_>>().join("."))
+}
+
+/// Where two trees first differ: the path of kinds to it, and what differs.
+fn first_diff(ours: &Value, stock: &Value, path: &mut Vec<String>) -> String {
+    let (ko, ks) = (kind_str(ours), kind_str(stock));
+    if ko != ks {
+        return format!("{ko} for {ks}");
+    }
+    if ours.get("s") != stock.get("s") {
+        return format!("info of {ko}");
+    }
+    if ours.get("i").is_some() {
+        return "identifier value".into();
+    }
+    let (co, cs) = (ours["c"].as_array(), stock["c"].as_array());
+    if let (Some(co), Some(cs)) = (co, cs) {
+        path.push(ko.clone());
+        for (a, b) in co.iter().zip(cs) {
+            if a != b {
+                return first_diff(a, b, path);
+            }
         }
-    } else if let Some(c) = v.get("c").and_then(Value::as_array) {
-        let k = name_of(&v["k"]);
-        let lk = lit_kind(&k);
-        for x in c {
-            leaves(x, lk, out);
+        return format!("{} children for {} in {ko}", co.len(), cs.len());
+    }
+    "?".into()
+}
+
+/// The end of stock's command: the trailing whitespace end of its last token.
+fn stock_end(v: &Value) -> Option<u64> {
+    if let Some(s) = v.get("s").and_then(Value::as_array)
+        && s.first().and_then(Value::as_str) == Some("o")
+        && (v.get("a").is_some() || v.get("i").is_some())
+    {
+        return s[3].as_u64();
+    }
+    v.get("c")?.as_array()?.iter().rev().find_map(stock_end)
+}
+
+/// The namespace scope as the file's own `namespace`, `section`, `end` and `open` commands make it (what the
+/// elaborator's scope tracks).
+struct NsTrack<'a> {
+    cur: Name,
+    opened: Vec<Name>,
+    stack: Vec<(Name, Vec<Name>)>,
+    namespaces: &'a FxHashSet<Name>,
+}
+
+impl NsScope for NsTrack<'_> {
+    fn current(&self) -> Name {
+        self.cur
+    }
+    fn opened(&self) -> Vec<Name> {
+        self.opened.clone()
+    }
+    fn is_namespace(&self, n: Name) -> bool {
+        self.namespaces.contains(&n)
+    }
+}
+
+impl NsTrack<'_> {
+    fn update(&mut self, names: &mut Names, stx: &Stx) {
+        let Some(k) = stx.node_kind() else { return };
+        let ident = |s: &Stx| if let Stx::Ident(_, _, n) = s { Some(*n) } else { None };
+        match names.display(k).as_str() {
+            "Lean.Parser.Command.namespace" => {
+                self.stack.push((self.cur, self.opened.clone()));
+                if let Some(n) = stx.args().get(1).and_then(ident) {
+                    self.cur = names.append(self.cur, n);
+                }
+            }
+            "Lean.Parser.Command.section" | "Lean.Parser.Command.noncomputableSection" => self.stack.push((self.cur, self.opened.clone())),
+            "Lean.Parser.Command.end" => {
+                if let Some((c, o)) = self.stack.pop() {
+                    self.cur = c;
+                    self.opened = o;
+                }
+            }
+            "Lean.Parser.Command.open" => {
+                let decl = stx.args().get(1).cloned().unwrap_or(Stx::Missing);
+                if decl.node_kind().map(|k| names.display(k)).as_deref() == Some("Lean.Parser.Command.openSimple") {
+                    for id in decl.args().first().map(|a| a.args().to_vec()).unwrap_or_default() {
+                        let Some(id) = ident(&id) else { continue };
+                        let mut found = Vec::new();
+                        let mut cur = self.cur;
+                        loop {
+                            let n = names.append(cur, id);
+                            if self.namespaces.contains(&n) {
+                                found.push(n);
+                                break;
+                            }
+                            if cur.is_anon() {
+                                break;
+                            }
+                            cur = names.prefix(cur);
+                        }
+                        for o in self.opened.clone() {
+                            let n = names.append(o, id);
+                            if self.namespaces.contains(&n) {
+                                found.push(n);
+                            }
+                        }
+                        for n in found {
+                            self.opened.insert(0, n);
+                        }
+                    }
+                }
+            }
+            _ => {}
         }
     }
 }
@@ -70,160 +182,256 @@ pub struct Stats {
     pub files_ok: usize,
     pub commands: usize,
     pub commands_ok: usize,
-    pub leaves: usize,
-    pub leaves_ok: usize,
     pub stock_instr: u64,
     pub ours_instr: u64,
+    pub scope_instr: u64,
     pub bytes: u64,
     /// Errors stock's elaboration of the files reported (none expected).
     pub stock_errors: usize,
     /// Files whose source changed since stock's parse, left out.
     pub changed: usize,
-    /// The first mismatch of some failing commands: file, command, ours, stock, source excerpt.
     pub samples: Vec<String>,
-    pub reasons: rustc_hash::FxHashMap<String, usize>,
+    pub reasons: FxHashMap<String, usize>,
+    pub unsupported: FxHashMap<String, u32>,
 }
 
-/// Lex one command from `start` until past `end`, the doc comment bodies included.
-fn lex_command(lx: &Lexer, start: usize, end: usize) -> Vec<Result<Tok, String>> {
-    let mut out = Vec::new();
-    let mut i = start;
-    let mut doc = false;
-    let mut field = false;
-    while i < end {
-        // A numeral right after `.` is a field index, as the projection parser reads it.
-        let r = if doc {
-            lx.comment_body(i)
-        } else if field && lx.src[i..].starts_with(|c: char| c.is_ascii_digit()) {
-            lx.field_idx(i)
-        } else {
-            lx.token(i)
-        };
-        match r {
-            Ok(t) => {
-                let text = &lx.src[t.start..t.stop];
-                doc = t.kind == Kind::Atom && matches!(text, "/--" | "/-!");
-                field = t.kind == Kind::Atom && text == "." && t.trail == t.stop;
-                i = t.trail.max(t.stop);
-                out.push(Ok(t));
+/// Apply the change stock's command made to the parser state (measurement scaffolding only).
+fn apply_stock_state(ps: &mut Parsers, src: &mut Src, scope: &mut super::engine::Scope, s: &Value) {
+    for t in s["tokAdd"].as_array().into_iter().flatten() {
+        scope.tokens.insert(t.as_str().unwrap());
+    }
+    for t in s["tokDel"].as_array().into_iter().flatten() {
+        scope.tokens.remove(t.as_str().unwrap());
+    }
+    for c in s["cats"].as_array().into_iter().flatten() {
+        let cat = name_in(src.names, &c["cat"]);
+        if c.get("gone").is_some() {
+            scope.cats.remove(&cat);
+            continue;
+        }
+        if !scope.cats.contains_key(&cat) {
+            let entry = json!({"category": c["cat"], "decl": c["decl"], "behavior": c["behavior"]});
+            if let Err(e) = ps.add_entry(src, scope, &entry) {
+                ps.failures.push((cat, e));
             }
-            Err(e) => {
-                out.push(Err(format!("{} at {}", e.msg, e.pos)));
-                break;
+        }
+        for d in c["del"].as_array().into_iter().flatten() {
+            let decl = name_in(src.names, d);
+            remove_parser(scope, cat, decl);
+        }
+        for a in c["add"].as_array().into_iter().flatten() {
+            let decl = name_in(src.names, &a[0]);
+            let prio = a[2].as_u64().unwrap() as u32;
+            match ps.parser_of_decl(src, scope, decl) {
+                Ok((leading, p)) => {
+                    if let Err(e) = add_parser(&mut ps.g, scope, cat, decl, leading, p, prio) {
+                        ps.failures.push((decl, e));
+                    }
+                }
+                Err(e) => ps.failures.push((decl, e)),
             }
         }
     }
-    out
 }
 
-/// Diff one file: `stock` is its `ParseDump.lean` output, `src` its source. With `scaffold`, the tokens stock's
-/// commands add and remove are applied after each command (measurement scaffolding only).
-pub fn diff_file(export: &Export, src: &str, stock: &str, scaffold: bool, name: &str, st: &mut Stats) {
-    let mut table = export.token_table(&header_imports(src));
-    let header = header_tokens();
+/// Diff one file: `stock` is its `ParseDump.lean` output, `src` its source. With `scaffold`, the parser state
+/// changes stock's commands make are applied after each command (measurement scaffolding only).
+#[allow(clippy::too_many_arguments)]
+pub fn diff_file(ps: &mut Parsers, srcenv: &mut Src, namespaces: &FxHashSet<Name>, export: &Export, src: &str, stock: &str, scaffold: bool, name: &str, st: &mut Stats) {
+    let i0 = crate::instr::count();
+    let mut scope = ps.scope(srcenv, export, &header_imports(src));
+    st.scope_instr += crate::instr::count() - i0;
+    let mut scope = Rc::new(scope);
+    let mut ns = NsTrack { cur: Name::ANON, opened: Vec::new(), stack: Vec::new(), namespaces };
+    let mut file = File::new(src);
+    let text: Rc<str> = src.into();
     let mut ok = true;
     for (idx, line) in stock.lines().enumerate() {
-        let v = json(line);
+        let v = parse_json(line);
         if let Some(n) = v.get("errors").and_then(Value::as_u64) {
             st.stock_errors += n as usize;
             continue;
         }
-        let stx = if idx == 0 { &v["header"] } else { &v["stx"] };
         st.stock_instr += v["instr"].as_u64().unwrap_or(0);
-        if idx == 0 {
+        let want = if idx == 0 {
             st.bytes += v["bytes"].as_u64().unwrap_or(0);
-        }
-        let mut want = Vec::new();
-        leaves(stx, None, &mut want);
-        if !want.is_empty() {
-            st.commands += 1;
-            st.leaves += want.len();
-            let lx = Lexer::new(src, if idx == 0 { &header } else { &table });
-            let end = want.last().unwrap().stop;
-            let i0 = crate::instr::count();
-            let got = lex_command(&lx, want[0].start, end);
-            st.ours_instr += crate::instr::count() - i0;
-            let mut good = 0;
-            let mut first_bad = None;
-            for (k, w) in want.iter().enumerate() {
-                match got.get(k) {
-                    Some(Ok(t)) if t.kind == w.kind && t.start == w.start && t.stop == w.stop && t.trail == w.trail => good += 1,
-                    g => {
-                        if first_bad.is_none() {
-                            first_bad = Some((k, g.cloned()));
-                        }
-                    }
-                }
+            &v["header"]
+        } else {
+            &v["stx"]
+        };
+        let i0 = crate::instr::count();
+        let got = {
+            let mut rt = Rt::new(srcenv.names, srcenv.ex, srcenv.env, &ps.k, text.clone(), &ns);
+            if idx == 0 { file.header(ps, &mut rt) } else { file.command(ps, &mut rt, &scope) }
+        };
+        ns.update(srcenv.names, &got);
+        st.ours_instr += crate::instr::count() - i0;
+        let got = stx_json(srcenv.names, &got);
+        st.commands += 1;
+        if got == *want {
+            st.commands_ok += 1;
+        } else {
+            ok = false;
+            let mut path = Vec::new();
+            let reason = first_diff(&got, want, &mut path);
+            let wanted = std::env::var("LEAP_PARSE_DIFF_REASON").map_or(true, |r| reason.contains(r.as_str()));
+            if wanted && st.samples.len() < 40 {
+                let at = stock_start(want).unwrap_or(0) as usize;
+                let excerpt: String = src.get(at..).unwrap_or("").chars().take(60).collect::<String>().replace('\n', "⏎");
+                st.samples.push(format!("{name} command {idx}: {reason} (in {}) at «{excerpt}»", path.join(" > ")));
             }
-            st.leaves_ok += good;
-            if let Some((k, g)) = first_bad {
-                ok = false;
-                let w = want[k];
-                let reason = match &g {
-                    None => "ours shorter".to_string(),
-                    Some(Err(e)) => format!("lex error: {}", e.split(" at ").next().unwrap()),
-                    Some(Ok(t)) if t.start != w.start => "start".into(),
-                    Some(Ok(t)) if t.kind != w.kind => format!("kind {:?} for stock {:?}", t.kind, w.kind),
-                    Some(Ok(t)) if t.stop != w.stop => "stop".into(),
-                    Some(Ok(_)) => "trailing whitespace".into(),
-                };
-                let wanted = std::env::var("LEAP_PARSE_DIFF_REASON").map_or(true, |r| reason.contains(r.as_str()));
-                *st.reasons.entry(reason).or_default() += 1;
-                if wanted && st.samples.len() < 40 {
-                    let excerpt: String = src[w.start..].chars().take(40).collect::<String>().replace('\n', "⏎");
-                    st.samples.push(format!("{name} command {idx}: ours {g:?}, stock {w:?} at «{excerpt}»"));
-                }
-            } else {
-                st.commands_ok += 1;
+            *st.reasons.entry(reason).or_default() += 1;
+            // Go on from where stock's command ends.
+            if let Some(e) = stock_end(want) {
+                file.pos = e as u32;
             }
         }
         if scaffold && let Some(s) = v.get("state") {
-            for t in s["tokAdd"].as_array().into_iter().flatten() {
-                table.insert(t.as_str().unwrap());
-            }
-            for t in s["tokDel"].as_array().into_iter().flatten() {
-                table.remove(t.as_str().unwrap());
-            }
+            apply_stock_state(ps, srcenv, Rc::make_mut(&mut scope), s);
         }
+    }
+    for (n, k) in std::mem::take(&mut file.unsupported) {
+        *st.unsupported.entry(srcenv.names.display(n)).or_default() += k;
     }
     st.files += 1;
     st.files_ok += ok as usize;
 }
 
-/// `parse-diff STOCK P=ROOT... [--stock-state-scaffold]`: the diff over every file of the projects, STOCK being
-/// `parse.sh`'s output directory and ROOT each project's source directory.
+fn stock_start(v: &Value) -> Option<u64> {
+    if let Some(s) = v.get("s").and_then(Value::as_array)
+        && s.first().and_then(Value::as_str) == Some("o")
+    {
+        return s[2].as_u64();
+    }
+    v.get("c")?.as_array()?.iter().find_map(stock_start)
+}
+
+/// Compare the rebuilt builtin tables with stock's: the mismatching entries.
+fn check_builtin(ps: &Parsers, names: &mut Names, export: &Export) -> Vec<String> {
+    let mut out = Vec::new();
+    let b = &export.builtin;
+    for c in b["categories"].as_array().unwrap() {
+        let cat = name_in(names, &c["cat"]);
+        let Some(ours) = ps.builtin.cats.get(&cat) else {
+            out.push(format!("category {} missing", names.display(cat)));
+            continue;
+        };
+        let behavior = match c["behavior"].as_str() {
+            Some("default") => Behavior::Default,
+            Some("symbol") => Behavior::Symbol,
+            _ => Behavior::Both,
+        };
+        if behavior != ours.behavior {
+            out.push(format!("category {} behavior", names.display(cat)));
+        }
+        let decl_of: FxHashMap<u32, Name> = ours.decls.iter().map(|(d, p)| (*p, *d)).collect();
+        let t = &c["tables"];
+        let check = |names: &mut Names, out: &mut Vec<String>, what: String, stock: &Value, ours: &[(u32, u32)]| {
+            let stock = stock.as_array().unwrap();
+            if stock.len() != ours.len() {
+                out.push(format!("{what}: {} entries for {}", ours.len(), stock.len()));
+                return;
+            }
+            for (i, (s, o)) in stock.iter().zip(ours).enumerate() {
+                let kinds: Vec<Name> = s[0].as_array().unwrap().iter().map(|k| name_in(names, k)).collect();
+                let d = decl_of.get(&o.0).copied().unwrap_or(Name::ANON);
+                if !kinds.contains(&d) || s[1].as_u64() != Some(o.1 as u64) {
+                    out.push(format!("{what} #{i}: {} prio {} for {:?} prio {}", names.display(d), o.1, kinds.iter().map(|k| names.display(*k)).collect::<Vec<_>>(), s[1]));
+                }
+            }
+        };
+        let cname = names.display(cat);
+        for (key, table) in [("leadingTable", &ours.tables.leading_table), ("trailingTable", &ours.tables.trailing_table)] {
+            let stock = t[key].as_array().unwrap();
+            if stock.len() != table.len() {
+                out.push(format!("{cname} {key}: {} tokens for {}", table.len(), stock.len()));
+            }
+            for e in stock {
+                let tk = e[0].as_array().unwrap().iter().map(|p| p.as_str().unwrap()).collect::<Vec<_>>().join(".");
+                let o = table.get(tk.as_str()).cloned().unwrap_or_default();
+                check(names, &mut out, format!("{cname} {key}[{tk}]"), &e[1], &o);
+            }
+        }
+        check(names, &mut out, format!("{cname} leadingParsers"), &t["leadingParsers"], &ours.tables.leading_parsers);
+        check(names, &mut out, format!("{cname} trailingParsers"), &t["trailingParsers"], &ours.tables.trailing_parsers);
+    }
+    for tk in &export.builtin_tokens {
+        if !ps.builtin.tokens.contains(tk) {
+            out.push(format!("builtin token {tk:?} missing"));
+        }
+    }
+    out
+}
+
+/// `parse-diff STOCK P=ROOT=ENV... [--stock-state-scaffold]`: the diff over every file of the projects, STOCK
+/// being `parse.sh`'s output directory, ROOT each project's source directory and ENV its environment snapshot.
 pub fn main(args: &[String]) {
     let stock_dir = &args[0];
     let scaffold = args.iter().any(|a| a == "--stock-state-scaffold");
+    let only = std::env::var("LEAP_PARSE_DIFF_ONLY").ok();
     for a in &args[1..] {
-        let Some((p, root)) = a.split_once('=') else { continue };
+        let mut it = a.splitn(3, '=');
+        let (Some(p), Some(root), Some(snap)) = (it.next(), it.next(), it.next()) else { continue };
         let dir = format!("{stock_dir}/{p}");
         let export = Export::load(&format!("{dir}/export.jsonl"));
+        let (mut store, env, stamp) = crate::env::load(std::path::Path::new(snap));
+        let namespaces = crate::info::Info::read(std::path::Path::new(snap), stamp).namespaces;
+        let mut srcenv = Src { names: &mut store.names, ex: &store.ex, env: &env };
+        let i0 = crate::instr::count();
+        let mut ps = Parsers::new(&mut srcenv, &export);
+        let build = crate::instr::count() - i0;
+        let mism = check_builtin(&ps, srcenv.names, &export);
+        println!("== {p}: builtin state rebuilt in {:.1} M instructions, {} table mismatches", build as f64 / 1e6, mism.len());
+        for m in mism.iter().take(20) {
+            println!("   {m}");
+        }
         let mut st = Stats::default();
         let mut files = Vec::new();
         collect(std::path::Path::new(&dir), &mut files);
         files.sort();
         for f in files {
             let rel = f.strip_prefix(&dir).unwrap().trim_start_matches('/');
+            if only.as_ref().is_some_and(|o| !rel.contains(o.as_str())) {
+                continue;
+            }
             let src_path = format!("{root}/{}.lean", rel.trim_end_matches(".jsonl"));
             let (Ok(src), Ok(stock)) = (std::fs::read_to_string(&src_path), std::fs::read_to_string(&f)) else { continue };
             // A source that changed since stock's parse cannot be compared.
-            let bytes = stock.lines().next().map(json).and_then(|v| v["bytes"].as_u64());
+            let bytes = stock.lines().next().map(parse_json).and_then(|v| v["bytes"].as_u64());
             if bytes != Some(src.len() as u64) {
                 st.changed += 1;
                 continue;
             }
-            diff_file(&export, &src, &stock, scaffold, rel, &mut st);
+            diff_file(&mut ps, &mut srcenv, &namespaces, &export, &src, &stock, scaffold, rel, &mut st);
         }
-        println!("== {p}: files {}/{}, commands {}/{}, leaves {}/{} ({:.2}%); lexing {:.1} M instructions, stock parse {:.1} M, {:.1} MB; stock elaboration errors {}; {} files changed since, left out",
-            st.files_ok, st.files, st.commands_ok, st.commands, st.leaves_ok, st.leaves, 100.0 * st.leaves_ok as f64 / st.leaves.max(1) as f64,
-            st.ours_instr as f64 / 1e6, st.stock_instr as f64 / 1e6, st.bytes as f64 / 1e6, st.stock_errors, st.changed);
+        println!("   files {}/{}, commands {}/{} ({:.2}%); parsing {:.1} M instructions, stock parse {:.1} M, scopes {:.1} M, {:.1} MB; stock elaboration errors {}; {} files changed since, left out",
+            st.files_ok, st.files, st.commands_ok, st.commands, 100.0 * st.commands_ok as f64 / st.commands.max(1) as f64,
+            st.ours_instr as f64 / 1e6, st.stock_instr as f64 / 1e6, st.scope_instr as f64 / 1e6, st.bytes as f64 / 1e6, st.stock_errors, st.changed);
+        let mut fs: FxHashMap<String, usize> = FxHashMap::default();
+        for (n, e) in &ps.failures {
+            if std::env::var("LEAP_PARSE_DIFF_FAILURES").is_ok() {
+                println!("   failure {}: {e}", srcenv.names.display(*n));
+            }
+            let e = e.split(": ").last().unwrap_or(e);
+            *fs.entry(e.to_string()).or_default() += 1;
+        }
+        println!("   {} parser declarations not read:", ps.failures.len());
+        let mut fs: Vec<_> = fs.into_iter().collect();
+        fs.sort_by(|a, b| b.1.cmp(&a.1));
+        for (f, n) in fs.iter().take(25) {
+            println!("   {n:6} {f}");
+        }
+        let mut us: Vec<_> = st.unsupported.iter().collect();
+        us.sort_by(|a, b| b.1.cmp(a.1));
+        for (u, n) in us.iter().take(10) {
+            println!("   ran unsupported {u}: {n}");
+        }
         let mut rs: Vec<_> = st.reasons.iter().collect();
         rs.sort_by(|a, b| b.1.cmp(a.1));
-        for (r, n) in rs.iter().take(12) {
+        for (r, n) in rs.iter().take(20) {
             println!("   {n:6} {r}");
         }
-        for s in st.samples.iter().take(15) {
+        for s in st.samples.iter().take(20) {
             println!("   {s}");
         }
     }

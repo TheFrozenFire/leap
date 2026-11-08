@@ -1,0 +1,1051 @@
+//! Parsers from their definitions: a lazy evaluator of Lean terms that reduces a parser definition of the
+//! environment (beta, delta, iota on constructors, projections, literals) until it reaches Lean's parser
+//! combinators, which become nodes of the engine's [`Graph`]. Any parser built by composing combinators is
+//! read this way; a parser with its own `ParserFn` that is not one of the combinators becomes
+//! [`P::Unsupported`].
+use super::engine::{Antiquot, Arg, First, Graph, Interp, Kinds, P, PInfo, Pid};
+use super::stx::{Info, Stx};
+use crate::env::{Env, Kind};
+use crate::expr::{E, Expr, Exprs};
+use crate::name::{Name, Names, Part};
+use rustc_hash::FxHashMap;
+use std::cell::RefCell;
+use std::rc::Rc;
+
+pub type Th = Rc<RefCell<Thunk>>;
+
+pub enum Thunk {
+    Val(V),
+    Lazy(Rc<Vec<Th>>, Expr),
+    Busy,
+}
+
+#[derive(Clone)]
+pub enum V {
+    Nat(u64),
+    Str(Rc<str>),
+    Name(Name),
+    P(Pid),
+    /// A `ParserFn` combinator applied to its arguments: the parser whose `fn` it is.
+    Fn(Pid),
+    /// The `info` of a parser.
+    PInfo(Pid),
+    /// A syntax tree, as the `Syntax` value it is.
+    Stx(Stx),
+    Clo(Rc<Vec<Th>>, Expr),
+    /// A constructor, recursor or primitive applied to (some of) its arguments.
+    App(Head, Rc<Vec<Th>>),
+    /// A type, proof or instance argument nothing inspects.
+    Erased,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Head {
+    Ctor(Name),
+    Rec(Name),
+    Prim(Prim, u8),
+}
+
+/// The primitives: Lean's parser combinators (`P...`), the `ParserFn`s parsers are made of (`F...`), and the
+/// operations on data whose definitions are implemented natively in Lean too.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Prim {
+    AndThen,
+    OrElse,
+    Node,
+    TrailingNodeAux,
+    Error,
+    ErrorAtSavedPos,
+    CheckPrec,
+    CheckLhsPrec,
+    SetLhsPrec,
+    IncQuotDepth,
+    DecQuotDepth,
+    SuppressInsideQuot,
+    Atomic,
+    Recover,
+    OptionalNoAntiquot,
+    Lookahead,
+    NotFollowedBy,
+    ManyNoAntiquot,
+    Many1NoAntiquot,
+    Many1Unbox,
+    SepByNoAntiquot,
+    SepBy1NoAntiquot,
+    SymbolNoAntiquot,
+    NonReservedSymbolNoAntiquot,
+    UnicodeSymbolNoAntiquot,
+    TokenWithAntiquot,
+    NumLit,
+    ScientificLit,
+    StrLit,
+    CharLit,
+    NameLit,
+    HexnumNoAntiquot,
+    IdentNoAntiquot,
+    RawIdentNoAntiquot,
+    IdentEq,
+    HygieneInfoNoAntiquot,
+    CheckWsBefore,
+    CheckNoWsBefore,
+    CheckLinebreakBefore,
+    CheckColEq,
+    CheckColGe,
+    CheckColGt,
+    CheckLineEq,
+    CheckNoImmediateColon,
+    WithPosition,
+    WithPositionAfterLinebreak,
+    WithoutPosition,
+    WithForbidden,
+    WithoutForbidden,
+    Eoi,
+    CategoryParser,
+    WithCache,
+    WithResetCache,
+    SetExpected,
+    PushNone,
+    WithAntiquot,
+    WithAntiquotAcceptLhs,
+    WithoutInfo,
+    WithAntiquotSuffixSplice,
+    Skip,
+    CommentBody,
+    /// Combinators that only change the options or debugging output, which the parse does not read: the
+    /// parser argument itself (the last).
+    Identity,
+    FieldIdxFn,
+    WithForbiddens,
+    WithOpen,
+    WithOpenDecl,
+    WithoutVerso,
+    AndThenFn,
+    TakeUntilFn,
+    TakeWhileFn,
+    ChFn,
+    RawFn,
+    FinishCommentBlock,
+    CheckStackTopFn,
+    InterpolatedStrFn,
+    IfVersoFn,
+    IfVersoModuleDocsFn,
+    CharOfNat,
+    TrimAscii,
+    SliceCopy,
+    CharDecEq,
+    NameStr,
+    NameNum,
+    NameAppend,
+    NameToString,
+    NameBeq,
+    StringAppend,
+    StringDecEq,
+    NatSucc,
+    NatAdd,
+    NatSub,
+    NatMul,
+    NatBeq,
+    NatBle,
+    NatDecEq,
+    NatDecLt,
+    NatDecLe,
+}
+
+fn prim_table(n: &mut Names) -> FxHashMap<Name, (Prim, usize)> {
+    use Prim::*;
+    let parser = [
+        ("andthen", AndThen, 2),
+        ("orelse", OrElse, 2),
+        ("node", Node, 2),
+        ("trailingNodeAux", TrailingNodeAux, 2),
+        ("error", Error, 1),
+        ("errorAtSavedPos", ErrorAtSavedPos, 2),
+        ("checkPrec", CheckPrec, 1),
+        ("checkLhsPrec", CheckLhsPrec, 1),
+        ("setLhsPrec", SetLhsPrec, 1),
+        ("incQuotDepth", IncQuotDepth, 1),
+        ("decQuotDepth", DecQuotDepth, 1),
+        ("suppressInsideQuot", SuppressInsideQuot, 1),
+        ("atomic", Atomic, 1),
+        ("recover", Recover, 2),
+        ("optionalNoAntiquot", OptionalNoAntiquot, 1),
+        ("lookahead", Lookahead, 1),
+        ("notFollowedBy", NotFollowedBy, 2),
+        ("manyNoAntiquot", ManyNoAntiquot, 1),
+        ("many1NoAntiquot", Many1NoAntiquot, 1),
+        ("many1Unbox", Many1Unbox, 1),
+        ("sepByNoAntiquot", SepByNoAntiquot, 3),
+        ("sepBy1NoAntiquot", SepBy1NoAntiquot, 3),
+        ("symbolNoAntiquot", SymbolNoAntiquot, 1),
+        ("nonReservedSymbolNoAntiquot", NonReservedSymbolNoAntiquot, 2),
+        ("unicodeSymbolNoAntiquot", UnicodeSymbolNoAntiquot, 3),
+        ("tokenWithAntiquot", TokenWithAntiquot, 1),
+        ("numLitNoAntiquot", NumLit, 0),
+        ("scientificLitNoAntiquot", ScientificLit, 0),
+        ("strLitNoAntiquot", StrLit, 0),
+        ("charLitNoAntiquot", CharLit, 0),
+        ("nameLitNoAntiquot", NameLit, 0),
+        ("hexnumNoAntiquot", HexnumNoAntiquot, 0),
+        ("identNoAntiquot", IdentNoAntiquot, 0),
+        ("rawIdentNoAntiquot", RawIdentNoAntiquot, 0),
+        ("identEq", IdentEq, 1),
+        ("hygieneInfoNoAntiquot", HygieneInfoNoAntiquot, 0),
+        ("checkWsBefore", CheckWsBefore, 1),
+        ("checkNoWsBefore", CheckNoWsBefore, 1),
+        ("checkLinebreakBefore", CheckLinebreakBefore, 1),
+        ("checkColEq", CheckColEq, 1),
+        ("checkColGe", CheckColGe, 1),
+        ("checkColGt", CheckColGt, 1),
+        ("checkLineEq", CheckLineEq, 1),
+        ("checkNoImmediateColon", CheckNoImmediateColon, 0),
+        ("withPosition", WithPosition, 1),
+        ("withPositionAfterLinebreak", WithPositionAfterLinebreak, 1),
+        ("withoutPosition", WithoutPosition, 1),
+        ("withForbidden", WithForbidden, 2),
+        ("withoutForbidden", WithoutForbidden, 1),
+        ("eoi", Eoi, 0),
+        ("categoryParser", CategoryParser, 2),
+        ("withCache", WithCache, 2),
+        ("withResetCache", WithResetCache, 1),
+        ("setExpected", SetExpected, 2),
+        ("pushNone", PushNone, 0),
+        ("withAntiquot", WithAntiquot, 2),
+        ("withAntiquotAcceptLhs", WithAntiquotAcceptLhs, 2),
+        ("withoutInfo", WithoutInfo, 1),
+        ("withAntiquotSuffixSplice", WithAntiquotSuffixSplice, 3),
+        ("skip", Skip, 0),
+        ("Command.commentBody", CommentBody, 0),
+        ("evalInsideQuot", Identity, 2),
+        ("dbgTraceState", Identity, 2),
+        ("withSetOption", Identity, 1),
+        ("withSetOptionValue", Identity, 1),
+        ("fieldIdxFn", FieldIdxFn, 0),
+        ("withForbiddens", WithForbiddens, 3),
+        ("withOpen", WithOpen, 1),
+        ("withOpenDecl", WithOpenDecl, 1),
+        ("andthenFn", AndThenFn, 2),
+        ("takeUntilFn", TakeUntilFn, 1),
+        ("takeWhileFn", TakeWhileFn, 1),
+        ("chFn", ChFn, 2),
+        ("rawFn", RawFn, 2),
+        ("finishCommentBlock", FinishCommentBlock, 2),
+        ("checkStackTopFn", CheckStackTopFn, 2),
+        ("interpolatedStrFn", InterpolatedStrFn, 1),
+    ];
+    let data = [
+        ("Lean.Doc.Parser.withoutVersoSyntax", WithoutVerso, 1),
+        ("Lean.Doc.Parser.ifVersoFn", IfVersoFn, 2),
+        ("Lean.Doc.Parser.ifVersoModuleDocsFn", IfVersoModuleDocsFn, 2),
+        ("Char.ofNat", CharOfNat, 1),
+        ("String.trimAscii", TrimAscii, 1),
+        ("String.Slice.copy", SliceCopy, 1),
+        ("instDecidableEqChar", CharDecEq, 2),
+        ("Lean.Name.str", NameStr, 2),
+        ("Lean.Name.num", NameNum, 2),
+        ("Lean.Name.append", NameAppend, 2),
+        ("Lean.Name.toString", NameToString, 2),
+        ("Lean.Name.beq", NameBeq, 2),
+        ("String.append", StringAppend, 2),
+        ("String.decEq", StringDecEq, 2),
+        ("Nat.succ", NatSucc, 1),
+        ("Nat.add", NatAdd, 2),
+        ("Nat.sub", NatSub, 2),
+        ("Nat.mul", NatMul, 2),
+        ("Nat.beq", NatBeq, 2),
+        ("Nat.ble", NatBle, 2),
+        ("Nat.decEq", NatDecEq, 2),
+        ("Nat.decLt", NatDecLt, 2),
+        ("Nat.decLe", NatDecLe, 2),
+    ];
+    let mut t = FxHashMap::default();
+    for (s, p, a) in parser {
+        t.insert(n.of(&format!("Lean.Parser.{s}")), (p, a));
+    }
+    for (s, p, a) in data {
+        t.insert(n.of(s), (p, a));
+    }
+    t
+}
+
+type R<T> = Result<T, String>;
+
+/// Names the evaluator itself reads.
+struct Known {
+    anon: Name,
+    parser: Name,
+    trailing_parser: Name,
+    parser_mk: Name,
+    bool_true: Name,
+    bool_false: Name,
+    is_true: Name,
+    is_false: Name,
+    nat_zero: Name,
+    nat_succ: Name,
+    list_nil: Name,
+    list_cons: Name,
+    unsafe_rec: u32,
+    antiquot: Antiquot,
+}
+
+pub struct Eval<'a> {
+    pub names: &'a mut Names,
+    pub ex: &'a Exprs,
+    pub env: &'a Env,
+    pub g: &'a mut Graph,
+    pub k: &'a Kinds,
+    prims: Rc<FxHashMap<Name, (Prim, usize)>>,
+    kn: Known,
+    consts: FxHashMap<Name, V>,
+    /// The file's text, for the substrings of syntax values.
+    pub src: Rc<str>,
+    /// The parser declarations being evaluated, innermost last.
+    stack: Vec<Name>,
+    /// The other declarations being unfolded, innermost last.
+    trail: Vec<Name>,
+    /// The parser declarations that could not be read, with the reason.
+    pub failures: Vec<(Name, String)>,
+}
+
+/// What the evaluator keeps between uses: the evaluated constants and the primitives.
+#[derive(Default)]
+pub struct Memo {
+    consts: FxHashMap<Name, V>,
+    prims: Option<Rc<FxHashMap<Name, (Prim, usize)>>>,
+}
+
+impl<'a> Eval<'a> {
+    pub fn new(names: &'a mut Names, ex: &'a Exprs, env: &'a Env, g: &'a mut Graph, k: &'a Kinds, memo: Memo) -> Eval<'a> {
+        let prims = memo.prims.clone().unwrap_or_else(|| Rc::new(prim_table(names)));
+        let kn = Known {
+            anon: names.of("Lean.Name.anonymous"),
+            parser: names.of("Lean.Parser.Parser"),
+            trailing_parser: names.of("Lean.Parser.TrailingParser"),
+            parser_mk: names.of("Lean.Parser.Parser.mk"),
+            bool_true: names.of("Bool.true"),
+            bool_false: names.of("Bool.false"),
+            is_true: names.of("Decidable.isTrue"),
+            is_false: names.of("Decidable.isFalse"),
+            nat_zero: names.of("Nat.zero"),
+            nat_succ: names.of("Nat.succ"),
+            list_nil: names.of("List.nil"),
+            list_cons: names.of("List.cons"),
+            unsafe_rec: names.sym("_unsafe_rec"),
+            antiquot: Antiquot::TakeLongest,
+        };
+        Eval { names, ex, env, g, k, prims, kn, consts: memo.consts, stack: Vec::new(), trail: Vec::new(), failures: Vec::new(), src: "".into() }
+    }
+    pub fn into_memo(self) -> Memo {
+        Memo { consts: self.consts, prims: Some(self.prims) }
+    }
+
+    fn val(v: V) -> Th {
+        Rc::new(RefCell::new(Thunk::Val(v)))
+    }
+    fn lazy(env: &Rc<Vec<Th>>, e: Expr) -> Th {
+        Rc::new(RefCell::new(Thunk::Lazy(env.clone(), e)))
+    }
+
+    fn force(&mut self, t: &Th) -> R<V> {
+        let st = std::mem::replace(&mut *t.borrow_mut(), Thunk::Busy);
+        let v = match st {
+            Thunk::Val(v) => v,
+            Thunk::Lazy(env, e) => self.eval(&env, e)?,
+            Thunk::Busy => return Err("cyclic value".into()),
+        };
+        *t.borrow_mut() = Thunk::Val(v.clone());
+        Ok(v)
+    }
+
+    pub fn eval(&mut self, env: &Rc<Vec<Th>>, e: Expr) -> R<V> {
+        match self.ex.get(e) {
+            E::BVar(i) => {
+                let t = env.get(env.len().wrapping_sub(1 + i as usize)).ok_or("loose bound variable")?.clone();
+                self.force(&t)
+            }
+            E::Const(n, _) => self.constant(n),
+            E::App(..) => {
+                let mut args = Vec::new();
+                let mut f = e;
+                while let E::App(g, a) = self.ex.get(f) {
+                    args.push(a);
+                    f = g;
+                }
+                let mut v = self.eval(env, f)?;
+                for &a in args.iter().rev() {
+                    v = self.apply(v, Self::lazy(env, a))?;
+                }
+                Ok(v)
+            }
+            E::Lam(..) => Ok(V::Clo(env.clone(), e)),
+            E::Let(_, _, val, body, _) => {
+                let mut env2 = (**env).clone();
+                env2.push(Self::lazy(env, val));
+                self.eval(&Rc::new(env2), body)
+            }
+            E::Nat(k) => Ok(V::Nat(k)),
+            E::BigNat(_) => Err("big literal".into()),
+            E::Str(i) => Ok(V::Str(self.ex.strs[i as usize].to_string().into())),
+            E::Proj(_, i, s) => {
+                let v = self.eval(env, s)?;
+                self.proj(v, i)
+            }
+            E::MData(_, b) => self.eval(env, b),
+            E::Sort(_) | E::Pi(..) => Ok(V::Erased),
+            E::FVar(_) | E::MVar(_) => Err("free variable".into()),
+        }
+    }
+
+    fn proj(&mut self, v: V, i: u32) -> R<V> {
+        match v {
+            V::App(Head::Ctor(c), args) => {
+                let np = match &self.env.get(c).ok_or("unknown constructor")?.kind {
+                    Kind::Ctor { nparams, .. } => *nparams as usize,
+                    _ => return Err(format!("projection of {}", self.names.display(c))),
+                };
+                let t = args.get(np + i as usize).ok_or("projection of a partial constructor")?.clone();
+                self.force(&t)
+            }
+            V::Erased => Ok(V::Erased),
+            V::P(p) => Ok(if i == 0 { V::PInfo(p) } else { V::Fn(p) }),
+            _ => Err("projection of a non-structure".into()),
+        }
+    }
+
+    fn constant(&mut self, n: Name) -> R<V> {
+        if let Some(v) = self.consts.get(&n) {
+            return Ok(v.clone());
+        }
+        if let Some(&(p, arity)) = self.prims.get(&n) {
+            let v = V::App(Head::Prim(p, arity as u8), Rc::new(Vec::new()));
+            return if arity == 0 { self.prim(p, Vec::new()) } else { Ok(v) };
+        }
+        if n == self.kn.anon {
+            return Ok(V::Name(Name::ANON));
+        }
+        let c = self.env.get(n).ok_or_else(|| format!("unknown constant {}", self.names.display(n)))?;
+        let v = match &c.kind {
+            Kind::Ctor { .. } => {
+                if n == self.kn.nat_zero {
+                    V::Nat(0)
+                } else {
+                    V::App(Head::Ctor(n), Rc::new(Vec::new()))
+                }
+            }
+            Kind::Rec { .. } => V::App(Head::Rec(n), Rc::new(Vec::new())),
+            Kind::Induct { .. } | Kind::Thm { .. } | Kind::Axiom | Kind::Quot(_) => V::Erased,
+            Kind::Def { value, .. } => {
+                let value = *value;
+                let is_parser = matches!(self.ex.get(c.ty), E::Const(t, _) if t == self.kn.parser || t == self.kn.trailing_parser);
+                if is_parser {
+                    return self.parser_const(n, value);
+                }
+                self.trail.push(n);
+                let v = self.eval(&Rc::new(Vec::new()), value);
+                self.trail.pop();
+                v.map_err(|e| if e.contains(" in ") { e } else { format!("{e} in {}", self.names.display(n)) })?
+            }
+            Kind::Opaque { .. } => {
+                // A `partial def`'s implementation is its `_unsafe_rec` declaration.
+                let imp = self.names.mk(n, Part::Str(self.kn.unsafe_rec));
+                match self.env.get(imp).and_then(|c| c.value()) {
+                    Some(v) => self.eval(&Rc::new(Vec::new()), v)?,
+                    None => return Err(format!("opaque {}", self.names.display(n))),
+                }
+            }
+        };
+        self.consts.insert(n, v.clone());
+        Ok(v)
+    }
+
+    /// A parser declaration: a node that refers to its definition, so that the definition may refer to it.
+    fn parser_const(&mut self, n: Name, value: Expr) -> R<V> {
+        let hole = self.g.add(P::Hole(n));
+        self.consts.insert(n, V::P(hole));
+        self.stack.push(n);
+        let r = self.eval(&Rc::new(Vec::new()), value).and_then(|v| self.to_parser(v));
+        self.stack.pop();
+        match r {
+            Ok(p) => self.g.set(hole, P::Alias(p)),
+            Err(e) => {
+                self.failures.push((n, e));
+                self.g.set(hole, P::Unsupported(n));
+            }
+        }
+        Ok(V::P(hole))
+    }
+
+    pub fn apply(&mut self, f: V, a: Th) -> R<V> {
+        match f {
+            V::Clo(env, lam) => {
+                let E::Lam(_, _, _, body) = self.ex.get(lam) else { unreachable!() };
+                let mut env2 = (*env).clone();
+                env2.push(a);
+                self.eval(&Rc::new(env2), body)
+            }
+            V::App(h, args) => {
+                let mut args = (*args).clone();
+                args.push(a);
+                match h {
+                    Head::Prim(p, arity) => {
+                        if args.len() == arity as usize { self.prim(p, args) } else { Ok(V::App(h, Rc::new(args))) }
+                    }
+                    Head::Rec(r) => self.recursor(r, args),
+                    Head::Ctor(_) => Ok(V::App(h, Rc::new(args))),
+                }
+            }
+            V::Erased => Ok(V::Erased),
+            _ => Err("application of a non-function".into()),
+        }
+    }
+
+    fn recursor(&mut self, r: Name, args: Vec<Th>) -> R<V> {
+        let Kind::Rec { nparams, nindices, nmotives, nminors, rules, .. } = &self.env.get(r).unwrap().kind else { unreachable!() };
+        let (np, nmot, nmin) = (*nparams as usize, *nmotives as usize, *nminors as usize);
+        let major = np + nmot + nmin + *nindices as usize;
+        if args.len() <= major {
+            return Ok(V::App(Head::Rec(r), Rc::new(args)));
+        }
+        let rules = rules.clone();
+        let (ctor, fields) = self.ctor_view(&args[major])?;
+        let rule = rules.iter().find(|rl| rl.ctor == ctor).ok_or("no recursor rule")?;
+        let mut v = self.eval(&Rc::new(Vec::new()), rule.rhs)?;
+        for a in args[..np + nmot + nmin].iter() {
+            v = self.apply(v, a.clone())?;
+        }
+        let nf = rule.nfields as usize;
+        for a in fields[fields.len() - nf..].iter() {
+            v = self.apply(v, a.clone())?;
+        }
+        for a in args[major + 1..].iter() {
+            v = self.apply(v, a.clone())?;
+        }
+        Ok(v)
+    }
+
+    /// A value as a constructor application.
+    fn ctor_view(&mut self, t: &Th) -> R<(Name, Vec<Th>)> {
+        match self.force(t)? {
+            V::App(Head::Ctor(c), args) => Ok((c, (*args).clone())),
+            V::Nat(0) => Ok((self.kn.nat_zero, Vec::new())),
+            V::Nat(k) => Ok((self.kn.nat_succ, vec![Self::val(V::Nat(k - 1))])),
+            V::Name(n) => {
+                if n.is_anon() {
+                    Ok((self.kn.anon, Vec::new()))
+                } else {
+                    let pre = Self::val(V::Name(self.names.prefix(n)));
+                    match self.names.part(n) {
+                        Part::Str(s) => {
+                            let s = self.names.sym_str(s).to_string();
+                            Ok((self.names.of("Lean.Name.str"), vec![pre, Self::val(V::Str(s.into()))]))
+                        }
+                        Part::Num(k) => Ok((self.names.of("Lean.Name.num"), vec![pre, Self::val(V::Nat(k))])),
+                    }
+                }
+            }
+            V::Stx(x) => Ok(self.stx_view(&x)),
+            _ => Err("match on a value that is not a constructor".into()),
+        }
+    }
+
+    /// A syntax tree as a `Syntax` constructor application.
+    fn stx_view(&mut self, x: &Stx) -> (Name, Vec<Th>) {
+        let src = self.src.clone();
+        let mut ctor = |e: &mut Self, n: &str, args: Vec<V>| -> V { V::App(Head::Ctor(e.names.of(n)), Rc::new(args.into_iter().map(Self::val).collect())) };
+        let pos = |e: &mut Self, p: u32| ctor(e, "String.Pos.Raw.mk", vec![V::Nat(p as u64)]);
+        let substr = |e: &mut Self, a: u32, b: u32| {
+            let (pa, pb) = (pos(e, a), pos(e, b));
+            ctor(e, "Substring.Raw.mk", vec![V::Str(src.clone()), pa, pb])
+        };
+        let info = |e: &mut Self, i: Info| match i {
+            Info::None => ctor(e, "Lean.SourceInfo.none", vec![]),
+            Info::Orig { lead, pos: p, trail, end } => {
+                let args = vec![substr(e, lead, p), pos(e, p), substr(e, end, trail), pos(e, end)];
+                ctor(e, "Lean.SourceInfo.original", args)
+            }
+            Info::Synth { pos: p, end, canonical } => {
+                let args = vec![pos(e, p), pos(e, end), e.of_bool(canonical)];
+                ctor(e, "Lean.SourceInfo.synthetic", args)
+            }
+        };
+        let (n, args) = match x {
+            Stx::Missing => ("Lean.Syntax.missing", vec![]),
+            Stx::Atom(i, v) => ("Lean.Syntax.atom", vec![info(self, *i), V::Str(v.clone())]),
+            Stx::Ident(i, (a, b), v) => {
+                let nil = ctor(self, "List.nil", vec![V::Erased]);
+                ("Lean.Syntax.ident", vec![info(self, *i), substr(self, *a, *b), V::Name(*v), nil])
+            }
+            Stx::Node(i, k, a) => {
+                let mut l = ctor(self, "List.nil", vec![V::Erased]);
+                for c in a.iter().rev() {
+                    l = ctor(self, "List.cons", vec![V::Erased, V::Stx(c.clone()), l]);
+                }
+                let arr = ctor(self, "Array.mk", vec![V::Erased, l]);
+                ("Lean.Syntax.node", vec![info(self, *i), V::Name(*k), arr])
+            }
+        };
+        (self.names.of(n), args.into_iter().map(Self::val).collect())
+    }
+
+    pub fn nat(&mut self, t: &Th) -> R<u64> {
+        match self.force(t)? {
+            V::Nat(k) => Ok(k),
+            v => Err(format!("expected a natural number, got {}", self.show(&v))),
+        }
+    }
+    pub fn str(&mut self, t: &Th) -> R<Rc<str>> {
+        match self.force(t)? {
+            V::Str(s) => Ok(s),
+            v => Err(format!("expected a string, got {} (under {:?})", self.show(&v), self.trail.iter().rev().take(4).map(|n| self.names.display(*n)).collect::<Vec<_>>())),
+        }
+    }
+    pub fn name(&mut self, t: &Th) -> R<Name> {
+        match self.force(t)? {
+            V::Name(n) => Ok(n),
+            v => Err(format!("expected a name, got {}", self.show(&v))),
+        }
+    }
+    pub fn bool(&mut self, t: &Th) -> R<bool> {
+        match self.force(t)? {
+            V::App(Head::Ctor(c), _) if c == self.kn.bool_true => Ok(true),
+            V::App(Head::Ctor(c), _) if c == self.kn.bool_false => Ok(false),
+            _ => Err("expected a boolean".into()),
+        }
+    }
+    fn list(&mut self, t: &Th) -> R<Vec<Th>> {
+        let mut out = Vec::new();
+        let mut t = t.clone();
+        loop {
+            match self.force(&t)? {
+                V::App(Head::Ctor(c), args) if c == self.kn.list_nil && args.len() == 1 => return Ok(out),
+                V::App(Head::Ctor(c), args) if c == self.kn.list_cons && args.len() == 3 => {
+                    out.push(args[1].clone());
+                    t = args[2].clone();
+                }
+                _ => return Err("expected a list".into()),
+            }
+        }
+    }
+    /// A `ParserFn`: one of the primitives, or a parser's function.
+    fn fnp(&mut self, t: &Th) -> R<Pid> {
+        match self.force(t)? {
+            V::Fn(p) => Ok(p),
+            v => Err(format!("parser function {}", self.show(&v))),
+        }
+    }
+    fn array(&mut self, t: &Th) -> R<Vec<Th>> {
+        match self.force(t)? {
+            V::App(Head::Ctor(_), args) if args.len() == 2 => self.list(&args[1]),
+            v => Err(format!("expected an array, got {}", self.show(&v))),
+        }
+    }
+    fn parser(&mut self, t: &Th) -> R<Pid> {
+        let v = self.force(t)?;
+        self.to_parser(v)
+    }
+    pub fn to_parser(&mut self, v: V) -> R<Pid> {
+        match v {
+            V::P(p) => Ok(p),
+            // A parser structure built around one of the `ParserFn`s.
+            V::App(Head::Ctor(c), args) if c == self.kn.parser_mk && args.len() == 2 => {
+                let f = match self.force(&args[1])? {
+                    V::Fn(p) => p,
+                    f => return Err(format!("parser with its own function ({}{})", self.show(&f), self.trail.last().map_or(String::new(), |n| format!(", under {}", self.names.display(*n))))),
+                };
+                let info = match self.force(&args[0])? {
+                    V::PInfo(q) if q == f => return Ok(f),
+                    V::PInfo(q) => (*self.g.info(q)).clone(),
+                    V::App(Head::Ctor(_), ia) if ia.len() == 3 => {
+                        let nil = Self::val(V::App(Head::Ctor(self.kn.list_nil), Rc::new(vec![Self::val(V::Erased)])));
+                        let ct = self.force(&ia[0])?;
+                        let toks = self.apply(ct, nil)?;
+                        let toks = self.list(&Self::val(toks))?;
+                        let tokens = toks.iter().map(|t| self.str(t)).collect::<R<Vec<_>>>()?;
+                        let first = match self.force(&ia[2])? {
+                            V::App(Head::Ctor(fc), fa) => {
+                                let tks = |e: &mut Self, i: usize| -> R<Vec<Rc<str>>> { e.list(&fa[i])?.iter().map(|t| e.str(t)).collect() };
+                                match self.names.last_str(fc) {
+                                    Some("epsilon") => First::Epsilon,
+                                    Some("unknown") => First::Unknown,
+                                    Some("tokens") => First::Tokens(tks(self, 0)?),
+                                    Some("optTokens") => First::Opt(tks(self, 0)?),
+                                    _ => return Err("first tokens".into()),
+                                }
+                            }
+                            _ => return Err("first tokens".into()),
+                        };
+                        PInfo { first, tokens }
+                    }
+                    _ => return Err("parser info".into()),
+                };
+                Ok(self.g.add(P::Mk(f, Rc::new(info))))
+            }
+            _ => Err("expected a parser".into()),
+        }
+    }
+    fn of_bool(&self, b: bool) -> V {
+        V::App(Head::Ctor(if b { self.kn.bool_true } else { self.kn.bool_false }), Rc::new(Vec::new()))
+    }
+    fn decide(&self, b: bool) -> V {
+        V::App(Head::Ctor(if b { self.kn.is_true } else { self.kn.is_false }), Rc::new(vec![Self::val(V::Erased), Self::val(V::Erased)]))
+    }
+
+    fn add(&mut self, p: P) -> R<V> {
+        Ok(V::P(self.g.add(p)))
+    }
+
+    fn prim(&mut self, p: Prim, a: Vec<Th>) -> R<V> {
+        use Prim::*;
+        let k = self.k;
+        Ok(match p {
+            AndThen => {
+                let (x, y) = (self.parser(&a[0])?, self.parser(&a[1])?);
+                return self.add(P::AndThen(x, y));
+            }
+            OrElse => {
+                let (x, y) = (self.parser(&a[0])?, self.parser(&a[1])?);
+                return self.add(P::OrElse(x, y));
+            }
+            Node => {
+                let (n, x) = (self.name(&a[0])?, self.parser(&a[1])?);
+                return self.add(P::Node(n, x));
+            }
+            TrailingNodeAux => {
+                let (n, x) = (self.name(&a[0])?, self.parser(&a[1])?);
+                return self.add(P::TrailingNodeAux(n, x));
+            }
+            Error => {
+                let m = self.str(&a[0])?;
+                return self.add(P::Error(m));
+            }
+            ErrorAtSavedPos => {
+                let (m, d) = (self.str(&a[0])?, self.bool(&a[1])?);
+                return self.add(P::ErrorAtSavedPos(m, d));
+            }
+            CheckPrec | CheckLhsPrec | SetLhsPrec => {
+                let n = self.nat(&a[0])? as u32;
+                return self.add(match p {
+                    CheckPrec => P::CheckPrec(n),
+                    CheckLhsPrec => P::CheckLhsPrec(n),
+                    _ => P::SetLhsPrec(n),
+                });
+            }
+            IncQuotDepth | DecQuotDepth => {
+                let x = self.parser(&a[0])?;
+                return self.add(P::AddQuotDepth(if p == IncQuotDepth { 1 } else { -1 }, x));
+            }
+            SuppressInsideQuot | Atomic | OptionalNoAntiquot | Lookahead | ManyNoAntiquot | Many1NoAntiquot | Many1Unbox | TokenWithAntiquot | WithPosition | WithPositionAfterLinebreak | WithoutPosition | WithoutForbidden | WithResetCache | WithoutInfo => {
+                let x = self.parser(&a[0])?;
+                return self.add(match p {
+                    SuppressInsideQuot => P::SuppressInsideQuot(x),
+                    Atomic => P::Atomic(x),
+                    OptionalNoAntiquot => P::OptionalNoAntiquot(x),
+                    Lookahead => P::Lookahead(x),
+                    ManyNoAntiquot => P::ManyNoAntiquot(x),
+                    Many1NoAntiquot => P::Many1NoAntiquot(x),
+                    Many1Unbox => P::Many1Unbox(x),
+                    TokenWithAntiquot => P::TokenWithAntiquot(x),
+                    WithPosition => P::WithPosition(x),
+                    WithPositionAfterLinebreak => P::WithPositionAfterLinebreak(x),
+                    WithoutPosition => P::WithoutPosition(x),
+                    WithoutForbidden => P::WithoutForbidden(x),
+                    WithResetCache => P::WithResetCache(x),
+                    _ => P::WithoutInfo(x),
+                });
+            }
+            Recover => {
+                let (x, h) = (self.parser(&a[0])?, self.parser(&a[1])?);
+                return self.add(P::Recover(x, h));
+            }
+            NotFollowedBy => {
+                let (x, m) = (self.parser(&a[0])?, self.str(&a[1])?);
+                return self.add(P::NotFollowedBy(x, m));
+            }
+            SepByNoAntiquot | SepBy1NoAntiquot => {
+                let (x, sep, t) = (self.parser(&a[0])?, self.parser(&a[1])?, self.bool(&a[2])?);
+                return self.add(P::SepByNoAntiquot { p: x, sep, trailing: t, one: p == SepBy1NoAntiquot });
+            }
+            SymbolNoAntiquot => {
+                let s = self.str(&a[0])?;
+                return self.add(P::SymbolNoAntiquot(s.trim_ascii().into()));
+            }
+            NonReservedSymbolNoAntiquot => {
+                let (s, i) = (self.str(&a[0])?, self.bool(&a[1])?);
+                return self.add(P::NonReservedSymbolNoAntiquot(s.trim_ascii().into(), i));
+            }
+            UnicodeSymbolNoAntiquot => {
+                let (s, t) = (self.str(&a[0])?, self.str(&a[1])?);
+                return self.add(P::UnicodeSymbolNoAntiquot(s.trim_ascii().into(), t.trim_ascii().into()));
+            }
+            NumLit => return self.add(P::Lit { kind: k.num, key: "num".into(), desc: "numeral".into() }),
+            ScientificLit => return self.add(P::Lit { kind: k.scientific, key: "scientific".into(), desc: "scientific number".into() }),
+            StrLit => return self.add(P::Lit { kind: k.str, key: "str".into(), desc: "string literal".into() }),
+            CharLit => return self.add(P::Lit { kind: k.char, key: "char".into(), desc: "character literal".into() }),
+            NameLit => return self.add(P::Lit { kind: k.name, key: "name".into(), desc: "Name literal".into() }),
+            HexnumNoAntiquot => return self.add(P::HexnumNoAntiquot),
+            IdentNoAntiquot => return self.add(P::IdentNoAntiquot),
+            RawIdentNoAntiquot => return self.add(P::RawIdentNoAntiquot),
+            IdentEq => {
+                let n = self.name(&a[0])?;
+                return self.add(P::IdentEq(n));
+            }
+            HygieneInfoNoAntiquot => return self.add(P::HygieneInfoNoAntiquot),
+            CheckWsBefore | CheckNoWsBefore | CheckLinebreakBefore | CheckColEq | CheckColGe | CheckColGt | CheckLineEq => {
+                let m = self.str(&a[0])?;
+                return self.add(match p {
+                    CheckWsBefore => P::CheckWsBefore(m),
+                    CheckNoWsBefore => P::CheckNoWsBefore(m),
+                    CheckLinebreakBefore => P::CheckLinebreakBefore(m),
+                    CheckColEq => P::CheckColEq(m),
+                    CheckColGe => P::CheckColGe(m),
+                    CheckColGt => P::CheckColGt(m),
+                    _ => P::CheckLineEq(m),
+                });
+            }
+            CheckNoImmediateColon => return self.add(P::CheckNoImmediateColon),
+            WithForbidden => {
+                let (t, x) = (self.str(&a[0])?, self.parser(&a[1])?);
+                return self.add(P::WithForbidden(t, x));
+            }
+            Eoi => return self.add(P::Eoi),
+            CategoryParser => {
+                let (c, prec) = (self.name(&a[0])?, self.nat(&a[1])? as u32);
+                return self.add(P::Category(c, prec));
+            }
+            WithCache => {
+                let (n, x) = (self.name(&a[0])?, self.parser(&a[1])?);
+                return self.add(P::WithCache(n, x));
+            }
+            SetExpected => {
+                let ex = self.list(&a[0])?;
+                let ex: Vec<Rc<str>> = ex.iter().map(|t| self.str(t)).collect::<R<_>>()?;
+                let x = self.parser(&a[1])?;
+                return self.add(P::SetExpected(ex.into(), x));
+            }
+            PushNone => return self.add(P::PushNone),
+            WithAntiquot | WithAntiquotAcceptLhs => {
+                let (x, y) = (self.parser(&a[0])?, self.parser(&a[1])?);
+                return self.add(P::WithAntiquot(x, y, if p == WithAntiquot { self.kn.antiquot } else { Antiquot::AcceptLhs }));
+            }
+            WithAntiquotSuffixSplice => {
+                let (n, x, s) = (self.name(&a[0])?, self.parser(&a[1])?, self.parser(&a[2])?);
+                return self.add(P::WithAntiquotSuffixSplice(n, x, s));
+            }
+            Skip => return self.add(P::Skip),
+            CommentBody => return self.add(P::CommentBody),
+            Identity => return self.force(a.last().unwrap()),
+            FieldIdxFn => V::Fn(self.g.add(P::FieldIdxFn)),
+            WithForbiddens => {
+                let tks = self.array(&a[0])?;
+                let tks: Vec<Rc<str>> = tks.iter().map(|t| self.str(t)).collect::<R<_>>()?;
+                let x = self.parser(&a[1])?;
+                return self.add(P::WithForbiddens(tks.into(), x));
+            }
+            WithOpen | WithOpenDecl => {
+                let x = self.parser(&a[0])?;
+                return self.add(P::WithOpen(x, p == WithOpen));
+            }
+            WithoutVerso => {
+                let x = self.parser(&a[0])?;
+                return self.add(P::WithoutVerso(x));
+            }
+            AndThenFn => {
+                let (x, y) = (self.fnp(&a[0])?, self.fnp(&a[1])?);
+                V::Fn(self.g.add(P::AndThen(x, y)))
+            }
+            TakeUntilFn | TakeWhileFn => {
+                let f = self.force(&a[0])?;
+                let f = self.g.add_closure(f);
+                V::Fn(self.g.add(if p == TakeUntilFn { P::TakeUntil(f) } else { P::TakeWhile(f) }))
+            }
+            ChFn => {
+                let (c, t) = (self.nat(&a[0])?, self.bool(&a[1])?);
+                V::Fn(self.g.add(P::Ch(char::from_u32(c as u32).ok_or("character")?, t)))
+            }
+            RawFn => {
+                let (x, t) = (self.fnp(&a[0])?, self.bool(&a[1])?);
+                V::Fn(self.g.add(P::Raw(x, t)))
+            }
+            FinishCommentBlock => {
+                let (m, n) = (self.bool(&a[0])?, self.nat(&a[1])?);
+                V::Fn(self.g.add(P::FinishCommentBlock(m, n as u32)))
+            }
+            CheckStackTopFn => {
+                let f = self.force(&a[0])?;
+                let f = self.g.add_closure(f);
+                let m = self.str(&a[1])?;
+                V::Fn(self.g.add(P::CheckStackTop(f, m)))
+            }
+            InterpolatedStrFn => {
+                let x = self.fnp(&a[0])?;
+                V::Fn(self.g.add(P::InterpolatedStr(x)))
+            }
+            IfVersoFn | IfVersoModuleDocsFn => {
+                let (x, y) = (self.fnp(&a[0])?, self.fnp(&a[1])?);
+                V::Fn(self.g.add(P::IfVerso(x, y, p == IfVersoModuleDocsFn)))
+            }
+            CharOfNat => V::Nat(self.nat(&a[0])?),
+            TrimAscii => V::Str(self.str(&a[0])?.trim_ascii().into()),
+            SliceCopy => V::Str(self.str(&a[0])?),
+            CharDecEq => {
+                let (x, y) = (self.nat(&a[0])?, self.nat(&a[1])?);
+                self.decide(x == y)
+            }
+            NameStr => {
+                let (pre, s) = (self.name(&a[0])?, self.str(&a[1])?);
+                V::Name(self.names.str(pre, &s))
+            }
+            NameNum => {
+                let (pre, i) = (self.name(&a[0])?, self.nat(&a[1])?);
+                V::Name(self.names.num(pre, i))
+            }
+            NameAppend => {
+                let (x, y) = (self.name(&a[0])?, self.name(&a[1])?);
+                V::Name(self.names.append(x, y))
+            }
+            NameToString => {
+                let n = self.name(&a[0])?;
+                V::Str(self.names.display(n).into())
+            }
+            NameBeq => {
+                let (x, y) = (self.name(&a[0])?, self.name(&a[1])?);
+                self.of_bool(x == y)
+            }
+            StringAppend => {
+                let (x, y) = (self.str(&a[0])?, self.str(&a[1])?);
+                V::Str(format!("{x}{y}").into())
+            }
+            StringDecEq => {
+                let (x, y) = (self.str(&a[0])?, self.str(&a[1])?);
+                self.decide(x == y)
+            }
+            NatSucc => V::Nat(self.nat(&a[0])? + 1),
+            NatAdd | NatSub | NatMul | NatBeq | NatBle | NatDecEq | NatDecLt | NatDecLe => {
+                let (x, y) = (self.nat(&a[0])?, self.nat(&a[1])?);
+                match p {
+                    NatAdd => V::Nat(x + y),
+                    NatSub => V::Nat(x.saturating_sub(y)),
+                    NatMul => V::Nat(x * y),
+                    NatBeq => self.of_bool(x == y),
+                    NatBle => self.of_bool(x <= y),
+                    NatDecEq => self.decide(x == y),
+                    NatDecLt => self.decide(x < y),
+                    _ => self.decide(x <= y),
+                }
+            }
+        })
+    }
+
+    /// The parser of a constant (`mkParserOfConstant` for `Parser` and `TrailingParser` declarations).
+    pub fn parser_of(&mut self, n: Name) -> R<Pid> {
+        let v = self.constant(n)?;
+        self.to_parser(v)
+    }
+
+    /// Apply the constant `f` to values and read the result as a parser.
+    pub fn apply_parser(&mut self, f: Name, args: Vec<V>) -> R<Pid> {
+        let mut v = self.constant(f)?;
+        for a in args {
+            v = self.apply(v, Self::val(a))?;
+        }
+        self.to_parser(v)
+    }
+    /// A value, for error messages.
+    pub fn show(&self, v: &V) -> String {
+        match v {
+            V::Nat(k) => format!("{k}"),
+            V::Str(s) => format!("{s:?}"),
+            V::Name(n) => format!("`{}", self.names.display(*n)),
+            V::P(_) => "a parser".into(),
+            V::Fn(_) => "a parser function".into(),
+            V::PInfo(_) => "a parser info".into(),
+            V::Stx(_) => "syntax".into(),
+            V::Clo(..) => "a function".into(),
+            V::App(Head::Ctor(c), a) => format!("{} applied to {}", self.names.display(*c), a.len()),
+            V::App(Head::Rec(c), a) => format!("{} applied to {}", self.names.display(*c), a.len()),
+            V::App(Head::Prim(p, _), a) => format!("{p:?} applied to {}", a.len()),
+            V::Erased => "erased".into(),
+        }
+    }
+    pub fn force_pub(&mut self, t: &Th) -> R<V> {
+        self.force(t)
+    }
+    pub fn thunk(v: V) -> Th {
+        Self::val(v)
+    }
+    pub fn of_bool_v(&self, b: bool) -> V {
+        self.of_bool(b)
+    }
+}
+
+/// Runs the Lean predicates parsers take, with an evaluator of its own.
+pub struct Rt<'a> {
+    pub names: &'a mut Names,
+    pub ex: &'a Exprs,
+    pub env: &'a Env,
+    pub k: &'a Kinds,
+    pub src: Rc<str>,
+    /// The elaborator's scope, for resolving namespaces.
+    pub ns: &'a dyn NsScope,
+    g: Graph,
+    memo: Memo,
+}
+
+/// The namespace scope `open` resolves in: the current namespace, the open namespaces, and which names
+/// are namespaces.
+pub trait NsScope {
+    fn current(&self) -> Name;
+    fn opened(&self) -> Vec<Name>;
+    fn is_namespace(&self, n: Name) -> bool;
+}
+
+impl<'a> Rt<'a> {
+    pub fn new(names: &'a mut Names, ex: &'a Exprs, env: &'a Env, k: &'a Kinds, src: Rc<str>, ns: &'a dyn NsScope) -> Rt<'a> {
+        Rt { names, ex, env, k, src, ns, g: Graph::default(), memo: Memo::default() }
+    }
+}
+
+impl Interp for Rt<'_> {
+    fn names(&self) -> &Names {
+        self.names
+    }
+    fn names_mut(&mut self) -> &mut Names {
+        self.names
+    }
+    fn pred(&mut self, f: &V, arg: Arg) -> Result<bool, String> {
+        let memo = std::mem::take(&mut self.memo);
+        let mut e = Eval::new(self.names, self.ex, self.env, &mut self.g, self.k, memo);
+        e.src = self.src.clone();
+        let a = match arg {
+            Arg::Char(c) => V::Nat(c as u64),
+            Arg::Stx(x) => V::Stx(x.clone()),
+        };
+        let r = e.apply(f.clone(), Eval::thunk(a)).and_then(|v| e.bool(&Eval::thunk(v)));
+        self.memo = e.into_memo();
+        r
+    }
+    fn resolve_namespace(&mut self, id: Name, opened: &[Name]) -> Vec<Name> {
+        let ns = self.ns;
+        let mut out = Vec::new();
+        // `resolveNamespaceUsingScope?`: the innermost enclosing namespace in which `id` is a namespace.
+        let mut cur = ns.current();
+        loop {
+            let n = self.names.append(cur, id);
+            if ns.is_namespace(n) {
+                out.push(n);
+                break;
+            }
+            if cur.is_anon() {
+                break;
+            }
+            cur = self.names.prefix(cur);
+        }
+        // `resolveNamespaceUsingOpenDecls`.
+        for o in opened.iter().copied().chain(ns.opened()) {
+            let n = self.names.append(o, id);
+            if ns.is_namespace(n) {
+                out.push(n);
+            }
+        }
+        out
+    }
+}
