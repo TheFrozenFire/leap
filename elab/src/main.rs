@@ -32,8 +32,7 @@ fn command() {
             // build-env MODULES META DIR: the snapshot of an environment exported per module with its elaboration data.
             let (mut st, env) = ingest::build(std::path::Path::new(&args[2]));
             let env_names = st.names.len() as u32;
-            let m = std::fs::File::open(&args[3]).expect("open meta");
-            let info = info::Info::load(&mut st.names, std::io::BufReader::new(m));
+            let info = info::Info::load(&mut st.names, std::path::Path::new(&args[3]));
             eprintln!("{} constants, {} nodes, {} names, {} levels", env.len(), st.ex.len(), st.names.len(), st.lv.len());
             let dir = std::path::Path::new(&args[4]);
             let stamp = env::save(dir, &st, &env, env_names).expect("save");
@@ -43,8 +42,7 @@ fn command() {
             // build-meta META DIR: replace the elaboration data of the snapshot in DIR by META's.
             let dir = std::path::Path::new(&args[3]);
             let mut names = env::env_names(dir);
-            let m = std::fs::File::open(&args[2]).expect("open meta");
-            let info = info::Info::load(&mut names, std::io::BufReader::new(m));
+            let info = info::Info::load(&mut names, std::path::Path::new(&args[2]));
             let stamp = env::save_names(dir, &names).expect("save names");
             info.save(dir, stamp).expect("save elaboration data");
         }

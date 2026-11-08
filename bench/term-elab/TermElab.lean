@@ -4,7 +4,7 @@ Lean 4.35 and the LEAN_PATH of the project whose files it reads:
 
   lean --load-dynlib=libinstructions.so --run TermElab.lean OPTIONS extract MODULE FILE OUT
   lean --load-dynlib=libinstructions.so --run TermElab.lean OPTIONS replay CORPUS OUT MODULE...
-  lean --run TermElab.lean meta OUT MODULE...
+  lean --run TermElab.lean meta OUT_DIR MODULE... [-- MODULE...]
 
 OPTIONS are the project's Lean options from its lakefile, as `-Dname=value` arguments.
 
@@ -30,7 +30,9 @@ the order of the instance extension, with their discrimination tree keys), defau
 classes, structures with fields, defaults and resolution order, projections, matchers,
 `elab_as_elim`, `elab_without_expected_type`, coercions and `coe_decl`, unification hints,
 auxiliary recursors, `noConfusion` shapes, structural recursion argument positions, deprecated
-argument names, term elaborators and macros, `export` aliases, protected names and namespaces.
+argument names, term elaborators and macros, `export` aliases, protected names and namespaces. It
+writes one file per module of the import closure (see `exportMeta`), so that after a change only the
+changed modules' files are written again (`-- MODULE...`).
 -/
 import Lean
 open Lean Elab Command
@@ -383,10 +385,20 @@ def MetaOut.emit (o : MetaOut) (fields : List (String × Json)) : IO Unit := do
   o.h.putStrLn s!"\{{body}}"
   o.counts.modify (·.alter kind (some <| ·.getD 0 + 1))
 
+/-- The reducibility status `n`'s own module gives it (`getReducibilityStatusCore` without the overrides of
+later modules, which `emitModuleEntries` writes where they are made). -/
+def declaredReducibilityStatus (env : Environment) (n : Name) : ReducibilityStatus :=
+  match env.getModuleIdxFor? n with
+  | some i =>
+    match (reducibilityCoreExt.getModuleEntries env i).binSearch (n, .semireducible) (fun a b => Name.quickLt a.1 b.1) with
+    | some (_, status) => status
+    | none => .semireducible
+  | none => (reducibilityCoreExt.getState (asyncDecl := n) env).find? n |>.getD .semireducible
+
 def emitConstant (o : MetaOut) (n : Name) : CoreM Unit := do
   let env ← getEnv
   let j := nameToJson n
-  let status := getReducibilityStatusCore env n
+  let status := declaredReducibilityStatus env n
   if status != .semireducible then
     o.emit [("reducibility", j), ("status", reducibilityToString status), ("scope", Json.null)]
   if let some info := getStructureInfo? env n then
@@ -474,9 +486,8 @@ def emitModuleEntries (o : MetaOut) (env : Environment) (i : ModuleIdx) : IO Uni
     o.emit [("class", nameToJson e.name), ("outParams", toJson e.outParams),
       ("outLevelParams", toJson e.outLevelParams)]
   for e in reducibilityExtraExt.ext.getModuleEntries env i do
-    if let .scoped ns (n, status) := e then
-      o.emit [("reducibility", nameToJson n), ("status", reducibilityToString status),
-        ("scope", nameToJson ns)]
+    let (scope, (n, status)) := scopeOf e
+    o.emit [("reducibility", nameToJson n), ("status", reducibilityToString status), ("scope", scope)]
   for e in Meta.coeExt.ext.getModuleEntries env i do
     let (scope, (n, info)) := scopeOf e
     let type := match info.type with | .coe => "coe" | .coeFun => "coeFun" | .coeSort => "coeSort"
@@ -552,24 +563,40 @@ def emitBuiltinSimprocs (o : MetaOut) : IO Unit := do
     o.emit [("simproc", nameToJson e.declName), ("set", nameToJson `simp), ("builtin", toJson true),
       ("post", toJson e.post), ("keys", toJson (e.keys.map keyToString)), ("scope", Json.null)]
 
-def exportMeta (out : System.FilePath) (modules : List Name) : IO Unit := do
+/--
+Writes the elaboration data of `modules`' import closure to `dir`: `head.jsonl` (Lean's builtin simprocs),
+`i.jsonl` for the `i`-th module in import order (whose names `modules.txt` lists) with its entries and
+constants, and `tail.jsonl` (aliases and namespaces, which depend on the whole environment); of the modules
+`only?` names if given. Read in that order, the files are the data of the environment.
+-/
+def exportMeta (dir : System.FilePath) (modules : List Name) (only? : Option (List Name)) : IO Unit := do
   let env ← importModules (modules.toArray.map ({ module := · })) {} (loadExts := true)
-  let o : MetaOut := { h := ← IO.FS.Handle.mk out .write, counts := ← IO.mkRef {} }
+  IO.FS.createDirAll dir
+  let names := env.header.moduleNames
+  IO.FS.writeFile (dir / "modules.txt") (String.join (names.toList.map (s!"{·}\n")))
+  let counts ← IO.mkRef {}
+  let file (f : String) : IO MetaOut := return { h := ← IO.FS.Handle.mk (dir / f) .write, counts }
+  let o ← file "head.jsonl"
   emitBuiltinSimprocs o
+  o.h.flush
   let act : CoreM Unit := do
-    for i in [0:env.header.moduleData.size] do
+    for i in [0:names.size] do
+      if only?.any (!·.contains names[i]!) then continue
+      let o ← file s!"{i}.jsonl"
       emitModuleEntries o env i
       emitSimpEntries o env i
       for n in env.header.moduleData[i]!.constNames do
         emitConstant o n
+      o.h.flush
   discard <| act.toIO { fileName := "<meta>", fileMap := default, options := {}, maxHeartbeats := 0 }
     { env }
+  let o ← file "tail.jsonl"
   for (a, ts) in (getAliasState env).toList.toArray.qsort (Name.lt ·.1 ·.1) do
     o.emit [("alias", nameToJson a), ("targets", Json.arr (ts.toArray.map nameToJson))]
   for n in sortedNames (env.getNamespaces.toArray |>.filter (!·.isAnonymous)) do
     o.emit [("namespace", nameToJson n)]
   o.h.flush
-  for (k, c) in (← o.counts.get).toArray.qsort (·.1 < ·.1) do
+  for (k, c) in (← counts.get).toArray.qsort (·.1 < ·.1) do
     IO.eprintln s!"{k}: {c}"
 
 end TermElab
@@ -600,10 +627,11 @@ unsafe def main (args : List String) : IO UInt32 := do
     enableInitializersExecution
     TermElab.replay opts corpus out (modules.map String.toName)
     return 0
-  | "meta" :: out :: modules => do
+  | "meta" :: out :: args => do
     enableInitializersExecution
-    TermElab.exportMeta out (modules.map String.toName)
+    let (modules, only) := args.span (· != "--")
+    TermElab.exportMeta out (modules.map String.toName) (only.tail?.map (·.map String.toName))
     return 0
   | _ => do
-    IO.eprintln "usage: TermElab.lean [-Dname=value...] (extract MODULE FILE OUT | replay CORPUS OUT MODULE... | meta OUT MODULE...)"
+    IO.eprintln "usage: TermElab.lean [-Dname=value...] (extract MODULE FILE OUT | replay CORPUS OUT MODULE... | meta OUT_DIR MODULE... [-- MODULE...])"
     return 2
