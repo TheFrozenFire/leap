@@ -16,6 +16,7 @@ import JS.Shallow.Destructure
 import JS.Shallow.ForOf
 import JS.Shallow.Hoare
 import JS.Shallow.Nested
+import JS.Shallow.Construct
 
 /-!
 # Shallow models over explicit state

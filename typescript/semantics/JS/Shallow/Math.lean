@@ -4,7 +4,7 @@ import JS.Shallow.Expr
 # `Math` and integer conversions
 
 `MathRealm s mo`: the object `mo` has the built-ins `Math.floor`, `Math.round`, `Math.sqrt` and
-`Math.max` as its methods; the initial realm's global `Math` is such an object
+`Math.max` and `Math.min` as its methods; the initial realm's global `Math` is such an object
 (`mathRealm_initialState`). `MathEnv`: from the closure's environment, `Math` names it. The
 expression lemmas for calls of these methods, and `pure_ofNum`, the checked conversion of a
 Number to an integer (`toIntP`), which is stuck unless the Number is a safe integer.
@@ -16,7 +16,7 @@ open JS.Logic
 open JSString (ofString)
 
 /-- The certified `Math` methods. -/
-def mathNames : List String := ["floor", "round", "sqrt", "max"]
+def mathNames : List String := ["floor", "round", "sqrt", "max", "min"]
 
 /-- The object `mo` has the certified `Math` methods. -/
 def MathRealm (s : State) (mo : Loc) : Prop :=
@@ -174,6 +174,7 @@ theorem mathP_floor (x : Number) : mathP "floor" [.number x] = some (.number x.f
 theorem mathP_round (x : Number) : mathP "round" [.number x] = some (.number x.round) := rfl
 theorem mathP_sqrt (x : Number) : mathP "sqrt" [.number x] = some (.number (Number.sqrt x)) := rfl
 theorem mathP_max (x y : Number) : mathP "max" [.number x, .number y] = some (.number (maxP x y)) := rfl
+theorem mathP_min (x y : Number) : mathP "min" [.number x, .number y] = some (.number (minP x y)) := rfl
 
 /-! ## Numbers as integers -/
 

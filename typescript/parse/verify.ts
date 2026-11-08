@@ -387,7 +387,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       const a = L(e.expression);
       const t = a.ty;
       if (e.name.text === 'length') {
-        if (typeof t === 'object' && (t.k === 'arr' || t.k === 'recs')) return { code: `${asVal(a)}.size`, ty: 'nat' };
+        if (typeof t === 'object' && (t.k === 'arr' || t.k === 'recs' || t.k === 'nest')) return { code: `${asVal(a)}.size`, ty: 'nat' };
         if (tk(t) === 'str') return { code: `${asVal(a)}.length`, ty: 'nat' };
       }
       if (typeof t === 'object' && t.k === 'rec') {
@@ -406,6 +406,12 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       const idx = isNat(i.ty) ? asVal(i) : tk(i.ty) === 'int' ? `(${asVal(i)}).toNat` : fail(e.argumentExpression, 'an index is an integer');
       if (typeof t === 'object' && t.k === 'arr') return { code: `${asVal(a)}[${idx}]!`, ty: { k: t.el } };
       if (typeof t === 'object' && t.k === 'recs') return { code: `${asVal(a)}[${idx}]!`, ty: { k: 'rec', name: t.name } };
+      if (typeof t === 'object' && t.k === 'nest') return { code: `${asVal(a)}[${idx}]!`, ty: t.el };
+      if (typeof t === 'object' && t.k === 'tup') {
+        const k = strip(e.argumentExpression);
+        if (!ts.isNumericLiteral(k) || (k.text !== '0' && k.text !== '1')) fail(e.argumentExpression, 'a pair is indexed by 0 or 1');
+        return { code: `${asVal(a)}.${(k as ts.NumericLiteral).text === '0' ? 1 : 2}`, ty: { k: t.els[Number((k as ts.NumericLiteral).text)] } };
+      }
       return fail(e, 'indexing in a contract reads arrays');
     }
     if (ts.isArrayLiteralExpression(e)) {
@@ -442,6 +448,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         if (c.text === 'String') return { code: `(${asNumber(L(args[0]), args[0])}).toJSString`, ty: { k: 'str' } };
       }
       if (ts.isPropertyAccessExpression(c) && ts.isIdentifier(c.expression) && c.expression.text === 'Number' && c.name.text === 'isNaN') return { code: `(${asNumber(L(args[0]), args[0])}).isNaN`, ty: { k: 'bool' } };
+      if (ts.isPropertyAccessExpression(c) && ts.isIdentifier(c.expression) && c.expression.text === 'Number' && c.name.text === 'isSafeInteger') return { code: `(JS.Shallow.isSafeInteger ${asNumber(L(args[0]), args[0])})`, ty: { k: 'bool' } };
       if (ts.isPropertyAccessExpression(c) && c.name.text === 'toReversed') { const a = L(c.expression); return { code: `${asVal(a)}.reverse`, ty: a.ty }; }
       if (ts.isPropertyAccessExpression(c) && c.name.text === 'slice') {
         const a = L(c.expression);
@@ -466,10 +473,10 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         const a = asProp(L(e.left), e.left), b = asProp(L(e.right), e.right);
         return { code: `(${a} ${op === '&&' ? '∧' : '∨'} ${b})`, ty: 'prop' };
       }
-      const isNull = (x: ts.Expression) => strip(x).kind === ts.SyntaxKind.NullKeyword;
+      const isNull = (x: ts.Expression) => strip(x).kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(strip(x)) && (strip(x) as ts.Identifier).text === 'undefined');
       if (['===', '!==', '==', '!='].includes(op) && (isNull(e.left) || isNull(e.right))) {
         const v = L(isNull(e.left) ? e.right : e.left);
-        if (!v.opt) fail(e, 'null is compared with a result of type T | null');
+        if (!v.opt) fail(e, 'null and undefined are compared with a result of type T | null or T | undefined');
         return { code: `(${v.opt} ${op === '===' || op === '==' ? '=' : '≠'} none)`, ty: 'prop' };
       }
       const a = L(e.left), b = L(e.right);
@@ -2197,6 +2204,21 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         const v = V((d.name as ts.Identifier).text)!;
         const sl = scs[0].find(sl => sl.v === v);
         if (!sl) fail(d, 'a declaration outside its scope');
+        if (v.ty.k === 'nest') {
+          const outer = fillOf(d.initializer!);
+          const row = outer?.map && fillOf(outer.map);
+          if (!outer?.map || !row || row.map || v.ty.el.k !== 'arr') fail(d, 'an array of arrays is new Array(n).fill(v).map(() => new Array(m).fill(w))');
+          const el = (v.ty.el as { el: Prim }).el;
+          const n = asInt(pure(outer!.length, scs), outer!.length), v0 = pure(outer!.value, scs);
+          if (v0.kind.endsWith('U')) fail(outer!.value, 'the filled value is defined');
+          const m = asInt(pure(row!.length, scs), row!.length), w = stored(row!.value, scs, { k: el });
+          const [a, b, c, e2] = [nm(), nm(), nm(), nm()];
+          return {
+            model: `SM.step fun (s : State) => ((${n.model}).bind fun ${a} => (${v0.model}).bind fun _ => (${m.model}).bind fun ${b} => (${w.model}).bind fun ${c} => fill2 ${a} ${b} ${c}).map fun ${e2} => ${upd(v, e2)}`,
+            proof: `(sim_declNest ${declS} (ρ := R) (kind := ${kind}) (by decide) (sc := ${scopeLit(scs[0])}) (sl := ${slotLit(sl!)}) (by decide) rfl\n  (simNest_fillMap henv.${q('Array_env')} (by decide) ${outer!.isNew} ${row!.isNew} ${n.proof} ${v0.proof} (fun _ _ h => by cases h) ${m.proof} ${w.proof})\n  (by rw [hpins]; decide) ${setter(v)} (fun _ _ => rfl) ${hother(v)} ${noFn} ${A})`,
+            after: initHead(scs, v),
+          };
+        }
         if (isObj(v.ty)) {
           const o = obj(d.initializer!, scs, v.ty);
           if (o.weak && written.has(v.name)) fail(d, `${v.name} may alias an argument; the function writes it`);
@@ -2367,6 +2389,30 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
           after: scs,
         };
       }
+      if (ts.isForOfStatement(st) && ts.isVariableDeclarationList(st.initializer)) {
+        const dl = st.initializer;
+        const kindLet = !!(dl.flags & ts.NodeFlags.Let);
+        const d = dl.declarations[0];
+        if (dl.declarations.length !== 1 || !ts.isArrayBindingPattern(d.name)) fail(dl, 'a for-of head declares [x, y]');
+        const [vx, vy] = (d.name as ts.ArrayBindingPattern).elements.map(e => V(((e as ts.BindingElement).name as ts.Identifier).text)!);
+        const row = nestRow(st.expression, scs) ?? fail(st.expression, 'a for-of loop over a row of an array of arrays of pairs');
+        const nt = row.sl.v.ty as { el: Ty };
+        if (nt.el.k !== 'tup') fail(st.expression, 'a for-of loop over a row of an array of arrays of pairs');
+        if (written.has(row.sl.v.name)) fail(st.expression, 'a for-of loop over a row of an array of arrays that the function does not write');
+        if (result.throws) fail(st, 'a function that may throw has no for-of loop');
+        if (contracts.loops.get(st)?.invariant.length) fail(st, 'a for-of loop over a row has no invariant');
+        const sc0: Scope = [{ v: vx, mutable: kindLet, init: false }, { v: vy, mutable: kindLet, init: false }];
+        const scI: Scope = sc0.map(sl => ({ ...sl, init: true }));
+        const inner = [scI, ...scs];
+        const b = stmt(st.statement, inner);
+        const [toSx, toSy] = (nt.el as { els: Prim[] }).els.map(e => ({ num: '.num', bool: '.bool', str: '.str' }[e]));
+        const k = nm(), p = nm();
+        return {
+          model: `SM.bind (SM.lift fun (s : State) => (${row.key.model}).bind fun ${k} => rowIdx s.${q(row.sl.v.name)} ${k}) fun ${k} =>\n${indent(`SM.forOf [] (fun (s : State) => s.${q(row.sl.v.name)}[${k}]!) (fun s ${p} => ${setter(vy)} (${setter(vx)} s ${p}.1) ${p}.2)\n${indent(`(${b.model}) 0`)}`)}`,
+          proof: mono(`(sim_forOfRow ${S} (ρ := R) (sa := ${slotLit(row.sl)}) ${inScope} rfl ${getter(row.sl.v)} ${hget} (by rw [hwr]; decide) ${row.key.proof} (kind := ${kindLet ? '.let' : '.const'}) (by decide)\n  (sx := ${slotLit(sc0[0])}) (sy := ${slotLit(sc0[1])}) (by decide) (by decide) ${toSx} ${toSy} (fun _ _ => rfl) (fun _ _ => rfl) (fun _ => rfl) (fun _ => rfl) (fun _ => trivial) (fun _ => trivial)\n  ${setter(vx)} (fun _ _ => rfl) ${hother(vx)} ${setter(vy)} (fun _ _ => rfl) ${hother(vy)}\n  (fun tl => by\n    have hwr : (Δ.rowCtx tl).writable = [${writable.map(varLit).join(', ')}] := hwr\n    have hpins : (Δ.rowCtx tl).pins.map Prod.fst = [${arrParams.map(sl => varLit(sl.v)).join(', ')}] := hpins\n    exact\n${indent(b.proof.split('(Δ := Δ)').join('(Δ := Δ.rowCtx tl)'), 4)})\n  (fun _ h => (h : False)))`),
+          after: scs,
+        };
+      }
       if (ts.isForOfStatement(st)) {
         if (ts.isVariableDeclarationList(st.initializer)) fail(st.initializer, 'a for-of loop assigns an enclosing let variable');
         const xi = strip(st.initializer as ts.Expression), xa = strip(st.expression);
@@ -2474,10 +2520,18 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     const ownedList = `[${effParams.map((sl, i) => `(${q(sl.v.name + 'L')}, ${sval(sl.v.ty, component(i + 1))})`).join(', ')}]`;
     const objLocList = `[${arrParams.map(sl => q(sl.v.name + 'L')).join(', ')}]`;
     const retPred = resultTy.k === 'unit' ? '(fun v _ => v = .undefined ∧ True)' : `(fun v st' => Ret.rel s ${objLocList} ${component(0)} v st')`;
+    const thrPred = result.throws ? `(${component(0)} = .throw)` : 'False';
+    if (params.some(sl => sl.v.ty.k === 'nest') && effParams.length) fail(f, 'a function writing an array parameter takes no array of arrays');
     const specHyps: string[] = [], specHypNames: string[] = [], args: string[] = [];
     for (const sl of params) {
       const x = q(sl.v.name);
-      if (isObj(sl.v.ty)) {
+      if (sl.v.ty.k === 'nest') {
+        // An array of arrays: its arrays, also those inside it, are allocated after the realm.
+        specHyps.push(`(${sval(sl.v.ty, x)}).Holds s ${q(sl.v.name + 'L')}`, `realm.objs.size ≤ ${q(sl.v.name + 'L')}`,
+          `∀ m ∈ (${sval(sl.v.ty, x)}).inner s ${q(sl.v.name + 'L')}, realm.objs.size ≤ m`);
+        specHypNames.push(q('h' + sl.v.name), q('h' + sl.v.name + '_own'), q('h' + sl.v.name + '_inner'));
+        args.push(`.object ${q(sl.v.name + 'L')}`);
+      } else if (isObj(sl.v.ty)) {
         specHyps.push(`(Shape.toS ${x}).Holds s ${q(sl.v.name + 'L')}`, `realm.objs.size ≤ ${q(sl.v.name + 'L')}`);
         specHypNames.push(q('h' + sl.v.name), q('h' + sl.v.name + '_own'));
         args.push(`.object ${q(sl.v.name + 'L')}`);
@@ -2500,7 +2554,7 @@ outcome \`r\` says: it returns the encoding of the result${effParams.length ? ` 
 def Spec (realm : JS.State) (menv : EnvLoc) ${locs} ${pBinders} (r : ${outType}) : Prop :=
   ∀ (s : JS.State) ${arrParams.map(sl => `(${q(sl.v.name + 'L')} : Loc)`).join(' ')}, World s → World realm → Extends realm s → ${env} s menv realm ${locArgs} →
     ${[...specHyps, ''].join(' → ')}Total (callFunction · (.object ${fnLoc(name)}) .undefined [${args.join(', ')}])
-      (CallPost s realm ${ownedList} ${retPred} False) s`);
+      (CallPost s realm ${ownedList} ${retPred} ${thrPred}) s`);
     if (recursive) lines.push(`\n@[ts_measure] def measure ${pBinders} : Nat := ${measureBody}`);
     lines.push(...pieceDefs);
     lines.push(`\n/-- The shallow model of the body of \`${name}\`${recursive ? ', with the calls of its component as arguments' : ''}. -/\ndef body ${recs.join(' ')} : SM State R Unit :=\n${indent(bodyModel)}`);
@@ -2554,9 +2608,9 @@ def Spec (realm : JS.State) (menv : EnvLoc) ${locs} ${pBinders} (r : ${outType})
     // The arrays inside the nested arrays of the parameters, which the function does not write.
     const nestProof = params.length
       ? `(by intro x hx m hm; simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
-        rcases hx with ${params.map(() => 'rfl').join(' | ')} <;> simp [Vars.val, SVal.inner] at hm)`
+        rcases hx with ${params.map(() => 'rfl').join(' | ')} <;> first | (simp [Vars.val, SVal.inner] at hm; done)${params.filter(sl => sl.v.ty.k === 'nest').map(sl => ` | exact ⟨${q('h' + sl.v.name + '_inner')} m hm, by decide, fun y hy _ hwy => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hy; rcases hy with ${params.map(() => 'rfl').join(' | ')} <;> simp at hwy⟩`).join('')})`
       : '(by intro x hx; cases hx)';
-    const throwProof = 'exact (ht : False).elim';
+    const throwProof = result.throws ? 'cases hout\n  exact callPost_throw hr (by simp) ht' : 'exact (ht : False).elim';
     const proof = `intro s ${arrParams.map(sl => q(sl.v.name + 'L')).join(' ')} hw hrw hrx henv ${specHypNames.join(' ')}
 obtain ⟨o, cl, ho, hk, hcode, hcenv, hkind⟩ := henv.${q(name + '_closure')}
 subst hcenv
@@ -2606,9 +2660,12 @@ refine link_run (σ := ${q(name)}.State) (ρ := ${q(name)}.R) (s₀ := (${init} 
       let post: string[] = [];
       const postNames = fc.ensures.map((_, i) => `ensures_${i + 1}`);
       if (r !== undefined) {
-        const rv = effParams.length ? `${r}.1` : r;
+        const rv0 = effParams.length ? `${r}.1` : r;
+        // A function that may throw returns `Thrown.ret` of its result, or `Thrown.throw`.
+        const rv = result.throws ? `(${rv0}).result` : rv0;
         const res = resultTy.k === 'unit' ? undefined : result.nullable ? { ...vOf(`(${rv}.getD ${resultTy.k === 'int' ? '0' : 'default'})`, resultTy as Ty), opt: rv } : vOf(rv, resultTy as Ty);
         const final = new Map(env);
+        final.set('thrown', { code: result.throws ? `(${rv0} = .throw)` : 'False', ty: 'prop' });
         effParams.forEach((sl, i) => final.set(sl.v.name, vOf(`${r}${'.2'.repeat(i + 1)}${i + 1 === effParams.length ? '' : '.1'}`, sl.v.ty)));
         if (res) final.set('result', res);
         if (isCtor(f)) final.set('this', res!);

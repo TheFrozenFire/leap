@@ -19,3 +19,6 @@ declare function permutation<T>(a: readonly T[], b: readonly T[]): boolean;
 
 /** The number of consumed elements at the head of a `for-of` loop. */
 declare const iteration: number;
+
+/** In an `@ensures` of a function that may throw, whether the call threw; `result` is the returned value when it did not. */
+declare const thrown: boolean;
