@@ -50,7 +50,10 @@ theorem eval_memo_semantics (W : World) (names : verified_arena.Arena env.NameKe
       cases Result.ok_injective h
       exact ⟨G1, Δ1, hg1, hf1, hinv1, hx1, fun _ h => by cases h⟩
     | Ok keyenv =>
-      obtain ⟨τ, hτ, hscτ, huτ, hagree, hbound⟩ := hq1 keyenv rfl
+      obtain ⟨τ, hτ, hscτ, huτ, hagree⟩ := hq1 keyenv rfl
+      have hbound : keyenv.val < U32.max := by
+        have := hinv1.store.bounds.env_lt hτ
+        omega
       have huτ1 : G1.UsableEnv Δ1 keyenv := huτ _ (hf1.allows hu)
       have ho1 : G1.termOrigin W Δ1 keyenv e = G1.handles.env keyenv := by
         simp only [Ghost.termOrigin, termOrigin_closed hnfree]

@@ -10,34 +10,11 @@ namespace Kernel.Proof.Nbe
 def IssuedScopeBoundsBT (G : Ghost) : Prop :=
   ∀ s ps, G.scopes s = some ps → 0 < s ∧ s < anyScope
 
-/-- Successful id allocation leaves room below both reserved upper ids. -/
-theorem id_lt_stuckBT {n : Std.Usize} {i : Std.U32} (h : nbe.id n = ok i) :
-    i.val < U32.max - 1 := by
-  unfold nbe.id at h
-  obtain ⟨r, _, h⟩ := bind_eq_ok h
-  cases r with
-  | Err => simp at h
-  | Ok j =>
-    obtain ⟨stuck, hstuck, h⟩ := bind_eq_ok h
-    obtain ⟨u, hu, h⟩ := bind_eq_ok h
-    cases Result.ok_injective h
-    have hsub := UScalar.sub_equiv core.num.U32.MAX 1#u32
-    unfold nbe.STUCK at hstuck
-    rw [hstuck] at hsub
-    have hst : stuck.val = U32.max - 1 := by
-      simpa [core.num.U32.MAX, U32.max, U32.rMax, U32.numBits] using hsub.2.1
-    simp only [massert] at hu
-    split at hu
-    · rename_i hlt
-      change i.val < stuck.val at hlt
-      rwa [hst] at hlt
-    · simp at hu
-
 /-- The fresh scope allocated by `Engine::new` is positive and below `ANY_SCOPE`. -/
 theorem fresh_scope_boundsBT {n : Std.Usize} {i scope : Std.U32}
     (hi : nbe.id n = ok i) (hs : i + 1#u32 = ok scope) :
     0 < scope.val ∧ scope.val < anyScope := by
-  have hb := id_lt_stuckBT hi
+  have hb := id_lt_stuck hi
   have hadd := U32.add_spec (x := i) (y := 1#u32) (by scalar_tac)
   rw [hs, WP.spec_ok] at hadd
   have hany : anyScope = U32.max := by

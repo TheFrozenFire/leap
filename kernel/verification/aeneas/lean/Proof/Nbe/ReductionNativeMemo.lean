@@ -52,7 +52,7 @@ theorem Inv.setNative {W G Δ names} {en : nbe.Engine} {n yes old memo}
     intro view e node hv hn
     cases Result.ok_injective hv
     exact hinv.world.terms _ e node rfl hn
-  · exact ⟨hinv.store.extended, hinv.store.classes, hinv.store.emptySpine, hinv.store.rootEnv.mono hx, hinv.store.spines, hinv.store.universes, hinv.store.strings⟩
+  · exact ⟨hinv.store.extended, hinv.store.classes, hinv.store.emptySpine, hinv.store.rootEnv.mono hx, hinv.store.spines, hinv.store.universes, hinv.store.strings, ⟨hinv.store.bounds.vals, hinv.store.bounds.envs, hinv.store.bounds.spines, hinv.store.bounds.lists⟩⟩
   · have h := hinv.cache
     refine {
     types := fun v t ht => by

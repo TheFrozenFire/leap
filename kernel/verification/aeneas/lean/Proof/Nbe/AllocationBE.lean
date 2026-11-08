@@ -98,6 +98,16 @@ theorem push_structure {self self' : nbe.Engine} {val : nbe.Val} {v : nbe.V}
   cases Result.ok_injective h
   exact ⟨id_val hi, vals, vec_push hp, rfl⟩
 
+/-- A pushed value's index is below `STUCK`. -/
+theorem push_bound {self self' : nbe.Engine} {val : nbe.Val} {v : nbe.V}
+    (h : nbe.Engine.push self val = ok (v, self')) : v.val < U32.max - 1 := by
+  unfold nbe.Engine.push at h
+  obtain ⟨i, hi, h⟩ := bind_eq_ok h
+  simp only [nbe.Slot.new, bind_ok] at h
+  obtain ⟨vals, hp, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact id_lt_stuck hi
+
 /-- Pushing a value preserves the invariant when its parts have coherent
 origins and its constant class fits the world. -/
 theorem Inv.push {W G Δ names} {self self' : nbe.Engine} {val : nbe.Val} {v : nbe.V}
@@ -113,7 +123,10 @@ theorem Inv.push {W G Δ names} {self self' : nbe.Engine} {val : nbe.Val} {v : n
       GhostExtends G (G.withVal v o) (Rd.ofEngine names self) ∧
       StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names self') ∧
       (Rd.ofEngine names self').slotVal v = some val := by
+  have hlt := push_bound hp
   obtain ⟨hi, vals, hvals, rfl⟩ := push_structure hp
+  have hvlen : vals.val.length ≤ U32.max - 1 := by
+    rw [hvals, List.length_append, List.length_singleton]; omega
   have hold : ∀ (i : Nat) slot, self.s.vals.val[i]? = some slot → vals.val[i]? = some slot := by
     intro i slot hs
     rw [hvals, List.getElem?_append_left (List.getElem?_eq_some_iff.mp hs).1]
@@ -206,7 +219,8 @@ theorem Inv.push {W G Δ names} {self self' : nbe.Engine} {val : nbe.Val} {v : n
     intro view e n hv hn
     cases Result.ok_injective hv
     exact h.world.terms _ _ _ rfl hn
-  · refine ⟨h.store.extended, ?_, h.store.emptySpine, h.store.rootEnv.mono hx, h.store.spines, h.store.universes, ?_⟩
+  · refine ⟨h.store.extended, ?_, h.store.emptySpine, h.store.rootEnv.mono hx, h.store.spines, h.store.universes, ?_,
+      ⟨hvlen, h.store.bounds.envs, h.store.bounds.spines, h.store.bounds.lists⟩⟩
     · intro w n l c sp hw
       obtain ⟨slot, hs, hsl⟩ := Option.map_eq_some_iff.mp hw
       by_cases hex : ((Rd.ofEngine names self).slotVal w).isSome

@@ -96,8 +96,7 @@ def KeyEnvSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
     σ.Below Δ.depth → G.UsableEnv Δ env →
     EnginePost W names G Δ self out (fun _ G' R key =>
       ∃ τ, EnvRep R key τ ∧ (∀ k, σ.Below k → τ.Below k) ∧
-        (G'.handles.env key).Refines (G.handles.env env) ∧ Agree W e τ σ ∧
-        key.val < U32.max)
+        (G'.handles.env key).Refines (G.handles.env env) ∧ Agree W e τ σ)
 
 /-- Store construction obligation for named constants at represented universe arguments. -/
 def NamedSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
