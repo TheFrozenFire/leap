@@ -143,27 +143,6 @@ theorem defaultStore_spec : DefaultStoreSpec := by
     by simp [hr.2.2.1, Model.FiniteMap.lookup, Model.FiniteMap.empty],
     hr.2.2.2.1, hr.2.2.2.2⟩
 
-/-- Clearing a consistent table removes every occupied slot. -/
-theorem table_clear_empty {α : Type} {copy : core.marker.Copy α} {default : core.default.Default α}
-    {t t' : table.Table α} (hr : TableClearable t)
-    (h : table.Table.clear copy default t = ok t') : ∀ k x, ¬ TableHas t' k x := by
-  unfold table.Table.clear at h
-  split at h
-  · obtain ⟨⟨slice, back⟩, hs, h⟩ := bind_eq_ok h
-    obtain ⟨filled, hf, h⟩ := bind_eq_ok h
-    cases Result.ok_injective h
-    cases Result.ok_injective hs
-    have spec := core.slice.Slice.fill.spec (BuiltinClone (U64 × α)) t.slots.slice (table.EMPTY, t.filler) (by simp [BuiltinClone, WP.spec_ok])
-    rw [hf, WP.spec_ok] at spec
-    intro k x ⟨hm, hn⟩
-    have hm : (k, x) ∈ filled.val := hm
-    rw [spec.2] at hm
-    have heq := List.eq_of_mem_replicate hm
-    exact hn (congrArg Prod.fst heq)
-  · cases Result.ok_injective h
-    apply hr
-    scalar_tac
-
 /-- The generated store clear satisfies the reset contract for consistent source tables. -/
 theorem storeClear_spec : StoreClearSpec := by
   intro s s' ready h names environment W
@@ -232,5 +211,17 @@ theorem storeClear_spec : StoreClearSpec := by
       · simpa [TableHas] using eEq0 k ()
       · simpa [TableHas] using eEq1 k ()) rfl rfl rfl rfl h
   exact reset
+
+/-- A default store establishes the physical reset invariant. -/
+theorem defaultStore_clearable {s : nbe.Store} (names : verified_arena.Arena env.NameKey)
+    (environment : env.Environment) (W : World)
+    (call : nbe.Store.Insts.CoreDefaultDefault.default = ok s) : StoreClearable s :=
+  (defaultStore_spec s call names environment W).1.clearable
+
+/-- Clearing a physically consistent store re-establishes that consistency. -/
+theorem storeClear_clearable {s s' : nbe.Store} (names : verified_arena.Arena env.NameKey)
+    (environment : env.Environment) (W : World) (ready : StoreClearable s)
+    (call : nbe.Store.clear s = ok s') : StoreClearable s' :=
+  (storeClear_spec s s' ready call names environment W).1.clearable
 
 end Kernel.Proof.Nbe

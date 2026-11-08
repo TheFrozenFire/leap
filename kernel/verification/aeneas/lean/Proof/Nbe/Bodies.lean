@@ -375,6 +375,7 @@ theorem Inv.extend {W G Δ names} {en : nbe.Engine} {env env' : nbe.EnvId} {a : 
     (hx : StoreExtends (Rd.ofEngine names en)
       (Rd.ofEngine names { en with s := { en.s with envs := envs, extended := ext } }))
     (hok : ExtendedOK (Rd.ofEngine names { en with s := { en.s with envs := envs, extended := ext } }))
+    (ready : TableClearable ext)
     (hold : ∀ (i : Nat) x, en.s.envs.val[i]? = some x → envs.val[i]? = some x)
     (hnew : ∀ (i : Nat) x, envs.val[i]? = some x → en.s.envs.val.length ≤ i →
       i = en.s.envs.val.length ∧ i < U32.max - 1 ∧ env'.val = i ∧ x.parent = env ∧ x.value = a ∧
@@ -459,7 +460,7 @@ theorem Inv.extend {W G Δ names} {en : nbe.Engine} {env env' : nbe.EnvId} {a : 
     rw [List.getElem?_eq_getElem (by simp; omega)]; rfl
   refine ⟨G', ⟨?_, h.current, h.scope, ?_, ⟨hok, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, h.store.spines, h.store.universes, h.store.strings,
       ⟨h.store.bounds.vals, hbound, h.store.bounds.spines, h.store.bounds.lists⟩⟩, ?_, ?_, ?_,
-      h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl⟩,
+      h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl, { h.clearable with extended := ready }⟩,
     ⟨fun _ _ h => h, fun _ _ _ h => h, fun _ _ _ => rfl,
       fun e x he => hGe e (by rw [he]; rfl), fun _ _ _ => rfl⟩,
     rfl, rfl, rfl, hret' Δ hJ, hret'⟩
@@ -650,6 +651,7 @@ theorem Inv.setDom {W G Δ names} {en : nbe.Engine} {v : nbe.V} {i : Std.Usize} 
   prefixes := h.prefixes.transfer (StoreExtends.memo (Rd.ofEngine names en) i slot hs dom) rfl rfl
   termStore := h.termStore
   termRoots := h.termRoots.congr rfl (funext fun w => slotVal_setDom (Rd.ofEngine names en) i slot hs dom w) rfl rfl
+  clearable := { h.clearable with }
 
 /-- The parts of a usable closure are usable: its environment, and the frame's
 local context for a term with a local. -/
@@ -831,7 +833,7 @@ theorem instantiate_lamType_exact {W names} {fs : Proof.Core.Functions} (ih : Co
     obtain ⟨hs1, hok1, hr1, -, -, envs, ext, rfl, hold, hnew, hext, hret⟩ :=
       extend_spec names self _ a env2 self1 σ ca hinv.store.extended hx henv ha
     obtain ⟨G1, hinv1, hg1, -, -, hval1, huse1, href1⟩ :=
-      hinv.extend hs1 hok1 hold hnew hext hret (EnvRep.isSome henv) (Reads.isSome ha) (hco Δ hup) hua
+      hinv.extend hs1 hok1 ((extend_clearable hinv.clearable hx).extended) hold hnew hext hret (EnvRep.isSome henv) (Reads.isSome ha) (hco Δ hup) hua
     obtain ⟨G', Δ', hg, hfg, hinv', hs2, hq⟩ :=
       ih.infer _ false env2 b out h G1 Δ (σ.push ca) hinv1 hr1 (hσ.push hca) huse1 (hinv.termScopes.closures p _ hv hup)
     refine ⟨G', Δ', hg1.trans hg hs1, hfg, hinv', hs1.trans hs2, fun t ht => ?_⟩

@@ -161,6 +161,7 @@ theorem Inv.setConst {W G Δ names self subst e key v t f a}
   cache := h.cache.setConst hi hk hf ha hsc hu hev
   termStore := h.termStore
   termRoots := h.termRoots.congr rfl rfl rfl rfl
+  clearable := { h.clearable with consts := h.clearable.consts.insert hi }
   prefixes := h.prefixes.transfer (StoreExtends.constTable (Rd.ofEngine names self) t) rfl rfl
 
 end Kernel.Proof.Nbe

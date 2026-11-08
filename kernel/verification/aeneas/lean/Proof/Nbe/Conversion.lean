@@ -31,7 +31,7 @@ theorem body_type_body (W : World) (names : verified_arena.Arena env.NameKey)
     obtain ⟨hs1, hok1, hr1, -, -, envs, ext, rfl, hold, hnew, hext, hret⟩ :=
       extend_spec names self envId a env2 self1 σ ca hinv.store.extended he henv ha
     obtain ⟨G1, hinv1, hg1, -, -, -, huse1, href1⟩ :=
-      hinv.extend hs1 hok1 hold hnew hext hret (EnvRep.isSome henv) (Reads.isSome ha) (hco Δ hup) hua
+      hinv.extend hs1 hok1 ((extend_clearable hinv.clearable he).extended) hold hnew hext hret (EnvRep.isSome henv) (Reads.isSome ha) (hco Δ hup) hua
     obtain ⟨G', Δ', hg, hfg, hinv', hs2, hq⟩ :=
       ih.infer _ true env2 b out h G1 Δ (σ.push ca) hinv1 hr1 (hcp.push hca) huse1
         (hinv.termScopes.closures p _ hv hup).2
@@ -58,7 +58,7 @@ theorem Inv.probeControls {W G Δ names} {self : nbe.Engine}
       h.frame.locals, h.frame.rigidFree, h.frame.created, h.frame.termLocals, h.frame.recorded⟩, h.current, h.scope,
     ⟨h.world.nameKeys, h.world.terms, h.world.levels, h.world.decls,
       h.world.installer, h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment⟩,
-    h.store, h.cache, h.handles, h.termScopes, h.prefixes, h.termStore, h.termRoots.congr rfl rfl rfl rfl⟩
+    h.store, h.cache, h.handles, h.termScopes, h.prefixes, h.termStore, h.termRoots.congr rfl rfl rfl rfl, { h.clearable with }⟩
 
 /-- Type conversion preserves the invariant while saving and restoring the
  probe controls, and derives conversion on every positive return. -/

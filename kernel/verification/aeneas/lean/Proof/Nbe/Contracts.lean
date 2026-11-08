@@ -8,6 +8,7 @@ import Proof.Nbe.TermStore
 import Proof.Nbe.TermRootDefs
 import Proof.Nbe.SpineMetadata
 import Proof.Nbe.RootEnv
+import Proof.Nbe.TableClearable
 import Proof.Nbe.Readback
 import Proof.Terms.StoreInvariant
 
@@ -165,6 +166,8 @@ structure Inv (W : World) (G : Ghost) (Δ : Ctx) (names : verified_arena.Arena e
   termStore : TermViewWF W en
   /-- Every stored closure, local definition and frame declaration references occupied source syntax. -/
   termRoots : TermRoots W (Rd.ofEngine names en) Δ
+  /-- Zero occupied-slot counters exclude stored entries in every table reset reads. -/
+  clearable : StoreClearable en.s
 
 /-- A constant node's structural name is present in the engine's environment. -/
 theorem Inv.constName {W G Δ names en e n us} (inv : Inv W G Δ names en)

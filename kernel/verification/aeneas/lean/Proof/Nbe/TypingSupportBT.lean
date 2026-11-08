@@ -55,7 +55,7 @@ macro "term_scopeBT" : tactic =>
 theorem Inv.setDepthBT {W G Δ names} {en : nbe.Engine} (h : Inv W G Δ names en)
     (depth : Std.U32) : Inv W G Δ names { en with depth } := by
   refine ⟨⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context,
-    h.frame.locals, h.frame.rigidFree, h.frame.created, h.frame.termLocals, h.frame.recorded⟩, h.current, h.scope, ?_, h.store, h.cache, h.handles, h.termScopes, h.prefixes, h.termStore, h.termRoots.congr rfl rfl rfl rfl⟩
+    h.frame.locals, h.frame.rigidFree, h.frame.created, h.frame.termLocals, h.frame.recorded⟩, h.current, h.scope, ?_, h.store, h.cache, h.handles, h.termScopes, h.prefixes, h.termStore, h.termRoots.congr rfl rfl rfl rfl, { h.clearable with }⟩
   refine ⟨h.world.nameKeys, ?_, h.world.levels, h.world.decls, h.world.installer,
     h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment⟩
   intro view e n hv hn
@@ -245,7 +245,7 @@ theorem inferLevelBinder_specBT {W names fs} (ih : CoreSpec W names fs) (check :
   obtain ⟨hs0, hok0, hr0, -, -, envs, ext, rfl, hold, hnew, hext, hret⟩ :=
     extend_spec names self env a inner en σ ca hinv.store.extended hx henv ha
   obtain ⟨G0, hi0, hg0, -, -, _, huse0, href0⟩ :=
-    hinv.extend hs0 hok0 hold hnew hext hret (EnvRep.isSome henv) (Reads.isSome ha) hu hua
+    hinv.extend hs0 hok0 ((extend_clearable hinv.clearable hx).extended) hold hnew hext hret (EnvRep.isSome henv) (Reads.isSome ha) hu hua
   obtain ⟨⟨r, en1⟩, hinfer, h⟩ := bind_eq_ok h
   obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ :=
     ih.infer _ check inner body _ hinfer G0 Δ (σ.push ca) hi0 hr0 (hb.push hba) huse0 hterms

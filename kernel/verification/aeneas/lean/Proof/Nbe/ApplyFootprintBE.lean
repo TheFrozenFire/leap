@@ -96,7 +96,7 @@ theorem apply_footprint_body (W : World) (names : verified_arena.Arena env.NameK
     obtain ⟨hx1, hok1, hr1, -, -, envs, ext, rfl, hold, hnew, hext1, hret⟩ :=
       extend_spec names self env arg env1 self1 τ b hinv.store.extended hext henv hb
     obtain ⟨G1, hinv1, hg1, -, -, -, huenv1, href1⟩ :=
-      hinv.extend hx1 hok1 hold hnew hext1 hret henv.isSome hb.isSome (hol _ huf) hub
+      hinv.extend hx1 hok1 ((extend_clearable hinv.clearable hext).extended) hold hnew hext1 hret henv.isSome hb.isSome (hol _ huf) hub
     exact ih.eval_footprint _ env1 body out h G1 Δ (τ.push b) hinv1 hr1 (hba.push hbb) huenv1
       ((hinv.termScopes.closures f _ hslot huf).2) n (hp.transfer hx1 rfl rfl) hbodyp (hτp.push hbp)
   | _ =>

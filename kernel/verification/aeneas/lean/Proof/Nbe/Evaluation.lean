@@ -70,7 +70,7 @@ theorem eval_let_loop_body (W : World) (names : verified_arena.Arena env.NameKey
       extend_spec names self1 env val env2 self2 σ a hinv1.store.extended hext
         (henv.mono hs1) ha
     obtain ⟨G2, hinv2, hg2, -, hloc2, -, hue2, href2⟩ :=
-      hinv1.extend hs2 hok2 hold hnew hext2 hret
+      hinv1.extend hs2 hok2 ((extend_clearable hinv1.clearable hext).extended) hold hnew hext2 hret
         (EnvRep.isSome (henv.mono hs1)) (Reads.isSome ha) hue1 hua1
     obtain ⟨view, hview, h⟩ := bind_eq_ok h
     obtain ⟨node, hnode, h⟩ := bind_eq_ok h
@@ -295,7 +295,7 @@ theorem eval_lam_args_loop_body (W : World) (names : verified_arena.Arena env.Na
           extend_spec names self1 lenv val lenv1 self2 τ a hinv1.store.extended hext
             (hτ.mono hs1) ha
         obtain ⟨G2, hinv2, hg2, -, -, -, hulenv2, href2⟩ :=
-          hinv1.extend hs2 hok2 hold hnew hext2 hret
+          hinv1.extend hs2 hok2 ((extend_clearable hinv1.clearable hext).extended) hold hnew hext2 hret
             (EnvRep.isSome (hτ.mono hs1)) (Reads.isSome ha) hulenv1 huval1
         have hge := (hg1.trans hg2 hs1).envOrigin hσ
         have huenv2 : G2.UsableEnv Δ1 env := by
@@ -545,7 +545,7 @@ theorem eval_app_loop_body (W : World) (names : verified_arena.Arena env.NameKey
         obtain ⟨hs2, hok2, hr2, -, -, envs, ext, rfl, hold, hnew, hext2, hret⟩ :=
           extend_spec names self1 lenv val lenv1 self2 τ b hinv1.store.extended hext hτ hb
         obtain ⟨G2, hinv2, hg2, -, -, -, hul2, href2⟩ :=
-          hinv1.extend hs2 hok2 hold hnew hext2 hret hτ.isSome hb.isSome hul hub1
+          hinv1.extend hs2 hok2 ((extend_clearable hinv1.clearable hext).extended) hold hnew hext2 hret hτ.isSome hb.isSome hul hub1
         have hoe2 : (G2.handles.env env).Refines o := by
           rw [(hg1.trans hg2 hs1).envOrigin hσ]; exact hoe
         have hol2 : (G2.handles.env lenv1).Refines o := href2.trans

@@ -880,6 +880,7 @@ import Proof.Nbe.StructuralNames
 import Proof.Nbe.StructureEta
 import Proof.Nbe.Support
 import Proof.Nbe.TableBE
+import Proof.Nbe.TableClearable
 import Proof.Nbe.TelescopeClosure
 import Proof.Nbe.TelescopeSignature
 import Proof.Nbe.TermGateBE
