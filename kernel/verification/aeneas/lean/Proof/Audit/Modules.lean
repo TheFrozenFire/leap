@@ -29,6 +29,7 @@ import Proof.Inductive.CheckerAmbientReset
 import Proof.Inductive.CheckerBinding
 import Proof.Inductive.CheckerConversion
 import Proof.Inductive.CheckerCreation
+import Proof.Inductive.CheckerDefaultInitialization
 import Proof.Inductive.CheckerDefeq
 import Proof.Inductive.CheckerInfer
 import Proof.Inductive.CheckerInitialization
