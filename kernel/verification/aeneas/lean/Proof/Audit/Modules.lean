@@ -706,6 +706,7 @@ import Proof.Nbe.GrowLocalsBE
 import Proof.Nbe.GuardBE
 import Proof.Nbe.HeadComparisonBC
 import Proof.Nbe.IORel
+import Proof.Nbe.ImportLevelPrimitiveBE
 import Proof.Nbe.InferAppsBT
 import Proof.Nbe.InferBT
 import Proof.Nbe.InferBranchesBT
