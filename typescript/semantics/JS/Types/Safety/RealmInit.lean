@@ -424,7 +424,7 @@ theorem realm_ok (hc : Logic.CellsWF s) (h : realm? s = true) :
       split at hb
       · rename_i hl
         subst hl
-        exact ⟨g, hg, hgi⟩
+        exact ⟨g, hg, fun x t y h => by rw [hgi] at h; cases h⟩
       · cases hb
     · rcases realmStoreTy_objs hd with ⟨hl, rfl⟩ | ⟨o, name, F, hl, ho, hk, hF, rfl⟩
       · rw [hml] at hl

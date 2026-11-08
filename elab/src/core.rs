@@ -46,7 +46,11 @@ pub trait Core {
 
     // The declaration being elaborated.
     fn reset(&mut self);
-    fn set_hidden(&mut self, n: Option<Name>);
+    /// Hide the declaration being elaborated and the constants its command added (the target first).
+    fn set_hidden(&mut self, hidden: &[Name]);
+    /// Add an auxiliary declaration the current declaration's elaboration made: `find` returns it, ahead of the
+    /// hidden stock constant of the same name, until `reset`.
+    fn add_aux(&mut self, c: Const);
     /// The open namespaces, the local instances with their priorities in the order they were added, and the
     /// erased instances.
     fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]);
@@ -55,7 +59,7 @@ pub trait Core {
     fn cfg_mut(&mut self) -> &mut Cfg;
     /// Fuel for the current declaration; false when it is spent.
     fn tick(&mut self) -> bool;
-    fn qlog_start(&mut self, index: usize, target: Name);
+    fn qlog_start(&mut self, index: usize);
     fn qlog_finish(&mut self);
 
     // Local contexts.
@@ -202,8 +206,11 @@ impl Core for Meta {
     fn reset(&mut self) {
         Meta::reset(self)
     }
-    fn set_hidden(&mut self, n: Option<Name>) {
-        self.hidden = n;
+    fn set_hidden(&mut self, hidden: &[Name]) {
+        self.hidden = hidden.to_vec();
+    }
+    fn add_aux(&mut self, c: Const) {
+        self.aux.push(c);
     }
     fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]) {
         Meta::set_scope(self, active, local, erased)
@@ -220,8 +227,8 @@ impl Core for Meta {
     fn tick(&mut self) -> bool {
         Meta::tick(self)
     }
-    fn qlog_start(&mut self, index: usize, target: Name) {
-        Meta::qlog_start(self, index, target)
+    fn qlog_start(&mut self, index: usize) {
+        Meta::qlog_start(self, index)
     }
     fn qlog_finish(&mut self) {
         Meta::qlog_finish(self)

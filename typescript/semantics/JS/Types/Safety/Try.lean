@@ -130,7 +130,7 @@ theorem safe_catch {k : Nat} (ihe : ∀ j ≤ k, ExprSafe FragmentExpr j) (ihs :
     obtain ⟨v, hv, hvt⟩ := ht.flow.this
     exact ⟨v, .outer pushEnv_env?_new rfl rfl ((Preserves.pushEnv (W := W)).this hv), hvt⟩
   obtain ⟨hen, hflow⟩ := scope_entry (r₀ := { outer := some env }) (body := []) (decls := []) (Ψ := Φ)
-    ht.store ht.library ht.env rfl rfl rfl hwf₀ ht.tvars ht.closed (by rw [Ctx.extend_nil]; exact ht.wf)
+    ht.store ht.library ht.env rfl rfl rfl rfl hwf₀ ht.tvars ht.closed (by rw [Ctx.extend_nil]; exact ht.wf)
     (by simp [Ctx.fresh]) (fun _ _ h => by simp [lexicalNames] at h) (fun _ _ h => by simp at h)
     (fun _ h => by simp [functionDecls] at h) (by simp [lexicalNames, functionDecls])
     (fun _ h => by simp [functionDecls] at h) (fun _ h => by simp [functionDecls] at h) rfl
@@ -172,7 +172,7 @@ theorem run_catchParam {k : Nat} {env : EnvLoc} {p : Pattern} {body : List Stmt}
     run (evalCatch (k + 1) env (some p) body v) s =
       run (bindPattern k s.envs.size .init p v >>= fun _ => evalBlock k s.envs.size body)
         (scopeState s { outer := some env } (catchScope p)) := by
-  have hi := run_instantiate (s := s) (r₀ := { outer := some env }) rfl (body := catchScope p)
+  have hi := run_instantiate (s := s) (r₀ := { outer := some env }) (fun _ _ => rfl) (body := catchScope p)
     (by simpa [catchScope, lexicalNames, functionDecls, List.map_map, Function.comp_def] using hnd)
     (by simp [catchScope, functionDecls])
   simp only [instantiateLexical, catchScope, lexicalNames, functionDecls, List.flatMap_cons, List.flatMap_nil,
@@ -228,7 +228,7 @@ theorem safe_catchParam {k : Nat} (ihe : ∀ j ≤ k + 1, ExprSafe FragmentExpr 
     exact ⟨d.2, nodup_mem_lookup hdnd hd, (hm' d hd).1⟩
   obtain ⟨hen, hflow⟩ := scope_entry (r₀ := { outer := some env }) (body := catchScope p)
     (decls := decls) (Ψ := Φ.declare p.names)
-    ht.store ht.library ht.env rfl rfl rfl hwf₀ ht.tvars ht.closed hwfΓ hfresh
+    ht.store ht.library ht.env rfl rfl rfl rfl hwf₀ ht.tvars ht.closed hwfΓ hfresh
     (fun y m h => by
       rw [lexicalNames_catchScope] at h
       obtain ⟨y', hy', he⟩ := List.mem_map.mp h
@@ -249,7 +249,7 @@ theorem safe_catchParam {k : Nat} (ihe : ∀ j ≤ k + 1, ExprSafe FragmentExpr 
     refine ⟨_, scopeState_env?_new, fun y hy => ?_⟩
     have hlex : (y, true) ∈ lexicalNames (catchScope p) := by
       rw [lexicalNames_catchScope]; exact List.mem_map.mpr ⟨y, hy, rfl⟩
-    simp [scopeRec_lexical hnd hlex]
+    simp [scopeRec_lexical (r₀ := { outer := some env }) hnd rfl hlex]
   have hcp : (Γ.extend decls).Covers p.summary := fun y hy => hc.left y hy
   have hcb : (Γ.extend decls).Covers (Stmt.summaries body) := fun y hy => hc.right y hy
   have hinner := Out.bind (sm₁ := p.summary) (sm₂ := Stmt.summaries body) ht₁.store ht₁.env
@@ -263,7 +263,7 @@ theorem safe_catchParam {k : Nat} (ihe : ∀ j ≤ k + 1, ExprSafe FragmentExpr 
   have hrv : ∀ y, decls.lookup y = none →
       (scopeRec { outer := some env } s.objs.size (catchScope p)).vars.lookup y = none := by
     intro y hy
-    refine scopeRec_none (fun hm' => ?_) (fun hm' => by simp [catchScope, functionDecls] at hm')
+    refine scopeRec_none rfl (fun hm' => ?_) (fun hm' => by simp [catchScope, functionDecls] at hm')
     rw [lexicalNames_catchScope] at hm'
     simp only [List.map_map, Function.comp_def, List.map_id'] at hm'
     obtain ⟨vt, hvt, _⟩ := hmemd y hm'

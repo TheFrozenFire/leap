@@ -23,8 +23,9 @@ type IndirectExport = { exportName: string; moduleRequest: string; importName: N
 type Module = { body: Node[]; requests: string[]; imports: ImportEntry[]; exports: string[][]; indirectExports: IndirectExport[]; starExports: string[] };
 
 /** A translated module with what typed mode needs: the TypeScript node each syntax node comes
-from, and the program; and the expression translator, for contract expressions. */
-export type Translation = { module: Module; origins: Map<Node, ts.Node>; checker: ts.TypeChecker; program: ts.Program; source: ts.SourceFile; file: string; fail: (node: ts.Node, message: string) => never; expression: (node: ts.Expression) => Node };
+from, the declaration naming each request first, and the program; and the expression translator,
+for contract expressions. */
+export type Translation = { module: Module; origins: Map<Node, ts.Node>; requestNodes: ts.Node[]; checker: ts.TypeChecker; program: ts.Program; source: ts.SourceFile; file: string; fail: (node: ts.Node, message: string) => never; expression: (node: ts.Expression) => Node };
 
 /** A translated module graph: its modules, the entry first, and for each module the index of the
 module each of its requests resolves to. */
@@ -467,9 +468,10 @@ function translateSource(source: ts.SourceFile, checker: ts.TypeChecker, program
   // ParseModule (§16.2.1.7.1): the requests, the import entries, and the export entries sorted into
   // local, indirect and star exports.
   const requests: string[] = [];
+  const requestNodes: ts.Node[] = [];
   const request = (spec: ts.Expression) => {
     if (!ts.isStringLiteral(spec)) fail(spec, 'expected a module specifier');
-    if (!requests.includes(spec.text)) requests.push(spec.text);
+    if (!requests.includes(spec.text)) { requests.push(spec.text); requestNodes.push(spec.parent); }
     return spec.text;
   };
   const imports: ImportEntry[] = [];
@@ -526,7 +528,7 @@ function translateSource(source: ts.SourceFile, checker: ts.TypeChecker, program
     } else if (e.exportName === null) starExports.push(e.moduleRequest);
     else indirectExports.push({ exportName: e.exportName, moduleRequest: e.moduleRequest, importName: e.importName! });
   }
-  return { module: { body: statements(source.statements), requests, imports, exports, indirectExports, starExports }, origins, checker, program, source, file, fail, expression: expr };
+  return { module: { body: statements(source.statements), requests, imports, exports, indirectExports, starExports }, origins, requestNodes, checker, program, source, file, fail, expression: expr };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

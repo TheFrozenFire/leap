@@ -1184,42 +1184,161 @@ decreasing_by all_goals check_decreasing
 
 end
 
-/-! ## Modules -/
+/-! ## Programs -/
 
-def checkModule (m : Module) : CheckM {sig // HasModule m sig} := do
-  let ⟨hr⟩ ← need (m.requests = []) [] "an import or re-export"
-  let ⟨hi⟩ ← need (m.imports = []) [] "an import"
-  let ⟨hx⟩ ← need (m.indirectExports = []) [] "a re-export"
-  let ⟨hs⟩ ← need (m.starExports = []) [] "a re-export"
-  let ⟨hw⟩ ← need (Stmt.listSuspends m.body = false) [] "top-level await"
-  let decls ← scopeDecls m.body []
-  let ⟨h1⟩ ← need (decls.map (·.1) = (scopeNames m.body).map (·.1)) [] "internal: module names"
-  let ⟨h2⟩ ← need ((decls.map (·.2.mutable)) = (scopeNames m.body).map (·.2)) [] "internal: module mutability"
-  let ⟨h3⟩ ← need (moduleCtx.fresh (decls.map (·.1)) = true) [] (shadowError moduleCtx (decls.map (·.1)))
-  let ⟨h4⟩ ← need (decls.all (moduleCtx.wf ·.2.ty) = true) [] "a declared type mentions type parameters"
-  let Γ : Ctx := { moduleCtx.extend decls with closureWritten := (Stmt.summaries m.body).innerAssigned }
-  let ⟨hf⟩ ← checkFunDecls Γ m.body [] 0
-  let ⟨⟨_, J⟩, hb⟩ ← checkStmts Γ
+/-- Why an import has no type (`Program.importTy`). -/
+def importError (p : Program) (D : List (List (String × VarTy))) (pm : ProgramModule) (i : ImportEntry) : String :=
+  match i.importName with
+  | .namespaceObject => "namespace imports are unsupported in typed code"
+  | .name n =>
+    match pm.resolved.lookup i.moduleRequest with
+    | none => s!"internal: the module request '{i.moduleRequest}' is not resolved"
+    | some j =>
+      match p.resolveExport j n with
+      | some (.resolved (.binding k y)) =>
+        match (D[k]?).bind (·.lookup y) with
+        | some _ => s!"'{n}' is imported from a 'let' binding, which its module may assign; typed code imports 'const' bindings and functions"
+        | none => s!"internal: '{n}' resolves to an undeclared binding"
+      | some (.resolved (.namespaceObject _)) => s!"'{n}' is a namespace re-export, unsupported in typed code"
+      | some .ambiguous => s!"the export '{n}' is ambiguous: several 'export *' declarations provide it"
+      | some .null => s!"the module does not provide an export named '{n}'"
+      | none => s!"internal: the export '{n}' cannot be resolved"
+
+/-- The typed module `i` of a program whose modules declare `D`, declaring `decls`: the types of
+its local exports. -/
+def checkModule (p : Program) (D : List (List (String × VarTy))) (i : Nat) (pm : ProgramModule)
+    (hpm : p.modules[i]? = some pm) (decls : List (String × VarTy)) (ann : Annotations) :
+    Except ProgramError {sig // HasModule p D i decls sig} := do
+  let m := pm.module
+  let atRequest (r : String) (msg : String) : ProgramError := ⟨i, .request (m.requests.idxOf r), msg⟩
+  let body {α : Type} (x : CheckM α) : Except ProgramError α :=
+    (x.run ann).mapError fun e => ⟨i, .node e.path, e.message⟩
+  let hr ← if h : m.requests.all (fun r => (pm.resolved.lookup r).any (· < p.modules.length)) = true then
+      pure (PLift.up h)
+    else throw ⟨i, .node [], "internal: a module request is not resolved"⟩
+  have hreq : ∀ r ∈ m.requests, ∃ j, pm.resolved.lookup r = some j ∧ j < p.modules.length := by
+    intro r hm
+    have := List.all_eq_true.mp hr.down r hm
+    cases hj : pm.resolved.lookup r with
+    | none => rw [hj] at this; cases this
+    | some j => rw [hj] at this; exact ⟨j, rfl, by simpa using this⟩
+  let ⟨hci⟩ ← body (need (∀ ie ∈ m.imports, ie.moduleRequest ∈ m.requests) [] "internal: an import's request is missing")
+  let ⟨hce⟩ ← body (need (∀ e ∈ m.indirectExports, e.moduleRequest ∈ m.requests) []
+    "internal: a re-export's request is missing")
+  let ⟨hcs⟩ ← body (need (∀ r ∈ m.starExports, r ∈ m.requests) [] "internal: a re-export's request is missing")
+  match himps : m.imports.mapM (fun ie => (p.importTy D pm ie).map (ie.localName, ·)) with
+  | none =>
+    let ie := (m.imports.find? fun ie => (p.importTy D pm ie).isNone).getD default
+    throw (atRequest ie.moduleRequest (importError p D pm ie))
+  | some imps =>
+  let ⟨hx⟩ ← if h : m.indirectExports.all (fun e => p.resolveExport i e.exportName matches some (.resolved _)) = true
+    then pure (PLift.up h)
+    else
+      let e := (m.indirectExports.find? fun e => !(p.resolveExport i e.exportName matches some (.resolved _))).getD default
+      throw (atRequest e.moduleRequest s!"the re-export of '{e.exportName}' does not resolve to a binding")
+  let ⟨hw⟩ ← body (need (Stmt.listSuspends m.body = false) [] "top-level await")
+  let ⟨h1⟩ ← body (need (decls.map (·.1) = (scopeNames m.body).map (·.1)) [] "internal: module names")
+  let ⟨h2⟩ ← body (need ((decls.map (·.2.mutable)) = (scopeNames m.body).map (·.2)) [] "internal: module mutability")
+  let ⟨h3⟩ ← body (need (moduleCtx.fresh ((imps ++ decls).map (·.1)) = true) []
+    (shadowError moduleCtx ((imps ++ decls).map (·.1))))
+  let ⟨h4⟩ ← body (need ((imps ++ decls).all (moduleCtx.wf ·.2.ty) = true) [] "a declared type mentions type parameters")
+  let Γ : Ctx := { moduleCtx.extend (imps ++ decls) with closureWritten := (Stmt.summaries m.body).innerAssigned }
+  let ⟨hf⟩ ← body (checkFunDecls Γ m.body [] 0)
+  let ⟨⟨_, J⟩, hb⟩ ← body (checkStmts Γ
     (some ((Flow.declare {} ((lexicalNames m.body).map (·.1))).capture
-      (Stmt.summaries (m.body.filter (· matches .funDecl ..))).inner)) m.body [] 0
-  let ⟨hJ⟩ ← need (J.isEmpty = true) [] "a jump out of the module body"
-  let ⟨he⟩ ← need (m.exports.all (fun (_, l) => (decls.lookup l).isSome) = true) [] "an export of an undeclared name"
-  let ⟨hn⟩ ← need (m.exports.map (·.1)).Nodup [] "an export name used twice"
-  pure ⟨_, .mk hr hi hx hs hw h1 h2 h3 h4 rfl hf (List.isEmpty_iff.mp hJ ▸ hb) rfl he hn⟩
+      (Stmt.summaries (m.body.filter (· matches .funDecl ..))).inner)) m.body [] 0)
+  let ⟨hJ⟩ ← body (need (J.isEmpty = true) [] "a jump out of the module body")
+  let ⟨he⟩ ← body (need (m.exports.all (fun (_, l) => (decls.lookup l).isSome) = true) [] "an export of an undeclared name")
+  let ⟨hn⟩ ← body (need (m.exports.map (·.1)).Nodup [] "an export name used twice")
+  pure ⟨_, .mk hpm rfl hreq hci hce hcs himps hx hw h1 h2 h3 h4 rfl hf (List.isEmpty_iff.mp hJ ▸ hb) rfl he hn⟩
 
-/-- Type checks a typed module: the types of its exports. -/
-def typecheck (tm : TypedModule) : Except TypeError (List (String × Ty)) :=
-  ((checkModule tm.module).run tm.annotations).map (·.1)
+/-- The rank of each module of a program: one more than the highest rank of the modules it
+requests, after as many rounds as there are modules, which is exact when the import graph is
+acyclic. -/
+def _root_.JS.Program.ranks (p : Program) : List Nat :=
+  (List.range p.modules.length).foldl
+    (fun r _ => p.modules.map fun pm => (pm.resolved.map fun (_, j) => r.getD j 0 + 1).foldl max 0)
+    (p.modules.map fun _ => 0)
 
-/-- The checker is sound: a module it accepts has the types it reports. -/
-theorem typecheck_sound {tm : TypedModule} {sig : List (String × Ty)} (h : typecheck tm = .ok sig) :
-    HasModule tm.module sig := by
+/-- The typed modules from the `i`-th on, which follow `rest`: the types of their local exports. -/
+def checkModules (tp : TypedProgram) (D : List (List (String × VarTy))) :
+    (i : Nat) → (rest : List TypedModule) → tp.modules.drop i = rest →
+    Except ProgramError {sigs : List (List (String × Ty)) // ∀ k pm, tp.program.modules[i + k]? = some pm →
+      ∃ decls sig, D[i + k]? = some decls ∧ sigs[k]? = some sig ∧ HasModule tp.program D (i + k) decls sig}
+  | i, [], h => pure ⟨[], fun k pm hk => by
+      have : tp.modules.length ≤ i := List.drop_eq_nil_iff.mp h
+      have hlt := (List.getElem?_eq_some_iff.mp hk).1
+      simp only [TypedProgram.program, List.length_map] at hlt
+      omega⟩
+  | i, tm :: rest, h => do
+    have hi : tp.modules[i]? = some tm := by
+      rw [← List.head?_drop, h]; rfl
+    have hpm : tp.program.modules[i]? = some ⟨tm.file, tm.module, tm.resolved⟩ := by
+      simp [TypedProgram.program, hi]
+    match hD : D[i]? with
+    | none => throw ⟨i, .node [], "internal: a module without declarations"⟩
+    | some decls =>
+    let ⟨sig, hm⟩ ← checkModule tp.program D i _ hpm decls tm.annotations
+    let ⟨sigs, hs⟩ ← checkModules tp D (i + 1) rest (by rw [← List.drop_drop, h]; rfl)
+    pure ⟨sig :: sigs, fun k pm hk => by
+      cases k with
+      | zero =>
+        rw [Nat.add_zero, hpm] at hk
+        cases hk
+        exact ⟨decls, sig, by rw [Nat.add_zero]; exact hD, rfl, hm⟩
+      | succ k =>
+        obtain ⟨decls', sig', hd', hs', hm'⟩ := hs k pm (by rw [Nat.add_assoc, Nat.add_comm 1 k]; exact hk)
+        refine ⟨decls', sig', ?_, hs', ?_⟩
+        · rw [Nat.add_assoc, Nat.add_comm 1 k] at hd'; exact hd'
+        · rw [Nat.add_assoc, Nat.add_comm 1 k] at hm'; exact hm'⟩
+
+/-- Type checks a typed program: its modules' top-level declarations and the types of their local
+exports. -/
+def checkProgram (tp : TypedProgram) :
+    Except ProgramError {r : List (List (String × VarTy)) × List (List (String × Ty)) // HasProgram tp.program r.1 r.2} := do
+  let p := tp.program
+  let hne ← if h : p.modules ≠ [] then pure (PLift.up h) else throw ⟨0, .node [], "internal: an empty program"⟩
+  let D ← tp.modules.zipIdx.mapM fun (tm, i) =>
+    ((scopeDecls tm.module.body []).run tm.annotations).mapError fun e => ⟨i, .node e.path, e.message⟩
+  let rank := fun j => p.ranks.getD j 0
+  let hacyc ← if h : p.modules.zipIdx.all (fun (pm, i) => pm.resolved.all fun (_, j) => rank j < rank i) = true
+    then pure (PLift.up h)
+    else
+      let (pm, i) := (p.modules.zipIdx.find? fun (pm, i) => !pm.resolved.all fun (_, j) => rank j < rank i).getD default
+      let r := ((pm.resolved.find? fun (_, j) => !(rank j < rank i)).map (·.1)).getD ""
+      throw ⟨i, .request (pm.module.requests.idxOf r), "an import cycle; typed modules import acyclically"⟩
+  let ⟨sigs, hs⟩ ← checkModules tp D 0 tp.modules rfl
+  pure ⟨(D, sigs), ⟨hne.down, fun i pm h => by simpa using hs i pm (by simpa using h), ⟨rank, fun i pm h r j hm => by
+    have hz : (pm, i) ∈ p.modules.zipIdx := List.mem_zipIdx_iff_getElem?.mpr h
+    have := List.all_eq_true.mp (List.all_eq_true.mp hacyc.down _ hz) (r, j) hm
+    simpa using this⟩⟩⟩
+
+/-- Type checks a typed program: its modules' top-level declarations and local export types. -/
+def typecheck (tp : TypedProgram) :
+    Except ProgramError (List (List (String × VarTy)) × List (List (String × Ty))) :=
+  (checkProgram tp).map (·.1)
+
+/-- The checker is sound: a program it accepts is typed as it reports. -/
+theorem typecheck_sound {tp : TypedProgram} {D : List (List (String × VarTy))} {sigs : List (List (String × Ty))}
+    (h : typecheck tp = .ok (D, sigs)) : HasProgram tp.program D sigs := by
   unfold typecheck at h
-  cases hr : (checkModule tm.module).run tm.annotations with
+  cases hr : checkProgram tp with
   | error e => rw [hr] at h; cases h
   | ok r =>
     rw [hr] at h
-    cases h
-    exact r.2
+    have : r.1 = (D, sigs) := by simpa [Except.map] using h
+    have h2 := r.2
+    rw [this] at h2
+    exact h2
+
+/-- The types of a typed program's entry exports, re-exports among them: each export name that
+resolves to a binding, typed as its module declares it. -/
+def TypedProgram.entryExports (tp : TypedProgram) (D : List (List (String × VarTy))) : List (String × Ty) :=
+  let p := tp.program
+  let names := ((exportedNamesFrom p.records (p.records.size + 1) 0 []).map (·.1)).getD []
+  names.filterMap fun n =>
+    match p.resolveExport 0 n with
+    | some (.resolved (.binding k y)) => ((D[k]?).bind (·.lookup y)).map fun vt => (n, vt.ty)
+    | _ => none
 
 end JS.Types

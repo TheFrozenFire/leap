@@ -107,20 +107,22 @@ impl Meta {
         let hidden = self.searched_hidden.replace(outer || self.searched_hidden.get());
         (!hidden).then(|| self.found.clone())
     }
-    /// Whether a result shared under `found` may be used in this declaration: its target is not among them.
+    /// Whether a result shared under `found` may be used in this declaration: no hidden constant is among them,
+    /// and the declaration that stored it did not read an auxiliary declaration of its own.
     pub fn shared_readable(&self, found: &super::Found) -> bool {
-        !self.hidden.is_some_and(|h| found.borrow().contains(h))
+        let f = found.borrow();
+        !f.aux && !self.hidden.iter().any(|&h| f.contains(h))
     }
 
-    /// Whether the hidden target is an instance or a prefix of one, so that it may hide instances.
+    /// Whether a hidden constant is an instance or a prefix of one, so that it may hide instances.
     pub(crate) fn hidden_may_be_instance(&mut self) -> bool {
-        let Some(h) = self.hidden else { return false };
+        let Some(&h) = self.hidden.first() else { return false };
         if let Some((n, inst)) = self.xcache.hidden_inst
             && n == h
         {
             return inst;
         }
-        let inst = self.xcache.inst_prefixes.contains(&h);
+        let inst = self.hidden.iter().any(|h| self.xcache.inst_prefixes.contains(h));
         self.xcache.hidden_inst = Some((h, inst));
         inst
     }
@@ -208,7 +210,7 @@ impl Meta {
 
     pub(crate) fn xcache_get(&mut self, k: &XKey) -> Option<Option<Cached>> {
         let (a, found) = self.xcache.map.get(&k.toks)?;
-        if self.hidden.is_some_and(|h| found.borrow().contains(h)) {
+        if !self.shared_readable(found) {
             self.xcache.refused += 1;
             return None;
         }

@@ -121,9 +121,15 @@ theorem HasStmts.fragment {Γ : Ctx} {Φ : Fl} {ss : List Stmt} {Φ' : Fl} {J : 
       simp_all [Stmt.inFragment]
 
 /-- A typed module is of the fragment. -/
-theorem HasModule.fragment {m : Module} {sig : List (String × Ty)} (h : HasModule m sig) :
-    Stmt.listInFragment m.body = true := by
+theorem HasModule.fragment {p : Program} {D : List (List (String × VarTy))} {i : Nat}
+    {decls : List (String × VarTy)} {sig : List (String × Ty)} {pm : ProgramModule}
+    (h : HasModule p D i decls sig) (hpm : p.modules[i]? = some pm) :
+    Stmt.listInFragment pm.module.body = true := by
   cases h with
-  | mk _ _ _ _ _ _ _ _ _ _ _ hbody => exact hbody.fragment
+  | mk hpm' hm _ _ _ _ _ _ _ _ _ _ _ _ _ hbody =>
+    rw [hpm] at hpm'
+    cases hpm'
+    subst hm
+    exact hbody.fragment
 
 end JS.Types

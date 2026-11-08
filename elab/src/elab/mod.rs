@@ -141,6 +141,10 @@ pub struct Elab<C: Core> {
     /// Inside pattern destructuring: the variables a `casesOn` generalized, with their replacements
     /// in its minor premise.
     pub pat_renames: Vec<(Expr, Expr)>,
+    /// The auxiliary declarations the current declaration's elaboration added, in order.
+    pub aux_decls: Vec<decl::AuxDecl>,
+    /// The matchers among them, with the entry each replaced in the matcher table.
+    aux_matchers: Vec<(Name, Option<crate::info::MatcherInfo>)>,
 }
 
 
@@ -173,6 +177,8 @@ impl<C: Core> Elab<C> {
             auto_bound_sorries: Vec::new(),
             unknown_dotted: None,
             pat_renames: Vec::new(),
+            aux_decls: Vec::new(),
+            aux_matchers: Vec::new(),
             simp_unify_failed: Default::default(),
             simp_param_deps: Default::default(),
             simp_last_unify_failed: false,
@@ -181,6 +187,12 @@ impl<C: Core> Elab<C> {
     }
 
     pub fn reset(&mut self) {
+        for (n, prev) in self.aux_matchers.drain(..).rev() {
+            match prev {
+                Some(mi) => self.m.info_mut().matchers.insert(n, mi),
+                None => self.m.info_mut().matchers.remove(&n),
+            };
+        }
         self.m.reset();
         self.pending.clear();
         self.synth.clear();
@@ -195,6 +207,7 @@ impl<C: Core> Elab<C> {
         self.auto_bound_sorries.clear();
         self.unknown_dotted = None;
         self.pat_renames.clear();
+        self.aux_decls.clear();
         self.simp_unify_failed.clear();
         self.omega_heads.clear();
         self.simp_param_deps.clear();
