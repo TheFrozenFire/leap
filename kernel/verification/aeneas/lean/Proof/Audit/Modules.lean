@@ -872,6 +872,7 @@ import Proof.Nbe.SemanticStorage
 import Proof.Nbe.SemanticSupport
 import Proof.Nbe.SemanticViews
 import Proof.Nbe.Signature
+import Proof.Nbe.SignatureRewind
 import Proof.Nbe.SignatureSupport
 import Proof.Nbe.Sized
 import Proof.Nbe.SizedInversion
