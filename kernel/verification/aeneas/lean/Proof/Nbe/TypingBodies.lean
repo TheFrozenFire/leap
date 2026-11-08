@@ -32,7 +32,7 @@ theorem instantiate_body (W : World) (names : verified_arena.Arena env.NameKey)
     obtain ⟨hs1, hok1, hr1, -, -, envs, ext, rfl, hold, hnew, hext, hret⟩ :=
       extend_spec names self envId a env2 self1 σ ca hinv.store.extended hx henv ha
     obtain ⟨G1, hinv1, hg1, -, -, hval1, huse1, href1⟩ :=
-      hinv.extend hs1 hok1 hold hnew hext hret (EnvRep.isSome henv) (Reads.isSome ha)
+      hinv.extend hs1 hok1 ((extend_clearable hinv.clearable hx).extended) hold hnew hext hret (EnvRep.isSome henv) (Reads.isSome ha)
         (hco Δ hup) hua
     obtain ⟨G', Δ', hg, hfg, hinv', hs2, hq⟩ :=
       ih.eval _ env2 b out h G1 Δ (σ.push ca) hinv1 hr1 (hbp.push hba) huse1 ((hinv.termScopes.closures p _ hv hup).2)
@@ -140,7 +140,7 @@ theorem infer_compound_closure_call_once_body (W : World)
   obtain ⟨hs1, hok1, hr1, -, -, envs, ext, rfl, hold, hnew, hext, hret⟩ :=
     extend_spec names self env a inner self1 σ ca hinv.store.extended hx henv ha
   obtain ⟨G1, hinv1, hg1, -, -, _, huse1, href1⟩ :=
-    hinv.extend hs1 hok1 hold hnew hext hret (EnvRep.isSome henv) (Reads.isSome ha) hu hua
+    hinv.extend hs1 hok1 ((extend_clearable hinv.clearable hx).extended) hold hnew hext hret (EnvRep.isSome henv) (Reads.isSome ha) hu hua
   obtain ⟨G', Δ', hg, hfg, hinv', hs2, hq⟩ :=
     ih.infer _ true inner body out h G1 Δ (σ.push ca) hinv1 hr1 (hb.push hba) huse1 hterms
   refine ⟨G', Δ', hg1.trans hg hs1, hfg, hinv', hs1.trans hs2, fun t ht => ?_⟩
@@ -668,7 +668,7 @@ theorem pi_apply_body (W : World) (names : verified_arena.Arena env.NameKey)
     obtain ⟨hs, hok, hr, -, -, envs, ext, rfl, hold, hnew, hext, hret⟩ :=
       extend_spec names self env a inner en σ ca hinv.store.extended hx henv ha
     obtain ⟨G1, hi1, hg1, -, -, _, _, href1⟩ :=
-      hinv.extend hs hok hold hnew hext hret (EnvRep.isSome henv) (Reads.isSome ha) hu hua
+      hinv.extend hs hok ((extend_clearable hinv.clearable hx).extended) hold hnew hext hret (EnvRep.isSome henv) (Reads.isSome ha) hu hua
     exact ⟨G1, Δ, hg1, FrameGrows.refl _, hi1, hs, fun _ he => by cases he; exact ⟨inner, rfl, hr, href1⟩⟩
   refine ⟨hterm, ?_, ?_⟩
   · intro p self env b a out h G Δ σ ca hinv henv ha hb hba hu hua

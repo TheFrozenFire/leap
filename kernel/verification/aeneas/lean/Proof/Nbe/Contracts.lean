@@ -2,12 +2,14 @@ import Proof.Nbe.Lookup
 import Proof.Nbe.TermScope
 import Proof.Nbe.EvaluationCodeBE
 import Proof.Nbe.PrefixCodeBE
+import Proof.Nbe.DomainPrefixInv
 import Proof.Nbe.StringCodeBE
 import Proof.Nbe.Use
 import Proof.Nbe.TermStore
 import Proof.Nbe.TermRootDefs
 import Proof.Nbe.SpineMetadata
 import Proof.Nbe.RootEnv
+import Proof.Nbe.TableClearable
 import Proof.Nbe.Readback
 import Proof.Terms.StoreInvariant
 
@@ -165,6 +167,10 @@ structure Inv (W : World) (G : Ghost) (Δ : Ctx) (names : verified_arena.Arena e
   termStore : TermViewWF W en
   /-- Every stored closure, local definition and frame declaration references occupied source syntax. -/
   termRoots : TermRoots W (Rd.ofEngine names en) Δ
+  /-- Zero occupied-slot counters exclude stored entries in every table reset reads. -/
+  clearable : StoreClearable en.s
+  /-- Domain memos preserve every local declaration prefix containing their closure key. -/
+  domainPrefixes : DomainPrefixes W (Rd.ofEngine names en)
 
 /-- A constant node's structural name is present in the engine's environment. -/
 theorem Inv.constName {W G Δ names en e n us} (inv : Inv W G Δ names en)
@@ -341,6 +347,15 @@ def ValContract (W : World) (names : verified_arena.Arena env.NameKey)
       G.UsableVal Δ v →
       EnginePost W names G Δ self out
         (fun Δ' G' => ValOut a.Below (G.handles.val v) (fun Δ'' b => rel Δ'' a b) Δ' G')
+
+/-- Unary evaluation with an origin-independent result and evidence. -/
+def IndependentValContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (rel : Ctx → CVal → CVal → Prop)
+    (f : nbe.Engine → nbe.V → Result (core.result.Result nbe.V nbe.Failure × nbe.Engine)) : Prop :=
+  ∀ self v out, f self v = ok out → ∀ G Δ a,
+    Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a → a.Below Δ.depth → G.UsableVal Δ v →
+    EnginePost W names G Δ self out
+      (fun Δ' G' => ValOut a.Below .independent (fun Δ'' b => rel Δ'' a b) Δ' G')
 
 /-- The contract of an operation on two usable values. -/
 def Val2Contract (W : World) (names : verified_arena.Arena env.NameKey)
@@ -1481,7 +1496,7 @@ def eval_memo_closure_call_once (W : World)
       fs (env, e) self)
 def string_list (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
-  ∀ check, ValContract W names (StringListRel W check) (fun self s => Proof.Core.string_list fs self s check)
+  ∀ check, IndependentValContract W names (StringListRel W check) (fun self s => Proof.Core.string_list fs self s check)
 def string_list_loop (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
   ∀ (iter : core.iter.adapters.rev.Rev core.str.iter.Chars) (self : nbe.Engine)
@@ -2104,6 +2119,10 @@ def string_list_footprint (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
   ∀ check, ValFootprintContract W names (fun self s => Proof.Core.string_list fs self s check)
 
+def lam_domain_footprint (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ValFootprintContract W names (Proof.Core.lam_domain fs)
+
 end Contract
 
 /-- The simultaneous specification of the shared fixed point: every function's contract. -/
@@ -2181,7 +2200,8 @@ def CoreSpec (W : World) (names : verified_arena.Arena env.NameKey) (fs : Proof.
     Contract.apply_footprint W names fs ∧
     Contract.project_footprint W names fs ∧
     Contract.string_constructor_footprint W names fs ∧
-    Contract.string_list_footprint W names fs
+    Contract.string_list_footprint W names fs ∧
+    Contract.lam_domain_footprint W names fs
 
 /-- The store-view suffix of string iteration has the pointwise computation order. -/
 noncomputable local instance stringListLoopTailOrder : CCPO (env.Environment →
@@ -2435,11 +2455,11 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
         · unfold EvalFootprintContract; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.string_list.admissible
-      (fun fn => ∀ check, ValContract W names (StringListRel W check) (fun self s => fn self s check))
+      (fun fn => ∀ check, IndependentValContract W names (StringListRel W check) (fun self s => fn self s check))
       (by
         apply admissible_pi
         intro check
-        unfold ValContract
+        unfold IndependentValContract
         admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.string_list_loop.admissible
@@ -3095,9 +3115,12 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   · exact Proof.Core.string_constructor.admissible
       (fun fn => ValFootprintContract W names fn)
       (by unfold ValFootprintContract; admissible_ok_imp)
-  exact Proof.Core.string_list.admissible
+  apply admissible_and
+  · exact Proof.Core.string_list.admissible
       (fun fn => ∀ check, ValFootprintContract W names (fun self s => fn self s check))
       (by unfold ValFootprintContract; intro chain hchain; apply admissible_pi; intro check; admissible_ok_imp)
+  exact Proof.Core.lam_domain.admissible (ValFootprintContract W names)
+      (by unfold ValFootprintContract; admissible_ok_imp)
 
 
 /-! ## The contracts of `CoreSpec` -/
@@ -3278,9 +3301,20 @@ theorem eval_memo_closure_call_once (h : CoreSpec W names fs) :
 theorem eval_memo_closure_call_once_footprint (h : CoreSpec W names fs) :
     EvalFootprintContract W names (fun self env e => Proof.Core.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once fs (env, e) self) :=
   h.eval_memo_closure_call_once_contract.2
-theorem string_list (h : CoreSpec W names fs) : Contract.string_list W names fs := by
+theorem string_list_independent (h : CoreSpec W names fs) : Contract.string_list W names fs := by
   unfold CoreSpec at h
   repeat' (first | exact h.1 | exact h | replace h := h.2)
+/-- Origin-independent string construction supplies evidence at every usable input origin. -/
+theorem string_list (h : CoreSpec W names fs) :
+    ∀ check, ValContract W names (StringListRel W check) (fun self s => Proof.Core.string_list fs self s check) := by
+  intro check self v out call G Δ a hi read bound usable
+  obtain ⟨G', Δ', hg, hf, hinv, hx, hq⟩ :=
+    h.string_list_independent check self v out call G Δ a hi read bound usable
+  refine ⟨G', Δ', hg, hf, hinv, hx, fun v hv => ?_⟩
+  obtain ⟨b, hb, hsc, hu, hd⟩ := hq v hv
+  exact ⟨b, hb, hsc, hu.trans (LocalOrigin.Refines.independent _),
+    hd.restrict (LocalOrigin.Refines.independent _)⟩
+
 theorem string_list_loop (h : CoreSpec W names fs) : Contract.string_list_loop W names fs := by
   unfold CoreSpec at h
   repeat' (first | exact h.1 | exact h | replace h := h.2)
@@ -3609,6 +3643,11 @@ theorem string_constructor_footprint (h : CoreSpec W names fs) :
 
 theorem string_list_footprint (h : CoreSpec W names fs) :
     Contract.string_list_footprint W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+
+theorem lam_domain_footprint (h : CoreSpec W names fs) :
+    Contract.lam_domain_footprint W names fs := by
   unfold CoreSpec at h
   repeat' (first | exact h.1 | exact h | replace h := h.2)
 

@@ -1,3 +1,4 @@
+import Proof.Nbe.Bodies
 import Proof.Nbe.TableBE
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
@@ -181,6 +182,8 @@ theorem Inv.setEval {W G Δ names self env e key v t σ a}
   cache := h.cache.setEval hi hk hσ ha hsc hu hev
   termStore := h.termStore
   termRoots := h.termRoots.congr rfl rfl rfl rfl
+  clearable := { h.clearable with eval := h.clearable.eval.insert hi }
+  domainPrefixes := h.domainPrefixes.of_eq (StoreExtends.evalTable (Rd.ofEngine names self) t) rfl
   prefixes := h.prefixes.setEval hi hk hσ ha hp
 
 end Kernel.Proof.Nbe
