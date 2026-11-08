@@ -789,6 +789,7 @@ import Proof.Nbe.Joint
 import Proof.Nbe.Judgments
 import Proof.Nbe.KFootprint
 import Proof.Nbe.KeyEnvMemoPrefix
+import Proof.Nbe.KeyEnvPrefixBE
 import Proof.Nbe.KeyEnvironmentBE
 import Proof.Nbe.KeyEnvironmentCacheBE
 import Proof.Nbe.LamArgsFootprintBE

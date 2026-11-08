@@ -22,6 +22,7 @@ import Proof.Nbe.Conv
 import Proof.Nbe.ConvClosure
 import Proof.Nbe.ConvLoop
 import Proof.Nbe.Conversion
+import Proof.Nbe.KeyEnvPrefixBE
 import Proof.Nbe.CoreApplications
 import Proof.Nbe.CoreOrder
 import Proof.Nbe.DeclaredSignature
@@ -193,7 +194,6 @@ structure CoreObligations (names : verified_arena.Arena env.NameKey) : Prop wher
   The native reduction-world invariant supplies this premise for monomorphic scope replay. -/
   btStringConstructorClass : ∀ W, (∃ G Δ en, Inv W G Δ names en) → StringConstructorClass W
   beKeyEnv : ∀ W, NeedsBE.KeyEnvSpec W names
-  beKeyEnvPrefix : ∀ W, NeedsBE.KeyEnvPrefixSpec W names
   /-- Query-oriented conversion is required where Rust may replay an unordered
   cache entry. The planned resolution is to migrate `appFullUses`,
   `appFullAvoids`, `letFull` and `SpineArgBT` to either-orientation conversion. -/
@@ -256,7 +256,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     eval_body W names fs ih,
     eval_leaf_body W names fs ih (NeedsBE.importLevel_spec W names) (NeedsBE.substLevel_spec W names) (NeedsBE.constLevels_spec W names) (NeedsBE.substList_spec W names) (NeedsBE.constant_spec W names) (NeedsBE.literal_of_nat (NeedsBE.nat_spec W names)),
     local_body W names fs ih,
-    eval_memo_body W names fs ih (h.beKeyEnv W) (h.beKeyEnvPrefix W),
+    eval_memo_body W names fs ih (h.beKeyEnv W) (keyEnvPrefix_of_keyEnv (h.beKeyEnv W)),
     eval_memo_closure_1_body W names fs ih,
     eval_compound_body W names fs ih,
     eval_let_body W names fs ih,
