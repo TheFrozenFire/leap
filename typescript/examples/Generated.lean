@@ -64,8 +64,8 @@ theorem forOfCopy.loop_1.preserved := by
   unfold SM.ForOfStep forOfCopy.loop_1.array
   split
   · rename_i hlt
-    have hixs : i < xs.size := by simpa [hxs] using hlt
-    have hiCap : i < 4294967295 := by omega
+    have hixs : iteration < xs.size := by simpa [hxs] using hlt
+    have hiCap : iteration < 4294967295 := by omega
     simp (disch := omega) [ts_model, forOfCopy.loop_1.set, forOfCopy.loop_1.body, forOfCopy.loop_1.frame,
       forOfCopy.loop_1.invariant, SM.seq, SM.bind, SM.step, SM.skip,
       JS.Shallow.pushA, hout, hxs, hiCap]

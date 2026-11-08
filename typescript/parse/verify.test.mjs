@@ -185,7 +185,7 @@ test('iterator invariants use the consumed prefix and reject false contracts', (
       ['badPostcondition', 'count === iteration && iteration <= xs.length', 'result === xs.length + 1', false],
     ]) {
       const file = join(dir, `${name}.ts`);
-      writeFileSync(file, `/** @ensures ${ensures} */\nexport function ${name}(xs: number[]): number {\nlet count = 0;\nlet x: number = 0;\n/** @invariant ${invariant} */\nfor (x of xs) { count += 1; }\nreturn count;\n}\n`);
+      writeFileSync(file, `/** @ensures ${ensures} */\nexport function ${name}(xs: number[], i: number): number {\nlet count = 0;\nlet x: number = 0;\n/** @invariant ${invariant} */\nfor (x of xs) { count += 1; }\nreturn count;\n}\n`);
       const lean = join(dir, 'Iterator.lean');
       writeFileSync(lean, `import JS.Verify\nverify_ts ${JSON.stringify(file)}\n`);
       const result = spawnSync('lake', ['env', 'lean', '-j1', '-M14336', lean], { cwd: semantics, encoding: 'utf8', timeout: 180_000 });

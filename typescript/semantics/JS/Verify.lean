@@ -463,7 +463,8 @@ elab "ts_exec " "[" facts:term,* "]" : tactic => do
   if (← getUnsolvedGoals).isEmpty then return
   withMainContext do
     let unsupported (e : Lean.Expr) : Bool := !e.hasLooseBVars &&
-      (e.isAppOf ``Shallow.SM.whileLoop || e.isAppOf ``Shallow.SM.forLoop || e.isAppOf ``Shallow.SM.forOf)
+      (e.isAppOfArity ``Shallow.SM.whileLoop 7 || e.isAppOfArity ``Shallow.SM.forLoop 8 ||
+        e.isAppOfArity ``Shallow.SM.forOf 10)
     let mut types := #[← getMainTarget]
     for d in ← getLCtx do
       unless d.isImplementationDetail do types := types.push d.type
