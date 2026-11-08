@@ -5,6 +5,12 @@ open Aeneas Aeneas.Std Result ConLeche
 
 namespace Kernel.Proof.Native
 
+/-- The fixed, parameter-free singleton block in `Type` used for native
+result types, including its complete ordered constructor list. -/
+def nativeResultInductive (name_ : Name) (constructors : List Name) : ConstantInfo :=
+  .indInfo ⟨name_, [], .sort (.succ .zero)⟩
+    { all := [name_], nparams := 0, ctors := constructors }
+
 /-- Fixed native-package data for an embedded release, certified for every
 successful generated load. The image is independent of the actual input and
 of the loader's erased allocation choices. Authorization supplies successful
@@ -18,6 +24,12 @@ structure SuccessfulLoaderCertificate (version : ReferenceVersion) where
   constructors of their fixed Boolean package. -/
   boolConstructors : ∀ nm ∈ [boolTrueName, boolFalseName],
     ∃ cv, image.find? nm = some (.ctorInfo cv 0 0)
+  /-- The complete pinned Nat block signature, including constructor order. -/
+  natInductive : image.find? natName =
+    some (nativeResultInductive natName [natZeroName, natSuccName])
+  /-- The complete pinned Bool block signature, including constructor order. -/
+  boolInductive : image.find? boolName =
+    some (nativeResultInductive boolName [boolFalseName, boolTrueName])
   packageLayout : ∀ reference, native.Reference.load version.source = ok reference →
     NativePackageLayout reference image
 

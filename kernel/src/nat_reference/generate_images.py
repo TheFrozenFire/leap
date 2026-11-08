@@ -263,6 +263,7 @@ def generate(release):
                f"    SuccessfulLoaderCertificate .v{release.replace('.', '_')} where",
                "  image := image", "  reads := reads", "  referenceLayout := referenceLayout",
                "  boolConstructors := boolConstructors",
+               "  natInductive := by rfl", "  boolInductive := by rfl",
                "  packageLayout reference loaded := packageLayout reference (by",
                "    intro a b nm ha hb",
                f"    have coherent := reference_load_names_coherent ReferenceVersion.v{release.replace('.', '_')}.source_readable loaded",

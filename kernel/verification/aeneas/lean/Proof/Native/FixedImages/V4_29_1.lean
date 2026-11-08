@@ -506,6 +506,8 @@ def loaderCertificate
   reads := reads
   referenceLayout := referenceLayout
   boolConstructors := boolConstructors
+  natInductive := by rfl
+  boolInductive := by rfl
   packageLayout reference loaded := packageLayout reference (by
     intro a b nm ha hb
     have coherent := reference_load_names_coherent ReferenceVersion.v4_29_1.source_readable loaded
