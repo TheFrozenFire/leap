@@ -744,6 +744,7 @@ import Proof.Nbe.InstantiatePrefix
 import Proof.Nbe.IotaApplyFootprint
 import Proof.Nbe.IotaCheckFootprint
 import Proof.Nbe.IotaChoiceFootprint
+import Proof.Nbe.IotaFootprint
 import Proof.Nbe.IotaRuleFootprint
 import Proof.Nbe.Joint
 import Proof.Nbe.Judgments
