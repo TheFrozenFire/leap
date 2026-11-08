@@ -854,6 +854,7 @@ import Proof.Nbe.SemanticViews
 import Proof.Nbe.Signature
 import Proof.Nbe.SignatureSupport
 import Proof.Nbe.Sized
+import Proof.Nbe.SizedInversion
 import Proof.Nbe.SpineCollect
 import Proof.Nbe.SpineCollectSupport
 import Proof.Nbe.SpineDispatch
