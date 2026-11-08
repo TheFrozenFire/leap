@@ -6,6 +6,82 @@ open Aeneas Aeneas.Std Result ConLeche
 namespace Kernel.Proof.Native
 open Nbe
 
+/-- Authorization of a comparison checks the whole pinned Bool block and its
+two fieldless constructors. This is a declaration-syntax consequence of the
+matcher, independent of the model's interpretation. -/
+theorem authorized_bool_syntax {V : Type v} {W : World} {R : Reading V}
+    (pins : ∀ version, SuccessfulLoaderCertificate version)
+    (ha : Reader.NamesCoherent R.env)
+    (hd : ∀ n s, (Spec.arenaData R.env.names)[n.val]? = some s →
+      nbe.nat_op (alloc.sync.Arc.deref s) = ok (W.natOp n))
+    (hn : NativeDispatchNames W R)
+    (hr : Spec.EnvironmentReads R.t R.env R.image)
+    (hw : Spec.LookupCoherent R.t R.env R.image)
+    (gate : ∀ n, W.authorized n → native.authorized R.t R.env n = ok true)
+    {n op} (authorized : W.authorized n) (operation : W.natOp n = some op)
+    (comparison : op = .Beq ∨ op = .Ble) :
+    R.image.find? boolName =
+        some (nativeResultInductive boolName [boolFalseName, boolTrueName]) ∧
+      ∀ nm ∈ [boolTrueName, boolFalseName], ∃ cv,
+        R.image.find? nm = some (.ctorInfo cv 0 0) ∧ cv.levelParams = [] := by
+  obtain ⟨version, reference, loaded, matched⟩ := authorized_version (gate n authorized)
+  let pin := (pins version).reading loaded
+  have coherent := reference_load_names_coherent version.source_readable loaded
+  have injective : ∀ a b nm, Spec.CNameReads reference.input.env a nm →
+      Spec.CNameReads reference.input.env b nm → a = b := by
+    intro a b nm hA hB
+    obtain ⟨A, hA, heA⟩ := hA
+    obtain ⟨B, hB, heB⟩ := hB
+    exact coherent.namesInjective a b A B hA hB (heA.symm.trans heB)
+  obtain ⟨ids, checked, package, member⟩ :=
+    matches_operation_package matched ha coherent hd hn operation hr hw pin.reads
+  have layout := (pins version).packageLayout reference loaded
+  have boolMember := checked.named_type_dependency pin.reads injective member
+    (fun ci => layout.boolDependency op ci comparison)
+  constructor
+  · obtain ⟨a, b, actual, expected, equal⟩ := package boolName boolMember
+    cases Option.some.inj (expected.symm.trans (pins version).boolInductive)
+    have eq := equal.parameter_free rfl
+    have same : a = nativeResultInductive boolName [boolFalseName, boolTrueName] := by
+      cases a <;> simp_all [ReadingEq, eraseHint, nativeResultInductive]
+    exact same ▸ actual
+  · have boolMembers := (checked.native_constructors pin.reads injective layout member).2.2 comparison
+    intro nm hnm
+    obtain ⟨a, b, actual, expected, equal⟩ := package nm (boolMembers nm hnm)
+    obtain ⟨cv, ctor⟩ := (pins version).boolConstructors nm hnm
+    cases Option.some.inj (expected.symm.trans ctor)
+    obtain ⟨ci, lookup, params⟩ := (pins version).referenceLayout.bools nm hnm
+    cases Option.some.inj (lookup.symm.trans ctor)
+    have eq := equal.parameter_free params
+    have same : a = .ctorInfo cv 0 0 := by
+      cases a <;> simp_all [ReadingEq, eraseHint]
+    exact ⟨cv, same ▸ actual, params⟩
+
+/-- Under an authorized comparison the two pinned Boolean values are
+distinct. The general installed-block coverage law supplies their constructor
+injection law; no Boolean-specific model bridge is assumed. -/
+theorem authorized_bool_values_distinct {V : Type v} [SetTheory V]
+    {W : World} {R : Reading V}
+    (installed : InstalledInductiveModel R.image R.cval)
+    (pins : ∀ version, SuccessfulLoaderCertificate version)
+    (ha : Reader.NamesCoherent R.env)
+    (hd : ∀ n s, (Spec.arenaData R.env.names)[n.val]? = some s →
+      nbe.nat_op (alloc.sync.Arc.deref s) = ok (W.natOp n))
+    (hn : NativeDispatchNames W R)
+    (hr : Spec.EnvironmentReads R.t R.env R.image)
+    (hw : Spec.LookupCoherent R.t R.env R.image)
+    (gate : ∀ n, W.authorized n → native.authorized R.t R.env n = ok true)
+    {n op} (authorized : W.authorized n) (operation : W.natOp n = some op)
+    (comparison : op = .Beq ∨ op = .Ble) (φ : Name → Nat) :
+    R.cval boolTrueName φ ≠ R.cval boolFalseName φ := by
+  obtain ⟨hind, ctors⟩ := authorized_bool_syntax pins ha hd hn hr hw gate authorized operation comparison
+  obtain ⟨cvA, hca, _⟩ := ctors boolTrueName (by simp)
+  obtain ⟨cvB, hcb, _⟩ := ctors boolFalseName (by simp)
+  intro equal
+  have names := installed.fieldless_names_injective hind rfl rfl rfl
+    (by simp) (by simp) hca hcb φ equal
+  exact (by decide : boolTrueName ≠ boolFalseName) names
+
 /-- A complete constructor reading determines the world's current class.
 The declaration lookup, rather than a cached neutral's class, supplies it. -/
 theorem constructor_class_of_image {W : World} {names en image k nm cv np nf}
@@ -41,34 +117,7 @@ theorem authorized_bool_declarations {V : Type v} {W : World} {R : Reading V}
       ∃ nm cv, Spec.CNameReads R.env k nm ∧
         R.image.find? nm = some (.ctorInfo cv 0 0) ∧ cv.levelParams = [] := by
   intro n op k authorized operation comparison known
-  obtain ⟨version, reference, loaded, matched⟩ := authorized_version (gate n authorized)
-  let pin := (pins version).reading loaded
-  have coherent := reference_load_names_coherent version.source_readable loaded
-  have injective : ∀ a b nm, Spec.CNameReads reference.input.env a nm →
-      Spec.CNameReads reference.input.env b nm → a = b := by
-    intro a b nm hA hB
-    obtain ⟨A, hA, heA⟩ := hA
-    obtain ⟨B, hB, heB⟩ := hB
-    exact coherent.namesInjective a b A B hA hB (heA.symm.trans heB)
-  obtain ⟨ids, checked, package, member⟩ :=
-    matches_operation_package matched ha coherent hd hn operation hr hw pin.reads
-  have boolMembers := (checked.native_constructors pin.reads injective
-    ((pins version).packageLayout reference loaded) member).2.2 comparison
-  have boolReading : ∀ (nm : Name), nm ∈ [boolTrueName, boolFalseName] →
-      Spec.CNameReads R.env k nm →
-      ∃ cv, R.image.find? nm = some (.ctorInfo cv 0 0) ∧ cv.levelParams = [] := by
-    intro nm member hname
-    obtain ⟨a, b, actual, expected, equal⟩ := package nm (boolMembers nm member)
-    obtain ⟨cv, ctor⟩ := (pins version).boolConstructors nm member
-    cases Option.some.inj (expected.symm.trans ctor)
-    obtain ⟨ci, lookup, params⟩ := (pins version).referenceLayout.bools nm member
-    cases Option.some.inj (lookup.symm.trans ctor)
-    obtain ⟨cv', rfl⟩ := equal.constructor
-    refine ⟨cv', actual, List.eq_nil_of_length_eq_zero ?_⟩
-    change cv.levelParams = [] at params
-    have hlen := equal.1
-    change cv'.levelParams.length = cv.levelParams.length at hlen
-    simpa only [params, List.length_nil] using hlen
+  have hsyntax := (authorized_bool_syntax pins ha hd hn hr hw gate authorized operation comparison).2
   have nameReading : ∃ nm, nm ∈ [boolTrueName, boolFalseName] ∧ Spec.CNameReads R.env k nm := by
     rcases known with ⟨trueName, _⟩ | ⟨falseName, _⟩
     · exact ⟨boolTrueName, by simp,
@@ -76,7 +125,7 @@ theorem authorized_bool_declarations {V : Type v} {W : World} {R : Reading V}
     · exact ⟨boolFalseName, by simp,
         hR.known (W.known.bool_false, boolFalseName) (by simp [knownNames]) k falseName⟩
   obtain ⟨nm, member, hname⟩ := nameReading
-  obtain ⟨cv, lookup, params⟩ := boolReading nm member hname
+  obtain ⟨cv, lookup, params⟩ := hsyntax nm member
   exact ⟨nm, cv, hname, lookup, params⟩
 
 /-- Authorization of a native comparison pins both Boolean result declarations

@@ -180,7 +180,9 @@ import Proof.MutualFixpoint
 import Proof.Native.Authorization
 import Proof.Native.AuthorizedSemantics
 import Proof.Native.BaseDeclarationReading
+import Proof.Native.BooleanResults
 import Proof.Native.BoundPositions
+import Proof.Native.BoundReadings
 import Proof.Native.Cache
 import Proof.Native.CertificateReading
 import Proof.Native.CertificateSupport
@@ -579,6 +581,7 @@ import Proof.Native.FixedTraceExtraction
 import Proof.Native.FixedUniverses
 import Proof.Native.Frame
 import Proof.Native.Hints
+import Proof.Native.InductiveCoverage
 import Proof.Native.KindReading
 import Proof.Native.KindTrace
 import Proof.Native.LevelGraph
@@ -591,8 +594,10 @@ import Proof.Native.LoaderTrace
 import Proof.Native.Matching
 import Proof.Native.MemoGrowth
 import Proof.Native.ModelConstruction
+import Proof.Native.ModelProperties
 import Proof.Native.Names
 import Proof.Native.Numerals
+import Proof.Native.Observations
 import Proof.Native.OwnershipObstruction
 import Proof.Native.PackageClosure
 import Proof.Native.PackageDependencies
@@ -612,6 +617,7 @@ import Proof.Native.PrivateGroups
 import Proof.Native.PrivateMapReading
 import Proof.Native.PrivateRecordMaps
 import Proof.Native.RecursorParents
+import Proof.Native.ReferenceData
 import Proof.Native.ReferenceLookup
 import Proof.Native.Restriction
 import Proof.Native.Semantics
@@ -1022,6 +1028,7 @@ import Proof.Reader.TableUpdates
 import Proof.Reader.Tables
 import Proof.Reader.Utf8
 import Proof.Spec.History
+import Proof.Spec.Model
 import Proof.Spec.Public
 import Proof.Spec.Read
 import Proof.Spec.Records
