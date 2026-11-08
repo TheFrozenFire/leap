@@ -131,7 +131,7 @@ Cross-cutting obligations: `FrameSat`'s readiness clause (each local's type is a
 
 Body packages allocating handles assign their origins as `Inv.extend` does (the join of the parts' origins for a new handle, the existing origin for an interned hit) and record memos at the slot's origin from the callee's `AtOrigin` evidence (`Inv.setDom`).
 
-`fields_are_proofs_body` uses the named binder-helper obligation `NeedsBR.UnderBoolSpec`: allocation of a fresh rigid variable, invocation of a callback satisfying its contract, and restoration of binder depth preserve `Inv`.
+`fields_are_proofs_body` uses `under_bool_spec` in `UnderBool.lean`: allocation of a fresh rigid variable, invocation of a callback satisfying its contract, and restoration of binder depth preserve `Inv`.
 
 `step_closure_body` uses `NeedsBR.ApplyElimsSpec`, the evaluation package's invariant-preserving elimination application contract. Its local branch evaluates under `StoreInv.root` and restricts the resulting origin using `HandlesOK.localHeads`; `ReductionSpines.lean` proves the spine reader and its argument-origin preservation.
 
@@ -185,7 +185,7 @@ The read-back guard body (`quote_body` in `QuoteGuard.lean`) preserves the conti
 Remaining, by owner:
 
 - Store primitives outside the fixed-point block: `NeedsBE.NatSpec`, `NeutralAppSpec`, `SpineViewSpec`, `NamedSpec`, `KeyEnvSpec`, `KeyEnvPrefixSpec`, `ImportLevelSpec`, `SubstLevelSpec`, `SortSpec`, `ConstLevelsSpec`, `SubstListSpec`, `ConstantSpec`, `LiteralSpec`, `NatFootprintSpec`, `NamedFootprintSpec`, `NeutralAppFootprintSpec`; `NeedsBR.SubstRootSpec`, `LevelsEqSpec`, `ConstantSpec`, `NatSpec`, `NamedEmptySpec`, `ShiftRightSpec`; `NeedsBC.MaskSound`, `AbsentArgumentsSpec`, `NeutralArgumentsSpec`, `SameClosureSpec`, `EqualCacheReplaySpec`, `RecordCongruenceSpec`, `SameHeadSpec`, `SameHeadGeneralSpec`, `RecordComparisonsSpec`, `NatConstructorSpec`, `NatPredecessorSpec`, `NatZeroSpec`; and the typing package's helper obligations for the same primitives: `NeedsBT.UniverseConstructorsBT`, `CheckConstantBT`, `SortValueBT`, `PushLamTypeBT`, `NamedEmptyBT`, `LevelAllowedBT`, `DeclViewBT`, `SubstRootBT`, `StringListBT`, `ConvNamedBT`, `HeadValueBT`, `NeutralElimsBT`, `NeutralAppBT`, `PiUsesBinderBT`, `UnusedValueBT`, `NeutralArgsBT`, `ImportLevelBT`, `SubstLevelBT`, `StringLiteralBT`, `ConstLevelsBT`, `SubstListBT`, `KeyEnvBT`, `HasFreeBT`, `ScopeIndependentInferBT`, `InferAgreementBT`.
-- The binder helper `under`: `NeedsBR.UnderBoolSpec`, `NeedsBC.TelescopeBinderSpec`, `PiBinderSpec`, `LambdaBinderSpec`, `EtaBinderSpec`, `NeedsBT.UnderTypeLevelBT`, `UnderPropBT`, `UnderCheckedLamBT`, `UnderCheckedPiBT`, `UnderCheckedLamTypeBT`, `UnderInferLamBT`, `UnderInferPiBT`.
+- The binder helper `under`: `NeedsBC.TelescopeBinderSpec`, `PiBinderSpec`, `LambdaBinderSpec`, `EtaBinderSpec`, `NeedsBT.UnderTypeLevelBT`, `UnderPropBT`, `UnderCheckedLamBT`, `UnderCheckedPiBT`, `UnderCheckedLamTypeBT`, `UnderInferLamBT`, `UnderInferPiBT`.
 - Evaluation body package (fixed-point functions): `NeedsBR.ApplyElimsSpec`, `ApplyManySpec`, `NeedsBE.WhnfFootprintSpec`, `CheckedTypeFootprintSpec`.
 - String model: `NeedsBE.StringIteratorSpec`.
 - Terms package: `NeedsBE.FreeMetadataSpec`, `TermIndexBelowMax` (proved from `Terms.StoreReachable` by `termIndexBelowMax_of_reachable`, which no invariant carries yet).
@@ -194,3 +194,5 @@ Remaining, by owner:
 - Levels: `NeedsBE.WorldLevelConstruction`.
 
 `fresh_spec` in `Fresh.lean` proves `NeedsBC.FreshSpec` against the generated allocator. Cache hits recover the rigid level, type and usable origin from `CacheOK.vars`; cache misses append a slot with the type handle's origin and preserve the variable interning table. Read-back and congruence binder bodies use this theorem directly.
+
+`under_contract` in `Under.lean` proves the generated binder helper's allocation, callback invocation and depth restoration on success and Rust errors. `BinderEntry` transports captured readings, scope bounds and usable origins into the callback. The binder theorems in `Under*.lean` derive their named specifications from this shared lemma; consumers use these theorems directly.

@@ -889,6 +889,8 @@ import Proof.Nbe.TypingSpineLoopBT
 import Proof.Nbe.TypingStateBT
 import Proof.Nbe.TypingStringBT
 import Proof.Nbe.TypingSupportBT
+import Proof.Nbe.Under
+import Proof.Nbe.UnderBool
 import Proof.Nbe.Unit
 import Proof.Nbe.Use
 import Proof.QuoteBlock
