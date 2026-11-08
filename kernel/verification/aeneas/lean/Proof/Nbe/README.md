@@ -234,6 +234,7 @@ Remaining, by owner:
 - Levels: `NeedsBE.WorldLevelConstruction`.
 - Native package (NAT), for the provenance simulation: the known-constant clauses of `ReductionWF` (`boolCtor`, `stringCtor`, `charNotSucc`); `AuthorizedMeaning`, `BoolObservation` and `NatObservation` (`ProvenanceNative.lean`).
 - Installer (IND1), for the provenance simulation: generated establishment of the `kLike` clause of `ReductionWF`, using source/opened constructor-field count agreement. `KLikeMetadata.lean` and `KLikeRestoration.lean` preserve its certificate through insertion, supplied replacement and nested restoration. `RecursorOwners.lean` establishes `ruleCtor` directly from `StructuralWorldMatches` and its reciprocal installer metadata.
+- Installer (IND3), for capture completeness (`SemanticCompleteRuns.lean`): `WorldComplete`, i.e. the world's definition values, declaration types and recursor rule right-hand sides mention no de Bruijn index.
 
 `fresh_spec` in `Fresh.lean` proves `NeedsBC.FreshSpec` against the generated allocator. Cache hits recover the rigid level, type and usable origin from `CacheOK.vars`; cache misses append a slot with the type handle's origin and preserve the variable interning table. Read-back and congruence binder bodies use this theorem directly.
 
