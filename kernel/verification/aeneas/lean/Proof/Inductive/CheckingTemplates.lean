@@ -18,7 +18,7 @@ theorem infer_term_fullCheckTemplate {W names}
     (params : Δ.params = parameters) :
     ∃ W', TermsWorldExtends W W' before.t after.t before.env ∧
       FullCheckTemplate W' parameters term := by
-  obtain ⟨world, growth, _, _, _, _, _, ghost, frame, _, frameGrowth, inv, _, output⟩ :=
+  obtain ⟨world, growth, _, _, _, _, _, _, ghost, frame, _, frameGrowth, inv, _, output⟩ :=
     checker_infer_term_terms core call invariant valid root trivial scope value rfl
   obtain ⟨type, _, _, _, typing⟩ := output
   have source : InferD W frame .full (.mk id []) term type :=
@@ -39,7 +39,7 @@ theorem checker_infer_fullCheckTemplate {W names}
     (scope : Needs.TermScoping W Δ term) (params : Δ.params = parameters) :
     ∃ W', TermsWorldExtends W W' before.en.t after.en.t before.en.env ∧
       FullCheckTemplate W' parameters term := by
-  obtain ⟨world, growth, _, _, _, _, _, ghost, frame, _, frameGrowth, _, _, output⟩ :=
+  obtain ⟨world, growth, _, _, _, _, _, _, ghost, frame, _, frameGrowth, _, _, output⟩ :=
     checker_infer_spec core readback call invariant closed ambient valid telescope root trivial scope result rfl
   obtain ⟨type, _, typing, _, _⟩ := output
   exact ⟨world, growth, frame, type, frameGrowth.extends_.params.trans params, typing⟩

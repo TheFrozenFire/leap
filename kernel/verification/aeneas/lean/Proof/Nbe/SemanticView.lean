@@ -38,21 +38,30 @@ universe v
 
 variable {V : Type v} [SetTheory V]
 
-/-- The witness tree of a selected view. -/
+/-- The witness tree of a selected view: for a Π-like code, its domain `D`,
+the level `k` and type `A` of the rigid variable the body is instantiated at
+(a comparison instantiates both sides at one side's domain), the instantiated
+body `β`, and certificates of the domain and the body. -/
 inductive ViewCert where
   | atom
-  | pi (D : CVal) (k : Nat) (β : CVal) (dom body : ViewCert)
+  | pi (D : CVal) (k : Nat) (A β : CVal) (dom body : ViewCert)
 
-/-- A certificate fits a code: an atom certifies a sort or a neutral type; a
-Π certificate records the code's domain, a level fresh for both, the
+/-- A certificate fits a code, with the total size `w` of the derivations it
+records: an atom certifies a sort or a neutral type; a Π certificate records
+the code's domain, a level fresh for the code and the binder type, the
 instantiation there, and certificates of the domain and the instantiated
 body. -/
-inductive ViewCert.OK (W : World) (Δ : Ctx) : ViewCert → CVal → Prop
-  | sort {u} : ViewCert.OK W Δ .atom (.sort u)
-  | neutral {h es} : ViewCert.OK W Δ .atom (.neutral h es)
-  | pi {P D k β dc bc sD sβ} : IsPi P → DerivesS W Δ (.dom P D) sD → P.Fresh k → D.Fresh k →
-      DerivesS W Δ (.inst P (.rigidVar k D) β) sβ → ViewCert.OK W Δ dc D → ViewCert.OK W Δ bc β →
-      ViewCert.OK W Δ (.pi D k β dc bc) P
+inductive ViewCert.OK (W : World) (Δ : Ctx) : ViewCert → CVal → Nat → Prop
+  | sort {u} : ViewCert.OK W Δ .atom (.sort u) 0
+  | neutral {h es} : ViewCert.OK W Δ .atom (.neutral h es) 0
+  | pi {P D k A β dc bc sD sβ wD wβ} : IsPi P → DerivesS W Δ (.dom P D) sD → P.Fresh k → A.Fresh k →
+      DerivesS W Δ (.inst P (.rigidVar k A) β) sβ → ViewCert.OK W Δ dc D wD → ViewCert.OK W Δ bc β wβ →
+      ViewCert.OK W Δ (.pi D k A β dc bc) P (sD + sβ + wD + wβ + 1)
+
+/-- A certificate whose rigid variables are typed by their Π's own domain. -/
+def ViewCert.Canon : ViewCert → Prop
+  | .atom => True
+  | .pi D _ A _ dc bc => A = D ∧ dc.Canon ∧ bc.Canon
 
 /-- **The selected view** of a code through a certificate: an atom by its
 denotation; a Π-like code by its domain's selected view and the selected
@@ -61,17 +70,31 @@ level to each domain member. -/
 inductive ViewDen (W : World) (R : Reading V) (Δ : Ctx) :
     ViewCert → Valuation V → CVal → TypeShape CVal V → Prop
   | atom {θ c X} : ValDenotes W R Δ θ c X → ViewDen W R Δ .atom θ c (.atom X)
-  | pi {θ P D k β dc bc DV} {BV : V → TypeShape CVal V} : ViewDen W R Δ dc θ D DV →
-      (∀ x, x ∈ˢ DV.meaning → ViewDen W R Δ bc (θ.bind k D x) β (BV x)) →
-      ViewDen W R Δ (.pi D k β dc bc) θ P (.pi P DV.meaning BV)
+  | pi {θ P D k A β dc bc DV} {BV : V → TypeShape CVal V} : ViewDen W R Δ dc θ D DV →
+      (∀ x, x ∈ˢ DV.meaning → ViewDen W R Δ bc (θ.bind k A x) β (BV x)) →
+      ViewDen W R Δ (.pi D k A β dc bc) θ P (.pi P DV.meaning BV)
+
+/-- A code means `X` through a certificate: the meaning of its selected view. -/
+def Interp (W : World) (R : Reading V) (Δ : Ctx) (cert : ViewCert) (θ : Valuation V) (c : CVal) (X : V) :
+    Prop :=
+  ∃ T, ViewDen W R Δ cert θ c T ∧ T.meaning = X
+
+/-- Through the atom certificate a code means its denotation. -/
+theorem Interp.atom_iff {W : World} {R : Reading V} {Δ θ c X} :
+    Interp W R Δ .atom θ c X ↔ ValDenotes W R Δ θ c X := by
+  constructor
+  · rintro ⟨T, h, rfl⟩
+    cases h with
+    | atom h => exact h
+  · exact fun h => ⟨_, .atom h, rfl⟩
 
 /-- **A certificate fixes its view** up to structural agreement, hence its
 meaning, given determinate neutral atoms. -/
 theorem ViewDen.equivalent {W : World} {R : Reading V} {Δ : Ctx}
     (hatom : ∀ θ h es, Determinate W R Δ θ (.neutral h es)) {cert θ c T}
-    (h : ViewDen W R Δ cert θ c T) (hok : ViewCert.OK W Δ cert c) :
+    {w} (h : ViewDen W R Δ cert θ c T) (hok : ViewCert.OK W Δ cert c w) :
     ∀ {T'}, ViewDen W R Δ cert θ c T' → T.Equivalent T' := by
-  induction h with
+  induction h generalizing w with
   | atom hX =>
     intro T' h'
     cases h' with
@@ -93,17 +116,19 @@ theorem ViewDen.equivalent {W : World} {R : Reading V} {Δ : Ctx}
 whose local types mention no rigid variable. -/
 theorem ViewDen.realizes {W : World} {R : Reading V} {Δ : Ctx}
     (hfr : ∀ i l, Δ.locals i = some l → l.ty.Below 0) {cert θ P T}
-    (h : ViewDen W R Δ cert θ P T) (hok : ViewCert.OK W Δ cert P) : TypeRealizes W Δ R θ P T := by
-  induction h with
+    {w} (h : ViewDen W R Δ cert θ P T) (hok : ViewCert.OK W Δ cert P w) (hc : cert.Canon) :
+    TypeRealizes W Δ R θ P T := by
+  induction h generalizing w with
   | atom hX =>
     cases hok with
     | sort => rw [hX.sort_inv]; exact .rSort
     | neutral => exact .rNeutral hX
-  | @pi θ P D k β dc bc DV BV _ _ ihD ihB =>
+  | @pi θ P D k A β dc bc DV BV _ _ ihD ihB =>
+    obtain ⟨rfl, hcD, hcB⟩ := hc
     cases hok with
     | pi hP hdom hPk hDk hinst hokD hokB =>
-      have hD := ihD hokD
-      have hB := fun x hx => ihB x hx hokB
+      have hD := ihD hokD hcD
+      have hB := fun x hx => ihB x hx hokB hcB
       cases P with
       | pi d σ b =>
         cases hdom with
@@ -121,16 +146,16 @@ theorem ViewDen.realizes {W : World} {R : Reading V} {Δ : Ctx}
 /-- **A λ type denotes its selected view's meaning.** -/
 theorem ViewDen.lamType_denotes {W : World} {R : Reading V} {Δ : Ctx}
     (hfr : ∀ i l, Δ.locals i = some l → l.ty.Below 0) {cert θ d σ b T}
-    (h : ViewDen W R Δ cert θ (.lamType d σ b) T) (hok : ViewCert.OK W Δ cert (.lamType d σ b)) :
-    ValDenotes W R Δ θ (.lamType d σ b) T.meaning :=
-  .lamType (h.realizes hfr hok)
+    {w} (h : ViewDen W R Δ cert θ (.lamType d σ b) T) (hok : ViewCert.OK W Δ cert (.lamType d σ b) w)
+    (hc : cert.Canon) : ValDenotes W R Δ θ (.lamType d σ b) T.meaning :=
+  .lamType (h.realizes hfr hok hc)
 
 /-- **Evaluation soundness for selected views below measure `N`**, at a
 valuation: a supplied evaluation below `N` of a term under cells denoting
 `ρ` on what the term mentions gives a code whose selected view means the
 term's denotation under `ρ`. -/
 def EvalViewSound (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (N : Nat) : Prop :=
-  ∀ (σ : CEnv) e v s cert T (ρ : Nat → V), DerivesS W Δ (.eval σ e v) s → s < N → ViewCert.OK W Δ cert v →
+  ∀ (σ : CEnv) e v s cert w T (ρ : Nat → V), DerivesS W Δ (.eval σ e v) s → s < N → ViewCert.OK W Δ cert v w →
     ViewDen W R Δ cert θ v T → (∀ i a, Mentions W e i → σ.cell i = some a → ValDenotes W R Δ θ a (ρ i)) →
     TermDen R (σ.subst θ.φ) (θ.free Δ) ρ e T.meaning
 
@@ -142,7 +167,7 @@ theorem ViewDen.pi_denotes {W : World} {R : Reading V} {Δ : Ctx}
     (hfr : ∀ i l, Δ.locals i = some l → l.ty.Below 0) {θ d σ b D k β dc bc DV BV sD sβ}
     (hdom : DerivesS W Δ (.dom (.pi d σ b) D) sD) (hPk : (CVal.pi d σ b).Fresh k)
     (hinst : DerivesS W Δ (.inst (.pi d σ b) (.rigidVar k D) β) sβ)
-    (hokD : ViewCert.OK W Δ dc D) (hokB : ViewCert.OK W Δ bc β)
+    {wD wβ} (hokD : ViewCert.OK W Δ dc D wD) (hokB : ViewCert.OK W Δ bc β wβ)
     (hD : ViewDen W R Δ dc θ D DV) (hB : ∀ x, x ∈ˢ DV.meaning → ViewDen W R Δ bc (θ.bind k D x) β (BV x))
     {ρ : Nat → V} (hρ : ∀ i a, ClosureMentions W d b i → σ.cell i = some a → ValDenotes W R Δ θ a (ρ i))
     (hsD : EvalViewSound W R Δ θ sD) (hsB : ∀ x, x ∈ˢ DV.meaning → EvalViewSound W R Δ (θ.bind k D x) sβ) :
@@ -152,9 +177,9 @@ theorem ViewDen.pi_denotes {W : World} {R : Reading V} {Δ : Ctx}
     cases hinst with
     | instPi hb =>
       have hσk : σ.Fresh k := hPk
-      refine .pi (ρ := ρ) hρ (hsD _ _ _ _ _ _ _ he (by omega) hokD hD fun i a hm hc => hρ i a (Or.inl hm) hc)
+      refine .pi (ρ := ρ) hρ (hsD _ _ _ _ _ _ _ _ he (by omega) hokD hD fun i a hm hc => hρ i a (Or.inl hm) hc)
         fun x hx => ?_
-      have hbody := hsB x hx _ _ _ _ _ _ (push x ρ) hb (by omega) hokB (hB x hx) fun i a hm hc => ?_
+      have hbody := hsB x hx _ _ _ _ _ _ _ (push x ρ) hb (by omega) hokB (hB x hx) fun i a hm hc => ?_
       · exact hbody
       · cases i with
         | zero =>
@@ -178,11 +203,11 @@ theorem ViewDen.declared_member {W : World} {R : Reading V} {Δ : Ctx} {θ : Val
     {ps : List ConLeche.Name} {us : List Lvl} {ty : Std.U32} {E : ConLeche.Expr} {T₀ : CVal} {s : Nat}
     {cert : ViewCert} {T : TypeShape CVal V} {c : V}
     (hE : Spec.ExprReads R.t R.env Spec.noLocals ty E) (hev : DerivesS W Δ (.eval (CEnv.root ps us) ty T₀) s)
-    (hok : ViewCert.OK W Δ cert T₀) (hT : ViewDen W R Δ cert θ T₀ T) (hs : EvalViewSound W R Δ θ (s + 1))
+    {w : Nat} (hok : ViewCert.OK W Δ cert T₀ w) (hT : ViewDen W R Δ cert θ T₀ T) (hs : EvalViewSound W R Δ θ (s + 1))
     (hmem : c ∈ˢ T.meaning) :
     ∀ ρ, ∃ X, Denotes R.cval R.image ((CEnv.root ps us).subst θ.φ) ρ E X ∧ c ∈ˢ X := by
   intro ρ
-  have hden := hs _ _ _ _ _ _ ρ hev (by omega) hok hT fun i a _ hc => by
+  have hden := hs _ _ _ _ _ _ _ ρ hev (by omega) hok hT fun i a _ hc => by
     simp [CEnv.root, CEnv.cell, CEnv.cells] at hc
   exact ⟨_, (readingAgrees hE).mp hden, hmem⟩
 

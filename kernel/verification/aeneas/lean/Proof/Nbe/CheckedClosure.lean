@@ -26,10 +26,10 @@ theorem CheckedBody.closureCert {W parameters term}
         ClosureCert certificate.source frame arg result bound :=
   certificate.checked.closureCert node
 
-/-- Safe definitions expose their source-world full check and, for a lambda representative, its source closure certificate. The representative's universe instance is retained explicitly in the body certificate. -/
+/-- Definitions expose their source-world full check and, for a lambda representative, its source closure certificate. The representative's universe instance is retained explicitly in the body certificate. -/
 theorem CheckedDeclarations.definition_closureCert {W}
     (checked : CheckedDeclarations W) {handle declaration value hints}
-    (found : W.decl handle = some declaration) (safe : declaration.Safe)
+    (found : W.decl handle = some declaration)
     (kind : declaration.kind = .Definition value hints) :
     ∃ certificate : CheckedBody W declaration.params value, ∀ domain body,
       certificate.source.node certificate.representative = some (.Lam domain body) →
@@ -37,7 +37,7 @@ theorem CheckedDeclarations.definition_closureCert {W}
         ∀ arg result evaluationSize,
           DerivesS certificate.source frame (.eval (.mk id []) certificate.representative result) evaluationSize →
           ClosureCert certificate.source frame arg result bound := by
-  obtain ⟨certificate⟩ := checked.definitions handle declaration value hints found safe kind
+  obtain ⟨certificate⟩ := checked.definitions handle declaration value hints found kind
   exact ⟨certificate, fun _ _ node => certificate.closureCert node⟩
 
 /-- Installed rules expose their retained source world, generated rule and bounded comparison; their checked representative supplies its closure certificate in that source world. -/

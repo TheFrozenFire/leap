@@ -39,4 +39,15 @@ theorem check_typed_value_checked {before after declaration value}
               cases Result.ok_injective accepted
               exact ⟨sorted, inferred, evaluated, valueType, declaredType, inference, evaluation, comparison⟩
 
+/-- Every accepted declaration check starts by fully checking its declared type, including axioms, opaque declarations and definitions at every safety setting. -/
+theorem check_typed_type_checked {before after declaration value theorem_}
+    (accepted : check.check_typed before declaration value theorem_ = ok (.Ok (), after)) :
+    ∃ type inferred,
+      nbe.Engine.infer_term before true declaration.ty = ok (.Ok type, inferred) := by
+  unfold check.check_typed at accepted
+  obtain ⟨⟨verdict, inferred⟩, inference, accepted⟩ := bind_eq_ok accepted
+  cases verdict with
+  | Err error => simp at accepted
+  | Ok type => exact ⟨type, inferred, inference⟩
+
 end Kernel.Proof.Inductive

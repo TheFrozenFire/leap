@@ -28,7 +28,7 @@ theorem checker_is_sort_zero_spec {W names}
   cases result with
   | Err error => simp at h
   | Ok normalHandle =>
-    obtain ⟨W1, wx1, env1, locals1, nodes1, levels1, hw1,
+    obtain ⟨W1, wx1, env1, locals1, nodes1, levels1, carry1, hw1,
       G1, Δ1, hg1, hf1, inv1, hx1, normalCode⟩ := normalizedPost normalHandle rfl
     dsimp only at wx1 env1 locals1 nodes1 levels1 hw1
     dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
@@ -55,7 +55,8 @@ theorem checker_is_sort_zero_spec {W names}
             WhnfD world current code normal ∧ SortZeroWitness normal answer) := by
         intro result success
         cases success
-        refine ⟨W1, ?_, environmentEq.trans env1, localsEq.trans locals1, ?_, ?_, ?_,
+        refine ⟨W1, ?_, environmentEq.trans env1, localsEq.trans locals1, ?_, ?_,
+          carry1.trans (Needs.StoreInvariantPreserved.of_storage termsEq environmentEq) locals1, ?_,
           G2, Δ2, hg1.trans hg2 hx1, hf1.trans hf2, inv2, hx1.trans hx2, ?_⟩
         · simpa only [termsEq] using wx1
         · simpa only [termsEq] using nodes1
@@ -69,7 +70,7 @@ theorem checker_is_sort_zero_spec {W names}
       cases Result.ok_injective h
       intro result success
       cases success
-      exact ⟨W1, wx1, env1, locals1, nodes1, levels1, hw1,
+      exact ⟨W1, wx1, env1, locals1, nodes1, levels1, carry1, hw1,
         G1, Δ1, hg1, hf1, inv1, hx1, ⟨_, whnf1, rfl⟩⟩
 
 /-- The term-level proposition checker retains infer-only typing and the actual weak-head witness for either verdict. Inference and normalization may append terms, and the final world and engine preserve the term-storage and evaluator invariants. -/
@@ -93,7 +94,7 @@ theorem checker_is_prop_spec {W names}
     dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
     obtain ⟨⟨testResult, tested⟩, testCall, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    obtain ⟨W1, wx1, env1, locals1, nodes1, levels1, hw1,
+    obtain ⟨W1, wx1, env1, locals1, nodes1, levels1, carry1, hw1,
       G1, Δ1, hg1, hf1, inv1, hx1, inferredCode⟩ :=
       checker_infer_term_terms (core W) inferCall inv hw root below scopeInput.bound handle rfl
     dsimp only at wx1 env1 locals1 nodes1 levels1 hw1
@@ -105,7 +106,7 @@ theorem checker_is_prop_spec {W names}
     have typing1 : InferD W1 Δ1 .io σ e code :=
       wx1.toWorldExtends.derives closed (typing.here inv1.current origin)
     have closed1 := wx1.closed closed hw1 inv1.world
-    obtain ⟨W2, wx2, env2, locals2, nodes2, levels2, hw2,
+    obtain ⟨W2, wx2, env2, locals2, nodes2, levels2, carry2, hw2,
       G2, Δ2, hg2, hf2, inv2, hx2, testedCode⟩ :=
       checker_is_sort_zero_spec core testCall inv1 closed1 hw1 codeRead codeBelow usable verdict rfl
     dsimp only at wx2 env2 locals2 nodes2 levels2 hw2
@@ -116,7 +117,7 @@ theorem checker_is_prop_spec {W names}
     intro result success
     cases success
     refine ⟨W2, wx1.trans wx2' nodes1 levels1 growth2,
-      env2.trans env1, locals2.trans locals1, nodes1.trans nodes2, levels1.trans levels2, hw2,
+      env2.trans env1, locals2.trans locals1, nodes1.trans nodes2, levels1.trans levels2, carry1.trans carry2 locals1, hw2,
       G2, Δ2, hg1.trans hg2 hx1, hf1.trans hf2, inv2, hx1.trans hx2, ?_⟩
     obtain ⟨normal, reduction, verdictTest⟩ := testedCode
     exact ⟨code, normal, wx2.toWorldExtends.derives closed1 (typing1.locals_mono hf2.extends_),
@@ -137,7 +138,7 @@ theorem checker_is_prop_interpretation {W names}
     (support : LocalSupport (active.map Local.id) expr)
     (reading : ExprReads before.en.t before.en.env (localTypes context) e expr) :
     (Checking.interpretation before.en.env Δ.params).isProp active expr verdict := by
-  obtain ⟨W', growth, environment, locals, nodes, levels, hw',
+  obtain ⟨W', growth, environment, locals, nodes, levels, carry, hw',
     G', Δ', _, frame, invariant, _, checked⟩ :=
     checker_is_prop_spec core h inv closed hw root (by trivial) scopeInput verdict rfl
   dsimp only at growth environment locals nodes levels hw'
