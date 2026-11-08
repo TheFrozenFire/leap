@@ -88,6 +88,7 @@ import Proof.Nbe.StringListFootprintBE
 import Proof.Nbe.StringLoopBE
 import Proof.Nbe.StringLoopFootprintBE
 import Proof.Nbe.StructureEta
+import Proof.Nbe.SubstLevelPrimitiveBE
 import Proof.Nbe.TelescopeClosure
 import Proof.Nbe.TelescopeSignature
 import Proof.Nbe.TypingBodies
@@ -171,14 +172,12 @@ theorem stringLiteral_of_literalBT {W names} (h : NeedsBE.LiteralSpec W names) :
 /-- External primitive, syntax, universe and strengthened recursive specifications used by the evaluator. Recursive specifications here concern only the generated fixed point; the induction transports them to its approximants. -/
 structure CoreObligations (names : verified_arena.Arena env.NameKey) : Prop where
   btImportLevel : ∀ W, ImportLevelBT W names
-  btSubstLevel : ∀ W, SubstLevelBT W names
   btConstLevels : ∀ W, ConstLevelsBT W names
   btSubstList : ∀ W, SubstListBT W names
   btScopeIndependentInfer : ∀ W, ScopeIndependentInferBT W names
   btInferAgreement : ∀ W, InferAgreementBT W
   brLeadingArgs : ∀ W, NeedsBR.LeadingArgsSpec W names
   beImportLevel : ∀ W, NeedsBE.ImportLevelSpec W names
-  beSubstLevel : ∀ W, NeedsBE.SubstLevelSpec W names
   beConstLevels : ∀ W, NeedsBE.ConstLevelsSpec W names
   beSubstList : ∀ W, NeedsBE.SubstListSpec W names
   beKeyEnv : ∀ W, NeedsBE.KeyEnvSpec W names
@@ -247,7 +246,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     under01Boolcongruent_stepclosure_body W names fs ih,
     congruent_step_closure_body W names fs ih,
     instantiate_body W names fs ih,
-    infer_body W names fs ih (h.btImportLevel W) (h.btSubstLevel W) (namedEmpty_of_namedBT (NeedsBE.named_spec W names)) (stringLiteral_of_literalBT (NeedsBE.literal_of_nat (NeedsBE.nat_spec W names))) (h.btConstLevels W) (h.btSubstList W) (keyEnv_of_keyEnvBT (h.beKeyEnv W)) (h.btScopeIndependentInfer W) (h.btInferAgreement W),
+    infer_body W names fs ih (h.btImportLevel W) (substLevel_of_invBT W names) (namedEmpty_of_namedBT (NeedsBE.named_spec W names)) (stringLiteral_of_literalBT (NeedsBE.literal_of_nat (NeedsBE.nat_spec W names))) (h.btConstLevels W) (h.btSubstList W) (keyEnv_of_keyEnvBT (h.beKeyEnv W)) (h.btScopeIndependentInfer W) (h.btInferAgreement W),
     infer_closure_call_once_body W names fs ih,
     infer_compound_body W names fs ih,
     projection_type_body W names fs ih,
@@ -265,7 +264,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     string_constructor_body W names fs ih (NeedsBE.named_spec W names),
     apply_body W names fs ih (NeedsBE.nat_spec W names) (NeedsBE.neutralApp_spec W names),
     eval_body W names fs ih,
-    eval_leaf_body W names fs ih (h.beImportLevel W) (h.beSubstLevel W) (h.beConstLevels W) (h.beSubstList W) (NeedsBE.constant_spec W names) (NeedsBE.literal_of_nat (NeedsBE.nat_spec W names)),
+    eval_leaf_body W names fs ih (h.beImportLevel W) (NeedsBE.substLevel_spec W names) (h.beConstLevels W) (h.beSubstList W) (NeedsBE.constant_spec W names) (NeedsBE.literal_of_nat (NeedsBE.nat_spec W names)),
     local_body W names fs ih,
     eval_memo_body W names fs ih (h.beKeyEnv W) (h.beKeyEnvPrefix W),
     eval_memo_closure_1_body W names fs ih,
