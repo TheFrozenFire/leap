@@ -743,6 +743,7 @@ import Proof.Nbe.InferSupportBT
 import Proof.Nbe.InstantiatePrefix
 import Proof.Nbe.IotaCheckFootprint
 import Proof.Nbe.IotaChoiceFootprint
+import Proof.Nbe.IotaRuleFootprint
 import Proof.Nbe.Joint
 import Proof.Nbe.Judgments
 import Proof.Nbe.KFootprint
