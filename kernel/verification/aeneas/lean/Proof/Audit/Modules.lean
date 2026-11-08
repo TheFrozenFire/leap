@@ -892,6 +892,7 @@ import Proof.Nbe.TypingSupportBT
 import Proof.Nbe.Under
 import Proof.Nbe.UnderBool
 import Proof.Nbe.UnderCheckedLam
+import Proof.Nbe.UnderCheckedLamType
 import Proof.Nbe.UnderCheckedPi
 import Proof.Nbe.UnderEta
 import Proof.Nbe.UnderLambda

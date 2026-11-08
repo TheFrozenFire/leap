@@ -1,6 +1,7 @@
 import Proof.Nbe.TypingBodies
 import Proof.Nbe.UnderCheckedLam
 import Proof.Nbe.UnderCheckedPi
+import Proof.Nbe.UnderCheckedLamType
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -14,8 +15,7 @@ value constructor before returning its type. -/
 theorem checked_type_closure_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
     (huniv : UniverseConstructorsBT W names) (hsort : SortValueBT W names)
-    (hpush : PushLamTypeBT W names) (hallowed : LevelAllowedBT W names)
-    (hult : UnderCheckedLamTypeBT W names fs) :
+    (hpush : PushLamTypeBT W names) (hallowed : LevelAllowedBT W names) :
     Contract.checked_type_closure_call_once W names (Proof.Core.body fs) := by
   intro self v out h G Δ a hinv ha hb hu
   dsimp only [Proof.Core.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFailure.call_once,
@@ -320,7 +320,7 @@ theorem checked_type_closure_body (W : World) (names : verified_arena.Arena env.
         have hatu1 := hatu1.restrict (huDT.trans hod)
         have hod2 : (G2.handles.val d).Refines (G.handles.val v) := by rw [hg02.valBT hd]; exact hod
         obtain ⟨⟨r3, en3⟩, hc3, h⟩ := bind_eq_ok h
-        obtain ⟨G3, Δ3, hg3, hf3, hi3, hs3, hq3⟩ := hult ih.checked_type_closure_closure_2_call_once
+        obtain ⟨G3, Δ3, hg3, hf3, hi3, hs3, hq3⟩ := under_checked_lam_type_spec W names fs ih.checked_type_closure_closure_2_call_once
           en2 d v _ hc3 G2 Δ2 D σ body hi2 (hd.mono hs02) (ha0.mono hs02)
           (hf02.depth ▸ hb.1) (hf02.depth ▸ hb.2)
           (hod2 _ (LocalOrigin.allows_frameBT hu hf02)) (by
