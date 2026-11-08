@@ -1,5 +1,6 @@
 import Proof.Nbe.TypingBodies
 import Proof.Nbe.UnderCheckedLam
+import Proof.Nbe.UnderCheckedPi
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -13,7 +14,7 @@ value constructor before returning its type. -/
 theorem checked_type_closure_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
     (huniv : UniverseConstructorsBT W names) (hsort : SortValueBT W names)
-    (hpush : PushLamTypeBT W names) (hallowed : LevelAllowedBT W names) (hupi : UnderCheckedPiBT W names fs)
+    (hpush : PushLamTypeBT W names) (hallowed : LevelAllowedBT W names)
     (hult : UnderCheckedLamTypeBT W names fs) :
     Contract.checked_type_closure_call_once W names (Proof.Core.body fs) := by
   intro self v out h G Δ a hinv ha hb hu
@@ -250,7 +251,7 @@ theorem checked_type_closure_body (W : World) (names : verified_arena.Arena env.
               (G.handles.val v) := LocalOrigin.Refines.join (LocalOrigin.Refines.join huD' hue)
                 (termOrigin_refines (LocalOrigin.allows_frameBT hu hf03) (fun hf => hfree (Or.inr hf)))
           obtain ⟨⟨r4, en4⟩, hc4, h⟩ := bind_eq_ok h
-          obtain ⟨G4, Δ4, hg4, hf4, hi4, hs4, hq4⟩ := hupi ih.checked_type_closure_closure_1_call_once
+          obtain ⟨G4, Δ4, hg4, hf4, hi4, hs4, hq4⟩ := under_checked_pi_spec W names fs ih.checked_type_closure_closure_1_call_once
             en3 d env body _ hc4 G3 Δ3 D σ hi3 hD (henv.mono hs03)
             (hscD _ (hf03.depth ▸ hb)) (hf03.depth ▸ hb)
             (huD' _ (LocalOrigin.allows_frameBT hu hf03)) (hue _ (LocalOrigin.allows_frameBT hu hf03))
