@@ -47,6 +47,7 @@ import Proof.Inductive.CloseDomain
 import Proof.Inductive.CloseInterval
 import Proof.Inductive.CloseLocals
 import Proof.Inductive.ComputationCheckingFrame
+import Proof.Inductive.ComputationPhase
 import Proof.Inductive.ConsecutiveLocals
 import Proof.Inductive.ConstructorArityBound
 import Proof.Inductive.ConstructorCheckingFrame
@@ -69,6 +70,7 @@ import Proof.Inductive.ExportLevelInvariant
 import Proof.Inductive.GenerateInstallation
 import Proof.Inductive.GenerateNestedInstallation
 import Proof.Inductive.GeneratedPackageMetadata
+import Proof.Inductive.GeneratedRuleCertificates
 import Proof.Inductive.GenerationConstructorMetadata
 import Proof.Inductive.GenerationDeclarations
 import Proof.Inductive.GenerationFreshNames
@@ -104,6 +106,7 @@ import Proof.Inductive.NodeEquality
 import Proof.Inductive.Package
 import Proof.Inductive.ParameterLevels
 import Proof.Inductive.ParameterTelescopeCount
+import Proof.Inductive.ProvisionalPhase
 import Proof.Inductive.RangeTelescope
 import Proof.Inductive.ReadbackTransport
 import Proof.Inductive.Readings
