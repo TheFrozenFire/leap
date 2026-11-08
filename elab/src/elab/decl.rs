@@ -295,8 +295,7 @@ impl<C: Core> Elab<C> {
             let id = decl_id.arg(0).ident_name().unwrap_or(Name::ANON);
             let id = self.m.st().names.erase_macro_scopes(id);
             let root = self.m.k().root_prefix;
-            let is_private = stx.arg(0).has_atom("private");
-            if !self.m.st().names.prefix(id).is_anon() && self.m.st().names.root(id) != root && !is_private {
+            if !self.m.st().names.prefix(id).is_anon() && self.m.st().names.root(id) != root {
                 let pre = self.m.st().names.prefix(id);
                 for p in self.m.st().names.parts(pre) {
                     self.scope.ns = self.m.st().names.mk(self.scope.ns, p);
