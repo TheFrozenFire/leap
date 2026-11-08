@@ -160,8 +160,10 @@ theorem sorts_ne : Lvl.zero.under σ0 ≠ Lvl.under σ0 fun _ => 1 := by
   have := congrFun h (fun _ => 0)
   simp [Lvl.under, Lvl.zero] at this
 
-/-- The pairs no conversion relates: `P` with `Q`, and two distinct sorts. -/
-def Bad (x y : CVal) : Prop := (x = P ∧ y = Q) ∨ ∃ u v, x = .sort u ∧ y = .sort v ∧ u ≠ v
+/-- The pairs no conversion relates: `P` with `Q` in either orientation, and
+two distinct sorts. -/
+def Bad (x y : CVal) : Prop :=
+  (x = P ∧ y = Q) ∨ (x = Q ∧ y = P) ∨ ∃ u v, x = .sort u ∧ y = .sort v ∧ u ≠ v
 
 /-- **No conversion relates `P` and `Q`**, nor their domains. -/
 theorem no_conv : ∀ s, (∀ Δ x y, DerivesS world Δ (.conv x y) s → Bad x y → False) ∧
@@ -171,11 +173,11 @@ theorem no_conv : ∀ s, (∀ Δ x y, DerivesS world Δ (.conv x y) s → Bad x 
   | _ s ih =>
   constructor
   · intro Δ x y h hb
-    rcases hb with ⟨rfl, rfl⟩ | ⟨u, v, rfl, rfl, huv⟩
+    rcases hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨u, v, rfl, rfl, huv⟩
     · cases h with
       | convPi _ _ hdx hdy hc =>
         rw [dom_P hdx, dom_Q hdy] at hc
-        exact (ih _ (by omega)).1 _ _ _ hc (Or.inr ⟨_, _, rfl, rfl, sorts_ne⟩)
+        exact (ih _ (by omega)).1 _ _ _ hc (Or.inr (Or.inr ⟨_, _, rfl, rfl, sorts_ne⟩))
       | convClosure hs =>
         obtain ⟨_, _, _, _, h, -⟩ := hs
         rcases h with ⟨h, -⟩ | ⟨h₁, h₂⟩
@@ -192,13 +194,32 @@ theorem no_conv : ∀ s, (∀ Δ x y, DerivesS world Δ (.conv x y) s → Bad x 
       | convStructEtaR he => cases he
       | convUnit hx => exact hx trivial
     · cases h with
+      | convPi _ _ hdx hdy hc =>
+        rw [dom_Q hdx, dom_P hdy] at hc
+        exact (ih _ (by omega)).1 _ _ _ hc (Or.inr (Or.inr ⟨_, _, rfl, rfl, sorts_ne.symm⟩))
+      | convClosure hs =>
+        obtain ⟨_, _, _, _, h, -⟩ := hs
+        rcases h with ⟨h, -⟩ | ⟨h₁, h₂⟩
+        · simp [Q] at h
+        · simp only [P, Q, CVal.pi.injEq] at h₁ h₂
+          exact absurd (h₁.1.trans h₂.1.symm) (by decide)
+      | convStepL hs => cases hs
+      | convStepR hs => cases hs
+      | convCong hc => exact (ih _ (by omega)).2 _ _ _ hc (Or.inr (Or.inl ⟨rfl, rfl⟩))
+      | convProof hx => exact hx trivial
+      | convNatSucc hp => simp [natPred, Q] at hp
+      | convNatZero hz => simp [NatZero, Q] at hz
+      | convStructEta he => cases he
+      | convStructEtaR he => cases he
+      | convUnit hx => exact hx trivial
+    · cases h with
       | convRefl => exact huv rfl
       | convClosure hs =>
         obtain ⟨_, _, _, _, h, -⟩ := hs
         rcases h with ⟨h, -⟩ | ⟨h, -⟩ <;> cases h
       | convStepL hs => cases hs
       | convStepR hs => cases hs
-      | convCong hc => exact (ih _ (by omega)).2 _ _ _ hc (Or.inr ⟨_, _, rfl, rfl, huv⟩)
+      | convCong hc => exact (ih _ (by omega)).2 _ _ _ hc (Or.inr (Or.inr ⟨_, _, rfl, rfl, huv⟩))
       | convProof hx => exact hx trivial
       | convNatSucc hp => simp [natPred] at hp
       | convNatZero hz => simp [NatZero] at hz
@@ -207,7 +228,7 @@ theorem no_conv : ∀ s, (∀ Δ x y, DerivesS world Δ (.conv x y) s → Bad x 
       | convUnit hx => exact hx trivial
       | convPi hx => exact hx
   · intro Δ x y h hb
-    rcases hb with ⟨rfl, rfl⟩ | ⟨u, v, rfl, rfl, huv⟩
+    rcases hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨u, v, rfl, rfl, huv⟩
     · cases h with
       | congConv hc => exact (ih _ (by omega)).1 _ _ _ hc (Or.inl ⟨rfl, rfl⟩)
       | congClosure hs =>
@@ -218,9 +239,20 @@ theorem no_conv : ∀ s, (∀ Δ x y, DerivesS world Δ (.conv x y) s → Bad x 
           exact absurd (h₁.1.trans h₂.1.symm) (by decide)
       | congPi hdx hdy hc =>
         rw [dom_P hdx, dom_Q hdy] at hc
-        exact (ih _ (by omega)).2 _ _ _ hc (Or.inr ⟨_, _, rfl, rfl, sorts_ne⟩)
+        exact (ih _ (by omega)).2 _ _ _ hc (Or.inr (Or.inr ⟨_, _, rfl, rfl, sorts_ne⟩))
     · cases h with
-      | congConv hc => exact (ih _ (by omega)).1 _ _ _ hc (Or.inr ⟨_, _, rfl, rfl, huv⟩)
+      | congConv hc => exact (ih _ (by omega)).1 _ _ _ hc (Or.inr (Or.inl ⟨rfl, rfl⟩))
+      | congClosure hs =>
+        obtain ⟨_, _, _, _, h, -⟩ := hs
+        rcases h with ⟨h, -⟩ | ⟨h₁, h₂⟩
+        · simp [Q] at h
+        · simp only [P, Q, CVal.pi.injEq] at h₁ h₂
+          exact absurd (h₁.1.trans h₂.1.symm) (by decide)
+      | congPi hdx hdy hc =>
+        rw [dom_Q hdx, dom_P hdy] at hc
+        exact (ih _ (by omega)).2 _ _ _ hc (Or.inr (Or.inr ⟨_, _, rfl, rfl, sorts_ne.symm⟩))
+    · cases h with
+      | congConv hc => exact (ih _ (by omega)).1 _ _ _ hc (Or.inr (Or.inr ⟨_, _, rfl, rfl, huv⟩))
       | congClosure hs =>
         obtain ⟨_, _, _, _, h, -⟩ := hs
         rcases h with ⟨h, -⟩ | ⟨h, -⟩ <;> cases h
@@ -231,7 +263,9 @@ theorem unchecked (n : Nat) : ¬ ArgChecked world frame P a n := by
   have hta : ta = Q := checked_type (hty.imp (fun h => ⟨_, h⟩)
     (fun ⟨σ, e, se, si, he, hi, _⟩ => ⟨σ, e, se, si, he, hi⟩))
   subst hta
-  exact (no_conv s₂).1 _ _ _ hc (Or.inl ⟨rfl, rfl⟩)
+  rcases hc with hc | hc
+  · exact (no_conv s₂).1 _ _ _ hc (Or.inl ⟨rfl, rfl⟩)
+  · exact (no_conv s₂).1 _ _ _ hc (Or.inr (Or.inl ⟨rfl, rfl⟩))
 
 /-- `Prop → Prop` at domain term 4. -/
 def Q' : CVal := .pi 4#u32 σ0 3#u32
@@ -259,7 +293,7 @@ theorem conv_P_Q' : DerivesS world frame (.conv P Q') 11 :=
 
 /-- `a'` is checked at `P`. -/
 theorem checked' : ArgChecked world frame P a' 14 :=
-  ⟨Q', 3, 11, Or.inl (.vNeutral .headRigid .spineNil), conv_P_Q', rfl⟩
+  ⟨Q', 3, 11, Or.inl (.vNeutral .headRigid .spineNil), Or.inl conv_P_Q', rfl⟩
 
 theorem valid' : ProvValid world frame arg' := by
   intro k D x h

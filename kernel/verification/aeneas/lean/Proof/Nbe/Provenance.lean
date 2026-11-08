@@ -69,19 +69,25 @@ does not depend on the designations. -/
 def DesigFresh (arg : Nat → CVal → Option CVal) (c : CVal) : Prop :=
   ∀ k D a, arg k D = some a → c.Fresh k
 
+/-- **A recorded conversion in either orientation**, of size `s`. The
+conversion cache replays an entry for either orientation of its pair, and
+conversion has rules without a reverse derivation, so consumers of recorded
+conversions accept both. -/
+def ConvEither (W : World) (Δ : Ctx) (x y : CVal) (s : Nat) : Prop :=
+  DerivesS W Δ (.conv x y) s ∨ DerivesS W Δ (.conv y x) s
+
 /-- **A chain of recorded conversions** through the codes `zs`, in either
 orientation, of total size `n`. -/
 inductive ConvChain (W : World) (Δ : Ctx) : CVal → CVal → List CVal → Nat → Prop
   | refl {x} : ConvChain W Δ x x [x] 0
-  | step {x y z zs s n} : (DerivesS W Δ (.conv x y) s ∨ DerivesS W Δ (.conv y x) s) →
-      ConvChain W Δ y z zs n → ConvChain W Δ x z (x :: zs) (s + n)
+  | step {x y z zs s n} : ConvEither W Δ x y s → ConvChain W Δ y z zs n → ConvChain W Δ x z (x :: zs) (s + n)
 
 /-- **Checking evidence of an argument at a domain**, of size `n`: a checked
 type `ta` of the argument and the recorded conversion of the domain `D` with
-`ta`. Checked applications record exactly this (`DerivesS.app_full_checked`,
+`ta`, in either orientation. Checked applications record exactly this (`DerivesS.app_full_checked`,
 `DerivesS.spine_full_checked`). -/
 def ArgChecked (W : World) (Δ : Ctx) (D a : CVal) (n : Nat) : Prop :=
-  ∃ ta s₁ s₂, CheckedTyping W Δ a ta s₁ ∧ DerivesS W Δ (.conv D ta) s₂ ∧ n = s₁ + s₂
+  ∃ ta s₁ s₂, CheckedTyping W Δ a ta s₁ ∧ ConvEither W Δ D ta s₂ ∧ n = s₁ + s₂
 
 /-- **Provenance links** between codes of two runs, with evidence size. -/
 inductive Prov (W : World) (Δ : Ctx) (arg : Nat → CVal → Option CVal) : CVal → CVal → Nat → Prop
@@ -113,7 +119,7 @@ inductive Prov (W : World) (Δ : Ctx) (arg : Nat → CVal → Option CVal) : CVa
       DerivesS W Δ (.infer .io σ e c) s → DerivesS W Δ (.infer .io σ' e c') s' →
       Prov W Δ arg c c' (n + s + s')
   | rigidInst {k D a} {σg σa : CEnv} {e ta si sc se n} {sz : Nat → Nat} : arg k D = some a →
-      DerivesS W Δ (.infer .full σg e ta) si → DerivesS W Δ (.conv D ta) sc →
+      DerivesS W Δ (.infer .full σg e ta) si → ConvEither W Δ D ta sc →
       DerivesS W Δ (.eval σa e a) se → σg.subst = σa.subst →
       (∀ i, Mentions W e i → ((σg.cell i).isSome ↔ (σa.cell i).isSome)) →
       (∀ i c₀ c₀', Mentions W e i → σg.cell i = some c₀ → σa.cell i = some c₀' →

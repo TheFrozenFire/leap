@@ -15,7 +15,16 @@ actual derivations:
   the closure's evidence;
 - `appFromCell_instance`: the application body with the function from a
   cell, with the argument's generic check and actual evaluation and the β
-  body run taken from the generic inference and the actual evaluation. -/
+  body run taken from the generic inference and the actual evaluation;
+- `app_chain_rank_fails`: the concrete ranks do not realize that transition.
+  The body coherence's measure adds its generic inference to its cells'
+  bound, and a designation's rank adds its occurrence's cells to its own
+  runs. At the closure's body, the designation of the closure's rigid variable
+  carries the argument's cells, bounded by the parent's `n`, and the
+  certificate's body inference is part of the function cell's link, also
+  bounded by `n`. The child measure charges `n` twice, so the shared evidence
+  of `appFromCell` needs ranks that count a referenced derivation once,
+  whichever links reference it. -/
 
 /-- **A link's recorded β run enters the closure's body coherence with the
 link's evidence.** -/
@@ -67,5 +76,19 @@ theorem appFromCell_instance {W : World} {Δ σg σa e f x bt r sb se sv n C cs}
     | succLit => exact hr.elim
     | neutralApp => exact hr.elim
   | _ => simp_all
+
+/-- **The concrete ranks charge the parent's evidence twice** at the
+application body with the function from a cell, for all parent runs of an
+application body.
+The child's cell bound is at least the rank of the designation of the
+closure's rigid variable: its occurrence's cells `nx`, the argument's generic
+check `stx`, its compatibility chain `ch` and actual evaluation `sX`. The
+child's measure adds the certificate's body inference `sbG`, its β run `sβ`
+and the observation `sv`. The argument's cells and the function cell's
+certificate (with its captures `C`) are both within the parent's `n`. -/
+theorem app_chain_rank_fails (sb se sv : Nat) (hb : 0 < sb) (he : 2 ≤ se) :
+    ∃ n nx C sbG stx ch sX sβ, nx ≤ n ∧ C + sbG ≤ n ∧ stx < sb ∧ sX + sβ + 2 ≤ se ∧
+      n + sb + se + sv ≤ max C (nx + stx + ch + sX) + sbG + sβ + sv :=
+  ⟨sb + se, sb + se, 0, sb + se, 0, 0, 0, 0, by omega, by omega, by omega, by omega, by omega⟩
 
 end Kernel.Proof.Nbe
