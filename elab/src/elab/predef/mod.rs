@@ -12,6 +12,7 @@ use crate::syntax::Syntax;
 pub mod dev;
 mod args_packer;
 mod fixed_params;
+mod guess_lex;
 mod matcher_app;
 mod inhabitant;
 mod pprod;
@@ -174,12 +175,8 @@ impl<C: Core> Elab<C> {
         Ok(out)
     }
 
-    /// Lean's `wfRecursion` without GuessLex (every function needs its `termination_by`), and without the unfold
-    /// lemmas it proves eagerly.
+    /// Lean's `wfRecursion` without `wf_preprocess` and without the unfold lemmas it proves eagerly.
     pub(super) fn wf_recursion(&mut self, clique: &[PreDef], measures: Vec<Option<termination::TerminationMeasure>>, target: Name) -> R<Option<Elaborated>> {
-        let Some(measures) = measures.into_iter().collect::<Option<Vec<_>>>() else {
-            return err("well-founded recursion without a `termination_by` for every function (GuessLex) is not supported");
-        };
         let nr = self.wf_non_rec(clique, measures)?;
         let mut out = None;
         let single = nr.unary.name == clique[0].name;
@@ -215,7 +212,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `addAndCompilePartial` without code generation: each function an opaque constant whose value is an
     /// inhabitant of its type.
-    fn add_partial(&mut self, clique: &[PreDef], target: Name) -> R<Option<Elaborated>> {
+    pub(super) fn add_partial(&mut self, clique: &[PreDef], target: Name) -> R<Option<Elaborated>> {
         let mut out = None;
         for p in clique {
             let t = self.whnf_d(p.ty);

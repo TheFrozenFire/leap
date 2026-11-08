@@ -175,8 +175,29 @@ impl<C: Core> Elab<C> {
         self.copy_aux(consts)?;
         match measure {
             Some(m) => {
+                // GuessLex first, as for a definition without `termination_by`; stock's measure when it fails.
                 let aux0 = self.aux_decls.len();
-                let d = self.wf_recursion(std::slice::from_ref(&p), vec![Some(m)], target)?.ok_or_else(|| crate::meta::Ex::Error("no target".into()))?;
+                let s = self.m.save();
+                let lctx = self.m.lctx();
+                let d = match self.wf_recursion(std::slice::from_ref(&p), vec![None], target) {
+                    Ok(d) => d,
+                    Err(e) => {
+                        eprintln!("predef-dev: {}: guessLex failed, using stock's measure: {e:?}", self.m.st_ref().names.display(target));
+                        self.m.restore(s);
+                        self.m.set_lctx(lctx);
+                        self.aux_decls.truncate(aux0);
+                        self.wf_recursion(std::slice::from_ref(&p), vec![Some(m)], target)?
+                    }
+                };
+                let d = d.ok_or_else(|| crate::meta::Ex::Error("no target".into()))?;
+                self.dev_report(target, aux0, &d);
+                Ok(d)
+            }
+            // A stock opaque constant comes from a recursive clique of `partial` definitions, possibly with others
+            // the development corpus leaves out, so it takes the `partial` path even when it does not call itself.
+            None if p.modifiers.partial => {
+                let aux0 = self.aux_decls.len();
+                let d = self.add_partial(std::slice::from_ref(&p), target)?.ok_or_else(|| crate::meta::Ex::Error("no target".into()))?;
                 self.dev_report(target, aux0, &d);
                 Ok(d)
             }

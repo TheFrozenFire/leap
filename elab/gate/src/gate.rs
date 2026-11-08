@@ -21,6 +21,11 @@
 //! - `val` (not for theorems and opaque constants): `leap.gate.I.val : ∀ P : T → Prop, P X → P v :=
 //!   fun _ h => h`, which checks that the elaborated value `v` is definitionally equal to `X`'s value.
 //!
+//! An auxiliary declaration whose stock constant is not in the environment (the environment holds the closure
+//! of the targets, so a matcher used only in a theorem's proof can be missing) is checked by the kernel alone:
+//! its `auxty` and `auxval` parts are skipped. Only a theorem's proof can need such a constant, and for theorems
+//! only the type is compared.
+//!
 //! An opaque constant (a `partial def`) is checked like a theorem: its value can influence nothing
 //! definitionally, and the kernel keeps no value of the stock one to compare with.
 //!
@@ -256,8 +261,9 @@ fn watchdog(watch: Arc<Watch>, w: Arc<Mutex<std::io::BufWriter<std::fs::File>>>,
     });
 }
 
-/// The universe parameters of the stock constant named by the components `parts`.
-fn stock_params(input: &mut Input, parts: &[Value]) -> Result<Vec<String>, String> {
+/// The universe parameters of the stock constant named by the components `parts`, `None` when the gate's
+/// environment does not have it.
+fn stock_params(input: &mut Input, parts: &[Value]) -> Option<Vec<String>> {
     let mut n = 0;
     for c in parts {
         n = match c {
@@ -265,18 +271,20 @@ fn stock_params(input: &mut Input, parts: &[Value]) -> Result<Vec<String>, Strin
             c => input.env.num_name(n, c.as_u64().expect("name component").into()),
         };
     }
-    let stock = input.env.get(n).map_err(|e| e.to_string())?.clone();
-    Ok(stock.params.iter().map(|p| input.env.names[*p as usize].to_string()).collect())
+    let stock = input.env.get(n).ok()?.clone();
+    Some(stock.params.iter().map(|p| input.env.names[*p as usize].to_string()).collect())
 }
 
 fn check(input: &mut Input, b: &Block) -> Result<(), (&'static str, String)> {
     if let Some(e) = &b.error {
         return Err(("elab", e.clone()));
     }
-    let target_params = stock_params(input, &b.target_parts).map_err(|e| ("stock", e))?;
+    let target_params = stock_params(input, &b.target_parts).ok_or(("stock", format!("unknown constant {}", b.target)))?;
     let hidden = |c: &str| is_hidden(&b.target, c) || b.aux.iter().any(|a| a == c);
     let mut scan = Scan { names: HashMap::new() };
     let mut seen_decl = false;
+    // Whether the last `aux` part's stock constant is outside the environment: its checks against it are skipped.
+    let mut unchecked = false;
     for part in &b.parts {
         let (consts, params) = scan.add(&part.records);
         let stage: &'static str = match part.kind.as_str() {
@@ -288,6 +296,9 @@ fn check(input: &mut Input, b: &Block) -> Result<(), (&'static str, String)> {
             "auxval" => "auxval",
             k => return Err(("parts", format!("unknown part {k}"))),
         };
+        if unchecked && (stage == "auxty" || stage == "auxval") {
+            continue;
+        }
         if stage == "decl" || stage == "aux" {
             let params = params.ok_or((stage, "no declaration record".to_string()))?;
             let expected = if stage == "decl" {
@@ -299,7 +310,16 @@ fn check(input: &mut Input, b: &Block) -> Result<(), (&'static str, String)> {
                 if !b.aux.contains(&name) {
                     return Err(("aux", format!("{name} is not a constant the command added")));
                 }
-                stock_params(input, stock.as_array().expect("name")).map_err(|e| ("aux", e))?
+                match stock_params(input, stock.as_array().expect("name")) {
+                    Some(ps) => {
+                        unchecked = false;
+                        ps
+                    }
+                    None => {
+                        unchecked = true;
+                        params.clone()
+                    }
+                }
             };
             if params != expected {
                 return Err(("lparams", format!("{params:?} vs stock {expected:?}")));

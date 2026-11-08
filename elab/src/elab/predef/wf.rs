@@ -609,7 +609,7 @@ impl<C: Core> Elab<C> {
 
     /// Run the tactics `tacs` in sequence on `goals` (Lean's `Tactic.run` with `setGoals`); every goal must be
     /// solved.
-    fn run_tactics_on(&mut self, goals: Vec<u32>, tacs: &[&Syntax]) -> R<()> {
+    pub(super) fn run_tactics_on(&mut self, goals: Vec<u32>, tacs: &[&Syntax]) -> R<()> {
         let saved_lctx = self.m.lctx();
         let saved_pending = std::mem::take(&mut self.pending);
         let saved_run = std::mem::replace(&mut self.run_tactics, false);
@@ -636,7 +636,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `wfRecursion` up to the definitions it adds: the unary function without recursion and the clique's
     /// functions defined from it.
-    pub(super) fn wf_non_rec(&mut self, preds: &[PreDef], measures: Vec<TerminationMeasure>) -> R<WfNonRec> {
+    pub(super) fn wf_non_rec(&mut self, preds: &[PreDef], measures: Vec<Option<TerminationMeasure>>) -> R<WfNonRec> {
         let names: Vec<Name> = preds.iter().map(|p| p.name).collect();
         self.add_rec_funs_as_axioms(preds);
         let perms = self.fixed_param_perms(preds)?;
@@ -661,6 +661,10 @@ impl<C: Core> Elab<C> {
             let (fixed, t) = self.forall_bounded(unary.ty, perms.num_fixed);
             let t = self.m.whnf_forall(t);
             let E::Pi(_, _, arg_type, _) = self.m.st_ref().get(t) else { return err("wfRecursion: expected unary function type") };
+            let measures = match measures.into_iter().collect::<Option<Vec<_>>>() {
+                Some(m) => m,
+                None => self.guess_lex(preds, &unary, &perms, &ap)?,
+            };
             let rel = self.elab_wf_rel(&names, &perms, &fixed, &ap, arg_type, &measures)?;
             let aux0 = self.aux_decls.len();
             let v = self.mk_fix(&unary, &fixed, &ap, rel, &names, &decr)?;
