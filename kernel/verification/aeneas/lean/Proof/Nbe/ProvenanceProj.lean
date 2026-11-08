@@ -1,4 +1,4 @@
-import Proof.Nbe.ProvenanceCases
+import Proof.Nbe.ProvenanceLit
 
 open Aeneas Aeneas.Std
 
@@ -6,27 +6,26 @@ namespace Kernel.Proof.Nbe
 
 /-! # The projection case of the Π simulation
 
-Run A holds a suspended projection `(h es).proj n i`, possibly applied to `x`;
-run B holds the field `F` that a supplied projection took from the constructor
-a supplied reduction of the linked major `m` exposed (`projLinked`), possibly
-applied to a linked `x'` (`appRel`).
+`projRel` links the results of two supplied projections, at one field, of
+supplied reductions of linked majors. A stuck projection stays suspended until
+its run resolves it: every step of a neutral with a trailing projection steps
+its major and re-projects (`DerivesS.step_proj_split`), and a stuck projection
+(`neutralProj`) leaves the projection at the end of the spine. Since the run
+ends in a Π, which is not neutral, some later re-projection succeeds:
+`proj_exposure` finds it inside the run, with a weak head reduction of the
+major to the constructor (or string literal) it projected, regrouped from the
+run's steps; its size and the parts of the run after the projection fit in
+the run plus one. `proj_view` gives each run's view: the reduction of the
+linked major to what it projected, the field, and the rest of the run.
 
-A's projection stays suspended until A's own run resolves it: every step of a
-neutral with a trailing projection steps its major and re-projects
-(`DerivesS.step_proj_split`), and a stuck projection (`neutralProj`) leaves the
-projection at the end of the spine. Since A's run ends in a Π, which is not
-neutral, some later re-projection succeeds: `proj_exposure` finds it inside A's
-supplied run, together with a weak head reduction of the major `h es` to the
-constructor (or string literal) it projected, regrouped from the steps A took.
-Its size and the parts of A's run after the projection fit in A's run plus one.
-
-The case lemmas `pi_projLinked` and `pi_projApp` then call the constructor
-simulation on the two exposures of the linked majors, link A's field to B's,
-match the applications (β against β through `beta_beta`; a neutral field
-through `appRel`; a successor literal cannot reach a Π), and call the Π
-simulation on the remaining runs. Every call is below the parent measure,
-which `omega` checks. A string literal exposed by A against B's constructor is
-excluded by `StrCtorExcl` at a smaller measure. -/
+The case lemmas `pi_projRel` and `pi_projRelApp` call the constructor
+simulation on the two views and link the fields; two string literals are one
+literal (`LitSim`) whose projections take linked character lists; a string
+literal against a constructor is excluded (`StrCtorExcl`). With an application
+(`appRel` over a stuck projection), A applies its field to `x` inside its run:
+β against B's β goes through `beta_beta`, a neutral field gives an `appRel`
+link, and a successor literal or an inert field reaches no Π. Every call is
+below the parent measure, which `omega` checks. -/
 
 /-- A spine with a projection is not the two-argument spine of a native step. -/
 theorem append_proj_ne_two {es rest : List CElim} {n i a b} :
@@ -233,77 +232,191 @@ theorem ctor_field_link {W : World} {Δ arg B c us us' es ces d n p f i F₀ F s
       · omega
   · cases he
 
-/-- **The projection case of the Π simulation**: run A reduces the suspended
-projection `(h es).proj n i` to a Π; run B reduces the field `F` its supplied
-projection took (`projLinked`) to a Π. The exposures correspond within the
-link's evidence and both runs. The calls to the constructor, λ and Π
-simulations and the string exclusion are all below this measure. -/
-theorem pi_projLinked {W : World} {Δ arg} {h es m ctor cus ces n i F nm sw sp P P' s s'}
-    (hpi : PiSim W Δ arg (nm + sw + sp + s + s')) (hctor : CtorSim W Δ arg (nm + sw + sp + s + s'))
-    (hstr : StrCtorExcl W Δ arg (nm + sw + sp + s + s'))
-    (hm : Prov W Δ arg (.neutral h es) m nm)
-    (hw : DerivesS W Δ (.whnf m (.neutral (.const ctor cus .Constructor) ces)) sw)
-    (hp : DerivesS W Δ (.project (.neutral (.const ctor cus .Constructor) ces) n i F) sp)
-    (hA : DerivesS W Δ (.whnf (.neutral h (es ++ [.proj n i])) P) s)
-    (hB : DerivesS W Δ (.whnf F P') s') (hP : IsPi P) (hP' : IsPi P') :
-    PiCorrB W Δ arg P P' (nm + sw + sp + s + s') := by
+/-- **A run's view of a projection.** A supplied reduction of a major `f` to
+`K₀` and projection of `K₀`, followed by a run of the result to a code that
+is not neutral, contain a reduction of `f` to a constructor (with the field
+`F`) or to a string literal (projected to `F`), and a run of `F` to the same
+code: directly when the projection succeeded, and from the later exposure
+when it was stuck. -/
+theorem proj_view {W : World} {Δ f K₀ n i g P s₀ s₁ s₂} (h₀ : DerivesS W Δ (.whnf f K₀) s₀)
+    (h₁ : DerivesS W Δ (.project K₀ n i g) s₁) (h₂ : DerivesS W Δ (.whnf g P) s₂) (hP : ¬ P.IsNeutral) :
+    ∃ K F sK sp sq, DerivesS W Δ (.whnf f K) sK ∧ DerivesS W Δ (.project K n i F) sp ∧
+      ((∃ c us ces d p fl, K = .neutral (.const c us .Constructor) ces ∧ W.decl c = some d ∧
+          d.kind = .Constructor n p fl ∧ NoProj ces ∧ ces[p.val + i]? = some (.app F)) ∨
+        ∃ e, K = .str e) ∧
+      DerivesS W Δ (.whnf F P) sq ∧ sK + sq < s₀ + s₁ + s₂ := by
+  cases h₁ with
+  | ctorProj hd hk hnp hix =>
+    exact ⟨_, g, s₀, 1, s₂, h₀, .ctorProj hd hk hnp hix, Or.inl ⟨_, _, _, _, _, _, rfl, hd, hk, hnp, hix⟩,
+      h₂, by omega⟩
+  | neutralProj _ =>
+    obtain ⟨K, F, v, sK, sp, sr, sq, hK, hpK, hshape, hr, hq, hle⟩ :=
+      proj_exposure (rest := []) (fun _ h => by cases h) s₂ h₂ hP
+    have := hpK.pos
+    cases hr
+    obtain ⟨u, hu, hule⟩ := DerivesS.whnf_trans s₀ h₀ hK
+    exact ⟨K, F, u, sp, sq, hu, hpK, hshape, hq, by omega⟩
+  | strProj h₁ h₂' h₃ =>
+    exact ⟨_, g, s₀, _, s₂, h₀, .strProj h₁ h₂' h₃, Or.inr ⟨_, rfl⟩, h₂, by omega⟩
+
+/-- **A run's view of a projection applied to an argument**: as `proj_view`,
+when the run continues with a supplied application of the projection's result
+to `x`; the view's application is of the field. -/
+theorem proj_view_app {W : World} {Δ f K₀ n i g x r P s₀ s₁ sa s₂} (h₀ : DerivesS W Δ (.whnf f K₀) s₀)
+    (h₁ : DerivesS W Δ (.project K₀ n i g) s₁) (ha : DerivesS W Δ (.apply g x r) sa)
+    (h₂ : DerivesS W Δ (.whnf r P) s₂) (hP : ¬ P.IsNeutral) :
+    ∃ K F r₀ sK sp sa₀ sq, DerivesS W Δ (.whnf f K) sK ∧ DerivesS W Δ (.project K n i F) sp ∧
+      ((∃ c us ces d p fl, K = .neutral (.const c us .Constructor) ces ∧ W.decl c = some d ∧
+          d.kind = .Constructor n p fl ∧ NoProj ces ∧ ces[p.val + i]? = some (.app F)) ∨
+        ∃ e, K = .str e) ∧
+      DerivesS W Δ (.apply F x r₀) sa₀ ∧ DerivesS W Δ (.whnf r₀ P) sq ∧
+      ∃ t, sK ≤ s₀ + s₁ + t ∧ t + sa₀ + sq ≤ sa + s₂ := by
+  cases h₁ with
+  | ctorProj hd hk hnp hix =>
+    exact ⟨_, g, r, s₀, 1, sa, s₂, h₀, .ctorProj hd hk hnp hix,
+      Or.inl ⟨_, _, _, _, _, _, rfl, hd, hk, hnp, hix⟩, ha, h₂, 0, by omega, by omega⟩
+  | neutralProj _ =>
+    rw [ha.apply_neutral_ne (by simp)] at h₂
+    rw [List.append_assoc, List.singleton_append] at h₂
+    obtain ⟨K, F, v, sK, sp, sr, sq, hK, hpK, hshape, hr, hq, hle⟩ :=
+      proj_exposure (rest := [.app x]) (fun e h => ⟨x, by simpa using h⟩) s₂ h₂ hP
+    have := hpK.pos; have := ha.pos
+    cases hr with
+    | elimsApp ha₀ hn =>
+      cases hn
+      obtain ⟨u, hu, hule⟩ := DerivesS.whnf_trans s₀ h₀ hK
+      exact ⟨K, F, _, u, sp, _, sq, hu, hpK, hshape, ha₀, hq, sK, by omega, by omega⟩
+  | strProj h₁ h₂' h₃ =>
+    exact ⟨_, g, r, s₀, _, sa, s₂, h₀, .strProj h₁ h₂' h₃, Or.inr ⟨_, rfl⟩, ha, h₂, 0, by omega,
+      by omega⟩
+
+/-- **Run A's view of its stuck projection applied to `x`.** -/
+theorem proj_view_stuck_app {W : World} {Δ f h es n i x P s₀ s₁ s}
+    (h₀ : DerivesS W Δ (.whnf f (.neutral h es)) s₀)
+    (h₁ : DerivesS W Δ (.project (.neutral h es) n i (.neutral h (es ++ [.proj n i]))) s₁)
+    (h₂ : DerivesS W Δ (.whnf (.neutral h ((es ++ [.proj n i]) ++ [.app x])) P) s) (hP : ¬ P.IsNeutral) :
+    ∃ K F r₀ sK sp sa₀ sq, DerivesS W Δ (.whnf f K) sK ∧ DerivesS W Δ (.project K n i F) sp ∧
+      ((∃ c us ces d p fl, K = .neutral (.const c us .Constructor) ces ∧ W.decl c = some d ∧
+          d.kind = .Constructor n p fl ∧ NoProj ces ∧ ces[p.val + i]? = some (.app F)) ∨
+        ∃ e, K = .str e) ∧
+      DerivesS W Δ (.apply F x r₀) sa₀ ∧ DerivesS W Δ (.whnf r₀ P) sq ∧
+      ∃ t, sK ≤ s₀ + s₁ + t ∧ t + sa₀ + sq < s := by
+  rw [List.append_assoc, List.singleton_append] at h₂
+  obtain ⟨K, F, v, sK, sp, sr, sq, hK, hpK, hshape, hr, hq, hle⟩ :=
+    proj_exposure (rest := [.app x]) (fun e h => ⟨x, by simpa using h⟩) s h₂ hP
+  have := hpK.pos; have := h₁.pos
+  cases hr with
+  | elimsApp ha₀ hn =>
+    cases hn
+    obtain ⟨u, hu, hule⟩ := DerivesS.whnf_trans s₀ h₀ hK
+    exact ⟨K, F, _, u, sp, _, sq, hu, hpK, hshape, ha₀, hq, sK, by omega, by omega⟩
+
+/-- An inert result reaches no Π. -/
+theorem Inert.no_pi {W : World} {Δ v P s} (hv : Inert v) (h : DerivesS W Δ (.whnf v P) s) (hP : IsPi P) :
+    False := by
+  rw [hv.whnf h] at hP
+  obtain ⟨_, _, _, _, rfl, _⟩ := hv
+  exact hP
+
+/-- An application of an inert function reaches no Π. -/
+theorem Inert.apply_no_pi {W : World} {Δ v x r P sa s} (hv : Inert v) (ha : DerivesS W Δ (.apply v x r) sa)
+    (h : DerivesS W Δ (.whnf r P) s) (hP : IsPi P) : False := by
+  obtain ⟨k, us, cl, es, rfl, hcl⟩ := hv
+  cases ha with
+  | succLit =>
+    rw [WhnfD.of_not_neutral h.derives (by simp [CVal.IsNeutral])] at hP
+    exact hP
+  | neutralApp => exact Inert.no_pi ⟨_, _, _, _, rfl, hcl⟩ h hP
+
+/-- **The projection case of the Π simulation**: two supplied projections at
+one field of supplied reductions of linked majors (`projRel`), each run on to a
+Π. Each run's view finds the constructor or string literal it projected; the
+constructor simulation links the constructors' fields, a string literal
+against a constructor is excluded, and two string literals are one literal
+whose projections take linked character lists. -/
+theorem pi_projRel {W : World} {Δ arg} (hwf : ReductionWF W)
+    {f f' K₀ K₀' n i g g' nf sa sp sb sq P P' s s'}
+    (hpi : PiSim W Δ arg (nf + sa + sp + sb + sq + s + s'))
+    (hctor : CtorSim W Δ arg (nf + sa + sp + sb + sq + s + s'))
+    (hstr : StrCtorExcl W Δ arg (nf + sa + sp + sb + sq + s + s'))
+    (hlit : LitSim W Δ arg (nf + sa + sp + sb + sq + s + s'))
+    (hf : Prov W Δ arg f f' nf) (ha : DerivesS W Δ (.whnf f K₀) sa)
+    (hp : DerivesS W Δ (.project K₀ n i g) sp) (hb : DerivesS W Δ (.whnf f' K₀') sb)
+    (hq : DerivesS W Δ (.project K₀' n i g') sq)
+    (hA : DerivesS W Δ (.whnf g P) s) (hB : DerivesS W Δ (.whnf g' P') s') (hP : IsPi P) (hP' : IsPi P') :
+    PiCorrB W Δ arg P P' (nf + sa + sp + sb + sq + s + s') := by
   have hPn : ¬ P.IsNeutral := by cases P <;> simp_all [IsPi, CVal.IsNeutral]
-  obtain ⟨K, F₀, v, sK, sp₀, sr, sq, hK, hpK, hshape, hr, hq, hle⟩ :=
-    proj_exposure (rest := []) (fun _ h => by cases h) s hA hPn
-  have := hpK.pos; have := hr.pos; have := hp.pos
-  cases hr
-  rcases hshape with ⟨c, us, es₀, d, p, f, rfl, hd, hk, hnp, hix⟩ | ⟨e, rfl⟩
-  · have hcorr := hctor _ _ _ _ _ _ _ hm hK hw trivial trivial (by omega)
+  have hPn' : ¬ P'.IsNeutral := by cases P' <;> simp_all [IsPi, CVal.IsNeutral]
+  obtain ⟨K, F, sK, spK, sqA, hK, hpK, hshape, hqA, hleA⟩ := proj_view ha hp hA hPn
+  obtain ⟨K', F', sK', spK', sqB, hK', hpK', hshape', hqB, hleB⟩ := proj_view hb hq hB hPn'
+  rcases hshape with ⟨c, us, ces, d, p, fl, rfl, hd, hk, hnp, hix⟩ | ⟨e, rfl⟩ <;>
+    rcases hshape' with ⟨c', us', ces', d', p', fl', rfl, hd', hk', hnp', hix'⟩ | ⟨e', rfl⟩
+  · have hcorr := hctor _ _ _ _ _ _ _ hf hK hK' trivial trivial (by omega)
     obtain ⟨_, _, _, _, _, he₁, he₂, -⟩ := id hcorr
     cases he₁; cases he₂
-    obtain ⟨k, hk', hlink⟩ := ctor_field_link hcorr hd hk hnp hix hp
-    exact (hpi _ _ _ _ _ _ _ hlink hq hB hP hP' (by omega)).mono (by omega)
-  · exact (hstr _ _ _ _ _ _ _ hm hK hw trivial (by omega)).elim
+    obtain ⟨k, hk₀, hlink⟩ := ctor_field_link hcorr hd hk hnp hix hpK'
+    exact (hpi _ _ _ _ _ _ _ hlink hqA hqB hP hP' (by omega)).mono (by omega)
+  · exact (hstr _ _ _ _ _ _ _ hf hK hK' (Or.inr ⟨trivial, _, rfl⟩) (by omega)).elim
+  · exact (hstr _ _ _ _ _ _ _ hf hK hK' (Or.inl ⟨⟨_, rfl⟩, trivial⟩) (by omega)).elim
+  · cases hlit _ _ _ _ _ _ _ hf hK hK' trivial trivial (by omega)
+    rcases str_field_link (arg := arg) hwf hpK hpK' with hlink | hi | hi
+    · exact (hpi _ _ _ _ _ _ _ hlink hqA hqB hP hP' (by omega)).mono (by omega)
+    · exact (hi.no_pi hqA hP).elim
+    · exact (hi.no_pi hqB hP').elim
 
-/-- **The projection-versus-field application case of the Π simulation**: run A
-reduces `(h es).proj n i` applied to `x` to a Π; run B reduces the result `r'`
-of its supplied application of the projected field `F` to a linked `x'`
-(`appRel` over `projLinked`). After the constructor exposures, A applies its
-field `F₀` to `x` inside its run: β against B's β goes through `beta_beta`; a
-neutral `F₀` gives an `appRel` link to B's result; a successor literal cannot
-reach a Π. -/
-theorem pi_projApp {W : World} {Δ arg} {h es m ctor cus ces n i F x x' r' nm sw sp nx sa P P' s s'}
-    (hpi : PiSim W Δ arg (max (nm + sw + sp) nx + sa + s + s'))
-    (hctor : CtorSim W Δ arg (max (nm + sw + sp) nx + sa + s + s'))
-    (hlam : LamSim W Δ arg (max (nm + sw + sp) nx + sa + s + s'))
-    (hstr : StrCtorExcl W Δ arg (max (nm + sw + sp) nx + sa + s + s'))
-    (hm : Prov W Δ arg (.neutral h es) m nm)
-    (hw : DerivesS W Δ (.whnf m (.neutral (.const ctor cus .Constructor) ces)) sw)
-    (hp : DerivesS W Δ (.project (.neutral (.const ctor cus .Constructor) ces) n i F) sp)
-    (hx : Prov W Δ arg x x' nx) (hap : DerivesS W Δ (.apply F x' r') sa)
+/-- **The projection-versus-field application case of the Π simulation**: run
+A's stuck projection applied to `x` (`appRel` over `projRel`), against B's
+supplied application of its projection's result to a linked `x'`. After the
+two views, the fields are linked as in `pi_projRel`; A applies its field to
+`x` inside its run: β against B's β goes through `beta_beta`, a neutral field
+gives an `appRel` link to B's result, and a successor literal or an inert
+field reaches no Π. When A's projection was not stuck, A's code is an
+application of the neutral field itself, the general application case. -/
+theorem pi_projRelApp {W : World} {Δ arg} (hwf : ReductionWF W)
+    {f f' h es K₀' n i g' x x' r' nf sa sp sb sq nx sx P P' s s'}
+    (hpi : PiSim W Δ arg (max (nf + sa + sp + sb + sq) nx + sx + s + s'))
+    (hctor : CtorSim W Δ arg (max (nf + sa + sp + sb + sq) nx + sx + s + s'))
+    (hlam : LamSim W Δ arg (max (nf + sa + sp + sb + sq) nx + sx + s + s'))
+    (hstr : StrCtorExcl W Δ arg (max (nf + sa + sp + sb + sq) nx + sx + s + s'))
+    (hlit : LitSim W Δ arg (max (nf + sa + sp + sb + sq) nx + sx + s + s'))
+    (hf : Prov W Δ arg f f' nf) (ha : DerivesS W Δ (.whnf f (.neutral h es)) sa)
+    (hp : DerivesS W Δ (.project (.neutral h es) n i (.neutral h (es ++ [.proj n i]))) sp)
+    (hb : DerivesS W Δ (.whnf f' K₀') sb) (hq : DerivesS W Δ (.project K₀' n i g') sq)
+    (hx : Prov W Δ arg x x' nx) (hap : DerivesS W Δ (.apply g' x' r') sx)
     (hA : DerivesS W Δ (.whnf (.neutral h ((es ++ [.proj n i]) ++ [.app x])) P) s)
     (hB : DerivesS W Δ (.whnf r' P') s') (hP : IsPi P) (hP' : IsPi P') :
-    PiCorrB W Δ arg P P' (max (nm + sw + sp) nx + sa + s + s') := by
+    PiCorrB W Δ arg P P' (max (nf + sa + sp + sb + sq) nx + sx + s + s') := by
   have hPn : ¬ P.IsNeutral := by cases P <;> simp_all [IsPi, CVal.IsNeutral]
-  rw [List.append_assoc, List.singleton_append] at hA
-  obtain ⟨K, F₀, v, sK, sp₀, sr, sq, hK, hpK, hshape, hr, hq, hle⟩ :=
-    proj_exposure (rest := [.app x]) (fun e h => ⟨x, by simpa using h⟩) s hA hPn
-  have := hpK.pos; have := hp.pos; have := hap.pos
-  -- A applies its field to `x`.
-  obtain ⟨v₀, sa₀, ha₀, rfl, hsr⟩ : ∃ v₀ sa₀, DerivesS W Δ (.apply F₀ x v₀) sa₀ ∧ v = v₀ ∧
-      sa₀ + 2 ≤ sr := by
-    cases hr with
-    | elimsApp ha hn => cases hn; exact ⟨_, _, ha, rfl, by omega⟩
-  rcases hshape with ⟨c, us, es₀, d, p, f, rfl, hd, hk, hnp, hix⟩ | ⟨e, rfl⟩
-  · have hcorr := hctor _ _ _ _ _ _ _ hm hK hw trivial trivial (by omega)
+  have hPn' : ¬ P'.IsNeutral := by cases P' <;> simp_all [IsPi, CVal.IsNeutral]
+  obtain ⟨K, F, r₀, sK, spK, sa₀, sqA, hK, hpK, hshape, ha₀, hqA, t, htK, hleA⟩ :=
+    proj_view_stuck_app ha hp hA hPn
+  obtain ⟨K', F', r₀', sK', spK', sa₀', sqB, hK', hpK', hshape', ha₀', hqB, t', htK', hleB⟩ :=
+    proj_view_app hb hq hap hB hPn'
+  -- With the fields linked within `B`, A's application of its field gives the result.
+  have finish : ∀ k, k ≤ nf + sK + sK' → Prov W Δ arg F F' k →
+      PiCorrB W Δ arg P P' (max (nf + sa + sp + sb + sq) nx + sx + s + s') := by
+    intro k hk hlink
+    have := ha₀.pos; have := ha₀'.pos
+    rcases ha₀.apply_inv with ⟨_, _, _, _, _, t₁, rfl, rfl, rfl, rfl, _⟩ |
+        ⟨_, _, _, rfl, rfl, rfl, rfl, _⟩ | ⟨_, _, _, rfl, rfl, rfl, rfl, _⟩
+    · obtain ⟨n', hn', hlt⟩ := beta_beta hlam hlink trivial (by omega) hx ha₀ ha₀'
+      exact (hpi _ _ _ _ _ _ _ hn' hqA hqB hP hP' (by omega)).mono (by omega)
+    · rw [WhnfD.of_not_neutral hqA.derives (by simp [CVal.IsNeutral])] at hP
+      exact hP.elim
+    · exact (hpi _ _ _ _ _ _ _ (.appRel hlink hx ha₀') hqA hqB hP hP' (by omega)).mono (by omega)
+  rcases hshape with ⟨c, us, ces, d, p, fl, rfl, hd, hk, hnp, hix⟩ | ⟨e, rfl⟩ <;>
+    rcases hshape' with ⟨c', us', ces', d', p', fl', rfl, hd', hk', hnp', hix'⟩ | ⟨e', rfl⟩
+  · have hcorr := hctor _ _ _ _ _ _ _ hf hK hK' trivial trivial (by omega)
     obtain ⟨_, _, _, _, _, he₁, he₂, -⟩ := id hcorr
     cases he₁; cases he₂
-    obtain ⟨k, hk', hlink⟩ := ctor_field_link hcorr hd hk hnp hix hp
-    rcases ha₀.apply_inv with ⟨d₀, σ, b, _, _, t₁, rfl, rfl, rfl, rfl, _⟩ |
-        ⟨_, _, k₀, rfl, rfl, rfl, rfl, _⟩ | ⟨h₀, es₁, _, rfl, rfl, rfl, rfl, _⟩
-    · -- β against β.
-      obtain ⟨n', hn', hlt⟩ := beta_beta hlam hlink trivial (by omega) hx ha₀ hap
-      exact (hpi _ _ _ _ _ _ _ hn' hq hB hP hP' (by omega)).mono (by omega)
-    · -- A successor literal is no Π.
-      rw [WhnfD.of_not_neutral hq.derives (by simp [CVal.IsNeutral])] at hP
-      exact absurd hP (by simp [IsPi])
-    · -- A neutral field: B's result is linked by `appRel`.
-      exact (hpi _ _ _ _ _ _ _ (.appRel hlink hx hap) hq hB hP hP' (by omega)).mono (by omega)
-  · exact (hstr _ _ _ _ _ _ _ hm hK hw trivial (by omega)).elim
+    obtain ⟨k, hk₀, hlink⟩ := ctor_field_link hcorr hd hk hnp hix hpK'
+    exact finish k hk₀ hlink
+  · exact (hstr _ _ _ _ _ _ _ hf hK hK' (Or.inr ⟨trivial, _, rfl⟩) (by omega)).elim
+  · exact (hstr _ _ _ _ _ _ _ hf hK hK' (Or.inl ⟨⟨_, rfl⟩, trivial⟩) (by omega)).elim
+  · cases hlit _ _ _ _ _ _ _ hf hK hK' trivial trivial (by omega)
+    rcases str_field_link (arg := arg) hwf hpK hpK' with hlink | hi | hi
+    · exact finish 0 (Nat.zero_le _) hlink
+    · exact (hi.apply_no_pi ha₀ hqA hP).elim
+    · exact (hi.apply_no_pi ha₀' hqB hP').elim
 
 end Kernel.Proof.Nbe

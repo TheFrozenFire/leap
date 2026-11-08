@@ -33,25 +33,10 @@ for `k`. Both reduce their instantiations to Π types.
   constructors, both select one rule, and the fields are linked.
 - **Structure η on a rigid structure** (`eta_field_link`): A's η-expansion
   projects each field of its neutral major; when B's major exposes a
-  constructor, each projection is linked to B's field by `projLinked`.
+  constructor, each projection is linked to B's field by `projRel`.
 
-The world premises the cases use are collected in `ReductionWF`. -/
-
-/-- **World premises of the reduction cases**, which the declarations the
-installer accepts satisfy: the Boolean constants native comparisons return are
-constructors; a K-like recursor has exactly one rule, whose constructor has no
-fields; and every recursor rule's constructor is a constructor of the
-recursor's inductive, recorded with that inductive as its parent. -/
-structure ReductionWF (W : World) : Prop where
-  boolCtor : ∀ k, W.Known W.known.bool_true k ∨ W.Known W.known.bool_false k →
-    W.cls k = .Constructor
-  kLike : ∀ n d np ni nm nmin rules induct, W.decl n = some d →
-    d.kind = .Recursor np ni nm nmin rules true induct → ∃ rule, rules.val = [rule] ∧ rule.nfields.val = 0
-  ruleCtor : ∀ n d np ni nm nmin rules k induct rule, W.decl n = some d →
-    d.kind = .Recursor np ni nm nmin rules k induct → rule ∈ rules.val →
-    ∃ id inp ini ctors recursive all cd cparams fields, W.decl induct = some id ∧
-      id.kind = .Inductive inp ini ctors recursive all ∧ rule.ctor ∈ ctors.val ∧
-      W.decl rule.ctor = some cd ∧ cd.kind = .Constructor induct cparams fields
+The world premises the cases use are collected in `ReductionWF`
+(`Provenance.lean`). -/
 
 /-! ## Instantiation -/
 
@@ -142,8 +127,6 @@ theorem ArgsLinked.append {W : World} {Δ arg xs xs' ys ys' B} (h : ArgsLinked W
     · rw [if_pos ‹_›] at ha'; exact h.2 j a a' ha ha'
     · rw [if_neg ‹_›] at ha'; exact h'.2 _ a a' ha ha'⟩
 
-theorem appElims_cons (x : CVal) (xs : List CVal) : appElims (x :: xs) = .app x :: appElims xs := rfl
-
 theorem appElims_of_noProj : ∀ {es : List CElim}, NoProj es → ∃ xs, es = appElims xs
   | [], _ => ⟨[], rfl⟩
   | e :: es, h => by
@@ -158,9 +141,6 @@ theorem leadingArgs_appElims : ∀ xs : List CVal, leadingArgs (appElims xs) = (
 theorem appArgs_appElims : ∀ xs : List CVal, appArgs (appElims xs) = some xs
   | [] => rfl
   | x :: xs => by simp [appElims_cons, appArgs, appArgs_appElims xs]
-
-theorem appElims_getElem? (xs : List CVal) (j : Nat) : (appElims xs)[j]? = xs[j]?.map .app := by
-  simp [appElims]
 
 /-- **Linked spines**: application spines with arguments linked within `B`,
 applied to linked functions, give linked results within the larger bound plus

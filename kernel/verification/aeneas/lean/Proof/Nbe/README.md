@@ -107,13 +107,14 @@ At a positive universe the kernel fires iota and quotient eliminators without co
 
 ## The provenance simulation
 
-`Provenance.lean` relates codes of two runs by provenance links (`Prov`), each recording supplied derivations, with evidence sizes that combine linked parts by their maximum. The simulation statements (`PiSim`, `CtorSim`, `LamSim`, `StrCtorExcl`) are indexed by the measure evidence plus both runs and return correspondences bounded by it. Case lemmas take them as hypotheses at the parent measure, so every call is strictly below it, which `omega` checks:
+`Provenance.lean` relates codes of two runs by provenance links (`Prov`), each recording supplied derivations. A link's evidence is a proof rank: it bounds the rank of each link it builds on, combined by their maximum, plus the sizes of the derivations it records. The simulation statements (`PiSim`, `CtorSim`, `LamSim`, `StrCtorExcl`, `LitSim`, `QuotSim`) are indexed by the measure evidence plus both runs and return correspondences bounded by it. Case lemmas take them as hypotheses at the parent measure, so every call is strictly below it, which `omega` checks:
 - `ProvenanceCases.lean`: β against β (`beta_beta`).
-- `ProvenanceProj.lean`: a suspended projection against a projected field, alone or applied (`pi_projLinked`, `pi_projApp`); A's later constructor exposure is found in its supplied run (`proj_exposure`).
+- `ProvenanceLit.lean`: two conversions of one string literal to its constructor form are linked without evidence (`strList_link`, `str_field_link`).
+- `ProvenanceProj.lean`: two projections at one field of reductions of linked majors, either of them stuck (`projRel`: `pi_projRel`, `pi_projRelApp`); a stuck projection's later exposure is found in its run (`proj_exposure`, `proj_view`).
 - `ProvenanceCodomain.lean`: instantiation at a rigid variable against its designated argument (`inst_link`, `sameOcc` for Π closures, `sameInfer` for lambda types), linked application spines (`elims_sim_apps`), δ against δ with native steps excluded (`pi_tag_def`), K-like iota on any major (`pi_tag_iotaK`), iota on constructor majors (`iota_ctor_link`), under the world premises `ReductionWF`.
 - `ProvenanceEta.lean`: iota on A's η-expanded neutral major against B's constructor major (`iota_eta_ctor_link`, fields by `eta_field_link`).
 
-Open cases: the simulation statements themselves (the mutual evaluation, inference and reduction simulation, including the `sameOcc` and `sameInfer` cases); a native literal against a δ-computed constructor (`litNat` majors, Boolean results under `CtorSim`), which no provenance link relates; η-expansion of B's major or of both majors, and projections inside tag spines, which need projection links with a stuck B side; quotient iota (`QuotMk` exposure); literal majors on both sides.
+Open cases: the simulation statements themselves (the mutual evaluation, inference and reduction simulation, including the `sameOcc` and `sameInfer` cases); a native literal against a δ-computed constructor (`litNat` majors, Boolean results under `CtorSim`), which no provenance link relates; η-expansion of B's major or of both majors, and projections inside tag spines (through `projRel`); quotient iota (`QuotMk` exposure); literal majors on both sides.
 
 ## Readiness of infer-only callers
 

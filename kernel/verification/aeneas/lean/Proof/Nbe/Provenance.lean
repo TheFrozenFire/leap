@@ -16,18 +16,18 @@ congruence:
   it by `arg`;
 - `sameOcc`: two supplied evaluations of one source occurrence under
   environments with the same cells on what it mentions, those cells linked;
-- `projLinked`: a suspended projection of a neutral linked to a major, and the
-  field a supplied projection takes from the constructor a supplied reduction
-  of that major exposed;
+- `projRel`: the results of two supplied projections, at one field, of
+  supplied weak head reductions of linked majors; a stuck projection leaves a
+  suspended projection, and a successful one a field;
 - `tag`: one constant recorded with two fitting classes, with linked spines;
 - `appRel`: a suspended application of a neutral linked to a function, and the
   result of a supplied application of that function to a linked argument;
 - `sameInfer`: two supplied infer-only inferences of one source occurrence under
   environments as for `sameOcc`, the instantiation of a lambda's type.
 
-Evidence combines linked parts by their maximum and adds the supplied
-derivations a link records, so a derivation shared by several linked parts is
-charged once.
+Evidence is a proof rank: a link's rank bounds the rank of each link it builds
+on, combined by their maximum, plus the sizes of the supplied derivations it
+records. Every recursive call of the simulation decreases this rank.
 
 `ProvValid` is the validity the theorem interpreting `Prov` requires of the
 argument map: designated arguments are fresh for their variable, and every λ
@@ -48,10 +48,10 @@ inductive Prov (W : World) (Δ : Ctx) (arg : Nat → CVal → Option CVal) : CVa
         Prov W Δ arg c₀ c₀' (sz i)) → (∀ i, sz i ≤ n) →
       DerivesS W Δ (.eval σ e c) s → DerivesS W Δ (.eval σ' e c') s' →
       Prov W Δ arg c c' (n + s + s')
-  | projLinked {h es m ctor cus ces n i F nm sw sp} : Prov W Δ arg (.neutral h es) m nm →
-      DerivesS W Δ (.whnf m (.neutral (.const ctor cus .Constructor) ces)) sw →
-      DerivesS W Δ (.project (.neutral (.const ctor cus .Constructor) ces) n i F) sp →
-      Prov W Δ arg (.neutral h (es ++ [.proj n i])) F (nm + sw + sp)
+  | projRel {f f' K K' n i g g' nf sa sp sb sq} : Prov W Δ arg f f' nf →
+      DerivesS W Δ (.whnf f K) sa → DerivesS W Δ (.project K n i g) sp →
+      DerivesS W Δ (.whnf f' K') sb → DerivesS W Δ (.project K' n i g') sq →
+      Prov W Δ arg g g' (nf + sa + sp + sb + sq)
   | tag {n us c c' es es' m} {sz : Nat → Nat} : W.ClassFits n c → W.ClassFits n c' →
       es.length = es'.length →
       (∀ (j : Nat) (e e' : CElim), es[j]? = some e → es'[j]? = some e' →
@@ -132,11 +132,51 @@ def LamSim (W : World) (Δ : Ctx) (arg : Nat → CVal → Option CVal) (N : Nat)
   ∀ F F' n, Prov W Δ arg F F' n → IsLam F → n < N → LamCorrB W Δ arg F F' n
 
 /-- **No string literal against a constructor below measure `N`**: linked
-codes with supplied weak head reductions do not end in a string literal in run
-A and a constructor-headed code in run B. -/
+codes with supplied weak head reductions do not end in a string literal in one
+run and a constructor-headed code in the other. -/
 def StrCtorExcl (W : World) (Δ : Ctx) (arg : Nat → CVal → Option CVal) (N : Nat) : Prop :=
-  ∀ c c' e r' n s s', Prov W Δ arg c c' n → DerivesS W Δ (.whnf c (.str e)) s →
-    DerivesS W Δ (.whnf c' r') s' → IsCtorV r' → n + s + s' < N → False
+  ∀ c c' r r' n s s', Prov W Δ arg c c' n → DerivesS W Δ (.whnf c r) s →
+    DerivesS W Δ (.whnf c' r') s' → ((∃ e, r = .str e) ∧ IsCtorV r' ∨ IsCtorV r ∧ ∃ e, r' = .str e) →
+    n + s + s' < N → False
+
+/-- A natural or string literal. -/
+def IsLit : CVal → Prop
+  | .nat _ | .str _ => True
+  | _ => False
+
+/-- **Literal exposure below measure `N`**: linked codes with supplied weak
+head reductions ending in literals end in the same literal. -/
+def LitSim (W : World) (Δ : Ctx) (arg : Nat → CVal → Option CVal) (N : Nat) : Prop :=
+  ∀ c c' l l' n s s', Prov W Δ arg c c' n → DerivesS W Δ (.whnf c l) s →
+    DerivesS W Δ (.whnf c' l') s' → IsLit l → IsLit l' → n + s + s' < N → l = l'
+
+/-- **Quotient exposure below measure `N`**: linked codes with supplied weak
+head reductions ending in quotient constructions have representatives linked
+within the evidence and runs consumed. -/
+def QuotSim (W : World) (Δ : Ctx) (arg : Nat → CVal → Option CVal) (N : Nat) : Prop :=
+  ∀ c c' mc mus x0 x1 rep mc' mus' x0' x1' rep' n s s', Prov W Δ arg c c' n →
+    DerivesS W Δ (.whnf c (.neutral (.const mc mus .QuotMk) [.app x0, .app x1, .app rep])) s →
+    DerivesS W Δ (.whnf c' (.neutral (.const mc' mus' .QuotMk) [.app x0', .app x1', .app rep'])) s' →
+    n + s + s' < N → ∃ k, k ≤ n + s + s' ∧ Prov W Δ arg rep rep' k
+
+/-- **World premises of the reduction cases**, which the declarations the
+installer accepts satisfy: the Boolean constants native comparisons return
+and the string constructor are constructors, and the character constructor is
+not the successor; a K-like recursor has exactly one rule, whose constructor
+has no fields; and every recursor rule's constructor is a constructor of the
+recursor's inductive, recorded with that inductive as its parent. -/
+structure ReductionWF (W : World) : Prop where
+  boolCtor : ∀ k, W.Known W.known.bool_true k ∨ W.Known W.known.bool_false k →
+    W.cls k = .Constructor
+  stringCtor : ∀ k, W.Known W.known.string_of_list k → W.cls k = .Constructor
+  charNotSucc : ∀ k, W.Known W.known.char_of_nat k → W.known.nat_succ ≠ some k
+  kLike : ∀ n d np ni nm nmin rules induct, W.decl n = some d →
+    d.kind = .Recursor np ni nm nmin rules true induct → ∃ rule, rules.val = [rule] ∧ rule.nfields.val = 0
+  ruleCtor : ∀ n d np ni nm nmin rules k induct rule, W.decl n = some d →
+    d.kind = .Recursor np ni nm nmin rules k induct → rule ∈ rules.val →
+    ∃ id inp ini ctors recursive all cd cparams fields, W.decl induct = some id ∧
+      id.kind = .Inductive inp ini ctors recursive all ∧ rule.ctor ∈ ctors.val ∧
+      W.decl rule.ctor = some cd ∧ cd.kind = .Constructor induct cparams fields
 
 theorem CellsLinked.mono {W : World} {Δ arg m σ σ' B B'} (h : CellsLinked W Δ arg m σ σ' B)
     (hB : B ≤ B') : CellsLinked W Δ arg m σ σ' B' :=
