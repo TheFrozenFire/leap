@@ -6,6 +6,13 @@ open Aeneas Aeneas.Std Result Proof.Fixpoint
 
 namespace Kernel.Proof.Native
 
+/-- Backward authorization preservation without requiring the source store to contain the declaration syntax. -/
+def UnrestrictedNativeTermsFrame : Prop :=
+  ∀ (t t' : term.Terms) (e : env.Environment) n,
+    Spec.arenaData t.scope.nodes <+: Spec.arenaData t'.scope.nodes →
+    Spec.arenaData t.u.levels <+: Spec.arenaData t'.u.levels →
+    native.authorized t' e n = ok true → native.authorized t e n = ok true
+
 /-- A successful expression comparison starting from an empty memo reads its actual root node. -/
 theorem ExprTrace.root_node {m out : native.Match} {a b}
     (h : ExprTrace m a b out) (empty : cacheKeys m.expressions = []) :
@@ -34,7 +41,7 @@ theorem authorized_nodes_nonempty {t : term.Terms} {e : env.Environment} {n : U3
 
 /-- Backward authorization preservation over arbitrary arena prefixes would forbid every successful authorization: the same declaration environment can be paired with an empty source expression arena. -/
 theorem nativeTermsFrame_iff_no_authorization :
-    Inductive.Needs.NativeTermsFrame ↔
+    UnrestrictedNativeTermsFrame ↔
       ∀ (t : term.Terms) (e : env.Environment) (n : U32), native.authorized t e n ≠ ok true := by
   constructor
   · intro frame t e n authorized

@@ -112,7 +112,9 @@ theorem inv_withLevels {W G Δ names} {en : nbe.Engine} {t' : term.Terms} {local
       · obtain ⟨image, installer⟩ := h.world.installer
         exact ⟨image, installer_terms_mono installer ⟨by rw [scope]; exact .refl _, levelGrowth, .refl _⟩⟩
       · intro n hn
-        exact h.world.authorized n (gate en.t t' en.env n (by rw [scope]) levels hn)
+        exact h.world.authorized n (gate en.t t' en.env n
+          ⟨h.world.installer.choose, h.world.installer.choose_spec.reading⟩
+          (by rw [scope]) levels hn)
       · exact NeedsBE.levelsComplete_of_construction hw.levels rfl
     · exact HandlesOK.congr (W := W) (W' := worldWithLevels W en t') rfl h.handles
     · exact FrameTermScopes.congr (W := W) (W' := worldWithLevels W en t') rfl h.termScopes
