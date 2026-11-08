@@ -1,4 +1,5 @@
 import Proof.Nbe.InferConstPartsBT
+import Proof.Nbe.CheckConstantBT
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -8,7 +9,7 @@ set_option maxRecDepth 20000
 set_option maxHeartbeats 2000000
 
 /-- Constant guards leave the engine unchanged and supply checks only at full grade. -/
-theorem inferConstGuard_specBT {W names} (hcheck : CheckConstantBT W names)
+theorem inferConstGuard_specBT {W names}
     {self check n l out G Δ us} (h : inferConstGuardBT self check n l = ok out)
     (hi : Inv W G Δ names self) (hl : (Rd.ofEngine names self).LvlsReads l us) :
     match out with
@@ -19,7 +20,7 @@ theorem inferConstGuard_specBT {W names} (hcheck : CheckConstantBT W names)
   | false => cases Result.ok_injective h; exact ⟨rfl, fun h => by cases h⟩
   | true =>
     obtain ⟨⟨r, en⟩, hc, h⟩ := bind_eq_ok h
-    obtain ⟨hen, hchecked⟩ := hcheck self n l _ hc G Δ us hi hl
+    obtain ⟨hen, hchecked⟩ := checkConstant_of_invBT W names self n l _ hc G Δ us hi hl
     change en = self at hen
     subst en
     cases r with
@@ -67,7 +68,7 @@ theorem inferConstFinish_specBT {W names}
 /-- A constant-cache miss imports and substitutes levels, checks safety at full
 grade, and caches the evaluated declaration type for its substitution. -/
 theorem inferConstMiss_specBT {W names fs} (ih : CoreSpec W names fs)
-    (hlevels : ConstLevelsBT W names) (hsubst : SubstListBT W names) (hcheck : CheckConstantBT W names)
+    (hlevels : ConstLevelsBT W names) (hsubst : SubstListBT W names)
     {self check env e n tus key out G Δ σ subst}
     (h : inferConstMissBT fs self check env e n key = ok out) (hi : Inv W G Δ names self)
     (hn : W.node e = some (.Const n tus)) (he : EnvRep (Rd.ofEngine names self) env σ)
@@ -81,7 +82,7 @@ theorem inferConstMiss_specBT {W names fs} (ih : CoreSpec W names fs)
   obtain ⟨hi2, hs2, hl⟩ := hsubst en1 env ls l en2 G Δ σ us hc2 hi1 (he.mono hs1) hls
   have hs02 := hs1.trans hs2
   obtain ⟨phase, hphase, h⟩ := bind_eq_ok h
-  have hguard := inferConstGuard_specBT hcheck hphase hi2 hl
+  have hguard := inferConstGuard_specBT hphase hi2 hl
   cases phase with
   | inr errOut =>
     rcases errOut with ⟨err, en⟩

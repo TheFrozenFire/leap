@@ -644,6 +644,7 @@ import Proof.Nbe.Bodies
 import Proof.Nbe.Bridge
 import Proof.Nbe.Cache
 import Proof.Nbe.CheckArgumentBT
+import Proof.Nbe.CheckConstantBT
 import Proof.Nbe.ClassCacheObstruction
 import Proof.Nbe.ClassGate
 import Proof.Nbe.Code

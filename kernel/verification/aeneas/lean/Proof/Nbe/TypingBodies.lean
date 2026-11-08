@@ -1,6 +1,7 @@
 import Proof.Nbe.TypingCacheBT
 import Proof.Nbe.LevelPrimitives
 import Proof.Nbe.StructuralNames
+import Proof.Nbe.CheckConstantBT
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -612,7 +613,7 @@ theorem is_prop_type_body (W : World) (names : verified_arena.Arena env.NameKey)
 /-- Checked head typing additionally checks constant safety and its universe
 arguments; rigid and local heads keep their stored types. -/
 theorem checked_head_type_body (W : World) (names : verified_arena.Arena env.NameKey)
-    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) (hcheck : CheckConstantBT W names) :
+    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
     Contract.checked_head_type W names (Proof.Core.body fs) := by
   intro self h out hcall G Δ ch v hinv hh hb ho hu
   dsimp only [Proof.Core.checked_head_type, Proof.Core.body] at hcall
@@ -628,7 +629,7 @@ theorem checked_head_type_body (W : World) (names : verified_arena.Arena env.Nam
     first | exact .headRigid | exact .headLoc
   | @const n l c us hnm hl =>
     obtain ⟨⟨r, en1⟩, hcc, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨he, hsafe⟩ := hcheck self n l _ hcc G Δ us hinv hl
+    obtain ⟨he, hsafe⟩ := checkConstant_of_invBT W names self n l _ hcc G Δ us hinv hl
     change en1 = self at he
     subst en1
     cases r with

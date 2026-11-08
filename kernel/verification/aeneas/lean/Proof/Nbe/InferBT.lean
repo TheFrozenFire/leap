@@ -15,7 +15,7 @@ theorem infer_body (W : World) (names : verified_arena.Arena env.NameKey)
     (hsubstLevel : SubstLevelBT W names)
     (hnamed : NamedEmptyBT W names)
     (hliteral : StringLiteralBT W names) (hlevels : ConstLevelsBT W names)
-    (hsubstList : SubstListBT W names) (hcheck : CheckConstantBT W names)
+    (hsubstList : SubstListBT W names)
     (hkey : KeyEnvBT W names)
     (hscope : ScopeIndependentInferBT W names) (hagree : InferAgreementBT W)
     :
@@ -29,7 +29,7 @@ theorem infer_body (W : World) (names : verified_arena.Arena env.NameKey)
   | Bound i => exact inferBound_specBT ih h hi hv hwn he hb hu
   | Free i => exact inferFree_specBT ih h hi hwn he hb hu
   | «Sort» j => exact inferSort_specBT (fs := fs) himport hsubstLevel h hi hwn he hb hu
-  | Const n tus => exact inferConst_specBT ih hlevels hsubstList hcheck h hi hwn he hb hu
+  | Const n tus => exact inferConst_specBT ih hlevels hsubstList h hi hwn he hb hu
   | Nat n => exact inferNat_specBT (fs := fs) hnamed h hi hv hwn he hb hu
   | Str s => exact inferStr_specBT ih hliteral h hi hwn he hb hu
   | App f a => exact inferCached_specBT ih hkey hscope hagree (NeedsBE.termIndexBelowMax_of_inv hi e _ hwn) h hi hv he hb hu hterms
