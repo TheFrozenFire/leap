@@ -187,6 +187,64 @@ impl<C: Core> Elab<C> {
         Ok(out)
     }
 
+    /// Lean's `MatcherApp.refineThrough?`: for `B[discrs]`, each alternative's `fun ys => B[C_i[ys]]`; `None`
+    /// where Lean's `refineThrough` throws.
+    pub fn matcher_app_refine_through(&mut self, a: &MatcherApp, e: Expr) -> Option<Vec<Expr>> {
+        let s = self.m.save();
+        let saved = self.m.lctx();
+        let r = self.refine_through_core(a, e);
+        self.m.set_lctx(saved);
+        match r {
+            Ok(r) => Some(r),
+            Err(_) => {
+                self.m.restore(s);
+                None
+            }
+        }
+    }
+
+    fn refine_through_core(&mut self, a: &MatcherApp, e: Expr) -> R<Vec<Expr>> {
+        let (motive_args, _) = self.lambda_telescope(a.motive);
+        if motive_args.len() != a.discrs.len() {
+            return err("failed to transfer argument through matcher application, motive must be lambda expression");
+        }
+        let mut e_abst = e;
+        for i in (0..a.discrs.len()).rev() {
+            let ab = self.m.kabstract(e_abst, a.discrs[i])?;
+            e_abst = self.m.st().instantiate1(ab, motive_args[i]);
+        }
+        let e_eq = self.mk_eq(e_abst, e_abst)?;
+        let mut levels = a.matcher_levels.clone();
+        if let Some(pos) = a.uelim_pos {
+            levels[pos] = Level(0);
+        }
+        let motive = self.m.mk_lambda(&motive_args, e_eq)?;
+        let f = self.m.st().cnst(a.matcher_name, &levels);
+        let mut aux = self.m.st().apps(f, &a.params);
+        aux = self.m.st().app(aux, motive);
+        aux = self.m.st().apps(aux, &a.discrs);
+        if !self.m.is_type_correct(aux) {
+            return err("failed to transfer argument through matcher application, type error when constructing the new motive");
+        }
+        let aux_type = self.m.infer(aux)?;
+        let (alt_auxs, _) = self.m.forall_telescope(aux_type);
+        let mut out = Vec::new();
+        for (k, &x) in alt_auxs.iter().enumerate().take(a.alt_num_params.len()) {
+            let t = self.m.fdecl(self.m.fvar_id(x)).ty;
+            let n = a.alt_num_params[k];
+            let (fvs, body) = self.forall_bounded(t, n);
+            if fvs.len() != n {
+                return err("failed to transfer argument through matcher application, alt type must be a telescope");
+            }
+            let (_, args) = self.m.st_ref().app_args(body);
+            if args.len() != 3 {
+                return err("failed to transfer argument through matcher application: unexpected alternative type");
+            }
+            out.push(self.m.mk_lambda(&fvs, args[2])?);
+        }
+        Ok(out)
+    }
+
     /// Lean's `mkArrow`.
     pub(super) fn mk_arrow(&mut self, a: Expr, b: Expr) -> R<Expr> {
         let x = self.m.n("x");
