@@ -61,6 +61,8 @@ pub fn run<C: Core + AsMut<crate::meta::Meta>>(e: &mut Elab<C>, corpus: &str, ou
             hidden.extend(aux.iter().map(|a| syntax::name_of_json(&mut e.m.st().names, a)));
         }
         e.m.set_hidden(&hidden);
+        e.decl_name = target;
+        e.module_matchers = v["matchers"].as_array().map_or(Vec::new(), |ms| ms.iter().map(|m| syntax::name_of_json(&mut e.m.st().names, m)).collect());
         e.m.qlog_start(i);
         let i0 = crate::instr::count();
         let r = (|| {

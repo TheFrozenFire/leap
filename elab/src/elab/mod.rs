@@ -10,6 +10,8 @@ pub mod elim;
 pub mod ext;
 pub mod goal;
 pub mod induction;
+pub mod matcher;
+pub mod meta_cases;
 pub mod norm_cast;
 pub mod kinds;
 pub mod lean_meta;
@@ -144,8 +146,15 @@ pub struct Elab<C: Core> {
     pub pat_renames: Vec<(Expr, Expr)>,
     /// The auxiliary declarations the current declaration's elaboration added, in order.
     pub aux_decls: Vec<decl::AuxDecl>,
-    /// The matchers among them, with the entry each replaced in the matcher table.
-    aux_matchers: Vec<(Name, Option<crate::info::MatcherInfo>)>,
+    /// The entries their matcher infos and reducibility replaced in the elaboration data, restored at `reset`.
+    aux_restore: Vec<decl::AuxRestore>,
+    /// The matchers and sparse `casesOn`s the module made before the current declaration (Lean's module-local
+    /// `matcherExt` and `sparseCasesOnCacheExt`), from the corpus line.
+    pub module_matchers: Vec<Name>,
+    /// The declaration being elaborated, which auxiliary declarations are named after (Lean's `declName?`).
+    pub decl_name: Name,
+    /// The matcher `mk_matcher` closed, added once its info is known.
+    pending_matcher: Option<(decl::AuxDecl, Option<crate::info::Red>)>,
 }
 
 
@@ -179,7 +188,10 @@ impl<C: Core> Elab<C> {
             unknown_dotted: None,
             pat_renames: Vec::new(),
             aux_decls: Vec::new(),
-            aux_matchers: Vec::new(),
+            aux_restore: Vec::new(),
+            module_matchers: Vec::new(),
+            decl_name: Name::ANON,
+            pending_matcher: None,
             simp_unify_failed: Default::default(),
             simp_param_deps: Default::default(),
             simp_last_unify_failed: false,
@@ -188,11 +200,13 @@ impl<C: Core> Elab<C> {
     }
 
     pub fn reset(&mut self) {
-        for (n, prev) in self.aux_matchers.drain(..).rev() {
-            match prev {
-                Some(mi) => self.m.info_mut().matchers.insert(n, mi),
-                None => self.m.info_mut().matchers.remove(&n),
-            };
+        for r in std::mem::take(&mut self.aux_restore).into_iter().rev() {
+            match r {
+                decl::AuxRestore::Matcher(n, Some(mi)) => drop(self.m.info_mut().matchers.insert(n, mi)),
+                decl::AuxRestore::Matcher(n, None) => drop(self.m.info_mut().matchers.remove(&n)),
+                decl::AuxRestore::Red(n, Some(r)) => drop(self.m.info_mut().red.insert(n, r)),
+                decl::AuxRestore::Red(n, None) => drop(self.m.info_mut().red.remove(&n)),
+            }
         }
         self.m.reset();
         self.pending.clear();
