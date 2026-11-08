@@ -669,6 +669,7 @@ import Proof.Nbe.BinderMaskBT
 import Proof.Nbe.Bodies
 import Proof.Nbe.Bridge
 import Proof.Nbe.Cache
+import Proof.Nbe.CaptureAppendBE
 import Proof.Nbe.CheckArgumentBT
 import Proof.Nbe.CheckConstantBT
 import Proof.Nbe.CheckedClosure
@@ -749,7 +750,9 @@ import Proof.Nbe.FootprintBE
 import Proof.Nbe.FootprintNeedsBE
 import Proof.Nbe.FrameGrowth
 import Proof.Nbe.FrameStorageBE
+import Proof.Nbe.FrameStoreInvariantBE
 import Proof.Nbe.Fresh
+import Proof.Nbe.FreshCaptureBE
 import Proof.Nbe.FreshPrefix
 import Proof.Nbe.FullCheckClosed
 import Proof.Nbe.FullCheckTemplate
@@ -801,6 +804,7 @@ import Proof.Nbe.KeyEnvMemoPrefix
 import Proof.Nbe.KeyEnvPrefixBE
 import Proof.Nbe.KeyEnvironmentBE
 import Proof.Nbe.KeyEnvironmentCacheBE
+import Proof.Nbe.KeyEnvironmentPrimitiveBE
 import Proof.Nbe.LamArgsFootprintBE
 import Proof.Nbe.LamArgsLoopFootprintBE
 import Proof.Nbe.LambdaClosure
@@ -912,7 +916,13 @@ import Proof.Nbe.ProvenanceRename
 import Proof.Nbe.ProvenanceSlot
 import Proof.Nbe.ProvenanceSupport
 import Proof.Nbe.ProvenanceViews
+import Proof.Nbe.PruneCorrectBE
+import Proof.Nbe.PruneFinishBE
 import Proof.Nbe.PruneMaskBE
+import Proof.Nbe.PruneReuseBE
+import Proof.Nbe.PruneScratchBE
+import Proof.Nbe.PrunedFrameBE
+import Proof.Nbe.PruningMemoBE
 import Proof.Nbe.PushFrameValuesBE
 import Proof.Nbe.PushSelectedValuesBE
 import Proof.Nbe.PushValuesBE
@@ -975,6 +985,7 @@ import Proof.Nbe.ReductionStepBody
 import Proof.Nbe.ReductionUnfold
 import Proof.Nbe.RegisterLocalBE
 import Proof.Nbe.Rename
+import Proof.Nbe.ReusedCaptureBE
 import Proof.Nbe.RootEnv
 import Proof.Nbe.RuleSyntaxBR
 import Proof.Nbe.SameClosureBC

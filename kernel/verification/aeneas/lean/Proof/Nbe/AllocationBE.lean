@@ -246,7 +246,7 @@ theorem Inv.push {W G Δ names} {self self' : nbe.Engine} {val : nbe.Val} {v : n
     cases Result.ok_injective hv
     exact h.world.terms _ _ _ rfl hn
   · refine ⟨h.store.extended, ?_, h.store.emptySpine, h.store.rootEnv.mono hx, (by first | exact h.store.emptyLevels | exact hx.lvls h.store.emptyLevels), h.store.spines, h.store.universes, ?_,
-      ⟨hvlen, h.store.bounds.envs, h.store.bounds.spines, h.store.bounds.lists⟩⟩
+      ⟨hvlen, h.store.bounds.envs, h.store.bounds.spines, h.store.bounds.lists⟩, h.store.frameStorage⟩
     · intro w n l c sp hw
       obtain ⟨slot, hs, hsl⟩ := Option.map_eq_some_iff.mp hw
       by_cases hex : ((Rd.ofEngine names self).slotVal w).isSome

@@ -316,7 +316,11 @@ theorem Inv.appendSubst {W G Δ names self} (h : Inv W G Δ names self)
     exact h.world.terms _ e n rfl hn
   · refine ⟨?_, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx,
       h.store.emptyLevels, h.store.spines, h.store.universes, h.store.strings,
-      ⟨h.store.bounds.vals, ?_, h.store.bounds.spines, h.store.bounds.lists⟩⟩
+      ⟨h.store.bounds.vals, ?_, h.store.bounds.spines, h.store.bounds.lists⟩, (by
+        intro e nd hi hf
+        rcases hsplit _ _ hi with old | ⟨_, rfl⟩
+        · exact h.store.frameStorage e nd old hf
+        · exact (hf hn.2.1).elim)⟩
     · intro k e hk
       obtain ⟨p, v, nd, pn, hkey, he, hp, hparent, hv, hf, hl, hs⟩ := h.store.extended k e hk
       exact ⟨p, v, nd, pn, hkey, hx.envs _ _ he, hx.envs _ _ hp, hparent, hv, hf, hl, hs⟩

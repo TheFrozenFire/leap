@@ -147,6 +147,8 @@ structure StoreInv (W : World) (R : Rd) : Prop where
   /-- A string value retains a frozen string-literal term. -/
   strings : ∀ v e, R.slotVal v = some (.Str e) → ∃ s, W.node e = some (.Str s)
   bounds : StoreBounds R.s
+  /-- Framed environments have occupied frame records and selected captured slots. -/
+  frameStorage : FrameStorage R
 
 /-- The identity root environment, in Reduction's representation vocabulary. -/
 theorem StoreInv.root {W R} (h : StoreInv W R) : RootEnv R := h.rootEnv

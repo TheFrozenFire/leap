@@ -77,6 +77,12 @@ theorem LocalHeads.congr {H H' : Handles} {R R' : Rd} (h : LocalHeads H R)
   rw [ho]
   exact h v i sp hs
 
+/-- Every framed environment references an occupied frame and every mask-selected captured slot is occupied. -/
+def FrameStorage (R : Rd) : Prop :=
+  ∀ (e : nbe.EnvId) node, R.s.envs.val[e.val]? = some node → node.frame ≠ nbe.NONE →
+    ∃ fr, R.s.frames.val[node.frame.val]? = some fr ∧
+      ∀ i, fr.mask.val.testBit i = true → (frameValue R.s fr i).isSome
+
 /-- The handle origins are coherent with the store: every part of a value,
 environment or spine exists and has an origin refining the whole's; the root
 environment and the empty spine are independent. -/

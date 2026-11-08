@@ -244,7 +244,7 @@ theorem Inv.setWhnf {W G Δ names} {en : nbe.Engine} {v : nbe.V} {i : Std.Usize}
     exact h.world.terms _ e n rfl hn
   store := by
     refine ⟨h.store.extended, (fun w n l c sp hw => h.store.classes w n l c sp ?_), h.store.emptySpine,
-      h.store.rootEnv.mono (StoreExtends.whnfMemo (Rd.ofEngine names en) i slot hs whnf), (by first | exact h.store.emptyLevels | exact hx.lvls h.store.emptyLevels), h.store.spines, h.store.universes, ?_, h.store.bounds.setVal _ _⟩
+      h.store.rootEnv.mono (StoreExtends.whnfMemo (Rd.ofEngine names en) i slot hs whnf), (by first | exact h.store.emptyLevels | exact hx.lvls h.store.emptyLevels), h.store.spines, h.store.universes, ?_, h.store.bounds.setVal _ _, h.store.frameStorage⟩
     · rw [← slotVal_setWhnf (Rd.ofEngine names en) i slot hs whnf w]
       exact hw
     · intro w e hw

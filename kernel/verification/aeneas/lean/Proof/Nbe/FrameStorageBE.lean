@@ -1,13 +1,10 @@
 import Proof.Nbe.Use
+import Proof.Nbe.Extend
 
-open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
+open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint Result Kernel Proof.Fixpoint
 namespace Kernel.Proof.Nbe
-
-/-- Every framed environment references an occupied frame and every mask-selected captured slot is occupied. -/
-def FrameStorage (R : Rd) : Prop :=
-  ∀ (e : nbe.EnvId) node, R.s.envs.val[e.val]? = some node → node.frame ≠ nbe.NONE →
-    ∃ fr, R.s.frames.val[node.frame.val]? = some fr ∧
-      ∀ i, fr.mask.val.testBit i = true → (frameValue R.s fr i).isSome
+set_option maxRecDepth 20000
+set_option maxHeartbeats 2000000
 
 /-- Frame completeness makes every selected lookup stable under scratch-vector growth. -/
 theorem FrameStorage.frameValue_back {R : Rd} (h : FrameStorage R) {e : nbe.EnvId} {node : nbe.EnvNode} {fr : nbe.Frame} {i : Nat} {v : nbe.V}
@@ -48,5 +45,42 @@ theorem FrameStorage.frameValues {R : Rd} (h : FrameStorage R) (values : alloc.v
   intro i hi
   obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp (occupied i hi)
   exact Option.isSome_iff_exists.mpr ⟨v, hx _ _ hv⟩
+
+/-- Initialization leaves only the unframed identity environment. -/
+theorem store_init_frameStorage {s s' : nbe.Store} {names environment}
+    (he : s.envs.val = []) (call : nbe.Store.init s = ok s') :
+    FrameStorage ⟨names, s', environment⟩ := by
+  unfold nbe.Store.init at call
+  simp only [nbe.Slot.new, bind_ok] at call
+  obtain ⟨vals, _, call⟩ := bind_eq_ok call
+  obtain ⟨nodes, _, call⟩ := bind_eq_ok call
+  obtain ⟨envs, pushed, call⟩ := bind_eq_ok call
+  iterate 4 obtain ⟨_, _, call⟩ := bind_eq_ok call
+  cases Result.ok_injective call
+  have hv := vec_push pushed
+  rw [he, List.nil_append] at hv
+  intro e node hn hf
+  change envs.val[e.val]? = some node at hn
+  rw [hv] at hn
+  simp only [List.getElem?_singleton] at hn
+  split at hn
+  · cases Option.some.inj hn
+    exact (hf rfl).elim
+  · cases hn
+
+/-- Default store construction establishes occupied framed storage. -/
+theorem store_default_frameStorage {s : nbe.Store} {names environment}
+    (call : nbe.Store.Insts.CoreDefaultDefault.default = ok s) :
+    FrameStorage ⟨names, s, environment⟩ := by
+  unfold nbe.Store.Insts.CoreDefaultDefault.default at call
+  simp only [alloc.vec.Vec.Insts.CoreDefaultDefault.default, alloc.vec.Vec.new, bind_ok] at call
+  repeat' (first | exact store_init_frameStorage rfl call | obtain ⟨_, _, call⟩ := bind_eq_ok call)
+
+/-- Clearing reinstalls occupied framed storage. -/
+theorem store_clear_frameStorage {s s' : nbe.Store} {names environment}
+    (call : nbe.Store.clear s = ok s') : FrameStorage ⟨names, s', environment⟩ := by
+  unfold nbe.Store.clear at call
+  simp only [alloc.vec.Vec.clear, bind_ok] at call
+  repeat' (first | exact store_init_frameStorage rfl call | obtain ⟨_, _, call⟩ := bind_eq_ok call)
 
 end Kernel.Proof.Nbe
