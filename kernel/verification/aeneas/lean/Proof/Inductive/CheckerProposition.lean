@@ -12,7 +12,6 @@ open Nbe
 theorem checker_is_sort_zero_spec {W names}
     (core : ∀ world, Needs.EvaluatorCore world names)
     (extension : Needs.EnginePostTermsExtend names)
-    (exactZero : ∀ world, Needs.ExactZeroTest world names)
     {before after : nbe.Engine} {handle verdict code G Δ locals}
     (h : nbe.Engine.is_sort_zero before handle = ok (.Ok verdict, after))
     (inv : Inv W G Δ names before) (closed : W.Closed)
@@ -41,7 +40,7 @@ theorem checker_is_sort_zero_spec {W names}
       obtain ⟨view, viewCall, valueCall⟩ := engine_view_val slot
       rw [viewCall, bind_ok, valueCall, bind_ok] at h
       obtain ⟨⟨answer, equalized⟩, levelCall, h⟩ := bind_eq_ok h
-      have zero := exactZero W1 normalized _ answer equalized G1 Δ1 _ inv1 levelRead levelCall
+      have zero := Needs.exactZeroTest W1 names normalized _ answer equalized G1 Δ1 _ inv1 levelRead levelCall
       have valuationZero {u : Lvl} : (∀ valuation, u valuation = 0) ↔ u = Lvl.zero := by
         simp only [funext_iff, Lvl.zero]
       have zeroEq := zero.trans valuationZero
@@ -75,7 +74,6 @@ theorem checker_is_sort_zero_spec {W names}
 theorem checker_is_prop_spec {W names}
     (core : ∀ world, Needs.EvaluatorCore world names)
     (extension : Needs.EnginePostTermsExtend names)
-    (exactZero : ∀ world, Needs.ExactZeroTest world names)
     {before after : check.Checker} {e verdict G Δ σ locals}
     (h : check.Checker.is_prop before e = ok (.Ok verdict, after))
     (inv : Inv W G Δ names before.en) (closed : W.Closed)
@@ -108,7 +106,7 @@ theorem checker_is_prop_spec {W names}
     have closed1 := wx1.closed closed hw1 inv1.world
     obtain ⟨W2, wx2, env2, locals2, nodes2, levels2, hw2,
       G2, Δ2, hg2, hf2, inv2, hx2, testedCode⟩ :=
-      checker_is_sort_zero_spec core extension exactZero testCall inv1 closed1 hw1 codeRead codeBelow usable
+      checker_is_sort_zero_spec core extension testCall inv1 closed1 hw1 codeRead codeBelow usable
     dsimp only at wx2 env2 locals2 nodes2 levels2 hw2
     have wx2' : TermsWorldExtends W1 W2 inferred.t tested.t before.en.env := by
       simpa only [env1] using wx2
@@ -126,7 +124,6 @@ theorem checker_is_prop_spec {W names}
 theorem checker_is_prop_interpretation {W names}
     (core : ∀ world, Needs.EvaluatorCore world names)
     (extension : Needs.EnginePostTermsExtend names)
-    (exactZero : ∀ world, Needs.ExactZeroTest world names)
     {before after : check.Checker} {e verdict G Δ context active expr}
     (h : check.Checker.is_prop before e = ok (.Ok verdict, after))
     (inv : Inv W G Δ names before.en) (closed : W.Closed)
@@ -141,7 +138,7 @@ theorem checker_is_prop_interpretation {W names}
     (Checking.interpretation before.en.env Δ.params).isProp active expr verdict := by
   obtain ⟨W', growth, environment, locals, nodes, levels, hw',
     G', Δ', _, frame, invariant, _, checked⟩ :=
-    checker_is_prop_spec core extension exactZero h inv closed hw root (by trivial) scopeInput
+    checker_is_prop_spec core extension h inv closed hw root (by trivial) scopeInput
   dsimp only at growth environment locals nodes levels hw'
   have readings : ReadingExtends before.en.t after.en.t before.en.env after.en.env :=
     ⟨arenaExtends_of_prefix nodes, arenaExtends_of_prefix levels, by rw [environment]; exact .refl _⟩

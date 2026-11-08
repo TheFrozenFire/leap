@@ -110,6 +110,10 @@ def NamedSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
 def ZeroLevelSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
   ∀ {G Δ self}, Inv W G Δ names self → (Rd.ofEngine names self).LvlReads 0#u32 Lvl.zero
 
+/-- The store's canonical zero level reads as zero. -/
+theorem zeroLevel_spec (W : World) (names : verified_arena.Arena env.NameKey) : ZeroLevelSpec W names :=
+  fun hi => ⟨.zero, hi.store.universes.zero_reads, rfl⟩
+
 /-- String-model obligation: the initialized reverse iterator enumerates Unicode scalar values. -/
 def StringIteratorSpec : Prop :=
   ∀ (text : alloc.sync.Arc String) str string chars iter,

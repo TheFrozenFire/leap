@@ -1,5 +1,6 @@
 import Proof.Nbe.ReductionEta
 import Proof.Nbe.ReductionK
+import Proof.Nbe.Unit
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -18,11 +19,17 @@ theorem eta_same_out {W G G' Δ names} {self en : nbe.Engine} {major m induct}
   ⟨m, hm.mono hx, fun _ h => h, by rw [hg.val_read hm]; exact LocalOrigin.Refines.refl _,
     fun _ _ _ _ _ => .etaSame⟩
 
+/-- The nonrecursive-structure reader recognizes the world's declaration metadata. -/
+theorem nonrecStructure_spec (W : World) (names : verified_arena.Arena env.NameKey) :
+    NeedsBR.NonrecStructureSpec W names := by
+  intro self G Δ n hi b hb htrue
+  subst htrue
+  exact nonrec_structure_of_test hi hb
+
 /-- The structure-eta body checks the family and proposition gate before projecting every field. -/
 theorem structure_eta_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
     (hconstant : NeedsBR.ConstantSpec W names) (hmany : NeedsBR.ApplyManySpec W names fs)
-    (hstructure : NeedsBR.NonrecStructureSpec W names)
     (hfields : NeedsBR.ConstructorFieldsBound W) :
     Contract.structure_eta W names (Proof.Core.body fs) := by
   intro self induct major out h G Δ m hinv hm hbm hum hnot
@@ -38,7 +45,7 @@ theorem structure_eta_body (W : World) (names : verified_arena.Arena env.NameKey
   obtain ⟨isstruct, hstruct, h⟩ := bind_eq_ok h
   split at h
   · rename_i htrue
-    have hnonrec := hstructure self G Δ induct hinv isstruct hstruct htrue
+    have hnonrec := nonrecStructure_spec W names self G Δ induct hinv isstruct hstruct htrue
     obtain ⟨slot, hs⟩ := Option.isSome_iff_exists.mp hm.isSome
     obtain ⟨view', hv', hval⟩ := engine_view_val hs
     cases Result.ok_injective hv'
