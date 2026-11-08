@@ -639,6 +639,7 @@ import Proof.Nbe.AppendLocalBE
 import Proof.Nbe.ApplicationBE
 import Proof.Nbe.ApplyBE
 import Proof.Nbe.ApplyFootprintBE
+import Proof.Nbe.AsNatFootprint
 import Proof.Nbe.BetaCompatible
 import Proof.Nbe.Bodies
 import Proof.Nbe.Bridge
