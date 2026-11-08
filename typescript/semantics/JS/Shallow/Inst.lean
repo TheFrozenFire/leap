@@ -456,12 +456,15 @@ def ArrR {α : Type} [Prim α] (Δ : Fn ν) (scs : List (Scope ν)) (ae : Expr) 
   ∀ L E es s st, RepL Δ L (E :: es) scs s st → ∃ m, evalP st E ae = some (.object m) ∧
     DenseArray st m ((get s).toList.map Enc.enc)
 
-/-- The expression `ae` reads, without effects, the array `get s`, whose object the body may write:
-writing it with the contents of an array `a` represents the state `set s a`. -/
+/-- The expression `ae` reads, without effects, the array `get s`, whose object, allocated after the
+realm, the body may write: `ae` evaluates to it as long as the environment records and the other
+objects are kept, and writing it with the contents of an array `a` represents the state `set s a`. -/
 def ArrW {α : Type} [Prim α] (Δ : Fn ν) (scs : List (Scope ν)) (ae : Expr) (get : σ → Array α)
     (set : σ → Array α → σ) : Prop :=
   ∀ L E es s st, RepL Δ L (E :: es) scs s st → ∃ m, evalP st E ae = some (.object m) ∧
-    DenseArray st m ((get s).toList.map Enc.enc) ∧
+    DenseArray st m ((get s).toList.map Enc.enc) ∧ Δ.realm.objs.size ≤ m ∧
+    (∀ st', (∀ e, st'.env? e = st.env? e) → st'.intrinsics = st.intrinsics →
+      (∀ l', l' < st.objs.size → l' ≠ m → st'.obj? l' = st.obj? l') → evalP st' E ae = some (.object m)) ∧
     ∀ a : Array α, a.size ≤ 2^32 - 1 →
       RepL Δ L (E :: es) scs (set s a) (RepL.arrayWrite st m (a.toList.map Enc.enc))
 
@@ -482,10 +485,14 @@ theorem ArrW.var {α : Type} [Prim α] {sl : Slot ν} (hsl : sl ∈ scs.flatten)
     (get : σ → Array α) (hget : ∀ s, Vars.val s sl.var = .arr ((get s).toList.map Enc.enc))
     (set : σ → Array α → σ) (hval : ∀ s a, Vars.val (set s a) sl.var = .arr (a.toList.map Enc.enc))
     (hother : ∀ s a y, y ≠ sl.var → Vars.val (set s a) y = Vars.val s y) :
-    ArrW Δ scs (.ident (VarNames.name sl.var)) get set := fun L E es s st hr =>
-  ⟨L sl.var, by simp [evalP, hr.read_obj hsl hinit (hget s) rfl], hr.holds ⟨sl, hsl, rfl, hinit⟩ (hget s) rfl,
+    ArrW Δ scs (.ident (VarNames.name sl.var)) get set := fun L E es s st hr => by
+  have hl := hr.read_obj hsl hinit (hget s) rfl
+  refine ⟨L sl.var, by simp [evalP, hl], hr.holds ⟨sl, hsl, rfl, hinit⟩ (hget s) rfl,
+    (hr.objs sl.var ⟨sl, hsl, rfl, hinit⟩ (by rw [hget s]; rfl)).2.1, fun st' he _ _ => ?_,
     fun a ha => hr.writeArr ⟨sl, hsl, rfl, hinit⟩ hwr (hget s) (by simpa using ha)
       (fun w hw => by obtain ⟨x, -, rfl⟩ := List.mem_map.1 hw; exact Prim.valid x st) (hval s a) (hother s a)⟩
+  simp only [evalP, lookupVar, lookupBinding_envs he]
+  simpa [lookupVar] using hl
 
 /-- An array field of the receiver. -/
 theorem ArrR.this {α : Type} [Prim α] {r : ν} (hrecv : RecvAt Δ r) (F : σ → List (PropertyKey × SVal))
@@ -519,21 +526,219 @@ theorem ArrW.this {α : Type} [Prim α] {r : ν} (hrecv : RecvAt Δ r) (hwr : r 
   rw [hfi] at hm hob
   have he := hr.evalP_recv hrecv
   simp only [evalP] at he
-  refine ⟨m, by simp only [evalP]; rw [he]; simpa [SVal.enc] using hm, (hob rfl).1, fun a ha => ?_⟩
   have hd := hr.holdsR (.inr hrecv.1) (by rw [hF s]; rfl)
   rw [hF s] at hd
   obtain ⟨_, o, ho, hp, -, -, -⟩ := hd.field hlt
   rw [hfi] at hp
-  have hm' : getMemberP st (.object (L r)) (.string (ofString key)) = some (.object m) := by simpa [SVal.enc] using hm
-  have hpm : o.ownProperty? (F s)[i].1 = some (.data (.object m)) := by
-    rw [hfi]
+  have hpm : o.ownProperty? (.string (ofString key)) = some (.data (.object m)) := by
+    have hm' : getMemberP st (.object (L r)) (.string (ofString key)) = some (.object m) := by simpa [SVal.enc] using hm
     simp only [getMemberP, propertyKeyP, Option.bind_some] at hm'
     rw [getPropP_own ho hp] at hm'
     simp only [SVal.enc, Option.some.injEq] at hm'
     rw [← hm']; simpa [SVal.enc] using hp
-  exact hr.writeFieldArr (.inr hrecv.1) hwr (hF s) hlt (by rw [hfi]) ⟨o, ho, hpm⟩ (by simpa using ha)
-    (fun w hw => by obtain ⟨x, -, rfl⟩ := List.mem_map.1 hw; exact Prim.valid x st)
-    (by rw [hF, hset, hfi]) (hother s a)
+  have hminner := (hob rfl).2.2
+  obtain ⟨hmr, -, hmL, -, -⟩ := hr.inner r (.inr hrecv.1) m hminner
+  refine ⟨m, by simp only [evalP]; rw [he]; simpa [SVal.enc] using hm, (hob rfl).1, hmr, fun st' he' _ hobj => ?_,
+    fun a ha => ?_⟩
+  · have hrl : L r < st.objs.size := lt_of_obj? ho
+    have ho' : st'.obj? (L r) = some o := (hobj _ hrl (hmL r (.inr hrecv.1) (by rw [hF s]; rfl))).trans ho
+    simp only [evalP, thisValueP_envs (fun e _ => he' e) he, Option.bind_some, getMemberP, propertyKeyP]
+    exact getPropP_own ho' hpm
+  · exact hr.writeFieldArr (.inr hrecv.1) hwr (hF s) hlt (by rw [hfi]) ⟨o, ho, by rw [hfi]; exact hpm⟩
+      (by simpa using ha) (fun w hw => by obtain ⟨x, -, rfl⟩ := List.mem_map.1 hw; exact Prim.valid x st)
+      (by rw [hF, hset, hfi]) (hother s a)
+
+/-! ### Reads -/
+
+/-- `a[k]` of an array. -/
+theorem pure_indexA {α : Type} [Prim α] {ae : Expr} {get : σ → Array α} (ha : ArrR Δ scs ae get) {e : Expr}
+    {f : σ → Option Int} (hk : SimPure Δ scs e f) :
+    SimPure Δ scs (.index ae e) (fun s => (f s).bind fun k => read (get s) k) := by
+  intro L E es s st c hr hc
+  simp only [Option.bind_eq_some_iff] at hc
+  obtain ⟨k, hkv, hc⟩ := hc
+  obtain ⟨ek, ok⟩ := hk L E es s st k hr hkv
+  simp only [read] at hc; split at hc <;> cases hc
+  rename_i hb
+  refine ⟨?_, trivial⟩
+  obtain ⟨m, hl, hd⟩ := ha L E es s st hr
+  have hsize := hd.length_le hr.world
+  simp only [List.length_map, Array.length_toList] at hsize
+  have hkey : Number.ofInt k = Number.ofNat k.toNat := by rw [Number.ofNat_eq_ofInt, Int.toNat_of_nonneg hb.1]
+  simp only [evalP, hl, Option.bind_some, ek, Enc.enc, hkey]
+  by_cases hin : 0 ≤ k ∧ k.toNat < (get s).size
+  · simp only [idx, hin, and_self, ↓reduceDIte]
+    rw [hd.getMemberP_index (by simpa using hsize) (by simpa using hin.2)]
+    simp
+  · simp only [idx, hin, ↓reduceDIte]
+    have hge : (get s).size ≤ k.toNat := by omega
+    simp only [getMemberP, propertyKeyP, Option.bind_some, Number.toJSString_ofNat (show k.toNat < 2^52 by omega)]
+    rw [getPropP, show PropertyKey.string (JSString.ofNat k.toNat) = .ofNat k.toNat from rfl,
+      findPropertyP_beyond hr.world hd (by simpa using hge) (by omega)]
+    rfl
+
+/-- `a.length` of an array. -/
+theorem pure_lengthA {α : Type} [Prim α] {ae : Expr} {get : σ → Array α} (ha : ArrR Δ scs ae get) :
+    SimPure Δ scs (.member ae "length") (fun s => some (len (get s))) := by
+  intro L E es s st c hr hc
+  cases hc
+  obtain ⟨m, hl, hd⟩ := ha L E es s st hr
+  have hsize := hd.length_le hr.world
+  simp only [List.length_map, Array.length_toList] at hsize
+  refine ⟨?_, by show ((get s).size : Int).natAbs ≤ 2^53; omega⟩
+  simp only [evalP, hl, Option.bind_some, hd.getMemberP_length, Enc.enc, len, List.length_map,
+    Array.length_toList]
+  rfl
+
+/-! ### Writes -/
+
+theorem RepL.arrayWrite_eq {st : State} {m : Loc} {vs vs' : List Value} (hd : DenseArray st m vs) (he : vs' = vs) :
+    RepL.arrayWrite st m vs' = st := by
+  subst he
+  have : st.objs.set! m (denseArray st.intrinsics.arrayPrototype vs') = st.objs := by
+    simp only [Array.set!_eq_setIfInBounds]; exact setIfInBounds_self hd
+  simp only [RepL.arrayWrite, this]
+
+/-- `a.push(e)` inside the array capacity, with `e` without effects. -/
+theorem eff_pushA {α : Type} [Prim α] {ae : Expr} {get : σ → Array α} {set : σ → Array α → σ}
+    (ha : ArrW Δ scs ae get set) {e : Expr} {fe : σ → Option α} (he : SimPure Δ scs e fe) :
+    SimEff (ρ := ρ) Δ scs (.call (.member ae "push") [.expr e])
+      (SM.step fun s => (fe s).bind fun v => (pushA (get s) v).map (set s)) := by
+  intro E es s st ⟨L, hr⟩ hns
+  obtain ⟨s', hs'⟩ := step_some hns
+  simp only [Option.bind_eq_some_iff, Option.map_eq_some_iff] at hs'
+  obtain ⟨v, hv, a', ha', rfl⟩ := hs'
+  unfold pushA at ha'
+  split at ha' <;> cases ha'
+  rename_i hsize
+  obtain ⟨ev, -⟩ := he L E es s st v hr hv
+  obtain ⟨m, hl, hd, -, -, hw⟩ := ha L E es s st hr
+  have hr' := hw ((get s).push v) (by simp; omega)
+  obtain ⟨f, fo, hf, hfo, hk⟩ := hd.getPropP_method (key := .string (ofString "push"))
+    (name := "Array.prototype.push") hr.world (by decide) (by decide) (fun o ho => by
+      obtain ⟨ao, hao, _, _, hpush, _⟩ := hr.world.realm.arrayPrototype
+      rw [hao] at ho; cases ho; exact hpush)
+  refine evalExpr_call_memberP hl hf (argsK_pure ev (argsK_nil hr.world ?_)).evalArgs
+  refine ⟨⟨f, fo, rfl, hfo, Or.inr ⟨_, hk⟩⟩, callFunction_builtin hfo hk findBuiltin_push ?_⟩
+  refine Total.of_forall (fun _ => run_push hr.world hd (by simpa using hsize)) ⟨set s ((get s).push v), ?_, L, ?_⟩
+  · simp [SM.step, hv, pushA, hsize]
+  · simpa [RepL.arrayWrite] using hr'
+
+/-- `a[k] = e` inside the array, with `k` and `e` without effects. -/
+theorem eff_indexAssignA {α : Type} [Prim α] {ae : Expr} {get : σ → Array α} {set : σ → Array α → σ}
+    (ha : ArrW Δ scs ae get set) {key e : Expr} {fk : σ → Option Int} {fv : σ → Option α}
+    (hk : SimPure Δ scs key fk) (he : SimPure Δ scs e fv) :
+    SimEff (ρ := ρ) Δ scs (.assign none (.index ae key) e)
+      (SM.step fun s => (fk s).bind fun k => (fv s).bind fun v => (upd (get s) k v).map (set s)) := by
+  intro E es s st ⟨L, hr⟩ hns
+  obtain ⟨s', hs'⟩ := step_some hns
+  simp only [Option.bind_eq_some_iff, Option.map_eq_some_iff] at hs'
+  obtain ⟨k, hkv, v, hv, a', ha', rfl⟩ := hs'
+  obtain ⟨ek, ok⟩ := hk L E es s st k hr hkv
+  obtain ⟨ev, -⟩ := he L E es s st v hr hv
+  simp only [upd] at ha'; split at ha' <;> cases ha'
+  rename_i hb
+  obtain ⟨m, hl, hd, -, -, hw⟩ := ha L E es s st hr
+  have hsize := hd.length_le hr.world
+  simp only [List.length_map, Array.length_toList] at hsize
+  have hkey : Number.ofInt k = Number.ofNat k.toNat := by rw [Number.ofNat_eq_ofInt, Int.toNat_of_nonneg hb.1]
+  have hr' := hw ((get s).set! k.toNat v) (by simpa using hsize)
+  refine total_assign_index (l := m) (pk := .ofNat k.toNat) hl ek ev
+    (by simp [Enc.enc, propertyKeyP, hkey, Number.toJSString_ofNat (show k.toNat < 2^52 by omega)]; rfl)
+    (fun call => run_putV_index hd (by simpa using hsize) (by simpa using hb.2))
+    ⟨set s ((get s).set! k.toNat v), by simp [SM.step, upd, hb, hkv, hv], L, ?_⟩
+  rw [map_enc_set] at hr'
+  exact hr'
+
+/-- `a.pop()`: the last element, `undefined` for an empty array, and the array without it. -/
+theorem simE_popA {α : Type} [Prim α] {ae : Expr} {get : σ → Array α} {set : σ → Array α → σ}
+    (ha : ArrW Δ scs ae get set) :
+    SimE Δ scs (.call (.member ae "pop") []) (fun s => (popA (get s)).map fun p => (p.1, set s p.2)) := by
+  intro L E es s st a s' hr hm
+  simp only [popA, Option.map_some, Option.some.injEq, Prod.mk.injEq] at hm
+  obtain ⟨rfl, rfl⟩ := hm
+  obtain ⟨m, hl, hd, -, -, hw⟩ := ha L E es s st hr
+  have hr' := hw (get s).pop (by have := hd.length_le hr.world; simp at this ⊢; omega)
+  refine evalExpr_call_pop hr.world hl hd ⟨?_, trivial, ?_⟩
+  · cases h : (get s).back? with
+    | none =>
+      have : (get s) = #[] := by simpa [Array.back?_eq_none_iff] using h
+      simp [this, Enc.enc]
+    | some x =>
+      rw [Array.back?_eq_some_iff] at h
+      obtain ⟨ys, hys⟩ := h
+      simp [hys, Enc.enc]
+  · have : ((get s).pop.toList.map Enc.enc) = ((get s).toList.map Enc.enc).dropLast := by
+      simp [Array.toList_pop, List.map_dropLast]
+    simpa [RepL.arrayWrite, this] using hr'
+
+/-- `a.shift()`: the first element, `undefined` for an empty array, and the array without it. -/
+theorem simE_shiftA {α : Type} [Prim α] {ae : Expr} {get : σ → Array α} {set : σ → Array α → σ}
+    (ha : ArrW Δ scs ae get set) :
+    SimE Δ scs (.call (.member ae "shift") []) (fun s => (shiftA (get s)).map fun p => (p.1, set s p.2)) := by
+  intro L E es s st a s' hr hm
+  simp only [shiftA, Option.map_some, Option.some.injEq, Prod.mk.injEq] at hm
+  obtain ⟨rfl, rfl⟩ := hm
+  obtain ⟨m, hl, hd, -, -, hw⟩ := ha L E es s st hr
+  have hr' := hw ((get s).extract 1 (get s).size) (by have := hd.length_le hr.world; simp at this ⊢; omega)
+  refine evalExpr_call_shift hr.world hl hd ⟨?_, trivial, ?_⟩
+  · have h0 : (get s)[0]? = (get s).toList.head? := by
+      rw [← Array.getElem?_toList, List.head?_eq_getElem?]
+    rw [h0]
+    cases h : (get s).toList with
+    | nil => simp [Enc.enc]
+    | cons x xs => simp [Enc.enc]
+  · have e1 : (((get s).extract 1 (get s).size).toList.map Enc.enc) = ((get s).toList.map Enc.enc).tail := by
+      simp only [Array.toList_extract, List.extract, List.drop_one]
+      rw [List.take_of_length_le (by simp), List.map_tail]
+    rw [RepL.arrayWrite, e1] at hr'
+    exact hr'
+
+/-- A destructuring swap of two elements of an array, with keys that read only the environment
+records and values without effects. -/
+theorem eff_swapA {α : Type} [Prim α] {ae : Expr} {get : σ → Array α} {set : σ → Array α → σ}
+    (ha : ArrW Δ scs ae get set)
+    {k1E k2E v1E v2E : Expr} {fk1 fk2 : σ → Option Int} {fv1 fv2 : σ → Option α}
+    (hk1 : SimPure Δ scs k1E fk1) (hk2 : SimPure Δ scs k2E fk2) (hv1 : SimPure Δ scs v1E fv1)
+    (hv2 : SimPure Δ scs v2E fv2) (henv1 : envOnly k1E = true) (henv2 : envOnly k2E = true) :
+    SimEff (ρ := ρ) Δ scs (.assign none (.array [.expr (.index ae k1E), .expr (.index ae k2E)])
+        (.array [.expr v1E, .expr v2E]))
+      (SM.step fun s => (fv1 s).bind fun x1 => (fv2 s).bind fun x2 => (fk1 s).bind fun k1 =>
+        (fk2 s).bind fun k2 => (upd (get s) k1 x1).bind fun a1 => (upd a1 k2 x2).map (set s)) := by
+  intro E es s st ⟨L, hr⟩ hns
+  obtain ⟨s', hs'⟩ := step_some hns
+  simp only [Option.bind_eq_some_iff, Option.map_eq_some_iff] at hs'
+  obtain ⟨x1, hx1, x2, hx2, k1, hk1v, k2, hk2v, a1, ha1, a2, ha2, rfl⟩ := hs'
+  simp only [upd] at ha1 ha2
+  split at ha1 <;> cases ha1
+  rename_i hb1
+  split at ha2 <;> cases ha2
+  rename_i hb2
+  obtain ⟨ek1, -⟩ := hk1 L E es s st k1 hr hk1v
+  obtain ⟨ek2, -⟩ := hk2 L E es s st k2 hr hk2v
+  obtain ⟨ev1, -⟩ := hv1 L E es s st x1 hr hx1
+  obtain ⟨ev2, -⟩ := hv2 L E es s st x2 hr hx2
+  obtain ⟨m, hl, hd, hrealm, hstable, hw⟩ := ha L E es s st hr
+  have hsize := hd.length_le hr.world
+  simp only [List.length_map, Array.length_toList] at hsize
+  have hb2' : k2.toNat < (get s).size := by simpa using hb2.2
+  have hb2i : k2 < ((get s).size : Int) := by omega
+  have hkey : ∀ k : Int, 0 ≤ k → Number.ofInt k = Number.ofNat k.toNat := fun k hk => by
+    rw [Number.ofNat_eq_ofInt, Int.toNat_of_nonneg hk]
+  refine total_swapA (realm := Δ.realm) (i1 := k1.toNat) (i2 := k2.toNat) hr.world hr.realmWorld hr.realm.kept hrealm hd
+    hstable ev1 ev2 (Prim.valid _ _) (Prim.valid _ _) henv1 henv2 (by rw [ek1]; simp [Enc.enc, hkey k1 hb1.1])
+    (by rw [ek2]; simp [Enc.enc, hkey k2 hb2.1]) (by simpa using hb1.2) (by simpa using hb2') (fun _ _ h => h)
+    (fun v st' hw' henv' hes hos hobj hint hglob hd' => ⟨set s (((get s).set! k1.toNat x1).set! k2.toNat x2),
+      by simp [SM.step, hx1, hx2, hk1v, hk2v, upd, hb1, hb2i, hb2.1], L, ?_⟩)
+  have hr' := hw (((get s).set! k1.toNat x1).set! k2.toNat x2) (by simp; omega)
+  rw [map_enc_set, map_enc_set] at hr'
+  refine hr'.extend hw' ⟨by simp [RepL.arrayWrite]; exact hos, hes, fun l hl => ?_, fun e he => ?_, hint, hglob⟩
+  · simp only [RepL.arrayWrite, Array.size_set!] at hl
+    by_cases hlm : l = m
+    · subst hlm
+      rw [show st'.obj? l = _ from hd']; simp [RepL.arrayWrite, State.obj?, hint, hd.lt]
+    · rw [hobj l hl hlm]; simp [RepL.arrayWrite, Ne.symm hlm]
+  · rw [henv' e]; rfl
 
 end arrays
 
