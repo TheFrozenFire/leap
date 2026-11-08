@@ -140,73 +140,44 @@ theorem Sorting.Merge.merge.loop_1.preserved -- sorting/mergeSort.ts:42:3: loop 
 
 ### Coverage on the examples
 
-The before/after benchmark covers the original 68 obligations, with `insert` and `sort` in one TypeScript module, measured at automation commit `a85e03b`. The imported insertion-sort modules have the same seven obligations; the es-toolkit examples are additional cases.
-
-| Lean module | obligations | automatic, before → after | hand proofs, before → after | wall seconds, before → after | CPU seconds, after |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| `Generated` | 21 | 20 → 20 | 1 → 1 | 498.4 → 172.8 | 240.0 |
-| `Sorting/Insertion` | 7 | 1 → 4 | 6 → 3 | 137.3 → 57.3 | 60.2 |
-| `Sorting/Merge` | 9 | 3 → 6 | 6 → 3 | 268.1 → 154.8 | 155.0 |
-| `TheAlgorithms/LinearSearch` | 4 | 2 → 3 | 2 → 1 | 70.2 → 46.2 | 48.6 |
-| `TheAlgorithms/MergeSort` | 9 | 4 → 5 | 5 → 4 | 330.9 → 169.4 | 172.4 |
-| `TheAlgorithmsShallow/BinarySearch` | 6 | 0 → 0 | 6 → 6 | 641.8 → 46.1 | 49.9 |
-| `TheAlgorithmsShallow/BubbleSort` | 4 | 0 → 0 | 4 → 4 | 92.1 → 11.7 | 15.1 |
-| `TheAlgorithmsShallow/InsertionSort` | 4 | 0 → 0 | 4 → 4 | 60.9 → 12.0 | 15.3 |
-| `TheAlgorithmsShallow/SelectionSort` | 4 | 0 → 0 | 4 → 4 | 60.5 → 12.2 | 15.5 |
-| total | 68 | 30 (44.1%) → 38 (55.9%) | 38 → 30 | 2160.1 → 682.5 | 772.0 |
-
-The integrated examples include the split insertion-sort modules and six additional es-toolkit obligations:
-
-| cohort or module | obligations | automatic | hand proofs |
+| Lean module | obligations | automatic | hand proofs |
 | --- | ---: | ---: | ---: |
-| Original benchmark | 68 | 38 | 30 |
+| `Generated` (nine modules) | 21 | 20 | 1 |
+| `Sorting/Insert`, `Sorting/Insertion` | 7 | 4 | 3 |
+| `Sorting/Merge` | 9 | 6 | 3 |
+| `TheAlgorithms/LinearSearch` | 4 | 3 | 1 |
+| `TheAlgorithms/MergeSort` | 9 | 5 | 4 |
+| `TheAlgorithmsShallow/BinarySearch` | 6 | 0 | 6 |
+| `TheAlgorithmsShallow/BubbleSort` | 4 | 0 | 4 |
+| `TheAlgorithmsShallow/InsertionSort` | 4 | 0 | 4 |
+| `TheAlgorithmsShallow/SelectionSort` | 4 | 0 | 4 |
 | `EsToolkit/Sum` | 4 | 4 | 0 |
 | `EsToolkit/Mean` | 2 | 1 | 1 |
-| total | 74 | 43 (58.1%) | 31 |
+| total | 74 | 43 | 31 |
 
-`sum`'s empty-array invariant uses the library's common positive-zero normal form for natural and integer literals. `mean`'s postcondition uses a hand proof connecting the imported sum contract to the NaN result of zero division.
+In the shallow TheAlgorithms modules the loops carry no `@invariant`, so execution stops at them and the hand proofs supply the invariants. Recursive binary search's contract fixes the initial window, so its induction hypothesis does not apply to recursive subwindows; the hand proof strengthens the statement to arbitrary windows.
 
-Measurements use Lean 4.35.0 and `lake env lean -M15000 -j1 -Dts.traceObligations=true MODULE.lean`, with compiled dependencies. Each row includes TypeScript generation, link checking, automatic attempts and hand proofs. Tracing is enabled for the after samples; the baseline module samples use the original automation without tracing. These are single wall-time samples on a shared host with varying load; baseline CPU times were not recorded.
-
-Binary-search automatic proof-stage times in milliseconds (`—` means the stage was not reached). The baseline stages are instrumented separately from the whole-module samples; loop handling is negligible:
-
-| obligation | model, before → after | execution, before → after | closing, before → after |
-| --- | ---: | ---: | ---: |
-| `binarySearchIterative.returns` | 202 → 208 | 10139 → 1 | 2781 → — |
-| `binarySearchIterative.ensures_1` | 122 → 169 | 19260 → 2 | — → — |
-| `binarySearchIterative.ensures_2` | 122 → 153 | 18145 → 2 | — → — |
-| `binarySearchRecursive.returns` | 154 → 228 | 14329 → 8161 | — → — |
-| `binarySearchRecursive.ensures_1` | 165 → 210 | 19026 → 10305 | — → — |
-| `binarySearchRecursive.ensures_2` | 163 → 227 | 18337 → 10062 | — → — |
-
-Unannotated loops stop before symbolic execution explores their branches. Recursive binary search reaches the fixed execution budget: its induction hypothesis only covers the initial window, so the hand proof strengthens the statement to arbitrary windows.
-
-The original 38 residual obligations fall into the following groups. Names are relative to the namespace of the module; each row lists every obligation in its group.
+The hand proofs fall into the following groups. Names are relative to the namespace of the module.
 
 | module | obligations | cause |
 | --- | --- | --- |
 | `generated/mutual.ts` | `evenLength.ensures_1` | Mutual induction on the array length; saturation does not invent the parity invariant. |
-| `sorting/sort.ts` | `insert.returns` | The recursive result's capacity requires the length of its permutation. |
-| `sorting/sort.ts` | `insert.ensures_1`, `sort.ensures_1` | Permutation composition across a head/tail decomposition and an insertion, with the cast of the array length transferred to a natural-number nonemptiness fact. |
-| `sorting/sort.ts` | `insert.ensures_2` | Relate the recursive `@spec` predicate to sortedness, then propagate comparisons and no-NaN through insertion. |
+| `sorting/insert.ts` | `insert.ensures_2` | Relate the recursive `@spec` predicate to sortedness, then propagate comparisons and no-NaN through insertion. |
 | `sorting/sort.ts` | `sort.insert_1.requires` | Rewrite the dependent computed-state equation before applying the recursive contract, then use its permutation length for capacity. |
 | `sorting/sort.ts` | `sort.ensures_2` | Propagate no-NaN through the recursive permutation and apply the callee's conditional sortedness contract. |
-| `sorting/mergeSort.ts` | `merge.loop_1.init` | Evaluate the `@spec` model on the empty accumulator. |
 | `sorting/mergeSort.ts` | `merge.loop_1.preserved` | Maintain suffix bounds, sortedness and the accumulator permutation in both comparison branches. |
 | `sorting/mergeSort.ts` | `merge.ensures_2` | Connect the `@spec` predicate and quantified suffix bounds to the merge invariant's finishing lemma. |
-| `sorting/mergeSort.ts` | `mergeSort.merge_1.requires` | Introduce computed-argument binders, then combine permutation lengths of the two recursive results with slice arithmetic. |
-| `sorting/mergeSort.ts` | `mergeSort.ensures_1` | Compose permutations of complementary slices. |
 | `sorting/mergeSort.ts` | `mergeSort.ensures_2` | Propagate no-NaN through slices and recursive permutations, including the small-array case. |
-| `thealgorithms/linear_search.ts` | `linearSearch.loop_1.preserved` | Split a quantified prefix index into an earlier index or the current cursor, and bridge checked and in-bounds reads. |
 | `thealgorithms/linear_search.ts` | `linearSearch.ensures_1` | Distinguish normal loop exit from a matching `break`, preserving the first-match property. |
 | `thealgorithms/merge_sort.ts` | `merge.loop_1.preserved`, `merge.ensures_2` | Maintain and finish the merge invariant with the strict comparison, including no-NaN order reasoning. |
-| `thealgorithms/merge_sort.ts` | `mergeSort.merge_1.requires`, `mergeSort.ensures_1`, `mergeSort.ensures_2` | Permutation lengths, composition of complementary slices, and no-NaN propagation, respectively. |
+| `thealgorithms/merge_sort.ts` | `mergeSort.merge_1.requires`, `mergeSort.ensures_2` | Permutation lengths of the recursive results with slice arithmetic, and no-NaN propagation through slices and recursive permutations. |
 | `thealgorithms/shallow/bubble_sort.ts` | `bubbleSort.returns`, `bubbleSort.ensures_1`, `bubbleSort.ensures_2`, `bubbleSort.ensures_3` | The unannotated loop needs the settled-suffix and running-maximum invariants; termination uses the inversion count. |
 | `thealgorithms/shallow/insertion_sort.ts` | `insertionSort.returns`, `insertionSort.ensures_1`, `insertionSort.ensures_2`, `insertionSort.ensures_3` | The unannotated nested loops need the held-value hole and sorted-prefix invariants. |
 | `thealgorithms/shallow/selection_sort.ts` | `selectionSort.returns`, `selectionSort.ensures_1`, `selectionSort.ensures_2`, `selectionSort.ensures_3` | The unannotated nested loops need the settled-prefix and remaining-minimum invariants. |
 | `thealgorithms/shallow/binary_search.ts` | `binarySearchIterative.returns`, `binarySearchIterative.ensures_1`, `binarySearchIterative.ensures_2` | The unannotated loop needs a search-window invariant, with bounds for checked midpoint arithmetic and order reasoning for the excluded regions. |
 | `thealgorithms/shallow/binary_search.ts` | `binarySearchRecursive.returns`, `binarySearchRecursive.ensures_1`, `binarySearchRecursive.ensures_2` | The contract fixes the initial window; its induction hypothesis therefore does not apply to recursive subwindows. The proof strengthens the contract to arbitrary windows. |
+| `estoolkit/mean.ts` | `mean.ensures_1` | Connect the imported `sum` contract to the NaN result of `0 / 0`. |
 
-The remaining hand proofs supply invariants or strengthened induction hypotheses, connect recursive specification models to the library's order predicates, and prove the merge invariant's order properties. They use the same execution tactics and `JS.Verify.Lib` lemmas as the automatic stages.
+The hand proofs supply invariants or strengthened induction hypotheses, connect recursive specification models to the library's order predicates, and prove the merge invariant's order properties. They use the same execution tactics and `JS.Verify.Lib` lemmas as the automatic stages.
 
 The tags have these limits: a loop with `@invariant` is a `while` or `for` loop at the top level of its function, and a nested loop takes no tags; `for-of` loops take no tags; a call that obliges its caller is at the top level of the caller and outside its loops.
