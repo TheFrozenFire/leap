@@ -1,5 +1,6 @@
 import Proof.Nbe.ConversionEffects
 import Proof.Nbe.NeedsBC
+import Proof.Nbe.UnderPi
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -11,8 +12,7 @@ set_option maxHeartbeats 2000000
 /-- Π conversion compares both domains, then both codomains under a common
  fresh variable; errors and negative verdicts preserve the invariant. -/
 theorem conv_pis_body (W : World) (names : verified_arena.Arena env.NameKey)
-    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
-    (hUnder : NeedsBC.PiBinderSpec W names fs) :
+    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
     Contract.conv_pis W names (Proof.Core.body fs) := by
   intro self x y out h G Δ a b hi hx hy hba hbb hux huy hpa hpb
   dsimp only [Proof.Core.conv_pis, Proof.Core.body] at h
@@ -60,7 +60,7 @@ theorem conv_pis_body (W : World) (names : verified_arena.Arena env.NameKey)
           exact ⟨G3, Δ3, hg03, hf03, hi3, hs03, fun _ hr ht => by cases hr; cases ht⟩
         | true =>
           obtain ⟨G4, Δ4, hg4, hf4, hi4, hs4, hq4⟩ :=
-            hUnder ih.conv_pis_closure_call_once en3 dx x y out h G3 Δ3 a b D E hi3
+            under_pi_spec W names fs ih.conv_pis_closure_call_once en3 dx x y out h G3 Δ3 a b D E hi3
               (hx.mono hs03) (hy.mono hs03) (hd.mono (hs2.trans hs3))
               (by rw [hf03.depth]; exact hba) (by rw [hf03.depth]; exact hbb)
               (by rw [hf03.depth]; exact hscD Δ.depth hba)
