@@ -726,6 +726,7 @@ import Proof.Nbe.InferLoopBT
 import Proof.Nbe.InferLoopSupportBT
 import Proof.Nbe.InferStampBT
 import Proof.Nbe.InferSupportBT
+import Proof.Nbe.InstantiatePrefix
 import Proof.Nbe.Joint
 import Proof.Nbe.Judgments
 import Proof.Nbe.LamArgsFootprintBE
