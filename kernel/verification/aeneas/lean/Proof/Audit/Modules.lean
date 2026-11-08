@@ -765,6 +765,7 @@ import Proof.Nbe.QuoteBinder
 import Proof.Nbe.QuoteComposition
 import Proof.Nbe.QuoteGuard
 import Proof.Nbe.QuoteLeaves
+import Proof.Nbe.QuoteNode
 import Proof.Nbe.QuoteSpec
 import Proof.Nbe.QuoteUnder
 import Proof.Nbe.Readback
@@ -1006,6 +1007,7 @@ import Proof.Terms.LevelEquiv
 import Proof.Terms.Memo
 import Proof.Terms.Metadata
 import Proof.Terms.NodeEq
+import Proof.Terms.NodePrefix
 import Proof.Terms.PackedMemo
 import Proof.Terms.PublicConstruction
 import Proof.Terms.PublicInvariants
