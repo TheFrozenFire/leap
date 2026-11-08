@@ -13,6 +13,20 @@ impl<C: Core> Elab<C> {
         self.lambda_bounded(e, usize::MAX)
     }
 
+    /// `lambdaTelescope (cleanupAnnotations := true)`: binder types without annotations.
+    pub(super) fn lambda_telescope_clean(&mut self, e: Expr) -> (Vec<Expr>, Expr) {
+        let mut xs: Vec<Expr> = Vec::new();
+        let mut body = e;
+        while let E::Lam(x, bi, d, b) = self.m.st_ref().get(body) {
+            let d = self.m.st().instantiate_rev(d, &xs);
+            let d = self.cleanup_annotations(d);
+            xs.push(self.m.push_local(x, d, None, bi, false));
+            body = b;
+        }
+        let body = self.m.st().instantiate_rev(body, &xs);
+        (xs, body)
+    }
+
     /// Lean's `lambdaBoundedTelescope`: at most `n` leading lambdas.
     pub(super) fn lambda_bounded(&mut self, e: Expr, n: usize) -> (Vec<Expr>, Expr) {
         let mut xs: Vec<Expr> = Vec::new();
@@ -30,6 +44,16 @@ impl<C: Core> Elab<C> {
     /// Lean's `forallBoundedTelescope`: at most `n` binders, putting the type in weak head normal form where no
     /// binder is manifest.
     pub(super) fn forall_bounded(&mut self, t: Expr, n: usize) -> (Vec<Expr>, Expr) {
+        self.forall_bounded_core(t, n, false)
+    }
+
+    /// `forallBoundedTelescope` with `cleanupAnnotations`: the locals' types without `optParam`, `autoParam` and
+    /// `outParam`.
+    pub(super) fn forall_bounded_clean(&mut self, t: Expr, n: usize) -> (Vec<Expr>, Expr) {
+        self.forall_bounded_core(t, n, true)
+    }
+
+    fn forall_bounded_core(&mut self, t: Expr, n: usize, clean: bool) -> (Vec<Expr>, Expr) {
         let mut xs: Vec<Expr> = Vec::new();
         let mut t = t;
         while xs.len() < n {
@@ -44,6 +68,7 @@ impl<C: Core> Elab<C> {
                 }
             };
             let E::Pi(x, bi, d, b) = self.m.st_ref().get(tt) else { unreachable!() };
+            let d = if clean { self.cleanup_annotations(d) } else { d };
             let x = self.m.push_local(x, d, None, bi, false);
             xs.push(x);
             t = self.m.st().instantiate1(b, x);

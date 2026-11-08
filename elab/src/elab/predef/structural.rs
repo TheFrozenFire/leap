@@ -3,6 +3,7 @@
 use super::super::Elab;
 use super::fixed_params::{FixedParamPerm, FixedParamPerms, build_args, is_fixed, pick_varying};
 use super::PreDef;
+use super::termination::TerminationMeasure;
 use crate::core::Core;
 use crate::env::{Const, Kind};
 use crate::expr::{BI, E, Expr};
@@ -35,6 +36,14 @@ pub struct RecArgInfo {
     pub indices_pos: Vec<usize>,
     pub group: IndGroupInst,
     pub ind_idx: usize,
+}
+
+/// The clique's functions defined without recursion, with the heights of the `_f` helpers made on the way
+/// (`setDefHeightOverride`) and each function's recursion argument.
+pub(super) struct NonRec {
+    pub preds: Vec<PreDef>,
+    pub heights: Vec<(Name, u32)>,
+    pub rec_arg_pos: Vec<usize>,
 }
 
 /// For each type former of the group, the functions recursing on it, in order (Lean's `Positions`).
@@ -141,7 +150,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// The recursive functions as axioms (Lean's `withRecFunsAsAxioms`), for type inference over their applications.
-    fn add_rec_funs_as_axioms(&mut self, preds: &[PreDef]) {
+    pub(super) fn add_rec_funs_as_axioms(&mut self, preds: &[PreDef]) {
         for p in preds {
             if self.m.find(p.name).is_none() || self.m.is_hidden(p.name) {
                 self.m.add_aux(Const { name: p.name, lparams: p.lparams.clone(), ty: p.ty, kind: Kind::Axiom, unsafe_: p.modifiers.unsafe_ });
@@ -307,10 +316,21 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `getRecArgInfos` without a termination measure: every parameter that can be recursed on.
-    fn rec_arg_infos(&mut self, fn_name: Name, perm: &FixedParamPerm, xs: &[Expr], value: Expr) -> R<Vec<RecArgInfo>> {
+    fn rec_arg_infos(&mut self, fn_name: Name, perm: &FixedParamPerm, xs: &[Expr], value: Expr, measure: Option<&TerminationMeasure>) -> R<Vec<RecArgInfo>> {
         let saved = self.m.lctx();
         let (ys, _) = self.lambda_telescope(value);
         let args = build_args(perm, xs, &ys);
+        if let Some(m) = measure {
+            let r = (|| {
+                let idx = self.structural_arg(m)?;
+                self.rec_arg_info(fn_name, perm, &args, idx)
+            })();
+            self.m.set_lctx(saved);
+            return match r {
+                Ok(i) => Ok(vec![i]),
+                Err(e) => err(format!("cannot use specified measure for structural recursion: {e:?}")),
+            };
+        }
         let mut out = Vec::new();
         for idx in 0..args.len() {
             let s = self.m.save();
@@ -394,10 +414,10 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `findRecArgCandidates` without termination measures: the candidate argument combinations, by
     /// inductive group.
-    fn rec_arg_candidates(&mut self, names: &[Name], perms: &FixedParamPerms, xs: &[Expr], values: &[Expr]) -> R<Vec<Vec<RecArgInfo>>> {
+    fn rec_arg_candidates(&mut self, names: &[Name], perms: &FixedParamPerms, xs: &[Expr], values: &[Expr], measures: &[Option<TerminationMeasure>]) -> R<Vec<Vec<RecArgInfo>>> {
         let mut infoss = Vec::new();
-        for ((&n, &v), perm) in names.iter().zip(values).zip(&perms.perms) {
-            let infos = self.rec_arg_infos(n, perm, xs, v)?;
+        for (((&n, &v), perm), m) in names.iter().zip(values).zip(&perms.perms).zip(measures) {
+            let infos = self.rec_arg_infos(n, perm, xs, v, m.as_ref())?;
             // `nonIndicesFirst`.
             let index_pos: Vec<usize> = infos.iter().flat_map(|i| i.indices_pos.iter().copied()).collect();
             let (idx, non): (Vec<RecArgInfo>, Vec<RecArgInfo>) = infos.into_iter().partition(|i| index_pos.contains(&i.rec_arg_pos));
@@ -447,9 +467,8 @@ impl<C: Core> Elab<C> {
         Ok(candidates)
     }
 
-    /// Lean's `inferRecArgPos` without termination hints: the clique's functions defined by `.brecOn`, with the
-    /// heights of the `_f` helpers made on the way.
-    pub(super) fn structural_non_rec(&mut self, preds: &[PreDef]) -> R<(Vec<PreDef>, Vec<(Name, u32)>)> {
+    /// Lean's `inferRecArgPos` without termination hints: the clique's functions defined by `.brecOn`.
+    pub(super) fn structural_non_rec(&mut self, preds: &[PreDef], measures: &[Option<TerminationMeasure>]) -> R<NonRec> {
         let names: Vec<Name> = preds.iter().map(|p| p.name).collect();
         self.add_rec_funs_as_axioms(preds);
         let num_section_vars = preds[0].num_section_vars;
@@ -463,7 +482,7 @@ impl<C: Core> Elab<C> {
             for (p, perm) in preds.iter().zip(&perms.perms) {
                 values.push(self.fixed_instantiate_lambda(perm, p.value, &xs)?);
             }
-            let candidates = self.rec_arg_candidates(&names, &perms, &xs, &values)?;
+            let candidates = self.rec_arg_candidates(&names, &perms, &xs, &values, measures)?;
             let mut errors = Vec::new();
             for comb in candidates {
                 let brecon = self.brecon_name(&comb[0].group, 0);
@@ -491,7 +510,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// One candidate of `inferRecArgPos`'s `tryCandidates`.
-    fn try_rec_args(&mut self, preds: &[PreDef], perms: &FixedParamPerms, xs: &[Expr], infos: Vec<RecArgInfo>) -> R<(Vec<PreDef>, Vec<(Name, u32)>)> {
+    fn try_rec_args(&mut self, preds: &[PreDef], perms: &FixedParamPerms, xs: &[Expr], infos: Vec<RecArgInfo>) -> R<NonRec> {
         let to_erase: Vec<Vec<usize>> = infos
             .iter()
             .map(|i| {
@@ -517,7 +536,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `elimMutualRecursion` for inductive types (not predicates).
-    fn elim_mutual_recursion(&mut self, preds: &[PreDef], perms: &FixedParamPerms, xs: &[Expr], infos: &[RecArgInfo]) -> R<(Vec<PreDef>, Vec<(Name, u32)>)> {
+    fn elim_mutual_recursion(&mut self, preds: &[PreDef], perms: &FixedParamPerms, xs: &[Expr], infos: &[RecArgInfo]) -> R<NonRec> {
         let mut values = Vec::new();
         let mut fn_types = Vec::new();
         for (p, perm) in preds.iter().zip(&perms.perms) {
@@ -553,7 +572,7 @@ impl<C: Core> Elab<C> {
             let f_type = self.m.instantiate_mvars(f_type);
             let f_height = self.max_height_with(f_value, &heights);
             self.add_aux_decl(
-                super::super::decl::AuxDecl { name: f_name, lparams: preds[0].lparams.clone(), ty: f_type, value: f_value, hints: Some(crate::env::Hints::Abbrev) },
+                super::super::decl::AuxDecl { name: f_name, lparams: preds[0].lparams.clone(), ty: f_type, value: f_value, kind: super::super::decl::AuxKind::Def(crate::env::Hints::Abbrev) },
                 None,
                 Some(crate::info::Red::Reducible),
             );
@@ -587,7 +606,7 @@ impl<C: Core> Elab<C> {
             let value = self.m.instantiate_mvars(r?);
             out.push(PreDef { value, ..preds[i].clone() });
         }
-        Ok((out, heights))
+        Ok(NonRec { preds: out, heights, rec_arg_pos: infos.iter().map(|i| i.rec_arg_pos).collect() })
     }
 
     /// Lean's `isInductivePredicate` on the type of an inductive.
@@ -833,7 +852,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `recArgHasLooseBVarsAt`.
-    fn rec_arg_has_loose_bvars_at(&self, fn_name: Name, pos: usize, e: Expr) -> bool {
+    pub(super) fn rec_arg_has_loose_bvars_at(&self, fn_name: Name, pos: usize, e: Expr) -> bool {
         let st = self.m.st_ref();
         let mut seen = rustc_hash::FxHashSet::default();
         let mut stack = vec![e];
