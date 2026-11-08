@@ -65,7 +65,7 @@ impl<T: bytemuck::Pod> MapVec<T> {
         assert!(bytes % size_of::<T>() == 0 && bytes / size_of::<T>() <= MAPVEC_CAP, "{}: bad length", path.display());
         if bytes > 0 {
             // SAFETY: replaces the start of the reservation by a private copy-on-write mapping of the file, which
-            // is written once by `save` and not modified while mapped.
+            // is only ever replaced (`env::replace`), never modified in place.
             let p = unsafe {
                 libc::mmap(ptr as *mut libc::c_void, bytes, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_FIXED, std::os::fd::AsRawFd::as_raw_fd(&f), 0)
             };
@@ -156,7 +156,7 @@ fn slot(h: u64, len: usize) -> usize {
 
 fn map(path: &Path) -> &'static [u8] {
     let f = std::fs::File::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    // SAFETY: snapshot files are written once by `save` and not modified while mapped.
+    // SAFETY: snapshot files are only ever replaced (`env::replace`), never modified in place.
     let m = unsafe { memmap2::Mmap::map(&f) }.expect("mmap");
     let m: &'static memmap2::Mmap = Box::leak(Box::new(m));
     &m[..]
@@ -421,7 +421,7 @@ impl Names {
             }
             sym_table[j] = i + 1;
         }
-        let write = |f: &str, b: &[u8]| std::fs::write(dir.join(f), b);
+        let write = |f: &str, b: &[u8]| crate::env::replace(&dir.join(f), b);
         write("name_nodes.bin", bytemuck::cast_slice(self.nodes.as_slice()))?;
         write("name_depth.bin", bytemuck::cast_slice(self.depth.as_slice()))?;
         write("sym_end.bin", bytemuck::cast_slice(self.sym_end.as_slice()))?;
