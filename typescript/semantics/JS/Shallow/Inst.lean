@@ -358,6 +358,191 @@ theorem RepL.writeFieldArr {L : ν → Loc} {s : σ} {st : State} {Es : List Env
     simp only [protoOf, hst _ hne]
     exact h.protos p hp hy fs'' hfs''
 
+theorem SVal.enc_scalar {v : SVal} (h : v.isObj = false) (l m : Loc) : v.enc l = v.enc m := by
+  cases v <;> simp_all [SVal.isObj, SVal.enc]
+
+theorem replaceData_instProps_absent {fs : List (PropertyKey × SVal)} {ls : List Loc} {k : PropertyKey} {w : Value}
+    (hk : ∀ q ∈ fs, q.1 ≠ k) : replaceData (instProps fs ls) k w = instProps fs ls := by
+  induction fs generalizing ls with
+  | nil => simp [instProps, replaceData]
+  | cons g gs ih =>
+    cases ls with
+    | nil => simp [instProps, replaceData]
+    | cons n ns =>
+      have := ih (ls := ns) (fun q hq => hk q (by simp [hq]))
+      simp only [instProps, replaceData, List.zip_cons_cons, List.map_cons] at this ⊢
+      rw [if_neg (hk g (by simp)), this]
+
+theorem instProps_replace {fs : List (PropertyKey × SVal)} {ls : List Loc} {i : Nat} {v : SVal} (hi : i < fs.length)
+    (hlen : ls.length = fs.length) (hkeys : (fs.map Prod.fst).Nodup) (hv : v.isObj = false) :
+    replaceData (instProps fs ls) (fs[i]'hi).1 (v.enc 0) = instProps (fs.set i ((fs[i]'hi).1, v)) ls := by
+  induction fs generalizing i ls with
+  | nil => cases hi
+  | cons f fs ih =>
+    cases ls with
+    | nil => cases hlen
+    | cons m ls =>
+      rw [List.map_cons] at hkeys
+      have hk := List.nodup_cons.1 hkeys
+      cases i with
+      | zero =>
+        have hrest : ∀ q ∈ fs, q.1 ≠ f.1 := fun q hq e => hk.1 (by rw [← e]; exact List.mem_map_of_mem hq)
+        have hr := replaceData_instProps_absent (ls := ls) (w := v.enc 0) hrest
+        simp only [instProps, replaceData, List.zip_cons_cons, List.map_cons, List.getElem_cons_zero,
+          List.set_cons_zero]
+        simp only [instProps, replaceData] at hr
+        rw [if_pos trivial, hr, SVal.enc_scalar hv 0 m]
+      | succ i =>
+        have hne : f.1 ≠ (fs[i]'(by simpa using hi)).1 := fun e => hk.1 (by
+          rw [e]; exact List.mem_map_of_mem (List.getElem_mem _))
+        have := ih (i := i) (ls := ls) (by simpa using hi) (by simpa using hlen) hk.2
+        simp only [instProps, replaceData, List.zip_cons_cons, List.map_cons, List.getElem_cons_succ,
+          List.set_cons_succ] at this ⊢
+        rw [if_neg hne, this]
+
+theorem replaceData_mem {props : Fields} {k : PropertyKey} {w : Value} {kp : PropertyKey × Property}
+    (h : kp ∈ replaceData props k w) : kp ∈ props ∨ kp = (k, .data w) := by
+  simp only [replaceData, List.mem_map] at h
+  obtain ⟨⟨k', p⟩, hm, he⟩ := h
+  split at he
+  · rename_i hk; subst hk; exact .inr he.symm
+  · exact .inl (he ▸ hm)
+
+/-- Writing a scalar field of the receiver, which may be written: the representation with the new
+value. -/
+theorem RepL.writeFieldScalar {L : ν → Loc} {s : σ} {st : State} {Es : List EnvLoc} {scs : List (Scope ν)}
+    (h : RepL Δ L Es scs s st) {x : ν} (hx : Δ.recv = some x) (hwr : x ∈ Δ.writable)
+    {fs : List (PropertyKey × SVal)} (hfs : Vars.val s x = .inst fs) {i : Nat} (hi : i < fs.length)
+    (hsc : (fs[i]'hi).2.isObj = false) {v : SVal} (hv : v.isObj = false) (hvok : v.Ok)
+    {o : Obj} (ho : st.obj? (L x) = some o)
+    {s' : σ} (hx' : Vars.val s' x = .inst (fs.set i ((fs[i]'hi).1, v)))
+    (hother : ∀ y, y ≠ x → Vars.val s' y = Vars.val s y) (hnorecs : ∀ y rs, Vars.val s y ≠ .records rs) :
+    RepL Δ L Es scs s' { st with objs := st.objs.set! (L x) { o with props := replaceData o.props (fs[i]'hi).1 (v.enc 0) } } := by
+  have hobx : (Vars.val s x).isObj = true := by rw [hfs]; rfl
+  obtain ⟨-, -, hok0, hd, hrealm, hown, hneL, hneT⟩ := h.recv x hx
+  rw [hfs] at hd hok0
+  obtain ⟨P, ls, hlen, ho', hf, hnd, hkeys⟩ := hd
+  rw [ho'] at ho; cases ho
+  let o' : Obj := recordObject P (instProps (fs.set i ((fs[i]'hi).1, v)) ls)
+  have ho'eq : { recordObject P (instProps fs ls) with props := replaceData (recordObject P (instProps fs ls)).props (fs[i]'hi).1 (v.enc 0) } = o' := by
+    simp only [o', recordObject, instProps_replace hi hlen hkeys hv]
+  rw [ho'eq]
+  have hlt : L x < st.objs.size := lt_of_obj? ho'
+  have hst : ∀ k, k ≠ L x → ({ st with objs := st.objs.set! (L x) o' } : State).obj? k = st.obj? k := by
+    intro k hk; simp [State.obj?, Ne.symm hk]
+  have hst' : ∀ k, k < st.objs.size → k ∉ [L x] → ({ st with objs := st.objs.set! (L x) o' } : State).obj? k = st.obj? k :=
+    fun k _ hk => hst k (by simpa using hk)
+  have hlx : ({ st with objs := st.objs.set! (L x) o' } : State).obj? (L x) = some o' := by
+    simp [State.obj?, hlt]
+  have hP : P < L x := (h.world.cells.objs _ _ ho').proto P rfl
+  have hwf : ObjWF st (L x) o' := by
+    refine ⟨fun p hp => by simp only [o', recordObject, Option.some.injEq] at hp; subst hp; exact hP, fun kp hkp => ?_, trivial⟩
+    simp only [o', recordObject] at hkp
+    rw [← instProps_replace hi hlen hkeys hv] at hkp
+    rcases replaceData_mem hkp with hm | rfl
+    · exact (h.world.cells.objs _ _ ho').props kp (by simpa [recordObject] using hm)
+    · cases v <;> simp_all [SVal.isObj, SVal.enc, Property.Valid, Value.Valid]
+  obtain ⟨hw, hxr⟩ := World.setObj h.realmWorld h.realm h.world.cells hrealm hwf
+  have hnew : (SVal.inst (fs.set i ((fs[i]'hi).1, v))).Holds { st with objs := st.objs.set! (L x) o' } (L x) := by
+    refine ⟨P, ls, by simpa using hlen, hlx, fun q hq hqo => ?_, ?_, ?_⟩
+    · rcases zip_set_mem hq with ⟨m', hm', rfl⟩ | ⟨j, hj, hj', hji, rfl⟩
+      · simp [hv] at hqo
+      · have hmem' : ((fs[j]'hj), (ls[j]'hj')) ∈ fs.zip ls := zip_getElem_mem hlen hj
+        obtain ⟨h1, h2⟩ := hf _ hmem' hqo
+        refine ⟨?_, h2⟩
+        cases hfj : (fs[j]'hj).2 with
+        | arr ws => rw [hfj] at h1; simp only [SVal.FieldHolds, DenseArray] at h1 ⊢; rw [hst _ h2]; exact h1
+        | record rs => rw [hfj] at h1; simp only [SVal.FieldHolds] at h1 ⊢; rw [hst _ h2]; exact h1
+        | _ => rw [hfj] at h1; exact h1.elim
+    · rw [objLocs_set hi hlen (by rw [hv, hsc])]; exact hnd
+    · have : (fs.map Prod.fst).set i (fs[i]'hi).1 = fs.map Prod.fst := by
+        conv => rhs; rw [← List.set_getElem_self (as := fs.map Prod.fst) (i := i) (by simpa using hi)]
+        simp
+      simpa [this] using hkeys
+  have hok' : (Vars.val s' x).Ok := by
+    rw [hx']
+    intro q hq k hk
+    rcases List.mem_or_eq_of_mem_set hq with hq | rfl
+    · exact hok0 q hq k hk
+    · simp only at hk; rw [hk] at hvok; exact hvok
+  have hkind : ∀ y, (Vars.val s' y).isObj = (Vars.val s y).isObj := by
+    intro y; by_cases hy : y = x
+    · subst hy; rw [hx', hfs]; rfl
+    · rw [hother y hy]
+  have hxL : ∀ y, LiveR Δ scs y → (Vars.val s y).isObj = true → y ≠ x → L y ≠ L x := by
+    rintro y (hy | hy) hoy hne
+    · exact hneL y hy hoy
+    · exact absurd (Option.some.inj (hy.symm.trans hx)) hne
+  have hninner : ∀ y, LiveR Δ scs y → L x ∉ (Vars.val s y).inner st (L y) := by
+    intro y hy hm
+    exact (h.inner y hy (L x) hm).2.2.1 x (.inr hx) hobx rfl
+  have hframe : ∀ y, LiveR Δ scs y → (Vars.val s y).isObj = true → y ≠ x →
+      (Vars.val s y).Holds st (L y) → (Vars.val s y).Holds { st with objs := st.objs.set! (L x) o' } (L y) :=
+    fun y hy hoy hne hv' => hv'.frame hst' rfl (by simpa using hxL y hy hoy hne)
+      (fun rs hrs => absurd hrs (hnorecs y rs))
+      (fun k hk => by simp at hk; subst hk; exact hninner y hy)
+  have hin : ∀ y, LiveR Δ scs y →
+      (Vars.val s' y).inner { st with objs := st.objs.set! (L x) o' } (L y) = (Vars.val s y).inner st (L y) := by
+    intro y hy
+    by_cases hyx : y = x
+    · subst hyx
+      rw [hx', hfs]
+      simp only [SVal.inner]
+      rw [hlx, ho']
+      simp only [o', recordObject, propLocs_instProps]
+      rw [objLocs_set hi hlen (by rw [hv, hsc])]
+    · rw [hother y hyx]
+      cases hv' : Vars.val s y with
+      | inst fs' => exact SVal.inner_kept (hst _ (hxL y hy (by rw [hv']; rfl) hyx))
+      | _ => rfl
+  have hbind : ∀ sl ∈ scs.flatten, bindingOf L s' sl = bindingOf L s sl := by
+    intro sl hsl
+    by_cases hvx : sl.var = x
+    · simp [bindingOf, hvx, hx', hfs, SVal.enc]
+    · simp [bindingOf, hother _ hvx]
+  refine ⟨h.realmWorld, hw, hxr, h.keeps.setObj (hown hwr) hlt (fun _ => by
+      simp [protoOf, ho', recordObject, o']), h.realm_s₀, h.fresh, h.menv,
+    (h.chain.congr_bindings hbind).extend fun _ _ => rfl, h.nodup, ?_, ?_, ?_, h.pins, ?_, ?_, ?_, ?_⟩
+  · intro y hy
+    have hyx : y ≠ x := fun e => h.live_ne_recv hy hx e
+    rw [hother y hyx]; exact h.oks y hy
+  · intro y hy hoy
+    have hyx : y ≠ x := fun e => h.live_ne_recv hy hx e
+    rw [hother y hyx] at hoy ⊢
+    obtain ⟨hdy, h3, h4, h5⟩ := h.objs y hy hoy
+    exact ⟨hframe y (.inl hy) hoy hyx hdy, h3, h4, h5⟩
+  · intro y z hy hz hoy hoz hne
+    rw [hkind] at hoy hoz
+    exact h.distinct y z hy hz hoy hoz hne
+  · intro p hp
+    obtain ⟨h1, h3⟩ := h.temps p hp
+    exact ⟨by rw [hst _ (fun e => hneT p hp e.symm)]; exact h1, fun y hy hoy => by rw [hkind] at hoy; exact h3 y hy hoy⟩
+  · intro r hr
+    obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := h.recv r hr
+    have hrx : r = x := Option.some.inj (hr.symm.trans hx)
+    subst hrx
+    refine ⟨h1, by rw [hkind]; exact h2, hok', by rw [hx']; exact hnew, h5, h6,
+      fun z hz hoz => by rw [hkind] at hoz; exact h7 z hz hoz, h8⟩
+  · intro y hy k hk
+    rw [hin y hy] at hk
+    obtain ⟨h1, h2, h3, h4, h5⟩ := h.inner y hy k hk
+    exact ⟨h1, h2, fun z hz hoz => by rw [hkind] at hoz; exact h3 z hz hoz,
+      fun z hz hzy => by rw [hin z hz]; exact h4 z hz hzy, h5⟩
+  · intro p hp hy fs' hfs'
+    have hold : ∃ fs'', Vars.val s p.1 = .inst fs'' := by
+      by_cases hpx : p.1 = x
+      · exact ⟨fs, by rw [hpx, hfs]⟩
+      · exact ⟨fs', by rw [← hother _ hpx]; exact hfs'⟩
+    obtain ⟨fs'', hfs''⟩ := hold
+    by_cases hpx : p.1 = x
+    · have hold' := h.protos p hp hy fs'' hfs''
+      rw [hpx] at hold' ⊢
+      rw [protoOf, ho'] at hold'
+      rw [protoOf, hlx]
+      exact hold'
+    · simp only [protoOf, hst _ (hxL p.1 hy (by rw [hfs'']; rfl) hpx)]
+      exact h.protos p hp hy fs'' hfs''
+
 end recv
 
 /-- The object fields of an instance are not the instance. -/
@@ -798,6 +983,56 @@ theorem pure_lengthA {α : Type} [Prim α] {ae : Expr} {get : σ → Array α} (
   rfl
 
 /-! ### Writes -/
+
+/-- `obj.key = e` with `obj` and `e` without effects, for an ordinary object with a writable own
+field `key`. -/
+theorem total_assign_memberP {st : State} {E : EnvLoc} {obj rhs : Expr} {key : String} {l : Loc} {o : Obj}
+    {old v : Value} {Q : Post Value} (hobj : evalP st E obj = some (.object l)) (hrhs : evalP st E rhs = some v)
+    (ho : st.obj? l = some o) (hk : o.kind = .ordinary) (he : o.extensible = true) (hu : o.unmodelled = [])
+    (hp : o.props.lookup (.string (ofString key)) = some (.data old))
+    (hq : Q.ok v { st with objs := st.objs.set! l { o with props := replaceData o.props (.string (ofString key)) v } }) :
+    Total (evalExpr · E (.assign none (.member obj key) rhs)) Q st := by
+  apply Total.of_succ
+  apply Total.of_succ
+  conv => enter [1, k]; rw [evalExpr, evalRef]; simp only [bind_assoc, pure_bind]
+  apply Total.bind
+  refine ⟨_, evalP_converges obj hobj, ?_⟩
+  apply Total.bind
+  refine ⟨_, (evalP_converges rhs hrhs).succ, ?_⟩
+  refine Total.of_forall (o := (.ok _, _)) (fun _ => ?_) hq
+  simp [putRef, putV, run_bind, run_toPropertyKey (v := .string (ofString key)) rfl,
+    run_objSet_ordinary ho hk he hu hp]
+
+/-- `this.key = e` for a scalar field of the receiver, with `e` without effects. -/
+theorem eff_thisScalar {α : Type} [Slotted α] {r : ν} (hrecv : RecvAt Δ r) (hwr : r ∈ Δ.writable)
+    (F : σ → List (PropertyKey × SVal)) (hF : ∀ s, Vars.val s r = .inst (F s)) (i : Nat) (key : String)
+    (get : σ → α) (hi : ∀ s, (F s)[i]? = some (.string (ofString key), Slotted.toS (get s)))
+    (set : σ → α → σ) (hset : ∀ s a, F (set s a) = (F s).set i (.string (ofString key), Slotted.toS a))
+    (hother : ∀ s a y, y ≠ r → Vars.val (set s a) y = Vars.val s y)
+    (hnorecs : ∀ (s : σ) (y : ν) rs, Vars.val s y ≠ .records rs) {e : Expr} {f : σ → Option α} (he : SimPure Δ scs e f) :
+    SimEff (ρ := ρ) Δ scs (.assign none (.member .this key) e) (SM.step fun s => (f s).map (set s)) := by
+  intro E es s st ⟨L, hr⟩ hns
+  obtain ⟨s', hs'⟩ := step_some hns
+  simp only [Option.map_eq_some_iff] at hs'
+  obtain ⟨a, ha, rfl⟩ := hs'
+  obtain ⟨ev, ok⟩ := he L E es s st a hr ha
+  have hlt : i < (F s).length := by
+    have := hi s; rw [List.getElem?_eq_some_iff] at this; exact this.1
+  have hfi : (F s)[i]'hlt = (.string (ofString key), Slotted.toS (get s)) := by
+    have := hi s; rw [List.getElem?_eq_getElem hlt] at this; exact Option.some.inj this
+  have hd := hr.holdsR (.inr hrecv.1) (by rw [hF s]; rfl)
+  rw [hF s] at hd
+  obtain ⟨P, ls, hlen, ho, -, -, hkeys⟩ := hd
+  have hthis : evalP st E .this = some (.object (L r)) := hr.evalP_recv hrecv
+  have hlook : (instProps (F s) ls).lookup (.string (ofString key)) = some (.data (Slotted.toS (get s) |>.enc (ls[i]'(hlen ▸ hlt)))) := by
+    have := instProps_lookup hlen hkeys hlt
+    rw [hfi] at this; exact this
+  have hr' := hr.writeFieldScalar (o := recordObject P (instProps (F s) ls)) hrecv.1 hwr (hF s) hlt
+    (by rw [hfi]; exact Slotted.scalar _) (Slotted.scalar a) ((Slotted.ok_iff a).2 ok) ho
+    (s' := set s a) (by rw [hF, hset, hfi]) (hother s a) (hnorecs s)
+  rw [hfi] at hr'
+  simp only [Slotted.enc_toS] at hr'
+  exact total_assign_memberP hthis ev ho rfl rfl rfl hlook ⟨set s a, by simp [SM.step, ha], L, hr'⟩
 
 theorem RepL.arrayWrite_eq {st : State} {m : Loc} {vs vs' : List Value} (hd : DenseArray st m vs) (he : vs' = vs) :
     RepL.arrayWrite st m vs' = st := by

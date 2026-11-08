@@ -296,6 +296,39 @@ theorem link_method {s realm : State} {l : Loc} {o : Obj} {cl : Closure} {body :
 
 end link
 
+section client
+
+/-- An instance after a call of a method that writes it: it holds the fields the call leaves. -/
+theorem InstAt.ofCallPost {s realm st' : State} {l P : Loc} {fs fs' : List (PropertyKey × SVal)}
+    {ret : Value → State → Prop} {v : Value} (h : InstAt s realm l P fs)
+    (hp : (CallPost s realm [(l, .inst fs')] ret).ok v st') :
+    InstAt st' realm l P fs' ∧ ret v st' ∧ World st' ∧ Extends realm st' ∧
+      KeepsBut s st' (ownedLocs s [(l, .inst fs')]) := by
+  obtain ⟨hret, hw, hx, hk, hd⟩ := hp
+  obtain ⟨hd', hok, hprov⟩ := hd _ (List.mem_singleton_self _)
+  obtain ⟨hd, -, hproto, hrealm, hinner⟩ := h
+  have hl : l < s.objs.size := hd.lt rfl
+  refine ⟨⟨hd', hok, by rw [hk.proto l hl]; exact hproto, hrealm, fun m hm => ?_⟩, hret, hw, hx, hk⟩
+  rcases hprov m hm with h1 | h1
+  · exact Nat.le_trans (Nat.le_trans hrealm (Nat.le_of_lt hl)) h1
+  · exact hinner m (by simpa [SVal.inner] using h1)
+
+/-- An instance after a call that writes no object it holds. -/
+theorem InstAt.ofCallPost_nil {s realm st' : State} {l P : Loc} {fs : List (PropertyKey × SVal)}
+    {ret : Value → State → Prop} {v : Value} (h : InstAt s realm l P fs)
+    (hp : (CallPost s realm [] ret).ok v st') :
+    InstAt st' realm l P fs ∧ ret v st' ∧ World st' ∧ Extends realm st' ∧ Extends s st' := by
+  obtain ⟨hret, hw, hx, hk, -⟩ := hp
+  have hx' : Extends s st' := KeepsBut.extends_nil (by simpa [ownedLocs] using hk)
+  obtain ⟨hd, hok, hproto, hrealm, hinner⟩ := h
+  have hl : l < s.objs.size := hd.lt rfl
+  refine ⟨⟨hd.kept hx'.kept, hok, by rw [protoOf, hx'.obj l hl]; exact hproto, hrealm, fun m hm => ?_⟩,
+    hret, hw, hx, hx'⟩
+  rw [SVal.inner_kept (hx'.obj l hl)] at hm
+  exact hinner m hm
+
+end client
+
 section exit
 
 variable {σ ν : Type} [VarNames ν] [Vars σ ν]

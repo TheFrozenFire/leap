@@ -244,6 +244,20 @@ function analyze(file: string, verified: Verified, ns: string): { text: string; 
   const fnDecls = order.filter(d => ts.isFunctionDeclaration(d));
   /** The methods and getters of a class, on its prototype. */
   const methodsOf = (c: ClassInfo) => c.units.filter(u => ts.isMethodDeclaration(u) || ts.isGetAccessorDeclaration(u));
+  /** The field of a class whose constructor `construct_newArray` covers: the class's only field,
+  an array without an initializer, which the constructor, without parameters, assigns `[]`. */
+  const newArrayField = (c: ClassInfo): FieldInfo | undefined => {
+    const fl = c.fields[0];
+    if (!c.ctor || c.ctor.parameters.length || c.fields.length !== 1 || fl.init || fl.ty.k !== 'arr') return undefined;
+    const st = c.ctor.body!.statements;
+    if (st.length !== 1 || !ts.isExpressionStatement(st[0])) return undefined;
+    const e = strip(st[0].expression);
+    if (!ts.isBinaryExpression(e) || e.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return undefined;
+    const l = strip(e.left), r = strip(e.right);
+    const ok = ts.isPropertyAccessExpression(l) && strip(l.expression).kind === ts.SyntaxKind.ThisKeyword && l.name.text === fl.name &&
+      ts.isArrayLiteralExpression(r) && r.elements.length === 0;
+    return ok ? fl : undefined;
+  };
   /** The name of a method's or getter's fact in its class's environment predicate. */
   const memberFact = (c: ClassInfo, u: Unit) => q(nameOf(u).slice(c.name.length + 1) + (ts.isGetAccessorDeclaration(u) ? '_getter' : '_method'));
   /** The location parameters of a class's environment predicate: its prototype, its methods and `Math`. */
@@ -314,6 +328,8 @@ function analyze(file: string, verified: Verified, ns: string): { text: string; 
     envFields.push([b, `lookupValue s menv ${str(c.name)} = some (.object ${q(c.name + '_ctor')})`, `(lookupValue_envs_eq hk.env hm _).trans h.${b}`]);
     envFields.push([lt, `${q(c.name + '_cenv')} < s.envs.size`, `Nat.lt_of_lt_of_le h.${lt} hk.envs_size`]);
     envFields.push([k, `${q(c.name + '_Env')} s ${q(c.name + '_cenv')} realm ${classLocRaw(c).map(q).join(' ')}`, `h.${k}.keepsBut hk h.${lt}`]);
+    const fl = newArrayField(c);
+    if (fl) envFields.push([q(c.name + '_ctor_at'), `CtorAt realm ${q(c.name + '_ctor')} ${q(c.name + '_proto')} (plainFields [.string ${jsString(fl.name)}]) (.function ${q(c.name + '.constructor')}.fn) ${q(c.name + '_cenv')}`, `h.${q(c.name + '_ctor_at')}`]);
   }
   out.push(`/-- The module's functions, the realm values they read, and the imported functions with the environments of their modules, from the closures' environment \`menv\`. -/\nstructure ${env} (s : State) (menv : EnvLoc) (realm : State) ${locs} : Prop where\n${envFields.map(([n, t]) => `  ${n} : ${t}`).join('\n')}`);
   out.push(`/-- The environment is kept by a state that keeps its records and every object other than \`owned\`, which holds no closure. -/
@@ -327,6 +343,25 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     (hown : ∀ l' ∈ Δ.owned, ∀ o, Δ.s₀.obj? l' = some o → ∀ c, o.kind ≠ .closure c) :
     ${env} st Δ.menv Δ.realm ${locArgs} :=
   h.keepsBut hr.keeps hr.menv hown`);
+  // The units without links, which have models only: constructors other than those
+  // `construct_newArray` covers, units over instances other than the receiver or creating
+  // instances, and the units calling them.
+  const unlinkedUnits = new Set<string>();
+  for (const d of decls) {
+    const c = classOf.get(d);
+    let over = unitParams(d).some(p => p.type && ts.isTypeReferenceNode(p.type) && ts.isIdentifier(p.type.typeName) && classes.has(p.type.typeName.text));
+    // A field of a record field of the receiver.
+    const recField = (n: ts.Node) => c && ts.isPropertyAccessExpression(n) && ts.isPropertyAccessExpression(strip(n.expression)) &&
+      strip((strip(n.expression) as ts.PropertyAccessExpression).expression).kind === ts.SyntaxKind.ThisKeyword &&
+      c.fields.find(fl => fl.name === (strip(n.expression) as ts.PropertyAccessExpression).name.text)?.ty.k === 'rec';
+    const scan = (n: ts.Node) => { if (ts.isNewExpression(n) || recField(n)) over = true; ts.forEachChild(n, scan); };
+    unitRoots(d).forEach(scan);
+    if (over || (c && isCtor(d) && !newArrayField(c))) unlinkedUnits.add(nameOf(d));
+  }
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const d of decls) if (!unlinkedUnits.has(nameOf(d)) && [...calls.get(nameOf(d))!].some(g => unlinkedUnits.has(g))) { unlinkedUnits.add(nameOf(d)); changed = true; }
+  }
   for (const c of sccs) out.push(...component(c.map(n => decls.find(d => nameOf(d) === n)!)));
   // The models' operations with short names are qualified, so that the namespaces open around
   // `verify_ts` do not make them ambiguous.
@@ -1035,7 +1070,8 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     const getter = (v: Var) => `(fun (s : State) => s.${q(v.name)})`;
     const hget = '(fun _ => rfl)';
     /** Constructs whose simulation lemmas the links do not have yet: modules with classes, which have no links, use them. */
-    const unlinkedOnly = (n: ts.Node, what: string) => fail(n, `${what} is unsupported`);
+    /** Constructs without link lemmas, in units that have models only. */
+    const unlinkedOnly = (n: ts.Node, what: string) => { if (!unlinkedUnits.has(name)) fail(n, `${what} is unsupported in a linked unit`); };
     const inScope = '(by decide)';
 
     // Which variables the body writes: arrays it writes in place or passes to a function that
@@ -1111,7 +1147,8 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         const fl = thisField(e.expression)!;
         const rec = records.get((fl.ty as { name: string }).name)!;
         const k = rec.fields.find(([n]) => n === e.name.text) ?? fail(e.name, `${rec.name} has no field ${e.name.text}`);
-        return { kind: k[1], model: `some s.«this».${q(fl.name)}.${q(k[0])}`, proof: `(pure_thisRecordField ${S} ${str(fl.name)} ${str(k[0])})` };
+        unlinkedOnly(e, 'a field of a record field');
+        return { kind: k[1], model: `some s.«this».${q(fl.name)}.${q(k[0])}`, proof: '_' };
       }
       if (ts.isPropertyAccessExpression(e) && e.name.text === 'length') {
         if (ts.isIdentifier(e.expression)) {
@@ -1468,7 +1505,8 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       const g = uc.g;
       const gi = infos.get(g)!;
       const callee = decls.find(d => nameOf(d) === g);
-      if (callee && classOf.has(callee)) return methodCall(e, scs, mode, ro);
+      if (callee && classOf.has(callee) && uc.recv && strip(uc.recv).kind === ts.SyntaxKind.ThisKeyword) return methodCall(e, scs, mode, ro);
+      if (callee && classOf.has(callee)) unlinkedOnly(e, 'a call of a constructor, or of a method on an instance other than this,');
       if (V(g)) fail(e, `the variable ${g} shadows the function`);
       const callArgsTs = [...(uc.recv ? [uc.recv] : []), ...uc.args];
       if (callArgsTs.length !== gi.params.length) fail(e, `${g} takes ${gi.params.length - (uc.recv ? 1 : 0)} arguments`);
@@ -1945,7 +1983,8 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         if (e.arguments.length !== 1) fail(e, 'push takes one value');
         if (hasEffects(e.arguments[0])) {
           const v = effStored(e.arguments[0], scs, { k: r.el }, false);
-          return { model: `SM.step fun (s : State) => (${v.model}).bind fun p => (pushA ((fun (s : State) => ${r.get}) p.2) p.1).map (${r.setter} p.2)`, proof: `(eff_thisPushE ${v.proof})` };
+          unlinkedOnly(e, 'a push of a value with effects');
+          return { model: `SM.step fun (s : State) => (${v.model}).bind fun p => (pushA ((fun (s : State) => ${r.get}) p.2) p.1).map (${r.setter} p.2)`, proof: '_' };
         }
         const v = stored(e.arguments[0], scs, { k: r.el });
         const x = nm();
@@ -1966,7 +2005,8 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         const k = rec.fields.find(([n]) => n === (e.left as ts.PropertyAccessExpression).name.text) ?? fail(e.left, `${rec.name} has no field`);
         const v = stored(e.right, scs, { k: k[1] });
         const x = nm();
-        return { model: `SM.step fun (s : State) => (${v.model}).map fun ${x} => { s with «this» := { s.«this» with ${q(fl.name)} := { s.«this».${q(fl.name)} with ${q(k[0])} := ${x} } } }`, proof: `(eff_thisRecordField ${S} ${str(fl.name)} ${str(k[0])} ${v.proof})` };
+        unlinkedOnly(e, 'an assignment to a field of a record field');
+        return { model: `SM.step fun (s : State) => (${v.model}).map fun ${x} => { s with «this» := { s.«this» with ${q(fl.name)} := { s.«this».${q(fl.name)} with ${q(k[0])} := ${x} } } }`, proof: '_' };
       }
       if (ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.EqualsToken && thisField(e.left)) {
         const fl = thisField(e.left)!;
@@ -1975,15 +2015,17 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
           const o = obj(e.right, scs, fl.ty);
           if (o.weak) fail(e.right, 'a field is assigned a fresh object');
           const x = nm();
-          return { model: `SM.step fun (s : State) => (${o.model}).map fun ${x} => ${set(x)}`, proof: `(eff_thisFieldObj ${S} ${str(fl.name)} ${o.proof})` };
+          unlinkedOnly(e, 'an assignment to an object field');
+          return { model: `SM.step fun (s : State) => (${o.model}).map fun ${x} => ${set(x)}`, proof: '_' };
         }
         if (hasEffects(e.right)) {
           const v = effStored(e.right, scs, fl.ty, false);
-          return { model: `SM.step fun (s : State) => (${v.model}).map fun p => ${set('p.1', 'p.2')}`, proof: `(eff_thisFieldE ${S} ${str(fl.name)} ${v.proof})` };
+          unlinkedOnly(e, 'an assignment of a value with effects to a field');
+          return { model: `SM.step fun (s : State) => (${v.model}).map fun p => ${set('p.1', 'p.2')}`, proof: '_' };
         }
         const v = stored(e.right, scs, fl.ty);
         const x = nm();
-        return { model: `SM.step fun (s : State) => (${v.model}).map fun ${x} => ${set(x)}`, proof: `(eff_thisField ${S} ${str(fl.name)} ${v.proof})` };
+        return { model: `SM.step fun (s : State) => (${v.model}).map fun ${x} => ${set(x)}`, proof: `(this_${fl.name}_W (scs := ${scsLit(scs)}) hrecv (by rw [hwr]; decide) ${v.proof})` };
       }
       if (ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && e.expression.name.text === 'push' && ts.isIdentifier(e.expression.expression)) {
         const sl = find(scs, e.expression.expression);
@@ -2395,7 +2437,9 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     const effParams = params.filter((sl, i) => info.writes[i]);
     /** A method's link is over its class's environment; constructors and getters have models only. */
     const isMethod = !!cls && (ts.isMethodDeclaration(f) || ts.isGetAccessorDeclaration(f));
-    const linkedUnit = !cls || isMethod;
+    /** A constructor with a link: of a class whose only field the constructor assigns a new array. */
+    const ctorField = cls && ts.isConstructorDeclaration(f) ? newArrayField(cls) : undefined;
+    const linkedUnit = !unlinkedUnits.has(name);
     const cLocs = cls ? classLocRaw(cls).map(q) : [];
     const cEnv = cls ? q(cls.name + '_Env') : '';
     const argObjs = params.filter(sl => isObj(sl.v.ty) && sl.v.name !== 'this');
@@ -2461,6 +2505,8 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     if (cls && vars.has('this')) lines.push(`\n@[simp] theorem val_this (s : State) : Vars.val s .«this» = .inst (${q(cls.name + '_inst')} s.«this») := rfl`);
     // The array fields of the receiver, as the body reads and writes them.
     if (cls && vars.has('this')) cls.fields.forEach((fl, i) => {
+      const setF = `(fun (s : State) a => { s with «this» := { s.«this» with ${q(fl.name)} := a } })`;
+      if (fl.ty.k === 'int' || fl.ty.k === 'num' || fl.ty.k === 'bool' || fl.ty.k === 'str') lines.push(`\ntheorem this_${fl.name}_W {Δ : Fn Var} {scs : List (Scope Var)} {ρ : Type} (h : RecvAt Δ .«this») (hwr : .«this» ∈ Δ.writable)\n    {e : Expr} {f : State → Option ${leanType(fl.ty)}} (he : SimPure Δ scs e f) :\n    SimEff (ρ := ρ) Δ scs (.assign none (.member .this ${str(fl.name)}) e) (SM.step fun (s : State) => (f s).map (${setF} s)) :=\n  eff_thisScalar h hwr (fun (s : State) => ${q(cls.name + '_inst')} s.«this») (fun _ => rfl) ${i} ${str(fl.name)} (fun (s : State) => s.«this».${q(fl.name)}) (fun _ => rfl) ${setF} (fun _ _ => rfl) (fun s a y hy => by cases y <;> first | rfl | exact absurd rfl hy) (fun s y rs h => by cases y <;> cases h) he`);
       if (fl.ty.k === 'int' || fl.ty.k === 'num' || fl.ty.k === 'bool' || fl.ty.k === 'str') lines.push(`\ntheorem this_${fl.name}_P {Δ : Fn Var} {scs : List (Scope Var)} (h : RecvAt Δ .«this») :\n    SimPure Δ scs (.member .this ${str(fl.name)}) (fun (s : State) => some s.«this».${q(fl.name)}) :=\n  pure_thisScalar h (fun (s : State) => ${q(cls.name + '_inst')} s.«this») (fun _ => rfl) ${i} ${str(fl.name)} (fun (s : State) => s.«this».${q(fl.name)}) (fun _ => rfl)`);
       if (fl.ty.k !== 'arr') return;
       const fields = `(fun (s : State) => ${q(cls.name + '_inst')} s.«this») (fun _ => rfl) ${i} ${str(fl.name)} (fun (s : State) => s.«this».${q(fl.name)}) (fun _ => rfl)`;
@@ -2496,13 +2542,20 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       distinctPairs.push([arrParams[a], arrParams[b], h]);
     }
     specHypNames.push(...distinctPairs.map(p => p[2]));
-    if (isMethod) lines.push(`\n/-- A call of \`${name}\` on an instance at \`thisL\`, from a world with the class's environment, does what the model's
+    if (isMethod && linkedUnit) lines.push(`\n/-- A call of \`${name}\` on an instance at \`thisL\`, from a world with the class's environment, does what the model's
 outcome \`r\` says: it returns the encoding of the result${effParams.length ? ` and leaves the final contents of ${effParams.map(sl => `\`${sl.v.name}\``).join(', ')}` : ''}. -/
 def Spec (realm : JS.State) (menv : EnvLoc) ${cLocs.map(l => `(${l} : Loc)`).join(' ')} ${pBinders} (r : ${outType}) : Prop :=
   ∀ (s : JS.State) («thisL» : Loc), World s → World realm → Extends realm s → ${cEnv} s menv realm ${cLocs.join(' ')} →
     InstAt s realm «thisL» ${q(cls!.name + '_proto')} (${q(cls!.name + '_inst')} «this») → ${[...specHyps, ''].join(' → ')}Total (callFunction · (.object ${q(name + '_fn')}) (.object «thisL») [${args.join(', ')}])
       (CallPost s realm ${ownedList} ${retPred}) s`);
-    if (!cls) lines.push(`\n/-- A call of \`${name}\`, from a world with the module's environment, does what the model's
+    const ctorLocs = cls ? [q(cls.name + '_ctor'), q(cls.name + '_proto'), q(cls.name + '_cenv')] : [];
+    if (ctorField) lines.push(`\n/-- \`new ${cls!.name}()\`, from a world that extends the realm with the class's constructor, returns a new instance whose fields are the model's \`r\`. -/
+def Spec (realm : JS.State) ${ctorLocs.map(l => `(${l} : Loc)`).join(' ')} (r : ${q(cls!.name)}) : Prop :=
+  ∀ (s : JS.State), World s → Extends realm s →
+    CtorAt realm ${ctorLocs[0]} ${ctorLocs[1]} (plainFields [.string ${jsString(ctorField.name)}]) (.function ${q(name)}.fn) ${ctorLocs[2]} →
+    Total (construct · (.object ${ctorLocs[0]}) [] (.object ${ctorLocs[0]}))
+      ⟨fun v st' => ∃ l, v = .object l ∧ InstAt st' realm l ${ctorLocs[1]} (${q(cls!.name + '_inst')} r) ∧ World st' ∧ Extends s st', fun _ _ => False⟩ s`);
+    if (!cls && linkedUnit) lines.push(`\n/-- A call of \`${name}\`, from a world with the module's environment, does what the model's
 outcome \`r\` says: it returns the encoding of the result${effParams.length ? ` and leaves the final contents of ${effParams.map(sl => `\`${sl.v.name}\``).join(', ')}` : ''}. -/
 def Spec (realm : JS.State) (menv : EnvLoc) ${locs} ${pBinders} (r : ${outType}) : Prop :=
   ∀ (s : JS.State) ${arrParams.map(sl => `(${q(sl.v.name + 'L')} : Loc)`).join(' ')}, World s → World realm → Extends realm s → ${env} s menv realm ${locArgs} →
@@ -2517,12 +2570,12 @@ def Spec (realm : JS.State) (menv : EnvLoc) ${locs} ${pBinders} (r : ${outType})
     for (const [text, def] of scopeDefs) lines.push(`\nabbrev ${def} : List (Scope Var) := ${text}`);
     const recHyp = recursive ? scc.map(g => `\n    {${q('rec_' + g)} : ${infos.get(g)!.params.map(p => leanType(p.ty)).join(' → ')} → Option (${infos.get(g)!.outType})} (${q('hrec_' + g)} : ∀ ${infos.get(g)!.params.map(p => `(${q(p.name)} : ${leanType(p.ty)})`).join(' ')} (r : ${infos.get(g)!.outType}), ${q('rec_' + g)} ${infos.get(g)!.params.map(p => q(p.name)).join(' ')} = some r → ${q(g)}.Spec Δ.realm Δ.menv ${locArgs} ${infos.get(g)!.params.map(p => q(p.name)).join(' ')} r)`).join('') : '';
     const recApp = recursive ? ' ' + scc.map(g => q('rec_' + g)).join(' ') : '';
-    if (isMethod) lines.push(`\nset_option maxHeartbeats 4000000 in\nset_option maxRecDepth 100000 in\ntheorem body_sim (Δ : Fn Var) ${cLocs.map(l => `{${l} : Loc}`).join(' ')} (henv : ${cEnv} Δ.s₀ Δ.menv Δ.realm ${cLocs.join(' ')})
+    if (isMethod && linkedUnit) lines.push(`\nset_option maxHeartbeats 4000000 in\nset_option maxRecDepth 100000 in\ntheorem body_sim (Δ : Fn Var) ${cLocs.map(l => `{${l} : Loc}`).join(' ')} (henv : ${cEnv} Δ.s₀ Δ.menv Δ.realm ${cLocs.join(' ')})
     (hrecv : RecvAt Δ .«this») (hprotos : Δ.protos = [(.«this», ${q(cls!.name + '_proto')})])
     (hwr : Δ.writable = [${writable.map(varLit).join(', ')}]) (hpins : Δ.pins.map Prod.fst = [${arrParams.map(sl => varLit(sl.v)).join(', ')}])${recHyp} :
     Sims (σ := State) Δ ${fnScs} stmts (body${recApp}) ${afterScs}
       (FnA (ν := Var) ${scopeLit(params)}) :=\n${indent(body.proof)}`);
-    if (!cls) lines.push(`\nset_option maxHeartbeats 4000000 in\nset_option maxRecDepth 100000 in\ntheorem body_sim (Δ : Fn Var) ${locsImplicit} (henv : ${env} Δ.s₀ Δ.menv Δ.realm ${locArgs})
+    if (!cls && linkedUnit) lines.push(`\nset_option maxHeartbeats 4000000 in\nset_option maxRecDepth 100000 in\ntheorem body_sim (Δ : Fn Var) ${locsImplicit} (henv : ${env} Δ.s₀ Δ.menv Δ.realm ${locArgs})
     (hown : ∀ l' ∈ Δ.owned, ∀ o, Δ.s₀.obj? l' = some o → ∀ c, o.kind ≠ .closure c)
     (hwr : Δ.writable = [${writable.map(varLit).join(', ')}]) (hpins : Δ.pins.map Prod.fst = [${arrParams.map(sl => varLit(sl.v)).join(', ')}])${recHyp} :
     Sims (σ := State) Δ ${fnScs} stmts (body${recApp}) ${afterScs}
@@ -2620,8 +2673,14 @@ refine link_method (σ := ${q(name)}.State) (ρ := ${q(name)}.R) (L := (fun (v :
   cases hout
   exact ${exitM.replace('hr hpre', 'hr (by decide)')} ⟨rfl, trivial⟩` : `
   cases hout`}`;
-    const specArgs = isMethod ? `${q(name)}.Spec realm menv ${cLocs.join(' ')} ${pNames} r` : `${q(name)}.Spec realm menv ${locArgs} ${pNames} r`;
-    const linkLocs = isMethod ? cLocs.map(l => `{${l} : Loc}`).join(' ') : locsImplicit;
+    const ctorProof = ctorField ? `intro s hw hx hctor
+have hr : r = ⟨#[]⟩ := by
+  have h : ${q(name)} = some ⟨#[]⟩ := by unfold ${q(name)}; rfl
+  rw [h] at hm; exact (Option.some.inj hm).symm
+subst hr
+simpa [${q(cls!.name + '_inst')}] using construct_newArray (key := ${str(ctorField.name)}) hw hx hctor (by rw [${q(name)}.fn_eq]; rfl)` : '';
+    const specArgs = isMethod ? `${q(name)}.Spec realm menv ${cLocs.join(' ')} ${pNames} r` : ctorField ? `${q(name)}.Spec realm ${ctorLocs.join(' ')} r` : `${q(name)}.Spec realm menv ${locArgs} ${pNames} r`;
+    const linkLocs = isMethod ? cLocs.map(l => `{${l} : Loc}`).join(' ') : ctorField ? ctorLocs.map(l => `{${l} : Loc}`).join(' ') : locsImplicit;
 
     // The contract layer.
     const fc = contractOf(f);
@@ -2705,7 +2764,7 @@ refine link_method (σ := ${q(name)}.State) (ρ := ${q(name)}.R) (L := (fun (v :
     } };
     return {
       f, name, info, decls: at(f, declsA.join('\n')), declsB: at(f, lines.join('\n')), measure: recursive ? `${q(name)}.measure ${pNames}` : '',
-      pBinders, pNames, recArgs, proof: isMethod ? methodProof : proof, specArgs, model, contractInfo, specEq, linked: linkedUnit, linkLocs,
+      pBinders, pNames, recArgs, proof: isMethod ? methodProof : ctorField ? ctorProof : proof, specArgs, model, contractInfo, specEq, linked: linkedUnit, linkLocs,
     } as Part & { model: string };
   }
 

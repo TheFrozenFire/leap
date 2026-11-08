@@ -542,4 +542,165 @@ theorem «MinHeap.extract».«MinHeap.sinkDown_1».requires := by
   obtain ⟨hH, hN⟩ := (inv_iff this).1 invariant
   obtain ⟨g1, g2⟩ := popRoot_reqs this.heap h0 hH
   exact ⟨by simp only [popRoot_size]; omega, g1, g2, of_noNaNs _ (popRoot_noNaNs h0 hN)⟩
+/-! ## The deep heap
+
+The links of the methods (`MinHeap.insert_link`, `MinHeap.extract_link`) and of the constructor
+(`MinHeap.constructor_link`) carry the contracts to the deep semantics: an `extract` from an
+instance in the heap order returns a smallest element (`extract_min`), and inserting 0, 0 and 1
+into a new heap and extracting three times returns 0, 0 and 1 (`insert_extract_001`).
+-/
+
+section deep
+
+open JS JS.Logic JS.Shallow
+
+/-- The element an `extract` returns, from the multiset `xs` it held: an element of `xs` that no
+element left is less than, the elements left being the others. -/
+theorem min_of_perm {rest : Array JS.Number} {m : JS.Number} {xs : List JS.Number}
+    (hp : (rest ++ #[m]).toList.Perm xs) (hmin : ∀ i : Nat, i < rest.size → JS.Number.lessThan rest[i]! m = some false) :
+    m ∈ xs ∧ rest.toList.Perm (xs.erase m) ∧ ∀ x ∈ rest.toList, JS.Number.lessThan x m = some false := by
+  have hp' : (m :: rest.toList).Perm xs := (List.perm_append_comm.trans (by simpa using hp))
+  have hm : m ∈ xs := hp'.subset (List.mem_cons_self ..)
+  refine ⟨hm, ?_, fun x hx => ?_⟩
+  · exact (hp'.trans (List.perm_cons_erase hm)).cons_inv
+  · obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hx
+    have := hmin i (by simpa using hi)
+    simpa [Array.getElem!_eq_getD, Array.getD, hi] using this
+
+theorem lessThan_zero_one : JS.Number.lessThan (JS.Number.ofInt 0) (JS.Number.ofInt 1) = some true := by
+  rw [JS.Number.lessThan_ofInt 0 1 (by decide) (by decide)]; rfl
+
+/-- The smallest of a multiset of zeros and ones, as `extract` returns it: a zero if there is one. -/
+theorem min_zero_one {rest : Array JS.Number} {m : JS.Number} {xs : List JS.Number}
+    (hp : (rest ++ #[m]).toList.Perm xs) (hmin : ∀ i : Nat, i < rest.size → JS.Number.lessThan rest[i]! m = some false)
+    (hxs : ∀ x ∈ xs, x = JS.Number.ofInt 0 ∨ x = JS.Number.ofInt 1) (h0 : JS.Number.ofInt 0 ∈ xs) :
+    m = JS.Number.ofInt 0 ∧ rest.toList.Perm (xs.erase (JS.Number.ofInt 0)) := by
+  obtain ⟨hm, hr, hlt⟩ := min_of_perm hp hmin
+  rcases hxs m hm with rfl | rfl
+  · exact ⟨rfl, hr⟩
+  · exfalso
+    have hz : JS.Number.ofInt 0 ∈ rest.toList := by
+      refine hr.symm.subset ?_
+      exact (List.mem_erase_of_ne (fun e => by
+        have := lessThan_zero_one; rw [e] at this
+        rw [JS.Number.lessThan_ofInt 1 1 (by decide) (by decide)] at this; simp at this)).2 h0
+    have := hlt _ hz
+    rw [lessThan_zero_one] at this; cases this
+
+variable {realm : State} {cenv : EnvLoc}
+  {P f₁ f₂ f₃ f₄ f₅ f₆ f₇ f₈ f₉ f₁₀ f₁₁ f₁₂ mo : Loc}
+
+/-- A deep `extract` from an instance of `MinHeap` in the heap order with an element returns a
+smallest element: the instance it leaves holds the other elements, none of them less than the
+returned one, still in the heap order. -/
+theorem extract_min {s : State} {l : Loc} {h : MinHeap} (hw : World s) (hrw : World realm)
+    (hx : Extends realm s) (henv : «MinHeap_Env» s cenv realm P f₁ f₂ f₃ f₄ f₅ f₆ f₇ f₈ f₉ f₁₀ f₁₁ f₁₂ mo)
+    (hinst : InstAt s realm l P («MinHeap_inst» h)) (hinv : «MinHeap».Inv h) (hn : h.heap.size ≤ 4294967295)
+    (h0 : 0 < h.heap.size) :
+    ∃ m h', (h'.heap ++ #[m]).toList.Perm h.heap.toList ∧ (∀ x ∈ h'.heap.toList, JS.Number.lessThan x m = some false) ∧
+      «MinHeap».Inv h' ∧
+      Total (callFunction · (.object f₅) (.object l) [])
+        (CallPost s realm [(l, .inst («MinHeap_inst» h'))] fun v _ => v = .number m ∧ True) s := by
+  obtain ⟨r, hr, hp, hm, hi⟩ := «MinHeap.extract_spec» h hn h0 hinv
+  exact ⟨r.1, r.2, hp, (min_of_perm hp hm).2.2, hi, «MinHeap.extract_link» hr s l hw hrw hx henv hinst⟩
+
+/-- A call of the deep `insert` of a value that is not NaN into an instance in the heap order with
+room for it: the instance holds the model's new contents, in the heap order. -/
+theorem insert_step {s : State} {l : Loc} {h : MinHeap} {x : JS.Number} {Q : Post Value}
+    (hw : World s) (hrw : World realm) (hx : Extends realm s)
+    (henv : «MinHeap_Env» s cenv realm P f₁ f₂ f₃ f₄ f₅ f₆ f₇ f₈ f₉ f₁₀ f₁₁ f₁₂ mo) (hcenv : cenv < s.envs.size)
+    (hinst : InstAt s realm l P («MinHeap_inst» h)) (hinv : «MinHeap».Inv h) (hn : h.heap.size < 4294967295)
+    (hnan : x.isNaN = false)
+    (hq : ∀ (st : State) (h' : MinHeap), World st → Extends realm st →
+      «MinHeap_Env» st cenv realm P f₁ f₂ f₃ f₄ f₅ f₆ f₇ f₈ f₉ f₁₀ f₁₁ f₁₂ mo → cenv < st.envs.size →
+      InstAt st realm l P («MinHeap_inst» h') → h'.heap.toList.Perm (h.heap ++ #[x]).toList → «MinHeap».Inv h' →
+      Q.ok .undefined st) :
+    Total (callFunction · (.object f₄) (.object l) [.number x]) Q s := by
+  obtain ⟨r, hr, hp, hi⟩ := «MinHeap.insert_spec» h x (by omega) ⟨hn, by simp [hnan]⟩ hinv
+  refine Total.mono («MinHeap.insert_link» hr s l hw hrw hx henv hinst) (fun v st hpost => ?_) (fun _ _ h => h)
+  obtain ⟨hinst', ⟨hv, -⟩, hw', hx', hk⟩ := hinst.ofCallPost hpost
+  subst hv
+  exact hq st r.2 hw' hx' (henv.keepsBut hk hcenv) (Nat.lt_of_lt_of_le hcenv hk.envs_size) hinst' hp hi
+
+/-- A call of the deep `extract` from an instance in the heap order holding the multiset `xs`,
+whose smallest element `x` the caller knows: it returns `x` and the instance holds the others, in
+the heap order. -/
+theorem extract_step {s : State} {l : Loc} {h : MinHeap} {xs : List JS.Number} {x : JS.Number} {Q : Post Value}
+    (hw : World s) (hrw : World realm) (hx : Extends realm s)
+    (henv : «MinHeap_Env» s cenv realm P f₁ f₂ f₃ f₄ f₅ f₆ f₇ f₈ f₉ f₁₀ f₁₁ f₁₂ mo) (hcenv : cenv < s.envs.size)
+    (hinst : InstAt s realm l P («MinHeap_inst» h)) (hinv : «MinHeap».Inv h) (hh : h.heap.toList.Perm xs)
+    (hn : xs.length < 4294967295) (hne : xs ≠ [])
+    (hmin : ∀ (rest : Array JS.Number) (m : JS.Number), (rest ++ #[m]).toList.Perm xs →
+      (∀ i : Nat, i < rest.size → JS.Number.lessThan rest[i]! m = some false) → m = x)
+    (hq : ∀ (st : State) (h' : MinHeap), World st → Extends realm st →
+      «MinHeap_Env» st cenv realm P f₁ f₂ f₃ f₄ f₅ f₆ f₇ f₈ f₉ f₁₀ f₁₁ f₁₂ mo → cenv < st.envs.size →
+      InstAt st realm l P («MinHeap_inst» h') → h'.heap.toList.Perm (xs.erase x) → «MinHeap».Inv h' →
+      Q.ok (.number x) st) :
+    Total (callFunction · (.object f₅) (.object l) []) Q s := by
+  have hsize : h.heap.size = xs.length := by simpa using hh.length_eq
+  have hpos : 0 < h.heap.size := by rw [hsize]; exact List.length_pos_iff.2 hne
+  obtain ⟨r, hr, hp, hm, hi⟩ := «MinHeap.extract_spec» h (by omega) hpos hinv
+  have hp2 : (r.2.heap ++ #[r.1]).toList.Perm xs := hp.trans hh
+  have hrx : r.1 = x := hmin _ _ hp2 hm
+  have hrest := (min_of_perm hp2 hm).2.1
+  rw [hrx] at hrest
+  refine Total.mono («MinHeap.extract_link» hr s l hw hrw hx henv hinst) (fun v st hpost => ?_) (fun _ _ h => h)
+  obtain ⟨hinst', ⟨hv, -⟩, hw', hx', hk⟩ := hinst.ofCallPost hpost
+  rw [show v = .number x by rw [hv, hrx]; rfl]
+  exact hq st r.2 hw' hx' (henv.keepsBut hk hcenv) (Nat.lt_of_lt_of_le hcenv hk.envs_size) hinst' hrest hi
+
+/-- Inserting 0, 0 and 1 into a new deep `MinHeap` and extracting three times returns 0, 0 and 1:
+from a world that extends the realm with the class's constructor and environment, each call
+completes, the extractions with these values. -/
+theorem insert_extract_001 {s : State} {F : Loc} (hw : World s) (hrw : World realm) (hx : Extends realm s)
+    (hctor : CtorAt realm F P (plainFields [.string (JS.JSString.ofString "heap")]) (.function «MinHeap.constructor».fn) cenv)
+    (henv : «MinHeap_Env» s cenv realm P f₁ f₂ f₃ f₄ f₅ f₆ f₇ f₈ f₉ f₁₀ f₁₁ f₁₂ mo) (hcenv : cenv < s.envs.size) :
+    Total (construct · (.object F) [] (.object F)) ⟨fun v s₁ => ∃ l, v = .object l ∧
+      Total (callFunction · (.object f₄) (.object l) [.number (JS.Number.ofInt 0)]) ⟨fun _ s₂ =>
+      Total (callFunction · (.object f₄) (.object l) [.number (JS.Number.ofInt 0)]) ⟨fun _ s₃ =>
+      Total (callFunction · (.object f₄) (.object l) [.number (JS.Number.ofInt 1)]) ⟨fun _ s₄ =>
+      Total (callFunction · (.object f₅) (.object l) []) ⟨fun v₁ s₅ => v₁ = .number (JS.Number.ofInt 0) ∧
+      Total (callFunction · (.object f₅) (.object l) []) ⟨fun v₂ s₆ => v₂ = .number (JS.Number.ofInt 0) ∧
+      Total (callFunction · (.object f₅) (.object l) []) ⟨fun v₃ _ => v₃ = .number (JS.Number.ofInt 1),
+        fun _ _ => False⟩ s₆, fun _ _ => False⟩ s₅, fun _ _ => False⟩ s₄, fun _ _ => False⟩ s₃,
+        fun _ _ => False⟩ s₂, fun _ _ => False⟩ s₁, fun _ _ => False⟩ s := by
+  have hm0 : «MinHeap.constructor» = some ⟨#[]⟩ := by unfold «MinHeap.constructor»; rfl
+  have hinv0 : «MinHeap».Inv ⟨#[]⟩ := by
+    obtain ⟨r, hr, hi⟩ := «MinHeap.constructor_spec»
+    rw [hm0] at hr; cases hr; exact hi
+  have hz : (JS.Number.ofInt 0).isNaN = false := JS.Number.isNaN_ofInt 0
+  have ho : (JS.Number.ofInt 1).isNaN = false := JS.Number.isNaN_ofInt 1
+  have h01 : ∀ (xs : List JS.Number), (∀ x ∈ xs, x = JS.Number.ofInt 0 ∨ x = JS.Number.ofInt 1) →
+      JS.Number.ofInt 0 ∈ xs → ∀ (rest : Array JS.Number) (m : JS.Number), (rest ++ #[m]).toList.Perm xs →
+      (∀ i : Nat, i < rest.size → JS.Number.lessThan rest[i]! m = some false) → m = JS.Number.ofInt 0 :=
+    fun xs hxs h0 rest m hp hm => (min_zero_one hp hm hxs h0).1
+  refine Total.mono («MinHeap.constructor_link» hm0 s hw hx hctor) (fun v s₁ ⟨l, hv, hinst₁, hw₁, hx₁⟩ => ⟨l, hv, ?_⟩)
+    (fun _ _ h => h)
+  have henv₁ := henv.keepsBut (KeepsBut.of_extends (owned := []) hx₁) hcenv
+  refine insert_step hw₁ hrw (hx.trans hx₁) henv₁ (Nat.lt_of_lt_of_le hcenv hx₁.envs_size) hinst₁ hinv0 (by decide) hz
+    fun s₂ h₂ hw₂ hx₂ henv₂ hcenv₂ hinst₂ hp₂ hi₂ => ?_
+  have hp₂' : h₂.heap.toList.Perm [JS.Number.ofInt 0] := by simpa using hp₂
+  have hn₂ : h₂.heap.size = 1 := by simpa using hp₂'.length_eq
+  refine insert_step hw₂ hrw hx₂ henv₂ hcenv₂ hinst₂ hi₂ (by omega) hz
+    fun s₃ h₃ hw₃ hx₃ henv₃ hcenv₃ hinst₃ hp₃ hi₃ => ?_
+  have hp₃' : h₃.heap.toList.Perm [JS.Number.ofInt 0, JS.Number.ofInt 0] := by
+    have := hp₃.trans (by simpa using hp₂'.append_right [JS.Number.ofInt 0])
+    simpa using this
+  have hn₃ : h₃.heap.size = 2 := by simpa using hp₃'.length_eq
+  refine insert_step hw₃ hrw hx₃ henv₃ hcenv₃ hinst₃ hi₃ (by omega) ho
+    fun s₄ h₄ hw₄ hx₄ henv₄ hcenv₄ hinst₄ hp₄ hi₄ => ?_
+  have hp₄' : h₄.heap.toList.Perm [JS.Number.ofInt 0, JS.Number.ofInt 0, JS.Number.ofInt 1] := by
+    have := hp₄.trans (by simpa using hp₃'.append_right [JS.Number.ofInt 1])
+    simpa using this
+  refine extract_step hw₄ hrw hx₄ henv₄ hcenv₄ hinst₄ hi₄ hp₄' (by decide) (by simp)
+    (h01 _ (by simp) (by simp)) fun s₅ h₅ hw₅ hx₅ henv₅ hcenv₅ hinst₅ hp₅ hi₅ => ⟨rfl, ?_⟩
+  have hp₅' : h₅.heap.toList.Perm [JS.Number.ofInt 0, JS.Number.ofInt 1] := by simpa using hp₅
+  refine extract_step hw₅ hrw hx₅ henv₅ hcenv₅ hinst₅ hi₅ hp₅' (by decide) (by simp)
+    (h01 _ (by simp) (by simp)) fun s₆ h₆ hw₆ hx₆ henv₆ hcenv₆ hinst₆ hp₆ hi₆ => ⟨rfl, ?_⟩
+  have hp₆' : h₆.heap.toList.Perm [JS.Number.ofInt 1] := by simpa using hp₆
+  exact extract_step hw₆ hrw hx₆ henv₆ hcenv₆ hinst₆ hi₆ hp₆' (by decide) (by simp)
+    (fun rest m hp hm => by simpa using (min_of_perm hp hm).1) fun _ _ _ _ _ _ _ _ _ => rfl
+
+end deep
+
 end TheAlgorithms
