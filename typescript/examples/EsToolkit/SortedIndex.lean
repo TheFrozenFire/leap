@@ -7,8 +7,8 @@ verify_ts "../estoolkit/sortedIndex.ts"
 open JS.Shallow JS.Verify.Lib
 
 theorem sortedIndex.loop_1.preserved := by
-  have hsorted : Sorted array := sorted_bang_iff.mp (by simpa only [and_imp] using requires_3)
-  have hnan : NoNaN array := noNaN_bang_iff.mp requires_2.2
+  have hsorted : Sorted array := sorted_contract_iff.mp (by exact requires_3)
+  have hnan : NoNaN array := noNaN_contract_iff.mp requires_2.2
   have ht : value.isNaN = false := by simpa using requires_2.1
   simp only [SM.LoopStep, sortedIndex.loop_1.cond, sortedIndex.loop_1.body,
     sortedIndex.loop_1.measure, sortedIndex.loop_1.frame, sortedIndex.loop_1.invariant] at *
@@ -16,10 +16,10 @@ theorem sortedIndex.loop_1.preserved := by
   · have hmid : ((s.low + s.high) / 2).toNat < s.array.size := by omega
     refine ⟨⟨⟨by omega, by omega, by omega, by omega⟩,
       ⟨⟨by omega, by omega⟩, by omega⟩, ?_, ?_⟩, by omega⟩
-    · intro k hk hkm
+    · intro k ⟨hk, hkm⟩
       have hle := sorted_le hsorted hnan hk hmid (show k ≤ ((s.low + s.high) / 2).toNat by omega)
       have hlt : JS.Number.lessThan s.array[((s.low + s.high) / 2).toNat] s.value = some true := by assumption
-      simpa only [getElem!_pos s.array k hk] using JS.Number.lessThan_of_le_of_lt hle hlt
+      exact JS.Number.lessThan_of_le_of_lt hle hlt
     · assumption
   · have hmid : ((s.low + s.high) / 2).toNat < s.array.size := by omega
     have hmnan := noNaN_getElem hnan hmid
@@ -28,8 +28,8 @@ theorem sortedIndex.loop_1.preserved := by
       le_of_not_lt hmnan ht (by change (JS.Number.lessThan _ _ == some true) = false; exact beq_eq_false_iff_ne.mpr hnot)
     refine ⟨⟨⟨by omega, by omega, by omega⟩, ⟨⟨by omega, by omega⟩, by omega⟩, ?_, ?_⟩, by omega⟩
     · assumption
-    · intro k hk hmk
+    · intro k ⟨hk, hmk⟩
       have hright := sorted_le hsorted hnan hmid hk (show ((s.low + s.high) / 2).toNat ≤ k by omega)
-      simpa only [getElem!_pos s.array k hk] using JS.Verify.Lib.le_trans hle hright
+      exact JS.Verify.Lib.le_trans hle hright
 
 end EsToolkit

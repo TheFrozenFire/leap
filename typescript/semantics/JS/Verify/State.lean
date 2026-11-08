@@ -7,6 +7,10 @@ register_simp_attr ts_model
 register_simp_attr ts_measure
 
 namespace JS.Contract
+
+/-- A contract tag's index, retained for stable names during symbolic execution. -/
+@[simp, ts_simp] abbrev Tag (_index : Nat) (fact : Prop) : Prop := fact
+
 open Lean Elab
 
 register_option ts.traceObligations : Bool := {
