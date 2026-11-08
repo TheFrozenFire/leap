@@ -56,6 +56,7 @@ import Proof.Inductive.ConstructorArityBound
 import Proof.Inductive.ConstructorCheckingFrame
 import Proof.Inductive.ConstructorExtraction
 import Proof.Inductive.ConstructorFieldArity
+import Proof.Inductive.ConstructorFieldBounds
 import Proof.Inductive.ConstructorGenerationTransport
 import Proof.Inductive.ConstructorOrder
 import Proof.Inductive.ConstructorPackageMetadata
