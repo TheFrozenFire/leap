@@ -459,7 +459,7 @@ theorem Inv.extend {W G Δ names} {en : nbe.Engine} {env env' : nbe.EnvId} {a : 
     rw [List.getElem?_eq_getElem (by simp; omega)]; rfl
   refine ⟨G', ⟨?_, h.current, h.scope, ?_, ⟨hok, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, h.store.spines, h.store.universes, h.store.strings,
       ⟨h.store.bounds.vals, hbound, h.store.bounds.spines, h.store.bounds.lists⟩⟩, ?_, ?_, ?_,
-      h.prefixes.transfer hx rfl rfl, h.termStore⟩,
+      h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl⟩,
     ⟨fun _ _ h => h, fun _ _ _ h => h, fun _ _ _ => rfl,
       fun e x he => hGe e (by rw [he]; rfl), fun _ _ _ => rfl⟩,
     rfl, rfl, rfl, hret' Δ hJ, hret'⟩
@@ -649,6 +649,7 @@ theorem Inv.setDom {W G Δ names} {en : nbe.Engine} {v : nbe.V} {i : Std.Usize} 
     exact h.termScopes.localHeads w lid sp hw huw⟩
   prefixes := h.prefixes.transfer (StoreExtends.memo (Rd.ofEngine names en) i slot hs dom) rfl rfl
   termStore := h.termStore
+  termRoots := h.termRoots.congr rfl (funext fun w => slotVal_setDom (Rd.ofEngine names en) i slot hs dom w) rfl rfl
 
 /-- The parts of a usable closure are usable: its environment, and the frame's
 local context for a term with a local. -/

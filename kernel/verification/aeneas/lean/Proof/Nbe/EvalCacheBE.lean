@@ -180,6 +180,7 @@ theorem Inv.setEval {W G Δ names self env e key v t σ a}
   termScopes := ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩
   cache := h.cache.setEval hi hk hσ ha hsc hu hev
   termStore := h.termStore
+  termRoots := h.termRoots.congr rfl rfl rfl rfl
   prefixes := h.prefixes.setEval hi hk hσ ha hp
 
 end Kernel.Proof.Nbe

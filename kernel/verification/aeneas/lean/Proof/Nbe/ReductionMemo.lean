@@ -169,5 +169,6 @@ theorem Inv.setRed {W G Δ names} {en : nbe.Engine} {v : nbe.V} {i : Std.Usize} 
     exact h.termScopes.localHeads w lid sp hw huw⟩
   prefixes := h.prefixes.transfer (StoreExtends.redMemo (Rd.ofEngine names en) i slot hs red) rfl rfl
   termStore := h.termStore
+  termRoots := h.termRoots.congr rfl (funext fun w => slotVal_setRed (Rd.ofEngine names en) i slot hs red w) rfl rfl
 
 end Kernel.Proof.Nbe

@@ -5,6 +5,7 @@ import Proof.Nbe.PrefixCodeBE
 import Proof.Nbe.StringCodeBE
 import Proof.Nbe.Use
 import Proof.Nbe.TermStore
+import Proof.Nbe.TermRootDefs
 import Proof.Nbe.SpineMetadata
 import Proof.Nbe.RootEnv
 import Proof.Nbe.Readback
@@ -140,6 +141,8 @@ structure Inv (W : World) (G : Ghost) (Δ : Ctx) (names : verified_arena.Arena e
   termScopes : FrameTermScopes W G Δ (Rd.ofEngine names en)
   prefixes : StorePrefixInv W (Rd.ofEngine names en)
   termStore : TermViewWF W en
+  /-- Every stored closure, local definition and frame declaration references occupied source syntax. -/
+  termRoots : TermRoots W (Rd.ofEngine names en) Δ
 
 /-- A frame after a call: the same depth, scope and local context, with more locals. -/
 structure FrameGrows (Δ Δ' : Ctx) : Prop where

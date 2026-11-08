@@ -260,6 +260,7 @@ theorem Inv.setWhnf {W G Δ names} {en : nbe.Engine} {v : nbe.V} {i : Std.Usize}
     exact h.termScopes.localHeads w lid sp hw huw⟩
   prefixes := h.prefixes.transfer (StoreExtends.whnfMemo (Rd.ofEngine names en) i slot hs whnf) rfl rfl
   termStore := h.termStore
+  termRoots := h.termRoots.congr rfl (funext fun w => slotVal_setWhnf (Rd.ofEngine names en) i slot hs whnf w) rfl rfl
 
 
 /-- Weak-head reduction returns a derived reduct and records replayable memo evidence. -/

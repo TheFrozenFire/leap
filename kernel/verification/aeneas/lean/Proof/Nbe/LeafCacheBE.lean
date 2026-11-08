@@ -160,6 +160,7 @@ theorem Inv.setConst {W G Δ names self subst e key v t f a}
   termScopes := ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩
   cache := h.cache.setConst hi hk hf ha hsc hu hev
   termStore := h.termStore
+  termRoots := h.termRoots.congr rfl rfl rfl rfl
   prefixes := h.prefixes.transfer (StoreExtends.constTable (Rd.ofEngine names self) t) rfl rfl
 
 end Kernel.Proof.Nbe

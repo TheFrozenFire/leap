@@ -118,7 +118,8 @@ theorem Inv.push {W G Δ names} {self self' : nbe.Engine} {val : nbe.Val} {v : n
     (hterms : SlotTermScoped W Δ.termLocals.length val)
     (hstring : ∀ e, val = .Str e → ∃ s, W.node e = some (.Str s))
     (hlocal : ∀ lid sp, val = .Neutral (.Local lid) sp → o ≠ .independent ∧
-      ∃ info, self'.s.locals.val[lid.val]? = some info ∧ info.index.val < Δ.termLocals.length) :
+      ∃ info, self'.s.locals.val[lid.val]? = some info ∧ info.index.val < Δ.termLocals.length)
+    (hroot : SlotTermRoots W val) :
     Inv W (G.withVal v o) Δ names self' ∧
       GhostExtends G (G.withVal v o) (Rd.ofEngine names self) ∧
       StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names self') ∧
@@ -204,7 +205,26 @@ theorem Inv.push {W G Δ names} {self self' : nbe.Engine} {val : nbe.Val} {v : n
     · intro e node hn hp
       obtain ⟨σ, σ', hσ, hσ', hsub, hcell, hu⟩ := hc.pruned e node hn hp
       exact ⟨σ, σ', hσ.mono hx, hσ'.mono hx, hsub, hcell, hu⟩
-  refine ⟨⟨?_, h.current, h.scope, ?_, ?_, hcache, ?_, ?_, h.prefixes.transfer hx rfl rfl, h.termStore⟩,
+  have rootPreserved : TermRoots W
+      (Rd.ofEngine names { self with s := { self.s with vals := vals } }) Δ := by
+    apply h.termRoots.transfer
+    · intro w value raw
+      obtain ⟨slot, hs, he⟩ := Option.map_eq_some_iff.mp raw
+      by_cases hex : ((Rd.ofEngine names self).slotVal w).isSome
+      · obtain ⟨oldval, hv⟩ := Option.isSome_iff_exists.mp hex
+        obtain ⟨old, ho, hval⟩ := Option.map_eq_some_iff.mp hv
+        have hh := hold _ _ ho
+        rw [hs] at hh
+        cases hh
+        exact .inl (Option.map_eq_some_iff.mpr ⟨slot, ho, he⟩)
+      · obtain ⟨rfl, rfl⟩ := hnew w slot hs (by simpa using hex)
+        cases he
+        exact .inr hroot
+    · intro i info raw
+      exact .inl ⟨i, raw⟩
+    · intro i ty value raw
+      exact .inl ⟨i, raw⟩
+  refine ⟨⟨?_, h.current, h.scope, ?_, ?_, hcache, ?_, ?_, h.prefixes.transfer hx rfl rfl, h.termStore, rootPreserved⟩,
     ⟨fun _ _ hs => hs, fun _ _ _ hl => hl,
       fun w x hw => hgv w (by rw [hw]; rfl), fun _ _ _ => rfl, fun _ _ _ => rfl⟩, hx, ?_⟩
   · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_, h.frame.termLocals, h.frame.recorded⟩

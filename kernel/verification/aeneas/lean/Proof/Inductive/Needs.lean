@@ -145,9 +145,10 @@ theorem readback {names} (quote : ∀ W, QuoteCore W names) : Readback names := 
   exact ⟨W', G', Δ', wx, storage, hg, hf, hi, hs, wf ambient.assignment (fun _ _ => rfl) hw, expr,
     hexpr, hcode⟩
 
-/-- The native gate reads only stored declarations, so appending term nodes and term-universe levels keeps its verdicts. -/
+/-- The native gate's declarations already read from the source term store, as `WorldMatches.installer` ensures. Appending expression nodes and term-universe levels therefore preserves authorization. The unrestricted statement would forbid all authorization (`Native.nativeTermsFrame_iff_no_authorization`). -/
 def NativeTermsFrame : Prop :=
   ∀ (t t' : term.Terms) (e : env.Environment) n,
+    (∃ image, EnvironmentReads t e image) →
     arenaData t.scope.nodes <+: arenaData t'.scope.nodes → arenaData t.u.levels <+: arenaData t'.u.levels →
     native.authorized t' e n = ok true → native.authorized t e n = ok true
 

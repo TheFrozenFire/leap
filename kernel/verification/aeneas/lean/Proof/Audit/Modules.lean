@@ -12,6 +12,7 @@ import Proof.Inductive.AddInstallation
 import Proof.Inductive.AddInstallerInvariant
 import Proof.Inductive.AllocatedFieldCount
 import Proof.Inductive.AmbientLocals
+import Proof.Inductive.AppendTermInvariant
 import Proof.Inductive.ArgumentSlices
 import Proof.Inductive.Arity
 import Proof.Inductive.BinderInterval
@@ -620,6 +621,11 @@ import Proof.Native.SuccessfulLoading
 import Proof.Native.SupportCertificates
 import Proof.Native.SupportPlacement
 import Proof.Native.SupportSemantics
+import Proof.Native.TermsFrame
+import Proof.Native.TermsFrameKinds
+import Proof.Native.TermsFrameNames
+import Proof.Native.TermsFrameObstruction
+import Proof.Native.TermsFrameSyntax
 import Proof.Native.TraceReading
 import Proof.Native.UniverseSequence
 import Proof.Native.Versions
@@ -766,7 +772,18 @@ import Proof.Nbe.ProjectionSelectBT
 import Proof.Nbe.ProjectionSupportBT
 import Proof.Nbe.ProjectionTypeBT
 import Proof.Nbe.ProofIrrelevance
+import Proof.Nbe.QuoteBinder
+import Proof.Nbe.QuoteBinders
+import Proof.Nbe.QuoteComposition
+import Proof.Nbe.QuoteExportLevel
+import Proof.Nbe.QuoteGuard
+import Proof.Nbe.QuoteLeaves
+import Proof.Nbe.QuoteLoop
+import Proof.Nbe.QuoteNode
+import Proof.Nbe.QuoteNumeric
+import Proof.Nbe.QuoteSort
 import Proof.Nbe.QuoteSpec
+import Proof.Nbe.QuoteUnder
 import Proof.Nbe.Readback
 import Proof.Nbe.Reads
 import Proof.Nbe.Realize
@@ -851,6 +868,8 @@ import Proof.Nbe.TableBE
 import Proof.Nbe.TelescopeClosure
 import Proof.Nbe.TelescopeSignature
 import Proof.Nbe.TermGateBE
+import Proof.Nbe.TermRootDefs
+import Proof.Nbe.TermRoots
 import Proof.Nbe.TermScope
 import Proof.Nbe.TermStore
 import Proof.Nbe.TransportObstruction
@@ -1005,6 +1024,7 @@ import Proof.Terms.LevelEquiv
 import Proof.Terms.Memo
 import Proof.Terms.Metadata
 import Proof.Terms.NodeEq
+import Proof.Terms.NodePrefix
 import Proof.Terms.PackedMemo
 import Proof.Terms.PublicConstruction
 import Proof.Terms.PublicInvariants

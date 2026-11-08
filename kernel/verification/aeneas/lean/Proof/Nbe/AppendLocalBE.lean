@@ -144,13 +144,15 @@ theorem HandlesOK.appendLocals {W H R} (h : HandlesOK W H R) (locals : alloc.vec
 theorem Inv.appendLocals {W G Δ names self} (h : Inv W G Δ names self)
     (locals : alloc.vec.Vec nbe.LocalInfo)
     (hold : ∀ (i : Nat) info, self.s.locals.val[i]? = some info → locals.val[i]? = some info)
-    (hp : StorePrefixInv W ⟨names, { self.s with locals := locals }⟩) :
+    (hp : StorePrefixInv W ⟨names, { self.s with locals := locals }⟩)
+    (hr : ∀ (i : Nat) info, locals.val[i]? = some info →
+      ∀ e, info.value = some e → (W.node e).isSome) :
     Inv W G Δ names { self with s := { self.s with locals := locals } } := by
   have hx := StoreExtends.appendLocals (Rd.ofEngine names self) locals hold
   refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, h.store.spines, h.store.universes, h.store.strings, ⟨h.store.bounds.vals, h.store.bounds.envs, h.store.bounds.spines, h.store.bounds.lists⟩⟩, h.cache.appendLocals locals hold,
     h.handles.appendLocals locals hold, ⟨h.termScopes.declarations, h.termScopes.closures, fun v lid sp hv hu => by
       obtain ⟨info, hi, hb⟩ := h.termScopes.localHeads v lid sp hv hu
-      exact ⟨info, hold _ _ hi, hb⟩⟩, hp, h.termStore⟩
+      exact ⟨info, hold _ _ hi, hb⟩⟩, hp, h.termStore, ⟨h.termRoots.slots, hr, h.termRoots.declarations⟩⟩
   · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_,
       h.frame.termLocals, h.frame.recorded⟩
     · intro i l hl
