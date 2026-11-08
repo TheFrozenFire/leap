@@ -344,7 +344,7 @@ theorem pi_projRel {W : World} {Δ arg} (hwf : ReductionWF W)
     (hp : DerivesS W Δ (.project K₀ n i g) sp) (hb : DerivesS W Δ (.whnf f' K₀') sb)
     (hq : DerivesS W Δ (.project K₀' n i g') sq)
     (hA : DerivesS W Δ (.whnf g P) s) (hB : DerivesS W Δ (.whnf g' P') s') (hP : IsPi P) (hP' : IsPi P') :
-    PiCorrB W Δ arg P P' (nf + sa + sp + sb + sq + s + s') := by
+    PiJoinB W Δ arg P P' (nf + sa + sp + sb + sq + s + s') := by
   have hPn : ¬ P.IsNeutral := by cases P <;> simp_all [IsPi, CVal.IsNeutral]
   have hPn' : ¬ P'.IsNeutral := by cases P' <;> simp_all [IsPi, CVal.IsNeutral]
   obtain ⟨K, F, sK, spK, sqA, hK, hpK, hshape, hqA, hleA⟩ := proj_view ha hp hA hPn
@@ -385,7 +385,7 @@ theorem pi_projRelApp {W : World} {Δ arg} (hwf : ReductionWF W)
     (hx : Prov W Δ arg x x' nx) (hap : DerivesS W Δ (.apply g' x' r') sx)
     (hA : DerivesS W Δ (.whnf (.neutral h ((es ++ [.proj n i]) ++ [.app x])) P) s)
     (hB : DerivesS W Δ (.whnf r' P') s') (hP : IsPi P) (hP' : IsPi P') :
-    PiCorrB W Δ arg P P' (max (nf + sa + sp + sb + sq) nx + sx + s + s') := by
+    PiJoinB W Δ arg P P' (max (nf + sa + sp + sb + sq) nx + sx + s + s') := by
   have hPn : ¬ P.IsNeutral := by cases P <;> simp_all [IsPi, CVal.IsNeutral]
   have hPn' : ¬ P'.IsNeutral := by cases P' <;> simp_all [IsPi, CVal.IsNeutral]
   obtain ⟨K, F, r₀, sK, spK, sa₀, sqA, hK, hpK, hshape, ha₀, hqA, t, htK, hleA⟩ :=
@@ -394,7 +394,7 @@ theorem pi_projRelApp {W : World} {Δ arg} (hwf : ReductionWF W)
     proj_view_app hb hq hap hB hPn'
   -- With the fields linked within `B`, A's application of its field gives the result.
   have finish : ∀ k, k ≤ nf + sK + sK' → Prov W Δ arg F F' k →
-      PiCorrB W Δ arg P P' (max (nf + sa + sp + sb + sq) nx + sx + s + s') := by
+      PiJoinB W Δ arg P P' (max (nf + sa + sp + sb + sq) nx + sx + s + s') := by
     intro k hk hlink
     have := ha₀.pos; have := ha₀'.pos
     rcases ha₀.apply_inv with ⟨_, _, _, _, _, t₁, rfl, rfl, rfl, rfl, _⟩ |

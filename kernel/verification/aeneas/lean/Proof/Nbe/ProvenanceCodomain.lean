@@ -324,7 +324,7 @@ theorem pi_tag_def {W : World} {Δ arg} (hwf : ReductionWF W) {n us c c' es es' 
     (hpi : PiSim W Δ arg (m + s + s')) (hlam : LamSim W Δ arg (m + s + s'))
     (hA : DerivesS W Δ (.whnf (.neutral (.const n us c) es) P) s)
     (hB : DerivesS W Δ (.whnf (.neutral (.const n us c') es') P') s') (hP : IsPi P) (hP' : IsPi P') :
-    PiCorrB W Δ arg P P' (m + s + s') := by
+    PiJoinB W Δ arg P P' (m + s + s') := by
   obtain ⟨xs, xs', rfl, rfl, hl⟩ := tag_args hnp hlen hshape hargs hsz
   cases hA with
   | whnfRefl => exact hP.elim
@@ -390,7 +390,7 @@ theorem pi_tag_iotaK {W : World} {Δ arg} (hwf : ReductionWF W)
     (hpi : PiSim W Δ arg (m + s + s')) (hlam : LamSim W Δ arg (m + s + s'))
     (hA : DerivesS W Δ (.whnf (.neutral (.const n us c) es) P) s)
     (hB : DerivesS W Δ (.whnf (.neutral (.const n us c') es') P') s') (hP : IsPi P) (hP' : IsPi P') :
-    PiCorrB W Δ arg P P' (m + s + s') := by
+    PiJoinB W Δ arg P P' (m + s + s') := by
   obtain ⟨xs, xs', rfl, rfl, hl⟩ := tag_args hnp hlen hshape hargs hsz
   obtain ⟨rule, hrule, hnf⟩ := hwf.kLike _ _ _ _ _ _ _ _ hd hk
   have hl' := (hl.take (np.val + nm.val + nmin.val)).append (hl.drop (np.val + nm.val + nmin.val + ni.val + 1))

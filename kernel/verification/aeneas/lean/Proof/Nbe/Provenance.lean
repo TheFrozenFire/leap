@@ -41,16 +41,18 @@ two exposures found from linked codes with evidence `n` and supplied runs of
 sizes `s`, `s'` links their parts by evidence at most `n + s + s'`, so a caller
 can prove `new evidence + remaining runs < parent evidence + parent runs`. -/
 
-/-- **Checking evidence of an argument at a domain**, of size `n`: a type `ta`
-the argument was checked at, by its full value type or by the full inference of
-a source occurrence it evaluates to, and the recorded conversion of the domain
-`D` with `ta`. Checked applications record exactly this
-(`argChecked_of_app`, `argChecked_of_spine`). -/
+/-- **A checked type of a value**, of size `s`: its full value type, or the full
+inference of a source occurrence that evaluates to it. -/
+def CheckedTyping (W : World) (Δ : Ctx) (a ta : CVal) (s : Nat) : Prop :=
+  DerivesS W Δ (.vtype .full a ta) s ∨
+    ∃ σ e se si, DerivesS W Δ (.eval σ e a) se ∧ DerivesS W Δ (.infer .full σ e ta) si ∧ s = se + si
+
+/-- **Checking evidence of an argument at a domain**, of size `n`: a checked
+type `ta` of the argument and the recorded conversion of the domain `D` with
+`ta`. Checked applications record exactly this (`DerivesS.app_full_checked`,
+`DerivesS.spine_full_checked`). -/
 def ArgChecked (W : World) (Δ : Ctx) (D a : CVal) (n : Nat) : Prop :=
-  ∃ ta s₁ s₂, (DerivesS W Δ (.vtype .full a ta) s₁ ∨
-      ∃ σ e se si, DerivesS W Δ (.eval σ e a) se ∧ DerivesS W Δ (.infer .full σ e ta) si ∧
-        s₁ = se + si) ∧
-    DerivesS W Δ (.conv D ta) s₂ ∧ n = s₁ + s₂
+  ∃ ta s₁ s₂, CheckedTyping W Δ a ta s₁ ∧ DerivesS W Δ (.conv D ta) s₂ ∧ n = s₁ + s₂
 
 /-- **Provenance links** between codes of two runs, with evidence size. -/
 inductive Prov (W : World) (Δ : Ctx) (arg : Nat → CVal → Option CVal) : CVal → CVal → Nat → Prop
@@ -102,6 +104,16 @@ def PiCorrB (W : World) (Δ : Ctx) (arg : Nat → CVal → Option CVal) (P P' : 
   (∃ D D' σ σ' b k, P = .lamType D σ b ∧ P' = .lamType D' σ' b ∧ k ≤ B ∧ Prov W Δ arg D D' k ∧
     CellsLinked W Δ arg (fun i => Mentions W b (i + 1)) σ σ' B)
 
+theorem CellsLinked.mono {W : World} {Δ arg m σ σ' B B'} (h : CellsLinked W Δ arg m σ σ' B)
+    (hB : B ≤ B') : CellsLinked W Δ arg m σ σ' B' :=
+  ⟨h.1, h.2.1, fun i c c' hm hc hc' => (h.2.2 i c c' hm hc hc').imp fun _ hk => ⟨Nat.le_trans hk.1 hB, hk.2⟩⟩
+
+theorem PiCorrB.mono {W : World} {Δ arg P P' B B'} (h : PiCorrB W Δ arg P P' B) (hB : B ≤ B') :
+    PiCorrB W Δ arg P P' B' := by
+  rcases h with ⟨d, σ, σ', b, h₁, h₂, hc⟩ | ⟨D, D', σ, σ', b, k, h₁, h₂, hk, hD, hc⟩
+  · exact Or.inl ⟨d, σ, σ', b, h₁, h₂, hc.mono hB⟩
+  · exact Or.inr ⟨D, D', σ, σ', b, k, h₁, h₂, Nat.le_trans hk hB, hD, hc.mono hB⟩
+
 /-- **Constructor correspondence within evidence `B`**: one constructor, with
 spines of one length whose arguments are linked. -/
 def CtorCorrB (W : World) (Δ : Ctx) (arg : Nat → CVal → Option CVal) (c c' : CVal) (B : Nat) : Prop :=
@@ -116,13 +128,45 @@ term, mentioned cells linked. -/
 def LamCorrB (W : World) (Δ : Ctx) (arg : Nat → CVal → Option CVal) (F F' : CVal) (B : Nat) : Prop :=
   ∃ d σ σ' b, F = .lam d σ b ∧ F' = .lam d σ' b ∧ CellsLinked W Δ arg (ClosureMentions W d b) σ σ' B
 
+/-- **Π exposures joined within evidence `B`**: corresponding Π-like codes
+(`PiCorrB`), Π-like codes a recorded comparison relates (`PiLinked`, which
+compares domains), and chains of both. A designated argument is related to its
+variable's type by a recorded conversion, not by one domain term, so the
+correspondence of Π types reached through it is a chain
+(`ProvenanceGap.corr_too_strong`). -/
+inductive PiJoinB (W : World) (Δ : Ctx) (arg : Nat → CVal → Option CVal) : CVal → CVal → Nat → Prop
+  | corr {P P' B} : PiCorrB W Δ arg P P' B → PiJoinB W Δ arg P P' B
+  | linked {P P' B} : PiLinked W Δ P P' ∨ PiLinked W Δ P' P → PiJoinB W Δ arg P P' B
+  | trans {P Q P' B} : PiJoinB W Δ arg P Q B → PiJoinB W Δ arg Q P' B → PiJoinB W Δ arg P P' B
+
+theorem PiJoinB.mono {W : World} {Δ arg P P' B B'} (h : PiJoinB W Δ arg P P' B) (hB : B ≤ B') :
+    PiJoinB W Δ arg P P' B' := by
+  induction h with
+  | corr h => exact .corr (PiCorrB.mono h hB)
+  | linked h => exact .linked h
+  | trans _ _ ih₁ ih₂ => exact .trans (ih₁ hB) (ih₂ hB)
+
 /-- **The Π-specific simulation below measure `N`**: linked codes with
-supplied weak head reductions ending in Π-like codes expose corresponding ones
-within the evidence and runs consumed. -/
+supplied weak head reductions ending in Π-like codes expose joined ones within
+the evidence and runs consumed. -/
 def PiSim (W : World) (Δ : Ctx) (arg : Nat → CVal → Option CVal) (N : Nat) : Prop :=
   ∀ c c' P P' n s s', Prov W Δ arg c c' n → DerivesS W Δ (.whnf c P) s →
     DerivesS W Δ (.whnf c' P') s' → IsPi P → IsPi P' → n + s + s' < N →
-    PiCorrB W Δ arg P P' (n + s + s')
+    PiJoinB W Δ arg P P' (n + s + s')
+
+/-- **Π reach through a recorded conversion below measure `N`**: when one side
+of a supplied conversion reduces to a Π-like code, the other reduces, within
+the conversion, to a Π-like code joined to it. -/
+def ConvReach (W : World) (Δ : Ctx) (arg : Nat → CVal → Option CVal) (N : Nat) : Prop :=
+  ∀ x y P sc s, DerivesS W Δ (.conv x y) sc → DerivesS W Δ (.whnf x P) s → IsPi P → sc + s < N →
+    ∃ y' sy, DerivesS W Δ (.whnf y y') sy ∧ IsPi y' ∧ sy ≤ sc ∧ PiJoinB W Δ arg P y' (sc + s)
+
+/-- **Typing coherence below measure `N`**: a checked type and a value type of
+one value, reduced to Π-like codes by supplied runs, are joined. -/
+def TypeJoin (W : World) (Δ : Ctx) (arg : Nat → CVal → Option CVal) (N : Nat) : Prop :=
+  ∀ a ta τ Δ' g P P' s₁ sv s s', CheckedTyping W Δ a ta s₁ → DerivesS W Δ' (.vtype g a τ) sv →
+    DerivesS W Δ (.whnf ta P) s → DerivesS W Δ (.whnf τ P') s' → IsPi P → IsPi P' →
+    s₁ + sv + s + s' < N → PiJoinB W Δ arg P P' (s₁ + sv + s + s')
 
 /-- **The constructor-exposure simulation below measure `N`**: as `PiSim`, for
 supplied reductions ending in constructor-headed codes. -/
@@ -183,15 +227,5 @@ structure ReductionWF (W : World) : Prop where
     ∃ id inp ini ctors recursive all cd cparams fields, W.decl induct = some id ∧
       id.kind = .Inductive inp ini ctors recursive all ∧ rule.ctor ∈ ctors.val ∧
       W.decl rule.ctor = some cd ∧ cd.kind = .Constructor induct cparams fields
-
-theorem CellsLinked.mono {W : World} {Δ arg m σ σ' B B'} (h : CellsLinked W Δ arg m σ σ' B)
-    (hB : B ≤ B') : CellsLinked W Δ arg m σ σ' B' :=
-  ⟨h.1, h.2.1, fun i c c' hm hc hc' => (h.2.2 i c c' hm hc hc').imp fun _ hk => ⟨Nat.le_trans hk.1 hB, hk.2⟩⟩
-
-theorem PiCorrB.mono {W : World} {Δ arg P P' B B'} (h : PiCorrB W Δ arg P P' B) (hB : B ≤ B') :
-    PiCorrB W Δ arg P P' B' := by
-  rcases h with ⟨d, σ, σ', b, h₁, h₂, hc⟩ | ⟨D, D', σ, σ', b, k, h₁, h₂, hk, hD, hc⟩
-  · exact Or.inl ⟨d, σ, σ', b, h₁, h₂, hc.mono hB⟩
-  · exact Or.inr ⟨D, D', σ, σ', b, k, h₁, h₂, Nat.le_trans hk hB, hD, hc.mono hB⟩
 
 end Kernel.Proof.Nbe

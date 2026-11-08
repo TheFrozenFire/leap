@@ -20,15 +20,23 @@ compatibility, `rigidArg` and `sameInfer` would link them.
 type the argument was checked at, converted with the variable's type. `a`'s
 only checked type is `Q` (`checked_type`), and no conversion relates `P` and
 `Q`, nor their domains (`no_conv`), so the designation has no checking evidence
-(`unchecked`) and its cell is not linked. -/
+(`unchecked`) and its cell is not linked.
+
+Checking evidence relates the variable's type and the argument's type by a
+recorded conversion, not by one domain term. The rigid variable `a' := j : Q'`
+with `Q' := Prop → Prop` at another domain term (4) is checked at `P`, and
+`sameInfer` links `P` and `Q'`; no Π correspondence relates them, but a
+recorded comparison does (`corr_too_strong`). The Π simulation therefore
+concludes a join of correspondences and recorded comparisons (`PiJoinB`). -/
 
 /-- `Bound 0`, then the sorts `Prop` and `Type` (the domains of `P` and `Q`),
-then `Prop` (their body), at terms 0 to 3. -/
+then `Prop` (their body), then `Prop` (the domain of `Q'`), at terms 0 to 4. -/
 def nodes : Nat → Option expr_ast.Node
   | 0 => some (.Bound 0#u32)
   | 1 => some (.Sort 0#u32)
   | 2 => some (.Sort 1#u32)
   | 3 => some (.Sort 0#u32)
+  | 4 => some (.Sort 0#u32)
   | _ => none
 
 def world : World where
@@ -225,5 +233,71 @@ theorem unchecked (n : Nat) : ¬ ArgChecked world frame P a n := by
     (fun ⟨σ, e, se, si, he, hi, _⟩ => ⟨σ, e, se, si, he, hi⟩))
   subst hta
   exact (no_conv s₂).1 _ _ _ hc (Or.inl ⟨rfl, rfl⟩)
+
+/-- `Prop → Prop` at domain term 4. -/
+def Q' : CVal := .pi 4#u32 σ0 3#u32
+
+/-- A rigid variable of type `Q'`. -/
+def a' : CVal := .rigidVar 1 Q'
+
+/-- Rigid variable 0 of type `P` is designated `a'`. -/
+noncomputable def arg' : Nat → CVal → Option CVal := fun k D => by
+  classical exact if k = 0 ∧ D = P then some a' else none
+
+/-- `Prop`, the evaluation of terms 1 and 4. -/
+def prop (σ : CEnv) : CVal := .sort (Lvl.zero.under σ)
+
+theorem eval_prop (σ : CEnv) {e} (hn : world.node e = some (.Sort 0#u32)) :
+    DerivesS world frame (.eval σ e (prop σ)) 1 := .sort hn rfl rfl
+
+/-- The recorded conversion of `P` with `Q'`. -/
+theorem conv_P_Q' : DerivesS world frame (.conv P Q') 11 :=
+  .convPi (x := P) (y := Q') (k := 0) trivial trivial (.domPi (eval_prop σ0 (e := 1#u32) rfl))
+    (.domPi (eval_prop σ0 (e := 4#u32) rfl)) .convRefl
+    (by simp [P, σ0, CVal.Fresh, CEnv.Fresh, CEnv.FreshCells])
+    (by simp [Q', σ0, CVal.Fresh, CEnv.Fresh, CEnv.FreshCells]) trivial trivial
+    (.instPi (eval_prop _ (e := 3#u32) rfl)) (.instPi (eval_prop _ (e := 3#u32) rfl)) .convRefl
+
+/-- `a'` is checked at `P`. -/
+theorem checked' : ArgChecked world frame P a' 14 :=
+  ⟨Q', 3, 11, Or.inl (.vNeutral .headRigid .spineNil), conv_P_Q', rfl⟩
+
+theorem valid' : ProvValid world frame arg' := by
+  intro k D x h
+  simp only [arg'] at h
+  split_ifs at h with hk
+  obtain ⟨rfl, rfl⟩ := hk
+  cases h
+  exact ⟨by simp [a', Q', σ0, CVal.rigidVar, CVal.Fresh, CHead.Fresh, CElim.FreshAll, CEnv.Fresh,
+    CEnv.FreshCells], by simp [P, σ0, CVal.Fresh, CEnv.Fresh, CEnv.FreshCells]⟩
+
+/-- `P` and `Q'` are linked through the checked designation. -/
+theorem link' : Prov world frame arg' P Q' 22 := by
+  have := Prov.sameInfer (W := world) (Δ := frame) (arg := arg') (sz := fun _ => 14) (n := 14)
+    (σ := σ0.push (.rigidVar 0 P)) (σ' := σ0.push a') (e := 0#u32) rfl
+    (fun i _ => by cases i <;> simp [σ0, CEnv.cell, CEnv.cells, CEnv.push])
+    (fun i c₀ c₀' _ h₀ h₀' => by
+      cases i with
+      | zero =>
+        simp only [CEnv.cell_push_zero, Option.some.injEq] at h₀ h₀'
+        subst h₀ h₀'
+        exact .rigidArg (by simp [arg']) checked'
+      | succ i => simp only [CEnv.cell_push_succ] at h₀; simp [σ0, CEnv.cell, CEnv.cells] at h₀)
+    (fun _ => Nat.le_refl _) (infer_bound 0 P) (infer_bound 1 Q')
+  simpa using this
+
+/-- **Correspondence is too strong for checked designations**: the designation
+is valid and checked, `P` and `Q'` are linked, no Π correspondence relates
+them, and a recorded comparison of their domains joins them. -/
+theorem corr_too_strong : ProvValid world frame arg' ∧ ArgChecked world frame P a' 14 ∧
+    Prov world frame arg' P Q' 22 ∧ (∀ B, ¬ PiCorrB world frame arg' P Q' B) ∧
+    PiJoinB world frame arg' P Q' 0 := by
+  refine ⟨valid', checked', link', fun B h => ?_, .linked (Or.inl (Or.inr (Or.inr
+    ⟨_, _, (DerivesS.domPi (eval_prop σ0 (e := 1#u32) rfl)).derives, (DerivesS.domPi (eval_prop σ0 (e := 4#u32) rfl)).derives,
+      .convRefl⟩)))⟩
+  rcases h with ⟨d, σ, σ', b, h₁, h₂, -⟩ | ⟨_, _, _, _, _, _, h₁, -⟩
+  · simp only [P, Q', CVal.pi.injEq] at h₁ h₂
+    exact absurd (h₁.1.trans h₂.1.symm) (by decide)
+  · simp [P] at h₁
 
 end Kernel.Proof.Nbe.ProvenanceGap
