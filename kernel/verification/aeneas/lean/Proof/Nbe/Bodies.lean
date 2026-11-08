@@ -37,7 +37,7 @@ theorem CacheOK.transfer {W G} {R R' : Rd} {vals : alloc.vec.Vec nbe.Slot}
         UsableBy ((G.handles.env parent).join (G.handles.val value)) (G.handles.env e))
     (hpr : ∀ (e : nbe.EnvId) (node : nbe.EnvNode), R'.s.envs.val[e.val]? = some node →
       node.pruned ≠ nbe.ROOT → ∃ σ σ', EnvRep R' e σ ∧ EnvRep R' node.pruned σ' ∧
-        σ'.subst = σ.subst ∧ (∀ i, node.pruned_mask.val.testBit i → σ'.cell i = σ.cell i) ∧
+        σ'.subst = σ.subst ∧ (∀ i, σ'.cell i = if node.pruned_mask.val.testBit i then σ.cell i else none) ∧
         UsableBy (G.handles.env e) (G.handles.env node.pruned)) :
     CacheOK W G R' := by
   subst hR

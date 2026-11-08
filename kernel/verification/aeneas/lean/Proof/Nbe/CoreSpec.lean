@@ -1,3 +1,4 @@
+import Proof.Nbe.UniverseSyntaxBT
 import Proof.Nbe.AbsentArgumentsBC
 import Proof.Nbe.CoreFootprints
 import Proof.Nbe.DomainFootprintBE
@@ -7,7 +8,7 @@ import Proof.Nbe.ApplyBE
 import Proof.Nbe.ApplyFootprintBE
 import Proof.Nbe.Bodies
 import Proof.Nbe.CheckArgumentBT
-import Proof.Nbe.ComparisonCacheBC
+import Proof.Nbe.UnorderedCacheReplayBC
 import Proof.Nbe.ConstantPrimitiveBE
 import Proof.Nbe.ConstLevelsPrimitiveBE
 import Proof.Nbe.Cold
@@ -21,6 +22,7 @@ import Proof.Nbe.Conv
 import Proof.Nbe.ConvClosure
 import Proof.Nbe.ConvLoop
 import Proof.Nbe.Conversion
+import Proof.Nbe.KeyEnvPrefixBE
 import Proof.Nbe.CoreApplications
 import Proof.Nbe.CoreOrder
 import Proof.Nbe.DeclaredSignature
@@ -188,11 +190,18 @@ theorem stringLiteral_of_literalBT {W names} (h : NeedsBE.LiteralSpec W names) :
 
 /-- External primitive, syntax, universe and strengthened recursive specifications used by the evaluator. Recursive specifications here concern only the generated fixed point; the induction transports them to its approximants. -/
 structure CoreObligations (names : verified_arena.Arena env.NameKey) : Prop where
-  btScopeIndependentInfer : ∀ W, ScopeIndependentInferBT W names
+  /-- The known string constructor has Constructor class in every represented world.
+  The native reduction-world invariant supplies this premise for monomorphic scope replay. -/
+  btStringConstructorClass : ∀ W, (∃ G Δ en, Inv W G Δ names en) → StringConstructorClass W
   beKeyEnv : ∀ W, NeedsBE.KeyEnvSpec W names
-  beKeyEnvPrefix : ∀ W, NeedsBE.KeyEnvPrefixSpec W names
-  bcEqualCacheReplay : ∀ W, NeedsBC.EqualCacheReplaySpec W names
-  btHeadValue : ∀ W, HeadValueBT W names
+  /-- Query-oriented conversion is required where Rust may replay an unordered
+  cache entry. The planned resolution is to migrate `appFullUses`,
+  `appFullAvoids`, `letFull` and `SpineArgBT` to either-orientation conversion. -/
+  bcOrientedCacheReplay : ∀ W, NeedsBC.OrientedCacheReplaySpec W names
+  /-- Exact reconstruction of projection prefixes, at the class used by the
+  typing derivation; the class-insensitive materialization theorem does not imply it. -/
+  btProjectionHeadValue : ∀ W, ProjectionHeadValueBT W names
+
   beWhnfFootprint : ∀ W, NeedsBE.WhnfFootprintSpec W names Proof.Core.functions
   beCheckedTypeFootprint : ∀ W, NeedsBE.CheckedTypeFootprintSpec W names Proof.Core.functions
 
@@ -230,7 +239,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     under01Boolcongruent_stepclosure_body W names fs ih,
     congruent_step_closure_body W names fs ih,
     instantiate_body W names fs ih,
-    infer_body W names fs ih (importLevel_of_invBT W names) (substLevel_of_invBT W names) (namedEmpty_of_namedBT (NeedsBE.named_spec W names)) (stringLiteral_of_literalBT (NeedsBE.literal_of_nat (NeedsBE.nat_spec W names))) (constLevels_of_invBT W names) (substList_of_invBT W names) (keyEnv_of_keyEnvBT (h.beKeyEnv W)) (h.btScopeIndependentInfer W) (inferAgreement_of_rigidFreeBT W),
+    infer_body W names fs ih (importLevel_of_invBT W names) (substLevel_of_invBT W names) (namedEmpty_of_namedBT (NeedsBE.named_spec W names)) (stringLiteral_of_literalBT (NeedsBE.literal_of_nat (NeedsBE.nat_spec W names))) (constLevels_of_invBT W names) (substList_of_invBT W names) (keyEnv_of_keyEnvBT (h.beKeyEnv W)) (scopeIndependentInfer_of_representedStringConstructorBT (h.btStringConstructorClass W)) (inferAgreement_of_rigidFreeBT W),
     infer_closure_call_once_body W names fs ih,
     infer_compound_body W names fs ih,
     projection_type_body W names fs ih,
@@ -250,7 +259,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     eval_body W names fs ih,
     eval_leaf_body W names fs ih (NeedsBE.importLevel_spec W names) (NeedsBE.substLevel_spec W names) (NeedsBE.constLevels_spec W names) (NeedsBE.substList_spec W names) (NeedsBE.constant_spec W names) (NeedsBE.literal_of_nat (NeedsBE.nat_spec W names)),
     local_body W names fs ih,
-    eval_memo_body W names fs ih (h.beKeyEnv W) (h.beKeyEnvPrefix W),
+    eval_memo_body W names fs ih (h.beKeyEnv W) (keyEnvPrefix_of_keyEnv (h.beKeyEnv W)),
     eval_memo_closure_1_body W names fs ih,
     eval_compound_body W names fs ih,
     eval_let_body W names fs ih,
@@ -267,7 +276,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     string_type_body W names fs ih (namedEmpty_of_namedBT (NeedsBE.named_spec W names)),
     conv_types_body W names fs ih,
     conv_body W names fs ih (NeedsBC.recordComparisons_spec W names),
-    conv_loop0_body W names fs ih (NeedsBC.sameClosure_spec W names) (h.bcEqualCacheReplay W),
+    conv_loop0_body W names fs ih (NeedsBC.sameClosure_spec W names) (h.bcOrientedCacheReplay W),
     conv_closure_body W names fs ih,
     conv_step_body W names fs ih (NeedsBC.natPredecessor_spec W names),
     conv_cold_body W names fs ih (NeedsBC.natConstructor_spec W names),
@@ -279,7 +288,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     lam_domain_correct W names fs ih,
     sort_level_body W names fs ih,
     value_type_closure_call_once_body W names fs ih,
-    spine_type_body W names fs ih (h.btHeadValue W),
+    spine_type_body W names fs ih (h.btProjectionHeadValue W),
     spine_type_loop_body W names fs ih (neutralApp_of_neutralAppBT (NeedsBE.neutralApp_spec W names)),
     pi_domain_body W names fs ih,
     ty_value_body W names fs ih,
@@ -307,7 +316,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     conv_spines_loop1_body W names fs ih,
     probe_spines_body W names fs ih,
     probe_spines_loop1_body W names fs ih,
-    congruent_body W names fs ih (NeedsBC.sameClosure_spec W names) (h.bcEqualCacheReplay W) (NeedsBC.recordCongruence_spec W names),
+    congruent_body W names fs ih (NeedsBC.sameClosure_spec W names) (h.bcOrientedCacheReplay W) (NeedsBC.recordCongruence_spec W names),
     congruent_step_body W names fs ih,
     congruent_step_loop_body W names fs ih,
     conv_pis_body W names fs ih,

@@ -249,14 +249,6 @@ def WhnfSound (W : World) (R : Reading V) : Prop :=
     ValDenotes W R Δ θ a x → x ≠ pt → WhnfD W Δ a b →
     Good W R Δ θ b ∧ ValDenotes W R Δ θ b x
 
-/-- **Conversion**, con-leche's `DefEqSem`: two graded values with satisfied
-leaves the kernel identifies have equal denotations unless one of them is the
-proof point. -/
-def ConvSound (W : World) (R : Reading V) : Prop :=
-  ∀ Δ θ a b x y, SemWorld W R → FrameSat W R Δ θ → LeafSat W R Δ θ a → LeafSat W R Δ θ b →
-    ValGraded W R Δ θ a → ValGraded W R Δ θ b → ValDenotes W R Δ θ a x →
-    ValDenotes W R Δ θ b y → ConvD W Δ a b → x ≠ pt → y ≠ pt → x = y
-
 /-- The evidence that an instantiation is checked and domain-compatible: the
 binder is a checked Π (`PiChecked`) and the argument is ready at its domain. -/
 def InstCompatible (W : World) (Δ : Ctx) : CVal → CVal → Prop
@@ -376,13 +368,5 @@ def ProjTypeSound (W : World) (R : Reading V) (g : Grade) : Prop :=
     ValDenotes W R Δ θ s x → TypeRealizes W Δ R θ st Ts → IOMem Ts x →
     TypeRealizes W Δ R θ τ T → R.ProjAt n i → (g = .full → IOMem T (field (i + 1) x)) ∧
       IORel T (field (i + 1) x)
-
-/-- **The fundamental theorem**, proved by one structural induction: evaluation,
-the typed fundamental lemma, realization existence and meaning, the readiness
-of ready terms' denotations and of Π types' parts, and weak head reduction,
-given conversion soundness. -/
-def Fundamental (W : World) (R : Reading V) : Prop :=
-  ConvSound W R → EvalSound W R ∧ ReadySound W R ∧ RealizesDenote W R ∧ ReadyRealizes W R ∧
-    ReadyWellDenoted W R ∧ ReadyPiParts W ∧ WhnfSound W R
 
 end Kernel.Proof.Nbe
