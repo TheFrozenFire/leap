@@ -32,7 +32,7 @@ theorem checker_checked_conversion {W names}
     CheckerPost W names G Δ before.en (.Ok (), after.en) ambient.assignment
       (fun world d _ _ _ => CheckedConversion world d σ after.en.t after.en.env
         (localTypes context) actual expected) := by
-  obtain ⟨W1, wx1, env1, locals1, nodes1, levels1, hw1,
+  obtain ⟨W1, wx1, env1, locals1, nodes1, levels1, carry1, hw1,
     G1, Δ1, hg1, hf1, inv1, hx1, inferred⟩ :=
     checker_infer_spec core readback inference inv closed ambient hw telescope root below scopeActual
       type rfl
@@ -40,7 +40,7 @@ theorem checker_checked_conversion {W names}
   obtain ⟨code, expr, typing, exprRead, reification⟩ := inferred
   have closed1 := wx1.closed closed hw1 inv1.world
   have below1 : σ.Below Δ1.depth := by rw [hf1.depth]; exact below
-  obtain ⟨W2, wx2, env2, locals2, nodes2, levels2, hw2,
+  obtain ⟨W2, wx2, env2, locals2, nodes2, levels2, carry2, hw2,
     G2, Δ2, hg2, hf2, inv2, hx2, converted⟩ :=
     checker_defeq_terms_spec core comparison inv1 closed1 hw1 (root.mono hx1) below1
       (scopeActual.transport wx1.toWorldExtends closed hf1)
@@ -57,7 +57,7 @@ theorem checker_checked_conversion {W names}
     ⟨growth.nodes, growth.levels, .refl _⟩
   intro result positive
   refine ⟨W2, wx1.trans wx2' nodes1 levels1 growth', env2.trans env1,
-    locals2.trans locals1, nodes1.trans nodes2, levels1.trans levels2, hw2,
+    locals2.trans locals1, nodes1.trans nodes2, levels1.trans levels2, carry1.trans carry2 locals1, hw2,
     G2, Δ2, hg1.trans hg2 hx1, hf1.trans hf2, inv2, hx1.trans hx2, ?_⟩
   exact ⟨code, type, expr, value, expectedValue,
     wx2.toWorldExtends.derives closed1 (typing.locals_mono hf2.extends_),

@@ -64,21 +64,21 @@ theorem CheckCall.refines {names}
         (localTypes context) (kind, input)) := by
   cases call with
   | @term _ _ _ type inference =>
-    obtain ⟨world, wx, environment, locals, nodes, levels, wf,
+    obtain ⟨world, wx, environment, locals, nodes, levels, carry, wf,
       ghost, frame, hg, hf, invariant, hs, checked⟩ :=
       checker_infer_spec core readback inference inv closed ambient hw telescope root below scopeInput
         type rfl
     obtain ⟨code, expr, typing, reading, reification⟩ := checked
     intro _ _
-    exact ⟨world, wx, environment, locals, nodes, levels, wf,
+    exact ⟨world, wx, environment, locals, nodes, levels, carry, wf,
       ghost, frame, hg, hf, invariant, hs, ⟨code, type, expr, typing, reading, reification⟩⟩
   | @sort _ _ _ level inference =>
-    obtain ⟨world, wx, environment, locals, nodes, levels, wf,
+    obtain ⟨world, wx, environment, locals, nodes, levels, carry, wf,
       ghost, frame, hg, hf, invariant, hs, checked⟩ :=
       checker_infer_sort_spec core gate inference inv closed hw root below scopeInput level rfl
     obtain ⟨code, value, typing, reduction, reading⟩ := checked
     intro _ _
-    exact ⟨world, wx, environment, locals, nodes, levels, wf,
+    exact ⟨world, wx, environment, locals, nodes, levels, carry, wf,
       ghost, frame, hg, hf, invariant, hs, ⟨code, value, level, typing, reduction, reading⟩⟩
 
 /-- Ordered full term and sort checks, with each call consuming the preceding call's actual checker state. -/
@@ -105,10 +105,11 @@ theorem CheckSequence.refines {names}
   induction checks generalizing W G Δ with
   | nil =>
     intro _ _
-    exact ⟨W, .refl _ _ _, rfl, rfl, List.prefix_refl _, List.prefix_refl _, hw,
+    exact ⟨W, .refl _ _ _, rfl, rfl, List.prefix_refl _, List.prefix_refl _,
+      Needs.StoreInvariantPreserved.of_storage rfl rfl, hw,
       G, Δ, .refl _ _, .refl _, inv, .refl _, trivial⟩
   | @cons kind input start middle final rest call tail ih =>
-    obtain ⟨W1, wx1, env1, locals1, nodes1, levels1, hw1,
+    obtain ⟨W1, wx1, env1, locals1, nodes1, levels1, carry1, hw1,
       G1, Δ1, hg1, hf1, inv1, hx1, checked⟩ :=
       call.refines core gate readback inv closed ambient hw telescope root below
         (scopeInput (kind, input) (by simp)) () rfl
@@ -123,7 +124,7 @@ theorem CheckSequence.refines {names}
     have telescope1 : LocalContextReads middle.en.t middle.en.env middle.en.locals.val context := by
       rw [locals1]
       exact localContextReads_mono telescope growth1
-    obtain ⟨W2, wx2, env2, locals2, nodes2, levels2, hw2,
+    obtain ⟨W2, wx2, env2, locals2, nodes2, levels2, carry2, hw2,
       G2, Δ2, hg2, hf2, inv2, hx2, checkedTail⟩ :=
       ih inv1 closed1 hw1 telescope1 (root.mono hx1) below1
         (fun entry member => (scopeInput entry (by simp [member])).transport wx1.toWorldExtends closed hf1)
@@ -139,7 +140,7 @@ theorem CheckSequence.refines {names}
       ⟨growth2.nodes, growth2.levels, .refl _⟩
     intro result positive
     refine ⟨W2, wx1.trans wx2' nodes1 levels1 growth2', env2.trans env1,
-      locals2.trans locals1, nodes1.trans nodes2, levels1.trans levels2, hw2,
+      locals2.trans locals1, nodes1.trans nodes2, levels1.trans levels2, carry1.trans carry2 locals1, hw2,
       G2, Δ2, hg1.trans hg2 hx1, hf1.trans hf2, inv2, hx1.trans hx2, ?_⟩
     show List.Forall _ ((kind, input) :: rest)
     rw [List.forall_cons]

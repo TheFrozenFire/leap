@@ -51,6 +51,7 @@ import Proof.Inductive.ComputationPhase
 import Proof.Inductive.ConsecutiveLocals
 import Proof.Inductive.ConstructorArityBound
 import Proof.Inductive.ConstructorCheckingFrame
+import Proof.Inductive.ConstructorExtraction
 import Proof.Inductive.ConstructorFieldArity
 import Proof.Inductive.ConstructorGenerationTransport
 import Proof.Inductive.ConstructorOrder

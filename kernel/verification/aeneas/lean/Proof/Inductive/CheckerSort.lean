@@ -43,7 +43,7 @@ theorem checker_infer_sort_spec {W names}
       dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
       obtain ⟨⟨exportedResult, exported⟩, exportCall, h⟩ := bind_eq_ok h
       cases Result.ok_injective h
-      obtain ⟨W1, wx1, env1, locals1, nodes1, levels1, hw1,
+      obtain ⟨W1, wx1, env1, locals1, nodes1, levels1, carry1, hw1,
         G1, Δ1, hg1, hf1, inv1, hx1, inferredCode⟩ :=
         checker_infer_term_terms (core W) inferCall inv hw root below scopeInput.bound handle rfl
       dsimp only at wx1 env1 locals1 nodes1 levels1 hw1
@@ -60,7 +60,7 @@ theorem checker_infer_sort_spec {W names}
       have sortPost := Needs.TermsEnginePost.of_verdict inv1 hw1
         (Needs.sort_level (core W1) inferred handle _ blockCall G1 Δ1 code inv1 codeRead codeBelow codeUsable)
         sortCall
-      obtain ⟨W2, wx2, env2, locals2, nodes2, levels2, hw2,
+      obtain ⟨W2, wx2, env2, locals2, nodes2, levels2, carry2, hw2,
         G2, Δ2, hg2, hf2, inv2, hx2, sortLevel⟩ := sortPost storeLevel rfl
       dsimp only at wx2 env2 locals2 nodes2 levels2 hw2
       obtain ⟨value, levelRead, reduction⟩ := sortLevel
@@ -72,7 +72,7 @@ theorem checker_infer_sort_spec {W names}
         exact wx2.toWorldExtends.derives closed1
           (reduction.here inv2.current (hf2.usable codeUsable))
       have closed2 := wx2.closed closed1 hw2 inv2.world
-      obtain ⟨W3, wx3, env3, locals3, nodes3, levels3, hw3,
+      obtain ⟨W3, wx3, env3, locals3, nodes3, levels3, carry3, hw3,
         G3, Δ3, hg3, hf3, inv3, hx3, exportedLevel⟩ :=
         checker_export_level gate exportCall inv2 hw2
           (by simpa only [inv2.world.nameKeys] using structuralRead) _ rfl
@@ -90,7 +90,8 @@ theorem checker_infer_sort_spec {W names}
       cases positive
       refine ⟨W3, both.trans wx3' (nodes1.trans nodes2) (levels1.trans levels2) growth3,
         env3.trans (env2.trans env1), locals3.trans (locals2.trans locals1),
-        (nodes1.trans nodes2).trans nodes3, (levels1.trans levels2).trans levels3, hw3,
+        (nodes1.trans nodes2).trans nodes3, (levels1.trans levels2).trans levels3,
+        (carry1.trans carry2 locals1).trans carry3 (locals2.trans locals1), hw3,
         G3, Δ3, (hg1.trans hg2 hx1).trans hg3 (hx1.trans hx2),
         (hf1.trans hf2).trans hf3, inv3, (hx1.trans hx2).trans hx3, ?_⟩
       exact ⟨code, level,

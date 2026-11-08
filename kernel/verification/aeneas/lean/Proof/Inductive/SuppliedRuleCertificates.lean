@@ -169,10 +169,10 @@ theorem SuppliedRuleChecks.recordedLinks {names}
         FullCheckTemplate world frame.params entry.1.1 ∧
           ∃ bound, RuleLink world frame entry.1.2.rhs entry.1.1 bound) entries) := by
   intro result positive
-  obtain ⟨world, growth, environment, locals, nodes, levels, wf, ghost, frame,
+  obtain ⟨world, growth, environment, locals, nodes, levels, carry, wf, ghost, frame,
     hg, hf, inv, store, evidence⟩ :=
     checks.refines core readback invariant closed ambient valid telescope root trivial scope result positive
-  refine ⟨world, growth, environment, locals, nodes, levels, wf, ghost, frame,
+  refine ⟨world, growth, environment, locals, nodes, levels, carry, wf, ghost, frame,
     hg, hf, inv, store, ?_⟩
   exact evidence.imp fun _ entry => entry.elim Or.inl
     (fun checked => Or.inr ⟨checked.fullCheckTemplate rfl, checked.ruleLink⟩)
@@ -204,7 +204,7 @@ theorem SuppliedRuleChecks.certificates {names}
     CheckerPost W names G Δ before.en (.Ok (), after.en) ambient.assignment
       (fun _ _ _ _ _ => List.Forall (fun rule => Nonempty (CheckedRule target handle declaration rule)) installedRules) := by
   intro result positive
-  obtain ⟨world, extension, environment, locals, nodes, levels, wf, ghost, frame,
+  obtain ⟨world, extension, environment, locals, nodes, levels, carry, wf, ghost, frame,
     hg, hf, inv, store, evidence⟩ :=
     checks.refines core readback invariant closed ambient valid telescope root trivial scope result positive
   have growth : ReadingExtends before.en.t after.en.t before.en.env after.en.env := by
@@ -216,7 +216,7 @@ theorem SuppliedRuleChecks.certificates {names}
     exact growth
   have storageEq : after.en.t = world.terms := inv.world.storage
   have environmentEq : after.en.env = world.environment := inv.world.environment
-  refine ⟨world, extension, environment, locals, nodes, levels, wf, ghost, frame,
+  refine ⟨world, extension, environment, locals, nodes, levels, carry, wf, ghost, frame,
     hg, hf, inv, store, ?_⟩
   rw [List.forall_iff_forall_mem]
   intro rule member
