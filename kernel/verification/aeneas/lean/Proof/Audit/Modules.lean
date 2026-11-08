@@ -760,6 +760,8 @@ import Proof.Nbe.ProjectionSelectBT
 import Proof.Nbe.ProjectionSupportBT
 import Proof.Nbe.ProjectionTypeBT
 import Proof.Nbe.ProofIrrelevance
+import Proof.Nbe.QuoteBinder
+import Proof.Nbe.QuoteComposition
 import Proof.Nbe.QuoteGuard
 import Proof.Nbe.QuoteSpec
 import Proof.Nbe.QuoteUnder
