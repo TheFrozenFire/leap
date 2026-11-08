@@ -1368,6 +1368,93 @@ theorem link_module {p : Program} {D : List (List (String × VarTy))} {sigs : Li
     · simp only [hld]
       exact ⟨rfl, W, WorldExtends.refl W, hinv, ⟨r, hr, hld⟩, fun j rj h h' => ⟨rj, h, h'⟩⟩
 
+/-! ## Evaluating a module's body -/
+
+/-- The outcome of a computation: a normal result satisfies `Q`, a thrown value leaves a state
+satisfying `E`, and other aborts are modelled. -/
+def SatT {α : Type} (Q : α → State → Prop) (E : State → Prop) : Except Abort α × State → Prop
+  | (.ok a, s) => Q a s
+  | (.error (.throw _), s) => E s
+  | (.error e, _) => Modelled e
+
+theorem satT_bind {α β : Type} {c : M α} {d : α → M β} {s : State} {Q₁ : α → State → Prop}
+    {Q : β → State → Prop} {E : State → Prop} (h : SatT Q₁ E (run c s))
+    (hd : ∀ a s', Q₁ a s' → SatT Q E (run (d a) s')) : SatT Q E (run (c >>= d) s) := by
+  rw [run_bind]
+  rcases hr : run c s with ⟨r, s'⟩
+  rw [hr] at h
+  rcases r with e | a
+  · cases e <;> exact h
+  · exact hd a s' h
+
+theorem satT_of_sat {α : Type} {Q : α → State → Prop} {E : State → Prop} {r : Except Abort α × State}
+    (h : Sat Q r) (hthrow : ∀ v s, r = (.error (.throw v), s) → E s) : SatT Q E r := by
+  rcases r with ⟨e | a, s⟩
+  · cases e with
+    | throw v => exact hthrow v s rfl
+    | _ => exact h
+  · exact h
+
+/-- The body of a linked module of a typed program runs typed from the facts that hold in its
+record: normally, initializing its declarations, or throwing. -/
+theorem run_body {p : Program} {D : List (List (String × VarTy))} {i : Nat} {decls : List (String × VarTy)}
+    {sig : List (String × Ty)} {pm : ProgramModule} {W : StoreTy} {s : State} {menv : EnvLoc} (k : Nat)
+    (hmod : HasModule p D i decls sig) (hpm : p.modules[i]? = some pm) (hD : D[i]? = some decls)
+    (hlk : Linked p D W s i menv) (hs : StoreOK W s) (hl : LibraryOK W s) (hfc : FragmentClosures s)
+    (hg : GlobalOuter s) :
+    SatT (fun c s' => c = .normal ∧ ∃ W', Step W s W' s' menv (Stmt.summaries pm.module.body)
+        (lexNames pm.module.body) ∧ InitIn s' menv (lexNames pm.module.body))
+      (fun s' => ∃ W', Step W s W' s' menv (Stmt.summaries pm.module.body) (lexNames pm.module.body))
+      (run (evalStmts k menv pm.module.body) s) := by
+  have hfo := hmod.fragment hpm
+  obtain ⟨pm', ds, e, hpm', hds, he, heo, het, heu, hW, hsh, hnd, hnames, hmut, _⟩ := hlk
+  rw [hpm] at hpm'
+  cases hpm'
+  cases hmod with
+  | mk hpm'' hm hreq hci hce hcs himps hx hsusp hn hmu hfresh hdw hΓ hfun hbody hsig hex hexn =>
+  rename_i pm'' m imps Γ Φend
+  rw [hpm] at hpm''
+  cases hpm''
+  subst hm
+  subst hΓ
+  have hds' : ds = imps ++ decls := by
+    simp [moduleDecls, hpm, hD, himps] at hds; exact hds.symm
+  subst hds'
+  obtain ⟨g, hge, hgo⟩ := hg
+  have hflow := module_flow (cw := bodyCw pm) (Ψ := (Flow.declare {} ((lexicalNames pm.module.body).map (·.1))).capture
+      (Stmt.summaries (pm.module.body.filter (· matches .funDecl ..))).inner)
+    (fun h1 h2 h3 h4 => hs.binding h1 h2 h3 h4) hl.globalTy hl.globalShared hl.globalInit ⟨g, hge, hgo⟩
+    he heo het heu hW hsh hnames hmut hfresh rfl rfl
+  have ht : Typed W s menv ((moduleOuter (bodyCw pm)).extend (imps ++ decls)) []
+      ((Flow.declare {} ((lexicalNames pm.module.body).map (·.1))).capture
+        (Stmt.summaries (pm.module.body.filter (· matches .funDecl ..))).inner) :=
+    ⟨rfl, hs, hl, hflow, (fun _ h => by cases h), hfc, (moduleOuter_WF _).extend hdw (fresh_arguments hfresh)⟩
+  have hd : DeclaredIn s menv (lexNames pm.module.body) := by
+    refine ⟨e, he, fun x hx => ?_⟩
+    have h1 : x ∈ (scopeNames pm.module.body).map (·.1) := by
+      refine ((scopeNames_perm hfo).map (·.1)).mem_iff.mpr ?_
+      simp only [List.map_append, List.mem_append]
+      exact .inl hx
+    rw [← hn] at h1
+    rw [hnames]
+    exact lookup_isSome_of_mem (by simp only [List.map_append, List.mem_append]; exact .inr h1)
+  have ho := safe_stmts (k := k) (fun j _ => (fragment_safe j).1) (fun j _ => (fragment_safe j).2.1) (n := k)
+    (Nat.le_succ k) hfo hbody (fun _ h => h) hd ht
+  rcases hr : run (evalStmts k menv pm.module.body) s with ⟨res, s₁⟩
+  rw [hr] at ho
+  rcases res with e' | c
+  · cases e' with
+    | throw v => obtain ⟨W', hst, _⟩ := ho; exact ⟨W', hst⟩
+    | outOfFuel => trivial
+    | limit _ => trivial
+    | unsupported _ => exact absurd ho id
+  · obtain ⟨W', hst, hR, hI⟩ := ho
+    cases c with
+    | normal => exact ⟨rfl, W', hst, hI rfl⟩
+    | brk l => obtain ⟨_, hm, _⟩ := hR; cases hm
+    | cont l => obtain ⟨_, hm, _⟩ := hR; cases hm
+    | ret v => exact absurd hR.2 (by simp [Ctx.extend, moduleCtx, ValueHasType])
+
 /-! ## The promise of the evaluation -/
 
 theorem StoreOK.objs_none_of_le {W : StoreTy} {s : State} (hs : StoreOK W s) {l : Loc}
