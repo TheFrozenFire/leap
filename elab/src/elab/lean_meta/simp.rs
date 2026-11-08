@@ -647,7 +647,7 @@ fn callback<C: Core>(rt: &mut Rt<H<C>>, h: &LeanFn, depth: u32, root: Expr) -> R
     state::truncate(rt, e.versions);
     let v0 = rt.host.sync.versions[e.versions - 1].obj;
     inc(v0);
-    let mctx = state::write_back(rt, v0, &[root])?;
+    let mctx = state::hand_over(rt, v0, &[root])?;
     set_mctx(ms_ref, mctx);
     let c = rt.host.elab().m.lctx();
     let lctx = state::lean_lctx(rt, c)?;
