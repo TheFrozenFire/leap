@@ -100,6 +100,7 @@ import Proof.Nbe.StringLoopBE
 import Proof.Nbe.StringLoopFootprintBE
 import Proof.Nbe.StructureEta
 import Proof.Nbe.SubstLevelPrimitiveBE
+import Proof.Nbe.SubstListPrimitiveBE
 import Proof.Nbe.TelescopeClosure
 import Proof.Nbe.TelescopeSignature
 import Proof.Nbe.TypingBodies
@@ -187,7 +188,6 @@ theorem stringLiteral_of_literalBT {W names} (h : NeedsBE.LiteralSpec W names) :
 structure CoreObligations (names : verified_arena.Arena env.NameKey) : Prop where
   btSubstList : ∀ W, SubstListBT W names
   btScopeIndependentInfer : ∀ W, ScopeIndependentInferBT W names
-  beSubstList : ∀ W, NeedsBE.SubstListSpec W names
   beKeyEnv : ∀ W, NeedsBE.KeyEnvSpec W names
   beKeyEnvPrefix : ∀ W, NeedsBE.KeyEnvPrefixSpec W names
   bcEqualCacheReplay : ∀ W, NeedsBC.EqualCacheReplaySpec W names
@@ -246,7 +246,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     string_constructor_body W names fs ih (NeedsBE.named_spec W names),
     apply_body W names fs ih (NeedsBE.nat_spec W names) (NeedsBE.neutralApp_spec W names),
     eval_body W names fs ih,
-    eval_leaf_body W names fs ih (NeedsBE.importLevel_spec W names) (NeedsBE.substLevel_spec W names) (NeedsBE.constLevels_spec W names) (h.beSubstList W) (NeedsBE.constant_spec W names) (NeedsBE.literal_of_nat (NeedsBE.nat_spec W names)),
+    eval_leaf_body W names fs ih (NeedsBE.importLevel_spec W names) (NeedsBE.substLevel_spec W names) (NeedsBE.constLevels_spec W names) (NeedsBE.substList_spec W names) (NeedsBE.constant_spec W names) (NeedsBE.literal_of_nat (NeedsBE.nat_spec W names)),
     local_body W names fs ih,
     eval_memo_body W names fs ih (h.beKeyEnv W) (h.beKeyEnvPrefix W),
     eval_memo_closure_1_body W names fs ih,

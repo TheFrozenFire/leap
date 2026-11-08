@@ -974,6 +974,7 @@ import Proof.Nbe.StringSupportBE
 import Proof.Nbe.StructuralNames
 import Proof.Nbe.StructureEta
 import Proof.Nbe.SubstLevelPrimitiveBE
+import Proof.Nbe.SubstListPrimitiveBE
 import Proof.Nbe.Support
 import Proof.Nbe.TableBE
 import Proof.Nbe.TableClearable
