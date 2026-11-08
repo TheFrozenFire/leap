@@ -59,7 +59,7 @@ variable {k : Nat} {Γ : Ctx} {σ : List (String × Ty)} {Φ : Flow} {W : StoreT
 /-- Reading a variable that throws in its temporal dead zone. -/
 theorem Out.tdz {α : Type} {R : StoreTy → α → State → Prop} {sm : Summary} {x : String}
     {l : EnvLoc} {b : Binding} {bs : List (String × Ty)} {d : Value → M α} (ht : Typed W s env Γ σ Φ)
-    (hb : BindingAt s env x l b) (hl : W.envs l = some bs) (hv : b.value = none) :
+    (hb : BindingAt s env x l b) (hl : W.envs l = some bs) (hv : bindingValue s l x b = none) :
     Out W s env sm [] R (run (getBinding env x >>= d) s) := by
   rw [run_bind, run_getBinding_none ht.store hb hl hv, run_throwError]
   exact ⟨W, (Grows.push s _).step ht.store (cells_pushError ht.store ht.library.toRealmOK _)
@@ -79,11 +79,11 @@ theorem safe_eqLit {op : BinaryOp} {eq : Bool} {x : String} {vt : VarTy} {τ u :
   | succ k =>
     obtain ⟨lb, b, bs, hb, hbs, _⟩ := ht.flow.vars x vt hx
     rw [evalExpr_ident]
-    cases hv : b.value with
+    cases hv : bindingValue s lb x b with
     | none => exact Out.tdz ht hb hbs hv
     | some v =>
       obtain ⟨w, w', hw, hw', he⟩ := lit_eval hl
-      rw [run_bind, Logic.run_getBinding (hb.lookupBinding ht.store) hv]
+      rw [run_bind, run_getBinding_some ht.store hb hv]
       dsimp only
       rw [run_bind, hw]
       dsimp only
@@ -124,14 +124,14 @@ theorem safe_eqTypeof {op : BinaryOp} {eq : Bool} {x : String} {vt : VarTy} {τ 
     | succ k =>
       obtain ⟨lb, b, bs, hb, hbs, _⟩ := ht.flow.vars x vt hx
       rw [evalExpr_ident]
-      cases hv : b.value with
+      cases hv : bindingValue s lb x b with
       | none =>
         rw [run_bind, run_bind, run_getBinding_none ht.store hb hbs hv, run_throwError]
         exact ⟨W, (Grows.push s _).step ht.store (cells_pushError ht.store ht.library.toRealmOK _)
       (ClosuresFrom.push s _ (fun _ h => by simp [errorObj] at h)) env _ [], by simp [Value.Valid]⟩
       | some v =>
         obtain ⟨actual, hr⟩ := run_typeOf (hb.valid ht.store hv)
-        rw [run_bind, run_bind, Logic.run_getBinding (hb.lookupBinding ht.store) hv]
+        rw [run_bind, run_bind, run_getBinding_some ht.store hb hv]
         dsimp only
         simp only [unaryOp, run_bind, hr, run_pure]
         rw [show evalExpr (k + 1 + 1) env (.str tag) = pure (.string tag) by simp only [evalExpr],
@@ -193,7 +193,7 @@ theorem safe_eqField {op : BinaryOp} {eq : Bool} {x : String} {vt : VarTy} {τ f
     | succ k =>
       obtain ⟨lb, b, bs, hb, hbs, _⟩ := ht.flow.vars x vt hx
       rw [evalExpr_ident]
-      cases hv : b.value with
+      cases hv : bindingValue s lb x b with
       | none =>
         rw [run_bind, run_bind, run_getBinding_none ht.store hb hbs hv, run_throwError]
         exact ⟨W, (Grows.push s _).step ht.store (cells_pushError ht.store ht.library.toRealmOK _)
@@ -203,7 +203,7 @@ theorem safe_eqField {op : BinaryOp} {eq : Bool} {x : String} {vt : VarTy} {τ f
         obtain ⟨fv, hfv, _, hread⟩ := record_field_value (call := callFunction (k + 1)) ht.store
           (hf.current_value hx hτ hb hv) hrf
         obtain ⟨w, w', hw, hw', he⟩ := lit_eval hl
-        rw [run_bind, run_bind, Logic.run_getBinding (hb.lookupBinding ht.store) hv]
+        rw [run_bind, run_bind, run_getBinding_some ht.store hb hv]
         dsimp only
         rw [hfv]
         dsimp only

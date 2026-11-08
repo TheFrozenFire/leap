@@ -42,6 +42,57 @@ theorem ClosuresFrom.push (s : State) (o : Obj) (hk : ∀ c, o.kind ≠ .closure
   · cases h; exact absurd hc (hk c)
   · exact ⟨o', h, hc⟩
 
+/-- An import's facts depend only on the environment records, the global one, and the typing of
+records. -/
+theorem ImportOK.of_envs {W W' : StoreTy} {s s' : State} {l t : EnvLoc} {e : EnvRec} {bs : List (String × Ty)}
+    {x y : String} (hw : W ≼ W') (henv : ∀ l, s'.env? l = s.env? l) (hgl : s'.globalEnv = s.globalEnv)
+    (h : ImportOK W s l e bs x t y) : ImportOK W' s' l e bs x t y := by
+  obtain ⟨hi, ho, hth, ⟨g, hg', hgo⟩, hlt, ⟨ty, bs', et, hx, hwt, hy, hsh, het, heto, hb⟩⟩ := h
+  obtain ⟨hwt', hsh'⟩ := hw.2 t bs' hwt
+  exact ⟨hi, by rw [hgl]; exact ho, hth, ⟨g, by rw [hgl, henv]; exact hg', hgo⟩, hlt,
+    ⟨ty, bs', et, hx, hwt', hy, by rw [hsh']; exact hsh, by rw [henv]; exact het, by rw [hgl]; exact heto,
+      hb⟩⟩
+
+/-- The import bindings of a state's typed records, in a state with its environment records. -/
+theorem StoreOK.imports_of_envs {W W' : StoreTy} {s s' : State} (hs : StoreOK W s) (hw : W ≼ W')
+    (henv : ∀ l, s'.env? l = s.env? l) (hgl : s'.globalEnv = s.globalEnv) :
+    ∀ l bs, W.envs l = some bs → ∃ e, s'.env? l = some e ∧
+      ∀ x t y, e.indirect.lookup x = some (t, y) → ImportOK W' s' l e bs x t y := by
+  intro l bs hb
+  obtain ⟨e, he, hi⟩ := hs.imports l bs hb
+  exact ⟨e, by rw [henv]; exact he, fun x t y hx => (hi x t y hx).of_envs hw henv hgl⟩
+
+/-- An import's facts depend only on the records it mentions, which a state keeping the existing
+records keeps. -/
+theorem ImportOK.of_old {W W' : StoreTy} {s s' : State} {l t : EnvLoc} {e : EnvRec}
+    {bs : List (String × Ty)} {x y : String} (hw : W ≼ W')
+    (hold : ∀ l, l < s.envs.size → s'.env? l = s.env? l) (hgl : s'.globalEnv = s.globalEnv)
+    (h : ImportOK W s l e bs x t y) : ImportOK W' s' l e bs x t y := by
+  obtain ⟨hi, ho, hth, ⟨g, hg', hgo⟩, hlt, ⟨ty, bs', et, hx, hwt, hy, hsh, het, heto, hb⟩⟩ := h
+  obtain ⟨hwt', hsh'⟩ := hw.2 t bs' hwt
+  exact ⟨hi, by rw [hgl]; exact ho, hth, ⟨g, by rw [hgl, hold _ (env?_lt hg')]; exact hg', hgo⟩, hlt,
+    ⟨ty, bs', et, hx, hwt', hy, by rw [hsh']; exact hsh, by rw [hold _ (env?_lt het)]; exact het,
+      by rw [hgl]; exact heto, hb⟩⟩
+
+/-- The import bindings of a state that keeps the existing records and whose newly typed records
+have no import bindings. -/
+theorem StoreOK.imports_new {W W' : StoreTy} {s s' : State} (hs : StoreOK W s) (hw : W ≼ W')
+    (hold : ∀ l, l < s.envs.size → s'.env? l = s.env? l) (hgl : s'.globalEnv = s.globalEnv)
+    (hnew : ∀ l bs, W'.envs l = some bs → W.envs l = none → ∃ e, s'.env? l = some e ∧ e.indirect = []) :
+    ∀ l bs, W'.envs l = some bs → ∃ e, s'.env? l = some e ∧
+      ∀ x t y, e.indirect.lookup x = some (t, y) → ImportOK W' s' l e bs x t y := by
+  intro l bs hb
+  cases hw0 : W.envs l with
+  | none =>
+    obtain ⟨e, he, hi⟩ := hnew l bs hb hw0
+    exact ⟨e, he, fun x t y h => by rw [hi] at h; cases h⟩
+  | some bs₀ =>
+    have hbs := (hw.2 l bs₀ hw0).1
+    rw [hb] at hbs
+    cases hbs
+    obtain ⟨e, he, hi⟩ := hs.imports l bs hw0
+    exact ⟨e, by rw [hold _ (env?_lt he)]; exact he, fun x t y hx => (hi x t y hx).of_old hw hold hgl⟩
+
 section grows
 
 variable {s s' : State} (hg : Grows s s')
@@ -74,14 +125,22 @@ theorem Grows.prototypeLacks {name : PropertyKey} {p : Option Loc} (h : Prototyp
   | root => exact .root
   | step ho hown hu _ ih => exact .step (hg.objs _ _ ho) hown hu ih
 
+theorem Grows.bindingValue {l : EnvLoc} {x : String} {b : Binding} :
+    JS.Types.bindingValue s' l x b = JS.Types.bindingValue s l x b :=
+  bindingValue_congr (hg.envs l) (fun _ t _ _ _ => hg.envs t)
+
+theorem ImportOK.grows {W : StoreTy} {l t : EnvLoc} {e : EnvRec} {bs : List (String × Ty)} {x y : String}
+    (h : ImportOK W s l e bs x t y) : ImportOK W s' l e bs x t y :=
+  h.of_envs (WorldExtends.refl W) hg.envs hg.globalEnv
+
 theorem Grows.flowOK {W : StoreTy} {env : EnvLoc} {Γ : Ctx} {σ} {Φ : Flow}
     (h : FlowOK W s env Γ σ Φ) : FlowOK W s' env Γ σ Φ := by
   refine ⟨fun x vt hx => ?_, fun y l bs t hr => h.scope y l bs t (hg.resolves_back hr), h.types,
     fun i a hi => ?_, ?_⟩
-  · obtain ⟨l, b, bs, hb, rest⟩ := h.vars x vt hx
-    exact ⟨l, b, bs, hg.binding hb, rest⟩
+  · obtain ⟨l, b, bs, hb, hw, hm, hmut, hval, rest⟩ := h.vars x vt hx
+    exact ⟨l, b, bs, hg.binding hb, hw, hm, hmut, fun v hv => hval v (hg.bindingValue ▸ hv), rest⟩
   · obtain ⟨ha, hi', la, ba, loc, len, w, n, hba, hbv, ho, hidx, hn⟩ := h.bounds i a hi
-    refine ⟨ha, hi', la, ba, loc, len, w, n, hg.binding hba, hbv, ?_, ?_, hn⟩
+    refine ⟨ha, hi', la, ba, loc, len, w, n, hg.binding hba, hg.bindingValue ▸ hbv, ?_, ?_, hn⟩
     · cases hl : s.obj? loc with
       | none => rw [hl] at ho; cases ho
       | some o => rw [hl] at ho; rw [hg.objs loc o hl]; exact ho
@@ -89,7 +148,7 @@ theorem Grows.flowOK {W : StoreTy} {env : EnvLoc} {Γ : Ctx} {σ} {Φ : Flow}
       | lit _ => exact hidx
       | var y =>
         obtain ⟨li, bi, ni, hbi, hvi, hni⟩ := hidx
-        exact ⟨li, bi, ni, hg.binding hbi, hvi, hni⟩
+        exact ⟨li, bi, ni, hg.binding hbi, hg.bindingValue ▸ hvi, hni⟩
   · obtain ⟨v, hv, hty⟩ := h.this
     exact ⟨v, hg.this hv, hty⟩
 
@@ -137,8 +196,7 @@ theorem Grows.storeOK {W : StoreTy} (h : StoreOK W s) (hc : Logic.CellsWF s') : 
     exact ⟨o, hg.objs l o ho, hg.objOK hok⟩
   · obtain ⟨hnd, e, he, hv⟩ := h.envs l bs hb
     exact ⟨hnd, e, by rw [hg.envs]; exact he, hv⟩
-  · obtain ⟨e, he, hi⟩ := h.direct l bs hb
-    exact ⟨e, by rw [hg.envs]; exact he, hi⟩
+  · exact h.imports_of_envs (WorldExtends.refl W) hg.envs hg.globalEnv l bs hb
 
 theorem Grows.preserves (W : StoreTy) (hm : s'.modules = s.modules := by rfl) : Preserves W s s' where
   objs_size := hg.objs_size

@@ -69,9 +69,17 @@ theorem Out.bind_into {α β : Type} {W : StoreTy} {s : State} {env : EnvLoc} {s
 
 /-- The value of an initialized binding refers to an existing object. -/
 theorem BindingAt.valid {W : StoreTy} {s : State} {env l : EnvLoc} {x : String} {b : Binding}
-    {v : Value} (hs : StoreOK W s) (h : BindingAt s env x l b) (hv : b.value = some v) : v.Valid s := by
+    {v : Value} (hs : StoreOK W s) (h : BindingAt s env x l b) (hv : bindingValue s l x b = some v) :
+    v.Valid s := by
   obtain ⟨_, e, he, hb⟩ := h
-  exact (hs.cells.envs l e he).vars (x, b) (lookup_mem hb) v hv
+  cases hbv : b.value with
+  | some w =>
+    rw [bindingValue_of_value hbv] at hv
+    cases hv
+    exact (hs.cells.envs l e he).vars (x, b) (lookup_mem hb) _ hbv
+  | none =>
+    obtain ⟨_, t, y, et, b', _, _, het, hy, hv'⟩ := bindingValue_import hbv hv
+    exact (hs.cells.envs t et het).vars (y, b') (lookup_mem hy) v hv'
 
 theorem ThisIs.valid {W : StoreTy} {s : State} {env : EnvLoc} {v : Value} (hs : StoreOK W s)
     (h : ThisIs s env v) : v.Valid s := by
@@ -141,12 +149,12 @@ theorem safe_ident {x : String} {vt : VarTy} {τ : Ty} (hx : Γ.lookup x = some 
       (run (evalExpr (k + 1) env (.ident x)) s) := by
   simp only [evalExpr]
   obtain ⟨l, b, bs, hb, hbs, _⟩ := ht.flow.vars x vt hx
-  cases hv : b.value with
+  cases hv : bindingValue s l x b with
   | none =>
     rw [run_getBinding_none ht.store hb hbs hv]
     exact Out.throwError ht.store ht.library.toRealmOK _ _
   | some v =>
-    rw [Logic.run_getBinding (hb.lookupBinding ht.store) hv]
+    rw [run_getBinding_some ht.store hb hv]
     have hf : EnvMatches W s env Γ σ (some Φ) := ht.flow
     refine Out.pure ht.store ⟨hb.valid ht.store hv, hf.current_value hx hτ hb hv, ?_⟩
     cases htest : toBoolean v

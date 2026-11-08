@@ -95,7 +95,7 @@ theorem safe_assignOp_elem {j : Nat} {P : Expr → Prop} (ihj1 : ExprSafe P (j +
         simp only [idxOf?, Option.some.injEq] at hI
         subst hI
         obtain ⟨ly, by', x, hby, hvy, hx⟩ := hidx
-        exact ⟨x, by rw [evalExpr_ident]; exact Logic.run_getBinding (hby.lookupBinding ht.store) hvy, hx⟩
+        exact ⟨x, by rw [evalExpr_ident]; exact run_getBinding_some ht.store hby hvy, hx⟩
       | num m =>
         obtain ⟨n', rfl, hm⟩ := idxOf?_num hI
         simp only [IdxValue] at hidx
@@ -104,7 +104,7 @@ theorem safe_assignOp_elem {j : Nat} {P : Expr → Prop} (ihj1 : ExprSafe P (j +
       | _ => simp [idxOf?] at hI
     obtain ⟨x, hrk, hx⟩ := hkey
     obtain ⟨old, hread, _, hot⟩ := hview.read (call := callFunction (j + 1)) ht.store hk hx hlt
-    rw [run_bind, evalExpr_ident, Logic.run_getBinding (hba.lookupBinding ht.store) hv]
+    rw [run_bind, evalExpr_ident, run_getBinding_some ht.store hba hv]
     dsimp only
     rw [run_bind, hrk]
     dsimp only
@@ -232,7 +232,7 @@ theorem safe_update_elem {j : Nat} {a : String} {k : Expr} {I : Idx} {τ n : Ty}
         simp only [idxOf?, Option.some.injEq] at hI
         subst hI
         obtain ⟨ly, by', x, hby, hvy, hx⟩ := hidx
-        exact ⟨x, by rw [evalExpr_ident]; exact Logic.run_getBinding (hby.lookupBinding ht.store) hvy, hx⟩
+        exact ⟨x, by rw [evalExpr_ident]; exact run_getBinding_some ht.store hby hvy, hx⟩
       | num m =>
         obtain ⟨n'', rfl, hm⟩ := idxOf?_num hI
         simp only [IdxValue] at hidx
@@ -241,7 +241,7 @@ theorem safe_update_elem {j : Nat} {a : String} {k : Expr} {I : Idx} {τ n : Ty}
       | _ => simp [idxOf?] at hI
     obtain ⟨x, hrk, hx⟩ := hkey
     obtain ⟨old, hread, _, hot⟩ := hview.read (call := callFunction (j + 1)) ht.store hk hx hlt
-    rw [run_bind, evalExpr_ident, Logic.run_getBinding (hba.lookupBinding ht.store) hv]
+    rw [run_bind, evalExpr_ident, run_getBinding_some ht.store hba hv]
     dsimp only
     rw [run_bind, hrk]
     dsimp only

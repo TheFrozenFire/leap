@@ -378,7 +378,7 @@ theorem FlowOK.call {W' : StoreTy} {s' : State} {R : EnvRec}
     (hfp : Γc.fresh names = true)
     (hfd : (Γc.enter pdecls tps recvT res₀ ia).fresh (decls.map (·.1)) = true)
     (hgrow : Grows (s.pushEnv R) s') (hRo : R.outer = some c.env) (hRu : R.unmodelled = [])
-    (hw : W ≼ W') (hwl : W'.envs s.envs.size = some (entryTy (σ ++ σc) (decls ++ pdecls)))
+    (hRi : R.indirect = []) (himp : ImportsOK W s) (hw : W ≼ W') (hwl : W'.envs s.envs.size = some (entryTy (σ ++ σc) (decls ++ pdecls)))
     (hshl : W'.shared s.envs.size = entryShared ia (decls ++ pdecls))
     (hscope : ∀ y l bs t, Resolves s' c.env y l → W'.envs l = some bs → (y, t) ∈ bs →
       (Γc.lookup y).isSome = true)
@@ -449,7 +449,7 @@ theorem FlowOK.call {W' : StoreTy} {s' : State} {R : EnvRec}
           exact hxn (htys p hp')
         simp only [Flow.typeOf, hnt, hlook, hd, Option.some_or, Option.map_some, Option.some.injEq] at ht
         subst ht
-        exact hbv v hv
+        exact hbv v (bindingValue_own hn hRi ▸ hv)
       · rw [hshl, entryShared_iff hdsnd hds] at hsh
         unfold Ctx.stable at hst
         rw [hlook, hd, Option.some_or, hlocals, hcw] at hst
@@ -478,7 +478,7 @@ theorem FlowOK.call {W' : StoreTy} {s' : State} {R : EnvRec}
             split at ht
             · exact ht
             · rw [hlook, hd, Option.none_or] at ht; rw [enter_lookup]; exact ht
-          exact hbv v hv t ht'
+          exact hbv v (bindingValue_own hn hRi ▸ hv) t ht'
         · rw [hshl, entryShared_iff hdsnd hds] at hsh
           unfold Ctx.stable at hst
           rw [hlook, hd, Option.none_or, hp, Option.some_or, hlocals, hcw] at hst
@@ -505,7 +505,8 @@ theorem FlowOK.call {W' : StoreTy} {s' : State} {R : EnvRec}
           simp only [Flow.typeOf, hnt, hlook, hd, hp, hx, Option.none_or, Option.map_some,
             Option.some.injEq] at ht
           subst ht
-          have := hval v hv vt.ty (by simp [entryFlow, Flow.typeOf, hx])
+          have := hval v (himp.bindingValue_old (fun l h => (hgrow.envs l).trans (pushEnv_env?_old h)) hwlo ▸ hv)
+            vt.ty (by simp [entryFlow, Flow.typeOf, hx])
           rw [hty₀]
           exact ValueHasType.mono hw _ this
         · rw [hsh₁]
@@ -632,7 +633,8 @@ theorem entry_typed {W : StoreTy} {sa : State} {c : Closure} {Γc : Ctx} {σc σ
       (bs := entryTy (σ ++ σc) (decls ++ pdecls)) (sh := entryShared ia (decls ++ pdecls)) hsa hclo))).scope
   have hflow := FlowOK.call (W' := fnTy W sa (entryTy (σ ++ σc) (decls ++ pdecls)) (entryShared ia (decls ++ pdecls))
       (σ ++ σc) decls fds) (s' := fnState sa R fds) (R := { R with vars := R.vars ++ Logic.functionBindings sa.objs.size fds })
-    (Ψ := Ψ) (Ψp := Ψp) hclo hsh hwf hσ htps hpn hpm hfp hfd fnState_grows hRo hRu (fnTy_ext hsa)
+    (Ψ := Ψ) (Ψp := Ψp) hclo hsh hwf hσ htps hpn hpm hfp hfd fnState_grows hRo hRu (by simpa using hRi) hsa.imports
+    (fnTy_ext hsa)
     (by rw [(withFns_envs _ _ _).1]; simp [StoreTy.withEnv]) (by rw [(withFns_envs _ _ _).2]; simp [StoreTy.withEnv])
     hscope hRp hRd hRn htys hbds hty hbd (hthis.elim fun v ⟨hv, ht⟩ => ⟨v, hv, ValueHasType.mono (fnTy_ext hsa) _ ht⟩)
   have hdnd : (decls.map (·.1)).Nodup := (List.nodup_append.mp (by simpa using hdsnd)).1
@@ -1151,7 +1153,7 @@ theorem closure_call_safe {k : Nat} (ihe : ∀ j < k, ExprSafe FragmentExpr j)
         subst hbb
         refine ⟨b, by simp only [List.lookup_append, hb₀, Option.some_or], hr₂mut x hx b hb₀,
           fun v hv t ht => ?_⟩
-        exact ValueHasType.mono_objs hobjF _ (hval v hv t ht)
+        exact ValueHasType.mono_objs hobjF _ (hval v (bindingValue_of_value hv) t ht)
       have hfdl : ∀ p ∈ functionDecls body, p.1 ∉ (lexicalNames body).map (·.1) := fun p hp hm =>
         (List.nodup_append.mp hnd).2.2 _ hm _ (List.mem_map_of_mem hp) rfl
       have hcov : ((Γc.enter pdecls tps₀ (if fk = .arrow then Γc.this else recv₀) res₀ (Function.mk nm params restPat body fk).summary.innerAssigned).extend decls).Covers (Stmt.summaries body) := by

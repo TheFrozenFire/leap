@@ -175,12 +175,15 @@ theorem copy_typed {Γ : Ctx} {σ : List (String × Ty)} {Φ : Flow} {bs : List 
     rcases (tb hb).2 with hb' | ⟨rfl, hb'⟩
     · obtain ⟨h1, h2⟩ := hold l hl
       exact ⟨l, b, bs', hb', by rw [h1]; exact hwl, hm, hmut,
-        fun v hv t ht => ValueHasType.mono hw _ (hval v hv t ht), fun hs' => by rw [h2]; exact hst hs',
-        fun hm' hc => by rw [h2]; exact hsh hm' hc⟩
+        fun v hv t ht => ValueHasType.mono hw _
+          (hval v (hs.bindingValue_old (fun _ h => pushEnv_env?_old h) hwl ▸ hv) t ht),
+        fun hs' => by rw [h2]; exact hst hs', fun hm' hc => by rw [h2]; exact hsh hm' hc⟩
     · rw [hW] at hwl; cases hwl
       exact ⟨s.envs.size, _, bs, hb', hnew.1, hm, fun _ => rfl,
-        fun v hv t ht => ValueHasType.mono hw _ (hval v hv t ht), fun hs' => by rw [hnew.2]; exact hst hs',
-        fun hm' hc => by rw [hnew.2]; exact hsh hm' hc⟩
+        fun v hv t ht => ValueHasType.mono hw _ (hval v (by
+          rw [bindingValue_own hrn rfl] at hv
+          rw [hs.bindingValue_noThis hW hr hrt]; exact hv) t ht),
+        fun hs' => by rw [hnew.2]; exact hst hs', fun hm' hc => by rw [hnew.2]; exact hsh hm' hc⟩
   · cases hres with
     | here he hy =>
       rw [hrn] at he; cases he
@@ -200,18 +203,22 @@ theorem copy_typed {Γ : Ctx} {σ : List (String × Ty)} {Φ : Flow} {bs : List 
       rw [(hold l (Logic.lt_of_env? he)).1] at hwl
       exact h.scope y l bs' t (.outer hr (by simp [hnone y hyn]) (by simp [hru]) hro hr0) hwl hm
   · obtain ⟨ha, hgi, la, ba, loc, len, w, m, hba, hbv, hko, hidx, hlt'⟩ := h.bounds i a hi
-    have move : ∀ {x l b}, BindingAt s le x l b → ∃ l' b', BindingAt s' s.envs.size x l' b' ∧ b'.value = b.value :=
-      fun hb => by
-        rcases (tb hb).2 with h' | ⟨_, h'⟩
-        · exact ⟨_, _, h', rfl⟩
-        · exact ⟨_, _, h', rfl⟩
-    obtain ⟨la', ba', hba', hv'⟩ := move hba
+    have move : ∀ {x l b}, (Γ.lookup x).isSome = true → BindingAt s le x l b →
+        ∃ l' b', BindingAt s' s.envs.size x l' b' ∧ bindingValue s' l' x b' = bindingValue s l x b := by
+      intro x l b hx hb
+      obtain ⟨vt, hvt⟩ := Option.isSome_iff_exists.mp hx
+      obtain ⟨l₀, b₀, bs₀, hb₀, hwl₀, _⟩ := h.vars x vt hvt
+      obtain ⟨rfl, rfl⟩ := hb.unique hb₀
+      rcases (tb hb).2 with h' | ⟨rfl, h'⟩
+      · exact ⟨_, _, h', hs.bindingValue_old (fun _ h => pushEnv_env?_old h) hwl₀⟩
+      · exact ⟨_, _, h', by rw [bindingValue_own hrn rfl, hs.bindingValue_noThis hwl₀ hr hrt]⟩
+    obtain ⟨la', ba', hba', hv'⟩ := move ha hba
     refine ⟨ha, hgi, la', ba', loc, len, w, m, hba', by rw [hv']; exact hbv, hko, ?_, hlt'⟩
     cases i with
     | lit _ => exact hidx
     | var y =>
       obtain ⟨li, bi, ni, hbi, hvi, hni⟩ := hidx
-      obtain ⟨li', bi', hbi', hvi'⟩ := move hbi
+      obtain ⟨li', bi', hbi', hvi'⟩ := move (hgi y rfl) hbi
       exact ⟨li', bi', ni, hbi', by rw [hvi']; exact hvi, hni⟩
   · obtain ⟨v, hv, hty⟩ := h.this
     refine ⟨v, ?_, ValueHasType.mono hw _ hty⟩
@@ -713,7 +720,7 @@ theorem loop_entry {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ : Lis
     obtain ⟨v, hv, hvt⟩ := ht.flow.this
     exact ⟨v, .outer pushEnv_env?_new rfl rfl ((Preserves.pushEnv (W := W)).this hv), hvt⟩
   obtain ⟨hen, hflow⟩ := scope_entry (r₀ := r₀) (body := [Stmt.decl kd ds]) (decls := decls)
-    (Ψ := Φ.declare (decls.map (·.1))) ht.store ht.library ht.env rfl rfl rfl hwf₀ ht.tvars ht.closed
+    (Ψ := Φ.declare (decls.map (·.1))) ht.store ht.library ht.env rfl rfl rfl rfl hwf₀ ht.tvars ht.closed
     (ht.wf.extend hwfd (fresh_arguments hfresh)) hfresh hlex
     (fun x vt hx => .inl (by rw [hlexn]; exact List.mem_map.mpr ⟨(x, vt), lookup_mem hx, rfl⟩))
     (fun p hp => by rw [hfdn] at hp; cases hp) hndl (fun p hp => by rw [hfdn] at hp; cases hp)
@@ -730,10 +737,10 @@ theorem loop_entry {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ : Lis
     refine ⟨_, scopeState_env?_new, rfl, rfl, rfl, fun x => ⟨fun h => ?_, fun hx => ?_⟩⟩
     · by_cases hx : x ∈ decls.map (·.1)
       · exact hx
-      · rw [scopeRec_none (by rw [hlexn]; exact hx) (by rw [hfdn]; simp)] at h; cases h
+      · rw [scopeRec_none rfl (by rw [hlexn]; exact hx) (by rw [hfdn]; simp)] at h; cases h
     · rw [← hlexn] at hx
       obtain ⟨⟨y, m⟩, hm, rfl⟩ := List.mem_map.mp hx
-      rw [scopeRec_lexical (hnd := hndl) hm]; rfl
+      rw [scopeRec_lexical (hnd := hndl) rfl hm]; rfl
   have hWe : ((W.withEnv s.envs.size (blockTy σ decls) (blockShared Γ decls)).withFns σ decls s.objs.size
       (functionDecls [Stmt.decl kd ds])).envs s.envs.size = some (blockTy σ decls) := by
     rw [(withFns_envs _ _ _).1]; simp [StoreTy.withEnv]

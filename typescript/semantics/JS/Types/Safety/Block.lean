@@ -152,19 +152,28 @@ theorem FlowOK.pushEnv {env : EnvLoc} {Γ : Ctx} {σ} {Φ : Flow} {bs : List (St
   refine ⟨fun x vt hx => ?_, fun y l bs' t hr hwl hm => ?_, h.types, fun i a hi => ?_, ?_⟩
   · obtain ⟨l, b, bs, hb, hwl, hm, hmut, hval, hst, hsh⟩ := h.vars x vt hx
     obtain ⟨hwl', hsh'⟩ := hw.2 l bs hwl
-    exact ⟨l, b, bs, hb.pushEnv, hwl', hm, hmut, fun v hv t ht => ValueHasType.mono hw _ (hval v hv t ht),
+    have hbv := hs.bindingValue_old (s' := s.pushEnv r) (fun _ h => pushEnv_env?_old h) (x := x) (b := b) hwl
+    exact ⟨l, b, bs, hb.pushEnv, hwl', hm, hmut,
+      fun v hv t ht => ValueHasType.mono hw _ (hval v (hbv ▸ hv) t ht),
       fun hs => hsh' ▸ hst hs, fun hm hc => hsh' ▸ hsh hm hc⟩
   · have hr0 := (Preserves.pushEnv (W := W) (r := r)).resolves_back hs hr (h.this.elim fun _ hv => hv.1.exists_env)
     obtain ⟨e, he⟩ := hr0.exists_target
     rw [(withEnv_old (Logic.lt_of_env? he)).1] at hwl
     exact h.scope y l bs' t hr0 hwl hm
-  · obtain ⟨ha, hgi, la, ba, loc, len, w, n, hba, hbv, ho, hidx, hn⟩ := h.bounds i a hi
-    refine ⟨ha, hgi, la, ba, loc, len, w, n, hba.pushEnv, hbv, ho, ?_, hn⟩
+  · have hold : ∀ {y l b}, (Γ.lookup y).isSome = true → BindingAt s env y l b →
+        bindingValue (s.pushEnv r) l y b = bindingValue s l y b := by
+      intro y l b hy hb
+      obtain ⟨vt, hvt⟩ := Option.isSome_iff_exists.mp hy
+      obtain ⟨l', b', bs, hb', hwl, _⟩ := h.vars y vt hvt
+      obtain ⟨rfl, rfl⟩ := hb.unique hb'
+      exact hs.bindingValue_old (fun _ h => pushEnv_env?_old h) hwl
+    obtain ⟨ha, hgi, la, ba, loc, len, w, n, hba, hbv, ho, hidx, hn⟩ := h.bounds i a hi
+    refine ⟨ha, hgi, la, ba, loc, len, w, n, hba.pushEnv, (hold ha hba).symm ▸ hbv, ho, ?_, hn⟩
     cases i with
     | lit _ => exact hidx
     | var y =>
       obtain ⟨li, bi, ni, hbi, hvi, hni⟩ := hidx
-      exact ⟨li, bi, ni, hbi.pushEnv, hvi, hni⟩
+      exact ⟨li, bi, ni, hbi.pushEnv, (hold (hgi y rfl) hbi).symm ▸ hvi, hni⟩
   · obtain ⟨v, hv, hty⟩ := h.this
     exact ⟨v, (Preserves.pushEnv (W := W)).this hv, ValueHasType.mono hw _ hty⟩
 
@@ -230,9 +239,8 @@ theorem StoreOK.pushEnv {bs : List (String × Ty)} {sh : List String} (hs : Stor
     split at hw'
     · rename_i hl
       subst hl
-      exact ⟨r, pushEnv_env?_new, hri⟩
-    · obtain ⟨e, he, hi⟩ := hs.direct l bs' hw'
-      exact ⟨e, by rw [pushEnv_env?_old (Logic.lt_of_env? he)]; exact he, hi⟩
+      exact ⟨r, pushEnv_env?_new, fun x t y h => by rw [hri] at h; cases h⟩
+    · exact hs.imports_preserve (Preserves.pushEnv (W := W) (r := r)) hw l bs' hw'
   · obtain ⟨o, ho, hok⟩ := hs.objs l d hd
     exact ⟨o, ho, hok.pushEnv hs⟩
   · simp only [StoreTy.withEnv] at hw'
@@ -357,7 +365,7 @@ theorem FlowOK.enter_rec {W' : StoreTy} {s' : State} {n : EnvLoc} {r : EnvRec}
     {decls : List (String × VarTy)} (hfresh : Γ.fresh (decls.map (·.1)) = true)
     (hvars : ∀ x vt, Γ.lookup x = some vt → ∃ l b bs, BindingAt s' env x l b ∧ W'.envs l = some bs ∧
       (x, vt.ty.subst σ) ∈ bs ∧ (vt.mutable = true → b.mutable = true) ∧
-      (∀ v, b.value = some v → ∀ t, Φ.typeOf Γ x = some t → ValueHasType W' v (t.subst σ)) ∧
+      (∀ v, bindingValue s' l x b = some v → ∀ t, Φ.typeOf Γ x = some t → ValueHasType W' v (t.subst σ)) ∧
       (Γ.stable x = true → x ∉ W'.shared l) ∧
       (vt.mutable = true → x ∈ Γ.closureWritten → x ∈ W'.shared l))
     (hscope : ∀ y l bs t, Resolves s' env y l → W'.envs l = some bs → (y, t) ∈ bs →
@@ -365,7 +373,7 @@ theorem FlowOK.enter_rec {W' : StoreTy} {s' : State} {n : EnvLoc} {r : EnvRec}
     (htypes : ∀ x t, (x, t) ∈ Φ.types → (Γ.lookup x).isSome = true)
     (hbounds : ∀ i a, (i, a) ∈ Φ.bounds → (Γ.lookup a).isSome = true ∧
       (∀ y, i = .var y → (Γ.lookup y).isSome = true) ∧ BoundHolds s' env i a)
-    (hn : s'.env? n = some r) (hro : r.outer = some env) (hru : r.unmodelled = [])
+    (hn : s'.env? n = some r) (hro : r.outer = some env) (hru : r.unmodelled = []) (hri : r.indirect = [])
     (hrv : ∀ x, decls.lookup x = none → (Γ.lookup x).isSome = true → r.vars.lookup x = none)
     (hrb : ∀ x vt, decls.lookup x = some vt → ∃ b, r.vars.lookup x = some b ∧
       (vt.mutable = true → b.mutable = true) ∧ ∀ v, b.value = some v → ValueHasType W' v (vt.ty.subst σ))
@@ -409,6 +417,8 @@ theorem FlowOK.enter_rec {W' : StoreTy} {s' : State} {n : EnvLoc} {r : EnvRec}
         simp only [Flow.typeOf, hnone, Ctx.extend_lookup, hd, Option.some_or, Option.map_some,
           Option.some.injEq] at ht
         subst ht
+        simp only [bindingValue, hn, hri, List.lookup_nil, Option.bind_some, Option.bind_none,
+          Option.or_none] at hv
         exact hval v hv
       · intro hst hsh'
         rw [hsh, blockShared_iff hnd hd] at hsh'
