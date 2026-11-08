@@ -134,11 +134,12 @@ theorem best_knap (ws vs : List Int) (hw : ∀ w ∈ ws, 1 ≤ w ∧ w.natAbs �
       simp only [show ¬ (ws[n]! > (c : Int)) by omega, ↓reduceIte]
 /-- The weights are the Numbers of integers at least `1`. -/
 theorem weights_ofInt {weights : Array JS.Number}
-    (h : ∀ i : Nat, i < weights.size → JS.Shallow.isSafeInteger weights[i]! = true ∧ JS.Number.lessThan weights[i]! (JS.Number.ofNat 1) = some false) :
+    (h : ∀ i : Nat, ∀ hi : i < weights.size, JS.Shallow.isSafeInteger weights[i] = true ∧
+      JS.Number.lessThan weights[i] (JS.Number.ofNat 1) = some false) :
     ∀ i < weights.size, ∃ k : Int, 1 ≤ k ∧ k.natAbs ≤ 2^53 ∧ weights[i]! = .ofInt k := by
   intro i hi
   obtain ⟨k, h1, h2, h3⟩ := eq_ofInt_of_isSafeInteger (h i hi).1 (h i hi).2
-  exact ⟨k, h1, by omega, h3⟩
+  exact ⟨k, h1, by omega, by rw [getElem!_pos weights i hi]; exact h3⟩
 
 verify_ts "../thealgorithms/dynamic_programming/knapsack.ts"
 
@@ -173,18 +174,51 @@ theorem «knapsack».loop_1.init := by
   · intro r hr
     exact hzero r ⟨by omega, hr.2⟩
 
+/-- The state at the outer loop: `none` when `knapsack` throws, and otherwise the table of zeros
+and the first item, for a variable `n` that is the number of items. -/
+theorem knapsack_entry (capacity : Int) (weights values : Array JS.Number) (hc0 : 0 ≤ capacity)
+    (hc1 : capacity < 4294967295) (hwl : weights.size < 4294967295) :
+    (weights.size ≠ values.size → «knapsack».loop_2.entry capacity weights values = none) ∧
+    (weights.size = values.size → ∀ n : Int, n = weights.size →
+      «knapsack».loop_2.entry capacity weights values = some ⟨capacity, weights, values, n,
+        Array.replicate (n + 1).toNat (Array.replicate (capacity + 1).toNat (JS.Number.ofInt 0)), 1, 0,
+        JS.Number.posZero, 0⟩) := by
+  let s0 : «knapsack».State := ⟨capacity, weights, values, 0, #[], 0, 0, JS.Number.posZero, 0⟩
+  unfold «knapsack».loop_2.entry
+  refine ⟨fun hne => ?_, fun heq n hn => ?_⟩
+  · have hne' : ((weights.size : Int) ≠ values.size) := by omega
+    rw [seq_ret (r := .throw) (s' := s0) ?_]
+    simp only [SM.ite, SM.lift, SM.bind, SM.seq, SM.ret, len, Option.bind_some, ne_eq, hne', not_false_eq_true, decide_true,
+      ↓reduceIte, s0]
+  have hne : ¬ ((weights.size : Int) ≠ values.size) := by omega
+  have hfill := fill2_of (w := JS.Number.ofInt 0) (n := n + 1) (m := capacity + 1) ⟨by omega, by omega⟩ ⟨by omega, by omega⟩
+  let dp0 := Array.replicate (n + 1).toNat (Array.replicate (capacity + 1).toNat (JS.Number.ofInt 0))
+  rw [seq_ok (s' := s0) ?_, seq_ok (s' := ⟨capacity, weights, values, n, #[], 0, 0, JS.Number.posZero, 0⟩) (step_ok ?_),
+    seq_ok (s' := ⟨capacity, weights, values, n, dp0, 0, 0, JS.Number.posZero, 0⟩) (step_ok ?_),
+    seq_ok (s' := ⟨capacity, weights, values, n, dp0, 1, 0, JS.Number.posZero, 0⟩) (step_ok ?_)]
+  · rfl
+  · rfl
+  · simp only [iadd_of (show (n + 1).natAbs ≤ 2^53 by omega), iadd_of (show (capacity + 1).natAbs ≤ 2^53 by omega),
+      Option.bind_some, Option.map_some, hfill, dp0]
+  · simp only [len, Option.map_some, hn, s0]
+  · simp only [SM.ite, SM.lift, SM.bind, len, Option.bind_some, hne, decide_false, s0]
+    rfl
+
 theorem «knapsack».loop_2.init := by
   intro s hs
-  simp only [«knapsack».loop_2.entry, «knapsack».loop_2.frame, «knapsack».loop_2.invariant] at *
-  simp only [ts_model] at *
-  ts_exec []
-  rename_i hwl hc0 hc1 hne val hfill
+  obtain ⟨⟨hc0, hc1⟩, hwl⟩ := requires_1
+  have hE := knapsack_entry capacity weights values hc0 hc1 hwl
+  by_cases heq : weights.size = values.size
+  case neg => rw [hE.1 heq] at hs; cases hs
+  obtain ⟨n, hn⟩ : ∃ n : Int, n = weights.size := ⟨_, rfl⟩
+  rw [hE.2 heq n hn, Option.some.injEq] at hs
+  subst hs
   have hW := weights_ofInt requires_2
-  rw [fill2_of ⟨by omega, by omega⟩ ⟨by omega, by omega⟩, Option.some.injEq] at hfill
-  subst hfill
-  repeat' apply And.intro
-  all_goals try (simp only [Array.size_replicate]; omega)
-  all_goals try omega
+  refine ⟨⟨rfl, rfl, rfl, rfl, hok_0, hok_1, hok_2, by dsimp only; omega, by dsimp only; omega, by dsimp only; omega,
+    by dsimp only; omega, by dsimp only; omega, by dsimp only; omega⟩, ?_⟩
+  unfold «knapsack».loop_2.invariant JS.Contract.Tag
+  dsimp only
+  refine ⟨⟨⟨⟨⟨⟨⟨by omega, by omega⟩, by omega⟩, by omega⟩, (by simp only [Array.size_replicate]; omega)⟩, ?_⟩, ?_⟩, ?_⟩
   · intro r hr
     rw [getElem!_replicate (by omega), Array.size_replicate]
     omega
@@ -192,12 +226,12 @@ theorem «knapsack».loop_2.init := by
     obtain rfl : r = 0 := by omega
     rw [getElem!_replicate (by omega), getElem!_replicate (by omega)]
     exact best_le_zero _ _ _ _ (by omega)
-  · intro r _ hr2
+  · intro r hr
     rw [getElem!_replicate (by omega), getElem!_replicate (by omega)]
     exact best_cap_zero weights values (by omega) (by omega) hW r (by omega)
 
 /-- An iteration of the inner loop fills one cell of the row `itemIndex`. -/
-theorem knapsack_inner_step («capacity» : Int) («weights» : Array JS.Number) («values» : Array JS.Number) («hok_0» : «capacity».natAbs ≤ 2^53) («hok_1» : «weights».size ≤ 4294967295) («hok_2» : «values».size ≤ 4294967295) («requires_1» : ((((((0 : Nat) : Nat) : Int) ≤ «capacity») ∧ («capacity» < (((4294967295 : Nat) : Nat) : Int))) ∧ («weights».size < (4294967295 : Nat)))) («requires_2» : (∀ «i» : Nat, («i» < «weights».size) → (((JS.Shallow.isSafeInteger «weights»[«i»]!) = true) ∧ (JS.Number.lessThan «weights»[«i»]! (JS.Number.ofNat (1 : Nat)) = some false))))  (s₀ s : «knapsack».State) (hframe : «knapsack».loop_1.frame «capacity» «weights» «values» s₀ s) (hinv : «knapsack».loop_1.invariant s) :
+theorem knapsack_inner_step («capacity» : Int) («weights» : Array JS.Number) («values» : Array JS.Number) («hok_0» : «capacity».natAbs ≤ 2^53) («hok_1» : «weights».size ≤ 4294967295) («hok_2» : «values».size ≤ 4294967295) («requires_1» : ((((((0 : Nat) : Nat) : Int) ≤ «capacity») ∧ («capacity» < (((4294967295 : Nat) : Nat) : Int))) ∧ («weights».size < (4294967295 : Nat)))) («requires_2» : (∀ «i» : Nat, ∀ («h_i» : («i» < «weights».size)), (((JS.Shallow.isSafeInteger («weights»[«i»]'(«h_i»))) = true) ∧ (JS.Number.lessThan («weights»[«i»]'(«h_i»)) (JS.Number.ofNat (1 : Nat)) = some false))))  (s₀ s : «knapsack».State) (hframe : «knapsack».loop_1.frame «capacity» «weights» «values» s₀ s) (hinv : «knapsack».loop_1.invariant s) :
   SM.ForStep «knapsack».loop_1.cond «knapsack».loop_1.update («knapsack».loop_1.body) «knapsack».loop_1.measure (fun s => «knapsack».loop_1.frame «capacity» «weights» «values» s₀ s ∧ «knapsack».loop_1.invariant s) s := by
   obtain ⟨hcap, hws, hvs, hni, hii, hwt, hval, hcapb, hwsb, hvsb, hnib, hiib, hi0, hwtb, hccb, hcc0⟩ := hframe
   simp only [«knapsack».loop_1.invariant] at hinv
@@ -283,7 +317,7 @@ theorem knapsack_inner_step («capacity» : Int) («weights» : Array JS.Number)
     rw [hrow_ne r (by omega)]; exact hzero r hr
 
 /-- An iteration of the outer loop fills the row `itemIndex`. -/
-theorem knapsack_outer_step («capacity» : Int) («weights» : Array JS.Number) («values» : Array JS.Number) («hok_0» : «capacity».natAbs ≤ 2^53) («hok_1» : «weights».size ≤ 4294967295) («hok_2» : «values».size ≤ 4294967295) («requires_1» : ((((((0 : Nat) : Nat) : Int) ≤ «capacity») ∧ («capacity» < (((4294967295 : Nat) : Nat) : Int))) ∧ («weights».size < (4294967295 : Nat)))) («requires_2» : (∀ «i» : Nat, («i» < «weights».size) → (((JS.Shallow.isSafeInteger «weights»[«i»]!) = true) ∧ (JS.Number.lessThan «weights»[«i»]! (JS.Number.ofNat (1 : Nat)) = some false))))  (s₀ s : «knapsack».State) (hframe : «knapsack».loop_2.frame «capacity» «weights» «values» s₀ s) (hinv : «knapsack».loop_2.invariant s) :
+theorem knapsack_outer_step («capacity» : Int) («weights» : Array JS.Number) («values» : Array JS.Number) («hok_0» : «capacity».natAbs ≤ 2^53) («hok_1» : «weights».size ≤ 4294967295) («hok_2» : «values».size ≤ 4294967295) («requires_1» : ((((((0 : Nat) : Nat) : Int) ≤ «capacity») ∧ («capacity» < (((4294967295 : Nat) : Nat) : Int))) ∧ («weights».size < (4294967295 : Nat)))) («requires_2» : (∀ «i» : Nat, ∀ («h_i» : («i» < «weights».size)), (((JS.Shallow.isSafeInteger («weights»[«i»]'(«h_i»))) = true) ∧ (JS.Number.lessThan («weights»[«i»]'(«h_i»)) (JS.Number.ofNat (1 : Nat)) = some false))))  (s₀ s : «knapsack».State) (hframe : «knapsack».loop_2.frame «capacity» «weights» «values» s₀ s) (hinv : «knapsack».loop_2.invariant s) :
   SM.ForStep «knapsack».loop_2.cond «knapsack».loop_2.update («knapsack».loop_2.body) «knapsack».loop_2.measure (fun s => «knapsack».loop_2.frame «capacity» «weights» «values» s₀ s ∧ «knapsack».loop_2.invariant s) s := by
   have hframe' := hframe
   obtain ⟨hcap, hws, hvs, hni, hcapb, hwsb, hvsb, hnib, hiib, hi0, hwtb, hccb, hcc0⟩ := hframe'
@@ -363,7 +397,7 @@ theorem knapsack_outer_step («capacity» : Int) («weights» : Array JS.Number)
 
 /-- `knapsack` throws exactly for arrays of different lengths, and otherwise returns `best` over all
 items at the full capacity. -/
-theorem knapsack_result («capacity» : Int) («weights» : Array JS.Number) («values» : Array JS.Number) («hok_0» : «capacity».natAbs ≤ 2^53) («hok_1» : «weights».size ≤ 4294967295) («hok_2» : «values».size ≤ 4294967295) («requires_1» : ((((((0 : Nat) : Nat) : Int) ≤ «capacity») ∧ («capacity» < (((4294967295 : Nat) : Nat) : Int))) ∧ («weights».size < (4294967295 : Nat)))) («requires_2» : (∀ «i» : Nat, («i» < «weights».size) → (((JS.Shallow.isSafeInteger «weights»[«i»]!) = true) ∧ (JS.Number.lessThan «weights»[«i»]! (JS.Number.ofNat (1 : Nat)) = some false))))   :
+theorem knapsack_result («capacity» : Int) («weights» : Array JS.Number) («values» : Array JS.Number) («hok_0» : «capacity».natAbs ≤ 2^53) («hok_1» : «weights».size ≤ 4294967295) («hok_2» : «values».size ≤ 4294967295) («requires_1» : ((((((0 : Nat) : Nat) : Int) ≤ «capacity») ∧ («capacity» < (((4294967295 : Nat) : Nat) : Int))) ∧ («weights».size < (4294967295 : Nat)))) («requires_2» : (∀ «i» : Nat, ∀ («h_i» : («i» < «weights».size)), (((JS.Shallow.isSafeInteger («weights»[«i»]'(«h_i»))) = true) ∧ (JS.Number.lessThan («weights»[«i»]'(«h_i»)) (JS.Number.ofNat (1 : Nat)) = some false))))   :
     (weights.size ≠ values.size ∧ «knapsack» capacity weights values = some .throw) ∨
     (weights.size = values.size ∧ ∃ v, «knapsack» capacity weights values = some (.ret v) ∧
       best (.ofInt capacity) weights values (weights.size : Int) = some v) := by
@@ -385,17 +419,8 @@ theorem knapsack_result («capacity» : Int) («weights» : Array JS.Number) («
   have hfill := fill2_of (w := JS.Number.ofInt 0) (n := n + 1) (m := capacity + 1) ⟨by omega, by omega⟩ ⟨by omega, by omega⟩
   let dp0 := Array.replicate (n + 1).toNat (Array.replicate (capacity + 1).toNat (JS.Number.ofInt 0))
   let s1 : «knapsack».State := ⟨capacity, weights, values, n, dp0, 1, 0, JS.Number.posZero, 0⟩
-  have hent : «knapsack».loop_2.entry capacity weights values = some s1 := by
-    unfold «knapsack».loop_2.entry
-    rw [seq_ok (s' := s0) ?_, seq_ok (s' := ⟨capacity, weights, values, n, #[], 0, 0, JS.Number.posZero, 0⟩) (step_ok ?_),
-      seq_ok (s' := ⟨capacity, weights, values, n, dp0, 0, 0, JS.Number.posZero, 0⟩) (step_ok ?_), seq_ok (s' := s1) (step_ok ?_)]
-    · rfl
-    · rfl
-    · simp only [iadd_of (show (n + 1).natAbs ≤ 2^53 by omega), iadd_of (show (capacity + 1).natAbs ≤ 2^53 by omega),
-        Option.bind_some, Option.map_some, hfill, dp0]
-    · simp only [len, Option.map_some, hn, s0]
-    · simp only [SM.ite, SM.lift, SM.bind, len, Option.bind_some, hne, decide_false, s0]
-      rfl
+  have hent : «knapsack».loop_2.entry capacity weights values = some s1 :=
+    (knapsack_entry capacity weights values hc0 hc1 hwl).2 heq n hn
   have hI := «knapsack».loop_2.init capacity weights values hok_0 hok_1 hok_2 ⟨⟨hc0, hc1⟩, hwl⟩ requires_2 s1 hent
   have hX := SM.forLoop_inv (fun t h => knapsack_outer_step capacity weights values hok_0 hok_1 hok_2 ⟨⟨hc0, hc1⟩, hwl⟩ requires_2 s1 t h.1 h.2) s1 hI
   rw [seq_ok (s' := s0) ?_, seq_ok (s' := ⟨capacity, weights, values, n, #[], 0, 0, JS.Number.posZero, 0⟩) (step_ok ?_),
@@ -483,11 +508,9 @@ theorem knapsack_model_optimal (capacity : Int) (ws vs : List Int) (hcap : 0 ≤
     ∃ v : Int, «knapsack» capacity (ws.map Number.ofInt).toArray (vs.map Number.ofInt).toArray = some (.ret (.ofInt v)) ∧
       (∃ sel : List Bool, sel.length = ws.length ∧ selSum ws sel ≤ capacity ∧ selSum vs sel = v) ∧
       ∀ sel : List Bool, sel.length = ws.length → selSum ws sel ≤ capacity → selSum vs sel ≤ v := by
-  have hreq : ∀ i < (ws.map Number.ofInt).toArray.size, isSafeInteger (ws.map Number.ofInt).toArray[i]! = true ∧
-      Number.lessThan (ws.map Number.ofInt).toArray[i]! (.ofNat 1) = some false := by
+  have hreq : ∀ i, ∀ hi : i < (ws.map Number.ofInt).toArray.size, isSafeInteger (ws.map Number.ofInt).toArray[i] = true ∧
+      Number.lessThan (ws.map Number.ofInt).toArray[i] (.ofNat 1) = some false := by
     intro i hi
-    simp only [List.size_toArray, List.length_map] at hi
-    rw [getElem!_pos _ i (by simpa using hi)]
     simp only [List.getElem_toArray, List.getElem_map]
     exact weight_contract _ (hw _ (List.getElem_mem _)).1 (hw _ (List.getElem_mem _)).2
   obtain ⟨r, hr, h1, h2⟩ := «knapsack_spec» capacity (ws.map Number.ofInt).toArray (vs.map Number.ofInt).toArray
