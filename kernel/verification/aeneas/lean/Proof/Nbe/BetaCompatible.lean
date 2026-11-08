@@ -1,4 +1,5 @@
 import Proof.Nbe.SemanticCases
+import Proof.Nbe.SemanticSpecViews
 
 open Aeneas Aeneas.Std
 open ConLeche ConLeche.SetModel ConLeche.SetTheory
@@ -110,10 +111,10 @@ theorem Derives.piCompare {W : World} {Δ f} (h : Derives W Δ f) : f.PiCompare 
 /-! ## Own-domain membership from the recorded checks -/
 
 /-- The semantic facts the joint induction supplies for the domains of a Π-like
-code `P`: every evaluation of `P`'s domain is graded with satisfied leaves and
-denotes a set other than the proof point. -/
+code `P`: every evaluation of `P`'s domain is graded with satisfied leaves, is
+not a λ type, and denotes a set other than the proof point. -/
 def DomainSat (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (P : CVal) : Prop :=
-  ∀ dP, Derives W Δ (.dom P dP) → ValGraded W R Δ θ dP ∧ LeafSat W R Δ θ dP ∧
+  ∀ dP, Derives W Δ (.dom P dP) → ValGraded W R Δ θ dP ∧ LeafSat W R Δ θ dP ∧ ¬ dP.IsLamType ∧
     ∃ Y, ValDenotes W R Δ θ dP Y ∧ Y ≠ pt
 
 /-- **Own-domain membership from a recorded comparison.** The kernel compared
@@ -126,7 +127,7 @@ theorem ownDomain_of_check {W : World} {R : Reading V} (hCS : ConvSound W R) {Δ
     (hSW : SemWorld W R) (hFS : FrameSat W R Δ θ)
     (hown : ∀ ρ D, (∀ i a, ClosureMentions W d b i → σ.cell i = some a → ValDenotes W R Δ θ a (ρ i)) →
       TermDen R (σ.subst θ.φ) (θ.free Δ) ρ d D → ValDenotes W R Δ θ Dc D ∧ D ≠ pt)
-    (hDc : ValGraded W R Δ θ Dc ∧ LeafSat W R Δ θ Dc)
+    (hDc : ValGraded W R Δ θ Dc ∧ LeafSat W R Δ θ Dc) (hDcL : ¬ Dc.IsLamType)
     (hP : IsPi P) (hPd : DomainSat W R Δ θ P)
     (hlink : ConvD W Δ (.lamType Dc σ b) P ∨ ConvD W Δ P (.lamType Dc σ b))
     (hz : ∀ dP S, Derives W Δ (.dom P dP) → ValDenotes W R Δ θ dP S → z ∈ˢ S) :
@@ -137,10 +138,10 @@ theorem ownDomain_of_check {W : World} {R : Reading V} (hCS : ConvSound W R) {Δ
   have key : ∀ dP Y, Derives W Δ (.dom P dP) → ConvD W Δ Dc dP ∨ ConvD W Δ dP Dc →
       ValDenotes W R Δ θ dP Y → Y ≠ pt → D ≠ pt → D = Y := by
     intro dP Y hdP hc hY hYpt _
-    obtain ⟨hg, hl, -⟩ := hPd dP hdP
+    obtain ⟨hg, hl, hL, -⟩ := hPd dP hdP
     rcases hc with hc | hc
-    · exact hCS Δ θ Dc dP D Y hSW hFS hDc.2 hl hDc.1 hg hDcD hY hc hDpt hYpt
-    · exact (hCS Δ θ dP Dc Y D hSW hFS hl hDc.2 hg hDc.1 hY hDcD hc hYpt hDpt).symm
+    · exact hCS.denotes hSW hFS hDc.2 hl hDc.1 hg hDcL hL hDcD hY hc hDpt hYpt
+    · exact (hCS.denotes hSW hFS hl hDc.2 hg hDc.1 hL hDcL hY hDcD hc hYpt hDpt).symm
   have hlinked : PiLinked W Δ (.lamType Dc σ b) P ∨ PiLinked W Δ P (.lamType Dc σ b) := by
     rcases hlink with h | h
     · exact Or.inl (h.piCompare trivial hP)
@@ -159,7 +160,7 @@ theorem ownDomain_of_check {W : World} {R : Reading V} (hCS : ConvSound W R) {Δ
       · cases h
       · cases hy; exact ⟨dx, hx, Or.inr (Or.inr hc)⟩
   obtain ⟨dP, hdP, hrel⟩ := hpick
-  obtain ⟨-, -, Y, hY, hYpt⟩ := hPd dP hdP
+  obtain ⟨-, -, -, Y, hY, hYpt⟩ := hPd dP hdP
   have hzY := hz dP Y hdP hY
   rcases hrel with rfl | hc
   · -- `P` is the closure's own type: its domain is the closure's domain code.
@@ -172,11 +173,11 @@ theorem ownDomain_of_own_type {W : World} {R : Reading V} (hCS : ConvSound W R)
     {Δ θ d σ b Dc z} (hSW : SemWorld W R) (hFS : FrameSat W R Δ θ)
     (hown : ∀ ρ D, (∀ i a, ClosureMentions W d b i → σ.cell i = some a → ValDenotes W R Δ θ a (ρ i)) →
       TermDen R (σ.subst θ.φ) (θ.free Δ) ρ d D → ValDenotes W R Δ θ Dc D ∧ D ≠ pt)
-    (hDc : ValGraded W R Δ θ Dc ∧ LeafSat W R Δ θ Dc)
+    (hDc : ValGraded W R Δ θ Dc ∧ LeafSat W R Δ θ Dc) (hDcL : ¬ Dc.IsLamType)
     (hPd : DomainSat W R Δ θ (.lamType Dc σ b))
     (hz : ∀ S, ValDenotes W R Δ θ Dc S → z ∈ˢ S) :
     OwnDomain W R Δ θ d σ b z :=
-  ownDomain_of_check (P := .lamType Dc σ b) hCS hSW hFS hown hDc (by simp [IsPi]) hPd (Or.inl .convRefl) fun dP S h hS => by
+  ownDomain_of_check (P := .lamType Dc σ b) hCS hSW hFS hown hDc hDcL (by simp [IsPi]) hPd (Or.inl .convRefl) fun dP S h hS => by
     cases h; exact hz S hS
 
 /-- **Own-domain membership survives substitution.** A check made on a source

@@ -23,16 +23,6 @@ universe v
 
 variable {V : Type v} [SetTheory V]
 
-/-- A λ type code. -/
-def CVal.IsLamType : CVal → Prop
-  | .lamType .. => True
-  | _ => False
-
-/-- A certificate fits a code, with its recorded size: a fitting view
-certificate, or the atom certificate of a code that is not a λ type. -/
-def CertFits (W : World) (Δ : Ctx) (κ : ViewCert) (c : CVal) (w : Nat) : Prop :=
-  ViewCert.OK W Δ κ c w ∨ (κ = .atom ∧ ¬ c.IsLamType ∧ w = 0)
-
 /-- A conversion with certified endpoints, of size `s`: the conversion's and
 the certificates'. -/
 def ConvV (W : World) (Δ : Ctx) (x y : CVal) (κx κy : ViewCert) (s : Nat) : Prop :=
