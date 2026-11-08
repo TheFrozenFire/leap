@@ -88,6 +88,7 @@ theorem setOther {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es sc
       · have hr := hf p hp
         have hne : p.1 ≠ it := by intro e; rw [e] at hr; exact hrec p.2 hr
         rw [hobj p.1 (lt_of_obj? hr) hne, hint]; exact hr
+    | fn => obtain ⟨o, c, ho, hc⟩ := hv; exact ⟨o, c, by rw [hobj l (lt_of_obj? ho) hl]; exact ho, hc⟩
     | _ => trivial
   refine ⟨h.realmWorld, hw, ⟨Nat.le_trans h.realm.objs_size hsize, by rw [he]; exact h.realm.envs_size,
       fun l hl => ?_, fun e he' => (henv e).trans (h.realm.env e he'), hint.trans h.realm.intrinsics,
@@ -105,13 +106,14 @@ theorem setOther {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es sc
 end RepL
 
 theorem SVal.Holds.ne_of_kind {st : State} {l m : Loc} {v : SVal} (h : v.Holds st l) (hv : v.isObj = true)
-    {o : Obj} (hm : st.obj? m = some o) (hk : ∀ n, o.kind ≠ .array n true) (hk' : o.kind ≠ .ordinary) :
-    l ≠ m := by
+    {o : Obj} (hm : st.obj? m = some o) (hk : ∀ n, o.kind ≠ .array n true) (hk' : o.kind ≠ .ordinary)
+    (hc : ∀ c, o.kind ≠ .closure c) : l ≠ m := by
   rintro rfl
   cases v with
   | arr vs => rw [show st.obj? l = _ from h] at hm; cases hm; exact hk _ rfl
   | record fs => rw [show st.obj? l = _ from h] at hm; cases hm; exact hk' rfl
   | records rs => obtain ⟨_, hd, _⟩ := h; rw [show st.obj? l = _ from hd] at hm; cases hm; exact hk _ rfl
+  | fn => obtain ⟨o', c, ho', hc'⟩ := h; rw [ho'] at hm; cases hm; exact hc c hc'
   | _ => simp [SVal.isObj] at hv
 
 /-- The postcondition of the body of a `for-of` loop at element `i`: normal completion and
@@ -227,8 +229,11 @@ theorem sim_forOf {α : Type} [Prim α] [DecidableEq α] {sa : Slot ν} (hsa : s
     fun _ _ h => by simp [arrayIterator] at h
   have hit_kind' : ∀ i, (arrayIterator Δ.realm.intrinsics.arrayIteratorPrototype (L₀ sa.var) i).kind ≠ .ordinary :=
     fun _ h => by simp [arrayIterator] at h
+  have hit_kind'' : ∀ i c, (arrayIterator Δ.realm.intrinsics.arrayIteratorPrototype (L₀ sa.var) i).kind ≠ .closure c :=
+    fun _ _ h => by simp [arrayIterator] at h
   have hnf_kind : ∀ m, fo.kind ≠ .array m true := fun _ h => by rw [hfk] at h; cases h
   have hnf_kind' : fo.kind ≠ .ordinary := fun h => by rw [hfk] at h; cases h
+  have hnf_kind'' : ∀ c, fo.kind ≠ .closure c := fun _ h => by rw [hfk] at h; cases h
   let R := SM.forOf [] get set mb 0 s₀
   let I : Nat → State → Prop := fun i st => ∃ s L, RepL Δ L (E :: es) scs s st ∧ L sa.var = L₀ sa.var ∧
     get s = get s₀ ∧ st.obj? r.iterator = some (arrayIterator Δ.realm.intrinsics.arrayIteratorPrototype (L₀ sa.var) i) ∧
@@ -250,7 +255,7 @@ theorem sim_forOf {α : Type} [Prim α] [DecidableEq α] {sa : Slot ν} (hsa : s
       (∃ i, st.obj? r.iterator = some (arrayIterator Δ.realm.intrinsics.arrayIteratorPrototype (L₀ sa.var) i)) →
       RepL Δ L (E :: es) scs s st' := by
     intro st st' s L hr hw he hs hi hg hobj ⟨i, hiter⟩
-    refine hr.setOther hw he hs hi hg hobj (fun x hx ho => (hr.holds hx rfl ho).ne_of_kind ho hiter (hit_kind i) (hit_kind' i))
+    refine hr.setOther hw he hs hi hg hobj (fun x hx ho => (hr.holds hx rfl ho).ne_of_kind ho hiter (hit_kind i) (hit_kind' i) (hit_kind'' i))
       (fun p hp e => by have := htmp₀ p hp; rw [hrit] at e; lomega) (by rw [hrit]; exact hst₀) (fun fs e => ?_)
     rw [hiter] at e; cases e
   refine evalStmt_labeled (evalLabeled_forOf_assign (Total.of_converges
@@ -288,9 +293,9 @@ theorem sim_forOf {α : Type} [Prim α] [DecidableEq α] {sa : Slot ν} (hsa : s
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hp
       rcases hp with rfl | rfl
       · exact ⟨by rw [hobj₂]; exact hiter', fun y hy ho =>
-          (hr₂.holds hy rfl ho).ne_of_kind ho (by rw [hobj₂]; exact hiter') (hit_kind _) (hit_kind' _)⟩
+          (hr₂.holds hy rfl ho).ne_of_kind ho (by rw [hobj₂]; exact hiter') (hit_kind _) (hit_kind' _) (hit_kind'' _)⟩
       · exact ⟨by rw [hobj₂]; exact hnfo', fun y hy ho =>
-          (hr₂.holds hy rfl ho).ne_of_kind ho (by rw [hobj₂]; exact hnfo') hnf_kind hnf_kind'⟩)
+          (hr₂.holds hy rfl ho).ne_of_kind ho (by rw [hobj₂]; exact hnfo') hnf_kind hnf_kind' hnf_kind''⟩)
     rw [hL] at hrB
     refine Total.mono (hb (L₀ sa.var) _ E es _ st₂ ⟨L, hrB⟩ hns) (fun c st₃ hc => ?_) (fun _ _ h => ?_)
     rotate_left

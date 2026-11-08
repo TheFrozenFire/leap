@@ -2415,7 +2415,7 @@ def Spec (realm : JS.State) (menv : EnvLoc) ${locs} ${pBinders} (r : ${outType})
     const pins = `([${arrParams.map(sl => `(.${q(sl.v.name)}, ${q(sl.v.name + 'L')})`).join(', ')}] : List (${q(name)}.Var × Loc))`;
     const wpins = `([${effParams.map(sl => `(.${q(sl.v.name)}, ${q(sl.v.name + 'L')})`).join(', ')}] : List (${q(name)}.Var × Loc))`;
     const hownProof = effParams.length
-      ? `(by intro l' hl o' ho' c'; simp only [fnCtx, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false] at hl; rcases hl with ${effParams.map(() => 'rfl').join(' | ')} <;> first ${effParams.map(sl => `| exact SVal.Holds.not_closure ${q('h' + sl.v.name)} rfl ho' c'`).join(' ')})`
+      ? `(by intro l' hl o' ho' c'; simp only [fnCtx, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false] at hl; rcases hl with ${effParams.map(() => 'rfl').join(' | ')} <;> first ${effParams.map(sl => `| exact SVal.Holds.not_closure ${q('h' + sl.v.name)} rfl (fun h => nomatch h) ho' c'`).join(' ')})`
       : `(by intro l' hl; simp [fnCtx] at hl)`;
     const recLink = recursive ? scc.map(g => {
       const gi = infos.get(g)!;

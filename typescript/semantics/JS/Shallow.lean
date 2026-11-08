@@ -16,6 +16,7 @@ import JS.Shallow.Destructure
 import JS.Shallow.ForOf
 import JS.Shallow.Hoare
 import JS.Shallow.Callback
+import JS.Shallow.Closure
 
 /-!
 # Shallow models over explicit state
@@ -40,7 +41,10 @@ state. There is one lemma per construct: `JS.Shallow.Expr`, `JS.Shallow.Math`, `
 `JS.Shallow.Destructure` and `JS.Shallow.Effects`. `link_call` and `link_run` (`JS.Shallow.Call`)
 turn a simulation of a function body into a statement about calls of the function's closure:
 `CallPost` gives the returned value and the final contents of the arrays the call writes.
-`JS.Shallow.Hoare` gives the rules for loop invariants over the models.
+`JS.Shallow.Hoare` gives the rules for loop invariants over the models. `JS.Shallow.Callback`
+specifies function values by `Callback` hypotheses and links the methods of arrays that call them
+to their built-ins; `JS.Shallow.Closure` creates and calls arrow functions and gives the judgments
+of expressions with function values.
 
 `parse/verify.ts` generates, per function, the state, the model, a proof term of the body's
 `Sims` judgment from these lemmas, the model as a function of the arguments, its link theorem,

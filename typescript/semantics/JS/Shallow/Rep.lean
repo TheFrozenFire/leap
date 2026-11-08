@@ -43,6 +43,8 @@ inductive SVal where
   | record (fs : Fields)
   /-- A dense array of references to records. -/
   | records (rs : List Fields)
+  /-- A function value, whose behavior a callback hypothesis on its location gives. -/
+  | fn
 
 /-- The deep value a shallow value encodes, with `l` the location of an object. -/
 def SVal.enc (l : Loc) : SVal → Value
@@ -50,11 +52,11 @@ def SVal.enc (l : Loc) : SVal → Value
   | .int k => .number (.ofInt k)
   | .bool b => .bool b
   | .str t => .string t
-  | .arr _ | .record _ | .records _ => .object l
+  | .arr _ | .record _ | .records _ | .fn => .object l
 
 /-- The shallow values that are objects. -/
 def SVal.isObj : SVal → Bool
-  | .arr _ | .record _ | .records _ => true
+  | .arr _ | .record _ | .records _ | .fn => true
   | _ => false
 
 /-- The representation invariant of a value: integers are exact Numbers. -/
@@ -68,6 +70,7 @@ def SVal.Holds (st : State) (l : Loc) : SVal → Prop
   | .record fs => st.obj? l = some (recordObject st.intrinsics.objectPrototype fs)
   | .records rs => ∃ refs : List Loc, DenseArray st l (refs.map .object) ∧ refs.length = rs.length ∧
       ∀ p ∈ refs.zip rs, st.obj? p.1 = some (recordObject st.intrinsics.objectPrototype p.2)
+  | .fn => ∃ o c, st.obj? l = some o ∧ o.kind = .closure c
   | _ => True
 
 /-- The JavaScript names of the variables of a function. -/
@@ -552,6 +555,7 @@ theorem SVal.Holds.kept {st st' : State} {l : Loc} {v : SVal} (h : v.Holds st l)
     refine ⟨refs, DenseArray.kept hk hd, hn, fun p hp => ?_⟩
     have hr := hf p hp
     rw [hk.intrinsics, hk.obj p.1 (lt_of_obj? hr)]; exact hr
+  | fn => obtain ⟨o, c, ho, hc⟩ := h; exact ⟨o, c, (hk.obj l (lt_of_obj? ho)).trans ho, hc⟩
   | _ => trivial
 
 /-- Writing the object at `m` keeps an object at another location, unless it is an array of
@@ -568,6 +572,7 @@ theorem SVal.Holds.setObj {st : State} {l m : Loc} {o : Obj} {v : SVal} (h : v.H
     have hr' := hf p hp
     have hne : m ≠ p.1 := by intro e; rw [← e] at hr'; exact hr rs rfl p.2 hr'
     simpa [hne] using hr'
+  | fn => obtain ⟨o, c, ho, hc⟩ := h; exact ⟨o, c, by simpa [Ne.symm hl] using ho, hc⟩
   | _ => trivial
 
 theorem SVal.Holds.of_objs {st st' : State} {l : Loc} {v : SVal} (h : v.Holds st l)
@@ -577,6 +582,7 @@ theorem SVal.Holds.of_objs {st st' : State} {l : Loc} {v : SVal} (h : v.Holds st
   | arr vs => simp only [SVal.Holds, DenseArray, hobj, hi]; exact h
   | record fs => simp only [SVal.Holds, hobj, hi]; exact h
   | records rs => simp only [SVal.Holds, DenseArray, hobj, hi]; exact h
+  | fn => simp only [SVal.Holds, hobj]; exact h
   | _ => trivial
 
 theorem SVal.Holds.lt {st : State} {l : Loc} {v : SVal} (h : v.Holds st l) (hv : v.isObj = true) :
@@ -585,6 +591,7 @@ theorem SVal.Holds.lt {st : State} {l : Loc} {v : SVal} (h : v.Holds st l) (hv :
   | arr vs => exact lt_of_obj? h
   | record fs => exact lt_of_obj? h
   | records rs => obtain ⟨_, hd, _, _⟩ := h; exact lt_of_obj? hd
+  | fn => obtain ⟨_, _, ho, _⟩ := h; exact lt_of_obj? ho
   | _ => simp [SVal.isObj] at hv
 
 /-- A dense array is not a record. -/
