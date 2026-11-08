@@ -6,7 +6,7 @@ open JS.Verify.Lib
 /-!
 # Merge sort
 
-`verify_ts` generates the models of `merge_sort.ts`, their links to the reference semantics, and the obligations of the contracts in its JSDoc tags: each function returns a permutation of its input, and a sorted array when no element is NaN (and, for `merge`, when the inputs are sorted). The strict comparison `left[i] < right[j]` takes from the right input on ties. The residual obligations, the invariant's preservation and the sortedness of both functions, are proved here by their generated names.
+`verify_ts` generates the models of `merge_sort.ts`, their links to the reference semantics, and the obligations of the contracts in its JSDoc tags: each function returns a permutation of its input, and a sorted array when no element is NaN (and, for `merge`, when the inputs are sorted). The strict comparison `left[i] < right[j]` takes from the right input on ties. The residual obligations, the invariant's preservation, the sortedness of both functions and the capacity of `merge` at its call in `mergeSort`, are proved here by their generated names.
 -/
 
 namespace TheAlgorithms
@@ -19,11 +19,11 @@ set_option maxHeartbeats 1000000 in
 theorem merge.loop_1.preserved := by
   simp only [JS.Shallow.SM.LoopStep, merge.loop_1.cond, merge.loop_1.body, merge.loop_1.measure, merge.loop_1.frame, merge.loop_1.invariant] at *
   ts_exec []
-  · rename_i hp hs _ _ _ _ hi0 _ hj0 hi hj hle _
+  · rename_i hp hs _ _ _ _ hi0 _ hj0 hi hj hle
     have hi' : s.leftIndex.toNat < s.left.size := by omega
     have hj' : s.rightIndex.toNat < s.right.size := by omega
     have e : (s.leftIndex + 1).toNat = s.leftIndex.toNat + 1 := by omega
-    refine ⟨⟨⟨by omega, by omega, by omega, by omega, by omega, by omega, by omega⟩, ?_, fun nl nr sl sr => ?_⟩, by omega⟩
+    refine ⟨⟨⟨by ts_side, by ts_side, by ts_side, by ts_side, by ts_side, by ts_side, by ts_side⟩, ?_, fun nl nr sl sr => ?_⟩, by ts_side⟩
     · rw [e]
       refine (List.Perm.of_eq ?_).trans hp
       simp only [Array.toList_append, Array.toList_push, toList_extract_size]
@@ -35,14 +35,11 @@ theorem merge.loop_1.preserved := by
       obtain ⟨h1, h2⟩ := invariant_left sl sr ⟨hi', hj'⟩ (le_of_lessThan hle) ⟨hsorted, hbound⟩
       rw [← e, ← bounds_bang_iff (by omega) hj0] at h2
       exact ⟨by simpa using sorted_bang_iff.mpr h1, by simpa using h2⟩
-  · have := ‹List.Perm (s.result ++ _ ++ _).toList _›.length_eq
-    simp at this
-    omega
-  · rename_i hp hs _ _ _ _ hi0 _ hj0 hi hj hgt _
+  · rename_i hp hs _ _ _ _ hi0 _ hj0 hi hj hgt
     have hi' : s.leftIndex.toNat < s.left.size := by omega
     have hj' : s.rightIndex.toNat < s.right.size := by omega
     have e : (s.rightIndex + 1).toNat = s.rightIndex.toNat + 1 := by omega
-    refine ⟨⟨⟨by omega, by omega, by omega, by omega, by omega, by omega, by omega⟩, ?_, fun nl nr sl sr => ?_⟩, by omega⟩
+    refine ⟨⟨⟨by ts_side, by ts_side, by ts_side, by ts_side, by ts_side, by ts_side, by ts_side⟩, ?_, fun nl nr sl sr => ?_⟩, by ts_side⟩
     · rw [e]
       refine List.Perm.trans ?_ hp
       simp only [Array.toList_append, Array.toList_push, toList_extract_size]
@@ -56,9 +53,6 @@ theorem merge.loop_1.preserved := by
       obtain ⟨h1, h2⟩ := invariant_right sl sr ⟨hi', hj'⟩ hge ⟨hsorted, hbound⟩
       rw [← e, ← bounds_bang_iff hi0 (by omega)] at h2
       exact ⟨by simpa using sorted_bang_iff.mpr h1, by simpa using h2⟩
-  · have := ‹List.Perm (s.result ++ _ ++ _).toList _›.length_eq
-    simp at this
-    omega
 
 theorem merge.ensures_2 := by
   intro r hr hc
@@ -67,7 +61,7 @@ theorem merge.ensures_2 := by
   ts_loop «merge».loop_1.measure (fun s h => «merge».loop_1.exit «left» «right» «hok_0» «hok_1» «requires_1» s s («merge».loop_1.init «left» «right» «hok_0» «hok_1» «requires_1» s h)) [«merge».loop_1.entry, «merge».loop_1.frame, «merge».loop_1.invariant, «merge».loop_1.cond, «merge».loop_1.no_break, «merge».loop_1.no_return, ts_model, «merge».body]
   ts_exec []
   all_goals
-    rename_i _ s _ hs sl nl sr nr _ _ _ _ hi0 _ hj0 _ _ _
+    rename_i _ s _ hs sl nl sr nr _ _ _ _ hi0 _ hj0 _ _
     obtain ⟨hsorted, hbound⟩ := hs nl nr sl sr
     rw [sorted_bang_iff] at hsorted sl sr
     rw [bounds_bang_iff hi0 hj0] at hbound
@@ -76,10 +70,12 @@ theorem merge.ensures_2 := by
 
 theorem mergeSort.ensures_2 := by
   intro r hr hn
+  simp only [and_imp, sorted_bang_iff] at *
   unfold mergeSort at hr; simp only [ts_model, mergeSort.body] at *
   ts_exec [ih_mergeSort, merge_spec]
-  · exact sorted_bang_iff.mpr (sorted_of_size_le_one (by omega))
-  · rename_i _ r₁ _ hp₁ hs₁ r₂ _ hp₂ hs₂ r _ _ hs
+  · exact sorted_of_size_le_one (by omega)
+  · try simp only [sorted_bang_iff] at *
+    rename_i _ r₁ hp₁ hs₁ r₂ hp₂ hs₂ r _ hs
     replace hn := noNaN_bang_iff.mp hn
     have n₁ : NoNaN (array.extract 0 (↑array.size / 2 : Int).toNat) := fun b hb => hn b (mem_of_mem_extract hb)
     have n₂ : NoNaN (array.extract (↑array.size / 2 : Int).toNat array.size) := fun b hb => hn b (mem_of_mem_extract hb)
@@ -89,7 +85,7 @@ theorem mergeSort.ensures_2 := by
 theorem mergeSort.merge_1.requires := by
   intro s hs x₁ h₁ x₂ h₂
   simp only [mergeSort.at_5, ts_model] at *
-  ts_exec [ih_mergeSort]
+  ts_exec []
   obtain ⟨r₁, e₁, p₁, -⟩ := ih_mergeSort _ (by simp; omega) ‹mergeSort.measure (array.extract 0 _) < _›
   obtain ⟨r₂, e₂, p₂, -⟩ := ih_mergeSort _ (by simp; omega) ‹mergeSort.measure (array.extract _ array.size) < _›
   rw [e₁, Option.some.injEq] at h₁
@@ -99,16 +95,5 @@ theorem mergeSort.merge_1.requires := by
   have l₂ := p₂.length_eq
   simp at l₁ l₂
   omega
-
-theorem mergeSort.ensures_1 := by
-  intro r hr
-  unfold mergeSort at hr; simp only [ts_model, mergeSort.body] at *
-  ts_exec [ih_mergeSort, merge_spec]
-  · exact List.Perm.refl _
-  · rename_i _ r₁ _ hp₁ _ r₂ _ hp₂ _ r _ hp _
-    refine hp.trans ?_
-    rw [Array.toList_append]
-    refine (hp₁.append hp₂).trans (List.Perm.of_eq ?_)
-    rw [← Array.toList_append, extract_partition]
 
 end TheAlgorithms

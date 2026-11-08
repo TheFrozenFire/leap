@@ -74,6 +74,7 @@ These names are in `JS.Number` unless prefixed otherwise. Hypotheses about non-N
 | `JS.Verify.Lib.lt_nan` | The compositional Boolean `<` test against NaN is false. |
 | `isZero_of_toRat?_zero` | A Number with rational value zero is a signed zero. |
 | `isNaN_div_zero` | `x / 0` is NaN for an `x` JavaScript-equal to `0`. |
+| `ofNat_zero` | Natural zero and integer zero simplify to the same positive-zero encoding. |
 
 ## Safe integers and array capacity
 
