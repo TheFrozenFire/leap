@@ -758,6 +758,10 @@ import Proof.Nbe.MemoBE
 import Proof.Nbe.MemoClosure1FootprintBE
 import Proof.Nbe.MemoClosureFootprintBE
 import Proof.Nbe.MemoFootprintBE
+import Proof.Nbe.MemoPrefixDefs
+import Proof.Nbe.MemoPrefixSlots
+import Proof.Nbe.MemoPrefixTables
+import Proof.Nbe.MemoPrefixWorld
 import Proof.Nbe.Milestone
 import Proof.Nbe.NeedsBC
 import Proof.Nbe.NeedsBE
