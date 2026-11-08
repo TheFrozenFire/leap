@@ -171,10 +171,14 @@ structure Inv (W : World) (G : Ghost) (Δ : Ctx) (names : verified_arena.Arena e
   termRoots : TermRoots W (Rd.ofEngine names en) Δ
   /-- Zero occupied-slot counters exclude stored entries in every table reset reads. -/
   clearable : StoreClearable en.s
-  /-- Domain memos preserve every local declaration prefix containing their closure key. -/
-  domainPrefixes : DomainPrefixes W (Rd.ofEngine names en)
+  /-- Replayed memos preserve every local declaration prefix containing their immutable keys. -/
+  memoPrefixes : MemoPrefixes W (Rd.ofEngine names en)
   /-- Every recorded local context has rigid-free local types. -/
   localFresh : ∀ c i l, G.locals c i = some l → l.ty.Below 0
+
+/-- The domain projection of the invariant's memo-prefix certificates. -/
+theorem Inv.domainPrefixes {W G Δ names en} (h : Inv W G Δ names en) :
+    DomainPrefixes W (Rd.ofEngine names en) := h.memoPrefixes.domains
 
 /-- Every current frame of the ghost table has rigid-free local types. -/
 theorem Inv.rigidFree_of_current {W G Δ names en} (hi : Inv W G Δ names en)

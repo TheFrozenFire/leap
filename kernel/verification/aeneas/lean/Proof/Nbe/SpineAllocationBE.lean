@@ -150,7 +150,7 @@ theorem Inv.setSpines {W G Δ names} {en : nbe.Engine}
   have hx := spines_store_extends (Rd.ofEngine names en) spines hold
   refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes, hx.isSome_spine h.store.emptySpine, h.store.rootEnv.mono hx, h.store.emptyLevels, hm, h.store.universes, h.store.strings, ⟨h.store.bounds.vals, h.store.bounds.envs, hb, h.store.bounds.lists⟩⟩,
     h.cache.setSpines spines hold origins,
-    hh, ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl, {h.clearable with }, h.domainPrefixes.of_eq hx rfl, h.localFresh⟩
+    hh, ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl, {h.clearable with }, h.memoPrefixes.of_eq hx rfl rfl rfl rfl, h.localFresh⟩
   · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_, h.frame.termLocals, h.frame.recorded⟩
     · intro i l hl
       obtain ⟨info, term, ht, hi, hidx, hv, hr, he⟩ := h.frame.locals i l hl

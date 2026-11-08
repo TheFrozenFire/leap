@@ -1,3 +1,5 @@
+import Proof.Nbe.ReductionFootprints
+import Proof.Nbe.ConversionFootprints
 import Proof.Nbe.AbsentArgumentsBC
 import Proof.Nbe.CoreFootprints
 import Proof.Nbe.DomainFootprintBE
@@ -186,7 +188,7 @@ theorem stringLiteral_of_literalBT {W names} (h : NeedsBE.LiteralSpec W names) :
   have heq : a = .str e := by cases heval <;> simp_all
   exact ⟨a, ha, fun k _ => hs k, by rw [ho]; exact .refl _, fun _ _ _ _ _ => heq⟩
 
-/-- External primitive, syntax, universe and strengthened recursive specifications used by the evaluator. Recursive specifications here concern only the generated fixed point; the induction transports them to its approximants. -/
+/-- External primitive, syntax, reader and universe specifications used by the evaluator. -/
 structure CoreObligations (names : verified_arena.Arena env.NameKey) : Prop where
   btScopeIndependentInfer : ∀ W, ScopeIndependentInferBT W names
   beKeyEnv : ∀ W, NeedsBE.KeyEnvSpec W names
@@ -194,14 +196,6 @@ structure CoreObligations (names : verified_arena.Arena env.NameKey) : Prop wher
   bcEqualCacheReplay : ∀ W, NeedsBC.EqualCacheReplaySpec W names
   btHeadValue : ∀ W, HeadValueBT W names
   brConstructorFieldsBound : ∀ W, (∃ G Δ en, Inv W G Δ names en) → NeedsBR.ConstructorFieldsBound W
-  beWhnfFootprint : ∀ W, NeedsBE.WhnfFootprintSpec W names Proof.Core.functions
-  beCheckedTypeFootprint : ∀ W, NeedsBE.CheckedTypeFootprintSpec W names Proof.Core.functions
-
-private theorem whnf_le {fs gs : Proof.Core.Functions} (h : fs ⊑ gs) :
-    Proof.Core.whnf fs ⊑ Proof.Core.whnf gs := h.2.2.2.2.2.2.2.2.2.2.1
-
-private theorem checked_type_le {fs gs : Proof.Core.Functions} (h : fs ⊑ gs) :
-    Proof.Core.checked_type fs ⊑ Proof.Core.checked_type gs := h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
 
 private theorem coreSpec_of_no_inv {W names fs}
     (none : ¬ ∃ G Δ en, Inv W G Δ names en) : CoreSpec W names fs := by
@@ -213,31 +207,27 @@ private theorem coreSpec_of_no_inv {W names fs}
 
 /-- Every evaluator body satisfies its contract under the simultaneous recursive contracts. -/
 theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObligations names)
-    (fs : Proof.Core.Functions) (lower : fs ⊑ Proof.Core.functions)
-    (W : World) (ih : CoreSpec W names fs) : CoreSpec W names (Proof.Core.body fs) := by
+    (fs : Proof.Core.Functions) (W : World) (ih : CoreSpec W names fs)
+    (typing : TypingFootprints W names fs) (reduction : ReductionFootprints W names fs) : CoreSpec W names (Proof.Core.body fs) := by
   classical
   by_cases valid : ∃ G Δ en, Inv W G Δ names en
   case neg => exact coreSpec_of_no_inv valid
-  have hwhnf : NeedsBE.WhnfFootprintSpec W names fs := by
-    intro self v out call
-    exact h.beWhnfFootprint W self v out (ok_of_le (whnf_le lower self v) call)
-  have hchecked : NeedsBE.CheckedTypeFootprintSpec W names fs := by
-    intro self v out call
-    exact h.beCheckedTypeFootprint W self v out (ok_of_le (checked_type_le lower self v) call)
+  have hwhnf := reduction.whnfFootprint
+  have hchecked := typing.checked
   exact ⟨
     under01Boolcongruent_stepclosure_body W names fs ih,
     congruent_step_closure_body W names fs ih,
     instantiate_body W names fs ih,
-    infer_body W names fs ih (importLevel_of_invBT W names) (substLevel_of_invBT W names) (namedEmpty_of_namedBT (NeedsBE.named_spec W names)) (stringLiteral_of_literalBT (NeedsBE.literal_of_nat (NeedsBE.nat_spec W names))) (constLevels_of_invBT W names) (substList_of_invBT W names) (keyEnv_of_keyEnvBT (h.beKeyEnv W)) (h.btScopeIndependentInfer W) (inferAgreement_of_rigidFreeBT W),
+    infer_body W names fs ih typing.inferClosure (importLevel_of_invBT W names) (substLevel_of_invBT W names) (namedEmpty_of_namedBT (NeedsBE.named_spec W names)) (stringLiteral_of_literalBT (NeedsBE.literal_of_nat (NeedsBE.nat_spec W names))) (constLevels_of_invBT W names) (substList_of_invBT W names) (keyEnv_of_keyEnvBT (h.beKeyEnv W)) (h.btScopeIndependentInfer W) (inferAgreement_of_rigidFreeBT W),
     infer_closure_call_once_body W names fs ih,
     infer_compound_body W names fs ih,
     projection_type_body W names fs ih,
     projection_type_loop0_body W names fs ih,
     pi_apply_body W names fs ih,
     ty_pi_body W names fs ih,
-    whnf_body W names fs ih,
+    whnf_body W names fs ih reduction.whnfLoop,
     whnf_loop_body W names fs ih,
-    step_body W names fs ih,
+    step_body W names fs ih reduction.closure,
     step_closure_body W names fs ih (applyElims_of_core ih),
     quot_body W names fs ih (NeedsBR.leadingArgs_spec W names) (applyMany_of_core ih) (applyElims_of_core ih),
     apply_elims_body W names fs ih,
@@ -260,7 +250,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     eval_memo_closure_body W names fs ih,
     string_list_body W names fs ih (NeedsBE.named_spec W names) (NeedsBE.stringIterator_spec),
     string_list_loop_body W names fs ih (NeedsBE.nat_spec W names),
-    checked_type_body W names fs ih,
+    checked_type_body W names fs ih typing.checkedClosure,
     checked_type_closure_body W names fs ih,
     string_type_body W names fs ih (namedEmpty_of_namedBT (NeedsBE.named_spec W names)),
     conv_types_body W names fs ih,
@@ -270,7 +260,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     conv_step_body W names fs ih (NeedsBC.natPredecessor_spec W names),
     conv_cold_body W names fs ih (NeedsBC.natConstructor_spec W names),
     conv_unit_body W names fs ih,
-    value_type_body W names fs ih (namedEmpty_of_namedBT (NeedsBE.named_spec W names)),
+    value_type_body W names fs ih (namedEmpty_of_namedBT (NeedsBE.named_spec W names)) typing.valueClosure,
     type_level_body W names fs ih,
     type_level_closure_call_once_body W names fs ih,
     type_level_closure_closure_call_once_body W names fs ih,
@@ -355,31 +345,37 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
 
 private theorem coreSpec_and_footprints (names : verified_arena.Arena env.NameKey)
     (h : CoreObligations names) :
-    ∀ W, CoreSpec W names Proof.Core.functions ∧ CoreFootprints W names Proof.Core.functions := by
-  have simultaneous : Proof.Core.functions ⊑ Proof.Core.functions ∧
-      ∀ W, CoreSpec W names Proof.Core.functions ∧ CoreFootprints W names Proof.Core.functions := by
-    apply Proof.Core.induct (fun fs => fs ⊑ Proof.Core.functions ∧
-      ∀ W, CoreSpec W names fs ∧ CoreFootprints W names fs)
+    ∀ W, CoreSpec W names Proof.Core.functions ∧ CoreFootprints W names Proof.Core.functions ∧
+      TypingFootprints W names Proof.Core.functions ∧ ReductionFootprints W names Proof.Core.functions ∧
+      ConversionFootprints W names Proof.Core.functions := by
+  apply Proof.Core.induct (fun fs => ∀ W, CoreSpec W names fs ∧ CoreFootprints W names fs ∧
+    TypingFootprints W names fs ∧ ReductionFootprints W names fs ∧ ConversionFootprints W names fs)
+  · apply admissible_pi
+    intro W
+    apply admissible_and
+    · exact coreSpec_admissible W names
     · apply admissible_and
-      · intro c hc ih
-        exact csup_le hc ih
-      · apply admissible_pi
-        intro W
-        apply admissible_and
-        · exact coreSpec_admissible W names
-        · exact coreFootprints_admissible W names
-    · intro fs ih
-      refine ⟨?_, fun W => ?_⟩
-      · rw [Proof.Core.functions_eq_body]
-        exact Proof.Core.body_monotone _ _ ih.1
-      · have hwhnf : NeedsBE.WhnfFootprintSpec W names fs := by
-          intro self v out call
-          exact h.beWhnfFootprint W self v out (ok_of_le (whnf_le ih.1 self v) call)
-        exact ⟨core_body_cases names h fs ih.1 W (ih.2 W).1,
-          core_footprint_body_cases W names fs (ih.2 W).1 (ih.2 W).2 (NeedsBR.substRoot_spec W names)
-            (NeedsBR.definitionSyntax_spec W names) (NeedsBR.nat_of_nat (NeedsBE.nat_spec W names))
-            (NeedsBR.namedEmpty_of_named (NeedsBE.named_spec W names)) NeedsBR.shiftRight_spec hwhnf⟩
-  exact simultaneous.2
+      · exact coreFootprints_admissible W names
+      · apply admissible_and
+        · exact typingFootprints_admissible W names
+        · apply admissible_and
+          · exact reductionFootprints_admissible W names
+          · exact conversionFootprints_admissible W names
+  · intro fs all W
+    obtain ⟨ih, core, typing, reduction, conversion⟩ := all W
+    have next := core_body_cases names h fs W ih typing reduction
+    have hwhnf := reduction.whnfFootprint
+    exact ⟨next,
+      core_footprint_body_cases W names fs ih core (NeedsBR.substRoot_spec W names)
+        (NeedsBR.definitionSyntax_spec W names) (NeedsBR.nat_of_nat (NeedsBE.nat_spec W names))
+        (NeedsBR.namedEmpty_of_named (NeedsBE.named_spec W names)) NeedsBR.shiftRight_spec hwhnf,
+      typing_footprint_body_cases ih typing (fun _ _ _ inv => inv.memoPrefixes)
+        (namedEmpty_of_namedBT (NeedsBE.named_spec W names)) (keyEnv_of_keyEnvBT (h.beKeyEnv W))
+        (h.beKeyEnvPrefix W) (h.btHeadValue W) (neutralApp_of_neutralAppBT (NeedsBE.neutralApp_spec W names))
+        hwhnf conversion.convTypes,
+      reduction_footprint_body_cases ih next reduction core typing conversion.convTypes
+        (NeedsBR.constant_of_constant (NeedsBE.constant_spec W names)) (h.brConstructorFieldsBound W),
+      conversion_footprint_body_cases ih conversion typing hwhnf reduction.stepFootprint⟩
 
 /-- The generated evaluator satisfies all its contracts in every declaration world. -/
 theorem coreSpec (W : World) (names : verified_arena.Arena env.NameKey)
@@ -389,7 +385,17 @@ theorem coreSpec (W : World) (names : verified_arena.Arena env.NameKey)
 /-- The generated helpers preserve local prefixes in the evaluator's simultaneous induction. -/
 theorem coreFootprints (W : World) (names : verified_arena.Arena env.NameKey)
     (h : CoreObligations names) : CoreFootprints W names Proof.Core.functions :=
-  (coreSpec_and_footprints names h W).2
+  (coreSpec_and_footprints names h W).2.1
+
+/-- Weak-head reduction preserves the local prefix of its input, including memo replay. -/
+theorem whnfFootprint (W : World) (names : verified_arena.Arena env.NameKey)
+    (h : CoreObligations names) : NeedsBE.WhnfFootprintSpec W names Proof.Core.functions :=
+  (coreSpec_and_footprints names h W).2.2.2.1.whnfFootprint
+
+/-- Checked type inference preserves the local prefix of its input, including memo replay. -/
+theorem checkedTypeFootprint (W : World) (names : verified_arena.Arena env.NameKey)
+    (h : CoreObligations names) : NeedsBE.CheckedTypeFootprintSpec W names Proof.Core.functions :=
+  (coreSpec_and_footprints names h W).2.2.1.checked
 
 /-- Read-back for the generated evaluator and quotation blocks uses only the external obligations. -/
 theorem quoteCore_of_obligations (W : World) (names : verified_arena.Arena env.NameKey)

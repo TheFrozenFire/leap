@@ -1,3 +1,4 @@
+import Proof.Nbe.TypingPrefixDefs
 import Proof.Nbe.TypingCacheBT
 import Proof.Nbe.LevelPrimitives
 import Proof.Nbe.StructuralNames
@@ -788,7 +789,9 @@ theorem ty_pi_body (W : World) (names : verified_arena.Arena env.NameKey)
 types and sorts, and derives literal and Π types from their checked operations. -/
 theorem value_type_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
-    (hnamed : NamedEmptyBT W names) :
+    (hnamed : NamedEmptyBT W names)
+    (spinePrefix : SpineTypeFootprintContractBT W names false (fun self h sp =>
+      Proof.Core.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once fs (h, sp) self)) :
     Contract.value_type W names (Proof.Core.body fs) := by
   intro self v out h G Δ a hinv ha hb hu
   dsimp only [Proof.Core.value_type, Proof.Core.body] at h
@@ -844,7 +847,18 @@ theorem value_type_body (W : World) (names : verified_arena.Arena env.NameKey)
           have hev : TypeEvidence W G1.locals (G1.handles.val v) (.neutral ch es) T := by
             rw [hg1.valBT ha0]
             exact hat.evidence rfl
-          have hi2 := hi1.insertTypeBT (ha0.mono hs1) hT hsc huse' hev hins
+          have bounded := guarded_read_property
+            { call_once := Proof.Core.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once fs }
+            (fun n => (CVal.neutral ch es).LocalPrefix W n)
+            (fun n R t => PrefixValReads W n R t) hguard (by
+              intro depth result callback n within r hr
+              exact (spinePrefix {self with depth} hhead sp result callback G Δ v ch es
+                (hinv.recursionDepth depth) hv hh hsp hb hu n hinv.prefixes within).2.2 r hr)
+          have bound : ∀ n, (CVal.neutral ch es).LocalPrefix W n → T.LocalPrefix W n := by
+            intro n within
+            obtain ⟨T', read, pref⟩ := bounded n within t rfl
+            exact Reads.functional read hT ▸ pref
+          have hi2 := hi1.insertTypeBT (ha0.mono hs1) hT hsc huse' hev ⟨_, _, ha0.mono hs1, hT, bound⟩ hins
           have hs2 := types_store_extendsBT (Rd.ofEngine names en) types
           exact ⟨G1, Δ1, hg1, hf1, hi2, hs1.trans hs2,
             fun _ he => by cases he; exact ⟨T, hT.mono hs2, hsc, huse, hat⟩⟩
@@ -980,7 +994,9 @@ theorem value_type_body (W : World) (names : verified_arena.Arena env.NameKey)
 /-- Full value typing replays checks only in their issued scope and records
 fresh checks with the same scope and origin. -/
 theorem checked_type_body (W : World) (names : verified_arena.Arena env.NameKey)
-    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
+    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
+    (closurePrefix : ValFootprintContract W names (fun self v =>
+      Proof.Core.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFailure.call_once fs v self)) :
     Contract.checked_type W names (Proof.Core.body fs) := by
   intro self v out h G Δ a hinv ha hb hu
   dsimp only [Proof.Core.checked_type, Proof.Core.body] at h
@@ -1024,7 +1040,17 @@ theorem checked_type_body (W : World) (names : verified_arena.Arena env.NameKey)
       have hut' : UsableBy (G1.handles.val v) (G1.handles.val t) := by rwa [hg1.valBT ha]
       have hat' : AtOrigin G1 (G1.handles.val v) Δ1 fun Δ'' => VTypeD W Δ'' .full a T := by
         rwa [hg1.valBT ha]
-      have hi2 := hi1.insertCheckedBT (ha.mono hs1) hT hsc hut' hat' hkey1 hc
+      have bounded := guarded_read_property
+        { call_once := Proof.Core.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFailure.call_once fs }
+        (fun n => a.LocalPrefix W n) (fun n R t => PrefixValReads W n R t) hguard (by
+          intro depth result callback n within r hr
+          exact (closurePrefix {self with depth} v result callback G Δ a (hinv.recursionDepth depth)
+            ha hb hu n hinv.prefixes within).2.2 r hr)
+      have bound : ∀ n, a.LocalPrefix W n → T.LocalPrefix W n := by
+        intro n within
+        obtain ⟨T', read, pref⟩ := bounded n within t rfl
+        exact Reads.functional read hT ▸ pref
+      have hi2 := hi1.insertCheckedBT (ha.mono hs1) hT hsc hut' hat' bound hkey1 hc
       have hs2 := checked_store_extendsBT (Rd.ofEngine names en) checked
       exact ⟨G1, Δ1, hg1, hf1, hi2, hs1.trans hs2,
         fun _ he => by cases he; exact ⟨T, hT.mono hs2, hsc, hut, hat⟩⟩

@@ -10,6 +10,8 @@ set_option maxHeartbeats 2000000
 /-- Compound inference normalizes its cache key, replays compatible entries,
 and records successful guarded inference at the selected checking stamp. -/
 theorem inferCached_specBT {W names fs} (ih : CoreSpec W names fs)
+    (closurePrefix : InferFootprintContract W names (fun self check env e =>
+      Proof.Core.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFailure.call_once fs (check, env, e) self))
     (hkey : KeyEnvBT W names)
     (hscope : ScopeIndependentInferBT W names) (hagree : InferAgreementBT W)
     {self check env view out G Δ σ} {e : Std.U32} (hbound : e.val < U32.max)
@@ -57,7 +59,7 @@ theorem inferCached_specBT {W names fs} (ih : CoreSpec W names fs)
         rcases pair with ⟨store, key'⟩
         obtain ⟨hs, hk⟩ := hget
         subst store key'
-        exact inferCacheRun_specBT ih h hi1 he1 (hsc1 _ (hf1.depth ▸ hb)) hukey (by rw [hf1.termLocals]; exact hterms) hnofree hst
+        exact inferCacheRun_specBT ih closurePrefix h hi1 he1 (hsc1 _ (hf1.depth ▸ hb)) hukey (by rw [hf1.termLocals]; exact hterms) hnofree hst
       | inr out1 =>
         cases Result.ok_injective h
         obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ := hget

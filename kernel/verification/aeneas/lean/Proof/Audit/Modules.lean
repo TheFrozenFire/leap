@@ -694,7 +694,10 @@ import Proof.Nbe.CompoundFootprintBE
 import Proof.Nbe.CongruenceFootprint
 import Proof.Nbe.Congruent
 import Proof.Nbe.CongruentBinder
+import Proof.Nbe.CongruentBinderFootprint
 import Proof.Nbe.CongruentClosure
+import Proof.Nbe.CongruentDispatchFootprint
+import Proof.Nbe.CongruentSpineFootprint
 import Proof.Nbe.CongruentSpines
 import Proof.Nbe.CongruentStep
 import Proof.Nbe.ConstLevelsPrimitiveBE
@@ -711,6 +714,7 @@ import Proof.Nbe.ConversionActions
 import Proof.Nbe.ConversionDispatchFootprint
 import Proof.Nbe.ConversionEffects
 import Proof.Nbe.ConversionFootprint
+import Proof.Nbe.ConversionFootprints
 import Proof.Nbe.ConversionSymmetryObstruction
 import Proof.Nbe.CoreApplications
 import Proof.Nbe.CoreFootprints
@@ -742,6 +746,7 @@ import Proof.Nbe.EtaConversionFootprint
 import Proof.Nbe.EtaFields
 import Proof.Nbe.EtaFieldsFootprint
 import Proof.Nbe.EtaFootprint
+import Proof.Nbe.EtaStructureFootprint
 import Proof.Nbe.EvalCacheBE
 import Proof.Nbe.EvalMemoObstructionBE
 import Proof.Nbe.Evaluation
@@ -955,6 +960,7 @@ import Proof.Nbe.ReductionEtaBody
 import Proof.Nbe.ReductionFamily
 import Proof.Nbe.ReductionFamilyBody
 import Proof.Nbe.ReductionFields
+import Proof.Nbe.ReductionFootprints
 import Proof.Nbe.ReductionIotaApply
 import Proof.Nbe.ReductionIotaBody
 import Proof.Nbe.ReductionIotaCheck
@@ -1074,6 +1080,7 @@ import Proof.Nbe.TypingCheckedBT
 import Proof.Nbe.TypingConstBT
 import Proof.Nbe.TypingFootprints
 import Proof.Nbe.TypingInferBT
+import Proof.Nbe.TypingPrefixDefs
 import Proof.Nbe.TypingSpineBT
 import Proof.Nbe.TypingSpineLoopBT
 import Proof.Nbe.TypingStateBT

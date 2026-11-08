@@ -142,18 +142,6 @@ theorem spine_type_loop_footprint_body {W names fs} (ih : CoreSpec W names fs)
         exact ⟨(safe.1.trans ((NeedsBE.neutralAppFootprint_spec _ _ _ _ _ interned).mono (Nat.zero_le n))).trans foot3,
           prefixes3, result3⟩
 
-/-- Typing a neutral preserves every source prefix containing its head and eliminations. -/
-def SpineTypeFootprintContractBT (W : World) (names : verified_arena.Arena env.NameKey) (check : Bool)
-    (f : nbe.Engine → nbe.Head → Std.U32 →
-      Result (core.result.Result nbe.V nbe.Failure × nbe.Engine)) : Prop :=
-  ∀ self h sp out, f self h sp = ok out → ∀ G Δ v ch es,
-    Inv W G Δ names self →
-    (Rd.ofEngine names self).slotVal v = some (.Neutral h sp) →
-    Reads (Rd.ofEngine names self) .head h ch → Reads (Rd.ofEngine names self) .spine sp es →
-    (CVal.neutral ch es).Below Δ.depth → G.UsableVal Δ v →
-    ∀ n, StorePrefixInv W (Rd.ofEngine names self) → (CVal.neutral ch es).LocalPrefix W n →
-    PrefixPost W names n self out
-
 /-- Reconstituting a neutral head allocates no term-level local. -/
 theorem head_value_local_ids {self self' : nbe.Engine} {head v}
     (call : nbe.Engine.head_value self head = ok (v, self')) : self'.s.local_ids = self.s.local_ids := by
