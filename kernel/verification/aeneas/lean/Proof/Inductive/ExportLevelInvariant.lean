@@ -139,8 +139,12 @@ theorem checker_export_level {W names} (gate : Needs.NativeTermsFrame)
   obtain ⟨extends_, invariant⟩ := inv_withLevels gate inv scope levels wf
   intro index positive
   cases positive
-  rw [frame] at invariant ⊢
-  refine ⟨worldWithLevels W before after.t, extends_, rfl, rfl, by rw [scope], levels, wf,
+  have carry : Needs.StoreInvariantPreserved before after := by
+    intro assignment _ source
+    obtain ⟨state, preserved, _, _⟩ := export_level_spec assignment _ _ _ _ _ source reading h
+    simpa only [congrArg nbe.Engine.env state] using preserved
+  rw [frame] at invariant carry ⊢
+  refine ⟨worldWithLevels W before after.t, extends_, rfl, rfl, by rw [scope], levels, carry, wf,
     G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, invariant, StoreExtends.refl _, levelRead⟩
 
 end Kernel.Proof.Inductive

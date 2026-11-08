@@ -12,6 +12,7 @@ import Proof.Inductive.AddInstallation
 import Proof.Inductive.AddInstallerInvariant
 import Proof.Inductive.AllocatedFieldCount
 import Proof.Inductive.AmbientLocals
+import Proof.Inductive.AppendLocalInvariant
 import Proof.Inductive.AppendTermInvariant
 import Proof.Inductive.ArgumentSlices
 import Proof.Inductive.Arity
@@ -22,6 +23,7 @@ import Proof.Inductive.CheckedConstructorFields
 import Proof.Inductive.CheckedConstructorLists
 import Proof.Inductive.CheckedConstructorParent
 import Proof.Inductive.CheckedConversion
+import Proof.Inductive.CheckedExtractionCount
 import Proof.Inductive.CheckedTypeConversion
 import Proof.Inductive.CheckerAmbientReset
 import Proof.Inductive.CheckerBinding
@@ -39,6 +41,7 @@ import Proof.Inductive.CheckerSortEval
 import Proof.Inductive.CheckerTerms
 import Proof.Inductive.CheckerWhnf
 import Proof.Inductive.CheckingAlphaClosure
+import Proof.Inductive.CheckingCertificates
 import Proof.Inductive.CheckingEvidence
 import Proof.Inductive.CheckingInterpretation
 import Proof.Inductive.CheckingStoreInvariant
@@ -51,7 +54,9 @@ import Proof.Inductive.ComputationPhase
 import Proof.Inductive.ConsecutiveLocals
 import Proof.Inductive.ConstructorArityBound
 import Proof.Inductive.ConstructorCheckingFrame
+import Proof.Inductive.ConstructorExtraction
 import Proof.Inductive.ConstructorFieldArity
+import Proof.Inductive.ConstructorFieldBounds
 import Proof.Inductive.ConstructorGenerationTransport
 import Proof.Inductive.ConstructorOrder
 import Proof.Inductive.ConstructorPackageMetadata
@@ -147,6 +152,7 @@ import Proof.Inductive.RuleChecking
 import Proof.Inductive.RuleTemplateObstruction
 import Proof.Inductive.SameTerm
 import Proof.Inductive.SpineExpressions
+import Proof.Inductive.StoredSyntax
 import Proof.Inductive.SuppliedChecking
 import Proof.Inductive.SuppliedCheckingFrame
 import Proof.Inductive.SuppliedComparison
@@ -670,6 +676,7 @@ import Proof.Nbe.CheckedRuleCertificates
 import Proof.Nbe.CheckedTypePrefix
 import Proof.Nbe.ClassCacheObstruction
 import Proof.Nbe.ClassGate
+import Proof.Nbe.ClosedDeclarations
 import Proof.Nbe.Code
 import Proof.Nbe.CodeRep
 import Proof.Nbe.CodeRepCases
@@ -743,6 +750,7 @@ import Proof.Nbe.FrameGrowth
 import Proof.Nbe.FrameStorageBE
 import Proof.Nbe.Fresh
 import Proof.Nbe.FreshPrefix
+import Proof.Nbe.FullCheckClosed
 import Proof.Nbe.FullCheckTemplate
 import Proof.Nbe.GrowLocalsBE
 import Proof.Nbe.GuardBE
@@ -1011,6 +1019,7 @@ import Proof.Nbe.StepPrefix
 import Proof.Nbe.StepShapes
 import Proof.Nbe.StepSupport
 import Proof.Nbe.StoreReset
+import Proof.Nbe.StoredSyntax
 import Proof.Nbe.StringCodeBE
 import Proof.Nbe.StringConstructorBE
 import Proof.Nbe.StringConstructorFootprintBE

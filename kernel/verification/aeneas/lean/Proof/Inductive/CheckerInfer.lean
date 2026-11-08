@@ -33,7 +33,7 @@ theorem checker_infer_spec {W names}
     intro _ success
     cases success
   | Ok handle =>
-    obtain ⟨W1, wx1, env1, locals1, nodes1, levels1, hw1,
+    obtain ⟨W1, wx1, env1, locals1, nodes1, levels1, carry1, hw1,
       G1, Δ1, hg1, hf1, inv1, hx1, inferredCode⟩ := inferredPost handle rfl
     dsimp only at env1 locals1 nodes1 levels1 hw1
     dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
@@ -55,7 +55,7 @@ theorem checker_infer_spec {W names}
     obtain ⟨⟨verdict, quoted⟩, quoteCall, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
     intro result positive
-    obtain ⟨W2, G2, Δ2, wx2, storage2, hg2, hf2, inv2, hx2, hw2, expr, exprRead, reification⟩ :=
+    obtain ⟨W2, G2, Δ2, wx2, storage2, hg2, hf2, inv2, hx2, hw2, carryQuote2, expr, exprRead, reification⟩ :=
       readback W1 G1 Δ1 inferred handle code _ context ambient inv1 reading codeBelow codeUsable
         telescope1 hw1 quoteCall result positive
     have wx2' : TermsWorldExtends W1 W2 inferred.t quoted.t before.en.env := by
@@ -64,7 +64,8 @@ theorem checker_infer_spec {W names}
       ⟨arenaExtends_of_prefix storage2.nodes, arenaExtends_of_prefix storage2.levels, .refl _⟩
     refine ⟨W2, wx1.trans wx2' nodes1 levels1 growth2,
       storage2.environment.trans env1, storage2.locals.trans locals1,
-      nodes1.trans storage2.nodes, levels1.trans storage2.levels, hw2,
+      nodes1.trans storage2.nodes, levels1.trans storage2.levels,
+      carry1.trans carryQuote2 locals1, hw2,
       G2, Δ2, hg1.trans hg2 hx1, hf1.trans hf2, inv2, hx1.trans hx2, ?_⟩
     exact ⟨code, expr,
       wx2.toWorldExtends.derives closed1 (typing1.locals_mono hf2.extends_),

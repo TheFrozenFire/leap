@@ -1,0 +1,37 @@
+import Proof.Nbe.TermMetadataBE
+import Proof.Nbe.CheckedDeclarations
+
+open Aeneas Aeneas.Std Kernel.Proof.Spec
+
+namespace Kernel.Proof.Nbe
+
+/-- The evaluator invariant identifies the world's syntax with every occupied arena node and excludes world nodes outside that arena. -/
+theorem Inv.syntaxStored {W G Δ names engine} (invariant : Inv W G Δ names engine) : W.SyntaxStored := by
+  intro handle
+  rw [← invariant.world.storage]
+  cases present : W.node handle with
+  | some node => exact (invariant.termStore.choose_spec.2.2.2.1 handle node present).symm
+  | none =>
+    cases stored : (arenaData engine.t.scope.nodes)[handle.val]? with
+    | none => rfl
+    | some node =>
+      have worldNode := invariant.worldNode stored
+      rw [present] at worldNode
+      cases worldNode
+
+/-- An actual invariant, installed syntax reading and full root check establish a body certificate in that checking world. -/
+def checkedBody_of_inv {W G Δ names engine parameters handle expression}
+    (invariant : Inv W G Δ names engine)
+    (reading : ExprReads engine.t engine.env noLocals handle expression)
+    (checked : FullCheckTemplate W parameters handle) : CheckedBody W parameters handle := by
+  have stored : ExprReads W.terms W.environment noLocals handle expression := by
+    simpa only [invariant.world.storage, invariant.world.environment] using reading
+  exact ⟨W, ⟨names, engine, invariant.world⟩, invariant.syntaxStored, parameters, handle,
+    SourceBody.refl stored, checked⟩
+
+/-- Final source certificates and the actual evaluator invariant establish a fully matching declaration world. -/
+theorem WorldMatches.of_inv {W G Δ names engine} (invariant : Inv W G Δ names engine)
+    (checked : CheckedDeclarations W) : WorldMatches W names engine :=
+  ⟨invariant.world, checked, invariant.syntaxStored⟩
+
+end Kernel.Proof.Nbe
