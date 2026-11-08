@@ -940,6 +940,7 @@ import Proof.Nbe.UnderTelescope
 import Proof.Nbe.UnderTypeLevel
 import Proof.Nbe.Unit
 import Proof.Nbe.Use
+import Proof.Nbe.ValueBinderLevelPrefix
 import Proof.Nbe.WhnfPrefix
 import Proof.QuoteBlock
 import Proof.Reader.BytewiseNatural
