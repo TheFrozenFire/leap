@@ -2,6 +2,7 @@ import Proof.Nbe.Bodies
 import Proof.Nbe.NeedsBT
 import Proof.Nbe.Support
 import Proof.Nbe.UnderTypeLevel
+import Proof.Nbe.UnderProp
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -283,8 +284,7 @@ noncomputable def propBinderBT (fs : Proof.Core.Functions) (self : nbe.Engine) (
   | .Err e => ok (.Err e, en)
 
 /-- A binder is a proposition exactly when the tested fresh body is. -/
-theorem propBinder_specBT {W names fs} (ih : CoreSpec W names fs)
-    (hunder : UnderPropBT W names fs) {self p out G Δ P}
+theorem propBinder_specBT {W names fs} (ih : CoreSpec W names fs) {self p out G Δ P}
     (h : propBinderBT fs self p = ok out) (hinv : Inv W G Δ names self)
     (hp : ReadsVal (Rd.ofEngine names self) p P) (hb : P.Below Δ.depth)
     (hu : G.UsableVal Δ p) (hpi : IsPi P) :
@@ -305,7 +305,7 @@ theorem propBinder_specBT {W names fs} (ih : CoreSpec W names fs)
       exact LocalOrigin.allows_frameBT hu hf1
     have hud1 : G1.UsableVal Δ1 d := huD _ (LocalOrigin.allows_frameBT hu hf1)
     obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ :=
-      hunder ih.is_prop_type_closure_closure_call_once en d p out h G1 Δ1 D P hi1
+      under_prop_spec W names fs ih.is_prop_type_closure_closure_call_once en d p out h G1 Δ1 D P hi1
         hD (hp.mono hs1) (hscD _ (hf1.depth ▸ hb)) (hf1.depth ▸ hb) hud1 hup1
     refine ⟨G2, Δ2, hg1.trans hg2 hs1, hf1.trans hf2, hi2, hs1.trans hs2, fun b he => ?_⟩
     have ho : (G1.pairOrigin p d).Refines (G.handles.val p) := by

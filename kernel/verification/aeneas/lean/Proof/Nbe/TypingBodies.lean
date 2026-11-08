@@ -2,6 +2,7 @@ import Proof.Nbe.TypingCacheBT
 import Proof.Nbe.LevelPrimitives
 import Proof.Nbe.StructuralNames
 import Proof.Nbe.UnderTypeLevel
+import Proof.Nbe.UnderProp
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -471,7 +472,7 @@ theorem levelEqZero_of_worldBT (W : World) (names : verified_arena.Arena env.Nam
 type shape, including equality and inequality with the zero universe. -/
 theorem is_prop_type_closure_call_once_body (W : World)
     (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions)
-    (ih : CoreSpec W names fs) (hunder : UnderPropBT W names fs) :
+    (ih : CoreSpec W names fs) :
     Contract.is_prop_type_closure_call_once W names (Proof.Core.body fs) := by
   have heq := levelEqZero_of_worldBT W names
   intro self p out h G Δ P hinv hp hb hu
@@ -526,7 +527,7 @@ theorem is_prop_type_closure_call_once_body (W : World)
     subst view0
     have he := Result.ok_injective (hslot.symm.trans hv2)
     subst slot
-    exact propBinder_specBT ih hunder (by unfold propBinderBT; convert h using 1) hinv hp0 hb hu trivial
+    exact propBinder_specBT ih (by unfold propBinderBT; convert h using 1) hinv hp0 hb hu trivial
   | sort hv hl =>
     obtain ⟨view, hv1, hv2⟩ := engine_view_val hv
     have he := Result.ok_injective (hview0.symm.trans hv1)
