@@ -108,7 +108,7 @@ test('the automation proves contract obligations; a residual is an error at the 
     writeFileSync(file, '/** @ensures result === xs.length */\nexport function size(xs: number[]): number {\n  return xs.length;\n}\n\n/** @ensures result === 0 */\nexport function wrong(xs: number[]): number {\n  return xs.length;\n}\n');
     const lean = join(dir, 'Contract.lean');
     writeFileSync(lean, `import JS.Verify\nverify_ts ${JSON.stringify(file)}\n#ts_obligations ${JSON.stringify(file)}\n`);
-    const result = spawnSync('lake', ['env', 'lean', '-Dts.traceObligations=true', lean], { cwd: semantics, encoding: 'utf8', timeout: 180_000 });
+    const result = spawnSync('lake', ['env', 'lean', '-j1', '-M14336', '-Dts.traceObligations=true', lean], { cwd: semantics, encoding: 'utf8', timeout: 180_000 });
     assert.equal(result.error, undefined);
     assert.notEqual(result.status, 0);
     const output = result.stdout + result.stderr;
@@ -132,7 +132,7 @@ test('@decreases replaces the measure of a recursive function and of a loop', ()
     assert.match(output, /SM\.whileLoop \[\] \(fun \(s : State\) => \(\(\(JS\.Shallow\.len s\.«xs» \+ \(1 : Int\)\) - s\.«i»\)\)\.toNat\)/);
     const lean = join(dir, 'Measure.lean');
     writeFileSync(lean, `import JS.Verify\nverify_ts ${JSON.stringify(file)}\n`);
-    const result = spawnSync('lake', ['env', 'lean', lean], { cwd: semantics, encoding: 'utf8', timeout: 180_000 });
+    const result = spawnSync('lake', ['env', 'lean', '-j1', '-M14336', lean], { cwd: semantics, encoding: 'utf8', timeout: 180_000 });
     assert.equal(result.error, undefined);
     assert.equal(result.status, 0, result.stdout + result.stderr);
   } finally {
@@ -242,6 +242,97 @@ test('a class has a state structure, its invariant, and per member a model over 
     assert.match(output, /ts_obligation «Bag\.add»\.invariant /);
     assert.match(output, /ts_obligation «addTwice»\.invariant_b /);
     assert.match(output, /theorem «Bag\.size»\.eq /);
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});
+
+test('a class invariant can call a specification predicate declared after the class', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'leap-class-predicate-'));
+  try {
+    const file = join(dir, 'predicate.ts');
+    writeFileSync(file, `/** @invariant empty(this.items) */
+export class EmptyBag {
+  items: number[] = [];
+}
+/** @spec */
+function empty(xs: number[]): boolean { return xs.length === 0; }
+`);
+    const output = generate(file, new Map());
+    assert.equal(output, generate(file, new Map()));
+    const lean = join(dir, 'Predicate.lean');
+    writeFileSync(lean, output);
+    const result = spawnSync('lake', ['env', 'lean', '-j1', '-M14336', lean], {
+      cwd: semantics, encoding: 'utf8', timeout: 180_000,
+    });
+    assert.equal(result.error, undefined);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.doesNotMatch(result.stdout + result.stderr, /warning:/);
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});
+
+test('quantifier ranges provide in-bounds reads and permutation contracts expose result lengths', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'leap-ranges-'));
+  try {
+    const file = join(dir, 'ranges.ts');
+    writeFileSync(file, `/**
+ * @ensures permutation(result, xs)
+ * @ensures forall(i, i < xs.length, same(result[i], xs[i]))
+ * @ensures forall(i, i < xs.length, forall(j, i < j && j < xs.length, same(xs[j], xs[j])))
+ */
+export function ranges(xs: number[]): number[] { return xs; }
+`);
+    const output = generate(file, new Map());
+    assert.equal(output, generate(file, new Map()));
+    assert.match(output, /«xs»\[«i»\]'\(«h_i»\)/);
+    assert.match(output, /«xs»\[«j»\]'\(«h_j»\.2\)/);
+    assert.match(output, /r\.size = «xs»\.size/);
+    const lean = join(dir, 'Ranges.lean');
+    writeFileSync(lean, output);
+    const result = spawnSync('lake', ['env', 'lean', '-j1', '-M14336', lean], {
+      cwd: semantics, encoding: 'utf8', timeout: 180_000,
+    });
+    assert.equal(result.error, undefined);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.doesNotMatch(result.stdout + result.stderr, /warning:/);
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});
+
+test('loop snapshots, breaking tests and invariant names survive symbolic execution', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'leap-loop-facts-'));
+  try {
+    const file = join(dir, 'loopFacts.ts');
+    writeFileSync(file, `/** @ensures true */
+export function loopFacts(xs: number[], target: number): number {
+  let i = 0;
+  /**
+   * @invariant 0 <= i && i <= xs.length
+   * @invariant snapshot(i) === 0
+   */
+  while (i < xs.length) {
+    if (xs[i] === target) break;
+    i++;
+  }
+  return i;
+}
+`);
+    const output = generate(file, new Map());
+    assert.equal(output, generate(file, new Map()));
+    assert.match(output, /\(snapshot : «loopFacts»\.State\)/);
+    assert.match(output, /JS.Contract.Tag 2/);
+    assert.match(output, /theorem loop_1\.breaks/);
+    const lean = join(dir, 'LoopFacts.lean');
+    writeFileSync(lean, `${output}\nexample (P Q : Prop) (hinv : JS.Contract.Tag 1 P ∧ JS.Contract.Tag 2 Q) : P ∧ Q := by\n  ts_exec []\n  exact ⟨hinv_1, hinv_2⟩\nexample (P : Prop) (h : False) : P := by\n  ts_exec []\nexample (h : ¬True) : False := by\n  ts_exec []\n`);
+    const result = spawnSync('lake', ['env', 'lean', '-j1', '-M14336', lean], {
+      cwd: semantics, encoding: 'utf8', timeout: 180_000,
+    });
+    assert.equal(result.error, undefined);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.doesNotMatch(result.stdout + result.stderr, /warning:/);
   } finally {
     rmSync(dir, { recursive: true });
   }

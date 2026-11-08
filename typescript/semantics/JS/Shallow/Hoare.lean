@@ -50,6 +50,42 @@ def LoopExit (c : σ → Option Bool) (b : SM σ ρ Unit) (I : σ → Prop) : Re
   | .ret v s' => ∃ s₀, I s₀ ∧ c s₀ = some true ∧ b s₀ = .ret v s'
   | _ => False
 
+/-- A loop exit carrying the predicate established by a breaking branch. -/
+def LoopExitWithBreak (c : σ → Option Bool) (b : SM σ ρ Unit) (I B : σ → Prop) : Res σ ρ Unit → Prop
+  | .ok () s' => (I s' ∧ c s' = some false) ∨ ∃ s₀, I s₀ ∧ c s₀ = some true ∧ b s₀ = .brk none s' ∧ B s'
+  | .ret v s' => ∃ s₀, I s₀ ∧ c s₀ = some true ∧ b s₀ = .ret v s'
+  | _ => False
+
+/-- Attaches a proved breaking-branch fact to the invariant-based exit. -/
+theorem LoopExit.withBreak {c : σ → Option Bool} {b : SM σ ρ Unit} {I B : σ → Prop}
+    {r : Res σ ρ Unit} (h : LoopExit c b I r)
+    (hb : ∀ s s', b s = .brk none s' → B s') : LoopExitWithBreak c b I B r := by
+  cases r with
+  | ok a s =>
+    rcases h with h | ⟨s₀, hI, hc, he⟩
+    · exact .inl h
+    · exact .inr ⟨s₀, hI, hc, he, hb s₀ s he⟩
+  | ret v s => exact h
+  | _ => exact h
+
+/-- A loop whose body cannot break or return finishes at a false test with its invariant. -/
+theorem LoopExit.normal {c : σ → Option Bool} {b : SM σ ρ Unit} {I : σ → Prop}
+    {r : Res σ ρ Unit} (h : LoopExit c b I r)
+    (hb : ∀ s s' label, (b s = .brk label s') = False)
+    (hr : ∀ s s' value, (b s = .ret value s') = False) :
+    ∃ s, r = .ok () s ∧ I s ∧ c s = some false := by
+  cases r with
+  | ok u s =>
+    rcases h with h | ⟨s₀, _, _, he⟩
+    · exact ⟨s, rfl, h⟩
+    · rw [hb] at he
+      contradiction
+  | ret value s =>
+    obtain ⟨s₀, _, _, he⟩ := h
+    rw [hr] at he
+    contradiction
+  | _ => exact h.elim
+
 theorem whileLoop_inv {c : σ → Option Bool} {b : SM σ ρ Unit} {μ : σ → Nat} {I : σ → Prop}
     (h : ∀ s, I s → LoopStep c b μ I s) : ∀ s, I s → LoopExit c b I (whileLoop [] μ (lift c) b s) := by
   intro s

@@ -161,4 +161,30 @@ def Prefix (xs : Array JS.Number) (i : Nat) : Prop :=
   simp only [Array.getElem_extract]
   exact h _ _ (by omega) (by simp at hq; omega) (by omega)
 
+/-- A settled suffix covering the array establishes sortedness. -/
+@[ts_predicate] theorem sorted_suffix_contract_iff {xs : Array JS.Number} {i : Int}
+    (hi : (xs.size : Int) ≤ i) :
+    (∀ p (hp : p < xs.size), ∀ q (hq : (p < q ∧ q < xs.size) ∧ (xs.size : Int) - i ≤ q),
+      JS.Number.lessThan xs[q] xs[p] = some false) ↔ Sorted xs := by
+  constructor
+  · intro h
+    apply sorted_contract_iff.mp
+    intro p hp q hq
+    exact h p hp q ⟨hq, by omega⟩
+  · intro h p hp q hq
+    exact sorted_contract_iff.mpr h p hp q hq.1
+
+/-- A settled prefix covering the array establishes sortedness. -/
+@[ts_predicate] theorem sorted_prefix_contract_iff {xs : Array JS.Number} {i : Int}
+    (hi : (xs.size : Int) ≤ i) :
+    (∀ p (hp : p < xs.size ∧ (p : Int) < i), ∀ q (hq : p < q ∧ q < xs.size),
+      JS.Number.lessThan xs[q] xs[p] = some false) ↔ Sorted xs := by
+  constructor
+  · intro h
+    apply sorted_contract_iff.mp
+    intro p hp q hq
+    exact h p ⟨hp, by omega⟩ q hq
+  · intro h p hp q hq
+    exact sorted_contract_iff.mpr h p hp.1 q hq
+
 end JS.Verify.Lib
