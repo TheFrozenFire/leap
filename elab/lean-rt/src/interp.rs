@@ -35,6 +35,25 @@ impl<H: Host> Rt<H> {
 
 pub type Prim<H> = fn(&mut Rt<H>, &[u64]) -> R<u64>;
 
+/// How a call from IR runs a function. (`rc-check` builds call through [`Rt::call`], which checks borrowed arguments.)
+#[cfg_attr(feature = "rc-check", allow(dead_code))]
+enum Entry<H: Host> {
+    /// Through [`Rt::call`].
+    Slow,
+    /// From its body.
+    Ir(&'static Prog),
+    /// A primitive, with the arguments it receives owned and the interpreter releases after it (bit `i` for argument
+    /// `i`).
+    Prim(Prim<H>, u64),
+}
+
+impl<H: Host> Clone for Entry<H> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<H: Host> Copy for Entry<H> {}
+
 /// Argument words of a call, on the Rust stack up to `INLINE` of them.
 const INLINE: usize = 12;
 enum Buf {
@@ -202,9 +221,8 @@ pub struct Rt<H: Host> {
     /// Initializers: a nullary declaration's value is computed by the `IO` action of its `[init]` function.
     pub inits: FxHashMap<u32, u32>,
     stack: Stack,
-    /// By function id, the body of a function that runs from IR with parameters, once decoded (null otherwise): what
-    /// a call from IR runs directly.
-    fast: Vec<*const Prog>,
+    /// By function id, how a call from IR runs it, once known.
+    entry: Vec<Entry<H>>,
     pub host: H,
     /// Calls made, for the trace of what ran.
     pub calls: u64,
@@ -226,7 +244,7 @@ pub struct Rt<H: Host> {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { fns: Vec::new(), by_name: FxHashMap::default(), prims: FxHashMap::default(), overrides: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), fast: Vec::new(), host, calls: 0, trace: false, trace_frames: false, profile: None, frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default() }
+        Rt { fns: Vec::new(), by_name: FxHashMap::default(), prims: FxHashMap::default(), overrides: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, calls: 0, trace: false, trace_frames: false, profile: None, frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default() }
     }
 
     /// Register the primitive implementing the extern `name` (Lean's C runtime), before the IR is added.
@@ -254,7 +272,7 @@ impl<H: Host> Rt<H> {
                 && !matches!(self.fns[r as usize].kind, Kind::Prim(..))
             {
                 self.fns[r as usize].kind = Kind::Expand(f as u32);
-                self.fast[r as usize] = std::ptr::null();
+                self.entry[r as usize] = Entry::Slow;
             }
         }
     }
@@ -299,7 +317,7 @@ impl<H: Host> Rt<H> {
         };
         let host = self.overrides.contains_key(&s);
         self.fns.push(Fun { name, head: None, kind, code: None, cval: None, host });
-        self.fast.push(std::ptr::null());
+        self.entry.push(Entry::Slow);
         self.by_name.insert(NameKey(name), i);
         i
     }
@@ -329,7 +347,7 @@ impl<H: Host> Rt<H> {
         fun.head = Some(head);
         fun.code = Some(c);
         if matches!(fun.kind, Kind::Ir) && !c.params.is_empty() {
-            self.fast[f as usize] = c;
+            self.entry[f as usize] = Entry::Ir(c);
         }
         c
     }
@@ -385,6 +403,20 @@ impl<H: Host> Rt<H> {
                     && let Some(p) = &mut self.profile
                 {
                     p.sample(&self.frames);
+                }
+                if matches!(self.entry[f as usize], Entry::Slow)
+                    && let Some(h) = &self.fns[f as usize].head
+                    && h.params.len() <= 64
+                {
+                    let mut owned = 0u64;
+                    if own == Own::Borrow {
+                        for (i, p) in h.params.iter().enumerate() {
+                            if !p.borrow && p.ty.is_obj() {
+                                owned |= 1 << i;
+                            }
+                        }
+                    }
+                    self.entry[f as usize] = Entry::Prim(p, owned);
                 }
                 self.frames.push(f);
                 let r = p(self, args)?;
@@ -569,10 +601,8 @@ impl<H: Host> Rt<H> {
     #[inline(always)]
     fn invoke(&mut self, g: u32, fp: *mut u64, a: &[u32]) -> R<u64> {
         #[cfg(not(feature = "rc-check"))]
-        {
-            let p = self.fast[g as usize];
-            if !p.is_null() && !self.trace {
-                let p: &'static Prog = unsafe { &*p };
+        match self.entry[g as usize] {
+            Entry::Ir(p) if !self.trace => {
                 self.calls += 1;
                 if let Some(pr) = &mut self.profile
                     && self.calls % pr.every == 0
@@ -591,6 +621,23 @@ impl<H: Host> Rt<H> {
                 }
                 return r;
             }
+            Entry::Prim(pf, owned) if !self.trace && self.profile.is_none() => {
+                self.calls += 1;
+                return unsafe {
+                    with_vals(fp, a, |vs| {
+                        self.frames.push(g);
+                        let r = pf(self, vs)?;
+                        self.frames.pop();
+                        let mut m = owned;
+                        while m != 0 {
+                            dec(vs[m.trailing_zeros() as usize] as O);
+                            m &= m - 1;
+                        }
+                        Ok(r)
+                    })
+                };
+            }
+            _ => {}
         }
         unsafe { with_vals(fp, a, |vs| self.call(g, vs)) }
     }
