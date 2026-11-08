@@ -32,11 +32,13 @@ pub struct Cfg {
     /// Whether whnfCore reduces projection structures at most at instances
     /// transparency (`proj := .yesWithDeltaI`).
     pub proj_i: bool,
+    /// Whether whnfCore leaves projections alone (`proj := .no`), as simp indexes theorems and terms.
+    pub proj_none: bool,
 }
 
 impl Cfg {
     pub fn bits(&self) -> u32 {
-        [self.fo_approx, self.ctx_approx, self.quasi_pattern_approx, self.const_approx, self.stuck_ex, self.univ_approx, self.assign_synthetic_opaque, self.in_tc, self.proj_i]
+        [self.fo_approx, self.ctx_approx, self.quasi_pattern_approx, self.const_approx, self.stuck_ex, self.univ_approx, self.assign_synthetic_opaque, self.in_tc, self.proj_i, self.proj_none]
             .iter()
             .enumerate()
             .fold(0, |acc, (i, &b)| acc | ((b as u32) << i))
@@ -53,6 +55,7 @@ impl Cfg {
             assign_synthetic_opaque: b(6),
             in_tc: b(7),
             proj_i: b(8),
+            proj_none: b(9),
         }
     }
 }
@@ -69,6 +72,7 @@ impl Default for Cfg {
             assign_synthetic_opaque: false,
             in_tc: false,
             proj_i: false,
+            proj_none: false,
         }
     }
 }
