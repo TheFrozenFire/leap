@@ -480,7 +480,7 @@ def UnderCongruentContract (W : World) (names : verified_arena.Arena env.NameKey
 /-- A comparison-cache entry with conversion evidence at its pair's origin. -/
 def ConversionKey (W : World) (G : Ghost) (R : Rd) (key : U64) : Prop :=
   ∃ x y a b, (key.val = x.val * 2 ^ 32 + y.val ∨ key.val = y.val * 2 ^ 32 + x.val) ∧
-    ReadsVal R x a ∧ ReadsVal R y b ∧ Evidence W G.locals (G.pairOrigin x y) (.conv a b)
+    ReadsVal R x a ∧ ReadsVal R y b ∧ ConversionEvidence W G.locals (G.pairOrigin x y) a b
 
 /-- Every visited cache key is justified by its own pair's conversion. -/
 def ConversionBatch (W : World) (G : Ghost) (R : Rd) (keys : List U64) : Prop :=

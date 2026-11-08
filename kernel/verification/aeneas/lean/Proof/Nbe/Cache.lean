@@ -430,6 +430,15 @@ every binder depth. -/
 def Evidence (W : World) (T : LocalTable) (origin : LocalOrigin) (f : Form) : Prop :=
   ∀ Δ : Ctx, Δ.Current T → origin.Allows Δ → Derives W Δ f
 
+/-- An unordered conversion entry retains a derivation in either orientation
+in every current frame its key's origin allows. -/
+def ConversionEvidence (W : World) (T : LocalTable) (origin : LocalOrigin) (a b : CVal) : Prop :=
+  ∀ Δ : Ctx, Δ.Current T → origin.Allows Δ → ConvD W Δ a b ∨ ConvD W Δ b a
+
+/-- An oriented derivation supplies unordered conversion evidence. -/
+theorem Evidence.conversion {W T o a b} (h : Evidence W T o (.conv a b)) :
+    ConversionEvidence W T o a b := fun Δ hc ho => .inl (h Δ hc ho)
+
 /-- A judgment checked in scope `stamp` replays in the current frames of that
 scope its origin allows, whose universe parameters are the scope's. -/
 def ScopedEvidence (W : World) (G : Ghost) (origin : LocalOrigin) (stamp : Nat) (f : Form) :
@@ -518,7 +527,7 @@ structure CacheOK (W : World) (G : Ghost) (R : Rd) : Prop where
   equal : ∀ (i : Nat) (hi : i < 2) (k : Std.U64), TableHas (R.s.equal.val[i]'(by simpa using hi)) k () →
     ∃ (x y : nbe.V) (a b : CVal), (k.val = x.val * 2 ^ 32 + y.val ∨ k.val = y.val * 2 ^ 32 + x.val) ∧
       ReadsVal R x a ∧ ReadsVal R y b ∧
-      Evidence W G.locals ((G.handles.val x).join (G.handles.val y)) (.conv a b)
+      ConversionEvidence W G.locals ((G.handles.val x).join (G.handles.val y)) a b
   checked : ∀ (k : Std.U64) (t : nbe.V), TableHas R.s.checked k t →
     ∃ (v : nbe.V) (scope : Std.U32) (a τ : CVal), k.val = v.val * 2 ^ 32 + scope.val ∧
       ReadsVal R v a ∧ ReadsVal R t τ ∧ ScopedBy a.Below τ ∧
@@ -648,6 +657,12 @@ theorem InferEvidence.io {W G origin stamp σ e τ}
 theorem Evidence.replay {W W' T origin f} (hx : WorldExtends W W') (hc : W.Closed)
     (h : Evidence W T origin f) : Evidence W' T origin f :=
   fun Δ hΔ ho => hx.derives hc (h Δ hΔ ho)
+
+/-- Either orientation of cached conversion replays in a later world. -/
+theorem ConversionEvidence.replay {W W' T o a b} (hx : WorldExtends W W') (hc : W.Closed)
+    (h : ConversionEvidence W T o a b) : ConversionEvidence W' T o a b := by
+  intro Δ hΔ ho
+  exact (h Δ hΔ ho).imp (hx.derives hc) (hx.derives hc)
 
 theorem ScopedEvidence.replay {W W' G origin stamp f} (hx : WorldExtends W W')
     (hc : W.Closed) (h : ScopedEvidence W G origin stamp f) :

@@ -7,7 +7,7 @@ import Proof.Nbe.ApplyBE
 import Proof.Nbe.ApplyFootprintBE
 import Proof.Nbe.Bodies
 import Proof.Nbe.CheckArgumentBT
-import Proof.Nbe.ComparisonCacheBC
+import Proof.Nbe.UnorderedCacheReplayBC
 import Proof.Nbe.ConstantPrimitiveBE
 import Proof.Nbe.ConstLevelsPrimitiveBE
 import Proof.Nbe.Cold
@@ -190,7 +190,10 @@ structure CoreObligations (names : verified_arena.Arena env.NameKey) : Prop wher
   btScopeIndependentInfer : ∀ W, ScopeIndependentInferBT W names
   beKeyEnv : ∀ W, NeedsBE.KeyEnvSpec W names
   beKeyEnvPrefix : ∀ W, NeedsBE.KeyEnvPrefixSpec W names
-  bcEqualCacheReplay : ∀ W, NeedsBC.EqualCacheReplaySpec W names
+  /-- Query-oriented conversion is required where Rust may replay an unordered
+  cache entry. The planned resolution is to migrate `appFullUses`,
+  `appFullAvoids`, `letFull` and `SpineArgBT` to either-orientation conversion. -/
+  bcOrientedCacheReplay : ∀ W, NeedsBC.OrientedCacheReplaySpec W names
   btHeadValue : ∀ W, HeadValueBT W names
   brConstructorFieldsBound : ∀ W, (∃ G Δ en, Inv W G Δ names en) → NeedsBR.ConstructorFieldsBound W
   beWhnfFootprint : ∀ W, NeedsBE.WhnfFootprintSpec W names Proof.Core.functions
@@ -264,7 +267,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     string_type_body W names fs ih (namedEmpty_of_namedBT (NeedsBE.named_spec W names)),
     conv_types_body W names fs ih,
     conv_body W names fs ih (NeedsBC.recordComparisons_spec W names),
-    conv_loop0_body W names fs ih (NeedsBC.sameClosure_spec W names) (h.bcEqualCacheReplay W),
+    conv_loop0_body W names fs ih (NeedsBC.sameClosure_spec W names) (h.bcOrientedCacheReplay W),
     conv_closure_body W names fs ih,
     conv_step_body W names fs ih (NeedsBC.natPredecessor_spec W names),
     conv_cold_body W names fs ih (NeedsBC.natConstructor_spec W names),
@@ -304,7 +307,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     conv_spines_loop1_body W names fs ih,
     probe_spines_body W names fs ih,
     probe_spines_loop1_body W names fs ih,
-    congruent_body W names fs ih (NeedsBC.sameClosure_spec W names) (h.bcEqualCacheReplay W) (NeedsBC.recordCongruence_spec W names),
+    congruent_body W names fs ih (NeedsBC.sameClosure_spec W names) (h.bcOrientedCacheReplay W) (NeedsBC.recordCongruence_spec W names),
     congruent_step_body W names fs ih,
     congruent_step_loop_body W names fs ih,
     conv_pis_body W names fs ih,

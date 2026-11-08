@@ -44,7 +44,7 @@ theorem PendingConversions.push {W G R x y a b keys key}
     subst k
     refine ⟨x, y, a, b, hk, hx.mono hs, hy.mono hs, ?_⟩
     rw [hg.pairOrigin hx hy]
-    exact hev
+    exact hev.conversion
 
 /-- Returning a final verdict preserves the engine and certifies every visited key. -/
 theorem convLoop_return {W names self G Δ x y a b visited verdict}
@@ -186,7 +186,7 @@ noncomputable def convVisit (fs : Proof.Core.Functions) (self : nbe.Engine) (x y
  conversion evidence, including the current key when it is visited. -/
 theorem convVisit_spec (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
-    (hReplay : NeedsBC.EqualCacheReplaySpec W names)
+    (hReplay : NeedsBC.OrientedCacheReplaySpec W names)
     {self x y curX curY visited eager env out}
     (h : convVisit fs self x y curX curY visited eager env = ok out)
     {G Δ a b} (hi : Inv W G Δ names self)
@@ -279,7 +279,7 @@ theorem convVisit_spec (W : World) (names : verified_arena.Arena env.NameKey)
 theorem conv_loop0_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
     (hSame : NeedsBC.SameClosureSpec W names)
-    (hReplay : NeedsBC.EqualCacheReplaySpec W names) :
+    (hReplay : NeedsBC.OrientedCacheReplaySpec W names) :
     Contract.conv_loop0 W names (Proof.Core.body fs) := by
   intro self x y curX curY visited eager env out h G Δ a b hi hx hy hba hbb hux huy hpending
   dsimp only [Proof.Core.conv_loop0, Proof.Core.body] at h
