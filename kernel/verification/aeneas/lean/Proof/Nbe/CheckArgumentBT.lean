@@ -12,7 +12,7 @@ theorem Inv.withEager {W G Δ names self} (h : Inv W G Δ names self) (eager : B
     Inv W G Δ names { self with eager := eager } := by
   refine ⟨⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context,
     h.frame.locals, h.frame.rigidFree, h.frame.created, h.frame.termLocals, h.frame.recorded⟩,
-    h.current, h.scope, ?_, h.store, h.cache, h.handles, h.termScopes, h.prefixes, h.termStore, h.termRoots.congr rfl rfl rfl rfl, { h.clearable with }⟩
+    h.current, h.scope, ?_, h.store, h.cache, h.handles, h.termScopes, h.prefixes, h.termStore, h.termRoots.congr rfl rfl rfl rfl, { h.clearable with }, (by first | exact h.domainPrefixes | exact h.domainPrefixes.of_eq (by assumption) rfl)⟩
   refine { h.world with terms := ?_ }
   intro view e node hv hn
   exact h.world.terms view e node (by simpa [nbe.Engine.view] using hv) hn

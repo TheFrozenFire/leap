@@ -58,7 +58,7 @@ theorem Inv.probeControls {W G Δ names} {self : nbe.Engine}
       h.frame.locals, h.frame.rigidFree, h.frame.created, h.frame.termLocals, h.frame.recorded⟩, h.current, h.scope,
     ⟨h.world.nameKeys, h.world.terms, h.world.levels, h.world.decls,
       h.world.installer, h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment⟩,
-    h.store, h.cache, h.handles, h.termScopes, h.prefixes, h.termStore, h.termRoots.congr rfl rfl rfl rfl, { h.clearable with }⟩
+    h.store, h.cache, h.handles, h.termScopes, h.prefixes, h.termStore, h.termRoots.congr rfl rfl rfl rfl, { h.clearable with }, (by first | exact h.domainPrefixes | exact h.domainPrefixes.of_eq (by assumption) rfl)⟩
 
 /-- Type conversion preserves the invariant while saving and restoring the
  probe controls, and derives conversion on every positive return. -/

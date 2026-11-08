@@ -183,6 +183,7 @@ theorem Inv.setEval {W G Δ names self env e key v t σ a}
   termStore := h.termStore
   termRoots := h.termRoots.congr rfl rfl rfl rfl
   clearable := { h.clearable with eval := h.clearable.eval.insert hi }
+  domainPrefixes := h.domainPrefixes.of_eq (StoreExtends.evalTable (Rd.ofEngine names self) t) rfl
   prefixes := h.prefixes.setEval hi hk hσ ha hp
 
 end Kernel.Proof.Nbe

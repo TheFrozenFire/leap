@@ -262,6 +262,7 @@ theorem Inv.setWhnf {W G Δ names} {en : nbe.Engine} {v : nbe.V} {i : Std.Usize}
   termStore := h.termStore
   termRoots := h.termRoots.congr rfl (funext fun w => slotVal_setWhnf (Rd.ofEngine names en) i slot hs whnf w) rfl rfl
   clearable := { h.clearable with }
+  domainPrefixes := h.domainPrefixes.setSlot hi hs rfl (fun set => h.domainPrefixes v slot (hi ▸ hs) set)
 
 
 /-- Weak-head reduction returns a derived reduct and records replayable memo evidence. -/

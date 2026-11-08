@@ -35,6 +35,13 @@ theorem MemoPrefixes.world {W W' R Δ} (h : MemoPrefixes W R)
     obtain ⟨v, scope, hk, bound⟩ := h.checked key t ht
     exact ⟨v, scope, hk, bound.world growth closed roots⟩
 
+/-- Occupied syntax roots carry domain certificates through world extension. -/
+theorem DomainPrefixes.world {W W' R Δ} (h : DomainPrefixes W R)
+    (growth : WorldExtends W W') (closed : W.Closed) (roots : TermRoots W R Δ) :
+    DomainPrefixes W' R := by
+  intro v slot stored set
+  exact (h v slot stored set).world growth closed roots
+
 /-- Empty memos establish all prefix bounds independently of the world. -/
 theorem MemoPrefixes.of_reset {W R} (empty : CachesEmpty R) : MemoPrefixes W R where
   types := fun v t hit => by rw [empty.types v] at hit; cases hit
@@ -43,5 +50,10 @@ theorem MemoPrefixes.of_reset {W R} (empty : CachesEmpty R) : MemoPrefixes W R w
   domains := fun v slot hs hn => (hn (empty.memos v slot hs).1).elim
   whnf := fun v slot r hs hm => by simp [Memo, (empty.memos v slot hs).2.1] at hm
   red := fun v slot r hs hm _ => by simp [Memo, (empty.memos v slot hs).2.2] at hm
+
+/-- Reset domain memos establish the invariant's replay certificates. -/
+theorem DomainPrefixes.of_reset {W R} (empty : CachesEmpty R) : DomainPrefixes W R := by
+  intro v slot stored set
+  exact (set (empty.memos v slot stored).1).elim
 
 end Kernel.Proof.Nbe

@@ -24,6 +24,7 @@ theorem Inv.control {W G Δ names} {self : nbe.Engine} (h : Inv W G Δ names sel
   termStore := h.termStore
   termRoots := h.termRoots.congr rfl rfl rfl rfl
   clearable := { h.clearable with }
+  domainPrefixes := by first | exact h.domainPrefixes | exact h.domainPrefixes.of_eq (by assumption) rfl
 
 /-- The recursion guard preserves the step callback's specification on success and Rust error. -/
 theorem guarded_step_spec (W : World) (names : verified_arena.Arena env.NameKey)

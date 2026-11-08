@@ -1,3 +1,4 @@
+import Proof.Nbe.DomainFootprintBE
 import Proof.Nbe.AppFootprintBE
 import Proof.Nbe.AppLoopFootprintBE
 import Proof.Nbe.ApplyBE
@@ -356,7 +357,8 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     apply_footprint_body W names fs ih (h.beNat W) (h.beNeutralApp W),
     project_footprint_body W names fs ih (h.beNeutralApp W) hwhnf,
     string_constructor_footprint_body W names fs ih (h.beNamed W),
-    string_list_footprint_body W names fs ih (h.beNamed W) (h.beStringIterator) hchecked⟩
+    string_list_footprint_body W names fs ih (h.beNamed W) (h.beStringIterator) hchecked,
+    lam_domain_footprint_body W names fs ih⟩
 
 /-- The generated evaluator satisfies all its contracts in every declaration world. -/
 theorem coreSpec (W : World) (names : verified_arena.Arena env.NameKey)

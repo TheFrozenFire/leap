@@ -2,6 +2,7 @@ import Proof.Nbe.Lookup
 import Proof.Nbe.TermScope
 import Proof.Nbe.EvaluationCodeBE
 import Proof.Nbe.PrefixCodeBE
+import Proof.Nbe.DomainPrefixInv
 import Proof.Nbe.StringCodeBE
 import Proof.Nbe.Use
 import Proof.Nbe.TermStore
@@ -168,6 +169,8 @@ structure Inv (W : World) (G : Ghost) (Δ : Ctx) (names : verified_arena.Arena e
   termRoots : TermRoots W (Rd.ofEngine names en) Δ
   /-- Zero occupied-slot counters exclude stored entries in every table reset reads. -/
   clearable : StoreClearable en.s
+  /-- Domain memos preserve every local declaration prefix containing their closure key. -/
+  domainPrefixes : DomainPrefixes W (Rd.ofEngine names en)
 
 /-- A constant node's structural name is present in the engine's environment. -/
 theorem Inv.constName {W G Δ names en e n us} (inv : Inv W G Δ names en)
@@ -2116,6 +2119,10 @@ def string_list_footprint (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
   ∀ check, ValFootprintContract W names (fun self s => Proof.Core.string_list fs self s check)
 
+def lam_domain_footprint (W : World) (names : verified_arena.Arena env.NameKey)
+    (fs : Proof.Core.Functions) : Prop :=
+  ValFootprintContract W names (Proof.Core.lam_domain fs)
+
 end Contract
 
 /-- The simultaneous specification of the shared fixed point: every function's contract. -/
@@ -2193,7 +2200,8 @@ def CoreSpec (W : World) (names : verified_arena.Arena env.NameKey) (fs : Proof.
     Contract.apply_footprint W names fs ∧
     Contract.project_footprint W names fs ∧
     Contract.string_constructor_footprint W names fs ∧
-    Contract.string_list_footprint W names fs
+    Contract.string_list_footprint W names fs ∧
+    Contract.lam_domain_footprint W names fs
 
 /-- The store-view suffix of string iteration has the pointwise computation order. -/
 noncomputable local instance stringListLoopTailOrder : CCPO (env.Environment →
@@ -3107,9 +3115,12 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   · exact Proof.Core.string_constructor.admissible
       (fun fn => ValFootprintContract W names fn)
       (by unfold ValFootprintContract; admissible_ok_imp)
-  exact Proof.Core.string_list.admissible
+  apply admissible_and
+  · exact Proof.Core.string_list.admissible
       (fun fn => ∀ check, ValFootprintContract W names (fun self s => fn self s check))
       (by unfold ValFootprintContract; intro chain hchain; apply admissible_pi; intro check; admissible_ok_imp)
+  exact Proof.Core.lam_domain.admissible (ValFootprintContract W names)
+      (by unfold ValFootprintContract; admissible_ok_imp)
 
 
 /-! ## The contracts of `CoreSpec` -/
@@ -3632,6 +3643,11 @@ theorem string_constructor_footprint (h : CoreSpec W names fs) :
 
 theorem string_list_footprint (h : CoreSpec W names fs) :
     Contract.string_list_footprint W names fs := by
+  unfold CoreSpec at h
+  repeat' (first | exact h.1 | exact h | replace h := h.2)
+
+theorem lam_domain_footprint (h : CoreSpec W names fs) :
+    Contract.lam_domain_footprint W names fs := by
   unfold CoreSpec at h
   repeat' (first | exact h.1 | exact h | replace h := h.2)
 
