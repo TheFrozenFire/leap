@@ -40,9 +40,9 @@ theorem SVal.Holds.ne_of_kind {st : State} {l m : Loc} {v : SVal} (h : v.Holds s
 
 /-- The object fields of an instance are arrays and records, at other locations than objects of
 other kinds. -/
-theorem RepL.inner_ne_of_kind {Δ : Fn ν} {L : ν → Loc} {s : σ} {st : State} {Es : List EnvLoc}
+theorem RepL.fieldLocs_ne_of_kind {Δ : Fn ν} {L : ν → Loc} {s : σ} {st : State} {Es : List EnvLoc}
     {scs : List (Scope ν)} (h : RepL Δ L Es scs s st) {x : ν} (hx : LiveR Δ scs x) {m m' : Loc}
-    (hm : m ∈ (Vars.val s x).inner st (L x)) {o : Obj} (hm' : st.obj? m' = some o)
+    (hm : m ∈ (Vars.val s x).fieldLocs st (L x)) {o : Obj} (hm' : st.obj? m' = some o)
     (hk : ∀ n, o.kind ≠ .array n true) (hk' : o.kind ≠ .ordinary) : m ≠ m' := by
   rintro rfl
   cases hv : Vars.val s x with
@@ -50,7 +50,7 @@ theorem RepL.inner_ne_of_kind {Δ : Fn ν} {L : ν → Loc} {s : σ} {st : State
     have hd := h.holdsR hx (by rw [hv]; rfl)
     rw [hv] at hd hm
     obtain ⟨P, ls, -, ho, hf, -⟩ := hd
-    rw [SVal.inner_inst ho] at hm
+    rw [SVal.fieldLocs_inst ho] at hm
     obtain ⟨p, hp, rfl⟩ := List.mem_map.1 hm
     obtain ⟨hp, hob⟩ := List.mem_filter.1 hp
     have hfh := (hf p hp hob).1
@@ -58,7 +58,7 @@ theorem RepL.inner_ne_of_kind {Δ : Fn ν} {L : ν → Loc} {s : σ} {st : State
     | arr vs => rw [hpv] at hfh; rw [show st.obj? p.2 = _ from hfh] at hm'; cases hm'; exact hk _ rfl
     | record fs => rw [hpv] at hfh; rw [show st.obj? p.2 = _ from hfh] at hm'; cases hm'; exact hk' rfl
     | _ => rw [hpv] at hfh; exact hfh.elim
-  | _ => rw [hv] at hm; simp [SVal.inner] at hm
+  | _ => rw [hv] at hm; simp [SVal.fieldLocs] at hm
 
 
 
@@ -90,7 +90,7 @@ theorem toForOf {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es scs
   · obtain ⟨h1, h2, h3, h4, h5⟩ := h.inner y hy m hm
     refine ⟨h1, h2, h3, h4, fun p hp => ?_⟩
     rcases List.mem_append.1 hp with hp | hp
-    · exact h.inner_ne_of_kind hy hm (ht p hp).1 (hkind p hp).1 (hkind p hp).2
+    · exact h.fieldLocs_ne_of_kind hy hm (ht p hp).1 (hkind p hp).1 (hkind p hp).2
     · exact h5 p hp
 
 theorem ofForOf {Es : List EnvLoc} {scs : List (Scope ν)} {x : ν} {l : Loc} {ts : List (Loc × Obj)}
@@ -125,7 +125,7 @@ theorem setOther {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es sc
     (hvar : ∀ x, Live scs x → (Vars.val s x).isObj = true → L x ≠ it)
     (htmp : ∀ p ∈ Δ.temps, p.1 ≠ it) (hs₀ : Δ.s₀.objs.size ≤ it)
     (hrec : ∀ fs, st.obj? it ≠ some (recordObject st.intrinsics.objectPrototype fs))
-    (hrv : ∀ r, Δ.recv = some r → L r ≠ it) (hin : ∀ x, LiveR Δ scs x → it ∉ (Vars.val s x).inner st (L x)) :
+    (hrv : ∀ r, Δ.recv = some r → L r ≠ it) (hin : ∀ x, LiveR Δ scs x → it ∉ (Vars.val s x).fieldLocs st (L x)) :
     RepL Δ L Es scs s st' := by
   have henv : ∀ e, st'.env? e = st.env? e := fun e => by simp [State.env?, he]
   have hrealm := h.realm_s₀.objs_size
@@ -137,13 +137,13 @@ theorem setOther {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es sc
     rintro x (hx | hx) ho
     · exact hvar x hx ho
     · exact hrv x hx
-  have hin' : ∀ x, LiveR Δ scs x → (Vars.val s x).inner st' (L x) = (Vars.val s x).inner st (L x) := by
+  have hin' : ∀ x, LiveR Δ scs x → (Vars.val s x).fieldLocs st' (L x) = (Vars.val s x).fieldLocs st (L x) := by
     intro x hx
     cases hv : Vars.val s x with
     | inst fs =>
       have hd := h.holdsR hx (by rw [hv]; rfl)
       rw [hv] at hd
-      exact SVal.inner_kept (hobj _ (hd.lt rfl) (hneR x hx (by rw [hv]; rfl)))
+      exact SVal.fieldLocs_kept (hobj _ (hd.lt rfl) (hneR x hx (by rw [hv]; rfl)))
     | _ => rfl
   refine ⟨h.realmWorld, hw, ⟨Nat.le_trans h.realm.objs_size hsize, by rw [he]; exact h.realm.envs_size,
       fun l hl => ?_, fun e he' => (henv e).trans (h.realm.env e he'), hint.trans h.realm.intrinsics,
@@ -313,7 +313,7 @@ theorem sim_forOf {α : Type} [Prim α] [DecidableEq α] {sa : Slot ν} (hsa : s
     refine hr.setOther hw he hs hi hg hobj (fun x hx ho => (hr.holds hx rfl ho).ne_of_kind ho hiter (hit_kind i) (hit_kind' i))
       (fun p hp e => by have := htmp₀ p hp; rw [hrit] at e; lomega) (by rw [hrit]; exact hst₀) (fun fs e => ?_)
       (fun r hr' => (hr.recv r hr').2.2.2.1.ne_of_kind (hr.recv r hr').2.1 hiter (hit_kind i) (hit_kind' i))
-      (fun x hx hm => hr.inner_ne_of_kind hx hm hiter (hit_kind i) (hit_kind' i) rfl)
+      (fun x hx hm => hr.fieldLocs_ne_of_kind hx hm hiter (hit_kind i) (hit_kind' i) rfl)
     rw [hiter] at e; cases e
   refine evalStmt_labeled (evalLabeled_forOf_assign (Total.of_converges
     (evalP_converges (.ident _) (v := .object (L₀ sa.var)) (by simpa [evalP] using hl₀)) ?_))

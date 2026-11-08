@@ -18,7 +18,7 @@ open JSString (ofString)
 object fields. -/
 def InstAt (s realm : State) (l P : Loc) (fs : List (PropertyKey × SVal)) : Prop :=
   (SVal.inst fs).Holds s l ∧ (SVal.inst fs).Ok ∧ protoOf s l = some P ∧ realm.objs.size ≤ l ∧
-    ∀ m ∈ (SVal.inst fs).inner s l, realm.objs.size ≤ m
+    ∀ m ∈ (SVal.inst fs).fieldLocs s l, realm.objs.size ≤ m
 
 /-- The method `name` on the prototype `P` of a class, in the realm: a data property of `P`, as
 class definitions create it, holding the closure at `f` of the method `fn` over the class
@@ -202,11 +202,11 @@ theorem RepL.ofInstCall {L : ν → Loc} {Es : List EnvLoc} {s : σ} {st : State
   refine Total.mono ht (fun v st' ⟨hret, hw, hrx, hk, hd⟩ => hq v st' hret ?_) (fun _ _ h => h)
   obtain ⟨hd, hok, hprov⟩ := hd _ (List.mem_singleton_self _)
   refine h.afterInstCall hx hwr hfs hx' hother hok hnorecs hw hrx ?_ hd ?_
-  · exact hk.mono fun l hl => by simpa [ownedLocs, SVal.inner] using hl
+  · exact hk.mono fun l hl => by simpa [ownedLocs, SVal.fieldLocs] using hl
   · intro m hm
     rcases hprov m hm with h1 | h1
     · exact .inl h1
-    · exact .inr (by simpa [SVal.inner] using h1)
+    · exact .inr (by simpa [SVal.fieldLocs] using h1)
 
 end calls
 
@@ -229,7 +229,7 @@ theorem link_method {s realm : State} {l : Loc} {o : Obj} {cl : Closure} {body :
     (hpins : ∀ p ∈ pins, L p.1 = p.2)
     {r : ν} (hname : VarNames.name r = "this") {thisL P : Loc} {fs : List (PropertyKey × SVal)}
     (hfs : Vars.val s₀ r = .inst fs) (hrl : L r = thisL) (hinst : InstAt s realm thisL P fs)
-    (hown : r ∈ writable → thisL ∈ owned ∧ ∀ m ∈ (SVal.inst fs).inner s thisL, m ∈ owned)
+    (hown : r ∈ writable → thisL ∈ owned ∧ ∀ m ∈ (SVal.inst fs).fieldLocs s thisL, m ∈ owned)
     (hoks : ∀ sl ∈ params, (Vars.val s₀ sl.var).Ok)
     (hobjs : ∀ sl ∈ params, (Vars.val s₀ sl.var).isObj = true →
       (Vars.val s₀ sl.var).Holds s (L sl.var) ∧ realm.objs.size ≤ L sl.var ∧
@@ -239,7 +239,7 @@ theorem link_method {s realm : State} {l : Loc} {o : Obj} {cl : Closure} {body :
         L x.var ≠ L y.var)
     (hflat : ∀ sl ∈ params, ∀ fs, Vars.val s₀ sl.var ≠ .inst fs)
     (hsep : ∀ sl ∈ params, (Vars.val s₀ sl.var).isObj = true →
-      L sl.var ≠ thisL ∧ L sl.var ∉ (SVal.inst fs).inner s thisL)
+      L sl.var ≠ thisL ∧ L sl.var ∉ (SVal.inst fs).fieldLocs s thisL)
     {m : SM σ ρ Unit} {scN : Scope ν}
     (hbody : Sims (fnCtxR s realm l cl (.object thisL) (some r) [(r, P)] owned pins writable) [params ++ lex]
       body m [scN] (FnA params))
@@ -260,12 +260,12 @@ theorem link_method {s realm : State} {l : Loc} {o : Obj} {cl : Closure} {body :
     rcases hsl with hsl | hsl
     · exact ⟨sl, hsl, rfl⟩
     · rw [hlinit sl hsl] at hi; cases hi
-  have hpinner : ∀ sl ∈ params, ∀ (st : State) l, (Vars.val s₀ sl.var).inner st l = [] := by
+  have hpinner : ∀ sl ∈ params, ∀ (st : State) l, (Vars.val s₀ sl.var).fieldLocs st l = [] := by
     intro sl hsl st l
     cases hv : Vars.val s₀ sl.var with
     | inst fs' => exact absurd hv (hflat sl hsl fs')
     | _ => rfl
-  have hfsi : (Vars.val s₀ r).inner s (L r) = (SVal.inst fs).inner s thisL := by rw [hfs, hrl]
+  have hfsi : (Vars.val s₀ r).fieldLocs s (L r) = (SVal.inst fs).fieldLocs s thisL := by rw [hfs, hrl]
   refine link_runR hw hrw hrx (by exact hlt) ho hk params lex hc hp hlex hlinit hnd L s₀ owned pins writable hpins
     hoks hobjs hdistinct ?_ ?_ ?_ hbody hm hret hok
   · intro r' hr'
@@ -284,7 +284,7 @@ theorem link_method {s realm : State} {l : Loc} {o : Obj} {cl : Closure} {body :
       · rcases hy with hy | hy
         · obtain ⟨sl, hsl, rfl⟩ := hlive y hy
           exact fun e => (hsep sl hsl hoy).2 (e ▸ hk')
-        · cases hy; rw [hrl]; exact fun e => hd.inner_ne hk' e.symm
+        · cases hy; rw [hrl]; exact fun e => hd.fieldLocs_ne hk' e.symm
       · rcases hy with hy | hy
         · obtain ⟨sl, hsl, rfl⟩ := hlive y hy
           rw [hpinner sl hsl]; exact List.not_mem_nil
@@ -311,7 +311,7 @@ theorem InstAt.ofCallPost {s realm st' : State} {l P : Loc} {fs fs' : List (Prop
   refine ⟨⟨hd', hok, by rw [hk.proto l hl]; exact hproto, hrealm, fun m hm => ?_⟩, hret, hw, hx, hk⟩
   rcases hprov m hm with h1 | h1
   · exact Nat.le_trans (Nat.le_trans hrealm (Nat.le_of_lt hl)) h1
-  · exact hinner m (by simpa [SVal.inner] using h1)
+  · exact hinner m (by simpa [SVal.fieldLocs] using h1)
 
 /-- An instance after a call that writes no object it holds. -/
 theorem InstAt.ofCallPost_nil {s realm st' : State} {l P : Loc} {fs : List (PropertyKey × SVal)}
@@ -324,7 +324,7 @@ theorem InstAt.ofCallPost_nil {s realm st' : State} {l P : Loc} {fs : List (Prop
   have hl : l < s.objs.size := hd.lt rfl
   refine ⟨⟨hd.kept hx'.kept, hok, by rw [protoOf, hx'.obj l hl]; exact hproto, hrealm, fun m hm => ?_⟩,
     hret, hw, hx, hx'⟩
-  rw [SVal.inner_kept (hx'.obj l hl)] at hm
+  rw [SVal.fieldLocs_kept (hx'.obj l hl)] at hm
   exact hinner m hm
 
 end client
@@ -381,20 +381,20 @@ theorem callPost_exitM {s realm : State} {l : Loc} {cl : Closure} {thisV : Value
         · exfalso
           cases hv : Vars.val s' q.1 with
           | inst fs => exact hflat q hq' hne fs hv
-          | _ => simp [hv, SVal.inner] at hmq
+          | _ => simp [hv, SVal.fieldLocs] at hmq
       have hrp : p.1 = r := by
         by_cases hne : p.1 = r
         · exact hne
         · exfalso
           cases hv : Vars.val s' p.1 with
           | inst fs => exact hflat p hp hne fs hv
-          | _ => simp [hv, SVal.inner] at hm
+          | _ => simp [hv, SVal.fieldLocs] at hm
       have hqp : q.2 = p.2 := by rw [← hpin q hq', ← hpin p hp, hrq, hrp]
       rw [hqp] at hmq
       rw [show Vars.val s' q.1 = Vars.val s' p.1 by rw [hrq, hrp]] at hmq
       cases hv : Vars.val s' p.1 with
-      | inst fs => rw [hv] at hmq; simpa [SVal.inner] using hmq
-      | _ => simp [hv, SVal.inner] at hm
+      | inst fs => rw [hv] at hmq; simpa [SVal.fieldLocs] using hmq
+      | _ => simp [hv, SVal.fieldLocs] at hm
 
 end exit
 

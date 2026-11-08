@@ -296,7 +296,7 @@ theorem RepL.ofCall {L : ν → Loc} {Es : List EnvLoc} {s : σ} {st : State}
   refine h.afterCall eff hlive hwr hval hother hw hx (hk.mono fun l hl => ?_) ?_
   · simp only [ownedLocs, List.mem_flatMap, List.mem_map] at hl
     obtain ⟨_, ⟨p, hp, rfl⟩, hl⟩ := hl
-    simp only [SVal.inner, List.mem_cons, List.not_mem_nil, or_false] at hl
+    simp only [SVal.fieldLocs, List.mem_cons, List.not_mem_nil, or_false] at hl
     subst hl
     exact List.mem_map_of_mem hp
   intro p hp

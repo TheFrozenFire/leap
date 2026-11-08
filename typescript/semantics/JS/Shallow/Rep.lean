@@ -100,7 +100,7 @@ def SVal.Holds (st : State) (l : Loc) : SVal → Prop
 
 /-- The locations of the object fields of an instance at `l`, which only the instance refers to;
 none for other values. -/
-def SVal.inner (st : State) (l : Loc) : SVal → List Loc
+def SVal.fieldLocs (st : State) (l : Loc) : SVal → List Loc
   | .inst _ => match st.obj? l with
     | some o => propLocs o.props
     | none => []
@@ -266,10 +266,10 @@ def RecvOk (Δ : Fn ν) (L : ν → Loc) (scs : List (Scope ν)) (s : σ) (st : 
 /-- The object fields of instances: allocated after the realm, written only where their instance
 may be, and referred to by no variable, temporary or other instance. -/
 def InnerOk (Δ : Fn ν) (L : ν → Loc) (scs : List (Scope ν)) (s : σ) (st : State) : Prop :=
-  ∀ x, LiveR Δ scs x → ∀ m ∈ (Vars.val s x).inner st (L x), Δ.realm.objs.size ≤ m ∧
+  ∀ x, LiveR Δ scs x → ∀ m ∈ (Vars.val s x).fieldLocs st (L x), Δ.realm.objs.size ≤ m ∧
     (x ∈ Δ.writable → Δ.s₀.objs.size ≤ m ∨ m ∈ Δ.owned) ∧
     (∀ y, LiveR Δ scs y → (Vars.val s y).isObj = true → L y ≠ m) ∧
-    (∀ y, LiveR Δ scs y → y ≠ x → m ∉ (Vars.val s y).inner st (L y)) ∧ ∀ p ∈ Δ.temps, m ≠ p.1
+    (∀ y, LiveR Δ scs y → y ≠ x → m ∉ (Vars.val s y).fieldLocs st (L y)) ∧ ∀ p ∈ Δ.temps, m ≠ p.1
 
 /-- Instances have their classes' prototypes. -/
 def ProtosOk (Δ : Fn ν) (L : ν → Loc) (scs : List (Scope ν)) (s : σ) (st : State) : Prop :=
@@ -659,10 +659,10 @@ theorem propLocs_instProps (fs : List (PropertyKey × SVal)) (ls : List Loc) :
       cases v <;> simp_all [SVal.enc, SVal.isObj]
 
 /-- The locations of the object fields of an instance. -/
-theorem SVal.inner_inst {st : State} {l : Loc} {fs : List (PropertyKey × SVal)} {P : Loc} {ls : List Loc}
+theorem SVal.fieldLocs_inst {st : State} {l : Loc} {fs : List (PropertyKey × SVal)} {P : Loc} {ls : List Loc}
     (h : st.obj? l = some (recordObject P (instProps fs ls))) :
-    (SVal.inst fs).inner st l = objLocs fs ls := by
-  simp [SVal.inner, h, recordObject, propLocs_instProps]
+    (SVal.inst fs).fieldLocs st l = objLocs fs ls := by
+  simp [SVal.fieldLocs, h, recordObject, propLocs_instProps]
 
 theorem SVal.FieldHolds.kept {st st' : State} {l : Loc} {v : SVal} (h : v.FieldHolds st l) (hk : Kept st st') :
     v.FieldHolds st' l := by
@@ -711,20 +711,20 @@ theorem SVal.Holds.kept {st st' : State} {l : Loc} {v : SVal} (h : v.Holds st l)
   | _ => trivial
 
 /-- The locations of an instance's object fields are kept by a state that keeps its object. -/
-theorem SVal.inner_kept {st st' : State} {l : Loc} {v : SVal} (h : st'.obj? l = st.obj? l) :
-    v.inner st' l = v.inner st l := by
-  cases v <;> simp [SVal.inner, h]
+theorem SVal.fieldLocs_kept {st st' : State} {l : Loc} {v : SVal} (h : st'.obj? l = st.obj? l) :
+    v.fieldLocs st' l = v.fieldLocs st l := by
+  cases v <;> simp [SVal.fieldLocs, h]
 
 /-- Writing the object at `m` keeps an object at another location, unless it is an array of
 records and `m` holds a record, or an instance whose object field is at `m`. -/
 theorem SVal.Holds.setObj {st : State} {l m : Loc} {o : Obj} {v : SVal} (h : v.Holds st l) (hl : l ≠ m)
     (hr : ∀ rs, v = .records rs → ∀ fs, st.obj? m ≠ some (recordObject st.intrinsics.objectPrototype fs))
-    (hi : m ∉ v.inner st l) :
+    (hi : m ∉ v.fieldLocs st l) :
     v.Holds { st with objs := st.objs.set! m o } l := by
   cases v with
   | inst fs =>
     obtain ⟨P, ls, hlen, ho, hf, hnd⟩ := h
-    rw [SVal.inner_inst ho] at hi
+    rw [SVal.fieldLocs_inst ho] at hi
     refine ⟨P, ls, hlen, by simpa [Ne.symm hl] using ho, fun p hp hob => ⟨?_, (hf p hp hob).2⟩, hnd⟩
     exact (hf p hp hob).1.setObj fun e => hi (e ▸ mem_objLocs hp hob)
   | arr vs => simpa [SVal.Holds, DenseArray, Ne.symm hl] using h
@@ -755,7 +755,7 @@ theorem SVal.Holds.frame {st st' : State} {l : Loc} {ms : List Loc} {v : SVal} (
     (hobj : ∀ k, k < st.objs.size → k ∉ ms → st'.obj? k = st.obj? k) (hint : st'.intrinsics = st.intrinsics)
     (hl : l ∉ ms)
     (hr : ∀ rs, v = .records rs → ∀ m ∈ ms, ∀ fs, st.obj? m ≠ some (recordObject st.intrinsics.objectPrototype fs))
-    (hi : ∀ m ∈ ms, m ∉ v.inner st l) : v.Holds st' l := by
+    (hi : ∀ m ∈ ms, m ∉ v.fieldLocs st l) : v.Holds st' l := by
   have hfield : ∀ (u : SVal) k, u.FieldHolds st k → k ∉ ms → u.FieldHolds st' k := by
     intro u k hu hk
     cases u with
@@ -774,7 +774,7 @@ theorem SVal.Holds.frame {st st' : State} {l : Loc} {ms : List Loc} {v : SVal} (
       rw [hobj p.1 (lt_of_obj? hr') hne, hint]; exact hr'
   | inst fs =>
     obtain ⟨P, ls, hlen, ho, hf, hnd⟩ := h
-    have hi' : ∀ m ∈ ms, m ∉ objLocs fs ls := fun m hm => by rw [← SVal.inner_inst ho]; exact hi m hm
+    have hi' : ∀ m ∈ ms, m ∉ objLocs fs ls := fun m hm => by rw [← SVal.fieldLocs_inst ho]; exact hi m hm
     refine ⟨P, ls, hlen, by rw [hobj l (lt_of_obj? ho) hl]; exact ho, fun p hp hob => ⟨?_, (hf p hp hob).2⟩, hnd⟩
     exact hfield _ _ (hf p hp hob).1 fun hm => hi' _ hm (mem_objLocs hp hob)
   | _ => trivial
@@ -813,10 +813,10 @@ theorem InnerOk.kept {Δ : Fn ν} {L : ν → Loc} {scs : List (Scope ν)} {s : 
     (h : InnerOk Δ L scs s st) (hk : Kept st st')
     (hl : ∀ x, LiveR Δ scs x → ∀ fs, Vars.val s x = .inst fs → L x < st.objs.size) :
     InnerOk Δ L scs s st' := by
-  have he : ∀ x, LiveR Δ scs x → (Vars.val s x).inner st' (L x) = (Vars.val s x).inner st (L x) := by
+  have he : ∀ x, LiveR Δ scs x → (Vars.val s x).fieldLocs st' (L x) = (Vars.val s x).fieldLocs st (L x) := by
     intro x hx
     cases hv : Vars.val s x with
-    | inst fs => exact SVal.inner_kept (hk.obj _ (hl x hx fs hv))
+    | inst fs => exact SVal.fieldLocs_kept (hk.obj _ (hl x hx fs hv))
     | _ => rfl
   intro x hx m hm
   rw [he x hx] at hm
@@ -862,14 +862,14 @@ theorem holdsR {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es scs 
   · exact (h.recv x hx).2.2.2.1
 
 /-- The object fields of a variable are kept by a state that keeps the objects. -/
-theorem inner_eq {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es scs s st) {st' : State}
+theorem fieldLocs_eq {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es scs s st) {st' : State}
     (hk : ∀ l, l < st.objs.size → st'.obj? l = st.obj? l) {x : ν} (hx : LiveR Δ scs x) :
-    (Vars.val s x).inner st' (L x) = (Vars.val s x).inner st (L x) := by
+    (Vars.val s x).fieldLocs st' (L x) = (Vars.val s x).fieldLocs st (L x) := by
   cases hv : Vars.val s x with
   | inst fs =>
     have := h.holdsR hx (by rw [hv]; rfl)
     rw [hv] at this
-    exact SVal.inner_kept (hk _ (this.lt rfl))
+    exact SVal.fieldLocs_kept (hk _ (this.lt rfl))
   | _ => rfl
 
 theorem recvOk_kept {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es scs s st) {st' : State}
@@ -881,9 +881,9 @@ theorem recvOk_kept {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es
 theorem innerOk_kept {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es scs s st) {st' : State}
     (hk : ∀ l, l < st.objs.size → st'.obj? l = st.obj? l) : InnerOk Δ L scs s st' := by
   intro x hx m hm
-  rw [h.inner_eq hk hx] at hm
+  rw [h.fieldLocs_eq hk hx] at hm
   obtain ⟨h1, h2, h3, h4, h5⟩ := h.inner x hx m hm
-  exact ⟨h1, h2, h3, fun y hy hne => by rw [h.inner_eq hk hy]; exact h4 y hy hne, h5⟩
+  exact ⟨h1, h2, h3, fun y hy hne => by rw [h.fieldLocs_eq hk hy]; exact h4 y hy hne, h5⟩
 
 theorem protosOk_kept {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es scs s st) {st' : State}
     (hk : ∀ l, l < st.objs.size → st'.obj? l = st.obj? l) : ProtosOk Δ L scs s st' := by
@@ -921,20 +921,20 @@ theorem ext_changes {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es
     rcases hy with hy | hy
     · exact h.distinct y x hy hxl hoy hxo (fun e => hne (e ▸ hx)) (.inr hxw) he.symm
     · exact (h.recv y hy).2.2.2.2.2.2.1 x hxl hxo he
-  have hnin : ∀ y, LiveR Δ scs y → ∀ m ∈ xs.map L, m ∉ (Vars.val s y).inner st (L y) := by
+  have hnin : ∀ y, LiveR Δ scs y → ∀ m ∈ xs.map L, m ∉ (Vars.val s y).fieldLocs st (L y) := by
     intro y hy m hm hm'
     obtain ⟨x, hx, rfl⟩ := List.mem_map.1 hm
     exact (h.inner y hy _ hm').2.2.1 x (.inl (hxs x hx).1) (hxs x hx).2.2 rfl
-  have hin : ∀ y, LiveR Δ scs y → y ∉ xs → (Vars.val s' y).inner st' (L y) = (Vars.val s y).inner st (L y) := by
+  have hin : ∀ y, LiveR Δ scs y → y ∉ xs → (Vars.val s' y).fieldLocs st' (L y) = (Vars.val s y).fieldLocs st (L y) := by
     intro y hy hne
     rw [hother y hne]
     cases hv : Vars.val s y with
     | inst fs =>
       have hd := h.holdsR hy (by rw [hv]; rfl)
       rw [hv] at hd
-      exact SVal.inner_kept (hobj _ (hd.lt rfl) (hneR y hy (by rw [hv]; rfl) hne))
+      exact SVal.fieldLocs_kept (hobj _ (hd.lt rfl) (hneR y hy (by rw [hv]; rfl) hne))
     | _ => rfl
-  have hinx : ∀ x ∈ xs, (Vars.val s' x).inner st' (L x) = [] := by
+  have hinx : ∀ x ∈ xs, (Vars.val s' x).fieldLocs st' (L x) = [] := by
     intro x hx
     cases hv : Vars.val s' x with
     | inst fs => exact absurd hv (hni' x hx fs)
@@ -964,14 +964,14 @@ theorem ext_changes {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es
     exact this
 
 /-- The object fields of an instance are older than the state. -/
-theorem inner_lt {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es scs s st) {x : ν}
-    (hx : LiveR Δ scs x) {m : Loc} (hm : m ∈ (Vars.val s x).inner st (L x)) : m < st.objs.size := by
+theorem fieldLocs_lt {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es scs s st) {x : ν}
+    (hx : LiveR Δ scs x) {m : Loc} (hm : m ∈ (Vars.val s x).fieldLocs st (L x)) : m < st.objs.size := by
   cases hv : Vars.val s x with
   | inst fs =>
     have hd := h.holdsR hx (by rw [hv]; rfl)
     rw [hv] at hd hm
     obtain ⟨P, ls, -, ho, hf, -⟩ := hd
-    rw [SVal.inner_inst ho] at hm
+    rw [SVal.fieldLocs_inst ho] at hm
     obtain ⟨p, hp, rfl⟩ := List.mem_map.1 hm
     obtain ⟨hp, hob⟩ := List.mem_filter.1 hp
     have hfh := (hf p hp hob).1
@@ -979,7 +979,7 @@ theorem inner_lt {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es sc
     | arr vs => rw [hpv] at hfh; exact lt_of_obj? hfh
     | record fs => rw [hpv] at hfh; exact lt_of_obj? hfh
     | _ => rw [hpv] at hfh; exact hfh.elim
-  | _ => rw [hv] at hm; simp [SVal.inner] at hm
+  | _ => rw [hv] at hm; simp [SVal.fieldLocs] at hm
 
 /-- The value of an initialized variable. -/
 theorem read {E : EnvLoc} {es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L (E :: es) scs s st)
@@ -1049,9 +1049,9 @@ theorem congr {Es : List EnvLoc} {scs : List (Scope ν)} {s' : σ} (h : RepL Δ 
         fun y hy hne => by rw [hlr y hy]; exact h4 y hy hne, h5⟩,
     fun p hp hx fs hfs => h.protos p hp hx fs (by rw [← hlr p.1 hx]; exact hfs)⟩
 
-theorem _root_.JS.Shallow.SVal.inner_nil {v : SVal} (h : v.isObj = false) (st : State) (l : Loc) :
-    v.inner st l = [] := by
-  cases v <;> simp_all [SVal.isObj, SVal.inner]
+theorem _root_.JS.Shallow.SVal.fieldLocs_nil {v : SVal} (h : v.isObj = false) (st : State) (l : Loc) :
+    v.fieldLocs st l = [] := by
+  cases v <;> simp_all [SVal.isObj, SVal.fieldLocs]
 
 /-- The receiver, instance and prototype clauses after a variable `x` that is not the receiver
 gets a value that is not an object, the scopes making no other variable live, in a state with
@@ -1066,10 +1066,10 @@ theorem ext_scalar {Es : List EnvLoc} {scs scs' : List (Scope ν)} (h : RepL Δ 
     rintro y (hy | hy) hne
     · exact .inl ((hlive y hy).resolve_left hne)
     · exact .inr hy
-  have hin : ∀ y, y ≠ x → (Vars.val s' y).inner st' (L y) = (Vars.val s y).inner st (L y) := by
+  have hin : ∀ y, y ≠ x → (Vars.val s' y).fieldLocs st' (L y) = (Vars.val s y).fieldLocs st (L y) := by
     intro y hy
-    rw [hother y hy]; exact SVal.inner_kept (hobj _)
-  have hinx : (Vars.val s' x).inner st' (L x) = [] := SVal.inner_nil hscalar' _ _
+    rw [hother y hy]; exact SVal.fieldLocs_kept (hobj _)
+  have hinx : (Vars.val s' x).fieldLocs st' (L x) = [] := SVal.fieldLocs_nil hscalar' _ _
   have hne : ∀ y, (Vars.val s' y).isObj = true → y ≠ x := fun y hy e => by
     subst e; rw [hscalar'] at hy; cases hy
   refine ⟨fun r hr => ?_, fun y hy m hm => ?_, fun p hp hy fs hfs => ?_⟩
@@ -1167,26 +1167,26 @@ theorem writeObj {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es sc
     intro y; by_cases hy : y = x
     · subst hy; rw [hobj, hobj']
     · rw [hother y hy]
-  have hinil : ∀ (v : SVal) (st : State), (∀ fs, v ≠ .inst fs) → v.inner st (L x) = [] := by
-    intro v st hv; cases v <;> simp_all [SVal.inner]
+  have hinil : ∀ (v : SVal) (st : State), (∀ fs, v ≠ .inst fs) → v.fieldLocs st (L x) = [] := by
+    intro v st hv; cases v <;> simp_all [SVal.fieldLocs]
   have hxr' : ∀ r, Δ.recv = some r → r ≠ x := fun r hr e => h.live_ne_recv hx hr e.symm
   -- The location `L x` is no other variable's and in no instance.
   have hneR : ∀ y, LiveR Δ scs y → (Vars.val s y).isObj = true → y ≠ x → L y ≠ L x := by
     rintro y (hy | hy) hoy hne
     · exact h.distinct y x hy hx hoy hobj hne (.inr hwr)
     · exact fun e => (h.recv y hy).2.2.2.2.2.2.1 x hx hobj e.symm
-  have hnin : ∀ y, LiveR Δ scs y → L x ∉ (Vars.val s y).inner st (L y) := fun y hy hm =>
+  have hnin : ∀ y, LiveR Δ scs y → L x ∉ (Vars.val s y).fieldLocs st (L y) := fun y hy hm =>
     (h.inner y hy _ hm).2.2.1 x (.inl hx) hobj rfl
   have hst : ∀ l, l ≠ L x → ({ st with objs := st.objs.set! (L x) o } : State).obj? l = st.obj? l := by
     intro l hl; simp [Ne.symm hl]
   have hin : ∀ y, LiveR Δ scs y → y ≠ x →
-      (Vars.val s' y).inner { st with objs := st.objs.set! (L x) o } (L y) = (Vars.val s y).inner st (L y) := by
+      (Vars.val s' y).fieldLocs { st with objs := st.objs.set! (L x) o } (L y) = (Vars.val s y).fieldLocs st (L y) := by
     intro y hy hne
     rw [hother y hne]
     cases hv : Vars.val s y with
-    | inst fs => exact SVal.inner_kept (hst _ (hneR y hy (by rw [hv]; rfl) hne))
+    | inst fs => exact SVal.fieldLocs_kept (hst _ (hneR y hy (by rw [hv]; rfl) hne))
     | _ => rfl
-  have hinx : (Vars.val s' x).inner { st with objs := st.objs.set! (L x) o } (L x) = [] := hinil _ _ hni'
+  have hinx : (Vars.val s' x).fieldLocs { st with objs := st.objs.set! (L x) o } (L x) = [] := hinil _ _ hni'
   have hliveR : ∀ y, Live scs y → LiveR Δ scs y := fun y hy => .inl hy
   refine ⟨h.realmWorld, hw, hxr, h.keeps.setObj (hown hwr) hlt (fun _ => hproto), h.realm_s₀, h.fresh, h.menv,
     (h.chain.congr_bindings hbind).extend fun _ _ => rfl, h.nodup, ?_, ?_, ?_, h.pins, ?_, ?_, ?_, ?_⟩
@@ -1369,7 +1369,7 @@ theorem declareAt {E : EnvLoc} {es : List EnvLoc} {sc : Scope ν} {scs : List (S
           L y ≠ L' sl.var) ∧
         (∀ p ∈ Δ.temps, L' sl.var ≠ p.1) ∧
         (∀ r, Δ.recv = some r → L r ≠ L' sl.var) ∧
-        (∀ y, LiveR Δ (sc :: scs) y → L' sl.var ∉ (Vars.val s y).inner st (L y)))
+        (∀ y, LiveR Δ (sc :: scs) y → L' sl.var ∉ (Vars.val s y).fieldLocs st (L y)))
     (hpin : sl.var ∉ Δ.pins.map Prod.fst ∨ L' sl.var = L sl.var) :
     ∃ r, st.env? E = some r ∧ r.vars.lookup (VarNames.name sl.var) = some ⟨none, sl.mutable⟩ ∧
       RepL Δ L' (E :: es) (sc.initSlot sl.var :: scs) s'
@@ -1409,10 +1409,10 @@ theorem declareAt {E : EnvLoc} {es : List EnvLoc} {sc : Scope ν} {scs : List (S
     · obtain ⟨h1, h2, h3⟩ := hold y hy hne; exact ⟨h1, h2, .inl h3⟩
     · exact ⟨hother y hne, hL' y hne, .inr hy⟩
   have hobjs : ∀ l, (writeBinding st E r (VarNames.name sl.var) ⟨some ((Vars.val s' sl.var).enc (L' sl.var)), sl.mutable⟩).obj? l = st.obj? l := fun l => rfl
-  have hinx : (Vars.val s' sl.var).inner (writeBinding st E r (VarNames.name sl.var) ⟨some ((Vars.val s' sl.var).enc (L' sl.var)), sl.mutable⟩) (L' sl.var) = [] := by
-    cases hv : Vars.val s' sl.var <;> simp_all [SVal.inner]
-  have hin : ∀ y, y ≠ sl.var → (Vars.val s' y).inner (writeBinding st E r (VarNames.name sl.var) ⟨some ((Vars.val s' sl.var).enc (L' sl.var)), sl.mutable⟩) (L' y) = (Vars.val s y).inner st (L y) := by
-    intro y hy; rw [hother y hy, hL' y hy]; exact SVal.inner_kept (hobjs _)
+  have hinx : (Vars.val s' sl.var).fieldLocs (writeBinding st E r (VarNames.name sl.var) ⟨some ((Vars.val s' sl.var).enc (L' sl.var)), sl.mutable⟩) (L' sl.var) = [] := by
+    cases hv : Vars.val s' sl.var <;> simp_all [SVal.fieldLocs]
+  have hin : ∀ y, y ≠ sl.var → (Vars.val s' y).fieldLocs (writeBinding st E r (VarNames.name sl.var) ⟨some ((Vars.val s' sl.var).enc (L' sl.var)), sl.mutable⟩) (L' y) = (Vars.val s y).fieldLocs st (L y) := by
+    intro y hy; rw [hother y hy, hL' y hy]; exact SVal.fieldLocs_kept (hobjs _)
   refine ⟨h.realmWorld, hw, hx, ?_, h.realm_s₀, h.fresh, h.menv, hc, by rw [names_initSlot]; exact h.nodup,
     ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · exact h.keeps.of_objs rfl (by simp) (fun e' he' => by
@@ -1535,10 +1535,10 @@ theorem push {E : EnvLoc} {es : List EnvLoc} {scs : List (Scope ν)} (h : RepL �
     exact ⟨h1, h2, h3, h4.of_objs rfl rfl, h5, h6, fun y hy => h7 y (hlive y hy), h8⟩
   · have hR : ∀ y, LiveR Δ (sc :: scs) y → LiveR Δ scs y := fun y hy => hy.imp (hlive y) id
     intro x hx m hm
-    rw [SVal.inner_kept (st := st) (by simp [State.obj?])] at hm
+    rw [SVal.fieldLocs_kept (st := st) (by simp [State.obj?])] at hm
     obtain ⟨h1, h2, h3, h4, h5⟩ := h.inner x (hR x hx) m hm
     exact ⟨h1, h2, fun y hy => h3 y (hR y hy), fun y hy hne => by
-      rw [SVal.inner_kept (st := st) (by simp [State.obj?])]; exact h4 y (hR y hy) hne, h5⟩
+      rw [SVal.fieldLocs_kept (st := st) (by simp [State.obj?])]; exact h4 y (hR y hy) hne, h5⟩
   · intro p hp hx fs hfs
     simpa [protoOf, State.obj?] using h.protos p hp (hx.imp (hlive _) id) fs hfs
 

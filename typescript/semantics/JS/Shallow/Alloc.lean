@@ -508,7 +508,7 @@ theorem sim_declObj {α : Type} [Shape α] [DecidableEq ν] {kind : DeclKind} (h
           L y ≠ updL L sl.var l sl.var) ∧
         (∀ p ∈ Δ.temps, updL L sl.var l sl.var ≠ p.1) ∧
         (∀ r, Δ.recv = some r → L r ≠ updL L sl.var l sl.var) ∧
-        (∀ y, LiveR Δ (sc :: scs) y → updL L sl.var l sl.var ∉ (Vars.val s y).inner st1 (L y)) := by
+        (∀ y, LiveR Δ (sc :: scs) y → updL L sl.var l sl.var ∉ (Vars.val s y).fieldLocs st1 (L y)) := by
     intro _
     rw [hLx, hval]
     rcases hfrom with hfr | ⟨hw, z, hz, hoz, hzw, rfl⟩
@@ -521,8 +521,8 @@ theorem sim_declObj {α : Type} [Shape α] [DecidableEq ν] {kind : DeclKind} (h
         have := (hr.recv r hrr).2.2.2.1.lt (hr.recv r hrr).2.1
         lomega
       · intro y hy hm
-        rw [hr.inner_eq hx1.obj hy] at hm
-        have := hr.inner_lt hy hm
+        rw [hr.fieldLocs_eq hx1.obj hy] at hm
+        have := hr.fieldLocs_lt hy hm
         lomega
     · obtain ⟨-, hrl, -, horig⟩ := hr1.objs z hz hoz
       refine ⟨hd, hrl, fun hx => absurd hx (hweak hw), horig, ?_, fun p hp => (hr1.temps p hp).2 z hz hoz,

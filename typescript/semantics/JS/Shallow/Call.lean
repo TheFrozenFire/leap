@@ -191,7 +191,7 @@ theorem link_call {s realm : State} {l : Loc} {o : Obj} {cl : Closure} {body : L
     (fun p hp => by cases hp) hbody hns hq
   intro x hx m hm
   obtain ⟨sl, hsl, rfl⟩ := hlive x hx
-  have : (Vars.val s₀ sl.var).inner s (L sl.var) = [] := by
+  have : (Vars.val s₀ sl.var).fieldLocs s (L sl.var) = [] := by
     cases hv : Vars.val s₀ sl.var with
     | inst fs => exact absurd hv (hflat sl hsl fs)
     | _ => rfl
@@ -296,7 +296,7 @@ theorem link_runR {σ ν ρ : Type} [VarNames ν] [Vars σ ν] [Ret ρ] {s realm
 
 /-- The locations a call may write for the objects `owned`: theirs and their object fields'. -/
 def ownedLocs (s : State) (owned : List (Loc × SVal)) : List Loc :=
-  owned.flatMap fun p => p.1 :: p.2.inner s p.1
+  owned.flatMap fun p => p.1 :: p.2.fieldLocs s p.1
 
 @[simp] theorem ownedLocs_nil (s : State) : ownedLocs s [] = [] := rfl
 
@@ -305,7 +305,7 @@ caller's state except the objects `owned` and their object fields, which hold th
 the fields new objects or ones the instance had. -/
 def CallPost (s realm : State) (owned : List (Loc × SVal)) (ret : Value → State → Prop) : Post Value :=
   ⟨fun v s' => ret v s' ∧ World s' ∧ Extends realm s' ∧ KeepsBut s s' (ownedLocs s owned) ∧
-    ∀ p ∈ owned, p.2.Holds s' p.1 ∧ p.2.Ok ∧ ∀ m ∈ p.2.inner s' p.1, s.objs.size ≤ m ∨ m ∈ p.2.inner s p.1,
+    ∀ p ∈ owned, p.2.Holds s' p.1 ∧ p.2.Ok ∧ ∀ m ∈ p.2.fieldLocs s' p.1, s.objs.size ≤ m ∨ m ∈ p.2.fieldLocs s p.1,
     fun _ _ => False⟩
 
 section exit

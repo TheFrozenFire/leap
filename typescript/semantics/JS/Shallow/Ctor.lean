@@ -218,7 +218,7 @@ theorem construct_newArray {s realm : State} {F P : Loc} {cenv : EnvLoc} {key : 
     · rw [protoOf, hobjO]; rfl
     · exact Nat.le_trans hx.objs_size (Nat.le_refl _)
     · have hm' : m = S4.objs.size := by
-        rw [SVal.inner, hobjO] at hm
+        rw [SVal.fieldLocs, hobjO] at hm
         simpa [recordObject, instProps, propLocs, SVal.enc] using hm
       subst hm'
       rw [hS4size]; exact Nat.le_trans hx.objs_size (by lomega)

@@ -2719,11 +2719,11 @@ refine link_run (σ := ${q(name)}.State) (ρ := ${q(name)}.R) (s₀ := (${init} 
       ? `(by intro sl ${h}; simp only [List.mem_cons, List.not_mem_nil, or_false] at ${h.split(' ')[0]}\n        rcases ${h.split(' ')[0]} with ${params.filter(sl => sl.v.name !== 'this').map(() => 'rfl').join(' | ')} <;> ${tac})`
       : `(by intro sl hsl; simp at hsl)`;
     const writesThis = effParams.some(sl => sl.v.name === 'this');
-    const thisOwned = writesThis ? `(«thisL» :: (SVal.inst (${q(cls?.name + '_inst')} «this»)).inner s «thisL»)` : '[]';
+    const thisOwned = writesThis ? `(«thisL» :: (SVal.inst (${q(cls?.name + '_inst')} «this»)).fieldLocs s «thisL»)` : '[]';
     const wsThis = `([${writesThis ? '(.«this», «thisL»)' : ''}] : List (${q(name)}.Var × Loc))`;
     const exitM = writesThis
       ? `callPost_exitM (params := (${scopeLit(params)} : Scope ${q(name)}.Var)) hr hpre ${wsThis} (by simp) (by intro p hp; simp only [List.mem_cons, List.not_mem_nil, or_false] at hp; subst hp; exact ⟨.inl rfl, rfl⟩)
-    (by intro p hp hne; simp only [List.mem_cons, List.not_mem_nil, or_false] at hp; subst hp; exact absurd rfl hne) (fun x hx => by simpa [ownedLocs, SVal.inner, ${q(name)}.val_this] using hx)`
+    (by intro p hp hne; simp only [List.mem_cons, List.not_mem_nil, or_false] at hp; subst hp; exact absurd rfl hne) (fun x hx => by simpa [ownedLocs, SVal.fieldLocs, ${q(name)}.val_this] using hx)`
       : `callPost_exitM (params := (${scopeLit(params)} : Scope ${q(name)}.Var)) hr hpre ${wsThis} (by simp) (by simp) (by simp) (by simp)`;
     const methodProof = `intro s «thisL» hw hrw hrx henv hinst ${specHypNames.join(' ')}
 obtain ⟨o, cl, ho, hk, hcode, hcenv, hkind⟩ := henv.${cls ? memberFact(cls, f) : ''}.closure hrx

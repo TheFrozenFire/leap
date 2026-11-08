@@ -207,13 +207,13 @@ theorem sim_declHeadTail {α : Type} [Prim α] {kind : DeclKind} (hk : kind ≠ 
         lomega
       · by_cases hys : y = sh.var
         · subst hys; rw [hvalH] at hm
-          rw [SVal.inner_nil (by exact hscal _)] at hm; cases hm
+          rw [SVal.fieldLocs_nil (by exact hscal _)] at hm; cases hm
         · have hyR : LiveR Δ (sc :: scs) y := by
             rcases hy with hy | hy
             · exact .inl ((Live.of_initSlot hy).resolve_left hys)
             · exact .inr hy
-          rw [hotherH s _ y hys, hr.inner_eq (fun l hl => by simp only [writeBinding]; exact hkF.obj l hl) hyR] at hm
-          have := hr.inner_lt hyR hm
+          rw [hotherH s _ y hys, hr.fieldLocs_eq (fun l hl => by simp only [writeBinding]; exact hkF.obj l hl) hyR] at hm
+          have := hr.fieldLocs_lt hyR hm
           lomega)
     (.inl hpin)
   have hr2e : r2 = R' := by
