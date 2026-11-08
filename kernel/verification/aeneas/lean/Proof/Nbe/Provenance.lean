@@ -113,9 +113,27 @@ def CtorSim (W : World) (Δ : Ctx) (arg : Nat → CVal → Option CVal) (N : Nat
     DerivesS W Δ (.whnf c' r') s' → IsCtorV r → IsCtorV r' → n + s + s' < N →
     CtorCorrB W Δ arg r r' (n + s + s')
 
-/-- **λ correspondence below measure `N`**: two linked codes that are both
-closures correspond within the link's evidence. -/
+/-- **λ correspondence below measure `N`**: a code linked to a closure of run A
+is a closure of one domain and body term, with linked captures, within the
+link's evidence. -/
 def LamSim (W : World) (Δ : Ctx) (arg : Nat → CVal → Option CVal) (N : Nat) : Prop :=
-  ∀ F F' n, Prov W Δ arg F F' n → IsLam F → IsLam F' → n < N → LamCorrB W Δ arg F F' n
+  ∀ F F' n, Prov W Δ arg F F' n → IsLam F → n < N → LamCorrB W Δ arg F F' n
+
+/-- **No string literal against a constructor below measure `N`**: linked
+codes with supplied weak head reductions do not end in a string literal in run
+A and a constructor-headed code in run B. -/
+def StrCtorExcl (W : World) (Δ : Ctx) (arg : Nat → CVal → Option CVal) (N : Nat) : Prop :=
+  ∀ c c' e r' n s s', Prov W Δ arg c c' n → DerivesS W Δ (.whnf c (.str e)) s →
+    DerivesS W Δ (.whnf c' r') s' → IsCtorV r' → n + s + s' < N → False
+
+theorem CellsLinked.mono {W : World} {Δ arg m σ σ' B B'} (h : CellsLinked W Δ arg m σ σ' B)
+    (hB : B ≤ B') : CellsLinked W Δ arg m σ σ' B' :=
+  ⟨h.1, h.2.1, fun i c c' hm hc hc' => (h.2.2 i c c' hm hc hc').imp fun _ hk => ⟨Nat.le_trans hk.1 hB, hk.2⟩⟩
+
+theorem PiCorrB.mono {W : World} {Δ arg P P' B B'} (h : PiCorrB W Δ arg P P' B) (hB : B ≤ B') :
+    PiCorrB W Δ arg P P' B' := by
+  rcases h with ⟨d, σ, σ', b, h₁, h₂, hc⟩ | ⟨D, D', σ, σ', b, k, h₁, h₂, hk, hD, hc⟩
+  · exact Or.inl ⟨d, σ, σ', b, h₁, h₂, hc.mono hB⟩
+  · exact Or.inr ⟨D, D', σ, σ', b, k, h₁, h₂, Nat.le_trans hk hB, hD, hc.mono hB⟩
 
 end Kernel.Proof.Nbe

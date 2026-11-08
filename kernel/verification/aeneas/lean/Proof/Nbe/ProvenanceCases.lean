@@ -48,11 +48,11 @@ theorem DerivesS.apply_lam_inv {W : World} {Δ d σ b a r s} (h : DerivesS W Δ 
 arguments give linked results, with evidence strictly below the parent budget
 `nF + nx + s₁ + s₂`. -/
 theorem beta_beta {W : World} {Δ arg N} (hlam : LamSim W Δ arg N) {F₁ F₂ x₁ x₂ r₁ r₂ nF nx s₁ s₂}
-    (hF : Prov W Δ arg F₁ F₂ nF) (hl₁ : IsLam F₁) (hl₂ : IsLam F₂) (hN : nF < N)
+    (hF : Prov W Δ arg F₁ F₂ nF) (hl₁ : IsLam F₁) (hN : nF < N)
     (hx : Prov W Δ arg x₁ x₂ nx)
     (h₁ : DerivesS W Δ (.apply F₁ x₁ r₁) s₁) (h₂ : DerivesS W Δ (.apply F₂ x₂ r₂) s₂) :
     ∃ n', Prov W Δ arg r₁ r₂ n' ∧ n' < nF + nx + s₁ + s₂ := by
-  obtain ⟨d, σ, σ', b, rfl, rfl, hs, hsupp, hcells⟩ := hlam F₁ F₂ nF hF hl₁ hl₂ hN
+  obtain ⟨d, σ, σ', b, rfl, rfl, hs, hsupp, hcells⟩ := hlam F₁ F₂ nF hF hl₁ hN
   obtain ⟨t₁, he₁, rfl⟩ := h₁.apply_lam_inv
   obtain ⟨t₂, he₂, rfl⟩ := h₂.apply_lam_inv
   refine ⟨max nx nF + t₁ + t₂, Prov.sameOcc_of_links (σ := σ.push x₁) (σ' := σ'.push x₂)

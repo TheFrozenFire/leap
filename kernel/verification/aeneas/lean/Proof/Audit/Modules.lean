@@ -778,6 +778,7 @@ import Proof.Nbe.ProjectionTypeBT
 import Proof.Nbe.ProofIrrelevance
 import Proof.Nbe.Provenance
 import Proof.Nbe.ProvenanceCases
+import Proof.Nbe.ProvenanceProj
 import Proof.Nbe.QuoteBinder
 import Proof.Nbe.QuoteBinders
 import Proof.Nbe.QuoteBodies
