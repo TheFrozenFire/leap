@@ -14,7 +14,7 @@ smaller obligations, never from their own soundness:
   makes denote equally. The designation's typing (the argument lies in the
   variable's type at the source valuation, `DesigTyped`) follows from the
   cross-valuation typing of the checked occurrence (`InstArgSound`, below the
-  link's rank) and the recorded conversion (`ConvInterp`, at its size):
+  link's rank) and the recorded conversion (`ConvInterpV`, at its size):
   `desig_typed_of_inst`.
 - `redLit` follows from soundness of run A's reduction at the source valuation
   (`RunSound`, at its size) and the sub-link: `redLit_interp`.

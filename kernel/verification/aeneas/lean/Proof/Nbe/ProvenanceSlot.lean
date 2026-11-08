@@ -23,7 +23,7 @@ observation's explicit measure:
 - generic left ↔ actual left: `bL` corresponds to `τ`
   (`lam_result_corr_core`, at the source valuation for `bL`);
 - generic left = generic right: the recorded comparison, by conversion
-  soundness at the source valuation (`ConvInterp`);
+  soundness at the source valuation (`ConvInterpV`);
 - generic right ↔ actual right: `bP` is linked to `ta` (`inst_link` on the
   slot type's own correspondence).
 The two generic instantiations denote at the source valuation by
