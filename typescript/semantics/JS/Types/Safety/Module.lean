@@ -268,7 +268,7 @@ theorem typed_moduleSafety {m : Module} {sig : List (String × Ty)} (hm : HasMod
     ∀ v s', run (evalProgram k ⟨[⟨file, m, []⟩]⟩) s = (.ok v, s') → FragmentClosures s'
   rcases k with _ | _ | j
   · have h0 : (run (evalProgram 0 ⟨[⟨file, m, []⟩]⟩) s).1 = .error .outOfFuel := by
-      simp [evalProgram, loadProgram, link, innerModuleLinking, run_bind, Logic.run_tryCatch, Logic.run_map]
+      simp [evalProgram, loadProgram, link, innerModuleLinking, run_bind, Logic.run_tryCatch]
     rcases hr : run (evalProgram 0 ⟨[⟨file, m, []⟩]⟩) s with ⟨res, s'⟩
     rw [hr] at h0
     cases h0
@@ -281,7 +281,7 @@ theorem typed_moduleSafety {m : Module} {sig : List (String × Ty)} (hm : HasMod
     have h1 : (run (evalProgram (0 + 1) ⟨[⟨file, m, []⟩]⟩) s).1 = .error .outOfFuel := by
       rw [hprog, run_bind, hl]
       simp [evaluate, innerModuleEvaluation, executeModule, getModule, modifyModule, setModule,
-        importedModule, hreq, hsusp, run_bind, Logic.run_get, Logic.run_map, Logic.run_tryCatch,
+        importedModule, hreq, hsusp, run_bind, Logic.run_get, Logic.run_tryCatch,
         Logic.run_newIntrinsicPromiseCapability, Logic.capabilityState]
     rcases hr : run (evalProgram (0 + 1) ⟨[⟨file, m, []⟩]⟩) s with ⟨res, s'⟩
     rw [hr] at h1
@@ -356,10 +356,10 @@ theorem typed_moduleSafety {m : Module} {sig : List (String × Ty)} (hm : HasMod
     -- the capability's objects, which the store typing does not type
     have hcapρ : CapabilityAt ρ X.objs.size := by
       refine ⟨?_, ?_, ?_, ?_⟩ <;> simp only [ρ, objsρ, State.obj?, Array.getElem?_push, Array.size_push]
-      · rw [if_neg (by omega), if_neg (by omega), if_neg (by omega), if_pos trivial]
-      · rw [if_neg (by omega), if_neg (by omega), if_pos trivial]
-      · rw [if_neg (by omega), if_pos trivial]
-      · rw [if_pos trivial]
+      · rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_left trivial]
+      · rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_left trivial]
+      · rw [ite_eq_right (by omega), ite_eq_left trivial]
+      · rw [ite_eq_left trivial]
     let W₁ := (W₀.withEnv s.envs.size (blockTy [] decls) (blockShared Γ₀ decls)).withFns [] decls s.objs.size
       (functionDecls m.body)
     have hWn : ∀ i, X.objs.size ≤ i → W₁.objs i = none := fun i hi => ht₁.store.objs_none_of_le hi
@@ -412,7 +412,7 @@ theorem typed_moduleSafety {m : Module} {sig : List (String × Ty)} (hm : HasMod
             run (callValue (callFunction (j + 1 + 1)) (.object (X.objs.size + 3)) .undefined [v]) { s₁ with modules := ms } =
               (.ok .undefined, { ({ s₁ with modules := ms } : State) with objs := (s₁.objs.set! (X.objs.size + 1) (Logic.alreadyResolvedObj true)).set! X.objs.size (Logic.promiseObj s₁.intrinsics (.rejected v)) }) :=
           fun ms => Logic.run_reject_capability hcap₁.promise hcap₁.record hcap₁.reject
-        simp [hm₁, recρ, getModule, modifyModule, setModule, run_bind, Logic.run_get, Logic.run_map,
+        simp [hm₁, recρ, run_bind, Logic.run_get, Logic.run_map,
           Logic.capabilityAt, hrej]
         obtain ⟨h₁, h₂, h₃, -⟩ := finish_typed (n := X.objs.size) #[{ source := m, loaded := [], status := .evaluated, environment := some s.envs.size, evaluationError := some v, topLevelCapability := some (Logic.capabilityAt X.objs.size) }] (.rejected v) hst.ok (htρ.library.step hst) (hst.closures htρ.closures) hcap₁ hw hw₁ hlibs hpp₁
         refine ⟨⟨W', h₁, h₂, fun h => by simp at h⟩, fun _ _ h => ?_⟩
@@ -433,7 +433,7 @@ theorem typed_moduleSafety {m : Module} {sig : List (String × Ty)} (hm : HasMod
             run (callValue (callFunction (j + 1 + 1)) (.object (X.objs.size + 2)) .undefined [.undefined]) { s₁ with modules := ms } =
               (.ok .undefined, { ({ s₁ with modules := ms } : State) with objs := (s₁.objs.set! (X.objs.size + 1) (Logic.alreadyResolvedObj true)).set! X.objs.size (Logic.promiseObj s₁.intrinsics (.fulfilled .undefined)) }) :=
           fun ms => Logic.run_resolve_capability hcap₁.promise hcap₁.record hcap₁.resolve
-        simp [hm₁, recρ, getModule, modifyModule, setModule, run_bind, Logic.run_get, Logic.run_map,
+        simp [hm₁, recρ, run_bind, Logic.run_get, Logic.run_map,
           Logic.capabilityAt, hres]
         obtain ⟨h₁, h₂, h₃, hbind⟩ := finish_typed (n := X.objs.size) #[{ source := m, loaded := [], status := .evaluated, environment := some s.envs.size, cycleRoot := some 0, topLevelCapability := some (Logic.capabilityAt X.objs.size) }] (.fulfilled .undefined) hst.ok (htρ.library.step hst) (hst.closures htρ.closures) hcap₁ hw hw₁ hlibs hpp₁
         simp only [Logic.capabilityAt, Array.set!_eq_setIfInBounds] at hbind

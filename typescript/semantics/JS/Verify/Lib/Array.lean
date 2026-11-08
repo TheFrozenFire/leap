@@ -62,7 +62,7 @@ theorem perm_iff_count {α : Type} [BEq α] [LawfulBEq α] {xs ys : Array α} :
     (xs.push x).toList.Perm (ys.push x).toList := by
   simpa using h.append (List.Perm.refl [x])
 
-@[grind →] theorem perm_append {α : Type} {xs ys as bs : Array α}
+@[grind ←] theorem perm_append {α : Type} {xs ys as bs : Array α}
     (h : xs.toList.Perm ys.toList) (h' : as.toList.Perm bs.toList) :
     (xs ++ as).toList.Perm (ys ++ bs).toList := by simpa using h.append h'
 
@@ -188,5 +188,30 @@ theorem perm_extract {α : Type} {xs ys : Array α} (h : xs.toList.Perm ys.toLis
 
 attribute [ts_simp] Array.mem_push Array.mem_append
 attribute [grind →] mem_of_mem_extract
+
+end JS.Verify.Lib
+
+namespace JS.Verify.Lib
+
+/-- Prepending the old head after inserting into the tail preserves multiplicities. -/
+@[grind ←] theorem perm_insert_tail {α : Type} {xs out : Array α} {x : α}
+    (hne : xs.size ≠ 0) (hp : out.toList.Perm (x :: (xs.extract 1 xs.size).toList)) :
+    (xs[0]'(by omega) :: out.toList).Perm (x :: xs.toList) := by
+  rw [toList_head_tail hne]
+  exact (List.Perm.cons _ hp).trans (List.Perm.swap _ _ _)
+
+/-- Composing a permutation of the tail with insertion of the head permutes the whole array. -/
+@[grind →] theorem perm_head_tail_trans {α : Type} {xs : Array α} {out mid : List α}
+    (hne : xs.size ≠ 0) (hp : out.Perm (xs[0]'(by omega) :: mid))
+    (ht : mid.Perm (xs.extract 1 xs.size).toList) : out.Perm xs.toList := by
+  rw [toList_head_tail hne]
+  exact hp.trans (List.Perm.cons _ ht)
+
+/-- Combining permutations of two complementary slices permutes their source. -/
+@[grind →] theorem perm_partition_trans {α : Type} {xs : Array α} {out left right : List α} {i : Nat}
+    (hp : out.Perm (left ++ right)) (hl : left.Perm (xs.extract 0 i).toList)
+    (hr : right.Perm (xs.extract i xs.size).toList) : out.Perm xs.toList := by
+  refine hp.trans ((hl.append hr).trans (List.Perm.of_eq ?_))
+  rw [← Array.toList_append, extract_partition]
 
 end JS.Verify.Lib
