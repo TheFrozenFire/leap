@@ -322,6 +322,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     if (t.kind === ts.SyntaxKind.BooleanKeyword) return { k: 'bool' };
     if (t.kind === ts.SyntaxKind.StringKeyword) return { k: 'str' };
     if (ts.isTypeReferenceNode(t) && ts.isIdentifier(t.typeName) && records.has(t.typeName.text)) return { k: 'rec', name: t.typeName.text };
+    if (ts.isTypeOperatorNode(t) && t.operator === ts.SyntaxKind.ReadonlyKeyword && ts.isArrayTypeNode(t.type)) return typeOf(t.type, node);
     const el = ts.isArrayTypeNode(t) ? t.elementType : ts.isTypeReferenceNode(t) && ts.isIdentifier(t.typeName) && t.typeName.text === 'Array' && t.typeArguments?.length === 1 ? t.typeArguments[0] : undefined;
     if (el) {
       const e = typeOf(el, node);
@@ -1061,12 +1062,13 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         const v = pureVirtual(e.left, e.operatorToken.getText(source).slice(0, -1), e.right, scs, sl.v.ty);
         return { model: `(${v.model}).map fun a => (a, ${setter(sl.v)} s a)`, proof: `(simE_compound ${SCS(scs)} (sl := ${slotLit(sl)}) ${inScope} rfl rfl ${v.proof} ${setter(sl.v)} (fun _ _ => rfl) ${hother(sl.v)})` };
       }
-      if (ts.isBinaryExpression(e) && ['+', '-', '*'].includes(e.operatorToken.getText(source)) && hasEffects(e.left) && !hasEffects(e.right)) {
+      if (ts.isBinaryExpression(e) && ['+', '-', '*', '/'].includes(e.operatorToken.getText(source)) && hasEffects(e.left) && !hasEffects(e.right)) {
         const op = e.operatorToken.getText(source);
         if (t.k !== 'num' && t.k !== 'int') fail(e, 'arithmetic on numbers');
+        if (op === '/' && t.k !== 'num') fail(e, 'a quotient is a number');
         const l = effE(e.left, scs, t, false);
         const r = stored(e.right, scs, t as Ty);
-        const tag = { '+': 'add', '-': 'sub', '*': 'mul' }[op]!;
+        const tag = { '+': 'add', '-': 'sub', '*': 'mul', '/': 'div' }[op]!;
         const [g, hg] = t.k === 'int'
           ? [{ '+': 'iadd', '-': 'isub', '*': 'imul' }[op]!, op === '+' ? 'binaryP_iadd' : fail(e, 'integer arithmetic after an effect is addition')]
           : [`(fun a b => some (Number.${tag} a b))`, '(fun a b c _ _ h => by cases h; exact ⟨by simp [binaryP, Enc.enc], trivial⟩)'];
