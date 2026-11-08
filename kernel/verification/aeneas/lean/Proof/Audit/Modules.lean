@@ -861,6 +861,7 @@ import Proof.Nbe.NeedsBT
 import Proof.Nbe.NeutralCacheBE
 import Proof.Nbe.NeutralPrimitiveBE
 import Proof.Nbe.NodeCongr
+import Proof.Nbe.OpenSubstitutionObstruction
 import Proof.Nbe.OriginPreservation
 import Proof.Nbe.PeelBE
 import Proof.Nbe.Phases
