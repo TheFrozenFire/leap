@@ -1,0 +1,709 @@
+//! Lean's well-founded recursion (`Elab/PreDefinition/WF`): the clique's functions packed into one unary function
+//! (`f._unary`, `f._mutual`) defined by `WellFounded.fix` over a relation from the termination measures, the
+//! recursive calls given decreasing proofs by `decreasing_by` or `decreasing_tactic`, and each function defined
+//! from the unary one.
+use super::super::Elab;
+use super::PreDef;
+use super::args_packer::ArgsPacker;
+use super::fixed_params::{FixedParamPerms, pick_fixed, pick_varying};
+use super::termination::TerminationMeasure;
+use crate::core::Core;
+use crate::env::{Const, Kind};
+use crate::expr::{BI, E, Expr};
+use crate::level::Level;
+use crate::meta::{MKind, R, err};
+use crate::name::Name;
+use crate::syntax::Syntax;
+
+/// The result of `wfRecursion` for `addPreDefinitions`: the non-recursive unary function and the functions defined
+/// from it.
+pub(super) struct WfNonRec {
+    pub unary: PreDef,
+    pub preds: Vec<PreDef>,
+}
+
+impl<C: Core> Elab<C> {
+    /// Lean's `varyingVarNames`: the names of the varying parameters, from the type.
+    fn varying_var_names(&mut self, perms: &FixedParamPerms, idx: usize, p: &PreDef) -> R<Vec<Name>> {
+        let saved = self.m.lctx();
+        let r = (|| {
+            let (xs, _) = self.lambda_telescope(p.value);
+            let arity = xs.len();
+            self.m.set_lctx(saved);
+            let (ys, _) = self.forall_bounded(p.ty, arity);
+            if ys.len() != arity || perms.perms[idx].len() != arity {
+                return err("varyingVarNames: arity mismatch");
+            }
+            Ok(ys.iter().zip(&perms.perms[idx]).filter(|(_, k)| k.is_none()).map(|(&y, _)| self.m.fdecl(self.m.fvar_id(y)).name).collect())
+        })();
+        self.m.set_lctx(saved);
+        r
+    }
+
+    /// Lean's `mutualName`.
+    fn mutual_name(&mut self, perms: &FixedParamPerms, ap: &ArgsPacker, preds: &[PreDef]) -> Name {
+        let prefix = perms.perms.iter().all(|perm| perm.iter().enumerate().all(|(i, k)| if i < perms.num_fixed { *k == Some(i) } else { k.is_none() }));
+        if prefix && ap.only_one_unary() {
+            preds[0].name
+        } else if ap.num_funcs() > 1 {
+            self.m.st().names.str(preds[0].name, "_mutual")
+        } else {
+            self.m.st().names.str(preds[0].name, "_unary")
+        }
+    }
+
+    /// Lean's `withAppN`: `k` on the first `n` arguments of `e`, eta-expanding it if it has fewer.
+    fn with_app_n(&mut self, n: usize, e: Expr, k: &mut dyn FnMut(&mut Self, &[Expr]) -> R<Expr>) -> R<Expr> {
+        let (_, args) = self.m.st_ref().app_args(e);
+        if n <= args.len() {
+            let r = k(self, &args[..n])?;
+            return Ok(self.m.st().apps(r, &args[n..]));
+        }
+        let missing = n - args.len();
+        let t = self.m.infer(e)?;
+        let saved = self.m.lctx();
+        let r = (|| {
+            let (xs, _) = self.forall_bounded(t, missing);
+            if xs.len() < missing {
+                return err("Failed to eta-expand partial application");
+            }
+            let mut all = args.to_vec();
+            all.extend(xs.iter().copied());
+            let r = k(self, &all)?;
+            self.m.mk_lambda(&xs, r)
+        })();
+        self.m.set_lctx(saved);
+        r
+    }
+
+    /// Lean's `packCalls`: calls to the clique's functions replaced by calls to `new_f` on the packed argument.
+    fn pack_calls(&mut self, perms: &FixedParamPerms, ap: &ArgsPacker, names: &[Name], new_f: Expr, e: Expr) -> R<Expr> {
+        let ft = self.m.infer(new_f)?;
+        let ft = self.m.whnf(ft);
+        let E::Pi(_, _, domain, _) = self.m.st_ref().get(ft) else { return err("packCalls: not a function") };
+        let mut memo = rustc_hash::FxHashMap::default();
+        self.pack_calls_visit(perms, ap, names, new_f, domain, e, &mut memo)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn pack_calls_visit(&mut self, perms: &FixedParamPerms, ap: &ArgsPacker, names: &[Name], new_f: Expr, domain: Expr, e: Expr, memo: &mut rustc_hash::FxHashMap<Expr, Expr>) -> R<Expr> {
+        if !self.mentions_any(e, names) {
+            return Ok(e);
+        }
+        if let Some(&r) = memo.get(&e) {
+            return Ok(r);
+        }
+        // `Meta.transform` with `skipConstInApp`: children first, then the node.
+        let r = match self.m.st_ref().get(e) {
+            E::App(..) => {
+                let (f, args) = self.m.st_ref().app_args(e);
+                let f2 = if self.m.st_ref().const_name(f).is_some() { f } else { self.pack_calls_visit(perms, ap, names, new_f, domain, f, memo)? };
+                let mut args2 = Vec::new();
+                for &a in args.iter() {
+                    args2.push(self.pack_calls_visit(perms, ap, names, new_f, domain, a, memo)?);
+                }
+                let e2 = self.m.st().apps(f2, &args2);
+                self.pack_call(perms, ap, names, new_f, domain, e2)?
+            }
+            E::Const(..) => self.pack_call(perms, ap, names, new_f, domain, e)?,
+            E::Lam(x, bi, d, b) | E::Pi(x, bi, d, b) => {
+                let lam = matches!(self.m.st_ref().get(e), E::Lam(..));
+                let d = self.pack_calls_visit(perms, ap, names, new_f, domain, d, memo)?;
+                let saved = self.m.lctx();
+                let r = (|| {
+                    let y = self.m.push_local(x, d, None, bi, false);
+                    let b = self.m.st().instantiate1(b, y);
+                    let b = self.pack_calls_visit(perms, ap, names, new_f, domain, b, memo)?;
+                    if lam { self.m.mk_lambda(&[y], b) } else { self.m.mk_forall(&[y], b) }
+                })();
+                self.m.set_lctx(saved);
+                r?
+            }
+            E::Let(x, t, v, b, nd) => {
+                let t = self.pack_calls_visit(perms, ap, names, new_f, domain, t, memo)?;
+                let v = self.pack_calls_visit(perms, ap, names, new_f, domain, v, memo)?;
+                let saved = self.m.lctx();
+                let r = (|| {
+                    let y = self.m.push_local(x, t, Some(v), BI::Default, nd);
+                    let b = self.m.st().instantiate1(b, y);
+                    let b = self.pack_calls_visit(perms, ap, names, new_f, domain, b, memo)?;
+                    self.m.mk_lambda(&[y], b)
+                })();
+                self.m.set_lctx(saved);
+                r?
+            }
+            E::MData(kv, x) => {
+                let x = self.pack_calls_visit(perms, ap, names, new_f, domain, x, memo)?;
+                self.m.st().mdata(kv, x)
+            }
+            E::Proj(s, i, x) => {
+                let x = self.pack_calls_visit(perms, ap, names, new_f, domain, x, memo)?;
+                self.m.st().mk(E::Proj(s, i, x))
+            }
+            _ => e,
+        };
+        memo.insert(e, r);
+        Ok(r)
+    }
+
+    /// The `post` step of `packCalls` on one node.
+    #[allow(clippy::too_many_arguments)]
+    fn pack_call(&mut self, perms: &FixedParamPerms, ap: &ArgsPacker, names: &[Name], new_f: Expr, domain: Expr, e: Expr) -> R<Expr> {
+        let f = self.m.st_ref().app_fn(e);
+        let Some(fidx) = self.m.st_ref().const_name(f).and_then(|c| names.iter().position(|&n| n == c)) else { return Ok(e) };
+        let perm = perms.perms[fidx].clone();
+        let arity = perm.len();
+        let ap = ap.clone();
+        self.with_app_n(arity, e, &mut |me, args| {
+            let varying = pick_varying(&perm, args);
+            let packed = me.args_pack(&ap, domain, fidx, &varying)?;
+            Ok(me.m.st().app(new_f, packed))
+        })
+    }
+
+    /// Lean's `packMutual`: the unary function of the clique, as an axiom while its value is made.
+    fn pack_mutual(&mut self, perms: &FixedParamPerms, ap: &ArgsPacker, preds: &[PreDef]) -> R<PreDef> {
+        let new_fn = self.mutual_name(perms, ap, preds);
+        if new_fn == preds[0].name {
+            return Ok(preds[0].clone());
+        }
+        let saved = self.m.lctx();
+        let r = (|| {
+            let ys = self.fixed_forall_telescope(&perms.perms[0], preds[0].ty)?;
+            let mut types = Vec::new();
+            let mut vals = Vec::new();
+            for (p, perm) in preds.iter().zip(&perms.perms) {
+                types.push(self.fixed_instantiate_forall(perm, p.ty, &ys)?);
+                vals.push(self.fixed_instantiate_lambda(perm, p.value, &ys)?);
+            }
+            let ty = self.args_uncurry_type(ap, &types)?;
+            let ty = self.m.mk_forall(&ys, ty)?;
+            self.m.add_aux(Const { name: new_fn, lparams: preds[0].lparams.clone(), ty, kind: Kind::Axiom, unsafe_: false });
+            let us: Vec<Level> = preds[0].lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
+            let c = self.cnst(new_fn, &us);
+            let f = self.m.st().apps(c, &ys);
+            let value = self.args_uncurry(ap, &vals)?;
+            let names: Vec<Name> = preds.iter().map(|p| p.name).collect();
+            let value = self.pack_calls(perms, ap, &names, f, value)?;
+            let value = self.m.mk_lambda(&ys, value)?;
+            Ok(PreDef { name: new_fn, ty, value, ..preds[0].clone() })
+        })();
+        self.m.set_lctx(saved);
+        r
+    }
+
+    /// Lean's `checkCodomains`: the measures' common codomain.
+    fn check_codomains(&mut self, names: &[Name], perms: &FixedParamPerms, fixed: &[Expr], arities: &[usize], measures: &[TerminationMeasure]) -> R<Expr> {
+        let mut codomains = Vec::new();
+        for (i, m) in measures.iter().enumerate() {
+            let mt = self.m.infer(m.fn_)?;
+            let mt = self.fixed_instantiate_forall(&perms.perms[i], mt, fixed)?;
+            let saved = self.m.lctx();
+            let r = (|| {
+                let (xs, codomain) = self.forall_bounded(mt, arities[i]);
+                if xs.iter().any(|&x| self.has_local(codomain, x)) {
+                    return err(format!(
+                        "The termination measure's type must not depend on the function's varying parameters, but {}'s termination measure does",
+                        self.m.st_ref().names.display(names[i])
+                    ));
+                }
+                Ok(codomain)
+            })();
+            self.m.set_lctx(saved);
+            codomains.push(r?);
+        }
+        for &c in &codomains[1..] {
+            if !self.is_def_eq_guarded(codomains[0], c) {
+                return err("The termination measures of mutually recursive functions must have the same return type");
+            }
+        }
+        Ok(codomains[0])
+    }
+
+    /// Lean's `elabWFRel`: `invImage packedMeasure inst` for the instance `WellFoundedRelation β`.
+    fn elab_wf_rel(&mut self, names: &[Name], perms: &FixedParamPerms, fixed: &[Expr], ap: &ArgsPacker, arg_type: Expr, measures: &[TerminationMeasure]) -> R<Expr> {
+        let u = self.m.get_level(arg_type)?;
+        let beta = self.check_codomains(names, perms, fixed, &ap.arities(), measures)?;
+        let v = self.m.get_level(beta)?;
+        let mut fns = Vec::new();
+        for (i, m) in measures.iter().enumerate() {
+            fns.push(self.fixed_instantiate_lambda(&perms.perms[i], m.fn_, fixed)?);
+        }
+        let packed = self.args_uncurry_nd(ap, &fns)?;
+        let wfr = self.m.n("WellFoundedRelation");
+        let c = self.cnst(wfr, &[v]);
+        let goal = self.m.st().app(c, beta);
+        let Some(inst) = self.m.synth_instance(goal)? else {
+            return err(format!("failed to synthesize WellFoundedRelation {}", self.show(beta)));
+        };
+        let ii = self.m.n("invImage");
+        let f = self.cnst(ii, &[u, v]);
+        let rel = self.m.st().apps(f, &[arg_type, beta, packed, inst]);
+        Ok(self.m.instantiate_mvars(rel))
+    }
+
+    /// Lean's `isNatLtWF`: the measure `f` when the relation is `invImage f Nat.lt_wfRel`.
+    fn is_nat_lt_wf(&mut self, rel: Expr) -> R<Option<Expr>> {
+        let (h, args) = self.m.st_ref().app_args(rel);
+        let ii = self.m.n("invImage");
+        if self.m.st_ref().const_name(h) != Some(ii) || args.len() != 4 {
+            return Ok(None);
+        }
+        let nat = self.m.k().nat;
+        let nat = self.cnst(nat, &[]);
+        if !self.m.is_def_eq(args[1], nat)? {
+            return Ok(None);
+        }
+        let lt = self.m.n("Nat.lt_wfRel");
+        let lt = self.cnst(lt, &[]);
+        if !self.m.is_def_eq(args[3], lt)? {
+            return Ok(None);
+        }
+        Ok(Some(args[2]))
+    }
+
+    /// Lean's `mkFix`: the unary function's value by `WellFounded.fix` (or `WellFounded.Nat.fix`), with the
+    /// decreasing proofs from the tactics.
+    fn mk_fix(&mut self, p: &PreDef, prefix: &[Expr], ap: &ArgsPacker, rel: Expr, fun_names: &[Name], decr: &[Option<Syntax>]) -> R<Expr> {
+        let ty = self.instantiate_forall(p.ty, prefix)?;
+        let saved = self.m.lctx();
+        let wf_fix = (|| {
+            let (x, body) = self.forall_bounded(ty, 1);
+            let x = x[0];
+            let alpha = self.m.infer(x)?;
+            let u = self.m.get_level(alpha)?;
+            let v = self.m.get_level(body)?;
+            let motive = self.m.mk_lambda(&[x], body)?;
+            if let Some(measure) = self.is_nat_lt_wf(rel)? {
+                let n = self.m.n("WellFounded.Nat.fix");
+                let c = self.cnst(n, &[u, v]);
+                return Ok(self.m.st().apps(c, &[alpha, motive, measure]));
+            }
+            let wfr = self.m.n("WellFoundedRelation");
+            let r = self.m.st().mk(E::Proj(wfr, 0, rel));
+            let wf = self.m.st().mk(E::Proj(wfr, 1, rel));
+            let wft = self.m.infer(wf)?;
+            let lw = self.m.get_level(wft)?;
+            let oid = self.m.n("Lean.opaqueId");
+            let oid = self.cnst(oid, &[lw]);
+            let wf = self.m.st().apps(oid, &[wft, wf]);
+            let n = self.m.n("WellFounded.fix");
+            let c = self.cnst(n, &[u, v]);
+            Ok(self.m.st().apps(c, &[alpha, motive, r, wf]))
+        })();
+        self.m.set_lctx(saved);
+        let wf_fix = wf_fix?;
+        let ft = self.m.infer(wf_fix)?;
+        let ft = self.m.whnf(ft);
+        let E::Pi(_, _, fdom, _) = self.m.st_ref().get(ft) else { return err("mkFix: unexpected fix type") };
+        let saved = self.m.lctx();
+        let r = (|| {
+            let (xf, _) = self.forall_bounded(fdom, 2);
+            let (x, f) = (xf[0], xf[1]);
+            let mut args = prefix.to_vec();
+            args.push(x);
+            let val = self.m.st().beta(p.value, &args);
+            let val = self.process_sum_cases_on(x, f, val, &mut |me, x, f, val| {
+                me.process_psigma_cases_on(x, f, val, &mut |me, f, val| me.wf_replace_rec_apps(p.name, prefix.len(), f, val))
+            })?;
+            let val = self.solve_decreasing_goals(fun_names, ap, decr, val)?;
+            let inner = self.m.mk_lambda(&[x, f], val)?;
+            let body = self.m.st().app(wf_fix, inner);
+            self.m.mk_lambda(prefix, body)
+        })();
+        self.m.set_lctx(saved);
+        r
+    }
+
+    /// Lean's `processSumCasesOn`: `F` refined through `PSum.casesOn x`.
+    fn process_sum_cases_on(&mut self, x: Expr, f: Expr, val: Expr, k: &mut dyn FnMut(&mut Self, Expr, Expr, Expr) -> R<Expr>) -> R<Expr> {
+        let cases = self.m.n("PSum.casesOn");
+        let (h, args) = self.m.st_ref().app_args(val);
+        let ok = matches!(self.m.st_ref().get(x), E::FVar(_))
+            && self.m.st_ref().const_name(h) == Some(cases)
+            && args.len() == 6
+            && args[3] == x
+            && matches!(self.m.st_ref().get(args[4]), E::Lam(..))
+            && matches!(self.m.st_ref().get(args[5]), E::Lam(..));
+        if !ok {
+            return k(self, x, f, val);
+        }
+        let (alpha, beta) = (args[0], args[1]);
+        let fdecl = self.m.fdecl(self.m.fvar_id(f)).clone();
+        let xi = self.m.fvar_id(x);
+        let saved = self.m.lctx();
+        let (motive, u) = (|| {
+            let (xs, ty) = self.lambda_telescope(args[2]);
+            let ft = self.replace_fvar(fdecl.ty, xi, xs[0]);
+            let ty = self.mk_arrow(ft, ty)?;
+            let u = self.m.get_level(ty)?;
+            Ok::<_, crate::meta::Ex>((self.m.mk_lambda(&xs, ty)?, u))
+        })()?;
+        self.m.set_lctx(saved);
+        let mut minor = |me: &mut Self, ctor: &str, m: Expr| -> R<Expr> {
+            let saved = me.m.lctx();
+            let r = (|| {
+                let (xs, body) = me.lambda_bounded(m, 1);
+                let xn = xs[0];
+                let la = me.m.get_level(alpha)?;
+                let lb = me.m.get_level(beta)?;
+                let c = me.m.n(ctor);
+                let c = me.cnst(c, &[la, lb]);
+                let cx = me.m.st().apps(c, &[alpha, beta, xn]);
+                let ft = me.replace_fvar(fdecl.ty, xi, cx);
+                let fnew = me.m.push_local(fdecl.name, ft, None, BI::Default, false);
+                let inner = me.process_sum_cases_on(xn, fnew, body, k)?;
+                me.m.mk_lambda(&[xn, fnew], inner)
+            })();
+            me.m.set_lctx(saved);
+            r
+        };
+        let left = minor(self, "PSum.inl", args[4])?;
+        let right = minor(self, "PSum.inr", args[5])?;
+        let la = self.m.get_level(alpha)?;
+        let lb = self.m.get_level(beta)?;
+        let c = self.cnst(cases, &[u, la, lb]);
+        Ok(self.m.st().apps(c, &[alpha, beta, motive, x, left, right, f]))
+    }
+
+    /// Lean's `processPSigmaCasesOn`: `F` refined through `PSigma.casesOn x`.
+    fn process_psigma_cases_on(&mut self, x: Expr, f: Expr, val: Expr, k: &mut dyn FnMut(&mut Self, Expr, Expr) -> R<Expr>) -> R<Expr> {
+        let cases = self.m.n("PSigma.casesOn");
+        let (h, args) = self.m.st_ref().app_args(val);
+        let ok = matches!(self.m.st_ref().get(x), E::FVar(_))
+            && self.m.st_ref().const_name(h) == Some(cases)
+            && args.len() == 5
+            && args[3] == x
+            && matches!(self.m.st_ref().get(args[4]), E::Lam(_, _, _, b) if matches!(self.m.st_ref().get(b), E::Lam(..)));
+        if !ok {
+            return k(self, f, val);
+        }
+        let E::Const(_, us) = self.m.st_ref().get(h) else { unreachable!() };
+        let us = self.m.st_ref().lv.list_get(us).to_vec();
+        let (u, v) = (us[1], us[2]);
+        let (alpha, beta) = (args[0], args[1]);
+        let fdecl = self.m.fdecl(self.m.fvar_id(f)).clone();
+        let xi = self.m.fvar_id(x);
+        let saved = self.m.lctx();
+        let (motive, w) = (|| {
+            let (xs, ty) = self.lambda_telescope(args[2]);
+            let ft = self.replace_fvar(fdecl.ty, xi, xs[0]);
+            let ty = self.mk_arrow(ft, ty)?;
+            let w = self.m.get_level(ty)?;
+            Ok::<_, crate::meta::Ex>((self.m.mk_lambda(&xs, ty)?, w))
+        })()?;
+        self.m.set_lctx(saved);
+        let saved = self.m.lctx();
+        let minor = (|| {
+            let (xs, body) = self.lambda_telescope(args[4]);
+            let (a, xn) = (xs[0], xs[1]);
+            let val_new = self.m.mk_lambda(&xs[2..], body)?;
+            let mk = self.m.n("PSigma.mk");
+            let mk = self.cnst(mk, &[u, v]);
+            let cx = self.m.st().apps(mk, &[alpha, beta, a, xn]);
+            let ft = self.replace_fvar(fdecl.ty, xi, cx);
+            let fnew = self.m.push_local(fdecl.name, ft, None, BI::Default, false);
+            let inner = self.process_psigma_cases_on(xn, fnew, val_new, k)?;
+            self.m.mk_lambda(&[a, xn, fnew], inner)
+        })();
+        self.m.set_lctx(saved);
+        let minor = minor?;
+        let c = self.cnst(cases, &[w, u, v]);
+        Ok(self.m.st().apps(c, &[alpha, beta, motive, x, minor, f]))
+    }
+
+    /// Lean's WF `replaceRecApps`: recursive calls `f fixed x` become `F x h` with `h` a fresh decreasing goal.
+    fn wf_replace_rec_apps(&mut self, fn_name: Name, fixed: usize, f: Expr, e: Expr) -> R<Expr> {
+        let mut memo = rustc_hash::FxHashMap::default();
+        self.wf_loop(fn_name, fixed, f, e, &mut memo)
+    }
+
+    fn wf_loop(&mut self, fn_name: Name, fixed: usize, f: Expr, e: Expr, memo: &mut rustc_hash::FxHashMap<(Expr, Expr), Expr>) -> R<Expr> {
+        if !self.mentions_any(e, &[fn_name]) {
+            return Ok(e);
+        }
+        // Lean's cache holds only within the local context it was made in; locals are unique here, so keying by
+        // `F` and the term is the same.
+        if let Some(&r) = memo.get(&(f, e)) {
+            return Ok(r);
+        }
+        let r = match self.m.st_ref().get(e) {
+            E::Lam(x, bi, d, b) | E::Pi(x, bi, d, b) => {
+                let lam = matches!(self.m.st_ref().get(e), E::Lam(..));
+                let d = self.wf_loop(fn_name, fixed, f, d, memo)?;
+                let saved = self.m.lctx();
+                let r = (|| {
+                    let y = self.m.push_local(x, d, None, bi, false);
+                    let b = self.m.st().instantiate1(b, y);
+                    let b = self.wf_loop(fn_name, fixed, f, b, memo)?;
+                    if lam { self.m.mk_lambda(&[y], b) } else { self.m.mk_forall(&[y], b) }
+                })();
+                self.m.set_lctx(saved);
+                r?
+            }
+            E::Let(x, t, v, b, nd) => {
+                let t = self.wf_loop(fn_name, fixed, f, t, memo)?;
+                let v = self.wf_loop(fn_name, fixed, f, v, memo)?;
+                let saved = self.m.lctx();
+                let r = (|| {
+                    let y = self.m.push_local(x, t, Some(v), BI::Default, nd);
+                    let b = self.m.st().instantiate1(b, y);
+                    let b = self.wf_loop(fn_name, fixed, f, b, memo)?;
+                    self.m.mk_lambda(&[y], b)
+                })();
+                self.m.set_lctx(saved);
+                r?
+            }
+            E::MData(kv, b) => {
+                let b = self.wf_loop(fn_name, fixed, f, b, memo)?;
+                self.m.st().mdata(kv, b)
+            }
+            E::Proj(s, i, b) => {
+                let b = self.wf_loop(fn_name, fixed, f, b, memo)?;
+                self.m.st().mk(E::Proj(s, i, b))
+            }
+            E::Const(c, _) if c == fn_name => self.wf_process_rec(fn_name, fixed, f, e, memo)?,
+            E::App(..) => {
+                let mut done = None;
+                if let Some(ma) = self.match_matcher_app(e, true)
+                    && let Some(mut ma) = self.matcher_app_add_arg(&ma, f)
+                {
+                    for k in 0..ma.alts.len() {
+                        let n = ma.alt_num_params[k];
+                        let saved = self.m.lctx();
+                        let r = (|| {
+                            let (xs, body) = self.lambda_bounded(ma.alts[k], n + 1);
+                            if xs.len() != n + 1 {
+                                return err("unexpected matcher application alternative");
+                            }
+                            let body = self.wf_loop(fn_name, fixed, xs[n], body, memo)?;
+                            self.m.mk_lambda(&xs, body)
+                        })();
+                        self.m.set_lctx(saved);
+                        ma.alts[k] = r?;
+                    }
+                    for k in 0..ma.discrs.len() {
+                        ma.discrs[k] = self.wf_loop(fn_name, fixed, f, ma.discrs[k], memo)?;
+                    }
+                    done = Some(self.matcher_app_to_expr(&ma));
+                }
+                match done {
+                    Some(r) => r,
+                    None => {
+                        let (h, args) = self.m.st_ref().app_args(e);
+                        if self.m.st_ref().const_name(h) == Some(fn_name) {
+                            self.wf_process_rec(fn_name, fixed, f, e, memo)?
+                        } else {
+                            let h = self.wf_loop(fn_name, fixed, f, h, memo)?;
+                            let mut out = Vec::new();
+                            for &a in args.iter() {
+                                out.push(self.wf_loop(fn_name, fixed, f, a, memo)?);
+                            }
+                            self.m.st().apps(h, &out)
+                        }
+                    }
+                }
+            }
+            _ => return err(format!("unexpected occurrence of recursive application {}", self.show(e))),
+        };
+        memo.insert((f, e), r);
+        Ok(r)
+    }
+
+    /// `processRec` of WF `replaceRecApps`.
+    fn wf_process_rec(&mut self, fn_name: Name, fixed: usize, f: Expr, e: Expr, memo: &mut rustc_hash::FxHashMap<(Expr, Expr), Expr>) -> R<Expr> {
+        let (_, args) = self.m.st_ref().app_args(e);
+        if args.len() < fixed + 1 {
+            let e2 = self.eta_expand(e)?;
+            return self.wf_loop(fn_name, fixed, f, e2, memo);
+        }
+        let a = self.wf_loop(fn_name, fixed, f, args[fixed], memo)?;
+        let r = self.m.st().app(f, a);
+        let rt = self.m.infer(r)?;
+        let rt = self.m.whnf(rt);
+        let E::Pi(_, _, decreasing, _) = self.m.st_ref().get(rt) else { return err("replaceRecApps: unexpected type of F") };
+        let h = self.m.new_mvar(decreasing, MKind::SyntheticOpaque);
+        let mut r = self.m.st().app(r, h);
+        for &a in &args[fixed + 1..] {
+            let a = self.wf_loop(fn_name, fixed, f, a, memo)?;
+            r = self.m.st().app(r, a);
+        }
+        Ok(r)
+    }
+
+    /// Lean's `etaExpand`.
+    fn eta_expand(&mut self, e: Expr) -> R<Expr> {
+        let t = self.m.infer(e)?;
+        let saved = self.m.lctx();
+        let r = (|| {
+            let (xs, _) = self.m.forall_telescope_reducing(t);
+            let b = self.m.st().apps(e, &xs);
+            self.m.mk_lambda(&xs, b)
+        })();
+        self.m.set_lctx(saved);
+        r
+    }
+
+    /// Lean's `solveDecreasingGoals`: the decreasing goals of `value`, grouped by the calling function, closed by
+    /// its `decreasing_by` tactic or `clean_wf; decreasing_tactic`.
+    fn solve_decreasing_goals(&mut self, fun_names: &[Name], ap: &ArgsPacker, decr: &[Option<Syntax>], value: Expr) -> R<Expr> {
+        let goals = self.mvars_no_delayed_pub(value);
+        let goals = self.assign_subsumed(goals);
+        let mut groups: Vec<Vec<u32>> = vec![Vec::new(); fun_names.len()];
+        for g in goals {
+            let t = self.m.mdecl(g).ty;
+            let t = self.m.instantiate_mvars(t);
+            let param = match self.m.st_ref().get(t) {
+                E::App(_, p) => p,
+                _ => return err("MVar does not look like a recursive call"),
+            };
+            let Some((fidx, _)) = self.args_unpack(ap, param) else { return err("Cannot unpack param") };
+            groups[fidx].push(g);
+        }
+        let clean = Syntax::node(self.m.n("tacticClean_wf"), vec![Syntax::atom("clean_wf")]);
+        let dec = Syntax::node(self.m.n("tacticDecreasing_tactic"), vec![Syntax::atom("decreasing_tactic")]);
+        for (gs, tac) in groups.into_iter().zip(decr) {
+            if gs.is_empty() {
+                continue;
+            }
+            match tac {
+                None => {
+                    for g in gs {
+                        self.run_tactics_on(vec![g], &[&clean, &dec])?;
+                    }
+                }
+                Some(t) => self.run_tactics_on(gs, &[&clean, t])?,
+            }
+        }
+        Ok(self.m.instantiate_mvars(value))
+    }
+
+    /// Lean's `assignSubsumed`: goals of equal type in a context extending another's are assigned to it.
+    fn assign_subsumed(&mut self, goals: Vec<u32>) -> Vec<u32> {
+        let mut keep = vec![true; goals.len()];
+        for i in 0..goals.len() {
+            for j in i + 1..goals.len() {
+                if !keep[i] || !keep[j] {
+                    continue;
+                }
+                let (a, b) = (goals[i], goals[j]);
+                let (ta, tb) = (self.m.mdecl(a).ty, self.m.mdecl(b).ty);
+                if ta != tb {
+                    continue;
+                }
+                let (ca, cb) = (self.m.mdecl(a).lctx, self.m.mdecl(b).lctx);
+                let (fa, fb) = (self.m.ctx_fvars(ca), self.m.ctx_fvars(cb));
+                if fb.starts_with(&fa) {
+                    let ea = self.m.st().mvar(a);
+                    self.m.assign(b, ea);
+                    keep[j] = false;
+                } else if fa.starts_with(&fb) {
+                    let eb = self.m.st().mvar(b);
+                    self.m.assign(a, eb);
+                    keep[i] = false;
+                }
+            }
+        }
+        goals.into_iter().zip(keep).filter(|(_, k)| *k).map(|(g, _)| g).collect()
+    }
+
+    /// Run the tactics `tacs` in sequence on `goals` (Lean's `Tactic.run` with `setGoals`); every goal must be
+    /// solved.
+    fn run_tactics_on(&mut self, goals: Vec<u32>, tacs: &[&Syntax]) -> R<()> {
+        let saved_lctx = self.m.lctx();
+        let saved_pending = std::mem::take(&mut self.pending);
+        let saved_run = std::mem::replace(&mut self.run_tactics, false);
+        let mut goals = goals;
+        let r = (|| {
+            for t in tacs {
+                self.eval_tactic(t, &mut goals)?;
+            }
+            self.synthesize(super::super::Postpone::No)
+        })();
+        self.run_tactics = saved_run;
+        let new = std::mem::replace(&mut self.pending, saved_pending);
+        self.pending.extend(new);
+        self.m.set_lctx(saved_lctx);
+        r?;
+        self.prune(&mut goals);
+        if let Some(&g) = goals.first() {
+            let ty = self.m.mdecl(g).ty;
+            let ty = self.m.instantiate_mvars(ty);
+            return err(format!("failed to prove termination: unsolved goal {}", self.show(ty)));
+        }
+        Ok(())
+    }
+
+    /// Lean's `wfRecursion` up to the definitions it adds: the unary function without recursion and the clique's
+    /// functions defined from it.
+    pub(super) fn wf_non_rec(&mut self, preds: &[PreDef], measures: Vec<TerminationMeasure>) -> R<WfNonRec> {
+        let names: Vec<Name> = preds.iter().map(|p| p.name).collect();
+        self.add_rec_funs_as_axioms(preds);
+        let perms = self.fixed_param_perms(preds)?;
+        let mut var_namess = Vec::new();
+        for (i, p) in preds.iter().enumerate() {
+            let ns = self.varying_var_names(&perms, i, p)?;
+            if ns.is_empty() {
+                return err(format!(
+                    "well-founded recursion cannot be used, `{}` does not take any (non-fixed) arguments",
+                    self.m.st_ref().names.display(p.name)
+                ));
+            }
+            var_namess.push(ns);
+        }
+        let ap = ArgsPacker { var_namess };
+        let nsv = preds[0].num_section_vars;
+        let preds2: Vec<PreDef> = preds.iter().map(|p| PreDef { value: self.unfold_if_arg_is_app_of(p.value, &names, nsv), ..p.clone() }).collect();
+        let unary = self.pack_mutual(&perms, &ap, &preds2)?;
+        let decr: Vec<Option<Syntax>> = preds.iter().map(|p| p.termination.decreasing_by.clone()).collect();
+        let saved = self.m.lctx();
+        let value = (|| {
+            let (fixed, t) = self.forall_bounded(unary.ty, perms.num_fixed);
+            let t = self.m.whnf_forall(t);
+            let E::Pi(_, _, arg_type, _) = self.m.st_ref().get(t) else { return err("wfRecursion: expected unary function type") };
+            let rel = self.elab_wf_rel(&names, &perms, &fixed, &ap, arg_type, &measures)?;
+            let aux0 = self.aux_decls.len();
+            let v = self.mk_fix(&unary, &fixed, &ap, rel, &names, &decr)?;
+            // Auxiliary theorems the tactics made are unfolded (`unfoldDeclsFrom`).
+            let made: Vec<(Name, Vec<Name>, Expr)> = self.aux_decls.drain(aux0..).map(|d| (d.name, d.lparams, d.value)).collect();
+            let mut v = v;
+            for (n, ps, val) in made.into_iter().rev() {
+                v = self.m.st().replace(v, &mut |st, e, _| match st.get(e) {
+                    E::Const(c, us) if c == n => {
+                        let us = st.lv.list_get(us).to_vec();
+                        Some(st.instantiate_lparams(val, &ps, &us))
+                    }
+                    _ => None,
+                });
+            }
+            Ok(v)
+        })();
+        self.m.set_lctx(saved);
+        let unary_non_rec = PreDef { value: value?, ..unary.clone() };
+        let preds_non_rec = self.preds_from_unary_non_rec(&perms, &ap, preds, &unary_non_rec)?;
+        Ok(WfNonRec { unary: unary_non_rec, preds: preds_non_rec })
+    }
+
+    /// Lean's `preDefsFromUnaryNonRec`.
+    fn preds_from_unary_non_rec(&mut self, perms: &FixedParamPerms, ap: &ArgsPacker, preds: &[PreDef], unary: &PreDef) -> R<Vec<PreDef>> {
+        let us: Vec<Level> = unary.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
+        let mut out = Vec::new();
+        for (fidx, p) in preds.iter().enumerate() {
+            let arity = perms.perms[fidx].len();
+            let saved = self.m.lctx();
+            let r = (|| {
+                let (params, _) = self.forall_bounded(p.ty, arity);
+                let xs = pick_fixed(&perms.perms[fidx], &params);
+                let ys = pick_varying(&perms.perms[fidx], &params);
+                let c = self.cnst(unary.name, &us);
+                let v = self.m.st().apps(c, &xs);
+                let v = self.args_curry_proj(ap, v, fidx)?;
+                let v = self.m.st().beta(v, &ys);
+                self.m.mk_lambda(&params, v)
+            })();
+            self.m.set_lctx(saved);
+            out.push(PreDef { value: r?, ..p.clone() });
+        }
+        Ok(out)
+    }
+}

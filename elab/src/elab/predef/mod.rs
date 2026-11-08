@@ -1,6 +1,6 @@
 //! Definitions from elaborated bodies to kernel constants (Lean's `Elab/PreDefinition`): `addPreDefinitions`
 //! splits a command's pre-definitions into cliques of mutual recursion and adds each clique as Lean does.
-use super::decl::{AuxDecl, DeclKind, Elaborated};
+use super::decl::{AuxDecl, AuxKind, DeclKind, Elaborated};
 use super::Elab;
 use crate::core::Core;
 use crate::env::Hints;
@@ -10,10 +10,15 @@ use crate::name::Name;
 use crate::syntax::Syntax;
 
 pub mod dev;
+mod args_packer;
 mod fixed_params;
 mod matcher_app;
+mod inhabitant;
 mod pprod;
+mod smart_unfolding;
 mod structural;
+pub(super) mod termination;
+mod wf;
 mod util;
 
 pub use matcher_app::MatcherApp;
@@ -106,17 +111,41 @@ impl<C: Core> Elab<C> {
             } else if clique.iter().any(|p| p.modifiers.unsafe_) {
                 return err("unsafe recursive definitions are not supported");
             } else if clique.iter().any(|p| p.modifiers.partial) {
-                return err("partial definitions are not supported");
-            } else if clique.iter().all(|p| p.termination.is_none()) {
-                // Lean tries structural recursion, then well-founded recursion.
-                let (non_rec, heights) = self.structural_non_rec(&clique)?;
-                for p in non_rec {
-                    if let Some(e) = self.add_non_rec(p, target, &heights)? {
-                        out = Some(e);
-                    }
+                if !clique.iter().all(|p| p.termination.is_none()) {
+                    return err("termination hints on a partial definition");
+                }
+                if let Some(e) = self.add_partial(&clique, target)? {
+                    out = Some(e);
                 }
             } else {
-                return err("termination hints are not supported");
+                let measures = self.elab_termination_by_hints(&clique)?;
+                let structural = clique.iter().any(|p| matches!(&p.termination.by, Some(b) if b.structural));
+                let wf = clique.iter().any(|p| matches!(&p.termination.by, Some(b) if !b.structural) || p.termination.decreasing_by.is_some());
+                if clique.iter().any(|p| p.termination.partial_fixpoint.is_some()) {
+                    return err("partial fixpoints are not supported");
+                }
+                let r = if wf && !structural {
+                    self.wf_recursion(&clique, measures, target)?
+                } else if structural {
+                    self.structural_recursion(&clique, &measures, target)?
+                } else {
+                    // Lean tries structural recursion, then well-founded recursion.
+                    let s = self.m.save();
+                    let lctx = self.m.lctx();
+                    let aux = self.aux_decls.len();
+                    match self.structural_recursion(&clique, &measures, target) {
+                        Ok(r) => r,
+                        Err(e1) => {
+                            self.m.restore(s);
+                            self.m.set_lctx(lctx);
+                            self.aux_decls.truncate(aux);
+                            self.wf_recursion(&clique, measures, target).map_err(|e2| crate::meta::Ex::Error(format!("fail to show termination: structural recursion: {e1:?}; well-founded recursion: {e2:?}")))?
+                        }
+                    }
+                };
+                if r.is_some() {
+                    out = r;
+                }
             }
         }
         match out {
@@ -125,26 +154,88 @@ impl<C: Core> Elab<C> {
         }
     }
 
+    /// Lean's `structuralRecursion` without termination hints; returns the target if the clique defines it.
+    fn structural_recursion(&mut self, clique: &[PreDef], measures: &[Option<termination::TerminationMeasure>], target: Name) -> R<Option<Elaborated>> {
+        let mut out = None;
+        let nr = self.structural_non_rec(clique, measures)?;
+        for p in nr.preds {
+            if let Some(e) = self.add_non_rec(p, target, &nr.heights)? {
+                out = Some(e);
+            }
+        }
+        for (p, &pos) in clique.iter().zip(&nr.rec_arg_pos) {
+            let p = p.clone();
+            if self.m.is_prop(p.ty) {
+                continue;
+            }
+            let su = self.smart_unfolding_pre_def(&p, pos)?;
+            self.add_non_rec(su, target, &nr.heights)?;
+        }
+        Ok(out)
+    }
+
+    /// Lean's `wfRecursion` without GuessLex (every function needs its `termination_by`), and without the unfold
+    /// lemmas it proves eagerly.
+    pub(super) fn wf_recursion(&mut self, clique: &[PreDef], measures: Vec<Option<termination::TerminationMeasure>>, target: Name) -> R<Option<Elaborated>> {
+        let Some(measures) = measures.into_iter().collect::<Option<Vec<_>>>() else {
+            return err("well-founded recursion without a `termination_by` for every function (GuessLex) is not supported");
+        };
+        let nr = self.wf_non_rec(clique, measures)?;
+        let mut out = None;
+        let single = nr.unary.name == clique[0].name;
+        if let Some(e) = self.add_non_rec(nr.unary, target, &[])? {
+            out = Some(e);
+        }
+        if !single {
+            for p in nr.preds {
+                if let Some(e) = self.add_non_rec(p, target, &[])? {
+                    out = Some(e);
+                }
+            }
+        }
+        Ok(out)
+    }
+
     /// Lean's `addNonRec` (no code generation): the target is returned, any other definition becomes an auxiliary
     /// declaration. `heights` overrides the definitional height of constants (`setDefHeightOverride`).
     fn add_non_rec(&mut self, p: PreDef, target: Name, heights: &[(Name, u32)]) -> R<Option<Elaborated>> {
-        let thm = match p.kind {
-            DeclKind::Theorem => true,
-            DeclKind::Instance => self.m.is_prop(p.ty),
-            DeclKind::Def | DeclKind::Abbrev => false,
+        let kind = match p.kind {
+            DeclKind::Theorem => AuxKind::Thm,
+            DeclKind::Opaque => AuxKind::Opaque,
+            DeclKind::Abbrev => AuxKind::Def(Hints::Abbrev),
+            DeclKind::Instance if self.m.is_prop(p.ty) => AuxKind::Thm,
+            DeclKind::Def | DeclKind::Instance => AuxKind::Def(Hints::Regular(self.max_height_with(p.value, heights) + 1)),
         };
         if p.name == target {
-            return Ok(Some(Elaborated { lparams: p.lparams, ty: p.ty, value: p.value, kind: p.kind }));
+            return Ok(Some(Elaborated { lparams: p.lparams, ty: p.ty, value: p.value, kind: p.kind, aux_before: self.aux_decls.len() }));
         }
-        let hints = if thm {
-            None
-        } else if p.kind == DeclKind::Abbrev {
-            Some(Hints::Abbrev)
-        } else {
-            Some(Hints::Regular(self.max_height_with(p.value, heights) + 1))
-        };
-        self.add_aux_decl(AuxDecl { name: p.name, lparams: p.lparams, ty: p.ty, value: p.value, hints }, None, None);
+        self.add_aux_decl(AuxDecl { name: p.name, lparams: p.lparams, ty: p.ty, value: p.value, kind }, None, None);
         Ok(None)
+    }
+
+    /// Lean's `addAndCompilePartial` without code generation: each function an opaque constant whose value is an
+    /// inhabitant of its type.
+    fn add_partial(&mut self, clique: &[PreDef], target: Name) -> R<Option<Elaborated>> {
+        let mut out = None;
+        for p in clique {
+            let t = self.whnf_d(p.ty);
+            if p.modifiers.partial && !matches!(self.m.st_ref().get(t), crate::expr::E::Pi(..)) {
+                return err(format!("invalid use of `partial`, `{}` is not a function", self.m.st_ref().names.display(p.name)));
+            }
+        }
+        for p in clique {
+            let saved = self.m.lctx();
+            let value = (|| {
+                let (xs, ty) = self.m.forall_telescope(p.ty);
+                self.mk_inhabitant_for(&xs, ty)
+            })();
+            self.m.set_lctx(saved);
+            let q = PreDef { kind: DeclKind::Opaque, value: value?, ..p.clone() };
+            if let Some(e) = self.add_non_rec(q, target, &[])? {
+                out = Some(e);
+            }
+        }
+        Ok(out)
     }
 
     /// Lean's `betaReduceLetRecApps`: `(fun ..) d` where every argument is an application of a definition of the

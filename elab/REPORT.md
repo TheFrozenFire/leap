@@ -46,6 +46,10 @@ The term elaborator ports postponement (postponed terms and delayed coercions ar
 
 Declarations follow Lean's command elaborator: scope commands of the preamble (`variable`, `open`, `namespace`, local attributes), section variables included as Lean includes them, universe names in declaration order with `Type*`/`Category*` names inserted where Lean inserts them, and `levelMVarToParam` on the result.
 
+### Definitions
+
+A command's definitions reach the kernel as Lean's `addPreDefinitions` adds them: split into cliques of mutual recursion, a non-recursive clique as it is, a `partial` one as opaque constants whose values are inhabitants of their types, and a recursive one by structural recursion, with Lean's choice of fixed parameters and recursion argument, the `.brecOn` motives and functionals (as `f._f` helpers), recursive calls turned into projections out of `.below` through matchers, nested proofs abstracted into `f._proof_i`, and `f._sunfold` for smart unfolding. Every constant a declaration makes besides itself is an auxiliary declaration that the gate checks against stock's constant of the same name.
+
 ### Performance
 
 Elaboration does what Lean does, so instructions are saved by doing each step with less work and by not repeating work, never by skipping steps that could change a decision:

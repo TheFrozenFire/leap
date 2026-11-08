@@ -4,21 +4,25 @@
 //! declaration from the elaborator's fragments: a header line
 //! `{"leapGate":{"index":I,"target":NAME,"aux":[NAME...],"error":null|STRING}}` and parts, each
 //! introduced by `{"leapPart":KIND}` and holding export records. `aux` lists the constants the command
-//! that declared the target added besides it. Each auxiliary declaration the elaborator made comes
-//! first, in order, as three parts (the last for definitions only), with `"stock":NAME` naming the
-//! stock constant it stands for:
+//! that declared the target added besides it. Each auxiliary declaration the elaborator made comes as
+//! three parts (the last for definitions only), with `"stock":NAME` naming the stock constant it
+//! stands for:
 //!
 //! - `aux`: the auxiliary declaration, under a name of its own that the later parts mention;
 //! - `auxty`: the check that its type is definitionally equal to the stock constant's;
 //! - `auxval`: the check that its value is definitionally equal to the stock constant's.
 //!
-//! Then the target's:
+//! The target's parts come where the command added the target among its auxiliary declarations, and
+//! the later parts mention it as `leap.gate.I`:
 //!
 //! - `decl`: the elaborated declaration `leap.gate.I`;
 //! - `ty`: `leap.gate.I.ty : T := @X.{us}`, which checks that the elaborated type `T` is
 //!   definitionally equal to the type of the stock declaration `X`;
-//! - `val` (not for theorems): `leap.gate.I.val : ∀ P : T → Prop, P X → P v := fun _ h => h`,
-//!   which checks that the elaborated value `v` is definitionally equal to `X`'s value.
+//! - `val` (not for theorems and opaque constants): `leap.gate.I.val : ∀ P : T → Prop, P X → P v :=
+//!   fun _ h => h`, which checks that the elaborated value `v` is definitionally equal to `X`'s value.
+//!
+//! An opaque constant (a `partial def`) is checked like a theorem: its value can influence nothing
+//! definitionally, and the kernel keeps no value of the stock one to compare with.
 //!
 //! A declaration passes when the kernel accepts all parts, the universe parameters of
 //! `leap.gate.I` and of each auxiliary declaration are those of the stock constant, each auxiliary
@@ -160,7 +164,7 @@ impl Scan {
                 self.names.insert(i.as_u64().unwrap(), n);
             } else if let Some(c) = v.get("const") {
                 consts.push(self.names[&c["name"].as_u64().unwrap()].clone());
-            } else if let Some(d) = v.get("def").or(v.get("thm")) {
+            } else if let Some(d) = v.get("def").or(v.get("thm")).or(v.get("opaque")) {
                 params = Some(
                     d["levelParams"].as_array().unwrap().iter().map(|p| self.names[&p.as_u64().unwrap()].clone()).collect(),
                 );
