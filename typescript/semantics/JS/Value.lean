@@ -554,13 +554,23 @@ structure Timer where
   callback : Value
   args : List Value
 
-/-- The state of the host (`JS.Host`): the output trace of `console.log`, the pending timers,
-the current time in milliseconds and the identity of the next timer. -/
+/-- A host-provided `Math.random` result in the half-open interval `[0, 1)`. -/
+structure RandomSample where
+  value : Number
+  nonnegative : Number.lessThan value Number.posZero = some false
+  belowOne : Number.lessThan value (Number.ofNat 1) = some true
+
+/-- An infinite stream of host-provided random samples. Verification quantifies over the stream. -/
+abbrev RandomOracle := Nat → RandomSample
+
+/-- The state of the host (`JS.Host`): console output, pending timers, the clock, timer identities and the random oracle's consumption cursor. -/
 structure HostState where
   output : Array JSString := #[]
   timers : List Timer := []
   now : Nat := 0
   nextTimer : Nat := 1
+  randomOracle : RandomOracle := fun _ => ⟨Number.posZero, by decide +kernel, by decide +kernel⟩
+  randomCursor : Nat := 0
 
 /-- The [[Status]] of a Cyclic Module Record (§16.2.1.6, Table 47). The loading phase is the
 frontend's, so records start `unlinked`. -/

@@ -14,9 +14,9 @@ theorem mean.ensures_1 := by
   intro r hr
   unfold mean at hr; simp only [ts_model, mean.body] at *
   ts_exec [sum_spec]
-  · exact .inl ‹_›
+  · exact .inl h_sum_1_case
   · by_cases h : nums.size = 0
-    · exact .inr (by rw [h]; exact JS.Number.isNaN_div_zero ‹_›)
+    · exact .inr (by rw [h]; exact JS.Number.isNaN_div_zero h_sum_1_case)
     · exact .inl h
 
 open JS JS.Logic JS.Shallow in

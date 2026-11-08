@@ -13,6 +13,20 @@ impl<C: Core> Elab<C> {
         self.lambda_bounded(e, usize::MAX)
     }
 
+    /// `lambdaTelescope (cleanupAnnotations := true)`: binder types without annotations.
+    pub(super) fn lambda_telescope_clean(&mut self, e: Expr) -> (Vec<Expr>, Expr) {
+        let mut xs: Vec<Expr> = Vec::new();
+        let mut body = e;
+        while let E::Lam(x, bi, d, b) = self.m.st_ref().get(body) {
+            let d = self.m.st().instantiate_rev(d, &xs);
+            let d = self.cleanup_annotations(d);
+            xs.push(self.m.push_local(x, d, None, bi, false));
+            body = b;
+        }
+        let body = self.m.st().instantiate_rev(body, &xs);
+        (xs, body)
+    }
+
     /// Lean's `lambdaBoundedTelescope`: at most `n` leading lambdas.
     pub(super) fn lambda_bounded(&mut self, e: Expr, n: usize) -> (Vec<Expr>, Expr) {
         let mut xs: Vec<Expr> = Vec::new();

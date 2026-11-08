@@ -98,20 +98,16 @@ theorem bounds_iff {result left right : Array JS.Number} {i j : Nat} :
     · exact List.mem_drop_iff_getElem.mpr ⟨b - i, by simp; omega, by simp [Nat.add_sub_cancel' hb.1]⟩
     · exact List.mem_drop_iff_getElem.mpr ⟨b - j, by simp; omega, by simp [Nat.add_sub_cancel' hb.1]⟩
 
-/-- `bounds_iff` for the contract's form of the bound: integer counters `i` and `j`, and reads `xs[k]!`. -/
-theorem bounds_bang_iff {result left right : Array JS.Number} {i j : Int} (hi : 0 ≤ i) (hj : 0 ≤ j) :
-    (∀ a : Nat, a < result.size → (∀ b : Nat, i ≤ (b : Int) → b < left.size → JS.Number.lessThan left[b]! result[a]! = some false) ∧
-      ∀ b : Nat, j ≤ (b : Int) → b < right.size → JS.Number.lessThan right[b]! result[a]! = some false) ↔
+/-- Suffix bounds with integer loop counters and in-bounds quantified reads. -/
+theorem bounds_contract_iff {result left right : Array JS.Number} {i j : Int} (hi : 0 ≤ i) (hj : 0 ≤ j) :
+    (∀ a (ha : a < result.size), (∀ (b : Nat) (hb : i ≤ (b : Int) ∧ b < left.size), JS.Number.lessThan left[b] result[a] = some false) ∧
+      ∀ (b : Nat) (hb : j ≤ (b : Int) ∧ b < right.size), JS.Number.lessThan right[b] result[a] = some false) ↔
     ∀ x ∈ result.toList, ∀ y ∈ left.toList.drop i.toNat ++ right.toList.drop j.toNat, le x y := by
   rw [← bounds_iff]
   constructor
   · intro h a ha
-    refine ⟨fun b hb => ?_, fun b hb => ?_⟩
-    · simpa [getElem!_pos result a ha, getElem!_pos left b hb.2] using (h a ha).1 b (by omega) hb.2
-    · simpa [getElem!_pos result a ha, getElem!_pos right b hb.2] using (h a ha).2 b (by omega) hb.2
+    exact ⟨fun b hb => (h a ha).1 b ⟨by omega, hb.2⟩, fun b hb => (h a ha).2 b ⟨by omega, hb.2⟩⟩
   · intro h a ha
-    refine ⟨fun b hb hb' => ?_, fun b hb hb' => ?_⟩
-    · simpa [getElem!_pos result a ha, getElem!_pos left b hb'] using (h a ha).1 b ⟨by omega, hb'⟩
-    · simpa [getElem!_pos result a ha, getElem!_pos right b hb'] using (h a ha).2 b ⟨by omega, hb'⟩
+    exact ⟨fun b hb => (h a ha).1 b ⟨by omega, hb.2⟩, fun b hb => (h a ha).2 b ⟨by omega, hb.2⟩⟩
 
 end JS.Verify.Lib

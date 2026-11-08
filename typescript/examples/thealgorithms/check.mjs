@@ -69,7 +69,7 @@ ts_refute «MinHeap.sinkDown».ensures_1 := by
   intro h
   have := h ⟨#[JS.Number.ofNat 1, JS.Number.posZero]⟩ (by decide) (fun i ⟨h1, _⟩ => by simp at h1; omega)
     (fun i ⟨h1, _⟩ => by simp at h1; omega)
-    (fun i hi => by simp at hi; rcases (by omega : i = 0 ∨ i = 1) with rfl | rfl <;> decide +kernel)
+    (fun i hi => by simp at hi; rcases (by omega : i = 0 ∨ i = 1) with rfl | rfl <;> simp)
     _ sinkDown_one_zero 0 (by decide)
   revert this; decide +kernel
 theorem extracts :

@@ -150,8 +150,8 @@ The following names are in `JS.Verify.Lib`. Length, lookup, membership and count
 | `noNaN_extract`, `noNaN_swap` | Slices and in-bounds swaps preserve the no-NaN property. |
 | `noNaN_set` | An in-bounds write of a non-NaN value preserves the no-NaN property. |
 | `isSorted_some_iff` | The `Option`-valued models of recursive `isSorted`/`isSortedFrom` contract functions decide canonical sortedness. |
-| `sorted_bang_iff` | The contracts' quantified sortedness over `xs[i]!`, with curried ranges, is sortedness. |
-| `noNaN_bang_iff` | The contracts' `forall(i, i < xs.length, !Number.isNaN(xs[i]))` over `xs[i]!` is `NoNaN`. |
+| `sorted_contract_iff` | The contracts' quantified sortedness with in-bounds reads and explicit range witnesses, is sortedness. |
+| `noNaN_contract_iff` | The contracts' `forall(i, i < xs.length, !Number.isNaN(xs[i]))` with in-bounds reads is `NoNaN`. |
 
 ## Sorting invariants and termination
 
@@ -173,7 +173,8 @@ The following names are in `JS.Verify.Lib`. Length, lookup, membership and count
 | `inversionCount` | The array measure is the inversion count of its list. |
 | `inversionCount_swap_adjacent` | An adjacent inverted array swap removes exactly one inversion. |
 | `inversionCount_swap_adjacent_lt` | The adjacent inverted swap strictly decreases the array measure. |
-| `bounds_bang_iff` | The contracts' merge bound, with integer counters and reads `xs[k]!`, equals the membership-based suffix bound. |
+| `bounds_contract_iff` | The contracts' merge bound, with integer counters and in-bounds quantified reads, equals the membership-based suffix bound. |
+| `sorted_suffix_contract_iff`, `sorted_prefix_contract_iff` | Quantified settled regions covering the whole array imply canonical sortedness. |
 
 ## Compositional model evaluation
 
@@ -189,6 +190,7 @@ The following names are in `JS.Verify.Lib`. Length, lookup, membership and count
 | `seq_ok`, `seq_ret`, `step_ok`, `lift_ok`, `ite_ok` | Evaluate sequence, return propagation, state updates, lifted expressions and conditionals from their premises. |
 | `while_rule`, `for_rule` | A pure test, preserved invariant and decreasing measure establish normal loop completion and its exit predicate. |
 | `forLoop_rule` | The loop rule for a state-monadic test that preserves the tested state. |
+| `JS.Shallow.SM.LoopExit.normal` | A generated loop exit with no breaking or returning body yields a final state, its invariant and a false test. |
 | `bind_some'`, `map_some'` | Rewrite successful Option operations without unfolding the applied computation during simplification. |
 | `idx_of`, `idx_of_lt`, `idx_of_ge` | Nonnegative lookups are list optional lookups; in-bounds lookups succeed; lookups past the end return none. |
 | `read_of`, `read_of_bound` | Reads at modeled array keys return optional array contents. |
@@ -209,6 +211,10 @@ The following names are in `JS.Verify.Lib`. Length, lookup, membership and count
 The default simp set handles NaN, signed zeros, reflexive equality, Boolean comparison bridges, array shape facts and structural sortedness rules. `grind` receives comparison implications, transitivity, no-NaN propagation, permutation lengths, sorted slices, and the inversion decrease. Expanding the index characterization of sortedness and restricting permutations to arbitrary slices remain explicit rewrites, so automation does not enumerate unrelated indices or assume slice permutations without outside agreement.
 
 Check the import and automation regression cases with `LEAN_NUM_THREADS=1 lake env lean -M15000 -j1 test/verify/Lib.lean` from `typescript/semantics`.
+
+## Specification bridges
+
+A kernel-checked theorem connecting a contract predicate to a library predicate can be registered with `ts_spec_bridge theorem_name`. For example, `isSorted_some_iff` proves the bridge `isSorted xs = some true ↔ Sorted xs` from the specification function's equations; `ts_spec_bridge isSorted_sorted` registers that instance. Registration adds it to the `ts_predicate` simplification set and retries waiting contract obligations. Both `ts_exec` and `ts_auto` use the registered rules. Bridge theorems may also target `NoNaN` or domain predicates such as heap order.
 
 ## Knapsack
 
