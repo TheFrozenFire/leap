@@ -4,7 +4,7 @@ import JS.Shallow.Expr
 # `Math` and integer conversions
 
 `MathRealm s mo`: the object `mo` has the built-ins `Math.floor`, `Math.round`, `Math.sqrt` and
-`Math.max` as its methods; the initial realm's global `Math` is such an object
+`Math.max` and `Math.min` as its methods; the initial realm's global `Math` is such an object
 (`mathRealm_initialState`). `MathEnv`: from the closure's environment, `Math` names it. The
 expression lemmas for calls of these methods, and `pure_ofNum`, the checked conversion of a
 Number to an integer (`toIntP`), which is stuck unless the Number is a safe integer.
@@ -16,7 +16,7 @@ open JS.Logic
 open JSString (ofString)
 
 /-- The certified `Math` methods. -/
-def mathNames : List String := ["floor", "round", "sqrt", "max"]
+def mathNames : List String := ["floor", "round", "sqrt", "max", "min"]
 
 /-- The object `mo` has the certified `Math` methods. -/
 def MathRealm (s : State) (mo : Loc) : Prop :=
@@ -174,6 +174,32 @@ theorem mathP_floor (x : Number) : mathP "floor" [.number x] = some (.number x.f
 theorem mathP_round (x : Number) : mathP "round" [.number x] = some (.number x.round) := rfl
 theorem mathP_sqrt (x : Number) : mathP "sqrt" [.number x] = some (.number (Number.sqrt x)) := rfl
 theorem mathP_max (x y : Number) : mathP "max" [.number x, .number y] = some (.number (maxP x y)) := rfl
+theorem mathP_min (x y : Number) : mathP "min" [.number x, .number y] = some (.number (minP x y)) := rfl
+
+theorem lessThan_negInf_ofInt (a : Int) (ha : a.natAbs ≤ 2^53) : Number.lessThan .negInf (.ofInt a) = some true := by
+  have hne : Number.negInf.bits ≠ (Number.ofInt a).bits := by
+    intro h
+    have := congrArg Number.toRat? ((Number.bits_eq_iff _ _).mp h)
+    rw [Number.toRat?_negInf, Number.toRat?_ofInt a ha] at this
+    cases this
+  simp [Number.lessThan, Number.toRat?_ofInt a ha, hne]
+
+/-- `Math.max` of safe integers is their maximum. -/
+theorem maxP_ofInt (a b : Int) (ha : a.natAbs ≤ 2^53) (hb : b.natAbs ≤ 2^53) :
+    maxP (.ofInt a) (.ofInt b) = .ofInt (max a b) := by
+  unfold maxP
+  simp only [Number.isNaN_ofInt, Bool.false_eq_true, ↓reduceIte, lessThan_negInf_ofInt a ha, beq_self_eq_true,
+    Number.lessThan_ofInt a b ha hb]
+  by_cases h : a < b
+  · simp [h, Int.max_eq_right (Int.le_of_lt h)]
+  · rw [Int.max_eq_left (by omega)]
+    simp only [h, decide_false, beq_iff_eq, Number.isZero_ofInt a ha, Number.isZero_ofInt b hb]
+    by_cases hz : b = 0 ∧ a = 0
+    · rw [hz.1, hz.2]; simp
+    · have : ¬ (decide (b = 0) && decide (a = 0) && !(Number.ofInt b).isNegative) = true := by
+        simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true']
+        exact fun h' => hz h'.1
+      simp only [this, Option.some.injEq, Bool.false_eq_true, ↓reduceIte]
 
 /-! ## Numbers as integers -/
 
