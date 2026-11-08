@@ -15,7 +15,7 @@ theorem projection_type_loop0_loop0_body (W : World) (names : verified_arena.Are
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
     (huses : PiUsesBinderBT W names) (hunused : UnusedValueBT W names) :
     Contract.projection_type_loop0_loop0 W names (Proof.Core.body fs) := by
-  intro iter self s st n i check st1 sn ls sp params indices ctors i1 v i2 params1 indices1 b v1 b1 b2 prop ty type_args s1 s2 e s3 s4 e1 s5 s6 e2 s7 s8 e3 s9 s10 e4 out h G Δ S key o tc hi hS hscS hos hk hu ht hend hle
+  intro iter self s st n i check st1 sn ls sp params indices ctors i1 v i2 params1 indices1 b v1 b1 b2 prop ty type_args s1 s2 e s3 s4 e1 s5 s6 e2 s7 s8 e3 s9 s10 e4 out h G Δ S key o tc hi hS hscS hos hk hu ht hend hle hnm
   dsimp only [Proof.Core.projection_type_loop0_loop0, Proof.Core.body] at h
   obtain ⟨⟨next, iter1⟩, hn, h⟩ := bind_eq_ok h
   have hnext := core.iter.range.IteratorRange.next_UScalar_spec
@@ -72,7 +72,7 @@ theorem projection_type_loop0_loop0_body (W : World) (names : verified_arena.Are
       change projectionSelectBT fs en1 p s n iter.start prop uses iter1 = ok select at hselect
       have hos1 : (G1.handles.val s).Refines o := by rw [hg1.valBT hS]; exact hos
       have hpick := projectionSelect_specBT ih hunused hselect hi1 hP hscP hop hcap hscTerms
-        (hS.mono hs1) hscS hos1 (hf1.depth ▸ hk) (LocalOrigin.allows_frameBT hu hf1)
+        (hS.mono hs1) hscS hos1 (hf1.depth ▸ hk) (LocalOrigin.allows_frameBT hu hf1) (hnm.imp fun _ h => hs1.cname h)
       cases select with
       | inr errOut =>
         obtain ⟨res', hr', hr⟩ := bind_eq_ok hr
@@ -110,7 +110,7 @@ theorem projection_type_loop0_loop0_body (W : World) (names : verified_arena.Are
           obtain ⟨G4, Δ4, hg4, hf4, hi4, hs4, hq4⟩ := ih.projection_type_loop0_loop0 iter1 en3 s st n i check st1 sn ls sp params indices ctors i1 v i2 params1 indices1 b v1 b1 b2 prop ty' type_args s1 s2 e s3 s4 e1 s5 s6 e2 s7 s8 e3 s9 s10 e4 out h G3 Δ3 S key o tc'
             hi3 (hS.mono hs03) hscS (by rw [hg03.valBT hS]; exact hos)
             (hf03.depth ▸ hk) (LocalOrigin.allows_frameBT hu hf03) ht'
-            (hend1.trans hend) (by omega)
+            (hend1.trans hend) (by omega) (hnm.imp fun _ h => hs03.cname h)
           have hg04 := hg03.trans hg4 hs03
           have hf04 := hf03.trans hf4
           have hs04 := hs03.trans hs4

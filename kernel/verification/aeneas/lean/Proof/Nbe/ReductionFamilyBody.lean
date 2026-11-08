@@ -82,9 +82,9 @@ theorem same_family_instance_body (W : World) (names : verified_arena.Arena env.
       obtain ⟨_, ees, heqe, hhe, hspe⟩ := reads_neutral hse hrE
       obtain rfl := heqe
       cases hha with
-      | const hla =>
+      | const hnm hla =>
         cases hhe with
-        | const hle =>
+        | const hnm hle =>
           split at h
           · cases Result.ok_injective h
             exact ⟨G2, Δ2, hg12, hfg12, hinv2, hx12, fun v hv ht => by cases hv; cases ht⟩

@@ -125,7 +125,7 @@ impl Core for Hybrid {
         self.n.reset()
     }
     fn set_hidden(&mut self, hidden: &[Name]) {
-        self.n.m.hidden = hidden.to_vec();
+        self.n.m.set_hidden_names(hidden);
     }
     fn add_aux(&mut self, c: Const) {
         self.n.m.aux.push(c);
