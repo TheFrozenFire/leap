@@ -1044,6 +1044,9 @@ import Proof.Nbe.UnderTelescope
 import Proof.Nbe.UnderTypeLevel
 import Proof.Nbe.UnfoldFootprint
 import Proof.Nbe.Unit
+import Proof.Nbe.UniverseNativeBT
+import Proof.Nbe.UniverseScopeBT
+import Proof.Nbe.UniverseSyntaxBT
 import Proof.Nbe.UnorderedCacheReplayBC
 import Proof.Nbe.UnorderedConversionSound
 import Proof.Nbe.Use
