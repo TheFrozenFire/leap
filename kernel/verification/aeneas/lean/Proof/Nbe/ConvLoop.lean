@@ -9,7 +9,7 @@ set_option maxHeartbeats 3000000
 
 abbrev ConvTrace := smallvec.SmallVec (Std.Array U64 4#usize) U64
 abbrev ConvLoopResult := (nbe.Engine × nbe.V × nbe.V × ConvTrace × Bool) ⊕
-  (core.result.Result Bool error_ast.Error × nbe.Engine)
+  (core.result.Result Bool nbe.Failure × nbe.Engine)
 
 /-- A traversal result certifies the current pair and all visited cache keys. -/
 def ConvLoopPost (W : World) (o : LocalOrigin) (a b : CVal) (out : ConvLoopResult)
@@ -65,12 +65,12 @@ noncomputable def convVisit (fs : Proof.Core.Functions) (self : nbe.Engine) (x y
     (visited : ConvTrace) (eager : Usize) (e : env.Environment) : Result ConvLoopResult := do
   let b := false
   let s : nbe.Engine ⊕ ((nbe.Engine × nbe.V × nbe.V × nbe.V × nbe.V × ConvTrace × Usize × env.Environment) ⊕
-      ((nbe.Engine × nbe.V × nbe.V × ConvTrace × Bool) ⊕ (core.result.Result Bool error_ast.Error × nbe.Engine))) ←
+      ((nbe.Engine × nbe.V × nbe.V × ConvTrace × Bool) ⊕ (core.result.Result Bool nbe.Failure × nbe.Engine))) ←
     if b
     then ok (Sum.inl self)
     else
       do
-      let r : core.result.Result Bool error_ast.Error := .Ok false
+      let r : core.result.Result Bool nbe.Failure := .Ok false
       let self1 := self
       match r with
       | core.result.Result.Ok val =>
@@ -96,7 +96,7 @@ noncomputable def convVisit (fs : Proof.Core.Functions) (self : nbe.Engine) (x y
             let b2 := core.option.Option.is_some o1
             let s4 : (nbe.Engine × ConvTrace × Bool) ⊕
                 ((nbe.Engine × nbe.V × nbe.V × nbe.V × nbe.V × ConvTrace × Usize × env.Environment) ⊕
-                  (core.result.Result Bool error_ast.Error × nbe.Engine)) ←
+                  (core.result.Result Bool nbe.Failure × nbe.Engine)) ←
               if b2
               then
                 ok (Sum.inl
@@ -128,14 +128,14 @@ noncomputable def convVisit (fs : Proof.Core.Functions) (self : nbe.Engine) (x y
                     nbe.Engine.guarded
                       ({
                         call_once :=
-                          Proof.Core.conv.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepError.call_once fs
+                          Proof.Core.conv.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFailure.call_once fs
                         } :
                         core.ops.function.FnOnce
                         nbe.Engine.conv.closure
                         nbe.Engine
                         ((core.result.Result
                         nbe.Step
-                        error_ast.Error)
+                        nbe.Failure)
                         ×
                         nbe.Engine))
                       {

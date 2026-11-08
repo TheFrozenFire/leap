@@ -57,7 +57,7 @@ theorem Inv.probeControls {W G Δ names} {self : nbe.Engine}
   ⟨⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context,
       h.frame.locals, h.frame.rigidFree, h.frame.created, h.frame.termLocals, h.frame.recorded⟩, h.current, h.scope,
     ⟨h.world.nameKeys, h.world.terms, h.world.levels, h.world.decls,
-      h.world.installer, h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors⟩,
+      h.world.installer, h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment⟩,
     h.store, h.cache, h.handles, h.termScopes, h.prefixes, h.termStore⟩
 
 /-- Type conversion preserves the invariant while saving and restoring the

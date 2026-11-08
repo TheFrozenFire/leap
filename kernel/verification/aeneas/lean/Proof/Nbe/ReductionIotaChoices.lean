@@ -10,7 +10,7 @@ set_option maxHeartbeats 2000000
 
 /-- An early reduction exit preserves the engine and produces no reduct. -/
 def NoReductPost (W : World) (names : verified_arena.Arena env.NameKey) (G : Ghost) (Δ : Ctx) (self : nbe.Engine)
-    (out : core.result.Result (Option nbe.V) error_ast.Error × nbe.Engine) : Prop :=
+    (out : core.result.Result (Option nbe.V) nbe.Failure × nbe.Engine) : Prop :=
   EnginePost W names G Δ self out (fun _ _ _ opt => ∀ v, opt = some v → False)
 
 /-- A continuation retains the effects established by its preceding calls. -/
@@ -39,7 +39,7 @@ theorem AtOrigin.afterBR {W G G' o Δ Δ' f} (h : AtOrigin G o Δ (fun d => Deri
 def IotaChoicePost (W : World) (names : verified_arena.Arena env.NameKey) (G : Ghost) (Δ : Ctx) (self : nbe.Engine)
     (Q : Ctx → Ghost → Rd → nbe.V → Prop)
     (choice : Sum (nbe.Engine × nbe.V)
-      (core.result.Result (Option nbe.V) error_ast.Error × nbe.Engine)) : Prop :=
+      (core.result.Result (Option nbe.V) nbe.Failure × nbe.Engine)) : Prop :=
   match choice with
   | .inl (en, v) => EnginePost W names G Δ self (.Ok v, en) Q
   | .inr out => NoReductPost W names G Δ self out
@@ -48,7 +48,7 @@ def IotaChoicePost (W : World) (names : verified_arena.Arena env.NameKey) (G : G
 noncomputable def iotaKChoice (fs : Proof.Core.Functions) (self : nbe.Engine)
     (induct : U32) (params : Usize) (k : Bool) (major : nbe.V) :
     Result (Sum (nbe.Engine × nbe.V)
-      (core.result.Result (Option nbe.V) error_ast.Error × nbe.Engine)) := do
+      (core.result.Result (Option nbe.V) nbe.Failure × nbe.Engine)) := do
   if k then
     let (r, en) ← Proof.Core.k_constructor fs self induct params major
     match r with
@@ -123,7 +123,7 @@ theorem is_constructor_spec {names self v a b}
 noncomputable def iotaEtaChoice (fs : Proof.Core.Functions) (self : nbe.Engine)
     (induct : U32) (major : nbe.V) (b : Bool) :
     Result (Sum (nbe.Engine × nbe.V)
-      (core.result.Result (Option nbe.V) error_ast.Error × nbe.Engine)) := do
+      (core.result.Result (Option nbe.V) nbe.Failure × nbe.Engine)) := do
   if b then ok (.inl (self, major))
   else
     let (r, en) ← Proof.Core.structure_eta fs self induct major
@@ -170,7 +170,7 @@ def NeedsBR.NatConstructorSpec (W : World) (names : verified_arena.Arena env.Nam
 noncomputable def iotaLitChoice (fs : Proof.Core.Functions) (self : nbe.Engine)
     (major : nbe.V) (val : nbe.Val) :
     Result (Sum (nbe.Engine × nbe.V)
-      (core.result.Result (Option nbe.V) error_ast.Error × nbe.Engine)) := do
+      (core.result.Result (Option nbe.V) nbe.Failure × nbe.Engine)) := do
   match val with
   | .Nat _ =>
     let (r, en) ← nbe.Engine.nat_constructor self major

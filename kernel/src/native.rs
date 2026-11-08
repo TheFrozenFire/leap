@@ -419,11 +419,13 @@ mod tests {
         for source in REFERENCES {
             let mut reference = Reference::load(source);
             let mut actual = reference.input.env.snapshot_for_checking();
-            actual.decls = reference
-                .declarations
-                .iter()
-                .map(|(&name, decl)| (name, std::sync::Arc::new(decl.clone())))
-                .collect();
+            actual.decls = std::sync::Arc::new(
+                reference
+                    .declarations
+                    .iter()
+                    .map(|(&name, decl)| (name, std::sync::Arc::new(decl.clone())))
+                    .collect(),
+            );
             let shift_left = actual.name_map["Nat.shiftLeft"];
             let mut todo = vec![shift_left];
             let mut members = FxHashSet::default();
@@ -447,7 +449,7 @@ mod tests {
                 todo.extend(matcher.dependencies);
                 todo.extend(&reference.group[&n]);
             }
-            actual.decls.retain(|n, _| members.contains(n));
+            std::sync::Arc::make_mut(&mut actual.decls).retain(|n, _| members.contains(n));
             for name in [
                 "Nat.ble",
                 "Nat.sub",

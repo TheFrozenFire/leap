@@ -215,6 +215,19 @@ theorem probe_has {t t' : table.Table T} {key p} (h : table.Table.probe C D t ke
 
 /-! ## Environment extension -/
 
+/-- A successful declaration reader is the environment's declaration lookup. -/
+theorem view_decl_get {view : nbe.View} {n : Std.U32} {d : env.Decl}
+    (h : nbe.View.decl view n = ok (.Ok d)) : env.Environment.get view.env n = ok (.Ok d) := by
+  unfold nbe.View.decl at h
+  obtain ⟨r, hr, h⟩ := bind_eq_ok h
+  cases r with
+  | Ok v =>
+    cases Result.ok_injective h
+    exact hr
+  | Err e =>
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+
 /-- A store id is the length it was issued at. -/
 theorem id_val {n : Std.Usize} {i : Std.U32} (h : nbe.id n = ok i) : i.val = n.val := by
   unfold nbe.id at h

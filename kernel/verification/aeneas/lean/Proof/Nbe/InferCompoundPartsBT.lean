@@ -10,7 +10,7 @@ set_option maxHeartbeats 2000000
 /-- The generated inference branch for a app node. -/
 noncomputable def inferAppBT (fs : Proof.Core.Functions) (self : nbe.Engine)
     (check1 : Bool) (env1 : nbe.EnvId) (e : Std.U32) (view : nbe.View) :
-    Result (core.result.Result nbe.V error_ast.Error × nbe.Engine) := do
+    Result (core.result.Result nbe.V nbe.Failure × nbe.Engine) := do
   let buf := Array.repeat 16#usize 0#u32
   let ((head, args), _) ←
     nbe.View.peel_apps view e buf (alloc.vec.Vec.new Std.U32)
@@ -23,8 +23,8 @@ noncomputable def inferAppBT (fs : Proof.Core.Functions) (self : nbe.Engine)
         (core.iter.traits.iterator.IteratorSliceIter Std.U32)
         (core.slice.iter.Iter.Insts.CoreIterTraitsDouble_endedDoubleEndedIteratorSharedT
         Std.U32) i
-    let s : _root_.Sum ((core.result.Result nbe.V error_ast.Error) ×
-      nbe.Engine) ((core.result.Result nbe.V error_ast.Error) × nbe.Engine) ←
+    let s : _root_.Sum ((core.result.Result nbe.V nbe.Failure) ×
+      nbe.Engine) ((core.result.Result nbe.V nbe.Failure) × nbe.Engine) ←
       Proof.Core.infer_compound_loop fs iter self1 check1 env1 e head args
         (nbe.Ty.Value val) self.env
     match s with
@@ -35,7 +35,7 @@ noncomputable def inferAppBT (fs : Proof.Core.Functions) (self : nbe.Engine)
 /-- The optional lambda-domain check retains the binder syntax. -/
 noncomputable def inferLamGuardBT (fs : Proof.Core.Functions) (self : nbe.Engine)
     (check1 : Bool) (env1 : nbe.EnvId) (dom body : Std.U32) :
-    Result (Sum (nbe.Engine × Std.U32 × Std.U32) (core.result.Result nbe.V error_ast.Error × nbe.Engine)) :=
+    Result (Sum (nbe.Engine × Std.U32 × Std.U32) (core.result.Result nbe.V nbe.Failure × nbe.Engine)) :=
   if check1
   then
     do
@@ -53,8 +53,8 @@ noncomputable def inferLamGuardBT (fs : Proof.Core.Functions) (self : nbe.Engine
 /-- The generated inference branch for a lam node. -/
 noncomputable def inferLamBT (fs : Proof.Core.Functions) (self : nbe.Engine)
     (check1 : Bool) (env1 : nbe.EnvId) (e : Std.U32) (dom body : Std.U32) :
-    Result (core.result.Result nbe.V error_ast.Error × nbe.Engine) := do
-  let s : _root_.Sum _ ((core.result.Result nbe.V error_ast.Error) × _) ←
+    Result (core.result.Result nbe.V nbe.Failure × nbe.Engine) := do
+  let s : _root_.Sum _ ((core.result.Result nbe.V nbe.Failure) × _) ←
     inferLamGuardBT fs self check1 env1 dom body
   match s with
   | Sum.inl t =>
@@ -68,7 +68,7 @@ noncomputable def inferLamBT (fs : Proof.Core.Functions) (self : nbe.Engine)
           nbe.Engine.under
             ({
               call_once :=
-                Proof.Core.infer_compound.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVError.call_once fs
+                Proof.Core.infer_compound.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFailure.call_once fs
               } :
               core.ops.function.FnOnce
               nbe.Engine.infer_compound.closure
@@ -77,7 +77,7 @@ noncomputable def inferLamBT (fs : Proof.Core.Functions) (self : nbe.Engine)
               nbe.V)
               ((core.result.Result
               nbe.V
-              error_ast.Error)
+              nbe.Failure)
               ×
               nbe.Engine)) self2 val (env1, body1)
         match r1 with
@@ -96,7 +96,7 @@ noncomputable def inferLamBT (fs : Proof.Core.Functions) (self : nbe.Engine)
 /-- The generated inference branch for a pi node. -/
 noncomputable def inferPiBT (fs : Proof.Core.Functions) (self : nbe.Engine)
     (check1 : Bool) (env1 : nbe.EnvId) (e : Std.U32) (dom body : Std.U32) :
-    Result (core.result.Result nbe.V error_ast.Error × nbe.Engine) := do
+    Result (core.result.Result nbe.V nbe.Failure × nbe.Engine) := do
   let (r, self1) ← Proof.Core.infer fs self check1 env1 dom
   match r with
   | core.result.Result.Ok val =>
@@ -110,7 +110,7 @@ noncomputable def inferPiBT (fs : Proof.Core.Functions) (self : nbe.Engine)
           nbe.Engine.under
             ({
               call_once :=
-                Proof.Core.infer_compound.closure_1.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Error.call_once fs
+                Proof.Core.infer_compound.closure_1.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Failure.call_once fs
               } :
               core.ops.function.FnOnce
               nbe.Engine.infer_compound.closure_1
@@ -119,7 +119,7 @@ noncomputable def inferPiBT (fs : Proof.Core.Functions) (self : nbe.Engine)
               nbe.V)
               ((core.result.Result
               Std.U32
-              error_ast.Error)
+              nbe.Failure)
               ×
               nbe.Engine)) self3 val2 (env1, check1, body)
         match r3 with
@@ -136,7 +136,7 @@ noncomputable def inferPiBT (fs : Proof.Core.Functions) (self : nbe.Engine)
 /-- The optional annotation and conversion checks for a let binding. -/
 noncomputable def inferLetGuardBT (fs : Proof.Core.Functions) (self : nbe.Engine)
     (check1 : Bool) (env1 : nbe.EnvId) (ty value body : Std.U32) :
-    Result (Sum (nbe.Engine × Std.U32 × Std.U32) (core.result.Result nbe.V error_ast.Error × nbe.Engine)) :=
+    Result (Sum (nbe.Engine × Std.U32 × Std.U32) (core.result.Result nbe.V nbe.Failure × nbe.Engine)) :=
     if check1
     then
       do
@@ -160,7 +160,7 @@ noncomputable def inferLetGuardBT (fs : Proof.Core.Functions) (self : nbe.Engine
                 else
                   let e1 ←
                     core.convert.IntoFrom.into
-                      error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
+                      nbe.Failure.Insts.CoreConvertFromShared0Str (toStr
                       "let value type mismatch")
                   ok (Sum.inr (core.result.Result.Err e1, self5))
               | core.result.Result.Err e1 =>
@@ -175,8 +175,8 @@ noncomputable def inferLetGuardBT (fs : Proof.Core.Functions) (self : nbe.Engine
 /-- The generated inference branch for a let node. -/
 noncomputable def inferLetBT (fs : Proof.Core.Functions) (self : nbe.Engine)
     (check1 : Bool) (env1 : nbe.EnvId) (e : Std.U32) (ty value body : Std.U32) :
-    Result (core.result.Result nbe.V error_ast.Error × nbe.Engine) := do
-  let s : _root_.Sum _ ((core.result.Result nbe.V error_ast.Error) × _) ←
+    Result (core.result.Result nbe.V nbe.Failure × nbe.Engine) := do
+  let s : _root_.Sum _ ((core.result.Result nbe.V nbe.Failure) × _) ←
     inferLetGuardBT fs self check1 env1 ty value body
   match s with
   | Sum.inl t =>
@@ -192,7 +192,7 @@ noncomputable def inferLetBT (fs : Proof.Core.Functions) (self : nbe.Engine)
 /-- The generated inference branch for a proj node. -/
 noncomputable def inferProjBT (fs : Proof.Core.Functions) (self : nbe.Engine)
     (check1 : Bool) (env1 : nbe.EnvId) (e : Std.U32) (n1 i s : Std.U32) :
-    Result (core.result.Result nbe.V error_ast.Error × nbe.Engine) := do
+    Result (core.result.Result nbe.V nbe.Failure × nbe.Engine) := do
   let (r, self1) ← Proof.Core.infer fs self check1 env1 s
   match r with
   | core.result.Result.Ok val =>

@@ -7,24 +7,25 @@ namespace Kernel.Proof.Inductive
 
 open Nbe
 
-/-- A checker call preserves declaration lookup, appends term arenas, preserves `TermsWF` and the evaluator invariant, and establishes its mathematical result in the final world. Rust errors retain the same storage guarantees. -/
+/-- A successful checker call preserves declaration lookup, appends term arenas, preserves `TermsWF` and the evaluator invariant, and establishes its mathematical result in the final world. A failing call renders its error, which ends the check, and establishes nothing. -/
 def CheckerPost {α : Type} (W : World) (names : verified_arena.Arena env.NameKey)
     (G : Ghost) (Δ : Ctx) (before : nbe.Engine)
     (out : core.result.Result α error_ast.Error × nbe.Engine)
     (locals : U32 → Option ConLeche.Expr)
     (Q : World → Ctx → Ghost → Rd → α → Prop) : Prop :=
-  ∃ W', TermsWorldExtends W W' before.t out.2.t before.env ∧
+  ∀ v, out.1 = .Ok v → ∃ W', TermsWorldExtends W W' before.t out.2.t before.env ∧
     out.2.env = before.env ∧
     out.2.locals = before.locals ∧
     arenaData before.t.scope.nodes <+: arenaData out.2.t.scope.nodes ∧
     arenaData before.t.u.levels <+: arenaData out.2.t.u.levels ∧
     Terms.TermsWF out.2.t out.2.env locals ∧
-    EnginePost W' names G Δ before out (Q W')
+    ∃ G' Δ', GhostExtends G G' (Rd.ofEngine names before) ∧ FrameGrows Δ Δ' ∧
+      Inv W' G' Δ' names out.2 ∧ StoreExtends (Rd.ofEngine names before) (Rd.ofEngine names out.2) ∧
+      Q W' Δ' G' (Rd.ofEngine names out.2) v
 
-/-- Successful conversion compares evaluations of the two input terms in the final world and frame. All three evaluator calls may append terms; existing value handles and their usability survive the intervening calls. -/
+/-- Successful conversion compares evaluations of the two input terms in the final world and frame. Existing value handles and their usability survive the intervening calls. -/
 theorem checker_defeq_terms_spec {W names}
     (core : ∀ world, Needs.EvaluatorCore world names)
-    (extension : Needs.EnginePostTermsExtend names)
     {before : check.Checker} {a b out G Δ σ locals}
     (h : check.Checker.defeq before a b = ok out)
     (inv : Inv W G Δ names before.en) (closed : W.Closed)
@@ -36,17 +37,19 @@ theorem checker_defeq_terms_spec {W names}
         EvalD world d σ a x ∧ EvalD world d σ b y ∧ ConvD world d x y) := by
   unfold check.Checker.defeq at h
   obtain ⟨⟨ra, en1⟩, ha, h⟩ := bind_eq_ok h
-  obtain ⟨W1, wx1, env1, locals1, nodes1, levels1, hw1, G1, Δ1, hg1, hf1, inv1, hx1, hqa⟩ :=
-    checker_eval_term_terms (core W) extension ha inv hw root below scopeA.bound
-  dsimp only at env1
+  have posta := checker_eval_term_terms (core W) ha inv hw root below scopeA.bound
   cases ra with
   | Err error =>
     dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
     cases Result.ok_injective h
-    exact ⟨W1, wx1, env1, locals1, nodes1, levels1, hw1, G1, Δ1, hg1, hf1, inv1, hx1, by simp⟩
+    intro _ success
+    cases success
   | Ok va =>
+    obtain ⟨W1, wx1, env1, locals1, nodes1, levels1, hw1, G1, Δ1, hg1, hf1, inv1, hx1, hqa⟩ :=
+      posta va rfl
+    dsimp only at env1
     dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
-    obtain ⟨x, hrx, hbx, hux, hax⟩ := hqa va rfl
+    obtain ⟨x, hrx, hbx, hux, hax⟩ := hqa
     have hua := hf1.usable (checker_term_origin inv a)
     have huv : G1.UsableVal Δ1 va := hux _ hua
     have evalA : EvalD W1 Δ1 σ a x :=
@@ -54,26 +57,27 @@ theorem checker_defeq_terms_spec {W names}
     have closed1 := wx1.closed closed hw1 inv1.world
     obtain ⟨⟨rb, en2⟩, hb, h⟩ := bind_eq_ok h
     have below1 : σ.Below Δ1.depth := by rw [hf1.depth]; exact below
-    obtain ⟨W2, wx2, env2, locals2, nodes2, levels2, hw2, G2, Δ2, hg2, hf2, inv2, hx2, hqb⟩ :=
-      checker_eval_term_terms (core W1) extension hb inv1 hw1 (root.mono hx1) below1
-        (scopeB.transport wx1.toWorldExtends closed hf1).bound
-    dsimp only at env2
-    have growth2 : ReadingExtends en1.t en2.t en1.env en1.env :=
-      ⟨arenaExtends_of_prefix nodes2, arenaExtends_of_prefix levels2, .refl _⟩
-    have wx2' : TermsWorldExtends W1 W2 en1.t en2.t before.en.env := by
-      simpa only [env1] using wx2
-    have growth2' : ReadingExtends en1.t en2.t before.en.env before.en.env :=
-      ⟨growth2.nodes, growth2.levels, .refl _⟩
-    have both := wx1.trans wx2' nodes1 levels1 growth2'
+    have postb := checker_eval_term_terms (core W1) hb inv1 hw1 (root.mono hx1) below1
+      (scopeB.transport wx1.toWorldExtends closed hf1).bound
     cases rb with
     | Err error =>
       dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
       cases Result.ok_injective h
-      exact ⟨W2, both, env2.trans env1, locals2.trans locals1, nodes1.trans nodes2, levels1.trans levels2,
-        hw2, G2, Δ2, hg1.trans hg2 hx1, hf1.trans hf2, inv2, hx1.trans hx2, by simp⟩
+      intro _ success
+      cases success
     | Ok vb =>
+      obtain ⟨W2, wx2, env2, locals2, nodes2, levels2, hw2, G2, Δ2, hg2, hf2, inv2, hx2, hqb⟩ :=
+        postb vb rfl
+      dsimp only at env2
+      have growth2 : ReadingExtends en1.t en2.t en1.env en1.env :=
+        ⟨arenaExtends_of_prefix nodes2, arenaExtends_of_prefix levels2, .refl _⟩
+      have wx2' : TermsWorldExtends W1 W2 en1.t en2.t before.en.env := by
+        simpa only [env1] using wx2
+      have growth2' : ReadingExtends en1.t en2.t before.en.env before.en.env :=
+        ⟨growth2.nodes, growth2.levels, .refl _⟩
+      have both := wx1.trans wx2' nodes1 levels1 growth2'
       dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
-      obtain ⟨y, hry, hby, huy, hbyEval⟩ := hqb vb rfl
+      obtain ⟨y, hry, hby, huy, hbyEval⟩ := hqb
       have hub := hf2.usable (checker_term_origin inv1 b)
       have huv2 : G2.UsableVal Δ2 va := by
         obtain ⟨node, hn⟩ : ∃ node, (Rd.ofEngine names en1).slotVal va = some node := by
@@ -92,10 +96,14 @@ theorem checker_defeq_terms_spec {W names}
       cases Result.ok_injective h
       have hbx2 : x.Below Δ2.depth := by rw [hf2.depth]; exact hbx _ below1
       have hby2 : y.Below Δ2.depth := hby _ (by rw [hf2.depth]; exact below1)
-      have converted := Needs.conv_types (core W2) en2 va vb _ hc G2 Δ2 x y inv2
-        (hrx.mono hx2) hry hbx2 hby2 huv2 huvb
+      unfold nbe.Engine.types_agree at hc
+      obtain ⟨⟨rc, en3'⟩, hcc, hc⟩ := bind_eq_ok hc
+      have converted := Needs.TermsEnginePost.of_verdict inv2 hw2
+        (Needs.conv_types (core W2) en2 va vb _ hcc G2 Δ2 x y inv2
+          (hrx.mono hx2) hry hbx2 hby2 huv2 huvb) hc
+      intro value hv
       obtain ⟨W3, wx3, env3, locals3, nodes3, levels3, hw3, G3, Δ3, hg3, hf3, inv3, hx3, hqc⟩ :=
-        extension.strengthen W2 G2 Δ2 en2 _ locals _ inv2 hw2 (.convTypes hc) converted
+        converted value hv
       dsimp only at env3
       have wx3' : TermsWorldExtends W2 W3 en2.t en3.t before.en.env := by
         simpa only [env2, env1] using wx3
@@ -106,13 +114,12 @@ theorem checker_defeq_terms_spec {W names}
         (levels1.trans levels2).trans levels3, hw3,
         G3, Δ3, (hg1.trans hg2 hx1).trans hg3 (hx1.trans hx2),
         (hf1.trans hf2).trans hf3, inv3, (hx1.trans hx2).trans hx3, ?_⟩
-      intro value hv positive
-      cases hv
+      intro positive
       refine ⟨x, y, ?_, ?_, ?_⟩
       · exact wx3.toWorldExtends.derives closed2 (evalA2.locals_mono hf3.extends_)
       · exact wx3.toWorldExtends.derives closed2 (evalB.locals_mono hf3.extends_)
       · exact wx3.toWorldExtends.derives closed2
-          ((hqc value rfl positive).here inv3.current
+          ((hqc positive).here inv3.current
             (hf3.usable (LocalOrigin.join_allows huv2 huvb)))
 
 end Kernel.Proof.Inductive

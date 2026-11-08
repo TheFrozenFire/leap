@@ -29,7 +29,7 @@ theorem step_closure_body (W : World) (names : verified_arena.Arena env.NameKey)
     Contract.step_closure_call_once W names (Proof.Core.body fs) := by
   intro head sp v self out h G Δ a hinv hv ha hb hu
   obtain ⟨ch, es, rfl, hh, hsp⟩ := reads_neutral hv ha
-  dsimp only [Proof.Core.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultOptionVError.call_once,
+  dsimp only [Proof.Core.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultOptionVFailure.call_once,
     Proof.Core.body] at h
   cases head with
   | Var k ty =>

@@ -59,7 +59,7 @@ theorem major_premise_loop_body (W : World) (names : verified_arena.Arena env.Na
     obtain ⟨⟨r, en⟩, hw, h⟩ := bind_eq_ok h
     obtain ⟨G1, Δ1, hg1, hfg1, hinv1, hx1, hq1⟩ :=
       ih.whnf self ty _ hw G Δ T hinv hr (hb _ hk) (hus _ hu)
-    have herror (e : error_ast.Error) (he : out = .inl (.Err e, en)) :
+    have herror (e : nbe.Failure) (he : out = .inl (.Err e, en)) :
         EnginePost W names G Δ self (match out with | .inl p | .inr p => p)
           (fun d g => ValOut key o (fun d' D => MajorTailD W d' T args D) d g) := by
       subst out
@@ -102,7 +102,7 @@ theorem major_premise_loop_body (W : World) (names : verified_arena.Arena env.Na
     obtain ⟨⟨r, en⟩, hw, h⟩ := bind_eq_ok h
     obtain ⟨G1, Δ1, hg1, hfg1, hinv1, hx1, hq1⟩ :=
       ih.whnf self ty _ hw G Δ T hinv hr (hb _ hk) (hus _ hu)
-    have herror (e : error_ast.Error) (he : out = .inl (.Err e, en)) :
+    have herror (e : nbe.Failure) (he : out = .inl (.Err e, en)) :
         EnginePost W names G Δ self (match out with | .inl p | .inr p => p)
           (fun d g => ValOut key o (fun d' D => MajorTailD W d' T args D) d g) := by
       subst out

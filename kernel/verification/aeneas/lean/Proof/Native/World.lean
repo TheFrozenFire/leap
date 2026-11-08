@@ -34,5 +34,7 @@ theorem worldMatches_embedded {W : World} {names : verified_arena.Arena env.Name
   authorized _ hn := authorized_embedded hn
   levelsComplete := h.levelsComplete
   natConstructors := h.natConstructors
+  storage := h.storage
+  environment := h.environment
 
 end Kernel.Proof.Native

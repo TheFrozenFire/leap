@@ -30,7 +30,7 @@ noncomputable def iotaApplyStage (fs : Proof.Core.Functions) (self : nbe.Engine)
     (args : smallvec.SmallVec (Array nbe.V 8#usize) nbe.V)
     (rest : smallvec.SmallVec (Array nbe.Elim 8#usize) nbe.Elim)
     (paramsMotives minors major_index nfields : Usize) :
-    Result (core.result.Result (Option nbe.V) error_ast.Error × nbe.Engine) := do
+    Result (core.result.Result (Option nbe.V) nbe.Failure × nbe.Engine) := do
   let view ← nbe.Engine.view self
   let ctor_args ← nbe.View.args view csp
   let preCount ← paramsMotives + minors

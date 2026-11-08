@@ -12,7 +12,8 @@ theorem WorldMatches.string_decl {W names self view n d} (hm : WorldMatches W na
     (hv : nbe.Engine.view self = ok view) (hd : nbe.View.decl view n = ok (.Ok d)) :
     ∃ di, W.decl n = some di ∧ di.kind = d.kind := by
   cases Result.ok_injective hv
-  unfold nbe.View.decl env.Environment.get at hd
+  replace hd := view_decl_get hd
+  unfold env.Environment.get at hd
   obtain ⟨decls, hdecls, hd⟩ := bind_eq_ok hd
   simp only [lift, alloc.sync.Arc.deref] at hdecls
   cases Result.ok_injective hdecls

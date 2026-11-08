@@ -35,7 +35,7 @@ theorem eval_memo_semantics (W : World) (names : verified_arena.Arena env.NameKe
   have hgate := has_free_scoped hmeta hinv hv hterms hfree
   split at h
   · exact guarded_eval_contract
-      { call_once := Proof.Core.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVError.call_once fs }
+      { call_once := Proof.Core.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once fs }
       (fun env e => (env, e)) ih.eval_memo_closure_call_once self env e out h G Δ σ hinv hσ hb hu hterms
   · rename_i hfalse
     have hnfree : ¬ HasFree W e := fun hf => hfalse (hgate.mpr hf)
@@ -80,7 +80,7 @@ theorem eval_memo_semantics (W : World) (names : verified_arena.Arena env.NameKe
         obtain ⟨⟨r2, self2⟩, hguard, h⟩ := bind_eq_ok h
         obtain ⟨G2, Δ2, hg2, hf2, hinv2, hx2, hq2⟩ :=
           guarded_eval_contract
-            { call_once := Proof.Core.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVError.call_once fs }
+            { call_once := Proof.Core.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once fs }
             (fun env e => (env, e)) ih.eval_memo_closure_1_call_once self1 keyenv e _ hguard
             G1 Δ1 τ hinv1 hτ (by rw [hf1.depth]; exact hscτ _ hb) huτ1
             (by rw [hf1.termLocals]; exact hterms)
@@ -101,7 +101,7 @@ theorem eval_memo_semantics (W : World) (names : verified_arena.Arena env.NameKe
             (by
               intro n hn hτn
               have hfp := guarded_eval_footprint
-                { call_once := Proof.Core.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVError.call_once fs }
+                { call_once := Proof.Core.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once fs }
                 (fun env e => (env, e)) ih.eval_memo_closure_1_call_once_footprint
                 self1 keyenv e _ hguard G1 Δ1 τ hinv1 hτ
                 (by rw [hf1.depth]; exact hscτ _ hb) huτ1

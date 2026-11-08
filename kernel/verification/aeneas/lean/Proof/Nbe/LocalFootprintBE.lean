@@ -34,6 +34,8 @@ theorem local_footprint_body (W : World) (names : verified_arena.Arena env.NameK
     obtain ⟨r, hr, h⟩ := bind_eq_ok h
     obtain ⟨err, herr, hr⟩ := bind_eq_ok hr
     cases Result.ok_injective hr
+    dsimp only at h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
     exact .refl _ _
   | some decl =>
