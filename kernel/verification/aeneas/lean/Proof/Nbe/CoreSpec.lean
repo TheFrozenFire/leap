@@ -190,9 +190,9 @@ theorem stringLiteral_of_literalBT {W names} (h : NeedsBE.LiteralSpec W names) :
 
 /-- External primitive, syntax, universe and strengthened recursive specifications used by the evaluator. Recursive specifications here concern only the generated fixed point; the induction transports them to its approximants. -/
 structure CoreObligations (names : verified_arena.Arena env.NameKey) : Prop where
-  /-- The known string constructor has Constructor class in every represented world.
-  The native reduction-world invariant supplies this premise for monomorphic scope replay. -/
-  btStringConstructorClass : ∀ W, (∃ G Δ en, Inv W G Δ names en) → StringConstructorClass W
+  /-- A projected string expansion retains universe support after its actual weak-head reduction.
+  No class requirement is imposed on the known `String.ofList` name. -/
+  btStringExposureUniverse : ∀ W, (∃ G Δ en, Inv W G Δ names en) → StringExposureUniverse W
   beKeyEnv : ∀ W, NeedsBE.KeyEnvSpec W names
   /-- Query-oriented conversion is required where Rust may replay an unordered
   cache entry. The planned resolution is to migrate `appFullUses`,
@@ -236,7 +236,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     under01Boolcongruent_stepclosure_body W names fs ih,
     congruent_step_closure_body W names fs ih,
     instantiate_body W names fs ih,
-    infer_body W names fs ih (importLevel_of_invBT W names) (substLevel_of_invBT W names) (namedEmpty_of_namedBT (NeedsBE.named_spec W names)) (stringLiteral_of_literalBT (NeedsBE.literal_of_nat (NeedsBE.nat_spec W names))) (constLevels_of_invBT W names) (substList_of_invBT W names) (keyEnv_of_keyEnvBT (h.beKeyEnv W)) (scopeIndependentInfer_of_representedStringConstructorBT (h.btStringConstructorClass W)) (inferAgreement_of_rigidFreeBT W),
+    infer_body W names fs ih (importLevel_of_invBT W names) (substLevel_of_invBT W names) (namedEmpty_of_namedBT (NeedsBE.named_spec W names)) (stringLiteral_of_literalBT (NeedsBE.literal_of_nat (NeedsBE.nat_spec W names))) (constLevels_of_invBT W names) (substList_of_invBT W names) (keyEnv_of_keyEnvBT (h.beKeyEnv W)) (scopeIndependentInfer_of_representedStringExposureBT (h.btStringExposureUniverse W)) (inferAgreement_of_rigidFreeBT W),
     infer_closure_call_once_body W names fs ih,
     infer_compound_body W names fs ih,
     projection_type_body W names fs ih,
