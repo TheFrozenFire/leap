@@ -1,14 +1,12 @@
 //! The form a function body runs in: the decoded IR ([`Code`]) flattened into an array of operations.
 //!
 //! Blocks and join points become ranges of the array and jumps become operation indices; `case` becomes a table
-//! from constructor tag to alternative. Argument lists live in a side array, a variable or [`ERASED`] each, and so
-//! do join point parameters. Types are reduced to what the operations need: the scalar width of `sproj`, `sset`,
+//! from constructor tag to alternative. Argument lists live in a side array, a variable each, and so do join point
+//! parameters; an erased argument is the frame's last variable, which holds the box of 0. Types are reduced to what the operations need: the scalar width of `sproj`, `sset`,
 //! `box` and `unbox`, and literals are decided into their value word when flattened.
 use crate::ir::*;
 use crate::obj::*;
 
-/// An erased argument (the box of 0).
-pub const ERASED: u32 = u32::MAX;
 /// A case table entry for a tag no alternative covers.
 pub const NONE: u32 = u32::MAX;
 
@@ -80,7 +78,7 @@ pub struct Prog {
     pub ops: Vec<Op>,
     pub args: Vec<u32>,
     pub tables: Vec<u32>,
-    /// One more than the largest variable index.
+    /// The frame size: one more than the largest variable index, and the variable of erased arguments.
     pub nvars: u32,
     /// The variables of the parameters, in order.
     pub params: Vec<u32>,
@@ -98,7 +96,7 @@ impl Fl<'_> {
     fn arg(&mut self, a: &Arg) {
         self.p.args.push(match a {
             Arg::Var(v) => *v,
-            Arg::Erased => ERASED,
+            Arg::Erased => self.code.nvars,
         });
     }
     fn args(&mut self, a: &[Arg]) -> u32 {
@@ -134,7 +132,7 @@ impl Fl<'_> {
                 Instr::Set(x, i, y) => {
                     let y = match y {
                         Arg::Var(v) => *v,
-                        Arg::Erased => ERASED,
+                        Arg::Erased => self.code.nvars,
                     };
                     self.op(Op::Set { x: *x, i: *i, y });
                 }
@@ -162,7 +160,7 @@ impl Fl<'_> {
             Term::Ret(a) => {
                 let y = match a {
                     Arg::Var(v) => *v,
-                    Arg::Erased => ERASED,
+                    Arg::Erased => self.code.nvars,
                 };
                 self.op(Op::Ret { y });
             }
@@ -270,7 +268,7 @@ impl Fl<'_> {
 
 /// The flattened form of function `f`'s body.
 pub fn flatten(f: u32, code: &Code) -> Prog {
-    let mut fl = Fl { f, code, p: Prog { ops: Vec::new(), args: Vec::new(), tables: Vec::new(), nvars: code.nvars, params: code.params.clone() }, jp_at: vec![NONE; code.jps.len()] };
+    let mut fl = Fl { f, code, p: Prog { ops: Vec::new(), args: Vec::new(), tables: Vec::new(), nvars: code.nvars + 1, params: code.params.clone() }, jp_at: vec![NONE; code.jps.len()] };
     fl.block(&code.body);
     fl.p
 }

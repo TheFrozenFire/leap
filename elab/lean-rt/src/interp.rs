@@ -90,15 +90,15 @@ impl Buf {
         }
     }
 }
-/// `k` of the values of arguments `a` (variables of the frame at `fp`, or `ERASED`).
+/// `k` of the values of arguments `a`, variables of the frame at `fp`.
 #[inline(always)]
 unsafe fn with_vals<T>(fp: *mut u64, a: &[u32], k: impl FnOnce(&[u64]) -> T) -> T {
     if a.len() <= INLINE {
-        let mut b = [0u64; INLINE];
+        let mut b = [std::mem::MaybeUninit::<u64>::uninit(); INLINE];
         for (d, &a) in b.iter_mut().zip(a) {
-            *d = unsafe { val(fp, a) };
+            d.write(unsafe { val(fp, a) });
         }
-        k(&b[..a.len()])
+        k(unsafe { &*(&b[..a.len()] as *const [std::mem::MaybeUninit<u64>] as *const [u64]) })
     } else {
         let v: Vec<u64> = a.iter().map(|&a| unsafe { val(fp, a) }).collect();
         k(&v)
@@ -107,7 +107,7 @@ unsafe fn with_vals<T>(fp: *mut u64, a: &[u32], k: impl FnOnce(&[u64]) -> T) -> 
 
 #[inline(always)]
 unsafe fn val(fp: *mut u64, a: u32) -> u64 {
-    if a == ERASED { bx(0) as u64 } else { unsafe { *fp.add(a as usize) } }
+    unsafe { *fp.add(a as usize) }
 }
 
 /// The frames of the functions running from IR: a reserved region, so that frames stay in place.
@@ -133,6 +133,13 @@ impl Stack {
         }
         let fp = unsafe { self.base.add(self.top) };
         self.top += n as usize;
+        Ok(fp)
+    }
+    /// A frame for body `p`, its erased-argument variable set.
+    #[inline(always)]
+    fn frame(&mut self, p: &Prog) -> R<*mut u64> {
+        let fp = self.push(p.nvars)?;
+        unsafe { *fp.add(p.nvars as usize - 1) = bx(0) as u64 };
         Ok(fp)
     }
     /// Release the frames from `fp` on.
@@ -524,7 +531,7 @@ impl<H: Host> Rt<H> {
 
     /// Run `f`'s flattened body on arguments `args`, in a new frame.
     fn enter(&mut self, f: u32, code: &'static Prog, args: &[u64]) -> R<u64> {
-        let fp = self.stack.push(code.nvars)?;
+        let fp = self.stack.frame(code)?;
         for (p, &a) in code.params.iter().zip(args) {
             unsafe { *fp.add(*p as usize) = a };
         }
@@ -595,7 +602,7 @@ impl<H: Host> Rt<H> {
             }
         } else {
             let code = self.code(f);
-            let fp = self.stack.push(code.nvars)?;
+            let fp = self.stack.frame(code)?;
             let r = self.run(f, code, fp);
             self.stack.pop(fp);
             r?
@@ -613,7 +620,7 @@ impl<H: Host> Rt<H> {
     #[inline(always)]
     fn invoke(&mut self, g: u32, fp: *mut u64, a: &[u32]) -> R<u64> {
         #[cfg(not(feature = "rc-check"))]
-        match self.entry[g as usize] {
+        match unsafe { *self.entry.get_unchecked(g as usize) } {
             Entry::Ir(p) if !self.trace => {
                 self.calls += 1;
                 if let Some(pr) = &mut self.profile
@@ -621,7 +628,7 @@ impl<H: Host> Rt<H> {
                 {
                     pr.sample(&self.frames);
                 }
-                let nfp = self.stack.push(p.nvars)?;
+                let nfp = self.stack.frame(p)?;
                 for (&x, &y) in p.params.iter().zip(a) {
                     unsafe { *nfp.add(x as usize) = val(fp, y) };
                 }
@@ -665,6 +672,14 @@ impl<H: Host> Rt<H> {
 
     fn run_loop(&mut self, mut f: u32, mut p: &'static Prog, mut fp: *mut u64, base: usize) -> R<u64> {
         let (mut ops, mut args, mut tables) = (&p.ops[..], &p.args[..], &p.tables[..]);
+        // Argument list `n` from `a` of the side array.
+        macro_rules! sl {
+            ($a:expr, $n:expr) => {{
+                #[allow(unused_unsafe)]
+                let s = unsafe { args.get_unchecked($a as usize..($a + $n) as usize) };
+                s
+            }};
+        }
         macro_rules! rd {
             ($x:expr) => {{
                 #[allow(unused_unsafe)]
@@ -683,12 +698,12 @@ impl<H: Host> Rt<H> {
         }
         let mut pc = 0usize;
         loop {
-            let op = ops[pc];
+            let op = unsafe { ops.get_unchecked(pc) };
             pc += 1;
-            match op {
+            match *op {
                 Op::Fap { x, f: g, a, n } => {
                     #[cfg(not(feature = "rc-check"))]
-                    if let Entry::Ir(q) = self.entry[g as usize]
+                    if let Entry::Ir(q) = unsafe { *self.entry.get_unchecked(g as usize) }
                         && !self.trace
                     {
                         self.calls += 1;
@@ -697,8 +712,8 @@ impl<H: Host> Rt<H> {
                         {
                             pr.sample(&self.frames);
                         }
-                        let nfp = self.stack.push(q.nvars)?;
-                        for (&x, &y) in q.params.iter().zip(&args[a as usize..(a + n) as usize]) {
+                        let nfp = self.stack.frame(q)?;
+                        for (&x, &y) in q.params.iter().zip(sl!(a, n)) {
                             unsafe { *nfp.add(x as usize) = val(fp, y) };
                         }
                         self.frames.push(g);
@@ -707,7 +722,7 @@ impl<H: Host> Rt<H> {
                         (ops, args, tables) = (&p.ops[..], &p.args[..], &p.tables[..]);
                         continue;
                     }
-                    let v = self.invoke(g, fp, &args[a as usize..(a + n) as usize])?;
+                    let v = self.invoke(g, fp, sl!(a, n))?;
                     wr!(x, v);
                 }
                 Op::Proj { x, i, y } => {
@@ -730,7 +745,7 @@ impl<H: Host> Rt<H> {
                     } else {
                         v as usize
                     };
-                    let e = if tg < len as usize { tables[t as usize + tg] } else { tables[(t + len) as usize] };
+                    let e = unsafe { if tg < len as usize { *tables.get_unchecked(t as usize + tg) } else { *tables.get_unchecked((t + len) as usize) } };
                     if e == NONE {
                         return trap(format!("no alternative for tag {tg} of x_{y} = {v:x} in {}", self.name_of(f)));
                     }
@@ -751,15 +766,15 @@ impl<H: Host> Rt<H> {
                 Op::Ctor { x, cidx, size, scalar, a } => unsafe {
                     let o = alloc_ctor(cidx as u8, size as usize, scalar as usize);
                     for i in 0..size as usize {
-                        ctor_set(o, i, val(fp, args[a as usize + i]) as O);
+                        ctor_set(o, i, val(fp, *args.get_unchecked(a as usize + i)) as O);
                     }
                     wr!(x, o as u64);
                 },
                 Op::Val { x, v } => wr!(x, v),
                 Op::Jmp { to, params, a, n } => {
                     unsafe {
-                        with_vals(fp, &args[a as usize..(a + n) as usize], |vs| {
-                            for (&x, &v) in args[params as usize..(params + n) as usize].iter().zip(vs) {
+                        with_vals(fp, sl!(a, n), |vs| {
+                            for (&x, &v) in sl!(params, n).iter().zip(vs) {
                                 wr!(x, v);
                             }
                         })
@@ -768,7 +783,7 @@ impl<H: Host> Rt<H> {
                 }
                 Op::TailSelf { a, n } => {
                     unsafe {
-                        with_vals(fp, &args[a as usize..(a + n) as usize], |vs| {
+                        with_vals(fp, sl!(a, n), |vs| {
                             for (&x, &v) in p.params.iter().zip(vs) {
                                 wr!(x, v);
                             }
@@ -797,7 +812,7 @@ impl<H: Host> Rt<H> {
                         (*o).tag = cidx as u8;
                     }
                     for i in 0..size as usize {
-                        ctor_set(o, i, val(fp, args[a as usize + i]) as O);
+                        ctor_set(o, i, val(fp, *args.get_unchecked(a as usize + i)) as O);
                     }
                     wr!(x, o as u64);
                 },
@@ -827,13 +842,13 @@ impl<H: Host> Rt<H> {
                     unsafe {
                         let c = alloc_closure(g as usize, arity as u16, n as u16);
                         for i in 0..n as usize {
-                            *closure_args(c).add(i) = val(fp, args[a as usize + i]) as O;
+                            *closure_args(c).add(i) = val(fp, *args.get_unchecked(a as usize + i)) as O;
                         }
                         wr!(x, c as u64);
                     }
                 }
                 Op::Ap { x, c, a, n } => {
-                    let r = unsafe { with_vals(fp, &args[a as usize..(a + n) as usize], |vs| self.apply(rd!(c), &*(vs as *const [u64] as *const [O]))) }?;
+                    let r = unsafe { with_vals(fp, sl!(a, n), |vs| self.apply(rd!(c), &*(vs as *const [u64] as *const [O]))) }?;
                     wr!(x, r as u64);
                 }
                 Op::Box { x, y, sc } => wr!(x, box_sc(sc, unsafe { *fp.add(y as usize) }) as u64),
