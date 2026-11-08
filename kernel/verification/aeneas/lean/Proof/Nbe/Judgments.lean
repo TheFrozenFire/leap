@@ -1,5 +1,6 @@
 import Proof.Nbe.Code
 import Proof.Nbe.IORel
+import Proof.Terms.Mask
 
 open Aeneas Aeneas.Std
 
@@ -315,9 +316,31 @@ def Reducible : CVal → Prop
   | .neutral (.loc _ _ _ v) _ => v.isSome
   | _ => False
 
-/-- The body of a Π view mentions its bound variable. -/
+/-- The conservative variable mask computed from stored syntax, including saturation. -/
+inductive VariableMask (W : World) : Std.U32 → BitVec 64 → Prop
+  | bound {e j} : W.node e = some (.Bound j) →
+      VariableMask W e (if j.val < 64 then 1#64 <<< j.val else -1)
+  | free {e j} : W.node e = some (.Free j) → VariableMask W e 0
+  | sort {e j} : W.node e = some (.Sort j) → VariableMask W e 0
+  | const {e n us} : W.node e = some (.Const n us) → VariableMask W e 0
+  | nat {e n} : W.node e = some (.Nat n) → VariableMask W e 0
+  | str {e s} : W.node e = some (.Str s) → VariableMask W e 0
+  | app {e f a fm am} : W.node e = some (.App f a) →
+      VariableMask W f fm → VariableMask W a am → VariableMask W e (Terms.joinMask fm am)
+  | lam {e d b dm bm} : W.node e = some (.Lam d b) →
+      VariableMask W d dm → VariableMask W b bm →
+      VariableMask W e (Terms.joinMask dm (Terms.underMask bm))
+  | pi {e d b dm bm} : W.node e = some (.Pi d b) →
+      VariableMask W d dm → VariableMask W b bm →
+      VariableMask W e (Terms.joinMask dm (Terms.underMask bm))
+  | letE {e t v b tm vm bm} : W.node e = some (.Let t v b) →
+      VariableMask W t tm → VariableMask W v vm → VariableMask W b bm →
+      VariableMask W e (Terms.joinMask (Terms.joinMask tm vm) (Terms.underMask bm))
+  | proj {e n i a m} : W.node e = some (.Proj n i a) → VariableMask W a m → VariableMask W e m
+
+/-- The binder may be used: a nonsaturated mask certifies occurrence, while a saturated mask supplies no occurrence claim. -/
 def PiUses (W : World) : CVal → Prop
-  | .pi _ _ b | .lamType _ _ b => Mentions W b 0
+  | .pi _ _ b | .lamType _ _ b => ∃ m, VariableMask W b m ∧ (m = -1 ∨ Mentions W b 0)
   | _ => False
 
 /-- The body of a Π view does not mention its bound variable. -/

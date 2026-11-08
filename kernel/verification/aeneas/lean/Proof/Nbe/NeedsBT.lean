@@ -398,7 +398,7 @@ def NeutralAppBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :
     EnginePost W names G Δ self (.Ok v, en) (fun _ G' R v =>
       ReadsVal R v (.neutral ch (done ++ [ce])) ∧ (G'.handles.val v).Refines o)
 
-/-- Binder-use inspection preserves the engine and certifies both support verdicts. -/
+/-- Binder-use inspection preserves the engine and certifies conservative use or definite absence. -/
 def PiUsesBinderBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
   ∀ self p b en G Δ P, nbe.Engine.pi_uses_binder self p = ok (b, en) →
     Inv W G Δ names self → PiReadsBT (Rd.ofEngine names self) p P →

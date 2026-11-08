@@ -640,6 +640,7 @@ import Proof.Nbe.ApplicationBE
 import Proof.Nbe.ApplyBE
 import Proof.Nbe.ApplyFootprintBE
 import Proof.Nbe.BetaCompatible
+import Proof.Nbe.BinderMaskBT
 import Proof.Nbe.Bodies
 import Proof.Nbe.Bridge
 import Proof.Nbe.Cache
@@ -1056,6 +1057,7 @@ import Proof.Terms.Invariant
 import Proof.Terms.LeafFlags
 import Proof.Terms.LevelEquiv
 import Proof.Terms.LocalAssignment
+import Proof.Terms.Mask
 import Proof.Terms.Memo
 import Proof.Terms.Metadata
 import Proof.Terms.NodeEq
