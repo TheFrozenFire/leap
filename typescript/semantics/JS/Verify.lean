@@ -176,38 +176,6 @@ elab "verify_ts " path:str : command => withRef path do
 end JS
 
 namespace JS
-open Lean Meta Elab Tactic
-
-private partial def arithmeticFact (type : Lean.Expr) : MetaM Bool := do
-  let type ← instantiateMVars type
-  if let .forallE _ p (.const ``False _) _ := type then return ← arithmeticFact p
-  let args := type.getAppArgs
-  match type.getAppFn.constName? with
-  | some ``Eq | some ``Ne => return args.size == 3 && ((← whnf args[0]!).isConstOf ``Nat || (← whnf args[0]!).isConstOf ``Int || (← whnf args[0]!).isConstOf ``Bool)
-  | some ``LE.le | some ``LT.lt => return args.size == 4 && ((← whnf args[0]!).isConstOf ``Nat || (← whnf args[0]!).isConstOf ``Int)
-  | some ``Nat.le | some ``Nat.lt | some ``Int.le | some ``Int.lt => return true
-  | some ``Not => arithmeticFact args[0]!
-  | some ``And | some ``Or => return (← arithmeticFact args[0]!) && (← arithmeticFact args[1]!)
-  | _ => return type.isConstOf ``False
-
-/-- Numeric side conditions use arithmetic facts without unfolding simulation invariants. -/
-elab "ts_omega " pos:str : tactic => do
-  try
-    evalTactic (← `(tactic| try simp only [JS.Loc, JS.EnvLoc, JS.Logic.Ctx.call_s₀] at *))
-    liftMetaFinishingTactic fun goal => do
-      let some goal ← goal.falseOrByContra | return ()
-      goal.withContext do
-        let facts ← (← getLocalHyps).toList.filterM fun h => do arithmeticFact (← inferType h)
-        let type ← goal.getType
-        let proof ← mkFreshExprSyntheticOpaqueMVar type
-        Lean.Elab.Tactic.Omega.omega facts proof.mvarId! {}
-        let lemma ← mkAuxTheorem type (← instantiateMVars proof) (zetaDelta := false)
-        goal.assign lemma
-  catch e => throwError "{pos.getString}: cannot prove arithmetic obligation: {← e.toMessageData.toString}"
-
-end JS
-
-namespace JS
 
 /-! The lemmas `ts_auto` adds to the default `simp` and `grind` sets. -/
 
@@ -453,23 +421,5 @@ elab "ts_loop " μ:ident " (" exit:term ") " "[" eqs:term,* "]" : tactic => do
   evalTactic (← `(tactic| cases r <;> simp only [Shallow.SM.LoopExit, reduceCtorEq, ne_eq, not_true_eq_false,
     false_and, true_and, and_false, exists_const, exists_false, or_false, Shallow.Res.ok.injEq, forall_eq', forall_const,
     imp_false, not_false_eq_true, false_implies, implies_true, $simps,*] at $h:ident))
-
-/-- Replaces the call of the loop model `loop` in the goal and the hypotheses by the tuple of the loop's final variables `xs`. -/
-elab "ts_loop_result " loop:ident " (" xs:ident* ")" : tactic => do
-  let c ← realizeGlobalConstNoOverloadWithInfo loop
-  let arity := (← getConstInfo c).type.getForallArity
-  evalTactic (← `(tactic| try simp only [] at *))
-  let call ← withMainContext do
-    let mut types := #[← instantiateMVars (← getMainTarget)]
-    for d in ← getLCtx do
-      unless d.isImplementationDetail do types := types.push (← instantiateMVars d.type)
-    let some call := types.findSome? (·.find? (·.isAppOfArity c arity)) | throwError "no call of {c}"
-    Term.exprToSyntax call
-  if h : xs.size = 1 then
-    evalTactic (← `(tactic| generalize $call = $(xs[0]) at *))
-  else
-    evalTactic (← `(tactic| generalize $call = r at *))
-    evalTactic (← `(tactic| obtain ⟨$xs,*⟩ := r))
-  evalTactic (← `(tactic| try simp only [] at *))
 
 end JS

@@ -58,7 +58,7 @@ set_option ts.pp true
 #guard_msgs in
 #check fun (a b : Number) => Number.mul (Number.add a b) a
 
-/-- info: fun left right => Sorting.Merge.merge(left, right) : Array Number → Array Number → Array Number -/
+/-- info: fun left right => Sorting.Merge.merge(left, right) : Array Number → Array Number → Option (Array Number) -/
 #guard_msgs in
 #check fun (left right : Array Number) => Sorting.Merge.merge left right
 
@@ -90,15 +90,14 @@ set_option ts.pp false in
 /--
 trace: xs : Array Number
 h : xs.length ≤ 1
-⊢ Sorting.Merge.mergeSort(xs) = xs
+⊢ Sorting.Merge.mergeSort(xs) = some xs
 -/
 #guard_msgs in
-example (xs : Array Number) (h : xs.size ≤ 1) : Sorting.Merge.mergeSort xs = xs := by
+example (xs : Array Number) (h : xs.size ≤ 1) : Sorting.Merge.mergeSort xs = some xs := by
   trace_state
   unfold Sorting.Merge.mergeSort
-  split
-  · rfl
-  · contradiction
+  simp only [ts_model, Sorting.Merge.mergeSort.body]
+  ts_exec []
 
 /--
 info: Counterexample (test 11/512):
@@ -107,26 +106,26 @@ right = [1]
 -/
 #guard_msgs in
 #ts_check ∀ left right : Array Number,
-  JS.Verify.Lib.Sorted left → JS.Verify.Lib.Sorted right → JS.Verify.Lib.Sorted (Sorting.Merge.merge left right)
+  JS.Verify.Lib.Sorted left → JS.Verify.Lib.Sorted right → (Sorting.Merge.merge left right).all (decide <| JS.Verify.Lib.Sorted ·)
 
 /--
 info: Counterexample (test 4/512):
 xs = [1, NaN, 0]
 -/
 #guard_msgs in
-#ts_check ∀ xs : Array Number, JS.Verify.Lib.Sorted (Sorting.Merge.mergeSort xs)
+#ts_check ∀ xs : Array Number, (Sorting.Merge.mergeSort xs).all (decide <| JS.Verify.Lib.Sorted ·)
 
 /-- info: No counterexample found in 512 tests (not a proof). -/
 #guard_msgs in
-#ts_check ∀ xs : Array Number, (Sorting.Merge.mergeSort xs).size = xs.size
+#ts_check ∀ xs : Array Number, (Sorting.Merge.mergeSort xs).all (·.size = xs.size)
 
 /-- info: No counterexample found in 512 tests (not a proof). -/
 #guard_msgs in
-#ts_check ∀ p : Generated.Point, Generated.swapped (Generated.swapped p) = p
+#ts_check ∀ p : Generated.Point, (Generated.swapped p).bind Generated.swapped = some p
 
 /-- info: No counterexample found in 512 tests (not a proof). -/
 #guard_msgs in
-#ts_check ∀ ss : Array JSString, Generated.stringCopy ss = ss
+#ts_check ∀ ss : Array JSString, Generated.stringCopy ss = some ss
 
 /-- info: No counterexample found in 512 tests (not a proof). -/
 #guard_msgs in
@@ -148,11 +147,11 @@ error: unsolved goals
 left right : Array Number
 hl : Verify.Lib.Sorted left
 hr : Verify.Lib.Sorted right
-⊢ Verify.Lib.Sorted (Sorting.Merge.merge(left, right))
+⊢ (Sorting.Merge.merge(left, right)).all fun x => decide (Verify.Lib.Sorted x)
 -/
 #guard_msgs in
 example (left right : Array Number) (hl : JS.Verify.Lib.Sorted left) (hr : JS.Verify.Lib.Sorted right) :
-    JS.Verify.Lib.Sorted (Sorting.Merge.merge left right) := by
+    (Sorting.Merge.merge left right).all (decide <| JS.Verify.Lib.Sorted ·) := by
   ts_counterexample
 
 /-- info: fun xs h => xs[0] : (xs : Array Number) → 0 < xs.length → Number -/

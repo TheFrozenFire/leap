@@ -291,12 +291,4 @@ theorem run_floor {s : State} {call : CallFn} {thisV : Value} {x : Number} {rest
       (.ok (.number x.floor), s) := by
   simp [Builtins.Math.exactUnary, toNumber, arg]
 
-/-- The global `Math` object of a world and its `floor` method. -/
-theorem World.mathFloor {s : State} (hw : World s) :
-    ∃ g b m f fo, s.env? s.globalEnv = some g ∧ g.vars.lookup "Math" = some b ∧
-      b.value = some (.object m) ∧ getPropP s m (ofString "floor") = some (.object f) ∧
-      s.obj? f = some fo ∧ fo.kind = .builtin "Math.floor" := by
-  obtain ⟨g, b, m, mo, hg, hb, hbv, hm, f, w, e, c, fo, hp, hf, hk⟩ := hw.realm.math
-  exact ⟨g, b, m, f, fo, hg, hb, hbv, by rw [getPropP, findPropertyP_own hm hp]; rfl, hf, hk⟩
-
 end JS.Logic

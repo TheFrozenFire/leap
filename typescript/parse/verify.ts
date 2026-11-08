@@ -41,14 +41,14 @@ type FnInfo = {
   outType: string;
   emit: () => string;
 };
-type Record = { name: string; fields: [string, Prim][] };
+type RecordType = { name: string; fields: [string, Prim][] };
 
 const q = (s: string) => `«${s}»`;
 const str = JSON.stringify;
 const indent = (s: string, n = 2) => s.split('\n').map(l => l ? ' '.repeat(n) + l : l).join('\n');
 const numberLit = (v: number) => `(⟨0x${numberBits(v)}⟩ : JS.Number)`;
 const isObj = (t: Ty) => t.k === 'arr' || t.k === 'rec' || t.k === 'recs';
-const primLean: Record<Prim, string> = { num: 'JS.Number', bool: 'Bool', str: 'JS.JSString' } as never;
+const primLean: { [k in Prim]: string } = { num: 'JS.Number', bool: 'Bool', str: 'JS.JSString' };
 const tyEq = (a: Ty, b: Ty) => JSON.stringify(a) === JSON.stringify(b);
 const jsString = (s: string) => `(JS.JSString.ofString ${str(s)})`;
 
@@ -68,7 +68,7 @@ export function generate(file: string): string {
   const stem = tr.file.replace(/^.*\//, '').replace(/\.ts$/, '');
   out.push(`import_js ${str(tr.file)}`);
   // Records: interfaces and object type aliases with primitive fields.
-  const records = new Map<string, Record>();
+  const records = new Map<string, RecordType>();
   const decls: ts.FunctionDeclaration[] = [];
   for (const s of source.statements) {
     if (ts.isInterfaceDeclaration(s) || ts.isTypeAliasDeclaration(s)) {
@@ -983,7 +983,7 @@ export function generate(file: string): string {
     function hasEffects(n: ts.Node): boolean {
       let r = false;
       const w = (m: ts.Node) => {
-        if (ts.isCallExpression(m) && (isModuleCall(m) || (ts.isPropertyAccessExpression(m.expression) && ['slice', 'startsWith', 'includes', 'indexOf'].includes(m.expression.name.text)))) r = true;
+        if (ts.isCallExpression(m) && ((ts.isIdentifier(m.expression) && fnNames.has(m.expression.text)) || (ts.isPropertyAccessExpression(m.expression) && ['slice', 'startsWith', 'includes', 'indexOf'].includes(m.expression.name.text)))) r = true;
         if (ts.isTemplateExpression(m)) r = true;
         if (ts.isBinaryExpression(m) && isAssign(m.operatorToken.kind)) r = true;
         ts.forEachChild(m, w);

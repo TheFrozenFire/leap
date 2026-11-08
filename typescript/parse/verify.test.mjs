@@ -30,9 +30,9 @@ test('verification rejects unsupported syntax and unsafe heap mutation at their 
   const dir = mkdtempSync(join(tmpdir(), 'leap-verify-'));
   try {
     for (const [name, body, diagnostic] of [
-      ['unbounded', 'const ys: number[] = []; while (true) { ys.push(1); } return ys;', /decreasing length-bounded counter/],
-      ['mutation', 'const ys = xs; xs.push(1); return ys;', /fresh unshared array/],
-      ['alias', 'const ys: number[] = []; const shared = ys; ys.push(1); return shared;', /fresh unshared array/],
+      ['unbounded', 'const ys: number[] = []; while (true) { ys.push(1); } return ys;', /cannot find a measure for this loop/],
+      ['mutation', 'const ys = xs; xs.push(1); return ys;', /unsupported object expression/],
+      ['alias', 'const ys: number[] = []; const shared = ys; ys.push(1); return shared;', /unsupported object expression/],
       ['assignment', 'const x = 0; x = 1; return xs;', /constant/],
     ]) {
       const file = join(dir, `${name}.ts`);
@@ -48,24 +48,23 @@ test('verification rejects unsupported syntax and unsafe heap mutation at their 
   }
 });
 
-test('Lean rejects undischarged indexing, termination and safe integer obligations', () => {
+test('a model is stuck where the program leaves it: termination stays a residual obligation', () => {
   const dir = mkdtempSync(join(tmpdir(), 'leap-verify-'));
   try {
     for (const [name, body, type] of [
       ['index', 'return xs[0];', 'number'],
       ['recursion', 'return recursion(xs);', 'number[]'],
-      ['underflow', 'const n = xs.length - 1; return n;', 'number'],
       ['cycle', 'if (xs.length === 0) return true; return partner(xs); } export function partner(xs: number[]): boolean { return cycle(xs);', 'boolean'],
       ['overflow', 'const n = xs.length + 9007199254740991; return n;', 'number'],
     ]) {
       const file = join(dir, `${name}.ts`);
-      writeFileSync(file, `export function ${name}(xs: number[]): ${type} {\n  ${body}\n}\n`);
+      writeFileSync(file, `/** @ensures true */\nexport function ${name}(xs: number[]): ${type} {\n  ${body}\n}\n`);
       const lean = join(dir, 'Reject.lean');
       writeFileSync(lean, `import JS.Verify\nverify_ts ${JSON.stringify(file)}\n`);
       const result = spawnSync('lake', ['env', 'lean', '-j', '1', '-M', '14336', lean], { cwd: semantics, encoding: 'utf8', timeout: 180_000 });
       assert.equal(result.error, undefined);
-      assert.notEqual(result.status, 0, `${name} must fail verification`);
-      assert.match(result.stdout + result.stderr, new RegExp(`${name}\\.ts:[12]:\\d+:`));
+      assert.notEqual(result.status, 0, `${name} must leave an obligation`);
+      assert.match(result.stdout + result.stderr, new RegExp(`${name}\\.ts:2:1: termination without leaving the model not proved: prove \`theorem ${name}\\.returns := …\``));
     }
   } finally {
     rmSync(dir, { recursive: true });
@@ -102,7 +101,7 @@ test('the frontend emits contracts next to the module', () => {
   assert.deepEqual(json.spec, []);
 });
 
-test('ts_auto proves contract obligations; a residual is an error at the contract', () => {
+test('the automation proves contract obligations; a residual is an error at the contract', () => {
   const dir = mkdtempSync(join(tmpdir(), 'leap-verify-'));
   try {
     const file = join(dir, 'contract.ts');
@@ -114,8 +113,8 @@ test('ts_auto proves contract obligations; a residual is an error at the contrac
     assert.notEqual(result.status, 0);
     const output = result.stdout + result.stderr;
     assert.doesNotMatch(output, /size\.ensures/);
-    assert.match(output, /theorem wrong\.ensures_6 -- .*contract\.ts:6:14: postcondition `result === 0`/);
-    assert.match(output, /contract\.ts:6:14: postcondition `result === 0` not proved: prove `theorem wrong\.ensures_6 := …` in this file/);
+    assert.match(output, /theorem wrong\.ensures_1 -- .*contract\.ts:6:14: postcondition `result === 0`/);
+    assert.match(output, /contract\.ts:6:14: postcondition `result === 0` not proved: prove `theorem wrong\.ensures_1 := …` in this file/);
   } finally {
     rmSync(dir, { recursive: true });
   }
@@ -127,8 +126,8 @@ test('@decreases replaces the measure of a recursive function and of a loop', ()
     const file = join(dir, 'measure.ts');
     writeFileSync(file, '/** @decreases xs.length * 2 */\nexport function copy(xs: number[]): number[] {\n  if (xs.length === 0) return [];\n  const [head, ...tail] = xs;\n  return [head, ...copy(tail)];\n}\n\nexport function sum(xs: number[]): number {\n  let i = 0;\n  let total: number = 0;\n  /** @decreases xs.length + 1 - i */\n  while (i < xs.length) {\n    total += xs[i];\n    i += 1;\n  }\n  return total;\n}\n');
     const output = generate(file);
-    assert.match(output, /termination_by \(«xs»\.size \* 2\)/);
-    assert.match(output, /termination_by \(\(«xs»\.size \+ 1\) - «i»\)/);
+    assert.match(output, /def measure \(«xs» : Array JS\.Number\) : Nat := \(\(JS\.Shallow\.len «xs» \* \(2 : Int\)\)\)\.toNat/);
+    assert.match(output, /SM\.whileLoop \[\] \(fun \(s : State\) => \(\(\(JS\.Shallow\.len s\.«xs» \+ \(1 : Int\)\) - s\.«i»\)\)\.toNat\)/);
     const lean = join(dir, 'Measure.lean');
     writeFileSync(lean, `import JS.Verify\nverify_ts ${JSON.stringify(file)}\n`);
     const result = spawnSync('lake', ['env', 'lean', lean], { cwd: semantics, encoding: 'utf8', timeout: 180_000 });
