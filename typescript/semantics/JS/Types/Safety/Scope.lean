@@ -116,7 +116,7 @@ theorem run_block {n : Nat} {env : EnvLoc} {L : List String} {body : List Stmt} 
   simp only [evalLabeled]
   rw [run_bind, Logic.run_allocEnv]
   dsimp only
-  rw [run_bind, run_instantiate rfl hnd hnorm]
+  rw [run_bind, run_instantiate (fun _ _ => rfl) hnd hnorm]
 
 section scope
 
@@ -213,19 +213,19 @@ theorem safe_block {k : Nat} (ihe : ∀ j ≤ k, ExprSafe FragmentExpr j) (ihs :
     exact ⟨v, .outer pushEnv_env?_new rfl rfl ((Preserves.pushEnv (W := W)).this hv), hvt⟩
   obtain ⟨hen, hflow⟩ := scope_entry (r₀ := { outer := some env }) (Ψ := (Φ.declare ((lexicalNames body).map
       (·.1))).capture (Stmt.summaries (body.filter (· matches .funDecl ..))).inner)
-    ht.store ht.library ht.env rfl rfl rfl hwf₀ ht.tvars ht.closed (ht.wf.extend hdw (fresh_arguments hfresh))
+    ht.store ht.library ht.env rfl rfl rfl rfl hwf₀ ht.tvars ht.closed (ht.wf.extend hdw (fresh_arguments hfresh))
     hfresh hlex hdecl hfd hnd hnorm (fun p hp => covers_functionDecls hc hp) hdw ht.flow.vars ht.flow.scope
     ht.flow.types ht.flow.bounds hthis rfl rfl
   have hd : DeclaredIn (scopeState s { outer := some env } body) s.envs.size (lexNames body) := by
     refine ⟨_, scopeState_env?_new, fun x hx => ?_⟩
     obtain ⟨⟨x', m⟩, hxm, rfl⟩ := List.mem_map.mp hx
-    simp [scopeRec_lexical hnd hxm]
+    simp [scopeRec_lexical (r₀ := { outer := some env }) hnd rfl hxm]
   have ho := safe_stmts (n := k) ihe ihs (Nat.le_succ k) hfo hbody hc hd
     ⟨ht.tvars, hen.ok, ht.library.step hen, hflow, ht.closed,
       hen.closures ht.closures, ht.wf.extend hdw (fresh_arguments hfresh)⟩
   have hrv : ∀ x, decls.lookup x = none → (scopeRec { outer := some env } s.objs.size body).vars.lookup x = none := by
     intro x hx
-    refine scopeRec_none (fun hm' => ?_) (fun hm' => ?_)
+    refine scopeRec_none rfl (fun hm' => ?_) (fun hm' => ?_)
     · obtain ⟨⟨x', m⟩, hxm, rfl⟩ := List.mem_map.mp hm'
       obtain ⟨vt, hvt, _⟩ := hlex x' m hxm
       rw [hx] at hvt; cases hvt

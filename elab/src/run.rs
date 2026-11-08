@@ -19,7 +19,7 @@ pub struct Options {
     pub module_env: bool,
 }
 
-pub fn run<C: Core>(e: &mut Elab<C>, corpus: &str, out_dir: &str, opts: &Options) {
+pub fn run<C: Core + AsMut<crate::meta::Meta>>(e: &mut Elab<C>, corpus: &str, out_dir: &str, opts: &Options) {
     std::fs::create_dir_all(out_dir).expect("out dir");
     crate::elab::lean_meta::preload::<C>();
     let lines: Vec<String> = std::io::BufReader::new(std::fs::File::open(corpus).expect("corpus")).lines().map(|l| l.unwrap()).collect();
@@ -50,12 +50,18 @@ pub fn run<C: Core>(e: &mut Elab<C>, corpus: &str, out_dir: &str, opts: &Options
         crate::stack::take_exceeded();
         if opts.module_env && e.module != module {
             e.m.enter_module(module);
+            let view = e.m.as_mut().module_view();
+            crate::elab::lean_meta::enter_module(e, &view);
             // Theorems made of constants under one module's entries.
             e.simp_const_thms.clear();
         }
         e.module = module;
-        e.m.set_hidden(Some(target));
-        e.m.qlog_start(i, target);
+        let mut hidden = vec![target];
+        if let Some(aux) = v["aux"].as_array() {
+            hidden.extend(aux.iter().map(|a| syntax::name_of_json(&mut e.m.st().names, a)));
+        }
+        e.m.set_hidden(&hidden);
+        e.m.qlog_start(i);
         let i0 = crate::instr::count();
         let r = (|| {
             let vars = e.process_preamble(&preamble)?;
@@ -66,7 +72,8 @@ pub fn run<C: Core>(e: &mut Elab<C>, corpus: &str, out_dir: &str, opts: &Options
         let instr = i1 - i0;
         total_instr += instr;
         let tname = e.m.st().names.display(target);
-        let header = |err: Option<String>| json!({"leapGate": {"index": i, "target": v["name"], "error": err}}).to_string();
+        let added: Vec<Value> = hidden[1..].iter().map(|&a| name_json(&e.m.st_ref().names, a)).collect();
+        let header = |err: Option<String>| json!({"leapGate": {"index": i, "target": v["name"], "aux": added, "error": err}}).to_string();
         match r {
             Ok(mut d) => {
                 ok += 1;
@@ -79,8 +86,39 @@ pub fn run<C: Core>(e: &mut Elab<C>, corpus: &str, out_dir: &str, opts: &Options
                 let us: Vec<_> = d.lparams.iter().map(|&p| e.m.st().lv.param(p)).collect();
                 let x = e.m.st().cnst(target, &us);
                 let check = if d.kind != DeclKind::Theorem { Some(val_check(e, d.ty, x, d.value)) } else { None };
+                let aux = std::mem::take(&mut e.aux_decls);
+                let aux_parts: Vec<_> = aux
+                    .iter()
+                    .enumerate()
+                    .map(|(k, a)| {
+                        let an = e.m.st().names.str(me, &format!("aux{k}"));
+                        let an_ty = e.m.st().names.str(an, "ty");
+                        let an_val = e.m.st().names.str(an, "val");
+                        let us: Vec<_> = a.lparams.iter().map(|&p| e.m.st().lv.param(p)).collect();
+                        let x = e.m.st().cnst(a.name, &us);
+                        let check = a.hints.map(|_| val_check(e, a.ty, x, a.value));
+                        (an, an_ty, an_val, x, check, name_json(&e.m.st_ref().names, a.name))
+                    })
+                    .collect();
                 let mut w = Writer::new(e.m.st_ref(), (1u64 << 40) + ((i as u64) << 28));
                 w.line(&header(None));
+                // Each auxiliary declaration under its gate name, checked against the stock constant it stands
+                // for; the later parts mention it by its gate name.
+                for (a, (an, an_ty, an_val, x, check, stock)) in aux.iter().zip(&aux_parts) {
+                    w.line(&json!({"leapPart": "aux", "stock": stock}).to_string());
+                    match a.hints {
+                        None => w.thm(*an, &a.lparams, a.ty, a.value),
+                        Some(_) => w.def(*an, &a.lparams, a.ty, a.value),
+                    }
+                    // `auxty : T := @X.{us}`.
+                    w.line(r#"{"leapPart":"auxty"}"#);
+                    w.def(*an_ty, &a.lparams, a.ty, *x);
+                    if let Some((vt, vv)) = check {
+                        w.line(r#"{"leapPart":"auxval"}"#);
+                        w.thm(*an_val, &a.lparams, *vt, *vv);
+                    }
+                    w.rename.insert(a.name, *an);
+                }
                 w.line(r#"{"leapPart":"decl"}"#);
                 if d.kind == DeclKind::Theorem {
                     w.thm(me, &d.lparams, d.ty, d.value);
@@ -128,6 +166,21 @@ pub fn run<C: Core>(e: &mut Elab<C>, corpus: &str, out_dir: &str, opts: &Options
     frag.flush().unwrap();
     res.flush().unwrap();
     eprintln!("elaborated {ok} of {n}; {:.3} G instructions", total_instr as f64 / 1e9);
+}
+
+/// A name as the JSON array of its components, as the corpus writes names.
+fn name_json(names: &crate::name::Names, n: Name) -> Value {
+    let mut parts = Vec::new();
+    let mut cur = n;
+    while cur != Name::ANON {
+        parts.push(match names.part(cur) {
+            crate::name::Part::Str(s) => Value::String(names.sym_str(s).to_string()),
+            crate::name::Part::Num(k) => json!(k),
+        });
+        cur = names.prefix(cur);
+    }
+    parts.reverse();
+    Value::Array(parts)
 }
 
 /// The type and value of `∀ P : T → Prop, P x → P v := fun P h => h`.

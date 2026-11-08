@@ -76,7 +76,8 @@ theorem Step.withObj {W W' : StoreTy} {s s' : State} {env : EnvLoc} {sm : Summar
     Step W s (W'.withObj l d) s' env sm inits where
   ext := hst.ext.trans (StoreTy.withObj_ext hw)
   ok := by
-    refine ⟨fun l' d' hd' => ?_, fun l' bs hb => ?_, hst.ok.cells, hst.ok.direct⟩
+    refine ⟨fun l' d' hd' => ?_, fun l' bs hb => ?_, hst.ok.cells,
+      hst.ok.imports_of_envs (StoreTy.withObj_ext hw) (fun _ => rfl) rfl⟩
     rotate_left
     · obtain ⟨hnd, e, he, hv⟩ := hst.ok.envs l' bs hb
       exact ⟨hnd, e, he, fun x t hx => (hv x t hx).imp fun b ⟨hb, hb'⟩ =>

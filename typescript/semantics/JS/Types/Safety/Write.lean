@@ -148,7 +148,8 @@ is well-formed. -/
 theorem setObj_storeOK (hs : StoreOK W s) (hl : RealmOK W s) (hne : s.intrinsics.objectPrototype ≠ l)
     (hok : ∀ d', W.objs l = some d' → ObjOK W s o' d') (hwf : Logic.ObjWF s l o') :
     StoreOK W ({ s with objs := s.objs.set! l o' } : State) := by
-  refine ⟨fun l₂ d₂ hd₂ => ?_, fun l₂ bs hb => ?_, hs.cells.setObj hwf, hs.direct⟩
+  refine ⟨fun l₂ d₂ hd₂ => ?_, fun l₂ bs hb => ?_, hs.cells.setObj hwf,
+    hs.imports_of_envs (WorldExtends.refl W) (fun _ => rfl) rfl⟩
   · by_cases hl₂ : l₂ = l
     · subst hl₂
       exact ⟨o', setObj_obj?_eq ho, setObj_objOK ho hk hl hne (hok d₂ hd₂)⟩

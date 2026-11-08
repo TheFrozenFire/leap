@@ -16,3 +16,6 @@ declare function same<T>(a: T, b: T): boolean;
 
 /** `a` and `b` contain the same elements, each as often, in any order. */
 declare function permutation<T>(a: readonly T[], b: readonly T[]): boolean;
+
+/** The number of consumed elements at the head of a `for-of` loop. */
+declare const iteration: number;

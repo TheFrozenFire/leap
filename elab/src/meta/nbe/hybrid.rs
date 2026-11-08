@@ -16,13 +16,13 @@ use num_bigint::BigUint;
 pub struct Hybrid {
     pub n: Nbe,
     /// The kind of applications headed by a constant, by constant and transparency, direct-mapped
-    /// for the session.
-    heads: Vec<(u32, Transparency, HeadKind)>,
+    /// and stamped with the declaration.
+    heads: Vec<(u32, Transparency, u32, HeadKind)>,
 }
 
 impl Hybrid {
     pub fn new(m: Meta) -> Hybrid {
-        Hybrid { n: Nbe::new(m), heads: vec![(u32::MAX, Transparency::All, HeadKind::Inert); 1 << HEAD_BITS] }
+        Hybrid { n: Nbe::new(m), heads: vec![(u32::MAX, Transparency::All, 0, HeadKind::Inert); 1 << HEAD_BITS] }
     }
 
     /// Whether the value core is predicted to take `e` to weak head normal form in fewer
@@ -35,15 +35,16 @@ impl Hybrid {
         let head = match m.st.get(h) {
             E::Const(c, _) => {
                 let slot = ((c.0 ^ (t as u32) << 29).wrapping_mul(0x9E37_79B9) >> (32 - HEAD_BITS)) as usize;
-                let (k, kt, kind) = self.heads[slot];
-                if k == c.0 && kt == t {
+                let decl = self.n.a.decl;
+                let (k, kt, d, kind) = self.heads[slot];
+                if k == c.0 && kt == t && d == decl {
                     kind
                 } else {
                     let kind = match HeadKind::of_const(m, c) {
                         HeadKind::Reducible | HeadKind::Instance | HeadKind::Regular if !m.can_unfold_name(c) => HeadKind::Stuck,
                         k => k,
                     };
-                    self.heads[slot] = (c.0, t, kind);
+                    self.heads[slot] = (c.0, t, decl, kind);
                     kind
                 }
             }
@@ -123,8 +124,11 @@ impl Core for Hybrid {
     fn reset(&mut self) {
         self.n.reset()
     }
-    fn set_hidden(&mut self, n: Option<Name>) {
-        self.n.m.hidden = n;
+    fn set_hidden(&mut self, hidden: &[Name]) {
+        self.n.m.hidden = hidden.to_vec();
+    }
+    fn add_aux(&mut self, c: Const) {
+        self.n.m.aux.push(c);
     }
     fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]) {
         Meta::set_scope(&mut self.n.m, active, local, erased)
@@ -141,8 +145,8 @@ impl Core for Hybrid {
     fn tick(&mut self) -> bool {
         Meta::tick(&mut self.n.m)
     }
-    fn qlog_start(&mut self, index: usize, target: Name) {
-        Meta::qlog_start(&mut self.n.m, index, target)
+    fn qlog_start(&mut self, index: usize) {
+        Meta::qlog_start(&mut self.n.m, index)
     }
     fn qlog_finish(&mut self) {
         Meta::qlog_finish(&mut self.n.m)
@@ -199,6 +203,9 @@ impl Core for Hybrid {
     }
     fn delayed(&self, m: u32) -> Option<&Delayed> {
         self.n.m.dassign.get(&m)
+    }
+    fn assign_delayed(&mut self, m: u32, fvars: Vec<u32>, pending: u32) {
+        Meta::assign_delayed(&mut self.n.m, m, fvars, pending)
     }
     fn assign(&mut self, m: u32, v: Expr) {
         Meta::assign(&mut self.n.m, m, v)
@@ -462,7 +469,7 @@ impl HeadKind {
         } else if m.st.names.prefix(c) == m.k.nat {
             HeadKind::NatOp
         } else {
-            match m.env.get(c).map(|ci| &ci.kind) {
+            match m.aux_const(c).or_else(|| m.env.get(c)).map(|ci| &ci.kind) {
                 Some(Kind::Rec { .. } | Kind::Quot(_)) => HeadKind::Recursor,
                 Some(Kind::Def { .. }) => match m.info.red(c) {
                     crate::info::Red::Reducible => HeadKind::Reducible,

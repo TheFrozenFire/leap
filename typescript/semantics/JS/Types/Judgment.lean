@@ -556,20 +556,68 @@ inductive AssignsProps : Ctx → Fl → Ty → List PropDef → Fl → Prop
 
 end
 
-/-- A module whose exports have the given types: it requests no modules and has no top-level
-`await`, its top level is a scope in the library context, and it completes normally. -/
-inductive HasModule : Module → List (String × Ty) → Prop
-  | mk : m.requests = [] → m.imports = [] → m.indirectExports = [] → m.starExports = [] →
+/-- The module records of a program as loading creates them (`loadProgram`), on which ResolveExport
+depends. -/
+def _root_.JS.Program.records (p : Program) : Array ModuleRecord :=
+  (p.modules.map fun pm => ({ source := pm.module, loaded := pm.resolved } : ModuleRecord)).toArray
+
+/-- ResolveExport of an export name from the module `j` of a program. -/
+def _root_.JS.Program.resolveExport (p : Program) (j : Nat) (n : String) : Option Resolution :=
+  (resolveExportFrom p.records (resolveBound p.records) j n []).map (·.1)
+
+/-- The type of an import binding of the module `pm` of a program whose modules declare `D` at top
+level: a named import of an export that resolves (ResolveExport) to a declaration of a module of
+the program that typed code cannot assign, a `const` or a function declaration, typed as
+declared. -/
+def _root_.JS.Program.importTy (p : Program) (D : List (List (String × VarTy))) (pm : ProgramModule)
+    (i : ImportEntry) : Option VarTy :=
+  match i.importName with
+  | .namespaceObject => none
+  | .name n =>
+    match pm.resolved.lookup i.moduleRequest with
+    | none => none
+    | some j =>
+      match p.resolveExport j n with
+      | some (.resolved (.binding k y)) =>
+        match (D[k]?).bind (·.lookup y) with
+        | some vt => if vt.mutable then none else some vt
+        | none => none
+      | _ => none
+
+/-- The module `i` of a program whose modules declare `D` at top level, declaring `decls`, with the
+types of its local exports: its requests, those of its import and export declarations, resolve to
+modules of the program, its imports are typed
+from the declarations they resolve to (`Program.importTy`), its re-exports resolve, it has no
+top-level `await`, and its top level is a scope in the library context with its imports, which
+completes normally. -/
+inductive HasModule (p : Program) (D : List (List (String × VarTy))) (i : Nat) :
+    List (String × VarTy) → List (String × Ty) → Prop
+  | mk : p.modules[i]? = some pm → m = pm.module →
+      (∀ r ∈ m.requests, ∃ j, pm.resolved.lookup r = some j ∧ j < p.modules.length) →
+      (∀ ie ∈ m.imports, ie.moduleRequest ∈ m.requests) →
+      (∀ e ∈ m.indirectExports, e.moduleRequest ∈ m.requests) → (∀ r ∈ m.starExports, r ∈ m.requests) →
+      m.imports.mapM (fun ie => (p.importTy D pm ie).map (ie.localName, ·)) = some imps →
+      m.indirectExports.all (fun e => p.resolveExport i e.exportName matches some (.resolved _)) = true →
       Stmt.listSuspends m.body = false →
       decls.map (·.1) = (scopeNames m.body).map (·.1) →
       (decls.map (·.2.mutable)) = (scopeNames m.body).map (·.2) →
-      moduleCtx.fresh (decls.map (·.1)) = true → decls.all (moduleCtx.wf ·.2.ty) = true →
-      Γ = { moduleCtx.extend decls with closureWritten := (Stmt.summaries m.body).innerAssigned } →
+      moduleCtx.fresh ((imps ++ decls).map (·.1)) = true → (imps ++ decls).all (moduleCtx.wf ·.2.ty) = true →
+      Γ = { moduleCtx.extend (imps ++ decls) with closureWritten := (Stmt.summaries m.body).innerAssigned } →
       (∀ x g vt, Stmt.funDecl x g ∈ m.body → Γ.lookup x = some vt → HasFunction Γ g vt.ty) →
       HasStmts Γ (some ((Flow.declare {} ((lexicalNames m.body).map (·.1))).capture
           (Stmt.summaries (m.body.filter (· matches .funDecl ..))).inner)) m.body Φend [] →
       sig = m.exports.map (fun (e, l) => (e, ((decls.lookup l).map (·.ty)).getD .never)) →
       m.exports.all (fun (_, l) => (decls.lookup l).isSome) = true → (m.exports.map (·.1)).Nodup →
-      HasModule m sig
+      HasModule p D i decls sig
+
+/-- A program whose modules declare `D` at top level and have local exports of the types `sigs`:
+it has an entry module, every module is typed (`HasModule`), and its import graph is acyclic,
+each module requesting modules of lower rank. -/
+structure HasProgram (p : Program) (D : List (List (String × VarTy))) (sigs : List (List (String × Ty))) :
+    Prop where
+  entry : p.modules ≠ []
+  modules : ∀ i pm, p.modules[i]? = some pm → ∃ decls sig, D[i]? = some decls ∧ sigs[i]? = some sig ∧
+    HasModule p D i decls sig
+  acyclic : ∃ rank : Nat → Nat, ∀ i pm, p.modules[i]? = some pm → ∀ r j, (r, j) ∈ pm.resolved → rank j < rank i
 
 end JS.Types

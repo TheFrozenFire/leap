@@ -41,6 +41,7 @@ def binaryQ : BinaryOp → Value → Value → Option Value
   | .sub, x, y => (toNumberP x).bind fun a => (toNumberP y).map fun b => .number (Number.sub a b)
   | .mul, x, y => (toNumberP x).bind fun a => (toNumberP y).map fun b => .number (Number.mul a b)
   | .div, x, y => (toNumberP x).bind fun a => (toNumberP y).map fun b => .number (Number.div a b)
+  | .shr, x, y => (toNumberP x).bind fun a => (toNumberP y).map fun b => .number (Number.unsignedRightShift a b)
   | .sar, x, y => (toNumberP x).bind fun a => (toNumberP y).map fun b => .number (Number.signedRightShift a b)
   | _, _, _ => none
 
@@ -186,7 +187,7 @@ theorem run_binaryQ {op : BinaryOp} {x y v : Value} (h : binaryQ op x y = some v
       | (simp only [binaryQ, Option.bind_eq_some_iff, Option.map_eq_some_iff] at h
          obtain ⟨a, ha, b, hb, rfl⟩ := h
          exact run_add ha hb)
-  case sub | mul | div | sar =>
+  case sub | mul | div | sar | shr =>
     simp only [binaryQ, Option.bind_eq_some_iff, Option.map_eq_some_iff] at h
     obtain ⟨a, ha, b, hb, rfl⟩ := h
     exact run_numeric ha hb _ _ rfl (by simp)

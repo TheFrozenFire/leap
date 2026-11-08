@@ -20,13 +20,12 @@ section
 variable {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ : List (String × Ty)} {Φ : Flow}
 
 theorem run_setBinding_tdz {x : String} {l : EnvLoc} {b : Binding} {v : Value} {bs : List (String × Ty)}
-    (hs : StoreOK W s) (hb : BindingAt s env x l b) (hl : W.envs l = some bs) (hv : b.value = none) :
+    (hs : StoreOK W s) (hb : BindingAt s env x l b) (hl : W.envs l = some bs) (hm : b.mutable = true)
+    (hv : b.value = none) :
     run (setBinding env x v) s =
       run (throwError .reference s!"Cannot access '{x}' before initialization" : M Unit) s := by
   obtain ⟨r, hr, hbr⟩ := Logic.lookupBinding_record (hb.lookupBinding hs)
-  obtain ⟨e, he, hi⟩ := hs.direct l bs hl
-  rw [hr] at he
-  cases he
+  have hi := hs.not_import hl hr hbr hm
   simp [setBinding, run_bind, Logic.run_resolve (hb.lookupBinding hs), Logic.run_getEnv hr, hbr, hv,
     run_throwError, hi]
 
@@ -60,7 +59,7 @@ theorem setBinding_out {x : String} {vt : VarTy} {v : Value} {tnew : Ty} (ht : T
   obtain ⟨l, b, bs, hb, hw, hm, hmut', _⟩ := ht.flow.vars x vt hx
   cases hval : b.value with
   | none =>
-    rw [run_setBinding_tdz ht.store hb hw hval]
+    rw [run_setBinding_tdz ht.store hb hw (hmut' hmut) hval]
     exact Out.throwError ht.store ht.library.toRealmOK _ _
   | some u =>
     obtain ⟨r, hr, hbr⟩ := Logic.lookupBinding_record (hb.lookupBinding ht.store)
@@ -91,7 +90,7 @@ theorem setBinding_out {x : String} {vt : VarTy} {v : Value} {tnew : Ty} (ht : T
         obtain ⟨c, hc, _, _⟩ := hb₁
         obtain ⟨rfl, rfl⟩ := hb'.unique hc
         rcases write_binding hr hbr hc with ⟨_, _, rfl⟩ | ⟨hne, _⟩
-        · cases hv'; exact hv
+        · rw [bindingValue_of_value rfl] at hv'; cases hv'; exact hv
         · exact absurd ⟨rfl, rfl⟩ hne
       · rw [Flow.assign_typeOf_other Γ Φ x y tnew hyx] at ht'
         have ht'' : ((Φ.weaken Γ (assignsTo x)).forget []).typeOf Γ y = some t' := by
@@ -196,7 +195,7 @@ theorem safe_update_var {k : Nat} {x : String} {vt : VarTy} {r n : Ty}
   rw [Logic.run_bind, run_pure]
   dsimp only
   simp only [getRef_binding]
-  cases hval : b.value with
+  cases hval : bindingValue s l x b with
   | none =>
     rw [Logic.run_bind, Logic.run_bind, run_getBinding_none ht.store hb hbs hval, run_throwError]
     exact ⟨W, (Grows.push s _).step ht.store (cells_pushError ht.store ht.library.toRealmOK _)
@@ -204,7 +203,7 @@ theorem safe_update_var {k : Nat} {x : String} {vt : VarTy} {r n : Ty}
   | some u =>
     have hu := EnvMatches.current_value (Φ := Φ) ht.flow hx hτ hb hval
     obtain ⟨m, rfl⟩ := hu.number_of_sub hr
-    rw [Logic.run_bind, Logic.run_bind, Logic.run_getBinding (hb.lookupBinding ht.store) hval]
+    rw [Logic.run_bind, Logic.run_bind, run_getBinding_some ht.store hb hval]
     dsimp only
     rw [run_pure]
     dsimp only
@@ -239,14 +238,14 @@ theorem safe_assignOp_var {k : Nat} {P : Expr → Prop} (ih : ExprSafe P (k + 1)
   rw [Logic.run_bind, run_pure]
   dsimp only
   simp only [getRef_binding]
-  cases hval : b.value with
+  cases hval : bindingValue s l x b with
   | none =>
     rw [Logic.run_bind, Logic.run_bind, run_getBinding_none ht.store hb hbs hval, run_throwError]
     exact ⟨W, (Grows.push s _).step ht.store (cells_pushError ht.store ht.library.toRealmOK _)
       (ClosuresFrom.push s _ (fun _ h => by simp [errorObj] at h)) env _ [], by simp [Value.Valid]⟩
   | some u =>
     have hu := EnvMatches.current_value (Φ := Φ) ht.flow hx hτ hb hval
-    rw [Logic.run_bind, Logic.run_bind, Logic.run_getBinding (hb.lookupBinding ht.store) hval]
+    rw [Logic.run_bind, Logic.run_bind, run_getBinding_some ht.store hb hval]
     dsimp only
     rw [run_pure]
     dsimp only

@@ -342,7 +342,7 @@ pub fn save(dir: &Path, st: &Store, env: &Env, env_names: u32, export: &Path, mo
     replace_parts(&dir.join("nodes.bin"), &[bytemuck::cast_slice(n0), bytemuck::cast_slice(n1)])?;
     replace_parts(&dir.join("info.bin"), &[bytemuck::cast_slice(i0), bytemuck::cast_slice(i1)])?;
     replace(&dir.join("table.bin"), bytemuck::cast_slice(table))?;
-    for f in ["modules.txt", "imports.txt"] {
+    for f in ["modules.txt", "imports.txt", "visibility.jsonl"] {
         replace(&dir.join(f), &std::fs::read(export.join(f))?)?;
     }
     replace(&dir.join("modules.bin"), bytemuck::cast_slice(modules))?;

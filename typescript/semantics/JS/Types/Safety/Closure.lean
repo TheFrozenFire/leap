@@ -94,6 +94,8 @@ records hold values of their types. -/
 theorem FlowOK.entry_of
     (henvs : ∀ l bs, W.envs l = some bs → (bs.map (·.1)).Nodup ∧ ∃ e, s.env? l = some e ∧
       ∀ x t, (x, t) ∈ bs → ∃ b, e.vars.lookup x = some b ∧ ∀ v, b.value = some v → ValueHasType W v t)
+    (himports : ∀ l bs, W.envs l = some bs → ∃ e, s.env? l = some e ∧
+      ∀ x t y, e.indirect.lookup x = some (t, y) → ImportOK W s l e bs x t y)
     (h : FlowOK W s env Γ σ Φ) : FlowOK W s env Γ σ (entryFlow []) := by
   refine h.retype (fun i a hi => by simp [entryFlow] at hi) (fun x t hx => by simp [entryFlow] at hx) ?_
   intro x vt l b v t hx hb hv ht
@@ -101,17 +103,12 @@ theorem FlowOK.entry_of
   subst t
   obtain ⟨l', b', bs, hb', hw, hm, _⟩ := h.vars x vt hx
   obtain ⟨rfl, rfl⟩ := hb.unique hb'
-  obtain ⟨_, e, he, hvars⟩ := henvs l bs hw
-  obtain ⟨e', he', hx'⟩ := hb.2
-  cases Option.some.inj (he.symm.trans he')
-  obtain ⟨b', hb'', htyped⟩ := hvars x _ hm
-  cases Option.some.inj (hx'.symm.trans hb'')
-  exact htyped v hv
+  exact binding_of henvs himports hb hw hm hv
 
 /-- The facts that hold whenever a function can be called hold where it is created. -/
 theorem FlowOK.entry (hs : StoreOK W s) (h : FlowOK W s env Γ σ Φ) :
     FlowOK W s env Γ σ (entryFlow []) :=
-  FlowOK.entry_of hs.envs h
+  FlowOK.entry_of hs.envs hs.imports h
 
 /-- A new closure over `env`, whose code is typed in the context `env` matches, has the
 function's type in the store typing that gains it. -/
@@ -150,7 +147,7 @@ theorem Step.alloc_closure {F : Ty} {c : Closure} {o : Obj} {f : Function} {sm :
   ext := StoreTy.withObj_ext hs.objs_none
   ok := by
     have hl := hs.objs_none
-    refine ⟨fun l d hd => ?_, fun l bs hb => ?_, hcells, fun l bs hb => (hs.direct l bs hb).imp fun e ⟨he, hi⟩ => ⟨by rw [hg.envs]; exact he, hi⟩⟩
+    refine ⟨fun l d hd => ?_, fun l bs hb => ?_, hcells, hs.imports_of_envs (StoreTy.withObj_ext hl) hg.envs hg.globalEnv⟩
     · simp only [StoreTy.withObj] at hd
       split at hd
       · rename_i he
@@ -334,7 +331,7 @@ theorem Step.alloc_storage {W : StoreTy} {s : State} {o : Obj} {d : ObjTy} {env 
   ok := by
     have hl := hs.objs_none
     have hg := Grows.push s o
-    refine ⟨fun l d' hd' => ?_, fun l bs hb => ?_, hcells, fun l bs hb => (hs.direct l bs hb).imp fun e ⟨he, hi⟩ => ⟨by rw [hg.envs]; exact he, hi⟩⟩
+    refine ⟨fun l d' hd' => ?_, fun l bs hb => ?_, hcells, hs.imports_of_envs (StoreTy.withObj_ext hl) hg.envs hg.globalEnv⟩
     · simp only [StoreTy.withObj] at hd'
       split at hd'
       · rename_i he; subst he; cases hd'

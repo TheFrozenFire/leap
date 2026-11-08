@@ -468,15 +468,11 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
     // A context Lean made from one of the versions, the newest it extends.
     for i in (0..=top).rev() {
         let base = rt.host.sync.versions[i].obj;
-        let (mut decls, mut assigns, mut removed) = (Vec::new(), Vec::new(), false);
+        let (mut decls, mut assigns, mut delayed, mut removed) = (Vec::new(), Vec::new(), Vec::new(), false);
         unsafe {
             phm_added(ctor_get(base, mctx::DECLS), ctor_get(m, mctx::DECLS), &mut decls, &mut removed);
             phm_added(ctor_get(base, mctx::EASSIGNMENT), ctor_get(m, mctx::EASSIGNMENT), &mut assigns, &mut removed);
-            let mut d = Vec::new();
-            phm_added(ctor_get(base, mctx::DASSIGNMENT), ctor_get(m, mctx::DASSIGNMENT), &mut d, &mut removed);
-            if !d.is_empty() {
-                return trap("delayed assignment made by Lean code");
-            }
+            phm_added(ctor_get(base, mctx::DASSIGNMENT), ctor_get(m, mctx::DASSIGNMENT), &mut delayed, &mut removed);
         }
         let (mut ldecls, mut lassigns) = (Vec::new(), Vec::new());
         unsafe {
@@ -562,6 +558,32 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             if rt.host.elab().m.assignment(j) != Some(v) {
                 rt.host.elab().m.assign(j, v);
             }
+            open.remove(&j);
+        }
+        // `DelayedMetavarAssignment { fvars, mvarIdPending }`, for a metavariable the engine has unassigned.
+        for (k, v) in delayed {
+            let Some(&j) = rt.host.hs.mvar_of.get(&NameKey(k)) else {
+                return trap(format!("delayed assignment of unknown metavariable {}", name_string(k)));
+            };
+            if rt.host.elab().m.delayed(j).is_some() {
+                continue;
+            }
+            if rt.host.elab().m.assignment(j).is_some() {
+                return trap(format!("delayed assignment of assigned metavariable {}", name_string(k)));
+            }
+            let (fs, pending) = unsafe { (ctor_get(v, 0), ctor_get(v, 1)) };
+            let Some(&p) = rt.host.hs.mvar_of.get(&NameKey(pending)) else {
+                return trap(format!("delayed assignment to unknown metavariable {}", name_string(pending)));
+            };
+            let mut fvars = Vec::new();
+            for i in 0..unsafe { array_size(fs) } {
+                let x = to_expr(&mut rt.host, unsafe { array_get(fs, i) })?;
+                match rt.host.elab().m.st_ref().get(x) {
+                    E::FVar(id) => fvars.push(id),
+                    _ => return trap("a delayed assignment over a term that is not a free variable"),
+                }
+            }
+            rt.host.elab().m.assign_delayed(j, fvars, p);
             open.remove(&j);
         }
         let saved = rt.host.elab().m.save();
