@@ -1645,7 +1645,8 @@ refine link_run (σ := ${q(name)}.State) (ρ := ${q(name)}.R) (s₀ := (${init} 
     // The contract layer: the translation of contract expressions over Lean values.
     const fc = contractOf(f);
     type CT = 'prop' | 'nat' | Ty;
-    type CV = { code: string; ty: CT; call?: boolean };
+    /** A contract value: its Lean code and type, whether it is a call of a model, and for a result of `T | null` the `Option` it reads. */
+    type CV = { code: string; ty: CT; call?: boolean; opt?: string };
     const isNat = (t: CT) => t === 'nat';
     const isIntish = (t: CT) => t === 'nat' || (typeof t === 'object' && t.k === 'int');
     const tk = (t: CT) => typeof t === 'object' ? t.k : t;
@@ -1774,6 +1775,12 @@ refine link_run (σ := ${q(name)}.State) (ρ := ${q(name)}.R) (s₀ := (${init} 
           const a = asProp(L(e.left), e.left), b = asProp(L(e.right), e.right);
           return { code: `(${a} ${op === '&&' ? '∧' : '∨'} ${b})`, ty: 'prop' };
         }
+        const isNull = (x: ts.Expression) => strip(x).kind === ts.SyntaxKind.NullKeyword;
+        if (['===', '!==', '==', '!='].includes(op) && (isNull(e.left) || isNull(e.right))) {
+          const v = L(isNull(e.left) ? e.right : e.left);
+          if (!v.opt) fail(e, 'null is compared with a result of type T | null');
+          return { code: `(${v.opt} ${op === '===' || op === '==' ? '=' : '≠'} none)`, ty: 'prop' };
+        }
         const a = L(e.left), b = L(e.right);
         const numeric = (v: CV) => isIntish(v.ty) || tk(v.ty) === 'num';
         if (['===', '!==', '==', '!='].includes(op)) {
@@ -1816,7 +1823,8 @@ refine link_run (σ := ${q(name)}.State) (ρ := ${q(name)}.R) (s₀ := (${init} 
       const req = fc.requires.map(t => asProp(logic(t.expr, env, undefined), t.expr));
       let post: string[] = [];
       if (r !== undefined) {
-        const res = resultTy.k === 'unit' ? undefined : vOf(effParams.length ? `${r}.1` : r, resultTy as Ty);
+        const rv = effParams.length ? `${r}.1` : r;
+        const res = resultTy.k === 'unit' ? undefined : result.nullable ? { ...vOf(`(${rv}.getD 0)`, resultTy as Ty), opt: rv } : vOf(rv, resultTy as Ty);
         const final = new Map(env);
         effParams.forEach((sl, i) => final.set(sl.v.name, vOf(`${r}${'.2'.repeat(i + 1)}${i + 1 === effParams.length ? '' : '.1'}`, sl.v.ty)));
         if (res) final.set('result', res);

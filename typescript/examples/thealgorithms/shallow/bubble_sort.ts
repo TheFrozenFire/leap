@@ -15,6 +15,10 @@
  * @return {number[]} - The sorted array.
  * @see [Bubble Sort](https://www.freecodecamp.org/news/bubble-sort)
  * @example bubbleSort([8, 3, 5, 1, 4, 2]) = [1, 2, 3, 4, 5, 8]
+ * @requires forall(i, i < arr.length, !Number.isNaN(arr[i]))
+ * @ensures same(result, arr)
+ * @ensures permutation(result, old(arr))
+ * @ensures forall(a, a < result.length, forall(b, a < b && b < result.length, result[a] <= result[b]))
  */
 
 export function bubbleSort(arr: number[]): number[] {

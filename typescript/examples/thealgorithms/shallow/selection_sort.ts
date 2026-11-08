@@ -15,6 +15,10 @@
  * @return {number[]} - The sorted array.
  * @see [Selection Sort](https://www.javatpoint.com/selection-sort)
  * @example selectionSort([12, 29, 25, 8, 32, 17, 40]) = [8, 12, 17, 25, 29, 32, 40]
+ * @requires forall(i, i < items.length, !Number.isNaN(items[i]))
+ * @ensures same(result, items)
+ * @ensures permutation(result, old(items))
+ * @ensures forall(a, a < result.length, forall(b, a < b && b < result.length, result[a] <= result[b]))
  */
 
 export function selectionSort(items: number[]) {

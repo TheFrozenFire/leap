@@ -61,6 +61,3 @@ input_dir shallowSources where
 lean_lib TheAlgorithmsShallow where
   weakLeanArgs := #["-j1"]
   extraDepTargets := #[`shallowSources, `generator, `parser, `serializer, `contracts, `specDeclaration]
-
-lean_lib TheAlgorithmsShallowProofs where
-  weakLeanArgs := #["-j1"]

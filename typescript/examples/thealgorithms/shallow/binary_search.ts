@@ -12,6 +12,12 @@
  * @see [BinarySearch](https://www.geeksforgeeks.org/binary-search/)
  * @example binarySearch([1,2,3], 2) => 1
  * @example binarySearch([4,5,6], 2) => null
+ * @requires start === 0 && end === array.length - 1
+ * @requires !Number.isNaN(target) && forall(i, i < array.length, !Number.isNaN(array[i]))
+ * @requires forall(a, a < array.length, forall(b, a < b && b < array.length, array[a] <= array[b]))
+ * @requires array.length <= 1073741824
+ * @ensures result === null || (0 <= result && result < array.length && array[result] === target)
+ * @ensures result !== null || forall(k, k < array.length, array[k] !== target)
  */
 
 export function binarySearchIterative(
@@ -40,7 +46,15 @@ export function binarySearchIterative(
   return array[middle] === target ? middle : null
 }
 
-/** @decreases end - start + 1 */
+/**
+ * @decreases end - start + 1
+ * @requires start === 0 && end === array.length - 1
+ * @requires !Number.isNaN(target) && forall(i, i < array.length, !Number.isNaN(array[i]))
+ * @requires forall(a, a < array.length, forall(b, a < b && b < array.length, array[a] <= array[b]))
+ * @requires array.length <= 1073741824
+ * @ensures result === null || (0 <= result && result < array.length && array[result] === target)
+ * @ensures result !== null || forall(k, k < array.length, array[k] !== target)
+ */
 export function binarySearchRecursive(
   array: number[],
   target: number,

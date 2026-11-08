@@ -211,13 +211,7 @@ namespace JS
 
 /-! The lemmas `ts_auto` adds to the default `simp` and `grind` sets. -/
 
-/-- `Option.bind_some` as a rewrite that is not definitional for `simp`: used definitionally, the kernel checks `(some k).bind f` against `f k` by unfolding `f`, which can recurse too deeply. -/
-@[ts_model] theorem Shallow.bind_some' {α β : Type} (a : α) (f : α → Option β) : (some a).bind f = f a := by
-  rw [Option.bind_some]
-
-/-- `Option.map_some` as a rewrite that is not definitional for `simp`, like `bind_some'`. -/
-@[ts_model] theorem Shallow.map_some' {α β : Type} (a : α) (f : α → β) : (some a).map f = some (f a) := by
-  rw [Option.map_some]
+attribute [ts_model] Verify.Lib.bind_some' Verify.Lib.map_some'
 
 attribute [ts_model] Shallow.SM.seq Shallow.SM.bind Shallow.SM.step Shallow.SM.skip Shallow.SM.ite Shallow.SM.lift
   Shallow.SM.ret Shallow.SM.retWith Shallow.SM.brk Shallow.SM.cont Shallow.runModel Shallow.safe Shallow.iadd
@@ -228,11 +222,10 @@ attribute [ts_model] Shallow.SM.seq Shallow.SM.bind Shallow.SM.step Shallow.SM.s
   Int.natAbs_zero Int.natAbs_neg Int.toNat_zero Int.toNat_one Int.toNat_natCast Option.getD_none Option.getD_some reduceIte reduceDIte
   Int.reduceAdd Int.reduceSub Int.reduceMul Int.reduceNeg Int.reduceLE Int.reduceLT Nat.reducePow Nat.reduceLeDiff
 
-@[ts_model] theorem Shallow.toNum_number (n : Number) : Shallow.Numeric.toNum n = n := rfl
+attribute [ts_model] Verify.Lib.toNum_number Verify.Lib.toNum_option Verify.Lib.num_some
+
 @[ts_model] theorem Shallow.toNum_int (i : Int) : Shallow.Numeric.toNum i = Number.ofInt i := rfl
-@[ts_model] theorem Shallow.toNum_option (x : Option Number) : Shallow.Numeric.toNum x = Shallow.num x := rfl
 @[ts_model] theorem Shallow.natAbs_lit (n : Nat) : Int.natAbs (no_index (OfNat.ofNat n : Int)) = OfNat.ofNat n := rfl
-@[ts_model] theorem Shallow.num_some (n : Number) : Shallow.num (some n) = n := rfl
 @[ts_model] theorem Shallow.eqU_some (n t : Number) : Shallow.eqU (some n) t = Number.equal n t := rfl
 @[ts_model] theorem Shallow.eqU_none (t : Number) : Shallow.eqU none t = false := rfl
 
