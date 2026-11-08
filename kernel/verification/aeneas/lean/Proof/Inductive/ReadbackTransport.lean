@@ -51,4 +51,18 @@ theorem _root_.Kernel.Proof.Nbe.CodeReadback.transport {W t environment locals �
   | app arg rest iha ihr => rename_i target frame; exact .app (iha frame) (ihr _ frame)
   | proj cname rest ih => rename_i target frame; exact .proj (cname.mono growth) (ih _ frame)
 
+/-- A read-back spine retains its expression when syntax, the declaration world and the frame grow. -/
+theorem _root_.Kernel.Proof.Nbe.SpineReadback.transport {W t environment locals Δ head spine expr}
+    (read : SpineReadback W t environment locals Δ head spine expr)
+    {W' t' environment' Δ'}
+    (world : WorldExtends W W') (closed : W.Closed)
+    (growth : ReadingExtends t t' environment environment') (frame : FrameGrows Δ Δ') :
+    SpineReadback W' t' environment' locals Δ' head spine expr := by
+  induction spine generalizing head expr with
+  | nil => cases read; exact .nil
+  | cons elim spine ih =>
+    cases read with
+    | app arg rest => exact .app (arg.transport world closed growth frame) (ih rest)
+    | proj cname rest => exact .proj (cname.mono growth) (ih rest)
+
 end Kernel.Proof.Inductive
