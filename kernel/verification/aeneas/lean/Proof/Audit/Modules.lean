@@ -1112,6 +1112,7 @@ import Proof.Nbe.ValueTypeFootprintBT
 import Proof.Nbe.WhnfPrefix
 import Proof.QuoteBlock
 import Proof.Reader.BytewiseNatural
+import Proof.Reader.CheckingJobs
 import Proof.Reader.Cursor
 import Proof.Reader.CursorEncoding
 import Proof.Reader.DecimalBytes
