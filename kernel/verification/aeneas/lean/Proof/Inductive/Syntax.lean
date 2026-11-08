@@ -78,6 +78,8 @@ structure Checking where
   hasType : List Local → Bool → Expr → Expr → Prop
   whnf : List Local → Expr → Expr → Prop
   defeq : List Local → Expr → Expr → Prop
+  /-- The actual inference and weak-head witness classifies the expression's inferred type: true exposes `Sort 0`; false exposes anything else, including a non-sort. The relation quantifies over that run's witness and requires neither quotation nor normalization determinism. -/
+  isProp : List Local → Expr → Bool → Prop
 
 /-- A prefix of a reduced Π telescope opened with specified local values. Each parameter domain is compared with the supplied local's type. -/
 inductive Opens (J : Checking) : List Local → Expr → List Local → Expr → Prop

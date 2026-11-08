@@ -95,7 +95,10 @@ impl<C: Core> Elab<C> {
     pub(super) fn tac_clear(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
         let mut g = self.main_goal_pub(goals)?;
         self.goal_type(g);
-        let xs = self.local_ids(&stx.arg(1))?;
+        // `sortFVarIds`: cleared from the last in the context.
+        let mut xs = self.local_ids(&stx.arg(1))?;
+        let order = self.m.ctx_fvars(self.m.lctx());
+        xs.sort_by_key(|x| order.iter().position(|y| y == x));
         for &x in xs.iter().rev() {
             g = self.clear(g, x)?;
         }

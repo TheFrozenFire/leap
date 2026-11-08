@@ -73,6 +73,8 @@ def world : World where
   known := ⟨none, none, none, none, none, none, none, none, none, none, none, none⟩
   natOp _ := none
   authorized _ := False
+  terms := Storage.terms [] [] (by simp) (by simp)
+  environment := Storage.environment
 
 def root : CEnv := .mk id []
 

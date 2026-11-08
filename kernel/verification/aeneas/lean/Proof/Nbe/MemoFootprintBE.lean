@@ -21,7 +21,7 @@ theorem eval_memo_footprint_body (W : World) (names : verified_arena.Arena env.N
   obtain ⟨free, hfree, h⟩ := bind_eq_ok h
   split at h
   · exact guarded_eval_footprint
-      { call_once := Proof.Core.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVError.call_once fs }
+      { call_once := Proof.Core.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once fs }
       (fun env e => (env, e)) ih.eval_memo_closure_call_once_footprint self env e out h
         G Δ σ hinv hσ hb hu hterms n hp ht hσp
   · obtain ⟨⟨r, self1⟩, hkcall, h⟩ := bind_eq_ok h
@@ -32,7 +32,10 @@ theorem eval_memo_footprint_body (W : World) (names : verified_arena.Arena env.N
       cases Result.ok_injective h
       exact ⟨hfp1, hp1, fun _ h => by cases h⟩
     | Ok keyenv =>
-      obtain ⟨τ, hτ, hscτ, huτ, hagree, hbound⟩ := hq1 keyenv rfl
+      obtain ⟨τ, hτ, hscτ, huτ, hagree⟩ := hq1 keyenv rfl
+      have hbound : keyenv.val < U32.max := by
+        have := hinv1.store.bounds.env_lt hτ
+        omega
       obtain ⟨τp, hτp, hτpre⟩ := hpr1 keyenv rfl
       have hτeq := Reads.functional hτp hτ
       subst τp
@@ -53,7 +56,7 @@ theorem eval_memo_footprint_body (W : World) (names : verified_arena.Arena env.N
         have hb1 : τ.Below Δ1.depth := by rw [hf1.depth]; exact hscτ _ hb
         have ht1 : TermScoped W Δ1.termLocals.length e := by rw [hf1.termLocals]; exact hterms
         have hguardp := guarded_eval_footprint
-          { call_once := Proof.Core.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVError.call_once fs }
+          { call_once := Proof.Core.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once fs }
           (fun env e => (env, e)) ih.eval_memo_closure_1_call_once_footprint
           self1 keyenv e _ hguard G1 Δ1 τ hinv1 hτ hb1 huτ1 ht1
         obtain ⟨hfp2, hp2, hpr2⟩ := hguardp n hp1 ht hτpre
@@ -67,7 +70,7 @@ theorem eval_memo_footprint_body (W : World) (names : verified_arena.Arena env.N
           cases Result.ok_injective h
           obtain ⟨G2, Δ2, hg2, hf2, hinv2, hx2, hq2⟩ :=
             guarded_eval_contract
-              { call_once := Proof.Core.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVError.call_once fs }
+              { call_once := Proof.Core.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once fs }
               (fun env e => (env, e)) ih.eval_memo_closure_1_call_once self1 keyenv e _ hguard
               G1 Δ1 τ hinv1 hτ hb1 huτ1 ht1
           have hpres : ∀ m, TermScoped W m e → τ.LocalPrefix W m → a.LocalPrefix W m := by

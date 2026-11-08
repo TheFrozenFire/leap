@@ -13,7 +13,7 @@ theorem conv_eta_closure_body (W : World) (names : verified_arena.Arena env.Name
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
     Contract.conv_eta_closure_call_once W names (Proof.Core.body fs) := by
   intro p q self x out h G Δ dP σP bP Q a hi hp hq hx hbP hbQ hba hup huq hux
-  dsimp only [Proof.Core.conv_eta.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolError.call_once,
+  dsimp only [Proof.Core.conv_eta.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolFailure.call_once,
     Proof.Core.body] at h
   let o := (G.pairOrigin p q).join (G.handles.val x)
   have ho : o.Allows Δ := LocalOrigin.join_allows (LocalOrigin.join_allows hup huq) hux

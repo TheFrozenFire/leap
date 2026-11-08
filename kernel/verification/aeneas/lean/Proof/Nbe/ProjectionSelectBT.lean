@@ -11,20 +11,20 @@ set_option maxHeartbeats 2000000
 noncomputable def projectionCheckBT (fs : Proof.Core.Functions) (self : nbe.Engine)
     (p : nbe.Pi) (prop : Bool) (iter : core.ops.range.Range Std.U32) :
     Result (Sum (nbe.Engine × core.ops.range.Range Std.U32)
-      (core.result.Result nbe.V error_ast.Error × nbe.Engine)) :=
+      (core.result.Result nbe.V nbe.Failure × nbe.Engine)) :=
   if prop
   then
     do
     let (r2, self3) ← Proof.Core.pi_domain fs self p
     let s14 : _root_.Sum ((core.result.Result nbe.V
-      error_ast.Error) × nbe.Engine) (nbe.Engine ×
+      nbe.Failure) × nbe.Engine) (nbe.Engine ×
       (core.ops.range.Range Std.U32)) ←
       match r2 with
       | core.result.Result.Ok p1 =>
         do
         let (r3, self4) ← Proof.Core.is_prop_type fs self3 p1
         let s15 : _root_.Sum ((core.result.Result nbe.V
-          error_ast.Error) × _) _ ←
+          nbe.Failure) × _) _ ←
           match r3 with
           | core.result.Result.Ok p2 =>
             if p2
@@ -33,7 +33,7 @@ noncomputable def projectionCheckBT (fs : Proof.Core.Functions) (self : nbe.Engi
               do
               let e5 ←
                 core.convert.IntoFrom.into
-                  error_ast.Error.Insts.CoreConvertFromShared0Str
+                  nbe.Failure.Insts.CoreConvertFromShared0Str
                   (toStr "projection depends on data in Prop")
               ok (Sum.inl (core.result.Result.Err e5, self4))
           | core.result.Result.Err e5 =>
@@ -51,7 +51,7 @@ noncomputable def projectionCheckBT (fs : Proof.Core.Functions) (self : nbe.Engi
 noncomputable def projectionSelectBT (fs : Proof.Core.Functions) (self : nbe.Engine)
     (p : nbe.Pi) (s : nbe.V) (n f : Std.U32) (prop uses : Bool) (iter : core.ops.range.Range Std.U32) :
     Result (Sum (nbe.Engine × core.ops.range.Range Std.U32 × nbe.V)
-      (core.result.Result nbe.V error_ast.Error × nbe.Engine)) :=
+      (core.result.Result nbe.V nbe.Failure × nbe.Engine)) :=
   if uses
   then
     do

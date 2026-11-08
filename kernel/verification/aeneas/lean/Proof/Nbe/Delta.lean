@@ -9,7 +9,7 @@ set_option maxHeartbeats 3000000
 
 /-- The delta tail tries cheap probes, proof irrelevance, eliminators and definitions before cold conversion. -/
 noncomputable def deltaTail (fs : Proof.Core.Functions) (same : Bool) (rank : U8) :
-    nbe.Engine → nbe.V → nbe.V → Result (core.result.Result nbe.Step error_ast.Error × nbe.Engine) :=
+    nbe.Engine → nbe.V → nbe.V → Result (core.result.Result nbe.Step nbe.Failure × nbe.Engine) :=
   afterAction
     (if same then if rank > 0#u8 then
       andAction (boolAction (congruentBool fs nbe.PROBE_BUDGET)) (spineAction fs same true)

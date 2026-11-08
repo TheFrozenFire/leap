@@ -295,8 +295,7 @@ impl<C: Core> Elab<C> {
             let id = decl_id.arg(0).ident_name().unwrap_or(Name::ANON);
             let id = self.m.st().names.erase_macro_scopes(id);
             let root = self.m.k().root_prefix;
-            let is_private = stx.arg(0).has_atom("private");
-            if !self.m.st().names.prefix(id).is_anon() && self.m.st().names.root(id) != root && !is_private {
+            if !self.m.st().names.prefix(id).is_anon() && self.m.st().names.root(id) != root {
                 let pre = self.m.st().names.prefix(id);
                 for p in self.m.st().names.parts(pre) {
                     self.scope.ns = self.m.st().names.mk(self.scope.ns, p);
@@ -451,15 +450,19 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `withAutoBoundImplicit`: run `k`; when it meets an unbound name that may be bound
     /// implicitly, restore the state, add the name as an implicit local of a fresh type, and run `k`
-    /// again. Returns `k`'s result with the locals bound, oldest first.
+    /// again. An unknown dotted identifier on the way is elaborated as `sorry`, as a later name may be bound
+    /// and resolve it; a pass that ends without that fails with its error. Returns `k`'s result with the
+    /// locals bound, oldest first.
     fn with_auto_bound<T>(&mut self, mut k: impl FnMut(&mut Self) -> R<T>) -> R<(T, Vec<Expr>)> {
         if !self.m.opts().auto_implicit {
             return Ok((k(self)?, Vec::new()));
         }
         let outer = self.auto_bound.replace(Vec::new());
+        let outer_sorries = std::mem::take(&mut self.auto_bound_sorries);
         let r = loop {
             let s = self.save_elab();
             let lctx = self.m.lctx();
+            self.auto_bound_sorries.clear();
             match k(self) {
                 Err(Ex::AutoBound(n)) => {
                     self.restore_elab(&s);
@@ -468,9 +471,12 @@ impl<C: Core> Elab<C> {
                     let x = self.m.push_local(n, t, None, BI::Implicit, false);
                     self.auto_bound.as_mut().unwrap().push(x);
                 }
+                // An identifier elaborated as `sorry` that no restart resolved is the pass's error.
+                Ok(_) if !self.auto_bound_sorries.is_empty() => break err(self.auto_bound_sorries[0].clone()),
                 r => break r,
             }
         };
+        self.auto_bound_sorries = outer_sorries;
         let autos = std::mem::replace(&mut self.auto_bound, outer).unwrap();
         Ok((r?, autos))
     }

@@ -11,7 +11,7 @@ theorem stateBound (s : nbe.Engine) : StateBound s := Slice.length_ineq s.s.vals
 
 /-- The state bound covers both Rust success and Rust error; successful argument peeling does not increase the remaining argument count. -/
 def LamArgsPost (i : Usize)
-    (out : (core.result.Result (nbe.EnvId × U32 × Usize) error_ast.Error) × nbe.Engine) : Prop :=
+    (out : (core.result.Result (nbe.EnvId × U32 × Usize) nbe.Failure) × nbe.Engine) : Prop :=
   StateBound out.2 ∧ ∀ env body remaining,
     out.1 = core.result.Result.Ok (env, body, remaining) → remaining.val ≤ i.val
 

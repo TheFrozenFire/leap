@@ -12,7 +12,7 @@ set_option maxSynthPendingDepth 128
 /-- Skipping the proposition test supplies the infer-only projection premise. -/
 noncomputable def projectionPropBT (fs : Proof.Core.Functions) (self : nbe.Engine)
     (v : nbe.V) (check : Bool) :
-    Result (Sum (nbe.Engine × Bool) (core.result.Result nbe.V error_ast.Error × nbe.Engine)) :=
+    Result (Sum (nbe.Engine × Bool) (core.result.Result nbe.V nbe.Failure × nbe.Engine)) :=
   if check then do
     let (r, en) ← Proof.Core.is_prop_type fs self v
     match r with
@@ -102,12 +102,12 @@ theorem smallvec_prefArgsBT {args : smallvec.SmallVec (Array nbe.V 8#usize) nbe.
 noncomputable def projectionNamedBT (fs : Proof.Core.Functions) (self : nbe.Engine)
     (view : nbe.View) (s st : nbe.V) (n i : Std.U32) (check1 : Bool)
     (val : nbe.V) (sn ls sp : Std.U32) :
-    Result (core.result.Result nbe.V error_ast.Error × nbe.Engine) := do
+    Result (core.result.Result nbe.V nbe.Failure × nbe.Engine) := do
   if sn != n
   then
     let e ←
       core.convert.IntoFrom.into
-        error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
+        nbe.Failure.Insts.CoreConvertFromShared0Str (toStr
         "projection structure name mismatch")
     ok (core.result.Result.Err e, self)
   else
@@ -116,7 +116,7 @@ noncomputable def projectionNamedBT (fs : Proof.Core.Functions) (self : nbe.Engi
     then
       let e ←
         core.convert.IntoFrom.into
-          error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
+          nbe.Failure.Insts.CoreConvertFromShared0Str (toStr
           "projection structure name mismatch")
       ok (core.result.Result.Err e, self)
     else
@@ -130,7 +130,7 @@ noncomputable def projectionNamedBT (fs : Proof.Core.Functions) (self : nbe.Engi
           then
             let e ←
               core.convert.IntoFrom.into
-                error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
+                nbe.Failure.Insts.CoreConvertFromShared0Str (toStr
                 "invalid structure projection")
             ok (core.result.Result.Err e, self)
           else
@@ -141,12 +141,12 @@ noncomputable def projectionNamedBT (fs : Proof.Core.Functions) (self : nbe.Engi
             then
               let e ←
                 core.convert.IntoFrom.into
-                  error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
+                  nbe.Failure.Insts.CoreConvertFromShared0Str (toStr
                   "invalid structure projection")
               ok (core.result.Result.Err e, self)
             else
               let s1 : _root_.Sum _ ((core.result.Result nbe.V
-                error_ast.Error) × _) ←
+                nbe.Failure) × _) ←
                 projectionPropBT fs self val check1
               match s1 with
               | Sum.inl p =>
@@ -169,7 +169,7 @@ noncomputable def projectionNamedBT (fs : Proof.Core.Functions) (self : nbe.Engi
                     SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
                       s2
                   let s3 : _root_.Sum ((core.result.Result nbe.V
-                    error_ast.Error) × nbe.Engine) (nbe.V × nbe.Engine) ←
+                    nbe.Failure) × nbe.Engine) (nbe.V × nbe.Engine) ←
                     Proof.Core.projection_type_loop0 fs iter self3 s st n i
                       check1 val sn ls sp params indices ctors
                       val1.name val1.params val1.ty params indices b1 v2
@@ -187,7 +187,7 @@ noncomputable def projectionNamedBT (fs : Proof.Core.Functions) (self : nbe.Engi
         | _ =>
           let e ←
             core.convert.IntoFrom.into
-              error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
+              nbe.Failure.Insts.CoreConvertFromShared0Str (toStr
               "projection from non-inductive")
           ok (core.result.Result.Err e, self)
       | core.result.Result.Err e => ok (core.result.Result.Err e, self)

@@ -3,7 +3,7 @@
 An elaborator for Lean 4 terms in Rust, the first milestone of [a Lean stack in Rust](../ideas/rust-stack.md). It elaborates the term-mode Mathlib declarations of the [term-elab benchmark](../bench/term-elab.md) from their macro-expanded syntax and preamble, against Mathlib's environment, and leap-kernel checks the results.
 
 ```sh
-cargo build --release && ./target/release/leap-elab build-env MODULES META ENV_DIR   # environment snapshot from the modules' binary exports and the elaboration data
+cargo build --release && ./target/release/leap-elab build-env MODULES META ENV_DIR   # environment snapshot from the modules' binary exports and the elaboration data (reusing ENV_DIR's snapshot up to the first changed module)
 ./target/release/leap-elab build-meta META ENV_DIR             # replace a snapshot's elaboration data (after META changes)
 ./build.sh                                                     # profile-guided build, trained on a tenth of the corpus
 ./target/release/leap-elab run ENV_DIR CORPUS OUT [-Dname=value]... [--only 0-99] [-v]   # elaborate the corpus
@@ -11,7 +11,7 @@ cargo build --release && ./target/release/leap-elab build-env MODULES META ENV_D
 ./verif.sh CORPUS OUT                                          # the same for a verification corpus, by project and by term and tactic part
 ```
 
-`MODULES` is Mathlib exported by [bench/term-elab/export](../bench/term-elab/export) with `--modules=MODULES`, lean4export with expressions deduplicated up to binder names and binder infos (stock lean4export merges alpha-equivalent terms, which loses the binder infos elaboration depends on): one file per module in import order, of the module's constants in the binary form of [Binary.lean](../bench/term-elab/export/LeapExport/Binary.lean), so that a changed module is exported again alone (`--modules=MODULES -- M`). `META` is the elaboration data written by `TermElab.lean meta`, which `build-env` stores in the snapshot. `-D` sets the project's Lean options as the harness's `-D` arguments do (Lean's defaults otherwise; `score.sh` passes Mathlib's). `LEAP_TRACE=1` traces term elaboration, `LEAP_TRACE_TC=1` instance search, `LEAP_TRACE_DEFEQ=1` unification problems, `LEAP_TC_STATS=1` prints each instance problem with the instructions it took, and `LEAP_TRACE_OMEGA=1` the facts, atoms and constraints of each `omega`.
+`MODULES` is Mathlib exported by [bench/term-elab/export](../bench/term-elab/export) with `--modules=MODULES`, lean4export with expressions deduplicated up to binder names and binder infos (stock lean4export merges alpha-equivalent terms, which loses the binder infos elaboration depends on): one file per module in import order, of the module's constants in the binary form of [Binary.lean](../bench/term-elab/export/LeapExport/Binary.lean), so that a changed module is exported again alone (`--modules=MODULES -- M`). `META` is the elaboration data written by `TermElab.lean meta`, one file per module, which `build-env` stores in the snapshot. `-D` sets the project's Lean options as the harness's `-D` arguments do (Lean's defaults otherwise; `score.sh` passes Mathlib's). `LEAP_TRACE=1` traces term elaboration, `LEAP_TRACE_TC=1` instance search, `LEAP_TRACE_DEFEQ=1` unification problems, `LEAP_TC_STATS=1` prints each instance problem with the instructions it took, and `LEAP_TRACE_OMEGA=1` the facts, atoms and constraints of each `omega`.
 
 | path | what |
 | --- | --- |

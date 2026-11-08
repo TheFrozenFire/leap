@@ -1,4 +1,5 @@
 //! The term elaborator: Lean's `TermElabM` on the engine.
+pub mod ac;
 pub mod app;
 pub mod binders;
 pub mod congr;
@@ -132,6 +133,11 @@ pub struct Elab<C: Core> {
     pub expr_stx: Vec<Expr>,
     /// Inside `withAutoBoundImplicit` with `autoImplicit` on: the implicit locals bound so far.
     pub auto_bound: Option<Vec<Expr>>,
+    /// Inside `withAutoBoundImplicit`: the errors of the unknown identifiers this pass elaborated as
+    /// `sorry` (Lean's `errToSorry`), which a local bound when the pass restarts may resolve.
+    pub auto_bound_sorries: Vec<String>,
+    /// The error of the last unknown dotted identifier whose first component may be bound implicitly.
+    pub unknown_dotted: Option<String>,
 }
 
 
@@ -161,6 +167,8 @@ impl<C: Core> Elab<C> {
             named_mvars: Vec::new(),
             expr_stx: Vec::new(),
             auto_bound: None,
+            auto_bound_sorries: Vec::new(),
+            unknown_dotted: None,
             simp_unify_failed: Default::default(),
             simp_param_deps: Default::default(),
             simp_last_unify_failed: false,
@@ -180,6 +188,8 @@ impl<C: Core> Elab<C> {
         self.named_mvars.clear();
         self.expr_stx.clear();
         self.auto_bound = None;
+        self.auto_bound_sorries.clear();
+        self.unknown_dotted = None;
         self.simp_unify_failed.clear();
         self.omega_heads.clear();
         self.simp_param_deps.clear();
@@ -719,6 +729,20 @@ impl<C: Core> Elab<C> {
             (Err(Ex::Postpone), Some(s)) if self.may_postpone => {
                 self.restore_elab(&s);
                 self.postpone_elab(stx, expected)
+            }
+            // `exceptionToSorry` on an unknown dotted identifier while binding names implicitly: the pass
+            // goes on, as a later name may be bound and the pass restarted.
+            (Err(Ex::Error(msg)), _) if self.auto_bound.is_some() && self.unknown_dotted.as_ref() == Some(&msg) => {
+                self.unknown_dotted = None;
+                self.auto_bound_sorries.push(msg);
+                let ty = match expected {
+                    Some(t) => t,
+                    None => self.m.new_type_mvar(),
+                };
+                let u = self.m.get_level(ty)?;
+                let bt = self.m.k().bool_true;
+                let tt = self.m.st().cnst(bt, &[]);
+                Ok(self.mk_const_app("sorryAx", &[u], &[ty, tt]))
             }
             (r, _) => r,
         }

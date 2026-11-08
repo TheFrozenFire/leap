@@ -71,6 +71,8 @@ theorem local_semantics (W : World) (names : verified_arena.Arena env.NameKey)
     obtain ⟨r, hr, h⟩ := bind_eq_ok h
     obtain ⟨err, herr, hr⟩ := bind_eq_ok hr
     cases Result.ok_injective hr
+    dsimp only at h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
     exact ⟨G, Δ, .refl _ _, .refl _, hinv, .refl _, fun _ h => by cases h⟩
   | some decl =>

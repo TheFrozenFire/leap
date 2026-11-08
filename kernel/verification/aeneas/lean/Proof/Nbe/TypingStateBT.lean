@@ -206,7 +206,7 @@ theorem pi_domain_stateBT {W names fs} (ih : CoreSpec W names fs)
 noncomputable def spineFinishBT (fs : Proof.Core.Functions) (self : nbe.Engine)
     (h : nbe.Head) (sp : Std.U32) (check : Bool) (t : nbe.V) (cur : Option nbe.V)
     (nodes : Slice expr_ast.Node) (metas : Slice scope_backend.Meta)
-    (env prior : Kernel.env.Environment) : Result (core.result.Result nbe.V error_ast.Error × nbe.Engine) := do
+    (env prior : Kernel.env.Environment) : Result (core.result.Result nbe.V nbe.Failure × nbe.Engine) := do
   let view ← nbe.Engine.view self
   let elims ← nbe.View.elims view sp
   let iter ← smallvec.SmallVec.Insts.CoreIterTraitsCollectIntoIteratorClause0_ItemIntoIter.into_iter
@@ -249,7 +249,7 @@ theorem spineFinish_specBT {W names fs} (ih : CoreSpec W names fs)
 /-- The traversal after a neutral's head has been typed. -/
 noncomputable def spineRestBT (fs : Proof.Core.Functions) (self : nbe.Engine)
     (h : nbe.Head) (sp : Std.U32) (check : Bool) (t : nbe.V) (env : env.Environment) :
-    Result (core.result.Result nbe.V error_ast.Error × nbe.Engine) := do
+    Result (core.result.Result nbe.V nbe.Failure × nbe.Engine) := do
   let view ← nbe.Engine.view self
   let projections ← nbe.View.has_projections view sp
   let (en, cur) ← if projections then do

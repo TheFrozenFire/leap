@@ -1,7 +1,7 @@
 //! Building the environment snapshot from the binary lean4export streams of its modules (`leapexport --modules`,
 //! see `bench/term-elab/export/LeapExport/Binary.lean`): their records in order, each a tag byte and its fields.
-use crate::env::{Const, Env, Hints, Kind, RecRule, Store};
-use crate::expr::{Base, E, Expr, Exprs, Node, BI};
+use crate::env::{Const, Env, Hints, Kind, ModuleRec, RecRule, Store};
+use crate::expr::{self, Base, E, Expr, Exprs, Node, BI};
 use crate::level::{LNode, Level, LevelStore};
 use crate::name::{Name, Names};
 use num_bigint::BigUint;
@@ -234,25 +234,63 @@ impl Builder {
 
 /// The environment of the module exports in `dir` (`leapexport --modules=DIR`): `i.bin` for the `i`-th module
 /// of `modules.txt`, each numbering its names, levels and expressions from its start.
-pub fn build(dir: &std::path::Path) -> (Store, Env) {
-    let ex = Exprs::new(Base { nodes: &[], info: &[], table: &[] }, Vec::new(), Vec::new());
-    let mut b = Builder {
-        st: Store { names: Names::new(), lv: LevelStore::new(), ex, pool: Default::default() },
-        consts: Vec::new(),
-        index: FxHashMap::default(),
-        names: Vec::new(),
-        levels: Vec::new(),
-        exprs: Vec::new(),
+/// The environment of the module exports in `dir` (`leapexport --modules=DIR`): `i.bin` for the `i`-th module
+/// of `modules.txt`, each numbering its names, levels and expressions from its start, with the record of each module
+/// and the table of the terms. The modules up to the first whose export differs from what the snapshot in `snap`
+/// was built from are not ingested again: the snapshot up to them is the state after them, as ingesting appends.
+pub fn build(dir: &std::path::Path, snap: &std::path::Path) -> (Store, Env, Vec<ModuleRec>, Vec<u32>) {
+    let n = std::fs::read_to_string(dir.join("modules.txt")).expect("modules.txt").lines().count();
+    let exports: Vec<&[u8]> = (0..n).map(|i| crate::env::map(&dir.join(format!("{i}.bin")))).collect();
+    let hashes: Vec<u64> = exports.iter().map(|e| hash(e)).collect();
+    let mut recs = crate::env::read_modules(snap);
+    let keep = recs.iter().zip(&hashes).take_while(|(r, h)| r.hash == **h).count();
+    recs.truncate(keep);
+    let prefix = recs.last().map(|r| r.bounds[4] as usize);
+    let (st, consts) = match recs.last() {
+        Some(r) => crate::env::load_prefix(snap, &r.bounds),
+        None => {
+            let ex = Exprs::new(Base { nodes: &[], info: &[], table: &[] }, Vec::new(), Vec::new());
+            (Store { names: Names::new(), lv: LevelStore::new(), ex, pool: Default::default() }, Vec::new())
+        }
     };
-    let modules = std::fs::read_to_string(dir.join("modules.txt")).expect("modules.txt").lines().count();
-    for i in 0..modules {
-        let export = crate::env::map(&dir.join(format!("{i}.bin")));
+    let index = consts.iter().enumerate().map(|(i, c)| (c.name, i as u32)).collect();
+    let mut b = Builder { st, consts, index, names: Vec::new(), levels: Vec::new(), exprs: Vec::new() };
+    for i in keep..n {
         (b.names, b.levels) = (vec![Name::ANON], vec![LevelStore::ZERO]);
         b.exprs.clear();
-        let mut r = R { b: export, at: 0 };
-        while r.at < export.len() {
+        let mut r = R { b: exports[i], at: 0 };
+        while r.at < exports[i].len() {
             b.record(&mut r);
         }
+        let st = &b.st;
+        let bounds = [st.names.len(), st.names.sym_count(), st.lv.len(), st.lv.list_len(), st.ex.len(), st.ex.bignats.len(), st.ex.strs.len(), b.consts.len()];
+        recs.push(ModuleRec { hash: hashes[i], bounds: bounds.map(|x| x as u32) });
     }
-    (b.st, Env::new(b.consts))
+    // The table of the snapshot's terms is the one a full build makes: its prefix's with the new terms inserted in
+    // order, when it keeps its size.
+    let [base, new] = b.st.ex.info_parts();
+    let table = match prefix {
+        Some(p) if expr::table_cap(b.st.ex.len()) == b.st.ex.base_table_len() => {
+            let mut t = crate::env::prefix_table(snap, p);
+            for (j, inf) in new.iter().enumerate() {
+                expr::table_insert(&mut t, (p + j) as u32, inf.hash);
+            }
+            t
+        }
+        _ => expr::build_table(&[base, new]),
+    };
+    (b.st, Env::new(b.consts), recs, table)
+}
+
+/// A hash of a module's export, to tell whether it changed.
+fn hash(b: &[u8]) -> u64 {
+    let mut h = b.len() as u64;
+    let mut words = b.chunks_exact(8);
+    for w in &mut words {
+        h = (h.rotate_left(5) ^ u64::from_le_bytes(w.try_into().unwrap())).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+    for &x in words.remainder() {
+        h = (h.rotate_left(5) ^ x as u64).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+    h
 }

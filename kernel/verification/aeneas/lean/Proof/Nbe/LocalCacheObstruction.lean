@@ -1,4 +1,5 @@
 import Proof.Nbe.LocalContext
+import Proof.Nbe.SemanticStorage
 
 open Aeneas Aeneas.Std
 
@@ -16,6 +17,8 @@ def world : World where
   known := ⟨none, none, none, none, none, none, none, none, none, none, none, none⟩
   natOp _ := none
   authorized _ := False
+  terms := Storage.terms [] [] (by simp) (by simp)
+  environment := Storage.environment
 
 def root : CEnv := .mk id []
 def localType : CVal := .pi 0#u32 root 0#u32

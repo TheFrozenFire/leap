@@ -20,7 +20,7 @@ def category(stage, result, features):
     lower = reason.lower()
     if stage == "verify":
         return "proof-obligations"
-    if "importdeclaration" in lower or "only local named value exports" in lower:
+    if "importdeclaration" in lower or "only local named value exports" in lower or lower in ("an import or re-export", "an import", "a re-export") or any(s in lower for s in ("is not verified: verify it", "namespace imports are unsupported", "re-exports are unsupported", "is not a function of a verified module", "exports no function declaration")):
         return "module-linking"
     if "class" in lower or re.search(r"unsupported modifier (abstract|public|private|protected)", lower):
         return "classes"

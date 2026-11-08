@@ -82,6 +82,37 @@ theorem lookupBinding_envs_eq {s s' : State} (hk : ∀ e, e < s.envs.size → s'
             · rfl
           · rfl
 
+/-- The value of a name resolves alike in a state that keeps the environment records. -/
+theorem lookupValue_envs_eq {s s' : State} (hk : ∀ e, e < s.envs.size → s'.env? e = s.env? e)
+    {e : EnvLoc} (he : e < s.envs.size) (x : String) : lookupValue s' e x = lookupValue s e x := by
+  unfold lookupValue
+  rw [lookupBinding_envs_eq hk he]
+  split
+  · rfl
+  · rename_i l b hl
+    have hlt : l < s.envs.size := by
+      obtain ⟨r, hr, -⟩ := lookupBinding_record hl
+      exact lt_of_env? hr
+    rw [hk l hlt]
+    split
+    · rfl
+    · split
+      · rename_i t y _
+        split
+        · rename_i ht; rw [hk t (by lomega)]
+        · rfl
+      · rfl
+
+/-- `MathEnv` holds in a state that keeps the environment records. -/
+theorem MathEnv.keepsBut {s s' realm : State} {menv : EnvLoc} {mo : Loc} {owned : List Loc}
+    (h : MathEnv s menv realm mo) (hk : KeepsBut s s' owned) (hm : menv < s.envs.size) :
+    MathEnv s' menv realm mo := by
+  refine ⟨?_, h.2⟩
+  have h1 := h.1
+  unfold lookupVar at h1 ⊢
+  rw [lookupBinding_envs_eq hk.env hm]
+  exact h1
+
 section math
 
 variable {σ ν : Type} [VarNames ν] [Vars σ ν] {Δ : Fn ν} {scs : List (Scope ν)}

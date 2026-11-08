@@ -32,11 +32,13 @@ pub struct Cfg {
     /// Whether whnfCore reduces projection structures at most at instances
     /// transparency (`proj := .yesWithDeltaI`).
     pub proj_i: bool,
+    /// Whether whnfCore leaves projections alone (`proj := .no`), as simp indexes theorems and terms.
+    pub proj_none: bool,
 }
 
 impl Cfg {
     pub fn bits(&self) -> u32 {
-        [self.fo_approx, self.ctx_approx, self.quasi_pattern_approx, self.const_approx, self.stuck_ex, self.univ_approx, self.assign_synthetic_opaque, self.in_tc, self.proj_i]
+        [self.fo_approx, self.ctx_approx, self.quasi_pattern_approx, self.const_approx, self.stuck_ex, self.univ_approx, self.assign_synthetic_opaque, self.in_tc, self.proj_i, self.proj_none]
             .iter()
             .enumerate()
             .fold(0, |acc, (i, &b)| acc | ((b as u32) << i))
@@ -53,6 +55,7 @@ impl Cfg {
             assign_synthetic_opaque: b(6),
             in_tc: b(7),
             proj_i: b(8),
+            proj_none: b(9),
         }
     }
 }
@@ -69,6 +72,7 @@ impl Default for Cfg {
             assign_synthetic_opaque: false,
             in_tc: false,
             proj_i: false,
+            proj_none: false,
         }
     }
 }
@@ -322,11 +326,7 @@ impl Meta {
             match self.st.get(e) {
                 E::Lam(_, _, _, b) => e = b,
                 E::App(f, _) => e = f,
-                E::MVar(m) => {
-                    return self.is_assignable(m)
-                        && self.mvars[m as usize].kind != MKind::SyntheticOpaque
-                        && !self.is_assigned(m);
-                }
+                E::MVar(m) => return !self.is_read_only_or_synthetic_opaque(m) && !self.is_assigned(m),
                 _ => return false,
             }
         }
@@ -361,9 +361,7 @@ impl Meta {
     pub(crate) fn is_eta_unassigned_mvar(&mut self, e: Expr) -> bool {
         match self.eta_expanded(e) {
             Some(x) => match self.st.get(x) {
-                E::MVar(m) => {
-                    self.is_assignable(m) && self.mvars[m as usize].kind != MKind::SyntheticOpaque && !self.is_assigned(m)
-                }
+                E::MVar(m) => !self.is_read_only_or_synthetic_opaque(m) && !self.is_assigned(m),
                 _ => false,
             },
             None => false,
@@ -371,9 +369,14 @@ impl Meta {
     }
     fn mvar_assignable(&self, e: Expr) -> bool {
         match self.st.get(e) {
-            E::MVar(m) => self.is_assignable(m) && self.mvars[m as usize].kind != MKind::SyntheticOpaque,
+            E::MVar(m) => !self.is_read_only_or_synthetic_opaque(m),
             _ => false,
         }
+    }
+    /// Lean's `MVarId.isReadOnlyOrSyntheticOpaque`: from an outer depth, or synthetic opaque unless
+    /// `assignSyntheticOpaque` is set.
+    pub(crate) fn is_read_only_or_synthetic_opaque(&self, m: u32) -> bool {
+        !self.is_assignable(m) || (self.mvars[m as usize].kind == MKind::SyntheticOpaque && !self.cfg.assign_synthetic_opaque)
     }
     fn mvar_is_assigned(&self, e: Expr) -> bool {
         match self.st.get(e) {

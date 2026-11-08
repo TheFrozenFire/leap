@@ -51,12 +51,11 @@ def LevelListSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop 
       List.Forall₂ (Rd.ofEngine names self).LvlReads levels.val us →
       EnginePost W names G Δ self (.Ok l, self') (fun _ _ R result => R.LvlsReads result us)
 
-/-- Equality with the store's zero level certifies semantic zero and preserves
- the engine invariant. -/
+/-- Equality with the store's zero level decides semantic zero and preserves the engine invariant. -/
 def LevelEqZeroSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
   ∀ self l equal self', nbe.Engine.level_eq self l 0#u32 = ok (equal, self') →
     ∀ G Δ u, Inv W G Δ names self → (Rd.ofEngine names self).LvlReads l u →
-      EnginePost W names G Δ self (.Ok equal, self') (fun _ _ _ b => b = true → u = Lvl.zero)
+      EnginePost W names G Δ self (.Ok equal, self') (fun _ _ _ b => b = true ↔ u = Lvl.zero)
 
 /-- The binder primitive lifts a verified telescope continuation using a
  rigid variable fresh for its captured type and domain. -/
@@ -65,7 +64,7 @@ def TelescopeBinderSpec (W : World) (names : verified_arena.Arena env.NameKey)
   Contract.telescope_signature_closure_call_once W names fs →
   ∀ self dom p k out,
     nbe.Engine.under
-      ⟨Proof.Core.telescope_signature.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultSignatureError.call_once fs⟩
+      ⟨Proof.Core.telescope_signature.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultSignatureFailure.call_once fs⟩
       self dom (p, k) = ok out →
     ∀ G Δ P D, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) p P →
       ReadsVal (Rd.ofEngine names self) dom D → P.Below Δ.depth → D.Below Δ.depth →
@@ -84,7 +83,7 @@ def PiBinderSpec (W : World) (names : verified_arena.Arena env.NameKey)
   Contract.conv_pis_closure_call_once W names fs →
   ∀ self dom p q out,
     nbe.Engine.under
-      ⟨Proof.Core.conv_pis.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolError.call_once fs⟩
+      ⟨Proof.Core.conv_pis.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolFailure.call_once fs⟩
       self dom (p, q) = ok out →
     ∀ G Δ P Q D (E : CVal), Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) p P →
       ReadsVal (Rd.ofEngine names self) q Q → ReadsVal (Rd.ofEngine names self) dom D →
@@ -103,7 +102,7 @@ def LambdaBinderSpec (W : World) (names : verified_arena.Arena env.NameKey)
   Contract.conv_lambdas_closure_call_once W names fs →
   ∀ self dom p q out,
     nbe.Engine.under
-      ⟨Proof.Core.conv_lambdas.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolError.call_once fs⟩
+      ⟨Proof.Core.conv_lambdas.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolFailure.call_once fs⟩
       self dom (p, q) = ok out →
     ∀ G Δ P Q D (E : CVal), Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) p P →
       ReadsVal (Rd.ofEngine names self) q Q → ReadsVal (Rd.ofEngine names self) dom D →
@@ -123,7 +122,7 @@ def EtaBinderSpec (W : World) (names : verified_arena.Arena env.NameKey)
   Contract.conv_eta_closure_call_once W names fs →
   ∀ self dom p q out,
     nbe.Engine.under
-      ⟨Proof.Core.conv_eta.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolError.call_once fs⟩
+      ⟨Proof.Core.conv_eta.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolFailure.call_once fs⟩
       self dom (p, q) = ok out →
     ∀ G Δ d σ body h es (P D E : CVal), Inv W G Δ names self →
       ReadsVal (Rd.ofEngine names self) p (.lam d σ body) →
@@ -213,7 +212,7 @@ def GuardedConvSpec (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
   Contract.conv_closure_call_once W names fs →
     ConvStepContract W names (fun self x y => nbe.Engine.guarded
-      ⟨Proof.Core.conv.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepError.call_once fs⟩
+      ⟨Proof.Core.conv.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFailure.call_once fs⟩
       self (x, y))
 
 /-- The recursion guard preserves a verified conversion transition. -/
@@ -225,6 +224,7 @@ theorem guardedConv (W : World) (names : verified_arena.Arena env.NameKey)
   split at h
   · obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
     obtain ⟨s, hs, h⟩ := bind_eq_ok h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
     exact ⟨G, Δ, .refl _ _, .refl _, hi.recursionDepth i1, .refl _, fun _ h => by cases h⟩
   · obtain ⟨⟨r, self1⟩, hc, h⟩ := bind_eq_ok h

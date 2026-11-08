@@ -17,6 +17,10 @@ input_dir theAlgorithmsSources where
   path := "thealgorithms"
   text := true
 
+input_dir esToolkitSources where
+  path := "estoolkit"
+  text := true
+
 input_file generator where
   path := "../parse/verify.ts"
   text := true
@@ -49,6 +53,10 @@ lean_lib Generated where
 lean_lib TheAlgorithms where
   weakLeanArgs := #["-j1"]
   extraDepTargets := #[`theAlgorithmsSources, `generator, `parser, `serializer, `contracts, `specDeclaration]
+
+@[default_target]
+lean_lib EsToolkit where
+  extraDepTargets := #[`esToolkitSources, `generator, `parser, `serializer, `contracts, `specDeclaration]
 
 @[default_target]
 lean_lib Display where

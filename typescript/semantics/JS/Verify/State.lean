@@ -43,4 +43,12 @@ initialize refuted : EnvExtension (Array Name) ← registerEnvExtension (pure #[
 /-- The `verify_ts` command whose generated commands are elaborating, for messages in the Lean file. -/
 initialize verifyRef : EnvExtension Syntax ← registerEnvExtension (pure .missing) (asyncMode := .local)
 
+/-- The TypeScript modules `verify_ts` has verified, by real path, with the namespace of their
+models; a module that imports one of them uses those models. -/
+initialize verifiedModules : SimplePersistentEnvExtension (String × Name) (List (String × Name)) ←
+  registerSimplePersistentEnvExtension {
+    addEntryFn := fun l e => e :: l
+    addImportedFn := fun entries => entries.foldl (fun l es => es.toList ++ l) []
+  }
+
 end JS.Contract

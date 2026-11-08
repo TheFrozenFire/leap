@@ -75,6 +75,7 @@ theorem infer_compound_loop_body (W : World) (names : verified_arena.Arena env.N
       have hoe1 : (G1.handles.env env).Refines o := by rw [hg1.envBT he]; exact hoe
       have hoa1 : (termOrigin W Δ1 a).Refines o := by rw [termOrigin_frameBT hf1]; exact hoa
       have hchecked := inferArgCheck_specBT ih hcheck hi1 hP hscP hop hcap hscTerms (he.mono hs1) hscE hoe1 hoa1
+        (by rw [hf1.termLocals]; exact hscArgs a (by rw [hnext]; simp))
         (hf1.depth ▸ hk) (LocalOrigin.allows_frameBT hu hf1)
       cases checked with
       | inr errOut =>
