@@ -1,4 +1,8 @@
-import Proof.Native.SupportSemantics
+module
+
+public import Proof.Native.SupportSemantics
+
+@[expose] public section
 
 open ConLeche ConLeche.SetTheory ConLeche.SetModel
 

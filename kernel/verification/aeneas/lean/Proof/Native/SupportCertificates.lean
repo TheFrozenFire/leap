@@ -1,5 +1,5 @@
 import Proof.Native.ConLeche
-import Proof.Native.SupportSemantics
+import Proof.Native.ModelProperties
 
 open Aeneas Aeneas.Std
 open ConLeche ConLeche.SetTheory ConLeche.SetModel
@@ -9,11 +9,6 @@ open Nbe
 
 universe v
 variable {V : Type v} [SetTheory V]
-
-/-- The interpreted source leaves used by con-leche's certificates. The
-source carrier fixes these leaves; they are not free choices for operations. -/
-noncomputable def certificateVal {image : Env} (m : Model.EnvModel V image) (ρ : Nat → V) :
-    Name → (Name → Nat) → V := fun n φ => Semantics.interp V ρ (m.acval n φ)
 
 /-- Transport of a parameter-free source head to its placed auxiliary name.
 The source and copied declaration may bind different universe names. -/

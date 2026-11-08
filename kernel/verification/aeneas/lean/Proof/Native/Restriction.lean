@@ -1,5 +1,8 @@
-import Proof.Spec.Public
-import Proof.Native.ParameterLocality
+module
+
+public import Proof.Spec.Model
+
+@[expose] public section
 
 open ConLeche ConLeche.SetTheory ConLeche.SetModel
 

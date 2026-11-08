@@ -27,9 +27,7 @@ from the accepting execution itself; the Arc model need not prove that all
 embedded loads succeed under every erased ownership choice. -/
 theorem native_of_authorizedWorld {W : World} {R : Reading V}
     (hR : ReadingMatches W R) (pins : ∀ version, SuccessfulLoaderCertificate version)
-    (sources : ∀ version reference
-      (loaded : native.Reference.load version.source = ok reference),
-      VersionCertificateSource ((pins version).reading loaded))
+    (sources : ∀ version, (pin : VersionReading version) → VersionCertificateSource pin)
     (ha : Reader.NamesCoherent R.env)
     (hd : ∀ n s, (Spec.arenaData R.env.names)[n.val]? = some s →
       nbe.nat_op (alloc.sync.Arc.deref s) = ok (W.natOp n))
@@ -37,10 +35,7 @@ theorem native_of_authorizedWorld {W : World} {R : Reading V}
     (hr : Spec.EnvironmentReads R.t R.env R.image)
     (hw : Spec.LookupCoherent R.t R.env R.image)
     (clean : Name → Prop)
-    (hc : ∀ version reference
-      (loaded : native.Reference.load version.source = ok reference) members,
-      ConservativeSupportConstruction ((pins version).reading loaded)
-        (sources version reference loaded) R clean members) :
+    (hc : ModelConstructionHypothesis sources R.image R.cval clean) :
     let W' := authorizedWorld W R.t R.env
     ∀ n d op a b r (us : List Lvl), W'.authorized n → W'.natOp n = some op →
       W'.decl n = some d → d.params.length = us.length → NativeResult W' op a b r →
@@ -67,7 +62,7 @@ theorem native_of_authorizedWorld {W : World} {R : Reading V}
   obtain ⟨hz, hs, hbool⟩ := hchecked.native_constructors pin.reads hi
     ((pins version).packageLayout reference loaded) hoperation
   exact binaryMeaning_of_conservative_support (readingMatches_authorizedWorld hR)
-    (pins version).referenceLayout (hc version reference loaded _) hpackage hz hs op
+    (pins version).referenceLayout hc hpackage hz hs op
     hoperation hbool (hn' n op hop) hC
 
 end Kernel.Proof.Native

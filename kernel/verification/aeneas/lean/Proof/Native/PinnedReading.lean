@@ -1,5 +1,9 @@
-import Proof.Native.Versions
-import Proof.Native.Parameters
+module
+
+public import Proof.Native.ReferenceData
+public import Proof.Native.BoundReadings
+
+@[expose] public section
 
 open Aeneas Aeneas.Std Result ConLeche
 

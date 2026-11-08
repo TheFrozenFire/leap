@@ -205,6 +205,7 @@ Remaining, by owner:
 - Installer and checker: `NeedsBR.DefinitionSyntaxSpec`, `ConstructorFieldsBound`, `NeedsBE.InstallerTermsScoped`, `Needs.StoreInvariantRebind`, `Needs.CheckerInitialization`, and `Inv` at engine creation, including `WorldMatches.natConstructors`, `storage` and `environment`.
 - Reader: `NeedsBE.ReaderTermsScoped`, `EntryPrefixSpec`.
 - Levels: `NeedsBE.WorldLevelConstruction`.
+- Model construction: `ModelConstructionHypothesis.cvalParameterLocality` (constant meanings depend only on the declaration's universe parameters, permitting positional universe transport) and `ModelConstructionHypothesis.conservativeSupportConstruction` (the chosen valuation interprets fixed same-version support and restricts to the actual environment, preserving clean memberships and actual lookups on name clashes). `Spec.SemanticCore.construct` carries these fields for the reading it constructs; they are independent of `CoreObligations`.
 
 `fresh_spec` in `Fresh.lean` proves `NeedsBC.FreshSpec` against the generated allocator. Cache hits recover the rigid level, type and usable origin from `CacheOK.vars`; cache misses append a slot with the type handle's origin and preserve the variable interning table. Read-back and congruence binder bodies use this theorem directly.
 
