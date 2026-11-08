@@ -763,6 +763,7 @@ import Proof.Nbe.ProjectionTypeBT
 import Proof.Nbe.ProofIrrelevance
 import Proof.Nbe.QuoteBinder
 import Proof.Nbe.QuoteComposition
+import Proof.Nbe.QuoteExportLevel
 import Proof.Nbe.QuoteGuard
 import Proof.Nbe.QuoteLeaves
 import Proof.Nbe.QuoteNode
