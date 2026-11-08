@@ -88,10 +88,10 @@ theorem index_out {P : Expr → Prop} (ih : ExprSafe P k) {i : Expr} {I : Idx} {
       obtain ⟨vt, hvt⟩ := Option.isSome_iff_exists.mp (hd.ident_inv y rfl rfl)
       obtain ⟨l, b, bs, hb, hbs, _⟩ := ht.flow.vars y vt hvt
       rw [evalExpr_ident]
-      cases hv : b.value with
+      cases hv : bindingValue s l y b with
       | none => exact Out.tdz ht hb hbs hv
       | some v =>
-        have hr := Logic.run_getBinding (hb.lookupBinding ht.store) hv
+        have hr := run_getBinding_some ht.store hb hv
         obtain ⟨iv, rfl, hnat⟩ := typed v (by rw [evalExpr_ident]; exact hr)
         obtain ⟨n, hn⟩ := Number.natural_of_isNatValued hnat
         rw [run_bind, hr]
@@ -112,7 +112,7 @@ theorem index_out {P : Expr → Prop} (ih : ExprSafe P k) {i : Expr} {I : Idx} {
 theorem length_out {a : String} {e : Ty} {ro : Bool} {α : Type} {R : StoreTy → α → State → Prop}
     {sm : Summary} {d : Value → M α} (hτ : Φ.typeOf Γ a = some (.array e ro))
     (ht : Typed W s env Γ σ Φ)
-    (hcont : ∀ la ba loc len w, BindingAt s env a la ba → ba.value = some (.object loc) →
+    (hcont : ∀ la ba loc len w, BindingAt s env a la ba → bindingValue s la a ba = some (.object loc) →
       (s.obj? loc).map (·.kind) = some (.array len w) → len < 2^32 →
       ValueHasType W (.object loc) ((Ty.array e ro).subst σ) →
       Out W s env sm [] R (run (d (.number (.ofNat len))) s)) :
@@ -127,7 +127,7 @@ theorem length_out {a : String} {e : Ty} {ro : Bool} {α : Type} {R : StoreTy �
       obtain ⟨vt, hvt⟩ := ht.flow.typeOf_lookup hτ
       obtain ⟨l, b, bs, hb, hbs, _⟩ := ht.flow.vars a vt hvt
       rw [evalExpr_ident]
-      cases hv : b.value with
+      cases hv : bindingValue s l a b with
       | none =>
         rw [run_bind, run_bind, run_getBinding_none ht.store hb hbs hv, run_throwError]
         exact ⟨W, (Grows.push s _).step ht.store (cells_pushError ht.store ht.library.toRealmOK _)
@@ -137,7 +137,7 @@ theorem length_out {a : String} {e : Ty} {ro : Bool} {α : Type} {R : StoreTy �
         have hty := hf.current_value hvt hτ hb hv
         obtain ⟨loc, len, rfl, hlen, hkind, hfind⟩ :=
           hty.array_length_finds ht.store (.inl ⟨e, ro, rfl⟩)
-        rw [run_bind, run_bind, Logic.run_getBinding (hb.lookupBinding ht.store) hv]
+        rw [run_bind, run_bind, run_getBinding_some ht.store hb hv]
         dsimp only
         rw [show ofString "length" = lengthKey from rfl, run_getMember_object ht.store hfind,
           run_propertyValue_data]

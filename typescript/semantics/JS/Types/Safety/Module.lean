@@ -39,19 +39,6 @@ theorem run_link_module {k : Nat} {file : String} {m : Module} {s : State}
 its body assign. -/
 def moduleOuter (cw : List String) : Ctx := { moduleCtx with closureWritten := cw }
 
-theorem nodup_keys_eq {α β : Type} {l : List (α × β)} (h : (l.map (·.1)).Nodup) {a : α} {b c : β}
-    (hb : (a, b) ∈ l) (hc : (a, c) ∈ l) : b = c := by
-  induction l with
-  | nil => cases hb
-  | cons p l ih =>
-    simp only [List.map_cons, List.nodup_cons] at h
-    simp only [List.mem_cons] at hb hc
-    rcases hb with rfl | hb <;> rcases hc with hc | hc
-    · simp only [Prod.mk.injEq] at hc; exact hc.2.symm
-    · exact absurd (List.mem_map.mpr ⟨(a, c), hc, rfl⟩) h.1
-    · subst hc; exact absurd (List.mem_map.mpr ⟨(a, b), hb, rfl⟩) h.1
-    · exact ih h.2 hb hc
-
 /-- A typed module of the fragment evaluates, from the initial realm, to exports of their types. -/
 theorem moduleOuter_WF (cw : List String) : (moduleOuter cw).WF := by
   refine ⟨fun x vt hx => ?_, show moduleCtx.wf moduleCtx.this = true by simp [Ctx.wf, moduleCtx, Ty.freeVars],
@@ -205,7 +192,8 @@ theorem typed_moduleSafety {m : Module} {sig : List (String × Ty)} (hm : HasMod
     ⟨.undefined, .here pushEnv_env?_new rfl rfl, by simp [Γ₀, moduleOuter, moduleCtx, ValueHasType]⟩
   have hvars : ∀ x vt, Γ₀.lookup x = some vt → ∃ l b bs, BindingAt s s.globalEnv x l b ∧ W₀.envs l = some bs ∧
       (x, vt.ty.subst []) ∈ bs ∧ (vt.mutable = true → b.mutable = true) ∧
-      (∀ v, b.value = some v → ∀ t, ({} : Flow).typeOf Γ₀ x = some t → ValueHasType W₀ v (t.subst [])) ∧
+      (∀ v, bindingValue s l x b = some v → ∀ t, ({} : Flow).typeOf Γ₀ x = some t →
+        ValueHasType W₀ v (t.subst [])) ∧
       (Γ₀.stable x = true → x ∉ W₀.shared l) ∧
       (vt.mutable = true → x ∈ Γ₀.closureWritten → x ∈ W₀.shared l) := by
     intro x vt hx
@@ -222,13 +210,7 @@ theorem typed_moduleSafety {m : Module} {sig : List (String × Ty)} (hm : HasMod
     intro v hv t ht
     simp only [Flow.typeOf, hx] at ht
     cases ht
-    obtain ⟨b', hb', hv'⟩ := hgb x vt.ty hmemb
-    obtain ⟨_, e, he', hbe⟩ := hb
-    rw [hg] at he'
-    cases he'
-    rw [hb'] at hbe
-    cases hbe
-    simpa using hv' v hv
+    simpa using hs₀.binding hb hl₀.globalTy hmemb hv
   have hscope : ∀ y l bs t, Resolves s s.globalEnv y l → W₀.envs l = some bs → (y, t) ∈ bs →
       (Γ₀.lookup y).isSome = true := by
     intro y l bs t _ hl hm

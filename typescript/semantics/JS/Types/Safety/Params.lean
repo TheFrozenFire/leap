@@ -209,17 +209,38 @@ theorem ThisIs.pop {e : EnvLoc} {v : Value} (h : ThisIs s e v) (he : e < n) : Th
     have hlt := (hc.envs _ _ hr).outer _ ho
     exact .outer (by rw [popEnv_env? hn he]; exact hr) ht ho (ih (Nat.lt_trans hlt he))
 
+include hn in
+/-- A typed binding of a record older than the newest one reads the same without the newest: the
+records an import binding imports from are older. -/
+theorem bindingValue_pop {W : StoreTy} (himp : ImportsOK W s) {l : EnvLoc} {x : String} {b : Binding}
+    {bs : List (String × Ty)} (hw : W.envs l = some bs) (hl : l < n) :
+    bindingValue s.popEnv l x b = bindingValue s l x b := by
+  obtain ⟨e, he, hi⟩ := himp l bs hw
+  refine bindingValue_congr (popEnv_env? hn hl) (fun e' t y he' hx => ?_)
+  rw [he] at he'
+  cases he'
+  exact popEnv_env? hn (Nat.lt_trans (hi x t y hx).lt hl)
+
 include hn hc in
 /-- Flow facts of a record older than the newest one hold without the newest. -/
-theorem FlowOK.pop {W : StoreTy} {e : EnvLoc} {Γ : Ctx} {σ} {Φ : Flow} (h : FlowOK W s e Γ σ Φ) (he : e < n) :
+theorem FlowOK.pop {W : StoreTy} {e : EnvLoc} {Γ : Ctx} {σ} {Φ : Flow} (himp : ImportsOK W s)
+    (h : FlowOK W s e Γ σ Φ) (he : e < n) :
     FlowOK (W.dropEnv n) s.popEnv e Γ σ Φ := by
   have hobjs : ∀ l d, W.objs l = some d → (W.dropEnv n).objs l = some d := fun _ _ h => h
+  have hold : ∀ {y l b}, (Γ.lookup y).isSome = true → BindingAt s e y l b →
+      bindingValue s.popEnv l y b = bindingValue s l y b := by
+    intro y l b hy hb
+    obtain ⟨vt, hvt⟩ := Option.isSome_iff_exists.mp hy
+    obtain ⟨l', b', bs, hb', hwl, _⟩ := h.vars y vt hvt
+    obtain ⟨rfl, rfl⟩ := hb.unique hb'
+    exact bindingValue_pop hn himp hwl (Nat.lt_of_le_of_lt (hb.pop hn hc he).2 he)
   refine ⟨fun x vt hx => ?_, fun y l bs t hr hw hm => ?_, h.types, fun i a hi => ?_, ?_⟩
   · obtain ⟨l, b, bs, hb, hwl, hm, hmut, hval, hst, hsh⟩ := h.vars x vt hx
+    have hbv := hold (by simp [hx]) hb
     obtain ⟨hb', hle⟩ := hb.pop hn hc he
     have hl : l ≠ n := Nat.ne_of_lt (Nat.lt_of_le_of_lt hle he)
     rw [← (dropEnv_envs hl).1] at hwl
-    exact ⟨l, b, bs, hb', hwl, hm, hmut, fun v hv t ht => ValueHasType.mono_objs hobjs _ (hval v hv t ht),
+    exact ⟨l, b, bs, hb', hwl, hm, hmut, fun v hv t ht => ValueHasType.mono_objs hobjs _ (hval v (hbv ▸ hv) t ht),
       fun hs => by rw [(dropEnv_envs hl).2]; exact hst hs, fun hm hc => by rw [(dropEnv_envs hl).2]; exact hsh hm hc⟩
   · have hr' := hr.unpop hn
     have hl : l ≠ n := by
@@ -228,12 +249,12 @@ theorem FlowOK.pop {W : StoreTy} {e : EnvLoc} {Γ : Ctx} {σ} {Φ : Flow} (h : F
     rw [(dropEnv_envs hl).1] at hw
     exact h.scope y l bs t hr' hw hm
   · obtain ⟨ha, hgi, la, ba, loc, len, w, m, hba, hbv, ho, hidx, hlt⟩ := h.bounds i a hi
-    refine ⟨ha, hgi, la, ba, loc, len, w, m, (hba.pop hn hc he).1, hbv, ho, ?_, hlt⟩
+    refine ⟨ha, hgi, la, ba, loc, len, w, m, (hba.pop hn hc he).1, (hold ha hba).symm ▸ hbv, ho, ?_, hlt⟩
     cases i with
     | lit _ => exact hidx
     | var y =>
       obtain ⟨li, bi, ni, hbi, hvi, hni⟩ := hidx
-      exact ⟨li, bi, ni, (hbi.pop hn hc he).1, hvi, hni⟩
+      exact ⟨li, bi, ni, (hbi.pop hn hc he).1, (hold (hgi y rfl) hbi).symm ▸ hvi, hni⟩
   · obtain ⟨v, hv, hty⟩ := h.this
     exact ⟨v, hv.pop hn hc he, ValueHasType.mono_objs hobjs _ hty⟩
 
@@ -245,7 +266,7 @@ theorem PrototypeLacks.popEnv {name : PropertyKey} {p : Option Loc} (h : Prototy
 
 include hn hc in
 /-- An object that is not a closure over the newest record agrees with its type without it. -/
-theorem ObjOK.pop {W : StoreTy} {o : Obj} {d : ObjTy} (h : ObjOK W s o d)
+theorem ObjOK.pop {W : StoreTy} {o : Obj} {d : ObjTy} (himp : ImportsOK W s) (h : ObjOK W s o d)
     (hclo : ∀ c, o.kind = .closure c → c.env < n) : ObjOK (W.dropEnv n) s.popEnv o d := by
   have hobjs : ∀ l d, W.objs l = some d → (W.dropEnv n).objs l = some d := fun _ _ h => h
   cases d with
@@ -279,7 +300,7 @@ theorem ObjOK.pop {W : StoreTy} {o : Obj} {d : ObjTy} (h : ObjOK W s o d)
       rw [hko] at hk
       obtain ⟨f, Γc, F₀, σ, hcode, hkind, hf, hwf, hwF, hF₀, hσ, hcl, henv, hsh⟩ := hk
       have hce := hclo c hko
-      refine ⟨f, Γc, F₀, σ, hcode, hkind, hf, hwf, hwF, hF₀, hσ, hcl, FlowOK.pop hn hc henv hce, ?_⟩
+      refine ⟨f, Γc, F₀, σ, hcode, hkind, hf, hwf, hwF, hF₀, hσ, hcl, FlowOK.pop hn hc himp henv hce, ?_⟩
       intro y hy l bs t hr hw hm
       have hl : l ≠ n := by
         rintro rfl
@@ -319,14 +340,21 @@ theorem StoreOK.pop {W : StoreTy} (h : StoreOK W s)
       rintro rfl
       simp [StoreTy.dropEnv] at hb
     rw [(dropEnv_envs hl).1] at hb
-    obtain ⟨e, he, hi⟩ := h.direct l bs hb
+    obtain ⟨e, he, hi⟩ := h.imports l bs hb
     have hlt : l < n := by
       have h₁ : l < s.envs.size := Logic.lt_of_env? he
       rw [hn] at h₁
       exact Nat.lt_of_le_of_ne (Nat.le_of_lt_succ h₁) hl
-    exact ⟨e, by rw [popEnv_env? hn hlt]; exact he, hi⟩
+    refine ⟨e, by rw [popEnv_env? hn hlt]; exact he, fun x t y hx => ?_⟩
+    obtain ⟨him, ho, hth, ⟨g, hg, hgo⟩, htl, ⟨ty, bs', et, b, hxt, hwt, hyt, hsh, het, heto, hb', hbv⟩⟩ := hi x t y hx
+    have htn : t < n := Nat.lt_trans htl hlt
+    have hgn : s.globalEnv < n := Nat.lt_trans ((h.cells.envs _ _ he).outer _ ho) hlt
+    have htn' : t ≠ n := Nat.ne_of_lt htn
+    exact ⟨him, ho, hth, ⟨g, by rw [show s.popEnv.globalEnv = s.globalEnv from rfl, popEnv_env? hn hgn]; exact hg, hgo⟩, htl,
+      ⟨ty, bs', et, b, hxt, by rw [(dropEnv_envs htn').1]; exact hwt, hyt, by rw [(dropEnv_envs htn').2]; exact hsh,
+        by rw [popEnv_env? hn htn]; exact het, heto, hb', hbv⟩⟩
   · obtain ⟨o, ho, hok⟩ := h.objs l d hd
-    exact ⟨o, ho, hok.pop hn h.cells (fun c hk => hclo l o c ho hk)⟩
+    exact ⟨o, ho, hok.pop hn h.cells h.imports (fun c hk => hclo l o c ho hk)⟩
   · have hl : l ≠ n := by
       rintro rfl
       simp [StoreTy.dropEnv] at hb

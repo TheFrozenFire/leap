@@ -88,37 +88,159 @@ theorem BindingAt.unique {s : State} {env l l' : EnvLoc} {x : String} {b b' : Bi
   subst e'
   exact ⟨rfl, Option.some.inj (hb.symm.trans hb')⟩
 
-theorem StoreOK.binding {W : StoreTy} {s : State} (hs : StoreOK W s)
+theorem nodup_keys_eq {α β : Type} {l : List (α × β)} (h : (l.map (·.1)).Nodup) {a : α} {b c : β}
+    (hb : (a, b) ∈ l) (hc : (a, c) ∈ l) : b = c := by
+  induction l with
+  | nil => cases hb
+  | cons p l ih =>
+    simp only [List.map_cons, List.nodup_cons] at h
+    simp only [List.mem_cons] at hb hc
+    rcases hb with rfl | hb <;> rcases hc with hc | hc
+    · simp only [Prod.mk.injEq] at hc; exact hc.2.symm
+    · exact absurd (List.mem_map.mpr ⟨(a, c), hc, rfl⟩) h.1
+    · subst hc; exact absurd (List.mem_map.mpr ⟨(a, b), hb, rfl⟩) h.1
+    · exact ih h.2 hb hc
+
+theorem bindingValue_of_value {s : State} {l : EnvLoc} {x : String} {b : Binding} {v : Value}
+    (h : b.value = some v) : bindingValue s l x b = some v := by
+  simp [bindingValue, h]
+
+/-- The value of a binding without a value of its own: that of the binding it imports. -/
+theorem bindingValue_import {s : State} {l : EnvLoc} {x : String} {b : Binding} {v : Value}
+    (hb : b.value = none) (h : bindingValue s l x b = some v) :
+    ∃ e t y et b', s.env? l = some e ∧ e.indirect.lookup x = some (t, y) ∧ s.env? t = some et ∧
+      et.vars.lookup y = some b' ∧ b'.value = some v := by
+  simp only [bindingValue, hb, Option.none_or, Option.bind_eq_some_iff] at h
+  obtain ⟨⟨t, y⟩, ⟨e, he, hx⟩, b', ⟨et, het, hy⟩, hv⟩ := h
+  exact ⟨e, t, y, et, b', he, hx, het, hy, hv⟩
+
+/-- A binding's value only depends on its record and the record it imports from. -/
+theorem bindingValue_congr {s s' : State} {l : EnvLoc} {x : String} {b : Binding}
+    (hl : s'.env? l = s.env? l)
+    (ht : ∀ e t y, s.env? l = some e → e.indirect.lookup x = some (t, y) → s'.env? t = s.env? t) :
+    bindingValue s' l x b = bindingValue s l x b := by
+  unfold bindingValue
+  rw [hl]
+  cases he : s.env? l with
+  | none => rfl
+  | some e =>
+    cases hx : e.indirect.lookup x with
+    | none => simp [hx]
+    | some ty =>
+      obtain ⟨t, y⟩ := ty
+      simp [hx, ht e t y he hx]
+
+theorem bindingValue_of_envs {s s' : State} (he : s'.envs = s.envs) {l : EnvLoc} {x : String}
+    {b : Binding} : bindingValue s' l x b = bindingValue s l x b :=
+  bindingValue_congr (by simp [State.env?, he]) (fun _ _ _ _ _ => by simp [State.env?, he])
+
+/-- A binding of a record without import bindings reads its own value. -/
+theorem bindingValue_own {s : State} {l : EnvLoc} {e : EnvRec} {x : String} {b : Binding}
+    (he : s.env? l = some e) (hi : e.indirect = []) : bindingValue s l x b = b.value := by
+  cases hv : b.value <;> simp [bindingValue, hv, he, hi]
+
+/-- A typed record without a `this` binding, not a module's, has no import bindings. -/
+theorem StoreOK.bindingValue_noThis {W : StoreTy} {s : State} (hs : StoreOK W s) {l : EnvLoc}
+    {e : EnvRec} {bs : List (String × Ty)} {x : String} {b : Binding} (hw : W.envs l = some bs)
+    (he : s.env? l = some e) (ht : e.thisBinding = none) : bindingValue s l x b = b.value := by
+  obtain ⟨e', he', himp⟩ := hs.imports l bs hw
+  rw [he] at he'
+  cases he'
+  have hi : e.indirect.lookup x = none := by
+    cases hx : e.indirect.lookup x with
+    | none => rfl
+    | some p =>
+      have := (himp x p.1 p.2 hx).this
+      rw [ht] at this
+      cases this
+  cases hv : b.value <;> simp [bindingValue, hv, he, hi]
+
+/-- A mutable binding of a typed record is not an import binding. -/
+theorem StoreOK.not_import {W : StoreTy} {s : State} (hs : StoreOK W s) {l : EnvLoc} {e : EnvRec}
+    {bs : List (String × Ty)} {x : String} {b : Binding} (hw : W.envs l = some bs)
+    (he : s.env? l = some e) (hb : e.vars.lookup x = some b) (hm : b.mutable = true) :
+    e.indirect.lookup x = none := by
+  obtain ⟨e', he', himp⟩ := hs.imports l bs hw
+  rw [he] at he'
+  cases he'
+  cases hx : e.indirect.lookup x with
+  | none => rfl
+  | some p =>
+    have := (himp x p.1 p.2 hx).immutable
+    rw [hb] at this
+    simp [hm] at this
+
+/-- A mutable typed binding's value is its own. -/
+theorem StoreOK.bindingValue_mutable {W : StoreTy} {s : State} (hs : StoreOK W s) {env l : EnvLoc}
+    {x : String} {b : Binding} {bs : List (String × Ty)} (hb : BindingAt s env x l b)
+    (hw : W.envs l = some bs) (hm : b.mutable = true) : bindingValue s l x b = b.value := by
+  obtain ⟨_, e, he, hxb⟩ := hb
+  have hi := hs.not_import hw he hxb hm
+  cases hv : b.value <;> simp [bindingValue, hv, he, hi]
+
+/-- The value of a typed binding has its declared type: its own value, or the value of the
+binding it imports; from the typing of a state's records and import bindings. -/
+theorem binding_of {W : StoreTy} {s : State}
+    (henvs : ∀ l bs, W.envs l = some bs → (bs.map (·.1)).Nodup ∧ ∃ e, s.env? l = some e ∧
+      ∀ x t, (x, t) ∈ bs → ∃ b, e.vars.lookup x = some b ∧ ∀ v, b.value = some v → ValueHasType W v t)
+    (himports : ∀ l bs, W.envs l = some bs → ∃ e, s.env? l = some e ∧
+      ∀ x t y, e.indirect.lookup x = some (t, y) → ImportOK W s l e bs x t y)
     {env l : EnvLoc} {x : String} {b : Binding} {bs : List (String × Ty)} {t : Ty} {v : Value}
     (hb : BindingAt s env x l b) (hw : W.envs l = some bs) (ht : (x, t) ∈ bs)
-    (hv : b.value = some v) : ValueHasType W v t := by
-  obtain ⟨_, e, he, hvars⟩ := hs.envs l bs hw
+    (hv : bindingValue s l x b = some v) : ValueHasType W v t := by
+  obtain ⟨hnd, e, he, hvars⟩ := henvs l bs hw
   obtain ⟨e', he', hx⟩ := hb.2
   have hh := Option.some.inj (he.symm.trans he')
   subst e'
   obtain ⟨b', hb', htyped⟩ := hvars x t ht
   have hh := Option.some.inj (hx.symm.trans hb')
   subst b'
-  exact htyped v hv
+  cases hbv : b.value with
+  | some w =>
+    rw [bindingValue_of_value hbv] at hv
+    cases hv
+    exact htyped _ hbv
+  | none =>
+    obtain ⟨e₁, t₁, y, et, b₁, he₁, hi, het, hy, hv₁⟩ := bindingValue_import hbv hv
+    rw [he] at he₁
+    cases he₁
+    obtain ⟨e₂, he₂, himp⟩ := himports l bs hw
+    rw [he] at he₂
+    cases he₂
+    obtain ⟨ty, bs', et', b₂, hxty, hwt, hyty, _, het', _, hy', _⟩ := (himp x t₁ y hi).target
+    have htt : ty = t := nodup_keys_eq hnd hxty ht
+    subst htt
+    obtain ⟨_, et'', het'', hvars'⟩ := henvs t₁ bs' hwt
+    rw [het] at het'' het'
+    cases het''
+    obtain ⟨b₃, hb₃, htyped'⟩ := hvars' y ty hyty
+    rw [hy] at hb₃
+    cases hb₃
+    exact htyped' v hv₁
+
+theorem StoreOK.binding {W : StoreTy} {s : State} (hs : StoreOK W s)
+    {env l : EnvLoc} {x : String} {b : Binding} {bs : List (String × Ty)} {t : Ty} {v : Value}
+    (hb : BindingAt s env x l b) (hw : W.envs l = some bs) (ht : (x, t) ∈ bs)
+    (hv : bindingValue s l x b = some v) : ValueHasType W v t :=
+  binding_of hs.envs hs.imports hb hw ht hv
 
 /-- A current type gives an initialized binding's value its type under the context
 substitution. -/
 theorem EnvMatches.current_value {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ} {Φ : Flow}
     (h : EnvMatches W s env Γ σ (some Φ)) {x : String} {vt : VarTy} {t : Ty}
     {l : EnvLoc} {b : Binding} {v : Value} (hx : Γ.lookup x = some vt)
-    (ht : Φ.typeOf Γ x = some t) (hb : BindingAt s env x l b) (hv : b.value = some v) :
+    (ht : Φ.typeOf Γ x = some t) (hb : BindingAt s env x l b) (hv : bindingValue s l x b = some v) :
     ValueHasType W v (t.subst σ) := by
   have h : FlowOK W s env Γ σ Φ := h
   obtain ⟨l', b', bs, hb', _, _, _, hval, _⟩ := h.vars x vt hx
-  have hh := (hb.unique hb').2
-  subst b'
+  obtain ⟨rfl, rfl⟩ := hb.unique hb'
   exact hval v hv t ht
 
 /-- Flow facts with other current types and fewer bounds hold when the current types hold. -/
 theorem FlowOK.retype {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ} {Φ Ψ : Flow}
     (h : FlowOK W s env Γ σ Φ) (hbounds : ∀ i a, (i, a) ∈ Ψ.bounds → (i, a) ∈ Φ.bounds)
     (hfacts : ∀ x t, (x, t) ∈ Ψ.types → (Γ.lookup x).isSome = true)
-    (htypes : ∀ x vt l b v t, Γ.lookup x = some vt → BindingAt s env x l b → b.value = some v →
+    (htypes : ∀ x vt l b v t, Γ.lookup x = some vt → BindingAt s env x l b → bindingValue s l x b = some v →
       Ψ.typeOf Γ x = some t → ValueHasType W v (t.subst σ)) :
     FlowOK W s env Γ σ Ψ := by
   refine ⟨fun x vt hx => ?_, h.scope, hfacts, fun i a hi => h.bounds i a (hbounds i a hi), h.this⟩
@@ -174,7 +296,7 @@ theorem Flow.refined_typeOf_other (Γ : Ctx) (Φ : Flow) (x y : String) (t : Ty)
 theorem EnvMatches.refine {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ} {Φ : Flow}
     (h : EnvMatches W s env Γ σ (some Φ)) {x : String} {t : Ty} (hx : (Γ.lookup x).isSome = true)
     (hne : t.members.isEmpty = false)
-    (hv : ∀ l b v, BindingAt s env x l b → b.value = some v → ValueHasType W v (t.subst σ)) :
+    (hv : ∀ l b v, BindingAt s env x l b → bindingValue s l x b = some v → ValueHasType W v (t.subst σ)) :
     EnvMatches W s env Γ σ (Φ.refine x t) := by
   rw [Flow.refine]
   simp only [hne, Bool.false_eq_true, ↓reduceIte]
@@ -195,13 +317,12 @@ theorem EnvMatches.refine {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {�
 
 theorem EnvMatches.refine_value {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ} {Φ : Flow}
     (h : EnvMatches W s env Γ σ (some Φ)) {x : String} {t : Ty} (hx : (Γ.lookup x).isSome = true)
-    {l : EnvLoc} {b : Binding} {v : Value} (hb : BindingAt s env x l b) (hv : b.value = some v)
+    {l : EnvLoc} {b : Binding} {v : Value} (hb : BindingAt s env x l b) (hv : bindingValue s l x b = some v)
     (hne : t.members.isEmpty = false) (ht : ValueHasType W v (t.subst σ)) :
     EnvMatches W s env Γ σ (Φ.refine x t) := by
   apply h.refine hx hne
   intro l' b' v' hb' hv'
-  have hbb := (hb.unique hb').2
-  subst b'
+  obtain ⟨rfl, rfl⟩ := hb.unique hb'
   have hvv := Option.some.inj (hv.symm.trans hv')
   subst v'
   exact ht

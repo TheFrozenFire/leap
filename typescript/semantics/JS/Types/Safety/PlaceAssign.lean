@@ -86,7 +86,7 @@ theorem safe_assign_elem {j : Nat} {P : Expr → Prop} (ihj1 : ExprSafe P (j + 1
         simp only [idxOf?, Option.some.injEq] at hI
         subst hI
         obtain ⟨ly, by', x, hby, hvy, hx⟩ := hidx
-        exact ⟨x, by rw [evalExpr_ident]; exact Logic.run_getBinding (hby.lookupBinding ht.store) hvy, hx⟩
+        exact ⟨x, by rw [evalExpr_ident]; exact run_getBinding_some ht.store hby hvy, hx⟩
       | num m =>
         obtain ⟨n', rfl, hm⟩ := idxOf?_num hI
         simp only [IdxValue] at hidx
@@ -94,7 +94,7 @@ theorem safe_assign_elem {j : Nat} {P : Expr → Prop} (ihj1 : ExprSafe P (j + 1
         exact ⟨m, by simp [evalExpr, run_pure], hm⟩
       | _ => simp [idxOf?] at hI
     obtain ⟨x, hrk, hx⟩ := hkey
-    rw [run_bind, evalExpr_ident, Logic.run_getBinding (hba.lookupBinding ht.store) hv]
+    rw [run_bind, evalExpr_ident, run_getBinding_some ht.store hba hv]
     dsimp only
     rw [run_bind, hrk]
     dsimp only

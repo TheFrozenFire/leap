@@ -61,16 +61,47 @@ theorem BindingAt.lookupBinding {W : StoreTy} {s : State} {env l : EnvLoc} {x : 
       ((hs.cells.envs _ _ he').outer _ ho)]
     exact ih he hb
 
-/-- Reading a binding: its value, or a ReferenceError in its temporal dead zone. -/
+/-- Reading a typed binding without a value (`bindingValue`): a ReferenceError in its temporal
+dead zone, an import binding reading its initialized imported binding instead. -/
 theorem run_getBinding_none {W : StoreTy} {s : State} {env l : EnvLoc} {x : String} {b : Binding}
     {bs : List (String × Ty)} (hs : StoreOK W s) (h : BindingAt s env x l b) (hl : W.envs l = some bs)
-    (hv : b.value = none) :
+    (hv : bindingValue s l x b = none) :
     run (getBinding env x) s = run (JS.throwError .reference s!"Cannot access '{x}' before initialization" : M Value) s := by
   obtain ⟨r, hr, hb⟩ := Logic.lookupBinding_record (h.lookupBinding hs)
-  obtain ⟨e, he, hi⟩ := hs.direct l bs hl
+  obtain ⟨e, he, himp⟩ := hs.imports l bs hl
   rw [hr] at he
   cases he
-  simp [getBinding, run_bind, Logic.run_resolve (h.lookupBinding hs), Logic.run_getEnv hr, hb, hv, hi]
+  have hbv : b.value = none := by
+    cases hb' : b.value with
+    | none => rfl
+    | some w => rw [bindingValue_of_value hb'] at hv; cases hv
+  have hi : r.indirect.lookup x = none := by
+    cases hx : r.indirect.lookup x with
+    | none => rfl
+    | some p =>
+      obtain ⟨t, y⟩ := p
+      obtain ⟨_, _, et, b', _, _, _, _, het, _, hy, hb'v⟩ := (himp x t y hx).target
+      obtain ⟨w, hw⟩ := Option.isSome_iff_exists.mp hb'v
+      simp [bindingValue, hbv, hr, hx, het, hy, hw] at hv
+  simp [getBinding, run_bind, Logic.run_resolve (h.lookupBinding hs), Logic.run_getEnv hr, hb, hbv, hi]
+
+/-- Reading a binding with a value (`bindingValue`): its own, or for an import binding the value of
+the binding it imports. -/
+theorem run_getBinding_some {W : StoreTy} {s : State} {env l : EnvLoc} {x : String} {b : Binding}
+    {v : Value} (hs : StoreOK W s) (h : BindingAt s env x l b) (hv : bindingValue s l x b = some v) :
+    run (getBinding env x) s = (.ok v, s) := by
+  cases hbv : b.value with
+  | some w =>
+    rw [bindingValue_of_value hbv] at hv
+    cases hv
+    exact Logic.run_getBinding (h.lookupBinding hs) hbv
+  | none =>
+    obtain ⟨r, hr, hb⟩ := Logic.lookupBinding_record (h.lookupBinding hs)
+    obtain ⟨e, t, y, et, b', he, hx, het, hy, hv'⟩ := bindingValue_import hbv hv
+    rw [hr] at he
+    cases he
+    simp [getBinding, targetBindingValue, run_bind, Logic.run_resolve (h.lookupBinding hs),
+      Logic.run_getEnv hr, Logic.run_getEnv het, hb, hbv, hx, hy, hv', Logic.run_pure]
 
 end JS.Types
 

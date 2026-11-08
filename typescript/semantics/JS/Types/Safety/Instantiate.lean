@@ -594,7 +594,7 @@ theorem scope_entry (hs : StoreOK W s) (hl : LibraryOK W s) (henv : ∃ e, s.env
     (hwfd : decls.all (Γ.wf ·.2.ty) = true)
     (hvars : ∀ x vt, Γ.lookup x = some vt → ∃ l b bs, BindingAt s env x l b ∧ W.envs l = some bs ∧
       (x, vt.ty.subst σ) ∈ bs ∧ (vt.mutable = true → b.mutable = true) ∧
-      (∀ v, b.value = some v → ∀ t, Φ.typeOf Γ x = some t → ValueHasType W v (t.subst σ)) ∧
+      (∀ v, bindingValue s l x b = some v → ∀ t, Φ.typeOf Γ x = some t → ValueHasType W v (t.subst σ)) ∧
       (Γ.stable x = true → x ∉ W.shared l) ∧
       (vt.mutable = true → x ∈ Γ.closureWritten → x ∈ W.shared l))
     (hscope : ∀ y l bs t, Resolves s env y l → W.envs l = some bs → (y, t) ∈ bs →
@@ -672,11 +672,12 @@ theorem scope_entry (hs : StoreOK W s) (hl : LibraryOK W s) (henv : ∃ e, s.env
   have hflow : FlowOK ((W.withEnv s.envs.size (blockTy σ decls) (blockShared Γ decls)).withFns σ decls
       s.objs.size (functionDecls body)) (scopeState s r₀ body) s.envs.size (Γ.extend decls) σ Ψ := by
     refine FlowOK.enter_rec (env := env) (Φ := Φ) hfresh (fun x vt hx => ?_) (fun y l bs t hr hwl hm => ?_) htypes
-      (fun i a hi => ?_) hn (by simp [scopeRec, hro]) (by simp [scopeRec, hru]) (fun x hx _ => hrv x hx) hrb
+      (fun i a hi => ?_) hn (by simp [scopeRec, hro]) (by simp [scopeRec, hru]) (by simp [scopeRec, hri]) (fun x hx _ => hrv x hx) hrb
       (by rw [hWenv.1]; simp [StoreTy.withEnv]) (by rw [hWenv.2]; simp [StoreTy.withEnv]) hty hbd ?_
     · obtain ⟨l, b, bs, hb, hwl, hm, hmut, hval, hst, hsh⟩ := hvars x vt hx
       obtain ⟨hwl', hsh'⟩ := hext.2 l bs hwl
-      exact ⟨l, b, bs, tb hb, hwl', hm, hmut, fun v hv t ht => ValueHasType.mono hext _ (hval v hv t ht),
+      exact ⟨l, b, bs, tb hb, hwl', hm, hmut, fun v hv t ht => ValueHasType.mono hext _
+        (hval v (hs.bindingValue_old (fun _ h => scopeState_env?_old h) hwl ▸ hv) t ht),
         fun h => hsh' ▸ hst h, fun h1 h2 => hsh' ▸ hsh h1 h2⟩
     · have hr0 := (Preserves.pushEnv (W := W) (r := scopeRec r₀ s.objs.size body)).resolves_back hs
         (hgrow.resolves_back hr) henv
@@ -684,8 +685,15 @@ theorem scope_entry (hs : StoreOK W s) (hl : LibraryOK W s) (henv : ∃ e, s.env
       have hlt := Logic.lt_of_env? he
       rw [hWenv.1, (withEnv_old hlt).1] at hwl
       exact hscope y l bs t hr0 hwl hm
-    · obtain ⟨ha, hgi, la, ba, loc, len, w, m, hba, hbv, ho, hidx, hlt⟩ := hbounds i a hi
-      refine ⟨ha, hgi, la, ba, loc, len, w, m, tb hba, hbv, ?_, ?_, hlt⟩
+    · have hold : ∀ {y l b}, (Γ.lookup y).isSome = true → BindingAt s env y l b →
+          bindingValue (scopeState s r₀ body) l y b = bindingValue s l y b := by
+        intro y l b hy hb
+        obtain ⟨vt, hvt⟩ := Option.isSome_iff_exists.mp hy
+        obtain ⟨l', b', bs, hb', hwl, _⟩ := hvars y vt hvt
+        obtain ⟨rfl, rfl⟩ := hb.unique hb'
+        exact hs.bindingValue_old (fun _ h => scopeState_env?_old h) hwl
+      obtain ⟨ha, hgi, la, ba, loc, len, w, m, hba, hbv, ho, hidx, hlt⟩ := hbounds i a hi
+      refine ⟨ha, hgi, la, ba, loc, len, w, m, tb hba, (hold ha hba).symm ▸ hbv, ?_, ?_, hlt⟩
       · cases hlo : s.obj? loc with
         | none => rw [hlo] at ho; cases ho
         | some o => rw [hlo] at ho; rw [hgrow.objs loc o hlo]; exact ho
@@ -693,7 +701,7 @@ theorem scope_entry (hs : StoreOK W s) (hl : LibraryOK W s) (henv : ∃ e, s.env
         | lit _ => exact hidx
         | var y =>
           obtain ⟨li, bi, ni, hbi, hvi, hni⟩ := hidx
-          exact ⟨li, bi, ni, tb hbi, hvi, hni⟩
+          exact ⟨li, bi, ni, tb hbi, (hold (hgi y rfl) hbi).symm ▸ hvi, hni⟩
     · obtain ⟨v, hv, hvt⟩ := hthis
       exact ⟨v, hgrow.this hv, ValueHasType.mono hext _ hvt⟩
   -- the store typing
@@ -719,20 +727,19 @@ theorem scope_entry (hs : StoreOK W s) (hl : LibraryOK W s) (henv : ∃ e, s.env
       refine ⟨hnd', e, by rw [scopeState_env?_old (Logic.lt_of_env? he)]; exact he, fun x t hm => ?_⟩
       obtain ⟨b, hb, hvb⟩ := hv x t hm
       exact ⟨b, hb, fun v h => ValueHasType.mono hext _ (hvb v h)⟩
-  have hentry := FlowOK.entry_of henvs hflow
+  have himports := hs.imports_new hext (fun _ h => scopeState_env?_old h) rfl (fun l bs h h' => by
+    rw [hWenv.1] at h
+    simp only [StoreTy.withEnv] at h
+    split at h
+    · rename_i hl
+      subst hl
+      exact ⟨_, hn, by simp [scopeRec, hri]⟩
+    · rw [h] at h'; cases h')
+  have hentry := FlowOK.entry_of henvs himports hflow
   have hstore : StoreOK ((W.withEnv s.envs.size (blockTy σ decls) (blockShared Γ decls)).withFns σ decls
       s.objs.size (functionDecls body)) (scopeState s r₀ body) := by
     refine ⟨fun l d hd => ?_, henvs, scopeState_cells hs.cells hwf₀ hl.functionPrototype_lt
-      hl.objectPrototype_lt, fun l bs h => ?_⟩
-    rotate_right
-    · rw [hWenv.1] at h
-      simp only [StoreTy.withEnv] at h
-      split at h
-      · rename_i hl
-        subst hl
-        exact ⟨_, hn, hri⟩
-      · obtain ⟨e, he, hi⟩ := hs.direct l bs h
-        exact ⟨e, by rw [scopeState_env?_old (Logic.lt_of_env? he)]; exact he, hi⟩
+      hl.objectPrototype_lt, himports⟩
     rcases withFns_objs_cases _ s.objs.size (functionDecls body) l with h | ⟨i, hi, rfl, h⟩
     · rw [h] at hd
       obtain ⟨o, ho, hok⟩ := hs.objs l d hd
@@ -864,18 +871,17 @@ theorem fnState_storeOK {Γ : Ctx} {Ψ : Flow} (hs : StoreOK W s) (hl : LibraryO
       refine ⟨hnd', e, by rw [fnState_env?_old (Logic.lt_of_env? he)]; exact he, fun x t hm => ?_⟩
       obtain ⟨b, hb, hvb⟩ := hv x t hm
       exact ⟨b, hb, fun v h => ValueHasType.mono hext _ (hvb v h)⟩
-  have hentry := FlowOK.entry_of henvs hflow
-  refine ⟨fun l d hd => ?_, henvs, fnState_cells hs.cells hwf hl.functionPrototype_lt hl.objectPrototype_lt,
-    fun l bs' h => ?_⟩
-  rotate_right
-  · rw [hWenv.1] at h
+  have himports := hs.imports_new hext (fun _ h => fnState_env?_old h) rfl (fun l bs' h h' => by
+    rw [hWenv.1] at h
     simp only [StoreTy.withEnv] at h
     split at h
     · rename_i hl'
       subst hl'
-      exact ⟨_, fnState_env?_new, hri⟩
-    · obtain ⟨e, he, hi⟩ := hs.direct l bs' h
-      exact ⟨e, by rw [fnState_env?_old (Logic.lt_of_env? he)]; exact he, hi⟩
+      exact ⟨{ r with vars := r.vars ++ Logic.functionBindings s.objs.size fds }, fnState_env?_new, by simpa using hri⟩
+    · rw [h] at h'; cases h')
+  have hentry := FlowOK.entry_of henvs himports hflow
+  refine ⟨fun l d hd => ?_, henvs, fnState_cells hs.cells hwf hl.functionPrototype_lt hl.objectPrototype_lt,
+    himports⟩
   rcases withFns_objs_cases _ s.objs.size fds l with h | ⟨i, hi, rfl, h⟩
   · rw [h] at hd
     obtain ⟨o, ho, hok⟩ := hs.objs l d hd
