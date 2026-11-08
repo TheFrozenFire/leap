@@ -175,21 +175,23 @@ theorem «knapsack».loop_1.init := by
     exact hzero r ⟨by omega, hr.2⟩
 
 /-- The state at the outer loop: `none` when `knapsack` throws, and otherwise the table of zeros
-and the first item, for a variable `n` that is the number of items. -/
+and the first item. -/
 theorem knapsack_entry (capacity : Int) (weights values : Array JS.Number) (hc0 : 0 ≤ capacity)
     (hc1 : capacity < 4294967295) (hwl : weights.size < 4294967295) :
     (weights.size ≠ values.size → «knapsack».loop_2.entry capacity weights values = none) ∧
-    (weights.size = values.size → ∀ n : Int, n = weights.size →
-      «knapsack».loop_2.entry capacity weights values = some ⟨capacity, weights, values, n,
-        Array.replicate (n + 1).toNat (Array.replicate (capacity + 1).toNat (JS.Number.ofInt 0)), 1, 0,
+    (weights.size = values.size →
+      «knapsack».loop_2.entry capacity weights values = some ⟨capacity, weights, values, weights.size,
+        Array.replicate ((weights.size : Int) + 1).toNat (Array.replicate (capacity + 1).toNat (JS.Number.ofInt 0)), 1, 0,
         JS.Number.posZero, 0⟩) := by
   let s0 : «knapsack».State := ⟨capacity, weights, values, 0, #[], 0, 0, JS.Number.posZero, 0⟩
   unfold «knapsack».loop_2.entry
-  refine ⟨fun hne => ?_, fun heq n hn => ?_⟩
+  refine ⟨fun hne => ?_, fun heq => ?_⟩
   · have hne' : ((weights.size : Int) ≠ values.size) := by omega
     rw [seq_ret (r := .throw) (s' := s0) ?_]
-    simp only [SM.ite, SM.lift, SM.bind, SM.seq, SM.ret, len, Option.bind_some, ne_eq, hne', not_false_eq_true, decide_true,
+    simp (config := { implicitDefEqProofs := false }) only [SM.ite, SM.lift, SM.bind, SM.seq, SM.ret, len, Option.bind_some, ne_eq, hne', not_false_eq_true, decide_true,
       ↓reduceIte, s0]
+  let n : Int := weights.size
+  have hn : n = weights.size := rfl
   have hne : ¬ ((weights.size : Int) ≠ values.size) := by omega
   have hfill := fill2_of (w := JS.Number.ofInt 0) (n := n + 1) (m := capacity + 1) ⟨by omega, by omega⟩ ⟨by omega, by omega⟩
   let dp0 := Array.replicate (n + 1).toNat (Array.replicate (capacity + 1).toNat (JS.Number.ofInt 0))
@@ -198,10 +200,10 @@ theorem knapsack_entry (capacity : Int) (weights values : Array JS.Number) (hc0 
     seq_ok (s' := ⟨capacity, weights, values, n, dp0, 1, 0, JS.Number.posZero, 0⟩) (step_ok ?_)]
   · rfl
   · rfl
-  · simp only [iadd_of (show (n + 1).natAbs ≤ 2^53 by omega), iadd_of (show (capacity + 1).natAbs ≤ 2^53 by omega),
+  · simp (config := { implicitDefEqProofs := false }) only [iadd_of (show (n + 1).natAbs ≤ 2^53 by omega), iadd_of (show (capacity + 1).natAbs ≤ 2^53 by omega),
       Option.bind_some, Option.map_some, hfill, dp0]
-  · simp only [len, Option.map_some, hn, s0]
-  · simp only [SM.ite, SM.lift, SM.bind, len, Option.bind_some, hne, decide_false, s0]
+  · simp (config := { implicitDefEqProofs := false }) only [len, Option.map_some, hn, s0]
+  · simp (config := { implicitDefEqProofs := false }) only [SM.ite, SM.lift, SM.bind, len, Option.bind_some, hne, decide_false, s0]
     rfl
 
 theorem «knapsack».loop_2.init := by
@@ -210,8 +212,7 @@ theorem «knapsack».loop_2.init := by
   have hE := knapsack_entry capacity weights values hc0 hc1 hwl
   by_cases heq : weights.size = values.size
   case neg => rw [hE.1 heq] at hs; cases hs
-  obtain ⟨n, hn⟩ : ∃ n : Int, n = weights.size := ⟨_, rfl⟩
-  rw [hE.2 heq n hn, Option.some.injEq] at hs
+  rw [hE.2 heq, Option.some.injEq] at hs
   subst hs
   have hW := weights_ofInt requires_2
   refine ⟨⟨rfl, rfl, rfl, rfl, hok_0, hok_1, hok_2, by dsimp only; omega, by dsimp only; omega, by dsimp only; omega,
@@ -410,27 +411,28 @@ theorem knapsack_result («capacity» : Int) («weights» : Array JS.Number) («
     refine ⟨heq, ?_⟩
     have hne : ((weights.size : Int) ≠ values.size) := by omega
     rw [seq_ret (r := .throw) (s' := s0) ?_]
-    simp only [SM.ite, SM.lift, SM.bind, SM.seq, SM.ret, len, Option.bind_some, ne_eq, hne, not_false_eq_true, decide_true,
+    simp (config := { implicitDefEqProofs := false }) only [SM.ite, SM.lift, SM.bind, SM.seq, SM.ret, len, Option.bind_some, ne_eq, hne, not_false_eq_true, decide_true,
       ↓reduceIte, s0]
   right
   refine ⟨heq, ?_⟩
-  obtain ⟨n, hn⟩ : ∃ n : Int, n = weights.size := ⟨_, rfl⟩
+  let n : Int := weights.size
+  have hn : n = weights.size := rfl
   have hne : ¬ ((weights.size : Int) ≠ values.size) := by omega
   have hfill := fill2_of (w := JS.Number.ofInt 0) (n := n + 1) (m := capacity + 1) ⟨by omega, by omega⟩ ⟨by omega, by omega⟩
   let dp0 := Array.replicate (n + 1).toNat (Array.replicate (capacity + 1).toNat (JS.Number.ofInt 0))
   let s1 : «knapsack».State := ⟨capacity, weights, values, n, dp0, 1, 0, JS.Number.posZero, 0⟩
   have hent : «knapsack».loop_2.entry capacity weights values = some s1 :=
-    (knapsack_entry capacity weights values hc0 hc1 hwl).2 heq n hn
+    (knapsack_entry capacity weights values hc0 hc1 hwl).2 heq
   have hI := «knapsack».loop_2.init capacity weights values hok_0 hok_1 hok_2 ⟨⟨hc0, hc1⟩, hwl⟩ requires_2 s1 hent
   have hX := SM.forLoop_inv (fun t h => knapsack_outer_step capacity weights values hok_0 hok_1 hok_2 ⟨⟨hc0, hc1⟩, hwl⟩ requires_2 s1 t h.1 h.2) s1 hI
   rw [seq_ok (s' := s0) ?_, seq_ok (s' := ⟨capacity, weights, values, n, #[], 0, 0, JS.Number.posZero, 0⟩) (step_ok ?_),
     seq_ok (s' := ⟨capacity, weights, values, n, dp0, 0, 0, JS.Number.posZero, 0⟩) (step_ok ?_), seq_seq_ok (s' := s1) (step_ok ?_)]
   rotate_left
   · rfl
-  · simp only [iadd_of (show (n + 1).natAbs ≤ 2^53 by omega), iadd_of (show (capacity + 1).natAbs ≤ 2^53 by omega),
+  · simp (config := { implicitDefEqProofs := false }) only [iadd_of (show (n + 1).natAbs ≤ 2^53 by omega), iadd_of (show (capacity + 1).natAbs ≤ 2^53 by omega),
       Option.bind_some, Option.map_some, hfill, dp0]
-  · simp only [len, Option.map_some, hn, s0]
-  · simp only [SM.ite, SM.lift, SM.bind, len, Option.bind_some, hne, decide_false, s0]
+  · simp (config := { implicitDefEqProofs := false }) only [len, Option.map_some, hn, s0]
+  · simp (config := { implicitDefEqProofs := false }) only [SM.ite, SM.lift, SM.bind, len, Option.bind_some, hne, decide_false, s0]
     rfl
   cases hr : SM.forLoop [] «knapsack».loop_2.measure (SM.lift «knapsack».loop_2.cond) «knapsack».loop_2.update «knapsack».loop_2.body s1 with
   | brk l s' => rw [hr] at hX; exact hX.elim
@@ -445,15 +447,15 @@ theorem knapsack_result («capacity» : Int) («weights» : Array JS.Number) («
     rcases hX with ⟨⟨hfr, hinv⟩, hc⟩ | ⟨s₁, -, -, hb⟩
     case inr => exact absurd hb (by rw [«knapsack».loop_2.no_break]; exact id)
     obtain ⟨hcap1, hws1, hvs1, hni1, -⟩ := hfr
-    simp only [«knapsack».loop_2.invariant] at hinv
+    simp (config := { implicitDefEqProofs := false }) only [«knapsack».loop_2.invariant] at hinv
     obtain ⟨⟨⟨⟨⟨⟨⟨hi1, hin1⟩, -⟩, -⟩, hdpl⟩, hrows⟩, hdone⟩, -⟩ := hinv
     have hc' : ¬ s'.itemIndex ≤ s'.numberOfItems := by simpa [«knapsack».loop_2.cond] using hc
-    simp only [s1] at hni1
+    simp (config := { implicitDefEqProofs := false }) only [s1] at hni1
     have hrow : s'.dp[n.toNat]!.size = (capacity + 1).toNat := by have := hrows n.toNat (by omega); omega
     have hread : read2 s'.dp s'.numberOfItems s'.capacity = some (some s'.dp[n.toNat]![capacity.toNat]!) := by
       rw [hni1, hcap1]; exact read2_of ⟨by omega, by omega⟩ ⟨hc0, by omega⟩ (by omega)
     refine ⟨s'.dp[n.toNat]![capacity.toNat]!, ?_, ?_⟩
-    · simp only [SM.seq, SM.bind, hr, SM.ret, hread, Option.bind_some, id_eq, Option.map_some]
+    · simp (config := { implicitDefEqProofs := false }) only [SM.seq, SM.bind, hr, SM.ret, hread, Option.bind_some, id_eq, Option.map_some]
     · have := hdone n.toNat (by omega) capacity.toNat (by omega)
       rw [Number.ofNat_eq_ofInt, Int.toNat_of_nonneg hc0, Int.toNat_of_nonneg (show 0 ≤ n by omega), hws1, hvs1] at this
       rw [← hn]; exact this
