@@ -116,7 +116,7 @@ fn names<C: Core>(h: &mut H<C>, ns: &[Name]) -> O {
     l
 }
 
-/// The Lean `ConstantInfo` of an engine constant (persistent).
+/// The Lean `ConstantInfo` of an engine constant, borrowed from the cache, which holds a reference until the module changes.
 fn constant_info<C: Core>(h: &mut H<C>, n: Name) -> Option<O> {
     // The engine's lookup decides visibility (the hidden target) on every access; the cache only keeps objects.
     let c = h.elab().m.find(n)?.clone();
@@ -188,7 +188,7 @@ fn constant_info<C: Core>(h: &mut H<C>, n: Name) -> Option<O> {
         }
     };
     let o = mk(tag, &[val], 0);
-    mark_persistent(o);
+    // The cache holds a reference; a module change drops it, since a constant's form depends on the module.
     h.exts.consts.insert(n.0, o);
     Some(o)
 }
@@ -232,7 +232,10 @@ fn find<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     check_env(a[0] as O)?;
     let n = native_name(&mut rt.host, a[1] as O);
     Ok(match constant_info(&mut rt.host, n) {
-        Some(c) => some(c) as u64,
+        Some(c) => {
+            inc(c);
+            some(c) as u64
+        }
         None => bx(0) as u64,
     })
 }
@@ -244,7 +247,10 @@ fn find_const_val<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     check_env(a[0] as O)?;
     let n = native_name(&mut rt.host, a[1] as O);
     Ok(match constant_info(&mut rt.host, n) {
-        Some(c) => some(constant_val(c)) as u64,
+        Some(c) => {
+            inc(constant_val(c));
+            some(constant_val(c)) as u64
+        }
         None => bx(0) as u64,
     })
 }
@@ -267,8 +273,12 @@ fn find_async<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         6 => 6,
         _ => 7,
     };
+    let name = unsafe { ctor_get(constant_val(c), 0) };
+    for x in [constant_val(c), c, name] {
+        inc(x);
+    }
     let (sig, ci) = unsafe { (alloc_cell(TASK, constant_val(c), bx(0)), alloc_cell(TASK, c, bx(0))) };
-    let o = mk(0, &[unsafe { ctor_get(constant_val(c), 0) }, sig, ci], 1);
+    let o = mk(0, &[name, sig, ci], 1);
     unsafe { *ctor_scalar(o, 3, 0) = kind };
     Ok(some(o) as u64)
 }
@@ -443,6 +453,10 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, module: &str) {
         dec(s);
     }
     rt.host.exts.initial.clear();
+    // A constant's form (a hidden body is an axiom's) depends on the module.
+    for (_, o) in rt.host.exts.consts.drain() {
+        dec(o);
+    }
 }
 
 /// The value of an `IO` result (consumed), or a trap with its error.
