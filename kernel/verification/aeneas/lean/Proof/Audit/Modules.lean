@@ -1143,6 +1143,7 @@ import Proof.Reader.DeclarationHeight
 import Proof.Reader.DeclarationInterface
 import Proof.Reader.DeclarationJson
 import Proof.Reader.DeclarationSource
+import Proof.Reader.EvaluatorEntry
 import Proof.Reader.ExprAllocation
 import Proof.Reader.ExprConstants
 import Proof.Reader.ExprConstructors
