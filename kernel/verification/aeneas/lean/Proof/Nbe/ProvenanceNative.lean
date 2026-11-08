@@ -57,6 +57,13 @@ def AuthorizedMeaning (W : World) (R : Reading V) : Prop :=
     W.decl n = some d → d.params.length = us.length → R.ConstDen n us φ C →
     Native.BinaryMeaning W R φ C op
 
+/-- One interpretation of the native application and its two numeral
+operands. All three denotations use the same selected operand values. -/
+def NatAppDenotes (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V)
+    (n : Std.U32) (us : List Lvl) (a b : CVal) (x y : Nat) (Z : V) : Prop :=
+  ∃ C A B, R.ConstDen n us θ.φ C ∧ ValDenotes W R Δ θ a A ∧ R.NatDen θ.φ x A ∧
+    ValDenotes W R Δ θ b B ∧ R.NatDen θ.φ y B ∧ Z = appN C [A, B]
+
 /-- A constant is a known Boolean constructor. -/
 def KnownBool (W : World) (k : Std.U32) : Prop :=
   W.Known W.known.bool_true k ∨ W.Known W.known.bool_false k
@@ -74,6 +81,18 @@ of its inductive result type. -/
 def DeclaredCtorArity (W : World) (k : Std.U32) (es : List CElim) : Prop :=
   ∃ d parent np nf args, W.decl k = some d ∧ d.kind = .Constructor parent np nf ∧
     es = appElims args ∧ args.length = np.val + nf.val
+
+/-- The supplied typed run's interpretation of a constructor exposure. Its
+chosen argument denotations fit the constructor's declared telescope, and
+their application to the constructor gives the supplied result. This evidence
+does not claim that arbitrary codes have unique denotations. SEM3 derives it
+alongside declared arity and inductive-result-type preservation. -/
+def CtorExposureDenotes (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V)
+    (k : Std.U32) (us : List Lvl) (es : List CElim) (Z : V) : Prop :=
+  ∃ nm cv np nf args values C, Spec.CNameReads R.env k nm ∧
+    R.image.find? nm = some (.ctorInfo cv np nf) ∧ es = appElims args ∧
+    List.Forall₂ (ValDenotes W R Δ θ) args values ∧ R.ConstDen k us θ.φ C ∧
+    ExprTele R (substOf cv.levelParams us θ.φ) (fun _ => pt) cv.type values ∧ Z = appN C values
 
 /-- The Boolean observation under an authorized native comparison: the
 pinned Boolean constructors denote, and a constructor of their Boolean type
@@ -110,21 +129,19 @@ theorem ctor_native_bool {W : World} {R : Reading V} {Δ θ arg B} {N : Nat}
     (ha : W.authorized n) (hop : W.natOp n = some op) (hd : W.decl n = some d)
     (hl : d.params.length = us.length) (hres : NativeResult W op x y rA) (hA : IsCtorV rA)
     (hgood : Good W R Δ θ (.neutral (.const n us c') [.app a', .app b']))
-    (hden : ValDenotes W R Δ θ (.neutral (.const n us c') [.app a', .app b']) Z) (hpt : Z ≠ pt)
-    (hx : ∀ X, ValDenotes W R Δ θ a' X → R.NatDen θ.φ x X)
-    (hy : ∀ X, ValDenotes W R Δ θ b' X → R.NatDen θ.φ y X)
+    (operands : NatAppDenotes W R Δ θ n us a' b' x y Z) (hpt : Z ≠ pt)
     (hB : DerivesS W Δ (.whnf (.neutral (.const n us c') [.app a', .app b'])
       (.neutral (.const k' us' .Constructor) es')) sB)
     (hsB : sB < N)
     (hsib : IsBoolCtor W k') (harity : DeclaredCtorArity W k' es')
     (graded : ValGraded W R Δ θ (.neutral (.const k' us' .Constructor) es')) :
     CtorCorrB W Δ arg rA (.neutral (.const k' us' .Constructor) es') B := by
-  -- B's run keeps the application's denotation.
-  have hr' := hrun _ _ Z _ hB hsB hgood hden hpt
-  -- The application denotes `C A' B'`.
-  obtain ⟨F, B', hF, hB', rfl⟩ := ValDenotes.app_inv (es := [.app a']) hden
-  obtain ⟨C, A', hC, hA', rfl⟩ := ValDenotes.app_inv (es := []) hF
-  have hm := hauth n d op us θ.φ C ha hop hd hl hC.const_inv
+  obtain ⟨C, A', B', hC, hA', hnA, hB', hnB, rfl⟩ := operands
+  have hden : ValDenotes W R Δ θ (.neutral (.const n us c') [.app a', .app b'])
+      (app (app C A') B') := .spineApp (.spineApp (.const hC) hA') hB'
+  -- B's run keeps the application's chosen denotation.
+  have hr' := hrun _ _ _ _ hB hsB hgood hden hpt
+  have hm := hauth n d op us θ.φ C ha hop hd hl hC
   -- A's native result is a Boolean constructor named by the comparison.
   rcases hres.shape with ⟨_, rfl⟩ | ⟨k, cl, hcmp, hk, hcl, rfl⟩
   · exact hA.elim
@@ -136,7 +153,7 @@ theorem ctor_native_bool {W : World} {R : Reading V} {Δ θ arg B} {N : Nat}
     all_goals
       obtain ⟨k₀, hk₀, cl₀, -, he⟩ := hres
       cases he
-      exact hm x y k A' B' X hk₀ (hx _ hA') (hy _ hB') hX
+      exact hm x y k A' B' X hk₀ hnA hnB hX
   rw [hZ] at hr'
   obtain ⟨rfl, rfl⟩ := hobs.distinct n op ha hop hcmp Δ θ k k' us' es' X hk hsib harity hX graded hr'
   exact ⟨_, [], us', [], [], rfl, rfl, rfl, fun j e e' he => by simp at he⟩
@@ -148,9 +165,11 @@ def IsNatCtor (W : World) (k' : Std.U32) : Prop :=
     W.decl k' = some cd ∧ cd.kind = .Constructor i p f ∧ W.decl kn = some dk ∧
     dk.kind = .Constructor i p' f'
 
-/-- A value represents the numeral `j`: every denotation of it is `j`'s. -/
-def NatRep (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (x : CVal) (j : Nat) : Prop :=
-  ∀ X, ValDenotes W R Δ θ x X → R.NatDen θ.φ j X
+/-- A supplied interpretation of the value represents the numeral `j`. The
+argument `X` is the chosen denotation; other denotations of an arbitrary
+code are not constrained. -/
+def NatRep (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (x : CVal) (X : V) (j : Nat) : Prop :=
+  ValDenotes W R Δ θ x X ∧ R.NatDen θ.φ j X
 
 /-- The numeral observation under a dispatched authorized native operation:
 numerals denote, and
@@ -166,9 +185,10 @@ structure NatObservation (W : World) (R : Reading V) : Prop where
   ctor : ∀ n op, W.authorized n → W.natOp n = some op →
     ∀ Δ θ k k' us' es' Z, IsNatCtor W k' → DeclaredCtorArity W k' es' →
     ValGraded W R Δ θ (.neutral (.const k' us' .Constructor) es') →
+    CtorExposureDenotes W R Δ θ k' us' es' Z →
     ValDenotes W R Δ θ (.neutral (.const k' us' .Constructor) es') Z → R.NatDen θ.φ k Z →
     (k = 0 ∧ W.Known W.known.nat_zero k' ∧ es' = []) ∨
-    (∃ j x, k = j + 1 ∧ W.Known W.known.nat_succ k' ∧ es' = [.app x] ∧ NatRep W R Δ θ x j)
+    (∃ j x X, k = j + 1 ∧ W.Known W.known.nat_succ k' ∧ es' = [.app x] ∧ NatRep W R Δ θ x X j)
 
 /-- A δ run of an authorized constant on arguments representing `x` and `y`
 keeps the denotation of a native numeral result. -/
@@ -178,19 +198,19 @@ theorem native_delta_numeral {W : World} {R : Reading V} {Δ θ} {N : Nat}
     (ha : W.authorized n) (hop : W.natOp n = some op) (hd : W.decl n = some d)
     (hl : d.params.length = us.length) (hres : NativeResult W op x y (.nat v))
     (hgood : Good W R Δ θ (.neutral (.const n us c') [.app a', .app b']))
-    (hden : ValDenotes W R Δ θ (.neutral (.const n us c') [.app a', .app b']) Z) (hpt : Z ≠ pt)
-    (hx : NatRep W R Δ θ a' x) (hy : NatRep W R Δ θ b' y)
+    (operands : NatAppDenotes W R Δ θ n us a' b' x y Z) (hpt : Z ≠ pt)
     (hB : DerivesS W Δ (.whnf (.neutral (.const n us c') [.app a', .app b']) r') sB) (hsB : sB < N) :
     ValDenotes W R Δ θ r' Z ∧ R.NatDen θ.φ v Z := by
+  obtain ⟨C, A, B, hC, hA, hnA, hB', hnB, value⟩ := operands
+  have hden : ValDenotes W R Δ θ (.neutral (.const n us c') [.app a', .app b']) Z := by
+    rw [value]
+    exact .spineApp (.spineApp (.const hC) hA) hB'
   have hr' := hrun _ _ Z _ hB hsB hgood hden hpt
   refine ⟨hr', ?_⟩
-  obtain ⟨F, B', hF, hB', rfl⟩ := ValDenotes.app_inv (es := [.app a']) hden
-  obtain ⟨C, A', hC, hA', rfl⟩ := ValDenotes.app_inv (es := []) hF
-  have hm := hauth n d op us θ.φ C ha hop hd hl hC.const_inv
+  have hm := hauth n d op us θ.φ C ha hop hd hl hC
   obtain ⟨X, hX⟩ := hobs.denotes n op ha hop θ.φ v
-  have := Native.binaryMeaning_nativeResult (Δ := Δ) (θ := θ) hm hres (hx _ hA') (hy _ hB') (.nat hX)
-  simp only [appN, List.foldl] at this
-  rw [this]
+  have native := Native.binaryMeaning_nativeResult (Δ := Δ) (θ := θ) hm hres hnA hnB (.nat hX)
+  rw [value, native]
   exact hX
 
 /-- **A native numeral against a δ run reaching a literal: the same literal.** -/
@@ -200,11 +220,10 @@ theorem lit_native_nat {W : World} {R : Reading V} {Δ θ} {N : Nat}
     (ha : W.authorized n) (hop : W.natOp n = some op) (hd : W.decl n = some d)
     (hl : d.params.length = us.length) (hres : NativeResult W op x y (.nat v))
     (hgood : Good W R Δ θ (.neutral (.const n us c') [.app a', .app b']))
-    (hden : ValDenotes W R Δ θ (.neutral (.const n us c') [.app a', .app b']) Z) (hpt : Z ≠ pt)
-    (hx : NatRep W R Δ θ a' x) (hy : NatRep W R Δ θ b' y)
+    (operands : NatAppDenotes W R Δ θ n us a' b' x y Z) (hpt : Z ≠ pt)
     (hB : DerivesS W Δ (.whnf (.neutral (.const n us c') [.app a', .app b']) (.nat v')) sB)
     (hsB : sB < N) : v' = v := by
-  obtain ⟨hr', hv⟩ := native_delta_numeral hrun hauth hobs ha hop hd hl hres hgood hden hpt hx hy hB hsB
+  obtain ⟨hr', hv⟩ := native_delta_numeral hrun hauth hobs ha hop hd hl hres hgood operands hpt hB hsB
   exact hobs.injective n op ha hop _ _ _ _ hr'.nat_inv hv
 
 /-- **A native numeral against a δ run reaching a constructor: zero with no
@@ -215,16 +234,16 @@ theorem ctor_native_nat {W : World} {R : Reading V} {Δ θ} {N : Nat}
     (ha : W.authorized n) (hop : W.natOp n = some op) (hd : W.decl n = some d)
     (hl : d.params.length = us.length) (hres : NativeResult W op x y (.nat v))
     (hgood : Good W R Δ θ (.neutral (.const n us c') [.app a', .app b']))
-    (hden : ValDenotes W R Δ θ (.neutral (.const n us c') [.app a', .app b']) Z) (hpt : Z ≠ pt)
-    (hx : NatRep W R Δ θ a' x) (hy : NatRep W R Δ θ b' y)
+    (operands : NatAppDenotes W R Δ θ n us a' b' x y Z) (hpt : Z ≠ pt)
     (hB : DerivesS W Δ (.whnf (.neutral (.const n us c') [.app a', .app b'])
       (.neutral (.const k' us' .Constructor) es')) sB) (hsB : sB < N)
     (hnat : IsNatCtor W k') (harity : DeclaredCtorArity W k' es')
-    (graded : ValGraded W R Δ θ (.neutral (.const k' us' .Constructor) es')) :
+    (graded : ValGraded W R Δ θ (.neutral (.const k' us' .Constructor) es'))
+    (typed : CtorExposureDenotes W R Δ θ k' us' es' Z) :
     (v = 0 ∧ W.Known W.known.nat_zero k' ∧ es' = []) ∨
-      (∃ j x', v = j + 1 ∧ W.Known W.known.nat_succ k' ∧ es' = [.app x'] ∧ NatRep W R Δ θ x' j) := by
-  obtain ⟨hr', hv⟩ := native_delta_numeral hrun hauth hobs ha hop hd hl hres hgood hden hpt hx hy hB hsB
-  exact hobs.ctor n op ha hop Δ θ v k' us' es' Z hnat harity graded hr' hv
+      (∃ j x' X, v = j + 1 ∧ W.Known W.known.nat_succ k' ∧ es' = [.app x'] ∧ NatRep W R Δ θ x' X j) := by
+  obtain ⟨hr', hv⟩ := native_delta_numeral hrun hauth hobs ha hop hd hl hres hgood operands hpt hB hsB
+  exact hobs.ctor n op ha hop Δ θ v k' us' es' Z hnat harity graded typed hr' hv
 
 /-- The numeral observation of an exposed constructor: `Nat.zero` with no
 fields for zero, `Nat.succ` of a field representing the predecessor
@@ -232,7 +251,7 @@ otherwise. -/
 def NumeralObs (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (k' : Std.U32)
     (es' : List CElim) (v : Nat) : Prop :=
   (v = 0 ∧ W.Known W.known.nat_zero k' ∧ es' = []) ∨
-    (∃ j x, v = j + 1 ∧ W.Known W.known.nat_succ k' ∧ es' = [.app x] ∧ NatRep W R Δ θ x j)
+    (∃ j x X, v = j + 1 ∧ W.Known W.known.nat_succ k' ∧ es' = [.app x] ∧ NatRep W R Δ θ x X j)
 
 /-- Argument lists of one length, corresponding position by position within
 `B`: by a provenance link, or a numeral of run A that run B's argument
@@ -240,7 +259,7 @@ represents. -/
 def ArgsObs (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (arg : Nat → CVal → Option CVal)
     (xs xs' : List CVal) (B : Nat) : Prop :=
   xs.length = xs'.length ∧ ∀ (j : Nat) a a', xs[j]? = some a → xs'[j]? = some a' →
-    (∃ k, k ≤ B ∧ Prov W Δ arg a a' k) ∨ ∃ v, a = .nat v ∧ NatRep W R Δ θ a' v
+    (∃ k, k ≤ B ∧ Prov W Δ arg a a' k) ∨ ∃ v X, a = .nat v ∧ NatRep W R Δ θ a' X v
 
 theorem ArgsLinked.obs {W : World} {R : Reading V} {Δ θ arg xs xs' B}
     (h : ArgsLinked W Δ arg xs xs' B) : ArgsObs W R Δ θ arg xs xs' B :=
@@ -280,7 +299,7 @@ theorem iota_native_numeral {W : World} {R : Reading V} {Δ θ arg} {xs xs' : Li
   obtain ⟨rfl, hfield⟩ : c' = c ∧ ArgsObs W R Δ θ arg cargs cargs' m := by
     cases h4 with
     | litNat hn =>
-      rcases hobs with ⟨rfl, hz', rfl⟩ | ⟨j, x, rfl, hs', rfl, hx⟩
+      rcases hobs with ⟨rfl, hz', rfl⟩ | ⟨j, x, X, rfl, hs', rfl, hx⟩
       · obtain ⟨z, hz, cl, -, he⟩ := hn
         cases he
         cases hz.unique hz'
@@ -294,7 +313,7 @@ theorem iota_native_numeral {W : World} {R : Reading V} {Δ θ arg} {xs xs' : Li
         subst hc hc'
         refine ⟨rfl, rfl, fun i a a' ha ha' => ?_⟩
         cases i with
-        | zero => simp at ha ha'; subst ha ha'; exact Or.inr ⟨j, rfl, hx⟩
+        | zero => simp at ha ha'; subst ha ha'; exact Or.inr ⟨j, X, rfl, hx⟩
         | succ i => simp at ha
   rw [hr] at hr'; cases hr'
   have hlen : cargs'.length = cargs.length := hfield.1.symm

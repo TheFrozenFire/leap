@@ -596,6 +596,7 @@ import Proof.Native.MemoGrowth
 import Proof.Native.ModelConstruction
 import Proof.Native.ModelProperties
 import Proof.Native.Names
+import Proof.Native.NaturalObservation
 import Proof.Native.Numerals
 import Proof.Native.Observations
 import Proof.Native.OwnershipObstruction
@@ -888,6 +889,7 @@ import Proof.Nbe.SemanticAgree
 import Proof.Nbe.SemanticCases
 import Proof.Nbe.SemanticFresh
 import Proof.Nbe.SemanticFreshInv
+import Proof.Nbe.SemanticFunctionality
 import Proof.Nbe.SemanticInst
 import Proof.Nbe.SemanticLeaf
 import Proof.Nbe.SemanticLemmas
