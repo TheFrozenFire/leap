@@ -949,6 +949,7 @@ import Proof.Nbe.UnderPrefix
 import Proof.Nbe.UnderProp
 import Proof.Nbe.UnderTelescope
 import Proof.Nbe.UnderTypeLevel
+import Proof.Nbe.UnfoldFootprint
 import Proof.Nbe.Unit
 import Proof.Nbe.Use
 import Proof.Nbe.ValueBinderLevelPrefix
