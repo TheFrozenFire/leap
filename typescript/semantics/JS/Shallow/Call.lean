@@ -305,7 +305,7 @@ caller's state except the objects `owned` and their object fields, which hold th
 the fields new objects or ones the instance had. -/
 def CallPost (s realm : State) (owned : List (Loc × SVal)) (ret : Value → State → Prop) : Post Value :=
   ⟨fun v s' => ret v s' ∧ World s' ∧ Extends realm s' ∧ KeepsBut s s' (ownedLocs s owned) ∧
-    ∀ p ∈ owned, p.2.Holds s' p.1 ∧ ∀ m ∈ p.2.inner s' p.1, s.objs.size ≤ m ∨ m ∈ p.2.inner s p.1,
+    ∀ p ∈ owned, p.2.Holds s' p.1 ∧ p.2.Ok ∧ ∀ m ∈ p.2.inner s' p.1, s.objs.size ≤ m ∨ m ∈ p.2.inner s p.1,
     fun _ _ => False⟩
 
 section exit
@@ -337,7 +337,7 @@ theorem callPost_exit {s realm : State} {l : Loc} {cl : Closure} {pins wpins : L
   have hlive : Live [sc] q.1 := ⟨sl, by simpa using hmem, hv, hi⟩
   have := (h.objs q.1 hlive ho).1
   rw [h.pins q (hw q hq)] at this
-  refine ⟨this, fun m hm => .inl ?_⟩
+  refine ⟨this, h.oks q.1 hlive, fun m hm => .inl ?_⟩
   rw [← h.pins q (hw q hq)] at hm
   obtain ⟨-, h2, h3, -⟩ := h.inner q.1 (.inl hlive) m hm
   rcases h2 (hwr q hq) with h' | h'

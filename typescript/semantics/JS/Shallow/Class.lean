@@ -20,6 +20,133 @@ def InstAt (s realm : State) (l P : Loc) (fs : List (PropertyKey × SVal)) : Pro
   (SVal.inst fs).Holds s l ∧ (SVal.inst fs).Ok ∧ protoOf s l = some P ∧ realm.objs.size ≤ l ∧
     ∀ m ∈ (SVal.inst fs).inner s l, realm.objs.size ≤ m
 
+/-- The method `name` on the prototype `P` of a class, in the realm: a data property of `P`, as
+class definitions create it, holding the closure at `f` of the method `fn` over the class
+environment `cenv`. -/
+def MethodAt (realm : State) (P : Loc) (name : String) (f : Loc) (fn : Function) (cenv : EnvLoc) : Prop :=
+  ∃ po, realm.obj? P = some po ∧ po.unmodelled = [] ∧
+    po.ownProperty? (.string (ofString name)) = some (.data (.object f) true false true) ∧
+    ∃ fo c, realm.obj? f = some fo ∧ fo.kind = .closure c ∧ c.code = .function fn ∧ c.env = cenv ∧ c.kind = .method
+
+theorem instProps_lookup_none {fs : List (PropertyKey × SVal)} {ls : List Loc} {k : PropertyKey}
+    (hk : ∀ q ∈ fs, q.1 ≠ k) : (instProps fs ls).lookup k = none := by
+  induction fs generalizing ls with
+  | nil => simp [instProps]
+  | cons f fs ih =>
+    cases ls with
+    | nil => simp [instProps]
+    | cons m ls =>
+      have h1 : (k == f.1) = false := beq_false_of_ne fun e => hk f (by simp) e.symm
+      have := ih (ls := ls) fun q hq => hk q (by simp [hq])
+      simp only [instProps, List.zip_cons_cons, List.map_cons, List.lookup, h1] at this ⊢
+      exact this
+
+section calls
+
+variable {σ ν : Type} [VarNames ν] [Vars σ ν] {Δ : Fn ν}
+
+/-- An instance variable as a call sees it. -/
+theorem RepL.instAt {L : ν → Loc} {s : σ} {st : State} {Es : List EnvLoc} {scs : List (Scope ν)}
+    (h : RepL Δ L Es scs s st) {x : ν} (hx : LiveR Δ scs x) {fs : List (PropertyKey × SVal)}
+    (hfs : Vars.val s x = .inst fs) {P : Loc} (hp : (x, P) ∈ Δ.protos) : InstAt st Δ.realm (L x) P fs := by
+  have hd := h.holdsR hx (by rw [hfs]; rfl)
+  rw [hfs] at hd
+  refine ⟨hd, ?_, h.protos _ hp hx fs hfs, ?_, fun m hm => ?_⟩
+  · rcases hx with hx | hx
+    · have := h.oks x hx; rwa [hfs] at this
+    · have := (h.recv x hx).2.2.1; rwa [hfs] at this
+  · rcases hx with hx | hx
+    · exact (h.objs x hx (by rw [hfs]; rfl)).2.1
+    · exact (h.recv x hx).2.2.2.2.1
+  · rw [← hfs] at hm; exact (h.inner x hx m hm).1
+
+/-- A method of an instance variable's class is found on the class prototype. -/
+theorem RepL.getPropP_method {L : ν → Loc} {s : σ} {st : State} {Es : List EnvLoc} {scs : List (Scope ν)}
+    (h : RepL Δ L Es scs s st) {x : ν} (hx : LiveR Δ scs x) {fs : List (PropertyKey × SVal)}
+    (hfs : Vars.val s x = .inst fs) {P : Loc} (hp : (x, P) ∈ Δ.protos) {name : String} {f : Loc}
+    {fn : Function} {cenv : EnvLoc} (hm : MethodAt Δ.realm P name f fn cenv)
+    (hkey : ∀ q ∈ fs, q.1 ≠ .string (ofString name)) :
+    getPropP st (L x) (.string (ofString name)) = some (.object f) := by
+  obtain ⟨hd, -, hproto, -⟩ := h.instAt hx hfs hp
+  obtain ⟨P', ls, hlen, ho, -⟩ := hd
+  obtain ⟨po, hpo, hpu, hpm, -⟩ := hm
+  have hP : P' = P := by
+    simp only [protoOf, ho, Option.bind_some, recordObject, Option.some.injEq] at hproto; exact hproto
+  subst hP
+  have hlt : P' < L x := (h.world.cells.objs _ _ ho).proto P' rfl
+  have hpo' : st.obj? P' = some po := (h.realm.obj P' (lt_of_obj? hpo)).trans hpo
+  rw [getPropP, findPropertyP_proto ho (by simp [Obj.ownProperty?, recordObject, instProps_lookup_none hkey])
+    (by simp [recordObject]) rfl hlt, findPropertyP_own hpo' hpm]
+  rfl
+
+/-- The closure of a method of a class, in a state that keeps the realm. -/
+theorem MethodAt.closure {realm st : State} {P : Loc} {name : String} {f : Loc} {fn : Function}
+    {cenv : EnvLoc} (hm : MethodAt realm P name f fn cenv) (hx : Extends realm st) :
+    ∃ fo c, st.obj? f = some fo ∧ fo.kind = .closure c ∧ c.code = .function fn ∧ c.env = cenv ∧
+      c.kind = .method := by
+  obtain ⟨-, -, -, -, fo, c, hfo, h1, h2, h3, h4⟩ := hm
+  exact ⟨fo, c, (hx.obj f (lt_of_obj? hfo)).trans hfo, h1, h2, h3, h4⟩
+
+theorem MethodAt.callable {realm st : State} {P : Loc} {name : String} {f : Loc} {fn : Function}
+    {cenv : EnvLoc} (hm : MethodAt realm P name f fn cenv) (hx : Extends realm st) :
+    Callable st (.object f) := by
+  obtain ⟨fo, c, hfo, hk, -⟩ := hm.closure hx
+  exact ⟨f, fo, rfl, hfo, Or.inl ⟨c, hk⟩⟩
+
+variable {ρ : Type} [Ret ρ] {scs : List (Scope ν)}
+
+/-- A call of a method of the object an expression without effects evaluates to: the callee's call
+behaves as the shallow computation `m`. -/
+theorem simE_method {α : Type} [Enc α] {recvE : Expr} {name : String} {args : List ArrayElem}
+    {m : σ → Option (α × σ)}
+    (h : ∀ L E es s st a s', RepL Δ L (E :: es) scs s st → m s = some (a, s') →
+      ∃ xl fv, evalP st E recvE = some (.object xl) ∧ getPropP st xl (.string (ofString name)) = some fv ∧
+        ArgsK E st args fun vs st1 => Callable st1 fv ∧
+          Total (callFunction · fv (.object xl) vs)
+            ⟨fun v st' => v = Enc.enc a ∧ Enc.ok a ∧ RepL Δ L (E :: es) scs s' st', fun _ _ => False⟩ st1) :
+    SimE Δ scs (.call (.member recvE name) args) m := by
+  intro L E es s st a s' hr hm
+  obtain ⟨xl, fv, hx, hf, hargs⟩ := h L E es s st a s' hr hm
+  exact evalExpr_call_memberP hx hf hargs.evalArgs
+
+/-- A method call statement. -/
+theorem sim_method_stmt {recvE : Expr} {name : String} {args : List ArrayElem} {m : σ → Option σ}
+    (h : ∀ L E es s st s', RepL Δ L (E :: es) scs s st → m s = some s' →
+      ∃ xl fv, evalP st E recvE = some (.object xl) ∧ getPropP st xl (.string (ofString name)) = some fv ∧
+        ArgsK E st args fun vs st1 => Callable st1 fv ∧
+          Total (callFunction · fv (.object xl) vs) ⟨fun _ st' => RepL Δ L (E :: es) scs s' st', fun _ _ => False⟩ st1)
+    (A : List (Scope ν) → Prop) :
+    Sim (ρ := ρ) Δ scs (.expr (.call (.member recvE name) args)) (SM.step m) scs A := by
+  intro E es s st ⟨L, hr⟩ hns
+  obtain ⟨s', hs'⟩ := step_some hns
+  have hstep : (SM.step (ρ := ρ) m) s = .ok () s' := by simp [SM.step, hs']
+  rw [hstep]
+  obtain ⟨xl, fv, hx, hf, hargs⟩ := h L E es s st s' hr hs'
+  exact evalStmt_labeled (evalLabeled_expr (evalExpr_call_memberP hx hf (hargs.mono fun vs st1 _ _ ⟨hc, ht⟩ =>
+    ⟨hc, Total.mono ht (fun _ st' h => ⟨L, h⟩) (fun _ _ h => h.elim)⟩).evalArgs))
+
+/-- A call whose postcondition is the callee's `CallPost` writing the instance variable `x` keeps
+the representation with the shallow state `s'`, where `x` holds the new fields. -/
+theorem RepL.ofInstCall {L : ν → Loc} {Es : List EnvLoc} {s : σ} {st : State}
+    (h : RepL Δ L Es scs s st) {x : ν} (hx : LiveR Δ scs x) (hwr : x ∈ Δ.writable)
+    {fs : List (PropertyKey × SVal)} (hfs : Vars.val s x = .inst fs)
+    {fs' : List (PropertyKey × SVal)} {s' : σ} (hx' : Vars.val s' x = .inst fs')
+    (hother : ∀ y, y ≠ x → Vars.val s' y = Vars.val s y) (hnorecs : ∀ y rs, Vars.val s y ≠ .records rs)
+    {fv thisV : Value} {vs : List Value} {ret Q : Value → State → Prop}
+    (hq : ∀ v st', ret v st' → RepL Δ L Es scs s' st' → Q v st')
+    (ht : Total (callFunction · fv thisV vs) (CallPost st Δ.realm [(L x, .inst fs')] ret) st) :
+    Total (callFunction · fv thisV vs) ⟨Q, fun _ _ => False⟩ st := by
+  refine Total.mono ht (fun v st' ⟨hret, hw, hrx, hk, hd⟩ => hq v st' hret ?_) (fun _ _ h => h)
+  obtain ⟨hd, hok, hprov⟩ := hd _ (List.mem_singleton_self _)
+  refine h.afterInstCall hx hwr hfs hx' hother hok hnorecs hw hrx ?_ hd ?_
+  · exact hk.mono fun l hl => by simpa [ownedLocs, SVal.inner] using hl
+  · intro m hm
+    rcases hprov m hm with h1 | h1
+    · exact .inl h1
+    · exact .inr (by simpa [SVal.inner] using h1)
+
+end calls
+
 section link
 
 variable {σ ν ρ : Type} [VarNames ν] [Vars σ ν] [Ret ρ]
@@ -105,5 +232,74 @@ theorem link_method {s realm : State} {l : Loc} {o : Obj} {cl : Closure} {body :
     rw [hrl]; exact hproto
 
 end link
+
+section exit
+
+variable {σ ν : Type} [VarNames ν] [Vars σ ν]
+
+/-- The caller's view of a method's exit: the objects `ws` the method writes, its receiver and
+array parameters, pinned to the caller's locations, hold their final contents, the receiver's
+object fields new objects or ones it had. -/
+theorem callPost_exitM {s realm : State} {l : Loc} {cl : Closure} {thisV : Value} {r : ν} {P : Loc}
+    {owned : List Loc} {pins : List (ν × Loc)} {writable : List ν} {params : Scope ν} {L : ν → Loc}
+    {sc : Scope ν} {s' : σ} {st' : State}
+    (h : RepL (fnCtxR s realm l cl thisV (some r) [(r, P)] owned pins writable) L [s.envs.size] [sc] s' st')
+    (hpre : sc.take params.length = params) (ws : List (ν × Loc))
+    (hw : ∀ p ∈ ws, p ∈ pins ∧ p.1 ∈ writable)
+    (hlive : ∀ p ∈ ws, (p.1 = r ∨ ∃ sl ∈ params, sl.var = p.1 ∧ sl.init = true) ∧ (Vars.val s' p.1).isObj = true)
+    (hflat : ∀ p ∈ ws, p.1 ≠ r → ∀ fs, Vars.val s' p.1 ≠ .inst fs)
+    (howned : ∀ x ∈ owned, x ∈ ownedLocs s (ws.map fun p => (p.2, Vars.val s' p.1)))
+    {ret : Value → State → Prop} {v : Value} (hret : ret v st') :
+    (CallPost s realm (ws.map fun p => (p.2, Vars.val s' p.1)) ret).ok v st' := by
+  have hliveR : ∀ p ∈ ws, LiveR (fnCtxR s realm l cl thisV (some r) [(r, P)] owned pins writable) [sc] p.1 := by
+    intro p hp
+    rcases (hlive p hp).1 with he | ⟨sl, hsl, hv, hi⟩
+    · exact .inr (by simp [fnCtxR, he])
+    · refine .inl ⟨sl, ?_, hv, hi⟩
+      rw [← hpre] at hsl
+      simpa using List.mem_of_mem_take hsl
+  have hpin : ∀ p ∈ ws, L p.1 = p.2 := fun p hp => h.pins p (hw p hp).1
+  refine ⟨hret, h.world, h.realm, h.keeps.mono howned, fun q hq => ?_⟩
+  obtain ⟨p, hp, rfl⟩ := List.mem_map.1 hq
+  have hd := h.holdsR (hliveR p hp) (hlive p hp).2
+  rw [hpin p hp] at hd
+  have hok : (Vars.val s' p.1).Ok := by
+    rcases hliveR p hp with hl | hl
+    · exact h.oks p.1 hl
+    · exact (h.recv p.1 hl).2.2.1
+  refine ⟨hd, hok, fun m hm => ?_⟩
+  rw [← hpin p hp] at hm
+  obtain ⟨-, h2, h3, -⟩ := h.inner p.1 (hliveR p hp) m hm
+  rcases h2 (hw p hp).2 with h' | h'
+  · exact .inl h'
+  · right
+    have h'' := howned m h'
+    simp only [ownedLocs, List.mem_flatMap, List.mem_map, List.mem_cons] at h''
+    obtain ⟨_, ⟨q, hq', rfl⟩, h''⟩ := h''
+    rcases h'' with e | hmq
+    · exact absurd (by rw [hpin q hq']; exact e.symm) (h3 q.1 (hliveR q hq') (hlive q hq').2)
+    · -- the only instance written is the receiver
+      have hrq : q.1 = r := by
+        by_cases hne : q.1 = r
+        · exact hne
+        · exfalso
+          cases hv : Vars.val s' q.1 with
+          | inst fs => exact hflat q hq' hne fs hv
+          | _ => simp [hv, SVal.inner] at hmq
+      have hrp : p.1 = r := by
+        by_cases hne : p.1 = r
+        · exact hne
+        · exfalso
+          cases hv : Vars.val s' p.1 with
+          | inst fs => exact hflat p hp hne fs hv
+          | _ => simp [hv, SVal.inner] at hm
+      have hqp : q.2 = p.2 := by rw [← hpin q hq', ← hpin p hp, hrq, hrp]
+      rw [hqp] at hmq
+      rw [show Vars.val s' q.1 = Vars.val s' p.1 by rw [hrq, hrp]] at hmq
+      cases hv : Vars.val s' p.1 with
+      | inst fs => rw [hv] at hmq; simpa [SVal.inner] using hmq
+      | _ => simp [hv, SVal.inner] at hm
+
+end exit
 
 end JS.Shallow
