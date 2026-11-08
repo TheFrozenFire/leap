@@ -203,4 +203,8 @@ theorem num_some (x : Number) : num (some x) = x := rfl
 attribute [ts_simp] seq_ok step_ok lift_ok ite_ok seq_ret iadd_of isub_of upd_of
 attribute [ts_simp] toNum_number toNum_option num_some read_nat upd_nat read_int upd_int
 
+theorem seq_seq_ok {σ ρ : Type} {m k j : SM σ ρ Unit} {s s' : σ} (h : m s = .ok () s') :
+    SM.seq (SM.seq m k) j s = SM.seq k j s' := by
+  simp only [SM.seq, SM.bind, h]
+
 end JS.Verify.Lib
