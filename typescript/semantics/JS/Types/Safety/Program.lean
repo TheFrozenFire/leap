@@ -1064,6 +1064,310 @@ theorem HasModule.moduleScope {p : Program} {D : List (List (String × VarTy))} 
     intro hm
     exact (List.nodup_append.mp hndi).2.2 x hm x (hdeclnames x hx) rfl
 
+/-! ## Linking -/
+
+/-- Module records are invisible to typing. -/
+theorem typed_withModules {W : StoreTy} {s : State} (ms : Array ModuleRecord) (hs : StoreOK W s)
+    (hl : LibraryOK W s) (hfc : FragmentClosures s) (hg : GlobalOuter s) :
+    StoreOK W { s with modules := ms } ∧ LibraryOK W { s with modules := ms } ∧
+      FragmentClosures { s with modules := ms } ∧ GlobalOuter { s with modules := ms } := by
+  have hgr : Grows s { s with modules := ms } := ⟨fun _ => rfl, fun _ _ h => h, Nat.le_refl _, rfl, rfl, rfl⟩
+  have hc : Logic.CellsWF { s with modules := ms } :=
+    ⟨fun l o h => Logic.ObjWF.mono (s := s) (Nat.le_refl _) (Nat.le_refl _) (hs.cells.objs l o h),
+      fun e r h => Logic.EnvWF.mono (s := s) (Nat.le_refl _) (hs.cells.envs e r h)⟩
+  exact ⟨hgr.storeOK hs hc, hl.grows hgr, fun l o c h hk => hfc l o c h hk, hg⟩
+
+theorem RecordsOf.get {p : Program} {ms : Array ModuleRecord} (h : RecordsOf p ms) {j : Nat} {r : ModuleRecord}
+    {pm : ProgramModule} (hr : ms[j]? = some r) (hp : p.modules[j]? = some pm) :
+    r.source = pm.module ∧ r.loaded = pm.resolved := by
+  have := congrArg (·[j]?) h
+  simp only [Array.getElem?_map, hr, Option.map_some, p.records_getElem?, hp, Option.some.injEq] at this
+  simp only [ModuleRecord.static, ModuleRecord.mk.injEq] at this
+  exact ⟨this.1, this.2.1⟩
+
+theorem RecordsOf.exists {p : Program} {ms : Array ModuleRecord} (h : RecordsOf p ms) {j : Nat}
+    {pm : ProgramModule} (hp : p.modules[j]? = some pm) : ∃ r, ms[j]? = some r := by
+  have hj : j < ms.size := by rw [h.size]; exact (List.getElem?_eq_some_iff.mp hp).1
+  exact ⟨_, Array.getElem?_eq_getElem hj⟩
+
+theorem idxOf_append_self {l : List Nat} {m : Nat} (h : m ∉ l) : (l ++ [m]).idxOf m = l.length := by
+  induction l with
+  | nil => simp
+  | cons a l ih =>
+    have ha : a ≠ m := fun h' => h (h' ▸ List.mem_cons_self)
+    simp only [List.cons_append, List.idxOf_cons, List.length_cons]
+    rw [ite_eq_right (by simpa using ha), ih (fun h' => h (List.mem_cons_of_mem _ h'))]
+
+theorem run_modifyModule {s : State} {m : Nat} {r : ModuleRecord} (h : s.modules[m]? = some r)
+    (f : ModuleRecord → ModuleRecord) :
+    run (modifyModule m f) s = (.ok (), { s with modules := s.modules.set! m (f r) }) := by
+  simp [modifyModule, setModule, run_bind, run_getModule h]
+
+theorem getElem?_set!_eq {ms : Array ModuleRecord} {m : Nat} {r r' : ModuleRecord} (h : ms[m]? = some r) :
+    (ms.set! m r')[m]? = some r' := by
+  have := (Array.getElem?_eq_some_iff.mp h).1
+  simp [Array.set!_eq_setIfInBounds, this]
+
+theorem getElem?_set!_ne {ms : Array ModuleRecord} {m j : Nat} {r' : ModuleRecord} (h : j ≠ m) :
+    (ms.set! m r')[j]? = ms[j]? := by
+  simp [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds_ne (Ne.symm h)]
+
+
+
+/-- The fields of a module record that linking leaves as loading creates them. -/
+def Unevaluated (r : ModuleRecord) : Prop :=
+  r.evaluationError = none ∧ r.asyncEvaluationOrder = .unset ∧ r.topLevelCapability = none ∧
+    r.cycleRoot = none ∧ r.pendingAsyncDependencies = 0 ∧ r.asyncParentModules = []
+
+/-- A module record while the program links: unlinked, linking on the stack `L`, or linked to a
+typed record, every module it reaches linked. -/
+def LinkRec (p : Program) (D : List (List (String × VarTy))) (W : StoreTy) (s : State) (L : List Nat)
+    (j : Nat) (r : ModuleRecord) : Prop :=
+  Unevaluated r ∧
+    ((r.status = .unlinked ∧ r.environment = none ∧ j ∉ L) ∨
+     (r.status = .linking ∧ r.environment = none ∧ j ∈ L ∧ r.dfsAncestorIndex = r.dfsIndex) ∨
+     (r.status = .linked ∧ j ∉ L ∧ ∃ menv, r.environment = some menv ∧ Linked p D W s j menv ∧
+       ∀ k, Reaches p j k → ∃ rk, s.modules[k]? = some rk ∧ rk.status = .linked))
+
+/-- A state while the program links, with the stack `L` of the modules linking. -/
+structure LinkInv (p : Program) (D : List (List (String × VarTy))) (W : StoreTy) (s : State) (L : List Nat) :
+    Prop where
+  store : StoreOK W s
+  library : LibraryOK W s
+  closures : FragmentClosures s
+  global : GlobalOuter s
+  records : RecordsOf p s.modules
+  recs : ∀ j r, s.modules[j]? = some r → LinkRec p D W s L j r
+  nodup : L.Nodup
+
+/-- Linking a module whose rank is below that of the modules on the stack links it and the
+modules it reaches, keeping the stack. -/
+theorem link_module {p : Program} {D : List (List (String × VarTy))} {sigs : List (List (String × Ty))}
+    (hP : HasProgram p D sigs) (hrr : ReexportsRequested p) {rank : Nat → Nat}
+    (hrank : ∀ i pm, p.modules[i]? = some pm → ∀ r j, (r, j) ∈ pm.resolved → rank j < rank i) :
+    ∀ fuel m stack index W s, LinkInv p D W s stack → m < p.modules.length → (∀ j ∈ stack, rank m < rank j) →
+      Sat (fun (res : List Nat × Nat) s' => res.1 = stack ∧ ∃ W', W ≼ W' ∧ LinkInv p D W' s' stack ∧
+        (∃ rm, s'.modules[m]? = some rm ∧ rm.status = .linked) ∧
+        ∀ (j : Nat) (rj : ModuleRecord), s.modules[j]? = some rj → rj.status = .linked →
+          ∃ rj', s'.modules[j]? = some rj' ∧ rj'.status = .linked)
+        (run (innerModuleLinking fuel m stack index) s)
+  | 0, _, _, _, _, _, _, _, _ => by simp [innerModuleLinking, Sat, Modelled]
+  | fuel + 1, m, stack, index, W, s, hinv, hm, hrk => by
+    have hsz := hinv.records.size
+    obtain ⟨r, hr⟩ : ∃ r, s.modules[m]? = some r := ⟨_, Array.getElem?_eq_getElem (by omega)⟩
+    unfold innerModuleLinking
+    rw [run_bind, run_getModule hr]
+    dsimp only
+    obtain ⟨hue, hst⟩ := hinv.recs m r hr
+    rcases hst with ⟨hun, henv, hnot⟩ | ⟨hlk, _, hin, _⟩ | ⟨hld, hnot, menv, henv, hlinked, hreach⟩
+    · simp only [hun, Bool.false_eq_true, ↓reduceIte]
+      rw [run_bind, run_modifyModule hr]
+      dsimp only
+      let r₁ : ModuleRecord := { r with status := .linking, dfsIndex := index, dfsAncestorIndex := index }
+      let s₁ : State := { s with modules := s.modules.set! m r₁ }
+      have hr₁ : s₁.modules[m]? = some r₁ := getElem?_set!_eq hr
+      have hinv₁ : LinkInv p D W s₁ (stack ++ [m]) := by
+        obtain ⟨h1, h2, h3, h4⟩ := typed_withModules (s.modules.set! m r₁) hinv.store hinv.library hinv.closures
+          hinv.global
+        refine ⟨h1, h2, h3, h4, hinv.records.set hr rfl, fun j rj hj => ?_,
+          List.nodup_append.mpr ⟨hinv.nodup, by simp, fun a ha b hb => by simp at hb; subst hb; exact fun h => hnot (h ▸ ha)⟩⟩
+        by_cases hjm : j = m
+        · subst hjm
+          rw [hr₁] at hj
+          cases hj
+          exact ⟨hue, .inr (.inl ⟨rfl, henv, by simp, rfl⟩)⟩
+        · rw [show s₁.modules[j]? = s.modules[j]? from getElem?_set!_ne hjm] at hj
+          obtain ⟨hue', hst'⟩ := hinv.recs j rj hj
+          refine ⟨hue', ?_⟩
+          rcases hst' with ⟨h1, h2, h3⟩ | ⟨h1, h2, h3, h4⟩ | ⟨h1, h2, menv', h3, h4, h5⟩
+          · exact .inl ⟨h1, h2, by simp [h3, hjm]⟩
+          · exact .inr (.inl ⟨h1, h2, by simp [h3], h4⟩)
+          · refine .inr (.inr ⟨h1, by simp [h2, hjm], menv', h3, h4.withModules _, fun k hk => ?_⟩)
+            obtain ⟨rk, hrk', hrkl⟩ := h5 k hk
+            have hkm : k ≠ m := by rintro rfl; rw [hr] at hrk'; cases hrk'; rw [hun] at hrkl; cases hrkl
+            exact ⟨rk, by rw [show s₁.modules[k]? = s.modules[k]? from getElem?_set!_ne hkm]; exact hrk', hrkl⟩
+      obtain ⟨pm, hpm⟩ : ∃ pm, p.modules[m]? = some pm := ⟨_, List.getElem?_eq_getElem hm⟩
+      obtain ⟨hsrc, hld⟩ := hinv.records.get hr hpm
+      obtain ⟨decls, sig, hD, _, hmod⟩ := hP.modules m pm hpm
+      have hreq : ∀ q ∈ pm.module.requests, ∃ j, pm.resolved.lookup q = some j ∧ j < p.modules.length := by
+        cases hmod with | mk hpm' hm' hreq => rw [hpm] at hpm'; cases hpm'; subst hm'; exact hreq
+      let P : Nat → Nat × List Nat → State → Prop := fun i b σ => b.2 = stack ++ [m] ∧ ∃ Wσ, W ≼ Wσ ∧
+        LinkInv p D Wσ σ (stack ++ [m]) ∧
+        (∀ i' (hi' : i' < r.source.requests.length) j, i' < i → r.loaded.lookup r.source.requests[i'] = some j →
+          ∃ rj, σ.modules[j]? = some rj ∧ rj.status = .linked) ∧
+        ∀ (j : Nat) (rj : ModuleRecord), s.modules[j]? = some rj → rj.status = .linked →
+          ∃ rj', σ.modules[j]? = some rj' ∧ rj'.status = .linked
+      refine sat_bind (sat_forIn P r.source.requests _ 0 (fun i hi b σ hP => ?_) (index + 1, stack ++ [m]) s₁
+        ⟨rfl, W, WorldExtends.refl W, hinv₁, fun _ _ _ h => absurd h (Nat.not_lt_zero _),
+          fun j rj hj hl => ?_⟩) (fun b σ hP => ?_)
+      · -- a request
+        obtain ⟨hb2, Wσ, hWσ, hinvσ, hdone, hmono⟩ := hP
+        have hq : r.source.requests[i] ∈ pm.module.requests := hsrc ▸ List.getElem_mem hi
+        obtain ⟨j, hj, hjn⟩ := hreq _ hq
+        have hj' : r.loaded.lookup r.source.requests[i] = some j := by rw [hld]; exact hj
+        have hrkj : rank j < rank m := hrank m pm hpm _ j (lookup_mem_beq hj)
+        rw [run_bind, show run (importedModule r r.source.requests[i]) σ = (.ok j, σ) by
+          simp [importedModule, ModuleRecord.importedModule?, hj']]
+        dsimp only
+        rw [hb2]
+        refine sat_bind (link_module hP hrr hrank fuel j (stack ++ [m]) b.1 Wσ σ hinvσ hjn (fun x hx => ?_))
+          (fun x σ' hx => ?_)
+        · rcases List.mem_append.mp hx with hx | hx
+          · exact Nat.lt_trans hrkj (hrk x hx)
+          · simp at hx; subst hx; exact hrkj
+        · obtain ⟨hx1, W', hW', hinv', ⟨rj, hrj, hrjl⟩, hmono'⟩ := hx
+          rw [run_bind, run_getModule hrj]
+          simp only [hrjl]
+          refine ⟨_, rfl, ?_, W', hWσ.trans hW', hinv', fun i' hi' j' hlt hj'' => ?_, fun j₀ rj₀ h₀ hl₀ => ?_⟩
+          · exact hx1
+          · rcases Nat.lt_succ_iff_lt_or_eq.mp (by simpa using hlt) with hlt | rfl
+            · obtain ⟨rj', hrj', hl'⟩ := hdone i' hi' j' (by simpa using hlt) hj''
+              exact hmono' _ _ hrj' hl'
+            · rw [hj'] at hj''
+              cases hj''
+              exact ⟨rj, hrj, hrjl⟩
+          · obtain ⟨rj', hrj', hl'⟩ := hmono j₀ rj₀ h₀ hl₀
+            exact hmono' _ _ hrj' hl'
+      · -- linked modules stay linked
+        by_cases hjm : j = m
+        · subst hjm; rw [hr] at hj; cases hj; rw [hun] at hl; cases hl
+        · exact ⟨rj, by rw [show s₁.modules[j]? = s.modules[j]? from getElem?_set!_ne hjm]; exact hj, hl⟩
+      · -- the module's environment
+        obtain ⟨hb2, Wσ, hWσ, hinvσ, hdone, hmono⟩ := hP
+        obtain ⟨rm, hrm⟩ := hinvσ.records.exists hpm
+        obtain ⟨hsrcm, hldm⟩ := hinvσ.records.get hrm hpm
+        obtain ⟨huem, hstm⟩ := hinvσ.recs m rm hrm
+        have hmL : m ∈ stack ++ [m] := by simp
+        obtain ⟨hlkm, henvm, hdfs⟩ : rm.status = .linking ∧ rm.environment = none ∧ rm.dfsAncestorIndex = rm.dfsIndex := by
+          rcases hstm with ⟨_, _, hn⟩ | ⟨h1, h2, _, h4⟩ | ⟨_, hn, _⟩
+          · exact absurd hmL hn
+          · exact ⟨h1, h2, h4⟩
+          · exact absurd hmL hn
+        -- the modules the requests reach are linked
+        have hlinked : ∀ q ∈ pm.module.requests, ∀ j k, pm.resolved.lookup q = some j → Reaches p j k →
+            ∃ rk, σ.modules[k]? = some rk ∧ rk.status = .linked := by
+          intro q hq j k hj hk
+          obtain ⟨i', hi', rfl⟩ := mem_getElem_of_mem (hsrc ▸ hq : q ∈ r.source.requests)
+          obtain ⟨rj, hrj, hrjl⟩ := hdone i' hi' j (by simpa using hi') (by rw [hld]; exact hj)
+          obtain ⟨_, hstj⟩ := hinvσ.recs j rj hrj
+          rcases hstj with ⟨h1, _⟩ | ⟨h1, _⟩ | ⟨_, _, _, _, _, hreach⟩
+          · rw [hrjl] at h1; cases h1
+          · rw [hrjl] at h1; cases h1
+          · exact hreach k hk
+        have hci : ∀ ie ∈ pm.module.imports, ie.moduleRequest ∈ pm.module.requests := by
+          cases hmod with | mk hpm' hm' _ hci => rw [hpm] at hpm'; cases hpm'; subst hm'; exact hci
+        have htgt : ∀ ie ∈ pm.module.imports, ∀ n j k y, ie.importName = .name n →
+            pm.resolved.lookup ie.moduleRequest = some j → p.resolveExport j n = some (.resolved (.binding k y)) →
+            ∃ rk t, σ.modules[k]? = some rk ∧ rk.environment = some t ∧ Linked p D Wσ σ k t := by
+          intro ie hie n j k y hn hj hk
+          have hreach : Reaches p j k := by
+            unfold Program.resolveExport at hk
+            obtain ⟨⟨res, set'⟩, hres, hres'⟩ := Option.map_eq_some_iff.mp hk
+            simp only at hres'
+            subst hres'
+            exact resolveExportFrom_reaches hrr _ _ _ _ _ _ _ hres
+          obtain ⟨rk, hrk, hrkl⟩ := hlinked _ (hci ie hie) j k hj hreach
+          obtain ⟨_, hstk⟩ := hinvσ.recs k rk hrk
+          rcases hstk with ⟨h1, _⟩ | ⟨h1, _⟩ | ⟨_, _, t, ht, hlk, _⟩
+          · rw [hrkl] at h1; cases h1
+          · rw [hrkl] at h1; cases h1
+          · exact ⟨rk, t, hrk, ht, hlk⟩
+        obtain ⟨imps, ims, hmd, hims, hscope⟩ := hmod.moduleScope hpm hD ⟨hsrcm, hldm⟩ htgt
+        have hind : pm.module.indirectExports.all
+            (fun e => p.resolveExport m e.exportName matches some (.resolved _)) = true := by
+          cases hmod with | mk hpm' hm' _ _ _ _ _ hx => rw [hpm] at hpm'; cases hpm'; subst hm'; exact hx
+        have hfo := hmod.fragment hpm
+        have hie := run_initializeEnvironment (p := p) (s := σ) (m := m) (r := rm) (ims := ims) hinvσ.records hrm henvm
+          (by rw [hsrcm]; exact hind) (by rw [hsrcm]; exact hims) (by rw [hsrcm]; exact varNames_nil hfo)
+          (by rw [hsrcm]; exact fun x hx => hscope.importVars_none hx) (by rw [hsrcm]; exact hscope.nd)
+          (by rw [hsrcm]; exact fun q hq => (hscope.norm q hq).1)
+        have hstep : Step Wσ σ (modTy Wσ σ (imps ++ decls) (bodyCw pm) rm.source.body)
+            (scopeState σ (importRec σ.globalEnv ims) rm.source.body) σ.globalEnv {} [] := by
+          rw [hsrcm]; exact module_entry hscope hinvσ.store hinvσ.library hinvσ.global
+        let rm₂ : ModuleRecord := { rm with environment := some σ.envs.size }
+        let σ₂ : State := { scopeState σ (importRec σ.globalEnv ims) rm.source.body with
+          modules := σ.modules.set! m rm₂ }
+        have hrm₂ : σ₂.modules[m]? = some rm₂ := getElem?_set!_eq hrm
+        let rm₃ : ModuleRecord := { rm₂ with status := .linked }
+        let σ₃ : State := { σ₂ with modules := σ₂.modules.set! m rm₃ }
+        have hnotm : m ∉ stack := by
+          intro h'; exact (List.nodup_append.mp hinvσ.nodup).2.2 m h' m (by simp) rfl
+        rw [run_bind, hie]
+        dsimp only
+        rw [run_bind, run_getModule hrm₂]
+        dsimp only
+        rw [if_pos hdfs, hb2, idxOf_append_self hnotm, List.drop_left, List.take_left, run_bind, List.forIn_cons,
+          run_bind, run_bind, run_modifyModule hrm₂]
+        simp only [List.forIn_nil, run_pure]
+        let X := scopeState σ (importRec σ.globalEnv ims) rm.source.body
+        let W₂ := modTy Wσ σ (imps ++ decls) (bodyCw pm) rm.source.body
+        obtain ⟨g, hg, hgo⟩ := hinvσ.global
+        have hXg : GlobalOuter X :=
+          ⟨g, by rw [show X.globalEnv = σ.globalEnv from rfl, scopeState_env?_old (Logic.lt_of_env? hg)]; exact hg, hgo⟩
+        obtain ⟨h1, h2, h3, h4⟩ := typed_withModules ((σ.modules.set! m rm₂).set! m rm₃) hstep.ok
+          (hinvσ.library.step hstep) (hstep.closures hinvσ.closures) hXg
+        have hσ₃m : σ₃.modules[m]? = some rm₃ := getElem?_set!_eq hrm₂
+        have hσ₃j : ∀ j, j ≠ m → σ₃.modules[j]? = σ.modules[j]? := fun j hj => by
+          show ((σ.modules.set! m rm₂).set! m rm₃)[j]? = _
+          rw [getElem?_set!_ne hj, getElem?_set!_ne hj]
+        have hkeep : ∀ (k : Nat) (rk : ModuleRecord), σ.modules[k]? = some rk → rk.status = .linked →
+            ∃ rk', σ₃.modules[k]? = some rk' ∧ rk'.status = .linked := by
+          intro k rk hk hkl
+          by_cases hkm : k = m
+          · subst hkm; rw [hrm] at hk; cases hk; rw [hlkm] at hkl; cases hkl
+          · exact ⟨rk, by rw [hσ₃j k hkm]; exact hk, hkl⟩
+        have hW₂n : W₂.envs σ.envs.size = some (blockTy [] (imps ++ decls)) ∧
+            W₂.shared σ.envs.size = blockShared (moduleOuter (bodyCw pm)) (imps ++ decls) := by
+          simp only [W₂, modTy, (withFns_envs _ _ _).1, (withFns_envs _ _ _).2, StoreTy.withEnv]; simp
+        have hlinkm : Linked p D W₂ σ₃ m σ.envs.size := by
+          refine ⟨pm, imps ++ decls, scopeRec (importRec σ.globalEnv ims) σ.objs.size rm.source.body, hpm, hmd,
+            scopeState_env?_new, rfl, rfl, rfl, hW₂n.1, hW₂n.2, fresh_nodup hscope.fresh, fun x => ?_,
+            fun x vt b' hx hb' hm' => ?_, ⟨_, scopeState_env?_new, fun x hx => ?_⟩⟩
+          · rw [hsrcm]; exact (hscope.rec_lookup σ.objs.size x).1
+          · rw [hsrcm] at hb'; exact (hscope.rec_lookup σ.objs.size x).2 vt b' hx hb' hm'
+          · rw [hsrcm]
+            obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hx
+            obtain ⟨i', hi', rfl⟩ := List.getElem_of_mem hq
+            have h0 : (importRec σ.globalEnv ims).vars.lookup (functionDecls pm.module.body)[i'].1 = none :=
+              hscope.importVars_none (List.mem_append_right _ (List.mem_map.mpr ⟨_, hq, rfl⟩))
+            exact ⟨_, scopeRec_fn hscope.nd i' hi' h0, rfl⟩
+        have hrec₃ : RecordsOf p σ₃.modules :=
+          (hinvσ.records.set (r' := rm₂) hrm rfl).set (r' := rm₃)
+            (show (σ.modules.set! m rm₂)[m]? = some rm₂ from hrm₂) rfl
+        refine ⟨rfl, W₂, hWσ.trans hstep.ext, ⟨h1, h2, h3, h4, hrec₃,
+          fun j rj hj => ?_, (List.nodup_append.mp hinvσ.nodup).1⟩, ⟨rm₃, hσ₃m, rfl⟩,
+          fun j rj hj hl => ?_⟩
+        · by_cases hjm : j = m
+          · subst hjm
+            rw [hσ₃m] at hj
+            cases hj
+            refine ⟨huem, .inr (.inr ⟨rfl, hnotm, σ.envs.size, rfl, hlinkm, fun k hk => ?_⟩)⟩
+            cases hk with
+            | refl => exact ⟨rm₃, hσ₃m, rfl⟩
+            | step hpm' hq hj' hk' =>
+              rw [hpm] at hpm'
+              cases hpm'
+              obtain ⟨rk, hrk, hrkl⟩ := hlinked _ hq _ _ hj' hk'
+              exact hkeep _ _ hrk hrkl
+          · rw [hσ₃j j hjm] at hj
+            obtain ⟨hue', hst'⟩ := hinvσ.recs j rj hj
+            refine ⟨hue', ?_⟩
+            rcases hst' with ⟨h1', h2', h3'⟩ | ⟨h1', h2', h3', h4'⟩ | ⟨h1', h2', menv', h3', h4', h5'⟩
+            · exact .inl ⟨h1', h2', by simpa [hjm] using h3'⟩
+            · refine .inr (.inl ⟨h1', h2', ?_, h4'⟩)
+              rcases List.mem_append.mp h3' with h | h
+              · exact h
+              · simp at h; exact absurd h hjm
+            · refine .inr (.inr ⟨h1', by simpa [hjm] using h2', menv', h3',
+                (h4'.preserve hstep.preserves hstep.ext).withModules _, fun k hk => ?_⟩)
+              obtain ⟨rk, hrk, hrkl⟩ := h5' k hk
+              exact hkeep _ _ hrk hrkl
+        · obtain ⟨rj', hrj', hl'⟩ := hmono j rj hj hl
+          exact hkeep _ _ hrj' hl'
+    · exact absurd (hrk m hin) (Nat.lt_irrefl _)
+    · simp only [hld]
+      exact ⟨rfl, W, WorldExtends.refl W, hinv, ⟨r, hr, hld⟩, fun j rj h h' => ⟨rj, h, h'⟩⟩
+
 /-! ## The promise of the evaluation -/
 
 theorem StoreOK.objs_none_of_le {W : StoreTy} {s : State} (hs : StoreOK W s) {l : Loc}
