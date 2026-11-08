@@ -529,17 +529,20 @@ pub fn end_declaration<C: Core>() {
             for (&f, &n) in &p.own {
                 by[kind(f)] += n;
             }
-            eprintln!(
-                "meta layer profile: host functions (engine, bridge, native simp) {:.1} M, of which synchronization {:.1} M; runtime primitives {:.1} M; interpreted IR {:.1} M\ninclusive:\n{}\nself, interpreted IR:\n{}\nself, host functions:\n{}\nself, runtime primitives:\n{}",
-                by[0] as f64 / 1e6,
-                sync as f64 / 1e6,
-                by[1] as f64 / 1e6,
-                by[2] as f64 / 1e6,
-                top(&p.incl, 60, &|_| true),
-                top(&p.own, 40, &|f| kind(f) == 2),
-                top(&p.own, 15, &|f| kind(f) == 0),
-                top(&p.own, 15, &|f| kind(f) == 1)
-            );
+            // Nothing sampled: no Lean code ran since the last report.
+            if !p.own.is_empty() {
+                eprintln!(
+                    "meta layer profile: host functions (engine, bridge, native simp) {:.1} M, of which synchronization {:.1} M; runtime primitives {:.1} M; interpreted IR {:.1} M\ninclusive:\n{}\nself, interpreted IR:\n{}\nself, host functions:\n{}\nself, runtime primitives:\n{}",
+                    by[0] as f64 / 1e6,
+                    sync as f64 / 1e6,
+                    by[1] as f64 / 1e6,
+                    by[2] as f64 / 1e6,
+                    top(&p.incl, 60, &|_| true),
+                    top(&p.own, 40, &|f| kind(f) == 2),
+                    top(&p.own, 15, &|f| kind(f) == 0),
+                    top(&p.own, 15, &|f| kind(f) == 1)
+                );
+            }
             m.rt.profile = Some(lean_rt::interp::Profile::new(p.every, p.clock));
         }
         if m.rt.host.exts.excluded > 0 {
