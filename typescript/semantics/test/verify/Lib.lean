@@ -106,3 +106,7 @@ example (xs : Array Number) (capacity : xs.size ≤ 2^32 - 1)
   all_goals ts_auto [] []
 
 end ComputedCall
+
+-- Contract zero and an integer initializer share a comparison normal form.
+example : Number.lessThan (Number.ofNat 0) (Number.ofInt 0) = some false ∧
+    Number.equal (Number.ofInt 0) (Number.ofNat 0) = true := by ts_auto [] []

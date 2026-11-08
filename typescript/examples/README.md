@@ -140,7 +140,7 @@ theorem Sorting.Merge.merge.loop_1.preserved -- sorting/mergeSort.ts:42:3: loop 
 
 ### Coverage on the examples
 
-The before/after benchmark covers the original 68 obligations, with `insert` and `sort` in one TypeScript module. The imported insertion-sort modules have the same seven obligations; the es-toolkit examples are additional cases.
+The before/after benchmark covers the original 68 obligations, with `insert` and `sort` in one TypeScript module, measured at automation commit `a85e03b`. The imported insertion-sort modules have the same seven obligations; the es-toolkit examples are additional cases.
 
 | Lean module | obligations | automatic, before → after | hand proofs, before → after | wall seconds, before → after | CPU seconds, after |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -154,6 +154,17 @@ The before/after benchmark covers the original 68 obligations, with `insert` and
 | `TheAlgorithmsShallow/InsertionSort` | 4 | 0 → 0 | 4 → 4 | 60.9 → 12.0 | 15.3 |
 | `TheAlgorithmsShallow/SelectionSort` | 4 | 0 → 0 | 4 → 4 | 60.5 → 12.2 | 15.5 |
 | total | 68 | 30 (44.1%) → 38 (55.9%) | 38 → 30 | 2160.1 → 682.5 | 772.0 |
+
+The integrated examples include the split insertion-sort modules and six additional es-toolkit obligations:
+
+| cohort or module | obligations | automatic | hand proofs |
+| --- | ---: | ---: | ---: |
+| Original benchmark | 68 | 38 | 30 |
+| `EsToolkit/Sum` | 4 | 4 | 0 |
+| `EsToolkit/Mean` | 2 | 1 | 1 |
+| total | 74 | 43 (58.1%) | 31 |
+
+`sum`'s empty-array invariant uses the library's common positive-zero normal form for natural and integer literals. `mean`'s postcondition uses a hand proof connecting the imported sum contract to the NaN result of zero division.
 
 Measurements use Lean 4.35.0 and `lake env lean -M15000 -j1 -Dts.traceObligations=true MODULE.lean`, with compiled dependencies. Each row includes TypeScript generation, link checking, automatic attempts and hand proofs. Tracing is enabled for the after samples; the baseline module samples use the original automation without tracing. These are single wall-time samples on a shared host with varying load; baseline CPU times were not recorded.
 
