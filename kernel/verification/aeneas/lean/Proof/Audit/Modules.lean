@@ -709,6 +709,7 @@ import Proof.Nbe.HeadComparisonBC
 import Proof.Nbe.IORel
 import Proof.Nbe.InferAppsBT
 import Proof.Nbe.InferBT
+import Proof.Nbe.InferBinderPrefix
 import Proof.Nbe.InferBranchesBT
 import Proof.Nbe.InferCacheBT
 import Proof.Nbe.InferCachedBT
