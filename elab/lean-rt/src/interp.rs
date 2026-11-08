@@ -129,15 +129,16 @@ pub struct Rt<H: Host> {
     pub frames: Vec<u32>,
     /// The number of `[init]` initializers running (`IO.initializing`).
     pub initializing: u32,
-    /// The `IO Unit` initializers, in the order stock Lean runs them.
-    pub io_inits: Vec<u32>,
+    /// The declarations with initializers (`IO Unit` ones and those giving a declaration's value), in the order stock
+    /// Lean runs them.
+    pub init_order: Vec<u32>,
     /// Open files and child processes.
     pub io: crate::prims::io::Io,
 }
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { fns: Vec::new(), by_name: FxHashMap::default(), prims: FxHashMap::default(), overrides: FxHashMap::default(), inits: FxHashMap::default(), stack: Vec::with_capacity(1 << 20), host, calls: 0, trace: false, trace_frames: false, profile: None, frames: Vec::new(), initializing: 0, io_inits: Vec::new(), io: Default::default() }
+        Rt { fns: Vec::new(), by_name: FxHashMap::default(), prims: FxHashMap::default(), overrides: FxHashMap::default(), inits: FxHashMap::default(), stack: Vec::with_capacity(1 << 20), host, calls: 0, trace: false, trace_frames: false, profile: None, frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default() }
     }
 
     /// Register the primitive implementing the extern `name` (Lean's C runtime), before the IR is added.
@@ -412,10 +413,17 @@ impl<H: Host> Rt<H> {
         *self.frames.last().unwrap()
     }
 
-    /// Run the `IO Unit` initializers, as stock Lean does at startup and import: the names of those that fail.
-    pub fn run_io_inits(&mut self) -> Vec<String> {
+    /// Run the initializers, as stock Lean does at startup and import: the names of those that fail.
+    pub fn run_inits(&mut self) -> Vec<String> {
         let mut failed = Vec::new();
-        for f in std::mem::take(&mut self.io_inits) {
+        for f in std::mem::take(&mut self.init_order) {
+            if self.inits.contains_key(&f) {
+                if let Err(Trap(t)) = self.constant(f) {
+                    self.frames.clear();
+                    failed.push(format!("{}: {t}", self.name_of(f)));
+                }
+                continue;
+            }
             self.initializing += 1;
             let r = self.call(f, &[bx(0) as u64]);
             self.initializing -= 1;

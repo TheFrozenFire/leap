@@ -506,8 +506,8 @@ theorem «MinHeap.extract».invariant := by
 theorem «MinHeap.insert».«MinHeap.bubbleUp_1».requires := by
   intro s hs x3 hx3
   have hn := requires_1.1
-  have hat : «MinHeap.insert».at_2 this value = some ⟨⟨this.heap.push value⟩, value⟩ := by
-    simp [«MinHeap.insert».at_2, ts_model, JS.Shallow.pushA, hn]
+  have hat : «MinHeap.insert».at_MinHeap.bubbleUp_1 this value = some ⟨⟨this.heap.push value⟩, value⟩ := by
+    simp [«MinHeap.insert».at_MinHeap.bubbleUp_1, ts_model, JS.Shallow.pushA, hn]
   rw [hat] at hs
   simp only [Option.some.injEq] at hs
   subst hs
@@ -532,8 +532,8 @@ theorem «MinHeap.extract».«MinHeap.sinkDown_1».requires := by
   have hl1 : 0 ≤ ((this.heap.size : Int) - 1) ∧ ((this.heap.size : Int) - 1) < 4294967295 := by omega
   have hl2 : 0 ≤ ((this.heap.size : Int) - 1) ∧ ((this.heap.size : Int) - 1).toNat < this.heap.size := by omega
   have hsub : ((this.heap.size : Int) - 1).natAbs ≤ 2 ^ 53 := by omega
-  have hat : «MinHeap.extract».at_4 this = some ⟨⟨popRoot this.heap⟩, this.heap[0]!⟩ := by
-    simp [«MinHeap.extract».at_4, ts_model, size_eq, JS.Shallow.read, JS.Shallow.idx, JS.Shallow.upd, JS.Shallow.isub,
+  have hat : «MinHeap.extract».at_MinHeap.sinkDown_1 this = some ⟨⟨popRoot this.heap⟩, this.heap[0]!⟩ := by
+    simp [«MinHeap.extract».at_MinHeap.sinkDown_1, ts_model, size_eq, JS.Shallow.read, JS.Shallow.idx, JS.Shallow.upd, JS.Shallow.isub,
       JS.Shallow.popA, h0, hl1, hsub, show (1 : Int) ≤ this.heap.size by omega, show this.heap.size - 1 < this.heap.size by omega,
       popRoot]
   rw [hat] at hs

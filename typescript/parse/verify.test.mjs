@@ -161,6 +161,64 @@ test('an import of a verified module uses its models, links and contracts; an un
   }
 });
 
+test('nested invariants and guarded loop calls generate checked obligations', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'leap-nested-contracts-'));
+  try {
+    const file = fileURLToPath(new URL('../examples/generated/nested.ts', import.meta.url));
+    const lean = join(dir, 'Nested.lean');
+    writeFileSync(lean, `import JS.Verify\nverify_ts ${JSON.stringify(file)}\n`);
+    const result = spawnSync('lake', ['env', 'lean', '-j1', '-M14336', lean], { cwd: semantics, encoding: 'utf8', timeout: 180_000 });
+    assert.equal(result.error, undefined);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.doesNotMatch(result.stdout + result.stderr, /warning:/);
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});
+
+test('iterator invariants use the consumed prefix and reject false contracts', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'leap-iterator-contracts-'));
+  try {
+    for (const [name, invariant, ensures, succeeds] of [
+      ['iteratorCount', 'count === iteration && iteration <= xs.length', 'result === xs.length', true],
+      ['badInvariant', 'count === iteration + 1', 'true', false],
+      ['badPostcondition', 'count === iteration && iteration <= xs.length', 'result === xs.length + 1', false],
+    ]) {
+      const file = join(dir, `${name}.ts`);
+      writeFileSync(file, `/** @ensures ${ensures} */\nexport function ${name}(xs: number[], i: number): number {\nlet count = 0;\nlet x: number = 0;\n/** @invariant ${invariant} */\nfor (x of xs) { count += 1; }\nreturn count;\n}\n`);
+      const lean = join(dir, 'Iterator.lean');
+      writeFileSync(lean, `import JS.Verify\nverify_ts ${JSON.stringify(file)}\n`);
+      const result = spawnSync('lake', ['env', 'lean', '-j1', '-M14336', lean], { cwd: semantics, encoding: 'utf8', timeout: 180_000 });
+      assert.equal(result.error, undefined);
+      if (succeeds) {
+        assert.equal(result.status, 0, result.stdout + result.stderr);
+        assert.doesNotMatch(result.stdout + result.stderr, /warning:/);
+      } else {
+        assert.notEqual(result.status, 0, `${name} must leave an obligation`);
+        assert.match(result.stdout + result.stderr, /not proved: prove `theorem/);
+      }
+    }
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});
+
+test('preconditions in distinct branches have distinct execution prefixes', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'leap-block-contracts-'));
+  try {
+    const file = join(dir, 'Calls.ts');
+    writeFileSync(file, `/** @requires xs.length > 0 */\nexport function nonempty(xs: number[]): number { return xs.length; }\nexport function bad(xs: number[]): number {\nif (xs.length > 0) return nonempty(xs);\nelse return nonempty(xs);\n}\n`);
+    const lean = join(dir, 'Calls.lean');
+    writeFileSync(lean, `import JS.Verify\nverify_ts ${JSON.stringify(file)}\n`);
+    const result = spawnSync('lake', ['env', 'lean', '-j1', '-M14336', lean], { cwd: semantics, encoding: 'utf8', timeout: 180_000 });
+    assert.equal(result.error, undefined);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stdout + result.stderr, /precondition of nonempty not proved: prove `theorem bad\.nonempty_2\.requires/);
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});
+
 test('a class has a state structure, its invariant, and per member a model over the instance state; unsupported class forms are rejected at their source', () => {
   const dir = mkdtempSync(join(tmpdir(), 'leap-verify-'));
   try {

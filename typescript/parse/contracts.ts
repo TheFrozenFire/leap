@@ -9,7 +9,7 @@ export type FunctionContract = { requires: Tag[]; ensures: Tag[]; decreases: Tag
 /** A function, or a constructor, method or getter of a class. */
 export type Callable = ts.FunctionDeclaration | ts.MethodDeclaration | ts.ConstructorDeclaration | ts.GetAccessorDeclaration;
 export type LoopContract = { invariant: Tag[]; decreases: Tag | undefined };
-export type Loop = ts.WhileStatement | ts.ForStatement;
+export type Loop = ts.WhileStatement | ts.ForStatement | ts.ForOfStatement;
 export type Contracts = { functions: Map<ts.Node, FunctionContract>; loops: Map<Loop, LoopContract>; classes: Map<ts.ClassDeclaration, Tag[]> };
 type Fail = (node: ts.Node, message: string) => never;
 
@@ -49,12 +49,12 @@ export function readContracts(source: ts.SourceFile, fail: Fail): Contracts {
           if (name === 'spec') c.spec = true;
           else if (!ts.isMethodDeclaration(node) || !(ts.getCombinedModifierFlags(node) & (ts.ModifierFlags.Private | ts.ModifierFlags.Protected))) fail(tag, '@noinvariant annotates private and protected methods');
           else c.noinvariant = true;
-        } else if (name === 'invariant') fail(tag, '@invariant annotates classes and while and for loops');
+        } else if (name === 'invariant') fail(tag, '@invariant annotates classes and while, for and for-of loops');
         else if (name === 'decreases') {
           if (c.decreases) fail(tag, 'a function has at most one @decreases');
           c.decreases = parseTag(source, tag, name, fail);
         } else c[name as 'requires' | 'ensures'].push(parseTag(source, tag, name as 'requires' | 'ensures', fail));
-      } else if (ts.isWhileStatement(node) || ts.isForStatement(node)) {
+      } else if (ts.isWhileStatement(node) || ts.isForStatement(node) || ts.isForOfStatement(node)) {
         if (name !== 'invariant' && name !== 'decreases') fail(tag, `@${name} annotates functions and methods`);
         const c = loops.get(node) ?? { invariant: [], decreases: undefined };
         loops.set(node, c);
@@ -62,7 +62,7 @@ export function readContracts(source: ts.SourceFile, fail: Fail): Contracts {
           if (c.decreases) fail(tag, 'a loop has at most one @decreases');
           c.decreases = parseTag(source, tag, name, fail);
         } else c.invariant.push(parseTag(source, tag, name, fail));
-      } else fail(tag, `@${name} annotates function declarations, classes, methods and while and for loops`);
+      } else fail(tag, `@${name} annotates function declarations, classes, methods and while, for and for-of loops`);
     }
     ts.forEachChild(node, visit);
   };
