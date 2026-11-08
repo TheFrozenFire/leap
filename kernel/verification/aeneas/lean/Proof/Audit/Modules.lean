@@ -726,6 +726,7 @@ import Proof.Nbe.LeafSentinelBE
 import Proof.Nbe.LeafValueBE
 import Proof.Nbe.LetFootprintBE
 import Proof.Nbe.LetLoopFootprintBE
+import Proof.Nbe.LevelListEquality
 import Proof.Nbe.LevelPrimitives
 import Proof.Nbe.LevelSupport
 import Proof.Nbe.LocalBE
