@@ -1945,3 +1945,33 @@ fn check_all_restored(input: &mut Input, restored: &[Decl]) -> Result<()> {
     }
     Ok(())
 }
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::num::NonZeroUsize;
+
+    /// Check a fixture of `tests/nested/`, made by its `Nest.lean`, which also
+    /// prints Lean 4.35.0's kernel verdict on each.
+    fn check(source: &str) -> Result<()> {
+        Input::new(NonZeroUsize::MIN).read(source.as_bytes(), None)
+    }
+
+    fn rejected(source: &str, message: &str) {
+        let error = check(source).unwrap_err().to_string();
+        assert!(error.contains(message), "{error}");
+    }
+
+    #[test]
+    fn nested_parameters_are_checked_as_lean_checks_them() {
+        rejected(
+            include_str!("../tests/nested/nested-phantom-illtyped-parameter.ndjson"),
+            "function type expected",
+        );
+        rejected(
+            include_str!("../tests/nested/nested-phantom-recursor-iota-mismatch.ndjson"),
+            "application type mismatch",
+        );
+        check(include_str!("../tests/nested/nested-phantom-mentions-recursor.ndjson")).unwrap();
+        check(include_str!("../tests/nested/nested-phantom-recursor-iota.ndjson")).unwrap();
+    }
+}
