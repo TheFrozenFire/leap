@@ -101,6 +101,7 @@ import Proof.Nbe.StringLoopFootprintBE
 import Proof.Nbe.StructureEta
 import Proof.Nbe.SubstLevelPrimitiveBE
 import Proof.Nbe.SubstListPrimitiveBE
+import Proof.Nbe.SubstRootPrimitiveBR
 import Proof.Nbe.TelescopeClosure
 import Proof.Nbe.TelescopeSignature
 import Proof.Nbe.TypingBodies
@@ -191,7 +192,6 @@ structure CoreObligations (names : verified_arena.Arena env.NameKey) : Prop wher
   beKeyEnvPrefix : ∀ W, NeedsBE.KeyEnvPrefixSpec W names
   bcEqualCacheReplay : ∀ W, NeedsBC.EqualCacheReplaySpec W names
   btHeadValue : ∀ W, HeadValueBT W names
-  brSubstRoot : ∀ W, NeedsBR.SubstRootSpec W names
   brConstructorFieldsBound : ∀ W, (∃ G Δ en, Inv W G Δ names en) → NeedsBR.ConstructorFieldsBound W
   beWhnfFootprint : ∀ W, NeedsBE.WhnfFootprintSpec W names Proof.Core.functions
   beCheckedTypeFootprint : ∀ W, NeedsBE.CheckedTypeFootprintSpec W names Proof.Core.functions
@@ -281,7 +281,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     pi_domain_body W names fs ih,
     ty_value_body W names fs ih,
     head_type_body W names fs ih,
-    const_type_body W names fs ih (h.brSubstRoot W),
+    const_type_body W names fs ih (NeedsBR.substRoot_spec W names),
     checked_head_type_body W names fs ih,
     conv_structure_eta_body W names fs ih,
     conv_structure_eta_loop_body W names fs ih,
@@ -318,7 +318,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     same_family_instance_loop_body W names fs ih,
     major_premise_body W names fs ih,
     major_premise_loop_body W names fs ih,
-    iota_body W names fs ih (NeedsBR.leadingArgs_spec W names) (NeedsBC.natConstructor_spec W names) (h.brSubstRoot W) (NeedsBR.ruleSyntax_spec W names) (applyMany_of_core ih) (applyElims_of_core ih),
+    iota_body W names fs ih (NeedsBR.leadingArgs_spec W names) (NeedsBC.natConstructor_spec W names) (NeedsBR.substRoot_spec W names) (NeedsBR.ruleSyntax_spec W names) (applyMany_of_core ih) (applyElims_of_core ih),
     structure_eta_body W names fs ih (NeedsBR.constant_of_constant (NeedsBE.constant_spec W names)) (applyMany_of_core ih) (h.brConstructorFieldsBound W valid),
     structure_eta_loop_body W names fs ih,
     proof_only_structure_body W names fs ih,
@@ -327,7 +327,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     fields_are_proofs_closure_body W names fs ih,
     k_constructor_body W names fs ih (NeedsBR.constant_of_constant (NeedsBE.constant_spec W names)) (applyMany_of_core ih),
     unfold_body W names fs ih (applyElims_of_core ih),
-    definition_body W names fs ih (h.brSubstRoot W) (NeedsBR.definitionSyntax_spec W names),
+    definition_body W names fs ih (NeedsBR.substRoot_spec W names) (NeedsBR.definitionSyntax_spec W names),
     native_arithmetic_body W names fs ih (NeedsBR.nat_of_nat (NeedsBE.nat_spec W names)) (NeedsBR.namedEmpty_of_named (NeedsBE.named_spec W names)) (NeedsBR.shiftRight_spec),
     as_nat_body W names fs ih,
     as_nat_loop_body W names fs ih,
@@ -375,7 +375,7 @@ private theorem coreSpec_and_footprints (names : verified_arena.Arena env.NameKe
           intro self v out call
           exact h.beWhnfFootprint W self v out (ok_of_le (whnf_le ih.1 self v) call)
         exact ⟨core_body_cases names h fs ih.1 W (ih.2 W).1,
-          core_footprint_body_cases W names fs (ih.2 W).1 (ih.2 W).2 (h.brSubstRoot W)
+          core_footprint_body_cases W names fs (ih.2 W).1 (ih.2 W).2 (NeedsBR.substRoot_spec W names)
             (NeedsBR.definitionSyntax_spec W names) (NeedsBR.nat_of_nat (NeedsBE.nat_spec W names))
             (NeedsBR.namedEmpty_of_named (NeedsBE.named_spec W names)) NeedsBR.shiftRight_spec hwhnf⟩
   exact simultaneous.2

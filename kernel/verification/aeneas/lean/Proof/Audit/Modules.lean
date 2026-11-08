@@ -727,6 +727,7 @@ import Proof.Nbe.GuardBE
 import Proof.Nbe.HeadComparisonBC
 import Proof.Nbe.HeadFootprintBT
 import Proof.Nbe.IORel
+import Proof.Nbe.IdentityLevelsBR
 import Proof.Nbe.ImportLevelPrimitiveBE
 import Proof.Nbe.InferAgreement
 import Proof.Nbe.InferAppsBT
@@ -975,6 +976,8 @@ import Proof.Nbe.StructuralNames
 import Proof.Nbe.StructureEta
 import Proof.Nbe.SubstLevelPrimitiveBE
 import Proof.Nbe.SubstListPrimitiveBE
+import Proof.Nbe.SubstRootInvariant
+import Proof.Nbe.SubstRootPrimitiveBR
 import Proof.Nbe.Support
 import Proof.Nbe.TableBE
 import Proof.Nbe.TableClearable
