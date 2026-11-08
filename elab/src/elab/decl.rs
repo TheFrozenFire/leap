@@ -588,7 +588,7 @@ impl<C: Core> Elab<C> {
                 DeclKind::Abbrev => true,
                 DeclKind::Instance => !self.m.is_prop(ty),
                 DeclKind::Def => self.scope.expose,
-                DeclKind::Theorem => false,
+                DeclKind::Theorem | DeclKind::Opaque => false,
             },
         };
         self.exporting = self.exporting && exposed;

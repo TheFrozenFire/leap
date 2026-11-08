@@ -2399,7 +2399,10 @@ impl<C: Core> Elab<C> {
             } else {
                 return err("simp: unsupported configuration item");
             };
-            let name = field.ident_name().map(|n| self.m.st_ref().names.display(n)).unwrap_or_default();
+            let name = field.ident_name().map(|n| {
+                let n = self.m.st().names.erase_macro_scopes(n);
+                self.m.st_ref().names.display(n)
+            }).unwrap_or_default();
             if name == "config" {
                 if val.kind() != self.k.struct_inst {
                     return err("simp: `config :=` must be a structure instance");
@@ -2408,7 +2411,10 @@ impl<C: Core> Elab<C> {
                     if f.kind() != self.k.struct_inst_field {
                         continue;
                     }
-                    let fname = f.arg(0).arg(0).ident_name().map(|n| self.m.st_ref().names.display(n)).unwrap_or_default();
+                    let fname = f.arg(0).arg(0).ident_name().map(|n| {
+                        let n = self.m.st().names.erase_macro_scopes(n);
+                        self.m.st_ref().names.display(n)
+                    }).unwrap_or_default();
                     let fv = f.arg(1).arg(1);
                     self.set_simp_field(&mut cfg, &fname, &fv)?;
                 }
@@ -2420,7 +2426,10 @@ impl<C: Core> Elab<C> {
     }
 
     fn set_simp_field(&mut self, cfg: &mut SimpCfg, name: &str, val: &Syntax) -> R<()> {
-        let b = |me: &Self| match val.ident_name().map(|n| me.m.st_ref().names.display(n)).as_deref() {
+        let b = |me: &mut Self| match val.ident_name().map(|n| {
+            let n = me.m.st().names.erase_macro_scopes(n);
+            me.m.st_ref().names.display(n)
+        }).as_deref() {
             Some("true" | "Bool.true") => Ok(true),
             Some("false" | "Bool.false") => Ok(false),
             _ => err(format!("simp: `{name}` expects `true` or `false`")),
