@@ -265,7 +265,7 @@ export function generate(file: string): string {
     if (recursive) for (let pass = 0; pass < 3; pass++) fs.forEach(f => fn(f, names, recursive, pass === 0, true));
     const parts = fs.map(f => fn(f, names, recursive));
     const opaque = recursive ? [] : parts.filter(p => !specFnNames.has(p.name)).map(p => at(p.f, `attribute [irreducible] ${q(p.name)}`));
-    return [...parts.map(p => p.decls), ...parts.map(p => p.declsB), ...linkCommands(parts, recursive), ...contractCommands(parts as CPart[], recursive), ...opaque];
+    return [...parts.map(p => p.decls), ...parts.map(p => p.declsB), ...linkCommands(parts, recursive), ...parts.filter(p => specFnNames.has(p.name)).map(p => `ts_spec_equations ${q(p.name)}`), ...contractCommands(parts as CPart[], recursive), ...opaque];
   }
 
   type CPart = Part & { contractInfo: { fc: FunctionContract; cspec: (xs: string[], r: string | undefined) => { ok: string[]; req: string[]; post: string[] };
@@ -1919,7 +1919,7 @@ ${cases.join('\n')}`));
       }).join('');
       /** The obligations and theorems the runs of the loops `ls` use. */
       const loopDeps = (ls: CPart['contractInfo']['loops']) => [...deps, ...ls.flatMap(l => [`${q(p.name)}.loop_${l.k}.init`, `${q(p.name)}.loop_${l.k}.exit`])].join(', ');
-      const auto = (pre: string, ls: CPart['contractInfo']['loops']) => `${pre}simp only [${unfoldModel(p)}] at *\n  ${runLoops(ls).replace(/; $/, '\n  ').replace(/; ts_loop/g, '\n  ts_loop')}ts_exec [${[...specs, ...(recursive ? parts.map(g => q('ih_' + g.name)) : [])].join(', ')}]\n  all_goals ts_auto [${facts.join(', ')}] [${eqs.join(', ')}]`;
+      const auto = (pre: string, ls: CPart['contractInfo']['loops']) => `ts_stage "model" =>\n    ${pre.replace(/\n  /g, '\n    ')}simp only [${unfoldModel(p)}] at *\n  ts_stage "loops" =>\n    skip${ls.length ? '\n    ' + runLoops(ls).replace(/; $/, '').replace(/; ts_loop/g, '\n    ts_loop') : ''}\n  ts_stage "${ci.loops.length ? 'loop execution' : 'execution'}" =>\n    ts_exec [${[...specs, ...(recursive ? parts.map(g => q('ih_' + g.name)) : [])].join(', ')}]\n  ts_stage "closing" =>\n    all_goals ts_auto [${facts.join(', ')}] [${eqs.join(', ')}]`;
       const prefixDef = (nm: string, j: number) => {
         const models = ci.topModels.slice(0, j);
         const prefix = models.reduceRight((acc, m) => `SM.seq (${m}) (${acc})`, 'SM.skip');

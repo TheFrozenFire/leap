@@ -45,3 +45,64 @@ example {xs : Array Number} (hi : i + 1 < xs.size)
 example {xs : Array Number} (h : Top xs xs.size) : Sorted xs := by simp_all
 
 example {n : Nat} (h : n ≤ 2^32 - 1) : n < 2^53 := by ts_auto [] []
+
+-- Symbolic capacity uses permutation lengths before saturation.
+example {xs ys : Array Number} (h : xs.toList.Perm ys.toList) (hsize : ys.size < 2^32 - 1) :
+    xs.size + 1 ≤ 2^32 - 1 := by ts_auto [] []
+
+-- Complementary recursive results compose without expanding the search or sort models.
+example {xs left right out : Array Number} {i : Nat}
+    (hl : left.toList.Perm (xs.extract 0 i).toList)
+    (hr : right.toList.Perm (xs.extract i xs.size).toList)
+    (hp : out.toList.Perm (left ++ right).toList) : out.toList.Perm xs.toList := by
+  ts_auto [] []
+
+example {xs : Array Number} (h : ∀ i : Nat, i < xs.size → (!xs[i]!.isNaN) = true) :
+    NoNaN (xs.extract i j) := by ts_auto [] []
+
+example {xs out : Array Number} {x : Number} (hne : xs.size ≠ 0)
+    (hp : out.toList.Perm (x :: (xs.extract 1 xs.size).toList)) :
+    (xs[0]'(by omega) :: out.toList).Perm (x :: xs.toList) := by ts_auto [] []
+
+example {xs : Array Number} {out mid : List Number} (hne : xs.size ≠ 0)
+    (hp : out.Perm (xs[0]'(by omega) :: mid)) (ht : mid.Perm (xs.extract 1 xs.size).toList) :
+    out.Perm xs.toList := by ts_auto [] []
+
+example {xs out : Array Number} {x : Number} (hne : (xs.size : Int) ≠ 0)
+    (hp : out.toList.Perm (#[x] ++ xs.extract 1 xs.size).toList) :
+    (#[xs[0]'(by omega)] ++ out).toList.Perm (#[x] ++ xs).toList := by ts_auto [] []
+
+namespace SpecCache
+
+def nonnegative.body (i : Int) : Option Bool := some (decide (0 ≤ i))
+def nonnegative (i : Int) : Option Bool := nonnegative.body i
+
+ts_spec_equations nonnegative
+
+example : nonnegative 3 = some true := by ts_auto [nonnegative] []
+
+end SpecCache
+
+namespace ComputedCall
+
+def copy.body (xs : Array Number) : Option (Array Number) := some xs
+@[irreducible] def copy (xs : Array Number) : Option (Array Number) := copy.body xs
+
+example {xs out : Array Number}
+    (contract : ∀ xs, ∃ r, copy xs = some r ∧ r.toList.Perm xs.toList)
+    (result : copy xs = some out) (capacity : xs.size ≤ 2^32 - 1) :
+    out.size ≤ 2^32 - 1 := by
+  ts_exec [contract]
+  all_goals ts_auto [] []
+
+structure State where
+  tail : Array Number
+
+example (xs : Array Number) (capacity : xs.size ≤ 2^32 - 1)
+    (contract : ∀ xs, xs.size ≤ 2^32 - 1 → ∃ r, copy xs = some r ∧ r.toList.Perm xs.toList)
+    (s : State) (entry : ({ tail := xs.extract 1 xs.size } : State) = s) :
+    ∀ out, copy s.tail = some out → out.size ≤ 2^32 - 1 := by
+  ts_exec [contract]
+  all_goals ts_auto [] []
+
+end ComputedCall
