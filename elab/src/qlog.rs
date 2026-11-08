@@ -589,7 +589,10 @@ impl QLog {
                 Kind::Def { value, hints: Hints::Abbrev } => (value, 1),
                 Kind::Def { value, hints: Hints::Regular(h) } => (value, 2 + h as u64),
                 Kind::Thm { value } => (value, u64::MAX),
-                _ => panic!("query log: an auxiliary declaration is a definition or a theorem"),
+                Kind::Opaque { value } => (value, u64::MAX - 1),
+                // The type stands in for the value an axiom lacks.
+                Kind::Axiom => (c.ty, u64::MAX - 2),
+                _ => panic!("query log: an auxiliary declaration is a definition, theorem, opaque constant or axiom"),
             };
             self.name(m, c.name);
             for &p in &c.lparams {
@@ -1388,6 +1391,8 @@ fn read_rec(t: u8, d: &mut Dec, m: &mut Meta, ids: &mut Ids) -> Option<Change> {
                 0 => Kind::Def { value, hints: Hints::Opaque },
                 1 => Kind::Def { value, hints: Hints::Abbrev },
                 u64::MAX => Kind::Thm { value },
+                k if k == u64::MAX - 1 => Kind::Opaque { value },
+                k if k == u64::MAX - 2 => Kind::Axiom,
                 h => Kind::Def { value, hints: Hints::Regular((h - 2) as u32) },
             };
             Some(Change::Aux(Const { name, lparams, ty, kind, unsafe_: false }))

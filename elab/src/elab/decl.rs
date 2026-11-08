@@ -22,6 +22,8 @@ pub enum DeclKind {
     Def,
     Abbrev,
     Instance,
+    /// An opaque constant (a `partial def`).
+    Opaque,
 }
 
 pub struct Elaborated {
@@ -29,6 +31,8 @@ pub struct Elaborated {
     pub ty: Expr,
     pub value: Expr,
     pub kind: DeclKind,
+    /// The number of auxiliary declarations added before the declaration itself.
+    pub aux_before: usize,
 }
 
 /// An entry of the elaboration data an auxiliary declaration replaced.
@@ -44,8 +48,16 @@ pub struct AuxDecl {
     pub lparams: Vec<Name>,
     pub ty: Expr,
     pub value: Expr,
-    /// The reducibility hints of a definition, `None` for a theorem.
-    pub hints: Option<crate::env::Hints>,
+    pub kind: AuxKind,
+}
+
+/// What an auxiliary declaration is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AuxKind {
+    Thm,
+    /// A definition with its reducibility hints.
+    Def(crate::env::Hints),
+    Opaque,
 }
 
 impl<C: Core> Elab<C> {
@@ -53,9 +65,10 @@ impl<C: Core> Elab<C> {
     /// reducibility `red`): later elaboration sees it in place of the hidden stock constant of the same name, and
     /// the gate checks it.
     pub fn add_aux_decl(&mut self, d: AuxDecl, matcher: Option<crate::info::MatcherInfo>, red: Option<Red>) {
-        let kind = match d.hints {
-            None => crate::env::Kind::Thm { value: d.value },
-            Some(hints) => crate::env::Kind::Def { value: d.value, hints },
+        let kind = match d.kind {
+            AuxKind::Thm => crate::env::Kind::Thm { value: d.value },
+            AuxKind::Def(hints) => crate::env::Kind::Def { value: d.value, hints },
+            AuxKind::Opaque => crate::env::Kind::Opaque { value: d.value },
         };
         self.m.add_aux(crate::env::Const { name: d.name, lparams: d.lparams.clone(), ty: d.ty, kind, unsafe_: false });
         if let Some(mi) = matcher {
@@ -627,7 +640,7 @@ impl<C: Core> Elab<C> {
             return err(format!("elaborated term mentions free variables {}", names.join(", ")));
         }
         let lparams = self.sort_level_params(&user_univs, &[fty, fval]);
-        Ok(Elaborated { lparams, ty: fty, value: fval, kind })
+        Ok(Elaborated { lparams, ty: fty, value: fval, kind, aux_before: self.aux_decls.len() })
     }
 
     /// Lean's `withAutoBoundImplicit`: run `k`; when it meets an unbound name that may be bound

@@ -729,7 +729,7 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(saved);
         let value = r?;
         let ty = self.m.infer(value)?;
-        let d = super::decl::AuxDecl { name, lparams: c.lparams.clone(), ty, value, hints: Some(crate::env::Hints::Abbrev) };
+        let d = super::decl::AuxDecl { name, lparams: c.lparams.clone(), ty, value, kind: super::decl::AuxKind::Def(crate::env::Hints::Abbrev) };
         self.add_aux_decl(d, None, Some(crate::info::Red::Reducible));
         self.module_matchers.push(name);
         Ok(name)

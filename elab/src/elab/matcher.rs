@@ -1570,7 +1570,7 @@ impl<C: Core> Elab<C> {
         if let Some(n) = self.find_module_matcher(&c)? {
             return Ok((mk(self, n), false));
         }
-        let d = super::decl::AuxDecl { name, lparams: c.level_params.clone(), ty: c.ty, value: c.value, hints: Some(crate::env::Hints::Abbrev) };
+        let d = super::decl::AuxDecl { name, lparams: c.level_params.clone(), ty: c.ty, value: c.value, kind: super::decl::AuxKind::Def(crate::env::Hints::Abbrev) };
         let private = self.m.st_ref().names.display(name).starts_with("_private.");
         let red = (!private).then_some(crate::info::Red::InstanceReducible);
         self.pending_matcher = Some((d, red));
