@@ -96,6 +96,8 @@ pub struct Fun<H: Host> {
     pub code: Option<Rc<Code>>,
     /// The value of a nullary function, once computed.
     pub cval: Option<u64>,
+    /// Whether the host replaces it (`over`).
+    pub host: bool,
 }
 
 /// What the interpreter asks of its host: the meaning of external objects (store handles).
@@ -185,6 +187,7 @@ impl<H: Host> Rt<H> {
         }
         let s = name_string(name);
         let prim = if head.ext.is_some() { self.prims.get(&s) } else { None };
+        f.host = self.overrides.contains_key(&s);
         f.kind = match self.overrides.get(&s).or(prim) {
             Some(&(p, o)) => Kind::Prim(p, o),
             None if head.ext.is_some() => Kind::Missing,
@@ -204,7 +207,8 @@ impl<H: Host> Rt<H> {
             Some(&(p, o)) => Kind::Prim(p, o),
             None => Kind::Missing,
         };
-        self.fns.push(Fun { name, head: None, kind, code: None, cval: None });
+        let host = self.overrides.contains_key(&s);
+        self.fns.push(Fun { name, head: None, kind, code: None, cval: None, host });
         self.by_name.insert(NameKey(name), i);
         i
     }
@@ -281,10 +285,17 @@ impl<H: Host> Rt<H> {
                 if self.trace {
                     eprintln!("[prim] {}", name_string(fun.name));
                 }
+                // A host function may run long without calls: charge what ran before it on entry, and it on return.
+                if self.fns[f as usize].host
+                    && let Some(p) = &mut self.profile
+                {
+                    p.sample(&self.frames);
+                }
                 self.frames.push(f);
                 let r = p(self, args)?;
-                // A primitive may run the host for long without calls: charge it on return.
-                if let Some(p) = &mut self.profile {
+                if self.fns[f as usize].host
+                    && let Some(p) = &mut self.profile
+                {
                     p.sample(&self.frames);
                 }
                 self.frames.pop();
