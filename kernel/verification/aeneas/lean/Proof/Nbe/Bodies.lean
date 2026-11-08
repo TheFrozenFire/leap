@@ -142,6 +142,15 @@ theorem Reads.isSome {R : Rd} {v : nbe.V} {a : CVal} (h : ReadsVal R v a) : (R.s
 theorem EnvRep.isSome {R : Rd} {e : nbe.EnvId} {σ : CEnv} (h : EnvRep R e σ) : (R.envAt e).isSome := by
   cases h <;> simp_all
 
+/-- A stored environment's identity is below `STUCK`. -/
+theorem StoreBounds.env_lt {R : Rd} {e : nbe.EnvId} {σ : CEnv} (hb : StoreBounds R.s)
+    (h : EnvRep R e σ) : e.val < U32.max - 1 := by
+  obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp h.isSome
+  obtain ⟨n, hn, -⟩ := Option.map_eq_some_iff.mp hx
+  have := (List.getElem?_eq_some_iff.mp hn).1
+  have := hb.envs
+  omega
+
 /-- Cache evidence is kept by a ghost state agreeing on the origins of the
 store's handles. -/
 theorem CacheOK.ghost {W G G'} {R : Rd} (h : CacheOK W G R) (hs : G'.scopes = G.scopes)
@@ -356,6 +365,7 @@ theorem HandlesOK.envs_grow {W H H'} {R R' : Rd} (h : HandlesOK W H R) (hx : Sto
       fun a ha => ⟨hx.isSome_val (h3 a ha).1, by rw [hv, hsp]; exact (h3 a ha).2⟩⟩
   root := by rw [he _ hroot]; exact h.root
   empty := by rw [hsp]; exact h.empty
+  localHeads := h.localHeads.congr (by intro v; simp [Rd.slotVal, hvals]) hv
 
 /-- Growing the environment storage by `extend` keeps the invariant: a new
 environment takes the join of its parent's and value's origins, and the
@@ -367,7 +377,7 @@ theorem Inv.extend {W G Δ names} {en : nbe.Engine} {env env' : nbe.EnvId} {a : 
     (hok : ExtendedOK (Rd.ofEngine names { en with s := { en.s with envs := envs, extended := ext } }))
     (hold : ∀ (i : Nat) x, en.s.envs.val[i]? = some x → envs.val[i]? = some x)
     (hnew : ∀ (i : Nat) x, envs.val[i]? = some x → en.s.envs.val.length ≤ i →
-      i = en.s.envs.val.length ∧ env'.val = i ∧ x.parent = env ∧ x.value = a ∧
+      i = en.s.envs.val.length ∧ i < U32.max - 1 ∧ env'.val = i ∧ x.parent = env ∧ x.value = a ∧
       x.frame = nbe.NONE ∧ x.pruned = nbe.ROOT ∧ x.len ≠ 0#u32)
     (hext : ∀ k e', TableHas ext k e' → TableHas en.s.extended k e' ∨
       (k.val = env.val * 2 ^ 32 + a.val ∧ e' = env'))
@@ -427,7 +437,7 @@ theorem Inv.extend {W G Δ names} {en : nbe.Engine} {env env' : nbe.EnvId} {a : 
       simp only [Rd.envAt, Rd.ofEngine] at hnone
       rw [List.getElem?_eq_getElem (by omega)] at hnone
       simp at hnone
-    obtain ⟨hi, he', hp, hva, hf, hpr, hl⟩ := hnew _ _ hn hge
+    obtain ⟨hi, -, he', hp, hva, hf, hpr, hl⟩ := hnew _ _ hn hge
     exact ⟨UScalar.eq_of_val_eq he'.symm, he'.trans hi, hp, hva, hf, hpr, hl⟩
   have hnewo : env'.val = en.s.envs.val.length →
       G'.handles.env env' = (G.handles.env env).join (G.handles.val a) := by
@@ -437,11 +447,19 @@ theorem Inv.extend {W G Δ names} {en : nbe.Engine} {env env' : nbe.EnvId} {a : 
     · left; intro heq; have := hlenR env henv; rw [heq] at this; omega
     · exact Or.inr hnw
   have hGenv : G'.handles.env env = G.handles.env env := hGe _ henv
+  have hbound : envs.val.length ≤ U32.max - 1 := by
+    by_cases hle : envs.val.length ≤ en.s.envs.val.length
+    · exact hle.trans h.store.bounds.envs
+    · have hi : envs.val.length - 1 < envs.val.length := by omega
+      obtain ⟨-, hlt, -⟩ := hnew _ _ (List.getElem?_eq_getElem hi) (by omega)
+      omega
   have hroot : ((Rd.ofEngine names en).envAt nbe.ROOT).isSome := by
     have hl := hlenR env henv
     simp only [Rd.envAt, Rd.ofEngine, nbe.ROOT]
     rw [List.getElem?_eq_getElem (by simp; omega)]; rfl
-  refine ⟨G', ⟨?_, h.current, h.scope, ?_, ⟨hok, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, h.store.spines, h.store.universes, h.store.strings⟩, ?_, ?_, ?_, h.prefixes.transfer hx rfl rfl, h.termStore⟩,
+  refine ⟨G', ⟨?_, h.current, h.scope, ?_, ⟨hok, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, h.store.spines, h.store.universes, h.store.strings,
+      ⟨h.store.bounds.vals, hbound, h.store.bounds.spines, h.store.bounds.lists⟩⟩, ?_, ?_, ?_,
+      h.prefixes.transfer hx rfl rfl, h.termStore⟩,
     ⟨fun _ _ h => h, fun _ _ _ h => h, fun _ _ _ => rfl,
       fun e x he => hGe e (by rw [he]; rfl), fun _ _ _ => rfl⟩,
     rfl, rfl, rfl, hret' Δ hJ, hret'⟩
@@ -453,7 +471,7 @@ theorem Inv.extend {W G Δ names} {en : nbe.Engine} {env env' : nbe.EnvId} {a : 
       obtain ⟨l, hl, hr⟩ := h.frame.created i ty value v hv
       exact ⟨l, hl, hr.mono hx⟩
   · refine ⟨h.world.nameKeys, ?_, h.world.levels, h.world.decls, h.world.installer, h.world.known,
-      h.world.natOp, h.world.authorized, h.world.levelsComplete⟩
+      h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors⟩
     intro view e n hv hn
     cases Result.ok_injective hv
     exact h.world.terms _ e n rfl hn
@@ -483,7 +501,12 @@ theorem Inv.extend {W G Δ names} {en : nbe.Engine} {env env' : nbe.EnvId} {a : 
     refine ⟨hf, hl, by rw [hp]; exact hx.isSome_env henv, by rw [hva]; exact hx.isSome_val ha, ?_, ?_⟩
     · rw [hp, hnewo hlen, hGenv]; exact LocalOrigin.Refines.join_left _ _
     · rw [hva, hnewo hlen]; exact LocalOrigin.Refines.join_right huse husa
-  · exact ⟨h.termScopes.declarations, fun v val hv hu => h.termScopes.closures v val hv hu⟩
+  · exact ⟨h.termScopes.declarations, fun v val hv hu => h.termScopes.closures v val hv hu, h.termScopes.localHeads⟩
+
+/-- Updating a value slot keeps the allocation bounds. -/
+theorem StoreBounds.setVal {s : nbe.Store} (h : StoreBounds s) (i : Std.Usize) (x : nbe.Slot) :
+    StoreBounds { s with vals := s.vals.set i x } :=
+  ⟨by simpa only [alloc.vec.Vec.set_val_eq, List.length_set] using h.vals, h.envs, h.spines, h.lists⟩
 
 theorem slotVal_setDom (R : Rd) (i : Std.Usize) (slot : nbe.Slot)
     (hs : R.s.vals.val[i.val]? = some slot) (dom : Std.U32) (w : nbe.V) :
@@ -552,7 +575,7 @@ theorem HandlesOK.setDom {W H} {R : Rd} {i : Std.Usize} {slot : nbe.Slot}
     HandlesOK W H ⟨R.names, { R.s with vals := R.s.vals.set i { slot with dom := dom } }⟩ := by
   have hx := StoreExtends.memo R i slot hs dom
   have hsv := slotVal_setDom R i slot hs dom
-  refine ⟨fun w s' hw => ?_, fun e node hn => ?_, fun sp node hne hsp => ?_, h.root, h.empty⟩
+  refine ⟨fun w s' hw => ?_, fun e node hn => ?_, fun sp node hne hsp => ?_, h.root, h.empty, h.localHeads.congr hsv rfl⟩
   · have hval : ∃ s0, R.s.vals.val[w.val]? = some s0 ∧ s0.val = s'.val := by
       rcases slot_setDom hs hw with ⟨hwi, rfl⟩ | ⟨_, hw⟩
       · exact ⟨slot, hwi ▸ hs, rfl⟩
@@ -604,13 +627,13 @@ theorem Inv.setDom {W G Δ names} {en : nbe.Engine} {v : nbe.V} {i : Std.Usize} 
   scope := h.scope
   world := by
     refine ⟨h.world.nameKeys, ?_, h.world.levels, h.world.decls, h.world.installer, h.world.known,
-      h.world.natOp, h.world.authorized, h.world.levelsComplete⟩
+      h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors⟩
     intro view e n hv hn
     cases Result.ok_injective hv
     exact h.world.terms _ e n rfl hn
   store := by
     refine ⟨h.store.extended, fun w n l c sp hw => h.store.classes w n l c sp ?_, h.store.emptySpine,
-      h.store.rootEnv.mono (StoreExtends.memo (Rd.ofEngine names en) i slot hs dom), h.store.spines, h.store.universes, ?_⟩
+      h.store.rootEnv.mono (StoreExtends.memo (Rd.ofEngine names en) i slot hs dom), h.store.spines, h.store.universes, ?_, h.store.bounds.setVal _ _⟩
     · rw [← slotVal_setDom (Rd.ofEngine names en) i slot hs dom w]
       exact hw
     · intro w e hw
@@ -621,7 +644,9 @@ theorem Inv.setDom {W G Δ names} {en : nbe.Engine} {v : nbe.V} {i : Std.Usize} 
   handles := h.handles.setDom hs
   termScopes := ⟨h.termScopes.declarations, fun w val hw huw => by
     rw [slotVal_setDom (Rd.ofEngine names en) i slot hs dom] at hw
-    exact h.termScopes.closures w val hw huw⟩
+    exact h.termScopes.closures w val hw huw, fun w lid sp hw huw => by
+    rw [slotVal_setDom (Rd.ofEngine names en) i slot hs dom] at hw
+    exact h.termScopes.localHeads w lid sp hw huw⟩
   prefixes := h.prefixes.transfer (StoreExtends.memo (Rd.ofEngine names en) i slot hs dom) rfl rfl
   termStore := h.termStore
 

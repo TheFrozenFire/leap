@@ -54,18 +54,19 @@ theorem CheckCall.refines {names}
     {kind before after input} (call : CheckCall kind before input after)
     {W G Δ σ context}
     (inv : Inv W G Δ names before.en) (closed : W.Closed)
-    (hw : Terms.TermsWF before.en.t before.en.env (localTypes context))
+    (ambient : AmbientLocals context)
+    (hw : Terms.TermsWF before.en.t before.en.env ambient.assignment)
     (telescope : LocalContextReads before.en.t before.en.env before.en.locals.val context)
     (root : EnvRep (Rd.ofEngine names before.en) nbe.ROOT σ) (below : σ.Below Δ.depth)
     (scopeInput : Needs.TermScoping W Δ input) :
-    CheckerPost W names G Δ before.en (.Ok (), after.en) (localTypes context)
+    CheckerPost W names G Δ before.en (.Ok (), after.en) ambient.assignment
       (fun world frame _ _ _ => CheckEvidence world frame σ after.en.t after.en.env
         (localTypes context) (kind, input)) := by
   cases call with
   | @term _ _ _ type inference =>
     obtain ⟨world, wx, environment, locals, nodes, levels, wf,
       ghost, frame, hg, hf, invariant, hs, checked⟩ :=
-      checker_infer_spec core extension readback inference inv closed hw telescope root below scopeInput
+      checker_infer_spec core extension readback inference inv closed ambient hw telescope root below scopeInput
     obtain ⟨code, expr, typing, reading, reification⟩ := checked type rfl
     exact ⟨world, wx, environment, locals, nodes, levels, wf,
       ghost, frame, hg, hf, invariant, hs, fun _ _ => ⟨code, type, expr, typing, reading, reification⟩⟩
@@ -90,11 +91,12 @@ theorem CheckSequence.refines {names}
     {before after entries} (checks : CheckSequence before entries after)
     {W G Δ σ context}
     (inv : Inv W G Δ names before.en) (closed : W.Closed)
-    (hw : Terms.TermsWF before.en.t before.en.env (localTypes context))
+    (ambient : AmbientLocals context)
+    (hw : Terms.TermsWF before.en.t before.en.env ambient.assignment)
     (telescope : LocalContextReads before.en.t before.en.env before.en.locals.val context)
     (root : EnvRep (Rd.ofEngine names before.en) nbe.ROOT σ) (below : σ.Below Δ.depth)
     (scopeInput : ∀ entry ∈ entries, Needs.TermScoping W Δ entry.2) :
-    CheckerPost W names G Δ before.en (.Ok (), after.en) (localTypes context)
+    CheckerPost W names G Δ before.en (.Ok (), after.en) ambient.assignment
       (fun world d _ _ _ => List.Forall
         (CheckEvidence world d σ after.en.t after.en.env (localTypes context)) entries) := by
   induction checks generalizing W G Δ with
@@ -104,7 +106,7 @@ theorem CheckSequence.refines {names}
   | @cons kind input start middle final rest call tail ih =>
     obtain ⟨W1, wx1, env1, locals1, nodes1, levels1, hw1,
       G1, Δ1, hg1, hf1, inv1, hx1, checked⟩ :=
-      call.refines core extension readback inv closed hw telescope root below (scopeInput (kind, input) (by simp))
+      call.refines core extension readback inv closed ambient hw telescope root below (scopeInput (kind, input) (by simp))
     dsimp only at wx1 env1 locals1 nodes1 levels1 hw1
     have head := checked () rfl
     have closed1 := wx1.closed closed hw1 inv1.world

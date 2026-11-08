@@ -1418,7 +1418,7 @@ def builtins.Ctors.name
     | _ => fail panic
 
 /-- [leap_kernel::verified_arena::{leap_kernel::verified_arena::Arena<T>}::get]:
-    Source: 'src/verified_macros.rs', lines 38:8-38:59; this code is generated from a macro invocation at: 'src/verified_arena.rs', lines 64:0-158:1
+    Source: 'src/verified_macros.rs', lines 38:8-38:59; this code is generated from a macro invocation at: 'src/verified_arena.rs', lines 64:0-159:1
     Visibility: public -/
 def verified_arena.Arena.get
   {T : Type _} (self : verified_arena.Arena T) (i : Std.Usize) : Result T := do
@@ -1435,7 +1435,7 @@ def verified_arena.Arena.get
     alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice T) self.tail i3
 
 /-- [leap_kernel::verified_arena::{impl core::ops::index::Index<usize, T> for leap_kernel::verified_arena::Arena<T>}::index]:
-    Source: 'src/verified_macros.rs', lines 38:8-38:59; this code is generated from a macro invocation at: 'src/verified_arena.rs', lines 160:0-167:1
+    Source: 'src/verified_macros.rs', lines 38:8-38:59; this code is generated from a macro invocation at: 'src/verified_arena.rs', lines 184:0-191:1
     Visibility: public -/
 def verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
   {T : Type _} (self : verified_arena.Arena T) (i : Std.Usize) : Result T := do
@@ -1576,7 +1576,7 @@ def verified_interner.Interner.get
   | some _ => ok o
 
 /-- [leap_kernel::verified_arena::{leap_kernel::verified_arena::Arena<T>}::try_get]:
-    Source: 'src/verified_macros.rs', lines 38:8-38:59; this code is generated from a macro invocation at: 'src/verified_arena.rs', lines 64:0-158:1
+    Source: 'src/verified_macros.rs', lines 38:8-38:59; this code is generated from a macro invocation at: 'src/verified_arena.rs', lines 64:0-159:1
     Visibility: public -/
 def verified_arena.Arena.try_get
   {T : Type _} (self : verified_arena.Arena T) (i : Std.Usize) :
@@ -1606,7 +1606,7 @@ def verified_arena.Arena.try_get
     else ok none
 
 /-- [leap_kernel::verified_arena::{leap_kernel::verified_arena::Arena<T>}::push]:
-    Source: 'src/verified_macros.rs', lines 43:8-43:63; this code is generated from a macro invocation at: 'src/verified_arena.rs', lines 64:0-158:1
+    Source: 'src/verified_macros.rs', lines 43:8-43:63; this code is generated from a macro invocation at: 'src/verified_arena.rs', lines 64:0-159:1
     Visibility: public -/
 def verified_arena.Arena.push
   {T : Type _} (self : verified_arena.Arena T) (value : T) :
@@ -1616,7 +1616,7 @@ def verified_arena.Arena.push
   ok { self with tail := v }
 
 /-- [leap_kernel::verified_arena::{leap_kernel::verified_arena::Arena<T>}::len]:
-    Source: 'src/verified_macros.rs', lines 38:8-38:59; this code is generated from a macro invocation at: 'src/verified_arena.rs', lines 64:0-158:1
+    Source: 'src/verified_macros.rs', lines 38:8-38:59; this code is generated from a macro invocation at: 'src/verified_arena.rs', lines 64:0-159:1
     Visibility: public -/
 def verified_arena.Arena.len
   {T : Type _} (self : verified_arena.Arena T) : Result Std.Usize := do
@@ -26063,7 +26063,7 @@ def env.Environment.Insts.CoreDefaultDefault : core.default.Default
 }
 
 /-- [leap_kernel::verified_arena::{leap_kernel::verified_arena::Arena<T>}::fork]:
-    Source: 'src/verified_macros.rs', lines 38:8-38:59; this code is generated from a macro invocation at: 'src/verified_arena.rs', lines 64:0-158:1
+    Source: 'src/verified_macros.rs', lines 38:8-38:59; this code is generated from a macro invocation at: 'src/verified_arena.rs', lines 64:0-159:1
     Visibility: public -/
 def verified_arena.Arena.fork
   {T : Type _} (self : verified_arena.Arena T) :
@@ -26075,7 +26075,7 @@ def verified_arena.Arena.fork
   ok { base := a, tail := (alloc.vec.Vec.new T), «private» := true }
 
 /-- [leap_kernel::verified_arena::{leap_kernel::verified_arena::Arena<T>}::freeze]:
-    Source: 'src/verified_macros.rs', lines 43:8-43:63; this code is generated from a macro invocation at: 'src/verified_arena.rs', lines 64:0-158:1
+    Source: 'src/verified_macros.rs', lines 43:8-43:63; this code is generated from a macro invocation at: 'src/verified_arena.rs', lines 64:0-159:1
     Visibility: public -/
 def verified_arena.Arena.freeze
   {T : Type _} (self : verified_arena.Arena T) :
@@ -26094,9 +26094,17 @@ def verified_arena.Arena.freeze
       | none => let a := get_mut_back none
                 ok (false, { self with base := a })
       | some base =>
-        let (base1, v) ← alloc.vec.Vec.append alloc.alloc.Global base self.tail
-        let a := get_mut_back (some base1)
-        ok (true, { self with base := a, tail := v })
+        let b1 ← alloc.vec.Vec.is_empty alloc.alloc.Global base
+        if b1
+        then
+          let (base1, v) := core.mem.swap base self.tail
+          let a := get_mut_back (some base1)
+          ok (true, { self with base := a, tail := v })
+        else
+          let (base1, v) ←
+            alloc.vec.Vec.append alloc.alloc.Global base self.tail
+          let a := get_mut_back (some base1)
+          ok (true, { self with base := a, tail := v })
 
 /-- [leap_kernel::env::{leap_kernel::env::Environment}::snapshot_for_checking]:
     Source: 'src/env.rs', lines 83:4-93:5
@@ -34905,14 +34913,13 @@ def ingest.read_blocks_loop
   Result (core.result.Result Unit error_ast.Error)
   := do
   let i := alloc.vec.Vec.len block
-  let i1 ← ingest.BLOCK_BYTES
-  let i2 ← filled + i1
   let block1 ←
-    if i < i2
+    if i = filled
     then
       do
-      let i3 ← filled + i1
-      alloc.vec.Vec.resize core.clone.CloneU8 block i3 0#u8
+      let i1 ← ingest.BLOCK_BYTES
+      let i2 ← filled + i1
+      alloc.vec.Vec.resize core.clone.CloneU8 block i2 0#u8
     else ok block
   let (s, index_mut_back) ←
     alloc.vec.Vec.index_mut (core.slice.index.SliceIndexRangeFromUsizeSlice
@@ -34939,6 +34946,7 @@ def ingest.read_blocks_loop
       else
         do
         let filled1 ← filled + val
+        let i1 ← ingest.BLOCK_BYTES
         let s3 : _root_.Sum _ (core.result.Result Unit error_ast.Error) ←
           if filled1 >= i1
           then
@@ -34951,16 +34959,16 @@ def ingest.read_blocks_loop
             match o with
             | none => ok (Sum.inl (input1, block2, filled1))
             | some last =>
-              let i3 ← filled + last
-              let cut ← i3 + 1#usize
+              let i2 ← filled + last
+              let cut ← i2 + 1#usize
               let r2 ← std.sync.mpsc.Receiver.try_recv spent
               let next ←
                 core.result.Result.unwrap_or_default
                   (alloc.vec.Vec.Insts.CoreDefaultDefault Std.U8) r2
               let carry ← filled1 - cut
-              let i4 := alloc.vec.Vec.len next
+              let i3 := alloc.vec.Vec.len next
               let next1 ←
-                if i4 < carry
+                if i3 < carry
                 then alloc.vec.Vec.resize core.clone.CloneU8 next carry 0#u8
                 else ok next
               let (s5, index_mut_back1) ←
@@ -34995,8 +35003,8 @@ def ingest.read_blocks_loop
   match s2 with
   | Sum.inl r2 => ok r2
   | Sum.inr t =>
-    let (t1, ss, r2, v, i3) := t
-    ingest.read_blocks_loop allocioreadReadInst t1 ss r2 v i3
+    let (t1, ss, r2, v, i1) := t
+    ingest.read_blocks_loop allocioreadReadInst t1 ss r2 v i1
 partial_fixpoint
 
 /-- [leap_kernel::ingest::read_blocks]:
@@ -37897,7 +37905,7 @@ def verified_interner.Interner.remove
         ok (true, { self with base := a, tail := hm })
 
 /-- [leap_kernel::verified_arena::{leap_kernel::verified_arena::Arena<T>}::drain_from]:
-    Source: 'src/verified_macros.rs', lines 43:8-43:63; this code is generated from a macro invocation at: 'src/verified_arena.rs', lines 64:0-158:1
+    Source: 'src/verified_macros.rs', lines 43:8-43:63; this code is generated from a macro invocation at: 'src/verified_arena.rs', lines 64:0-159:1
     Visibility: public -/
 def verified_arena.Arena.drain_from
   {T : Type _} (self : verified_arena.Arena T) (n : Std.Usize) :
@@ -38014,7 +38022,7 @@ def verified_cache.Cache.release
     ok { data := hm }
 
 /-- [leap_kernel::verified_arena::{leap_kernel::verified_arena::Arena<T>}::truncate]:
-    Source: 'src/verified_macros.rs', lines 43:8-43:63; this code is generated from a macro invocation at: 'src/verified_arena.rs', lines 64:0-158:1
+    Source: 'src/verified_macros.rs', lines 43:8-43:63; this code is generated from a macro invocation at: 'src/verified_arena.rs', lines 64:0-159:1
     Visibility: public -/
 def verified_arena.Arena.truncate
   {T : Type _} (self : verified_arena.Arena T) (n : Std.Usize) :
@@ -39936,7 +39944,7 @@ def verified_arena.Arena.Insts.CoreDefaultDefault (T : Type _) :
 }
 
 /-- Trait implementation: [leap_kernel::verified_arena::{impl core::ops::index::Index<usize, T> for leap_kernel::verified_arena::Arena<T>}]
-    Source: 'src/verified_macros.rs', lines 55:57-55:58; this code is generated from a macro invocation at: 'src/verified_arena.rs', lines 160:0-167:1 -/
+    Source: 'src/verified_macros.rs', lines 55:57-55:58; this code is generated from a macro invocation at: 'src/verified_arena.rs', lines 184:0-191:1 -/
 @[reducible]
 def verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT (T : Type _) :
   core.ops.index.Index (verified_arena.Arena T) Std.Usize T := {

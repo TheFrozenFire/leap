@@ -1,4 +1,5 @@
 import Proof.Nbe.TypingCacheBT
+import Proof.Nbe.LevelPrimitives
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -446,12 +447,32 @@ theorem checked_type_closure_closure_2_call_once_body (W : World)
       exact ⟨u, hlu, fun Δ'' hc ho hps hscope =>
         ⟨B, hi3 Δ'' hc ho hps hscope, T, ht3 Δ'' hc ho hps hscope, hs3 Δ'' hc ho hps hscope⟩⟩
 
+/-- Level equality with zero changes only its cache and decides universal zero. -/
+theorem levelEqZero_of_worldBT (W : World) (names : verified_arena.Arena env.NameKey) :
+    LevelEqZeroBT W names := by
+  intro self l answer en G Δ u hc hi hu
+  obtain ⟨cu, hcu, rfl⟩ := hu
+  obtain ⟨he, hw, hz⟩ := Levels.engine_level_eq_zero_spec hi.store.universes hi.cache.levelEqs hcu hc
+  have hstate := level_eq_state hc
+  have hw' : Levels.LevelEqCacheWF names self.s.u.levels en.s.level_eqs := by
+    simpa only [he] using hw
+  refine ⟨?_, ?_, ?_⟩
+  · rw [hstate]
+    exact hi.levelStore self.s.u self.s.lists self.s.list_ids en.s.level_eqs (.refl _)
+      hi.store.universes (fun _ _ h => h) hi.cache.listIds hw' hi.store.bounds.lists
+  · rw [hstate]
+    exact StoreExtends.levelStore (Rd.ofEngine names self) self.s.u self.s.lists
+      self.s.list_ids en.s.level_eqs (.refl _) (fun _ _ h => h)
+  · rw [hz]
+    exact ⟨fun h => funext h, fun h φ => congrFun h φ⟩
+
 /-- The proposition-test closure derives either verdict for every accepted
 type shape, including equality and inequality with the zero universe. -/
 theorem is_prop_type_closure_call_once_body (W : World)
     (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions)
-    (ih : CoreSpec W names fs) (heq : LevelEqZeroBT W names) (hunder : UnderPropBT W names fs) :
+    (ih : CoreSpec W names fs) (hunder : UnderPropBT W names fs) :
     Contract.is_prop_type_closure_call_once W names (Proof.Core.body fs) := by
+  have heq := levelEqZero_of_worldBT W names
   intro self p out h G Δ P hinv hp hb hu
   dsimp only [Proof.Core.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolError.call_once,
     Proof.Core.body] at h

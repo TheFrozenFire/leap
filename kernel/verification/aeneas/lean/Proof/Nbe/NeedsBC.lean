@@ -51,12 +51,11 @@ def LevelListSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop 
       List.Forall₂ (Rd.ofEngine names self).LvlReads levels.val us →
       EnginePost W names G Δ self (.Ok l, self') (fun _ _ R result => R.LvlsReads result us)
 
-/-- Equality with the store's zero level certifies semantic zero and preserves
- the engine invariant. -/
+/-- Equality with the store's zero level decides semantic zero and preserves the engine invariant. -/
 def LevelEqZeroSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
   ∀ self l equal self', nbe.Engine.level_eq self l 0#u32 = ok (equal, self') →
     ∀ G Δ u, Inv W G Δ names self → (Rd.ofEngine names self).LvlReads l u →
-      EnginePost W names G Δ self (.Ok equal, self') (fun _ _ _ b => b = true → u = Lvl.zero)
+      EnginePost W names G Δ self (.Ok equal, self') (fun _ _ _ b => b = true ↔ u = Lvl.zero)
 
 /-- The binder primitive lifts a verified telescope continuation using a
  rigid variable fresh for its captured type and domain. -/

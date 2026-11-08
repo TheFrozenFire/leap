@@ -154,6 +154,7 @@ impl Meta {
             }
             // An annotated term goes through the application path, which looks through it.
             E::App(..) | E::MData(..) => self.whnf_core_app(e),
+            E::Proj(..) if self.cfg.proj_none => e,
             E::Proj(_, i, c) => {
                 let c2 = self.whnf(c);
                 match self.project_core(c2, i) {

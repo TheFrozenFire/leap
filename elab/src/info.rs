@@ -309,7 +309,7 @@ impl SimpSets {
         for a in arrays {
             out.extend_from_slice(a);
         }
-        std::fs::write(path, out)
+        crate::env::replace(path, &out)
     }
     /// The sets `save` wrote to `path`, for the snapshot with `stamp`, mapped.
     fn map(path: &std::path::Path, stamp: u64) -> SimpSets {
@@ -463,11 +463,11 @@ impl Info {
     /// holds its names and the fingerprint of the types it is written as.
     pub fn save(&self, dir: &std::path::Path, stamp: u64) -> std::io::Result<()> {
         SimpSets::save(&self.simp_data, &dir.join("simp.bin"), stamp)?;
-        let mut w = std::io::BufWriter::new(std::fs::File::create(dir.join("elab.bin"))?);
-        std::io::Write::write_all(&mut w, &stamp.to_le_bytes())?;
-        std::io::Write::write_all(&mut w, &SCHEMA.to_le_bytes())?;
-        bincode::serialize_into(&mut w, self).map_err(std::io::Error::other)?;
-        std::io::Write::flush(&mut w)
+        let mut out = Vec::new();
+        out.extend_from_slice(&stamp.to_le_bytes());
+        out.extend_from_slice(&SCHEMA.to_le_bytes());
+        bincode::serialize_into(&mut out, self).map_err(std::io::Error::other)?;
+        crate::env::replace(&dir.join("elab.bin"), &out)
     }
     /// The data `save` wrote to `dir`, for the snapshot with `stamp`.
     pub fn read(dir: &std::path::Path, stamp: u64) -> Info {

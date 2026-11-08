@@ -414,6 +414,58 @@ mod tests {
             pinned_arithmetic_package_authorizes_its_operations(source);
         }
     }
+    #[test]
+    fn shift_left_authorizes_without_certificate_support() {
+        for source in REFERENCES {
+            let mut reference = Reference::load(source);
+            let mut actual = reference.input.env.snapshot_for_checking();
+            actual.decls = std::sync::Arc::new(
+                reference
+                    .declarations
+                    .iter()
+                    .map(|(&name, decl)| (name, std::sync::Arc::new(decl.clone())))
+                    .collect(),
+            );
+            let shift_left = actual.name_map["Nat.shiftLeft"];
+            let mut todo = vec![shift_left];
+            let mut members = FxHashSet::default();
+            while let Some(n) = todo.pop() {
+                if !members.insert(n) {
+                    continue;
+                }
+                let decl = &reference.declarations[&n];
+                let mut matcher = Match {
+                    actual: &reference.input.t,
+                    env: &actual,
+                    reference: &reference,
+                    dependencies: Vec::new(),
+                    expressions: FxHashSet::default(),
+                    levels: FxHashSet::default(),
+                    params: &decl.params,
+                    reference_params: &decl.params,
+                };
+                assert!(matcher.expr(decl.ty, decl.ty));
+                assert!(matcher.kind(&decl.kind, &decl.kind));
+                todo.extend(matcher.dependencies);
+                todo.extend(&reference.group[&n]);
+            }
+            std::sync::Arc::make_mut(&mut actual.decls).retain(|n, _| members.contains(n));
+            for name in [
+                "Nat.ble",
+                "Nat.sub",
+                "Bool",
+                "Bool.true",
+                "Bool.false",
+                "Bool.rec",
+                "Eq",
+                "Eq.refl",
+                "Eq.rec",
+            ] {
+                assert!(!actual.decls.contains_key(&actual.name_map[name]), "{name}");
+            }
+            assert!(authorized(&reference.input.t, &actual, shift_left));
+        }
+    }
     fn pinned_arithmetic_package_authorizes_its_operations(source: &str) {
         let mut input = Input::new(NonZeroUsize::MIN);
         input.read(source.as_bytes(), None).unwrap();
