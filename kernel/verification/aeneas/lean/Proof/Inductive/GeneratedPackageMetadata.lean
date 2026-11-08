@@ -41,13 +41,14 @@ theorem generated_package_metadata {before inds ctors arguments first names recu
         exact List.mem_map.mpr ⟨rule, ruleMember, rfl⟩
       obtain ⟨⟨ctor, opened⟩, member, equal⟩ := List.mem_map.mp selected
       have zipped := (List.mem_filter.mp member).1
+      have owner : ctor.induct = parent.d.name := by simpa using (List.mem_filter.mp member).2
       have ctorMember := (List.of_mem_zip zipped).1
       have ctorName : ctor.d.name = rule.ctor := congrArg Prod.fst equal
       have count : ctor.fields = rule.nfields := UScalar.eq_of_val_eq
         ((fields (ctor, opened) zipped).symm.trans (congrArg Prod.snd equal))
-      refine ⟨constructorDeclaration first.params ctor, ctor.induct, first.params,
+      refine ⟨constructorDeclaration first.params ctor, first.params,
         .inr ⟨List.mem_append_left _ (List.mem_append_right _
           (List.mem_map.mpr ⟨ctor, ctorMember, rfl⟩)), ctorName⟩, ?_⟩
-      simp only [constructorDeclaration, count]
+      simp only [constructorDeclaration, count, owner]
 
 end Kernel.Proof.Inductive

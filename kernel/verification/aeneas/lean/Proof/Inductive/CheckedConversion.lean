@@ -24,16 +24,17 @@ theorem checker_checked_conversion {W names}
     (inference : check.Checker.infer before actual true = ok (.Ok type, middle))
     (comparison : check.Checker.defeq middle actual expected = ok (.Ok true, after))
     (inv : Inv W G Δ names before.en) (closed : W.Closed)
-    (hw : Terms.TermsWF before.en.t before.en.env (localTypes context))
+    (ambient : AmbientLocals context)
+    (hw : Terms.TermsWF before.en.t before.en.env ambient.assignment)
     (telescope : LocalContextReads before.en.t before.en.env before.en.locals.val context)
     (root : EnvRep (Rd.ofEngine names before.en) nbe.ROOT σ) (below : σ.Below Δ.depth)
     (scopeActual : Needs.TermScoping W Δ actual) (scopeExpected : Needs.TermScoping W Δ expected) :
-    CheckerPost W names G Δ before.en (.Ok (), after.en) (localTypes context)
+    CheckerPost W names G Δ before.en (.Ok (), after.en) ambient.assignment
       (fun world d _ _ _ => CheckedConversion world d σ after.en.t after.en.env
         (localTypes context) actual expected) := by
   obtain ⟨W1, wx1, env1, locals1, nodes1, levels1, hw1,
     G1, Δ1, hg1, hf1, inv1, hx1, inferred⟩ :=
-    checker_infer_spec core extension readback inference inv closed hw telescope root below scopeActual
+    checker_infer_spec core extension readback inference inv closed ambient hw telescope root below scopeActual
   dsimp only at wx1 env1 locals1 nodes1 levels1 hw1
   obtain ⟨code, expr, typing, exprRead, reification⟩ := inferred type rfl
   have closed1 := wx1.closed closed hw1 inv1.world

@@ -155,7 +155,7 @@ theorem eval_compound_semantics (W : World) (names : verified_arena.Arena env.Na
     obtain ⟨hinv1, hg, hs, hsv⟩ := hinv.push hp (G.termOrigin W Δ env e) hparts (by
       intro n l c sp hc; cases hc)
       ⟨hterms.sub hn (by simp [nodeChildren]), hterms.sub hn (by simp [nodeChildren])⟩
-      (by intro e he; cases he)
+      (by intro e he; cases he) (by intro lid sp he; cases he)
     refine ⟨_, Δ, hg, .refl _, hinv1, hs, fun w hw => ?_⟩
     cases hw
     exact ⟨.lam d σ b, .lam hsv (henv.mono hs), fun _ hk => hk,
@@ -178,7 +178,7 @@ theorem eval_compound_semantics (W : World) (names : verified_arena.Arena env.Na
     obtain ⟨hinv1, hg, hs, hsv⟩ := hinv.push hp (G.termOrigin W Δ env e) hparts (by
       intro n l c sp hc; cases hc)
       ⟨hterms.sub hn (by simp [nodeChildren]), hterms.sub hn (by simp [nodeChildren])⟩
-      (by intro e he; cases he)
+      (by intro e he; cases he) (by intro lid sp he; cases he)
     refine ⟨_, Δ, hg, .refl _, hinv1, hs, fun w hw => ?_⟩
     cases hw
     exact ⟨.pi d σ b, .pi hsv (henv.mono hs), fun _ hk => hk,

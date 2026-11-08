@@ -580,8 +580,8 @@ structure InstallerInvariant (t : term.Terms) (e : env.Environment) (image : Con
       p.kind = .Inductive np ni ctors recursive all
   rules : ∀ id d np ni nm minors rules k parent,
     lookupDecl e id = ok (some d) → d.kind = .Recursor np ni nm minors rules k parent →
-    ∀ rule ∈ rules.val, ∃ ctor ctorParent ctorParams,
-      lookupDecl e rule.ctor = ok (some ctor) ∧ ctor.kind = .Constructor ctorParent ctorParams rule.nfields
+    ∀ rule ∈ rules.val, ∃ ctor ctorParams,
+      lookupDecl e rule.ctor = ok (some ctor) ∧ ctor.kind = .Constructor parent ctorParams rule.nfields
   projections : ∀ table ∈ image.tables, ∃ id d np ni ctors recursive all ctor cd nf,
     CNameReads e id table.structName ∧ lookupDecl e id = ok (some d) ∧
     d.kind = .Inductive np ni ctors recursive all ∧ ctors.val = [ctor] ∧
