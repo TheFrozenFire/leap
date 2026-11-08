@@ -1,4 +1,5 @@
 import Proof.Nbe.InferAppsBT
+import Proof.Nbe.UnderInferLam
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -368,7 +369,7 @@ theorem pushLamInfer_specBT {W names} (hpush : PushLamTypeBT W names)
 
 /-- Lambda inference checks the domain and fresh body at full grade, and stores its captured type. -/
 theorem inferLam_specBT {W names fs} (ih : CoreSpec W names fs)
-    (hpush : PushLamTypeBT W names) (hunder : UnderInferLamBT W names fs)
+    (hpush : PushLamTypeBT W names)
     {self check env e dom body out G Δ σ}
     (h : inferLamBT fs self check env e dom body = ok out) (hi : Inv W G Δ names self)
     (hn : W.node e = some (.Lam dom body)) (he : EnvRep (Rd.ofEngine names self) env σ)
@@ -419,7 +420,7 @@ theorem inferLam_specBT {W names fs} (ih : CoreSpec W names fs)
         exact ⟨G3, Δ3, hg02.trans hg3 hs02, hf02.trans hf3, hi3, hs02.trans hs3, hq3⟩
       | true =>
         obtain ⟨⟨r3, en3⟩, hc3, h⟩ := bind_eq_ok h
-        obtain ⟨G3, Δ3, hg3, hf3, hi3, hs3, hq3⟩ := hunder ih.infer_compound_closure_call_once en2 domv env body _ hc3 G2 Δ2 D σ hi2 hD (he.mono hs02)
+        obtain ⟨G3, Δ3, hg3, hf3, hi3, hs3, hq3⟩ := under_infer_lam_spec W names fs ih.infer_compound_closure_call_once en2 domv env body _ hc3 G2 Δ2 D σ hi2 hD (he.mono hs02)
           (hscD _ (hf02.depth ▸ hb)) (hf02.depth ▸ hb) (hoD _ (LocalOrigin.allows_frameBT huO hf02))
           (hoe2 _ (LocalOrigin.allows_frameBT huO hf02)) (by rw [hf02.termLocals]; term_scopeBT)
         have hg03 := hg02.trans hg3 hs02

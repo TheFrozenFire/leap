@@ -895,6 +895,7 @@ import Proof.Nbe.UnderCheckedLam
 import Proof.Nbe.UnderCheckedLamType
 import Proof.Nbe.UnderCheckedPi
 import Proof.Nbe.UnderEta
+import Proof.Nbe.UnderInferLam
 import Proof.Nbe.UnderLambda
 import Proof.Nbe.UnderPi
 import Proof.Nbe.UnderProp
