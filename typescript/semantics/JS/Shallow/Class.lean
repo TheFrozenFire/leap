@@ -65,8 +65,9 @@ theorem RepL.getPropP_method {L : ν → Loc} {s : σ} {st : State} {Es : List E
     (h : RepL Δ L Es scs s st) {x : ν} (hx : LiveR Δ scs x) {fs : List (PropertyKey × SVal)}
     (hfs : Vars.val s x = .inst fs) {P : Loc} (hp : (x, P) ∈ Δ.protos) {name : String} {f : Loc}
     {fn : Function} {cenv : EnvLoc} (hm : MethodAt Δ.realm P name f fn cenv)
-    (hkey : ∀ q ∈ fs, q.1 ≠ .string (ofString name)) :
+    (hkey : .string (ofString name) ∉ fs.map Prod.fst) :
     getPropP st (L x) (.string (ofString name)) = some (.object f) := by
+  have hkey : ∀ q ∈ fs, q.1 ≠ .string (ofString name) := fun q hq e => hkey (e ▸ List.mem_map_of_mem hq)
   obtain ⟨hd, -, hproto, -⟩ := h.instAt hx hfs hp
   obtain ⟨P', ls, hlen, ho, -⟩ := hd
   obtain ⟨po, hpo, hpu, hpm, -⟩ := hm

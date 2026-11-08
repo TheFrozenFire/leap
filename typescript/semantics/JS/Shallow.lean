@@ -16,6 +16,7 @@ import JS.Shallow.Destructure
 import JS.Shallow.ForOf
 import JS.Shallow.Hoare
 import JS.Shallow.Class
+import JS.Shallow.ReadOnly
 
 /-!
 # Shallow models over explicit state
