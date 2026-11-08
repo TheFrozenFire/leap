@@ -798,6 +798,7 @@ import Proof.Nbe.ProjectionTypeBT
 import Proof.Nbe.ProofIrrelevance
 import Proof.Nbe.Provenance
 import Proof.Nbe.ProvenanceCases
+import Proof.Nbe.ProvenanceClosure
 import Proof.Nbe.ProvenanceCodomain
 import Proof.Nbe.ProvenanceEta
 import Proof.Nbe.ProvenanceGap
