@@ -9,6 +9,15 @@ use crate::meta::{R, err};
 use crate::name::Name;
 use crate::syntax::Syntax;
 
+pub mod dev;
+mod fixed_params;
+mod matcher_app;
+mod pprod;
+mod structural;
+mod util;
+
+pub use matcher_app::MatcherApp;
+
 /// The modifiers of a definition that decide how it is added (Lean's `Modifiers`).
 #[derive(Clone, Debug, Default)]
 pub struct Modifiers {
@@ -70,8 +79,10 @@ pub struct PreDef {
 
 impl<C: Core> Elab<C> {
     /// Lean's `addPreDefinitions`: add the definitions of a command, clique by clique in dependency order. Every
-    /// constant made goes through `add_aux_decl` except `target`, which is returned.
-    pub fn add_pre_definitions(&mut self, preds: Vec<PreDef>, target: Name) -> R<Elaborated> {
+    /// constant made goes through `add_aux_decl` except the declaration being elaborated (`decl_name`), which is
+    /// returned.
+    pub fn add_pre_definitions(&mut self, preds: Vec<PreDef>) -> R<Elaborated> {
+        let target = self.decl_name;
         let mut preds = preds;
         for p in preds.iter_mut() {
             p.ty = self.m.instantiate_mvars(p.ty);
@@ -89,15 +100,23 @@ impl<C: Core> Elab<C> {
                 if !p.termination.is_none() {
                     return err(format!("unused termination hints, function {} is not recursive", self.m.st_ref().names.display(p.name)));
                 }
-                if let Some(e) = self.add_non_rec(p, target)? {
+                if let Some(e) = self.add_non_rec(p, target, &[])? {
                     out = Some(e);
                 }
             } else if clique.iter().any(|p| p.modifiers.unsafe_) {
                 return err("unsafe recursive definitions are not supported");
             } else if clique.iter().any(|p| p.modifiers.partial) {
                 return err("partial definitions are not supported");
+            } else if clique.iter().all(|p| p.termination.is_none()) {
+                // Lean tries structural recursion, then well-founded recursion.
+                let (non_rec, heights) = self.structural_non_rec(&clique)?;
+                for p in non_rec {
+                    if let Some(e) = self.add_non_rec(p, target, &heights)? {
+                        out = Some(e);
+                    }
+                }
             } else {
-                return err("recursive definitions are not supported");
+                return err("termination hints are not supported");
             }
         }
         match out {
@@ -107,8 +126,8 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `addNonRec` (no code generation): the target is returned, any other definition becomes an auxiliary
-    /// declaration.
-    fn add_non_rec(&mut self, p: PreDef, target: Name) -> R<Option<Elaborated>> {
+    /// declaration. `heights` overrides the definitional height of constants (`setDefHeightOverride`).
+    fn add_non_rec(&mut self, p: PreDef, target: Name, heights: &[(Name, u32)]) -> R<Option<Elaborated>> {
         let thm = match p.kind {
             DeclKind::Theorem => true,
             DeclKind::Instance => self.m.is_prop(p.ty),
@@ -122,7 +141,7 @@ impl<C: Core> Elab<C> {
         } else if p.kind == DeclKind::Abbrev {
             Some(Hints::Abbrev)
         } else {
-            Some(self.regular_hints(p.value))
+            Some(Hints::Regular(self.max_height_with(p.value, heights) + 1))
         };
         self.add_aux_decl(AuxDecl { name: p.name, lparams: p.lparams, ty: p.ty, value: p.value, hints }, None, None);
         Ok(None)

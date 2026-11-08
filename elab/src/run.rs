@@ -68,7 +68,7 @@ pub fn run<C: Core + AsMut<crate::meta::Meta>>(e: &mut Elab<C>, corpus: &str, ou
         let r = (|| {
             let vars = e.process_preamble(&preamble)?;
             e.m.set_scope(&e.scope.active.clone(), &e.scope.local_instances.clone(), &e.scope.erased_instances.clone());
-            e.elab_declaration(&decl, &vars)
+            if v["predefDev"].as_bool() == Some(true) { e.predef_dev(&hidden) } else { e.elab_declaration(&decl, &vars) }
         })();
         let i1 = crate::instr::count();
         let instr = i1 - i0;
@@ -171,7 +171,7 @@ pub fn run<C: Core + AsMut<crate::meta::Meta>>(e: &mut Elab<C>, corpus: &str, ou
 }
 
 /// A name as the JSON array of its components, as the corpus writes names.
-fn name_json(names: &crate::name::Names, n: Name) -> Value {
+pub fn name_json(names: &crate::name::Names, n: Name) -> Value {
     let mut parts = Vec::new();
     let mut cur = n;
     while cur != Name::ANON {
