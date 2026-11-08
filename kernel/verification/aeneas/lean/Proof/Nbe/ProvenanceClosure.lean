@@ -49,32 +49,38 @@ def ClosureCert (W : World) (Δ : Ctx) (arg : Nat → CVal → Option CVal) (F :
     CellsLinked W Δ arg (ClosureMentions W d b) σs σ C ∧ sd + sb + C ≤ B
 
 /-- Equal cells are linked without evidence. -/
-theorem CellsLinked.of_eq {W : World} {Δ arg m} (σ : CEnv) : CellsLinked W Δ arg m σ σ 0 :=
-  ⟨rfl, fun _ _ => Iff.rfl, fun i c c' _ h h' => by rw [h] at h'; cases h'; exact ⟨0, le_refl _, .refl⟩⟩
+theorem CellsLinked.of_eq {W : World} {Δ arg m} (σ : CEnv)
+    (hf : ∀ i c, σ.cell i = some c → DesigFresh arg c) : CellsLinked W Δ arg m σ σ 0 :=
+  ⟨rfl, fun _ _ => Iff.rfl, fun i c c' _ h h' => by
+    rw [h] at h'; cases h'; exact ⟨0, le_refl _, .refl (hf i c h)⟩⟩
 
 /-- **A checked λ is a source of its own certificate.** -/
 theorem closureCert_of_vLamFull {W : World} {Δ arg d σ b T s}
+    (hf : ∀ i c, σ.cell i = some c → DesigFresh arg c)
     (h : DerivesS W Δ (.vtype .full (.lam d σ b) T) s) : ClosureCert W Δ arg (.lam d σ b) s := by
   cases h with
   | vLamFull _ _ hd hfr hDf hb =>
     cases hd with
     | domLam he =>
-      exact ⟨d, σ, b, σ, _, _, _, _, _, 0, rfl, he, hfr, hDf, hb, CellsLinked.of_eq σ, by omega⟩
+      exact ⟨d, σ, b, σ, _, _, _, _, _, 0, rfl, he, hfr, hDf, hb, CellsLinked.of_eq σ hf, by omega⟩
 
 /-- Captures agreeing on what a λ occurrence mentions are linked without
 evidence on what its closure mentions. -/
 theorem CellsLinked.of_agree {W : World} {Δ arg e d b} {σ σ' : CEnv} (hn : W.node e = some (.Lam d b))
+    (hf : ∀ i c, σ.cell i = some c → DesigFresh arg c)
     (h : Agree W e σ σ') : CellsLinked W Δ arg (ClosureMentions W d b) σ σ' 0 := by
   have hm : ∀ i, ClosureMentions W d b i → Mentions W e i := fun i hm =>
     hm.elim (fun h => .lamD hn h) (fun h => .lamB hn h)
   refine ⟨h.1, fun i hi => by rw [h.2 i (hm i hi)], fun i c c' hi hc hc' => ?_⟩
+  have hfc := hf i c hc
   rw [h.2 i (hm i hi), hc'] at hc
   cases hc
-  exact ⟨0, le_refl _, .refl⟩
+  exact ⟨0, le_refl _, .refl hfc⟩
 
 /-- **A λ checked by `lamFull` is a source of its closure's certificate**: the
 closure its evaluation builds carries the check of its body. -/
 theorem closureCert_of_lamFull {W : World} {Δ arg σ e T F s se}
+    (hf : ∀ i c, σ.cell i = some c → DesigFresh arg c)
     (h : DerivesS W Δ (.infer .full σ e T) s) (he : DerivesS W Δ (.eval σ e F) se) {d b}
     (hn : W.node e = some (.Lam d b)) : ClosureCert W Δ arg F s := by
   cases h with
@@ -83,7 +89,7 @@ theorem closureCert_of_lamFull {W : World} {Δ arg σ e T F s se}
     cases he with
     | lam hn'' hag =>
       rw [hn] at hn''; cases hn''
-      exact ⟨d, _, b, σ, _, _, _, _, _, 0, rfl, hd, hfr, hDf, hb, CellsLinked.of_agree hn hag, by omega⟩
+      exact ⟨d, _, b, σ, _, _, _, _, _, 0, rfl, hd, hfr, hDf, hb, CellsLinked.of_agree hn hf hag, by omega⟩
     | _ => simp_all
   | _ => simp_all
 

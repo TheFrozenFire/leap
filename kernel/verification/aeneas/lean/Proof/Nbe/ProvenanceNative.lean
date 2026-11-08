@@ -32,15 +32,12 @@ result, or `Nat.succ` applied to one field representing the predecessor
 (`NatObservation`) recovers these observations. Neither lemma names a run:
 either run may be the native one.
 
-Iota consumes the numeral observation explicitly (`iota_native_numeral`): run
-A's major reduced to a literal, which iota converts to `Nat.zero` or
-`Nat.succ` of a literal; run B's major exposed `Nat.zero`, or `Nat.succ x` with
-`x` representing the predecessor (`NumeralObs`, the output of
-`ctor_native_nat`). Both select one rule, their right-hand sides are linked,
-and their argument lists correspond position by position: by provenance
-links, or, at the predecessor, by the observation (`ArgsObs`). `x` is not
-normalized. For zero the arguments are all linked and the results are linked
-(`iota_native_zero`). -/
+Iota consumes the numeral observation through the restricted links: run A's
+literal major is linked to run B's major (`redLit`), and its predecessor to the
+field of B's exposed successor (`natSucc`), so both steps apply one rule to
+linked arguments and the results are linked (`iota_native_succ`); for zero
+there is no field (`iota_native_zero`). The links' interpretation is where
+the numeral observation is used. -/
 
 universe v
 
@@ -205,83 +202,57 @@ theorem ctor_native_nat {W : World} {R : Reading V} {Δ θ} {N : Nat}
   obtain ⟨hr', hv⟩ := native_delta_numeral hrun hauth hobs ha hop hd hl hres hgood hden hpt hx hy hB hsB
   exact hobs.ctor Δ θ v k' us' es' Z hnat hr' hv
 
-/-- The numeral observation of an exposed constructor: `Nat.zero` with no
-fields for zero, `Nat.succ` of a field representing the predecessor
-otherwise. -/
-def NumeralObs (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (k' : Std.U32)
-    (es' : List CElim) (v : Nat) : Prop :=
-  (v = 0 ∧ W.Known W.known.nat_zero k' ∧ es' = []) ∨
-    (∃ j x, v = j + 1 ∧ W.Known W.known.nat_succ k' ∧ es' = [.app x] ∧ NatRep W R Δ θ x j)
-
-/-- Argument lists of one length, corresponding position by position within
-`B`: by a provenance link, or a numeral of run A that run B's argument
-represents. -/
-def ArgsObs (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (arg : Nat → CVal → Option CVal)
-    (xs xs' : List CVal) (B : Nat) : Prop :=
-  xs.length = xs'.length ∧ ∀ (j : Nat) a a', xs[j]? = some a → xs'[j]? = some a' →
-    (∃ k, k ≤ B ∧ Prov W Δ arg a a' k) ∨ ∃ v, a = .nat v ∧ NatRep W R Δ θ a' v
-
-theorem ArgsLinked.obs {W : World} {R : Reading V} {Δ θ arg xs xs' B}
-    (h : ArgsLinked W Δ arg xs xs' B) : ArgsObs W R Δ θ arg xs xs' B :=
-  ⟨h.1, fun j a a' ha ha' => Or.inl (h.2 j a a' ha ha')⟩
-
-theorem ArgsObs.append {W : World} {R : Reading V} {Δ θ arg xs xs' ys ys' B}
-    (h : ArgsObs W R Δ θ arg xs xs' B) (h' : ArgsObs W R Δ θ arg ys ys' B) :
-    ArgsObs W R Δ θ arg (xs ++ ys) (xs' ++ ys') B :=
-  ⟨by simp [h.1, h'.1], fun j a a' ha ha' => by
-    rw [List.getElem?_append] at ha ha'
-    rw [← h.1] at ha'
-    split at ha
-    · rw [if_pos ‹_›] at ha'; exact h.2 j a a' ha ha'
-    · rw [if_neg ‹_›] at ha'; exact h'.2 _ a a' ha ha'⟩
-
-/-- **Iota on a native literal major against an exposed numeral constructor.**
-Run A's iota converts its literal major `v` to a constructor (`iotaLit`);
-run B's exposed major constructor carries the numeral observation of `v`.
-Both select one rule, their right-hand sides (one rule's, under one root
-environment) are linked, and the argument lists the right-hand sides are
-applied to correspond: linked parameters, motives, minors and extra
-arguments, and at the field the observation. -/
-theorem iota_native_numeral {W : World} {R : Reading V} {Δ θ arg} {xs xs' : List CVal}
-    {m pre post : Nat} {ps : List ConLeche.Name} {us : List Lvl} {rules : List env.Rule}
-    {v c cus ces c' ces' cargs cargs' rule rule' rhs rhs' s4 s6 s6'}
-    (hl : ArgsLinked W Δ arg xs xs' m)
-    (h4 : DerivesS W Δ (.iotaLit (.nat v) (.neutral (.const c cus .Constructor) ces)) s4)
-    (hobs : NumeralObs W R Δ θ c' ces' v)
-    (hc : appArgs ces = some cargs) (hc' : appArgs ces' = some cargs')
-    (hr : rules.find? (·.ctor = c) = some rule) (hr' : rules.find? (·.ctor = c') = some rule')
+/-- **Iota on a native literal major against an exposed successor: the results
+are linked.** Run A reduces its major to the literal `j + 1`, which iota
+converts to `Nat.succ (nat j)`; run B reduces its linked major to
+`Nat.succ x`. The literal is linked to B's major (`redLit`), and its
+predecessor to `x` (`natSucc`), the restricted numeral observation; `x` is not
+normalized. Both steps select the successor's rule and apply the right-hand
+sides, evaluated under one root environment, to linked arguments. The results
+are linked within the larger of the rule evaluations and the argument and
+major bounds, plus both applications, less two; or run A's result is a
+literal. -/
+theorem iota_native_succ {W : World} {Δ arg M} (hlam : LamSim W Δ arg M) {xs xs' : List CVal}
+    {m idx pre post : Nat} {ps : List ConLeche.Name} {us : List Lvl} {rules : List env.Rule}
+    {m0 m0' j c cus ces sc us' x cargs rule rule' rhs rhs' r r' s3 s3' s4 s6 s6' s7 s7'}
+    (hl : ArgsLinked W Δ arg xs xs' m) (hm0 : xs[idx]? = some m0) (hm0' : xs'[idx]? = some m0')
+    (h3 : DerivesS W Δ (.whnf m0 (.nat (j + 1))) s3)
+    (h4 : DerivesS W Δ (.iotaLit (.nat (j + 1)) (.neutral (.const c cus .Constructor) ces)) s4)
+    (hs : W.Known W.known.nat_succ sc)
+    (h3' : DerivesS W Δ (.whnf m0' (.neutral (.const sc us' .Constructor) [.app x])) s3')
+    (hc : appArgs ces = some cargs)
+    (hr : rules.find? (·.ctor = c) = some rule) (hr' : rules.find? (·.ctor = sc) = some rule')
     (h6 : DerivesS W Δ (.eval (CEnv.root ps us) rule.rhs rhs) s6)
-    (h6' : DerivesS W Δ (.eval (CEnv.root ps us) rule'.rhs rhs') s6') :
-    rule' = rule ∧ Prov W Δ arg rhs rhs' (s6 + s6') ∧
-      ArgsObs W R Δ θ arg (xs.take pre ++ cargs.drop (cargs.length - rule.nfields.val) ++ xs.drop post)
-        (xs'.take pre ++ cargs'.drop (cargs'.length - rule'.nfields.val) ++ xs'.drop post) m := by
-  -- The two constructors and their arguments.
-  obtain ⟨rfl, hfield⟩ : c' = c ∧ ArgsObs W R Δ θ arg cargs cargs' m := by
-    cases h4 with
-    | litNat hn =>
-      rcases hobs with ⟨rfl, hz', rfl⟩ | ⟨j, x, rfl, hs', rfl, hx⟩
-      · obtain ⟨z, hz, cl, -, he⟩ := hn
-        cases he
-        cases hz.unique hz'
-        simp [appArgs] at hc hc'
-        subst hc hc'
-        exact ⟨rfl, ⟨rfl, fun j a a' ha => by simp at ha⟩⟩
-      · obtain ⟨sc, cl, hs, -, he⟩ := hn
-        cases he
-        cases hs.unique hs'
-        simp [appArgs] at hc hc'
-        subst hc hc'
-        refine ⟨rfl, rfl, fun i a a' ha ha' => ?_⟩
+    (h6' : DerivesS W Δ (.eval (CEnv.root ps us) rule'.rhs rhs') s6')
+    (h7 : DerivesS W Δ (.applyElims rhs (appElims (xs.take pre ++
+      cargs.drop (cargs.length - rule.nfields.val) ++ xs.drop post)) r) s7)
+    (h7' : DerivesS W Δ (.applyElims rhs' (appElims (xs'.take pre ++
+      [x].drop ([x].length - rule'.nfields.val) ++ xs'.drop post)) r') s7')
+    (hM : m + s3 + s3' + s6 + s6' + s7 + s7' < M) :
+    (∃ n', n' + 2 ≤ max (s6 + s6') (m + s3 + s3') + s7 + s7' ∧ Prov W Δ arg r r' n') ∨
+      ∃ k, r = .nat k := by
+  obtain ⟨k₀, hk₀, hlink⟩ := hl.2 idx m0 m0' hm0 hm0'
+  have hpred : Prov W Δ arg (.nat j) x (k₀ + s3 + s3') := .natSucc (.redLit hlink h3) hs h3'
+  cases h4 with
+  | litNat hn =>
+    obtain ⟨sc₀, cl, hs₀, -, he⟩ := hn
+    cases he
+    cases hs₀.unique hs
+    simp [appArgs] at hc
+    subst hc
+    rw [hr] at hr'; cases hr'
+    have hfield : ArgsLinked W Δ arg [CVal.nat j] [x] (k₀ + s3 + s3') :=
+      ⟨rfl, fun i a a' ha ha' => by
         cases i with
-        | zero => simp at ha ha'; subst ha ha'; exact Or.inr ⟨j, rfl, hx⟩
-        | succ i => simp at ha
-  rw [hr] at hr'; cases hr'
-  have hlen : cargs'.length = cargs.length := hfield.1.symm
-  refine ⟨rfl, root_link h6 h6', ?_⟩
-  rw [hlen]
-  refine ((hl.take pre).obs.append ⟨by simp [hfield.1], fun j a a' ha ha' => ?_⟩).append (hl.drop post).obs
-  rw [List.getElem?_drop] at ha ha'
-  exact hfield.2 _ a a' ha ha'
+        | zero => simp at ha ha'; subst ha ha'; exact ⟨_, le_refl _, hpred⟩
+        | succ i => simp at ha⟩
+    have hall := (((hl.take pre).mono (Nat.le_max_left m (k₀ + s3 + s3'))).append
+      ((hfield.drop ([CVal.nat j].length - rule.nfields.val)).mono (Nat.le_max_right _ _))).append
+      ((hl.drop post).mono (Nat.le_max_left _ _))
+    rcases elims_sim_apps hlam hall (root_link (arg := arg) h6 h6') h7 h7' (by omega) with
+      ⟨n', hle, hp⟩ | hnat
+    · exact Or.inl ⟨n', by omega, hp⟩
+    · exact Or.inr hnat
 
 /-- **For zero, the iota results are linked.** -/
 theorem iota_native_zero {W : World} {Δ arg M} (hlam : LamSim W Δ arg M) {xs xs' : List CVal}

@@ -53,7 +53,7 @@ theorem const_type_body (W : World) (names : verified_arena.Arena env.NameKey)
           have heq' : d.params.val.length = levels.val.length := by simpa using heq
           omega
         obtain ⟨⟨r1, en1⟩, hc1, h⟩ := bind_eq_ok h
-        obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := hroot self n l _ hc1 G Δ us di hinv hl hdi
+        obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := hroot self n l _ hc1 G Δ us di hinv hl hdi harity
         cases r1 with
         | Err err =>
           cases Result.ok_injective h

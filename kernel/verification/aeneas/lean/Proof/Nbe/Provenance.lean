@@ -12,6 +12,8 @@ a code of run A to a code of run B by evidence of size `n`: the sizes of the
 supplied derivations it records, and of the links it builds on. Every link
 records supplied executions; none compares denotations or asserts a
 congruence:
+- `refl`: one code in both runs, fresh for every designated variable, so the
+  source and actual valuations agree on it (`DesigFresh`);
 - `rigidArg`: a fresh rigid variable and the actual argument designated for
   it by `arg`, with the argument's checking evidence (`ArgChecked`);
 - `sameOcc`: two supplied evaluations of one source occurrence, each in a
@@ -24,7 +26,17 @@ congruence:
 - `appRel`: a suspended application of a neutral linked to a function, and the
   result of a supplied application of that function to a linked argument;
 - `sameInfer`: two supplied infer-only inferences of one source occurrence under
-  environments as for `sameOcc`, the instantiation of a lambda's type.
+  environments as for `sameOcc`, the instantiation of a lambda's type;
+- `rigidInst`: a fresh rigid variable and the argument designated for it, by
+  a checked instantiation: the generic run's full inference of a source
+  occurrence, the recorded conversion of the variable's type with the inferred
+  type, run B's supplied evaluation of the occurrence to the argument, and the
+  occurrence's captures linked;
+- `redLit`: the numeral a supplied reduction in run A gives a linked code;
+- `natSucc`: the predecessor of a numeral linked to a code that run B reduces to
+  the successor of a field, and that field.
+The last two are the restricted numeral observations: their interpretation
+uses the typed successor's injectivity, never equal denotations in general.
 
 Evidence is a proof rank: a link's rank bounds the rank of each link it builds
 on, combined by their maximum, plus the sizes of the supplied derivations it
@@ -48,6 +60,11 @@ def CheckedTyping (W : World) (Δ : Ctx) (a ta : CVal) (s : Nat) : Prop :=
   DerivesS W Δ (.vtype .full a ta) s ∨
     ∃ σ e se si, DerivesS W Δ (.eval σ e a) se ∧ DerivesS W Δ (.infer .full σ e ta) si ∧ s = se + si
 
+/-- A code is fresh for every rigid variable `arg` designates: its denotation
+does not depend on the designations. -/
+def DesigFresh (arg : Nat → CVal → Option CVal) (c : CVal) : Prop :=
+  ∀ k D a, arg k D = some a → c.Fresh k
+
 /-- **Checking evidence of an argument at a domain**, of size `n`: a checked
 type `ta` of the argument and the recorded conversion of the domain `D` with
 `ta`. Checked applications record exactly this (`DerivesS.app_full_checked`,
@@ -57,7 +74,7 @@ def ArgChecked (W : World) (Δ : Ctx) (D a : CVal) (n : Nat) : Prop :=
 
 /-- **Provenance links** between codes of two runs, with evidence size. -/
 inductive Prov (W : World) (Δ : Ctx) (arg : Nat → CVal → Option CVal) : CVal → CVal → Nat → Prop
-  | refl {c} : Prov W Δ arg c c 0
+  | refl {c} : DesigFresh arg c → Prov W Δ arg c c 0
   | rigidArg {k D a n} : arg k D = some a → ArgChecked W Δ D a n → Prov W Δ arg (.rigidVar k D) a n
   | sameOcc {σ σ' : CEnv} {e c c' s s' n ps sc ps' sc'} {sz : Nat → Nat} : σ.subst = σ'.subst →
       (∀ i, Mentions W e i → ((σ.cell i).isSome ↔ (σ'.cell i).isSome)) →
@@ -84,6 +101,18 @@ inductive Prov (W : World) (Δ : Ctx) (arg : Nat → CVal → Option CVal) : CVa
         Prov W Δ arg c₀ c₀' (sz i)) → (∀ i, sz i ≤ n) →
       DerivesS W Δ (.infer .io σ e c) s → DerivesS W Δ (.infer .io σ' e c') s' →
       Prov W Δ arg c c' (n + s + s')
+  | rigidInst {k D a} {σg σa : CEnv} {e ta si sc se n} {sz : Nat → Nat} : arg k D = some a →
+      DerivesS W Δ (.infer .full σg e ta) si → DerivesS W Δ (.conv D ta) sc →
+      DerivesS W Δ (.eval σa e a) se → σg.subst = σa.subst →
+      (∀ i, Mentions W e i → ((σg.cell i).isSome ↔ (σa.cell i).isSome)) →
+      (∀ i c₀ c₀', Mentions W e i → σg.cell i = some c₀ → σa.cell i = some c₀' →
+        Prov W Δ arg c₀ c₀' (sz i)) → (∀ i, sz i ≤ n) →
+      Prov W Δ arg (.rigidVar k D) a (n + si + sc + se)
+  | redLit {c c' v n s} : Prov W Δ arg c c' n → DerivesS W Δ (.whnf c (.nat v)) s →
+      Prov W Δ arg (.nat v) c' (n + s)
+  | natSucc {j c' x n sw sc us'} : Prov W Δ arg (.nat (j + 1)) c' n → W.Known W.known.nat_succ sc →
+      DerivesS W Δ (.whnf c' (.neutral (.const sc us' .Constructor) [.app x])) sw →
+      Prov W Δ arg (.nat j) x (n + sw)
 
 /-- **Validity of an argument map**: each designated argument and its
 variable's type are fresh for the variable. -/
