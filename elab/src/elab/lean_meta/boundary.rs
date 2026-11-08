@@ -100,7 +100,12 @@ fn whnf<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let e = to_expr(&mut rt.host, a[0] as O)?;
     let r = rt.host.elab().m.whnf(e);
     leave(rt, a[2] as O, old, &[r])?;
-    ok(expr(&mut rt.host, r))
+    let h = expr(&mut rt.host, r);
+    if rt.trace {
+        let (f, args) = rt.host.elab().m.st_ref().app_args(r);
+        eprintln!("[whnf-out] {h:?} = expr {} head {:?} args {} {}", r.0, rt.host.elab().m.st_ref().get(f), args.len(), rt.host.elab().show(r).chars().take(150).collect::<String>());
+    }
+    ok(h)
 }
 fn infer_type<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let old = enter(rt, a[1] as O, a[2] as O)?;

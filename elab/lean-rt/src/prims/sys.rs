@@ -219,6 +219,13 @@ fn random_bytes<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let bytes: Vec<u8> = (0..n).map(|i| (i as u8).wrapping_mul(151).wrapping_add(17)).collect();
     o(io_ok(super::string::mk_byte_array(&bytes)))
 }
+/// Lean 4.35.0's version.
+fn version_major<H: Host>(_: &mut Rt<H>, _: &[u64]) -> R<u64> {
+    o(bx(4))
+}
+fn version_minor<H: Host>(_: &mut Rt<H>, _: &[u64]) -> R<u64> {
+    o(bx(35))
+}
 /// The defaults of a Lean built without memory or heartbeat limits, verbose.
 fn zero_nat<H: Host>(_: &mut Rt<H>, _: &[u64]) -> R<u64> {
     o(bx(0))
@@ -363,6 +370,8 @@ pub fn register<H: Host>(rt: &mut Rt<H>) {
         ("Lean.Internal.getDefaultMaxHeartbeat", zero_nat, b),
         ("Lean.Internal.getDefaultVerbose", true_, b),
         ("_private.Init.Meta.Defs.0.Lean.version.getPatch", zero_nat, b),
+        ("_private.Init.Meta.Defs.0.Lean.version.getMajor", version_major, b),
+        ("_private.Init.Meta.Defs.0.Lean.version.getMinor", version_minor, b),
         ("_private.Lean.DocString.Links.0.Lean.getManualRoot", empty_string, b),
         ("IO.Promise.resolve", promise_resolve, d),
         ("IO.Promise.result?", promise_result_opt, b),

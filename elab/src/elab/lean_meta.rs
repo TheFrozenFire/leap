@@ -71,10 +71,18 @@ impl<C: Core> MetaHost<C> {
 
 impl<C: Core> Host for MetaHost<C> {
     fn ext_tag(rt: &mut Rt<Self>, o: O) -> lean_rt::interp::R<usize> {
-        handles::case_tag(rt, o)
+        let t = handles::case_tag(rt, o);
+        if rt.trace {
+            eprintln!("[hook] case {o:?} = {t:?}");
+        }
+        t
     }
     fn ext_proj(rt: &mut Rt<Self>, o: O, i: usize) -> lean_rt::interp::R<O> {
-        handles::proj(rt, o, i)
+        let r = handles::proj(rt, o, i);
+        if rt.trace {
+            eprintln!("[hook] proj {o:?}.{i} = {r:?}");
+        }
+        r
     }
     fn ext_sproj(rt: &mut Rt<Self>, o: O, n: usize, off: usize) -> lean_rt::interp::R<u64> {
         handles::sproj(rt, o, n, off)
