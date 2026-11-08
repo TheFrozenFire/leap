@@ -60,6 +60,7 @@ import Proof.Inductive.ConstructorFieldBounds
 import Proof.Inductive.ConstructorGenerationTransport
 import Proof.Inductive.ConstructorOrder
 import Proof.Inductive.ConstructorPackageMetadata
+import Proof.Inductive.ConstructorTelescopeRefinement
 import Proof.Inductive.ConstructorTypeChecking
 import Proof.Inductive.DeclarationEffects
 import Proof.Inductive.DeclarationReadingGrowth
