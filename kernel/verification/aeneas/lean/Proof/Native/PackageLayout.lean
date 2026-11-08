@@ -95,24 +95,24 @@ theorem CheckedPackage.native_constructors {t e r ids image}
 /-- Exact successful authorization and fixed loader syntax supply the complete
 whole-package premise of the native semantic theorem. The world gate must
 identify generated authorization, and dispatch must use the engine's display
-arena; the named dispatch bridge supplies its structural operation name. -/
+arena; exact display rendering supplies its structural operation name. -/
 theorem nativePackagesRead_of_authorized {V : Type v} {W : World} {R : Reading V}
     (pins : ∀ version, VersionReading version)
     (ha : Reader.NamesCoherent R.env)
     (hb : ∀ version, Reader.NamesCoherent (pins version).reference.input.env)
     (hd : ∀ n s, (Spec.arenaData R.env.names)[n.val]? = some s →
       nbe.nat_op (alloc.sync.Arc.deref s) = ok (W.natOp n))
-    (hn : NativeDispatchNames W R)
+    (rendered : Reader.NamesRendered R.env)
     (hr : Spec.EnvironmentReads R.t R.env R.image)
     (hw : Spec.LookupCoherent R.t R.env R.image)
     (hg : ∀ n, W.authorized n → native.authorized R.t R.env n = ok true)
     (hl : ∀ version, NativePackageLayout (pins version).reference (pins version).image) :
     NativePackagesRead W R pins := by
   intro n op hgate hop
-  refine ⟨hn n op hop, ?_⟩
   obtain ⟨version, reference, hload, hmatch⟩ := authorized_version (hg n hgate)
+  refine ⟨matches_dispatch_name rendered hd hmatch hop, ?_⟩
   obtain rfl := Result.ok_injective (hload.symm.trans (pins version).loaded)
-  obtain ⟨ids, hc, hp, ho⟩ := matches_operation_package hmatch ha (hb version) hd hn hop hr hw
+  obtain ⟨ids, hc, hp, ho⟩ := matches_operation_package hmatch ha (hb version) hd rendered hop hr hw
     (pins version).reads
   have hi : ∀ a b nm,
       Spec.CNameReads (pins version).reference.input.env a nm →

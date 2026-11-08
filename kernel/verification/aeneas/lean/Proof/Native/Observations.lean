@@ -157,14 +157,14 @@ theorem boolObservation_of_authorization {W : World} {R : Reading V} {names en}
     (ha : Reader.NamesCoherent R.env)
     (hd : ∀ n s, (Spec.arenaData R.env.names)[n.val]? = some s →
       nbe.nat_op (alloc.sync.Arc.deref s) = ok (W.natOp n))
-    (hn : NativeDispatchNames W R)
+    (rendered : Reader.NamesRendered R.env)
     (hr : Spec.EnvironmentReads R.t R.env R.image)
     (hw : Spec.LookupCoherent R.t R.env R.image)
     (gate : ∀ n, W.authorized n → native.authorized R.t R.env n = ok true) :
     BoolObservation W R := by
-  refine ⟨authorized_bool_denotes hR pins ha hd hn hr hw gate, ?_⟩
+  refine ⟨authorized_bool_denotes hR pins ha hd rendered hr hw gate, ?_⟩
   intro n op auth operation comparison Δ θ k k' us' es' Z hk hsib harity hZ _ hden
-  obtain ⟨hind, ctors⟩ := authorized_bool_syntax pins ha hd hn hr hw gate auth operation comparison
+  obtain ⟨hind, ctors⟩ := authorized_bool_syntax pins ha hd rendered hr hw gate auth operation comparison
   have knownName : ∀ kb, KnownBool W kb →
       ∃ nm, nm ∈ [boolTrueName, boolFalseName] ∧ Spec.CNameReads R.env kb nm := by
     intro kb known

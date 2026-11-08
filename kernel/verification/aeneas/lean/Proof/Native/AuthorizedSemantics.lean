@@ -23,7 +23,7 @@ theorem readingMatches_authorizedWorld {W : World} {R : Reading V}
 
 /-- The generated authorization gate establishes `AuthorizedMeaning` from fixed
 successful-load certificates, the whole-package matcher, and the named model
-construction and structural dispatch bridges. Each reference witness comes
+construction fields and the reader's exact display rendering. Each reference witness comes
 from the accepting execution itself; the Arc model need not prove that all
 embedded loads succeed under every erased ownership choice. -/
 theorem authorizedMeaning_of_authorizedWorld {W : World} {R : Reading V}
@@ -32,14 +32,13 @@ theorem authorizedMeaning_of_authorizedWorld {W : World} {R : Reading V}
     (ha : Reader.NamesCoherent R.env)
     (hd : ∀ n s, (Spec.arenaData R.env.names)[n.val]? = some s →
       nbe.nat_op (alloc.sync.Arc.deref s) = ok (W.natOp n))
-    (hn : NativeDispatchNames W R)
+    (rendered : Reader.NamesRendered R.env)
     (hr : Spec.EnvironmentReads R.t R.env R.image)
     (hw : Spec.LookupCoherent R.t R.env R.image)
     (clean : Name → Prop)
     (hc : ModelConstructionHypothesis sources R.image R.cval clean) :
     AuthorizedMeaning (authorizedWorld W R.t R.env) R := by
   let W' := authorizedWorld W R.t R.env
-  have hn' : NativeDispatchNames W' R := hn
   have hd' : ∀ n s, (Spec.arenaData R.env.names)[n.val]? = some s →
       nbe.nat_op (alloc.sync.Arc.deref s) = ok (W'.natOp n) := hd
   intro n d op us φ C hgate hop _ _ hC
@@ -48,7 +47,7 @@ theorem authorizedMeaning_of_authorizedWorld {W : World} {R : Reading V}
   have hb : Reader.NamesCoherent reference.input.env :=
     reference_load_names_coherent version.source_readable loaded
   obtain ⟨ids, hchecked, hpackage, hoperation⟩ :=
-    matches_operation_package hmatch ha hb hd' hn' hop hr hw pin.reads
+    matches_operation_package hmatch ha hb hd' rendered hop hr hw pin.reads
   have hi : ∀ a b nm, Spec.CNameReads reference.input.env a nm →
       Spec.CNameReads reference.input.env b nm → a = b := by
     intro a b nm hA hB
@@ -59,11 +58,11 @@ theorem authorizedMeaning_of_authorizedWorld {W : World} {R : Reading V}
     ((pins version).packageLayout reference loaded) hoperation
   exact binaryMeaning_of_conservative_support (readingMatches_authorizedWorld hR)
     (pins version).referenceLayout hc hpackage hz hs op
-    hoperation hbool (hn' n op hop) hC
+    hoperation hbool (matches_dispatch_name rendered hd' hmatch hop) hC
 
 /-- The generated authorization gate satisfies `SemWorld.native` from fixed
 successful-load certificates, the whole-package matcher, and the named model
-construction and structural dispatch bridges. Each reference witness comes
+construction fields and the reader's exact display rendering. Each reference witness comes
 from the accepting execution itself; the Arc model need not prove that all
 embedded loads succeed under every erased ownership choice. -/
 theorem native_of_authorizedWorld {W : World} {R : Reading V}
@@ -72,7 +71,7 @@ theorem native_of_authorizedWorld {W : World} {R : Reading V}
     (ha : Reader.NamesCoherent R.env)
     (hd : ∀ n s, (Spec.arenaData R.env.names)[n.val]? = some s →
       nbe.nat_op (alloc.sync.Arc.deref s) = ok (W.natOp n))
-    (hn : NativeDispatchNames W R)
+    (rendered : Reader.NamesRendered R.env)
     (hr : Spec.EnvironmentReads R.t R.env R.image)
     (hw : Spec.LookupCoherent R.t R.env R.image)
     (clean : Name → Prop)
@@ -83,6 +82,6 @@ theorem native_of_authorizedWorld {W : World} {R : Reading V}
       ∀ Δ θ C A B x, R.ConstDen n us θ.φ C → R.NatDen θ.φ a A → R.NatDen θ.φ b B →
         ValDenotes W' R Δ θ r x → appN C [A, B] = x := by
   exact native_of_binaryMeaning
-    (authorizedMeaning_of_authorizedWorld hR pins sources ha hd hn hr hw clean hc)
+    (authorizedMeaning_of_authorizedWorld hR pins sources ha hd rendered hr hw clean hc)
 
 end Kernel.Proof.Native

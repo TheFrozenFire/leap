@@ -14,7 +14,7 @@ theorem authorized_bool_syntax {V : Type v} {W : World} {R : Reading V}
     (ha : Reader.NamesCoherent R.env)
     (hd : ∀ n s, (Spec.arenaData R.env.names)[n.val]? = some s →
       nbe.nat_op (alloc.sync.Arc.deref s) = ok (W.natOp n))
-    (hn : NativeDispatchNames W R)
+    (rendered : Reader.NamesRendered R.env)
     (hr : Spec.EnvironmentReads R.t R.env R.image)
     (hw : Spec.LookupCoherent R.t R.env R.image)
     (gate : ∀ n, W.authorized n → native.authorized R.t R.env n = ok true)
@@ -34,7 +34,7 @@ theorem authorized_bool_syntax {V : Type v} {W : World} {R : Reading V}
     obtain ⟨B, hB, heB⟩ := hB
     exact coherent.namesInjective a b A B hA hB (heA.symm.trans heB)
   obtain ⟨ids, checked, package, member⟩ :=
-    matches_operation_package matched ha coherent hd hn operation hr hw pin.reads
+    matches_operation_package matched ha coherent hd rendered operation hr hw pin.reads
   have layout := (pins version).packageLayout reference loaded
   have boolMember := checked.named_type_dependency pin.reads injective member
     (fun ci => layout.boolDependency op ci comparison)
@@ -67,14 +67,14 @@ theorem authorized_bool_values_distinct {V : Type v} [SetTheory V]
     (ha : Reader.NamesCoherent R.env)
     (hd : ∀ n s, (Spec.arenaData R.env.names)[n.val]? = some s →
       nbe.nat_op (alloc.sync.Arc.deref s) = ok (W.natOp n))
-    (hn : NativeDispatchNames W R)
+    (rendered : Reader.NamesRendered R.env)
     (hr : Spec.EnvironmentReads R.t R.env R.image)
     (hw : Spec.LookupCoherent R.t R.env R.image)
     (gate : ∀ n, W.authorized n → native.authorized R.t R.env n = ok true)
     {n op} (authorized : W.authorized n) (operation : W.natOp n = some op)
     (comparison : op = .Beq ∨ op = .Ble) (φ : Name → Nat) :
     R.cval boolTrueName φ ≠ R.cval boolFalseName φ := by
-  obtain ⟨hind, ctors⟩ := authorized_bool_syntax pins ha hd hn hr hw gate authorized operation comparison
+  obtain ⟨hind, ctors⟩ := authorized_bool_syntax pins ha hd rendered hr hw gate authorized operation comparison
   obtain ⟨cvA, hca, _⟩ := ctors boolTrueName (by simp)
   obtain ⟨cvB, hcb, _⟩ := ctors boolFalseName (by simp)
   intro equal
@@ -108,7 +108,7 @@ theorem authorized_bool_declarations {V : Type v} {W : World} {R : Reading V}
     (ha : Reader.NamesCoherent R.env)
     (hd : ∀ n s, (Spec.arenaData R.env.names)[n.val]? = some s →
       nbe.nat_op (alloc.sync.Arc.deref s) = ok (W.natOp n))
-    (hn : NativeDispatchNames W R)
+    (rendered : Reader.NamesRendered R.env)
     (hr : Spec.EnvironmentReads R.t R.env R.image)
     (hw : Spec.LookupCoherent R.t R.env R.image)
     (gate : ∀ n, W.authorized n → native.authorized R.t R.env n = ok true) :
@@ -117,7 +117,7 @@ theorem authorized_bool_declarations {V : Type v} {W : World} {R : Reading V}
       ∃ nm cv, Spec.CNameReads R.env k nm ∧
         R.image.find? nm = some (.ctorInfo cv 0 0) ∧ cv.levelParams = [] := by
   intro n op k authorized operation comparison known
-  have hsyntax := (authorized_bool_syntax pins ha hd hn hr hw gate authorized operation comparison).2
+  have hsyntax := (authorized_bool_syntax pins ha hd rendered hr hw gate authorized operation comparison).2
   have nameReading : ∃ nm, nm ∈ [boolTrueName, boolFalseName] ∧ Spec.CNameReads R.env k nm := by
     rcases known with ⟨trueName, _⟩ | ⟨falseName, _⟩
     · exact ⟨boolTrueName, by simp,
@@ -137,7 +137,7 @@ theorem authorized_bool_constructors {V : Type v} {W : World} {R : Reading V}
     (ha : Reader.NamesCoherent R.env)
     (hd : ∀ n s, (Spec.arenaData R.env.names)[n.val]? = some s →
       nbe.nat_op (alloc.sync.Arc.deref s) = ok (W.natOp n))
-    (hn : NativeDispatchNames W R)
+    (rendered : Reader.NamesRendered R.env)
     (hr : Spec.EnvironmentReads R.t R.env R.image)
     (hw : Spec.LookupCoherent R.t R.env R.image)
     (gate : ∀ n, W.authorized n → native.authorized R.t R.env n = ok true) :
@@ -146,7 +146,7 @@ theorem authorized_bool_constructors {V : Type v} {W : World} {R : Reading V}
       W.cls k = .Constructor := by
   intro n op k authorized operation comparison known
   obtain ⟨nm, cv, hname, lookup, _⟩ :=
-    authorized_bool_declarations hR pins ha hd hn hr hw gate n op k authorized operation comparison known
+    authorized_bool_declarations hR pins ha hd rendered hr hw gate n op k authorized operation comparison known
   exact constructor_class_of_image world
     (by simpa only [terms, environment] using hr)
     (by simpa only [terms, environment] using hw) (by rcases known with h | h <;> exact h.2)
@@ -160,7 +160,7 @@ theorem authorized_bool_denotes {V : Type v} {W : World} {R : Reading V}
     (ha : Reader.NamesCoherent R.env)
     (hd : ∀ n s, (Spec.arenaData R.env.names)[n.val]? = some s →
       nbe.nat_op (alloc.sync.Arc.deref s) = ok (W.natOp n))
-    (hn : NativeDispatchNames W R)
+    (rendered : Reader.NamesRendered R.env)
     (hr : Spec.EnvironmentReads R.t R.env R.image)
     (hw : Spec.LookupCoherent R.t R.env R.image)
     (gate : ∀ n, W.authorized n → native.authorized R.t R.env n = ok true) :
@@ -168,7 +168,7 @@ theorem authorized_bool_denotes {V : Type v} {W : World} {R : Reading V}
       ∀ k φ, KnownBool W k → ∃ X, R.ConstDen k [] φ X := by
   intro n op authorized operation comparison k φ known
   obtain ⟨nm, cv, hname, lookup, params⟩ :=
-    authorized_bool_declarations hR pins ha hd hn hr hw gate n op k authorized operation comparison known
+    authorized_bool_declarations hR pins ha hd rendered hr hw gate n op k authorized operation comparison known
   exact ⟨_, nm, .ctorInfo cv 0 0, hname, lookup, by change [].length = cv.levelParams.length; rw [params]; rfl, rfl⟩
 
 /-- Known character conversion and successor handles have distinct structural

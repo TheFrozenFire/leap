@@ -191,8 +191,10 @@ import Proof.Native.DeclarationReading
 import Proof.Native.DependencyMemo
 import Proof.Native.DependencyReading
 import Proof.Native.DispatchNames
+import Proof.Native.DispatchReading
 import Proof.Native.EmbeddedImages
 import Proof.Native.EmbeddedMaps
+import Proof.Native.EmbeddedNameSafety
 import Proof.Native.EmbeddedSources
 import Proof.Native.ExprGraph
 import Proof.Native.ExprTrace
@@ -388,6 +390,9 @@ import Proof.Native.FixedKeys
 import Proof.Native.FixedLiterals
 import Proof.Native.FixedMapSnapshots
 import Proof.Native.FixedMaps
+import Proof.Native.FixedNameSafety.V4_29_1
+import Proof.Native.FixedNameSafety.V4_34_1
+import Proof.Native.FixedNameSafety.V4_35_0
 import Proof.Native.FixedParserReduction
 import Proof.Native.FixedRecordChecks
 import Proof.Native.FixedRecordTrace
@@ -595,6 +600,7 @@ import Proof.Native.Matching
 import Proof.Native.MemoGrowth
 import Proof.Native.ModelConstruction
 import Proof.Native.ModelProperties
+import Proof.Native.NameSafety
 import Proof.Native.Names
 import Proof.Native.NaturalObservation
 import Proof.Native.Numerals
@@ -620,6 +626,7 @@ import Proof.Native.PrivateRecordMaps
 import Proof.Native.RecursorParents
 import Proof.Native.ReferenceData
 import Proof.Native.ReferenceLookup
+import Proof.Native.RenderingPreservation
 import Proof.Native.Restriction
 import Proof.Native.Semantics
 import Proof.Native.SourceLayout
@@ -799,6 +806,7 @@ import Proof.Nbe.MemoStoreReads
 import Proof.Nbe.Milestone
 import Proof.Nbe.NamedPrimitiveBE
 import Proof.Nbe.NatConstructorBC
+import Proof.Nbe.NatConstructorNames
 import Proof.Nbe.NatPredecessorBC
 import Proof.Nbe.NatPrimitiveBE
 import Proof.Nbe.NativeFootprint
@@ -1005,6 +1013,7 @@ import Proof.Reader.BytewiseNatural
 import Proof.Reader.Cursor
 import Proof.Reader.CursorEncoding
 import Proof.Reader.DecimalBytes
+import Proof.Reader.DecimalRendering
 import Proof.Reader.DeclarationCapture
 import Proof.Reader.DeclarationHeight
 import Proof.Reader.DeclarationInterface
@@ -1066,6 +1075,7 @@ import Proof.Reader.NameAllocation
 import Proof.Reader.NameCoherence
 import Proof.Reader.NameDecoder
 import Proof.Reader.NameEnvironment
+import Proof.Reader.NameEscape
 import Proof.Reader.NameFast
 import Proof.Reader.NameFrames
 import Proof.Reader.NameLifecycle
@@ -1076,6 +1086,7 @@ import Proof.Reader.NamePackages
 import Proof.Reader.NameParent
 import Proof.Reader.NameReachability
 import Proof.Reader.NameRecords
+import Proof.Reader.NameRendering
 import Proof.Reader.NameSnapshots
 import Proof.Reader.NameStrings
 import Proof.Reader.Natural

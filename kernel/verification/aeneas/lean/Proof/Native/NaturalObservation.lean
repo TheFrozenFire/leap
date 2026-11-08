@@ -259,7 +259,7 @@ theorem authorized_nat_leaves {W : World} {R : Reading V}
     (ha : Reader.NamesCoherent R.env)
     (hd : ∀ n s, (Spec.arenaData R.env.names)[n.val]? = some s →
       nbe.nat_op (alloc.sync.Arc.deref s) = ok (W.natOp n))
-    (hn : NativeDispatchNames W R)
+    (rendered : Reader.NamesRendered R.env)
     (hr : Spec.EnvironmentReads R.t R.env R.image)
     (hw : Spec.LookupCoherent R.t R.env R.image)
     (gate : ∀ n, W.authorized n → native.authorized R.t R.env n = ok true)
@@ -276,7 +276,7 @@ theorem authorized_nat_leaves {W : World} {R : Reading V}
     obtain ⟨B, hB, heB⟩ := hB
     exact coherent.namesInjective a b A B hA hB (heA.symm.trans heB)
   obtain ⟨ids, checked, package, member⟩ :=
-    matches_operation_package matched ha coherent hd hn operation hr hw pin.reads
+    matches_operation_package matched ha coherent hd rendered operation hr hw pin.reads
   obtain ⟨zeroMember, succMember, _⟩ := checked.native_constructors pin.reads injective
     ((pins version).packageLayout reference loaded) member
   obtain ⟨zero, _, hz, _, _⟩ := package natZeroName zeroMember
@@ -294,21 +294,21 @@ theorem natObservation_of_authorization {W : World} {R : Reading V} {names en}
     (ha : Reader.NamesCoherent R.env)
     (hd : ∀ n s, (Spec.arenaData R.env.names)[n.val]? = some s →
       nbe.nat_op (alloc.sync.Arc.deref s) = ok (W.natOp n))
-    (hn : NativeDispatchNames W R)
+    (rendered : Reader.NamesRendered R.env)
     (hr : Spec.EnvironmentReads R.t R.env R.image)
     (hw : Spec.LookupCoherent R.t R.env R.image)
     (gate : ∀ n, W.authorized n → native.authorized R.t R.env n = ok true) :
     NatObservation W R := by
   constructor
   · intro n op auth operation φ k
-    obtain ⟨zero, succ, hz, hs⟩ := authorized_nat_leaves pins ha hd hn hr hw gate auth operation
+    obtain ⟨zero, succ, hz, hs⟩ := authorized_nat_leaves pins ha hd rendered hr hw gate auth operation
     exact ⟨vnat k, (natDen_iff_vnat installed hz hs φ k _).mpr rfl⟩
   · intro n op auth operation φ k k' X hk hk'
-    obtain ⟨zero, succ, hz, hs⟩ := authorized_nat_leaves pins ha hd hn hr hw gate auth operation
+    obtain ⟨zero, succ, hz, hs⟩ := authorized_nat_leaves pins ha hd rendered hr hw gate auth operation
     exact vnat_inj (((natDen_iff_vnat installed hz hs φ k X).mp hk).symm.trans
       ((natDen_iff_vnat installed hz hs φ k' X).mp hk'))
   · intro n op auth operation Δ θ k k' us es Z sibling arity _ typed _ numeral
-    obtain ⟨zero, succ, hz, hs⟩ := authorized_nat_leaves pins ha hd hn hr hw gate auth operation
+    obtain ⟨zero, succ, hz, hs⟩ := authorized_nat_leaves pins ha hd rendered hr hw gate auth operation
     exact nat_ctor_observation world terms environment installed hR hr hw hz hs
       sibling arity typed numeral
 
