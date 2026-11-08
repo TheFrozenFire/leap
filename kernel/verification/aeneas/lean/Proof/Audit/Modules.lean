@@ -768,6 +768,8 @@ import Proof.Nbe.NeedsBC
 import Proof.Nbe.NeedsBE
 import Proof.Nbe.NeedsBR
 import Proof.Nbe.NeedsBT
+import Proof.Nbe.NeutralCacheBE
+import Proof.Nbe.NeutralPrimitiveBE
 import Proof.Nbe.NodeCongr
 import Proof.Nbe.OriginPreservation
 import Proof.Nbe.PeelBE
@@ -872,6 +874,7 @@ import Proof.Nbe.SignatureSupport
 import Proof.Nbe.Sized
 import Proof.Nbe.SizedInversion
 import Proof.Nbe.SortPrimitiveBE
+import Proof.Nbe.SpineAllocationBE
 import Proof.Nbe.SpineCollect
 import Proof.Nbe.SpineCollectSupport
 import Proof.Nbe.SpineDispatch

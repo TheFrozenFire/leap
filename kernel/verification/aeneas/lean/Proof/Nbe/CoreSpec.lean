@@ -41,6 +41,7 @@ import Proof.Nbe.LetLoopFootprintBE
 import Proof.Nbe.LiteralPrimitiveBE
 import Proof.Nbe.LocalFootprintBE
 import Proof.Nbe.NamedPrimitiveBE
+import Proof.Nbe.NeutralPrimitiveBE
 import Proof.Nbe.NatPrimitiveBE
 import Proof.Nbe.ManyBE
 import Proof.Nbe.ManyFootprintBE
@@ -176,7 +177,6 @@ structure CoreObligations (names : verified_arena.Arena env.NameKey) : Prop wher
   btScopeIndependentInfer : ∀ W, ScopeIndependentInferBT W names
   btInferAgreement : ∀ W, InferAgreementBT W
   brLeadingArgs : ∀ W, NeedsBR.LeadingArgsSpec W names
-  beNeutralApp : ∀ W, NeedsBE.NeutralAppSpec W names
   beImportLevel : ∀ W, NeedsBE.ImportLevelSpec W names
   beSubstLevel : ∀ W, NeedsBE.SubstLevelSpec W names
   beConstLevels : ∀ W, NeedsBE.ConstLevelsSpec W names
@@ -261,9 +261,9 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     quot_body W names fs ih (h.brLeadingArgs W) (applyMany_of_core ih) (applyElims_of_core ih),
     apply_elims_body W names fs ih,
     apply_elims_loop_body W names fs ih,
-    project_body W names fs ih (h.beNeutralApp W),
+    project_body W names fs ih (NeedsBE.neutralApp_spec W names),
     string_constructor_body W names fs ih (NeedsBE.named_spec W names),
-    apply_body W names fs ih (NeedsBE.nat_spec W names) (h.beNeutralApp W),
+    apply_body W names fs ih (NeedsBE.nat_spec W names) (NeedsBE.neutralApp_spec W names),
     eval_body W names fs ih,
     eval_leaf_body W names fs ih (h.beImportLevel W) (h.beSubstLevel W) (h.beConstLevels W) (h.beSubstList W) (NeedsBE.constant_spec W names) (NeedsBE.literal_of_nat (NeedsBE.nat_spec W names)),
     local_body W names fs ih,
@@ -297,7 +297,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     sort_level_body W names fs ih,
     value_type_closure_call_once_body W names fs ih,
     spine_type_body W names fs ih (h.btHeadValue W),
-    spine_type_loop_body W names fs ih (neutralApp_of_neutralAppBT (h.beNeutralApp W)),
+    spine_type_loop_body W names fs ih (neutralApp_of_neutralAppBT (NeedsBE.neutralApp_spec W names)),
     pi_domain_body W names fs ih,
     ty_value_body W names fs ih,
     head_type_body W names fs ih,
@@ -366,8 +366,8 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     apply_elims_footprint_body W names fs ih,
     apply_elims_loop_footprint_body W names fs ih hwhnf,
     string_list_loop_footprint_body W names fs ih (NeedsBE.nat_spec W names) hchecked,
-    apply_footprint_body W names fs ih (NeedsBE.nat_spec W names) (h.beNeutralApp W),
-    project_footprint_body W names fs ih (h.beNeutralApp W) hwhnf,
+    apply_footprint_body W names fs ih (NeedsBE.nat_spec W names) (NeedsBE.neutralApp_spec W names),
+    project_footprint_body W names fs ih (NeedsBE.neutralApp_spec W names) hwhnf,
     string_constructor_footprint_body W names fs ih (NeedsBE.named_spec W names),
     string_list_footprint_body W names fs ih (NeedsBE.named_spec W names) (h.beStringIterator) hchecked⟩
 
