@@ -138,7 +138,7 @@ fn run<C: core::Core + AsMut<meta::Meta>>(mut e: elab::Elab<C>, args: &[String])
             "-v" => verbose = true,
             "--module-env" => {
                 let m = e.m.as_mut();
-                m.modules = Some(modules::Modules::load(std::path::Path::new(&args[2]), &mut m.st.names));
+                m.modules = Some(modules::Modules::load(std::path::Path::new(&args[2]), &mut m.st.names, &m.env));
                 module_env = true;
             }
             a if a.starts_with("-D") => {

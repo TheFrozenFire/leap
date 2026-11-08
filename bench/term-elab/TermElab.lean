@@ -455,9 +455,10 @@ def replayOne (env : Environment) (opts : Options) (line : Json) : IO Json := do
   | .error e => return Json.mkObj [("name", nameToJson name), ("ok", false),
       ("reason", s!"exception: {← e.toMessageData.toString}"), ("instructions", (0 : Nat))]
 
-def replay (projectOpts : Options) (corpus out : System.FilePath) (modules : List Name) : IO Unit := do
+def replay (projectOpts : Options) (corpus out : System.FilePath) (imports : Array Import)
+    (level := OLeanLevel.private) : IO Unit := do
   let opts := projectOpts.setBool `Elab.async false |>.setBool `debug.skipKernelTC true
-  let env ← importModules (modules.toArray.map ({ module := · })) opts (loadExts := true)
+  let env ← importModules imports opts (loadExts := true) (level := level)
   let h ← IO.FS.Handle.mk out .write
   for line in (← IO.FS.lines corpus) do
     if line.isEmpty then continue
@@ -771,7 +772,12 @@ unsafe def main (args : List String) : IO UInt32 := do
     return 0
   | "replay" :: corpus :: out :: modules => do
     enableInitializersExecution
-    TermElab.replay opts corpus out (modules.map String.toName)
+    TermElab.replay opts corpus out (modules.toArray.map ({ module := ·.toName }))
+    return 0
+  | ["replay-module", corpus, out, module] => do
+    enableInitializersExecution
+    -- What a build of `module` sees: its own declarations in full, its imports as its header gives them.
+    TermElab.replay opts corpus out #[{ module := module.toName, importAll := true }] (level := .exported)
     return 0
   | "meta" :: out :: args => do
     enableInitializersExecution
@@ -779,5 +785,5 @@ unsafe def main (args : List String) : IO UInt32 := do
     TermElab.exportMeta out (modules.map String.toName) (only.tail?.map (·.map String.toName))
     return 0
   | _ => do
-    IO.eprintln "usage: TermElab.lean [-Dname=value...] (extract MODULE FILE OUT | survey MODULE FILE OUT | replay CORPUS OUT MODULE... | meta OUT_DIR MODULE... [-- MODULE...])"
+    IO.eprintln "usage: TermElab.lean [-Dname=value...] (extract MODULE FILE OUT | survey MODULE FILE OUT | replay CORPUS OUT MODULE... | replay-module CORPUS OUT MODULE | meta OUT_DIR MODULE... [-- MODULE...])"
     return 2
