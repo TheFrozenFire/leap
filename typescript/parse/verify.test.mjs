@@ -268,7 +268,7 @@ test('a callback parameter is a function of its model with a Callback hypothesis
     assert.match(output, /namespace «countAbove\.arrow_1»/);
     assert.match(output, /structure Captured \(«bound» : JS\.Number\) \(st : JS\.State\) \(E : EnvLoc\) : Prop where/);
     assert.match(output, /simCb_arrow_fresh/);
-    assert.match(output, /ts_obligation «countAbove»\.countAll_1\.requires /);
+    assert.match(output, /ts_obligation «countAbove»\.«countAll_1»\.requires /);
   } finally {
     rmSync(dir, { recursive: true });
   }
