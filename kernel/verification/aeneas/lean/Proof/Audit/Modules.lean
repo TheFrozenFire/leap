@@ -31,6 +31,7 @@ import Proof.Inductive.CheckerConversion
 import Proof.Inductive.CheckerCreation
 import Proof.Inductive.CheckerDefeq
 import Proof.Inductive.CheckerInfer
+import Proof.Inductive.CheckerInitialization
 import Proof.Inductive.CheckerLocal
 import Proof.Inductive.CheckerLocalContext
 import Proof.Inductive.CheckerLocalReset
@@ -147,6 +148,7 @@ import Proof.Inductive.RestoredRuleCertificates
 import Proof.Inductive.RestoredTypeChecking
 import Proof.Inductive.ReverseRange
 import Proof.Inductive.ReverseRemaining
+import Proof.Inductive.RewindInterfaces
 import Proof.Inductive.RollbackDeclarations
 import Proof.Inductive.RuleApplications
 import Proof.Inductive.RuleChecking
