@@ -1,4 +1,5 @@
 import Proof.Nbe.Contracts
+import Proof.Nbe.FullCheckTemplate
 import Proof.Nbe.Phases
 import Proof.Inductive.AmbientLocals
 import Proof.Inductive.Syntax
@@ -50,12 +51,6 @@ def TermsEnginePost {α : Type} (W : World) (names : verified_arena.Arena env.Na
     ∃ G' Δ', GhostExtends G G' (Rd.ofEngine names before) ∧ FrameGrows Δ Δ' ∧
       Inv W' G' Δ' names out.2 ∧ StoreExtends (Rd.ofEngine names before) (Rd.ofEngine names out.2) ∧
       Q Δ' G' (Rd.ofEngine names out.2) v
-
-/-- Rebinding a total ambient assignment outside the active telescope preserves the full term-store invariant: its structural fields are independent of the local types, and all retained free nodes have readings under either total assignment. Scope-cache, instance-cache and canonical-free-name invariants are included. -/
-def StoreInvariantRebind : Prop :=
-  ∀ context terms environment (before after : AmbientLocals context),
-    Terms.StoreInvariant terms environment before.assignment →
-    Terms.StoreInvariant terms environment after.assignment
 
 /-- The evaluator's inference contract applies to the generated method called by `Checker.infer` and `Checker.infer_sort`. -/
 theorem infer {W names} (h : EvaluatorCore W names) :
@@ -145,7 +140,7 @@ theorem readback {names} (quote : ∀ W, QuoteCore W names) : Readback names := 
   exact ⟨W', G', Δ', wx, storage, hg, hf, hi, hs, wf ambient.assignment (fun _ _ => rfl) hw, expr,
     hexpr, hcode⟩
 
-/-- The native gate's declarations already read from the source term store, as `WorldMatches.installer` ensures. Appending expression nodes and term-universe levels therefore preserves authorization. The unrestricted statement would forbid all authorization (`Native.nativeTermsFrame_iff_no_authorization`). -/
+/-- The native gate's declarations already read from the source term store, as `StructuralWorldMatches.installer` ensures. Appending expression nodes and term-universe levels therefore preserves authorization. The unrestricted statement would forbid all authorization (`Native.nativeTermsFrame_iff_no_authorization`). -/
 def NativeTermsFrame : Prop :=
   ∀ (t t' : term.Terms) (e : env.Environment) n,
     (∃ image, EnvironmentReads t e image) →
@@ -161,6 +156,14 @@ def ExportLevel (Ready : nbe.Engine → Prop) : Prop :=
     ReadingExtends before.t after.t before.env after.env ∧
       ∃ v, LevelReads after.env.name_keys after.t.u.levels result v ∧
         Inductive.LevelEq u v
+
+/-- Provisional generated-rule obligation: the typed recursor builder and nested restoration establish full RHS checking templates at their declared universe parameters, before any later computation-rule or restored-type checks. Such rules are already installed and may fire iota during those checks, so their semantic justification cannot come from the check that is currently using them. The certificate is indexed by the actual generated declaration data and its structural parameter reading. -/
+def GeneratedRuleTemplates (W : World) (declarations : List env.Decl) : Prop :=
+  ∀ declaration ∈ declarations, ∀ parameters,
+    List.Forall₂ (CNameReads W.environment) declaration.params.val parameters →
+    ∀ np ni nm minors rules k parent,
+      declaration.kind = .Recursor np ni nm minors rules k parent →
+      ∀ rule ∈ rules.val, FullCheckTemplate W parameters rule.rhs
 
 /-- A checker creation/reset obligation is separate from evaluator execution: clients must establish the phase's invariant after `Checker.new` and after a saved local telescope is restored. -/
 def CheckerInitialization
