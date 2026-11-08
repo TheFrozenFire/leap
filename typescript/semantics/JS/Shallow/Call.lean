@@ -68,7 +68,7 @@ theorem link_callR {s realm : State} {l : Loc} {o : Obj} {cl : Closure} {body : 
     {thisV : Value} {recv : Option ν} {protos : List (ν × Loc)}
     (hw : World s) (hrw : World realm) (hrx : Extends realm s) (hthis : thisV.Valid s)
     (ho : s.obj? l = some o) (hk : o.kind = .closure cl) (params lex : Scope ν)
-    (hc : SimpleFunction cl (params.map fun sl => VarNames.name sl.var) body)
+    (hc : SimpleCall cl (params.map fun sl => VarNames.name sl.var) body)
     (hp : ∀ sl ∈ params, sl.init = true ∧ sl.mutable = true)
     (hlex : lexicalNames body = lex.map fun sl => (VarNames.name sl.var, sl.mutable))
     (hlinit : ∀ sl ∈ lex, sl.init = false)
@@ -186,7 +186,7 @@ theorem link_call {s realm : State} {l : Loc} {o : Obj} {cl : Closure} {body : L
       · exact ⟨sl, hsl, rfl⟩
       · rw [hlinit sl hsl] at hi; cases hi
     · cases hx
-  refine link_callR (thisV := .undefined) (recv := none) (protos := []) hw hrw hrx trivial ho hk params lex hc hp
+  refine link_callR (thisV := .undefined) (recv := none) (protos := []) hw hrw hrx trivial ho hk params lex hc.toCall hp
     hlex hlinit hnd L s₀ owned pins writable hpins hoks hobjs hdistinct (fun r hr => by cases hr) ?_
     (fun p hp => by cases hp) hbody hns hq
   intro x hx m hm
@@ -255,6 +255,44 @@ theorem link_run {σ ν ρ : Type} [VarNames ν] [Vars σ ν] [Ret ρ] {s realm 
       hdistinct hflat hbody (by rw [hb]; simp) (by rw [hb]; exact hret r s' hout)
   · exact link_call hw hrw hrx ho hk params lex hc hp hlex hlinit hnd L s₀ owned pins writable hpins hoks hobjs
       hdistinct hflat hbody (by rw [hb]; simp) (by rw [hb]; exact hok s' hout)
+
+/-- `link_callR` for a model whose outcome `runModel` turns into `some a`. -/
+theorem link_runR {σ ν ρ : Type} [VarNames ν] [Vars σ ν] [Ret ρ] {s realm : State} {l : Loc} {o : Obj}
+    {cl : Closure} {body : List Stmt} {thisV : Value} {recv : Option ν} {protos : List (ν × Loc)}
+    (hw : World s) (hrw : World realm) (hrx : Extends realm s) (hthis : thisV.Valid s)
+    (ho : s.obj? l = some o) (hk : o.kind = .closure cl) (params lex : Scope ν)
+    (hc : SimpleCall cl (params.map fun sl => VarNames.name sl.var) body)
+    (hp : ∀ sl ∈ params, sl.init = true ∧ sl.mutable = true)
+    (hlex : lexicalNames body = lex.map fun sl => (VarNames.name sl.var, sl.mutable))
+    (hlinit : ∀ sl ∈ lex, sl.init = false)
+    (hnd : ("arguments" :: "this" :: names [params ++ lex]).Nodup)
+    (L : ν → Loc) (s₀ : σ) (owned : List Loc) (pins : List (ν × Loc)) (writable : List ν)
+    (hpins : ∀ p ∈ pins, L p.1 = p.2)
+    (hoks : ∀ sl ∈ params, (Vars.val s₀ sl.var).Ok)
+    (hobjs : ∀ sl ∈ params, (Vars.val s₀ sl.var).isObj = true →
+      (Vars.val s₀ sl.var).Holds s (L sl.var) ∧ realm.objs.size ≤ L sl.var ∧
+        (sl.var ∈ writable → L sl.var ∈ owned) ∧ (sl.var, L sl.var) ∈ pins)
+    (hdistinct : ∀ x ∈ params, ∀ y ∈ params, (Vars.val s₀ x.var).isObj = true →
+      (Vars.val s₀ y.var).isObj = true → x.var ≠ y.var → (x.var ∈ writable ∨ y.var ∈ writable) →
+        L x.var ≠ L y.var)
+    (hrecv : RecvOk (fnCtxR s realm l cl thisV recv protos owned pins writable) L [params ++ lex] s₀ s)
+    (hinner : InnerOk (fnCtxR s realm l cl thisV recv protos owned pins writable) L [params ++ lex] s₀ s)
+    (hprotos : ProtosOk (fnCtxR s realm l cl thisV recv protos owned pins writable) L [params ++ lex] s₀ s)
+    {m : SM σ ρ Unit} {scN : Scope ν}
+    (hbody : Sims (fnCtxR s realm l cl thisV recv protos owned pins writable) [params ++ lex] body m [scN] (FnA params))
+    {α : Type} {onRet : ρ → σ → Option α} {onOk : σ → Option α} {a : α} (hm : runModel m s₀ onRet onOk = some a)
+    {Q : Post Value}
+    (hret : ∀ r s', onRet r s' = some a → ∀ L sc st' w, sc.take params.length = params →
+      RepL (fnCtxR s realm l cl thisV recv protos owned pins writable) L [s.envs.size] [sc] s' st' →
+        Ret.rel s (pins.map Prod.snd) r w st' → Q.ok w st')
+    (hok : ∀ s', onOk s' = some a → ∀ L st',
+      RepL (fnCtxR s realm l cl thisV recv protos owned pins writable) L [s.envs.size] [scN] s' st' → Q.ok .undefined st') :
+    Total (callFunction · (.object l) thisV (params.map fun sl => (Vars.val s₀ sl.var).enc (L sl.var))) Q s := by
+  rcases runModel_some hm with ⟨r, s', hb, hout⟩ | ⟨s', hb, hout⟩
+  · exact link_callR hw hrw hrx hthis ho hk params lex hc hp hlex hlinit hnd L s₀ owned pins writable hpins hoks hobjs
+      hdistinct hrecv hinner hprotos hbody (by rw [hb]; simp) (by rw [hb]; exact hret r s' hout)
+  · exact link_callR hw hrw hrx hthis ho hk params lex hc hp hlex hlinit hnd L s₀ owned pins writable hpins hoks hobjs
+      hdistinct hrecv hinner hprotos hbody (by rw [hb]; simp) (by rw [hb]; exact hok s' hout)
 
 /-- The locations a call may write for the objects `owned`: theirs and their object fields'. -/
 def ownedLocs (s : State) (owned : List (Loc × SVal)) : List Loc :=

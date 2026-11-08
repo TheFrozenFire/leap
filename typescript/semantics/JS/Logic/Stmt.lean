@@ -413,75 +413,91 @@ structure SimpleFunction (c : Closure) (names : List String) (body : List Stmt) 
   nodup : (names ++ (lexicalNames body).map Prod.fst).Nodup
   arguments : "arguments" ∉ names ++ (lexicalNames body).map Prod.fst
 
+/-- A closure of an ordinary function or a method whose body is a list of statements, as for
+`SimpleFunction`. -/
+structure SimpleCall (c : Closure) (names : List String) (body : List Stmt) : Prop where
+  kind : c.kind = .normal ∨ c.kind = .method
+  code : ∃ name fk, c.code = .function (.mk name (names.map .ident) none body fk)
+  vars : varNames body = []
+  funs : functionDecls body = []
+  nodup : (names ++ (lexicalNames body).map Prod.fst).Nodup
+  arguments : "arguments" ∉ names ++ (lexicalNames body).map Prod.fst
+
+theorem SimpleFunction.toCall {c : Closure} {names : List String} {body : List Stmt}
+    (h : SimpleFunction c names body) : SimpleCall c names body :=
+  ⟨.inl h.kind, h.code, h.vars, h.funs, h.nodup, h.arguments⟩
+
 theorem run_createUnmappedArgumentsObject (args : List Value) :
     run (createUnmappedArgumentsObject args) s =
       (.ok s.objs.size, { s with objs := s.objs.push (argumentsObj s.intrinsics args) }) := by
   simp [createUnmappedArgumentsObject, run_bind, intrinsics, run_allocObj, argumentsObj]
 
 theorem evalBody_simple {c : Closure} {names : List String} {body : List Stmt} {l : Loc}
-    {thisV : Value} {args : List Value} {Q : Post Value} (hc : SimpleFunction c names body)
+    {thisV : Value} {args : List Value} {Q : Post Value} (hc : SimpleCall c names body)
     (h : Total (evalStmts · s.envs.size body) (StmtPost.ofCall Q).post
       { s with objs := s.objs.push (argumentsObj s.intrinsics args),
                envs := s.envs.push (callEnvRec c l thisV s.objs.size names args (lexicalNames body)) }) :
     Total (evalBody · c s.envs.size args) Q { s with envs := s.envs.push (callEnv c l thisV) } := by
   obtain ⟨hkind, ⟨name, fk, hcode⟩, hvar, hfun, hnodup, harg⟩ := hc
-  have hargs : names.contains "arguments" = false := by
-    simp only [List.mem_append, not_or] at harg; simpa using harg.1
-  have hlex : ((lexicalNames body).map Prod.fst).contains "arguments" = false := by
-    simp only [List.mem_append, not_or] at harg; simpa using harg.2
-  have hnd := List.nodup_append.1 hnodup
-  let s0 : State := { s with objs := s.objs.push (argumentsObj s.intrinsics args) }
-  let A : List (String × Binding) := [("arguments", ⟨some (.object s.objs.size), false⟩)]
-  apply Total.of_succ
-  conv => enter [1, k]; simp only [evalBody, hcode, hkind]
-  apply Total.of_succ
-  conv => enter [1, k]; simp only [instantiateFunction, hcode, hkind, flatMap_boundNames_idents,
-    any_containsExpression_idents, hvar, hfun, List.map_nil, List.append_nil, hargs, hlex,
-    Bool.false_or, Bool.not_false, Bool.and_true, Bool.true_and, Bool.false_eq_true, ↓reduceIte,
-    List.forIn_nil, pure_bind, bind_assoc, instantiateLexical]
-  have hs0 : s0.envs = s.envs := rfl
-  let R1 : EnvRec := { callEnv c l thisV with vars := A }
-  let R2 : EnvRec := { R1 with vars := A ++ names.map fun x => (x, ⟨none, true⟩) }
-  let R3 : EnvRec := { R2 with vars := A ++ paramBindings names args ++ [] }
-  refine Total.bind_step (b := s.objs.size) (s' := { s0 with envs := s0.envs.push (callEnv c l thisV) })
-    (fun _ => by rw [run_createUnmappedArgumentsObject]) ?_
-  refine Total.bind_step (b := ⟨⟩) (s' := { s0 with envs := s0.envs.push R1 })
-    (fun _ => by rw [run_declare (env?_top (s := s0)) rfl]; simp [push_setIfInBounds, R1, A, callEnv, s0]) ?_
-  refine Total.bind_step (fun _ => run_forIn_declare s0 true names R1 hnd.1 (fun x hx => ?_)) ?_
-  · have : (x == "arguments") = false := by
-      simpa using (fun e => harg (by simp [e ▸ hx]) : x ≠ "arguments")
-    simp [R1, A, List.lookup_cons, this]
-  refine Total.bind_converges (converges_bindParams s0 names args A [] R2 (by simp [R2])
-    hnd.1 (fun x hx => ⟨fun hm => harg (by simp [A] at hm; simp [← hm, hx]), by simp⟩)) ?_
-  refine Total.bind_step (fun _ => run_forIn_declare_lexical s0 (lexicalNames body) R3 hnd.2.1
-    (fun p hp => ?_)) ?_
-  · apply lookup_none_of_not_mem
-    simp only [R3, A, List.append_nil, List.map_append, paramBindings_keys, List.map_cons,
-      List.map_nil, List.mem_append, List.mem_cons, List.not_mem_nil, or_false, not_or]
-    exact ⟨fun e => harg (by simp [← e, List.mem_map_of_mem hp]),
-      fun hm => hnd.2.2 _ hm _ (List.mem_map_of_mem hp) rfl⟩
-  · refine Total.state_eq (s := { s0 with
-        envs := s.envs.push (callEnvRec c l thisV s.objs.size names args (lexicalNames body)) }) ?_
-      (by simp [callEnvRec, callEnv, R3, R2, R1, A, s0])
-    apply Total.bind
-    refine Total.mono h.succ (fun cpl s1 hc => ?_) (fun _ _ h => h)
-    cases cpl <;> exact Total.pure hc
+  rcases hkind with hkind | hkind <;>
+  · have hargs : names.contains "arguments" = false := by
+      simp only [List.mem_append, not_or] at harg; simpa using harg.1
+    have hlex : ((lexicalNames body).map Prod.fst).contains "arguments" = false := by
+      simp only [List.mem_append, not_or] at harg; simpa using harg.2
+    have hnd := List.nodup_append.1 hnodup
+    let s0 : State := { s with objs := s.objs.push (argumentsObj s.intrinsics args) }
+    let A : List (String × Binding) := [("arguments", ⟨some (.object s.objs.size), false⟩)]
+    apply Total.of_succ
+    conv => enter [1, k]; simp only [evalBody, hcode, hkind]
+    apply Total.of_succ
+    conv => enter [1, k]; simp only [instantiateFunction, hcode, hkind, flatMap_boundNames_idents,
+      any_containsExpression_idents, hvar, hfun, List.map_nil, List.append_nil, hargs, hlex,
+      Bool.false_or, Bool.not_false, Bool.and_true, Bool.true_and, Bool.false_eq_true, ↓reduceIte,
+      List.forIn_nil, pure_bind, bind_assoc, instantiateLexical]
+    have hs0 : s0.envs = s.envs := rfl
+    let R1 : EnvRec := { callEnv c l thisV with vars := A }
+    let R2 : EnvRec := { R1 with vars := A ++ names.map fun x => (x, ⟨none, true⟩) }
+    let R3 : EnvRec := { R2 with vars := A ++ paramBindings names args ++ [] }
+    refine Total.bind_step (b := s.objs.size) (s' := { s0 with envs := s0.envs.push (callEnv c l thisV) })
+      (fun _ => by rw [run_createUnmappedArgumentsObject]) ?_
+    refine Total.bind_step (b := ⟨⟩) (s' := { s0 with envs := s0.envs.push R1 })
+      (fun _ => by rw [run_declare (env?_top (s := s0)) rfl]; simp [push_setIfInBounds, R1, A, callEnv, s0]) ?_
+    refine Total.bind_step (fun _ => run_forIn_declare s0 true names R1 hnd.1 (fun x hx => ?_)) ?_
+    · have : (x == "arguments") = false := by
+        simpa using (fun e => harg (by simp [e ▸ hx]) : x ≠ "arguments")
+      simp [R1, A, List.lookup_cons, this]
+    refine Total.bind_converges (converges_bindParams s0 names args A [] R2 (by simp [R2])
+      hnd.1 (fun x hx => ⟨fun hm => harg (by simp [A] at hm; simp [← hm, hx]), by simp⟩)) ?_
+    refine Total.bind_step (fun _ => run_forIn_declare_lexical s0 (lexicalNames body) R3 hnd.2.1
+      (fun p hp => ?_)) ?_
+    · apply lookup_none_of_not_mem
+      simp only [R3, A, List.append_nil, List.map_append, paramBindings_keys, List.map_cons,
+        List.map_nil, List.mem_append, List.mem_cons, List.not_mem_nil, or_false, not_or]
+      exact ⟨fun e => harg (by simp [← e, List.mem_map_of_mem hp]),
+        fun hm => hnd.2.2 _ hm _ (List.mem_map_of_mem hp) rfl⟩
+    · refine Total.state_eq (s := { s0 with
+          envs := s.envs.push (callEnvRec c l thisV s.objs.size names args (lexicalNames body)) }) ?_
+        (by simp [callEnvRec, callEnv, R3, R2, R1, A, s0])
+      apply Total.bind
+      refine Total.mono h.succ (fun cpl s1 hc => ?_) (fun _ _ h => h)
+      cases cpl <;> exact Total.pure hc
 
 /-- A call of a simple function: its body runs in a new function environment record with the
 parameters bound to the arguments; a `return` gives the call's value. -/
 theorem callFunction_closure {l : Loc} {thisV : Value} {args : List Value} {Q : Post Value}
     {o : Obj} {c : Closure} {names : List String} {body : List Stmt}
-    (ho : s.obj? l = some o) (hk : o.kind = .closure c) (hc : SimpleFunction c names body)
+    (ho : s.obj? l = some o) (hk : o.kind = .closure c) (hc : SimpleCall c names body)
     (h : Total (evalStmts · s.envs.size body) (StmtPost.ofCall Q).post
       { s with objs := s.objs.push (argumentsObj s.intrinsics args),
                envs := s.envs.push (callEnvRec c l thisV s.objs.size names args (lexicalNames body)) }) :
     Total (callFunction · (.object l) thisV args) Q s := by
-  apply Total.of_succ
-  conv => enter [1, k]; simp only [callFunction, newFunctionEnv, hc.kind]
-  refine Total.bind_run (fun _ => run_getObj ho) ?_
-  simp only [hk, hc.kind, Bool.false_eq_true, ↓reduceIte]
-  refine Total.bind_step (fun _ => run_allocEnv _) ?_
-  exact evalBody_simple (l := l) hc h
+  rcases hc.kind with hkind | hkind <;>
+  · apply Total.of_succ
+    conv => enter [1, k]; simp only [callFunction, newFunctionEnv, hkind]
+    refine Total.bind_run (fun _ => run_getObj ho) ?_
+    simp only [hk, hkind, Bool.false_eq_true, ↓reduceIte]
+    refine Total.bind_step (fun _ => run_allocEnv _) ?_
+    exact evalBody_simple (l := l) hc h
 
 /-- A call of a built-in runs its implementation with the call operation. -/
 theorem callFunction_builtin {l : Loc} {thisV : Value} {args : List Value} {Q : Post Value}
