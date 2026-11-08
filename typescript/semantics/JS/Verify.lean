@@ -199,10 +199,10 @@ attribute [ts_model] Verify.Lib.bind_some' Verify.Lib.map_some'
 
 attribute [ts_model] Shallow.SM.seq Shallow.SM.bind Shallow.SM.step Shallow.SM.skip Shallow.SM.ite Shallow.SM.lift
   Shallow.SM.ret Shallow.SM.retWith Shallow.SM.brk Shallow.SM.cont Shallow.runModel Shallow.safe Shallow.iadd
-  Shallow.isub Shallow.imul Shallow.isar1 Shallow.ihalf Shallow.idx Shallow.read Shallow.upd Shallow.len
+  Shallow.isub Shallow.imul Shallow.iushr1 Shallow.isar1 Shallow.ihalf Shallow.idx Shallow.read Shallow.upd Shallow.len
   Shallow.toIntP_floor_half Shallow.lt Shallow.gt Shallow.le Shallow.ge Shallow.eq beq_iff_eq Shallow.arrayOf Shallow.sliceA Shallow.pushA Shallow.slen Shallow.sidx Shallow.headTail Shallow.tmpl List.zip_cons_cons
   List.zip_nil_left List.zip_nil_right JSString.length_append Option.bind_none Option.map_none Option.map_id' Option.map_id
-  List.size_toArray List.length_cons List.length_nil Array.size_empty Array.size_push Array.size_append Array.append_empty Array.empty_append Array.extract_size Nat.zero_le
+  List.size_toArray List.length_cons List.length_nil Array.size_extract Array.push_extract_getElem Array.size_empty Array.size_push Array.size_append Array.append_empty Array.empty_append Array.extract_size Nat.zero_le
   Int.natAbs_zero Int.natAbs_neg Int.toNat_zero Int.toNat_one Int.toNat_natCast Option.getD_none Option.getD_some reduceIte reduceDIte
   Int.reduceAdd Int.reduceSub Int.reduceMul Int.reduceNeg Int.reduceLE Int.reduceLT Nat.reducePow Nat.reduceLeDiff
 
@@ -274,6 +274,7 @@ def ctorApp (env : Environment) (y : Lean.Expr) : Bool :=
 
 /-- A smallest subterm of `y` that is a value of type `Option`, `Bool` or `Res` and not a constructor application. -/
 partial def smallestValue (env : Environment) (y : Lean.Expr) : MetaM (Option Lean.Expr) := do
+  if y.isAppOf ``Shallow.SM.whileLoop || y.isAppOf ``Shallow.SM.forLoop || y.isAppOf ``Shallow.SM.forOf then return none
   for a in y.getAppArgs do
     if let some z ← smallestValue env a then return some z
   if !simpleTerm env y || ctorApp env y || !y.getAppFn.isConst then return none
@@ -294,6 +295,7 @@ def splitAt (env : Environment) (x : Lean.Expr) : MetaM (Option (Lean.Expr × Bo
 
 /-- The first open test or value of `e`, by `splitAt`. -/
 partial def splitCandidateCore (env : Environment) (e : Lean.Expr) : MetaM (Option (Lean.Expr × Bool)) := do
+  if e.isAppOf ``Shallow.SM.whileLoop || e.isAppOf ``Shallow.SM.forLoop || e.isAppOf ``Shallow.SM.forOf then return none
   if let some r ← splitAt env e then return some r
   match e with
   | .app f a => return (← splitCandidateCore env f) <|> (← splitCandidateCore env a)
@@ -367,7 +369,7 @@ def useFact (f : Term) (call : Lean.Expr) : TacticM Bool := do
     return false
 
 /-- One step of `ts_exec` on the main goal: `ts_model_simp` at the goal and the hypotheses, else introducing a leading binder, substituting an equation of a variable or taking apart a conjunction, existential or disjunction, else a case split on an open test or value, which the next steps decide by the new hypothesis. -/
-def tsExecStep (facts : Array Term) : TacticM Bool := do
+def tsExecStep (facts : Array Term) (keepVariables : Bool) : TacticM Bool := do
   let attempt (tac : Syntax) : TacticM Bool := do
     let s ← saveState
     try evalTactic tac; return true catch _ => s.restore; return false
@@ -404,7 +406,7 @@ def tsExecStep (facts : Array Term) : TacticM Bool := do
       let b := mkIdent (← mkFreshUserName `h)
       if ← attempt (← `(tactic| obtain ⟨$a, $b⟩ := $h:ident)) then return true
     if let some (_, a, b) := t.eq? then
-      if (b.isFVar && !a.containsFVar b.fvarId!) || (a.isFVar && !b.containsFVar a.fvarId!) then
+      if !keepVariables && ((b.isFVar && !a.containsFVar b.fvarId!) || (a.isFVar && !b.containsFVar a.fvarId!)) then
         if ← attempt (← `(tactic| subst $h:ident)) then return true
     if t.isAppOfArity ``Or 2 then
       let a := mkIdent (← mkFreshUserName `h)
@@ -438,7 +440,7 @@ def tsExecStep (facts : Array Term) : TacticM Bool := do
     attempt (← `(tactic| (generalize $h:ident : $x = $y at *; cases $y:ident)))
 
 /-- Repeats `tsExecStep` on each goal, at most `fuel` times. -/
-partial def tsExec (facts : Array Term) (fuel : Nat) (budget : IO.Ref Nat) : TacticM Unit := do
+partial def tsExec (facts : Array Term) (fuel : Nat) (budget : IO.Ref Nat) (keepVariables : Bool) : TacticM Unit := do
   if fuel = 0 then return
   let gs ← getUnsolvedGoals
   let mut out := #[]
@@ -447,23 +449,27 @@ partial def tsExec (facts : Array Term) (fuel : Nat) (budget : IO.Ref Nat) : Tac
     let remaining ← budget.get
     if remaining == 0 then throwError "ts_exec: execution search limit (512 steps)"
     budget.set (remaining - 1)
-    if ← tsExecStep facts then
-      tsExec facts (fuel - 1) budget
+    if ← tsExecStep facts keepVariables then
+      tsExec facts (fuel - 1) budget keepVariables
     out := out ++ (← getUnsolvedGoals)
   setGoals out.toList
+
+/-- Executes the prefix of a model up to its invariant-annotated loops. -/
+elab "ts_prepare " "[" facts:term,* "]" : tactic => do
+  tsExec facts.getElems 64 (← IO.mkRef 512) true
 
 /-- Runs a model on a symbolic state: `simp` with `ts_model`, deciding the tests of `if`s by a hypothesis or `omega`, the `facts` at calls, and case splits where a test or a value stays open. -/
 elab "ts_exec " "[" facts:term,* "]" : tactic => do
   if (← getUnsolvedGoals).isEmpty then return
   withMainContext do
     let unsupported (e : Lean.Expr) : Bool := !e.hasLooseBVars &&
-      (e.isAppOf ``Shallow.SM.whileLoop || e.isAppOf ``Shallow.SM.forLoop)
+      (e.isAppOf ``Shallow.SM.whileLoop || e.isAppOf ``Shallow.SM.forLoop || e.isAppOf ``Shallow.SM.forOf)
     let mut types := #[← getMainTarget]
     for d in ← getLCtx do
       unless d.isImplementationDetail do types := types.push d.type
     if types.any (fun t => (t.find? unsupported).isSome) then
       throwError "ts_exec: loop requires an invariant and ts_loop"
-  tsExec facts.getElems 64 (← IO.mkRef 512)
+  tsExec facts.getElems 64 (← IO.mkRef 512) false
 
 
 open Lean Meta Elab Tactic
@@ -573,10 +579,10 @@ elab "ts_auto " "[" facts:term,* "]" " [" eqs:term,* "]" : tactic => do
 
 
 /-- A loop body without `break` statements never leaves by `break`. -/
-macro "ts_no_break" : tactic => `(tactic| repeat' (first | apply Shallow.SM.NoBrk.seq | apply Shallow.SM.NoBrk.ite | apply Shallow.SM.NoBrk.whileLoop | apply Shallow.SM.NoBrk.step | apply Shallow.SM.NoBrk.skip | apply Shallow.SM.NoBrk.lift | apply Shallow.SM.NoBrk.ret | apply Shallow.SM.NoBrk.retWith | apply Shallow.SM.NoBrk.cont))
+macro "ts_no_break" : tactic => `(tactic| repeat' (first | apply Shallow.SM.NoBrk.seq | apply Shallow.SM.NoBrk.ite | apply Shallow.SM.NoBrk.forOf | apply Shallow.SM.NoBrk.forLoop | apply Shallow.SM.NoBrk.whileLoop | apply Shallow.SM.NoBrk.step | apply Shallow.SM.NoBrk.skip | apply Shallow.SM.NoBrk.lift | apply Shallow.SM.NoBrk.ret | apply Shallow.SM.NoBrk.retWith | apply Shallow.SM.NoBrk.cont))
 
 /-- A loop body without `return` statements never leaves by `return`. -/
-macro "ts_no_return" : tactic => `(tactic| repeat' (first | apply Shallow.SM.NoRet.seq | apply Shallow.SM.NoRet.ite | apply Shallow.SM.NoRet.whileLoop | apply Shallow.SM.NoRet.step | apply Shallow.SM.NoRet.skip | apply Shallow.SM.NoRet.lift | apply Shallow.SM.NoRet.brk | apply Shallow.SM.NoRet.cont))
+macro "ts_no_return" : tactic => `(tactic| repeat' (first | apply Shallow.SM.NoRet.seq | apply Shallow.SM.NoRet.ite | apply Shallow.SM.NoRet.forOf | apply Shallow.SM.NoRet.forLoop | apply Shallow.SM.NoRet.whileLoop | apply Shallow.SM.NoRet.step | apply Shallow.SM.NoRet.skip | apply Shallow.SM.NoRet.lift | apply Shallow.SM.NoRet.brk | apply Shallow.SM.NoRet.cont))
 
 /-- Runs the loop with the measure `μ` in the goal or a hypothesis on its state `s`: adds `exit s (by simp only [ts_model, entry, …] at *)`, the loop's outcome from the invariant at its entry, generalizes the outcome to `r` and cases on it. -/
 elab "ts_loop " μ:ident " (" exit:term ") " "[" eqs:term,* "]" : tactic => do
@@ -587,16 +593,17 @@ elab "ts_loop " μ:ident " (" exit:term ") " "[" eqs:term,* "]" : tactic => do
       unless d.isImplementationDetail do types := types.push (← instantiateMVars d.type)
     let isLoop (e : Lean.Expr) : Bool := !e.hasLooseBVars && (
       (e.isAppOfArity ``Shallow.SM.whileLoop 7 && (e.getArg! 3).isConstOf m) ||
-      (e.isAppOfArity ``Shallow.SM.forLoop 8 && (e.getArg! 3).isConstOf m))
+      (e.isAppOfArity ``Shallow.SM.forLoop 8 && (e.getArg! 3).isConstOf m) ||
+      (e.isAppOfArity ``Shallow.SM.forOf 10 && (e.getArg! 5).isConstOf m))
     let some loop := types.findSome? (·.find? isLoop) | throwError "no run of the loop with the measure {m} from a known state"
     return loop
   let s ← Term.exprToSyntax loop.appArg!
   let call ← Term.exprToSyntax loop
   let simps ← eqs.getElems.mapM fun f => `(Lean.Parser.Tactic.simpLemma| $f:term)
   let h := mkIdent `hexit
-  evalTactic (← `(tactic| have $h := $exit $s (by simp only [ts_model, $simps,*] <;> rfl)))
+  evalTactic (← `(tactic| have $h := $exit $s (by simp (disch := omega) only [ts_model, $simps,*] <;> rfl)))
   evalTactic (← `(tactic| generalize $call = r at *))
-  evalTactic (← `(tactic| cases r <;> simp only [Shallow.SM.LoopExit, reduceCtorEq, ne_eq, not_true_eq_false,
+  evalTactic (← `(tactic| cases r <;> simp only [Shallow.SM.LoopExit, Shallow.SM.ForOfExit, reduceCtorEq, ne_eq, not_true_eq_false,
     false_and, true_and, and_false, exists_const, exists_false, or_false, Shallow.Res.ok.injEq, forall_eq', forall_const,
     imp_false, not_false_eq_true, false_implies, implies_true, $simps,*] at $h:ident))
 

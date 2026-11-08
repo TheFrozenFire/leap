@@ -211,6 +211,10 @@ end SM
 @[inline] def isar1 (a : Int) : Option Int :=
   if -2^31 ≤ a ∧ a < 2^31 then some (a / 2) else none
 
+/-- `a >>> 1` for an unsigned 32-bit integer. -/
+@[inline] def iushr1 (a : Int) : Option Int :=
+  if 0 ≤ a ∧ a < 2^32 then some (a / 2) else none
+
 /-- `Math.floor(a / 2)`. -/
 @[inline] def ihalf (a : Int) : Option Int := if a.natAbs ≤ 2^53 then some (a / 2) else none
 

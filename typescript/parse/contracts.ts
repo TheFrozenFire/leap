@@ -7,7 +7,7 @@ import { translateModule } from './ts2ast.ts';
 export type Tag = { kind: 'requires' | 'ensures' | 'invariant' | 'decreases'; expr: ts.Expression; text: string };
 export type FunctionContract = { requires: Tag[]; ensures: Tag[]; decreases: Tag | undefined; spec: boolean };
 export type LoopContract = { invariant: Tag[]; decreases: Tag | undefined };
-export type Loop = ts.WhileStatement | ts.ForStatement;
+export type Loop = ts.WhileStatement | ts.ForStatement | ts.ForOfStatement;
 export type Contracts = { functions: Map<ts.FunctionDeclaration, FunctionContract>; loops: Map<Loop, LoopContract> };
 type Fail = (node: ts.Node, message: string) => never;
 
@@ -42,12 +42,12 @@ export function readContracts(source: ts.SourceFile, fail: Fail): Contracts {
         if (name === 'spec') {
           if (tag.comment) fail(tag, '@spec takes no expression');
           c.spec = true;
-        } else if (name === 'invariant') fail(tag, '@invariant annotates while and for loops');
+        } else if (name === 'invariant') fail(tag, '@invariant annotates while, for and for-of loops');
         else if (name === 'decreases') {
           if (c.decreases) fail(tag, 'a function has at most one @decreases');
           c.decreases = parseTag(source, tag, name, fail);
         } else c[name as 'requires' | 'ensures'].push(parseTag(source, tag, name as 'requires' | 'ensures', fail));
-      } else if (ts.isWhileStatement(node) || ts.isForStatement(node)) {
+      } else if (ts.isWhileStatement(node) || ts.isForStatement(node) || ts.isForOfStatement(node)) {
         if (name !== 'invariant' && name !== 'decreases') fail(tag, `@${name} annotates functions`);
         const c = loops.get(node) ?? { invariant: [], decreases: undefined };
         loops.set(node, c);

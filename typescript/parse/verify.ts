@@ -43,9 +43,10 @@ type FnInfo = {
 };
 type RecordType = { name: string; fields: [string, Prim][] };
 type CPart = Part & { contractInfo: { fc: FunctionContract; cspec: (xs: string[], r: string | undefined) => { ok: string[]; req: string[]; post: string[] };
-  loops: { k: number; node: ts.WhileStatement | ts.ForStatement; kind: 'while' | 'for'; tags: Tag[]; top: number; init: string[] }[];
-  topModels: string[]; callSites: { g: string; node: ts.CallExpression; binds: string[]; args: string[]; scs: Scope[] }[];
-  init: string; recArgs: string; invariant: (tags: Tag[]) => string } };
+  loops: { k: number; node: ts.WhileStatement | ts.ForStatement | ts.ForOfStatement; kind: 'while' | 'for' | 'forOf'; tags: Tag[]; init: string[] }[];
+  callSites: { g: string; node: ts.CallExpression; binds: string[]; args: string[]; scs: Scope[] }[];
+  route: (node: ts.Node) => { outer?: number; models: string[] };
+  init: string; recArgs: string; invariant: (loop: CPart['contractInfo']['loops'][number]) => string } };
 type Part = {
   f: ts.FunctionDeclaration; name: string; info: FnInfo; decls: string; declsB: string;
   measure: string; pBinders: string; pNames: string; recArgs: string; proof: string; specArgs: string;
@@ -528,7 +529,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       if (ts.isBinaryExpression(e)) {
         const op = e.operatorToken.getText(source);
         if (['+', '-', '*'].includes(op)) return intExpr(e.left) && intExpr(e.right);
-        if (op === '>>') return true;
+        if (op === '>>' || op === '>>>') return true;
       }
       if (ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && ts.isIdentifier(e.expression.expression) && e.expression.expression.text === 'Math' && e.expression.name.text === 'floor') return true;
       return false;
@@ -710,10 +711,11 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
             ? { kind: 'bool', model: `(${a.model}).bind fun ${x} => if ${x} then ${b.model} else some false`, proof: `(pure_and ${a.proof} ${b.proof})` }
             : { kind: 'bool', model: `(${a.model}).bind fun ${x} => if ${x} then some true else ${b.model}`, proof: `(pure_or ${a.proof} ${b.proof})` };
         }
-        if (op === '>>') {
+        if (op === '>>' || op === '>>>') {
           if (!ts.isNumericLiteral(e.right) || e.right.text !== '1') fail(e, 'only shifts by 1 are supported');
           const a = asInt(pure(e.left, scs), e.left);
-          return { kind: 'int', model: `(${a.model}).bind isar1`, proof: `(pure_isar1 ${a.proof} (n := ${numberLit(1)}) (by decide))` };
+          const g = op === '>>>' ? 'iushr1' : 'isar1';
+          return { kind: 'int', model: `(${a.model}).bind ${g}`, proof: `(pure_${g} ${a.proof} (n := ${numberLit(1)}) (by decide))` };
         }
         const a = pure(e.left, scs), b = pure(e.right, scs);
         const x = nm(), y = nm();
@@ -1110,14 +1112,12 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     /** The calls of the body: the callee, the models of the arguments, which bind the names `args`. */
     const callSites: { g: string; node: ts.CallExpression; binds: string[]; args: string[]; scs: Scope[] }[] = [];
 
-    // Loops with `@invariant` tags have named pieces, and the models of the top-level statements
-    // before them give their entry states.
-    /** A loop with `@invariant` tags: its top-level statement, and the model of the declaration of
-    its `for (let …)` head, which runs before its entry. */
-    type LoopInfo = { k: number; node: ts.WhileStatement | ts.ForStatement; kind: 'while' | 'for'; tags: Tag[]; top: number; init: string[] };
+    /** An annotated loop and the model of the declaration in its `for (let …)` head. */
+    type LoopInfo = { k: number; node: ts.WhileStatement | ts.ForStatement | ts.ForOfStatement; kind: 'while' | 'for' | 'forOf'; tags: Tag[]; init: string[] };
     const loops: LoopInfo[] = [];
     const pieceDefs: string[] = [];
-    const topModels: string[] = [];
+    const statementModels = new Map<ts.Statement, string>();
+    const conditions = new Map<ts.IfStatement, string>();
     const recBinders = () => recursive ? ' ' + scc.map(g => `(${q('rec_' + g)} : ${infos.get(g)!.params.map(p => leanType(p.ty)).join(' → ')} → Option (${infos.get(g)!.outType}))`).join(' ') : '';
     const recNames = () => recursive ? ' ' + scc.map(g => q('rec_' + g)).join(' ') : '';
     /** Whether an integer variable of the function is a counter that stays non-negative: initialized
@@ -1150,6 +1150,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       const scan = (n: ts.Node) => {
         if (ts.isBinaryExpression(n) && isAssign(n.operatorToken.kind)) target(n.left);
         if ((ts.isPrefixUnaryExpression(n) || ts.isPostfixUnaryExpression(n)) && (n.operator === ts.SyntaxKind.PlusPlusToken || n.operator === ts.SyntaxKind.MinusMinusToken)) target(n.operand);
+        if (ts.isForOfStatement(n) && !ts.isVariableDeclarationList(n.initializer)) target(n.initializer);
         if (ts.isVariableDeclaration(n)) { const b = n.name; if (ts.isIdentifier(b)) wr.add(b.text); else b.elements.forEach(e => { if (ts.isBindingElement(e) && ts.isIdentifier(e.name)) wr.add(e.name.text); }); }
         if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === 'push') target(n.expression.expression);
         if (ts.isCallExpression(n) && isModuleCall(n)) {
@@ -1161,23 +1162,26 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       scan(st);
       return wr;
     }
-    function loopPieces(st: ts.WhileStatement | ts.ForStatement, kind: 'while' | 'for', init: string[], c: string, b: string, mu: string, u?: string): string | undefined {
+    function loopPieces(st: ts.WhileStatement | ts.ForStatement | ts.ForOfStatement, kind: 'while' | 'for' | 'forOf', init: string[], c: string, b: string, mu: string, u?: string): string | undefined {
       const tags = contracts.loops.get(st)?.invariant ?? [];
       if (!tags.length) return undefined;
-      const top = f.body!.statements.indexOf(st);
-      if (top < 0) fail(st, 'a loop with @invariant is at the top level of its function');
+      if (kind === 'forOf' && all.some(v => v.name === 'iteration')) fail(st, '`iteration` is reserved in for-of contracts');
       const k = loops.length + 1;
-      loops.push({ k, node: st, kind, tags, top, init });
+      loops.push({ k, node: st, kind, tags, init });
       const L = `loop_${k}`;
       const wr = loopWrites(st);
       const ok = (v: Var) => v.ty.k === 'arr' || v.ty.k === 'recs' ? [`s.${q(v.name)}.size ≤ 4294967295`] : v.ty.k === 'int' ? [`s.${q(v.name)}.natAbs ≤ 2 ^ 53`, ...(nonneg(v.name) ? [`0 ≤ s.${q(v.name)}`] : [])] : [];
       const isParam = (v: Var) => params.some(sl => sl.v.name === v.name);
-      const frame = [...all.filter(v => !wr.has(v.name)).map(v => `s.${q(v.name)} = ${isParam(v) ? '' : 's₀.'}${q(v.name)}`), ...all.flatMap(ok)];
+      const frame = [...all.filter(v => !wr.has(v.name)).map(v => `s.${q(v.name)} = ${isParam(v) && !written.has(v.name) ? '' : 's₀.'}${q(v.name)}`), ...all.flatMap(ok)];
       const pb = params.map(sl => `(${q(sl.v.name)} : ${leanType(sl.v.ty)})`).join(' ');
       pieceDefs.push(`\n/-- What the loop ${k} of \`${name}\` keeps: the parameters it does not write, the other variables it does not write from the state \`s₀\` at its entry, and the bounds of arrays and integers. -/\ndef ${L}.frame ${pb} (s₀ s : State) : Prop :=\n  ${frame.length ? frame.join(' ∧ ') : 'True'}`);
-      pieceDefs.push(`\n/-- The test of the loop ${k} of \`${name}\`. -/\ndef ${L}.cond (s : State) : Option Bool := ${c}`);
+      if (kind !== 'forOf') pieceDefs.push(`\n/-- The test of the loop ${k} of \`${name}\`. -/\ndef ${L}.cond (s : State) : Option Bool := ${c}`);
       pieceDefs.push(`\n/-- The body of the loop ${k} of \`${name}\`. -/\ndef ${L}.body${recBinders()} : SM State R Unit :=\n${indent(b)}`);
-      pieceDefs.push(`\n/-- The measure of the loop ${k} of \`${name}\`. -/\ndef ${L}.measure : State → Nat := ${mu}`);
+      if (kind !== 'forOf') pieceDefs.push(`\n/-- The measure of the loop ${k} of \`${name}\`. -/\ndef ${L}.measure : State → Nat := ${mu}`);
+      if (kind === 'forOf') {
+        pieceDefs.push(`\n/-- The array traversed by loop ${k} of \`${name}\`. -/\ndef ${L}.array (s : State) := ${c}\n\ndef ${L}.set := ${u}`);
+        return `SM.forOf [] ${L}.array ${L}.set (${L}.body${recNames()}) 0`;
+      }
       if (u) pieceDefs.push(`\n/-- The update of the loop ${k} of \`${name}\`. -/\ndef ${L}.update : SM State R Unit :=\n${indent(u)}`);
       return kind === 'while'
         ? `SM.whileLoop [] ${L}.measure (SM.lift ${L}.cond) (${L}.body${recNames()})`
@@ -1334,8 +1338,9 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         const g = { '+': 'iadd', '-': 'isub', '*': 'imul' }[op]!;
         return { kind: 'int', model: `(${a.model}).bind fun ${y} => (${b.model}).bind fun ${z} => ${g} ${y} ${z}`, proof: `(pure_${g} ${a.proof} ${b.proof})` };
       }
-      if (op === '>>' && a.kind === 'int' && ts.isNumericLiteral(r) && r.text === '1') {
-        return { kind: 'int', model: `(${a.model}).bind isar1`, proof: `(pure_isar1 ${a.proof} (n := ${numberLit(1)}) (by decide))` };
+      if ((op === '>>' || op === '>>>') && a.kind === 'int' && ts.isNumericLiteral(r) && r.text === '1') {
+        const g = op === '>>>' ? 'iushr1' : 'isar1';
+        return { kind: 'int', model: `(${a.model}).bind ${g}`, proof: `(pure_${g} ${a.proof} (n := ${numberLit(1)}) (by decide))` };
       }
       if (op === '+' && a.kind === 'str' && b.kind === 'str') {
         return { kind: 'str', model: `(${a.model}).bind fun ${y} => (${b.model}).map fun ${z} => ${y} ++ ${z}`, proof: `(pure_sconcat ${a.proof} ${b.proof})` };
@@ -1374,12 +1379,16 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       if (sts.length === 0) return { model: 'SM.skip', proof: `(sims_nil (σ := State) (Δ := Δ) (scs := ${scsLit(scs)}) _)`, after: scs };
       const [first, ...rest] = sts;
       const h = stmt(first, scs, A);
-      if (scs.length === 1 && f.body!.statements[f.body!.statements.length - sts.length] === first) topModels[f.body!.statements.length - sts.length] = h.model;
       const t = stmts(rest, h.after, A);
       return { model: `SM.seq\n${indent(`(${h.model})\n(${t.model})`)}`, proof: `(sims_cons (scs₁ := ${scsLit(h.after)})\n${indent(`${h.proof}\n${t.proof}`)})`, after: t.after };
     }
     /** A statement; in a list, `listA` is the list's abrupt-completion predicate. */
     function stmt(st: ts.Statement, scs: Scope[], listA?: ListA): SE {
+      const result = statement(st, scs, listA);
+      statementModels.set(st, result.model);
+      return result;
+    }
+    function statement(st: ts.Statement, scs: Scope[], listA?: ListA): SE {
       const S = SCS(scs);
       const mono = (p: string) => listA ? `(Sim.mono ${p} ${listA.mono(scs)})` : p;
       const A = listA ? listA.lit(scs) : `(· = ${scsLit(scs)})`;
@@ -1480,6 +1489,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       if (ts.isIfStatement(st)) {
         const c = pure(st.expression, scs);
         if (c.kind !== 'bool') fail(st.expression, 'a condition must be a Boolean');
+        conditions.set(st, c.model);
         const t = stmt(st.thenStatement, scs);
         if (st.elseStatement) {
           const e = stmt(st.elseStatement, scs);
@@ -1583,8 +1593,9 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         const ctx = `(Δ.forOfCtx ${varLit(sa.v)} l ts)`;
         const pinsList = `[${[sa.v, ...arrParams.map(sl => sl.v)].map(varLit).join(', ')}]`;
         const bodyProof = b.proof.split('(Δ := Δ)').join(`(Δ := ${ctx})`);
+        const lp = loopPieces(st, 'forOf', [], `s.${q(sa.v.name)}`, b.model, '', setter(sx.v));
         return {
-          model: `SM.forOf [] (fun (s : State) => s.${q(sa.v.name)}) ${setter(sx.v)}\n${indent(`(${b.model}) 0`)}`,
+          model: lp ?? `SM.forOf [] (fun (s : State) => s.${q(sa.v.name)}) ${setter(sx.v)}\n${indent(`(${b.model}) 0`)}`,
           proof: mono(`(sim_forOf ${S} (ρ := R) (sa := ${slotLit(sa)}) ${inScope} rfl ${getter(sa.v)} ${hget} (sx := ${slotLit(sx)}) ${inScope} rfl rfl ${toS} (fun _ _ => rfl) (fun _ => rfl) (fun _ => trivial) ${setter(sx.v)} (fun _ _ => rfl) ${hother(sx.v)}\n  (fun l ts => by\n    have hwr : ${ctx}.writable = [${writable.map(varLit).join(', ')}] := hwr\n    have hpins : ${ctx}.pins.map Prod.fst = ${pinsList} := by simp [Fn.forOfCtx, hpins]\n    exact\n${indent(bodyProof, 4)}))`),
           after: scs,
         };
@@ -1950,9 +1961,41 @@ refine link_run (σ := ${q(name)}.State) (ρ := ${q(name)}.R) (s₀ := (${init} 
       }
       return { ok, req, post };
     }
-    const contractInfo = { fc, cspec, pTypes, loops, topModels, callSites, init, recArgs: recArgs.trim(), invariant: (tags: Tag[]) => {
+    /** The execution prefix to a statement, rooted at the function or its enclosing loop's body. */
+    function route(node: ts.Node): { outer?: number; models: string[] } {
+      const contains = (n: ts.Node) => n.pos <= node.pos && node.end <= n.end;
+      let outer: LoopInfo | undefined;
+      for (let n = node.parent; n && n !== f; n = n.parent) {
+        if (ts.isWhileStatement(n) || ts.isForStatement(n) || ts.isForOfStatement(n)) {
+          if (!contains(n.statement)) fail(node, 'contract calls in loop heads are unsupported');
+          outer = loops.find(l => l.node === n);
+          if (!outer) fail(node, 'an enclosing loop needs @invariant for a nested contract');
+          break;
+        }
+      }
+      const models: string[] = [];
+      const visit = (st: ts.Statement) => {
+        if (st === node || (!ts.isBlock(st) && !ts.isIfStatement(st))) return;
+        if (ts.isBlock(st)) {
+          for (const child of st.statements) {
+            if (contains(child)) { visit(child); break; }
+            models.push(statementModels.get(child)!);
+          }
+        } else {
+          if (contains(st.expression)) return;
+          const yes = contains(st.thenStatement);
+          models.push(`SM.step fun (s : State) => (${conditions.get(st)}).bind fun b => if b = ${yes} then some s else none`);
+          visit(yes ? st.thenStatement : st.elseStatement!);
+        }
+      };
+      if (outer?.kind === 'forOf') models.push(`SM.step fun (s : State) => some (loop_${outer.k}.set s (loop_${outer.k}.array s)[i]!)`);
+      visit(outer ? outer.node.statement : f.body!);
+      return { outer: outer?.k, models };
+    }
+    const contractInfo = { fc, cspec, pTypes, loops, callSites, route, init, recArgs: recArgs.trim(), invariant: (loop: LoopInfo) => {
       const env = new Map<string, CV>(all.map(v => [v.name, vOf(`s.${q(v.name)}`, v.ty)]));
-      return tags.map(t => asProp(logic(t.expr, env, undefined), t.expr)).join(' ∧ ');
+      if (loop.kind === 'forOf') env.set('iteration', { code: 'i', ty: 'nat' });
+      return loop.tags.map(t => asProp(logic(t.expr, env, new Map(params.map(sl => [sl.v.name, vOf(q(sl.v.name), sl.v.ty)]))), t.expr)).join(' ∧ ');
     } };
     return {
       f, name, info, decls: at(f, declsA.join('\n')), declsB: at(f, lines.join('\n')), measure: recursive ? `${q(name)}.measure ${pNames}` : '',
@@ -1995,7 +2038,7 @@ ${cases.join('\n')}`));
   `@invariant` its invariant, entry and exit, per call of a function with a contract the
   obligation of its precondition, and per function its `_spec` theorem. */
   function contractCommands(parts: CPart[], recursive: boolean): string[] {
-    const has = (p: CPart) => p.contractInfo.fc.requires.length + p.contractInfo.fc.ensures.length + p.contractInfo.loops.length > 0;
+    const has = (p: CPart) => p.contractInfo.fc.requires.length + p.contractInfo.fc.ensures.length + p.contractInfo.loops.length > 0 || p.contractInfo.callSites.some(c => contractNames.has(c.g));
     if (!parts.some(has) || parts.some(p => p.contractInfo.fc.spec)) return [];
     const out: string[] = [];
     const file = str(tr.file);
@@ -2028,51 +2071,93 @@ ${cases.join('\n')}`));
       const ih = recursive ? parts.map(g => `(${q('ih_' + g.name)} : ${specProp(g, prime(g), measureOf(p, xs))})`).join(' ') : '';
       const binders = `${p.pBinders} ${c.ok.map((o, i) => `(${q('hok_' + i)} : ${o})`).join(' ')} ${c.req.map((r, i) => `(${q('requires_' + (i + 1))} : ${r})`).join(' ')} ${ih}`;
       const { deps, specs, facts, eqs } = factsOf(p);
+      const invArgs = (l: CPart['contractInfo']['loops'][number]) => {
+        let old = false;
+        const visit = (n: ts.Node) => {
+          if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === 'old') old = true;
+          ts.forEachChild(n, visit);
+        };
+        l.tags.forEach(t => visit(t.expr));
+        return old ? xs.join(' ') + ' ' : '';
+      };
+      const inv = (l: CPart['contractInfo']['loops'][number]) => `${q(p.name)}.loop_${l.k}.invariant ${invArgs(l)}`;
       const hypArgs = [...xs, ...c.ok.map((_, i) => q('hok_' + i)), ...c.req.map((_, i) => q('requires_' + (i + 1))), ...(recursive ? parts.map(g => q('ih_' + g.name)) : [])].join(' ');
       /** Runs the loops `ls` of the model, each from its entry state by its `init` and `exit`. */
       const runLoops = (ls: CPart['contractInfo']['loops']) => ls.map(l => {
         const L = `${q(p.name)}.loop_${l.k}`;
         const exits = [...(without(l, ts.SyntaxKind.BreakStatement) ? [`${L}.no_break`] : []), ...(without(l, ts.SyntaxKind.ReturnStatement) ? [`${L}.no_return`] : [])];
         const body = exits.length === 2 ? [] : [`${L}.body`];
-        return `ts_loop ${L}.measure (fun s h => ${L}.exit ${hypArgs} s s (${L}.init ${hypArgs} s h)) [${[`${L}.entry`, `${L}.frame`, `${L}.invariant`, `${L}.cond`, ...exits, ...body, ...(l.kind === 'for' ? [`${L}.update`] : []), unfoldModel(p)].join(', ')}]; `;
+        const outer = ci.route(l.node).outer;
+        const parent = ci.loops.find(j => j.k === outer);
+        const O = `${q(p.name)}.loop_${outer}`;
+        const condProof = outer ? (parent?.kind === 'forOf' ? ' (by simpa only [] using hcond)' : ` (by simpa [${O}.cond, ts_model] using hcond)`) : '';
+        const initCall = outer ? `hinit_loop_${l.k}${condProof}` : `${L}.init ${hypArgs}`;
+        if (l.kind === 'forOf') return `all_goals try ts_loop ${L}.array (fun t h => ${L}.exit ${hypArgs} t 0 t (${initCall} t h)) [${L}.entry, ${L}.frame, ${L}.invariant, ${L}.array, ${L}.set, ${[...exits, ...body].join(', ')}, ${unfoldModel(p)}]; `;
+        return `all_goals try ts_loop ${L}.measure (fun t h => ${L}.exit ${hypArgs} t t (${initCall} t h)) [${[`${L}.entry`, `${L}.frame`, `${L}.invariant`, `${L}.cond`, ...exits, ...body, ...(l.kind === 'for' ? [`${L}.update`] : []), unfoldModel(p)].join(', ')}]; `;
       }).join('');
       /** The obligations and theorems the runs of the loops `ls` use. */
       const loopDeps = (ls: CPart['contractInfo']['loops']) => [...deps, ...ls.flatMap(l => [`${q(p.name)}.loop_${l.k}.init`, `${q(p.name)}.loop_${l.k}.exit`])].join(', ');
-      const auto = (pre: string, ls: CPart['contractInfo']['loops']) => `ts_stage "model" =>\n    ${pre.replace(/\n  /g, '\n    ')}simp only [${unfoldModel(p)}] at *\n  ts_stage "loops" =>\n    skip${ls.length ? '\n    ' + runLoops(ls).replace(/; $/, '').replace(/; ts_loop/g, '\n    ts_loop') : ''}\n  ts_stage "${ci.loops.length ? 'loop execution' : 'execution'}" =>\n    ts_exec [${[...specs, ...(recursive ? parts.map(g => q('ih_' + g.name)) : [])].join(', ')}]\n  ts_stage "closing" =>\n    all_goals ts_auto [${facts.join(', ')}] [${eqs.join(', ')}]`;
+      const auto = (pre: string, ls: CPart['contractInfo']['loops']) => `ts_stage "model" =>\n    ${pre.replace(/\n  /g, '\n    ')}simp only [${unfoldModel(p)}] at *\n  ts_stage "loops" =>\n    skip${ls.some(l => ci.route(l.node).outer) ? '\n    all_goals ts_prepare [' + specs.join(', ') + ']' : ''}${ls.length ? '\n    ' + runLoops(ls).replace(/; $/, '').replace(/; all_goals/g, '\n    all_goals') : ''}\n  ts_stage "${ci.loops.length ? 'loop execution' : 'execution'}" =>\n    all_goals ts_exec [${[...specs, ...(recursive ? parts.map(g => q('ih_' + g.name)) : [])].join(', ')}]\n  ts_stage "closing" =>\n    all_goals ts_auto [${facts.join(', ')}] [${eqs.join(', ')}]`;
       /** The state after the top-level statements before statement `j` and the models `after`. */
-      const prefixDef = (nm: string, j: number, after: string[], doc: string) => {
-        const models = [...ci.topModels.slice(0, j), ...after];
+      const prefixDef = (nm: string, models: string[], outer: number | undefined, doc: string) => {
         const prefix = models.reduceRight((acc, m) => `SM.seq (${m}) (${acc})`, 'SM.skip');
         const inst = recursive ? prefix.replace(/«rec_([^»]*)»/g, (_, g) => `(${ci.recArgs.split(/ (?=\(fun)/)[parts.findIndex(x => x.name === g)]})`) : prefix;
-        return `namespace ${q(p.name)}\n\n/-- ${doc} -/\ndef ${nm} ${p.pBinders} : Option State :=\n  match ((${inst} : SM State R Unit) (${ci.init} : State) : Res State R Unit) with\n  | .ok () s => some s\n  | _ => none\n\nend ${q(p.name)}`;
+        return `namespace ${q(p.name)}\n\n/-- ${doc} -/\ndef ${nm} ${p.pBinders}${outer ? `${ci.loops.find(l => l.k === outer)?.kind === 'forOf' ? ' (i : Nat)' : ''} (sOuter : State)` : ''} : Option State :=\n  match ((${inst} : SM State R Unit) (${outer ? 'sOuter' : ci.init} : State) : Res State R Unit) with\n  | .ok () s => some s\n  | _ => none\n\nend ${q(p.name)}`;
       };
-      /** Whether a loop's body has a statement of kind `k`, and no nested `for` loop, whose models these facts do not cover. */
+      /** Whether a loop's body contains a statement of kind `k`. */
       const without = (l: CPart['contractInfo']['loops'][number], k: ts.SyntaxKind) => {
         let found = false;
         const scan = (n: ts.Node) => {
-          if (n.kind === k || ts.isForStatement(n) || ts.isForOfStatement(n)) found = true;
+          if (n.kind === k) found = true;
           ts.forEachChild(n, scan);
         };
         scan(l.node.statement);
         return !found;
       };
+      const context = (node: ts.Node) => {
+        const r = ci.route(node);
+        const outer = ci.loops.find(l => l.k === r.outer);
+        const O = `${q(p.name)}.loop_${r.outer}`;
+        return { ...r, outer,
+          binders: outer?.kind === 'forOf' ? ` (s₀ : ${q(p.name)}.State) (i : Nat) (sOuter : ${q(p.name)}.State) (hframe : ${O}.frame ${xs.join(' ')} s₀ sOuter) (hinv : ${inv(outer)}i sOuter) (hcond : i < (${O}.array sOuter).size)` : outer ? ` (s₀ sOuter : ${q(p.name)}.State) (hframe : ${O}.frame ${xs.join(' ')} s₀ sOuter) (hinv : ${inv(outer)}sOuter) (hcond : ${O}.cond sOuter = some true)` : '',
+          unfold: outer ? `${O}.frame, ${O}.invariant, ${outer.kind === 'forOf' ? `${O}.array, ${O}.set` : `${O}.cond`}, ` : '',
+          start: outer ? `${outer.kind === 'forOf' ? ' i' : ''} sOuter` : '',
+          previous: ci.loops.filter(l => l.node.end <= node.pos && ci.route(l.node).outer === r.outer),
+        };
+      };
+      for (const l of ci.loops) {
+        const L = `${q(p.name)}.loop_${l.k}`;
+        out.push(at(l.node, `/-- The invariant of the loop ${l.k} of \`${p.name}\`. -/\ndef ${L}.invariant ${invArgs(l) ? p.pBinders : ''} ${l.kind === 'forOf' ? '(i : Nat) ' : ''}(s : ${q(p.name)}.State) : Prop :=\n  ${ci.invariant(l)}`));
+      }
+      const captureEntries = (ls: CPart['contractInfo']['loops']) => ls.filter(j => ci.route(j.node).outer).map(j => {
+        const parent = ci.loops.find(l => l.k === ci.route(j.node).outer)!;
+        return `have hinit_loop_${j.k} := ${q(p.name)}.loop_${j.k}.init ${hypArgs} s₀ ${parent.kind === 'forOf' ? 'i ' : ''}sOuter hframe hinv`;
+      }).join('\n  ');
       // Loops.
       for (const l of ci.loops) {
         const L = `${q(p.name)}.loop_${l.k}`;
         const pos = str(position(l.node));
-        out.push(at(l.node, `/-- The invariant of the loop ${l.k} of \`${p.name}\`. -/\ndef ${L}.invariant (s : ${q(p.name)}.State) : Prop :=\n  ${ci.invariant(l.tags)}`));
-        out.push(at(l.node, prefixDef(`loop_${l.k}.entry`, l.top, l.init, `The state at the loop ${l.k} of \`${p.name}\`${l.init.length ? ', after the declaration of its head' : ''}.`)));
+        const ctx = context(l.node);
+        const children = ci.loops.filter(j => ci.route(j.node).outer === l.k);
+        out.push(at(l.node, prefixDef(`loop_${l.k}.entry`, [...ctx.models, ...l.init], ctx.outer?.k, `The state at the loop ${l.k} of \`${p.name}\`${l.init.length ? ', after the declaration of its head' : ''}.`)));
         const recB = recursive ? ' ' + ci.recArgs.split(/ (?=\(fun)/).map((_, i) => `(${q('rec_' + parts[i].name)} : ${parts[i].info.params.map(x => leanType(x.ty)).join(' → ')} → Option (${parts[i].info.outType}))`).join(' ') : '';
-        if (without(l, ts.SyntaxKind.BreakStatement)) out.push(at(l.node, `/-- The body of the loop ${l.k} of \`${p.name}\` has no \`break\`. -/\ntheorem ${L}.no_break${recB} (s s' : ${q(p.name)}.State) (lb : Option String) : (${L}.body${recursive ? ' ' + parts.map(g => q('rec_' + g.name)).join(' ') : ''} s = .brk lb s') = False :=\n  eq_false (by unfold ${L}.body; ts_no_break)`));
-        if (without(l, ts.SyntaxKind.ReturnStatement)) out.push(at(l.node, `/-- The body of the loop ${l.k} of \`${p.name}\` has no \`return\`. -/\ntheorem ${L}.no_return${recB} (s s' : ${q(p.name)}.State) (v : ${q(p.name)}.R) : (${L}.body${recursive ? ' ' + parts.map(g => q('rec_' + g.name)).join(' ') : ''} s = .ret v s') = False :=\n  eq_false (by unfold ${L}.body; ts_no_return)`));
+        if (without(l, ts.SyntaxKind.BreakStatement)) out.push(at(l.node, `/-- The body of the loop ${l.k} of \`${p.name}\` has no \`break\`. -/\ntheorem ${L}.no_break${recB} (s s' : ${q(p.name)}.State) (lb : Option String) : (${L}.body${recursive ? ' ' + parts.map(g => q('rec_' + g.name)).join(' ') : ''} s = .brk lb s') = False :=\n  eq_false (by unfold ${L}.body${ci.loops.filter(j => l.node.pos < j.node.pos && j.node.end < l.node.end).map(j => ` ${q(p.name)}.loop_${j.k}.body`).join('')}; ts_no_break)`));
+        if (without(l, ts.SyntaxKind.ReturnStatement)) out.push(at(l.node, `/-- The body of the loop ${l.k} of \`${p.name}\` has no \`return\`. -/\ntheorem ${L}.no_return${recB} (s s' : ${q(p.name)}.State) (v : ${q(p.name)}.R) : (${L}.body${recursive ? ' ' + parts.map(g => q('rec_' + g.name)).join(' ') : ''} s = .ret v s') = False :=\n  eq_false (by unfold ${L}.body${ci.loops.filter(j => l.node.pos < j.node.pos && j.node.end < l.node.end).map(j => ` ${q(p.name)}.loop_${j.k}.body`).join('')}; ts_no_return)`));
         const body = `(${L}.body${recursive ? ' ' + ci.recArgs : ''})`;
-        out.push(at(l.node, `ts_obligation ${L}.init ${file} ${pos} "loop invariant on entry" [${loopDeps(ci.loops.filter(j => j.k < l.k))}] ${binders} :\n  ∀ s, ${L}.entry ${xs.join(' ')} = some s → ${L}.frame ${xs.join(' ')} s s ∧ ${L}.invariant s := by\n  intro s hs\n  ${auto(`simp only [${L}.entry, ${L}.frame, ${L}.invariant] at *; `, ci.loops.filter(j => j.k < l.k))}`));
-        const I = `(fun s => ${L}.frame ${xs.join(' ')} s₀ s ∧ ${L}.invariant s)`;
+        if (l.kind === 'forOf') {
+          const I = `(fun i s => ${L}.frame ${xs.join(' ')} s₀ s ∧ ${inv(l)}i s)`;
+          out.push(at(l.node, `ts_obligation ${L}.init ${file} ${pos} "loop invariant on entry" [${loopDeps(ctx.previous)}] ${binders}${ctx.binders} :\n  ∀ s, ${L}.entry ${xs.join(' ')}${ctx.start} = some s → ${L}.frame ${xs.join(' ')} s s ∧ ${inv(l)}0 s := by\n  intro s hs\n  ${auto(`${captureEntries(ctx.previous)}\n  simp only [${ctx.unfold}${L}.entry, ${L}.frame, ${L}.invariant] at *; `, ctx.previous)}`));
+          out.push(at(l.node, `ts_obligation ${L}.preserved ${file} ${pos} "loop invariant preservation" [${loopDeps(children)}] ${binders} (s₀ : ${q(p.name)}.State) (i : Nat) (sOuter : ${q(p.name)}.State) (hframe : ${L}.frame ${xs.join(' ')} s₀ sOuter) (hinv : ${inv(l)}i sOuter) :\n  i ≤ (${L}.array sOuter).size ∧ SM.ForOfStep ${L}.array ${L}.set ${body} ${I} i sOuter := by\n  ${auto(`${children.length ? `${captureEntries(children)}\n  by_cases hcond : i < (${L}.array sOuter).size\n  all_goals ` : ''}simp only [SM.ForOfStep, ${L}.array, ${L}.set, ${L}.body, ${L}.frame, ${L}.invariant] at *; `, children)}`));
+          out.push(at(l.node, `ts_theorem ${L}.exit ${pos} [${L}.preserved] ${binders} :\n  ∀ s₀ i s, ${L}.frame ${xs.join(' ')} s₀ s ∧ ${inv(l)}i s → SM.ForOfExit ${L}.array ${L}.set ${body} ${I} (SM.forOf [] ${L}.array ${L}.set ${body} i s) := by\n  exact fun s₀ => SM.forOf_inv (fun i s h => ${L}.preserved ${hypArgs} s₀ i s h.1 h.2)`));
+          continue;
+        }
+        out.push(at(l.node, `ts_obligation ${L}.init ${file} ${pos} "loop invariant on entry" [${loopDeps(ctx.previous)}] ${binders}${ctx.binders} :\n  ∀ s, ${L}.entry ${xs.join(' ')}${ctx.start} = some s → ${L}.frame ${xs.join(' ')} s s ∧ ${inv(l)}s := by\n  intro s hs\n  ${auto(`${captureEntries(ctx.previous)}\n  simp only [${ctx.unfold}${L}.entry, ${L}.frame, ${L}.invariant] at *; `, ctx.previous)}`));
+        const I = `(fun s => ${L}.frame ${xs.join(' ')} s₀ s ∧ ${inv(l)}s)`;
         const step = l.kind === 'while' ? `SM.LoopStep ${L}.cond ${body} ${L}.measure ${I} s` : `SM.ForStep ${L}.cond ${L}.update ${body} ${L}.measure ${I} s`;
-        out.push(at(l.node, `ts_obligation ${L}.preserved ${file} ${pos} "loop invariant preservation" [${deps.join(', ')}] ${binders} (s₀ s : ${q(p.name)}.State) (hframe : ${L}.frame ${xs.join(' ')} s₀ s) (hinv : ${L}.invariant s) :\n  ${step} := by\n  ${auto(`simp only [SM.LoopStep, SM.ForStep, ${L}.cond, ${L}.body, ${L}.measure, ${L}.frame, ${L}.invariant${l.kind === 'for' ? `, ${L}.update` : ''}] at *; `, [])}`));
+        out.push(at(l.node, `ts_obligation ${L}.preserved ${file} ${pos} "loop invariant preservation" [${loopDeps(children)}] ${binders} (s₀ s : ${q(p.name)}.State) (hframe : ${L}.frame ${xs.join(' ')} s₀ s) (hinv : ${inv(l)}s) :\n  ${step} := by\n  ${auto(`${children.length ? `let sOuter := s\n  ${captureEntries(children)}\n  by_cases hcond : ${L}.cond sOuter = some true\n  all_goals ` : ''}simp only [SM.LoopStep, SM.ForStep, ${L}.cond, ${L}.body, ${L}.measure, ${L}.frame, ${L}.invariant${l.kind === 'for' ? `, ${L}.update` : ''}] at *; `, children)}`));
         const loopTerm = l.kind === 'while' ? `SM.whileLoop [] ${L}.measure (SM.lift ${L}.cond) ${body} s` : `SM.forLoop [] ${L}.measure (SM.lift ${L}.cond) ${L}.update ${body} s`;
         const exit = l.kind === 'while' ? `SM.LoopExit ${L}.cond ${body} ${I} (${loopTerm})` : `SM.LoopExit ${L}.cond ${body} ${I} (${loopTerm})`;
-        out.push(at(l.node, `ts_theorem ${L}.exit ${pos} [${L}.preserved] ${binders} :\n  ∀ s₀ s, ${L}.frame ${xs.join(' ')} s₀ s ∧ ${L}.invariant s → ${exit} := by\n  exact fun s₀ => SM.${l.kind === 'while' ? 'whileLoop_inv' : 'forLoop_inv'} (fun s h => ${L}.preserved ${hypArgs} s₀ s h.1 h.2)`));
+        out.push(at(l.node, `ts_theorem ${L}.exit ${pos} [${L}.preserved] ${binders} :\n  ∀ s₀ s, ${L}.frame ${xs.join(' ')} s₀ s ∧ ${inv(l)}s → ${exit} := by\n  exact fun s₀ => SM.${l.kind === 'while' ? 'whileLoop_inv' : 'forLoop_inv'} (fun s h => ${L}.preserved ${hypArgs} s₀ s h.1 h.2)`));
       }
       // Calls of functions with contracts.
       const counts = new Map<string, number>();
@@ -2081,23 +2166,23 @@ ${cases.join('\n')}`));
         const k = (counts.get(cs.g) ?? 0) + 1;
         counts.set(cs.g, k);
         const top = p.f.body!.statements.findIndex(st => st.pos <= cs.node.pos && cs.node.end <= st.end);
-        if (top < 0 || cs.scs.length !== 1 || ci.loops.some(l => l.node.pos <= cs.node.pos && cs.node.end <= l.node.end)) fail(cs.node, `a call of ${cs.g}, which has a contract, is at the top level of its function`);
+        const ctx = context(cs.node);
         const gp = parts.find(x => x.name === cs.g) ?? partOf.get(cs.g)!;
         const gc = specAt(gp, cs.args, 'r');
-        const nmAt = `at_${top + 1}`;
-        if (!out.some(o => o.includes(`def ${nmAt} `) && o.includes(`namespace ${q(p.name)}`))) out.push(at(p.f, prefixDef(nmAt, top, [], `The state at the top-level statement ${top + 1} of \`${p.name}\`.`)));
+        const nmAt = ctx.outer || cs.scs.length !== 1 ? `at_${cs.g}_${k}` : `at_${top + 1}`;
+        if (!out.some(o => o.includes(`def ${nmAt} `) && o.includes(`namespace ${q(p.name)}`))) out.push(at(p.f, prefixDef(nmAt, ctx.models, ctx.outer?.k, `The state at the call ${k} of \`${cs.g}\` in \`${p.name}\`.`)));
         const binds = cs.binds.map(b => {
           const m = /^\((.*)\)\.bind fun (\S+) =>$/s.exec(b)!;
           const model = recursive ? m[1].replace(/«rec_([^»]*)»/g, (_, g) => `(${ci.recArgs.split(/ (?=\(fun)/)[parts.findIndex(x => x.name === g)]})`) : m[1];
           return `∀ ${m[2]}, (${model}) = some ${m[2]} → `;
         }).join('');
         const N = `${q(p.name)}.${q(cs.g + '_' + k)}.requires`;
-        out.push(at(cs.node, `ts_obligation ${N} ${file} ${str(position(cs.node))} "precondition of ${cs.g}" [${loopDeps(ci.loops.filter(l => l.top < top))}] ${binders} :\n  ∀ s, ${q(p.name)}.${nmAt} ${xs.join(' ')} = some s → ${binds}${conj([...gc.ok, ...gc.req])} := by\n  intro s hs\n  ${auto(`simp only [${q(p.name)}.${nmAt}] at *; `, ci.loops.filter(l => l.top < top))}`));
+        out.push(at(cs.node, `ts_obligation ${N} ${file} ${str(position(cs.node))} "precondition of ${cs.g}" [${loopDeps(ctx.previous)}] ${binders}${ctx.binders} :\n  ∀ s, ${q(p.name)}.${nmAt} ${xs.join(' ')}${ctx.start} = some s → ${binds}${conj([...gc.ok, ...gc.req])} := by\n  intro s hs\n  ${auto(`${captureEntries(ctx.previous)}\n  simp only [${ctx.unfold}${q(p.name)}.${nmAt}] at *; `, ctx.previous)}`));
       }
       // The function's contract.
       const pos = str(position(p.f));
-      out.push(at(p.f, `ts_obligation ${q(p.name)}.returns ${file} ${pos} "termination without leaving the model" [${loopDeps(ci.loops)}] ${binders} :\n  ∃ r, ${q(p.name)} ${xs.join(' ')} = some r := by\n  ${auto(`unfold ${q(p.name)}\n  `, ci.loops)}`));
-      ci.fc.ensures.forEach((t, i) => out.push(at(t.expr, `ts_obligation ${q(p.name)}.ensures_${i + 1} ${file} ${str(position(t.expr))} ${str('postcondition `' + t.text + '`')} [${loopDeps(ci.loops)}] ${binders} :\n  ∀ r, ${q(p.name)} ${xs.join(' ')} = some r → ${c.post[i]} := by\n  intro r hr\n  ${auto(`unfold ${q(p.name)} at ${recursive ? 'hr' : '*'}\n  `, ci.loops)}`)));
+      out.push(at(p.f, `ts_obligation ${q(p.name)}.returns ${file} ${pos} "termination without leaving the model" [${loopDeps(ci.loops.filter(l => !ci.route(l.node).outer))}] ${binders} :\n  ∃ r, ${q(p.name)} ${xs.join(' ')} = some r := by\n  ${auto(`unfold ${q(p.name)}\n  `, ci.loops.filter(l => !ci.route(l.node).outer))}`));
+      ci.fc.ensures.forEach((t, i) => out.push(at(t.expr, `ts_obligation ${q(p.name)}.ensures_${i + 1} ${file} ${str(position(t.expr))} ${str('postcondition `' + t.text + '`')} [${loopDeps(ci.loops.filter(l => !ci.route(l.node).outer))}] ${binders} :\n  ∀ r, ${q(p.name)} ${xs.join(' ')} = some r → ${c.post[i]} := by\n  intro r hr\n  ${auto(`unfold ${q(p.name)} at ${recursive ? 'hr' : '*'}\n  `, ci.loops.filter(l => !ci.route(l.node).outer))}`)));
     }
     // The `_spec` theorems.
     const oblig = (p: CPart) => [`${q(p.name)}.returns`, ...p.contractInfo.fc.ensures.map((_, i) => `${q(p.name)}.ensures_${i + 1}`)];

@@ -23,6 +23,8 @@ verify_ts "generated/stringMethods.ts"
 verify_ts "generated/records.ts"
 verify_ts "generated/inPlace.ts"
 verify_ts "generated/mutual.ts"
+verify_ts "generated/nested.ts"
+verify_ts "generated/forOfCopy.ts"
 
 /-- The length predicates compute the parity of the length, by induction on it. -/
 theorem evenLength_oddLength (n : Nat) : ∀ xs : Array JS.Number, xs.size = n →
@@ -51,5 +53,23 @@ theorem evenLength.ensures_1 := by
   rw [h.2]
   simp only [Option.some.injEq, decide_eq_true_eq]
   omega
+
+open JS.Shallow in
+theorem forOfCopy.loop_1.preserved := by
+  simp only [forOfCopy.loop_1.frame, forOfCopy.loop_1.invariant] at hframe hinv
+  obtain ⟨hxs, hs, _⟩ := hframe
+  obtain ⟨hi, hout⟩ := hinv
+  constructor
+  · exact hi
+  unfold SM.ForOfStep forOfCopy.loop_1.array
+  split
+  · rename_i hlt
+    have hixs : i < xs.size := by simpa [hxs] using hlt
+    have hiCap : i < 4294967295 := by omega
+    simp (disch := omega) [ts_model, forOfCopy.loop_1.set, forOfCopy.loop_1.body, forOfCopy.loop_1.frame,
+      forOfCopy.loop_1.invariant, SM.seq, SM.bind, SM.step, SM.skip,
+      JS.Shallow.pushA, hout, hxs, hiCap]
+    all_goals omega
+  · trivial
 
 end Generated
