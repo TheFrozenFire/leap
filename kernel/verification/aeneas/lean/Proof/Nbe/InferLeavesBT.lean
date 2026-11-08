@@ -71,7 +71,6 @@ theorem inferFree_specBT {W names fs} (ih : CoreSpec W names fs)
 /-- Sort inference imports and substitutes its level, checks parameter support
 at full grade, and returns the successor sort. -/
 theorem inferSort_specBT {W names fs} (himport : ImportLevelBT W names) (hsubst : SubstLevelBT W names)
-    (hallowed : LevelAllowedBT W names) (huniv : UniverseConstructorsBT W names) (hsort : SortValueBT W names)
     {self check env e j out G Δ σ}
     (h : inferSortBranchBT fs self check env e j = ok out) (hi : Inv W G Δ names self)
     (hn : W.node e = some (.Sort j)) (he : EnvRep (Rd.ofEngine names self) env σ)
@@ -92,10 +91,10 @@ theorem inferSort_specBT {W names fs} (himport : ImportLevelBT W names) (hsubst 
         ValOut σ.Below (G.termOrigin W Δ env e) (fun Δ'' T => InferD W Δ'' (if check then .full else .io) σ e T) Δ' G') := by
     intro check out h ha
     obtain ⟨⟨l3, univ⟩, hc3, h⟩ := bind_eq_ok h
-    obtain ⟨hi3, hs3, hl3⟩ := huniv.1 en2 l2 l3 univ G Δ (u.under σ) hc3 hi2 hl2
+    obtain ⟨hi3, hs3, hl3⟩ := (universeConstructors_of_invBT W names).1 en2 l2 l3 univ G Δ (u.under σ) hc3 hi2 hl2
     obtain ⟨⟨v, en3⟩, hc4, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    obtain ⟨G4, Δ4, hg4, hf4, hi4, hs4, hq4⟩ := hsort _ l3 v en3 G Δ (u.under σ).succ hc4 hi3 hl3
+    obtain ⟨G4, Δ4, hg4, hf4, hi4, hs4, hq4⟩ := sortValue_of_invBT W names _ l3 v en3 G Δ (u.under σ).succ hc4 hi3 hl3
     have hs03 := (hs1.trans hs2).trans hs3
     refine ⟨G4, Δ4, (GhostExtends.refl G (Rd.ofEngine names self)).trans hg4 hs03, hf4, hi4, hs03.trans hs4, fun t ht => ?_⟩
     obtain ⟨T, hT, hscT, hoT, hatT⟩ := hq4 t ht
@@ -116,7 +115,7 @@ theorem inferSort_specBT {W names fs} (himport : ImportLevelBT W names) (hsubst 
       obtain ⟨err, _, h⟩ := bind_eq_ok h
       cases Result.ok_injective h
       exact ⟨G, Δ, .refl _ _, .refl _, hi2, hs1.trans hs2, fun _ h => by cases h⟩
-    | true => exact finish true out h (fun _ => hallowed en2 l2 G Δ (u.under σ) hi2 hl2 hc3)
+    | true => exact finish true out h (fun _ => levelAllowed_of_invBT W names en2 l2 G Δ (u.under σ) hi2 hl2 hc3)
 
 /-- Natural literals obtain the known Nat type without additional checking. -/
 theorem inferNat_specBT {W names fs} (hnamed : NamedEmptyBT W names)

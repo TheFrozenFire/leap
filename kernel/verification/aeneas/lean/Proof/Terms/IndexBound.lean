@@ -129,6 +129,13 @@ private instance boundRequestInvariant : RequestInvariant NodeCountBound where
   node := fun hw h => storage_node_bound hw h
   frame := fun hw _ he => by simpa only [NodeCountBound, he] using hw
 
+/-- Successful node construction preserves the reserved source-index bound. -/
+theorem node_count_bound {t t' node result}
+    (bound : (arenaData t.scope.nodes).length ≤ U32.max)
+    (call : term.Terms.node t node = ok (result, t')) :
+    (arenaData t'.scope.nodes).length ≤ U32.max :=
+  request_node (P := NodeCountBound) bound call
+
 /-- Successful requests preserve the source-term index bound independently of semantic readings. -/
 theorem StoreReachable.node_count_bound {env locals t} (hr : StoreReachable env locals t) :
     (arenaData t.scope.nodes).length ≤ U32.max := by

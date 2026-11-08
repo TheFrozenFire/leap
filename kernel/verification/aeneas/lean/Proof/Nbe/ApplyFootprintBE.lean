@@ -22,7 +22,7 @@ theorem CElim.LocalPrefixAll.append {W n xs ys} (hx : CElim.LocalPrefixAll W n x
 theorem apply_footprint_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
     (hnat : NeedsBE.NatSpec W names) (hneutral : NeedsBE.NeutralAppSpec W names)
-    (hnatfp : NeedsBE.NatFootprintSpec) (hneutralfp : NeedsBE.NeutralAppFootprintSpec) :
+    :
     Contract.apply_footprint W names (Proof.Core.body fs) := by
   intro self f arg out h G Δ a b hinv ha hb hba hbb huf hub n hp hap hbp
   let o := G.pairOrigin f arg
@@ -45,7 +45,7 @@ theorem apply_footprint_body (W : World) (names : verified_arena.Arena env.NameK
       hneutral self f (.App arg) v self1 happ G Δ ch es (.app b) o hinv ha (.app hb)
         huo hof (by intro v he; cases he; exact hoa)
     obtain ⟨hr, hu⟩ := hq v rfl
-    exact ⟨(hneutralfp _ _ _ _ _ happ).mono (Nat.zero_le n), hinv1.prefixes,
+    exact ⟨(NeedsBE.neutralAppFootprint_spec _ _ _ _ _ happ).mono (Nat.zero_le n), hinv1.prefixes,
       fun r he => by cases he; exact ⟨_, hr, hap.1, hap.2.append ⟨hbp, trivial⟩⟩⟩
   cases node with
   | Neutral hd sp =>
@@ -80,7 +80,7 @@ theorem apply_footprint_body (W : World) (names : verified_arena.Arena env.NameK
               cases Result.ok_injective h
               obtain ⟨G1, Δ1, hg, hf, hinv1, hx, hq⟩ := hnat _ _ _ _ hmake G Δ hinv
               obtain ⟨hr, hu⟩ := hq v rfl
-              exact ⟨(hnatfp _ _ _ _ hmake).mono (Nat.zero_le n), hinv1.prefixes,
+              exact ⟨(NeedsBE.natFootprint_spec _ _ _ _ hmake).mono (Nat.zero_le n), hinv1.prefixes,
                 fun r he => by cases he; exact ⟨_, hr, trivial⟩⟩
         | _ => exact neutral _ _ rfl h
       · simp only [hsp0] at h

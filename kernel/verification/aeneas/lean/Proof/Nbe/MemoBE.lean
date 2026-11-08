@@ -26,13 +26,13 @@ theorem pack_ne_empty {a b : U32} {key : U64} (h : table.pack a b = ok key)
 /-- Memo evaluation bypasses context-dependent terms, replays hits, and records misses at the key origin. -/
 theorem eval_memo_semantics (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
-    (hmeta : NeedsBE.FreeMetadataSpec W names) (hkey : NeedsBE.KeyEnvSpec W names) :
+    (hkey : NeedsBE.KeyEnvSpec W names) :
     EvalSemantics W names (Proof.Core.eval_memo (Proof.Core.body fs)) := by
   intro self env e out h G Δ σ hinv hσ hb hu hterms
   dsimp only [Proof.Core.eval_memo, Proof.Core.body] at h
   obtain ⟨view, hv, h⟩ := bind_eq_ok h
   obtain ⟨free, hfree, h⟩ := bind_eq_ok h
-  have hgate := has_free_scoped hmeta hinv hv hterms hfree
+  have hgate := has_free_scoped hinv hv hterms hfree
   split at h
   · exact guarded_eval_contract
       { call_once := Proof.Core.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once fs }

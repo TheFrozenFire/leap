@@ -849,6 +849,7 @@ import Proof.Nbe.SemanticViews
 import Proof.Nbe.Signature
 import Proof.Nbe.SignatureSupport
 import Proof.Nbe.Sized
+import Proof.Nbe.SortPrimitiveBE
 import Proof.Nbe.SpineCollect
 import Proof.Nbe.SpineCollectSupport
 import Proof.Nbe.SpineDispatch
@@ -873,6 +874,7 @@ import Proof.Nbe.TableBE
 import Proof.Nbe.TelescopeClosure
 import Proof.Nbe.TelescopeSignature
 import Proof.Nbe.TermGateBE
+import Proof.Nbe.TermMetadataBE
 import Proof.Nbe.TermRootDefs
 import Proof.Nbe.TermRoots
 import Proof.Nbe.TermScope

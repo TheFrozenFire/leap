@@ -2,6 +2,12 @@ import Proof.Nbe.Contracts
 import Proof.QuoteBlock
 import Proof.Nbe.NeedsBE
 import Proof.Nbe.StringSupportBE
+import Proof.Nbe.LevelSupport
+import Proof.Nbe.AllocationBE
+import Proof.Nbe.SortPrimitiveBE
+import Proof.Nbe.TermGateBE
+import Proof.Nbe.StructuralNames
+import Proof.Nbe.ReductionDecl
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -227,7 +233,7 @@ def PushLamTypeBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop 
     Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) d D →
     EnvRep (Rd.ofEngine names self) env σ → D.Below Δ.depth → σ.Below Δ.depth →
     G.UsableVal Δ d → G.UsableEnv Δ env → TermScoped W Δ.termLocals.length b →
-    EnginePost W names G Δ self (.Ok v, en) (fun Δ' G' =>
+    (W.node b).isSome → EnginePost W names G Δ self (.Ok v, en) (fun Δ' G' =>
       ValOut (fun k => D.Below k ∧ σ.Below k)
         (((G.handles.val d).join (G.handles.env env)).join (termOrigin W Δ b))
         (fun _ c => c = .lamType D σ b) Δ' G')
@@ -549,5 +555,138 @@ def ScopeIndependentInferBT (W : World) (names : verified_arena.Arena env.NameKe
 key to an agreeing environment while retaining the returned captured type. -/
 def InferAgreementBT (W : World) : Prop :=
   ∀ Δ g σ σ' e T, ¬ HasFree W e → Agree W e σ σ' → InferD W Δ g σ e T → InferD W Δ g σ' e T
+
+/-- Allocating a delayed lambda type preserves its represented parts and occupied body. -/
+theorem pushLamType_of_invBT (W : World) (names : verified_arena.Arena env.NameKey) :
+    PushLamTypeBT W names := by
+  intro self d env b v en G Δ D σ hp hi hd he hD hσ hud hue hscope hroot
+  let o := ((G.handles.val d).join (G.handles.env env)).join (termOrigin W Δ b)
+  obtain ⟨hv, vals, hvals, hen⟩ := push_structure hp
+  have hx : StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names en) := by
+    rw [hen]
+    apply StoreExtends.appendVals
+    intro i slot hs
+    rw [hvals, List.getElem?_append_left (List.getElem?_eq_some_iff.mp hs).1]
+    exact hs
+  have hne : d ≠ v := by
+    intro eq
+    obtain ⟨val, hval⟩ := Option.isSome_iff_exists.mp hd.isSome
+    obtain ⟨slot, hs, _⟩ := Option.map_eq_some_iff.mp hval
+    have hb := (List.getElem?_eq_some_iff.mp hs).1
+    change d.val < self.s.vals.val.length at hb
+    rw [eq, hv] at hb
+    omega
+  have hoD : (G.handles.val d).Refines o :=
+    (LocalOrigin.Refines.join_left _ _).trans (LocalOrigin.Refines.join_left _ _)
+  have hoE : (G.handles.env env).Refines o :=
+    (LocalOrigin.Refines.join_right hud hue).trans (LocalOrigin.Refines.join_left _ _)
+  have hparts : SlotOrigins W (G.withVal v o).handles (Rd.ofEngine names en) v (.LamType d env b) := by
+    simp only [SlotOrigins, Ghost.withVal, Function.update_self, Function.update_of_ne hne]
+    refine ⟨hx.isSome_val hd.isSome, hoD, hx.isSome_env he.isSome, hoE, ?_⟩
+    intro hfree
+    simp only [o, termOrigin, ite_eq_left hfree]
+    cases G.handles.val d <;> cases G.handles.env env <;> simp [LocalOrigin.join]
+  obtain ⟨hi', hg, hx', hr⟩ := hi.push hp o hparts (by intros; contradiction)
+    hscope (by intros; contradiction) (by intros; contradiction) hroot
+  refine ⟨G.withVal v o, Δ, hg, .refl _, hi', hx', fun result hresult => ?_⟩
+  cases hresult
+  refine ⟨.lamType D σ b, .lamType hr (hd.mono hx') (he.mono hx'),
+    fun k hk => hk, ?_, fun _ _ _ _ _ => rfl⟩
+  simp only [Ghost.withVal, Function.update_self]
+  exact .refl _
+
+/-- Universe constructors preserve the store invariant and their semantic level readings. -/
+theorem universeConstructors_of_invBT (W : World) (names : verified_arena.Arena env.NameKey) :
+    UniverseConstructorsBT W names := by
+  constructor
+  · intro self l i u' G Δ u hc hi hu
+    obtain ⟨cu, hcu, rfl⟩ := hu
+    obtain ⟨he, hr⟩ := Levels.succ_spec hcu hc
+    have hw := Levels.level_wf hi.store.universes (.succ hcu) hc
+    refine ⟨hi.levelStore u' self.s.lists self.s.list_ids self.s.level_eqs he hw
+      (fun _ _ h => h) hi.cache.listIds (hi.cache.levelEqs.mono he) hi.store.bounds.lists,
+      StoreExtends.levelStore _ _ _ _ _ he (fun _ _ h => h), .succ cu, hr, rfl⟩
+  · intro self l r i u' G Δ u v hc hi hu hv
+    obtain ⟨cu, hcu, rfl⟩ := hu
+    obtain ⟨cv, hcv, rfl⟩ := hv
+    obtain ⟨hw, he, hr⟩ := Levels.imax_spec hi.store.universes hcu hcv hc
+    refine ⟨hi.levelStore u' self.s.lists self.s.list_ids self.s.level_eqs he hw
+      (fun _ _ h => h) hi.cache.listIds (hi.cache.levelEqs.mono he) hi.store.bounds.lists,
+      StoreExtends.levelStore _ _ _ _ _ he (fun _ _ h => h), ?_⟩
+    obtain ⟨c, hc, heval⟩ := hr
+    exact ⟨c, hc, funext fun φ => (heval φ).symm⟩
+
+/-- The generated parameter check certifies semantic support in the current frame. -/
+theorem levelAllowed_of_invBT (W : World) (names : verified_arena.Arena env.NameKey) :
+    LevelAllowedBT W names := by
+  intro self l G Δ u hi hu h
+  obtain ⟨cu, hcu, rfl⟩ := hu
+  have hp : Levels.ParamsRead names self.params.val Δ.params := by
+    rw [hi.world.nameKeys]
+    exact hi.frame.params
+  intro φ ψ hagree
+  exact Levels.allowed_eval_ext (ps := alloc.vec.Vec.deref self.params) hcu
+    (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using hp)
+    (by simpa only [term.Universes.level_allowed] using h) hagree
+
+/-- Flattened eliminations retain readings and the containing neutral's origin. -/
+theorem neutralElims_of_invBT (W : World) (names : verified_arena.Arena env.NameKey) :
+    NeutralElimsBT W names := by
+  intro self view v h sp es elims G Δ hv he hi hs hr
+  cases Result.ok_injective hv
+  have reads := elims_spec hr he
+  have origins := elims_origins hi.handles hr (hi.handles.part (.neutral hs)) he
+  apply List.forall₂_iff_get.mpr
+  refine ⟨reads.length_eq, ?_⟩
+  intro i hx hy
+  have reading := (List.forall₂_iff_get.mp reads).2 i hx hy
+  refine ⟨reading, ?_⟩
+  change ElimUseBT G (G.handles.val v) elims.data.val[i]
+  cases hel : elims.data.val[i] with
+  | App a => exact origins a (hel ▸ List.getElem_mem hx)
+  | Proj n f => trivial
+
+/-- Extracted arguments retain readings and the containing neutral's origin. -/
+theorem neutralArgs_of_invBT (W : World) (names : verified_arena.Arena env.NameKey) :
+    NeutralArgsBT W names := by
+  intro self view v h sp es args G Δ hv ha hi hs hr
+  cases Result.ok_injective hv
+  obtain ⟨As, he, reads⟩ := args_spec hr ha
+  have origins := args_origins hi.handles hr (hi.handles.part (.neutral hs)) ha
+  refine ⟨As, he ▸ appArgs_appElims As, ?_⟩
+  apply List.forall₂_iff_get.mpr
+  refine ⟨reads.length_eq, ?_⟩
+  intro i hx hy
+  exact ⟨(List.forall₂_iff_get.mp reads).2 i hx hy,
+    origins _ (List.getElem_mem hx)⟩
+
+/-- Sort interning supplies the independent sort value used by typing. -/
+theorem sortValue_of_invBT (W : World) (names : verified_arena.Arena env.NameKey) :
+    SortValueBT W names := by
+  intro self l v en G Δ u hc hi hu
+  obtain ⟨⟨G', Δ', hg, hf, hi', hx, hq⟩, _⟩ := NeedsBE.sort_spec W names self l v en hc G Δ u hi hu
+  refine ⟨G', Δ', hg, hf, hi', hx, fun r hr => ?_⟩
+  obtain ⟨hv, ho⟩ := hq r hr
+  exact ⟨.sort u, hv, fun _ _ => trivial, by rw [ho]; exact .refl _, fun _ _ _ _ _ => rfl⟩
+
+/-- The scoped term gate supplies the negative free-local query used by inference. -/
+theorem hasFree_of_invBT (W : World) (names : verified_arena.Arena env.NameKey) :
+    HasFreeBT W names := by
+  intro self view e b G Δ hv hb hi hs hf hfree
+  have htrue := (has_free_scoped hi hv hs hb).mpr hfree
+  rw [hf] at htrue
+  cases htrue
+
+/-- Declaration lookup supplies the installed type syntax and structural parameter count. -/
+theorem declView_of_invBT (W : World) (names : verified_arena.Arena env.NameKey) :
+    DeclViewBT W names := by
+  intro self view n d G Δ hv hd hi
+  cases Result.ok_injective hv
+  obtain ⟨di, hdi, hread⟩ := hi.world.declRead hd
+  obtain ⟨ci, installed⟩ := hi.world.installedDecl (view_decl_lookup hd)
+  cases installed with
+  | decl value kind =>
+    exact ⟨di, hdi, hread.params.length_eq.symm, hread.ty,
+      hread.ty.symm ▸ hi.noFree_of_noLocals value.type⟩
 
 end Kernel.Proof.Nbe

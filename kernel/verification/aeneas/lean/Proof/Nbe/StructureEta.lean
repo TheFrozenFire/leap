@@ -44,7 +44,7 @@ theorem appArgs_length {es vs} (h : appArgs es = some vs) : vs.length = es.lengt
 field against the corresponding projection. -/
 theorem conv_structure_eta_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
-    (hArgs : NeedsBC.NeutralArgumentsSpec W names) :
+    :
     Contract.conv_structure_eta W names (Proof.Core.body fs) := by
   intro self x y out h G Δ a b hi hx hy hba hbb hux huy
   dsimp only [Proof.Core.conv_structure_eta, Proof.Core.body] at h
@@ -193,7 +193,7 @@ theorem conv_structure_eta_body (W : World) (names : verified_arena.Arena env.Na
                             let o := G.pairOrigin x y
                             have hol : (G.handles.val x).Refines o := LocalOrigin.Refines.join_left _ _
                             have hor : (G.handles.val y).Refines o := LocalOrigin.Refines.join_right hux huy
-                            obtain ⟨vs, hvs, hreads⟩ := hArgs en3 y _ sp _ es args
+                            obtain ⟨vs, hvs, hreads⟩ := NeedsBC.neutralArguments_spec W names en3 y _ sp _ es args
                               (hs03.vals _ _ hslot) (hy.mono hs03) hargs G3 Δ3 key o hi3
                               (fun k hk => hk.2)
                               (by rw [hg03.vals y yslot hyslot]; exact hor)

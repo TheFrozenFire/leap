@@ -88,12 +88,12 @@ noncomputable def stepEntry (fs : Proof.Core.Functions) :=
 
 theorem stepEntry_spec {W names fs} (ih : CoreSpec W names fs)
     (hSame : NeedsBC.SameHeadGeneralSpec W names)
-    (hPred : NeedsBC.NatPredecessorSpec W names) (hZero : NeedsBC.NatZeroSpec W names) :
+    (hPred : NeedsBC.NatPredecessorSpec W names) :
     ConvStepContract W names (stepEntry fs) :=
   afterAction_spec (shapeAction_spec ih)
     (afterAction_spec (piAction_spec ih)
       (afterAction_spec (predecessorAction_spec hPred)
-        (afterAction_spec (zeroAction_spec hZero)
+        (afterAction_spec (zeroAction_spec W names)
           (afterAction_spec (neutralFastAction_spec ih hSame) (chooseDeltaCold_spec ih)))))
 
 private theorem bind_cont_congr {α β : Type} (x : Result α) {f g : α → Result β}
@@ -133,10 +133,10 @@ theorem conv_step_body_eq (fs : Proof.Core.Functions) (self : nbe.Engine) (x y :
 theorem conv_step_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
     (hSame : NeedsBC.SameHeadGeneralSpec W names)
-    (hPred : NeedsBC.NatPredecessorSpec W names) (hZero : NeedsBC.NatZeroSpec W names) :
+    (hPred : NeedsBC.NatPredecessorSpec W names) :
     Contract.conv_step W names (Proof.Core.body fs) := by
   intro self x y out hc G Δ a b hi hx hy hba hbb hux huy
   rw [conv_step_body_eq] at hc
-  exact stepEntry_spec ih hSame hPred hZero self x y out hc G Δ a b hi hx hy hba hbb hux huy
+  exact stepEntry_spec ih hSame hPred self x y out hc G Δ a b hi hx hy hba hbb hux huy
 
 end Kernel.Proof.Nbe

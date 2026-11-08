@@ -1,4 +1,5 @@
 import Proof.Nbe.InferAppsBT
+import Proof.Inductive.WorldClosure
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -342,7 +343,7 @@ theorem inferLamGuard_specBT {W names fs} (ih : CoreSpec W names fs)
           exact fun Δ'' hc ho hp hs _ => ⟨T, u, ht Δ'' hc ho hp hs, hu Δ'' hc ho hp hs⟩⟩
 
 /-- Interning an inferred lambda type preserves its derivation at the caller's origin. -/
-theorem pushLamInfer_specBT {W names} (hpush : PushLamTypeBT W names)
+theorem pushLamInfer_specBT {W names}
     {self d env body v en G Δ D σ key o g e}
     (h : nbe.Engine.push self (.LamType d env body) = ok (v, en))
     (hi : Inv W G Δ names self) (hd : ReadsVal (Rd.ofEngine names self) d D)
@@ -350,11 +351,12 @@ theorem pushLamInfer_specBT {W names} (hpush : PushLamTypeBT W names)
     (hscE : ∀ k, key k → σ.Below k) (hod : (G.handles.val d).Refines o)
     (hoe : (G.handles.env env).Refines o) (hot : (termOrigin W Δ body).Refines o)
     (hk : key Δ.depth) (hu : o.Allows Δ) (hterms : TermScoped W Δ.termLocals.length body)
+    (hroot : (W.node body).isSome)
     (hrel : AtOrigin G o Δ fun Δ'' => InferD W Δ'' g σ e (.lamType D σ body)) :
     EnginePost W names G Δ self (.Ok v, en) (fun Δ' G' =>
       ValOut key o (fun Δ'' T => InferD W Δ'' g σ e T) Δ' G') := by
-  obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := hpush self d env body v en G Δ D σ h hi hd he
-    (hscD _ hk) (hscE _ hk) (hod _ hu) (hoe _ hu) hterms
+  obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := pushLamType_of_invBT W names self d env body v en G Δ D σ h hi hd he
+    (hscD _ hk) (hscE _ hk) (hod _ hu) (hoe _ hu) hterms hroot
   obtain ⟨T, hT, hscT, hoT, hatT⟩ := hq1 v rfl
   have ho : (((G.handles.val d).join (G.handles.env env)).join (termOrigin W Δ body)).Refines o :=
     LocalOrigin.Refines.join (LocalOrigin.Refines.join hod hoe) hot
@@ -368,7 +370,7 @@ theorem pushLamInfer_specBT {W names} (hpush : PushLamTypeBT W names)
 
 /-- Lambda inference checks the domain and fresh body at full grade, and stores its captured type. -/
 theorem inferLam_specBT {W names fs} (ih : CoreSpec W names fs)
-    (hpush : PushLamTypeBT W names) (hunder : UnderInferLamBT W names fs)
+    (hunder : UnderInferLamBT W names fs)
     {self check env e dom body out G Δ σ}
     (h : inferLamBT fs self check env e dom body = ok out) (hi : Inv W G Δ names self)
     (hn : W.node e = some (.Lam dom body)) (he : EnvRep (Rd.ofEngine names self) env σ)
@@ -382,6 +384,7 @@ theorem inferLam_specBT {W names fs} (ih : CoreSpec W names fs)
     (termOrigin_childBT hn (by simp [nodeChildren])).trans (LocalOrigin.Refines.join_right hu (termOrigin_allows W Δ e))
   have hob : (termOrigin W Δ body).Refines o :=
     (termOrigin_childBT hn (by simp [nodeChildren])).trans (LocalOrigin.Refines.join_right hu (termOrigin_allows W Δ e))
+  have hroot := Inductive.inv_closed hi e _ hn body (by simp [nodeChildren])
   unfold inferLamBT at h
   obtain ⟨phase, hphase, h⟩ := bind_eq_ok h
   have hp := inferLamGuard_specBT ih hphase hi he (fun _ h => h) hoe hod hb huO (by term_scopeBT)
@@ -413,8 +416,8 @@ theorem inferLam_specBT {W names fs} (ih : CoreSpec W names fs)
       | false =>
         obtain ⟨⟨v, en3⟩, hc3, h⟩ := bind_eq_ok h
         cases Result.ok_injective h
-        obtain ⟨G3, Δ3, hg3, hf3, hi3, hs3, hq3⟩ := pushLamInfer_specBT hpush hc3 hi2 hD (he.mono hs02) hscD (fun _ h => h)
-          hoD hoe2 hob2 (hf02.depth ▸ hb) (LocalOrigin.allows_frameBT huO hf02) (by rw [hf02.termLocals]; term_scopeBT)
+        obtain ⟨G3, Δ3, hg3, hf3, hi3, hs3, hq3⟩ := pushLamInfer_specBT hc3 hi2 hD (he.mono hs02) hscD (fun _ h => h)
+          hoD hoe2 hob2 (hf02.depth ▸ hb) (LocalOrigin.allows_frameBT huO hf02) (by rw [hf02.termLocals]; term_scopeBT) hroot
           (hatD.mono fun _ hd => .lamIO hn hd (Agree.refl _ _ _))
         exact ⟨G3, Δ3, hg02.trans hg3 hs02, hf02.trans hf3, hi3, hs02.trans hs3, hq3⟩
       | true =>
@@ -439,9 +442,9 @@ theorem inferLam_specBT {W names fs} (ih : CoreSpec W names fs)
           have hguard := ((hq1 () rfl).growPredBT (hg2.trans hg3 hs2).locals (fun _ _ hf h htrue => by
             obtain ⟨T, u, ht, hw⟩ := h htrue
             exact ⟨T, u, ht.locals_mono hf, hw.locals_mono hf⟩)).frameBT (hf2.trans hf3)
-          obtain ⟨G4, Δ4, hg4, hf4, hi4, hs4, hq4⟩ := pushLamInfer_specBT hpush hc4 hi3 (hD.mono hs3) (he.mono hs03) hscD (fun _ h => h)
+          obtain ⟨G4, Δ4, hg4, hf4, hi4, hs4, hq4⟩ := pushLamInfer_specBT hc4 hi3 (hD.mono hs3) (he.mono hs03) hscD (fun _ h => h)
             (by rw [hg3.valBT hD]; exact hoD) (by rw [hg03.envBT he]; exact hoe)
-            (by rw [termOrigin_frameBT hf03]; exact hob) (hf03.depth ▸ hb) (LocalOrigin.allows_frameBT huO hf03) (by rw [hf03.termLocals]; term_scopeBT)
+            (by rw [termOrigin_frameBT hf03]; exact hob) (hf03.depth ▸ hb) (LocalOrigin.allows_frameBT huO hf03) (by rw [hf03.termLocals]; term_scopeBT) hroot
             (fun Δ'' hc ho hp hs => by
               obtain ⟨T, u, ht, hw⟩ := hguard Δ'' hc ho hp hs rfl
               obtain ⟨k, B, hDk, hσk, hB⟩ := hbody Δ'' hc ho hp hs
@@ -450,7 +453,6 @@ theorem inferLam_specBT {W names fs} (ih : CoreSpec W names fs)
 
 /-- Π inference checks both domain and body sort levels and returns their impredicative maximum. -/
 theorem inferPi_specBT {W names fs} (ih : CoreSpec W names fs)
-    (huniv : UniverseConstructorsBT W names) (hsort : SortValueBT W names)
     (hunder : UnderInferPiBT W names fs)
     {self check env e dom body out G Δ σ}
     (h : inferPiBT fs self check env e dom body = ok out) (hi : Inv W G Δ names self)
@@ -515,10 +517,10 @@ theorem inferPi_specBT {W names fs} (ih : CoreSpec W names fs)
         | Ok l2 =>
           obtain ⟨v, hlv, hatv⟩ := hq4 l2 rfl
           obtain ⟨⟨l, univ⟩, hc5, h⟩ := bind_eq_ok h
-          obtain ⟨hi5, hs5, hlimax⟩ := huniv.2 en4 l1 l2 l univ G4 Δ4 u v hc5 hi4 ((hs3.trans hs4).lvl hlu) hlv
+          obtain ⟨hi5, hs5, hlimax⟩ := (universeConstructors_of_invBT W names).2 en4 l1 l2 l univ G4 Δ4 u v hc5 hi4 ((hs3.trans hs4).lvl hlu) hlv
           obtain ⟨⟨r, en5⟩, hc6, h⟩ := bind_eq_ok h
           cases Result.ok_injective h
-          obtain ⟨G5, Δ5, hg5, hf5, hi6, hs6, hq6⟩ := hsort _ l r en5 G4 Δ4 (u.imax v) hc6 hi5 hlimax
+          obtain ⟨G5, Δ5, hg5, hf5, hi6, hs6, hq6⟩ := sortValue_of_invBT W names _ l r en5 G4 Δ4 (u.imax v) hc6 hi5 hlimax
           obtain ⟨R, hR, hscR, hoR, hatR⟩ := hq6 r rfl
           have hRcode := hatR.here hi6.current trivial
           subst R

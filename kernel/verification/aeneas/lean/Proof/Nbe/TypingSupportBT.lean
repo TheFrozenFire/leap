@@ -155,7 +155,7 @@ noncomputable def typeLevelBinderBT (fs : Proof.Core.Functions) (self : nbe.Engi
 
 /-- Binder level computation combines the domain level and fresh body level. -/
 theorem typeLevelBinder_specBT {W names fs} (ih : CoreSpec W names fs)
-    (huniv : UniverseConstructorsBT W names) (hunder : UnderTypeLevelBT W names fs)
+    (hunder : UnderTypeLevelBT W names fs)
     {self p out G Δ P} (h : typeLevelBinderBT fs self p = ok out)
     (hinv : Inv W G Δ names self) (hp : ReadsVal (Rd.ofEngine names self) p P)
     (hb : P.Below Δ.depth) (hu : G.UsableVal Δ p) (hpi : IsPi P) :
@@ -207,7 +207,7 @@ theorem typeLevelBinder_specBT {W names fs} (ih : CoreSpec W names fs)
         obtain ⟨v, hrv, hatv⟩ := hq3 r rfl
         obtain ⟨⟨i, u'⟩, himax, h⟩ := bind_eq_ok h
         cases Result.ok_injective h
-        obtain ⟨hi4, hs4, hiu⟩ := huniv.2 en3 l r i u' G3 Δ3 u v himax hi3 (hs3.lvl hlu) hrv
+        obtain ⟨hi4, hs4, hiu⟩ := (universeConstructors_of_invBT W names).2 en3 l r i u' G3 Δ3 u v himax hi3 (hs3.lvl hlu) hrv
         refine ⟨G3, Δ3, (hg1.trans hg2 hs1).trans hg3 (hs1.trans hs2),
           (hf1.trans hf2).trans hf3, hi4, ((hs1.trans hs2).trans hs3).trans hs4, fun _ he => ?_⟩
         cases he

@@ -119,8 +119,8 @@ theorem inv_withLevels {W G Δ names} {en : nbe.Engine} {t' : term.Terms} {local
     · exact HandlesOK.congr (W := W) (W' := worldWithLevels W en t') rfl h.handles
     · exact FrameTermScopes.congr (W := W) (W' := worldWithLevels W en t') rfl h.termScopes
     · exact StorePrefixInv.congr (W := W) (W' := worldWithLevels W en t') rfl h.prefixes
-    · obtain ⟨_, _, nodes, metas, sub⟩ := h.termStore
-      refine ⟨locals, hw, by simpa only [scope] using nodes, by simpa only [scope] using metas, ?_⟩
+    · obtain ⟨_, _, nodes, metas, sub, bound⟩ := h.termStore
+      refine ⟨locals, hw, by simpa only [scope] using nodes, by simpa only [scope] using metas, ?_, by simpa only [scope] using bound⟩
       intro e n hn
       rw [scope]
       exact sub e n hn

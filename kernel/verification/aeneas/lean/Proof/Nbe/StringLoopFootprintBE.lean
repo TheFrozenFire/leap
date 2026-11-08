@@ -11,7 +11,7 @@ set_option synthInstance.maxSize 1000000000000000
 
 /-- The character loop prepends each Unicode scalar and checks each constructed list when requested. -/
 theorem string_list_loop_footprint_body (W : World) (names : verified_arena.Arena env.NameKey)
-    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) (hnat : NeedsBE.NatSpec W names) (hnatfp : NeedsBE.NatFootprintSpec)
+    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) (hnat : NeedsBE.NatSpec W names)
     (hcheckfp : NeedsBE.CheckedTypeFootprintSpec W names fs) :
     Contract.string_list_loop_footprint W names (Proof.Core.body fs) := by
   intro iter self s check e text char_ nil cons of_nat char_ty nil1 cons1 of_nat1 list cons2
@@ -41,7 +41,7 @@ theorem string_list_loop_footprint_body (W : World) (names : verified_arena.Aren
       exact hi'
     obtain ⟨⟨code, self1⟩, hnum, h⟩ := bind_eq_ok h
     obtain ⟨G1, Δ1, hg1, hf1, hinv1, hs1, hq1⟩ := hnat _ _ _ _ hnum G Δ hinv
-    have fp01 := (hnatfp _ _ _ _ hnum).mono (Nat.zero_le bound)
+    have fp01 := (NeedsBE.natFootprint_spec _ _ _ _ hnum).mono (Nat.zero_le bound)
     obtain ⟨hcode, hcodeOrigin⟩ := hq1 code rfl
     rw [hbu'] at hcode
     let code1 : ClosedHandle G1 (Rd.ofEngine names self1) o code :=

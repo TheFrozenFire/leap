@@ -12,7 +12,7 @@ set_option synthInstance.maxSize 1048576
 traverses its eliminations with an empty checked prefix. -/
 theorem spine_type_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
-    (helims : NeutralElimsBT W names) (hheadValue : HeadValueBT W names) :
+    (hheadValue : HeadValueBT W names) :
     Contract.spine_type W names (Proof.Core.body fs) := by
   intro check self h sp out hcall G Δ v ch es hinv hv hh hsp hb hu
   have ha : ReadsVal (Rd.ofEngine names self) v (.neutral ch es) := .neutral hv hh hsp
@@ -33,7 +33,7 @@ theorem spine_type_body (W : World) (names : verified_arena.Arena env.NameKey)
       cases Result.ok_injective hstart
       obtain ⟨T, hT, hsc, hut, hat⟩ := hq1 t rfl
       have ho1 : G1.handles.val v = G.handles.val v := hg1.valBT ha
-      obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ := spineRest_specBT ih helims hheadValue hcall hi1
+      obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ := spineRest_specBT ih hheadValue hcall hi1
         (hs1.vals _ _ hv) (hh.mono hs1) (hsp.mono hs1) (hf1.depth ▸ hb)
         (by change (G1.handles.val v).Allows Δ1; rw [ho1]; exact LocalOrigin.allows_frameBT hu hf1)
         hT (fun k hk => hsc k ⟨hk.1, trivial⟩) (by rw [ho1]; exact hut) (by rwa [ho1])
@@ -52,7 +52,7 @@ theorem spine_type_body (W : World) (names : verified_arena.Arena env.NameKey)
       cases Result.ok_injective hstart
       obtain ⟨T, hT, hsc, hut, hat⟩ := hq1 t rfl
       have ho1 : G1.handles.val v = G.handles.val v := hg1.valBT ha
-      obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ := spineRest_specBT ih helims hheadValue hcall hi1
+      obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ := spineRest_specBT ih hheadValue hcall hi1
         (hs1.vals _ _ hv) (hh.mono hs1) (hsp.mono hs1) (hf1.depth ▸ hb)
         (by change (G1.handles.val v).Allows Δ1; rw [ho1]; exact LocalOrigin.allows_frameBT hu hf1)
         hT (fun k hk => hsc k ⟨hk.1, trivial⟩) (by rw [ho1]; exact hut) (by rwa [ho1])

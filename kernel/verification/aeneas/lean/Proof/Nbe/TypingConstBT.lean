@@ -11,7 +11,7 @@ set_option maxHeartbeats 2000000
 as a closed value independent of the checking frame. -/
 theorem const_type_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
-    (hdecl : DeclViewBT W names) (hroot : SubstRootBT W names) :
+    (hroot : SubstRootBT W names) :
     Contract.const_type W names (Proof.Core.body fs) := by
   intro self n l out h G Δ us hinv hl
   dsimp only [Proof.Core.const_type, Proof.Core.body] at h
@@ -36,7 +36,7 @@ theorem const_type_body (W : World) (names : verified_arena.Arena env.NameKey)
       cases Result.ok_injective h
       exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, StoreExtends.refl _, fun _ h => by cases h⟩
     | Ok d =>
-      obtain ⟨di, hdi, hparams, hty, hfree⟩ := hdecl self view n d G Δ hv hd hinv
+      obtain ⟨di, hdi, hparams, hty, hfree⟩ := declView_of_invBT W names self view n d G Δ hv hd hinv
       obtain ⟨levels, hlevels, h⟩ := bind_eq_ok h
       have hlen := view_levels_lengthBT hv hlevels hl
       split at h
