@@ -117,7 +117,7 @@ theorem link_call {s realm : State} {l : Loc} {o : Obj} {cl : Closure} {body : L
       rw [hin _ hx]
       refine ⟨fun m hm => ?_, fun hwx => ?_⟩
       · obtain ⟨h1, h2, h3⟩ := hnest sl hsl m hm
-        refine ⟨h1, fun hwx => absurd hwx h2, fun p hp => (by cases hp), fun y hy hoy _ hwy => ?_⟩
+        refine ⟨h1, fun hwx => absurd hwx h2, fun y hy hoy _ hwy => ?_⟩
         obtain ⟨sl', hsl', rfl⟩ := hlive y hy
         rw [hin _ hy]
         exact h3 sl' hsl' hoy (hwy.resolve_left h2)

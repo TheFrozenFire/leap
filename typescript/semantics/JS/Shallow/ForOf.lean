@@ -41,8 +41,8 @@ theorem toForOf {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es scs
   rotate_left 3
   · obtain ⟨n1, n2⟩ := h.nest y hy
     refine ⟨fun m hm => ?_, n2⟩
-    obtain ⟨a, b, c, d⟩ := n1 m hm
-    refine ⟨a, b, fun p hp => ?_, d⟩
+    obtain ⟨a, b, d⟩ := n1 m hm
+    refine ⟨a, fun hw => ⟨(b hw).1, fun p hp => ?_⟩, d⟩
     rcases List.mem_append.1 hp with hp | hp
     · rintro rfl
       have hoy : (Vars.val s y).isObj = true := by
@@ -50,20 +50,20 @@ theorem toForOf {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es scs
         · rw [SVal.inner_scalar hb] at hm; cases hm
         · rfl
       exact SVal.not_mem_inner (h.objs y hy hoy).1 (ht p hp).1 (hk p hp) hm
-    · exact c p hp
+    · exact (b hw).2 p hp
   · obtain ⟨h1, h2, h3, h4⟩ := h.objs y hy ho
     exact ⟨h1, h2, h3, h4.imp_right fun h => List.mem_cons_of_mem _ h⟩
   · rcases List.mem_cons.1 hp with rfl | hp
     · rfl
     · exact h.pins p hp
   · rcases List.mem_append.1 hp with hp | hp
-    · exact ht p hp
+    · exact ⟨(ht p hp).1, fun y hy ho _ => (ht p hp).2 y hy ho⟩
     · exact h.temps p hp
 
 theorem ofForOf {Es : List EnvLoc} {scs : List (Scope ν)} {x : ν} {l : Loc} {ts : List (Loc × Obj)}
     (h : RepL (Δ.forOfCtx x l ts) L Es scs s st) (hl : Δ.s₀.objs.size ≤ l ∨ l ∈ Δ.pins.map Prod.snd) :
     RepL Δ L Es scs s st ∧ L x = l ∧ ∀ p ∈ ts, st.obj? p.1 = some p.2 ∧
-      ∀ y, Live scs y → (Vars.val s y).isObj = true → L y ≠ p.1 := by
+      ∀ y, Live scs y → (Vars.val s y).isObj = true → y ∈ Δ.writable → L y ≠ p.1 := by
   refine ⟨⟨h.realmWorld, h.world, h.realm, h.keeps, h.realm_s₀, h.fresh, h.menv, h.chain.changeFn rfl fun _ => rfl,
     h.nodup, h.oks,
     fun y hy ho => ?_, h.distinct, fun p hp => h.pins p (List.mem_cons_of_mem _ hp),

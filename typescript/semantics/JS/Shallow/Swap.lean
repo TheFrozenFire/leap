@@ -241,7 +241,7 @@ theorem change {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es scs 
     | _ => exact ⟨trivial, rfl⟩
   have hout : ∀ y, Live scs y → (Vars.val s y).isObj = true → y ≠ x → L x ∉ (Vars.val s y).inner st (L y) := by
     intro y hy hoy hne hm
-    exact ((h.nest y hy).1 _ hm).2.2.2 x hx hox (Ne.symm hne) (.inr hwr) |>.1 rfl
+    exact ((h.nest y hy).1 _ hm).2.2 x hx hox (Ne.symm hne) (.inr hwr) |>.1 rfl
   refine ⟨h.realmWorld, hw, hrx, ?_, h.realm_s₀, h.fresh, h.menv,
     (h.chain.congr_bindings hbind).extend henv, h.nodup, ?_, ?_, ?_, h.pins, ?_, ?_⟩
   rotate_left 5
@@ -280,7 +280,7 @@ theorem change {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es scs 
     exact h.distinct y z hy hz hoy hoz hne
   · intro p hp
     obtain ⟨h1, h3⟩ := h.temps p hp
-    have hne : p.1 ≠ L x := fun e => h3 x hx hox e.symm
+    have hne : p.1 ≠ L x := fun e => h3 x hx hox hwr e.symm
     exact ⟨by rw [hobj p.1 (lt_of_obj? h1) hne]; exact h1, fun y hy hoy => by rw [hkind] at hoy; exact h3 y hy hoy⟩
 
 end RepL

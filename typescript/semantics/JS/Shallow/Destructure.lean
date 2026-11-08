@@ -199,7 +199,7 @@ theorem sim_declHeadTail {α : Type} [Prim α] {kind : DeclKind} (hk : kind ≠ 
           · rwa [hotherH s _ y hys] at hoy
         have := (hr.objs y hy' hoy').1.lt hoy'
         lomega
-      · intro p hp e
+      · intro _ p hp e
         have := lt_of_obj? (hr.temps p hp).1
         lomega)
     (fun _ => nestNew_flat (fun y hy hoy m hm => by

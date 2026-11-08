@@ -248,7 +248,7 @@ theorem RepL.afterCall {L : ν → Loc} {Es : List EnvLoc} {s : σ} {st : State}
       ∀ m ∈ (Vars.val s y).inner st (L y), m ∉ eff.map (fun p => L p.1) := by
     intro y hy hoy hy' m hm hme
     obtain ⟨p, hp, rfl⟩ := List.mem_map.1 hme
-    exact ((h.nest y hy).1 _ hm).2.2.2 p.1 (hlive p hp).1 (hobjp p hp)
+    exact ((h.nest y hy).1 _ hm).2.2 p.1 (hlive p hp).1 (hobjp p hp)
       (fun e => hy' (e ▸ List.mem_map_of_mem hp)) (.inr (hwr p hp)) |>.1 rfl
   refine ⟨h.realmWorld, hw, hrx, ?_, h.realm_s₀, h.fresh, h.menv,
     (h.chain.congr_bindings hbind).extend hk.env, h.nodup, ?_, ?_, ?_, h.pins, ?_, ?_⟩
@@ -293,7 +293,7 @@ theorem RepL.afterCall {L : ν → Loc} {Es : List EnvLoc} {s : σ} {st : State}
     obtain ⟨h1, h3⟩ := h.temps p hp
     have hpn : p.1 ∉ eff.map (fun p => L p.1) := by
       intro hm; obtain ⟨q, hq, he⟩ := List.mem_map.1 hm
-      exact h3 q.1 (hlive q hq).1 (hobjp q hq) he
+      exact h3 q.1 (hlive q hq).1 (hobjp q hq) (hwr q hq) he
     exact ⟨by rw [hkept p.1 (lt_of_obj? h1) hpn]; exact h1, fun y hy hoy => by rw [hkind] at hoy; exact h3 y hy hoy⟩
 
 /-- A call whose postcondition is the callee's `CallPost` with the arrays of the variables `eff`

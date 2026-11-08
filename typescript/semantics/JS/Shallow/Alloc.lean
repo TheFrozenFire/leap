@@ -505,17 +505,17 @@ theorem sim_declObj {α : Type} [Shape α] [DecidableEq ν] {kind : DeclKind} (h
           updL L sl.var l sl.var ∈ Δ.pins.map Prod.snd) ∧
         (∀ y, Live (sc :: scs) y → (Vars.val s y).isObj = true → (sl.var ∈ Δ.writable ∨ y ∈ Δ.writable) →
           L y ≠ updL L sl.var l sl.var) ∧
-        (∀ p ∈ Δ.temps, updL L sl.var l sl.var ≠ p.1) := by
+        (sl.var ∈ Δ.writable → ∀ p ∈ Δ.temps, updL L sl.var l sl.var ≠ p.1) := by
     intro _
     rw [hLx, hval]
     rcases hfrom with hfr | ⟨hw, z, hz, hoz, hzw, rfl⟩
     · refine ⟨hd, by have := hr.realm.objs_size; omega, fun _ => .inl (by omega), .inl (by omega), ?_, ?_⟩
       · intro y hy hoy _ e
         exact absurd e (Nat.ne_of_lt (Nat.lt_of_lt_of_le ((hr.objs y hy hoy).1.lt hoy) hfr))
-      · intro p hp e
+      · intro _ p hp e
         exact absurd e.symm (Nat.ne_of_lt (Nat.lt_of_lt_of_le (lt_of_obj? (hr.temps p hp).1) hfr))
     · obtain ⟨-, hrl, -, horig⟩ := hr1.objs z hz hoz
-      refine ⟨hd, hrl, fun hx => absurd hx (hweak hw), horig, ?_, fun p hp => (hr1.temps p hp).2 z hz hoz⟩
+      refine ⟨hd, hrl, fun hx => absurd hx (hweak hw), horig, ?_, fun hx => absurd hx (hweak hw)⟩
       intro y hy hoy hwy
       rcases hwy with hwx | hwy
       · exact absurd hwx (hweak hw)
@@ -531,7 +531,7 @@ theorem sim_declObj {α : Type} [Shape α] [DecidableEq ν] {kind : DeclKind} (h
     · exact absurd (Nat.lt_of_lt_of_le (SVal.inner_lt (hr.objs y hy hoy).1 _ hm) hfr) (Nat.lt_irrefl _)
     · have hyw : y ∈ Δ.writable := hwy.resolve_left (hweak hw)
       have hyz : z ≠ y := fun e => hzw (e ▸ hyw)
-      exact ((hr.nest y hy).1 _ hm).2.2.2 z hz hoz hyz (.inl hyw) |>.1 rfl
+      exact ((hr.nest y hy).1 _ hm).2.2 z hz hoz hyz (.inl hyw) |>.1 rfl
   obtain ⟨r, hrE, hlk, hr'⟩ := hr1.declareAt (L' := updL L sl.var l) hsl hun (hother s a) hL'
     (by rw [hLx, SVal.enc_obj hobj']; exact hd.lt (Shape.obj a))
     (SVal.ok_of_obj hobj') hprem hnest (.inl hpin)
