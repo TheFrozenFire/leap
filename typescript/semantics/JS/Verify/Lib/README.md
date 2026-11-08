@@ -197,6 +197,7 @@ The following names are in `JS.Verify.Lib`. Length, lookup, membership and count
 | `iadd_of`, `isub_of`, `iadd_nat`, `iadd_int` | Checked integer arithmetic succeeds under its safe-result bounds. |
 | `toNum_number`, `toNum_option`, `num_some` | Numeric coercions preserve Numbers and successful reads. |
 | `JS.JSString.length_mk` | The length of a constructed JavaScript string is its number of UTF-16 code units. |
+| `popA_of_pos`, `shiftA_of_pos`, `pop_append_last`, `first_append_shift` | `pop` and `shift` of a nonempty array return its last and first element and the rest, which reassemble the array. |
 
 ## Automation
 
