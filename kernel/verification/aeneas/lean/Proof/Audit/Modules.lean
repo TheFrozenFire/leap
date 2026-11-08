@@ -69,6 +69,7 @@ import Proof.Inductive.ExportLevel
 import Proof.Inductive.ExportLevelInvariant
 import Proof.Inductive.GenerateInstallation
 import Proof.Inductive.GenerateNestedInstallation
+import Proof.Inductive.GeneratedKLike
 import Proof.Inductive.GeneratedPackageMetadata
 import Proof.Inductive.GeneratedRuleCertificates
 import Proof.Inductive.GenerationConstructorMetadata
@@ -143,6 +144,7 @@ import Proof.Inductive.ReverseRemaining
 import Proof.Inductive.RollbackDeclarations
 import Proof.Inductive.RuleApplications
 import Proof.Inductive.RuleChecking
+import Proof.Inductive.RuleTemplateObstruction
 import Proof.Inductive.SameTerm
 import Proof.Inductive.SpineExpressions
 import Proof.Inductive.SuppliedChecking
@@ -880,11 +882,13 @@ import Proof.Nbe.ProvenanceInfer
 import Proof.Nbe.ProvenanceInst
 import Proof.Nbe.ProvenanceInterpGap
 import Proof.Nbe.ProvenanceJoin
+import Proof.Nbe.ProvenanceLift
 import Proof.Nbe.ProvenanceLit
 import Proof.Nbe.ProvenanceNative
 import Proof.Nbe.ProvenanceOrder
 import Proof.Nbe.ProvenanceOrderCases
 import Proof.Nbe.ProvenanceProj
+import Proof.Nbe.ProvenanceRename
 import Proof.Nbe.ProvenanceSlot
 import Proof.Nbe.QuotFootprint
 import Proof.Nbe.QuoteBinder
@@ -951,12 +955,15 @@ import Proof.Nbe.ScalarBinderFootprint
 import Proof.Nbe.Scope
 import Proof.Nbe.SemanticAgree
 import Proof.Nbe.SemanticCases
+import Proof.Nbe.SemanticComplete
+import Proof.Nbe.SemanticCompleteRuns
 import Proof.Nbe.SemanticFresh
 import Proof.Nbe.SemanticFreshInv
 import Proof.Nbe.SemanticInst
 import Proof.Nbe.SemanticLeaf
 import Proof.Nbe.SemanticLemmas
 import Proof.Nbe.SemanticLiterals
+import Proof.Nbe.SemanticLocality
 import Proof.Nbe.SemanticObstruction
 import Proof.Nbe.SemanticReading
 import Proof.Nbe.SemanticReady

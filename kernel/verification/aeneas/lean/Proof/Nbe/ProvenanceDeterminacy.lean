@@ -1,4 +1,5 @@
 import Proof.Nbe.ProvenanceSlot
+import Proof.Nbe.SemanticComplete
 
 open Aeneas Aeneas.Std
 open ConLeche ConLeche.SetModel ConLeche.SetTheory
@@ -17,17 +18,15 @@ endpoints to be determinate (`Determinate`):
 - `ConvInterp.determinate` and `JoinSound.determinate`: a certified code,
   converted with itself by `convRefl`.
 The obligations are therefore stated on certified codes, and certification
-must exclude codes with several denotations at a valuation. The coherence
-proofs equate two codes' denotations only through such an interpretation or
-a single derivation, never because both denote. -/
+carries capture completeness (`CVal.Complete`), which supplied derivations
+preserve from well-scoped inputs (`DerivesS.complete`): certified codes are
+then determinate given determinate complete λ types (`Determinate.of_cert`).
+The coherence proofs equate two codes' denotations only through such an
+interpretation or a single derivation, never because both denote. -/
 
 universe v
 
 variable {V : Type v} [SetTheory V]
-
-/-- A code has at most one denotation at a valuation. -/
-def Determinate (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (c : CVal) : Prop :=
-  ∀ X Y, ValDenotes W R Δ θ c X → ValDenotes W R Δ θ c Y → X = Y
 
 /-- **The provenance interpretation makes certified codes determinate.** -/
 theorem ProvInterp.determinate {W : World} {R : Reading V} {Δ arg cert θ N}
@@ -47,5 +46,15 @@ theorem ConvInterp.determinate {W : World} {R : Reading V} {Δ θ cert N}
 theorem JoinSound.determinate {W : World} {R : Reading V} {Δ θ arg cert N}
     (hs : JoinSound W R Δ θ arg cert N) (hN : 1 < N) {c} (hc : cert c) : Determinate W R Δ θ c :=
   fun _ _ hX hY => hs.conv _ _ _ _ _ hc hc .convRefl hN hX hY
+
+/-- **Certified codes are determinate** when certification carries capture
+completeness, under a reading that is the world's, given determinate complete
+λ types. -/
+theorem Determinate.of_cert {W : World} {R : Reading V} {Δ : Ctx} {θ : Valuation V} {cert : CVal → Prop}
+    (hR : ReadingMatches W R)
+    (hc : ∀ x, cert x → CVal.Complete W x)
+    (hLT : ∀ d σ b, CVal.Complete W (.lamType d σ b) → Determinate W R Δ θ (.lamType d σ b)) {x}
+    (hx : cert x) : Determinate W R Δ θ x :=
+  (hc x hx).determinate hR hLT
 
 end Kernel.Proof.Nbe
