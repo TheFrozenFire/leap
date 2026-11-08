@@ -18,8 +18,8 @@ closure implementing a callback model: an arrow, `simCb_arrow`, or a name bound 
 `SimArr` (an array receiver without effects) and `SimArgs` (the arguments of a callback call).
 A function-typed parameter is a variable of value `SVal.fn`, pinned to a closure that implements
 its model from the call's state (`cbName_var`); `simE_callback` calls it, `argsK_cb` passes a
-callback to a module function, and `simObj_filter`, `simObj_map`, `simE_some`, `simE_every`,
-`simE_find`, `simE_findIndex`, `simE_reduce`, `simE_arrIncludes` and `simE_arrIndexOf` call the
+callback to a module function, and `simObj_filter`, `simObj_map`, `simE_arrSome`, `simE_arrEvery`,
+`simE_arrFind`, `simE_arrFindIndex`, `simE_arrReduce`, `simE_arrIncludes` and `simE_arrIndexOf` call the
 methods of arrays. `SimCond` is a condition whose evaluation may call callbacks or test the
 truthiness of a number, with `sim_ifC` and `sim_if_thenC`; `sim_throw` is a `throw`, which the
 models leave the fragment at.
@@ -434,9 +434,9 @@ theorem simArgs_arr {α : Type} [Prim α] {e : Expr} {f : σ → Option (Array �
 /-- A call of a callback bound to a name, with arguments without effects. -/
 theorem simE_callback {α β : Type} [Args α] [Prim β] {g : String} {args : List ArrayElem}
     {fa : σ → Option α} {m : σ → α → β} (hg : CbName Δ scs g m) (ha : SimArgs Δ scs args fa) :
-    SimE Δ scs (.call (.ident g) args) (fun s => (fa s).map fun a => (m s a, s)) := by
+    SimE Δ scs (.call (.ident g) args) (fun s => ((fa s).map fun a => m s a).map fun b => (b, s)) := by
   intro L E es s st b s' hr hm
-  simp only [Option.map_eq_some_iff, Prod.mk.injEq] at hm
+  simp only [Option.map_map, Function.comp_def, Option.map_eq_some_iff, Prod.mk.injEq] at hm
   obtain ⟨a, ha', rfl, rfl⟩ := hm
   obtain ⟨l, hl, hcb⟩ := hg L E es s st hr
   obtain ⟨vs, hvs, hrel, hval⟩ := ha L E es s st a hr ha'
@@ -539,9 +539,9 @@ theorem simE_elemMethod {α β γ : Type} [Prim α] [Prim β] [Enc γ] {e cb : E
         ⟨fun v st' => v = Enc.enc (g xs f) ∧ World st' ∧ Extends st st', fun _ _ => False⟩ st)
     (hok : ∀ (xs : Array α) f, xs.size ≤ 2^32 - 1 → Enc.ok (g xs f))
     {fa : σ → Option (Array α)} {fc : σ → α → Nat → β} (ha : SimArr Δ scs e fa) (hcb : SimElemCb Δ scs cb fc) :
-    SimE Δ scs (.call (.member e name) [.expr cb]) (fun s => (fa s).map fun a => (g a (fc s), s)) := by
+    SimE Δ scs (.call (.member e name) [.expr cb]) (fun s => ((fa s).map fun a => g a (fc s)).map fun b => (b, s)) := by
   intro L E es s st c s' hr hm
-  simp only [Option.map_eq_some_iff, Prod.mk.injEq] at hm
+  simp only [Option.map_map, Function.comp_def, Option.map_eq_some_iff, Prod.mk.injEq] at hm
   obtain ⟨a, hfa, rfl, rfl⟩ := hm
   obtain ⟨l, hl, hd⟩ := ha.2 L E es s st a hr hfa
   refine evalExpr_call_arrayMethod hn hr.world (by rw [evalPure_eq_evalP _ ha.1]; exact hl) hd hb ?_
@@ -552,21 +552,24 @@ theorem simE_elemMethod {α β γ : Type} [Prim α] [Prim β] [Enc γ] {e cb : E
     (fun v st2 ⟨hv, hw2, hx2⟩ => ⟨hv, hok _ _ (by simpa using hd.length_le hr.world), hr.extend hw2 (hx1.trans hx2)⟩)
     (fun _ _ h => h)
 
-theorem simE_some {α : Type} [Prim α] {e cb : Expr} {fa : σ → Option (Array α)} {fc : σ → α → Nat → Bool}
+theorem simE_arrSome {α : Type} [Prim α] {e cb : Expr} {fa : σ → Option (Array α)} {fc : σ → α → Nat → Bool}
     (ha : SimArr Δ scs e fa) (hcb : SimElemCb Δ scs cb fc) :
-    SimE Δ scs (.call (.member e "some") [.expr cb]) (fun s => (fa s).map fun a => (someI a (fc s), s)) :=
+    SimE Δ scs (.call (.member e "some") [.expr cb])
+      (fun s => ((fa s).map fun a => someI a (fc s)).map fun b => (b, s)) :=
   simE_elemMethod (name := "some") (by decide) findBuiltin_some
     (fun _ _ _ _ _ hw hd hcb => total_some hw hd hcb [] trivial) (fun _ _ _ => trivial) ha hcb
 
-theorem simE_every {α : Type} [Prim α] {e cb : Expr} {fa : σ → Option (Array α)} {fc : σ → α → Nat → Bool}
+theorem simE_arrEvery {α : Type} [Prim α] {e cb : Expr} {fa : σ → Option (Array α)} {fc : σ → α → Nat → Bool}
     (ha : SimArr Δ scs e fa) (hcb : SimElemCb Δ scs cb fc) :
-    SimE Δ scs (.call (.member e "every") [.expr cb]) (fun s => (fa s).map fun a => (everyI a (fc s), s)) :=
+    SimE Δ scs (.call (.member e "every") [.expr cb])
+      (fun s => ((fa s).map fun a => everyI a (fc s)).map fun b => (b, s)) :=
   simE_elemMethod (name := "every") (by decide) findBuiltin_every
     (fun _ _ _ _ _ hw hd hcb => total_every hw hd hcb [] trivial) (fun _ _ _ => trivial) ha hcb
 
-theorem simE_find {α : Type} [Prim α] {e cb : Expr} {fa : σ → Option (Array α)} {fc : σ → α → Nat → Bool}
+theorem simE_arrFind {α : Type} [Prim α] {e cb : Expr} {fa : σ → Option (Array α)} {fc : σ → α → Nat → Bool}
     (ha : SimArr Δ scs e fa) (hcb : SimElemCb Δ scs cb fc) :
-    SimE Δ scs (.call (.member e "find") [.expr cb]) (fun s => (fa s).map fun a => (findI a (fc s), s)) :=
+    SimE Δ scs (.call (.member e "find") [.expr cb])
+      (fun s => ((fa s).map fun a => findI a (fc s)).map fun b => (b, s)) :=
   simE_elemMethod (name := "find") (by decide) findBuiltin_find
     (fun _ _ _ _ _ hw hd hcb => total_find hw hd hcb [] trivial) (fun _ _ _ => trivial) ha hcb
 
@@ -590,19 +593,21 @@ theorem findIndexI_ok {α : Type} (xs : Array α) (f : α → Nat → Bool) (h :
   | none => simp
   | some k => have := findIdxUpTo_lt hk; simp; omega
 
-theorem simE_findIndex {α : Type} [Prim α] {e cb : Expr} {fa : σ → Option (Array α)} {fc : σ → α → Nat → Bool}
+theorem simE_arrFindIndex {α : Type} [Prim α] {e cb : Expr} {fa : σ → Option (Array α)} {fc : σ → α → Nat → Bool}
     (ha : SimArr Δ scs e fa) (hcb : SimElemCb Δ scs cb fc) :
-    SimE Δ scs (.call (.member e "findIndex") [.expr cb]) (fun s => (fa s).map fun a => (findIndexI a (fc s), s)) :=
+    SimE Δ scs (.call (.member e "findIndex") [.expr cb])
+      (fun s => ((fa s).map fun a => findIndexI a (fc s)).map fun b => (b, s)) :=
   simE_elemMethod (name := "findIndex") (by decide) findBuiltin_findIndex
     (fun _ _ _ _ _ hw hd hcb => total_findIndex hw hd hcb [] trivial) findIndexI_ok ha hcb
 
-theorem simE_reduce {α β : Type} [Prim α] [Prim β] {e cb ie : Expr} {fa : σ → Option (Array α)}
+theorem simE_arrReduce {α β : Type} [Prim α] [Prim β] {e cb ie : Expr} {fa : σ → Option (Array α)}
     {fc : σ → β → α → Nat → β} {fi : σ → Option β} (ha : SimArr Δ scs e fa) (hcb : SimRedCb Δ scs cb fc)
     (hi : SimPure Δ scs ie fi) :
     SimE Δ scs (.call (.member e "reduce") [.expr cb, .expr ie])
-      (fun s => (fa s).bind fun a => (fi s).map fun i => (reduceI a (fc s) i, s)) := by
+      (fun s => ((fa s).bind fun a => (fi s).map fun i => reduceI a (fc s) i).map fun b => (b, s)) := by
   intro L E es s st c s' hr hm
-  simp only [Option.bind_eq_some_iff, Option.map_eq_some_iff, Prod.mk.injEq] at hm
+  simp only [Option.map_bind, Option.map_map, Function.comp_def, Option.bind_eq_some_iff, Option.map_eq_some_iff,
+    Prod.mk.injEq] at hm
   obtain ⟨a, hfa, i, hfi, rfl, rfl⟩ := hm
   obtain ⟨l, hl, hd⟩ := ha.2 L E es s st a hr hfa
   refine evalExpr_call_arrayMethod (name := "reduce") (by decide) hr.world
@@ -619,9 +624,10 @@ theorem simE_reduce {α β : Type} [Prim α] [Prim β] {e cb ie : Expr} {fa : σ
 theorem simE_arrIncludes {α : Type} [Prim α] {e ve : Expr} {fa : σ → Option (Array α)} {fv : σ → Option α}
     (ha : SimArr Δ scs e fa) (hv : SimPure Δ scs ve fv) (hp : pureSyntax ve = true) :
     SimE Δ scs (.call (.member e "includes") [.expr ve])
-      (fun s => (fa s).bind fun a => (fv s).map fun v => (includesA a v, s)) := by
+      (fun s => ((fa s).bind fun a => (fv s).map fun v => includesA a v).map fun b => (b, s)) := by
   intro L E es s st c s' hr hm
-  simp only [Option.bind_eq_some_iff, Option.map_eq_some_iff, Prod.mk.injEq] at hm
+  simp only [Option.map_bind, Option.map_map, Function.comp_def, Option.bind_eq_some_iff, Option.map_eq_some_iff,
+    Prod.mk.injEq] at hm
   obtain ⟨a, hfa, v, hfv, rfl, rfl⟩ := hm
   obtain ⟨l, hl, hd⟩ := ha.2 L E es s st a hr hfa
   refine evalExpr_call_arrayMethod (name := "includes") (by decide) hr.world
@@ -634,9 +640,10 @@ theorem simE_arrIncludes {α : Type} [Prim α] {e ve : Expr} {fa : σ → Option
 theorem simE_arrIndexOf {α : Type} [Prim α] {e ve : Expr} {fa : σ → Option (Array α)} {fv : σ → Option α}
     (ha : SimArr Δ scs e fa) (hv : SimPure Δ scs ve fv) (hp : pureSyntax ve = true) :
     SimE Δ scs (.call (.member e "indexOf") [.expr ve])
-      (fun s => (fa s).bind fun a => (fv s).map fun v => (indexOfA a v, s)) := by
+      (fun s => ((fa s).bind fun a => (fv s).map fun v => indexOfA a v).map fun b => (b, s)) := by
   intro L E es s st c s' hr hm
-  simp only [Option.bind_eq_some_iff, Option.map_eq_some_iff, Prod.mk.injEq] at hm
+  simp only [Option.map_bind, Option.map_map, Function.comp_def, Option.bind_eq_some_iff, Option.map_eq_some_iff,
+    Prod.mk.injEq] at hm
   obtain ⟨a, hfa, v, hfv, rfl, rfl⟩ := hm
   obtain ⟨l, hl, hd⟩ := ha.2 L E es s st a hr hfa
   refine evalExpr_call_arrayMethod (name := "indexOf") (by decide) hr.world
@@ -655,6 +662,19 @@ theorem argsK_cb {α β : Type} [Args α] [Prim β] {E : EnvLoc} {st : State} {e
     ArgsK E st (.expr e :: rest) Q :=
   argsK_eff (Total.mono h (fun v st1 ⟨hw1, hx1, l, hv, hcb⟩ => ⟨hw1, hx1, by subst hv; exact hk l st1 hw1 hx1 hcb⟩)
     (fun _ _ h => h))
+
+/-- `!e` of a Boolean expression with effects. -/
+theorem simE_not {c : Expr} {m : σ → Option (Bool × σ)} (h : SimE Δ scs c m) :
+    SimE Δ scs (.unary .not c) (fun s => (m s).map fun p => (!p.1, p.2)) := by
+  intro L E es s st b s' hr hm
+  simp only [Option.map_eq_some_iff, Prod.mk.injEq] at hm
+  obtain ⟨⟨a, s₁⟩, ha, rfl, rfl⟩ := hm
+  apply Total.of_succ
+  simp only [evalExpr]
+  refine Total.bind (Total.mono (h L E es s st a s₁ hr ha) (fun v st' ⟨hv, _, hr'⟩ => ?_) (fun _ _ h => h))
+  show Total (fun k => unaryOp (callFunction k) .not v) _ _
+  simp only [unaryOp]
+  exact Total.pure ⟨by subst hv; cases a <;> rfl, trivial, hr'⟩
 
 /-! ### Conditions -/
 

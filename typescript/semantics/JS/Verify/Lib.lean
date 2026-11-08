@@ -3,3 +3,4 @@ import JS.Verify.Lib.Insertion
 import JS.Verify.Lib.Merge
 import JS.Verify.Lib.Invariants
 import JS.Verify.Lib.Inversions
+import JS.Verify.Lib.Callback
