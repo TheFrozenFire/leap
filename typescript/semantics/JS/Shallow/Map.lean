@@ -188,4 +188,239 @@ theorem converges_map {s : State} (hw : World s) {o : Loc} {vals : List Value} (
   rw [run_bind_ok hk2]
   rfl
 
+/-! ## Arrays of arrays -/
+
+/-- `n` arrays of `m` copies of `w`, for integers `n` and `m` that are array lengths; stuck
+otherwise. -/
+@[inline] def fill2 {α : Type} (n m : Int) (w : α) : Option (Array (Array α)) :=
+  if 0 ≤ n ∧ n < 2^32 ∧ 0 ≤ m ∧ m < 2^32 then some (Array.replicate n.toNat (Array.replicate m.toNat w)) else none
+
+section nest
+
+variable {σ ν : Type} [VarNames ν] [Vars σ ν] {Δ : Fn ν} {scs : List (Scope ν)}
+
+/-- An expression that allocates an array of arrays: it evaluates without writing any existing
+object or record to a new array holding the shallow value, whose arrays inside are new and
+distinct. -/
+def SimNest {α : Type} [Nested α] (Δ : Fn ν) (scs : List (Scope ν)) (e : Expr) (f : σ → Option (Array α)) : Prop :=
+  ∀ L E es s st a, RepL Δ L (E :: es) scs s st → f s = some a →
+    Total (evalExpr · E e) ⟨fun v st' => World st' ∧ Extends st st' ∧ ∃ l, v = .object l ∧
+      Nested.ArrAt st' l a ∧ st.objs.size ≤ l ∧ (∀ m ∈ Nested.innerAt st' l a, st.objs.size ≤ m) ∧
+      (l :: Nested.innerAt st' l a).Nodup, fun _ _ => False⟩ st
+
+/-- The arrow function `() => new Array(m).fill(w)`. -/
+def rowFn (isNew : Bool) (eM eW : Expr) : Function :=
+  .mk none [] none [.return (some (.call (.member (arrayCtorExpr isNew eM) "fill") [.expr eW]))] .arrow
+
+/-- `new Array(n).fill(v).map(() => new Array(m).fill(w))`, also with `Array(…)`: `n` new arrays of
+`m` copies of `w`. -/
+theorem simNest_fillMap {α α₀ : Type} [Prim α] [Enc α₀] {ao : Loc} (hA : ArrayEnv Δ.s₀ Δ.menv Δ.realm ao)
+    (hn : "Array" ∉ names scs) (isNew isNewRow : Bool) {eN eV eM eW : Expr} {fN fM : σ → Option Int}
+    {fV : σ → Option α₀} {fW : σ → Option α} (hN : SimPure Δ scs eN fN) (hV : SimPure Δ scs eV fV)
+    (hprim : ∀ (a : α₀) l, Enc.enc a ≠ .object l) (hM : SimPure Δ scs eM fM) (hW : SimPure Δ scs eW fW) :
+    SimNest Δ scs (.call (.member (.call (.member (arrayCtorExpr isNew eN) "fill") [.expr eV]) "map")
+        [.expr (.function (rowFn isNewRow eM eW))])
+      (fun s => (fN s).bind fun n => (fV s).bind fun _ => (fM s).bind fun m => (fW s).bind fun w => fill2 n m w) := by
+  intro L E es s st a hr ha
+  simp only [Option.bind_eq_some_iff] at ha
+  obtain ⟨n, hnv, v0, hv0, m, hmv, w, hwv, ha⟩ := ha
+  simp only [fill2] at ha
+  split at ha
+  case isFalse => cases ha
+  cases ha
+  rename_i hb
+  obtain ⟨hn0, hn1, hm0, hm1⟩ := hb
+  obtain ⟨evN, -⟩ := hN L E es s st n hr hnv
+  obtain ⟨hA', hR⟩ := hr.arrayRealm hA hn
+  have hkeyN : (Enc.enc n : Value) = .number (.ofNat n.toNat) := by
+    simp [Enc.enc, Number.ofNat_eq_ofInt, Int.toNat_of_nonneg hn0]
+  have hkeyM : (Enc.enc m : Value) = .number (.ofNat m.toNat) := by
+    simp [Enc.enc, Number.ofNat_eq_ofInt, Int.toNat_of_nonneg hm0]
+  obtain ⟨ap, hap, -, -, hmap⟩ := hR.2
+  have hpl : st.intrinsics.arrayPrototype < st.objs.size := lt_of_obj? hap
+  have hw := hr.world
+  have hE : E < st.envs.size := hr.chain.lt
+  -- `new Array(n).fill(v)`
+  have hr1 := hr.extend (hw.pushObj (ObjWF.arrayPrefix (n := n.toNat) (vals := []) hpl (by omega) (by simp)))
+    (Extends.pushObj (s := st) (arrayPrefix st.intrinsics.arrayPrototype n.toNat []))
+  obtain ⟨evV, -⟩ := hV L E es s _ v0 hr1 hv0
+  have hvv : ∀ t : State, (Enc.enc v0 : Value).Valid t := fun t => by
+    cases h : (Enc.enc v0 : Value) with
+    | object l => exact absurd h (hprim v0 l)
+    | _ => trivial
+  have hconvX := converges_fill hr.realmWorld hr.realm hw (isNew := isNew) hA' hR (by rw [evN, hkeyN])
+    (show n.toNat < 2^32 by omega) evV (hvv st)
+  obtain ⟨hw0, hx0⟩ := fill_world hr.realmWorld hr.realm hw (show n.toNat < 2^32 by omega) (hvv st) hpl
+  generalize hs0 : ({ st with objs := st.objs.push (arrayPrefix st.intrinsics.arrayPrototype n.toNat
+    (List.replicate n.toNat (Enc.enc v0))) } : State) = s0 at hconvX hw0 hx0
+  have hd0 : DenseArray s0 st.objs.size (List.replicate n.toNat (Enc.enc v0)) := by
+    rw [← hs0]; simp [DenseArray, denseArray, State.obj?]
+  have hint0 : s0.intrinsics = st.intrinsics := hx0.intrinsics
+  -- `.map`
+  have hap0 : s0.obj? s0.intrinsics.arrayPrototype = some ap := by
+    rw [hint0, hx0.obj _ (lt_of_obj? hap)]; exact hap
+  have hn' : (List.replicate n.toNat (Enc.enc v0)).length ≤ 2^32 - 1 := by simp; omega
+  obtain ⟨f, fo, hf, hfo, hk⟩ := PrefixArray.getPropP_method (n := (List.replicate n.toNat (Enc.enc v0)).length) hw0
+    hd0 hn' hn' (key := .string (ofString "map")) (by decide) (by decide) hap0 (hmap.extend hx0.kept)
+  refine evalExpr_call_member_conv hconvX hf ?_
+  -- the arrow function
+  have hfp : s0.intrinsics.functionPrototype < s0.objs.size := hw0.realm.functionPrototype
+  have hcwf : ObjWF { s0 with objs := s0.objs.push (arrowObj s0.intrinsics.functionPrototype (rowFn isNewRow eM eW) E) }
+      s0.objs.size (arrowObj s0.intrinsics.functionPrototype (rowFn isNewRow eM eW) E) := by
+    refine ⟨fun q hq => by simp [arrowObj] at hq; subst hq; exact hfp, fun kp hkp => ?_, ?_⟩
+    · simp [arrowObj] at hkp; rcases hkp with rfl | rfl <;> simp [Property.Valid, Value.Valid]
+    · exact ⟨by simp only [arrowClosure]; exact Nat.lt_of_lt_of_le hE hx0.envs_size, by simp [arrowClosure],
+        by simp [arrowClosure]⟩
+  have hw1 := hw0.pushObj hcwf
+  have hx1 : Extends s0 { s0 with objs := s0.objs.push (arrowObj s0.intrinsics.functionPrototype (rowFn isNewRow eM eW) E) } :=
+    Extends.pushObj _
+  generalize hs1 : ({ s0 with objs := s0.objs.push (arrowObj s0.intrinsics.functionPrototype (rowFn isNewRow eM eW) E) } : State) = s1 at hw1 hx1
+  have hlc : s1.obj? s0.objs.size = some (arrowObj s0.intrinsics.functionPrototype (rowFn isNewRow eM eW) E) := by
+    rw [← hs1]; simp
+  have harg : Converges (evalArgs · E [.expr (.function (rowFn isNewRow eM eW))]) s0 (.ok [.object s0.objs.size], s1) := by
+    rw [← hs1]
+    exact Converges.of_total_ok (evalArgs_total (evalElems_expr (Total.of_converges converges_arrow
+      (evalElems_nil ⟨rfl, rfl⟩))))
+  have hfo1 : s1.obj? f = some fo := (hx1.obj f (lt_of_obj? hfo)).trans hfo
+  refine Total.of_converges harg ⟨⟨f, fo, rfl, hfo1, .inr ⟨_, hk⟩⟩, ?_⟩
+  refine callFunction_builtin hfo1 hk findBuiltin_map ?_
+  show Total (fun k => iterate "map" (callFunction k) (.object st.objs.size) [.object s0.objs.size]) _ s1
+  have hd1 : DenseArray s1 st.objs.size (List.replicate n.toNat (Enc.enc v0)) := DenseArray.kept hx1.kept hd0
+  have hcb1 : Callable s1 (.object s0.objs.size) := ⟨_, _, rfl, hlc, .inl ⟨_, rfl⟩⟩
+  have hint1 : s1.intrinsics = st.intrinsics := hx1.intrinsics.trans hint0
+  have hR1 : s1.objs.size = s0.objs.size + 1 := by rw [← hs1]; simp
+  have hs0sz : s0.objs.size = st.objs.size + 1 := by rw [← hs0]; simp
+  have hxs1 : Extends st s1 := hx0.trans hx1
+  let R := s1.objs.size
+  let vals := List.replicate n.toNat (Enc.enc v0)
+  let mapped : Nat → Value := fun j => .object (R + 1 + j)
+  let row : Obj := arrayPrefix st.intrinsics.arrayPrototype m.toNat (List.replicate m.toNat (Enc.enc w))
+  let Inv : Nat → State → Prop := fun i t => World t ∧ Extends s1 t ∧ t.objs.size = R + 1 + i ∧
+    (∀ j < i, t.obj? (R + 1 + j) = some row) ∧
+    t.obj? R = some (arrayPrefix t.intrinsics.arrayPrototype vals.length ((List.range i).map mapped))
+  have hpl1 : s1.intrinsics.arrayPrototype < s1.objs.size := by
+    rw [hint1]; exact Nat.lt_of_lt_of_le hpl hxs1.objs_size
+  have h0 : Inv 0 { s1 with objs := s1.objs.push (arrayPrefix s1.intrinsics.arrayPrototype vals.length []) } :=
+    ⟨hw1.pushObj (ObjWF.arrayPrefix hpl1 (by simp [vals]; omega) (by simp)), Extends.pushObj _, by simp [R],
+      fun j hj => by omega, by simp [R]⟩
+  have hinv : ∀ i t, Inv i t → DenseArray t st.objs.size vals ∧ Callable t (.object s0.objs.size) ∧
+      t.obj? s1.objs.size = some (arrayPrefix t.intrinsics.arrayPrototype vals.length ((List.range i).map mapped)) := by
+    rintro i t ⟨-, hxt, -, -, hRt⟩
+    obtain ⟨l, o, hl, ho, hko⟩ := hcb1
+    exact ⟨DenseArray.kept hxt.kept hd1, ⟨l, o, hl, (hxt.obj l (lt_of_obj? ho)).trans ho, hko⟩, hRt⟩
+  have hstep : ∀ i (hi : i < vals.length), ∀ t, Inv i t →
+      ∃ t', Converges (fun k => callFunction k (.object s0.objs.size) .undefined [vals[i], Builtins.Array.num i,
+          .object st.objs.size]) t (.ok (mapped i), t') ∧
+        t'.obj? s1.objs.size = t.obj? s1.objs.size ∧ t'.intrinsics = t.intrinsics ∧
+        Inv (i + 1) { t' with
+          objs := (t'.objs.set! s1.objs.size (arrayPrefix t.intrinsics.arrayPrototype vals.length
+            ((List.range (i + 1)).map mapped))) } := by
+    rintro i hi t ⟨hwt, hxt, hsz, hrows, hRt⟩
+    have hxst : Extends st t := hxs1.trans hxt
+    have hintt : t.intrinsics = st.intrinsics := hxst.intrinsics
+    have hEt : E < t.envs.size := Nat.lt_of_lt_of_le hE hxst.envs_size
+    have hwf_env : EnvWF t t.envs.size (arrowEnv E) :=
+      ⟨fun o ho => by simp [arrowEnv] at ho; subst ho; exact hEt, by simp [arrowEnv], by simp [arrowEnv]⟩
+    have hwt1 := hwt.pushEnv hwf_env
+    have hxt1 : Extends t { t with envs := t.envs.push (arrowEnv E) } := Extends.pushEnv _
+    generalize ht1 : ({ t with envs := t.envs.push (arrowEnv E) } : State) = t1 at hwt1 hxt1
+    have hrT1 := hr.extend hwt1 (hxst.trans hxt1)
+    have hlook1 : t1.env? t.envs.size = some (arrowEnv E) := by rw [← ht1]; simp
+    have hempty1 : ∀ x, lookupVar t1 t.envs.size x = lookupVar t1 E x :=
+      lookupVar_empty hlook1 rfl rfl rfl hEt
+    obtain ⟨hA1, hRr1⟩ := hrT1.arrayRealm hA hn
+    obtain ⟨evM, -⟩ := hM L E es s t1 m hrT1 hmv
+    have hpl1' : t1.intrinsics.arrayPrototype < t1.objs.size := by
+      obtain ⟨ap1, hap1, -⟩ := hRr1.2; exact lt_of_obj? hap1
+    have hwt2 := hwt1.pushObj (ObjWF.arrayPrefix (n := m.toNat) (vals := []) hpl1' (by omega) (by simp))
+    have hrT2 := hrT1.extend hwt2 (Extends.pushObj (s := t1) (arrayPrefix t1.intrinsics.arrayPrototype m.toNat []))
+    obtain ⟨evW, -⟩ := hW L E es s _ w hrT2 hwv
+    have hlook2 : ({ t1 with objs := t1.objs.push (arrayPrefix t1.intrinsics.arrayPrototype m.toNat []) } : State).env?
+        t.envs.size = some (arrowEnv E) := hlook1
+    have hconvR := converges_fill hr.realmWorld (hr.realm.trans (hxst.trans hxt1)) hwt1 (isNew := isNewRow)
+      (env := t.envs.size) (eN := eM) (eV := eW) (by rw [hempty1]; exact hA1) hRr1
+      (by rw [evalP_congr_env hempty1, evM, hkeyM]) (by omega)
+      (by rw [evalP_congr_env (lookupVar_empty hlook2 rfl rfl rfl hEt), evW]) (Prim.valid w _)
+    have hlct : t.obj? s0.objs.size = some (arrowObj s0.intrinsics.functionPrototype (rowFn isNewRow eM eW) E) :=
+      (hxt.obj _ (lt_of_obj? hlc)).trans hlc
+    have hcall := Converges.of_total_ok (callFunction_arrow (thisV := .undefined)
+      (args := [vals[i], Builtins.Array.num i, .object st.objs.size]) hlct
+      (by rw [ht1]; exact Total.of_converges hconvR ⟨rfl, rfl⟩))
+    have ht1sz : t1.objs.size = t.objs.size := by rw [← ht1]
+    have ht1int : t1.intrinsics = t.intrinsics := by rw [← ht1]
+    refine ⟨_, by rw [show mapped i = .object t.objs.size by simp [mapped, hsz], ← ht1sz]; exact hcall, ?_, ?_, ?_⟩
+    · have hlt : s1.objs.size < t1.objs.size := by rw [ht1sz, hsz]; simp [R]; omega
+      simp [Nat.ne_of_lt hlt, show t1.obj? s1.objs.size = t.obj? s1.objs.size by rw [← ht1]; rfl]
+    · simp [ht1int]
+    · have hwt3 := hwt1.pushObj (ObjWF.arrayPrefix (n := m.toNat) (vals := List.replicate m.toNat (Enc.enc w)) hpl1'
+        (by omega) (fun x hx => by rw [List.eq_of_mem_replicate hx]; exact Prim.valid w _))
+      have hxt3 := Extends.pushObj (s := t1) (arrayPrefix t1.intrinsics.arrayPrototype m.toNat
+        (List.replicate m.toNat (Enc.enc w)))
+      generalize ht3 : ({ t1 with objs := t1.objs.push (arrayPrefix t1.intrinsics.arrayPrototype m.toNat
+        (List.replicate m.toNat (Enc.enc w))) } : State) = t3 at hwt3 hxt3
+      have ht3sz : t3.objs.size = R + 1 + i + 1 := by rw [← ht3]; simp [ht1sz, hsz]
+      have ht3int : t3.intrinsics = st.intrinsics := by rw [← ht3]; simp [ht1int, hintt]
+      have hRlt : s1.objs.size < t3.objs.size := by rw [ht3sz]; simp [R]; omega
+      have hwfR : ObjWF t3 s1.objs.size (arrayPrefix t.intrinsics.arrayPrototype vals.length
+          ((List.range (i + 1)).map mapped)) := by
+        refine ObjWF.arrayPrefix (by rw [hintt]; exact Nat.lt_of_lt_of_le hpl hxs1.objs_size) (by simp [vals]; omega)
+          fun x hx => ?_
+        simp only [List.mem_map, List.mem_range] at hx
+        obtain ⟨j, hj, rfl⟩ := hx
+        show R + 1 + j < t3.objs.size
+        rw [ht3sz]; omega
+      obtain ⟨hwF, hxF⟩ := World.setObj hr.realmWorld (hr.realm.trans ((hxst.trans hxt1).trans hxt3)) hwt3.cells
+        (Nat.le_trans hr.realm.objs_size hxs1.objs_size) hwfR
+      refine ⟨hwF, ((hxt.trans hxt1).trans hxt3).setObj (Nat.le_refl _) _, by simp [ht3sz]; omega,
+        fun j hj => ?_, ?_⟩
+      · have hne : s1.objs.size ≠ R + 1 + j := by show s1.objs.size ≠ s1.objs.size + 1 + j; omega
+        simp only [obj?_setObj, hne, ↓reduceIte]
+        by_cases hji : j = i
+        · subst hji
+          have : t3.obj? t1.objs.size = some (arrayPrefix t1.intrinsics.arrayPrototype m.toNat
+              (List.replicate m.toNat (Enc.enc w))) := by rw [← ht3, obj?_pushObj]; simp
+          rw [show R + 1 + j = t1.objs.size by rw [ht1sz, hsz], this, ht1int, hintt]
+        · have hj' : j < i := by omega
+          have h3 : t3.obj? (R + 1 + j) = t1.obj? (R + 1 + j) := by
+            rw [← ht3]; simp [show R + 1 + j ≠ t1.objs.size by rw [ht1sz, hsz]; omega]
+          rw [h3, show t1.obj? (R + 1 + j) = t.obj? (R + 1 + j) by rw [← ht1]; rfl]
+          exact hrows j hj'
+      · show ({ t3 with objs := t3.objs.set! s1.objs.size _ } : State).obj? s1.objs.size = _
+        rw [obj?_setObj]
+        simp [hRlt, ht3int, hintt]
+  obtain ⟨stF, hcF, hIF⟩ := converges_map hw1 hd1 hcb1 Inv mapped h0 hinv hstep
+  obtain ⟨hwF, hxF, hszF, hrowsF, hRF⟩ := hIF
+  refine Total.of_converges hcF ⟨hwF, hxs1.trans hxF, s1.objs.size, rfl, ?_⟩
+  let refs : List Loc := (List.range n.toNat).map (fun j => R + 1 + j)
+  have hlenv : vals.length = n.toNat := by simp [vals]
+  have hdR : DenseArray stF s1.objs.size (refs.map .object) := by
+    simp only [DenseArray]
+    rw [hRF, hxF.intrinsics, hint1]
+    simp [denseArray, refs, mapped, hlenv, List.map_map, Function.comp_def]
+  have hrowsD : ∀ k (h : k < refs.length) (h' : k < (Array.replicate n.toNat (Array.replicate m.toNat w)).size),
+      DenseArray stF refs[k] ((Array.replicate n.toNat (Array.replicate m.toNat w))[k].toList.map Enc.enc) := by
+    intro k h h'
+    simp only [refs, List.getElem_map, List.getElem_range, Array.getElem_replicate, Array.toList_replicate,
+      List.map_replicate, DenseArray]
+    rw [hrowsF k (by rw [hlenv]; simp [refs] at h; omega), hxF.intrinsics, hint1]
+    simp [row, denseArray]
+  have hinner : Nested.innerAt stF s1.objs.size (Array.replicate n.toNat (Array.replicate m.toNat w)) = refs := by
+    simp only [Nested.innerAt, DenseArray.elemsAt hdR]
+    exact Nested.flatMap_rows stF refs _ (by simp [refs])
+  refine ⟨Nested.arrAt_of_rows hdR (by simp [refs]) hrowsD, hxs1.objs_size, ?_, ?_⟩
+  · rw [hinner]
+    intro x hx
+    simp only [refs, List.mem_map, List.mem_range] at hx
+    obtain ⟨j, -, rfl⟩ := hx
+    have := hxs1.objs_size
+    show st.objs.size ≤ s1.objs.size + 1 + j; omega
+  · rw [hinner]
+    refine List.nodup_cons.2 ⟨fun hm => ?_, ?_⟩
+    · simp only [refs, List.mem_map, List.mem_range] at hm
+      obtain ⟨j, -, hj⟩ := hm
+      exact absurd hj (by show s1.objs.size + 1 + j ≠ s1.objs.size; omega)
+    · exact List.Pairwise.map _ (fun a b h e => h (by simpa using e)) List.nodup_range
+
+end nest
+
 end JS.Shallow
