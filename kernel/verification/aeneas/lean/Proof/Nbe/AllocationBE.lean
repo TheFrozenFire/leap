@@ -1,3 +1,4 @@
+import Proof.Nbe.MemoStoreReads
 import Proof.Nbe.Bodies
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
@@ -10,16 +11,6 @@ set_option maxHeartbeats 2000000
 /-- A fresh value gets its assigned origin; every other value keeps its origin. -/
 def Ghost.withVal (G : Ghost) (v : nbe.V) (o : LocalOrigin) : Ghost :=
   { G with handles := { G.handles with val := Function.update G.handles.val v o } }
-
-/-- Appending slots preserves readings of every existing value. -/
-theorem StoreExtends.appendVals (R : Rd) (vals : alloc.vec.Vec nbe.Slot)
-    (hold : ∀ (i : Nat) slot, R.s.vals.val[i]? = some slot → vals.val[i]? = some slot) :
-    StoreExtends R ⟨R.names, { R.s with vals := vals }, R.environment⟩ := by
-  refine ⟨.refl _, .refl _, ?_, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
-    fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, .refl _⟩
-  intro v x hv
-  obtain ⟨slot, hs, rfl⟩ := Option.map_eq_some_iff.mp hv
-  exact Option.map_eq_some_iff.mpr ⟨slot, hold _ _ hs, rfl⟩
 
 /-- Handle origins remain coherent under slot growth that preserves old origins. -/
 theorem HandlesOK.appendVals {W H H'} {R : Rd} {vals : alloc.vec.Vec nbe.Slot}

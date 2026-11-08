@@ -1,6 +1,7 @@
 import Proof.Nbe.MemoPrefixDefs
-import Proof.Nbe.TypingCacheBT
-import Proof.Nbe.InferCacheBT
+import Proof.Nbe.MemoStoreReads
+import Proof.Nbe.TableBE
+import Proof.Terms.Memo
 
 open Aeneas Aeneas.Std Result
 

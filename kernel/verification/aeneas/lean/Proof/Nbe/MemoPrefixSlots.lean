@@ -1,5 +1,5 @@
 import Proof.Nbe.MemoPrefixDefs
-import Proof.Nbe.AllocationBE
+import Proof.Nbe.MemoStoreReads
 
 open Aeneas Aeneas.Std Result
 

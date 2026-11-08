@@ -1,3 +1,4 @@
+import Proof.Nbe.MemoStoreReads
 import Proof.Nbe.TypingSupportBT
 import Proof.Terms.Memo
 
@@ -7,11 +8,6 @@ namespace Kernel.Proof.Nbe
 
 set_option maxRecDepth 20000
 set_option maxHeartbeats 2000000
-
-/-- The value-key equality dictionary implements equality of handles. -/
-theorem value_eq_specBT : Kernel.Model.EqSpec nbe.V.Insts.CoreCmpEq := by
-  intro a b
-  simp [nbe.V.Insts.CoreCmpEq, nbe.V.Insts.CoreCmpPartialEqV, nbe.V.Insts.CoreCmpPartialEqV.eq]
 
 /-- Updating only the proposition memo preserves every store reading. -/
 theorem props_store_extendsBT (R : Rd)
@@ -199,14 +195,6 @@ theorem Derives.prop_whnfBT {W Δ a b verdict} (hw : WhnfD W Δ a b)
   | propYes hs ht hl he => exact .propYes (hw.whnf_transBT hs) ht hl he
   | propNo hs ht hl he => exact .propNo (hw.whnf_transBT hs) ht hl he
 
-/-- Updating only the type memo preserves every store reading. -/
-theorem types_store_extendsBT (R : Rd)
-    (types : std.collections.hash.map.HashMap nbe.V nbe.V rustc_hash.FxBuildHasher alloc.alloc.Global) :
-    StoreExtends R ⟨R.names, { R.s with types }, R.environment⟩ :=
-  ⟨.refl _, .refl _, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
-    fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
-    fun _ _ h => h, fun _ _ h => h, .refl _⟩
-
 /-- Replacing the type memo with justified entries preserves all cache evidence. -/
 theorem CacheOK.setTypesBT {W G} {R : Rd}
     (types : std.collections.hash.map.HashMap nbe.V nbe.V rustc_hash.FxBuildHasher alloc.alloc.Global)
@@ -367,14 +355,6 @@ theorem Inv.insertTypeBT {W G Δ names} {en : nbe.Engine} {v t old types a τ}
     exact ⟨a, τ, hv, ht, hsc, hu, hev⟩
   · rw [Kernel.Model.FiniteMap.lookup_put_other _ _ _ _ heq] at hl
     exact h.cache.types v' t' hl
-
-/-- Updating only the checked-type memo preserves every store reading. -/
-theorem checked_store_extendsBT (R : Rd)
-    (checked : table.Table nbe.V) :
-    StoreExtends R ⟨R.names, { R.s with checked }, R.environment⟩ :=
-  ⟨.refl _, .refl _, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
-    fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
-    fun _ _ h => h, fun _ _ h => h, .refl _⟩
 
 /-- Replacing the checked-type memo with justified entries preserves all cache evidence. -/
 theorem CacheOK.setCheckedBT {W G} {R : Rd}

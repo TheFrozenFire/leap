@@ -1,3 +1,4 @@
+import Proof.Nbe.MemoStoreReads
 import Proof.Nbe.InferCompoundBT
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
@@ -6,14 +7,6 @@ namespace Kernel.Proof.Nbe
 
 set_option maxRecDepth 20000
 set_option maxHeartbeats 2000000
-
-/-- Updating only the infer table preserves every store reading. -/
-theorem inferStoreExtendsBT (R : Rd)
-    (infer : table.Table (nbe.V × Std.U32)) :
-    StoreExtends R ⟨R.names, { R.s with infer }, R.environment⟩ :=
-  ⟨.refl _, .refl _, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
-    fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
-    fun _ _ h => h, fun _ _ h => h, .refl _⟩
 
 /-- Replacing the infer table with justified entries preserves all cache evidence. -/
 theorem CacheOK.setInferBT {W G} {R : Rd}
