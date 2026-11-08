@@ -601,8 +601,15 @@ elab "ts_loop " μ:ident " (" exit:term ") " "[" eqs:term,* "]" : tactic => do
   let s ← Term.exprToSyntax loop.appArg!
   let call ← Term.exprToSyntax loop
   let simps ← eqs.getElems.mapM fun f => `(Lean.Parser.Tactic.simpLemma| $f:term)
+  let assumptions ← withMainContext do
+    let mut hs := #[]
+    for d in ← getLCtx do
+      if !d.isImplementationDetail && !d.type.isForall && (d.value?.isSome || (← isProp d.type)) then
+        hs := hs.push (← `(Lean.Parser.Tactic.simpLemma| $(mkIdent d.userName):term))
+    return hs
+  let entrySimps := simps ++ assumptions
   let h := mkIdent `hexit
-  evalTactic (← `(tactic| have $h := $exit $s (by simp_all only [ts_model, $simps,*] <;> simp (disch := omega) only [ts_model, $simps,*] <;> rfl)))
+  evalTactic (← `(tactic| have $h := $exit $s (by simp (disch := omega) only [ts_model, $entrySimps,*] <;> rfl)))
   evalTactic (← `(tactic| generalize $call = r at *))
   evalTactic (← `(tactic| cases r <;> simp only [Shallow.SM.LoopExit, Shallow.SM.ForOfExit, reduceCtorEq, ne_eq, not_true_eq_false,
     false_and, true_and, and_false, exists_const, exists_false, or_false, Shallow.Res.ok.injEq, forall_eq', forall_const,
