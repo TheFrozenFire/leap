@@ -152,8 +152,8 @@ impl Meta {
                 let r = self.st.instantiate1(b, v);
                 self.whnf_core(r)
             }
-            E::App(..) => self.whnf_core_app(e),
-            E::MData(_, x) => self.whnf_core(x),
+            // An annotated term goes through the application path, which looks through it.
+            E::App(..) | E::MData(..) => self.whnf_core_app(e),
             E::Proj(_, i, c) => {
                 let c2 = self.whnf(c);
                 match self.project_core(c2, i) {
@@ -183,6 +183,10 @@ impl Meta {
             return e;
         }
         let (f, args) = self.st.app_args(e);
+        if args.is_empty() {
+            let E::MData(_, x) = self.st.get(e) else { unreachable!("an application has arguments") };
+            return self.whnf_core(x);
+        }
         let f2 = self.whnf_core(f);
         if let E::Lam(..) = self.st.get(f2) {
             let r = self.st.beta(f2, &args);
