@@ -84,6 +84,8 @@ The step-indexed binary logical relation (`LogicalRelation.lean`) has two sides 
 
 Type transport goes through an independent declarative layer (`DeclSyntax.lean`, `DeclRules.lean`, `DeclSubst.lean`): source expressions with parallel substitution, and one inductive family of context formation, typing and typed equality (symmetry and transitivity are rules; every rule under a binder states the binder's formation). `DeclSubst.lean` proves renaming, substitution, functionality, context conversion, validity and the typed substitution theorem `TyEq.subst_eq`.
 
+`DeclInversion.lean` inverts typing through chains of type equalities (`TyConv`). `CodeRep.lean` represents runtime codes by declarative expressions in a target telescope (`CodeRep`): rigid variables as the telescope variables a correspondence assigns them, spines as applications at their head's Π type, λ and Π closures as their source expressions under their mentioned cells' representations, typed by the closure's source certificate, and a lambda's delayed type as the Π of its domain and its body's certified type. Representations are typed (`CodeRep.typed`). The evaluation bridge `Derives.bridge` (variables, sorts, closures, neutral application and β) and the instantiation of an ordinary Π (`CodeRep.pi_inst`) take injectivity of Π types in the target telescope (`PiInjective`) as a hypothesis, used only at β.
+
 ## Readiness of infer-only callers
 
 Infer-only typing (`infer(false)`, `value_type`) evaluates eagerly: an application's argument is evaluated (`appIOUses`), and a lambda's type is instantiated by inferring its body at the actual argument (`instantiate`, `instLamType`). Each caller's subject is ready on an accepting run as follows.

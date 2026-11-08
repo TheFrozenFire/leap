@@ -640,6 +640,7 @@ import Proof.Nbe.CheckArgumentBT
 import Proof.Nbe.ClassCacheObstruction
 import Proof.Nbe.ClassGate
 import Proof.Nbe.Code
+import Proof.Nbe.CodeRep
 import Proof.Nbe.Cold
 import Proof.Nbe.ColdLiterals
 import Proof.Nbe.ColdSupport
@@ -656,6 +657,7 @@ import Proof.Nbe.ConvLoop
 import Proof.Nbe.Conversion
 import Proof.Nbe.ConversionActions
 import Proof.Nbe.ConversionEffects
+import Proof.Nbe.DeclInversion
 import Proof.Nbe.DeclRules
 import Proof.Nbe.DeclSubst
 import Proof.Nbe.DeclSyntax
