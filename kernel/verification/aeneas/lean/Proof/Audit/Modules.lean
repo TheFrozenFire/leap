@@ -899,6 +899,7 @@ import Proof.Nbe.ProvenanceProj
 import Proof.Nbe.ProvenanceRename
 import Proof.Nbe.ProvenanceSlot
 import Proof.Nbe.ProvenanceSupport
+import Proof.Nbe.ProvenanceViews
 import Proof.Nbe.QuotFootprint
 import Proof.Nbe.QuoteBinder
 import Proof.Nbe.QuoteBinders
