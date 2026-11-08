@@ -114,15 +114,3 @@ theorem verify_recs_constructorFields {before after recs generated names}
     (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using selected))
 
 end Kernel.Proof.Inductive
-
-namespace Kernel.Proof.Nbe
-
-/-- The installer's exact constructor metadata discharges the evaluator's field-bound requirement in its structurally matching world. -/
-theorem StructuralWorldMatches.constructorFieldsBound {W names engine}
-    (world : StructuralWorldMatches W names engine)
-    (installed : Inductive.ConstructorFieldsInvariant engine.env) : NeedsBR.ConstructorFieldsBound W := by
-  intro handle declaration parent params fields found kind
-  obtain ⟨raw, present, reading⟩ := world.declLookup found
-  exact installed handle raw present parent params fields (reading.kind.symm.trans kind)
-
-end Kernel.Proof.Nbe

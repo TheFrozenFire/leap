@@ -193,7 +193,6 @@ structure CoreObligations (names : verified_arena.Arena env.NameKey) : Prop wher
   beKeyEnvPrefix : ∀ W, NeedsBE.KeyEnvPrefixSpec W names
   bcEqualCacheReplay : ∀ W, NeedsBC.EqualCacheReplaySpec W names
   btHeadValue : ∀ W, HeadValueBT W names
-  brConstructorFieldsBound : ∀ W, (∃ G Δ en, Inv W G Δ names en) → NeedsBR.ConstructorFieldsBound W
   beWhnfFootprint : ∀ W, NeedsBE.WhnfFootprintSpec W names Proof.Core.functions
   beCheckedTypeFootprint : ∀ W, NeedsBE.CheckedTypeFootprintSpec W names Proof.Core.functions
 
@@ -218,6 +217,9 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
   classical
   by_cases valid : ∃ G Δ en, Inv W G Δ names en
   case neg => exact coreSpec_of_no_inv valid
+  have fields : NeedsBR.ConstructorFieldsBound W := by
+    obtain ⟨G, Δ, engine, invariant⟩ := valid
+    exact NeedsBR.constructorFieldsBound_of_matching invariant.world
   have hwhnf : NeedsBE.WhnfFootprintSpec W names fs := by
     intro self v out call
     exact h.beWhnfFootprint W self v out (ok_of_le (whnf_le lower self v) call)
@@ -320,7 +322,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     major_premise_body W names fs ih,
     major_premise_loop_body W names fs ih,
     iota_body W names fs ih (NeedsBR.leadingArgs_spec W names) (NeedsBC.natConstructor_spec W names) (NeedsBR.substRoot_spec W names) (NeedsBR.ruleSyntax_spec W names) (applyMany_of_core ih) (applyElims_of_core ih),
-    structure_eta_body W names fs ih (NeedsBR.constant_of_constant (NeedsBE.constant_spec W names)) (applyMany_of_core ih) (h.brConstructorFieldsBound W valid),
+    structure_eta_body W names fs ih (NeedsBR.constant_of_constant (NeedsBE.constant_spec W names)) (applyMany_of_core ih) fields,
     structure_eta_loop_body W names fs ih,
     proof_only_structure_body W names fs ih,
     proof_only_structure_loop_body W names fs ih,
