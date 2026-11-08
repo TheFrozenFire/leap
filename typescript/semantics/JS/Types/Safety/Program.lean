@@ -259,11 +259,11 @@ theorem resolveExportFrom_reaches {p : Program} (hp : ReexportsRequested p) :
               · cases hj : pm.resolved.lookup r with
                 | none => simp [ModuleRecord.importedModule?, hj] at hres
                 | some j =>
-                  simp only [ModuleRecord.importedModule?, hj, Option.bind_some] at hres
+                  simp only [ModuleRecord.importedModule?, hj] at hres
                   cases hx : resolveExportFrom p.records bound j n st.2.2 with
                   | none => simp [hx] at hres
                   | some x =>
-                    simp only [hx, Option.bind_some] at hres
+                    simp only [hx] at hres
                     obtain ⟨x₁, x₂⟩ := x
                     simp only at hres
                     split at hres
@@ -549,7 +549,7 @@ theorem lookup_importVars (ims : List (String × (EnvLoc × String))) (x : Strin
   | cons i ims ih =>
     obtain ⟨y, t⟩ := i
     by_cases h : x = y
-    · subst h; simp [importVars, List.lookup_cons]
+    · subst h; simp [importVars]
     · simp only [importVars, List.map_cons, List.lookup_cons, show (x == y) = false by simp [h]] at ih ⊢
       exact ih
 
@@ -1298,7 +1298,7 @@ theorem link_module {p : Program} {D : List (List (String × VarTy))} {sigs : Li
         dsimp only
         rw [run_bind, run_getModule hrm₂]
         dsimp only
-        rw [if_pos hdfs, hb2, idxOf_append_self hnotm, List.drop_left, List.take_left, run_bind, List.forIn_cons,
+        rw [ite_eq_left hdfs, hb2, idxOf_append_self hnotm, List.drop_left, List.take_left, run_bind, List.forIn_cons,
           run_bind, run_bind, run_modifyModule hrm₂]
         simp only [List.forIn_nil, run_pure]
         let X := scopeState σ (importRec σ.globalEnv ims) rm.source.body
@@ -1831,7 +1831,7 @@ theorem eval_module {p : Program} {D : List (List (String × VarTy))} {sigs : Li
           dsimp only
           let rm₃ : ModuleRecord := { rm with status := .evaluated, cycleRoot := some m, asyncEvaluationOrder := .unset }
           let s₃ : State := { s₂ with modules := s₂.modules.set! m rm₃ }
-          rw [if_pos hdfs, hb2, idxOf_append_self hnotm, List.drop_left, List.take_left, run_bind, List.forIn_cons,
+          rw [ite_eq_left hdfs, hb2, idxOf_append_self hnotm, List.drop_left, List.take_left, run_bind, List.forIn_cons,
             run_bind, run_bind, run_modifyModule hrm₂]
           simp only [hasyncm, List.forIn_nil, run_pure, ↓reduceIte]
           have hs₃m : s₃.modules[m]? = some rm₃ := getElem?_set!_eq hrm₂
@@ -1941,7 +1941,7 @@ theorem link_program {p : Program} {D : List (List (String × VarTy))} {sigs : L
         exact ⟨rfl, by simp [hσ]⟩
       · simp only [Bool.false_eq_true, ↓reduceIte, run_pure]
         exact ⟨rfl, hσ⟩
-    | _ => simpa [Sat, Modelled] using hl
+    | _ => simp [Sat, Modelled] at hl ⊢
   · obtain ⟨_, W', hW', hinv', hm0, _⟩ := hl
     exact ⟨W', hW', hinv', hm0⟩
 
