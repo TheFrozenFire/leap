@@ -748,6 +748,7 @@ impl Meta {
             return r;
         }
         let n = self.st.names.str(c, "_sunfold");
+        // Not through `find`: a `_sunfold` is in its function's module, so it is visible when the function is.
         let r = self.env.get(n).is_some().then_some(n);
         self.caches.sunfold.insert(c, r);
         r

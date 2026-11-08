@@ -6,7 +6,7 @@ open JS.Verify.Lib
 /-!
 # Insertion into a sorted array
 
-`verify_ts` generates the models of `insert.ts`, their links to the reference semantics, and the obligations of the contracts in its JSDoc tags. The residual obligations, which the automation leaves open, are proved here by their generated names: `insert`'s termination, whose capacity follows from the permutation, and the inductive steps of its permutation and sortedness.
+`verify_ts` generates the models of `insert.ts`, their links to the reference semantics, and the obligations of the contracts in its JSDoc tags. The residual obligations, which the automation leaves open, are proved here by their generated names: the inductive step of sortedness.
 -/
 
 namespace Sorting.Insertion
@@ -26,23 +26,6 @@ theorem isSorted_eq (xs : Array JS.Number) : isSorted xs = if h : xs.size = 0 th
 
 theorem isSorted_sorted (xs : Array JS.Number) : isSorted xs = some true ↔ Sorted xs :=
   isSorted_some_iff isSortedFrom_eq isSorted_eq xs
-
-theorem insert.returns := by
-  unfold insert; simp only [ts_model, insert.body] at *
-  ts_exec [ih_insert]
-  all_goals first
-    | (simp_all [ts_measure] <;> omega)
-    | (have hl := ‹List.Perm _ _›.length_eq; simp at hl; omega)
-
-theorem insert.ensures_1 := by
-  intro r hr
-  unfold insert at hr; simp only [ts_model, insert.body] at *
-  ts_exec [ih_insert]
-  all_goals first
-    | (simp_all; done)
-    | (rw [Array.toList_append, Array.toList_append, toList_head_tail (xs := xs) (by omega)]
-       simp only [List.singleton_append, Array.toList_append] at *
-       exact (List.Perm.cons _ ‹List.Perm _ _›).trans (List.Perm.swap _ _ _))
 
 theorem insert.ensures_2 := by
   intro r hr ⟨⟨hx, hn⟩, hs⟩

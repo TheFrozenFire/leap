@@ -108,11 +108,13 @@ test('the automation proves contract obligations; a residual is an error at the 
     writeFileSync(file, '/** @ensures result === xs.length */\nexport function size(xs: number[]): number {\n  return xs.length;\n}\n\n/** @ensures result === 0 */\nexport function wrong(xs: number[]): number {\n  return xs.length;\n}\n');
     const lean = join(dir, 'Contract.lean');
     writeFileSync(lean, `import JS.Verify\nverify_ts ${JSON.stringify(file)}\n#ts_obligations ${JSON.stringify(file)}\n`);
-    const result = spawnSync('lake', ['env', 'lean', lean], { cwd: semantics, encoding: 'utf8', timeout: 180_000 });
+    const result = spawnSync('lake', ['env', 'lean', '-Dts.traceObligations=true', lean], { cwd: semantics, encoding: 'utf8', timeout: 180_000 });
     assert.equal(result.error, undefined);
     assert.notEqual(result.status, 0);
     const output = result.stdout + result.stderr;
-    assert.doesNotMatch(output, /size\.ensures/);
+    assert.match(output, /size\.ensures_1: proved \(/);
+    assert.doesNotMatch(output, /size\.ensures_1: residual/);
+    assert.match(output, /wrong\.ensures_1: residual.*stage closing/);
     assert.match(output, /theorem wrong\.ensures_1 -- .*contract\.ts:6:14: postcondition `result === 0`/);
     assert.match(output, /contract\.ts:6:14: postcondition `result === 0` not proved: prove `theorem wrong\.ensures_1 := …` in this file/);
   } finally {

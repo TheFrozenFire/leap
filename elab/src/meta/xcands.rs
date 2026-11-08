@@ -33,6 +33,13 @@ pub struct XCands {
     scratch: (Vec<u32>, Vec<(bool, u32)>, Vec<u32>),
 }
 
+impl XCands {
+    /// Drop the candidates kept for later declarations.
+    pub fn clear(&mut self) {
+        self.map.clear();
+    }
+}
+
 impl Meta {
     /// `dt_get_unify` on the instance tree, by priority (a stable sort), from an earlier declaration when it
     /// retrieved the same.

@@ -135,6 +135,10 @@ pub struct SimpCtx {
     pub unfold_pre: Option<UnfoldPre>,
     /// A step of `norm_cast`'s `derive`, whose `post` method replaces simp's rewriting.
     pub norm_cast: Option<NormCastStep>,
+    /// `ac_rfl`'s `rewriteUnnormalized`, whose `post` method normalizes operator applications.
+    pub ac: bool,
+    /// The application, binder or congruence target whose parts simp visits (`Simp.Context.parent?`).
+    pub parent: Option<Expr>,
     /// The only simproc that runs, when set.
     pub simproc_only: Option<&'static str>,
     /// The tactic of `(disch := tac)`, which discharges side conditions instead of simp.
@@ -176,6 +180,8 @@ impl SimpCtx {
             erased_simprocs: FxHashSet::default(),
             unfold_pre: None,
             norm_cast: None,
+            ac: false,
+            parent: None,
             simproc_only: None,
             disch: None,
             split_disch: None,
@@ -390,6 +396,9 @@ impl<C: Core> Elab<C> {
         if let Some(step) = ctx.norm_cast {
             return self.norm_cast_post(ctx, step, e);
         }
+        if ctx.ac {
+            return self.ac_post(ctx, e);
+        }
         // `Meta.unfold` gives `Simp.main` a `pre` method only; `Methods.post` defaults to `done`.
         if ctx.unfold_pre.is_some() {
             return Ok(Step::Done(SRes::same(e)));
@@ -568,7 +577,7 @@ impl<C: Core> Elab<C> {
 
     /// Whether `c` names a simproc (Lean's `Simp.isSimproc`/`isBuiltinSimproc`).
     fn is_simproc(&self, c: Name) -> bool {
-        self.m.info().simprocs.iter().any(|s| s.name == c)
+        self.m.info().simprocs.iter().any(|s| s.name == c && self.m.visible_module(s.module))
     }
 
     /// Lean's `getOfNatValue? e ty`: `n` of `OfNat.ofNat ty n _` with `n` a raw literal.
@@ -602,8 +611,8 @@ impl<C: Core> Elab<C> {
                 }
                 self.simp_app(ctx, e)
             }
-            E::Lam(..) => self.simp_lambda(ctx, e),
-            E::Pi(..) => self.simp_forall(ctx, e),
+            E::Lam(..) => self.with_parent(ctx, e, |me, ctx| me.simp_lambda(ctx, e)),
+            E::Pi(..) => self.with_parent(ctx, e, |me, ctx| me.simp_forall(ctx, e)),
             E::Proj(..) | E::Let(..) => Ok(SRes { expr: self.dsimp(ctx, e)?, proof: None }),
             E::Const(..) => Ok(SRes::same(self.reduce_step(ctx, e)?)),
             E::MVar(_) => Ok(SRes::same(self.m.instantiate_mvars(e))),
@@ -631,7 +640,7 @@ impl<C: Core> Elab<C> {
         for t in thms {
             let saved = self.m.save();
             self.m.enter_depth();
-            let r = self.try_simp_congr(ctx, e, &t);
+            let r = self.with_parent(ctx, e, |me, ctx| me.try_simp_congr(ctx, e, &t));
             self.m.exit_depth();
             match r {
                 Ok(Some(r)) => return Ok(Some(r)),
@@ -849,6 +858,11 @@ impl<C: Core> Elab<C> {
         if !kinds.iter().all(|k| matches!(k, Kind::Fixed | Kind::Eq)) {
             return self.simp_app_auto(ctx, e, &args, &infos, &kinds);
         }
+        self.with_parent(ctx, e, |me, ctx| me.simp_app_using_congr(ctx, f, &args, &infos))
+    }
+
+    /// `simpAppUsingCongr`: the function and the arguments simplified, combined by `congrArg`/`congrFun`.
+    fn simp_app_using_congr(&mut self, ctx: &mut SimpCtx, f: Expr, args: &[Expr], infos: &[ParamDeps]) -> R<SRes> {
         let mut r = self.simp(ctx, f)?;
         let fty_arrow = |el: &mut Self, h: Expr| -> R<bool> {
             let t = el.m.infer(h)?;
@@ -1403,6 +1417,9 @@ impl<C: Core> Elab<C> {
                     let found = self.with_simp_index(|me| me.m.dt_get_match_with_extra(&trie, e))?;
                     let s = &self.m.info().simp_sets[&set];
                     for (i, extra) in found {
+                        if !self.m.visible_module(s.thm(i).module) {
+                            continue;
+                        }
                         cands.push((Some(set), i, extra, s.thm(i).prio, s.keys(i)));
                     }
                 }
@@ -1416,7 +1433,17 @@ impl<C: Core> Elab<C> {
                 }
                 let merge = !cands.is_empty() && !found.is_empty();
                 for (i, extra) in found {
-                    cands.push((None, i, extra, ctx.local[i as usize].prio, ctx.local[i as usize].keys.clone()));
+                    let l = &ctx.local[i as usize];
+                    // `insertVal`: an argument with the proof of one of the set's theorems replaces that
+                    // entry in place.
+                    let same = cands.iter().position(|c| {
+                        c.0.is_some_and(|set| matches!(l.proof, LocalProof::Const(p) if p == self.m.info().simp_sets[&set].thm(c.1).proof)) && c.2 == extra
+                    });
+                    let cand = (None, i, extra, l.prio, l.keys.clone());
+                    match same {
+                        Some(k) => cands[k] = cand,
+                        None => cands.push(cand),
+                    }
                 }
                 if merge {
                     // `getMatchWithExtra` on the shared tree: by extra arguments, then in the order
@@ -2365,7 +2392,7 @@ impl<C: Core> Elab<C> {
                             // by pattern matching or recursion (unfolded too with smart unfolding),
                             // else unfolding.
                             let in_sets = self.m.info().eqns.get(&c).cloned()
-                                .or_else(|| self.m.info().simp_sets.values().find_map(|s| s.unfold_thms(c).map(<[Name]>::to_vec)));
+                                .or_else(|| self.m.info().simp_sets.values().find_map(|s| s.unfold_thms(c).filter(|&(_, m)| self.m.visible_module(m)).map(|(ns, _)| ns.to_vec())));
                             let eqns = in_sets.or_else(|| self.recursive_eqns(c));
                             match eqns {
                                 Some(thms) if !inv => {
@@ -2411,7 +2438,7 @@ impl<C: Core> Elab<C> {
     /// definition), those of inactive scopes left out.
     fn add_set_unfolds(&mut self, ctx: &mut SimpCtx, set: Name) {
         let Some(s) = self.m.info().simp_sets.get(&set) else { return };
-        let ns: Vec<Name> = s.unfold().filter(|(_, scope)| scope.is_none_or(|ns| self.scope.active.contains(&ns))).map(|(n, _)| n).collect();
+        let ns: Vec<Name> = s.unfold().filter(|&(_, scope, m)| scope.is_none_or(|ns| self.scope.active.contains(&ns)) && self.m.visible_module(m)).map(|(n, _, _)| n).collect();
         ctx.unfold.extend(ns);
     }
 
@@ -2604,6 +2631,14 @@ impl<C: Core> Elab<C> {
         self.m.cfg_mut().proj_none = true;
         let r = f(self);
         self.m.cfg_mut().proj_none = old;
+        r
+    }
+
+    /// `withParent`: `f` with `e` as the term whose parts simp visits.
+    fn with_parent<T>(&mut self, ctx: &mut SimpCtx, e: Expr, f: impl FnOnce(&mut Self, &mut SimpCtx) -> R<T>) -> R<T> {
+        let outer = ctx.parent.replace(e);
+        let r = f(self, ctx);
+        ctx.parent = outer;
         r
     }
 

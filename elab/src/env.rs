@@ -144,8 +144,13 @@ impl Env {
     }
     #[inline]
     pub fn get(&self, n: Name) -> Option<&Const> {
+        self.get_indexed(n).map(|(_, c)| c)
+    }
+    /// The constant named `n` with its position among the environment's constants.
+    #[inline]
+    pub fn get_indexed(&self, n: Name) -> Option<(usize, &Const)> {
         match self.index.get(n.0 as usize) {
-            Some(&i) if i != u32::MAX => Some(&self.consts[i as usize]),
+            Some(&i) if i != u32::MAX => Some((i as usize, &self.consts[i as usize])),
             _ => None,
         }
     }
@@ -265,9 +270,10 @@ pub fn prefix_table(dir: &Path, nodes: usize) -> Vec<u32> {
     t
 }
 
-/// Write the snapshot of `st` and `env`, built from the modules `modules` records, to `dir`. Its `modules.bin`
-/// is removed first and written last, so that only a complete snapshot records its modules.
-pub fn save(dir: &Path, st: &Store, env: &Env, env_names: u32, modules: &[ModuleRec], table: &[u32]) -> std::io::Result<u64> {
+/// Write the snapshot of `st` and `env`, built from the module exports in `export` that `modules` records, to `dir`,
+/// with the export's module list and imports. Its `modules.bin` is removed first and written last, so that only a
+/// complete snapshot records its modules.
+pub fn save(dir: &Path, st: &Store, env: &Env, env_names: u32, export: &Path, modules: &[ModuleRec], table: &[u32]) -> std::io::Result<u64> {
     std::fs::create_dir_all(dir)?;
     match std::fs::remove_file(dir.join("modules.bin")) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
@@ -336,6 +342,9 @@ pub fn save(dir: &Path, st: &Store, env: &Env, env_names: u32, modules: &[Module
     replace_parts(&dir.join("nodes.bin"), &[bytemuck::cast_slice(n0), bytemuck::cast_slice(n1)])?;
     replace_parts(&dir.join("info.bin"), &[bytemuck::cast_slice(i0), bytemuck::cast_slice(i1)])?;
     replace(&dir.join("table.bin"), bytemuck::cast_slice(table))?;
+    for f in ["modules.txt", "imports.txt"] {
+        replace(&dir.join(f), &std::fs::read(export.join(f))?)?;
+    }
     replace(&dir.join("modules.bin"), bytemuck::cast_slice(modules))?;
     Ok(stamp)
 }

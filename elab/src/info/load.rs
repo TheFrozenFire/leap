@@ -23,13 +23,15 @@ fn u(v: &J) -> u32 {
 }
 
 impl Info {
-    /// The data `TermElab.lean meta` wrote to `dir`: `head.jsonl`, `i.jsonl` for each module in import order
-    /// (`modules.txt`), then `tail.jsonl`.
+    /// The data `TermElab.lean meta` wrote to `dir`: `head.jsonl`, then `i.jsonl` for each module in import order
+    /// (`modules.txt`).
     pub fn load(names: &mut Names, dir: &std::path::Path) -> Info {
         let modules = std::fs::read_to_string(dir.join("modules.txt")).expect("modules.txt").lines().count();
-        let files = std::iter::once("head.jsonl".to_string()).chain((0..modules).map(|i| format!("{i}.jsonl"))).chain(["tail.jsonl".to_string()]);
+        let files = std::iter::once("head.jsonl".to_string()).chain((0..modules).map(|i| format!("{i}.jsonl")));
         let mut info = Info::default();
-        for f in files {
+        for (k, f) in files.enumerate() {
+            // `head.jsonl` holds Lean's builtin entries, which every declaration sees.
+            let module = if k == 0 { ALWAYS } else { k as u32 - 1 };
             let input = std::io::BufReader::new(std::fs::File::open(dir.join(&f)).unwrap_or_else(|e| panic!("{f}: {e}")));
             for line in input.lines() {
                 let line = line.expect("read meta");
@@ -37,38 +39,97 @@ impl Info {
                     continue;
                 }
                 let v = J::parse(&line);
-                info.record(names, &v);
+                info.record(names, &v, module);
             }
         }
-        for (i, e) in info.instances.iter().enumerate() {
-            info.inst_index.insert(e.name, i as u32);
-        }
-        info.build_instance_trie();
+        info.view(|_| true);
         info
     }
-    /// The instance index from the exported keys. Re-registered instances keep their first slot with the last
-    /// priority.
-    fn build_instance_trie(&mut self) {
-        let mut first: FxHashMap<Name, u32> = FxHashMap::default();
-        for (i, e) in self.instances.iter().enumerate() {
-            first.entry(e.name).or_insert(i as u32);
-        }
-        let mut last_prio: FxHashMap<Name, u32> = FxHashMap::default();
-        for e in &self.instances {
-            last_prio.insert(e.name, e.prio);
-        }
-        for (i, ks) in std::mem::take(&mut self.inst_keys).iter().enumerate() {
-            let e = &self.instances[i];
-            if first[&e.name] != i as u32 {
+    /// Make the maps of entries modules add ([`Added`], instances) from those of the modules `visible` holds, in
+    /// load order: what a declaration seeing those modules sees.
+    pub fn view(&mut self, visible: impl Fn(u32) -> bool) {
+        self.red.clear();
+        self.default_instances.clear();
+        self.custom_eliminators.clear();
+        self.ext_theorems.clear();
+        self.congr_thms.clear();
+        self.refl_lemmas.clear();
+        self.match_patterns.clear();
+        self.coes.clear();
+        self.aliases.clear();
+        self.namespaces.clear();
+        self.eqns.clear();
+        for (m, a) in &self.added {
+            if !visible(*m) {
                 continue;
             }
-            self.inst_trie.insert(ks, i as u32);
+            match a.clone() {
+                Added::Red(n, r) => {
+                    self.red.insert(n, r);
+                }
+                Added::DefaultInstance { class, inst, prio } => self.default_instances.entry(class).or_default().push((inst, prio)),
+                Added::CustomEliminator { induction, types, elim } => {
+                    self.custom_eliminators.insert((induction, types), elim);
+                }
+                Added::Ext(e) => self.ext_theorems.push(e),
+                Added::Congr { fun, thm } => {
+                    // `addSimpCongrTheoremEntry`'s insertion: before the first of no higher priority.
+                    let es = self.congr_thms.entry(fun).or_default();
+                    let at = es.iter().position(|e| thm.prio >= e.prio).unwrap_or(es.len());
+                    es.insert(at, thm);
+                }
+                Added::Refl(n, keys) => self.refl_lemmas.push((n, keys)),
+                Added::MatchPattern(n) => {
+                    self.match_patterns.insert(n);
+                }
+                Added::Coe(n, c) => {
+                    self.coes.insert(n, c);
+                }
+                Added::Alias(a, t) => {
+                    // As Lean's `addAliasEntry`: a new target goes first.
+                    let ts = self.aliases.entry(a).or_default();
+                    if !ts.contains(&t) {
+                        ts.insert(0, t);
+                    }
+                }
+                Added::Namespace(n) => {
+                    self.namespaces.insert(n);
+                }
+                Added::Eqns(n, thms) => {
+                    self.eqns.insert(n, thms);
+                }
+            }
         }
-        for e in self.instances.iter_mut() {
+        self.build_instance_trie(&visible);
+    }
+    /// The instance index of the visible instances from the exported keys. Re-registered instances keep their first
+    /// visible slot with the last visible priority.
+    fn build_instance_trie(&mut self, visible: &impl Fn(u32) -> bool) {
+        let mut first: FxHashMap<Name, u32> = FxHashMap::default();
+        let mut last_prio: FxHashMap<Name, u32> = FxHashMap::default();
+        for (i, e) in self.instances.iter().enumerate() {
+            if visible(e.module) {
+                first.entry(e.name).or_insert(i as u32);
+                last_prio.insert(e.name, self.inst_prio[i]);
+            }
+        }
+        self.inst_trie = crate::meta::discr::Trie::new();
+        self.inst_index.clear();
+        for (i, ks) in self.inst_keys.iter().enumerate() {
+            let e = &self.instances[i];
+            if !visible(e.module) {
+                continue;
+            }
+            self.inst_index.insert(e.name, i as u32);
+            if first[&e.name] == i as u32 {
+                self.inst_trie.insert(ks, i as u32);
+            }
+        }
+        for e in self.instances.iter_mut().filter(|e| visible(e.module)) {
             e.prio = last_prio[&e.name];
         }
     }
-    fn record(&mut self, names: &mut Names, v: &J) {
+    fn record(&mut self, names: &mut Names, v: &J, module: u32) {
         let o = v.as_object().unwrap();
         let (k, x) = o.iter().next().unwrap();
         match *k {
@@ -82,7 +143,7 @@ impl Info {
                 };
                 // Only global reducibility; scoped entries are rare.
                 if v.get("scope").is_none_or(|s| s.is_null()) {
-                    self.red.insert(name(names, x), r);
+                    self.added.push((module, Added::Red(name(names, x), r)));
                 }
             }
             "simp" => {
@@ -102,6 +163,7 @@ impl Info {
                         rfl: v["rfl"].as_bool().unwrap(),
                         scope,
                         keys: v["keys"].as_array().unwrap().iter().map(|k| crate::meta::discr::parse_key(names, &mut self.big_lits, k.as_str().unwrap())).collect(),
+                        module,
                     };
                     let keys = thm.keys.clone();
                     let s = self.simp_data.entry(set).or_default();
@@ -110,11 +172,11 @@ impl Info {
                     s.thms.push(thm);
                 } else if let Some(n) = v.get("unfold") {
                     let n = name(names, n);
-                    self.simp_data.entry(set).or_default().unfold.push((n, scope));
+                    self.simp_data.entry(set).or_default().unfold.push((n, scope, module));
                 } else if let Some(n) = v.get("unfoldThms") {
                     let n = name(names, n);
                     let thms = v["thms"].as_array().unwrap().iter().map(|t| name(names, t)).collect();
-                    self.simp_data.entry(set).or_default().unfold_thms.insert(n, thms);
+                    self.simp_data.entry(set).or_default().unfold_thms.insert(n, (thms, module));
                 }
             }
             "simproc" => {
@@ -124,6 +186,7 @@ impl Info {
                     post: v["post"].as_bool().unwrap(),
                     keys: v["keys"].as_array().unwrap().iter().map(|k| crate::meta::discr::parse_key(names, &mut self.big_lits, k.as_str().unwrap())).collect(),
                     scope: opt_name(names, &v["scope"]),
+                    module,
                 });
             }
             "instance" => {
@@ -133,15 +196,17 @@ impl Info {
                     prio: u(&v["priority"]),
                     synth_order: std::rc::Rc::new(v["synthOrder"].as_array().unwrap().iter().map(u).collect()),
                     scope: opt_name(names, &v["scope"]),
+                    module,
                 };
                 let keys = v["keys"].as_array().unwrap().iter().map(|k| crate::meta::discr::parse_key(names, &mut self.big_lits, k.as_str().unwrap())).collect();
+                self.inst_prio.push(e.prio);
                 self.instances.push(e);
                 self.inst_keys.push(keys);
             }
             "defaultInstance" => {
-                let c = name(names, &v["class"]);
-                let n = name(names, x);
-                self.default_instances.entry(c).or_default().push((n, u(&v["priority"])));
+                let class = name(names, &v["class"]);
+                let inst = name(names, x);
+                self.added.push((module, Added::DefaultInstance { class, inst, prio: u(&v["priority"]) }));
             }
             "class" => {
                 let c = ClassInfo { out_params: v["outParams"].as_array().unwrap().iter().map(u).collect() };
@@ -205,33 +270,31 @@ impl Info {
             "customEliminator" => {
                 if v["scope"].is_null() {
                     let types = v["typeNames"].as_array().unwrap().iter().map(|t| name(names, t)).collect();
-                    self.custom_eliminators.insert((v["induction"].as_bool().unwrap(), types), name(names, x));
+                    let elim = name(names, x);
+                    self.added.push((module, Added::CustomEliminator { induction: v["induction"].as_bool().unwrap(), types, elim }));
                 }
             }
             "ext" => {
                 if v["scope"].is_null() {
                     let keys = v["keys"].as_array().unwrap().iter().map(|k| crate::meta::discr::parse_key(names, &mut self.big_lits, k.as_str().unwrap())).collect();
-                    self.ext_theorems.push(ExtEntry { name: name(names, x), prio: u(&v["priority"]), keys });
+                    self.added.push((module, Added::Ext(ExtEntry { name: name(names, x), prio: u(&v["priority"]), keys })));
                 }
             }
             "congr" => {
                 if v["scope"].is_null() {
-                    let c = CongrThm { name: name(names, x), hyps: v["hyps"].as_array().unwrap().iter().map(u).collect(), prio: u(&v["priority"]) };
-                    // `addSimpCongrTheoremEntry`'s insertion: before the first of no higher priority.
-                    let es = self.congr_thms.entry(name(names, &v["fun"])).or_default();
-                    let at = es.iter().position(|e| c.prio >= e.prio).unwrap_or(es.len());
-                    es.insert(at, c);
+                    let thm = CongrThm { name: name(names, x), hyps: v["hyps"].as_array().unwrap().iter().map(u).collect(), prio: u(&v["priority"]) };
+                    self.added.push((module, Added::Congr { fun: name(names, &v["fun"]), thm }));
                 }
             }
             "refl" => {
                 if v["scope"].is_null() {
                     let keys = v["keys"].as_array().unwrap().iter().map(|k| crate::meta::discr::parse_key(names, &mut self.big_lits, k.as_str().unwrap())).collect();
-                    self.refl_lemmas.push((name(names, x), keys));
+                    self.added.push((module, Added::Refl(name(names, x), keys)));
                 }
             }
             "eqns" => {
                 let thms = v["thms"].as_array().unwrap().iter().map(|t| name(names, t)).collect();
-                self.eqns.insert(name(names, x), thms);
+                self.added.push((module, Added::Eqns(name(names, x), thms)));
             }
             "wfRec" => {
                 self.wf_rec.insert(name(names, x));
@@ -247,7 +310,7 @@ impl Info {
                 self.no_index_keys.insert((name(names, x), v["inv"].as_bool().unwrap()), keys);
             }
             "matchPattern" => {
-                self.match_patterns.insert(name(names, x));
+                self.added.push((module, Added::MatchPattern(name(names, x))));
             }
             "auxRecursor" => {
                 self.aux_recursors.insert(name(names, x));
@@ -271,20 +334,19 @@ impl Info {
                     num_args: u(&v["numArgs"]),
                     coercee: u(&v["coercee"]),
                 };
-                self.coes.insert(name(names, x), c);
+                self.added.push((module, Added::Coe(name(names, x), c)));
             }
             "coeDecl" => {
                 self.coe_decls.insert(name(names, x));
             }
             "alias" => {
-                let ts = v["targets"].as_array().unwrap().iter().map(|t| name(names, t)).collect();
-                self.aliases.insert(name(names, x), ts);
+                self.added.push((module, Added::Alias(name(names, x), name(names, &v["target"]))));
             }
             "protected" => {
                 self.protected.insert(name(names, x));
             }
             "namespace" => {
-                self.namespaces.insert(name(names, x));
+                self.added.push((module, Added::Namespace(name(names, x))));
             }
             "structuralRec" => {
                 self.structural_rec.insert(name(names, x), u(&v["recArgPos"]));

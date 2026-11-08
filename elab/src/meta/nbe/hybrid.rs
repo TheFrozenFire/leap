@@ -377,6 +377,12 @@ impl Core for Hybrid {
     fn dt_get_match_with_extra<T: crate::meta::discr::TrieRead + ?Sized>(&mut self, trie: &T, e: Expr) -> R<Vec<(u32, u32)>> {
         Meta::dt_get_match_with_extra(&mut self.n.m, trie, e)
     }
+    fn visible_module(&self, m: u32) -> bool {
+        Meta::visible_module(&self.n.m, m)
+    }
+    fn enter_module(&mut self, module: Name) {
+        Meta::enter_module(&mut self.n.m, module)
+    }
     fn dt_path(&mut self, e: Expr) -> R<Vec<crate::meta::discr::Key>> {
         Meta::dt_path(&mut self.n.m, e)
     }

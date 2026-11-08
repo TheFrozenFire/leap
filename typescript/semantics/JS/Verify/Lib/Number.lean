@@ -43,6 +43,9 @@ theorem zero_sub_one : sub (ofNat 0) (ofNat 1) = ofInt (-1) := by
 @[grind ←] theorem equal_ofNat_of_eq {a b : Nat} (h : a = b) : equal (ofNat a) (ofNat b) = true :=
   h ▸ equal_refl (isNaN_ofNat a)
 
+/-- Natural and integer zero have the same positive-zero representation. -/
+@[simp, ts_simp] theorem ofNat_zero : ofNat 0 = posZero := ofInt_zero
+
 
 @[simp, ts_simp] theorem lessThan_nan_left (x : Number) : lessThan nan x = none := by
   simp [lessThan, show nan.isNaN = true from rfl]

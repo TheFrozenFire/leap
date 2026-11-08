@@ -89,7 +89,11 @@ A call of a function with `@requires` tags at the top level of its caller oblige
 
 The generated proof of an obligation unfolds its function's model once and the model's statements with the simp set `ts_model`, runs each loop before the obligation's position from its entry state with `ts_loop`, which replaces the loop's outcome by what `f.loop_k.exit` says of it, runs the rest with `ts_exec`, and closes each remaining goal with `ts_auto`.
 
-`ts_exec [facts]` executes a model on a symbolic state: it simplifies with `ts_model`, deciding the tests of `if`s by a hypothesis or by `omega` (with the measures of recursive models, the simp set `ts_measure`), takes hypotheses apart, substitutes equations of variables, and case-splits on a test or a value that stays open. At a call `g args` it applies a fact `∀ xs, hyps → ∃ r, g xs = some r ∧ post` (a callee's `_spec` theorem, or `ih_g`), proving the hypotheses from the context and the lengths of permuted lists, and replaces the call by its result. `ts_auto [facts] [eqs]` is `simp_all` with the simp set `ts_simp` and the facts, then `omega` or `grind` with the facts, the equations of the recursive `@spec` models and the lengths of permuted lists, or `grind` alone. The facts are the callees' `_spec` theorems and the non-recursive `@spec` models. Residual proofs use the same tactics on the same goals.
+`ts_exec [facts]` executes a model on a symbolic state: it introduces leading binders, simplifies with `ts_model`, decides tests from hypotheses or arithmetic, takes hypotheses apart, substitutes equations of variables, and splits executable tests and values. It abstracts nested proof terms when looking for executable branches. Call contracts are selected by their model's name before their side conditions are proved, including calls exposed as equations in computed arguments; `ts_side` uses permutation lengths and slice arithmetic to establish capacities. A call whose contract preconditions cannot be proved remains open. An unprocessed loop stops execution with a diagnostic requesting an invariant and `ts_loop`. Search has at most 64 steps on each path and 512 steps across all branches.
+
+`ts_auto [facts] [eqs]` tries hypotheses, arithmetic, permutation lengths and structural permutation composition before simplifying with `ts_simp` and `ts_measure`. It canonicalizes index-based no-NaN and sortedness predicates, and finishes with arithmetic or bounded `grind` saturation (three generations and four splits). The structural permutation stage runs before simplification expands array slices into list operations. `ts_spec_equations` caches each specification model's unfolding equation and its specialization to empty array arguments once per function, so obligations can simplify literal empty-array calls without repeatedly unfolding the model.
+
+The generated stages are model normalization, loop handling, execution and closing. Model normalization, loop handling and closing have fixed budgets of 40,000 heartbeats; execution has 80,000, or 200,000 for a function with annotated loops. These limits are independent of heartbeat options in hand proofs. `ts.traceObligations` reports each stage's elapsed milliseconds and goal counts, the stage that fails, and total time for each automatic or residual obligation. Proof validation reports incomplete proof terms separately. Generated contract theorems are reported separately from obligations.
 
 ### A worked example
 
@@ -136,21 +140,44 @@ theorem Sorting.Merge.merge.loop_1.preserved -- sorting/mergeSort.ts:42:3: loop 
 
 ### Coverage on the examples
 
-| module | obligations | proved automatically | residual, proved in Lean |
-| --- | --- | --- | --- |
-| `generated/` (nine modules) | 21 | 20: termination of every function, the postconditions of `copy`, `reverse`, `append`, `stringCopy`, `label`, `swapped`, `appendInPlace` and `accumulators`, and the invariant's two obligations | 1: `evenLength.ensures_1`, by induction over the mutual recursion |
-| `sorting/insert.ts` | 3 | 0 | 3: `insert`'s termination (its capacity follows from the permutation), its permutation and its sortedness |
-| `sorting/sort.ts` | 4 | 1: `sort`'s termination | 3: `sort`'s permutation and sortedness, and `insert`'s capacity at its call in `sort` |
-| `sorting/mergeSort.ts` | 9 | 3: termination of both functions, and `merge`'s permutation | 6: the invariant on entry (it needs `isSorted` of the empty array) and its preservation, `merge`'s sortedness, its capacity at its call in `mergeSort`, and `mergeSort`'s permutation and sortedness |
-| `thealgorithms/linear_search.ts` | 4 | 2: termination and the invariant on entry | 2: the invariant's preservation and the postcondition |
-| `thealgorithms/merge_sort.ts` | 9 | 4: termination of both functions, the invariant on entry, `merge`'s permutation | 5: as for `sorting/mergeSort.ts`, without the entry |
-| `thealgorithms/shallow/` (four modules) | 18 | 0 | 18: from the hand proofs of bubble, insertion and selection sort and of both binary searches |
-| `estoolkit/sum.ts` | 4 | 3: termination, the invariant's preservation and the postcondition | 1: the invariant on entry, which needs `0` as an integer to equal the literal `0` |
-| `estoolkit/mean.ts` | 2 | 1: termination, from `sum_spec` | 1: the postcondition, from `sum_spec` and that `0 / 0` is NaN |
-| total | 74 | 34 | 40 |
+| Lean module | obligations | automatic | hand proofs |
+| --- | ---: | ---: | ---: |
+| `Generated` (nine modules) | 21 | 20 | 1 |
+| `Sorting/Insert`, `Sorting/Insertion` | 7 | 4 | 3 |
+| `Sorting/Merge` | 9 | 6 | 3 |
+| `TheAlgorithms/LinearSearch` | 4 | 3 | 1 |
+| `TheAlgorithms/MergeSort` | 9 | 5 | 4 |
+| `TheAlgorithmsShallow/BinarySearch` | 6 | 0 | 6 |
+| `TheAlgorithmsShallow/BubbleSort` | 4 | 0 | 4 |
+| `TheAlgorithmsShallow/InsertionSort` | 4 | 0 | 4 |
+| `TheAlgorithmsShallow/SelectionSort` | 4 | 0 | 4 |
+| `EsToolkit/Sum` | 4 | 4 | 0 |
+| `EsToolkit/Mean` | 2 | 1 | 1 |
+| total | 74 | 43 | 31 |
 
-Restricted to the obligations the contracts of `generated/` and `sorting/` had before termination and call-site preconditions were obligations (the postconditions and the invariant's two obligations), the automation proves 11 of 21; the invariant's entry in `merge` became residual, since its frame states the array bounds and its sortedness part needs `isSorted` of the empty array.
+In the shallow TheAlgorithms modules the loops carry no `@invariant`, so execution stops at them and the hand proofs supply the invariants. Recursive binary search's contract fixes the initial window, so its induction hypothesis does not apply to recursive subwindows; the hand proof strengthens the statement to arbitrary windows.
 
-The residual obligations are the inductive arguments about permutations and about order under the NaN condition, and capacities that follow from permutations' lengths. The hand proofs run the same tactics and finish with `JS.Verify.Lib`'s comparison, sortedness, permutation and invariant lemmas.
+The hand proofs fall into the following groups. Names are relative to the namespace of the module.
+
+| module | obligations | cause |
+| --- | --- | --- |
+| `generated/mutual.ts` | `evenLength.ensures_1` | Mutual induction on the array length; saturation does not invent the parity invariant. |
+| `sorting/insert.ts` | `insert.ensures_2` | Relate the recursive `@spec` predicate to sortedness, then propagate comparisons and no-NaN through insertion. |
+| `sorting/sort.ts` | `sort.insert_1.requires` | Rewrite the dependent computed-state equation before applying the recursive contract, then use its permutation length for capacity. |
+| `sorting/sort.ts` | `sort.ensures_2` | Propagate no-NaN through the recursive permutation and apply the callee's conditional sortedness contract. |
+| `sorting/mergeSort.ts` | `merge.loop_1.preserved` | Maintain suffix bounds, sortedness and the accumulator permutation in both comparison branches. |
+| `sorting/mergeSort.ts` | `merge.ensures_2` | Connect the `@spec` predicate and quantified suffix bounds to the merge invariant's finishing lemma. |
+| `sorting/mergeSort.ts` | `mergeSort.ensures_2` | Propagate no-NaN through slices and recursive permutations, including the small-array case. |
+| `thealgorithms/linear_search.ts` | `linearSearch.ensures_1` | Distinguish normal loop exit from a matching `break`, preserving the first-match property. |
+| `thealgorithms/merge_sort.ts` | `merge.loop_1.preserved`, `merge.ensures_2` | Maintain and finish the merge invariant with the strict comparison, including no-NaN order reasoning. |
+| `thealgorithms/merge_sort.ts` | `mergeSort.merge_1.requires`, `mergeSort.ensures_2` | Permutation lengths of the recursive results with slice arithmetic, and no-NaN propagation through slices and recursive permutations. |
+| `thealgorithms/shallow/bubble_sort.ts` | `bubbleSort.returns`, `bubbleSort.ensures_1`, `bubbleSort.ensures_2`, `bubbleSort.ensures_3` | The unannotated loop needs the settled-suffix and running-maximum invariants; termination uses the inversion count. |
+| `thealgorithms/shallow/insertion_sort.ts` | `insertionSort.returns`, `insertionSort.ensures_1`, `insertionSort.ensures_2`, `insertionSort.ensures_3` | The unannotated nested loops need the held-value hole and sorted-prefix invariants. |
+| `thealgorithms/shallow/selection_sort.ts` | `selectionSort.returns`, `selectionSort.ensures_1`, `selectionSort.ensures_2`, `selectionSort.ensures_3` | The unannotated nested loops need the settled-prefix and remaining-minimum invariants. |
+| `thealgorithms/shallow/binary_search.ts` | `binarySearchIterative.returns`, `binarySearchIterative.ensures_1`, `binarySearchIterative.ensures_2` | The unannotated loop needs a search-window invariant, with bounds for checked midpoint arithmetic and order reasoning for the excluded regions. |
+| `thealgorithms/shallow/binary_search.ts` | `binarySearchRecursive.returns`, `binarySearchRecursive.ensures_1`, `binarySearchRecursive.ensures_2` | The contract fixes the initial window; its induction hypothesis therefore does not apply to recursive subwindows. The proof strengthens the contract to arbitrary windows. |
+| `estoolkit/mean.ts` | `mean.ensures_1` | Connect the imported `sum` contract to the NaN result of `0 / 0`. |
+
+The hand proofs supply invariants or strengthened induction hypotheses, connect recursive specification models to the library's order predicates, and prove the merge invariant's order properties. They use the same execution tactics and `JS.Verify.Lib` lemmas as the automatic stages.
 
 The tags have these limits: a loop with `@invariant` is a `while` or `for` loop at the top level of its function, and a nested loop takes no tags; `for-of` loops take no tags; a call that obliges its caller is at the top level of the caller and outside its loops.
