@@ -51,36 +51,37 @@ theorem Prov.rigidInst_of_links {W : World} {Δ arg k D a} {σg σa : CEnv} {e t
     · simp only [sz, dif_neg h]; exact Nat.zero_le _
 
 /-- The source valuation types each designation: the bound value lies in the
-variable's type there. -/
+variable's type there, through every certificate fitting it. -/
 def DesigTyped (W : World) (R : Reading V) (Δ : Ctx) (arg : Nat → CVal → Option CVal) (θs : Valuation V) :
     Prop :=
-  ∀ k D a X, arg k D = some a → ValDenotes W R Δ θs D X → θs.rigid k D ∈ˢ X
+  ∀ k D a κ w X, arg k D = some a → CertFits W Δ κ D w → Interp W R Δ κ θs D X → θs.rigid k D ∈ˢ X
 
 /-- **Cross-valuation typing of a checked occurrence below measure `N`**: a
 generic full inference of an occurrence under captures linked within `n` to
-those of its actual evaluation, below `N`, types the actual value at the
-inferred type at the source valuation. -/
+those of its actual evaluation types the actual value at the inferred type at
+the source valuation, through a certificate fitting it, all below `N`. -/
 def InstArgSound (W : World) (R : Reading V) (Δ : Ctx) (arg : Nat → CVal → Option CVal)
     (θs θ : Valuation V) (N : Nat) : Prop :=
-  ∀ (σg σa : CEnv) e ta a n si se T Y, CellsLinked W Δ arg (Mentions W e) σg σa n →
-    DerivesS W Δ (.infer .full σg e ta) si → DerivesS W Δ (.eval σa e a) se → n + si + se < N →
-    ValDenotes W R Δ θs ta T → ValDenotes W R Δ θ a Y → Y ∈ˢ T
+  ∀ (σg σa : CEnv) e ta a n si se κ w T Y, CellsLinked W Δ arg (Mentions W e) σg σa n →
+    DerivesS W Δ (.infer .full σg e ta) si → DerivesS W Δ (.eval σa e a) se → CertFits W Δ κ ta w →
+    n + si + se + w < N → Interp W R Δ κ θs ta T → ValDenotes W R Δ θ a Y → Y ∈ˢ T
 
 /-- **A checked instantiation types its designation**, from the occurrence's
 cross-valuation typing and the recorded conversion, both below the link's
-rank `n + si + sc + se`. -/
+rank `n + si + sc + se` plus the certificates' sizes. -/
 theorem desig_typed_of_inst {W : World} {R : Reading V} {Δ arg θs θ cert} {k D a} {σg σa : CEnv}
-    {e ta si sc se n X T}
-    (hI : InstArgSound W R Δ arg θs θ (n + si + sc + se + 1))
-    (hC : ConvInterp W R Δ θs cert (n + si + sc + se + 1)) (hbind : Binds W R Δ arg θs θ)
+    {e ta si sc se n X T κD κta wD wta}
+    (hI : InstArgSound W R Δ arg θs θ (n + si + sc + se + wD + wta + 1))
+    (hC : ConvInterpV W R Δ θs cert (n + si + sc + se + wD + wta + 1)) (hbind : Binds W R Δ arg θs θ)
     (harg : arg k D = some a) (hcells : CellsLinked W Δ arg (Mentions W e) σg σa n)
     (hi : DerivesS W Δ (.infer .full σg e ta) si) (hc : ConvEither W Δ D ta sc)
     (he : DerivesS W Δ (.eval σa e a) se) (hcD : cert D) (hcta : cert ta)
-    (hX : ValDenotes W R Δ θs D X) (hT : ValDenotes W R Δ θs ta T) : θs.rigid k D ∈ˢ X := by
-  have hmem := hI _ _ _ _ _ _ _ _ _ _ hcells hi he (by omega) hT (hbind.2.2.2 k D a harg)
+    (hfD : CertFits W Δ κD D wD) (hfta : CertFits W Δ κta ta wta)
+    (hX : Interp W R Δ κD θs D X) (hT : Interp W R Δ κta θs ta T) : θs.rigid k D ∈ˢ X := by
+  have hmem := hI _ _ _ _ _ _ _ _ _ _ _ _ hcells hi he hfta (by omega) hT (hbind.2.2.2 k D a harg)
   rcases hc with hc | hc
-  · rw [hC _ _ _ _ _ hcD hcta hc (by omega) hX hT]; exact hmem
-  · rw [← hC _ _ _ _ _ hcta hcD hc (by omega) hT hX]; exact hmem
+  · rw [hC _ _ _ _ _ _ _ hcD hcta ⟨_, _, _, hc, hfD, hfta, rfl⟩ (by omega) hX hT]; exact hmem
+  · rw [← hC _ _ _ _ _ _ _ hcta hcD ⟨_, _, _, hc, hfta, hfD, rfl⟩ (by omega) hT hX]; exact hmem
 
 /-- **The numeral run A's reduction gives is interpreted** by soundness of the
 reduction at the source valuation and the sub-link. -/

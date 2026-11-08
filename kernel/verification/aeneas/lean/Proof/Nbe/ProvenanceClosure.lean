@@ -231,39 +231,24 @@ theorem lam_inst_link {W : World} {Δ arg b σs σt Ds k bt sb C' a nk ta si}
   | zero => simp
   | succ i => simpa using hc.2.1 i hm
 
-/-- **The provenance interpretation across two valuations below measure `N`**:
-under valuations binding the designations, linked certified codes and
-corresponding certified Π-like codes below `N` denote equally, run A's at the
-source valuation and run B's at the actual one. It is the mutual semantic
-induction's conclusion at smaller measure. Equating every pair of
-denotations makes each endpoint determinate, which `ValDenotes` is not on
-arbitrary codes, so the conclusion is restricted to certified endpoints
-(`ProvInterp.determinate`). -/
-def ProvInterp (W : World) (R : Reading V) (Δ : Ctx) (arg : Nat → CVal → Option CVal)
-    (cert : CVal → Prop) (θs θ : Valuation V) (N : Nat) : Prop :=
-  Binds W R Δ arg θs θ →
-    (∀ x y n X Y, cert x → cert y → Prov W Δ arg x y n → n < N → ValDenotes W R Δ θs x X →
-      ValDenotes W R Δ θ y Y → X = Y) ∧
-    (∀ P P' B X Y, cert P → cert P' → PiCorrB W Δ arg P P' B → B < N → ValDenotes W R Δ θs P X →
-      ValDenotes W R Δ θ P' Y → X = Y)
-
-/-- **Inference soundness, denotation part, below measure `N`**, at a
-valuation: a supplied full inference below `N` under cells that denote infers
-a type that denotes. It is the joint induction's conclusion at smaller
+/-- **Inference soundness, meaning part, below measure `N`**, at a
+valuation: a supplied full inference under cells that denote infers a type
+that means something through every certificate fitting it, the inference and
+the certificate below `N`. It is the joint induction's conclusion at smaller
 measure. -/
 def InferDenotes (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (N : Nat) : Prop :=
-  ∀ σ e τ s, (∀ i c, σ.cell i = some c → ∃ X, ValDenotes W R Δ θ c X) →
-    DerivesS W Δ (.infer .full σ e τ) s → s < N → ∃ X, ValDenotes W R Δ θ τ X
+  ∀ σ e τ s κ w, (∀ i c, σ.cell i = some c → ∃ X, ValDenotes W R Δ θ c X) →
+    DerivesS W Δ (.infer .full σ e τ) s → CertFits W Δ κ τ w → s + w < N → ∃ X, Interp W R Δ κ θ τ X
 
-/-- **A certificate's generic body type denotes** under a valuation of its
-rigid variable whose source captures denote, by inference soundness at the
-certificate's own size. -/
-theorem cert_denotes {W : World} {R : Reading V} {Δ θs N} {σs : CEnv} {k Ds b bt sb}
+/-- **A certificate's generic body type means something** through a fitting
+certificate, under a valuation of its rigid variable whose source captures
+denote, by inference soundness at the certificate's own size. -/
+theorem cert_denotes {W : World} {R : Reading V} {Δ θs N} {σs : CEnv} {k Ds b bt sb κ w}
     (hD : InferDenotes W R Δ θs N)
     (hcells : ∀ i c, σs.cell i = some c → ∃ X, ValDenotes W R Δ θs c X)
-    (hb : DerivesS W Δ (.infer .full (σs.push (.rigidVar k Ds)) b bt) sb) (hN : sb < N) :
-    ∃ G, ValDenotes W R Δ θs bt G := by
-  refine hD _ _ _ _ (fun i c hc => ?_) hb hN
+    (hb : DerivesS W Δ (.infer .full (σs.push (.rigidVar k Ds)) b bt) sb) (hf : CertFits W Δ κ bt w)
+    (hN : sb + w < N) : ∃ G, Interp W R Δ κ θs bt G := by
+  refine hD _ _ _ _ _ _ (fun i c hc => ?_) hb hf hN
   cases i with
   | zero =>
     simp only [CEnv.cell_push_zero, Option.some.injEq] at hc
@@ -274,16 +259,19 @@ theorem cert_denotes {W : World} {R : Reading V} {Δ θs N} {σs : CEnv} {k Ds b
 /-- **The β-produced closure's observed type is the closure type's actual
 instantiation.** A checked closure (`ClosureCert` components) whose body is a
 λ, applied by β to an argument designated for its rigid variable with
-checking evidence, returns a closure whose infer-only value type `τ` denotes
-what the actual instantiation `ta` of the closure's type at the argument
-denotes. Both coherences, and the certificate's denotation, are interpreted
-below the observation's measure `C + C' + nk + sb + si + sv + 2`: the
-certificate, the designation, the instantiation and the observation. -/
+checking evidence, returns a closure whose infer-only value type `τ` means,
+through its certificate, what the actual instantiation `ta` of the closure's
+type at the argument means through its own. Both coherences, and the
+certificate's meaning, are interpreted below the observation's measure: the
+certificate, the designation, the instantiation, the observation and the
+three certificates. -/
 theorem lam_result_coherent {W : World} {R : Reading V} {Δ arg cert θs θ}
-    {d σ b σs σt Ds k bt sb C C' a nk d₂ b₂ r τ sr sv ta si}
-    (hI : ProvInterp W R Δ arg cert θs θ (C + C' + nk + sb + si + sv + 2))
+    {d σ b σs σt Ds k bt sb C C' a nk d₂ b₂ r τ sr sv ta si κbt κτ κta wbt wτ wta}
+    (hI : ProvInterpV W R Δ arg cert θs θ (C + C' + nk + sb + si + sv + wbt + wτ + wta + 2))
     (hcbt : cert bt) (hcτ : cert τ) (hcta : cert ta)
-    (hD : InferDenotes W R Δ θs (C + C' + nk + sb + si + sv + 2)) (hbind : Binds W R Δ arg θs θ)
+    (hfbt : CertFits W Δ κbt bt wbt) (hfτ : CertFits W Δ κτ τ wτ) (hfta : CertFits W Δ κta ta wta)
+    (hD : InferDenotes W R Δ θs (C + C' + nk + sb + si + sv + wbt + wτ + wta + 2))
+    (hbind : Binds W R Δ arg θs θ)
     (hcells : ∀ i c, σs.cell i = some c → ∃ X, ValDenotes W R Δ θs c X)
     (hb : DerivesS W Δ (.infer .full (σs.push (.rigidVar k Ds)) b bt) sb)
     (hc : CellsLinked W Δ arg (ClosureMentions W d b) σs σ C)
@@ -292,14 +280,14 @@ theorem lam_result_coherent {W : World} {R : Reading V} {Δ arg cert θs θ}
     (hn : W.node b = some (.Lam d₂ b₂))
     (hβ : DerivesS W Δ (.eval (σ.push a) b r) sr) (hv : DerivesS W Δ (.vtype .io r τ) sv)
     (hi : DerivesS W Δ (.infer .io (σt.push a) b ta) si) :
-    ∀ X Y, ValDenotes W R Δ θ τ X → ValDenotes W R Δ θ ta Y → X = Y := by
+    ∀ X Y, Interp W R Δ κτ θ τ X → Interp W R Δ κta θ ta Y → X = Y := by
   intro X Y hX hY
-  obtain ⟨G, hG⟩ := cert_denotes hD hcells hb (by omega)
+  obtain ⟨G, hG⟩ := cert_denotes hD hcells hb hfbt (by omega)
   obtain ⟨hlink, hcorr⟩ := hI hbind
   have hL := lam_result_corr hb hc harg hchk hn hβ hv
   obtain ⟨n, hn', hR⟩ := lam_inst_link hb hct harg hchk hi
-  have h₁ := hcorr _ _ _ _ _ hcbt hcτ hL (by omega) hG hX
-  have h₂ := hlink _ _ _ _ _ hcbt hcta hR (by omega) hG hY
+  have h₁ := hcorr _ _ _ _ _ _ _ hcbt hcτ ⟨_, _, _, hL, hfbt, hfτ, rfl⟩ (by omega) hG hX
+  have h₂ := hlink _ _ _ _ _ _ _ hcbt hcta ⟨_, _, _, hR, hfbt, hfta, rfl⟩ (by omega) hG hY
   exact h₁.symm.trans h₂
 
 end Kernel.Proof.Nbe
