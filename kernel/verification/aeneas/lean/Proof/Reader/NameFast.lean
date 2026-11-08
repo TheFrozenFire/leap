@@ -1,3 +1,4 @@
+import Proof.Reader.NameInvariant
 import Proof.Reader.NameEnvironment
 import Proof.Reader.FastComposition
 
@@ -9,6 +10,8 @@ set_option maxHeartbeats 3000000
 set_option maxRecDepth 20000
 set_option synthInstance.maxSize 65536
 set_option linter.unusedTactic false
+
+variable {P : env.Environment → Prop} [NameInvariant P]
 
 /-- Fast universe-list parsing returns the original reader whenever it returns a reader state. -/
 theorem fast_line_loop_input : ∀ (before : parse.Input) cursor tag constant us a a1 a2 s s1 s2 s3 result,
@@ -26,8 +29,8 @@ theorem fast_line_loop_input : ∀ (before : parse.Input) cursor tag constant us
 
 /-- Every successful fast record preserves the name interner independently of export-table resolution. -/
 theorem fast_line_names_coherent {before after : parse.Input} {rest len}
-    (hw : NamesCoherent before.env)
-    (h : parse.Input.fast_line before rest = ok (some len,after)) : NamesCoherent after.env := by
+    (hw : P before.env)
+    (h : parse.Input.fast_line before rest = ok (some len,after)) : P after.env := by
   unfold parse.Input.fast_line at h
   repeat' (first
     | (guard_cursor_call h env.Environment.str_name
@@ -35,12 +38,12 @@ theorem fast_line_names_coherent {before after : parse.Input} {rest len}
        clear h
        obtain ⟨⟨id, environment⟩, hi, h⟩ := step
        obtain ⟨text, hs⟩ := plain_string_readable (pair_result_some (by assumption) (by assumption))
-       have hw' := str_name_names_coherent (h := hi) hw hs)
+       have hw' := NameInvariant.strName (h := hi) hw hs)
     | (guard_cursor_call h env.Environment.num_name
        have step := bind_eq_ok h
        clear h
        obtain ⟨⟨id, environment⟩, hi, h⟩ := step
-       have hw' := num_name_names_coherent hw hi)
+       have hw' := NameInvariant.numName hw hi)
     | (guard_cursor_call h parse.Input.fast_line_loop
        have step := bind_eq_ok h
        clear h

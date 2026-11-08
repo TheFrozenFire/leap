@@ -1,3 +1,4 @@
+import Proof.Reader.NameInvariant
 import Proof.Reader.NameStrings
 import Proof.Reader.NameLifecycle
 
@@ -19,10 +20,12 @@ theorem NamesCoherent.key_readable {before : env.Environment} {id : U32} {key : 
   | str hp hs => exact ⟨_, hs⟩
   | num => trivial
 
+variable {P : env.Environment → Prop} [NameInvariant P]
+
 /-- Name splitting preserves structural coherence at every returning loop state. -/
 theorem name_loop_names_coherent (s : Str) (hs : StrReadable s) (bytes : Slice U8) : ∀ before n start i id after,
     env.Environment.name_loop s before bytes n start i = ok (id,after) →
-    NamesCoherent before → NamesCoherent after := by
+    P before → P after := by
   partial_induct env.Environment.name_loop
   intro loop ih before n start i id after h hw
   dsimp! only at h
@@ -37,7 +40,7 @@ theorem name_loop_names_coherent (s : Str) (hs : StrReadable s) (bytes : Slice U
        clear h
        obtain ⟨⟨freshHandle, environment⟩, hn, h⟩ := step
        obtain ⟨text, ht⟩ := (by assumption : StrReadable part)
-       have hw' := str_name_names_coherent (h := hn) hw ht)
+       have hw' := NameInvariant.strName (h := hn) hw ht)
     | dependency_step h)
   all_goals first
   | (cases Result.ok_injective h; exact hw)
@@ -45,8 +48,8 @@ theorem name_loop_names_coherent (s : Str) (hs : StrReadable s) (bytes : Slice U
 
 /-- Display-name lookup and component interning retain the coherent structural interner. -/
 theorem name_names_coherent {before after : env.Environment} {text : Str} {id : U32}
-    (hw : NamesCoherent before) (hs : StrReadable text)
-    (h : env.Environment.name before text = ok (id,after)) : NamesCoherent after := by
+    (hw : P before) (hs : StrReadable text)
+    (h : env.Environment.name before text = ok (id,after)) : P after := by
   unfold env.Environment.name at h
   repeat' dependency_step h
   all_goals first
@@ -56,7 +59,7 @@ theorem name_names_coherent {before after : env.Environment} {text : Str} {id : 
 /-- Replacing a structural prefix preserves the name interner, including missing-prefix returns. -/
 theorem replace_prefix_names_coherent (before : env.Environment) (old new : U32) : ∀ n id after,
     env.Environment.replace_prefix before n old new = ok (id,after) →
-    NamesCoherent before → NamesCoherent after := by
+    P before → P after := by
   partial_induct env.Environment.replace_prefix
   intro loop ih n id after h hw
   dsimp! only at h
@@ -68,7 +71,7 @@ theorem replace_prefix_names_coherent (before : env.Environment) (old new : U32)
        have hslot := Levels.arena_get hk
        have hc : (UScalar.cast .Usize n).val = n.val := by scalar_tac
        rw [hc] at hslot
-       have hr := hw.key_readable hslot
+       have hr := (NameInvariant.coherent hw).key_readable hslot
        simp only [name_key_clone, bind_ok] at h
        cases key <;> dsimp only [NameComponentsReadable] at hr)
     | (guard_cursor_call h env.Environment.str_name
@@ -76,12 +79,12 @@ theorem replace_prefix_names_coherent (before : env.Environment) (old new : U32)
        clear h
        obtain ⟨⟨freshHandle, environment⟩, hn, h⟩ := step
        obtain ⟨text, ht⟩ := hr
-       have hw'' := str_name_names_coherent (h := hn) hw' ht)
+       have hw'' := NameInvariant.strName (h := hn) hw' ht)
     | (guard_cursor_call h env.Environment.num_name
        have step := bind_eq_ok h
        clear h
        obtain ⟨⟨freshHandle, environment⟩, hn, h⟩ := step
-       have hw'' := num_name_names_coherent hw' hn)
+       have hw'' := NameInvariant.numName hw' hn)
     | (guard_cursor_bind h
        have step := bind_eq_ok h
        clear h
@@ -95,8 +98,8 @@ theorem replace_prefix_names_coherent (before : env.Environment) (old new : U32)
 
 /-- Appending a textual suffix allocates only coherent structural names. -/
 theorem append_after_names_coherent {before after : env.Environment} {n id : U32} {suffix : Str}
-    (hw : NamesCoherent before) (hs : StrReadable suffix)
-    (h : env.Environment.append_after before n suffix = ok (id,after)) : NamesCoherent after := by
+    (hw : P before) (hs : StrReadable suffix)
+    (h : env.Environment.append_after before n suffix = ok (id,after)) : P after := by
   unfold env.Environment.append_after at h
   repeat' (first
     | (guard_cursor_call h alloc.string.String.Insts.CoreOpsDerefDerefStr.deref
@@ -106,7 +109,7 @@ theorem append_after_names_coherent {before after : env.Environment} {n id : U32
        have hr := str_of_string_reads hp)
     | dependency_step h)
   all_goals
-    apply str_name_names_coherent hw (h := h)
+    apply NameInvariant.strName hw (h := h)
     first | assumption | exact hs.choose_spec
 
 end

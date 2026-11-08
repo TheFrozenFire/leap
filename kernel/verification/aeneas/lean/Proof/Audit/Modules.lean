@@ -1141,6 +1141,7 @@ import Proof.Reader.NameEnvironment
 import Proof.Reader.NameEscape
 import Proof.Reader.NameFast
 import Proof.Reader.NameFrames
+import Proof.Reader.NameInvariant
 import Proof.Reader.NameLifecycle
 import Proof.Reader.NameLines
 import Proof.Reader.NameListSource
@@ -1156,6 +1157,7 @@ import Proof.Reader.Natural
 import Proof.Reader.NaturalJson
 import Proof.Reader.NaturalSource
 import Proof.Reader.RecordResolution
+import Proof.Reader.RenderingRecords
 import Proof.Reader.Swar
 import Proof.Reader.SwarBytes
 import Proof.Reader.SwarDigits

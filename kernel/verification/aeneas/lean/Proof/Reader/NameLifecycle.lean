@@ -1,3 +1,4 @@
+import Proof.Reader.NameInvariant
 import Proof.Reader.NameFrames
 import Proof.Terms.Arena
 
@@ -12,20 +13,22 @@ noncomputable section
 set_option maxHeartbeats 3000000
 set_option maxRecDepth 20000
 
+variable {P : env.Environment → Prop} [NameInvariant P]
+
 /-- Declaration insertion changes only declaration storage and preserves canonical names. -/
 theorem environment_insert_names_coherent {before after : env.Environment} {decl result}
-    (hw : NamesCoherent before)
-    (h : env.Environment.insert before decl = ok (result, after)) : NamesCoherent after := by
+    (hw : P before)
+    (h : env.Environment.insert before decl = ok (result, after)) : P after := by
   unfold env.Environment.insert at h
   repeat' dependency_step h
   all_goals
     cases Result.ok_injective h
-    exact hw.congr rfl rfl (fun _ => rfl) (fun _ => rfl)
+    exact NameInvariant.frame hw rfl rfl (fun _ => rfl) (fun _ => rfl)
 
 /-- A worker snapshot leaves the parser's name interner intact, including all frozen arena slots. -/
 theorem snapshot_names_coherent {before snapshot after : env.Environment}
-    (hw : NamesCoherent before)
-    (h : env.Environment.snapshot_for_checking before = ok (snapshot, after)) : NamesCoherent after := by
+    (hw : P before)
+    (h : env.Environment.snapshot_for_checking before = ok (snapshot, after)) : P after := by
   unfold env.Environment.snapshot_for_checking at h
   obtain ⟨⟨_, names⟩, hn, h⟩ := bind_eq_ok h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
@@ -33,7 +36,7 @@ theorem snapshot_names_coherent {before snapshot after : env.Environment}
   repeat' dependency_step h
   all_goals
     cases Result.ok_injective h
-    exact hw.congr (Terms.arena_freeze hk) (Terms.arena_freeze hn) (fun _ => rfl) (fun _ => rfl)
+    exact NameInvariant.frame hw (Terms.arena_freeze hk) (Terms.arena_freeze hn) (fun _ => rfl) (fun _ => rfl)
 
 /-- Joining workers preserves the complete reader environment. -/
 theorem finish_env_frame {before after : parse.Input} {result}
@@ -45,8 +48,8 @@ theorem finish_env_frame {before after : parse.Input} {result}
 
 /-- Batch preparation preserves the parser's canonical structural names. -/
 theorem prepare_names_coherent {before : parse.Input} {batch : Shell.Batch}
-    (hw : NamesCoherent before.env) (h : Shell.prepare before = ok batch) :
-    NamesCoherent batch.input.env := by
+    (hw : P before.env) (h : Shell.prepare before = ok batch) :
+    P batch.input.env := by
   unfold Shell.prepare at h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨⟨snapshot, environment⟩, he, h⟩ := bind_eq_ok h
@@ -58,13 +61,13 @@ theorem prepare_names_coherent {before : parse.Input} {batch : Shell.Batch}
 
 /-- Successful batch submission retains the parser's coherent interner. Worker views need no interning map. -/
 theorem submit_names_coherent {before after : parse.Input}
-    (hw : NamesCoherent before.env)
-    (h : parse.Input.submit before = ok (.Ok (), after)) : NamesCoherent after.env := by
+    (hw : P before.env)
+    (h : parse.Input.submit before = ok (.Ok (), after)) : P after.env := by
   obtain ⟨spawn, hspawn, hsubmit⟩ := Shell.submit_spec
   rw [hsubmit] at h
   unfold Shell.submitModel at h
   obtain ⟨⟨result, state⟩, hf, h⟩ := bind_eq_ok h
-  have hw' : NamesCoherent state.env := finish_env_frame hf ▸ hw
+  have hw' : P state.env := finish_env_frame hf ▸ hw
   cases result with
   | Err error => simp at h
   | Ok success =>
@@ -83,8 +86,8 @@ theorem submit_names_coherent {before after : parse.Input}
 
 /-- The success component of a returned submission preserves the parser's interner. -/
 theorem submit_result_names_coherent {before : parse.Input} {result : core.result.Result Unit error_ast.Error × parse.Input}
-    (hw : NamesCoherent before.env) (h : parse.Input.submit before = ok result) :
-    result.1 = .Ok () → NamesCoherent result.2.env := by
+    (hw : P before.env) (h : parse.Input.submit before = ok result) :
+    result.1 = .Ok () → P result.2.env := by
   intro hs
   cases result with
   | mk status after =>
@@ -94,9 +97,9 @@ theorem submit_result_names_coherent {before : parse.Input} {result : core.resul
 
 /-- Every successful plain declaration record preserves canonical structural names, including batch submission. -/
 theorem declaration_names_coherent {before after : parse.Input} {decl value theoremFlag}
-    (hw : NamesCoherent before.env)
+    (hw : P before.env)
     (h : parse.Input.declaration before decl value theoremFlag = ok (.Ok (), after)) :
-    NamesCoherent after.env := by
+    P after.env := by
   unfold parse.Input.declaration at h
   repeat' (first
     | dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
@@ -133,9 +136,9 @@ theorem declaration_names_coherent {before after : parse.Input} {decl value theo
 
 /-- Every successful ordinary constant record preserves structural interning, including immediate batch submission. -/
 theorem constant_names_coherent {before after : parse.Input} {value constant}
-    (hw : NamesCoherent before.env)
+    (hw : P before.env)
     (h : parse.Input.constant before value constant = ok (.Ok (), after)) :
-    NamesCoherent after.env := by
+    P after.env := by
   unfold parse.Input.constant at h
   repeat' (first
     | exact declaration_names_coherent hw h

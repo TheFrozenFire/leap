@@ -1,5 +1,6 @@
 import Proof.Native.AuthorizedSemantics
 import Proof.Nbe.StructuralNames
+import Proof.Nbe.CheckedDeclarations
 
 open Aeneas Aeneas.Std Result ConLeche
 

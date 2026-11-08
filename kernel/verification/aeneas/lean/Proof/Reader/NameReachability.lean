@@ -1,3 +1,4 @@
+import Proof.Reader.NameInvariant
 import Proof.Reader.NamePackageGeneration
 import Proof.Reader.NameFast
 import Proof.Reader.NameSnapshots
@@ -11,11 +12,13 @@ set_option maxRecDepth 20000
 set_option linter.unusedTactic false
 set_option linter.unreachableTactic false
 
+variable {P : env.Environment → Prop} [NameInvariant P]
+
 /-- A returning constant helper preserves names on its successful result. -/
 theorem constant_result_names_coherent {before : parse.Input} {value constant result}
-    (hw : NamesCoherent before.env)
+    (hw : P before.env)
     (h : parse.Input.constant before value constant = ok result) :
-    result.1 = .Ok () → NamesCoherent result.2.env := by
+    result.1 = .Ok () → P result.2.env := by
   intro hs
   rcases result with ⟨status, after⟩
   dsimp only at hs ⊢
@@ -25,7 +28,7 @@ theorem constant_result_names_coherent {before : parse.Input} {value constant re
 /-- The declaration dispatcher loop preserves names for every successful constructor match. -/
 theorem record_loop_names_coherent (v : json.Value) (before : parse.Input) (d : json.Document) (i : U32) : ∀ iter after,
     parse.Input.record_loop v iter before d i = ok (.inr (.Ok (), after)) →
-    NamesCoherent before.env → NamesCoherent after.env := by
+    P before.env → P after.env := by
   partial_induct parse.Input.record_loop
   intro loop ih iter after h hw
   dsimp! only at h
@@ -42,8 +45,8 @@ theorem record_loop_names_coherent (v : json.Value) (before : parse.Input) (d : 
 
 /-- Successful declaration records, including inductive and quotient packages, retain canonical structural names. -/
 theorem record_names_coherent {before after : parse.Input} {value : json.Value}
-    (hw : NamesCoherent before.env)
-    (h : parse.Input.record before value = ok (.Ok (),after)) : NamesCoherent after.env := by
+    (hw : P before.env)
+    (h : parse.Input.record before value = ok (.Ok (),after)) : P after.env := by
   unfold parse.Input.record at h
   repeat' (first
     | (guard_cursor_call h inductive.add
@@ -75,14 +78,14 @@ def RecordNamesReadable (record : ingest.Record) : Prop :=
 
 /-- Successful decoded records preserve the name interner through term dispatch, declaration checking and term rewinding. -/
 theorem commit_names_coherent {before after : parse.Input} {record : ingest.Record}
-    (hw : NamesCoherent before.env) (hr : RecordNamesReadable record)
-    (h : parse.Input.commit before record = ok (.Ok (),after)) : NamesCoherent after.env := by
+    (hw : P before.env) (hr : RecordNamesReadable record)
+    (h : parse.Input.commit before record = ok (.Ok (),after)) : P after.env := by
   unfold parse.Input.commit at h
   obtain ⟨⟨status,state⟩, hc, h⟩ := bind_eq_ok h
   cases status with
   | Err error => simp at h
   | Ok value =>
-    have hw' := commit_term_names_coherent hw hr hc
+    have hw' := NameInvariant.commitTerm hw hr hc
     cases value with
     | none => cases Result.ok_injective h; exact hw'
     | some value =>
@@ -115,7 +118,7 @@ inductive NameReaderReachable : parse.Input → Prop where
 
 /-- Every successful reader operation preserves name-arena, structural-interner and display-map coherence. -/
 theorem NameReaderStep.names_coherent {before after} (h : NameReaderStep before after)
-    (hw : NamesCoherent before.env) : NamesCoherent after.env := by
+    (hw : P before.env) : P after.env := by
   cases h with
   | commit hr h => exact commit_names_coherent hw hr h
   | record h => exact record_names_coherent hw h
@@ -124,15 +127,23 @@ theorem NameReaderStep.names_coherent {before after} (h : NameReaderStep before 
   | submit h => exact submit_names_coherent hw h
   | finish h => exact finish_env_frame h ▸ hw
 
+/-- Every reachable reader state satisfies any invariant preserved by the name operations. -/
+theorem NameReaderReachable.name_invariant {input} (h : NameReaderReachable input) : P input.env := by
+  induction h with
+  | initial hi => exact NameInvariant.initial hi
+  | step _ hs ih => exact hs.names_coherent ih
+
 /-- All reachable reader states have coherent names, independently of table coverage or source-index freshness. -/
 theorem NameReaderReachable.names_coherent {input} (h : NameReaderReachable input) : NamesCoherent input.env := by
-  induction h with
-  | initial hi => exact input_new_names_coherent hi
-  | step _ hs ih => exact hs.names_coherent ih
+  exact h.name_invariant
 
 /-- Structural name handles read injectively at every reachable reader state. -/
 theorem NameReaderReachable.names_injective {input} (h : NameReaderReachable input) :
     Levels.NamesInjective input.env.name_keys := h.names_coherent.namesInjective
+
+/-- Every reachable reader state retains exact structural display rendering. -/
+theorem NameReaderReachable.names_rendered {input} (h : NameReaderReachable input) : NamesRendered input.env :=
+  (h.name_invariant (P := RenderedNames)).rendered
 
 end
 end Kernel.Proof.Reader

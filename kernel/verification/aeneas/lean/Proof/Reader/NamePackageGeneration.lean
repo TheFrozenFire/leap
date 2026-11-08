@@ -1,3 +1,4 @@
+import Proof.Reader.NameInvariant
 import Proof.Reader.NamePackages
 
 open Aeneas Aeneas.Std Result Proof.Fixpoint
@@ -56,10 +57,12 @@ local instance inductive_Nested_replace_uncached_loop_names_coherentOrder1 : Lea
     parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
 local instance inductive_Nested_replace_uncached_loop_names_coherentOrder0 : Lean.Order.CCPO (inductive.Nested → parse.Input → Std.U32 → Std.U32 → small_args.Arguments → Std.U32 → Std.U32 → expr_ast.universe_args.UniverseArgs → alloc.sync.Arc env.Decl → Std.Usize → Std.Usize → alloc.vec.Vec Std.U32 → Bool → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Bool → Bool → Std.Usize → Std.U32 → Option Std.U32 → core.slice.iter.Iter Std.U32 → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested ×
     parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
+variable {P : env.Environment → Prop} [NameInvariant P]
+
 /-- Returning `inductive.Nested.replace_uncached_loop` executions preserve canonical structural names. -/
 theorem inductive_Nested_replace_uncached_loop_names_coherent : ∀ {self : inductive.Nested} {input : parse.Input} {e : Std.U32} {f : Std.U32} {args : small_args.Arguments} {n : Std.U32} {n1 : Std.U32} {us : expr_ast.universe_args.UniverseArgs} {d : alloc.sync.Arc env.Decl} {params : Std.Usize} {i : Std.Usize} {v : alloc.vec.Vec Std.U32} {b : Bool} {all : alloc.vec.Vec Std.U32} {i1 : Std.U32} {v1 : alloc.vec.Vec Std.U32} {i2 : Std.U32} {b1 : Bool} {b2 : Bool} {np : Std.Usize} {nested : Std.U32} {result : Option Std.U32} {iter : core.slice.iter.Iter Std.U32} {finalResult : ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested ×
     parse.Input)},
-    inductive.Nested.replace_uncached_loop self input e f args n n1 us d params i v b all i1 v1 i2 b1 b2 np nested result iter = ok finalResult → NamesCoherent input.env → NamesCoherent (((finalResult).2).2).env := by
+    inductive.Nested.replace_uncached_loop self input e f args n n1 us d params i v b all i1 v1 i2 b1 b2 np nested result iter = ok finalResult → P input.env → P (((finalResult).2).2).env := by
   partial_induct inductive.Nested.replace_uncached_loop
   intro loop ih self input e f args n n1 us d params i v b all i1 v1 i2 b1 b2 np nested result iter finalResult h hw
   dsimp! only at h
@@ -95,14 +98,14 @@ theorem inductive_Nested_replace_uncached_loop_names_coherent : ∀ {self : indu
 /-- Returning `inductive.Nested.replace` executions preserve canonical structural names. -/
 theorem inductive_Nested_replace_names_coherent : ∀ {self : inductive.Nested} {input : parse.Input} {e : Std.U32} {finalResult : ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested ×
     parse.Input)},
-    inductive.Nested.replace self input e = ok finalResult → NamesCoherent input.env → NamesCoherent (((finalResult).2).2).env := by
+    inductive.Nested.replace self input e = ok finalResult → P input.env → P (((finalResult).2).2).env := by
   apply inductive.Nested.replace.fixpoint_induct
     (motive_1 := fun callback => ∀ {self : inductive.Nested} {input : parse.Input} {e : Std.U32} {finalResult : ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested ×
     parse.Input)},
-    callback self input e = ok finalResult → NamesCoherent input.env → NamesCoherent (((finalResult).2).2).env)
+    callback self input e = ok finalResult → P input.env → P (((finalResult).2).2).env)
     (motive_2 := fun callback => ∀ {self : inductive.Nested} {input : parse.Input} {e : Std.U32} {finalResult : ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested ×
     parse.Input)},
-    callback self input e = ok finalResult → NamesCoherent input.env → NamesCoherent (((finalResult).2).2).env)
+    callback self input e = ok finalResult → P input.env → P (((finalResult).2).2).env)
   · admissible_ok_imp
   · admissible_ok_imp
   · intro callback2 ih2 self input e finalResult h hw
@@ -161,14 +164,14 @@ theorem inductive_Nested_replace_names_coherent : ∀ {self : inductive.Nested} 
 /-- Returning `inductive.Nested.replace_uncached` executions preserve canonical structural names. -/
 theorem inductive_Nested_replace_uncached_names_coherent : ∀ {self : inductive.Nested} {input : parse.Input} {e : Std.U32} {finalResult : ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested ×
     parse.Input)},
-    inductive.Nested.replace_uncached self input e = ok finalResult → NamesCoherent input.env → NamesCoherent (((finalResult).2).2).env := by
+    inductive.Nested.replace_uncached self input e = ok finalResult → P input.env → P (((finalResult).2).2).env := by
   apply inductive.Nested.replace_uncached.fixpoint_induct
     (motive_1 := fun callback => ∀ {self : inductive.Nested} {input : parse.Input} {e : Std.U32} {finalResult : ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested ×
     parse.Input)},
-    callback self input e = ok finalResult → NamesCoherent input.env → NamesCoherent (((finalResult).2).2).env)
+    callback self input e = ok finalResult → P input.env → P (((finalResult).2).2).env)
     (motive_2 := fun callback => ∀ {self : inductive.Nested} {input : parse.Input} {e : Std.U32} {finalResult : ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested ×
     parse.Input)},
-    callback self input e = ok finalResult → NamesCoherent input.env → NamesCoherent (((finalResult).2).2).env)
+    callback self input e = ok finalResult → P input.env → P (((finalResult).2).2).env)
   · admissible_ok_imp
   · admissible_ok_imp
   · intro callback2 ih2 self input e finalResult h hw
@@ -227,7 +230,7 @@ theorem inductive_Nested_replace_uncached_names_coherent : ∀ {self : inductive
 /-- Returning `inductive.Nested.replace_ctors_loop` executions preserve canonical structural names. -/
 theorem inductive_Nested_replace_ctors_loop_names_coherent : ∀ {self : inductive.Nested} {input : parse.Input} {idx : Std.Usize} {finalResult : ((core.result.Result Unit error_ast.Error) × inductive.Nested ×
     parse.Input)},
-    inductive.Nested.replace_ctors_loop self input idx = ok finalResult → NamesCoherent input.env → NamesCoherent (((finalResult).2).2).env := by
+    inductive.Nested.replace_ctors_loop self input idx = ok finalResult → P input.env → P (((finalResult).2).2).env := by
   partial_induct inductive.Nested.replace_ctors_loop
   intro loop ih self input idx finalResult h hw
   dsimp! only at h
@@ -279,7 +282,7 @@ theorem inductive_Nested_replace_ctors_loop_names_coherent : ∀ {self : inducti
 /-- Returning `inductive.Nested.replace_ctors` executions preserve canonical structural names. -/
 theorem inductive_Nested_replace_ctors_names_coherent : ∀ {self : inductive.Nested} {input : parse.Input} {finalResult : ((core.result.Result Unit error_ast.Error) × inductive.Nested ×
     parse.Input)},
-    inductive.Nested.replace_ctors self input = ok finalResult → NamesCoherent input.env → NamesCoherent (((finalResult).2).2).env := by
+    inductive.Nested.replace_ctors self input = ok finalResult → P input.env → P (((finalResult).2).2).env := by
   intro self input finalResult h hw
   unfold inductive.Nested.replace_ctors at h
   repeat' (first
@@ -312,7 +315,7 @@ theorem inductive_Nested_replace_ctors_names_coherent : ∀ {self : inductive.Ne
 
 /-- Returning `inductive.Nested.new` executions preserve canonical structural names. -/
 theorem inductive_Nested_new_names_coherent : ∀ {input : parse.Input} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {finalResult : ((core.result.Result inductive.Nested error_ast.Error) × parse.Input)},
-    inductive.Nested.new input inds ctors = ok finalResult → NamesCoherent input.env → NamesCoherent ((finalResult).2).env := by
+    inductive.Nested.new input inds ctors = ok finalResult → P input.env → P ((finalResult).2).env := by
   intro input inds ctors finalResult h hw
   unfold inductive.Nested.new at h
   repeat' (first
@@ -329,7 +332,7 @@ theorem inductive_Nested_new_names_coherent : ∀ {input : parse.Input} {inds : 
 
 /-- Returning `inductive.check_recursor_rules` executions preserve canonical structural names. -/
 theorem inductive_check_recursor_rules_names_coherent : ∀ {input : parse.Input} {d : env.Decl} {finalResult : ((core.result.Result Unit error_ast.Error) × parse.Input)},
-    inductive.check_recursor_rules input d = ok finalResult → NamesCoherent input.env → NamesCoherent ((finalResult).2).env := by
+    inductive.check_recursor_rules input d = ok finalResult → P input.env → P ((finalResult).2).env := by
   intro input d finalResult h hw
   unfold inductive.check_recursor_rules at h
   repeat' (first
@@ -346,7 +349,7 @@ theorem inductive_check_recursor_rules_names_coherent : ∀ {input : parse.Input
 
 /-- Returning `inductive.check_computation_rules_loop` executions preserve canonical structural names. -/
 theorem inductive_check_computation_rules_loop_names_coherent : ∀ {iter : core.slice.iter.Iter env.Decl} {input : parse.Input} {finalResult : ((core.result.Result Unit error_ast.Error) × parse.Input)},
-    inductive.check_computation_rules_loop iter input = ok finalResult → NamesCoherent input.env → NamesCoherent ((finalResult).2).env := by
+    inductive.check_computation_rules_loop iter input = ok finalResult → P input.env → P ((finalResult).2).env := by
   partial_induct inductive.check_computation_rules_loop
   intro loop ih iter input finalResult h hw
   dsimp! only at h
@@ -381,7 +384,7 @@ theorem inductive_check_computation_rules_loop_names_coherent : ∀ {iter : core
 
 /-- Returning `inductive.check_computation_rules` executions preserve canonical structural names. -/
 theorem inductive_check_computation_rules_names_coherent : ∀ {input : parse.Input} {recs : Slice env.Decl} {finalResult : ((core.result.Result Unit error_ast.Error) × parse.Input)},
-    inductive.check_computation_rules input recs = ok finalResult → NamesCoherent input.env → NamesCoherent ((finalResult).2).env := by
+    inductive.check_computation_rules input recs = ok finalResult → P input.env → P ((finalResult).2).env := by
   intro input recs finalResult h hw
   unfold inductive.check_computation_rules at h
   repeat' (first
@@ -406,7 +409,7 @@ theorem inductive_check_computation_rules_names_coherent : ∀ {input : parse.In
 
 /-- Returning `inductive.fresh_universe` executions preserve canonical structural names. -/
 theorem inductive_fresh_universe_names_coherent : ∀ {env1 : env.Environment} {ps : Slice Std.U32} {finalResult : (Std.U32 × env.Environment)},
-    inductive.fresh_universe env1 ps = ok finalResult → NamesCoherent env1 → NamesCoherent ((finalResult).2) := by
+    inductive.fresh_universe env1 ps = ok finalResult → P env1 → P ((finalResult).2) := by
   intro env1 ps finalResult h hw
   unfold inductive.fresh_universe at h
   repeat' (first
@@ -431,7 +434,7 @@ theorem inductive_fresh_universe_names_coherent : ∀ {env1 : env.Environment} {
 
 /-- Returning `inductive.declare_checked_inductives_loop` executions preserve canonical structural names. -/
 theorem inductive_declare_checked_inductives_loop_names_coherent : ∀ {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {names : Slice Std.U32} {iter : core.slice.iter.Iter inductive.Ind} {input : parse.Input} {recursive : Bool} {finalResult : ((core.result.Result Unit error_ast.Error) × parse.Input)},
-    inductive.declare_checked_inductives_loop inds ctors names iter input recursive = ok finalResult → NamesCoherent input.env → NamesCoherent ((finalResult).2).env := by
+    inductive.declare_checked_inductives_loop inds ctors names iter input recursive = ok finalResult → P input.env → P ((finalResult).2).env := by
   intro inds ctors names iter input recursive
   revert iter input
   partial_induct inductive.declare_checked_inductives_loop
@@ -475,7 +478,7 @@ theorem inductive_declare_checked_inductives_loop_names_coherent : ∀ {inds : S
 
 /-- Returning `inductive.declare_checked_inductives` executions preserve canonical structural names. -/
 theorem inductive_declare_checked_inductives_names_coherent : ∀ {input : parse.Input} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {names : Slice Std.U32} {recursive : Bool} {finalResult : ((core.result.Result Unit error_ast.Error) × parse.Input)},
-    inductive.declare_checked_inductives input inds ctors names recursive = ok finalResult → NamesCoherent input.env → NamesCoherent ((finalResult).2).env := by
+    inductive.declare_checked_inductives input inds ctors names recursive = ok finalResult → P input.env → P ((finalResult).2).env := by
   intro input inds ctors names recursive finalResult h hw
   unfold inductive.declare_checked_inductives at h
   repeat' (first
@@ -509,7 +512,7 @@ theorem inductive_declare_checked_inductives_names_coherent : ∀ {input : parse
 /-- Returning `inductive.generate` executions preserve canonical structural names. -/
 theorem inductive_generate_names_coherent : ∀ {input : parse.Input} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recnames : Slice Std.U32} {finalResult : ((core.result.Result ((alloc.vec.Vec env.Decl) × Bool × Bool)
     error_ast.Error) × parse.Input)},
-    inductive.generate input inds ctors recnames = ok finalResult → NamesCoherent input.env → NamesCoherent ((finalResult).2).env := by
+    inductive.generate input inds ctors recnames = ok finalResult → P input.env → P ((finalResult).2).env := by
   intro input inds ctors recnames finalResult h hw
   unfold inductive.generate at h
   repeat' (first
@@ -567,7 +570,7 @@ theorem inductive_generate_names_coherent : ∀ {input : parse.Input} {inds : Sl
 /-- Returning `inductive.generate_nested` executions preserve canonical structural names. -/
 theorem inductive_generate_nested_names_coherent : ∀ {input : parse.Input} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recnames : Slice Std.U32} {finalResult : ((core.result.Result ((alloc.vec.Vec env.Decl) × Bool × Bool)
     error_ast.Error) × parse.Input)},
-    inductive.generate_nested input inds ctors recnames = ok finalResult → NamesCoherent input.env → NamesCoherent ((finalResult).2).env := by
+    inductive.generate_nested input inds ctors recnames = ok finalResult → P input.env → P ((finalResult).2).env := by
   intro input inds ctors recnames finalResult h hw
   unfold inductive.generate_nested at h
   repeat' (first
@@ -696,7 +699,7 @@ theorem inductive_generate_nested_names_coherent : ∀ {input : parse.Input} {in
 
 /-- Returning `inductive.verify_rec_loop0_loop0` executions preserve canonical structural names. -/
 theorem inductive_verify_rec_loop0_loop0_names_coherent : ∀ {iter : core.slice.iter.Iter env.Rule} {i : parse.Input} {v : alloc.vec.Vec Std.U32} {us : alloc.vec.Vec Std.U32} {rhss : alloc.vec.Vec Std.U32} {finalResult : (parse.Input × (alloc.vec.Vec Std.U32))},
-    inductive.verify_rec_loop0_loop0 iter i v us rhss = ok finalResult → NamesCoherent i.env → NamesCoherent ((finalResult).1).env := by
+    inductive.verify_rec_loop0_loop0 iter i v us rhss = ok finalResult → P i.env → P ((finalResult).1).env := by
   intro iter i v us
   revert iter i
   partial_induct inductive.verify_rec_loop0_loop0
@@ -786,7 +789,7 @@ local instance inductive_verify_rec_loop0_names_coherentOrder0 : Lean.Order.CCPO
 theorem inductive_verify_rec_loop0_names_coherent : ∀ {iter : core.iter.adapters.zip.Zip (core.slice.iter.Iter env.Rule)
   (core.slice.iter.Iter env.Rule)} {input : parse.Input} {i : Std.U32} {v : alloc.vec.Vec Std.U32} {i1 : Std.U32} {ap : Std.Usize} {ai : Std.Usize} {am : Std.Usize} {an : Std.Usize} {ar : alloc.vec.Vec env.Rule} {ak : Bool} {i2 : Std.U32} {b : Bool} {b1 : Bool} {v1 : alloc.vec.Vec Std.U32} {i3 : Std.U32} {v2 : alloc.vec.Vec Std.U32} {i4 : Std.U32} {ep : Std.Usize} {ei : Std.Usize} {em : Std.Usize} {en : Std.Usize} {er : alloc.vec.Vec env.Rule} {ek : Bool} {i5 : Std.U32} {b2 : Bool} {b3 : Bool} {s : Slice env.Rule} {s1 : Str} {finalResult : (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input)
     ((core.result.Result Unit error_ast.Error) × parse.Input))},
-    inductive.verify_rec_loop0 iter input i v i1 ap ai am an ar ak i2 b b1 v1 i3 v2 i4 ep ei em en er ek i5 b2 b3 s s1 = ok finalResult → NamesCoherent input.env → (match finalResult with | .inl left => NamesCoherent ((left).2).env | .inr right => NamesCoherent ((right).2).env) := by
+    inductive.verify_rec_loop0 iter input i v i1 ap ai am an ar ak i2 b b1 v1 i3 v2 i4 ep ei em en er ek i5 b2 b3 s s1 = ok finalResult → P input.env → (match finalResult with | .inl left => P ((left).2).env | .inr right => P ((right).2).env) := by
   partial_induct inductive.verify_rec_loop0
   intro loop ih iter input i v i1 ap ai am an ar ak i2 b b1 v1 i3 v2 i4 ep ei em en er ek i5 b2 b3 s s1 finalResult h hw
   dsimp! only at h
@@ -821,7 +824,7 @@ theorem inductive_verify_rec_loop0_names_coherent : ∀ {iter : core.iter.adapte
 
 /-- Returning `inductive.verify_rec` executions preserve canonical structural names. -/
 theorem inductive_verify_rec_names_coherent : ∀ {input : parse.Input} {actual : inductive.Rec} {generated : Slice env.Decl} {names : Slice Std.U32} {finalResult : ((core.result.Result Unit error_ast.Error) × parse.Input)},
-    inductive.verify_rec input actual generated names = ok finalResult → NamesCoherent input.env → NamesCoherent ((finalResult).2).env := by
+    inductive.verify_rec input actual generated names = ok finalResult → P input.env → P ((finalResult).2).env := by
   intro input actual generated names finalResult h hw
   unfold inductive.verify_rec at h
   repeat' (first
@@ -846,7 +849,7 @@ theorem inductive_verify_rec_names_coherent : ∀ {input : parse.Input} {actual 
 
 /-- Returning `inductive.declare_supplied_loop` executions preserve canonical structural names. -/
 theorem inductive_declare_supplied_loop_names_coherent : ∀ {generated : Slice env.Decl} {iter : core.slice.iter.Iter inductive.Rec} {input : parse.Input} {finalResult : parse.Input},
-    inductive.declare_supplied_loop generated iter input = ok finalResult → NamesCoherent input.env → NamesCoherent (finalResult).env := by
+    inductive.declare_supplied_loop generated iter input = ok finalResult → P input.env → P (finalResult).env := by
   intro generated
   partial_induct inductive.declare_supplied_loop
   intro loop ih iter input finalResult h hw
@@ -882,7 +885,7 @@ theorem inductive_declare_supplied_loop_names_coherent : ∀ {generated : Slice 
 
 /-- Returning `inductive.declare_supplied` executions preserve canonical structural names. -/
 theorem inductive_declare_supplied_names_coherent : ∀ {input : parse.Input} {recs : Slice inductive.Rec} {generated : Slice env.Decl} {finalResult : parse.Input},
-    inductive.declare_supplied input recs generated = ok finalResult → NamesCoherent input.env → NamesCoherent (finalResult).env := by
+    inductive.declare_supplied input recs generated = ok finalResult → P input.env → P (finalResult).env := by
   intro input recs generated finalResult h hw
   unfold inductive.declare_supplied at h
   repeat' (first
@@ -916,7 +919,7 @@ theorem inductive_declare_supplied_names_coherent : ∀ {input : parse.Input} {r
 /-- Returning `inductive.verify_recs_loop` executions preserve canonical structural names. -/
 theorem inductive_verify_recs_loop_names_coherent : ∀ {generated : Slice env.Decl} {names : Slice Std.U32} {iter : core.slice.iter.Iter inductive.Rec} {input : parse.Input} {finalResult : (_root_.Sum parse.Input ((core.result.Result Unit error_ast.Error) ×
     parse.Input))},
-    inductive.verify_recs_loop generated names iter input = ok finalResult → NamesCoherent input.env → (match finalResult with | .inl left => NamesCoherent (left).env | .inr right => NamesCoherent ((right).2).env) := by
+    inductive.verify_recs_loop generated names iter input = ok finalResult → P input.env → (match finalResult with | .inl left => P (left).env | .inr right => P ((right).2).env) := by
   intro generated names
   partial_induct inductive.verify_recs_loop
   intro loop ih iter input finalResult h hw
@@ -952,7 +955,7 @@ theorem inductive_verify_recs_loop_names_coherent : ∀ {generated : Slice env.D
 
 /-- Returning `inductive.verify_recs` executions preserve canonical structural names. -/
 theorem inductive_verify_recs_names_coherent : ∀ {input : parse.Input} {recs : Slice inductive.Rec} {generated : Slice env.Decl} {names : Slice Std.U32} {finalResult : ((core.result.Result Unit error_ast.Error) × parse.Input)},
-    inductive.verify_recs input recs generated names = ok finalResult → NamesCoherent input.env → NamesCoherent ((finalResult).2).env := by
+    inductive.verify_recs input recs generated names = ok finalResult → P input.env → P ((finalResult).2).env := by
   intro input recs generated names finalResult h hw
   unfold inductive.verify_recs at h
   repeat' (first
@@ -1001,7 +1004,7 @@ theorem inductive_verify_recs_names_coherent : ∀ {input : parse.Input} {recs :
 
 /-- Returning `inductive.validate_all_loop` executions preserve canonical structural names. -/
 theorem inductive_validate_all_loop_names_coherent : ∀ {iter : std.collections.hash.set.IntoIter Std.U32 alloc.alloc.Global} {input : parse.Input} {finalResult : ((core.result.Result Unit error_ast.Error) × parse.Input)},
-    inductive.validate_all_loop iter input = ok finalResult → NamesCoherent input.env → NamesCoherent ((finalResult).2).env := by
+    inductive.validate_all_loop iter input = ok finalResult → P input.env → P ((finalResult).2).env := by
   partial_induct inductive.validate_all_loop
   intro loop ih iter input finalResult h hw
   dsimp! only at h
@@ -1029,7 +1032,7 @@ theorem inductive_validate_all_loop_names_coherent : ∀ {iter : std.collections
 /-- Returning `inductive.validate_all` executions preserve canonical structural names. -/
 theorem inductive_validate_all_names_coherent : ∀ {input : parse.Input} {used : std.collections.hash.set.HashSet Std.U32 rustc_hash.FxBuildHasher
   alloc.alloc.Global} {finalResult : ((core.result.Result Unit error_ast.Error) × parse.Input)},
-    inductive.validate_all input used = ok finalResult → NamesCoherent input.env → NamesCoherent ((finalResult).2).env := by
+    inductive.validate_all input used = ok finalResult → P input.env → P ((finalResult).2).env := by
   intro input used finalResult h hw
   unfold inductive.validate_all at h
   repeat' (first
@@ -1054,7 +1057,7 @@ theorem inductive_validate_all_names_coherent : ∀ {input : parse.Input} {used 
 
 /-- Returning `inductive.reserved_recursor_names_loop` executions preserve canonical structural names. -/
 theorem inductive_reserved_recursor_names_loop_names_coherent : ∀ {iter : core.slice.iter.Iter Std.U32} {input : parse.Input} {recnames : alloc.vec.Vec Std.U32} {finalResult : ((alloc.vec.Vec Std.U32) × parse.Input)},
-    inductive.reserved_recursor_names_loop iter input recnames = ok finalResult → NamesCoherent input.env → NamesCoherent ((finalResult).2).env := by
+    inductive.reserved_recursor_names_loop iter input recnames = ok finalResult → P input.env → P ((finalResult).2).env := by
   partial_induct inductive.reserved_recursor_names_loop
   intro loop ih iter input recnames finalResult h hw
   dsimp! only at h
@@ -1069,7 +1072,7 @@ theorem inductive_reserved_recursor_names_loop_names_coherent : ∀ {iter : core
        have step := bind_eq_ok h
        clear h
        obtain ⟨result, hr, h⟩ := step
-       have hf := str_name_names_coherent (h := hr) (by name_assumption) (by first | assumption | exact (literal_readable _).choose_spec)
+       have hf := NameInvariant.strName (h := hr) (by name_assumption) (by first | assumption | exact (literal_readable _).choose_spec)
        rcases result with ⟨namesValue134, namesValue135⟩
        try dsimp only at hf)
     | (guard_cursor_bind h
@@ -1088,7 +1091,7 @@ theorem inductive_reserved_recursor_names_loop_names_coherent : ∀ {iter : core
 
 /-- Returning `inductive.reserved_recursor_names` executions preserve canonical structural names. -/
 theorem inductive_reserved_recursor_names_names_coherent : ∀ {input : parse.Input} {names : Slice Std.U32} {finalResult : ((alloc.vec.Vec Std.U32) × parse.Input)},
-    inductive.reserved_recursor_names input names = ok finalResult → NamesCoherent input.env → NamesCoherent ((finalResult).2).env := by
+    inductive.reserved_recursor_names input names = ok finalResult → P input.env → P ((finalResult).2).env := by
   intro input names finalResult h hw
   unfold inductive.reserved_recursor_names at h
   repeat' (first
@@ -1113,7 +1116,7 @@ theorem inductive_reserved_recursor_names_names_coherent : ∀ {input : parse.In
 
 /-- Returning `inductive.read_rec` executions preserve canonical structural names. -/
 theorem inductive_read_rec_names_coherent : ∀ {input : parse.Input} {r : json.Value} {finalResult : ((core.result.Result inductive.Rec error_ast.Error) × parse.Input)},
-    inductive.read_rec input r = ok finalResult → NamesCoherent input.env → NamesCoherent ((finalResult).2).env := by
+    inductive.read_rec input r = ok finalResult → P input.env → P ((finalResult).2).env := by
   intro input r finalResult h hw
   unfold inductive.read_rec at h
   repeat' (first
@@ -1132,7 +1135,7 @@ theorem inductive_read_rec_names_coherent : ∀ {input : parse.Input} {r : json.
 theorem inductive_read_recs_loop_names_coherent : ∀ {iter : json.Elements} {input : parse.Input} {recs : alloc.vec.Vec inductive.Rec} {finalResult : (_root_.Sum (parse.Input × (alloc.vec.Vec inductive.Rec) ×
     json.Elements) ((core.result.Result (alloc.vec.Vec inductive.Rec)
     error_ast.Error) × parse.Input))},
-    inductive.read_recs_loop iter input recs = ok finalResult → NamesCoherent input.env → (match finalResult with | .inl left => NamesCoherent ((left).1).env | .inr right => NamesCoherent ((right).2).env) := by
+    inductive.read_recs_loop iter input recs = ok finalResult → P input.env → (match finalResult with | .inl left => P ((left).1).env | .inr right => P ((right).2).env) := by
   partial_induct inductive.read_recs_loop
   intro loop ih iter input recs finalResult h hw
   dsimp! only at h
@@ -1168,7 +1171,7 @@ theorem inductive_read_recs_loop_names_coherent : ∀ {iter : json.Elements} {in
 /-- Returning `inductive.read_recs` executions preserve canonical structural names. -/
 theorem inductive_read_recs_names_coherent : ∀ {input : parse.Input} {records : json.Value} {finalResult : ((core.result.Result (alloc.vec.Vec inductive.Rec) error_ast.Error) ×
     parse.Input)},
-    inductive.read_recs input records = ok finalResult → NamesCoherent input.env → NamesCoherent ((finalResult).2).env := by
+    inductive.read_recs input records = ok finalResult → P input.env → P ((finalResult).2).env := by
   intro input records finalResult h hw
   unfold inductive.read_recs at h
   repeat' (first
@@ -1202,7 +1205,7 @@ theorem inductive_read_recs_names_coherent : ∀ {input : parse.Input} {records 
 /-- Returning `inductive.read_ctors` executions preserve canonical structural names. -/
 theorem inductive_read_ctors_names_coherent : ∀ {input : parse.Input} {records : json.Value} {finalResult : ((core.result.Result (alloc.vec.Vec inductive.Ctor) error_ast.Error) ×
     parse.Input)},
-    inductive.read_ctors input records = ok finalResult → NamesCoherent input.env → NamesCoherent ((finalResult).2).env := by
+    inductive.read_ctors input records = ok finalResult → P input.env → P ((finalResult).2).env := by
   intro input records finalResult h hw
   unfold inductive.read_ctors at h
   repeat' (first
@@ -1220,7 +1223,7 @@ theorem inductive_read_ctors_names_coherent : ∀ {input : parse.Input} {records
 /-- Returning `inductive.read_inds` executions preserve canonical structural names. -/
 theorem inductive_read_inds_names_coherent : ∀ {input : parse.Input} {types : json.Value} {finalResult : ((core.result.Result (alloc.vec.Vec inductive.Ind) error_ast.Error) ×
     parse.Input)},
-    inductive.read_inds input types = ok finalResult → NamesCoherent input.env → NamesCoherent ((finalResult).2).env := by
+    inductive.read_inds input types = ok finalResult → P input.env → P ((finalResult).2).env := by
   intro input types finalResult h hw
   unfold inductive.read_inds at h
   repeat' (first
@@ -1237,7 +1240,7 @@ theorem inductive_read_inds_names_coherent : ∀ {input : parse.Input} {types : 
 
 /-- Returning `inductive.add` executions preserve canonical structural names. -/
 theorem inductive_add_names_coherent : ∀ {input : parse.Input} {v : json.Value} {finalResult : ((core.result.Result Unit error_ast.Error) × parse.Input)},
-    inductive.add input v = ok finalResult → NamesCoherent input.env → NamesCoherent ((finalResult).2).env := by
+    inductive.add input v = ok finalResult → P input.env → P ((finalResult).2).env := by
   intro input v finalResult h hw
   unfold inductive.add at h
   repeat' (first
@@ -1334,7 +1337,7 @@ theorem inductive_add_names_coherent : ∀ {input : parse.Input} {v : json.Value
 
 /-- Returning `quotient.add` executions preserve canonical structural names. -/
 theorem quotient_add_names_coherent : ∀ {input : parse.Input} {v : json.Value} {finalResult : ((core.result.Result Unit error_ast.Error) × parse.Input)},
-    quotient.add input v = ok finalResult → NamesCoherent input.env → NamesCoherent ((finalResult).2).env := by
+    quotient.add input v = ok finalResult → P input.env → P ((finalResult).2).env := by
   intro input v finalResult h hw
   unfold quotient.add at h
   repeat' (first
