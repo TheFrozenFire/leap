@@ -164,6 +164,36 @@ theorem GroupMapReads.updates {e map groups keys namedKeys names} {members : all
   | nil => exact h
   | cons hr _ ih => exact ih (h.put injective hr hm)
 
+/-- Complete package-member readings assemble the loader's entire group map,
+including its insertion order and replacement of an earlier group binding. -/
+theorem groupMapReads_of_private_packages {reference : native.Reference}
+    {packages : List PrivatePackage} {namedPackages : List (List Name)}
+    (hmap : privateMapContents reference = packages.foldl PrivatePackage.update
+      (Model.FiniteMap.empty, Model.FiniteMap.empty))
+    (injective : ∀ a b nm, Spec.CNameReads reference.input.env a nm →
+      Spec.CNameReads reference.input.env b nm → a = b)
+    (hread : List.Forall₂ (fun package names =>
+      List.Forall₂ (Spec.CNameReads reference.input.env) package.members.val names)
+      packages namedPackages) :
+    GroupMapReads reference.input.env reference.group.contents
+      (namedPackages.foldl (fun groups members =>
+        members.foldl (fun groups key => insertGroupReading groups key members) groups) []) := by
+  have foldReads : ∀ (before : PrivateMapContents) groups,
+      GroupMapReads reference.input.env before.2 groups →
+      GroupMapReads reference.input.env
+        (packages.foldl PrivatePackage.update before).2
+        (namedPackages.foldl (fun groups members =>
+          members.foldl (fun groups key => insertGroupReading groups key members) groups) groups) := by
+    clear hmap
+    induction hread with
+    | nil => exact fun _ _ h => h
+    | @cons package names packages namedPackages hnames htail ih =>
+      intro before groups hg
+      exact ih (package.update before) _ (hg.updates injective hnames hnames)
+  have result := foldReads (Model.FiniteMap.empty, Model.FiniteMap.empty) [] .nil
+  rw [← hmap] at result
+  exact result
+
 /-- A checked named group lookup supplies the exact raw private-map group
 and every requested constructor member. Structural-name injectivity identifies
 the key; the statement does not assume anything about display bytes. -/
