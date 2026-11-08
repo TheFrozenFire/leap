@@ -429,8 +429,7 @@ def tsExecStep (facts : Array Term) (keepVariables : Bool) : TacticM Bool := do
   for d in hyps do
     if (← getGoals).isEmpty then return true
     if ((← getMainDecl).lctx.findFromUserName? d.userName).isNone then continue
-    if let .forallE _ _ body _ := d.type then
-      if body.hasLooseBVars then continue
+    if d.type.isForall then continue
     if ← simpAt (← `(tactic| ts_model_simp at $(mkIdent d.userName):ident)) then progress := true
   if progress then return true
   for d in hyps do
@@ -441,8 +440,12 @@ def tsExecStep (facts : Array Term) (keepVariables : Bool) : TacticM Bool := do
       let b := mkIdent (← mkFreshUserName `h)
       if ← attempt (← `(tactic| obtain ⟨$a, $b⟩ := $h:ident)) then return true
     if let some (_, a, b) := t.eq? then
-      if !keepVariables && ((b.isFVar && !a.containsFVar b.fvarId!) || (a.isFVar && !b.containsFVar a.fvarId!)) then
-        if ← attempt (← `(tactic| subst $h:ident)) then return true
+      let candidate := if b.isFVar && !a.containsFVar b.fvarId! then some b
+        else if a.isFVar && !b.containsFVar a.fvarId! then some a else none
+      if let some v := candidate then
+        let ty ← withMainContext do whnfR (← inferType v)
+        if !keepVariables || ty.isConstOf ``Int || ty.isConstOf ``Nat then
+          if ← attempt (← `(tactic| subst $h:ident)) then return true
     if t.isAppOfArity ``Or 2 then
       let a := mkIdent (← mkFreshUserName `h)
       if ← attempt (← `(tactic| rcases $h:ident with $a:ident | $a:ident)) then return true
@@ -620,7 +623,31 @@ macro "ts_no_break" : tactic => `(tactic| repeat' (first | apply Shallow.SM.NoBr
 /-- A loop body without `return` statements never leaves by `return`. -/
 macro "ts_no_return" : tactic => `(tactic| repeat' (first | apply Shallow.SM.NoRet.seq | apply Shallow.SM.NoRet.ite | apply Shallow.SM.NoRet.forOf | apply Shallow.SM.NoRet.forLoop | apply Shallow.SM.NoRet.whileLoop | apply Shallow.SM.NoRet.step | apply Shallow.SM.NoRet.skip | apply Shallow.SM.NoRet.lift | apply Shallow.SM.NoRet.brk | apply Shallow.SM.NoRet.cont))
 
-/-- Runs the loop with the measure `μ` in the goal or a hypothesis on its state `s`: adds `exit s (by simp only [ts_model, entry, …] at *)`, the loop's outcome from the invariant at its entry, generalizes the outcome to `r` and cases on it. -/
+/-- Replays a loop entry using normalized copies of its branch facts, preserving arithmetic hypotheses and quantified contract witnesses. -/
+elab "ts_entry " "[" eqs:term,* "]" : tactic => do
+  let mut simps ← eqs.getElems.mapM fun f => `(Lean.Parser.Tactic.simpLemma| $f:term)
+  let mut copies := #[]
+  let declarations := (← getMainDecl).lctx.decls.toList.filterMap id
+  for d in declarations do
+    if d.isImplementationDetail || d.type.isForall then continue
+    let prop ← withMainContext <| isProp d.type
+    if !prop && d.value?.isNone then continue
+    simps := simps.push (← `(Lean.Parser.Tactic.simpLemma| $(mkIdent d.userName):term))
+    if prop then
+      let name ← mkFreshUserName `entry_fact
+      let (_, next) ← (← getMainGoal).note name (mkFVar d.fvarId)
+      replaceMainGoal [next]
+      copies := copies.push (mkIdent name)
+  let normalize ← `(tactic| simp (disch := first | assumption | omega)
+    [ts_model, Shallow.ite_pos, Shallow.ite_neg, Shallow.dite_pos, Shallow.dite_neg,
+      $simps,*, -Array.size_eq_zero_iff] at $copies:ident*)
+  unless copies.isEmpty do evalTactic normalize
+  let facts ← copies.mapM fun f => `(Lean.Parser.Tactic.simpLemma| $f:ident)
+  evalTactic (← `(tactic| simp (disch := first | assumption | omega)
+    [ts_model, Shallow.ite_pos, Shallow.ite_neg, Shallow.dite_pos, Shallow.dite_neg,
+      $simps,*, $facts,*, -Array.size_eq_zero_iff]))
+
+/-- Runs the loop with the measure `μ` in the goal or a hypothesis on its state `s`: `ts_entry` replays its entry, `exit` gives its invariant-based outcome, and case analysis replaces the run by that outcome. -/
 elab "ts_loop " μ:ident " (" exit:term ") " "[" eqs:term,* "]" : tactic => do
   let m ← realizeGlobalConstNoOverloadWithInfo μ
   let loop ← withMainContext do
@@ -636,15 +663,8 @@ elab "ts_loop " μ:ident " (" exit:term ") " "[" eqs:term,* "]" : tactic => do
   let s ← Term.exprToSyntax loop.appArg!
   let call ← Term.exprToSyntax loop
   let simps ← eqs.getElems.mapM fun f => `(Lean.Parser.Tactic.simpLemma| $f:term)
-  let assumptions ← withMainContext do
-    let mut hs := #[]
-    for d in ← getLCtx do
-      if !d.isImplementationDetail && !d.type.isForall && (d.value?.isSome || (← isProp d.type)) then
-        hs := hs.push (← `(Lean.Parser.Tactic.simpLemma| $(mkIdent d.userName):term))
-    return hs
-  let entrySimps := simps ++ assumptions
   let h := mkIdent `hexit
-  evalTactic (← `(tactic| have $h := $exit $s (by simp (disch := omega) only [ts_model, $entrySimps,*] <;> rfl)))
+  evalTactic (← `(tactic| have $h := $exit $s (by ts_entry [$eqs,*])))
   evalTactic (← `(tactic| generalize $call = r at *))
   evalTactic (← `(tactic| cases r <;> simp only [Shallow.SM.LoopExit, Shallow.SM.ForOfExit, reduceCtorEq, ne_eq, not_true_eq_false,
     false_and, true_and, and_false, exists_const, exists_false, or_false, Shallow.Res.ok.injEq, forall_eq', forall_const,
