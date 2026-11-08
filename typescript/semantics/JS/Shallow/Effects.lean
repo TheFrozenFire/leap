@@ -169,31 +169,23 @@ theorem evalP_objVar {L : ν → Loc} {E : EnvLoc} {es : List EnvLoc} {s : σ} {
     evalP st E (.ident (VarNames.name sl.var)) = some (.object (L sl.var)) := by
   simpa [evalP] using hr.read_obj hsl hinit rfl ho
 
-/-- A name the scopes do not bind resolves from the closure's environment, as in the caller's
-state. -/
-theorem RepL.lookup_outer {L : ν → Loc} {E : EnvLoc} {es : List EnvLoc} {s : σ} {st : State}
+/-- A name the scopes do not bind has the value it has from the closure's environment in the
+caller's state. -/
+theorem RepL.lookupValue_outer {L : ν → Loc} {E : EnvLoc} {es : List EnvLoc} {s : σ} {st : State}
     (hr : RepL Δ L (E :: es) scs s st) {x : String} (hx : x ∉ names scs) (ha : x ≠ "arguments") :
-    lookupVar st E x = lookupVar Δ.s₀ Δ.menv x := by
-  unfold lookupVar
-  rw [hr.chain.lookupBinding_outer hr.menv_lt_fenv hx ha, lookupBinding_envs_eq hr.keeps.env hr.menv]
+    lookupValue st E x = lookupValue Δ.s₀ Δ.menv x := by
+  rw [← lookupValue_envs_eq hr.keeps.env hr.menv x]
+  unfold lookupValue
+  rw [hr.chain.lookupBinding_outer hr.menv_lt_fenv hx ha]
 
-/-- A name of the closure's environment resolves in a represented state as in the caller's state. -/
-theorem RepL.lookup_menv {L : ν → Loc} {Es : List EnvLoc} {s : σ} {st : State} (hr : RepL Δ L Es scs s st)
-    (x : String) : lookupVar st Δ.menv x = lookupVar Δ.s₀ Δ.menv x := by
-  unfold lookupVar; rw [lookupBinding_envs_eq hr.keeps.env hr.menv]
-
-/-- `MathEnv` of the caller's state holds in a represented state. -/
-theorem RepL.mathEnv {L : ν → Loc} {Es : List EnvLoc} {s : σ} {st : State} (hr : RepL Δ L Es scs s st)
-    {mo : Loc} (h : MathEnv Δ.s₀ Δ.menv Δ.realm mo) : MathEnv st Δ.menv Δ.realm mo :=
-  ⟨(hr.lookup_menv "Math").trans h.1, h.2⟩
-
-/-- A closure of the caller's state other than its passed arrays is kept. -/
-theorem RepL.closureAt {L : ν → Loc} {Es : List EnvLoc} {s : σ} {st : State}
-    (hr : RepL Δ L Es scs s st) {l : Loc} {f : Function} {menv : EnvLoc} (hc : ClosureAt Δ.s₀ l f menv)
-    (hown : ∀ l' ∈ Δ.owned, ∀ o, Δ.s₀.obj? l' = some o → ∀ c, o.kind ≠ .closure c) : ClosureAt st l f menv := by
-  obtain ⟨o, c, ho, hk, hcode, henv, hkind⟩ := hc
-  have hl : l ∉ Δ.owned := fun h => hown l h o ho c hk
-  exact ⟨o, c, (hr.keeps.obj l (lt_of_obj? ho) hl).trans ho, hk, hcode, henv, hkind⟩
+/-- A closure is kept by a state that keeps every object other than `owned`, which holds no
+closure. -/
+theorem ClosureAt.keepsBut {s s' : State} {owned : List Loc} {l : Loc} {f : Function} {menv : EnvLoc}
+    (hc : ClosureAt s l f menv) (hk : KeepsBut s s' owned)
+    (hown : ∀ l' ∈ owned, ∀ o, s.obj? l' = some o → ∀ c, o.kind ≠ .closure c) : ClosureAt s' l f menv := by
+  obtain ⟨o, c, ho, hkd, hcode, henv, hkind⟩ := hc
+  have hl : l ∉ owned := fun h => hown l h o ho c hkd
+  exact ⟨o, c, (hk.obj l (lt_of_obj? ho) hl).trans ho, hkd, hcode, henv, hkind⟩
 
 /-- After a call that kept every cell of the caller's state except the arrays of the live,
 distinct variables `eff`, which hold their new contents. -/
@@ -304,7 +296,7 @@ theorem RepL.ofCall {L : ν → Loc} {Es : List EnvLoc} {s : σ} {st : State}
 /-- A call of a function bound to `g`: the callee's call behaves as the shallow computation `m`. -/
 theorem simE_call {α : Type} [Enc α] {g : String} {args : List ArrayElem} {m : σ → Option (α × σ)}
     (h : ∀ L E es s st a s', RepL Δ L (E :: es) scs s st → m s = some (a, s') →
-      ∃ fv, lookupVar st E g = some fv ∧ ArgsK E st args fun vs st1 => Callable st1 fv ∧
+      ∃ fv, lookupValue st E g = some fv ∧ ArgsK E st args fun vs st1 => Callable st1 fv ∧
         Total (callFunction · fv .undefined vs)
           ⟨fun v st' => v = Enc.enc a ∧ Enc.ok a ∧ RepL Δ L (E :: es) scs s' st', fun _ _ => False⟩ st1) :
     SimE Δ scs (.call (.ident g) args) m := by
@@ -406,7 +398,7 @@ theorem simE_return [Enc ρ] {e : Expr} {m : σ → Option (ρ × σ)} (he : Sim
 representation with the shallow state `m` gives; its value is discarded. -/
 theorem sim_call_stmt {g : String} {args : List ArrayElem} {m : σ → Option σ}
     (h : ∀ L E es s st s', RepL Δ L (E :: es) scs s st → m s = some s' →
-      ∃ fv, lookupVar st E g = some fv ∧ ArgsK E st args fun vs st1 => Callable st1 fv ∧
+      ∃ fv, lookupValue st E g = some fv ∧ ArgsK E st args fun vs st1 => Callable st1 fv ∧
         Total (callFunction · fv .undefined vs) ⟨fun _ st' => RepL Δ L (E :: es) scs s' st', fun _ _ => False⟩ st1)
     (A : List (Scope ν) → Prop) :
     Sim (ρ := ρ) Δ scs (.expr (.call (.ident g) args)) (SM.step m) scs A := by

@@ -215,12 +215,19 @@ impl<C: Core> Elab<C> {
         let body = stx.arg(4);
         let d = decl.arg(0);
         if d.kind() == self.k.let_pat_decl {
-            if d.arg(1).nargs() > 0 || d.arg(2).nargs() > 0 {
-                return err("unsupported let pattern with binders or type");
+            if d.arg(1).nargs() > 0 {
+                return err("unsupported let pattern with binders");
             }
             self.try_postpone_if_none_or_mvar(expected)?;
             let Some(et) = expected else { return err("let pattern: expected type is not known") };
-            let v = self.elab(&d.arg(4), None)?;
+            // With a type, the value is `(val : type)`.
+            let val = if d.arg(2).nargs() > 0 {
+                let ty = Syntax::node(self.k.null, vec![d.arg(2).arg(0).arg(1)]);
+                Syntax::node(self.k.type_ascription, vec![Syntax::atom("("), d.arg(4), Syntax::atom(":"), ty, Syntax::atom(")")])
+            } else {
+                d.arg(4)
+            };
+            let v = self.elab(&val, None)?;
             self.synthesize(super::Postpone::Yes)?;
             let pat = d.arg(0);
             return self.destructure(&pat, v, et, &mut |me, et| me.elab_ensuring(&body, Some(et)));

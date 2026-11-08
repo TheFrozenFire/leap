@@ -5,24 +5,26 @@ import JS.Types.Safety
 /-!
 # Type safety of the sorting modules
 
-The type checker accepts both sorting modules, evaluated in the kernel. So evaluating the program
-of either module from the initial realm reaches no unmodelled case, and when the module's
-evaluation does not throw it binds its exports to functions of their declared types.
+The type checker accepts `insert.ts` and `mergeSort.ts`, modules without imports, evaluated in the
+kernel. So evaluating the program of either module from the initial realm reaches no unmodelled
+case, and when the module's evaluation does not throw it binds its exports to functions of their
+declared types.
 -/
 
 namespace Sorting
 
 open JS JS.Types
 
-import_typed_js "../sorting/sort.ts"
+import_typed_js "../sorting/insert.ts"
 import_typed_js "../sorting/mergeSort.ts"
 
 /-- The type of a sort: a function from number arrays to number arrays. -/
 abbrev sortTy : Ty := .fn [] .unknown [.array .number false] none (.array .number false)
 
-/-- The export types of `sort.ts`. -/
-abbrev sortSig : List (String × Ty) :=
-  [("insert", .fn [] .unknown [.number, .array .number false] none (.array .number false)), ("sort", sortTy)]
+/-- The export types of `insert.ts`. -/
+abbrev insertSig : List (String × Ty) :=
+  [("isSorted", .fn [] .unknown [.array .number false] none .boolean),
+    ("insert", .fn [] .unknown [.number, .array .number false] none (.array .number false))]
 
 /-- The export types of `mergeSort.ts`. -/
 abbrev mergeSortSig : List (String × Ty) := [("mergeSort", sortTy)]
@@ -31,23 +33,23 @@ private theorem typecheck_eq {tm : TypedModule} {sig : List (String × Ty)} (h :
     typecheck tm = .ok sig := by
   cases hc : typecheck tm <;> rw [hc] at h <;> cases h; rfl
 
-/-- The module of `sort.ts`, irreducible so that elaboration does not evaluate its body. -/
-@[irreducible] def sortModule : Module := sort.typedModule.module
+/-- The module of `insert.ts`, irreducible so that elaboration does not evaluate its body. -/
+@[irreducible] def insertModule : Module := insert.typedModule.module
 
 /-- The module of `mergeSort.ts`, irreducible so that elaboration does not evaluate its body. -/
 @[irreducible] def mergeSortModule : Module := mergeSort.typedModule.module
 
-theorem sort_hasModule : HasModule sortModule sortSig := by
-  unfold sortModule; exact typecheck_sound (typecheck_eq (by decide +kernel))
+theorem insert_hasModule : HasModule insertModule insertSig := by
+  unfold insertModule; exact typecheck_sound (typecheck_eq (by decide +kernel))
 
 theorem mergeSort_hasModule : HasModule mergeSortModule mergeSortSig := by
   unfold mergeSortModule; exact typecheck_sound (typecheck_eq (by decide +kernel))
 
-/-- Evaluating the program of `sort.ts` from the initial realm binds `insert` and `sort` to
+/-- Evaluating the program of `insert.ts` from the initial realm binds `isSorted` and `insert` to
 functions of their declared types, unless it throws or runs out of fuel or a resource limit. -/
-theorem sort_moduleSafety (file : String) (k : Nat) :
-    ModuleOutcome sortModule sortSig ((evalProgram k ⟨[⟨file, sortModule, []⟩]⟩).run initialState) :=
-  moduleSafety _ _ sort_hasModule file k
+theorem insert_moduleSafety (file : String) (k : Nat) :
+    ModuleOutcome insertModule insertSig ((evalProgram k ⟨[⟨file, insertModule, []⟩]⟩).run initialState) :=
+  moduleSafety _ _ insert_hasModule file k
 
 /-- Evaluating the program of `mergeSort.ts` from the initial realm binds `mergeSort` to a
 function of its declared type, unless it throws or runs out of fuel or a resource limit. -/
@@ -76,18 +78,6 @@ theorem export_callSafety {m : Module} {sig : List (String × Ty)} {e file : Str
     rfl rfl (fun _ h => by cases h) W s k' .undefined args (WorldExtends.refl W) hs hl (hfc _ _ rfl)
     (by simp [ValueHasType]) trivial (by simpa using ha) hav
   simpa using this
-
-/-- Calling `sort`, once the program of `sort.ts` has evaluated without throwing, on a number
-array completes as its type says: with a number array, a throw, or running out of fuel or a
-resource limit. -/
-theorem sort_callSafety {file : String} {k : Nat} {v : Value} {s : State}
-    (hk : (evalProgram k ⟨[⟨file, sortModule, []⟩]⟩).run initialState = (.ok v, s))
-    (hev : (s.modules[0]?).bind (·.evaluationError) = none) :
-    ∃ W menv b f, StoreOK W s ∧ LibraryOK W s ∧ (s.modules[0]?).bind (·.environment) = some menv ∧
-      BindingAt s menv "sort" menv b ∧ b.value = some f ∧
-      ∀ k' args, ArgsHaveTypes W args [.array .number false] none → (∀ a ∈ args, a.Valid s) →
-        CallOutcome W s (.array .number false) ((callFunction k' f .undefined args).run s) :=
-  export_callSafety sort_hasModule (by unfold sortModule; decide +kernel) (by simp [sortSig]) hk hev
 
 /-- Calling `mergeSort`, once the program of `mergeSort.ts` has evaluated without throwing, on a
 number array completes as its type says. -/

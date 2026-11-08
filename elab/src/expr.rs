@@ -533,6 +533,14 @@ impl Exprs {
     pub fn len(&self) -> usize {
         self.base_len as usize + self.nodes.len()
     }
+    /// The nodes in id order: the base's, then those made since.
+    pub fn node_parts(&self) -> [&[Node]; 2] {
+        [self.base_nodes, self.nodes.local()]
+    }
+    /// The infos of `node_parts`.
+    pub fn info_parts(&self) -> [&[Info]; 2] {
+        [self.base_info, self.info.local()]
+    }
     pub fn local_len(&self) -> usize {
         self.nodes.len()
     }
@@ -791,12 +799,13 @@ const PBITS_WORDS: usize = (1 << PBITS) / 64;
 const FRONT_SIZE: usize = 1 << FRONT_BITS;
 const FRONT_EMPTY: u32 = u32::MAX;
 
-/// Build the open-addressing table for base nodes.
-pub fn build_table(info: &[Info]) -> Vec<u32> {
-    let cap = (info.len() * 2).next_power_of_two().max(16);
+/// Build the open-addressing table for base nodes, whose infos are the concatenation of `parts`.
+pub fn build_table(parts: &[&[Info]]) -> Vec<u32> {
+    let len: usize = parts.iter().map(|p| p.len()).sum();
+    let cap = (len * 2).next_power_of_two().max(16);
     let mut t = vec![0u32; cap];
     let mask = cap - 1;
-    for (id, inf) in info.iter().enumerate() {
+    for (id, inf) in parts.iter().flat_map(|p| p.iter()).enumerate() {
         let mut i = inf.hash as usize & mask;
         while t[i] != 0 {
             i = (i + 1) & mask;

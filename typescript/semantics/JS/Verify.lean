@@ -166,11 +166,15 @@ end Contract
 private def generatorPath : System.FilePath :=
   System.FilePath.mk frontend_path% / ".." / ".." / "parse" / "verify.ts"
 
-/-- Generates shallow models and kernel-checked links for a TypeScript module. -/
+/-- Generates shallow models and kernel-checked links for a TypeScript module. The modules it
+imports are verified by earlier `verify_ts` commands, in this file or in the Lean modules it
+imports. -/
 elab "verify_ts " path:str : command => withRef path do
   let dir := (System.FilePath.mk (← getFileName)).parent.getD "."
   let file := dir / path.getString
-  let out ← IO.Process.output { cmd := "node", args := #[generatorPath.toString, file.toString] }
+  let real ← IO.FS.realPath file
+  let verified := (Contract.verifiedModules.getState (← Lean.getEnv)).map fun (f, ns) => s!"--verified={f}={ns}"
+  let out ← IO.Process.output { cmd := "node", args := #[generatorPath.toString, file.toString] ++ verified.toArray }
   if out.exitCode != 0 then throwError "{out.stderr.trimAsciiEnd}"
   let header := "import JS.Verify\n\n"
   unless out.stdout.startsWith header do throwError "invalid generated Lean header"
@@ -183,6 +187,7 @@ elab "verify_ts " path:str : command => withRef path do
   withReader (fun ctx => { ctx with fileName := file.toString, fileMap := commands.toFileMap }) do
     elabCommand stx
   liftCoreM (Verify.registerModels before)
+  modifyEnv (Contract.verifiedModules.addEntry · (real.toString, ← getCurrNamespace))
 
 end JS
 

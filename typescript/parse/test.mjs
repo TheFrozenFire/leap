@@ -270,7 +270,7 @@ test('arguments identifiers translate and serialization inspects accessor descri
 });
 
 test('typed mode keeps the module and annotates functions, bindings and literals by path', () => {
-  const file = resolve(here, '../examples/sorting/sort.ts');
+  const file = resolve(here, '../examples/sorting/insert.ts');
   const typed = translateTyped(file);
   assert.deepEqual(typed.module, moduleOf(file));
   const at = path => typed.types.find(([p]) => p.join() === path.join())?.[1];

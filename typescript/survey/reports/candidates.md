@@ -40,7 +40,7 @@ Property: Distances equal shortest-path costs, with Infinity exactly for unreach
 
 Needs: Imports, PriorityQueue class invariants and key-index bijection, tuple/nested arrays, captured forEach callbacks, indexed mutation and a global progress argument. Bound path sums for exact Number addition. The code queues [child, weight], not [child, new_distance], so justify a label-correcting invariant or find a counterexample before using a settled-vertex Dijkstra proof.
 
-Measured first blocker: frontend / Imports and re-exports: unsupported statement ImportDeclaration
+Measured first blocker: typedFrontend / Classes and object invariants: classes are unsupported in typed code
 
 ## 5. thealgorithms: bellmanFord
 
@@ -100,7 +100,7 @@ Property: For a sorted dense NoNaN number array, return the least valid insertio
 
 Needs: Module imports, overloads, ArrayLike/nullable types, type predicates and assertions, interval loops and >>> arithmetic. Separate the bounded numeric fast path from the general sortedIndexBy callback/order semantics, preserving null, undefined, NaN and Symbol handling when broadening the theorem.
 
-Measured first blocker: frontend / Imports and re-exports: unsupported statement ImportDeclaration
+Measured first blocker: frontend / Rejected source syntax: unsupported expression RegularExpressionLiteral
 
 ## 11. es-toolkit: partition
 
@@ -110,7 +110,7 @@ Property: The two outputs are stable complementary subsequences, jointly preserv
 
 Needs: Overloads/type predicates, parametric arrays, callback contracts, tuple results, two fresh accumulators and a header-loop invariant. Require a total deterministic predicate with no mutation of the input or captured relevant state for a pure extensional partition theorem; otherwise specify the actual callback trace.
 
-Measured first blocker: generator / Declaration forms and explicit signatures: verification requires named, typed function declarations
+Measured first blocker: generator / Mutation, ownership and effects: verification requires named function declarations, imports, interfaces and type aliases
 
 ## 12. es-toolkit: unzip
 

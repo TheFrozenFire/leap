@@ -1,7 +1,7 @@
 import ts from 'typescript';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { translateModule } from './ts2ast.ts';
+import { translateProgram } from './ts2ast.ts';
 import { numberBits } from './serialize.mjs';
 import { checkContracts, readContracts, type FunctionContract, type Tag } from './contracts.ts';
 
@@ -42,6 +42,23 @@ type FnInfo = {
   emit: () => string;
 };
 type RecordType = { name: string; fields: [string, Prim][] };
+type CPart = Part & { contractInfo: { fc: FunctionContract; cspec: (xs: string[], r: string | undefined) => { ok: string[]; req: string[]; post: string[] };
+  loops: { k: number; node: ts.WhileStatement | ts.ForStatement; kind: 'while' | 'for'; tags: Tag[]; top: number; init: string[] }[];
+  topModels: string[]; callSites: { g: string; node: ts.CallExpression; binds: string[]; args: string[]; scs: Scope[] }[];
+  init: string; recArgs: string; invariant: (tags: Tag[]) => string } };
+type Part = {
+  f: ts.FunctionDeclaration; name: string; info: FnInfo; decls: string; declsB: string;
+  measure: string; pBinders: string; pNames: string; recArgs: string; proof: string; specArgs: string;
+};
+/** The modules `verify_ts` has verified: the real path of each, with the Lean namespace of its models. */
+type Verified = Map<string, string>;
+/** An exported function of a verified module, as its importers see it: its name there, its
+signature, its contract, and whether it has a `_spec` theorem, is a `@spec` function, or is
+recursive. Lean text in its contract names the module's declarations by their full names. */
+type ImportedFn = { name: string; info: FnInfo; part: CPart | undefined; spec: boolean; specFn: boolean; recursive: boolean };
+/** A verified module as its importers see it: the full name of its environment predicate, the
+names of the predicate's location parameters, and its exported functions by export name. */
+type ModuleInterface = { env: string; locs: string[]; fns: Map<string, ImportedFn> };
 
 const q = (s: string) => `«${s}»`;
 const str = JSON.stringify;
@@ -52,13 +69,32 @@ const primLean: { [k in Prim]: string } = { num: 'JS.Number', bool: 'Bool', str:
 const tyEq = (a: Ty, b: Ty) => JSON.stringify(a) === JSON.stringify(b);
 const jsString = (s: string) => `(JS.JSString.ofString ${str(s)})`;
 
-/** Generates the shallow models and link proofs of a module. */
-export function generate(file: string): string {
-  const tr = translateModule(file);
+/** Generates the shallow models and link proofs of a module, whose imports are among the
+modules `verified` lists. */
+export function generate(file: string, verified: Verified): string {
+  return analyze(file, verified, '').text;
+}
+
+const interfaces = new Map<string, ModuleInterface>();
+
+/** The interface of the verified module `file`, whose models are in the namespace `ns`. */
+function moduleInterface(file: string, verified: Verified, ns: string): ModuleInterface {
+  const known = interfaces.get(file);
+  if (known) return known;
+  const { iface } = analyze(file, verified, ns);
+  interfaces.set(file, iface);
+  return iface;
+}
+
+/** The generated commands of a module and its interface; `ns` is the namespace its declarations
+are referred to by in the interface's Lean text, empty for the module's own commands. */
+function analyze(file: string, verified: Verified, ns: string): { text: string; iface: ModuleInterface } {
+  const prog = translateProgram(file);
+  const tr = prog.modules[0];
   const { source } = tr;
   const fail: (node: ts.Node, message: string) => never = tr.fail;
-  const request = source.statements.find(s => (ts.isImportDeclaration(s) || ts.isExportDeclaration(s)) && s.moduleSpecifier && ts.isStringLiteral(s.moduleSpecifier) && tr.module.requests.includes(s.moduleSpecifier.text));
-  if (request) fail(request, 'modules that import other modules are unsupported');
+  /** The name of a declaration of this module in Lean text. */
+  const ref = (n: string) => ns ? `${ns}.${q(n)}` : q(n);
   const position = (n: ts.Node) => {
     const p = source.getLineAndCharacterOfPosition(n.getStart(source));
     return `${tr.file}:${p.line + 1}:${p.character + 1}`;
@@ -84,7 +120,9 @@ export function generate(file: string): string {
       records.set(s.name.text, { name: s.name.text, fields });
       continue;
     }
-    if (!ts.isFunctionDeclaration(s) || !s.name || !s.body) fail(s, 'verification requires named function declarations, interfaces and type aliases');
+    if (ts.isImportDeclaration(s)) continue;
+    if (ts.isExportDeclaration(s) && s.moduleSpecifier) fail(s, 're-exports are unsupported in verified modules');
+    if (!ts.isFunctionDeclaration(s) || !s.name || !s.body) fail(s, 'verification requires named function declarations, imports, interfaces and type aliases');
     decls.push(s);
   }
   const fnNames = new Set(decls.map(d => d.name!.text));
@@ -96,6 +134,64 @@ export function generate(file: string): string {
   const specNames = new Set<string>(), contractNames = new Set<string>();
   const specFnNames = new Set(decls.filter(d => contractOf(d).spec).map(d => d.name!.text));
   const partOf = new Map<string, CPart>();
+  // Imported functions: each named import of a function a verified module exports. A runtime
+  // import binds the function, and this module's environment predicate includes that of its
+  // module, under a key naming the module's parameters; an import TypeScript erases, used only
+  // in contracts, names its model.
+  const imported = new Map<string, { key: string | undefined; fn: ImportedFn; ns: string }>();
+  const importedModules: { key: string; iface: ModuleInterface }[] = [];
+  for (const decl of source.statements) {
+    if (!ts.isImportDeclaration(decl) || !ts.isStringLiteral(decl.moduleSpecifier) || decl.importClause?.isTypeOnly) continue;
+    const request = decl.moduleSpecifier.text;
+    const clause = decl.importClause;
+    if (clause?.namedBindings && ts.isNamespaceImport(clause.namedBindings)) fail(decl, 'namespace imports are unsupported in verified modules');
+    const specs: [string, string][] = [...(clause?.name ? [['default', clause.name.text] as [string, string]] : []),
+      ...(clause?.namedBindings && ts.isNamedImports(clause.namedBindings) ? clause.namedBindings.elements.filter(e => !e.isTypeOnly).map(e => [(e.propertyName ?? e.name).text, e.name.text] as [string, string]) : [])];
+    const resolved = prog.resolved[0].find(([r]) => r === request);
+    const runtime = (local: string) => tr.module.imports.some(e => e.localName === local);
+    for (const [exportName, local] of specs) {
+      const target = resolved ? prog.modules[resolved[1]].file : undefined;
+      if (!target && runtime(local)) fail(decl, `${request} does not resolve to a module`);
+      if (!target) continue;
+      const targetNs = verified.get(target);
+      if (!targetNs) {
+        if (runtime(local)) fail(decl, `${request} is not verified: verify it in a Lean module that this one imports, before this module`);
+        continue;
+      }
+      const iface = moduleInterface(target, verified, targetNs);
+      const fn = iface.fns.get(exportName);
+      if (!fn) {
+        if (runtime(local)) fail(decl, `${request} exports no function declaration ${exportName}`);
+        continue;
+      }
+      let key: string | undefined;
+      if (runtime(local)) {
+        let m = importedModules.find(x => x.iface === iface);
+        if (!m) {
+          const base = target.replace(/^.*\//, '').replace(/\.ts$/, '');
+          m = { key: importedModules.some(x => x.key === base) ? `${base}${importedModules.length}` : base, iface };
+          importedModules.push(m);
+        }
+        key = m.key;
+      }
+      imported.set(local, { key, fn, ns: targetNs });
+    }
+  }
+  for (const entry of tr.module.imports) if (!imported.has(entry.localName)) fail(source, `the import ${entry.localName} from ${entry.moduleRequest} is not a function of a verified module`);
+  for (const [g, { fn }] of imported) {
+    fnNames.add(g);
+    if (fn.spec) { specNames.add(g); contractNames.add(g); }
+    if (fn.specFn) specFnNames.add(g);
+    if (fn.part) partOf.set(g, fn.part);
+  }
+  /** The names of a module function's model and of its link and contract theorems. */
+  const modelOf = (g: string) => { const i = imported.get(g); return i ? `${i.ns}.${q(i.fn.name)}` : ref(g); };
+  const linkOf = (g: string) => { const i = imported.get(g); return i ? `${i.ns}.${q(i.fn.name + '_link')}` : q(g + '_link'); };
+  const specOf = (g: string) => { const i = imported.get(g); return i ? `${i.ns}.${q(i.fn.name + '_spec')}` : q(g + '_spec'); };
+  /** The environment predicate a function's closure satisfies, as a projection of this module's,
+  and the function's closure in it. */
+  const envOf = (g: string) => { const i = imported.get(g); return i ? `.${q(i.key + '/env')}` : ''; };
+  const closureOf = (g: string) => { const i = imported.get(g); return `${envOf(g)}.${q((i ? i.fn.name : g) + '_closure')}`; };
   // Strongly connected components of the call graph, callees first.
   const calls = new Map(decls.map(d => [d.name!.text, callees(d, false)]));
   const contractCalls = new Map(decls.map(d => [d.name!.text, callees(d, true)]));
@@ -109,13 +205,18 @@ export function generate(file: string): string {
   };
   findMath(source);
   const order = sccs.flat().map(n => decls.find(d => d.name!.text === n)!);
-  const fnLoc = (n: string) => q(n + '_fn');
+  const fnLoc = (n: string) => { const i = imported.get(n); return q(i ? `${i.key}/${i.fn.name}_fn` : n + '_fn'); };
   const env = q(stem + '_Env');
-  const locNames = [...order.map(d => fnLoc(d.name!.text)), ...(moduleMath ? ['mo'] : [])];
+  /** The location parameters of the environment predicate: of the module's functions, `Math`,
+  and for each imported module its environment record and its predicate's parameters. */
+  const locRaw = [...order.map(d => d.name!.text + '_fn'), ...(moduleMath ? ['mo'] : []),
+    ...importedModules.flatMap(m => [`${m.key}/menv`, ...m.iface.locs.map(l => `${m.key}/${l}`)])];
+  const locNames = locRaw.map(q);
   const locs = locNames.map(l => `(${l} : Loc)`).join(' ');
   const locsImplicit = locNames.map(l => `{${l} : Loc}`).join(' ');
   const locArgs = locNames.join(' ');
   const infos = new Map<string, FnInfo>();
+  for (const [g, { fn }] of imported) infos.set(g, { ...fn.info, name: g, scc: [] });
   for (const r of records.values()) {
     out.push(`structure ${q(r.name)} where\n${r.fields.map(([f, k]) => `  ${q(f)} : ${primLean[k]}`).join('\n')}\n  deriving DecidableEq, Inhabited`);
     out.push(`/-- The data properties of a \`${r.name}\` record. -/\ndef ${q(r.name + '_fields')} (r : ${q(r.name)}) : Fields :=\n  [${r.fields.map(([f]) => `(.string ${jsString(f)}, .data (Enc.enc r.${q(f)}))`).join(', ')}]\n\ninstance : JS.Shallow.Record ${q(r.name)} := ⟨${q(r.name + '_fields')}⟩`);
@@ -126,28 +227,48 @@ export function generate(file: string): string {
     const ps = d.parameters.map(p => p.name.getText(source));
     out.push(`namespace ${q(n)}\n\ndef «fn» : JS.Function := match ${q(stem)}.module.body[${decls.indexOf(d)}]? with\n  | some (JS.Stmt.funDecl _ f) => f\n  | _ => default\n\ndef stmts : List Stmt := match «fn» with | .mk _ _ _ b _ => b\n\ntheorem fn_eq : «fn» = .mk (some ${str(n)}) [${ps.map(x => `.ident ${str(x)}`).join(', ')}] none stmts .normal := rfl\n\nend ${q(n)}`);
   }
-  const envFields = order.flatMap(d => {
+  const envFields: [string, string, string][] = order.flatMap(d => {
     const n = d.name!.text;
-    return [`  ${q(n + '_binding')} : lookupVar s menv ${str(n)} = some (.object ${fnLoc(n)})`, `  ${q(n + '_closure')} : ClosureAt s ${fnLoc(n)} ${q(n)}.fn menv`];
+    return [[q(n + '_binding'), `lookupValue s menv ${str(n)} = some (.object ${fnLoc(n)})`, `(lookupValue_envs_eq hk.env hm _).trans h.${q(n + '_binding')}`] as [string, string, string],
+      [q(n + '_closure'), `ClosureAt s ${fnLoc(n)} ${q(n)}.fn menv`, `ClosureAt.keepsBut h.${q(n + '_closure')} hk hown`] as [string, string, string]];
   });
-  if (moduleMath) envFields.push('  math : MathEnv s menv realm mo');
-  out.push(`/-- The module's functions and the realm values they read, from the closures' environment \`menv\`. -/\nstructure ${env} (s : State) (menv : EnvLoc) (realm : State) ${locs} : Prop where\n${envFields.join('\n')}`);
+  if (moduleMath) envFields.push(['math', 'MathEnv s menv realm mo', 'MathEnv.keepsBut h.math hk hm']);
+  for (const m of importedModules) {
+    const older = q(m.key + '/older'), menvB = q(m.key + '/menv');
+    envFields.push([older, `${menvB} < menv`, `h.${older}`]);
+    envFields.push([q(m.key + '/env'), `${m.iface.env} s ${menvB} realm ${m.iface.locs.map(l => q(`${m.key}/${l}`)).join(' ')}`, `h.${q(m.key + '/env')}.keepsBut hk (Nat.lt_trans h.${older} hm) hown`]);
+  }
+  for (const [g, i] of imported) if (i.key) envFields.push([q(g + '_binding'), `lookupValue s menv ${str(g)} = some (.object ${fnLoc(g)})`, `(lookupValue_envs_eq hk.env hm _).trans h.${q(g + '_binding')}`]);
+  out.push(`/-- The module's functions, the realm values they read, and the imported functions with the environments of their modules, from the closures' environment \`menv\`. -/\nstructure ${env} (s : State) (menv : EnvLoc) (realm : State) ${locs} : Prop where\n${envFields.map(([n, t]) => `  ${n} : ${t}`).join('\n')}`);
+  out.push(`/-- The environment is kept by a state that keeps its records and every object other than \`owned\`, which holds no closure. -/
+theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm : State} ${locsImplicit}
+    (h : ${env} s menv realm ${locArgs}) (hk : KeepsBut s s' owned) (hm : menv < s.envs.size)
+    (hown : ∀ l' ∈ owned, ∀ o, s.obj? l' = some o → ∀ c, o.kind ≠ .closure c) :
+    ${env} s' menv realm ${locArgs} :=
+  ⟨${envFields.map(f => f[2]).join(',\n    ')}⟩`);
   out.push(`theorem ${env}.of_rep {σ ν : Type} [VarNames ν] [Vars σ ν] {Δ : Fn ν} {L : ν → Loc} {Es : List EnvLoc} {scs : List (Scope ν)} {s : σ} {st : State} ${locsImplicit}
     (h : ${env} Δ.s₀ Δ.menv Δ.realm ${locArgs}) (hr : RepL Δ L Es scs s st)
     (hown : ∀ l' ∈ Δ.owned, ∀ o, Δ.s₀.obj? l' = some o → ∀ c, o.kind ≠ .closure c) :
     ${env} st Δ.menv Δ.realm ${locArgs} :=
-  ⟨${[...order.flatMap(d => [`(hr.lookup_menv _).trans h.${q(d.name!.text + '_binding')}`, `hr.closureAt h.${q(d.name!.text + '_closure')} hown`]), ...(moduleMath ? ['hr.mathEnv h.math'] : [])].join(',\n    ')}⟩`);
+  h.keepsBut hr.keeps hr.menv hown`);
   for (const c of sccs) out.push(...component(c.map(n => decls.find(d => d.name!.text === n)!)));
   // The models' operations with short names are qualified, so that the namespaces open around
   // `verify_ts` do not make them ambiguous.
   const qualified = out.join('\n\n').split('\n').map(l => l.includes('/--') ? l : l.replace(/(?<![.\w«'])(lt|gt|le|ge|eq|eqU|read|idx|upd|len)(?= )/g, 'JS.Shallow.$1')).join('\n');
-  return `import JS.Verify\n\nverify_commands\nsection\n\nset_option linter.unusedVariables false\n\nopen JS JS.Logic JS.Shallow\n\n${qualified}\nend\nend_verify\n`;
+  const text = `import JS.Verify\n\nverify_commands\nsection\n\nset_option linter.unusedVariables false\n\nopen JS JS.Logic JS.Shallow\n\n${qualified}\nend\nend_verify\n`;
+  const fns = new Map<string, ImportedFn>();
+  for (const [e, l] of tr.module.exports) {
+    const info = infos.get(l);
+    if (!info || imported.has(l)) continue;
+    fns.set(e, { name: l, info, part: partOf.get(l), spec: specNames.has(l), specFn: specFnNames.has(l), recursive: sccOf.get(l)!.length > 1 || calls.get(l)!.has(l) });
+  }
+  return { text, iface: { env: ref(stem + '_Env'), locs: locRaw, fns } };
 
   /** The module functions a declaration calls in its body, or with `inContracts` in its contract tags. */
   function callees(d: ts.FunctionDeclaration, inContracts: boolean): Set<string> {
     const r = new Set<string>();
     const walk = (n: ts.Node) => {
-      if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && decls.some(e => e.name!.text === (n.expression as ts.Identifier).text)) r.add(n.expression.text);
+      if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && fnNames.has(n.expression.text)) r.add(n.expression.text);
       ts.forEachChild(n, walk);
     };
     if (!inContracts) { walk(d.body!); return r; }
@@ -165,7 +286,7 @@ export function generate(file: string): string {
       if (state.get(c) === 'done') return;
       if (state.get(c) === 'active') fail(decls.find(d => d.name!.text === c[0])!, `the contracts of ${c.join(', ')} call a function that calls ${c.length > 1 ? 'them' : 'it'}`);
       state.set(c, 'active');
-      for (const n of c) for (const g of [...calls.get(n)!, ...contractCalls.get(n)!]) if (sccOf.get(g) !== c) visit(sccOf.get(g)!);
+      for (const n of c) for (const g of [...calls.get(n)!, ...contractCalls.get(n)!]) if (!imported.has(g) && sccOf.get(g) !== c) visit(sccOf.get(g)!);
       state.set(c, 'done');
       res.push(c);
     };
@@ -180,6 +301,7 @@ export function generate(file: string): string {
     const visit = (v: string) => {
       idx.set(v, index); low.set(v, index); index++; stack.push(v); on.add(v);
       for (const w of calls.get(v)!) {
+        if (imported.has(w)) continue;
         if (!idx.has(w)) { visit(w); low.set(v, Math.min(low.get(v)!, low.get(w)!)); }
         else if (on.has(w)) low.set(v, Math.min(low.get(v)!, idx.get(w)!));
       }
@@ -200,6 +322,7 @@ export function generate(file: string): string {
     if (t.kind === ts.SyntaxKind.BooleanKeyword) return { k: 'bool' };
     if (t.kind === ts.SyntaxKind.StringKeyword) return { k: 'str' };
     if (ts.isTypeReferenceNode(t) && ts.isIdentifier(t.typeName) && records.has(t.typeName.text)) return { k: 'rec', name: t.typeName.text };
+    if (ts.isTypeOperatorNode(t) && t.operator === ts.SyntaxKind.ReadonlyKeyword && ts.isArrayTypeNode(t.type)) return typeOf(t.type, node);
     const el = ts.isArrayTypeNode(t) ? t.elementType : ts.isTypeReferenceNode(t) && ts.isIdentifier(t.typeName) && t.typeName.text === 'Array' && t.typeArguments?.length === 1 ? t.typeArguments[0] : undefined;
     if (el) {
       const e = typeOf(el, node);
@@ -230,8 +353,8 @@ export function generate(file: string): string {
       case 'bool': return 'Bool';
       case 'str': return 'JS.JSString';
       case 'arr': return `Array ${primLean[t.el]}`;
-      case 'rec': return q(t.name);
-      case 'recs': return `Array ${q(t.name)}`;
+      case 'rec': return ref(t.name);
+      case 'recs': return `Array ${ref(t.name)}`;
     }
   }
   /** The shallow value of a variable `x` of the state `s`. */
@@ -267,15 +390,6 @@ export function generate(file: string): string {
     const opaque = recursive ? [] : parts.filter(p => !specFnNames.has(p.name)).map(p => at(p.f, `attribute [irreducible] ${q(p.name)}`));
     return [...parts.map(p => p.decls), ...parts.map(p => p.declsB), ...linkCommands(parts, recursive), ...parts.filter(p => specFnNames.has(p.name)).map(p => `ts_spec_equations ${q(p.name)}`), ...contractCommands(parts as CPart[], recursive), ...opaque];
   }
-
-  type CPart = Part & { contractInfo: { fc: FunctionContract; cspec: (xs: string[], r: string | undefined) => { ok: string[]; req: string[]; post: string[] };
-    loops: { k: number; node: ts.WhileStatement | ts.ForStatement; kind: 'while' | 'for'; tags: Tag[]; top: number }[];
-    topModels: string[]; callSites: { g: string; node: ts.CallExpression; binds: string[]; args: string[]; scs: Scope[] }[];
-    init: string; recArgs: string; invariant: (tags: Tag[]) => string } };
-  type Part = {
-    f: ts.FunctionDeclaration; name: string; info: FnInfo; decls: string; declsB: string;
-    measure: string; pBinders: string; pNames: string; recArgs: string; proof: string; specArgs: string;
-  };
 
   /** The signature of a function, from its declaration and its body's writes. */
   function signature(f: ts.FunctionDeclaration, scc: string[]): FnInfo {
@@ -865,11 +979,11 @@ export function generate(file: string): string {
       const effs = argObjs.filter(a => a.written).map(a => a.sl!);
       const comp = (i: number) => i === 0 ? (effs.length ? 'r.1' : 'r') : `r${'.2'.repeat(i)}${i === effs.length ? '' : '.1'}`;
       const s1 = effs.length ? `{ s with ${effs.map((sl, i) => `${q(sl.v.name)} := ${comp(i + 1)}`).join(', ')} }` : 's';
-      const callee = gi.scc.includes(name) ? q('rec_' + g) : q(g);
+      const callee = gi.scc.includes(name) ? q('rec_' + g) : modelOf(g);
       const model = `${binds.join(' ')} (${callee} ${callArgs.join(' ')}).map fun r => ${mode === 'stmt' ? s1 : mode === 'obj' ? comp(0) : `(${comp(0)}, ${s1})`}`.trim();
       callSites.push({ g, node: e, binds: [...binds], args: [...callArgs], scs });
-      const spec = gi.scc.includes(name) ? `(${q('hrec_' + g)} ${callArgs.map(() => '_').join(' ')} _ hcall)` : `(${q(g + '_link')} hcall)`;
-      const apply = `(${spec} ${st} ${objLocs.join(' ')} ${hr}.world ${hr}.realmWorld ${hr}.realm hc ${[...objHyps, ...specHyps, ...distinct].join(' ')})`;
+      const spec = gi.scc.includes(name) ? `(${q('hrec_' + g)} ${callArgs.map(() => '_').join(' ')} _ hcall)` : `(${linkOf(g)} hcall)`;
+      const apply = `(${spec} ${st} ${objLocs.join(' ')} ${hr}.world ${hr}.realmWorld ${hr}.realm hc${envOf(g)} ${[...objHyps, ...specHyps, ...distinct].join(' ')})`;
       let final: string;
       if (effs.length) {
         const effList = `[${effs.map((sl, i) => `(${varLit(sl.v)}, ${comp(i + 1)}.toList.map Enc.enc)`).join(', ')}]`;
@@ -892,12 +1006,12 @@ export function generate(file: string): string {
       const proof = `${head}
   try dsimp only at hm
   have hc0 := ${env}.of_rep henv hr hown
-  refine ⟨_, (hr.lookup_outer (x := ${str(g)}) (by decide) (by decide)).trans henv.${q(g + '_binding')}, ?_⟩
+  refine ⟨_, (hr.lookupValue_outer (x := ${str(g)}) (by decide) (by decide)).trans henv.${q(g + '_binding')}, ?_⟩
   ${steps.join('\n  ')}
   obtain ⟨r, hcall, hm⟩ := Option.map_eq_some_iff.1 hm
   cases hm
   have hc := ${env}.of_rep henv ${hr} hown
-  refine argsK_nil ${hr}.world ⟨hc.${q(g + '_closure')}.callable, ?_⟩
+  refine argsK_nil ${hr}.world ⟨hc${closureOf(g)}.callable, ?_⟩
   ${final})`;
       return { model, proof, info: gi, weak };
     }
@@ -948,12 +1062,13 @@ export function generate(file: string): string {
         const v = pureVirtual(e.left, e.operatorToken.getText(source).slice(0, -1), e.right, scs, sl.v.ty);
         return { model: `(${v.model}).map fun a => (a, ${setter(sl.v)} s a)`, proof: `(simE_compound ${SCS(scs)} (sl := ${slotLit(sl)}) ${inScope} rfl rfl ${v.proof} ${setter(sl.v)} (fun _ _ => rfl) ${hother(sl.v)})` };
       }
-      if (ts.isBinaryExpression(e) && ['+', '-', '*'].includes(e.operatorToken.getText(source)) && hasEffects(e.left) && !hasEffects(e.right)) {
+      if (ts.isBinaryExpression(e) && ['+', '-', '*', '/'].includes(e.operatorToken.getText(source)) && hasEffects(e.left) && !hasEffects(e.right)) {
         const op = e.operatorToken.getText(source);
         if (t.k !== 'num' && t.k !== 'int') fail(e, 'arithmetic on numbers');
+        if (op === '/' && t.k !== 'num') fail(e, 'a quotient is a number');
         const l = effE(e.left, scs, t, false);
         const r = stored(e.right, scs, t as Ty);
-        const tag = { '+': 'add', '-': 'sub', '*': 'mul' }[op]!;
+        const tag = { '+': 'add', '-': 'sub', '*': 'mul', '/': 'div' }[op]!;
         const [g, hg] = t.k === 'int'
           ? [{ '+': 'iadd', '-': 'isub', '*': 'imul' }[op]!, op === '+' ? 'binaryP_iadd' : fail(e, 'integer arithmetic after an effect is addition')]
           : [`(fun a b => some (Number.${tag} a b))`, '(fun a b c _ _ h => by cases h; exact ⟨by simp [binaryP, Enc.enc], trivial⟩)'];
@@ -997,7 +1112,9 @@ export function generate(file: string): string {
 
     // Loops with `@invariant` tags have named pieces, and the models of the top-level statements
     // before them give their entry states.
-    type LoopInfo = { k: number; node: ts.WhileStatement | ts.ForStatement; kind: 'while' | 'for'; tags: Tag[]; top: number };
+    /** A loop with `@invariant` tags: its top-level statement, and the model of the declaration of
+    its `for (let …)` head, which runs before its entry. */
+    type LoopInfo = { k: number; node: ts.WhileStatement | ts.ForStatement; kind: 'while' | 'for'; tags: Tag[]; top: number; init: string[] };
     const loops: LoopInfo[] = [];
     const pieceDefs: string[] = [];
     const topModels: string[] = [];
@@ -1044,13 +1161,13 @@ export function generate(file: string): string {
       scan(st);
       return wr;
     }
-    function loopPieces(st: ts.WhileStatement | ts.ForStatement, kind: 'while' | 'for', c: string, b: string, mu: string, u?: string): string | undefined {
+    function loopPieces(st: ts.WhileStatement | ts.ForStatement, kind: 'while' | 'for', init: string[], c: string, b: string, mu: string, u?: string): string | undefined {
       const tags = contracts.loops.get(st)?.invariant ?? [];
       if (!tags.length) return undefined;
       const top = f.body!.statements.indexOf(st);
       if (top < 0) fail(st, 'a loop with @invariant is at the top level of its function');
       const k = loops.length + 1;
-      loops.push({ k, node: st, kind, tags, top });
+      loops.push({ k, node: st, kind, tags, top, init });
       const L = `loop_${k}`;
       const wr = loopWrites(st);
       const ok = (v: Var) => v.ty.k === 'arr' || v.ty.k === 'recs' ? [`s.${q(v.name)}.size ≤ 4294967295`] : v.ty.k === 'int' ? [`s.${q(v.name)}.natAbs ≤ 2 ^ 53`, ...(nonneg(v.name) ? [`0 ≤ s.${q(v.name)}`] : [])] : [];
@@ -1409,7 +1526,7 @@ export function generate(file: string): string {
         if (c.kind !== 'bool') fail(st.expression, 'a condition must be a Boolean');
         const b = stmt(st.statement, scs);
         const mu = measure(st, st.expression);
-        const lp = loopPieces(st, 'while', c.model, b.model, mu);
+        const lp = loopPieces(st, 'while', [], c.model, b.model, mu);
         return {
           model: lp ?? `SM.whileLoop [] ${mu} (SM.lift fun (s : State) => ${c.model})\n${indent(`(${b.model})`)}`,
           proof: mono(`(sim_while ${c.proof}\n${indent(b.proof)}\n  ${mu})`),
@@ -1423,7 +1540,7 @@ export function generate(file: string): string {
           const u = effect(st.incrementor, scs);
           const b = stmt(st.statement, scs);
           const mu = measure(st, st.condition);
-          const lp = loopPieces(st, 'for', c.model, b.model, mu, u.model);
+          const lp = loopPieces(st, 'for', [], c.model, b.model, mu, u.model);
           return {
             model: lp ?? `SM.forLoop [] ${mu} (SM.lift fun (s : State) => ${c.model})\n${indent(`(${u.model})\n(${b.model})`)}`,
             proof: mono(`(sim_for ${c.proof}\n${indent(`${u.proof}\n${b.proof}`)}\n  ${mu})`),
@@ -1444,9 +1561,10 @@ export function generate(file: string): string {
         const b = stmt(st.statement, inner);
         const mu = measure(st, st.condition);
         const x = nm();
-        const lp = loopPieces(st, 'for', c.model, b.model, mu, u.model);
+        const initModel = `SM.step fun (s : State) => (${e.model}).map fun ${x} => ${upd(v, x)}`;
+        const lp = loopPieces(st, 'for', [initModel], c.model, b.model, mu, u.model);
         return {
-          model: `SM.seq (SM.step fun (s : State) => (${e.model}).map fun ${x} => ${upd(v, x)})\n${indent(`(${lp ?? `SM.forLoop [] ${mu} (SM.lift fun (s : State) => ${c.model})\n${indent(`(${u.model})\n(${b.model})`)}`})`)}`,
+          model: `SM.seq (${initModel})\n${indent(`(${lp ?? `SM.forLoop [] ${mu} (SM.lift fun (s : State) => ${c.model})\n${indent(`(${u.model})\n(${b.model})`)}`})`)}`,
           proof: mono(`(sim_for_let (ρ := R) (scs := ${scsLit(scs)}) (j := ${slotLit(j)}) rfl rfl (by decide) (α := ${leanType(v.ty)})\n  ${e.proof}\n  ${setter(v)} (fun _ _ => rfl) ${hother(v)} ${noFn}\n  ${c.proof}\n  ${u.proof}\n${indent(b.proof)}\n  ${mu})`),
           after: scs,
         };
@@ -1761,7 +1879,7 @@ refine link_run (σ := ${q(name)}.State) (ρ := ${q(name)}.R) (s₀ := (${init} 
           const gi = infos.get(c.text)!;
           if (gi.writes.some(w => w)) fail(e, 'a contract calls functions that write no arguments');
           const as = args.map((x, i) => { const v = L(x); const pt = gi.params[i].ty; return pt.k === 'int' ? cInt(v) : pt.k === 'num' ? asNumber(v, x) : asVal(v); });
-          return { code: `(${q(c.text)} ${as.join(' ')})`, ty: gi.result.ty as Ty, call: true };
+          return { code: `(${modelOf(c.text)} ${as.join(' ')})`, ty: gi.result.ty as Ty, call: true };
         }
         return fail(e, 'unsupported call in a contract');
       }
@@ -1896,10 +2014,11 @@ ${cases.join('\n')}`));
     };
     const factsOf = (p: CPart) => {
       const callees = [...new Set(p.contractInfo.callSites.map(c => c.g))].filter(g => !parts.some(x => x.name === g));
-      const specs = callees.filter(g => specNames.has(g)).map(g => q(g + '_spec'));
+      const specCallees = callees.filter(g => specNames.has(g));
+      const specs = specCallees.map(specOf);
       const specFns = [...calls.get(p.name)!, ...contractCalls.get(p.name)!].filter((g, i, a) => specFnNames.has(g) && a.indexOf(g) === i);
-      const recursiveFn = (g: string) => sccOf.get(g)!.length > 1 || calls.get(g)!.has(g);
-      return { deps: specs, specs, facts: [...specs, ...specFns.filter(g => !recursiveFn(g)).map(q)], eqs: specFns.filter(recursiveFn).map(q) };
+      const recursiveFn = (g: string) => imported.get(g)?.fn.recursive ?? (sccOf.get(g)!.length > 1 || calls.get(g)!.has(g));
+      return { deps: specCallees.filter(g => !imported.has(g)).map(specOf), specs, facts: [...specs, ...specFns.filter(g => !recursiveFn(g)).map(modelOf)], eqs: specFns.filter(recursiveFn).map(modelOf) };
     };
     const unfoldModel = (p: CPart) => `ts_model, ${q(p.name)}.body`;
     for (const p of parts) {
@@ -1920,11 +2039,12 @@ ${cases.join('\n')}`));
       /** The obligations and theorems the runs of the loops `ls` use. */
       const loopDeps = (ls: CPart['contractInfo']['loops']) => [...deps, ...ls.flatMap(l => [`${q(p.name)}.loop_${l.k}.init`, `${q(p.name)}.loop_${l.k}.exit`])].join(', ');
       const auto = (pre: string, ls: CPart['contractInfo']['loops']) => `ts_stage "model" =>\n    ${pre.replace(/\n  /g, '\n    ')}simp only [${unfoldModel(p)}] at *\n  ts_stage "loops" =>\n    skip${ls.length ? '\n    ' + runLoops(ls).replace(/; $/, '').replace(/; ts_loop/g, '\n    ts_loop') : ''}\n  ts_stage "${ci.loops.length ? 'loop execution' : 'execution'}" =>\n    ts_exec [${[...specs, ...(recursive ? parts.map(g => q('ih_' + g.name)) : [])].join(', ')}]\n  ts_stage "closing" =>\n    all_goals ts_auto [${facts.join(', ')}] [${eqs.join(', ')}]`;
-      const prefixDef = (nm: string, j: number) => {
-        const models = ci.topModels.slice(0, j);
+      /** The state after the top-level statements before statement `j` and the models `after`. */
+      const prefixDef = (nm: string, j: number, after: string[], doc: string) => {
+        const models = [...ci.topModels.slice(0, j), ...after];
         const prefix = models.reduceRight((acc, m) => `SM.seq (${m}) (${acc})`, 'SM.skip');
         const inst = recursive ? prefix.replace(/«rec_([^»]*)»/g, (_, g) => `(${ci.recArgs.split(/ (?=\(fun)/)[parts.findIndex(x => x.name === g)]})`) : prefix;
-        return `namespace ${q(p.name)}\n\n/-- The state at the top-level statement ${j + 1} of \`${p.name}\`. -/\ndef ${nm} ${p.pBinders} : Option State :=\n  match ((${inst} : SM State R Unit) (${ci.init} : State) : Res State R Unit) with\n  | .ok () s => some s\n  | _ => none\n\nend ${q(p.name)}`;
+        return `namespace ${q(p.name)}\n\n/-- ${doc} -/\ndef ${nm} ${p.pBinders} : Option State :=\n  match ((${inst} : SM State R Unit) (${ci.init} : State) : Res State R Unit) with\n  | .ok () s => some s\n  | _ => none\n\nend ${q(p.name)}`;
       };
       /** Whether a loop's body has a statement of kind `k`, and no nested `for` loop, whose models these facts do not cover. */
       const without = (l: CPart['contractInfo']['loops'][number], k: ts.SyntaxKind) => {
@@ -1941,7 +2061,7 @@ ${cases.join('\n')}`));
         const L = `${q(p.name)}.loop_${l.k}`;
         const pos = str(position(l.node));
         out.push(at(l.node, `/-- The invariant of the loop ${l.k} of \`${p.name}\`. -/\ndef ${L}.invariant (s : ${q(p.name)}.State) : Prop :=\n  ${ci.invariant(l.tags)}`));
-        out.push(at(l.node, prefixDef(`loop_${l.k}.entry`, l.top)));
+        out.push(at(l.node, prefixDef(`loop_${l.k}.entry`, l.top, l.init, `The state at the loop ${l.k} of \`${p.name}\`${l.init.length ? ', after the declaration of its head' : ''}.`)));
         const recB = recursive ? ' ' + ci.recArgs.split(/ (?=\(fun)/).map((_, i) => `(${q('rec_' + parts[i].name)} : ${parts[i].info.params.map(x => leanType(x.ty)).join(' → ')} → Option (${parts[i].info.outType}))`).join(' ') : '';
         if (without(l, ts.SyntaxKind.BreakStatement)) out.push(at(l.node, `/-- The body of the loop ${l.k} of \`${p.name}\` has no \`break\`. -/\ntheorem ${L}.no_break${recB} (s s' : ${q(p.name)}.State) (lb : Option String) : (${L}.body${recursive ? ' ' + parts.map(g => q('rec_' + g.name)).join(' ') : ''} s = .brk lb s') = False :=\n  eq_false (by unfold ${L}.body; ts_no_break)`));
         if (without(l, ts.SyntaxKind.ReturnStatement)) out.push(at(l.node, `/-- The body of the loop ${l.k} of \`${p.name}\` has no \`return\`. -/\ntheorem ${L}.no_return${recB} (s s' : ${q(p.name)}.State) (v : ${q(p.name)}.R) : (${L}.body${recursive ? ' ' + parts.map(g => q('rec_' + g.name)).join(' ') : ''} s = .ret v s') = False :=\n  eq_false (by unfold ${L}.body; ts_no_return)`));
@@ -1965,7 +2085,7 @@ ${cases.join('\n')}`));
         const gp = parts.find(x => x.name === cs.g) ?? partOf.get(cs.g)!;
         const gc = specAt(gp, cs.args, 'r');
         const nmAt = `at_${top + 1}`;
-        if (!out.some(o => o.includes(`def ${nmAt} `) && o.includes(`namespace ${q(p.name)}`))) out.push(at(p.f, prefixDef(nmAt, top)));
+        if (!out.some(o => o.includes(`def ${nmAt} `) && o.includes(`namespace ${q(p.name)}`))) out.push(at(p.f, prefixDef(nmAt, top, [], `The state at the top-level statement ${top + 1} of \`${p.name}\`.`)));
         const binds = cs.binds.map(b => {
           const m = /^\((.*)\)\.bind fun (\S+) =>$/s.exec(b)!;
           const model = recursive ? m[1].replace(/«rec_([^»]*)»/g, (_, g) => `(${ci.recArgs.split(/ (?=\(fun)/)[parts.findIndex(x => x.name === g)]})`) : m[1];
@@ -2064,7 +2184,12 @@ function strip(e: ts.Expression): ts.Expression {
 
 if (import.meta.url === pathToFileURL(resolve(process.argv[1] ?? '')).href) {
   try {
-    process.stdout.write(generate(process.argv[2]));
+    const verified: Verified = new Map(process.argv.slice(3).map(a => {
+      const m = /^--verified=(.*)=([^=]*)$/.exec(a);
+      if (!m) throw new Error(`usage: verify.ts FILE [--verified=FILE=NAMESPACE ...], not ${a}`);
+      return [m[1], m[2]];
+    }));
+    process.stdout.write(generate(process.argv[2], verified));
   } catch (e) {
     process.stderr.write(`${(e as Error).message}\n`);
     process.exit(1);
