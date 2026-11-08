@@ -299,11 +299,14 @@ pub type Found = Rc<std::cell::RefCell<FoundSet>>;
 pub struct FoundSet {
     pub names: rustc_hash::FxHashSet<Name>,
     recent: [Name; 256],
+    /// Whether the declaration read one of its own auxiliary declarations: its shared results may depend on
+    /// them, and later declarations see the stock constants instead.
+    pub aux: bool,
 }
 
 impl Default for FoundSet {
     fn default() -> Self {
-        FoundSet { names: Default::default(), recent: [Name::ANON; 256] }
+        FoundSet { names: Default::default(), recent: [Name::ANON; 256], aux: false }
     }
 }
 
@@ -441,6 +444,7 @@ impl Meta {
             if self.searching > 0 {
                 self.searched_hidden.set(true);
             }
+            self.found.borrow_mut().aux = true;
             return Some(c);
         }
         if self.is_hidden(n) {

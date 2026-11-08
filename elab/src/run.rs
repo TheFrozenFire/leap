@@ -94,7 +94,7 @@ pub fn run<C: Core>(e: &mut Elab<C>, corpus: &str, out_dir: &str, opts: &Options
                         let an_val = e.m.st().names.str(an, "val");
                         let us: Vec<_> = a.lparams.iter().map(|&p| e.m.st().lv.param(p)).collect();
                         let x = e.m.st().cnst(a.name, &us);
-                        let check = if a.theorem { None } else { Some(val_check(e, a.ty, x, a.value)) };
+                        let check = a.hints.map(|_| val_check(e, a.ty, x, a.value));
                         (an, an_ty, an_val, x, check, name_json(&e.m.st_ref().names, a.name))
                     })
                     .collect();
@@ -104,10 +104,9 @@ pub fn run<C: Core>(e: &mut Elab<C>, corpus: &str, out_dir: &str, opts: &Options
                 // for; the later parts mention it by its gate name.
                 for (a, (an, an_ty, an_val, x, check, stock)) in aux.iter().zip(&aux_parts) {
                     w.line(&json!({"leapPart": "aux", "stock": stock}).to_string());
-                    if a.theorem {
-                        w.thm(*an, &a.lparams, a.ty, a.value);
-                    } else {
-                        w.def(*an, &a.lparams, a.ty, a.value);
+                    match a.hints {
+                        None => w.thm(*an, &a.lparams, a.ty, a.value),
+                        Some(_) => w.def(*an, &a.lparams, a.ty, a.value),
                     }
                     // `auxty : T := @X.{us}`.
                     w.line(r#"{"leapPart":"auxty"}"#);

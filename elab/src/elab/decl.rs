@@ -38,17 +38,17 @@ pub struct AuxDecl {
     pub lparams: Vec<Name>,
     pub ty: Expr,
     pub value: Expr,
-    pub theorem: bool,
+    /// The reducibility hints of a definition, `None` for a theorem.
+    pub hints: Option<crate::env::Hints>,
 }
 
 impl<C: Core> Elab<C> {
     /// Add an auxiliary declaration of the current declaration (a matcher when `matcher` is given): later
     /// elaboration sees it in place of the hidden stock constant of the same name, and the gate checks it.
     pub fn add_aux_decl(&mut self, d: AuxDecl, matcher: Option<crate::info::MatcherInfo>) {
-        let kind = if d.theorem {
-            crate::env::Kind::Thm { value: d.value }
-        } else {
-            crate::env::Kind::Def { value: d.value, hints: crate::env::Hints::Regular(self.max_height(d.value) + 1) }
+        let kind = match d.hints {
+            None => crate::env::Kind::Thm { value: d.value },
+            Some(hints) => crate::env::Kind::Def { value: d.value, hints },
         };
         self.m.add_aux(crate::env::Const { name: d.name, lparams: d.lparams.clone(), ty: d.ty, kind, unsafe_: false });
         if let Some(mi) = matcher {
@@ -58,7 +58,11 @@ impl<C: Core> Elab<C> {
         self.aux_decls.push(d);
     }
 
-    /// Lean's `getMaxHeight`: the largest height of the regular definitions `e` mentions.
+    /// The hints Lean gives a definition it adds with `mkDefinitionValInferringUnsafe` and regular hints:
+    /// one more than `getMaxHeight`, the largest height of the regular definitions its value mentions.
+    pub fn regular_hints(&self, e: Expr) -> crate::env::Hints {
+        crate::env::Hints::Regular(self.max_height(e) + 1)
+    }
     fn max_height(&self, e: Expr) -> u32 {
         let mut seen = rustc_hash::FxHashSet::default();
         let mut stack = vec![e];
