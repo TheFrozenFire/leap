@@ -591,23 +591,22 @@ open JS JS.Logic JS.Shallow
 /-- The element an `extract` returns, from the multiset `xs` it held: an element of `xs` that no
 element left is less than, the elements left being the others. -/
 theorem min_of_perm {rest : Array JS.Number} {m : JS.Number} {xs : List JS.Number}
-    (hp : (rest ++ #[m]).toList.Perm xs) (hmin : ∀ i : Nat, i < rest.size → JS.Number.lessThan rest[i]! m = some false) :
+    (hp : (rest ++ #[m]).toList.Perm xs) (hmin : ∀ (i : Nat) (h : i < rest.size), JS.Number.lessThan rest[i] m = some false) :
     m ∈ xs ∧ rest.toList.Perm (xs.erase m) ∧ ∀ x ∈ rest.toList, JS.Number.lessThan x m = some false := by
   have hp' : (m :: rest.toList).Perm xs := (List.perm_append_comm.trans (by simpa using hp))
   have hm : m ∈ xs := hp'.subset (List.mem_cons_self ..)
   refine ⟨hm, ?_, fun x hx => ?_⟩
   · exact (hp'.trans (List.perm_cons_erase hm)).cons_inv
   · obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hx
-    have hi' : i < rest.size := by simpa using hi
-    have := hmin i hi'
-    simpa [hi'] using this
+    have := hmin i (by simpa using hi)
+    simpa using this
 
 theorem lessThan_zero_one : JS.Number.lessThan (JS.Number.ofInt 0) (JS.Number.ofInt 1) = some true := by
   rw [JS.Number.lessThan_ofInt 0 1 (by decide) (by decide)]; rfl
 
 /-- The smallest of a multiset of zeros and ones, as `extract` returns it: a zero if there is one. -/
 theorem min_zero_one {rest : Array JS.Number} {m : JS.Number} {xs : List JS.Number}
-    (hp : (rest ++ #[m]).toList.Perm xs) (hmin : ∀ i : Nat, i < rest.size → JS.Number.lessThan rest[i]! m = some false)
+    (hp : (rest ++ #[m]).toList.Perm xs) (hmin : ∀ (i : Nat) (h : i < rest.size), JS.Number.lessThan rest[i] m = some false)
     (hxs : ∀ x ∈ xs, x = JS.Number.ofInt 0 ∨ x = JS.Number.ofInt 1) (h0 : JS.Number.ofInt 0 ∈ xs) :
     m = JS.Number.ofInt 0 ∧ rest.toList.Perm (xs.erase (JS.Number.ofInt 0)) := by
   obtain ⟨hm, hr, hlt⟩ := min_of_perm hp hmin
@@ -636,7 +635,7 @@ theorem extract_min {s : State} {l : Loc} {h : MinHeap} (hw : World s) (hrw : Wo
       «MinHeap».Inv h' ∧
       Total (callFunction · (.object f₅) (.object l) [])
         (CallPost s realm [(l, .inst («MinHeap_inst» h'))] fun v _ => v = .number m ∧ True) s := by
-  obtain ⟨r, hr, hp, hm, hi⟩ := «MinHeap.extract_spec» h hn h0 hinv
+  obtain ⟨r, hr, hp, hm, hi, -⟩ := «MinHeap.extract_spec» h hn h0 hinv
   exact ⟨r.1, r.2, hp, (min_of_perm hp hm).2.2, hi, «MinHeap.extract_link» hr s l hw hrw hx henv hinst⟩
 
 /-- A call of the deep `insert` of a value that is not NaN into an instance in the heap order with
@@ -651,7 +650,7 @@ theorem insert_step {s : State} {l : Loc} {h : MinHeap} {x : JS.Number} {Q : Pos
       InstAt st realm l P («MinHeap_inst» h') → h'.heap.toList.Perm (h.heap ++ #[x]).toList → «MinHeap».Inv h' →
       Q.ok .undefined st) :
     Total (callFunction · (.object f₄) (.object l) [.number x]) Q s := by
-  obtain ⟨r, hr, hp, hi⟩ := «MinHeap.insert_spec» h x (by omega) ⟨hn, by simp [hnan]⟩ hinv
+  obtain ⟨r, hr, hp, hi, -⟩ := «MinHeap.insert_spec» h x (by omega) ⟨hn, by simp [hnan]⟩ hinv
   refine Total.mono («MinHeap.insert_link» hr s l hw hrw hx henv hinst) (fun v st hpost => ?_) (fun _ _ h => h.elim)
   obtain ⟨hinst', ⟨hv, -⟩, hw', hx', hk⟩ := hinst.ofCallPost hpost
   subst hv
@@ -666,7 +665,7 @@ theorem extract_step {s : State} {l : Loc} {h : MinHeap} {xs : List JS.Number} {
     (hinst : InstAt s realm l P («MinHeap_inst» h)) (hinv : «MinHeap».Inv h) (hh : h.heap.toList.Perm xs)
     (hn : xs.length < 4294967295) (hne : xs ≠ [])
     (hmin : ∀ (rest : Array JS.Number) (m : JS.Number), (rest ++ #[m]).toList.Perm xs →
-      (∀ i : Nat, i < rest.size → JS.Number.lessThan rest[i]! m = some false) → m = x)
+      (∀ (i : Nat) (h : i < rest.size), JS.Number.lessThan rest[i] m = some false) → m = x)
     (hq : ∀ (st : State) (h' : MinHeap), World st → Extends realm st →
       «MinHeap_Env» st cenv realm P f₁ f₂ f₃ f₄ f₅ f₆ f₇ f₈ f₉ f₁₀ f₁₁ f₁₂ mo → cenv < st.envs.size →
       InstAt st realm l P («MinHeap_inst» h') → h'.heap.toList.Perm (xs.erase x) → «MinHeap».Inv h' →
@@ -674,7 +673,7 @@ theorem extract_step {s : State} {l : Loc} {h : MinHeap} {xs : List JS.Number} {
     Total (callFunction · (.object f₅) (.object l) []) Q s := by
   have hsize : h.heap.size = xs.length := by simpa using hh.length_eq
   have hpos : 0 < h.heap.size := by rw [hsize]; exact List.length_pos_iff.2 hne
-  obtain ⟨r, hr, hp, hm, hi⟩ := «MinHeap.extract_spec» h (by omega) hpos hinv
+  obtain ⟨r, hr, hp, hm, hi, -⟩ := «MinHeap.extract_spec» h (by omega) hpos hinv
   have hp2 : (r.2.heap ++ #[r.1]).toList.Perm xs := hp.trans hh
   have hrx : r.1 = x := hmin _ _ hp2 hm
   have hrest := (min_of_perm hp2 hm).2.1
@@ -707,7 +706,7 @@ theorem insert_extract_001 {s : State} {F : Loc} (hw : World s) (hrw : World rea
   have ho : (JS.Number.ofInt 1).isNaN = false := JS.Number.isNaN_ofInt 1
   have h01 : ∀ (xs : List JS.Number), (∀ x ∈ xs, x = JS.Number.ofInt 0 ∨ x = JS.Number.ofInt 1) →
       JS.Number.ofInt 0 ∈ xs → ∀ (rest : Array JS.Number) (m : JS.Number), (rest ++ #[m]).toList.Perm xs →
-      (∀ i : Nat, i < rest.size → JS.Number.lessThan rest[i]! m = some false) → m = JS.Number.ofInt 0 :=
+      (∀ (i : Nat) (h : i < rest.size), JS.Number.lessThan rest[i] m = some false) → m = JS.Number.ofInt 0 :=
     fun xs hxs h0 rest m hp hm => (min_zero_one hp hm hxs h0).1
   refine Total.mono («MinHeap.constructor_link» hm0 s hw hx hctor) (fun v s₁ ⟨l, hv, hinst₁, hw₁, hx₁⟩ => ⟨l, hv, ?_⟩)
     (fun _ _ h => h)
