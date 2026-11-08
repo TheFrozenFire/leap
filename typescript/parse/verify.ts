@@ -1,15 +1,18 @@
 import ts from 'typescript';
 import { resolve } from 'node:path';
+import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { translateProgram } from './ts2ast.ts';
 import { numberBits } from './serialize.mjs';
 import { checkContracts, readContracts, type FunctionContract, type Tag } from './contracts.ts';
 
-/** The type of a variable: a scalar, an array of primitives, a record, or an array of records. */
+/** The type of a variable: a scalar, an array of primitives, a record, an array of records, or an
+array of nested arrays, whose elements are arrays or tuples of primitives or nested arrays. */
 type Prim = 'num' | 'bool' | 'str';
 type Ty =
   | { k: 'int' } | { k: 'num' } | { k: 'bool' } | { k: 'str' }
   | { k: 'arr'; el: Prim }
+  | { k: 'nest'; el: Ty }
   | { k: 'rec'; name: string }
   | { k: 'recs'; name: string }
   | { k: 'cls'; name: string };
@@ -28,7 +31,9 @@ type OE = { ty: Ty; model: string; proof: string; weak: boolean };
 completes normally. */
 type SE = { model: string; proof: string; after: Scope[] };
 
-type Result = { ty: Ty | { k: 'unit' }; nullable: boolean };
+/** A result: its type, whether it may be `null` (a number) or `undefined` (an object), and whether
+the function may throw. */
+type Result = { ty: Ty | { k: 'unit' }; nullable: boolean; throws: boolean };
 /** A function: its signature, as its callers see it, and the emission of its model and link. */
 type FnInfo = {
   name: string; params: Var[];
@@ -72,7 +77,7 @@ const q = (s: string) => `«${s}»`;
 const str = JSON.stringify;
 const indent = (s: string, n = 2) => s.split('\n').map(l => l ? ' '.repeat(n) + l : l).join('\n');
 const numberLit = (v: number) => `(⟨0x${numberBits(v)}⟩ : JS.Number)`;
-const isObj = (t: Ty) => t.k === 'arr' || t.k === 'rec' || t.k === 'recs' || t.k === 'cls';
+const isObj = (t: Ty) => t.k === 'arr' || t.k === 'nest' || t.k === 'rec' || t.k === 'recs' || t.k === 'cls';
 const primLean: { [k in Prim]: string } = { num: 'JS.Number', bool: 'Bool', str: 'JS.JSString' };
 const tyEq = (a: Ty, b: Ty) => JSON.stringify(a) === JSON.stringify(b);
 const jsString = (s: string) => `(JS.JSString.ofString ${str(s)})`;
@@ -176,7 +181,11 @@ function analyze(file: string, verified: Verified, ns: string): { text: string; 
     const resolved = prog.resolved[0].find(([r]) => r === request);
     const runtime = (local: string) => tr.module.imports.some(e => e.localName === local);
     for (const [exportName, local] of specs) {
-      const target = resolved ? prog.modules[resolved[1]].file : undefined;
+      // An import that TypeScript erases is not in the program: TypeScript's resolution of its specifier names the module.
+      const erasedFile = resolved || runtime(local) ? undefined : ts.resolveModuleName(request, tr.file,
+        { allowImportingTsExtensions: true, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler }, ts.sys).resolvedModule?.resolvedFileName;
+      const erased = erasedFile && realpathSync(erasedFile);
+      const target = resolved ? prog.modules[resolved[1]].file : erased && verified.has(erased) ? erased : undefined;
       if (!target && runtime(local)) fail(decl, `${request} does not resolve to a module`);
       if (!target) continue;
       const targetNs = verified.get(target);
@@ -230,12 +239,21 @@ function analyze(file: string, verified: Verified, ns: string): { text: string; 
     ts.forEachChild(n, findMath);
   };
   findMath(source);
+  // The globals the module reads: `Infinity`, and the constructors `Array` and `Error`.
+  const moduleGlobals = new Set<string>();
+  const findGlobals = (n: ts.Node) => {
+    if (ts.isIdentifier(n) && n.text === 'Infinity' && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n)) moduleGlobals.add('Infinity');
+    if ((ts.isCallExpression(n) || ts.isNewExpression(n)) && ts.isIdentifier(n.expression) && (n.expression.text === 'Array' || n.expression.text === 'Error')) moduleGlobals.add(n.expression.text);
+    ts.forEachChild(n, findGlobals);
+  };
+  for (const st of source.statements) if (!ts.isImportDeclaration(st)) findGlobals(st);
+  const ctorGlobals = ['Array', 'Error'].filter(g => moduleGlobals.has(g));
   const order = sccs.flat().map(n => decls.find(d => nameOf(d) === n)!);
   const fnLoc = (n: string) => { const i = imported.get(n); return q(i ? `${i.key}/${i.fn.name}_fn` : n + '_fn'); };
   const env = q(stem + '_Env');
   /** The location parameters of the environment predicate: of the module's functions, `Math`,
   and for each imported module its environment record and its predicate's parameters. */
-  const locRaw = [...order.map(d => nameOf(d) + '_fn'), ...(moduleMath ? ['mo'] : []),
+  const locRaw = [...order.map(d => nameOf(d) + '_fn'), ...(moduleMath ? ['mo'] : []), ...ctorGlobals.map(g => `${g}_ctor`),
     ...importedModules.flatMap(m => [`${m.key}/menv`, ...m.iface.locs.map(l => `${m.key}/${l}`)])];
   const locNames = locRaw.map(q);
   const locs = locNames.map(l => `(${l} : Loc)`).join(' ');
@@ -265,6 +283,8 @@ function analyze(file: string, verified: Verified, ns: string): { text: string; 
       [q(n + '_closure'), `ClosureAt s ${fnLoc(n)} ${q(n)}.fn menv`, `ClosureAt.keepsBut h.${q(n + '_closure')} hk hown`] as [string, string, string]];
   });
   if (moduleMath) envFields.push(['math', 'MathEnv s menv realm mo', 'MathEnv.keepsBut h.math hk hm']);
+  if (moduleGlobals.has('Infinity')) envFields.push([q('Infinity_env'), 'InfinityEnv s menv', `InfinityEnv.keepsBut h.${q('Infinity_env')} hk hm`]);
+  for (const g of ctorGlobals) envFields.push([q(`${g}_env`), `${g}Env s menv realm ${q(`${g}_ctor`)}`, `${g}Env.keepsBut h.${q(`${g}_env`)} hk hm`]);
   for (const m of importedModules) {
     const older = q(m.key + '/older'), menvB = q(m.key + '/menv');
     envFields.push([older, `${menvB} < menv`, `h.${older}`]);
@@ -380,7 +400,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       const a = L(e.expression);
       const t = a.ty;
       if (e.name.text === 'length') {
-        if (typeof t === 'object' && (t.k === 'arr' || t.k === 'recs')) return { code: `${asVal(a)}.size`, ty: 'nat' };
+        if (typeof t === 'object' && (t.k === 'arr' || t.k === 'recs' || t.k === 'nest')) return { code: `${asVal(a)}.size`, ty: 'nat' };
         if (tk(t) === 'str') return { code: `${asVal(a)}.length`, ty: 'nat' };
       }
       if (typeof t === 'object' && t.k === 'rec') {
@@ -401,6 +421,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       const read = bound ? `(${asVal(a)}[${idx}]'(${bound.code}))` : `${asVal(a)}[${idx}]!`;
       if (typeof t === 'object' && t.k === 'arr') return { code: read, ty: { k: t.el } };
       if (typeof t === 'object' && t.k === 'recs') return { code: read, ty: { k: 'rec', name: t.name } };
+      if (typeof t === 'object' && t.k === 'nest') return { code: read, ty: t.el };
       return fail(e, 'indexing in a contract reads arrays');
     }
     if (ts.isArrayLiteralExpression(e)) {
@@ -464,6 +485,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         if (c.text === 'String') return { code: `(${asNumber(L(args[0]), args[0])}).toJSString`, ty: { k: 'str' } };
       }
       if (ts.isPropertyAccessExpression(c) && ts.isIdentifier(c.expression) && c.expression.text === 'Number' && c.name.text === 'isNaN') return { code: `(${asNumber(L(args[0]), args[0])}).isNaN`, ty: { k: 'bool' } };
+      if (ts.isPropertyAccessExpression(c) && ts.isIdentifier(c.expression) && c.expression.text === 'Number' && c.name.text === 'isSafeInteger') return { code: `(JS.Shallow.isSafeInteger ${asNumber(L(args[0]), args[0])})`, ty: { k: 'bool' } };
       if (ts.isPropertyAccessExpression(c) && c.name.text === 'toReversed') { const a = L(c.expression); return { code: `${asVal(a)}.reverse`, ty: a.ty }; }
       if (ts.isPropertyAccessExpression(c) && c.name.text === 'slice') {
         const a = L(c.expression);
@@ -488,10 +510,10 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         const a = asProp(L(e.left), e.left), b = asProp(L(e.right), e.right);
         return { code: `(${a} ${op === '&&' ? '∧' : '∨'} ${b})`, ty: 'prop' };
       }
-      const isNull = (x: ts.Expression) => strip(x).kind === ts.SyntaxKind.NullKeyword;
+      const isNull = (x: ts.Expression) => strip(x).kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(strip(x)) && (strip(x) as ts.Identifier).text === 'undefined');
       if (['===', '!==', '==', '!='].includes(op) && (isNull(e.left) || isNull(e.right))) {
         const v = L(isNull(e.left) ? e.right : e.left);
-        if (!v.opt) fail(e, 'null is compared with a result of type T | null');
+        if (!v.opt) fail(e, 'null and undefined are compared with a result of type T | null or T | undefined');
         return { code: `(${v.opt} ${op === '===' || op === '==' ? '=' : '≠'} none)`, ty: 'prop' };
       }
       const a = L(e.left), b = L(e.right);
@@ -766,8 +788,9 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       const e = typeOf(el, node);
       if (e && (e.k === 'num' || e.k === 'bool' || e.k === 'str')) return { k: 'arr', el: e.k };
       if (e && e.k === 'rec') return { k: 'recs', name: e.name };
+      if (e && (e.k === 'arr' || e.k === 'nest')) return { k: 'nest', el: e };
     }
-    return fail(node, 'verification supports numbers, Booleans, strings, records and arrays of these');
+    return fail(node, 'verification supports numbers, Booleans, strings, records, arrays of these and arrays of arrays');
   }
   /** The type of a TypeScript type the checker infers. */
   function checkedType(ty: ts.Type, node: ts.Node): Ty {
@@ -782,8 +805,9 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       const e = el && checkedType(el, node);
       if (e && (e.k === 'num' || e.k === 'bool' || e.k === 'str')) return { k: 'arr', el: e.k };
       if (e && e.k === 'rec') return { k: 'recs', name: e.name };
+      if (e && (e.k === 'arr' || e.k === 'nest')) return { k: 'nest', el: e };
     }
-    return fail(node, `verification supports numbers, Booleans, strings, records and arrays of these, not ${tr.checker.typeToString(ty)}`);
+    return fail(node, `verification supports numbers, Booleans, strings, records, arrays of these and arrays of arrays, not ${tr.checker.typeToString(ty)}`);
   }
   function leanType(t: Ty): string {
     switch (t.k) {
@@ -792,6 +816,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       case 'bool': return 'Bool';
       case 'str': return 'JS.JSString';
       case 'arr': return `Array ${primLean[t.el]}`;
+      case 'nest': return `Array (${leanType(t.el)})`;
       case 'rec': case 'cls': return ref(t.name);
       case 'recs': return `Array ${ref(t.name)}`;
     }
@@ -806,6 +831,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       case 'arr': return `.arr (${x}.toList.map Enc.enc)`;
       case 'rec': return `.record (JS.Shallow.Record.fields ${x})`;
       case 'recs': return `.records (${x}.toList.map JS.Shallow.Record.fields)`;
+      case 'nest': return `.nest (Nest.of ${x})`;
       case 'cls': return '.inst';
     }
   }
@@ -815,7 +841,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       case 'num': return 'JS.Number.posZero';
       case 'bool': return 'false';
       case 'str': return '(JS.JSString.ofString "")';
-      case 'arr': case 'recs': return '#[]';
+      case 'arr': case 'recs': case 'nest': return '#[]';
       case 'rec': case 'cls': return 'default';
     }
   }
@@ -847,26 +873,41 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
   }
 
   function resultOf(f: Unit): Result {
-    if (isCtor(f)) return { ty: { k: 'cls', name: classOf.get(f)!.name }, nullable: false };
+    const throws = linked && mayThrow(f);
+    if (isCtor(f)) return { ty: { k: 'cls', name: classOf.get(f)!.name }, nullable: false, throws };
     if (ts.isClassDeclaration(f) || ts.isConstructorDeclaration(f)) return fail(f, 'unreachable');
     const resultType = f.type;
-    if (resultType?.kind === ts.SyntaxKind.VoidKeyword) return { ty: { k: 'unit' }, nullable: false };
+    if (resultType?.kind === ts.SyntaxKind.VoidKeyword) return { ty: { k: 'unit' }, nullable: false, throws };
+    // `T | null` for a number, `T | undefined` for an object.
+    const absent = (t: ts.TypeNode) => (ts.isLiteralTypeNode(t) && t.literal.kind === ts.SyntaxKind.NullKeyword) || t.kind === ts.SyntaxKind.UndefinedKeyword;
     if (!resultType) {
       const ty = tr.checker.getSignatureFromDeclaration(f)!.getReturnType();
-      if (ty.flags & ts.TypeFlags.Void) return { ty: { k: 'unit' }, nullable: false };
+      if (ty.flags & ts.TypeFlags.Void) return { ty: { k: 'unit' }, nullable: false, throws };
       if (ty.isUnion() && !(ty.flags & ts.TypeFlags.BooleanLike)) {
-        const parts = ty.types.filter(u => !(u.flags & ts.TypeFlags.Null));
-        if (parts.length !== 1 || parts.length === ty.types.length) fail(f, 'unions other than T | null are not supported');
-        return { ty: checkedType(parts[0], f), nullable: true };
+        const parts = ty.types.filter(u => !(u.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined)));
+        if (parts.length !== 1 || parts.length === ty.types.length) fail(f, 'unions other than T | null and T | undefined are not supported');
+        return nullableOf(checkedType(parts[0], f), ty.types.some(u => u.flags & ts.TypeFlags.Undefined) ? 'undefined' : 'null', f, throws);
       }
-      return { ty: checkedType(ty, f), nullable: false };
+      return { ty: checkedType(ty, f), nullable: false, throws };
     }
     if (ts.isUnionTypeNode(resultType)) {
-      const parts = resultType.types.filter(t => !(ts.isLiteralTypeNode(t) && t.literal.kind === ts.SyntaxKind.NullKeyword));
-      if (parts.length !== 1 || parts.length === resultType.types.length) fail(resultType, 'unions other than T | null are not supported');
-      return { ty: typeOf(parts[0], resultType)!, nullable: true };
+      const parts = resultType.types.filter(t => !absent(t));
+      if (parts.length !== 1 || parts.length === resultType.types.length) fail(resultType, 'unions other than T | null and T | undefined are not supported');
+      return nullableOf(typeOf(parts[0], resultType)!, resultType.types.some(t => t.kind === ts.SyntaxKind.UndefinedKeyword) ? 'undefined' : 'null', resultType, throws);
     }
-    return { ty: typeOf(resultType, f)!, nullable: false };
+    return { ty: typeOf(resultType, f)!, nullable: false, throws };
+  }
+  /** A result that may be absent: a number or `null`, or an object or `undefined`. */
+  function nullableOf(ty: Ty, absent: 'null' | 'undefined', n: ts.Node, throws: boolean): Result {
+    if (isObj(ty) !== (absent === 'undefined')) fail(n, 'a result is a number or null, or an object or undefined');
+    return { ty, nullable: true, throws };
+  }
+  /** Whether a function's body has a `throw` statement. */
+  function mayThrow(f: Unit): boolean {
+    let r = false;
+    const w = (n: ts.Node) => { if (ts.isThrowStatement(n)) r = true; if (!ts.isFunctionLike(n) || n === f) ts.forEachChild(n, w); };
+    w(f);
+    return r;
   }
 
   function fn(f: Unit, scc: string[], recursive: boolean, firstPass = false, inferOnly = false): Part {
@@ -913,7 +954,8 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
             continue;
           }
           if (!ts.isIdentifier(d.name) || !d.initializer) fail(d, 'verification requires initialized identifier declarations');
-          const k = typeOf(d.type, d) ?? checkedType(tr.checker.getTypeAtLocation(d.name), d);
+          const filled = fillOf(d.initializer);
+          const k = typeOf(d.type, d) ?? (filled && !filled.map ? { k: 'arr', el: checkedType(tr.checker.getTypeAtLocation(filled.value), filled.value).k as Prim } as Ty : checkedType(tr.checker.getTypeAtLocation(d.name), d));
           declare(d.name, k, false);
           defs.set(d.name.text, [...(defs.get(d.name.text) ?? []), d.initializer]);
         }
@@ -1023,6 +1065,12 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       if (fl && fl.ty.k === 'arr') return { el: fl.ty.el, get: `s.«this».${q(fl.name)}`, setter: `set_this_${fl.name}`, sl: find(scs, (e as ts.PropertyAccessExpression).expression), field: fl };
       return undefined;
     };
+    /** `a[i]` of a variable holding an array of arrays: its slot and the integer key. */
+    const nestRow = (e: ts.Expression, scs: Scope[]): { sl: Slot; key: PE } | undefined => {
+      e = strip(e);
+      if (!ts.isElementAccessExpression(e) || !ts.isIdentifier(strip(e.expression)) || V((strip(e.expression) as ts.Identifier).text)?.ty.k !== 'nest') return undefined;
+      return { sl: find(scs, strip(e.expression) as ts.Identifier), key: asInt(pure(e.argumentExpression, scs), e.argumentExpression) };
+    };
     let fresh = 0;
     const nm = () => `x${fresh++}`;
     const getter = (v: Var) => `(fun (s : State) => s.${q(v.name)})`;
@@ -1040,7 +1088,11 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         const l = strip(n.left);
         const targets = ts.isArrayLiteralExpression(l) ? l.elements.map(x => strip(x as ts.Expression)) : [l];
         for (const x of targets) {
-          if (ts.isElementAccessExpression(x) || ts.isPropertyAccessExpression(x)) { const r = rootName(x.expression); if (r) written.add(r); }
+          if (ts.isElementAccessExpression(x) || ts.isPropertyAccessExpression(x)) {
+            let y = strip(x.expression);
+            while (ts.isElementAccessExpression(y)) y = strip(y.expression);
+            const r = rootName(y); if (r) written.add(r);
+          }
         }
       }
       if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && ['push', 'pop', 'shift'].includes(n.expression.name.text)) { const r = rootName(n.expression.expression); if (r) written.add(r); }
@@ -1086,6 +1138,9 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       if (ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e)) {
         return { kind: 'str', model: `some ${jsString(e.text)}`, proof: `(pure_str ${S} ${jsString(e.text)})` };
       }
+      if (ts.isIdentifier(e) && e.text === 'Infinity' && !V('Infinity')) {
+        return { kind: 'num', model: `some ${numberLit(Infinity)}`, proof: `(pure_infinity ${S} henv.${q('Infinity_env')} (by decide))` };
+      }
       if (ts.isIdentifier(e)) {
         const sl = find(scs, e);
         if (isObj(sl.v.ty)) fail(e, 'an object is used as a value');
@@ -1109,10 +1164,16 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       if (ts.isPropertyAccessExpression(e) && e.name.text === 'length') {
         if (ts.isIdentifier(e.expression)) {
           const v = V(e.expression.text);
-          if (v && (v.ty.k === 'arr' || v.ty.k === 'recs')) {
+          if (v && (v.ty.k === 'arr' || v.ty.k === 'recs' || v.ty.k === 'nest')) {
             const sl = find(scs, e.expression);
-            return { kind: 'int', model: `some (len s.${q(sl.v.name)})`, proof: `(${v.ty.k === 'arr' ? 'pure_length' : 'pure_lengthRecords'} ${S} (sl := ${slotLit(sl)}) ${inScope} rfl ${getter(sl.v)} ${hget})` };
+            return { kind: 'int', model: `some (len s.${q(sl.v.name)})`, proof: `(${v.ty.k === 'arr' ? 'pure_length' : v.ty.k === 'nest' ? 'pure_lengthNest' : 'pure_lengthRecords'} ${S} (sl := ${slotLit(sl)}) ${inScope} rfl ${getter(sl.v)} ${hget})` };
           }
+        }
+        const row = nestRow(e.expression, scs);
+        if (row) {
+          if (row.sl.v.ty.k !== 'nest' || row.sl.v.ty.el.k !== 'arr') fail(e, 'the length of a row of an array of arrays');
+          const x = nm();
+          return { kind: 'int', model: `(${row.key.model}).bind fun ${x} => len2 s.${q(row.sl.v.name)} ${x}`, proof: `(pure_length2 ${S} (sl := ${slotLit(row.sl)}) ${inScope} rfl ${getter(row.sl.v)} ${hget} ${row.key.proof})` };
         }
         const t = pure(e.expression, scs);
         if (t.kind !== 'str') fail(e, 'length of a string or an array variable');
@@ -1148,6 +1209,14 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         const x = nm();
         return { kind: `${r.el}U` as Kind, model: `(${k.model}).bind fun ${x} => read ${r.get} ${x}`, proof: `(pure_thisIndex ${S} ${str(r.field!.name)} ${k.proof})` };
       }
+      if (ts.isElementAccessExpression(e) && nestRow(e.expression, scs)) {
+        const row = nestRow(e.expression, scs)!;
+        const nt = row.sl.v.ty as { el: Ty };
+        if (nt.el.k !== 'arr') fail(e, 'an element of a row of an array of arrays of primitives');
+        const kj = asInt(pure(e.argumentExpression, scs), e.argumentExpression);
+        const x = nm(), y = nm();
+        return { kind: `${(nt.el as { el: Prim }).el}U` as Kind, model: `(${row.key.model}).bind fun ${x} => (${kj.model}).bind fun ${y} => read2 s.${q(row.sl.v.name)} ${x} ${y}`, proof: `(pure_index2 ${S} (sl := ${slotLit(row.sl)}) ${inScope} rfl ${getter(row.sl.v)} ${hget} ${row.key.proof} ${kj.proof})` };
+      }
       if (ts.isElementAccessExpression(e) && ts.isIdentifier(e.expression) && V(e.expression.text)?.ty.k === 'arr') {
         const sl = find(scs, e.expression);
         const k = asInt(pure(e.argumentExpression, scs), e.argumentExpression);
@@ -1172,10 +1241,10 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
           const x = nm();
           return { kind: 'num', model: `(${a.model}).bind fun ${x} => some (${g} ${x})`, proof: `(pure_math1 henv.math ${inScope} ${str(m)} (by decide) ${g} ${h} ${a.proof})` };
         }
-        if (m === 'max' && e.arguments.length === 2) {
+        if ((m === 'max' || m === 'min') && e.arguments.length === 2) {
           const a = asNum(pure(e.arguments[0], scs), e.arguments[0]), b = asNum(pure(e.arguments[1], scs), e.arguments[1]);
           const x = nm(), y = nm();
-          return { kind: 'num', model: `(${a.model}).bind fun ${x} => (${b.model}).bind fun ${y} => some (maxP ${x} ${y})`, proof: `(pure_math2 henv.math ${inScope} "max" (by decide) maxP mathP_max ${a.proof} ${b.proof})` };
+          return { kind: 'num', model: `(${a.model}).bind fun ${x} => (${b.model}).bind fun ${y} => some (${m}P ${x} ${y})`, proof: `(pure_math2 henv.math ${inScope} "${m}" (by decide) ${m}P mathP_${m} ${a.proof} ${b.proof})` };
         }
         fail(e, `unsupported Math.${m}`);
       }
@@ -1365,6 +1434,12 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     function obj(e: ts.Expression, scs: Scope[], want: Ty): OE {
       e = strip(e);
       const S = SCS(scs);
+      const filled = fillOf(e);
+      if (want.k === 'arr' && filled && !filled.map) {
+        const n = asInt(pure(filled.length, scs), filled.length), v = stored(filled.value, scs, { k: want.el });
+        const x = nm(), y = nm();
+        return { ty: want, model: `(${n.model}).bind fun ${x} => (${v.model}).bind fun ${y} => fillA ${x} ${y}`, proof: `(simObj_fill ${S} henv.${q('Array_env')} (by decide) ${filled.isNew} ${n.proof} ${v.proof})`, weak: false };
+      }
       if (want.k === 'arr' && ts.isArrayLiteralExpression(e)) {
         const el = want.el;
         const elems = e.elements.map(x => {
@@ -1463,6 +1538,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       const g = uc.g;
       const gi = infos.get(g)!;
       if (V(g)) fail(e, `the variable ${g} shadows the function`);
+      if (gi.result.throws) fail(e, `${g} may throw; calls of functions that may throw are not supported`);
       const callArgsTs = [...(uc.recv ? [uc.recv] : []), ...uc.args];
       if (callArgsTs.length !== gi.params.length) fail(e, `${g} takes ${gi.params.length - (uc.recv ? 1 : 0)} arguments`);
       const binds: string[] = [], callArgs: string[] = [], steps: string[] = [], specHyps: string[] = [], objLocs: string[] = [], objFrom: string[] = [];
@@ -1545,12 +1621,12 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         if (mode === 'obj') fail(e, 'a call that writes its arguments returns no object');
         final = `exact RepL.ofCall ${hr} ${effList} ${hlive} ${hwr} ${hval}\n    (by intro y hy; cases y <;> first | rfl | exact (hy (by simp)).elim) ${hq}\n    ${apply}`;
       } else if (mode === 'obj') {
-        final = `exact Total.mono ${apply}\n    (fun v st' hp => callPost_obj hp ${hxs}.objs_size ${objLocs.length ? `(by intro p hp; simp only [List.mem_cons, List.not_mem_nil, or_false] at hp; rcases hp with ${objLocs.map(() => 'rfl').join(' | ')} <;> first ${objFrom.filter(x => x !== 'none').map(x => `| exact ${x}`).join(' ')})` : '(by intro p hp; simp at hp)'}) (fun _ _ h => h)`;
+        final = `exact Total.mono ${apply}\n    (fun v st' hp => callPost_obj hp ${hxs}.objs_size ${objLocs.length ? `(by intro p hp; simp only [List.mem_cons, List.not_mem_nil, or_false] at hp; rcases hp with ${objLocs.map(() => 'rfl').join(' | ')} <;> first ${objFrom.filter(x => x !== 'none').map(x => `| exact ${x}`).join(' ')})` : '(by intro p hp; simp at hp)'}) (fun _ _ h => h.1.elim)`;
         if (objFrom.includes('none')) fail(e, 'a call returning an object takes no object its caller writes');
       } else if (mode === 'stmt') {
-        final = `exact Total.mono ${apply}\n    (fun v st' hp => ${hr}.extend hp.2.1 (KeepsBut.extends_nil (by simpa using hp.2.2.2.1))) (fun _ _ h => h)`;
+        final = `exact Total.mono ${apply}\n    (fun v st' hp => ${hr}.extend hp.2.1 (KeepsBut.extends_nil (by simpa using hp.2.2.2.1))) (fun _ _ h => h.1.elim)`;
       } else {
-        final = `exact Total.mono ${apply}\n    (fun v st' hp => by obtain ⟨h1, h2, h3, h4⟩ := callPost_scalar hp; exact ⟨h1, h2, ${hr}.extend h3 h4⟩) (fun _ _ h => h)`;
+        final = `exact Total.mono ${apply}\n    (fun v st' hp => by obtain ⟨h1, h2, h3, h4⟩ := callPost_scalar hp; exact ⟨h1, h2, ${hr}.extend h3 h4⟩) (fun _ _ h => h.1.elim)`;
       }
       const head = mode === 'stmt' ? `(fun L E es s st s' hr hm => by` : mode === 'obj' ? `(fun L E es s st a hr hm => by` : `(fun L E es s st a s' hr hm => by`;
       const proof = `${head}
@@ -2047,6 +2123,19 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
             proof: `(eff_swap ${S} (sl := ${slotLit(sl)}) ${inScope} rfl (by rw [hwr]; decide) ${getter(sl.v)} ${hget} ${k1.proof} ${k2.proof} ${v1.proof} ${v2.proof} (by decide) (by decide) ${setter(sl.v)} (fun _ _ => rfl) ${hother(sl.v)})`,
           };
         }
+        if (ts.isElementAccessExpression(e.left) && nestRow(e.left.expression, scs) && op === '=') {
+          const row = nestRow(e.left.expression, scs)!;
+          const nt = row.sl.v.ty as { el: Ty };
+          if (nt.el.k !== 'arr') fail(e, 'an assignment to an element of a row of an array of arrays of primitives');
+          if (hasEffects(e.right)) fail(e.right, 'an element of an array of arrays is assigned a value without effects');
+          const kj = asInt(pure(e.left.argumentExpression, scs), e.left.argumentExpression);
+          const v = stored(e.right, scs, { k: (nt.el as { el: Prim }).el });
+          const [x, y, z, w] = [nm(), nm(), nm(), nm()];
+          return {
+            model: `SM.step fun (s : State) => (${row.key.model}).bind fun ${x} => (${kj.model}).bind fun ${y} => (${v.model}).bind fun ${z} => (upd2 s.${q(row.sl.v.name)} ${x} ${y} ${z}).map fun ${w} => ${upd(row.sl.v, w)}`,
+            proof: `(eff_index2_assign ${S} (sl := ${slotLit(row.sl)}) ${inScope} rfl (by rw [hwr]; decide) ${getter(row.sl.v)} ${hget} ${row.key.proof} ${kj.proof} ${v.proof} ${setter(row.sl.v)} (fun _ _ => rfl) ${hother(row.sl.v)})`,
+          };
+        }
         if (ts.isElementAccessExpression(e.left) && ts.isIdentifier(e.left.expression) && op === '=') {
           const sl = find(scs, e.left.expression);
           if (sl.v.ty.k !== 'arr') fail(e, 'indexing a non-array');
@@ -2163,6 +2252,21 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         const v = V((d.name as ts.Identifier).text)!;
         const sl = scs[0].find(sl => sl.v === v);
         if (!sl) fail(d, 'a declaration outside its scope');
+        if (v.ty.k === 'nest') {
+          const outer = fillOf(d.initializer!);
+          const row = outer?.map && fillOf(outer.map);
+          if (!outer?.map || !row || row.map || v.ty.el.k !== 'arr') fail(d, 'an array of arrays is new Array(n).fill(v).map(() => new Array(m).fill(w))');
+          const el = (v.ty.el as { el: Prim }).el;
+          const n = asInt(pure(outer!.length, scs), outer!.length), v0 = pure(outer!.value, scs);
+          if (v0.kind.endsWith('U')) fail(outer!.value, 'the filled value is defined');
+          const m = asInt(pure(row!.length, scs), row!.length), w = stored(row!.value, scs, { k: el });
+          const [a, b, c, e2] = [nm(), nm(), nm(), nm()];
+          return {
+            model: `SM.step fun (s : State) => ((${n.model}).bind fun ${a} => (${v0.model}).bind fun _ => (${m.model}).bind fun ${b} => (${w.model}).bind fun ${c} => fill2 ${a} ${b} ${c}).map fun ${e2} => ${upd(v, e2)}`,
+            proof: `(sim_declNest ${declS} (ρ := R) (kind := ${kind}) (by decide) (sc := ${scopeLit(scs[0])}) (sl := ${slotLit(sl!)}) (by decide) rfl\n  (simNest_fillMap henv.${q('Array_env')} (by decide) ${outer!.isNew} ${row!.isNew} ${n.proof} ${v0.proof} (fun _ _ h => by cases h) ${m.proof} ${w.proof})\n  (by rw [hpins]; decide) ${setter(v)} (fun _ _ => rfl) ${hother(v)} ${noFn} ${A})`,
+            after: initHead(scs, v),
+          };
+        }
         if (isObj(v.ty)) {
           const o = obj(d.initializer!, scs, v.ty);
           if (o.weak && written.has(v.name)) fail(d, `${v.name} may alias an argument; the function writes it`);
@@ -2209,8 +2313,13 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         return { model: eff.model, proof: `(sim_expr (ρ := R) ${eff.proof} ${A})`, after: scs };
       }
       if (ts.isThrowStatement(st)) {
-        unlinkedOnly(st, '`throw`');
-        return { model: 'SM.stuck', proof: mono(`(sim_stuck ${S} ${A})`), after: scs };
+        if (!linked) return { model: 'SM.stuck', proof: mono(`(sim_stuck ${S} ${A})`), after: scs };
+        const x = st.expression && strip(st.expression);
+        if (!x || !ts.isNewExpression(x) || !ts.isIdentifier(x.expression) || x.expression.text !== 'Error' || x.arguments?.length !== 1 ||
+            !(ts.isStringLiteral(x.arguments[0]) || ts.isNoSubstitutionTemplateLiteral(x.arguments[0]))) fail(st, 'a thrown value is new Error(message) with a literal message');
+        const msg = (x.arguments![0] as ts.StringLiteral).text;
+        if (V('Error')) fail(st, 'a variable shadows Error');
+        return { model: 'SM.ret fun _ => some .throw', proof: mono(`(sim_throwError ${S} (α := ${R0}) henv.${q('Error_env')} (by decide) ${jsString(msg)})`), after: scs };
       }
       if (ts.isEmptyStatement(st)) return { model: 'SM.skip', proof: `(sim_empty (σ := State) (ρ := R) (Δ := Δ) (scs := ${scsLit(scs)}) ${A})`, after: scs };
       if (ts.isBlock(st)) {
@@ -2243,7 +2352,16 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         }
         if (!st.expression) fail(st, 'a return without a value from a function with a result');
         const e = strip(st.expression);
+        if (isObj(rt as Ty) && result.nullable) {
+          if (result.throws) fail(st, 'a function that may throw returns no object or undefined');
+          if (ts.isIdentifier(e) && e.text === 'undefined' && !V('undefined')) return { model: 'SM.ret fun _ => some none', proof: mono(`(sim_return_undefined ${S} (α := ${leanType(rt as Ty)}))`), after: scs };
+          if (!ts.isIdentifier(e)) fail(e, 'a function returning T | undefined returns a variable or undefined');
+          const sl = find(scs, e);
+          if (!tyEq(sl.v.ty, rt as Ty)) fail(st, 'the returned object does not match the result type');
+          return { model: `SM.ret fun s => some (some s.${q(sl.v.name)})`, proof: mono(`(sim_return_someObj ${S} (sl := ${slotLit(sl)}) ${inScope} rfl ${getter(sl.v)} ${hget})`), after: scs };
+        }
         if (isObj(rt as Ty)) {
+          if (result.throws) fail(st, 'a function that may throw returns no object');
           if (ts.isIdentifier(e)) {
             const sl = find(scs, e);
             if (!tyEq(sl.v.ty, rt as Ty)) fail(st, 'the returned object does not match the result type');
@@ -2253,16 +2371,18 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
           return { model: `SM.ret fun (s : State) => ${o.model}`, proof: mono(`(sim_returnObj ${o.proof})`), after: scs };
         }
         if (hasEffects(e)) {
+          if (result.throws) fail(e, 'a function that may throw returns a value without effects');
           const c = effE(e, scs, rt, result.nullable);
           const ok = '(fun _ _ _ _ h => ⟨rfl, h⟩)';
           return { model: `SM.retWith fun (s : State) => ${c.model}`, proof: mono(`(simE_return ${c.proof} ${ok})`), after: scs };
         }
+        const wrap = result.throws ? 'Thrown.ret' : 'id';
         if (result.nullable) {
           const v = nullable(e, scs);
-          return { model: `SM.ret fun (s : State) => (${v.model}).map id`, proof: mono(`(sim_return ${v.proof} id (fun _ _ _ _ h => ⟨rfl, h⟩))`), after: scs };
+          return { model: `SM.ret fun (s : State) => (${v.model}).map ${wrap}`, proof: mono(`(sim_return ${v.proof} ${wrap} (fun _ _ _ _ h => ⟨rfl, h⟩))`), after: scs };
         }
         const v = stored(e, scs, rt as Ty);
-        return { model: `SM.ret fun (s : State) => (${v.model}).map id`, proof: mono(`(sim_return ${v.proof} id (fun _ _ _ _ h => ⟨rfl, h⟩))`), after: scs };
+        return { model: `SM.ret fun (s : State) => (${v.model}).map ${wrap}`, proof: mono(`(sim_return ${v.proof} ${wrap} (fun _ _ _ _ h => ⟨rfl, h⟩))`), after: scs };
       }
       if (ts.isBreakStatement(st) || ts.isContinueStatement(st)) {
         if (st.label) fail(st, 'labels are not supported yet');
@@ -2334,7 +2454,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         const lp = loopPieces(st, 'forOf', [], `s.${q(sa.v.name)}`, b.model, '', setter(sx.v));
         return {
           model: lp ?? `SM.forOf [] (fun (s : State) => s.${q(sa.v.name)}) ${setter(sx.v)}\n${indent(`(${b.model}) 0`)}`,
-          proof: mono(`(sim_forOf ${S} (ρ := R) (sa := ${slotLit(sa)}) ${inScope} rfl ${getter(sa.v)} ${hget} (sx := ${slotLit(sx)}) ${inScope} rfl rfl ${toS} (fun _ _ => rfl) (fun _ => rfl) (fun _ => trivial) ${setter(sx.v)} (fun _ _ => rfl) ${hother(sx.v)}\n  (fun l ts => by\n    have hwr : ${ctx}.writable = [${writable.map(varLit).join(', ')}] := hwr\n    have hpins : ${ctx}.pins.map Prod.fst = ${pinsList} := by simp [Fn.forOfCtx, hpins]\n    exact\n${indent(bodyProof, 4)}))`),
+          proof: mono(`(sim_forOf ${S} (ρ := R) (sa := ${slotLit(sa)}) ${inScope} rfl ${getter(sa.v)} ${hget} (sx := ${slotLit(sx)}) ${inScope} rfl rfl ${toS} (fun _ _ => rfl) (fun _ => rfl) (fun _ => trivial) ${setter(sx.v)} (fun _ _ => rfl) ${hother(sx.v)}\n  (fun l ts => by\n    have hwr : ${ctx}.writable = [${writable.map(varLit).join(', ')}] := hwr\n    have hpins : ${ctx}.pins.map Prod.fst = ${pinsList} := by simp [Fn.forOfCtx, hpins]\n    exact\n${indent(bodyProof, 4)})\n  (fun _ h => (h : False)))`),
           after: scs,
         };
       }
@@ -2355,7 +2475,8 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     }
     const resultTy = result.ty;
     const scalar = resultTy.k === 'unit' ? undefined : leanType(resultTy as Ty);
-    const R = resultTy.k === 'unit' ? 'Unit' : result.nullable ? `(Option ${scalar})` : scalar!;
+    const R0 = resultTy.k === 'unit' ? 'Unit' : result.nullable ? `(Option ${scalar})` : scalar!;
+    const R = result.throws ? `(Thrown ${R0})` : R0;
     const arrParams = params.filter(sl => isObj(sl.v.ty));
     const effParams = params.filter((sl, i) => info.writes[i]);
     const outType = [R, ...effParams.map(sl => leanType(sl.v.ty))].join(' × ');
@@ -2423,10 +2544,18 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     const ownedList = `[${effParams.map((sl, i) => `(${q(sl.v.name + 'L')}, ${sval(sl.v.ty, component(i + 1))})`).join(', ')}]`;
     const objLocList = `[${arrParams.map(sl => q(sl.v.name + 'L')).join(', ')}]`;
     const retPred = resultTy.k === 'unit' ? '(fun v _ => v = .undefined ∧ True)' : `(fun v st' => Ret.rel s ${objLocList} ${component(0)} v st')`;
+    const thrPred = result.throws ? `(${component(0)} = .throw)` : 'False';
+    if (params.some(sl => sl.v.ty.k === 'nest') && effParams.length) fail(f, 'a function writing an array parameter takes no array of arrays');
     const specHyps: string[] = [], specHypNames: string[] = [], args: string[] = [];
     for (const sl of params) {
       const x = q(sl.v.name);
-      if (isObj(sl.v.ty)) {
+      if (sl.v.ty.k === 'nest') {
+        // An array of arrays: its arrays, also those inside it, are allocated after the realm.
+        specHyps.push(`(${sval(sl.v.ty, x)}).Holds s ${q(sl.v.name + 'L')}`, `realm.objs.size ≤ ${q(sl.v.name + 'L')}`,
+          `∀ m ∈ (${sval(sl.v.ty, x)}).inner s ${q(sl.v.name + 'L')}, realm.objs.size ≤ m`);
+        specHypNames.push(q('h' + sl.v.name), q('h' + sl.v.name + '_own'), q('h' + sl.v.name + '_inner'));
+        args.push(`.object ${q(sl.v.name + 'L')}`);
+      } else if (isObj(sl.v.ty)) {
         specHyps.push(`(Shape.toS ${x}).Holds s ${q(sl.v.name + 'L')}`, `realm.objs.size ≤ ${q(sl.v.name + 'L')}`);
         specHypNames.push(q('h' + sl.v.name), q('h' + sl.v.name + '_own'));
         args.push(`.object ${q(sl.v.name + 'L')}`);
@@ -2449,7 +2578,7 @@ outcome \`r\` says: it returns the encoding of the result${effParams.length ? ` 
 def Spec (realm : JS.State) (menv : EnvLoc) ${locs} ${pBinders} (r : ${outType}) : Prop :=
   ∀ (s : JS.State) ${arrParams.map(sl => `(${q(sl.v.name + 'L')} : Loc)`).join(' ')}, World s → World realm → Extends realm s → ${env} s menv realm ${locArgs} →
     ${[...specHyps, ''].join(' → ')}Total (callFunction · (.object ${fnLoc(name)}) .undefined [${args.join(', ')}])
-      (CallPost s realm ${ownedList} ${retPred}) s`);
+      (CallPost s realm ${ownedList} ${retPred} ${thrPred}) s`);
     if (recursive) lines.push(`\n@[ts_measure] def measure ${pBinders} : Nat := ${measureBody}`);
     lines.push(...pieceDefs);
     lines.push(`\n/-- The shallow model of the body of \`${name}\`${recursive ? ', with the calls of its component as arguments' : ''}. -/\ndef body ${recs.join(' ')} : SM State R Unit :=\n${indent(bodyModel)}`);
@@ -2500,6 +2629,12 @@ def Spec (realm : JS.State) (menv : EnvLoc) ${locs} ${pBinders} (r : ${outType})
       : '(by simp)';
     const retProof = resultTy.k === 'unit' ? '⟨rfl, trivial⟩' : 'hrel';
     const exit = `callPost_exit (params := (${scopeLit(params)} : Scope ${q(name)}.Var)) (wpins := ${wpins})`;
+    // The arrays inside the nested arrays of the parameters, which the function does not write.
+    const nestProof = params.length
+      ? `(by intro x hx m hm; simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
+        rcases hx with ${params.map(() => 'rfl').join(' | ')} <;> first | (simp [Vars.val, SVal.inner] at hm; done)${params.filter(sl => sl.v.ty.k === 'nest').map(sl => ` | exact ⟨${q('h' + sl.v.name + '_inner')} m hm, by decide, fun y hy _ hwy => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hy; rcases hy with ${params.map(() => 'rfl').join(' | ')} <;> simp at hwy⟩`).join('')})`
+      : '(by intro x hx; cases hx)';
+    const throwProof = result.throws ? 'cases hout\n  exact callPost_throw hr (by simp) ht' : 'exact (ht : False).elim';
     const proof = `intro s ${arrParams.map(sl => q(sl.v.name + 'L')).join(' ')} hw hrw hrx henv ${specHypNames.join(' ')}
 obtain ⟨o, cl, ho, hk, hcode, hcenv, hkind⟩ := henv.${q(name + '_closure')}
 subst hcenv
@@ -2515,10 +2650,13 @@ refine link_run (σ := ${q(name)}.State) (ρ := ${q(name)}.R) (s₀ := (${init} 
     (by intro x hx y hy ha hb hne hwx; simp only [List.mem_cons, List.not_mem_nil, or_false] at hx hy
         rcases hx with ${params.map(() => 'rfl').join(' | ')} <;> rcases hy with ${params.map(() => 'rfl').join(' | ')} <;>
           first | exact absurd rfl hne | (cases ha; done) | (cases hb; done) | (simp at hwx; done)${distinctPairs.map(p => ` | exact ${p[2]} | exact Ne.symm ${p[2]}`).join('')})
-    (${q(name)}.body_sim _ henv ${hownProof} rfl rfl${recLink}) hm ?_ ?_
+    ${nestProof}
+    (${q(name)}.body_sim _ henv ${hownProof} rfl rfl${recLink}) hm ?_ ?_ ?_
 · intro x s' hout L sc st' w hpre hr hrel
   cases hout
   exact ${exit} hr hpre (by simp) ${hpins} ${resultTy.k === 'unit' ? '⟨by cases x; exact hrel.1, trivial⟩' : retProof}
+· intro x s' hout ht L sc st' w hpre hr
+  ${throwProof}
 · intro s' hout${resultTy.k === 'unit' ? ` L st' hr
   cases hout
   exact ${exit} hr (by decide) (by simp) ${hpins} ⟨rfl, trivial⟩` : `
@@ -2547,9 +2685,12 @@ refine link_run (σ := ${q(name)}.State) (ρ := ${q(name)}.R) (s₀ := (${init} 
       const sizes: { code: string; index: number }[] = [];
       const postNames = fc.ensures.map((_, i) => `ensures_${i + 1}`);
       if (r !== undefined) {
-        const rv = effParams.length ? `${r}.1` : r;
+        const rv0 = effParams.length ? `${r}.1` : r;
+        // A function that may throw returns `Thrown.ret` of its result, or `Thrown.throw`.
+        const rv = result.throws ? `(${rv0}).result` : rv0;
         const res = resultTy.k === 'unit' ? undefined : result.nullable ? { ...vOf(`(${rv}.getD ${resultTy.k === 'int' ? '0' : 'default'})`, resultTy as Ty), opt: rv } : vOf(rv, resultTy as Ty);
         const final = new Map(env);
+        final.set('thrown', { code: result.throws ? `(${rv0} = .throw)` : 'False', ty: 'prop' });
         effParams.forEach((sl, i) => final.set(sl.v.name, vOf(`${r}${'.2'.repeat(i + 1)}${i + 1 === effParams.length ? '' : '.1'}`, sl.v.ty)));
         if (res) final.set('result', res);
         if (isCtor(f)) final.set('this', res!);
@@ -2635,14 +2776,18 @@ ${indent(p.proof, 2)}`));
     const models = ps.map(p => `${p.model}\ntermination_by ${p.measure}\ndecreasing_by all_goals simp_wf; assumption`);
     cmds.push(at(ps[0].f, ps.length > 1 ? `mutual\n${models.join('\n\n')}\nend` : models[0]));
     if (!linked) return cmds;
-    const stmtOf = (p: Part) => `(∀ ${p.pBinders} (r : ${p.info.outType}), ${p.measure} < n → ${q(p.name)} ${p.pNames} = some r → ${p.specArgs})`;
+    // The bound of the induction, named apart from the parameters.
+    const used = new Set(ps.flatMap(p => p.info.params.map(x => x.name)));
+    let nb = 'n';
+    while (used.has(nb)) nb += '_';
+    const stmtOf = (p: Part) => `(∀ ${p.pBinders} (r : ${p.info.outType}), ${p.measure} < ${nb} → ${q(p.name)} ${p.pNames} = some r → ${p.specArgs})`;
     const lt = q(ps[0].name + '_link_lt');
     const cases = ps.map((p, i) => `  · intro ${p.pNames} r hlt hm\n    rw [${q(p.name)}] at hm\n${indent(p.proof, 4)}`);
-    cmds.push(at(ps[0].f, `set_option maxRecDepth 100000 in\ntheorem ${lt} {realm : State} {menv : EnvLoc} ${locsImplicit} (n : Nat) :
+    cmds.push(at(ps[0].f, `set_option maxRecDepth 100000 in\ntheorem ${lt} {realm : State} {menv : EnvLoc} ${locsImplicit} (${nb} : Nat) :
     ${ps.map(stmtOf).join(' ∧\n    ')} := by
-  induction n with
+  induction ${nb} with
   | zero => exact ${ps.length > 1 ? '⟨' : ''}${ps.map(p => `fun ${p.pNames} r h => absurd h (Nat.not_lt_zero _)`).join(', ')}${ps.length > 1 ? '⟩' : ''}
-  | succ n ih =>
+  | succ ${nb} ih =>
   ${ps.length > 1 ? `refine ⟨${ps.map(() => '?_').join(', ')}⟩` : 'show _'}
 ${cases.join('\n')}`));
     ps.forEach((p, i) => cmds.push(at(p.f, `theorem ${q(p.name + '_link')} {realm : State} {menv : EnvLoc} ${locsImplicit} ${p.pBinders.replace(/\(/g, '{').replace(/\)/g, '}')} {r : ${p.info.outType}}
@@ -2868,6 +3013,21 @@ ${cases.join('\n')}`));
 /** The `i`-th component (from 1) of a conjunction of `n`. */
 function projection(i: number, n: number, h: string): string {
   return i === n ? `${h}${'.2'.repeat(i - 1)}` : `${h}${'.2'.repeat(i - 1)}.1`;
+}
+
+/** `Array(n).fill(v)` or `new Array(n).fill(v)`, and `….map(() => row)` of it. */
+function fillOf(e: ts.Expression): { length: ts.Expression; value: ts.Expression; isNew: boolean; map?: ts.Expression } | undefined {
+  e = strip(e);
+  if (ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && e.expression.name.text === 'map' && e.arguments.length === 1) {
+    const inner = fillOf(e.expression.expression);
+    const cb = strip(e.arguments[0]);
+    if (!inner || inner.map || !ts.isArrowFunction(cb) || cb.parameters.length || ts.isBlock(cb.body)) return undefined;
+    return { ...inner, map: cb.body as ts.Expression };
+  }
+  if (!ts.isCallExpression(e) || !ts.isPropertyAccessExpression(e.expression) || e.expression.name.text !== 'fill' || e.arguments.length !== 1) return undefined;
+  const a = strip(e.expression.expression);
+  if (!(ts.isCallExpression(a) || ts.isNewExpression(a)) || !ts.isIdentifier(a.expression) || a.expression.text !== 'Array' || a.arguments?.length !== 1) return undefined;
+  return { length: a.arguments[0], value: e.arguments[0], isNew: ts.isNewExpression(a) };
 }
 
 /** The Lean syntax of a deep expression node. */

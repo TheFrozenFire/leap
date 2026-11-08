@@ -10,7 +10,9 @@ pub mod elim;
 pub mod ext;
 pub mod goal;
 pub mod induction;
+pub mod match_elab;
 pub mod matcher;
+pub mod pattern_vars;
 pub mod meta_cases;
 pub mod norm_cast;
 pub mod kinds;
@@ -22,6 +24,7 @@ pub mod predef;
 pub mod rcases;
 pub mod resolve;
 pub mod simp;
+pub mod simp_arith;
 pub mod simp_lit;
 pub mod split;
 pub mod structinst;
@@ -61,6 +64,8 @@ pub struct Scope {
     /// `attribute [-simp]` declarations.
     pub erased_simp: Vec<Name>,
     pub local_red: Vec<(Name, crate::info::Red)>,
+    /// An enclosing `@[expose] section`: its definitions' bodies are exported.
+    pub expose: bool,
 }
 
 /// The pending synthetic metavariables, oldest first, and their kinds: persistent, so that saving
@@ -153,8 +158,20 @@ pub struct Elab<C: Core> {
     pub module_matchers: Vec<Name>,
     /// The declaration being elaborated, which auxiliary declarations are named after (Lean's `declName?`).
     pub decl_name: Name,
+    /// The declaration auxiliary declarations are named after (Lean's `declName?` and the name generator's prefix,
+    /// set by `withDeclName`/`withDeclNameForAuxNaming` while a helper's parts elaborate).
+    pub aux_name_base: Name,
+    /// The next index of Lean's declaration name generator for `aux_name_base` (`DeclNameGenerator.idx`).
+    pub aux_name_idx: usize,
+    /// Whether the declaration's module is a `module` file (Lean's `env.header.isModule`).
+    pub module_file: bool,
+    /// Whether elaboration is in an exporting context (Lean's `env.isExporting`): auxiliary declarations made
+    /// outside one are private in a `module` file.
+    pub exporting: bool,
     /// The matcher `mk_matcher` closed, added once its info is known.
     pending_matcher: Option<(decl::AuxDecl, Option<crate::info::Red>)>,
+    /// Elaborating a `match` pattern (Lean's `inPattern`): holes and `?x` make fresh natural metavariables.
+    pub in_pattern: bool,
 }
 
 
@@ -191,7 +208,12 @@ impl<C: Core> Elab<C> {
             aux_restore: Vec::new(),
             module_matchers: Vec::new(),
             decl_name: Name::ANON,
+            aux_name_base: Name::ANON,
+            aux_name_idx: 1,
+            module_file: false,
+            exporting: true,
             pending_matcher: None,
+            in_pattern: false,
             simp_unify_failed: Default::default(),
             simp_param_deps: Default::default(),
             simp_last_unify_failed: false,
@@ -505,6 +527,9 @@ impl<C: Core> Elab<C> {
         prios
     }
 
+    pub(super) fn synthesize_using_default_pub(&mut self) -> R<bool> {
+        self.synthesize_using_default()
+    }
     fn synthesize_using_default(&mut self) -> R<bool> {
         let pending = self.pending.clone();
         for prio in self.default_prios() {

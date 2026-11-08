@@ -6,7 +6,7 @@ import JS.Logic
 `evalP s env e`: the value of an expression that reads the state without changing it, extending
 `evalPure` with unary operators, the numeric operators on Numbers and `undefined` (which converts
 to NaN), loose equality of Numbers, and the calls `Math.floor`, `Math.round`, `Math.sqrt` of one
-argument and `Math.max` of two, when `Math` holds an object whose property is the built-in.
+argument and `Math.max` and `Math.min` of two, when `Math` holds an object whose property is the built-in.
 `evalP_converges`: such an expression evaluates to that value, in the same state, with every
 fuel above some bound.
 -/
@@ -61,12 +61,22 @@ def maxP (a b : Number) : Number :=
   if Number.lessThan r b == some true then b
   else if b.isZero && r.isZero && !b.isNegative then b else r
 
+/-- `Math.min(a, b)` on Numbers, as the built-in computes it. -/
+def minP (a b : Number) : Number :=
+  if a.isNaN then .nan else
+  let r := if Number.lessThan a .posInf == some true then a
+    else if a.isZero && Number.posInf.isZero && a.isNegative then a else .posInf
+  if b.isNaN then .nan else
+  if Number.lessThan b r == some true then b
+  else if b.isZero && r.isZero && b.isNegative then b else r
+
 /-- The certified `Math` methods on Number arguments. -/
 def mathP : String → List Value → Option Value
   | "floor", [.number x] => some (.number x.floor)
   | "round", [.number x] => some (.number x.round)
   | "sqrt", [.number x] => some (.number (Number.sqrt x))
   | "max", [.number a, .number b] => some (.number (maxP a b))
+  | "min", [.number a, .number b] => some (.number (minP a b))
   | _, _ => none
 
 /-- The built-in a `Math` method name denotes. -/
@@ -227,6 +237,10 @@ set_option maxRecDepth 100000 in
 theorem findBuiltin_max :
     findBuiltin "Math.max" = some { name := "Math.max", call := fun _ => Builtins.Math.extremum true } := rfl
 
+set_option maxRecDepth 100000 in
+theorem findBuiltin_min :
+    findBuiltin "Math.min" = some { name := "Math.min", call := fun _ => Builtins.Math.extremum false } := rfl
+
 theorem run_round {x : Number} {rest : List Value} :
     run (Builtins.Math.exactUnary "round" call thisV (.number x :: rest)) s =
       (.ok (.number x.round), s) := by
@@ -256,6 +270,23 @@ theorem run_max {a b : Number} :
   obtain ⟨c1, h1⟩ := lessThan_some hn ha
   obtain ⟨c2, h2⟩ := lessThan_some ha hb
   obtain ⟨c3, h3⟩ := lessThan_some hn hb
+  cases c1 <;> cases c2 <;> cases c3 <;> cases hbz : b.isZero <;> cases haz : a.isZero <;>
+    cases hbn : b.isNegative <;> cases han : a.isNegative <;>
+    simp [h1, h2, h3, haz, hz]
+
+theorem run_min {a b : Number} :
+    run (Builtins.Math.extremum false call thisV [.number a, .number b]) s =
+      (.ok (.number (minP a b)), s) := by
+  have hz : Number.posInf.isZero = false := by decide
+  have hn : Number.posInf.isNaN = false := by decide
+  simp only [Builtins.Math.extremum, minP]
+  simp only [toNumber, List.forIn_cons, List.forIn_nil, run_bind, pure_bind]
+  cases ha : a.isNaN <;> cases hb : b.isNaN <;> simp [ha, hb, hz, run_bind]
+  all_goals try (obtain ⟨c1, h1⟩ := lessThan_some ha hn; cases c1 <;> cases haz : a.isZero <;>
+    cases han : a.isNegative <;> simp [h1, haz, hz, run_bind]; done)
+  obtain ⟨c1, h1⟩ := lessThan_some ha hn
+  obtain ⟨c2, h2⟩ := lessThan_some hb ha
+  obtain ⟨c3, h3⟩ := lessThan_some hb hn
   cases c1 <;> cases c2 <;> cases c3 <;> cases hbz : b.isZero <;> cases haz : a.isZero <;>
     cases hbn : b.isNegative <;> cases han : a.isNegative <;>
     simp [h1, h2, h3, haz, hz]
@@ -305,6 +336,7 @@ theorem converges_math {m : String} {args : List ArrayElem} {vs : List Value} {v
   · exact callFunction_builtin hfo hk findBuiltin_round (Total.of_forall (fun _ => run_round (thisV := .object mo)) ⟨rfl, rfl⟩)
   · exact callFunction_builtin hfo hk findBuiltin_sqrt (Total.of_forall (fun _ => run_sqrt (thisV := .object mo)) ⟨rfl, rfl⟩)
   · exact callFunction_builtin hfo hk findBuiltin_max (Total.of_forall (fun _ => run_max (thisV := .object mo)) ⟨rfl, rfl⟩)
+  · exact callFunction_builtin hfo hk findBuiltin_min (Total.of_forall (fun _ => run_min (thisV := .object mo)) ⟨rfl, rfl⟩)
 
 theorem converges_args₁ {a : Expr} {x : Value} (ha : Converges (evalExpr · env a) s (.ok x, s)) :
     Converges (evalArgs · env [.expr a]) s (.ok [x], s) :=

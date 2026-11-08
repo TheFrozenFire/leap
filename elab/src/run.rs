@@ -62,6 +62,11 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, out_dir: &str, opts: &
         }
         e.m.set_hidden(&hidden);
         e.decl_name = target;
+        e.aux_name_base = target;
+        e.aux_name_idx = 1;
+        // Lean's `elabMutualDef`: a private declaration is elaborated outside the exporting context.
+        e.exporting = e.m.st_ref().names.display(e.m.st_ref().names.root(target)) != "_private";
+        e.module_file = v["moduleFile"].as_bool().unwrap_or(false);
         e.module_matchers = v["matchers"].as_array().map_or(Vec::new(), |ms| ms.iter().map(|m| syntax::name_of_json(&mut e.m.st().names, m)).collect());
         e.m.qlog_start(i);
         let i0 = crate::instr::count();
@@ -112,17 +117,17 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, out_dir: &str, opts: &
                 // for; the later parts mention it by its gate name, and the target by its own once it is written.
                 let write_aux = |w: &mut Writer, k: usize| {
                     let (a, (an, an_ty, an_val, x, check, stock)) = (&aux[k], &aux_parts[k]);
-                    w.line(&json!({"leapPart": "aux", "stock": stock}).to_string());
+                    w.part(&json!({"leapPart": "aux", "stock": stock}).to_string());
                     match a.kind {
                         AuxKind::Thm => w.thm(*an, &a.lparams, a.ty, a.value),
                         AuxKind::Def(_) => w.def(*an, &a.lparams, a.ty, a.value),
                         AuxKind::Opaque => w.opaque(*an, &a.lparams, a.ty, a.value),
                     }
                     // `auxty : T := @X.{us}`.
-                    w.line(r#"{"leapPart":"auxty"}"#);
+                    w.part(r#"{"leapPart":"auxty"}"#);
                     w.def(*an_ty, &a.lparams, a.ty, *x);
                     if let Some((vt, vv)) = check {
-                        w.line(r#"{"leapPart":"auxval"}"#);
+                        w.part(r#"{"leapPart":"auxval"}"#);
                         w.thm(*an_val, &a.lparams, *vt, *vv);
                     }
                     w.rename(a.name, *an);
@@ -130,18 +135,18 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, out_dir: &str, opts: &
                 for k in 0..d.aux_before {
                     write_aux(&mut w, k);
                 }
-                w.line(r#"{"leapPart":"decl"}"#);
+                w.part(r#"{"leapPart":"decl"}"#);
                 match d.kind {
                     DeclKind::Theorem => w.thm(me, &d.lparams, d.ty, d.value),
                     DeclKind::Opaque => w.opaque(me, &d.lparams, d.ty, d.value),
                     _ => w.def(me, &d.lparams, d.ty, d.value),
                 }
                 // `ty : T := @X.{us}`.
-                w.line(r#"{"leapPart":"ty"}"#);
+                w.part(r#"{"leapPart":"ty"}"#);
                 w.def(ty_name, &d.lparams, d.ty, x);
                 if let Some((vt, vv)) = check {
                     // `val : ∀ P : T → Prop, P X → P v := fun P h => h`.
-                    w.line(r#"{"leapPart":"val"}"#);
+                    w.part(r#"{"leapPart":"val"}"#);
                     w.thm(val_name, &d.lparams, vt, vv);
                 }
                 w.rename(target, me);

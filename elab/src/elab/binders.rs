@@ -155,17 +155,24 @@ impl<C: Core> Elab<C> {
 
     pub fn elab_fun(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
         let b = stx.arg(1);
+        if b.kind() == self.k.match_alts {
+            let e = self.expand_match_alts_into_match(&b, false);
+            return self.elab_term(&e, expected, true, true);
+        }
         if b.kind() != self.k.basic_fun {
-            return err("unsupported fun (pattern matching alternatives)");
+            return err("unsupported fun");
         }
         let binders: Vec<Syntax> = b.arg(0).args().to_vec();
         let opt_ty = b.arg(1);
         let body = b.arg(3);
+        // Lean's `expandFunBinders`: pattern binders as variables matched in the body.
+        if let Some((binders, body)) = self.expand_fun_binders(&binders, &body)? {
+            let bf = Syntax::node(self.k.basic_fun, vec![Syntax::node(self.k.null, binders), opt_ty, b.arg(2), body]);
+            let f = Syntax::node(stx.kind(), vec![stx.arg(0), bf]);
+            return self.elab_term(&f, expected, true, true);
+        }
         // `fun x y : T => b`: the type applies to every binder.
         let mut views = Vec::new();
-        if binders.iter().any(|bd| bd.kind() == self.k.anonymous_ctor) {
-            return self.elab_fun_patterns(&binders, &body, expected);
-        }
         for bd in &binders {
             if bd.kind() == self.k.tuple {
                 return err("unsupported fun binder pattern");
@@ -273,42 +280,92 @@ impl<C: Core> Elab<C> {
 
     /// `fun p₁ ... pₙ => b` with anonymous-constructor patterns: binders
     /// whose values are destructured with `casesOn`.
-    fn elab_fun_patterns(&mut self, binders: &[Syntax], body: &Syntax, expected: Option<Expr>) -> R<Expr> {
-        self.try_postpone_if_none_or_mvar(expected)?;
-        let Some(et) = expected else { return err("fun pattern: expected type is not known") };
-        let saved = self.m.lctx();
-        let r = (|| {
-            let mut t = self.m.instantiate_mvars(et);
-            let mut xs = Vec::new();
-            let mut pats: Vec<(Syntax, Expr)> = Vec::new();
-            for bd in binders {
-                t = self.m.whnf(t);
-                let E::Pi(x, bi, d, b) = self.m.st().get(t) else { return err("fun pattern: function type expected") };
-                let d = self.m.consume_type_annotations(d);
-                let name = if bd.kind() == self.k.anonymous_ctor {
-                    self.m.fresh_name("x._@._hyg")
-                } else {
-                    let v = self.binder_views(bd)?;
-                    if v.len() != 1 {
-                        return err("fun pattern: unsupported binder");
-                    }
-                    let ty = self.elab_type(&v[0].ty)?;
-                    let _ = self.m.is_def_eq(ty, d)?;
-                    v[0].id
-                };
-                let h = self.m.push_local(name, d, None, bi, false);
-                if bd.kind() == self.k.anonymous_ctor {
-                    pats.push((bd.clone(), h));
-                }
-                xs.push(h);
-                t = self.m.st().instantiate1(b, h);
-                let _ = x;
+    /// Lean's `expandFunBinders`: each binder that is not a variable binder (a pattern, or a parenthesized term
+    /// that is not a sequence of fresh identifiers) becomes `(x✝ : _)`, the body then `match x✝ with | p => body`;
+    /// `None` when every binder is a variable binder.
+    fn expand_fun_binders(&mut self, binders: &[Syntax], body: &Syntax) -> R<Option<(Vec<Syntax>, Syntax)>> {
+        let mut new_binders = Vec::new();
+        let mut matches: Vec<(Syntax, Name)> = Vec::new();
+        let hole = |me: &Self| Syntax::node(me.k.hole, vec![Syntax::atom("_")]);
+        let explicit = |me: &Self, x: Syntax, t: Syntax| {
+            Syntax::node(me.k.explicit_binder, vec![
+                Syntax::atom("("),
+                Syntax::node(me.k.null, vec![x]),
+                Syntax::node(me.k.null, vec![Syntax::atom(":"), t]),
+                Syntax::node(me.k.null, vec![]),
+                Syntax::atom(")"),
+            ])
+        };
+        for bd in binders {
+            let k = bd.kind();
+            if k == self.k.implicit_binder || k == self.k.strict_implicit_binder || k == self.k.inst_binder || k == self.k.explicit_binder
+                || k == self.k.hole || bd.is_ident()
+            {
+                new_binders.push(bd.clone());
+                continue;
             }
-            let e = self.destructure_all(&pats, t, body)?;
-            self.m.mk_lambda(&xs, e)
-        })();
-        self.m.set_lctx(saved);
-        r
+            if k == self.k.paren
+                && let Some(ids) = self.fun_binder_ids(&bd.arg(1))
+                && ids.iter().all(|i| !self.resolves_global(i))
+            {
+                for i in ids {
+                    let h = hole(self);
+                    new_binders.push(explicit(self, i, h));
+                }
+                continue;
+            }
+            if k == self.k.type_ascription
+                && let Some(ids) = self.fun_binder_ids(&bd.arg(1))
+            {
+                let t = if bd.arg(3).nargs() > 0 { bd.arg(3).arg(0) } else { hole(self) };
+                for i in ids {
+                    new_binders.push(explicit(self, i, t.clone()));
+                }
+                continue;
+            }
+            let x = self.m.fresh_name("x._@._hyg");
+            let h = hole(self);
+            new_binders.push(explicit(self, Syntax::ident(x), h));
+            matches.push((bd.clone(), x));
+        }
+        if matches.is_empty() {
+            return Ok(None);
+        }
+        let mut body = body.clone();
+        for (p, x) in matches.into_iter().rev() {
+            body = self.mk_match_one(Syntax::ident(x), p, body);
+        }
+        Ok(Some((new_binders, body)))
+    }
+
+    /// `match d with | p => rhs`.
+    pub(super) fn mk_match_one(&mut self, d: Syntax, p: Syntax, rhs: Syntax) -> Syntax {
+        let null = |me: &Self, v: Vec<Syntax>| Syntax::node(me.k.null, v);
+        let discr = Syntax::node(self.k.match_discr, vec![null(self, vec![]), d]);
+        let alt = Syntax::node(self.k.match_alt, vec![Syntax::atom("|"), null(self, vec![null(self, vec![p])]), Syntax::atom("=>"), rhs]);
+        let alts = Syntax::node(self.k.match_alts, vec![null(self, vec![alt])]);
+        Syntax::node(self.k.match_, vec![Syntax::atom("match"), null(self, vec![]), null(self, vec![]), null(self, vec![discr]), Syntax::atom("with"), alts])
+    }
+
+    /// Lean's `getFunBinderIds?`: the identifiers (or holes) of `x`, `_` or `x y z`.
+    fn fun_binder_ids(&self, t: &Syntax) -> Option<Vec<Syntax>> {
+        if t.is_ident() || t.kind() == self.k.hole {
+            return Some(vec![t.clone()]);
+        }
+        if t.kind() == self.k.app {
+            let mut out = vec![t.arg(0)];
+            out.extend(t.arg(1).args().iter().cloned());
+            if out.iter().all(|a| a.is_ident() || a.kind() == self.k.hole) {
+                return Some(out);
+            }
+        }
+        None
+    }
+
+    /// Whether an identifier resolves to a global constant (Lean's `Macro.resolveGlobalName` non-empty).
+    fn resolves_global(&mut self, id: &Syntax) -> bool {
+        let Some(n) = id.ident_name() else { return false };
+        self.resolve_name(n, id.pre(), &[]).is_ok_and(|c| c.iter().any(|(f, _)| matches!(self.m.st_ref().get(*f), E::Const(..))))
     }
 
     fn destructure_all(&mut self, pats: &[(Syntax, Expr)], et: Expr, body: &Syntax) -> R<Expr> {
@@ -539,47 +596,6 @@ impl<C: Core> Elab<C> {
         self.expr_syntax(e)
     }
 
-    /// `match` with one alternative whose patterns are anonymous
-    /// constructors and variables: `casesOn` on each discriminant.
-    pub fn elab_match(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
-        if stx.arg(1).nargs() > 0 || stx.arg(2).nargs() > 0 {
-            return err("unsupported match (generalizing or motive)");
-        }
-        let alts = stx.arg(5).arg(0);
-        if alts.nargs() != 1 {
-            return err("unsupported match with several alternatives");
-        }
-        let alt = alts.arg(0);
-        let mut pats: Vec<Syntax> = Vec::new();
-        fn flat(s: &Syntax, out: &mut Vec<Syntax>, null: Name) {
-            if s.kind() == null {
-                for a in s.args() {
-                    flat(a, out, null);
-                }
-            } else if s.atom_val() != Some(",") {
-                out.push(s.clone());
-            }
-        }
-        flat(&alt.arg(1), &mut pats, self.k.null);
-        let discrs: Vec<Syntax> = stx.arg(3).args().iter().filter(|d| d.kind() == self.k.match_discr).cloned().collect();
-        if discrs.len() != pats.len() || discrs.iter().any(|d| d.arg(0).nargs() > 0) {
-            return err("unsupported match discriminants");
-        }
-        self.try_postpone_if_none_or_mvar(expected)?;
-        let Some(et) = expected else { return err("match: expected type is not known") };
-        let mut vs = Vec::new();
-        for d in &discrs {
-            let v = self.elab(&d.arg(1), None)?;
-            // `tryPostponeIfDiscrTypeIsMVar`
-            let t = self.m.infer(v)?;
-            self.try_postpone_if_mvar(t)?;
-            vs.push(v);
-        }
-        self.synthesize(super::Postpone::Yes)?;
-        let pairs: Vec<(Syntax, Expr)> = pats.into_iter().zip(vs).collect();
-        let rhs = alt.arg(3);
-        self.destructure_all_pub(&pairs, et, &rhs)
-    }
     fn destructure_all_pub(&mut self, pats: &[(Syntax, Expr)], et: Expr, body: &Syntax) -> R<Expr> {
         self.destructure_all(pats, et, body)
     }
