@@ -20,7 +20,7 @@ theorem parameterLevels_spec (W : World) (names : verified_arena.Arena env.NameK
     self.s.list_ids self.s.level_eqs he (fun _ _ h => h)
   refine ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ,
     hi.levelStore u self.s.lists self.s.list_ids self.s.level_eqs he hw
-      (fun _ _ h => h) hi.cache.listIds (hi.cache.levelEqs.mono he), hs, ?_⟩
+      (fun _ _ h => h) hi.cache.listIds (hi.cache.levelEqs.mono he) hi.store.bounds.lists, hs, ?_⟩
   intro result hresult
   cases hresult
   have hr' := hr.imp (fun l c h =>
@@ -58,7 +58,7 @@ theorem levelEq_spec {W G Δ names self a b answer self' u v}
     EnginePost W names G Δ self (.Ok answer, self') (fun _ _ _ result => result = true → u = v) := by
   obtain ⟨cu, hcu, rfl⟩ := hu
   obtain ⟨cv, hcv, rfl⟩ := hv
-  obtain ⟨he, hw, hsound⟩ := Levels.engine_level_eq_spec hi.cache.levelEqs hcu hcv hc
+  obtain ⟨he, hw, hsound⟩ := Levels.engine_level_eq_spec hi.store.universes hi.cache.levelEqs hcu hcv hc
   have hstate := level_eq_state hc
   have hw' : Levels.LevelEqCacheWF names self.s.u.levels self'.s.level_eqs := by
     simpa only [he] using hw
@@ -67,7 +67,7 @@ theorem levelEq_spec {W G Δ names self a b answer self' u v}
   refine ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, ?_, ?_, ?_⟩
   · rw [hstate]
     exact hi.levelStore self.s.u self.s.lists self.s.list_ids self'.s.level_eqs
-      (.refl _) hi.store.universes (fun _ _ h => h) hi.cache.listIds hw'
+      (.refl _) hi.store.universes (fun _ _ h => h) hi.cache.listIds hw' hi.store.bounds.lists
   · rw [hstate]
     exact hs
   · intro result hr ht
@@ -75,11 +75,23 @@ theorem levelEq_spec {W G Δ names self a b answer self' u v}
     funext φ
     exact hsound ht φ
 
-/-- Equality with canonical zero certifies semantic zero in every valuation. -/
+/-- Equality with canonical zero decides semantic zero at every valuation. -/
 theorem levelEqZero_spec (W : World) (names : verified_arena.Arena env.NameKey) :
     NeedsBC.LevelEqZeroSpec W names := by
   intro self l equal self' hc G Δ u hi hu
-  exact levelEq_spec hi hu ⟨.zero, hi.store.universes.zero_reads, rfl⟩ hc
+  obtain ⟨cu, hcu, rfl⟩ := hu
+  have hcomplete := (Levels.engine_level_eq_zero_spec hi.store.universes hi.cache.levelEqs hcu hc).2.2
+  obtain ⟨G', Δ', hg, hf, hi', hs, hp⟩ :=
+    levelEq_spec hi ⟨cu, hcu, rfl⟩ ⟨.zero, hi.store.universes.zero_reads, rfl⟩ hc
+  refine ⟨G', Δ', hg, hf, hi', hs, ?_⟩
+  intro result hr
+  cases hr
+  constructor
+  · exact hp equal rfl
+  · intro he
+    apply hcomplete.mpr
+    intro φ
+    exact congrFun he φ
 
 /-- Equality for interned universe lists is structural list equality. -/
 theorem levelList_eq_spec : Model.EqSpec (Slice.Insts.CoreCmpEq core.cmp.EqU32) := by
@@ -152,9 +164,13 @@ theorem levelList_spec (W : World) (names : verified_arena.Arena env.NameKey) :
         exact hl _ _ (hi.cache.listIds b l hb)
     have hs := StoreExtends.levelStore (Rd.ofEngine names self) self.s.u lists ids self.s.level_eqs
       (.refl _) hl
+    have hlb : lists.val.length ≤ U32.max - 1 := by
+      have := id_lt_stuck hid
+      simp only [hv, List.length_append, List.length_singleton]
+      omega
     refine ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ,
       hi.levelStore self.s.u lists ids self.s.level_eqs (.refl _) hi.store.universes
-        hl hids hi.cache.levelEqs, hs, ?_⟩
+        hl hids hi.cache.levelEqs hlb, hs, ?_⟩
     intro result hr
     cases hr
     exact ⟨levels, hnew, hus⟩

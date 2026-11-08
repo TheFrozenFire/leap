@@ -89,10 +89,11 @@ def ConstructorChecked (J : Checking) (b : Block) (params : List Local)
     ∃ u, J.hasType (params ++ view.fields.take j) false field.type (.sort u) ∧
       (¬ LevelEq result .zero → LevelLE u result)
 
-/-- A data field is fixed when its local occurs as an entire result argument. This criterion uses expression equality, rather than occurrence inside an index. -/
+/-- A field is fixed if the actual run classifies its inferred type as a proposition, or if its local occurs as an entire result argument. The proposition test retains its own inference and weak-head witness. -/
 def FieldsFixed (J : Checking) (params : List Local) (view : ConstructorView) : Prop :=
   ∀ field ∈ view.fields,
-    J.hasType (params ++ view.fields) false field.type (.sort .zero) ∨
+    (∃ type, J.hasType (params ++ view.fields) false field.expr type ∧
+      J.isProp (params ++ view.fields) type true) ∨
       field.expr ∈ view.result.getAppArgs
 
 /-- Large elimination for the block's common result level. A level that can be zero permits large elimination only for one member with no constructor, or with one constructor whose data fields are fixed by result arguments. -/

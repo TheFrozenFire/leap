@@ -73,7 +73,8 @@ verified_impl! {
             if self.tail.is_empty() {return true;}
             if self.private {return false;}
             if let Some(base)=Arc::get_mut(&mut self.base) {
-                base.append(&mut self.tail);
+                if base.is_empty() {std::mem::swap(base,&mut self.tail);}
+                else {base.append(&mut self.tail);}
                 true
             } else {false}
         }
@@ -154,6 +155,29 @@ verified_impl! {
                 None
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn first_freeze_retains_the_suffix_allocation() {
+        let mut arena = Arena::default();
+        for i in 0..1000u32 {
+            arena.push(i);
+        }
+        let allocation = arena.tail.as_ptr();
+        let capacity = arena.tail.capacity();
+        assert!(arena.freeze());
+        assert_eq!(arena.base.as_ptr(), allocation);
+        assert_eq!(arena.base.capacity(), capacity);
+        assert!(arena.tail.is_empty());
+        assert_eq!(arena.base.as_slice(), (0..1000).collect::<Vec<_>>());
+        arena.push(1000);
+        assert!(arena.freeze());
+        assert_eq!(arena.get(1000), &1000);
     }
 }
 

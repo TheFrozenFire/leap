@@ -13,11 +13,12 @@ theorem checker_whnf_spec {W names}
     {before : check.Checker} {e out G Δ σ context}
     (h : check.Checker.whnf before e = ok out)
     (inv : Inv W G Δ names before.en) (closed : W.Closed)
-    (hw : Terms.TermsWF before.en.t before.en.env (localTypes context))
+    (ambient : AmbientLocals context)
+    (hw : Terms.TermsWF before.en.t before.en.env ambient.assignment)
     (telescope : LocalContextReads before.en.t before.en.env before.en.locals.val context)
     (root : EnvRep (Rd.ofEngine names before.en) nbe.ROOT σ) (below : σ.Below Δ.depth)
     (scopeInput : Needs.TermScoping W Δ e) :
-    CheckerPost W names G Δ before.en (out.1, out.2.en) (localTypes context)
+    CheckerPost W names G Δ before.en (out.1, out.2.en) ambient.assignment
       (fun world d _ _ result => result = e ∨ ∃ value normal expr,
         EvalD world d σ e value ∧ WhnfD world d value normal ∧
         ExprReads out.2.en.t out.2.en.env (localTypes context) result expr ∧
@@ -58,7 +59,7 @@ theorem checker_whnf_spec {W names}
         G1 Δ1 value inv1 reading valueBelow valueUsable
       obtain ⟨W2, wx2, env2, locals2, nodes2, levels2, hw2,
         G2, Δ2, hg2, hf2, inv2, hx2, normalCode⟩ :=
-        extension.strengthen W1 G1 Δ1 evaluated _ (localTypes context) _ inv1 hw1 (.whnf whnfCall) normalizedPost
+        extension.strengthen W1 G1 Δ1 evaluated _ ambient.assignment _ inv1 hw1 (.whnf whnfCall) normalizedPost
       dsimp only at env2 locals2 nodes2 levels2 hw2
       have wx2' : TermsWorldExtends W1 W2 evaluated.t normalized.t before.en.env := by
         simpa only [env1] using wx2
@@ -94,7 +95,7 @@ theorem checker_whnf_spec {W names}
         obtain ⟨⟨verdict, quoted⟩, quoteCall, h⟩ := bind_eq_ok h
         cases Result.ok_injective h
         obtain ⟨W3, G3, Δ3, wx3, storage3, hg3, hf3, inv3, hx3, hw3, quotedCode⟩ :=
-          readback W2 G2 Δ2 normalized normalHandle normal _ context inv2 normalReading
+          readback W2 G2 Δ2 normalized normalHandle normal _ context ambient inv2 normalReading
             normalBelow normalUsable' telescope2 hw2 quoteCall
         have wx3' : TermsWorldExtends W2 W3 normalized.t quoted.t before.en.env := by
           simpa only [env2, env1] using wx3
