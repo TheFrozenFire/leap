@@ -271,8 +271,9 @@ test('arguments identifiers translate and serialization inspects accessor descri
 
 test('typed mode keeps the module and annotates functions, bindings and literals by path', () => {
   const file = resolve(here, '../examples/sorting/insert.ts');
-  const typed = translateTyped(file);
+  const typed = translateTyped(file).modules[0];
   assert.deepEqual(typed.module, moduleOf(file));
+  assert.deepEqual(typed.resolved, []);
   const at = path => typed.types.find(([p]) => p.join() === path.join())?.[1];
   const numberArray = { tag: 'array', args: [{ tag: 'number', args: [] }, false] };
   assert.deepEqual(at([2, 1]), { tag: 'fn', args: [[], { tag: 'unknown', args: [] }, [{ tag: 'number', args: [] }, numberArray], null, numberArray] });
@@ -281,6 +282,14 @@ test('typed mode keeps the module and annotates functions, bindings and literals
   fixture('ts', 'export function main(x: any): number { return x; }', file => {
     assert.throws(() => translateTyped(file), /fixture\.ts:1:25: 'any' is unsupported in typed code/);
   });
+});
+
+test('typed mode translates the module graph, with the positions of the requests', () => {
+  const typed = translateTyped(resolve(here, '../examples/sorting/sort.ts'));
+  assert.equal(typed.modules.length, 2);
+  assert.deepEqual(typed.modules[0].resolved, [['./insert.ts', 1]]);
+  assert.deepEqual(typed.modules[0].requestPositions, [[1, 1]]);
+  assert.deepEqual(typed.modules[1].module, moduleOf(resolve(here, '../examples/sorting/insert.ts')));
 });
 
 test('a module graph has its modules, resolved requests and export entries sorted as ParseModule sorts them', () => {
