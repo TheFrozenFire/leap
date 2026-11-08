@@ -360,6 +360,189 @@ theorem RepL.writeFieldArr {L : ν → Loc} {s : σ} {st : State} {Es : List Env
 
 end recv
 
+/-- The object fields of an instance are not the instance. -/
+theorem SVal.Holds.inner_ne {st : State} {l m : Loc} {fs : List (PropertyKey × SVal)} (h : (SVal.inst fs).Holds st l)
+    (hm : m ∈ (SVal.inst fs).inner st l) : m ≠ l := by
+  obtain ⟨P, ls, -, ho, hf, -⟩ := h
+  rw [SVal.inner_inst ho] at hm
+  obtain ⟨p, hp, rfl⟩ := List.mem_map.1 hm
+  obtain ⟨hp, hob⟩ := List.mem_filter.1 hp
+  exact (hf p hp hob).2
+
+/-! ## Calls that write an instance -/
+
+section afterCall
+
+variable {σ ν : Type} [VarNames ν] [Vars σ ν] {Δ : Fn ν}
+
+/-- After a call that kept every object of the state except an instance variable's object and
+object fields, the instance holding its new fields, whose object fields are new objects or ones it
+had: the representation with the instance's new value. -/
+theorem RepL.afterInstCall {L : ν → Loc} {s : σ} {st : State} {Es : List EnvLoc} {scs : List (Scope ν)}
+    (h : RepL Δ L Es scs s st) {x : ν} (hx : LiveR Δ scs x) (hwr : x ∈ Δ.writable)
+    {fs : List (PropertyKey × SVal)} (hfs : Vars.val s x = .inst fs)
+    {fs' : List (PropertyKey × SVal)} {s' : σ} (hx' : Vars.val s' x = .inst fs')
+    (hother : ∀ y, y ≠ x → Vars.val s' y = Vars.val s y) (hok' : (SVal.inst fs').Ok)
+    (hnorecs : ∀ y rs, Vars.val s y ≠ .records rs)
+    {st' : State} (hw : World st') (hrx : Extends Δ.realm st')
+    (hk : KeepsBut st st' (L x :: (SVal.inst fs).inner st (L x))) (hd : (SVal.inst fs').Holds st' (L x))
+    (hprov : ∀ m ∈ (SVal.inst fs').inner st' (L x), st.objs.size ≤ m ∨ m ∈ (SVal.inst fs).inner st (L x)) :
+    RepL Δ L Es scs s' st' := by
+  have hobx : (Vars.val s x).isObj = true := by rw [hfs]; rfl
+  have hdx := h.holdsR hx hobx
+  have hlx : L x < st.objs.size := hdx.lt hobx
+  obtain ⟨ms, hms⟩ : ∃ ms, ms = L x :: (SVal.inst fs).inner st (L x) := ⟨_, rfl⟩
+  rw [← hms] at hk
+  have hinx : (Vars.val s x).inner st (L x) = (SVal.inst fs).inner st (L x) := by rw [hfs]
+  -- the locations of the instance are its own or fresh
+  have hown : ∀ m ∈ ms, Δ.s₀.objs.size ≤ m ∨ m ∈ Δ.owned := by
+    intro m hm
+    simp only [hms, List.mem_cons] at hm
+    rcases hm with rfl | hm
+    · rcases hx with hx | hx
+      · exact (h.objs x hx hobx).2.2.1 hwr
+      · exact (h.recv x hx).2.2.2.2.2.1 hwr
+    · rw [← hinx] at hm; exact (h.inner x hx m hm).2.1 hwr
+  have hneR : ∀ y, LiveR Δ scs y → (Vars.val s y).isObj = true → y ≠ x → L y ∉ ms := by
+    intro y hy hoy hne hm
+    simp only [hms, List.mem_cons] at hm
+    rcases hm with hm | hm
+    · rcases hy with hy | hy
+      · rcases hx with hx | hx
+        · exact h.distinct y x hy hx hoy hobx hne (.inr hwr) hm
+        · exact (h.recv x hx).2.2.2.2.2.2.1 y hy hoy hm
+      · rcases hx with hx | hx
+        · exact (h.recv y hy).2.2.2.2.2.2.1 x hx hobx hm.symm
+        · exact hne (Option.some.inj (hy.symm.trans hx))
+    · rw [← hinx] at hm; exact (h.inner x hx _ hm).2.2.1 y hy hoy rfl
+  have hninner : ∀ y, LiveR Δ scs y → y ≠ x → ∀ m ∈ ms, m ∉ (Vars.val s y).inner st (L y) := by
+    intro y hy hne m hm hm'
+    simp only [hms, List.mem_cons] at hm
+    rcases hm with rfl | hm
+    · exact (h.inner y hy _ hm').2.2.1 x hx hobx rfl
+    · rw [← hinx] at hm; exact (h.inner x hx m hm).2.2.2.1 y hy hne hm'
+  have hobj : ∀ l, l < st.objs.size → l ∉ ms → st'.obj? l = st.obj? l := fun l hl hn => hk.obj l hl hn
+  have hframe : ∀ y, LiveR Δ scs y → (Vars.val s y).isObj = true → y ≠ x →
+      (Vars.val s y).Holds st (L y) → (Vars.val s y).Holds st' (L y) :=
+    fun y hy hoy hne hv => hv.frame hobj hk.intrinsics (hneR y hy hoy hne)
+      (fun rs e => absurd e (hnorecs y rs)) (hninner y hy hne)
+  have hinY : ∀ y, LiveR Δ scs y → y ≠ x → (Vars.val s' y).inner st' (L y) = (Vars.val s y).inner st (L y) := by
+    intro y hy hne
+    rw [hother y hne]
+    cases hv : Vars.val s y with
+    | inst fs'' =>
+      have hd' := h.holdsR hy (by rw [hv]; rfl)
+      rw [hv] at hd'
+      exact SVal.inner_kept (hobj _ (hd'.lt rfl) (hneR y hy (by rw [hv]; rfl) hne))
+    | _ => rfl
+  have hkind : ∀ y, (Vars.val s' y).isObj = (Vars.val s y).isObj := by
+    intro y; by_cases hy : y = x
+    · subst hy; rw [hx', hfs]; rfl
+    · rw [hother y hy]
+  have hbind : ∀ sl ∈ scs.flatten, bindingOf L s' sl = bindingOf L s sl := by
+    intro sl hsl
+    by_cases hv : sl.var = x
+    · simp [bindingOf, hv, hx', hfs, SVal.enc]
+    · simp [bindingOf, hother _ hv]
+  have hxlt : ∀ m ∈ ms, m < st.objs.size := by
+    intro m hm
+    simp only [hms, List.mem_cons] at hm
+    rcases hm with rfl | hm
+    · exact hlx
+    · rw [← hinx] at hm; exact h.inner_lt hx hm
+  refine ⟨h.realmWorld, hw, hrx, ?_, h.realm_s₀, h.fresh, h.menv,
+    (h.chain.congr_bindings hbind).extend hk.env, h.nodup, ?_, ?_, ?_, h.pins, ?_, ?_, ?_, ?_⟩
+  · refine ⟨Nat.le_trans h.keeps.objs_size hk.objs_size, Nat.le_trans h.keeps.envs_size hk.envs_size,
+      fun l hl ho => ?_, fun e he => (hk.env e (Nat.lt_of_lt_of_le he h.keeps.envs_size)).trans (h.keeps.env e he),
+      hk.intrinsics.trans h.keeps.intrinsics, hk.globalEnv.trans h.keeps.globalEnv,
+      fun l hl => (hk.proto l (Nat.lt_of_lt_of_le hl h.keeps.objs_size)).trans (h.keeps.proto l hl)⟩
+    have hnot : l ∉ ms := by
+      intro hm
+      rcases hown l hm with h' | h'
+      · lomega
+      · exact ho h'
+    rw [hk.obj l (Nat.lt_of_lt_of_le hl h.keeps.objs_size) hnot]
+    exact h.keeps.obj l hl ho
+  · intro y hy
+    by_cases hye : y = x
+    · subst hye; rw [hx']; exact hok'
+    · rw [hother y hye]; exact h.oks y hy
+  · intro y hy hoy
+    by_cases hye : y = x
+    · subst hye
+      obtain ⟨-, h2, h3, h4⟩ := h.objs y hy hobx
+      rw [hx']; exact ⟨hd, h2, h3, h4⟩
+    · rw [hother y hye] at hoy ⊢
+      obtain ⟨hdy, h3, h4, h5⟩ := h.objs y hy hoy
+      exact ⟨hframe y (.inl hy) hoy hye hdy, h3, h4, h5⟩
+  · intro y z hy hz hoy hoz hne
+    rw [hkind] at hoy hoz
+    exact h.distinct y z hy hz hoy hoz hne
+  · intro p hp
+    obtain ⟨h1, h3⟩ := h.temps p hp
+    have hpn : p.1 ∉ ms := by
+      intro hm
+      simp only [hms, List.mem_cons] at hm
+      rcases hm with hm | hm
+      · rcases hx with hx | hx
+        · exact h3 x hx hobx hm.symm
+        · exact (h.recv x hx).2.2.2.2.2.2.2 p hp hm.symm
+      · rw [← hinx] at hm; exact (h.inner x hx _ hm).2.2.2.2 p hp rfl
+    exact ⟨by rw [hobj p.1 (lt_of_obj? h1) hpn]; exact h1, fun y hy hoy => by rw [hkind] at hoy; exact h3 y hy hoy⟩
+  · intro r hr
+    obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := h.recv r hr
+    by_cases hrx' : r = x
+    · subst hrx'
+      exact ⟨h1, by rw [hkind]; exact h2, by rw [hx']; exact hok', by rw [hx']; exact hd, h5, h6,
+        fun z hz hoz => by rw [hkind] at hoz; exact h7 z hz hoz, h8⟩
+    · rw [hother r hrx']
+      exact ⟨h1, h2, h3, hframe r (.inr hr) h2 hrx' h4, h5, h6,
+        fun z hz hoz => by rw [hkind] at hoz; exact h7 z hz hoz, h8⟩
+  · intro y hy m hm
+    by_cases hyx : y = x
+    · subst hyx
+      rw [hx'] at hm
+      rcases hprov m hm with hfr | hold
+      · have hst := h.keeps.objs_size
+        refine ⟨by have := h.realm.objs_size; lomega, fun _ => .inl (by lomega), fun z hz hoz e => ?_,
+          fun z hz hne hm' => ?_, fun p hp e => ?_⟩
+        · rw [hkind] at hoz
+          by_cases hzx : z = y
+          · subst hzx; exact hd.inner_ne hm e.symm
+          · have := (h.holdsR hz hoz).lt hoz; lomega
+        · rw [hinY z hz hne] at hm'
+          have := h.inner_lt hz hm'; lomega
+        · have := lt_of_obj? (h.temps p hp).1; lomega
+      · rw [← hinx] at hold
+        obtain ⟨h1, h2, h3, h4, h5⟩ := h.inner y hy m hold
+        refine ⟨h1, h2, fun z hz hoz => by rw [hkind] at hoz; exact h3 z hz hoz, fun z hz hne => ?_, h5⟩
+        rw [hinY z hz hne]; exact h4 z hz hne
+    · rw [hinY y hy hyx] at hm
+      obtain ⟨h1, h2, h3, h4, h5⟩ := h.inner y hy m hm
+      refine ⟨h1, h2, fun z hz hoz => by rw [hkind] at hoz; exact h3 z hz hoz, fun z hz hne hm' => ?_, h5⟩
+      by_cases hzx : z = x
+      · subst hzx
+        rw [hx'] at hm'
+        rcases hprov m hm' with hfr | hold
+        · have := h.inner_lt hy hm; lomega
+        · rw [← hinx] at hold; exact h4 z hz hne hold
+      · rw [hinY z hz hzx] at hm'; exact h4 z hz hne hm'
+  · intro p hp hy fs'' hfs''
+    by_cases hpx : p.1 = x
+    · have := h.protos p hp hy fs (by rw [hpx, hfs])
+      rw [hpx] at this ⊢
+      rw [← hk.proto (L x) hlx] at this; exact this
+    · rw [hother _ hpx] at hfs''
+      have hne := hneR p.1 hy (by rw [hfs'']; rfl) hpx
+      have := h.protos p hp hy fs'' hfs''
+      have hlt : L p.1 < st.objs.size := by
+        simp only [protoOf, Option.bind_eq_some_iff] at this
+        obtain ⟨o, ho, -⟩ := this; exact lt_of_obj? ho
+      simp only [protoOf, hobj _ hlt hne]
+      exact this
+
+end afterCall
+
 /-! ## Calls of methods -/
 
 section calls
