@@ -840,6 +840,7 @@ import Proof.Nbe.ProvenanceJoin
 import Proof.Nbe.ProvenanceLit
 import Proof.Nbe.ProvenanceNative
 import Proof.Nbe.ProvenanceOrder
+import Proof.Nbe.ProvenanceOrderCases
 import Proof.Nbe.ProvenanceProj
 import Proof.Nbe.ProvenanceSlot
 import Proof.Nbe.QuoteBinder
