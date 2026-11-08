@@ -638,6 +638,7 @@ import Proof.Native.UniverseSequence
 import Proof.Native.Versions
 import Proof.Native.Worklist
 import Proof.Native.World
+import Proof.Nbe.AbsentArgumentsBC
 import Proof.Nbe.AllocateLocalBE
 import Proof.Nbe.AllocationBE
 import Proof.Nbe.AppFootprintBE
@@ -649,6 +650,7 @@ import Proof.Nbe.ApplyFootprintBE
 import Proof.Nbe.AsNatFootprint
 import Proof.Nbe.BetaCompatible
 import Proof.Nbe.BinderFootprintBT
+import Proof.Nbe.BinderMaskBT
 import Proof.Nbe.Bodies
 import Proof.Nbe.Bridge
 import Proof.Nbe.Cache
@@ -664,6 +666,7 @@ import Proof.Nbe.CodeRepCoherence
 import Proof.Nbe.Cold
 import Proof.Nbe.ColdLiterals
 import Proof.Nbe.ColdSupport
+import Proof.Nbe.ComparisonCacheBC
 import Proof.Nbe.Compat
 import Proof.Nbe.CompatSound
 import Proof.Nbe.CompoundFootprintBE
@@ -672,7 +675,9 @@ import Proof.Nbe.CongruentBinder
 import Proof.Nbe.CongruentClosure
 import Proof.Nbe.CongruentSpines
 import Proof.Nbe.CongruentStep
+import Proof.Nbe.ConstLevelsPrimitiveBE
 import Proof.Nbe.ConstantFootprintBT
+import Proof.Nbe.ConstantPrimitiveBE
 import Proof.Nbe.Contracts
 import Proof.Nbe.Conv
 import Proof.Nbe.ConvClosure
@@ -690,6 +695,7 @@ import Proof.Nbe.DeclSubst
 import Proof.Nbe.DeclSyntax
 import Proof.Nbe.DeclaredSignature
 import Proof.Nbe.DefinitionFootprint
+import Proof.Nbe.DefinitionSyntaxBR
 import Proof.Nbe.DelayedType
 import Proof.Nbe.Delta
 import Proof.Nbe.DeltaActions
@@ -722,6 +728,7 @@ import Proof.Nbe.GuardBE
 import Proof.Nbe.HeadComparisonBC
 import Proof.Nbe.HeadFootprintBT
 import Proof.Nbe.IORel
+import Proof.Nbe.ImportLevelPrimitiveBE
 import Proof.Nbe.InferAppsBT
 import Proof.Nbe.InferBT
 import Proof.Nbe.InferBinderLevelPrefix
@@ -750,6 +757,7 @@ import Proof.Nbe.LamArgsFootprintBE
 import Proof.Nbe.LamArgsLoopFootprintBE
 import Proof.Nbe.LambdaClosure
 import Proof.Nbe.Lambdas
+import Proof.Nbe.LeadingArgsBR
 import Proof.Nbe.LeafBE
 import Proof.Nbe.LeafBuildBE
 import Proof.Nbe.LeafCacheBE
@@ -760,6 +768,8 @@ import Proof.Nbe.LetLoopFootprintBE
 import Proof.Nbe.LevelListEquality
 import Proof.Nbe.LevelPrimitives
 import Proof.Nbe.LevelSupport
+import Proof.Nbe.ListPrimitiveBE
+import Proof.Nbe.LiteralPrimitiveBE
 import Proof.Nbe.LocalBE
 import Proof.Nbe.LocalCacheObstruction
 import Proof.Nbe.LocalContext
@@ -787,11 +797,17 @@ import Proof.Nbe.MemoPrefixTables
 import Proof.Nbe.MemoPrefixWorld
 import Proof.Nbe.MemoStoreReads
 import Proof.Nbe.Milestone
+import Proof.Nbe.NamedPrimitiveBE
+import Proof.Nbe.NatConstructorBC
+import Proof.Nbe.NatPredecessorBC
+import Proof.Nbe.NatPrimitiveBE
 import Proof.Nbe.NativeFootprint
 import Proof.Nbe.NeedsBC
 import Proof.Nbe.NeedsBE
 import Proof.Nbe.NeedsBR
 import Proof.Nbe.NeedsBT
+import Proof.Nbe.NeutralCacheBE
+import Proof.Nbe.NeutralPrimitiveBE
 import Proof.Nbe.NodeCongr
 import Proof.Nbe.OriginPreservation
 import Proof.Nbe.PeelBE
@@ -822,9 +838,12 @@ import Proof.Nbe.ProvenanceCodomain
 import Proof.Nbe.ProvenanceEta
 import Proof.Nbe.ProvenanceGap
 import Proof.Nbe.ProvenanceInfer
+import Proof.Nbe.ProvenanceInst
+import Proof.Nbe.ProvenanceInterpGap
 import Proof.Nbe.ProvenanceJoin
 import Proof.Nbe.ProvenanceLit
 import Proof.Nbe.ProvenanceNative
+import Proof.Nbe.ProvenanceOrder
 import Proof.Nbe.ProvenanceProj
 import Proof.Nbe.ProvenanceSlot
 import Proof.Nbe.QuoteBinder
@@ -884,6 +903,8 @@ import Proof.Nbe.ReductionUnfold
 import Proof.Nbe.RegisterLocalBE
 import Proof.Nbe.Rename
 import Proof.Nbe.RootEnv
+import Proof.Nbe.RuleSyntaxBR
+import Proof.Nbe.SameClosureBC
 import Proof.Nbe.Scope
 import Proof.Nbe.SemanticAgree
 import Proof.Nbe.SemanticCases
@@ -902,6 +923,7 @@ import Proof.Nbe.SemanticSpec
 import Proof.Nbe.SemanticStorage
 import Proof.Nbe.SemanticSupport
 import Proof.Nbe.SemanticViews
+import Proof.Nbe.ShiftRightBR
 import Proof.Nbe.Signature
 import Proof.Nbe.SignatureSupport
 import Proof.Nbe.Sized
@@ -909,6 +931,7 @@ import Proof.Nbe.SizedInversion
 import Proof.Nbe.SortFootprintBT
 import Proof.Nbe.SortLevelPrefix
 import Proof.Nbe.SortPrimitiveBE
+import Proof.Nbe.SpineAllocationBE
 import Proof.Nbe.SpineCollect
 import Proof.Nbe.SpineCollectSupport
 import Proof.Nbe.SpineDispatch
@@ -923,6 +946,7 @@ import Proof.Nbe.StoreReset
 import Proof.Nbe.StringCodeBE
 import Proof.Nbe.StringConstructorBE
 import Proof.Nbe.StringConstructorFootprintBE
+import Proof.Nbe.StringIteratorBE
 import Proof.Nbe.StringListBE
 import Proof.Nbe.StringListFootprintBE
 import Proof.Nbe.StringLoopBE
@@ -931,6 +955,7 @@ import Proof.Nbe.StringPrefixSupportBE
 import Proof.Nbe.StringSupportBE
 import Proof.Nbe.StructuralNames
 import Proof.Nbe.StructureEta
+import Proof.Nbe.SubstLevelPrimitiveBE
 import Proof.Nbe.Support
 import Proof.Nbe.TableBE
 import Proof.Nbe.TableClearable
@@ -1113,6 +1138,7 @@ import Proof.Terms.Invariant
 import Proof.Terms.LeafFlags
 import Proof.Terms.LevelEquiv
 import Proof.Terms.LocalAssignment
+import Proof.Terms.Mask
 import Proof.Terms.Memo
 import Proof.Terms.Metadata
 import Proof.Terms.NodeEq

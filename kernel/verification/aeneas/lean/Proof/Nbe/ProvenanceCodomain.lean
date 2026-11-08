@@ -483,8 +483,11 @@ theorem iota_ctor_link {W : World} {Δ arg M} (hctor : CtorSim W Δ arg M) (hlam
   · exact Or.inl ⟨n', by omega, hp⟩
   · exact Or.inr hnat
 
-theorem ArgsLinked.refl {W : World} {Δ arg} (xs : List CVal) (B : Nat) : ArgsLinked W Δ arg xs xs B :=
-  ⟨rfl, fun j a a' ha ha' => by rw [ha] at ha'; cases ha'; exact ⟨0, Nat.zero_le _, .refl⟩⟩
+theorem ArgsLinked.refl {W : World} {Δ arg} (xs : List CVal) (B : Nat)
+    (hf : ∀ x ∈ xs, DesigFresh arg x) : ArgsLinked W Δ arg xs xs B :=
+  ⟨rfl, fun j a a' ha ha' => by
+    have := hf a (List.mem_of_getElem? ha)
+    rw [ha] at ha'; cases ha'; exact ⟨0, Nat.zero_le _, .refl this⟩⟩
 
 /-- A literal major converted to a constructor: the constructor and its
 arguments. The supplied constructor exposures of two expansions are compared
@@ -511,7 +514,7 @@ theorem iotaLit_link {W : World} {Δ arg M} (hwf : ReductionWF W)
           cases hz.unique hz'
           simp [appArgs] at hc hc'
           subst hc hc'
-          exact ⟨0, by omega, rfl, ArgsLinked.refl _ _⟩
+          exact ⟨0, by omega, rfl, ArgsLinked.refl _ _ (fun x hx => by simp at hx)⟩
         | succ k =>
           obtain ⟨sc, cl, hs, -, he⟩ := hn
           obtain ⟨sc', cl', hs', -, he'⟩ := hn'
@@ -519,7 +522,8 @@ theorem iotaLit_link {W : World} {Δ arg M} (hwf : ReductionWF W)
           cases hs.unique hs'
           simp [appArgs] at hc hc'
           subst hc hc'
-          exact ⟨0, by omega, rfl, ArgsLinked.refl _ _⟩
+          exact ⟨0, by omega, rfl, ArgsLinked.refl _ _ (fun x hx => by
+            simp at hx; subst hx; exact fun _ _ _ _ => by simp [CVal.Fresh])⟩
   | str e =>
     cases h with
     | litStr hs hw =>

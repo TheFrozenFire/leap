@@ -1,4 +1,5 @@
 import Proof.Nbe.InferLoopSupportBT
+import Proof.Nbe.BinderMaskBT
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -44,7 +45,7 @@ theorem infer_nextBT {α : Type} {iter : core.iter.adapters.rev.Rev (core.slice.
 arguments, and retains suspended instantiation across recursive iterations. -/
 theorem infer_compound_loop_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
-    (huses : PiUsesBinderBT W names) (hunused : UnusedValueBT W names) :
+    (hunused : UnusedValueBT W names) :
     Contract.infer_compound_loop W names (Proof.Core.body fs) := by
   intro iter self check env e head args ty prior out h G Δ σ key o tc hi he hscE hoe hk hu ht hterms hscArgs
   dsimp only [Proof.Core.infer_compound_loop, Proof.Core.body] at h
@@ -91,7 +92,7 @@ theorem infer_compound_loop_body (W : World) (names : verified_arena.Arena env.N
         have hg02 := hg1.trans hg2 hs1
         have hf02 := hf1.trans hf2
         have hs02 := hs1.trans hs2
-        obtain ⟨hen3, hyes, hno⟩ := huses en2 p uses en3 G2 Δ2 P hc3 hi2 (hP.monoBT hs2)
+        obtain ⟨hen3, hyes, hno⟩ := piUsesBinder_of_invBT W names en2 p uses en3 G2 Δ2 P hc3 hi2 (hP.monoBT hs2)
         subst en3
         obtain ⟨selected, hselect, hr⟩ := bind_eq_ok hr
         change inferArgEvalBT fs en2 env a uses = ok selected at hselect

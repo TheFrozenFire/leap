@@ -72,7 +72,7 @@ theorem iotaRuleChoice_spec {W names fs} (ih : CoreSpec W names fs)
   | none =>
     simp only [hm] at h
     obtain ⟨⟨r1, en1⟩, hsub, h⟩ := bind_eq_ok h
-    obtain ⟨G1, Δ1, hg1, hf1, hi1, hx1, hq1⟩ := hroot self n levels _ hsub G Δ us d hi hls hd
+    obtain ⟨G1, Δ1, hg1, hf1, hi1, hx1, hq1⟩ := hroot self n levels _ hsub G Δ us d hi hls hd harity
     cases r1 with
     | Err err =>
       dsimp! at h

@@ -42,11 +42,11 @@ def UnderBoolSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop 
         AtOrigin g (G.pairOrigin P dom) d fun d' =>
           ∃ k, a.Fresh k ∧ D.Fresh k ∧ rel d' a (.rigidVar k D))
 
-/-- Universe-substitution roots preserve the engine invariant and are independent empty environments. -/
+/-- Universe-substitution roots at matching declaration arity preserve the engine invariant and are independent empty environments. -/
 def SubstRootSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
   ∀ self n levels out, nbe.Engine.subst_root self n levels = ok out →
     ∀ G Δ us d, Inv W G Δ names self → (Rd.ofEngine names self).LvlsReads levels us →
-      W.decl n = some d →
+      W.decl n = some d → d.params.length = us.length →
       EnginePost W names G Δ self out (fun _ g R root =>
         EnvRep R root (CEnv.root d.params us) ∧ g.handles.env root = .independent)
 

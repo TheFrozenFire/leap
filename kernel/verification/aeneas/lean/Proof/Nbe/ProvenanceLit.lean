@@ -113,7 +113,7 @@ theorem strList_link {W : World} {Δ arg} (hwf : ReductionWF W) :
               simp at ha ha'; subst ha ha'
               exact Prov.tag_apps (xs := [_]) (xs' := [_]) hncl hncl' rfl (fun j a a' ha ha' => by
                 cases j with
-                | zero => simp at ha ha'; subst ha ha'; exact .refl
+                | zero => simp at ha ha'; subst ha ha'; exact .refl (fun _ _ _ _ => by simp [CVal.Fresh])
                 | succ j => simp at ha)
             | 2 => simp at ha ha'; subst ha ha'; exact hLL
             | _ + 3 => simp at ha)

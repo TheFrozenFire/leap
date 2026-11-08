@@ -1,4 +1,5 @@
 import Proof.Nbe.ProjectionSelectBT
+import Proof.Nbe.BinderMaskBT
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -13,7 +14,7 @@ set_option maxSynthPendingDepth 128
 Prop fields, and checks the selected field's final domain. -/
 theorem projection_type_loop0_loop0_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
-    (huses : PiUsesBinderBT W names) (hunused : UnusedValueBT W names) :
+    (hunused : UnusedValueBT W names) :
     Contract.projection_type_loop0_loop0 W names (Proof.Core.body fs) := by
   intro iter self s st n i check st1 sn ls sp params indices ctors i1 v i2 params1 indices1 b v1 b1 b2 prop ty type_args s1 s2 e s3 s4 e1 s5 s6 e2 s7 s8 e3 s9 s10 e4 out h G Δ S key o tc hi hS hscS hos hk hu ht hend hle hnm
   dsimp only [Proof.Core.projection_type_loop0_loop0, Proof.Core.body] at h
@@ -66,7 +67,7 @@ theorem projection_type_loop0_loop0_body (W : World) (names : verified_arena.Are
       obtain ⟨P, hP, hscP, hop, hatP, hcap, hscTerms⟩ := hq1 p rfl
       obtain ⟨res, hr, h⟩ := bind_eq_ok h
       obtain ⟨⟨uses, en2⟩, hc2, hr⟩ := bind_eq_ok hr
-      obtain ⟨hen2, hyes, hno⟩ := huses en1 p uses en2 G1 Δ1 P hc2 hi1 hP
+      obtain ⟨hen2, hyes, hno⟩ := piUsesBinder_of_invBT W names en1 p uses en2 G1 Δ1 P hc2 hi1 hP
       subst en2
       obtain ⟨select, hselect, hr⟩ := bind_eq_ok hr
       change projectionSelectBT fs en1 p s n iter.start prop uses iter1 = ok select at hselect
