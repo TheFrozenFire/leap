@@ -668,6 +668,9 @@ import Proof.Nbe.ConvLoop
 import Proof.Nbe.Conversion
 import Proof.Nbe.ConversionActions
 import Proof.Nbe.ConversionEffects
+import Proof.Nbe.CoreApplications
+import Proof.Nbe.CoreOrder
+import Proof.Nbe.CoreSpec
 import Proof.Nbe.DeclInversion
 import Proof.Nbe.DeclRules
 import Proof.Nbe.DeclSubst
@@ -863,6 +866,7 @@ import Proof.Nbe.SpinePairs
 import Proof.Nbe.StepDispatch
 import Proof.Nbe.StepShapes
 import Proof.Nbe.StepSupport
+import Proof.Nbe.StoreReset
 import Proof.Nbe.StringCodeBE
 import Proof.Nbe.StringConstructorBE
 import Proof.Nbe.StringConstructorFootprintBE
