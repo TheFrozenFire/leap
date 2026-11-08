@@ -669,6 +669,7 @@ import Proof.Nbe.DelayedType
 import Proof.Nbe.Delta
 import Proof.Nbe.DeltaActions
 import Proof.Nbe.DeltaDefinitions
+import Proof.Nbe.DerivesCases
 import Proof.Nbe.ElimsBE
 import Proof.Nbe.ElimsFootprintBE
 import Proof.Nbe.ElimsLoopFootprintBE
@@ -708,6 +709,7 @@ import Proof.Nbe.InferLoopBT
 import Proof.Nbe.InferLoopSupportBT
 import Proof.Nbe.InferStampBT
 import Proof.Nbe.InferSupportBT
+import Proof.Nbe.Joint
 import Proof.Nbe.Judgments
 import Proof.Nbe.LamArgsFootprintBE
 import Proof.Nbe.LamArgsLoopFootprintBE
