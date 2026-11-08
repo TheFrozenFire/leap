@@ -729,7 +729,7 @@ macro "ts_no_break" : tactic => `(tactic| repeat' (first | apply Shallow.SM.NoBr
 /-- A loop body without `return` statements never leaves by `return`. -/
 macro "ts_no_return" : tactic => `(tactic| repeat' (first | apply Shallow.SM.NoRet.seq | apply Shallow.SM.NoRet.ite | apply Shallow.SM.NoRet.forOf | apply Shallow.SM.NoRet.forLoop | apply Shallow.SM.NoRet.whileLoop | apply Shallow.SM.NoRet.step | apply Shallow.SM.NoRet.skip | apply Shallow.SM.NoRet.lift | apply Shallow.SM.NoRet.brk | apply Shallow.SM.NoRet.cont))
 
-/-- Replays a loop entry using normalized copies of its branch facts, preserving arithmetic hypotheses and quantified contract witnesses. -/
+/-- Replays a loop entry using normalized copies of its branch facts. Explicit rewrite proofs keep the kernel from reducing a whole entry computation across integer coercions. -/
 elab "ts_entry " "[" eqs:term,* "]" : tactic => do
   let mut simps ← eqs.getElems.mapM fun f => `(Lean.Parser.Tactic.simpLemma| $f:term)
   let mut copies := #[]
@@ -744,12 +744,12 @@ elab "ts_entry " "[" eqs:term,* "]" : tactic => do
       let (_, next) ← (← getMainGoal).note name (mkFVar d.fvarId)
       replaceMainGoal [next]
       copies := copies.push (mkIdent name)
-  let normalize ← `(tactic| simp (disch := first | assumption | omega)
+  let normalize ← `(tactic| simp (config := { implicitDefEqProofs := false }) (disch := first | assumption | omega)
     [ts_model, Shallow.ite_pos, Shallow.ite_neg, Shallow.dite_pos, Shallow.dite_neg,
       $simps,*, -Array.size_eq_zero_iff] at $copies:ident*)
   unless copies.isEmpty do evalTactic normalize
   let facts ← copies.mapM fun f => `(Lean.Parser.Tactic.simpLemma| $f:ident)
-  evalTactic (← `(tactic| simp (disch := first | assumption | omega)
+  evalTactic (← `(tactic| simp (config := { implicitDefEqProofs := false }) (disch := first | assumption | omega)
     [ts_model, Shallow.ite_pos, Shallow.ite_neg, Shallow.dite_pos, Shallow.dite_neg,
       $simps,*, $facts,*, -Array.size_eq_zero_iff]))
 

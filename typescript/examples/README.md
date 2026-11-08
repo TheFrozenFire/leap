@@ -122,6 +122,8 @@ A permutation postcondition contributes its length equality to the generated `_s
 
 A specification predicate can have a proved bridge to a canonical library predicate. Register it with `ts_spec_bridge lemma_name`, for example `ts_spec_bridge isSorted_sorted` for a theorem `isSorted xs = some true ↔ Sorted xs`. Registration adds the theorem to `ts_predicate` and retries waiting obligations. Class invariants can call specification predicates; the generator emits their dependencies before the invariant. `ts_exec` and `ts_auto` use this set to present library predicates in residual goals; the bridge itself is an ordinary kernel-checked theorem.
 
+Loop entry replay uses explicit simplifier rewrite proofs (`implicitDefEqProofs := false`). This keeps the proof shallow when an entry state contains a length coerced to an integer, such as `↑weights.size`, and allocates nested arrays from that length. [`LoopEntry.lean`](../semantics/test/verify/LoopEntry.lean) checks this case through `ts_loop`.
+
 ### A worked example
 
 [`generated/accumulators.ts`](generated/accumulators.ts) states its result with a postcondition and its loop with an invariant:
@@ -167,31 +169,31 @@ theorem Sorting.Merge.merge.loop_1.preserved -- sorting/mergeSort.ts:42:3: loop 
 
 ### Coverage on the examples
 
-| Lean module | obligations | automatic | hand proofs |
+| Lean module | obligations | automatic (share) | hand proofs |
 | --- | ---: | ---: | ---: |
-| `Generated` | 60 | 58 | 2 |
-| `Sorting/Insert`, `Sorting/Insertion` | 7 | 5 | 2 |
-| `Sorting/Merge` | 9 | 6 | 3 |
-| `TheAlgorithms/LinearSearch` | 4 | 3 | 1 |
-| `TheAlgorithms/MergeSort` | 9 | 6 | 3 |
-| `TheAlgorithms/CalculateMean` | 2 | 1 | 1 |
-| `TheAlgorithmsShallow/BinarySearch` | 8 | 2 | 6 |
-| `TheAlgorithmsShallow/BubbleSort` | 8 | 6 | 2 |
-| `TheAlgorithmsShallow/InsertionSort` | 8 | 4 | 4 |
-| `TheAlgorithmsShallow/SelectionSort` | 8 | 6 | 2 |
-| `EsToolkit/Sum` | 4 | 4 | 0 |
-| `EsToolkit/Mean` | 2 | 1 | 1 |
-| `EsToolkit/SortedIndex` | 6 | 5 | 1 |
-| `EsToolkit/Partition` | 5 | 4 | 1 |
-| `EsToolkit/Difference` | 5 | 4 | 1 |
-| `EsToolkit/Intersection` | 4 | 4 | 0 |
-| `EsToolkit/Compact` | 4 | 3 | 1 |
-| `EsToolkit/Uniq` | 6 | 5 | 1 |
-| `EsToolkit/TakeWhile` | 6 | 4 | 2 |
-| `EsToolkit/DropWhile` | 4 | 2 | 2 |
-| `TheAlgorithms/Heap` | 25 | 6 | 19 |
-| `TheAlgorithms/Stack` (`stack.ts`, `array_queue.ts`) | 14 | 11 | 3 |
-| `TheAlgorithms/Knapsack` | 7 | 0 | 7 |
+| `Generated` | 60 | 58 (96.7%) | 2 |
+| `Sorting/Insert`, `Sorting/Insertion` | 7 | 5 (71.4%) | 2 |
+| `Sorting/Merge` | 9 | 6 (66.7%) | 3 |
+| `TheAlgorithms/LinearSearch` | 4 | 3 (75.0%) | 1 |
+| `TheAlgorithms/MergeSort` | 9 | 6 (66.7%) | 3 |
+| `TheAlgorithms/CalculateMean` | 2 | 1 (50.0%) | 1 |
+| `TheAlgorithmsShallow/BinarySearch` | 8 | 2 (25.0%) | 6 |
+| `TheAlgorithmsShallow/BubbleSort` | 8 | 6 (75.0%) | 2 |
+| `TheAlgorithmsShallow/InsertionSort` | 8 | 4 (50.0%) | 4 |
+| `TheAlgorithmsShallow/SelectionSort` | 8 | 6 (75.0%) | 2 |
+| `EsToolkit/Sum` | 4 | 4 (100.0%) | 0 |
+| `EsToolkit/Mean` | 2 | 1 (50.0%) | 1 |
+| `EsToolkit/SortedIndex` | 6 | 5 (83.3%) | 1 |
+| `EsToolkit/Partition` | 5 | 4 (80.0%) | 1 |
+| `EsToolkit/Difference` | 5 | 4 (80.0%) | 1 |
+| `EsToolkit/Intersection` | 4 | 4 (100.0%) | 0 |
+| `EsToolkit/Compact` | 4 | 3 (75.0%) | 1 |
+| `EsToolkit/Uniq` | 6 | 5 (83.3%) | 1 |
+| `EsToolkit/TakeWhile` | 6 | 4 (66.7%) | 2 |
+| `EsToolkit/DropWhile` | 4 | 2 (50.0%) | 2 |
+| `TheAlgorithms/Heap` | 25 | 6 (24.0%) | 19 |
+| `TheAlgorithms/Stack` (`stack.ts`, `array_queue.ts`) | 14 | 11 (78.6%) | 3 |
+| `TheAlgorithms/Knapsack` | 7 | 0 (0.0%) | 7 |
 | total | 215 | 150 (69.8%) | 65 |
 
 Bubble sort, selection sort and iterative binary search carry their loop invariants as tags. Their loop inductions and semantic models are generated; hand proofs discharge preservation and the remaining entry or finishing obligations. Insertion sort states its held-value hole using loop-entry snapshots in nested-loop contracts. Recursive binary search's contract fixes the initial window, so its induction hypothesis does not apply to recursive subwindows; the hand proof strengthens the statement to arbitrary windows.
@@ -217,7 +219,7 @@ The hand proofs fall into the following groups. Names are relative to the namesp
 | `thealgorithms/shallow/binary_search.ts` | `binarySearchRecursive.returns`, `binarySearchRecursive.ensures_1`, `binarySearchRecursive.ensures_2` | The contract fixes the initial window; its induction hypothesis therefore does not apply to recursive subwindows. The proof strengthens the contract to arbitrary windows. |
 | `estoolkit/sortedIndex.ts` | `sortedIndex.loop_1.preserved` | Order transitivity extends the excluded prefix or suffix after each unsigned midpoint comparison. |
 | `estoolkit/mean.ts` | `mean.ensures_1` | Connect the imported `sum` contract to the NaN result of `0 / 0`. |
-| `thealgorithms/data_structures/heap.ts` | `MinHeap.bubbleUp` (3), `MinHeap.sinkDown` (7) | Translate quantified contracts to heap-hole predicates; preserve heap order and permutations through swaps, child selection and loop exits. The `hasNoNaN` specification uses a registered bridge to `NoNaN`. |
+| `thealgorithms/data_structures/heap.ts` | `MinHeap.bubbleUp` (3), `MinHeap.sinkDown` (7) | Preserve heap order and permutations through swaps, child selection and loop exits. Registered predicate bridges translate the quantified contracts to `HeapOrd`, `UpHole`, `DownHole` and `NoNaN`. |
 | `thealgorithms/data_structures/heap.ts` | `MinHeap.insert` (4), `MinHeap.extract` (5) | Establish helper preconditions and transfer heap order, no-NaN and multiset facts through append, root removal and the helper contracts. |
 | `thealgorithms/data_structures/stack.ts`, `array_queue.ts` | `Stack.push.returns`, `Stack.push.ensures_1`, `ArrayQueue.dequeue.ensures_1` | Resolve bounded push branches and relate the shifted element and remainder to the original queue. |
 | `estoolkit/partition.ts` | `partition.loop_1.preserved` | Extend the prefix filter of the branch the predicate takes by the next element and keep the other. |
@@ -227,7 +229,7 @@ The hand proofs fall into the following groups. Names are relative to the namesp
 | `estoolkit/takeWhile.ts` | `takeWhile.loop_1.preserved`, `takeWhile.ensures_3` | Extend the prefix by the accepted element; distinguish the normal loop exit from the `break` at a rejected element. |
 | `estoolkit/dropWhile.ts` | `dropWhile.ensures_2`, `dropWhile.ensures_3` | Case on `findIndexI_spec`: no rejected element, or a first one at the start of the suffix. |
 | `thealgorithms/calculate_mean.ts` | `calculateMean.ensures_1` | `reduceI_eq` turns the model's `reduce` into the contract's `Array.foldl`. |
-| `thealgorithms/dynamic_programming/knapsack.ts` | `knapsack.loop_1.init`, `knapsack.loop_1.preserved`, `knapsack.loop_2.init`, `knapsack.loop_2.preserved`, `knapsack.returns`, `knapsack.ensures_1`, `knapsack.ensures_2` | Evaluate the table's allocation, reads and writes at natural indices and unfold one step of the `best` model per cell; compose the outer iteration from the inner loop's entry and exit. The automation does not unfold `fill2`, `read2` and `upd2`, and its replay of the outer loop's entry produces a proof term the kernel rejects. |
+| `thealgorithms/dynamic_programming/knapsack.ts` | `knapsack.loop_1.init`, `knapsack.loop_1.preserved`, `knapsack.loop_2.init`, `knapsack.loop_2.preserved`, `knapsack.returns`, `knapsack.ensures_1`, `knapsack.ensures_2` | Evaluate the table's allocation, reads and writes at natural indices and unfold one step of the `best` model per cell; compose the outer iteration from the inner loop's entry and exit. The automation does not unfold `fill2`, `read2` and `upd2` or the recurrence's one-step equations. |
 
 The hand proofs supply invariants or strengthened induction hypotheses, connect recursive specification models to the library's order predicates, and prove the merge invariant's order properties. They use the same execution tactics and `JS.Verify.Lib` lemmas as the automatic stages.
 
