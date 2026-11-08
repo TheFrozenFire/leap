@@ -194,8 +194,71 @@ impl R<'_> {
 
 /// Write the snapshot to `dir`, whose terms mention the first `env_names` names; its stamp, which data built
 /// against its name table records (see `load`).
-pub fn save(dir: &Path, st: &Store, env: &Env, env_names: u32) -> std::io::Result<u64> {
+/// A module of the environment as `build-env` ingested it: the hash of its export, and the numbers of names, symbols,
+/// levels, level lists, terms, big numbers, strings and constants after it.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct ModuleRec {
+    pub hash: u64,
+    pub bounds: [u32; 8],
+}
+
+/// The modules the snapshot in `dir` was built from (`modules.bin`), none if it records none.
+pub fn read_modules(dir: &Path) -> Vec<ModuleRec> {
+    match std::fs::read(dir.join("modules.bin")) {
+        Ok(b) => b.chunks_exact(size_of::<ModuleRec>()).map(bytemuck::pod_read_unaligned).collect(),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// The snapshot state after the modules whose last record has `bounds`: the snapshot in `dir` up to them, with hash
+/// tables of their own, and their constants.
+pub fn load_prefix(dir: &Path, bounds: &[u32; 8]) -> (Store, Vec<Const>) {
+    let [names, syms, levels, lists, nodes, nbig, nstr, nconsts] = bounds.map(|x| x as usize);
+    let data = std::fs::read(dir.join("env.bin")).expect("env.bin");
+    let mut r = R(&data, 0);
+    r.u32();
+    let mut lv = LevelStore::new();
+    for i in 0..r.u32() as usize {
+        let (t, a, b) = (r.u32(), r.u32(), r.u32());
+        if i + 1 < levels {
+            lv.mk(match t {
+                0 => LNode::Succ(Level(a)),
+                1 => LNode::Max(Level(a), Level(b)),
+                2 => LNode::IMax(Level(a), Level(b)),
+                _ => LNode::Param(Name(a)),
+            });
+        }
+    }
+    for i in 0..r.u32() as usize {
+        let ls: Vec<Level> = (0..r.u32()).map(|_| Level(r.u32())).collect();
+        if i + 1 < lists {
+            lv.list(&ls);
+        }
+    }
+    let mut bignats: Vec<BigUint> = (0..r.u32()).map(|_| BigUint::from_bytes_le(r.bytes())).collect();
+    let mut lit_strs: Vec<Box<str>> = (0..r.u32()).map(|_| std::str::from_utf8(r.bytes()).unwrap().into()).collect();
+    bignats.truncate(nbig);
+    lit_strs.truncate(nstr);
+    assert!(lv.len() == levels && lv.list_len() == lists && bignats.len() == nbig && lit_strs.len() == nstr, "a prefix beyond the snapshot");
+    let node_s: &'static [Node] = &bytemuck::cast_slice(map(&dir.join("nodes.bin")))[..nodes];
+    let info: &'static [Info] = &bytemuck::cast_slice(map(&dir.join("info.bin")))[..nodes];
+    let table = Vec::leak(expr::build_table(&[info]));
+    let mut ex = Exprs::new(Base { nodes: node_s, info, table }, bignats, lit_strs);
+    ex.base_limits = [names as u32, levels as u32, lists as u32, nbig as u32, nstr as u32];
+    let mut r = R(map(&dir.join("consts.bin")), 0);
+    let consts = (0..nconsts).map(|_| read_const(&mut r)).collect();
+    (Store { names: Names::map_prefix(dir, names, syms), lv, ex, pool: MapPool::default() }, consts)
+}
+
+/// Write the snapshot of `st` and `env`, built from the modules `modules` records, to `dir`. Its `modules.bin`
+/// is removed first and written last, so that only a complete snapshot records its modules.
+pub fn save(dir: &Path, st: &Store, env: &Env, env_names: u32, modules: &[ModuleRec]) -> std::io::Result<u64> {
     std::fs::create_dir_all(dir)?;
+    match std::fs::remove_file(dir.join("modules.bin")) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
     let stamp = save_names(dir, &st.names)?;
     let mut w = W(Vec::new());
     w.u32(env_names);
@@ -254,22 +317,31 @@ pub fn save(dir: &Path, st: &Store, env: &Env, env_names: u32) -> std::io::Resul
     replace(&dir.join("const_index.bin"), bytemuck::cast_slice(env.index))?;
 
     // Expression nodes, infos and their index.
-    let n = st.ex.local_len();
-    let nodes: Vec<Node> = (0..n).map(|i| *st.ex.node(Expr(i as u32))).collect();
-    let info: Vec<Info> = (0..n).map(|i| st.ex.info(Expr(i as u32))).collect();
-    let table = expr::build_table(&info);
-    replace(&dir.join("nodes.bin"), bytemuck::cast_slice(&nodes))?;
-    replace(&dir.join("info.bin"), bytemuck::cast_slice(&info))?;
+    let [n0, n1] = st.ex.node_parts();
+    let [i0, i1] = st.ex.info_parts();
+    let table = expr::build_table(&[i0, i1]);
+    replace_parts(&dir.join("nodes.bin"), &[bytemuck::cast_slice(n0), bytemuck::cast_slice(n1)])?;
+    replace_parts(&dir.join("info.bin"), &[bytemuck::cast_slice(i0), bytemuck::cast_slice(i1)])?;
     replace(&dir.join("table.bin"), bytemuck::cast_slice(&table))?;
+    replace(&dir.join("modules.bin"), bytemuck::cast_slice(modules))?;
     Ok(stamp)
 }
 
 /// Write `bytes` to `path` as a new file renamed over the old one: snapshot files are never modified in place, so
 /// that processes which mapped the old file keep reading it.
 pub(crate) fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    replace_parts(path, &[bytes])
+}
+
+/// `replace` with the concatenation of `parts`.
+pub(crate) fn replace_parts(path: &Path, parts: &[&[u8]]) -> std::io::Result<()> {
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".new");
-    std::fs::write(&tmp, bytes)?;
+    let mut f = std::fs::File::create(&tmp)?;
+    for p in parts {
+        std::io::Write::write_all(&mut f, p)?;
+    }
+    drop(f);
     std::fs::rename(&tmp, path)
 }
 
@@ -358,7 +430,7 @@ pub fn rehash(dir: &Path) -> std::io::Result<()> {
     let nodes: &[Node] = bytemuck::cast_slice(map(&dir.join("nodes.bin")));
     let old: &[Info] = bytemuck::cast_slice(map(&dir.join("info.bin")));
     let info: Vec<Info> = nodes.iter().zip(old).map(|(n, i)| Info { hash: expr::hash_node(n), data: i.data }).collect();
-    let table = expr::build_table(&info);
+    let table = expr::build_table(&[&info]);
     replace(&dir.join("info.bin"), bytemuck::cast_slice(&info))?;
     replace(&dir.join("table.bin"), bytemuck::cast_slice(&table))
 }
