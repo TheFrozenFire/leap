@@ -1,0 +1,1787 @@
+//! Lean's match compiler (`Meta/Match/Match`, `Meta/Match/Basic`): a `match` with elaborated patterns becomes an
+//! auxiliary matcher definition `D.match_i`, built by case analysis on a goal in Lean's order of moves, so that it is
+//! the stock constant. Identical matchers made earlier in the module are reused (Lean's module-local `matcherExt`).
+use super::Elab;
+use super::goal::FVarSubst;
+use crate::core::Core;
+use crate::env::Kind;
+use crate::expr::{BI, E, Expr};
+use crate::level::Level;
+use crate::meta::{MKind, R, err};
+use crate::name::Name;
+use rustc_hash::{FxHashMap, FxHashSet};
+
+/// Lean's `Match.Pattern`.
+#[derive(Clone, Debug)]
+pub(super) enum Pattern {
+    Inaccessible(Expr),
+    Var(u32),
+    Ctor(Name, Vec<Level>, Vec<Expr>, Vec<Pattern>),
+    Val(Expr),
+    ArrayLit(Expr, Vec<Pattern>),
+    As(u32, Box<Pattern>, u32),
+}
+
+/// Lean's `AltLHS`: the pattern variables and the patterns of an alternative. The pattern variables are declared in
+/// no goal's context (Lean adds them with `withExistingLocalDecls` where it inspects them); the engine reads a
+/// variable's type from its declaration in any context.
+#[derive(Clone)]
+pub(super) struct AltLhs {
+    pub fvar_decls: Vec<u32>,
+    pub patterns: Vec<Pattern>,
+}
+
+/// Lean's `Match.Alt`.
+#[derive(Clone)]
+struct Alt {
+    idx: usize,
+    rhs: Expr,
+    fvar_decls: Vec<u32>,
+    patterns: Vec<Pattern>,
+    cnstrs: Vec<(Expr, Expr)>,
+    not_alt_idxs: Vec<usize>,
+}
+
+/// Lean's `Match.Example`, for the missing cases of an incomplete match.
+#[derive(Clone)]
+enum Example {
+    Var(u32),
+    Underscore,
+    Ctor(Name, Vec<Example>),
+    Val(Expr),
+    ArrayLit(Vec<Example>),
+}
+
+/// Lean's `Match.Problem`.
+#[derive(Clone)]
+struct Problem {
+    g: u32,
+    vars: Vec<Expr>,
+    alts: Vec<Alt>,
+    examples: Vec<Example>,
+}
+
+/// Lean's `Match.State`.
+#[derive(Default)]
+struct MState {
+    used: FxHashSet<usize>,
+    overlaps: FxHashMap<usize, Vec<usize>>,
+    counter_examples: Vec<Vec<Example>>,
+}
+
+/// Lean's `DiscrInfo`.
+#[derive(Clone, Default)]
+pub(super) struct DiscrInfo {
+    pub h_name: Option<Name>,
+}
+
+/// Lean's `MkMatcherInput`.
+pub(super) struct MkMatcherInput {
+    pub name: Name,
+    pub match_type: Expr,
+    pub discr_infos: Vec<DiscrInfo>,
+    pub lhss: Vec<AltLhs>,
+}
+
+/// Lean's `MatcherResult`, with the matcher already added.
+pub(super) struct MatcherResult {
+    /// The matcher applied to the variables it closes over.
+    pub matcher: Expr,
+    pub counter_examples: Vec<String>,
+    pub unused_alts: Vec<usize>,
+}
+
+/// Lean's `AltParamInfo`.
+struct AltInfo {
+    num_fields: usize,
+    has_unit_thunk: bool,
+}
+
+/// Lean's `Closure.MkValueTypeClosureResult`.
+struct Closure {
+    level_params: Vec<Name>,
+    level_args: Vec<Level>,
+    ty: Expr,
+    value: Expr,
+    expr_args: Vec<Expr>,
+}
+
+const MAX_COUNTER_EXAMPLES: usize = 5;
+
+impl<C: Core> Elab<C> {
+    // Patterns and alternatives.
+
+    /// `Pattern.toExpr`.
+    pub(super) fn pattern_expr(&mut self, p: &Pattern) -> Expr {
+        match p {
+            Pattern::Inaccessible(e) | Pattern::Val(e) => *e,
+            Pattern::Var(x) => self.m.st().fvar(*x),
+            Pattern::As(_, p, _) => self.pattern_expr(p),
+            Pattern::ArrayLit(t, xs) => {
+                let xs: Vec<Expr> = xs.iter().map(|x| self.pattern_expr(x)).collect();
+                self.mk_array_lit(*t, &xs)
+            }
+            Pattern::Ctor(c, us, ps, fs) => {
+                let f = self.m.st().cnst(*c, us);
+                let fs: Vec<Expr> = fs.iter().map(|x| self.pattern_expr(x)).collect();
+                let f = self.m.st().apps(f, ps);
+                self.m.st().apps(f, &fs)
+            }
+        }
+    }
+
+    /// `#[xs]` at type `t`: `List.toArray [xs]`.
+    fn mk_array_lit(&mut self, t: Expr, xs: &[Expr]) -> Expr {
+        let u = self.m.get_level(t).unwrap_or(crate::level::LevelStore::ZERO);
+        let u = self.m.dec_level(u).unwrap_or(crate::level::LevelStore::ZERO);
+        let mut l = self.mk_const_app("List.nil", &[u], &[t]);
+        for &x in xs.iter().rev() {
+            l = self.mk_const_app("List.cons", &[u], &[t, x, l]);
+        }
+        self.mk_const_app("List.toArray", &[u], &[t, l])
+    }
+
+    /// `Pattern.applyFVarSubst` with `s`, then the alternative-local variables renamed by `r`.
+    fn pattern_subst(&mut self, p: &Pattern, s: &FVarSubst, r: &FxHashMap<u32, u32>) -> Pattern {
+        match p {
+            Pattern::Inaccessible(e) => Pattern::Inaccessible(self.subst_renamed(*e, s, r)),
+            Pattern::Val(e) => Pattern::Val(self.subst_renamed(*e, s, r)),
+            Pattern::Ctor(c, us, ps, fs) => {
+                let ps = ps.iter().map(|&x| self.subst_renamed(x, s, r)).collect();
+                let fs = fs.iter().map(|f| self.pattern_subst(f, s, r)).collect();
+                Pattern::Ctor(*c, us.clone(), ps, fs)
+            }
+            Pattern::ArrayLit(t, xs) => {
+                let t = self.subst_renamed(*t, s, r);
+                Pattern::ArrayLit(t, xs.iter().map(|x| self.pattern_subst(x, s, r)).collect())
+            }
+            Pattern::Var(x) => match s.get(x) {
+                Some(&v) => Pattern::Inaccessible(v),
+                None => Pattern::Var(r.get(x).copied().unwrap_or(*x)),
+            },
+            Pattern::As(x, p, h) => match s.get(x) {
+                None => Pattern::As(r.get(x).copied().unwrap_or(*x), Box::new(self.pattern_subst(p, s, r)), r.get(h).copied().unwrap_or(*h)),
+                Some(_) => self.pattern_subst(p, s, r),
+            },
+        }
+    }
+
+    fn subst_renamed(&mut self, e: Expr, s: &FVarSubst, r: &FxHashMap<u32, u32>) -> Expr {
+        let e = self.fsub_apply(s, e);
+        if r.is_empty() {
+            return e;
+        }
+        let mut rs = FVarSubst::default();
+        for (&a, &b) in r {
+            rs.insert(a, self.m.st().fvar(b));
+        }
+        self.fsub_apply(&rs, e)
+    }
+
+    /// `Alt.applyFVarSubst`: the substitution applied to the patterns, the types of the pattern variables, the
+    /// right-hand side and the constraints. A pattern variable whose type changes is redeclared with the new type
+    /// (Lean updates the declaration in place).
+    fn alt_subst(&mut self, alt: &Alt, s: &FVarSubst, drop: Option<u32>) -> Alt {
+        let mut r: FxHashMap<u32, u32> = FxHashMap::default();
+        let mut decls = Vec::new();
+        for &x in &alt.fvar_decls {
+            if Some(x) == drop {
+                continue;
+            }
+            let d = self.m.fdecl(x).clone();
+            let ty = self.subst_renamed(d.ty, s, &r);
+            let val = d.val.map(|v| self.subst_renamed(v, s, &r));
+            if ty == d.ty && val == d.val {
+                decls.push(x);
+            } else {
+                let saved = self.m.lctx();
+                let y = self.m.push_local(d.name, ty, val, d.bi, d.nondep);
+                self.m.set_lctx(saved);
+                let E::FVar(y) = self.m.st_ref().get(y) else { unreachable!() };
+                r.insert(x, y);
+                decls.push(y);
+            }
+        }
+        let patterns = alt.patterns.iter().map(|p| self.pattern_subst(p, s, &r)).collect();
+        let rhs = self.subst_renamed(alt.rhs, s, &r);
+        let cnstrs = alt.cnstrs.iter().map(|&(a, b)| (self.subst_renamed(a, s, &r), self.subst_renamed(b, s, &r))).collect();
+        Alt { idx: alt.idx, rhs, fvar_decls: decls, patterns, cnstrs, not_alt_idxs: alt.not_alt_idxs.clone() }
+    }
+
+    /// `Alt.replaceFVarId x v`: the pattern variable `x` replaced by `v` and dropped.
+    fn alt_replace(&mut self, alt: &Alt, x: u32, v: Expr) -> Alt {
+        let mut s = FVarSubst::default();
+        s.insert(x, v);
+        self.alt_subst(alt, &s, Some(x))
+    }
+
+    fn example_replace(&mut self, ex: &Example, x: u32, by: &Example) -> Example {
+        match ex {
+            Example::Var(y) if *y == x => by.clone(),
+            Example::Ctor(n, es) => Example::Ctor(*n, es.iter().map(|e| self.example_replace(e, x, by)).collect()),
+            Example::ArrayLit(es) => Example::ArrayLit(es.iter().map(|e| self.example_replace(e, x, by)).collect()),
+            e => e.clone(),
+        }
+    }
+    fn example_subst(&mut self, ex: &Example, s: &FVarSubst) -> Example {
+        match ex {
+            Example::Var(x) => {
+                let v = self.fsub_get(s, *x);
+                match self.m.st_ref().get(v) {
+                    E::FVar(y) => Example::Var(y),
+                    _ => Example::Underscore,
+                }
+            }
+            Example::Ctor(n, es) => Example::Ctor(*n, es.iter().map(|e| self.example_subst(e, s)).collect()),
+            Example::ArrayLit(es) => Example::ArrayLit(es.iter().map(|e| self.example_subst(e, s)).collect()),
+            e => e.clone(),
+        }
+    }
+    fn example_show(&mut self, ex: &Example) -> String {
+        match ex {
+            Example::Var(_) | Example::Underscore => "_".into(),
+            Example::Ctor(n, es) if es.is_empty() => self.m.st_ref().names.display(*n),
+            Example::Ctor(n, es) => {
+                let mut s = format!("({}", self.m.st_ref().names.display(*n));
+                for e in es {
+                    s.push(' ');
+                    s.push_str(&self.example_show(e));
+                }
+                s + ")"
+            }
+            Example::ArrayLit(es) => {
+                let es: Vec<String> = es.iter().map(|e| self.example_show(e)).collect();
+                format!("#[{}]", es.join(", "))
+            }
+            Example::Val(e) => self.show(*e),
+        }
+    }
+
+    // Values.
+
+    /// Lean's `isMatchValue`: a literal of a type with decidable equality the compiler splits on by value.
+    pub(super) fn is_match_value(&mut self, e: Expr) -> bool {
+        let e = self.m.instantiate_mvars(e);
+        self.nat_value(e).is_some() || self.int_value(e).is_some() || self.fin_value(e).is_some() || self.bitvec_value(e).is_some()
+            || matches!(self.m.st_ref().get(e), E::Str(_)) || self.char_value(e).is_some() || self.uint_value(e).is_some()
+    }
+
+    /// Lean's `getNatValue?`: a raw literal or `OfNat.ofNat Nat n _`.
+    pub(super) fn nat_value(&mut self, e: Expr) -> Option<u64> {
+        let e = self.m.st().strip_mdata(e);
+        if let E::Nat(n) = self.m.st_ref().get(e) {
+            return Some(n);
+        }
+        let (f, args) = self.m.st_ref().app_args(e);
+        let ofnat = self.m.n("OfNat.ofNat");
+        if self.m.st_ref().const_name(f) != Some(ofnat) || args.len() != 3 {
+            return None;
+        }
+        let nat = self.m.n("Nat");
+        if self.m.st_ref().const_name(args[0]) != Some(nat) {
+            return None;
+        }
+        match self.m.st_ref().get(args[1]) {
+            E::Nat(n) => Some(n),
+            _ => None,
+        }
+    }
+
+    /// Lean's `getIntValue?`: `OfNat.ofNat Int n _`, or its negation.
+    fn int_value(&mut self, e: Expr) -> Option<i128> {
+        let (f, args) = self.m.st_ref().app_args(e);
+        let int = self.m.n("Int");
+        let neg = self.m.n("Neg.neg");
+        if self.m.st_ref().const_name(f) == Some(neg) && args.len() == 3 && self.m.st_ref().const_name(args[0]) == Some(int) {
+            return self.int_value(args[2]).filter(|&v| v > 0).map(|v| -v);
+        }
+        let ofnat = self.m.n("OfNat.ofNat");
+        if self.m.st_ref().const_name(f) == Some(ofnat) && args.len() == 3 && self.m.st_ref().const_name(args[0]) == Some(int) {
+            if let E::Nat(n) = self.m.st_ref().get(args[1]) {
+                return Some(n as i128);
+            }
+        }
+        None
+    }
+
+    /// Lean's `getFinValue?`: `OfNat.ofNat (Fin n) k _` with `n` a literal, as `(n, k mod n)`.
+    fn fin_value(&mut self, e: Expr) -> Option<(u64, u64)> {
+        let (f, args) = self.m.st_ref().app_args(e);
+        let ofnat = self.m.n("OfNat.ofNat");
+        if self.m.st_ref().const_name(f) != Some(ofnat) || args.len() != 3 {
+            return None;
+        }
+        let (tf, targs) = self.m.st_ref().app_args(args[0]);
+        let fin = self.m.n("Fin");
+        if self.m.st_ref().const_name(tf) != Some(fin) || targs.len() != 1 {
+            return None;
+        }
+        let ty_n = targs[0];
+        let n = self.nat_value(ty_n)?;
+        let E::Nat(k) = self.m.st_ref().get(args[1]) else { return None };
+        if n == 0 {
+            return None;
+        }
+        Some((n, k % n))
+    }
+
+    /// Lean's `getBitVecValue?`: `OfNat.ofNat (BitVec w) k _` with `w` a literal.
+    fn bitvec_value(&mut self, e: Expr) -> Option<(u64, u64)> {
+        let (f, args) = self.m.st_ref().app_args(e);
+        let ofnat = self.m.n("OfNat.ofNat");
+        if self.m.st_ref().const_name(f) != Some(ofnat) || args.len() != 3 {
+            return None;
+        }
+        let (tf, targs) = self.m.st_ref().app_args(args[0]);
+        let bv = self.m.n("BitVec");
+        if self.m.st_ref().const_name(tf) != Some(bv) || targs.len() != 1 {
+            return None;
+        }
+        let w = targs[0];
+        let w = self.nat_value(w)?;
+        let E::Nat(k) = self.m.st_ref().get(args[1]) else { return None };
+        Some((w, if w >= 64 { k } else { k % (1u64 << w) }))
+    }
+
+    /// Lean's `getCharValue?`: `Char.ofNat n`.
+    fn char_value(&mut self, e: Expr) -> Option<u64> {
+        let (f, args) = self.m.st_ref().app_args(e);
+        let c = self.m.n("Char.ofNat");
+        if self.m.st_ref().const_name(f) != Some(c) || args.len() != 1 {
+            return None;
+        }
+        let a = args[0];
+        self.nat_value(a)
+    }
+
+    /// Lean's `getUIntNValue?`: `OfNat.ofNat UIntN k _`.
+    fn uint_value(&mut self, e: Expr) -> Option<u64> {
+        let (f, args) = self.m.st_ref().app_args(e);
+        let ofnat = self.m.n("OfNat.ofNat");
+        if self.m.st_ref().const_name(f) != Some(ofnat) || args.len() != 3 {
+            return None;
+        }
+        let t = self.m.st_ref().const_name(args[0])?;
+        let ts = self.m.st_ref().names.display(t);
+        if !matches!(ts.as_str(), "UInt8" | "UInt16" | "UInt32" | "UInt64") {
+            return None;
+        }
+        match self.m.st_ref().get(args[1]) {
+            E::Nat(n) => Some(n),
+            _ => None,
+        }
+    }
+
+    /// Lean's `normLitValue`: a value with its instance in normal form (`OfNat.ofNat T n inst` as elaborated).
+    fn norm_lit_value(&mut self, e: Expr) -> Expr {
+        self.m.instantiate_mvars(e)
+    }
+
+    // Moves.
+
+    fn first_pat<'a>(&self, alt: &'a Alt) -> Option<&'a Pattern> {
+        alt.patterns.first()
+    }
+
+    fn has_ctor_pattern(&self, p: &Problem) -> bool {
+        p.alts.iter().any(|a| matches!(self.first_pat(a), Some(Pattern::Ctor(..))))
+    }
+    fn has_val_pattern(&self, p: &Problem) -> bool {
+        p.alts.iter().any(|a| matches!(self.first_pat(a), Some(Pattern::Val(_))))
+    }
+    fn has_inaccessible_pattern(&self, p: &Problem) -> bool {
+        p.alts.iter().any(|a| matches!(self.first_pat(a), Some(Pattern::Inaccessible(_))))
+    }
+    fn has_var_pattern(&self, p: &Problem) -> bool {
+        p.alts.iter().any(|a| matches!(self.first_pat(a), Some(Pattern::Var(_))))
+    }
+    fn has_array_lit_pattern(&self, p: &Problem) -> bool {
+        p.alts.iter().any(|a| matches!(self.first_pat(a), Some(Pattern::ArrayLit(..))))
+    }
+    fn has_nat_val_pattern(&mut self, p: &Problem) -> bool {
+        p.alts.iter().any(|a| matches!(a.patterns.first(), Some(Pattern::Val(v)) if self.nat_value(*v).is_some()))
+    }
+    fn has_int_val_pattern(&mut self, p: &Problem) -> bool {
+        p.alts.iter().any(|a| matches!(a.patterns.first(), Some(Pattern::Val(v)) if self.int_value(*v).is_some()))
+    }
+    fn is_next_var(&self, p: &Problem) -> bool {
+        p.vars.first().is_some_and(|&v| matches!(self.m.st_ref().get(v), E::FVar(_)))
+    }
+
+    /// Lean's `getInductiveVal?` of the type of `x`, at default transparency.
+    fn inductive_of(&mut self, x: Expr) -> Option<Name> {
+        let t = self.m.infer(x).ok()?;
+        let t = self.m.with_transparency(crate::meta::Transparency::Default, |m| m.whnf(t));
+        let (h, _) = self.m.st_ref().app_args(t);
+        let c = self.m.st_ref().const_name(h)?;
+        matches!(self.m.const_kind(c), Some(Kind::Induct { .. })).then_some(c)
+    }
+
+    fn is_constructor_transition(&mut self, p: &Problem, st: &MState) -> bool {
+        let Some(&x) = p.vars.first() else { return false };
+        self.goal_type(p.g);
+        if self.inductive_of(x).is_none() {
+            return false;
+        }
+        if p.alts.is_empty() {
+            return st.counter_examples.len() < MAX_COUNTER_EXAMPLES;
+        }
+        self.has_ctor_pattern(p) && p.alts.iter().all(|a| matches!(a.patterns.first(), Some(Pattern::Ctor(..) | Pattern::Inaccessible(_))))
+    }
+
+    fn is_value_transition(&self, p: &Problem) -> bool {
+        self.has_val_pattern(p)
+            && self.has_inaccessible_pattern(p)
+            && p.alts.iter().all(|a| matches!(a.patterns.first(), Some(Pattern::Val(_) | Pattern::Inaccessible(_))))
+    }
+
+    fn is_value_only_transition(&mut self, p: &Problem, is_value: fn(&mut Self, Expr) -> bool) -> bool {
+        if self.has_var_pattern(p) || !self.has_val_pattern(p) {
+            return false;
+        }
+        p.alts.iter().all(|a| match a.patterns.first() {
+            Some(Pattern::Val(v)) => is_value(self, *v),
+            Some(Pattern::Ctor(..)) => true,
+            _ => false,
+        })
+    }
+
+    fn is_array_lit_transition(&self, p: &Problem) -> bool {
+        self.has_array_lit_pattern(p)
+            && self.has_inaccessible_pattern(p)
+            && p.alts.iter().all(|a| matches!(a.patterns.first(), Some(Pattern::ArrayLit(..) | Pattern::Inaccessible(_))))
+    }
+
+    fn has_ctor(&self, p: &Problem) -> bool {
+        !self.is_next_var(p) || p.alts.iter().any(|a| matches!(a.patterns.first(), Some(Pattern::Ctor(..))))
+    }
+
+    fn is_nat_value_transition(&mut self, p: &Problem) -> bool {
+        self.has_nat_val_pattern(p) && self.has_ctor(p)
+    }
+
+    fn is_int_value_transition(&mut self, p: &Problem) -> bool {
+        self.has_int_val_pattern(p) && (self.has_ctor(p) || !self.has_inaccessible_pattern(p))
+    }
+
+    // Constraints and leaves.
+
+    /// Lean's `reorientCnstrs`.
+    fn reorient_cnstrs(&self, alt: &mut Alt) {
+        for c in alt.cnstrs.iter_mut() {
+            let (lhs, rhs) = *c;
+            let lf = matches!(self.m.st_ref().get(lhs), E::FVar(_));
+            let rf = match self.m.st_ref().get(rhs) {
+                E::FVar(x) => Some(x),
+                _ => None,
+            };
+            if rf.is_some_and(|x| alt.fvar_decls.contains(&x)) || (!lf && rf.is_some()) {
+                *c = (rhs, lhs);
+            }
+        }
+    }
+
+    /// Lean's `isDefEqGuarded`.
+    fn def_eq_guarded(&mut self, a: Expr, b: Expr) -> bool {
+        let s = self.m.save();
+        match self.m.is_def_eq(a, b) {
+            Ok(true) => true,
+            _ => {
+                self.m.restore(s);
+                false
+            }
+        }
+    }
+
+    /// Lean's `filterTrivialCnstrs`.
+    fn filter_trivial_cnstrs(&mut self, alt: &mut Alt) {
+        let cs = std::mem::take(&mut alt.cnstrs);
+        for (lhs, rhs) in cs {
+            if self.def_eq_guarded(lhs, rhs) || matches!(self.m.st_ref().get(lhs), E::FVar(_)) {
+                continue;
+            }
+            alt.cnstrs.push((lhs, rhs));
+        }
+    }
+
+    /// Lean's `solveSomeLocalFVarIdCnstr?`.
+    fn solve_some_local_cnstr(&mut self, alt: &Alt) -> R<Option<Alt>> {
+        let mut found = None;
+        for (k, &(lhs, rhs)) in alt.cnstrs.iter().enumerate() {
+            if let E::FVar(x) = self.m.st_ref().get(lhs)
+                && alt.fvar_decls.contains(&x)
+                && !self.depends_on(rhs, x)
+            {
+                let (lt, rt) = (self.m.infer(lhs)?, self.m.infer(rhs)?);
+                if self.def_eq_guarded(lt, rt) {
+                    found = Some((k, x, rhs));
+                    break;
+                }
+            }
+        }
+        let Some((k, x, v)) = found else { return Ok(None) };
+        let mut alt = alt.clone();
+        alt.cnstrs.remove(k);
+        Ok(Some(self.alt_replace(&alt, x, v)))
+    }
+
+    /// Lean's `solveCnstrs`: the goal assigned the alternative's right-hand side once its constraints are solved.
+    fn solve_cnstrs(&mut self, g: u32, alt: &Alt, st: &mut MState) -> R<()> {
+        let mut alt = alt.clone();
+        self.reorient_cnstrs(&mut alt);
+        loop {
+            match self.solve_some_local_cnstr(&alt)? {
+                Some(a) => alt = a,
+                None => break,
+            }
+        }
+        self.filter_trivial_cnstrs(&mut alt);
+        if !alt.cnstrs.is_empty() {
+            let mut msg = "Dependent match elimination failed: Could not solve constraints".to_string();
+            for &(l, r) in &alt.cnstrs {
+                msg.push_str(&format!("\n  {} ≋ {}", self.show(l), self.show(r)));
+            }
+            return err(msg);
+        }
+        let target = self.goal_type(g);
+        let ety = self.m.infer(alt.rhs)?;
+        if !alt.not_alt_idxs.is_empty() {
+            return err("match: overlap hypotheses are for splitters");
+        }
+        if !self.def_eq_guarded(target, ety) {
+            let (a, b) = (self.m.instantiate_mvars(ety), self.m.instantiate_mvars(target));
+            return err(format!("Dependent elimination failed: Type mismatch when solving this alternative: it has type {} but is expected to have type {}", self.show(a), self.show(b)));
+        }
+        self.m.assign(g, alt.rhs);
+        st.used.insert(alt.idx);
+        Ok(())
+    }
+
+    /// `MVarId.exfalso`.
+    pub(super) fn exfalso_goal(&mut self, g: u32) -> R<u32> {
+        let target = self.goal_type(g);
+        let u = self.m.get_level(target)?;
+        let f = self.mk_const_app("False", &[], &[]);
+        let ng = self.m.new_mvar(f, MKind::SyntheticOpaque);
+        let v = self.mk_const_app("False.elim", &[u], &[target, ng]);
+        self.m.assign(g, v);
+        Ok(self.mvar_id(ng))
+    }
+
+    /// The match compiler's `contradiction`: `contradictionCore`, else the `ctorIdx` bit tests split, else the goal
+    /// admitted (a missing case).
+    fn match_contradiction(&mut self, g: u32) -> R<bool> {
+        self.goal_type(g);
+        if self.contradiction_core(g)? {
+            return Ok(true);
+        }
+        let xs = self.m.ctx_fvars(self.m.lctx());
+        for x in xs {
+            let t = self.m.fdecl(x).ty;
+            if self.ctor_idx_has_not_bit(t).is_some() {
+                let subs = self.meta_cases(g, x, &[], false, None)?;
+                let mut all = true;
+                for s in subs {
+                    all &= self.match_contradiction(s.g)?;
+                }
+                return Ok(all);
+            }
+        }
+        let target = self.goal_type(g);
+        let u = self.m.get_level(target)?;
+        let tt = self.mk_const_app("Bool.true", &[], &[]);
+        let sorry = self.mk_const_app("sorryAx", &[u], &[target, tt]);
+        self.m.assign(g, sorry);
+        Ok(false)
+    }
+
+    /// Lean's `isCtorIdxHasNotBit?`: `x` of `Nat.hasNotBit mask (I.ctorIdx … x)`.
+    fn ctor_idx_has_not_bit(&mut self, t: Expr) -> Option<u32> {
+        let (f, args) = self.m.st_ref().app_args(t);
+        let hnb = self.m.n("Nat.hasNotBit");
+        if self.m.st_ref().const_name(f) != Some(hnb) || args.len() != 2 {
+            return None;
+        }
+        let (cf, cargs) = self.m.st_ref().app_args(args[1]);
+        let c = self.m.st_ref().const_name(cf)?;
+        let crate::name::Part::Str(s) = self.m.st_ref().names.part(c) else { return None };
+        if self.m.st_ref().names.sym_str(s) != "ctorIdx" {
+            return None;
+        }
+        match self.m.st_ref().get(*cargs.last()?) {
+            E::FVar(x) => Some(x),
+            _ => None,
+        }
+    }
+
+    /// Lean's `processLeaf`.
+    fn process_leaf(&mut self, p: &Problem, st: &mut MState) -> R<()> {
+        match p.alts.split_first() {
+            None => {
+                let g = self.exfalso_goal(p.g)?;
+                if !self.match_contradiction(g)? {
+                    st.counter_examples.push(p.examples.clone());
+                }
+                Ok(())
+            }
+            Some((alt, overlapped)) => {
+                self.solve_cnstrs(p.g, alt, st)?;
+                for o in overlapped {
+                    st.overlaps.entry(alt.idx).or_default().push(o.idx);
+                }
+                Ok(())
+            }
+        }
+    }
+
+    fn collect_ctors(&self, p: &Problem) -> Vec<Name> {
+        let mut out = Vec::new();
+        for a in &p.alts {
+            if let Some(Pattern::Ctor(n, ..)) = a.patterns.first()
+                && !out.contains(n)
+            {
+                out.push(*n);
+            }
+        }
+        out
+    }
+
+    /// Lean's `processConstructor`.
+    fn match_process_constructor(&mut self, p: &Problem) -> R<Vec<Problem>> {
+        let x = p.vars[0];
+        let xs = p.vars[1..].to_vec();
+        let E::FVar(xid) = self.m.st_ref().get(x) else { unreachable!() };
+        let interesting = self.has_inaccessible_pattern(p).then(|| self.collect_ctors(p));
+        let s = self.save_elab();
+        let subgoals = match self.meta_cases(p.g, xid, &[], false, interesting.as_deref()) {
+            Ok(sg) => {
+                if sg.is_empty() || !p.alts.is_empty() {
+                    Some(sg)
+                } else {
+                    self.goal_type(p.g);
+                    let rec = self.inductive_of(x).is_some_and(|i| matches!(self.m.const_kind(i), Some(Kind::Induct { is_rec: true, .. })));
+                    if rec {
+                        self.restore_elab(&s);
+                        None
+                    } else {
+                        Some(sg)
+                    }
+                }
+            }
+            Err(e) => {
+                self.restore_elab(&s);
+                if p.alts.is_empty() {
+                    None
+                } else {
+                    return Err(e);
+                }
+            }
+        };
+        let Some(subgoals) = subgoals else {
+            let mut q = p.clone();
+            q.vars = xs;
+            return Ok(vec![q]);
+        };
+        let mut out = Vec::new();
+        for sg in subgoals {
+            self.goal_type(sg.g);
+            match sg.ctor {
+                Some(ctor) => {
+                    let mut new_vars = sg.fields.clone();
+                    new_vars.extend(xs.iter().copied());
+                    let new_vars: Vec<Expr> = new_vars.iter().map(|&v| self.fsub_apply(&sg.subst, v)).collect();
+                    let subex = Example::Ctor(
+                        ctor,
+                        sg.fields
+                            .iter()
+                            .map(|&f| match self.m.st_ref().get(f) {
+                                E::FVar(y) => Example::Var(y),
+                                _ => Example::Underscore,
+                            })
+                            .collect(),
+                    );
+                    let examples: Vec<Example> = p.examples.iter().map(|e| self.example_replace(e, xid, &subex)).collect();
+                    let examples = examples.iter().map(|e| self.example_subst(e, &sg.subst)).collect();
+                    let mut alts = Vec::new();
+                    for a in &p.alts {
+                        let keep = match a.patterns.first() {
+                            Some(Pattern::Ctor(n, ..)) => *n == ctor,
+                            Some(Pattern::Inaccessible(_)) => true,
+                            _ => return err("match: unexpected pattern in constructor step"),
+                        };
+                        if !keep {
+                            continue;
+                        }
+                        let mut a = self.alt_subst(a, &sg.subst, None);
+                        let first = a.patterns.remove(0);
+                        let mut pats = match first {
+                            Pattern::Ctor(_, _, _, fps) => fps,
+                            Pattern::Inaccessible(_) => sg.fields.iter().map(|&f| Pattern::Inaccessible(f)).collect(),
+                            _ => unreachable!(),
+                        };
+                        pats.append(&mut a.patterns);
+                        a.patterns = pats;
+                        alts.push(a);
+                    }
+                    out.push(Problem { g: sg.g, vars: new_vars, alts, examples });
+                }
+                None => {
+                    let examples = p.examples.iter().map(|e| self.example_subst(e, &sg.subst)).collect();
+                    let vars = p.vars.iter().map(|&v| self.fsub_apply(&sg.subst, v)).collect();
+                    let mut alts = Vec::new();
+                    for a in &p.alts {
+                        if matches!(a.patterns.first(), Some(Pattern::Ctor(..))) {
+                            continue;
+                        }
+                        alts.push(self.alt_subst(a, &sg.subst, None));
+                    }
+                    out.push(Problem { g: sg.g, vars, alts, examples });
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Lean's `processNonVariable`.
+    fn process_non_variable(&mut self, p: &Problem) -> R<Problem> {
+        self.goal_type(p.g);
+        let x = p.vars[0];
+        let xs = p.vars[1..].to_vec();
+        if let Some((ctor, nparams, x_args)) = self.constructor_app_default(x)
+            && self.has_ctor_pattern(p)
+        {
+            let x_fields = x_args[nparams..].to_vec();
+            let mut alts = Vec::new();
+            for a in &p.alts {
+                let mut a = a.clone();
+                let first = a.patterns.remove(0);
+                match first {
+                    Pattern::Ctor(c, _, _, fields) => {
+                        if c != ctor {
+                            continue;
+                        }
+                        let mut ps = fields;
+                        ps.append(&mut a.patterns);
+                        a.patterns = ps;
+                    }
+                    Pattern::Inaccessible(_) => {
+                        let mut ps: Vec<Pattern> = x_fields.iter().map(|&f| Pattern::Inaccessible(f)).collect();
+                        ps.append(&mut a.patterns);
+                        a.patterns = ps;
+                    }
+                    _ => return err("match: unexpected pattern in non-variable step"),
+                }
+                alts.push(a);
+            }
+            let mut vars = x_fields;
+            vars.extend(xs);
+            return Ok(Problem { g: p.g, vars, alts, examples: p.examples.clone() });
+        }
+        let mut alts = Vec::new();
+        for a in &p.alts {
+            let mut a = a.clone();
+            let first = a.patterns.remove(0);
+            if !matches!(first, Pattern::Inaccessible(_)) {
+                let e = self.pattern_expr(&first);
+                a.cnstrs.insert(0, (x, e));
+            }
+            alts.push(a);
+        }
+        Ok(Problem { g: p.g, vars: xs, alts, examples: p.examples.clone() })
+    }
+
+    /// Lean's `constructorApp'?` at default transparency: the constructor, its number of parameters and the
+    /// arguments of `e` (a literal `n+1` as `Nat.succ n`).
+    fn constructor_app_default(&mut self, e: Expr) -> Option<(Name, usize, Vec<Expr>)> {
+        let w = self.m.with_transparency(crate::meta::Transparency::Default, |m| m.whnf(e));
+        if let Some(n) = self.nat_value(w) {
+            return Some(if n == 0 {
+                (self.m.n("Nat.zero"), 0, Vec::new())
+            } else {
+                let p = self.m.st().nat_lit(n - 1);
+                (self.m.n("Nat.succ"), 0, vec![p])
+            });
+        }
+        let (f, args) = self.m.st_ref().app_args(w);
+        let c = self.m.st_ref().const_name(f)?;
+        let Some(Kind::Ctor { nparams, nfields, .. }) = self.m.const_kind(c).cloned() else { return None };
+        (args.len() == (nparams + nfields) as usize).then(|| (c, nparams as usize, args.to_vec()))
+    }
+
+    fn collect_values(&self, p: &Problem) -> Vec<Expr> {
+        let mut out = Vec::new();
+        for a in &p.alts {
+            if let Some(Pattern::Val(v)) = a.patterns.first()
+                && !out.contains(v)
+            {
+                out.push(*v);
+            }
+        }
+        out
+    }
+
+    fn pattern_refutable(p: &Pattern) -> bool {
+        match p {
+            Pattern::Var(_) | Pattern::Inaccessible(_) => false,
+            Pattern::As(_, p, _) => Self::pattern_refutable(p),
+            Pattern::ArrayLit(..) | Pattern::Ctor(..) | Pattern::Val(_) => true,
+        }
+    }
+
+    /// Lean's `processValue`.
+    fn process_value(&mut self, p: &Problem) -> R<Vec<Problem>> {
+        let x = p.vars[0];
+        let xs = p.vars[1..].to_vec();
+        let E::FVar(xid) = self.m.st_ref().get(x) else { unreachable!() };
+        let values = self.collect_values(p);
+        let trivially_complete = p.alts.last().is_some_and(|a| a.patterns.iter().all(|q| !Self::pattern_refutable(q)));
+        let need_hyps = !trivially_complete || p.alts.iter().any(|a| !a.not_alt_idxs.is_empty());
+        let subgoals = self.case_values(p.g, xid, &values, need_hyps)?;
+        let mut out = Vec::new();
+        for (i, (g, subst)) in subgoals.into_iter().enumerate() {
+            if let Some(&value) = values.get(i) {
+                let examples: Vec<Example> = p.examples.iter().map(|e| self.example_replace(e, xid, &Example::Val(value))).collect();
+                let examples = examples.iter().map(|e| self.example_subst(e, &subst)).collect();
+                let mut alts = Vec::new();
+                for a in &p.alts {
+                    let keep = match a.patterns.first() {
+                        Some(Pattern::Val(v)) => *v == value,
+                        Some(Pattern::Inaccessible(_)) => true,
+                        _ => return err("match: unexpected pattern in value step"),
+                    };
+                    if keep {
+                        let mut a = self.alt_subst(a, &subst, None);
+                        a.patterns.remove(0);
+                        alts.push(a);
+                    }
+                }
+                let vars = xs.iter().map(|&v| self.fsub_apply(&subst, v)).collect();
+                out.push(Problem { g, vars, alts, examples });
+            } else {
+                let alts = p.alts.iter().filter(|a| matches!(a.patterns.first(), Some(Pattern::Inaccessible(_)))).cloned().collect();
+                out.push(Problem { g, vars: p.vars.clone(), alts, examples: p.examples.clone() });
+            }
+        }
+        Ok(out)
+    }
+
+    /// Lean's `caseValues`: a goal `x = vᵢ ⊢ C vᵢ` per value, then the goal with `x ≠ vᵢ` for each.
+    fn case_values(&mut self, g: u32, x: u32, values: &[Expr], need_hyps: bool) -> R<Vec<(u32, FVarSubst)>> {
+        if values.is_empty() {
+            return err("caseValues: list of values must not be empty");
+        }
+        let mut hs: Vec<u32> = Vec::new();
+        let mut out = Vec::new();
+        let mut g = g;
+        for (k, &v) in values.iter().enumerate() {
+            let hname = self.m.n(&format!("h_{}", k + 1));
+            let (then_g, else_g) = self.case_value(g, x, v, hname)?;
+            let mut then_g = then_g;
+            for &h in hs.iter().rev() {
+                then_g = self.try_clear(then_g, h);
+            }
+            let (subst, then_g) = self.intro_subst_eq(then_g, true)?;
+            out.push((then_g, subst));
+            let else_g = if need_hyps {
+                let (h, eg) = self.intro_n(else_g, 1, &[], false, true)?;
+                hs.push(h[0]);
+                eg
+            } else {
+                let (_, eg) = self.intro_n(else_g, 1, &[], false, false)?;
+                eg
+            };
+            g = else_g;
+        }
+        out.push((g, FVarSubst::default()));
+        Ok(out)
+    }
+
+    /// Lean's `caseValue`: `dite (x = v) (fun h => ?then) (fun h => ?else)`.
+    fn case_value(&mut self, g: u32, x: u32, v: Expr, hname: Name) -> R<(u32, u32)> {
+        let target = self.goal_type(g);
+        let xe = self.m.st().fvar(x);
+        let v = self.norm_lit_value(v);
+        let eq = self.mk_eq(xe, v)?;
+        let neq = self.mk_const_app("Not", &[], &[eq]);
+        let tt = self.m.st().pi(hname, BI::Default, eq, target);
+        let et = self.m.st().pi(hname, BI::Default, neq, target);
+        let tm = self.m.new_mvar(tt, MKind::SyntheticOpaque);
+        let em = self.m.new_mvar(et, MKind::SyntheticOpaque);
+        let u = self.m.get_level(target)?;
+        let dec = self.mk_const_app("Decidable", &[], &[eq]);
+        let Some(inst) = self.m.synth_instance(dec)? else { return err("caseValue: no decidable equality") };
+        let v = self.mk_const_app("dite", &[u], &[target, eq, inst, tm, em]);
+        self.m.assign(g, v);
+        Ok((self.mvar_id(tm), self.mvar_id(em)))
+    }
+
+    /// Lean's `introSubstEq`: the goal `x = v → C x` (or `v = x` unless `subst_lhs`) as `C v`, by `Eq.ndrec`.
+    fn intro_subst_eq(&mut self, g: u32, subst_lhs: bool) -> R<(FVarSubst, u32)> {
+        let s = self.save_elab();
+        match self.intro_subst_eq_core(g, subst_lhs) {
+            Ok(r) => Ok(r),
+            Err(_) => {
+                self.restore_elab(&s);
+                let (h, g) = self.intro_n(g, 1, &[], false, false)?;
+                self.subst_eq(g, h[0], FVarSubst::default())
+            }
+        }
+    }
+    fn intro_subst_eq_core(&mut self, g: u32, subst_lhs: bool) -> R<(FVarSubst, u32)> {
+        let gt = self.goal_type(g);
+        let gt = self.m.whnf(gt);
+        let E::Pi(_, _, heq, body) = self.m.st_ref().get(gt) else { return err("not an arrow type") };
+        if self.m.st_ref().has_loose_bvar(body, 0) {
+            return err("not an arrow type");
+        }
+        let (f, args) = self.m.st_ref().app_args(heq);
+        let fname = self.m.st_ref().const_name(f).map(|c| self.m.st_ref().names.display(c));
+        let (alpha, a, b, ndrec) = match (fname.as_deref(), args.len()) {
+            (Some("Eq"), 3) => {
+                if subst_lhs { (args[0], args[2], args[1], "Eq.ndrec_symm") } else { (args[0], args[1], args[2], "Eq.ndrec") }
+            }
+            (Some("HEq"), 4) => {
+                if !self.m.is_def_eq(args[0], args[2])? {
+                    return err("heterogeneous equality isn't homogeneous");
+                }
+                if subst_lhs { (args[0], args[3], args[1], "HEq.homo_ndrec_symm") } else { (args[0], args[1], args[3], "HEq.homo_ndrec") }
+            }
+            _ => return err("not an equality"),
+        };
+        let E::FVar(bx) = self.m.st_ref().get(b) else { return err("equality rhs not a free variable") };
+        let (reverted, g2) = self.revert(g, &[bx], false)?;
+        if reverted.len() != 1 {
+            return err("variable has forward dependencies");
+        }
+        self.goal_type(g2);
+        let motive = self.m.mk_lambda(&[b], body)?;
+        let goal = self.m.st().beta(motive, &[a]);
+        let e = self.m.new_mvar(goal, MKind::SyntheticOpaque);
+        let u1 = self.m.get_level(goal)?;
+        let u2 = self.m.get_level(alpha)?;
+        let v = self.mk_const_app(ndrec, &[u1, u2], &[alpha, a, motive, e]);
+        self.m.assign(g2, v);
+        let mut subst = FVarSubst::default();
+        subst.insert(bx, a);
+        Ok((subst, self.mvar_id(e)))
+    }
+
+    /// Lean's `expandNatValuePattern`.
+    fn expand_nat_value_pattern(&mut self, p: &Problem) -> Problem {
+        let mut q = p.clone();
+        for a in q.alts.iter_mut() {
+            if let Some(Pattern::Val(v)) = a.patterns.first() {
+                let v = *v;
+                if let Some(n) = self.nat_value(v) {
+                    a.patterns[0] = if n == 0 {
+                        Pattern::Ctor(self.m.n("Nat.zero"), Vec::new(), Vec::new(), Vec::new())
+                    } else {
+                        let lit = self.mk_nat_lit(n - 1);
+                        Pattern::Ctor(self.m.n("Nat.succ"), Vec::new(), Vec::new(), vec![Pattern::Val(lit)])
+                    };
+                }
+            }
+        }
+        q
+    }
+
+    /// Lean's `expandIntValuePattern`.
+    fn expand_int_value_pattern(&mut self, p: &Problem) -> Problem {
+        let mut q = p.clone();
+        for a in q.alts.iter_mut() {
+            if let Some(Pattern::Val(v)) = a.patterns.first() {
+                let v = *v;
+                if let Some(i) = self.int_value(v) {
+                    a.patterns[0] = if i >= 0 {
+                        let lit = self.mk_nat_lit(i as u64);
+                        Pattern::Ctor(self.m.n("Int.ofNat"), Vec::new(), Vec::new(), vec![Pattern::Val(lit)])
+                    } else {
+                        let lit = self.mk_nat_lit((-(i + 1)) as u64);
+                        Pattern::Ctor(self.m.n("Int.negSucc"), Vec::new(), Vec::new(), vec![Pattern::Val(lit)])
+                    };
+                }
+            }
+        }
+        q
+    }
+
+    /// Lean's `expandFinValuePattern`: `Fin.mk v h` with `h` decided.
+    fn expand_fin_value_pattern(&mut self, p: &Problem) -> R<Problem> {
+        let mut q = p.clone();
+        for a in q.alts.iter_mut() {
+            if let Some(Pattern::Val(v)) = a.patterns.first() {
+                let v = *v;
+                if let Some((n, k)) = self.fin_value(v) {
+                    let (ne, ke) = (self.mk_nat_lit(n), self.mk_nat_lit(k));
+                    let nat = self.mk_const_app("Nat", &[], &[]);
+                    let inst = self.mk_const_app("instLTNat", &[], &[]);
+                    let lt = self.mk_const_app("LT.lt", &[crate::level::LevelStore::ZERO], &[nat, inst, ke, ne]);
+                    let h = self.mk_decide_proof(lt)?;
+                    a.patterns[0] = Pattern::Ctor(self.m.n("Fin.mk"), Vec::new(), vec![ne], vec![Pattern::Val(ke), Pattern::Inaccessible(h)]);
+                }
+            }
+        }
+        Ok(q)
+    }
+
+    /// Lean's `expandBitVecValuePattern`: `BitVec.ofFin v`.
+    fn expand_bitvec_value_pattern(&mut self, p: &Problem) -> Problem {
+        let mut q = p.clone();
+        for a in q.alts.iter_mut() {
+            if let Some(Pattern::Val(v)) = a.patterns.first() {
+                let v = *v;
+                if let Some((w, k)) = self.bitvec_value(v) {
+                    let n = if w >= 64 { return q } else { 1u64 << w };
+                    let fin_n = self.mk_nat_lit(n);
+                    let fin = self.mk_const_app("Fin", &[], &[fin_n]);
+                    let lit = self.m.st().nat_lit(k);
+                    let inst = self.mk_const_app("Fin.instOfNat", &[], &[fin_n]);
+                    let fv = self.mk_const_app("OfNat.ofNat", &[crate::level::LevelStore::ZERO], &[fin, lit, inst]);
+                    a.patterns[0] = Pattern::Ctor(self.m.n("BitVec.ofFin"), Vec::new(), Vec::new(), vec![Pattern::Val(fv)]);
+                }
+            }
+        }
+        q
+    }
+
+    /// `toExpr (n : Nat)`: `OfNat.ofNat Nat n (instOfNatNat n)`.
+    pub(super) fn mk_nat_lit(&mut self, n: u64) -> Expr {
+        let lit = self.m.st().nat_lit(n);
+        let nat = self.mk_const_app("Nat", &[], &[]);
+        let inst = self.mk_const_app("instOfNatNat", &[], &[lit]);
+        self.mk_const_app("OfNat.ofNat", &[crate::level::LevelStore::ZERO], &[nat, lit, inst])
+    }
+
+    /// Lean's `mkDecideProof`: `of_decide_eq_true (Eq.refl true)`.
+    fn mk_decide_proof(&mut self, p: Expr) -> R<Expr> {
+        let dec = self.mk_const_app("Decidable", &[], &[p]);
+        let Some(inst) = self.m.synth_instance(dec)? else { return err("mkDecideProof: not decidable") };
+        let d = self.mk_const_app("Decidable.decide", &[], &[p, inst]);
+        let one = self.m.st().lv.one();
+        let b = self.mk_const_app("Bool", &[], &[]);
+        let t = self.mk_const_app("Bool.true", &[], &[]);
+        let rfl = self.mk_const_app("Eq.refl", &[one], &[b, t]);
+        let _ = d;
+        Ok(self.mk_const_app("of_decide_eq_true", &[], &[p, inst, rfl]))
+    }
+
+    /// Lean's `isExFalsoTransition`.
+    fn is_ex_falso_transition(&mut self, p: &Problem) -> bool {
+        if !p.alts.is_empty() {
+            return false;
+        }
+        let t = self.goal_type(p.g);
+        let f = self.m.n("False");
+        self.m.st_ref().const_name(t) != Some(f)
+    }
+
+    /// Lean's `hasIndependentPatterns`.
+    fn has_independent_patterns(&self, p: &Problem) -> bool {
+        p.alts.iter().any(|a| {
+            for (&v, pat) in p.vars.iter().zip(&a.patterns) {
+                match pat {
+                    Pattern::Inaccessible(e) => {
+                        if *e == v {
+                            continue;
+                        }
+                        return true;
+                    }
+                    Pattern::Var(_) | Pattern::As(..) => return true,
+                    _ => return false,
+                }
+            }
+            false
+        })
+    }
+
+    /// Lean's `processIndependentPatterns`: the first pattern after the done prefix of each alternative processed.
+    fn process_independent_patterns(&mut self, p: &Problem) -> R<Problem> {
+        self.goal_type(p.g);
+        let mut alts = Vec::new();
+        for a in &p.alts {
+            let mut done = 0;
+            for (&v, pat) in p.vars.iter().zip(&a.patterns) {
+                match pat {
+                    Pattern::Inaccessible(e) if *e == v => done += 1,
+                    _ => break,
+                }
+            }
+            if done >= a.patterns.len() {
+                alts.push(a.clone());
+                continue;
+            }
+            let v = p.vars[done];
+            let rest = a.patterns[done + 1..].to_vec();
+            let pat = a.patterns[done].clone();
+            match pat {
+                Pattern::Inaccessible(e) => {
+                    let mut a = a.clone();
+                    let mut ps: Vec<Pattern> = p.vars[..done + 1].iter().map(|&x| Pattern::Inaccessible(x)).collect();
+                    ps.extend(rest);
+                    a.patterns = ps;
+                    a.cnstrs.insert(0, (v, e));
+                    alts.push(a);
+                }
+                Pattern::Var(x) => {
+                    let mut a = a.clone();
+                    let mut ps: Vec<Pattern> = p.vars[..done + 1].iter().map(|&x| Pattern::Inaccessible(x)).collect();
+                    ps.extend(rest);
+                    a.patterns = ps;
+                    let xt = self.m.fdecl(x).ty;
+                    let vt = self.m.infer(v)?;
+                    let same = self.def_eq_guarded(xt, vt);
+                    if same {
+                        alts.push(self.alt_replace(&a, x, v));
+                    } else {
+                        let xe = self.m.st().fvar(x);
+                        a.cnstrs.insert(0, (xe, v));
+                        alts.push(a);
+                    }
+                }
+                Pattern::As(x, q, h) => {
+                    let mut a = a.clone();
+                    let mut ps: Vec<Pattern> = p.vars[..done].iter().map(|&x| Pattern::Inaccessible(x)).collect();
+                    ps.push(*q);
+                    ps.extend(rest);
+                    a.patterns = ps;
+                    let r = self.mk_eq_refl(v)?;
+                    let a = self.alt_replace(&a, x, v);
+                    alts.push(self.alt_replace(&a, h, r));
+                }
+                _ => alts.push(a.clone()),
+            }
+        }
+        Ok(Problem { g: p.g, vars: p.vars.clone(), alts, examples: p.examples.clone() })
+    }
+
+    /// Lean's `isFirstVarDoneTransition`.
+    fn is_first_var_done(&self, p: &Problem) -> bool {
+        if p.alts.is_empty() {
+            return false;
+        }
+        let x = p.vars[0];
+        p.alts.iter().all(|a| matches!(a.patterns.first(), Some(Pattern::Inaccessible(e)) if *e == x))
+    }
+
+    /// Lean's `moveToFront`.
+    fn move_to_front(p: &Problem, i: usize) -> Problem {
+        if i == 0 || i >= p.vars.len() {
+            return p.clone();
+        }
+        let mut q = p.clone();
+        let v = q.vars.remove(i);
+        q.vars.insert(0, v);
+        for a in q.alts.iter_mut() {
+            let pt = a.patterns.remove(i);
+            a.patterns.insert(0, pt);
+        }
+        q
+    }
+
+    /// Lean's `checkNextPatternTypes`, then the stuck problem reported.
+    fn throw_non_supported(&mut self, p: &Problem) -> R<()> {
+        self.goal_type(p.g);
+        if let Some(&x) = p.vars.first() {
+            for a in &p.alts {
+                if let Some(pat) = a.patterns.first() {
+                    let e = self.pattern_expr(pat);
+                    let (xt, et) = (self.m.infer(x)?, self.m.infer(e)?);
+                    if !self.m.is_def_eq(xt, et)? {
+                        return err(format!("Type mismatch in pattern: Pattern {} has type {} but is expected to have type {}", self.show(e), self.show(et), self.show(xt)));
+                    }
+                }
+            }
+        }
+        let vars: Vec<String> = p.vars.iter().map(|&v| self.show(v)).collect();
+        err(format!("Failed to compile pattern matching: Stuck at remaining variables: [{}]", vars.join(", ")))
+    }
+
+    /// Lean's `Match.process`.
+    fn process(&mut self, p: Problem, st: &mut MState) -> R<()> {
+        if p.vars.is_empty() {
+            return self.process_leaf(&p, st);
+        }
+        if self.is_ex_falso_transition(&p) {
+            let g = self.exfalso_goal(p.g)?;
+            return self.process(Problem { g, ..p }, st);
+        }
+        if self.has_independent_patterns(&p) {
+            let q = self.process_independent_patterns(&p)?;
+            return self.process(q, st);
+        }
+        if self.is_first_var_done(&p) {
+            let mut q = p;
+            q.vars.remove(0);
+            for a in q.alts.iter_mut() {
+                a.patterns.remove(0);
+            }
+            return self.process(q, st);
+        }
+        match p.alts.first().and_then(|a| a.patterns.iter().position(Self::pattern_refutable)) {
+            Some(i) => {
+                if i > 0 {
+                    return self.process(Self::move_to_front(&p, i), st);
+                }
+            }
+            None => {
+                if p.alts.len() > 1 {
+                    let mut q = p.clone();
+                    let first = q.alts[0].idx;
+                    for o in &q.alts[1..] {
+                        st.overlaps.entry(first).or_default().push(o.idx);
+                    }
+                    q.alts.truncate(1);
+                    return self.process(q, st);
+                }
+            }
+        }
+        if self.is_nat_value_transition(&p) {
+            let q = self.expand_nat_value_pattern(&p);
+            return self.process(q, st);
+        }
+        if self.is_int_value_transition(&p) {
+            let q = self.expand_int_value_pattern(&p);
+            return self.process(q, st);
+        }
+        if self.is_value_only_transition(&p, |me, e| me.fin_value(e).is_some()) {
+            let q = self.expand_fin_value_pattern(&p)?;
+            return self.process(q, st);
+        }
+        if self.is_value_only_transition(&p, |me, e| me.bitvec_value(e).is_some()) {
+            let q = self.expand_bitvec_value_pattern(&p);
+            return self.process(q, st);
+        }
+        if !self.is_next_var(&p) {
+            let q = self.process_non_variable(&p)?;
+            return self.process(q, st);
+        }
+        if self.is_constructor_transition(&p, st) {
+            for q in self.match_process_constructor(&p)? {
+                self.process(q, st)?;
+            }
+            return Ok(());
+        }
+        if p.alts.is_empty() {
+            let mut q = p;
+            q.vars.remove(0);
+            return self.process(q, st);
+        }
+        if self.is_value_transition(&p) {
+            for q in self.process_value(&p)? {
+                self.process(q, st)?;
+            }
+            return Ok(());
+        }
+        if self.is_array_lit_transition(&p) {
+            return err("match: array literal patterns are not supported");
+        }
+        if self.has_nat_val_pattern(&p) {
+            let q = self.expand_nat_value_pattern(&p);
+            return self.process(q, st);
+        }
+        self.throw_non_supported(&p)
+    }
+
+    // The matcher definition.
+
+    /// Lean's `withAlts`: a minor premise `h_i : (xs) → motive pats` per alternative (a thunk on `Unit` when it has
+    /// no parameters), with the alternative as an `Alt`.
+    fn with_alts(&mut self, motive: Expr, discrs: &[Expr], infos: &[DiscrInfo], lhss: &[AltLhs]) -> R<(Vec<Alt>, Vec<Expr>, Vec<AltInfo>)> {
+        let mut alts = Vec::new();
+        let mut minors = Vec::new();
+        let mut alt_infos = Vec::new();
+        for (idx, lhs) in lhss.iter().enumerate() {
+            let xs: Vec<Expr> = lhs.fvar_decls.iter().map(|&x| self.m.st().fvar(x)).collect();
+            let saved = self.m.lctx();
+            let args: Vec<Expr> = lhs.patterns.iter().map(|p| self.pattern_expr_annotated(p)).collect();
+            let mut minor_ty = self.m.st().apps(motive, &args);
+            let eqs = self.discr_eqs(discrs, &args, infos)?;
+            minor_ty = self.m.mk_forall(&eqs, minor_ty)?;
+            minor_ty = self.m.mk_forall(&xs, minor_ty)?;
+            self.m.set_lctx(saved);
+            let has_params = !xs.is_empty() || infos.iter().any(|i| i.h_name.is_some());
+            if !has_params {
+                let unit = self.mk_const_app("Unit", &[], &[]);
+                let x = self.m.n("x");
+                minor_ty = self.m.st().pi(x, BI::Default, unit, minor_ty);
+            }
+            let name = self.m.n(&format!("h_{}", idx + 1));
+            let minor = self.m.push_local(name, minor_ty, None, BI::Default, false);
+            let rhs = if has_params {
+                self.m.st().apps(minor, &xs)
+            } else {
+                let u = self.mk_const_app("Unit.unit", &[], &[]);
+                self.m.st().app(minor, u)
+            };
+            minors.push(minor);
+            alt_infos.push(AltInfo { num_fields: xs.len(), has_unit_thunk: !has_params });
+            alts.push(Alt { idx, rhs, fvar_decls: lhs.fvar_decls.clone(), patterns: lhs.patterns.clone(), cnstrs: Vec::new(), not_alt_idxs: Vec::new() });
+        }
+        Ok((alts, minors, alt_infos))
+    }
+
+    /// `Pattern.toExpr (annotate := true)`: inaccessible terms marked, `x@p` as `namedPattern x p h`.
+    fn pattern_expr_annotated(&mut self, p: &Pattern) -> Expr {
+        match p {
+            Pattern::Inaccessible(e) => {
+                let k = self.m.n("_inaccessible");
+                self.mk_annotation(k, *e)
+            }
+            Pattern::As(x, q, h) => {
+                let inner = self.pattern_expr_annotated(q);
+                let xe = self.m.st().fvar(*x);
+                let he = self.m.st().fvar(*h);
+                let t = self.m.infer(xe).unwrap_or(xe);
+                let u = self.m.get_level(t).unwrap_or(crate::level::LevelStore::ZERO);
+                self.mk_const_app("namedPattern", &[u], &[t, xe, inner, he])
+            }
+            Pattern::Ctor(c, us, ps, fs) => {
+                let f = self.m.st().cnst(*c, us);
+                let f = self.m.st().apps(f, ps);
+                let fs: Vec<Expr> = fs.iter().map(|x| self.pattern_expr_annotated(x)).collect();
+                self.m.st().apps(f, &fs)
+            }
+            Pattern::ArrayLit(t, xs) => {
+                let xs: Vec<Expr> = xs.iter().map(|x| self.pattern_expr_annotated(x)).collect();
+                self.mk_array_lit(*t, &xs)
+            }
+            _ => self.pattern_expr(p),
+        }
+    }
+
+    /// Lean's `withEqs`: `h : discr = pattern` (`HEq` across types) for each discriminant named `h :`.
+    fn discr_eqs(&mut self, lhs: &[Expr], rhs: &[Expr], infos: &[DiscrInfo]) -> R<Vec<Expr>> {
+        let mut out = Vec::new();
+        for (i, info) in infos.iter().enumerate() {
+            if let Some(h) = info.h_name {
+                let t = self.mk_eq_heq(lhs[i], rhs[i])?;
+                out.push(self.m.push_local(h, t, None, BI::Default, false));
+            }
+        }
+        Ok(out)
+    }
+
+    /// Lean's `mkEqHEq`.
+    pub(super) fn mk_eq_heq(&mut self, a: Expr, b: Expr) -> R<Expr> {
+        let (at, bt) = (self.m.infer(a)?, self.m.infer(b)?);
+        let u = self.m.get_level(at)?;
+        if self.m.is_def_eq(at, bt)? {
+            Ok(self.mk_const_app("Eq", &[u], &[at, a, b]))
+        } else {
+            Ok(self.mk_const_app("HEq", &[u], &[at, a, bt, b]))
+        }
+    }
+
+    /// Lean's `Match.mkMatcher`.
+    pub(super) fn mk_matcher(&mut self, input: MkMatcherInput) -> R<MatcherResult> {
+        let saved = self.m.lctx();
+        let r = self.mk_matcher_core(input);
+        self.m.set_lctx(saved);
+        r
+    }
+
+    fn mk_matcher_core(&mut self, input: MkMatcherInput) -> R<MatcherResult> {
+        self.with_clean_lctx_for(&input);
+        let num_discrs = input.discr_infos.len();
+        let mut t = input.match_type;
+        let mut discrs = Vec::new();
+        for _ in 0..num_discrs {
+            t = self.whnf_forall_pub(t);
+            let E::Pi(n, bi, d, b) = self.m.st_ref().get(t) else { return err("match: unexpected match type") };
+            let x = self.m.push_local(n, d, None, bi, false);
+            discrs.push(x);
+            t = self.m.st().instantiate1(b, x);
+        }
+        let body = t;
+        let u_elim = self.m.get_level(body)?;
+        let u_elim_gen = if self.m.st_ref().lv.is_zero(u_elim) { crate::level::LevelStore::ZERO } else { self.m.new_lmvar() };
+        let sort = self.m.st().sort(u_elim_gen);
+        let motive_ty = self.m.mk_forall(&discrs, sort)?;
+        let mn = self.m.n("motive");
+        let motive = self.m.push_local(mn, motive_ty, None, BI::Default, false);
+        if input.discr_infos.iter().any(|i| i.h_name.is_some()) {
+            return err("match: discriminants with `h :` are not supported yet");
+        }
+        let mvar_ty = self.m.st().apps(motive, &discrs);
+        let (alts, minors, alt_infos) = self.with_alts(motive, &discrs, &input.discr_infos, &input.lhss)?;
+        let mv = self.m.new_mvar(mvar_ty, MKind::Natural);
+        let examples = discrs
+            .iter()
+            .map(|&d| match self.m.st_ref().get(d) {
+                E::FVar(x) => Example::Var(x),
+                _ => Example::Underscore,
+            })
+            .collect();
+        let mut st = MState::default();
+        self.process(Problem { g: self.mvar_id(mv), vars: discrs.clone(), alts, examples }, &mut st)?;
+        let mut args = vec![motive];
+        args.extend(discrs.iter().copied());
+        args.extend(minors.iter().copied());
+        let ty = self.m.mk_forall(&args, mvar_ty)?;
+        let val = self.m.mk_lambda(&args, mv)?;
+        let (matcher, added) = self.mk_matcher_aux_definition(input.name, ty, val)?;
+        let (mf, margs) = self.m.st_ref().app_args(matcher);
+        let num_params = margs.len();
+        let E::Const(mname, mlevels) = self.m.st_ref().get(mf) else { unreachable!() };
+        let mlevels: Vec<Level> = self.m.st_ref().lv.list_get(mlevels).to_vec();
+        let u_elim_gen = self.m.instantiate_level(u_elim_gen);
+        let uelim_pos = if self.m.st_ref().lv.is_zero(u_elim_gen) {
+            None
+        } else {
+            match mlevels.iter().position(|&l| l == u_elim_gen) {
+                Some(p) => Some(p as u32),
+                None => return err("Dependent match elimination failed: Universe level not found"),
+            }
+        };
+        let (s1, s2) = (self.m.st().sort(u_elim_gen), self.m.st().sort(u_elim));
+        self.m.is_def_eq(s1, s2)?;
+        if added {
+            let mi = crate::info::MatcherInfo {
+                num_params: num_params as u32,
+                num_discrs: num_discrs as u32,
+                alt_num_params: alt_infos.iter().map(|a| (a.num_fields + a.has_unit_thunk as usize) as u32).collect(),
+                uelim_pos,
+            };
+            let _ = mname;
+            self.register_matcher(mi)?;
+        }
+        let counter_examples = st.counter_examples.iter().map(|ex| ex.iter().map(|e| self.example_show(e)).collect::<Vec<_>>().join(", ")).collect();
+        let unused_alts = (0..input.lhss.len()).filter(|i| !st.used.contains(i)).collect();
+        Ok(MatcherResult { matcher, counter_examples, unused_alts })
+    }
+
+    /// Lean's `withCleanLCtxFor`: the context reduced to the variables the match type and the alternatives depend
+    /// on (with their dependencies).
+    fn with_clean_lctx_for(&mut self, input: &MkMatcherInput) {
+        let mut needed: Vec<u32> = Vec::new();
+        let mut es = vec![input.match_type];
+        for lhs in &input.lhss {
+            for &x in &lhs.fvar_decls {
+                es.push(self.m.fdecl(x).ty);
+            }
+            for p in &lhs.patterns {
+                es.push(self.pattern_expr(p));
+            }
+        }
+        for e in es {
+            let e = self.m.instantiate_mvars(e);
+            for x in self.fvars_of(e) {
+                if !needed.contains(&x) {
+                    needed.push(x);
+                }
+            }
+        }
+        let lctx = self.m.lctx();
+        let all = self.m.ctx_fvars(lctx);
+        // `addDependencies`: the variables the needed ones' declarations mention, transitively.
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for &y in all.iter().rev() {
+                if !needed.contains(&y) {
+                    continue;
+                }
+                let d = self.m.fdecl(y).clone();
+                let mut deps = self.fvars_of(d.ty);
+                if let Some(v) = d.val {
+                    deps.extend(self.fvars_of(v));
+                }
+                for z in deps {
+                    if !needed.contains(&z) {
+                        needed.push(z);
+                        changed = true;
+                    }
+                }
+            }
+        }
+        let drop: Vec<u32> = all.iter().copied().filter(|x| !needed.contains(x)).collect();
+        let c = self.m.ctx_erase(lctx, &drop);
+        self.m.set_lctx(c);
+    }
+
+    /// Lean's `mkMatcherAuxDefinition`: the matcher closed over its variables and universes, reusing an identical one
+    /// the module made, else added as an auxiliary declaration; whether it was added.
+    fn mk_matcher_aux_definition(&mut self, name: Name, ty: Expr, value: Expr) -> R<(Expr, bool)> {
+        let c = self.mk_value_type_closure(ty, value)?;
+        let mk = |me: &mut Self, n: Name| {
+            let f = me.m.st().cnst(n, &c.level_args);
+            me.m.st().apps(f, &c.expr_args)
+        };
+        if let Some(n) = self.find_module_matcher(&c)? {
+            return Ok((mk(self, n), false));
+        }
+        let d = super::decl::AuxDecl { name, lparams: c.level_params.clone(), ty: c.ty, value: c.value, hints: Some(crate::env::Hints::Abbrev) };
+        let private = self.m.st_ref().names.display(name).starts_with("_private.");
+        let red = (!private).then_some(crate::info::Red::InstanceReducible);
+        self.pending_matcher = Some((d, red));
+        self.module_matchers.push(name);
+        Ok((mk(self, name), true))
+    }
+
+    /// Adds the matcher `mk_matcher_aux_definition` prepared, with its info.
+    fn register_matcher(&mut self, mi: crate::info::MatcherInfo) -> R<()> {
+        let Some((d, red)) = self.pending_matcher.take() else { return err("match: no matcher to add") };
+        self.add_aux_decl(d, Some(mi), red);
+        Ok(())
+    }
+
+    /// `D.suffix_i` for the current declaration `D` and the first `i` not taken (Lean's `Term.mkAuxName`).
+    pub(super) fn mk_aux_name(&mut self, suffix: &str) -> Name {
+        let mut i = 1;
+        loop {
+            let n = self.m.st().names.str(self.decl_name, &format!("{suffix}_{i}"));
+            if self.aux_decls.iter().all(|d| d.name != n) && (self.m.is_hidden(n) || self.m.find(n).is_none()) {
+                return n;
+            }
+            i += 1;
+        }
+    }
+
+    /// An earlier matcher of the module with the same closed value (Lean's `matcherExt` lookup).
+    fn find_module_matcher(&mut self, c: &Closure) -> R<Option<Name>> {
+        for n in self.module_matchers.clone() {
+            if !self.m.info().matchers.contains_key(&n) {
+                continue;
+            }
+            let Some(k) = self.m.find(n) else { continue };
+            if k.lparams == c.level_params && k.value() == Some(c.value) {
+                return Ok(Some(n));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Lean's `Closure.mkValueTypeClosure` (no `zetaDelta`): `type` and `value` abstracted over the variables and
+    /// metavariables they mention, with universe parameters `u_1, …` for their levels in order of occurrence.
+    fn mk_value_type_closure(&mut self, ty: Expr, value: Expr) -> R<Closure> {
+        let mut cl = ClosureState::default();
+        let ty = self.m.instantiate_mvars(ty);
+        let value = self.m.instantiate_mvars(value);
+        let ty2 = self.closure_expr(&mut cl, ty)?;
+        let value2 = self.closure_expr(&mut cl, value)?;
+        self.closure_process(&mut cl)?;
+        let mut decls: Vec<ClosureDecl> = cl.new_decls.iter().rev().cloned().collect();
+        let mut args: Vec<Expr> = cl.fvar_args.iter().rev().copied().collect();
+        if !cl.mvar_decls.is_empty() {
+            decls.extend(cl.mvar_decls.iter().cloned());
+            args.extend(cl.mvar_args.iter().copied());
+        }
+        let lets: Vec<ClosureDecl> = cl.let_decls.iter().rev().cloned().collect();
+        let ty = self.closure_binding(false, &decls, &lets, ty2);
+        let value = self.closure_binding(true, &decls, &lets, value2);
+        Ok(Closure { level_params: cl.level_params, level_args: cl.level_args, ty, value, expr_args: args })
+    }
+
+    fn closure_level(&mut self, cl: &mut ClosureState, u: Level) -> Level {
+        if !self.m.st_ref().lv.has_mvar(u) && !self.m.st_ref().lv.has_param(u) {
+            return u;
+        }
+        if let Some(&v) = cl.visited_level.get(&u) {
+            return v;
+        }
+        let v = match self.m.st_ref().lv.get(u) {
+            crate::level::LNode::Succ(a) => {
+                let a = self.closure_level(cl, a);
+                self.m.st().lv.succ(a)
+            }
+            crate::level::LNode::Max(a, b) => {
+                let (a, b) = (self.closure_level(cl, a), self.closure_level(cl, b));
+                self.m.st().lv.max(a, b)
+            }
+            crate::level::LNode::IMax(a, b) => {
+                let (a, b) = (self.closure_level(cl, a), self.closure_level(cl, b));
+                self.m.st().lv.imax(a, b)
+            }
+            crate::level::LNode::Param(_) | crate::level::LNode::MVar(_) => {
+                let p = self.m.n(&format!("u_{}", cl.next_level));
+                cl.next_level += 1;
+                cl.level_params.push(p);
+                cl.level_args.push(u);
+                self.m.st().lv.param(p)
+            }
+            _ => u,
+        };
+        cl.visited_level.insert(u, v);
+        v
+    }
+
+    fn closure_expr(&mut self, cl: &mut ClosureState, e: Expr) -> R<Expr> {
+        let e = self.m.instantiate_mvars(e);
+        self.closure_visit(cl, e)
+    }
+
+    fn closure_visit(&mut self, cl: &mut ClosureState, e: Expr) -> R<Expr> {
+        let st = self.m.st_ref();
+        if !st.has_fvar(e) && !st.has_mvar(e) && !st.ex.has_lparam(e) {
+            return Ok(e);
+        }
+        if let Some(&r) = cl.visited.get(&e) {
+            return Ok(r);
+        }
+        let r = match self.m.st_ref().get(e) {
+            E::Proj(s, i, x) => {
+                let x = self.closure_visit(cl, x)?;
+                self.m.st().mk(E::Proj(s, i, x))
+            }
+            E::Pi(n, bi, d, b) => {
+                let (d, b) = (self.closure_visit(cl, d)?, self.closure_visit(cl, b)?);
+                self.m.st().pi(n, bi, d, b)
+            }
+            E::Lam(n, bi, d, b) => {
+                let (d, b) = (self.closure_visit(cl, d)?, self.closure_visit(cl, b)?);
+                self.m.st().lam(n, bi, d, b)
+            }
+            E::Let(n, t, v, b, nd) => {
+                let (t, v, b) = (self.closure_visit(cl, t)?, self.closure_visit(cl, v)?, self.closure_visit(cl, b)?);
+                self.m.st().mk(E::Let(n, t, v, b, nd))
+            }
+            E::App(f, a) => {
+                let (f, a) = (self.closure_visit(cl, f)?, self.closure_visit(cl, a)?);
+                self.m.st().app(f, a)
+            }
+            E::MData(kv, x) => {
+                let x = self.closure_visit(cl, x)?;
+                self.m.st().mk(E::MData(kv, x))
+            }
+            E::Sort(u) => {
+                let u = self.closure_level(cl, u);
+                self.m.st().sort(u)
+            }
+            E::Const(c, us) => {
+                let us: Vec<Level> = self.m.st_ref().lv.list_get(us).to_vec();
+                let us: Vec<Level> = us.into_iter().map(|u| self.closure_level(cl, u)).collect();
+                self.m.st().cnst(c, &us)
+            }
+            E::MVar(m) => {
+                let mt = self.m.mdecl(m).ty;
+                let mt = self.closure_expr(cl, mt)?;
+                let n = self.m.n(&format!("_x_{}", cl.next_expr));
+                cl.next_expr += 1;
+                let saved = self.m.lctx();
+                self.m.set_lctx(crate::meta::Ctx(0));
+                let x = self.m.push_local(n, mt, None, BI::Default, false);
+                self.m.set_lctx(saved);
+                let E::FVar(id) = self.m.st_ref().get(x) else { unreachable!() };
+                cl.mvar_decls.push(ClosureDecl { id, name: n, ty: mt, val: None, bi: BI::Default });
+                cl.mvar_args.push(e);
+                x
+            }
+            E::FVar(x) => {
+                let d = self.m.fdecl(x).clone();
+                let saved = self.m.lctx();
+                self.m.set_lctx(crate::meta::Ctx(0));
+                let y = self.m.push_local(d.name, d.ty, None, d.bi, false);
+                self.m.set_lctx(saved);
+                let E::FVar(yid) = self.m.st_ref().get(y) else { unreachable!() };
+                cl.to_process.push((x, yid));
+                y
+            }
+            _ => e,
+        };
+        cl.visited.insert(e, r);
+        Ok(r)
+    }
+
+    /// Lean's `Closure.process`: the variables met, the latest in the context first, abstracted with the variables
+    /// their types mention.
+    fn closure_process(&mut self, cl: &mut ClosureState) -> R<()> {
+        let lctx = self.m.lctx();
+        let order = self.m.ctx_fvars(lctx);
+        let pos = |x: u32| order.iter().position(|&y| y == x).unwrap_or(0);
+        // `pickNextToProcess?`: the element of largest context index.
+        while let Some(mut elem) = cl.to_process.pop() {
+            for i in 0..cl.to_process.len() {
+                let e2 = cl.to_process[i];
+                if pos(elem.0) < pos(e2.0) {
+                    cl.to_process[i] = elem;
+                    elem = e2;
+                }
+            }
+            let (x, y) = elem;
+            let d = self.m.fdecl(x).clone();
+            let ty = self.closure_expr(cl, d.ty)?;
+            // A `let` variable is abstracted like the others: the type check Lean runs first does not unfold the
+            // variables of a matcher's context.
+            let bi = if d.val.is_some() { BI::Default } else { d.bi };
+            cl.new_decls.push(ClosureDecl { id: y, name: d.name, ty, val: None, bi });
+            cl.fvar_args.push(self.m.st().fvar(x));
+        }
+        Ok(())
+    }
+
+    /// `Closure.mkBinding`: the declarations abstracted around `b`.
+    fn closure_binding(&mut self, lambda: bool, decls: &[ClosureDecl], lets: &[ClosureDecl], b: Expr) -> Expr {
+        let all: Vec<&ClosureDecl> = decls.iter().chain(lets.iter()).collect();
+        let ids: Vec<u32> = all.iter().map(|d| d.id).collect();
+        let mut r = self.m.st().abstract_fvars(b, &ids);
+        for i in (0..all.len()).rev() {
+            let d = all[i];
+            let ty = self.m.st().abstract_fvars(d.ty, &ids[..i]);
+            match d.val {
+                Some(v) if i >= decls.len() => {
+                    if self.m.st_ref().has_loose_bvar(r, 0) {
+                        let v = self.m.st().abstract_fvars(v, &ids[..i]);
+                        r = self.m.st().mk(E::Let(d.name, ty, v, r, false));
+                    } else {
+                        r = self.m.st().lower_loose(r, 1, 1);
+                    }
+                }
+                _ => {
+                    r = if lambda { self.m.st().lam(d.name, d.bi, ty, r) } else { self.m.st().pi(d.name, d.bi, ty, r) };
+                }
+            }
+        }
+        r
+    }
+
+    pub(super) fn whnf_forall_pub(&mut self, t: Expr) -> Expr {
+        if matches!(self.m.st_ref().get(t), E::Pi(..)) {
+            return t;
+        }
+        let w = self.m.whnf(t);
+        if matches!(self.m.st_ref().get(w), E::Pi(..)) { w } else { t }
+    }
+}
+
+#[derive(Clone)]
+struct ClosureDecl {
+    id: u32,
+    name: Name,
+    ty: Expr,
+    val: Option<Expr>,
+    bi: BI,
+}
+
+struct ClosureState {
+    visited_level: FxHashMap<Level, Level>,
+    visited: FxHashMap<Expr, Expr>,
+    level_params: Vec<Name>,
+    next_level: usize,
+    level_args: Vec<Level>,
+    new_decls: Vec<ClosureDecl>,
+    mvar_decls: Vec<ClosureDecl>,
+    let_decls: Vec<ClosureDecl>,
+    next_expr: usize,
+    mvar_args: Vec<Expr>,
+    fvar_args: Vec<Expr>,
+    to_process: Vec<(u32, u32)>,
+}
+
+impl Default for ClosureState {
+    fn default() -> Self {
+        ClosureState {
+            visited_level: FxHashMap::default(),
+            visited: FxHashMap::default(),
+            level_params: Vec::new(),
+            next_level: 1,
+            level_args: Vec::new(),
+            new_decls: Vec::new(),
+            mvar_decls: Vec::new(),
+            let_decls: Vec::new(),
+            next_expr: 1,
+            mvar_args: Vec::new(),
+            fvar_args: Vec::new(),
+            to_process: Vec::new(),
+        }
+    }
+}
