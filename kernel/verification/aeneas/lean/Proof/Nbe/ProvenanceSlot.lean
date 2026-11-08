@@ -1,0 +1,99 @@
+import Proof.Nbe.ProvenanceClosure
+
+open Aeneas Aeneas.Std
+open ConLeche ConLeche.SetModel ConLeche.SetTheory
+
+namespace Kernel.Proof.Nbe
+
+/-! # A closure in a slot of another Π type
+
+A closure `λ d. b` with captures `σ` is stored in a slot of Π-like type `P`
+that differs from its own type `L := lamType DL σL b`. The kernel recorded the
+comparison of `P` with `L` (`convPi`): at a fresh rigid variable `k : dx` of
+the slot's domain, the two instantiations `bP` (generic right) and `bL`
+(generic left), and the comparison `conv bP bL`. Later the slot is applied to
+an actual argument `a`, checked against `dx` and designated for `k`: the
+actual instantiation is `ta` (actual right), and β runs the closure's body,
+here a λ, to a closure whose observed infer-only type is `τ` (actual left).
+
+The edge `⟦τ⟧ = ⟦ta⟧` across the actual valuation is derived
+(`slot_result_coherent`) from three steps, each interpreted below the
+observation's explicit measure:
+- generic left ↔ actual left: `bL` corresponds to `τ`
+  (`lam_result_corr_core`, at the source valuation for `bL`);
+- generic left = generic right: the recorded comparison, by conversion
+  soundness at the source valuation (`ConvInterp`);
+- generic right ↔ actual right: `bP` is linked to `ta` (`inst_link` on the
+  slot type's own correspondence).
+The two generic instantiations denote at the source valuation by
+instantiation soundness at their own sizes (`InstDenotes`). -/
+
+universe v
+
+variable {V : Type v} [SetTheory V]
+
+/-- A Π-like code corresponds to itself without evidence. -/
+theorem PiCorrB.refl {W : World} {Δ arg P} (hP : IsPi P) : PiCorrB W Δ arg P P 0 := by
+  cases P with
+  | pi d σ b => exact Or.inl ⟨d, σ, σ, b, rfl, rfl, CellsLinked.of_eq σ⟩
+  | lamType D σ b => exact Or.inr ⟨D, D, σ, σ, b, 0, rfl, rfl, le_refl _, .refl, CellsLinked.of_eq σ⟩
+  | _ => exact hP.elim
+
+/-- **Conversion soundness at a valuation below measure `N`**, on certified
+codes: a supplied conversion below `N` relates codes of equal denotations. -/
+def ConvInterp (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (cert : CVal → Prop) (N : Nat) :
+    Prop :=
+  ∀ x y s X Y, cert x → cert y → DerivesS W Δ (.conv x y) s → s < N → ValDenotes W R Δ θ x X →
+    ValDenotes W R Δ θ y Y → X = Y
+
+/-- **Instantiation soundness, denotation part, below measure `N`**, at a
+valuation: a supplied instantiation below `N` of a Π-like code that denotes,
+at an argument that denotes, gives a code that denotes. -/
+def InstDenotes (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (N : Nat) : Prop :=
+  ∀ P x τ s, DerivesS W Δ (.inst P x τ) s → s < N → (∃ X, ValDenotes W R Δ θ P X) →
+    (∃ X, ValDenotes W R Δ θ x X) → ∃ Y, ValDenotes W R Δ θ τ Y
+
+/-- **A closure's β result observed through a slot of another Π type.** The
+recorded comparison of the slot type `P` with the closure's own type
+`lamType DL σL b` instantiated both at the fresh rigid `k : dx` (`bP`, `bL`)
+and compared them (`conv bP bL`). At an argument `a` designated for `k`, with
+its checking evidence, the actual instantiation `ta` of the slot type and the
+observed type `τ` of the closure β returns denote equally. Every
+interpretation is invoked below `C + nk + sP + sL + sc + sta + sv + 2`. -/
+theorem slot_result_coherent {W : World} {R : Reading V} {Δ arg θs θ cert}
+    {P DL σL d σ b k dx bP bL sP sL sc C a nk ta sta d₂ b₂ r τ sr sv}
+    (hI : ProvInterp W R Δ arg θs θ (C + nk + sP + sL + sc + sta + sv + 2))
+    (hconv : ConvInterp W R Δ θs cert (C + nk + sP + sL + sc + sta + sv + 2))
+    (hinst : InstDenotes W R Δ θs (C + nk + sP + sL + sc + sta + sv + 2))
+    (hbind : Binds W R Δ arg θs θ)
+    (hP : IsPi P) (hPden : ∃ X, ValDenotes W R Δ θs P X)
+    (hLden : ∃ X, ValDenotes W R Δ θs (.lamType DL σL b) X)
+    (hbP : DerivesS W Δ (.inst P (.rigidVar k dx) bP) sP)
+    (hbL : DerivesS W Δ (.inst (.lamType DL σL b) (.rigidVar k dx) bL) sL)
+    (hcmp : DerivesS W Δ (.conv bP bL) sc) (hcP : cert bP) (hcL : cert bL)
+    (hc : CellsLinked W Δ arg (ClosureMentions W d b) σL σ C)
+    (harg : arg k dx = some a) (hchk : ArgChecked W Δ dx a nk)
+    (hta : DerivesS W Δ (.inst P a ta) sta)
+    (hn : W.node b = some (.Lam d₂ b₂))
+    (hβ : DerivesS W Δ (.eval (σ.push a) b r) sr) (hv : DerivesS W Δ (.vtype .io r τ) sv) :
+    ∀ X Y, ValDenotes W R Δ θ τ X → ValDenotes W R Δ θ ta Y → X = Y := by
+  intro X Y hX hY
+  obtain ⟨hlink, hcorr⟩ := hI hbind
+  have hk : ∃ Z, ValDenotes W R Δ θs (.rigidVar k dx) Z := ⟨_, .rigid⟩
+  obtain ⟨GP, hGP⟩ := hinst _ _ _ _ hbP (by omega) hPden hk
+  obtain ⟨GL, hGL⟩ := hinst _ _ _ _ hbL (by omega) hLden hk
+  -- Generic left ↔ actual left.
+  have hsL := hbL
+  cases hsL with
+  | instLamType hi =>
+    obtain ⟨ps, sc', D₂, σg', e₁, he₁, hlt, hag, rfl⟩ := infer_io_lam hn hi
+    have hL := lam_result_corr_core hc harg hchk hn he₁ hag hβ hv
+    have h₁ := hcorr _ _ _ _ _ hL (by omega) hGL hX
+    -- Generic left = generic right, at the source valuation.
+    have h₂ := hconv _ _ _ _ _ hcP hcL hcmp (by omega) hGP hGL
+    -- Generic right ↔ actual right.
+    obtain ⟨n, hn', hR⟩ := inst_link (PiCorrB.refl (W := W) (Δ := Δ) (arg := arg) hP) harg hchk hbP hta
+    have h₃ := hlink _ _ _ _ _ hR (by omega) hGP hY
+    rw [← h₁, ← h₂, h₃]
+
+end Kernel.Proof.Nbe
