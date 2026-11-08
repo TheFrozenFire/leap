@@ -654,6 +654,7 @@ import Proof.Nbe.Cold
 import Proof.Nbe.ColdLiterals
 import Proof.Nbe.ColdSupport
 import Proof.Nbe.Compat
+import Proof.Nbe.CompatSound
 import Proof.Nbe.CompoundFootprintBE
 import Proof.Nbe.Congruent
 import Proof.Nbe.CongruentBinder
