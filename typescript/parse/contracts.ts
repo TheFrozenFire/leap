@@ -74,7 +74,7 @@ function binders(e: ts.Node): string[] {
   return [...names];
 }
 
-/** Type-checks every contract expression with `tsc`: each becomes a block in a copy of the module, at the start of its function's body or before its loop, with `result` and the quantified variables declared, under the ambient `spec.d.ts`. */
+/** Type-checks every contract expression with `tsc`: each becomes a block in a copy of the module, at the start of its function's body, before its loop, or at the start of the body of a loop whose head declares variables, with `result` and the quantified variables declared, under the ambient `spec.d.ts`. */
 export function checkContracts(file: string, source: ts.SourceFile, contracts: Contracts): void {
   type Check = { at: number; tag: Tag; prefix: string; suffix: string; start: number };
   const checks: Check[] = [];
@@ -86,7 +86,11 @@ export function checkContracts(file: string, source: ts.SourceFile, contracts: C
     if (!f.body || !f.type) continue;
     for (const t of [...c.requires, ...c.ensures, ...(c.decreases ? [c.decreases] : [])]) add(f.body.getStart() + 1, t, t.kind === 'ensures' ? f.type.getText(source) : '');
   }
-  for (const [l, c] of contracts.loops) for (const t of [...c.invariant, ...(c.decreases ? [c.decreases] : [])]) add(l.getStart(), t, '');
+  // The head of a `for (let …)` loop declares variables its invariant may mention: those tags are
+  // checked at the start of the body, where they are in scope.
+  const loopStart = (l: ts.Node) => ts.isForStatement(l) && l.initializer && ts.isVariableDeclarationList(l.initializer)
+    ? l.statement.getStart() + (ts.isBlock(l.statement) ? 1 : 0) : l.getStart();
+  for (const [l, c] of contracts.loops) for (const t of [...c.invariant, ...(c.decreases ? [c.decreases] : [])]) add(loopStart(l), t, '');
   checks.sort((a, b) => a.at - b.at);
   let text = '', last = 0;
   for (const c of checks) {

@@ -71,7 +71,7 @@ theorem eval_app_loop_footprint_body (W : World) (names : verified_arena.Arena e
       obtain ⟨node, hn, hstep⟩ := bind_eq_ok hstep
       have hslot := view_val_slot (names := names) hv hn
       have ha1 := ha.mono hs1
-      have nonlam : ∀ (r : core.result.Result nbe.V error_ast.Error) self2,
+      have nonlam : ∀ (r : core.result.Result nbe.V nbe.Failure) self2,
           Proof.Core.apply fs self1 f val = ok (r, self2) →
           (match r with
           | .Ok val1 => ok (Sum.inr (self2, env, e, head, args, val1, i1))

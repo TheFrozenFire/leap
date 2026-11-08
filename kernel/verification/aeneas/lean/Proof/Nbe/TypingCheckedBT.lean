@@ -17,7 +17,7 @@ theorem checked_type_closure_body (W : World) (names : verified_arena.Arena env.
     (hult : UnderCheckedLamTypeBT W names fs) :
     Contract.checked_type_closure_call_once W names (Proof.Core.body fs) := by
   intro self v out h G Δ a hinv ha hb hu
-  dsimp only [Proof.Core.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVError.call_once,
+  dsimp only [Proof.Core.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFailure.call_once,
     Proof.Core.body] at h
   obtain ⟨view0, hview0, h⟩ := bind_eq_ok h
   obtain ⟨slot, hslot, h⟩ := bind_eq_ok h

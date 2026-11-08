@@ -13,7 +13,7 @@ theorem congruent_step_closure_body (W : World) (names : verified_arena.Arena en
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
     Contract.congruent_step_closure_call_once W names (Proof.Core.body fs) := by
   intro useApply p q budget self x out h G Δ P Q a hi hp hq hx hbP hbQ hba hup huq hux
-  dsimp only [Proof.Core.congruent_step.closure.Insts.CoreOpsFunctionFnOncePairMut6EngineVResultBoolError.call_once,
+  dsimp only [Proof.Core.congruent_step.closure.Insts.CoreOpsFunctionFnOncePairMut6EngineVResultBoolFailure.call_once,
     Proof.Core.body] at h
   let action := if useApply then Proof.Core.apply fs else Proof.Core.instantiate fs
   have haction : Val2Contract W names

@@ -43,7 +43,7 @@ fn check_typed(en: &mut Engine<'_>, d: &Decl, value: Option<Expr>, theorem: bool
     if let Some(value) = value {
         let vt = en.infer_term(true, value)?;
         let ty = en.eval_term(d.ty)?;
-        if !en.conv_types(vt, ty)? {
+        if !en.types_agree(vt, ty)? {
             return Err("value does not have the declared type".into());
         }
     }
@@ -208,7 +208,7 @@ impl<'a> Checker<'a> {
     pub fn infer(&mut self, e: Expr, check: bool) -> Result<Expr> {
         let en = &mut self.en;
         let ty = en.infer_term(check, e)?;
-        en.quote(ty)
+        en.read_back(ty)
     }
     pub fn whnf(&mut self, e: Expr) -> Result<Expr> {
         if self.is_whnf(e) {
@@ -216,8 +216,8 @@ impl<'a> Checker<'a> {
         }
         let en = &mut self.en;
         let v = en.eval_term(e)?;
-        let w = en.whnf(v)?;
-        en.quote(w)
+        let w = en.weak_head(v)?;
+        en.read_back(w)
     }
     /// Whether `e` is syntactically in weak head normal form: a binder, sort
     /// or literal, or an application of a constant that neither unfolds nor
@@ -253,13 +253,13 @@ impl<'a> Checker<'a> {
         let en = &mut self.en;
         let actual = en.infer_term(true, e)?;
         let expected = en.eval_term(expected)?;
-        en.conv_types(actual, expected)
+        en.types_agree(actual, expected)
     }
     pub fn defeq(&mut self, a: Expr, b: Expr) -> Result<bool> {
         let en = &mut self.en;
         let a = en.eval_term(a)?;
         let b = en.eval_term(b)?;
-        en.conv_types(a, b)
+        en.types_agree(a, b)
     }
     pub fn named_const(&mut self, n: &str, us: &[Level]) -> Result<Expr> {
         let n = *self

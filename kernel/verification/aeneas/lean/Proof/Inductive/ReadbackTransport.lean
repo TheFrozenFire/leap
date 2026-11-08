@@ -12,7 +12,7 @@ private theorem under_frame {Δ Δ' : Ctx} (frame : FrameGrows Δ Δ') :
     frame.termLocals⟩
 
 /-- Mathematical read-back persists when terms and the world extend and the checking frame gains locals at the same depth. Its expression retains its exact syntax. -/
-theorem CodeReadback.transport {W t environment locals Δ code expr}
+theorem _root_.Kernel.Proof.Nbe.CodeReadback.transport {W t environment locals Δ code expr}
     (read : CodeReadback W t environment locals Δ code expr)
     {W' t' environment' Δ'}
     (world : WorldExtends W W') (closed : W.Closed)

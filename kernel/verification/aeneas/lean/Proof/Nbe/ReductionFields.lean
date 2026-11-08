@@ -13,7 +13,7 @@ theorem fields_are_proofs_closure_body (W : World) (names : verified_arena.Arena
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
     Contract.fields_are_proofs_closure_call_once W names (Proof.Core.body fs) := by
   intro P self x out h G Δ a b hinv ha hb hba hbb hua hub
-  dsimp only [Proof.Core.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolError.call_once, Proof.Core.body] at h
+  dsimp only [Proof.Core.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFailure.call_once, Proof.Core.body] at h
   obtain ⟨⟨r, en⟩, hi, h⟩ := bind_eq_ok h
   obtain ⟨G1, Δ1, hg1, hfg1, hinv1, hx1, hq1⟩ :=
     ih.instantiate self P x _ hi G Δ a b hinv ha hb hba hbb hua hub
@@ -178,7 +178,7 @@ theorem fields_are_proofs_body (W : World) (names : verified_arena.Arena env.Nam
               rw [hg3.val_read hD]; exact huD.trans hua
             have hu3 := (hfg1.trans (hfg2.trans hfg3)).usable hu
             obtain ⟨G4, Δ4, hg4, hfg4, hinv4, hx4, hq4⟩ :=
-              hunder { call_once := Proof.Core.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolError.call_once fs }
+              hunder { call_once := Proof.Core.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFailure.call_once fs }
                 (fun d a b => ∃ B, InstD W d a b B ∧ Derives W d (.fieldsProofs B))
                 ih.fields_are_proofs_closure_call_once en3 dom P out h G3 Δ3 a D hinv3
                 ((ha.mono hx2).mono hx3) (hD.mono hx3)

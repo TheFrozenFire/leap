@@ -53,8 +53,8 @@ def StringListRel (W : World) (check : Bool) (Δ : Ctx) (a b : CVal) : Prop :=
 
 /-- The string loop's success and Rust-error return forms as an engine result. -/
 def stringLoopResult
-    (out : Sum (nbe.V × nbe.Engine) (core.result.Result nbe.V error_ast.Error × nbe.Engine)) :
-    core.result.Result nbe.V error_ast.Error × nbe.Engine :=
+    (out : Sum (nbe.V × nbe.Engine) (core.result.Result nbe.V nbe.Failure × nbe.Engine)) :
+    core.result.Result nbe.V nbe.Failure × nbe.Engine :=
   match out with
   | .inl (v, self) => (.Ok v, self)
   | .inr out => out

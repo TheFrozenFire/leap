@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -13,7 +13,7 @@ test('the emitted Lean file checks independently of verify_ts', () => {
   const dir = mkdtempSync(join(tmpdir(), 'leap-verify-'));
   try {
     const file = fileURLToPath(new URL('../examples/generated/isEmpty.ts', import.meta.url));
-    const output = generate(file);
+    const output = generate(file, new Map());
     assert.doesNotMatch(output, /\b(sorry|native_decide)\b/);
     const lean = join(dir, 'Verify.lean');
     writeFileSync(lean, output);
@@ -37,7 +37,7 @@ test('verification rejects unsupported syntax and unsafe heap mutation at their 
     ]) {
       const file = join(dir, `${name}.ts`);
       writeFileSync(file, `export function ${name}(xs: number[]): number[] {\n  ${body}\n}\n`);
-      assert.throws(() => generate(file), error => {
+      assert.throws(() => generate(file, new Map()), error => {
         assert.match(error.message, new RegExp(`${name}\\.ts:2:\\d+:`));
         assert.match(error.message, diagnostic);
         return true;
@@ -81,7 +81,7 @@ test('tsc checks contract expressions at their positions under spec.d.ts', () =>
     ]) {
       const file = join(dir, `${name}.ts`);
       writeFileSync(file, `${doc}\nexport function ${name}(xs: number[]): number[] {\n  return xs;\n}\n`);
-      assert.throws(() => generate(file), error => {
+      assert.throws(() => generate(file, new Map()), error => {
         assert.match(error.message, diagnostic);
         return true;
       });
@@ -125,7 +125,7 @@ test('@decreases replaces the measure of a recursive function and of a loop', ()
   try {
     const file = join(dir, 'measure.ts');
     writeFileSync(file, '/** @decreases xs.length * 2 */\nexport function copy(xs: number[]): number[] {\n  if (xs.length === 0) return [];\n  const [head, ...tail] = xs;\n  return [head, ...copy(tail)];\n}\n\nexport function sum(xs: number[]): number {\n  let i = 0;\n  let total: number = 0;\n  /** @decreases xs.length + 1 - i */\n  while (i < xs.length) {\n    total += xs[i];\n    i += 1;\n  }\n  return total;\n}\n');
-    const output = generate(file);
+    const output = generate(file, new Map());
     assert.match(output, /def measure \(«xs» : Array JS\.Number\) : Nat := \(\(JS\.Shallow\.len «xs» \* \(2 : Int\)\)\)\.toNat/);
     assert.match(output, /SM\.whileLoop \[\] \(fun \(s : State\) => \(\(\(JS\.Shallow\.len s\.«xs» \+ \(1 : Int\)\) - s\.«i»\)\)\.toNat\)/);
     const lean = join(dir, 'Measure.lean');
@@ -133,6 +133,27 @@ test('@decreases replaces the measure of a recursive function and of a loop', ()
     const result = spawnSync('lake', ['env', 'lean', lean], { cwd: semantics, encoding: 'utf8', timeout: 180_000 });
     assert.equal(result.error, undefined);
     assert.equal(result.status, 0, result.stdout + result.stderr);
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});
+
+test('an import of a verified module uses its models, links and contracts; an unverified import is rejected', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'leap-verify-'));
+  try {
+    const helper = join(dir, 'helper.ts');
+    writeFileSync(helper, 'export function twice(x: number): number {\n  return x + x;\n}\n');
+    const user = join(dir, 'user.ts');
+    writeFileSync(user, "import { twice as double } from './helper.ts';\n\nexport function quadruple(x: number): number {\n  const y = double(x);\n  return double(y);\n}\n");
+    assert.throws(() => generate(user, new Map()), error => {
+      assert.match(error.message, /user\.ts:1:1: \.\/helper\.ts is not verified/);
+      return true;
+    });
+    const output = generate(user, new Map([[realpathSync(helper), 'Helper']]));
+    assert.match(output, /«helper\/env» : Helper\.«helper_Env» s «helper\/menv» realm «helper\/twice_fn»/);
+    assert.match(output, /«double_binding» : lookupValue s menv "double" = some \(\.object «helper\/twice_fn»\)/);
+    assert.match(output, /Helper\.«twice_link» hcall/);
+    assert.match(output, /Helper\.«twice» /);
   } finally {
     rmSync(dir, { recursive: true });
   }

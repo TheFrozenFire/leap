@@ -48,7 +48,7 @@ theorem eval_stateBT {W names fs} (ih : CoreSpec W names fs)
 /-- The ordinary domain-type check before entering a binder. -/
 noncomputable def inferDomainBT (fs : Proof.Core.Functions) (self : nbe.Engine)
     (env : nbe.EnvId) (dom : Std.U32) (check : Bool) :
-    Result (core.result.Result Std.U32 error_ast.Error × nbe.Engine) := do
+    Result (core.result.Result Std.U32 nbe.Failure × nbe.Engine) := do
   let (r, en) ← Proof.Core.infer fs self check env dom
   match r with
   | .Ok t => Proof.Core.sort_level fs en t

@@ -188,8 +188,8 @@ theorem appOrigin_ne_independent {G W Δ env f args}
   cases G.handles.env env <;> cases G.handles.val f <;> simp [LocalOrigin.join]
 
 /-- Both exit forms of the application loop as an engine result. -/
-def appLoopResult : Sum (core.result.Result nbe.V error_ast.Error × nbe.Engine)
-    (nbe.V × nbe.Engine) → core.result.Result nbe.V error_ast.Error × nbe.Engine
+def appLoopResult : Sum (core.result.Result nbe.V nbe.Failure × nbe.Engine)
+    (nbe.V × nbe.Engine) → core.result.Result nbe.V nbe.Failure × nbe.Engine
   | .inl out => out
   | .inr (v, en) => (.Ok v, en)
 

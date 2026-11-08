@@ -26,41 +26,26 @@ theorem EvaluatorSteps.append {before middle after}
   | nil => exact second
   | cons call tail ih => exact .cons call (ih second)
 
-/-- Every evaluator sequence preserves the full term-store invariant. The common extension supplement supplies the invariant in the next world before the following call, on either Rust verdict. -/
-theorem EvaluatorSteps.storeInvariant {names}
-    (extension : Needs.EnginePostTermsExtend names)
-    {before after} (steps : EvaluatorSteps before after) {W G Δ locals}
-    (inv : Inv W G Δ names before)
-    (store : Terms.StoreInvariant before.t before.env locals) :
-    Terms.StoreInvariant after.t after.env locals := by
-  induction steps generalizing W G Δ with
-  | nil => exact store
-  | @cons α before middle after result call tail ih =>
-    have store' := extension.storeInvariant W G Δ before (result, middle) locals inv store call
-    obtain ⟨world, _, _, _, _, _, _, ghost, frame, _, _, invariant, _, _⟩ :=
-      extension.frame W G Δ before (result, middle) locals inv store.terms call
-    exact ih invariant store'
-
 macro "checker_evaluator_steps" h:ident chain:ident : tactic => `(tactic|
   repeat' (first
     | (guard_cursor_call $h nbe.Engine.infer_term
        obtain ⟨⟨_, middle⟩, call, $h⟩ := bind_eq_ok $h
-       have $chain := EvaluatorSteps.append $chain (EvaluatorSteps.single (.infer call)))
+       have $chain := EvaluatorSteps.append $chain (EvaluatorSteps.single (.inferTerm call)))
     | (guard_cursor_call $h nbe.Engine.eval_term
        obtain ⟨⟨_, middle⟩, call, $h⟩ := bind_eq_ok $h
-       have $chain := EvaluatorSteps.append $chain (EvaluatorSteps.single (.eval call)))
+       have $chain := EvaluatorSteps.append $chain (EvaluatorSteps.single (.evalTerm call)))
     | (guard_cursor_call $h nbe.Engine.level_of_sort
        obtain ⟨⟨_, middle⟩, call, $h⟩ := bind_eq_ok $h
-       have $chain := EvaluatorSteps.append $chain (EvaluatorSteps.single (.sortLevel call)))
-    | (guard_cursor_call $h nbe.Engine.quote
+       have $chain := EvaluatorSteps.append $chain (EvaluatorSteps.single (.levelOfSort call)))
+    | (guard_cursor_call $h nbe.Engine.read_back
        obtain ⟨⟨_, middle⟩, call, $h⟩ := bind_eq_ok $h
-       have $chain := EvaluatorSteps.append $chain (EvaluatorSteps.single (.quote call)))
-    | (guard_cursor_call $h nbe.Engine.whnf
+       have $chain := EvaluatorSteps.append $chain (EvaluatorSteps.single (.readBack call)))
+    | (guard_cursor_call $h nbe.Engine.weak_head
        obtain ⟨⟨_, middle⟩, call, $h⟩ := bind_eq_ok $h
-       have $chain := EvaluatorSteps.append $chain (EvaluatorSteps.single (.whnf call)))
-    | (guard_cursor_call $h nbe.Engine.conv_types
+       have $chain := EvaluatorSteps.append $chain (EvaluatorSteps.single (.weakHead call)))
+    | (guard_cursor_call $h nbe.Engine.types_agree
        obtain ⟨⟨_, middle⟩, call, $h⟩ := bind_eq_ok $h
-       have $chain := EvaluatorSteps.append $chain (EvaluatorSteps.single (.convTypes call)))
+       have $chain := EvaluatorSteps.append $chain (EvaluatorSteps.single (.typesAgree call)))
     | (guard_cursor_call $h nbe.Engine.export_level
        obtain ⟨⟨_, middle⟩, call, $h⟩ := bind_eq_ok $h
        have $chain := EvaluatorSteps.append $chain (EvaluatorSteps.single (.exportLevel call)))

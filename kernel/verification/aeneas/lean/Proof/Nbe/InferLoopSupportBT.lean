@@ -27,12 +27,12 @@ noncomputable def inferArgCheckBT (fs : Proof.Core.Functions) (self : nbe.Engine
     (p : nbe.Pi) (e : Std.U32) (env : nbe.EnvId) (a : Std.U32) (check : Bool)
     (iter : core.iter.adapters.rev.Rev (core.slice.iter.Iter Std.U32)) :
     Result (Sum (nbe.Engine × core.iter.adapters.rev.Rev (core.slice.iter.Iter Std.U32))
-      (core.result.Result nbe.V error_ast.Error × nbe.Engine)) :=
+      (core.result.Result nbe.V nbe.Failure × nbe.Engine)) :=
   if check
   then
     do
     let (r1, self2) ← Proof.Core.pi_domain fs self p
-    let s2 : _root_.Sum ((core.result.Result nbe.V error_ast.Error) ×
+    let s2 : _root_.Sum ((core.result.Result nbe.V nbe.Failure) ×
       _) _ ←
       match r1 with
       | core.result.Result.Ok val1 =>
@@ -56,7 +56,7 @@ theorem inferArgCheck_specBT {W names fs} (ih : CoreSpec W names fs)
     (hop : (piOriginBT G p).Refines o) (hcap : PiCapturesBT W o P) (hscTerms : PiTermScopedBT W Δ p)
     (he : EnvRep (Rd.ofEngine names self) env σ) (hscE : ∀ k, key k → σ.Below k)
     (hoe : (G.handles.env env).Refines o) (hoa : (termOrigin W Δ a).Refines o)
-    (hk : key Δ.depth) (hu : o.Allows Δ) :
+    (hsa : TermScoped W Δ.termLocals.length a) (hk : key Δ.depth) (hu : o.Allows Δ) :
     match out with
     | .inl (en, it) => it = iter ∧ EnginePost W names G Δ self (.Ok (), en)
         (fun Δ' G' _ _ => AtOrigin G' o Δ' fun Δ'' => check = true →
@@ -87,6 +87,7 @@ theorem inferArgCheck_specBT {W names fs} (ih : CoreSpec W names fs)
       obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ := ih.check_argument en1 e env a dom _ hc2 G1 Δ1 σ D
         hi1 (he.mono hs1) hD (hscE _ (hf1.depth ▸ hk)) (hscD _ (hf1.depth ▸ hk))
         (hoe1 _ (LocalOrigin.allows_frameBT hu hf1)) (hod _ (LocalOrigin.allows_frameBT hu hf1))
+        (by rw [hf1.termLocals]; exact hsa)
       cases r2 with
       | Err err =>
         cases Result.ok_injective hr
@@ -106,7 +107,7 @@ theorem inferArgCheck_specBT {W names fs} (ih : CoreSpec W names fs)
 /-- Only a binder-used syntactic argument is evaluated. -/
 noncomputable def inferArgEvalBT (fs : Proof.Core.Functions) (self : nbe.Engine)
     (env : nbe.EnvId) (a : Std.U32) (uses : Bool) :
-    Result (Sum (nbe.Engine × nbe.V) (core.result.Result nbe.V error_ast.Error × nbe.Engine)) :=
+    Result (Sum (nbe.Engine × nbe.V) (core.result.Result nbe.V nbe.Failure × nbe.Engine)) :=
   if uses
   then
     do
