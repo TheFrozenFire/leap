@@ -1,6 +1,4 @@
 import TheAlgorithms.KnapsackSpec
-import JS.Verify.Lib.Nested
-import JS.Verify.Lib.Knapsack
 
 /-!
 # Knapsack
@@ -9,8 +7,9 @@ import JS.Verify.Lib.Knapsack
 returns its last cell. The contract says that it throws exactly when the arrays of weights and
 values differ in length, and otherwise returns `best` over all items at the full capacity. The
 lemmas on `best` unfold one step of its model; the loop obligations relate each cell to `best`.
-`knapsack_optimal` connects `best` to `JS.Verify.Lib.knap`: the largest value of a selection of
-items whose weight fits.
+`best_knap` relates `best` to the integer recurrence `JS.Verify.Lib.knap`, and
+`knapsack_model_optimal` and `knapsack_optimal` state that the model and a call of the deep
+`knapsack` return the largest value of a selection of items whose weight fits.
 -/
 
 namespace TheAlgorithms
