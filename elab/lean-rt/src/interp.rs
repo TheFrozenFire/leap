@@ -54,6 +54,16 @@ impl<H: Host> Clone for Entry<H> {
 }
 impl<H: Host> Copy for Entry<H> {}
 
+/// Where a call between IR functions returns to: the caller, its body, the operation after the call, its frame, and
+/// the variable the result goes to.
+struct Return {
+    f: u32,
+    p: &'static Prog,
+    pc: u32,
+    fp: *mut u64,
+    x: u32,
+}
+
 /// Argument words of a call, on the Rust stack up to `INLINE` of them.
 const INLINE: usize = 12;
 enum Buf {
@@ -223,6 +233,8 @@ pub struct Rt<H: Host> {
     stack: Stack,
     /// By function id, how a call from IR runs it, once known.
     entry: Vec<Entry<H>>,
+    /// The calls between IR functions that `run` continues in its loop, innermost last.
+    ctl: Vec<Return>,
     pub host: H,
     /// Calls made, for the trace of what ran.
     pub calls: u64,
@@ -244,7 +256,7 @@ pub struct Rt<H: Host> {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { fns: Vec::new(), by_name: FxHashMap::default(), prims: FxHashMap::default(), overrides: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, calls: 0, trace: false, trace_frames: false, profile: None, frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default() }
+        Rt { fns: Vec::new(), by_name: FxHashMap::default(), prims: FxHashMap::default(), overrides: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), ctl: Vec::new(), host, calls: 0, trace: false, trace_frames: false, profile: None, frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default() }
     }
 
     /// Register the primitive implementing the extern `name` (Lean's C runtime), before the IR is added.
@@ -642,27 +654,69 @@ impl<H: Host> Rt<H> {
         unsafe { with_vals(fp, a, |vs| self.call(g, vs)) }
     }
 
-    /// Run function `f`'s body `p` in the frame at `fp`.
+    /// Run function `f`'s body `p` in the frame at `fp`. Calls to functions that run from IR continue in this loop,
+    /// with their return recorded in `ctl`.
     fn run(&mut self, f: u32, p: &'static Prog, fp: *mut u64) -> R<u64> {
-        let (ops, args, tables) = (&p.ops[..], &p.args[..], &p.tables[..]);
-        let var = |x: u32| unsafe { *fp.add(x as usize) as O };
-        let set = |x: u32, v: u64| unsafe { *fp.add(x as usize) = v };
+        let base = self.ctl.len();
+        let r = self.run_loop(f, p, fp, base);
+        self.ctl.truncate(base);
+        r
+    }
+
+    fn run_loop(&mut self, mut f: u32, mut p: &'static Prog, mut fp: *mut u64, base: usize) -> R<u64> {
+        let (mut ops, mut args, mut tables) = (&p.ops[..], &p.args[..], &p.tables[..]);
+        macro_rules! rd {
+            ($x:expr) => {{
+                #[allow(unused_unsafe)]
+                let o = unsafe { *fp.add($x as usize) as O };
+                o
+            }};
+        }
+        macro_rules! wr {
+            ($x:expr, $v:expr) => {{
+                let v = $v;
+                #[allow(unused_unsafe)]
+                unsafe {
+                    *fp.add($x as usize) = v
+                }
+            }};
+        }
         let mut pc = 0usize;
         loop {
             let op = ops[pc];
             pc += 1;
             match op {
                 Op::Fap { x, f: g, a, n } => {
+                    #[cfg(not(feature = "rc-check"))]
+                    if let Entry::Ir(q) = self.entry[g as usize]
+                        && !self.trace
+                    {
+                        self.calls += 1;
+                        if let Some(pr) = &mut self.profile
+                            && self.calls % pr.every == 0
+                        {
+                            pr.sample(&self.frames);
+                        }
+                        let nfp = self.stack.push(q.nvars)?;
+                        for (&x, &y) in q.params.iter().zip(&args[a as usize..(a + n) as usize]) {
+                            unsafe { *nfp.add(x as usize) = val(fp, y) };
+                        }
+                        self.frames.push(g);
+                        self.ctl.push(Return { f, p, pc: pc as u32, fp, x });
+                        (f, p, fp, pc) = (g, q, nfp, 0);
+                        (ops, args, tables) = (&p.ops[..], &p.args[..], &p.tables[..]);
+                        continue;
+                    }
                     let v = self.invoke(g, fp, &args[a as usize..(a + n) as usize])?;
-                    set(x, v);
+                    wr!(x, v);
                 }
                 Op::Proj { x, i, y } => {
-                    let o = var(y);
+                    let o = rd!(y);
                     let v = unsafe { if tag(o) == EXTERNAL { H::ext_proj(self, o, i as usize)? } else { ctor_get(o, i as usize) } };
-                    set(x, v as u64);
+                    wr!(x, v as u64);
                 }
-                Op::Inc { x, n } => inc_n(var(x), n),
-                Op::Dec { x } => dec(var(x)),
+                Op::Inc { x, n } => inc_n(rd!(x), n),
+                Op::Dec { x } => dec(rd!(x)),
                 Op::Case { y, obj, t, len } => {
                     let v = unsafe { *fp.add(y as usize) };
                     let tg = if obj {
@@ -682,20 +736,31 @@ impl<H: Host> Rt<H> {
                     }
                     pc = e as usize;
                 }
-                Op::Ret { y } => return Ok(unsafe { val(fp, y) }),
+                Op::Ret { y } => {
+                    let v = unsafe { val(fp, y) };
+                    if self.ctl.len() == base {
+                        return Ok(v);
+                    }
+                    let r = self.ctl.pop().unwrap();
+                    self.stack.pop(fp);
+                    self.frames.pop();
+                    (f, p, fp, pc) = (r.f, r.p, r.fp, r.pc as usize);
+                    (ops, args, tables) = (&p.ops[..], &p.args[..], &p.tables[..]);
+                    wr!(r.x, v);
+                }
                 Op::Ctor { x, cidx, size, scalar, a } => unsafe {
                     let o = alloc_ctor(cidx as u8, size as usize, scalar as usize);
                     for i in 0..size as usize {
                         ctor_set(o, i, val(fp, args[a as usize + i]) as O);
                     }
-                    set(x, o as u64);
+                    wr!(x, o as u64);
                 },
-                Op::Val { x, v } => set(x, v),
+                Op::Val { x, v } => wr!(x, v),
                 Op::Jmp { to, params, a, n } => {
                     unsafe {
                         with_vals(fp, &args[a as usize..(a + n) as usize], |vs| {
                             for (&x, &v) in args[params as usize..(params + n) as usize].iter().zip(vs) {
-                                set(x, v);
+                                wr!(x, v);
                             }
                         })
                     };
@@ -705,27 +770,27 @@ impl<H: Host> Rt<H> {
                     unsafe {
                         with_vals(fp, &args[a as usize..(a + n) as usize], |vs| {
                             for (&x, &v) in p.params.iter().zip(vs) {
-                                set(x, v);
+                                wr!(x, v);
                             }
                         })
                     };
                     pc = 0;
                 }
                 Op::Reset { x, n, y } => unsafe {
-                    let o = var(y);
+                    let o = rd!(y);
                     watch(o, "reset");
                     if is_exclusive(o) {
                         for i in 0..n as usize {
                             dec(ctor_get(o, i));
                         }
-                        set(x, o as u64);
+                        wr!(x, o as u64);
                     } else {
                         dec(o);
-                        set(x, bx(0) as u64);
+                        wr!(x, bx(0) as u64);
                     }
                 },
                 Op::Reuse { x, y, cidx, size, scalar, upd, a } => unsafe {
-                    let mut o = var(y);
+                    let mut o = rd!(y);
                     if is_scalar(o) {
                         o = alloc_ctor(cidx as u8, size as usize, scalar as usize);
                     } else if upd {
@@ -734,11 +799,11 @@ impl<H: Host> Rt<H> {
                     for i in 0..size as usize {
                         ctor_set(o, i, val(fp, args[a as usize + i]) as O);
                     }
-                    set(x, o as u64);
+                    wr!(x, o as u64);
                 },
-                Op::UProj { x, i, y } => set(x, unsafe { *((var(y) as *mut u8).add(8 + 8 * i as usize) as *const u64) }),
+                Op::UProj { x, i, y } => wr!(x, unsafe { *((rd!(y) as *mut u8).add(8 + 8 * i as usize) as *const u64) }),
                 Op::SProj { x, n, off, y, sc } => {
-                    let o = var(y);
+                    let o = rd!(y);
                     let v = unsafe {
                         if tag(o) == EXTERNAL {
                             H::ext_sproj(self, o, n as usize, off as usize)?
@@ -752,7 +817,7 @@ impl<H: Host> Rt<H> {
                             }
                         }
                     };
-                    set(x, v);
+                    wr!(x, v);
                 }
                 Op::Pap { x, f: g, a, n } => {
                     let arity = match self.arity(g) {
@@ -764,23 +829,23 @@ impl<H: Host> Rt<H> {
                         for i in 0..n as usize {
                             *closure_args(c).add(i) = val(fp, args[a as usize + i]) as O;
                         }
-                        set(x, c as u64);
+                        wr!(x, c as u64);
                     }
                 }
                 Op::Ap { x, c, a, n } => {
-                    let r = unsafe { with_vals(fp, &args[a as usize..(a + n) as usize], |vs| self.apply(var(c), &*(vs as *const [u64] as *const [O]))) }?;
-                    set(x, r as u64);
+                    let r = unsafe { with_vals(fp, &args[a as usize..(a + n) as usize], |vs| self.apply(rd!(c), &*(vs as *const [u64] as *const [O]))) }?;
+                    wr!(x, r as u64);
                 }
-                Op::Box { x, y, sc } => set(x, box_sc(sc, unsafe { *fp.add(y as usize) }) as u64),
-                Op::Unbox { x, y, sc } => set(x, unbox_sc(sc, var(y))),
-                Op::IsShared { x, y } => set(x, unsafe { is_shared(var(y)) } as u64),
-                Op::Set { x, i, y } => unsafe { ctor_set(var(x), i as usize, val(fp, y) as O) },
-                Op::SetTag { x, c } => unsafe { (*var(x)).tag = c as u8 },
+                Op::Box { x, y, sc } => wr!(x, box_sc(sc, unsafe { *fp.add(y as usize) }) as u64),
+                Op::Unbox { x, y, sc } => wr!(x, unbox_sc(sc, rd!(y))),
+                Op::IsShared { x, y } => wr!(x, unsafe { is_shared(rd!(y)) } as u64),
+                Op::Set { x, i, y } => unsafe { ctor_set(rd!(x), i as usize, val(fp, y) as O) },
+                Op::SetTag { x, c } => unsafe { (*rd!(x)).tag = c as u8 },
                 Op::USet { x, i, y } => unsafe {
-                    *((var(x) as *mut u8).add(8 + 8 * i as usize) as *mut u64) = *fp.add(y as usize);
+                    *((rd!(x) as *mut u8).add(8 + 8 * i as usize) as *mut u64) = *fp.add(y as usize);
                 },
                 Op::SSet { x, n, off, y, sc } => unsafe {
-                    let q = ctor_scalar(var(x), n as usize, off as usize);
+                    let q = ctor_scalar(rd!(x), n as usize, off as usize);
                     let v = *fp.add(y as usize);
                     match sc {
                         Sc::U8 => *q = v as u8,
@@ -791,7 +856,7 @@ impl<H: Host> Rt<H> {
                 },
                 Op::Del { x } => {
                     // `lean_del_object`: the cell of an unshared object, nothing for a scalar.
-                    let o = var(x);
+                    let o = rd!(x);
                     if !is_scalar(o) {
                         unsafe { free_cell(o) }
                     }
