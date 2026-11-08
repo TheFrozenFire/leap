@@ -814,6 +814,7 @@ import Proof.Nbe.Readback
 import Proof.Nbe.Reads
 import Proof.Nbe.Realize
 import Proof.Nbe.Rebuild
+import Proof.Nbe.RecursorOwners
 import Proof.Nbe.Reduction
 import Proof.Nbe.ReductionChoice
 import Proof.Nbe.ReductionClosedMemo

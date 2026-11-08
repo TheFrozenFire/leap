@@ -210,7 +210,7 @@ Remaining, by owner:
 - Reader: `NeedsBE.ReaderTermsScoped`, `EntryPrefixSpec`.
 - Levels: `NeedsBE.WorldLevelConstruction`.
 - Native package (NAT), for the provenance simulation: the known-constant clauses of `ReductionWF` (`boolCtor`, `stringCtor`, `charNotSucc`); `AuthorizedMeaning`, `BoolObservation` and `NatObservation` (`ProvenanceNative.lean`).
-- Installer (IND1), for the provenance simulation: the recursor clauses of `ReductionWF` (`kLike`, `ruleCtor`).
+- Installer (IND1), for the provenance simulation: the `kLike` clause of `ReductionWF`. `RecursorOwners.lean` establishes `ruleCtor` directly from `WorldMatches` and its reciprocal installer metadata.
 
 `fresh_spec` in `Fresh.lean` proves `NeedsBC.FreshSpec` against the generated allocator. Cache hits recover the rigid level, type and usable origin from `CacheOK.vars`; cache misses append a slot with the type handle's origin and preserve the variable interning table. Read-back and congruence binder bodies use this theorem directly.
 
