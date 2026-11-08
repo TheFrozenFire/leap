@@ -346,13 +346,13 @@ theorem StoreOK.pop {W : StoreTy} (h : StoreOK W s)
       rw [hn] at h₁
       exact Nat.lt_of_le_of_ne (Nat.le_of_lt_succ h₁) hl
     refine ⟨e, by rw [popEnv_env? hn hlt]; exact he, fun x t y hx => ?_⟩
-    obtain ⟨him, ho, hth, ⟨g, hg, hgo⟩, htl, ⟨ty, bs', et, b, hxt, hwt, hyt, hsh, het, heto, hb', hbv⟩⟩ := hi x t y hx
+    obtain ⟨him, ho, hth, ⟨g, hg, hgo⟩, htl, ⟨ty, bs', et, hxt, hwt, hyt, hsh, het, heto, hb'⟩⟩ := hi x t y hx
     have htn : t < n := Nat.lt_trans htl hlt
     have hgn : s.globalEnv < n := Nat.lt_trans ((h.cells.envs _ _ he).outer _ ho) hlt
     have htn' : t ≠ n := Nat.ne_of_lt htn
     exact ⟨him, ho, hth, ⟨g, by rw [show s.popEnv.globalEnv = s.globalEnv from rfl, popEnv_env? hn hgn]; exact hg, hgo⟩, htl,
-      ⟨ty, bs', et, b, hxt, by rw [(dropEnv_envs htn').1]; exact hwt, hyt, by rw [(dropEnv_envs htn').2]; exact hsh,
-        by rw [popEnv_env? hn htn]; exact het, heto, hb', hbv⟩⟩
+      ⟨ty, bs', et, hxt, by rw [(dropEnv_envs htn').1]; exact hwt, hyt, by rw [(dropEnv_envs htn').2]; exact hsh,
+        by rw [popEnv_env? hn htn]; exact het, heto, hb'⟩⟩
   · obtain ⟨o, ho, hok⟩ := h.objs l d hd
     exact ⟨o, ho, hok.pop hn h.cells h.imports (fun c hk => hclo l o c ho hk)⟩
   · have hl : l ≠ n := by

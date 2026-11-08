@@ -169,7 +169,8 @@ theorem StoreOK.binding_write {bs bs' : List (String × Ty)} {t t' : Ty} {v v' :
     obtain ⟨e₂, he₂, himp⟩ := hs.imports l' bs' hw'
     rw [he₀] at he₂
     cases he₂
-    obtain ⟨ty, bs₁, et₀, b₀, hyty, hwt, hzty, _, het₀, _, hz₀, _⟩ := (himp y t₁ z hi₀).target
+    obtain ⟨ty, bs₁, et₀, hyty, hwt, hzty, _, het₀, _, hz₀'⟩ := (himp y t₁ z hi₀).target
+    obtain ⟨b₀, hz₀⟩ := Option.isSome_iff_exists.mp hz₀'
     have htt : ty = t' := nodup_keys_eq (hs.envs l' bs' hw').1 hyty hm'
     subst htt
     rw [writeBinding_env?' he] at het

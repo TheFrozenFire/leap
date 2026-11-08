@@ -232,7 +232,7 @@ def ObjOK (W : StoreTy) (s : State) (o : Obj) : ObjTy → Prop
 /-- An import binding `x` of the typed record `l`, declared `bs`, imports the binding `y` of the typed
 record `t` of another module (CreateImportBinding, §9.1.1.5.5), an older one: the import binding is
 immutable; both records' outer record is the global one, the outermost; and the imported binding
-is initialized, declared with the import binding's type, and not shared, so nothing changes it.
+is declared with the import binding's type and not shared, so only its declaration initializes it.
 The importing record, a module's, has a `this` binding. -/
 structure ImportOK (W : StoreTy) (s : State) (l : EnvLoc) (e : EnvRec) (bs : List (String × Ty))
     (x : String) (t : EnvLoc) (y : String) : Prop where
@@ -241,8 +241,8 @@ structure ImportOK (W : StoreTy) (s : State) (l : EnvLoc) (e : EnvRec) (bs : Lis
   this : e.thisBinding.isSome = true
   global : ∃ g, s.env? s.globalEnv = some g ∧ g.outer = none
   lt : t < l
-  target : ∃ ty bs' et b, (x, ty) ∈ bs ∧ W.envs t = some bs' ∧ (y, ty) ∈ bs' ∧ y ∉ W.shared t ∧
-    s.env? t = some et ∧ et.outer = some s.globalEnv ∧ et.vars.lookup y = some b ∧ b.value.isSome = true
+  target : ∃ ty bs' et, (x, ty) ∈ bs ∧ W.envs t = some bs' ∧ (y, ty) ∈ bs' ∧ y ∉ W.shared t ∧
+    s.env? t = some et ∧ et.outer = some s.globalEnv ∧ (et.vars.lookup y).isSome = true
 
 /-- The import bindings of the records a store typing types (`ImportOK`). -/
 def ImportsOK (W : StoreTy) (s : State) : Prop :=

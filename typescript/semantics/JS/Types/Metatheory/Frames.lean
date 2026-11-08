@@ -104,14 +104,13 @@ theorem ImportOK.preserve {W' : StoreTy} {l t : EnvLoc} {e e' : EnvRec} {bs : Li
   cases he₁
   obtain ⟨g, hg, hgo⟩ := h.global
   obtain ⟨g', hg', hgo', _⟩ := hp.envs _ _ hg
-  obtain ⟨ty, bs', et, b, hx, hwt, hy, hsh, het, heto, hb, hbv⟩ := h.target
-  obtain ⟨et', het', hto', _, _, _, hinit⟩ := hp.envs _ _ het
-  obtain ⟨b', hb', hbv'⟩ := hinit y b hb hbv
+  obtain ⟨ty, bs', et, hx, hwt, hy, hsh, het, heto, hb⟩ := h.target
+  obtain ⟨et', het', hto', _, _, hvars', _⟩ := hp.envs _ _ het
   obtain ⟨hwt', hsh'⟩ := hw.2 t bs' hwt
   refine ⟨by rw [hvars]; exact h.immutable, by rw [hout, hp.globalEnv]; exact h.outer,
     by rw [hthis]; exact h.this, ⟨g', by rw [hp.globalEnv]; exact hg', by rw [hgo']; exact hgo⟩, h.lt,
-    ⟨ty, bs', et', b', hx, hwt', hy, by rw [hsh']; exact hsh, het', by rw [hto', hp.globalEnv]; exact heto,
-      hb', hbv'⟩⟩
+    ⟨ty, bs', et', hx, hwt', hy, by rw [hsh']; exact hsh, het', by rw [hto', hp.globalEnv]; exact heto,
+      by rw [lookup_isSome_eq hvars']; exact hb⟩⟩
 
 /-- The import bindings of the records a store typing types, after a step that preserves them. -/
 theorem StoreOK.imports_preserve {W' : StoreTy} (hs : StoreOK W s) (hw : W ≼ W') :
@@ -193,7 +192,7 @@ theorem Assigns.bindingValue {W : StoreTy} {s s' : State} {env : EnvLoc} {sm : S
   | some p =>
     obtain ⟨t, y⟩ := p
     have hi := himp x t y hx
-    obtain ⟨ty, bs', et, b', _, hwt, hyty, hsh, het, heto, hy, _⟩ := hi.target
+    obtain ⟨ty, bs', et, _, hwt, hyty, hsh, het, heto, hy⟩ := hi.target
     obtain ⟨g, hg, hgo⟩ := hi.global
     obtain ⟨et', het', -⟩ := hp.envs t et het
     have hyy : et'.vars.lookup y = et.vars.lookup y := by
@@ -201,7 +200,7 @@ theorem Assigns.bindingValue {W : StoreTy} {s s' : State} {env : EnvLoc} {sm : S
       · exact h
       · exact (Resolves.not_both hs.cells hr hr' he het hi.outer heto hg hgo (Nat.ne_of_lt hi.lt)).elim
       · exact absurd h hsh
-      · exact (Resolves.not_both hs.cells hr (Resolves.here (x := y) het (by simp [hy])) he het hi.outer
+      · exact (Resolves.not_both hs.cells hr (Resolves.here (x := y) het hy) he het hi.outer
           heto hg hgo (Nat.ne_of_lt hi.lt)).elim
     simp [het, het', hyy]
 
@@ -214,7 +213,7 @@ theorem ImportsOK.bindingValue_old {W : StoreTy} {s s' : State} (hi : ImportsOK 
   refine bindingValue_congr (hold l (env?_lt he)) (fun e' t y he' hx => ?_)
   rw [he] at he'
   cases he'
-  obtain ⟨_, _, et, _, _, _, _, _, het, _⟩ := (himp x t y hx).target
+  obtain ⟨_, _, et, _, _, _, _, het, _⟩ := (himp x t y hx).target
   exact hold t (env?_lt het)
 
 theorem StoreOK.bindingValue_old {W : StoreTy} {s s' : State} (hs : StoreOK W s)

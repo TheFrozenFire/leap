@@ -207,7 +207,7 @@ theorem binding_of {W : StoreTy} {s : State}
     obtain ⟨e₂, he₂, himp⟩ := himports l bs hw
     rw [he] at he₂
     cases he₂
-    obtain ⟨ty, bs', et', b₂, hxty, hwt, hyty, _, het', _, hy', _⟩ := (himp x t₁ y hi).target
+    obtain ⟨ty, bs', et', hxty, hwt, hyty, _, het', _, _⟩ := (himp x t₁ y hi).target
     have htt : ty = t := nodup_keys_eq hnd hxty ht
     subst htt
     obtain ⟨_, et'', het'', hvars'⟩ := henvs t₁ bs' hwt

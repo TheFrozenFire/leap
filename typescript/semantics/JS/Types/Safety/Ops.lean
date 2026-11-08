@@ -61,12 +61,19 @@ theorem BindingAt.lookupBinding {W : StoreTy} {s : State} {env l : EnvLoc} {x : 
       ((hs.cells.envs _ _ he').outer _ ho)]
     exact ih he hb
 
-/-- Reading a typed binding without a value (`bindingValue`): a ReferenceError in its temporal
-dead zone, an import binding reading its initialized imported binding instead. -/
+/-- The message of the ReferenceError that reading a binding of the record `l` in its temporal dead
+zone throws: about the binding, or about the binding an import binding imports. -/
+def tdzMessage (s : State) (l : EnvLoc) (x : String) : String :=
+  match (s.env? l).bind (·.indirect.lookup x) with
+  | some (_, y) => s!"Cannot access '{y}' before initialization"
+  | none => s!"Cannot access '{x}' before initialization"
+
+/-- Reading a typed binding without a value (`bindingValue`) throws a ReferenceError: the binding,
+or for an import binding the binding it imports, is in its temporal dead zone. -/
 theorem run_getBinding_none {W : StoreTy} {s : State} {env l : EnvLoc} {x : String} {b : Binding}
     {bs : List (String × Ty)} (hs : StoreOK W s) (h : BindingAt s env x l b) (hl : W.envs l = some bs)
     (hv : bindingValue s l x b = none) :
-    run (getBinding env x) s = run (JS.throwError .reference s!"Cannot access '{x}' before initialization" : M Value) s := by
+    run (getBinding env x) s = run (JS.throwError .reference (tdzMessage s l x) : M Value) s := by
   obtain ⟨r, hr, hb⟩ := Logic.lookupBinding_record (h.lookupBinding hs)
   obtain ⟨e, he, himp⟩ := hs.imports l bs hl
   rw [hr] at he
@@ -75,15 +82,25 @@ theorem run_getBinding_none {W : StoreTy} {s : State} {env l : EnvLoc} {x : Stri
     cases hb' : b.value with
     | none => rfl
     | some w => rw [bindingValue_of_value hb'] at hv; cases hv
-  have hi : r.indirect.lookup x = none := by
-    cases hx : r.indirect.lookup x with
-    | none => rfl
-    | some p =>
-      obtain ⟨t, y⟩ := p
-      obtain ⟨_, _, et, b', _, _, _, _, het, _, hy, hb'v⟩ := (himp x t y hx).target
-      obtain ⟨w, hw⟩ := Option.isSome_iff_exists.mp hb'v
-      simp [bindingValue, hbv, hr, hx, het, hy, hw] at hv
-  simp [getBinding, run_bind, Logic.run_resolve (h.lookupBinding hs), Logic.run_getEnv hr, hb, hbv, hi]
+  cases hx : r.indirect.lookup x with
+  | none =>
+    have hm : tdzMessage s l x = s!"Cannot access '{x}' before initialization" := by
+      simp [tdzMessage, hr, hx]
+    rw [hm]
+    simp [getBinding, run_bind, Logic.run_resolve (h.lookupBinding hs), Logic.run_getEnv hr, hb, hbv, hx]
+  | some p =>
+    obtain ⟨t, y⟩ := p
+    obtain ⟨_, _, et, _, _, _, _, het, _, hy⟩ := (himp x t y hx).target
+    obtain ⟨b', hy'⟩ := Option.isSome_iff_exists.mp hy
+    have hb'v : b'.value = none := by
+      cases hv' : b'.value with
+      | none => rfl
+      | some w => simp [bindingValue, hbv, hr, hx, het, hy', hv'] at hv
+    have hm : tdzMessage s l x = s!"Cannot access '{y}' before initialization" := by
+      simp [tdzMessage, hr, hx]
+    rw [hm]
+    simp [getBinding, targetBindingValue, run_bind, Logic.run_resolve (h.lookupBinding hs),
+      Logic.run_getEnv hr, Logic.run_getEnv het, hb, hbv, hx, hy', hb'v]
 
 /-- Reading a binding with a value (`bindingValue`): its own, or for an import binding the value of
 the binding it imports. -/

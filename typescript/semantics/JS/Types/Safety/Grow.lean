@@ -47,11 +47,11 @@ records. -/
 theorem ImportOK.of_envs {W W' : StoreTy} {s s' : State} {l t : EnvLoc} {e : EnvRec} {bs : List (String × Ty)}
     {x y : String} (hw : W ≼ W') (henv : ∀ l, s'.env? l = s.env? l) (hgl : s'.globalEnv = s.globalEnv)
     (h : ImportOK W s l e bs x t y) : ImportOK W' s' l e bs x t y := by
-  obtain ⟨hi, ho, hth, ⟨g, hg', hgo⟩, hlt, ⟨ty, bs', et, b, hx, hwt, hy, hsh, het, heto, hb, hbv⟩⟩ := h
+  obtain ⟨hi, ho, hth, ⟨g, hg', hgo⟩, hlt, ⟨ty, bs', et, hx, hwt, hy, hsh, het, heto, hb⟩⟩ := h
   obtain ⟨hwt', hsh'⟩ := hw.2 t bs' hwt
   exact ⟨hi, by rw [hgl]; exact ho, hth, ⟨g, by rw [hgl, henv]; exact hg', hgo⟩, hlt,
-    ⟨ty, bs', et, b, hx, hwt', hy, by rw [hsh']; exact hsh, by rw [henv]; exact het, by rw [hgl]; exact heto,
-      hb, hbv⟩⟩
+    ⟨ty, bs', et, hx, hwt', hy, by rw [hsh']; exact hsh, by rw [henv]; exact het, by rw [hgl]; exact heto,
+      hb⟩⟩
 
 /-- The import bindings of a state's typed records, in a state with its environment records. -/
 theorem StoreOK.imports_of_envs {W W' : StoreTy} {s s' : State} (hs : StoreOK W s) (hw : W ≼ W')
@@ -68,11 +68,11 @@ theorem ImportOK.of_old {W W' : StoreTy} {s s' : State} {l t : EnvLoc} {e : EnvR
     {bs : List (String × Ty)} {x y : String} (hw : W ≼ W')
     (hold : ∀ l, l < s.envs.size → s'.env? l = s.env? l) (hgl : s'.globalEnv = s.globalEnv)
     (h : ImportOK W s l e bs x t y) : ImportOK W' s' l e bs x t y := by
-  obtain ⟨hi, ho, hth, ⟨g, hg', hgo⟩, hlt, ⟨ty, bs', et, b, hx, hwt, hy, hsh, het, heto, hb, hbv⟩⟩ := h
+  obtain ⟨hi, ho, hth, ⟨g, hg', hgo⟩, hlt, ⟨ty, bs', et, hx, hwt, hy, hsh, het, heto, hb⟩⟩ := h
   obtain ⟨hwt', hsh'⟩ := hw.2 t bs' hwt
   exact ⟨hi, by rw [hgl]; exact ho, hth, ⟨g, by rw [hgl, hold _ (env?_lt hg')]; exact hg', hgo⟩, hlt,
-    ⟨ty, bs', et, b, hx, hwt', hy, by rw [hsh']; exact hsh, by rw [hold _ (env?_lt het)]; exact het,
-      by rw [hgl]; exact heto, hb, hbv⟩⟩
+    ⟨ty, bs', et, hx, hwt', hy, by rw [hsh']; exact hsh, by rw [hold _ (env?_lt het)]; exact het,
+      by rw [hgl]; exact heto, hb⟩⟩
 
 /-- The import bindings of a state that keeps the existing records and whose newly typed records
 have no import bindings. -/
