@@ -31,7 +31,7 @@ private theorem arena_get_complete {a : verified_arena.Arena α} {i : Usize} {x}
 
 /-- Every occupied engine term identity is present in its world, including nodes beyond the frozen view. -/
 theorem stored_node_in_world {W names en id node}
-    (matching : WorldMatches W names en)
+    (matching : StructuralWorldMatches W names en)
     (stored : (arenaData en.t.scope.nodes)[id.val]? = some node) : (W.node id).isSome := by
   let view : nbe.View := ⟨en.t, en.s, en.nodes, en.meta, en.env, en.locals.deref, en.known⟩
   have available : ∃ n, nbe.View.node view id = ok n := by
@@ -66,7 +66,7 @@ theorem _root_.Kernel.Proof.Nbe.TermsWorldExtends.closed {W W' names locals} {be
     (extension : TermsWorldExtends W W' before.t after.t before.env)
     (closed : W.Closed)
     (wellFormed : Terms.TermsWF after.t after.env locals)
-    (matching : WorldMatches W' names after) : W'.Closed := by
+    (matching : StructuralWorldMatches W' names after) : W'.Closed := by
   intro id node entry child member
   rcases extension.newNodes id node entry with old | fresh
   · obtain ⟨n, hn⟩ := Option.isSome_iff_exists.mp (closed id node old child member)

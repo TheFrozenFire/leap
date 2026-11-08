@@ -8,7 +8,7 @@ open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint Kernel.Proof.Spec
 namespace Kernel.Proof.Nbe
 
 /-- The installer's canonical structural names supply the constructor's name-arena invariant. -/
-theorem WorldMatches.namesInjective {W names self} (world : WorldMatches W names self) :
+theorem StructuralWorldMatches.namesInjective {W names self} (world : StructuralWorldMatches W names self) :
     Levels.NamesInjective self.env.name_keys := by
   intro p q n m hp hq eq
   exact world.installer.choose_spec.lookup.names p q _ ⟨n, hp, rfl⟩ ⟨m, hq, eq⟩

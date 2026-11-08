@@ -124,7 +124,7 @@ private theorem as_str_toStr (s : String) (hb : s.toByteArray.size ≤ U32.max) 
   rfl
 
 /-- The class reader agrees with the world's declaration lookup. -/
-theorem WorldMatches.classRead {W names en n cls} (hw : WorldMatches W names en)
+theorem StructuralWorldMatches.classRead {W names en n cls} (hw : StructuralWorldMatches W names en)
     (h : nbe.View.class ⟨en.t, en.s, en.nodes, en.meta, en.env, en.locals.deref, en.known⟩ n = ok cls) :
     cls = W.cls n := by
   unfold nbe.View.class at h
