@@ -480,7 +480,8 @@ struct CacheEntry {
 /// Lean's `ParserState`.
 pub struct St {
     pub stack: Vec<Stx>,
-    drop: usize,
+    /// `SyntaxStack.drop`: the stack entries below it are hidden from the parser running (`withCacheFn`).
+    pub drop: usize,
     pub lhs_prec: u32,
     pub pos: u32,
     pub err: Option<Error>,
