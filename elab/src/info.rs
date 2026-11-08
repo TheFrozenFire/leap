@@ -81,7 +81,30 @@ pub struct MatcherInfo {
     pub num_params: u32,
     pub num_discrs: u32,
     pub alt_num_params: Vec<u32>,
+    pub alt_infos: Vec<AltInfo>,
     pub uelim_pos: Option<u32>,
+    /// The name of each discriminant's equation hypothesis (`h : d = p`), if it has one.
+    pub discr_hnames: Vec<Option<Name>>,
+    /// For each alternative that later ones overlap, the indices of those later alternatives.
+    pub overlaps: Vec<(u32, Vec<u32>)>,
+}
+
+/// A matcher alternative: its fields, its overlap hypotheses, and whether it takes a `Unit` thunk (no fields).
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct AltInfo {
+    pub num_fields: u32,
+    pub num_overlaps: u32,
+    pub has_unit_thunk: bool,
+}
+
+/// A sparse `casesOn` (`mkSparseCasesOn`): a `casesOn` of `ind` with arms for `ctors` only, in their order, and a
+/// catch-all.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct SparseCasesOnInfo {
+    pub ind: Name,
+    pub major_pos: u32,
+    pub arity: u32,
+    pub ctors: Vec<Name>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -431,6 +454,7 @@ pub struct Info {
     pub structures: FxHashMap<Name, StructInfo>,
     pub projections: FxHashMap<Name, ProjInfo>,
     pub matchers: FxHashMap<Name, MatcherInfo>,
+    pub sparse_cases_on: FxHashMap<Name, SparseCasesOnInfo>,
     pub aux_recursors: FxHashSet<Name>,
     /// `@[match_pattern]` definitions, which match reduction may unfold at any transparency.
     pub match_patterns: FxHashSet<Name>,

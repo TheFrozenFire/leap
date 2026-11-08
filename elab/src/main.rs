@@ -11,6 +11,7 @@ mod level;
 mod meta;
 mod modules;
 mod name;
+mod parse;
 mod core;
 mod pp;
 mod qlog;
@@ -93,6 +94,10 @@ fn command() {
             // predef-lines ENV OUT: the development corpus of the definition machinery (elab/src/elab/predef/dev.rs).
             let mut m = load(&args[2]);
             elab::predef::dev::lines(&mut m, &args[3]);
+        }
+        Some("parse-diff") => {
+            // parse-diff STOCK P=ROOT... [--stock-state-scaffold]: leap's parser against stock's trees (bench/file-build).
+            parse::diff::main(&args[2..]);
         }
         Some("probe") => {
             let mut m = load(&args[2]);

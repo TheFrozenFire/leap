@@ -2,7 +2,8 @@
 """The verification scoreboard of verif.sh's output.
 
 verif.py OUT BASELINE: reads OUT/{term,tac}/P/{elab,gate}.jsonl for each project P and the stock baseline, prints
-one row per project and part and a total. A declaration passes when it elaborates and the gate accepts it; the rest
+one row per project and part and a total, and for tier 2 (corpus lines with "tier": 2) one row per project and
+feature (a declaration counts in the row of each of its features). A declaration passes when it elaborates and the gate accepts it; the rest
 fail elaboration, are rejected by the gate, or exceed the gate's per-declaration budget (timeouts). Instructions
 are ours over every declaration and over the passing ones, stock's over the passing ones, and the geometric mean
 of stock/ours over the passing ones."""
@@ -16,13 +17,18 @@ def row():
     return {'n': 0, 'pass': 0, 'elab': 0, 'gate': 0, 'timeout': 0, 'ours': 0, 'ours_pass': 0, 'stock_pass': 0, 'log': 0.0}
 
 
-rows, parts = {}, {'term': row(), 'tac': row()}
+rows, parts, features = {}, {'term': row(), 'tac': row()}, {}
 for part in ('term', 'tac'):
     for p in sorted(os.listdir(f'{out}/{part}')):
         elab = [json.loads(l) for l in open(f'{out}/{part}/{p}/elab.jsonl')]
         gate = {g['index']: g for g in map(json.loads, open(f'{out}/{part}/{p}/gate.jsonl'))}
-        for r in (rows.setdefault(p, row()), parts[part]):
-            for e in elab:
+        corpus = [json.loads(l) for l in open(f'{out}/{part}/{p}/corpus.jsonl')]
+        for e in elab:
+            d = corpus[e['index']]
+            rs = [rows.setdefault(p, row()), parts[part]]
+            if d.get('tier') == 2:
+                rs += [features.setdefault((p, f), row()) for f in d['features']]
+            for r in rs:
                 g = gate.get(e['index'])
                 r['n'] += 1
                 r['ours'] += e['instructions']
@@ -54,6 +60,9 @@ print('| | pass | elab fail | gate fail | gate timeout | ours (all) | ours (pass
 print('| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |')
 for p, r in rows.items():
     line(p, r)
+    for (q, f), r in sorted(features.items()):
+        if q == p:
+            line(f'{p}: {f}', r)
 for part, r in parts.items():
     line(f'{part} part', r)
 line('total', total)

@@ -57,7 +57,7 @@ example {xs left right out : Array Number} {i : Nat}
     (hp : out.toList.Perm (left ++ right).toList) : out.toList.Perm xs.toList := by
   ts_auto [] []
 
-example {xs : Array Number} (h : ∀ i : Nat, i < xs.size → (!xs[i]!.isNaN) = true) :
+example {xs : Array Number} (h : ∀ i (hi : i < xs.size), (!xs[i].isNaN) = true) :
     NoNaN (xs.extract i j) := by ts_auto [] []
 
 example {xs out : Array Number} {x : Number} (hne : xs.size ≠ 0)
