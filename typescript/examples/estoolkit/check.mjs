@@ -49,3 +49,44 @@ function check(xs, first, remaining) {
 }
 check([], 0, 6);
 console.log(`sortedIndex: ${cases} differential and insertion-order checks against ${commit}`);
+
+// The array functions with callbacks: each adapted function against the complete upstream
+// implementation, on every array of up to four of these values, with predicates reading the
+// element, the index and the array.
+async function load(path, name) {
+  return (await import(pathToFileURL(resolve(upstream, path)).href))[name];
+}
+async function adaptedOf(name) {
+  return (await import(new URL(`./${name}.ts`, import.meta.url).href))[name];
+}
+const elements = [-Infinity, -1, -0, 0, 1, NaN, Infinity];
+const arrays = [[]];
+for (let n = 1; n <= 4; n++) for (const a of arrays.filter(a => a.length === n - 1)) for (const v of elements) arrays.push([...a, v]);
+const predicates = [x => x > 0, x => Number.isNaN(x), (x, i) => i % 2 === 0, (x, i, a) => a.length > i + 1 && x <= a[i + 1], () => true, () => false];
+const sameValues = (a, b) => a.length === b.length && a.every((x, i) => Object.is(x, b[i]));
+const counted = new Map();
+const count = name => counted.set(name, (counted.get(name) ?? 0) + 1);
+for (const [name, path] of [['partition', 'src/array/partition.ts'], ['takeWhile', 'src/array/takeWhile.ts'], ['dropWhile', 'src/array/dropWhile.ts']]) {
+  const original = await load(path, name), adapted = await adaptedOf(name);
+  for (const xs of arrays) for (const p of predicates) {
+    const before = xs.slice();
+    assert.deepStrictEqual(adapted(xs, p), original(xs, p));
+    assert.ok(sameValues(xs, before));
+    count(name);
+  }
+}
+for (const [name, path] of [['difference', 'src/array/difference.ts'], ['intersection', 'src/array/intersection.ts']]) {
+  const original = await load(path, name), adapted = await adaptedOf(name);
+  for (const xs of arrays) for (const ys of arrays.filter(a => a.length <= 2)) {
+    assert.deepStrictEqual(adapted(xs, ys), original(xs, ys));
+    count(name);
+  }
+}
+for (const [name, path] of [['compact', 'src/array/compact.ts'], ['uniq', 'src/array/uniq.ts']]) {
+  const original = await load(path, name), adapted = await adaptedOf(name);
+  for (const xs of arrays) {
+    assert.deepStrictEqual(adapted(xs), original(xs));
+    count(name);
+  }
+}
+for (const [name, n] of counted) console.log(`${name}: ${n} differential checks against ${commit}`);

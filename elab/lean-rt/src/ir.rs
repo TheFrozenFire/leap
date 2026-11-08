@@ -114,6 +114,8 @@ pub struct Code {
     pub jps: Vec<JoinPoint>,
     /// One more than the largest variable index.
     pub nvars: u32,
+    /// The variables of the parameters, in order.
+    pub params: Vec<u32>,
 }
 
 /// The parts of a `Decl` object every function needs before its body is decoded.
@@ -358,7 +360,7 @@ pub unsafe fn decode_code<R: Resolve>(head: &DeclHead, r: &mut R) -> Code {
     }
     let body = unsafe { d.block(head.body) };
     let nvars = d.nvars;
-    Code { body, jps: d.jps.into_iter().map(|j| j.unwrap()).collect(), nvars }
+    Code { body, jps: d.jps.into_iter().map(|j| j.unwrap()).collect(), nvars, params: head.params.iter().map(|p| p.x).collect() }
 }
 
 pub fn ty_string(t: &Ty) -> &'static str {
