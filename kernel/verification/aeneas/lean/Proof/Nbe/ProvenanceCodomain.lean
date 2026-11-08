@@ -318,17 +318,17 @@ theorem root_link {W : World} {Δ arg ps us e h₀ h₀' s s'}
 and linked application spines (`tag`), reduced to Π types by both runs: both
 runs unfold it (a native step reaches no Π), and the unfoldings are linked; the
 Π simulation is called on the remaining runs below the parent measure. -/
-theorem pi_tag_def {W : World} {Δ arg} (hwf : ReductionWF W) {n us c c' es es' m d value hints P P' s s'}
+theorem pi_tag_def {W : World} {Δ arg cert} (hwf : ReductionWF W) {n us c c' es es' m d value hints P P' s s'}
     {sz : Nat → Nat} (hd : W.decl n = some d) (hk : d.kind = .Definition value hints)
     (hnp : NoProj es) (hlen : es.length = es'.length)
     (hshape : ∀ (j : Nat) (e e' : CElim), es[j]? = some e → es'[j]? = some e' →
       (∃ p q, e = .proj p q ∧ e' = .proj p q) ∨ ∃ a a', e = .app a ∧ e' = .app a')
     (hargs : ∀ (j : Nat) (a a' : CVal), es[j]? = some (.app a) → es'[j]? = some (.app a') →
       Prov W Δ arg a a' (sz j)) (hsz : ∀ j, sz j ≤ m)
-    (hpi : PiSim W Δ arg (m + s + s')) (hlam : LamSim W Δ arg (m + s + s'))
+    (hpi : PiSim W Δ arg cert (m + s + s')) (hlam : LamSim W Δ arg (m + s + s'))
     (hA : DerivesS W Δ (.whnf (.neutral (.const n us c) es) P) s)
     (hB : DerivesS W Δ (.whnf (.neutral (.const n us c') es') P') s') (hP : IsPi P) (hP' : IsPi P') :
-    PiJoinB W Δ arg P P' (m + s + s') := by
+    PiJoinB W Δ arg cert P P' (m + s + s') := by
   obtain ⟨xs, xs', rfl, rfl, hl⟩ := tag_args hnp hlen hshape hargs hsz
   cases hA with
   | whnfRefl => exact hP.elim
@@ -383,7 +383,7 @@ recorded with two fitting classes and linked application spines, reduced to Π
 types by both runs: both iota steps apply the one rule's right-hand side,
 evaluated under one root environment, to linked arguments; the Π simulation is
 called on the remaining runs below the parent measure. -/
-theorem pi_tag_iotaK {W : World} {Δ arg} (hwf : ReductionWF W)
+theorem pi_tag_iotaK {W : World} {Δ arg cert} (hwf : ReductionWF W)
     {n us c c' es es' m d np ni nm nmin rules induct P P' s s'} {sz : Nat → Nat}
     (hd : W.decl n = some d) (hk : d.kind = .Recursor np ni nm nmin rules true induct)
     (hnp : NoProj es) (hlen : es.length = es'.length)
@@ -391,10 +391,10 @@ theorem pi_tag_iotaK {W : World} {Δ arg} (hwf : ReductionWF W)
       (∃ p q, e = .proj p q ∧ e' = .proj p q) ∨ ∃ a a', e = .app a ∧ e' = .app a')
     (hargs : ∀ (j : Nat) (a a' : CVal), es[j]? = some (.app a) → es'[j]? = some (.app a') →
       Prov W Δ arg a a' (sz j)) (hsz : ∀ j, sz j ≤ m)
-    (hpi : PiSim W Δ arg (m + s + s')) (hlam : LamSim W Δ arg (m + s + s'))
+    (hpi : PiSim W Δ arg cert (m + s + s')) (hlam : LamSim W Δ arg (m + s + s'))
     (hA : DerivesS W Δ (.whnf (.neutral (.const n us c) es) P) s)
     (hB : DerivesS W Δ (.whnf (.neutral (.const n us c') es') P') s') (hP : IsPi P) (hP' : IsPi P') :
-    PiJoinB W Δ arg P P' (m + s + s') := by
+    PiJoinB W Δ arg cert P P' (m + s + s') := by
   obtain ⟨xs, xs', rfl, rfl, hl⟩ := tag_args hnp hlen hshape hargs hsz
   obtain ⟨rule, hrule, hnf⟩ := hwf.kLike _ _ _ _ _ _ _ _ hd hk
   have hl' := (hl.take (np.val + nm.val + nmin.val)).append (hl.drop (np.val + nm.val + nmin.val + ni.val + 1))

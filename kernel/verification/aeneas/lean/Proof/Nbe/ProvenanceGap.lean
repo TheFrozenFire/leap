@@ -25,7 +25,7 @@ only checked type is `Q` (`checked_type`), and no conversion relates `P` and
 Checking evidence relates the variable's type and the argument's type by a
 recorded conversion, not by one domain term. The rigid variable `a' := j : Q'`
 with `Q' := Prop → Prop` at another domain term (4) is checked at `P`, and
-`sameInfer` links `P` and `Q'`; no Π correspondence relates them, but a
+`sameInfer` links `P` and `Q'`; no Π correspondence relates them, but their
 recorded comparison does (`corr_too_strong`). The Π simulation therefore
 concludes a join of correspondences and recorded comparisons (`PiJoinB`). -/
 
@@ -288,13 +288,11 @@ theorem link' : Prov world frame arg' P Q' 22 := by
 
 /-- **Correspondence is too strong for checked designations**: the designation
 is valid and checked, `P` and `Q'` are linked, no Π correspondence relates
-them, and a recorded comparison of their domains joins them. -/
+them, and their recorded comparison joins them. -/
 theorem corr_too_strong : ProvValid world frame arg' ∧ ArgChecked world frame P a' 14 ∧
     Prov world frame arg' P Q' 22 ∧ (∀ B, ¬ PiCorrB world frame arg' P Q' B) ∧
-    PiJoinB world frame arg' P Q' 0 := by
-  refine ⟨valid', checked', link', fun B h => ?_, .linked (Or.inl (Or.inr (Or.inr
-    ⟨_, _, (DerivesS.domPi (eval_prop σ0 (e := 1#u32) rfl)).derives, (DerivesS.domPi (eval_prop σ0 (e := 4#u32) rfl)).derives,
-      .convRefl⟩)))⟩
+    PiJoinB world frame arg' (fun _ => True) P Q' 11 := by
+  refine ⟨valid', checked', link', fun B h => ?_, .conv trivial trivial conv_P_Q' (Nat.le_refl _)⟩
   rcases h with ⟨d, σ, σ', b, h₁, h₂, -⟩ | ⟨_, _, _, _, _, _, h₁, -⟩
   · simp only [P, Q', CVal.pi.injEq] at h₁ h₂
     exact absurd (h₁.1.trans h₂.1.symm) (by decide)
