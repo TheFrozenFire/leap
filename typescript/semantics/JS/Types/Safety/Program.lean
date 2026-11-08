@@ -849,6 +849,221 @@ theorem module_entry (hs : StoreOK W s) (hl : LibraryOK W s) (hg : GlobalOuter s
 
 end entry
 
+/-! ## Linked modules -/
+
+/-- The types of a module's import bindings, then its top-level declarations. -/
+def moduleDecls (p : Program) (D : List (List (String × VarTy))) (i : Nat) : Option (List (String × VarTy)) := do
+  let pm ← p.modules[i]?
+  let decls ← D[i]?
+  let imps ← pm.module.imports.mapM fun ie => (p.importTy D pm ie).map (ie.localName, ·)
+  pure (imps ++ decls)
+
+/-- The bindings a module's closures assign. -/
+abbrev bodyCw (pm : ProgramModule) : List String := (Stmt.summaries pm.module.body).innerAssigned
+
+/-- The module `i` of a program is linked to the record `menv`: after the global record, it binds the
+module's imports and declarations, typed as declared, its function declarations initialized. -/
+def Linked (p : Program) (D : List (List (String × VarTy))) (W : StoreTy) (s : State) (i : Nat)
+    (menv : EnvLoc) : Prop :=
+  ∃ pm ds e, p.modules[i]? = some pm ∧ moduleDecls p D i = some ds ∧ s.env? menv = some e ∧
+    e.outer = some s.globalEnv ∧ e.thisBinding = some moduleThis ∧ e.unmodelled = [] ∧
+    W.envs menv = some (blockTy [] ds) ∧ W.shared menv = blockShared (moduleOuter (bodyCw pm)) ds ∧
+    (ds.map (·.1)).Nodup ∧ (∀ x, (e.vars.lookup x).isSome = (ds.lookup x).isSome) ∧
+    (∀ x vt b, ds.lookup x = some vt → e.vars.lookup x = some b → vt.mutable = true → b.mutable = true) ∧
+    InitIn s menv ((functionDecls pm.module.body).map (·.1))
+
+theorem Linked.preserve {p : Program} {D : List (List (String × VarTy))} {W W' : StoreTy} {s s' : State}
+    {i : Nat} {menv : EnvLoc} (h : Linked p D W s i menv) (hp : Preserves W s s') (hw : W ≼ W') :
+    Linked p D W' s' i menv := by
+  obtain ⟨pm, ds, e, hpm, hds, he, ho, ht, hu, hW, hsh, hnd, hn, hm, hi⟩ := h
+  obtain ⟨e', he', ho', ht', hu', hv', _⟩ := hp.envs _ _ he
+  obtain ⟨hW', hsh'⟩ := hw.2 _ _ hW
+  refine ⟨pm, ds, e', hpm, hds, he', by rw [ho', ho, hp.globalEnv], by rw [ht', ht], by rw [hu', hu], hW',
+    by rw [hsh', hsh], hnd, fun x => by rw [lookup_isSome_eq hv', hn], fun x vt b hvt hb hmut => ?_, hi.preserve hp⟩
+  have := hv' x
+  rw [hb] at this
+  cases hb₀ : e.vars.lookup x with
+  | none => rw [hb₀] at this; cases this
+  | some b₀ =>
+    rw [hb₀] at this
+    simp only [Option.map_some, Option.some.injEq] at this
+    rw [this]
+    exact hm x vt b₀ hvt hb₀ hmut
+
+theorem Linked.withModules {p : Program} {D : List (List (String × VarTy))} {W : StoreTy} {s : State}
+    {i : Nat} {menv : EnvLoc} (ms : Array ModuleRecord) (h : Linked p D W s i menv) :
+    Linked p D W { s with modules := ms } i menv := h
+
+theorem mapM_isSome {α β : Type} {f : α → Option β} :
+    ∀ {l : List α}, (∀ a ∈ l, (f a).isSome = true) → ∃ r, l.mapM f = some r
+  | [], _ => ⟨[], rfl⟩
+  | a :: l, h => by
+    obtain ⟨b, hb⟩ := Option.isSome_iff_exists.mp (h a (by simp))
+    obtain ⟨r, hr⟩ := mapM_isSome (l := l) (fun a' ha' => h a' (by simp [ha']))
+    exact ⟨b :: r, by simp [List.mapM_cons, hb, hr]⟩
+
+theorem mem_getElem_of_mem {α : Type} {l : List α} {a : α} (h : a ∈ l) : ∃ i, ∃ hi : i < l.length, l[i] = a :=
+  List.getElem_of_mem h
+
+/-- The scope facts of a module of a typed program whose import targets are linked. -/
+theorem HasModule.moduleScope {p : Program} {D : List (List (String × VarTy))} {i : Nat}
+    {decls : List (String × VarTy)} {sig : List (String × Ty)} {pm : ProgramModule} {W : StoreTy} {s : State}
+    {r : ModuleRecord} (h : HasModule p D i decls sig) (hpm : p.modules[i]? = some pm) (hD : D[i]? = some decls)
+    (hr : r.source = pm.module ∧ r.loaded = pm.resolved)
+    (htgt : ∀ ie ∈ pm.module.imports, ∀ n j k y, ie.importName = .name n → pm.resolved.lookup ie.moduleRequest = some j →
+      p.resolveExport j n = some (.resolved (.binding k y)) →
+      ∃ rk t, s.modules[k]? = some rk ∧ rk.environment = some t ∧ Linked p D W s k t) :
+    ∃ imps ims, moduleDecls p D i = some (imps ++ decls) ∧
+      pm.module.imports.mapM (importEntry p s.modules r) = some ims ∧
+      ModuleScope W s ims (imps ++ decls) (bodyCw pm) pm.module.body := by
+  have hfo := h.fragment hpm
+  cases h with
+  | mk hpm' hm hreq hci hce hcs himps hx hsusp hn hmu hfresh hdw hΓ hfun hbody hsig he hexn =>
+  rename_i pm' m imps Γ Φend
+  rw [hpm] at hpm'
+  cases hpm'
+  subst hm
+  subst hΓ
+  have hndd := fresh_nodup hfresh
+  have hmd : moduleDecls p D i = some (imps ++ decls) := by simp [moduleDecls, hpm, hD, himps]
+  obtain ⟨hlenI, hgetI⟩ := mapM_some himps
+  -- an import's type and entry come from the same resolution
+  have hres : ∀ idx (hidx : idx < pm.module.imports.length) (hi' : idx < imps.length),
+      ∃ n j k y vt, pm.module.imports[idx].importName = .name n ∧
+        pm.resolved.lookup pm.module.imports[idx].moduleRequest = some j ∧
+        p.resolveExport j n = some (.resolved (.binding k y)) ∧ (D[k]?).bind (·.lookup y) = some vt ∧
+        vt.mutable = false ∧ imps[idx] = (pm.module.imports[idx].localName, vt) := by
+    intro idx hidx hi'
+    have hty := hgetI idx hidx hi'
+    generalize pm.module.imports[idx] = ie at hty ⊢
+    obtain ⟨vt, hvt, hvi⟩ := Option.map_eq_some_iff.mp hty
+    unfold Program.importTy at hvt
+    split at hvt
+    · cases hvt
+    · rename_i n hn
+      split at hvt
+      · cases hvt
+      · rename_i j hj
+        split at hvt
+        · rename_i k y hk
+          split at hvt
+          · rename_i vt' hvt'
+            split at hvt
+            · cases hvt
+            · rename_i hmut
+              cases hvt
+              exact ⟨n, j, k, y, _, hn, hj, hk, hvt', by simpa using hmut, hvi.symm⟩
+          · cases hvt
+        · cases hvt
+  have hent : ∀ ie ∈ pm.module.imports, (importEntry p s.modules r ie).isSome = true := by
+    intro ie hie
+    obtain ⟨idx, hidx, rfl⟩ := mem_getElem_of_mem hie
+    obtain ⟨n, j, k, y, vt, hn, hj, hk, _, _, _⟩ := hres idx hidx (by rw [hlenI]; exact hidx)
+    obtain ⟨rk, t, hrk, ht, _⟩ := htgt _ hie n j k y hn hj hk
+    simp [importEntry, hn, hr.2, hj, hk, hrk, ht]
+  obtain ⟨ims, hims⟩ := mapM_isSome hent
+  obtain ⟨hlenE, hgetE⟩ := mapM_some hims
+  refine ⟨imps, ims, hmd, hims, ?_⟩
+  have hnames : ims.map (·.1) = imps.map (·.1) := by
+    apply List.ext_getElem (by simp [hlenE, hlenI])
+    intro idx h₁ h₂
+    simp only [List.length_map] at h₁ h₂
+    simp only [List.getElem_map]
+    have hidx : idx < pm.module.imports.length := by rw [← hlenE]; exact h₁
+    obtain ⟨n, j, k, y, vt, hn', hj, hk, _, _, himp⟩ := hres idx hidx h₂
+    have he' := hgetE idx hidx h₁
+    rw [himp]
+    simp only [importEntry, hn', hr.2, hj, hk] at he'
+    obtain ⟨t, _, ht⟩ := Option.map_eq_some_iff.mp he'
+    rw [← ht]
+  have hndi : (imps.map (·.1) ++ decls.map (·.1)).Nodup := by simpa using hndd
+  have hdsl : ∀ x, x ∈ decls.map (·.1) → (imps ++ decls).lookup x = decls.lookup x := by
+    intro x hx
+    rw [List.lookup_append, lookup_none_of_not_mem_keys (fun hm => (List.nodup_append.mp hndi).2.2 x hm x hx rfl),
+      Option.none_or]
+  have hpairs := map_pair_eq _ _ decls _ hn hmu
+  have hperm := scopeNames_perm hfo
+  have hmem : ∀ x m', (x, m') ∈ scopeNames pm.module.body → ∃ vt, decls.lookup x = some vt ∧ vt.mutable = m' := by
+    intro x m' h'
+    rw [← hpairs] at h'
+    obtain ⟨⟨y, vt⟩, hy, he'⟩ := List.mem_map.mp h'
+    simp only [Prod.mk.injEq] at he'
+    obtain ⟨rfl, rfl⟩ := he'
+    exact ⟨vt, nodup_mem_lookup (List.nodup_append.mp hndi).2.1 hy, rfl⟩
+  have hdn : (scopeNames pm.module.body).map (·.1) = decls.map (·.1) := by rw [← hpairs]; simp
+  have hnd : ((lexicalNames pm.module.body).map (·.1) ++ (functionDecls pm.module.body).map (·.1)).Nodup := by
+    have h2 := (hperm.map (·.1)).nodup_iff.mp (hdn ▸ (List.nodup_append.mp hndi).2.1)
+    simpa [Function.comp_def] using h2
+  have hdeclnames : ∀ x, x ∈ (lexicalNames pm.module.body).map (·.1) ++ (functionDecls pm.module.body).map (·.1) →
+      x ∈ decls.map (·.1) := by
+    intro x hx
+    rw [← hdn]
+    have : x ∈ (lexicalNames pm.module.body ++ (functionDecls pm.module.body).map fun p => (p.1, false)).map (·.1) := by
+      simpa [Function.comp_def] using hx
+    exact (hperm.map (·.1)).mem_iff.mpr this
+  refine ⟨hfresh, hdw, fun x t y hx => ?_, fun x m' hxm => ?_, fun x vt hx => ?_, fun q hq => ?_, hnd,
+    fun x hx => ?_, fun q hq => functionDecls_fragment hfo hq,
+    fun q hq => covers_functionDecls (Γ := moduleOuter (bodyCw pm)) (fun _ h' => h') hq⟩
+  · -- an import binding and its target
+    obtain ⟨idx, hidx, hie⟩ := mem_getElem_of_mem (lookup_mem hx)
+    have hidx' : idx < pm.module.imports.length := by rw [← hlenE]; exact hidx
+    obtain ⟨n, j, k, y', vt, hn', hj, hk, hvt, hmut, himp⟩ := hres idx hidx' (by rw [hlenI, ← hlenE]; exact hidx)
+    have he' := hgetE idx hidx' hidx
+    rw [hie] at he'
+    simp only [importEntry, hn', hr.2, hj, hk] at he'
+    obtain ⟨t', hbind, hxt⟩ := Option.map_eq_some_iff.mp he'
+    obtain ⟨rk, hrk, hrkt⟩ := Option.bind_eq_some_iff.mp hbind
+    simp only [Prod.mk.injEq] at hxt
+    obtain ⟨hxl, ht', hy'⟩ := hxt
+    subst ht' hy'
+    obtain ⟨rk', t'', hrk', hrkt'', hlk⟩ := htgt _ (List.getElem_mem hidx') n j k y' hn' hj hk
+    rw [hrk] at hrk'
+    cases hrk'
+    have hrkt₀ : rk.environment = some t' := hrkt
+    rw [hrkt₀] at hrkt''
+    cases hrkt''
+    obtain ⟨pmk, dsk, ek, hpmk, hdsk, hek, heko, _, _, hWk, hshk, hndk, hnk, _, _⟩ := hlk
+    obtain ⟨declsk, hDk, hyk⟩ := Option.bind_eq_some_iff.mp hvt
+    have hdskm : (y', vt) ∈ dsk := by
+      simp only [moduleDecls, hpmk, hDk] at hdsk
+      cases hm : List.mapM (fun ie => Option.map (fun x => (ie.localName, x)) (p.importTy D pmk ie)) pmk.module.imports with
+      | none => simp [hm] at hdsk
+      | some impsk =>
+        have hdk' : impsk ++ declsk = dsk := by simpa [hm] using hdsk
+        rw [← hdk']
+        exact List.mem_append_right _ (lookup_mem hyk)
+    have hyl := nodup_mem_lookup hndk hdskm
+    refine ⟨vt, nodup_mem_lookup hndd (List.mem_append_left _ (by rw [← hxl, ← himp]; exact List.getElem_mem _)),
+      hmut, blockTy [] dsk, ek, hWk, blockTy_mem hyl, fun hsh' => ?_, hek, heko, by rw [hnk, hyl]; rfl⟩
+    rw [hshk, blockShared_iff hndk hyl] at hsh'
+    rw [hmut] at hsh'
+    exact Bool.false_ne_true hsh'.1
+  · obtain ⟨vt, hvt, hm'⟩ := hmem x m' (hperm.mem_iff.mpr (List.mem_append_left _ hxm))
+    exact ⟨vt, by rw [hdsl x (by rw [← hdn]; exact List.mem_map.mpr ⟨_, hperm.mem_iff.mpr (List.mem_append_left _ hxm), rfl⟩), hvt], hm'⟩
+  · have hxm : x ∈ imps.map (·.1) ++ decls.map (·.1) := by
+      simpa using (List.mem_map.mpr ⟨(x, vt), lookup_mem hx, rfl⟩ : x ∈ (imps ++ decls).map (·.1))
+    rcases List.mem_append.mp hxm with hxi | hxd
+    · left
+      rw [← hnames] at hxi
+      exact lookup_isSome_of_mem hxi
+    · right
+      rw [← hdn] at hxd
+      have h' := (hperm.map (·.1)).mem_iff.mp hxd
+      simp only [List.map_append, List.mem_append, List.map_map, Function.comp_def] at h'
+      rcases h' with h' | h'
+      · exact .inl h'
+      · exact .inr h'
+  · obtain ⟨vt, hvt, _⟩ := hmem q.1 false
+      (hperm.mem_iff.mpr (List.mem_append_right _ (List.mem_map.mpr ⟨q, hq, rfl⟩)))
+    have hds := hdsl q.1 (hdeclnames q.1 (List.mem_append_right _ (List.mem_map.mpr ⟨q, hq, rfl⟩)))
+    exact ⟨vt, by rw [hds, hvt], hfun q.1 q.2 vt (functionDecls_mem hq)
+      (show ((moduleOuter (bodyCw pm)).extend (imps ++ decls)).lookup q.1 = some vt by
+        rw [Ctx.extend_lookup, hds, hvt]; rfl)⟩
+  · apply lookup_none_of_not_mem_keys
+    rw [hnames]
+    intro hm
+    exact (List.nodup_append.mp hndi).2.2 x hm x (hdeclnames x hx) rfl
+
 /-! ## The promise of the evaluation -/
 
 theorem StoreOK.objs_none_of_le {W : StoreTy} {s : State} (hs : StoreOK W s) {l : Loc}
