@@ -3,6 +3,7 @@ module
 public import Proof.Native.CertificateReading
 public import Proof.Native.PinnedReading
 public import ConLeche.Model.NatWf
+public import Proof.Native.InductiveCoverage
 
 @[expose] public section
 
@@ -72,6 +73,12 @@ model properties, independent of the evaluator's `CoreObligations`. -/
 structure ModelConstructionHypothesis
     (sources : ∀ version, (pins : VersionReading version) → VersionCertificateSource pins)
     (actual : Env) (cval : Name → (Name → Nat) → V) (clean : Name → Prop) : Prop where
+  /-- Every inductive block installed in the accepted history has its
+  declaration-keyed `BlockModelAt` in the constructed interpretation's
+  `lfpBlocks`. Complete reading connects the actual image to the history.
+  Model construction establishes coverage at each block installation and
+  preserves it thereafter, as required by iota soundness for all blocks. -/
+  inductiveCoverage : Nonempty (InstalledInductiveModel actual cval)
   /-- The constructed constant valuation depends only on the declaration's
   universe parameters, as con-leche's `EnvModel.acval_params` guarantees for
   interpreted source leaves. This permits semantic transport at the positional
