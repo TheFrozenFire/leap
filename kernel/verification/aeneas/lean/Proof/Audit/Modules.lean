@@ -641,6 +641,8 @@ import Proof.Nbe.ClassCacheObstruction
 import Proof.Nbe.ClassGate
 import Proof.Nbe.Code
 import Proof.Nbe.CodeRep
+import Proof.Nbe.CodeRepCases
+import Proof.Nbe.CodeRepCoherence
 import Proof.Nbe.Cold
 import Proof.Nbe.ColdLiterals
 import Proof.Nbe.ColdSupport

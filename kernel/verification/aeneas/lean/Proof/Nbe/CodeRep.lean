@@ -77,8 +77,8 @@ abbrev RigidMap := Nat → CVal → Option Nat
 
 /-- **Representation of runtime codes.** -/
 inductive CodeRep (W : World) (ξ : RigidMap) (Θ : Tele) : CVal → SExpr → SExpr → Prop
-  | rigid {k D i A u} : ξ k D = some i → Θ.lookup i = some A → CodeRep W ξ Θ D A (.sort u) →
-      CodeRep W ξ Θ (.neutral (.rigid k D) []) (.var i) A
+  | rigid {k D i A A' u} : ξ k D = some i → Θ.lookup i = some A → CodeRep W ξ Θ D A' (.sort u) →
+      TyEq Θ A' A u → CodeRep W ξ Θ (.neutral (.rigid k D) []) (.var i) A
   | spine {h es a f a' A B u v} : Formed Θ A u → Formed (A :: Θ) B v →
       CodeRep W ξ Θ (.neutral h es) f (.pi A B) → CodeRep W ξ Θ a a' A →
       CodeRep W ξ Θ (.neutral h (es ++ [.app a])) (.app f a') (B.inst1 a')
@@ -111,7 +111,7 @@ variable {W : World} {ξ : RigidMap} {Θ : Tele}
 /-- **Representations are typed.** -/
 theorem typed {c e A} (h : CodeRep W ξ Θ c e A) : Typed Θ e A := by
   induction h with
-  | rigid _ hl _ ihD => exact .var ihD.valid hl
+  | rigid _ hl _ _ ihD => exact .var (DJ.valid ihD) hl
   | spine hA hB _ _ ihf iha => exact .app hA hB ihf iha
   | sort hc => exact .sort hc
   | conv _ hAB ih => exact .conv ih hAB
@@ -177,10 +177,16 @@ theorem pi_inv {d σ b e P} (h : CodeRep W ξ Θ (.pi d σ b) e P) :
 
 end CodeRep
 
-/-- Injectivity of Π types in a telescope: a chain of type equalities between
-two Π types gives chains between their domains and their codomains. -/
-def PiInjective (Θ : Tele) : Prop :=
-  ∀ X Y X' Y', TyConv Θ (.pi X Y) (.pi X' Y') → TyConv Θ X X' ∧ TyConv (X :: Θ) Y Y'
+/-- **Injectivity of Π types**, the one hypothesis of the declarative layer: in
+every telescope, a chain of type equalities between two Π types gives chains
+between their domains and between their codomains. For Lean's type theory
+with definitional proof irrelevance this is an open conjecture, equivalent to
+unique typing (Carneiro, "Lean4Lean: Verifying a Typechecker for Lean, in
+Lean", arXiv:2403.14064, §2, Conjecture 2.7, "injectivity of ∀"). The bridges
+use it only at β, to give a function's argument the domain of the closure the
+function evaluated to. -/
+def PiInjective : Prop :=
+  ∀ (Θ : Tele) X Y X' Y', TyConv Θ (.pi X Y) (.pi X' Y') → TyConv Θ X X' ∧ TyConv (X :: Θ) Y Y'
 
 /-- A represented environment for term `e`: a substitution from the source
 telescope into the target, and every cell `e` mentions represents its
@@ -206,7 +212,7 @@ def Form.Bridge (W : World) (ξ : RigidMap) (Θ : Tele) : Form → Prop
 
 /-- **The evaluation bridge** on variables, sorts, λ, Π and application,
 given injectivity of Π types in the target telescope. -/
-theorem Derives.bridge {W : World} {ξ : RigidMap} {Θ : Tele} (hinj : PiInjective Θ) {Δ f}
+theorem Derives.bridge {W : World} {ξ : RigidMap} {Θ : Tele} (hinj : PiInjective) {Δ f}
     (h : Derives W Δ f) : f.Bridge W ξ Θ := by
   induction h with
   | bound hn hc =>
@@ -268,7 +274,7 @@ theorem Derives.bridge {W : World} {ξ : RigidMap} {Θ : Tele} (hinj : PiInjecti
     obtain ⟨C, uD, vC, hD, hC, hBb, hTc⟩ := hT.lam_inv
     have hPi : TyConv Θ (.pi (D.subst s) (C.subst (upSub s))) (.pi X Y) :=
       (hTc.subst hS).trans hconv
-    obtain ⟨hDX, hCY⟩ := hinj _ _ _ _ hPi
+    obtain ⟨hDX, hCY⟩ := hinj Θ _ _ _ _ hPi
     have hA' : CodeRep W ξ Θ A a (D.subst s) := hA.convs hDX.symm
     have hD' := Typed.subst hD hS
     have hE : EnvCodeRep W ξ Θ b (σ.push A) (D :: Γ) (scons a s) := by
@@ -318,7 +324,7 @@ represented as `Π X, Y`, at an argument represented at `X` gives a type
 represented by an expression equal to `Y` at the argument. The argument has
 the closure's own domain, so this case needs no injectivity of Π types beyond
 the evaluation bridge's. -/
-theorem CodeRep.pi_inst {W : World} {ξ : RigidMap} {Θ : Tele} (hinj : PiInjective Θ)
+theorem CodeRep.pi_inst {W : World} {ξ : RigidMap} {Θ : Tele} (hinj : PiInjective)
     {Δ d σ b X Y S a a' τ} (hP : CodeRep W ξ Θ (.pi d σ b) (.pi X Y) S)
     (ha : CodeRep W ξ Θ a a' X) (hi : Derives W Δ (.inst (.pi d σ b) a τ)) :
     ∃ t v, CodeRep W ξ Θ τ t (.sort v) ∧ TyEq Θ t (Y.inst1 a') v := by
