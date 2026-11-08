@@ -82,6 +82,8 @@ Proved acceptance cases (`SemanticCases.lean`): the rigid-head case of `VTypeSou
 
 The step-indexed binary logical relation (`LogicalRelation.lean`) has two sides and a typed correspondence reading source rigid variables as related values; `El`/`TyOK` relate values and type pairs whose candidate is the pair of codes itself; costs are the sizes of `DerivesS` derivations (`Sized.lean`, generated from `Judgments.lean` by `../gen-sized.py`). `LogicalCases.lean` proves the universe-identity case: the fibre of `Π X : Type, X` at a related universe element is that element's pair of codes, so equal carriers do not force equal candidates.
 
+Type transport goes through an independent declarative layer (`DeclSyntax.lean`, `DeclRules.lean`, `DeclSubst.lean`): source expressions with parallel substitution, and one inductive family of context formation, typing and typed equality (symmetry and transitivity are rules; every rule under a binder states the binder's formation). `DeclSubst.lean` proves renaming, substitution, functionality, context conversion, validity and the typed substitution theorem `TyEq.subst_eq`.
+
 ## Readiness of infer-only callers
 
 Infer-only typing (`infer(false)`, `value_type`) evaluates eagerly: an application's argument is evaluated (`appIOUses`), and a lambda's type is instantiated by inferring its body at the actual argument (`instantiate`, `instLamType`). Each caller's subject is ready on an accepting run as follows.
