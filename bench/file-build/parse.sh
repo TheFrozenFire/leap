@@ -6,10 +6,12 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 project=$1 out=$2 jobs=${3:-4}
+s=${SCRATCH:-$HOME/code/leap-scratch}
+# The pinned copies at the corpus commits (file-build.md).
 case $project in
-  aeneas) dir=$HOME/code/aeneas-pp/backends/lean ;;
-  comppoly) dir=$HOME/code/CompPoly ;;
-  compstark) dir=$HOME/code/CompStark ;;
+  aeneas) dir=$s/aeneas-lib/backends/lean ;;
+  comppoly) dir=$s/projects/CompPoly ;;
+  compstark) dir=$s/projects/CompStark ;;
   *) echo "unknown project $project" >&2; exit 2 ;;
 esac
 lean=$HOME/.elan/toolchains/leanprover--lean4---v4.35.0/bin/lean

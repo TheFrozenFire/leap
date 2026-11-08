@@ -66,25 +66,21 @@ theorem noNaN_iff {xs : Array JS.Number} : (∀ i (h : i < xs.size), ¬xs[i].isN
   · intro h i hi
     simp [h _ (Array.getElem_mem hi)]
 
-/-- `forall(i, i < xs.length, !Number.isNaN(xs[i]))`, with the contract's reads `xs[i]!`. -/
-theorem noNaN_bang_iff {xs : Array JS.Number} : (∀ i : Nat, i < xs.size → (!xs[i]!.isNaN) = true) ↔ NoNaN xs := by
-  rw [← noNaN_iff]
-  refine ⟨fun h i hi => ?_, fun h i hi => ?_⟩
-  · simpa [getElem!_pos xs i hi] using h i hi
-  · simpa [getElem!_pos xs i hi] using h i hi
+/-- The no-NaN contract, with in-bounds reads under its range witness. -/
+@[ts_simp, ts_predicate] theorem noNaN_contract_iff {xs : Array JS.Number} :
+    (∀ i (h : i < xs.size), (!xs[i].isNaN) = true) ↔ NoNaN xs := by
+  simpa using (noNaN_iff (xs := xs))
 
-/-- `forall(a, a < xs.length, forall(b, a < b && b < xs.length, xs[a] <= xs[b]))`, with the contract's reads `xs[k]!` and its range curried. -/
-theorem sorted_bang_iff {xs : Array JS.Number} :
-    (∀ a : Nat, a < xs.size → ∀ b : Nat, a < b → b < xs.size → JS.Number.lessThan xs[b]! xs[a]! = some false) ↔ Sorted xs := by
-  unfold Sorted
-  rw [List.pairwise_iff_getElem]
+/-- The sortedness contract in the order of its nested quantifier ranges. -/
+@[ts_simp, ts_predicate] theorem sorted_contract_iff {xs : Array JS.Number} :
+    (∀ a (ha : a < xs.size), ∀ b (hb : a < b ∧ b < xs.size),
+      JS.Number.lessThan xs[b] xs[a] = some false) ↔ Sorted xs := by
+  simp only [Sorted, List.pairwise_iff_getElem, Array.length_toList, Array.getElem_toList]
   constructor
   · intro h a b ha hb hab
-    simpa [getElem!_pos xs a (by simpa using ha), getElem!_pos xs b (by simpa using hb)] using h a (by simpa using ha) b hab (by simpa using hb)
-  · intro h a ha b hab hb
-    have := h a b (by simpa using ha) (by simpa using hb) hab
-    simp only [Array.getElem_toList, le] at this
-    simpa [getElem!_pos xs a ha, getElem!_pos xs b hb] using this
+    exact h a ha b ⟨hab, hb⟩
+  · intro h a ha b hb
+    exact h a b ha hb.2 hb.1
 
 /-- Tests with the equations of the contracts' `isSorted` and `isSortedFrom`, which compare adjacent elements, decide `Sorted`. -/
 theorem isSorted_iff {isSortedFrom : JS.Number → Array JS.Number → Bool} {isSorted : Array JS.Number → Bool}
@@ -178,12 +174,10 @@ end JS
 
 namespace JS.Verify.Lib
 
-attribute [ts_simp] noNaN_bang_iff sorted_bang_iff
-
-/-- The contract's no-NaN quantifier after Boolean simplification. -/
-@[ts_simp] theorem noNaN_bang_false_iff {xs : Array JS.Number} :
-    (∀ i : Nat, i < xs.size → xs[i]!.isNaN = false) ↔ NoNaN xs := by
-  simpa using (noNaN_bang_iff (xs := xs))
+/-- The no-NaN contract after Boolean simplification. -/
+@[ts_simp, ts_predicate] theorem noNaN_contract_false_iff {xs : Array JS.Number} :
+    (∀ i (h : i < xs.size), xs[i].isNaN = false) ↔ NoNaN xs := by
+  simpa using (noNaN_contract_iff (xs := xs))
 
 @[ts_simp] theorem sorted_empty : Sorted #[] := by simp [Sorted]
 

@@ -12,9 +12,23 @@
  */
 
 export function insertionSort(arr: number[]): number[] {
+  /**
+   * @invariant 1 <= i && i <= arr.length + 1 && permutation(arr, old(arr))
+   * @invariant forall(k, k < arr.length, !Number.isNaN(arr[k]))
+   * @invariant forall(a, a < arr.length && a < i, forall(b, a < b && b < arr.length && b < i, arr[a] <= arr[b]))
+   */
   for (let i = 1; i < arr.length; i++) {
     const temp = arr[i]
     let j = i - 1
+    /**
+     * @invariant 0 <= i && i < arr.length && -1 <= j && j < i
+     * @invariant arr.length === snapshot(arr).length && i === snapshot(i) && same(temp, snapshot(arr)[i])
+     * @invariant permutation(snapshot(arr), old(arr))
+     * @invariant forall(k, k < snapshot(arr).length, !Number.isNaN(snapshot(arr)[k]))
+     * @invariant forall(a, a < snapshot(arr).length && a < i, forall(b, a < b && b < snapshot(arr).length && b < i, snapshot(arr)[a] <= snapshot(arr)[b]))
+     * @invariant same(arr, [...snapshot(arr).slice(0, j + 1), arr[j + 1], ...snapshot(arr).slice(j + 1, i), ...snapshot(arr).slice(i + 1)])
+     * @invariant forall(k, j + 1 <= k && k < i, temp < snapshot(arr)[k])
+     */
     while (j >= 0 && arr[j] > temp) {
       arr[j + 1] = arr[j]
       j--

@@ -36,7 +36,9 @@ theorem evenLength_oddLength (n : Nat) : ∀ xs : Array JS.Number, xs.size = n �
     intro xs h
     constructor
     · unfold evenLength; simp only [ts_model, evenLength.body]; ts_exec []
+      all_goals ts_auto [] []
     · unfold oddLength; simp only [ts_model, oddLength.body]; ts_exec []
+      all_goals ts_auto [] []
   | succ n ih =>
     intro xs h
     have ht := ih (xs.extract 1 xs.size) (by simp [h])
@@ -64,14 +66,14 @@ theorem forOfCopy.loop_1.preserved := by
   constructor
   · exact hi
   unfold SM.ForOfStep forOfCopy.loop_1.array
-  split
-  · rename_i hlt
+  by_cases hlt : iteration < sOuter.xs.size
+  · simp only [hlt, ↓reduceDIte]
     have hixs : iteration < xs.size := by simpa [hxs] using hlt
     have hiCap : iteration < 4294967295 := by omega
     simp (disch := omega) [ts_model, forOfCopy.loop_1.set, forOfCopy.loop_1.body, forOfCopy.loop_1.frame,
       forOfCopy.loop_1.invariant, SM.seq, SM.bind, SM.step, SM.skip,
       JS.Shallow.pushA, hout, hxs, hiCap]
     all_goals omega
-  · trivial
+  · simp only [hlt, ↓reduceDIte]
 
 end Generated

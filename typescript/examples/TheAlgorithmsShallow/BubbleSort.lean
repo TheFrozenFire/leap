@@ -62,7 +62,7 @@ private theorem invariant_of_pass {arr : Array JS.Number} {s : bubbleSort.State}
   have hsz := h.size
   simp only [bubbleSort.loop_1.invariant]
   refine ⟨⟨⟨⟨⟨hi0, hi⟩, hj0⟩, by have := h.hj; have := h.size; omega⟩, h.perm⟩,
-    noNaN_bang_iff.mpr (noNaN_of_perm h.perm hn), ?_, ?_, ?_⟩
+    noNaN_contract_iff.mpr (noNaN_of_perm h.perm hn), ?_, ?_, ?_⟩
   · intro p hp q ⟨⟨hpq, hq⟩, hiq⟩
     have hh := h.top p q hpq hq (by omega)
     simpa only [getElem!_pos s.arr p hp, getElem!_pos s.arr q hq] using hh
@@ -80,7 +80,7 @@ private theorem invariant_of_pass {arr : Array JS.Number} {s : bubbleSort.State}
 
 theorem bubbleSort.loop_1.preserved := by
   have hP := pass_of_invariant hinv
-  have hn := noNaN_bang_iff.mp requires_1
+  have hn := noNaN_contract_iff.mp requires_1
   have hv := hinv
   simp only [bubbleSort.loop_1.invariant] at hv
   obtain ⟨⟨⟨⟨⟨hi0, hi⟩, hj0⟩, hj⟩, _⟩, _, _, _, _⟩ := hv
@@ -140,19 +140,8 @@ theorem bubbleSort.loop_2.preserved := by
     generalize hl : SM.forLoop [] bubbleSort.loop_1.measure (SM.lift bubbleSort.loop_1.cond)
       bubbleSort.loop_1.update bubbleSort.loop_1.body ⟨a, i, 0, temp⟩ = r at he
     have normal : ∃ t, r = .ok () t ∧ (bubbleSort.loop_1.frame arr ⟨a, i, 0, temp⟩ t ∧
-        bubbleSort.loop_1.invariant arr t) ∧ bubbleSort.loop_1.cond t = some false := by
-      cases r with
-      | stuck => exact False.elim he
-      | ok u t =>
-        cases u
-        rcases he with he | ⟨t₀, _, _, hb⟩
-        · exact ⟨t, rfl, he⟩
-        · simp only [bubbleSort.loop_1.no_break] at hb
-      | brk _ _ => exact False.elim he
-      | cont _ _ => exact False.elim he
-      | ret v t =>
-        obtain ⟨t₀, _, _, hb⟩ := he
-        simp only [bubbleSort.loop_1.no_return] at hb
+        bubbleSort.loop_1.invariant arr t) ∧ bubbleSort.loop_1.cond t = some false :=
+      SM.LoopExit.normal he bubbleSort.loop_1.no_break bubbleSort.loop_1.no_return
     obtain ⟨⟨a', i', j', temp'⟩, rfl, hF, hc⟩ := normal
     have hP := pass_of_invariant hF.2
     simp only [bubbleSort.loop_1.frame] at hF
@@ -179,7 +168,7 @@ theorem bubbleSort.loop_2.preserved := by
     · simp only [bubbleSort.loop_2.frame]
       exact ⟨by omega, by omega, by omega, by omega, by omega⟩
     · simp only [bubbleSort.loop_2.invariant]
-      refine ⟨⟨by omega, hP.perm⟩, noNaN_bang_iff.mpr (noNaN_of_perm hP.perm (noNaN_bang_iff.mp requires_1)), ?_⟩
+      refine ⟨⟨by omega, hP.perm⟩, noNaN_contract_iff.mpr (noNaN_of_perm hP.perm (noNaN_contract_iff.mp requires_1)), ?_⟩
       intro p hpa q ⟨⟨hpq, hq⟩, hqi⟩
       have hh := htop p q hpq hq (by omega)
       simpa only [getElem!_pos a' p hpa, getElem!_pos a' q hq] using hh
