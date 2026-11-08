@@ -6,7 +6,7 @@ open Aeneas Aeneas.Std Result Kernel.Proof.Spec
 
 namespace Kernel.Proof.Inductive
 
-/-- The exact constructor-checking telescope, together with its source reading, store invariants and mathematical local opening. The later acceptance guard determines its count from constructor metadata. -/
+/-- The exact constructor-checking telescope, together with its source reading, store invariants and mathematical opening. The later acceptance guard determines its count from constructor metadata. -/
 structure CheckedConstructorTelescope (before : check.Checker) (ctor : inductive.Ctor)
     (inds : Slice inductive.Ind) (params levels : Slice U32) (result : U32) (names : Slice U32)
     (source : ConLeche.Expr) where
@@ -18,7 +18,7 @@ structure CheckedConstructorTelescope (before : check.Checker) (ctor : inductive
   values : alloc.vec.Vec U32
   tail : U32
   assignment : U32 → Option ConLeche.Expr
-  binders : List Local
+  valuesRead : List ConLeche.Expr
   residual : ConLeche.Expr
   sourceInvariant : Terms.StoreInvariant before.en.t before.en.env assignment
   sourceRead : ExprReads before.en.t before.en.env assignment ctor.d.ty source
@@ -28,8 +28,8 @@ structure CheckedConstructorTelescope (before : check.Checker) (ctor : inductive
     (first.params, params, result, inds, levels, names, false) =
     ok (.Ok (values, tail), opened, closure)
   invariant : Terms.StoreInvariant opened.en.t opened.en.env assignment
-  opening : LocalTelescope [] source binders residual
-  fieldReadings : List.Forall₂ (ExprReads opened.en.t opened.en.env assignment) values.val (arguments binders)
+  opening : TelescopeOpened (fun _ _ value => value.isSome = true) [] source valuesRead residual
+  fieldReadings : List.Forall₂ (ExprReads opened.en.t opened.en.env assignment) values.val valuesRead
 
 /-- Acceptance identifies the mathematical checking telescope's length with the declared parameter and field counts. The length equation comes from the actual `check_ctor` guard. -/
 theorem CheckedConstructorTelescope.count {before after ctor inds params levels result names source reflexive}
@@ -42,8 +42,8 @@ theorem CheckedConstructorTelescope.count {before after ctor inds params levels 
   cases Result.ok_injective (witness.inferCall.symm.trans inferCall)
   cases Result.ok_injective (witness.telescopeCall.symm.trans telescopeCall)
   have lengths := witness.fieldReadings.length_eq
-  simp only [arguments, List.length_map] at lengths
-  exact witness.opening.count.symm.trans (lengths.symm.trans count)
+  have openedCount := witness.opening.full_count (by intro accumulated domain impossible; cases impossible)
+  exact openedCount.symm.trans (lengths.symm.trans count)
 
 /-- The accepted checking telescope and generation's actual extraction agree on the declared field count. Only their common source reading and the checked parameter count connect the two separately allocated telescopes. -/
 theorem ConstructorFieldsWitness.count_of_checked_telescope

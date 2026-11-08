@@ -1,0 +1,90 @@
+import Proof.Inductive.CheckingInterpretation
+import Proof.Nbe.StoredSyntax
+import Proof.Nbe.SemanticInst
+
+open Aeneas Aeneas.Std Kernel.Proof.Spec
+
+namespace Kernel.Proof.Inductive
+open Nbe
+
+/-- A local used by binder closure retains the full sort check of its annotation and the evaluation identifying the frame's recorded type. -/
+structure CheckedTemplateBinder (W : World) (Δ : Ctx)
+    (assignment : U32 → Option ConLeche.Expr) (binder : Local) : Prop where
+  declared : ∃ declaration, Δ.locals binder.id = some declaration ∧ declaration.value = none ∧
+    ∃ annotation type level,
+      ExprReads W.terms W.environment assignment annotation binder.type ∧
+      InferD W Δ .full (.mk id []) annotation type ∧ WhnfD W Δ type (.sort level) ∧
+      EvalD W Δ (.mk id []) annotation declaration.ty
+
+namespace Needs
+
+/-- SP interface: replacing the innermost capture by its fully checked source term preserves full inference, up to conversion of the inferred type. Declaration syntax is index-free so substitution cannot capture a declaration's loose indices. -/
+def TypedTermSubstitution (W : World) : Prop :=
+  W.SyntaxStored → WorldComplete W →
+  ∀ Δ G names engine assignment captured body argument substituted bodyExpr argumentExpr argumentType value bodyType,
+    Inv W G Δ names engine →
+    ExprReads W.terms W.environment assignment body bodyExpr →
+    ExprReads W.terms W.environment assignment argument argumentExpr →
+    ExprReads W.terms W.environment assignment substituted (bodyExpr.instantiate1 argumentExpr) →
+    InferD W Δ .full captured argument argumentType → EvalD W Δ captured argument value →
+    InferD W Δ .full (captured.push value) body bodyType →
+    ∃ resultType, InferD W Δ .full captured substituted resultType ∧ ConvD W Δ resultType bodyType
+
+/-- SP interface: full checks of an ordered local telescope's annotations and body supply the full check of its stored lambda closure. Every annotation uses only the preceding telescope; the body may also use the ambient prefix. -/
+def TypedLocalAbstraction (W : World) : Prop :=
+  W.SyntaxStored → WorldComplete W →
+  ∀ Δ G names engine assignment ambient binders body closed expression bodyType,
+    Inv W G Δ names engine →
+    (ambient ++ binders.map Local.id).Nodup →
+    (∀ index binder, binders[index]? = some binder →
+      LocalSupport (ambient ++ (binders.take index).map Local.id) binder.type) →
+    (∀ binder ∈ binders, CheckedTemplateBinder W Δ assignment binder) →
+    LocalSupport (ambient ++ binders.map Local.id) expression →
+    ExprReads W.terms W.environment assignment body expression →
+    ExprReads W.terms W.environment assignment closed (bindLambda binders expression) →
+    InferD W Δ .full (.mk id []) body bodyType →
+    ∃ closedType, InferD W Δ .full (.mk id []) closed closedType
+
+universe v
+
+/-- SEM3 interface: evaluating an actually fully checked type gives the local-type readiness clause, with no source-variable instantiation. Both capture relations are explicit; installer roots have no captured cells. -/
+def CheckedTypeEvaluationReady {V : Type v} [ConLeche.SetTheory V]
+    (W : World) (R : Reading V) : Prop :=
+  ∀ Δ θ captured term type level value values,
+    SemWorld W R → FrameSat W R Δ θ →
+    CapturesSat W R Δ θ .full captured term values → TypedCaptures W R Δ θ captured term values →
+    InferD W Δ .full captured term type → WhnfD W Δ type (.sort level) →
+    EvalD W Δ captured term value → ReadyVal W Δ value ⟨.code (.sort level), []⟩
+
+end Needs
+
+/-- Full realization and evaluation soundness discharge the local-type readiness interface at the actual sort witness. -/
+theorem checkedTypeEvaluationReady_of_semantics {V : Type v} [ConLeche.SetTheory V]
+    {W : World} {R : Reading V} (realization : RealizeFull W R) (evaluation : EvalSound W R) :
+    Needs.CheckedTypeEvaluationReady W R := by
+  intro Δ θ captured term type level value values semWorld frame captures typed checked sort evaluated
+  obtain ⟨_, denotation, denotes⟩ := realization Δ θ captured term type values semWorld frame captures checked
+  have ready : ReadyTerm W Δ captured term type [] :=
+    ⟨captured, Δ.params, Δ.scope, .nil, checked, envInst_self⟩
+  have result := evaluation Δ θ captured term type [] value values denotation semWorld frame typed ready denotes evaluated
+  exact .conv result.2.1 rfl (whnf_conv sort)
+
+/-- The abstraction interface supplies the exact stored term's full-check template at the checking frame's formal parameters. -/
+theorem fullCheckTemplate_of_typedLocalAbstraction {W G Δ names engine assignment ambient binders body closed expression bodyType parameters}
+    (abstraction : Needs.TypedLocalAbstraction W)
+    (nodes : W.SyntaxStored) (complete : WorldComplete W)
+    (invariant : Inv W G Δ names engine)
+    (distinct : (ambient ++ binders.map Local.id).Nodup)
+    (ordered : ∀ index binder, binders[index]? = some binder →
+      LocalSupport (ambient ++ (binders.take index).map Local.id) binder.type)
+    (annotations : ∀ binder ∈ binders, CheckedTemplateBinder W Δ assignment binder)
+    (supported : LocalSupport (ambient ++ binders.map Local.id) expression)
+    (source : ExprReads W.terms W.environment assignment body expression)
+    (target : ExprReads W.terms W.environment assignment closed (bindLambda binders expression))
+    (checked : InferD W Δ .full (.mk id []) body bodyType)
+    (params : Δ.params = parameters) : FullCheckTemplate W parameters closed := by
+  obtain ⟨type, inference⟩ := abstraction nodes complete Δ G names engine assignment ambient binders body closed expression bodyType
+    invariant distinct ordered annotations supported source target checked
+  exact ⟨Δ, type, params, inference⟩
+
+end Kernel.Proof.Inductive
