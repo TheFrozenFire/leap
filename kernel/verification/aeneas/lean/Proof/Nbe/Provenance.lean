@@ -26,7 +26,17 @@ congruence:
 - `appRel`: a suspended application of a neutral linked to a function, and the
   result of a supplied application of that function to a linked argument;
 - `sameInfer`: two supplied infer-only inferences of one source occurrence under
-  environments as for `sameOcc`, the instantiation of a lambda's type.
+  environments as for `sameOcc`, the instantiation of a lambda's type;
+- `rigidInst`: a fresh rigid variable and the argument designated for it, by
+  a checked instantiation: the generic run's full inference of a source
+  occurrence, the recorded conversion of the variable's type with the inferred
+  type, run B's supplied evaluation of the occurrence to the argument, and the
+  occurrence's captures linked;
+- `redLit`: the numeral a supplied reduction in run A gives a linked code;
+- `natSucc`: the predecessor of a numeral linked to a code that run B reduces to
+  the successor of a field, and that field.
+The last two are the restricted numeral observations: their interpretation
+uses the typed successor's injectivity, never equal denotations in general.
 
 Evidence is a proof rank: a link's rank bounds the rank of each link it builds
 on, combined by their maximum, plus the sizes of the supplied derivations it
@@ -91,6 +101,18 @@ inductive Prov (W : World) (Δ : Ctx) (arg : Nat → CVal → Option CVal) : CVa
         Prov W Δ arg c₀ c₀' (sz i)) → (∀ i, sz i ≤ n) →
       DerivesS W Δ (.infer .io σ e c) s → DerivesS W Δ (.infer .io σ' e c') s' →
       Prov W Δ arg c c' (n + s + s')
+  | rigidInst {k D a} {σg σa : CEnv} {e ta si sc se n} {sz : Nat → Nat} : arg k D = some a →
+      DerivesS W Δ (.infer .full σg e ta) si → DerivesS W Δ (.conv D ta) sc →
+      DerivesS W Δ (.eval σa e a) se → σg.subst = σa.subst →
+      (∀ i, Mentions W e i → ((σg.cell i).isSome ↔ (σa.cell i).isSome)) →
+      (∀ i c₀ c₀', Mentions W e i → σg.cell i = some c₀ → σa.cell i = some c₀' →
+        Prov W Δ arg c₀ c₀' (sz i)) → (∀ i, sz i ≤ n) →
+      Prov W Δ arg (.rigidVar k D) a (n + si + sc + se)
+  | redLit {c c' v n s} : Prov W Δ arg c c' n → DerivesS W Δ (.whnf c (.nat v)) s →
+      Prov W Δ arg (.nat v) c' (n + s)
+  | natSucc {j c' x n sw sc us'} : Prov W Δ arg (.nat (j + 1)) c' n → W.Known W.known.nat_succ sc →
+      DerivesS W Δ (.whnf c' (.neutral (.const sc us' .Constructor) [.app x])) sw →
+      Prov W Δ arg (.nat j) x (n + sw)
 
 /-- **Validity of an argument map**: each designated argument and its
 variable's type are fresh for the variable. -/

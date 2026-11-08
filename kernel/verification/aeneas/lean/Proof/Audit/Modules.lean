@@ -791,6 +791,7 @@ import Proof.Nbe.ProvenanceCodomain
 import Proof.Nbe.ProvenanceEta
 import Proof.Nbe.ProvenanceGap
 import Proof.Nbe.ProvenanceInfer
+import Proof.Nbe.ProvenanceInst
 import Proof.Nbe.ProvenanceInterpGap
 import Proof.Nbe.ProvenanceJoin
 import Proof.Nbe.ProvenanceLit
