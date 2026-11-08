@@ -345,41 +345,53 @@ impl<C: Core> Meta<C> {
             .collect()
     }
 
-    /// Expand `stx` (a Lean `Syntax`, consumed) with the macros of its kind: `Ok(None)` when none applies.
+    /// Expand `stx` (a Lean `Syntax`, consumed) with the first macro of its kind that applies: `Ok(None)` when none
+    /// does.
     fn expand(&mut self, stx: O) -> Result<Option<O>, String> {
         let kind = unsafe { if is_scalar(stx) || tag(stx) != 1 { String::new() } else { name_string(ctor_get(stx, 1)) } };
-        let table = std::mem::take(&mut self.rt.host.macros);
-        let ms = self.applicable(&table, &kind);
-        self.rt.host.macros = table;
-        for f in ms {
+        for f in self.macro_fns(&kind) {
             inc(stx);
-            let ctx = self.macro_context(stx);
-            let st = self.macro_state();
-            inc(stx);
-            let r = self.rt.call(f, &[stx as u64, ctx as u64, st as u64]).map_err(|Trap(t)| format!("meta layer: {t}"))? as O;
-            dec(ctx);
-            unsafe {
-                let (v, s) = (ctor_get(r, 0), ctor_get(r, 1));
-                // The scopes the expansion used are taken.
-                self.rt.host.next_scope = unbx(ctor_get(s, 0)) + 1;
-                if tag(r) == 0 {
-                    inc(v);
-                    dec(r);
-                    dec(stx);
-                    return Ok(Some(v));
-                }
-                // `Macro.Exception.unsupportedSyntax` is the scalar 1; `error ref msg` is constructor 0.
-                if !is_scalar(v) {
-                    let msg = str_ref(ctor_get(v, 1)).to_string();
-                    dec(r);
-                    dec(stx);
-                    return Err(msg);
-                }
-                dec(r);
+            if let Some(e) = self.expand_one(f, stx)? {
+                dec(stx);
+                return Ok(Some(e));
             }
         }
         dec(stx);
         Ok(None)
+    }
+
+    /// The macros of `kind` that apply in the current scope, the latest first.
+    fn macro_fns(&mut self, kind: &str) -> Vec<u32> {
+        let table = std::mem::take(&mut self.rt.host.macros);
+        let ms = self.applicable(&table, kind);
+        self.rt.host.macros = table;
+        ms
+    }
+
+    /// Expand `stx` (consumed) with the macro `f`: `Ok(None)` when it throws `unsupportedSyntax`.
+    fn expand_one(&mut self, f: u32, stx: O) -> Result<Option<O>, String> {
+        inc(stx);
+        let ctx = self.macro_context(stx);
+        let st = self.macro_state();
+        inc(stx);
+        let r = self.rt.call(f, &[stx as u64, ctx as u64, st as u64]).map_err(|Trap(t)| format!("meta layer: {t}"))? as O;
+        dec(ctx);
+        unsafe {
+            let (v, s) = (ctor_get(r, 0), ctor_get(r, 1));
+            // The scopes the expansion used are taken.
+            self.rt.host.next_scope = unbx(ctor_get(s, 0)) + 1;
+            if tag(r) == 0 {
+                inc(v);
+                dec(r);
+                dec(stx);
+                return Ok(Some(v));
+            }
+            // `Macro.Exception.unsupportedSyntax` is the scalar 1; `error ref msg` is constructor 0.
+            let out = if is_scalar(v) { Ok(None) } else { Err(str_ref(ctor_get(v, 1)).to_string()) };
+            dec(r);
+            dec(stx);
+            out
+        }
     }
 
     /// Run the tactic elaborator `f` on `stx` (consumed) for `goals`: `Ok(Some(goals left))`, or `Ok(None)` when
@@ -594,24 +606,35 @@ impl<C: Core> Elab<C> {
         out
     }
 
+    /// Lean's `evalTactic` on a kind with macros or `@[tactic]` elaborators (`expandEval`): each macro's expansion
+    /// evaluated, the latest first, then each elaborator, the state restored after each failure (`handleEx`), until
+    /// one succeeds; else the first failure.
     fn lean_meta_tactic_go(&mut self, meta: &mut Meta<C>, kind: &str, stx: &Stx, goals: &mut Goals) -> Option<R<()>> {
-        if meta.rt.host.macros.contains_key(kind) {
+        let mut first: Option<crate::meta::Ex> = None;
+        let ms = if meta.rt.host.macros.contains_key(kind) { meta.macro_fns(kind) } else { Vec::new() };
+        for f in ms {
             let lstx = syntax::to_lean(&mut meta.rt.host, stx);
-            match meta.expand(lstx) {
+            let r = match meta.expand_one(f, lstx) {
+                Ok(None) => continue,
                 Ok(Some(e)) => {
                     let s = syntax::of_lean(&mut meta.rt.host, e);
                     dec(e);
-                    return Some(self.eval_tactic(&s, goals));
+                    self.backtracking(goals, |me, gs| me.eval_tactic(&s, gs))
                 }
-                Ok(None) => {}
-                Err(msg) => return Some(err(msg)),
+                Err(msg) => err(msg),
+            };
+            match r {
+                Ok(()) => return Some(Ok(())),
+                Err(e) => {
+                    first.get_or_insert(e);
+                }
             }
         }
         let table = std::mem::take(&mut meta.rt.host.tactics);
         let fs = meta.applicable(&table, kind);
         meta.rt.host.tactics = table;
         if fs.is_empty() {
-            return None;
+            return first.map(Err);
         }
         // A Lean tactic the native elaborator runs on behalf of a Lean tactic: the outer run's metavariable
         // contexts wait, and the inner run takes macro scopes from where the outer Lean code is.
@@ -622,7 +645,7 @@ impl<C: Core> Elab<C> {
             let next = unsafe { unbx(ctor_get(*cell_val(s), 1)) };
             meta.rt.host.next_scope = meta.rt.host.next_scope.max(next);
         }
-        let mut out = Some(err(format!("unsupported syntax {kind}")));
+        let mut out = Some(Err(first.unwrap_or_else(|| crate::meta::Ex::Error(format!("unsupported syntax {kind}")))));
         for f in fs {
             let lstx = syntax::to_lean(&mut meta.rt.host, stx);
             let r = meta.run_tactic(f, lstx, goals);
