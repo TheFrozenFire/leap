@@ -60,6 +60,9 @@ pub struct MetaHost<C: Core> {
     simp_counts: simp::Counts,
     /// Instructions synchronizing the engine and Lean's metavariable contexts in the declaration.
     sync_instr: u64,
+    /// The `Core.State` reference of the Lean code running the native elaborator, whose macro scopes a Lean
+    /// tactic the native elaborator runs in turn continues.
+    core_state: Option<O>,
 }
 
 impl<C: Core> MetaHost<C> {
@@ -197,6 +200,7 @@ impl<C: Core> Meta<C> {
             im: Images::new(Vec::new()),
             simp_counts: simp::Counts::default(),
             sync_instr: 0,
+            core_state: None,
         };
         let (mut rt, mut im) = lean_rt::load::load(host, path.split(':').map(Into::into).collect(), &roots, |rt| {
             rt.over("leap.macro.expandMacro?", m_expand_macro::<C>, Own::Decl);
@@ -609,9 +613,16 @@ impl<C: Core> Elab<C> {
         if fs.is_empty() {
             return None;
         }
-        if !meta.rt.host.sync.versions.is_empty() {
-            return Some(err("meta layer: a Lean tactic inside a Lean tactic"));
+        // A Lean tactic the native elaborator runs on behalf of a Lean tactic: the outer run's metavariable
+        // contexts wait, and the inner run takes macro scopes from where the outer Lean code is.
+        let outer = std::mem::take(&mut meta.rt.host.sync.versions);
+        let outer_depth = std::mem::replace(&mut meta.rt.host.sync.depth, 0);
+        let core_state = meta.rt.host.core_state;
+        if let Some(s) = core_state {
+            let next = unsafe { unbx(ctor_get(*cell_val(s), 1)) };
+            meta.rt.host.next_scope = meta.rt.host.next_scope.max(next);
         }
+        let mut out = Some(err(format!("unsupported syntax {kind}")));
         for f in fs {
             let lstx = syntax::to_lean(&mut meta.rt.host, stx);
             let r = meta.run_tactic(f, lstx, goals);
@@ -622,13 +633,31 @@ impl<C: Core> Elab<C> {
             match r {
                 Ok(Some(gs)) => {
                     *goals = gs;
-                    return Some(Ok(()));
+                    out = Some(Ok(()));
+                    break;
                 }
                 Ok(None) => continue,
-                Err(msg) => return Some(err(msg)),
+                Err(msg) => {
+                    out = Some(err(msg));
+                    break;
+                }
             }
         }
-        Some(err(format!("unsupported syntax {kind}")))
+        meta.rt.host.sync.versions = outer;
+        meta.rt.host.sync.depth = outer_depth;
+        if let Some(s) = core_state {
+            unsafe {
+                let mut st = *cell_val(s);
+                if !is_exclusive(st) {
+                    let c = copy_ctor(st);
+                    dec(st);
+                    st = c;
+                }
+                ctor_set(st, 1, bx(meta.rt.host.next_scope));
+                *cell_val(s) = st;
+            }
+        }
+        out
     }
 }
 

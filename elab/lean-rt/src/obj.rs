@@ -111,8 +111,60 @@ pub unsafe fn is_persistent(o: O) -> bool {
 }
 
 // Allocation.
+//
+// Cells up to `SMALL` bytes come from per-thread free lists by size class (multiples of 8 bytes), carved from
+// chunks that are never returned, as Lean's small-object allocator does; larger ones from the global allocator.
+// A cell is freed with the size it was allocated with, which `byte_size` recomputes from the object.
 
+const SMALL: usize = 512;
+const CHUNK: usize = 1 << 16;
+
+struct Free {
+    /// The head of each size class's list; a free cell's first word is the next one.
+    heads: [*mut u8; SMALL / 8 + 1],
+    /// The unused rest of the current chunk.
+    next: *mut u8,
+    end: *mut u8,
+}
+
+thread_local! {
+    static FREE: std::cell::UnsafeCell<Free> = const {
+        std::cell::UnsafeCell::new(Free { heads: [ptr::null_mut(); SMALL / 8 + 1], next: ptr::null_mut(), end: ptr::null_mut() })
+    };
+}
+
+#[inline(always)]
 unsafe fn raw_alloc(sz: usize) -> O {
+    if sz > SMALL {
+        return unsafe { big_alloc(sz) };
+    }
+    let c = (sz + 7) / 8;
+    FREE.with(|f| unsafe {
+        let f = &mut *f.get();
+        let h = f.heads[c];
+        if !h.is_null() {
+            f.heads[c] = *(h as *mut *mut u8);
+            return h as O;
+        }
+        carve(f, 8 * c)
+    })
+}
+
+#[cold]
+unsafe fn carve(f: &mut Free, sz: usize) -> O {
+    unsafe {
+        if (f.end as usize) - (f.next as usize) < sz {
+            f.next = big_alloc(CHUNK) as *mut u8;
+            f.end = f.next.add(CHUNK);
+        }
+        let p = f.next;
+        f.next = p.add(sz);
+        p as O
+    }
+}
+
+#[cold]
+unsafe fn big_alloc(sz: usize) -> O {
     unsafe {
         let p = alloc(Layout::from_size_align_unchecked(sz, 8)) as O;
         if p.is_null() {
@@ -121,6 +173,8 @@ unsafe fn raw_alloc(sz: usize) -> O {
         p
     }
 }
+
+#[inline(always)]
 unsafe fn raw_free(o: O, sz: usize) {
     #[cfg(feature = "rc-check")]
     unsafe {
@@ -129,7 +183,16 @@ unsafe fn raw_free(o: O, sz: usize) {
     }
     #[cfg(not(feature = "rc-check"))]
     unsafe {
-        dealloc(o as *mut u8, Layout::from_size_align_unchecked(sz, 8))
+        if sz > SMALL {
+            dealloc(o as *mut u8, Layout::from_size_align_unchecked(sz, 8));
+            return;
+        }
+        let c = (sz + 7) / 8;
+        FREE.with(|f| {
+            let f = &mut *f.get();
+            *(o as *mut *mut u8) = f.heads[c];
+            f.heads[c] = o as *mut u8;
+        });
     }
 }
 #[inline(always)]
@@ -151,7 +214,17 @@ pub unsafe fn alloc_ctor(tag: u8, num_objs: usize, scalar_sz: usize) -> O {
     unsafe {
         let o = raw_alloc(sz);
         init(o, tag, num_objs as u8, sz as u16);
-        ptr::write_bytes((o as *mut u8).add(8 + 8 * num_objs), 0, sz - 8 - 8 * num_objs);
+        // The scalar area is whole words, usually few.
+        let w = (o as *mut u64).add(1 + num_objs);
+        match (sz - 8 - 8 * num_objs) / 8 {
+            0 => {}
+            1 => *w = 0,
+            2 => {
+                *w = 0;
+                *w.add(1) = 0;
+            }
+            n => ptr::write_bytes(w, 0, n),
+        }
         watch(o, "alloc_ctor");
         o
     }
@@ -486,24 +559,62 @@ unsafe fn byte_size(o: O) -> usize {
 /// Free `o` (reference count 1) and release what it references.
 #[cold]
 unsafe fn free_rec(o: O) {
-    let mut todo = vec![o];
-    let mut kids = Vec::new();
-    while let Some(o) = todo.pop() {
-        unsafe {
-            kids.clear();
-            children(o, &mut kids);
-            for &c in &kids {
-                check_live(c, "release of a field");
-                watch(c, "release as a field");
-                if !is_scalar(c) && !c.is_null() {
-                    if (*c).rc > 1 {
-                        (*c).rc -= 1;
-                    } else if (*c).rc == 1 {
-                        todo.push(c);
-                    }
+    thread_local! {
+        static TODO: std::cell::UnsafeCell<Vec<O>> = const { std::cell::UnsafeCell::new(Vec::new()) };
+    }
+    // A free running inside another (an `MPZ`'s drop does not reach here) is not possible, so one work list serves.
+    TODO.with(|t| unsafe {
+        let todo = &mut *t.get();
+        debug_assert!(todo.is_empty());
+        todo.push(o);
+        while let Some(o) = todo.pop() {
+            release_children(o, todo);
+            free_cell(o);
+        }
+    })
+}
+
+/// Release the references `o` holds: those dropping to zero are pushed on `todo` to be freed.
+#[inline(always)]
+unsafe fn release_children(o: O, todo: &mut Vec<O>) {
+    #[inline(always)]
+    fn rel(c: O, todo: &mut Vec<O>) {
+        check_live(c, "release of a field");
+        watch(c, "release as a field");
+        if !is_scalar(c) && !c.is_null() {
+            unsafe {
+                if (*c).rc > 1 {
+                    (*c).rc -= 1;
+                } else if (*c).rc == 1 {
+                    todo.push(c);
                 }
             }
-            free_cell(o);
+        }
+    }
+    unsafe {
+        let t = (*o).tag;
+        if t <= MAX_CTOR_TAG {
+            for i in 0..ctor_num_objs(o) {
+                rel(ctor_get(o, i), todo);
+            }
+        } else {
+            match t {
+                ARRAY => {
+                    for i in 0..array_size(o) {
+                        rel(array_get(o, i), todo);
+                    }
+                }
+                CLOSURE => {
+                    for i in 0..closure_fixed(o) {
+                        rel(*closure_args(o).add(i), todo);
+                    }
+                }
+                REF | THUNK | TASK => {
+                    rel(*cell_val(o), todo);
+                    rel(*cell_fun(o), todo);
+                }
+                _ => {}
+            }
         }
     }
 }

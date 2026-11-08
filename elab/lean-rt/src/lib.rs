@@ -6,5 +6,6 @@ pub mod ir;
 pub mod name;
 pub mod images;
 pub mod obj;
+pub mod prog;
 pub mod prims;
 pub mod region;
