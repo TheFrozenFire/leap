@@ -19,10 +19,10 @@ theorem rule_key_eq_spec : Model.EqSpec
 
 /-- Rule memos preserve all representation data. -/
 theorem StoreExtends.setRules (R : Rd) (memo) :
-    StoreExtends R ⟨R.names, { R.s with rules := memo }⟩ :=
+    StoreExtends R ⟨R.names, { R.s with rules := memo }, R.environment⟩ :=
   ⟨Spec.ArenaExtends.refl _, Spec.ArenaExtends.refl _, fun _ _ h => h,
     fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
-    fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩
+    fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, .refl _⟩
 
 /-- A rule memo retains evidence for its recursor owner and universe arguments. -/
 theorem Inv.setRules {W G Δ names} {en : nbe.Engine} {n levels rhs value old memo}
@@ -40,7 +40,7 @@ theorem Inv.setRules {W G Δ names} {en : nbe.Engine} {n levels rhs value old me
       Evidence W G.locals .independent (.eval (CEnv.root d.params us) rhs a)) :
     Inv W G Δ names { en with s := { en.s with rules := memo } } := by
   have hx := StoreExtends.setRules (Rd.ofEngine names en) memo
-  refine ⟨?_, hinv.current, hinv.scope, ?_, ?_, ?_, ?_, ⟨hinv.termScopes.declarations, hinv.termScopes.closures, hinv.termScopes.localHeads⟩, hinv.prefixes.transfer hx rfl rfl, hinv.termStore⟩
+  refine ⟨?_, hinv.current, hinv.scope, ?_, ?_, ?_, ?_, ⟨hinv.termScopes.declarations, hinv.termScopes.closures, hinv.termScopes.localHeads⟩, hinv.prefixes.transfer hx rfl rfl, hinv.termStore, hinv.termRoots.congr rfl rfl rfl rfl⟩
   · refine ⟨hinv.frame.depth, hinv.frame.scope, hinv.frame.params, hinv.frame.context,
       ?_, hinv.frame.rigidFree, ?_, hinv.frame.termLocals, hinv.frame.recorded⟩
     · intro i l hl

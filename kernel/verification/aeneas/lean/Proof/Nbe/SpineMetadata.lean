@@ -184,7 +184,7 @@ theorem store_init_spineMetadata {s s' : nbe.Store} (hempty : s.spines.val = [])
 
 /-- The generated length reader returns the length of the spine's code. -/
 theorem spine_len_spec {view : nbe.View} {names} {sp : Std.U32} {es : List CElim}
-    (hm : SpineMetadata view.s.spines) (hr : Reads ⟨names, view.s⟩ .spine sp es)
+    (hm : SpineMetadata view.s.spines) (hr : Reads ⟨names, view.s, view.env⟩ .spine sp es)
     {len : Std.U32} (h : nbe.View.spine_len view sp = ok len) : len.val = es.length := by
   unfold nbe.View.spine_len at h
   simp only [lift, bind_ok] at h
@@ -196,7 +196,7 @@ theorem spine_len_spec {view : nbe.View} {names} {sp : Std.U32} {es : List CElim
 
 /-- The generated projection test is false exactly for application-only spines. -/
 theorem has_projections_spec {view : nbe.View} {names} {sp : Std.U32} {es : List CElim}
-    (hm : SpineMetadata view.s.spines) (hr : Reads ⟨names, view.s⟩ .spine sp es)
+    (hm : SpineMetadata view.s.spines) (hr : Reads ⟨names, view.s, view.env⟩ .spine sp es)
     {b : Bool} (h : nbe.View.has_projections view sp = ok b) :
     b = false ↔ ∀ e ∈ es, ∃ a, e = .app a := by
   unfold nbe.View.has_projections at h

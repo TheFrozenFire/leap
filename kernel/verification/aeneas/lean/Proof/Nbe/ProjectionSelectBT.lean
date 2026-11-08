@@ -142,7 +142,8 @@ theorem projectionSelect_specBT {W names fs} (ih : CoreSpec W names fs)
     (hi : Inv W G Δ names self) (hP : PiReadsBT (Rd.ofEngine names self) p P)
     (hscP : ScopedBy key P) (hop : (piOriginBT G p).Refines o) (hcap : PiCapturesBT W o P) (hscTerms : PiTermScopedBT W Δ p)
     (hS : ReadsVal (Rd.ofEngine names self) s S) (hscS : ScopedBy key S)
-    (hos : (G.handles.val s).Refines o) (hk : key Δ.depth) (hu : o.Allows Δ) :
+    (hos : (G.handles.val s).Refines o) (hk : key Δ.depth) (hu : o.Allows Δ)
+    (hnm : ∃ nm, Spec.CNameReads self.env n nm) :
     match out with
     | .inl (en, it, a) => it = iter ∧ EnginePost W names G Δ self (.Ok a, en)
         (fun Δ' G' => ValOut key o (fun Δ'' A =>
@@ -177,7 +178,7 @@ theorem projectionSelect_specBT {W names fs} (ih : CoreSpec W names fs)
       obtain ⟨⟨r2, en2⟩, hc2, hr'⟩ := bind_eq_ok hr'
       have hos1 : (G1.handles.val s).Refines o := by rw [hg1.valBT hS]; exact hos
       obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ := ih.project en1 s n f _ hc2 G1 Δ1 S hi1
-        (hS.mono hs1) (hscS _ (hf1.depth ▸ hk)) (hos1 _ (LocalOrigin.allows_frameBT hu hf1))
+        (hS.mono hs1) (hscS _ (hf1.depth ▸ hk)) (hos1 _ (LocalOrigin.allows_frameBT hu hf1)) (hnm.imp fun _ h => hs1.cname h)
       have hg02 := hg1.trans hg2 hs1
       have hf02 := hf1.trans hf2
       have hs02 := hs1.trans hs2

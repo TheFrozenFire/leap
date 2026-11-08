@@ -18,7 +18,7 @@ theorem ArgsIn.grow {R R' G G' key o vs codes}
 
 /-- The generated binder test recognizes precisely the two binder-type codes. -/
 theorem is_pi_spec {view : nbe.View} {names v a b}
-    (hr : ReadsVal ⟨names, view.s⟩ v a) (h : nbe.View.is_pi view v = ok b) :
+    (hr : ReadsVal ⟨names, view.s, view.env⟩ v a) (h : nbe.View.is_pi view v = ok b) :
     b = true ↔ IsPi a := by
   unfold nbe.View.is_pi at h
   cases hr <;> rename_i hv

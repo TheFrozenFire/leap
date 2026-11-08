@@ -17,7 +17,7 @@ def NatSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
 
 /-- Named-constant interning at no universe arguments preserves the invariant. -/
 def NamedEmptySpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
-  ∀ self n out, nbe.Engine.named self n (Slice.from [] (by simp)) = ok out → ∀ G Δ, Inv W G Δ names self →
+  ∀ self n out, nbe.Engine.named self n (Slice.from [] (by simp)) = ok out → ∀ G Δ, Inv W G Δ names self → (∃ nm, Spec.CNameReads self.env n nm) →
     EnginePost W names G Δ self (.Ok out.1, out.2)
       (fun d g => ValOut (fun _ => True) .independent (fun _ a => W.Named n [] a) d g)
 
@@ -25,10 +25,10 @@ end NeedsBR
 
 /-- Native authorization memos preserve representation data. -/
 theorem StoreExtends.setNative (R : Rd) (memo) :
-    StoreExtends R ⟨R.names, { R.s with native := memo }⟩ :=
+    StoreExtends R ⟨R.names, { R.s with native := memo }, R.environment⟩ :=
   ⟨Spec.ArenaExtends.refl _, Spec.ArenaExtends.refl _, fun _ _ h => h,
     fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
-    fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩
+    fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, .refl _⟩
 
 /-- Recording an authorization verdict preserves the full invariant. -/
 theorem Inv.setNative {W G Δ names} {en : nbe.Engine} {n yes old memo}
@@ -38,7 +38,7 @@ theorem Inv.setNative {W G Δ names} {en : nbe.Engine} {n yes old memo}
     (hauth : yes = true → W.authorized n) :
     Inv W G Δ names { en with s := { en.s with native := memo } } := by
   have hx := StoreExtends.setNative (Rd.ofEngine names en) memo
-  refine ⟨?_, hinv.current, hinv.scope, ?_, ?_, ?_, ?_, ⟨hinv.termScopes.declarations, hinv.termScopes.closures, hinv.termScopes.localHeads⟩, hinv.prefixes.transfer hx rfl rfl, hinv.termStore⟩
+  refine ⟨?_, hinv.current, hinv.scope, ?_, ?_, ?_, ?_, ⟨hinv.termScopes.declarations, hinv.termScopes.closures, hinv.termScopes.localHeads⟩, hinv.prefixes.transfer hx rfl rfl, hinv.termStore, hinv.termRoots.congr rfl rfl rfl rfl⟩
   · refine ⟨hinv.frame.depth, hinv.frame.scope, hinv.frame.params, hinv.frame.context,
       ?_, hinv.frame.rigidFree, ?_, hinv.frame.termLocals, hinv.frame.recorded⟩
     · intro i l hl
