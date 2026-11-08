@@ -5,3 +5,4 @@ import JS.Verify.Lib.Invariants
 import JS.Verify.Lib.Inversions
 import JS.Verify.Lib.Nested
 import JS.Verify.Lib.Knapsack
+import JS.Verify.Lib.Graph
