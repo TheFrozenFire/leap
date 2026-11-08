@@ -876,6 +876,7 @@ import Proof.Nbe.TableBE
 import Proof.Nbe.TelescopeClosure
 import Proof.Nbe.TelescopeSignature
 import Proof.Nbe.TermGateBE
+import Proof.Nbe.TermMaskBC
 import Proof.Nbe.TermMetadataBE
 import Proof.Nbe.TermRootDefs
 import Proof.Nbe.TermRoots
