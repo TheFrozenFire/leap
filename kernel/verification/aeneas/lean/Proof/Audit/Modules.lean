@@ -700,6 +700,7 @@ import Proof.Nbe.Eta
 import Proof.Nbe.EtaClosure
 import Proof.Nbe.EtaFields
 import Proof.Nbe.EtaFieldsFootprint
+import Proof.Nbe.EtaFootprint
 import Proof.Nbe.EvalCacheBE
 import Proof.Nbe.EvalMemoObstructionBE
 import Proof.Nbe.Evaluation
