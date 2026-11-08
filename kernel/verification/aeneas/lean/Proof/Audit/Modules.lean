@@ -784,6 +784,10 @@ import Proof.Nbe.ProjectionSupportBT
 import Proof.Nbe.ProjectionTypeBT
 import Proof.Nbe.ProofIrrelevance
 import Proof.Nbe.Provenance
+import Proof.Nbe.ProvenanceCases
+import Proof.Nbe.ProvenanceCodomain
+import Proof.Nbe.ProvenanceEta
+import Proof.Nbe.ProvenanceProj
 import Proof.Nbe.QuoteBinder
 import Proof.Nbe.QuoteBinders
 import Proof.Nbe.QuoteBodies
@@ -861,6 +865,7 @@ import Proof.Nbe.SemanticViews
 import Proof.Nbe.Signature
 import Proof.Nbe.SignatureSupport
 import Proof.Nbe.Sized
+import Proof.Nbe.SizedInversion
 import Proof.Nbe.SortPrimitiveBE
 import Proof.Nbe.SpineCollect
 import Proof.Nbe.SpineCollectSupport
