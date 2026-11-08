@@ -15,7 +15,7 @@ pub struct Writer<'a> {
     next: u64,
     pub out: String,
     /// Constants written under another name.
-    pub rename: FxHashMap<Name, Name>,
+    rename: FxHashMap<Name, Name>,
 }
 
 fn bi(b: BI) -> &'static str {
@@ -35,6 +35,12 @@ impl<'a> Writer<'a> {
         let mut levels = FxHashMap::default();
         levels.insert(Level(0), 0);
         Writer { st, names, levels, exprs: FxHashMap::default(), next: base, out: String::new(), rename: FxHashMap::default() }
+    }
+    /// Write `from` as `to` from now on. Terms written before keep their records; the ones written later are
+    /// written afresh, as a cached term may mention `from`.
+    pub fn rename(&mut self, from: Name, to: Name) {
+        self.rename.insert(from, to);
+        self.exprs.clear();
     }
     fn fresh(&mut self) -> u64 {
         self.next += 1;
@@ -171,6 +177,14 @@ impl<'a> Writer<'a> {
         let t = self.expr(ty);
         let v = self.expr(value);
         let l = json!({"def": {"name": n, "levelParams": ps, "type": t, "value": v, "hints": {"regular": 1}, "safety": "safe", "all": [n]}});
+        self.line(&l.to_string());
+    }
+    pub fn opaque(&mut self, name: Name, lparams: &[Name], ty: Expr, value: Expr) {
+        let n = self.name(name);
+        let ps = self.names_list(lparams);
+        let t = self.expr(ty);
+        let v = self.expr(value);
+        let l = json!({"opaque": {"name": n, "levelParams": ps, "type": t, "value": v, "isUnsafe": false, "all": [n]}});
         self.line(&l.to_string());
     }
     pub fn thm(&mut self, name: Name, lparams: &[Name], ty: Expr, value: Expr) {

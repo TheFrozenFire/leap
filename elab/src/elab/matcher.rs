@@ -1440,7 +1440,28 @@ impl<C: Core> Elab<C> {
                 num_params: num_params as u32,
                 num_discrs: num_discrs as u32,
                 alt_num_params: alt_infos.iter().map(|a| (a.num_fields + a.has_unit_thunk as usize) as u32).collect(),
+                // A matcher's alternatives take no overlap hypotheses; a splitter's do.
+                alt_infos: (alt_infos.iter())
+                    .map(|a| crate::info::AltInfo {
+                        num_fields: a.num_fields as u32,
+                        num_overlaps: 0,
+                        has_unit_thunk: a.has_unit_thunk,
+                    })
+                    .collect(),
                 uelim_pos,
+                discr_hnames: input.discr_infos.iter().map(|i| i.h_name).collect(),
+                overlaps: {
+                    let mut o: Vec<(u32, Vec<u32>)> = (st.overlaps.iter())
+                        .map(|(&i, js)| {
+                            let mut js: Vec<u32> = js.iter().map(|&j| j as u32).collect();
+                            js.sort_unstable();
+                            js.dedup();
+                            (i as u32, js)
+                        })
+                        .collect();
+                    o.sort_unstable();
+                    o
+                },
             };
             let _ = mname;
             self.register_matcher(mi)?;
@@ -1510,7 +1531,7 @@ impl<C: Core> Elab<C> {
         if let Some(n) = self.find_module_matcher(&c)? {
             return Ok((mk(self, n), false));
         }
-        let d = super::decl::AuxDecl { name, lparams: c.level_params.clone(), ty: c.ty, value: c.value, hints: Some(crate::env::Hints::Abbrev) };
+        let d = super::decl::AuxDecl { name, lparams: c.level_params.clone(), ty: c.ty, value: c.value, kind: super::decl::AuxKind::Def(crate::env::Hints::Abbrev) };
         let private = self.m.st_ref().names.display(name).starts_with("_private.");
         let red = (!private).then_some(crate::info::Red::InstanceReducible);
         self.pending_matcher = Some((d, red));

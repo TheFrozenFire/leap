@@ -9,10 +9,19 @@
  * In the array implementation, the relationship between a parent index and its two children
  * are ((parentindex * 2) + 1) and ((parentindex * 2) + 2)
  */
+/** @spec */
+function hasNoNaN(xs: number[]): boolean {
+  if (xs.length === 0) return true
+  const [head, ...tail] = xs
+  // NaN is the only number that fails x <= x.
+  if (head <= head) return hasNoNaN(tail)
+  return false
+}
+
 /**
  * @invariant forall(i, 2 * i + 1 < this.heap.length, this.heap[i] <= this.heap[2 * i + 1])
  * @invariant forall(i, 2 * i + 2 < this.heap.length, this.heap[i] <= this.heap[2 * i + 2])
- * @invariant forall(i, i < this.heap.length, !Number.isNaN(this.heap[i]))
+ * @invariant hasNoNaN(this.heap)
  */
 export class MinHeap {
   protected heap: number[]
@@ -100,10 +109,10 @@ export class MinHeap {
    * @requires forall(i, 2 * i + 1 < this.heap.length && 2 * i + 1 !== index, this.heap[i] <= this.heap[2 * i + 1])
    * @requires forall(i, 2 * i + 2 < this.heap.length && 2 * i + 2 !== index, this.heap[i] <= this.heap[2 * i + 2])
    * @requires forall(p, 2 * p + 1 === index || 2 * p + 2 === index, forall(c, c < this.heap.length && (c === 2 * index + 1 || c === 2 * index + 2), this.heap[p] <= this.heap[c]))
-   * @requires forall(i, i < this.heap.length, !Number.isNaN(this.heap[i]))
+   * @requires hasNoNaN(this.heap)
    * @ensures forall(i, 2 * i + 1 < this.heap.length, this.heap[i] <= this.heap[2 * i + 1])
    * @ensures forall(i, 2 * i + 2 < this.heap.length, this.heap[i] <= this.heap[2 * i + 2])
-   * @ensures forall(i, i < this.heap.length, !Number.isNaN(this.heap[i]))
+   * @ensures hasNoNaN(this.heap)
    * @ensures permutation(this.heap, old(this.heap))
    */
   protected bubbleUp(index: number): void {
@@ -114,7 +123,7 @@ export class MinHeap {
      * @invariant forall(i, 2 * i + 1 < this.heap.length && 2 * i + 1 !== index, this.heap[i] <= this.heap[2 * i + 1])
      * @invariant forall(i, 2 * i + 2 < this.heap.length && 2 * i + 2 !== index, this.heap[i] <= this.heap[2 * i + 2])
      * @invariant forall(p, 2 * p + 1 === index || 2 * p + 2 === index, forall(c, c < this.heap.length && (c === 2 * index + 1 || c === 2 * index + 2), this.heap[p] <= this.heap[c]))
-     * @invariant forall(i, i < this.heap.length, !Number.isNaN(this.heap[i]))
+     * @invariant hasNoNaN(this.heap)
      * @invariant permutation(this.heap, old(this.heap))
      */
     while (index > 0) {
@@ -130,10 +139,10 @@ export class MinHeap {
    * @noinvariant
    * @requires forall(i, 2 * i + 1 < this.heap.length && i !== 0, this.heap[i] <= this.heap[2 * i + 1])
    * @requires forall(i, 2 * i + 2 < this.heap.length && i !== 0, this.heap[i] <= this.heap[2 * i + 2])
-   * @requires forall(i, i < this.heap.length, !Number.isNaN(this.heap[i]))
+   * @requires hasNoNaN(this.heap)
    * @ensures forall(i, 2 * i + 1 < this.heap.length, this.heap[i] <= this.heap[2 * i + 1])
    * @ensures forall(i, 2 * i + 2 < this.heap.length, this.heap[i] <= this.heap[2 * i + 2])
-   * @ensures forall(i, i < this.heap.length, !Number.isNaN(this.heap[i]))
+   * @ensures hasNoNaN(this.heap)
    * @ensures permutation(this.heap, old(this.heap))
    */
   private sinkDown(): void {
@@ -149,7 +158,7 @@ export class MinHeap {
      * @invariant forall(i, 2 * i + 1 < this.heap.length && i !== index, this.heap[i] <= this.heap[2 * i + 1])
      * @invariant forall(i, 2 * i + 2 < this.heap.length && i !== index, this.heap[i] <= this.heap[2 * i + 2])
      * @invariant forall(p, 2 * p + 1 === index || 2 * p + 2 === index, forall(c, c < this.heap.length && (c === 2 * index + 1 || c === 2 * index + 2), this.heap[p] <= this.heap[c]))
-     * @invariant forall(i, i < this.heap.length, !Number.isNaN(this.heap[i]))
+     * @invariant hasNoNaN(this.heap)
      * @invariant permutation(this.heap, old(this.heap))
      */
     while (leftChildIndex < this.size()) {

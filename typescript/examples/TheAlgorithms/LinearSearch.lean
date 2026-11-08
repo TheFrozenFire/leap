@@ -27,11 +27,11 @@ theorem linearSearch.ensures_1 := by
   simp only [ts_model, linearSearch.body] at *
   ts_loop linearSearch.loop_1.measure (fun s h => linearSearch.loop_1.exit array target hok_0 s s (linearSearch.loop_1.init array target hok_0 s h)) [linearSearch.loop_1.entry, linearSearch.loop_1.frame, linearSearch.loop_1.invariant, linearSearch.loop_1.cond, linearSearch.loop_1.no_return, ts_model, linearSearch.body]
   simp only [ts_model] at hr
-  rcases hexit with ⟨⟨⟨rfl, rfl, -⟩, ⟨hi, hres⟩, hall⟩, hc⟩ | ⟨s₀, ⟨⟨rfl, rfl, -⟩, -, hall⟩, -, hb⟩
+  rcases hexit with ⟨⟨⟨rfl, rfl, -⟩, ⟨hi, hres⟩, hall⟩, hc⟩ | ⟨s₀, ⟨⟨rfl, rfl, -⟩, -, hall⟩, -, hb, hbreak⟩
   · simp only [id, Option.some.injEq, decide_eq_false_iff_not] at hr hc
-    exact .inl ⟨by omega, fun k hk => hall k (by omega)⟩
+    exact .inl ⟨by omega, fun k hk => by simpa only [getElem!_pos loop_state.array k hk] using hall k (by omega)⟩
   · obtain ⟨rfl, hlt, hnn, heq⟩ := linearSearch.loop_1.body_brk s₀ _ hb
     simp only [id, Option.some.injEq] at hr
-    refine .inr ⟨s₀.i.toNat, hlt, ⟨by omega, by rw [getElem!_pos s₀.array _ hlt]; exact heq⟩, fun m hm => hall m (by omega)⟩
+    refine .inr ⟨s₀.i.toNat, hlt, ⟨by omega, by exact heq⟩, fun m hm => hall m (by omega)⟩
 
 end TheAlgorithms
