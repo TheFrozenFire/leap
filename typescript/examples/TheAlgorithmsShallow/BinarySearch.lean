@@ -31,8 +31,8 @@ theorem binarySearchIterative.loop_1.preserved := by
   obtain ⟨rfl, rfl, hcap, hst, hen, _hmid⟩ := hframe
   simp only [binarySearchIterative.loop_1.invariant] at hinv
   obtain ⟨⟨⟨⟨hst0, _hse⟩, hen0⟩, hena⟩, ⟨⟨⟨hm0, hma⟩, hml⟩, hmr⟩, h0, hbelow, habove⟩ := hinv
-  have hs : Sorted a := sorted_bang_iff.mp (by simpa only [and_imp] using requires_3)
-  have hn : NoNaN a := noNaN_bang_iff.mp requires_2.2
+  have hs : Sorted a := sorted_contract_iff.mp (by exact requires_3)
+  have hn : NoNaN a := noNaN_contract_iff.mp requires_2.2
   have ht : t.isNaN = false := by simpa using requires_2.1
   have hm : m = (st + en) / 2 := by omega
   have hmnat : m.toNat < a.size := by omega
@@ -71,32 +71,19 @@ theorem binarySearchIterative.loop_1.preserved := by
       have hle := sorted_le hs hn hmnat hk (show m.toNat ≤ k by omega)
       simpa only [lt, beq_iff_eq, getElem!_pos a k hk] using lt_of_lt_of_le hlt hle
 
-theorem binarySearchIterative.loop_1.init := by
-  intro s hs
-  simp only [binarySearchIterative.loop_1.entry, binarySearchIterative.loop_1.frame,
-    binarySearchIterative.loop_1.invariant] at *
-  ts_exec []
-  all_goals refine ⟨⟨hok_0, by omega, by omega, by omega⟩,
-    ⟨⟨⟨⟨by omega, by omega⟩, by omega⟩, by omega⟩,
-    ⟨⟨⟨by omega, by omega⟩, by omega⟩, by omega⟩, ?_, ?_, ?_⟩⟩
-  all_goals first
-    | (simpa only [getElem!_pos array 0 (by omega)] using
-        (show ¬JS.Number.lessThan target array[0] = some true from by assumption))
-    | (intro k hk h; omega)
-
 private theorem iterative_contract (array : Array JS.Number) (target : JS.Number)
     (hsorted : Sorted array) (hnan : NoNaN array) (ht : target.isNaN = false) (hsize : array.size ≤ 2^30) :
     ∃ r, binarySearchIterative array target 0 ((array.size : Int) - 1) = some r ∧
       (r = none ∨ (0 ≤ r.getD 0 ∧ r.getD 0 < (array.size : Int)) ∧
         JS.Number.equal array[(r.getD 0).toNat]! target = true) ∧
-      (r ≠ none ∨ ∀ k, k < array.size → JS.Number.equal array[k]! target = false) := by
+      (r ≠ none ∨ ∀ k (hk : k < array.size), JS.Number.equal array[k] target = false) := by
   have hcap : array.size ≤ 4294967295 := by omega
   have hst : (0 : Int).natAbs ≤ 2^53 := by decide
   have hen : ((array.size : Int) - 1).natAbs ≤ 2^53 := by omega
-  have hreq₂ : (!target.isNaN) = true ∧ ∀ i, i < array.size → (!array[i]!.isNaN) = true :=
-    ⟨by simpa using ht, noNaN_bang_iff.mpr hnan⟩
-  have hreq₃ : ∀ a, a < array.size → ∀ b, a < b ∧ b < array.size → JS.Number.lessThan array[b]! array[a]! = some false := by
-    simpa only [and_imp] using sorted_bang_iff.mpr hsorted
+  have hreq₂ : (!target.isNaN) = true ∧ ∀ i (hi : i < array.size), (!array[i].isNaN) = true :=
+    ⟨by simpa using ht, noNaN_contract_iff.mpr hnan⟩
+  have hreq₃ : ∀ a (ha : a < array.size), ∀ b (hb : a < b ∧ b < array.size), JS.Number.lessThan array[b] array[a] = some false := by
+    exact sorted_contract_iff.mpr hsorted
   by_cases hz : array.size = 0
   · refine ⟨none, ?_, .inl rfl, .inr ?_⟩
     · simp [binarySearchIterative, runModel, binarySearchIterative.body, SM.seq, SM.ite, SM.bind, SM.lift, SM.ret, len, hz]
@@ -130,19 +117,8 @@ private theorem iterative_contract (array : Array JS.Number) (target : JS.Number
   generalize hl : SM.whileLoop [] binarySearchIterative.loop_1.measure (SM.lift binarySearchIterative.loop_1.cond)
     binarySearchIterative.loop_1.body s = out at he
   have normal : ∃ t, out = .ok () t ∧ (binarySearchIterative.loop_1.frame array target 0 ((array.size : Int) - 1) s t ∧
-      binarySearchIterative.loop_1.invariant t) ∧ binarySearchIterative.loop_1.cond t = some false := by
-    cases out with
-    | stuck => exact False.elim he
-    | ok u t =>
-      cases u
-      rcases he with he | ⟨t₀, _, _, hb⟩
-      · exact ⟨t, rfl, he⟩
-      · simp only [binarySearchIterative.loop_1.no_break] at hb
-    | brk _ _ => exact False.elim he
-    | cont _ _ => exact False.elim he
-    | ret v t =>
-      obtain ⟨t₀, _, _, hb⟩ := he
-      simp only [binarySearchIterative.loop_1.no_return] at hb
+      binarySearchIterative.loop_1.invariant t) ∧ binarySearchIterative.loop_1.cond t = some false :=
+    SM.LoopExit.normal he binarySearchIterative.loop_1.no_break binarySearchIterative.loop_1.no_return
   obtain ⟨⟨a, t, st, en, m⟩, rfl, hf, hc⟩ := normal
   simp only [binarySearchIterative.loop_1.frame] at hf
   obtain ⟨⟨ha, htarget, _⟩, hv⟩ := hf
@@ -166,30 +142,12 @@ private theorem iterative_contract (array : Array JS.Number) (target : JS.Number
     · exact ⟨⟨hm0, hma⟩, by simpa [getElem!_pos array m.toNat (by omega)] using hm⟩
 
 
-theorem binarySearchIterative.returns := by
-  obtain ⟨rfl, rfl⟩ := requires_1
-  obtain ⟨r, hr, _, _⟩ := iterative_contract array target
-    (sorted_bang_iff.mp (by simpa only [and_imp] using requires_3))
-    (noNaN_bang_iff.mp requires_2.2) (by simpa using requires_2.1) requires_4
-  exact ⟨r, hr⟩
-
-theorem binarySearchIterative.ensures_1 := by
-  intro r hr
-  obtain ⟨rfl, rfl⟩ := requires_1
-  obtain ⟨r', he, hcorrect, _⟩ := iterative_contract array target
-    (sorted_bang_iff.mp (by simpa only [and_imp] using requires_3))
-    (noNaN_bang_iff.mp requires_2.2) (by simpa using requires_2.1) requires_4
-  simp only [Int.natCast_zero, Int.natCast_one] at hr
-  rw [he] at hr
-  cases hr
-  exact hcorrect
-
 theorem binarySearchIterative.ensures_2 := by
   intro r hr
   obtain ⟨rfl, rfl⟩ := requires_1
   obtain ⟨r', he, _, hcorrect⟩ := iterative_contract array target
-    (sorted_bang_iff.mp (by simpa only [and_imp] using requires_3))
-    (noNaN_bang_iff.mp requires_2.2) (by simpa using requires_2.1) requires_4
+    (sorted_contract_iff.mp (by exact requires_3))
+    (noNaN_contract_iff.mp requires_2.2) (by simpa using requires_2.1) requires_4
   simp only [Int.natCast_zero, Int.natCast_one] at hr
   rw [he] at hr
   cases hr
@@ -316,14 +274,14 @@ end TheAlgorithmsShallowProofs.BinarySearchRecursive
 theorem binarySearchRecursive.returns := by
   obtain ⟨rfl, rfl⟩ := requires_1
   obtain ⟨r, h, -, -⟩ := TheAlgorithmsShallowProofs.BinarySearchRecursive.binarySearchRecursive_correct array target
-    (sorted_bang_iff.mp (by simpa only [and_imp] using requires_3)) (noNaN_bang_iff.mp requires_2.2) (by simpa using requires_2.1) requires_4
+    (sorted_contract_iff.mp (by exact requires_3)) (noNaN_contract_iff.mp requires_2.2) (by simpa using requires_2.1) requires_4
   exact ⟨r, h⟩
 
 theorem binarySearchRecursive.ensures_1 := by
   intro r hr
   obtain ⟨rfl, rfl⟩ := requires_1
   obtain ⟨r', h, h₁, -⟩ := TheAlgorithmsShallowProofs.BinarySearchRecursive.binarySearchRecursive_correct array target
-    (sorted_bang_iff.mp (by simpa only [and_imp] using requires_3)) (noNaN_bang_iff.mp requires_2.2) (by simpa using requires_2.1) requires_4
+    (sorted_contract_iff.mp (by exact requires_3)) (noNaN_contract_iff.mp requires_2.2) (by simpa using requires_2.1) requires_4
   simp only [Int.natCast_zero, Int.natCast_one] at hr
   rw [h] at hr
   cases hr
@@ -337,10 +295,10 @@ theorem binarySearchRecursive.ensures_2 := by
   intro r hr
   obtain ⟨rfl, rfl⟩ := requires_1
   obtain ⟨r', h, -, h₂⟩ := TheAlgorithmsShallowProofs.BinarySearchRecursive.binarySearchRecursive_correct array target
-    (sorted_bang_iff.mp (by simpa only [and_imp] using requires_3)) (noNaN_bang_iff.mp requires_2.2) (by simpa using requires_2.1) requires_4
+    (sorted_contract_iff.mp (by exact requires_3)) (noNaN_contract_iff.mp requires_2.2) (by simpa using requires_2.1) requires_4
   simp only [Int.natCast_zero, Int.natCast_one] at hr
   rw [h] at hr
   cases hr
   cases r with
   | some i => exact .inl (by simp)
-  | none => exact .inr fun k hk => by rw [getElem!_pos array k hk]; exact h₂ rfl _ (Array.getElem_mem hk)
+  | none => exact .inr fun k hk => by exact h₂ rfl _ (Array.getElem_mem hk)

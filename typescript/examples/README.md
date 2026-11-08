@@ -6,7 +6,7 @@ Run `lake build` in this directory to check all definitions and proofs.
 
 The [`sorting/`](sorting) sources contain insertion sort and merge sort, with their correctness stated as [contracts](#contracts) in JSDoc tags. Insertion sort is two modules: [`insert.ts`](sorting/insert.ts) defines `insert` and the `@spec` predicate `isSorted`, and [`sort.ts`](sorting/sort.ts) imports both, `insert` for its body and `isSorted` for its contract. [`Sorting/Insert.lean`](Sorting/Insert.lean), [`Sorting/Insertion.lean`](Sorting/Insertion.lean) and [`Sorting/Merge.lean`](Sorting/Merge.lean) invoke `verify_ts` for the three modules, in the namespaces `Sorting.Insertion` and `Sorting.Merge`, and prove the obligations the automation leaves open; `Sorting/Insertion.lean` imports `Sorting/Insert.lean`, so `sort.ts`'s model calls `insert.ts`'s, its link uses `insert_link`, and its proofs use `insert_spec`, each checked once. The models are Lean functions over an explicit state with the programs' variable names ([the generator](../parse/README.md#generating-verified-models)): array lengths are naturals, counters are integers with checked arithmetic, and JavaScript's `a <= b` tests `JS.Number.lessThan b a = some false`. A model returns `some` of the program's result, or `none` where the program leaves the modelled fragment, for instance an allocation beyond the array capacity `2^32 - 1`.
 
-The semantics package's [`JS.Verify.Lib`](../semantics/JS/Verify/Lib/README.md) defines `le`, `Sorted` (all earlier elements compare `<=` all later elements), and `NoNaN` (every element's `isNaN` is false), with the Number, array, sortedness, permutation and merge-invariant lemmas the hand proofs use, and bridges from the contracts' forms (`isSorted_some_iff`, `sorted_bang_iff`, `noNaN_bang_iff`, `bounds_bang_iff`).
+The semantics package's [`JS.Verify.Lib`](../semantics/JS/Verify/Lib/README.md) defines `le`, `Sorted` (all earlier elements compare `<=` all later elements), and `NoNaN` (every element's `isNaN` is false), with the Number, array, sortedness, permutation and merge-invariant lemmas the hand proofs use, and bridges from the contracts' forms (`isSorted_some_iff`, `sorted_contract_iff`, `noNaN_contract_iff`, `bounds_contract_iff`).
 
 The contracts of `insert`, `sort`, `merge` and `mergeSort` state that each returns a permutation of its input, for every input including NaN, and a sorted array when no element is NaN (and, for `insert` and `merge`, when the inputs are sorted). `insert` and `merge` require that their result fits in an array. The loop of `merge` has an invariant: what is in `result` and what remains of the inputs is a permutation of the inputs, and, under the same condition, `result` is sorted and no greater than anything that remains; its `@decreases` tag counts what remains of both inputs. `sort_spec`, `mergeSort_spec` and the other `_spec` theorems are generated from these contracts once their obligations are proved. For both sorts, the counterexample theorems prove that `[1, NaN, 0]` produces `[0, NaN, 1]` and that this output is not sorted, by kernel evaluation of the models.
 
@@ -67,15 +67,16 @@ The meaning of a contract expression is its translation over the models, so a co
 | `a === b` on Booleans | `⟦a⟧ ↔ ⟦b⟧` |
 | `!e`, `a && b`, `a \|\| b` | `¬⟦e⟧`, `⟦a⟧ ∧ ⟦b⟧`, `⟦a⟧ ∨ ⟦b⟧` |
 | `!a \|\| b` | `⟦a⟧ → ⟦b⟧` |
-| `xs[i]` | `xs[i]!` |
+| `xs[i]` | `xs[i]` with its range proof inside a quantifier that establishes `i < xs.length`; `xs[i]!` otherwise |
 | `xs.slice(i, j)`, `[...a, x]`, `c ? a : b`, `p.x`, templates, string methods | as in code |
 | `f(x)` | `f x = some ⟦…⟧` in a comparison with a value, `f x` otherwise |
 | `result` | the model's result `r`; of a function returning `T \| null`, `r.getD 0` |
 | `result === null`, `result !== null` | `r = none`, `r ≠ none` |
-| `forall(i, range, body)` | `∀ i : Nat, ⟦range⟧ → ⟦body⟧` |
-| `exists(i, range, body)` | `∃ i : Nat, ⟦range⟧ ∧ ⟦body⟧` |
+| `forall(i, range, body)` | `∀ i : Nat, ∀ h_i : ⟦range⟧, ⟦body⟧` |
+| `exists(i, range, body)` | `∃ i : Nat, ∃ h_i : ⟦range⟧, ⟦body⟧` |
 | `same(a, b)` | `⟦a⟧ = ⟦b⟧`: the same numbers bit for bit, arrays element by element, records field by field |
 | `permutation(a, b)` | `⟦a⟧.toList.Perm ⟦b⟧.toList` |
+| `snapshot(e)` | the value at entry to the annotated loop; a ghost argument of its invariant and exit theorem |
 | `old(e)` | `⟦e⟧` over the arguments as passed, also inside loop invariants; in `@ensures`, a parameter the function writes denotes its final contents |
 | `this`, `this.f` | the receiver's state `this : C` of a method and its field; in `@ensures`, the final state of a receiver the method writes, and of a constructor the constructed instance |
 | `x.m(...)`, `x.g` | `C.m x …`, a call of a method or getter that writes nothing, compared like `f(x)` |
@@ -98,6 +99,12 @@ The generated proof of an obligation unfolds its function's model once and the m
 `ts_auto [facts] [eqs]` tries hypotheses, arithmetic, permutation lengths and structural permutation composition before simplifying with `ts_simp` and `ts_measure`. It canonicalizes index-based no-NaN and sortedness predicates, and finishes with arithmetic or bounded `grind` saturation (three generations and four splits). The structural permutation stage runs before simplification expands array slices into list operations. `ts_spec_equations` caches each specification model's unfolding equation and its specialization to empty array arguments once per function, so obligations can simplify literal empty-array calls without repeatedly unfolding the model.
 
 The generated stages are model normalization, loop handling, execution and closing. Model normalization, loop handling and closing have fixed budgets of 40,000 heartbeats; execution has 80,000, or 200,000 for a function with annotated loops. These limits are independent of heartbeat options in hand proofs. `ts.traceObligations` reports each stage's elapsed milliseconds and goal counts, the stage that fails, and total time for each automatic or residual obligation. Proof validation reports incomplete proof terms separately. Generated contract theorems are reported separately from obligations.
+
+A residual execution exposes tests as `h_<test>`, call results as `r_<callee>_<k>` and their contracts as `h_<callee>_<k>`. An invariant's tags have the stable names `hinv_1`, `hinv_2`, and so on in source order; facts from a loop exit use `hexit_invariant_1`, `hexit_invariant_2`, and so on. Subfacts of a tag or contract retain their parent's name with a numeric suffix. Loop states are named `loop_state`.
+
+A permutation postcondition contributes its length equality to the generated `_spec` theorem and recursive hypothesis. `ts_side` uses these equalities and slice lengths when proving allocation capacities at calls. A loop with breaking branches also has a `.break_test` predicate and a proved `.breaks` theorem; `ts_loop` attaches that predicate to the breaking exit.
+
+A specification predicate can have a proved bridge to a canonical library predicate. Register it with `ts_spec_bridge lemma_name`, for example `ts_spec_bridge isSorted_sorted` for a theorem `isSorted xs = some true ↔ Sorted xs`. Registration adds the theorem to `ts_predicate` and retries waiting obligations. Class invariants can call specification predicates; the generator emits their dependencies before the invariant. `ts_exec` and `ts_auto` use this set to present library predicates in residual goals; the bridge itself is an ordinary kernel-checked theorem.
 
 ### A worked example
 
@@ -147,22 +154,22 @@ theorem Sorting.Merge.merge.loop_1.preserved -- sorting/mergeSort.ts:42:3: loop 
 | Lean module | obligations | automatic | hand proofs |
 | --- | ---: | ---: | ---: |
 | `Generated` | 53 | 51 | 2 |
-| `Sorting/Insert`, `Sorting/Insertion` | 7 | 4 | 3 |
+| `Sorting/Insert`, `Sorting/Insertion` | 7 | 5 | 2 |
 | `Sorting/Merge` | 9 | 6 | 3 |
 | `TheAlgorithms/LinearSearch` | 4 | 3 | 1 |
-| `TheAlgorithms/MergeSort` | 9 | 5 | 4 |
-| `TheAlgorithmsShallow/BinarySearch` | 8 | 0 | 8 |
+| `TheAlgorithms/MergeSort` | 9 | 6 | 3 |
+| `TheAlgorithmsShallow/BinarySearch` | 8 | 2 | 6 |
 | `TheAlgorithmsShallow/BubbleSort` | 8 | 6 | 2 |
-| `TheAlgorithmsShallow/InsertionSort` | 4 | 0 | 4 |
+| `TheAlgorithmsShallow/InsertionSort` | 8 | 4 | 4 |
 | `TheAlgorithmsShallow/SelectionSort` | 8 | 6 | 2 |
 | `EsToolkit/Sum` | 4 | 4 | 0 |
 | `EsToolkit/Mean` | 2 | 1 | 1 |
 | `EsToolkit/SortedIndex` | 6 | 5 | 1 |
 | `TheAlgorithms/Heap` | 25 | 6 | 19 |
 | `TheAlgorithms/Stack` (`stack.ts`, `array_queue.ts`) | 14 | 11 | 3 |
-| total | 161 | 108 | 53 |
+| total | 165 | 116 (70.3%) | 49 |
 
-Bubble sort, selection sort and iterative binary search carry their loop invariants as tags. Their loop inductions and semantic models are generated; hand proofs discharge preservation and the remaining entry or finishing obligations. Insertion sort uses a hand-written held-value hole invariant. Recursive binary search's contract fixes the initial window, so its induction hypothesis does not apply to recursive subwindows; the hand proof strengthens the statement to arbitrary windows.
+Bubble sort, selection sort and iterative binary search carry their loop invariants as tags. Their loop inductions and semantic models are generated; hand proofs discharge preservation and the remaining entry or finishing obligations. Insertion sort states its held-value hole using loop-entry snapshots in nested-loop contracts. Recursive binary search's contract fixes the initial window, so its induction hypothesis does not apply to recursive subwindows; the hand proof strengthens the statement to arbitrary windows.
 
 The hand proofs fall into the following groups. Names are relative to the namespace of the module.
 
@@ -170,23 +177,22 @@ The hand proofs fall into the following groups. Names are relative to the namesp
 | --- | --- | --- |
 | `generated/forOfCopy.ts` | `forOfCopy.loop_1.preserved` | Relate one push to the next consumed input prefix, preserving bitwise equality. |
 | `generated/mutual.ts` | `evenLength.ensures_1` | Mutual induction on the array length; saturation does not invent the parity invariant. |
-| `sorting/insert.ts` | `insert.ensures_2` | Relate the recursive `@spec` predicate to sortedness, then propagate comparisons and no-NaN through insertion. |
-| `sorting/sort.ts` | `sort.insert_1.requires` | Rewrite the dependent computed-state equation before applying the recursive contract, then use its permutation length for capacity. |
+| `sorting/insert.ts` | `insert.ensures_2` | Propagate comparisons and no-NaN through insertion using the registered sortedness bridge. |
 | `sorting/sort.ts` | `sort.ensures_2` | Propagate no-NaN through the recursive permutation and apply the callee's conditional sortedness contract. |
 | `sorting/mergeSort.ts` | `merge.loop_1.preserved` | Maintain suffix bounds, sortedness and the accumulator permutation in both comparison branches. |
 | `sorting/mergeSort.ts` | `merge.ensures_2` | Connect the `@spec` predicate and quantified suffix bounds to the merge invariant's finishing lemma. |
 | `sorting/mergeSort.ts` | `mergeSort.ensures_2` | Propagate no-NaN through slices and recursive permutations, including the small-array case. |
 | `thealgorithms/linear_search.ts` | `linearSearch.ensures_1` | Distinguish normal loop exit from a matching `break`, preserving the first-match property. |
 | `thealgorithms/merge_sort.ts` | `merge.loop_1.preserved`, `merge.ensures_2` | Maintain and finish the merge invariant with the strict comparison, including no-NaN order reasoning. |
-| `thealgorithms/merge_sort.ts` | `mergeSort.merge_1.requires`, `mergeSort.ensures_2` | Permutation lengths of the recursive results with slice arithmetic, and no-NaN propagation through slices and recursive permutations. |
+| `thealgorithms/merge_sort.ts` | `mergeSort.ensures_2` | No-NaN propagation through slices and recursive permutations. |
 | `thealgorithms/shallow/bubble_sort.ts` | `bubbleSort.loop_1.preserved`, `bubbleSort.loop_2.preserved` | One-step swap/permutation and running-maximum reasoning; propagate the settled suffix through a generated inner-loop exit. |
-| `thealgorithms/shallow/insertion_sort.ts` | `insertionSort.returns`, `insertionSort.ensures_1`, `insertionSort.ensures_2`, `insertionSort.ensures_3` | The unannotated nested loops need the held-value hole and sorted-prefix invariants. |
+| `thealgorithms/shallow/insertion_sort.ts` | `insertionSort.loop_1.init`, `insertionSort.loop_1.preserved`, `insertionSort.loop_2.preserved`, `insertionSort.ensures_3` | Connect the loop-entry snapshot to the held-value hole, preserve it through a shift, insert the held value into the sorted prefix and finish prefix sortedness. |
 | `thealgorithms/shallow/selection_sort.ts` | `selectionSort.loop_1.preserved`, `selectionSort.loop_2.preserved` | Maintain the running minimum and use the generated scan exit to extend the settled prefix after a swap. |
-| `thealgorithms/shallow/binary_search.ts` | `binarySearchIterative.loop_1.init`, `binarySearchIterative.loop_1.preserved`, `binarySearchIterative.returns`, `binarySearchIterative.ensures_1`, `binarySearchIterative.ensures_2` | Checked midpoint bounds and order transitivity for the excluded regions; replay the early range checks around the generated loop exit and combine the excluded regions to prove absence. |
+| `thealgorithms/shallow/binary_search.ts` | `binarySearchIterative.loop_1.init`, `binarySearchIterative.loop_1.preserved`, `binarySearchIterative.ensures_2` | Checked midpoint bounds and order transitivity for the excluded regions; replay the early range checks around the generated loop exit and combine the excluded regions to prove absence. |
 | `thealgorithms/shallow/binary_search.ts` | `binarySearchRecursive.returns`, `binarySearchRecursive.ensures_1`, `binarySearchRecursive.ensures_2` | The contract fixes the initial window; its induction hypothesis therefore does not apply to recursive subwindows. The proof strengthens the contract to arbitrary windows. |
 | `estoolkit/sortedIndex.ts` | `sortedIndex.loop_1.preserved` | Order transitivity extends the excluded prefix or suffix after each unsigned midpoint comparison. |
 | `estoolkit/mean.ts` | `mean.ensures_1` | Connect the imported `sum` contract to the NaN result of `0 / 0`. |
-| `thealgorithms/data_structures/heap.ts` | `MinHeap.bubbleUp` (3), `MinHeap.sinkDown` (7) | Translate quantified contracts to heap-hole predicates; preserve heap order and permutations through swaps, child selection and loop exits. |
+| `thealgorithms/data_structures/heap.ts` | `MinHeap.bubbleUp` (3), `MinHeap.sinkDown` (7) | Translate quantified contracts to heap-hole predicates; preserve heap order and permutations through swaps, child selection and loop exits. The `hasNoNaN` specification uses a registered bridge to `NoNaN`. |
 | `thealgorithms/data_structures/heap.ts` | `MinHeap.insert` (4), `MinHeap.extract` (5) | Establish helper preconditions and transfer heap order, no-NaN and multiset facts through append, root removal and the helper contracts. |
 | `thealgorithms/data_structures/stack.ts`, `array_queue.ts` | `Stack.push.returns`, `Stack.push.ensures_1`, `ArrayQueue.dequeue.ensures_1` | Resolve bounded push branches and relate the shifted element and remainder to the original queue. |
 
