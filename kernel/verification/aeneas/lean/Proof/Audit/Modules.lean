@@ -895,6 +895,7 @@ import Proof.Nbe.UnderEta
 import Proof.Nbe.UnderLambda
 import Proof.Nbe.UnderPi
 import Proof.Nbe.UnderTelescope
+import Proof.Nbe.UnderTypeLevel
 import Proof.Nbe.Unit
 import Proof.Nbe.Use
 import Proof.QuoteBlock

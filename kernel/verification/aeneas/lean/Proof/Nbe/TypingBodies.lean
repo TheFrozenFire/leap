@@ -1,6 +1,7 @@
 import Proof.Nbe.TypingCacheBT
 import Proof.Nbe.LevelPrimitives
 import Proof.Nbe.StructuralNames
+import Proof.Nbe.UnderTypeLevel
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -198,8 +199,7 @@ theorem type_level_closure_closure_call_once_body (W : World)
 /-- The level closure derives the level of neutral, sort and binder types. -/
 theorem type_level_closure_call_once_body (W : World)
     (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions)
-    (ih : CoreSpec W names fs) (huniv : UniverseConstructorsBT W names)
-    (hunder : UnderTypeLevelBT W names fs) :
+    (ih : CoreSpec W names fs) (huniv : UniverseConstructorsBT W names) :
     Contract.type_level_closure_call_once W names (Proof.Core.body fs) := by
   intro self v out h G Δ a hinv ha hb hu
   dsimp only [Proof.Core.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Failure.call_once,
@@ -261,14 +261,14 @@ theorem type_level_closure_call_once_body (W : World)
       subst view0
       have he := Result.ok_injective (hslot.symm.trans hv2)
       subst slot
-      exact typeLevelBinder_specBT ih huniv hunder (by unfold typeLevelBinderBT; convert h using 1) hi1 hp0 hbp hup1 trivial
+      exact typeLevelBinder_specBT ih huniv (by unfold typeLevelBinderBT; convert h using 1) hi1 hp0 hbp hup1 trivial
     | lamType hv hd henv =>
       obtain ⟨view, hv1, hv2⟩ := engine_view_val hv
       have he := Result.ok_injective (hview0.symm.trans hv1)
       subst view0
       have he := Result.ok_injective (hslot.symm.trans hv2)
       subst slot
-      exact typeLevelBinder_specBT ih huniv hunder (by unfold typeLevelBinderBT; convert h using 1) hi1 hp0 hbp hup1 trivial
+      exact typeLevelBinder_specBT ih huniv (by unfold typeLevelBinderBT; convert h using 1) hi1 hp0 hbp hup1 trivial
     | sort hv hl =>
       obtain ⟨view, hv1, hv2⟩ := engine_view_val hv
       have he := Result.ok_injective (hview0.symm.trans hv1)
