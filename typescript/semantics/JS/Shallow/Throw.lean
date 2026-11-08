@@ -63,13 +63,64 @@ theorem converges_newError {msg : JSString} {eo : Loc} (hE : lookupVar s env "Er
   refine Total.of_converges (converges_args₁ (evalP_converges (.str msg) rfl)) ?_
   apply Total.of_succ
   refine Total.of_forall (o := (.ok _, _)) (fun k => ?_) ⟨rfl, rfl⟩
-  simp only [NotNamespace] at hns
+  have hcp : run (checkPrototype p) s = (.ok (), s) := by
+    simp only [NotNamespace] at hns
+    simp only [checkPrototype, run_bind, run_getObj hpo]
+    cases hka : po.kind <;> simp_all
   simp [isConstructor, run_bind, run_getObj ho, hk, findBuiltin_Error, Builtins.Error.constructor, construct,
-    getPrototypeFromConstructor, run_getProp hp', checkPrototype, run_getObj hpo, hns,
-    Builtins.Error.create, run_allocObj, arg, toJSString, primitiveToString, Builtins.defineBuiltinProperty,
-    modifyObj, run_getObj, errorObj]
-  sorry
+    getPrototypeFromConstructor, run_getProp hp', hcp, Builtins.Error.create, run_allocObj, arg,
+    Builtins.Error.intrinsicPrototype, intrinsics, toJSString, primitiveToString]
+  simp [defineBuiltinProperty, modifyObj, run_bind, run_map, getObj, setObj, State.obj?, errorObj,
+    Array.set!_eq_setIfInBounds, push_setIfInBounds]
+
+theorem evalLabeled_throw {labels : List String} {e : Expr} {Q : StmtPost}
+    (h : Total (evalExpr · env e) ⟨Q.throw, Q.throw⟩ s) : Total (evalLabeled · env labels (.throw e)) Q.post s := by
+  apply Total.of_succ
+  apply Total.bind
+  exact Total.mono h (fun v s' hv => Total.of_forall (o := (.error (.throw v), s')) (fun _ => rfl) hv)
+    (fun _ _ h => h)
 
 end eval
+
+section stmts
+
+variable {σ ν : Type} [VarNames ν] [Vars σ ν] {Δ : Fn ν} {scs : List (Scope ν)}
+
+/-- `throw new Error(message)` in a function that may throw. -/
+theorem sim_throwError {α : Type} [Ret α] {eo : Loc} (hE : ErrorEnv Δ.s₀ Δ.menv Δ.realm eo)
+    (hn : "Error" ∉ names scs) (msg : JSString) :
+    Sim Δ scs (.throw (.new (.ident "Error") [.expr (.str msg)]))
+      (SM.ret (σ := σ) (ρ := Thrown α) fun _ => some .throw) scs (· = scs) := by
+  intro E es s st ⟨L, hr⟩ _
+  obtain ⟨p, hp, hconv⟩ := converges_newError (msg := msg) (hr.lookupGlobal hE.1 hn (by decide))
+    (hE.2.kept hr.realm.kept)
+  have hwf : ObjWF { st with objs := st.objs.push (errorObj p msg) } st.objs.size (errorObj p msg) :=
+    ⟨fun q hq => by simp [errorObj] at hq; subst hq; exact hp,
+     fun kp hkp => by simp [errorObj] at hkp; subst hkp; simp [Property.Valid, Value.Valid], trivial⟩
+  have hr' := hr.extend (hr.world.pushObj hwf) (Extends.pushObj _)
+  show Total _ (outPost Δ (E :: es) scs (· = scs) (.ret Thrown.throw s)).post st
+  exact evalStmt_labeled (evalLabeled_throw (Total.of_converges hconv ⟨rfl, L, scs, rfl, hr'⟩))
+
+/-- `return undefined` from a function returning `T | undefined` for an object type `T`. -/
+theorem sim_return_undefined {α : Type} [Shape α] :
+    Sim Δ scs (.return (some .undefined)) (SM.ret (σ := σ) (ρ := Option α) fun _ => some none) scs (· = scs) := by
+  intro E es s st ⟨L, hr⟩ _
+  exact evalStmt_labeled (evalLabeled_return (Total.of_converges (evalP_converges .undefined rfl)
+    ⟨L, scs, rfl, hr, rfl⟩))
+
+/-- `return x` for an object variable `x` from a function returning `T | undefined`. -/
+theorem sim_return_someObj {α : Type} [Shape α] {sl : Slot ν} (hsl : sl ∈ scs.flatten) (hinit : sl.init = true)
+    (get : σ → α) (hget : ∀ s, Vars.val s sl.var = Shape.toS (get s)) :
+    Sim Δ scs (.return (some (.ident (VarNames.name sl.var)))) (SM.ret (ρ := Option α) fun s => some (some (get s)))
+      scs (· = scs) := by
+  intro E es s σ' ⟨L, hr⟩ _
+  have hl := hr.read_obj hsl hinit (hget s) (Shape.obj _)
+  obtain ⟨hd, -, -, horig⟩ := hr.objs sl.var ⟨sl, hsl, rfl, hinit⟩ (by rw [hget]; exact Shape.obj _)
+  rw [hget] at hd
+  exact evalStmt_labeled (evalLabeled_return (Total.of_converges
+    (evalP_converges (.ident _) (v := .object (L sl.var)) (by simpa [evalP] using hl))
+    ⟨L, scs, rfl, hr, L sl.var, rfl, hd, horig⟩))
+
+end stmts
 
 end JS.Shallow
