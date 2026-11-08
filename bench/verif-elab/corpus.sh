@@ -4,10 +4,12 @@
 # PROJECT is a built checkout of the project; FILES lists its files to draw from (NAME-files.txt for
 # the benchmark corpus, NAME-heldout-files.txt for the held-out one). Extracts every declaration of
 # FILES with ../term-elab/TermElab.lean, term-mode and tactic proofs alike, samples 400 of them (at
-# most 12 per file, seeded), replays the sample against the environment of all the project's built
-# modules, and keeps the declarations whose replay reproduces the original. Writes to OUT:
-# corpus.jsonl (each line tagged with "project": NAME), baseline.jsonl (stock Lean's instructions per
-# declaration) and imports.txt (the environment's modules), and prints the totals and the tactics used.
+# most 12 per file, seeded), replays each sampled declaration against what a build of its module M
+# sees (`import M`: M and its import closure), one process per module, and keeps the declarations
+# whose replay reproduces the original and passes the kernel. Writes to OUT: corpus.jsonl (each line
+# tagged with "project": NAME, grouped by module), baseline.jsonl (stock Lean's instructions per
+# declaration, in the same order) and imports.txt (the project's built modules, the environment
+# env.sh exports), and prints the totals and the tactics used.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 harness=$(cd "$here/../term-elab" && pwd)
@@ -42,14 +44,34 @@ open(f'{out}/sample.jsonl', 'w').writelines(lines[:400])
 print(f'{sum(map(len, by_file.values()))} declarations in {len(by_file)} files; sampled {min(400, len(lines))}')
 EOF
 
-run replay "$out/sample.jsonl" "$out/replay.jsonl" $(cat "$out/imports.txt")
+# The sample by module, each module's lines in sample order, replayed one process per module.
+python3 - "$out" <<'EOF'
+import json, os, sys
+out = sys.argv[1]
+os.makedirs(f'{out}/groups', exist_ok=True)
+groups = {}
+for line in open(f'{out}/sample.jsonl'):
+    groups.setdefault(json.loads(line)['module'], []).append(line)
+for m, ls in groups.items():
+    open(f'{out}/groups/{m}.jsonl', 'w').writelines(ls)
+open(f'{out}/groups.txt', 'w').writelines(f'{m}\n' for m in sorted(groups))
+EOF
+mkdir -p "$out/replay"
+xargs -P3 -I{} bash -c 'm={}; run replay "$out/groups/$m.jsonl" "$out/replay/$m.jsonl" "$m" 2>"$out/replay/$m.err" || echo "replay failed: $m"' < "$out/groups.txt"
 
 python3 - "$out" "$name" <<'EOF'
 import json, sys, collections
 out, name = sys.argv[1], sys.argv[2]
-sample = [json.loads(l) for l in open(f'{out}/sample.jsonl')]
-replay = [json.loads(l) for l in open(f'{out}/replay.jsonl')]
-assert len(sample) == len(replay)
+sample, replay = [], []
+for m in open(f'{out}/groups.txt').read().split():
+    group = [json.loads(l) for l in open(f'{out}/groups/{m}.jsonl')]
+    results = [json.loads(l) for l in open(f'{out}/replay/{m}.jsonl')]
+    assert len(group) == len(results), m
+    sample += group
+    replay += results
+for r in replay:
+    if r['ok'] and r['kernelError'] is not None:
+        r['ok'], r['reason'] = False, 'kernel: ' + r['kernelError']
 keep = [(s, r) for s, r in zip(sample, replay) if r['ok']]
 with open(f'{out}/corpus.jsonl', 'w') as c, open(f'{out}/baseline.jsonl', 'w') as b:
     for s, r in keep:

@@ -4,7 +4,9 @@
 # P-env/modules, P-env/meta and P-env/lean-path.txt (written by env.sh) and P/imports.txt (by corpus.sh). Builds as
 # score.sh does and the meta layer's entry points (lean-meta, elab/META.md), builds each project's environment
 # snapshot once (OUT/P-env), splits each project's declarations into the term part and the tactic part (those
-# with a `by` block), elaborates and gates each part, and prints the scoreboard (verif.py).
+# with a `by` block), elaborates each part with every declaration against its module's environment (its import
+# closure and itself, as the stock baseline's replay sees it), gates each part, and prints the scoreboard
+# (verif.py).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 corpus=$(cd "$1" && pwd)
@@ -35,7 +37,7 @@ EOF
   export LEAP_LEAN_IMPORTS="$corpus/$p/imports.txt"
   for part in term tac; do
     d="$out/$part/$p"
-    echo "$part $p: $(systemd-run --user --scope -q -p MemoryMax=16G -E LEAP_LEAN_PATH -E LEAP_LEAN_IMPORTS "$here/target/release/leap-elab" run "$out/$p-env" "$d/corpus.jsonl" "$d" 2>&1 | grep elaborated)"
+    echo "$part $p: $(systemd-run --user --scope -q -p MemoryMax=16G -E LEAP_LEAN_PATH -E LEAP_LEAN_IMPORTS "$here/target/release/leap-elab" run "$out/$p-env" "$d/corpus.jsonl" "$d" --module-env 2>&1 | grep elaborated)"
     KERNEL_THREADS=${KERNEL_THREADS:-8} "$s/heavy-run" systemd-run --user --scope -q -p MemoryMax=24G \
       "$here/gate/target/release/leap-gate" "$corpus/$p-env/export.ndjson" "$d/fragments.ndjson" "$d/gate.jsonl" 2>&1 | tail -1
   done
