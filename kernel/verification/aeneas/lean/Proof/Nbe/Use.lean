@@ -96,6 +96,12 @@ structure HandlesOK (W : World) (H : Handles) (R : Rd) : Prop where
   root : H.env nbe.ROOT = .independent
   empty : H.spine 0#u32 = .independent
   localHeads : LocalHeads H R
+  /-- The initialized unused slot has an independent origin. -/
+  unused : R.slotVal nbe.UNUSED = some .Unused ∧ H.val nbe.UNUSED = .independent
+  /-- Each stored substitution owns an independent empty environment using that substitution. -/
+  substRoots : ∀ (i : U32) sb, R.s.substs.val[i.val]? = some sb →
+    ∃ node, R.envAt sb.root = some node ∧ node.subst = i ∧ node.frame = nbe.NONE ∧
+      node.len = 0#u32 ∧ H.env sb.root = .independent
 
 /-- Value `v` is usable in frame `Δ`. -/
 def Ghost.UsableVal (G : Ghost) (Δ : Ctx) (v : nbe.V) : Prop := (G.handles.val v).Allows Δ

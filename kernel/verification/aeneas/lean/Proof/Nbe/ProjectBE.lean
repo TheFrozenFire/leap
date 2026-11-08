@@ -8,7 +8,7 @@ set_option maxRecDepth 20000
 set_option maxHeartbeats 2000000
 
 /-- A successful declaration view returns the world's declaration with the same kind. -/
-theorem WorldMatches.view_decl {W names self view n d} (hm : WorldMatches W names self)
+theorem StructuralWorldMatches.view_decl {W names self view n d} (hm : StructuralWorldMatches W names self)
     (hv : nbe.Engine.view self = ok view) (hd : nbe.View.decl view n = ok (.Ok d)) :
     ∃ di, W.decl n = some di ∧ di.kind = d.kind := by
   cases Result.ok_injective hv
