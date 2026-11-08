@@ -620,6 +620,7 @@ import Proof.Native.SuccessfulLoading
 import Proof.Native.SupportCertificates
 import Proof.Native.SupportPlacement
 import Proof.Native.SupportSemantics
+import Proof.Native.TermsFrameObstruction
 import Proof.Native.TraceReading
 import Proof.Native.UniverseSequence
 import Proof.Native.Versions
