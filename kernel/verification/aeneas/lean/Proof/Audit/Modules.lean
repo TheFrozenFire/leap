@@ -980,6 +980,7 @@ import Proof.Nbe.SemanticReading
 import Proof.Nbe.SemanticReady
 import Proof.Nbe.SemanticRename
 import Proof.Nbe.SemanticSpec
+import Proof.Nbe.SemanticSpecViews
 import Proof.Nbe.SemanticStorage
 import Proof.Nbe.SemanticSupport
 import Proof.Nbe.SemanticView
