@@ -749,6 +749,7 @@ import Proof.Nbe.LamArgsFootprintBE
 import Proof.Nbe.LamArgsLoopFootprintBE
 import Proof.Nbe.LambdaClosure
 import Proof.Nbe.Lambdas
+import Proof.Nbe.LeadingArgsBR
 import Proof.Nbe.LeafBE
 import Proof.Nbe.LeafBuildBE
 import Proof.Nbe.LeafCacheBE

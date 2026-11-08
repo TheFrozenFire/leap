@@ -109,6 +109,7 @@ import Proof.Nbe.TypingSpineBT
 import Proof.Nbe.TypingSpineLoopBT
 import Proof.Nbe.TypingStringBT
 import Proof.Nbe.Unit
+import Proof.Nbe.LeadingArgsBR
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint Lean.Order
 
@@ -185,7 +186,6 @@ structure CoreObligations (names : verified_arena.Arena env.NameKey) : Prop wher
   btSubstList : ∀ W, SubstListBT W names
   btScopeIndependentInfer : ∀ W, ScopeIndependentInferBT W names
   btInferAgreement : ∀ W, InferAgreementBT W
-  brLeadingArgs : ∀ W, NeedsBR.LeadingArgsSpec W names
   beSubstList : ∀ W, NeedsBE.SubstListSpec W names
   beKeyEnv : ∀ W, NeedsBE.KeyEnvSpec W names
   beKeyEnvPrefix : ∀ W, NeedsBE.KeyEnvPrefixSpec W names
@@ -241,7 +241,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     whnf_loop_body W names fs ih,
     step_body W names fs ih,
     step_closure_body W names fs ih (applyElims_of_core ih),
-    quot_body W names fs ih (h.brLeadingArgs W) (applyMany_of_core ih) (applyElims_of_core ih),
+    quot_body W names fs ih (NeedsBR.leadingArgs_spec W names) (applyMany_of_core ih) (applyElims_of_core ih),
     apply_elims_body W names fs ih,
     apply_elims_loop_body W names fs ih,
     project_body W names fs ih (NeedsBE.neutralApp_spec W names),
@@ -321,7 +321,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     same_family_instance_loop_body W names fs ih,
     major_premise_body W names fs ih,
     major_premise_loop_body W names fs ih,
-    iota_body W names fs ih (h.brLeadingArgs W) (NeedsBC.natConstructor_spec W names) (h.brSubstRoot W) (h.brRuleSyntax W) (applyMany_of_core ih) (applyElims_of_core ih),
+    iota_body W names fs ih (NeedsBR.leadingArgs_spec W names) (NeedsBC.natConstructor_spec W names) (h.brSubstRoot W) (h.brRuleSyntax W) (applyMany_of_core ih) (applyElims_of_core ih),
     structure_eta_body W names fs ih (NeedsBR.constant_of_constant (NeedsBE.constant_spec W names)) (applyMany_of_core ih) (h.brConstructorFieldsBound W valid),
     structure_eta_loop_body W names fs ih,
     proof_only_structure_body W names fs ih,
