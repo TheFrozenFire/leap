@@ -14,7 +14,6 @@ set_option maxHeartbeats 2000000
 theorem quote_continuation_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Quote.Functions) (ih : ∀ W, QuoteSpec W names fs)
     (core : CoreSpec W names Proof.Core.functions)
-    (fresh : ∀ W, NeedsBC.FreshSpec W names)
     (gate : Inductive.Needs.NativeTermsFrame) :
     QuoteContract W names (fun self v =>
       Proof.Quote.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Failure.call_once
@@ -34,19 +33,18 @@ theorem quote_continuation_body (W : World) (names : verified_arena.Arena env.Na
       (fun _ _ _ _ (_ : U32) => False)
     exact QuotePost.error inv failure _
   | lam dom captured body =>
-    exact quote_continuation_binder W names fs ih core fresh gate call inv read bound usable locals
+    exact quote_continuation_binder W names fs ih core gate call inv read bound usable locals
       (.inl ⟨dom, captured, body, rfl⟩)
   | pi dom captured body =>
-    exact quote_continuation_binder W names fs ih core fresh gate call inv read bound usable locals
+    exact quote_continuation_binder W names fs ih core gate call inv read bound usable locals
       (.inr (.inl ⟨dom, captured, body, rfl⟩))
   | lamType dom captured body =>
-    exact quote_continuation_binder W names fs ih core fresh gate call inv read bound usable locals
+    exact quote_continuation_binder W names fs ih core gate call inv read bound usable locals
       (.inr (.inr ⟨dom, captured, body, rfl⟩))
 
 /-- The generated read-back fixed point satisfies its contracts in every world. -/
 theorem quote_functions_spec (names : verified_arena.Arena env.NameKey)
-    (core : ∀ W, CoreSpec W names Proof.Core.functions)
-    (fresh : ∀ W, NeedsBC.FreshSpec W names) :
+    (core : ∀ W, CoreSpec W names Proof.Core.functions) :
     ∀ W, QuoteSpec W names Proof.Quote.functions := by
   apply Proof.Quote.induct (fun fs => ∀ W, QuoteSpec W names fs)
   · apply Lean.Order.admissible_pi
@@ -54,16 +52,15 @@ theorem quote_functions_spec (names : verified_arena.Arena env.NameKey)
     exact quoteSpec_admissible W names
   · intro fs ih W
     refine ⟨quote_body W names fs (ih W),
-      quote_continuation_body W names fs ih (core W) fresh Native.nativeTermsFrame,
+      quote_continuation_body W names fs ih (core W) Native.nativeTermsFrame,
       quote_binder_body W names fs ih (core W), ?_⟩
     intro iter self e out call G Δ es H context inv refs bounds usable locals head
     exact quote_loop_body W names fs ih Native.nativeTermsFrame call inv refs bounds usable locals head
 
-/-- Read-back's core contract follows from the evaluator and fresh-variable primitive contracts. -/
+/-- Read-back's core contract follows from the evaluator contracts. -/
 theorem quoteCore (W : World) (names : verified_arena.Arena env.NameKey)
-    (core : ∀ W, CoreSpec W names Proof.Core.functions)
-    (fresh : ∀ W, NeedsBC.FreshSpec W names) : QuoteCore W names :=
-  quote_functions_spec names core fresh W
+    (core : ∀ W, CoreSpec W names Proof.Core.functions) : QuoteCore W names :=
+  quote_functions_spec names core W
 
 
 end Kernel.Proof.Nbe

@@ -692,6 +692,7 @@ import Proof.Nbe.Extend
 import Proof.Nbe.FootprintBE
 import Proof.Nbe.FootprintNeedsBE
 import Proof.Nbe.FrameGrowth
+import Proof.Nbe.Fresh
 import Proof.Nbe.GrowLocalsBE
 import Proof.Nbe.GuardBE
 import Proof.Nbe.IORel

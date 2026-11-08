@@ -13,7 +13,6 @@ set_option maxHeartbeats 4000000
 theorem quote_continuation_binder (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Quote.Functions) (ih : ∀ W, QuoteSpec W names fs)
     (core : CoreSpec W names Proof.Core.functions)
-    (fresh : ∀ W, NeedsBC.FreshSpec W names)
     (gate : Inductive.Needs.NativeTermsFrame)
     {self v out G Δ P context}
     (call : Proof.Quote.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Failure.call_once
@@ -68,7 +67,7 @@ theorem quote_continuation_binder (W : World) (names : verified_arena.Arena env.
         have hf01 := hf0.trans hf1
         have hs01 := hs0.trans hs1
         obtain ⟨⟨r2, en2⟩, entered, call⟩ := bind_eq_ok call
-        have post2 := under_quote_contract (fresh W1) _ (ih W1).2.2.1 entered hi1
+        have post2 := under_quote_contract _ (ih W1).2.2.1 entered hi1
           (original.mono hs01) (domRead.mono hs1)
           (by simpa only [hf01.depth] using bound)
           (by simpa only [hf1.depth] using bounded)
