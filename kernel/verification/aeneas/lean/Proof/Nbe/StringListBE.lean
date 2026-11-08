@@ -12,7 +12,7 @@ set_option synthInstance.maxSize 1000000000000000
 /-- String-list construction names the five checked constructors and builds the literal's exact Unicode list. -/
 theorem string_list_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
-    (hnamed : NeedsBE.NamedSpec W names) (hzero : NeedsBE.ZeroLevelSpec W names)
+    (hnamed : NeedsBE.NamedSpec W names)
     (hiterator : NeedsBE.StringIteratorSpec) :
     Contract.string_list W names (Proof.Core.body fs) := by
   intro check self s out h G Δ original hinv hreading hb hu
@@ -56,7 +56,7 @@ theorem string_list_body (W : World) (names : verified_arena.Arena env.NameKey)
       have hz1 : zero1.val = [0#u32] := by cases Result.ok_injective hzero1; rfl
       obtain ⟨⟨nil1, self3⟩, hnamed3, h⟩ := bind_eq_ok h
       obtain ⟨G3, Δ3, hg3, hf3, hinv3, hs3, hq3⟩ :=
-        named_closed (o := o) hnamed hinv2 (by rw [hz1]; exact .cons (hzero hinv2) .nil) hnamed3
+        named_closed (o := o) hnamed hinv2 (by rw [hz1]; exact .cons (NeedsBE.zeroLevel_spec W names hinv2) .nil) hnamed3
       obtain ⟨ni3, hnni⟩ := hq3 nil1 rfl
       have hg03 := hg2.trans hg3 hs2
       have hf03 := hf2.trans hf3
@@ -65,7 +65,7 @@ theorem string_list_body (W : World) (names : verified_arena.Arena env.NameKey)
       have hz2 : zero2.val = [0#u32] := by cases Result.ok_injective hzero2; rfl
       obtain ⟨⟨cons1, self4⟩, hnamed4, h⟩ := bind_eq_ok h
       obtain ⟨G4, Δ4, hg4, hf4, hinv4, hs4, hq4⟩ :=
-        named_closed (o := o) hnamed hinv3 (by rw [hz2]; exact .cons (hzero hinv3) .nil) hnamed4
+        named_closed (o := o) hnamed hinv3 (by rw [hz2]; exact .cons (NeedsBE.zeroLevel_spec W names hinv3) .nil) hnamed4
       obtain ⟨co4, hnco⟩ := hq4 cons1 rfl
       have hg04 := hg03.trans hg4 hs03
       have hf04 := hf03.trans hf4

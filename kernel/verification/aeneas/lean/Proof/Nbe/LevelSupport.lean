@@ -151,11 +151,11 @@ theorem Inv.levelStore {W G Δ names} {en : nbe.Engine}
     (hw : Levels.UniversesWF names u)
     (hl : ∀ (i : Nat) l, en.s.lists.val[i]? = some l → lists.val[i]? = some l)
     (hids : ∀ b l, Model.FiniteMap.lookup ids.contents b = some l → lists.val[l.val]? = some b)
-    (heq : Levels.LevelEqCacheWF names u.levels eqs) :
+    (heq : Levels.LevelEqCacheWF names u.levels eqs) (hb : lists.val.length ≤ U32.max - 1) :
     Inv W G Δ names {en with s := levelStore en.s u lists ids eqs} := by
   have hx := StoreExtends.levelStore (Rd.ofEngine names en) u lists ids eqs hu hl
   refine ⟨?_, h.current, h.scope, ?_,
-    ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, h.store.spines, hw, h.store.strings⟩,
+    ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, h.store.spines, hw, h.store.strings, ⟨h.store.bounds.vals, h.store.bounds.envs, h.store.bounds.spines, hb⟩⟩,
     h.cache.levelStore u lists ids eqs hu hl hids heq, ?_, ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore⟩
   · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_, h.frame.termLocals, h.frame.recorded⟩
     · intro i l hl
@@ -165,7 +165,7 @@ theorem Inv.levelStore {W G Δ names} {en : nbe.Engine}
       obtain ⟨l, hl, hr⟩ := h.frame.created i ty value v hv
       exact ⟨l, hl, hr.mono hx⟩
   · refine ⟨h.world.nameKeys, ?_, h.world.levels, h.world.decls, h.world.installer, h.world.known,
-      h.world.natOp, h.world.authorized, h.world.levelsComplete⟩
+      h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors⟩
     intro view e n hv hn
     cases Result.ok_injective hv
     exact h.world.terms _ e n rfl hn

@@ -38,9 +38,18 @@ structure DeclInfoReads (e : env.Environment) (d : env.Decl) (di : DeclInfo) : P
   partial_ : di.partial_ = d.partial
   params : List.Forall₂ (Spec.CNameReads e) d.params.val di.params
 
+/-- Declared constructors structurally named `Nat.zero` and `Nat.succ` are the
+world's known Nat constructors. -/
+def NatConstructorCompleteness (W : World) (e : env.Environment) : Prop :=
+  ∀ n d parent params fields, W.decl n = some d →
+    d.kind = .Constructor parent params fields →
+    (Spec.CNameReads e n ConLeche.natZeroName → W.Known W.known.nat_zero n) ∧
+    (Spec.CNameReads e n ConLeche.natSuccName → W.Known W.known.nat_succ n)
+
 /-- The world is the engine's: its frozen term view, term universe levels, the
 declaration lookup of the environment with its installer invariant, the known
-constants, the native operations constant names identify, and the native gate. -/
+constants, which include every declared constructor named `Nat.zero` or
+`Nat.succ`, the native operations constant names identify, and the native gate. -/
 structure WorldMatches (W : World) (names : verified_arena.Arena env.NameKey)
     (en : nbe.Engine) : Prop where
   nameKeys : names = en.env.name_keys
@@ -55,6 +64,7 @@ structure WorldMatches (W : World) (names : verified_arena.Arena env.NameKey)
     nbe.nat_op (alloc.sync.Arc.deref s) = ok (W.natOp n)
   authorized : ∀ n, native.authorized en.t en.env n = ok true → W.authorized n
   levelsComplete : LevelsComplete W en
+  natConstructors : NatConstructorCompleteness W en.env
 
 /-- The engine's checking frame: its binder depth, checking scope and universe
 parameters, local context, and term-level locals. Each local of the frame is the
@@ -80,8 +90,18 @@ structure FrameMatches (W : World) (names : verified_arena.Arena env.NameKey) (�
     ∃ ty v, en.locals.val[i.val]? = some (ty, l.value) ∧
       Kernel.Model.FiniteMap.lookup en.s.local_ids.contents (en.s.context, i, ty, l.value) = some v
 
+/-- Every value, environment, spine and level-list identity of the store is
+below `STUCK`, the bound `nbe.id` enforces on allocation, so no packed table key
+built from one is the empty-slot marker. -/
+structure StoreBounds (s : nbe.Store) : Prop where
+  vals : s.vals.val.length ≤ U32.max - 1
+  envs : s.envs.val.length ≤ U32.max - 1
+  spines : s.spines.val.length ≤ U32.max - 1
+  lists : s.lists.val.length ≤ U32.max - 1
+
 /-- Store facts outside the caches: the extension table, constant-head classes
-that fit the world, spine metadata, the identity root environment, and universe storage. -/
+that fit the world, spine metadata, the identity root environment, universe
+storage, and allocation bounds. -/
 structure StoreInv (W : World) (R : Rd) : Prop where
   extended : ExtendedOK R
   classes : ∀ v n l c sp, R.slotVal v = some (.Neutral (.Const n l c) sp) → W.ClassFits n c
@@ -93,6 +113,7 @@ structure StoreInv (W : World) (R : Rd) : Prop where
   universes : Levels.UniversesWF R.names R.s.u
   /-- A string value retains a frozen string-literal term. -/
   strings : ∀ v e, R.slotVal v = some (.Str e) → ∃ s, W.node e = some (.Str s)
+  bounds : StoreBounds R.s
 
 /-- The identity root environment, in Reduction's representation vocabulary. -/
 theorem StoreInv.root {W R} (h : StoreInv W R) : RootEnv R := h.rootEnv

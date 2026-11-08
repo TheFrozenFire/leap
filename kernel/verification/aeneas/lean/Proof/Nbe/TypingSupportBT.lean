@@ -55,7 +55,7 @@ theorem Inv.setDepthBT {W G Δ names} {en : nbe.Engine} (h : Inv W G Δ names en
   refine ⟨⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context,
     h.frame.locals, h.frame.rigidFree, h.frame.created, h.frame.termLocals, h.frame.recorded⟩, h.current, h.scope, ?_, h.store, h.cache, h.handles, h.termScopes, h.prefixes, h.termStore⟩
   refine ⟨h.world.nameKeys, ?_, h.world.levels, h.world.decls, h.world.installer,
-    h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete⟩
+    h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors⟩
   intro view e n hv hn
   cases Result.ok_injective hv
   exact h.world.terms _ e n rfl hn

@@ -147,7 +147,7 @@ theorem Inv.appendLocals {W G Δ names self} (h : Inv W G Δ names self)
     (hp : StorePrefixInv W ⟨names, { self.s with locals := locals }⟩) :
     Inv W G Δ names { self with s := { self.s with locals := locals } } := by
   have hx := StoreExtends.appendLocals (Rd.ofEngine names self) locals hold
-  refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, h.store.spines, h.store.universes, h.store.strings⟩, h.cache.appendLocals locals hold,
+  refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, h.store.spines, h.store.universes, h.store.strings, ⟨h.store.bounds.vals, h.store.bounds.envs, h.store.bounds.spines, h.store.bounds.lists⟩⟩, h.cache.appendLocals locals hold,
     h.handles.appendLocals locals hold, ⟨h.termScopes.declarations, h.termScopes.closures, fun v lid sp hv hu => by
       obtain ⟨info, hi, hb⟩ := h.termScopes.localHeads v lid sp hv hu
       exact ⟨info, hold _ _ hi, hb⟩⟩, hp, h.termStore⟩

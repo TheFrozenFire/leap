@@ -147,13 +147,13 @@ theorem Inv.setRed {W G Δ names} {en : nbe.Engine} {v : nbe.V} {i : Std.Usize} 
   scope := h.scope
   world := by
     refine ⟨h.world.nameKeys, ?_, h.world.levels, h.world.decls, h.world.installer, h.world.known,
-      h.world.natOp, h.world.authorized, h.world.levelsComplete⟩
+      h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors⟩
     intro view e n hv hn
     cases Result.ok_injective hv
     exact h.world.terms _ e n rfl hn
   store := by
     refine ⟨h.store.extended, (fun w n l c sp hw => h.store.classes w n l c sp ?_), h.store.emptySpine,
-      h.store.rootEnv.mono (StoreExtends.redMemo (Rd.ofEngine names en) i slot hs red), h.store.spines, h.store.universes, ?_⟩
+      h.store.rootEnv.mono (StoreExtends.redMemo (Rd.ofEngine names en) i slot hs red), h.store.spines, h.store.universes, ?_, h.store.bounds.setVal _ _⟩
     · rw [← slotVal_setRed (Rd.ofEngine names en) i slot hs red w]
       exact hw
     · intro w e hw
