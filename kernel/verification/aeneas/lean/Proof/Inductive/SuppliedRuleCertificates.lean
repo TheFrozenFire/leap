@@ -1,3 +1,4 @@
+import Proof.Inductive.StoredSyntax
 import Proof.Nbe.CheckedDeclarations
 import Proof.Inductive.SuppliedRuleRefinement
 import Proof.Inductive.SuppliedComparison
@@ -96,7 +97,7 @@ theorem sourceBody_of_positive_flag
 /-- A structurally equal supplied body retains the generated rule's full check and an identity link of bound zero. The installed raw body is connected to that representative by its actual universe instantiation and structural comparison. -/
 theorem checked_rule_of_same_terms
     {target source handle declaration rule sourceDeclaration original actual expression}
-    (matching : ∃ names engine, StructuralWorldMatches source names engine)
+    (matching : ∃ names engine, StructuralWorldMatches source names engine) (nodes : source.SyntaxStored)
     (declared : source.decl handle = some sourceDeclaration)
     (recursor : ∃ np ni nm minors rules k parent,
       sourceDeclaration.kind = .Recursor np ni nm minors rules k parent ∧ original ∈ rules.val)
@@ -109,7 +110,7 @@ theorem checked_rule_of_same_terms
     (generatedCheck : FullCheckTemplate source sourceDeclaration.params original.rhs) :
     Nonempty (CheckedRule target handle declaration rule) := by
   obtain ⟨frame, type, parameters, inference⟩ := generatedCheck
-  exact ⟨⟨source, matching, sourceDeclaration, original, original.rhs, frame, 0, declared,
+  exact ⟨⟨source, matching, nodes, sourceDeclaration, original, original.rhs, frame, 0, declared,
     recursor, constructor, fields, parameters,
     sourceBody_of_same_terms arity installed instantiated same,
     ⟨frame, type, parameters, inference⟩, ⟨frame, type, parameters, inference⟩, .same rfl⟩⟩
@@ -117,7 +118,7 @@ theorem checked_rule_of_same_terms
 /-- A changed supplied body retains its own full check and the actual sized conversion to the generated rule. The source world is unchanged by certificate construction. -/
 theorem checked_rule_of_conversion
     {target source handle declaration rule sourceDeclaration original actual frame terms environment locals}
-    (matching : ∃ names engine, StructuralWorldMatches source names engine)
+    (matching : ∃ names engine, StructuralWorldMatches source names engine) (nodes : source.SyntaxStored)
     (declared : source.decl handle = some sourceDeclaration)
     (recursor : ∃ np ni nm minors rules k parent,
       sourceDeclaration.kind = .Recursor np ni nm minors rules k parent ∧ original ∈ rules.val)
@@ -128,14 +129,14 @@ theorem checked_rule_of_conversion
     (checked : CheckedConversion source frame (.mk id []) terms environment locals actual original.rhs) :
     Nonempty (CheckedRule target handle declaration rule) := by
   obtain ⟨bound, link⟩ := checked.ruleLink
-  exact ⟨⟨source, matching, sourceDeclaration, original, actual, frame, bound, declared,
+  exact ⟨⟨source, matching, nodes, sourceDeclaration, original, actual, frame, bound, declared,
     recursor, constructor, fields, parameters, installed, generatedCheck,
     checked.fullCheckTemplate parameters, link⟩⟩
 
 /-- Resolved supplied checking produces the final rule's source-world certificate in both actual code paths. Structural equality selects the checked generated representative; a changed RHS retains its own full check and the recorded positive conversion. The source-body premise is the syntax certificate established by the actual universe-instantiation call. -/
 theorem checked_rule_of_resolved
     {target source handle declaration rule sourceDeclaration original actual frame}
-    (matching : ∃ names engine, StructuralWorldMatches source names engine)
+    (matching : ∃ names engine, StructuralWorldMatches source names engine) (nodes : source.SyntaxStored)
     (declared : source.decl handle = some sourceDeclaration)
     (recursor : ∃ np ni nm minors rules k parent,
       sourceDeclaration.kind = .Recursor np ni nm minors rules k parent ∧ original ∈ rules.val)
@@ -148,8 +149,8 @@ theorem checked_rule_of_resolved
     Nonempty (CheckedRule target handle declaration rule) := by
   rcases resolved with same | compared
   · obtain ⟨arity, expression, raw, instantiated⟩ := installed
-    exact checked_rule_of_same_terms matching declared recursor constructor fields arity raw instantiated same generatedCheck
-  · exact checked_rule_of_conversion matching declared recursor constructor fields parameters installed generatedCheck compared
+    exact checked_rule_of_same_terms matching nodes declared recursor constructor fields arity raw instantiated same generatedCheck
+  · exact checked_rule_of_conversion matching nodes declared recursor constructor fields parameters installed generatedCheck compared
 
 /-- Every nonstructural supplied-rule check produces its full source template and a sized rule link from the actual accepted inference and conversion calls. Structural flags are retained for the separate syntax-equality certificate. -/
 theorem SuppliedRuleChecks.recordedLinks {names}
@@ -242,7 +243,7 @@ theorem SuppliedRuleChecks.certificates {names}
       change CheckedConversion world frame (.mk id []) after.en.t after.en.env noLocals _ _ at compared
       rw [storageEq, environmentEq] at compared
       exact compared
-  exact checked_rule_of_resolved ⟨names, after.en, inv.world⟩
+  exact checked_rule_of_resolved ⟨names, after.en, inv.world⟩ inv.syntaxStored
     (extension.decl handle sourceDeclaration declared) (recursor entry.1.2 originalMember)
     body.1 body.2.1 (hf.extends_.params.trans parameters) (body.2.2.source_mono worldGrowth)
     ((templates entry.1.2 originalMember).replay extension.toWorldExtends closed) resolved

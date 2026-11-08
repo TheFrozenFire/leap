@@ -1,4 +1,4 @@
-import Proof.Nbe.FullCheckTemplate
+import Proof.Nbe.StoredSyntax
 import Proof.Nbe.Contracts
 import Proof.Nbe.Sized
 import Proof.Terms.LevelEquiv
@@ -53,6 +53,7 @@ inductive RuleLink (source : World) (frame : Ctx) (generated supplied : U32) : N
 structure CheckedBody (target : World) (parameters : List ConLeche.Name) (term : U32) where
   source : World
   sourceMatching : ∃ names engine, StructuralWorldMatches source names engine
+  sourceNodes : source.SyntaxStored
   sourceParameters : List ConLeche.Name
   representative : U32
   reading : SourceBody target parameters term source sourceParameters representative
@@ -62,6 +63,7 @@ structure CheckedBody (target : World) (parameters : List ConLeche.Name) (term :
 structure CheckedRule (target : World) (handle : U32) (declaration : DeclInfo) (rule : env.Rule) where
   source : World
   sourceMatching : ∃ names engine, StructuralWorldMatches source names engine
+  sourceNodes : source.SyntaxStored
   sourceDeclaration : DeclInfo
   original : env.Rule
   representative : U32
@@ -82,7 +84,7 @@ structure CheckedRule (target : World) (handle : U32) (declaration : DeclInfo) (
 def CheckedRule.body {target handle declaration rule}
     (certificate : CheckedRule target handle declaration rule) :
     CheckedBody target declaration.params rule.rhs :=
-  ⟨certificate.source, certificate.sourceMatching, certificate.sourceDeclaration.params, certificate.representative,
+  ⟨certificate.source, certificate.sourceMatching, certificate.sourceNodes, certificate.sourceDeclaration.params, certificate.representative,
     certificate.reading, certificate.suppliedCheck⟩
 
 /-- Target syntax growth retains the checked source snapshot and its full derivation. -/
@@ -101,8 +103,10 @@ def CheckedRule.mono {target target' handle declaration rule}
 
 /-- Final declaration checking certificates, retaining source worlds and explicit bounded rule links across supplied-rule installation. -/
 structure CheckedDeclarations (W : World) : Prop where
+  types : ∀ handle declaration, W.decl handle = some declaration →
+    Nonempty (CheckedBody W declaration.params declaration.ty)
   definitions : ∀ handle declaration value hints,
-    W.decl handle = some declaration → declaration.Safe → declaration.kind = .Definition value hints →
+    W.decl handle = some declaration → declaration.kind = .Definition value hints →
     Nonempty (CheckedBody W declaration.params value)
   rules : ∀ handle declaration np ni nm minors rules k parent rule,
     W.decl handle = some declaration → declaration.kind = .Recursor np ni nm minors rules k parent →
@@ -112,9 +116,13 @@ structure CheckedDeclarations (W : World) : Prop where
 theorem CheckedDeclarations.replay {W W'} (checked : CheckedDeclarations W)
     (growth : ReadingExtends W.terms W'.terms W.environment W'.environment)
     (declarations : W'.decl = W.decl) : CheckedDeclarations W' where
-  definitions handle declaration value hints found safe kind := by
+  types handle declaration found := by
     rw [declarations] at found
-    obtain ⟨certificate⟩ := checked.definitions handle declaration value hints found safe kind
+    obtain ⟨certificate⟩ := checked.types handle declaration found
+    exact ⟨certificate.mono growth⟩
+  definitions handle declaration value hints found kind := by
+    rw [declarations] at found
+    obtain ⟨certificate⟩ := checked.definitions handle declaration value hints found kind
     exact ⟨certificate.mono growth⟩
   rules handle declaration np ni nm minors rules k parent rule found kind member := by
     rw [declarations] at found
@@ -124,12 +132,14 @@ theorem CheckedDeclarations.replay {W W'} (checked : CheckedDeclarations W)
 /-- An empty declaration world needs no definition or rule source certificates. -/
 theorem CheckedDeclarations.empty {W} (empty : ∀ handle, W.decl handle = none) :
     CheckedDeclarations W where
-  definitions handle _ _ _ found _ _ := by rw [empty] at found; cases found
+  types handle _ found := by rw [empty] at found; cases found
+  definitions handle _ _ _ found _ := by rw [empty] at found; cases found
   rules handle _ _ _ _ _ _ _ _ _ found _ _ := by rw [empty] at found; cases found
 
 /-- The final semantic declaration world combines structural agreement with the full-check templates of every installed executable declaration. Provisional generation and restoration use `StructuralWorldMatches` while their generated certificates are established independently of subsequent rule checks. -/
 structure WorldMatches (W : World) (names : verified_arena.Arena env.NameKey)
     (en : nbe.Engine) : Prop extends StructuralWorldMatches W names en where
   checkedDeclarations : CheckedDeclarations W
+  syntaxStored : W.SyntaxStored
 
 end Kernel.Proof.Nbe
