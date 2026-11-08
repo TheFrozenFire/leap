@@ -1,11 +1,11 @@
-interface Point {
+interface Position {
   x: number
   y: number
 }
 
 /** @invariant this.moves >= 0 */
 export class Walker {
-  private at: Point = { x: 0, y: 0 }
+  private at: Position = { x: 0, y: 0 }
   private moves = 0
 
   /**
