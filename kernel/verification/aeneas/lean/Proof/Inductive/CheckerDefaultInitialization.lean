@@ -303,6 +303,16 @@ theorem checker_new_empty_views {terms environment store params checker}
   rw [nodes, metadata]
   exact ⟨rfl, rfl⟩
 
+/-- A default-store engine has no framed environments, for arbitrary frozen source views and checking flags. Every selected-frame storage requirement therefore holds. -/
+theorem engine_new_default_frameStorage {terms nodes metadata environment store params unsafe_ partial_ engine names} (W : World)
+    (default : nbe.Store.Insts.CoreDefaultDefault.default = ok store)
+    (created : nbe.Engine.new terms nodes metadata environment store params unsafe_ partial_ = ok engine) :
+    FrameStorage (Rd.ofEngine names engine) := by
+  obtain ⟨_, _, _, frames⟩ := store_default_initial_facts (names := names) (environment := environment) W default
+  obtain ⟨_, shape⟩ := engine_new_store_shape created
+  intro e node present framed
+  exact (framed (frames e node (by simpa only [shape] using present))).elim
+
 /-- A default-store checker has no framed environments, so every mask-selected storage requirement holds. -/
 theorem checker_new_default_frameStorage {terms environment store params checker names} (W : World)
     (default : nbe.Store.Insts.CoreDefaultDefault.default = ok store)
