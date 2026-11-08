@@ -709,6 +709,7 @@ import Proof.Nbe.FreshPrefix
 import Proof.Nbe.GrowLocalsBE
 import Proof.Nbe.GuardBE
 import Proof.Nbe.HeadComparisonBC
+import Proof.Nbe.HeadFootprintBT
 import Proof.Nbe.IORel
 import Proof.Nbe.InferAppsBT
 import Proof.Nbe.InferBT
