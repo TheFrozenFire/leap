@@ -14,6 +14,8 @@ pub struct Writer<'a> {
     exprs: FxHashMap<Expr, u64>,
     next: u64,
     pub out: String,
+    /// Constants written under another name.
+    pub rename: FxHashMap<Name, Name>,
 }
 
 fn bi(b: BI) -> &'static str {
@@ -32,7 +34,7 @@ impl<'a> Writer<'a> {
         names.insert(Name::ANON, 0);
         let mut levels = FxHashMap::default();
         levels.insert(Level(0), 0);
-        Writer { st, names, levels, exprs: FxHashMap::default(), next: base, out: String::new() }
+        Writer { st, names, levels, exprs: FxHashMap::default(), next: base, out: String::new(), rename: FxHashMap::default() }
     }
     fn fresh(&mut self) -> u64 {
         self.next += 1;
@@ -120,7 +122,7 @@ impl<'a> Writer<'a> {
                     format!("\"sort\":{l}")
                 }
                 E::Const(c, us) => {
-                    let c = self.name(c);
+                    let c = self.name(self.rename.get(&c).copied().unwrap_or(c));
                     let us: Vec<u64> = self.st.lv.list_get(us).to_vec().into_iter().map(|l| self.level(l)).collect();
                     format!("\"const\":{{\"name\":{c},\"us\":{:?}}}", us)
                 }

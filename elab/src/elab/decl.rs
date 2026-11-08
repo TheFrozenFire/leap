@@ -31,7 +31,62 @@ pub struct Elaborated {
     pub kind: DeclKind,
 }
 
+/// A declaration the elaboration of the current one added (a matcher, a `where` helper, an equation lemma), under
+/// the name Lean gives it.
+pub struct AuxDecl {
+    pub name: Name,
+    pub lparams: Vec<Name>,
+    pub ty: Expr,
+    pub value: Expr,
+    /// The reducibility hints of a definition, `None` for a theorem.
+    pub hints: Option<crate::env::Hints>,
+}
+
 impl<C: Core> Elab<C> {
+    /// Add an auxiliary declaration of the current declaration (a matcher when `matcher` is given): later
+    /// elaboration sees it in place of the hidden stock constant of the same name, and the gate checks it.
+    pub fn add_aux_decl(&mut self, d: AuxDecl, matcher: Option<crate::info::MatcherInfo>) {
+        let kind = match d.hints {
+            None => crate::env::Kind::Thm { value: d.value },
+            Some(hints) => crate::env::Kind::Def { value: d.value, hints },
+        };
+        self.m.add_aux(crate::env::Const { name: d.name, lparams: d.lparams.clone(), ty: d.ty, kind, unsafe_: false });
+        if let Some(mi) = matcher {
+            let prev = self.m.info_mut().matchers.insert(d.name, mi);
+            self.aux_matchers.push((d.name, prev));
+        }
+        self.aux_decls.push(d);
+    }
+
+    /// The hints Lean gives a definition it adds with `mkDefinitionValInferringUnsafe` and regular hints:
+    /// one more than `getMaxHeight`, the largest height of the regular definitions its value mentions.
+    pub fn regular_hints(&self, e: Expr) -> crate::env::Hints {
+        crate::env::Hints::Regular(self.max_height(e) + 1)
+    }
+    fn max_height(&self, e: Expr) -> u32 {
+        let mut seen = rustc_hash::FxHashSet::default();
+        let mut stack = vec![e];
+        let mut h = 0;
+        while let Some(e) = stack.pop() {
+            if !seen.insert(e) {
+                continue;
+            }
+            match self.m.st_ref().get(e) {
+                E::Const(c, _) => {
+                    if let Some(crate::env::Kind::Def { hints: crate::env::Hints::Regular(k), .. }) = self.m.const_kind(c) {
+                        h = h.max(*k);
+                    }
+                }
+                E::App(f, a) => stack.extend([f, a]),
+                E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => stack.extend([t, b]),
+                E::Let(_, t, v, b, _) => stack.extend([t, v, b]),
+                E::Proj(_, _, x) | E::MData(_, x) => stack.push(x),
+                _ => {}
+            }
+        }
+        h
+    }
+
     /// The value of a `prio` (Lean's `evalPrio`): a numeral, `default`, `low`, `mid`, `high`, sums,
     /// differences and parentheses.
     fn priority(&self, stx: &Syntax) -> R<u32> {
