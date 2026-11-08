@@ -18,7 +18,7 @@ const temporary = mkdtempSync(join(examples, '.thealgorithms-check-'));
 function runLean(source) {
   const leanFile = join(temporary, 'Check.lean');
   writeFileSync(leanFile, source);
-  const run = spawnSync('lake', ['env', 'lean', '-j1', leanFile], {
+  const run = spawnSync('lake', ['env', 'lean', '-j1', '-M14336', leanFile], {
     cwd: examples, encoding: 'utf8', timeout: 900_000,
   });
   assert.equal(run.error, undefined);
@@ -99,11 +99,31 @@ end Unfixed
   const originalSort = (await load(original('sorts/merge_sort.ts'))).mergeSort;
   const patchedSearch = (await load(readFileSync(join(here, 'linear_search.ts'), 'utf8'))).linearSearch;
   const patchedSort = (await load(readFileSync(join(here, 'merge_sort.ts'), 'utf8'))).mergeSort;
+  const sortCases = [];
+  for (const [file, name] of [['bubble_sort.ts', 'bubbleSort'], ['insertion_sort.ts', 'insertionSort'], ['selection_sort.ts', 'selectionSort']]) {
+    sortCases.push([name, (await load(original(`sorts/${file}`)))[name],
+      (await load(readFileSync(join(here, 'shallow', file), 'utf8')))[name]]);
+  }
+  const upstreamBinary = (await load(original('search/binary_search.ts'))).binarySearchIterative;
+  const localBinary = (await load(readFileSync(join(here, 'shallow/binary_search.ts'), 'utf8'))).binarySearchIterative;
   const values = [-Infinity, -1, -0, 0, 1, Infinity, NaN];
   let arrays = 0;
   function checkArray(xs) {
     arrays++;
     for (const target of values) assert.equal(patchedSearch(xs, target), originalSearch(xs, target));
+    for (const [name, upstreamSort, localSort] of sortCases) {
+      const expected = upstreamSort(xs.slice());
+      const input = xs.slice();
+      const actual = localSort(input);
+      assert.equal(actual, input, `${name}: in-place return`);
+      assert.deepEqual(actual, expected, `${name}: source fidelity`);
+    }
+    if (!xs.some(Number.isNaN)) {
+      const sorted = xs.slice().sort((a, b) => a - b);
+      for (const target of values.filter(x => !Number.isNaN(x))) {
+        assert.equal(localBinary(sorted, target, 0, sorted.length - 1), upstreamBinary(sorted, target));
+      }
+    }
     const before = xs.slice();
     const expected = originalSort(xs);
     const actual = patchedSort(xs);
@@ -121,7 +141,7 @@ end Unfixed
     for (const value of values) enumerate([...xs, value], remaining - 1);
   }
   enumerate([], 4);
-  console.log(`Differential checks against ${commit}: ${arrays} arrays, ${arrays * values.length} searches, ${arrays} sorts`);
+  console.log(`Differential checks against ${commit}: ${arrays} arrays, ${arrays * values.length} searches, ${arrays} merge sorts and ${arrays * sortCases.length} in-place sorts; iterative binary search on the NaN-free inputs`);
 
   // The data structures: every sequence of up to five operations, with the outcome of each
   // (its result or the thrown error's message) compared with the original class's.

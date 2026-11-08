@@ -16,7 +16,7 @@ verify_ts "../sorting/sort.ts"
 
 theorem sort.insert_1.requires := by
   intro s hs x2 hx2 x3 hx3
-  simp only [sort.at_3, ts_model] at *
+  simp only [sort.at_insert_1, ts_model] at *
   ts_exec []
   have hlt := ‹sort.measure _ < sort.measure _›
   rw [← hs] at hx3 hlt

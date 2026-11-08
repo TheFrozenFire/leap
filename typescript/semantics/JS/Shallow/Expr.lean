@@ -197,6 +197,31 @@ theorem pure_isar1 {f₁ : σ → Option Int} (h₁ : SimPure Δ scs e₁ f₁) 
     ]
   rfl
 
+/-- `e >>> 1` on a nonnegative unsigned 32-bit integer. -/
+theorem pure_iushr1 {f₁ : σ → Option Int} (h₁ : SimPure Δ scs e₁ f₁) {n : Number}
+    (hn : Number.ofInt 1 = n) :
+    SimPure Δ scs (.binary .shr e₁ (.num n)) (fun s => (f₁ s).bind iushr1) := by
+  intro L E es s st r hr hc
+  simp only [Option.bind_eq_some_iff] at hc
+  obtain ⟨a, ha, hc⟩ := hc
+  obtain ⟨ea, oa⟩ := h₁ L E es s st a hr ha
+  simp only [iushr1] at hc
+  split at hc <;> cases hc
+  rename_i hb
+  obtain ⟨h0, hbound⟩ := hb
+  refine ⟨?_, by show (a / 2).natAbs ≤ 2^53; omega⟩
+  rw [evalP_binary (e₂ := .num n) (y := .number n) (by simp) ea (by simp [evalP])]
+  subst hn
+  have ha : Number.ofInt a = Number.ofNat a.toNat := by
+    rw [Number.ofNat_eq_ofInt, Int.toNat_of_nonneg h0]
+  simp only [binaryQ, Enc.enc, toNumberP, Option.bind_some, Option.map_some, Option.some.injEq,
+    Value.number.injEq, Number.unsignedRightShift, ha,
+    Number.toUint32Nat_ofNat (show a.toNat < 2^32 by omega)]
+  change Number.ofNat (a.toNat / 2) = Number.ofInt (a / 2)
+  rw [Number.ofNat_eq_ofInt]
+  congr 1
+  omega
+
 /-! ## Comparisons -/
 
 private theorem two_ints {f₁ f₂ : σ → Option Int} (h₁ : SimPure Δ scs e₁ f₁) (h₂ : SimPure Δ scs e₂ f₂)

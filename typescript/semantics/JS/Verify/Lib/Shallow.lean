@@ -166,6 +166,9 @@ theorem num_some (x : Number) : num (some x) = x := rfl
 @[ts_simp] theorem ihalf_of {a : Int} (h : a.natAbs ≤ 2^53) : ihalf a = some (a / 2) := by
   simp [ihalf, h]
 
+@[ts_simp] theorem iushr1_of {a : Int} (hlo : 0 ≤ a) (hhi : a < 2^32) : iushr1 a = some (a / 2) := by
+  exact ite_eq_left ⟨hlo, hhi⟩
+
 @[ts_simp] theorem isar1_of {a : Int} (hlo : -2^31 ≤ a) (hhi : a < 2^31) : isar1 a = some (a / 2) := by
   unfold isar1
   rw [ite_eq_left (by omega)]
