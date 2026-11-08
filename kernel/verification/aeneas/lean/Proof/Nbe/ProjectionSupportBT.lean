@@ -26,14 +26,14 @@ theorem ProjectionParamsBT.locals_mono {W Δ Δ' S n prop As i tc D}
 /-- A field's conditional Prop check preserves errors and records its complete guard. -/
 noncomputable def projectionGuardBT (fs : Proof.Core.Functions) (self : nbe.Engine)
     (dom : nbe.V) (prop : Bool) (message : Str) :
-    Result (core.result.Result Unit error_ast.Error × nbe.Engine) :=
+    Result (core.result.Result Unit nbe.Failure × nbe.Engine) :=
   if prop then do
     let (r, en) ← Proof.Core.is_prop_type fs self dom
     match r with
     | .Ok b =>
       if b then ok (.Ok (), en)
       else
-        let err ← core.convert.IntoFrom.into error_ast.Error.Insts.CoreConvertFromShared0Str message
+        let err ← core.convert.IntoFrom.into nbe.Failure.Insts.CoreConvertFromShared0Str message
         ok (.Err err, en)
     | .Err err => ok (.Err err, en)
   else ok (.Ok (), self)

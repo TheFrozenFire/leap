@@ -401,8 +401,12 @@ impl Names {
         s
     }
 
-    /// Write every name and symbol to `dir` as a base for `map_base`, with its hash tables.
-    pub fn save(&self, dir: &Path) -> std::io::Result<()> {
+    /// The number of symbols.
+    pub fn sym_count(&self) -> usize {
+        self.sym_end.len()
+    }
+    /// The hash tables of every name and symbol, as `map_base` reads them.
+    fn tables(&self) -> (Vec<u32>, Vec<u32>) {
         let n = self.len();
         let nsyms = self.sym_end.len() as u32;
         let mut name_table = vec![0u32; (2 * n).next_power_of_two()];
@@ -421,6 +425,11 @@ impl Names {
             }
             sym_table[j] = i + 1;
         }
+        (name_table, sym_table)
+    }
+    /// Write every name and symbol to `dir` as a base for `map_base`, with its hash tables.
+    pub fn save(&self, dir: &Path) -> std::io::Result<()> {
+        let (name_table, sym_table) = self.tables();
         let write = |f: &str, b: &[u8]| crate::env::replace(&dir.join(f), b);
         write("name_nodes.bin", bytemuck::cast_slice(self.nodes.as_slice()))?;
         write("name_depth.bin", bytemuck::cast_slice(self.depth.as_slice()))?;
@@ -428,6 +437,24 @@ impl Names {
         write("sym_bytes.bin", self.sym_bytes.as_slice())?;
         write("name_table.bin", bytemuck::cast_slice(&name_table))?;
         write("sym_table.bin", bytemuck::cast_slice(&sym_table))
+    }
+    /// The first `names` names and `syms` symbols that `save` wrote to `dir`, mapped, with hash tables of their own.
+    pub fn map_prefix(dir: &Path, names: usize, syms: usize) -> Names {
+        let mut n = Names {
+            nodes: MapVec::of_file(&dir.join("name_nodes.bin")),
+            depth: MapVec::of_file(&dir.join("name_depth.bin")),
+            sym_bytes: MapVec::of_file(&dir.join("sym_bytes.bin")),
+            sym_end: MapVec::of_file(&dir.join("sym_end.bin")),
+            ..Default::default()
+        };
+        assert!(names <= n.nodes.len && syms <= n.sym_end.len, "a prefix beyond the snapshot's names");
+        n.nodes.len = names;
+        n.depth.len = names;
+        n.sym_bytes.len = if syms == 0 { 0 } else { n.sym_end[syms - 1] as usize };
+        n.sym_end.len = syms;
+        let (name_table, sym_table) = n.tables();
+        n.base = Base { name_table: Vec::leak(name_table), sym_table: Vec::leak(sym_table) };
+        n
     }
     /// The names `save` wrote to `dir`, mapped.
     pub fn map_base(dir: &Path) -> Names {

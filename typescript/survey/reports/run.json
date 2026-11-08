@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "leap": "c77df6b91c23e19ccc1d6a959bcc43ed7a6dc5d4",
+  "leap": "9fc02025b1c6f0d399b5a173b01b4965fe216663",
   "node": "v26.12.1",
   "typescript": "5.9.3",
   "lean": "leanprover/lean4:v4.35.0",
@@ -40,15 +40,17 @@
     }
   ],
   "tool_sha256": {
+    "typescript/parse/contracts.ts": "232dab3eb0ac66c1e24e57b9ed80640b12c29afd623cf5176570fd6e7d0bfc63",
     "typescript/parse/package-lock.json": "d88403679e9e7b623db2045451ce9456984cd53a3d755cd262873890c97755c9",
-    "typescript/parse/project.ts": "3313845f2e499d1219ed2082d5e824caccc16444a9e39cdc640537bc05250233",
-    "typescript/parse/ts2ast.ts": "b10493dd3bfea011b5883602b0bb0731708107803b09fffca81845965781d855",
+    "typescript/parse/project.ts": "3a3196f625510dbc980c7fe7650cdbd3478c5eca2b786b2644c1eb4accb855d8",
+    "typescript/parse/spec.d.ts": "d06008a178a058ff7c9e61851541391c5e0184180946923c35ae308344ea5a8e",
+    "typescript/parse/ts2ast.ts": "ecf0331856ebbb424c735cb0ed5f26b357d7728c902671e4453b3c7e2b630093",
     "typescript/parse/typed.ts": "63ec218a0038a66e83067c3140aa8d9a211cba2112b8dd601f2235764a3769ef",
-    "typescript/parse/verify.ts": "d5b841007d9bb04dea122502b7c648903bfd810b08c64988ec7227479c68b411",
+    "typescript/parse/verify.ts": "34336c9052544f9db7b8493d2e9c64e8adcb0937a6736abb46678e18ba7186df",
     "typescript/semantics/JS/Types/Library.lean": "80dd997d8a3ad61e3b2ba1f8915724ea2e749689decc83afbfb35f52cfedf49d",
     "typescript/semantics/JSTypeCheck.lean": "9923a9794c990668fa605495b8b4792e81b56b1071f6f6a957afc074f2aac08e",
     "typescript/survey/inventory.ts": "f62012bea517c70c85bd5ea8820106bd7ec81007daddaf127b94384c7d5077cb",
-    "typescript/survey/worker.ts": "665f55359b9ed6f376977864bf6e7fe7f4aa1f8f45a466020a31218e6ac16642"
+    "typescript/survey/worker.ts": "80ee213724edded1ac8a103a87850c6759d890bd2f6f0c03a81c213af6257f9d"
   },
   "project_sha256": {
     "es-toolkit/tests/types/tsconfig.json": "9504735dc6337ef26a46be6c516a1e346f972438c4b83065952c5af8d0a3ac38",

@@ -1400,7 +1400,7 @@ impl<C: Core> Elab<C> {
             if let Some(&set) = sets.get(gi) {
                 if let Some(s) = self.m.info().simp_sets.get(&set) {
                     let trie = if post { s.post } else { s.pre };
-                    let found = self.m.dt_get_match_with_extra(&trie, e)?;
+                    let found = self.with_simp_index(|me| me.m.dt_get_match_with_extra(&trie, e))?;
                     let s = &self.m.info().simp_sets[&set];
                     for (i, extra) in found {
                         cands.push((Some(set), i, extra, s.thm(i).prio, s.keys(i)));
@@ -1410,7 +1410,7 @@ impl<C: Core> Elab<C> {
             if gi == 0 {
                 let trie: *const Trie = if post { &ctx.local_post } else { &ctx.local_pre };
                 // SAFETY: `ctx.local_*` are not modified while rewriting.
-                let found = self.m.dt_get_match_with_extra(unsafe { &*trie }, e)?;
+                let found = self.with_simp_index(|me| me.m.dt_get_match_with_extra(unsafe { &*trie }, e))?;
                 if self.trace_simp && !found.is_empty() {
                     eprintln!("  local candidates {} for {}", found.len(), self.show(e));
                 }
@@ -2088,7 +2088,7 @@ impl<C: Core> Elab<C> {
         if ctx.lean_simprocs.is_empty() {
             return Ok(None);
         }
-        let found = self.m.dt_get_match_with_extra(if post { &ctx.lean_simproc_post } else { &ctx.lean_simproc_pre }, e)?;
+        let found = self.with_simp_index(|me| me.m.dt_get_match_with_extra(if post { &ctx.lean_simproc_post } else { &ctx.lean_simproc_pre }, e))?;
         for (i, extra) in found {
             let h = ctx.lean_simprocs[i as usize].clone();
             let (p, rest) = self.peel(e, extra);
@@ -2118,7 +2118,7 @@ impl<C: Core> Elab<C> {
         if ctx.lean_simprocs.is_empty() {
             return Ok(None);
         }
-        let found = self.m.dt_get_match_with_extra(&ctx.lean_simproc_post, e)?;
+        let found = self.with_simp_index(|me| me.m.dt_get_match_with_extra(&ctx.lean_simproc_post, e))?;
         for (i, extra) in found {
             let h = ctx.lean_simprocs[i as usize].clone();
             if !h.dsimp {
@@ -2597,6 +2597,16 @@ impl<C: Core> Elab<C> {
         r
     }
 
+    /// `withSimpIndexConfig` and `simpGlobalConfig` for discrimination tree keys: projections are left alone
+    /// (`proj := .no`), so that `f (a, b).1` is an instance of the pattern `f ?x.1`.
+    fn with_simp_index<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        let old = self.m.cfg_mut().proj_none;
+        self.m.cfg_mut().proj_none = true;
+        let r = f(self);
+        self.m.cfg_mut().proj_none = old;
+        r
+    }
+
     /// `e` with the metavariables of `map` replaced.
     fn replace_mvars(&mut self, e: Expr, map: &FxHashMap<u32, Expr>) -> Expr {
         let ids: FxHashMap<Expr, Expr> = map.iter().map(|(&m, &x)| (self.m.st().mvar(m), x)).collect();
@@ -2650,7 +2660,7 @@ impl<C: Core> Elab<C> {
             let lhs = self.m.instantiate_mvars(lhs);
             let rhs = self.m.instantiate_mvars(rhs);
             let perm = self.is_perm(lhs, rhs, &mut FxHashMap::default());
-            let keys = self.m.dt_path(lhs)?;
+            let keys = self.with_simp_index(|me| me.m.dt_path(lhs))?;
             if self.trace_simp {
                 eprintln!("  keys of {}: {:?}", self.show(lhs), keys);
             }

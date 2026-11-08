@@ -22,15 +22,6 @@ theorem CheckSequence.steps {before entries after} (checks : CheckSequence befor
   | nil => exact .nil
   | cons call tail ih => exact call.steps.append ih
 
-/-- Full checking preserves all syntax and cache invariants needed for subsequent binder abstraction, substitution and universe instantiation. -/
-theorem CheckSequence.storeInvariant {names}
-    (extension : Needs.EnginePostTermsExtend names)
-    {before entries after} (checks : CheckSequence before entries after) {W G Δ locals}
-    (inv : Inv W G Δ names before.en)
-    (store : Terms.StoreInvariant before.en.t before.en.env locals) :
-    Terms.StoreInvariant after.en.t after.en.env locals :=
-  checks.steps.storeInvariant extension inv store
-
 /-- Supplied-rule checks retain every inference, read-back and conversion call in execution order; positive structural flags contribute no engine mutation. -/
 theorem SuppliedRuleChecks.steps {before entries after} (checks : SuppliedRuleChecks before entries after) :
     EvaluatorSteps before.en after.en := by
@@ -48,15 +39,5 @@ theorem SuppliedRecursorChecks.steps {same actual expected entries before after}
   | same positive rules => exact rules.steps
   | checked negative inference comparison rules =>
     exact ((checker_infer_sort_steps inference).append (checker_defeq_steps comparison)).append rules.steps
-
-/-- Supplied signature and rule checking preserves the full term-store invariant through inference, read-back, universe export and conversion. -/
-theorem SuppliedRecursorChecks.storeInvariant {names}
-    (extension : Needs.EnginePostTermsExtend names)
-    {same actual expected entries before after}
-    (checks : SuppliedRecursorChecks same actual expected entries before after) {W G Δ locals}
-    (inv : Inv W G Δ names before.en)
-    (store : Terms.StoreInvariant before.en.t before.en.env locals) :
-    Terms.StoreInvariant after.en.t after.en.env locals :=
-  checks.steps.storeInvariant extension inv store
 
 end Kernel.Proof.Inductive

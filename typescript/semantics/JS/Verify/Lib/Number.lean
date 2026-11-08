@@ -203,6 +203,58 @@ theorem trichotomy {a b : Number} (ha : a.isNaN = false) (hb : b.isNaN = false) 
 @[grind →] theorem array_index_lt_limit {i n : Nat} (hn : n ≤ 2^32 - 1) (hi : i < n) :
     i < 2^32 - 1 := by omega
 
+/-- A Number whose exact value is `0` is a signed zero. -/
+theorem isZero_of_toRat?_zero {x : Number} (h : x.toRat? = some 0) : x.isZero = true := by
+  have key : ∀ (n t : Int), (if t < 0 then mkRat n (2^t.natAbs) else ((n * ((2^t.toNat : Nat) : Int) : Int) : Rat)) = 0 →
+      n = 0 := by
+    intro n t ht
+    split at ht
+    · exact (Rat.mkRat_eq_zero (Nat.pos_iff_ne_zero.mp (Nat.two_pow_pos _))).mp ht
+    · have hm : n * ((2^t.toNat : Nat) : Int) = 0 := by exact_mod_cast ht
+      rcases Int.mul_eq_zero.mp hm with h | h
+      · exact h
+      · have := Nat.two_pow_pos t.toNat; omega
+  unfold toRat? at h
+  split at h
+  · simp only [Option.some.injEq] at h
+    have hn := key _ _ h
+    simp only [isZero, beq_iff_eq]
+    simp only [beq_iff_eq] at hn
+    split at hn <;> split at hn <;> simp only [Nat.reducePow] at * <;> omega
+  · contradiction
+
+/-- `x / 0` is NaN for a Number `x` that equals `0`. -/
+theorem isNaN_div_zero {x : Number} (hx : equal x (ofNat 0) = true) : (div x (ofInt 0)).isNaN = true := by
+  have hz : x.isNaN = false ∧ x.isFinite = true ∧ x.isZero = true := by
+    unfold equal at hx
+    split at hx
+    · cases hx
+    · rename_i hnan
+      simp only [Bool.or_eq_true, not_or, Bool.not_eq_true] at hnan
+      cases hr : x.toRat? with
+      | some a =>
+        have h0 : (ofNat 0).toRat? = some 0 := by set_option exponentiation.threshold 2048 in decide
+        rw [hr, h0] at hx
+        simp only [beq_iff_eq] at hx
+        subst hx
+        exact ⟨hnan.1, isFinite_of_toRat? hr, isZero_of_toRat?_zero hr⟩
+      | none =>
+        have h0 : (ofNat 0).toRat? = some 0 := by set_option exponentiation.threshold 2048 in decide
+        rw [hr, h0] at hx
+        simp only [beq_iff_eq] at hx
+        have : x = ofNat 0 := by cases x; simp_all
+        subst this
+        exact ⟨by decide, by decide, by decide⟩
+  obtain ⟨hn, hf, hzero⟩ := hz
+  have h0 : ofInt 0 = posZero := by set_option exponentiation.threshold 2048 in decide
+  rw [h0]
+  unfold div
+  have hpn : posZero.isNaN = false := by decide
+  have hpf : posZero.isFinite = true := by decide
+  have hpz : posZero.isZero = true := by decide
+  simp only [hn, hpn, Bool.or_false, Bool.false_eq_true, ↓reduceIte, hf, Bool.not_true, hpf, hpz, hzero]
+  rfl
+
 attribute [simp] equal_refl
 attribute [grind =] equal_symm
 attribute [grind →] equal_trans equal_not_nan

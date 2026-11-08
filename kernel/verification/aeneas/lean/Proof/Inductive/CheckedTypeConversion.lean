@@ -18,7 +18,7 @@ def CheckedTypeConversion (W : World) (Δ : Ctx) (σ : CEnv) (t : term.Terms)
 /-- Full sort inference followed by successful comparison establishes a checked signature conversion and preserves the evaluator and term-store invariants. -/
 theorem checker_checked_type_conversion {W names}
     (core : ∀ world, Needs.EvaluatorCore world names)
-    (extension : Needs.EnginePostTermsExtend names)
+    (gate : Needs.NativeTermsFrame)
     {before middle after : check.Checker} {actual expected level G Δ σ locals}
     (inference : check.Checker.infer_sort before actual true = ok (.Ok level, middle))
     (comparison : check.Checker.defeq middle actual expected = ok (.Ok true, after))
@@ -30,18 +30,18 @@ theorem checker_checked_type_conversion {W names}
       (fun world d _ _ _ => CheckedTypeConversion world d σ after.en.t after.en.env actual expected) := by
   obtain ⟨W1, wx1, env1, locals1, nodes1, levels1, hw1,
     G1, Δ1, hg1, hf1, inv1, hx1, inferred⟩ :=
-    checker_infer_sort_spec core extension inference inv closed hw root below scopeActual
+    checker_infer_sort_spec core gate inference inv closed hw root below scopeActual level rfl
   dsimp only at wx1 env1 locals1 nodes1 levels1 hw1
-  obtain ⟨code, sortUniverse, typing, reduction, levelRead⟩ := inferred level rfl
+  obtain ⟨code, sortUniverse, typing, reduction, levelRead⟩ := inferred
   have closed1 := wx1.closed closed hw1 inv1.world
   have below1 : σ.Below Δ1.depth := by rw [hf1.depth]; exact below
   obtain ⟨W2, wx2, env2, locals2, nodes2, levels2, hw2,
     G2, Δ2, hg2, hf2, inv2, hx2, converted⟩ :=
-    checker_defeq_terms_spec core extension comparison inv1 closed1 hw1 (root.mono hx1) below1
+    checker_defeq_terms_spec core comparison inv1 closed1 hw1 (root.mono hx1) below1
       (scopeActual.transport wx1.toWorldExtends closed hf1)
-      (scopeExpected.transport wx1.toWorldExtends closed hf1)
+      (scopeExpected.transport wx1.toWorldExtends closed hf1) true rfl
   dsimp only at wx2 env2 locals2 nodes2 levels2 hw2
-  obtain ⟨value, expectedValue, evaluation, expectedEvaluation, conversion⟩ := converted true rfl rfl
+  obtain ⟨value, expectedValue, evaluation, expectedEvaluation, conversion⟩ := converted rfl
   have growth : ReadingExtends middle.en.t after.en.t middle.en.env after.en.env := by
     refine ⟨arenaExtends_of_prefix nodes2, arenaExtends_of_prefix levels2, ?_⟩
     rw [env2]
@@ -50,10 +50,10 @@ theorem checker_checked_type_conversion {W names}
     simpa only [env1] using wx2
   have growth' : ReadingExtends middle.en.t after.en.t before.en.env before.en.env :=
     ⟨growth.nodes, growth.levels, .refl _⟩
+  intro result positive
   refine ⟨W2, wx1.trans wx2' nodes1 levels1 growth', env2.trans env1,
     locals2.trans locals1, nodes1.trans nodes2, levels1.trans levels2, hw2,
     G2, Δ2, hg1.trans hg2 hx1, hf1.trans hf2, inv2, hx1.trans hx2, ?_⟩
-  intro result positive
   exact ⟨code, sortUniverse, level, value, expectedValue,
     wx2.toWorldExtends.derives closed1 (typing.locals_mono hf2.extends_),
     wx2.toWorldExtends.derives closed1 (reduction.locals_mono hf2.extends_),

@@ -54,7 +54,7 @@ def ExtendSpec (names : verified_arena.Arena env.NameKey) : Prop :=
       ∃ envs ext, self' = { self with s := { self.s with envs := envs, extended := ext } } ∧
         (∀ (i : Nat) x, self.s.envs.val[i]? = some x → envs.val[i]? = some x) ∧
         (∀ (i : Nat) x, envs.val[i]? = some x → self.s.envs.val.length ≤ i →
-          i = self.s.envs.val.length ∧ env'.val = i ∧ x.parent = env ∧ x.value = a ∧
+          i = self.s.envs.val.length ∧ i < U32.max - 1 ∧ env'.val = i ∧ x.parent = env ∧ x.value = a ∧
           x.frame = nbe.NONE ∧ x.pruned = nbe.ROOT ∧ x.len ≠ 0#u32) ∧
         (∀ k e', TableHas ext k e' → TableHas self.s.extended k e' ∨
           (k.val = env.val * 2 ^ 32 + a.val ∧ e' = env')) ∧

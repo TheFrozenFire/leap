@@ -62,7 +62,7 @@ private theorem readable_children {t environment locals id node expr}
     | (obtain ⟨_, h, _⟩ := Terms.exprReads_node ‹ExprReads _ _ _ child _›; rw [h]; rfl)
 
 /-- Appended terms preserve closure of the mathematical world. Every new node has readable children, and the evaluator's final world contains each occupied term identity. -/
-theorem TermsWorldExtends.closed {W W' names locals} {before after : nbe.Engine}
+theorem _root_.Kernel.Proof.Nbe.TermsWorldExtends.closed {W W' names locals} {before after : nbe.Engine}
     (extension : TermsWorldExtends W W' before.t after.t before.env)
     (closed : W.Closed)
     (wellFormed : Terms.TermsWF after.t after.env locals)
@@ -75,5 +75,14 @@ theorem TermsWorldExtends.closed {W W' names locals} {before after : nbe.Engine}
   · obtain ⟨expr, read⟩ := wellFormed.reads id node fresh.2
     obtain ⟨n, hn⟩ := Option.isSome_iff_exists.mp (readable_children fresh.2 read child member)
     exact stored_node_in_world matching hn
+
+/-- The world of an engine satisfying the invariant is closed: the children of its nodes are its nodes. -/
+theorem inv_closed {W G Δ names en} (inv : Inv W G Δ names en) : W.Closed := by
+  intro id node entry child member
+  obtain ⟨locals, wf, _, _, sub⟩ := inv.termStore
+  have stored := sub id node entry
+  obtain ⟨expr, read⟩ := wf.reads id node stored
+  obtain ⟨n, hn⟩ := Option.isSome_iff_exists.mp (readable_children stored read child member)
+  exact stored_node_in_world inv.world hn
 
 end Kernel.Proof.Inductive

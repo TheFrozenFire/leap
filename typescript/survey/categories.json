@@ -1,9 +1,9 @@
 {
   "module-linking": {
     "label": "Imports and re-exports",
-    "semantics": "Specify module graphs, live bindings, instantiation/evaluation order and cycles; the current interpreter evaluates a single module.",
+    "semantics": "Module graphs already link and evaluate in the spec's order, with live import bindings, namespace objects, re-exports, cycles and top-level await.",
     "typing": "Check imported signatures against proved module summaries and preserve safety across graph evaluation.",
-    "generator": "Resolve pinned dependencies, generate per-module environments and compose cross-module call links; do not erase imports."
+    "generator": "Named imports of functions of verified modules already compose: models call the imported models, links use the imported link theorems under the imported modules' environments, and contracts use their `_spec` theorems. Add namespace imports, imports through re-exports, and imports of constants."
   },
   "classes": {
     "label": "Classes and object invariants",

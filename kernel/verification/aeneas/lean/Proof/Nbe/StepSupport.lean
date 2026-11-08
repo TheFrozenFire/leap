@@ -10,7 +10,7 @@ set_option maxHeartbeats 3000000
 
 /-- A shape comparison finishes conversion with its Boolean verdict. -/
 noncomputable def stopBoolAction (f : nbe.Engine → nbe.V → nbe.V →
-    Result (core.result.Result Bool error_ast.Error × nbe.Engine)) : ConvAction := fun self x y => do
+    Result (core.result.Result Bool nbe.Failure × nbe.Engine)) : ConvAction := fun self x y => do
   let out ← coldBool f self x y
   ok (.inr out)
 

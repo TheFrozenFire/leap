@@ -38,7 +38,6 @@ structure EvaluationObligations (W : World) (names : verified_arena.Arena env.Na
   neutralApp : NeedsBE.NeutralAppSpec W names
   spineView : NeedsBE.SpineViewSpec W names
   named : NeedsBE.NamedSpec W names
-  zeroLevel : NeedsBE.ZeroLevelSpec W names
   stringIterator : NeedsBE.StringIteratorSpec
   natFootprint : NeedsBE.NatFootprintSpec
   namedFootprint : NeedsBE.NamedFootprintSpec
@@ -109,7 +108,7 @@ theorem evaluation_body_cases (W : World) (names : verified_arena.Arena env.Name
     apply_elims_loop_body W names fs ih,
     project_body W names fs ih h.neutralApp h.spineView,
     string_constructor_body W names fs ih h.named,
-    string_list_body W names fs ih h.named h.zeroLevel h.stringIterator,
+    string_list_body W names fs ih h.named h.stringIterator,
     string_list_loop_body W names fs ih h.nat,
     eval_let_footprint_body W names fs ih,
     eval_let_loop_footprint_body W names fs ih,
@@ -123,7 +122,7 @@ theorem evaluation_body_cases (W : World) (names : verified_arena.Arena env.Name
     apply_elims_loop_footprint_body W names fs ih h.whnfFootprint,
     project_footprint_body W names fs ih h.neutralApp h.spineView h.neutralAppFootprint h.whnfFootprint,
     string_constructor_footprint_body W names fs ih h.named h.namedFootprint,
-    string_list_footprint_body W names fs ih h.named h.zeroLevel h.stringIterator h.namedFootprint h.checkedTypeFootprint,
+    string_list_footprint_body W names fs ih h.named h.stringIterator h.namedFootprint h.checkedTypeFootprint,
     string_list_loop_footprint_body W names fs ih h.nat h.natFootprint h.checkedTypeFootprint⟩
 
 end Kernel.Proof.Nbe

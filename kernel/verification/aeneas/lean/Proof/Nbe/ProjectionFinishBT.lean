@@ -12,13 +12,13 @@ set_option maxSynthPendingDepth 128
 /-- The terminal field traversal checks the selected domain and Prop restriction. -/
 noncomputable def projectionFinishBT (fs : Proof.Core.Functions) (self : nbe.Engine)
     (prop : Bool) (ty : nbe.Ty) :
-    Result (Sum (core.result.Result nbe.V error_ast.Error × nbe.Engine) (nbe.V × nbe.Engine)) := do
+    Result (Sum (core.result.Result nbe.V nbe.Failure × nbe.Engine) (nbe.V × nbe.Engine)) := do
   let (r, self1) ← Proof.Core.ty_pi fs self ty
   let r1 ←
     core.result.Result.map_err
-      nbe.Engine.projection_type.closure.Insts.CoreOpsFunctionFnOnceTupleErrorError
+      nbe.Engine.projection_type.closure.Insts.CoreOpsFunctionFnOnceTupleFailureError
       r ()
-  let s11 : _root_.Sum ((core.result.Result nbe.V error_ast.Error) ×
+  let s11 : _root_.Sum ((core.result.Result nbe.V nbe.Failure) ×
     nbe.Engine) (nbe.V × nbe.Engine) ←
     match r1 with
     | core.result.Result.Ok val =>
@@ -34,7 +34,7 @@ noncomputable def projectionFinishBT (fs : Proof.Core.Functions) (self : nbe.Eng
               do
               let (r3, self3) ← Proof.Core.is_prop_type fs self2 val1
               let s14 : _root_.Sum ((core.result.Result nbe.V
-                error_ast.Error) × _) _ ←
+                nbe.Failure) × _) _ ←
                 match r3 with
                 | core.result.Result.Ok val2 =>
                   if val2
@@ -43,7 +43,7 @@ noncomputable def projectionFinishBT (fs : Proof.Core.Functions) (self : nbe.Eng
                     do
                     let e5 ←
                       core.convert.IntoFrom.into
-                        error_ast.Error.Insts.CoreConvertFromShared0Str
+                        nbe.Failure.Insts.CoreConvertFromShared0Str
                         (toStr "data projection out of Prop")
                     ok (Sum.inl (core.result.Result.Err e5, self3))
                 | core.result.Result.Err e5 =>
@@ -60,7 +60,9 @@ noncomputable def projectionFinishBT (fs : Proof.Core.Functions) (self : nbe.Eng
       | Sum.inl _ => ok s12
       | Sum.inr _ => ok s12
     | core.result.Result.Err e5 =>
-      ok (Sum.inl (core.result.Result.Err e5, self1))
+      do
+      let e6 ← nbe.Failure.Insts.CoreConvertFromError.«from» e5
+      ok (Sum.inl (core.result.Result.Err e6, self1))
   match s11 with
   | Sum.inl _ => ok s11
   | Sum.inr _ => ok s11
@@ -85,6 +87,7 @@ theorem projectionFinish_specBT {W names fs} (ih : CoreSpec W names fs)
     obtain ⟨err', _, he⟩ := bind_eq_ok he
     cases Result.ok_injective he
     obtain ⟨res, hr, h⟩ := bind_eq_ok h
+    obtain ⟨_, -, hr⟩ := bind_eq_ok hr
     cases Result.ok_injective hr
     cases Result.ok_injective h
     exact ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun _ h => by cases h⟩

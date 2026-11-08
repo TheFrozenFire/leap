@@ -64,6 +64,19 @@ def SlotOrigins (W : World) (H : Handles) (R : Rd) (v : nbe.V) : nbe.Val → Pro
       (R.envAt env).isSome ∧ (H.env env).Refines (H.val v) ∧ (HasFree W b → H.val v ≠ .independent)
   | _ => True
 
+/-- Every local-headed value is tagged with a local context. The part-origin
+clauses propagate this tag to all values capturing it. -/
+def LocalHeads (H : Handles) (R : Rd) : Prop :=
+  ∀ v i sp, R.slotVal v = some (.Neutral (.Local i) sp) → H.val v ≠ .independent
+
+/-- Local-head tags survive changes preserving slot values and their origins. -/
+theorem LocalHeads.congr {H H' : Handles} {R R' : Rd} (h : LocalHeads H R)
+    (hv : ∀ v, R'.slotVal v = R.slotVal v) (ho : H'.val = H.val) : LocalHeads H' R' := by
+  intro v i sp hs
+  rw [hv] at hs
+  rw [ho]
+  exact h v i sp hs
+
 /-- The handle origins are coherent with the store: every part of a value,
 environment or spine exists and has an origin refining the whole's; the root
 environment and the empty spine are independent. -/
@@ -82,6 +95,7 @@ structure HandlesOK (W : World) (H : Handles) (R : Rd) : Prop where
       ∀ a, node.elim = .App a → (R.slotVal a).isSome ∧ (H.val a).Refines (H.spine sp)
   root : H.env nbe.ROOT = .independent
   empty : H.spine 0#u32 = .independent
+  localHeads : LocalHeads H R
 
 /-- Value `v` is usable in frame `Δ`. -/
 def Ghost.UsableVal (G : Ghost) (Δ : Ctx) (v : nbe.V) : Prop := (G.handles.val v).Allows Δ

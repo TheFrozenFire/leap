@@ -1,4 +1,5 @@
 import Proof.Nbe.Contracts
+import Proof.QuoteBlock
 import Proof.Nbe.NeedsBE
 import Proof.Nbe.StringSupportBE
 
@@ -10,34 +11,11 @@ namespace Kernel.Proof.Nbe
 def IssuedScopeBoundsBT (G : Ghost) : Prop :=
   ∀ s ps, G.scopes s = some ps → 0 < s ∧ s < anyScope
 
-/-- Successful id allocation leaves room below both reserved upper ids. -/
-theorem id_lt_stuckBT {n : Std.Usize} {i : Std.U32} (h : nbe.id n = ok i) :
-    i.val < U32.max - 1 := by
-  unfold nbe.id at h
-  obtain ⟨r, _, h⟩ := bind_eq_ok h
-  cases r with
-  | Err => simp at h
-  | Ok j =>
-    obtain ⟨stuck, hstuck, h⟩ := bind_eq_ok h
-    obtain ⟨u, hu, h⟩ := bind_eq_ok h
-    cases Result.ok_injective h
-    have hsub := UScalar.sub_equiv core.num.U32.MAX 1#u32
-    unfold nbe.STUCK at hstuck
-    rw [hstuck] at hsub
-    have hst : stuck.val = U32.max - 1 := by
-      simpa [core.num.U32.MAX, U32.max, U32.rMax, U32.numBits] using hsub.2.1
-    simp only [massert] at hu
-    split at hu
-    · rename_i hlt
-      change i.val < stuck.val at hlt
-      rwa [hst] at hlt
-    · simp at hu
-
 /-- The fresh scope allocated by `Engine::new` is positive and below `ANY_SCOPE`. -/
 theorem fresh_scope_boundsBT {n : Std.Usize} {i scope : Std.U32}
     (hi : nbe.id n = ok i) (hs : i + 1#u32 = ok scope) :
     0 < scope.val ∧ scope.val < anyScope := by
-  have hb := id_lt_stuckBT hi
+  have hb := id_lt_stuck hi
   have hadd := U32.add_spec (x := i) (y := 1#u32) (by scalar_tac)
   rw [hs, WP.spec_ok] at hadd
   have hany : anyScope = U32.max := by
@@ -137,26 +115,17 @@ theorem engine_new_scope_boundsBT {t nodes metas env s params unsafe_ partial_ e
     cases Result.ok_injective ho
     exact hnext
 
-/-- The invariant-preservation obligation on read-back used by the argument
-checker's diagnostic path. -/
-def QuotePreservesBT (W : World) (names : verified_arena.Arena env.NameKey)
-    (fs : Proof.Core.Functions) : Prop :=
-  ∀ self v out, Proof.Core.quote fs self v = ok out →
-    ∀ G Δ a, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a →
-      a.Below Δ.depth → G.UsableVal Δ v →
-      EnginePost W names G Δ self out (fun _ _ _ _ => True)
-
 /-- The sort branch of read-back exports its level and installs a sort node
 in the returned engine's term storage. -/
-theorem quote_sort_closure_bodyBT (fs : Proof.Core.Functions)
+theorem quote_sort_closure_bodyBT (fs : Proof.Quote.Functions)
     {names : verified_arena.Arena env.NameKey} {self en : nbe.Engine} {v l l' e : Std.U32}
     {t : term.Terms} (hv : (Rd.ofEngine names self).slotVal v = some (.Sort l))
     (he : nbe.Engine.export_level self l = ok (l', en))
     (hn : term.Terms.node en.t (.Sort l') = ok (e, t)) :
-    Proof.Core.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Error.call_once
-      (Proof.Core.body fs) v self = ok (.Ok e, { en with t }) := by
-  dsimp only [Proof.Core.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Error.call_once,
-    Proof.Core.body]
+    Proof.Quote.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Failure.call_once
+      (Proof.Quote.body fs) v self = ok (.Ok e, { en with t }) := by
+  dsimp only [Proof.Quote.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Failure.call_once,
+    Proof.Quote.body]
   obtain ⟨view, hv1, hv2⟩ := engine_view_val hv
   simp only [hv1, hv2, he, bind_ok]
   change (do
@@ -169,7 +138,7 @@ theorem quote_sort_closure_bodyBT (fs : Proof.Core.Functions)
 /-- A returned engine with a readable node absent from the fixed world cannot
 satisfy the engine postcondition, on either success or a Rust error. -/
 theorem enginePost_missing_nodeBT {α : Type} {W names G Δ self}
-    {out : core.result.Result α error_ast.Error × nbe.Engine}
+    {out : core.result.Result α nbe.Failure × nbe.Engine}
     {Q : Ctx → Ghost → Rd → α → Prop} {view : nbe.View} {e : Std.U32} {n : expr_ast.Node}
     (hv : nbe.Engine.view out.2 = ok view) (hn : nbe.View.node view e = ok n)
     (hmissing : W.node e = none) : ¬ EnginePost W names G Δ self out Q := by
@@ -177,16 +146,6 @@ theorem enginePost_missing_nodeBT {α : Type} {W names G Δ self}
   have hnode := hinv.world.terms view e n hv hn
   rw [hmissing] at hnode
   cases hnode
-
-/-- Read-back preservation in a fixed world excludes every output with a new
-readable node the world does not describe. -/
-theorem quote_missing_nodeBT {W names fs self v out G Δ a view e n}
-    (hquote : QuotePreservesBT W names fs)
-    (hcall : Proof.Core.quote fs self v = ok out) (hinv : Inv W G Δ names self)
-    (ha : ReadsVal (Rd.ofEngine names self) v a) (hb : a.Below Δ.depth)
-    (hu : G.UsableVal Δ v) (hv : nbe.Engine.view out.2 = ok view)
-    (hn : nbe.View.node view e = ok n) (hmissing : W.node e = none) : False := by
-  exact enginePost_missing_nodeBT hv hn hmissing (hquote self v out hcall G Δ a hinv ha hb hu)
 
 /-- Universe constructors preserve the evaluator invariant and return the
 natural valuation of the requested successor or impredicative maximum. -/
@@ -210,7 +169,7 @@ def UnderTypeLevelBT (W : World) (names : verified_arena.Arena env.NameKey)
   Contract.type_level_closure_closure_call_once W names fs →
   ∀ self dom p out,
     nbe.Engine.under
-      { call_once := Proof.Core.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Error.call_once fs }
+      { call_once := Proof.Core.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Failure.call_once fs }
       self dom p = ok out →
     ∀ G Δ D P, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) dom D →
       ReadsVal (Rd.ofEngine names self) p P → D.Below Δ.depth → P.Below Δ.depth →
@@ -235,7 +194,7 @@ def UnderPropBT (W : World) (names : verified_arena.Arena env.NameKey)
   Contract.is_prop_type_closure_closure_call_once W names fs →
   ∀ self dom p out,
     nbe.Engine.under
-      { call_once := Proof.Core.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolError.call_once fs }
+      { call_once := Proof.Core.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFailure.call_once fs }
       self dom p = ok out →
     ∀ G Δ D P, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) dom D →
       ReadsVal (Rd.ofEngine names self) p P → D.Below Δ.depth → P.Below Δ.depth →
@@ -303,7 +262,7 @@ def UnderCheckedLamBT (W : World) (names : verified_arena.Arena env.NameKey)
   Contract.checked_type_closure_closure_call_once W names fs →
   ∀ self dom env body out,
     nbe.Engine.under
-      { call_once := Proof.Core.checked_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVError.call_once fs }
+      { call_once := Proof.Core.checked_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFailure.call_once fs }
       self dom (env, body) = ok out →
     ∀ G Δ D σ, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) dom D →
       EnvRep (Rd.ofEngine names self) env σ → D.Below Δ.depth → σ.Below Δ.depth →
@@ -320,7 +279,7 @@ def UnderCheckedPiBT (W : World) (names : verified_arena.Arena env.NameKey)
   Contract.checked_type_closure_closure_1_call_once W names fs →
   ∀ self dom env body out,
     nbe.Engine.under
-      { call_once := Proof.Core.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Error.call_once fs }
+      { call_once := Proof.Core.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Failure.call_once fs }
       self dom (env, body) = ok out →
     ∀ G Δ D σ, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) dom D →
       EnvRep (Rd.ofEngine names self) env σ → D.Below Δ.depth → σ.Below Δ.depth →
@@ -338,7 +297,7 @@ def UnderCheckedLamTypeBT (W : World) (names : verified_arena.Arena env.NameKey)
   Contract.checked_type_closure_closure_2_call_once W names fs →
   ∀ self dom p out,
     nbe.Engine.under
-      { call_once := Proof.Core.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Error.call_once fs }
+      { call_once := Proof.Core.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Failure.call_once fs }
       self dom p = ok out →
     ∀ G Δ D σ body, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) dom D →
       ReadsVal (Rd.ofEngine names self) p (.lamType D σ body) →
@@ -476,7 +435,7 @@ def UnderInferLamBT (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
   Contract.infer_compound_closure_call_once W names fs →
   ∀ self dom env body out, nbe.Engine.under
-    { call_once := Proof.Core.infer_compound.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVError.call_once fs }
+    { call_once := Proof.Core.infer_compound.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFailure.call_once fs }
     self dom (env, body) = ok out → ∀ G Δ D σ,
     Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) dom D →
     EnvRep (Rd.ofEngine names self) env σ → D.Below Δ.depth → σ.Below Δ.depth →
@@ -490,7 +449,7 @@ def UnderInferPiBT (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
   Contract.infer_compound_closure_1_call_once W names fs →
   ∀ self dom env body check out, nbe.Engine.under
-    { call_once := Proof.Core.infer_compound.closure_1.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Error.call_once fs }
+    { call_once := Proof.Core.infer_compound.closure_1.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Failure.call_once fs }
     self dom (env, check, body) = ok out → ∀ G Δ D σ,
     Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) dom D →
     EnvRep (Rd.ofEngine names self) env σ → D.Below Δ.depth → σ.Below Δ.depth →

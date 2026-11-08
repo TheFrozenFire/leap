@@ -142,6 +142,25 @@ theorem export_level_terms_spec (locals : U32 → Option ConLeche.Expr) :
   export_level_refines (fun terms environment => Terms.TermsWF terms environment locals)
     (fun hw hr h => Terms.terms_level_wf hw hr h)
 
+/-- Universe export appends only term-universe levels: the term nodes and the rest of the storage scope are unchanged. -/
+theorem export_level_scope (locals : U32 → Option ConLeche.Expr) :
+    ∀ before level result after value,
+      Terms.TermsWF before.t before.env locals →
+      LevelReads before.env.name_keys before.s.u.levels level value →
+      nbe.Engine.export_level before level = ok (result, after) →
+      after.t.scope = before.t.scope := by
+  intro before level result after value hw hr h
+  refine (export_level_refines
+    (fun terms environment => Terms.TermsWF terms environment locals ∧ terms.scope = before.t.scope)
+    ?_ before level result after value ⟨hw, rfl⟩ hr h).2.1.2
+  intro t t' environment node level' result' invariant reading call
+  obtain ⟨wf, growth, read⟩ := Terms.terms_level_wf invariant.1 reading call
+  refine ⟨⟨wf, ?_⟩, growth, read⟩
+  unfold term.Terms.level at call
+  obtain ⟨⟨_, _⟩, _, call⟩ := bind_eq_ok call
+  cases Result.ok_injective call
+  exact invariant.2
+
 /-- The named level-export obligation follows from the concrete term-store invariant without an evaluator assumption. -/
 theorem export_level_contract (locals : U32 → Option ConLeche.Expr) :
     Needs.ExportLevel (fun before => Terms.StoreInvariant before.t before.env locals) := by

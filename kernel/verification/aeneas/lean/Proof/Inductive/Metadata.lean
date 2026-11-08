@@ -15,8 +15,8 @@ def MetadataLinks (declared : U32 → env.Decl → Prop) (id : U32) (d : env.Dec
   | .Recursor np ni _ _ rules _ parent =>
       (∃ p ctors recursive all, declared parent p ∧
         p.kind = .Inductive np ni ctors recursive all) ∧
-      ∀ rule ∈ rules.val, ∃ ctor ctorParent ctorParams,
-        declared rule.ctor ctor ∧ ctor.kind = .Constructor ctorParent ctorParams rule.nfields
+      ∀ rule ∈ rules.val, ∃ ctor ctorParams,
+        declared rule.ctor ctor ∧ ctor.kind = .Constructor parent ctorParams rule.nfields
   | _ => True
 
 /-- One installed declaration has reciprocal metadata links in its environment. -/
@@ -44,8 +44,8 @@ theorem MetadataLinks.mono {before after : U32 → env.Decl → Prop} {id d}
     obtain ⟨⟨p, ctors, recursive, all, hp, hk⟩, hr⟩ := h
     refine ⟨⟨p, ctors, recursive, all, growth _ _ hp, hk⟩, ?_⟩
     intro rule hm
-    obtain ⟨ctor, parent, params, hc, hk⟩ := hr rule hm
-    exact ⟨ctor, parent, params, growth _ _ hc, hk⟩
+    obtain ⟨ctor, params, hc, hk⟩ := hr rule hm
+    exact ⟨ctor, params, growth _ _ hc, hk⟩
 
 /-- Metadata links survive any declaration-map extension, independently of the term arenas. -/
 theorem MetadataGood.mono {before after id d}

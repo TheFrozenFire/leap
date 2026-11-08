@@ -78,29 +78,42 @@ theorem EvalReads.mono {names a b i u} (h : EvalReads names a i u)
     (he : ArenaExtends a b) : EvalReads names b i u :=
   ⟨h.choose, h.choose_spec.1.mono (.refl _) he, h.choose_spec.2⟩
 
-/-- A cache hit is valid at every assignment of universe parameters. False entries carry no rejection completeness claim. -/
+/-- True cache entries certify equality at every valuation. Any entry comparing two levels that vanish at the all-one valuation must be true. -/
 def LevelEqCacheWF (names : verified_arena.Arena env.NameKey)
     (a : verified_arena.Arena level_ast.Univ)
     (cache : std.collections.hash.map.HashMap (U32 × U32) Bool
       rustc_hash.FxBuildHasher alloc.alloc.Global) : Prop :=
-  ∀ key, (key, true) ∈ cache.contents.entries →
+  ∀ key answer, (key, answer) ∈ cache.contents.entries →
     ∃ u v, LevelReads names a key.1 u ∧ LevelReads names a key.2 v ∧
-      ∀ φ, ConLeche.Level.eval φ u = ConLeche.Level.eval φ v
+      (answer = true → ∀ φ, ConLeche.Level.eval φ u = ConLeche.Level.eval φ v) ∧
+      (ConLeche.Level.eval (fun _ => 1) u = 0 →
+        ConLeche.Level.eval (fun _ => 1) v = 0 → answer = true)
 
-/-- Valid cached equalities remain valid as the universe arena grows. -/
+/-- Cached equality and zero-completeness certificates remain valid as the universe arena grows. -/
 theorem LevelEqCacheWF.mono {names a b cache} (h : LevelEqCacheWF names a cache)
     (he : ArenaExtends a b) : LevelEqCacheWF names b cache := by
-  intro key hk
-  obtain ⟨u, v, hu, hv, hφ⟩ := h key hk
-  exact ⟨u, v, hu.mono (.refl _) he, hv.mono (.refl _) he, hφ⟩
+  intro key answer hk
+  obtain ⟨u, v, hu, hv, hφ, hz⟩ := h key answer hk
+  exact ⟨u, v, hu.mono (.refl _) he, hv.mono (.refl _) he, hφ, hz⟩
 
-/-- A cached equality applies to any readings of its key handles. -/
+/-- A true cached equality applies to any readings of its key handles. -/
 theorem LevelEqCacheWF.sound {names a cache key u v}
     (h : LevelEqCacheWF names a cache) (hk : (key, true) ∈ cache.contents.entries)
     (hu : LevelReads names a key.1 u) (hv : LevelReads names a key.2 v) :
     ∀ φ, ConLeche.Level.eval φ u = ConLeche.Level.eval φ v := by
-  obtain ⟨u', v', hu', hv', he⟩ := h key hk
+  obtain ⟨u', v', hu', hv', he, _⟩ := h key true hk
   rw [hu.functional hu', hv.functional hv']
-  exact he
+  exact he rfl
+
+/-- A cached answer comparing two universally zero levels cannot be false. -/
+theorem LevelEqCacheWF.zero_complete {names a cache key answer u v}
+    (h : LevelEqCacheWF names a cache) (hk : (key, answer) ∈ cache.contents.entries)
+    (hu : LevelReads names a key.1 u) (hv : LevelReads names a key.2 v)
+    (hzu : ConLeche.Level.eval (fun _ => 1) u = 0)
+    (hzv : ConLeche.Level.eval (fun _ => 1) v = 0) : answer = true := by
+  obtain ⟨u', v', hu', hv', _, hz⟩ := h key answer hk
+  rw [hu.functional hu'] at hzu
+  rw [hv.functional hv'] at hzv
+  exact hz hzu hzv
 
 end Kernel.Proof.Levels

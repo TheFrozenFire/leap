@@ -215,6 +215,19 @@ theorem probe_has {t t' : table.Table T} {key p} (h : table.Table.probe C D t ke
 
 /-! ## Environment extension -/
 
+/-- A successful declaration reader is the environment's declaration lookup. -/
+theorem view_decl_get {view : nbe.View} {n : Std.U32} {d : env.Decl}
+    (h : nbe.View.decl view n = ok (.Ok d)) : env.Environment.get view.env n = ok (.Ok d) := by
+  unfold nbe.View.decl at h
+  obtain ⟨r, hr, h⟩ := bind_eq_ok h
+  cases r with
+  | Ok v =>
+    cases Result.ok_injective h
+    exact hr
+  | Err e =>
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+
 /-- A store id is the length it was issued at. -/
 theorem id_val {n : Std.Usize} {i : Std.U32} (h : nbe.id n = ok i) : i.val = n.val := by
   unfold nbe.id at h
@@ -233,6 +246,29 @@ theorem id_val {n : Std.Usize} {i : Std.U32} (h : nbe.id n = ok i) : i.val = n.v
       cases hx
       exact hv
     · cases hs.2 (by omega)
+
+/-- Successful id allocation leaves room below both reserved upper ids. -/
+theorem id_lt_stuck {n : Std.Usize} {i : Std.U32} (h : nbe.id n = ok i) :
+    i.val < U32.max - 1 := by
+  unfold nbe.id at h
+  obtain ⟨r, _, h⟩ := bind_eq_ok h
+  cases r with
+  | Err => simp at h
+  | Ok j =>
+    obtain ⟨stuck, hstuck, h⟩ := bind_eq_ok h
+    obtain ⟨u, hu, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    have hsub := UScalar.sub_equiv core.num.U32.MAX 1#u32
+    unfold nbe.STUCK at hstuck
+    rw [hstuck] at hsub
+    have hst : stuck.val = U32.max - 1 := by
+      simpa [core.num.U32.MAX, U32.max, U32.rMax, U32.numBits] using hsub.2.1
+    simp only [massert] at hu
+    split at hu
+    · rename_i hlt
+      change i.val < stuck.val at hlt
+      rwa [hst] at hlt
+    · simp at hu
 
 /-- An environment reading is its node's: the node's substitution reads as the
 environment's, and its length counts the environment's cells. -/
@@ -345,7 +381,7 @@ theorem extend_spec (names : verified_arena.Arena env.NameKey) : ExtendSpec name
       subst hjl
       rw [List.getElem?_concat_length] at hj
       cases hj
-      refine ⟨rfl, by rw [hlen], rfl, rfl, rfl, rfl, fun h0 => ?_⟩
+      refine ⟨rfl, by rw [← hlen]; exact id_lt_stuck hi2, by rw [hlen], rfl, rfl, rfl, rfl, fun h0 => ?_⟩
       have := congrArg UScalar.val h0
       simp [hi3'] at this
     · intro k e' hk

@@ -55,7 +55,7 @@ theorem Inv.setDepthBT {W G Δ names} {en : nbe.Engine} (h : Inv W G Δ names en
   refine ⟨⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context,
     h.frame.locals, h.frame.rigidFree, h.frame.created, h.frame.termLocals, h.frame.recorded⟩, h.current, h.scope, ?_, h.store, h.cache, h.handles, h.termScopes, h.prefixes, h.termStore⟩
   refine ⟨h.world.nameKeys, ?_, h.world.levels, h.world.decls, h.world.installer,
-    h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete⟩
+    h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment⟩
   intro view e n hv hn
   cases Result.ok_injective hv
   exact h.world.terms _ e n rfl hn
@@ -64,8 +64,8 @@ theorem Inv.setDepthBT {W G Δ names} {en : nbe.Engine} (h : Inv W G Δ names en
 callback and preserves the invariant when the recursion budget is exhausted. -/
 theorem guarded_postBT {α C : Type} {W G Δ names} {self : nbe.Engine} {c : C}
     {inst : core.ops.function.FnOnce C nbe.Engine
-      (core.result.Result α error_ast.Error × nbe.Engine)}
-    {out : core.result.Result α error_ast.Error × nbe.Engine}
+      (core.result.Result α nbe.Failure × nbe.Engine)}
+    {out : core.result.Result α nbe.Failure × nbe.Engine}
     {Q : Ctx → Ghost → Rd → α → Prop} (hinv : Inv W G Δ names self)
     (h : nbe.Engine.guarded inst self c = ok out)
     (hcall : ∀ depth out, inst.call_once c { self with depth } = ok out →
@@ -76,6 +76,7 @@ theorem guarded_postBT {α C : Type} {W G Δ names} {self : nbe.Engine} {c : C}
   split at h
   · obtain ⟨depth', _, h⟩ := bind_eq_ok h
     obtain ⟨message, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
     exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ,
       hinv.setDepthBT depth', StoreExtends.refl _, fun _ h => by cases h⟩
@@ -121,7 +122,7 @@ theorem Derives.level_whnfBT {W Δ a b u} (hw : WhnfD W Δ a b)
 
 /-- The common Π and delayed-lambda branch of the level closure. -/
 noncomputable def typeLevelBinderBT (fs : Proof.Core.Functions) (self : nbe.Engine) (p : nbe.V) :
-    Result (core.result.Result Std.U32 error_ast.Error × nbe.Engine) := do
+    Result (core.result.Result Std.U32 nbe.Failure × nbe.Engine) := do
   let (r1, en1) ← Proof.Core.lam_domain fs self p
   match r1 with
   | core.result.Result.Ok val1 =>
@@ -132,7 +133,7 @@ noncomputable def typeLevelBinderBT (fs : Proof.Core.Functions) (self : nbe.Engi
         nbe.Engine.under
           ({
             call_once :=
-              Proof.Core.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Error.call_once fs
+              Proof.Core.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Failure.call_once fs
             } :
             core.ops.function.FnOnce
             nbe.Engine.type_level.closure.closure
@@ -141,7 +142,7 @@ noncomputable def typeLevelBinderBT (fs : Proof.Core.Functions) (self : nbe.Engi
             nbe.V)
             ((core.result.Result
             Std.U32
-            error_ast.Error)
+            nbe.Failure)
             ×
             nbe.Engine)) en2 val1 p
       match r3 with
@@ -225,7 +226,7 @@ theorem typeLevelBinder_specBT {W names fs} (ih : CoreSpec W names fs)
 /-- Inference and sort reading under an environment extended by an argument. -/
 noncomputable def inferLevelBinderBT (fs : Proof.Core.Functions) (check : Bool)
     (self : nbe.Engine) (env : nbe.EnvId) (body : Std.U32) (a : nbe.V) :
-    Result (core.result.Result Std.U32 error_ast.Error × nbe.Engine) := do
+    Result (core.result.Result Std.U32 nbe.Failure × nbe.Engine) := do
   let (inner, en) ← nbe.Engine.extend self env a
   let (r, en1) ← Proof.Core.infer fs en check inner body
   match r with
@@ -271,12 +272,12 @@ theorem inferLevelBinder_specBT {W names fs} (ih : CoreSpec W names fs) (check :
 
 /-- The common binder branch of the proposition-test closure. -/
 noncomputable def propBinderBT (fs : Proof.Core.Functions) (self : nbe.Engine) (p : nbe.V) :
-    Result (core.result.Result Bool error_ast.Error × nbe.Engine) := do
+    Result (core.result.Result Bool nbe.Failure × nbe.Engine) := do
   let (r, en) ← Proof.Core.lam_domain fs self p
   match r with
   | .Ok d =>
     nbe.Engine.under
-      { call_once := Proof.Core.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolError.call_once fs }
+      { call_once := Proof.Core.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFailure.call_once fs }
       en d p
   | .Err e => ok (.Err e, en)
 
@@ -343,7 +344,7 @@ theorem PiCapturesBT.refines {W a b P} (h : PiCapturesBT W a P) (hab : a.Refines
 
 /-- Materializing a Π view after weak-head reduction. -/
 noncomputable def tyPiWhnfBT (fs : Proof.Core.Functions) (self : nbe.Engine) (v : nbe.V) :
-    Result (core.result.Result nbe.Pi error_ast.Error × nbe.Engine) := do
+    Result (core.result.Result nbe.Pi nbe.Failure × nbe.Engine) := do
   let (r, en) ← Proof.Core.whnf fs self v
   match r with
   | .Ok p =>
@@ -353,7 +354,7 @@ noncomputable def tyPiWhnfBT (fs : Proof.Core.Functions) (self : nbe.Engine) (v 
     | .Pi _ env b => ok (.Ok (.Closure p env b), en)
     | .LamType .. => ok (.Ok (.Value p), en)
     | _ =>
-      let e ← core.convert.IntoFrom.into error_ast.Error.Insts.CoreConvertFromShared0Str
+      let e ← core.convert.IntoFrom.into nbe.Failure.Insts.CoreConvertFromShared0Str
         (toStr "function type expected")
       ok (.Err e, en)
   | .Err e => ok (.Err e, en)
@@ -408,7 +409,7 @@ theorem tyPiWhnf_specBT {W names fs} (ih : CoreSpec W names fs) :
 /-- Evaluating a suspended type before weak-head viewing. -/
 noncomputable def tyPiTermBT (fs : Proof.Core.Functions) (self : nbe.Engine)
     (env : nbe.EnvId) (e : Std.U32) :
-    Result (core.result.Result nbe.Pi error_ast.Error × nbe.Engine) := do
+    Result (core.result.Result nbe.Pi nbe.Failure × nbe.Engine) := do
   let (r, en) ← Proof.Core.ty_value fs self (.Term env e)
   match r with
   | .Ok v => tyPiWhnfBT fs en v

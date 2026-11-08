@@ -17,7 +17,8 @@ theorem declared_info {W G Δ names self n d}
   obtain hdecl | hnone := hi.world.decls n
   · obtain ⟨d', di, hd, hw, hr⟩ := hdecl
     change Spec.lookupDecl self.env n = ok (some d') at hd
-    unfold nbe.View.decl env.Environment.get at h
+    replace h := view_decl_get h
+    unfold env.Environment.get at h
     simp only [alloc.sync.Arc.deref, lift, bind_ok] at h
     rw [show std.collections.hash.map.HashMap.get core.cmp.EqU32 U32.Insts.CoreHashHash
       rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
@@ -28,7 +29,8 @@ theorem declared_info {W G Δ names self n d}
       core.option.Option.ok_or_else] at h
     cases h
     exact ⟨di, hw, hr⟩
-  · unfold nbe.View.decl env.Environment.get at h
+  · replace h := view_decl_get h
+    unfold env.Environment.get at h
     simp only [alloc.sync.Arc.deref, lift, bind_ok] at h
     rw [show std.collections.hash.map.HashMap.get core.cmp.EqU32 U32.Insts.CoreHashHash
       rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher

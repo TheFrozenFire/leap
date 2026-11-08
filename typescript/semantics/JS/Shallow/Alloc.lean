@@ -774,7 +774,7 @@ theorem KeepsBut.extends_nil {s s' : State} (h : KeepsBut s s' []) : Extends s s
 /-- A call of a function bound to `g` whose result is an object. -/
 theorem simObj_call {α : Type} [Shape α] {g : String} {args : List ArrayElem} {f : σ → Option α} {weak : Bool}
     (h : ∀ L E es s st a, RepL Δ L (E :: es) scs s st → f s = some a →
-      ∃ fv, lookupVar st E g = some fv ∧ ArgsK E st args fun vs st1 => Callable st1 fv ∧
+      ∃ fv, lookupValue st E g = some fv ∧ ArgsK E st args fun vs st1 => Callable st1 fv ∧
         Total (callFunction · fv .undefined vs) ⟨fun v st' => World st' ∧ Extends st1 st' ∧ ∃ l, v = .object l ∧
           (Shape.toS a).Holds st' l ∧ ObjFrom Δ L scs s st weak l, fun _ _ => False⟩ st1) :
     SimObj Δ scs (.call (.ident g) args) f weak := by

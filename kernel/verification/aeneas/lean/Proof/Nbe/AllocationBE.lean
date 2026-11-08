@@ -28,10 +28,12 @@ theorem HandlesOK.appendVals {W H H'} {R : Rd} {vals : alloc.vec.Vec nbe.Slot}
     (hval : ∀ v, (R.slotVal v).isSome → H'.val v = H.val v)
     (henv : H'.env = H.env) (hspine : H'.spine = H.spine)
     (hnew : ∀ v slot, vals.val[v.val]? = some slot → R.slotVal v = none →
-      SlotOrigins W H' ⟨R.names, { R.s with vals := vals }⟩ v slot.val) :
+      SlotOrigins W H' ⟨R.names, { R.s with vals := vals }⟩ v slot.val)
+    (hlocal : ∀ v i sp, Rd.slotVal ⟨R.names, { R.s with vals := vals }⟩ v = some (.Neutral (.Local i) sp) →
+      R.slotVal v = none → H'.val v ≠ .independent) :
     HandlesOK W H' ⟨R.names, { R.s with vals := vals }⟩ := by
   have hx := StoreExtends.appendVals R vals hold
-  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro v slot hs
     by_cases hex : (R.slotVal v).isSome
     · obtain ⟨x, hv⟩ := Option.isSome_iff_exists.mp hex
@@ -74,6 +76,14 @@ theorem HandlesOK.appendVals {W H H'} {R : Rd} {vals : alloc.vec.Vec nbe.Slot}
         by rw [hval _ (h3 a ha).1, hspine]; exact (h3 a ha).2⟩⟩
   · rw [henv]; exact h.root
   · rw [hspine]; exact h.empty
+  · intro v i sp hs
+    by_cases hex : (R.slotVal v).isSome
+    · obtain ⟨x, hv⟩ := Option.isSome_iff_exists.mp hex
+      rw [hx.vals _ _ hv] at hs
+      cases hs
+      rw [hval _ hex]
+      exact h.localHeads v i sp hv
+    · exact hlocal v i sp hs (by simpa using hex)
 
 /-- Pushing a value appends one fresh slot with unset memos and returns its index. -/
 theorem push_structure {self self' : nbe.Engine} {val : nbe.Val} {v : nbe.V}
@@ -88,6 +98,16 @@ theorem push_structure {self self' : nbe.Engine} {val : nbe.Val} {v : nbe.V}
   cases Result.ok_injective h
   exact ⟨id_val hi, vals, vec_push hp, rfl⟩
 
+/-- A pushed value's index is below `STUCK`. -/
+theorem push_bound {self self' : nbe.Engine} {val : nbe.Val} {v : nbe.V}
+    (h : nbe.Engine.push self val = ok (v, self')) : v.val < U32.max - 1 := by
+  unfold nbe.Engine.push at h
+  obtain ⟨i, hi, h⟩ := bind_eq_ok h
+  simp only [nbe.Slot.new, bind_ok] at h
+  obtain ⟨vals, hp, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact id_lt_stuck hi
+
 /-- Pushing a value preserves the invariant when its parts have coherent
 origins and its constant class fits the world. -/
 theorem Inv.push {W G Δ names} {self self' : nbe.Engine} {val : nbe.Val} {v : nbe.V}
@@ -96,12 +116,17 @@ theorem Inv.push {W G Δ names} {self self' : nbe.Engine} {val : nbe.Val} {v : n
     (hparts : SlotOrigins W (G.withVal v o).handles (Rd.ofEngine names self') v val)
     (hclass : ∀ n l c sp, val = .Neutral (.Const n l c) sp → W.ClassFits n c)
     (hterms : SlotTermScoped W Δ.termLocals.length val)
-    (hstring : ∀ e, val = .Str e → ∃ s, W.node e = some (.Str s)) :
+    (hstring : ∀ e, val = .Str e → ∃ s, W.node e = some (.Str s))
+    (hlocal : ∀ lid sp, val = .Neutral (.Local lid) sp → o ≠ .independent ∧
+      ∃ info, self'.s.locals.val[lid.val]? = some info ∧ info.index.val < Δ.termLocals.length) :
     Inv W (G.withVal v o) Δ names self' ∧
       GhostExtends G (G.withVal v o) (Rd.ofEngine names self) ∧
       StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names self') ∧
       (Rd.ofEngine names self').slotVal v = some val := by
+  have hlt := push_bound hp
   obtain ⟨hi, vals, hvals, rfl⟩ := push_structure hp
+  have hvlen : vals.val.length ≤ U32.max - 1 := by
+    rw [hvals, List.length_append, List.length_singleton]; omega
   have hold : ∀ (i : Nat) slot, self.s.vals.val[i]? = some slot → vals.val[i]? = some slot := by
     intro i slot hs
     rw [hvals, List.getElem?_append_left (List.getElem?_eq_some_iff.mp hs).1]
@@ -190,11 +215,12 @@ theorem Inv.push {W G Δ names} {self self' : nbe.Engine} {val : nbe.Val} {v : n
       obtain ⟨l, hl, hr⟩ := h.frame.created i ty value w hw
       exact ⟨l, hl, hr.mono hx⟩
   · refine ⟨h.world.nameKeys, ?_, h.world.levels, h.world.decls, h.world.installer,
-      h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete⟩
+      h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment⟩
     intro view e n hv hn
     cases Result.ok_injective hv
     exact h.world.terms _ _ _ rfl hn
-  · refine ⟨h.store.extended, ?_, h.store.emptySpine, h.store.rootEnv.mono hx, h.store.spines, h.store.universes, ?_⟩
+  · refine ⟨h.store.extended, ?_, h.store.emptySpine, h.store.rootEnv.mono hx, h.store.spines, h.store.universes, ?_,
+      ⟨hvlen, h.store.bounds.envs, h.store.bounds.spines, h.store.bounds.lists⟩⟩
     · intro w n l c sp hw
       obtain ⟨slot, hs, hsl⟩ := Option.map_eq_some_iff.mp hw
       by_cases hex : ((Rd.ofEngine names self).slotVal w).isSome
@@ -218,24 +244,41 @@ theorem Inv.push {W G Δ names} {self self' : nbe.Engine} {val : nbe.Val} {v : n
       · obtain ⟨rfl, rfl⟩ := hnew w slot hs (by simpa using hex)
         exact hstring e hsl
   · apply h.handles.appendVals hold hgv rfl rfl
-    intro w slot hs hn
-    obtain ⟨rfl, rfl⟩ := hnew w slot hs hn
-    exact hparts
-  · refine ⟨h.termScopes.declarations, ?_⟩
-    intro w value hw hu
-    by_cases hex : ((Rd.ofEngine names self).slotVal w).isSome
-    · obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp hex
-      have hx' := (StoreExtends.appendVals (Rd.ofEngine names self) vals hold).vals w x hx
-      rw [hw] at hx'
-      cases hx'
-      apply h.termScopes.closures w value hx
-      change ((G.withVal v o).handles.val w).Allows Δ at hu
-      rw [hgv w hex] at hu
-      exact hu
-    · obtain ⟨slot, hs, he⟩ := Option.map_eq_some_iff.mp hw
-      obtain ⟨rfl, rfl⟩ := hnew w slot hs (by simpa using hex)
-      cases he
-      exact hterms
+    · intro w slot hs hn
+      obtain ⟨rfl, rfl⟩ := hnew w slot hs hn
+      exact hparts
+    · intro w lid sp hw hn
+      obtain ⟨slot, hs, he⟩ := Option.map_eq_some_iff.mp hw
+      obtain ⟨rfl, rfl⟩ := hnew w slot hs hn
+      simpa [Ghost.withVal] using (hlocal lid sp he).1
+  · refine ⟨h.termScopes.declarations, ?_, ?_⟩
+    · intro w value hw hu
+      by_cases hex : ((Rd.ofEngine names self).slotVal w).isSome
+      · obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp hex
+        have hx' := (StoreExtends.appendVals (Rd.ofEngine names self) vals hold).vals w x hx
+        rw [hw] at hx'
+        cases hx'
+        apply h.termScopes.closures w value hx
+        change ((G.withVal v o).handles.val w).Allows Δ at hu
+        rw [hgv w hex] at hu
+        exact hu
+      · obtain ⟨slot, hs, he⟩ := Option.map_eq_some_iff.mp hw
+        obtain ⟨rfl, rfl⟩ := hnew w slot hs (by simpa using hex)
+        cases he
+        exact hterms
+    · intro w lid sp hw hu
+      by_cases hex : ((Rd.ofEngine names self).slotVal w).isSome
+      · obtain ⟨x, hv⟩ := Option.isSome_iff_exists.mp hex
+        have hv' := hx.vals w x hv
+        rw [hw] at hv'
+        cases hv'
+        apply h.termScopes.localHeads w lid sp hv
+        change ((G.withVal v o).handles.val w).Allows Δ at hu
+        rw [hgv w hex] at hu
+        exact hu
+      · obtain ⟨slot, hs, he⟩ := Option.map_eq_some_iff.mp hw
+        obtain ⟨rfl, rfl⟩ := hnew w slot hs (by simpa using hex)
+        exact (hlocal lid sp he).2
   · simp [Rd.slotVal, hvals, hi]
 
 end Kernel.Proof.Nbe

@@ -533,6 +533,18 @@ impl Exprs {
     pub fn len(&self) -> usize {
         self.base_len as usize + self.nodes.len()
     }
+    /// The size of the base's table.
+    pub fn base_table_len(&self) -> usize {
+        self.base_table.len()
+    }
+    /// The nodes in id order: the base's, then those made since.
+    pub fn node_parts(&self) -> [&[Node]; 2] {
+        [self.base_nodes, self.nodes.local()]
+    }
+    /// The infos of `node_parts`.
+    pub fn info_parts(&self) -> [&[Info]; 2] {
+        [self.base_info, self.info.local()]
+    }
     pub fn local_len(&self) -> usize {
         self.nodes.len()
     }
@@ -791,17 +803,37 @@ const PBITS_WORDS: usize = (1 << PBITS) / 64;
 const FRONT_SIZE: usize = 1 << FRONT_BITS;
 const FRONT_EMPTY: u32 = u32::MAX;
 
-/// Build the open-addressing table for base nodes.
-pub fn build_table(info: &[Info]) -> Vec<u32> {
-    let cap = (info.len() * 2).next_power_of_two().max(16);
-    let mut t = vec![0u32; cap];
-    let mask = cap - 1;
-    for (id, inf) in info.iter().enumerate() {
-        let mut i = inf.hash as usize & mask;
-        while t[i] != 0 {
-            i = (i + 1) & mask;
-        }
-        t[i] = id as u32 + 1;
+/// Build the open-addressing table for base nodes, whose infos are the concatenation of `parts`.
+pub fn build_table(parts: &[&[Info]]) -> Vec<u32> {
+    let len: usize = parts.iter().map(|p| p.len()).sum();
+    let mut t = vec![0u32; table_cap(len)];
+    for (id, inf) in parts.iter().flat_map(|p| p.iter()).enumerate() {
+        table_insert(&mut t, id as u32, inf.hash);
     }
     t
+}
+
+/// The size of the table of `len` nodes.
+pub fn table_cap(len: usize) -> usize {
+    (len * 2).next_power_of_two().max(16)
+}
+
+/// Add node `id`, whose hash is `hash`, to a table built by inserting ids in order.
+pub fn table_insert(t: &mut [u32], id: u32, hash: u32) {
+    let mask = t.len() - 1;
+    let mut i = hash as usize & mask;
+    while t[i] != 0 {
+        i = (i + 1) & mask;
+    }
+    t[i] = id + 1;
+}
+
+/// Undo `table_insert` of the last id inserted: the table is then the one built without it.
+pub fn table_remove_last(t: &mut [u32], id: u32, hash: u32) {
+    let mask = t.len() - 1;
+    let mut i = hash as usize & mask;
+    while t[i] != id + 1 {
+        i = (i + 1) & mask;
+    }
+    t[i] = 0;
 }

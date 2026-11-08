@@ -28,8 +28,8 @@ theorem MetadataLinks.mono_targets {before after : U32 → env.Decl → Prop} {i
     obtain ⟨⟨p, ctors, recursive, all, present, kind⟩, hr⟩ := h
     refine ⟨⟨p, ctors, recursive, all, growth _ _ present (by simp [MetadataTarget, kind]), kind⟩, ?_⟩
     intro rule member
-    obtain ⟨ctor, parent, params, present, kind⟩ := hr rule member
-    exact ⟨ctor, parent, params, growth _ _ present (by simp [MetadataTarget, kind]), kind⟩
+    obtain ⟨ctor, params, present, kind⟩ := hr rule member
+    exact ⟨ctor, params, growth _ _ present (by simp [MetadataTarget, kind]), kind⟩
 
 /-- A replacement sequence preserves a binding whose name is absent from the replacement declarations. -/
 theorem Overrides.retains_unreplaced {before after ds} (h : Overrides before after ds)

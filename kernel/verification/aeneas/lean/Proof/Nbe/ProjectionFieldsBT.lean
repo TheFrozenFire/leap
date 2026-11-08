@@ -55,6 +55,8 @@ theorem projection_type_loop0_loop0_body (W : World) (names : verified_arena.Are
       obtain ⟨err', _, herr⟩ := bind_eq_ok herr
       cases Result.ok_injective herr
       obtain ⟨res, hr, h⟩ := bind_eq_ok h
+      dsimp only at hr
+      obtain ⟨_, -, hr⟩ := bind_eq_ok hr
       cases Result.ok_injective hr
       cases Result.ok_injective h
       exact ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun _ h => by cases h⟩

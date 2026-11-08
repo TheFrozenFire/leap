@@ -6,7 +6,7 @@ namespace Kernel.Proof.Nbe
 
 /-- The generated Bound inference branch. -/
 noncomputable def inferBoundBranchBT (fs : Proof.Core.Functions) (self : nbe.Engine) (check1 : Bool) (env1 : nbe.EnvId) (e : Std.U32) (v : nbe.View) (i : Std.U32) :
-    Result (core.result.Result nbe.V error_ast.Error × nbe.Engine) := do
+    Result (core.result.Result nbe.V nbe.Failure × nbe.Engine) := do
   let r ← nbe.View.lookup v env1 i
   match r with
   | core.result.Result.Ok val =>
@@ -17,7 +17,7 @@ noncomputable def inferBoundBranchBT (fs : Proof.Core.Functions) (self : nbe.Eng
 
 /-- The generated Free inference branch. -/
 noncomputable def inferFreeBranchBT (fs : Proof.Core.Functions) (self : nbe.Engine) (check1 : Bool) (env1 : nbe.EnvId) (e : Std.U32) (i : Std.U32) :
-    Result (core.result.Result nbe.V error_ast.Error × nbe.Engine) := do
+    Result (core.result.Result nbe.V nbe.Failure × nbe.Engine) := do
   let (r, self1) ← Proof.Core.«local» fs self i
   match r with
   | core.result.Result.Ok val => Proof.Core.value_type fs self1 val
@@ -25,7 +25,7 @@ noncomputable def inferFreeBranchBT (fs : Proof.Core.Functions) (self : nbe.Engi
 
 /-- The generated Sort inference branch. -/
 noncomputable def inferSortBranchBT (fs : Proof.Core.Functions) (self : nbe.Engine) (check1 : Bool) (env1 : nbe.EnvId) (e : Std.U32) (l : Std.U32) :
-    Result (core.result.Result nbe.V error_ast.Error × nbe.Engine) := do
+    Result (core.result.Result nbe.V nbe.Failure × nbe.Engine) := do
   let (l1, self1) ← nbe.Engine.import_level self l
   let (l2, self2) ← nbe.Engine.subst_level self1 env1 l1
   if check1
@@ -41,7 +41,7 @@ noncomputable def inferSortBranchBT (fs : Proof.Core.Functions) (self : nbe.Engi
     else
       let e1 ←
         core.convert.IntoFrom.into
-          error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
+          nbe.Failure.Insts.CoreConvertFromShared0Str (toStr
           "undeclared universe parameter")
       ok (core.result.Result.Err e1, self2)
   else
@@ -52,7 +52,7 @@ noncomputable def inferSortBranchBT (fs : Proof.Core.Functions) (self : nbe.Engi
 
 /-- The generated Const inference branch. -/
 noncomputable def inferConstBranchBT (fs : Proof.Core.Functions) (self : nbe.Engine) (check1 : Bool) (env1 : nbe.EnvId) (e : Std.U32) (n1 : Std.U32) :
-    Result (core.result.Result nbe.V error_ast.Error × nbe.Engine) := do
+    Result (core.result.Result nbe.V nbe.Failure × nbe.Engine) := do
   let i ← lift (UScalar.cast .Usize env1)
   let en ←
     alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice nbe.EnvNode)
@@ -67,7 +67,7 @@ noncomputable def inferConstBranchBT (fs : Proof.Core.Functions) (self : nbe.Eng
   | none =>
     let (levels, self1) ← nbe.Engine.const_levels self e
     let (levels1, self2) ← nbe.Engine.subst_list self1 env1 levels
-    let s : _root_.Sum _ ((core.result.Result nbe.V error_ast.Error) × _) ←
+    let s : _root_.Sum _ ((core.result.Result nbe.V nbe.Failure) × _) ←
       if check1
       then
         do
@@ -130,7 +130,7 @@ noncomputable def inferConstBranchBT (fs : Proof.Core.Functions) (self : nbe.Eng
 
 /-- The generated Nat inference branch. -/
 noncomputable def inferNatBranchBT (fs : Proof.Core.Functions) (self : nbe.Engine) (check1 : Bool) (env1 : nbe.EnvId) (e : Std.U32) (v : nbe.View) :
-    Result (core.result.Result nbe.V error_ast.Error × nbe.Engine) := do
+    Result (core.result.Result nbe.V nbe.Failure × nbe.Engine) := do
   let r ← nbe.View.impl.known v self.known.nat (toStr "Nat")
   match r with
   | core.result.Result.Ok val =>
@@ -141,15 +141,15 @@ noncomputable def inferNatBranchBT (fs : Proof.Core.Functions) (self : nbe.Engin
 
 /-- The generated Str inference branch. -/
 noncomputable def inferStrBranchBT (fs : Proof.Core.Functions) (self : nbe.Engine) (check1 : Bool) (env1 : nbe.EnvId) (e : Std.U32) :
-    Result (core.result.Result nbe.V error_ast.Error × nbe.Engine) := do
+    Result (core.result.Result nbe.V nbe.Failure × nbe.Engine) := do
   let (s, self1) ← nbe.Engine.literal self e
   Proof.Core.string_type fs self1 s check1
 
 /-- The generated compound inference branch. -/
 noncomputable def inferCachedBranchBT (fs : Proof.Core.Functions) (self : nbe.Engine) (check1 : Bool) (env1 : nbe.EnvId) (e : Std.U32) (v : nbe.View) :
-    Result (core.result.Result nbe.V error_ast.Error × nbe.Engine) := do
+    Result (core.result.Result nbe.V nbe.Failure × nbe.Engine) := do
   let b ← nbe.View.has_free v e
-  let s : _root_.Sum _ ((core.result.Result nbe.V error_ast.Error) × _) ←
+  let s : _root_.Sum _ ((core.result.Result nbe.V nbe.Failure) × _) ←
     if ¬ b
     then
       do
@@ -185,7 +185,7 @@ noncomputable def inferCachedBranchBT (fs : Proof.Core.Functions) (self : nbe.En
           table.Table.get (BuiltinCopy (nbe.V × Std.U32))
             (Pair.Insts.CoreDefaultDefault nbe.V.Insts.CoreDefaultDefault
             core.default.DefaultU32) self1.s.infer i
-        let s2 : _root_.Sum _ ((core.result.Result nbe.V error_ast.Error) ×
+        let s2 : _root_.Sum _ ((core.result.Result nbe.V nbe.Failure) ×
           _) ←
           match o with
           | none => ok (Sum.inl ())
@@ -208,14 +208,14 @@ noncomputable def inferCachedBranchBT (fs : Proof.Core.Functions) (self : nbe.En
         nbe.Engine.guarded
           ({
             call_once :=
-              Proof.Core.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVError.call_once fs
+              Proof.Core.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFailure.call_once fs
             } :
             core.ops.function.FnOnce
             nbe.Engine.infer.closure
             nbe.Engine
             ((core.result.Result
             nbe.V
-            error_ast.Error)
+            nbe.Failure)
             ×
             nbe.Engine)) { self1 with s := s2 } (check1, key1, e)
       match r with
