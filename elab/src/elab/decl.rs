@@ -69,6 +69,12 @@ impl<C: Core> Elab<C> {
         self.aux_decls.push(d);
     }
 
+    /// Add a constant realized for an older declaration (an equation lemma Lean makes on demand): later elaboration
+    /// of the current declaration sees it, and it is not the command's own, so the gate does not check it.
+    pub fn add_realized(&mut self, c: crate::env::Const) {
+        self.m.add_aux(c);
+    }
+
     /// The hints Lean gives a definition it adds with `mkDefinitionValInferringUnsafe` and regular hints:
     /// one more than `getMaxHeight`, the largest height of the regular definitions its value mentions.
     pub fn regular_hints(&self, e: Expr) -> crate::env::Hints {
