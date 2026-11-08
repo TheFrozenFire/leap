@@ -631,16 +631,10 @@ impl<C: Core> Elab<C> {
             }
             // `(h : Nat.hasNotBit mask i)` with that bit set.
             if let Some(prf) = self.refutable_has_not_bit(t)? {
-                let (_, hargs) = self.m.st_ref().app_args(t);
-                let _ = hargs;
-                let unfolded = self.m.unfold_definition(t).map(|u| self.m.st().head_beta(u));
-                if let Some(ne) = unfolded {
-                    let (_, nargs) = self.m.st_ref().app_args(ne);
-                    let eq = self.mk_eq(nargs[1], nargs[2])?;
-                    let v = self.mk_const_app("absurd", &[u], &[eq, target, prf, h]);
-                    self.m.assign(g, v);
-                    return Ok(true);
-                }
+                let p = self.m.infer(prf)?;
+                let v = self.mk_const_app("absurd", &[u], &[p, target, prf, h]);
+                self.m.assign(g, v);
+                return Ok(true);
             }
             let tw = self.m.whnf_r(t);
             let (f, args) = self.m.st_ref().app_args(tw);
@@ -794,7 +788,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `matchNot?`: `p` of `¬p` or `p → False`.
-    fn match_not(&mut self, t: Expr) -> Option<Expr> {
+    pub(super) fn match_not(&mut self, t: Expr) -> Option<Expr> {
         let t = self.m.whnf_r(t);
         let (f, args) = self.m.st_ref().app_args(t);
         if self.m.st_ref().const_name(f) == Some(self.m.n("Not")) && args.len() == 1 {

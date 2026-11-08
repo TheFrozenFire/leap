@@ -101,6 +101,12 @@ fn command() {
             let mut e = elab::Elab::new(m);
             elab::predef::dev::match_eqs_check(&mut e);
         }
+        Some("splitter-check") => {
+            // splitter-check ENV: the splitters leap-elab makes against the stock ones in the environment.
+            let m = load(&args[2]);
+            let mut e = elab::Elab::new(m);
+            elab::matcher::splitter_check(&mut e);
+        }
         Some("eqns-check") => {
             // eqns-check ENV: the equation lemmas leap-elab makes against the stock ones in the environment.
             let m = load(&args[2]);
