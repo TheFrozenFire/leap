@@ -574,6 +574,31 @@ pub fn truncate<C: Core>(rt: &mut Rt<MetaHost<C>>, n: usize) {
     }
 }
 
+/// The metavariable context for Lean code that a native step calls and continues after: `write_back`'s, as a
+/// version of its own with the engine's save point now, also when there is nothing to add. A context Lean code
+/// then makes from it (or restores to it) brings the engine back to this point; were it an earlier version's
+/// object, the engine would go back to that version's save point and lose what the native step did since
+/// (assignments Lean code does not reach, which the native step still relies on).
+pub fn hand_over<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O> {
+    let n0 = rt.host.sync.versions.len();
+    let r = write_back(rt, m, roots)?;
+    if rt.host.sync.versions.len() > n0 {
+        return Ok(r);
+    }
+    let c = unsafe { copy_ctor(r) };
+    dec(r);
+    let top = &rt.host.sync.versions[n0 - 1];
+    let (open, lmvars, lassigned, depth, mut skipped, known) = (top.open.clone(), top.lmvars.clone(), top.lassigned.clone(), top.depth, top.skipped.clone(), top.mvars);
+    let n = rt.host.elab().m.num_mvars();
+    for i in known as u32..n as u32 {
+        skipped.insert(i);
+    }
+    let saved = rt.host.elab().m.save();
+    inc(c);
+    rt.host.sync.versions.push(Version { obj: c, saved, mvars: n, open, lmvars, lassigned, depth, skipped });
+    Ok(c)
+}
+
 /// After an engine call: `m` (the synchronized context, consumed) with what the engine added that Lean code
 /// reaches from `roots` (the terms and goals it receives) or from what it has, as a new version.
 pub fn write_back<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O> {
