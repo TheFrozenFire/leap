@@ -24,7 +24,7 @@ theorem HandlesOK.appendVals {W H H'} {R : Rd} {vals : alloc.vec.Vec nbe.Slot}
       R.slotVal v = none → H'.val v ≠ .independent) :
     HandlesOK W H' ⟨R.names, { R.s with vals := vals }, R.environment⟩ := by
   have hx := StoreExtends.appendVals R vals hold
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro v slot hs
     by_cases hex : (R.slotVal v).isSome
     · obtain ⟨x, hv⟩ := Option.isSome_iff_exists.mp hex
@@ -75,6 +75,10 @@ theorem HandlesOK.appendVals {W H H'} {R : Rd} {vals : alloc.vec.Vec nbe.Slot}
       rw [hval _ hex]
       exact h.localHeads v i sp hv
     · exact hlocal v i sp hs (by simpa using hex)
+  · exact ⟨hx.vals _ _ h.unused.1, (hval _ (by rw [h.unused.1]; rfl)).trans h.unused.2⟩
+  · intro i sb hs
+    obtain ⟨node, hn, hi, hf, hl, ho⟩ := h.substRoots i sb hs
+    exact ⟨node, hn, hi, hf, hl, by rw [henv]; exact ho⟩
 
 /-- Pushing a value appends one fresh slot with unset memos and returns its index. -/
 theorem push_structure {self self' : nbe.Engine} {val : nbe.Val} {v : nbe.V}
@@ -226,7 +230,7 @@ theorem Inv.push {W G Δ names} {self self' : nbe.Engine} {val : nbe.Val} {v : n
     simp only [index, List.getElem?_cons_zero, Option.some.injEq] at stored
     subst slot
     rfl
-  refine ⟨⟨?_, h.current, h.scope, ?_, ?_, hcache, ?_, ?_, h.prefixes.transfer hx rfl rfl, h.termStore, rootPreserved, {h.clearable with }, hdomains⟩,
+  refine ⟨⟨?_, h.current, h.scope, ?_, ?_, hcache, ?_, ?_, h.prefixes.transfer hx rfl rfl, h.termStore, rootPreserved, {h.clearable with }, hdomains, h.localFresh⟩,
     ⟨fun _ _ hs => hs, fun _ _ _ hl => hl,
       fun w x hw => hgv w (by rw [hw]; rfl), fun _ _ _ => rfl, fun _ _ _ => rfl⟩, hx, ?_⟩
   · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_, h.frame.termLocals, h.frame.recorded⟩
@@ -241,7 +245,7 @@ theorem Inv.push {W G Δ names} {self self' : nbe.Engine} {val : nbe.Val} {v : n
     intro view e n hv hn
     cases Result.ok_injective hv
     exact h.world.terms _ _ _ rfl hn
-  · refine ⟨h.store.extended, ?_, h.store.emptySpine, h.store.rootEnv.mono hx, h.store.spines, h.store.universes, ?_,
+  · refine ⟨h.store.extended, ?_, h.store.emptySpine, h.store.rootEnv.mono hx, (by first | exact h.store.emptyLevels | exact hx.lvls h.store.emptyLevels), h.store.spines, h.store.universes, ?_,
       ⟨hvlen, h.store.bounds.envs, h.store.bounds.spines, h.store.bounds.lists⟩⟩
     · intro w n l c sp hw
       obtain ⟨slot, hs, hsl⟩ := Option.map_eq_some_iff.mp hw

@@ -75,7 +75,10 @@ theorem inferCached_specBT {W names fs} (ih : CoreSpec W names fs)
     obtain ⟨T, hT, hscT, hoT, hatT⟩ := hq2 t ht
     refine ⟨T, hT, fun k hk => hscT k (hsc1 k hk), hoT.trans ho, ?_⟩
     cases b with
-    | false => exact (hatT.restrict ho).mono fun Δ'' ht => hagree Δ'' _ σ' σ e T (hnofree rfl) ha1.symm ht
+    | false =>
+      intro Δ'' hc hallow hp hsc
+      exact hagree Δ'' _ σ' σ e T (hi2.rigidFree_of_current hc) (hnofree rfl) ha1.symm
+        ((hatT.restrict ho) Δ'' hc hallow hp hsc)
     | true =>
       have hkeyeq : key = env := by
         have heq : (self, env) = (en1, key) := Sum.inl.inj (Result.ok_injective hphase)

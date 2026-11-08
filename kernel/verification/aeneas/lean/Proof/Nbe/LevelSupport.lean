@@ -155,8 +155,8 @@ theorem Inv.levelStore {W G Δ names} {en : nbe.Engine}
     Inv W G Δ names {en with s := levelStore en.s u lists ids eqs} := by
   have hx := StoreExtends.levelStore (Rd.ofEngine names en) u lists ids eqs hu hl
   refine ⟨?_, h.current, h.scope, ?_,
-    ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, h.store.spines, hw, h.store.strings, ⟨h.store.bounds.vals, h.store.bounds.envs, h.store.bounds.spines, hb⟩⟩,
-    h.cache.levelStore u lists ids eqs hu hl hids heq, ?_, ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl, { h.clearable with }, (by first | exact h.domainPrefixes | exact h.domainPrefixes.of_eq (by assumption) rfl)⟩
+    ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, (by first | exact h.store.emptyLevels | exact hx.lvls h.store.emptyLevels), h.store.spines, hw, h.store.strings, ⟨h.store.bounds.vals, h.store.bounds.envs, h.store.bounds.spines, hb⟩⟩,
+    h.cache.levelStore u lists ids eqs hu hl hids heq, ?_, ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl, { h.clearable with }, (by first | exact h.domainPrefixes | exact h.domainPrefixes.of_eq (by assumption) rfl), h.localFresh⟩
   · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_, h.frame.termLocals, h.frame.recorded⟩
     · intro i l hl
       obtain ⟨info, term, ht, hi, hidx, hv, hr, he⟩ := h.frame.locals i l hl
@@ -169,6 +169,6 @@ theorem Inv.levelStore {W G Δ names} {en : nbe.Engine}
     intro view e n hv hn
     cases Result.ok_injective hv
     exact h.world.terms _ e n rfl hn
-  · exact ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty, h.handles.localHeads⟩
+  · exact ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty, h.handles.localHeads, h.handles.unused, h.handles.substRoots⟩
 
 end Kernel.Proof.Nbe

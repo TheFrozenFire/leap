@@ -65,7 +65,7 @@ theorem CEnv.LocalPrefixCells.congr (h : W'.node = W.node) {n} : ∀ {cells : Li
 end
 
 theorem HandlesOK.congr (h : W'.node = W.node) {H R} (hh : HandlesOK W H R) : HandlesOK W' H R :=
-  ⟨fun v slot hs => (hh.slots v slot hs).congr h, hh.envs, hh.spines, hh.root, hh.empty, hh.localHeads⟩
+  ⟨fun v slot hs => (hh.slots v slot hs).congr h, hh.envs, hh.spines, hh.root, hh.empty, hh.localHeads, hh.unused, hh.substRoots⟩
 
 theorem FrameTermScopes.congr (h : W'.node = W.node) {G Δ R} (ht : FrameTermScopes W G Δ R) :
     FrameTermScopes W' G Δ R :=

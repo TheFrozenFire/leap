@@ -679,6 +679,7 @@ import Proof.Nbe.Conversion
 import Proof.Nbe.ConversionActions
 import Proof.Nbe.ConversionEffects
 import Proof.Nbe.ConversionFootprint
+import Proof.Nbe.ConversionSymmetryObstruction
 import Proof.Nbe.CoreApplications
 import Proof.Nbe.CoreFootprints
 import Proof.Nbe.CoreOrder
@@ -725,8 +726,11 @@ import Proof.Nbe.GrowLocalsBE
 import Proof.Nbe.GuardBE
 import Proof.Nbe.HeadComparisonBC
 import Proof.Nbe.HeadFootprintBT
+import Proof.Nbe.HeadMaterializationBT
 import Proof.Nbe.IORel
+import Proof.Nbe.IdentityLevelsBR
 import Proof.Nbe.ImportLevelPrimitiveBE
+import Proof.Nbe.InferAgreement
 import Proof.Nbe.InferAppsBT
 import Proof.Nbe.InferBT
 import Proof.Nbe.InferBinderLevelPrefix
@@ -845,10 +849,13 @@ import Proof.Nbe.ProofIrrelevance
 import Proof.Nbe.ProofOnlyFootprint
 import Proof.Nbe.PropFootprintBT
 import Proof.Nbe.Provenance
+import Proof.Nbe.ProvenanceAlign
 import Proof.Nbe.ProvenanceBody
 import Proof.Nbe.ProvenanceCases
 import Proof.Nbe.ProvenanceClosure
 import Proof.Nbe.ProvenanceCodomain
+import Proof.Nbe.ProvenanceDesig
+import Proof.Nbe.ProvenanceDeterminacy
 import Proof.Nbe.ProvenanceEta
 import Proof.Nbe.ProvenanceGap
 import Proof.Nbe.ProvenanceInfer
@@ -858,6 +865,7 @@ import Proof.Nbe.ProvenanceJoin
 import Proof.Nbe.ProvenanceLit
 import Proof.Nbe.ProvenanceNative
 import Proof.Nbe.ProvenanceOrder
+import Proof.Nbe.ProvenanceOrderCases
 import Proof.Nbe.ProvenanceProj
 import Proof.Nbe.ProvenanceSlot
 import Proof.Nbe.QuotFootprint
@@ -943,6 +951,7 @@ import Proof.Nbe.Signature
 import Proof.Nbe.SignatureSupport
 import Proof.Nbe.Sized
 import Proof.Nbe.SizedInversion
+import Proof.Nbe.SizedRename
 import Proof.Nbe.SortFootprintBT
 import Proof.Nbe.SortLevelPrefix
 import Proof.Nbe.SortPrimitiveBE
@@ -971,6 +980,9 @@ import Proof.Nbe.StringSupportBE
 import Proof.Nbe.StructuralNames
 import Proof.Nbe.StructureEta
 import Proof.Nbe.SubstLevelPrimitiveBE
+import Proof.Nbe.SubstListPrimitiveBE
+import Proof.Nbe.SubstRootInvariant
+import Proof.Nbe.SubstRootPrimitiveBR
 import Proof.Nbe.Support
 import Proof.Nbe.TableBE
 import Proof.Nbe.TableClearable
