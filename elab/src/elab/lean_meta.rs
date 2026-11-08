@@ -93,6 +93,39 @@ thread_local! {
     static META_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// The builtin entries of the `KeyedDeclsAttribute` constant `attr` (`[builtin_tactic]`, `[builtin_macro]`), which
+/// its `[builtin_init]` initializers put in its `tableRef`, an `SMap` (a `Std.HashMap` stage, then a
+/// `PersistentHashMap`) from syntax kind to a list of `AttributeEntry { key, declName; value }`: the syntax kind and
+/// the declaration.
+fn builtin_entries<H: Host>(rt: &mut Rt<H>, attr: &str) -> Vec<(String, u32)> {
+    let Some(f) = rt.find(mk_name(attr)) else { return Vec::new() };
+    let Ok(a) = rt.call(f, &[]) else { return Vec::new() };
+    let mut out = Vec::new();
+    unsafe {
+        let table = *cell_val(ctor_get(a as O, 1));
+        let mut kvs = Vec::new();
+        // `Std.HashMap` (its `Raw`: size, buckets of `AssocList`s, `cons k v tail` with tag 1).
+        let bs = ctor_get(ctor_get(table, 0), 1);
+        for i in 0..array_size(bs) {
+            let mut c = array_get(bs, i);
+            while !is_scalar(c) {
+                kvs.push((ctor_get(c, 0), ctor_get(c, 1)));
+                c = ctor_get(c, 2);
+            }
+        }
+        phm::phm_all(ctor_get(table, 1), &mut kvs);
+        for (k, mut l) in kvs {
+            let key = name_string(k);
+            while !is_scalar(l) {
+                let decl = ctor_get(ctor_get(ctor_get(l, 0), 0), 1);
+                out.push((key.clone(), rt.fun_id(decl)));
+                l = ctor_get(l, 1);
+            }
+        }
+    }
+    out
+}
+
 /// The entries of a `KeyedDeclsAttribute` (a `ScopedEnvExtension` of `OLeanEntry { key, declName }`:
 /// `Entry.global e` or `Entry.scoped ns e`), over all modules in import order: the declaration, and the
 /// namespace a scoped one needs active.
@@ -193,12 +226,22 @@ impl<C: Core> Meta<C> {
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_default();
         let t = std::time::Instant::now();
-        let n = rt.io_inits.len();
-        let failed = rt.run_io_inits();
+        let n = rt.init_order.len();
+        let failed = rt.run_inits();
         eprintln!("meta layer: ran {n} initializers in {:?}, {} failed", t.elapsed(), failed.len());
         if std::env::var_os("LEAP_TRACE_META").is_some() {
             for f in &failed {
                 eprintln!("[init] failed: {f}");
+            }
+        }
+        for (attr, table) in [("Lean.Elab.macroAttribute", 0), ("Lean.Elab.Tactic.tacticElabAttribute", 1)] {
+            let es = builtin_entries(&mut rt, attr);
+            let t = if table == 0 { &mut rt.host.macros } else { &mut rt.host.tactics };
+            for (k, f) in es {
+                let v = t.entry(k).or_default();
+                if !v.iter().any(|&(g, _)| g == f) {
+                    v.push((f, None));
+                }
             }
         }
         rt.trace = std::env::var_os("LEAP_TRACE_META_IR").is_some();

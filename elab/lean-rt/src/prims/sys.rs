@@ -203,6 +203,29 @@ fn promise_result_opt<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     o(p)
 }
 
+// Mutexes: one thread runs, so a mutex is a placeholder that is always free.
+fn mutex_new<H: Host>(_: &mut Rt<H>, _: &[u64]) -> R<u64> {
+    o(bx(0))
+}
+fn mutex_lock<H: Host>(_: &mut Rt<H>, _: &[u64]) -> R<u64> {
+    o(bx(0))
+}
+fn mutex_try_lock<H: Host>(_: &mut Rt<H>, _: &[u64]) -> R<u64> {
+    Ok(1)
+}
+/// `IO.getRandomBytes (n)`: deterministic bytes (they seed `IO.stdGenRef`), so that runs repeat.
+fn random_bytes<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+    let n = a[0] as usize;
+    let bytes: Vec<u8> = (0..n).map(|i| (i as u8).wrapping_mul(151).wrapping_add(17)).collect();
+    o(io_ok(super::string::mk_byte_array(&bytes)))
+}
+/// The defaults of a Lean built without memory or heartbeat limits, verbose.
+fn zero_nat<H: Host>(_: &mut Rt<H>, _: &[u64]) -> R<u64> {
+    o(bx(0))
+}
+fn true_<H: Host>(_: &mut Rt<H>, _: &[u64]) -> R<u64> {
+    Ok(1)
+}
 // `IO`.
 fn heartbeats<H: Host>(rt: &mut Rt<H>, _: &[u64]) -> R<u64> {
     o(mk_nat_u64(rt.calls))
@@ -328,6 +351,19 @@ pub fn register<H: Host>(rt: &mut Rt<H>) {
         ("IO.cancel", io_cancel, b),
         ("IO.checkCanceled", io_check_canceled, b),
         ("IO.Promise.new", promise_new, d),
+        ("Std.BaseMutex.new", mutex_new, b),
+        ("Std.BaseMutex.lock", mutex_lock, b),
+        ("Std.BaseMutex.tryLock", mutex_try_lock, b),
+        ("Std.BaseMutex.unlock", mutex_lock, b),
+        ("IO.getRandomBytes", random_bytes, b),
+        ("_private.Lean.Shell.0.Lean.Internal.getDefaultMaxMemory", zero_nat, b),
+        ("_private.Lean.Shell.0.Lean.Internal.getDefaultMaxHeartbeat", zero_nat, b),
+        ("_private.Lean.Shell.0.Lean.Internal.getDefaultVerbose", true_, b),
+        ("Lean.Internal.getDefaultMaxMemory", zero_nat, b),
+        ("Lean.Internal.getDefaultMaxHeartbeat", zero_nat, b),
+        ("Lean.Internal.getDefaultVerbose", true_, b),
+        ("_private.Init.Meta.Defs.0.Lean.version.getPatch", zero_nat, b),
+        ("_private.Lean.DocString.Links.0.Lean.getManualRoot", empty_string, b),
         ("IO.Promise.resolve", promise_resolve, d),
         ("IO.Promise.result?", promise_result_opt, b),
         ("IO.getNumHeartbeats", heartbeats, b),
