@@ -45,7 +45,7 @@ theorem ctor_types_spec {before after constructors}
 /-- Every constructor signature has full typing evidence and an inferred type reducing to a structurally read sort in the final term world. -/
 theorem ctor_types_refines {W names}
     (core : ∀ world, Needs.EvaluatorCore world names)
-    (extension : Needs.EnginePostTermsExtend names) (readback : Needs.Readback names)
+    (gate : Needs.NativeTermsFrame) (readback : Needs.Readback names)
     {before after constructors G Δ σ context}
     (h : inductive.ctor_types before constructors = ok (.Ok (), after))
     (inv : Inv W G Δ names before.en) (closed : W.Closed)
@@ -58,7 +58,7 @@ theorem ctor_types_refines {W names}
       (fun world d _ _ _ => List.Forall
         (CheckEvidence world d σ after.en.t after.en.env (localTypes context))
         (constructors.val.map (fun ctor => (.sort, ctor.d.ty)))) :=
-  (ctor_types_spec h).refines core extension readback inv closed ambient hw telescope root below scopeInput
+  (ctor_types_spec h).refines core gate readback inv closed ambient hw telescope root below scopeInput
 
 /-- Constructor rechecking transfers the parser's actual stores into its fresh checker and back, retaining the complete ordered checking sequence. -/
 theorem check_ctor_types_spec {before after params constructors}

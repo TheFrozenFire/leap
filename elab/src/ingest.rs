@@ -1,7 +1,7 @@
 //! Building the environment snapshot from the binary lean4export streams of its modules (`leapexport --modules`,
 //! see `bench/term-elab/export/LeapExport/Binary.lean`): their records in order, each a tag byte and its fields.
 use crate::env::{Const, Env, Hints, Kind, ModuleRec, RecRule, Store};
-use crate::expr::{Base, E, Expr, Exprs, Node, BI};
+use crate::expr::{self, Base, E, Expr, Exprs, Node, BI};
 use crate::level::{LNode, Level, LevelStore};
 use crate::name::{Name, Names};
 use num_bigint::BigUint;
@@ -235,16 +235,17 @@ impl Builder {
 /// The environment of the module exports in `dir` (`leapexport --modules=DIR`): `i.bin` for the `i`-th module
 /// of `modules.txt`, each numbering its names, levels and expressions from its start.
 /// The environment of the module exports in `dir` (`leapexport --modules=DIR`): `i.bin` for the `i`-th module
-/// of `modules.txt`, each numbering its names, levels and expressions from its start, with the record of each module.
-/// The modules up to the first whose export differs from what the snapshot in `snap` was built from are not ingested
-/// again: the snapshot up to them is the state after them, as ingesting appends.
-pub fn build(dir: &std::path::Path, snap: &std::path::Path) -> (Store, Env, Vec<ModuleRec>) {
+/// of `modules.txt`, each numbering its names, levels and expressions from its start, with the record of each module
+/// and the table of the terms. The modules up to the first whose export differs from what the snapshot in `snap`
+/// was built from are not ingested again: the snapshot up to them is the state after them, as ingesting appends.
+pub fn build(dir: &std::path::Path, snap: &std::path::Path) -> (Store, Env, Vec<ModuleRec>, Vec<u32>) {
     let n = std::fs::read_to_string(dir.join("modules.txt")).expect("modules.txt").lines().count();
     let exports: Vec<&[u8]> = (0..n).map(|i| crate::env::map(&dir.join(format!("{i}.bin")))).collect();
     let hashes: Vec<u64> = exports.iter().map(|e| hash(e)).collect();
     let mut recs = crate::env::read_modules(snap);
     let keep = recs.iter().zip(&hashes).take_while(|(r, h)| r.hash == **h).count();
     recs.truncate(keep);
+    let prefix = recs.last().map(|r| r.bounds[4] as usize);
     let (st, consts) = match recs.last() {
         Some(r) => crate::env::load_prefix(snap, &r.bounds),
         None => {
@@ -265,7 +266,20 @@ pub fn build(dir: &std::path::Path, snap: &std::path::Path) -> (Store, Env, Vec<
         let bounds = [st.names.len(), st.names.sym_count(), st.lv.len(), st.lv.list_len(), st.ex.len(), st.ex.bignats.len(), st.ex.strs.len(), b.consts.len()];
         recs.push(ModuleRec { hash: hashes[i], bounds: bounds.map(|x| x as u32) });
     }
-    (b.st, Env::new(b.consts), recs)
+    // The table of the snapshot's terms is the one a full build makes: its prefix's with the new terms inserted in
+    // order, when it keeps its size.
+    let [base, new] = b.st.ex.info_parts();
+    let table = match prefix {
+        Some(p) if expr::table_cap(b.st.ex.len()) == b.st.ex.base_table_len() => {
+            let mut t = crate::env::prefix_table(snap, p);
+            for (j, inf) in new.iter().enumerate() {
+                expr::table_insert(&mut t, (p + j) as u32, inf.hash);
+            }
+            t
+        }
+        _ => expr::build_table(&[base, new]),
+    };
+    (b.st, Env::new(b.consts), recs, table)
 }
 
 /// A hash of a module's export, to tell whether it changed.

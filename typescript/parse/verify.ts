@@ -11,7 +11,8 @@ type Ty =
   | { k: 'int' } | { k: 'num' } | { k: 'bool' } | { k: 'str' }
   | { k: 'arr'; el: Prim }
   | { k: 'rec'; name: string }
-  | { k: 'recs'; name: string };
+  | { k: 'recs'; name: string }
+  | { k: 'cls'; name: string };
 /** The kind of a pure expression: a scalar, or an array read, which is an element or `undefined`. */
 type Kind = 'int' | 'num' | 'bool' | 'str' | 'numU' | 'boolU' | 'strU';
 type Var = { name: string; ty: Ty; param: boolean; node: ts.Node };
@@ -42,12 +43,18 @@ type FnInfo = {
   emit: () => string;
 };
 type RecordType = { name: string; fields: [string, Prim][] };
-type CPart = Part & { contractInfo: { fc: FunctionContract; cspec: (xs: string[], r: string | undefined) => { ok: string[]; req: string[]; post: string[] };
+/** A function, or a constructor, method or getter of a class; a class declaration stands for its implicit constructor. */
+type Unit = ts.FunctionDeclaration | ts.MethodDeclaration | ts.ConstructorDeclaration | ts.GetAccessorDeclaration | ts.ClassDeclaration;
+type FieldInfo = { name: string; ty: Ty; init: ts.Expression | undefined; node: ts.PropertyDeclaration };
+/** A class: its fields in order, its units, its constructor and its invariant. */
+type ClassInfo = { name: string; node: ts.ClassDeclaration; fields: FieldInfo[]; units: Unit[]; ctor?: ts.ConstructorDeclaration; invariant: Tag[] };
+type CPart = Part & { contractInfo: { fc: FunctionContract; cspec: (xs: string[], r: string | undefined) => { ok: string[]; req: string[]; post: string[]; reqNames: string[]; postNames: string[] };
+  prologue: string[]; classInv: boolean;
   loops: { k: number; node: ts.WhileStatement | ts.ForStatement; kind: 'while' | 'for'; tags: Tag[]; top: number; init: string[] }[];
-  topModels: string[]; callSites: { g: string; node: ts.CallExpression; binds: string[]; args: string[]; scs: Scope[] }[];
+  topModels: string[]; callSites: { g: string; node: ts.Expression; binds: string[]; args: string[]; scs: Scope[] }[];
   init: string; recArgs: string; invariant: (tags: Tag[]) => string } };
 type Part = {
-  f: ts.FunctionDeclaration; name: string; info: FnInfo; decls: string; declsB: string;
+  f: Unit; name: string; info: FnInfo; decls: string; declsB: string;
   measure: string; pBinders: string; pNames: string; recArgs: string; proof: string; specArgs: string;
 };
 /** The modules `verify_ts` has verified: the real path of each, with the Lean namespace of its models. */
@@ -64,7 +71,7 @@ const q = (s: string) => `«${s}»`;
 const str = JSON.stringify;
 const indent = (s: string, n = 2) => s.split('\n').map(l => l ? ' '.repeat(n) + l : l).join('\n');
 const numberLit = (v: number) => `(⟨0x${numberBits(v)}⟩ : JS.Number)`;
-const isObj = (t: Ty) => t.k === 'arr' || t.k === 'rec' || t.k === 'recs';
+const isObj = (t: Ty) => t.k === 'arr' || t.k === 'rec' || t.k === 'recs' || t.k === 'cls';
 const primLean: { [k in Prim]: string } = { num: 'JS.Number', bool: 'Bool', str: 'JS.JSString' };
 const tyEq = (a: Ty, b: Ty) => JSON.stringify(a) === JSON.stringify(b);
 const jsString = (s: string) => `(JS.JSString.ofString ${str(s)})`;
@@ -105,8 +112,24 @@ function analyze(file: string, verified: Verified, ns: string): { text: string; 
   out.push(`import_js ${str(tr.file)}`);
   // Records: interfaces and object type aliases with primitive fields.
   const records = new Map<string, RecordType>();
-  const decls: ts.FunctionDeclaration[] = [];
+  const decls: Unit[] = [];
+  const classes = new Map<string, ClassInfo>();
+  /** The units of the module: its functions and its classes' constructors, methods and getters. */
+  const unitNames = new Map<Unit, string>();
+  const classOf = new Map<Unit, ClassInfo>();
+  /** The index of each function and class declaration in the module's body. */
+  const bodyIndex = new Map<ts.Node, number>();
+  const classDecls: ts.ClassDeclaration[] = [];
   for (const s of source.statements) {
+    // Imports that TypeScript erases, of types only, are not part of the program.
+    if (ts.isImportDeclaration(s)) continue;
+    if (ts.isFunctionDeclaration(s) || ts.isClassDeclaration(s)) bodyIndex.set(s, bodyIndex.size);
+    if (ts.isClassDeclaration(s)) {
+      if (!s.name) fail(s, 'a class has a name');
+      classDecls.push(s);
+      classes.set(s.name!.text, { name: s.name!.text, node: s, fields: [], units: [], invariant: [] });
+      continue;
+    }
     if (ts.isInterfaceDeclaration(s) || ts.isTypeAliasDeclaration(s)) {
       const members = ts.isInterfaceDeclaration(s) ? s.members : ts.isTypeLiteralNode(s.type) ? s.type.members : fail(s, 'type aliases declare records');
       if (s.typeParameters || (ts.isInterfaceDeclaration(s) && s.heritageClauses)) fail(s, 'records have fixed fields');
@@ -120,19 +143,21 @@ function analyze(file: string, verified: Verified, ns: string): { text: string; 
       records.set(s.name.text, { name: s.name.text, fields });
       continue;
     }
-    if (ts.isImportDeclaration(s)) continue;
     if (ts.isExportDeclaration(s) && s.moduleSpecifier) fail(s, 're-exports are unsupported in verified modules');
-    if (!ts.isFunctionDeclaration(s) || !s.name || !s.body) fail(s, 'verification requires named function declarations, imports, interfaces and type aliases');
+    if (!ts.isFunctionDeclaration(s) || !s.name || !s.body) fail(s, 'verification requires named function declarations, classes, imports, interfaces and type aliases');
     decls.push(s);
+    unitNames.set(s, s.name!.text);
   }
-  const fnNames = new Set(decls.map(d => d.name!.text));
+  const fnNames = new Set(decls.map(d => nameOf(d)));
+  for (const s of classDecls) collectClass(s);
   const contracts = readContracts(source, fail);
   checkContracts(tr.file, source, contracts);
-  const noContract: FunctionContract = { requires: [], ensures: [], decreases: undefined, spec: false };
-  const contractOf = (f: ts.FunctionDeclaration) => contracts.functions.get(f) ?? noContract;
+  for (const c of classes.values()) c.invariant = contracts.classes.get(c.node) ?? [];
+  const noContract: FunctionContract = { requires: [], ensures: [], decreases: undefined, spec: false, noinvariant: false };
+  const contractOf = (f: Unit) => contracts.functions.get(f) ?? noContract;
   /** The functions with `_spec` theorems, those with contracts, and the `@spec` functions. */
   const specNames = new Set<string>(), contractNames = new Set<string>();
-  const specFnNames = new Set(decls.filter(d => contractOf(d).spec).map(d => d.name!.text));
+  const specFnNames = new Set(decls.filter(d => contractOf(d).spec).map(d => nameOf(d)));
   const partOf = new Map<string, CPart>();
   // Imported functions: each named import of a function a verified module exports. A runtime
   // import binds the function, and this module's environment predicate includes that of its
@@ -193,8 +218,8 @@ function analyze(file: string, verified: Verified, ns: string): { text: string; 
   const envOf = (g: string) => { const i = imported.get(g); return i ? `.${q(i.key + '/env')}` : ''; };
   const closureOf = (g: string) => { const i = imported.get(g); return `${envOf(g)}.${q((i ? i.fn.name : g) + '_closure')}`; };
   // Strongly connected components of the call graph, callees first.
-  const calls = new Map(decls.map(d => [d.name!.text, callees(d, false)]));
-  const contractCalls = new Map(decls.map(d => [d.name!.text, callees(d, true)]));
+  const calls = new Map(decls.map(d => [nameOf(d), callees(d, false)]));
+  const contractCalls = new Map(decls.map(d => [nameOf(d), callees(d, true)]));
   const sccs = contractOrder(tarjan());
   const sccOf = new Map<string, string[]>();
   for (const c of sccs) for (const n of c) sccOf.set(n, c);
@@ -204,31 +229,39 @@ function analyze(file: string, verified: Verified, ns: string): { text: string; 
     ts.forEachChild(n, findMath);
   };
   findMath(source);
-  const order = sccs.flat().map(n => decls.find(d => d.name!.text === n)!);
+  const order = sccs.flat().map(n => decls.find(d => nameOf(d) === n)!);
   const fnLoc = (n: string) => { const i = imported.get(n); return q(i ? `${i.key}/${i.fn.name}_fn` : n + '_fn'); };
   const env = q(stem + '_Env');
   /** The location parameters of the environment predicate: of the module's functions, `Math`,
   and for each imported module its environment record and its predicate's parameters. */
-  const locRaw = [...order.map(d => d.name!.text + '_fn'), ...(moduleMath ? ['mo'] : []),
+  const locRaw = [...order.map(d => nameOf(d) + '_fn'), ...(moduleMath ? ['mo'] : []),
     ...importedModules.flatMap(m => [`${m.key}/menv`, ...m.iface.locs.map(l => `${m.key}/${l}`)])];
   const locNames = locRaw.map(q);
   const locs = locNames.map(l => `(${l} : Loc)`).join(' ');
   const locsImplicit = locNames.map(l => `{${l} : Loc}`).join(' ');
   const locArgs = locNames.join(' ');
   const infos = new Map<string, FnInfo>();
+  /** Whether the module's models are linked to the deep semantics: modules with classes have models and contracts only. */
+  const linked = classes.size === 0;
   for (const [g, { fn }] of imported) infos.set(g, { ...fn.info, name: g, scc: [] });
   for (const r of records.values()) {
     out.push(`structure ${q(r.name)} where\n${r.fields.map(([f, k]) => `  ${q(f)} : ${primLean[k]}`).join('\n')}\n  deriving DecidableEq, Inhabited`);
     out.push(`/-- The data properties of a \`${r.name}\` record. -/\ndef ${q(r.name + '_fields')} (r : ${q(r.name)}) : Fields :=\n  [${r.fields.map(([f]) => `(.string ${jsString(f)}, .data (Enc.enc r.${q(f)}))`).join(', ')}]\n\ninstance : JS.Shallow.Record ${q(r.name)} := ⟨${q(r.name + '_fields')}⟩`);
   }
+  for (const c of classes.values()) {
+    out.push(at(c.node, `/-- The state of a \`${c.name}\` instance: its fields. -/\nstructure ${q(c.name)} where\n${c.fields.map(fl => `  ${q(fl.name)} : ${leanType(fl.ty)}`).join('\n')}\n  deriving DecidableEq, Inhabited\n\n/-- The keys of the fields of a \`${c.name}\` instance, in order. -/\ndef ${q(c.name + '_keys')} : List JS.JSString := [${c.fields.map(fl => jsString(fl.name)).join(', ')}]`));
+    for (const t of c.invariant) { const w = (n: ts.Node) => { if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && strip(n.expression.expression).kind === ts.SyntaxKind.ThisKeyword) fail(n, 'a class invariant reads fields and calls no methods'); ts.forEachChild(n, w); }; w(t.expr); }
+    const env = new Map<string, CV>([['this', vOf('«this»', { k: 'cls', name: c.name })]]);
+    if (c.invariant.length) out.push(at(c.node, `/-- The invariant of \`${c.name}\`. -/\n@[ts_model, ts_simp] def ${q(c.name)}.Inv («this» : ${q(c.name)}) : Prop :=\n  ${c.invariant.map(t => asProp(logic(t.expr, env, undefined), t.expr)).join(' ∧ ')}`));
+  }
   // The declarations of every function come first; the module environment refers to them.
-  for (const d of decls) {
-    const n = d.name!.text;
+  for (const d of linked ? decls as ts.FunctionDeclaration[] : []) {
+    const n = nameOf(d);
     const ps = d.parameters.map(p => p.name.getText(source));
-    out.push(`namespace ${q(n)}\n\ndef «fn» : JS.Function := match ${q(stem)}.module.body[${decls.indexOf(d)}]? with\n  | some (JS.Stmt.funDecl _ f) => f\n  | _ => default\n\ndef stmts : List Stmt := match «fn» with | .mk _ _ _ b _ => b\n\ntheorem fn_eq : «fn» = .mk (some ${str(n)}) [${ps.map(x => `.ident ${str(x)}`).join(', ')}] none stmts .normal := rfl\n\nend ${q(n)}`);
+    out.push(`namespace ${q(n)}\n\ndef «fn» : JS.Function := match ${q(stem)}.module.body[${bodyIndex.get(d)}]? with\n  | some (JS.Stmt.funDecl _ f) => f\n  | _ => default\n\ndef stmts : List Stmt := match «fn» with | .mk _ _ _ b _ => b\n\ntheorem fn_eq : «fn» = .mk (some ${str(n)}) [${ps.map(x => `.ident ${str(x)}`).join(', ')}] none stmts .normal := rfl\n\nend ${q(n)}`);
   }
   const envFields: [string, string, string][] = order.flatMap(d => {
-    const n = d.name!.text;
+    const n = nameOf(d);
     return [[q(n + '_binding'), `lookupValue s menv ${str(n)} = some (.object ${fnLoc(n)})`, `(lookupValue_envs_eq hk.env hm _).trans h.${q(n + '_binding')}`] as [string, string, string],
       [q(n + '_closure'), `ClosureAt s ${fnLoc(n)} ${q(n)}.fn menv`, `ClosureAt.keepsBut h.${q(n + '_closure')} hk hown`] as [string, string, string]];
   });
@@ -239,19 +272,19 @@ function analyze(file: string, verified: Verified, ns: string): { text: string; 
     envFields.push([q(m.key + '/env'), `${m.iface.env} s ${menvB} realm ${m.iface.locs.map(l => q(`${m.key}/${l}`)).join(' ')}`, `h.${q(m.key + '/env')}.keepsBut hk (Nat.lt_trans h.${older} hm) hown`]);
   }
   for (const [g, i] of imported) if (i.key) envFields.push([q(g + '_binding'), `lookupValue s menv ${str(g)} = some (.object ${fnLoc(g)})`, `(lookupValue_envs_eq hk.env hm _).trans h.${q(g + '_binding')}`]);
-  out.push(`/-- The module's functions, the realm values they read, and the imported functions with the environments of their modules, from the closures' environment \`menv\`. -/\nstructure ${env} (s : State) (menv : EnvLoc) (realm : State) ${locs} : Prop where\n${envFields.map(([n, t]) => `  ${n} : ${t}`).join('\n')}`);
-  out.push(`/-- The environment is kept by a state that keeps its records and every object other than \`owned\`, which holds no closure. -/
+  if (linked) out.push(`/-- The module's functions, the realm values they read, and the imported functions with the environments of their modules, from the closures' environment \`menv\`. -/\nstructure ${env} (s : State) (menv : EnvLoc) (realm : State) ${locs} : Prop where\n${envFields.map(([n, t]) => `  ${n} : ${t}`).join('\n')}`);
+  if (linked) out.push(`/-- The environment is kept by a state that keeps its records and every object other than \`owned\`, which holds no closure. -/
 theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm : State} ${locsImplicit}
     (h : ${env} s menv realm ${locArgs}) (hk : KeepsBut s s' owned) (hm : menv < s.envs.size)
     (hown : ∀ l' ∈ owned, ∀ o, s.obj? l' = some o → ∀ c, o.kind ≠ .closure c) :
     ${env} s' menv realm ${locArgs} :=
   ⟨${envFields.map(f => f[2]).join(',\n    ')}⟩`);
-  out.push(`theorem ${env}.of_rep {σ ν : Type} [VarNames ν] [Vars σ ν] {Δ : Fn ν} {L : ν → Loc} {Es : List EnvLoc} {scs : List (Scope ν)} {s : σ} {st : State} ${locsImplicit}
+  if (linked) out.push(`theorem ${env}.of_rep {σ ν : Type} [VarNames ν] [Vars σ ν] {Δ : Fn ν} {L : ν → Loc} {Es : List EnvLoc} {scs : List (Scope ν)} {s : σ} {st : State} ${locsImplicit}
     (h : ${env} Δ.s₀ Δ.menv Δ.realm ${locArgs}) (hr : RepL Δ L Es scs s st)
     (hown : ∀ l' ∈ Δ.owned, ∀ o, Δ.s₀.obj? l' = some o → ∀ c, o.kind ≠ .closure c) :
     ${env} st Δ.menv Δ.realm ${locArgs} :=
   h.keepsBut hr.keeps hr.menv hown`);
-  for (const c of sccs) out.push(...component(c.map(n => decls.find(d => d.name!.text === n)!)));
+  for (const c of sccs) out.push(...component(c.map(n => decls.find(d => nameOf(d) === n)!)));
   // The models' operations with short names are qualified, so that the namespaces open around
   // `verify_ts` do not make them ambiguous.
   const qualified = out.join('\n\n').split('\n').map(l => l.includes('/--') ? l : l.replace(/(?<![.\w«'])(lt|gt|le|ge|eq|eqU|read|idx|upd|len)(?= )/g, 'JS.Shallow.$1')).join('\n');
@@ -264,17 +297,381 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
   }
   return { text, iface: { env: ref(stem + '_Env'), locs: locRaw, fns } };
 
+  // The translation of contract expressions over Lean values.
+  type CT = 'prop' | 'nat' | Ty;
+  /** A contract value: its Lean code and type, whether it is a call of a model, and for a result of `T | null` the `Option` it reads. */
+  type CV = { code: string; ty: CT; call?: boolean; opt?: string };
+  function isNat(t: CT) { return t === 'nat'; }
+  function isIntish(t: CT) { return t === 'nat' || (typeof t === 'object' && t.k === 'int'); }
+  function tk(t: CT) { return typeof t === 'object' ? t.k : t; }
+  function vOf(code: string, t: Ty): CV { return { code, ty: t }; }
+  function asProp(v: CV, n: ts.Node): string {
+    if (v.ty === 'prop') return v.code;
+    if (tk(v.ty) === 'bool') return v.call ? `(${v.code} = some true)` : `(${v.code} = true)`;
+    return fail(n, 'expected a Boolean');
+  }
+  function asVal(v: CV): string { return v.call ? `((${v.code}).getD default)` : v.code; }
+  function cInt(v: CV): string { return isNat(v.ty) ? `((${asVal(v)} : Nat) : Int)` : asVal(v); }
+  function asNumber(v: CV, n: ts.Node): string {
+    if (isNat(v.ty)) return `(JS.Number.ofNat ${asVal(v)})`;
+    if (tk(v.ty) === 'int') return `(JS.Number.ofInt ${asVal(v)})`;
+    if (tk(v.ty) === 'num') return asVal(v);
+    return fail(n, 'expected a number');
+  }
+  function logic(e: ts.Expression, env: Map<string, CV>, old: Map<string, CV> | undefined): CV {
+    e = strip(e);
+    const L = (x: ts.Expression) => logic(x, env, old);
+    if (ts.isIdentifier(e)) {
+      const v = env.get(e.text);
+      if (!v) fail(e, `unknown name ${e.text} in a contract`);
+      return v!;
+    }
+    if (e.kind === ts.SyntaxKind.ThisKeyword) return env.get('this') ?? fail(e, 'this in a contract of a method or constructor');
+    // A getter of a class instance, or a method call on one.
+    const member = ts.isPropertyAccessExpression(e) ? e : ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) ? e.expression : undefined;
+    if (member && (strip(member.expression).kind === ts.SyntaxKind.ThisKeyword || (ts.isIdentifier(strip(member.expression)) && env.has((strip(member.expression) as ts.Identifier).text)))) {
+      const recv = L(member.expression);
+      const cname = typeof recv.ty === 'object' && recv.ty.k === 'cls' ? recv.ty.name : undefined;
+      const u = cname ? classes.get(cname)!.units.find(u => !isCtor(u) && nameOf(u) === `${cname}.${member.name.text}`) : undefined;
+      if (u) {
+        if (ts.isGetAccessorDeclaration(u) !== (e === member)) fail(e, ts.isGetAccessorDeclaration(u) ? `${member.name.text} is a getter` : `the method ${member.name.text} is called`);
+        const gi = infos.get(nameOf(u)) ?? fail(e, `a contract calls ${nameOf(u)} before its definition`);
+        if (gi.writes.some(w => w)) fail(e, 'a contract calls methods that write no arguments');
+        const args = e === member ? [] : (e as ts.CallExpression).arguments;
+        const as = args.map((x, i) => { const v = L(x); const pt = gi.params[i + 1].ty; return pt.k === 'int' ? cInt(v) : pt.k === 'num' ? asNumber(v, x) : asVal(v); });
+        return { code: `(${q(nameOf(u))} ${[asVal(recv), ...as].join(' ')})`, ty: gi.result.ty as Ty, call: true };
+      }
+    }
+    if (ts.isNumericLiteral(e)) {
+      const v = Number(e.text);
+      if (Number.isSafeInteger(v) && v >= 0) return { code: `(${v} : Nat)`, ty: 'nat' };
+      return { code: numberLit(v), ty: { k: 'num' } };
+    }
+    if (ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.MinusToken && ts.isNumericLiteral(e.operand)) {
+      const v = -Number(e.operand.text);
+      if (Number.isSafeInteger(v)) return { code: `(${v} : Int)`, ty: { k: 'int' } };
+      return { code: numberLit(v), ty: { k: 'num' } };
+    }
+    if (e.kind === ts.SyntaxKind.TrueKeyword || e.kind === ts.SyntaxKind.FalseKeyword) return { code: String(e.kind === ts.SyntaxKind.TrueKeyword), ty: { k: 'bool' } };
+    if (ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e)) return { code: jsString(e.text), ty: { k: 'str' } };
+    if (ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.ExclamationToken) {
+      const a = L(e.operand);
+      if (a.ty === 'prop' || a.call) return { code: `(¬ ${asProp(a, e.operand)})`, ty: 'prop' };
+      if (tk(a.ty) !== 'bool') fail(e, '! of a non-Boolean');
+      return { code: `(!${a.code})`, ty: { k: 'bool' } };
+    }
+    if (ts.isParenthesizedExpression(e)) return L(e.expression);
+    if (ts.isConditionalExpression(e)) {
+      const c = asProp(L(e.condition), e.condition), a = L(e.whenTrue), b = L(e.whenFalse);
+      if (a.ty === 'prop' || b.ty === 'prop') return { code: `(if ${c} then ${asProp(a, e.whenTrue)} else ${asProp(b, e.whenFalse)})`, ty: 'prop' };
+      return { code: `(if ${c} then ${asVal(a)} else ${asVal(b)})`, ty: a.ty };
+    }
+    if (ts.isPropertyAccessExpression(e)) {
+      const a = L(e.expression);
+      const t = a.ty;
+      if (e.name.text === 'length') {
+        if (typeof t === 'object' && (t.k === 'arr' || t.k === 'recs')) return { code: `${asVal(a)}.size`, ty: 'nat' };
+        if (tk(t) === 'str') return { code: `${asVal(a)}.length`, ty: 'nat' };
+      }
+      if (typeof t === 'object' && t.k === 'rec') {
+        const fld = records.get(t.name)!.fields.find(([n]) => n === e.name.text) ?? fail(e.name, `no field ${e.name.text}`);
+        return { code: `${asVal(a)}.${q(fld[0])}`, ty: { k: fld[1] } };
+      }
+      if (typeof t === 'object' && t.k === 'cls') {
+        const fld = classes.get(t.name)!.fields.find(fl => fl.name === e.name.text) ?? fail(e.name, `no field ${e.name.text}`);
+        return { code: `${asVal(a)}.${q(fld.name)}`, ty: fld.ty };
+      }
+      return fail(e, 'unsupported property in a contract');
+    }
+    if (ts.isElementAccessExpression(e)) {
+      const a = L(e.expression), i = L(e.argumentExpression);
+      const t = a.ty;
+      const idx = isNat(i.ty) ? asVal(i) : tk(i.ty) === 'int' ? `(${asVal(i)}).toNat` : fail(e.argumentExpression, 'an index is an integer');
+      if (typeof t === 'object' && t.k === 'arr') return { code: `${asVal(a)}[${idx}]!`, ty: { k: t.el } };
+      if (typeof t === 'object' && t.k === 'recs') return { code: `${asVal(a)}[${idx}]!`, ty: { k: 'rec', name: t.name } };
+      return fail(e, 'indexing in a contract reads arrays');
+    }
+    if (ts.isArrayLiteralExpression(e)) {
+      let elTy: Ty | undefined;
+      const parts = e.elements.map(x => {
+        if (ts.isSpreadElement(x)) { const a = L(x.expression); if (typeof a.ty === 'object') elTy = elTy ?? (a.ty.k === 'arr' ? { k: a.ty.el } : undefined); return asVal(a); }
+        const v = L(x);
+        if (typeof v.ty === 'object') elTy = elTy ?? v.ty;
+        return `#[${tk(v.ty) === 'num' ? asNumber(v, x) : asVal(v)}]`;
+      });
+      const at: Ty = elTy && (elTy.k === 'num' || elTy.k === 'bool' || elTy.k === 'str') ? { k: 'arr', el: elTy.k } : elTy?.k === 'int' ? { k: 'arr', el: 'num' } : { k: 'arr', el: 'num' };
+      return { code: parts.length ? `(${parts.join(' ++ ')})` : '#[]', ty: at };
+    }
+    if (ts.isCallExpression(e)) {
+      const c = e.expression, args = e.arguments;
+      if (ts.isIdentifier(c) && !fnNames.has(c.text)) {
+        if (c.text === 'forall' || c.text === 'exists') {
+          const i = args[0];
+          if (!ts.isIdentifier(i)) fail(i, 'a quantified variable is an identifier');
+          const inner = new Map(env);
+          inner.set((i as ts.Identifier).text, { code: q((i as ts.Identifier).text), ty: 'nat' });
+          const range = asProp(logic(args[1], inner, old), args[1]), body = asProp(logic(args[2], inner, old), args[2]);
+          return { code: c.text === 'forall' ? `(∀ ${q((i as ts.Identifier).text)} : Nat, ${range} → ${body})` : `(∃ ${q((i as ts.Identifier).text)} : Nat, ${range} ∧ ${body})`, ty: 'prop' };
+        }
+        if (c.text === 'same') {
+          const a = L(args[0]), b = L(args[1]);
+          if (a.call) return { code: `(${a.code} = some ${asVal(b)})`, ty: 'prop' };
+          if (b.call) return { code: `(${b.code} = some ${asVal(a)})`, ty: 'prop' };
+          if (isIntish(a.ty) && isIntish(b.ty) && a.ty !== b.ty) return { code: `(${cInt(a)} = ${cInt(b)})`, ty: 'prop' };
+          return { code: `(${asVal(a)} = ${asVal(b)})`, ty: 'prop' };
+        }
+        if (c.text === 'permutation') return { code: `(${asVal(L(args[0]))}.toList.Perm ${asVal(L(args[1]))}.toList)`, ty: 'prop' };
+        if (c.text === 'old') { if (!old) fail(e, 'old(e) is available in @ensures'); return logic(args[0], old!, undefined); }
+        if (c.text === 'String') return { code: `(${asNumber(L(args[0]), args[0])}).toJSString`, ty: { k: 'str' } };
+      }
+      if (ts.isPropertyAccessExpression(c) && ts.isIdentifier(c.expression) && c.expression.text === 'Number' && c.name.text === 'isNaN') return { code: `(${asNumber(L(args[0]), args[0])}).isNaN`, ty: { k: 'bool' } };
+      if (ts.isPropertyAccessExpression(c) && c.name.text === 'toReversed') { const a = L(c.expression); return { code: `${asVal(a)}.reverse`, ty: a.ty }; }
+      if (ts.isPropertyAccessExpression(c) && c.name.text === 'slice') {
+        const a = L(c.expression);
+        const n = (x: ts.Expression) => { const v = L(x); return isNat(v.ty) ? asVal(v) : tk(v.ty) === 'int' ? `(${asVal(v)}).toNat` : fail(x, 'a slice bound is an integer'); };
+        return { code: `(${asVal(a)}.extract ${n(args[0])} ${args[1] ? n(args[1]) : `${asVal(a)}.size`})`, ty: a.ty };
+      }
+      if (ts.isIdentifier(c) && fnNames.has(c.text)) {
+        const gi = infos.get(c.text)!;
+        if (gi.writes.some(w => w)) fail(e, 'a contract calls functions that write no arguments');
+        const as = args.map((x, i) => { const v = L(x); const pt = gi.params[i].ty; return pt.k === 'int' ? cInt(v) : pt.k === 'num' ? asNumber(v, x) : asVal(v); });
+        return { code: `(${modelOf(c.text)} ${as.join(' ')})`, ty: gi.result.ty as Ty, call: true };
+      }
+      return fail(e, 'unsupported call in a contract');
+    }
+    if (ts.isBinaryExpression(e)) {
+      const op = e.operatorToken.getText(source);
+      if (op === '&&' || op === '||') {
+        if (op === '||' && ts.isPrefixUnaryExpression(strip(e.left)) && (strip(e.left) as ts.PrefixUnaryExpression).operator === ts.SyntaxKind.ExclamationToken) {
+          const a = asProp(L((strip(e.left) as ts.PrefixUnaryExpression).operand), e.left), b = asProp(L(e.right), e.right);
+          return { code: `(${a} → ${b})`, ty: 'prop' };
+        }
+        const a = asProp(L(e.left), e.left), b = asProp(L(e.right), e.right);
+        return { code: `(${a} ${op === '&&' ? '∧' : '∨'} ${b})`, ty: 'prop' };
+      }
+      const isNull = (x: ts.Expression) => strip(x).kind === ts.SyntaxKind.NullKeyword;
+      if (['===', '!==', '==', '!='].includes(op) && (isNull(e.left) || isNull(e.right))) {
+        const v = L(isNull(e.left) ? e.right : e.left);
+        if (!v.opt) fail(e, 'null is compared with a result of type T | null');
+        return { code: `(${v.opt} ${op === '===' || op === '==' ? '=' : '≠'} none)`, ty: 'prop' };
+      }
+      const a = L(e.left), b = L(e.right);
+      const numeric = (v: CV) => isIntish(v.ty) || tk(v.ty) === 'num';
+      if (['===', '!==', '==', '!='].includes(op)) {
+        const eq = op === '===' || op === '==';
+        const logical = (v: CV) => v.ty === 'prop' || tk(v.ty) === 'bool';
+        if (logical(a) && logical(b)) return { code: eq ? `(${asProp(a, e.left)} ↔ ${asProp(b, e.right)})` : `¬(${asProp(a, e.left)} ↔ ${asProp(b, e.right)})`, ty: 'prop' };
+        if (isIntish(a.ty) && isIntish(b.ty)) {
+          const [x, y] = a.ty === b.ty ? [asVal(a), asVal(b)] : [cInt(a), cInt(b)];
+          return { code: `(${x} ${eq ? '=' : '≠'} ${y})`, ty: 'prop' };
+        }
+        if (numeric(a) && numeric(b)) return { code: `(JS.Number.equal ${asNumber(a, e.left)} ${asNumber(b, e.right)} = ${eq})`, ty: 'prop' };
+        if (a.call && !b.call) return { code: eq ? `(${a.code} = some ${asVal(b)})` : `(${a.code} ≠ some ${asVal(b)})`, ty: 'prop' };
+        return { code: `(${asVal(a)} ${eq ? '=' : '≠'} ${asVal(b)})`, ty: 'prop' };
+      }
+      if (['<', '<=', '>', '>='].includes(op)) {
+        if (isIntish(a.ty) && isIntish(b.ty)) {
+          const [x, y] = a.ty === b.ty ? [asVal(a), asVal(b)] : [cInt(a), cInt(b)];
+          return { code: `(${x} ${{ '<': '<', '<=': '≤', '>': '>', '>=': '≥' }[op]} ${y})`, ty: 'prop' };
+        }
+        const x = asNumber(a, e.left), y = asNumber(b, e.right);
+        const code = { '<': `JS.Number.lessThan ${x} ${y} = some true`, '<=': `JS.Number.lessThan ${y} ${x} = some false`, '>': `JS.Number.lessThan ${y} ${x} = some true`, '>=': `JS.Number.lessThan ${x} ${y} = some false` }[op]!;
+        return { code: `(${code})`, ty: 'prop' };
+      }
+      if (op === '+' && tk(a.ty) === 'str' && tk(b.ty) === 'str') return { code: `(${asVal(a)} ++ ${asVal(b)})`, ty: { k: 'str' } };
+      if (['+', '-', '*'].includes(op)) {
+        if (isNat(a.ty) && isNat(b.ty) && op !== '-') return { code: `(${asVal(a)} ${op} ${asVal(b)})`, ty: 'nat' };
+        if (isIntish(a.ty) && isIntish(b.ty)) return { code: `(${cInt(a)} ${op} ${cInt(b)})`, ty: { k: 'int' } };
+        const g = { '+': 'JS.Number.add', '-': 'JS.Number.sub', '*': 'JS.Number.mul' }[op]!;
+        return { code: `(${g} ${asNumber(a, e.left)} ${asNumber(b, e.right)})`, ty: { k: 'num' } };
+      }
+    }
+    return fail(e, `unsupported contract expression ${ts.SyntaxKind[e.kind]}`);
+  }
+
+  /** Whether a contract expression reads `old` values. */
+  function usesOld(e: ts.Node): boolean {
+    let r = false;
+    const w = (n: ts.Node) => { if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === 'old') r = true; ts.forEachChild(n, w); };
+    w(e);
+    return r;
+  }
+
+  /** The name of a unit: a function's, or `C.m` for the method or getter `m` of the class `C` and `C.constructor` for its constructor. */
+  function nameOf(u: Unit): string {
+    return unitNames.get(u)!;
+  }
+
+  /** A class's fields, constructor, methods and getters. */
+  function collectClass(s: ts.ClassDeclaration) {
+    const c = classes.get(s.name!.text)!;
+    if (s.typeParameters) fail(s, 'generic classes are unsupported');
+    for (const h of s.heritageClauses ?? []) if (h.token === ts.SyntaxKind.ExtendsKeyword) fail(h, 'classes do not extend other classes');
+    const isStatic = (m: ts.ClassElement) => ts.getCombinedModifierFlags(m as ts.Declaration) & ts.ModifierFlags.Static;
+    const memberName = (m: ts.ClassElement) => m.name && ts.isIdentifier(m.name) ? m.name.text : fail(m, 'class members have identifier names');
+    for (const m of s.members) {
+      if (isStatic(m)) fail(m, 'static members are unsupported');
+      if (ts.isPropertyDeclaration(m)) {
+        const n = memberName(m);
+        if (m.questionToken) fail(m, 'class fields are mandatory');
+        const ty = m.type ? typeOf(m.type, m)! : checkedType(tr.checker.getTypeAtLocation(m), m);
+        if (ty.k === 'cls') fail(m, 'class fields are not class instances');
+        c.fields.push({ name: n, ty, init: m.initializer, node: m });
+        continue;
+      }
+      if (ts.isConstructorDeclaration(m)) {
+        if (!m.body) fail(m, 'a constructor has a body');
+        c.ctor = m;
+        unitNames.set(m, `${c.name}.constructor`);
+      } else if (ts.isMethodDeclaration(m) || ts.isGetAccessorDeclaration(m)) {
+        if (!m.body || m.asteriskToken || ts.getCombinedModifierFlags(m) & ts.ModifierFlags.Async) fail(m, 'methods are ordinary methods with bodies');
+        if (ts.isGetAccessorDeclaration(m) && m.parameters.length) fail(m, 'a getter takes no parameters');
+        unitNames.set(m, `${c.name}.${memberName(m)}`);
+      } else if (!ts.isSemicolonClassElement(m)) fail(m, 'class members are fields, a constructor, methods and getters');
+      if (!ts.isSemicolonClassElement(m)) {
+        c.units.push(m as Unit);
+        decls.push(m as Unit);
+        classOf.set(m as Unit, c);
+      }
+    }
+    const names = [...c.fields.map(f => f.name), ...c.units.filter(u => !ts.isConstructorDeclaration(u)).map(u => nameOf(u).slice(c.name.length + 1))];
+    if (new Set(names).size !== names.length) fail(s, 'the fields and methods of a class have distinct names');
+    if (names.includes('constructor')) fail(s, 'a method is not named constructor');
+    // A number field is an integer when its initializer and every value the class assigns it are
+    // integers: literals, lengths, and sums, differences and products of these and integer fields.
+    const ints = new Set(c.fields.filter(fl => fl.ty.k === 'num').map(fl => fl.name));
+    const thisName = (e: ts.Expression) => { e = strip(e); return ts.isPropertyAccessExpression(e) && strip(e.expression).kind === ts.SyntaxKind.ThisKeyword ? e.name.text : undefined; };
+    const intLike = (e: ts.Expression): boolean => {
+      e = strip(e);
+      if (ts.isNumericLiteral(e)) return Number.isInteger(Number(e.text));
+      if (ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.MinusToken) return intLike(e.operand);
+      if (ts.isPropertyAccessExpression(e) && e.name.text === 'length') return true;
+      if (thisName(e)) return ints.has(thisName(e)!);
+      if (ts.isBinaryExpression(e) && ['+', '-', '*'].includes(e.operatorToken.getText(source))) return intLike(e.left) && intLike(e.right);
+      if (ts.isConditionalExpression(e)) return intLike(e.whenTrue) && intLike(e.whenFalse);
+      return false;
+    };
+    for (let changed = true; changed;) {
+      changed = false;
+      const drop = (n: string | undefined) => { if (n && ints.delete(n)) changed = true; };
+      for (const fl of c.fields) if (ints.has(fl.name) && fl.init && !intLike(fl.init)) drop(fl.name);
+      const scan = (n: ts.Node) => {
+        if (ts.isBinaryExpression(n) && isAssign(n.operatorToken.kind) && thisName(n.left) && ints.has(thisName(n.left)!) && !intLike(n.right)) drop(thisName(n.left));
+        ts.forEachChild(n, scan);
+      };
+      scan(s);
+    }
+    for (const fl of c.fields) if (ints.has(fl.name)) fl.ty = { k: 'int' };
+    // A class without a constructor has the implicit one, whose unit is the class declaration.
+    if (!c.ctor) {
+      unitNames.set(s, `${c.name}.constructor`);
+      c.units.unshift(s);
+      decls.push(s);
+      classOf.set(s, c);
+    }
+  }
+
+  /** The class whose instances a TypeScript expression denotes, if any. */
+  function classOfExpr(e: ts.Expression): ClassInfo | undefined {
+    const sym = tr.checker.getTypeAtLocation(e).getSymbol();
+    return sym ? classes.get(sym.name) : undefined;
+  }
+
+  /** The constructor of a class. */
+  function ctorOf(c: ClassInfo): Unit {
+    return c.ctor ?? c.node;
+  }
+
+  /** The unit a node calls: a method call `x.m(...)`, a getter read `x.g` or a construction `new C(...)`. */
+  function memberUnit(n: ts.Node): string | undefined {
+    if (ts.isNewExpression(n) && ts.isIdentifier(n.expression) && classes.has(n.expression.text)) return nameOf(ctorOf(classes.get(n.expression.text)!));
+    if (!ts.isPropertyAccessExpression(n)) return undefined;
+    const c = classOfExpr(n.expression);
+    if (!c) return undefined;
+    const u = c.units.find(u => !ts.isConstructorDeclaration(u) && !ts.isClassDeclaration(u) && nameOf(u) === `${c.name}.${n.name.text}`);
+    if (!u) return undefined;
+    const called = ts.isCallExpression(n.parent) && n.parent.expression === n;
+    if (ts.isGetAccessorDeclaration(u) === called) fail(n, ts.isGetAccessorDeclaration(u) ? `${n.name.text} is a getter` : `the method ${n.name.text} is called`);
+    return nameOf(u);
+  }
+
+  function isCtor(u: Unit): boolean {
+    return ts.isConstructorDeclaration(u) || ts.isClassDeclaration(u);
+  }
+
+  /** A call of a unit: a module function, a method or getter of an instance, or a constructor;
+  `recv` is the instance, which a method gets as its first parameter. */
+  function unitCall(e: ts.Expression): { g: string; recv?: ts.Expression; args: readonly ts.Expression[]; node: ts.Expression } | undefined {
+    if (ts.isCallExpression(e) && ts.isIdentifier(e.expression) && fnNames.has(e.expression.text)) return { g: e.expression.text, args: e.arguments, node: e };
+    if (ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression)) {
+      const g = memberUnit(e.expression);
+      return g ? { g, recv: e.expression.expression, args: e.arguments, node: e } : undefined;
+    }
+    if (ts.isPropertyAccessExpression(e) && !(ts.isCallExpression(e.parent) && e.parent.expression === e)) {
+      const g = memberUnit(e);
+      return g ? { g, recv: e.expression, args: [], node: e } : undefined;
+    }
+    if (ts.isNewExpression(e)) {
+      const g = memberUnit(e);
+      return g ? { g, args: e.arguments ?? [], node: e } : undefined;
+    }
+    return undefined;
+  }
+
+  /** The variable an object expression belongs to: a variable, `this`, or a field of `this`. */
+  function rootName(e: ts.Expression): string | undefined {
+    e = strip(e);
+    if (ts.isIdentifier(e)) return e.text;
+    if (e.kind === ts.SyntaxKind.ThisKeyword) return 'this';
+    if (ts.isPropertyAccessExpression(e) && strip(e.expression).kind === ts.SyntaxKind.ThisKeyword) return 'this';
+    return undefined;
+  }
+
+  function unitParams(u: Unit): readonly ts.ParameterDeclaration[] {
+    return ts.isClassDeclaration(u) ? [] : u.parameters;
+  }
+
+  /** The nodes a unit runs: a constructor's field initializers, then its body's statements. */
+  function unitRoots(u: Unit): readonly ts.Node[] {
+    const inits = isCtor(u) ? classOf.get(u)!.fields.flatMap(f => f.init ? [f.init] : []) : [];
+    return [...inits, ...unitStmts(u)];
+  }
+
+  function unitStmts(u: Unit): readonly ts.Statement[] {
+    return ts.isClassDeclaration(u) ? [] : u.body!.statements;
+  }
+
   /** The module functions a declaration calls in its body, or with `inContracts` in its contract tags. */
-  function callees(d: ts.FunctionDeclaration, inContracts: boolean): Set<string> {
+  function callees(d: Unit, inContracts: boolean): Set<string> {
     const r = new Set<string>();
     const walk = (n: ts.Node) => {
       if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && fnNames.has(n.expression.text)) r.add(n.expression.text);
+      const m = memberUnit(n);
+      if (m) r.add(m);
       ts.forEachChild(n, walk);
     };
-    if (!inContracts) { walk(d.body!); return r; }
+    const c = classOf.get(d);
+    if (!inContracts) {
+      if (c && (ts.isConstructorDeclaration(d) || ts.isClassDeclaration(d))) for (const fl of c.fields) if (fl.init) walk(fl.init);
+      if (!ts.isClassDeclaration(d)) walk(d.body!);
+      return r;
+    }
+    // Contract expressions are parsed apart from the module: their receivers' classes come from
+    // the unit's class and its parameters' annotations.
+    const paramClass = new Map(unitParams(d).flatMap(p => ts.isIdentifier(p.name) && p.type && ts.isTypeReferenceNode(p.type) && ts.isIdentifier(p.type.typeName) && classes.has(p.type.typeName.text) ? [[p.name.text, classes.get(p.type.typeName.text)!] as const] : []));
+    const walkContract = (n: ts.Node) => {
+      if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && fnNames.has(n.expression.text)) r.add(n.expression.text);
+      if (ts.isPropertyAccessExpression(n)) {
+        const recv = strip(n.expression);
+        const k = recv.kind === ts.SyntaxKind.ThisKeyword ? c : ts.isIdentifier(recv) ? paramClass.get(recv.text) : undefined;
+        const u = k?.units.find(u => !isCtor(u) && nameOf(u) === `${k.name}.${n.name.text}`);
+        if (u) r.add(nameOf(u));
+      }
+      ts.forEachChild(n, walkContract);
+    };
     const fc = contractOf(d);
-    for (const t of [...fc.requires, ...fc.ensures]) walk(t.expr);
-    for (const [st, lc] of contracts.loops) if (d.body!.pos <= st.pos && st.end <= d.body!.end) for (const t of lc.invariant) walk(t.expr);
+    for (const t of [...fc.requires, ...fc.ensures]) walkContract(t.expr);
+    if (!ts.isClassDeclaration(d)) for (const [st, lc] of contracts.loops) if (d.body!.pos <= st.pos && st.end <= d.body!.end) for (const t of lc.invariant) walkContract(t.expr);
     return r;
   }
 
@@ -284,7 +681,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     const res: string[][] = [], state = new Map<string[], 'active' | 'done'>();
     const visit = (c: string[]) => {
       if (state.get(c) === 'done') return;
-      if (state.get(c) === 'active') fail(decls.find(d => d.name!.text === c[0])!, `the contracts of ${c.join(', ')} call a function that calls ${c.length > 1 ? 'them' : 'it'}`);
+      if (state.get(c) === 'active') fail(decls.find(d => nameOf(d) === c[0])!, `the contracts of ${c.join(', ')} call a function that calls ${c.length > 1 ? 'them' : 'it'}`);
       state.set(c, 'active');
       for (const n of c) for (const g of [...calls.get(n)!, ...contractCalls.get(n)!]) if (!imported.has(g) && sccOf.get(g) !== c) visit(sccOf.get(g)!);
       state.set(c, 'done');
@@ -308,10 +705,10 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       if (low.get(v) === idx.get(v)) {
         const c: string[] = [];
         for (let w = stack.pop()!; ; w = stack.pop()!) { on.delete(w); c.push(w); if (w === v) break; }
-        res.push(decls.map(d => d.name!.text).filter(n => c.includes(n)));
+        res.push(decls.map(d => nameOf(d)).filter(n => c.includes(n)));
       }
     };
-    for (const d of decls) if (!idx.has(d.name!.text)) visit(d.name!.text);
+    for (const d of decls) if (!idx.has(nameOf(d))) visit(nameOf(d));
     return res;
   }
 
@@ -322,6 +719,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     if (t.kind === ts.SyntaxKind.BooleanKeyword) return { k: 'bool' };
     if (t.kind === ts.SyntaxKind.StringKeyword) return { k: 'str' };
     if (ts.isTypeReferenceNode(t) && ts.isIdentifier(t.typeName) && records.has(t.typeName.text)) return { k: 'rec', name: t.typeName.text };
+    if (ts.isTypeReferenceNode(t) && ts.isIdentifier(t.typeName) && classes.has(t.typeName.text)) return { k: 'cls', name: t.typeName.text };
     if (ts.isTypeOperatorNode(t) && t.operator === ts.SyntaxKind.ReadonlyKeyword && ts.isArrayTypeNode(t.type)) return typeOf(t.type, node);
     const el = ts.isArrayTypeNode(t) ? t.elementType : ts.isTypeReferenceNode(t) && ts.isIdentifier(t.typeName) && t.typeName.text === 'Array' && t.typeArguments?.length === 1 ? t.typeArguments[0] : undefined;
     if (el) {
@@ -338,6 +736,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     if (ty.flags & ts.TypeFlags.StringLike) return { k: 'str' };
     const sym = ty.aliasSymbol ?? ty.getSymbol();
     if (sym && records.has(sym.name)) return { k: 'rec', name: sym.name };
+    if (sym && classes.has(sym.name)) return { k: 'cls', name: sym.name };
     if (tr.checker.isArrayType(ty)) {
       const [el] = tr.checker.getTypeArguments(ty as ts.TypeReference);
       const e = el && checkedType(el, node);
@@ -353,7 +752,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       case 'bool': return 'Bool';
       case 'str': return 'JS.JSString';
       case 'arr': return `Array ${primLean[t.el]}`;
-      case 'rec': return ref(t.name);
+      case 'rec': case 'cls': return ref(t.name);
       case 'recs': return `Array ${ref(t.name)}`;
     }
   }
@@ -367,6 +766,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       case 'arr': return `.arr (${x}.toList.map Enc.enc)`;
       case 'rec': return `.record (JS.Shallow.Record.fields ${x})`;
       case 'recs': return `.records (${x}.toList.map JS.Shallow.Record.fields)`;
+      case 'cls': return '.inst';
     }
   }
   function zero(t: Ty): string {
@@ -376,33 +776,39 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       case 'bool': return 'false';
       case 'str': return '(JS.JSString.ofString "")';
       case 'arr': case 'recs': return '#[]';
-      case 'rec': return 'default';
+      case 'rec': case 'cls': return 'default';
     }
   }
 
   /** The commands of a strongly connected component of functions. */
-  function component(fs: ts.FunctionDeclaration[]): string[] {
-    const names = fs.map(f => f.name!.text);
+  function component(fs: Unit[]): string[] {
+    const names = fs.map(f => nameOf(f));
     const recursive = fs.length > 1 || calls.get(names[0])!.has(names[0]);
-    for (const f of fs) infos.set(f.name!.text, signature(f, names));
+    for (const f of fs) infos.set(nameOf(f), signature(f, names));
     if (recursive) for (let pass = 0; pass < 3; pass++) fs.forEach(f => fn(f, names, recursive, pass === 0, true));
     const parts = fs.map(f => fn(f, names, recursive));
     const opaque = recursive ? [] : parts.filter(p => !specFnNames.has(p.name)).map(p => at(p.f, `attribute [irreducible] ${q(p.name)}`));
-    return [...parts.map(p => p.decls), ...parts.map(p => p.declsB), ...linkCommands(parts, recursive), ...contractCommands(parts as CPart[], recursive), ...opaque];
+    // The automation unfolds the `@spec` methods and getters that contracts read.
+    const transparent = recursive ? [] : (parts as (Part & { specEq?: string })[]).filter(p => p.specEq).map(p => at(p.f, p.specEq!));
+    return [...parts.map(p => p.decls), ...parts.map(p => p.declsB), ...linkCommands(parts, recursive), ...parts.filter(p => specFnNames.has(p.name)).map(p => `ts_spec_equations ${q(p.name)}`), ...contractCommands(parts as CPart[], recursive), ...opaque, ...transparent];
   }
 
-  /** The signature of a function, from its declaration and its body's writes. */
-  function signature(f: ts.FunctionDeclaration, scc: string[]): FnInfo {
-    const name = f.name!.text;
-    const params: Var[] = f.parameters.map(p => {
+  /** The signature of a function, from its declaration and its body's writes; a method's first parameter is its receiver `this`. */
+  function signature(f: Unit, scc: string[]): FnInfo {
+    const name = nameOf(f);
+    const c = classOf.get(f);
+    const receiver: Var[] = c && !isCtor(f) ? [{ name: 'this', ty: { k: 'cls', name: c.name }, param: true, node: f }] : [];
+    const params: Var[] = [...receiver, ...unitParams(f).map(p => {
       if (!ts.isIdentifier(p.name) || !p.type || p.initializer || p.questionToken || p.dotDotDotToken) fail(p, 'verification requires identifier parameters with explicit types');
       return { name: p.name.text, ty: typeOf(p.type, p)!, param: true, node: p };
-    });
+    })];
     const result = resultOf(f);
     return { name, params, writes: params.map(() => false), result, scc, outType: '', emit: () => '' };
   }
 
-  function resultOf(f: ts.FunctionDeclaration): Result {
+  function resultOf(f: Unit): Result {
+    if (isCtor(f)) return { ty: { k: 'cls', name: classOf.get(f)!.name }, nullable: false };
+    if (ts.isClassDeclaration(f) || ts.isConstructorDeclaration(f)) return fail(f, 'unreachable');
     const resultType = f.type;
     if (resultType?.kind === ts.SyntaxKind.VoidKeyword) return { ty: { k: 'unit' }, nullable: false };
     if (!resultType) {
@@ -423,8 +829,8 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     return { ty: typeOf(resultType, f)!, nullable: false };
   }
 
-  function fn(f: ts.FunctionDeclaration, scc: string[], recursive: boolean, firstPass = false, inferOnly = false): Part {
-    const name = f.name!.text;
+  function fn(f: Unit, scc: string[], recursive: boolean, firstPass = false, inferOnly = false): Part {
+    const name = nameOf(f);
     const info = infos.get(name)!;
     if (firstPass) info.result = resultOf(f);
     const vars = new Map<string, Var>();
@@ -435,7 +841,13 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       if (fnNames.has(n.text)) fail(n, `the variable ${n.text} shadows a function`);
       if (!prior) vars.set(n.text, { name: n.text, ty, param, node: n });
     };
-    for (const p of info.params) declare(p.node.getChildAt(0) as ts.Identifier, p.ty, true);
+    const cls = classOf.get(f);
+    for (const p of info.params) {
+      if (p.name === 'this') vars.set('this', { ...p });
+      else declare(p.node.getChildAt(0) as ts.Identifier, p.ty, true);
+    }
+    // A constructor's receiver is a variable of its state, initialized by the field initializers.
+    if (cls && isCtor(f)) vars.set('this', { name: 'this', ty: { k: 'cls', name: cls.name }, param: false, node: f });
     // Locals, and the kinds of numeric variables: an integer when it is used as an integer (an
     // index, an operand of a shift, or a definition of such a variable) or when all its
     // definitions are integers. Definitions of an integer that are not integers are converted.
@@ -475,10 +887,11 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       if ((ts.isPrefixUnaryExpression(n) || ts.isPostfixUnaryExpression(n)) && ts.isIdentifier(n.operand) &&
           (n.operator === ts.SyntaxKind.PlusPlusToken || n.operator === ts.SyntaxKind.MinusMinusToken)) intDemand.add(n.operand.text);
       if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === 'slice') n.arguments.forEach(demandInt);
-      if (ts.isCallExpression(n) && isModuleCall(n)) {
-        const g = (n.expression as ts.Identifier).text;
-        if (scc.includes(g)) n.arguments.forEach((a, i) => selfArgs.push([g, i, a]));
-        else n.arguments.forEach((a, i) => { if (infos.get(g)!.params[i]?.ty.k === 'int') demandInt(a); });
+      const uc = ts.isExpression(n) ? unitCall(n) : undefined;
+      if (uc) {
+        const g = uc.g, off = uc.recv ? 1 : 0;
+        if (scc.includes(g)) uc.args.forEach((a, i) => selfArgs.push([g, i + off, a]));
+        else uc.args.forEach((a, i) => { if (infos.get(g)!.params[i + off]?.ty.k === 'int') demandInt(a); });
       }
       ts.forEachChild(n, walk);
     };
@@ -488,7 +901,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       else if (ts.isBinaryExpression(e) && ['+', '-', '*'].includes(e.operatorToken.getText(source))) { demandInt(e.left); demandInt(e.right); }
       else if (ts.isPrefixUnaryExpression(e) || ts.isPostfixUnaryExpression(e)) { if (ts.isIdentifier(e.operand)) intDemand.add(e.operand.text); }
     };
-    walk(f.body!);
+    unitRoots(f).forEach(walk);
     // The variables of `@decreases` measures are integers.
     const tagged = (n: ts.Node) => {
       const tag = ts.getJSDocTags(n).find(t => t.tagName.text === 'decreases');
@@ -502,10 +915,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     for (let size = -1; size !== intDemand.size;) {
       size = intDemand.size;
       for (const n of [...intDemand]) for (const d of defs.get(n) ?? []) demandInt(d);
-      for (const [g, i, a] of selfArgs) {
-        const gd = decls.find(d => d.name!.text === g)!;
-        if (g === name ? intDemand.has(gd.parameters[i]?.name.getText(source)) : infos.get(g)!.params[i]?.ty.k === 'int') demandInt(a);
-      }
+      for (const [g, i, a] of selfArgs) if (g === name ? intDemand.has(info.params[i]?.name) : infos.get(g)!.params[i]?.ty.k === 'int') demandInt(a);
     }
     for (const v of vars.values()) if (v.ty.k === 'num' && !fixed.has(v.name) && (!v.param || intDemand.has(v.name))) v.ty = { k: 'int' };
     for (let changed = true; changed;) {
@@ -523,7 +933,8 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       if (ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.MinusToken && ts.isNumericLiteral(e.operand)) return Number.isInteger(Number(e.operand.text));
       if (ts.isIdentifier(e)) return vars.get(e.text)?.ty.k === 'int';
       if (ts.isPropertyAccessExpression(e) && e.name.text === 'length') return true;
-      if (isModuleCall(e)) { const g = (e.expression as ts.Identifier).text; return (scc.includes(g) && firstPass) || infos.get(g)!.result.ty.k === 'int'; }
+      const uc = unitCall(e);
+      if (uc) return (scc.includes(uc.g) && firstPass) || infos.get(uc.g)!.result.ty.k === 'int';
       if (ts.isConditionalExpression(e)) return intExpr(e.whenTrue) && intExpr(e.whenFalse);
       if (ts.isBinaryExpression(e)) {
         const op = e.operatorToken.getText(source);
@@ -546,17 +957,38 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       return scopeDefs.get(text)!;
     };
     const SCS = (scs: Scope[]) => `(σ := State) (scs := ${scsLit(scs)})`;
-    const find = (scs: Scope[], n: ts.Identifier): Slot => {
-      for (const sc of scs) for (const sl of sc) if (sl.v.name === n.text) {
-        if (!sl.init) fail(n, `${n.text} is read before its initialization`);
+    const find = (scs: Scope[], n: ts.Identifier | ts.Expression): Slot => {
+      const text = ts.isIdentifier(n) ? n.text : n.kind === ts.SyntaxKind.ThisKeyword ? 'this' : fail(n, 'expected a variable');
+      for (const sc of scs) for (const sl of sc) if (sl.v.name === text) {
+        if (!sl.init) fail(n, `${text} is read before its initialization`);
         return sl;
       }
-      return fail(n, `unknown variable ${n.text}`);
+      return fail(n, `unknown variable ${text}`);
+    };
+    /** The field of the receiver that `this.f` denotes. */
+    const thisField = (e: ts.Expression): FieldInfo | undefined => {
+      e = strip(e);
+      if (!cls || !ts.isPropertyAccessExpression(e) || strip(e.expression).kind !== ts.SyntaxKind.ThisKeyword) return undefined;
+      return cls.fields.find(fl => fl.name === (e as ts.PropertyAccessExpression).name.text);
+    };
+    /** An array variable or an array field of the receiver: its element type, its value in the state `s`, and its setter. */
+    type ARef = { el: Prim; get: string; setter: string; sl: Slot; field?: FieldInfo };
+    const arrRef = (e: ts.Expression, scs: Scope[]): ARef | undefined => {
+      e = strip(e);
+      if (ts.isIdentifier(e) && V(e.text)?.ty.k === 'arr') {
+        const sl = find(scs, e);
+        return { el: (sl.v.ty as { el: Prim }).el, get: `s.${q(sl.v.name)}`, setter: setter(sl.v), sl };
+      }
+      const fl = thisField(e);
+      if (fl && fl.ty.k === 'arr') return { el: fl.ty.el, get: `s.«this».${q(fl.name)}`, setter: `set_this_${fl.name}`, sl: find(scs, (e as ts.PropertyAccessExpression).expression), field: fl };
+      return undefined;
     };
     let fresh = 0;
     const nm = () => `x${fresh++}`;
     const getter = (v: Var) => `(fun (s : State) => s.${q(v.name)})`;
     const hget = '(fun _ => rfl)';
+    /** Constructs whose simulation lemmas the links do not have yet: modules with classes, which have no links, use them. */
+    const unlinkedOnly = (n: ts.Node, what: string) => { if (linked) fail(n, `${what} is supported only in modules with classes, which have models without links`); };
     const inScope = '(by decide)';
 
     // Which variables the body writes: arrays it writes in place or passes to a function that
@@ -568,23 +1000,23 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         const l = strip(n.left);
         const targets = ts.isArrayLiteralExpression(l) ? l.elements.map(x => strip(x as ts.Expression)) : [l];
         for (const x of targets) {
-          if (ts.isElementAccessExpression(x) && ts.isIdentifier(x.expression)) written.add(x.expression.text);
-          if (ts.isPropertyAccessExpression(x) && ts.isIdentifier(x.expression)) written.add(x.expression.text);
+          if (ts.isElementAccessExpression(x) || ts.isPropertyAccessExpression(x)) { const r = rootName(x.expression); if (r) written.add(r); }
         }
       }
-      if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === 'push' && ts.isIdentifier(n.expression.expression)) written.add(n.expression.expression.text);
-      if (ts.isCallExpression(n) && isModuleCall(n)) {
-        const g = (n.expression as ts.Identifier).text;
-        n.arguments.forEach((a, i) => {
-          const x = strip(a);
-          if (!ts.isIdentifier(x)) return;
-          if (scc.includes(g)) sccCalls.push([g, i, x.text]);
-          else if (infos.get(g)!.writes[i]) written.add(x.text);
+      if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && ['push', 'pop', 'shift'].includes(n.expression.name.text)) { const r = rootName(n.expression.expression); if (r) written.add(r); }
+      const uc = ts.isExpression(n) ? unitCall(n) : undefined;
+      if (uc) {
+        const g = uc.g;
+        [...(uc.recv ? [uc.recv] : []), ...uc.args].forEach((a, i) => {
+          const r = rootName(a);
+          if (!r || rootName(strip(a)) !== r || !(ts.isIdentifier(strip(a)) || strip(a).kind === ts.SyntaxKind.ThisKeyword)) return;
+          if (scc.includes(g)) sccCalls.push([g, i, r]);
+          else if (infos.get(g)!.writes[i]) written.add(r);
         });
       }
       ts.forEachChild(n, scanW);
     };
-    scanW(f.body!);
+    unitRoots(f).forEach(scanW);
     info.writes = info.params.map(v => isObj(v.ty) && written.has(v.name));
     const result = info.result;
     const params: Scope = info.params.map(v => ({ v: V(v.name)!, mutable: true, init: true }));
@@ -618,6 +1050,21 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         const sl = find(scs, e);
         if (isObj(sl.v.ty)) fail(e, 'an object is used as a value');
         return { kind: sl.v.ty.k as Kind, model: `some s.${q(sl.v.name)}`, proof: `(pure_var ${S} (sl := ${slotLit(sl)}) ${inScope} rfl ${getter(sl.v)} ${hget})` };
+      }
+      if (ts.isPropertyAccessExpression(e) && e.name.text === 'length' && arrRef(e.expression, scs)?.field) {
+        const r = arrRef(e.expression, scs)!;
+        return { kind: 'int', model: `some (len ${r.get})`, proof: `(pure_thisLength ${S} ${str(r.field!.name)})` };
+      }
+      if (thisField(e)) {
+        const fl = thisField(e)!;
+        if (isObj(fl.ty)) fail(e, 'an object is used as a value');
+        return { kind: fl.ty.k as Kind, model: `some s.«this».${q(fl.name)}`, proof: `(pure_thisField ${S} ${str(fl.name)})` };
+      }
+      if (ts.isPropertyAccessExpression(e) && thisField(e.expression)?.ty.k === 'rec') {
+        const fl = thisField(e.expression)!;
+        const rec = records.get((fl.ty as { name: string }).name)!;
+        const k = rec.fields.find(([n]) => n === e.name.text) ?? fail(e.name, `${rec.name} has no field ${e.name.text}`);
+        return { kind: k[1], model: `some s.«this».${q(fl.name)}.${q(k[0])}`, proof: `(pure_thisRecordField ${S} ${str(fl.name)} ${str(k[0])})` };
       }
       if (ts.isPropertyAccessExpression(e) && e.name.text === 'length') {
         if (ts.isIdentifier(e.expression)) {
@@ -654,6 +1101,12 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
           return { kind: k, model: `(${key.model}).bind fun ${y} => (idx s.${q(sl.v.name)} ${y}).map fun r => r.${q(e.name.text)}`, proof: `(pure_elemField ${S} (sl := ${slotLit(sl)}) ${inScope} rfl ${getter(sl.v)} ${hget} ${key.proof} ${str(e.name.text)} ${field})` };
         }
         fail(e, 'unsupported property access');
+      }
+      if (ts.isElementAccessExpression(e) && arrRef(e.expression, scs)?.field) {
+        const r = arrRef(e.expression, scs)!;
+        const k = asInt(pure(e.argumentExpression, scs), e.argumentExpression);
+        const x = nm();
+        return { kind: `${r.el}U` as Kind, model: `(${k.model}).bind fun ${x} => read ${r.get} ${x}`, proof: `(pure_thisIndex ${S} ${str(r.field!.name)} ${k.proof})` };
       }
       if (ts.isElementAccessExpression(e) && ts.isIdentifier(e.expression) && V(e.expression.text)?.ty.k === 'arr') {
         const sl = find(scs, e.expression);
@@ -692,7 +1145,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         return { kind: 'bool', model: `(${a.model}).map (!·)`, proof: `(pure_not ${a.proof})` };
       }
       if (ts.isConditionalExpression(e)) {
-        const c = pure(e.condition, scs);
+        const c = cond(e.condition, scs);
         if (c.kind !== 'bool') fail(e.condition, 'a condition must be a Boolean');
         const a = pure(e.whenTrue, scs), b = pure(e.whenFalse, scs);
         const k = a.kind === 'int' && b.kind === 'int' ? 'int' : a.kind === b.kind ? a.kind : (a.kind === 'int' || a.kind === 'num') && (b.kind === 'int' || b.kind === 'num') ? 'num' : fail(e, 'the branches of a conditional have one type');
@@ -715,58 +1168,111 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
           const a = asInt(pure(e.left, scs), e.left);
           return { kind: 'int', model: `(${a.model}).bind isar1`, proof: `(pure_isar1 ${a.proof} (n := ${numberLit(1)}) (by decide))` };
         }
-        const a = pure(e.left, scs), b = pure(e.right, scs);
-        const x = nm(), y = nm();
-        const both = (r: string, l = a, m = b) => `(${l.model}).bind fun ${x} => (${m.model}).bind fun ${y} => ${r}`;
-        if (a.kind === 'str' || b.kind === 'str') {
-          if (a.kind !== 'str' || b.kind !== 'str') fail(e, `${op} of a string and a non-string`);
-          if (op === '+') return { kind: 'str', model: `(${a.model}).bind fun ${x} => (${b.model}).map fun ${y} => ${x} ++ ${y}`, proof: `(pure_sconcat ${a.proof} ${b.proof})` };
-          if (op === '===' || op === '!==') return { kind: 'bool', model: both(`some (decide (${x} = ${y}) != ${op === '!=='})`), proof: `(pure_seq ${a.proof} ${b.proof} ${op === '!=='})` };
-          fail(e, `unsupported string operator ${op}`);
-        }
-        if (['+', '-', '*'].includes(op) && a.kind === 'int' && b.kind === 'int') {
-          const g = { '+': 'iadd', '-': 'isub', '*': 'imul' }[op]!;
-          return { kind: 'int', model: both(`${g} ${x} ${y}`), proof: `(pure_${g} ${a.proof} ${b.proof})` };
-        }
-        if (['+', '-', '*', '/'].includes(op)) {
-          numeric(a, e.left); numeric(b, e.right);
-          const g = { '+': 'Number.add', '-': 'Number.sub', '*': 'Number.mul', '/': 'Number.div' }[op]!;
-          const h = { '+': 'binaryQ_add', '-': 'binaryQ_sub', '*': 'binaryQ_mul', '/': 'binaryQ_div' }[op]!;
-          const tag = { '+': 'add', '-': 'sub', '*': 'mul', '/': 'div' }[op]!;
-          return { kind: 'num', model: both(`some (${g} (Numeric.toNum ${x}) (Numeric.toNum ${y}))`), proof: `(pure_narith ${a.proof} ${b.proof} .${tag} ${g} ${h} (by simp))` };
-        }
-        const cmp: { [op: string]: [string, string, string, string] } = {
-          '<': ['lt', 'decide (X < Y)', 'binaryQ_lt_int', 'lt'], '>': ['gt', 'decide (Y < X)', 'binaryQ_gt_int', 'gt'],
-          '<=': ['le', 'decide (X ≤ Y)', 'binaryQ_le_int', 'le'], '>=': ['ge', 'decide (Y ≤ X)', 'binaryQ_ge_int', 'ge'],
-          '===': ['strictEq', 'decide (X = Y)', 'binaryQ_eq_int', ''], '!==': ['strictNe', 'decide (X ≠ Y)', 'binaryQ_ne_int', ''],
-          '==': ['looseEq', 'decide (X = Y)', 'binaryQ_looseEq_int', ''], '!=': ['looseNe', 'decide (X ≠ Y)', 'binaryQ_looseNe_int', ''],
-        };
-        if (op in cmp) {
-          const [tag, r, h, nop] = cmp[op];
-          if (a.kind === 'int' && b.kind === 'int') {
-            const rr = r.replace('X', 'a').replace('Y', 'b');
-            return { kind: 'bool', model: both(`some (${r.replace('X', x).replace('Y', y)})`), proof: `(pure_icmp ${a.proof} ${b.proof} .${tag} (fun a b => ${rr}) ${h} (by simp))` };
-          }
-          if (a.kind === 'bool' && b.kind === 'bool' && (op === '===' || op === '!==')) fail(e, 'comparison of Booleans');
-          if (nop) {
-            numeric(a, e.left); numeric(b, e.right);
-            const lhs = a.kind === 'int' ? toNum(a) : a, rhs = b.kind === 'int' ? toNum(b) : b;
-            return { kind: 'bool', model: both(`some (${nop} (Numeric.toNum ${x}) (Numeric.toNum ${y}))`, lhs, rhs), proof: `(pure_ncmp ${lhs.proof} ${rhs.proof} .${tag} ${nop} binaryQ_${nop} (by simp))` };
-          }
-          const neg = op === '!==';
-          if (op === '===' || op === '!==') {
-            const lhs = a.kind === 'int' ? toNum(a) : a, rhs = b.kind === 'int' ? toNum(b) : b;
-            if (lhs.kind === 'num' && rhs.kind === 'num') return { kind: 'bool', model: both(`some (eq ${x} ${y} != ${neg})`, lhs, rhs), proof: `(pure_neq ${lhs.proof} ${rhs.proof} ${neg})` };
-            if (lhs.kind === 'numU' && rhs.kind === 'num') return { kind: 'bool', model: both(`some (eqU ${x} ${y} != ${neg})`, lhs, rhs), proof: `(pure_ueq ${lhs.proof} ${rhs.proof} ${neg})` };
-          }
-          if (op === '==' || op === '!=') {
-            const rhs = b.kind === 'int' ? toNum(b) : b;
-            if (a.kind === 'numU' && rhs.kind === 'num') return { kind: 'bool', model: both(`some (eqU ${x} ${y} != ${op === '!='})`, a, rhs), proof: `(pure_looseU ${a.proof} ${rhs.proof} ${op === '!='})` };
-          }
-          fail(e, `unsupported operand kinds ${a.kind} and ${b.kind} of ${op}`);
-        }
+        return binaryOf(e, op, pure(e.left, scs), pure(e.right, scs));
       }
       return fail(e, `unsupported expression ${ts.SyntaxKind[e.kind]}`);
+    }
+    /** A binary operator on the values of its operands. */
+    function binaryOf(e: ts.BinaryExpression, op: string, a: PE, b: PE): PE {
+      const x = nm(), y = nm();
+      const both = (r: string, l = a, m = b) => `(${l.model}).bind fun ${x} => (${m.model}).bind fun ${y} => ${r}`;
+      if (a.kind === 'str' || b.kind === 'str') {
+        if (a.kind !== 'str' || b.kind !== 'str') fail(e, `${op} of a string and a non-string`);
+        if (op === '+') return { kind: 'str', model: `(${a.model}).bind fun ${x} => (${b.model}).map fun ${y} => ${x} ++ ${y}`, proof: `(pure_sconcat ${a.proof} ${b.proof})` };
+        if (op === '===' || op === '!==') return { kind: 'bool', model: both(`some (decide (${x} = ${y}) != ${op === '!=='})`), proof: `(pure_seq ${a.proof} ${b.proof} ${op === '!=='})` };
+        fail(e, `unsupported string operator ${op}`);
+      }
+      if (['+', '-', '*'].includes(op) && a.kind === 'int' && b.kind === 'int') {
+        const g = { '+': 'iadd', '-': 'isub', '*': 'imul' }[op]!;
+        return { kind: 'int', model: both(`${g} ${x} ${y}`), proof: `(pure_${g} ${a.proof} ${b.proof})` };
+      }
+      if (['+', '-', '*', '/'].includes(op)) {
+        numeric(a, e.left); numeric(b, e.right);
+        const g = { '+': 'Number.add', '-': 'Number.sub', '*': 'Number.mul', '/': 'Number.div' }[op]!;
+        const h = { '+': 'binaryQ_add', '-': 'binaryQ_sub', '*': 'binaryQ_mul', '/': 'binaryQ_div' }[op]!;
+        const tag = { '+': 'add', '-': 'sub', '*': 'mul', '/': 'div' }[op]!;
+        return { kind: 'num', model: both(`some (${g} (Numeric.toNum ${x}) (Numeric.toNum ${y}))`), proof: `(pure_narith ${a.proof} ${b.proof} .${tag} ${g} ${h} (by simp))` };
+      }
+      const cmp: { [op: string]: [string, string, string, string] } = {
+        '<': ['lt', 'decide (X < Y)', 'binaryQ_lt_int', 'lt'], '>': ['gt', 'decide (Y < X)', 'binaryQ_gt_int', 'gt'],
+        '<=': ['le', 'decide (X ≤ Y)', 'binaryQ_le_int', 'le'], '>=': ['ge', 'decide (Y ≤ X)', 'binaryQ_ge_int', 'ge'],
+        '===': ['strictEq', 'decide (X = Y)', 'binaryQ_eq_int', ''], '!==': ['strictNe', 'decide (X ≠ Y)', 'binaryQ_ne_int', ''],
+        '==': ['looseEq', 'decide (X = Y)', 'binaryQ_looseEq_int', ''], '!=': ['looseNe', 'decide (X ≠ Y)', 'binaryQ_looseNe_int', ''],
+      };
+      if (op in cmp) {
+        const [tag, r, h, nop] = cmp[op];
+        if (a.kind === 'int' && b.kind === 'int') {
+          const rr = r.replace('X', 'a').replace('Y', 'b');
+          return { kind: 'bool', model: both(`some (${r.replace('X', x).replace('Y', y)})`), proof: `(pure_icmp ${a.proof} ${b.proof} .${tag} (fun a b => ${rr}) ${h} (by simp))` };
+        }
+        if (a.kind === 'bool' && b.kind === 'bool' && (op === '===' || op === '!==')) fail(e, 'comparison of Booleans');
+        if (nop) {
+          numeric(a, e.left); numeric(b, e.right);
+          const lhs = a.kind === 'int' ? toNum(a) : a, rhs = b.kind === 'int' ? toNum(b) : b;
+          return { kind: 'bool', model: both(`some (${nop} (Numeric.toNum ${x}) (Numeric.toNum ${y}))`, lhs, rhs), proof: `(pure_ncmp ${lhs.proof} ${rhs.proof} .${tag} ${nop} binaryQ_${nop} (by simp))` };
+        }
+        const neg = op === '!==';
+        if (op === '===' || op === '!==') {
+          const lhs = a.kind === 'int' ? toNum(a) : a, rhs = b.kind === 'int' ? toNum(b) : b;
+          if (lhs.kind === 'num' && rhs.kind === 'num') return { kind: 'bool', model: both(`some (eq ${x} ${y} != ${neg})`, lhs, rhs), proof: `(pure_neq ${lhs.proof} ${rhs.proof} ${neg})` };
+          if (lhs.kind === 'numU' && rhs.kind === 'num') return { kind: 'bool', model: both(`some (eqU ${x} ${y} != ${neg})`, lhs, rhs), proof: `(pure_ueq ${lhs.proof} ${rhs.proof} ${neg})` };
+        }
+        if (op === '==' || op === '!=') {
+          const rhs = b.kind === 'int' ? toNum(b) : b;
+          if (a.kind === 'numU' && rhs.kind === 'num') return { kind: 'bool', model: both(`some (eqU ${x} ${y} != ${op === '!='})`, a, rhs), proof: `(pure_looseU ${a.proof} ${rhs.proof} ${op === '!='})` };
+        }
+        fail(e, `unsupported operand kinds ${a.kind} and ${b.kind} of ${op}`);
+      }
+      return fail(e, `unsupported operator ${op}`);
+    }
+    /** A condition: without effects, or with calls of functions and methods that write nothing,
+    whose model is a value of the state. */
+    function condOf(e: ts.Expression, scs: Scope[]): PE {
+      if (!hasEffects(e)) return cond(e, scs);
+      unlinkedOnly(e, 'a call in a condition');
+      if (!readOnly(e)) fail(e, 'a condition calls only functions and methods that write nothing');
+      const v = effV(e, scs);
+      if (v.kind === 'bool') return { kind: 'bool', model: `(${v.model}).map Prod.fst`, proof: `(cond_readOnly ${v.proof})` };
+      if (v.kind === 'numU') return { kind: 'bool', model: `(${v.model}).map fun p => truthyU p.1`, proof: `(cond_readOnlyU ${v.proof})` };
+      return fail(e, 'a condition must be a Boolean');
+    }
+    /** Whether the effects of an expression write nothing: its calls write no arguments and no receiver. */
+    function readOnly(e: ts.Node): boolean {
+      let r = true;
+      const w = (m: ts.Node) => {
+        const uc = ts.isExpression(m) ? unitCall(m) : undefined;
+        if (uc && infos.get(uc.g)!.writes.some(x => x)) r = false;
+        if (ts.isCallExpression(m) && ts.isPropertyAccessExpression(m.expression) && ['pop', 'shift', 'push'].includes(m.expression.name.text)) r = false;
+        if (ts.isBinaryExpression(m) && isAssign(m.operatorToken.kind)) r = false;
+        if ((ts.isPrefixUnaryExpression(m) || ts.isPostfixUnaryExpression(m)) && (m.operator === ts.SyntaxKind.PlusPlusToken || m.operator === ts.SyntaxKind.MinusMinusToken)) r = false;
+        ts.forEachChild(m, w);
+      };
+      w(e);
+      return r;
+    }
+    /** A condition without effects: a Boolean, or the truthiness of a number, `undefined` included. */
+    function cond(e: ts.Expression, scs: Scope[]): PE {
+      e = strip(e);
+      const boolTyped = (x: ts.Expression) => !!(tr.checker.getTypeAtLocation(x).flags & ts.TypeFlags.BooleanLike);
+      if (ts.isBinaryExpression(e) && ['&&', '||'].includes(e.operatorToken.getText(source)) && !(boolTyped(e.left) && boolTyped(e.right))) {
+        unlinkedOnly(e, 'the truthiness of a number');
+        const a = cond(e.left, scs), b = cond(e.right, scs);
+        const x = nm();
+        return e.operatorToken.getText(source) === '&&'
+          ? { kind: 'bool', model: `(${a.model}).bind fun ${x} => if ${x} then ${b.model} else some false`, proof: `(cond_and ${a.proof} ${b.proof})` }
+          : { kind: 'bool', model: `(${a.model}).bind fun ${x} => if ${x} then some true else ${b.model}`, proof: `(cond_or ${a.proof} ${b.proof})` };
+      }
+      if (ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.ExclamationToken && !boolTyped(e.operand)) {
+        unlinkedOnly(e, 'the truthiness of a number');
+        const a = cond(e.operand, scs);
+        return { kind: 'bool', model: `(${a.model}).map (!·)`, proof: `(cond_not ${a.proof})` };
+      }
+      const p = pure(e, scs);
+      if (p.kind === 'bool') return p;
+      unlinkedOnly(e, 'the truthiness of a number');
+      if (p.kind === 'numU') return { kind: 'bool', model: `(${p.model}).map truthyU`, proof: `(cond_truthyU ${p.proof})` };
+      if (p.kind === 'num' || p.kind === 'int') { const n = p.kind === 'int' ? toNum(p) : p; return { kind: 'bool', model: `(${n.model}).map truthyN`, proof: `(cond_truthyN ${n.proof})` }; }
+      return fail(e, 'a condition must be a Boolean or a number');
     }
     function asInt(p: PE, n: ts.Node): PE {
       if (p.kind === 'num') return { kind: 'int', model: `(${p.model}).bind toIntP`, proof: `(pure_ofNum ${p.proof})` };
@@ -791,13 +1297,14 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       e = strip(e);
       if (e.kind === ts.SyntaxKind.NullKeyword) return { kind: 'int', model: 'some none', proof: `(pure_null ${SCS(scs)})` };
       if (ts.isConditionalExpression(e)) {
-        const c = pure(e.condition, scs);
+        const c = cond(e.condition, scs);
         if (c.kind !== 'bool') fail(e.condition, 'a condition must be a Boolean');
         const a = nullable(e.whenTrue, scs), b = nullable(e.whenFalse, scs);
         const x = nm();
         return { kind: 'int', model: `(${c.model}).bind fun ${x} => if ${x} then ${a.model} else ${b.model}`, proof: `(pure_cond ${c.proof} ${a.proof} ${b.proof})` };
       }
-      if (result.ty.k !== 'int') fail(e, 'a nullable result is an integer or null');
+      if (result.ty.k !== 'int' && result.ty.k !== 'num') fail(e, 'a nullable result is a number or null');
+      if (result.ty.k === 'num' && linked) fail(e, 'a linked nullable result is an integer or null');
       const v = stored(e, scs, result.ty as Ty);
       return { kind: 'int', model: `(${v.model}).map some`, proof: `(pure_some ${v.proof})` };
     }
@@ -865,7 +1372,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         return { ty: want, model, proof: `(simObj_record ${keys} ${F} ${hf} rfl (by decide) (by decide) (by simp))`, weak: false };
       }
       if (ts.isConditionalExpression(e)) {
-        const c = pure(e.condition, scs);
+        const c = cond(e.condition, scs);
         if (c.kind !== 'bool') fail(e.condition, 'a condition must be a Boolean');
         let a = obj(e.whenTrue, scs, want), b = obj(e.whenFalse, scs, want);
         const weak = a.weak || b.weak;
@@ -896,7 +1403,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
           weak: false,
         };
       }
-      if (isModuleCall(e)) {
+      if (unitCall(e)) {
         const c = call(e, scs, 'obj');
         if (!tyEq(c.info.result.ty as Ty, want) || c.info.result.nullable) fail(e, `the result of ${c.info.name} does not have the expected type`);
         return { ty: want, model: c.model, proof: `(simObj_call (σ := State) (Δ := Δ) (scs := ${scsLit(scs)}) (g := ${str(c.info.name)}) (weak := ${c.weak}) ${c.proof})`, weak: c.weak! };
@@ -910,24 +1417,26 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
 
     /** A call of a module function: its shallow value and state after it, and the proof of the
     premise of `simE_call`, `simObj_call` or `sim_call_stmt`. */
-    function call(e: ts.CallExpression, scs: Scope[], mode: 'stmt' | 'scalar' | 'obj'): { model: string; proof: string; info: FnInfo; weak?: boolean } {
-      const g = (e.expression as ts.Identifier).text;
+    function call(e: ts.Expression, scs: Scope[], mode: 'stmt' | 'scalar' | 'obj'): { model: string; proof: string; info: FnInfo; weak?: boolean } {
+      const uc = unitCall(e)!;
+      const g = uc.g;
       const gi = infos.get(g)!;
       if (V(g)) fail(e, `the variable ${g} shadows the function`);
-      if (e.arguments.length !== gi.params.length) fail(e, `${g} takes ${gi.params.length} arguments`);
+      const callArgsTs = [...(uc.recv ? [uc.recv] : []), ...uc.args];
+      if (callArgsTs.length !== gi.params.length) fail(e, `${g} takes ${gi.params.length - (uc.recv ? 1 : 0)} arguments`);
       const binds: string[] = [], callArgs: string[] = [], steps: string[] = [], specHyps: string[] = [], objLocs: string[] = [], objFrom: string[] = [];
       const argObjs: { sl?: Slot; written: boolean; loc: string; holds: string; realm: string; tempIdx?: number }[] = [];
       let st = 'st', hr = 'hr', k = 0, hxs = '(Extends.refl st)';
       const temps: { holds: string; idx: number }[] = [];
       let weak = false;
-      e.arguments.forEach((a, i) => {
+      callArgsTs.forEach((a, i) => {
         const p = gi.params[i];
         if (isObj(p.ty)) {
           const x = strip(a);
-          if (ts.isIdentifier(x) && V(x.text)) {
+          if ((ts.isIdentifier(x) && V(x.text)) || x.kind === ts.SyntaxKind.ThisKeyword) {
             const sl = find(scs, x);
             if (!tyEq(sl.v.ty, p.ty)) fail(a, `expected ${JSON.stringify(p.ty)}`);
-            if (argObjs.some(o => o.sl?.v === sl.v)) fail(a, `the object ${x.text} is passed twice`);
+            if (argObjs.some(o => o.sl?.v === sl.v)) fail(a, `the object ${sl.v.name} is passed twice`);
             argObjs.push({ sl, written: gi.writes[i], loc: `(L ${varLit(sl.v)})`, holds: '', realm: '' });
             callArgs.push(`s.${q(sl.v.name)}`);
             steps.push(`refine argsK_pure (evalP_objVar ${hr} (sl := ${slotLit(sl)}) ${inScope} rfl rfl) ?_`);
@@ -1015,17 +1524,81 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
   ${final})`;
       return { model, proof, info: gi, weak };
     }
+    /** An expression with effects and a scalar value: its kind, its value with the state after it as
+    a Lean term of type `Option (α × State)` in the state `s`, and the proof of its `SimE` judgment. */
+    function effV(e: ts.Expression, scs: Scope[]): PE {
+      e = strip(e);
+      const inState = (model: string, st: string) => `((fun (s : State) => ${model}) ${st})`;
+      if (!hasEffects(e)) {
+        const p = pure(e, scs);
+        return { kind: p.kind, model: `(${p.model}).map fun a => (a, s)`, proof: `(simE_pure ${p.proof})` };
+      }
+      unlinkedOnly(e, 'a call or an array removal inside an expression');
+      const uc = unitCall(e);
+      if (uc) {
+        const gi = infos.get(uc.g)!;
+        const rt = gi.result.ty;
+        if (rt.k === 'unit' || isObj(rt as Ty) || gi.result.nullable) fail(e, `the result of ${uc.g} is not a scalar`);
+        const c = call(e, scs, 'scalar');
+        return { kind: rt.k as Kind, model: c.model, proof: `(simE_call (σ := State) (Δ := Δ) (scs := ${scsLit(scs)}) (g := ${str(gi.name)}) ${c.proof})` };
+      }
+      if (ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && ['pop', 'shift'].includes(e.expression.name.text) && e.arguments.length === 0) {
+        const r = arrRef(e.expression.expression, scs) ?? fail(e, `${e.expression.name.text} of an array variable or field`);
+        const f = e.expression.name.text === 'pop' ? 'popA' : 'shiftA';
+        return { kind: `${r.el}U` as Kind, model: `(${f} ${r.get}).map fun p => (p.1, ${r.setter} s p.2)`, proof: `(simE_${e.expression.name.text} ${str(r.field?.name ?? r.sl.v.name)})` };
+      }
+      if (ts.isElementAccessExpression(e)) {
+        const r = arrRef(e.expression, scs) ?? fail(e, 'indexing an array variable or field');
+        const k = effV(e.argumentExpression, scs);
+        if (k.kind !== 'int' && k.kind !== 'num') fail(e.argumentExpression, 'expected an integer');
+        const p = nm(), x = nm();
+        const key = k.kind === 'num' ? `(toIntP ${p}.1)` : `(some ${p}.1)`;
+        return { kind: `${r.el}U` as Kind, model: `(${k.model}).bind fun ${p} => ${key}.bind fun ${x} => (read ${inState(r.get, `${p}.2`)} ${x}).map fun v => (v, ${p}.2)`, proof: `(simE_index ${k.proof})` };
+      }
+      if (ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.ExclamationToken) {
+        const a = effV(e.operand, scs);
+        if (a.kind !== 'bool') fail(e, 'negation of a non-Boolean');
+        return { kind: 'bool', model: `(${a.model}).map fun p => (!p.1, p.2)`, proof: `(simE_not ${a.proof})` };
+      }
+      if (ts.isBinaryExpression(e) && !isAssign(e.operatorToken.kind) && !['&&', '||', '??'].includes(e.operatorToken.getText(source))) {
+        const op = e.operatorToken.getText(source);
+        const a = effV(e.left, scs);
+        const b = effV(e.right, scs);
+        const p = nm(), q2 = nm(), x = nm(), y = nm();
+        const c = binaryOf(e, op, { kind: a.kind, model: `some ${x}`, proof: '' }, { kind: b.kind, model: `some ${y}`, proof: '' });
+        return { kind: c.kind, model: `(${a.model}).bind fun ${p} => (${inState(b.model, `${p}.2`)}).bind fun ${q2} => (let ${x} := ${p}.1; let ${y} := ${q2}.1; ${c.model}).map fun v => (v, ${q2}.2)`, proof: `(simE_binary ${a.proof} ${b.proof})` };
+      }
+      return fail(e, `unsupported expression ${ts.SyntaxKind[e.kind]}`);
+    }
+    /** `effV` stored in a scalar of type `t`. */
+    function effStored(e: ts.Expression, scs: Scope[], t: Ty): { model: string; proof: string } {
+      const v = effV(e, scs);
+      const k = t.k;
+      if (v.kind === k) return v;
+      const conv = v.kind === `${k}U` ? 'id' : k === 'num' && v.kind === 'int' ? '(fun a => some (JS.Number.ofInt a))' : k === 'int' && v.kind === 'num' ? 'toIntP' : k === 'int' && v.kind === 'numU' ? '(fun a => a.bind toIntP)' : fail(e, `a ${v.kind} value is stored in a ${k} variable`);
+      return { model: `(${v.model}).bind fun p => (${conv} p.1).map fun a => (a, p.2)`, proof: `(simE_conv ${v.proof})` };
+    }
     /** An expression with effects whose value is a scalar of type `k`: its shallow value and
     state, and the proof of its `SimE` judgment. */
     function effE(e: ts.Expression, scs: Scope[], t: Ty | { k: 'unit' }, nullableResult: boolean): { model: string; proof: string } {
       e = strip(e);
-      if (isModuleCall(e)) {
+      const uc = unitCall(e);
+      if (uc && !nullableResult && t.k !== 'unit' && !isObj(t as Ty) && !(tyEq(infos.get(uc.g)!.result.ty as Ty, t as Ty) && !infos.get(uc.g)!.result.nullable)) return effStored(e, scs, t as Ty);
+      if (uc) {
         const c = call(e, scs, 'scalar');
         if (!tyEq(c.info.result.ty as Ty, t as Ty) || c.info.result.nullable !== nullableResult) fail(e, `the result of ${c.info.name} does not have the expected type`);
         return { model: c.model, proof: `(simE_call (σ := State) (Δ := Δ) (scs := ${scsLit(scs)}) (g := ${str(c.info.name)}) ${c.proof})` };
       }
+      if (ts.isConditionalExpression(e) && hasEffects(e.condition)) {
+        unlinkedOnly(e, 'a call in a condition');
+        const c = effV(e.condition, scs);
+        if (c.kind !== 'bool') fail(e.condition, 'a condition must be a Boolean');
+        const a = effE(e.whenTrue, scs, t, nullableResult), b = effE(e.whenFalse, scs, t, nullableResult);
+        const p = nm();
+        return { model: `(${c.model}).bind fun ${p} => if ${p}.1 then ((fun (s : State) => ${a.model}) ${p}.2) else ((fun (s : State) => ${b.model}) ${p}.2)`, proof: `(simE_condE ${c.proof} ${a.proof} ${b.proof})` };
+      }
       if (ts.isConditionalExpression(e)) {
-        const c = pure(e.condition, scs);
+        const c = cond(e.condition, scs);
         if (c.kind !== 'bool') fail(e.condition, 'a condition must be a Boolean');
         const a = effE(e.whenTrue, scs, t, nullableResult), b = effE(e.whenFalse, scs, t, nullableResult);
         const x = nm();
@@ -1089,16 +1662,19 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         return { model: `(${F}).map fun ts => (tmpl ${jsString(texts[0])} (ts.zip [${texts.slice(1).map(jsString).join(', ')}]), s)`, proof: `(simE_template (texts := [${texts.map(jsString).join(', ')}]) ${proof} rfl)` };
       }
       if (t.k === 'unit' || isObj(t as Ty)) fail(e, 'unsupported expression');
+      if (hasEffects(e) && !nullableResult) return effStored(e, scs, t as Ty);
+      if (hasEffects(e)) {
+        const v = effStored(e, scs, t as Ty);
+        return { model: `(${v.model}).map fun p => (some p.1, p.2)`, proof: `(simE_some ${v.proof})` };
+      }
       const v = nullableResult ? nullable(e, scs) : stored(e, scs, t as Ty);
       return { model: `(${v.model}).map fun a => (a, s)`, proof: `(simE_pure ${v.proof})` };
-    }
-    function isModuleCall(e: ts.Expression): e is ts.CallExpression {
-      return ts.isCallExpression(e) && ts.isIdentifier(e.expression) && fnNames.has(e.expression.text);
     }
     function hasEffects(n: ts.Node): boolean {
       let r = false;
       const w = (m: ts.Node) => {
-        if (ts.isCallExpression(m) && ((ts.isIdentifier(m.expression) && fnNames.has(m.expression.text)) || (ts.isPropertyAccessExpression(m.expression) && ['slice', 'startsWith', 'includes', 'indexOf'].includes(m.expression.name.text)))) r = true;
+        if (ts.isCallExpression(m) && ((ts.isIdentifier(m.expression) && fnNames.has(m.expression.text)) || (ts.isPropertyAccessExpression(m.expression) && ['slice', 'startsWith', 'includes', 'indexOf', 'pop', 'shift'].includes(m.expression.name.text)))) r = true;
+        if (ts.isExpression(m) && unitCall(m)) r = true;
         if (ts.isTemplateExpression(m)) r = true;
         if (ts.isBinaryExpression(m) && isAssign(m.operatorToken.kind)) r = true;
         ts.forEachChild(m, w);
@@ -1108,7 +1684,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     }
 
     /** The calls of the body: the callee, the models of the arguments, which bind the names `args`. */
-    const callSites: { g: string; node: ts.CallExpression; binds: string[]; args: string[]; scs: Scope[] }[] = [];
+    const callSites: { g: string; node: ts.Expression; binds: string[]; args: string[]; scs: Scope[] }[] = [];
 
     // Loops with `@invariant` tags have named pieces, and the models of the top-level statements
     // before them give their entry states.
@@ -1134,8 +1710,8 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         if ((ts.isPrefixUnaryExpression(n) || ts.isPostfixUnaryExpression(n)) && n.operator === ts.SyntaxKind.MinusMinusToken && ts.isIdentifier(strip(n.operand)) && (strip(n.operand) as ts.Identifier).text === name) good = false;
         ts.forEachChild(n, scan);
       };
-      scan(f.body!);
-      return good && !f.parameters.some(p => p.name.getText(source) === name);
+      unitRoots(f).forEach(scan);
+      return good && !unitParams(f).some(p => p.name.getText(source) === name);
     }
 
     /** The variables a loop writes: assigned, declared, written in place or passed to a function that writes them. */
@@ -1144,6 +1720,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       const target = (x: ts.Expression) => {
         x = strip(x);
         if (ts.isIdentifier(x)) wr.add(x.text);
+        else if (x.kind === ts.SyntaxKind.ThisKeyword) wr.add('this');
         else if (ts.isArrayLiteralExpression(x)) x.elements.forEach(e => target(e as ts.Expression));
         else if ((ts.isElementAccessExpression(x) || ts.isPropertyAccessExpression(x))) target(x.expression);
       };
@@ -1151,10 +1728,11 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         if (ts.isBinaryExpression(n) && isAssign(n.operatorToken.kind)) target(n.left);
         if ((ts.isPrefixUnaryExpression(n) || ts.isPostfixUnaryExpression(n)) && (n.operator === ts.SyntaxKind.PlusPlusToken || n.operator === ts.SyntaxKind.MinusMinusToken)) target(n.operand);
         if (ts.isVariableDeclaration(n)) { const b = n.name; if (ts.isIdentifier(b)) wr.add(b.text); else b.elements.forEach(e => { if (ts.isBindingElement(e) && ts.isIdentifier(e.name)) wr.add(e.name.text); }); }
-        if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === 'push') target(n.expression.expression);
-        if (ts.isCallExpression(n) && isModuleCall(n)) {
-          const g = (n.expression as ts.Identifier).text;
-          n.arguments.forEach((a, i) => { if (scc.includes(g) || infos.get(g)?.writes[i]) target(a); });
+        if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && ['push', 'pop', 'shift'].includes(n.expression.name.text)) target(n.expression.expression);
+        const uc = ts.isExpression(n) ? unitCall(n) : undefined;
+        if (uc) {
+          const g = uc.g;
+          [...(uc.recv ? [uc.recv] : []), ...uc.args].forEach((a, i) => { if (scc.includes(g) || infos.get(g)?.writes[i]) target(a); });
         }
         ts.forEachChild(n, scan);
       };
@@ -1164,7 +1742,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     function loopPieces(st: ts.WhileStatement | ts.ForStatement, kind: 'while' | 'for', init: string[], c: string, b: string, mu: string, u?: string): string | undefined {
       const tags = contracts.loops.get(st)?.invariant ?? [];
       if (!tags.length) return undefined;
-      const top = f.body!.statements.indexOf(st);
+      const top = unitStmts(f).indexOf(st);
       if (top < 0) fail(st, 'a loop with @invariant is at the top level of its function');
       const k = loops.length + 1;
       loops.push({ k, node: st, kind, tags, top, init });
@@ -1199,6 +1777,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         if (ts.isNumericLiteral(e)) return `(${e.text} : Int)`;
         if (ts.isIdentifier(e)) { const v = V(e.text); if (v?.ty.k !== 'int') fail(e, 'a measure is an integer expression'); return `s.${q(e.text)}`; }
         if (ts.isPropertyAccessExpression(e) && e.name.text === 'length' && ts.isIdentifier(e.expression)) return `len s.${q(e.expression.text)}`;
+        if (ts.isPropertyAccessExpression(e) && e.name.text === 'length' && thisField(e.expression)?.ty.k === 'arr') return `len s.«this».${q((e.expression as ts.PropertyAccessExpression).name.text)}`;
         if (ts.isBinaryExpression(e) && ['+', '-', '*'].includes(e.operatorToken.getText(source))) return `(${intModel(e.left)} ${e.operatorToken.getText(source)} ${intModel(e.right)})`;
         return fail(e, 'unsupported measure expression');
       };
@@ -1228,6 +1807,8 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         if (ts.isNumericLiteral(e)) return `(${e.text} : Int)`;
         if (ts.isIdentifier(e)) { const v = V(e.text); if (v?.ty.k !== 'int') fail(n, `the measure's ${e.text} is not an integer variable`); return `s.${q(e.text)}`; }
         if (ts.isPropertyAccessExpression(e) && e.name.text === 'length' && ts.isIdentifier(e.expression)) return `len s.${q(e.expression.text)}`;
+        if (ts.isPropertyAccessExpression(e) && e.name.text === 'length' && ts.isPropertyAccessExpression(e.expression) && e.expression.expression.kind === ts.SyntaxKind.ThisKeyword &&
+            cls?.fields.some(fl => fl.name === (e.expression as ts.PropertyAccessExpression).name.text && fl.ty.k === 'arr')) return `len s.«this».${q(e.expression.name.text)}`;
         if (ts.isBinaryExpression(e) && ['+', '-', '*'].includes(e.operatorToken.getText(sf))) return `(${intModelIn(e.left, sf)} ${e.operatorToken.getText(sf)} ${intModelIn(e.right, sf)})`;
         return fail(n, 'unsupported @decreases expression');
       }
@@ -1249,6 +1830,52 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
           model: `SM.step fun (s : State) => (${inc ? 'iadd' : 'isub'} s.${q(sl.v.name)} 1).map fun ${x} => ${upd(sl.v, x)}`,
           proof: `(eff_update ${S} (sl := ${slotLit(sl)}) ${inScope} rfl rfl ${inc} ${pre} ${getter(sl.v)} ${hget} ${setter(sl.v)} (fun _ _ => rfl) ${hother(sl.v)})`,
         };
+      }
+      if (ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && e.expression.name.text === 'push' && arrRef(e.expression.expression, scs)?.field) {
+        const r = arrRef(e.expression.expression, scs)!;
+        if (e.arguments.length !== 1) fail(e, 'push takes one value');
+        if (hasEffects(e.arguments[0])) {
+          const v = effStored(e.arguments[0], scs, { k: r.el });
+          return { model: `SM.step fun (s : State) => (${v.model}).bind fun p => (pushA ((fun (s : State) => ${r.get}) p.2) p.1).map (${r.setter} p.2)`, proof: `(eff_thisPushE ${v.proof})` };
+        }
+        const v = stored(e.arguments[0], scs, { k: r.el });
+        const x = nm();
+        return { model: `SM.step fun (s : State) => (${v.model}).bind fun ${x} => (pushA ${r.get} ${x}).map (${r.setter} s)`, proof: `(eff_thisPush ${S} ${str(r.field!.name)} ${v.proof})` };
+      }
+      if (ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && ['pop', 'shift'].includes(e.expression.name.text)) {
+        unlinkedOnly(e, `${e.expression.name.text}`);
+        const v = effV(e, scs);
+        return { model: `SM.step fun (s : State) => (${v.model}).map Prod.snd`, proof: `(eff_effect ${v.proof})` };
+      }
+      if (ts.isExpression(e) && unitCall(e)) {
+        unlinkedOnly(e, 'a call in an update');
+        const c = call(e, scs, 'stmt');
+        return { model: `SM.step fun (s : State) => ${c.model}`, proof: `(eff_call ${c.proof})` };
+      }
+      if (ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isPropertyAccessExpression(e.left) && thisField(e.left.expression)?.ty.k === 'rec') {
+        const fl = thisField(e.left.expression)!;
+        const rec = records.get((fl.ty as { name: string }).name)!;
+        const k = rec.fields.find(([n]) => n === (e.left as ts.PropertyAccessExpression).name.text) ?? fail(e.left, `${rec.name} has no field`);
+        const v = stored(e.right, scs, { k: k[1] });
+        const x = nm();
+        return { model: `SM.step fun (s : State) => (${v.model}).map fun ${x} => { s with «this» := { s.«this» with ${q(fl.name)} := { s.«this».${q(fl.name)} with ${q(k[0])} := ${x} } } }`, proof: `(eff_thisRecordField ${S} ${str(fl.name)} ${str(k[0])} ${v.proof})` };
+      }
+      if (ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.EqualsToken && thisField(e.left)) {
+        const fl = thisField(e.left)!;
+        const set = (x: string, st = 's') => `{ ${st} with «this» := { ${st}.«this» with ${q(fl.name)} := ${x} } }`;
+        if (isObj(fl.ty)) {
+          const o = obj(e.right, scs, fl.ty);
+          if (o.weak) fail(e.right, 'a field is assigned a fresh object');
+          const x = nm();
+          return { model: `SM.step fun (s : State) => (${o.model}).map fun ${x} => ${set(x)}`, proof: `(eff_thisFieldObj ${S} ${str(fl.name)} ${o.proof})` };
+        }
+        if (hasEffects(e.right)) {
+          const v = effStored(e.right, scs, fl.ty);
+          return { model: `SM.step fun (s : State) => (${v.model}).map fun p => ${set('p.1', 'p.2')}`, proof: `(eff_thisFieldE ${S} ${str(fl.name)} ${v.proof})` };
+        }
+        const v = stored(e.right, scs, fl.ty);
+        const x = nm();
+        return { model: `SM.step fun (s : State) => (${v.model}).map fun ${x} => ${set(x)}`, proof: `(eff_thisField ${S} ${str(fl.name)} ${v.proof})` };
       }
       if (ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && e.expression.name.text === 'push' && ts.isIdentifier(e.expression.expression)) {
         const sl = find(scs, e.expression.expression);
@@ -1292,6 +1919,40 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
           return {
             model: `SM.step fun (s : State) => (${v.model}).map fun ${x} => ${setter(sl.v)} s { s.${q(sl.v.name)} with ${q(fld[0])} := ${x} }`,
             proof: `(eff_field ${S} (sl := ${slotLit(sl)}) ${inScope} rfl (by rw [hwr]; decide) ${getter(sl.v)} ${hget} ${str(fld[0])} ${v.proof} rfl (fun _ _ h => by cases h) (fun r b => { r with ${q(fld[0])} := b }) (fun r => ⟨_, rfl⟩) (fun r b => rfl) ${setter(sl.v)} (fun _ _ => rfl) ${hother(sl.v)} (by intro s y rs h; cases y <;> cases h))`,
+          };
+        }
+        if (ts.isArrayLiteralExpression(e.left) && ts.isArrayLiteralExpression(e.right) && op === '=' &&
+            e.left.elements.length === 2 && e.right.elements.length === 2 && ts.isElementAccessExpression(strip(e.left.elements[0] as ts.Expression)) &&
+            arrRef((strip(e.left.elements[0] as ts.Expression) as ts.ElementAccessExpression).expression, scs)?.field) {
+          const [t1, t2] = e.left.elements.map(x => strip(x as ts.Expression));
+          const r = arrRef((t1 as ts.ElementAccessExpression).expression, scs)!;
+          if (!ts.isElementAccessExpression(t2) || thisField(t2.expression) !== r.field) fail(e, 'destructuring assignment to two elements of one array');
+          const [i1, i2] = [(t1 as ts.ElementAccessExpression).argumentExpression, (t2 as ts.ElementAccessExpression).argumentExpression];
+          for (const k of [i1, i2]) if (!envOnlyTs(k)) fail(k, 'a swapped key reads only variables');
+          const k1 = asInt(pure(i1, scs), i1), k2 = asInt(pure(i2, scs), i2);
+          const v1 = stored(e.right.elements[0], scs, { k: r.el }), v2 = stored(e.right.elements[1], scs, { k: r.el });
+          const [a, b, c, d, a1, a2] = [nm(), nm(), nm(), nm(), nm(), nm()];
+          return {
+            model: `SM.step fun (s : State) => (${v1.model}).bind fun ${a} => (${v2.model}).bind fun ${b} => (${k1.model}).bind fun ${c} => (${k2.model}).bind fun ${d} => (upd ${r.get} ${c} ${a}).bind fun ${a1} => (upd ${a1} ${d} ${b}).map fun ${a2} => ${r.setter} s ${a2}`,
+            proof: `(eff_thisSwap ${S} ${str(r.field!.name)} ${k1.proof} ${k2.proof} ${v1.proof} ${v2.proof})`,
+          };
+        }
+        if (ts.isElementAccessExpression(e.left) && arrRef(e.left.expression, scs)?.field && op === '=') {
+          const r = arrRef(e.left.expression, scs)!;
+          const k = asInt(pure(e.left.argumentExpression, scs), e.left.argumentExpression);
+          const x = nm(), z = nm();
+          if (hasEffects(e.right)) {
+            const v = effStored(e.right, scs, { k: r.el });
+            return {
+              model: `SM.step fun (s : State) => (${k.model}).bind fun ${x} => (${v.model}).bind fun p => (upd ((fun (s : State) => ${r.get}) p.2) ${x} p.1).map fun ${z} => ${r.setter} p.2 ${z}`,
+              proof: `(eff_thisIndexAssignE ${S} ${str(r.field!.name)} ${k.proof} ${v.proof})`,
+            };
+          }
+          const v = stored(e.right, scs, { k: r.el });
+          const y = nm();
+          return {
+            model: `SM.step fun (s : State) => (${k.model}).bind fun ${x} => (${v.model}).bind fun ${y} => (upd ${r.get} ${x} ${y}).map fun ${z} => ${r.setter} s ${z}`,
+            proof: `(eff_thisIndexAssign ${S} ${str(r.field!.name)} ${k.proof} ${v.proof})`,
           };
         }
         if (ts.isArrayLiteralExpression(e.left) && ts.isArrayLiteralExpression(e.right) && op === '=' &&
@@ -1374,7 +2035,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       if (sts.length === 0) return { model: 'SM.skip', proof: `(sims_nil (σ := State) (Δ := Δ) (scs := ${scsLit(scs)}) _)`, after: scs };
       const [first, ...rest] = sts;
       const h = stmt(first, scs, A);
-      if (scs.length === 1 && f.body!.statements[f.body!.statements.length - sts.length] === first) topModels[f.body!.statements.length - sts.length] = h.model;
+      if (scs.length === 1 && unitStmts(f)[unitStmts(f).length - sts.length] === first) topModels[unitStmts(f).length - sts.length] = h.model;
       const t = stmts(rest, h.after, A);
       return { model: `SM.seq\n${indent(`(${h.model})\n(${t.model})`)}`, proof: `(sims_cons (scs₁ := ${scsLit(h.after)})\n${indent(`${h.proof}\n${t.proof}`)})`, after: t.after };
     }
@@ -1448,7 +2109,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       }
       if (ts.isExpressionStatement(st)) {
         const ex = strip(st.expression);
-        if (isModuleCall(ex)) {
+        if (unitCall(ex)) {
           const c = call(ex, scs, 'stmt');
           return { model: `SM.step fun (s : State) => ${c.model}`, proof: `(sim_call_stmt (σ := State) (ρ := R) (Δ := Δ) (scs := ${scsLit(scs)}) (g := ${str(c.info.name)})\n${indent(c.proof)}\n  ${A})`, after: scs };
         }
@@ -1466,6 +2127,10 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         const eff = effect(st.expression, scs);
         return { model: eff.model, proof: `(sim_expr (ρ := R) ${eff.proof} ${A})`, after: scs };
       }
+      if (ts.isThrowStatement(st)) {
+        unlinkedOnly(st, '`throw`');
+        return { model: 'SM.stuck', proof: mono(`(sim_stuck ${S} ${A})`), after: scs };
+      }
       if (ts.isEmptyStatement(st)) return { model: 'SM.skip', proof: `(sim_empty (σ := State) (ρ := R) (Δ := Δ) (scs := ${scsLit(scs)}) ${A})`, after: scs };
       if (ts.isBlock(st)) {
         const sc = lexical(st.statements);
@@ -1478,7 +2143,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         };
       }
       if (ts.isIfStatement(st)) {
-        const c = pure(st.expression, scs);
+        const c = condOf(st.expression, scs);
         if (c.kind !== 'bool') fail(st.expression, 'a condition must be a Boolean');
         const t = stmt(st.thenStatement, scs);
         if (st.elseStatement) {
@@ -1488,6 +2153,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         return { model: `SM.ite (SM.lift fun (s : State) => ${c.model})\n${indent(`(${t.model})\nSM.skip`)}`, proof: mono(`(sim_if_then ${c.proof}\n${indent(t.proof)})`), after: scs };
       }
       if (ts.isReturnStatement(st)) {
+        if (isCtor(f)) fail(st, 'a constructor returns no value');
         const rt = result.ty;
         if (rt.k === 'unit') {
           if (st.expression) fail(st, 'a function returning void returns no value');
@@ -1522,7 +2188,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         return { model: brk ? 'SM.brk none' : 'SM.cont none', proof: mono(`(${brk ? 'sim_break' : 'sim_continue'} ${S} (ρ := R) (Δ := Δ) none)`), after: scs };
       }
       if (ts.isWhileStatement(st)) {
-        const c = pure(st.expression, scs);
+        const c = condOf(st.expression, scs);
         if (c.kind !== 'bool') fail(st.expression, 'a condition must be a Boolean');
         const b = stmt(st.statement, scs);
         const mu = measure(st, st.expression);
@@ -1536,7 +2202,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       if (ts.isForStatement(st)) {
         if (!st.condition || !st.incrementor) fail(st, 'for loops need a condition and an update');
         if (!st.initializer) {
-          const c = pure(st.condition, scs);
+          const c = condOf(st.condition, scs);
           const u = effect(st.incrementor, scs);
           const b = stmt(st.statement, scs);
           const mu = measure(st, st.condition);
@@ -1556,7 +2222,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         const jI: Slot = { v, mutable: true, init: true };
         const e = stored(d.initializer!, [[j], ...scs], v.ty);
         const inner = [[jI], ...scs];
-        const c = pure(st.condition, inner);
+        const c = condOf(st.condition, inner);
         const u = effect(st.incrementor, inner);
         const b = stmt(st.statement, inner);
         const mu = measure(st, st.condition);
@@ -1601,7 +2267,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         else if (e.kind !== ts.SyntaxKind.NullKeyword) returns.push(e);
       };
       const collect = (n: ts.Node) => { if (ts.isReturnStatement(n) && n.expression) leaves(n.expression); ts.forEachChild(n, collect); };
-      collect(f.body!);
+      unitRoots(f).forEach(collect);
       if (returns.length && returns.every(intExpr)) result.ty = { k: 'int' };
     }
     const resultTy = result.ty;
@@ -1638,10 +2304,20 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     const measureBody = recursive ? measureOf() : '';
 
     // The function scope and the model.
-    const lex = lexical(f.body!.statements);
-    const fnScope = [...params, ...lex];
+    const lex = lexical(unitStmts(f));
+    const ctorThis: Scope = cls && isCtor(f) ? [{ v: V('this')!, mutable: true, init: true }] : [];
+    const fnScope = [...params, ...ctorThis, ...lex];
     const fnA: ListA = { lit: () => `(FnA (ν := Var) ${scopeLit(params)})`, mono: scs => `(fun x (h : x = ${scsLit(scs)}) => ⟨_, h, by decide⟩)` };
-    const body = stmts(f.body!.statements, [fnScope], fnA);
+    const body = stmts(unitStmts(f), [fnScope], fnA);
+    // A constructor first runs the initializers of the fields, in order.
+    const prologue = cls && isCtor(f) ? cls.fields.filter(fl => fl.init).map(fl => {
+      const set = (x: string, st = 's') => `{ ${st} with «this» := { ${st}.«this» with ${q(fl.name)} := ${x} } }`;
+      const x = nm();
+      if (isObj(fl.ty)) return `SM.step fun (s : State) => (${obj(fl.init!, [fnScope], fl.ty).model}).map fun ${x} => ${set(x)}`;
+      if (hasEffects(fl.init!)) return `SM.step fun (s : State) => (${effStored(fl.init!, [fnScope], fl.ty).model}).map fun p => ${set('p.1', 'p.2')}`;
+      return `SM.step fun (s : State) => (${stored(fl.init!, [fnScope], fl.ty).model}).map fun ${x} => ${set(x)}`;
+    }) : [];
+    const bodyModel = prologue.reduceRight((acc, m) => `SM.seq\n${indent(`(${m})\n(${acc})`)}`, body.model);
     const fnScs = scsLit([fnScope]), afterScs = scsLit(body.after);
     const fields = all.map(v => `  ${q(v.name)} : ${leanType(v.ty)}`).join('\n');
     const lines: string[] = [];
@@ -1652,11 +2328,12 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     lines.push(`\ninductive Var where\n${all.map(v => `  | ${q(v.name)}`).join('\n')}\n  deriving DecidableEq`);
     lines.push(`\ninstance : VarNames Var := ⟨fun\n${all.map(v => `  | .${q(v.name)} => ${str(v.name)}`).join('\n')}⟩`);
     lines.push(`\nstructure State where\n${fields}`);
-    lines.push(`\ninstance : Vars State Var := ⟨fun s v => match v with\n${all.map(v => `  | .${q(v.name)} => ${sval(v.ty, `s.${q(v.name)}`)}`).join('\n')}⟩`);
+    if (linked) lines.push(`\ninstance : Vars State Var := ⟨fun s v => match v with\n${all.map(v => `  | .${q(v.name)} => ${sval(v.ty, `s.${q(v.name)}`)}`).join('\n')}⟩`);
     for (const v of all) {
       lines.push(`\n@[ts_model] def set_${v.name} (s : State) (a : ${leanType(v.ty)}) : State := { s with ${q(v.name)} := a }`);
-      lines.push(`theorem set_${v.name}_other (s : State) (a : ${leanType(v.ty)}) (y : Var) (hy : y ≠ .${q(v.name)}) :\n    Vars.val (set_${v.name} s a) y = Vars.val s y := by\n  cases y <;> first | rfl | exact absurd rfl hy`);
+      if (linked) lines.push(`theorem set_${v.name}_other (s : State) (a : ${leanType(v.ty)}) (y : Var) (hy : y ≠ .${q(v.name)}) :\n    Vars.val (set_${v.name} s a) y = Vars.val s y := by\n  cases y <;> first | rfl | exact absurd rfl hy`);
     }
+    if (cls && vars.has('this')) for (const fl of cls.fields) lines.push(`\n@[ts_model] def set_this_${fl.name} (s : State) (a : ${leanType(fl.ty)}) : State := { s with «this» := { s.«this» with ${q(fl.name)} := a } }`);
     lines.push(`\nabbrev R := ${R}`);
     // What a call does when the model gives `r`.
     const component = (i: number) => i === 0 ? (effParams.length ? 'r.1' : 'r') : `r${'.2'.repeat(i)}${i === effParams.length ? '' : '.1'}`;
@@ -1684,7 +2361,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       distinctPairs.push([arrParams[a], arrParams[b], h]);
     }
     specHypNames.push(...distinctPairs.map(p => p[2]));
-    lines.push(`\n/-- A call of \`${name}\`, from a world with the module's environment, does what the model's
+    if (linked) lines.push(`\n/-- A call of \`${name}\`, from a world with the module's environment, does what the model's
 outcome \`r\` says: it returns the encoding of the result${effParams.length ? ` and leaves the final contents of ${effParams.map(sl => `\`${sl.v.name}\``).join(', ')}` : ''}. -/
 def Spec (realm : JS.State) (menv : EnvLoc) ${locs} ${pBinders} (r : ${outType}) : Prop :=
   ∀ (s : JS.State) ${arrParams.map(sl => `(${q(sl.v.name + 'L')} : Loc)`).join(' ')}, World s → World realm → Extends realm s → ${env} s menv realm ${locArgs} →
@@ -1692,14 +2369,14 @@ def Spec (realm : JS.State) (menv : EnvLoc) ${locs} ${pBinders} (r : ${outType})
       (CallPost s realm ${ownedList} ${retPred}) s`);
     if (recursive) lines.push(`\n@[ts_measure] def measure ${pBinders} : Nat := ${measureBody}`);
     lines.push(...pieceDefs);
-    lines.push(`\n/-- The shallow model of the body of \`${name}\`${recursive ? ', with the calls of its component as arguments' : ''}. -/\ndef body ${recs.join(' ')} : SM State R Unit :=\n${indent(body.model)}`);
+    lines.push(`\n/-- The shallow model of the body of \`${name}\`${recursive ? ', with the calls of its component as arguments' : ''}. -/\ndef body ${recs.join(' ')} : SM State R Unit :=\n${indent(bodyModel)}`);
     lines.push(`\nend ${q(name)}`);
     const declsA = lines.splice(0);
     lines.push(`namespace ${q(name)}`);
     for (const [text, def] of scopeDefs) lines.push(`\nabbrev ${def} : List (Scope Var) := ${text}`);
     const recHyp = recursive ? scc.map(g => `\n    {${q('rec_' + g)} : ${infos.get(g)!.params.map(p => leanType(p.ty)).join(' → ')} → Option (${infos.get(g)!.outType})} (${q('hrec_' + g)} : ∀ ${infos.get(g)!.params.map(p => `(${q(p.name)} : ${leanType(p.ty)})`).join(' ')} (r : ${infos.get(g)!.outType}), ${q('rec_' + g)} ${infos.get(g)!.params.map(p => q(p.name)).join(' ')} = some r → ${q(g)}.Spec Δ.realm Δ.menv ${locArgs} ${infos.get(g)!.params.map(p => q(p.name)).join(' ')} r)`).join('') : '';
     const recApp = recursive ? ' ' + scc.map(g => q('rec_' + g)).join(' ') : '';
-    lines.push(`\nset_option maxHeartbeats 4000000 in\nset_option maxRecDepth 100000 in\ntheorem body_sim (Δ : Fn Var) ${locsImplicit} (henv : ${env} Δ.s₀ Δ.menv Δ.realm ${locArgs})
+    if (linked) lines.push(`\nset_option maxHeartbeats 4000000 in\nset_option maxRecDepth 100000 in\ntheorem body_sim (Δ : Fn Var) ${locsImplicit} (henv : ${env} Δ.s₀ Δ.menv Δ.realm ${locArgs})
     (hown : ∀ l' ∈ Δ.owned, ∀ o, Δ.s₀.obj? l' = some o → ∀ c, o.kind ≠ .closure c)
     (hwr : Δ.writable = [${writable.map(varLit).join(', ')}]) (hpins : Δ.pins.map Prod.fst = [${arrParams.map(sl => varLit(sl.v)).join(', ')}])${recHyp} :
     Sims (σ := State) Δ ${fnScs} stmts (body${recApp}) ${afterScs}
@@ -1710,12 +2387,17 @@ def Spec (realm : JS.State) (menv : EnvLoc) ${locs} ${pBinders} (r : ${outType})
     const effects = effParams.map(sl => `s.${q(sl.v.name)}`);
     const retTuple = (r: string) => `(${[r, ...effects].join(', ')})`;
     const onRet = `(fun r s => some ${retTuple('r')})`;
-    const onOk = resultTy.k === 'unit' ? `(fun s => some ${retTuple('()')})` : '(fun _ => none)';
+    const onOk = resultTy.k === 'unit' ? `(fun s => some ${retTuple('()')})` : isCtor(f) ? '(fun s => some s.«this»)' : '(fun _ => none)';
     const recArgs = recursive ? ' ' + scc.map(g => {
       const gi = infos.get(g)!;
       const ps = gi.params.map(p => q(p.name + "'")).join(' ');
       return `(fun ${ps} => if _h : ${q(g)}.measure ${ps} < ${q(name)}.measure ${pNames} then ${q(g)} ${ps} else none)`;
     }).join(' ') : '';
+    // A `@spec` method or getter that returns an expression: its value, which the automation unfolds.
+    const only = unitStmts(f)[0];
+    const specEq = cls && contractOf(f).spec && !recursive && unitStmts(f).length === 1 && ts.isReturnStatement(only) && only.expression && !hasEffects(only.expression) && resultTy.k !== 'unit' && !isObj(resultTy as Ty) && !result.nullable
+      ? `/-- The value of \`${name}\`. -/\n@[ts_simp] theorem ${q(name)}.eq ${pBinders} :\n    ${q(name)} ${pNames} = (fun (s : ${q(name)}.State) => ${stored(only.expression, [fnScope], resultTy as Ty).model}) ${init} := rfl`
+      : undefined;
     const model = `/-- \`${name}\`: the returned value${effParams.length ? ` and the final contents of ${effParams.map(sl => `\`${sl.v.name}\``).join(', ')}` : ''}; \`none\` where the model is stuck. -/\ndef ${q(name)} ${pBinders} : Option (${outType}) :=\n  runModel (${q(name)}.body${recArgs}) ${init}\n    ${onRet}\n    ${onOk}`;
     // The link: the hypotheses of `link_call` from those of `Spec`.
     const Lfun = `(fun (v : ${q(name)}.Var) => match v with ${arrParams.map(sl => `| .${q(sl.v.name)} => ${q(sl.v.name + 'L')} `).join('')}${arrParams.length < all.length ? '| _ => 0' : ''})`;
@@ -1760,203 +2442,51 @@ refine link_run (σ := ${q(name)}.State) (ρ := ${q(name)}.R) (s₀ := (${init} 
   cases hout`}`;
     const specArgs = `${q(name)}.Spec realm menv ${locArgs} ${pNames} r`;
 
-    // The contract layer: the translation of contract expressions over Lean values.
+    // The contract layer.
     const fc = contractOf(f);
-    type CT = 'prop' | 'nat' | Ty;
-    /** A contract value: its Lean code and type, whether it is a call of a model, and for a result of `T | null` the `Option` it reads. */
-    type CV = { code: string; ty: CT; call?: boolean; opt?: string };
-    const isNat = (t: CT) => t === 'nat';
-    const isIntish = (t: CT) => t === 'nat' || (typeof t === 'object' && t.k === 'int');
-    const tk = (t: CT) => typeof t === 'object' ? t.k : t;
-    const vOf = (code: string, t: Ty): CV => ({ code, ty: t });
-    function asProp(v: CV, n: ts.Node): string {
-      if (v.ty === 'prop') return v.code;
-      if (tk(v.ty) === 'bool') return v.call ? `(${v.code} = some true)` : `(${v.code} = true)`;
-      return fail(n, 'expected a Boolean');
-    }
-    function asVal(v: CV): string { return v.call ? `((${v.code}).getD default)` : v.code; }
-    function cInt(v: CV): string { return isNat(v.ty) ? `((${asVal(v)} : Nat) : Int)` : asVal(v); }
-    function asNumber(v: CV, n: ts.Node): string {
-      if (isNat(v.ty)) return `(JS.Number.ofNat ${asVal(v)})`;
-      if (tk(v.ty) === 'int') return `(JS.Number.ofInt ${asVal(v)})`;
-      if (tk(v.ty) === 'num') return asVal(v);
-      return fail(n, 'expected a number');
-    }
-    function logic(e: ts.Expression, env: Map<string, CV>, old: Map<string, CV> | undefined): CV {
-      e = strip(e);
-      const L = (x: ts.Expression) => logic(x, env, old);
-      if (ts.isIdentifier(e)) {
-        const v = env.get(e.text);
-        if (!v) fail(e, `unknown name ${e.text} in a contract`);
-        return v!;
-      }
-      if (ts.isNumericLiteral(e)) {
-        const v = Number(e.text);
-        if (Number.isSafeInteger(v) && v >= 0) return { code: `(${v} : Nat)`, ty: 'nat' };
-        return { code: numberLit(v), ty: { k: 'num' } };
-      }
-      if (ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.MinusToken && ts.isNumericLiteral(e.operand)) {
-        const v = -Number(e.operand.text);
-        if (Number.isSafeInteger(v)) return { code: `(${v} : Int)`, ty: { k: 'int' } };
-        return { code: numberLit(v), ty: { k: 'num' } };
-      }
-      if (e.kind === ts.SyntaxKind.TrueKeyword || e.kind === ts.SyntaxKind.FalseKeyword) return { code: String(e.kind === ts.SyntaxKind.TrueKeyword), ty: { k: 'bool' } };
-      if (ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e)) return { code: jsString(e.text), ty: { k: 'str' } };
-      if (ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.ExclamationToken) {
-        const a = L(e.operand);
-        if (a.ty === 'prop' || a.call) return { code: `(¬ ${asProp(a, e.operand)})`, ty: 'prop' };
-        if (tk(a.ty) !== 'bool') fail(e, '! of a non-Boolean');
-        return { code: `(!${a.code})`, ty: { k: 'bool' } };
-      }
-      if (ts.isParenthesizedExpression(e)) return L(e.expression);
-      if (ts.isConditionalExpression(e)) {
-        const c = asProp(L(e.condition), e.condition), a = L(e.whenTrue), b = L(e.whenFalse);
-        if (a.ty === 'prop' || b.ty === 'prop') return { code: `(if ${c} then ${asProp(a, e.whenTrue)} else ${asProp(b, e.whenFalse)})`, ty: 'prop' };
-        return { code: `(if ${c} then ${asVal(a)} else ${asVal(b)})`, ty: a.ty };
-      }
-      if (ts.isPropertyAccessExpression(e)) {
-        const a = L(e.expression);
-        const t = a.ty;
-        if (e.name.text === 'length') {
-          if (typeof t === 'object' && (t.k === 'arr' || t.k === 'recs')) return { code: `${asVal(a)}.size`, ty: 'nat' };
-          if (tk(t) === 'str') return { code: `${asVal(a)}.length`, ty: 'nat' };
-        }
-        if (typeof t === 'object' && t.k === 'rec') {
-          const fld = records.get(t.name)!.fields.find(([n]) => n === e.name.text) ?? fail(e.name, `no field ${e.name.text}`);
-          return { code: `${asVal(a)}.${q(fld[0])}`, ty: { k: fld[1] } };
-        }
-        return fail(e, 'unsupported property in a contract');
-      }
-      if (ts.isElementAccessExpression(e)) {
-        const a = L(e.expression), i = L(e.argumentExpression);
-        const t = a.ty;
-        const idx = isNat(i.ty) ? asVal(i) : tk(i.ty) === 'int' ? `(${asVal(i)}).toNat` : fail(e.argumentExpression, 'an index is an integer');
-        if (typeof t === 'object' && t.k === 'arr') return { code: `${asVal(a)}[${idx}]!`, ty: { k: t.el } };
-        if (typeof t === 'object' && t.k === 'recs') return { code: `${asVal(a)}[${idx}]!`, ty: { k: 'rec', name: t.name } };
-        return fail(e, 'indexing in a contract reads arrays');
-      }
-      if (ts.isArrayLiteralExpression(e)) {
-        let elTy: Ty | undefined;
-        const parts = e.elements.map(x => {
-          if (ts.isSpreadElement(x)) { const a = L(x.expression); if (typeof a.ty === 'object') elTy = elTy ?? (a.ty.k === 'arr' ? { k: a.ty.el } : undefined); return asVal(a); }
-          const v = L(x);
-          if (typeof v.ty === 'object') elTy = elTy ?? v.ty;
-          return `#[${tk(v.ty) === 'num' ? asNumber(v, x) : asVal(v)}]`;
-        });
-        const at: Ty = elTy && (elTy.k === 'num' || elTy.k === 'bool' || elTy.k === 'str') ? { k: 'arr', el: elTy.k } : elTy?.k === 'int' ? { k: 'arr', el: 'num' } : { k: 'arr', el: 'num' };
-        return { code: parts.length ? `(${parts.join(' ++ ')})` : '#[]', ty: at };
-      }
-      if (ts.isCallExpression(e)) {
-        const c = e.expression, args = e.arguments;
-        if (ts.isIdentifier(c) && !fnNames.has(c.text)) {
-          if (c.text === 'forall' || c.text === 'exists') {
-            const i = args[0];
-            if (!ts.isIdentifier(i)) fail(i, 'a quantified variable is an identifier');
-            const inner = new Map(env);
-            inner.set((i as ts.Identifier).text, { code: q((i as ts.Identifier).text), ty: 'nat' });
-            const range = asProp(logic(args[1], inner, old), args[1]), body = asProp(logic(args[2], inner, old), args[2]);
-            return { code: c.text === 'forall' ? `(∀ ${q((i as ts.Identifier).text)} : Nat, ${range} → ${body})` : `(∃ ${q((i as ts.Identifier).text)} : Nat, ${range} ∧ ${body})`, ty: 'prop' };
-          }
-          if (c.text === 'same') {
-            const a = L(args[0]), b = L(args[1]);
-            if (a.call) return { code: `(${a.code} = some ${asVal(b)})`, ty: 'prop' };
-            if (b.call) return { code: `(${b.code} = some ${asVal(a)})`, ty: 'prop' };
-            if (isIntish(a.ty) && isIntish(b.ty) && a.ty !== b.ty) return { code: `(${cInt(a)} = ${cInt(b)})`, ty: 'prop' };
-            return { code: `(${asVal(a)} = ${asVal(b)})`, ty: 'prop' };
-          }
-          if (c.text === 'permutation') return { code: `(${asVal(L(args[0]))}.toList.Perm ${asVal(L(args[1]))}.toList)`, ty: 'prop' };
-          if (c.text === 'old') { if (!old) fail(e, 'old(e) is available in @ensures'); return logic(args[0], old!, undefined); }
-          if (c.text === 'String') return { code: `(${asNumber(L(args[0]), args[0])}).toJSString`, ty: { k: 'str' } };
-        }
-        if (ts.isPropertyAccessExpression(c) && ts.isIdentifier(c.expression) && c.expression.text === 'Number' && c.name.text === 'isNaN') return { code: `(${asNumber(L(args[0]), args[0])}).isNaN`, ty: { k: 'bool' } };
-        if (ts.isPropertyAccessExpression(c) && c.name.text === 'toReversed') { const a = L(c.expression); return { code: `${asVal(a)}.reverse`, ty: a.ty }; }
-        if (ts.isPropertyAccessExpression(c) && c.name.text === 'slice') {
-          const a = L(c.expression);
-          const n = (x: ts.Expression) => { const v = L(x); return isNat(v.ty) ? asVal(v) : tk(v.ty) === 'int' ? `(${asVal(v)}).toNat` : fail(x, 'a slice bound is an integer'); };
-          return { code: `(${asVal(a)}.extract ${n(args[0])} ${args[1] ? n(args[1]) : `${asVal(a)}.size`})`, ty: a.ty };
-        }
-        if (ts.isIdentifier(c) && fnNames.has(c.text)) {
-          const gi = infos.get(c.text)!;
-          if (gi.writes.some(w => w)) fail(e, 'a contract calls functions that write no arguments');
-          const as = args.map((x, i) => { const v = L(x); const pt = gi.params[i].ty; return pt.k === 'int' ? cInt(v) : pt.k === 'num' ? asNumber(v, x) : asVal(v); });
-          return { code: `(${modelOf(c.text)} ${as.join(' ')})`, ty: gi.result.ty as Ty, call: true };
-        }
-        return fail(e, 'unsupported call in a contract');
-      }
-      if (ts.isBinaryExpression(e)) {
-        const op = e.operatorToken.getText(source);
-        if (op === '&&' || op === '||') {
-          if (op === '||' && ts.isPrefixUnaryExpression(strip(e.left)) && (strip(e.left) as ts.PrefixUnaryExpression).operator === ts.SyntaxKind.ExclamationToken) {
-            const a = asProp(L((strip(e.left) as ts.PrefixUnaryExpression).operand), e.left), b = asProp(L(e.right), e.right);
-            return { code: `(${a} → ${b})`, ty: 'prop' };
-          }
-          const a = asProp(L(e.left), e.left), b = asProp(L(e.right), e.right);
-          return { code: `(${a} ${op === '&&' ? '∧' : '∨'} ${b})`, ty: 'prop' };
-        }
-        const isNull = (x: ts.Expression) => strip(x).kind === ts.SyntaxKind.NullKeyword;
-        if (['===', '!==', '==', '!='].includes(op) && (isNull(e.left) || isNull(e.right))) {
-          const v = L(isNull(e.left) ? e.right : e.left);
-          if (!v.opt) fail(e, 'null is compared with a result of type T | null');
-          return { code: `(${v.opt} ${op === '===' || op === '==' ? '=' : '≠'} none)`, ty: 'prop' };
-        }
-        const a = L(e.left), b = L(e.right);
-        const numeric = (v: CV) => isIntish(v.ty) || tk(v.ty) === 'num';
-        if (['===', '!==', '==', '!='].includes(op)) {
-          const eq = op === '===' || op === '==';
-          const logical = (v: CV) => v.ty === 'prop' || tk(v.ty) === 'bool';
-          if (logical(a) && logical(b)) return { code: eq ? `(${asProp(a, e.left)} ↔ ${asProp(b, e.right)})` : `¬(${asProp(a, e.left)} ↔ ${asProp(b, e.right)})`, ty: 'prop' };
-          if (isIntish(a.ty) && isIntish(b.ty)) {
-            const [x, y] = a.ty === b.ty ? [asVal(a), asVal(b)] : [cInt(a), cInt(b)];
-            return { code: `(${x} ${eq ? '=' : '≠'} ${y})`, ty: 'prop' };
-          }
-          if (numeric(a) && numeric(b)) return { code: `(JS.Number.equal ${asNumber(a, e.left)} ${asNumber(b, e.right)} = ${eq})`, ty: 'prop' };
-          if (a.call && !b.call) return { code: eq ? `(${a.code} = some ${asVal(b)})` : `(${a.code} ≠ some ${asVal(b)})`, ty: 'prop' };
-          return { code: `(${asVal(a)} ${eq ? '=' : '≠'} ${asVal(b)})`, ty: 'prop' };
-        }
-        if (['<', '<=', '>', '>='].includes(op)) {
-          if (isIntish(a.ty) && isIntish(b.ty)) {
-            const [x, y] = a.ty === b.ty ? [asVal(a), asVal(b)] : [cInt(a), cInt(b)];
-            return { code: `(${x} ${{ '<': '<', '<=': '≤', '>': '>', '>=': '≥' }[op]} ${y})`, ty: 'prop' };
-          }
-          const x = asNumber(a, e.left), y = asNumber(b, e.right);
-          const code = { '<': `JS.Number.lessThan ${x} ${y} = some true`, '<=': `JS.Number.lessThan ${y} ${x} = some false`, '>': `JS.Number.lessThan ${y} ${x} = some true`, '>=': `JS.Number.lessThan ${x} ${y} = some false` }[op]!;
-          return { code: `(${code})`, ty: 'prop' };
-        }
-        if (op === '+' && tk(a.ty) === 'str' && tk(b.ty) === 'str') return { code: `(${asVal(a)} ++ ${asVal(b)})`, ty: { k: 'str' } };
-        if (['+', '-', '*'].includes(op)) {
-          if (isNat(a.ty) && isNat(b.ty) && op !== '-') return { code: `(${asVal(a)} ${op} ${asVal(b)})`, ty: 'nat' };
-          if (isIntish(a.ty) && isIntish(b.ty)) return { code: `(${cInt(a)} ${op} ${cInt(b)})`, ty: { k: 'int' } };
-          const g = { '+': 'JS.Number.add', '-': 'JS.Number.sub', '*': 'JS.Number.mul' }[op]!;
-          return { code: `(${g} ${asNumber(a, e.left)} ${asNumber(b, e.right)})`, ty: { k: 'num' } };
-        }
-      }
-      return fail(e, `unsupported contract expression ${ts.SyntaxKind[e.kind]}`);
-    }
     /** The contract of the function for the Lean names `xs` of its parameters and, in
     postconditions, the name `r` of its model's result. */
     const pTypes = params.map(sl => sl.v.ty);
+    /** Whether the class invariant is part of the contract: assumed by a method, established by a
+    constructor, and preserved by a method that writes its receiver. */
+    const classInv = !!cls && cls.invariant.length > 0 && !fc.noinvariant && !fc.spec;
     function cspec(xs: string[], r: string | undefined) {
       const env = new Map<string, CV>(params.map((sl, i) => [sl.v.name, vOf(xs[i], sl.v.ty)]));
-      const ok = params.flatMap((sl, i) => sl.v.ty.k === 'arr' || sl.v.ty.k === 'recs' ? [`${xs[i]}.size ≤ 4294967295`] : sl.v.ty.k === 'int' ? [`${xs[i]}.natAbs ≤ 2^53`] : []);
+      const ok = params.flatMap((sl, i) => sl.v.ty.k === 'arr' || sl.v.ty.k === 'recs' ? [`${xs[i]}.size ≤ 4294967295`] : sl.v.ty.k === 'int' ? [`${xs[i]}.natAbs ≤ 2^53`] :
+        sl.v.ty.k === 'cls' ? classes.get(sl.v.ty.name)!.fields.flatMap(fl => fl.ty.k === 'arr' ? [`${xs[i]}.${q(fl.name)}.size ≤ 4294967295`] : fl.ty.k === 'int' ? [`${xs[i]}.${q(fl.name)}.natAbs ≤ 2^53`] : []) : []);
+      // Instances other than the receiver satisfy their class invariants, as the arrays' bounds hold.
+      const instances = params.filter(sl => sl.v.name !== 'this' && sl.v.ty.k === 'cls' && classes.get(sl.v.ty.name)!.invariant.length);
+      for (const sl of instances) ok.push(`${q((sl.v.ty as { name: string }).name)}.Inv ${xs[params.indexOf(sl)]}`);
       const req = fc.requires.map(t => asProp(logic(t.expr, env, undefined), t.expr));
+      const reqNames = req.map((_, i) => `requires_${i + 1}`);
+      if (classInv && !isCtor(f)) { req.push(`${q(cls!.name)}.Inv ${xs[0]}`); reqNames.push('invariant'); }
       let post: string[] = [];
+      const postNames = fc.ensures.map((_, i) => `ensures_${i + 1}`);
       if (r !== undefined) {
         const rv = effParams.length ? `${r}.1` : r;
-        const res = resultTy.k === 'unit' ? undefined : result.nullable ? { ...vOf(`(${rv}.getD 0)`, resultTy as Ty), opt: rv } : vOf(rv, resultTy as Ty);
+        const res = resultTy.k === 'unit' ? undefined : result.nullable ? { ...vOf(`(${rv}.getD ${resultTy.k === 'int' ? '0' : 'default'})`, resultTy as Ty), opt: rv } : vOf(rv, resultTy as Ty);
         const final = new Map(env);
         effParams.forEach((sl, i) => final.set(sl.v.name, vOf(`${r}${'.2'.repeat(i + 1)}${i + 1 === effParams.length ? '' : '.1'}`, sl.v.ty)));
         if (res) final.set('result', res);
+        if (isCtor(f)) final.set('this', res!);
         post = fc.ensures.map(t => asProp(logic(t.expr, final, env), t.expr));
+        const finalThis = final.get('this');
+        if (classInv && (isCtor(f) || info.writes[0])) { post.push(`${q(cls!.name)}.Inv ${finalThis!.code}`); postNames.push('invariant'); }
+        for (const sl of instances) if (info.writes[params.indexOf(sl)]) { post.push(`${q((sl.v.ty as { name: string }).name)}.Inv ${final.get(sl.v.name)!.code}`); postNames.push(`invariant_${sl.v.name}`); }
+      } else {
+        if (classInv && (isCtor(f) || info.writes[0])) postNames.push('invariant');
+        for (const sl of instances) if (info.writes[params.indexOf(sl)]) postNames.push(`invariant_${sl.v.name}`);
       }
-      return { ok, req, post };
+      return { ok, req, post, reqNames, postNames };
     }
-    const contractInfo = { fc, cspec, pTypes, loops, topModels, callSites, init, recArgs: recArgs.trim(), invariant: (tags: Tag[]) => {
+    const contractInfo = { fc, cspec, pTypes, loops, topModels, callSites, init, prologue, recArgs: recArgs.trim(), classInv, invariant: (tags: Tag[]) => {
       const env = new Map<string, CV>(all.map(v => [v.name, vOf(`s.${q(v.name)}`, v.ty)]));
-      return tags.map(t => asProp(logic(t.expr, env, undefined), t.expr)).join(' ∧ ');
+      const old = new Map<string, CV>(params.map(sl => [sl.v.name, vOf(q(sl.v.name), sl.v.ty)]));
+      return tags.map(t => asProp(logic(t.expr, env, old), t.expr)).join(' ∧ ');
     } };
     return {
       f, name, info, decls: at(f, declsA.join('\n')), declsB: at(f, lines.join('\n')), measure: recursive ? `${q(name)}.measure ${pNames}` : '',
-      pBinders, pNames, recArgs, proof, specArgs, model, contractInfo,
+      pBinders, pNames, recArgs, proof, specArgs, model, contractInfo, specEq,
     } as Part & { model: string };
   }
 
@@ -1968,13 +2498,14 @@ refine link_run (σ := ${q(name)}.State) (ρ := ${q(name)}.R) (s₀ := (${init} 
     if (!recursive) {
       const p = ps[0];
       cmds.push(at(p.f, p.model));
-      cmds.push(at(p.f, `set_option maxRecDepth 100000 in\ntheorem ${q(p.name + '_link')} {realm : State} {menv : EnvLoc} ${locsImplicit} ${p.pBinders.replace(/\(/g, '{').replace(/\)/g, '}')} {r : ${p.info.outType}}
+      if (linked) cmds.push(at(p.f, `set_option maxRecDepth 100000 in\ntheorem ${q(p.name + '_link')} {realm : State} {menv : EnvLoc} ${locsImplicit} ${p.pBinders.replace(/\(/g, '{').replace(/\)/g, '}')} {r : ${p.info.outType}}
     (hm : ${q(p.name)} ${p.pNames} = some r) : ${p.specArgs} := by
 ${indent(p.proof, 2)}`));
       return cmds;
     }
     const models = ps.map(p => `${p.model}\ntermination_by ${p.measure}\ndecreasing_by all_goals simp_wf; assumption`);
     cmds.push(at(ps[0].f, ps.length > 1 ? `mutual\n${models.join('\n\n')}\nend` : models[0]));
+    if (!linked) return cmds;
     const stmtOf = (p: Part) => `(∀ ${p.pBinders} (r : ${p.info.outType}), ${p.measure} < n → ${q(p.name)} ${p.pNames} = some r → ${p.specArgs})`;
     const lt = q(ps[0].name + '_link_lt');
     const cases = ps.map((p, i) => `  · intro ${p.pNames} r hlt hm\n    rw [${q(p.name)}] at hm\n${indent(p.proof, 4)}`);
@@ -1995,7 +2526,7 @@ ${cases.join('\n')}`));
   `@invariant` its invariant, entry and exit, per call of a function with a contract the
   obligation of its precondition, and per function its `_spec` theorem. */
   function contractCommands(parts: CPart[], recursive: boolean): string[] {
-    const has = (p: CPart) => p.contractInfo.fc.requires.length + p.contractInfo.fc.ensures.length + p.contractInfo.loops.length > 0;
+    const has = (p: CPart) => p.contractInfo.fc.requires.length + p.contractInfo.fc.ensures.length + p.contractInfo.loops.length > 0 || p.contractInfo.classInv;
     if (!parts.some(has) || parts.some(p => p.contractInfo.fc.spec)) return [];
     const out: string[] = [];
     const file = str(tr.file);
@@ -2018,17 +2549,24 @@ ${cases.join('\n')}`));
       const specs = specCallees.map(specOf);
       const specFns = [...calls.get(p.name)!, ...contractCalls.get(p.name)!].filter((g, i, a) => specFnNames.has(g) && a.indexOf(g) === i);
       const recursiveFn = (g: string) => imported.get(g)?.fn.recursive ?? (sccOf.get(g)!.length > 1 || calls.get(g)!.has(g));
-      return { deps: specCallees.filter(g => !imported.has(g)).map(specOf), specs, facts: [...specs, ...specFns.filter(g => !recursiveFn(g)).map(modelOf)], eqs: specFns.filter(recursiveFn).map(modelOf) };
+      // The automation inlines the non-recursive `@spec` methods and getters.
+      const method = (g: string) => decls.some(d => classOf.has(d) && nameOf(d) === g);
+      const inline = specFns.filter(g => method(g) && !recursiveFn(g)).flatMap(g => [q(g), `${q(g)}.body`]);
+      return { deps: specCallees.filter(g => !imported.has(g)).map(specOf), specs, inline, facts: [...specs, ...specFns.filter(g => !recursiveFn(g)).map(modelOf)], eqs: specFns.filter(recursiveFn).map(modelOf) };
     };
-    const unfoldModel = (p: CPart) => `ts_model, ${q(p.name)}.body`;
+    /** The class invariants, which the automation unfolds. */
+    const invs = [...classes.values()].filter(c => c.invariant.length).map(c => `${q(c.name)}.Inv`);
+    const unfoldModel = (p: CPart) => [`ts_model, ${q(p.name)}.body`, ...invs].join(', ');
     for (const p of parts) {
       const ci = p.contractInfo;
       const xs = names(p);
       const c = specAt(p, xs, 'r');
       const ih = recursive ? parts.map(g => `(${q('ih_' + g.name)} : ${specProp(g, prime(g), measureOf(p, xs))})`).join(' ') : '';
-      const binders = `${p.pBinders} ${c.ok.map((o, i) => `(${q('hok_' + i)} : ${o})`).join(' ')} ${c.req.map((r, i) => `(${q('requires_' + (i + 1))} : ${r})`).join(' ')} ${ih}`;
-      const { deps, specs, facts, eqs } = factsOf(p);
-      const hypArgs = [...xs, ...c.ok.map((_, i) => q('hok_' + i)), ...c.req.map((_, i) => q('requires_' + (i + 1))), ...(recursive ? parts.map(g => q('ih_' + g.name)) : [])].join(' ');
+      const binders = `${p.pBinders} ${c.ok.map((o, i) => `(${q('hok_' + i)} : ${o})`).join(' ')} ${c.req.map((r, i) => `(${q(c.reqNames[i])} : ${r})`).join(' ')} ${ih}`;
+      const { deps, specs, facts, eqs, inline } = factsOf(p);
+      const hypArgs = [...xs, ...c.ok.map((_, i) => q('hok_' + i)), ...c.reqNames.map(q), ...(recursive ? parts.map(g => q('ih_' + g.name)) : [])].join(' ');
+      /** The arguments of a loop invariant: the parameters, when it reads them with `old`. */
+      const invArgs = (l: CPart['contractInfo']['loops'][number]) => l.tags.some(t => usesOld(t.expr)) ? ` ${xs.join(' ')}` : '';
       /** Runs the loops `ls` of the model, each from its entry state by its `init` and `exit`. */
       const runLoops = (ls: CPart['contractInfo']['loops']) => ls.map(l => {
         const L = `${q(p.name)}.loop_${l.k}`;
@@ -2038,10 +2576,10 @@ ${cases.join('\n')}`));
       }).join('');
       /** The obligations and theorems the runs of the loops `ls` use. */
       const loopDeps = (ls: CPart['contractInfo']['loops']) => [...deps, ...ls.flatMap(l => [`${q(p.name)}.loop_${l.k}.init`, `${q(p.name)}.loop_${l.k}.exit`])].join(', ');
-      const auto = (pre: string, ls: CPart['contractInfo']['loops']) => `${pre}simp only [${unfoldModel(p)}] at *\n  ${runLoops(ls).replace(/; $/, '\n  ').replace(/; ts_loop/g, '\n  ts_loop')}ts_exec [${[...specs, ...(recursive ? parts.map(g => q('ih_' + g.name)) : [])].join(', ')}]\n  all_goals ts_auto [${facts.join(', ')}] [${eqs.join(', ')}]`;
+      const auto = (pre: string, ls: CPart['contractInfo']['loops']) => `ts_stage "model" =>\n    ${pre.replace(/\n  /g, '\n    ')}simp only [${[unfoldModel(p), ...inline].join(', ')}] at *\n  ts_stage "loops" =>\n    skip${ls.length ? '\n    ' + runLoops(ls).replace(/; $/, '').replace(/; ts_loop/g, '\n    ts_loop') : ''}\n  ts_stage "${ci.loops.length ? 'loop execution' : 'execution'}" =>\n    ts_exec [${[...specs, ...(recursive ? parts.map(g => q('ih_' + g.name)) : [])].join(', ')}]\n  ts_stage "closing" =>\n    all_goals ts_auto [${facts.join(', ')}] [${eqs.join(', ')}]`;
       /** The state after the top-level statements before statement `j` and the models `after`. */
       const prefixDef = (nm: string, j: number, after: string[], doc: string) => {
-        const models = [...ci.topModels.slice(0, j), ...after];
+        const models = [...ci.prologue, ...ci.topModels.slice(0, j), ...after];
         const prefix = models.reduceRight((acc, m) => `SM.seq (${m}) (${acc})`, 'SM.skip');
         const inst = recursive ? prefix.replace(/«rec_([^»]*)»/g, (_, g) => `(${ci.recArgs.split(/ (?=\(fun)/)[parts.findIndex(x => x.name === g)]})`) : prefix;
         return `namespace ${q(p.name)}\n\n/-- ${doc} -/\ndef ${nm} ${p.pBinders} : Option State :=\n  match ((${inst} : SM State R Unit) (${ci.init} : State) : Res State R Unit) with\n  | .ok () s => some s\n  | _ => none\n\nend ${q(p.name)}`;
@@ -2060,27 +2598,27 @@ ${cases.join('\n')}`));
       for (const l of ci.loops) {
         const L = `${q(p.name)}.loop_${l.k}`;
         const pos = str(position(l.node));
-        out.push(at(l.node, `/-- The invariant of the loop ${l.k} of \`${p.name}\`. -/\ndef ${L}.invariant (s : ${q(p.name)}.State) : Prop :=\n  ${ci.invariant(l.tags)}`));
+        out.push(at(l.node, `/-- The invariant of the loop ${l.k} of \`${p.name}\`. -/\ndef ${L}.invariant${invArgs(l) ? ' ' + p.pBinders : ''} (s : ${q(p.name)}.State) : Prop :=\n  ${ci.invariant(l.tags)}`));
         out.push(at(l.node, prefixDef(`loop_${l.k}.entry`, l.top, l.init, `The state at the loop ${l.k} of \`${p.name}\`${l.init.length ? ', after the declaration of its head' : ''}.`)));
         const recB = recursive ? ' ' + ci.recArgs.split(/ (?=\(fun)/).map((_, i) => `(${q('rec_' + parts[i].name)} : ${parts[i].info.params.map(x => leanType(x.ty)).join(' → ')} → Option (${parts[i].info.outType}))`).join(' ') : '';
         if (without(l, ts.SyntaxKind.BreakStatement)) out.push(at(l.node, `/-- The body of the loop ${l.k} of \`${p.name}\` has no \`break\`. -/\ntheorem ${L}.no_break${recB} (s s' : ${q(p.name)}.State) (lb : Option String) : (${L}.body${recursive ? ' ' + parts.map(g => q('rec_' + g.name)).join(' ') : ''} s = .brk lb s') = False :=\n  eq_false (by unfold ${L}.body; ts_no_break)`));
         if (without(l, ts.SyntaxKind.ReturnStatement)) out.push(at(l.node, `/-- The body of the loop ${l.k} of \`${p.name}\` has no \`return\`. -/\ntheorem ${L}.no_return${recB} (s s' : ${q(p.name)}.State) (v : ${q(p.name)}.R) : (${L}.body${recursive ? ' ' + parts.map(g => q('rec_' + g.name)).join(' ') : ''} s = .ret v s') = False :=\n  eq_false (by unfold ${L}.body; ts_no_return)`));
         const body = `(${L}.body${recursive ? ' ' + ci.recArgs : ''})`;
-        out.push(at(l.node, `ts_obligation ${L}.init ${file} ${pos} "loop invariant on entry" [${loopDeps(ci.loops.filter(j => j.k < l.k))}] ${binders} :\n  ∀ s, ${L}.entry ${xs.join(' ')} = some s → ${L}.frame ${xs.join(' ')} s s ∧ ${L}.invariant s := by\n  intro s hs\n  ${auto(`simp only [${L}.entry, ${L}.frame, ${L}.invariant] at *; `, ci.loops.filter(j => j.k < l.k))}`));
-        const I = `(fun s => ${L}.frame ${xs.join(' ')} s₀ s ∧ ${L}.invariant s)`;
+        out.push(at(l.node, `ts_obligation ${L}.init ${file} ${pos} "loop invariant on entry" [${loopDeps(ci.loops.filter(j => j.k < l.k))}] ${binders} :\n  ∀ s, ${L}.entry ${xs.join(' ')} = some s → ${L}.frame ${xs.join(' ')} s s ∧ ${L}.invariant${invArgs(l)} s := by\n  intro s hs\n  ${auto(`simp only [${L}.entry, ${L}.frame, ${L}.invariant] at *; `, ci.loops.filter(j => j.k < l.k))}`));
+        const I = `(fun s => ${L}.frame ${xs.join(' ')} s₀ s ∧ ${L}.invariant${invArgs(l)} s)`;
         const step = l.kind === 'while' ? `SM.LoopStep ${L}.cond ${body} ${L}.measure ${I} s` : `SM.ForStep ${L}.cond ${L}.update ${body} ${L}.measure ${I} s`;
-        out.push(at(l.node, `ts_obligation ${L}.preserved ${file} ${pos} "loop invariant preservation" [${deps.join(', ')}] ${binders} (s₀ s : ${q(p.name)}.State) (hframe : ${L}.frame ${xs.join(' ')} s₀ s) (hinv : ${L}.invariant s) :\n  ${step} := by\n  ${auto(`simp only [SM.LoopStep, SM.ForStep, ${L}.cond, ${L}.body, ${L}.measure, ${L}.frame, ${L}.invariant${l.kind === 'for' ? `, ${L}.update` : ''}] at *; `, [])}`));
+        out.push(at(l.node, `ts_obligation ${L}.preserved ${file} ${pos} "loop invariant preservation" [${deps.join(', ')}] ${binders} (s₀ s : ${q(p.name)}.State) (hframe : ${L}.frame ${xs.join(' ')} s₀ s) (hinv : ${L}.invariant${invArgs(l)} s) :\n  ${step} := by\n  ${auto(`simp only [SM.LoopStep, SM.ForStep, ${L}.cond, ${L}.body, ${L}.measure, ${L}.frame, ${L}.invariant${l.kind === 'for' ? `, ${L}.update` : ''}] at *; `, [])}`));
         const loopTerm = l.kind === 'while' ? `SM.whileLoop [] ${L}.measure (SM.lift ${L}.cond) ${body} s` : `SM.forLoop [] ${L}.measure (SM.lift ${L}.cond) ${L}.update ${body} s`;
         const exit = l.kind === 'while' ? `SM.LoopExit ${L}.cond ${body} ${I} (${loopTerm})` : `SM.LoopExit ${L}.cond ${body} ${I} (${loopTerm})`;
-        out.push(at(l.node, `ts_theorem ${L}.exit ${pos} [${L}.preserved] ${binders} :\n  ∀ s₀ s, ${L}.frame ${xs.join(' ')} s₀ s ∧ ${L}.invariant s → ${exit} := by\n  exact fun s₀ => SM.${l.kind === 'while' ? 'whileLoop_inv' : 'forLoop_inv'} (fun s h => ${L}.preserved ${hypArgs} s₀ s h.1 h.2)`));
+        out.push(at(l.node, `ts_theorem ${L}.exit ${pos} [${L}.preserved] ${binders} :\n  ∀ s₀ s, ${L}.frame ${xs.join(' ')} s₀ s ∧ ${L}.invariant${invArgs(l)} s → ${exit} := by\n  exact fun s₀ => SM.${l.kind === 'while' ? 'whileLoop_inv' : 'forLoop_inv'} (fun s h => ${L}.preserved ${hypArgs} s₀ s h.1 h.2)`));
       }
       // Calls of functions with contracts.
       const counts = new Map<string, number>();
       for (const cs of ci.callSites) {
-        if (!contractNames.has(cs.g) || specFnNames.has(cs.g) || !(parts.find(x => x.name === cs.g) ?? partOf.get(cs.g))!.contractInfo.fc.requires.length) continue;
+        if (!contractNames.has(cs.g) || specFnNames.has(cs.g) || !specAt(parts.find(x => x.name === cs.g) ?? partOf.get(cs.g)!, cs.args, 'r').req.length) continue;
         const k = (counts.get(cs.g) ?? 0) + 1;
         counts.set(cs.g, k);
-        const top = p.f.body!.statements.findIndex(st => st.pos <= cs.node.pos && cs.node.end <= st.end);
+        const top = unitStmts(p.f).findIndex(st => st.pos <= cs.node.pos && cs.node.end <= st.end);
         if (top < 0 || cs.scs.length !== 1 || ci.loops.some(l => l.node.pos <= cs.node.pos && cs.node.end <= l.node.end)) fail(cs.node, `a call of ${cs.g}, which has a contract, is at the top level of its function`);
         const gp = parts.find(x => x.name === cs.g) ?? partOf.get(cs.g)!;
         const gc = specAt(gp, cs.args, 'r');
@@ -2097,14 +2635,21 @@ ${cases.join('\n')}`));
       // The function's contract.
       const pos = str(position(p.f));
       out.push(at(p.f, `ts_obligation ${q(p.name)}.returns ${file} ${pos} "termination without leaving the model" [${loopDeps(ci.loops)}] ${binders} :\n  ∃ r, ${q(p.name)} ${xs.join(' ')} = some r := by\n  ${auto(`unfold ${q(p.name)}\n  `, ci.loops)}`));
-      ci.fc.ensures.forEach((t, i) => out.push(at(t.expr, `ts_obligation ${q(p.name)}.ensures_${i + 1} ${file} ${str(position(t.expr))} ${str('postcondition `' + t.text + '`')} [${loopDeps(ci.loops)}] ${binders} :\n  ∀ r, ${q(p.name)} ${xs.join(' ')} = some r → ${c.post[i]} := by\n  intro r hr\n  ${auto(`unfold ${q(p.name)} at ${recursive ? 'hr' : '*'}\n  `, ci.loops)}`)));
+      c.postNames.forEach((nmP, i) => {
+        const t = ci.fc.ensures[i];
+        const instance = p.info.params.find(v => `invariant_${v.name}` === nmP);
+        const where = t ? t.expr : instance ? instance.node : classOf.get(p.f)!.node;
+        const what = t ? 'postcondition `' + t.text + '`' : instance ? `class invariant of ${instance.name}` : 'class invariant';
+        out.push(at(where, `ts_obligation ${q(p.name)}.${nmP} ${file} ${str(position(where))} ${str(what)} [${loopDeps(ci.loops)}] ${binders} :\n  ∀ r, ${q(p.name)} ${xs.join(' ')} = some r → ${c.post[i]} := by\n  intro r hr\n  ${auto(`unfold ${q(p.name)} at ${recursive ? 'hr' : '*'}\n  `, ci.loops)}`));
+      });
     }
     // The `_spec` theorems.
-    const oblig = (p: CPart) => [`${q(p.name)}.returns`, ...p.contractInfo.fc.ensures.map((_, i) => `${q(p.name)}.ensures_${i + 1}`)];
-    const hypNames = (p: CPart) => { const c = specAt(p, names(p), 'r'); return [...c.ok.map((_, i) => q('hok_' + i)), ...c.req.map((_, i) => q('requires_' + (i + 1)))]; };
+    const oblig = (p: CPart) => [`${q(p.name)}.returns`, ...specAt(p, names(p), 'r').postNames.map(n => `${q(p.name)}.${n}`)];
+    const hypNames = (p: CPart) => { const c = specAt(p, names(p), 'r'); return [...c.ok.map((_, i) => q('hok_' + i)), ...c.reqNames.map(q)]; };
     const combine = (p: CPart, ihArgs: string) => {
       const args = `${names(p).join(' ')} ${hypNames(p).join(' ')} ${ihArgs}`;
-      return `obtain ⟨r, hr⟩ := ${q(p.name)}.returns ${args}\n  exact ⟨r, hr, ${p.contractInfo.fc.ensures.length ? p.contractInfo.fc.ensures.map((_, i) => `${q(p.name)}.ensures_${i + 1} ${args} r hr`).join(', ') : 'trivial'}⟩`;
+      const posts = specAt(p, names(p), 'r').postNames;
+      return `obtain ⟨r, hr⟩ := ${q(p.name)}.returns ${args}\n  exact ⟨r, hr, ${posts.length ? posts.map(n => `${q(p.name)}.${n} ${args} r hr`).join(', ') : 'trivial'}⟩`;
     };
     if (!recursive) {
       const p = parts[0];

@@ -4,7 +4,7 @@ import JS.Verify.Lib
 /-!
 # Linear search
 
-`verify_ts` generates the model of `linear_search.ts`, its link to the reference semantics, and the obligations of its contract: the result is `-1` and no element strictly equals the target, or it is the first index of an element that does. The loop invariant's preservation and the postcondition are proved here; the first from the failed comparison at the current index, the second from how the loop ends, at a false test or at the `break` of a match.
+`verify_ts` generates the model of `linear_search.ts`, its link to the reference semantics, and the obligations of its contract: the result is `-1` and no element strictly equals the target, or it is the first index of an element that does. The postcondition is proved here from how the loop ends, at a false test or at the `break` of a match.
 -/
 
 namespace TheAlgorithms
@@ -12,16 +12,6 @@ namespace TheAlgorithms
 open JS.Number
 
 verify_ts "../thealgorithms/linear_search.ts"
-
-theorem linearSearch.loop_1.preserved := by
-  simp only [JS.Shallow.SM.ForStep, linearSearch.loop_1.cond, linearSearch.loop_1.body, linearSearch.loop_1.update, linearSearch.loop_1.measure, linearSearch.loop_1.frame, linearSearch.loop_1.invariant] at *
-  ts_exec []
-  rename_i hall _ hres habs _ _ _ _ _ hi0 hlt hne
-  refine ⟨⟨⟨habs, by omega, by omega, by omega, by omega, by omega, by omega⟩, ⟨by omega, hres⟩, fun k hk => ?_⟩, by omega⟩
-  rcases (show (k : Int) < s.i ∨ k = s.i.toNat by omega) with h | rfl
-  · exact hall k h
-  · rw [getElem!_pos s.array _ (by omega)]
-    simpa using hne
 
 /-- The loop body breaks exactly where the element equals the target, with the index as the result. -/
 theorem linearSearch.loop_1.body_brk (s s' : linearSearch.State) (h : linearSearch.loop_1.body s = .brk none s') :

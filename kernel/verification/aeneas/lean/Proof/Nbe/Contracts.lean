@@ -7,6 +7,8 @@ import Proof.Nbe.Use
 import Proof.Nbe.TermStore
 import Proof.Nbe.SpineMetadata
 import Proof.Nbe.RootEnv
+import Proof.Nbe.Readback
+import Proof.Terms.StoreInvariant
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint Lean.Order
 
@@ -46,10 +48,12 @@ def NatConstructorCompleteness (W : World) (e : env.Environment) : Prop :=
     (Spec.CNameReads e n ConLeche.natZeroName → W.Known W.known.nat_zero n) ∧
     (Spec.CNameReads e n ConLeche.natSuccName → W.Known W.known.nat_succ n)
 
-/-- The world is the engine's: its frozen term view, term universe levels, the
-declaration lookup of the environment with its installer invariant, the known
-constants, which include every declared constructor named `Nat.zero` or
-`Nat.succ`, the native operations constant names identify, and the native gate. -/
+/-- The world is the engine's: its term storage and environment, its frozen term
+view, term universe levels, the declaration lookup of the environment with its
+installer invariant, the known constants, which include every declared
+constructor named `Nat.zero` or `Nat.succ`, the native operations constant names
+identify, and the native gate. A call keeping its world keeps the engine's term
+storage and environment. -/
 structure WorldMatches (W : World) (names : verified_arena.Arena env.NameKey)
     (en : nbe.Engine) : Prop where
   nameKeys : names = en.env.name_keys
@@ -65,6 +69,8 @@ structure WorldMatches (W : World) (names : verified_arena.Arena env.NameKey)
   authorized : ∀ n, native.authorized en.t en.env n = ok true → W.authorized n
   levelsComplete : LevelsComplete W en
   natConstructors : NatConstructorCompleteness W en.env
+  storage : en.t = W.terms
+  environment : en.env = W.environment
 
 /-- The engine's checking frame: its binder depth, checking scope and universe
 parameters, local context, and term-level locals. Each local of the frame is the
@@ -160,7 +166,7 @@ invariant for an extended ghost state, in which every existing handle keeps its
 origin, and a grown frame, and append-only growth of the store; a returned
 value moreover satisfies `Q` in the grown frame. -/
 def EnginePost (W : World) (names : verified_arena.Arena env.NameKey) (G : Ghost) (Δ : Ctx)
-    (self : nbe.Engine) {α : Type} (out : core.result.Result α error_ast.Error × nbe.Engine)
+    (self : nbe.Engine) {α : Type} (out : core.result.Result α nbe.Failure × nbe.Engine)
     (Q : Ctx → Ghost → Rd → α → Prop) : Prop :=
   ∃ G' Δ', GhostExtends G G' (Rd.ofEngine names self) ∧ FrameGrows Δ Δ' ∧
     Inv W G' Δ' names out.2 ∧ StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names out.2) ∧
@@ -189,7 +195,7 @@ as `σ`, scoped below the binder depth, a returned value is an evaluation of the
 term. -/
 def EvalSemantics (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.Engine → nbe.EnvId → Std.U32 →
-      Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) : Prop :=
+      Result (core.result.Result nbe.V nbe.Failure × nbe.Engine)) : Prop :=
   ∀ (self : nbe.Engine) env e out, f self env e = ok out →
     ∀ G Δ σ, Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ → σ.Below Δ.depth →
       G.UsableEnv Δ env → TermScoped W Δ.termLocals.length e →
@@ -200,7 +206,7 @@ def EvalSemantics (W : World) (names : verified_arena.Arena env.NameKey)
 The store prefix invariant records this property for local types and evaluation memos. -/
 def EvalFootprintContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.Engine → nbe.EnvId → Std.U32 →
-      Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) : Prop :=
+      Result (core.result.Result nbe.V nbe.Failure × nbe.Engine)) : Prop :=
   ∀ (self : nbe.Engine) env e out, f self env e = ok out →
     ∀ G Δ σ, Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ →
       σ.Below Δ.depth → G.UsableEnv Δ env → TermScoped W Δ.termLocals.length e →
@@ -211,32 +217,32 @@ def EvalFootprintContract (W : World) (names : verified_arena.Arena env.NameKey)
 /-- Evaluation supplies both its judgment and its local-creation footprint. -/
 def EvalContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.Engine → nbe.EnvId → Std.U32 →
-      Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) : Prop :=
+      Result (core.result.Result nbe.V nbe.Failure × nbe.Engine)) : Prop :=
   EvalSemantics W names f ∧ EvalFootprintContract W names f
 
 /-- The footprint and prefix invariant of a normal value result, including Rust errors. -/
 def PrefixPost (W : World) (names : verified_arena.Arena env.NameKey) (n : Nat)
-    (self : nbe.Engine) (out : core.result.Result nbe.V error_ast.Error × nbe.Engine) : Prop :=
+    (self : nbe.Engine) (out : core.result.Result nbe.V nbe.Failure × nbe.Engine) : Prop :=
   LocalFootprint n self out.2 ∧ StorePrefixInv W (Rd.ofEngine names out.2) ∧
     ∀ v, out.1 = .Ok v → PrefixValReads W n (Rd.ofEngine names out.2) v
 
 /-- Lambda consumption preserves the bound of its captured environment and residual body. -/
 def PrefixLamPost (W : World) (names : verified_arena.Arena env.NameKey) (n : Nat)
     (self : nbe.Engine)
-    (out : core.result.Result (nbe.EnvId × U32 × Usize) error_ast.Error × nbe.Engine) : Prop :=
+    (out : core.result.Result (nbe.EnvId × U32 × Usize) nbe.Failure × nbe.Engine) : Prop :=
   LocalFootprint n self out.2 ∧ StorePrefixInv W (Rd.ofEngine names out.2) ∧
     ∀ r, out.1 = .Ok r → PrefixEnvReads W n (Rd.ofEngine names out.2) r.1 ∧ TermScoped W n r.2.1
 
 /-- A unary evaluation helper preserves the prefix of its input code. -/
 def ValFootprintContract (W : World) (names : verified_arena.Arena env.NameKey)
-    (f : nbe.Engine → nbe.V → Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) : Prop :=
+    (f : nbe.Engine → nbe.V → Result (core.result.Result nbe.V nbe.Failure × nbe.Engine)) : Prop :=
   ∀ self v out, f self v = ok out → ∀ G Δ a,
     Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a → a.Below Δ.depth → G.UsableVal Δ v →
     ∀ n, StorePrefixInv W (Rd.ofEngine names self) → a.LocalPrefix W n → PrefixPost W names n self out
 
 /-- Binary evaluation preserves the common prefix of both operands. -/
 def Val2FootprintContract (W : World) (names : verified_arena.Arena env.NameKey)
-    (f : nbe.Engine → nbe.V → nbe.V → Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) : Prop :=
+    (f : nbe.Engine → nbe.V → nbe.V → Result (core.result.Result nbe.V nbe.Failure × nbe.Engine)) : Prop :=
   ∀ self v w out, f self v w = ok out → ∀ G Δ a b,
     Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a → ReadsVal (Rd.ofEngine names self) w b →
     a.Below Δ.depth → b.Below Δ.depth → G.UsableVal Δ v → G.UsableVal Δ w →
@@ -245,14 +251,14 @@ def Val2FootprintContract (W : World) (names : verified_arena.Arena env.NameKey)
 
 /-- Projection preserves the prefix of the projected value. -/
 def ProjectFootprintContract (W : World) (names : verified_arena.Arena env.NameKey)
-    (f : nbe.Engine → nbe.V → U32 → U32 → Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) : Prop :=
+    (f : nbe.Engine → nbe.V → U32 → U32 → Result (core.result.Result nbe.V nbe.Failure × nbe.Engine)) : Prop :=
   ∀ self v decl field out, f self v decl field = ok out → ∀ G Δ a,
     Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a → a.Below Δ.depth → G.UsableVal Δ v →
     ∀ n, StorePrefixInv W (Rd.ofEngine names self) → a.LocalPrefix W n → PrefixPost W names n self out
 
 /-- Lazy local lookup returns the current context's stored local at the requested index. -/
 def LocalSemantics (W : World) (names : verified_arena.Arena env.NameKey)
-    (f : nbe.Engine → U32 → Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) : Prop :=
+    (f : nbe.Engine → U32 → Result (core.result.Result nbe.V nbe.Failure × nbe.Engine)) : Prop :=
   ∀ self i out, f self i = ok out → ∀ G Δ, Inv W G Δ names self →
     EnginePost W names G Δ self out (fun Δ' G' =>
       ValOut (fun _ => True) (.dependent Δ.context)
@@ -260,14 +266,14 @@ def LocalSemantics (W : World) (names : verified_arena.Arena env.NameKey)
 
 /-- Lazy local creation changes only its own index and locals reachable from its type. -/
 def LocalFootprintContract (W : World) (names : verified_arena.Arena env.NameKey)
-    (f : nbe.Engine → U32 → Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) : Prop :=
+    (f : nbe.Engine → U32 → Result (core.result.Result nbe.V nbe.Failure × nbe.Engine)) : Prop :=
   ∀ self i out, f self i = ok out → ∀ G Δ, Inv W G Δ names self →
     ∀ n, StorePrefixInv W (Rd.ofEngine names self) → i.val < n → PrefixPost W names n self out
 
 /-- The contract of inference: the grade is full when checking. -/
 def InferContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.Engine → Bool → nbe.EnvId → Std.U32 →
-      Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) : Prop :=
+      Result (core.result.Result nbe.V nbe.Failure × nbe.Engine)) : Prop :=
   ∀ (self : nbe.Engine) check env e out, f self check env e = ok out →
     ∀ G Δ σ, Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ → σ.Below Δ.depth →
       G.UsableEnv Δ env → TermScoped W Δ.termLocals.length e →
@@ -278,7 +284,7 @@ def InferContract (W : World) (names : verified_arena.Arena env.NameKey)
 /-- The contract of an operation on one usable value, relating its code to the result's. -/
 def ValContract (W : World) (names : verified_arena.Arena env.NameKey)
     (rel : Ctx → CVal → CVal → Prop)
-    (f : nbe.Engine → nbe.V → Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) :
+    (f : nbe.Engine → nbe.V → Result (core.result.Result nbe.V nbe.Failure × nbe.Engine)) :
     Prop :=
   ∀ (self : nbe.Engine) v out, f self v = ok out →
     ∀ G Δ a, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a → a.Below Δ.depth →
@@ -290,7 +296,7 @@ def ValContract (W : World) (names : verified_arena.Arena env.NameKey)
 def Val2Contract (W : World) (names : verified_arena.Arena env.NameKey)
     (rel : Ctx → CVal → CVal → CVal → Prop)
     (f : nbe.Engine → nbe.V → nbe.V →
-      Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) :
+      Result (core.result.Result nbe.V nbe.Failure × nbe.Engine)) :
     Prop :=
   ∀ (self : nbe.Engine) v w out, f self v w = ok out →
     ∀ G Δ a b, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a →
@@ -302,7 +308,7 @@ def Val2Contract (W : World) (names : verified_arena.Arena env.NameKey)
 
 /-- A positive spine comparison derives conversion under its matching-head premise. -/
 def SpineContract (W : World) (names : verified_arena.Arena env.NameKey)
-    (f : nbe.Engine → nbe.V → nbe.V → Result (core.result.Result Bool error_ast.Error × nbe.Engine)) : Prop :=
+    (f : nbe.Engine → nbe.V → nbe.V → Result (core.result.Result Bool nbe.Failure × nbe.Engine)) : Prop :=
   ∀ self x y out, f self x y = ok out →
     ∀ G Δ hx ex hy ey, Inv W G Δ names self →
       ReadsVal (Rd.ofEngine names self) x (.neutral hx ex) →
@@ -315,7 +321,7 @@ def SpineContract (W : World) (names : verified_arena.Arena env.NameKey)
 /-- The contract of conversion: a positive verdict is a conversion derivation. -/
 def ConvContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.Engine → nbe.V → nbe.V →
-      Result (core.result.Result Bool error_ast.Error × nbe.Engine)) :
+      Result (core.result.Result Bool nbe.Failure × nbe.Engine)) :
     Prop :=
   ∀ (self : nbe.Engine) v w out, f self v w = ok out →
     ∀ G Δ a b, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a →
@@ -344,7 +350,7 @@ def ConvStepOut (W : World) (key : Nat → Prop) (o : LocalOrigin) (a b : CVal)
 both final verdicts and the continuation represented by a successor pair. -/
 def ConvStepContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.Engine → nbe.V → nbe.V →
-      Result (core.result.Result nbe.Step error_ast.Error × nbe.Engine)) : Prop :=
+      Result (core.result.Result nbe.Step nbe.Failure × nbe.Engine)) : Prop :=
   ∀ self x y out, f self x y = ok out →
     ∀ G Δ a b, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) x a →
       ReadsVal (Rd.ofEngine names self) y b → a.Below Δ.depth → b.Below Δ.depth →
@@ -355,7 +361,7 @@ def ConvStepContract (W : World) (names : verified_arena.Arena env.NameKey)
 /-- Budgeted congruence certifies every positive result and preserves the evaluator. -/
 def CongruentContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.Engine → nbe.V → nbe.V → U32 →
-      Result (core.result.Result Bool error_ast.Error × nbe.Engine × U32)) : Prop :=
+      Result (core.result.Result Bool nbe.Failure × nbe.Engine × U32)) : Prop :=
   ∀ self x y budget out, f self x y budget = ok out →
     ∀ G Δ a b, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) x a →
       ReadsVal (Rd.ofEngine names self) y b → a.Below Δ.depth → b.Below Δ.depth →
@@ -367,7 +373,7 @@ def CongruentContract (W : World) (names : verified_arena.Arena env.NameKey)
 binders at one argument, and compares the resulting codes. -/
 def CongruentClosureContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.Engine.congruent_step.closure → (nbe.Engine × nbe.V) →
-      Result (core.result.Result Bool error_ast.Error × nbe.Engine × nbe.Engine.congruent_step.closure)) : Prop :=
+      Result (core.result.Result Bool nbe.Failure × nbe.Engine × nbe.Engine.congruent_step.closure)) : Prop :=
   ∀ useApply p q budget self x out, f (useApply, p, q, budget) (self, x) = ok out →
     ∀ G Δ P Q a, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) p P →
       ReadsVal (Rd.ofEngine names self) q Q → ReadsVal (Rd.ofEngine names self) x a →
@@ -383,7 +389,7 @@ def CongruentClosureContract (W : World) (names : verified_arena.Arena env.NameK
  depth and restores that depth on every return. -/
 def UnderCongruentContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.Engine → nbe.V → nbe.Engine.congruent_step.closure →
-      Result (core.result.Result Bool error_ast.Error × nbe.Engine × nbe.Engine.congruent_step.closure)) : Prop :=
+      Result (core.result.Result Bool nbe.Failure × nbe.Engine × nbe.Engine.congruent_step.closure)) : Prop :=
   ∀ self dom useApply p q budget out, f self dom (useApply, p, q, budget) = ok out →
     ∀ G Δ P Q D, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) p P →
       ReadsVal (Rd.ofEngine names self) q Q → ReadsVal (Rd.ofEngine names self) dom D →
@@ -434,7 +440,7 @@ def ElimPairsD (W : World) (Δ : Ctx) : List (CElim × CElim) → Prop
 
 /-- The contract of the proposition test: either verdict is derived. -/
 def PropContract (W : World) (names : verified_arena.Arena env.NameKey)
-    (f : nbe.Engine → nbe.V → Result (core.result.Result Bool error_ast.Error × nbe.Engine)) :
+    (f : nbe.Engine → nbe.V → Result (core.result.Result Bool nbe.Failure × nbe.Engine)) :
     Prop :=
   ∀ (self : nbe.Engine) v out, f self v = ok out →
     ∀ G Δ a, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a → a.Below Δ.depth →
@@ -445,7 +451,7 @@ def PropContract (W : World) (names : verified_arena.Arena env.NameKey)
 /-- The contract of one head reduction step: a reduct is derived; no reduct promises nothing. -/
 def StepContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.Engine → nbe.V →
-      Result (core.result.Result (Option nbe.V) error_ast.Error × nbe.Engine)) : Prop :=
+      Result (core.result.Result (Option nbe.V) nbe.Failure × nbe.Engine)) : Prop :=
   ∀ (self : nbe.Engine) v out, f self v = ok out →
     ∀ G Δ a, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a → a.Below Δ.depth →
       G.UsableVal Δ v →
@@ -457,7 +463,7 @@ def StepContract (W : World) (names : verified_arena.Arena env.NameKey)
 def OptionalValContract (W : World) (names : verified_arena.Arena env.NameKey)
     (rel : Ctx → CVal → CVal → Prop)
     (f : nbe.Engine → nbe.V →
-      Result (core.result.Result (Option nbe.V) error_ast.Error × nbe.Engine)) : Prop :=
+      Result (core.result.Result (Option nbe.V) nbe.Failure × nbe.Engine)) : Prop :=
   ∀ self v out, f self v = ok out →
     ∀ G Δ a, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a →
       a.Below Δ.depth → G.UsableVal Δ v →
@@ -468,7 +474,7 @@ def OptionalValContract (W : World) (names : verified_arena.Arena env.NameKey)
 def ConstStepContract (W : World) (names : verified_arena.Arena env.NameKey)
     (classes : nbe.Class → Prop)
     (f : nbe.Engine → Std.U32 → nbe.List → Std.U32 →
-      Result (core.result.Result (Option nbe.V) error_ast.Error × nbe.Engine)) : Prop :=
+      Result (core.result.Result (Option nbe.V) nbe.Failure × nbe.Engine)) : Prop :=
   ∀ self n levels sp out, f self n levels sp = ok out →
     ∀ G Δ v us cls es, Inv W G Δ names self → classes cls →
       (Rd.ofEngine names self).slotVal v = some (.Neutral (.Const n levels cls) sp) →
@@ -481,7 +487,7 @@ def ConstStepContract (W : World) (names : verified_arena.Arena env.NameKey)
 /-- The unfolding helper retains the handle used to key its step memo. -/
 def UnfoldContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.Engine → nbe.V → Std.U32 → nbe.List → Std.U32 →
-      Result (core.result.Result (Option nbe.V) error_ast.Error × nbe.Engine)) : Prop :=
+      Result (core.result.Result (Option nbe.V) nbe.Failure × nbe.Engine)) : Prop :=
   ∀ self v n levels sp out, f self v n levels sp = ok out →
     ∀ G Δ us es, Inv W G Δ names self →
       (Rd.ofEngine names self).slotVal v = some (.Neutral (.Const n levels .Definition) sp) →
@@ -494,7 +500,7 @@ def UnfoldContract (W : World) (names : verified_arena.Arena env.NameKey)
 /-- The step callback reads the same head and spine as its source handle. -/
 def StepClosureContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.Engine.step.closure → nbe.Engine →
-      Result (core.result.Result (Option nbe.V) error_ast.Error × nbe.Engine)) : Prop :=
+      Result (core.result.Result (Option nbe.V) nbe.Failure × nbe.Engine)) : Prop :=
   ∀ head sp v self out, f (head, sp, v) self = ok out →
     ∀ G Δ a, Inv W G Δ names self →
       (Rd.ofEngine names self).slotVal v = some (.Neutral head sp) →
@@ -510,7 +516,7 @@ def DefinitionD (W : World) (Δ : Ctx) (n : Std.U32) (us : List Lvl) (a : CVal) 
 /-- Definition bodies and their memo entries are independent of local contexts. -/
 def DefinitionContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.Engine → Std.U32 → nbe.List →
-      Result (core.result.Result (Option nbe.V) error_ast.Error × nbe.Engine)) : Prop :=
+      Result (core.result.Result (Option nbe.V) nbe.Failure × nbe.Engine)) : Prop :=
   ∀ self n levels out, f self n levels = ok out →
     ∀ G Δ us, Inv W G Δ names self → (Rd.ofEngine names self).LvlsReads levels us →
       EnginePost W names G Δ self out fun d g R opt => ∀ r, opt = some r →
@@ -519,13 +525,13 @@ def DefinitionContract (W : World) (names : verified_arena.Arena env.NameKey)
 /-- Native arithmetic derives a definition-class step at its represented source's origin. -/
 def NativeArithmeticContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.Engine → Std.U32 → Std.U32 →
-      Result (core.result.Result (Option nbe.V) error_ast.Error × nbe.Engine)) : Prop :=
+      Result (core.result.Result (Option nbe.V) nbe.Failure × nbe.Engine)) : Prop :=
   ConstStepContract W names (fun cls => cls = .Definition) (fun self n _ sp => f self n sp)
 
 /-- The contract of projection evaluation. -/
 def ProjectContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.Engine → nbe.V → Std.U32 → Std.U32 →
-      Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) : Prop :=
+      Result (core.result.Result nbe.V nbe.Failure × nbe.Engine)) : Prop :=
   ∀ (self : nbe.Engine) v n i out, f self v n i = ok out →
     ∀ G Δ a, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a → a.Below Δ.depth →
       G.UsableVal Δ v →
@@ -536,7 +542,7 @@ def ProjectContract (W : World) (names : verified_arena.Arena env.NameKey)
 /-- The contract of an operation returning a universe level of its value. -/
 def LevelContract (W : World) (names : verified_arena.Arena env.NameKey)
     (rel : Ctx → CVal → Lvl → Prop)
-    (f : nbe.Engine → nbe.V → Result (core.result.Result Std.U32 error_ast.Error × nbe.Engine)) :
+    (f : nbe.Engine → nbe.V → Result (core.result.Result Std.U32 nbe.Failure × nbe.Engine)) :
     Prop :=
   ∀ (self : nbe.Engine) v out, f self v = ok out →
     ∀ G Δ a, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a → a.Below Δ.depth →
@@ -547,7 +553,7 @@ def LevelContract (W : World) (names : verified_arena.Arena env.NameKey)
 /-- The contract of projection typing: the grade is full when checking. -/
 def ProjTypeContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.Engine → nbe.V → nbe.V → Std.U32 → Std.U32 → Bool →
-      Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) : Prop :=
+      Result (core.result.Result nbe.V nbe.Failure × nbe.Engine)) : Prop :=
   ∀ (self : nbe.Engine) s st n i check out, f self s st n i check = ok out →
     ∀ G Δ a T, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) s a →
       ReadsVal (Rd.ofEngine names self) st T → a.Below Δ.depth → T.Below Δ.depth →
@@ -559,7 +565,7 @@ def ProjTypeContract (W : World) (names : verified_arena.Arena env.NameKey)
 /-- The contract of a constant's type at universe arguments: an independent result. -/
 def ConstTypeContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.Engine → Std.U32 → nbe.List →
-      Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) : Prop :=
+      Result (core.result.Result nbe.V nbe.Failure × nbe.Engine)) : Prop :=
   ∀ (self : nbe.Engine) n l out, f self n l = ok out →
     ∀ G Δ us, Inv W G Δ names self → (Rd.ofEngine names self).LvlsReads l us →
       EnginePost W names G Δ self out
@@ -569,7 +575,7 @@ def ConstTypeContract (W : World) (names : verified_arena.Arena env.NameKey)
 /-- The contract of a string literal's type: the grade is full when checking. -/
 def StringTypeContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.Engine → nbe.V → Bool →
-      Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) : Prop :=
+      Result (core.result.Result nbe.V nbe.Failure × nbe.Engine)) : Prop :=
   ∀ (self : nbe.Engine) v check out, f self v check = ok out →
     ∀ G Δ e, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v (.str e) → (CVal.str e).Below Δ.depth →
       G.UsableVal Δ v →
@@ -580,7 +586,7 @@ def StringTypeContract (W : World) (names : verified_arena.Arena env.NameKey)
 /-- The contract of reading a value as a numeral. -/
 def AsNatContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.Engine → nbe.V →
-      Result (core.result.Result (Option num_bigint.biguint.BigUint) error_ast.Error ×
+      Result (core.result.Result (Option num_bigint.biguint.BigUint) nbe.Failure ×
         nbe.Engine)) :
     Prop :=
   ∀ (self : nbe.Engine) v out, f self v = ok out →
@@ -593,7 +599,7 @@ def AsNatContract (W : World) (names : verified_arena.Arena env.NameKey)
 /-- Numeral recognition with the number of constructor successors already traversed. -/
 def AsNatLoopContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.V → nbe.Engine → Std.U64 →
-      Result (core.result.Result (Option num_bigint.biguint.BigUint) error_ast.Error × nbe.Engine)) : Prop :=
+      Result (core.result.Result (Option num_bigint.biguint.BigUint) nbe.Failure × nbe.Engine)) : Prop :=
   ∀ v self succs out, f v self succs = ok out →
     ∀ G Δ a, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a → a.Below Δ.depth →
       G.UsableVal Δ v →
@@ -615,8 +621,8 @@ def MajorTailD (W : World) (Δ : Ctx) (T : CVal) (args : List CVal) (D : CVal) :
 /-- The major-premise loop consumes its remaining arguments and returns the next domain. -/
 def MajorLoopContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : core.slice.iter.Iter nbe.V → nbe.Engine → Std.U32 → nbe.List → nbe.V →
-      Result (Sum (core.result.Result nbe.V error_ast.Error × nbe.Engine)
-        (core.result.Result nbe.V error_ast.Error × nbe.Engine))) : Prop :=
+      Result (Sum (core.result.Result nbe.V nbe.Failure × nbe.Engine)
+        (core.result.Result nbe.V nbe.Failure × nbe.Engine))) : Prop :=
   ∀ iter self n levels ty out, f iter self n levels ty = ok out →
     ∀ G Δ T args key o, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) ty T →
       ScopedBy key T → UsableBy o (G.handles.val ty) → key Δ.depth → o.Allows Δ →
@@ -627,7 +633,7 @@ def MajorLoopContract (W : World) (names : verified_arena.Arena env.NameKey)
 /-- The major premise of a constant applied to a prefix of its arguments. -/
 def MajorContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.Engine → Std.U32 → nbe.List → Slice nbe.V →
-      Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) : Prop :=
+      Result (core.result.Result nbe.V nbe.Failure × nbe.Engine)) : Prop :=
   ∀ self n levels pre out, f self n levels pre = ok out →
     ∀ G Δ us args key o, Inv W G Δ names self →
       (Rd.ofEngine names self).LvlsReads levels us → key Δ.depth → o.Allows Δ →
@@ -638,7 +644,7 @@ def MajorContract (W : World) (names : verified_arena.Arena env.NameKey)
 /-- Same-family comparison certifies the input types at their common origin. -/
 def SameFamilyContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.Engine → nbe.V → nbe.V →
-      Result (core.result.Result Bool error_ast.Error × nbe.Engine)) :
+      Result (core.result.Result Bool nbe.Failure × nbe.Engine)) :
     Prop :=
   ∀ (self : nbe.Engine) v w out, f self v w = ok out →
     ∀ G Δ a b, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a →
@@ -657,7 +663,7 @@ def SameFamilyLoopContract (W : World) (names : verified_arena.Arena env.NameKey
       Slice expr_ast.Node → Slice scope_backend.Meta → env.Environment →
       Slice expr_ast.Node → Slice scope_backend.Meta → env.Environment →
       Slice expr_ast.Node → Slice scope_backend.Meta → env.Environment →
-      Result (Sum nbe.Engine (core.result.Result Bool error_ast.Error × nbe.Engine))) : Prop :=
+      Result (Sum nbe.Engine (core.result.Result Bool nbe.Failure × nbe.Engine))) : Prop :=
   ∀ iter self actual expected actual1 expected1 an al asp en el esp aa ea s s1 s2 s3 e s4 s5 e1 s6 s7 e2 out, f iter self actual expected actual1 expected1 an al asp en el esp aa ea s s1 s2 s3 e s4 s5 e1 s6 s7 e2 = ok out →
     ∀ G Δ xs ys key o, Inv W G Δ names self → key Δ.depth → o.Allows Δ →
       ArgsIn (Rd.ofEngine names self) G key o (iter.fst.slice.val.drop iter.fst.i) xs →
@@ -670,7 +676,7 @@ def SameFamilyLoopContract (W : World) (names : verified_arena.Arena env.NameKey
 /-- A positive test on a value establishes its judgment at the input origin. -/
 def BoolValContract (W : World) (names : verified_arena.Arena env.NameKey)
     (rel : Ctx → CVal → Prop)
-    (f : nbe.Engine → nbe.V → Result (core.result.Result Bool error_ast.Error × nbe.Engine)) : Prop :=
+    (f : nbe.Engine → nbe.V → Result (core.result.Result Bool nbe.Failure × nbe.Engine)) : Prop :=
   ∀ self v out, f self v = ok out →
     ∀ G Δ a, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) v a →
       a.Below Δ.depth → G.UsableVal Δ v →
@@ -680,7 +686,7 @@ def BoolValContract (W : World) (names : verified_arena.Arena env.NameKey)
 /-- The fields closure instantiates one binder and tests the remaining fields. -/
 def FieldsClosureContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.V → (nbe.Engine × nbe.V) →
-      Result (core.result.Result Bool error_ast.Error × nbe.Engine)) : Prop :=
+      Result (core.result.Result Bool nbe.Failure × nbe.Engine)) : Prop :=
   ∀ P self x out, f P (self, x) = ok out →
     ∀ G Δ a b, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) P a →
       ReadsVal (Rd.ofEngine names self) x b → a.Below Δ.depth → b.Below Δ.depth →
@@ -692,7 +698,7 @@ def FieldsClosureContract (W : World) (names : verified_arena.Arena env.NameKey)
 /-- The proof-only test certifies the application arguments of its stored spine. -/
 def ProofOnlyContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.Engine → Std.U32 → nbe.List → Std.U32 →
-      Result (core.result.Result Bool error_ast.Error × nbe.Engine)) : Prop :=
+      Result (core.result.Result Bool nbe.Failure × nbe.Engine)) : Prop :=
   ∀ self induct levels sp out, f self induct levels sp = ok out →
     ∀ G Δ us es (key : Nat → Prop) (o : LocalOrigin), Inv W G Δ names self →
       (Rd.ofEngine names self).LvlsReads levels us → Reads (Rd.ofEngine names self) .spine sp es →
@@ -709,8 +715,8 @@ def ProofOnlyLoopContract (W : World) (names : verified_arena.Arena env.NameKey)
       smallvec.SmallVec (Array nbe.V 8#usize) nbe.V → Slice nbe.V →
       Slice expr_ast.Node → Slice scope_backend.Meta → env.Environment → env.Environment →
       Slice expr_ast.Node → Slice scope_backend.Meta → env.Environment →
-      Result (Sum (core.result.Result Bool error_ast.Error × nbe.Engine)
-        (core.result.Result Bool error_ast.Error × nbe.Engine))) : Prop :=
+      Result (Sum (core.result.Result Bool nbe.Failure × nbe.Engine)
+        (core.result.Result Bool nbe.Failure × nbe.Engine))) : Prop :=
   ∀ iter self induct ls sp params ctors i v i1 params1 i2 b v1 b1 b2 ty type_args s s1 s2 e e1 s3 s4 e2 out,
     f iter self induct ls sp params ctors i v i1 params1 i2 b v1 b1 b2 ty type_args s s1 s2 e e1 s3 s4 e2 = ok out →
     ∀ G Δ T args key o, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) ty T →
@@ -723,7 +729,7 @@ def ProofOnlyLoopContract (W : World) (names : verified_arena.Arena env.NameKey)
 /-- Structure eta either retains the major or expands a non-constructor major. -/
 def StructureEtaContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.Engine → Std.U32 → nbe.V →
-      Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) : Prop :=
+      Result (core.result.Result nbe.V nbe.Failure × nbe.Engine)) : Prop :=
   ∀ self induct major out, f self induct major = ok out →
     ∀ G Δ m, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) major m →
       m.Below Δ.depth → G.UsableVal Δ major → ¬ IsCtorV m →
@@ -773,7 +779,7 @@ def StructureEtaLoopContract (W : World) (names : verified_arena.Arena env.NameK
       Slice expr_ast.Node →
       Slice scope_backend.Meta →
       env.Environment →
-      Result (Sum (nbe.V × nbe.Engine) (core.result.Result nbe.V error_ast.Error × nbe.Engine))) : Prop :=
+      Result (Sum (nbe.V × nbe.Engine) (core.result.Result nbe.V nbe.Failure × nbe.Engine))) : Prop :=
   ∀ (iter : core.ops.range.Range Std.Usize) (self : nbe.Engine)
   (induct : Std.U32) (major : nbe.V) (ty : nbe.V) (ty1 : nbe.V) (i : Std.U32)
   (ls : nbe.List) (sp : Std.U32) (params : Std.Usize)
@@ -802,12 +808,12 @@ def StructureEtaLoopContract (W : World) (names : verified_arena.Arena env.NameK
 
 /-- The contract of a binder's domain. -/
 def DomainContract (W : World) (names : verified_arena.Arena env.NameKey)
-    (f : nbe.Engine → nbe.V → Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) :
+    (f : nbe.Engine → nbe.V → Result (core.result.Result nbe.V nbe.Failure × nbe.Engine)) :
     Prop := ValContract W names (fun Δ a D => Derives W Δ (.dom a D)) f
 
 /-- A usable neutral head returns its type at the requested checking grade. -/
 def HeadTypeContractBT (W : World) (names : verified_arena.Arena env.NameKey) (g : Grade)
-    (f : nbe.Engine → nbe.Head → Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) : Prop :=
+    (f : nbe.Engine → nbe.Head → Result (core.result.Result nbe.V nbe.Failure × nbe.Engine)) : Prop :=
   ∀ self h out, f self h = ok out → ∀ G Δ ch v,
     Inv W G Δ names self → Reads (Rd.ofEngine names self) .head h ch →
     (CVal.neutral ch []).Below Δ.depth → HeadOrigins G.handles (Rd.ofEngine names self) v h →
@@ -819,7 +825,7 @@ def HeadTypeContractBT (W : World) (names : verified_arena.Arena env.NameKey) (g
 /-- A binder closure infers the captured body and reads a sort from its type. -/
 def InferLevelContractBT (W : World) (names : verified_arena.Arena env.NameKey) (check : Bool)
     (f : nbe.Engine → nbe.EnvId → Std.U32 → nbe.V →
-      Result (core.result.Result Std.U32 error_ast.Error × nbe.Engine)) : Prop :=
+      Result (core.result.Result Std.U32 nbe.Failure × nbe.Engine)) : Prop :=
   ∀ self env body a out, f self env body a = ok out →
     ∀ G Δ σ ca, Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ →
       ReadsVal (Rd.ofEngine names self) a ca → σ.Below Δ.depth → ca.Below Δ.depth →
@@ -834,7 +840,7 @@ def InferLevelContractBT (W : World) (names : verified_arena.Arena env.NameKey) 
 /-- Typing a neutral's head and complete spine types the represented neutral. -/
 def SpineTypeContractBT (W : World) (names : verified_arena.Arena env.NameKey) (check : Bool)
     (f : nbe.Engine → nbe.Head → Std.U32 →
-      Result (core.result.Result nbe.V error_ast.Error × nbe.Engine)) : Prop :=
+      Result (core.result.Result nbe.V nbe.Failure × nbe.Engine)) : Prop :=
   ∀ self h sp out, f self h sp = ok out → ∀ G Δ v ch es,
     Inv W G Δ names self →
     (Rd.ofEngine names self).slotVal v = some (.Neutral h sp) →
@@ -847,7 +853,7 @@ def SpineTypeContractBT (W : World) (names : verified_arena.Arena env.NameKey) (
 /-- Applying a suspended Π returns its body under the extended environment. -/
 def ApplyTermContractBT (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.Engine → nbe.EnvId → Std.U32 → nbe.V →
-      Result (core.result.Result nbe.Ty error_ast.Error × nbe.Engine)) : Prop :=
+      Result (core.result.Result nbe.Ty nbe.Failure × nbe.Engine)) : Prop :=
   ∀ self env b a out, f self env b a = ok out → ∀ G Δ σ ca,
     Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ →
     ReadsVal (Rd.ofEngine names self) a ca → σ.Below Δ.depth → ca.Below Δ.depth →
@@ -887,7 +893,7 @@ def PiOutBT (W : World) (key : Nat → Prop) (o : LocalOrigin) (rel : Ctx → CV
 
 /-- Viewing a materialized type as a Π returns a weak-head Π view. -/
 def TyPiValueContractBT (W : World) (names : verified_arena.Arena env.NameKey)
-    (f : nbe.Engine → nbe.V → Result (core.result.Result nbe.Pi error_ast.Error × nbe.Engine)) : Prop :=
+    (f : nbe.Engine → nbe.V → Result (core.result.Result nbe.Pi nbe.Failure × nbe.Engine)) : Prop :=
   ∀ self v out, f self v = ok out → ∀ G Δ a, Inv W G Δ names self →
     ReadsVal (Rd.ofEngine names self) v a → a.Below Δ.depth → G.UsableVal Δ v →
     EnginePost W names G Δ self out (fun Δ' G' =>
@@ -896,7 +902,7 @@ def TyPiValueContractBT (W : World) (names : verified_arena.Arena env.NameKey)
 /-- Viewing a suspended type as a Π retains its evaluation and weak-head evidence. -/
 def TyPiTermContractBT (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.Engine → nbe.EnvId → Std.U32 →
-      Result (core.result.Result nbe.Pi error_ast.Error × nbe.Engine)) : Prop :=
+      Result (core.result.Result nbe.Pi nbe.Failure × nbe.Engine)) : Prop :=
   ∀ self env e out, f self env e = ok out → ∀ G Δ σ, Inv W G Δ names self →
     EnvRep (Rd.ofEngine names self) env σ → σ.Below Δ.depth → G.UsableEnv Δ env → TermScoped W Δ.termLocals.length e →
     EnginePost W names G Δ self out (fun Δ' G' =>
@@ -963,8 +969,8 @@ def SpineLoopContractBT (W : World) (names : verified_arena.Arena env.NameKey)
     (f : smallvec.IntoIter (Array nbe.Elim 8#usize) nbe.Elim → nbe.Engine → nbe.Head → Std.U32 →
       Bool → nbe.V → Option nbe.V → nbe.Ty → Slice expr_ast.Node → Slice scope_backend.Meta →
       env.Environment → env.Environment → Slice expr_ast.Node → Slice scope_backend.Meta → env.Environment →
-      Result (Sum (core.result.Result nbe.V error_ast.Error × nbe.Engine)
-        (core.result.Result nbe.V error_ast.Error × nbe.Engine))) : Prop :=
+      Result (Sum (core.result.Result nbe.V nbe.Failure × nbe.Engine)
+        (core.result.Result nbe.V nbe.Failure × nbe.Engine))) : Prop :=
   ∀ iter self h sp check t cur ty s s1 e e1 s2 s3 e2 out,
     f iter self h sp check t cur ty s s1 e e1 s2 s3 e2 = ok out →
     ∀ G Δ v ch es done rest tc, Inv W G Δ names self →
@@ -993,8 +999,8 @@ def ProjectionParamsBT (W : World) (Δ : Ctx) (S : CVal) (n : Std.U32) (prop : B
     ProjectionFieldsBT W Δ S n prop 0 i (.value U) D
 
 /-- Projection loops return either a Rust result or their successful domain handle. -/
-def projectionLoopResultBT : Sum (core.result.Result nbe.V error_ast.Error × nbe.Engine)
-    (nbe.V × nbe.Engine) → core.result.Result nbe.V error_ast.Error × nbe.Engine
+def projectionLoopResultBT : Sum (core.result.Result nbe.V nbe.Failure × nbe.Engine)
+    (nbe.V × nbe.Engine) → core.result.Result nbe.V nbe.Failure × nbe.Engine
   | .inl out => out
   | .inr (v, en) => (.Ok v, en)
 
@@ -1041,7 +1047,7 @@ def ProjectionFieldsContractBT (W : World) (names : verified_arena.Arena env.Nam
       (s9 : Slice expr_ast.Node) →
       (s10 : Slice scope_backend.Meta) →
       (e4 : env.Environment) →
-      Result (_root_.Sum ((core.result.Result nbe.V error_ast.Error) × nbe.Engine)
+      Result (_root_.Sum ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)
     (nbe.V × nbe.Engine))) : Prop :=
   ∀ iter self s st n i check1 st1 sn ls sp params indices ctors i1 v i2 params1 indices1 b v1 b1 b2 prop ty type_args s1 s2 e s3 s4 e1 s5 s6 e2 s7 s8 e3 s9 s10 e4 out,
     f iter self s st n i check1 st1 sn ls sp params indices ctors i1 v i2 params1 indices1 b v1 b1 b2 prop ty type_args s1 s2 e s3 s4 e1 s5 s6 e2 s7 s8 e3 s9 s10 e4 = ok out →
@@ -1094,7 +1100,7 @@ def ProjectionParamsContractBT (W : World) (names : verified_arena.Arena env.Nam
       (s8 : Slice expr_ast.Node) →
       (s9 : Slice scope_backend.Meta) →
       (e3 : env.Environment) →
-      Result (_root_.Sum ((core.result.Result nbe.V error_ast.Error) × nbe.Engine)
+      Result (_root_.Sum ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)
     (nbe.V × nbe.Engine))) : Prop :=
   ∀ iter self s st n i check1 st1 sn ls sp params indices ctors i1 v i2 params1 indices1 b v1 b1 b2 prop ty type_args s1 s2 s3 e s4 s5 e1 s6 s7 e2 s8 s9 e3 out,
     f iter self s st n i check1 st1 sn ls sp params indices ctors i1 v i2 params1 indices1 b v1 b1 b2 prop ty type_args s1 s2 s3 e s4 s5 e1 s6 s7 e2 s8 s9 e3 = ok out →
@@ -1131,8 +1137,8 @@ def inferLoopResultBT {α : Type} : Sum α α → α
 def InferLoopContractBT (W : World) (names : verified_arena.Arena env.NameKey)
     (f : core.iter.adapters.rev.Rev (core.slice.iter.Iter Std.U32) → nbe.Engine → Bool →
       nbe.EnvId → Std.U32 → Std.U32 → Slice Std.U32 → nbe.Ty → env.Environment →
-      Result (Sum (core.result.Result nbe.V error_ast.Error × nbe.Engine)
-        (core.result.Result nbe.V error_ast.Error × nbe.Engine))) : Prop :=
+      Result (Sum (core.result.Result nbe.V nbe.Failure × nbe.Engine)
+        (core.result.Result nbe.V nbe.Failure × nbe.Engine))) : Prop :=
   ∀ iter self check env e head args ty prior out,
     f iter self check env e head args ty prior = ok out →
     ∀ G Δ σ key o tc, Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ →
@@ -1147,18 +1153,93 @@ def InferLoopContractBT (W : World) (names : verified_arena.Arena env.NameKey)
 /-- Checking an application argument supplies its inferred type and domain conversion. -/
 def CheckArgumentContractBT (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.Engine → Std.U32 → nbe.EnvId → Std.U32 → nbe.V →
-      Result (core.result.Result Unit error_ast.Error × nbe.Engine)) : Prop :=
+      Result (core.result.Result Unit nbe.Failure × nbe.Engine)) : Prop :=
   ∀ self e env a dom out, f self e env a dom = ok out → ∀ G Δ σ D,
     Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ →
     ReadsVal (Rd.ofEngine names self) dom D → σ.Below Δ.depth → D.Below Δ.depth →
-    G.UsableEnv Δ env → G.UsableVal Δ dom →
+    G.UsableEnv Δ env → G.UsableVal Δ dom → TermScoped W Δ.termLocals.length a →
     EnginePost W names G Δ self out (fun Δ' G' _ _ =>
       AtOrigin G' ((G.termOrigin W Δ env a).join (G.handles.val dom)) Δ' fun Δ'' =>
         ∃ ta, InferD W Δ'' .full σ a ta ∧ ConvD W Δ'' D ta)
+/-- Every term-level local of the engine has a type in the assignment `locals`. -/
+def CoversLocals (en : nbe.Engine) (locals : U32 → Option ConLeche.Expr) : Prop :=
+  ∀ i : U32, i.val < en.locals.val.length → (locals i).isSome
+
+/-- What a read-back call returning `out` establishes from an engine `self`
+satisfying the invariant, on Rust error as on success: a world `W'` extending `W`
+by the appended term nodes and levels, the environment and term-level locals
+kept, the term arenas appended to, the term-store well-formedness and invariant
+of every assignment typing the engine's locals kept, and the evaluator's postcondition in `W'`, a
+returned term satisfying `Q W'`. -/
+def QuotePost {α : Type} (W : World) (names : verified_arena.Arena env.NameKey) (G : Ghost)
+    (Δ : Ctx) (self : nbe.Engine) (out : core.result.Result α nbe.Failure × nbe.Engine)
+    (Q : World → Ctx → Ghost → Rd → α → Prop) : Prop :=
+  ∃ W', TermsWorldExtends W W' self.t out.2.t self.env ∧ ReadbackStorage self out.2 ∧
+    (∀ locals, CoversLocals self locals → Terms.TermsWF self.t self.env locals →
+      Terms.TermsWF out.2.t out.2.env locals) ∧
+    (∀ locals, CoversLocals self locals → Terms.StoreInvariant self.t self.env locals →
+      Terms.StoreInvariant out.2.t out.2.env locals) ∧
+    EnginePost W' names G Δ self out (Q W')
+
+/-- The read-back of a value: a usable value reading as `a` below the binder
+depth, in an engine whose term-level locals read as `context`, reads back to a
+term that reads as the constructor-directed read-back of `a` in the extended
+world. -/
+def QuoteContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.Engine → nbe.V → Result (core.result.Result Std.U32 nbe.Failure × nbe.Engine)) : Prop :=
+  ∀ self v out, f self v = ok out → ∀ G Δ a context, Inv W G Δ names self →
+    ReadsVal (Rd.ofEngine names self) v a → a.Below Δ.depth → G.UsableVal Δ v →
+    Spec.LocalContextReads self.t self.env self.locals.val context →
+    QuotePost W names G Δ self out (fun W' Δ' _ _ e => ∃ expr,
+      Spec.ExprReads out.2.t out.2.env (Spec.localTypes context) e expr ∧
+      CodeReadback W' out.2.t out.2.env (Spec.localTypes context) Δ' a expr)
+
+/-- A binder's body at its bound variable: a lambda applied to it, a Π type or
+lambda type instantiated at it. -/
+def BinderBody (W : World) (Δ : Ctx) : CVal → CVal → CVal → Prop
+  | .lam d σ b, x, B => Derives W Δ (.apply (.lam d σ b) x B)
+  | P, x, B => InstD W Δ P x B
+
+/-- The binder callback of read-back: in a frame one binder deeper, with the
+bound variable `x` a rigid variable at the outer depth, the body of the binder
+`c` at `x` reads back to the read-back of that body. -/
+def QuoteBinderContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : nbe.V → nbe.Engine × nbe.V → Result (core.result.Result Std.U32 nbe.Failure × nbe.Engine)) :
+    Prop :=
+  ∀ c self x out, f c (self, x) = ok out → ∀ G Δ P k D context, Inv W G Δ names self →
+    Δ.depth = k + 1 → ReadsVal (Rd.ofEngine names self) c P →
+    ReadsVal (Rd.ofEngine names self) x (.rigidVar k D) → P.Below k → D.Below k →
+    ((∃ d σ b, P = .lam d σ b) ∨ (∃ d σ b, P = .pi d σ b) ∨ (∃ d σ b, P = .lamType d σ b)) →
+    G.UsableVal Δ c → G.UsableVal Δ x →
+    Spec.LocalContextReads self.t self.env self.locals.val context →
+    QuotePost W names G Δ self out (fun W' Δ' _ _ e => ∃ B expr, BinderBody W' Δ' P (.rigidVar k D) B ∧
+      Spec.ExprReads out.2.t out.2.env (Spec.localTypes context) e expr ∧
+      CodeReadback W' out.2.t out.2.env (Spec.localTypes context) Δ' B expr)
+
+/-- Both exits of the spine loop of read-back as one result. -/
+def quoteLoopResult : Sum (nbe.Engine × Std.U32) (core.result.Result Std.U32 nbe.Failure × nbe.Engine) →
+    core.result.Result Std.U32 nbe.Failure × nbe.Engine
+  | .inl (en, e) => (.Ok e, en)
+  | .inr out => out
+
+/-- The spine loop of read-back: from a term reading as `H`, the remaining usable
+eliminations, reading as `es` below the binder depth, are read back onto it. -/
+def QuoteLoopContract (W : World) (names : verified_arena.Arena env.NameKey)
+    (f : smallvec.IntoIter (Array nbe.Elim 8#usize) nbe.Elim → nbe.Engine → Std.U32 →
+      Result (Sum (nbe.Engine × Std.U32) (core.result.Result Std.U32 nbe.Failure × nbe.Engine))) : Prop :=
+  ∀ iter self e out, f iter self e = ok out → ∀ G Δ es H context, Inv W G Δ names self →
+    List.Forall₂ (Reads (Rd.ofEngine names self) .elim) iter.remaining es →
+    CElim.BelowAll Δ.depth es → (∀ a, nbe.Elim.App a ∈ iter.remaining → G.UsableVal Δ a) →
+    Spec.LocalContextReads self.t self.env self.locals.val context →
+    Spec.ExprReads self.t self.env (Spec.localTypes context) e H →
+    QuotePost W names G Δ self (quoteLoopResult out) (fun W' Δ' _ _ e' => ∃ expr,
+      Spec.ExprReads (quoteLoopResult out).2.t (quoteLoopResult out).2.env (Spec.localTypes context) e' expr ∧
+      SpineReadback W' (quoteLoopResult out).2.t (quoteLoopResult out).2.env (Spec.localTypes context) Δ' H es expr)
+
 /-- The weak-head loop returns a derived reduction result or a Rust error. -/
 def WhnfLoopContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : nbe.Engine → Std.U32 → nbe.V → Std.U32 → env.Environment →
-      Result (Sum (nbe.Engine × nbe.V) (core.result.Result nbe.V error_ast.Error × nbe.Engine))) : Prop :=
+      Result (Sum (nbe.Engine × nbe.V) (core.result.Result nbe.V nbe.Failure × nbe.Engine))) : Prop :=
   ∀ (self : nbe.Engine) i cur i1 env out,
     f self i cur i1 env = ok out →
     ∀ G Δ a, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) cur a →
@@ -1183,7 +1264,7 @@ def under01Boolcongruent_stepclosure (W : World) (names : verified_arena.Arena e
 def congruent_step_closure_call_once (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
   CongruentClosureContract W names
-    (Proof.Core.congruent_step.closure.Insts.CoreOpsFunctionFnOncePairMut6EngineVResultBoolError.call_once fs)
+    (Proof.Core.congruent_step.closure.Insts.CoreOpsFunctionFnOncePairMut6EngineVResultBoolFailure.call_once fs)
 def instantiate (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
    Val2Contract W names (fun Δ a b c => InstD W Δ a b c) (Proof.Core.instantiate fs)
@@ -1193,7 +1274,7 @@ def infer (W : World) (names : verified_arena.Arena env.NameKey)
 def infer_closure_call_once (W : World)
     (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
   InferContract W names (fun self check env e =>
-    Proof.Core.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVError.call_once fs (check, env, e) self)
+    Proof.Core.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFailure.call_once fs (check, env, e) self)
 def infer_compound (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
    InferContract W names (Proof.Core.infer_compound fs)
@@ -1227,7 +1308,7 @@ def step (W : World) (names : verified_arena.Arena env.NameKey)
    StepContract W names (Proof.Core.step fs)
 def step_closure_call_once (W : World)
     (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
-  StepClosureContract W names (Proof.Core.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultOptionVError.call_once fs)
+  StepClosureContract W names (Proof.Core.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultOptionVFailure.call_once fs)
 def quot (W : World)
     (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
   ConstStepContract W names (fun cls => cls = .QuotLift ∨ cls = .QuotInd) (Proof.Core.quot fs)
@@ -1281,7 +1362,7 @@ def eval_memo (W : World) (names : verified_arena.Arena env.NameKey)
    EvalContract W names (Proof.Core.eval_memo fs)
 def eval_memo_closure_1_call_once (W : World)
     (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
-  EvalContract W names (fun self env e => Proof.Core.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVError.call_once fs (env, e) self)
+  EvalContract W names (fun self env e => Proof.Core.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once fs (env, e) self)
 def eval_compound (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
    EvalContract W names (Proof.Core.eval_compound fs)
@@ -1343,7 +1424,7 @@ def eval_lam_args_loop (W : World) (names : verified_arena.Arena env.NameKey)
 def eval_memo_closure_call_once (W : World)
     (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
   EvalContract W names (fun self env e =>
-    Proof.Core.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVError.call_once
+    Proof.Core.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once
       fs (env, e) self)
 def string_list (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
@@ -1381,7 +1462,7 @@ def checked_type (W : World) (names : verified_arena.Arena env.NameKey)
 def checked_type_closure_call_once (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
   ValContract W names (fun Δ a b => VTypeD W Δ .full a b)
-    (fun self v => Proof.Core.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVError.call_once fs v self)
+    (fun self v => Proof.Core.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFailure.call_once fs v self)
 
 def string_type (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
@@ -1409,7 +1490,7 @@ def conv_loop0 (W : World) (names : verified_arena.Arena env.NameKey)
 def conv_closure_call_once (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
   ConvStepContract W names (fun self x y =>
-    Proof.Core.conv.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepError.call_once fs (x, y) self)
+    Proof.Core.conv.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFailure.call_once fs (x, y) self)
 def conv_step (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
   ConvStepContract W names (Proof.Core.conv_step fs)
@@ -1429,11 +1510,11 @@ def type_level (W : World) (names : verified_arena.Arena env.NameKey)
 def type_level_closure_call_once (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
   LevelContract W names (fun Δ a u => Derives W Δ (.level a u))
-    (fun self v => Proof.Core.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Error.call_once fs v self)
+    (fun self v => Proof.Core.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Failure.call_once fs v self)
 def type_level_closure_closure_call_once (W : World)
     (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
   ∀ self p a out,
-    Proof.Core.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Error.call_once
+    Proof.Core.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Failure.call_once
       fs p (self, a) = ok out →
     ∀ G Δ cp ca, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) p cp →
       ReadsVal (Rd.ofEngine names self) a ca → cp.Below Δ.depth → ca.Below Δ.depth →
@@ -1450,7 +1531,7 @@ def sort_level (W : World) (names : verified_arena.Arena env.NameKey)
 def value_type_closure_call_once (W : World)
     (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
   SpineTypeContractBT W names false (fun self h sp =>
-    Proof.Core.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVError.call_once
+    Proof.Core.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once
       fs (h, sp) self)
 def spine_type (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
@@ -1513,7 +1594,7 @@ def conv_lambdas (W : World) (names : verified_arena.Arena env.NameKey)
 def conv_lambdas_closure_call_once (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
   ∀ p q self x out,
-    Proof.Core.conv_lambdas.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolError.call_once fs
+    Proof.Core.conv_lambdas.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolFailure.call_once fs
       (p, q) (self, x) = ok out →
     ∀ G Δ P Q a, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) p P →
       ReadsVal (Rd.ofEngine names self) q Q → ReadsVal (Rd.ofEngine names self) x a →
@@ -1543,7 +1624,7 @@ def conv_eta (W : World) (names : verified_arena.Arena env.NameKey)
 def conv_eta_closure_call_once (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
   ∀ p q self x out,
-    Proof.Core.conv_eta.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolError.call_once fs
+    Proof.Core.conv_eta.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolFailure.call_once fs
       (p, q) (self, x) = ok out →
     ∀ G Δ d σ body Q a, Inv W G Δ names self →
       ReadsVal (Rd.ofEngine names self) p (.lam d σ body) →
@@ -1573,11 +1654,11 @@ def is_prop_type (W : World) (names : verified_arena.Arena env.NameKey)
 def is_prop_type_closure_call_once (W : World)
     (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
   PropContract W names (fun self v =>
-    Proof.Core.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolError.call_once fs v self)
+    Proof.Core.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFailure.call_once fs v self)
 def is_prop_type_closure_closure_call_once (W : World)
     (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
   ∀ self p a out,
-    Proof.Core.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolError.call_once
+    Proof.Core.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFailure.call_once
       fs p (self, a) = ok out →
     ∀ G Δ cp ca, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) p cp →
       ReadsVal (Rd.ofEngine names self) a ca → cp.Below Δ.depth → ca.Below Δ.depth →
@@ -1622,7 +1703,7 @@ def telescope_signature (W : World) (names : verified_arena.Arena env.NameKey)
 def telescope_signature_closure_call_once (W : World)
     (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
   ∀ p k self x out,
-    Proof.Core.telescope_signature.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultSignatureError.call_once fs (p, k) (self, x) = ok out →
+    Proof.Core.telescope_signature.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultSignatureFailure.call_once fs (p, k) (self, x) = ok out →
     ∀ G Δ P a, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) p P →
       ReadsVal (Rd.ofEngine names self) x a → P.Below Δ.depth → a.Below Δ.depth →
       G.UsableVal Δ p → G.UsableVal Δ x →
@@ -1690,7 +1771,7 @@ def conv_pis (W : World) (names : verified_arena.Arena env.NameKey)
 def conv_pis_closure_call_once (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
   ∀ p q self x out,
-    Proof.Core.conv_pis.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolError.call_once fs
+    Proof.Core.conv_pis.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolFailure.call_once fs
       (p, q) (self, x) = ok out →
     ∀ G Δ P Q a, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) p P →
       ReadsVal (Rd.ofEngine names self) q Q → ReadsVal (Rd.ofEngine names self) x a →
@@ -1702,7 +1783,7 @@ def conv_pis_closure_call_once (W : World) (names : verified_arena.Arena env.Nam
 def checked_type_closure_closure_2_call_once (W : World)
     (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
   ∀ self p a out,
-    Proof.Core.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Error.call_once
+    Proof.Core.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Failure.call_once
       fs p (self, a) = ok out →
     ∀ G Δ cp ca, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) p cp →
       ReadsVal (Rd.ofEngine names self) a ca → cp.Below Δ.depth → ca.Below Δ.depth →
@@ -1713,12 +1794,12 @@ def checked_type_closure_closure_2_call_once (W : World)
 def checked_type_closure_closure_1_call_once (W : World)
     (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
   InferLevelContractBT W names true (fun self env body a =>
-    Proof.Core.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Error.call_once
+    Proof.Core.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Failure.call_once
       fs (env, body) (self, a))
 def checked_type_closure_closure_call_once (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
   ∀ self env body a out,
-    Proof.Core.checked_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVError.call_once
+    Proof.Core.checked_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFailure.call_once
       fs (env, body) (self, a) = ok out →
     ∀ G Δ σ ca, Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ →
       ReadsVal (Rd.ofEngine names self) a ca → σ.Below Δ.depth → ca.Below Δ.depth →
@@ -1781,7 +1862,7 @@ def fields_are_proofs (W : World)
   BoolValContract W names (fun d T => Derives W d (.fieldsProofs T)) (Proof.Core.fields_are_proofs fs)
 def fields_are_proofs_closure_call_once (W : World)
     (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
-  FieldsClosureContract W names (Proof.Core.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolError.call_once fs)
+  FieldsClosureContract W names (Proof.Core.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFailure.call_once fs)
 def k_constructor (W : World)
     (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
   ∀ induct params, OptionalValContract W names
@@ -1806,12 +1887,12 @@ def projection_type_loop0_loop0 (W : World) (names : verified_arena.Arena env.Na
 def infer_compound_closure_1_call_once (W : World)
     (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
   ∀ check, InferLevelContractBT W names check (fun self env body a =>
-    Proof.Core.infer_compound.closure_1.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Error.call_once
+    Proof.Core.infer_compound.closure_1.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Failure.call_once
       fs (env, check, body) (self, a))
 def infer_compound_closure_call_once (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
   ∀ self env body a out,
-    Proof.Core.infer_compound.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVError.call_once
+    Proof.Core.infer_compound.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFailure.call_once
       fs (env, body) (self, a) = ok out →
     ∀ G Δ σ ca, Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ →
       ReadsVal (Rd.ofEngine names self) a ca → σ.Below Δ.depth → ca.Below Δ.depth →
@@ -1824,14 +1905,6 @@ def infer_compound_loop (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop := InferLoopContractBT W names (Proof.Core.infer_compound_loop fs)
 def check_argument (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop := CheckArgumentContractBT W names (Proof.Core.check_argument fs)
-def quote (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def quote_closure_call_once (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def quote_closure_closure_call_once (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
-def quote_closure_call_once_loop1 (_W : World)
-    (_names : verified_arena.Arena env.NameKey) (_fs : Proof.Core.Functions) : Prop := True
 
 def eval_let_footprint (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
@@ -2041,9 +2114,6 @@ def CoreSpec (W : World) (names : verified_arena.Arena env.NameKey) (fs : Proof.
     Contract.infer_compound_closure_1_call_once W names fs ∧
     Contract.infer_compound_closure_call_once W names fs ∧
     Contract.infer_compound_loop W names fs ∧ Contract.check_argument W names fs ∧
-    Contract.quote W names fs ∧ Contract.quote_closure_call_once W names fs ∧
-    Contract.quote_closure_closure_call_once W names fs ∧
-    Contract.quote_closure_call_once_loop1 W names fs ∧
     Contract.eval_let_footprint W names fs ∧
     Contract.eval_let_loop_footprint W names fs ∧
     Contract.eval_app_loop_footprint W names fs ∧
@@ -2079,7 +2149,7 @@ noncomputable local instance stringListLoopTailOrder : CCPO (env.Environment →
     Slice expr_ast.Node →
     Slice scope_backend.Meta →
     env.Environment →
-    Result (_root_.Sum (nbe.V × nbe.Engine) (core.result.Result nbe.V error_ast.Error × nbe.Engine))) :=
+    Result (_root_.Sum (nbe.V × nbe.Engine) (core.result.Result nbe.V nbe.Failure × nbe.Engine))) :=
   by
     repeat' refine @Lean.Order.instCCPOPi _ _ (fun _ => ?_)
     infer_instance
@@ -2092,7 +2162,7 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   · exact Proof.Core.under01Boolcongruent_stepclosure.admissible (UnderCongruentContract W names)
       (by unfold UnderCongruentContract; admissible_ok_imp)
   apply admissible_and
-  · exact Proof.Core.congruent_step.closure.Insts.CoreOpsFunctionFnOncePairMut6EngineVResultBoolError.call_once.admissible
+  · exact Proof.Core.congruent_step.closure.Insts.CoreOpsFunctionFnOncePairMut6EngineVResultBoolFailure.call_once.admissible
       (CongruentClosureContract W names)
       (by unfold CongruentClosureContract; admissible_ok_imp)
   apply admissible_and
@@ -2103,7 +2173,7 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   · exact Proof.Core.infer.admissible (InferContract W names)
       (by unfold InferContract; admissible_ok_imp)
   apply admissible_and
-  · exact Proof.Core.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVError.call_once.admissible
+  · exact Proof.Core.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFailure.call_once.admissible
       (fun f => InferContract W names (fun self check env e => f (check, env, e) self))
       (by unfold InferContract; admissible_ok_imp)
   apply admissible_and
@@ -2151,7 +2221,7 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   · exact Proof.Core.step.admissible (StepContract W names)
       (by unfold StepContract; admissible_ok_imp)
   apply admissible_and
-  · exact Proof.Core.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultOptionVError.call_once.admissible (StepClosureContract W names)
+  · exact Proof.Core.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultOptionVFailure.call_once.admissible (StepClosureContract W names)
       (by unfold StepClosureContract; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.quot.admissible (ConstStepContract W names (fun cls => cls = .QuotLift ∨ cls = .QuotInd))
@@ -2223,7 +2293,7 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
         · unfold EvalSemantics; admissible_ok_imp
         · unfold EvalFootprintContract; admissible_ok_imp)
   apply admissible_and
-  · exact Proof.Core.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVError.call_once.admissible
+  · exact Proof.Core.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once.admissible
       (fun f => EvalContract W names (fun self env e => f (env, e) self))
       (by
         unfold EvalContract
@@ -2302,7 +2372,7 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
         (LamArgsOut W σ τ (lamArgsOrigin G W Δ env lenv args.val body) args.val body i.val))
       (by admissible_ok_imp)
   apply admissible_and
-  · exact Proof.Core.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVError.call_once.admissible
+  · exact Proof.Core.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once.admissible
       (fun f => EvalContract W names (fun self env e => f (env, e) self))
       (by
         unfold EvalContract
@@ -2350,7 +2420,7 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
       (ValContract W names (fun Δ a b => VTypeD W Δ .full a b))
       (by unfold ValContract; admissible_ok_imp)
   apply admissible_and
-  · exact Proof.Core.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVError.call_once.admissible
+  · exact Proof.Core.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFailure.call_once.admissible
       (fun f => ValContract W names (fun Δ a b => VTypeD W Δ .full a b) (fun self v => f v self))
       (by unfold ValContract; admissible_ok_imp)
   apply admissible_and
@@ -2379,7 +2449,7 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
             ConversionBatch W G' R keys.data.val))
       (by admissible_ok_imp)
   apply admissible_and
-  · exact Proof.Core.conv.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepError.call_once.admissible
+  · exact Proof.Core.conv.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFailure.call_once.admissible
       (fun f => ConvStepContract W names (fun self x y => f (x, y) self))
       (by unfold ConvStepContract; admissible_ok_imp)
   apply admissible_and
@@ -2400,11 +2470,11 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
       (LevelContract W names (fun Δ a u => Derives W Δ (.level a u)))
       (by unfold LevelContract; admissible_ok_imp)
   apply admissible_and
-  · exact Proof.Core.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Error.call_once.admissible
+  · exact Proof.Core.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Failure.call_once.admissible
       (fun f => LevelContract W names (fun Δ a u => Derives W Δ (.level a u)) (fun self v => f v self))
       (by unfold LevelContract; admissible_ok_imp)
   apply admissible_and
-  · exact Proof.Core.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Error.call_once.admissible
+  · exact Proof.Core.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Failure.call_once.admissible
       (fun f => ∀ self p a out, f p (self, a) = ok out →
         ∀ G Δ cp ca, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) p cp →
           ReadsVal (Rd.ofEngine names self) a ca → cp.Below Δ.depth → ca.Below Δ.depth →
@@ -2421,7 +2491,7 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
       (LevelContract W names (fun Δ a u => WhnfD W Δ a (.sort u)))
       (by unfold LevelContract; admissible_ok_imp)
   apply admissible_and
-  · exact Proof.Core.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVError.call_once.admissible
+  · exact Proof.Core.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once.admissible
       (fun f => SpineTypeContractBT W names false (fun self h sp => f (h, sp) self))
       (by unfold SpineTypeContractBT; admissible_ok_imp)
   apply admissible_and
@@ -2504,7 +2574,7 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
         r = true → AtOrigin G' (G.pairOrigin x y) Δ' fun Δ'' => ConvD W Δ'' a b))
       (by admissible_ok_imp)
   apply admissible_and
-  · exact Proof.Core.conv_lambdas.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolError.call_once.admissible
+  · exact Proof.Core.conv_lambdas.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolFailure.call_once.admissible
       (fun f =>
   ∀ p q self x out,
     f
@@ -2535,7 +2605,7 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
         AtOrigin G' (G.pairOrigin x y) Δ' fun Δ'' => ConvD W Δ'' a b ∧ ConvD W Δ'' b a))
       (by admissible_ok_imp)
   apply admissible_and
-  · exact Proof.Core.conv_eta.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolError.call_once.admissible
+  · exact Proof.Core.conv_eta.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolFailure.call_once.admissible
       (fun f =>
   ∀ p q self x out,
     f
@@ -2566,11 +2636,11 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   · exact Proof.Core.is_prop_type.admissible (PropContract W names)
       (by unfold PropContract; admissible_ok_imp)
   apply admissible_and
-  · exact Proof.Core.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolError.call_once.admissible
+  · exact Proof.Core.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFailure.call_once.admissible
       (fun f => PropContract W names (fun self v => f v self))
       (by unfold PropContract; admissible_ok_imp)
   apply admissible_and
-  · exact Proof.Core.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolError.call_once.admissible
+  · exact Proof.Core.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFailure.call_once.admissible
       (fun f => ∀ self p a out, f p (self, a) = ok out →
         ∀ G Δ cp ca, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) p cp →
           ReadsVal (Rd.ofEngine names self) a ca → cp.Below Δ.depth → ca.Below Δ.depth →
@@ -2613,7 +2683,7 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
           Evidence W G'.locals (G.handles.val t) (.teleArg T k.val i)))
       (by admissible_ok_imp)
   apply admissible_and
-  · exact Proof.Core.telescope_signature.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultSignatureError.call_once.admissible
+  · exact Proof.Core.telescope_signature.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultSignatureFailure.call_once.admissible
       (fun f =>
   ∀ p k self x out,
     f (p, k) (self, x) = ok out →
@@ -2689,7 +2759,7 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
         r = true → AtOrigin G' (G.pairOrigin x y) Δ' fun Δ'' => ConvD W Δ'' a b))
       (by admissible_ok_imp)
   apply admissible_and
-  · exact Proof.Core.conv_pis.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolError.call_once.admissible
+  · exact Proof.Core.conv_pis.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolFailure.call_once.admissible
       (fun f =>
   ∀ p q self x out,
     f
@@ -2703,7 +2773,7 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
           ∃ B C, InstD W Δ'' P a B ∧ InstD W Δ'' Q a C ∧ ConvD W Δ'' B C))
       (by admissible_ok_imp)
   apply admissible_and
-  · exact Proof.Core.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Error.call_once.admissible
+  · exact Proof.Core.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Failure.call_once.admissible
       (fun f => ∀ self p a out, f p (self, a) = ok out →
         ∀ G Δ cp ca, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) p cp →
           ReadsVal (Rd.ofEngine names self) a ca → cp.Below Δ.depth → ca.Below Δ.depth →
@@ -2713,11 +2783,11 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
               ∃ B, InstD W Δ'' cp ca B ∧ ∃ T, VTypeD W Δ'' .full B T ∧ WhnfD W Δ'' T (.sort u)))
       (by admissible_ok_imp)
   apply admissible_and
-  · exact Proof.Core.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Error.call_once.admissible
+  · exact Proof.Core.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Failure.call_once.admissible
       (fun f => InferLevelContractBT W names true (fun self env body a => f (env, body) (self, a)))
       (by unfold InferLevelContractBT; admissible_ok_imp)
   apply admissible_and
-  · exact Proof.Core.checked_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVError.call_once.admissible
+  · exact Proof.Core.checked_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFailure.call_once.admissible
       (fun f => ∀ self env body a out, f (env, body) (self, a) = ok out →
         ∀ G Δ σ ca, Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ →
           ReadsVal (Rd.ofEngine names self) a ca → σ.Below Δ.depth → ca.Below Δ.depth →
@@ -2783,7 +2853,7 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
       (BoolValContract W names (fun d T => Derives W d (.fieldsProofs T)))
       (by unfold BoolValContract; admissible_ok_imp)
   apply admissible_and
-  · exact Proof.Core.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolError.call_once.admissible (FieldsClosureContract W names)
+  · exact Proof.Core.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFailure.call_once.admissible (FieldsClosureContract W names)
       (by unfold FieldsClosureContract; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.k_constructor.admissible (fun f => ∀ induct params,
@@ -2809,12 +2879,12 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   · exact Proof.Core.projection_type_loop0_loop0.admissible (ProjectionFieldsContractBT W names)
       (by unfold ProjectionFieldsContractBT; admissible_ok_imp)
   apply admissible_and
-  · exact Proof.Core.infer_compound.closure_1.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Error.call_once.admissible
+  · exact Proof.Core.infer_compound.closure_1.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Failure.call_once.admissible
       (fun f => ∀ check, InferLevelContractBT W names check
         (fun self env body a => f (env, check, body) (self, a)))
       (by unfold InferLevelContractBT; admissible_ok_imp)
   apply admissible_and
-  · exact Proof.Core.infer_compound.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVError.call_once.admissible
+  · exact Proof.Core.infer_compound.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFailure.call_once.admissible
       (fun f => ∀ self env body a out, f (env, body) (self, a) = ok out →
         ∀ G Δ σ ca, Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ →
           ReadsVal (Rd.ofEngine names self) a ca → σ.Below Δ.depth → ca.Below Δ.depth →
@@ -2830,14 +2900,6 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
   apply admissible_and
   · exact Proof.Core.check_argument.admissible (CheckArgumentContractBT W names)
       (by unfold CheckArgumentContractBT; admissible_ok_imp)
-  apply admissible_and
-  · exact admissible_const_true
-  apply admissible_and
-  · exact admissible_const_true
-  apply admissible_and
-  · exact admissible_const_true
-  apply admissible_and
-  · exact admissible_const_true
   apply admissible_and
   · exact Proof.Core.eval_let.admissible
       (fun fn => ∀ (self : nbe.Engine) env value body out,
@@ -3106,11 +3168,11 @@ theorem eval_memo_closure_1_call_once_contract (h : CoreSpec W names fs) :
   repeat' (first | exact h.1 | exact h | replace h := h.2)
 
 theorem eval_memo_closure_1_call_once (h : CoreSpec W names fs) :
-    EvalSemantics W names (fun self env e => Proof.Core.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVError.call_once fs (env, e) self) :=
+    EvalSemantics W names (fun self env e => Proof.Core.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once fs (env, e) self) :=
   h.eval_memo_closure_1_call_once_contract.1
 
 theorem eval_memo_closure_1_call_once_footprint (h : CoreSpec W names fs) :
-    EvalFootprintContract W names (fun self env e => Proof.Core.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVError.call_once fs (env, e) self) :=
+    EvalFootprintContract W names (fun self env e => Proof.Core.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once fs (env, e) self) :=
   h.eval_memo_closure_1_call_once_contract.2
 theorem eval_compound_contract (h : CoreSpec W names fs) : Contract.eval_compound W names fs := by
   unfold CoreSpec at h
@@ -3155,11 +3217,11 @@ theorem eval_memo_closure_call_once_contract (h : CoreSpec W names fs) :
   repeat' (first | exact h.1 | exact h | replace h := h.2)
 
 theorem eval_memo_closure_call_once (h : CoreSpec W names fs) :
-    EvalSemantics W names (fun self env e => Proof.Core.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVError.call_once fs (env, e) self) :=
+    EvalSemantics W names (fun self env e => Proof.Core.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once fs (env, e) self) :=
   h.eval_memo_closure_call_once_contract.1
 
 theorem eval_memo_closure_call_once_footprint (h : CoreSpec W names fs) :
-    EvalFootprintContract W names (fun self env e => Proof.Core.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVError.call_once fs (env, e) self) :=
+    EvalFootprintContract W names (fun self env e => Proof.Core.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once fs (env, e) self) :=
   h.eval_memo_closure_call_once_contract.2
 theorem string_list (h : CoreSpec W names fs) : Contract.string_list W names fs := by
   unfold CoreSpec at h
@@ -3422,21 +3484,6 @@ theorem infer_compound_loop (h : CoreSpec W names fs) :
   unfold CoreSpec at h
   repeat' (first | exact h.1 | exact h | replace h := h.2)
 theorem check_argument (h : CoreSpec W names fs) : Contract.check_argument W names fs := by
-  unfold CoreSpec at h
-  repeat' (first | exact h.1 | exact h | replace h := h.2)
-theorem quote (h : CoreSpec W names fs) : Contract.quote W names fs := by
-  unfold CoreSpec at h
-  repeat' (first | exact h.1 | exact h | replace h := h.2)
-theorem quote_closure_call_once (h : CoreSpec W names fs) :
-    Contract.quote_closure_call_once W names fs := by
-  unfold CoreSpec at h
-  repeat' (first | exact h.1 | exact h | replace h := h.2)
-theorem quote_closure_closure_call_once (h : CoreSpec W names fs) :
-    Contract.quote_closure_closure_call_once W names fs := by
-  unfold CoreSpec at h
-  repeat' (first | exact h.1 | exact h | replace h := h.2)
-theorem quote_closure_call_once_loop1 (h : CoreSpec W names fs) :
-    Contract.quote_closure_call_once_loop1 W names fs := by
   unfold CoreSpec at h
   repeat' (first | exact h.1 | exact h | replace h := h.2)
 

@@ -17,7 +17,7 @@ theorem Inv.recursionDepth {W G Δ names self} (h : Inv W G Δ names self) (d : 
 /-- A recursion guard preserves the contract of its term evaluator. -/
 theorem guarded_eval_contract {W names T}
     (fn : core.ops.function.FnOnce T nbe.Engine
-      (core.result.Result nbe.V error_ast.Error × nbe.Engine))
+      (core.result.Result nbe.V nbe.Failure × nbe.Engine))
     (capture : nbe.EnvId → U32 → T)
     (hf : EvalSemantics W names (fun self env e => fn.call_once (capture env e) self)) :
     EvalSemantics W names (fun self env e => nbe.Engine.guarded fn self (capture env e)) := by
@@ -27,6 +27,7 @@ theorem guarded_eval_contract {W names T}
   split at h
   · obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
     obtain ⟨s, hs, h⟩ := bind_eq_ok h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
     exact ⟨G, Δ, .refl _ _, .refl _, hinv.recursionDepth i1, .refl _, fun _ h => by cases h⟩
   · obtain ⟨⟨r, self1⟩, hc, h⟩ := bind_eq_ok h
@@ -39,7 +40,7 @@ theorem guarded_eval_contract {W names T}
 /-- Recursion guards create no locals and retain the evaluator's footprint. -/
 theorem guarded_eval_footprint {W names T}
     (fn : core.ops.function.FnOnce T nbe.Engine
-      (core.result.Result nbe.V error_ast.Error × nbe.Engine))
+      (core.result.Result nbe.V nbe.Failure × nbe.Engine))
     (capture : nbe.EnvId → U32 → T)
     (hf : EvalFootprintContract W names (fun self env e => fn.call_once (capture env e) self)) :
     EvalFootprintContract W names (fun self env e => nbe.Engine.guarded fn self (capture env e)) := by
@@ -49,6 +50,7 @@ theorem guarded_eval_footprint {W names T}
   split at h
   · obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
     obtain ⟨s, hs, h⟩ := bind_eq_ok h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
     exact ⟨.refl _ _, hp, fun _ h => by cases h⟩
   · obtain ⟨⟨r, self1⟩, hc, h⟩ := bind_eq_ok h

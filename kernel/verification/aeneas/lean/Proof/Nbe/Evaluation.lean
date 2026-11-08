@@ -12,14 +12,14 @@ set_option maxHeartbeats 2000000
 /-- The memo-miss closure evaluates the compound under its captured key environment. -/
 theorem eval_memo_closure_1_semantics (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
-    EvalSemantics W names (fun self env e => Proof.Core.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVError.call_once (Proof.Core.body fs) (env, e) self) := by
+    EvalSemantics W names (fun self env e => Proof.Core.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once (Proof.Core.body fs) (env, e) self) := by
   intro self env e out h
   exact ih.eval_compound self env e out h
 
 /-- The closure for terms with locals evaluates the captured compound directly. -/
 theorem eval_memo_closure_semantics (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
-    EvalSemantics W names (fun self env e => Proof.Core.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVError.call_once (Proof.Core.body fs) (env, e) self) := by
+    EvalSemantics W names (fun self env e => Proof.Core.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once (Proof.Core.body fs) (env, e) self) := by
   intro self env e out h
   exact ih.eval_compound self env e out h
 
@@ -496,7 +496,7 @@ theorem eval_app_loop_body (W : World) (names : verified_arena.Arena env.NameKey
       have hslot := view_val_slot (names := names) hv hn
       have ha1 := ha.mono hs1
       have hatb1 := hatb.restrict hot
-      have nonlam : ∀ (r : core.result.Result nbe.V error_ast.Error) self2,
+      have nonlam : ∀ (r : core.result.Result nbe.V nbe.Failure) self2,
           Proof.Core.apply fs self1 f val = ok (r, self2) →
           (match r with
           | .Ok val1 => ok (Sum.inr (self2, env, e, head, args, val1, i1))

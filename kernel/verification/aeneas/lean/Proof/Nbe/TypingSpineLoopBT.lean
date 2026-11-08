@@ -13,12 +13,12 @@ noncomputable def spineArgStepBT (fs : Proof.Core.Functions) (self1 : nbe.Engine
     (val : nbe.Pi) (a : nbe.V) (check1 : Bool)
     (iter1 : smallvec.IntoIter (Array nbe.Elim 8#usize) nbe.Elim) :
     Result (Sum (nbe.Engine × smallvec.IntoIter (Array nbe.Elim 8#usize) nbe.Elim)
-      (core.result.Result nbe.V error_ast.Error × nbe.Engine)) :=
+      (core.result.Result nbe.V nbe.Failure × nbe.Engine)) :=
   if check1
   then
     do
     let (r1, self2) ← Proof.Core.pi_domain fs self1 val
-    let s7 : _root_.Sum ((core.result.Result nbe.V error_ast.Error)
+    let s7 : _root_.Sum ((core.result.Result nbe.V nbe.Failure)
       × nbe.Engine) (nbe.Engine × (smallvec.IntoIter (Array
       nbe.Elim 8#usize) nbe.Elim)) ←
       match r1 with
@@ -26,14 +26,14 @@ noncomputable def spineArgStepBT (fs : Proof.Core.Functions) (self1 : nbe.Engine
         do
         let (r2, self3) ← Proof.Core.checked_type fs self2 a
         let s8 : _root_.Sum ((core.result.Result nbe.V
-          error_ast.Error) × nbe.Engine) (nbe.Engine ×
+          nbe.Failure) × nbe.Engine) (nbe.Engine ×
           (smallvec.IntoIter (Array nbe.Elim 8#usize) nbe.Elim)) ←
           match r2 with
           | core.result.Result.Ok val2 =>
             do
             let (r3, self4) ← Proof.Core.conv_types fs self3 val1 val2
             let s9 : _root_.Sum ((core.result.Result nbe.V
-              error_ast.Error) × _) _ ←
+              nbe.Failure) × _) _ ←
               match r3 with
               | core.result.Result.Ok val3 =>
                 if val3
@@ -42,7 +42,7 @@ noncomputable def spineArgStepBT (fs : Proof.Core.Functions) (self1 : nbe.Engine
                   do
                   let e4 ←
                     core.convert.IntoFrom.into
-                      error_ast.Error.Insts.CoreConvertFromShared0Str
+                      nbe.Failure.Insts.CoreConvertFromShared0Str
                       (toStr "application type mismatch")
                   ok (Sum.inl (core.result.Result.Err e4, self4))
               | core.result.Result.Err e4 =>
@@ -66,7 +66,7 @@ def SpineArgPostBT (W : World) (names : verified_arena.Arena env.NameKey)
     (G : Ghost) (Δ : Ctx) (self : nbe.Engine) (o : LocalOrigin) (P A : CVal) (check : Bool)
     (iter : smallvec.IntoIter (Array nbe.Elim 8#usize) nbe.Elim)
     (out : Sum (nbe.Engine × smallvec.IntoIter (Array nbe.Elim 8#usize) nbe.Elim)
-      (core.result.Result nbe.V error_ast.Error × nbe.Engine)) : Prop :=
+      (core.result.Result nbe.V nbe.Failure × nbe.Engine)) : Prop :=
   match out with
   | .inl (en, it) => it = iter ∧ EnginePost W names G Δ self (.Ok (), en)
       (fun Δ' G' _ _ => AtOrigin G' o Δ' fun Δ'' => SpineArgBT W Δ'' (if check then .full else .io) P A)
@@ -164,12 +164,12 @@ noncomputable def spineElimStepBT (fs : Proof.Core.Functions) (self : nbe.Engine
     (e3 : nbe.Elim) (iter1 : smallvec.IntoIter (Array nbe.Elim 8#usize) nbe.Elim)
     (check1 : Bool) (cur : Option nbe.V) (ty : nbe.Ty) :
     Result (Sum (nbe.Engine × nbe.Ty × smallvec.IntoIter (Array nbe.Elim 8#usize) nbe.Elim × nbe.Elim)
-      (core.result.Result nbe.V error_ast.Error × nbe.Engine)) :=
+      (core.result.Result nbe.V nbe.Failure × nbe.Engine)) :=
   match e3 with
   | nbe.Elim.App a =>
     do
     let (r, self1) ← Proof.Core.ty_pi fs self ty
-    let s5 : _root_.Sum ((core.result.Result nbe.V error_ast.Error) ×
+    let s5 : _root_.Sum ((core.result.Result nbe.V nbe.Failure) ×
       nbe.Engine) _ ←
       match r with
       | core.result.Result.Ok val =>
@@ -217,7 +217,7 @@ def SpineElimPostBT (W : World) (names : verified_arena.Arena env.NameKey)
     (check : Bool) (ch : CHead) (done : List CElim) (ce : CElim) (e : nbe.Elim)
     (iter : smallvec.IntoIter (Array nbe.Elim 8#usize) nbe.Elim)
     (out : Sum (nbe.Engine × nbe.Ty × smallvec.IntoIter (Array nbe.Elim 8#usize) nbe.Elim × nbe.Elim)
-      (core.result.Result nbe.V error_ast.Error × nbe.Engine)) : Prop :=
+      (core.result.Result nbe.V nbe.Failure × nbe.Engine)) : Prop :=
   match out with
   | .inl (en, ty, it, e') => it = iter ∧ e' = e ∧
       EnginePost W names G Δ self (.Ok (), en) (fun Δ' G' R _ =>
@@ -352,12 +352,12 @@ theorem spineElimStep_specBT {W names fs} (ih : CoreSpec W names fs)
 /-- Prefix interning and recursive continuation of the generated traversal. -/
 noncomputable def spineContinueBT (fs : Proof.Core.Functions)
     (s4 : Sum (nbe.Engine × nbe.Ty × smallvec.IntoIter (Array nbe.Elim 8#usize) nbe.Elim × nbe.Elim)
-      (core.result.Result nbe.V error_ast.Error × nbe.Engine))
+      (core.result.Result nbe.V nbe.Failure × nbe.Engine))
     (h : nbe.Head) (sp : Std.U32) (check1 : Bool) (t : nbe.V) (cur : Option nbe.V)
     (s : Slice expr_ast.Node) (s1 : Slice scope_backend.Meta) (e e1 : env.Environment)
     (s2 : Slice expr_ast.Node) (s3 : Slice scope_backend.Meta) (e2 : env.Environment) :
-    Result (Sum (core.result.Result nbe.V error_ast.Error × nbe.Engine)
-      (core.result.Result nbe.V error_ast.Error × nbe.Engine)) := do
+    Result (Sum (core.result.Result nbe.V nbe.Failure × nbe.Engine)
+      (core.result.Result nbe.V nbe.Failure × nbe.Engine)) := do
   let s5 : _root_.Sum _ (_ × _ × _ × _ × _ × (Option nbe.V) × _ × _ × _ × _ ×
     _ × _ × _ × _ × _) ←
     match s4 with

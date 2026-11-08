@@ -384,6 +384,7 @@ impl<C: Core> Elab<C> {
                         facts.push(self.oapp("Int.neg_le_natAbs", &[a2[0]]));
                     }
                     ("Fin.val", 2) => facts.push(self.mk_const_app("Fin.isLt", &[], &[a2[0], a2[1]])),
+                    ("BitVec.toNat", 2) => facts.push(self.mk_const_app("BitVec.isLt", &[], &[a2[0], a2[1]])),
                     _ => {}
                 }
             }
@@ -406,10 +407,45 @@ impl<C: Core> Elab<C> {
             ("HMod.hMod", 6) => {
                 let (x, k) = (a[4], a[5]);
                 let (hk, ak) = self.head_args(k);
-                if hk == "Nat.cast" && ak.len() == 3 {
-                    let (hx, ax) = self.head_args(x);
-                    if hx == "Nat.cast" && ax.len() == 3 {
-                        facts.push(self.oapp("Int.emod_ofNat_nonneg", &[ax[2], k]));
+                if hk == "HPow.hPow" && ak.len() == 6 {
+                    // `x % b ^ e` with a positive literal `b`: `0 ≤ x % b ^ e < b ^ e`.
+                    let (b, exp) = (ak[4], ak[5]);
+                    if self.nat_cast_val(b).is_some_and(|v| !v.is_zero()) {
+                        let it = self.int_ty();
+                        let inst = self.mk_const_app("Int.instLTInt", &[], &[]);
+                        let b_pos = self.mk_const_app("LT.lt", &[LevelStore::ZERO], &[it, inst, zero, b]);
+                        let d = self.decide_proof(b_pos)?;
+                        let pow_pos = self.oapp("Lean.Omega.Int.pos_pow_of_pos", &[b, exp, d]);
+                        let ne = self.oapp("Int.ne_of_gt", &[k, zero, pow_pos]);
+                        facts.push(self.oapp("Int.emod_nonneg", &[x, k, ne]));
+                        facts.push(self.oapp("Int.emod_lt_of_pos", &[x, k, pow_pos]));
+                    }
+                } else if hk == "Nat.cast" && ak.len() == 3 {
+                    let k2 = ak[2];
+                    let (hp, ap) = self.head_args(k2);
+                    if hp == "HPow.hPow" && ap.len() == 6 {
+                        // `x % ↑(b ^ e)` with a positive literal `b`.
+                        let (b, exp) = (ap[4], ap[5]);
+                        if self.nat_lit_val(b).is_some_and(|v| !v.is_zero()) {
+                            let nt = self.mk_const_app("Nat", &[], &[]);
+                            let inst = self.mk_const_app("instLTNat", &[], &[]);
+                            let raw0 = self.m.st().nat_lit(0);
+                            let inst0 = self.mk_const_app("instOfNatNat", &[], &[raw0]);
+                            let nz = self.mk_const_app("OfNat.ofNat", &[LevelStore::ZERO], &[nt, raw0, inst0]);
+                            let b_pos = self.mk_const_app("LT.lt", &[LevelStore::ZERO], &[nt, inst, nz, b]);
+                            let d = self.decide_proof(b_pos)?;
+                            let pow_pos = self.oapp("Nat.pow_pos", &[b, exp, d]);
+                            let cast_pos = self.oapp("Int.ofNat_pos_of_pos", &[k2, pow_pos]);
+                            let ne = self.oapp("Int.ne_of_gt", &[k, zero, cast_pos]);
+                            facts.push(self.oapp("Int.emod_nonneg", &[x, k, ne]));
+                            facts.push(self.oapp("Int.emod_lt_of_pos", &[x, k, cast_pos]));
+                        }
+                    } else {
+                        let (hx, ax) = self.head_args(x);
+                        if hx == "Nat.cast" && ax.len() == 3 {
+                            // Coercions are pushed inside `%`: `(x : Int) % (y : Int)` is non-negative.
+                            facts.push(self.oapp("Int.emod_ofNat_nonneg", &[ax[2], k]));
+                        }
                     }
                 }
             }

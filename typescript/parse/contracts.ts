@@ -5,10 +5,12 @@ import { translateModule } from './ts2ast.ts';
 
 /** A contract tag with its expression, parsed in place: the expression's node positions are positions in the module. */
 export type Tag = { kind: 'requires' | 'ensures' | 'invariant' | 'decreases'; expr: ts.Expression; text: string };
-export type FunctionContract = { requires: Tag[]; ensures: Tag[]; decreases: Tag | undefined; spec: boolean };
+export type FunctionContract = { requires: Tag[]; ensures: Tag[]; decreases: Tag | undefined; spec: boolean; noinvariant: boolean };
+/** A function, or a constructor, method or getter of a class. */
+export type Callable = ts.FunctionDeclaration | ts.MethodDeclaration | ts.ConstructorDeclaration | ts.GetAccessorDeclaration;
 export type LoopContract = { invariant: Tag[]; decreases: Tag | undefined };
 export type Loop = ts.WhileStatement | ts.ForStatement;
-export type Contracts = { functions: Map<ts.FunctionDeclaration, FunctionContract>; loops: Map<Loop, LoopContract> };
+export type Contracts = { functions: Map<ts.Node, FunctionContract>; loops: Map<Loop, LoopContract>; classes: Map<ts.ClassDeclaration, Tag[]> };
 type Fail = (node: ts.Node, message: string) => never;
 
 /** The ambient declaration of the contract vocabulary. */
@@ -29,38 +31,47 @@ function parseTag(source: ts.SourceFile, tag: ts.JSDocTag, kind: Tag['kind'], fa
   return { kind, expr: s.expression.expression, text: region.trim().replace(/\s+/g, ' ') };
 }
 
-/** Reads the contract tags of a module's functions and loops. */
+/** Reads the contract tags of a module's functions, classes and loops. */
 export function readContracts(source: ts.SourceFile, fail: Fail): Contracts {
-  const functions = new Map<ts.FunctionDeclaration, FunctionContract>(), loops = new Map<Loop, LoopContract>();
+  const functions = new Map<ts.Node, FunctionContract>(), loops = new Map<Loop, LoopContract>(), classes = new Map<ts.ClassDeclaration, Tag[]>();
   const visit = (node: ts.Node) => {
     for (const doc of (node as { jsDoc?: ts.JSDoc[] }).jsDoc ?? []) for (const tag of doc.tags ?? []) {
       const name = tag.tagName.text;
-      if (!['requires', 'ensures', 'invariant', 'decreases', 'spec'].includes(name)) continue;
-      if (ts.isFunctionDeclaration(node)) {
-        const c = functions.get(node) ?? { requires: [], ensures: [], decreases: undefined, spec: false };
+      if (!['requires', 'ensures', 'invariant', 'decreases', 'spec', 'noinvariant'].includes(name)) continue;
+      if (ts.isClassDeclaration(node)) {
+        if (name !== 'invariant') fail(tag, `@${name} annotates functions and methods`);
+        classes.set(node, [...(classes.get(node) ?? []), parseTag(source, tag, 'invariant', fail)]);
+      } else if (isCallable(node)) {
+        const c = functions.get(node) ?? { requires: [], ensures: [], decreases: undefined, spec: false, noinvariant: false };
         functions.set(node, c);
-        if (name === 'spec') {
-          if (tag.comment) fail(tag, '@spec takes no expression');
-          c.spec = true;
-        } else if (name === 'invariant') fail(tag, '@invariant annotates while and for loops');
+        if (name === 'spec' || name === 'noinvariant') {
+          if (tag.comment) fail(tag, `@${name} takes no expression`);
+          if (name === 'spec') c.spec = true;
+          else if (!ts.isMethodDeclaration(node) || !(ts.getCombinedModifierFlags(node) & (ts.ModifierFlags.Private | ts.ModifierFlags.Protected))) fail(tag, '@noinvariant annotates private and protected methods');
+          else c.noinvariant = true;
+        } else if (name === 'invariant') fail(tag, '@invariant annotates classes and while and for loops');
         else if (name === 'decreases') {
           if (c.decreases) fail(tag, 'a function has at most one @decreases');
           c.decreases = parseTag(source, tag, name, fail);
         } else c[name as 'requires' | 'ensures'].push(parseTag(source, tag, name as 'requires' | 'ensures', fail));
       } else if (ts.isWhileStatement(node) || ts.isForStatement(node)) {
-        if (name !== 'invariant' && name !== 'decreases') fail(tag, `@${name} annotates functions`);
+        if (name !== 'invariant' && name !== 'decreases') fail(tag, `@${name} annotates functions and methods`);
         const c = loops.get(node) ?? { invariant: [], decreases: undefined };
         loops.set(node, c);
         if (name === 'decreases') {
           if (c.decreases) fail(tag, 'a loop has at most one @decreases');
           c.decreases = parseTag(source, tag, name, fail);
         } else c.invariant.push(parseTag(source, tag, name, fail));
-      } else fail(tag, `@${name} annotates function declarations and while and for loops`);
+      } else fail(tag, `@${name} annotates function declarations, classes, methods and while and for loops`);
     }
     ts.forEachChild(node, visit);
   };
   visit(source);
-  return { functions, loops };
+  return { functions, loops, classes };
+}
+
+export function isCallable(node: ts.Node): node is Callable {
+  return ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node) || ts.isConstructorDeclaration(node) || ts.isGetAccessorDeclaration(node);
 }
 
 /** The variables a contract expression binds with `forall` and `exists`. */
@@ -74,18 +85,21 @@ function binders(e: ts.Node): string[] {
   return [...names];
 }
 
-/** Type-checks every contract expression with `tsc`: each becomes a block in a copy of the module, at the start of its function's body, before its loop, or at the start of the body of a loop whose head declares variables, with `result` and the quantified variables declared, under the ambient `spec.d.ts`. */
+/** Type-checks every contract expression with `tsc`: each becomes a block in a copy of the module, at the start of its function's body, before its loop, or at the start of the body of a loop whose head declares variables, with `result` and the quantified variables declared, under the ambient `spec.d.ts`; a class invariant becomes a method at the start of its class's body. */
 export function checkContracts(file: string, source: ts.SourceFile, contracts: Contracts): void {
   type Check = { at: number; tag: Tag; prefix: string; suffix: string; start: number };
   const checks: Check[] = [];
-  const add = (at: number, tag: Tag, result: string) => {
+  const add = (at: number, tag: Tag, result: string, method = false) => {
     const declared = [...(result ? [`let result!: ${result};`] : []), ...binders(tag.expr).map(b => `let ${b}!: number;`)];
-    checks.push({ at, tag, prefix: `{ ${declared.join(' ')} const contract: ${tag.kind === 'decreases' ? 'number' : 'boolean'} = (`, suffix: '); }', start: 0 });
+    checks.push({ at, tag, prefix: `${method ? `__invariant${checks.length}() ` : ''}{ ${declared.join(' ')} const contract: ${tag.kind === 'decreases' ? 'number' : 'boolean'} = (`, suffix: '); }', start: 0 });
   };
   for (const [f, c] of contracts.functions) {
-    if (!f.body || !f.type) continue;
-    for (const t of [...c.requires, ...c.ensures, ...(c.decreases ? [c.decreases] : [])]) add(f.body.getStart() + 1, t, t.kind === 'ensures' ? f.type.getText(source) : '');
+    if (!isCallable(f) || !f.body) continue;
+    if (ts.isFunctionDeclaration(f) && !f.type) continue;
+    // A constructor's postconditions are checked where its body ends, with its fields assigned.
+    for (const t of [...c.requires, ...c.ensures, ...(c.decreases ? [c.decreases] : [])]) add(t.kind === 'ensures' && ts.isConstructorDeclaration(f) ? f.body.end - 1 : f.body.getStart() + 1, t, t.kind === 'ensures' && f.type ? f.type.getText(source) : '');
   }
+  for (const [k, tags] of contracts.classes) for (const t of tags) add(k.members.pos, t, '', true);
   // The head of a `for (let …)` loop declares variables its invariant may mention: those tags are
   // checked at the start of the body, where they are in scope.
   const loopStart = (l: ts.Node) => ts.isForStatement(l) && l.initializer && ts.isVariableDeclarationList(l.initializer)
@@ -127,15 +141,17 @@ export function contractsJson(file: string): unknown {
     return [p.line + 1, p.character + 1];
   };
   const entry = (on: string, t: Tag, loop?: ts.Node) => ({ kind: t.kind, on, ...(loop ? { loop: position(loop) } : {}), position: position(t.expr), text: t.text, expr: tr.expression(t.expr) });
-  const enclosing = (n: ts.Node): string => ts.isFunctionDeclaration(n) && n.name ? n.name.text : enclosing(n.parent);
+  const callableName = (f: ts.Node): string => ts.isConstructorDeclaration(f) ? `${callableName(f.parent)}.constructor` : (ts.isFunctionDeclaration(f) || ts.isClassDeclaration(f)) && f.name ? f.name.text : `${callableName(f.parent)}.${(f as ts.MethodDeclaration).name.getText()}`;
+  const enclosing = (n: ts.Node): string => isCallable(n) ? callableName(n) : enclosing(n.parent);
   return {
     file: tr.file,
     module: tr.module,
     contracts: [
-      ...[...contracts.functions].flatMap(([f, c]) => [...c.requires, ...c.ensures, ...(c.decreases ? [c.decreases] : [])].map(t => entry(f.name!.text, t))),
+      ...[...contracts.classes].flatMap(([k, tags]) => tags.map(t => entry(k.name!.text, t))),
+      ...[...contracts.functions].flatMap(([f, c]) => [...c.requires, ...c.ensures, ...(c.decreases ? [c.decreases] : [])].map(t => entry(callableName(f), t))),
       ...[...contracts.loops].flatMap(([l, c]) => [...c.invariant, ...(c.decreases ? [c.decreases] : [])].map(t => entry(enclosing(l), t, l))),
     ],
-    spec: [...contracts.functions].filter(([, c]) => c.spec).map(([f]) => f.name!.text),
+    spec: [...contracts.functions].filter(([, c]) => c.spec).map(([f]) => callableName(f)),
   };
 }
 

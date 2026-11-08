@@ -9,7 +9,7 @@ set_option maxHeartbeats 2000000
 
 /-- The exact optional key-environment normalization phase. -/
 noncomputable def inferKeyBT (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32) (b : Bool) :
-    Result (Sum (nbe.Engine × nbe.EnvId) (core.result.Result nbe.V error_ast.Error × nbe.Engine)) :=
+    Result (Sum (nbe.Engine × nbe.EnvId) (core.result.Result nbe.V nbe.Failure × nbe.Engine)) :=
     if ¬ b
     then
       do
@@ -22,7 +22,7 @@ noncomputable def inferKeyBT (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32
 
 /-- The exact inference-cache probe and stamp comparison phase. -/
 noncomputable def inferCacheGetBT (self1 : nbe.Engine) (check1 : Bool) (key : nbe.EnvId) (e scope : Std.U32) (b : Bool) :
-    Result (Sum (nbe.Store × nbe.EnvId) (core.result.Result nbe.V error_ast.Error × nbe.Engine)) :=
+    Result (Sum (nbe.Store × nbe.EnvId) (core.result.Result nbe.V nbe.Failure × nbe.Engine)) :=
       if ¬ b
       then
         do
@@ -31,7 +31,7 @@ noncomputable def inferCacheGetBT (self1 : nbe.Engine) (check1 : Bool) (key : nb
           table.Table.get (BuiltinCopy (nbe.V × Std.U32))
             (Pair.Insts.CoreDefaultDefault nbe.V.Insts.CoreDefaultDefault
             core.default.DefaultU32) self1.s.infer i
-        let s2 : _root_.Sum _ ((core.result.Result nbe.V error_ast.Error) ×
+        let s2 : _root_.Sum _ ((core.result.Result nbe.V nbe.Failure) ×
           _) ←
           match o with
           | none => ok (Sum.inl ())
@@ -51,19 +51,19 @@ noncomputable def inferCacheGetBT (self1 : nbe.Engine) (check1 : Bool) (key : nb
 /-- The guarded compound-inference phase and its optional cache insertion. -/
 noncomputable def inferCacheRunBT (fs : Proof.Core.Functions) (self1 : nbe.Engine)
     (check1 : Bool) (key : nbe.EnvId) (e scope : Std.U32) (b : Bool) :
-    Result (core.result.Result nbe.V error_ast.Error × nbe.Engine) := do
+    Result (core.result.Result nbe.V nbe.Failure × nbe.Engine) := do
       let (r, self2) ←
         nbe.Engine.guarded
           ({
             call_once :=
-              Proof.Core.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVError.call_once fs
+              Proof.Core.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFailure.call_once fs
             } :
             core.ops.function.FnOnce
             nbe.Engine.infer.closure
             nbe.Engine
             ((core.result.Result
             nbe.V
-            error_ast.Error)
+            nbe.Failure)
             ×
             nbe.Engine)) self1 (check1, key, e)
       match r with

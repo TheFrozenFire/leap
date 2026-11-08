@@ -137,7 +137,7 @@ theorem cong_binder {W Δ useApply d σ b d' σ' b' D E k B C}
 
 /-- The domain-and-body branch of structural binder congruence. -/
 noncomputable def compareBinders (fs : Proof.Core.Functions) (self : nbe.Engine) (x y : nbe.V) (budget : U32) :
-    Result (core.result.Result Bool error_ast.Error × nbe.Engine × U32) := do
+    Result (core.result.Result Bool nbe.Failure × nbe.Engine × U32) := do
   let (r, self1) ← Proof.Core.lam_domain fs self x
   match r with
   | core.result.Result.Ok val =>

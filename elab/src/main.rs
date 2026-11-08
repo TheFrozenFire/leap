@@ -5,9 +5,11 @@ mod expr;
 mod instr;
 mod info;
 mod ingest;
+mod json;
 mod known;
 mod level;
 mod meta;
+mod modules;
 mod name;
 mod core;
 mod pp;
@@ -32,11 +34,12 @@ fn command() {
             // build-env MODULES META DIR: the snapshot of an environment exported per module with its elaboration data,
             // reusing DIR's snapshot up to the first module that changed since it was built.
             let dir = std::path::Path::new(&args[4]);
-            let (mut st, env, modules) = ingest::build(std::path::Path::new(&args[2]), dir);
+            let export = std::path::Path::new(&args[2]);
+            let (mut st, env, modules, table) = ingest::build(export, dir);
             let env_names = st.names.len() as u32;
             let info = info::Info::load(&mut st.names, std::path::Path::new(&args[3]));
             eprintln!("{} constants, {} nodes, {} names, {} levels", env.len(), st.ex.len(), st.names.len(), st.lv.len());
-            let stamp = env::save(dir, &st, &env, env_names, &modules).expect("save");
+            let stamp = env::save(dir, &st, &env, env_names, export, &modules, &table).expect("save");
             info.save(dir, stamp).expect("save elaboration data");
         }
         Some("build-meta") => {
@@ -59,7 +62,9 @@ fn command() {
             }
         }
         Some("run") => {
-            // run ENV CORPUS OUT [--only RANGES] [--qlog DIR] [--core term|nbe|hybrid] [-Dname=value] [-v]
+            // run ENV CORPUS OUT [--only RANGES] [--qlog DIR] [--core term|nbe|hybrid] [--module-env] [-Dname=value] [-v]:
+            // with --module-env, each declaration sees its module's environment (its import closure and itself),
+            // otherwise the whole snapshot's.
             let m = load(&args[2]);
             match core_arg(&args) {
                 "nbe" => run(elab::Elab::new(meta::nbe::Nbe::new(m)), &args),
@@ -117,6 +122,7 @@ fn core_arg(args: &[String]) -> &str {
 fn run<C: core::Core + AsMut<meta::Meta>>(mut e: elab::Elab<C>, args: &[String]) {
     let mut only = None;
     let mut verbose = false;
+    let mut module_env = false;
     let mut i = 5;
     while i < args.len() {
         match args[i].as_str() {
@@ -130,6 +136,11 @@ fn run<C: core::Core + AsMut<meta::Meta>>(mut e: elab::Elab<C>, args: &[String])
                 i += 1;
             }
             "-v" => verbose = true,
+            "--module-env" => {
+                let m = e.m.as_mut();
+                m.modules = Some(modules::Modules::load(std::path::Path::new(&args[2]), &mut m.st.names));
+                module_env = true;
+            }
             a if a.starts_with("-D") => {
                 let (k, v) = a[2..].split_once('=').expect("-Dname=value");
                 e.m.as_mut().project_opts.set(k, v);
@@ -138,7 +149,7 @@ fn run<C: core::Core + AsMut<meta::Meta>>(mut e: elab::Elab<C>, args: &[String])
         }
         i += 1;
     }
-    run::run(&mut e, &args[3], &args[4], &run::Options { only, verbose });
+    run::run(&mut e, &args[3], &args[4], &run::Options { only, verbose, module_env });
     let x = &e.m.as_mut().xcache;
     eprintln!("instance answers from earlier declarations: {} reused, {} not read for the hidden target, {} stored", x.hits, x.refused, x.stores);
     let x = &e.m.as_mut().xcands;

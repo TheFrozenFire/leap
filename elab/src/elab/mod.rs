@@ -1,4 +1,5 @@
 //! The term elaborator: Lean's `TermElabM` on the engine.
+pub mod ac;
 pub mod app;
 pub mod binders;
 pub mod congr;
@@ -137,6 +138,9 @@ pub struct Elab<C: Core> {
     pub auto_bound_sorries: Vec<String>,
     /// The error of the last unknown dotted identifier whose first component may be bound implicitly.
     pub unknown_dotted: Option<String>,
+    /// Inside pattern destructuring: the variables a `casesOn` generalized, with their replacements
+    /// in its minor premise.
+    pub pat_renames: Vec<(Expr, Expr)>,
 }
 
 
@@ -168,6 +172,7 @@ impl<C: Core> Elab<C> {
             auto_bound: None,
             auto_bound_sorries: Vec::new(),
             unknown_dotted: None,
+            pat_renames: Vec::new(),
             simp_unify_failed: Default::default(),
             simp_param_deps: Default::default(),
             simp_last_unify_failed: false,
@@ -189,6 +194,7 @@ impl<C: Core> Elab<C> {
         self.auto_bound = None;
         self.auto_bound_sorries.clear();
         self.unknown_dotted = None;
+        self.pat_renames.clear();
         self.simp_unify_failed.clear();
         self.omega_heads.clear();
         self.simp_param_deps.clear();

@@ -175,3 +175,18 @@ namespace JS
   · simp
 
 end JS
+
+namespace JS.Verify.Lib
+
+attribute [ts_simp] noNaN_bang_iff sorted_bang_iff
+
+/-- The contract's no-NaN quantifier after Boolean simplification. -/
+@[ts_simp] theorem noNaN_bang_false_iff {xs : Array JS.Number} :
+    (∀ i : Nat, i < xs.size → xs[i]!.isNaN = false) ↔ NoNaN xs := by
+  simpa using (noNaN_bang_iff (xs := xs))
+
+@[ts_simp] theorem sorted_empty : Sorted #[] := by simp [Sorted]
+
+@[ts_simp] theorem noNaN_empty : NoNaN #[] := by simp [NoNaN]
+
+end JS.Verify.Lib

@@ -31,6 +31,8 @@ open Command Term in
 /-- Proves `type` after introducing its binders, by `tac`, without info trees; `none` when the tactic leaves goals, fails, or produces `sorry`. -/
 def attempt (o : Obligation) : CommandElabM (Option Lean.Expr) := withScope (fun _ => o.scope) do
   let messages := (← get).messages
+  modify fun s => { s with messages := {} }
+  let start ← IO.monoMsNow
   let result : Except MessageData Lean.Expr ← withEnableInfoTree false <| liftTermElabM <| withCurrHeartbeats do
     let goal ← mkFreshExprMVar o.type .syntheticOpaque
     let (_, g) ← goal.mvarId!.introNP o.arity
@@ -38,16 +40,25 @@ def attempt (o : Obligation) : CommandElabM (Option Lean.Expr) := withScope (fun
       (do
         let gs ← withoutErrToSorry <| Tactic.run g (Tactic.evalTactic o.proof)
         let value ← instantiateMVars goal
-        return if gs.isEmpty && !value.hasSorry && !value.hasMVar then .ok value
-          else .error m!"open goals{gs.foldl (fun m g => m ++ m!"\n\n{g}") m!""}")
+        if gs.isEmpty && !value.hasSorry && !value.hasMVar then return .ok value
+        let pending ← getMVars value
+        return .error m!"stage proof validation: open goals{(gs ++ pending.toList).foldl (fun m g => m ++ m!"\n\n{g}") m!""}")
       fun e => return .error e.toMessageData
-  let logged := (← get).messages.toList.filter (·.severity == .error)
+  let logged := (← get).messages.toList
   modify fun s => { s with messages }
+  if ts.traceObligations.get (← getOptions) then
+    for msg in logged do
+      if msg.severity == .information then
+        logMessage { msg with data := m!"{o.name}: {msg.data}" }
   match result with
-  | .ok value => return some value
+  | .ok value =>
+    if ts.traceObligations.get (← getOptions) then
+      logInfoAt o.ref m!"{o.name}: {if o.generated then "generated" else "proved"} ({(← IO.monoMsNow) - start} ms)"
+    return some value
   | .error e =>
     if ts.traceObligations.get (← getOptions) then
-      logInfoAt o.ref m!"{o.name}: {e}{logged.foldl (fun m msg => m ++ m!"\n{msg.data}") m!""}"
+      let errors := logged.filter (·.severity == .error)
+      logInfoAt o.ref m!"{o.name}: residual ({(← IO.monoMsNow) - start} ms): {e}{errors.foldl (fun m msg => m ++ m!"\n{msg.data}") m!""}"
     return none
 
 def addTheorem (name : Name) (type value : Lean.Expr) : CommandElabM Unit :=
@@ -129,11 +140,44 @@ open Command Term in
     liftTermElabM <| addDocString' o.name .missing (stx[0].getOptional?.map (⟨·⟩))
     discharge
 
+/-- Refutes the open obligation `name` of a `verify_ts` command earlier in this file: the term proves the negation of its statement, the theorem `name.refuted`. The obligations that wait for it, directly or through generated theorems, stay unproved without errors. -/
+syntax (name := tsRefute) (docComment)? "ts_refute " ident " := " term : command
+
+open Command Term in
+@[command_elab tsRefute] def elabRefute : CommandElab := fun stx => do
+  let id := stx[2].getId
+  let names := (← getCurrNamespace).components.foldl (fun ns c => (ns.head! ++ c) :: ns) [Name.anonymous] |>.map (· ++ id)
+  let some o := (obligations.getState (← Lean.getEnv)).find? fun o => !o.generated && names.contains o.name
+    | throwError "no open contract obligation named {id}"
+  let type := mkNot o.type
+  let proof : Term := ⟨stx[4]⟩
+  let value ← liftTermElabM do
+    let v ← elabTermEnsuringType proof type
+    synthesizeSyntheticMVarsNoPostponing
+    instantiateMVars v
+  if value.hasSorry || value.hasMVar then throwError "the refutation of {id} is incomplete"
+  modifyEnv fun env => obligations.modifyState env (·.filter (·.name != o.name))
+  modifyEnv fun env => refuted.modifyState env (·.push o.name)
+  addTheorem (o.name ++ `refuted) type value
+  liftTermElabM <| addDocString' (o.name ++ `refuted) .missing (stx[0].getOptional?.map (⟨·⟩))
+
+/-- The waiting obligations and generated theorems that use a refuted obligation, directly or through other waiting ones. -/
+partial def blocked (env : Environment) : NameSet :=
+  let os := obligations.getState env
+  let rec go (s : NameSet) : NameSet :=
+    let s' := os.foldl (fun s o => if o.deps.any s.contains then s.insert o.name else s) s
+    if s'.size == s.size then s else go s'
+  go ((refuted.getState env).foldl NameSet.insert {})
+
 @[command_elab Lean.Parser.Command.eoi] def elabEoi : CommandElab := fun _ => do
   let env ← Lean.getEnv
+  let blocked := blocked env
   for o in obligations.getState env do
     withScope (fun _ => o.scope) do
-      if o.residual then
+      if blocked.contains o.name then
+        if !o.generated then
+          logInfoAt o.ref m!"{o.pos}: {o.what} is not proved: it waits for {o.deps.filter (!env.contains ·)}, which use a refuted obligation"
+      else if o.residual then
         logErrorAt o.ref m!"{o.pos}: {o.what} not proved: prove `theorem {o.name} := …` in this file{indentExpr o.type}"
       else if !o.generated then
         logErrorAt o.ref m!"{o.pos}: {o.what} waits for {o.deps.filter (!env.contains ·)}"
@@ -216,10 +260,34 @@ theorem Shallow.dite_neg {α : Type} {c : Prop} [Decidable c] {a : c → α} {b 
 
 open Lean Meta Elab Tactic
 
+/-- Times an automation stage and identifies it in a failed obligation's diagnostic. -/
+elab "ts_stage " label:str " => " body:tacticSeq : tactic => do
+  let start ← IO.monoMsNow
+  let before := (← getGoals).length
+  let limit := if label.getString == "loop execution" then 200000000
+    else if label.getString == "execution" then 80000000 else 40000000
+  tryCatchRuntimeEx
+    (do
+      withCurrHeartbeats <| withTheReader Core.Context (fun ctx => { ctx with maxHeartbeats := limit }) <| evalTactic body
+      if Contract.ts.traceObligations.get (← getOptions) then
+        logInfo m!"stage {label.getString}: {(← IO.monoMsNow) - start} ms, {before} → {(← getUnsolvedGoals).length} goals")
+    fun e => do
+      let reason := match e with
+        | .internal _ _ => m!"tactic did not close the goal"
+        | _ => e.toMessageData
+      throwError "stage {label.getString} ({(← IO.monoMsNow) - start} ms): {reason}"
+
+/-- Adds the lengths of the permutations in the local context for arithmetic side conditions. -/
+elab "ts_lengths" : tactic => withMainContext do
+  for d in ← getLCtx do
+    if d.isImplementationDetail then continue
+    if (← whnfR (← instantiateMVars d.type)).isAppOfArity ``List.Perm 3 then
+      evalTactic (← `(tactic| have := List.Perm.length_eq $(mkIdent d.userName)))
+
 /-- `simp` with `ts_model`, deciding the tests of `if`s by a hypothesis or `omega`. -/
 syntax "ts_model_simp" (Lean.Parser.Tactic.location)? : tactic
 macro_rules
-  | `(tactic| ts_model_simp $[$loc]?) => `(tactic| simp (disch := first | assumption | omega | (simp only [ts_measure, Array.size_extract] at *; omega)) only [ts_model, Shallow.ite_pos,
+  | `(tactic| ts_model_simp $[$loc]?) => `(tactic| simp (config := { failIfUnchanged := true }) (disch := first | assumption | omega | (ts_lengths; simp only [ts_measure, Array.size_extract, Array.length_toList, List.length_append, List.length_cons, List.length_nil, Array.size_append, Array.size_empty] at *; omega)) only [ts_model, Shallow.ite_pos,
       Shallow.ite_neg, Shallow.dite_pos, Shallow.dite_neg, decide_eq_true, decide_eq_false, decide_eq_true_eq, decide_eq_false_iff_not, Option.some.injEq, reduceCtorEq,
       Shallow.Res.ok.injEq, Shallow.Res.ret.injEq, Shallow.Res.brk.injEq, and_true, true_and, and_self, not_true_eq_false, not_false_eq_true,
       imp_false, false_implies, implies_true, Bool.true_eq_false, Bool.false_eq_true, exists_eq', exists_eq_left', and_imp,
@@ -258,23 +326,42 @@ def splitAt (env : Environment) (x : Lean.Expr) : MetaM (Option (Lean.Expr × Bo
   return none
 
 /-- The first open test or value of `e`, by `splitAt`. -/
-partial def splitCandidate (env : Environment) (e : Lean.Expr) : MetaM (Option (Lean.Expr × Bool)) := do
+partial def splitCandidateCore (env : Environment) (e : Lean.Expr) : MetaM (Option (Lean.Expr × Bool)) := do
   if let some r ← splitAt env e then return some r
   match e with
-  | .app f a => return (← splitCandidate env f) <|> (← splitCandidate env a)
-  | .lam _ t b _ | .forallE _ t b _ => return (← splitCandidate env t) <|> (← splitCandidate env b)
-  | .letE _ t v b _ => return (← splitCandidate env t) <|> (← splitCandidate env v) <|> (← splitCandidate env b)
-  | .mdata _ b | .proj _ _ b => splitCandidate env b
+  | .app f a => return (← splitCandidateCore env f) <|> (← splitCandidateCore env a)
+  | .lam _ t b _ => return (← splitCandidateCore env t) <|> (← splitCandidateCore env b)
+  | .forallE .. => return none
+  | .letE _ t v b _ => return (← splitCandidateCore env t) <|> (← splitCandidateCore env v) <|> (← splitCandidateCore env b)
+  | .mdata _ b | .proj _ _ b => splitCandidateCore env b
   | _ => return none
 
-/-- Side conditions of the facts `ts_exec` applies: a hypothesis, arithmetic with the lengths of permuted lists, or `simp_all`. -/
-elab "ts_side" : tactic => withMainContext do
-  for d in ← getLCtx do
-    if d.isImplementationDetail then continue
-    if (← whnfR (← instantiateMVars d.type)).isAppOfArity ``List.Perm 3 then
-      evalTactic (← `(tactic| have := List.Perm.length_eq $(mkIdent d.userName)))
-  let lengths ← `(tactic| (simp only [ts_model, ts_measure, Array.size_extract, Array.length_toList, List.length_append, Array.toList_append] at *; omega))
-  evalTactic (← `(tactic| first | assumption | omega | ($lengths:tactic) | (simp_all; done)))
+/-- Discovers executable branches with nested proof terms abstracted into opaque constants. -/
+def splitCandidate (env : Environment) (e : Lean.Expr) : MetaM (Option (Lean.Expr × Bool)) := do
+  splitCandidateCore env (← abstractNestedProofs e)
+
+/-- Side conditions of calls: hypotheses, arithmetic with permutation lengths, or simplification. -/
+elab "ts_side" : tactic => do
+  evalTactic (← `(tactic|
+    first
+      | assumption
+      | omega
+      | (ts_lengths; simp only [ts_model, ts_measure, Array.size_extract, Array.size_push, Array.size_pop, Array.size_append,
+          Array.length_toList, List.length_append, Array.toList_append] at *; omega)
+      | (subst_vars; simp only [ts_model, ts_measure, Array.size_extract, Array.size_push, Array.size_pop, Array.size_append] at *; omega)
+      | (simp_all only [Array.size_push, Array.size_pop, Array.size_append, Array.size_extract, List.size_toArray,
+          List.length_cons, List.length_nil]; omega)
+      | (simp_all [ts_simp, ts_model]; done)))
+
+/-- The model at the head of a call contract's result equation. -/
+def factHead (f : Term) : TacticM (Option Name) := withMainContext do
+  let e ← Term.elabTerm f none
+  forallTelescopeReducing (← inferType e) fun _ t => do
+    unless t.isAppOfArity ``Exists 2 do return none
+    let .lam _ _ post _ := t.getArg! 1 | return none
+    unless post.isAppOfArity ``And 2 do return none
+    let some (_, lhs, _) := (post.getArg! 0).eq? | return none
+    return lhs.getAppFn.constName?
 
 /-- Applies the fact `f`, a theorem `∀ xs, hyps → ∃ r, g xs = some r ∧ post`, to the call `call` of `g`, proving `hyps` by `ts_side`, and rewrites the call to its result everywhere. -/
 def useFact (f : Term) (call : Lean.Expr) : TacticM Bool := do
@@ -284,12 +371,22 @@ def useFact (f : Term) (call : Lean.Expr) : TacticM Bool := do
     let n := (← inferType fe).getForallArity
     let args := call.getAppArgs
     if n < args.size then throwError "no fact"
-    let argStx ← args.mapM fun a => Term.exprToSyntax a
-    let sides ← (List.replicate (n - args.size) ()).toArray.mapM fun _ => `(by ts_side)
+    let mut applied := mkAppN fe args
+    for _ in [:n - args.size] do
+      let .forallE _ premise _ _ ← whnfR (← inferType applied) | throwError "expected a call precondition"
+      let side ← mkFreshExprMVar premise .syntheticOpaque
+      let goals ← Term.withoutErrToSorry <| withoutRecover <|
+        Tactic.run side.mvarId! (evalTactic (← `(tactic| ts_side)))
+      let proof ← instantiateMVars side
+      unless goals.isEmpty && !proof.hasMVar && !proof.hasSorry do throwError "call precondition was not proved"
+      applied := mkApp applied proof
+    let contract ← mkFreshUserName `contract
+    let (_, next) ← (← getMainGoal).note contract applied
+    replaceMainGoal [next]
     let r := mkIdent (← mkFreshUserName `r)
     let hr := mkIdent (← mkFreshUserName `h)
     let hp := mkIdent (← mkFreshUserName `h)
-    Term.withoutErrToSorry <| withoutRecover <| evalTactic (← `(tactic| obtain ⟨$r, $hr, $hp⟩ := $f $argStx* $sides*))
+    evalTactic (← `(tactic| rcases $(mkIdent contract):ident with ⟨$r, $hr, $hp⟩))
     let ok ← withMainContext do
       let some d := (← getLCtx).findFromUserName? hr.getId | return false
       let some (_, lhs, _) := (← instantiateMVars d.type).eq? | return false
@@ -298,19 +395,23 @@ def useFact (f : Term) (call : Lean.Expr) : TacticM Bool := do
     let others := (← getMainDecl).lctx.foldl (init := #[]) fun hs d =>
       if d.isImplementationDetail || d.userName == hr.getId then hs else hs.push (mkIdent d.userName)
     evalTactic (← `(tactic| simp only [$hr:ident] at $(others.map (⟨·.raw⟩)):term* ⊢))
+    evalTactic (← `(tactic| clear $hr:ident))
     return true
   catch _ =>
     s.restore
     return false
 
-/-- One step of `ts_exec` on the main goal: `ts_model_simp` at the goal and the hypotheses, else substituting an equation of a variable or taking apart a conjunction, existential or disjunction, else a case split on an open test or value, which the next steps decide by the new hypothesis. -/
+/-- One step of `ts_exec` on the main goal: `ts_model_simp` at the goal and the hypotheses, else introducing a leading binder, substituting an equation of a variable or taking apart a conjunction, existential or disjunction, else a case split on an open test or value, which the next steps decide by the new hypothesis. -/
 def tsExecStep (facts : Array Term) : TacticM Bool := do
   let attempt (tac : Syntax) : TacticM Bool := do
     let s ← saveState
-    if Contract.ts.traceObligations.get (← getOptions) then logInfo m!"ts_exec: {tac}"
     try evalTactic tac; return true catch _ => s.restore; return false
-  -- Hypotheses are referred to by name: shadowed and inaccessible ones get unique names first.
   let mut g ← getMainGoal
+  if (← g.getType).isForall then
+    let (_, next) ← g.intro1P
+    replaceMainGoal [next]
+    return true
+  -- Hypotheses are referred to by name: shadowed and inaccessible ones get unique names first.
   let mut seen : NameSet := {}
   for d in (← g.getDecl).lctx.decls.toList.reverse.filterMap id do
     if d.isImplementationDetail then continue
@@ -319,26 +420,15 @@ def tsExecStep (facts : Array Term) : TacticM Bool := do
     seen := seen.insert d.userName
   replaceMainGoal [g]
   let hyps := (← getMainDecl).lctx.foldl (init := #[]) fun hs d => if d.isImplementationDetail then hs else hs.push d
-  -- `ts_model_simp`, kept only when it changes the goals.
-  let simpAt (tac : Syntax) : TacticM Bool := do
-    let s ← saveState
-    let before ← getGoals
-    let types ← before.mapM fun g => do instantiateMVars (← g.getType)
-    let hyps ← before.mapM fun g => g.withContext do (← getLCtx).foldlM (init := #[]) fun hs d => do return hs.push (← instantiateMVars d.type)
-    unless ← attempt tac do return false
-    let after ← getGoals
-    if after.length == before.length then
-      let types' ← after.mapM fun g => do instantiateMVars (← g.getType)
-      let hyps' ← after.mapM fun g => g.withContext do (← getLCtx).foldlM (init := #[]) fun hs d => do return hs.push (← instantiateMVars d.type)
-      if types' == types && hyps' == hyps then
-        s.restore
-        return false
-    return true
+  -- The simplifier detects unchanged targets and hypotheses without copying the context.
+  let simpAt (tac : Syntax) : TacticM Bool := attempt tac
   -- One pass of `ts_model_simp` over the goal and every hypothesis.
   let mut progress ← simpAt (← `(tactic| ts_model_simp))
   for d in hyps do
     if (← getGoals).isEmpty then return true
     if ((← getMainDecl).lctx.findFromUserName? d.userName).isNone then continue
+    if let .forallE _ _ body _ := d.type then
+      if body.hasLooseBVars then continue
     if ← simpAt (← `(tactic| ts_model_simp at $(mkIdent d.userName):ident)) then progress := true
   if progress then return true
   for d in hyps do
@@ -355,13 +445,26 @@ def tsExecStep (facts : Array Term) : TacticM Bool := do
       let a := mkIdent (← mkFreshUserName `h)
       if ← attempt (← `(tactic| rcases $h:ident with $a:ident | $a:ident)) then return true
   let env ← Lean.getEnv
+  -- Computed arguments can expose successful calls as equations without an executable branch.
+  for d in hyps do
+    let some (_, call, result) := (← instantiateMVars d.type).eq? | continue
+    unless result.isAppOf ``Option.some && call.getAppFn.isConst do continue
+    for f in facts do
+      unless (← factHead f) == call.getAppFn.constName? do continue
+      if ← withMainContext (useFact f call) then return true
   let types := #[← instantiateMVars (← getMainTarget)] ++ (← hyps.mapM fun d => instantiateMVars d.type)
   let some (x, test) ← withMainContext <| types.findSomeM? (fun e => (splitCandidate env e : MetaM _)) | return false
-  if Contract.ts.traceObligations.get (← getOptions) then logInfo m!"ts_exec: split {x}"
   let h := mkIdent (← mkFreshUserName `h)
   if !test && x.getAppFn.isConst then
+    let mut blocked := false
     for f in facts do
-      if ← withMainContext (useFact f x) then return true
+      if (← factHead f) == x.getAppFn.constName? then
+        blocked := true
+        if ← withMainContext (useFact f x) then return true
+    if blocked then
+      if Contract.ts.traceObligations.get (← getOptions) then
+        logInfo m!"execution stopped at {x}: call preconditions were not proved"
+      return false
   let x ← withMainContext <| Term.exprToSyntax x
   if test then
     attempt (← `(tactic| by_cases $h:ident : $x))
@@ -370,34 +473,139 @@ def tsExecStep (facts : Array Term) : TacticM Bool := do
     attempt (← `(tactic| (generalize $h:ident : $x = $y at *; cases $y:ident)))
 
 /-- Repeats `tsExecStep` on each goal, at most `fuel` times. -/
-partial def tsExec (facts : Array Term) (fuel : Nat) : TacticM Unit := do
+partial def tsExec (facts : Array Term) (fuel : Nat) (budget : IO.Ref Nat) : TacticM Unit := do
   if fuel = 0 then return
   let gs ← getUnsolvedGoals
   let mut out := #[]
   for g in gs do
     setGoals [g]
+    let remaining ← budget.get
+    if remaining == 0 then throwError "ts_exec: execution search limit (512 steps)"
+    budget.set (remaining - 1)
     if ← tsExecStep facts then
-      tsExec facts (fuel - 1)
+      tsExec facts (fuel - 1) budget
     out := out ++ (← getUnsolvedGoals)
   setGoals out.toList
 
 /-- Runs a model on a symbolic state: `simp` with `ts_model`, deciding the tests of `if`s by a hypothesis or `omega`, the `facts` at calls, and case splits where a test or a value stays open. -/
-elab "ts_exec " "[" facts:term,* "]" : tactic => tsExec facts.getElems 64
+elab "ts_exec " "[" facts:term,* "]" : tactic => do
+  if (← getUnsolvedGoals).isEmpty then return
+  withMainContext do
+    let unsupported (e : Lean.Expr) : Bool := !e.hasLooseBVars &&
+      (e.isAppOf ``Shallow.SM.whileLoop || e.isAppOf ``Shallow.SM.forLoop)
+    let mut types := #[← getMainTarget]
+    for d in ← getLCtx do
+      unless d.isImplementationDetail do types := types.push d.type
+    if types.any (fun t => (t.find? unsupported).isSome) then
+      throwError "ts_exec: loop requires an invariant and ts_loop"
+  tsExec facts.getElems 64 (← IO.mkRef 512)
+
 
 open Lean Meta Elab Tactic
 
-/-- The closing stage of a contract obligation's generated proof: `simp_all` with `ts_simp` and the facts, then `omega` or `grind` with the facts, the unfolding equations `eqs` and the lengths of permuted lists, or `grind` alone. -/
-syntax "ts_auto " "[" term,* "]" " [" term,* "]" : tactic
-macro_rules
-  | `(tactic| ts_auto [$facts,*] [$eqs,*]) => do
-    let simps ← facts.getElems.mapM fun f => `(Lean.Parser.Tactic.simpLemma| $f:term)
-    let simps := #[← `(Lean.Parser.Tactic.simpLemma| ts_simp), ← `(Lean.Parser.Tactic.simpLemma| ts_measure)] ++ simps
-    let grinds ← (facts.getElems ++ eqs.getElems).mapM fun f => `(Lean.Parser.Tactic.grindParam| $f:term)
-    let grinds := grinds.push (← `(Lean.Parser.Tactic.grindParam| List.Perm.length_eq))
-    `(tactic|
-      first
-        | (simp_all [$simps,*] <;> first | omega | grind [$grinds,*])
-        | grind [$grinds,*])
+/-- Arithmetic discharge during model normalization, including recursive measures. -/
+def specDischarge : Meta.Simp.Discharge := fun prop => do
+  let goal ← mkFreshExprMVar prop
+  try
+    try
+      goal.mvarId!.assumption
+      return some (← instantiateMVars goal)
+    catch _ => pure ()
+    if let some g ← goal.mvarId!.falseOrByContra then
+      g.withContext do
+        Lean.Elab.Tactic.Omega.omega (← getLocalHyps).toList g
+    return some (← instantiateMVars goal)
+  catch _ => return none
+
+/-- The equation of a specification model after executing its state operations. -/
+def cacheSpecEquation (name : Name) : MetaM Name := do
+  let cached := name ++ `ts_unfold
+  if (← Lean.getEnv).contains cached then return cached
+  let some #[eq] ← Meta.getEqnsFor? name | throwError "expected one model equation for {name}"
+  let some ext ← Meta.getSimpExtension? `ts_model | throwError "missing ts_model"
+  let some measures ← Meta.getSimpExtension? `ts_measure | throwError "missing ts_measure"
+  let mut thms ← (← ext.getTheorems).addDeclToUnfold (name ++ `body)
+  for n in #[``Shallow.ite_pos, ``Shallow.ite_neg, ``Shallow.dite_pos, ``Shallow.dite_neg,
+      ``decide_eq_true_eq, ``decide_eq_false_iff_not, ``beq_iff_eq, ``Option.some.injEq,
+      ``and_true, ``true_and, ``Array.size_extract] do
+    thms ← thms.addConst n
+  let ctx ← Meta.Simp.mkContext (config := { contextual := true })
+    (simpTheorems := #[(← (← Meta.getSimpTheorems).erase (.decl ``Array.size_eq_zero_iff)), thms, (← measures.getTheorems)])
+    (congrTheorems := ← Meta.getSimpCongrTheorems)
+  let info ← getConstInfo eq
+  let (type, value) ← forallTelescope info.type fun xs type => do
+    let some (_, lhs, rhs) := type.eq? | throwError "expected a model equation"
+    let (r, _) ← Meta.simp rhs ctx (simprocs := #[(← Meta.Simp.getSimprocs)])
+      (discharge? := some specDischarge)
+    let proof ← mkEqTrans (mkAppN (mkConst eq (info.levelParams.map mkLevelParam)) xs) (← r.getProof)
+    return (← mkForallFVars xs (← mkEq lhs r.expr), ← mkLambdaFVars xs proof)
+  addDecl (.thmDecl { name := cached, levelParams := info.levelParams, type, value })
+  let fn := mkConst name (info.levelParams.map mkLevelParam)
+  forallTelescope (← inferType fn) fun xs _ => do
+    let mut args := #[]
+    let mut binders := #[]
+    let mut hasArray := false
+    for x in xs do
+      let t ← whnfR (← inferType x)
+      if t.isAppOfArity ``Array 1 then
+        args := args.push (← mkArrayLit t.appArg! [])
+        hasArray := true
+      else
+        args := args.push x
+        binders := binders.push x
+    if hasArray then
+      let lhs := mkAppN fn args
+      let equation := mkAppN (mkConst cached (info.levelParams.map mkLevelParam)) args
+      let some (_, _, body) := (← inferType equation).eq? | throwError "expected a cached equation"
+      let rhs ← withTransparency .all <| whnf body
+      let type ← mkForallFVars binders (← mkEq lhs rhs)
+      let proof ← mkEqTrans equation (← mkEqRefl rhs)
+      let value ← mkLambdaFVars binders proof
+      addDecl (.thmDecl { name := name ++ `ts_empty, levelParams := info.levelParams, type, value })
+  return cached
+
+open Command in
+/-- Caches a specification model's equation once, for every obligation that uses it. -/
+elab "ts_spec_equations " f:ident : command => do
+  liftTermElabM do
+    discard <| cacheSpecEquation (← realizeGlobalConstNoOverloadWithInfo f)
+
+/-- Closes symbolic executions with cheap simplification and arithmetic before bounded saturation. -/
+elab "ts_auto " "[" facts:term,* "]" " [" eqs:term,* "]" : tactic => do
+  let mut simps := #[← `(Lean.Parser.Tactic.simpLemma| ts_simp), ← `(Lean.Parser.Tactic.simpLemma| ts_measure),
+    ← `(Lean.Parser.Tactic.simpLemma| getElem!_pos), ← `(Lean.Parser.Tactic.simpLemma| Shallow.len)]
+  for f in facts.getElems ++ eqs.getElems do
+    let e ← Term.elabTerm f none
+    if let .const n _ := e then
+      if !(← getConstInfo n).isTheorem && (← Lean.getEnv).contains (n ++ `body) then
+        let empty := n ++ `ts_empty
+        let equation := if (← Lean.getEnv).contains empty then empty else n ++ `ts_unfold
+        simps := simps.push (← `(Lean.Parser.Tactic.simpLemma| $(mkIdent equation):term))
+        continue
+    simps := simps.push (← `(Lean.Parser.Tactic.simpLemma| $f:term))
+  evalTactic (← `(tactic|
+    first
+      | assumption
+      | omega
+      | (
+        ts_lengths
+        try simp only [ts_model, ts_measure, Array.size_extract, Array.length_toList, List.length_append, List.length_cons, List.length_nil] at *
+        omega)
+      | (
+        try simp only [Array.toList_append, List.cons_append, List.nil_append] at *
+        grind (gen := 2) (splits := 0) only [Int.ofNat_eq_zero, Verify.Lib.perm_partition_trans,
+          Verify.Lib.perm_head_tail_trans, Verify.Lib.perm_insert_tail])
+      | (
+        try simp (disch := omega) [$simps,*] at *
+        all_goals try simp_all [$simps,*]
+        all_goals first
+          | omega
+          | (
+            ts_lengths
+            try simp_all only [ts_model, ts_measure, Array.size_extract, Array.length_toList, List.length_append, List.length_cons, List.length_nil, List.length_take, List.length_drop]
+            omega)
+          | grind (gen := 3) (splits := 4))))
+
 
 /-- A loop body without `break` statements never leaves by `break`. -/
 macro "ts_no_break" : tactic => `(tactic| repeat' (first | apply Shallow.SM.NoBrk.seq | apply Shallow.SM.NoBrk.ite | apply Shallow.SM.NoBrk.whileLoop | apply Shallow.SM.NoBrk.step | apply Shallow.SM.NoBrk.skip | apply Shallow.SM.NoBrk.lift | apply Shallow.SM.NoBrk.ret | apply Shallow.SM.NoBrk.retWith | apply Shallow.SM.NoBrk.cont))

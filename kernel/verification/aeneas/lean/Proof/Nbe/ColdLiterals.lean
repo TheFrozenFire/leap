@@ -9,7 +9,7 @@ set_option maxHeartbeats 3000000
 
 /-- Nat expansion on the left returns a constructor comparison. -/
 noncomputable def coldNatL (self : nbe.Engine) (x y : nbe.V) :
-    Result (core.result.Result nbe.Step error_ast.Error × nbe.Engine) := do
+    Result (core.result.Result nbe.Step nbe.Failure × nbe.Engine) := do
   let (r, en1) ← nbe.Engine.nat_constructor self x
   match r with
   | .Err err => ok (.Err err, en1)
@@ -57,7 +57,7 @@ theorem coldNatL_spec (W : World) (names : verified_arena.Arena env.NameKey)
 
 /-- Nat expansion on the right returns a constructor comparison. -/
 noncomputable def coldNatR (self : nbe.Engine) (x y : nbe.V) :
-    Result (core.result.Result nbe.Step error_ast.Error × nbe.Engine) := do
+    Result (core.result.Result nbe.Step nbe.Failure × nbe.Engine) := do
   let (r, en1) ← nbe.Engine.nat_constructor self y
   match r with
   | .Err err => ok (.Err err, en1)
@@ -105,7 +105,7 @@ theorem coldNatR_spec (W : World) (names : verified_arena.Arena env.NameKey)
 
 /-- Str expansion on the left returns a constructor comparison. -/
 noncomputable def coldStrL (fs : Proof.Core.Functions) (self : nbe.Engine) (x y : nbe.V) :
-    Result (core.result.Result nbe.Step error_ast.Error × nbe.Engine) := do
+    Result (core.result.Result nbe.Step nbe.Failure × nbe.Engine) := do
   let (r, en1) ← Proof.Core.string_constructor fs self x
   match r with
   | .Err err => ok (.Err err, en1)
@@ -173,7 +173,7 @@ theorem coldStrL_spec (W : World) (names : verified_arena.Arena env.NameKey)
 
 /-- Str expansion on the right returns a constructor comparison. -/
 noncomputable def coldStrR (fs : Proof.Core.Functions) (self : nbe.Engine) (x y : nbe.V) :
-    Result (core.result.Result nbe.Step error_ast.Error × nbe.Engine) := do
+    Result (core.result.Result nbe.Step nbe.Failure × nbe.Engine) := do
   let (r, en1) ← Proof.Core.string_constructor fs self y
   match r with
   | .Err err => ok (.Err err, en1)

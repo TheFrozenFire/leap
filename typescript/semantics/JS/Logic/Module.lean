@@ -351,7 +351,7 @@ theorem run_resolve_capability {s : State} {base k : Nat} {i : Intrinsics}
         objs := (s.objs.set! (base + 1) (alreadyResolvedObj true)).set! base (promiseObj i (.fulfilled .undefined)) }) := by
   have hr' : ({ s with objs := s.objs.setIfInBounds (base + 1) { kind := .record #[.bool true], proto := none } } :
       State).obj? base = some (promiseObj i .pending) := by
-    simp [State.obj?, Array.getElem?_setIfInBounds]; exact hp
+    simp [State.obj?]; exact hp
   simp [callValue, isCallable, callFunction, arg, run_bind, run_getObj hf, resolvingObj,
     Builtins.Promise.callClosure, Builtins.Promise.resolveFunction, Builtins.Promise.recordGet,
     Builtins.Promise.recordSet, Builtins.Promise.recordFields, Builtins.Promise.setRecordFields, modifyObj,
@@ -368,7 +368,7 @@ theorem run_reject_capability {s : State} {base k : Nat} {i : Intrinsics} {v : V
         objs := (s.objs.set! (base + 1) (alreadyResolvedObj true)).set! base (promiseObj i (.rejected v)) }) := by
   have hr' : ({ s with objs := s.objs.setIfInBounds (base + 1) { kind := .record #[.bool true], proto := none } } :
       State).obj? base = some (promiseObj i .pending) := by
-    simp [State.obj?, Array.getElem?_setIfInBounds]; exact hp
+    simp [State.obj?]; exact hp
   simp [callValue, isCallable, callFunction, arg, run_bind, run_getObj hf, resolvingObj,
     Builtins.Promise.callClosure, Builtins.Promise.rejectFunction, Builtins.Promise.recordGet,
     Builtins.Promise.recordSet, Builtins.Promise.recordFields, Builtins.Promise.setRecordFields, modifyObj,
@@ -441,13 +441,13 @@ theorem evalProgram_functions {s : State} {file : String} {m : Module} {fs : Lis
   let τ : State := { ρ with objs := (ρ.objs.set! (n + 1) (alreadyResolvedObj true)).set! n (promiseObj σ.intrinsics (.fulfilled .undefined)) }
   have hp : ρ.obj? n = some (promiseObj σ.intrinsics .pending) := by
     simp only [ρ, n, capabilityState, State.obj?, Array.getElem?_push, Array.size_push]
-    rw [if_neg (by omega), if_neg (by omega), if_neg (by omega), if_pos trivial]
+    rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_left trivial]
   have hr : ρ.obj? (n + 1) = some (alreadyResolvedObj false) := by
     simp only [ρ, n, capabilityState, State.obj?, Array.getElem?_push, Array.size_push]
-    rw [if_neg (by omega), if_neg (by omega), if_pos trivial]
+    rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_left trivial]
   have hf : ρ.obj? (n + 2) = some (resolvingObj σ.intrinsics (.promiseResolve n (n + 1))) := by
     simp only [ρ, n, capabilityState, State.obj?, Array.getElem?_push, Array.size_push]
-    rw [if_neg (by omega), if_pos trivial]
+    rw [ite_eq_right (by omega), ite_eq_left trivial]
   have heval : ∀ j, 2 * fs.length < j → run (evaluate (j + 2) 0) { σ with modules := #[r₃] } = (.ok (.object n), τ) := by
     intro j hj
     have hres := run_resolve_capability (k := j + 1) hp hr hf

@@ -30,7 +30,7 @@ theorem apply_many_loop_footprint_body (W : World) (names : verified_arena.Arena
     obtain ⟨node, hn, h⟩ := bind_eq_ok h
     have hslot := view_val_slot (names := names) hv hn
     obtain ⟨s, hstep, h⟩ := bind_eq_ok h
-    have nonlam : ∀ (r : core.result.Result nbe.V error_ast.Error) self1 arg b,
+    have nonlam : ∀ (r : core.result.Result nbe.V nbe.Failure) self1 arg b,
         Proof.Core.apply fs self f arg = ok (r, self1) → ReadsVal (Rd.ofEngine names self) arg b →
         xs[i.val]? = some b → (G.handles.val arg).Refines o →
         (match r with
