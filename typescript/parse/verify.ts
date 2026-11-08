@@ -1072,7 +1072,6 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     const nm = () => `x${fresh++}`;
     const getter = (v: Var) => `(fun (s : State) => s.${q(v.name)})`;
     const hget = '(fun _ => rfl)';
-    /** Constructs whose simulation lemmas the links do not have yet: modules with classes, which have no links, use them. */
     /** Constructs without link lemmas, in units that have models only and in constructors, whose
     links do not simulate their bodies. */
     const unlinkedOnly = (n: ts.Node, what: string) => { if (!unlinkedUnits.has(name) && !isCtor(f)) fail(n, `${what} is unsupported in a linked unit`); };
