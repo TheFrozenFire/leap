@@ -1506,12 +1506,12 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         if (mode === 'obj') fail(e, 'a call that writes its arguments returns no object');
         final = `exact RepL.ofCall ${hr} ${effList} ${hlive} ${hwr} ${hval}\n    (by intro y hy; cases y <;> first | rfl | exact (hy (by simp)).elim) ${hq}\n    ${apply}`;
       } else if (mode === 'obj') {
-        final = `exact Total.mono ${apply}\n    (fun v st' hp => callPost_obj hp ${hxs}.objs_size ${objLocs.length ? `(by intro p hp; simp only [List.mem_cons, List.not_mem_nil, or_false] at hp; rcases hp with ${objLocs.map(() => 'rfl').join(' | ')} <;> first ${objFrom.filter(x => x !== 'none').map(x => `| exact ${x}`).join(' ')})` : '(by intro p hp; simp at hp)'}) (fun _ _ h => h)`;
+        final = `exact Total.mono ${apply}\n    (fun v st' hp => callPost_obj hp ${hxs}.objs_size ${objLocs.length ? `(by intro p hp; simp only [List.mem_cons, List.not_mem_nil, or_false] at hp; rcases hp with ${objLocs.map(() => 'rfl').join(' | ')} <;> first ${objFrom.filter(x => x !== 'none').map(x => `| exact ${x}`).join(' ')})` : '(by intro p hp; simp at hp)'}) (fun _ _ h => h.1.elim)`;
         if (objFrom.includes('none')) fail(e, 'a call returning an object takes no object its caller writes');
       } else if (mode === 'stmt') {
-        final = `exact Total.mono ${apply}\n    (fun v st' hp => ${hr}.extend hp.2.1 (KeepsBut.extends_nil (by simpa using hp.2.2.2.1))) (fun _ _ h => h)`;
+        final = `exact Total.mono ${apply}\n    (fun v st' hp => ${hr}.extend hp.2.1 (KeepsBut.extends_nil (by simpa using hp.2.2.2.1))) (fun _ _ h => h.1.elim)`;
       } else {
-        final = `exact Total.mono ${apply}\n    (fun v st' hp => by obtain ⟨h1, h2, h3, h4⟩ := callPost_scalar hp; exact ⟨h1, h2, ${hr}.extend h3 h4⟩) (fun _ _ h => h)`;
+        final = `exact Total.mono ${apply}\n    (fun v st' hp => by obtain ⟨h1, h2, h3, h4⟩ := callPost_scalar hp; exact ⟨h1, h2, ${hr}.extend h3 h4⟩) (fun _ _ h => h.1.elim)`;
       }
       const head = mode === 'stmt' ? `(fun L E es s st s' hr hm => by` : mode === 'obj' ? `(fun L E es s st a hr hm => by` : `(fun L E es s st a s' hr hm => by`;
       const proof = `${head}
@@ -2262,7 +2262,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         const lp = loopPieces(st, 'forOf', [], `s.${q(sa.v.name)}`, b.model, '', setter(sx.v));
         return {
           model: lp ?? `SM.forOf [] (fun (s : State) => s.${q(sa.v.name)}) ${setter(sx.v)}\n${indent(`(${b.model}) 0`)}`,
-          proof: mono(`(sim_forOf ${S} (ρ := R) (sa := ${slotLit(sa)}) ${inScope} rfl ${getter(sa.v)} ${hget} (sx := ${slotLit(sx)}) ${inScope} rfl rfl ${toS} (fun _ _ => rfl) (fun _ => rfl) (fun _ => trivial) ${setter(sx.v)} (fun _ _ => rfl) ${hother(sx.v)}\n  (fun l ts => by\n    have hwr : ${ctx}.writable = [${writable.map(varLit).join(', ')}] := hwr\n    have hpins : ${ctx}.pins.map Prod.fst = ${pinsList} := by simp [Fn.forOfCtx, hpins]\n    exact\n${indent(bodyProof, 4)}))`),
+          proof: mono(`(sim_forOf ${S} (ρ := R) (sa := ${slotLit(sa)}) ${inScope} rfl ${getter(sa.v)} ${hget} (sx := ${slotLit(sx)}) ${inScope} rfl rfl ${toS} (fun _ _ => rfl) (fun _ => rfl) (fun _ => trivial) ${setter(sx.v)} (fun _ _ => rfl) ${hother(sx.v)}\n  (fun l ts => by\n    have hwr : ${ctx}.writable = [${writable.map(varLit).join(', ')}] := hwr\n    have hpins : ${ctx}.pins.map Prod.fst = ${pinsList} := by simp [Fn.forOfCtx, hpins]\n    exact\n${indent(bodyProof, 4)})\n  (fun _ h => (h : False)))`),
           after: scs,
         };
       }
@@ -2377,7 +2377,7 @@ outcome \`r\` says: it returns the encoding of the result${effParams.length ? ` 
 def Spec (realm : JS.State) (menv : EnvLoc) ${locs} ${pBinders} (r : ${outType}) : Prop :=
   ∀ (s : JS.State) ${arrParams.map(sl => `(${q(sl.v.name + 'L')} : Loc)`).join(' ')}, World s → World realm → Extends realm s → ${env} s menv realm ${locArgs} →
     ${[...specHyps, ''].join(' → ')}Total (callFunction · (.object ${fnLoc(name)}) .undefined [${args.join(', ')}])
-      (CallPost s realm ${ownedList} ${retPred}) s`);
+      (CallPost s realm ${ownedList} ${retPred} False) s`);
     if (recursive) lines.push(`\n@[ts_measure] def measure ${pBinders} : Nat := ${measureBody}`);
     lines.push(...pieceDefs);
     lines.push(`\n/-- The shallow model of the body of \`${name}\`${recursive ? ', with the calls of its component as arguments' : ''}. -/\ndef body ${recs.join(' ')} : SM State R Unit :=\n${indent(bodyModel)}`);
@@ -2428,6 +2428,12 @@ def Spec (realm : JS.State) (menv : EnvLoc) ${locs} ${pBinders} (r : ${outType})
       : '(by simp)';
     const retProof = resultTy.k === 'unit' ? '⟨rfl, trivial⟩' : 'hrel';
     const exit = `callPost_exit (params := (${scopeLit(params)} : Scope ${q(name)}.Var)) (wpins := ${wpins})`;
+    // The arrays inside the nested arrays of the parameters, which the function does not write.
+    const nestProof = params.length
+      ? `(by intro x hx m hm; simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
+        rcases hx with ${params.map(() => 'rfl').join(' | ')} <;> simp [Vars.val, SVal.inner] at hm)`
+      : '(by intro x hx; cases hx)';
+    const throwProof = 'exact (ht : False).elim';
     const proof = `intro s ${arrParams.map(sl => q(sl.v.name + 'L')).join(' ')} hw hrw hrx henv ${specHypNames.join(' ')}
 obtain ⟨o, cl, ho, hk, hcode, hcenv, hkind⟩ := henv.${q(name + '_closure')}
 subst hcenv
@@ -2443,10 +2449,13 @@ refine link_run (σ := ${q(name)}.State) (ρ := ${q(name)}.R) (s₀ := (${init} 
     (by intro x hx y hy ha hb hne hwx; simp only [List.mem_cons, List.not_mem_nil, or_false] at hx hy
         rcases hx with ${params.map(() => 'rfl').join(' | ')} <;> rcases hy with ${params.map(() => 'rfl').join(' | ')} <;>
           first | exact absurd rfl hne | (cases ha; done) | (cases hb; done) | (simp at hwx; done)${distinctPairs.map(p => ` | exact ${p[2]} | exact Ne.symm ${p[2]}`).join('')})
-    (${q(name)}.body_sim _ henv ${hownProof} rfl rfl${recLink}) hm ?_ ?_
+    ${nestProof}
+    (${q(name)}.body_sim _ henv ${hownProof} rfl rfl${recLink}) hm ?_ ?_ ?_
 · intro x s' hout L sc st' w hpre hr hrel
   cases hout
   exact ${exit} hr hpre (by simp) ${hpins} ${resultTy.k === 'unit' ? '⟨by cases x; exact hrel.1, trivial⟩' : retProof}
+· intro x s' hout ht L sc st' w hpre hr
+  ${throwProof}
 · intro s' hout${resultTy.k === 'unit' ? ` L st' hr
   cases hout
   exact ${exit} hr (by decide) (by simp) ${hpins} ⟨rfl, trivial⟩` : `

@@ -899,6 +899,70 @@ theorem writeObj {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es sc
     have hne : L x ≠ p.1 := h3 x hx hobj
     exact ⟨by simpa [hne] using h1, fun y hy hoy => by rw [hkind] at hoy; exact h3 y hy hoy⟩
 
+/-- Writing an array inside the nested array of a variable the body writes: the object at `m`
+becomes `o`, after which the variable holds its new contents with the same arrays inside. -/
+theorem writeInner {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es scs s st) {x : ν}
+    (hx : Live scs x) (hwr : x ∈ Δ.writable) (hobj : (Vars.val s x).isObj = true) {m : Loc}
+    (hm : m ∈ (Vars.val s x).inner st (L x)) {o : Obj} (ho : ObjWF st m o) {s' : σ}
+    (hobj' : (Vars.val s' x).isObj = true)
+    (hholds : (Vars.val s' x).Holds { st with objs := st.objs.set! m o } (L x))
+    (hinner : (Vars.val s' x).inner { st with objs := st.objs.set! m o } (L x) = (Vars.val s x).inner st (L x))
+    (hok : (Vars.val s' x).Ok)
+    (hother : ∀ y, y ≠ x → Vars.val s' y = Vars.val s y) :
+    RepL Δ L Es scs s' { st with objs := st.objs.set! m o } := by
+  obtain ⟨hd, hrealm, hown, horig⟩ := h.objs x hx hobj
+  obtain ⟨hn1, hnd⟩ := h.nest x hx
+  obtain ⟨hmr, hms, hmt, hmy⟩ := hn1 m hm
+  have hm₀ : Δ.s₀.objs.size ≤ m := hms hwr
+  obtain ⟨hw, hxr⟩ := World.setObj h.realmWorld h.realm h.world.cells hmr ho
+  have hLx : L x ≠ m := by
+    intro e; have := (List.nodup_cons.1 (hnd hwr)).1; rw [← e] at hm; exact this hm
+  have hbind : ∀ sl ∈ scs.flatten, bindingOf L s' sl = bindingOf L s sl := by
+    intro sl hsl
+    by_cases hv : sl.var = x
+    · simp [bindingOf, hv, SVal.enc_obj hobj, SVal.enc_obj hobj']
+    · simp [bindingOf, hother _ hv]
+  have hkind : ∀ y, (Vars.val s' y).isObj = (Vars.val s y).isObj := by
+    intro y; by_cases hy : y = x
+    · subst hy; rw [hobj, hobj']
+    · rw [hother y hy]
+  have hnotrec : ∀ fs, st.obj? m ≠ some (recordObject st.intrinsics.objectPrototype fs) := by
+    obtain ⟨vs, hdm⟩ := SVal.inner_dense hd m hm
+    exact DenseArray.not_record hdm
+  refine ⟨h.realmWorld, hw, hxr, ?_, h.realm_s₀, h.fresh, h.menv,
+    (h.chain.congr_bindings hbind).extend fun _ _ => rfl, h.nodup, ?_, ?_, ?_, h.pins, ?_, ?_⟩
+  · refine ⟨by simpa using h.keeps.objs_size, by simpa using h.keeps.envs_size,
+      fun l hl ho' => ?_, fun e he => h.keeps.env e he, h.keeps.intrinsics, h.keeps.globalEnv⟩
+    have hne : m ≠ l := by rintro rfl; lomega
+    simp only [obj?_setObj, hne, ↓reduceIte]
+    exact h.keeps.obj l hl ho'
+  · intro y hy
+    by_cases hye : y = x
+    · subst hye; exact hok
+    · rw [hother y hye]; exact h.oks y hy
+  · intro y hy hoy
+    by_cases hye : y = x
+    · subst hye
+      exact ⟨hholds, hrealm, hown, horig⟩
+    · rw [hother y hye] at hoy ⊢
+      obtain ⟨hdy, h3, h4, h5⟩ := h.objs y hy hoy
+      obtain ⟨hne, hnin⟩ := hmy y hy hoy hye (.inl hwr)
+      exact ⟨hdy.setObj hne (fun _ _ => hnotrec) hnin, h3, h4, h5⟩
+  · intro y z hy hz hoy hoz hne
+    rw [hkind] at hoy hoz
+    exact h.distinct y z hy hz hoy hoz hne
+  · intro p hp
+    obtain ⟨h1, h3⟩ := h.temps p hp
+    have hne : m ≠ p.1 := hmt p hp
+    exact ⟨by simpa [hne] using h1, fun y hy hoy => by rw [hkind] at hoy; exact h3 y hy hoy⟩
+  · refine h.nest.transport (fun y hy hoy => ?_) rfl rfl rfl fun _ hp => hp
+    rw [hkind] at hoy
+    by_cases hye : y = x
+    · subst hye; exact ⟨hy, hoy, rfl, hinner⟩
+    · rw [hother y hye]
+      obtain ⟨hne, hnin⟩ := hmy y hy hoy hye (.inl hwr)
+      exact ⟨hy, hoy, rfl, SVal.inner_setObj (h.objs y hy hoy).1 hne hnin⟩
+
 /-- The state after writing the contents of an array variable. -/
 def arrayWrite (st : State) (l : Loc) (vs : List Value) : State :=
   { st with objs := st.objs.set! l (denseArray st.intrinsics.arrayPrototype vs) }
