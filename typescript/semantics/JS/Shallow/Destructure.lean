@@ -95,7 +95,7 @@ theorem sim_declHeadTail {α : Type} [Prim α] {kind : DeclKind} (hk : kind ≠ 
     | fn he =>
       rw [hrE] at he; cases he
       simp only [Fn.record]
-      rw [lookup_args_ne (hnd.2.2.2 sl hsl), lookup_scope hnd.2.1 hsl]; simp [bindingOf, hun]
+      rw [lookup_pre_ne (hnd.2.2.2 sl hsl), lookup_scope hnd.2.1 hsl]; simp [bindingOf, hun]
     | blk he _ _ =>
       rw [hrE] at he; cases he
       simp only [blockRec]
@@ -200,7 +200,7 @@ theorem sim_declHeadTail {α : Type} [Prim α] {kind : DeclKind} (hk : kind ≠ 
           · rwa [hotherH s _ y hys] at hoy
         have := (hr.objs y hy' hoy').1.lt hoy'
         lomega
-      · intro p hp e
+      · intro _ p hp e
         have := lt_of_obj? (hr.temps p hp).1
         lomega
       · have := (hr.recv r hrr).2.2.2.1.lt (hr.recv r hrr).2.1
@@ -215,6 +215,23 @@ theorem sim_declHeadTail {α : Type} [Prim α] {kind : DeclKind} (hk : kind ≠ 
           rw [hotherH s _ y hys, hr.fieldLocs_eq (fun l hl => by simp only [writeBinding]; exact hkF.obj l hl) hyR] at hm
           have := hr.fieldLocs_lt hyR hm
           lomega)
+    (fun _ => nestNew_flat (fun y hy hoy m hm => by
+      have hy' : Live (sc :: scs) y := by
+        rcases Live.of_initSlot hy with rfl | hy'
+        · rw [hvalH] at hoy; rw [hscal] at hoy; cases hoy
+        · exact hy'
+      have hys : y ≠ sh.var := by
+        rintro rfl; rw [hvalH] at hoy; rw [hscal] at hoy; cases hoy
+      rw [hotherH s _ y hys] at hoy hm
+      rw [SVal.inner_frame (hr.objs y hy' hoy).1 (fun k hk => by
+        simpa [State.obj?, writeBinding] using hkF.obj k ((hr.objs y hy' hoy).1.lt hoy |> fun _ =>
+          (show k < st.objs.size from by
+            rcases List.mem_cons.1 hk with rfl | hk
+            · exact (hr.objs y hy' hoy).1.lt hoy
+            · exact SVal.inner_lt (hr.objs y hy' hoy).1 k hk)))
+        (by simp [writeBinding, hkF.intrinsics])] at hm
+      have := SVal.inner_lt (hr.objs y hy' hoy).1 m hm
+      simp only [updL, ↓reduceIte]; lomega) (by rw [hvalT]; rfl))
     (.inl hpin)
   have hr2e : r2 = R' := by
     rw [writeBinding_env?] at hr2

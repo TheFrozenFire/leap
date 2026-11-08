@@ -274,15 +274,6 @@ theorem cond_readOnlyU {c : Expr} {m : σ → Option (Option Number × σ)} (h :
   subst s'
   exact Total.mono ht (fun v st' ⟨hv, _, hr', _⟩ => ⟨by subst hv; cases u <;> rfl, hr'⟩) (fun _ _ h => h)
 
-/-- A number tested by its truthiness. -/
-theorem cond_truthyN {c : Expr} {f : σ → Option Number} (h : SimPure Δ scs c f) :
-    SimC Δ scs c (fun s => (f s).map truthyN) := by
-  intro L E es s st b hr hf
-  simp only [Option.map_eq_some_iff] at hf
-  obtain ⟨n, hn, rfl⟩ := hf
-  obtain ⟨ev, -⟩ := h L E es s st n hr hn
-  exact Total.of_converges (evalP_converges c ev) ⟨rfl, hr⟩
-
 /-- An array read tested by its truthiness, where `undefined` is falsy. -/
 theorem cond_truthyU {c : Expr} {f : σ → Option (Option Number)} (h : SimPure Δ scs c f) :
     SimC Δ scs c (fun s => (f s).map truthyU) := by
@@ -327,15 +318,6 @@ theorem cond_or {a b : Expr} {fa fb : σ → Option Bool} (ha : SimC Δ scs a fa
     exact hb L E es s st₁ c hr₁ hf
   · simp only [↓reduceIte, Option.some.injEq] at hf ⊢
     exact Total.pure ⟨by rw [hv, hf], hr₁⟩
-
-/-- `!a` tested as a condition. -/
-theorem cond_not {a : Expr} {fa : σ → Option Bool} (ha : SimC Δ scs a fa) :
-    SimC Δ scs (.unary .not a) (fun s => (fa s).map (!·)) := by
-  intro L E es s st c hr hf
-  simp only [Option.map_eq_some_iff] at hf
-  obtain ⟨x, hx, rfl⟩ := hf
-  refine Total.of_succ (Total.bind (Total.mono (ha L E es s st x hr hx) (fun v st₁ ⟨hv, hr₁⟩ => ?_) (fun _ _ h => h)))
-  exact Total.of_forall (o := (.ok (.bool !(toBoolean v)), st₁)) (fun _ => by simp [unaryOp]) ⟨by rw [← hv]; rfl, hr₁⟩
 
 /-- `c ? t : e` with a condition whose effects write nothing. -/
 theorem simE_condE {α : Type} [Enc α] {c t e : Expr} {mc : σ → Option (Bool × σ)} {mt me : σ → Option (α × σ)}
@@ -464,12 +446,6 @@ theorem simE_return_some [Ret ρ] {α : Type} [Enc α] {e : Expr} {m : σ → Op
     simp only [hm, Option.map_some]
     exact evalStmt_labeled (evalLabeled_return (Total.mono (he L E es s st a s₁ hr hm)
       (fun v st' ⟨hv, ok, hr'⟩ => ⟨L, scs, rfl, hr', by rw [hv]; exact hg _ _ _ _ ok⟩) (fun _ _ h => h.elim)))
-
-/-- A statement whose model is stuck, as `throw`: the simulation is vacuous. -/
-theorem sim_stuck [Ret ρ] {st : Stmt} (A : List (Scope ν) → Prop) :
-    Sim (ρ := ρ) Δ scs st (SM.stuck (σ := σ)) scs A := by
-  intro E es s st' _ hns
-  exact absurd rfl hns
 
 end stmts
 

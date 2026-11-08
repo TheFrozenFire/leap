@@ -19,7 +19,7 @@ function runLean(source) {
   const leanFile = join(temporary, 'Check.lean');
   writeFileSync(leanFile, source);
   const run = spawnSync('lake', ['env', 'lean', '-j1', '-M14336', leanFile], {
-    cwd: examples, encoding: 'utf8', timeout: 900_000,
+    cwd: examples, encoding: 'utf8', timeout: 3_600_000,
   });
   assert.equal(run.error, undefined);
   assert.equal(run.signal, null);
@@ -27,24 +27,31 @@ function runLean(source) {
 }
 
 const blocked = [
-  ['counting_sort.ts', 'verification supports numbers, Booleans, strings, records and arrays of these, not any'],
+  ['counting_sort.ts', 'verification supports numbers, Booleans, strings, records, arrays of these and arrays of arrays, not any'],
   ['cycle_sort.ts', 'cannot find a measure for this loop; add a @decreases tag'],
   ['quick_sort.ts', 'unsupported Math.random'],
+  ['bellman_ford.ts', 'verification supports numbers, Booleans, strings, records, arrays of these and arrays of arrays'],
 ];
 
 try {
-  for (const file of ['TheAlgorithms/LinearSearch.lean', 'TheAlgorithms/MergeSort.lean']) {
+  for (const file of ['TheAlgorithms/LinearSearch.lean', 'TheAlgorithms/MergeSort.lean', 'TheAlgorithms/CalculateMean.lean']) {
     const accepted = runLean(readFileSync(join(examples, file), 'utf8'));
     assert.equal(accepted.status, 0, accepted.output);
     assert.equal(accepted.output.trim(), '', `${file}: accepted proofs must be warning-free`);
   }
-  console.log('Verified semantic links and contracts: linearSearch, mergeSort');
+  console.log('Verified semantic links and contracts: linearSearch, mergeSort, calculateMean');
   for (const file of ['TheAlgorithms/Heap.lean', 'TheAlgorithms/Stack.lean']) {
     const accepted = runLean(readFileSync(join(examples, file), 'utf8'));
     assert.equal(accepted.status, 0, accepted.output);
     assert.equal(accepted.output.trim(), '', `${file}: accepted proofs must be warning-free`);
   }
   console.log('Verified class contracts: MinHeap, Stack, ArrayQueue');
+  {
+    const accepted = runLean(readFileSync(join(examples, 'TheAlgorithms/Knapsack.lean'), 'utf8'));
+    assert.equal(accepted.status, 0, accepted.output);
+    assert.equal(accepted.output.trim(), '', 'TheAlgorithms/Knapsack.lean: accepted proofs must be warning-free');
+  }
+  console.log('Verified semantic links, contracts and optimality: knapsack');
 
   // The upstream heap's loop condition: the postcondition of sinkDown is refuted at the input
   // [1, 0], which #ts_check finds, and inserting 0, 0, 1 extracts 0, 1, 0.
@@ -106,10 +113,39 @@ end Unfixed
   }
   const upstreamBinary = (await load(original('search/binary_search.ts'))).binarySearchIterative;
   const localBinary = (await load(readFileSync(join(here, 'shallow/binary_search.ts'), 'utf8'))).binarySearchIterative;
+  const upstreamQuickSort = (await load(original('sorts/quick_sort.ts'))).QuickSort;
+  const localQuickSort = (await load(readFileSync(join(here, 'blocked/quick_sort.ts'), 'utf8'))).QuickSort;
+  const randomStreams = [[0], [0.5], [1 - Number.EPSILON / 2], [0, 0.25, 0.75, 1 - Number.EPSILON / 2]];
+  function randomSort(sort, xs, stream) {
+    const random = Math.random;
+    let cursor = 0;
+    Math.random = () => stream[cursor++ % stream.length];
+    try {
+      const input = xs.slice();
+      const result = sort(input, 0, input.length - 1);
+      assert.equal(result, input, 'QuickSort: in-place return');
+      return { result, cursor };
+    } finally {
+      Math.random = random;
+    }
+  }
   const values = [-Infinity, -1, -0, 0, 1, Infinity, NaN];
   let arrays = 0;
   function checkArray(xs) {
     arrays++;
+    for (const stream of randomStreams) {
+      const actual = randomSort(localQuickSort, xs, stream);
+      assert.deepEqual(actual, randomSort(upstreamQuickSort, xs, stream),
+        `QuickSort: source fidelity and oracle consumption for ${JSON.stringify(stream)}`);
+      for (const value of values) {
+        assert.equal(actual.result.filter(x => Object.is(x, value)).length,
+          xs.filter(x => Object.is(x, value)).length, 'QuickSort: bitwise permutation');
+      }
+      if (!xs.some(Number.isNaN)) {
+        assert.ok(actual.result.every((value, index) => index === 0 || actual.result[index - 1] <= value),
+          'QuickSort: sorted result');
+      }
+    }
     for (const target of values) assert.equal(patchedSearch(xs, target), originalSearch(xs, target));
     for (const [name, upstreamSort, localSort] of sortCases) {
       const expected = upstreamSort(xs.slice());
@@ -142,6 +178,20 @@ end Unfixed
   }
   enumerate([], 4);
   console.log(`Differential checks against ${commit}: ${arrays} arrays, ${arrays * values.length} searches, ${arrays} merge sorts and ${arrays * sortCases.length} in-place sorts; iterative binary search on the NaN-free inputs`);
+  console.log(`QuickSort differential checks: ${arrays * randomStreams.length} runs with matching random samples and consumption`);
+
+  // The mean, with its reducer callback: the same value, or the same error for an empty array.
+  const originalMean = (await load(original('maths/calculate_mean.ts'))).calculateMean;
+  const patchedMean = (await load(readFileSync(join(here, 'calculate_mean.ts'), 'utf8'))).calculateMean;
+  const outcome = (f, xs) => { try { return ['ok', f(xs)]; } catch (e) { return ['throw', e.message]; } };
+  let means = 0;
+  (function means_(xs, remaining) {
+    const [a, b] = [outcome(patchedMean, xs), outcome(originalMean, xs)];
+    assert.ok(a[0] === b[0] && Object.is(a[1], b[1]), `calculateMean mismatch for ${xs}`);
+    means++;
+    if (remaining > 0) for (const value of values) means_([...xs, value], remaining - 1);
+  })([], 4);
+  console.log(`calculateMean: ${means} differential checks against ${commit}`);
 
   // The data structures: every sequence of up to five operations, with the outcome of each
   // (its result or the thrown error's message) compared with the original class's.
@@ -209,6 +259,40 @@ end Unfixed
     queueRuns++;
     assert.ok(same(run(() => new patchedQueue(), queueOps, steps), run(() => new originalQueue(), queueOps, steps)), `ArrayQueue mismatch for ${JSON.stringify(steps)}`);
   });
+  // Knapsack: every capacity up to 6 and weights in 1..3 with values in -1..3 for up to four items,
+  // compared with the original, with the spec function `best` and with the best selection; arrays of
+  // different lengths throw the original's error.
+  const originalKnapsack = (await load(original('dynamic_programming/knapsack.ts'))).knapsack;
+  const patchedKnapsack = (await load(readFileSync(join(here, 'dynamic_programming', 'knapsack.ts'), 'utf8'))).knapsack;
+  const best = (await load(readFileSync(join(here, 'dynamic_programming', 'knapsack_spec.ts'), 'utf8'))).best;
+  const outcome = f => { try { return ['ok', f()]; } catch (e) { return ['throw', e.message]; } };
+  let knapsackRuns = 0;
+  const items = (n, xs) => n === 0 ? [[]] : items(n - 1, xs).flatMap(r => xs.map(x => [...r, x]));
+  for (let n = 0; n <= 4; n++) {
+    for (const weights of items(n, [1, 2, 3])) {
+      for (const values of [...items(n, [-1, 0, 3]), ...items(n === 0 ? 0 : n - 1, [2])]) {
+        for (let capacity = 0; capacity <= 6; capacity++) {
+          knapsackRuns++;
+          const expected = outcome(() => originalKnapsack(capacity, weights.slice(), values.slice()));
+          const actual = outcome(() => patchedKnapsack(capacity, weights, values));
+          assert.ok(same([actual], [expected]), `knapsack mismatch for ${capacity} ${weights} ${values}`);
+          if (weights.length !== values.length) {
+            assert.equal(actual[0], 'throw');
+            continue;
+          }
+          assert.ok(Object.is(actual[1], best(capacity, weights, values, n)), `knapsack differs from best for ${capacity} ${weights} ${values}`);
+          let max = -Infinity;
+          for (let sel = 0; sel < 1 << n; sel++) {
+            let w = 0, v = 0;
+            for (let i = 0; i < n; i++) if (sel & (1 << i)) { w += weights[i]; v += values[i]; }
+            if (w <= capacity) max = Math.max(max, v);
+          }
+          assert.equal(actual[1], max, `knapsack is not optimal for ${capacity} ${weights} ${values}`);
+        }
+      }
+    }
+  }
+  console.log(`Differential checks of knapsack: ${knapsackRuns} runs against the original, the recurrence and the best selection`);
   console.log(`Differential checks of the data structures: ${heapRuns} MinHeap runs (the fix changes ${heapBugs}), ${stackRuns} Stack runs, ${queueRuns} ArrayQueue runs`);
 } finally {
   rmSync(temporary, { recursive: true, force: true });

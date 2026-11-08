@@ -10,7 +10,8 @@ has a value, the deep expression `e` evaluates without effects to its encoding (
 `Sim Δ scs st m scsN A`: from every state the scopes `scs` represent where the shallow
 statement `m` is not stuck, the deep statement `st` completes the way `m` does: normally in a
 state that `scsN` represents, or by `break`, `continue` or `return` in a state that scopes
-satisfying `A` represent, returning the encoding of the shallow return value. `Sims` is the same
+satisfying `A` represent, returning the encoding of the shallow return value, or throwing where
+that value stands for a thrown exception. `Sims` is the same
 for statement lists.
 
 Each construct has one lemma that derives the judgment of a statement from those of its parts;
@@ -77,28 +78,32 @@ records. -/
 class Shape (α : Type) where
   toS : α → SVal
   obj : ∀ a, (toS a).isObj = true
-  flat : ∀ a fs, toS a ≠ .inst fs
+  flat : ∀ a st l, (toS a).inner st l = []
+  noInst : ∀ a fs, toS a ≠ .inst fs
 
 instance {α : Type} [Prim α] : Shape (Array α) :=
-  ⟨fun a => .arr (a.toList.map Enc.enc), fun _ => rfl, fun _ _ h => by cases h⟩
+  ⟨fun a => .arr (a.toList.map Enc.enc), fun _ => rfl, fun _ _ _ => rfl, fun _ _ h => by cases h⟩
 
 /-- A record, as a variable's value. -/
 instance (priority := low) Record.shape {α : Type} [Record α] : Shape α :=
-  ⟨fun a => .record (Record.fields a), fun _ => rfl, fun _ _ h => by cases h⟩
+  ⟨fun a => .record (Record.fields a), fun _ => rfl, fun _ _ _ => rfl, fun _ _ h => by cases h⟩
 
 /-- An array of records, as a variable's value. -/
 instance (priority := low) Record.arrayShape {α : Type} [Record α] : Shape (Array α) :=
-  ⟨fun a => .records (a.toList.map Record.fields), fun _ => rfl, fun _ _ h => by cases h⟩
+  ⟨fun a => .records (a.toList.map Record.fields), fun _ => rfl, fun _ _ _ => rfl, fun _ _ h => by cases h⟩
 
 /-- How a returned value relates to the deep value of the call, from the call's state `s₀`, with
 the locations `ps` of the object parameters and the final state: a scalar is its encoding; an
-object is at a location allocated by the call or at a parameter's, holding its contents. -/
+object is at a location allocated by the call or at a parameter's, holding its contents. A
+value that stands for a thrown exception (`thrown`) is not returned. -/
 class Ret (ρ : Type) where
   rel : State → List Loc → ρ → Value → State → Prop
   mono : ∀ s₀ ps ps' r v st, (∀ l ∈ ps, s₀.objs.size ≤ l ∨ l ∈ ps') → rel s₀ ps r v st → rel s₀ ps' r v st
+  thrown : ρ → Prop
 
 /-- The relation of a scalar. -/
-@[reducible] def Ret.scalar {ρ : Type} [Enc ρ] : Ret ρ := ⟨fun _ _ r v _ => v = Enc.enc r ∧ Enc.ok r, fun _ _ _ _ _ _ _ h => h⟩
+@[reducible] def Ret.scalar {ρ : Type} [Enc ρ] : Ret ρ :=
+  ⟨fun _ _ r v _ => v = Enc.enc r ∧ Enc.ok r, fun _ _ _ _ _ _ _ h => h, fun _ => False⟩
 
 /-- The relation of an object. -/
 @[reducible] def Ret.object {ρ : Type} [Shape ρ] : Ret ρ :=
@@ -106,7 +111,7 @@ class Ret (ρ : Type) where
     fun _ _ _ _ _ _ hps ⟨l, hv, hh, hl⟩ => ⟨l, hv, hh, by
       rcases hl with hl | hl
       · exact .inl hl
-      · exact hps l hl⟩⟩
+      · exact hps l hl⟩, fun _ => False⟩
 
 instance : Ret Number := Ret.scalar
 instance : Ret Int := Ret.scalar
@@ -120,6 +125,34 @@ instance : Enc NullNum := ⟨fun | some n => .number n | none => .null, fun _ =>
 instance : Ret NullNum := Ret.scalar
 instance : Ret (Option Number) := (inferInstance : Ret NullNum)
 instance (priority := low) {α : Type} [Shape α] : Ret α := Ret.object
+
+/-- An object or `undefined`, the values of `T | undefined` for an object type `T`. -/
+instance {α : Type} [Shape α] : Ret (Option α) where
+  rel s₀ ps r v st := match r with
+    | some a => Ret.rel (self := Ret.object) s₀ ps a v st
+    | none => v = .undefined
+  mono s₀ ps ps' r v st hps h := by
+    cases r with
+    | some a => exact Ret.mono (self := Ret.object) s₀ ps ps' a v st hps h
+    | none => exact h
+  thrown _ := False
+
+/-- The completion of a call of a function that may throw: a returned value, or a thrown
+exception. -/
+inductive Thrown (α : Type) where
+  | ret (a : α)
+  | throw
+  deriving DecidableEq, Inhabited
+
+instance {α : Type} [Ret α] : Ret (Thrown α) where
+  rel s₀ ps r v st := match r with
+    | .ret a => Ret.rel s₀ ps a v st
+    | .throw => False
+  mono s₀ ps ps' r v st hps h := by
+    cases r with
+    | ret a => exact Ret.mono s₀ ps ps' a v st hps h
+    | throw => exact h
+  thrown r := r = .throw
 
 section judgments
 
@@ -136,7 +169,7 @@ def outPost (Δ : Fn ν) (Es : List EnvLoc) (scsN : List (Scope ν)) (A : List (
       fun l' st' => l' = l ∧ ∃ scs', A scs' ∧ Rep Δ Es scs' s' st', fun _ _ => False⟩
   | .ret r s' => ⟨fun _ => False, fun v st' => ∃ L scs', A scs' ∧ RepL Δ L Es scs' s' st' ∧
       Ret.rel Δ.s₀ (Δ.pins.map Prod.snd) r v st',
-      fun _ _ => False, fun _ _ => False, fun _ _ => False⟩
+      fun _ _ => False, fun _ _ => False, fun _ st' => Ret.thrown r ∧ ∃ L scs', A scs' ∧ RepL Δ L Es scs' s' st'⟩
   | .stuck => ⟨fun _ => True, fun _ _ => True, fun _ _ => True, fun _ _ => True, fun _ _ => True⟩
 
 /-- A statement simulates its shallow model. -/

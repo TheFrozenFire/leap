@@ -242,6 +242,8 @@ theorem Sim.mono {st : Stmt} {m : SM σ ρ Unit} {scsN : List (Scope ν)} {A A' 
   refine Total.mono (h E es s σ' hr hns) (fun c st' hc => ?_) (fun v st' hv => ?_)
   rotate_left
   · cases hm : m s <;> rw [hm] at hv <;> simp only [outPost, StmtPost.post] at hv ⊢
+    obtain ⟨ht, L, scs', h2, h3⟩ := hv
+    exact ⟨ht, L, scs', hA _ h2, h3⟩
   cases hm : m s <;> rw [hm] at hc <;> cases c <;>
     simp only [outPost, StmtPost.post] at hc ⊢ <;> first
       | exact hc
@@ -323,6 +325,26 @@ theorem cond_pure {c : Expr} {f : σ → Option Bool} (h : SimPure Δ scs c f) :
   obtain ⟨ev, -⟩ := h L E es s st b hr hf
   exact Total.of_converges (evalP_converges c ev) ⟨by cases b <;> rfl, hr⟩
 
+omit [Ret ρ] in
+/-- A number tested by its truthiness. -/
+theorem cond_truthyN {c : Expr} {f : σ → Option Number} (h : SimPure Δ scs c f) :
+    SimC Δ scs c (fun s => (f s).map truthyN) := by
+  intro L E es s st b hr hf
+  simp only [Option.map_eq_some_iff] at hf
+  obtain ⟨n, hn, rfl⟩ := hf
+  obtain ⟨ev, -⟩ := h L E es s st n hr hn
+  exact Total.of_converges (evalP_converges c ev) ⟨rfl, hr⟩
+
+omit [Ret ρ] in
+/-- `!a` tested as a condition. -/
+theorem cond_not {a : Expr} {fa : σ → Option Bool} (ha : SimC Δ scs a fa) :
+    SimC Δ scs (.unary .not a) (fun s => (fa s).map (!·)) := by
+  intro L E es s st c hr hf
+  simp only [Option.map_eq_some_iff] at hf
+  obtain ⟨x, hx, rfl⟩ := hf
+  refine Total.of_succ (Total.bind (Total.mono (ha L E es s st x hr hx) (fun v st₁ ⟨hv, hr₁⟩ => ?_) (fun _ _ h => h)))
+  exact Total.of_forall (o := (.ok (.bool !(toBoolean v)), st₁)) (fun _ => by simp [unaryOp]) ⟨by rw [← hv]; rfl, hr₁⟩
+
 /-- `if (c) t else e` with a condition that may call functions or test truthiness. -/
 theorem sim_ifC {c : Expr} {f : σ → Option Bool} (hc : SimC Δ scs c f) {t e : Stmt} {mt me : SM σ ρ Unit}
     {scsN : List (Scope ν)} {A : List (Scope ν) → Prop} (ht : Sim Δ scs t mt scsN A) (he : Sim Δ scs e me scsN A) :
@@ -394,7 +416,10 @@ theorem sims_cons {st : Stmt} {rest : List Stmt} {m₁ m₂ : SM σ ρ Unit} {sc
   refine evalStmts_cons (Total.mono (h E es s σ' hrep hns₁) (fun c st' hc => ?_) (fun v st' hv => ?_))
   rotate_left
   · cases hm : m₁ s <;> rw [hm] at hv <;> simp only [outPost, StmtPost.post] at hv
-    exact absurd hm hns₁
+    · rename_i r s'
+      have hseq : SM.seq m₁ m₂ s = .ret r s' := by simp [SM.seq, SM.bind, hm]
+      rw [hseq]; exact hv
+    · exact absurd hm hns₁
   cases hm : m₁ s with
   | ok u s' =>
     rw [hm] at hc
@@ -469,7 +494,9 @@ theorem sim_block {body : List Stmt} (sc : Scope ν)
     (fun _ _ => rfl)) ?_
   rw [hlex, blockRec_lexical (L := L) (s := s) E hun]
   exact Total.mono (h _ _ s _ ⟨L, hpush⟩ hns) (fun c st' hc => outPost_tail hc) (fun v st' hv => by
-    cases hm : m s <;> rw [hm] at hv <;> simp only [outPost, StmtPost.post] at hv ⊢)
+    cases hm : m s <;> rw [hm] at hv <;> simp only [outPost, StmtPost.post] at hv ⊢
+    obtain ⟨ht, L', x, ⟨sc', rfl⟩, hL⟩ := hv
+    exact ⟨ht, L', scs, rfl, hL.tail⟩)
 
 /-- `let x = e;` or `const x = e;` for a scalar variable of the innermost scope. -/
 theorem sim_decl {α : Type} [Slotted α] {kind : DeclKind} (hk : kind ≠ .var) {sc : Scope ν} {sl : Slot ν}
@@ -632,7 +659,11 @@ theorem sim_whileC {c : Expr} {f : σ → Option Bool} (hc : SimC Δ scs c f) {b
           show Q.ret _ st'
           simp only [Q, ← hR', outPost]; exact hcpl
       · cases hm : mb s <;> rw [hm] at hv <;> simp only [outPost, StmtPost.post] at hv
-        exact absurd hm hnb
+        · rw [hm] at hR'
+          simp only [SM.afterBody] at hR'
+          show Q.throw _ st'
+          simp only [Q, ← hR', outPost]; exact hv
+        · exact absurd hm hnb
 
 /-- `while (c) b` with the measure `μ`. -/
 theorem sim_while {c : Expr} {f : σ → Option Bool} (hc : SimPure Δ scs c f) {body : Stmt}

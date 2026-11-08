@@ -165,8 +165,8 @@ theorem RepL.copy {E e' : EnvLoc} {es : List EnvLoc} {sc : Scope ν} {scs : List
   have hx := Extends.pushEnv (s := st) (blockRec (sc.map (bindingOf L s)) e')
   refine ⟨h.realmWorld, h.world.pushEnv hwf, h.realm.trans hx, h.keeps.trans (KeepsBut.of_extends hx),
     h.realm_s₀, h.fresh, h.menv, .blk (by simp) (by lomega) (hc.extend hx.env), h.nodup,
-    h.oks, fun y hy ho => ?_, h.distinct, h.pins, fun p hp => ?_, (h.ext_objs rfl rfl).1,
-    (h.ext_objs rfl rfl).2.1, (h.ext_objs rfl rfl).2.2⟩
+    h.oks, fun y hy ho => ?_, h.distinct, h.pins, fun p hp => ?_, h.nest.of_objs (h.inner_of_objs (by rfl) (by rfl)),
+    (h.ext_objs rfl rfl).1, (h.ext_objs rfl rfl).2.1, (h.ext_objs rfl rfl).2.2⟩
   · obtain ⟨hd, h3, h4, h5⟩ := h.objs y hy ho
     exact ⟨hd.of_objs rfl rfl, h3, h4, h5⟩
   · obtain ⟨h1, h3⟩ := h.temps p hp
@@ -346,7 +346,10 @@ theorem sim_forC {scs : List (Scope ν)} {c u : Expr} {body : Stmt} {fc : σ →
           obtain ⟨hlt, hR₃⟩ := hok s₃ hs₃
           exact ⟨μ s₃, hn ▸ hlt, rfl, s₃, rfl, hrep₃, hR₃⟩
       · cases hm : mb s <;> rw [hm] at hv <;> simp only [outPost, StmtPost.post, StmtPost.loopBody] at hv ⊢
-        exact absurd hm hnb
+        · rw [forLoop_step hc', hm] at hR
+          simp only [SM.afterBody] at hR
+          simp only [Q, ← hR, outPost]; exact hv
+        · exact absurd hm hnb
 
 /-- `for (; c; u) b` with the measure `μ`. -/
 theorem sim_for {scs : List (Scope ν)} {c u : Expr} {body : Stmt} {fc : σ → Option Bool}
@@ -429,7 +432,13 @@ theorem sim_for_letC {scs : List (Scope ν)} {j : Slot ν} (hjm : j.mutable = tr
           obtain ⟨hlt, hR₃⟩ := hok s₃ hs₃
           exact ⟨μ s₃, hn ▸ hlt, s₃, rfl, hrep₃, hR₃⟩
         · cases hm : mb s <;> rw [hm] at hv <;> simp only [outPost, StmtPost.post, StmtPost.loopBody] at hv ⊢
-          exact absurd hm hnb
+          · rw [forLoop_step hc', hm] at hR
+            simp only [SM.afterBody] at hR
+            simp only [Q, ← hR, outPost]
+            obtain ⟨ht, L'', x, hx, hL⟩ := hv
+            subst hx
+            exact ⟨ht, L'', scs, rfl, hL.tail⟩
+          · exact absurd hm hnb
   -- assembling the statement
   apply evalStmt_labeled
   apply Total.of_succ

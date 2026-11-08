@@ -28,13 +28,17 @@ theorem Chain.changeFn {Δ Δ' : Fn ν} {L : ν → Loc} {s : σ} {st : State} {
   | blk he hlt _ ih => exact .blk he hlt ih
 
 theorem SVal.Holds.ne_of_kind {st : State} {l m : Loc} {v : SVal} (h : v.Holds st l) (hv : v.isObj = true)
-    {o : Obj} (hm : st.obj? m = some o) (hk : ∀ n, o.kind ≠ .array n true) (hk' : o.kind ≠ .ordinary) :
-    l ≠ m := by
+    {o : Obj} (hm : st.obj? m = some o) (hk : ∀ n, o.kind ≠ .array n true) (hk' : o.kind ≠ .ordinary)
+    (hc : ∀ c, o.kind ≠ .closure c) : l ≠ m := by
   rintro rfl
   cases v with
   | arr vs => rw [show st.obj? l = _ from h] at hm; cases hm; exact hk _ rfl
   | record fs => rw [show st.obj? l = _ from h] at hm; cases hm; exact hk' rfl
   | records rs => obtain ⟨_, hd, _⟩ := h; rw [show st.obj? l = _ from hd] at hm; cases hm; exact hk _ rfl
+  | fn => obtain ⟨o', c, ho', hc'⟩ := h; rw [ho'] at hm; cases hm; exact hc c hc'
+  | nest N =>
+    obtain ⟨_, hd⟩ := N.dense h l (List.mem_cons_self ..)
+    rw [show st.obj? l = _ from hd] at hm; cases hm; exact hk _ rfl
   | inst fs => obtain ⟨_, _, _, hd, _⟩ := h; rw [hd] at hm; cases hm; exact hk' rfl
   | _ => simp [SVal.isObj] at hv
 
@@ -69,38 +73,54 @@ variable {Δ : Fn ν} {L : ν → Loc} {s : σ} {st : State}
 theorem toForOf {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es scs s st) {x : ν}
     {ts : List (Loc × Obj)}
     (ht : ∀ p ∈ ts, st.obj? p.1 = some p.2 ∧ ∀ y, Live scs y → (Vars.val s y).isObj = true → L y ≠ p.1)
-    (hkind : ∀ p ∈ ts, (∀ n, p.2.kind ≠ .array n true) ∧ p.2.kind ≠ .ordinary) :
+    (hkind : ∀ p ∈ ts, (∀ n, p.2.kind ≠ .array n true) ∧ p.2.kind ≠ .ordinary ∧ ∀ c, p.2.kind ≠ .closure c) :
     RepL (Δ.forOfCtx x (L x) ts) L Es scs s st := by
   refine ⟨h.realmWorld, h.world, h.realm, h.keeps, h.realm_s₀, h.fresh, h.menv, h.chain.changeFn rfl fun _ => rfl,
-    h.nodup, h.oks, fun y hy ho => ?_, h.distinct, fun p hp => ?_, fun p hp => ?_, fun r hr => ?_,
+    h.nodup, h.oks, fun y hy ho => ?_, h.distinct, fun p hp => ?_, fun p hp => ?_, fun y hy => ?_, fun r hr => ?_,
     fun y hy m hm => ?_, h.protos⟩
+  rotate_left 3
+  · obtain ⟨n1, n2⟩ := h.nest y hy
+    refine ⟨fun m hm => ?_, n2⟩
+    obtain ⟨a, b, d⟩ := n1 m hm
+    refine ⟨a, fun hw => ⟨(b hw).1, fun p hp => ?_⟩, d⟩
+    rcases List.mem_append.1 hp with hp | hp
+    · rintro rfl
+      have hoy : (Vars.val s y).isObj = true := by
+        cases hb : (Vars.val s y).isObj
+        · rw [SVal.inner_scalar hb] at hm; cases hm
+        · rfl
+      exact SVal.not_mem_inner (h.objs y hy hoy).1 (ht p hp).1 (hkind p hp).1 hm
+    · exact (b hw).2 p hp
+  rotate_left 2
   · obtain ⟨h1, h2, h3, h4⟩ := h.objs y hy ho
     exact ⟨h1, h2, h3, h4.imp_right fun h => List.mem_cons_of_mem _ h⟩
   · rcases List.mem_cons.1 hp with rfl | hp
     · rfl
     · exact h.pins p hp
   · rcases List.mem_append.1 hp with hp | hp
-    · exact ht p hp
+    · exact ⟨(ht p hp).1, fun y hy ho _ => (ht p hp).2 y hy ho⟩
     · exact h.temps p hp
   · obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := h.recv r hr
     refine ⟨h1, h2, h3, h4, h5, h6, h7, fun p hp => ?_⟩
     rcases List.mem_append.1 hp with hp | hp
-    · exact h4.ne_of_kind h2 (ht p hp).1 (hkind p hp).1 (hkind p hp).2
+    · exact h4.ne_of_kind (isObj_of_inst h2) (ht p hp).1 (hkind p hp).1 (hkind p hp).2.1 (hkind p hp).2.2
     · exact h8 p hp
   · obtain ⟨h1, h2, h3, h4, h5⟩ := h.inner y hy m hm
     refine ⟨h1, h2, h3, h4, fun p hp => ?_⟩
     rcases List.mem_append.1 hp with hp | hp
-    · exact h.fieldLocs_ne_of_kind hy hm (ht p hp).1 (hkind p hp).1 (hkind p hp).2
+    · exact h.fieldLocs_ne_of_kind hy hm (ht p hp).1 (hkind p hp).1 (hkind p hp).2.1
     · exact h5 p hp
 
 theorem ofForOf {Es : List EnvLoc} {scs : List (Scope ν)} {x : ν} {l : Loc} {ts : List (Loc × Obj)}
     (h : RepL (Δ.forOfCtx x l ts) L Es scs s st) (hl : Δ.s₀.objs.size ≤ l ∨ l ∈ Δ.pins.map Prod.snd) :
     RepL Δ L Es scs s st ∧ L x = l ∧ ∀ p ∈ ts, st.obj? p.1 = some p.2 ∧
-      ∀ y, Live scs y → (Vars.val s y).isObj = true → L y ≠ p.1 := by
+      ∀ y, Live scs y → (Vars.val s y).isObj = true → y ∈ Δ.writable → L y ≠ p.1 := by
   refine ⟨⟨h.realmWorld, h.world, h.realm, h.keeps, h.realm_s₀, h.fresh, h.menv, h.chain.changeFn rfl fun _ => rfl,
     h.nodup, h.oks,
     fun y hy ho => ?_, h.distinct, fun p hp => h.pins p (List.mem_cons_of_mem _ hp),
-    fun p hp => h.temps p (List.mem_append_right _ hp), fun r hr => ?_, fun y hy m hm => ?_, h.protos⟩,
+    fun p hp => h.temps p (List.mem_append_right _ hp),
+    h.nest.transport (fun x hx ho => ⟨hx, ho, rfl, rfl⟩) rfl rfl rfl fun p hp => List.mem_append_right _ hp,
+    fun r hr => ?_, fun y hy m hm => ?_, h.protos⟩,
     h.pins _ (List.mem_cons_self ..), fun p hp => h.temps p (List.mem_append_left _ hp)⟩
   rotate_left
   · obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := h.recv r hr
@@ -125,14 +145,25 @@ theorem setOther {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es sc
     (hvar : ∀ x, Live scs x → (Vars.val s x).isObj = true → L x ≠ it)
     (htmp : ∀ p ∈ Δ.temps, p.1 ≠ it) (hs₀ : Δ.s₀.objs.size ≤ it)
     (hrec : ∀ fs, st.obj? it ≠ some (recordObject st.intrinsics.objectPrototype fs))
-    (hrv : ∀ r, Δ.recv = some r → L r ≠ it) (hin : ∀ x, LiveR Δ scs x → it ∉ (Vars.val s x).fieldLocs st (L x)) :
+    (hrv : ∀ r, Δ.recv = some r → L r ≠ it) (hin : ∀ x, LiveR Δ scs x → it ∉ (Vars.val s x).fieldLocs st (L x))
+    (harr : ∀ o, st.obj? it = some o → ∀ n, o.kind ≠ .array n true) :
     RepL Δ L Es scs s st' := by
   have henv : ∀ e, st'.env? e = st.env? e := fun e => by simp [State.env?, he]
   have hrealm := h.realm_s₀.objs_size
   have hobj' : ∀ k, k < st.objs.size → k ∉ [it] → st'.obj? k = st.obj? k := fun k hk hn => hobj k hk (by simpa using hn)
-  have hkeep : ∀ x, LiveR Δ scs x → (Vars.val s x).Holds st (L x) → L x ≠ it → (Vars.val s x).Holds st' (L x) :=
-    fun x hx hv hl => hv.frame hobj' hint (by simpa using hl)
-      (fun _ _ m hm fs => by simp at hm; subst hm; exact hrec fs) (fun m hm => by simp at hm; subst hm; exact hin x hx)
+  have hit : ∀ x, Live scs x → (Vars.val s x).isObj = true → it ∉ (Vars.val s x).inner st (L x) := by
+    intro x hx ho hm
+    obtain ⟨vs, hd⟩ := SVal.inner_dense (h.objs x hx ho).1 it hm
+    exact harr _ hd _ rfl
+  have hitR : ∀ x, LiveR Δ scs x → (Vars.val s x).isObj = true → it ∉ (Vars.val s x).inner st (L x) := by
+    rintro x (hx | hx) ho
+    · exact hit x hx ho
+    · obtain ⟨fs, hfs⟩ := (h.recv x hx).2.1; rw [hfs]; exact List.not_mem_nil
+  have hkeep : ∀ x, LiveR Δ scs x → (Vars.val s x).isObj = true → (Vars.val s x).Holds st (L x) → L x ≠ it →
+      (Vars.val s x).Holds st' (L x) :=
+    fun x hx ho hv hl => hv.frame hobj' hint (by simpa using hl)
+      (fun _ _ m hm fs => by simp at hm; subst hm; exact hrec fs) (fun m hm => by simp at hm; subst hm; exact hitR x hx ho)
+      (fun m hm => by simp at hm; subst hm; exact hin x hx)
   have hneR : ∀ x, LiveR Δ scs x → (Vars.val s x).isObj = true → L x ≠ it := by
     rintro x (hx | hx) ho
     · exact hvar x hx ho
@@ -149,7 +180,19 @@ theorem setOther {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es sc
       fun l hl => ?_, fun e he' => (henv e).trans (h.realm.env e he'), hint.trans h.realm.intrinsics,
       hglob.trans h.realm.globalEnv⟩, ?_, h.realm_s₀, h.fresh, h.menv,
     h.chain.extend fun e _ => henv e, h.nodup, h.oks, fun x hx ho => ?_, h.distinct, h.pins, fun p hp => ?_,
-    fun r hr => ?_, fun x hx m hm => ?_, fun p hp hx fs hfs => ?_⟩
+    h.nest.of_objs fun x hx => ?_, fun r hr => ?_, fun x hx m hm => ?_, fun p hp hx fs hfs => ?_⟩
+  rotate_left 4
+  · by_cases ho : (Vars.val s x).isObj = true
+    · refine SVal.inner_frame (h.objs x hx ho).1 (fun m hm => hobj m ?_ ?_) hint
+      · rcases List.mem_cons.1 hm with rfl | hm
+        · exact (h.objs x hx ho).1.lt ho
+        · exact SVal.inner_lt (h.objs x hx ho).1 m hm
+      · rintro rfl
+        rcases List.mem_cons.1 hm with hm | hm
+        · exact hvar x hx ho hm.symm
+        · exact hit x hx ho hm
+    · simp only [SVal.inner_scalar (by simpa using ho)]
+  rotate_left 3
   · rw [hobj l (Nat.lt_of_lt_of_le hl h.realm.objs_size) (by lomega)]; exact h.realm.obj l hl
   · refine ⟨Nat.le_trans h.keeps.objs_size hsize, by rw [he]; exact h.keeps.envs_size, fun l hl ho => ?_,
       fun e he' => (henv e).trans (h.keeps.env e he'), hint.trans h.keeps.intrinsics, hglob.trans h.keeps.globalEnv,
@@ -157,11 +200,11 @@ theorem setOther {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es sc
     · rw [hobj l (Nat.lt_of_lt_of_le hl h.keeps.objs_size) (by lomega)]; exact h.keeps.obj l hl ho
     · simp only [protoOf, hobj l (Nat.lt_of_lt_of_le hl h.keeps.objs_size) (by lomega)]; exact h.keeps.proto l hl
   · obtain ⟨h1, h2, h3, h4⟩ := h.objs x hx ho
-    exact ⟨hkeep x (.inl hx) h1 (hvar x hx ho), h2, h3, h4⟩
+    exact ⟨hkeep x (.inl hx) ho h1 (hvar x hx ho), h2, h3, h4⟩
   · obtain ⟨h1, h3⟩ := h.temps p hp
     exact ⟨by rw [hobj p.1 (lt_of_obj? h1) (htmp p hp)]; exact h1, h3⟩
   · obtain ⟨h1, h2, h3, h4, h5⟩ := h.recv r hr
-    exact ⟨h1, h2, h3, hkeep r (.inr hr) h4 (hrv r hr), h5⟩
+    exact ⟨h1, h2, h3, hkeep r (.inr hr) (isObj_of_inst h2) h4 (hrv r hr), h5⟩
   · rw [hin' x hx] at hm
     obtain ⟨h1, h2, h3, h4, h5⟩ := h.inner x hx m hm
     exact ⟨h1, h2, h3, fun y hy hne => by rw [hin' y hy]; exact h4 y hy hne, h5⟩
@@ -266,7 +309,7 @@ theorem sim_forOf {α : Type} [Prim α] [DecidableEq α] {sa : Slot ν} (hsa : s
     (set : σ → α → σ) (hval : ∀ s a, Vars.val (set s a) sx.var = toS a)
     (hother : ∀ s a y, y ≠ sx.var → Vars.val (set s a) y = Vars.val s y)
     {body : Stmt} {mb : SM σ ρ Unit}
-    (hb : ∀ l ts, Sim (Δ.forOfCtx sa.var l ts) scs body mb scs (· = scs)) :
+    (hb : ∀ l ts, Sim (Δ.forOfCtx sa.var l ts) scs body mb scs (· = scs)) (hnt : ∀ r : ρ, ¬ Ret.thrown r) :
     Sim Δ scs (.forOf none (.ident (VarNames.name sx.var)) (.ident (VarNames.name sa.var)) body)
       (SM.forOf [] get set mb 0) scs (· = scs) := by
   intro E es s₀ st₀ ⟨L₀, hr₀⟩ hns₀
@@ -287,8 +330,11 @@ theorem sim_forOf {α : Type} [Prim α] [DecidableEq α] {sa : Slot ν} (hsa : s
     fun _ _ h => by simp [arrayIterator] at h
   have hit_kind' : ∀ i, (arrayIterator Δ.realm.intrinsics.arrayIteratorPrototype (L₀ sa.var) i).kind ≠ .ordinary :=
     fun _ h => by simp [arrayIterator] at h
+  have hit_kind'' : ∀ i c, (arrayIterator Δ.realm.intrinsics.arrayIteratorPrototype (L₀ sa.var) i).kind ≠ .closure c :=
+    fun _ _ h => by simp [arrayIterator] at h
   have hnf_kind : ∀ m, fo.kind ≠ .array m true := fun _ h => by rw [hfk] at h; cases h
   have hnf_kind' : fo.kind ≠ .ordinary := fun h => by rw [hfk] at h; cases h
+  have hnf_kind'' : ∀ c, fo.kind ≠ .closure c := fun _ h => by rw [hfk] at h; cases h
   let R := SM.forOf [] get set mb 0 s₀
   let I : Nat → State → Prop := fun i st => ∃ s L, RepL Δ L (E :: es) scs s st ∧ L sa.var = L₀ sa.var ∧
     get s = get s₀ ∧ st.obj? r.iterator = some (arrayIterator Δ.realm.intrinsics.arrayIteratorPrototype (L₀ sa.var) i) ∧
@@ -310,10 +356,11 @@ theorem sim_forOf {α : Type} [Prim α] [DecidableEq α] {sa : Slot ν} (hsa : s
       (∃ i, st.obj? r.iterator = some (arrayIterator Δ.realm.intrinsics.arrayIteratorPrototype (L₀ sa.var) i)) →
       RepL Δ L (E :: es) scs s st' := by
     intro st st' s L hr hw he hs hi hg hobj ⟨i, hiter⟩
-    refine hr.setOther hw he hs hi hg hobj (fun x hx ho => (hr.holds hx rfl ho).ne_of_kind ho hiter (hit_kind i) (hit_kind' i))
+    refine hr.setOther hw he hs hi hg hobj (fun x hx ho => (hr.holds hx rfl ho).ne_of_kind ho hiter (hit_kind i) (hit_kind' i) (hit_kind'' i))
       (fun p hp e => by have := htmp₀ p hp; rw [hrit] at e; lomega) (by rw [hrit]; exact hst₀) (fun fs e => ?_)
-      (fun r hr' => (hr.recv r hr').2.2.2.1.ne_of_kind (hr.recv r hr').2.1 hiter (hit_kind i) (hit_kind' i))
+      (fun r hr' => (hr.recv r hr').2.2.2.1.ne_of_kind (isObj_of_inst (hr.recv r hr').2.1) hiter (hit_kind i) (hit_kind' i) (hit_kind'' i))
       (fun x hx hm => hr.fieldLocs_ne_of_kind hx hm hiter (hit_kind i) (hit_kind' i) rfl)
+      (fun o e => by rw [hiter] at e; cases e; exact hit_kind i)
     rw [hiter] at e; cases e
   refine evalStmt_labeled (evalLabeled_forOf_assign (Total.of_converges
     (evalP_converges (.ident _) (v := .object (L₀ sa.var)) (by simpa [evalP] using hl₀)) ?_))
@@ -350,20 +397,21 @@ theorem sim_forOf {α : Type} [Prim α] [DecidableEq α] {sa : Slot ν} (hsa : s
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hp
       rcases hp with rfl | rfl
       · exact ⟨by rw [hobj₂]; exact hiter', fun y hy ho =>
-          (hr₂.holds hy rfl ho).ne_of_kind ho (by rw [hobj₂]; exact hiter') (hit_kind _) (hit_kind' _)⟩
+          (hr₂.holds hy rfl ho).ne_of_kind ho (by rw [hobj₂]; exact hiter') (hit_kind _) (hit_kind' _) (hit_kind'' _)⟩
       · exact ⟨by rw [hobj₂]; exact hnfo', fun y hy ho =>
-          (hr₂.holds hy rfl ho).ne_of_kind ho (by rw [hobj₂]; exact hnfo') hnf_kind hnf_kind'⟩)
+          (hr₂.holds hy rfl ho).ne_of_kind ho (by rw [hobj₂]; exact hnfo') hnf_kind hnf_kind' hnf_kind''⟩)
       (by
         intro p hp
         simp only [List.mem_cons, List.not_mem_nil, or_false] at hp
         rcases hp with rfl | rfl
-        · exact ⟨hit_kind _, hit_kind' _⟩
-        · exact ⟨hnf_kind, hnf_kind'⟩)
+        · exact ⟨hit_kind _, hit_kind' _, hit_kind'' _⟩
+        · exact ⟨hnf_kind, hnf_kind', hnf_kind''⟩)
     rw [hL] at hrB
     refine Total.mono (hb (L₀ sa.var) _ E es _ st₂ ⟨L, hrB⟩ hns) (fun c st₃ hc => ?_) (fun _ _ h => ?_)
     rotate_left
     · cases hm : mb (set s (get s)[i]) <;> rw [hm] at h <;> simp only [outPost, StmtPost.post] at h
-      exact absurd hm hns
+      · exact absurd h.1 (hnt _)
+      · exact absurd hm hns
     have hR' := hR
     rw [SM.forOf_eq] at hR'
     simp only [hiS, ↓reduceDIte] at hR'

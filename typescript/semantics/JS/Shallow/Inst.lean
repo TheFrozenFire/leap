@@ -769,8 +769,8 @@ theorem evalExpr_call_pop (hw : World s) {obj : Expr} {l : Loc} {vals : List Val
     Total (evalExpr · env (.call (.member obj "pop") [])) Q s := by
   obtain ⟨f, fo, hf, hfo, hk⟩ := hd.getPropP_method (key := .string (ofString "pop"))
     (name := "Array.prototype.pop") hw (by decide) (by decide) (fun o ho => by
-      obtain ⟨ao, hao, hpop, _⟩ := hw.realm.arrayPopShift
-      rw [hao] at ho; cases ho; exact hpop)
+      obtain ⟨ao, hao, hm⟩ := hw.realm.arrayMethods
+      rw [hao] at ho; cases ho; exact hm "pop" (by simp [arrayMethodNames]))
   refine evalExpr_call_memberP hobj hf (evalArgs_pure (vs := []) (by simp [evalPureArgs]) ?_)
   refine ⟨⟨f, fo, rfl, hfo, Or.inr ⟨_, hk⟩⟩, callFunction_builtin hfo hk findBuiltin_pop ?_⟩
   have hlen := hd.length_le hw
@@ -795,8 +795,8 @@ theorem evalExpr_call_shift (hw : World s) {obj : Expr} {l : Loc} {vals : List V
     Total (evalExpr · env (.call (.member obj "shift") [])) Q s := by
   obtain ⟨f, fo, hf, hfo, hk⟩ := hd.getPropP_method (key := .string (ofString "shift"))
     (name := "Array.prototype.shift") hw (by decide) (by decide) (fun o ho => by
-      obtain ⟨ao, hao, _, hshift⟩ := hw.realm.arrayPopShift
-      rw [hao] at ho; cases ho; exact hshift)
+      obtain ⟨ao, hao, hm⟩ := hw.realm.arrayMethods
+      rw [hao] at ho; cases ho; exact hm "shift" (by simp [arrayMethodNames]))
   refine evalExpr_call_memberP hobj hf (evalArgs_pure (vs := []) (by simp [evalPureArgs]) ?_)
   refine ⟨⟨f, fo, rfl, hfo, Or.inr ⟨_, hk⟩⟩, callFunction_builtin hfo hk findBuiltin_shift ?_⟩
   have hlen := hd.length_le hw

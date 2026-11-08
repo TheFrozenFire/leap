@@ -200,6 +200,25 @@ The following names are in `JS.Verify.Lib`. Length, lookup, membership and count
 | `toNum_number`, `toNum_option`, `num_some` | Numeric coercions preserve Numbers and successful reads. |
 | `JS.JSString.length_mk` | The length of a constructed JavaScript string is its number of UTF-16 code units. |
 | `popA_of_pos`, `shiftA_of_pos`, `pop_append_last`, `first_append_shift` | `pop` and `shift` of a nonempty array return its last and first element and the rest, which reassemble the array. |
+| `seq_seq_ok` | A sequence whose first statement is a sequence continues after the inner first statement. |
+| `fill2_of`, `read2_of`, `upd2_of` | The table `new Array(n).fill(0).map(() => new Array(m).fill(w))`, `a[i][j]` and `a[i][j] = v` at in-bounds integer indices. |
+| `getElem!_replicate`, `getElem!_set!_self`, `getElem!_set!_ne`, `size_set!` | Reads of replicated and updated arrays, and the size of an update. |
+
+## Callbacks and array methods
+
+`JS.Verify.Lib.Callback` connects the models of the array methods (`JS.Shallow.Callback`) to Lean's library and states the facts the contracts of higher-order code use.
+
+| Lemma | Meaning |
+| --- | --- |
+| `filterI_eq`, `mapI_eq`, `someI_eq`, `everyI_eq`, `findIndexI_eq`, `reduceI_eq` | With a callback that ignores the index, the models are `Array.filter`, `Array.map`, `Array.any`, `Array.all`, `Array.findIdx?` and `Array.foldl` (`ts_simp`). |
+| `filterI_empty`, `mapI_empty`, `filterI_extract_size` | Filters of the empty array and of the full prefix (`ts_simp`). |
+| `filterI_extract`, `filterI_extract_succ`, `filter_extract_succ` | A filter of a prefix `xs.extract 0 i` is the prefix model `filterUpTo`, and extends by the next element when the callback selects it: the step of a loop invariant over prefixes. |
+| `extract_zero_of_size_le` | A prefix as long as the array is the array, as at a loop's exit (`grind`). |
+| `findIndexI_spec`, `findIndexI_ge`, `findIndexI_lt` | `findIndex` gives the first selected index or `-1`, within `-1 ≤ k < xs.size` (`grind`). |
+| `includesA_number`, `includesA_of_mem`, `includesA_push`, `includesA_congr` | `includes` on numbers is `Array.any` with SameValueZero; an element is found; appending an element; SameValueZero-equal values are found alike. |
+| `Number.sameValueZero_self`, `Number.sameValueZero_comm`, `Number.sameValueZero_trans` | SameValueZero is an equivalence relation, NaN included. |
+| `Number.equal_posZero`, `truthyN_eq` | A Number that is not NaN equals `0` exactly when it is a signed zero; truthiness is `x !== 0 && !Number.isNaN(x)`. |
+| `Number.ofInt_eq_ofNat_toNat` | A nonnegative integer index passed to a callback is the natural index the array methods pass. |
 
 ## Automation
 
@@ -212,3 +231,14 @@ Check the import and automation regression cases with `LEAN_NUM_THREADS=1 lake e
 ## Specification bridges
 
 A kernel-checked theorem connecting a contract predicate to a library predicate can be registered with `ts_spec_bridge theorem_name`. For example, `isSorted_some_iff` proves the bridge `isSorted xs = some true ↔ Sorted xs` from the specification function's equations; `ts_spec_bridge isSorted_sorted` registers that instance. Registration adds it to the `ts_predicate` simplification set and retries waiting contract obligations. Both `ts_exec` and `ts_auto` use the registered rules. Bridge theorems may also target `NoNaN` or domain predicates such as heap order.
+
+## Knapsack
+
+`JS.Verify.Lib.Knapsack` states the 0-1 knapsack problem over integers: a selection of the first `n` items is a list of `n` Booleans, `selSum xs sel` the total of the selected entries, and `knap ws vs n c` the recurrence over the first `n` items at the capacity `c`.
+
+| Lemma in `JS.Verify.Lib` | Statement |
+| --- | --- |
+| `knap_achieved` | For a nonnegative capacity, some selection of weight at most the capacity has the value `knap ws vs n c`. |
+| `knap_optimal` | For nonnegative weights, no selection of weight at most the capacity has a larger value. |
+| `knap_abs_le` | The recurrence is bounded by the total magnitude of the first `n` values. |
+| `selSum_append`, `selSum_nonneg`, `take_succ_getElem!`, `sum_take_le` | Totals of extended selections, of nonnegative entries and of prefixes. |

@@ -302,6 +302,9 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `Expr.lt` (`is_lt` without hashes): by constructor, then structurally, free variables and
     /// metavariables in creation order.
+    pub(super) fn ac_expr_lt_pub(&mut self, a: Expr, b: Expr) -> bool {
+        self.ac_expr_lt(a, b)
+    }
     fn ac_expr_lt(&mut self, a: Expr, b: Expr) -> bool {
         if a == b {
             return false;
