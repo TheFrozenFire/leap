@@ -224,4 +224,11 @@ theorem storeClear_clearable {s s' : nbe.Store} (names : verified_arena.Arena en
     (call : nbe.Store.clear s = ok s') : StoreClearable s' :=
   (storeClear_spec s s' ready call names environment W).1.clearable
 
+/-- Clearing an invariant evaluator store needs only the installer's surviving-certificate theorem. -/
+theorem clear_then_rewind_of_inv {W W' G Δ names} {self : nbe.Engine} {s'}
+    (inv : Inv W G Δ names self) (call : nbe.Store.clear self.s = ok s')
+    (carry : ClearCarries W W') : CacheOK W' G ⟨names, s', self.env⟩ := by
+  exact clear_then_rewind storeClear_spec inv.clearable call
+    ⟨inv.cache.native, inv.cache.signatures⟩ carry
+
 end Kernel.Proof.Nbe
