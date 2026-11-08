@@ -1527,4 +1527,361 @@ theorem finish_typed {W : StoreTy} {s₁ : State} {n : Nat} (ms : Array ModuleRe
   refine ⟨h₁, h₂, h₃, fun env x l b hb => ?_⟩
   exact setObj_binding.mpr (setObj_binding.mpr (hg.binding hb))
 
+/-! ## Evaluating -/
+
+/-- A module record is linked, evaluating or evaluated. -/
+def Started (st : ModuleStatus) : Prop := st = .linked ∨ st = .evaluating ∨ st = .evaluated
+
+/-- A module record while the program evaluates: unlinked, or linked to a typed record, every
+module it reaches started, and linked, evaluating on the stack `L`, or evaluated with its
+declarations initialized. -/
+def EvalRec (p : Program) (D : List (List (String × VarTy))) (W : StoreTy) (s : State) (L : List Nat)
+    (j : Nat) (r : ModuleRecord) : Prop :=
+  r.evaluationError = none ∧ r.asyncEvaluationOrder = .unset ∧
+    ((r.status = .unlinked ∧ j ∉ L) ∨
+     (∃ menv pm, r.environment = some menv ∧ p.modules[j]? = some pm ∧ Linked p D W s j menv ∧
+       (∀ k, Reaches p j k → ∃ rk, s.modules[k]? = some rk ∧ Started rk.status) ∧
+       ((r.status = .linked ∧ j ∉ L) ∨
+        (r.status = .evaluating ∧ j ∈ L ∧ r.dfsAncestorIndex = r.dfsIndex ∧ r.pendingAsyncDependencies = 0) ∨
+        (r.status = .evaluated ∧ j ∉ L ∧ r.cycleRoot = some j ∧ InitIn s menv (lexNames pm.module.body)))))
+
+/-- The objects of the promise capability at `n` of the program's evaluation, which the store typing
+does not type, below the state's new objects. -/
+structure CapOK (n : Nat) (W : StoreTy) (s : State) : Prop where
+  capability : CapabilityAt s n
+  untyped : ∀ i : Nat, i < 4 → W.objs (n + i) = none
+  library : ∀ l ∈ libraryObjects s, l < n
+  promise : s.intrinsics.promisePrototype < n
+  size : n + 4 ≤ s.objs.size
+
+/-- The modules evaluated without throwing have their declarations initialized in typed records. -/
+def EvalDone (p : Program) (D : List (List (String × VarTy))) (W : StoreTy) (s : State) : Prop :=
+  ∀ j r, s.modules[j]? = some r → r.status = .evaluated → r.evaluationError = none →
+    ∃ menv pm, r.environment = some menv ∧ p.modules[j]? = some pm ∧ Linked p D W s j menv ∧
+      InitIn s menv (lexNames pm.module.body)
+
+/-- A typed state while the program evaluates, with the capability of its evaluation. -/
+structure EvalState (p : Program) (D : List (List (String × VarTy))) (n : Nat) (W : StoreTy) (s : State) :
+    Prop where
+  store : StoreOK W s
+  library : LibraryOK W s
+  closures : FragmentClosures s
+  global : GlobalOuter s
+  records : RecordsOf p s.modules
+  cap : CapOK n W s
+
+/-- A state while the program evaluates, with the stack `L` of the modules evaluating. -/
+structure EvalInv (p : Program) (D : List (List (String × VarTy))) (n : Nat) (W : StoreTy) (s : State)
+    (L : List Nat) : Prop extends EvalState p D n W s where
+  recs : ∀ j r, s.modules[j]? = some r → EvalRec p D W s L j r
+  nodup : L.Nodup
+  onStack : ∀ j ∈ L, ∃ rj, s.modules[j]? = some rj ∧ rj.status = .evaluating
+
+theorem EvalRec.done {p : Program} {D : List (List (String × VarTy))} {W : StoreTy} {s : State}
+    {L : List Nat} {j : Nat} {r : ModuleRecord} (h : EvalRec p D W s L j r) (hst : r.status = .evaluated) :
+    ∃ menv pm, r.environment = some menv ∧ p.modules[j]? = some pm ∧ Linked p D W s j menv ∧
+      InitIn s menv (lexNames pm.module.body) := by
+  obtain ⟨_, _, ⟨hun, _⟩ | ⟨menv, pm, he, hpm, hlk, _, hst'⟩⟩ := h
+  · rw [hst] at hun; cases hun
+  · rcases hst' with ⟨h1, _⟩ | ⟨h1, _⟩ | ⟨_, _, _, hi⟩
+    · rw [hst] at h1; cases h1
+    · rw [hst] at h1; cases h1
+    · exact ⟨menv, pm, he, hpm, hlk, hi⟩
+
+/-- A step keeps the capability's objects. -/
+theorem CapOK.step {n : Nat} {W W' : StoreTy} {s s' : State} {env : EnvLoc} {sm : Summary}
+    {inits : List String} (h : CapOK n W s) (hst : Step W s W' s' env sm inits) : CapOK n W' s' := by
+  have hi : s'.intrinsics = s.intrinsics := hst.preserves.intrinsics
+  have hnew : ∀ i : Nat, i < 4 → W'.objs (n + i) = none := by
+    intro i hi'
+    cases hw : W'.objs (n + i) with
+    | none => rfl
+    | some d =>
+      have := (hst.newObjs _ d hw (h.untyped i hi')).1
+      have := h.size
+      omega
+  have keep : ∀ i : Nat, i < 4 → ∀ o, s.obj? (n + i) = some o → s'.obj? (n + i) = some o := fun i hi' o ho =>
+    keep_obj hst.preserves ho (fun d hd => by rw [h.untyped i hi'] at hd; cases hd)
+  refine ⟨⟨?_, ?_, ?_, ?_⟩, hnew, fun l hl => ?_, by rw [hi]; exact h.promise,
+    Nat.le_trans h.size hst.preserves.objs_size⟩
+  · rw [hi]; exact keep 0 (by omega) _ h.capability.promise
+  · exact keep 1 (by omega) _ h.capability.record
+  · rw [hi]; exact keep 2 (by omega) _ h.capability.resolve
+  · rw [hi]; exact keep 3 (by omega) _ h.capability.reject
+  · have : libraryObjects s' = libraryObjects s := by simp [libraryObjects, hi]
+    rw [this] at hl
+    exact h.library l hl
+
+theorem CapOK.withModules {n : Nat} {W : StoreTy} {s : State} (ms : Array ModuleRecord) (h : CapOK n W s) :
+    CapOK n W { s with modules := ms } := by
+  obtain ⟨⟨a, b, c, d⟩, e, f, g, i⟩ := h
+  exact ⟨⟨a, b, c, d⟩, e, f, g, i⟩
+
+/-- A loop whose body keeps an invariant indexed by the number of elements done, or throws. -/
+theorem satT_forIn {α β : Type} (P : Nat → β → State → Prop) (E : State → Prop) :
+    ∀ (l : List α) (f : α → β → M (ForInStep β)) (j : Nat),
+      (∀ i (hi : i < l.length) b σ, P (j + i) b σ →
+        SatT (fun r σ' => ∃ b', r = .yield b' ∧ P (j + i + 1) b' σ') E (run (f l[i] b) σ)) →
+      ∀ b σ, P j b σ → SatT (fun b' σ' => P (j + l.length) b' σ') E (run (forIn l b f) σ)
+  | [], f, j, _, b, σ, h => by simpa [SatT] using h
+  | a :: l, f, j, hf, b, σ, h => by
+    rw [List.forIn_cons]
+    refine satT_bind (hf 0 (by simp) b σ (by simpa using h)) (fun r σ' hr => ?_)
+    obtain ⟨b', rfl, hb'⟩ := hr
+    have := satT_forIn P E l f (j + 1) (fun i hi b σ hP => by
+      have h1 := hf (i + 1) (by simp; omega) b σ (by rw [show j + (i + 1) = j + 1 + i by omega]; exact hP)
+      simp only [List.getElem_cons_succ] at h1
+      rwa [show j + (i + 1) + 1 = j + 1 + i + 1 by omega] at h1) b' σ' (by simpa using hb')
+    rwa [show j + 1 + l.length = j + (a :: l).length by simp; omega] at this
+
+theorem SatT.mono {α : Type} {Q Q' : α → State → Prop} {E E' : State → Prop} {r : Except Abort α × State}
+    (h : SatT Q E r) (hq : ∀ a s, Q a s → Q' a s) (he : ∀ s, E s → E' s) : SatT Q' E' r := by
+  rcases r with ⟨e | a, s⟩
+  · cases e <;> first | exact he _ h | exact h
+  · exact hq a s h
+
+theorem GlobalOuter.preserve {W : StoreTy} {s s' : State} (h : GlobalOuter s) (hp : Preserves W s s') :
+    GlobalOuter s' := by
+  obtain ⟨g, hg, hgo⟩ := h
+  obtain ⟨g', hg', hgo', _⟩ := hp.envs _ _ hg
+  exact ⟨g', by rw [hp.globalEnv]; exact hg', by rw [hgo']; exact hgo⟩
+
+/-- A typed step that keeps the module records keeps the records' facts. -/
+theorem EvalRec.preserve {p : Program} {D : List (List (String × VarTy))} {W W' : StoreTy} {s s' : State}
+    {L : List Nat} {j : Nat} {r : ModuleRecord} (h : EvalRec p D W s L j r) (hp : Preserves W s s')
+    (hw : W ≼ W') : EvalRec p D W' s' L j r := by
+  obtain ⟨h1, h2, h3⟩ := h
+  refine ⟨h1, h2, ?_⟩
+  rcases h3 with h3 | ⟨menv, pm, he, hpm, hlk, hreach, hst⟩
+  · exact .inl h3
+  · refine .inr ⟨menv, pm, he, hpm, hlk.preserve hp hw, fun k hk => ?_, ?_⟩
+    · rw [hp.modules]; exact hreach k hk
+    · rcases hst with hst | hst | ⟨a, b, c, d⟩
+      · exact .inl hst
+      · exact .inr (.inl hst)
+      · exact .inr (.inr ⟨a, b, c, d.preserve hp⟩)
+
+theorem EvalDone.preserve {p : Program} {D : List (List (String × VarTy))} {W W' : StoreTy} {s s' : State}
+    (h : EvalDone p D W s) (hp : Preserves W s s') (hw : W ≼ W') : EvalDone p D W' s' := by
+  intro j r hj hst herr
+  rw [hp.modules] at hj
+  obtain ⟨menv, pm, he, hpm, hlk, hi⟩ := h j r hj hst herr
+  exact ⟨menv, pm, he, hpm, hlk.preserve hp hw, hi.preserve hp⟩
+
+theorem EvalInv.done {p : Program} {D : List (List (String × VarTy))} {n : Nat} {W : StoreTy} {s : State}
+    {L : List Nat} (h : EvalInv p D n W s L) : EvalDone p D W s :=
+  fun j r hj hst _ => (h.recs j r hj).done hst
+
+/-- Evaluating a started module whose rank is below that of the modules on the stack evaluates it
+and the modules it reaches, keeping the stack; when it throws, the state stays typed with the
+stack's modules and itself evaluating. -/
+theorem eval_module {p : Program} {D : List (List (String × VarTy))} {sigs : List (List (String × Ty))}
+    (hP : HasProgram p D sigs) {n : Nat} {rank : Nat → Nat}
+    (hrank : ∀ i pm, p.modules[i]? = some pm → ∀ r j, (r, j) ∈ pm.resolved → rank j < rank i) :
+    ∀ fuel m stack index W s, EvalInv p D n W s stack → m < p.modules.length → (∀ j ∈ stack, rank m < rank j) →
+      (∃ rm, s.modules[m]? = some rm ∧ Started rm.status) →
+      SatT (fun (res : List Nat × Nat) s' => res.1 = stack ∧ ∃ W', W ≼ W' ∧ EvalInv p D n W' s' stack ∧
+          (∃ rm, s'.modules[m]? = some rm ∧ rm.status = .evaluated ∧ rm.cycleRoot = some m) ∧
+          ∀ (j : Nat) (rj : ModuleRecord), s.modules[j]? = some rj → Started rj.status →
+            ∃ rj', s'.modules[j]? = some rj' ∧ Started rj'.status)
+        (fun s' => ∃ W', W ≼ W' ∧ EvalState p D n W' s' ∧ EvalDone p D W' s' ∧
+          ∀ j ∈ stack ++ [m], ∃ rj, s'.modules[j]? = some rj ∧ rj.status = .evaluating)
+        (run (innerModuleEvaluation fuel m stack index) s)
+  | 0, _, _, _, _, _, _, _, _, _ => by simp [innerModuleEvaluation, SatT, Modelled]
+  | fuel + 1, m, stack, index, W, s, hinv, hm, hrk, hstarted => by
+    obtain ⟨r, hr, hrs⟩ := hstarted
+    unfold innerModuleEvaluation
+    rw [run_bind, run_getModule hr]
+    dsimp only
+    obtain ⟨herr, hasync, hst⟩ := hinv.recs m r hr
+    rcases hst with ⟨hun, _⟩ | ⟨menv, pm, henv, hpm, hlk, hreach, hst⟩
+    · rcases hrs with h | h | h <;> rw [hun] at h <;> cases h
+    rcases hst with ⟨hld, hnot⟩ | ⟨hev, hin, _⟩ | ⟨hdone, hnot, hroot, _⟩
+    · simp only [hld, Bool.false_eq_true, ↓reduceIte]
+      rw [run_bind, run_modifyModule hr]
+      dsimp only
+      let r₁ : ModuleRecord :=
+        { r with status := .evaluating, dfsIndex := index, dfsAncestorIndex := index, pendingAsyncDependencies := 0 }
+      let s₁ : State := { s with modules := s.modules.set! m r₁ }
+      have hr₁ : s₁.modules[m]? = some r₁ := getElem?_set!_eq hr
+      have hs₁j : ∀ j, j ≠ m → s₁.modules[j]? = s.modules[j]? := fun j hj => getElem?_set!_ne hj
+      have hstart₁ : ∀ (k : Nat) (rk : ModuleRecord), s.modules[k]? = some rk → Started rk.status →
+          ∃ rk', s₁.modules[k]? = some rk' ∧ Started rk'.status := by
+        intro k rk hk hks
+        by_cases hkm : k = m
+        · subst hkm; exact ⟨r₁, hr₁, .inr (.inl rfl)⟩
+        · exact ⟨rk, by rw [hs₁j k hkm]; exact hk, hks⟩
+      have hinv₁ : EvalInv p D n W s₁ (stack ++ [m]) := by
+        obtain ⟨h1, h2, h3, h4⟩ := typed_withModules (s.modules.set! m r₁) hinv.store hinv.library hinv.closures
+          hinv.global
+        refine ⟨⟨h1, h2, h3, h4, hinv.records.set hr rfl, hinv.cap.withModules _⟩, fun j rj hj => ?_,
+          List.nodup_append.mpr ⟨hinv.nodup, by simp, fun a ha b hb => by simp at hb; subst hb; exact fun h => hnot (h ▸ ha)⟩,
+          fun j hj => ?_⟩
+        · by_cases hjm : j = m
+          · subst hjm
+            rw [hr₁] at hj
+            cases hj
+            refine ⟨herr, hasync, .inr ⟨menv, pm, henv, hpm, hlk.withModules _, fun k hk => ?_,
+              .inr (.inl ⟨rfl, by simp, rfl, rfl⟩)⟩⟩
+            obtain ⟨rk, hrk, hrks⟩ := hreach k hk
+            exact hstart₁ k rk hrk hrks
+          · rw [hs₁j j hjm] at hj
+            obtain ⟨e1, e2, e3⟩ := hinv.recs j rj hj
+            refine ⟨e1, e2, ?_⟩
+            rcases e3 with ⟨h1', h2'⟩ | ⟨menv', pm', he', hpm', hlk', hreach', hst'⟩
+            · exact .inl ⟨h1', by simp [h2', hjm]⟩
+            · refine .inr ⟨menv', pm', he', hpm', hlk'.withModules _, fun k hk => ?_, ?_⟩
+              · obtain ⟨rk, hrk, hrks⟩ := hreach' k hk
+                exact hstart₁ k rk hrk hrks
+              · rcases hst' with ⟨a, b⟩ | ⟨a, b, c, d⟩ | ⟨a, b, c, d⟩
+                · exact .inl ⟨a, by simp [b, hjm]⟩
+                · exact .inr (.inl ⟨a, List.mem_append_left _ b, c, d⟩)
+                · exact .inr (.inr ⟨a, by simp [b, hjm], c, d⟩)
+        · rcases List.mem_append.mp hj with hj | hj
+          · obtain ⟨rj, hrj, hrjs⟩ := hinv.onStack j hj
+            have hjm : j ≠ m := fun h => hnot (h ▸ hj)
+            exact ⟨rj, by rw [hs₁j j hjm]; exact hrj, hrjs⟩
+          · simp at hj; subst hj; exact ⟨r₁, hr₁, rfl⟩
+      obtain ⟨hsrc, hld'⟩ := hinv.records.get hr hpm
+      obtain ⟨decls, sig, hD, _, hmod⟩ := hP.modules m pm hpm
+      have hreq : ∀ q ∈ pm.module.requests, ∃ j, pm.resolved.lookup q = some j ∧ j < p.modules.length := by
+        cases hmod with | mk hpm' hm' hreq => rw [hpm] at hpm'; cases hpm'; subst hm'; exact hreq
+      let P : Nat → Nat × List Nat → State → Prop := fun _ b σ => b.2 = stack ++ [m] ∧ ∃ Wσ, W ≼ Wσ ∧
+        EvalInv p D n Wσ σ (stack ++ [m]) ∧
+        ∀ (j : Nat) (rj : ModuleRecord), s.modules[j]? = some rj → Started rj.status →
+          ∃ rj', σ.modules[j]? = some rj' ∧ Started rj'.status
+      refine satT_bind (satT_forIn P _ r.source.requests _ 0 (fun i hi b σ hP => ?_) (index + 1, stack ++ [m]) s₁
+        ⟨rfl, W, WorldExtends.refl W, hinv₁, hstart₁⟩) (fun b σ hP => ?_)
+      · obtain ⟨hb2, Wσ, hWσ, hinvσ, hmono⟩ := hP
+        have hq : r.source.requests[i] ∈ pm.module.requests := hsrc ▸ List.getElem_mem hi
+        obtain ⟨j, hj, hjn⟩ := hreq _ hq
+        have hj' : r.loaded.lookup r.source.requests[i] = some j := by rw [hld']; exact hj
+        have hrkj : rank j < rank m := hrank m pm hpm _ j (lookup_mem_beq hj)
+        rw [run_bind, show run (importedModule r r.source.requests[i]) σ = (.ok j, σ) by
+          simp [importedModule, ModuleRecord.importedModule?, hj']]
+        dsimp only
+        rw [hb2]
+        obtain ⟨rmσ, hrmσ⟩ := hinvσ.records.exists hpm
+        obtain ⟨_, _, hstm⟩ := hinvσ.recs m rmσ hrmσ
+        have hjs : ∃ rj, σ.modules[j]? = some rj ∧ Started rj.status := by
+          rcases hstm with ⟨_, hn⟩ | ⟨_, _, _, _, _, hreach', _⟩
+          · exact absurd (by simp : m ∈ stack ++ [m]) hn
+          · exact hreach' j (.step hpm hq hj (.refl j))
+        refine satT_bind ((eval_module hP hrank fuel j (stack ++ [m]) b.1 Wσ σ hinvσ hjn (fun x hx => ?_) hjs).mono
+          (fun a s' h => h) (fun s' ⟨W', hW', hes, hed, hev⟩ =>
+            ⟨W', hWσ.trans hW', hes, hed, fun x hx => hev x (List.mem_append_left _ hx)⟩)) (fun x σ' hx => ?_)
+        · rcases List.mem_append.mp hx with hx | hx
+          · exact Nat.lt_trans hrkj (hrk x hx)
+          · simp at hx; subst hx; exact hrkj
+        · obtain ⟨hx1, W', hW', hinv', ⟨rj, hrj, hrjev, hrjroot⟩, hmono'⟩ := hx
+          obtain ⟨herrj, hasyncj, _⟩ := hinv'.recs j rj hrj
+          rw [run_bind, run_getModule hrj]
+          simp only [hrjev, hrjroot, Bool.false_eq_true, ↓reduceIte]
+          rw [run_bind, run_getModule hrj]
+          simp only [herrj]
+          rw [run_bind, run_getModule hrj]
+          simp only [hasyncj, Bool.false_eq_true, ↓reduceIte, run_pure]
+          refine ⟨_, rfl, hx1, W', hWσ.trans hW', hinv', fun j₀ rj₀ h₀ hs₀ => ?_⟩
+          obtain ⟨rj', hrj', hs'⟩ := hmono j₀ rj₀ h₀ hs₀
+          exact hmono' _ _ hrj' hs'
+      · obtain ⟨hb2, Wσ, hWσ, hinvσ, hmono⟩ := hP
+        obtain ⟨rm, hrm⟩ := hinvσ.records.exists hpm
+        obtain ⟨hsrcm, _⟩ := hinvσ.records.get hrm hpm
+        obtain ⟨herrm, hasyncm, hstm⟩ := hinvσ.recs m rm hrm
+        obtain ⟨menvσ, hlkσ, henvσ, hevm, hdfs, hpend⟩ : ∃ menvσ, Linked p D Wσ σ m menvσ ∧
+            rm.environment = some menvσ ∧ rm.status = .evaluating ∧ rm.dfsAncestorIndex = rm.dfsIndex ∧
+            rm.pendingAsyncDependencies = 0 := by
+          rcases hstm with ⟨_, hn⟩ | ⟨menvσ, _, he, _, hlk', _, hst'⟩
+          · exact absurd (by simp : m ∈ stack ++ [m]) hn
+          · rcases hst' with ⟨_, hn⟩ | ⟨a, _, c, d⟩ | ⟨_, hn, _⟩
+            · exact absurd (by simp : m ∈ stack ++ [m]) hn
+            · exact ⟨menvσ, hlk', he, a, c, d⟩
+            · exact absurd (by simp : m ∈ stack ++ [m]) hn
+        have hsusp : Stmt.listSuspends pm.module.body = false := by
+          cases hmod with | mk hpm' hm' _ _ _ _ _ _ hsusp => rw [hpm] at hpm'; cases hpm'; subst hm'; exact hsusp
+        have hnotm : m ∉ stack := hnot
+        rw [run_bind, run_getModule hrm]
+        simp only [hpend, hsrcm, hsusp, Nat.lt_irrefl, decide_false, Bool.false_or, Bool.false_eq_true, ↓reduceIte]
+        rcases fuel with _ | f
+        · simp [executeModule, SatT, Modelled]
+        refine satT_bind (Q₁ := fun _ s₂ => ∃ W₂, Step Wσ σ W₂ s₂ menvσ (Stmt.summaries pm.module.body)
+            (lexNames pm.module.body) ∧ InitIn s₂ menvσ (lexNames pm.module.body)) ?_ (fun _ s₂ hs₂ => ?_)
+        · unfold executeModule
+          rw [run_bind, run_getModule hrm]
+          simp only [henvσ, hsrcm]
+          refine satT_bind ((run_body f hmod hpm hD hlkσ hinvσ.store hinvσ.library hinvσ.closures
+            hinvσ.global).mono (fun c s₂ h => h) (fun s₂ ⟨W₂, hst⟩ =>
+              ⟨W₂, hWσ.trans hst.ext, ⟨hst.ok, hinvσ.library.step hst, hst.closures hinvσ.closures,
+                hinvσ.global.preserve hst.preserves, by rw [hst.preserves.modules]; exact hinvσ.records,
+                hinvσ.cap.step hst⟩, hinvσ.done.preserve hst.preserves hst.ext,
+                fun j hj => by rw [hst.preserves.modules]; exact hinvσ.onStack j hj⟩)) (fun c s₂ hc => ?_)
+          obtain ⟨rfl, W₂, hst, hI⟩ := hc
+          exact ⟨W₂, hst, hI⟩
+        · obtain ⟨W₂, hst, hI⟩ := hs₂
+          have hmod₂ : s₂.modules = σ.modules := hst.preserves.modules
+          have hrm₂ : s₂.modules[m]? = some rm := by rw [hmod₂]; exact hrm
+          rw [run_bind, run_getModule hrm₂]
+          dsimp only
+          let rm₃ : ModuleRecord := { rm with status := .evaluated, cycleRoot := some m, asyncEvaluationOrder := .unset }
+          let s₃ : State := { s₂ with modules := s₂.modules.set! m rm₃ }
+          rw [if_pos hdfs, hb2, idxOf_append_self hnotm, List.drop_left, List.take_left, run_bind, List.forIn_cons,
+            run_bind, run_bind, run_modifyModule hrm₂]
+          simp only [hasyncm, List.forIn_nil, run_pure, ↓reduceIte]
+          have hs₃m : s₃.modules[m]? = some rm₃ := getElem?_set!_eq hrm₂
+          have hs₃j : ∀ j, j ≠ m → s₃.modules[j]? = σ.modules[j]? := fun j hj => by
+            show (s₂.modules.set! m rm₃)[j]? = _
+            rw [getElem?_set!_ne hj, hmod₂]
+          have hstart : ∀ (k : Nat) (rk : ModuleRecord), σ.modules[k]? = some rk → Started rk.status →
+              ∃ rk', s₃.modules[k]? = some rk' ∧ Started rk'.status := by
+            intro k rk hk hks
+            by_cases hkm : k = m
+            · subst hkm; exact ⟨rm₃, hs₃m, .inr (.inr rfl)⟩
+            · exact ⟨rk, by rw [hs₃j k hkm]; exact hk, hks⟩
+          obtain ⟨h1, h2, h3, h4⟩ := typed_withModules (s₂.modules.set! m rm₃) hst.ok (hinvσ.library.step hst)
+            (hst.closures hinvσ.closures) (hinvσ.global.preserve hst.preserves)
+          have hrec₃ : RecordsOf p s₃.modules := by
+            show RecordsOf p (s₂.modules.set! m rm₃)
+            rw [hmod₂]; exact hinvσ.records.set hrm rfl
+          refine ⟨rfl, W₂, hWσ.trans hst.ext, ⟨⟨h1, h2, h3, h4, hrec₃, (hinvσ.cap.step hst).withModules _⟩,
+            fun j rj hj => ?_, (List.nodup_append.mp hinvσ.nodup).1, fun j hj => ?_⟩, ⟨rm₃, hs₃m, rfl, rfl⟩,
+            fun j rj hj hjs => ?_⟩
+          · by_cases hjm : j = m
+            · subst hjm
+              rw [hs₃m] at hj
+              obtain rfl := (Option.some.inj hj).symm
+              obtain ⟨_, _, hstm'⟩ := hinvσ.recs j rm hrm
+              have hreachσ : ∀ k, Reaches p j k → ∃ rk, σ.modules[k]? = some rk ∧ Started rk.status := by
+                rcases hstm' with ⟨_, hn⟩ | ⟨_, _, _, _, _, hr', _⟩
+                · exact absurd (by simp : j ∈ stack ++ [j]) hn
+                · exact hr'
+              refine ⟨herrm, rfl, .inr ⟨menvσ, pm, henvσ, hpm, (hlkσ.preserve hst.preserves hst.ext).withModules _,
+                fun k hk => ?_, .inr (.inr ⟨rfl, hnotm, rfl, hI⟩)⟩⟩
+              obtain ⟨rk, hrk, hrks⟩ := hreachσ k hk
+              exact hstart k rk hrk hrks
+            · rw [hs₃j j hjm] at hj
+              obtain ⟨e1, e2, e3⟩ := hinvσ.recs j rj hj
+              refine ⟨e1, e2, ?_⟩
+              rcases e3 with ⟨a, b⟩ | ⟨menv', pm', he', hpm', hlk', hreach', hst'⟩
+              · exact .inl ⟨a, fun h => b (List.mem_append_left _ h)⟩
+              · refine .inr ⟨menv', pm', he', hpm', (hlk'.preserve hst.preserves hst.ext).withModules _,
+                  fun k hk => ?_, ?_⟩
+                · obtain ⟨rk, hrk, hrks⟩ := hreach' k hk
+                  exact hstart k rk hrk hrks
+                · rcases hst' with ⟨a, b⟩ | ⟨a, b, c, d⟩ | ⟨a, b, c, d⟩
+                  · exact .inl ⟨a, fun h => b (List.mem_append_left _ h)⟩
+                  · refine .inr (.inl ⟨a, ?_, c, d⟩)
+                    rcases List.mem_append.mp b with b | b
+                    · exact b
+                    · simp at b; exact absurd b hjm
+                  · have d' : InitIn s₂ menv' (lexNames pm'.module.body) := d.preserve hst.preserves
+                    exact .inr (.inr ⟨a, fun h => b (List.mem_append_left _ h), c, d'⟩)
+          · obtain ⟨rj, hrj, hrjs⟩ := hinvσ.onStack j (List.mem_append_left _ hj)
+            have hjm : j ≠ m := fun h => hnotm (h ▸ hj)
+            exact ⟨rj, by rw [hs₃j j hjm]; exact hrj, hrjs⟩
+          · obtain ⟨rj', hrj', hs'⟩ := hmono j rj hj hjs
+            exact hstart _ _ hrj' hs'
+    · exact absurd (hrk m hin) (Nat.lt_irrefl _)
+    · simp only [hdone, herr]
+      exact ⟨rfl, W, WorldExtends.refl W, hinv, ⟨r, hr, hdone, hroot⟩, fun j rj h h' => ⟨rj, h, h'⟩⟩
+
 end JS.Types
