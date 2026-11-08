@@ -928,6 +928,7 @@ import Proof.Nbe.TermRoots
 import Proof.Nbe.TermScope
 import Proof.Nbe.TermStore
 import Proof.Nbe.TransportObstruction
+import Proof.Nbe.TypeLevelFootprintBT
 import Proof.Nbe.TypingBodies
 import Proof.Nbe.TypingCacheBT
 import Proof.Nbe.TypingCheckedBT
