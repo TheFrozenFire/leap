@@ -31,7 +31,7 @@ theorem CacheOK.substStore {W G R} (h : CacheOK W G R) (envs substs ids)
     (hpr : ∀ (e : U32) node, envs.val[e.val]? = some node → node.pruned ≠ nbe.ROOT →
       ∃ σ σ', EnvRep ⟨R.names, {R.s with envs, substs, subst_ids := ids}, R.environment⟩ e σ ∧
         EnvRep ⟨R.names, {R.s with envs, substs, subst_ids := ids}, R.environment⟩ node.pruned σ' ∧
-        σ'.subst = σ.subst ∧ (∀ i, node.pruned_mask.val.testBit i → σ'.cell i = σ.cell i) ∧
+        σ'.subst = σ.subst ∧ (∀ i, σ'.cell i = if node.pruned_mask.val.testBit i then σ.cell i else none) ∧
         UsableBy (G.handles.env e) (G.handles.env node.pruned)) :
     CacheOK W G ⟨R.names, {R.s with envs, substs, subst_ids := ids}, R.environment⟩ := by
   exact {
@@ -257,7 +257,7 @@ theorem Inv.appendSubst {W G Δ names self} (h : Inv W G Δ names self)
   have hcache0 := h.cache.ghost (G' := G') rfl rfl (fun _ _ => rfl) hGe
   have hpr : ∀ (e : U32) nd, envs.val[e.val]? = some nd → nd.pruned ≠ nbe.ROOT →
       ∃ σ σ', EnvRep R' e σ ∧ EnvRep R' nd.pruned σ' ∧ σ'.subst = σ.subst ∧
-        (∀ i, nd.pruned_mask.val.testBit i → σ'.cell i = σ.cell i) ∧
+        (∀ i, σ'.cell i = if nd.pruned_mask.val.testBit i then σ.cell i else none) ∧
         UsableBy (G'.handles.env e) (G'.handles.env nd.pruned) := by
     intro e nd hi hne
     rcases hsplit _ _ hi with hi | ⟨_, rfl⟩

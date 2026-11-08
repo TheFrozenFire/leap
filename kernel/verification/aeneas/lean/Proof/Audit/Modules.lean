@@ -722,6 +722,8 @@ import Proof.Nbe.ElimsFootprintBE
 import Proof.Nbe.ElimsLoopFootprintBE
 import Proof.Nbe.EnterBE
 import Proof.Nbe.EnterFootprintBE
+import Proof.Nbe.EnvironmentCellBE
+import Proof.Nbe.EnvironmentRestrictionBE
 import Proof.Nbe.Eta
 import Proof.Nbe.EtaClosure
 import Proof.Nbe.EtaFields
@@ -738,6 +740,7 @@ import Proof.Nbe.FieldsFootprint
 import Proof.Nbe.FootprintBE
 import Proof.Nbe.FootprintNeedsBE
 import Proof.Nbe.FrameGrowth
+import Proof.Nbe.FrameStorageBE
 import Proof.Nbe.Fresh
 import Proof.Nbe.FreshPrefix
 import Proof.Nbe.FullCheckTemplate
@@ -786,6 +789,8 @@ import Proof.Nbe.Joint
 import Proof.Nbe.Judgments
 import Proof.Nbe.KFootprint
 import Proof.Nbe.KeyEnvMemoPrefix
+import Proof.Nbe.KeyEnvironmentBE
+import Proof.Nbe.KeyEnvironmentCacheBE
 import Proof.Nbe.LamArgsFootprintBE
 import Proof.Nbe.LamArgsLoopFootprintBE
 import Proof.Nbe.LambdaClosure
@@ -821,6 +826,8 @@ import Proof.Nbe.MajorFootprint
 import Proof.Nbe.ManyBE
 import Proof.Nbe.ManyFootprintBE
 import Proof.Nbe.ManyLoopFootprintBE
+import Proof.Nbe.MaskWidthBE
+import Proof.Nbe.MaskedEnvironmentBE
 import Proof.Nbe.MaterializeFootprintBT
 import Proof.Nbe.MemoBE
 import Proof.Nbe.MemoClosure1FootprintBE
@@ -849,6 +856,7 @@ import Proof.Nbe.OriginPreservation
 import Proof.Nbe.PeelBE
 import Proof.Nbe.Phases
 import Proof.Nbe.PiClosure
+import Proof.Nbe.PickValuesBE
 import Proof.Nbe.Pis
 import Proof.Nbe.PrefixCodeBE
 import Proof.Nbe.PrefixContracts
@@ -892,6 +900,11 @@ import Proof.Nbe.ProvenanceRename
 import Proof.Nbe.ProvenanceSlot
 import Proof.Nbe.ProvenanceSupport
 import Proof.Nbe.ProvenanceViews
+import Proof.Nbe.PruneMaskBE
+import Proof.Nbe.PushFrameValuesBE
+import Proof.Nbe.PushSelectedValuesBE
+import Proof.Nbe.PushValuesBE
+import Proof.Nbe.PushValuesScanBE
 import Proof.Nbe.QuotFootprint
 import Proof.Nbe.QuoteBinder
 import Proof.Nbe.QuoteBinders

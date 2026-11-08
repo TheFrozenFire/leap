@@ -615,7 +615,7 @@ structure CacheOK (W : World) (G : Ghost) (R : Rd) : Prop where
         (G.handles.val v).Allows Δ) → (G.handles.env f).Allows Δ
   pruned : ∀ (e : nbe.EnvId) (node : nbe.EnvNode), R.s.envs.val[e.val]? = some node →
     node.pruned ≠ nbe.ROOT → ∃ σ σ', EnvRep R e σ ∧ EnvRep R node.pruned σ' ∧
-      σ'.subst = σ.subst ∧ (∀ i, node.pruned_mask.val.testBit i → σ'.cell i = σ.cell i) ∧
+      σ'.subst = σ.subst ∧ (∀ i, σ'.cell i = if node.pruned_mask.val.testBit i then σ.cell i else none) ∧
       UsableBy (G.handles.env e) (G.handles.env node.pruned)
   substIds : ∀ (n : Std.U32) (l : nbe.List) (s : Std.U32),
     Kernel.Model.FiniteMap.lookup R.s.subst_ids.contents (n, l) = some s →
