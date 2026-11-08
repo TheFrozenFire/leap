@@ -71,6 +71,8 @@ pub trait Core {
     fn push_local_raw(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI) -> Expr;
     fn ctx_fvars(&self, c: Ctx) -> Vec<u32>;
     fn ctx_erase(&mut self, c: Ctx, xs: &[u32]) -> Ctx;
+    /// The context `c` extended by the existing fvar `x`.
+    fn ctx_push(&mut self, c: Ctx, x: u32) -> Ctx;
 
     // Metavariables.
     fn new_mvar(&mut self, ty: Expr, kind: MKind) -> Expr;
@@ -258,6 +260,9 @@ impl Core for Meta {
     }
     fn ctx_erase(&mut self, c: Ctx, xs: &[u32]) -> Ctx {
         Meta::ctx_erase(self, c, xs)
+    }
+    fn ctx_push(&mut self, c: Ctx, x: u32) -> Ctx {
+        Meta::push_node_pub(self, c, x)
     }
 
     fn new_mvar(&mut self, ty: Expr, kind: MKind) -> Expr {

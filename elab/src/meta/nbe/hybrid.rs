@@ -176,6 +176,9 @@ impl Core for Hybrid {
     fn ctx_erase(&mut self, c: Ctx, xs: &[u32]) -> Ctx {
         Meta::ctx_erase(&mut self.n.m, c, xs)
     }
+    fn ctx_push(&mut self, c: Ctx, x: u32) -> Ctx {
+        Meta::push_node_pub(&mut self.n.m, c, x)
+    }
 
     fn new_mvar(&mut self, ty: Expr, kind: MKind) -> Expr {
         Meta::new_mvar(&mut self.n.m, ty, kind)
