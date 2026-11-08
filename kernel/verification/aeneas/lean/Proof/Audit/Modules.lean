@@ -929,6 +929,7 @@ import Proof.Nbe.UnderInferLam
 import Proof.Nbe.UnderInferPi
 import Proof.Nbe.UnderLambda
 import Proof.Nbe.UnderPi
+import Proof.Nbe.UnderPrefix
 import Proof.Nbe.UnderProp
 import Proof.Nbe.UnderTelescope
 import Proof.Nbe.UnderTypeLevel
