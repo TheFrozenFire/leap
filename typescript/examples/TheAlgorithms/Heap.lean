@@ -38,6 +38,16 @@ theorem hasNoNaN_noNaN (xs : Array JS.Number) : hasNoNaN xs = some true ↔ NoNa
       | true => simp [NoNaN, Array.mem_def, hn]
       | false => simpa [NoNaN, Array.mem_def, hn] using ih
 
+theorem hasNoNaN_noNaNs (xs : Array JS.Number) : hasNoNaN xs = some true ↔ NoNaNs xs := by
+  rw [hasNoNaN_noNaN]
+  constructor
+  · intro h i hi
+    simpa only [getElem!_pos xs i hi] using h xs[i] (Array.getElem_mem hi)
+  · intro h x hx
+    obtain ⟨i, hi, rfl⟩ := Array.mem_iff_getElem.mp hx
+    simpa only [getElem!_pos xs i hi] using h i hi
+
+attribute [ts_predicate] heap_contract_iff up_contract_iff down_contract_iff
 ts_spec_bridge hasNoNaN_noNaN
 
 theorem compare_eq (h : MinHeap) (a b : JS.Number) : «MinHeap.compare» h a b = some (JS.Shallow.lt a b) := by
@@ -105,37 +115,6 @@ theorem toIntP_floor_half_int (k : Int) (hk : 0 ≤ k ∧ k < 2 ^ 53) :
   rw [show ((k.toNat : Nat) : Int) = k by omega] at this
   exact this
 
-theorem up_of (a : Array JS.Number) (k : Int) (hk : 0 ≤ k)
-    (h1 : ∀ (i : Nat) (h_i : 2 * i + 1 < a.size ∧ ((2 * i + 1 : Nat) : Int) ≠ k),  le a[i]! (a[2 * i + 1]'(by omega)))
-    (h2 : ∀ (i : Nat) (h_i : 2 * i + 2 < a.size ∧ ((2 * i + 2 : Nat) : Int) ≠ k),  le a[i]! (a[2 * i + 2]'(by omega)))
-    (h3 : ∀ (p : Nat), ((2 * p + 1 : Nat) : Int) = k ∨ ((2 * p + 2 : Nat) : Int) = k →
-      ∀ (c : Nat) (h_c : c < a.size ∧ ((c : Int) = ((2 : Nat) : Int) * k + ((1 : Nat) : Int) ∨ (c : Int) = ((2 : Nat) : Int) * k + ((2 : Nat) : Int))),
-        le a[p]! (a[c]'(by omega))) :
-    UpHole a k.toNat := by
-  refine ⟨fun i j hj hij hjk => ?_, fun q c hq hc hkc => ?_⟩
-  · rcases hij with rfl | rfl
-    · simpa (disch := omega) only [getElem!_pos] using h1 i ⟨hj, by omega⟩
-    · simpa (disch := omega) only [getElem!_pos] using h2 i ⟨hj, by omega⟩
-  · simpa (disch := omega) only [getElem!_pos] using h3 q (by unfold Child at hq; omega) c ⟨hc, by unfold Child at hkc; omega⟩
-
-theorem of_up (a : Array JS.Number) (k : Int) (hk : 0 ≤ k) (h : UpHole a k.toNat) :
-    (∀ (i : Nat) (h_i : 2 * i + 1 < a.size ∧ ((2 * i + 1 : Nat) : Int) ≠ k),  le a[i]! (a[2 * i + 1]'(by omega))) ∧
-    (∀ (i : Nat) (h_i : 2 * i + 2 < a.size ∧ ((2 * i + 2 : Nat) : Int) ≠ k),  le a[i]! (a[2 * i + 2]'(by omega))) ∧
-    (∀ (p : Nat), ((2 * p + 1 : Nat) : Int) = k ∨ ((2 * p + 2 : Nat) : Int) = k →
-      ∀ (c : Nat) (h_c : c < a.size ∧ ((c : Int) = ((2 : Nat) : Int) * k + ((1 : Nat) : Int) ∨ (c : Int) = ((2 : Nat) : Int) * k + ((2 : Nat) : Int))),
-        le a[p]! (a[c]'(by omega))) := by
-  refine ⟨fun i ⟨hj, hne⟩ => by simpa (disch := omega) only [getElem!_pos] using h.1 i _ hj (Or.inl rfl) (by omega), fun i ⟨hj, hne⟩ => by simpa (disch := omega) only [getElem!_pos] using h.1 i _ hj (Or.inr rfl) (by omega),
-    fun p hp c ⟨hc, hkc⟩ => by simpa (disch := omega) only [getElem!_pos] using h.2 p c (by unfold Child; omega) hc (by unfold Child; omega)⟩
-
-theorem noNaNs_of (a : Array JS.Number) (h : hasNoNaN a = some true) : NoNaNs a :=
-  fun i hi => by simpa only [getElem!_pos a i hi] using (hasNoNaN_noNaN a).mp h a[i] (Array.getElem_mem hi)
-
-theorem of_noNaNs (a : Array JS.Number) (h : NoNaNs a) : hasNoNaN a = some true := by
-  apply (hasNoNaN_noNaN a).mpr
-  intro x hx
-  obtain ⟨i, hi, rfl⟩ := Array.mem_iff_getElem.mp hx
-  simpa only [getElem!_pos a i hi] using h i hi
-
 theorem «MinHeap.bubbleUp».loop_1.preserved := by
   simp only [«MinHeap.bubbleUp».loop_1.frame, «MinHeap.bubbleUp».loop_1.invariant] at hframe hinv
   obtain ⟨hlt, hu1, hu2, hu3, hnan, hperm⟩ := hinv
@@ -144,8 +123,8 @@ theorem «MinHeap.bubbleUp».loop_1.preserved := by
   by_cases h0 : 0 < s.index
   · have hc : «MinHeap.bubbleUp».loop_1.cond s = some true := by simp [«MinHeap.bubbleUp».loop_1.cond, h0]
     rw [hc]
-    have hU := up_of s.this.heap s.index (by omega) hu1 hu2 hu3
-    have hN := noNaNs_of _ hnan
+    have hU := (by simpa (disch := omega) only [JS.Contract.Tag, ts_predicate] using (show _ ∧ _ ∧ _ from ⟨hu1, hu2, hu3⟩) : UpHole s.this.heap s.index.toNat)
+    have hN := (hasNoNaN_noNaNs _).mp hnan
     have hp := toIntP_floor_half_int (s.index - 1) ⟨by omega, by omega⟩
     obtain ⟨r, hr, hrv⟩ := isRightlyPlaced_spec s.this s.index ((s.index - 1) / 2) (by omega) ⟨by omega, by omega⟩ ⟨by omega, by omega⟩
     obtain ⟨w, hw, hwv⟩ := swap_spec s.this ((s.index - 1) / 2) s.index (by omega) ⟨by omega, by omega⟩ ⟨by omega, by omega⟩
@@ -164,10 +143,9 @@ theorem «MinHeap.bubbleUp».loop_1.preserved := by
       refine ⟨⟨?_, ?_⟩, ?_⟩
       · simp only [«MinHeap.bubbleUp».loop_1.frame]; omega
       · simp only [«MinHeap.bubbleUp».loop_1.invariant, hwv, size_sw]
-        obtain ⟨g1, g2, g3⟩ := of_up (sw s.this.heap ((s.index.toNat - 1) / 2) s.index.toNat) ((s.index - 1) / 2) (by omega)
-          (by rw [e]; exact hstep)
+        obtain ⟨g1, g2, g3⟩ := (up_contract_iff _ ((s.index - 1) / 2) (by omega)).mpr (by rw [e]; exact hstep)
         simp only [size_sw] at g1 g2 g3
-        exact ⟨by omega, g1, g2, g3, by simpa using of_noNaNs _ (sw_noNaNs hpk hk hN), (sw_perm hpk hk).trans hperm⟩
+        exact ⟨by omega, g1, g2, g3, by simpa using (hasNoNaN_noNaNs _).mpr (sw_noNaNs hpk hk hN), (sw_perm hpk hk).trans hperm⟩
       · simp only [«MinHeap.bubbleUp».loop_1.measure]; omega
   · have hc : «MinHeap.bubbleUp».loop_1.cond s = some false := by simp [«MinHeap.bubbleUp».loop_1.cond, h0]
     rw [hc]; simp
@@ -182,13 +160,13 @@ theorem bubbleUp_post (this : MinHeap) (index : Int) (hok_0 : this.heap.size ≤
   subst hr
   rcases hexit with ⟨⟨_, hlt, hu1, hu2, hu3, hnan, hperm⟩, hc⟩ | ⟨s₀, ⟨⟨hidx, hpar⟩, hlt, hu1, hu2, hu3, hnan, hperm⟩, hc, hb, hbreak⟩
   · simp only [Option.some.injEq, decide_eq_false_iff_not] at hc
-    refine ⟨fun i j hj hij => ?_, noNaNs_of _ hnan, hperm⟩
+    refine ⟨fun i j hj hij => ?_, (hasNoNaN_noNaNs _).mp hnan, hperm⟩
     rcases hij with rfl | rfl
     · simpa (disch := omega) only [getElem!_pos] using hu1 i ⟨hj, by omega⟩
     · simpa (disch := omega) only [getElem!_pos] using hu2 i ⟨hj, by omega⟩
   · simp only [Option.some.injEq, decide_eq_true_eq] at hc
     have hsz : s₀.this.heap.size ≤ 4294967295 := by have := hperm.length_eq; simp at this; omega
-    have hU := up_of s₀.this.heap s₀.index (by omega) hu1 hu2 hu3
+    have hU := (by simpa (disch := omega) only [JS.Contract.Tag, ts_predicate] using (show _ ∧ _ ∧ _ from ⟨hu1, hu2, hu3⟩) : UpHole s₀.this.heap s₀.index.toNat)
     have hp := toIntP_floor_half_int (s₀.index - 1) ⟨by omega, by omega⟩
     obtain ⟨b, hrp, hbv⟩ := isRightlyPlaced_spec s₀.this s₀.index ((s₀.index - 1) / 2) hsz ⟨by omega, by omega⟩ ⟨by omega, by omega⟩
     obtain ⟨w, hw, hwv⟩ := swap_spec s₀.this ((s₀.index - 1) / 2) s₀.index hsz ⟨by omega, by omega⟩ ⟨by omega, by omega⟩
@@ -202,7 +180,7 @@ theorem bubbleUp_post (this : MinHeap) (index : Int) (hok_0 : this.heap.size ≤
       subst hb
       have e : ((s₀.index - 1) / 2).toNat = (s₀.index.toNat - 1) / 2 := by omega
       rw [e] at hbv
-      exact ⟨up_done hU (Or.inr hbv.symm), noNaNs_of _ hnan, hperm⟩
+      exact ⟨up_done hU (Or.inr hbv.symm), (hasNoNaN_noNaNs _).mp hnan, hperm⟩
 theorem «MinHeap.bubbleUp».ensures_1 := by
   intro r hr
   intro i hi
@@ -212,28 +190,6 @@ theorem «MinHeap.bubbleUp».ensures_2 := by
   intro r hr
   intro i hi
   simpa (disch := omega) only [getElem!_pos] using (bubbleUp_post this index hok_0 hok_1 requires_1 requires_2 requires_3 requires_4 requires_5 r hr).1 i _ hi (Or.inr rfl)
-
-theorem down_of (a : Array JS.Number) (k : Int) (hk : 0 ≤ k)
-    (h1 : ∀ (i : Nat) (h_i : 2 * i + 1 < a.size ∧ (i : Int) ≠ k),  le a[i]! (a[2 * i + 1]'(by omega)))
-    (h2 : ∀ (i : Nat) (h_i : 2 * i + 2 < a.size ∧ (i : Int) ≠ k),  le a[i]! (a[2 * i + 2]'(by omega)))
-    (h3 : ∀ (p : Nat), ((2 * p + 1 : Nat) : Int) = k ∨ ((2 * p + 2 : Nat) : Int) = k →
-      ∀ (c : Nat) (h_c : c < a.size ∧ ((c : Int) = ((2 : Nat) : Int) * k + ((1 : Nat) : Int) ∨ (c : Int) = ((2 : Nat) : Int) * k + ((2 : Nat) : Int))),
-        le a[p]! (a[c]'(by omega))) :
-    DownHole a k.toNat := by
-  refine ⟨fun i j hj hij hik => ?_, fun q c hq hc hkc => ?_⟩
-  · rcases hij with rfl | rfl
-    · simpa (disch := omega) only [getElem!_pos] using h1 i ⟨hj, by omega⟩
-    · simpa (disch := omega) only [getElem!_pos] using h2 i ⟨hj, by omega⟩
-  · simpa (disch := omega) only [getElem!_pos] using h3 q (by unfold Child at hq; omega) c ⟨hc, by unfold Child at hkc; omega⟩
-
-theorem of_down (a : Array JS.Number) (k : Int) (hk : 0 ≤ k) (h : DownHole a k.toNat) :
-    (∀ (i : Nat) (h_i : 2 * i + 1 < a.size ∧ (i : Int) ≠ k),  le a[i]! (a[2 * i + 1]'(by omega))) ∧
-    (∀ (i : Nat) (h_i : 2 * i + 2 < a.size ∧ (i : Int) ≠ k),  le a[i]! (a[2 * i + 2]'(by omega))) ∧
-    (∀ (p : Nat), ((2 * p + 1 : Nat) : Int) = k ∨ ((2 * p + 2 : Nat) : Int) = k →
-      ∀ (c : Nat) (h_c : c < a.size ∧ ((c : Int) = ((2 : Nat) : Int) * k + ((1 : Nat) : Int) ∨ (c : Int) = ((2 : Nat) : Int) * k + ((2 : Nat) : Int))),
-        le a[p]! (a[c]'(by omega))) := by
-  refine ⟨fun i ⟨hj, hne⟩ => by simpa (disch := omega) only [getElem!_pos] using h.1 i _ hj (Or.inl rfl) (by omega), fun i ⟨hj, hne⟩ => by simpa (disch := omega) only [getElem!_pos] using h.1 i _ hj (Or.inr rfl) (by omega),
-    fun p hp c ⟨hc, hkc⟩ => by simpa (disch := omega) only [getElem!_pos] using h.2 p c (by unfold Child; omega) hc (by unfold Child; omega)⟩
 
 theorem toIntP_ofInt' (k : Int) (hk : k.natAbs ≤ 2 ^ 53) : JS.Shallow.toIntP (JS.Number.ofInt k) = some k :=
   JS.Shallow.toIntP_ofInt k hk
@@ -290,8 +246,8 @@ theorem «MinHeap.sinkDown».loop_1.preserved := by
   by_cases h0 : s.leftChildIndex < s.this.heap.size
   · have hc : «MinHeap.sinkDown».loop_1.cond s = some true := by simp [«MinHeap.sinkDown».loop_1.cond, size_eq, h0]
     rw [hc]
-    have hD := down_of s.this.heap s.index hk0 hd1 hd2 hd3
-    have hN := noNaNs_of _ hnan
+    have hD := (by simpa (disch := omega) only [JS.Contract.Tag, ts_predicate] using (show _ ∧ _ ∧ _ from ⟨hd1, hd2, hd3⟩) : DownHole s.this.heap s.index.toNat)
+    have hN := (hasNoNaN_noNaNs _).mp hnan
     obtain ⟨c, hgc, hcv⟩ := getChildIndexToSwap_spec s.this s.leftChildIndex s.rightChildIndex hsz ⟨by omega, by omega⟩ (by omega)
     have hc0 : 0 ≤ c ∧ c < s.this.heap.size ∧ (c = s.leftChildIndex ∨ c = s.rightChildIndex) := by
       rw [hcv]; split
@@ -314,9 +270,9 @@ theorem «MinHeap.sinkDown».loop_1.preserved := by
       refine ⟨⟨?_, ?_⟩, ?_⟩
       · simp only [«MinHeap.sinkDown».loop_1.frame]; omega
       · simp only [«MinHeap.sinkDown».loop_1.invariant, hwv, size_sw]
-        obtain ⟨g1, g2, g3⟩ := of_down (sw s.this.heap c.toNat s.index.toNat) c (by omega) hstep
+        obtain ⟨g1, g2, g3⟩ := (down_contract_iff _ c (by omega)).mpr hstep
         simp only [size_sw] at g1 g2 g3
-        exact ⟨by omega, by omega, g1, g2, g3, by simpa using of_noNaNs _ (sw_noNaNs hcn hkn hN), (sw_perm hcn hkn).trans hperm⟩
+        exact ⟨by omega, by omega, g1, g2, g3, by simpa using (hasNoNaN_noNaNs _).mpr (sw_noNaNs hcn hkn hN), (sw_perm hcn hkn).trans hperm⟩
       · simp only [«MinHeap.sinkDown».loop_1.measure, hwv, size_sw, JS.Shallow.len]; omega
   · have hc : «MinHeap.sinkDown».loop_1.cond s = some false := by simp [«MinHeap.sinkDown».loop_1.cond, size_eq, h0]
     rw [hc]; simp
@@ -343,11 +299,11 @@ theorem sinkDown_post (this : MinHeap) (hok_0 : this.heap.size ≤ 4294967295) (
     dsimp only
     simp only [JS.Shallow.SM.LoopExit, «MinHeap.sinkDown».loop_1.frame, «MinHeap.sinkDown».loop_1.invariant] at hex
     rcases hex with ⟨⟨_, ⟨hk0, -⟩, ⟨hleft, hright⟩, hd1, hd2, hd3, hnan, hperm⟩, hc⟩ | ⟨s₀, ⟨_, ⟨hk0, -⟩, ⟨hleft, hright⟩, hd1, hd2, hd3, hnan, hperm⟩, hc, hb⟩
-    · have hD := down_of s'.this.heap s'.index hk0 hd1 hd2 hd3
+    · have hD := (by simpa (disch := omega) only [JS.Contract.Tag, ts_predicate] using (show _ ∧ _ ∧ _ from ⟨hd1, hd2, hd3⟩) : DownHole s'.this.heap s'.index.toNat)
       simp [«MinHeap.sinkDown».loop_1.cond, size_eq] at hc
-      exact ⟨down_done hD (Or.inl (by omega)), noNaNs_of _ hnan, hperm⟩
-    · have hD := down_of s₀.this.heap s₀.index hk0 hd1 hd2 hd3
-      have hN := noNaNs_of _ hnan
+      exact ⟨down_done hD (Or.inl (by omega)), (hasNoNaN_noNaNs _).mp hnan, hperm⟩
+    · have hD := (by simpa (disch := omega) only [JS.Contract.Tag, ts_predicate] using (show _ ∧ _ ∧ _ from ⟨hd1, hd2, hd3⟩) : DownHole s₀.this.heap s₀.index.toNat)
+      have hN := (hasNoNaN_noNaNs _).mp hnan
       have hsz : s₀.this.heap.size ≤ 4294967295 := by have := hperm.length_eq; simp at this; omega
       simp [«MinHeap.sinkDown».loop_1.cond, size_eq] at hc
       obtain ⟨c, hgc, hcv⟩ := getChildIndexToSwap_spec s₀.this s₀.leftChildIndex s₀.rightChildIndex hsz ⟨by omega, by omega⟩ (by omega)
@@ -403,21 +359,13 @@ theorem «MinHeap.sinkDown».ensures_2 := by
 
 theorem «MinHeap.sinkDown».ensures_3 := by
   intro r hr
-  exact of_noNaNs _ (sinkDown_post this hok_0 requires_1 requires_2 requires_3 r hr).2.1
+  exact (hasNoNaN_noNaNs _).mpr (sinkDown_post this hok_0 requires_1 requires_2 requires_3 r hr).2.1
 
 theorem «MinHeap.sinkDown».ensures_4 := by
   intro r hr
   exact (sinkDown_post this hok_0 requires_1 requires_2 requires_3 r hr).2.2
-theorem inv_iff (h : MinHeap) : «MinHeap».Inv h ↔ HeapOrd h.heap ∧ NoNaNs h.heap := by
-  simp only [«MinHeap».Inv]
-  constructor
-  · rintro ⟨h1, h2, h3⟩
-    refine ⟨fun i j hj hij => ?_, noNaNs_of _ h3⟩
-    rcases hij with rfl | rfl
-    · simpa (disch := omega) only [getElem!_pos] using h1 i hj
-    · simpa (disch := omega) only [getElem!_pos] using h2 i hj
-  · rintro ⟨hH, hN⟩
-    exact ⟨fun i hi => by simpa (disch := omega) only [getElem!_pos] using hH i _ hi (Or.inl rfl), fun i hi => by simpa (disch := omega) only [getElem!_pos] using hH i _ hi (Or.inr rfl), of_noNaNs _ hN⟩
+@[ts_predicate] theorem inv_iff (h : MinHeap) : «MinHeap».Inv h ↔ HeapOrd h.heap ∧ NoNaNs h.heap := by
+  simp only [«MinHeap».Inv, heap_contract_iff, ← hasNoNaN_noNaNs]
 
 theorem insert_run (this : MinHeap) (value : JS.Number) (hn : this.heap.size < 4294967295) :
     «MinHeap.insert» this value = («MinHeap.bubbleUp» ⟨this.heap.push value⟩ this.heap.size).map (fun r => ((), r.2)) := by
@@ -437,11 +385,11 @@ theorem bubbleUp_push (this : MinHeap) (value : JS.Number) (hn : this.heap.size 
     by_cases h : i < this.heap.size
     · rw [get_push_lt h]; exact hN i h
     · rw [show i = this.heap.size by omega]; simpa using hv
-  obtain ⟨g1, g2, g3⟩ := of_up (this.heap.push value) (this.heap.size : Int) (by omega) (by simpa using hU)
+  obtain ⟨g1, g2, g3⟩ := (up_contract_iff _ (this.heap.size : Int) (by omega)).mpr (by simpa using hU)
   have r1 : ((this.heap.size : Nat) : Int) < (((this.heap.push value).size : Nat) : Int) := by simp; omega
   obtain ⟨w, hw, -⟩ := «MinHeap.bubbleUp_spec» ⟨this.heap.push value⟩ this.heap.size (by simp; omega) (by simp; omega)
-    r1 g1 g2 g3 (of_noNaNs _ hN')
-  exact ⟨w, hw, bubbleUp_post ⟨this.heap.push value⟩ this.heap.size (by simp; omega) (by simp; omega) r1 g1 g2 g3 (of_noNaNs _ hN') w hw⟩
+    r1 g1 g2 g3 ((hasNoNaN_noNaNs _).mpr hN')
+  exact ⟨w, hw, bubbleUp_post ⟨this.heap.push value⟩ this.heap.size (by simp; omega) (by simp; omega) r1 g1 g2 g3 ((hasNoNaN_noNaNs _).mpr hN') w hw⟩
 
 theorem «MinHeap.insert».returns := by
   obtain ⟨hH, hN⟩ := (inv_iff this).1 invariant
@@ -493,7 +441,7 @@ theorem sinkDown_popRoot (this : MinHeap) (hn : this.heap.size ≤ 4294967295) (
     ∃ w, «MinHeap.sinkDown» ⟨popRoot this.heap⟩ = some w ∧
       HeapOrd w.2.heap ∧ NoNaNs w.2.heap ∧ w.2.heap.toList.Perm (popRoot this.heap).toList := by
   obtain ⟨g1, g2⟩ := popRoot_reqs this.heap h0 hH
-  have g3 := of_noNaNs _ (popRoot_noNaNs h0 hN)
+  have g3 := (hasNoNaN_noNaNs _).mpr (popRoot_noNaNs h0 hN)
   have hok : (popRoot this.heap).size ≤ 4294967295 := by rw [popRoot_size]; omega
   obtain ⟨w, hw, -⟩ := «MinHeap.sinkDown_spec» ⟨popRoot this.heap⟩ hok g1 g2 g3
   exact ⟨w, hw, sinkDown_post ⟨popRoot this.heap⟩ hok g1 g2 g3 w hw⟩
@@ -557,8 +505,8 @@ theorem «MinHeap.insert».«MinHeap.bubbleUp_1».requires := by
     by_cases h : i < this.heap.size
     · rw [get_push_lt h]; exact hN i h
     · rw [show i = this.heap.size by omega]; simpa using requires_1.2
-  obtain ⟨g1, g2, g3⟩ := of_up (this.heap.push value) (this.heap.size : Int) (by omega) (by simpa using hU)
-  exact ⟨by simp; omega, by omega, by simp; omega, g1, g2, g3, of_noNaNs _ hN'⟩
+  obtain ⟨g1, g2, g3⟩ := (up_contract_iff _ (this.heap.size : Int) (by omega)).mpr (by simpa using hU)
+  exact ⟨by simp; omega, by omega, by simp; omega, g1, g2, g3, (hasNoNaN_noNaNs _).mpr hN'⟩
 
 theorem «MinHeap.extract».«MinHeap.sinkDown_1».requires := by
   intro s hs
@@ -575,5 +523,5 @@ theorem «MinHeap.extract».«MinHeap.sinkDown_1».requires := by
   subst hs
   obtain ⟨hH, hN⟩ := (inv_iff this).1 invariant
   obtain ⟨g1, g2⟩ := popRoot_reqs this.heap h0 hH
-  exact ⟨by simp only [popRoot_size]; omega, g1, g2, of_noNaNs _ (popRoot_noNaNs h0 hN)⟩
+  exact ⟨by simp only [popRoot_size]; omega, g1, g2, (hasNoNaN_noNaNs _).mpr (popRoot_noNaNs h0 hN)⟩
 end TheAlgorithms
