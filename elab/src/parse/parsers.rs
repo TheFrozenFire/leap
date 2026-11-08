@@ -10,7 +10,7 @@ use super::tokens::TokenTable;
 use crate::env::Env;
 use crate::expr::{E, Expr, Exprs};
 use crate::name::{Name, Names};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::Value;
 use std::rc::Rc;
 
@@ -83,6 +83,15 @@ impl Consts {
     }
 }
 
+/// A parser-extension entry (Lean's `ParserExtension.OLeanEntry` without node kinds): the parser of a
+/// `Parser`, `TrailingParser`, `ParserDescr` or `TrailingParserDescr` declaration is read from the
+/// environment.
+pub enum Entry {
+    Token(Rc<str>),
+    Category { cat: Name, decl: Name, behavior: Behavior },
+    Parser { cat: Name, decl: Name, prio: u32 },
+}
+
 /// The parsers of an environment.
 pub struct Parsers {
     pub g: Graph,
@@ -94,6 +103,8 @@ pub struct Parsers {
     aliases: FxHashMap<Name, V>,
     /// Parser declarations compiled so far, with whether they are leading.
     decls: FxHashMap<Name, (bool, Pid)>,
+    /// The entries of the modules read so far.
+    modules: FxHashMap<String, Rc<Vec<(Option<Name>, Scoped)>>>,
     /// `antiquotExpr`, the module header's parser and token table, and the top-level command parser.
     pub antiquot_expr: Pid,
     pub header: Pid,
@@ -132,6 +143,7 @@ impl Parsers {
             builtin: Scope { tokens: TokenTable::default(), cats: FxHashMap::default(), scoped: Default::default(), active: Default::default() },
             aliases: FxHashMap::default(),
             decls: FxHashMap::default(),
+            modules: FxHashMap::default(),
             antiquot_expr: 0,
             header: 0,
             header_tokens: TokenTable::default(),
@@ -144,7 +156,7 @@ impl Parsers {
             let mut regs = Vec::new();
             ps.registrations(src, v, &mut regs);
             for (head, args) in regs {
-                if let Err(e) = ps.register(src, head, &args) {
+                if let Err(e) = ps.builtin_registration(src, head, &args) {
                     panic!("initializer {}: {e}", src.names.display(d));
                 }
             }
@@ -195,7 +207,7 @@ impl Parsers {
         }
     }
 
-    fn register(&mut self, src: &mut Src, head: Name, args: &[Expr]) -> R<()> {
+    fn builtin_registration(&mut self, src: &mut Src, head: Name, args: &[Expr]) -> R<()> {
         let empty = Rc::new(Vec::new());
         if head == self.c.register_category {
             let decl = self.eval(src, |e| e.eval(&empty, args[1]).and_then(|v| e.name(&Eval::thunk(v))))?;
@@ -237,7 +249,7 @@ impl Parsers {
     }
 
     /// The parser of a declaration (`mkParserOfConstant`), with whether it is leading.
-    pub fn parser_of_decl(&mut self, src: &mut Src, scope: &Scope, decl: Name) -> R<(bool, Pid)> {
+    pub fn parser_of_decl(&mut self, src: &mut Src, cats: &FxHashSet<Name>, decl: Name) -> R<(bool, Pid)> {
         if let Some(&r) = self.decls.get(&decl) {
             return Ok(r);
         }
@@ -247,16 +259,18 @@ impl Parsers {
             (ty == self.c.parser, self.eval(src, |e| e.parser_of(decl))?)
         } else if ty == self.c.descr || ty == self.c.trailing_descr {
             let v = self.eval(src, |e| e.eval(&Rc::new(Vec::new()), c.value().expect("parser description")))?;
-            (ty == self.c.descr, self.compile(src, scope, v)?)
+            (ty == self.c.descr, self.compile(src, cats, v)?)
         } else {
             return Err(format!("unexpected parser type of {}", src.names.display(decl)));
         };
         self.decls.insert(decl, r);
+        self.g.info(r.1);
+        self.g.decls.insert(decl, r.1);
         Ok(r)
     }
 
     /// `compileParserDescr`.
-    fn compile(&mut self, src: &mut Src, scope: &Scope, d: V) -> R<Pid> {
+    fn compile(&mut self, src: &mut Src, cats: &FxHashSet<Name>, d: V) -> R<Pid> {
         let V::App(Head::Ctor(c), args) = d else { return Err("parser description".into()) };
         let ctor = *self.c.descr_ctors.get(&c).ok_or("parser description constructor")?;
         let args: Vec<V> = self.eval(src, |e| args.iter().map(|a| e.force_pub(a)).collect::<R<Vec<V>>>())?;
@@ -273,7 +287,7 @@ impl Parsers {
                 }
                 let mut ps = Vec::new();
                 for a in &args[1..] {
-                    ps.push(self.compile(src, scope, a.clone())?);
+                    ps.push(self.compile(src, cats, a.clone())?);
                 }
                 self.eval(src, |e| {
                     let mut v = e.force_pub(&aargs[1])?;
@@ -284,12 +298,12 @@ impl Parsers {
                 })
             }
             "node" => {
-                let p = self.compile(src, scope, args[2].clone())?;
+                let p = self.compile(src, cats, args[2].clone())?;
                 let f = self.c.leading_node;
                 self.eval(src, |e| e.apply_parser(f, vec![args[0].clone(), args[1].clone(), V::P(p)]))
             }
             "nodeWithAntiquot" => {
-                let p = self.compile(src, scope, args[2].clone())?;
+                let p = self.compile(src, cats, args[2].clone())?;
                 let (f, wc) = (self.c.node_with_antiquot, self.c.with_cache);
                 self.eval(src, |e| {
                     let t = e.of_bool_v(true);
@@ -298,13 +312,13 @@ impl Parsers {
                 })
             }
             "sepBy" | "sepBy1" => {
-                let p = self.compile(src, scope, args[0].clone())?;
-                let psep = self.compile(src, scope, args[2].clone())?;
+                let p = self.compile(src, cats, args[0].clone())?;
+                let psep = self.compile(src, cats, args[2].clone())?;
                 let f = if ctor == "sepBy" { self.c.sep_by } else { self.c.sep_by1 };
                 self.eval(src, |e| e.apply_parser(f, vec![V::P(p), args[1].clone(), V::P(psep), args[3].clone()]))
             }
             "trailingNode" => {
-                let p = self.compile(src, scope, args[3].clone())?;
+                let p = self.compile(src, cats, args[3].clone())?;
                 let f = self.c.trailing_node;
                 self.eval(src, |e| e.apply_parser(f, vec![args[0].clone(), args[1].clone(), args[2].clone(), V::P(p)]))
             }
@@ -322,11 +336,11 @@ impl Parsers {
             }
             "parser" => {
                 let n = name(src, self, &args[0])?;
-                Ok(self.parser_of_decl(src, scope, n)?.1)
+                Ok(self.parser_of_decl(src, cats, n)?.1)
             }
             "cat" => {
                 let n = name(src, self, &args[0])?;
-                if !scope.cats.contains_key(&n) {
+                if !cats.contains(&n) {
                     return Err(format!("unknown parser category `{}`", src.names.display(n)));
                 }
                 let f = self.c.category_parser;
@@ -342,16 +356,10 @@ impl Parsers {
         let mut scope = self.builtin.clone();
         let mut scoped: FxHashMap<Name, Vec<Scoped>> = FxHashMap::default();
         for m in export.visible(imports) {
-            for e in &export.modules[m].entries {
-                let r = match e.get("scoped") {
-                    None => self.add_entry(src, &mut scope, e),
-                    Some(ns) => {
-                        let ns = name_in(src.names, ns);
-                        self.scoped_entry(src, &scope, e).map(|x| scoped.entry(ns).or_default().extend(x))
-                    }
-                };
-                if let Err(err) = r {
-                    self.failures.push((Name::ANON, format!("{m}: {err}")));
+            for (ns, e) in self.module_entries(src, export, &scope, m).iter() {
+                match ns {
+                    None => scope.apply(e),
+                    Some(ns) => scoped.entry(*ns).or_default().push(e.clone()),
                 }
             }
         }
@@ -359,49 +367,77 @@ impl Parsers {
         scope
     }
 
-    /// A scoped entry, read for activation.
-    fn scoped_entry(&mut self, src: &mut Src, scope: &Scope, e: &Value) -> R<Option<Scoped>> {
-        if let Some(t) = e.get("token").and_then(Value::as_str) {
-            return Ok(Some(Scoped::Token(t.into())));
+    /// A module's entries, with the namespace each scoped one is scoped to, read once.
+    fn module_entries(&mut self, src: &mut Src, export: &Export, scope: &Scope, m: &str) -> Rc<Vec<(Option<Name>, Scoped)>> {
+        if let Some(es) = self.modules.get(m) {
+            return es.clone();
         }
-        if let Some(c) = e.get("category") {
-            let cat = name_in(src.names, c);
-            let decl = name_in(src.names, &e["decl"]);
-            let behavior = behavior_of(&e["behavior"]);
-            let f = self.c.mk_category_antiquot;
-            let antiquot = self.eval(src, |e| e.apply_parser(f, vec![V::Name(cat)]))?;
-            return Ok(Some(Scoped::Category(cat, Category { decl, behavior, tables: Tables::default(), antiquot, decls: FxHashMap::default() })));
+        let mut out = Vec::new();
+        // The categories syntax may refer to: those in scope, and those the module declares before.
+        let mut cats: FxHashSet<Name> = scope.cats.keys().copied().collect();
+        for e in &export.modules[m].entries {
+            let ns = e.get("scoped").map(|ns| name_in(src.names, ns));
+            match self.entry(src, &cats, e) {
+                Ok(Some(x)) => {
+                    if let Scoped::Category(c, _) = &x {
+                        cats.insert(*c);
+                    }
+                    out.push((ns, x))
+                }
+                Ok(None) => {}
+                Err(err) => self.failures.push((Name::ANON, format!("{m}: {err}"))),
+            }
         }
-        if let Some(d) = e.get("parser") {
-            let decl = name_in(src.names, d);
-            let cat = name_in(src.names, &e["cat"]);
-            let prio = e["prio"].as_u64().expect("priority") as u32;
-            let (leading, p) = self.parser_of_decl(src, scope, decl).map_err(|e| format!("{}: {e}", src.names.display(decl)))?;
-            let first = self.g.info(p).first.clone();
-            return Ok(Some(Scoped::Parser { cat, decl, leading, p, prio, first }));
-        }
-        Ok(None)
+        let out = Rc::new(out);
+        self.modules.insert(m.to_string(), out.clone());
+        out
     }
 
-    /// Add a parser-extension entry (`ParserExtension.addEntryImpl`).
-    pub fn add_entry(&mut self, src: &mut Src, scope: &mut Scope, e: &Value) -> R<()> {
-        if let Some(t) = e.get("token").and_then(Value::as_str) {
-            scope.tokens.insert(t);
+    /// An exported entry (`ParseExport.lean`'s form): node kinds are none of the parser's business.
+    fn entry(&mut self, src: &mut Src, cats: &FxHashSet<Name>, e: &Value) -> R<Option<Scoped>> {
+        let entry = if let Some(t) = e.get("token").and_then(Value::as_str) {
+            Entry::Token(t.into())
         } else if let Some(c) = e.get("category") {
-            let cat = name_in(src.names, c);
-            let decl = name_in(src.names, &e["decl"]);
-            let behavior = behavior_of(&e["behavior"]);
-            if !scope.cats.contains_key(&cat) {
+            Entry::Category { cat: name_in(src.names, c), decl: name_in(src.names, &e["decl"]), behavior: behavior_of(&e["behavior"]) }
+        } else if let Some(d) = e.get("parser") {
+            Entry::Parser { cat: name_in(src.names, &e["cat"]), decl: name_in(src.names, d), prio: e["prio"].as_u64().expect("priority") as u32 }
+        } else {
+            return Ok(None);
+        };
+        self.read(src, cats, &entry).map(Some)
+    }
+
+    /// An entry with its parser read (`ParserExtension.OLeanEntry.toEntry`), the categories in scope being
+    /// `cats`.
+    pub fn read(&mut self, src: &mut Src, cats: &FxHashSet<Name>, e: &Entry) -> R<Scoped> {
+        Ok(match *e {
+            Entry::Token(ref t) => Scoped::Token(t.clone()),
+            Entry::Category { cat, decl, behavior } => {
                 let f = self.c.mk_category_antiquot;
                 let antiquot = self.eval(src, |e| e.apply_parser(f, vec![V::Name(cat)]))?;
-                scope.cats.insert(cat, Category { decl, behavior, tables: Tables::default(), antiquot, decls: FxHashMap::default() });
+                Scoped::Category(cat, Category { decl, behavior, tables: Tables::default(), antiquot, decls: FxHashMap::default() })
             }
-        } else if let Some(d) = e.get("parser") {
-            let decl = name_in(src.names, d);
-            let cat = name_in(src.names, &e["cat"]);
-            let prio = e["prio"].as_u64().expect("priority") as u32;
-            let (leading, p) = self.parser_of_decl(src, scope, decl).map_err(|e| format!("{}: {e}", src.names.display(decl)))?;
-            add_parser(&mut self.g, scope, cat, decl, leading, p, prio)?;
+            Entry::Parser { cat, decl, prio } => {
+                let (leading, p) = self.parser_of_decl(src, cats, decl).map_err(|e| format!("{}: {e}", src.names.display(decl)))?;
+                let first = self.g.info(p).first.clone();
+                Scoped::Parser { cat, decl, leading, p, prio, first }
+            }
+        })
+    }
+
+    /// Register an entry the file makes (`parserExtension.add`): global entries take effect at once, scoped
+    /// ones when their namespace is active.
+    pub fn register(&mut self, src: &mut Src, scope: &mut Scope, e: &Entry, scoped: Option<Name>) -> R<()> {
+        let cats = scope.cats.keys().copied().collect();
+        let x = self.read(src, &cats, e)?;
+        match scoped {
+            None => scope.apply(&x),
+            Some(ns) => {
+                Rc::make_mut(&mut scope.scoped).entry(ns).or_default().push(x.clone());
+                if scope.active.contains(&ns) {
+                    scope.apply(&x);
+                }
+            }
         }
         Ok(())
     }
@@ -412,7 +448,7 @@ impl Parsers {
     }
 }
 
-fn behavior_of(v: &Value) -> Behavior {
+pub fn behavior_of(v: &Value) -> Behavior {
     match v.as_str() {
         Some("default") => Behavior::Default,
         Some("symbol") => Behavior::Symbol,

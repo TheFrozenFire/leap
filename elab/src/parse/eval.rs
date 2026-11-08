@@ -118,6 +118,7 @@ pub enum Prim {
     WithForbiddens,
     WithOpen,
     WithOpenDecl,
+    ParserOfStack,
     WithoutVerso,
     AndThenFn,
     TakeUntilFn,
@@ -222,6 +223,7 @@ fn prim_table(n: &mut Names) -> FxHashMap<Name, (Prim, usize)> {
         ("fieldIdxFn", FieldIdxFn, 0),
         ("withForbiddens", WithForbiddens, 3),
         ("withOpen", WithOpen, 1),
+        ("parserOfStack", ParserOfStack, 2),
         ("withOpenDecl", WithOpenDecl, 1),
         ("andthenFn", AndThenFn, 2),
         ("takeUntilFn", TakeUntilFn, 1),
@@ -277,8 +279,7 @@ struct Known {
     parser_mk: Name,
     bool_true: Name,
     bool_false: Name,
-    is_true: Name,
-    is_false: Name,
+    decidable_intro: Name,
     nat_zero: Name,
     nat_succ: Name,
     list_nil: Name,
@@ -323,8 +324,7 @@ impl<'a> Eval<'a> {
             parser_mk: names.of("Lean.Parser.Parser.mk"),
             bool_true: names.of("Bool.true"),
             bool_false: names.of("Bool.false"),
-            is_true: names.of("Decidable.isTrue"),
-            is_false: names.of("Decidable.isFalse"),
+            decidable_intro: names.of("Decidable.intro"),
             nat_zero: names.of("Nat.zero"),
             nat_succ: names.of("Nat.succ"),
             list_nil: names.of("List.nil"),
@@ -400,7 +400,7 @@ impl<'a> Eval<'a> {
             V::App(Head::Ctor(c), args) => {
                 let np = match &self.env.get(c).ok_or("unknown constructor")?.kind {
                     Kind::Ctor { nparams, .. } => *nparams as usize,
-                    _ => return Err(format!("projection of {}", self.names.display(c))),
+                    _ => return Err(format!("projection {i} of {} (under {:?})", self.names.display(c), self.trail.iter().rev().take(4).map(|n| self.names.display(*n)).collect::<Vec<_>>())),
                 };
                 let t = args.get(np + i as usize).ok_or("projection of a partial constructor")?.clone();
                 self.force(&t)
@@ -550,7 +550,7 @@ impl<'a> Eval<'a> {
     /// A syntax tree as a `Syntax` constructor application.
     fn stx_view(&mut self, x: &Stx) -> (Name, Vec<Th>) {
         let src = self.src.clone();
-        let mut ctor = |e: &mut Self, n: &str, args: Vec<V>| -> V { V::App(Head::Ctor(e.names.of(n)), Rc::new(args.into_iter().map(Self::val).collect())) };
+        let ctor = |e: &mut Self, n: &str, args: Vec<V>| -> V { V::App(Head::Ctor(e.names.of(n)), Rc::new(args.into_iter().map(Self::val).collect())) };
         let pos = |e: &mut Self, p: u32| ctor(e, "String.Pos.Raw.mk", vec![V::Nat(p as u64)]);
         let substr = |e: &mut Self, a: u32, b: u32| {
             let (pa, pb) = (pos(e, a), pos(e, b));
@@ -685,8 +685,9 @@ impl<'a> Eval<'a> {
     fn of_bool(&self, b: bool) -> V {
         V::App(Head::Ctor(if b { self.kn.bool_true } else { self.kn.bool_false }), Rc::new(Vec::new()))
     }
+    /// A decision: `Decidable.intro` (`Decidable` is a structure of the Boolean and its reflection proof).
     fn decide(&self, b: bool) -> V {
-        V::App(Head::Ctor(if b { self.kn.is_true } else { self.kn.is_false }), Rc::new(vec![Self::val(V::Erased), Self::val(V::Erased)]))
+        V::App(Head::Ctor(self.kn.decidable_intro), Rc::new(vec![Self::val(V::Erased), Self::val(self.of_bool(b)), Self::val(V::Erased)]))
     }
 
     fn add(&mut self, p: P) -> R<V> {
@@ -839,6 +840,10 @@ impl<'a> Eval<'a> {
                 let tks: Vec<Rc<str>> = tks.iter().map(|t| self.str(t)).collect::<R<_>>()?;
                 let x = self.parser(&a[1])?;
                 return self.add(P::WithForbiddens(tks.into(), x));
+            }
+            ParserOfStack => {
+                let (o, prec) = (self.nat(&a[0])?, self.nat(&a[1])?);
+                return self.add(P::ParserOfStack(o as u32, prec as u32));
             }
             WithOpen | WithOpenDecl => {
                 let x = self.parser(&a[0])?;
@@ -1022,6 +1027,32 @@ impl Interp for Rt<'_> {
         let r = e.apply(f.clone(), Eval::thunk(a)).and_then(|v| e.bool(&Eval::thunk(v)));
         self.memo = e.into_memo();
         r
+    }
+    fn resolve_parser(&mut self, id: Name) -> Vec<Name> {
+        let ns = self.ns;
+        let parser_types: Vec<Name> = ["Lean.Parser.Parser", "Lean.Parser.TrailingParser", "Lean.ParserDescr", "Lean.TrailingParserDescr"].iter().map(|t| self.names.of(t)).collect();
+        let is_parser = |n: Name| self.env.get(n).is_some_and(|c| matches!(self.ex.get(c.ty), crate::expr::E::Const(t, _) if parser_types.contains(&t)));
+        // `resolveGlobalName`: the name in the innermost enclosing namespace that has it, and in the open ones.
+        let mut out = Vec::new();
+        let mut cur = ns.current();
+        loop {
+            let n = self.names.append(cur, id);
+            if is_parser(n) {
+                out.push(n);
+                break;
+            }
+            if cur.is_anon() {
+                break;
+            }
+            cur = self.names.prefix(cur);
+        }
+        for o in ns.opened() {
+            let n = self.names.append(o, id);
+            if is_parser(n) && !out.contains(&n) {
+                out.push(n);
+            }
+        }
+        out
     }
     fn resolve_namespace(&mut self, id: Name, opened: &[Name]) -> Vec<Name> {
         let ns = self.ns;

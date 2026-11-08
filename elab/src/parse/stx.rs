@@ -34,6 +34,16 @@ impl Stx {
     pub fn node(kind: Name, args: Vec<Stx>) -> Stx {
         Stx::Node(Info::None, kind, args.into())
     }
+    /// Lean's `Syntax.structEq`: equal up to source information.
+    pub fn struct_eq(&self, o: &Stx) -> bool {
+        match (self, o) {
+            (Stx::Missing, Stx::Missing) => true,
+            (Stx::Atom(_, a), Stx::Atom(_, b)) => a == b,
+            (Stx::Ident(_, _, a), Stx::Ident(_, _, b)) => a == b,
+            (Stx::Node(_, k, a), Stx::Node(_, l, b)) => k == l && a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.struct_eq(y)),
+            _ => false,
+        }
+    }
     pub fn args(&self) -> &[Stx] {
         match self {
             Stx::Node(_, _, a) => a,

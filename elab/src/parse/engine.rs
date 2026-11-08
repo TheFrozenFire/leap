@@ -103,6 +103,8 @@ pub enum P {
     InterpolatedStr(Pid),
     /// `withOpen` (the command on the stack is an `open`, with `true`) and `withOpenDecl`.
     WithOpen(Pid, bool),
+    /// `parserOfStack offset prec`: the parser the identifier `offset` below the top of the stack names.
+    ParserOfStack(u32, u32),
 }
 
 /// What runs the Lean functions parsers take as arguments: predicates on characters and on syntax.
@@ -110,6 +112,9 @@ pub trait Interp {
     fn names(&self) -> &Names;
     fn names_mut(&mut self) -> &mut Names;
     fn pred(&mut self, f: &V, arg: Arg) -> Result<bool, String>;
+    /// The parser declarations (`Parser`, `TrailingParser`, `ParserDescr`, `TrailingParserDescr`) a name
+    /// resolves to in the elaborator's scope (`resolveGlobalName`).
+    fn resolve_parser(&mut self, id: Name) -> Vec<Name>;
     /// `ResolveName.resolveNamespace` in the elaborator's scope, with `opened` opened before it.
     fn resolve_namespace(&mut self, id: Name, opened: &[Name]) -> Vec<Name>;
 }
@@ -242,6 +247,8 @@ pub struct Graph {
     infos: Vec<Option<Rc<PInfo>>>,
     /// The Lean functions parsers take as arguments.
     pub closures: Vec<V>,
+    /// The parser of each declaration read.
+    pub decls: FxHashMap<Name, Pid>,
 }
 
 impl Graph {
@@ -257,6 +264,10 @@ impl Graph {
     pub fn set(&mut self, id: Pid, p: P) {
         self.nodes[id as usize] = p;
         self.infos[id as usize] = None;
+    }
+    /// The info of a parser whose info was computed.
+    pub fn info_cached(&self, id: Pid) -> Rc<PInfo> {
+        self.infos[id as usize].clone().expect("parser info computed")
     }
     /// The parser's info, as Lean's combinators compute it.
     pub fn info(&mut self, id: Pid) -> Rc<PInfo> {
@@ -301,7 +312,7 @@ impl Graph {
             P::HexnumNoAntiquot => PInfo::atomic("hexnum"),
             P::IdentNoAntiquot | P::IdentEq(_) => PInfo::atomic("ident"),
             P::FieldIdxFn => PInfo::atomic("fieldIdx"),
-            P::WithoutInfo(_) | P::RawIdentNoAntiquot | P::ErrorAtSavedPos(..) | P::NotFollowedBy(..) | P::CheckColEq(_) | P::CheckColGt(_) | P::CheckLineEq(_) | P::CheckNoImmediateColon | P::Eoi | P::Category(..) | P::PushNone | P::CommentBody | P::Unsupported(_) | P::IfVerso(..) | P::TakeUntil(_) | P::TakeWhile(_) | P::Ch(..) | P::Raw(..) | P::FinishCommentBlock(..) | P::CheckStackTop(..) | P::InterpolatedStr(_) => PInfo::unknown(),
+            P::WithoutInfo(_) | P::RawIdentNoAntiquot | P::ErrorAtSavedPos(..) | P::NotFollowedBy(..) | P::CheckColEq(_) | P::CheckColGt(_) | P::CheckLineEq(_) | P::CheckNoImmediateColon | P::Eoi | P::Category(..) | P::PushNone | P::CommentBody | P::Unsupported(_) | P::IfVerso(..) | P::TakeUntil(_) | P::TakeWhile(_) | P::Ch(..) | P::Raw(..) | P::FinishCommentBlock(..) | P::CheckStackTop(..) | P::InterpolatedStr(_) | P::ParserOfStack(..) => PInfo::unknown(),
         }
     }
 }
@@ -344,7 +355,7 @@ pub struct Scope {
     pub active: FxHashSet<Name>,
 }
 
-/// A scoped parser-extension entry, its parser already read.
+/// A parser-extension entry, its parser already read.
 #[derive(Clone)]
 pub enum Scoped {
     Token(Rc<str>),
@@ -360,15 +371,19 @@ impl Scope {
         }
         let scoped = self.scoped.clone();
         for e in scoped.get(&ns).into_iter().flatten() {
-            match e {
-                Scoped::Token(t) => self.tokens.insert(t),
-                Scoped::Category(c, ct) => {
-                    self.cats.entry(*c).or_insert_with(|| ct.clone());
-                }
-                Scoped::Parser { cat, decl, leading, p, prio, first } => {
-                    if let Some(ct) = self.cats.get_mut(cat) {
-                        ct.add(*decl, *leading, *p, *prio, first);
-                    }
+            self.apply(e);
+        }
+    }
+    /// `ParserExtension.addEntryImpl`.
+    pub fn apply(&mut self, e: &Scoped) {
+        match e {
+            Scoped::Token(t) => self.tokens.insert(t),
+            Scoped::Category(c, ct) => {
+                self.cats.entry(*c).or_insert_with(|| ct.clone());
+            }
+            Scoped::Parser { cat, decl, leading, p, prio, first } => {
+                if let Some(ct) = self.cats.get_mut(cat) {
+                    ct.add(*decl, *leading, *p, *prio, first);
                 }
             }
         }
@@ -397,19 +412,33 @@ impl Category {
     }
 }
 
-/// Lean's `Error`.
-#[derive(Clone, Debug, Default, PartialEq)]
+/// Lean's `Error`: the token it is at (missing when unset), what was unexpected, and what was expected.
+#[derive(Clone, Debug)]
 pub struct Error {
+    pub unexpected_tk: Stx,
     pub unexpected: Rc<str>,
     pub expected: Vec<Rc<str>>,
 }
 
+impl PartialEq for Error {
+    fn eq(&self, o: &Error) -> bool {
+        self.unexpected == o.unexpected && self.expected == o.expected && self.unexpected_tk.struct_eq(&o.unexpected_tk)
+    }
+}
+
 impl Error {
+    fn new(unexpected: Rc<str>, expected: Vec<Rc<str>>) -> Error {
+        Error { unexpected_tk: Stx::Missing, unexpected, expected }
+    }
     fn merge(&self, e2: &Error) -> Error {
-        Error { unexpected: if e2.unexpected.is_empty() { self.unexpected.clone() } else { e2.unexpected.clone() }, expected: cat(self.expected.clone(), e2.expected.clone()) }
+        Error {
+            unexpected_tk: e2.unexpected_tk.clone(),
+            unexpected: if e2.unexpected.is_empty() { self.unexpected.clone() } else { e2.unexpected.clone() },
+            expected: cat(self.expected.clone(), e2.expected.clone()),
+        }
     }
     fn expected(m: &Rc<str>) -> Error {
-        Error { unexpected: "".into(), expected: vec![m.clone()] }
+        Error::new("".into(), vec![m.clone()])
     }
 }
 
@@ -508,7 +537,7 @@ impl St {
         self.stack.push(Stx::Missing);
     }
     fn mk_unexpected(&mut self, msg: &str, push_missing: bool) {
-        self.set_error(Error { unexpected: msg.into(), expected: Vec::new() });
+        self.set_error(Error::new(msg.into(), Vec::new()));
         if push_missing {
             self.stack.push(Stx::Missing);
         }
@@ -518,14 +547,14 @@ impl St {
         if let Some(n) = ini {
             self.shrink(n);
         }
-        self.set_error(Error { unexpected: "".into(), expected: vec![msg.into()] });
+        self.set_error(Error::new("".into(), vec![msg.into()]));
         self.stack.push(Stx::Missing);
     }
     /// `mkUnexpectedTokenErrors`: the error is at the token on top of the stack, which becomes missing.
     fn mk_unexpected_token(&mut self, ex: Vec<Rc<str>>, ini_pos: u32) {
         let tk = self.back();
         self.pos = if ini_pos > 0 { ini_pos } else { tk.head_info().and_then(Info::pos).expect("token position") };
-        self.set_error(Error { unexpected: "".into(), expected: ex });
+        self.set_error(Error { unexpected_tk: tk.clone(), unexpected: "".into(), expected: ex });
         self.pop();
         self.stack.push(Stx::Missing);
     }
@@ -542,11 +571,13 @@ pub struct Engine<'a> {
     pub antiquot_expr: Pid,
     /// Unsupported parsers run, by declaration.
     pub unsupported: FxHashMap<Name, u32>,
+    /// Parser declarations the parse named (`parserOfStack`) that are not read yet.
+    pub needed: Vec<Name>,
 }
 
 impl<'a> Engine<'a> {
     pub fn new(g: &'a Graph, rt: &'a mut dyn Interp, k: &'a Kinds, src: &'a str, lines: &'a [u32], antiquot_expr: Pid) -> Engine<'a> {
-        Engine { g, rt, k, src, lines, antiquot_expr, unsupported: FxHashMap::default() }
+        Engine { g, rt, k, src, lines, antiquot_expr, unsupported: FxHashMap::default(), needed: Vec::new() }
     }
 
     /// Run a predicate closure; one that fails to evaluate counts as unsupported and is false.
@@ -1028,6 +1059,56 @@ impl<'a> Engine<'a> {
                 }
             }
             P::InterpolatedStr(p) => self.interpolated_str(*p, c, s),
+            P::ParserOfStack(offset, prec) => {
+                let c = &Ctx { prec: *prec, ..c.clone() };
+                let n = s.size();
+                if n < *offset as usize + 1 {
+                    return s.mk_unexpected("failed to determine parser using syntax stack, stack is too small", true);
+                }
+                let Stx::Ident(_, _, id) = s.stack[s.drop + n - *offset as usize - 1].clone() else {
+                    return s.mk_unexpected("failed to determine parser using syntax stack, the specified element on the stack is not an identifier", true);
+                };
+                // `resolveParserNameCore`: a category, or else the parser declarations the name resolves to.
+                let cat = self.rt.names().erase_macro_scopes(id);
+                if c.scope.cats.contains_key(&cat) {
+                    self.category(cat, c, s);
+                } else {
+                    match self.rt.resolve_parser(id).as_slice() {
+                        [] => {
+                            let k = self.g_name_parser_of_stack();
+                            *self.unsupported.entry(k).or_default() += 1;
+                            let m = format!("unknown parser {}", self.rt.names().display(id));
+                            return s.mk_unexpected(&m, true);
+                        }
+                        [d] => {
+                            let Some(&p) = self.g.decls.get(d) else {
+                                // Read between parses: the driver reads it and parses the command again.
+                                self.needed.push(*d);
+                                return s.mk_unexpected("parser not read yet", true);
+                            };
+                            // `evalParserConst`: the parser's tokens added, in a context that does not share
+                            // the parser cache.
+                            let mut scope = (*c.scope).clone();
+                            for tk in self.g.info_cached(p).tokens.iter() {
+                                scope.tokens.insert(tk);
+                            }
+                            let c2 = Ctx { scope: Rc::new(scope), ..c.clone() };
+                            let drop = std::mem::replace(&mut s.drop, 0);
+                            let cache = std::mem::take(&mut s.cache);
+                            self.run(p, &c2, s);
+                            s.cache = cache;
+                            s.drop = drop;
+                        }
+                        _ => {
+                            let m = format!("ambiguous parser name {}", self.rt.names().display(id));
+                            return s.mk_unexpected(&m, true);
+                        }
+                    }
+                }
+                if !s.has_error() && s.size() != n + 1 {
+                    s.mk_unexpected("expected parser to return exactly one syntax object", true);
+                }
+            }
             P::WithOpen(p, whole) => {
                 let top = s.back();
                 let decl = if !*whole {
@@ -1142,6 +1223,10 @@ impl<'a> Engine<'a> {
         self.whitespace(c, s);
         let info = Info::Orig { lead: start, pos: start, trail: s.pos, end: stop };
         s.stack.push(Stx::node(k, vec![Stx::Atom(info, self.src[start as usize..stop as usize].into())]));
+    }
+
+    fn g_name_parser_of_stack(&mut self) -> Name {
+        self.rt.names_mut().of("Lean.Parser.parserOfStack")
     }
 
     fn next(&self, i: u32) -> u32 {
@@ -1556,7 +1641,7 @@ impl<'a> Engine<'a> {
     pub fn token(&mut self, expected: Vec<Rc<str>>, c: &Ctx, s: &mut St) {
         let i = s.pos;
         if self.at_end(i) {
-            s.set_error(Error { unexpected: "unexpected end of input".into(), expected });
+            s.set_error(Error::new("unexpected end of input".into(), expected));
             s.stack.push(Stx::Missing);
             return;
         }

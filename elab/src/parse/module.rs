@@ -16,11 +16,29 @@ pub struct File<'a> {
     has_leading: bool,
     /// Unsupported parsers run, by declaration.
     pub unsupported: FxHashMap<Name, u32>,
+    /// Parser declarations the last command named that are not read yet: read them
+    /// (`Parsers::parser_of_decl`), [`File::rewind`] and parse the command again.
+    pub needed: Vec<Name>,
+}
+
+/// Where a file's next command starts, to parse it again.
+#[derive(Clone, Copy)]
+pub struct Mark {
+    pos: u32,
+    recovering: bool,
+    has_leading: bool,
 }
 
 impl<'a> File<'a> {
     pub fn new(src: &'a str) -> File<'a> {
-        File { src, lines: line_starts(src), pos: 0, recovering: false, has_leading: true, unsupported: FxHashMap::default() }
+        File { src, lines: line_starts(src), pos: 0, recovering: false, has_leading: true, unsupported: FxHashMap::default(), needed: Vec::new() }
+    }
+
+    pub fn mark(&self) -> Mark {
+        Mark { pos: self.pos, recovering: self.recovering, has_leading: self.has_leading }
+    }
+    pub fn rewind(&mut self, m: Mark) {
+        (self.pos, self.recovering, self.has_leading) = (m.pos, m.recovering, m.has_leading);
     }
 
     /// `parseHeader`.
@@ -78,6 +96,7 @@ impl<'a> File<'a> {
                 break;
             }
         }
+        self.needed = std::mem::take(&mut e.needed);
         for (n, k) in e.unsupported.drain() {
             *self.unsupported.entry(n).or_default() += k;
         }

@@ -4,7 +4,7 @@
 use super::engine::Behavior;
 use super::eval::{NsScope, Rt};
 use super::module::File;
-use super::parsers::{Parsers, Src, add_parser, remove_parser};
+use super::parsers::{Entry, Parsers, Src, add_parser, behavior_of, remove_parser};
 use super::state::{Export, header_imports, name_in};
 use super::stx::{Info, Stx};
 use crate::name::{Name, Names, Part};
@@ -69,6 +69,10 @@ fn kind_str(v: &Value) -> String {
 /// Where two trees first differ: the path of kinds to it, and what differs.
 fn first_diff(ours: &Value, stock: &Value, path: &mut Vec<String>) -> String {
     let (ko, ks) = (kind_str(ours), kind_str(stock));
+    if std::env::var("LEAP_PARSE_DIFF_SHOW").is_ok() && (ko != ks || ours.get("s") != stock.get("s")) {
+        let cut = |v: &Value| v.to_string().chars().take(700).collect::<String>();
+        eprintln!("ours:  {}\nstock: {}", cut(ours), cut(stock));
+    }
     if ko != ks {
         return format!("{ko} for {ks}");
     }
@@ -210,8 +214,8 @@ fn apply_stock_state(ps: &mut Parsers, src: &mut Src, scope: &mut super::engine:
             continue;
         }
         if !scope.cats.contains_key(&cat) {
-            let entry = json!({"category": c["cat"], "decl": c["decl"], "behavior": c["behavior"]});
-            if let Err(e) = ps.add_entry(src, scope, &entry) {
+            let entry = Entry::Category { cat, decl: name_in(src.names, &c["decl"]), behavior: behavior_of(&c["behavior"]) };
+            if let Err(e) = ps.register(src, scope, &entry, None) {
                 ps.failures.push((cat, e));
             }
         }
@@ -222,7 +226,8 @@ fn apply_stock_state(ps: &mut Parsers, src: &mut Src, scope: &mut super::engine:
         for a in c["add"].as_array().into_iter().flatten() {
             let decl = name_in(src.names, &a[0]);
             let prio = a[2].as_u64().unwrap() as u32;
-            match ps.parser_of_decl(src, scope, decl) {
+            let cats = scope.cats.keys().copied().collect();
+            match ps.parser_of_decl(src, &cats, decl) {
                 Ok((leading, p)) => {
                     if let Err(e) = add_parser(&mut ps.g, scope, cat, decl, leading, p, prio) {
                         ps.failures.push((decl, e));
@@ -239,7 +244,7 @@ fn apply_stock_state(ps: &mut Parsers, src: &mut Src, scope: &mut super::engine:
 #[allow(clippy::too_many_arguments)]
 pub fn diff_file(ps: &mut Parsers, srcenv: &mut Src, namespaces: &FxHashSet<Name>, export: &Export, src: &str, stock: &str, scaffold: bool, name: &str, st: &mut Stats) {
     let i0 = crate::instr::count();
-    let mut scope = ps.scope(srcenv, export, &header_imports(src));
+    let scope = ps.scope(srcenv, export, &header_imports(src));
     st.scope_instr += crate::instr::count() - i0;
     let mut scope = Rc::new(scope);
     let mut ns = NsTrack { cur: Name::ANON, opened: Vec::new(), stack: Vec::new(), namespaces };
@@ -260,9 +265,25 @@ pub fn diff_file(ps: &mut Parsers, srcenv: &mut Src, namespaces: &FxHashSet<Name
             &v["stx"]
         };
         let i0 = crate::instr::count();
-        let got = {
-            let mut rt = Rt::new(srcenv.names, srcenv.ex, srcenv.env, &ps.k, text.clone(), &ns);
-            if idx == 0 { file.header(ps, &mut rt) } else { file.command(ps, &mut rt, &scope) }
+        let mark = file.mark();
+        let got = loop {
+            let got = {
+                let mut rt = Rt::new(srcenv.names, srcenv.ex, srcenv.env, &ps.k, text.clone(), &ns);
+                if idx == 0 { file.header(ps, &mut rt) } else { file.command(ps, &mut rt, &scope) }
+            };
+            if file.needed.is_empty() {
+                break got;
+            }
+            let cats = scope.cats.keys().copied().collect();
+            for d in std::mem::take(&mut file.needed) {
+                if let Err(e) = ps.parser_of_decl(srcenv, &cats, d) {
+                    ps.failures.push((d, e));
+                    let u = ps.g.add(super::engine::P::Unsupported(d));
+                    ps.g.info(u);
+                    ps.g.decls.insert(d, u);
+                }
+            }
+            file.rewind(mark);
         };
         ns.update(srcenv.names, &got);
         st.ours_instr += crate::instr::count() - i0;
