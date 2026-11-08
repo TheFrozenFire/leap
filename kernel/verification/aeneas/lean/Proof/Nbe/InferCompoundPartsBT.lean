@@ -1,5 +1,6 @@
 import Proof.Nbe.InferAppsBT
 import Proof.Nbe.UnderInferLam
+import Proof.Nbe.UnderInferPi
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -452,7 +453,6 @@ theorem inferLam_specBT {W names fs} (ih : CoreSpec W names fs)
 /-- Π inference checks both domain and body sort levels and returns their impredicative maximum. -/
 theorem inferPi_specBT {W names fs} (ih : CoreSpec W names fs)
     (huniv : UniverseConstructorsBT W names) (hsort : SortValueBT W names)
-    (hunder : UnderInferPiBT W names fs)
     {self check env e dom body out G Δ σ}
     (h : inferPiBT fs self check env e dom body = ok out) (hi : Inv W G Δ names self)
     (hn : W.node e = some (.Pi dom body)) (he : EnvRep (Rd.ofEngine names self) env σ)
@@ -503,7 +503,7 @@ theorem inferPi_specBT {W names fs} (ih : CoreSpec W names fs)
         have hoe3 : (G3.handles.env env).Refines o := by rw [hg03.envBT he]; exact hoe
         have hob3 : (termOrigin W Δ3 body).Refines o := by rw [termOrigin_frameBT hf03]; exact hob
         obtain ⟨⟨r4, en4⟩, hc4, h⟩ := bind_eq_ok h
-        obtain ⟨G4, Δ4, hg4, hf4, hi4, hs4, hq4⟩ := hunder ih.infer_compound_closure_1_call_once en3 d env body check _ hc4
+        obtain ⟨G4, Δ4, hg4, hf4, hi4, hs4, hq4⟩ := under_infer_pi_spec W names fs ih.infer_compound_closure_1_call_once en3 d env body check _ hc4
           G3 Δ3 D σ hi3 hD (he.mono hs03) (hscD _ (hf03.depth ▸ hb)) (hf03.depth ▸ hb)
           (hoD _ (LocalOrigin.allows_frameBT huO hf03)) (hoe3 _ (LocalOrigin.allows_frameBT huO hf03)) (by rw [hf03.termLocals]; term_scopeBT)
         have hg04 := hg03.trans hg4 hs03
