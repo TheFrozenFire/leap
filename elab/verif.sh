@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # verif.sh CORPUS OUT: score a verification corpus. CORPUS holds corpus.jsonl (declarations with a `project`),
 # baseline.jsonl (stock Lean's instructions per declaration) and, per project P, P-env/export.ndjson,
-# P-env/meta.jsonl and P-env/lean-path.txt (written by env.sh) and P/imports.txt (by corpus.sh). Builds as
+# P-env/modules, P-env/meta.jsonl and P-env/lean-path.txt (written by env.sh) and P/imports.txt (by corpus.sh). Builds as
 # score.sh does and the meta layer's entry points (lean-meta, elab/META.md), builds each project's environment
 # snapshot once (OUT/P-env), splits each project's declarations into the term part and the tactic part (those
 # with a `by` block), elaborates and gates each part, and prints the scoreboard (verif.py).
@@ -16,7 +16,7 @@ s=${SCRATCH:-$HOME/code/leap-scratch}
 (cd "$here/lean-meta" && lake build -q)
 projects=$(python3 -c 'import json, sys; print(" ".join(sorted({json.loads(l)["project"] for l in open(sys.argv[1])})))' "$corpus/corpus.jsonl")
 for p in $projects; do
-  [ -d "$out/$p-env" ] || "$here/target/release/leap-elab" build-env "$corpus/$p-env/export.ndjson" "$corpus/$p-env/meta.jsonl" "$out/$p-env"
+  [ -d "$out/$p-env" ] || "$here/target/release/leap-elab" build-env "$corpus/$p-env/modules" "$corpus/$p-env/meta.jsonl" "$out/$p-env"
   python3 - "$corpus/corpus.jsonl" "$p" "$out" <<'EOF'
 import json, os, sys
 corpus, project, out = sys.argv[1:]
