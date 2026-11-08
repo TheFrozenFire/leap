@@ -11,7 +11,7 @@ theorem ConvSound.either {V : Type u} [ConLeche.SetTheory V] {W} {R : Reading V}
     (world : SemWorld W R) (frame : FrameSat W R Δ θ)
     (la : LeafSat W R Δ θ a) (lb : LeafSat W R Δ θ b)
     (ga : ValGraded W R Δ θ a) (gb : ValGraded W R Δ θ b)
-    (ca : CertFits W Δ κa a wa) (cb : CertFits W Δ κb b wb)
+    (ca : ViewCert.OK W Δ κa a wa) (cb : ViewCert.OK W Δ κb b wb)
     (da : Interp W R Δ κa θ a x) (db : Interp W R Δ κb θ b y)
     (h : ConvD W Δ a b ∨ ConvD W Δ b a) (hx : x ≠ pt) (hy : y ≠ pt) : x = y := by
   rcases h with h | h
