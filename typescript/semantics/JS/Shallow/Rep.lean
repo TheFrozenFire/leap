@@ -94,9 +94,21 @@ def SVal.Holds (st : State) (l : Loc) : SVal → Prop
 class VarNames (ν : Type) where
   name : ν → String
 
-/-- The variables of a shallow state and their shallow values. -/
+/-- The host's random samples and the position of the next one, as a model draws them. -/
+structure Rand where
+  oracle : RandomOracle
+  cursor : Nat
+
+/-- `Math.random()`: the next sample and the stream after it. -/
+@[inline] def Rand.next (r : Rand) : Number × Rand :=
+  ((r.oracle r.cursor).value, { r with cursor := r.cursor + 1 })
+
+/-- The variables of a shallow state and their shallow values, and the random stream of a
+function that calls `Math.random`, directly or through its callees (`none` for one that does
+not). -/
 class Vars (σ : Type) (ν : outParam Type) where
   val : σ → ν → SVal
+  rand : σ → Option Rand
 
 /-- A variable in a scope: whether it is mutable (`let`) and whether it is initialized. -/
 structure Slot (ν : Type) where
@@ -199,6 +211,26 @@ def NestOk (Δ : Fn ν) (L : ν → Loc) (scs : List (Scope ν)) (s : σ) (st : 
         L y ≠ m ∧ m ∉ (Vars.val s y).inner st (L y)) ∧
     (x ∈ Δ.writable → (L x :: (Vars.val s x).inner st (L x)).Nodup)
 
+/-- The host `h` with the random stream `r`: its oracle, and its cursor at the next sample. -/
+def Rand.host (h : HostState) (r : Rand) : HostState := { h with randomOracle := r.oracle, randomCursor := r.cursor }
+
+/-- The host `h` after a run with the random stream `r`: unchanged without one. -/
+def hostOf (h : HostState) : Option Rand → HostState
+  | none => h
+  | some r => r.host h
+
+@[simp] theorem Rand.host_host (h : HostState) (r r' : Rand) : r'.host (r.host h) = r'.host h := rfl
+
+/-- The host of a running call's state `st`, from the caller's state `s₀`: a function without
+randomness keeps it; one with randomness has the oracle of its stream, at the stream's cursor. -/
+def HostRep (s₀ : State) (r : Option Rand) (st : State) : Prop := st.host = hostOf s₀.host r
+
+theorem HostRep.congr {s₀ st st' : State} {r : Option Rand} (h : HostRep s₀ r st) (he : st'.host = st.host) :
+    HostRep s₀ r st' := he.trans h
+
+/-- A call of a function without randomness starts with the caller's host. -/
+theorem HostRep.keep (s : State) : HostRep s none s := rfl
+
 /-- The representation relation with the locations `L` of the object variables, for the records
 at `Es`. -/
 structure RepL (Δ : Fn ν) (L : ν → Loc) (Es : List EnvLoc) (scs : List (Scope ν)) (s : σ) (st : State) : Prop where
@@ -222,6 +254,7 @@ structure RepL (Δ : Fn ν) (L : ν → Loc) (Es : List EnvLoc) (scs : List (Sco
   temps : ∀ p ∈ Δ.temps, st.obj? p.1 = some p.2 ∧
     ∀ x, Live scs x → (Vars.val s x).isObj → x ∈ Δ.writable → L x ≠ p.1
   nest : NestOk Δ L scs s st
+  host : HostRep Δ.s₀ (Vars.rand s) st
 
 /-- The representation relation: the code runs in the first record of `Es`. -/
 def Rep (Δ : Fn ν) (Es : List EnvLoc) (scs : List (Scope ν)) (s : σ) (st : State) : Prop :=
@@ -749,7 +782,7 @@ theorem inner_of_objs {Es : List EnvLoc} {scs : List (Scope ν)} {st' : State} (
 
 /-- A later world that keeps every cell. -/
 theorem extend {Es : List EnvLoc} {scs : List (Scope ν)} {st' : State} (h : RepL Δ L Es scs s st)
-    (hw : World st') (hx : Extends st st') : RepL Δ L Es scs s st' where
+    (hw : World st') (hx : Extends st st') (hh : st'.host = st.host) : RepL Δ L Es scs s st' where
   realmWorld := h.realmWorld
   world := hw
   realm := h.realm.trans hx
@@ -769,10 +802,12 @@ theorem extend {Es : List EnvLoc} {scs : List (Scope ν)} {st' : State} (h : Rep
     obtain ⟨h1, h3⟩ := h.temps p hp
     exact ⟨(hx.obj _ (lt_of_obj? h1)).trans h1, h3⟩
   nest := h.nest.of_objs (h.inner_kept hx.kept)
+  host := h.host.congr hh
 
 /-- The same state for a shallow state that agrees on the variables of the scopes. -/
 theorem congr {Es : List EnvLoc} {scs : List (Scope ν)} {s' : σ} (h : RepL Δ L Es scs s st)
-    (hv : ∀ sl ∈ scs.flatten, Vars.val s' sl.var = Vars.val s sl.var) : RepL Δ L Es scs s' st := by
+    (hv : ∀ sl ∈ scs.flatten, Vars.val s' sl.var = Vars.val s sl.var) (hrand : Vars.rand s' = Vars.rand s) :
+    RepL Δ L Es scs s' st := by
   have hl : ∀ x, Live scs x → Vars.val s' x = Vars.val s x := by
     rintro x ⟨sl, hsl, rfl, -⟩; exact hv sl hsl
   exact ⟨h.realmWorld, h.world, h.realm, h.keeps, h.realm_s₀, h.fresh, h.menv, h.chain.congr hv, h.nodup,
@@ -783,12 +818,12 @@ theorem congr {Es : List EnvLoc} {scs : List (Scope ν)} {s' : σ} (h : RepL Δ 
       obtain ⟨h1, h3⟩ := h.temps p hp
       exact ⟨h1, fun x hx ho => by rw [hl x hx] at ho; exact h3 x hx ho⟩,
     h.nest.transport (fun x hx ho => ⟨hx, by rw [hl x hx] at ho; exact ho, rfl, by rw [hl x hx]⟩)
-      rfl rfl rfl fun _ hp => hp⟩
+      rfl rfl rfl fun _ hp => hp, by rw [hrand]; exact h.host⟩
 
 /-- Writing a scalar variable. -/
 theorem assign {E : EnvLoc} {es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L (E :: es) scs s st)
     {sl : Slot ν} (hsl : sl ∈ scs.flatten) (hinit : sl.init = true) (hmut : sl.mutable = true)
-    {s' : σ} (hother : ∀ y, y ≠ sl.var → Vars.val s' y = Vars.val s y)
+    {s' : σ} (hother : ∀ y, y ≠ sl.var → Vars.val s' y = Vars.val s y) (hrand : Vars.rand s' = Vars.rand s)
     (hscalar' : (Vars.val s' sl.var).isObj = false)
     (hok : (Vars.val s' sl.var).Ok) :
     ∃ st', run (JS.setBinding E (VarNames.name sl.var) ((Vars.val s' sl.var).enc (L sl.var))) st = (.ok ⟨⟩, st') ∧
@@ -805,7 +840,8 @@ theorem assign {E : EnvLoc} {es : List EnvLoc} {scs : List (Scope ν)} (h : RepL
   have hval : ∀ x, x ≠ sl.var → Vars.val s' x = Vars.val s x := hother
   have hne : ∀ x, (Vars.val s' x).isObj = true → x ≠ sl.var := fun x hx e => by
     subst e; rw [hscalar'] at hx; cases hx
-  refine ⟨h.realmWorld, hw, hx, ?_, h.realm_s₀, h.fresh, h.menv, hc, h.nodup, ?_, ?_, ?_, h.pins, ?_, ?_⟩
+  refine ⟨h.realmWorld, hw, hx, ?_, h.realm_s₀, h.fresh, h.menv, hc, h.nodup, ?_, ?_, ?_, h.pins, ?_, ?_,
+    by rw [hrand]; exact h.host.congr rfl⟩
   · refine ⟨by simpa using h.keeps.objs_size, by simpa using h.keeps.envs_size, fun l hl ho => ?_,
       fun e' he' => ?_, h.keeps.intrinsics, h.keeps.globalEnv⟩
     · simpa using h.keeps.obj l hl ho
@@ -842,7 +878,7 @@ theorem writeObj {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es sc
     (ho : ObjWF st (L x) o) {s' : σ} (hobj' : (Vars.val s' x).isObj = true)
     (hholds : (Vars.val s' x).Holds { st with objs := st.objs.set! (L x) o } (L x))
     (hok : (Vars.val s' x).Ok)
-    (hother : ∀ y, y ≠ x → Vars.val s' y = Vars.val s y)
+    (hother : ∀ y, y ≠ x → Vars.val s' y = Vars.val s y) (hrand : Vars.rand s' = Vars.rand s)
     (hrecs : ∀ y, Live scs y → ∀ rs, Vars.val s y = .records rs →
       ∀ fs, st.obj? (L x) ≠ some (recordObject st.intrinsics.objectPrototype fs))
     (hflat : ∀ st l, (Vars.val s x).inner st l = []) (hflat' : ∀ st l, (Vars.val s' x).inner st l = []) :
@@ -863,7 +899,8 @@ theorem writeObj {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es sc
     · subst hy; rw [hobj, hobj']
     · rw [hother y hy]
   refine ⟨h.realmWorld, hw, hxr, ?_, h.realm_s₀, h.fresh, h.menv,
-    (h.chain.congr_bindings hbind).extend fun _ _ => rfl, h.nodup, ?_, ?_, ?_, h.pins, ?_, ?_⟩
+    (h.chain.congr_bindings hbind).extend fun _ _ => rfl, h.nodup, ?_, ?_, ?_, h.pins, ?_, ?_,
+    by rw [hrand]; exact h.host.congr rfl⟩
   rotate_left 5
   · refine h.nest.transport (fun y hy hoy => ?_) rfl rfl rfl fun _ hp => hp
     rw [hkind] at hoy
@@ -910,7 +947,7 @@ theorem writeInner {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es 
     (hholds : (Vars.val s' x).Holds { st with objs := st.objs.set! m o } (L x))
     (hinner : (Vars.val s' x).inner { st with objs := st.objs.set! m o } (L x) = (Vars.val s x).inner st (L x))
     (hok : (Vars.val s' x).Ok)
-    (hother : ∀ y, y ≠ x → Vars.val s' y = Vars.val s y) :
+    (hother : ∀ y, y ≠ x → Vars.val s' y = Vars.val s y) (hrand : Vars.rand s' = Vars.rand s) :
     RepL Δ L Es scs s' { st with objs := st.objs.set! m o } := by
   obtain ⟨hd, hrealm, hown, horig⟩ := h.objs x hx hobj
   obtain ⟨hn1, hnd⟩ := h.nest x hx
@@ -933,7 +970,8 @@ theorem writeInner {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es 
     obtain ⟨vs, hdm⟩ := SVal.inner_dense hd m hm
     exact DenseArray.not_record hdm
   refine ⟨h.realmWorld, hw, hxr, ?_, h.realm_s₀, h.fresh, h.menv,
-    (h.chain.congr_bindings hbind).extend fun _ _ => rfl, h.nodup, ?_, ?_, ?_, h.pins, ?_, ?_⟩
+    (h.chain.congr_bindings hbind).extend fun _ _ => rfl, h.nodup, ?_, ?_, ?_, h.pins, ?_, ?_,
+    by rw [hrand]; exact h.host.congr rfl⟩
   · refine ⟨by simpa using h.keeps.objs_size, by simpa using h.keeps.envs_size,
       fun l hl ho' => ?_, fun e he => h.keeps.env e he, h.keeps.intrinsics, h.keeps.globalEnv⟩
     have hne : m ≠ l := by rintro rfl; lomega
@@ -974,12 +1012,12 @@ def arrayWrite (st : State) (l : Loc) (vs : List Value) : State :=
 theorem writeArr {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es scs s st) {x : ν}
     (hx : Live scs x) (hwr : x ∈ Δ.writable) {vs : List Value} (ha : Vars.val s x = .arr vs) {vs' : List Value}
     (hsize : vs'.length ≤ 2^32 - 1) (hvalid : ∀ v ∈ vs', v.Valid st) {s' : σ} (hx' : Vars.val s' x = .arr vs')
-    (hother : ∀ y, y ≠ x → Vars.val s' y = Vars.val s y) :
+    (hother : ∀ y, y ≠ x → Vars.val s' y = Vars.val s y) (hrand : Vars.rand s' = Vars.rand s) :
     RepL Δ L Es scs s' (arrayWrite st (L x) vs') := by
   have hobj : (Vars.val s x).isObj = true := by rw [ha]; rfl
   have hd : DenseArray st (L x) vs := by have := h.holds hx ha (by rfl); exact this
   refine h.writeObj hx hwr hobj (ObjWF.denseArray (hd.proto_lt h.world) hsize hvalid)
-    (by rw [hx']; rfl) ?_ (by rw [hx']; trivial) hother ?_ (fun _ _ => by rw [ha]; rfl)
+    (by rw [hx']; rfl) ?_ (by rw [hx']; trivial) hother hrand ?_ (fun _ _ => by rw [ha]; rfl)
     (fun _ _ => by rw [hx']; rfl)
   · rw [hx']; simp [SVal.Holds, DenseArray, hd.lt]
   · intro _ _ _ _
@@ -995,7 +1033,7 @@ theorem tail {E e : EnvLoc} {es : List EnvLoc} {sc : Scope ν} {scs : List (Scop
     fun p hp => by
       obtain ⟨h1, h3⟩ := h.temps p hp
       exact ⟨h1, fun x hx => h3 x hx.tail⟩,
-    h.nest.transport (fun x hx ho => ⟨hx.tail, ho, rfl, rfl⟩) rfl rfl rfl fun _ hp => hp⟩
+    h.nest.transport (fun x hx ho => ⟨hx.tail, ho, rfl, rfl⟩) rfl rfl rfl fun _ hp => hp, h.host⟩
 
 end RepL
 
@@ -1115,8 +1153,8 @@ variable {Δ : Fn ν} {L : ν → Loc} {s : σ} {st : State}
 /-- Initializing a variable of the innermost scope, with `L'` its location. -/
 theorem declareAt {E : EnvLoc} {es : List EnvLoc} {sc : Scope ν} {scs : List (Scope ν)}
     (h : RepL Δ L (E :: es) (sc :: scs) s st) {sl : Slot ν} (hsl : sl ∈ sc) (hun : sl.init = false)
-    {s' : σ} (hother : ∀ y, y ≠ sl.var → Vars.val s' y = Vars.val s y) {L' : ν → Loc}
-    (hL' : ∀ y, y ≠ sl.var → L' y = L y)
+    {s' : σ} (hother : ∀ y, y ≠ sl.var → Vars.val s' y = Vars.val s y) (hrand : Vars.rand s' = Vars.rand s)
+    {L' : ν → Loc} (hL' : ∀ y, y ≠ sl.var → L' y = L y)
     (hvalid : ((Vars.val s' sl.var).enc (L' sl.var)).Valid st)
     (hok : (Vars.val s' sl.var).Ok)
     (hobj : (Vars.val s' sl.var).isObj = true →
@@ -1157,7 +1195,7 @@ theorem declareAt {E : EnvLoc} {es : List EnvLoc} {sc : Scope ν} {scs : List (S
       Vars.val s' y = Vars.val s y ∧ L' y = L y ∧ Live (sc :: scs) y :=
     fun y hy hne => ⟨hother y hne, hL' y hne, hlive y hy hne⟩
   refine ⟨h.realmWorld, hw, hx, ?_, h.realm_s₀, h.fresh, h.menv, hc, by rw [names_initSlot]; exact h.nodup,
-    ?_, ?_, ?_, ?_, ?_, ?_⟩
+    ?_, ?_, ?_, ?_, ?_, ?_, by rw [hrand]; exact h.host.congr rfl⟩
   · refine ⟨by simpa using h.keeps.objs_size, by simpa using h.keeps.envs_size, fun l hl ho => ?_,
       fun e' he' => ?_, h.keeps.intrinsics, h.keeps.globalEnv⟩
     · simpa using h.keeps.obj l hl ho
@@ -1251,13 +1289,13 @@ theorem declareAt {E : EnvLoc} {es : List EnvLoc} {sc : Scope ν} {scs : List (S
 /-- Initializing a scalar variable of the innermost scope. -/
 theorem declare {E : EnvLoc} {es : List EnvLoc} {sc : Scope ν} {scs : List (Scope ν)}
     (h : RepL Δ L (E :: es) (sc :: scs) s st) {sl : Slot ν} (hsl : sl ∈ sc) (hun : sl.init = false)
-    {s' : σ} (hother : ∀ y, y ≠ sl.var → Vars.val s' y = Vars.val s y)
+    {s' : σ} (hother : ∀ y, y ≠ sl.var → Vars.val s' y = Vars.val s y) (hrand : Vars.rand s' = Vars.rand s)
     (hscalar' : (Vars.val s' sl.var).isObj = false)
     (hok : (Vars.val s' sl.var).Ok) :
     ∃ r, st.env? E = some r ∧ r.vars.lookup (VarNames.name sl.var) = some ⟨none, sl.mutable⟩ ∧
       RepL Δ L (E :: es) (sc.initSlot sl.var :: scs) s'
         (writeBinding st E r (VarNames.name sl.var) ⟨some ((Vars.val s' sl.var).enc (L sl.var)), sl.mutable⟩) :=
-  h.declareAt hsl hun hother (fun _ _ => rfl)
+  h.declareAt hsl hun hother hrand (fun _ _ => rfl)
     (by cases hs : Vars.val s' sl.var <;> simp_all [SVal.isObj, SVal.enc, Value.Valid]) hok
     (fun ho => by rw [hscalar'] at ho; cases ho) (fun ho => by rw [hscalar'] at ho; cases ho) (.inr rfl)
 
@@ -1284,7 +1322,7 @@ theorem push {E : EnvLoc} {es : List EnvLoc} {scs : List (Scope ν)} (h : RepL �
     fun y hy => h.oks y (hlive y hy), fun y hy ho => ?_,
     fun y z hy hz => h.distinct y z (hlive y hy) (hlive z hz), h.pins, fun p hp => ?_,
     h.nest.transport (fun x hx ho => ⟨hlive x hx, ho, rfl, h.inner_of_objs (by rfl) (by rfl) x (hlive x hx)⟩)
-      rfl rfl rfl fun _ hp => hp⟩
+      rfl rfl rfl fun _ hp => hp, h.host.congr rfl⟩
   · obtain ⟨hd, h3, h4, h5⟩ := h.objs y (hlive y hy) ho
     exact ⟨hd.of_objs rfl rfl, h3, h4, h5⟩
   · obtain ⟨h1, h3⟩ := h.temps p hp

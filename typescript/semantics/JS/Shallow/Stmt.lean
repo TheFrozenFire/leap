@@ -116,6 +116,7 @@ theorem eff_assign {α : Type} [Slotted α] {sl : Slot ν} (hsl : sl ∈ scs.fla
     (hmut : sl.mutable = true) {e : Expr} {f : σ → Option α} (he : SimPure Δ scs e f)
     (upd : σ → α → σ) (hval : ∀ s a, Vars.val (upd s a) sl.var = Slotted.toS a)
     (hother : ∀ s a y, y ≠ sl.var → Vars.val (upd s a) y = Vars.val s y)
+    (hrand : ∀ s a, Vars.rand (upd s a) = Vars.rand s)
     (hf : ∀ fn, e ≠ .function fn) (hc : ∀ n c, e ≠ .class n c) :
     SimEff (ρ := ρ) Δ scs (.assign none (.ident (VarNames.name sl.var)) e)
       (SM.step fun s => (f s).map (upd s)) := by
@@ -124,7 +125,7 @@ theorem eff_assign {α : Type} [Slotted α] {sl : Slot ν} (hsl : sl ∈ scs.fla
   simp only [Option.map_eq_some_iff] at hs'
   obtain ⟨a, ha, rfl⟩ := hs'
   obtain ⟨ev, ok⟩ := he L E es s st a hr ha
-  obtain ⟨st', hrun, hr', -⟩ := hr.assign hsl hinit hmut (hother s a)
+  obtain ⟨st', hrun, hr', -⟩ := hr.assign hsl hinit hmut (hother s a) (hrand s a)
     (by rw [hval]; exact Slotted.scalar a) (by rw [hval]; exact (Slotted.ok_iff a).2 ok)
   rw [hval, Slotted.enc_toS] at hrun
   exact total_assign_ident ev hf hc hrun ⟨_, by simp [SM.step, ha], L, hr'⟩
@@ -135,7 +136,8 @@ theorem eff_compound {α : Type} [Slotted α] {sl : Slot ν} (hsl : sl ∈ scs.f
     (hmut : sl.mutable = true) {op : BinaryOp} {e : Expr} {f : σ → Option α}
     (he : SimPure Δ scs (.binary op (.ident (VarNames.name sl.var)) e) f)
     (upd : σ → α → σ) (hval : ∀ s a, Vars.val (upd s a) sl.var = Slotted.toS a)
-    (hother : ∀ s a y, y ≠ sl.var → Vars.val (upd s a) y = Vars.val s y) :
+    (hother : ∀ s a y, y ≠ sl.var → Vars.val (upd s a) y = Vars.val s y)
+    (hrand : ∀ s a, Vars.rand (upd s a) = Vars.rand s) :
     SimEff (ρ := ρ) Δ scs (.assign (some op) (.ident (VarNames.name sl.var)) e)
       (SM.step fun s => (f s).map (upd s)) := by
   intro E es s st ⟨L, hr⟩ hns
@@ -148,7 +150,7 @@ theorem eff_compound {α : Type} [Slotted α] {sl : Slot ν} (hsl : sl ∈ scs.f
   · cases ev
   · simp only [Option.bind_eq_some_iff] at ev
     obtain ⟨old, hold, v, hv, hb⟩ := ev
-    obtain ⟨st', hrun, hr', -⟩ := hr.assign hsl hinit hmut (hother s a)
+    obtain ⟨st', hrun, hr', -⟩ := hr.assign hsl hinit hmut (hother s a) (hrand s a)
       (by rw [hval]; exact Slotted.scalar a) (by rw [hval]; exact (Slotted.ok_iff a).2 ok)
     rw [hval, Slotted.enc_toS] at hrun
     exact total_compound_ident hold hv hb hrun ⟨_, by simp [SM.step, ha], L, hr'⟩
@@ -158,7 +160,8 @@ omit [Ret ρ] in
 theorem eff_update {sl : Slot ν} (hsl : sl ∈ scs.flatten) (hinit : sl.init = true) (hmut : sl.mutable = true)
     (increment pre : Bool) (get : σ → Int) (hget : ∀ s, Vars.val s sl.var = .int (get s))
     (upd : σ → Int → σ) (hval : ∀ s a, Vars.val (upd s a) sl.var = .int a)
-    (hother : ∀ s a y, y ≠ sl.var → Vars.val (upd s a) y = Vars.val s y) :
+    (hother : ∀ s a y, y ≠ sl.var → Vars.val (upd s a) y = Vars.val s y)
+    (hrand : ∀ s a, Vars.rand (upd s a) = Vars.rand s) :
     SimEff (ρ := ρ) Δ scs (.update increment pre (.ident (VarNames.name sl.var)))
       (SM.step fun s => (if increment then iadd (get s) 1 else isub (get s) 1).map (upd s)) := by
   intro E es s st ⟨L, hr⟩ hns
@@ -182,7 +185,7 @@ theorem eff_update {sl : Slot ν} (hsl : sl ∈ scs.flatten) (hinit : sl.init = 
       · rename_i hb; cases ha; exact ⟨hb, by rw [h1, Number.add_ofInt _ _ hk (by decide) hb]⟩
       · cases ha
   obtain ⟨hb, hn⟩ := key
-  obtain ⟨st', hrun, hr', -⟩ := hr.assign hsl hinit hmut (hother s a)
+  obtain ⟨st', hrun, hr', -⟩ := hr.assign hsl hinit hmut (hother s a) (hrand s a)
     (by rw [hval]; rfl) (by rw [hval]; exact hb)
   rw [hval] at hrun
   refine total_update_ident (n := .ofInt (get s)) hx (by rw [hn]; exact hrun) ⟨_, ?_, L, hr'⟩
@@ -201,7 +204,8 @@ theorem eff_index_assign {α : Type} [Prim α] {sl : Slot ν} (hsl : sl ∈ scs.
     {key e : Expr} {fk : σ → Option Int} {fv : σ → Option α} (hk : SimPure Δ scs key fk)
     (he : SimPure Δ scs e fv) (set : σ → Array α → σ)
     (hval : ∀ s a, Vars.val (set s a) sl.var = .arr (a.toList.map Enc.enc))
-    (hother : ∀ s a y, y ≠ sl.var → Vars.val (set s a) y = Vars.val s y) :
+    (hother : ∀ s a y, y ≠ sl.var → Vars.val (set s a) y = Vars.val s y)
+    (hrand : ∀ s a, Vars.rand (set s a) = Vars.rand s) :
     SimEff (ρ := ρ) Δ scs (.assign none (.index (.ident (VarNames.name sl.var)) key) e)
       (SM.step fun s => (fk s).bind fun k => (fv s).bind fun v => (upd (get s) k v).map (set s)) := by
   intro E es s st ⟨L, hr⟩ hns
@@ -220,7 +224,7 @@ theorem eff_index_assign {α : Type} [Prim α] {sl : Slot ν} (hsl : sl ∈ scs.
   have hr' := hr.writeArr ⟨sl, hsl, rfl, hinit⟩ hwr (hget s)
     (vs' := ((get s).set! k.toNat v).toList.map Enc.enc) (by simpa using hsize)
     (fun w hw => by obtain ⟨x, -, rfl⟩ := List.mem_map.1 hw; exact Prim.valid x st)
-    (hval s _) (hother s _)
+    (hval s _) (hother s _) (hrand s _)
   refine total_assign_index (l := L sl.var) (pk := .ofNat k.toNat) (by simp [evalP, hl]) ek ev
     (by simp [Enc.enc, propertyKeyP, hkey, Number.toJSString_ofNat (show k.toNat < 2^52 by omega)]; rfl)
     (fun call => by
@@ -454,6 +458,7 @@ theorem sim_decl {α : Type} [Slotted α] {kind : DeclKind} (hk : kind ≠ .var)
     (hsl : sl ∈ sc) (hun : sl.init = false) {e : Expr} {f : σ → Option α} (he : SimPure Δ (sc :: scs) e f)
     (upd : σ → α → σ) (hval : ∀ s a, Vars.val (upd s a) sl.var = Slotted.toS a)
     (hother : ∀ s a y, y ≠ sl.var → Vars.val (upd s a) y = Vars.val s y)
+    (hrand : ∀ s a, Vars.rand (upd s a) = Vars.rand s)
     (hf : ∀ fn, e ≠ .function fn) (hc : ∀ n c, e ≠ .class n c) (A : List (Scope ν) → Prop) :
     Sim (ρ := ρ) Δ (sc :: scs) (.decl kind [(.ident (VarNames.name sl.var), some e)])
       (SM.step fun s => (f s).map (upd s)) (sc.initSlot sl.var :: scs) A := by
@@ -462,7 +467,7 @@ theorem sim_decl {α : Type} [Slotted α] {kind : DeclKind} (hk : kind ≠ .var)
   simp only [Option.map_eq_some_iff] at hs'
   obtain ⟨a, ha, rfl⟩ := hs'
   obtain ⟨ev, ok⟩ := he L E es s σ' a hr ha
-  obtain ⟨r, hrE, hlk, hr'⟩ := hr.declare hsl hun (hother s a) (by rw [hval]; exact Slotted.scalar a)
+  obtain ⟨r, hrE, hlk, hr'⟩ := hr.declare hsl hun (hother s a) (hrand s a) (by rw [hval]; exact Slotted.scalar a)
     (by rw [hval]; exact (Slotted.ok_iff a).2 ok)
   rw [hval, Slotted.enc_toS] at hr'
   have hm : (SM.step (ρ := ρ) fun s => (f s).map (upd s)) s = .ok () (upd s a) := by simp [SM.step, ha]
@@ -488,6 +493,7 @@ theorem simDecls_cons {α : Type} [Slotted α] {scs : List (Scope ν)} {kind : D
     {sc : Scope ν} {sl : Slot ν} (hsl : sl ∈ sc) (hun : sl.init = false) {e : Expr} {f : σ → Option α}
     (he : SimPure Δ (sc :: scs) e f) (upd : σ → α → σ) (hval : ∀ s a, Vars.val (upd s a) sl.var = Slotted.toS a)
     (hother : ∀ s a y, y ≠ sl.var → Vars.val (upd s a) y = Vars.val s y)
+    (hrand : ∀ s a, Vars.rand (upd s a) = Vars.rand s)
     (hf : ∀ fn, e ≠ .function fn) (hc : ∀ n c, e ≠ .class n c)
     {rest : List (Pattern × Option Expr)} {m : σ → Option σ} {sc' : Scope ν}
     (hrest : SimDecls Δ scs kind (sc.initSlot sl.var) rest m sc') :
@@ -497,7 +503,7 @@ theorem simDecls_cons {α : Type} [Slotted α] {scs : List (Scope ν)} {kind : D
   simp only [Option.bind_eq_some_iff] at hm
   obtain ⟨a, ha, hm⟩ := hm
   obtain ⟨ev, ok⟩ := he L E es s st a hr ha
-  obtain ⟨r, hrE, hlk, hr'⟩ := hr.declare hsl hun (hother s a) (by rw [hval]; exact Slotted.scalar a)
+  obtain ⟨r, hrE, hlk, hr'⟩ := hr.declare hsl hun (hother s a) (hrand s a) (by rw [hval]; exact Slotted.scalar a)
     (by rw [hval]; exact (Slotted.ok_iff a).2 ok)
   rw [hval, Slotted.enc_toS] at hr'
   refine evalDecls_cons hk ?_

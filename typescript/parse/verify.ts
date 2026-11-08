@@ -45,6 +45,9 @@ type FnInfo = {
   scc: string[];
   /** The Lean type of the model's result. */
   outType: string;
+  /** Whether the function calls `Math.random`, directly or through its callees: its model takes the
+  random stream as its last argument and returns it with its result. */
+  random: boolean;
   emit: () => string;
 };
 type RecordType = { name: string; fields: [string, Prim][] };
@@ -260,6 +263,10 @@ function analyze(file: string, verified: Verified, ns: string): { text: string; 
   const locsImplicit = locNames.map(l => `{${l} : Loc}`).join(' ');
   const locArgs = locNames.join(' ');
   const infos = new Map<string, FnInfo>();
+  /** The argument types and names of a function's model: its parameters, then the random stream
+  of a function with randomness. */
+  const argTypes = (gi: FnInfo) => [...gi.params.map(p => leanType(p.ty)), ...(gi.random ? ['JS.Shallow.Rand'] : [])];
+  const argNames = (gi: FnInfo, suffix = '') => [...gi.params.map(p => q(p.name + suffix)), ...(gi.random ? [q('#rand' + suffix)] : [])];
   /** Whether the module's models are linked to the deep semantics: modules with classes have models and contracts only. */
   const linked = classes.size === 0;
   for (const [g, { fn }] of imported) infos.set(g, { ...fn.info, name: g, scc: [] });
@@ -688,6 +695,12 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     return undefined;
   }
 
+  /** `Math.random()`. */
+  function isMathRandom(n: ts.Node): boolean {
+    return ts.isCallExpression(n) && n.arguments.length === 0 && ts.isPropertyAccessExpression(n.expression) &&
+      ts.isIdentifier(n.expression.expression) && n.expression.expression.text === 'Math' && n.expression.name.text === 'random';
+  }
+
   function unitParams(u: Unit): readonly ts.ParameterDeclaration[] {
     return ts.isClassDeclaration(u) ? [] : u.parameters;
   }
@@ -850,7 +863,19 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
   function component(fs: Unit[]): string[] {
     const names = fs.map(f => nameOf(f));
     const recursive = fs.length > 1 || calls.get(names[0])!.has(names[0]);
-    for (const f of fs) infos.set(nameOf(f), signature(f, names));
+    const random = fs.some(f => {
+      let r = false;
+      const w = (n: ts.Node) => {
+        if (isMathRandom(n)) r = true;
+        const g = ts.isCallExpression(n) && ts.isIdentifier(n.expression) ? n.expression.text : undefined;
+        if (g && !names.includes(g) && infos.get(g)?.random) r = true;
+        ts.forEachChild(n, w);
+      };
+      unitRoots(f).forEach(w);
+      return r;
+    });
+    if (random && !linked) fail(fs[0], 'Math.random is supported in modules without classes');
+    for (const f of fs) infos.set(nameOf(f), { ...signature(f, names), random });
     if (recursive) for (let pass = 0; pass < 3; pass++) fs.forEach(f => fn(f, names, recursive, pass === 0, true));
     const parts = fs.map(f => fn(f, names, recursive));
     const opaque = recursive ? [] : parts.filter(p => !specFnNames.has(p.name)).map(p => at(p.f, `attribute [irreducible] ${q(p.name)}`));
@@ -869,7 +894,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       return { name: p.name.text, ty: typeOf(p.type, p)!, param: true, node: p };
     })];
     const result = resultOf(f);
-    return { name, params, writes: params.map(() => false), result, scc, outType: '', emit: () => '' };
+    return { name, params, writes: params.map(() => false), result, scc, outType: '', random: false, emit: () => '' };
   }
 
   function resultOf(f: Unit): Result {
@@ -1569,10 +1594,10 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
             binds.push(`(${o.model}).bind fun ${t} =>`);
             callArgs.push(t);
             steps.push(`obtain ⟨${t}, h${t}, hm⟩ := Option.bind_eq_some_iff.1 hm`);
-            steps.push(`refine argsK_eff (Total.mono (${o.proof} L E es s ${st} ${t} ${hr} h${t}) (fun v st${j} ⟨hw${j}, hx${j}, l${j}, hv${j}, hd${j}, hf${j}⟩ => ⟨hw${j}, hx${j}, ?_⟩) (fun _ _ h => h))`);
+            steps.push(`refine argsK_eff (Total.mono (${o.proof} L E es s ${st} ${t} ${hr} h${t}) (fun v st${j} ⟨hw${j}, hx${j}, hh${j}, l${j}, hv${j}, hd${j}, hf${j}⟩ => ⟨hw${j}, hx${j}, hh${j}, ?_⟩) (fun _ _ h => h))`);
             steps.push(`subst hv${j}`);
             for (const tp of temps) steps.push(`replace hd${tp.idx} := hd${tp.idx}.kept hx${j}.kept`);
-            steps.push(`have hr${j} := ${hr}.extend hw${j} hx${j}`);
+            steps.push(`have hr${j} := ${hr}.extend hw${j} hx${j} hh${j}`);
             steps.push(`have hfr${j} : ObjFrom Δ L ${scsLit(scs)} s st ${o.weak} l${j} := hf${j}.extend ${hxs}.objs_size`);
             temps.push({ holds: `hd${j}`, idx: j });
             argObjs.push({ written: false, loc: `l${j}`, holds: `hd${j}`, realm: `(ObjFrom.realm hr hfr${j})`, tempIdx: j });
@@ -1590,6 +1615,12 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
           if (p.ty.k === 'int') specHyps.push(`e${x}.2`);
         }
       });
+      // A callee with randomness draws from the caller's stream.
+      if (gi.random) {
+        if (!info.random) fail(e, 'unreachable: a call of a function with randomness in a function without');
+        if (mode === 'obj') fail(e, `${g} draws random samples; calls of such functions returning objects are not supported`);
+        callArgs.push('s.«#rand»');
+      }
       // The hypotheses of the callee's `Spec` for its object parameters, in the final state.
       const objHyps: string[] = [];
       for (const o of argObjs) {
@@ -1603,30 +1634,34 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         distinct.push(`(${hr}.distinct ${varLit(x.v)} ${varLit(y.v)} ⟨${slotLit(x)}, by decide, rfl, rfl⟩ ⟨${slotLit(y)}, by decide, rfl, rfl⟩ rfl rfl (by decide) (by rw [hwr]; decide))`);
       }
       const effs = argObjs.filter(a => a.written).map(a => a.sl!);
-      const comp = (i: number) => i === 0 ? (effs.length ? 'r.1' : 'r') : `r${'.2'.repeat(i)}${i === effs.length ? '' : '.1'}`;
-      const s1 = effs.length ? `{ s with ${effs.map((sl, i) => `${q(sl.v.name)} := ${comp(i + 1)}`).join(', ')} }` : 's';
+      const rr = gi.random ? 'r.1' : 'r';
+      const comp = (i: number) => i === 0 ? (effs.length ? `${rr}.1` : rr) : `${rr}${'.2'.repeat(i)}${i === effs.length ? '' : '.1'}`;
+      const updates = [...effs.map((sl, i) => `${q(sl.v.name)} := ${comp(i + 1)}`), ...(gi.random ? ['«#rand» := r.2'] : [])];
+      const s1 = updates.length ? `{ s with ${updates.join(', ')} }` : 's';
       const callee = gi.scc.includes(name) ? q('rec_' + g) : modelOf(g);
       const model = `${binds.join(' ')} (${callee} ${callArgs.join(' ')}).map fun r => ${mode === 'stmt' ? s1 : mode === 'obj' ? comp(0) : `(${comp(0)}, ${s1})`}`.trim();
       callSites.push({ g, node: e, binds: [...binds], args: [...callArgs] });
       const spec = gi.scc.includes(name) ? `(${q('hrec_' + g)} ${callArgs.map(() => '_').join(' ')} _ hcall)` : `(${linkOf(g)} hcall)`;
-      const apply = `(${spec} ${st} ${objLocs.join(' ')} ${hr}.world ${hr}.realmWorld ${hr}.realm hc${envOf(g)} ${[...objHyps, ...specHyps, ...distinct].join(' ')})`;
+      const randHyps = gi.random ? [`(HostRep.oracle ${hr}.host)`, `(HostRep.cursor ${hr}.host)`] : [];
+      const apply = `(${spec} ${st} ${objLocs.join(' ')} ${hr}.world ${hr}.realmWorld ${hr}.realm hc${envOf(g)} ${[...objHyps, ...specHyps, ...distinct, ...randHyps].join(' ')})`;
       let final: string;
-      if (effs.length) {
+      if (effs.length || gi.random) {
         const effList = `[${effs.map((sl, i) => `(${varLit(sl.v)}, ${comp(i + 1)}.toList.map Enc.enc)`).join(', ')}]`;
         const memList = '(by intro p hp; simp only [List.mem_cons, List.not_mem_nil, or_false] at hp; rcases hp with ' + effs.map(() => 'rfl').join(' | ');
-        const hlive = `${memList} <;> first ${effs.map(sl => `| exact ⟨⟨${slotLit(sl)}, by decide, rfl, rfl⟩, _, rfl⟩`).join(' ')})`;
-        const hwr = `${memList} <;> simp [hwr])`;
-        const hval = `${memList} <;> rfl)`;
+        const none = '(by intro p hp; simp at hp)';
+        const hlive = effs.length ? `${memList} <;> first ${effs.map(sl => `| exact ⟨⟨${slotLit(sl)}, by decide, rfl, rfl⟩, _, rfl⟩`).join(' ')})` : none;
+        const hwr = effs.length ? `${memList} <;> simp [hwr])` : none;
+        const hval = effs.length ? `${memList} <;> rfl)` : none;
         const hq = mode === 'stmt' ? '(fun _ _ _ h => h)' : gi.result.ty.k === 'unit' ? '(fun _ _ h h\' => ⟨h.1, h.2, h\'⟩)' : '(fun _ _ h h\' => ⟨h.1, h.2, h\'⟩)';
         if (mode === 'obj') fail(e, 'a call that writes its arguments returns no object');
-        final = `exact RepL.ofCall ${hr} ${effList} ${hlive} ${hwr} ${hval}\n    (by intro y hy; cases y <;> first | rfl | exact (hy (by simp)).elim) ${hq}\n    ${apply}`;
+        final = `exact RepL.ofCall ${hr} ${effList} ${hlive} ${hwr} ${hval}\n    (by intro y hy; cases y <;> first | rfl | exact (hy (by simp)).elim) ${hq}\n    ${apply} ${gi.random ? `(HostRep.draw ${hr}.host _)` : `${hr}.host`}`;
       } else if (mode === 'obj') {
         final = `exact Total.mono ${apply}\n    (fun v st' hp => callPost_obj hp ${hxs}.objs_size ${objLocs.length ? `(by intro p hp; simp only [List.mem_cons, List.not_mem_nil, or_false] at hp; rcases hp with ${objLocs.map(() => 'rfl').join(' | ')} <;> first ${objFrom.filter(x => x !== 'none').map(x => `| exact ${x}`).join(' ')})` : '(by intro p hp; simp at hp)'}) (fun _ _ h => h.1.elim)`;
         if (objFrom.includes('none')) fail(e, 'a call returning an object takes no object its caller writes');
       } else if (mode === 'stmt') {
-        final = `exact Total.mono ${apply}\n    (fun v st' hp => ${hr}.extend hp.2.1 (KeepsBut.extends_nil (by simpa using hp.2.2.2.1))) (fun _ _ h => h.1.elim)`;
+        final = `exact Total.mono ${apply}\n    (fun v st' hp => ${hr}.extend hp.2.1 (KeepsBut.extends_nil (by simpa using hp.2.2.2.1)) hp.2.2.2.2.2) (fun _ _ h => h.1.elim)`;
       } else {
-        final = `exact Total.mono ${apply}\n    (fun v st' hp => by obtain ⟨h1, h2, h3, h4⟩ := callPost_scalar hp; exact ⟨h1, h2, ${hr}.extend h3 h4⟩) (fun _ _ h => h.1.elim)`;
+        final = `exact Total.mono ${apply}\n    (fun v st' hp => by obtain ⟨h1, h2, h3, h4, h5⟩ := callPost_scalar hp; exact ⟨h1, h2, ${hr}.extend h3 h4 h5⟩) (fun _ _ h => h.1.elim)`;
       }
       const head = mode === 'stmt' ? `(fun L E es s st s' hr hm => by` : mode === 'obj' ? `(fun L E es s st a hr hm => by` : `(fun L E es s st a s' hr hm => by`;
       const proof = `${head}
@@ -1650,7 +1685,27 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         const p = pure(e, scs);
         return { kind: p.kind, model: `(${p.model}).map fun a => (a, s)`, proof: `(simE_pure ${p.proof})` };
       }
-      unlinkedOnly(e, 'a call or an array removal inside an expression');
+      if (isMathRandom(e)) {
+        if (!info.random) fail(e, 'unreachable: Math.random in a function without randomness');
+        return { kind: 'num', model: 'some ((s.«#rand»).next.1, { s with «#rand» := (s.«#rand»).next.2 })',
+          proof: `(simE_random (σ := State) (scs := ${scsLit(scs)}) henv.math ${inScope} (fun s => s.«#rand») (fun _ => rfl) (fun s r => { s with «#rand» := r }) (fun _ _ _ => rfl) (fun _ _ => rfl))` };
+      }
+      if (ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && ts.isIdentifier(e.expression.expression) &&
+          e.expression.expression.text === 'Math' && e.expression.name.text === 'floor' && e.arguments.length === 1) {
+        const a = effV(e.arguments[0], scs);
+        if (a.kind !== 'num') fail(e.arguments[0], 'Math.floor of a number');
+        return { kind: 'num', model: `(${a.model}).map fun p => (p.1.floor, p.2)`, proof: `(simE_floor henv.math ${inScope} ${a.proof})` };
+      }
+      if (ts.isBinaryExpression(e) && ['+', '-', '*', '/'].includes(e.operatorToken.getText(source)) && hasEffects(e.left) && !hasEffects(e.right)) {
+        const op = e.operatorToken.getText(source);
+        const l = effV(e.left, scs);
+        if (l.kind !== 'num') fail(e.left, 'arithmetic after an effect is on numbers');
+        const r = asNum(pure(e.right, scs), e.right);
+        const tag = { '+': 'add', '-': 'sub', '*': 'mul', '/': 'div' }[op]!;
+        const g = `(fun a b => some (Number.${tag} a b))`;
+        return { kind: 'num', model: `(${l.model}).bind fun p => (${r.model.replace(/\bs\./g, 'p.2.')}).bind fun b => (${g} p.1 b).map fun c => (c, p.2)`,
+          proof: `(simE_binaryL (op := .${tag}) (by simp) ${l.proof} ${r.proof} ${g} (fun a b c _ _ h => by cases h; exact ⟨by simp [binaryP, Enc.enc], trivial⟩))` };
+      }
       const uc = unitCall(e);
       if (uc) {
         const gi = infos.get(uc.g)!;
@@ -1659,6 +1714,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         const c = call(e, scs, 'scalar');
         return { kind: rt.k as Kind, model: c.model, proof: `(simE_call (σ := State) (Δ := Δ) (scs := ${scsLit(scs)}) (g := ${str(gi.name)}) ${c.proof})` };
       }
+      unlinkedOnly(e, 'a call or an array removal inside an expression');
       if (ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && ['pop', 'shift'].includes(e.expression.name.text) && e.arguments.length === 0) {
         const r = arrRef(e.expression.expression, scs) ?? fail(e, `${e.expression.name.text} of an array variable or field`);
         const f = e.expression.name.text === 'pop' ? 'popA' : 'shiftA';
@@ -1693,7 +1749,8 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       const k = t.k;
       if (v.kind === k) return v;
       const conv = v.kind === `${k}U` ? 'id' : k === 'num' && v.kind === 'int' ? '(fun a => some (JS.Number.ofInt a))' : k === 'int' && v.kind === 'num' ? 'toIntP' : k === 'int' && v.kind === 'numU' ? '(fun a => a.bind toIntP)' : fail(e, `a ${v.kind} value is stored in a ${k} variable`);
-      return { model: `(${v.model}).bind fun p => (${conv} p.1).map fun a => (a, p.2)`, proof: `(simE_conv ${v.proof})` };
+      if (conv !== 'toIntP') unlinkedOnly(e, `a ${v.kind} value with effects stored in a ${k} variable`);
+      return { model: `(${v.model}).bind fun p => (${conv} p.1).map fun a => (a, p.2)`, proof: conv === 'toIntP' ? `(simE_ofNum ${v.proof})` : `(simE_conv ${v.proof})` };
     }
     /** An expression with effects whose value is a scalar of type `k`: its shallow value and
     state, and the proof of its `SimE` judgment. */
@@ -1792,6 +1849,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       const w = (m: ts.Node) => {
         if (ts.isCallExpression(m) && ((ts.isIdentifier(m.expression) && fnNames.has(m.expression.text)) || (ts.isPropertyAccessExpression(m.expression) && ['slice', 'startsWith', 'includes', 'indexOf', 'pop', 'shift'].includes(m.expression.name.text)))) r = true;
         if (ts.isExpression(m) && unitCall(m)) r = true;
+        if (isMathRandom(m)) r = true;
         if (ts.isTemplateExpression(m)) r = true;
         if (ts.isBinaryExpression(m) && isAssign(m.operatorToken.kind)) r = true;
         ts.forEachChild(m, w);
@@ -1809,7 +1867,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     const pieceDefs: string[] = [];
     const statementModels = new Map<ts.Statement, string>();
     const conditions = new Map<ts.IfStatement, string>();
-    const recBinders = () => recursive ? ' ' + scc.map(g => `(${q('rec_' + g)} : ${infos.get(g)!.params.map(p => leanType(p.ty)).join(' → ')} → Option (${infos.get(g)!.outType}))`).join(' ') : '';
+    const recBinders = () => recursive ? ' ' + scc.map(g => `(${q('rec_' + g)} : ${argTypes(infos.get(g)!).join(' → ')} → Option (${infos.get(g)!.outType}))`).join(' ') : '';
     const recNames = () => recursive ? ' ' + scc.map(g => q('rec_' + g)).join(' ') : '';
     /** Whether an integer variable of the function is a counter that stays non-negative: initialized
     to a non-negative literal and only incremented by non-negative literals. */
@@ -1866,7 +1924,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       const ok = (v: Var) => v.ty.k === 'arr' || v.ty.k === 'recs' ? [`s.${q(v.name)}.size ≤ 4294967295`] : v.ty.k === 'int' ? [`s.${q(v.name)}.natAbs ≤ 2 ^ 53`, ...(nonneg(v.name) ? [`0 ≤ s.${q(v.name)}`] : [])] : [];
       const isParam = (v: Var) => params.some(sl => sl.v.name === v.name);
       const frame = [...all.filter(v => !wr.has(v.name)).map(v => `s.${q(v.name)} = ${isParam(v) && !written.has(v.name) ? '' : 's₀.'}${q(v.name)}`), ...all.flatMap(ok)];
-      const pb = params.map(sl => `(${q(sl.v.name)} : ${leanType(sl.v.ty)})`).join(' ');
+      const pb = [...params.map(sl => `(${q(sl.v.name)} : ${leanType(sl.v.ty)})`), ...(info.random ? ['(«#rand» : JS.Shallow.Rand)'] : [])].join(' ');
       pieceDefs.push(`\n/-- What the loop ${k} of \`${name}\` keeps: the parameters it does not write, the other variables it does not write from the state \`s₀\` at its entry, and the bounds of arrays and integers. -/\ndef ${L}.frame ${pb} (s₀ s : State) : Prop :=\n  ${frame.length ? frame.join(' ∧ ') : 'True'}`);
       if (kind !== 'forOf') pieceDefs.push(`\n/-- The test of the loop ${k} of \`${name}\`. -/\ndef ${L}.cond (s : State) : Option Bool := ${c}`);
       pieceDefs.push(`\n/-- The body of the loop ${k} of \`${name}\`. -/\ndef ${L}.body${recBinders()} : SM State R Unit :=\n${indent(b)}`);
@@ -1917,7 +1975,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     // Statements.
     let inForOf = false;
     const setter = (v: Var) => `set_${v.name}`;
-    const hother = (v: Var) => `set_${v.name}_other`;
+    const hother = (v: Var) => `set_${v.name}_other (fun _ _ => rfl)`;
     const upd = (v: Var, x: string) => `{ s with ${q(v.name)} := ${x} }`;
     const noFn = '(by intro fn h; cases h) (by intro n c h; cases h)';
 
@@ -2479,7 +2537,8 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     const R = result.throws ? `(Thrown ${R0})` : R0;
     const arrParams = params.filter(sl => isObj(sl.v.ty));
     const effParams = params.filter((sl, i) => info.writes[i]);
-    const outType = [R, ...effParams.map(sl => leanType(sl.v.ty))].join(' × ');
+    const baseOut = [R, ...effParams.map(sl => leanType(sl.v.ty))].join(' × ');
+    const outType = info.random ? `(${baseOut}) × JS.Shallow.Rand` : baseOut;
     info.outType = outType;
     if (inferOnly) return undefined as unknown as Part;
     // The measure of a recursive function: its `@decreases` tag over its parameters, or the sum
@@ -2523,16 +2582,16 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     }) : [];
     const bodyModel = prologue.reduceRight((acc, m) => `SM.seq\n${indent(`(${m})\n(${acc})`)}`, body.model);
     const fnScs = scsLit([fnScope]), afterScs = scsLit(body.after);
-    const fields = all.map(v => `  ${q(v.name)} : ${leanType(v.ty)}`).join('\n');
+    const fields = [...all.map(v => `  ${q(v.name)} : ${leanType(v.ty)}`), ...(info.random ? ['  «#rand» : JS.Shallow.Rand'] : [])].join('\n');
     const lines: string[] = [];
-    const pBinders = params.map(sl => `(${q(sl.v.name)} : ${leanType(sl.v.ty)})`).join(' ');
-    const pNames = params.map(sl => q(sl.v.name)).join(' ');
-    const recs = recursive ? scc.map(g => `(${q('rec_' + g)} : ${infos.get(g)!.params.map(p => leanType(p.ty)).join(' → ')} → Option (${infos.get(g)!.outType || '_'}))`) : [];
+    const pBinders = [...params.map(sl => `(${q(sl.v.name)} : ${leanType(sl.v.ty)})`), ...(info.random ? ['(«#rand» : JS.Shallow.Rand)'] : [])].join(' ');
+    const pNames = argNames(info).join(' ');
+    const recs = recursive ? scc.map(g => `(${q('rec_' + g)} : ${argTypes(infos.get(g)!).join(' → ')} → Option (${infos.get(g)!.outType || '_'}))`) : [];
     lines.push(`namespace ${q(name)}`);
     lines.push(`\ninductive Var where\n${all.map(v => `  | ${q(v.name)}`).join('\n')}\n  deriving DecidableEq`);
     lines.push(`\ninstance : VarNames Var := ⟨fun\n${all.map(v => `  | .${q(v.name)} => ${str(v.name)}`).join('\n')}⟩`);
     lines.push(`\nstructure State where\n${fields}`);
-    if (linked) lines.push(`\ninstance : Vars State Var := ⟨fun s v => match v with\n${all.map(v => `  | .${q(v.name)} => ${sval(v.ty, `s.${q(v.name)}`)}`).join('\n')}⟩`);
+    if (linked) lines.push(`\ninstance : Vars State Var := ⟨fun s v => match v with\n${all.map(v => `  | .${q(v.name)} => ${sval(v.ty, `s.${q(v.name)}`)}`).join('\n')},\n  ${info.random ? 'fun s => some s.«#rand»' : 'fun _ => none'}⟩`);
     for (const v of all) {
       lines.push(`\n@[ts_model] def set_${v.name} (s : State) (a : ${leanType(v.ty)}) : State := { s with ${q(v.name)} := a }`);
       if (linked) lines.push(`theorem set_${v.name}_other (s : State) (a : ${leanType(v.ty)}) (y : Var) (hy : y ≠ .${q(v.name)}) :\n    Vars.val (set_${v.name} s a) y = Vars.val s y := by\n  cases y <;> first | rfl | exact absurd rfl hy`);
@@ -2540,7 +2599,8 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     if (cls && vars.has('this')) for (const fl of cls.fields) lines.push(`\n@[ts_model] def set_this_${fl.name} (s : State) (a : ${leanType(fl.ty)}) : State := { s with «this» := { s.«this» with ${q(fl.name)} := a } }`);
     lines.push(`\nabbrev R := ${R}`);
     // What a call does when the model gives `r`.
-    const component = (i: number) => i === 0 ? (effParams.length ? 'r.1' : 'r') : `r${'.2'.repeat(i)}${i === effParams.length ? '' : '.1'}`;
+    const rr = info.random ? 'r.1' : 'r';
+    const component = (i: number) => i === 0 ? (effParams.length ? `${rr}.1` : rr) : `${rr}${'.2'.repeat(i)}${i === effParams.length ? '' : '.1'}`;
     const ownedList = `[${effParams.map((sl, i) => `(${q(sl.v.name + 'L')}, ${sval(sl.v.ty, component(i + 1))})`).join(', ')}]`;
     const objLocList = `[${arrParams.map(sl => q(sl.v.name + 'L')).join(', ')}]`;
     const retPred = resultTy.k === 'unit' ? '(fun v _ => v = .undefined ∧ True)' : `(fun v st' => Ret.rel s ${objLocList} ${component(0)} v st')`;
@@ -2573,12 +2633,16 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       distinctPairs.push([arrParams[a], arrParams[b], h]);
     }
     specHypNames.push(...distinctPairs.map(p => p[2]));
+    if (info.random) {
+      specHyps.push('s.host.randomOracle = «#rand».oracle', 's.host.randomCursor = «#rand».cursor');
+      specHypNames.push('hro', 'hrc');
+    }
     if (linked) lines.push(`\n/-- A call of \`${name}\`, from a world with the module's environment, does what the model's
 outcome \`r\` says: it returns the encoding of the result${effParams.length ? ` and leaves the final contents of ${effParams.map(sl => `\`${sl.v.name}\``).join(', ')}` : ''}. -/
 def Spec (realm : JS.State) (menv : EnvLoc) ${locs} ${pBinders} (r : ${outType}) : Prop :=
   ∀ (s : JS.State) ${arrParams.map(sl => `(${q(sl.v.name + 'L')} : Loc)`).join(' ')}, World s → World realm → Extends realm s → ${env} s menv realm ${locArgs} →
     ${[...specHyps, ''].join(' → ')}Total (callFunction · (.object ${fnLoc(name)}) .undefined [${args.join(', ')}])
-      (CallPost s realm ${ownedList} ${retPred} ${thrPred}) s`);
+      (CallPost s realm ${ownedList} ${retPred} ${thrPred} ${info.random ? '(r.2.host s.host)' : 's.host'}) s`);
     if (recursive) lines.push(`\n@[ts_measure] def measure ${pBinders} : Nat := ${measureBody}`);
     lines.push(...pieceDefs);
     lines.push(`\n/-- The shallow model of the body of \`${name}\`${recursive ? ', with the calls of its component as arguments' : ''}. -/\ndef body ${recs.join(' ')} : SM State R Unit :=\n${indent(bodyModel)}`);
@@ -2586,7 +2650,7 @@ def Spec (realm : JS.State) (menv : EnvLoc) ${locs} ${pBinders} (r : ${outType})
     const declsA = lines.splice(0);
     lines.push(`namespace ${q(name)}`);
     for (const [text, def] of scopeDefs) lines.push(`\nabbrev ${def} : List (Scope Var) := ${text}`);
-    const recHyp = recursive ? scc.map(g => `\n    {${q('rec_' + g)} : ${infos.get(g)!.params.map(p => leanType(p.ty)).join(' → ')} → Option (${infos.get(g)!.outType})} (${q('hrec_' + g)} : ∀ ${infos.get(g)!.params.map(p => `(${q(p.name)} : ${leanType(p.ty)})`).join(' ')} (r : ${infos.get(g)!.outType}), ${q('rec_' + g)} ${infos.get(g)!.params.map(p => q(p.name)).join(' ')} = some r → ${q(g)}.Spec Δ.realm Δ.menv ${locArgs} ${infos.get(g)!.params.map(p => q(p.name)).join(' ')} r)`).join('') : '';
+    const recHyp = recursive ? scc.map(g => `\n    {${q('rec_' + g)} : ${argTypes(infos.get(g)!).join(' → ')} → Option (${infos.get(g)!.outType})} (${q('hrec_' + g)} : ∀ ${argNames(infos.get(g)!).map((x, i) => `(${x} : ${argTypes(infos.get(g)!)[i]})`).join(' ')} (r : ${infos.get(g)!.outType}), ${q('rec_' + g)} ${argNames(infos.get(g)!).join(' ')} = some r → ${q(g)}.Spec Δ.realm Δ.menv ${locArgs} ${argNames(infos.get(g)!).join(' ')} r)`).join('') : '';
     const recApp = recursive ? ' ' + scc.map(g => q('rec_' + g)).join(' ') : '';
     if (linked) lines.push(`\nset_option maxHeartbeats 4000000 in\nset_option maxRecDepth 100000 in\ntheorem body_sim (Δ : Fn Var) ${locsImplicit} (henv : ${env} Δ.s₀ Δ.menv Δ.realm ${locArgs})
     (hown : ∀ l' ∈ Δ.owned, ∀ o, Δ.s₀.obj? l' = some o → ∀ c, o.kind ≠ .closure c)
@@ -2595,14 +2659,15 @@ def Spec (realm : JS.State) (menv : EnvLoc) ${locs} ${pBinders} (r : ${outType})
       (FnA (ν := Var) ${scopeLit(params)}) :=\n${indent(body.proof)}`);
     lines.push(`\nend ${q(name)}`);
     // The model as a function of the arguments.
-    const init = `⟨${all.map(v => v.param ? q(v.name) : zero(v.ty)).join(', ')}⟩`;
+    const init = `⟨${[...all.map(v => v.param ? q(v.name) : zero(v.ty)), ...(info.random ? ['«#rand»'] : [])].join(', ')}⟩`;
     const effects = effParams.map(sl => `s.${q(sl.v.name)}`);
     const retTuple = (r: string) => `(${[r, ...effects].join(', ')})`;
-    const onRet = `(fun r s => some ${retTuple('r')})`;
-    const onOk = resultTy.k === 'unit' ? `(fun s => some ${retTuple('()')})` : isCtor(f) ? '(fun s => some s.«this»)' : '(fun _ => none)';
+    const withRand = (t: string) => info.random ? `(${t}, s.«#rand»)` : t;
+    const onRet = `(fun r s => some ${withRand(retTuple('r'))})`;
+    const onOk = resultTy.k === 'unit' ? `(fun s => some ${withRand(retTuple('()'))})` : isCtor(f) ? '(fun s => some s.«this»)' : '(fun _ => none)';
     const recArgs = recursive ? ' ' + scc.map(g => {
       const gi = infos.get(g)!;
-      const ps = gi.params.map(p => q(p.name + "'")).join(' ');
+      const ps = argNames(gi, "'").join(' ');
       return `(fun ${ps} => if _h : ${q(g)}.measure ${ps} < ${q(name)}.measure ${pNames} then ${q(g)} ${ps} else none)`;
     }).join(' ') : '';
     // A `@spec` method or getter that returns an expression: its value, which the automation unfolds.
@@ -2620,7 +2685,7 @@ def Spec (realm : JS.State) (menv : EnvLoc) ${locs} ${pBinders} (r : ${outType})
       : `(by intro l' hl; simp [fnCtx] at hl)`;
     const recLink = recursive ? scc.map(g => {
       const gi = infos.get(g)!;
-      const ps = gi.params.map(p => q(p.name + "'")).join(' ');
+      const ps = argNames(gi, "'").join(' ');
       const ih = scc.length > 1 ? projection(scc.indexOf(g) + 1, scc.length, 'ih') : 'ih';
       return `\n        (fun ${ps} r' h => if hlt' : ${q(g)}.measure ${ps} < ${q(name)}.measure ${pNames} then ${ih} ${ps} r' (by omega) (by simpa [hlt'] using h) else by simp [hlt'] at h)`;
     }).join('') : '';
@@ -2650,7 +2715,7 @@ refine link_run (σ := ${q(name)}.State) (ρ := ${q(name)}.R) (s₀ := (${init} 
     (by intro x hx y hy ha hb hne hwx; simp only [List.mem_cons, List.not_mem_nil, or_false] at hx hy
         rcases hx with ${params.map(() => 'rfl').join(' | ')} <;> rcases hy with ${params.map(() => 'rfl').join(' | ')} <;>
           first | exact absurd rfl hne | (cases ha; done) | (cases hb; done) | (simp at hwx; done)${distinctPairs.map(p => ` | exact ${p[2]} | exact Ne.symm ${p[2]}`).join('')})
-    ${nestProof}
+    ${nestProof} ${info.random ? '(HostRep.init hro hrc)' : '(HostRep.keep s)'}
     (${q(name)}.body_sim _ henv ${hownProof} rfl rfl${recLink}) hm ?_ ?_ ?_
 · intro x s' hout L sc st' w hpre hr hrel
   cases hout
@@ -2804,11 +2869,11 @@ ${cases.join('\n')}`));
     if (!parts.some(has) || parts.some(p => p.contractInfo.fc.spec)) return [];
     const out: string[] = [];
     const file = str(tr.file);
-    const prime = (p: CPart) => p.info.params.map(x => q(x.name + "'"));
-    const names = (p: CPart) => p.info.params.map(x => q(x.name));
-    const typesOf = (p: CPart) => p.info.params.map(x => leanType(x.ty));
+    const prime = (p: CPart) => argNames(p.info, "'");
+    const names = (p: CPart) => argNames(p.info);
+    const typesOf = (p: CPart) => argTypes(p.info);
     const conj = (xs: string[]) => xs.length ? xs.join(' ∧ ') : 'True';
-    const specAt = (p: CPart, xs: string[], r: string) => p.contractInfo.cspec(xs, r);
+    const specAt = (p: CPart, xs: string[], r: string) => p.contractInfo.cspec(xs, p.info.random ? `${r}.1` : r);
     const specPost = (c: ReturnType<CPart['contractInfo']['cspec']>) => [...c.post, ...c.sizes.map(s => s.code)];
     const measureOf = (p: CPart, xs: string[]) => `${q(p.name)}.measure ${xs.join(' ')}`;
     /** `∀ xs, ok → req → measure < bound → ∃ r, f xs = some r ∧ post`. */
@@ -2917,7 +2982,7 @@ ${cases.join('\n')}`));
         const ctx = context(l.node);
         const children = ci.loops.filter(j => ci.route(j.node).outer === l.k);
         out.push(at(l.node, prefixDef(`loop_${l.k}.entry`, [...ctx.models, ...l.init], ctx.outer?.k, `The state at the loop ${l.k} of \`${p.name}\`${l.init.length ? ', after the declaration of its head' : ''}.`)));
-        const recB = recursive ? ' ' + ci.recArgs.split(/ (?=\(fun)/).map((_, i) => `(${q('rec_' + parts[i].name)} : ${parts[i].info.params.map(x => leanType(x.ty)).join(' → ')} → Option (${parts[i].info.outType}))`).join(' ') : '';
+        const recB = recursive ? ' ' + ci.recArgs.split(/ (?=\(fun)/).map((_, i) => `(${q('rec_' + parts[i].name)} : ${argTypes(parts[i].info).join(' → ')} → Option (${parts[i].info.outType}))`).join(' ') : '';
         if (without(l, ts.SyntaxKind.BreakStatement)) out.push(at(l.node, `/-- The body of the loop ${l.k} of \`${p.name}\` has no \`break\`. -/\ntheorem ${L}.no_break${recB} (s s' : ${q(p.name)}.State) (lb : Option String) : (${L}.body${recursive ? ' ' + parts.map(g => q('rec_' + g.name)).join(' ') : ''} s = .brk lb s') = False :=\n  eq_false (by unfold ${L}.body${ci.loops.filter(j => l.node.pos < j.node.pos && j.node.end < l.node.end).map(j => ` ${q(p.name)}.loop_${j.k}.body`).join('')}; ts_no_break)`));
         if (without(l, ts.SyntaxKind.ReturnStatement)) out.push(at(l.node, `/-- The body of the loop ${l.k} of \`${p.name}\` has no \`return\`. -/\ntheorem ${L}.no_return${recB} (s s' : ${q(p.name)}.State) (v : ${q(p.name)}.R) : (${L}.body${recursive ? ' ' + parts.map(g => q('rec_' + g.name)).join(' ') : ''} s = .ret v s') = False :=\n  eq_false (by unfold ${L}.body${ci.loops.filter(j => l.node.pos < j.node.pos && j.node.end < l.node.end).map(j => ` ${q(p.name)}.loop_${j.k}.body`).join('')}; ts_no_return)`));
         const body = `(${L}.body${recursive ? ' ' + ci.recArgs : ''})`;

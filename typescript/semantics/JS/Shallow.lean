@@ -20,6 +20,7 @@ import JS.Shallow.Construct
 import JS.Shallow.Throw
 import JS.Shallow.Map
 import JS.Shallow.Contract
+import JS.Shallow.Random
 
 /-!
 # Shallow models over explicit state

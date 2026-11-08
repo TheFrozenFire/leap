@@ -54,8 +54,10 @@ theorem sim_declHeadTail {α : Type} [Prim α] {kind : DeclKind} (hk : kind ≠ 
     (hok : ∀ a, (toS a).Ok)
     (updH : σ → α → σ) (hvalH : ∀ s a, Vars.val (updH s a) sh.var = toS a)
     (hotherH : ∀ s a y, y ≠ sh.var → Vars.val (updH s a) y = Vars.val s y)
+    (hrandH : ∀ s a, Vars.rand (updH s a) = Vars.rand s)
     (updT : σ → Array α → σ) (hvalT : ∀ s a, Vars.val (updT s a) stl.var = .arr (a.toList.map Enc.enc))
     (hotherT : ∀ s a y, y ≠ stl.var → Vars.val (updT s a) y = Vars.val s y)
+    (hrandT : ∀ s a, Vars.rand (updT s a) = Vars.rand s)
     (hpin : stl.var ∉ Δ.pins.map Prod.fst) (A : List (Scope ν) → Prop) :
     Sim (ρ := ρ) Δ (sc :: scs)
       (.decl kind [(.array [some (.ident (VarNames.name sh.var))] (some (.ident (VarNames.name stl.var))),
@@ -81,8 +83,8 @@ theorem sim_declHeadTail {α : Type} [Prim α] {kind : DeclKind} (hk : kind ≠ 
   have hlen := hd.length_le hw
   have hne0 : 0 < vals.length := by simpa [hvals] using hpos
   have hv0 : vals[0] = Enc.enc (get s)[0] := by subst hvals; simp
-  obtain ⟨r, σA, -, hgetI, hitA, heA⟩ := run_getIterator hw (Kept.refl st) hw.cells hd
-  obtain ⟨σB, -, hstepB, hitB, heB⟩ := hitA.step hne0
+  obtain ⟨r, σA, -, hgetI, hitA, heA, hhA⟩ := run_getIterator hw (Kept.refl st) hw.cells hd
+  obtain ⟨σB, -, hstepB, hitB, heB, hhB⟩ := hitA.step hne0
   -- the record of the innermost scope
   obtain ⟨rE, hrE⟩ : ∃ rE, st.env? E = some rE := by
     cases hr.chain with
@@ -113,7 +115,7 @@ theorem sim_declHeadTail {α : Type} [Prim α] {kind : DeclKind} (hk : kind ≠ 
   generalize hσC : writeBinding σB E rE (VarNames.name sh.var) ⟨some (Enc.enc (get s)[0]), sh.mutable⟩ = σC
   have hitC : Iterating st σC r (L sa.var) vals 1 := by
     rw [← hσC]; exact hitB.write hRB hglob fun w hw' => by cases hw'; exact hvalid0
-  obtain ⟨σD, hlistD, hcD, hkD, heD⟩ := hitC.toList
+  obtain ⟨σD, hlistD, hcD, hkD, heD, hhD⟩ := hitC.toList
   let R' : EnvRec := { rE with vars := updateVars rE.vars (VarNames.name sh.var) ⟨some (Enc.enc (get s)[0]), sh.mutable⟩ }
   have hlt : E < σB.envs.size := by rw [heB, heA]; exact lt_of_env? hrE
   have hRD : σD.env? E = some R' := by
@@ -161,9 +163,13 @@ theorem sim_declHeadTail {α : Type} [Prim α] {kind : DeclKind} (hk : kind ≠ 
   have hwX := World.revertEnvs hw hwF hkF hsize
   have hxX : Extends st { σF with envs := st.envs } :=
     ⟨hkF.objs_size, Nat.le_refl _, hkF.obj, fun _ _ => rfl, hkF.intrinsics, hkF.globalEnv⟩
-  have hrX := hr.extend hwX hxX
+  have hrX := hr.extend hwX hxX (by
+    show σF.host = st.host
+    rw [← hσF, ← hσE]; show σD.host = st.host
+    rw [hhD, ← hσC]; show σB.host = st.host
+    rw [hhB, hhA])
   -- the head
-  obtain ⟨r1, hr1, -, hrY⟩ := hrX.declare hsh hunh (s' := updH s (get s)[0]) (hotherH s _)
+  obtain ⟨r1, hr1, -, hrY⟩ := hrX.declare hsh hunh (s' := updH s (get s)[0]) (hotherH s _) (hrandH s _)
     (by rw [hvalH]; exact hscal _) (by rw [hvalH]; exact hok _)
   have hr1e : r1 = rE := by
     have : ({ σF with envs := st.envs } : State).env? E = st.env? E := rfl
@@ -179,7 +185,7 @@ theorem sim_declHeadTail {α : Type} [Prim α] {kind : DeclKind} (hk : kind ≠ 
   have hstD : st.objs.size ≤ σD.objs.size := hkD.objs_size
   have hlD : σD.objs.size < σF.objs.size := by rw [← hσF, ← hσE]; simp
   obtain ⟨r2, hr2, -, hrZ⟩ := hrY.declareAt (L' := updL L stl.var σD.objs.size) (sl := stl) hsc1 hunt
-    (s' := updT (updH s (get s)[0]) ((get s).extract 1 (get s).size)) (hotherT _ _)
+    (s' := updT (updH s (get s)[0]) ((get s).extract 1 (get s).size)) (hotherT _ _) (hrandT _ _)
     (fun y hy => by simp [updL, hy])
     (by rw [hvalT]; simp [updL, SVal.enc, Value.Valid, hlD])
     (by rw [hvalT]; trivial)
