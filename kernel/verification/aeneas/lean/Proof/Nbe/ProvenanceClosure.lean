@@ -241,16 +241,19 @@ def Binds (W : World) (R : Reading V) (Δ : Ctx) (arg : Nat → CVal → Option 
     ∀ k D a, arg k D = some a → ValDenotes W R Δ θ a (θs.rigid k D)
 
 /-- **The provenance interpretation across two valuations below measure `N`**:
-under valuations binding the designations, linked codes and corresponding
-Π-like codes below `N` denote equally, run A's at the source valuation and run
-B's at the actual one. It is the mutual semantic induction's conclusion at
-smaller measure. -/
+under valuations binding the designations, linked certified codes and
+corresponding certified Π-like codes below `N` denote equally, run A's at the
+source valuation and run B's at the actual one. It is the mutual semantic
+induction's conclusion at smaller measure. Equating every pair of
+denotations makes each endpoint determinate, which `ValDenotes` is not on
+arbitrary codes, so the conclusion is restricted to certified endpoints
+(`ProvInterp.determinate`). -/
 def ProvInterp (W : World) (R : Reading V) (Δ : Ctx) (arg : Nat → CVal → Option CVal)
-    (θs θ : Valuation V) (N : Nat) : Prop :=
+    (cert : CVal → Prop) (θs θ : Valuation V) (N : Nat) : Prop :=
   Binds W R Δ arg θs θ →
-    (∀ x y n X Y, Prov W Δ arg x y n → n < N → ValDenotes W R Δ θs x X → ValDenotes W R Δ θ y Y →
-      X = Y) ∧
-    (∀ P P' B X Y, PiCorrB W Δ arg P P' B → B < N → ValDenotes W R Δ θs P X →
+    (∀ x y n X Y, cert x → cert y → Prov W Δ arg x y n → n < N → ValDenotes W R Δ θs x X →
+      ValDenotes W R Δ θ y Y → X = Y) ∧
+    (∀ P P' B X Y, cert P → cert P' → PiCorrB W Δ arg P P' B → B < N → ValDenotes W R Δ θs P X →
       ValDenotes W R Δ θ P' Y → X = Y)
 
 /-- **Inference soundness, denotation part, below measure `N`**, at a
@@ -285,9 +288,10 @@ what the actual instantiation `ta` of the closure's type at the argument
 denotes. Both coherences, and the certificate's denotation, are interpreted
 below the observation's measure `C + C' + nk + sb + si + sv + 2`: the
 certificate, the designation, the instantiation and the observation. -/
-theorem lam_result_coherent {W : World} {R : Reading V} {Δ arg θs θ}
+theorem lam_result_coherent {W : World} {R : Reading V} {Δ arg cert θs θ}
     {d σ b σs σt Ds k bt sb C C' a nk d₂ b₂ r τ sr sv ta si}
-    (hI : ProvInterp W R Δ arg θs θ (C + C' + nk + sb + si + sv + 2))
+    (hI : ProvInterp W R Δ arg cert θs θ (C + C' + nk + sb + si + sv + 2))
+    (hcbt : cert bt) (hcτ : cert τ) (hcta : cert ta)
     (hD : InferDenotes W R Δ θs (C + C' + nk + sb + si + sv + 2)) (hbind : Binds W R Δ arg θs θ)
     (hcells : ∀ i c, σs.cell i = some c → ∃ X, ValDenotes W R Δ θs c X)
     (hb : DerivesS W Δ (.infer .full (σs.push (.rigidVar k Ds)) b bt) sb)
@@ -303,8 +307,8 @@ theorem lam_result_coherent {W : World} {R : Reading V} {Δ arg θs θ}
   obtain ⟨hlink, hcorr⟩ := hI hbind
   have hL := lam_result_corr hb hc harg hchk hn hβ hv
   obtain ⟨n, hn', hR⟩ := lam_inst_link hb hct harg hchk hi
-  have h₁ := hcorr _ _ _ _ _ hL (by omega) hG hX
-  have h₂ := hlink _ _ _ _ _ hR (by omega) hG hY
+  have h₁ := hcorr _ _ _ _ _ hcbt hcτ hL (by omega) hG hX
+  have h₂ := hlink _ _ _ _ _ hcbt hcta hR (by omega) hG hY
   exact h₁.symm.trans h₂
 
 end Kernel.Proof.Nbe

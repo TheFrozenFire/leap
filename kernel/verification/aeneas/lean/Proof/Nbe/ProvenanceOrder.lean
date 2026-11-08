@@ -31,7 +31,8 @@ check:
   (`lam_result_coherent`, `slot_result_coherent`) and joins (`PiJoinB.den_eq`);
 - `certInference`: a certificate's denotation (`cert_denotes`) and the
   slot's generic instantiations (`slot_result_coherent`);
-- `linkDescent`: interpreting a link through its sub-links and recorded runs;
+- `linkSub` and `linkRun`: interpreting a link through its sub-links and
+  recorded runs; an obligation on a recorded run keeps the link's evidence;
 - `runSound`: a native case's call on B's run (`ctor_native_bool`,
   `native_delta_numeral`);
 - `beta`: a run's β step entering the applied closure's body coherence, from
@@ -91,8 +92,9 @@ inductive Transition : ObInst → ObInst → Prop
   | linkSub {m m' own} : m' ≤ m → 0 < own →
       Transition ⟨.provInterp, m', []⟩ ⟨.provInterp, m + own, []⟩
   /-- Descent into one of a link's recorded runs `t`: the obligation on the
-  run is below the link's interpretation. -/
-  | linkRun {k m own t} : t ≤ own → k ≠ .provInterp → Transition ⟨k, 0, [t]⟩ ⟨.provInterp, m + own, []⟩
+  run keeps the link's evidence `m`, which the values the run consumes carry,
+  and is below the link's interpretation. -/
+  | linkRun {k m own t} : t ≤ own → k ≠ .provInterp → Transition ⟨k, m, [t]⟩ ⟨.provInterp, m + own, []⟩
   /-- A native case's call on B's run, part of the caller's runs. -/
   | runSound {k e rs sB} : sB < rs.sum → Transition ⟨.runSound, 0, [sB]⟩ ⟨k, e, rs⟩
   /-- A run's β step: the applied closure's ghost evidence is shared, the body
@@ -121,8 +123,8 @@ theorem Transition.decreases {a b : ObInst} (h : Transition a b) : obligationOrd
   | linkSub h₁ h₂ => left; simp [ObInst.measure]; omega
   | linkRun h₁ h₂ =>
     rename_i k m own t
-    by_cases ht : t < m + own
-    · left; simpa [ObInst.measure] using ht
+    by_cases ht : t < own
+    · left; simp [ObInst.measure]; omega
     · right
       refine ⟨by simp [ObInst.measure]; omega, ?_⟩
       cases k <;> simp_all [ObKind.rank]

@@ -40,7 +40,7 @@ theorem Inv.setRules {W G Δ names} {en : nbe.Engine} {n levels rhs value old me
       Evidence W G.locals .independent (.eval (CEnv.root d.params us) rhs a)) :
     Inv W G Δ names { en with s := { en.s with rules := memo } } := by
   have hx := StoreExtends.setRules (Rd.ofEngine names en) memo
-  refine ⟨?_, hinv.current, hinv.scope, ?_, ?_, ?_, ?_, ⟨hinv.termScopes.declarations, hinv.termScopes.closures, hinv.termScopes.localHeads⟩, hinv.prefixes.transfer hx rfl rfl, hinv.termStore, hinv.termRoots.congr rfl rfl rfl rfl, { hinv.clearable with }, (by first | exact hinv.domainPrefixes | exact hinv.domainPrefixes.of_eq (by assumption) rfl)⟩
+  refine ⟨?_, hinv.current, hinv.scope, ?_, ?_, ?_, ?_, ⟨hinv.termScopes.declarations, hinv.termScopes.closures, hinv.termScopes.localHeads⟩, hinv.prefixes.transfer hx rfl rfl, hinv.termStore, hinv.termRoots.congr rfl rfl rfl rfl, { hinv.clearable with }, (by first | exact hinv.domainPrefixes | exact hinv.domainPrefixes.of_eq (by assumption) rfl), hinv.localFresh⟩
   · refine ⟨hinv.frame.depth, hinv.frame.scope, hinv.frame.params, hinv.frame.context,
       ?_, hinv.frame.rigidFree, ?_, hinv.frame.termLocals, hinv.frame.recorded⟩
     · intro i l hl
@@ -54,7 +54,7 @@ theorem Inv.setRules {W G Δ names} {en : nbe.Engine} {n levels rhs value old me
     intro view e node hv hn
     cases Result.ok_injective hv
     exact hinv.world.terms _ e node rfl hn
-  · exact ⟨hinv.store.extended, hinv.store.classes, hinv.store.emptySpine, hinv.store.rootEnv.mono hx, hinv.store.spines, hinv.store.universes, hinv.store.strings, ⟨hinv.store.bounds.vals, hinv.store.bounds.envs, hinv.store.bounds.spines, hinv.store.bounds.lists⟩⟩
+  · exact ⟨hinv.store.extended, hinv.store.classes, hinv.store.emptySpine, hinv.store.rootEnv.mono hx, (by first | exact hinv.store.emptyLevels | exact hx.lvls hinv.store.emptyLevels), hinv.store.spines, hinv.store.universes, hinv.store.strings, ⟨hinv.store.bounds.vals, hinv.store.bounds.envs, hinv.store.bounds.spines, hinv.store.bounds.lists⟩⟩
   · have h := hinv.cache
     refine {
     types := fun v t ht => by
@@ -174,7 +174,7 @@ theorem Inv.setRules {W G Δ names} {en : nbe.Engine} {n levels rhs value old me
         ha.mono hx, hb, ho, hev⟩
 
   · exact ⟨hinv.handles.slots, hinv.handles.envs, hinv.handles.spines, hinv.handles.root,
-      hinv.handles.empty, hinv.handles.localHeads⟩
+      hinv.handles.empty, hinv.handles.localHeads, hinv.handles.unused, hinv.handles.substRoots⟩
 
 
 end Kernel.Proof.Nbe

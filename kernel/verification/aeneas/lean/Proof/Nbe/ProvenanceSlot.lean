@@ -71,7 +71,7 @@ observed type `τ` of the closure β returns denote equally. Every
 interpretation is invoked below `C + nk + sP + sL + sc + sta + sv + 2`. -/
 theorem slot_result_coherent {W : World} {R : Reading V} {Δ arg θs θ cert}
     {P DL σL d σ b k dx bP bL sP sL sc C a nk ta sta d₂ b₂ r τ sr sv}
-    (hI : ProvInterp W R Δ arg θs θ (C + nk + sP + sL + sc + sta + sv + 2))
+    (hI : ProvInterp W R Δ arg cert θs θ (C + nk + sP + sL + sc + sta + sv + 2))
     (hconv : ConvInterp W R Δ θs cert (C + nk + sP + sL + sc + sta + sv + 2))
     (hinst : InstDenotes W R Δ θs (C + nk + sP + sL + sc + sta + sv + 2))
     (hbind : Binds W R Δ arg θs θ)
@@ -79,7 +79,8 @@ theorem slot_result_coherent {W : World} {R : Reading V} {Δ arg θs θ cert}
     (hLden : ∃ X, ValDenotes W R Δ θs (.lamType DL σL b) X)
     (hbP : DerivesS W Δ (.inst P (.rigidVar k dx) bP) sP)
     (hbL : DerivesS W Δ (.inst (.lamType DL σL b) (.rigidVar k dx) bL) sL)
-    (hcmp : DerivesS W Δ (.conv bP bL) sc) (hcP : cert bP) (hcL : cert bL)
+    (hcmp : DerivesS W Δ (.conv bP bL) sc) (hcP : cert bP) (hcL : cert bL) (hcτ : cert τ)
+    (hcta : cert ta)
     (hc : CellsLinked W Δ arg (ClosureMentions W d b) σL σ C)
     (harg : arg k dx = some a) (hchk : ArgChecked W Δ dx a nk)
     (hta : DerivesS W Δ (.inst P a ta) sta)
@@ -97,12 +98,12 @@ theorem slot_result_coherent {W : World} {R : Reading V} {Δ arg θs θ cert}
   | instLamType hi =>
     obtain ⟨ps, sc', D₂, σg', e₁, he₁, hlt, hag, rfl⟩ := infer_io_lam hn hi
     have hL := lam_result_corr_core hc harg hchk hn he₁ hag hβ hv
-    have h₁ := hcorr _ _ _ _ _ hL (by omega) hGL hX
+    have h₁ := hcorr _ _ _ _ _ hcL hcτ hL (by omega) hGL hX
     -- Generic left = generic right, at the source valuation.
     have h₂ := hconv _ _ _ _ _ hcP hcL hcmp (by omega) hGP hGL
     -- Generic right ↔ actual right.
     obtain ⟨n, hn', hR⟩ := inst_link (PiCorrB.refl (W := W) (Δ := Δ) (arg := arg) hP hPf) harg hchk hbP hta
-    have h₃ := hlink _ _ _ _ _ hR (by omega) hGP hY
+    have h₃ := hlink _ _ _ _ _ hcP hcta hR (by omega) hGP hY
     rw [← h₁, ← h₂, h₃]
 
 end Kernel.Proof.Nbe
