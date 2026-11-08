@@ -198,4 +198,128 @@ theorem cycle_decreases {T : Trace} {E Rn L g C : Finset Nat} {re t rb : Nat}
       (supportOrder T).rel ⟨rankBody, C⟩ ⟨rankRun, insert t g⟩ :=
   ⟨interp_decreases hre hL holdE, linkRun_le ht hg, beta_decreases hrb hC holdg⟩
 
+/-! ## The trace construction
+
+The trace is built by recording one fresh node per derivation, after the
+nodes it depends on, and no node is a dependency of two nodes: a derivation
+used twice is recorded twice, never shared through a memo (`Build`,
+`Build.record`). The premises of the cycle's steps are then guarantees:
+- **evidence predates the runs consuming it**: nodes recorded before a run
+  have smaller identifiers, and so does everything they reach
+  (`Trace.supp_lt_of_roots`);
+- **links have no node of their own**: an obligation counts the roots its
+  evidence records (`SupInst.roots`), so the support of a link is the union
+  of its recorded derivations' supports;
+- **the observation does not reach the body's evaluation node**: a node
+  reaching another one is that node or reaches its unique consumer
+  (`Trace.reach_consumer`), so an observation recorded before the consumer of
+  the body's evaluation, and other than it, does not reach it
+  (`Trace.not_mem_supp_of_consumer`). With a memo the evaluation could have a
+  second consumer inside the observation. -/
+
+/-- A node other than the start is reached through one of its consumers. -/
+theorem Trace.Reach.consumer {T : Trace} {i k : Nat} (h : T.Reach i k) :
+    k = i ∨ ∃ p, k ∈ T.deps p ∧ T.Reach i p := by
+  induction h with
+  | refl => exact Or.inl rfl
+  | @dep i j k hj _ ih =>
+    rcases ih with rfl | ⟨p, hp, hjp⟩
+    · exact Or.inr ⟨i, hj, .refl⟩
+    · exact Or.inr ⟨p, hp, .dep hj hjp⟩
+
+/-- Every node a set of roots recorded before `r` reaches is older than `r`. -/
+theorem Trace.supp_lt_of_roots {T : Trace} {S : Finset Nat} {r : Nat} (h : ∀ i ∈ S, i < r) :
+    ∀ k ∈ T.supp S, k < r := fun k hk => by
+  obtain ⟨i, hi, hik⟩ := Trace.mem_supp.mp hk
+  exact Nat.lt_of_le_of_lt hik.le (h i hi)
+
+/-- A trace whose nodes have at most one consumer. -/
+def Trace.Linear (T : Trace) : Prop := ∀ i i' j, j ∈ T.deps i → j ∈ T.deps i' → i = i'
+
+/-- **In a linear trace, a node reaching another one is it or reaches its
+consumer.** -/
+theorem Trace.reach_consumer {T : Trace} (hT : T.Linear) {o r c : Nat} (hc : r ∈ T.deps c)
+    (h : T.Reach o r) (hne : o ≠ r) : T.Reach o c := by
+  rcases h.consumer with rfl | ⟨p, hp, hop⟩
+  · exact absurd rfl hne
+  · exact hT p c r hp hc ▸ hop
+
+/-- **Roots recorded before a node's consumer, other than the node, do not
+reach it**, in a linear trace. -/
+theorem Trace.not_mem_supp_of_consumer {T : Trace} (hT : T.Linear) {O : Finset Nat} {r c : Nat}
+    (hc : r ∈ T.deps c) (hO : ∀ o ∈ O, o ≠ r ∧ o < c) : r ∉ T.supp O := fun h => by
+  obtain ⟨o, ho, hor⟩ := Trace.mem_supp.mp h
+  have := (Trace.reach_consumer hT hc hor (hO o ho).1).le
+  have := (hO o ho).2
+  omega
+
+/-- **A trace under construction**: the nodes recorded so far, below `n`,
+each with at most one consumer. -/
+structure Build where
+  n : Nat
+  trace : Trace
+  recorded : ∀ i, trace.deps i ≠ ∅ → i < n
+  linear : trace.Linear
+
+/-- The empty trace. -/
+def Build.empty : Build where
+  n := 0
+  trace := ⟨fun _ => ∅, fun _ _ h => absurd h (Finset.notMem_empty _)⟩
+  recorded _ h := absurd rfl h
+  linear _ _ _ h := absurd h (Finset.notMem_empty _)
+
+/-- **Recording a derivation**: a fresh node `B.n` depending on recorded
+nodes that no node consumes yet. -/
+def Build.record (B : Build) (ds : Finset Nat) (hlt : ∀ j ∈ ds, j < B.n)
+    (hfree : ∀ j ∈ ds, ∀ i, j ∉ B.trace.deps i) : Build where
+  n := B.n + 1
+  trace := ⟨fun i => if i = B.n then ds else B.trace.deps i, fun i j hj => by
+    by_cases hi : i = B.n
+    · simp only [hi, ↓reduceIte] at hj; exact hi ▸ hlt j hj
+    · simp only [hi, ↓reduceIte] at hj; exact B.trace.deps_lt i j hj⟩
+  recorded i h := by
+    by_cases hi : i = B.n
+    · omega
+    · simp only [hi, ↓reduceIte] at h; exact Nat.lt_succ_of_lt (B.recorded i h)
+  linear i i' j h h' := by
+    by_cases hi : i = B.n <;> by_cases hi' : i' = B.n <;> simp only [hi, hi', ↓reduceIte] at h h'
+    · exact hi.trans hi'.symm
+    · exact absurd h' (hfree j h i')
+    · exact absurd h (hfree j h' i)
+    · exact B.linear i i' j h h'
+
+theorem Build.record_deps {B : Build} {ds hlt hfree} : (B.record ds hlt hfree).trace.deps B.n = ds := by
+  simp [Build.record]
+
+/-- Nodes recorded before keep their dependencies. -/
+theorem Build.record_deps_old {B : Build} {ds hlt hfree} {i : Nat} (hi : i ≠ B.n) :
+    (B.record ds hlt hfree).trace.deps i = B.trace.deps i := by
+  simp [Build.record, hi]
+
+/-- **The fragment's cycle decreases on a constructed trace**, from the
+recording order alone: the body's evidence was recorded before its
+evaluation node, and the closure's certificate and the argument's evidence
+before the apply node. -/
+theorem cycle_decreases_built {B : Build} {E Rn L g C : Finset Nat} {re t rb : Nat}
+    (hre : re ∈ Rn) (hL : ∀ i ∈ L, ∃ j ∈ E, B.trace.Reach j i) (holdE : ∀ i ∈ E, i < re)
+    (ht : ∃ j ∈ L, B.trace.Reach j t) (hg : ∀ i ∈ g, ∃ j ∈ L, B.trace.Reach j i)
+    (hrb : rb ∈ B.trace.deps t) (hC : ∀ i ∈ C, ∃ j ∈ insert rb g, B.trace.Reach j i)
+    (holdg : ∀ i ∈ g, i < t) :
+    (supportOrder B.trace).rel ⟨rankInterp, L⟩ ⟨rankBody, E ∪ Rn⟩ ∧
+      (supportOrder B.trace).rel ⟨rankRun, insert t g⟩ ⟨rankInterp, L⟩ ∧
+      (supportOrder B.trace).rel ⟨rankBody, C⟩ ⟨rankRun, insert t g⟩ :=
+  cycle_decreases hre hL (Trace.supp_lt_of_roots holdE) ht hg hrb hC (Trace.supp_lt_of_roots holdg)
+
+/-- **The application body with the function from a cell decreases on a
+constructed trace**: the cells' links and the generic inference were recorded
+before the evaluation node, and the observation, other than that node,
+before the node consuming it. -/
+theorem appFromCell_decreases_built {B : Build} {E B' O C : Finset Nat} {re rx ra rb c : Nat}
+    (hrx : rx ∈ B.trace.deps re) (hra : ra ∈ B.trace.deps re) (hrb : rb ∈ B.trace.deps ra)
+    (hC : ∀ i ∈ C, (∃ j ∈ E ∪ B' ∪ O, B.trace.Reach j i) ∨ B.trace.Reach rx i ∨ B.trace.Reach rb i)
+    (hold : ∀ i ∈ E ∪ B', i < re) (hc : re ∈ B.trace.deps c) (hO : ∀ o ∈ O, o ≠ re ∧ o < c) :
+    (supportOrder B.trace).rel ⟨rankBody, C⟩ ⟨rankBody, insert re (E ∪ B' ∪ O)⟩ :=
+  appFromCell_decreases hrx hra hrb hC (Trace.supp_lt_of_roots hold)
+    (Trace.not_mem_supp_of_consumer B.linear hc hO)
+
 end Kernel.Proof.Nbe
