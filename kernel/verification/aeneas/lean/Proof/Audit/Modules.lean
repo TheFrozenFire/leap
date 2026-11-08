@@ -800,6 +800,7 @@ import Proof.Nbe.ProvenanceCodomain
 import Proof.Nbe.ProvenanceEta
 import Proof.Nbe.ProvenanceGap
 import Proof.Nbe.ProvenanceInfer
+import Proof.Nbe.ProvenanceJoin
 import Proof.Nbe.ProvenanceLit
 import Proof.Nbe.ProvenanceNative
 import Proof.Nbe.ProvenanceProj
