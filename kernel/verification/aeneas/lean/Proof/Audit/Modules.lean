@@ -159,6 +159,7 @@ import Proof.Inductive.RuleTemplateObstruction
 import Proof.Inductive.SameTerm
 import Proof.Inductive.SpineExpressions
 import Proof.Inductive.StoredSyntax
+import Proof.Inductive.SubstitutionInvariant
 import Proof.Inductive.SuppliedChecking
 import Proof.Inductive.SuppliedCheckingFrame
 import Proof.Inductive.SuppliedComparison
