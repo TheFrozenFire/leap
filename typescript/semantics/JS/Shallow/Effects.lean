@@ -307,9 +307,9 @@ theorem RepL.ofCall {L : ν → Loc} {Es : List EnvLoc} {s : σ} {st : State}
     {fv : Value} {vs : List Value} {ret Q : Value → State → Prop}
     (hq : ∀ v st', ret v st' → RepL Δ L Es scs s' st' → Q v st')
     (ht : Total (callFunction · fv .undefined vs)
-      (CallPost st Δ.realm (eff.map fun p => (L p.1, .arr p.2)) ret) st) :
+      (CallPost st Δ.realm (eff.map fun p => (L p.1, .arr p.2)) ret False) st) :
     Total (callFunction · fv .undefined vs) ⟨Q, fun _ _ => False⟩ st := by
-  refine Total.mono ht (fun v st' ⟨hret, hw, hx, hk, hd⟩ => hq v st' hret ?_) (fun _ _ h => h)
+  refine Total.mono ht (fun v st' ⟨hret, hw, hx, hk, hd⟩ => hq v st' hret ?_) (fun _ _ h => h.1)
   refine h.afterCall eff hlive hwr hval hother hw hx (by simpa [List.map_map, Function.comp_def] using hk) ?_
   intro p hp
   exact hd _ (List.mem_map_of_mem hp)

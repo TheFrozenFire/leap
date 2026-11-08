@@ -247,7 +247,7 @@ theorem sim_forOf {α : Type} [Prim α] [DecidableEq α] {sa : Slot ν} (hsa : s
     (set : σ → α → σ) (hval : ∀ s a, Vars.val (set s a) sx.var = toS a)
     (hother : ∀ s a y, y ≠ sx.var → Vars.val (set s a) y = Vars.val s y)
     {body : Stmt} {mb : SM σ ρ Unit}
-    (hb : ∀ l ts, Sim (Δ.forOfCtx sa.var l ts) scs body mb scs (· = scs)) :
+    (hb : ∀ l ts, Sim (Δ.forOfCtx sa.var l ts) scs body mb scs (· = scs)) (hnt : ∀ r : ρ, ¬ Ret.thrown r) :
     Sim Δ scs (.forOf none (.ident (VarNames.name sx.var)) (.ident (VarNames.name sa.var)) body)
       (SM.forOf [] get set mb 0) scs (· = scs) := by
   intro E es s₀ st₀ ⟨L₀, hr₀⟩ hns₀
@@ -343,7 +343,8 @@ theorem sim_forOf {α : Type} [Prim α] [DecidableEq α] {sa : Slot ν} (hsa : s
     refine Total.mono (hb (L₀ sa.var) _ E es _ st₂ ⟨L, hrB⟩ hns) (fun c st₃ hc => ?_) (fun _ _ h => ?_)
     rotate_left
     · cases hm : mb (set s (get s)[i]) <;> rw [hm] at h <;> simp only [outPost, StmtPost.post] at h
-      exact absurd hm hns
+      · exact absurd h.1 (hnt _)
+      · exact absurd hm hns
     have hR' := hR
     rw [SM.forOf_eq] at hR'
     simp only [hiS, ↓reduceDIte] at hR'

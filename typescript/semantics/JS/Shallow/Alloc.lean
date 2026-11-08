@@ -549,7 +549,7 @@ theorem sim_returnObj {α : Type} [Shape α] {e : Expr} {f : σ → Option α} {
   | some a =>
     simp only
     refine evalStmt_labeled (evalLabeled_return (Total.mono (he L E es s st a hr hf)
-      (fun v st' ⟨hw, hx, l, hv, hd, hfrom⟩ => ⟨L, scs, rfl, hr.extend hw hx, l, hv, hd, ?_⟩) (fun _ _ h => h)))
+      (fun v st' ⟨hw, hx, l, hv, hd, hfrom⟩ => ⟨L, scs, rfl, hr.extend hw hx, l, hv, hd, ?_⟩) (fun _ _ h => h.elim)))
     rcases hfrom with hfr | ⟨-, z, hz, hoz, -, rfl⟩
     · exact .inl (Nat.le_trans hr.keeps.objs_size hfr)
     · exact (hr.objs z hz hoz).2.2.2
@@ -800,7 +800,7 @@ omit [VarNames ν] in
 call, or one of the objects `ps` passed to it. -/
 theorem callPost_obj {α : Type} [Shape α] {st st1 realm st' : State} {ps : List Loc} {a : α} {v : Value}
     {L : ν → Loc} {s : σ} {weak : Bool}
-    (h : (CallPost st1 realm [] (fun v st' => Ret.rel (self := Ret.object) st1 ps a v st')).ok v st')
+    (h : (CallPost st1 realm [] (fun v st' => Ret.rel (self := Ret.object) st1 ps a v st') False).ok v st')
     (hx : st.objs.size ≤ st1.objs.size) (hps : ∀ p ∈ ps, ObjFrom Δ L scs s st weak p) :
     World st' ∧ Extends st1 st' ∧ ∃ l, v = .object l ∧ (Shape.toS a).Holds st' l ∧ ObjFrom Δ L scs s st weak l := by
   obtain ⟨⟨l, hv, hd, hl⟩, hw, -, hk, -⟩ := h
@@ -811,7 +811,7 @@ theorem callPost_obj {α : Type} [Shape α] {st st1 realm st' : State} {ps : Lis
 
 /-- The caller's view of a call that writes no object and returns a scalar. -/
 theorem callPost_scalar {ρ : Type} [Enc ρ] {st1 realm st' : State} {r : ρ} {v : Value}
-    (h : (CallPost st1 realm [] (fun v _ => v = Enc.enc r ∧ Enc.ok r)).ok v st') :
+    (h : (CallPost st1 realm [] (fun v _ => v = Enc.enc r ∧ Enc.ok r) False).ok v st') :
     v = Enc.enc r ∧ Enc.ok r ∧ World st' ∧ Extends st1 st' := by
   obtain ⟨⟨hv, ho⟩, hw, -, hk, -⟩ := h
   exact ⟨hv, ho, hw, KeepsBut.extends_nil (by simpa using hk)⟩

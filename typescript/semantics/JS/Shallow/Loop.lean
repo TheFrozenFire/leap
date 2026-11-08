@@ -345,7 +345,10 @@ theorem sim_for {scs : List (Scope ν)} {c u : Expr} {body : Stmt} {fc : σ → 
           obtain ⟨hlt, hR₃⟩ := hok s₃ hs₃
           exact ⟨μ s₃, hn ▸ hlt, rfl, s₃, rfl, hrep₃, hR₃⟩
       · cases hm : mb s <;> rw [hm] at hv <;> simp only [outPost, StmtPost.post, StmtPost.loopBody] at hv ⊢
-        exact absurd hm hnb
+        · rw [forLoop_step hc', hm] at hR
+          simp only [SM.afterBody] at hR
+          simp only [Q, ← hR, outPost]; exact hv
+        · exact absurd hm hnb
 
 /-- `for (let j = e; c; u) b` with the measure `μ`: the loop scope is a record of its own, copied
 for every iteration. -/
@@ -421,7 +424,13 @@ theorem sim_for_let {scs : List (Scope ν)} {j : Slot ν} (hjm : j.mutable = tru
           obtain ⟨hlt, hR₃⟩ := hok s₃ hs₃
           exact ⟨μ s₃, hn ▸ hlt, s₃, rfl, hrep₃, hR₃⟩
         · cases hm : mb s <;> rw [hm] at hv <;> simp only [outPost, StmtPost.post, StmtPost.loopBody] at hv ⊢
-          exact absurd hm hnb
+          · rw [forLoop_step hc', hm] at hR
+            simp only [SM.afterBody] at hR
+            simp only [Q, ← hR, outPost]
+            obtain ⟨ht, L'', x, hx, hL⟩ := hv
+            subst hx
+            exact ⟨ht, L'', scs, rfl, hL.tail⟩
+          · exact absurd hm hnb
   -- assembling the statement
   apply evalStmt_labeled
   apply Total.of_succ
