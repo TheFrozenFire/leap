@@ -9,7 +9,6 @@ pub mod inst;
 pub mod kabstract;
 pub mod levels;
 pub mod mpool;
-pub mod nbe;
 pub mod synth;
 pub mod whnf;
 pub mod xcache;

@@ -19,9 +19,9 @@ pub struct Options {
     pub module_env: bool,
 }
 
-pub fn run<C: Core + AsMut<crate::meta::Meta>>(e: &mut Elab<C>, corpus: &str, out_dir: &str, opts: &Options) {
+pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, out_dir: &str, opts: &Options) {
     std::fs::create_dir_all(out_dir).expect("out dir");
-    crate::elab::lean_meta::preload::<C>();
+    crate::elab::lean_meta::preload::<crate::meta::Meta>();
     let lines: Vec<String> = std::io::BufReader::new(std::fs::File::open(corpus).expect("corpus")).lines().map(|l| l.unwrap()).collect();
     let mut frag = std::io::BufWriter::new(std::fs::File::create(format!("{out_dir}/fragments.ndjson")).unwrap());
     let mut res = std::io::BufWriter::new(std::fs::File::create(format!("{out_dir}/elab.jsonl")).unwrap());
@@ -45,12 +45,12 @@ pub fn run<C: Core + AsMut<crate::meta::Meta>>(e: &mut Elab<C>, corpus: &str, ou
         ));
         let preamble: Vec<syntax::Syntax> = v["preamble"].as_array().unwrap().iter().map(|p| syntax::of_json(&mut e.m.st().names, p)).collect();
         let decl = syntax::of_json(&mut e.m.st().names, &v["decl"]);
-        crate::elab::lean_meta::end_declaration::<C>();
+        crate::elab::lean_meta::end_declaration::<crate::meta::Meta>();
         e.reset();
         crate::stack::take_exceeded();
         if opts.module_env && e.module != module {
             e.m.enter_module(module);
-            let view = e.m.as_mut().module_view();
+            let view = e.m.module_view();
             crate::elab::lean_meta::enter_module(e, &view);
             // Theorems made of constants under one module's entries.
             e.simp_const_thms.clear();
