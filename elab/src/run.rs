@@ -19,7 +19,7 @@ pub struct Options {
     pub module_env: bool,
 }
 
-pub fn run<C: Core>(e: &mut Elab<C>, corpus: &str, out_dir: &str, opts: &Options) {
+pub fn run<C: Core + AsMut<crate::meta::Meta>>(e: &mut Elab<C>, corpus: &str, out_dir: &str, opts: &Options) {
     std::fs::create_dir_all(out_dir).expect("out dir");
     crate::elab::lean_meta::preload::<C>();
     let lines: Vec<String> = std::io::BufReader::new(std::fs::File::open(corpus).expect("corpus")).lines().map(|l| l.unwrap()).collect();
@@ -50,6 +50,8 @@ pub fn run<C: Core>(e: &mut Elab<C>, corpus: &str, out_dir: &str, opts: &Options
         crate::stack::take_exceeded();
         if opts.module_env && e.module != module {
             e.m.enter_module(module);
+            let view = e.m.as_mut().module_view();
+            crate::elab::lean_meta::enter_module(e, &view);
             // Theorems made of constants under one module's entries.
             e.simp_const_thms.clear();
         }

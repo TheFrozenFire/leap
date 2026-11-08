@@ -22,8 +22,18 @@
  */
 
 export function selectionSort(items: number[]) {
+  /**
+   * @invariant i <= items.length && permutation(items, old(items))
+   * @invariant forall(k, k < items.length, !Number.isNaN(items[k]))
+   * @invariant forall(p, p < items.length && p < i, forall(q, p < q && q < items.length, items[p] <= items[q]))
+   */
   for (let i = 0; i < items.length; i++) {
     let min = i
+    /**
+     * @invariant 0 <= i && i <= min && min < j && j <= items.length
+     * @invariant forall(k, k < items.length, !Number.isNaN(items[k]))
+     * @invariant forall(k, k < items.length && i <= k && k < j, items[min] <= items[k])
+     */
     for (let j = i + 1; j < items.length; j++) {
       if (items[j] < items[min]) {
         min = j

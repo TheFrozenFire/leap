@@ -148,6 +148,63 @@ theorem forLoop_inv {c : σ → Option Bool} {u b : SM σ ρ Unit} {μ : σ → 
           simp only [afterBody]
           exact ⟨s, hI, hc, hb⟩
 
+/-- One iteration of an array iterator, including preservation of its pinned array. -/
+def ForOfStep {α : Type} [DecidableEq α] (get : σ → Array α) (set : σ → α → σ)
+    (b : SM σ ρ Unit) (I : Nat → σ → Prop) (i : Nat) (s : σ) : Prop :=
+  if h : i < (get s).size then
+    match b (set s (get s)[i]) with
+    | .ok () s' | .cont none s' => get s' = get s ∧ I (i + 1) s'
+    | .brk none s' | .ret _ s' => get s' = get s
+    | _ => False
+  else True
+
+/-- An iterator finishes after consuming its array, or exits through its body's break or return. -/
+def ForOfExit {α : Type} [DecidableEq α] (get : σ → Array α) (set : σ → α → σ)
+    (b : SM σ ρ Unit) (I : Nat → σ → Prop) : Res σ ρ Unit → Prop
+  | .ok () s' => (∃ i, I i s' ∧ i = (get s').size) ∨
+      ∃ i s, I i s ∧ ∃ h : i < (get s).size, b (set s (get s)[i]) = .brk none s'
+  | .ret v s' => ∃ i s, I i s ∧ ∃ h : i < (get s).size, b (set s (get s)[i]) = .ret v s'
+  | _ => False
+
+theorem forOf_inv {α : Type} [DecidableEq α] {get : σ → Array α} {set : σ → α → σ}
+    {b : SM σ ρ Unit} {I : Nat → σ → Prop}
+    (h : ∀ i s, I i s → i ≤ (get s).size ∧ ForOfStep get set b I i s) :
+    ∀ i s, I i s → ForOfExit get set b I (forOf [] get set b i s) := by
+  intro i s
+  induction hn : (get s).size - i using Nat.strongRecOn generalizing i s with
+  | _ n ih =>
+    intro hI
+    obtain ⟨hbound, hs⟩ := h i s hI
+    rw [forOf_eq]
+    by_cases hi : i < (get s).size
+    · simp only [hi, ↓reduceDIte, ForOfStep] at hs ⊢
+      cases hb : b (set s (get s)[i]) with
+      | stuck => simp [hb] at hs
+      | ok u s' =>
+        obtain ⟨heq, hI'⟩ := by simpa [hb] using hs
+        simp only [keepsArr, heq, decide_true, ↓reduceIte, afterBody]
+        exact ih _ (by rw [heq]; omega) (i + 1) s' rfl hI'
+      | cont l s' =>
+        cases l with
+        | some l => simp [hb] at hs
+        | none =>
+          obtain ⟨heq, hI'⟩ := by simpa [hb] using hs
+          simp only [keepsArr, heq, decide_true, ↓reduceIte, afterBody, continues]
+          exact ih _ (by rw [heq]; omega) (i + 1) s' rfl hI'
+      | brk l s' =>
+        cases l with
+        | some l => simp [hb] at hs
+        | none =>
+          have heq : get s' = get s := by simpa [hb] using hs
+          simp only [keepsArr, heq, decide_true, ↓reduceIte, afterBody]
+          exact .inr ⟨i, s, hI, hi, hb⟩
+      | ret v s' =>
+        have heq : get s' = get s := by simpa [hb] using hs
+        simp only [keepsArr, heq, decide_true, ↓reduceIte, afterBody]
+        exact ⟨i, s, hI, hi, hb⟩
+    · simp only [hi, ↓reduceDIte]
+      exact .inl ⟨i, hI, by omega⟩
+
 /-- A computation that never leaves by `break`. -/
 def NoBrk {α : Type} (m : SM σ ρ α) : Prop := ∀ s l s', m s ≠ .brk l s'
 
@@ -279,6 +336,120 @@ theorem NoRet.whileLoop {labels : List String} {μ : σ → Nat} {c : SM σ ρ B
     | brk l' s₁ => simp
     | cont l' s₁ => simp
     | stuck => simp
+
+theorem NoBrk.forLoop {labels : List String} {μ : σ → Nat} {c : SM σ ρ Bool} {u b : SM σ ρ Unit}
+    (hc : NoBrk c) (hu : NoBrk u) (hb : NoBrk b) : NoBrk (SM.forLoop labels μ c u b) := by
+  intro s
+  induction hn : μ s using Nat.strongRecOn generalizing s with
+  | _ n ih =>
+    intro l s' h
+    rw [forLoop_eq] at h
+    cases ht : c s with
+    | ok v s₁ =>
+      cases v <;> simp only [ht] at h
+      · cases h
+      · have next : ∀ s₂, (match u s₂ with
+            | .ok () s₃ => if μ s₃ < μ s then SM.forLoop labels μ c u b s₃ else .stuck
+            | .brk l s₃ => .brk l s₃ | .cont l s₃ => .cont l s₃
+            | .ret r s₃ => .ret r s₃ | .stuck => .stuck) ≠ .brk l s' := by
+          intro s₂ h'
+          cases hx : u s₂ <;> simp only [hx] at h'
+          case ok a s₃ =>
+            split at h'
+            · exact ih _ (by omega) _ rfl _ _ h'
+            · cases h'
+          case brk => exact hu _ _ _ hx
+          all_goals cases h'
+        cases hx : b s₁ <;> simp only [hx, afterBody] at h
+        case ok => exact next _ h
+        case cont => split at h <;> first | exact next _ h | cases h
+        case brk => exact hb _ _ _ hx
+        all_goals cases h
+    | brk => exact hc _ _ _ ht
+    | _ => simp [ht] at h
+
+theorem NoRet.forLoop {labels : List String} {μ : σ → Nat} {c : SM σ ρ Bool} {u b : SM σ ρ Unit}
+    (hc : NoRet c) (hu : NoRet u) (hb : NoRet b) : NoRet (SM.forLoop labels μ c u b) := by
+  intro s
+  induction hn : μ s using Nat.strongRecOn generalizing s with
+  | _ n ih =>
+    intro r s' h
+    rw [forLoop_eq] at h
+    cases ht : c s with
+    | ok v s₁ =>
+      cases v <;> simp only [ht] at h
+      · cases h
+      · have next : ∀ s₂, (match u s₂ with
+            | .ok () s₃ => if μ s₃ < μ s then SM.forLoop labels μ c u b s₃ else .stuck
+            | .brk l s₃ => .brk l s₃ | .cont l s₃ => .cont l s₃
+            | .ret r s₃ => .ret r s₃ | .stuck => .stuck) ≠ .ret r s' := by
+          intro s₂ h'
+          cases hx : u s₂ <;> simp only [hx] at h'
+          case ok a s₃ =>
+            split at h'
+            · exact ih _ (by omega) _ rfl _ _ h'
+            · cases h'
+          case ret => exact hu _ _ _ hx
+          all_goals cases h'
+        cases hx : b s₁ <;> simp only [hx, afterBody] at h
+        case ok => exact next _ h
+        case cont => split at h <;> first | exact next _ h | cases h
+        case brk l s₂ => cases l <;> cases h
+        case ret => exact hb _ _ _ hx
+        case stuck => cases h
+    | ret => exact hc _ _ _ ht
+    | _ => simp [ht] at h
+
+theorem NoBrk.forOf {α : Type} [DecidableEq α] {labels : List String} {get : σ → Array α}
+    {set : σ → α → σ} {b : SM σ ρ Unit} (hb : NoBrk b) (i : Nat) :
+    NoBrk (SM.forOf labels get set b i) := by
+  intro s
+  induction hn : (get s).size - i using Nat.strongRecOn generalizing i s with
+  | _ n ih =>
+    intro l s' h
+    rw [forOf_eq] at h
+    split at h
+    · rename_i hi
+      split at h
+      · have next : ∀ s₂, (if get s₂ = get s then SM.forOf labels get set b (i + 1) s₂ else .stuck) ≠ .brk l s' := by
+          intro s₂ h'
+          split at h'
+          · rename_i heq
+            exact ih _ (by rw [heq]; omega) _ _ rfl _ _ h'
+          · cases h'
+        cases hx : b (set s (get s)[i]) <;> simp only [hx, afterBody] at h
+        case ok => exact next _ h
+        case cont => split at h <;> first | exact next _ h | cases h
+        case brk => exact hb _ _ _ hx
+        all_goals cases h
+      · cases h
+    · cases h
+
+theorem NoRet.forOf {α : Type} [DecidableEq α] {labels : List String} {get : σ → Array α}
+    {set : σ → α → σ} {b : SM σ ρ Unit} (hb : NoRet b) (i : Nat) :
+    NoRet (SM.forOf labels get set b i) := by
+  intro s
+  induction hn : (get s).size - i using Nat.strongRecOn generalizing i s with
+  | _ n ih =>
+    intro r s' h
+    rw [forOf_eq] at h
+    split at h
+    · rename_i hi
+      split at h
+      · have next : ∀ s₂, (if get s₂ = get s then SM.forOf labels get set b (i + 1) s₂ else .stuck) ≠ .ret r s' := by
+          intro s₂ h'
+          split at h'
+          · rename_i heq
+            exact ih _ (by rw [heq]; omega) _ _ rfl _ _ h'
+          · cases h'
+        cases hx : b (set s (get s)[i]) <;> simp only [hx, afterBody] at h
+        case ok => exact next _ h
+        case cont => split at h <;> first | exact next _ h | cases h
+        case brk l s₂ => cases l <;> cases h
+        case ret => exact hb _ _ _ hx
+        case stuck => cases h
+      · cases h
+    · cases h
 
 end SM
 

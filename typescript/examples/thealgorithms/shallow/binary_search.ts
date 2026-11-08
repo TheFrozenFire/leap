@@ -34,6 +34,13 @@ export function binarySearchIterative(
   // declare pointers for the middle index
   let middle = (start + end) >> 1
 
+  /**
+   * @invariant 0 <= start && start <= end + 1 && 0 <= end && end < array.length
+   * @invariant 0 <= middle && middle < array.length && middle * 2 <= start + end && start + end < middle * 2 + 2
+   * @invariant !(target < array[0])
+   * @invariant forall(k, k < array.length && k < start, array[k] < target)
+   * @invariant forall(k, k < array.length && end < k, target < array[k])
+   */
   while (array[middle] !== target && start <= end) {
     // if the target is less than the middle value, move the end pointer to be middle -1 to narrow the search space
     // otherwise, move the start pointer to be middle + 1

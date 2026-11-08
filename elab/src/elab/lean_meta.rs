@@ -9,7 +9,6 @@ mod boundary;
 mod env;
 mod handles;
 mod phm;
-mod routes;
 mod simp;
 pub use simp::{LeanDisch, LeanSimproc};
 mod state;
@@ -45,8 +44,8 @@ pub struct MetaHost<C: Core> {
     /// Native names as Lean objects (persistent).
     names: FxHashMap<u32, O>,
     /// Macros and tactic elaborators by syntax kind, in import order, with the namespace scoped ones need.
-    macros: FxHashMap<String, Vec<(u32, Option<String>)>>,
-    tactics: FxHashMap<String, Vec<(u32, Option<String>)>>,
+    macros: FxHashMap<String, Vec<Entry>>,
+    tactics: FxHashMap<String, Vec<Entry>>,
     /// The next fresh macro scope, past those of the corpus's syntax.
     next_scope: usize,
     hs: handles::Handles,
@@ -71,10 +70,18 @@ impl<C: Core> MetaHost<C> {
 
 impl<C: Core> Host for MetaHost<C> {
     fn ext_tag(rt: &mut Rt<Self>, o: O) -> lean_rt::interp::R<usize> {
-        handles::case_tag(rt, o)
+        let t = handles::case_tag(rt, o);
+        if rt.trace {
+            eprintln!("[hook] case {o:?} = {t:?}");
+        }
+        t
     }
     fn ext_proj(rt: &mut Rt<Self>, o: O, i: usize) -> lean_rt::interp::R<O> {
-        handles::proj(rt, o, i)
+        let r = handles::proj(rt, o, i);
+        if rt.trace {
+            eprintln!("[hook] proj {o:?}.{i} = {r:?}");
+        }
+        r
     }
     fn ext_sproj(rt: &mut Rt<Self>, o: O, n: usize, off: usize) -> lean_rt::interp::R<u64> {
         handles::sproj(rt, o, n, off)
@@ -93,20 +100,66 @@ thread_local! {
     static META_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// The builtin entries of the `KeyedDeclsAttribute` constant `attr` (`[builtin_tactic]`, `[builtin_macro]`), which
+/// its `[builtin_init]` initializers put in its `tableRef`, an `SMap` (a `Std.HashMap` stage, then a
+/// `PersistentHashMap`) from syntax kind to a list of `AttributeEntry { key, declName; value }`: the syntax kind and
+/// the declaration.
+fn builtin_entries<H: Host>(rt: &mut Rt<H>, attr: &str) -> Vec<(String, u32)> {
+    let Some(f) = rt.find(mk_name(attr)) else { return Vec::new() };
+    let Ok(a) = rt.call(f, &[]) else { return Vec::new() };
+    let mut out = Vec::new();
+    unsafe {
+        let table = *cell_val(ctor_get(a as O, 1));
+        let mut kvs = Vec::new();
+        // `Std.HashMap` (its `Raw`: size, buckets of `AssocList`s, `cons k v tail` with tag 1).
+        let bs = ctor_get(ctor_get(table, 0), 1);
+        for i in 0..array_size(bs) {
+            let mut c = array_get(bs, i);
+            while !is_scalar(c) {
+                kvs.push((ctor_get(c, 0), ctor_get(c, 1)));
+                c = ctor_get(c, 2);
+            }
+        }
+        phm::phm_all(ctor_get(table, 1), &mut kvs);
+        for (k, mut l) in kvs {
+            let key = name_string(k);
+            while !is_scalar(l) {
+                let decl = ctor_get(ctor_get(ctor_get(l, 0), 0), 1);
+                out.push((key.clone(), rt.fun_id(decl)));
+                l = ctor_get(l, 1);
+            }
+        }
+    }
+    out
+}
+
+/// A macro or tactic elaborator: its function, the namespace a scoped one needs active, the module that adds it
+/// (`usize::MAX` for a builtin one), and whether its module's exported `.olean` has it.
+type Entry = (u32, Option<String>, usize, bool);
+
 /// The entries of a `KeyedDeclsAttribute` (a `ScopedEnvExtension` of `OLeanEntry { key, declName }`:
 /// `Entry.global e` or `Entry.scoped ns e`), over all modules in import order: the declaration, and the
 /// namespace a scoped one needs active.
-fn keyed_entries<H: Host>(rt: &mut Rt<H>, im: &mut Images, ext: &str) -> FxHashMap<String, Vec<(u32, Option<String>)>> {
-    let mut t: FxHashMap<String, Vec<(u32, Option<String>)>> = FxHashMap::default();
+fn keyed_entries<H: Host>(rt: &mut Rt<H>, im: &mut Images, ext: &str) -> FxHashMap<String, Vec<Entry>> {
+    let mut t: FxHashMap<String, Vec<Entry>> = FxHashMap::default();
     for i in 0..im.modules.len() {
         let parts = im.olean(i).unwrap_or_else(|e| panic!("{e}"));
+        let mut exported = rustc_hash::FxHashSet::default();
+        if let Some(es) = Images::entries(parts[0].root, ext) {
+            for k in 0..unsafe { array_size(es) } {
+                let e = unsafe { array_get(es, k) };
+                let a = unsafe { if tag(e) == 0 { ctor_get(e, 0) } else { ctor_get(e, 1) } };
+                exported.insert((name_string(unsafe { ctor_get(a, 0) }), name_string(unsafe { ctor_get(a, 1) })));
+            }
+        }
         if let Some(es) = Images::entries(parts[2].root, ext) {
             for k in 0..unsafe { array_size(es) } {
                 let e = unsafe { array_get(es, k) };
                 let (ns, a) = unsafe { if tag(e) == 0 { (None, ctor_get(e, 0)) } else { (Some(name_string(ctor_get(e, 0))), ctor_get(e, 1)) } };
                 let (key, decl) = unsafe { (ctor_get(a, 0), ctor_get(a, 1)) };
                 let f = rt.fun_id(decl);
-                t.entry(name_string(key)).or_default().push((f, ns));
+                let x = exported.contains(&(name_string(key), name_string(decl)));
+                t.entry(name_string(key)).or_default().push((f, ns, i, x));
             }
         }
     }
@@ -153,7 +206,6 @@ impl<C: Core> Meta<C> {
             rt.over("leap.macro.resolveGlobalName", m_resolve_global_name::<C>, Own::Decl);
             boundary::register(rt);
             simp::register(rt);
-            routes::register(rt);
             env::register(rt);
         })
         .unwrap_or_else(|e| panic!("loading the meta layer: {e}"));
@@ -193,12 +245,23 @@ impl<C: Core> Meta<C> {
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_default();
         let t = std::time::Instant::now();
-        let n = rt.io_inits.len();
-        let failed = rt.run_io_inits();
+        let n = rt.init_order.len();
+        let failed = rt.run_inits();
         eprintln!("meta layer: ran {n} initializers in {:?}, {} failed", t.elapsed(), failed.len());
         if std::env::var_os("LEAP_TRACE_META").is_some() {
             for f in &failed {
                 eprintln!("[init] failed: {f}");
+            }
+        }
+        for (attr, table) in [("Lean.Elab.macroAttribute", 0), ("Lean.Elab.Tactic.tacticElabAttribute", 1)] {
+            let es = builtin_entries(&mut rt, attr);
+            let t = if table == 0 { &mut rt.host.macros } else { &mut rt.host.tactics };
+            // Lean's table lists entries added later first, the builtin ones last; ours is in the opposite order.
+            for (k, f) in es {
+                let v = t.entry(k).or_default();
+                if !v.iter().any(|&(g, _, _, _)| g == f) {
+                    v.insert(0, (f, None, usize::MAX, true));
+                }
             }
         }
         rt.trace = std::env::var_os("LEAP_TRACE_META_IR").is_some();
@@ -266,11 +329,16 @@ impl<C: Core> Meta<C> {
     }
 
     /// The entries of `table` for `kind` whose scope is active, newest first.
-    fn applicable(&mut self, table: &FxHashMap<String, Vec<(u32, Option<String>)>>, kind: &str) -> Vec<u32> {
+    fn applicable(&mut self, table: &FxHashMap<String, Vec<Entry>>, kind: &str) -> Vec<u32> {
         let Some(es) = table.get(kind) else { return Vec::new() };
         let e = self.rt.host.elab();
         let active: Vec<String> = e.scope.active.iter().map(|n| e.m.st_ref().names.display(*n)).collect();
-        es.iter().rev().filter(|(_, ns)| ns.as_ref().is_none_or(|ns| active.contains(ns))).map(|(f, _)| *f).collect()
+        let visible = &self.rt.host.exts.visible;
+        es.iter()
+            .rev()
+            .filter(|(_, ns, m, x)| ns.as_ref().is_none_or(|ns| active.contains(ns)) && (*m == usize::MAX || visible.as_ref().is_none_or(|v| v.get(m).is_some_and(|&p| p || *x))))
+            .map(|(f, _, _, _)| *f)
+            .collect()
     }
 
     /// Expand `stx` (a Lean `Syntax`, consumed) with the macros of its kind: `Ok(None)` when none applies.
@@ -424,6 +492,16 @@ pub fn goals_of<C: Core>(h: &mut MetaHost<C>, mut l: O) -> lean_rt::interp::R<Go
         l = unsafe { ctor_get(l, 1) };
     }
     Ok(v)
+}
+
+/// Elaborate the following declarations as declarations of a module, as `Meta::enter_module` does on the engine's
+/// side: Lean code sees the extension entries, macros and tactic elaborators of the modules of `view` (the engine's
+/// `module_view`), each module's private ones only where the flag says its private part is visible.
+pub fn enter_module<C: Core>(e: &Elab<C>, view: &[(crate::name::Name, bool)]) {
+    if let Some(m) = Meta::<C>::get() {
+        let view: Vec<(String, bool)> = view.iter().map(|&(n, p)| (e.m.st_ref().names.display(n), p)).collect();
+        env::enter_module(&mut m.rt, &view);
+    }
 }
 
 /// Load the meta layer with the environment, before any declaration is measured.

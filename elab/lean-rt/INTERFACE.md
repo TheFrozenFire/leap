@@ -1,0 +1,31 @@
+# lean-rt's interface
+
+lean-rt runs Lean 4.35's IR on Lean's runtime object model. The object model and calling conventions below are shared by everything that produces or consumes these objects (the interpreter, the meta layer in `elab/src/elab/lean_meta`, and code compiled from the IR); a change to them is agreed by all of them.
+
+## Values and objects
+
+A value is a pointer-sized word: an object pointer, or a scalar `n` boxed as `2n + 1` (`bx`, `unbx`). Objects follow `lean.h`, so the objects of compacted `.olean` and `.ir` images are used in place:
+
+- Header (8 bytes): `rc: i32`, `cs_sz: u16`, `other: u8`, `tag: u8`. A reference count of 0 marks a persistent object (from an image, or a cached constant), which reference counting never touches.
+- Constructors (tag ≤ 243): the header, the object fields, then the scalar fields (`usize` ones, then the others by decreasing size, as the IR's `sproj`/`sset` offsets say). `cs_sz` is the byte size; the scalar area of a fresh object is zeroed.
+- Arrays (246): size and capacity words, then the elements from byte 24. Scalar arrays (248, `ByteArray`, `FloatArray`): the same, with the element size in `other`.
+- Strings (249): byte size including the terminator, capacity, length in characters, then the UTF-8 bytes from byte 32.
+- Big numbers (250): those of an image have GMP's layout; those lean-rt allocates are marked by `other = 0xab` and hold a `num_bigint::BigInt`.
+- Closures (245): a function, the arity (`u16` at byte 16) and the number of fixed arguments (`u16` at byte 18), then the fixed arguments from byte 24. The function word is an index into the interpreter's function table (`Rt::fns`), not a code pointer.
+- Thunks (251), tasks (252), references (253) and promises (244): one 24-byte cell with a value word at byte 8 and a second word at byte 16 (a thunk's closure). Tasks run to completion when created, so a task's value is its result. A promise is the task of its `Option` result, `none` until resolved, and the first resolution wins.
+- External objects (254): a kind word at byte 8 and a data word at byte 16, instead of `lean.h`'s class pointer. The host gives each kind its meaning (`Host::ext_tag`, `ext_proj`, `ext_sproj` answer `case`, `proj` and `sproj` on them). The meta layer's kinds: 1 and 2 are the engine's terms and levels (`Expr`, `Level`) with the store id as data, 10–12 are environment parts only its overrides read, 99 is a handle of a finished declaration; lean-rt's own: 200 is a file handle or child process.
+
+Reference counting is Lean's: `inc`, `dec` (freeing at 0 and releasing the fields), `is_exclusive` (count 1) for the IR's in-place updates (`reset`/`reuse`), `is_shared` true for persistent objects, `mark_persistent` for values kept for the run.
+
+## Calling conventions
+
+- A function takes its arguments as its IR declaration says: an `@&` (borrowed) object argument is not consumed, the others are. Erased arguments (`◾`) are passed as `box(0)`, and so is the `void` world token.
+- Results: an `IO` or `EIO` function (so `MetaM`, `CoreM`, …) returns `EST.Out`: `ok a` (tag 0) or `error e` (tag 1), each with one field. A `BaseIO` function returns its value itself. A pure function returns its value.
+- `f._boxed` takes and returns boxed scalars; `f._redArg` is `f` without its erased (and some instance) arguments. A replaced function's `_redArg` variant calls the replacement with the erased arguments put back.
+- Single-field structures are their field (`MVarId` is a `Name`, `Tactic.State` is its goal list, `DiscrTree` and `PersistentHashMap` are their roots).
+- A primitive or replacement (`Rt::prim`, `Rt::over`) receives the arguments as words and either consumes them as the declaration says (`Own::Decl`) or borrows them all, the interpreter releasing the owned ones after the call (`Own::Borrow`).
+- `[init]` and `[builtin_init]` declarations get their values from their initializers, all run at load in stock Lean's order with `IO.initializing` true.
+
+## Checking
+
+Built with the `rc-check` feature, freed objects keep their memory with a poisoned header, and reference counting, field reads, `case` and borrowed arguments check that what they touch is live (a violation raises SIGSEGV, whose handler prints the IR functions running); `LEAN_RT_WATCH=address` prints the history of one object.

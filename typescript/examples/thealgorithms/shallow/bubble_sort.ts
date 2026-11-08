@@ -22,7 +22,19 @@
  */
 
 export function bubbleSort(arr: number[]): number[] {
+  /**
+   * @invariant i <= arr.length && permutation(arr, old(arr))
+   * @invariant forall(k, k < arr.length, !Number.isNaN(arr[k]))
+   * @invariant forall(p, p < arr.length, forall(q, p < q && q < arr.length && arr.length - i <= q, arr[p] <= arr[q]))
+   */
   for (let i = 0; i < arr.length; i++) {
+    /**
+     * @invariant 0 <= i && i < arr.length && 0 <= j && j + 1 <= arr.length && permutation(arr, old(arr))
+     * @invariant forall(k, k < arr.length, !Number.isNaN(arr[k]))
+     * @invariant forall(p, p < arr.length, forall(q, p < q && q < arr.length && arr.length - i <= q, arr[p] <= arr[q]))
+     * @invariant j + i + 1 > arr.length || forall(p, p < j, arr[p] <= arr[j])
+     * @invariant forall(q, q < arr.length && q + i + 1 === arr.length && q <= j, forall(p, p < q, arr[p] <= arr[q]))
+     */
     for (let j = 0; j < arr.length - 1; j++) {
       //iterating till the 2nd last element of array
       if (arr[j] > arr[j + 1]) {

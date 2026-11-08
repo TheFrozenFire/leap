@@ -204,6 +204,9 @@ impl Core for Hybrid {
     fn delayed(&self, m: u32) -> Option<&Delayed> {
         self.n.m.dassign.get(&m)
     }
+    fn assign_delayed(&mut self, m: u32, fvars: Vec<u32>, pending: u32) {
+        Meta::assign_delayed(&mut self.n.m, m, fvars, pending)
+    }
     fn assign(&mut self, m: u32, v: Expr) {
         Meta::assign(&mut self.n.m, m, v)
     }
@@ -466,7 +469,7 @@ impl HeadKind {
         } else if m.st.names.prefix(c) == m.k.nat {
             HeadKind::NatOp
         } else {
-            match m.env.get(c).map(|ci| &ci.kind) {
+            match m.aux_const(c).or_else(|| m.env.get(c)).map(|ci| &ci.kind) {
                 Some(Kind::Rec { .. } | Kind::Quot(_)) => HeadKind::Recursor,
                 Some(Kind::Def { .. }) => match m.info.red(c) {
                     crate::info::Red::Reducible => HeadKind::Reducible,

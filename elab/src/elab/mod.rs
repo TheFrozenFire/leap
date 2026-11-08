@@ -18,6 +18,7 @@ pub mod lean_meta;
 pub mod notation;
 pub mod omega;
 pub mod omega_tac;
+pub mod predef;
 pub mod rcases;
 pub mod resolve;
 pub mod simp;
