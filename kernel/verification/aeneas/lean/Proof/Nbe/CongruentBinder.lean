@@ -1,6 +1,7 @@
 import Proof.Nbe.ConversionEffects
 import Proof.Nbe.NeedsBC
 import Proof.Nbe.Scope
+import Proof.Nbe.Fresh
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -24,7 +25,7 @@ theorem Inv.withDepth {W G Δ names} {en : nbe.Engine} (h : Inv W G Δ names en)
     ⟨h.termScopes.declarations, fun v val hv hu => h.termScopes.closures v val hv (by
       simpa only [Ghost.UsableVal, LocalOrigin.allows_depth] using hu), fun v lid sp hv hu => h.termScopes.localHeads v lid sp hv (by
       simpa only [Ghost.UsableVal, LocalOrigin.allows_depth] using hu)⟩,
-    h.prefixes, h.termStore⟩
+    h.prefixes, h.termStore, h.termRoots.congr rfl rfl rfl rfl⟩
   intro i l hl
   obtain ⟨info, term, ht, hi, hidx, hv, hr, he⟩ := h.frame.locals i l hl
   exact ⟨info, term, ht, hi, hidx, hv, hr, he.unscoped trivial (fun _ _ hh => hh)⟩
@@ -32,13 +33,12 @@ theorem Inv.withDepth {W G Δ names} {en : nbe.Engine} (h : Inv W G Δ names en)
 /-- The congruence binder allocates one fresh variable, runs its continuation
  one level deeper and restores the caller's binder depth. -/
 theorem under01Boolcongruent_stepclosure_body (W : World) (names : verified_arena.Arena env.NameKey)
-    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
-    (hFresh : NeedsBC.FreshSpec W names) :
+    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
     Contract.under01Boolcongruent_stepclosure W names (Proof.Core.body fs) := by
   intro self dom useApply p q budget out h G Δ P Q D hi hp hq hd hbP hbQ hbD hup huq hud
   dsimp only [Proof.Core.under01Boolcongruent_stepclosure, Proof.Core.body] at h
   obtain ⟨⟨v, en1⟩, hfresh, h⟩ := bind_eq_ok h
-  obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := hFresh self self.d dom v en1 hfresh G Δ D hi hd
+  obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := fresh_spec W names self self.d dom v en1 hfresh G Δ D hi hd
   obtain ⟨hv, huv⟩ := hq1 v rfl
   obtain ⟨up, hupCall, h⟩ := bind_eq_ok h
   have hupVal : up.val = Δ.depth + 1 := by

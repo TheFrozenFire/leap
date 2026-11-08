@@ -1,5 +1,6 @@
 import Proof.Nbe.LambdaClosure
 import Proof.Nbe.TelescopeSignature
+import Proof.Nbe.UnderEta
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -15,8 +16,7 @@ theorem isNeutral_iff (a : CVal) : a.IsNeutral ↔ ∃ h es, a = .neutral h es :
 /-- Eta conversion checks the neutral's function type, compares both domains,
  and compares fully checked applications under a common fresh variable. -/
 theorem conv_eta_body (W : World) (names : verified_arena.Arena env.NameKey)
-    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
-    (hUnder : NeedsBC.EtaBinderSpec W names fs) :
+    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
     Contract.conv_eta W names (Proof.Core.body fs) := by
   intro self lam other out h G Δ a b hi ha hb hba hbb hux huy hla hnb
   obtain ⟨d, σ, body, rfl⟩ := (isLam_iff a).mp hla
@@ -105,7 +105,7 @@ theorem conv_eta_body (W : World) (names : verified_arena.Arena env.NameKey)
                 exact ⟨G5, Δ5, hg05, hf05, hi5, hs05, fun _ hr ht => by cases hr; cases ht⟩
               | true =>
                 obtain ⟨G6, Δ6, hg6, hf6, hi6, hs6, hq6⟩ :=
-                  hUnder ih.conv_eta_closure_call_once en5 dl lam other out h G5 Δ5 d σ body head es P D E hi5
+                  under_eta_spec W names fs ih.conv_eta_closure_call_once en5 dl lam other out h G5 Δ5 d σ body head es P D E hi5
                     (ha.mono hs05) (hb.mono hs05) (hd.mono (hs4.trans hs5))
                     (by rw [hf05.depth]; exact hba) (by rw [hf05.depth]; exact hbb)
                     (by rw [hf05.depth]; exact hscP Δ.depth (hscT Δ.depth hbb))

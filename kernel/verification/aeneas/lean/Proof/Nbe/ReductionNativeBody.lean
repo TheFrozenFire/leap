@@ -143,9 +143,9 @@ theorem native_arithmetic_body (W : World) (names : verified_arena.Arena env.Nam
           obtain ⟨bv, tail', hb', ht', htlist⟩ := List.forall₂_cons_right_iff.mp ht
           have hnil : tail' = [] := List.forall₂_nil_right_iff.mp ht'
           have hlist : args.data.val = [av, bv] := by rw [hlist, htlist, hnil]
-          have ha : ReadsVal ⟨names, { self.s with native := memo }⟩ av a ∧ ScopedBy (CVal.neutral (.const n us .Definition) es).Below a ∧
+          have ha : ReadsVal ⟨names, { self.s with native := memo }, self.env⟩ av a ∧ ScopedBy (CVal.neutral (.const n us .Definition) es).Below a ∧
               (G.handles.val av).Refines (G.handles.val v) := ha
-          have hb' : ReadsVal ⟨names, { self.s with native := memo }⟩ bv b ∧ ScopedBy (CVal.neutral (.const n us .Definition) es).Below b ∧
+          have hb' : ReadsVal ⟨names, { self.s with native := memo }, self.env⟩ bv b ∧ ScopedBy (CVal.neutral (.const n us .Definition) es).Below b ∧
               (G.handles.val bv).Refines (G.handles.val v) := hb'
           obtain ⟨choice, hchoice, h⟩ := bind_eq_ok h
           have hchoiceFrame : match choice with
@@ -251,12 +251,12 @@ theorem native_arithmetic_body (W : World) (names : verified_arena.Arena env.Nam
                             fun d hc ho hp hs => hes ▸ Derives.stepNative ⟨(hinv.store.classes v n levels .Definition sp hv |>.resolve_right (by intro h; cases h)).symm, by intro h; cases h⟩
                               hopW hauth (hatA d hc ho hp hs) (hatB d hc ho hp hs) hn⟩⟩
                     have finishNamed : ∀ k val en3, nbe.Engine.named en2 k (Slice.from [] (by simp)) = ok (val, en3) →
-                        (∀ C, W.Named k [] C → NativeResult W op na.val nb.val C) →
+                        (∃ nm, Spec.CNameReads en2.env k nm) → (∀ C, W.Named k [] C → NativeResult W op na.val nb.val C) →
                         EnginePost W names G Δ self (.Ok (some val), en3)
                           (fun d g R opt => ∀ r, opt = some r → ValOut (CVal.neutral (.const n us .Definition) es).Below
                             (G.handles.val v) (fun d' b => Derives W d' (.step (.neutral (.const n us .Definition) es) b)) d g R r) := by
-                      intro k val en3 he hn
-                      obtain ⟨G3, Δ3, hg3, hfg3, hinv3, hx3, hq3⟩ := hnamed en2 k _ he G2 Δ2 hinv2
+                      intro k val en3 he hnm hn
+                      obtain ⟨G3, Δ3, hg3, hfg3, hinv3, hx3, hq3⟩ := hnamed en2 k _ he G2 Δ2 hinv2 hnm
                       obtain ⟨C, hC, hscC, huC, hatC⟩ := hq3 val rfl
                       have hname := hatC.here hinv3.current trivial
                       have hatA := (hatA.grow hg3.locals).frameGrows hfg3
@@ -397,7 +397,7 @@ theorem native_arithmetic_body (W : World) (names : verified_arena.Arena env.Nam
                           simp only [lift, bind_ok] at h
                           obtain ⟨⟨val, en3⟩, hn, h⟩ := bind_eq_ok h
                           cases Result.ok_injective h
-                          apply finishNamed k val en3 hn
+                          apply finishNamed k val en3 hn (hinv2.world.declaredName hknown.2)
                           intro C hC
                           refine ⟨k, ?_, hC⟩
                           simpa [hyes, hinv2.world.known] using hknown
@@ -417,7 +417,7 @@ theorem native_arithmetic_body (W : World) (names : verified_arena.Arena env.Nam
                           simp only [lift, bind_ok] at h
                           obtain ⟨⟨val, en3⟩, hn, h⟩ := bind_eq_ok h
                           cases Result.ok_injective h
-                          apply finishNamed k val en3 hn
+                          apply finishNamed k val en3 hn (hinv2.world.declaredName hknown.2)
                           intro C hC
                           refine ⟨k, ?_, hC⟩
                           simpa [hyes, hinv2.world.known] using hknown
@@ -443,7 +443,7 @@ theorem native_arithmetic_body (W : World) (names : verified_arena.Arena env.Nam
                           simp only [lift, bind_ok] at h
                           obtain ⟨⟨val, en3⟩, hn, h⟩ := bind_eq_ok h
                           cases Result.ok_injective h
-                          apply finishNamed k val en3 hn
+                          apply finishNamed k val en3 hn (hinv2.world.declaredName hknown.2)
                           intro C hC
                           refine ⟨k, ?_, hC⟩
                           simpa [hyes, hinv2.world.known] using hknown
@@ -463,7 +463,7 @@ theorem native_arithmetic_body (W : World) (names : verified_arena.Arena env.Nam
                           simp only [lift, bind_ok] at h
                           obtain ⟨⟨val, en3⟩, hn, h⟩ := bind_eq_ok h
                           cases Result.ok_injective h
-                          apply finishNamed k val en3 hn
+                          apply finishNamed k val en3 hn (hinv2.world.declaredName hknown.2)
                           intro C hC
                           refine ⟨k, ?_, hC⟩
                           simpa [hyes, hinv2.world.known] using hknown

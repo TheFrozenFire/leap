@@ -1,0 +1,28 @@
+# File builds
+
+The end-to-end milestone of leap's [stack in Rust](../ideas/rust-stack.md): our stack builds whole files of real software-verification projects from their source text, every module of a project from its own output, with nothing from stock Lean in the path except the environments of the project's dependencies. The [term-mode](term-elab.md) and [verification](verif-elab.md) elaboration benchmarks stay as regression guards for the elaborator; this benchmark is the goal they serve.
+
+## The projects
+
+CompPoly (`fd569e6`), [CompStark](https://github.com/zksecurity/CompStark) (`f8c85cc0`) and the [Aeneas](https://github.com/zksecurity/aeneas-pp) Lean library (`dbe2d8bd`), all on Lean 4.35: every module of each project, in import order. A further project, chosen and kept out of the development loop by the orchestrating session, checks that the result generalizes.
+
+## The build
+
+A project's dependencies (Lean core, Std, Batteries, Mathlib and the other packages it requires) enter as their stock export, as in the verification benchmark. Each project module M is built from its source file and the outputs of its imports:
+
+1. parse the file with our parser, including the notations, syntax and macros declared in M and its imports;
+2. elaborate every command of the file;
+3. check every constant M adds with leap-kernel;
+4. write M's output, its constants and the elaboration data its importers read (instances, simp sets, reducibility, attributes, notations, macros, extension entries).
+
+A project module's output is only ever produced by our stack: stock's version of a project module is never loaded, and no command falls back to stock Lean. Lean code that a file runs (tactics, macros, elaborators and initializers written in Lean) runs on our stack's meta layer.
+
+## The numbers
+
+| number | what |
+| --- | --- |
+| modules built | share of a project's modules whose every command elaborates without error and whose output matches stock |
+| equivalence | for every built module: the same constants as stock's (auxiliary constants included), the same universe parameters, types definitionally equal, values of non-theorems definitionally equal, and the same elaboration-data entries; any mismatch counts the module as failed |
+| instructions | user instructions per module for our build (load, parse, elaborate, check, write) against stock `lean` building the same file (import, elaborate, check, write), linters off on both sides; per project totals and the geometric mean over built modules |
+
+Wall time is not recorded. A module that is not built is reported with the first command that failed and why, and the counts of blocking command kinds and features across a project are the list of what to build next.

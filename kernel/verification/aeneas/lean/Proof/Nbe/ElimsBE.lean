@@ -178,7 +178,7 @@ theorem apply_elims_loop_body (W : World) (names : verified_arena.Arena env.Name
           · exact hk.2.1 b hm
           · obtain rfl := List.mem_singleton.mp hm; exact hk.2.2.1
         · exact hat.mono fun _ hd => by simpa [appElims, List.map_append, List.append_assoc] using hd
-      | @proj n i =>
+      | @proj n i hnm =>
         obtain ⟨slice, hslice, hstep⟩ := bind_eq_ok hstep
         cases Result.ok_injective hslice
         obtain ⟨⟨r, self1⟩, hmany, hstep⟩ := bind_eq_ok hstep
@@ -216,7 +216,7 @@ theorem apply_elims_loop_body (W : World) (names : verified_arena.Arena env.Name
             obtain ⟨G3, Δ3, hg3, hf3, hinv3, hx3, hq3⟩ :=
               ih.project self2 val2 n i _ hproject G2 Δ2 b' hinv2 hread
                 (by rw [hf2.depth, hf1.depth]; exact hsc _ ⟨hba, hbxs, hbes⟩)
-                (hu _ ((hf1.trans hf2).allows huo))
+                (hu _ ((hf1.trans hf2).allows huo)) (hnm.imp fun _ h => (hx1.trans hx2).cname h)
             cases rproj with
             | Err err =>
               cases Result.ok_injective hstep

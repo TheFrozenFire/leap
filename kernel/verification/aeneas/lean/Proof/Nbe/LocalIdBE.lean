@@ -7,9 +7,9 @@ namespace Kernel.Proof.Nbe
 /-- Updating the local-id map does not change represented store data. -/
 theorem StoreExtends.localIdTable (R : Rd) (table : std.collections.hash.map.HashMap
     (U32 × U32 × U32 × Option U32) nbe.V rustc_hash.FxBuildHasher alloc.alloc.Global) :
-    StoreExtends R ⟨R.names, { R.s with local_ids := table }⟩ :=
+    StoreExtends R ⟨R.names, { R.s with local_ids := table }, R.environment⟩ :=
   ⟨.refl _, .refl _, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
-    fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩
+    fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, .refl _⟩
 
 /-- Registering a local-id entry records its context as the returned head's origin. -/
 theorem CacheOK.setLocalId {W G R} {context index ty : U32} {value : Option U32} {v : nbe.V}
@@ -18,7 +18,7 @@ theorem CacheOK.setLocalId {W G R} {context index ty : U32} {value : Option U32}
     (h : CacheOK W G R)
     (hput : table.contents = R.s.local_ids.contents.put (context, index, ty, value) v)
     (hv : (R.slotVal v).isSome) (ho : G.handles.val v = .dependent context.val) :
-    CacheOK W G ⟨R.names, { R.s with local_ids := table }⟩ := by
+    CacheOK W G ⟨R.names, { R.s with local_ids := table }, R.environment⟩ := by
   classical
   have hx := StoreExtends.localIdTable R table
   refine {

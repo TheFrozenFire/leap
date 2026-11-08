@@ -1,5 +1,7 @@
 import Proof.Nbe.Unit
 import Proof.Nbe.EtaFields
+import Proof.Nbe.StructuralNames
+import Proof.Nbe.ReductionDecl
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -10,9 +12,9 @@ set_option maxHeartbeats 2000000
 
 /-- A neutral runtime value exposes the spine of its code reading. -/
 theorem neutral_spine_runtime {names} {view : nbe.View} {v ch es rh sp}
-    (hr : ReadsVal ⟨names, view.s⟩ v (.neutral ch es))
+    (hr : ReadsVal ⟨names, view.s, view.env⟩ v (.neutral ch es))
     (hv : nbe.View.val view v = ok (.Neutral rh sp)) :
-    Rd.slotVal ⟨names, view.s⟩ v = some (.Neutral rh sp) ∧ Reads ⟨names, view.s⟩ .spine sp es := by
+    Rd.slotVal ⟨names, view.s, view.env⟩ v = some (.Neutral rh sp) ∧ Reads ⟨names, view.s, view.env⟩ .spine sp es := by
   cases hr with
   | neutral hs hh hsp =>
     obtain ⟨slot, hslot, hval⟩ := Option.map_eq_some_iff.mp hs
@@ -97,6 +99,7 @@ theorem conv_structure_eta_body (W : World) (names : verified_arena.Arena env.Na
               repeat' (first | dsimp! at h | simp only [bind_ok, Aeneas.Std.bind_assoc] at h)
               split at h
               · rename_i induct params fields hkind
+                have hnm := hi.world.constructorParentName (view_decl_lookup hdr) hkind
                 repeat' (first | dsimp! at h | simp only [bind_ok, Aeneas.Std.bind_assoc] at h)
                 obtain ⟨structureTest, hnr, h⟩ := bind_eq_ok h
                 cases structureTest with
@@ -208,7 +211,7 @@ theorem conv_structure_eta_body (W : World) (names : verified_arena.Arena env.Na
                                   rw [hg03.vals x slot hslot]
                                   exact hol)
                                 (by rw [hf03.depth]; exact ⟨hba, hbb⟩)
-                                (hf03.allows (LocalOrigin.join_allows hux huy)) hreads rfl hreadsLen hfields
+                                (hf03.allows (LocalOrigin.join_allows hux huy)) hreads rfl hreadsLen hfields (hnm.imp fun _ h => hs03.cname h)
                             refine ⟨G4, Δ4, hg03.trans hg4 hs03, hf03.trans hf4, ?_, ?_, ?_⟩
                             · cases loopOut <;> cases Result.ok_injective h <;> exact hi4
                             · cases loopOut <;> cases Result.ok_injective h <;> exact hs03.trans hs4

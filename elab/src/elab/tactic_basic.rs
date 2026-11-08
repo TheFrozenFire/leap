@@ -593,13 +593,21 @@ impl<C: Core> Elab<C> {
     /// without alternatives.
     pub(super) fn tac_contradiction(&mut self, goals: &mut Goals) -> R<()> {
         let g = self.main_goal_pub(goals)?;
+        if !self.contradiction_core(g)? {
+            return err("contradiction: failed");
+        }
+        goals.remove(0);
+        Ok(())
+    }
+
+    /// Lean's `MVarId.contradictionCore` with the default configuration: whether `g` was closed.
+    pub(super) fn contradiction_core(&mut self, g: u32) -> R<bool> {
         let target = self.goal_type(g);
         let u = self.m.get_level(target)?;
         if let Some(p) = self.nested_false_elim(target) {
             let v = self.mk_const_app("False.elim", &[u], &[target, p]);
             self.m.assign(g, v);
-            goals.remove(0);
-            return Ok(());
+            return Ok(true);
         }
         let xs = self.m.ctx_fvars(self.m.lctx());
         for &x in &xs {
@@ -616,10 +624,22 @@ impl<C: Core> Elab<C> {
                         let f = self.m.st().app(h, hy);
                         let v = self.mk_const_app("False.elim", &[u], &[target, f]);
                         self.m.assign(g, v);
-                        goals.remove(0);
-                        return Ok(());
+                        return Ok(true);
                     }
                     self.m.restore(s);
+                }
+            }
+            // `(h : Nat.hasNotBit mask i)` with that bit set.
+            if let Some(prf) = self.refutable_has_not_bit(t)? {
+                let (_, hargs) = self.m.st_ref().app_args(t);
+                let _ = hargs;
+                let unfolded = self.m.unfold_definition(t).map(|u| self.m.st().head_beta(u));
+                if let Some(ne) = unfolded {
+                    let (_, nargs) = self.m.st_ref().app_args(ne);
+                    let eq = self.mk_eq(nargs[1], nargs[2])?;
+                    let v = self.mk_const_app("absurd", &[u], &[eq, target, prf, h]);
+                    self.m.assign(g, v);
+                    return Ok(true);
                 }
             }
             let tw = self.m.whnf_r(t);
@@ -633,8 +653,7 @@ impl<C: Core> Elab<C> {
                     let eq = self.mk_eq(args[1], args[1])?;
                     let v = self.mk_const_app("absurd", &[u], &[eq, target, refl, h]);
                     self.m.assign(g, v);
-                    goals.remove(0);
-                    return Ok(());
+                    return Ok(true);
                 }
                 self.m.restore(s);
             }
@@ -643,8 +662,7 @@ impl<C: Core> Elab<C> {
             if is_eq && self.different_ctors(args[1], args[2]) {
                 let v = self.mk_no_confusion(target, h)?;
                 self.m.assign(g, v);
-                goals.remove(0);
-                return Ok(());
+                return Ok(true);
             }
             // `(h : p)` with `decide p` evaluating to `false`.
             if !self.m.st_ref().has_fvar(t) && !self.m.st_ref().has_mvar(t) && self.m.is_prop(t) {
@@ -660,25 +678,98 @@ impl<C: Core> Elab<C> {
                         let hn = self.mk_const_app("of_decide_eq_false", &[], &[t, inst, refl]);
                         let v = self.mk_const_app("absurd", &[u], &[t, target, h, hn]);
                         self.m.assign(g, v);
-                        goals.remove(0);
-                        return Ok(());
+                        return Ok(true);
                     }
                 }
             }
+            // `(h : HEq (ctor₁ …) (ctor₂ …))` over one type.
+            let is_heq = head.as_deref() == Some("HEq") && args.len() == 4;
+            if is_heq && self.different_ctors(args[1], args[3]) {
+                let s = self.m.save();
+                if self.m.is_def_eq(args[0], args[2])? {
+                    let u = self.m.get_level(args[0])?;
+                    let eq = self.mk_const_app("eq_of_heq", &[u], &[args[0], args[1], args[3], h]);
+                    let v = self.mk_no_confusion(target, eq)?;
+                    self.m.assign(g, v);
+                    return Ok(true);
+                }
+                self.m.restore(s);
+            }
             // `(h : T)` for an inductive `T` without constructors or with indices.
-            let is_heq = head.as_deref() == Some("HEq");
             if !is_eq && !is_heq && self.elim_empty_candidate(t) {
                 let s = self.save_elab();
-                let mut gs = vec![g];
-                if self.tac_exfalso(&mut gs).is_ok() && self.cases_closes(gs[0], x) {
-                    goals.remove(0);
-                    return Ok(());
+                let g2 = self.exfalso_goal(g)?;
+                let mut fuel = 16;
+                if self.elim_empty_inductive(g2, x, &mut fuel)? {
+                    return Ok(true);
                 }
                 self.restore_elab(&s);
                 self.goal_type(g);
             }
         }
-        err("contradiction: failed")
+        Ok(false)
+    }
+
+    /// Lean's `ElimEmptyInductive.elim`: `cases` on `x` leaves only goals with a field that is itself eliminated.
+    fn elim_empty_inductive(&mut self, g: u32, x: u32, fuel: &mut usize) -> R<bool> {
+        if *fuel == 0 {
+            return Ok(false);
+        }
+        *fuel -= 1;
+        let s = self.save_elab();
+        let Ok(subgoals) = self.meta_cases(g, x, &[], false, None) else {
+            self.restore_elab(&s);
+            return Ok(false);
+        };
+        for sg in subgoals {
+            self.goal_type(sg.g);
+            let mut found = false;
+            for &f in &sg.fields {
+                let f = self.fsub_apply(&sg.subst, f);
+                if let E::FVar(y) = self.m.st_ref().get(f) {
+                    let yt = self.m.fdecl(y).ty;
+                    if self.elim_empty_candidate(yt) && self.elim_empty_inductive(sg.g, y, fuel)? {
+                        found = true;
+                        break;
+                    }
+                }
+            }
+            if !found {
+                self.restore_elab(&s);
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Lean's `refutableHasNotBit?`: a proof that the bit `Nat.hasNotBit mask i` denies is set, for a closed `i`.
+    fn refutable_has_not_bit(&mut self, t: Expr) -> R<Option<Expr>> {
+        let (f, args) = self.m.st_ref().app_args(t);
+        let hnb = self.m.n("Nat.hasNotBit");
+        if self.m.st_ref().const_name(f) != Some(hnb) || args.len() != 2 {
+            return Ok(None);
+        }
+        let (mask, bit) = (args[0], args[1]);
+        let bit = self.m.whnf(bit);
+        if self.m.st_ref().has_fvar(bit) {
+            return Ok(None);
+        }
+        let t2 = self.mk_const_app("Nat.hasNotBit", &[], &[mask, bit]);
+        let Some(ne) = self.m.unfold_definition(t2) else { return Ok(None) };
+        let ne = self.m.st().head_beta(ne);
+        let (_, nargs) = self.m.st_ref().app_args(ne);
+        if nargs.len() != 3 {
+            return Ok(None);
+        }
+        let (lhs, rhs) = (nargs[1], nargs[2]);
+        if !self.m.is_def_eq(lhs, rhs)? {
+            return Ok(None);
+        }
+        let one = self.m.st().lv.one();
+        let b = self.mk_const_app("Bool", &[], &[]);
+        let tt = self.mk_const_app("Bool.true", &[], &[]);
+        let rfl = self.mk_const_app("Eq.refl", &[one], &[b, tt]);
+        Ok(Some(self.mk_const_app("Nat.eq_of_beq_eq_true", &[], &[lhs, rhs, rfl])))
     }
 
     /// Lean's `nestedFalseElim`: the proof `p` of some `False.elim p` in `e` without loose bound

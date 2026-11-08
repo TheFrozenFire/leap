@@ -12,9 +12,9 @@ theorem RootEnv.mono {R R' : Rd} (h : RootEnv R) (hx : StoreExtends R R') : Root
   Reads.mono hx h
 
 /-- Store initialization installs the required identity root in an empty environment arena. -/
-theorem store_init_root {s s' : nbe.Store} {names : verified_arena.Arena env.NameKey}
+theorem store_init_root {s s' : nbe.Store} {names : verified_arena.Arena env.NameKey} {environment : env.Environment}
     (he : s.envs.val = []) (h : nbe.Store.init s = ok s') :
-    EnvRep ⟨names, s'⟩ nbe.ROOT (.mk id []) := by
+    EnvRep ⟨names, s', environment⟩ nbe.ROOT (.mk id []) := by
   unfold nbe.Store.init at h
   simp only [nbe.Slot.new, bind_ok] at h
   obtain ⟨vals, -, h⟩ := bind_eq_ok h
@@ -33,15 +33,15 @@ theorem store_init_root {s s' : nbe.Store} {names : verified_arena.Arena env.Nam
 
 
 /-- A newly allocated store has the identity root environment. -/
-theorem store_default_root {s : nbe.Store} {names}
-    (h : nbe.Store.Insts.CoreDefaultDefault.default = ok s) : RootEnv ⟨names, s⟩ := by
+theorem store_default_root {s : nbe.Store} {names environment}
+    (h : nbe.Store.Insts.CoreDefaultDefault.default = ok s) : RootEnv ⟨names, s, environment⟩ := by
   unfold nbe.Store.Insts.CoreDefaultDefault.default at h
   simp only [alloc.vec.Vec.Insts.CoreDefaultDefault.default, alloc.vec.Vec.new, bind_ok] at h
   repeat' (first | exact store_init_root rfl h | obtain ⟨x, hx, h⟩ := bind_eq_ok h)
 
 /-- Clearing a store reinstalls the identity root environment. -/
-theorem store_clear_root {s s' : nbe.Store} {names}
-    (h : nbe.Store.clear s = ok s') : RootEnv ⟨names, s'⟩ := by
+theorem store_clear_root {s s' : nbe.Store} {names environment}
+    (h : nbe.Store.clear s = ok s') : RootEnv ⟨names, s', environment⟩ := by
   unfold nbe.Store.clear at h
   simp only [alloc.vec.Vec.clear, bind_ok] at h
   repeat' (first | exact store_init_root rfl h | obtain ⟨x, hx, h⟩ := bind_eq_ok h)

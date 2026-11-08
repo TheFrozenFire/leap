@@ -1,5 +1,6 @@
 import Proof.Nbe.ReductionProofOnly
 import Proof.Nbe.ReductionStep
+import Proof.Nbe.StructuralNames
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -61,7 +62,7 @@ theorem k_constructor_body (W : World) (names : verified_arena.Arena env.NameKey
         rw [hs, hxx, hhead]
       obtain ⟨_, es, rfl, hh, hsp⟩ := reads_neutral hslot hTW
       cases hh with
-      | const hus =>
+      | const hnm hus =>
         split at h
         · cases Result.ok_injective h
           exact ⟨G2, Δ2, hg12, hfg12, hinv2, hx12, fun opt hop _ hr => by cases hop; cases hr⟩
@@ -103,7 +104,7 @@ theorem k_constructor_body (W : World) (names : verified_arena.Arena env.NameKey
                   dsimp! at h
                   obtain ⟨⟨c, en3⟩, hc, h⟩ := bind_eq_ok h
                   obtain ⟨G3, Δ3, hg3, hfg3, hinv3, hx3, hq3⟩ :=
-                    hconstant en2 ctor ls _ hc G2 Δ2 _ hinv2 hus
+                    hconstant en2 ctor ls _ hc G2 Δ2 _ hinv2 (hinv2.world.ctorName (view_decl_lookup hd) hkind (List.mem_of_head? hctor)) hus
                   obtain ⟨CC, hCC, hscCC, huCC, hatCC⟩ := hq3 c rfl
                   have hnamed := hatCC.here hinv3.current trivial
                   dsimp! at h

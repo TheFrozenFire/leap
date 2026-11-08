@@ -9,7 +9,6 @@ mod boundary;
 mod env;
 mod handles;
 mod phm;
-mod routes;
 mod simp;
 pub use simp::{LeanDisch, LeanSimproc};
 mod state;
@@ -207,7 +206,6 @@ impl<C: Core> Meta<C> {
             rt.over("leap.macro.resolveGlobalName", m_resolve_global_name::<C>, Own::Decl);
             boundary::register(rt);
             simp::register(rt);
-            routes::register(rt);
             env::register(rt);
         })
         .unwrap_or_else(|e| panic!("loading the meta layer: {e}"));
