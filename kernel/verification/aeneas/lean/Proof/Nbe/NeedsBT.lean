@@ -387,13 +387,39 @@ theorem convNamed_of_coreBT {W names fs} (ih : CoreSpec W names fs) : ConvNamedB
   intro self a b out call G Δ A B n hi ha hb _ hda hdb hua hub
   exact ih.conv_types self a b out call G Δ A B hi ha hb hda hdb hua hub
 
-/-- Head interning returns the represented neutral head and preserves its
-containing value's usable origin. -/
+/-- Materializing a head retains its payload and may replace a constant's recorded class. -/
+inductive HeadMaterializesBT : CHead → CHead → Prop
+  | same (h) : HeadMaterializesBT h h
+  | const (n us c c') : HeadMaterializesBT (.const n us c) (.const n us c')
+
+/-- A materialized constant carries a class consistent with the evaluator world. -/
+def CHead.ClassFitsBT (W : World) : CHead → Prop
+  | .const n _ c => W.ClassFits n c
+  | _ => True
+
+/-- Head interning returns the same payload with some fitting constant class,
+retaining the containing neutral's usable origin. -/
 def HeadValueBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
-  ∀ self h t en G Δ v ch, nbe.Engine.head_value self h = ok (t, en) →
-    Inv W G Δ names self → Reads (Rd.ofEngine names self) .head h ch →
+  ∀ self h t en G Δ v ch sp, nbe.Engine.head_value self h = ok (t, en) →
+    Inv W G Δ names self → (Rd.ofEngine names self).slotVal v = some (.Neutral h sp) →
+    Reads (Rd.ofEngine names self) .head h ch →
     HeadOrigins G.handles (Rd.ofEngine names self) v h →
     (CVal.neutral ch []).Below Δ.depth → G.UsableVal Δ v →
+    EnginePost W names G Δ self (.Ok t, en) (fun Δ' G' =>
+      ValOut (CVal.neutral ch []).Below (G.handles.val v)
+        (fun _ C => ∃ ch', HeadMaterializesBT ch ch' ∧ ch'.ClassFitsBT W ∧ C = .neutral ch' []) Δ' G')
+
+/-- Projection traversal requires the rebuilt prefix to retain the class
+recorded by its typing derivation. Existential head materialization alone
+does not supply this exact representation certificate. -/
+def ProjectionHeadValueBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self h t en G Δ v ch sp g T, nbe.Engine.head_value self h = ok (t, en) →
+    Inv W G Δ names self → (Rd.ofEngine names self).slotVal v = some (.Neutral h sp) →
+    Reads (Rd.ofEngine names self) .head h ch →
+    HeadOrigins G.handles (Rd.ofEngine names self) v h →
+    (CVal.neutral ch []).Below Δ.depth → G.UsableVal Δ v →
+    (∃ view, nbe.Engine.view self = ok view ∧ nbe.View.has_projections view sp = ok true) →
+    AtOrigin G (G.handles.val v) Δ (fun Δ'' => Derives W Δ'' (.headTy g ch T)) →
     EnginePost W names G Δ self (.Ok t, en) (fun Δ' G' =>
       ValOut (CVal.neutral ch []).Below (G.handles.val v) (fun _ C => C = .neutral ch []) Δ' G')
 

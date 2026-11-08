@@ -5,11 +5,6 @@ import Proof.Nbe.ConstantPrimitiveBE
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 namespace Kernel.Proof.Nbe
 
-/-- Materializing a head retains its payload and may replace a constant's recorded class. -/
-inductive HeadMaterializesBT : CHead → CHead → Prop
-  | same (h) : HeadMaterializesBT h h
-  | const (n us c c') : HeadMaterializesBT (.const n us c) (.const n us c')
-
 /-- Head typing does not inspect a constant's evaluation class. -/
 theorem Derives.headTy_materializesBT {W Δ g h h' T}
     (hm : HeadMaterializesBT h h') (ht : Derives W Δ (.headTy g h T)) :
@@ -68,43 +63,5 @@ theorem project_class_obstructionBT {W Δ c n us u d}
   · exact .ctorProj hd hk (by simp [NoProj]) (by simp)
   · intro h
     cases h
-
-/-- Exact head materialization would force the interner to retain every supplied class. -/
-theorem headValueBT_class_eq {W names self en n l us v c c' G Δ}
-    (h : HeadValueBT W names) (hi : Inv W G Δ names self)
-    (hn : ∃ nm, Spec.CNameReads self.env n nm)
-    (hl : (Rd.ofEngine names self).LvlsReads l us)
-    (hc : nbe.Engine.constant self n l = ok (v, en))
-    (hr : ReadsVal (Rd.ofEngine names en) v (.neutral (.const n us c') [])) : c = c' := by
-  have hu : G.UsableVal Δ nbe.UNUSED := by
-    change (G.handles.val nbe.UNUSED).Allows Δ
-    rw [hi.handles.unused.2]
-    trivial
-  obtain ⟨G', Δ', hg, hf, hi', hx, hq⟩ := h self (.Const n l c) v en G Δ nbe.UNUSED
-    (.const n us c) hc hi (.const hn hl) trivial ⟨trivial, trivial⟩ hu
-  obtain ⟨C, hC, hs, ho, hat⟩ := hq v rfl
-  have heq := hat.here hi'.current (LocalOrigin.allows_frameBT hu hf)
-  subst C
-  have same := Reads.functional hC hr
-  cases same
-  rfl
-
-/-- A returning constant interner contradicts exact preservation of the discarded input class. -/
-theorem not_headValueBT_of_constant_return {W names self en n l us v G Δ}
-    (hi : Inv W G Δ names self) (hn : ∃ nm, Spec.CNameReads self.env n nm)
-    (hl : (Rd.ofEngine names self).LvlsReads l us)
-    (hc : nbe.Engine.constant self n l = ok (v, en)) : ¬ HeadValueBT W names := by
-  intro h
-  have hu : G.UsableVal Δ nbe.UNUSED := by
-    change (G.handles.val nbe.UNUSED).Allows Δ
-    rw [hi.handles.unused.2]
-    trivial
-  obtain ⟨G', Δ', hg, hf, hi', hx, hq⟩ := h self (.Const n l .Opaque) v en G Δ nbe.UNUSED
-    (.const n us .Opaque) hc hi (.const hn hl) trivial ⟨trivial, trivial⟩ hu
-  obtain ⟨C, hC, hs, ho, hat⟩ := hq v rfl
-  have heq := hat.here hi'.current (LocalOrigin.allows_frameBT hu hf)
-  subst C
-  have bad : nbe.Class.Inductive = .Opaque := headValueBT_class_eq (c := .Inductive) h hi hn hl hc hC
-  cases bad
 
 end Kernel.Proof.Nbe

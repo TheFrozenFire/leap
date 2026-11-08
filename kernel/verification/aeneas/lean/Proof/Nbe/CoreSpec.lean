@@ -198,7 +198,9 @@ structure CoreObligations (names : verified_arena.Arena env.NameKey) : Prop wher
   cache entry. The planned resolution is to migrate `appFullUses`,
   `appFullAvoids`, `letFull` and `SpineArgBT` to either-orientation conversion. -/
   bcOrientedCacheReplay : ∀ W, NeedsBC.OrientedCacheReplaySpec W names
-  btHeadValue : ∀ W, HeadValueBT W names
+  /-- Exact reconstruction of projection prefixes, at the class used by the
+  typing derivation; the class-insensitive materialization theorem does not imply it. -/
+  btProjectionHeadValue : ∀ W, ProjectionHeadValueBT W names
   brConstructorFieldsBound : ∀ W, (∃ G Δ en, Inv W G Δ names en) → NeedsBR.ConstructorFieldsBound W
   beWhnfFootprint : ∀ W, NeedsBE.WhnfFootprintSpec W names Proof.Core.functions
   beCheckedTypeFootprint : ∀ W, NeedsBE.CheckedTypeFootprintSpec W names Proof.Core.functions
@@ -283,7 +285,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     lam_domain_correct W names fs ih,
     sort_level_body W names fs ih,
     value_type_closure_call_once_body W names fs ih,
-    spine_type_body W names fs ih (h.btHeadValue W),
+    spine_type_body W names fs ih (h.btProjectionHeadValue W),
     spine_type_loop_body W names fs ih (neutralApp_of_neutralAppBT (NeedsBE.neutralApp_spec W names)),
     pi_domain_body W names fs ih,
     ty_value_body W names fs ih,
