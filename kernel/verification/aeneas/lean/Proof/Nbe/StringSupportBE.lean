@@ -9,7 +9,7 @@ namespace Kernel.Proof.Nbe
 set_option maxHeartbeats 2000000
 
 /-- A successful declaration view returns the world's declaration with the same kind. -/
-theorem WorldMatches.string_decl {W names self view n d} (hm : WorldMatches W names self)
+theorem StructuralWorldMatches.string_decl {W names self view n d} (hm : StructuralWorldMatches W names self)
     (hv : nbe.Engine.view self = ok view) (hd : nbe.View.decl view n = ok (.Ok d)) :
     ∃ di, W.decl n = some di ∧ di.kind = d.kind := by
   cases Result.ok_injective hv
@@ -40,8 +40,8 @@ theorem WorldMatches.string_decl {W names self view n d} (hm : WorldMatches W na
     cases Result.ok_injective hd
 
 /-- A successful known-name lookup is the world's declared known constant. -/
-theorem WorldMatches.string_known {W names self view opt what n}
-    (hm : WorldMatches W names self) (hv : nbe.Engine.view self = ok view)
+theorem StructuralWorldMatches.string_known {W names self view opt what n}
+    (hm : StructuralWorldMatches W names self) (hv : nbe.Engine.view self = ok view)
     (h : nbe.View.impl.known view opt what = ok (.Ok n)) : W.Known opt n := by
   unfold nbe.View.impl.known at h
   obtain ⟨r, hr, h⟩ := bind_eq_ok h
@@ -64,7 +64,7 @@ theorem WorldMatches.string_known {W names self view opt what n}
       exact ⟨rfl, by rw [hdi]; rfl⟩
 
 /-- Looking up string constructors is read-only, and every successful name is known and declared. -/
-theorem string_parts_spec {W names self out} (hm : WorldMatches W names self)
+theorem string_parts_spec {W names self out} (hm : StructuralWorldMatches W names self)
     (h : nbe.Engine.string_parts self = ok out) : out.2 = self ∧
     ∀ ch ni co cn ol, out.1 = .Ok (ch, ni, co, cn, ol) →
       W.Known W.known.char_ ch ∧ W.Known W.known.list_nil ni ∧

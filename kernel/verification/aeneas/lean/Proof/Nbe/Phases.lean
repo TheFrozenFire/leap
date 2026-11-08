@@ -187,7 +187,7 @@ def StoreClearSpec : Prop :=
 assigning `Store::default()`, every engine the restored block's redeclaration
 creates starts from the invariant in the restored world: the nested phase's
 evidence is discarded, not replayed. With `DefaultStoreSpec` this reduces to
-establishing `WorldMatches` for the restored environment. -/
+establishing `StructuralWorldMatches` for the restored environment. -/
 def GenerateNestedReset : Prop :=
   DefaultStoreSpec →
     ∀ (W : World) (names : verified_arena.Arena env.NameKey) (environment : env.Environment) (s : nbe.Store),

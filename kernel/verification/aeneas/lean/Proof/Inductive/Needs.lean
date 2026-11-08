@@ -1,4 +1,5 @@
 import Proof.Nbe.Contracts
+import Proof.Nbe.FullCheckTemplate
 import Proof.Nbe.Phases
 import Proof.Inductive.AmbientLocals
 import Proof.Inductive.Syntax
@@ -139,7 +140,7 @@ theorem readback {names} (quote : ∀ W, QuoteCore W names) : Readback names := 
   exact ⟨W', G', Δ', wx, storage, hg, hf, hi, hs, wf ambient.assignment (fun _ _ => rfl) hw, expr,
     hexpr, hcode⟩
 
-/-- The native gate's declarations already read from the source term store, as `WorldMatches.installer` ensures. Appending expression nodes and term-universe levels therefore preserves authorization. The unrestricted statement would forbid all authorization (`Native.nativeTermsFrame_iff_no_authorization`). -/
+/-- The native gate's declarations already read from the source term store, as `StructuralWorldMatches.installer` ensures. Appending expression nodes and term-universe levels therefore preserves authorization. The unrestricted statement would forbid all authorization (`Native.nativeTermsFrame_iff_no_authorization`). -/
 def NativeTermsFrame : Prop :=
   ∀ (t t' : term.Terms) (e : env.Environment) n,
     (∃ image, EnvironmentReads t e image) →
@@ -155,6 +156,14 @@ def ExportLevel (Ready : nbe.Engine → Prop) : Prop :=
     ReadingExtends before.t after.t before.env after.env ∧
       ∃ v, LevelReads after.env.name_keys after.t.u.levels result v ∧
         Inductive.LevelEq u v
+
+/-- Provisional generated-rule obligation: the typed recursor builder and nested restoration establish full RHS checking templates at their declared universe parameters, before any later computation-rule or restored-type checks. Such rules are already installed and may fire iota during those checks, so their semantic justification cannot come from the check that is currently using them. The certificate is indexed by the actual generated declaration data and its structural parameter reading. -/
+def GeneratedRuleTemplates (W : World) (declarations : List env.Decl) : Prop :=
+  ∀ declaration ∈ declarations, ∀ parameters,
+    List.Forall₂ (CNameReads W.environment) declaration.params.val parameters →
+    ∀ np ni nm minors rules k parent,
+      declaration.kind = .Recursor np ni nm minors rules k parent →
+      ∀ rule ∈ rules.val, FullCheckTemplate W parameters rule.rhs
 
 /-- A checker creation/reset obligation is separate from evaluator execution: clients must establish the phase's invariant after `Checker.new` and after a saved local telescope is restored. -/
 def CheckerInitialization

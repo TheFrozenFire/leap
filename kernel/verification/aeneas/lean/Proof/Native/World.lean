@@ -22,8 +22,8 @@ theorem embeddedWorld_authorized {W : World} {t : term.Terms} {e : env.Environme
 preserves its agreement with an engine. The remaining semantic obligation is
 that those embedded packages compute the native denotations. -/
 theorem worldMatches_embedded {W : World} {names : verified_arena.Arena env.NameKey}
-    {en : nbe.Engine} (h : WorldMatches W names en) :
-    WorldMatches (embeddedWorld W en.t en.env) names en where
+    {en : nbe.Engine} (h : StructuralWorldMatches W names en) :
+    StructuralWorldMatches (embeddedWorld W en.t en.env) names en where
   nameKeys := h.nameKeys
   terms := h.terms
   levels := h.levels

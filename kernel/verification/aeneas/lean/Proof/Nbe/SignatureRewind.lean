@@ -1,4 +1,5 @@
-import Proof.Nbe.DefinitionSyntax
+import Proof.Nbe.StructuralNames
+import Proof.Inductive.WorldClosure
 
 open Aeneas Aeneas.Std Result Kernel.Proof.Spec
 
@@ -67,7 +68,7 @@ theorem WorldExtends.pisTo_source {W W' : World} (growth : WorldExtends W W')
     exact ⟨.succ node tail, occupied⟩
 
 /-- Declaration types and definition bodies already belong to their installed world. -/
-theorem WorldMatches.declarationRoots {W names en n di} (world : WorldMatches W names en)
+theorem StructuralWorldMatches.declarationRoots {W names en n di} (world : StructuralWorldMatches W names en)
     (declared : W.decl n = some di) :
     (W.node di.ty).isSome ∧ ∀ value hints, di.kind = .Definition value hints → (W.node value).isSome := by
   obtain ⟨raw, found, info⟩ := world.declLookup declared
@@ -86,8 +87,8 @@ theorem WorldMatches.declarationRoots {W names en n di} (world : WorldMatches W 
         exact Inductive.stored_node_in_world world stored
 
 /-- Absent-argument signature bits depend only on installed definition syntax. They survive truncation of a scratch suffix when the frozen declaration world is retained. -/
-theorem WorldMatches.absentArg_source {W W' names en}
-    (world : WorldMatches W names en) (closed : W.Closed) (growth : WorldExtends W W')
+theorem StructuralWorldMatches.absentArg_source {W W' names en}
+    (world : StructuralWorldMatches W names en) (closed : W.Closed) (growth : WorldExtends W W')
     (declarations : W'.decl = W.decl) {n i} (absent : AbsentArg W' n i) : AbsentArg W n i := by
   obtain ⟨d, value, hints, k, body, t, dom, rest, declared, kind, safe, lams, bound, bodyAvoid,
     pis, node, restAvoid⟩ := absent

@@ -1,12 +1,12 @@
-import Proof.Nbe.DefinitionSyntax
+import Proof.Nbe.StructuralNames
 
 open Aeneas Aeneas.Std Result Kernel.Proof.Spec
 
 namespace Kernel.Proof.Nbe
 
 /-- Every installed rule's constructor belongs to the recursor's inductive, and both declarations retain their actual installer metadata in the world. -/
-theorem WorldMatches.ruleConstructor {W names en n di np ni nm nmin rules k induct rule}
-    (world : WorldMatches W names en) (declared : W.decl n = some di)
+theorem StructuralWorldMatches.ruleConstructor {W names en n di np ni nm nmin rules k induct rule}
+    (world : StructuralWorldMatches W names en) (declared : W.decl n = some di)
     (kind : di.kind = .Recursor np ni nm nmin rules k induct) (member : rule ∈ rules.val) :
     ∃ id inp ini ctors recursive all cd cparams fields, W.decl induct = some id ∧
       id.kind = .Inductive inp ini ctors recursive all ∧ rule.ctor ∈ ctors.val ∧

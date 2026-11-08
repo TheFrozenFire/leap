@@ -42,6 +42,7 @@ import Proof.Inductive.CheckingAlphaClosure
 import Proof.Inductive.CheckingEvidence
 import Proof.Inductive.CheckingInterpretation
 import Proof.Inductive.CheckingStoreInvariant
+import Proof.Inductive.CheckingTemplates
 import Proof.Inductive.CloseDomain
 import Proof.Inductive.CloseInterval
 import Proof.Inductive.CloseLocals
@@ -60,6 +61,7 @@ import Proof.Inductive.Declare
 import Proof.Inductive.DeclareConstructors
 import Proof.Inductive.DeclareInductives
 import Proof.Inductive.DeclareSupplied
+import Proof.Inductive.DefinitionChecking
 import Proof.Inductive.EvaluatorSequences
 import Proof.Inductive.Expansion
 import Proof.Inductive.ExportLevel
@@ -129,10 +131,13 @@ import Proof.Inductive.RestoreStructural
 import Proof.Inductive.RestoreTemplateRefinement
 import Proof.Inductive.RestoredCheckingFrame
 import Proof.Inductive.RestoredDeclarationReading
+import Proof.Inductive.RestoredRuleCertificates
 import Proof.Inductive.RestoredTypeChecking
 import Proof.Inductive.ReverseRange
 import Proof.Inductive.ReverseRemaining
 import Proof.Inductive.RollbackDeclarations
+import Proof.Inductive.RuleApplications
+import Proof.Inductive.RuleChecking
 import Proof.Inductive.SameTerm
 import Proof.Inductive.SpineExpressions
 import Proof.Inductive.SuppliedChecking
@@ -144,6 +149,7 @@ import Proof.Inductive.SuppliedInstantiation
 import Proof.Inductive.SuppliedMetadata
 import Proof.Inductive.SuppliedMetadataLinks
 import Proof.Inductive.SuppliedRecursorRefinement
+import Proof.Inductive.SuppliedRuleCertificates
 import Proof.Inductive.SuppliedRuleRefinement
 import Proof.Inductive.SuppliedSignatureMetadata
 import Proof.Inductive.SuppliedStructuralRefinement
@@ -651,6 +657,9 @@ import Proof.Nbe.Bridge
 import Proof.Nbe.Cache
 import Proof.Nbe.CheckArgumentBT
 import Proof.Nbe.CheckConstantBT
+import Proof.Nbe.CheckedClosure
+import Proof.Nbe.CheckedDeclarations
+import Proof.Nbe.CheckedRuleCertificates
 import Proof.Nbe.CheckedTypePrefix
 import Proof.Nbe.ClassCacheObstruction
 import Proof.Nbe.ClassGate
@@ -690,7 +699,6 @@ import Proof.Nbe.DeclSubst
 import Proof.Nbe.DeclSyntax
 import Proof.Nbe.DeclaredSignature
 import Proof.Nbe.DefinitionFootprint
-import Proof.Nbe.DefinitionSyntax
 import Proof.Nbe.DefinitionSyntaxBR
 import Proof.Nbe.DelayedType
 import Proof.Nbe.Delta
@@ -719,6 +727,7 @@ import Proof.Nbe.FootprintNeedsBE
 import Proof.Nbe.FrameGrowth
 import Proof.Nbe.Fresh
 import Proof.Nbe.FreshPrefix
+import Proof.Nbe.FullCheckTemplate
 import Proof.Nbe.GrowLocalsBE
 import Proof.Nbe.GuardBE
 import Proof.Nbe.HeadComparisonBC

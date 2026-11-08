@@ -24,7 +24,7 @@ import Proof.Nbe.Conversion
 import Proof.Nbe.CoreApplications
 import Proof.Nbe.CoreOrder
 import Proof.Nbe.DeclaredSignature
-import Proof.Nbe.DefinitionSyntax
+import Proof.Nbe.StructuralNames
 import Proof.Nbe.Delta
 import Proof.Nbe.ElimsBE
 import Proof.Nbe.ElimsFootprintBE

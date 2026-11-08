@@ -164,8 +164,8 @@ end Kernel.Proof.Nbe
 namespace Kernel.Proof.Nbe
 
 /-- A source universe reading has the corresponding semantic reading in the world. -/
-theorem WorldMatches.level_of_read {W names self j c}
-    (hi : WorldMatches W names self) (hr : Spec.LevelReads names self.t.u.levels j c) :
+theorem StructuralWorldMatches.level_of_read {W names self j c}
+    (hi : StructuralWorldMatches W names self) (hr : Spec.LevelReads names self.t.u.levels j c) :
     W.level j = some (fun φ => ConLeche.Level.eval φ c) := by
   obtain ⟨node, hnode, _⟩ := Levels.levelReads_node hr
   obtain ⟨c', hc', hw⟩ := hi.levelsComplete j node hnode
