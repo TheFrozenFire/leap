@@ -683,6 +683,7 @@ import Proof.Nbe.Delta
 import Proof.Nbe.DeltaActions
 import Proof.Nbe.DeltaDefinitions
 import Proof.Nbe.DerivesCases
+import Proof.Nbe.DomainPrefix
 import Proof.Nbe.ElimsBE
 import Proof.Nbe.ElimsFootprintBE
 import Proof.Nbe.ElimsLoopFootprintBE
