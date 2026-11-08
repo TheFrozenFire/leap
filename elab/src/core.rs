@@ -142,6 +142,10 @@ pub trait Core {
     fn dt_get_match_with_extra<T: crate::meta::discr::TrieRead + ?Sized>(&mut self, trie: &T, e: Expr) -> R<Vec<(u32, u32)>>;
     /// The discrimination tree path of a pattern.
     fn dt_path(&mut self, e: Expr) -> R<Vec<crate::meta::discr::Key>>;
+    /// Whether the current declaration sees entries module `m` added (see `Meta::visible_module`).
+    fn visible_module(&self, m: u32) -> bool;
+    /// Elaborate the following declarations against `module`'s environment (see `Meta::enter_module`).
+    fn enter_module(&mut self, module: Name);
 }
 
 /// The reference core: Lean's `MetaM` on terms.
@@ -427,6 +431,12 @@ impl Core for Meta {
     }
     fn dt_get_match_with_extra<T: crate::meta::discr::TrieRead + ?Sized>(&mut self, trie: &T, e: Expr) -> R<Vec<(u32, u32)>> {
         Meta::dt_get_match_with_extra(self, trie, e)
+    }
+    fn visible_module(&self, m: u32) -> bool {
+        Meta::visible_module(self, m)
+    }
+    fn enter_module(&mut self, module: Name) {
+        Meta::enter_module(self, module)
     }
     fn dt_path(&mut self, e: Expr) -> R<Vec<crate::meta::discr::Key>> {
         Meta::dt_path(self, e)

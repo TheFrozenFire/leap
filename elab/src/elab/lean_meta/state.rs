@@ -440,6 +440,13 @@ fn set_depth<C: Core>(rt: &mut Rt<MetaHost<C>>, d: usize) {
 
 /// Bring the engine in line with Lean's metavariable context `m` (borrowed).
 pub fn sync<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
+    let t = crate::instr::count();
+    let r = sync_go(rt, m);
+    rt.host.sync_instr += crate::instr::count() - t;
+    r
+}
+
+fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
     let top = rt.host.sync.versions.len() - 1;
     if rt.host.sync.versions[top].obj == m {
         return Ok(());
@@ -602,6 +609,13 @@ pub fn hand_over<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O
 /// After an engine call: `m` (the synchronized context, consumed) with what the engine added that Lean code
 /// reaches from `roots` (the terms and goals it receives) or from what it has, as a new version.
 pub fn write_back<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O> {
+    let t = crate::instr::count();
+    let r = write_back_go(rt, m, roots);
+    rt.host.sync_instr += crate::instr::count() - t;
+    r
+}
+
+fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O> {
     let top = rt.host.sync.versions.len() - 1;
     let known = rt.host.sync.versions[top].mvars;
     let n = rt.host.elab().m.num_mvars();
