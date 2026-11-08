@@ -143,15 +143,22 @@ structure Fn (ν : Type) where
   pins : List (ν × Loc)
   writable : List ν
   temps : List (Loc × Obj) := []
+  /-- Whether the function is an arrow function, whose record binds neither `arguments` nor
+  `this`. -/
+  arrow : Bool := false
 
 section
 
 variable {σ ν : Type} [VarNames ν] [Vars σ ν]
 
+/-- The bindings of the function environment record before those of the function scope: the
+arguments object, except for an arrow function. -/
+def Fn.pre (Δ : Fn ν) : List (String × Binding) :=
+  if Δ.arrow then [] else [("arguments", ⟨some (.object Δ.argsL), false⟩)]
+
 /-- The function environment record with the bindings of the function scope. -/
 def Fn.record (Δ : Fn ν) (vars : List (String × Binding)) : EnvRec :=
-  { vars := ("arguments", ⟨some (.object Δ.argsL), false⟩) :: vars, outer := some Δ.menv,
-    thisBinding := some Δ.this }
+  { vars := Δ.pre ++ vars, outer := some Δ.menv, thisBinding := if Δ.arrow then none else some Δ.this }
 
 /-- The record of a block or loop scope. -/
 def blockRec (vars : List (String × Binding)) (outer : EnvLoc) : EnvRec :=
@@ -311,6 +318,20 @@ theorem updateVars_args_ne {vars : List (String × Binding)} {b b' : Binding} {x
     updateVars (("arguments", b) :: vars) x b' = ("arguments", b) :: updateVars vars x b' := by
   simp [updateVars, Ne.symm hx]
 
+omit [VarNames ν] in
+theorem lookup_pre_ne {Δ : Fn ν} {vars : List (String × Binding)} {x : String} (hx : x ≠ "arguments") :
+    (Δ.pre ++ vars).lookup x = vars.lookup x := by
+  unfold Fn.pre; split
+  · rfl
+  · exact lookup_args_ne hx
+
+omit [VarNames ν] in
+theorem updateVars_pre_ne {Δ : Fn ν} {vars : List (String × Binding)} {b' : Binding} {x : String}
+    (hx : x ≠ "arguments") : updateVars (Δ.pre ++ vars) x b' = Δ.pre ++ updateVars vars x b' := by
+  unfold Fn.pre; split
+  · rfl
+  · exact updateVars_args_ne hx
+
 end scopes
 
 /-! ## Chains -/
@@ -394,7 +415,7 @@ theorem lookupBinding_slot {E : EnvLoc} {es : List EnvLoc} {scs : List (Scope ν
     simp only [List.flatten_cons, List.flatten_nil, List.append_nil] at hsl
     refine ⟨_, _, lookupBinding_here he ?_, he, Nat.le_refl _, Nat.le_refl _⟩
     simp only [Fn.record]
-    rw [lookup_args_ne (hn.2.2.2 sl hsl), lookup_scope hn.2.1 hsl]
+    rw [lookup_pre_ne (hn.2.2.2 sl hsl), lookup_scope hn.2.1 hsl]
   | @blk e e' es' sc scs he hlt hc ih =>
     cases hE
     have hn := nodup_cons_scope hnd
@@ -427,7 +448,7 @@ theorem lookupBinding_outer {E : EnvLoc} {es : List EnvLoc} {scs : List (Scope �
     cases hE
     have hnot : ∀ sl ∈ sc, VarNames.name sl.var ≠ x := fun sl hsl e =>
       hx (by simp only [names, List.flatten_cons, List.flatten_nil, List.append_nil]; exact e ▸ List.mem_map_of_mem hsl)
-    rw [JS.Logic.lookupBinding_outer he (by simp only [Fn.record]; rw [lookup_args_ne ha, lookup_scope_none hnot]) rfl rfl hm]
+    rw [JS.Logic.lookupBinding_outer he (by simp only [Fn.record]; rw [lookup_pre_ne ha, lookup_scope_none hnot]) rfl rfl hm]
   | @blk e e' es' sc scs he hlt hc ih =>
     cases hE
     have hnot : ∀ sl ∈ sc, VarNames.name sl.var ≠ x := fun sl hsl e =>
@@ -455,10 +476,10 @@ theorem write {E : EnvLoc} {es : List EnvLoc} {scs : List (Scope ν)} (h : Chain
     have hn := nodup_cons_scope (scs := []) hnd
     simp only [List.flatten_cons, List.flatten_nil, List.append_nil] at hsl
     refine ⟨_, _, he, Nat.le_refl _, Nat.le_refl _, lookupBinding_here he ?_, .fn ?_⟩
-    · simp only [Fn.record]; rw [lookup_args_ne (hn.2.2.2 sl hsl), lookup_scope hn.2.1 hsl]
+    · simp only [Fn.record]; rw [lookup_pre_ne (hn.2.2.2 sl hsl), lookup_scope hn.2.1 hsl]
     · rw [writeBinding_env?]
       simp only [lt_of_env? he, ↓reduceIte, Fn.record, Option.some.injEq]
-      rw [updateVars_args_ne (hn.2.2.2 sl hsl), updateVars_map_bindingOf hn.2.1 hsl hinit hother]
+      rw [updateVars_pre_ne (hn.2.2.2 sl hsl), updateVars_map_bindingOf hn.2.1 hsl hinit hother]
   | @blk e₀ e' es' sc scs he hlt hc ih =>
     cases hE
     have hn := nodup_cons_scope hnd
@@ -814,10 +835,10 @@ theorem Chain.declare {Δ : Fn ν} {L : ν → Loc} {s : σ} {st : State} {E : E
   cases h with
   | fn he =>
     refine ⟨_, he, ?_, Nat.le_refl _, .fn ?_⟩
-    · simp only [Fn.record]; rw [lookup_args_ne (hn.2.2.2 sl hsl), hb]
+    · simp only [Fn.record]; rw [lookup_pre_ne (hn.2.2.2 sl hsl), hb]
     · rw [writeBinding_env?]
       simp only [lt_of_env? he, ↓reduceIte, Fn.record, Option.some.injEq]
-      rw [updateVars_args_ne (hn.2.2.2 sl hsl), updateVars_initSlot hn.2.1 hsl hother]
+      rw [updateVars_pre_ne (hn.2.2.2 sl hsl), updateVars_initSlot hn.2.1 hsl hother]
   | blk he hlt hc =>
     refine ⟨_, he, hb, by have := hc.fenv_le; lomega, .blk ?_ hlt ?_⟩
     · rw [writeBinding_env?]
