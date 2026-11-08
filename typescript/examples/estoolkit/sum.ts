@@ -16,9 +16,8 @@
 export function sum(nums: readonly number[]): number {
   let result = 0;
 
-  let i = 0;
   /** @invariant i <= nums.length && (nums.length !== 0 || result === 0) */
-  for (; i < nums.length; i++) {
+  for (let i = 0; i < nums.length; i++) {
     result += nums[i];
   }
 
