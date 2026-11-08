@@ -92,7 +92,7 @@ theorem inv_withLevels {W G Δ names} {en : nbe.Engine} {t' : term.Terms} {local
       h.frame.created, h.frame.termLocals, h.frame.recorded⟩, h.current, h.scope, ?_,
       ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv, h.store.spines,
         h.store.universes, h.store.strings, h.store.bounds⟩,
-      h.cache.replay extends_ closed, ?_, ?_, ?_, ?_⟩
+      h.cache.replay extends_ closed, ?_, ?_, ?_, ?_, h.termRoots.congr rfl rfl rfl rfl⟩
     · intro i l hl
       obtain ⟨info, term, ht, hi, hidx, hv, hr, he⟩ := h.frame.locals i l hl
       exact ⟨info, term, ht, hi, hidx, hv, hr, extends_.derives closed he⟩

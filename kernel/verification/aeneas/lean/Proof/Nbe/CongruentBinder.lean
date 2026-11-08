@@ -24,7 +24,7 @@ theorem Inv.withDepth {W G Δ names} {en : nbe.Engine} (h : Inv W G Δ names en)
     ⟨h.termScopes.declarations, fun v val hv hu => h.termScopes.closures v val hv (by
       simpa only [Ghost.UsableVal, LocalOrigin.allows_depth] using hu), fun v lid sp hv hu => h.termScopes.localHeads v lid sp hv (by
       simpa only [Ghost.UsableVal, LocalOrigin.allows_depth] using hu)⟩,
-    h.prefixes, h.termStore⟩
+    h.prefixes, h.termStore, h.termRoots.congr rfl rfl rfl rfl⟩
   intro i l hl
   obtain ⟨info, term, ht, hi, hidx, hv, hr, he⟩ := h.frame.locals i l hl
   exact ⟨info, term, ht, hi, hidx, hv, hr, he.unscoped trivial (fun _ _ hh => hh)⟩

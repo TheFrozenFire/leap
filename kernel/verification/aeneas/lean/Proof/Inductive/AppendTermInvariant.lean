@@ -35,13 +35,13 @@ noncomputable def worldWithTerms (W : World) (en : nbe.Engine) (t' : term.Terms)
 /-- Appending syntax preserves the evaluator invariant when its existing expression references occupy the source world. -/
 theorem inv_withTerms {W G Δ names} {en : nbe.Engine} {t' : term.Terms} {locals}
     (gate : Needs.NativeTermsFrame) (h : Inv W G Δ names en)
-    (roots : TermRoots W (Rd.ofEngine names en) Δ)
     (nodes : arenaData en.t.scope.nodes <+: arenaData t'.scope.nodes)
     (metas : arenaData en.t.scope.meta <+: arenaData t'.scope.meta)
     (levels : arenaData en.t.u.levels <+: arenaData t'.u.levels)
     (hw : Terms.TermsWF t' en.env locals) :
     TermsWorldExtends W (worldWithTerms W en t') en.t t' en.env ∧
       Inv (worldWithTerms W en t') G Δ names {en with t := t'} := by
+  have roots := h.termRoots
   have closed := inv_closed h
   have growth : ReadingExtends en.t t' en.env en.env :=
     ⟨arenaExtends_of_prefix nodes, arenaExtends_of_prefix levels, .refl _⟩
@@ -88,7 +88,8 @@ theorem inv_withTerms {W G Δ names} {en : nbe.Engine} {t' : term.Terms} {locals
       ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv, h.store.spines,
         h.store.universes, ?_, h.store.bounds⟩,
       h.cache.replay extension closed, h.handles.replay extension closed roots,
-      h.termScopes.replay extension closed roots, h.prefixes.replay extension closed roots, ?_⟩
+      h.termScopes.replay extension closed roots, h.prefixes.replay extension closed roots, ?_,
+      h.termRoots.replay extension⟩
     · intro i l hl
       obtain ⟨info, term, ht, hi, hidx, hv, hr, he⟩ := h.frame.locals i l hl
       exact ⟨info, term, ht, hi, hidx, hv, hr, extension.derives closed he⟩

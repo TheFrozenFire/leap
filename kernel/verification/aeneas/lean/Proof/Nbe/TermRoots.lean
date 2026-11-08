@@ -111,20 +111,6 @@ theorem CVal.LocalPrefix.replay {W W' n} (growth : WorldExtends W W') (closed : 
     ⟨CVal.LocalPrefix.replay growth closed ha ra, CEnv.LocalPrefixCells.replay growth closed hs rs⟩
 end
 
-/-- The expression handles directly stored in a value slot. -/
-def SlotTermRoots (W : World) : nbe.Val → Prop
-  | .Lam d _ b | .Pi d _ b => (W.node d).isSome ∧ (W.node b).isSome
-  | .LamType _ _ b | .Str b => (W.node b).isSome
-  | _ => True
-
-/-- Store and frame expression references occupy source-world nodes. -/
-structure TermRoots (W : World) (R : Rd) (Δ : Ctx) : Prop where
-  slots : ∀ (v : nbe.V) (val : nbe.Val), R.slotVal v = some val → SlotTermRoots W val
-  locals : ∀ (i : Nat) (info : nbe.LocalInfo), R.s.locals.val[i]? = some info →
-    ∀ e, info.value = some e → (W.node e).isSome
-  declarations : ∀ (i : Nat) (ty : U32) (value : Option U32), Δ.termLocals[i]? = some (ty, value) →
-    (W.node ty).isSome ∧ ∀ e, value = some e → (W.node e).isSome
-
 /-- Term-root occupancy of an elimination. -/
 def CElim.TermRoots (W : World) : CElim → Prop
   | .app a => a.TermRoots W
@@ -290,28 +276,6 @@ theorem TermRoots.replay {W W' R Δ} (roots : TermRoots W R Δ) (growth : WorldE
   · intro i ty value hi
     obtain ⟨ht, hv⟩ := roots.declarations i ty value hi
     exact ⟨keep ty ht, fun e he => keep e (hv e he)⟩
-
-/-- Store mutations preserve root occupancy when retained slots keep their value and every new reference has occupied syntax. -/
-theorem TermRoots.transfer {W : World} {R R' : Rd} {Δ Δ' : Ctx} (roots : TermRoots W R Δ)
-    (slots : ∀ (v : nbe.V) (val : nbe.Val), R'.slotVal v = some val → R.slotVal v = some val ∨ SlotTermRoots W val)
-    (locals : ∀ (i : Nat) (info : nbe.LocalInfo), R'.s.locals.val[i]? = some info →
-      (∃ j : Nat, R.s.locals.val[j]? = some info) ∨ ∀ e, info.value = some e → (W.node e).isSome)
-    (declarations : ∀ (i : Nat) (ty : U32) (value : Option U32), Δ'.termLocals[i]? = some (ty, value) →
-      (∃ j : Nat, Δ.termLocals[j]? = some (ty, value)) ∨
-      (W.node ty).isSome ∧ ∀ e, value = some e → (W.node e).isSome) : TermRoots W R' Δ' := by
-  refine ⟨?_, ?_, ?_⟩
-  · intro v val raw
-    rcases slots v val raw with old | fresh
-    · exact roots.slots v val old
-    · exact fresh
-  · intro i info raw e value
-    rcases locals i info raw with ⟨j, old⟩ | fresh
-    · exact roots.locals j info old e value
-    · exact fresh e value
-  · intro i ty value raw
-    rcases declarations i ty value raw with ⟨j, old⟩ | fresh
-    · exact roots.declarations j ty value old
-    · exact fresh
 
 /-- A missing root satisfies every local bound vacuously. -/
 theorem termScoped_of_missing {W e count} (absent : W.node e = none) : TermScoped W count e := by

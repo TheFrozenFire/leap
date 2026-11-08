@@ -53,7 +53,7 @@ macro "term_scopeBT" : tactic =>
 theorem Inv.setDepthBT {W G Δ names} {en : nbe.Engine} (h : Inv W G Δ names en)
     (depth : Std.U32) : Inv W G Δ names { en with depth } := by
   refine ⟨⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context,
-    h.frame.locals, h.frame.rigidFree, h.frame.created, h.frame.termLocals, h.frame.recorded⟩, h.current, h.scope, ?_, h.store, h.cache, h.handles, h.termScopes, h.prefixes, h.termStore⟩
+    h.frame.locals, h.frame.rigidFree, h.frame.created, h.frame.termLocals, h.frame.recorded⟩, h.current, h.scope, ?_, h.store, h.cache, h.handles, h.termScopes, h.prefixes, h.termStore, h.termRoots.congr rfl rfl rfl rfl⟩
   refine ⟨h.world.nameKeys, ?_, h.world.levels, h.world.decls, h.world.installer,
     h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment⟩
   intro view e n hv hn
