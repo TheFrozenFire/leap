@@ -755,6 +755,7 @@ import Proof.Nbe.ProjectionSelectBT
 import Proof.Nbe.ProjectionSupportBT
 import Proof.Nbe.ProjectionTypeBT
 import Proof.Nbe.ProofIrrelevance
+import Proof.Nbe.QuoteGuard
 import Proof.Nbe.QuoteSpec
 import Proof.Nbe.Readback
 import Proof.Nbe.Reads
