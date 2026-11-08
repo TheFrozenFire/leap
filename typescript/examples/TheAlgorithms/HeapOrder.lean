@@ -37,6 +37,56 @@ def DownHole (a : Array Number) (k : Nat) : Prop :=
   (∀ i j, j < a.size → Child i j → i ≠ k → le a[i]! a[j]!) ∧
   (∀ p c, Child p k → c < a.size → Child k c → le a[p]! a[c]!)
 
+/-- The two quantified child-order contracts express heap order. -/
+theorem heap_contract_iff (a : Array Number) (P : Prop) :
+    ((∀ i (hi : 2 * i + 1 < a.size), le a[i]! a[2 * i + 1]) ∧
+      (∀ i (hi : 2 * i + 2 < a.size), le a[i]! a[2 * i + 2]) ∧ P) ↔ HeapOrd a ∧ P := by
+  constructor
+  · rintro ⟨h1, h2, hp⟩
+    refine ⟨fun i j hj hij => ?_, hp⟩
+    rcases hij with rfl | rfl
+    · simpa only [getElem!_pos a (2 * i + 1) hj] using h1 i hj
+    · simpa only [getElem!_pos a (2 * i + 2) hj] using h2 i hj
+  · rintro ⟨h, hp⟩
+    exact ⟨fun i hi => by simpa only [getElem!_pos a (2 * i + 1) hi] using h i _ hi (Or.inl rfl),
+      fun i hi => by simpa only [getElem!_pos a (2 * i + 2) hi] using h i _ hi (Or.inr rfl), hp⟩
+
+/-- The quantified sift-up contracts express an upward hole at a nonnegative index. -/
+theorem up_contract_iff (a : Array JS.Number) (k : Int) (hk : 0 ≤ k) :
+    ((∀ (i : Nat) (h_i : 2 * i + 1 < a.size ∧ ((2 * i + 1 : Nat) : Int) ≠ k),  le a[i]! (a[2 * i + 1]'(by omega))) ∧
+    (∀ (i : Nat) (h_i : 2 * i + 2 < a.size ∧ ((2 * i + 2 : Nat) : Int) ≠ k),  le a[i]! (a[2 * i + 2]'(by omega))) ∧
+    (∀ (p : Nat), ((2 * p + 1 : Nat) : Int) = k ∨ ((2 * p + 2 : Nat) : Int) = k →
+      ∀ (c : Nat) (h_c : c < a.size ∧ ((c : Int) = ((2 : Nat) : Int) * k + ((1 : Nat) : Int) ∨ (c : Int) = ((2 : Nat) : Int) * k + ((2 : Nat) : Int))),
+        le a[p]! (a[c]'(by omega)))) ↔ UpHole a k.toNat := by
+  constructor
+  · rintro ⟨h1, h2, h3⟩
+    refine ⟨fun i j hj hij hjk => ?_, fun q c hq hc hkc => ?_⟩
+    · rcases hij with rfl | rfl
+      · simpa (disch := omega) only [getElem!_pos] using h1 i ⟨hj, by omega⟩
+      · simpa (disch := omega) only [getElem!_pos] using h2 i ⟨hj, by omega⟩
+    · simpa (disch := omega) only [getElem!_pos] using h3 q (by unfold Child at hq; omega) c ⟨hc, by unfold Child at hkc; omega⟩
+  · intro h
+    refine ⟨fun i ⟨hj, hne⟩ => by simpa (disch := omega) only [getElem!_pos] using h.1 i _ hj (Or.inl rfl) (by omega), fun i ⟨hj, hne⟩ => by simpa (disch := omega) only [getElem!_pos] using h.1 i _ hj (Or.inr rfl) (by omega),
+        fun p hp c ⟨hc, hkc⟩ => by simpa (disch := omega) only [getElem!_pos] using h.2 p c (by unfold Child; omega) hc (by unfold Child; omega)⟩
+
+/-- The quantified sift-down contracts express a downward hole at a nonnegative index. -/
+theorem down_contract_iff (a : Array JS.Number) (k : Int) (hk : 0 ≤ k) :
+    ((∀ (i : Nat) (h_i : 2 * i + 1 < a.size ∧ (i : Int) ≠ k),  le a[i]! (a[2 * i + 1]'(by omega))) ∧
+    (∀ (i : Nat) (h_i : 2 * i + 2 < a.size ∧ (i : Int) ≠ k),  le a[i]! (a[2 * i + 2]'(by omega))) ∧
+    (∀ (p : Nat), ((2 * p + 1 : Nat) : Int) = k ∨ ((2 * p + 2 : Nat) : Int) = k →
+      ∀ (c : Nat) (h_c : c < a.size ∧ ((c : Int) = ((2 : Nat) : Int) * k + ((1 : Nat) : Int) ∨ (c : Int) = ((2 : Nat) : Int) * k + ((2 : Nat) : Int))),
+        le a[p]! (a[c]'(by omega)))) ↔ DownHole a k.toNat := by
+  constructor
+  · rintro ⟨h1, h2, h3⟩
+    refine ⟨fun i j hj hij hik => ?_, fun q c hq hc hkc => ?_⟩
+    · rcases hij with rfl | rfl
+      · simpa (disch := omega) only [getElem!_pos] using h1 i ⟨hj, by omega⟩
+      · simpa (disch := omega) only [getElem!_pos] using h2 i ⟨hj, by omega⟩
+    · simpa (disch := omega) only [getElem!_pos] using h3 q (by unfold Child at hq; omega) c ⟨hc, by unfold Child at hkc; omega⟩
+  · intro h
+    refine ⟨fun i ⟨hj, hne⟩ => by simpa (disch := omega) only [getElem!_pos] using h.1 i _ hj (Or.inl rfl) (by omega), fun i ⟨hj, hne⟩ => by simpa (disch := omega) only [getElem!_pos] using h.1 i _ hj (Or.inr rfl) (by omega),
+        fun p hp c ⟨hc, hkc⟩ => by simpa (disch := omega) only [getElem!_pos] using h.2 p c (by unfold Child; omega) hc (by unfold Child; omega)⟩
+
 theorem child_parent {i j : Nat} (h : Child i j) : i = (j - 1) / 2 := by
   unfold Child at h; omega
 
