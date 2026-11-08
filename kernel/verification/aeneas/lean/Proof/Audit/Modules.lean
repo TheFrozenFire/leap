@@ -707,6 +707,7 @@ import Proof.Nbe.EvaluationBodiesBE
 import Proof.Nbe.EvaluationCodeBE
 import Proof.Nbe.Extend
 import Proof.Nbe.FamilyFootprint
+import Proof.Nbe.FieldsFootprint
 import Proof.Nbe.FootprintBE
 import Proof.Nbe.FootprintNeedsBE
 import Proof.Nbe.FrameGrowth
