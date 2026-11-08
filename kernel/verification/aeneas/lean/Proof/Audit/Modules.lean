@@ -762,11 +762,14 @@ import Proof.Nbe.ProjectionSupportBT
 import Proof.Nbe.ProjectionTypeBT
 import Proof.Nbe.ProofIrrelevance
 import Proof.Nbe.QuoteBinder
+import Proof.Nbe.QuoteBinders
 import Proof.Nbe.QuoteComposition
 import Proof.Nbe.QuoteExportLevel
 import Proof.Nbe.QuoteGuard
 import Proof.Nbe.QuoteLeaves
 import Proof.Nbe.QuoteNode
+import Proof.Nbe.QuoteNumeric
+import Proof.Nbe.QuoteSort
 import Proof.Nbe.QuoteSpec
 import Proof.Nbe.QuoteUnder
 import Proof.Nbe.Readback
