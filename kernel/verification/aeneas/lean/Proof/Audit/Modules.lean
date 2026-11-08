@@ -829,6 +829,7 @@ import Proof.Nbe.ProvenanceBody
 import Proof.Nbe.ProvenanceCases
 import Proof.Nbe.ProvenanceClosure
 import Proof.Nbe.ProvenanceCodomain
+import Proof.Nbe.ProvenanceDeterminacy
 import Proof.Nbe.ProvenanceEta
 import Proof.Nbe.ProvenanceGap
 import Proof.Nbe.ProvenanceInfer
