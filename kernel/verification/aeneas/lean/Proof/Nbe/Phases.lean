@@ -96,7 +96,7 @@ theorem CacheOK.of_reset {W : World} {G : Ghost} {R : Rd} (he : CachesEmpty R)
   literals e v hl := by rw [he.literals e] at hl; cases hl
   constInfer k t l c hk := absurd hk (he.constInfer k _)
   stringTypes e sc t hst := by rw [he.stringTypes _] at hst; cases hst
-  levelEqs := fun key hk => absurd hk (he.levelEqs key true)
+  levelEqs := fun key answer hk => absurd hk (he.levelEqs key answer)
   scopes ps u p s hsc := by rw [he.scopes _] at hsc; cases hsc
   sorts l v hl := by rw [he.sorts l] at hl; cases hl
   natIds b v hb := by rw [he.natIds b] at hb; cases hb

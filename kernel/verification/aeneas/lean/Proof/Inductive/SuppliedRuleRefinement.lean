@@ -14,12 +14,13 @@ theorem SuppliedRuleChecks.refines {names}
     {before after entries} (checks : SuppliedRuleChecks before entries after)
     {W G Δ σ context}
     (inv : Inv W G Δ names before.en) (closed : W.Closed)
-    (hw : Terms.TermsWF before.en.t before.en.env (localTypes context))
+    (ambient : AmbientLocals context)
+    (hw : Terms.TermsWF before.en.t before.en.env ambient.assignment)
     (telescope : LocalContextReads before.en.t before.en.env before.en.locals.val context)
     (root : EnvRep (Rd.ofEngine names before.en) nbe.ROOT σ) (below : σ.Below Δ.depth)
     (scopeInput : ∀ entry ∈ entries, Needs.TermScoping W Δ entry.1.1 ∧
       Needs.TermScoping W Δ entry.1.2.rhs) :
-    CheckerPost W names G Δ before.en (.Ok (), after.en) (localTypes context)
+    CheckerPost W names G Δ before.en (.Ok (), after.en) ambient.assignment
       (fun world d _ _ _ => List.Forall (fun entry => entry.2 = true ∨
         CheckedConversion world d σ after.en.t after.en.env (localTypes context)
           entry.1.1 entry.1.2.rhs) entries) := by
@@ -39,7 +40,7 @@ theorem SuppliedRuleChecks.refines {names}
   | @checked start middle next final rhs expected type rest inference comparison tail ih =>
     obtain ⟨W1, wx1, env1, locals1, nodes1, levels1, hw1,
       G1, Δ1, hg1, hf1, inv1, hx1, checked⟩ :=
-      checker_checked_conversion core extension readback inference comparison inv closed hw telescope root below
+      checker_checked_conversion core extension readback inference comparison inv closed ambient hw telescope root below
         (scopeInput ((rhs, expected), false) (by simp)).1
         (scopeInput ((rhs, expected), false) (by simp)).2
     dsimp only at wx1 env1 locals1 nodes1 levels1 hw1
@@ -82,15 +83,16 @@ theorem check_supplied_rules_refines {W names}
     {before after rhss generated same G Δ σ context}
     (h : inductive.check_supplied_rules before rhss generated same = ok (.Ok (), after))
     (inv : Inv W G Δ names before.en) (closed : W.Closed)
-    (hw : Terms.TermsWF before.en.t before.en.env (localTypes context))
+    (ambient : AmbientLocals context)
+    (hw : Terms.TermsWF before.en.t before.en.env ambient.assignment)
     (telescope : LocalContextReads before.en.t before.en.env before.en.locals.val context)
     (root : EnvRep (Rd.ofEngine names before.en) nbe.ROOT σ) (below : σ.Below Δ.depth)
     (scopeInput : ∀ entry ∈ ((rhss.val.zip generated.val).zip same.val),
       Needs.TermScoping W Δ entry.1.1 ∧ Needs.TermScoping W Δ entry.1.2.rhs) :
-    CheckerPost W names G Δ before.en (.Ok (), after.en) (localTypes context)
+    CheckerPost W names G Δ before.en (.Ok (), after.en) ambient.assignment
       (fun world d _ _ _ => List.Forall (fun entry => entry.2 = true ∨
         CheckedConversion world d σ after.en.t after.en.env (localTypes context)
           entry.1.1 entry.1.2.rhs) ((rhss.val.zip generated.val).zip same.val)) :=
-  (check_supplied_rules_spec h).refines core extension readback inv closed hw telescope root below scopeInput
+  (check_supplied_rules_spec h).refines core extension readback inv closed ambient hw telescope root below scopeInput
 
 end Kernel.Proof.Inductive

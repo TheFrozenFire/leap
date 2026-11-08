@@ -32,7 +32,10 @@ theorem eval_memo_footprint_body (W : World) (names : verified_arena.Arena env.N
       cases Result.ok_injective h
       exact ⟨hfp1, hp1, fun _ h => by cases h⟩
     | Ok keyenv =>
-      obtain ⟨τ, hτ, hscτ, huτ, hagree, hbound⟩ := hq1 keyenv rfl
+      obtain ⟨τ, hτ, hscτ, huτ, hagree⟩ := hq1 keyenv rfl
+      have hbound : keyenv.val < U32.max := by
+        have := hinv1.store.bounds.env_lt hτ
+        omega
       obtain ⟨τp, hτp, hτpre⟩ := hpr1 keyenv rfl
       have hτeq := Reads.functional hτp hτ
       subst τp

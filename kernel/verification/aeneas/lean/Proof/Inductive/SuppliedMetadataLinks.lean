@@ -21,8 +21,8 @@ theorem SuppliedMetadataAgrees.links {actual expected names environment}
   subst rule
   have hi' : index < er.val.length := by rw [← rules.length_eq]; exact hi
   have matched := (List.forall₂_iff_get.mp rules).2 index hi hi'
-  obtain ⟨ctor, ctorParent, ctorParams, present, kind⟩ :=
+  obtain ⟨ctor, ctorParams, present, kind⟩ :=
     generated.2 er.val[index] (List.mem_of_getElem rfl)
-  exact ⟨ctor, ctorParent, ctorParams, matched.1 ▸ present, matched.2 ▸ kind⟩
+  exact ⟨ctor, ctorParams, matched.1 ▸ present, matched.2 ▸ kind⟩
 
 end Kernel.Proof.Inductive
