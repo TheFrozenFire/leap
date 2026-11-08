@@ -1,3 +1,5 @@
+import Proof.Nbe.PrefixContracts
+import Proof.Nbe.GuardBE
 import Proof.Nbe.ReductionMemo
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
@@ -24,7 +26,7 @@ theorem Inv.control {W G Δ names} {self : nbe.Engine} (h : Inv W G Δ names sel
   termStore := h.termStore
   termRoots := h.termRoots.congr rfl rfl rfl rfl
   clearable := { h.clearable with }
-  domainPrefixes := by first | exact h.domainPrefixes | exact h.domainPrefixes.of_eq (by assumption) rfl
+  memoPrefixes := by first | exact h.memoPrefixes | exact h.memoPrefixes.of_eq (by assumption) rfl rfl rfl rfl
   localFresh := h.localFresh
 
 /-- The recursion guard preserves the step callback's specification on success and Rust error. -/
@@ -62,7 +64,9 @@ theorem stuck_val {stuck : Std.U32} (h : nbe.STUCK = ok stuck) : stuck.val = U32
 
 /-- The generated step body preserves probe accounting and records replayable reducts. -/
 theorem step_body (W : World) (names : verified_arena.Arena env.NameKey)
-    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
+    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
+    (closurePrefix : StepClosurePrefixContract W names
+      (Proof.Core.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultOptionVFailure.call_once fs)) :
     Contract.step W names (Proof.Core.body fs) := by
   intro self v out h G Δ a hinv ha hb hu
   obtain ⟨x, hx⟩ : ∃ x, (Rd.ofEngine names self).slotVal v = some x := by
@@ -115,6 +119,14 @@ theorem step_body (W : World) (names : verified_arena.Arena env.NameKey)
           { call_once := Proof.Core.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultOptionVFailure.call_once fs }
           ih.step_closure_call_once _ _ v { self with probe := probe } _ hguard G Δ a
           (hinv.control probe self.aborted self.depth) hv ha hb hu
+      have bounded := guarded_read_property
+        { call_once := Proof.Core.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultOptionVFailure.call_once fs }
+        (fun n => a.LocalPrefix W n)
+        (fun n R opt => ∀ r, opt = some r → PrefixValReads W n R r) hguard (by
+          intro depth result callback n within opt hr r eq
+          exact (closurePrefix _ _ v _ result callback G Δ a
+            ((hinv.control probe self.aborted self.depth).recursionDepth depth) hv ha hb hu
+            hinv.memoPrefixes n hinv.prefixes within).2.2.2 r (hr.trans (congrArg core.result.Result.Ok eq)))
       cases r with
       | Err err =>
         dsimp! at h
@@ -159,7 +171,19 @@ theorem step_body (W : World) (names : verified_arena.Arena env.NameKey)
             exact ⟨a, b, ha.mono hx1, hrb, hsc, by rw [hgo]; exact hus,
               by rw [hgo]; exact hat.evidence trivial⟩
         refine ⟨G1, Δ1, hg1, hfg1,
-          hinv1.setRed hcast (by rw [hcast]; exact hs1) hmem, hx1.trans hm,
+          hinv1.setRed hcast (by rw [hcast]; exact hs1) hmem (by
+            intro r memo notStuck
+            cases opt with
+            | none =>
+              have eq : stuck = r := (show stuck ≠ nbe.NONE ∧ stuck = r by simpa [Memo] using memo).2
+              exact (notStuck (eq ▸ hstuckval)).elim
+            | some next =>
+              have eq : next = r := (show next ≠ nbe.NONE ∧ next = r by simpa [Memo] using memo).2
+              subst r
+              obtain ⟨b, read, _, _, _⟩ := hq1 (some next) rfl next rfl
+              refine ⟨a, b, ha.mono hx1, read, fun n within => ?_⟩
+              obtain ⟨b', read', pref⟩ := bounded n within (some next) rfl next rfl
+              exact Reads.functional read' read ▸ pref), hx1.trans hm,
           fun val hv r hr => ?_⟩
         cases hv
         obtain ⟨b, hrb, hsc, hus, hat⟩ := hq1 opt rfl r hr

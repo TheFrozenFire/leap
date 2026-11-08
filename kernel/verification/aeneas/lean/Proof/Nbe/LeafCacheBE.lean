@@ -162,7 +162,7 @@ theorem Inv.setConst {W G Δ names self subst e key v t f a}
   termStore := h.termStore
   termRoots := h.termRoots.congr rfl rfl rfl rfl
   clearable := { h.clearable with consts := h.clearable.consts.insert hi }
-  domainPrefixes := h.domainPrefixes.of_eq (StoreExtends.constTable (Rd.ofEngine names self) t) rfl
+  memoPrefixes := h.memoPrefixes.of_eq (StoreExtends.constTable (Rd.ofEngine names self) t) rfl rfl rfl rfl
   localFresh := h.localFresh
   prefixes := h.prefixes.transfer (StoreExtends.constTable (Rd.ofEngine names self) t) rfl rfl
 

@@ -145,7 +145,7 @@ theorem Inv.setComparisons {W G Δ names} {en : nbe.Engine}
   have hx := comparisons_store_extends (Rd.ofEngine names en) equal unequal incongruent
   refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, (by first | exact h.store.emptyLevels | exact hx.lvls h.store.emptyLevels), h.store.spines, h.store.universes, h.store.strings, ⟨h.store.bounds.vals, h.store.bounds.envs, h.store.bounds.spines, h.store.bounds.lists⟩⟩,
     h.cache.setComparisons equal unequal incongruent hentries,
-    ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty, h.handles.localHeads, h.handles.unused, h.handles.substRoots⟩, ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl, {h.clearable with equal := hclear}, h.domainPrefixes.of_eq hx rfl, h.localFresh⟩
+    ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty, h.handles.localHeads, h.handles.unused, h.handles.substRoots⟩, ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl, {h.clearable with equal := hclear}, h.memoPrefixes.of_eq hx rfl rfl rfl rfl, h.localFresh⟩
   · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_, h.frame.termLocals, h.frame.recorded⟩
     · intro i l hl
       obtain ⟨info, term, ht, hi, hidx, hv, hr, he⟩ := h.frame.locals i l hl
@@ -228,7 +228,7 @@ theorem NeedsBC.recordCongruence_spec (W : World) (names : verified_arena.Arena 
     obtain ⟨⟨t, back⟩, hindex, hc⟩ := bind_eq_ok hc
     obtain ⟨t', hins, hc⟩ := bind_eq_ok hc
     cases Result.ok_injective hc
-    exact equal_insert_inv hi hindex hins ⟨x, y, a, b, hk, ha, hb, (hev rfl).evidence trivial⟩
+    exact equal_insert_inv hi hindex hins ⟨x, y, a, b, hk, ha, hb, ((hev rfl).evidence trivial).conversion⟩
   | false =>
     simp only [Bool.false_eq_true, ite_false] at hc
     cases decided with

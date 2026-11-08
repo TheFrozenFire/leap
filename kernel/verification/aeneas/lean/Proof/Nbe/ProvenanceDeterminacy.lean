@@ -10,42 +10,51 @@ namespace Kernel.Proof.Nbe
 
 `ValDenotes` is a relation, not a function: a closure whose terms read a
 captured cell absent from its environment denotes once per assignment of that
-cell, even when graded. The interpretations of links, conversions and joins
-equate every pair of denotations of the codes they relate, so each forces its
-endpoints to be determinate (`Determinate`):
-- `ProvInterp.determinate`: a certified code, linked to itself by `refl` under
-  one valuation without designations;
-- `ConvInterp.determinate` and `JoinSound.determinate`: a certified code,
-  converted with itself by `convRefl`.
-The obligations are therefore stated on certified codes, and certification
-carries capture completeness (`CVal.Complete`), which supplied derivations
-preserve from well-scoped inputs (`DerivesS.complete`): certified codes are
-then determinate given determinate complete λ types (`Determinate.of_cert`).
-The coherence proofs equate two codes' denotations only through such an
-interpretation or a single derivation, never because both denote. -/
+cell, and a λ type realizes through a body chosen per fresh level. The
+interpretations of links, conversions and joins equate every pair of meanings
+of the codes they relate through their certificates, so each forces a
+certificate's interpretation to be determinate (`Interp.Determinate`):
+- `ProvInterpV.determinate`: a code linked to itself by `refl` under one
+  valuation without designations;
+- `ConvInterpV.determinate` and `JoinSoundV.determinate`: a code converted
+  with itself by `convRefl`.
+A fitting certificate's interpretation is determinate given determinate
+denotations (`ViewCert.OK.interp_determinate`): a Π certificate fixes its view's
+witnesses (`ViewDen.equivalent`), and the atom certificate is the code's
+denotation, determinate for capture-complete codes (`Determinate.of_cert`). -/
 
 universe v
 
 variable {V : Type v} [SetTheory V]
 
-/-- **The provenance interpretation makes certified codes determinate.** -/
-theorem ProvInterp.determinate {W : World} {R : Reading V} {Δ arg cert θ N}
-    (hI : ProvInterp W R Δ arg cert θ θ N) (hN : 0 < N) (hnone : ∀ k D, arg k D = none) {c}
-    (hc : cert c) : Determinate W R Δ θ c := by
+/-- A code has at most one meaning through a certificate at a valuation. -/
+def Interp.Determinate (W : World) (R : Reading V) (Δ : Ctx) (κ : ViewCert) (θ : Valuation V) (c : CVal) :
+    Prop :=
+  ∀ X Y, Interp W R Δ κ θ c X → Interp W R Δ κ θ c Y → X = Y
+
+/-- **The provenance interpretation makes certified interpretations
+determinate.** -/
+theorem ProvInterpV.determinate {W : World} {R : Reading V} {Δ arg cert θ N}
+    (hI : ProvInterpV W R Δ arg cert θ θ N) (hnone : ∀ k D, arg k D = none) {c κ w}
+    (hc : cert c) (hf : ViewCert.OK W Δ κ c w) (hN : w + w < N) : Interp.Determinate W R Δ κ θ c := by
   have hb : Binds W R Δ arg θ θ :=
     ⟨rfl, rfl, fun _ _ _ => rfl, fun k D a h => by rw [hnone] at h; cases h⟩
+  have hl : LinkV W Δ arg c c κ κ (0 + w + w) :=
+    ⟨0, w, w, Prov.refl (fun k D a h => by rw [hnone] at h; cases h), hf, hf, rfl⟩
   intro X Y hX hY
-  exact (hI hb).1 _ _ _ _ _ hc hc (.refl fun k D a h => by rw [hnone] at h; cases h) hN hX hY
+  exact (hI hb).1 _ _ _ _ _ _ _ hc hc hl (by omega) hX hY
 
-/-- **Conversion soundness makes certified codes determinate.** -/
-theorem ConvInterp.determinate {W : World} {R : Reading V} {Δ θ cert N}
-    (hC : ConvInterp W R Δ θ cert N) (hN : 1 < N) {c} (hc : cert c) : Determinate W R Δ θ c :=
-  fun _ _ hX hY => hC _ _ _ _ _ hc hc .convRefl hN hX hY
+/-- **Conversion soundness makes certified interpretations determinate.** -/
+theorem ConvInterpV.determinate {W : World} {R : Reading V} {Δ θ cert N}
+    (hC : ConvInterpV W R Δ θ cert N) {c κ w} (hc : cert c) (hf : ViewCert.OK W Δ κ c w) (hN : 1 + w + w < N) :
+    Interp.Determinate W R Δ κ θ c :=
+  fun _ _ hX hY => hC _ _ _ _ _ _ _ hc hc ⟨_, _, _, DerivesS.convRefl, hf, hf, rfl⟩ hN hX hY
 
-/-- **A join's soundness makes certified codes determinate.** -/
-theorem JoinSound.determinate {W : World} {R : Reading V} {Δ θ arg cert N}
-    (hs : JoinSound W R Δ θ arg cert N) (hN : 1 < N) {c} (hc : cert c) : Determinate W R Δ θ c :=
-  fun _ _ hX hY => hs.conv _ _ _ _ _ hc hc .convRefl hN hX hY
+/-- **A join's soundness makes certified interpretations determinate.** -/
+theorem JoinSoundV.determinate {W : World} {R : Reading V} {Δ θ arg cert N}
+    (hs : JoinSoundV W R Δ θ arg cert N) {c κ w} (hc : cert c) (hf : ViewCert.OK W Δ κ c w) (hN : 1 + w + w < N) :
+    Interp.Determinate W R Δ κ θ c :=
+  fun _ _ hX hY => hs.conv _ _ _ _ _ _ _ hc hc ⟨_, _, _, DerivesS.convRefl, hf, hf, rfl⟩ hN hX hY
 
 /-- **Certified codes are determinate** when certification carries capture
 completeness, under a reading that is the world's, given determinate complete
@@ -56,5 +65,14 @@ theorem Determinate.of_cert {W : World} {R : Reading V} {Δ : Ctx} {θ : Valuati
     (hLT : ∀ d σ b, CVal.Complete W (.lamType d σ b) → Determinate W R Δ θ (.lamType d σ b)) {x}
     (hx : cert x) : Determinate W R Δ θ x :=
   (hc x hx).determinate hR hLT
+
+/-- **A fitting certificate's interpretation is determinate**, given
+determinate denotations of the codes that are not λ types, under a reading
+that is the world's. -/
+theorem ViewCert.OK.interp_determinate {W : World} {R : Reading V} {Δ θ κ c w}
+    (hatom : ∀ θ c, ¬ c.IsLamType → Determinate W R Δ θ c) (hR : ReadingMatches W R)
+    (hf : ViewCert.OK W Δ κ c w) : Interp.Determinate W R Δ κ θ c := by
+  rintro X Y ⟨T, hT, rfl⟩ ⟨T', hT', rfl⟩
+  exact (hT.equivalent hatom hR hf hT').meaning_eq
 
 end Kernel.Proof.Nbe

@@ -31,7 +31,8 @@ theorem checker_whnf_spec {W names}
     cases Result.ok_injective h
     intro result positive
     cases positive
-    exact ⟨W, .refl _ _ _, rfl, rfl, List.prefix_refl _, List.prefix_refl _, hw,
+    exact ⟨W, .refl _ _ _, rfl, rfl, List.prefix_refl _, List.prefix_refl _,
+      Needs.StoreInvariantPreserved.of_storage rfl rfl, hw,
       G, Δ, .refl _ _, .refl _, inv, .refl _, .inl rfl⟩
   | false =>
     simp only [Bool.false_eq_true, ↓reduceIte] at h
@@ -44,7 +45,7 @@ theorem checker_whnf_spec {W names}
       intro _ success
       cases success
     | Ok handle =>
-      obtain ⟨W1, wx1, env1, locals1, nodes1, levels1, hw1,
+      obtain ⟨W1, wx1, env1, locals1, nodes1, levels1, carry1, hw1,
         G1, Δ1, hg1, hf1, inv1, hx1, evaluatedCode⟩ := evaluatedPost handle rfl
       dsimp only at env1 locals1 nodes1 levels1 hw1
       dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
@@ -69,7 +70,7 @@ theorem checker_whnf_spec {W names}
         intro _ success
         cases success
       | Ok normalHandle =>
-        obtain ⟨W2, wx2, env2, locals2, nodes2, levels2, hw2,
+        obtain ⟨W2, wx2, env2, locals2, nodes2, levels2, carry2, hw2,
           G2, Δ2, hg2, hf2, inv2, hx2, normalCode⟩ := normalizedPost normalHandle rfl
         dsimp only at env2 locals2 nodes2 levels2 hw2
         have wx2' : TermsWorldExtends W1 W2 evaluated.t normalized.t before.en.env := by
@@ -98,7 +99,7 @@ theorem checker_whnf_spec {W names}
         obtain ⟨⟨verdict, quoted⟩, quoteCall, h⟩ := bind_eq_ok h
         cases Result.ok_injective h
         intro result positive
-        obtain ⟨W3, G3, Δ3, wx3, storage3, hg3, hf3, inv3, hx3, hw3, expr, exprRead, reification⟩ :=
+        obtain ⟨W3, G3, Δ3, wx3, storage3, hg3, hf3, inv3, hx3, hw3, carryQuote3, expr, exprRead, reification⟩ :=
           readback W2 G2 Δ2 normalized normalHandle normal _ context ambient inv2 normalReading
             normalBelow normalUsable' telescope2 hw2 quoteCall result positive
         have wx3' : TermsWorldExtends W2 W3 normalized.t quoted.t before.en.env := by
@@ -107,7 +108,8 @@ theorem checker_whnf_spec {W names}
           ⟨arenaExtends_of_prefix storage3.nodes, arenaExtends_of_prefix storage3.levels, .refl _⟩
         refine ⟨W3, both.trans wx3' (nodes1.trans nodes2) (levels1.trans levels2) growth3,
           storage3.environment.trans (env2.trans env1), storage3.locals.trans (locals2.trans locals1),
-          (nodes1.trans nodes2).trans storage3.nodes, (levels1.trans levels2).trans storage3.levels, hw3,
+          (nodes1.trans nodes2).trans storage3.nodes, (levels1.trans levels2).trans storage3.levels,
+          (carry1.trans carry2 locals1).trans carryQuote3 (locals2.trans locals1), hw3,
           G3, Δ3, (hg1.trans hg2 hx1).trans hg3 (hx1.trans hx2),
           (hf1.trans hf2).trans hf3, inv3, (hx1.trans hx2).trans hx3, ?_⟩
         exact .inr ⟨value, normal, expr,

@@ -97,6 +97,17 @@ theorem Evidence.grow {W T T' origin f} (hT : LocalTable.Grows T T') (h : Eviden
   refine hd.locals_mono ⟨rfl, fun i l hl => ?_⟩
   rw [hc]; exact hT _ _ _ hl
 
+/-- Unordered conversion evidence persists when local tables grow. -/
+theorem ConversionEvidence.grow {W T T' o a b} (h : ConversionEvidence W T o a b)
+    (hT : LocalTable.Grows T T') : ConversionEvidence W T' o a b := by
+  intro Δ hc ho
+  have hd := h (Δ.restrictTo T) rfl (by cases o <;> exact ho)
+  have hx : FrameExtends (Δ.restrictTo T) Δ := by
+    refine ⟨rfl, fun i l hl => ?_⟩
+    rw [hc]
+    exact hT _ _ _ hl
+  exact hd.imp (fun hh => hh.locals_mono hx) (fun hh => hh.locals_mono hx)
+
 theorem ScopedEvidence.grow {W G G' origin stamp f} (hs : ∀ s ps, G.scopes s = some ps → G'.scopes s = some ps)
     (hT : LocalTable.Grows G.locals G'.locals) (h : ScopedEvidence W G origin stamp f) :
     ScopedEvidence W G' origin stamp f := by

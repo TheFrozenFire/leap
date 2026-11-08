@@ -90,12 +90,14 @@ theorem Inv.insertInferBT {W names G Δ self env e t stamp tab σ T key}
     (ht : ReadsVal (Rd.ofEngine names self) t T) (hsc : ScopedBy σ.Below T)
     (hu : (G.handles.val t).Refines (G.handles.env env))
     (hev : InferEvidence W G (G.handles.env env) stamp.val σ e T)
+    (bound : ∀ n, TermScoped W n e → σ.LocalPrefix W n → T.LocalPrefix W n)
     (hp : table.pack env e = ok key)
     (h : table.Table.insert (BuiltinCopy (nbe.V × Std.U32))
       (Pair.Insts.CoreDefaultDefault nbe.V.Insts.CoreDefaultDefault core.default.DefaultU32)
       self.s.infer key (t, stamp) = ok tab) :
     Inv W G Δ names { self with s := { self.s with infer := tab } } := by
   apply hi.setInferBT tab (hi.clearable.infer.insert h)
+    (hi.memoPrefixes.insertInfer ⟨env, e, σ, T, pack_val hp, he, ht, bound⟩ h)
   intro k' t' stamp' hk
   rcases table_insertBT h hk with ⟨rfl, heq⟩ | hold
   · cases heq

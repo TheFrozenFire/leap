@@ -37,7 +37,7 @@ theorem CacheOK.transfer {W G} {R R' : Rd} {vals : alloc.vec.Vec nbe.Slot}
         UsableBy ((G.handles.env parent).join (G.handles.val value)) (G.handles.env e))
     (hpr : ∀ (e : nbe.EnvId) (node : nbe.EnvNode), R'.s.envs.val[e.val]? = some node →
       node.pruned ≠ nbe.ROOT → ∃ σ σ', EnvRep R' e σ ∧ EnvRep R' node.pruned σ' ∧
-        σ'.subst = σ.subst ∧ (∀ i, node.pruned_mask.val.testBit i → σ'.cell i = σ.cell i) ∧
+        σ'.subst = σ.subst ∧ (∀ i, σ'.cell i = if node.pruned_mask.val.testBit i then σ.cell i else none) ∧
         UsableBy (G.handles.env e) (G.handles.env node.pruned)) :
     CacheOK W G R' := by
   subst hR
@@ -464,7 +464,7 @@ theorem Inv.extend {W G Δ names} {en : nbe.Engine} {env env' : nbe.EnvId} {a : 
     rw [List.getElem?_eq_getElem (by simp; omega)]; rfl
   refine ⟨G', ⟨?_, h.current, h.scope, ?_, ⟨hok, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, (by first | exact h.store.emptyLevels | exact hx.lvls h.store.emptyLevels), h.store.spines, h.store.universes, h.store.strings,
       ⟨h.store.bounds.vals, hbound, h.store.bounds.spines, h.store.bounds.lists⟩⟩, ?_, ?_, ?_,
-      h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl, { h.clearable with extended := ready }, (by first | exact h.domainPrefixes | exact h.domainPrefixes.of_eq (by assumption) rfl), h.localFresh⟩,
+      h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl, { h.clearable with extended := ready }, (by first | exact h.memoPrefixes | exact h.memoPrefixes.of_eq (by assumption) rfl rfl rfl rfl), h.localFresh⟩,
     ⟨fun _ _ h => h, fun _ _ _ h => h, fun _ _ _ => rfl,
       fun e x he => hGe e (by rw [he]; rfl), fun _ _ _ => rfl⟩,
     rfl, rfl, rfl, hret' Δ hJ, hret'⟩
@@ -657,7 +657,7 @@ theorem Inv.setDom {W G Δ names} {en : nbe.Engine} {v : nbe.V} {i : Std.Usize} 
   termStore := h.termStore
   termRoots := h.termRoots.congr rfl (funext fun w => slotVal_setDom (Rd.ofEngine names en) i slot hs dom w) rfl rfl
   clearable := { h.clearable with }
-  domainPrefixes := h.domainPrefixes.setSlot hi hs rfl (fun _ => ⟨a, D, ha, hd, bounded⟩)
+  memoPrefixes := h.memoPrefixes.setDom hi hs ⟨a, D, ha, hd, bounded⟩
   localFresh := h.localFresh
 
 /-- The parts of a usable closure are usable: its environment, and the frame's

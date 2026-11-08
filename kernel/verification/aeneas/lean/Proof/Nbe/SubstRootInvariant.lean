@@ -31,7 +31,7 @@ theorem CacheOK.substStore {W G R} (h : CacheOK W G R) (envs substs ids)
     (hpr : ∀ (e : U32) node, envs.val[e.val]? = some node → node.pruned ≠ nbe.ROOT →
       ∃ σ σ', EnvRep ⟨R.names, {R.s with envs, substs, subst_ids := ids}, R.environment⟩ e σ ∧
         EnvRep ⟨R.names, {R.s with envs, substs, subst_ids := ids}, R.environment⟩ node.pruned σ' ∧
-        σ'.subst = σ.subst ∧ (∀ i, node.pruned_mask.val.testBit i → σ'.cell i = σ.cell i) ∧
+        σ'.subst = σ.subst ∧ (∀ i, σ'.cell i = if node.pruned_mask.val.testBit i then σ.cell i else none) ∧
         UsableBy (G.handles.env e) (G.handles.env node.pruned)) :
     CacheOK W G ⟨R.names, {R.s with envs, substs, subst_ids := ids}, R.environment⟩ := by
   exact {
@@ -257,7 +257,7 @@ theorem Inv.appendSubst {W G Δ names self} (h : Inv W G Δ names self)
   have hcache0 := h.cache.ghost (G' := G') rfl rfl (fun _ _ => rfl) hGe
   have hpr : ∀ (e : U32) nd, envs.val[e.val]? = some nd → nd.pruned ≠ nbe.ROOT →
       ∃ σ σ', EnvRep R' e σ ∧ EnvRep R' nd.pruned σ' ∧ σ'.subst = σ.subst ∧
-        (∀ i, nd.pruned_mask.val.testBit i → σ'.cell i = σ.cell i) ∧
+        (∀ i, σ'.cell i = if nd.pruned_mask.val.testBit i then σ.cell i else none) ∧
         UsableBy (G'.handles.env e) (G'.handles.env nd.pruned) := by
     intro e nd hi hne
     rcases hsplit _ _ hi with hi | ⟨_, rfl⟩
@@ -300,7 +300,7 @@ theorem Inv.appendSubst {W G Δ names self} (h : Inv W G Δ names self)
       · exact ⟨hn.2.1, hn.2.2.1⟩
   refine ⟨⟨?_, h.current, h.scope, ?_, ?_, hcache, hhandles,
     ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore,
-    h.termRoots.congr rfl rfl rfl rfl, {h.clearable with}, h.domainPrefixes.of_eq hx rfl,
+    h.termRoots.congr rfl rfl rfl rfl, {h.clearable with}, h.memoPrefixes.of_eq hx rfl rfl rfl rfl,
     h.localFresh⟩, hghost, hx, by simp [G', Ghost.withEnv]⟩
   · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_, h.frame.termLocals, h.frame.recorded⟩
     · intro i l hl

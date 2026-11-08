@@ -171,7 +171,7 @@ is a graded type ready at a sort under no source variables, its value lies in th
 view its type realizes, and a let-local equals its defining term's denotation. -/
 def FrameSat (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) : Prop :=
   ∀ i l, Δ.locals i = some l → l.ty.Below 0 ∧ LeafSat W R Δ θ l.ty ∧
-    ((∃ u, ReadyVal W Δ l.ty ⟨.code (.sort u), []⟩) ∧ ValGraded W R Δ θ l.ty) ∧
+    ((∃ u, ReadyVal W Δ l.ty ⟨.code (.sort u) .atom, []⟩) ∧ ValGraded W R Δ θ l.ty) ∧
     (∀ T, TypeRealizes W Δ R θ l.ty T → θ.loc l.id ∈ˢ T.meaning) ∧ ∀ t, l.value = some t → TermDen R θ.φ (θ.free Δ) (fun _ => pt) t (θ.loc l.id)
 
 /-- The cells a term mentions denote the corresponding values of `ρ` and carry
@@ -212,11 +212,13 @@ def InferSoundIO (W : World) (R : Reading V) : Prop :=
     TypeRealizes W Δ R θ τ T → IORelN (SubjectNeutral W Δ σ e) T y
 
 /-- **Evaluation** of a ready term with good captures: the term evaluates to a
-good value, denoting the term and ready at the term's type. -/
+good value, denoting the term and ready at the term's type through every
+certificate fitting it. -/
 def EvalSound (W : World) (R : Reading V) : Prop :=
   ∀ Δ θ σ e τ ι v ρ y, SemWorld W R → FrameSat W R Δ θ → TypedCaptures W R Δ θ σ e ρ →
     ReadyTerm W Δ σ e τ ι → TermDen R (σ.subst θ.φ) (θ.free Δ) ρ e y → EvalD W Δ σ e v →
-    ValDenotes W R Δ θ v y ∧ ReadyVal W Δ v ⟨.code τ, ι⟩ ∧ ValGraded W R Δ θ v ∧
+    ValDenotes W R Δ θ v y ∧ (∀ κ w, ViewCert.OK W Δ κ τ w → ReadyVal W Δ v ⟨.code τ κ, ι⟩) ∧
+      ValGraded W R Δ θ v ∧
       LeafSat W R Δ θ v ∧ Good W R Δ θ v
 
 /-- **The typed fundamental lemma**: a satisfied-ready value with satisfied
@@ -249,20 +251,12 @@ def WhnfSound (W : World) (R : Reading V) : Prop :=
     ValDenotes W R Δ θ a x → x ≠ pt → WhnfD W Δ a b →
     Good W R Δ θ b ∧ ValDenotes W R Δ θ b x
 
-/-- **Conversion**, con-leche's `DefEqSem`: two graded values with satisfied
-leaves the kernel identifies have equal denotations unless one of them is the
-proof point. -/
-def ConvSound (W : World) (R : Reading V) : Prop :=
-  ∀ Δ θ a b x y, SemWorld W R → FrameSat W R Δ θ → LeafSat W R Δ θ a → LeafSat W R Δ θ b →
-    ValGraded W R Δ θ a → ValGraded W R Δ θ b → ValDenotes W R Δ θ a x →
-    ValDenotes W R Δ θ b y → ConvD W Δ a b → x ≠ pt → y ≠ pt → x = y
-
 /-- The evidence that an instantiation is checked and domain-compatible: the
 binder is a checked Π (`PiChecked`) and the argument is ready at its domain. -/
 def InstCompatible (W : World) (Δ : Ctx) : CVal → CVal → Prop
   | .pi d σ b, a => PiChecked W Δ [] (.pi d σ b) (.term σ d) ∧ ReadyVal W Δ a ⟨.term σ d, []⟩
-  | .lamType d σ b, a => PiChecked W Δ [] (.lamType d σ b) (.code d) ∧
-      ReadyVal W Δ a ⟨.code d, []⟩
+  | .lamType d σ b, a => PiChecked W Δ [] (.lamType d σ b) (.code d .atom) ∧
+      ReadyVal W Δ a ⟨.code d .atom, []⟩
   | _, _ => False
 
 /-- The typed captures of a Π: its captured cells are satisfied-ready. -/
@@ -315,15 +309,15 @@ instantiations are the Π's, the body's extended only by entries whose value is
 the binder variable, so satisfaction propagates. The provenance rules owe this
 where they construct Π types. -/
 def ReadyPiParts (W : World) : Prop :=
-  (∀ Δ d σ b u ι, ReadyVal W Δ (.pi d σ b) ⟨.code (.sort u), ι⟩ →
-    ∀ dc, EvalD W Δ σ d dc → (∃ u', ReadyVal W Δ dc ⟨.code (.sort u'), ι⟩) ∧
+  (∀ Δ d σ b u ι, ReadyVal W Δ (.pi d σ b) ⟨.code (.sort u) .atom, ι⟩ →
+    ∀ dc, EvalD W Δ σ d dc → (∃ u', ReadyVal W Δ dc ⟨.code (.sort u') .atom, ι⟩) ∧
       ∀ k β, σ.Fresh k → dc.Fresh k → EvalD W Δ (σ.push (.rigidVar k dc)) b β →
-        ∃ u' ι', ReadyVal W Δ β ⟨.code (.sort u'), ι'⟩ ∧
+        ∃ u' ι', ReadyVal W Δ β ⟨.code (.sort u') .atom, ι'⟩ ∧
           ∀ e ∈ ι', e ∈ ι ∨ e.val = .rigidVar k dc) ∧
-  ∀ Δ D σ b u ι, ReadyVal W Δ (.lamType D σ b) ⟨.code (.sort u), ι⟩ →
-    (∃ u', ReadyVal W Δ D ⟨.code (.sort u'), ι⟩) ∧
+  ∀ Δ D σ b u ι, ReadyVal W Δ (.lamType D σ b) ⟨.code (.sort u) .atom, ι⟩ →
+    (∃ u', ReadyVal W Δ D ⟨.code (.sort u') .atom, ι⟩) ∧
     ∀ k β, σ.Fresh k → D.Fresh k → InferD W Δ .io (σ.push (.rigidVar k D)) b β →
-      ∃ u' ι', ReadyVal W Δ β ⟨.code (.sort u'), ι'⟩ ∧ ∀ e ∈ ι', e ∈ ι ∨ e.val = .rigidVar k D
+      ∃ u' ι', ReadyVal W Δ β ⟨.code (.sort u') .atom, ι'⟩ ∧ ∀ e ∈ ι', e ∈ ι ∨ e.val = .rigidVar k D
 
 /-- **Evaluation and inference keep leaves satisfied**: the value and
 infer-only type of a term whose mentioned cells have satisfied leaves, in a
@@ -376,13 +370,5 @@ def ProjTypeSound (W : World) (R : Reading V) (g : Grade) : Prop :=
     ValDenotes W R Δ θ s x → TypeRealizes W Δ R θ st Ts → IOMem Ts x →
     TypeRealizes W Δ R θ τ T → R.ProjAt n i → (g = .full → IOMem T (field (i + 1) x)) ∧
       IORel T (field (i + 1) x)
-
-/-- **The fundamental theorem**, proved by one structural induction: evaluation,
-the typed fundamental lemma, realization existence and meaning, the readiness
-of ready terms' denotations and of Π types' parts, and weak head reduction,
-given conversion soundness. -/
-def Fundamental (W : World) (R : Reading V) : Prop :=
-  ConvSound W R → EvalSound W R ∧ ReadySound W R ∧ RealizesDenote W R ∧ ReadyRealizes W R ∧
-    ReadyWellDenoted W R ∧ ReadyPiParts W ∧ WhnfSound W R
 
 end Kernel.Proof.Nbe

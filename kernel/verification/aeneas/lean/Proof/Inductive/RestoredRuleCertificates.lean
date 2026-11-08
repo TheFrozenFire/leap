@@ -36,10 +36,10 @@ theorem restored_types_recorded_templates {W names}
         FullCheckTemplate world frame.params entry.2 ∧ RuleLink world frame entry.2 entry.2 0)
         (restoredTypeChecks declaration)) := by
   intro result positive
-  obtain ⟨world, growth, environment, locals, nodes, levels, wf, ghost, frame,
+  obtain ⟨world, growth, environment, locals, nodes, levels, carry, wf, ghost, frame,
     hg, hf, inv, store, evidence⟩ :=
     restored_types_refines core gate readback accepted invariant closed ambient valid telescope root trivial scope result positive
-  refine ⟨world, growth, environment, locals, nodes, levels, wf, ghost, frame,
+  refine ⟨world, growth, environment, locals, nodes, levels, carry, wf, ghost, frame,
     hg, hf, inv, store, ?_⟩
   exact evidence.imp fun _ entry => ⟨entry.fullCheckTemplate, .same rfl⟩
 

@@ -36,6 +36,26 @@ inductive EvaluatorCall : {α : Type} → nbe.Engine → (core.result.Result α 
   | exportLevel {before level result after} : nbe.Engine.export_level before level = ok (result, after) →
       EvaluatorCall before (.Ok result, after)
 
+/-- Preservation of the complete term-store invariant for every assignment covering the engine's local telescope. -/
+def StoreInvariantPreserved (before after : nbe.Engine) : Prop :=
+  ∀ locals, CoversLocals before locals → Terms.StoreInvariant before.t before.env locals →
+    Terms.StoreInvariant after.t after.env locals
+
+/-- An engine retaining its terms and declaration environment retains every term-store invariant. -/
+theorem StoreInvariantPreserved.of_storage {before after : nbe.Engine}
+    (terms : after.t = before.t) (environment : after.env = before.env) :
+    StoreInvariantPreserved before after := by
+  intro locals _ invariant
+  simpa only [terms, environment] using invariant
+
+/-- Preservation composes across calls retaining the same term-level local telescope. -/
+theorem StoreInvariantPreserved.trans {before middle after : nbe.Engine}
+    (first : StoreInvariantPreserved before middle) (second : StoreInvariantPreserved middle after)
+    (locals : middle.locals = before.locals) : StoreInvariantPreserved before after := by
+  intro assignment covers invariant
+  exact second assignment (by simpa only [CoversLocals, locals] using covers)
+    (first assignment covers invariant)
+
 /-- What a successful evaluator entry-point call establishes: a world extending `W` by appended term nodes and term-universe levels with the declaration environment fixed, the engine's term-level locals unchanged, its term arenas appended to, its term-store well-formedness kept, and the evaluator postcondition in that world. An entry point that fails renders its error, which ends the check, and establishes nothing. -/
 def TermsEnginePost {α : Type} (W : World) (names : verified_arena.Arena env.NameKey)
     (G : Ghost) (Δ : Ctx) (before : nbe.Engine)
@@ -47,6 +67,7 @@ def TermsEnginePost {α : Type} (W : World) (names : verified_arena.Arena env.Na
     out.2.locals = before.locals ∧
     arenaData before.t.scope.nodes <+: arenaData out.2.t.scope.nodes ∧
     arenaData before.t.u.levels <+: arenaData out.2.t.u.levels ∧
+    StoreInvariantPreserved before out.2 ∧
     Terms.TermsWF out.2.t out.2.env locals ∧
     ∃ G' Δ', GhostExtends G G' (Rd.ofEngine names before) ∧ FrameGrows Δ Δ' ∧
       Inv W' G' Δ' names out.2 ∧ StoreExtends (Rd.ofEngine names before) (Rd.ofEngine names out.2) ∧
@@ -75,7 +96,7 @@ theorem conv_types {W names} (h : EvaluatorCore W names) :
 /-- The evaluator supplies the reduced sort's universe to `Checker.infer_sort` and `Checker.sort`. -/
 theorem sort_level {W names} (h : EvaluatorCore W names) :
     LevelContract W names (fun Δ a u => WhnfD W Δ a (.sort u)) nbe.Engine.sort_level := by
-  simpa only [Nbe.Contract.sort_level, Proof.Core.sort_level.eq_functions] using Nbe.CoreSpec.sort_level h
+  simpa only [Nbe.Contract.sort_level_semantics, Proof.Core.sort_level.eq_functions] using Nbe.CoreSpec.sort_level h
 
 /-- Proposition testing for large elimination has derivation evidence for either Boolean result. -/
 theorem is_prop_type {W names} (h : EvaluatorCore W names) :
@@ -107,7 +128,8 @@ def Readback (names : verified_arena.Arena env.NameKey) : Prop :=
     ∃ W' G' Δ', TermsWorldExtends W W' before.t out.2.t before.env ∧ ReadbackStorage before out.2 ∧
       GhostExtends G G' (Rd.ofEngine names before) ∧ FrameGrows Δ Δ' ∧
       Inv W' G' Δ' names out.2 ∧ StoreExtends (Rd.ofEngine names before) (Rd.ofEngine names out.2) ∧
-      Terms.TermsWF out.2.t out.2.env ambient.assignment ∧ ∃ expr,
+      Terms.TermsWF out.2.t out.2.env ambient.assignment ∧
+      StoreInvariantPreserved before out.2 ∧ ∃ expr,
         ExprReads out.2.t out.2.env (localTypes context) result expr ∧
         CodeReadback W' out.2.t out.2.env (localTypes context) Δ' code expr
 
@@ -133,11 +155,11 @@ theorem readback {names} (quote : ∀ W, QuoteCore W names) : Readback names := 
   unfold nbe.Engine.read_back at call
   obtain ⟨⟨r, en⟩, hq, call⟩ := bind_eq_ok call
   obtain ⟨rfl, hout⟩ := verdict_ok call success
-  obtain ⟨W', wx, storage, wf, _, G', Δ', hg, hf, hi, hs, hres⟩ :=
+  obtain ⟨W', wx, storage, wf, preserved, G', Δ', hg, hf, hi, hs, hres⟩ :=
     (quote W).quote before handle _ hq G Δ code context inv read below usable localsRead
   obtain ⟨expr, hexpr, hcode⟩ := hres result rfl
   rw [hout]
-  exact ⟨W', G', Δ', wx, storage, hg, hf, hi, hs, wf ambient.assignment (fun _ _ => rfl) hw, expr,
+  exact ⟨W', G', Δ', wx, storage, hg, hf, hi, hs, wf ambient.assignment (fun _ _ => rfl) hw, preserved, expr,
     hexpr, hcode⟩
 
 /-- The native gate's declarations already read from the source term store, as `StructuralWorldMatches.installer` ensures. Appending expression nodes and term-universe levels therefore preserves authorization. The unrestricted statement would forbid all authorization (`Native.nativeTermsFrame_iff_no_authorization`). -/

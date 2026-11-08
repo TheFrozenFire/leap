@@ -1,4 +1,5 @@
 import Proof.Nbe.Realize
+import Proof.Nbe.SemanticCert
 
 open Aeneas Aeneas.Std
 open ConLeche ConLeche.SetModel ConLeche.SetTheory
@@ -29,12 +30,12 @@ universe v
 environment, or a type code. -/
 inductive DescrTy where
   | term (σ : CEnv) (t : Std.U32)
-  | code (τ : CVal)
+  | code (τ : CVal) (κ : ViewCert)
 
 /-- `c` is a code of the descriptor type: an evaluation of its term, or its code. -/
 def DescrTy.Code (W : World) (Δ : Ctx) : DescrTy → CVal → Prop
   | .term σ t, c => EvalD W Δ σ t c
-  | .code τ, c => c = τ
+  | .code τ _, c => c = τ
 
 /-- A source rigid variable and its instantiating value: the variable's level,
 its recorded type, that type's descriptor, and the value. -/
@@ -83,23 +84,24 @@ inductive ReadyVal (W : World) : Ctx → CVal → Descr → Prop
   /-- An instance of a source value with a full value typing, in any checking
   scope; rigid variables at their recorded types and checked closures among
   them. -/
-  | inst {Δ v₀ v τ ι ps sc} : ReadyInst W Δ ι → VTypeD W (Δ.rescope ps sc) .full v₀ τ →
-      CellInst W Δ ι v₀ v → ReadyVal W Δ v ⟨.code τ, ι⟩
-  /-- A value ready at a code of a descriptor type is ready at the descriptor. -/
-  | code {Δ v τ A ι} : ReadyVal W Δ v ⟨.code τ, ι⟩ → A.Code W Δ τ → ReadyVal W Δ v ⟨A, ι⟩
+  | inst {Δ v₀ v τ κ w ι ps sc} : ReadyInst W Δ ι → VTypeD W (Δ.rescope ps sc) .full v₀ τ →
+      ViewCert.OK W Δ κ τ w → CellInst W Δ ι v₀ v → ReadyVal W Δ v ⟨.code τ κ, ι⟩
+  /-- A value ready at an evaluation of a type term is ready at the term. -/
+  | code {Δ v τ κ σ t ι} : ReadyVal W Δ v ⟨.code τ κ, ι⟩ → EvalD W Δ σ t τ → ReadyVal W Δ v ⟨.term σ t, ι⟩
   /-- A ready function applied to an argument ready at its checked Π's domain,
   at the fibre of the source argument the actual one instantiates. A function
   denoting the proof point is no exception. -/
-  | app {Δ f a r A T P Ad a₀ τ ι} : ReadyVal W Δ f ⟨A, ι⟩ → A.Code W Δ T → WhnfD W Δ T P →
+  | app {Δ f a r A T P Ad a₀ τ κP w ι} : ReadyVal W Δ f ⟨A, ι⟩ → A.Code W Δ T → WhnfD W Δ T P →
       PiChecked W Δ ι P Ad → ReadyVal W Δ a ⟨Ad, ι⟩ → CellInst W Δ ι a₀ a →
-      InstD W Δ P a₀ τ → Derives W Δ (.apply f a r) → ReadyVal W Δ r ⟨.code τ, ι⟩
+      InstD W Δ P a₀ τ → ViewCert.OK W Δ (.inst P κP a₀) τ w → Derives W Δ (.apply f a r) →
+      ReadyVal W Δ r ⟨.code τ (.inst P κP a₀), ι⟩
   /-- A projection of a ready structure, typed at the source structure. -/
-  | proj {Δ s s₀ A st n i τ r ι ps sc} : ReadyVal W Δ s ⟨A, ι⟩ → A.Code W Δ st →
-      CellInst W Δ ι s₀ s → ProjTypeD W (Δ.rescope ps sc) .full s₀ st n i τ →
-      Derives W Δ (.project s n i r) → ReadyVal W Δ r ⟨.code τ, ι⟩
+  | proj {Δ s s₀ A st n i τ κ w r ι ps sc} : ReadyVal W Δ s ⟨A, ι⟩ → A.Code W Δ st →
+      CellInst W Δ ι s₀ s → ProjTypeD W (Δ.rescope ps sc) .full s₀ st n i τ → ViewCert.OK W Δ κ τ w →
+      Derives W Δ (.project s n i r) → ReadyVal W Δ r ⟨.code τ κ, ι⟩
   /-- A ready value at a convertible type. -/
-  | conv {Δ v A τ τ' ι} : ReadyVal W Δ v ⟨A, ι⟩ → A.Code W Δ τ → ConvD W Δ τ τ' →
-      ReadyVal W Δ v ⟨.code τ', ι⟩
+  | conv {Δ v A τ τ' κ w ι} : ReadyVal W Δ v ⟨A, ι⟩ → A.Code W Δ τ → ConvD W Δ τ τ' →
+      ViewCert.OK W Δ κ τ' w → ReadyVal W Δ v ⟨.code τ' κ, ι⟩
 
 /-- An instantiation of distinct source variables, each recorded type a code
 of its descriptor and each value ready at that descriptor under the variables
@@ -119,9 +121,9 @@ inductive PiChecked (W : World) : Ctx → Inst → CVal → DescrTy → Prop
       WhnfD W Δ dt (.sort u) → EvalD W Δ σ d D → σ.Fresh k → D.Fresh k →
       InferD W (Δ.rescope ps' sc') .full (σ.push (.rigidVar k D)) b bt →
       WhnfD W Δ bt (.sort u') → PiChecked W Δ ι (.pi d σ b) (.term σ d)
-  | lamType {Δ ι D σ b u k β ps sc} : ReadyVal W Δ D ⟨.code (.sort u), ι⟩ → σ.Fresh k →
-      D.Fresh k → InferD W (Δ.rescope ps sc) .full (σ.push (.rigidVar k D)) b β →
-      PiChecked W Δ ι (.lamType D σ b) (.code D)
+  | lamType {Δ ι D σ b u k β ps sc} : ReadyVal W Δ D ⟨.code (.sort u) .atom, ι⟩ → ¬ D.IsLamType →
+      σ.Fresh k → D.Fresh k → InferD W (Δ.rescope ps sc) .full (σ.push (.rigidVar k D)) b β →
+      PiChecked W Δ ι (.lamType D σ b) (.code D .atom)
 
 end
 
@@ -133,7 +135,7 @@ def ReadyTerm (W : World) (Δ : Ctx) (σ : CEnv) (e : Std.U32) (τ : CVal) (ι :
 
 /-- A ready type: ready at a sort. -/
 def ReadyType (W : World) (Δ : Ctx) (τ : CVal) : Prop :=
-  ∃ u ι, ReadyVal W Δ τ ⟨.code (.sort u), ι⟩
+  ∃ u ι, ReadyVal W Δ τ ⟨.code (.sort u) .atom, ι⟩
 
 /-! ## The typed relation -/
 
@@ -148,11 +150,11 @@ inductive InstVal (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) :
       InstVal W R Δ θ (e :: ι) (θ'.bind e.level e.dom x)
 
 /-- The meaning of a descriptor type: its term's denotation under the
-denotations of the captured cells it mentions, or its code's denotation. -/
+denotations of the captured cells it mentions, or its code's meaning through its certificate. -/
 def DescrTy.Den (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) : DescrTy → V → Prop
   | .term σ t, X => ∃ ρ, (∀ i a, Mentions W t i → σ.cell i = some a → ValDenotes W R Δ θ a (ρ i)) ∧
       TermDen R (σ.subst θ.φ) (θ.free Δ) ρ t X
-  | .code τ, X => ValDenotes W R Δ θ τ X
+  | .code τ κ, X => Interp W R Δ κ θ τ X
 
 /-- **The typed relation** interpreting readiness: value `v` denotes `x`, is
 graded with satisfied leaves, and `x` lies in its descriptor type's meaning
@@ -171,7 +173,7 @@ def ReadySat (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (v : CVal
 
 /-- A satisfied ready type: satisfied-ready at a sort. -/
 def ReadyTypeSat (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (τ : CVal) : Prop :=
-  ∃ u ι, ReadySat W R Δ θ τ ⟨.code (.sort u), ι⟩
+  ∃ u ι, ReadySat W R Δ θ τ ⟨.code (.sort u) .atom, ι⟩
 
 /-- The values a computation can reach inside value `v`: its spine arguments,
 the captured cells its closure's terms mention, and a lambda type's domain. -/
