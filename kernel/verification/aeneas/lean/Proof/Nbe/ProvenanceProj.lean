@@ -317,9 +317,9 @@ one field of supplied reductions of linked majors (`projRel`), each run on to a
 constructor simulation links the constructors' fields, a string literal
 against a constructor is excluded, and two string literals are one literal
 whose supplied projections have linked results. -/
-theorem pi_projRel {W : World} {Δ arg} (hwf : ReductionWF W)
+theorem pi_projRel {W : World} {Δ arg cert} (hwf : ReductionWF W)
     {f f' K₀ K₀' n i g g' nf sa sp sb sq P P' s s'}
-    (hpi : PiSim W Δ arg (nf + sa + sp + sb + sq + s + s'))
+    (hpi : PiSim W Δ arg cert (nf + sa + sp + sb + sq + s + s'))
     (hctor : CtorSim W Δ arg (nf + sa + sp + sb + sq + s + s'))
     (hstr : StrCtorExcl W Δ arg (nf + sa + sp + sb + sq + s + s'))
     (hlit : LitSim W Δ arg (nf + sa + sp + sb + sq + s + s'))
@@ -327,7 +327,7 @@ theorem pi_projRel {W : World} {Δ arg} (hwf : ReductionWF W)
     (hp : DerivesS W Δ (.project K₀ n i g) sp) (hb : DerivesS W Δ (.whnf f' K₀') sb)
     (hq : DerivesS W Δ (.project K₀' n i g') sq)
     (hA : DerivesS W Δ (.whnf g P) s) (hB : DerivesS W Δ (.whnf g' P') s') (hP : IsPi P) (hP' : IsPi P') :
-    PiJoinB W Δ arg P P' (nf + sa + sp + sb + sq + s + s') := by
+    PiJoinB W Δ arg cert P P' (nf + sa + sp + sb + sq + s + s') := by
   have hPn : ¬ P.IsNeutral := by cases P <;> simp_all [IsPi, CVal.IsNeutral]
   have hPn' : ¬ P'.IsNeutral := by cases P' <;> simp_all [IsPi, CVal.IsNeutral]
   obtain ⟨K, F, sK, spK, sqA, hK, hpK, hshape, hqA, hleA⟩ := proj_view ha hp hA hPn
@@ -353,9 +353,9 @@ two views, the fields are linked as in `pi_projRel`; A applies its field to
 `x` inside its run: β against B's β goes through `beta_beta`, a neutral field
 gives an `appRel` link to B's result, and a successor literal reaches no Π. When A's projection was not stuck, A's code is an
 application of the neutral field itself, the general application case. -/
-theorem pi_projRelApp {W : World} {Δ arg} (hwf : ReductionWF W)
+theorem pi_projRelApp {W : World} {Δ arg cert} (hwf : ReductionWF W)
     {f f' h es K₀' n i g' x x' r' nf sa sp sb sq nx sx P P' s s'}
-    (hpi : PiSim W Δ arg (max (nf + sa + sp + sb + sq) nx + sx + s + s'))
+    (hpi : PiSim W Δ arg cert (max (nf + sa + sp + sb + sq) nx + sx + s + s'))
     (hctor : CtorSim W Δ arg (max (nf + sa + sp + sb + sq) nx + sx + s + s'))
     (hlam : LamSim W Δ arg (max (nf + sa + sp + sb + sq) nx + sx + s + s'))
     (hstr : StrCtorExcl W Δ arg (max (nf + sa + sp + sb + sq) nx + sx + s + s'))
@@ -366,7 +366,7 @@ theorem pi_projRelApp {W : World} {Δ arg} (hwf : ReductionWF W)
     (hx : Prov W Δ arg x x' nx) (hap : DerivesS W Δ (.apply g' x' r') sx)
     (hA : DerivesS W Δ (.whnf (.neutral h ((es ++ [.proj n i]) ++ [.app x])) P) s)
     (hB : DerivesS W Δ (.whnf r' P') s') (hP : IsPi P) (hP' : IsPi P') :
-    PiJoinB W Δ arg P P' (max (nf + sa + sp + sb + sq) nx + sx + s + s') := by
+    PiJoinB W Δ arg cert P P' (max (nf + sa + sp + sb + sq) nx + sx + s + s') := by
   have hPn : ¬ P.IsNeutral := by cases P <;> simp_all [IsPi, CVal.IsNeutral]
   have hPn' : ¬ P'.IsNeutral := by cases P' <;> simp_all [IsPi, CVal.IsNeutral]
   obtain ⟨K, F, r₀, sK, spK, sa₀, sqA, hK, hpK, hshape, ha₀, hqA, t, htK, hleA⟩ :=
@@ -375,7 +375,7 @@ theorem pi_projRelApp {W : World} {Δ arg} (hwf : ReductionWF W)
     proj_view_app hb hq hap hB hPn'
   -- With the fields linked within `B`, A's application of its field gives the result.
   have finish : ∀ k, k ≤ nf + sK + sK' + spK + spK' → Prov W Δ arg F F' k →
-      PiJoinB W Δ arg P P' (max (nf + sa + sp + sb + sq) nx + sx + s + s') := by
+      PiJoinB W Δ arg cert P P' (max (nf + sa + sp + sb + sq) nx + sx + s + s') := by
     intro k hk hlink
     have := ha₀.pos; have := ha₀'.pos
     rcases ha₀.apply_inv with ⟨_, _, _, _, _, t₁, rfl, rfl, rfl, rfl, _⟩ |

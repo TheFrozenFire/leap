@@ -31,6 +31,10 @@ for `k`. Both reduce their instantiations to Π types.
 - **Constructor majors** (`pi_tag_iotaCtor`): when both iota steps expose
   constructors of their majors directly, the constructor simulation links the
   constructors, both select one rule, and the fields are linked.
+- **Literal majors** (`iota_lit_link`): when both majors reduce to literals,
+  the literal simulation makes them one literal; both steps convert it to one
+  constructor (`Nat.zero`, `Nat.succ` of a literal, or the string constructor
+  of linked character lists), select one rule, and link the results.
 - **Structure η on a rigid structure** (`eta_field_link`): A's η-expansion
   projects each field of its neutral major; when B's major exposes a
   constructor, each projection is linked to B's field by `projRel`.
@@ -316,17 +320,17 @@ theorem root_link {W : World} {Δ arg ps us e h₀ h₀' s s'}
 and linked application spines (`tag`), reduced to Π types by both runs: both
 runs unfold it (a native step reaches no Π), and the unfoldings are linked; the
 Π simulation is called on the remaining runs below the parent measure. -/
-theorem pi_tag_def {W : World} {Δ arg} (hwf : ReductionWF W) {n us c c' es es' m d value hints P P' s s'}
+theorem pi_tag_def {W : World} {Δ arg cert} (hwf : ReductionWF W) {n us c c' es es' m d value hints P P' s s'}
     {sz : Nat → Nat} (hd : W.decl n = some d) (hk : d.kind = .Definition value hints)
     (hnp : NoProj es) (hlen : es.length = es'.length)
     (hshape : ∀ (j : Nat) (e e' : CElim), es[j]? = some e → es'[j]? = some e' →
       (∃ p q, e = .proj p q ∧ e' = .proj p q) ∨ ∃ a a', e = .app a ∧ e' = .app a')
     (hargs : ∀ (j : Nat) (a a' : CVal), es[j]? = some (.app a) → es'[j]? = some (.app a') →
       Prov W Δ arg a a' (sz j)) (hsz : ∀ j, sz j ≤ m)
-    (hpi : PiSim W Δ arg (m + s + s')) (hlam : LamSim W Δ arg (m + s + s'))
+    (hpi : PiSim W Δ arg cert (m + s + s')) (hlam : LamSim W Δ arg (m + s + s'))
     (hA : DerivesS W Δ (.whnf (.neutral (.const n us c) es) P) s)
     (hB : DerivesS W Δ (.whnf (.neutral (.const n us c') es') P') s') (hP : IsPi P) (hP' : IsPi P') :
-    PiJoinB W Δ arg P P' (m + s + s') := by
+    PiJoinB W Δ arg cert P P' (m + s + s') := by
   obtain ⟨xs, xs', rfl, rfl, hl⟩ := tag_args hnp hlen hshape hargs hsz
   cases hA with
   | whnfRefl => exact hP.elim
@@ -381,7 +385,7 @@ recorded with two fitting classes and linked application spines, reduced to Π
 types by both runs: both iota steps apply the one rule's right-hand side,
 evaluated under one root environment, to linked arguments; the Π simulation is
 called on the remaining runs below the parent measure. -/
-theorem pi_tag_iotaK {W : World} {Δ arg} (hwf : ReductionWF W)
+theorem pi_tag_iotaK {W : World} {Δ arg cert} (hwf : ReductionWF W)
     {n us c c' es es' m d np ni nm nmin rules induct P P' s s'} {sz : Nat → Nat}
     (hd : W.decl n = some d) (hk : d.kind = .Recursor np ni nm nmin rules true induct)
     (hnp : NoProj es) (hlen : es.length = es'.length)
@@ -389,10 +393,10 @@ theorem pi_tag_iotaK {W : World} {Δ arg} (hwf : ReductionWF W)
       (∃ p q, e = .proj p q ∧ e' = .proj p q) ∨ ∃ a a', e = .app a ∧ e' = .app a')
     (hargs : ∀ (j : Nat) (a a' : CVal), es[j]? = some (.app a) → es'[j]? = some (.app a') →
       Prov W Δ arg a a' (sz j)) (hsz : ∀ j, sz j ≤ m)
-    (hpi : PiSim W Δ arg (m + s + s')) (hlam : LamSim W Δ arg (m + s + s'))
+    (hpi : PiSim W Δ arg cert (m + s + s')) (hlam : LamSim W Δ arg (m + s + s'))
     (hA : DerivesS W Δ (.whnf (.neutral (.const n us c) es) P) s)
     (hB : DerivesS W Δ (.whnf (.neutral (.const n us c') es') P') s') (hP : IsPi P) (hP' : IsPi P') :
-    PiJoinB W Δ arg P P' (m + s + s') := by
+    PiJoinB W Δ arg cert P P' (m + s + s') := by
   obtain ⟨xs, xs', rfl, rfl, hl⟩ := tag_args hnp hlen hshape hargs hsz
   obtain ⟨rule, hrule, hnf⟩ := hwf.kLike _ _ _ _ _ _ _ _ hd hk
   have hl' := (hl.take (np.val + nm.val + nmin.val)).append (hl.drop (np.val + nm.val + nmin.val + ni.val + 1))
@@ -474,6 +478,96 @@ theorem iota_ctor_link {W : World} {Δ arg M} (hctor : CtorSim W Δ arg M) (hlam
     ((hargs.drop (cargs.length - rule.nfields.val)).mono (Nat.le_max_right m _))).append
     ((hl.drop post).mono (Nat.le_max_left _ (k₀ + s3 + s3')))
   rw [← hargs.1] at h7'
+  rcases elims_sim_apps hlam hall (root_link (arg := arg) h6 h6') h7 h7' (by omega) with
+    ⟨n', hle, hp⟩ | hnat
+  · exact Or.inl ⟨n', by omega, hp⟩
+  · exact Or.inr hnat
+
+theorem ArgsLinked.refl {W : World} {Δ arg} (xs : List CVal) (B : Nat) : ArgsLinked W Δ arg xs xs B :=
+  ⟨rfl, fun j a a' ha ha' => by rw [ha] at ha'; cases ha'; exact ⟨0, Nat.zero_le _, .refl⟩⟩
+
+/-- A literal major converted to a constructor: the constructor and its
+arguments. Two conversions of one literal give one constructor and arguments
+linked without evidence. -/
+theorem iotaLit_link {W : World} {Δ arg} (hwf : ReductionWF W) {l c cus ces c' cus' ces' cargs cargs' s s'}
+    (hL : IsLit l) (h : DerivesS W Δ (.iotaLit l (.neutral (.const c cus .Constructor) ces)) s)
+    (h' : DerivesS W Δ (.iotaLit l (.neutral (.const c' cus' .Constructor) ces')) s')
+    (hc : appArgs ces = some cargs) (hc' : appArgs ces' = some cargs') :
+    c = c' ∧ ArgsLinked W Δ arg cargs cargs' 0 := by
+  cases l with
+  | nat k =>
+    cases h with
+    | litNat hn =>
+      cases h' with
+      | litNat hn' =>
+        cases k with
+        | zero =>
+          obtain ⟨z, hz, cl, -, he⟩ := hn
+          obtain ⟨z', hz', cl', -, he'⟩ := hn'
+          cases he; cases he'
+          cases hz.unique hz'
+          simp [appArgs] at hc hc'
+          subst hc hc'
+          exact ⟨rfl, ArgsLinked.refl _ _⟩
+        | succ k =>
+          obtain ⟨sc, cl, hs, -, he⟩ := hn
+          obtain ⟨sc', cl', hs', -, he'⟩ := hn'
+          cases he; cases he'
+          cases hs.unique hs'
+          simp [appArgs] at hc hc'
+          subst hc hc'
+          exact ⟨rfl, ArgsLinked.refl _ _⟩
+  | str e =>
+    cases h with
+    | litStr hs hw =>
+      cases h' with
+      | litStr hs' hw' =>
+        obtain ⟨ol, cl, cl', L, L', rfl, rfl, hcl, hcl', hLL⟩ := strCtor_link (arg := arg) hwf hs hs'
+        cases Inert.whnf ⟨_, _, _, _, rfl, hcl⟩ hw
+        cases Inert.whnf ⟨_, _, _, _, rfl, hcl'⟩ hw'
+        simp [appArgs] at hc hc'
+        subst hc hc'
+        refine ⟨rfl, rfl, fun j a a' ha ha' => ⟨0, Nat.zero_le _, ?_⟩⟩
+        cases j with
+        | zero => simp at ha ha'; subst ha ha'; exact hLL
+        | succ j => simp at ha
+  | _ => exact hL.elim
+
+/-- **Iota on literal majors.** Two iota steps of one recursor with linked
+argument lists, whose majors reduce directly to literals: the literal
+simulation, below `M`, makes them one literal; both steps convert it to one
+constructor with arguments linked without evidence, select one rule and apply
+its right-hand side, evaluated under one root environment, to linked
+arguments. The results are linked within the larger of the rule evaluations
+and the argument bound, plus both applications, less two; or run A's result is
+a literal. -/
+theorem iota_lit_link {W : World} {Δ arg M} (hwf : ReductionWF W) (hlit : LitSim W Δ arg M)
+    (hlam : LamSim W Δ arg M)
+    {xs xs' : List CVal} {m idx pre post : Nat} {ps : List ConLeche.Name} {us : List Lvl}
+    {rules : List env.Rule} {m0 m0' l l' c cus ces c' cus' ces' cargs cargs' rule rule' rhs rhs' r r'}
+    {s3 s3' s4 s4' s6 s6' s7 s7'} (hl : ArgsLinked W Δ arg xs xs' m)
+    (hm0 : xs[idx]? = some m0) (hm0' : xs'[idx]? = some m0')
+    (h3 : DerivesS W Δ (.whnf m0 l) s3) (h3' : DerivesS W Δ (.whnf m0' l') s3')
+    (hL : IsLit l) (hL' : IsLit l')
+    (h4 : DerivesS W Δ (.iotaLit l (.neutral (.const c cus .Constructor) ces)) s4)
+    (h4' : DerivesS W Δ (.iotaLit l' (.neutral (.const c' cus' .Constructor) ces')) s4')
+    (hc : appArgs ces = some cargs) (hc' : appArgs ces' = some cargs')
+    (hr : rules.find? (·.ctor = c) = some rule) (hr' : rules.find? (·.ctor = c') = some rule')
+    (h6 : DerivesS W Δ (.eval (CEnv.root ps us) rule.rhs rhs) s6)
+    (h6' : DerivesS W Δ (.eval (CEnv.root ps us) rule'.rhs rhs') s6')
+    (h7 : DerivesS W Δ (.applyElims rhs (appElims (xs.take pre ++
+      cargs.drop (cargs.length - rule.nfields.val) ++ xs.drop post)) r) s7)
+    (h7' : DerivesS W Δ (.applyElims rhs' (appElims (xs'.take pre ++
+      cargs'.drop (cargs'.length - rule'.nfields.val) ++ xs'.drop post)) r') s7')
+    (hM : m + s3 + s3' + s6 + s6' + s7 + s7' < M) :
+    (∃ n', n' + 2 ≤ max (s6 + s6') m + s7 + s7' ∧ Prov W Δ arg r r' n') ∨ ∃ k, r = .nat k := by
+  obtain ⟨k₀, hk₀, hlink⟩ := hl.2 idx m0 m0' hm0 hm0'
+  cases hlit _ _ _ _ _ _ _ hlink h3 h3' hL hL' (by omega)
+  obtain ⟨rfl, hargs⟩ := iotaLit_link (arg := arg) hwf hL h4 h4' hc hc'
+  rw [hr] at hr'; cases hr'
+  rw [← hargs.1] at h7'
+  have hall := ((hl.take pre).append ((hargs.drop (cargs.length - rule.nfields.val)).mono
+    (Nat.zero_le m))).append (hl.drop post)
   rcases elims_sim_apps hlam hall (root_link (arg := arg) h6 h6') h7 h7' (by omega) with
     ⟨n', hle, hp⟩ | hnat
   · exact Or.inl ⟨n', by omega, hp⟩
