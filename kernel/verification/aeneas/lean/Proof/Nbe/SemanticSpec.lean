@@ -64,6 +64,9 @@ redexes meeting their firing premises; constructor projections select fields;
 and the elements of a non-recursive structure type are their constructor
 applied to their projections. The equations of quotient eliminators and
 constructor projections hold for arguments in the declared types' telescopes.
+At a positive universe, where the kernel compares no parameters, recursors and
+quotient eliminators fire by membership of the major premise in the family, and
+the fields and representative they use fit their telescopes.
 The soundness package derives them from the installer invariant and the
 con-leche model of the environment image. -/
 structure SemWorld (W : World) (R : Reading V) : Prop where
@@ -101,6 +104,55 @@ structure SemWorld (W : World) (R : Reading V) : Prop where
     R.TypeTele (substOf dmk.params mus φ) dmk.ty [α, r, a] →
     R.TypeTele (substOf dn.params us φ) dn.ty [α, r, β, h, appN Mk [α, r, a]] →
     appN L [α, r, β, h, appN Mk [α, r, a]] = app h a
+  /-- **Iota at a positive universe, by membership.** When the major
+  premise's family lives in a positive universe, the kernel does not compare
+  the constructor application's parameters or levels with the recursor's
+  (`same_family_instance` runs only in `Prop`): a member of the family at the
+  recursor's parameters and indices that is the rule's constructor applied to
+  parameters `cps` and fields `fs` fires the rule with those fields, and the
+  fields fit the constructor's telescope at the recursor's parameters.
+  Justification: in the fixed-point model of an inductive, a member of
+  `I(params)` is a tagged tuple whose fields lie in the field types at those
+  parameters, and the constructor's interpretation reads neither the family's
+  levels nor its parameters. This is an obligation of the model construction,
+  not a consequence of a kernel check. -/
+  recursorPositive : ∀ n d np ni nm nmin rules induct rule cd cparent cparams fields id
+      (us : List Lvl) φ Rc Rr (pre idx cps fs : List V) (cus : List Lvl) (major I C : V) t j l,
+    W.decl n = some d → d.kind = .Recursor np ni nm nmin rules false induct → rule ∈ rules.val →
+    W.decl rule.ctor = some cd → cd.kind = .Constructor cparent cparams fields →
+    cparent = induct → W.decl induct = some id → PisTo W id.ty (np.val + ni.val) t →
+    W.node t = some (.Sort j) → W.level j = some l →
+    0 < l (substOf id.params (us.drop (us.length - id.params.length)) φ) →
+    pre.length = np.val + nm.val + nmin.val → idx.length = ni.val → cps.length = cparams.val →
+    fs.length = fields.val → d.params.length = us.length → R.ConstDen n us φ Rc →
+    TermDen R (substOf d.params us φ) (fun _ => pt) (fun _ => pt) rule.rhs Rr →
+    R.ConstDen induct (us.drop (us.length - id.params.length)) φ I →
+    major ∈ˢ appN I (pre.take np.val ++ idx) → R.ConstDen rule.ctor cus φ C →
+    major = appN C (cps ++ fs) →
+    appN Rc (pre ++ idx ++ [major]) = appN Rr (pre ++ fs) ∧
+      R.TypeTele (substOf cd.params (us.drop (us.length - id.params.length)) φ) cd.ty
+        (pre.take np.val ++ fs)
+  /-- **`Quot.lift` at a positive level, by membership.** At a positive
+  universe the kernel does not compare the `Quot.mk` application's type
+  arguments `x0 x1` with the lift's (`same_family_instance` runs only at a
+  level that may be zero): a major premise `Quot.mk x0 x1 a` that is a member of
+  the lift's `Quot α r` has its representative in `α`, and the lift computes.
+  Justification: in a quotient model whose classes are subsets of `α`, the
+  representative of a member class lies in `α`. This is an obligation of the
+  model construction, not a consequence of a kernel check. -/
+  quotLiftPositive : ∀ n mk dn (us mus : List Lvl) φ L Mk (α r β f h x0 x1 a : V) (u : Lvl),
+    W.ClassIs n .QuotLift → W.ClassIs mk .QuotMk → W.decl n = some dn → R.ConstDen n us φ L →
+    R.ConstDen mk mus φ Mk → us.head? = some u → 0 < u φ →
+    R.TypeTele (substOf dn.params us φ) dn.ty [α, r, β, f, h, appN Mk [x0, x1, a]] →
+    a ∈ˢ α ∧ appN L [α, r, β, f, h, appN Mk [x0, x1, a]] = app f a
+  /-- **`Quot.ind` at a positive level, by membership**: as `quotLiftPositive`,
+  for the induction principle, which the kernel reduces by the same code
+  path. Justification and obligation as there. -/
+  quotIndPositive : ∀ n mk dn (us mus : List Lvl) φ L Mk (α r β h x0 x1 a : V) (u : Lvl),
+    W.ClassIs n .QuotInd → W.ClassIs mk .QuotMk → W.decl n = some dn → R.ConstDen n us φ L →
+    R.ConstDen mk mus φ Mk → us.head? = some u → 0 < u φ →
+    R.TypeTele (substOf dn.params us φ) dn.ty [α, r, β, h, appN Mk [x0, x1, a]] →
+    a ∈ˢ α ∧ appN L [α, r, β, h, appN Mk [x0, x1, a]] = app h a
   projCtor : ∀ c d induct p f (us : List Lvl) φ C (args : List V) (i : Nat) (x : V),
     W.decl c = some d → d.kind = .Constructor induct p f → R.ConstDen c us φ C →
     R.ProjAt induct i → args.length = p.val + f.val →

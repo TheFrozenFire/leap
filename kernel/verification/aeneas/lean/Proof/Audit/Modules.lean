@@ -653,6 +653,8 @@ import Proof.Nbe.CodeRepCoherence
 import Proof.Nbe.Cold
 import Proof.Nbe.ColdLiterals
 import Proof.Nbe.ColdSupport
+import Proof.Nbe.Compat
+import Proof.Nbe.CompatSound
 import Proof.Nbe.CompoundFootprintBE
 import Proof.Nbe.Congruent
 import Proof.Nbe.CongruentBinder
@@ -675,6 +677,7 @@ import Proof.Nbe.DelayedType
 import Proof.Nbe.Delta
 import Proof.Nbe.DeltaActions
 import Proof.Nbe.DeltaDefinitions
+import Proof.Nbe.DerivesCases
 import Proof.Nbe.ElimsBE
 import Proof.Nbe.ElimsFootprintBE
 import Proof.Nbe.ElimsLoopFootprintBE
@@ -715,6 +718,7 @@ import Proof.Nbe.InferLoopBT
 import Proof.Nbe.InferLoopSupportBT
 import Proof.Nbe.InferStampBT
 import Proof.Nbe.InferSupportBT
+import Proof.Nbe.Joint
 import Proof.Nbe.Judgments
 import Proof.Nbe.LamArgsFootprintBE
 import Proof.Nbe.LamArgsLoopFootprintBE
@@ -773,6 +777,7 @@ import Proof.Nbe.ProjectionSelectBT
 import Proof.Nbe.ProjectionSupportBT
 import Proof.Nbe.ProjectionTypeBT
 import Proof.Nbe.ProofIrrelevance
+import Proof.Nbe.Provenance
 import Proof.Nbe.QuoteBinder
 import Proof.Nbe.QuoteBinders
 import Proof.Nbe.QuoteBodies
