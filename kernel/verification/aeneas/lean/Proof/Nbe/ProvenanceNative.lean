@@ -17,7 +17,8 @@ occurrence: Boolean results expose the same constructor.
 `ctor_native_bool` is the constructor-simulation case: A's native result is a
 Boolean constructor; B's linked arguments represent A's numerals, and B's run
 of the definition reaches a constructor of the Boolean type. B's run preserves
-the denotation of the application (`WhnfSound`, for B's supplied run); the
+the denotation of the application (`RunSound`: the soundness conclusion for
+B's supplied run, below an explicit bound on its size); the
 authorization's correctness theorem (`AuthorizedMeaning`, the native package's
 `Native.BinaryMeaning` for authorized constants) says the application denotes
 the native result's constructor; and distinct Boolean constructors, which
@@ -65,25 +66,37 @@ structure BoolObservation (W : World) (R : Reading V) : Prop where
   distinct : ∀ Δ θ k k' us' es' Z, KnownBool W k → IsBoolCtor W k' → R.ConstDen k [] θ.φ Z →
     ValDenotes W R Δ θ (.neutral (.const k' us' .Constructor) es') Z → k' = k ∧ es' = []
 
+/-- **Soundness of supplied reductions below size `N`**, at a valuation: a
+supplied weak head reduction of size below `N` of a good code whose denotation
+is not the proof point keeps its denotation. It is the conclusion of reduction
+soundness (`WhnfSound`) for runs below `N`, which the mutual induction supplies
+at smaller measure; the bound is on the run's size alone, so it fits a measure
+led by the actual run as well as the provenance rank. -/
+def RunSound (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (N : Nat) : Prop :=
+  ∀ a b x s, DerivesS W Δ (.whnf a b) s → s < N → Good W R Δ θ a → ValDenotes W R Δ θ a x → x ≠ pt →
+    ValDenotes W R Δ θ b x
+
 /-- **A native comparison against a δ run: the same Boolean constructor.**
 Run A's native step of the authorized constant `n` gave the constructor `rA`
 on numerals `x`, `y`; run B's code applies `n` to arguments representing `x`
 and `y` and reduces to a constructor of the Boolean type. The two
 constructors correspond, with no fields. -/
-theorem ctor_native_bool {W : World} {R : Reading V} {Δ θ arg B} (hsw : SemWorld W R)
-    (hws : WhnfSound W R) (hfr : FrameSat W R Δ θ) (hauth : AuthorizedMeaning W R)
-    (hobs : BoolObservation W R) {n us c' d op x y rA a' b' Z k' us' es'}
+theorem ctor_native_bool {W : World} {R : Reading V} {Δ θ arg B} {N : Nat}
+    (hrun : RunSound W R Δ θ N) (hauth : AuthorizedMeaning W R)
+    (hobs : BoolObservation W R) {n us c' d op x y rA a' b' Z k' us' es' sB}
     (ha : W.authorized n) (hop : W.natOp n = some op) (hd : W.decl n = some d)
     (hl : d.params.length = us.length) (hres : NativeResult W op x y rA) (hA : IsCtorV rA)
     (hgood : Good W R Δ θ (.neutral (.const n us c') [.app a', .app b']))
     (hden : ValDenotes W R Δ θ (.neutral (.const n us c') [.app a', .app b']) Z) (hpt : Z ≠ pt)
     (hx : ∀ X, ValDenotes W R Δ θ a' X → R.NatDen θ.φ x X)
     (hy : ∀ X, ValDenotes W R Δ θ b' X → R.NatDen θ.φ y X)
-    (hB : WhnfD W Δ (.neutral (.const n us c') [.app a', .app b']) (.neutral (.const k' us' .Constructor) es'))
+    (hB : DerivesS W Δ (.whnf (.neutral (.const n us c') [.app a', .app b'])
+      (.neutral (.const k' us' .Constructor) es')) sB)
+    (hsB : sB < N)
     (hsib : IsBoolCtor W k') :
     CtorCorrB W Δ arg rA (.neutral (.const k' us' .Constructor) es') B := by
   -- B's run keeps the application's denotation.
-  obtain ⟨-, hr'⟩ := hws Δ θ _ _ Z hsw hfr hgood hden hpt hB
+  have hr' := hrun _ _ Z _ hB hsB hgood hden hpt
   -- The application denotes `C A' B'`.
   obtain ⟨F, B', hF, hB', rfl⟩ := ValDenotes.app_inv (es := [.app a']) hden
   obtain ⟨C, A', hC, hA', rfl⟩ := ValDenotes.app_inv (es := []) hF
@@ -129,17 +142,17 @@ structure NatObservation (W : World) (R : Reading V) : Prop where
 
 /-- A δ run of an authorized constant on arguments representing `x` and `y`
 keeps the denotation of a native numeral result. -/
-theorem native_delta_numeral {W : World} {R : Reading V} {Δ θ} (hsw : SemWorld W R)
-    (hws : WhnfSound W R) (hfr : FrameSat W R Δ θ) (hauth : AuthorizedMeaning W R)
-    (hobs : NatObservation W R) {n us c' d op x y v a' b' Z r'}
+theorem native_delta_numeral {W : World} {R : Reading V} {Δ θ} {N : Nat}
+    (hrun : RunSound W R Δ θ N) (hauth : AuthorizedMeaning W R)
+    (hobs : NatObservation W R) {n us c' d op x y v a' b' Z r' sB}
     (ha : W.authorized n) (hop : W.natOp n = some op) (hd : W.decl n = some d)
     (hl : d.params.length = us.length) (hres : NativeResult W op x y (.nat v))
     (hgood : Good W R Δ θ (.neutral (.const n us c') [.app a', .app b']))
     (hden : ValDenotes W R Δ θ (.neutral (.const n us c') [.app a', .app b']) Z) (hpt : Z ≠ pt)
     (hx : NatRep W R Δ θ a' x) (hy : NatRep W R Δ θ b' y)
-    (hB : WhnfD W Δ (.neutral (.const n us c') [.app a', .app b']) r') :
+    (hB : DerivesS W Δ (.whnf (.neutral (.const n us c') [.app a', .app b']) r') sB) (hsB : sB < N) :
     ValDenotes W R Δ θ r' Z ∧ R.NatDen θ.φ v Z := by
-  obtain ⟨-, hr'⟩ := hws Δ θ _ _ Z hsw hfr hgood hden hpt hB
+  have hr' := hrun _ _ Z _ hB hsB hgood hden hpt
   refine ⟨hr', ?_⟩
   obtain ⟨F, B', hF, hB', rfl⟩ := ValDenotes.app_inv (es := [.app a']) hden
   obtain ⟨C, A', hC, hA', rfl⟩ := ValDenotes.app_inv (es := []) hF
@@ -151,34 +164,35 @@ theorem native_delta_numeral {W : World} {R : Reading V} {Δ θ} (hsw : SemWorld
   exact hX
 
 /-- **A native numeral against a δ run reaching a literal: the same literal.** -/
-theorem lit_native_nat {W : World} {R : Reading V} {Δ θ} (hsw : SemWorld W R)
-    (hws : WhnfSound W R) (hfr : FrameSat W R Δ θ) (hauth : AuthorizedMeaning W R)
-    (hobs : NatObservation W R) {n us c' d op x y v v' a' b' Z}
+theorem lit_native_nat {W : World} {R : Reading V} {Δ θ} {N : Nat}
+    (hrun : RunSound W R Δ θ N) (hauth : AuthorizedMeaning W R)
+    (hobs : NatObservation W R) {n us c' d op x y v v' a' b' Z sB}
     (ha : W.authorized n) (hop : W.natOp n = some op) (hd : W.decl n = some d)
     (hl : d.params.length = us.length) (hres : NativeResult W op x y (.nat v))
     (hgood : Good W R Δ θ (.neutral (.const n us c') [.app a', .app b']))
     (hden : ValDenotes W R Δ θ (.neutral (.const n us c') [.app a', .app b']) Z) (hpt : Z ≠ pt)
     (hx : NatRep W R Δ θ a' x) (hy : NatRep W R Δ θ b' y)
-    (hB : WhnfD W Δ (.neutral (.const n us c') [.app a', .app b']) (.nat v')) : v' = v := by
-  obtain ⟨hr', hv⟩ := native_delta_numeral hsw hws hfr hauth hobs ha hop hd hl hres hgood hden hpt hx hy hB
+    (hB : DerivesS W Δ (.whnf (.neutral (.const n us c') [.app a', .app b']) (.nat v')) sB)
+    (hsB : sB < N) : v' = v := by
+  obtain ⟨hr', hv⟩ := native_delta_numeral hrun hauth hobs ha hop hd hl hres hgood hden hpt hx hy hB hsB
   exact hobs.injective _ _ _ _ hr'.nat_inv hv
 
 /-- **A native numeral against a δ run reaching a constructor: zero with no
 fields, or the successor of a field representing the predecessor.** -/
-theorem ctor_native_nat {W : World} {R : Reading V} {Δ θ} (hsw : SemWorld W R)
-    (hws : WhnfSound W R) (hfr : FrameSat W R Δ θ) (hauth : AuthorizedMeaning W R)
-    (hobs : NatObservation W R) {n us c' d op x y v a' b' Z k' us' es'}
+theorem ctor_native_nat {W : World} {R : Reading V} {Δ θ} {N : Nat}
+    (hrun : RunSound W R Δ θ N) (hauth : AuthorizedMeaning W R)
+    (hobs : NatObservation W R) {n us c' d op x y v a' b' Z k' us' es' sB}
     (ha : W.authorized n) (hop : W.natOp n = some op) (hd : W.decl n = some d)
     (hl : d.params.length = us.length) (hres : NativeResult W op x y (.nat v))
     (hgood : Good W R Δ θ (.neutral (.const n us c') [.app a', .app b']))
     (hden : ValDenotes W R Δ θ (.neutral (.const n us c') [.app a', .app b']) Z) (hpt : Z ≠ pt)
     (hx : NatRep W R Δ θ a' x) (hy : NatRep W R Δ θ b' y)
-    (hB : WhnfD W Δ (.neutral (.const n us c') [.app a', .app b'])
-      (.neutral (.const k' us' .Constructor) es'))
+    (hB : DerivesS W Δ (.whnf (.neutral (.const n us c') [.app a', .app b'])
+      (.neutral (.const k' us' .Constructor) es')) sB) (hsB : sB < N)
     (hnat : IsNatCtor W k') :
     (v = 0 ∧ W.Known W.known.nat_zero k' ∧ es' = []) ∨
       (∃ j x', v = j + 1 ∧ W.Known W.known.nat_succ k' ∧ es' = [.app x'] ∧ NatRep W R Δ θ x' j) := by
-  obtain ⟨hr', hv⟩ := native_delta_numeral hsw hws hfr hauth hobs ha hop hd hl hres hgood hden hpt hx hy hB
+  obtain ⟨hr', hv⟩ := native_delta_numeral hrun hauth hobs ha hop hd hl hres hgood hden hpt hx hy hB hsB
   exact hobs.ctor Δ θ v k' us' es' Z hnat hr' hv
 
 end Kernel.Proof.Nbe
