@@ -117,19 +117,6 @@ impl<C: Core> Elab<C> {
         names.display(r) == "_private"
     }
 
-    /// Lean's `mkPrivateName`: `_private.M.0.n` for the declaration's module `M`.
-    fn mk_private_name(&mut self, n: Name) -> Name {
-        let mut p = self.m.n("_private");
-        for part in self.m.st().names.parts(self.module) {
-            p = self.m.st().names.mk(p, part);
-        }
-        p = self.m.st().names.num(p, 0);
-        for part in self.m.st().names.parts(n) {
-            p = self.m.st().names.mk(p, part);
-        }
-        p
-    }
-
     /// Whether `n`, its private form or its public form names a constant (`isConflict`): the declaration's own
     /// auxiliary declarations so far, or a constant other than the stock ones it hides.
     fn aux_name_conflict(&mut self, n: Name) -> bool {
