@@ -38,7 +38,9 @@ def classOf : Option DeclInfo → nbe.Class
 declaration lookup, the engine's known constants, the native operation a
 constant's name identifies, and the native gate. `authorized` is abstract: the
 installer relates it to the kernel's `native::authorized`, and the native
-package proves the semantic fact it licenses. -/
+package proves the semantic fact it licenses. `terms` and `environment` are the
+engine's term storage and declaration environment the world is read from; the
+judgments read only the other fields. -/
 structure World where
   node : Std.U32 → Option expr_ast.Node
   level : Std.U32 → Option Lvl
@@ -46,6 +48,8 @@ structure World where
   known : nbe.Known
   natOp : Std.U32 → Option nbe.NatOp
   authorized : Std.U32 → Prop
+  terms : term.Terms
+  environment : env.Environment
 
 namespace World
 

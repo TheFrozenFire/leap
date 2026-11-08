@@ -25,7 +25,47 @@ use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 use std::sync::Arc;
 
-pub type Result<T> = std::result::Result<T, Error>;
+pub type Result<T> = std::result::Result<T, Failure>;
+
+/// Why an evaluation stops: a verdict error, or an argument whose type does not
+/// match its function's domain. A mismatch keeps the two types and the engine
+/// state it was found in, and the engine's entry points render it into its
+/// verdict error, so evaluation itself never reads values back.
+pub enum Failure {
+    Error(Error),
+    Mismatch(Box<Mismatch>),
+}
+
+/// Argument `a` of application `e` has type `at` where its function's domain
+/// is `dom`, found at binder depth `d` with the other control state shown.
+pub struct Mismatch {
+    e: Expr,
+    a: Expr,
+    dom: V,
+    at: V,
+    d: u32,
+    depth: u32,
+    eager: bool,
+    probe: Option<u32>,
+    exhausted: bool,
+    aborted: bool,
+}
+
+impl From<Error> for Failure {
+    fn from(e: Error) -> Self {
+        Self::Error(e)
+    }
+}
+impl From<String> for Failure {
+    fn from(message: String) -> Self {
+        Self::Error(message.into())
+    }
+}
+impl From<&str> for Failure {
+    fn from(message: &str) -> Self {
+        Self::Error(message.into())
+    }
+}
 
 const NONE: u32 = u32::MAX;
 
@@ -665,7 +705,7 @@ impl<'v, 'a> View<'v, 'a> {
     }
 
     fn decl(self, n: Name) -> Result<&'a Decl> {
-        self.env.get(n)
+        Ok(self.env.get(n)?)
     }
 
     fn name(self, n: Name) -> &'a str {
@@ -1098,7 +1138,7 @@ impl<'a> Engine<'a> {
         self.depth += 1;
         if self.depth > DEPTH_LIMIT {
             self.depth -= 1;
-            return Err(Error::Unsupported("recursion depth limit exceeded".into()));
+            return Err(Error::Unsupported("recursion depth limit exceeded".into()).into());
         }
         let r = f(self);
         self.depth -= 1;
@@ -1952,7 +1992,7 @@ impl<'a> Engine<'a> {
 
     // ------------------------------------------------------------ reduction
 
-    pub fn whnf(&mut self, v: V) -> Result<V> {
+    fn whnf(&mut self, v: V) -> Result<V> {
         if !matches!(self.view().val(v), Val::Neutral(..)) {
             return Ok(v);
         }
@@ -1994,7 +2034,7 @@ impl<'a> Engine<'a> {
         if let Some(left) = self.probe {
             if left == 0 {
                 self.aborted = true;
-                return Err(Error::Unsupported("argument probe exhausted".into()));
+                return Err(Error::Unsupported("argument probe exhausted".into()).into());
             }
             self.probe = Some(left - 1);
         }
@@ -2929,28 +2969,25 @@ impl<'a> Engine<'a> {
             return Ok(());
         }
         let at = self.infer(true, env, a)?;
-        let (qd, qa) = (self.quote(dom), self.quote(at));
-        let w = self.view();
-        let (qd, qa) = (
-            qd.map(|x| w.show_expr(x, 12)),
-            qa.map(|x| w.show_expr(x, 12)),
-        );
-        Err(format!(
-            "application type mismatch at {}: argument {} expected {:?} got {:?} (depth {})",
-            self.view().show_expr(e, 6),
-            self.view().show_expr(a, 6),
-            qd,
-            qa,
-            self.d
-        )
-        .into())
+        Err(Failure::Mismatch(Box::new(Mismatch {
+            e,
+            a,
+            dom,
+            at,
+            d: self.d,
+            depth: self.depth,
+            eager: self.eager,
+            probe: self.probe,
+            exhausted: self.exhausted,
+            aborted: self.aborted,
+        })))
     }
 
     // ------------------------------------------------------------ conversion
 
     /// Definitional equality of two types (or two terms of a common type),
     /// outside any argument probe.
-    pub fn conv_types(&mut self, x: V, y: V) -> Result<bool> {
+    fn conv_types(&mut self, x: V, y: V) -> Result<bool> {
         if x == y {
             return Ok(true);
         }
@@ -3679,7 +3716,7 @@ impl<'a> Engine<'a> {
     // ------------------------------------------------------------ read-back
 
     /// The term a value denotes at the current binder depth.
-    pub fn quote(&mut self, v: V) -> Result<Expr> {
+    fn quote(&mut self, v: V) -> Result<Expr> {
         self.guarded(|en| match en.view().val(v) {
             Val::Unused => Err("an unused argument was used".into()),
             Val::Sort(l) => {
@@ -3741,25 +3778,86 @@ impl<'a> Engine<'a> {
 
     // ------------------------------------------------------------ entry points
 
+    /// The verdict error of an evaluation result.
+    fn verdict<T>(&mut self, r: Result<T>) -> crate::check::Result<T> {
+        match r {
+            Ok(x) => Ok(x),
+            Err(f) => Err(self.render(f)),
+        }
+    }
+
+    /// The verdict error of a failure. A mismatch reads its two types back in
+    /// the engine state it was found in.
+    fn render(&mut self, f: Failure) -> Error {
+        let m = match f {
+            Failure::Error(e) => return e,
+            Failure::Mismatch(m) => m,
+        };
+        let saved = (self.d, self.depth, self.eager, self.probe, self.exhausted, self.aborted);
+        (self.d, self.depth, self.eager, self.probe, self.exhausted, self.aborted) =
+            (m.d, m.depth, m.eager, m.probe, m.exhausted, m.aborted);
+        let qd = self.quote(m.dom);
+        let qd = self.verdict(qd);
+        let qa = self.quote(m.at);
+        let qa = self.verdict(qa);
+        (self.d, self.depth, self.eager, self.probe, self.exhausted, self.aborted) = saved;
+        let w = self.view();
+        let (qd, qa) = (
+            qd.map(|x| w.show_expr(x, 12)),
+            qa.map(|x| w.show_expr(x, 12)),
+        );
+        format!(
+            "application type mismatch at {}: argument {} expected {:?} got {:?} (depth {})",
+            w.show_expr(m.e, 6),
+            w.show_expr(m.a, 6),
+            qd,
+            qa,
+            m.d
+        )
+        .into()
+    }
+
     /// The value of a term without loose bound variables.
-    pub fn eval_term(&mut self, e: Expr) -> Result<V> {
-        self.eval(ROOT, e)
+    pub fn eval_term(&mut self, e: Expr) -> crate::check::Result<V> {
+        let r = self.eval(ROOT, e);
+        self.verdict(r)
     }
 
     /// The type of a term without loose bound variables.
-    pub fn infer_term(&mut self, check: bool, e: Expr) -> Result<V> {
-        self.infer(check, ROOT, e)
+    pub fn infer_term(&mut self, check: bool, e: Expr) -> crate::check::Result<V> {
+        let r = self.infer(check, ROOT, e);
+        self.verdict(r)
     }
 
     /// The sort level of a type value.
-    pub fn level_of_sort(&mut self, v: V) -> Result<Level> {
-        self.sort_level(v)
+    pub fn level_of_sort(&mut self, v: V) -> crate::check::Result<Level> {
+        let r = self.sort_level(v);
+        self.verdict(r)
     }
 
     /// Whether `v` reduces to `Prop`.
-    pub fn is_sort_zero(&mut self, v: V) -> Result<bool> {
-        let w = self.whnf(v)?;
+    pub fn is_sort_zero(&mut self, v: V) -> crate::check::Result<bool> {
+        let r = self.whnf(v);
+        let w = self.verdict(r)?;
         Ok(matches!(self.view().val(w), Val::Sort(l) if self.level_eq(l, 0)))
+    }
+
+    /// The weak head normal form of a value.
+    pub fn weak_head(&mut self, v: V) -> crate::check::Result<V> {
+        let r = self.whnf(v);
+        self.verdict(r)
+    }
+
+    /// Whether two types are definitionally equal.
+    pub fn types_agree(&mut self, x: V, y: V) -> crate::check::Result<bool> {
+        let r = self.conv_types(x, y);
+        self.verdict(r)
+    }
+
+    /// The term a value denotes.
+    pub fn read_back(&mut self, v: V) -> crate::check::Result<Expr> {
+        let r = self.quote(v);
+        self.verdict(r)
     }
 }
 

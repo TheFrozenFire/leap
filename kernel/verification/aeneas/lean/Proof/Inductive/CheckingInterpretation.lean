@@ -1,5 +1,5 @@
 import Proof.Inductive.CheckingAlphaClosure
-import Proof.Inductive.CodeReadback
+import Proof.Nbe.Contracts
 import Proof.Inductive.LocalRenamingSupport
 
 open Aeneas Aeneas.Std Kernel.Proof.Spec

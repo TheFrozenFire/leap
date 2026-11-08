@@ -1,6 +1,7 @@
 import Proof.Nbe.LocalContext
 import Proof.Nbe.ClassGate
 import Proof.Nbe.Realize
+import Proof.Nbe.SemanticStorage
 
 open Aeneas Aeneas.Std
 
@@ -21,6 +22,8 @@ def world : World where
   known := noKnown
   natOp _ := none
   authorized _ := False
+  terms := Storage.terms [] [] (by simp) (by simp)
+  environment := Storage.environment
 
 /-- A later world declaring the constant as a definition. -/
 def declared : World where
@@ -30,6 +33,8 @@ def declared : World where
   known := noKnown
   natOp _ := none
   authorized _ := False
+  terms := Storage.terms [] [] (by simp) (by simp)
+  environment := Storage.environment
 
 def root : CEnv := .mk id []
 def atom : CVal := .neutral (.const 0#u32 [] .Opaque) []

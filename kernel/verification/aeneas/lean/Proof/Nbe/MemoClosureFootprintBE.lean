@@ -8,7 +8,7 @@ namespace Kernel.Proof.Nbe
 theorem eval_memo_closure_footprint (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
     EvalFootprintContract W names (fun self env e =>
-      Proof.Core.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVError.call_once
+      Proof.Core.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once
         (Proof.Core.body fs) (env, e) self) := by
   intro self env e out h
   exact ih.eval_compound_footprint self env e out h
