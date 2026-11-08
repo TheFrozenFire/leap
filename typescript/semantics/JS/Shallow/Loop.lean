@@ -158,17 +158,18 @@ theorem RepL.copy {E e' : EnvLoc} {es : List EnvLoc} {sc : Scope ν} {scs : List
     obtain ⟨sl, hsl, rfl⟩ := List.mem_map.1 hxb
     simp only [bindingOf, (hall sl hsl).1, ↓reduceIte, Option.some.injEq] at hv
     subst hv
-    cases hval : Vars.val s sl.var with
-    | arr a =>
-      simp only [SVal.enc]
-      exact (h.arrays sl.var ⟨sl, by simp [hsl], rfl, (hall sl hsl).1⟩ a hval).1.dense.lt
-    | _ => trivial
+    cases ho : (Vars.val s sl.var).isObj
+    · cases hval : Vars.val s sl.var <;> simp_all [SVal.isObj, SVal.enc, Value.Valid]
+    · rw [SVal.enc_obj ho]
+      exact (h.objs sl.var ⟨sl, by simp [hsl], rfl, (hall sl hsl).1⟩ ho).1.lt ho
   have hx := Extends.pushEnv (s := st) (blockRec (sc.map (bindingOf L s)) e')
   refine ⟨h.realmWorld, h.world.pushEnv hwf, h.realm.trans hx, h.keeps.trans (KeepsBut.of_extends hx),
     h.realm_s₀, h.fresh, h.menv, .blk (by simp) (by lomega) (hc.extend hx.env), h.nodup,
-    h.ints, fun y hy a ha => ?_, h.distinct, h.pins⟩
-  obtain ⟨hd, h3, h4⟩ := h.arrays y hy a ha
-  exact ⟨hd.kept hx.kept, h3, h4⟩
+    h.oks, fun y hy ho => ?_, h.distinct, h.pins, fun p hp => ?_⟩
+  · obtain ⟨hd, h3, h4, h5⟩ := h.objs y hy ho
+    exact ⟨hd.of_objs rfl rfl, h3, h4, h5⟩
+  · obtain ⟨h1, h3⟩ := h.temps p hp
+    exact ⟨by simpa [State.obj?] using h1, h3⟩
 
 end copy
 
@@ -176,8 +177,9 @@ end copy
 
 section sim
 
-variable {σ ν ρ : Type} [VarNames ν] [Vars σ ν] [RetEnc ρ ν] {Δ : Fn ν}
+variable {σ ν ρ : Type} [VarNames ν] [Vars σ ν] [Ret ρ] {Δ : Fn ν}
 
+omit [Ret ρ] in
 /-- One iteration of a shallow `for` loop: from the outcome of the body, the next state of the
 loop or the loop's own outcome. -/
 theorem forLoop_step {labels : List String} {μ : σ → Nat} {c : SM σ ρ Bool} {u b : SM σ ρ Unit} {s s₁ : σ}
@@ -191,6 +193,7 @@ theorem forLoop_step {labels : List String} {μ : σ → Nat} {c : SM σ ρ Bool
       | .stuck => .stuck) (b s₁) := by
   rw [SM.forLoop_eq, hc]; rfl
 
+omit [Ret ρ] in
 /-- The continuation of a `for` loop after a body that completes normally: the update, then the
 next iteration. -/
 theorem forLoop_next {μ : σ → Nat} {c : SM σ ρ Bool} {u b : SM σ ρ Unit} {s s₂ : σ} {R : Res σ ρ Unit}
@@ -213,7 +216,7 @@ theorem forLoop_next {μ : σ → Nat} {c : SM σ ρ Bool} {u b : SM σ ρ Unit}
   | cont l s₃ => obtain ⟨_, h⟩ := hu (by simp [hu']); rw [hu'] at h; cases h
   | ret r s₃ => obtain ⟨_, h⟩ := hu (by simp [hu']); rw [hu'] at h; cases h
 
-omit [RetEnc ρ ν] in
+omit [Ret ρ] in
 theorem SimEff.ok_or_stuck {scs : List (Scope ν)} {e : Expr} {m : SM σ ρ Unit} (h : SimEff Δ scs e m)
     {s : σ} (hne : m s ≠ .stuck) {E : EnvLoc} {es : List EnvLoc} {st : State}
     (hr : Rep Δ (E :: es) scs s st) : ∃ s', m s = .ok () s' := by
@@ -226,7 +229,7 @@ end sim
 
 section forLoops
 
-variable {σ ν ρ : Type} [VarNames ν] [Vars σ ν] [DecidableEq ν] [RetEnc ρ ν] {Δ : Fn ν}
+variable {σ ν ρ : Type} [VarNames ν] [Vars σ ν] [DecidableEq ν] [Ret ρ] {Δ : Fn ν}
 
 omit [DecidableEq ν] in
 /-- The body of a `for` loop: its completions, in the scopes `scsB` at the records `EsB`, either
@@ -298,9 +301,9 @@ theorem forBody_post {Es EsB : List EnvLoc} {scs scsB : List (Scope ν)} {μ : �
     cases cpl <;> simp only [outPost, StmtPost.post] at h ⊢
     simp only [SM.afterBody] at hR
     simp only [StmtPost.loopBody, ← hR]
-    obtain ⟨L, x, hx, hrep, hv, ho⟩ := h
+    obtain ⟨L, x, hx, hrep, hv⟩ := h
     rw [hx] at hrep
-    exact ⟨L, scs, rfl, exitL L _ _ hrep, hv, ho⟩
+    exact ⟨L, scs, rfl, exitL L _ _ hrep, hv⟩
 
 omit [DecidableEq ν] in
 /-- `for (; c; u) b` with the measure `μ`. -/
@@ -381,7 +384,7 @@ theorem sim_for_let {scs : List (Scope ν)} {j : Slot ν} (hjm : j.mutable = tru
   -- the declaration
   obtain ⟨ev, ok⟩ := he L σ₀.envs.size (E :: es) s₀ _ a hr₂ ha
   obtain ⟨r, hrE, hlk, hr₃⟩ := hr₂.declare (sl := j) (by simp) hji (hother s₀ a) (by rw [hval]; exact Slotted.scalar a)
-    (fun k hk => Slotted.ok_toS a ok k ((hval s₀ a).symm.trans hk))
+    (by rw [hval]; exact (Slotted.ok_iff a).2 ok)
   have hjs : Scope.initSlot [j] j.var = [jI] := by simp [Scope.initSlot, jI]
   rw [hjs, hval, Slotted.enc_toS] at hr₃
   -- the iterations

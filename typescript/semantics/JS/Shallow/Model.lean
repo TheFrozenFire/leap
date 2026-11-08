@@ -139,6 +139,34 @@ def forLoop (labels : List String) (μ : σ → Nat) (c : SM σ ρ Bool) (u b : 
   | .stuck => .stuck
 termination_by s => μ s
 
+/-- Whether the state of an outcome has the array `a`. -/
+def keepsArr {α : Type} [DecidableEq α] (get : σ → Array α) (a : Array α) : Res σ ρ Unit → Bool
+  | .ok () s | .brk _ s | .cont _ s | .ret _ s => decide (get s = a)
+  | .stuck => true
+
+/-- `for (x of a) b` from the element `i` of the array `get s`: each iteration sets `x` with `set` to
+the next element and runs `b`; an iteration that changes the array is stuck. -/
+def forOf {α : Type} [DecidableEq α] (labels : List String) (get : σ → Array α) (set : σ → α → σ)
+    (b : SM σ ρ Unit) (i : Nat) : SM σ ρ Unit := fun s =>
+  if h : i < (get s).size then
+    if keepsArr get (get s) (b (set s (get s)[i])) then
+      afterBody labels (fun s₂ => if heq : get s₂ = get s then forOf labels get set b (i + 1) s₂ else .stuck)
+        (b (set s (get s)[i]))
+    else .stuck
+  else .ok () s
+termination_by s => (get s).size - i
+decreasing_by rw [heq]; omega
+
+theorem forOf_eq {α : Type} [DecidableEq α] (labels : List String) (get : σ → Array α) (set : σ → α → σ)
+    (b : SM σ ρ Unit) (i : Nat) (s : σ) : forOf labels get set b i s =
+      if h : i < (get s).size then
+        if keepsArr get (get s) (b (set s (get s)[i])) then
+          afterBody labels (fun s₂ => if get s₂ = get s then forOf labels get set b (i + 1) s₂ else .stuck)
+            (b (set s (get s)[i]))
+        else .stuck
+      else .ok () s := by
+  rw [forOf]; simp only [dite_eq_ite]
+
 theorem whileLoop_eq (labels : List String) (μ : σ → Nat) (c : SM σ ρ Bool) (b : SM σ ρ Unit)
     (s : σ) : whileLoop labels μ c b s = match c s with
       | .ok true s₁ => afterBody labels (fun s₂ =>
@@ -189,12 +217,12 @@ end SM
 /-! ## Arrays -/
 
 /-- `a[k]`: `none` outside the array, which reads `undefined`. -/
-@[inline] def idx (a : Array Number) (k : Int) : Option Number :=
+@[inline] def idx {α : Type} (a : Array α) (k : Int) : Option α :=
   if h : 0 ≤ k ∧ k.toNat < a.size then some a[k.toNat] else none
 
 /-- `a[k]` at an integer key below `2^32 - 1`, the keys whose reads the translation models: the
 element, or `none` for `undefined` at a negative key or beyond the end. Other keys are stuck. -/
-@[inline] def read (a : Array Number) (k : Int) : Option (Option Number) :=
+@[inline] def read {α : Type} (a : Array α) (k : Int) : Option (Option α) :=
   if 0 ≤ k ∧ k < 2^32 - 1 then some (idx a k) else none
 
 /-- `===` between an array read and a Number. -/
@@ -208,11 +236,11 @@ element, or `none` for `undefined` at a negative key or beyond the end. Other ke
   | none => Number.nan
 
 /-- `a[k] = v` inside the array. -/
-@[inline] def upd (a : Array Number) (k : Int) (v : Number) : Option (Array Number) :=
+@[inline] def upd {α : Type} (a : Array α) (k : Int) (v : α) : Option (Array α) :=
   if 0 ≤ k ∧ k.toNat < a.size then some (a.set! k.toNat v) else none
 
 /-- `a.length`. -/
-@[inline] def len (a : Array Number) : Int := a.size
+@[inline] def len {α : Type} (a : Array α) : Int := a.size
 
 /-! ## Comparisons, as JavaScript's operators on Numbers -/
 

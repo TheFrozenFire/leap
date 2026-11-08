@@ -26,8 +26,8 @@ private partial def modelType (env : Environment) (type : Expr) : Bool :=
   | .forallE _ domain body _ => modelType env domain && modelType env body
   | _ =>
     let name := type.getAppFn.constName?.getD .anonymous
-    if name == ``Array || name == ``Prod then type.getAppArgs.all (modelType env)
-    else [``Number, ``JSString, ``Nat, ``Bool].contains name ||
+    if name == ``Array || name == ``Prod || name == ``Option then type.getAppArgs.all (modelType env)
+    else [``Number, ``JSString, ``Nat, ``Int, ``Bool, ``Unit].contains name ||
       (isStructure env name && env.contains (name.appendAfter "_fields"))
 
 /-- Registers the shallow declarations after elaborating generated commands. -/

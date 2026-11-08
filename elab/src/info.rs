@@ -481,15 +481,22 @@ impl Info {
         info.simp_sets = SimpSets::map(&dir.join("simp.bin"), stamp);
         info
     }
-    pub fn load(names: &mut Names, input: impl BufRead) -> Info {
+    /// The data `TermElab.lean meta` wrote to `dir`: `head.jsonl`, `i.jsonl` for each module in import order
+    /// (`modules.txt`), then `tail.jsonl`.
+    pub fn load(names: &mut Names, dir: &std::path::Path) -> Info {
+        let modules = std::fs::read_to_string(dir.join("modules.txt")).expect("modules.txt").lines().count();
+        let files = std::iter::once("head.jsonl".to_string()).chain((0..modules).map(|i| format!("{i}.jsonl"))).chain(["tail.jsonl".to_string()]);
         let mut info = Info::default();
-        for line in input.lines() {
-            let line = line.expect("read meta");
-            if line.is_empty() {
-                continue;
+        for f in files {
+            let input = std::io::BufReader::new(std::fs::File::open(dir.join(&f)).unwrap_or_else(|e| panic!("{f}: {e}")));
+            for line in input.lines() {
+                let line = line.expect("read meta");
+                if line.is_empty() {
+                    continue;
+                }
+                let v: Value = serde_json::from_str(&line).expect("meta line");
+                info.record(names, &v);
             }
-            let v: Value = serde_json::from_str(&line).expect("meta line");
-            info.record(names, &v);
         }
         for (i, e) in info.instances.iter().enumerate() {
             info.inst_index.insert(e.name, i as u32);

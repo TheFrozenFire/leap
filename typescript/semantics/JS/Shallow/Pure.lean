@@ -36,6 +36,7 @@ def binaryQ : BinaryOp → Value → Value → Option Value
   | .gt, x, y => (toNumberP x).bind fun a => (toNumberP y).map fun b => .bool (Number.lessThan b a == some true)
   | .le, x, y => (toNumberP x).bind fun a => (toNumberP y).map fun b => .bool (Number.lessThan b a == some false)
   | .ge, x, y => (toNumberP x).bind fun a => (toNumberP y).map fun b => .bool (Number.lessThan a b == some false)
+  | .add, .string a, .string b => some (.string (a ++ b))
   | .add, x, y => (toNumberP x).bind fun a => (toNumberP y).map fun b => .number (Number.add a b)
   | .sub, x, y => (toNumberP x).bind fun a => (toNumberP y).map fun b => .number (Number.sub a b)
   | .mul, x, y => (toNumberP x).bind fun a => (toNumberP y).map fun b => .number (Number.mul a b)
@@ -179,9 +180,11 @@ theorem run_binaryQ {op : BinaryOp} {x y v : Value} (h : binaryQ op x y = some v
     obtain ⟨a, ha, b, hb, rfl⟩ := h
     rw [run_compare ha hb _ (by simp)]
   case add =>
-    simp only [binaryQ, Option.bind_eq_some_iff, Option.map_eq_some_iff] at h
-    obtain ⟨a, ha, b, hb, rfl⟩ := h
-    exact run_add ha hb
+    cases x <;> cases y <;> first
+      | (simp only [binaryQ, Option.some.injEq] at h; subst h; exact JS.Logic.run_binaryOp (by simp [binaryP]))
+      | (simp only [binaryQ, Option.bind_eq_some_iff, Option.map_eq_some_iff] at h
+         obtain ⟨a, ha, b, hb, rfl⟩ := h
+         exact run_add ha hb)
   case sub | mul | div | sar =>
     simp only [binaryQ, Option.bind_eq_some_iff, Option.map_eq_some_iff] at h
     obtain ⟨a, ha, b, hb, rfl⟩ := h

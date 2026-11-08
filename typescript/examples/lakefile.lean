@@ -45,9 +45,6 @@ lean_lib Sorting where
 lean_lib Generated where
   extraDepTargets := #[`generatedSources, `generator, `parser, `serializer, `contracts, `specDeclaration]
 
-lean_lib Lib where
-  weakLeanArgs := #["-j1"]
-
 @[default_target]
 lean_lib TheAlgorithms where
   weakLeanArgs := #["-j1"]
@@ -61,13 +58,6 @@ input_dir shallowSources where
   path := "thealgorithms/shallow"
   text := true
 
-input_file shallowGenerator where
-  path := "../parse/shallow.ts"
-  text := true
-
 lean_lib TheAlgorithmsShallow where
   weakLeanArgs := #["-j1"]
-  extraDepTargets := #[`shallowSources, `shallowGenerator, `parser, `serializer]
-
-lean_lib TheAlgorithmsShallowProofs where
-  weakLeanArgs := #["-j1"]
+  extraDepTargets := #[`shallowSources, `generator, `parser, `serializer, `contracts, `specDeclaration]

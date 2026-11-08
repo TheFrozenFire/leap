@@ -56,7 +56,7 @@ theorem pure_var {α : Type} [Slotted α] {sl : Slot ν} (hsl : sl ∈ scs.flatt
   intro L E es s st a h ha
   cases ha
   refine ⟨by simp only [evalP]; rw [h.read hsl hinit, hget, Slotted.enc_toS], ?_⟩
-  exact Slotted.ok_of_toS _ fun k hk => h.ints sl.var ⟨sl, hsl, rfl, hinit⟩ k ((hget s).trans hk)
+  exact (Slotted.ok_iff _).1 (hget s ▸ h.oks sl.var ⟨sl, hsl, rfl, hinit⟩)
 
 /-- A literal integer. -/
 theorem pure_int (k : Int) {n : Number} (hn : Number.ofInt k = n) (hk : k.natAbs ≤ 2^53) :
@@ -113,13 +113,13 @@ theorem pure_toNum {e : Expr} {f : σ → Option Int} (h : SimPure Δ scs e f) :
   obtain ⟨k, hk, rfl⟩ := ha
   exact ⟨(h L E es s st k hr hk).1, trivial⟩
 
-/-- An array read used as a Number value: stuck at `undefined`. -/
-theorem pure_defined {e : Expr} {f : σ → Option (Option Number)} (h : SimPure Δ scs e f) :
+/-- An array read used as a value of its element type: stuck at `undefined`. -/
+theorem pure_defined {α : Type} [Prim α] {e : Expr} {f : σ → Option (Option α)} (h : SimPure Δ scs e f) :
     SimPure Δ scs e (fun s => (f s).bind id) := by
   intro L E es s st a hr ha
   simp only [Option.bind_eq_some_iff, id] at ha
   obtain ⟨r, hr', rfl⟩ := ha
-  exact ⟨(h L E es s st _ hr hr').1, trivial⟩
+  exact ⟨(h L E es s st _ hr hr').1, Prim.okay _⟩
 
 section binary
 
@@ -337,7 +337,8 @@ theorem pure_narith {α β : Type} [Numeric α] [Numeric β] {f₁ : σ → Opti
     trivial⟩
 
 theorem binaryQ_add (x y : Value) (a b : Number) (ha : toNumberP x = some a) (hb : toNumberP y = some b) :
-    binaryQ .add x y = some (.number (Number.add a b)) := by simp [binaryQ, ha, hb]
+    binaryQ .add x y = some (.number (Number.add a b)) := by
+  cases x <;> cases y <;> simp_all [binaryQ, toNumberP]
 theorem binaryQ_sub (x y : Value) (a b : Number) (ha : toNumberP x = some a) (hb : toNumberP y = some b) :
     binaryQ .sub x y = some (.number (Number.sub a b)) := by simp [binaryQ, ha, hb]
 theorem binaryQ_mul (x y : Value) (a b : Number) (ha : toNumberP x = some a) (hb : toNumberP y = some b) :
@@ -387,9 +388,17 @@ theorem findPropertyP_beyond {st : State} {l : Loc} {vals : List Value} (hw : Wo
   rw [findPropertyP_proto h (arrayPrefix_ownProperty_beyond (h.length_le hw) hi hi') rfl rfl (h.proto_lt hw)]
   exact findPropertyP_arrayPrototype_index hw hi'
 
+/-- An array variable resolves to its location. -/
+theorem RepL.read_obj {L : ν → Loc} {E : EnvLoc} {es : List EnvLoc} {s : σ} {st : State}
+    (hr : RepL Δ L (E :: es) scs s st) {sl : Slot ν} (hsl : sl ∈ scs.flatten) (hinit : sl.init = true)
+    {v : SVal} (hv : Vars.val s sl.var = v) (ho : v.isObj = true) :
+    lookupVar st E (VarNames.name sl.var) = some (.object (L sl.var)) := by
+  rw [hr.read hsl hinit, hv, SVal.enc_obj ho]
+
 /-- `a[k]` of an array variable at an integer key below `2^32 - 1`. -/
-theorem pure_index {sl : Slot ν} (hsl : sl ∈ scs.flatten) (hinit : sl.init = true) (get : σ → Array Number)
-    (hget : ∀ s, Vars.val s sl.var = .arr (get s)) {e : Expr} {f : σ → Option Int} (hk : SimPure Δ scs e f) :
+theorem pure_index {α : Type} [Prim α] {sl : Slot ν} (hsl : sl ∈ scs.flatten) (hinit : sl.init = true)
+    (get : σ → Array α) (hget : ∀ s, Vars.val s sl.var = .arr ((get s).toList.map Enc.enc)) {e : Expr}
+    {f : σ → Option Int} (hk : SimPure Δ scs e f) :
     SimPure Δ scs (.index (.ident (VarNames.name sl.var)) e) (fun s => (f s).bind fun k => read (get s) k) := by
   intro L E es s st c hr hc
   simp only [Option.bind_eq_some_iff] at hc
@@ -398,34 +407,36 @@ theorem pure_index {sl : Slot ν} (hsl : sl ∈ scs.flatten) (hinit : sl.init = 
   simp only [read] at hc; split at hc <;> cases hc
   rename_i hb
   refine ⟨?_, trivial⟩
-  have hl := hr.read hsl hinit
-  rw [hget] at hl
-  obtain ⟨hd, -⟩ := hr.arrays sl.var ⟨sl, hsl, rfl, hinit⟩ _ (hget s)
-  have hsize := hd.size_le hr.world
+  have hl := hr.read_obj hsl hinit (hget s) rfl
+  have hd : DenseArray st (L sl.var) ((get s).toList.map Enc.enc) := hr.holds ⟨sl, hsl, rfl, hinit⟩ (hget s) rfl
+  have hsize := hd.length_le hr.world
+  simp only [List.length_map, Array.length_toList] at hsize
   have hkey : Number.ofInt k = Number.ofNat k.toNat := by rw [Number.ofNat_eq_ofInt, Int.toNat_of_nonneg hb.1]
-  simp only [evalP, hl, SVal.enc, Option.bind_some, ek, Enc.enc, hkey]
+  simp only [evalP, hl, Option.bind_some, ek, Enc.enc, hkey]
   by_cases hin : 0 ≤ k ∧ k.toNat < (get s).size
   · simp only [idx, hin, and_self, ↓reduceDIte]
-    rw [hd.getMemberP_index hsize hin.2]
+    rw [hd.getMemberP_index (by simpa using hsize) (by simpa using hin.2)]
+    simp
   · simp only [idx, hin, ↓reduceDIte]
     have hge : (get s).size ≤ k.toNat := by omega
     simp only [getMemberP, propertyKeyP, Option.bind_some, Number.toJSString_ofNat (show k.toNat < 2^52 by omega)]
     rw [getPropP, show PropertyKey.string (JSString.ofNat k.toNat) = .ofNat k.toNat from rfl,
-      findPropertyP_beyond hr.world hd.dense (by simpa using hge) (by omega)]
+      findPropertyP_beyond hr.world hd (by simpa using hge) (by omega)]
     rfl
 
 /-- `a.length` of an array variable. -/
-theorem pure_length {sl : Slot ν} (hsl : sl ∈ scs.flatten) (hinit : sl.init = true) (get : σ → Array Number)
-    (hget : ∀ s, Vars.val s sl.var = .arr (get s)) :
+theorem pure_length {α : Type} [Prim α] {sl : Slot ν} (hsl : sl ∈ scs.flatten) (hinit : sl.init = true)
+    (get : σ → Array α) (hget : ∀ s, Vars.val s sl.var = .arr ((get s).toList.map Enc.enc)) :
     SimPure Δ scs (.member (.ident (VarNames.name sl.var)) "length") (fun s => some (len (get s))) := by
   intro L E es s st c hr hc
   cases hc
-  have hl := hr.read hsl hinit
-  rw [hget] at hl
-  obtain ⟨hd, -⟩ := hr.arrays sl.var ⟨sl, hsl, rfl, hinit⟩ _ (hget s)
-  have hsize := hd.size_le hr.world
+  have hl := hr.read_obj hsl hinit (hget s) rfl
+  have hd : DenseArray st (L sl.var) ((get s).toList.map Enc.enc) := hr.holds ⟨sl, hsl, rfl, hinit⟩ (hget s) rfl
+  have hsize := hd.length_le hr.world
+  simp only [List.length_map, Array.length_toList] at hsize
   refine ⟨?_, by show ((get s).size : Int).natAbs ≤ 2^53; omega⟩
-  simp only [evalP, hl, SVal.enc, Option.bind_some, hd.getMemberP_length, Enc.enc, len]
+  simp only [evalP, hl, Option.bind_some, hd.getMemberP_length, Enc.enc, len, List.length_map,
+    Array.length_toList]
   rfl
 
 end binary

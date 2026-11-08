@@ -24,19 +24,32 @@ verify_ts "generated/records.ts"
 verify_ts "generated/inPlace.ts"
 verify_ts "generated/mutual.ts"
 
-/-- `ts_auto` does not induct over mutual recursion: the residual postcondition of `evenLength`, by strong induction on the length. -/
+/-- The length predicates compute the parity of the length, by induction on it. -/
+theorem evenLength_oddLength (n : Nat) : ∀ xs : Array JS.Number, xs.size = n →
+    evenLength xs = some (decide (n % 2 = 0)) ∧ oddLength xs = some (decide (n % 2 = 1)) := by
+  induction n with
+  | zero =>
+    intro xs h
+    constructor
+    · unfold evenLength; simp only [ts_model, evenLength.body]; ts_exec []
+    · unfold oddLength; simp only [ts_model, oddLength.body]; ts_exec []
+  | succ n ih =>
+    intro xs h
+    have ht := ih (xs.extract 1 xs.size) (by simp [h])
+    constructor
+    · unfold evenLength; simp only [ts_model, evenLength.body]; ts_exec []
+      all_goals ts_auto [] []
+    · unfold oddLength; simp only [ts_model, oddLength.body]; ts_exec []
+      all_goals ts_auto [] []
+
+/-- `ts_auto` does not induct over mutual recursion: the residual postcondition of `evenLength`, from the parity of the length. -/
 theorem evenLength.ensures_1 := by
-  generalize hn : xs.size = n
-  induction n using Nat.strongRecOn generalizing xs with
-  | _ n ih =>
-    conv => lhs; rw [evenLength]
-    conv => rhs; rw [oddLength]
-    by_cases h : xs.size = 0
-    · simp only [h, ↓reduceDIte, Bool.not_false]
-    · simp only [h, ↓reduceDIte]
-      have ht : (xs.extract 1 xs.size).size < n := by simp [Array.size_extract]; omega
-      have hi := ih _ ht (xs.extract 1 xs.size) rfl
-      cases he : evenLength (xs.extract 1 xs.size) <;>
-        cases ho : oddLength (xs.extract 1 xs.size) <;> simp_all only [Bool.not_false, Bool.not_true]
+  intro r hr
+  have h := evenLength_oddLength xs.size xs rfl
+  rw [h.1] at hr
+  cases hr
+  rw [h.2]
+  simp only [Option.some.injEq, decide_eq_true_eq]
+  omega
 
 end Generated

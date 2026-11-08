@@ -1,3 +1,3 @@
-import JS.Shallow.Verify
+import JS.Verify
 
-verify_shallow "../thealgorithms/shallow/interpolation_search.ts"
+verify_ts "../thealgorithms/shallow/interpolation_search.ts"

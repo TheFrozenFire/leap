@@ -1,6 +1,6 @@
 # Verification library
 
-`import JS.Verify.Lib` supplies the shared facts for generated TypeScript models. Both `JS.Verify` and `JS.Shallow.Verify` import it. Array, list, invariant and Boolean-comparison lemmas are in `JS.Verify.Lib`; raw Number facts are in `JS.Number`. All proofs use Lean's standard library.
+`import JS.Verify.Lib` supplies the shared facts for generated TypeScript models. `JS.Verify` imports it. Array, list, invariant and Boolean-comparison lemmas are in `JS.Verify.Lib`; raw Number facts are in `JS.Number`. All proofs use Lean's standard library.
 
 ```lean
 import JS.Verify.Lib
@@ -146,6 +146,9 @@ The following names are in `JS.Verify.Lib`. Length, lookup, membership and count
 | `noNaN_push`, `noNaN_append` | No-NaN pushes and concatenations decompose into conditions on their inputs. |
 | `noNaN_extract`, `noNaN_swap` | Slices and in-bounds swaps preserve the no-NaN property. |
 | `noNaN_set` | An in-bounds write of a non-NaN value preserves the no-NaN property. |
+| `isSorted_some_iff` | The `Option`-valued models of recursive `isSorted`/`isSortedFrom` contract functions decide canonical sortedness. |
+| `sorted_bang_iff` | The contracts' quantified sortedness over `xs[i]!`, with curried ranges, is sortedness. |
+| `noNaN_bang_iff` | The contracts' `forall(i, i < xs.length, !Number.isNaN(xs[i]))` over `xs[i]!` is `NoNaN`. |
 
 ## Sorting invariants and termination
 
@@ -167,6 +170,7 @@ The following names are in `JS.Verify.Lib`. Length, lookup, membership and count
 | `inversionCount` | The array measure is the inversion count of its list. |
 | `inversionCount_swap_adjacent` | An adjacent inverted array swap removes exactly one inversion. |
 | `inversionCount_swap_adjacent_lt` | The adjacent inverted swap strictly decreases the array measure. |
+| `bounds_bang_iff` | The contracts' merge bound, with integer counters and reads `xs[k]!`, equals the membership-based suffix bound. |
 
 ## Compositional model evaluation
 

@@ -5,6 +5,10 @@
  * @return {number[]} - The sorted array.
  * @see [Insertion Sort](https://www.freecodecamp.org/news/sorting-algorithms-explained-with-examples-in-python-java-and-c#insertion-sort)
  * @example insertionSort([8, 3, 5, 1, 4, 2]) = [1, 2, 3, 4, 5, 8]
+ * @requires forall(i, i < arr.length, !Number.isNaN(arr[i]))
+ * @ensures same(result, arr)
+ * @ensures permutation(result, old(arr))
+ * @ensures forall(a, a < result.length, forall(b, a < b && b < result.length, result[a] <= result[b]))
  */
 
 export function insertionSort(arr: number[]): number[] {
