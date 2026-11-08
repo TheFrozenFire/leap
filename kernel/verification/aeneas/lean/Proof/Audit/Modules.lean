@@ -953,12 +953,15 @@ import Proof.Nbe.ScalarBinderFootprint
 import Proof.Nbe.Scope
 import Proof.Nbe.SemanticAgree
 import Proof.Nbe.SemanticCases
+import Proof.Nbe.SemanticComplete
+import Proof.Nbe.SemanticCompleteRuns
 import Proof.Nbe.SemanticFresh
 import Proof.Nbe.SemanticFreshInv
 import Proof.Nbe.SemanticInst
 import Proof.Nbe.SemanticLeaf
 import Proof.Nbe.SemanticLemmas
 import Proof.Nbe.SemanticLiterals
+import Proof.Nbe.SemanticLocality
 import Proof.Nbe.SemanticObstruction
 import Proof.Nbe.SemanticReading
 import Proof.Nbe.SemanticReady
