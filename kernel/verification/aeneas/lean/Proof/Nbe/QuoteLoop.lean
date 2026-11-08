@@ -64,7 +64,7 @@ theorem quote_loop_body (W : World) (names : verified_arena.Arena env.NameKey)
               have readH := headRead.mono st1.reading
               obtain ⟨⟨index, terms⟩, constructed, call⟩ := bind_eq_ok call
               have nodePost := quote_node gate hi1 (node := .App e value) (by
-                intro assignment valid
+                intro assignment _ valid
                 obtain ⟨hn, storedH, _⟩ := Terms.exprReads_node readH
                 obtain ⟨an, storedA, _⟩ := Terms.exprReads_node readA
                 obtain ⟨HH, hh⟩ := valid.reads e hn storedH
@@ -104,7 +104,7 @@ theorem quote_loop_body (W : World) (names : verified_arena.Arena env.NameKey)
             obtain ⟨ln, namedLean, cnameEq⟩ := nameRead
             obtain ⟨⟨index, terms⟩, constructed, call⟩ := bind_eq_ok call
             have nodePost := quote_node gate inv (node := .Proj n i e) (by
-              intro assignment valid
+              intro assignment _ valid
               obtain ⟨hn, stored, _⟩ := Terms.exprReads_node headRead
               obtain ⟨HH, hh⟩ := valid.reads e hn stored
               exact ⟨.proj (ConLeche.Name.ofLeanName ln) i.val HH, .proj namedLean hh⟩) constructed

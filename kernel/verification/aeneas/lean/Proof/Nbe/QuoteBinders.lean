@@ -103,7 +103,7 @@ theorem quote_continuation_binder (W : World) (names : verified_arena.Arena env.
             cases Result.ok_injective call
             have readA2 := readA.mono st2.reading
             have nodePost := quote_node gate hi2 (by
-              intro assignment valid
+              intro assignment _ valid
               obtain ⟨an, storedA, _⟩ := Terms.exprReads_node readA2
               obtain ⟨bn, storedB, _⟩ := Terms.exprReads_node readB
               obtain ⟨AA, aa⟩ := valid.reads de an storedA

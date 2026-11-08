@@ -36,7 +36,7 @@ theorem quote_continuation_sort (W : World) (names : verified_arena.Arena env.Na
       export_level_quote gate inv levelRead exported
     obtain ⟨level, reading, same⟩ := result1 j rfl
     apply QuotePost.trans wx1 st1 wf1 si1 hg1 hf1 hs1
-    apply (quote_node gate hi1 (fun _ _ => ⟨.sort level, .sort reading⟩) constructed).mono
+    apply (quote_node gate hi1 (fun _ _ _ => ⟨.sort level, .sort reading⟩) constructed).mono
     intro W' Δ' G' R result hr
     exact ⟨.sort level, hr _ _ (.sort reading), .sort same⟩
 

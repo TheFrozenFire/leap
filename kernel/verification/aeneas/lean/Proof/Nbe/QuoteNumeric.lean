@@ -40,7 +40,7 @@ theorem quote_continuation_nat (W : World) (names : verified_arena.Arena env.Nam
     simp only [alloc.sync.Arc.clone, lift, bind_ok] at call
     obtain ⟨⟨index, terms⟩, constructed, call⟩ := bind_eq_ok call
     cases Result.ok_injective call
-    apply (quote_node gate inv (fun _ _ => ⟨.lit (.natVal n), .nat numerical⟩) constructed).mono
+    apply (quote_node gate inv (fun _ _ _ => ⟨.lit (.natVal n), .nat numerical⟩) constructed).mono
     intro W' Δ' G' R result hr
     exact ⟨.lit (.natVal n), hr _ _ (.nat numerical), .nat⟩
 

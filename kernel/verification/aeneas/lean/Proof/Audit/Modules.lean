@@ -768,6 +768,7 @@ import Proof.Nbe.QuoteExportLevel
 import Proof.Nbe.QuoteGuard
 import Proof.Nbe.QuoteLeaves
 import Proof.Nbe.QuoteLoop
+import Proof.Nbe.QuoteNeutral
 import Proof.Nbe.QuoteNode
 import Proof.Nbe.QuoteNumeric
 import Proof.Nbe.QuoteSort
@@ -1010,6 +1011,7 @@ import Proof.Terms.Interning
 import Proof.Terms.Invariant
 import Proof.Terms.LeafFlags
 import Proof.Terms.LevelEquiv
+import Proof.Terms.LocalAssignment
 import Proof.Terms.Memo
 import Proof.Terms.Metadata
 import Proof.Terms.NodeEq
