@@ -64,6 +64,36 @@ theorem BoundReadingEq.constructor {a : ConLeche.ConstantInfo} {cv : ConLeche.Co
     obtain ⟨_, rfl, rfl⟩ := ConLeche.ConstantInfo.ctorInfo.inj hi
     exact ⟨actual, rfl⟩
 
+private theorem level_subst_empty (u : ConLeche.Level) :
+    ConLeche.Level.subst [] [] u = u := by
+  induction u <;> simp_all [ConLeche.Level.subst, ConLeche.Level.subst.go]
+
+private theorem instantiate_empty (e : ConLeche.Expr) :
+    e.instantiateLevelParams [] [] = e := by
+  have hl : ConLeche.Level.subst [] [] = id := funext level_subst_empty
+  induction e <;> simp_all [ConLeche.Expr.instantiateLevelParams, hl]
+
+private theorem instantiateSignature_empty (cv : ConLeche.ConstantVal)
+    (hp : cv.levelParams = []) : instantiateSignature cv [] = cv := by
+  cases cv
+  simp_all [instantiateSignature, instantiate_empty]
+
+private theorem instantiateReading_empty (ci : ConLeche.ConstantInfo)
+    (hp : ci.toConstantVal.levelParams = []) : instantiateReading ci [] = ci := by
+  cases ci <;> simp only [ConLeche.ConstantInfo.toConstantVal] at hp <;>
+    simp [instantiateReading, instantiateSignature_empty _ hp, hp, instantiate_empty]
+
+/-- A bound reading of a parameter-free reference differs only in its
+reducibility hint; positional binding introduces no renaming in this case. -/
+theorem BoundReadingEq.parameter_free {a b : ConLeche.ConstantInfo}
+    (h : BoundReadingEq a b) (hp : b.toConstantVal.levelParams = []) : ReadingEq a b := by
+  have ha : a.toConstantVal.levelParams = [] := by
+    apply List.eq_nil_of_length_eq_zero
+    rw [h.1, hp]
+    rfl
+  have hi := h.2 [] (by rw [ha]; rfl)
+  simpa only [instantiateReading_empty a ha, instantiateReading_empty b hp] using hi
+
 /-- The types read identically after positional universe instantiation. -/
 theorem BoundReadingEq.type {a b : ConLeche.ConstantInfo} (h : BoundReadingEq a b)
     (us : List ConLeche.Level) (hu : us.length = a.toConstantVal.levelParams.length) :

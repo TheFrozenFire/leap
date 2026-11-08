@@ -70,6 +70,40 @@ end BlockDeclarationKey
 
 namespace InstalledInductiveModel
 
+/-- A parameter-free fieldless constructor's stored result type identifies
+the family that lists it. The declaration-keyed constructor facts retain this
+owner even though the denotation image of a constructor erases its raw parent
+handle. -/
+theorem fieldless_owner {image : Env} {cval : Name → (Name → Nat) → V}
+    (installed : InstalledInductiveModel image cval)
+    {n a result : Name} {cv cvA : ConstantVal} {caps : IndCaps}
+    (hind : image.find? n = some (.indInfo cv caps)) (ha : a ∈ caps.ctors)
+    (hca : image.find? a = some (.ctorInfo cvA 0 0)) (hp : cvA.levelParams = [])
+    (ht : cvA.type = .const result []) : n = result := by
+  obtain ⟨data, _, hmem, _, key, _⟩ := installed.coverage n cv caps hind
+  obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hmem
+  have member : i < data.k := by rw [key.members]; exact (List.getElem?_eq_some_iff.mp hi).1
+  have component : i < data.N := by simp only [Model.BlockData.N]; omega
+  have name : data.memberName i = n := by
+    simp [Model.BlockData.memberName, List.getD_eq_getElem?_getD, hi]
+  obtain ⟨cv', caps', lookup, _, _, constructors, _⟩ := key.formers i member
+  rw [name, hind] at lookup
+  cases Option.some.inj lookup
+  obtain ⟨ctor, hctor, hctorName⟩ := List.mem_map.mp (constructors ▸ ha)
+  obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp hctor
+  have facts := key.constructors i component j ctor hj
+  have lookup := facts.1
+  rw [hctorName, hca] at lookup
+  obtain ⟨cvEq, parameters, fields⟩ := ConstantInfo.ctorInfo.inj (Option.some.inj lookup)
+  obtain ⟨domains, indices, residual, _⟩ := facts.2.2.resid
+  rw [← cvEq, ← parameters, ← fields, hp, ht] at residual
+  simp only [Nat.zero_add, Expr.stripPis] at residual
+  have head := congrArg (fun pair : List Expr × Expr => pair.2.getAppFn)
+    (Option.some.inj residual)
+  have same : Expr.const result [] = Expr.const n [] := by
+    simpa [Expr.getAppFn_mkAppN, Expr.getAppFn, name] using head
+  exact (Expr.const.inj same).1.symm
+
 /-- A fieldless constructor without parameters denotes its block's injection
 at the declared empty spine, through the constructed constant valuation. -/
 theorem fieldless_value {image : Env} {cval : Name → (Name → Nat) → V}
