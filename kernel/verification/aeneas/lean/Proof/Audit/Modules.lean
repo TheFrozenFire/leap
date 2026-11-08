@@ -867,6 +867,7 @@ import Proof.Nbe.ProvenanceNative
 import Proof.Nbe.ProvenanceOrder
 import Proof.Nbe.ProvenanceOrderCases
 import Proof.Nbe.ProvenanceProj
+import Proof.Nbe.ProvenanceRename
 import Proof.Nbe.ProvenanceSlot
 import Proof.Nbe.QuotFootprint
 import Proof.Nbe.QuoteBinder
