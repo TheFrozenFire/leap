@@ -767,6 +767,7 @@ import Proof.Nbe.QuoteComposition
 import Proof.Nbe.QuoteExportLevel
 import Proof.Nbe.QuoteGuard
 import Proof.Nbe.QuoteLeaves
+import Proof.Nbe.QuoteLoop
 import Proof.Nbe.QuoteNode
 import Proof.Nbe.QuoteNumeric
 import Proof.Nbe.QuoteSort
