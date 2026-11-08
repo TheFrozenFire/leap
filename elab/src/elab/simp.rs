@@ -613,7 +613,8 @@ impl<C: Core> Elab<C> {
             }
             E::Lam(..) => self.with_parent(ctx, e, |me, ctx| me.simp_lambda(ctx, e)),
             E::Pi(..) => self.with_parent(ctx, e, |me, ctx| me.simp_forall(ctx, e)),
-            E::Proj(..) | E::Let(..) => Ok(SRes { expr: self.dsimp(ctx, e)?, proof: None }),
+            E::Proj(..) => self.simp_proj(ctx, e),
+            E::Let(..) => Ok(SRes { expr: self.dsimp(ctx, e)?, proof: None }),
             E::Const(..) => Ok(SRes::same(self.reduce_step(ctx, e)?)),
             E::MVar(_) => Ok(SRes::same(self.m.instantiate_mvars(e))),
             E::MData(kv, x) => {
@@ -630,6 +631,40 @@ impl<C: Core> Elab<C> {
             }
             _ => Ok(SRes::same(e)),
         }
+    }
+
+    /// Lean's `simpProj`: a projection of a constructor reduced, else its structure simplified when the
+    /// projection's type does not depend on it (the proof by `Eq.ndrec` on `fun s => e = s.i`), else `dsimp`.
+    fn simp_proj(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<SRes> {
+        let E::Proj(sn, i, s) = self.m.st_ref().get(e) else { unreachable!() };
+        let c = self.m.with_transparency(T::Reducible, |m| m.whnf(s));
+        if let Some(v) = self.m.project_core(c, i) {
+            return Ok(SRes::same(v));
+        }
+        let st = self.m.infer(s)?;
+        let saved = self.m.lctx();
+        let motive = (|| {
+            let xn = self.m.n("s");
+            let x = self.m.push_local(xn, st, None, BI::Default, false);
+            let p = self.m.st().mk(E::Proj(sn, i, x));
+            let pt = self.m.infer(p)?;
+            let xi = self.m.fvar_id(x);
+            if self.fvars_of(pt).contains(&xi) {
+                return Ok(None);
+            }
+            let eq = self.mk_eq(e, p)?;
+            let motive = self.m.mk_lambda(&[x], eq)?;
+            Ok(self.m.is_type_correct(motive).then_some(motive))
+        })();
+        self.m.set_lctx(saved);
+        let Some(motive) = motive? else { return Ok(SRes { expr: self.dsimp(ctx, e)?, proof: None }) };
+        let r = self.simp(ctx, s)?;
+        let e_new = self.m.st().mk(E::Proj(sn, i, r.expr));
+        let Some(h) = r.proof else { return Ok(SRes::same(e_new)) };
+        let refl = self.mk_eq_refl(e)?;
+        let u = self.m.get_level(st)?;
+        let h_new = self.mk_const_app("Eq.ndrec", &[crate::level::LevelStore::ZERO, u], &[st, s, motive, refl, r.expr, h]);
+        Ok(SRes { expr: e_new, proof: Some(h_new) })
     }
 
     /// The first `@[congr]` theorem for `e`'s head constant that rewrites a part of `e`.
