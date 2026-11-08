@@ -206,7 +206,7 @@ Remaining, by owner:
 - Store primitives outside the fixed-point block: `NeedsBE.NatSpec`, `NeutralAppSpec`, `NamedSpec`, `KeyEnvSpec`, `KeyEnvPrefixSpec`, `ImportLevelSpec`, `SubstLevelSpec`, `ConstLevelsSpec`, `SubstListSpec`, `ConstantSpec`, `LiteralSpec`; `NeedsBR.SubstRootSpec`, `ShiftRightSpec`; `NeedsBC.AbsentArgumentsSpec`, `SameClosureSpec`, `EqualCacheReplaySpec`, `RecordCongruenceSpec`, `RecordComparisonsSpec`, `NatConstructorSpec`, `NatPredecessorSpec`; and the typing package's helper obligations for the same primitives: `NeedsBT.HeadValueBT`, `PiUsesBinderBT`, `UnusedValueBT`, `ImportLevelBT`, `SubstLevelBT`, `ConstLevelsBT`, `SubstListBT`, `ScopeIndependentInferBT`, `InferAgreementBT`.
 - Stronger recursive contracts: `NeedsBE.WhnfFootprintSpec`, `CheckedTypeFootprintSpec`, `StringListBT`, `ConvNamedBT`, as specified in `CoreObligations`. The common-key application specifications follow from `CoreSpec`.
 - String model: `NeedsBE.StringIteratorSpec`.
-- Installer and checker: `ConstructorFieldsBound`, `NeedsBE.InstallerTermsScoped`, `Needs.CheckerInitialization`, and `Inv` at engine creation, including `WorldMatches.natConstructors`, `storage` and `environment`. `ConstructorArityBound.lean` bounds fields and identifies generated field counts from a source-arity certificate; establishing and threading that certificate through the complete checker remains an installer obligation.
+- Installer and checker: `ConstructorFieldsBound`, `Needs.CheckerInitialization`, and `Inv` at engine creation, including `storage` and `environment`. `ConstructorArityBound.lean` bounds fields and identifies generated field counts from a source-arity certificate; establishing and threading that certificate through the complete checker remains an installer obligation.
 - Reader: `NeedsBE.ReaderTermsScoped`, `EntryPrefixSpec`.
 - Levels: `NeedsBE.WorldLevelConstruction`.
 - Native package (NAT), for the provenance simulation: the known-constant clauses of `ReductionWF` (`boolCtor`, `stringCtor`, `charNotSucc`); `AuthorizedMeaning`, `BoolObservation` and `NatObservation` (`ProvenanceNative.lean`).
@@ -223,3 +223,5 @@ Remaining, by owner:
 `Terms/Rebinding.lean` proves `Terms.StoreInvariant.rebind` for every total target assignment, including syntax metadata, scope caches, instance caches and canonical free names. `CheckerAmbientReset.lean` uses it at checker creation and ambient phase changes; active-input readings retain their separate telescope agreement.
 
 `DefinitionSyntax.lean` derives `NeedsBR.DefinitionSyntaxSpec` from the invariant's installed declaration readings.
+
+`InstallerTermScope.lean` derives `NeedsBE.InstallerTermsScoped` from active-telescope readings and `Inv`; closed installed syntax satisfies the same bound in every active telescope.

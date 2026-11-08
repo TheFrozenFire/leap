@@ -75,6 +75,7 @@ import Proof.Inductive.HistoryBridge
 import Proof.Inductive.InputPreparationFrame
 import Proof.Inductive.InputScoping
 import Proof.Inductive.Install
+import Proof.Inductive.InstallerTermScope
 import Proof.Inductive.InstantiateParameters
 import Proof.Inductive.IteratorFind
 import Proof.Inductive.IteratorQuantifiers
