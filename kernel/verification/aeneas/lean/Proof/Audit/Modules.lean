@@ -732,9 +732,11 @@ import Proof.Nbe.InferBinderLevelPrefix
 import Proof.Nbe.InferBinderPrefix
 import Proof.Nbe.InferBranchesBT
 import Proof.Nbe.InferCacheBT
+import Proof.Nbe.InferCachePrefixBT
 import Proof.Nbe.InferCachedBT
 import Proof.Nbe.InferCachedMainBT
 import Proof.Nbe.InferCachedPartsBT
+import Proof.Nbe.InferCachedPrefixBT
 import Proof.Nbe.InferCompoundBT
 import Proof.Nbe.InferCompoundPartsBT
 import Proof.Nbe.InferConstBT
