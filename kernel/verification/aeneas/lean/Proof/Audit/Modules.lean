@@ -143,6 +143,7 @@ import Proof.Inductive.ReverseRemaining
 import Proof.Inductive.RollbackDeclarations
 import Proof.Inductive.RuleApplications
 import Proof.Inductive.RuleChecking
+import Proof.Inductive.RuleTemplateObstruction
 import Proof.Inductive.SameTerm
 import Proof.Inductive.SpineExpressions
 import Proof.Inductive.SuppliedChecking
