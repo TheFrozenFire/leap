@@ -693,6 +693,9 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O
         open.insert(i);
     }
     let writes: Vec<u32> = fresh.iter().copied().chain(decls.iter().copied().filter(|&i| assigned_now(rt, i))).collect();
+    if rt.trace_frames {
+        eprintln!("[write] declares {decls:?}, assigns {writes:?}");
+    }
     for i in writes {
         open.remove(&i);
         if rt.host.elab().m.delayed(i).is_some() {
