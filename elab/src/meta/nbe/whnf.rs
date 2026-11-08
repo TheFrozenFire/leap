@@ -85,8 +85,9 @@ impl Nbe {
     }
     /// Whether `whnfCore` may reduce an application of `c`: a matcher, recursor, quotient
     /// operation or auxiliary recursor.
-    /// It only routes to the reduction, which looks the constant up, so it reads the environment
-    /// directly; it is memoized for the declaration, whose auxiliary constants may shadow others.
+    /// It only routes to the reduction, which looks the constant up, so it reads the declaration's
+    /// auxiliary constants and the environment directly; it is memoized for the declaration, whose
+    /// auxiliary constants may shadow others.
     fn v_whnf_core_head(&mut self, c: Name) -> bool {
         const BITS: u32 = 12;
         if self.a.core_heads.is_empty() {
@@ -99,7 +100,7 @@ impl Nbe {
         }
         let r = self.info.matchers.contains_key(&c)
             || self.info.aux_recursors.contains(&c)
-            || matches!(self.env.get(c).map(|ci| &ci.kind), Some(Kind::Rec { .. } | Kind::Quot(_)));
+            || matches!(self.aux_const(c).or_else(|| self.env.get(c)).map(|ci| &ci.kind), Some(Kind::Rec { .. } | Kind::Quot(_)));
         self.a.core_heads[slot] = (c.0, self.a.decl, r);
         r
     }

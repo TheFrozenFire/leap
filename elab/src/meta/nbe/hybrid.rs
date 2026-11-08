@@ -466,7 +466,7 @@ impl HeadKind {
         } else if m.st.names.prefix(c) == m.k.nat {
             HeadKind::NatOp
         } else {
-            match m.env.get(c).map(|ci| &ci.kind) {
+            match m.aux_const(c).or_else(|| m.env.get(c)).map(|ci| &ci.kind) {
                 Some(Kind::Rec { .. } | Kind::Quot(_)) => HeadKind::Recursor,
                 Some(Kind::Def { .. }) => match m.info.red(c) {
                     crate::info::Red::Reducible => HeadKind::Reducible,
