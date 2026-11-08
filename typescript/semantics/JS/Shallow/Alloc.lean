@@ -334,7 +334,8 @@ theorem evalP_extends {s s' : State} (hx : Extends s s') {env : EnvLoc} :
       obtain ⟨r, hb, x, hx', y, hy, hv⟩ := h
       exact ⟨r, mathBuiltin_extends hx hb, x, evalP_extends hx _ hx', y, evalP_extends hx _ hy, hv⟩
     · cases h
-  | .template _ _, v, h | .this, v, h | .array _, v, h | .object _, v, h | .function _, v, h
+  | .this, v, h => by simp only [evalP] at h ⊢; exact thisValueP_envs hx.env h
+  | .template _ _, v, h | .array _, v, h | .object _, v, h | .function _, v, h
   | .class _ _, v, h | .assign _ _ _, v, h | .update _ _ _, v, h
   | .superMember _, v, h | .superIndex _, v, h | .optionalChain _ _, v, h
   | .new _ _, v, h | .superCall _, v, h | .seq _ _, v, h | .yield _, v, h | .yieldStar _, v, h

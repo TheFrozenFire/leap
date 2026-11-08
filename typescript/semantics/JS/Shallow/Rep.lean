@@ -94,7 +94,8 @@ def SVal.Holds (st : State) (l : Loc) : SVal → Prop
   | .records rs => ∃ refs : List Loc, DenseArray st l (refs.map .object) ∧ refs.length = rs.length ∧
       ∀ p ∈ refs.zip rs, st.obj? p.1 = some (recordObject st.intrinsics.objectPrototype p.2)
   | .inst fs => ∃ P ls, ls.length = fs.length ∧ st.obj? l = some (recordObject P (instProps fs ls)) ∧
-      (∀ p ∈ fs.zip ls, p.1.2.isObj = true → p.1.2.FieldHolds st p.2 ∧ p.2 ≠ l) ∧ (objLocs fs ls).Nodup
+      (∀ p ∈ fs.zip ls, p.1.2.isObj = true → p.1.2.FieldHolds st p.2 ∧ p.2 ≠ l) ∧ (objLocs fs ls).Nodup ∧
+      (fs.map Prod.fst).Nodup
   | _ => True
 
 /-- The locations of the object fields of an instance at `l`, which only the instance refers to;

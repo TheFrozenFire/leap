@@ -157,6 +157,9 @@ structure Realm (s : State) : Prop where
 
   stringPrototype : ∃ o, s.obj? s.intrinsics.stringPrototype = some o ∧
     ∀ name ∈ stringMethodNames, HasBuiltinMethod s o (ofString name) ("String.prototype." ++ name)
+  arrayPopShift : ∃ o, s.obj? s.intrinsics.arrayPrototype = some o ∧
+    HasBuiltinMethod s o (ofString "pop") "Array.prototype.pop" ∧
+    HasBuiltinMethod s o (ofString "shift") "Array.prototype.shift"
 
 /-- A well-formed state whose realm has the certified built-ins. -/
 structure World (s : State) : Prop where
@@ -387,7 +390,7 @@ theorem HasArrayConstructor.extend {s s' : State} {o : Obj} (hx : Kept s s')
 theorem Realm.kept {s s' : State} (h : Realm s) (hx : Kept s s') : Realm s' := by
   obtain ⟨⟨oo, hoo, hop, hoi⟩, ⟨ao, hao, hap, hai, hpush, hslice, hctor, hiter⟩,
     ⟨io, hio, hnext, hiop, hior⟩, ⟨po, hpo, hpop, hpor⟩, hor, hfp, htt, hav, hpp,
-    ⟨g, b, m, mo, hg, hb, hbv, hm, hfloor⟩, ⟨so, hso, hsm⟩⟩ := h
+    ⟨g, b, m, mo, hg, hb, hbv, hm, hfloor⟩, ⟨so, hso, hsm⟩, ⟨ao', hao', hapop, hashift⟩⟩ := h
   have ho : ∀ {l o}, s.obj? l = some o → s'.obj? l = some o :=
     fun hl => (hx.obj _ (lt_of_obj? hl)).trans hl
   have hlt : ∀ {l}, l < s.objs.size → l < s'.objs.size := fun hl => Nat.lt_of_lt_of_le hl hx.objs_size
@@ -408,6 +411,7 @@ theorem Realm.kept {s s' : State} (h : Realm s) (hx : Kept s s') : Realm s' := b
   · exact ⟨g, b, m, mo, hx.global g hg, hb, hbv, ho hm, hfloor.extend hx⟩
 
   · exact ⟨so, ho hso, fun name hn => (hsm name hn).extend hx⟩
+  · exact ⟨ao', ho hao', hapop.extend hx, hashift.extend hx⟩
 
 /-- A state that keeps the realm of a world and whose cells are well-formed is a world. -/
 theorem World.of_kept {s s' : State} (h : World s) (hx : Kept s s') (hc : CellsWF s') :
