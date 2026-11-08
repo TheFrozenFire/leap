@@ -437,12 +437,7 @@ impl Meta {
             }
             return None;
         }
-        let (i, c) = self.env.get_indexed(n)?;
-        if let Some(v) = &self.visible
-            && !v.contains(self.modules.as_ref().expect("modules").of_const(i))
-        {
-            return None;
-        }
+        let c = self.seen(n)?;
         let mut found = self.found.borrow_mut();
         let slot = (n.0 & 255) as usize;
         if found.recent[slot] != n {

@@ -4,8 +4,8 @@
 # P-env/modules, P-env/meta and P-env/lean-path.txt (written by env.sh) and P/imports.txt (by corpus.sh). Builds as
 # score.sh does and the meta layer's entry points (lean-meta, elab/META.md), builds each project's environment
 # snapshot once (OUT/P-env), splits each project's declarations into the term part and the tactic part (those
-# with a `by` block), elaborates each part with every declaration against its module's environment (its import
-# closure and itself, as the stock baseline's replay sees it), gates each part, and prints the scoreboard
+# with a `by` block), elaborates each part with every declaration against what a build of its module sees (as
+# the stock baseline's replay does), gates each part, and prints the scoreboard
 # (verif.py).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)

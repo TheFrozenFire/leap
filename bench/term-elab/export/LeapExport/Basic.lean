@@ -536,6 +536,33 @@ public def dumpEnv
       modify fun st => { st with noMDataExprs := {} }
       dumpConstant c
 
+/-- A name as the array of its components. -/
+def nameComponents : Name → Array Json
+  | .anonymous => #[]
+  | .str p s => (nameComponents p).push s
+  | .num p k => (nameComponents p).push k
+
+/-- Module `i`'s line of `visibility.jsonl`: for a `module` file, the constants of its private data (as `env` was
+imported) that its exported `.olean` leaves out or turns into an axiom. -/
+unsafe def visibilityLineImpl (env : Environment) (i : Nat) : IO String := do
+  let d := env.header.moduleData[i]!
+  if !d.isModule then
+    return "{\"module\":false}"
+  -- The regions stay mapped: the exported data is only compared with, and they are small.
+  let (pub, _) ← readModuleData (← findOLean env.header.moduleNames[i]!)
+  let exported : NameMap ConstantInfo := pub.constants.foldl (init := {}) fun m c => m.insert c.name c
+  let mut absent := #[]
+  let mut axioms := #[]
+  for c in d.constants do
+    match exported.find? c.name with
+    | none => absent := absent.push (Json.arr (nameComponents c.name))
+    | some (.axiomInfo _) => if !(c matches .axiomInfo _) then axioms := axioms.push (Json.arr (nameComponents c.name))
+    | some _ => pure ()
+  return Json.compress (.mkObj [("module", true), ("absent", .arr absent), ("axioms", .arr axioms)])
+
+@[implemented_by visibilityLineImpl]
+opaque visibilityLine (env : Environment) (i : Nat) : IO String
+
 /--
 Exports the constants of each module of `env`'s import closure to its own file in `dir`, `i.bin` for the
 `i`-th module in import order (whose names `modules.txt` lists and whose direct imports `imports.txt` lists by
@@ -547,10 +574,17 @@ public def dumpModules (env : Environment) (dir : System.FilePath) (only? : Opti
   IO.FS.createDirAll dir
   let modules := env.header.moduleNames
   IO.FS.writeFile (dir / "modules.txt") (String.join (modules.toList.map (s!"{·}\n")))
-  -- Line `i`: the indices of the `i`-th module's direct imports.
+  -- Line `i`: the `i`-th module's direct imports, each its index followed by `p` if it is public (re-exported) and
+  -- `a` if it is `import all`.
   let index : NameMap Nat := modules.foldl (init := {}) fun (m : NameMap Nat) n => m.insert n m.size
   IO.FS.writeFile (dir / "imports.txt") <| String.join <| env.header.moduleData.toList.map fun d =>
-    " ".intercalate (d.imports.toList.filterMap (index.find? ·.module) |>.map toString) ++ "\n"
+    " ".intercalate (d.imports.toList.filterMap fun i => (index.find? i.module).map fun k =>
+      s!"{k}{if i.isExported then "p" else ""}{if i.importAll then "a" else ""}") ++ "\n"
+  -- Line `i`: whether the `i`-th module is a `module` file, and if so the constants its exported part leaves out or
+  -- exports as an axiom, which a module importing it without `import all` does not see or sees without a body.
+  let h ← IO.FS.Handle.mk (dir / "visibility.jsonl") .write
+  for i in [0:modules.size] do
+    h.putStrLn (← visibilityLine env i)
   M.run env do
     let _ ← initState env cliOptions
     modify fun st => { st with binary := true }

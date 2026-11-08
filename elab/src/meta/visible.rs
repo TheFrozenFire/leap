@@ -10,6 +10,21 @@ impl Meta {
     pub fn visible_module(&self, m: u32) -> bool {
         m == ALWAYS || self.visible.as_ref().is_none_or(|v| v.contains(m))
     }
+    /// The constant named `n` as the current declaration sees it (with `--module-env`, as a build of its module
+    /// does: maybe not at all, or as an axiom), without noting the lookup as `find` does.
+    #[inline]
+    pub(crate) fn seen(&self, n: Name) -> Option<&crate::env::Const> {
+        let (i, c) = self.env.get_indexed(n)?;
+        match &self.visible {
+            None => Some(c),
+            Some(v) => self.modules.as_ref().expect("modules").as_seen(v, i, c),
+        }
+    }
+    /// The modules the current declaration sees (after `enter_module`), each with whether it sees the module's private
+    /// part: Lean code run for it sees their entries at that level.
+    pub fn module_view(&self) -> Vec<(Name, bool)> {
+        self.modules.as_ref().expect("modules").view(self.visible.as_ref().expect("module_view before enter_module"))
+    }
     /// Elaborate the following declarations as declarations of `module`: see only its import closure and itself.
     /// Cross-declaration results that depend on what is visible (instance answers and candidates) are dropped.
     pub fn enter_module(&mut self, module: Name) {
@@ -19,6 +34,9 @@ impl Meta {
         if self.visible.as_ref() == Some(&visible) {
             return;
         }
+        // The view is over the environment's instances: the scope's local ones go first, and the next declaration
+        // sets its own.
+        self.set_local_instances(&[]);
         self.info.view(|m| m == ALWAYS || visible.contains(m));
         self.visible = Some(visible);
         self.inst_trie = std::mem::take(&mut self.info.inst_trie);
