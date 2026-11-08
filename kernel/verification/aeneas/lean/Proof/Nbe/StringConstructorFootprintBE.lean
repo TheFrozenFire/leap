@@ -31,13 +31,14 @@ theorem string_constructor_footprint_body (W : World) (names : verified_arena.Ar
     | Err err => cases Result.ok_injective h; exact ⟨hfp1, hp1, fun _ h => by cases h⟩
     | Ok parts =>
       obtain ⟨ch, ni, co, cn, ol⟩ := parts
+      have hol := (hknown ch ni co cn ol rfl).2.2.2.2
       obtain ⟨empty, he, h⟩ := bind_eq_ok h
       have hempty : empty.val = [] := by cases Result.ok_injective he; rfl
       obtain ⟨⟨olval, self3⟩, hnamed3, h⟩ := bind_eq_ok h
       have hlevels : List.Forall₂ (Rd.ofEngine names self1).LvlReads empty.val [] := by rw [hempty]; exact .nil
-      obtain ⟨hfp3, hp3, hpr3⟩ := named_footprint (bound := bound) hnamed hnamedfp hinv1 hlevels hnamed3
+      obtain ⟨hfp3, hp3, hpr3⟩ := named_footprint (bound := bound) hnamed hnamedfp hinv1 (hinv1.world.declaredName hol.2) hlevels hnamed3
       obtain ⟨G3, Δ3, hg3, hf3, hinv3, hs3, hq3⟩ :=
-        named_closed (o := G.handles.val s) hnamed hinv1 hlevels hnamed3
+        named_closed (o := G.handles.val s) hnamed hinv1 (hinv1.world.declaredName hol.2) hlevels hnamed3
       obtain ⟨ol3, hnol⟩ := hq3 olval rfl
       have huo : (G.handles.val s).Allows Δ3 := (hf1.trans hf3).allows hu
       have hli : G3.UsableVal Δ3 li := by

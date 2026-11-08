@@ -1,4 +1,5 @@
 import Proof.Nbe.TypingConstBT
+import Proof.Nbe.StructuralNames
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -32,7 +33,7 @@ theorem string_type_body (W : World) (names : verified_arena.Arena env.NameKey)
       cases Result.ok_injective he
       rfl
     obtain ⟨⟨string, en1⟩, hc1, h⟩ := bind_eq_ok h
-    obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := hnamed self n levels string en1 G Δ hc1 hempty hinv
+    obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := hnamed self n levels string en1 G Δ hc1 hempty hinv (hinv.world.declaredName hkn'.2)
     obtain ⟨T, hT, hscT, huT, hatT⟩ := hq1 string rfl
     have hnamedT := hatT.here hi1.current trivial
     have hoT : G1.handles.val string = .independent := LocalOrigin.refines_independentBT Δ1 huT
@@ -111,6 +112,7 @@ theorem string_type_body (W : World) (names : verified_arena.Arena env.NameKey)
                 rfl
               obtain ⟨⟨oflist, en4⟩, hc4, h⟩ := bind_eq_ok h
               obtain ⟨G4, Δ4, hg4, hf4, hi4, hs4, hq4⟩ := hnamed en3 parts.2.2.2.2 levels1 oflist en4 G3 Δ3 hc4 hempty1 hi3
+                (hi3.world.declaredName hkol.2)
               obtain ⟨OL, hOL, hscOL, huOL, hatOL⟩ := hq4 oflist rfl
               have hnOL := hatOL.here hi4.current trivial
               have hoOL := LocalOrigin.refines_independentBT Δ4 huOL

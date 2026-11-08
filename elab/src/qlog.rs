@@ -657,12 +657,13 @@ impl Meta {
         }
         o.u(q.n_fvars as u64);
         o.u(q.n_ctx as u64);
-        for &h in &self.hidden {
+        let hidden: Vec<Name> = self.hidden_names().collect();
+        for &h in &hidden {
             q.name(self, h);
         }
         q.out.b(T_HIDDEN);
-        q.out.u(self.hidden.len() as u64);
-        for &h in &self.hidden {
+        q.out.u(hidden.len() as u64);
+        for &h in &hidden {
             q.out.u(h.0 as u64);
         }
         self.qlog = Some(q);
@@ -1108,7 +1109,7 @@ impl Reuse {
 /// Replay one declaration's log on the core `c`, checking each answer and state change
 /// exactly.
 /// `names` is the number of names `m` had right after loading its environment.
-pub fn replay_file<C: Core + AsMut<Meta>>(c: &mut C, names: u32, bytes: &[u8], stats: &mut Stats) {
+pub fn replay_file(c: &mut Meta, names: u32, bytes: &[u8], stats: &mut Stats) {
     let mut d = Dec { b: bytes, p: 0 };
     assert_eq!(d.b(), T_DECL);
     let index = d.u();
@@ -1118,8 +1119,8 @@ pub fn replay_file<C: Core + AsMut<Meta>>(c: &mut C, names: u32, bytes: &[u8], s
     }
     let bases_logged = Bases { name: bs[0], level: bs[1], list: bs[2], expr: bs[3], str_: bs[4], big: bs[5] };
     let (n_fvars, n_ctx) = (d.u() as usize, d.u() as usize);
-    c.reset();
-    let m = c.as_mut();
+    Core::reset(c);
+    let m = &mut *c;
     m.track = true;
     assert_eq!(bases(m, names), bases_logged, "log {index} was written against a different environment");
     assert_eq!((m.fvars.len(), m.ctx_nodes.len()), (n_fvars, n_ctx));
@@ -1139,7 +1140,7 @@ pub fn replay_file<C: Core + AsMut<Meta>>(c: &mut C, names: u32, bytes: &[u8], s
                     T_RESULT => res = Some(read_res(&mut d, &ids, q.kind)),
                     T_END => break,
                     _ => {
-                        if let Some(ch) = read_rec(t, &mut d, c.as_mut(), &mut ids) {
+                        if let Some(ch) = read_rec(t, &mut d, c, &mut ids) {
                             changes.push(ch);
                         }
                     }
@@ -1148,9 +1149,10 @@ pub fn replay_file<C: Core + AsMut<Meta>>(c: &mut C, names: u32, bytes: &[u8], s
             run_query(c, &q, res.unwrap(), changes, &mut lens, stats, index);
         } else if t == T_HIDDEN {
             let n = d.u() as usize;
-            c.as_mut().hidden = (0..n).map(|_| ids.name(d.u32())).collect();
-        } else if let Some(ch) = read_rec(t, &mut d, c.as_mut(), &mut ids) {
-            apply(c.as_mut(), ch, &mut lens);
+            let hidden: Vec<Name> = (0..n).map(|_| ids.name(d.u32())).collect();
+            c.set_hidden_names(&hidden);
+        } else if let Some(ch) = read_rec(t, &mut d, c, &mut ids) {
+            apply(c, ch, &mut lens);
         }
     }
 }
@@ -1441,22 +1443,8 @@ fn apply(m: &mut Meta, c: Change, lens: &mut (usize, usize, usize, usize)) {
             m.lassign[i] = None;
             lens.3 = lens.3.max(i + 1);
         }
-        Change::Assign(i, v) => {
-            if std::env::var_os("LEAP_QTRACE").is_some() {
-                eprintln!("apply ?m{i} := {}", v.map_or("none".to_string(), |e| crate::pp::pp(m, e, 4)));
-            }
-            m.massign[i as usize] = v
-        }
-        Change::LAssign(i, v) => {
-            if std::env::var_os("LEAP_QTRACE").is_some() {
-                let shown = v.map(|l| {
-                    let e = m.st.sort(l);
-                    crate::pp::pp(m, e, 4)
-                });
-                eprintln!("apply ?u{i} := {shown:?}");
-            }
-            m.lassign[i as usize] = v
-        }
+        Change::Assign(i, v) => m.massign[i as usize] = v,
+        Change::LAssign(i, v) => m.lassign[i as usize] = v,
         Change::Delayed(i, v) => match v {
             Some(v) => {
                 m.dassign.insert(i, v);
@@ -1473,8 +1461,8 @@ fn apply(m: &mut Meta, c: Change, lens: &mut (usize, usize, usize, usize)) {
     m.bump_epoch();
 }
 
-fn run_query<C: Core + AsMut<Meta>>(c: &mut C, q: &Query, logged: Res, changes: Vec<Change>, lens: &mut (usize, usize, usize, usize), stats: &mut Stats, index: u64) {
-    let m = c.as_mut();
+fn run_query(c: &mut Meta, q: &Query, logged: Res, changes: Vec<Change>, lens: &mut (usize, usize, usize, usize), stats: &mut Stats, index: u64) {
+    let m = &mut *c;
     m.transparency = q.transparency;
     m.cfg = crate::meta::defeq::Cfg::of_bits(q.cfg as u32);
     m.opts.respect_transparency = q.opts & 1 != 0;
@@ -1487,36 +1475,26 @@ fn run_query<C: Core + AsMut<Meta>>(c: &mut C, q: &Query, logged: Res, changes: 
     m.fresh = q.fresh;
     m.dirty_m.clear();
     m.dirty_l.clear();
-    let feats = (q.kind == Q_WHNF && std::env::var_os("LEAP_QSTATS").is_some()).then(|| crate::meta::nbe::hybrid::WhnfFeatures::of(m, q.ins[0]));
     let saved = m.save();
     let i0 = crate::instr::count();
     let got = match q.kind {
-        Q_DEFEQ => match c.is_def_eq(q.ins[0], q.ins[1]) {
+        Q_DEFEQ => match Core::is_def_eq(c, q.ins[0], q.ins[1]) {
             Ok(b) => Res::Bool(b),
             Err(x) => Res::Err(err_tag(&x)),
         },
-        Q_WHNF => Res::Expr(c.whnf(q.ins[0])),
-        Q_INFER => match c.infer(q.ins[0]) {
+        Q_WHNF => Res::Expr(Core::whnf(c, q.ins[0])),
+        Q_INFER => match Core::infer(c, q.ins[0]) {
             Ok(e) => Res::Expr(e),
             Err(x) => Res::Err(err_tag(&x)),
         },
-        Q_IMV => Res::Expr(c.instantiate_mvars(q.ins[0])),
-        _ => match c.synth_instance(q.ins[0]) {
+        Q_IMV => Res::Expr(Core::instantiate_mvars(c, q.ins[0])),
+        _ => match Core::synth_instance(c, q.ins[0]) {
             Ok(e) => Res::Opt(e),
             Err(x) => Res::Err(err_tag(&x)),
         },
     };
-    let m = c.as_mut();
+    let m = &mut *c;
     let instr = crate::instr::count() - i0;
-    if let Some(t) = std::env::var("LEAP_QSTATS").ok().and_then(|x| x.parse::<u64>().ok())
-        && instr >= t
-    {
-        let ins: Vec<String> = q.ins.iter().map(|&e| crate::pp::pp(m, e, 3)).collect();
-        match feats {
-            Some(f) => eprintln!("query decl {index} {} {instr} {:?}/{}/{}/{}/{:?}: {}", KIND_NAMES[q.kind as usize], f.head, f.nargs, f.mvar as u8, f.cached as u8, f.transparency, ins.join("  =?=  ")),
-            None => eprintln!("query decl {index} {} {instr}: {}", KIND_NAMES[q.kind as usize], ins.join("  =?=  ")),
-        }
-    }
     if let Some(r) = &mut stats.reuse {
         r.record(m, q, instr, index);
     }
@@ -1580,10 +1558,6 @@ fn run_query<C: Core + AsMut<Meta>>(c: &mut C, q: &Query, logged: Res, changes: 
     }
     for (i, v) in extra_m {
         if (i as usize) < lens.2 && !same_assignment(m, m.massign[i as usize], v) {
-            if std::env::var_os("LEAP_QSTATS").is_some() {
-                let show = |m: &Meta, x: Option<Expr>| x.map_or("none".to_string(), |e| crate::pp::pp(m, e, 4));
-                eprintln!("not logged ?m{i}: logged {} ours {}", show(m, m.massign[i as usize]), show(m, v));
-            }
             problems.push(format!("?m{i} assigned {v:?}, not logged"));
         }
     }
@@ -1610,9 +1584,6 @@ fn run_query<C: Core + AsMut<Meta>>(c: &mut C, q: &Query, logged: Res, changes: 
             }
         }
         let line = format!("decl {index} {}: {}", KIND_NAMES[q.kind as usize], problems.join("; "));
-        if std::env::var_os("LEAP_QSTATS").is_some() {
-            eprintln!("mismatch {line}");
-        }
         let defeq = (got == logged || result_ok) && state_ok;
         let list = if defeq { &mut stats.first_defeq } else { &mut stats.first_mismatches };
         if list.len() < 20 {
@@ -1659,12 +1630,6 @@ fn defeq_in_logged_state(m: &mut Meta, a: Expr, b: Expr, nmvars: usize) -> bool 
     let r = m.new_depth(|m| m.with_transparency(Transparency::Default, |m| m.is_def_eq(a, b)));
     m.restore(saved);
     matches!(r, Ok(true))
-}
-
-impl AsMut<Meta> for Meta {
-    fn as_mut(&mut self) -> &mut Meta {
-        self
-    }
 }
 
 fn err_tag(x: &Ex) -> u8 {

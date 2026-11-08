@@ -236,7 +236,7 @@ def PushLamTypeBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop 
 closed neutral value with an independent origin. -/
 def NamedEmptyBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
   ∀ self n levels v en G Δ, nbe.Engine.named self n levels = ok (v, en) →
-    levels.val = [] → Inv W G Δ names self →
+    levels.val = [] → Inv W G Δ names self → (∃ nm, Spec.CNameReads self.env n nm) →
     EnginePost W names G Δ self (.Ok v, en) (fun Δ' G' =>
       ValOut (fun _ => True) .independent (fun _ c => W.Named n [] c) Δ' G')
 

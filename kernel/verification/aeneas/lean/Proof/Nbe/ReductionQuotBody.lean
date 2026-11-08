@@ -29,7 +29,7 @@ theorem quot_body (W : World) (names : verified_arena.Arena env.NameKey)
   obtain ⟨_, _, heq, hh, hsp⟩ := reads_neutral hv hr
   obtain ⟨rfl, rfl⟩ := CVal.neutral.inj heq
   cases hh with
-  | const hus =>
+  | const hnm hus =>
     have hne : cls ≠ .Opaque := by rcases hcls with rfl | rfl <;> intro h <;> cases h
     have hclass : W.ClassIs n cls := ⟨(hinv.store.classes v n levels cls sp hv |>.resolve_right hne).symm, hne⟩
     dsimp only [Proof.Core.quot, Proof.Core.body] at h

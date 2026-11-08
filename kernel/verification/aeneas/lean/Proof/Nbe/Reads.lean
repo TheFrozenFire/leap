@@ -7,10 +7,11 @@ namespace Kernel.Proof.Nbe
 
 open Kernel.Proof.Spec
 
-/-- The store's name arena and the store whose contents are read. -/
+/-- The name arena, store and declaration environment whose contents are read. -/
 structure Rd where
   names : verified_arena.Arena env.NameKey
   s : nbe.Store
+  environment : env.Environment
 
 namespace Rd
 
@@ -102,9 +103,9 @@ inductive Reads (R : Rd) : (k : RKind) → k.Handle → k.Code → Prop
   | rigid {k ty τ} : Reads R .val ty τ → Reads R .head (.Var k ty) (.rigid k.val τ)
   | loc {i info τ} : R.s.locals.val[i.val]? = some info → Reads R .val info.ty τ →
       Reads R .head (.Local i) (.loc i.val info.index.val τ info.value)
-  | const {n l c us} : R.LvlsReads l us → Reads R .head (.Const n l c) (.const n us c)
+  | const {n l c us} : (∃ nm, CNameReads R.environment n nm) → R.LvlsReads l us → Reads R .head (.Const n l c) (.const n us c)
   | app {a ca} : Reads R .val a ca → Reads R .elim (.App a) (.app ca)
-  | proj {n i} : Reads R .elim (.Proj n i) (.proj n i.val)
+  | proj {n i} : (∃ nm, CNameReads R.environment n nm) → Reads R .elim (.Proj n i) (.proj n i.val)
   | nil : Reads R .spine 0#u32 []
   | snoc {sp node es e} : sp ≠ 0#u32 → R.s.spines.val[sp.val]? = some node →
       Reads R .spine node.prev es → Reads R .elim node.elim e → Reads R .spine sp (es ++ [e])
@@ -231,9 +232,9 @@ theorem Reads.functional {R : Rd} {k h a b} (ha : Reads R k h a) (hb : Reads R k
   | loc hi _ ih =>
     cases hb with
     | loc hi' h => rw [hi] at hi'; cases hi'; rw [ih h]
-  | const hl => cases hb with | const hl' => rw [Rd.LvlsReads.functional hl hl']
+  | const _ hl => cases hb with | const _ hl' => rw [Rd.LvlsReads.functional hl hl']
   | app _ ih => cases hb with | app h => rw [ih h]
-  | proj => cases hb; rfl
+  | proj _ => cases hb; rfl
   | nil =>
     cases hb with
     | nil => rfl
@@ -289,11 +290,12 @@ structure StoreExtends (R R' : Rd) : Prop where
   nats : ∀ (i : Nat) x, R.s.nats.val[i]? = some x → R'.s.nats.val[i]? = some x
   substs : ∀ (i : Nat) x, R.s.substs.val[i]? = some x → R'.s.substs.val[i]? = some x
   locals : ∀ (i : Nat) x, R.s.locals.val[i]? = some x → R'.s.locals.val[i]? = some x
+  environmentNames : ArenaExtends R.environment.name_keys R'.environment.name_keys
 
 theorem StoreExtends.refl (R : Rd) : StoreExtends R R :=
   ⟨ArenaExtends.refl _, ArenaExtends.refl _, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
     fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
-    fun _ _ h => h⟩
+    fun _ _ h => h, .refl _⟩
 
 theorem StoreExtends.trans {R R' R'' : Rd} (h : StoreExtends R R') (h' : StoreExtends R' R'') :
     StoreExtends R R'' :=
@@ -302,7 +304,7 @@ theorem StoreExtends.trans {R R' R'' : Rd} (h : StoreExtends R R') (h' : StoreEx
     fun _ _ x => h'.frames _ _ (h.frames _ _ x),
     fun _ _ x => h'.frame_values _ _ (h.frame_values _ _ x),
     fun _ _ x => h'.lists _ _ (h.lists _ _ x), fun _ _ x => h'.nats _ _ (h.nats _ _ x),
-    fun _ _ x => h'.substs _ _ (h.substs _ _ x), fun _ _ x => h'.locals _ _ (h.locals _ _ x)⟩
+    fun _ _ x => h'.substs _ _ (h.substs _ _ x), fun _ _ x => h'.locals _ _ (h.locals _ _ x), h.environmentNames.trans h'.environmentNames⟩
 
 theorem StoreExtends.lvl {R R' : Rd} (hx : StoreExtends R R') {l u} (h : R.LvlReads l u) :
     R'.LvlReads l u := by
@@ -326,6 +328,12 @@ theorem StoreExtends.frameValue {R R' : Rd} (hx : StoreExtends R R') {fr i v}
     (h : frameValue R.s fr i = some v) : frameValue R'.s fr i = some v :=
   hx.frame_values _ _ h
 
+/-- Structural names persist under reading-context growth. -/
+theorem StoreExtends.cname {R R' : Rd} (hx : StoreExtends R R') {n nm}
+    (h : CNameReads R.environment n nm) : CNameReads R'.environment n nm := by
+  obtain ⟨ln, hn, rfl⟩ := h
+  exact ⟨ln, hn.mono hx.environmentNames, rfl⟩
+
 /-- Readings survive append-only growth and memo updates of the store. -/
 theorem Reads.mono {R R' : Rd} (hx : StoreExtends R R') {k h a} (ha : Reads R k h a) :
     Reads R' k h a := by
@@ -342,9 +350,9 @@ theorem Reads.mono {R R' : Rd} (hx : StoreExtends R R') {k h a} (ha : Reads R k 
   | unused hv => exact .unused (hx.vals _ _ hv)
   | rigid _ ih => exact .rigid ih
   | loc hi _ ih => exact .loc (hx.locals _ _ hi) ih
-  | const hl => exact .const (hx.lvls hl)
+  | const hnm hl => exact .const (hnm.imp fun _ h => hx.cname h) (hx.lvls hl)
   | app _ ih => exact .app ih
-  | proj => exact .proj
+  | proj hnm => exact .proj (hnm.imp fun _ h => hx.cname h)
   | nil => exact .nil
   | snoc hsp hn _ _ ihs ihe => exact .snoc hsp (hx.spines _ _ hn) ihs ihe
   | root he hf hl hs => exact .root (hx.envs _ _ he) hf hl (hx.subst hs)
