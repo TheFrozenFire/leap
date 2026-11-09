@@ -5,13 +5,12 @@ open ConLeche ConLeche.SetTheory
 
 namespace Kernel.Proof.ModelConstruction
 open Semantics ConLeche.Term ConLeche.Verify
-open Kernel.Proof.Inductive (Local InstalledOrdinaryBlock Constructor ConstructorView Block mentionsLocal)
+open Kernel.Proof.Inductive (Local GeneratedPackage Constructor ConstructorView Block mentionsLocal)
 
-variable {W : Nbe.World}
 
 namespace Pkg
 
-variable (b : InstalledOrdinaryBlock W)
+variable (b : GeneratedPackage)
 
 /-- The generated motive locals, in mutual order. -/
 def motiveLocals : List Local := b.generation.motives.map (·.motive)
@@ -44,7 +43,7 @@ theorem readTele_congr {acval : Name → (Name → Nat) → Term} {env : Env} {p
     rw [readAt_congr (h x (List.mem_cons_self ..)) d ψ,
       readTele_congr ψ (d + 1) xs fun y hy => h y (List.mem_cons_of_mem _ hy)]
 
-variable {b : InstalledOrdinaryBlock W} {acval : Name → (Name → Nat) → Term} {env : Env} {r : BlockReading}
+variable {b : GeneratedPackage} {acval : Name → (Name → Nat) → Term} {env : Env} {r : BlockReading}
 
 theorem Pkg.prefixLocals_length :
     (Pkg.prefixLocals b).length = (Pkg.params b).length + (Pkg.names b).length + b.block.constructors.length := by
@@ -99,7 +98,7 @@ theorem Pkg.minorBound (reading : BlockReadsPackage b acval env r) :
 
 universe v
 
-/-- **The installed block's recursor matching**: the six matching facts for the block reading's recursor tower over the generated prefix and minor positions, for any graph family whose induction hypotheses are the tower's graph lookups. -/
+/-- **The generation package's recursor matching**: the six matching facts for the block reading's recursor tower over the generated prefix and minor positions, for any graph family whose induction hypotheses are the tower's graph lookups. -/
 theorem Pkg.blockRecursorMatching {V : Type v} [SetTheory V] {cval : Name → (Name → Nat) → V}
     {level : (Name → Nat) → Nat} {ψ : Name → Nat} {ρ : Nat → V}
     (reading : BlockReadsPackage b acval env r) (shape : r.Shape) (positive : r.PositiveShape)

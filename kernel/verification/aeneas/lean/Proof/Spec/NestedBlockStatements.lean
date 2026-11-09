@@ -10,69 +10,6 @@ open Kernel.Proof.Inductive (InstalledNestedBlock Restoration Restores RestoresB
 universe v
 variable {V : Type v} [SetTheory V]
 
-namespace NestedPkg
-
-/-- The expanded constructors and opened views belonging to one expanded member, in installer order. -/
-def ctorsOf {W : Nbe.World} (b : InstalledNestedBlock W) (c : Nat) :
-    List (Kernel.Proof.Inductive.Constructor × Kernel.Proof.Inductive.ConstructorView) :=
-  if c < b.expanded.names.length then
-    (b.expanded.constructors.zip b.generation.checked.views).filter
-      (fun p => p.1.parent == b.expanded.names.getD c .anonymous)
-  else []
-
-end NestedPkg
-
-/-- A reading of the generated expanded package, with field and positivity evidence on its expanded constructors. -/
-structure BlockReadsExpandedNestedPackage {W : Nbe.World} (b : InstalledNestedBlock W)
-    (values : Name → (Name → Nat) → Term) (image : Env) (r : BlockReading) : Prop where
-  /-- The reading lists the original and auxiliary members in expanded mutual order. -/
-  memberNames : r.names = b.expanded.names
-  /-- The common parameter telescope has the generated package's length. -/
-  paramCount : r.nP = b.generation.checked.params.length
-  /-- The result sort is the sort checked on the expanded block. -/
-  resultSort : r.resSort = b.generation.checked.result
-  /-- Each member's constructor list is the expanded list with its declared field counts. -/
-  constructors : ∀ c, r.ctors c = (NestedPkg.ctorsOf b c).map fun p => (p.1.signature, p.1.nfields)
-  /-- The common parameter terms read the actual generated parameter locals. -/
-  paramReadings : ∀ ψ, r.params ψ = readTele values image (place b.generation.checked.params 0) 0
-    b.generation.checked.params ψ
-  /-- Each expanded former's index terms read its checked opened telescope. -/
-  indexReadings : ∀ c, c < b.expanded.names.length →
-    ∃ (i : Kernel.Proof.Inductive.Former) (tail : ConLeche.Expr)
-      (idx : List Kernel.Proof.Inductive.Local) (u : Level),
-    b.expanded.formers[c]? = some i ∧
-    Kernel.Proof.Inductive.Opens (Kernel.Proof.Inductive.Checking.interpretation b.phases.before b.expanded.universes)
-      [] i.signature.type b.generation.checked.params tail ∧
-    Kernel.Proof.Inductive.FullTelescope
-      (Kernel.Proof.Inductive.Checking.interpretation b.phases.before b.expanded.universes)
-      b.generation.checked.params tail idx (.sort u) ∧ idx.length = i.nindices ∧
-    Kernel.Proof.Inductive.LevelEq u b.generation.checked.result ∧
-    ∀ ψ, r.indices c ψ = readTele values image
-      (place b.generation.checked.params 0 ++ place idx b.generation.checked.params.length)
-      b.generation.checked.params.length idx ψ
-  /-- The stored fields and result indices read the expanded constructor views. -/
-  fieldReadings : ∀ c j ctor view, (NestedPkg.ctorsOf b c)[j]? = some (ctor, view) → ∀ ψ,
-    r.fields c j ψ = readTele values image
-      (place b.generation.checked.params 0 ++ place view.fields b.generation.checked.params.length)
-      b.generation.checked.params.length view.fields ψ ∧
-    r.results c j ψ = view.indices.map fun e => readAt values image
-      (place b.generation.checked.params 0 ++ place view.fields b.generation.checked.params.length)
-      (b.generation.checked.params.length + view.fields.length) e ψ
-  /-- Expanded positivity derivations supply the hole fields at the expanded hole frame. -/
-  holeReadings : ∀ c j ctor view, (NestedPkg.ctorsOf b c)[j]? = some (ctor, view) →
-    ∃ kinds : List Bool, kinds.length = view.fields.length ∧ ∀ ψ,
-    (r.holeFields c j ψ).length = view.fields.length ∧
-    ∀ i field, view.fields[i]? = some field → ∃ term, (r.holeFields c j ψ)[i]? = some term ∧
-      HoleRead (Kernel.Proof.Inductive.Checking.interpretation b.phases.withFormers b.expanded.universes)
-        b.expanded.names b.expanded.indexCount b.expanded.levels
-        (Kernel.Proof.Inductive.arguments b.generation.checked.params)
-        (Kernel.Proof.Inductive.recursiveLocals (view.fields.take i) kinds) values image ψ
-        (fun n => b.generation.checked.params.length + b.expanded.names.idxOf n)
-        (place b.generation.checked.params 0 ++
-          place view.fields (b.generation.checked.params.length + b.expanded.names.length))
-        (b.generation.checked.params.length + b.expanded.names.length + i)
-        (b.generation.checked.params ++ view.fields.take i) field.type (kinds.getD i false) term
-
 /-- One existing container's mutual group embedded in the expanded block's auxiliary members. -/
 structure AuxiliaryContainerInstance (d : BlockData V) (ψ : Name → Nat) (ρp : Nat → V) where
   /-- The existing container's recorded block datum. -/
@@ -218,7 +155,7 @@ structure RestoredNestedBlockModel {W : Nbe.World} (b : InstalledNestedBlock W) 
     (pre : (Name → Nat) → List Term) (expanded restored : Name → (Name → Nat) → Term)
     (expandedImage image : Env) : Prop where
   /-- The least-fixed-point data read the actual temporary expanded generation package. -/
-  reading : BlockReadsExpandedNestedPackage b expanded expandedImage r
+  reading : BlockReadsPackage b.package expanded expandedImage r
   /-- Expanded leaves are closed terms. -/
   expandedClosed : ∀ n ψ, Term.bvarsBelow 0 (expanded n ψ)
   /-- Restored leaves are closed terms. -/
