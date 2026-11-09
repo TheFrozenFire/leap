@@ -1772,7 +1772,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         arrows.set(a, info);
         unitNames.set(a, an);
         const ps: Var[] = a.parameters.map((p, i) => ({ name: (p.name as ts.Identifier).text, ty: pts[i], param: true, node: p }));
-        infos.set(an, { name: an, params: ps, writes: ps.map(() => false), result: { ty: { k: res }, nullable: false, throws: false }, scc: [], outType: '', emit: () => '' });
+        infos.set(an, { name: an, params: ps, writes: ps.map(() => false), result: { ty: { k: res }, nullable: false, throws: false }, scc: [], outType: '', random: false, emit: () => '' });
         info.cmds = fn(a, [], false).decls;
       }
       const an = ref(nameOf(a));
