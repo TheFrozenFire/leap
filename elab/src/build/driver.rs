@@ -61,6 +61,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     let e = crate::elab::Elab::new(m);
     let checker = Checker::start(kernel);
     let mut cx = Cx { e, ps, export: pexport, checker, stock_export: export.to_path_buf(), stock_meta: meta.to_path_buf(), out: out.to_path_buf() };
+    // Parsers written in Lean run on the meta layer, for the elaborator, which stays in `cx` from here on.
+    cx.ps.g.lean = Some(std::rc::Rc::new(crate::elab::syntax_cmds::lean_parsers::ElabLeanParsers::new(&mut cx.e)));
     let mut status = std::io::BufWriter::new(std::fs::File::create(out.join("status.jsonl")).expect("status.jsonl"));
     let mut built = vec![false; layout.names.len()];
     for k in layout.deps..layout.names.len() {
@@ -93,7 +95,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
 }
 
 /// The snapshot of the dependencies in `snap`, built from their export (reusing what `snap` has of it).
-fn deps_snapshot(export: &Path, meta: &Path, snap: &Path) {
+pub(crate) fn deps_snapshot(export: &Path, meta: &Path, snap: &Path) {
     let (mut st, env, modules, table) = crate::ingest::build(export, snap);
     let env_names = st.names.len() as u32;
     let info = crate::info::Info::load(&mut st.names, meta);
