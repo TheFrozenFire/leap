@@ -132,6 +132,50 @@ def CheckedConstructorType.mono {target target' parameters term}
       extension.natOp.trans certificate.sourceExtends.natOp,
       fun _ h => extension.authorized _ (certificate.sourceExtends.authorized _ h)⟩
 
+/-- A definition value retains its exact original full check and a direct extension from that checking source to the current declaration world. -/
+structure CheckedDefinitionValue (target : World) (parameters : List ConLeche.Name) (term : U32)
+    extends CheckedBody target parameters term where
+  sourceClosed : source.Closed
+  sourceExtends : WorldExtends source target
+  parametersEq : sourceParameters = parameters
+  representativeEq : representative = term
+
+/-- An installed definition value has its exact full-check template in the current world. -/
+theorem CheckedDefinitionValue.template {target parameters term}
+    (certificate : CheckedDefinitionValue target parameters term) : FullCheckTemplate target parameters term := by
+  have checked := certificate.checked.replay certificate.sourceExtends certificate.sourceClosed
+  simpa only [certificate.parametersEq, certificate.representativeEq] using checked
+
+/-- Retargeting a persistent definition value keeps its original checking source, even across a phase that replaces freshly generated recursors. -/
+def CheckedDefinitionValue.retarget {target target' parameters term}
+    (certificate : CheckedDefinitionValue target parameters term)
+    (growth : ReadingExtends target.terms target'.terms target.environment target'.environment)
+    (sourceExtends : WorldExtends certificate.source target') : CheckedDefinitionValue target' parameters term :=
+  { certificate.toCheckedBody.mono growth with
+    sourceClosed := certificate.sourceClosed
+    sourceExtends := sourceExtends
+    parametersEq := certificate.parametersEq
+    representativeEq := certificate.representativeEq }
+
+/-- Appended declarations and syntax preserve a definition value's exact source derivation. -/
+def CheckedDefinitionValue.mono {target target' parameters term}
+    (certificate : CheckedDefinitionValue target parameters term)
+    (growth : ReadingExtends target.terms target'.terms target.environment target'.environment)
+    (extension : WorldExtends target target') : CheckedDefinitionValue target' parameters term :=
+  certificate.retarget growth
+    ⟨fun _ _ h => extension.node _ _ (certificate.sourceExtends.node _ _ h),
+      fun _ _ h => extension.level _ _ (certificate.sourceExtends.level _ _ h),
+      fun _ _ h => extension.decl _ _ (certificate.sourceExtends.decl _ _ h),
+      extension.known.trans certificate.sourceExtends.known,
+      extension.natOp.trans certificate.sourceExtends.natOp,
+      fun _ h => extension.authorized _ (certificate.sourceExtends.authorized _ h)⟩
+
+/-- Every installed safe definition value has a full check at its declaration's formal universe parameters in the current world. -/
+def DefinitionBodiesChecked (W : World) : Prop :=
+  ∀ handle declaration value hints,
+    W.decl handle = some declaration → declaration.kind = .Definition value hints → declaration.Safe →
+    FullCheckTemplate W declaration.params value
+
 /-- Every installed constructor signature has a full check in the current declaration world. -/
 def ConstructorTypesChecked (W : World) : Prop :=
   ∀ handle declaration parent params fields,
@@ -151,7 +195,7 @@ structure CheckedDeclarations (W : World) : Prop where
     Nonempty (CheckedBody W declaration.params declaration.ty)
   definitions : ∀ handle declaration value hints,
     W.decl handle = some declaration → declaration.kind = .Definition value hints →
-    Nonempty (CheckedBody W declaration.params value)
+    Nonempty (CheckedDefinitionValue W declaration.params value)
   rules : ∀ handle declaration np ni nm minors rules k parent rule,
     W.decl handle = some declaration → declaration.kind = .Recursor np ni nm minors rules k parent →
     rule ∈ rules.val → Nonempty (CheckedRule W handle declaration rule)
@@ -166,6 +210,13 @@ theorem CheckedDeclarations.constructorTypesChecked {W} (checked : CheckedDeclar
   obtain ⟨certificate⟩ := checked.constructorTypes handle declaration parent params fields declared kind
   exact certificate.template
 
+/-- Definition-specific source extensions supply the current-world checks used by delta unfolding. -/
+theorem CheckedDeclarations.definitionBodiesChecked {W} (checked : CheckedDeclarations W) :
+    DefinitionBodiesChecked W := by
+  intro handle declaration value hints declared kind safe
+  obtain ⟨certificate⟩ := checked.definitions handle declaration value hints declared kind
+  exact certificate.template
+
 /-- Appending target syntax with declarations fixed retains all source snapshots and explicit replacement comparisons. -/
 theorem CheckedDeclarations.replay {W W'} (checked : CheckedDeclarations W)
     (growth : ReadingExtends W.terms W'.terms W.environment W'.environment)
@@ -177,7 +228,7 @@ theorem CheckedDeclarations.replay {W W'} (checked : CheckedDeclarations W)
   definitions handle declaration value hints found kind := by
     rw [declarations] at found
     obtain ⟨certificate⟩ := checked.definitions handle declaration value hints found kind
-    exact ⟨certificate.mono growth⟩
+    exact ⟨certificate.mono growth extension⟩
   rules handle declaration np ni nm minors rules k parent rule found kind member := by
     rw [declarations] at found
     obtain ⟨certificate⟩ := checked.rules handle declaration np ni nm minors rules k parent rule found kind member
@@ -204,5 +255,9 @@ structure WorldMatches (W : World) (names : verified_arena.Arena env.NameKey)
 /-- A fully matching installed world supplies SP's current-world constructor-signature hypothesis. -/
 theorem WorldMatches.constructorTypesChecked {W names engine} (matching : WorldMatches W names engine) :
     ConstructorTypesChecked W := matching.checkedDeclarations.constructorTypesChecked
+
+/-- A fully matching installed world supplies current-world full checks of safe definition bodies. -/
+theorem WorldMatches.definitionBodiesChecked {W names engine} (matching : WorldMatches W names engine) :
+    DefinitionBodiesChecked W := matching.checkedDeclarations.definitionBodiesChecked
 
 end Kernel.Proof.Nbe

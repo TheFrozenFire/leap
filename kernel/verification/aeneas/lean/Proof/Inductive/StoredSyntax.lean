@@ -41,6 +41,17 @@ def checkedConstructorType_of_inv {W G Δ names engine parameters handle express
     parametersEq := rfl
     representativeEq := rfl }
 
+/-- An actual full check of an exact definition value starts its persistent source certificate in the checking world. -/
+def checkedDefinitionValue_of_inv {W G Δ names engine parameters handle expression}
+    (invariant : Inv W G Δ names engine)
+    (reading : ExprReads engine.t engine.env noLocals handle expression)
+    (checked : FullCheckTemplate W parameters handle) : CheckedDefinitionValue W parameters handle :=
+  { checkedBody_of_inv invariant reading checked with
+    sourceClosed := Inductive.inv_closed invariant
+    sourceExtends := ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, rfl, rfl, fun _ h => h⟩
+    parametersEq := rfl
+    representativeEq := rfl }
+
 /-- Final source certificates and the actual evaluator invariant establish a fully matching declaration world. -/
 theorem WorldMatches.of_inv {W G Δ names engine} (invariant : Inv W G Δ names engine)
     (checked : CheckedDeclarations W) : WorldMatches W names engine :=

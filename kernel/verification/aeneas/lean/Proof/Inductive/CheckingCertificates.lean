@@ -64,6 +64,32 @@ theorem infer_term_checkedBody {W names}
     ⟨frame, type, frameGrowth.extends_.params.trans params,
       growth.toWorldExtends.derives closed source⟩⟩⟩
 
+/-- An actual full inference of a definition value retains its exact checking source and current-world extension certificate. -/
+theorem infer_term_checkedDefinitionValue {W names}
+    (core : Needs.EvaluatorCore W names)
+    {before after : nbe.Engine} {term value G Δ locals parameters expression}
+    (call : nbe.Engine.infer_term before true term = ok (.Ok value, after))
+    (invariant : Inv W G Δ names before) (closed : W.Closed)
+    (valid : Terms.TermsWF before.t before.env locals)
+    (reading : ExprReads before.t before.env noLocals term expression)
+    (root : EnvRep (Rd.ofEngine names before) nbe.ROOT (.mk id []))
+    (scope : TermScoped W Δ.termLocals.length term)
+    (params : Δ.params = parameters) :
+    ∃ W', TermsWorldExtends W W' before.t after.t before.env ∧
+      Nonempty (CheckedDefinitionValue W' parameters term) := by
+  obtain ⟨world, growth, environment, _, nodes, levels, _, _, ghost, frame, _, frameGrowth, inv, _, output⟩ :=
+    checker_infer_term_terms core call invariant valid root trivial scope value rfl
+  obtain ⟨type, _, _, _, typing⟩ := output
+  have source : InferD W frame .full (.mk id []) term type :=
+    typing.here inv.current (frameGrowth.usable (checker_term_origin invariant term))
+  have storedGrowth : ReadingExtends before.t after.t before.env after.env := by
+    refine ⟨arenaExtends_of_prefix nodes, arenaExtends_of_prefix levels, ?_⟩
+    rw [environment]
+    exact .refl _
+  exact ⟨world, growth, ⟨checkedDefinitionValue_of_inv inv (reading.mono storedGrowth)
+    ⟨frame, type, frameGrowth.extends_.params.trans params,
+      growth.toWorldExtends.derives closed source⟩⟩⟩
+
 /-- The actual checking sequence retains full source certificates for every declaration type or value checked, at the sequence's final world and formal universe parameters. -/
 theorem CheckSequence.checkedBodies {names}
     (core : ∀ world, Needs.EvaluatorCore world names)
