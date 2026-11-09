@@ -597,4 +597,84 @@ theorem eff_swapP {α β : Type} [Prim α] [Prim β] {ae : Expr} {get : σ → A
 
 end writes
 
+/-! ## Variables holding shared pairs -/
+
+section shared
+
+variable {ρ : Type} [Ret ρ] [DecidableEq ν]
+
+/-- `const x = e;` for a pair variable `x` of the innermost scope that shares the pair `e` evaluates
+to: the variable holds that pair's object, which it does not write. -/
+theorem sim_declPairShared {α β : Type} [Prim α] [Prim β] {kind : DeclKind} (hk : kind ≠ .var) {sc : Scope ν}
+    {sl : Slot ν} (hsl : sl ∈ sc) (hun : sl.init = false) {e : Expr} {f : σ → Option (α × β)}
+    (he : SimPair Δ (sc :: scs) e f) (hfv : sl.var ∈ Δ.frozenVars) (hnw : sl.var ∉ Δ.writable)
+    (hpin : sl.var ∉ Δ.pins.map Prod.fst)
+    (upd : σ → α × β → σ) (hval : ∀ s a, Vars.val (upd s a) sl.var = Shape.toS a)
+    (hother : ∀ s a y, y ≠ sl.var → Vars.val (upd s a) y = Vars.val s y)
+    (hrand : ∀ s a, Vars.rand (upd s a) = Vars.rand s)
+    (hf : ∀ fn, e ≠ .function fn) (hc : ∀ n c, e ≠ .class n c) (A : List (Scope ν) → Prop) :
+    Sim (ρ := ρ) Δ (sc :: scs) (.decl kind [(.ident (VarNames.name sl.var), some e)])
+      (SM.step fun s => (f s).map (upd s)) (sc.initSlot sl.var :: scs) A := by
+  intro E es s st ⟨L, hr⟩ hns
+  obtain ⟨s', hs'⟩ := step_some hns
+  simp only [Option.map_eq_some_iff] at hs'
+  obtain ⟨a, ha, rfl⟩ := hs'
+  obtain ⟨l, ev, hd, hsafe⟩ := he L E es s st a hr ha
+  obtain ⟨⟨hrl, hprov⟩, hdis⟩ := hsafe
+  have hobj' : (Vars.val (upd s a) sl.var).isObj = true := by rw [hval]; exact Shape.obj a
+  have hL' : ∀ y, y ≠ sl.var → updL L sl.var l y = L y := fun y hy => by simp [updL, hy]
+  have hLx : updL L sl.var l sl.var = l := by simp [updL]
+  have hfl : ∀ y, LiveR Δ (sc :: scs) y → ∀ m ∈ (Vars.val s y).fieldLocs st (L y), m ≠ l := by
+    intro y hy m hm e
+    subst e
+    cases hv : Vars.val s y with
+    | inst fs => exact (hdis y hy (by rw [hv]; rfl) (.inr ⟨fs, hv⟩)).2.2 (by rw [hv] at hm ⊢; exact hm)
+    | _ => rw [hv] at hm; simp [SVal.fieldLocs] at hm
+  obtain ⟨r, hrE, hlk, hr'⟩ := hr.declareAt (L' := updL L sl.var l) hsl hun (hother s a) (hrand s a) hL'
+    (by rw [hLx, SVal.enc_obj hobj']; exact lt_of_obj? hd)
+    (by rw [hval]; exact SVal.ok_of_obj (Shape.obj a) (Shape.noInst a)) (by rw [hval]; exact Shape.noInst a)
+    (fun _ => by
+      rw [hLx, hval]
+      refine ⟨by simpa [Pair.shape, Shape.toS, SVal.Holds] using hd, hrl, fun hw => absurd hw hnw,
+        fun hn => absurd hfv hn, fun y hy hoy hwy => ?_, fun hw => absurd hw hnw,
+        fun r' hr' e => ?_, fun y hy hm => hfl y hy l hm rfl⟩
+      · exact (hdis y (.inl hy) hoy (.inl (hwy.resolve_left hnw))).1
+      · obtain ⟨fs, hfs⟩ := (hr.recv r' hr').2.1
+        exact (hdis r' (.inr hr') (by rw [hfs]; rfl) (.inr ⟨fs, hfs⟩)).1 e)
+    (fun _ => by
+      rw [NestNew, hLx, hval, Shape.flat]
+      refine ⟨fun y hy hoy hwy hm => ?_, fun m hm => (by cases hm), fun hw => absurd hw hnw⟩
+      exact (hdis y (.inl hy) hoy (.inl (hwy.resolve_left hnw))).2.1 hm)
+    (fun _ => by
+      rw [hLx, hval]
+      refine ⟨fun m hm => ?_, fun hw => absurd hw hnw⟩
+      rcases hm with ⟨-, rfl⟩ | hm
+      · exact ⟨⟨hrl, hprov⟩, fun y hy hoy hwy => hdis y hy hoy hwy, fun hw => absurd hw hnw⟩
+      · rw [Shape.noFrozen] at hm; cases hm)
+    (.inl hpin)
+  rw [SVal.enc_obj hobj', hLx] at hr'
+  have hm : (SM.step (ρ := ρ) fun s => (f s).map (upd s)) s = .ok () (upd s a) := by simp [SM.step, ha]
+  rw [hm]
+  refine evalStmt_labeled (evalLabeled_decl (evalDecls_cons hk ?_))
+  exact Total.of_converges (evalNamed_P ev hf hc) (bindPattern_ident hrE hlk (evalDecls_nil ⟨_, hr'⟩))
+
+end shared
+
+/-- A pair, as a function returns it: an array of its two encodings, which the caller reads. -/
+instance {α β : Type} [Prim α] [Prim β] : Ret (α × β) :=
+  ⟨fun _ _ r v st => ∃ l, v = .object l ∧ DenseArray st l [Enc.enc r.1, Enc.enc r.2],
+   fun _ _ _ _ _ _ _ h => h, fun _ => False⟩
+
+/-- `return x` for a pair variable `x`. -/
+theorem sim_return_pairVar {α β : Type} [Prim α] [Prim β] {sl : Slot ν} (hsl : sl ∈ scs.flatten)
+    (hinit : sl.init = true) (get : σ → α × β) (hget : ∀ s, Vars.val s sl.var = Shape.toS (get s)) :
+    Sim Δ scs (.return (some (.ident (VarNames.name sl.var)))) (SM.ret (ρ := α × β) fun s => some (get s)) scs
+      (· = scs) := by
+  intro E es s σ' ⟨L, hr⟩ _
+  have hl := hr.read_obj hsl hinit (hget s) (Shape.obj _)
+  have hd := hr.holds ⟨sl, hsl, rfl, hinit⟩ (hget s) (Shape.obj _)
+  exact evalStmt_labeled (evalLabeled_return (Total.of_converges
+    (evalP_converges (.ident _) (v := .object (L sl.var)) (by simpa [evalP] using hl))
+    ⟨L, scs, rfl, hr, L sl.var, rfl, by simpa [Pair.shape, Shape.toS, SVal.Holds] using hd⟩))
+
 end JS.Shallow
