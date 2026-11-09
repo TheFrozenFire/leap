@@ -76,6 +76,9 @@ fn ok(v: O) -> R<u64> {
 
 /// The error `throwError msg` raises: `Exception.error ref (MessageData.ofFormat (format msg))`.
 pub(super) fn meta_error<C: Core>(rt: &mut Rt<H<C>>, msg: &str) -> R<u64> {
+    if std::env::var_os("LEAP_TRACE_META").is_some() {
+        eprintln!("[meta] error {msg} (in {})", rt.trap_frames());
+    }
     let f = rt.host.fns.mk_error;
     let m = mk_string(msg);
     let e = rt.call(f, &[m as u64])? as O;
@@ -169,13 +172,18 @@ fn synth_instance<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     };
     ok(v)
 }
-/// `instantiateExprMVarsImp (mctx) (e)`: `(mctx, e')`.
+/// `instantiateExprMVarsImp (mctx) (e)`: `(mctx, e')`, on Lean's objects where `e` mentions variables the engine
+/// does not know (those of instance search's own local context, in its traces).
 fn instantiate_mvars<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let m = a[0] as O;
     state::sync(rt, m)?;
-    let e = to_expr(&mut rt.host, a[1] as O)?;
-    let r = rt.host.elab().m.instantiate_mvars(e);
-    let h = expr(&mut rt.host, r);
+    let h = match handles::try_expr(&mut rt.host, a[1] as O)? {
+        Some(e) => {
+            let r = rt.host.elab().m.instantiate_mvars(e);
+            expr(&mut rt.host, r)
+        }
+        None => terms::instantiate_mvars(rt, a[1] as O)?,
+    };
     inc(m);
     unsafe {
         let p = alloc_ctor(0, 2, 0);
@@ -418,7 +426,15 @@ fn level_beq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     Ok(terms::level_eq(rt, a[0] as O, a[1] as O)? as u64)
 }
 fn dbg_to_string<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let e = to_expr(&mut rt.host, a[0] as O)?;
+    let e = match handles::try_expr(&mut rt.host, a[0] as O)? {
+        Some(e) => e,
+        None => {
+            let o = terms::name_unknown(rt, a[0] as O)?;
+            let e = to_expr(&mut rt.host, o);
+            dec(o);
+            e?
+        }
+    };
     let s = rt.host.elab().show(e);
     Ok(mk_string(&s) as u64)
 }

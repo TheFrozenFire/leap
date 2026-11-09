@@ -46,6 +46,8 @@ pub struct Version<S> {
     /// The engine's metavariables below `mvars` that Lean's context does not declare: none of Lean's terms
     /// reached them when it was written.
     pub skipped: im::HashSet<u32>,
+    /// How many of `renamed` it has seen.
+    pub renamed: usize,
 }
 
 pub struct Sync<C: Core> {
@@ -292,7 +294,7 @@ pub fn initial<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<O> {
     // A version that declares nothing: the write-back adds what Lean's terms reach.
     let skipped: im::HashSet<u32> = (0..n as u32).collect();
     inc(m);
-    rt.host.sync.versions.push(Version { obj: m, saved, mvars: n, open: im::HashSet::new(), lmvars: im::HashSet::new(), lopen: im::HashSet::new(), llog: 0, depth: 0, skipped });
+    rt.host.sync.versions.push(Version { obj: m, saved, mvars: n, open: im::HashSet::new(), lmvars: im::HashSet::new(), lopen: im::HashSet::new(), llog: 0, depth: 0, skipped, renamed: rt.host.hs.renamed.len() });
     write_back(rt, m, roots)
 }
 
@@ -424,12 +426,44 @@ fn add_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, i: u32) -> R<O> {
     call(rt, f.add_mvar_decl, &[m as u64, name as u64, un as u64, lctx as u64, insts as u64, ty as u64, kind_byte(d.kind), bx(d.num_scope_args as usize) as u64])
 }
 
-/// The entries of map `new` that map `old` lacks or maps to another value (keys are names); `removed` when
-/// `old` has keys `new` lacks.
-unsafe fn phm_added(old: O, new: O, out: &mut Vec<(O, O)>, removed: &mut bool) {
-    let mut d = Vec::new();
-    unsafe { super::phm::phm_diff(Some(old), new, &|x, y| lean_rt::name::name_eq(x, y), &mut d, removed) };
-    out.extend(d.into_iter().map(|(k, v, _)| (k, v)));
+/// The entries of map `new` that map `old` lacks or maps to another value (keys are names, with `old`'s value);
+/// `removed` when `old` has keys `new` lacks.
+unsafe fn phm_added(old: O, new: O, out: &mut Vec<(O, O, Option<O>)>, removed: &mut bool) {
+    unsafe { super::phm::phm_diff(Some(old), new, &|x, y| lean_rt::name::name_eq(x, y), out, removed) };
+}
+
+/// Whether declaration `new`, of a name the engine knows, declares a metavariable anew rather than updating the
+/// one of `old` (the base context's): Lean code that resets its name generator (grind's `withFreshNGen`) reuses
+/// names of metavariables it dropped. `index` is the position of the declaration's `index` field.
+fn redeclared(old: Option<O>, new: O, index: usize) -> bool {
+    old.is_some_and(|o| unsafe { ctor_get(o, index) != ctor_get(new, index) })
+}
+
+/// Whether metavariable declaration `d` of engine metavariable `j` declares one of another type: a context
+/// that starts over from an earlier one and declares names again, with the same indices, can extend a version
+/// that holds the earlier declarations, or one that lacks them while the engine still has the names.
+fn retyped<C: Core>(rt: &mut Rt<MetaHost<C>>, j: u32, old: Option<O>, d: O, moved: &FxHashMap<Expr, Expr>) -> R<bool> {
+    if old.is_some_and(|o| unsafe { ctor_get(o, 2) == ctor_get(d, 2) }) {
+        return Ok(false);
+    }
+    let ty = to_expr_moved(rt, unsafe { ctor_get(d, 2) }, moved)?;
+    let m = &mut rt.host.elab().m;
+    let a = m.mdecl(j).ty;
+    let (a, b) = (m.instantiate_mvars(a), m.instantiate_mvars(ty));
+    Ok(a != b)
+}
+
+/// The store term of `o` with the metavariables `moved` maps replaced: terms made through a name before this
+/// synchronization gave it a metavariable of its own.
+fn to_expr_moved<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O, moved: &FxHashMap<Expr, Expr>) -> R<Expr> {
+    let e = to_expr(&mut rt.host, o)?;
+    if moved.is_empty() {
+        return Ok(e);
+    }
+    Ok(rt.host.elab().m.st().replace(e, &mut |st, sub, _| match st.get(sub) {
+        E::MVar(_) => moved.get(&sub).copied(),
+        _ => None,
+    }))
 }
 
 fn depth_of(m: O) -> usize {
@@ -445,6 +479,25 @@ fn set_depth<C: Core>(rt: &mut Rt<MetaHost<C>>, d: usize) {
     while rt.host.sync.depth > d {
         rt.host.elab().m.exit_depth();
         rt.host.sync.depth -= 1;
+    }
+}
+
+/// Undo the declarations of names after the first `n` of `renamed`.
+fn unrename<C: Core>(rt: &mut Rt<MetaHost<C>>, n: usize) {
+    let hs = &mut rt.host.hs;
+    while hs.renamed.len() > n {
+        let (k, prev, level) = hs.renamed.pop().unwrap();
+        let of = if level { &mut hs.lmvar_of } else { &mut hs.mvar_of };
+        match prev {
+            Some(j) => {
+                of.insert(NameKey(k), j);
+            }
+            None => {
+                if let Some(j) = of.remove(&NameKey(k)) {
+                    hs.retired.insert(NameKey(k), j);
+                }
+            }
+        }
     }
 }
 
@@ -470,6 +523,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         rt.host.elab().m.restore(saved);
         let d = rt.host.sync.versions[i].depth;
         set_depth(rt, d);
+        unrename(rt, rt.host.sync.versions[i].renamed);
         for v in rt.host.sync.versions.drain(i + 1..) {
             dec(v.obj);
         }
@@ -496,6 +550,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         if i < top {
             let saved = rt.host.sync.versions[i].saved.clone();
             rt.host.elab().m.restore(saved);
+            unrename(rt, rt.host.sync.versions[i].renamed);
             for v in rt.host.sync.versions.drain(i + 1..) {
                 dec(v.obj);
             }
@@ -515,8 +570,8 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         if std::env::var_os("LEAP_TRACE_META").is_some() {
             eprintln!("[sync] base {i} of {top}: {} decls, {} assignments, {} universe decls, {} universe assignments, depth {depth}", decls.len(), assigns.len(), ldecls.len(), lassigns.len());
         }
-        for (k, _) in ldecls {
-            if rt.host.hs.lmvar_of.contains_key(&NameKey(k)) {
+        for (k, d, old) in ldecls {
+            if rt.host.hs.lmvar_of.contains_key(&NameKey(k)) && !redeclared(old, d, 1) {
                 continue;
             }
             let l = rt.host.elab().m.new_lmvar();
@@ -526,11 +581,13 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             };
             mark_persistent(k);
             rt.host.hs.lmvar_name.insert(j, k);
-            rt.host.hs.lmvar_of.insert(NameKey(k), j);
+            if let Some(prev) = rt.host.hs.lmvar_of.insert(NameKey(k), j) {
+                rt.host.hs.renamed.push((k, Some(prev), true));
+            }
             lmvars.insert(j);
             lopen.insert(j);
         }
-        for (k, v) in lassigns {
+        for (k, v, _) in lassigns {
             let Some(&j) = rt.host.hs.lmvar_of.get(&NameKey(k)) else {
                 return trap(format!("assignment of unknown universe metavariable {}", name_string(k)));
             };
@@ -542,13 +599,28 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         }
         // In the order Lean made them (`MetavarDecl.index`): a type may mention an earlier metavariable.
         let mut decls = decls;
-        decls.sort_by_key(|(_, d)| unbx(unsafe { ctor_get(*d, 6) }));
-        for (k, d) in decls {
-            if rt.host.hs.mvar_of.contains_key(&NameKey(k)) {
+        decls.sort_by_key(|(_, d, _)| unbx(unsafe { ctor_get(*d, 6) }));
+        // Engine metavariables of names declared anew, and theirs now.
+        let mut moved: FxHashMap<Expr, Expr> = FxHashMap::default();
+        for (k, d, old) in decls {
+            let before = rt.host.hs.mvar_of.get(&NameKey(k)).copied();
+            if let Some(j) = before
+                && !redeclared(old, d, 6)
+                && !retyped(rt, j, old, d, &moved)?
+            {
+                continue;
+            }
+            if before.is_none()
+                && let Some(&j) = rt.host.hs.retired.get(&NameKey(k))
+                && !retyped(rt, j, None, d, &moved)?
+            {
+                rt.host.hs.retired.remove(&NameKey(k));
+                rt.host.hs.mvar_of.insert(NameKey(k), j);
+                rt.host.hs.renamed.push((k, None, false));
                 continue;
             }
             let c = to_ctx(rt, unsafe { ctor_get(d, 1) })?;
-            let ty = to_expr(&mut rt.host, unsafe { ctor_get(d, 2) })?;
+            let ty = to_expr_moved(rt, unsafe { ctor_get(d, 2) }, &moved)?;
             let kind = kind_of(unsafe { *ctor_scalar(d, 7, 0) });
             let saved = rt.host.elab().m.lctx();
             rt.host.elab().m.set_lctx(c);
@@ -560,21 +632,30 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             };
             mark_persistent(k);
             rt.host.hs.mvar_name.insert(idx, k);
-            rt.host.hs.mvar_of.insert(NameKey(k), idx);
+            let prev = rt.host.hs.mvar_of.insert(NameKey(k), idx);
+            rt.host.hs.renamed.push((k, prev, false));
+            if let Some(prev) = prev {
+                let (a, b) = (rt.host.elab().m.st().mvar(prev), rt.host.elab().m.st().mvar(idx));
+                moved.insert(a, b);
+            }
             open.insert(idx);
         }
-        for (k, v) in assigns {
+        if !moved.is_empty() {
+            // Conversions of Lean's terms that mention the names are the earlier metavariables'.
+            rt.host.hs.release_conversions();
+        }
+        for (k, v, _) in assigns {
             let Some(&j) = rt.host.hs.mvar_of.get(&NameKey(k)) else {
                 return trap(format!("assignment of unknown metavariable {}", name_string(k)));
             };
-            let v = to_expr(&mut rt.host, v)?;
+            let v = to_expr_moved(rt, v, &moved)?;
             if rt.host.elab().m.assignment(j) != Some(v) {
                 rt.host.elab().m.assign(j, v);
             }
             open.remove(&j);
         }
         // `DelayedMetavarAssignment { fvars, mvarIdPending }`, for a metavariable the engine has unassigned.
-        for (k, v) in delayed {
+        for (k, v, _) in delayed {
             let Some(&j) = rt.host.hs.mvar_of.get(&NameKey(k)) else {
                 return trap(format!("delayed assignment of unknown metavariable {}", name_string(k)));
             };
@@ -602,7 +683,8 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         let saved = rt.host.elab().m.save();
         let mvars = rt.host.elab().m.num_mvars();
         inc(m);
-        rt.host.sync.versions.push(Version { obj: m, saved, mvars, open, lmvars, lopen, llog, depth, skipped });
+        let renamed = rt.host.hs.renamed.len();
+        rt.host.sync.versions.push(Version { obj: m, saved, mvars, open, lmvars, lopen, llog, depth, skipped, renamed });
         return Ok(());
     }
     trap("a metavariable context that extends none synchronized before")
@@ -637,7 +719,8 @@ pub fn hand_over<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O
     }
     let saved = rt.host.elab().m.save();
     inc(c);
-    rt.host.sync.versions.push(Version { obj: c, saved, mvars: n, open, lmvars, lopen, llog, depth, skipped });
+    let renamed = rt.host.hs.renamed.len();
+    rt.host.sync.versions.push(Version { obj: c, saved, mvars: n, open, lmvars, lopen, llog, depth, skipped, renamed });
     Ok(c)
 }
 
@@ -711,7 +794,8 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O
     let depth = rt.host.sync.versions[top].depth;
     let saved = rt.host.elab().m.save();
     inc(m);
-    rt.host.sync.versions.push(Version { obj: m, saved, mvars: n, open, lmvars, lopen, llog, depth, skipped });
+    let renamed = rt.host.hs.renamed.len();
+    rt.host.sync.versions.push(Version { obj: m, saved, mvars: n, open, lmvars, lopen, llog, depth, skipped, renamed });
     Ok(m)
 }
 
