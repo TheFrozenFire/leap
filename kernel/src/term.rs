@@ -11,6 +11,21 @@ pub type Name = u32;
 
 pub use crate::level_ast::Univ;
 
+impl crate::storage::StableHash for Univ {
+    fn stable_hash(&self) -> u32 {
+        crate::storage::words_hash(&level_record(*self))
+    }
+}
+pub(crate) fn level_record(level: Univ) -> [u32; 3] {
+    match level {
+        Univ::Zero => [0, 0, 0],
+        Univ::Param(p) => [1, p, 0],
+        Univ::Succ(a) => [2, a, 0],
+        Univ::Max(a, b) => [3, a, b],
+        Univ::IMax(a, b) => [4, a, b],
+    }
+}
+
 #[cfg(kani)]
 mod symbolic_verification {
     use super::*;
