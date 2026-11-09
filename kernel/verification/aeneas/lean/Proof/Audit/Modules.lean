@@ -84,6 +84,7 @@ import Proof.Inductive.ExportLevel
 import Proof.Inductive.ExportLevelInvariant
 import Proof.Inductive.GenerateInstallation
 import Proof.Inductive.GenerateNestedInstallation
+import Proof.Inductive.GeneratedBodyTyping
 import Proof.Inductive.GeneratedKLike
 import Proof.Inductive.GeneratedPackageMetadata
 import Proof.Inductive.GeneratedRuleCertificates
@@ -127,6 +128,8 @@ import Proof.Inductive.PackageAssembly
 import Proof.Inductive.PackageCertificates
 import Proof.Inductive.ParameterLevels
 import Proof.Inductive.ParameterTelescopeCount
+import Proof.Inductive.PiOpeningIntegration
+import Proof.Inductive.PiOpeningInterface
 import Proof.Inductive.ProvisionalPhase
 import Proof.Inductive.RangeTelescope
 import Proof.Inductive.ReadbackTransport
