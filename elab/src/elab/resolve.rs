@@ -245,13 +245,13 @@ impl<C: Core> Elab<C> {
             if ns.is_anon() {
                 let root = self.m.k().root_prefix;
                 let y = self.m.st().names.strip_prefix(root, x).unwrap_or(x);
-                if self.m.info().namespaces.contains(&y) {
+                if self.is_namespace(y) {
                     out.push(y);
                 }
                 break;
             }
             let c = self.m.st().names.append(ns, x);
-            if self.m.info().namespaces.contains(&c) {
+            if self.is_namespace(c) {
                 out.push(c);
                 break;
             }
@@ -261,7 +261,7 @@ impl<C: Core> Elab<C> {
         for o in opens {
             if let OpenDecl::Simple(ns, exs) = o {
                 let c = self.m.st().names.append(ns, x);
-                if self.m.info().namespaces.contains(&c) && !exs.contains(&x) {
+                if self.is_namespace(c) && !exs.contains(&x) {
                     out.push(c);
                 }
             }

@@ -1,4 +1,5 @@
 import Proof.Inductive.AddDeclarations
+import Proof.Inductive.GeneratedRecursorKinds
 import Proof.Inductive.ConstructorPackageMetadata
 import Proof.Inductive.VerifiedInstallationMetadata
 
@@ -19,7 +20,7 @@ theorem add_metadata_of_package_certificates {before after value}
   obtain ⟨prepared, generatedState, verified, inds, ctors, recnames, supplied, sourceNames,
     generated, recursive, reflexive, used, replacements, generation, verification,
     validation, suppliedDecls, overrides, flags, present, baseline⟩ := add_installation h
-  obtain ⟨first, names, head, namesRead, effect⟩ := generate_nested_declarations generation
+  obtain ⟨first, names, head, namesRead, effect, _⟩ := generate_nested_declarations generation
   have initial : MetadataInvariant prepared.env := by
     have lookup : ∀ index, lookupDecl prepared.env index = lookupDecl before.env index := by
       intro index
@@ -33,6 +34,7 @@ theorem add_metadata_of_package_certificates {before after value}
     (certificates prepared generatedState inds ctors recnames generated recursive reflexive first names
       generation head namesRead)
   have verifiedMetadata := verify_recs_metadata (generated := generated.deref) installed
+    (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using generate_nested_recursor_kinds generation)
     (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using present) verification
   have environmentEq := congrArg parse.Input.env (validate_all_frame validation)
   simpa only [environmentEq] using verifiedMetadata

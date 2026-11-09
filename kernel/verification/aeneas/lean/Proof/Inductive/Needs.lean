@@ -180,14 +180,6 @@ def ExportLevel (Ready : nbe.Engine → Prop) : Prop :=
       ∃ v, LevelReads after.env.name_keys after.t.u.levels result v ∧
         Inductive.LevelEq u v
 
-/-- Provisional generated-rule obligation: the typed recursor builder and nested restoration establish full RHS checking templates at their declared universe parameters, before any later computation-rule or restored-type checks. Such rules are already installed and may fire iota during those checks, so their semantic justification cannot come from the check that is currently using them. The certificate is indexed by the actual generated declaration data and its structural parameter reading. -/
-def GeneratedRuleTemplates (W : World) (declarations : List env.Decl) : Prop :=
-  ∀ declaration ∈ declarations, ∀ parameters,
-    List.Forall₂ (CNameReads W.environment) declaration.params.val parameters →
-    ∀ np ni nm minors rules k parent,
-      declaration.kind = .Recursor np ni nm minors rules k parent →
-      ∀ rule ∈ rules.val, FullCheckTemplate W parameters rule.rhs
-
 /-- A checker creation/reset obligation is separate from evaluator execution: clients must establish the phase's invariant after `Checker.new` and after a saved local telescope is restored. -/
 def CheckerInitialization
     (Ready : term.Terms → env.Environment → nbe.Store → alloc.vec.Vec U32 → Prop)

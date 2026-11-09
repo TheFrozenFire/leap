@@ -115,9 +115,14 @@ theorem verify_recs_kLike {before after recs generated names}
   obtain ⟨declarations', selected', replacements⟩ := verify_recs_installation accepted
   have same : declarations = declarations' := Option.some.inj (selected.symm.trans selected')
   subst declarations'
-  exact overrides_kLike old replacements (supplied_declarations_kLike
+  have fresh := supplied_declarations_kLike
     (fun declaration member => old _ _ (present declaration member)) verification.metadata
-    (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using selected))
+    (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using selected)
+  intro handle declaration found
+  rcases replacements.coverage found with prior | ⟨member, key⟩
+  · exact old _ _ prior
+  · exact fresh declaration member
+
 
 end Kernel.Proof.Inductive
 

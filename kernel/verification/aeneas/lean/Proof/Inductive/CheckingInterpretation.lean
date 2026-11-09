@@ -1,7 +1,7 @@
 import Proof.Inductive.CheckingAlphaClosure
 import Proof.Nbe.Contracts
 import Proof.Inductive.LocalRenamingSupport
-import Proof.Inductive.StoredSyntax
+import Proof.Nbe.StoredSyntax
 
 open Aeneas Aeneas.Std Kernel.Proof.Spec
 

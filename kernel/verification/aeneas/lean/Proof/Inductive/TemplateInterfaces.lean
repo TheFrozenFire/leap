@@ -1,5 +1,5 @@
 import Proof.Inductive.CheckingInterpretation
-import Proof.Nbe.StoredSyntax
+import Proof.Inductive.StoredSyntax
 import Proof.Nbe.SemanticInst
 import Proof.Nbe.SourceInstantiation
 import Proof.Inductive.WorldClosure
