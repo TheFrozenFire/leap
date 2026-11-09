@@ -263,7 +263,8 @@ pub(crate) fn apply_stock_state(ps: &mut Parsers, src: &mut Src, scope: &mut sup
 /// Diff one file: `stock` is its `ParseDump.lean` output, `src` its source. With `scaffold`, the parser state
 /// changes stock's commands make are applied after each command (measurement scaffolding only).
 #[allow(clippy::too_many_arguments)]
-pub fn diff_file(ps: &mut Parsers, srcenv: &mut Src, namespaces: &FxHashSet<Name>, export: &Export, src: &str, stock: &str, scaffold: bool, name: &str, st: &mut Stats) {
+#[allow(clippy::too_many_arguments)]
+pub fn diff_file(ps: &mut Parsers, srcenv: &mut Src, namespaces: &FxHashSet<Name>, export: &Export, src: &str, stock: &str, scaffold: bool, name: &str, st: &mut Stats, mut fmt: Option<&mut crate::pretty::check::FormatCheck>) {
     let mut ns = NsTrack::new(namespaces);
     let mut fe = None;
     let mut ok = true;
@@ -297,6 +298,10 @@ pub fn diff_file(ps: &mut Parsers, srcenv: &mut Src, namespaces: &FxHashSet<Name
             st.scope_instr += crate::instr::count() - i0;
         }
         ns.update(srcenv.names, &got);
+        if let Some(fc) = fmt.as_deref_mut() {
+            let tokens = fe.scope().tokens.clone();
+            fc.at_command(idx as u64, ps, srcenv, &tokens, name);
+        }
         let got = stx_json(srcenv.names, &got);
         st.commands += 1;
         if got == *want {
@@ -420,6 +425,10 @@ pub fn main(args: &[String]) {
             println!("   {m}");
         }
         let mut st = Stats::default();
+        // With `LEAP_PP_DUMPS` (`PPDump.lean`'s output directory), only the files it has, and the formatter on their
+        // printed expressions.
+        let pp_dumps = std::env::var("LEAP_PP_DUMPS").ok();
+        let mut fmt_total = crate::pretty::check::FormatCheck::default();
         let mut files = Vec::new();
         collect(std::path::Path::new(&dir), &mut files);
         files.sort();
@@ -436,7 +445,18 @@ pub fn main(args: &[String]) {
                 st.changed += 1;
                 continue;
             }
-            diff_file(&mut ps, &mut srcenv, &namespaces, &export, &src, &stock, scaffold, rel, &mut st);
+            let module = rel.trim_end_matches(".jsonl").replace('/', ".");
+            let mut fmt = pp_dumps.as_ref().and_then(|d| crate::pretty::check::FormatCheck::load(&std::path::Path::new(d).join(format!("{module}.jsonl"))));
+            if pp_dumps.is_some() && fmt.is_none() {
+                continue;
+            }
+            diff_file(&mut ps, &mut srcenv, &namespaces, &export, &src, &stock, scaffold, rel, &mut st, fmt.as_mut());
+            if let Some(f) = fmt {
+                fmt_total.add(f);
+            }
+        }
+        if pp_dumps.is_some() {
+            fmt_total.report();
         }
         println!("   files {}/{}, commands {}/{} ({:.2}%); parsing {:.1} M instructions, stock parse {:.1} M, scopes {:.1} M, {:.1} MB; stock elaboration errors {}; {} files changed since, left out",
             st.files_ok, st.files, st.commands_ok, st.commands, 100.0 * st.commands_ok as f64 / st.commands.max(1) as f64,

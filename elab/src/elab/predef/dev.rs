@@ -199,6 +199,77 @@ impl<C: Core> Elab<C> {
     /// `hidden` lifted: from `_unsafe_rec` for a `partial` definition, from `_sunfold` for structural recursion,
     /// and from `eq_def` for well-founded recursion, with its termination measure from stock's relation.
     pub fn predef_dev(&mut self, hidden: &[Name]) -> R<Elaborated> {
+        let d = self.predef_dev_core(hidden)?;
+        if std::env::var_os("LEAP_PREDEF_FUNIND").is_some() {
+            self.dev_fun_ind_check(hidden, &d);
+        }
+        Ok(d)
+    }
+
+    /// `LEAP_PREDEF_FUNIND`: the functional induction and case splitting principles stock has for the definitions,
+    /// derived from ours with stock's hidden, statements compared and values type checked.
+    fn dev_fun_ind_check(&mut self, hidden: &[Name], d: &Elaborated) {
+        let target = self.decl_name;
+        let Some(info) = self.rec_eqn_infos.get(&target).cloned() else { return };
+        let (names, non_rec) = match &*info {
+            super::fun_ind::RecEqnInfo::Wf { decl_names, non_rec, .. } => (decl_names.clone(), Some(*non_rec)),
+            super::fun_ind::RecEqnInfo::Structural { decl_names, .. } => (decl_names.clone(), None),
+        };
+        if self.m.find(target).and_then(|c| c.value()).is_none() {
+            let hints = self.regular_hints(d.value);
+            self.add_realized(crate::env::Const { name: target, lparams: d.lparams.clone(), ty: d.ty, kind: Kind::Def { value: d.value, hints }, unsafe_: false });
+        }
+        let suffixes = ["induct", "induct_unfolding", "mutual_induct", "mutual_induct_unfolding", "fun_cases", "fun_cases_unfolding"];
+        let mut fns = names.clone();
+        fns.extend(non_rec.filter(|n| !names.contains(n)));
+        let mut stock: Vec<Name> = Vec::new();
+        for &f in &fns {
+            for s in suffixes {
+                let n = self.m.st().names.str(f, s);
+                if self.m.env().get(n).is_some() {
+                    stock.push(n);
+                }
+            }
+        }
+        let mut hide = hidden.to_vec();
+        hide.extend(stock.iter().copied());
+        for &n in &stock {
+            let (f, s) = (self.m.st_ref().names.prefix(n), self.m.st_ref().names.last_str(n).unwrap().to_string());
+            self.m.set_hidden(&hide);
+            let unfolding = s.ends_with("_unfolding");
+            let r = if s.starts_with("fun_cases") { self.derive_cases(unfolding, f) } else if names.contains(&f) { self.derive_induction(unfolding, f) } else { self.derive_induction(unfolding, names[0]) };
+            let shown = self.m.st_ref().names.display(n);
+            let ours = self.m.find(n).cloned();
+            self.m.set_hidden(hidden);
+            let theirs = self.m.env().get(n).cloned().unwrap();
+            match (r, ours) {
+                (Err(e), _) => eprintln!("funind-check {shown}: failed: {}", &format!("{e:?}")[..format!("{e:?}").len().min(300)]),
+                (Ok(_), None) => eprintln!("funind-check {shown}: failed: not made"),
+                (Ok(_), Some(c)) => {
+                    let same = alpha_eq(self.m.st_ref(), c.ty, theirs.ty, &mut rustc_hash::FxHashSet::default()) && c.lparams == theirs.lparams;
+                    let checks = match c.value() {
+                        Some(v) => self.m.infer(v).and_then(|t| self.m.is_def_eq(t, c.ty)).unwrap_or(false),
+                        None => false,
+                    };
+                    let verdict = if same {
+                        "same"
+                    } else if c.lparams == theirs.lparams && alpha_eq_proofs(self, c.ty, theirs.ty, &mut rustc_hash::FxHashSet::default()) {
+                        "same up to aux-lemma names"
+                    } else {
+                        "differ"
+                    };
+                    eprintln!("funind-check {shown}: {verdict}{}", if checks { "" } else { " (value does not check)" });
+                    if !same && std::env::var_os("LEAP_PREDEF_SHOW").is_some() {
+                        let (x, y) = first_diff(self.m.st_ref(), c.ty, theirs.ty);
+                        eprintln!("  ours:  {}\n  stock: {}", self.show(x), self.show(y));
+                    }
+                }
+            }
+        }
+        self.m.set_hidden(hidden);
+    }
+
+    fn predef_dev_core(&mut self, hidden: &[Name]) -> R<Elaborated> {
         let target = self.decl_name;
         self.m.set_hidden(&[]);
         let read = self.dev_read(target);
@@ -333,6 +404,31 @@ impl<C: Core> Elab<C> {
     fn dev_inline_proofs(&mut self, target: Name, value: Expr, consts: Vec<crate::env::Const>) -> (Expr, Vec<crate::env::Const>, usize) {
         let mut num_section_vars = 0;
         let mut kept: Vec<Name> = Vec::new();
+        // Stock's `_f` helper of structural recursion is the pre-definition's functional without
+        // `abstractNestedProofs`: the proofs it mentions were abstracted before.
+        let f_name = self.m.st().names.str(target, "_f");
+        if let Some(fv) = self.m.env().get(f_name).and_then(|k| k.value()) {
+            let st = self.m.st_ref();
+            let mut todo = vec![fv];
+            let mut seen = rustc_hash::FxHashSet::default();
+            while let Some(e) = todo.pop() {
+                if !seen.insert(e) {
+                    continue;
+                }
+                match st.get(e) {
+                    E::Const(c, _) if st.names.last_str(c).is_some_and(|s| s.starts_with("_proof_")) => {
+                        if !kept.contains(&c) {
+                            kept.push(c);
+                        }
+                    }
+                    E::App(f, a) => todo.extend([f, a]),
+                    E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => todo.extend([t, b]),
+                    E::Let(_, t, v, b, _) => todo.extend([t, v, b]),
+                    E::Proj(_, _, x) | E::MData(_, x) => todo.push(x),
+                    _ => {}
+                }
+            }
+        }
         let mut stack = vec![value];
         let mut seen = rustc_hash::FxHashSet::default();
         while let Some(e) = stack.pop() {
@@ -359,9 +455,34 @@ impl<C: Core> Elab<C> {
                 _ => {}
             }
         }
-        let (proofs, consts): (Vec<_>, Vec<_>) = consts.into_iter().partition(|c| {
-            matches!(c.kind, Kind::Thm { .. }) && self.m.st_ref().names.last_str(c.name).is_some_and(|s| s.starts_with("_proof_")) && !kept.contains(&c.name)
-        });
+        let is_proof = |me: &Self, c: &crate::env::Const| {
+            matches!(c.kind, Kind::Thm { .. }) && me.m.st_ref().names.last_str(c.name).is_some_and(|s| s.starts_with("_proof_")) && !kept.contains(&c.name)
+        };
+        let (mut proofs, consts): (Vec<_>, Vec<_>) = consts.into_iter().partition(|c| is_proof(self, c));
+        // Lean's auxiliary lemma cache reuses the proofs of other declarations: those are inlined too.
+        let mut todo = vec![value];
+        let mut seen = rustc_hash::FxHashSet::default();
+        while let Some(e) = todo.pop() {
+            if !seen.insert(e) {
+                continue;
+            }
+            match self.m.st_ref().get(e) {
+                E::Const(c, _) => {
+                    if let Some(k) = self.m.find(c).cloned()
+                        && is_proof(self, &k)
+                        && !proofs.iter().any(|p| p.name == c)
+                    {
+                        todo.push(k.value().unwrap());
+                        proofs.push(k);
+                    }
+                }
+                E::App(f, a) => todo.extend([f, a]),
+                E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => todo.extend([t, b]),
+                E::Let(_, t, v, b, _) => todo.extend([t, v, b]),
+                E::Proj(_, _, x) | E::MData(_, x) => todo.push(x),
+                _ => {}
+            }
+        }
         let names: Vec<Name> = proofs.iter().map(|c| c.name).collect();
         let mut value = value;
         while self.mentions_any(value, &names) {
@@ -678,6 +799,34 @@ fn alpha_eq(st: &crate::env::Store, a: Expr, b: Expr, seen: &mut rustc_hash::FxH
         (E::Proj(s, i, x), E::Proj(t, j, y)) => s == t && i == j && alpha_eq(st, x, y, seen),
         (E::MData(_, x), _) => alpha_eq(st, x, b, seen),
         (_, E::MData(_, y)) => alpha_eq(st, a, y, seen),
+        _ => false,
+    }
+}
+
+/// `alpha_eq` with abstracted proofs (`_proof_i`) of equal statements identified: ours (`a`'s) and stock's (`b`'s)
+/// may name the same lemma differently, as Lean's module-wide auxiliary lemma cache picks an earlier declaration's.
+fn alpha_eq_proofs<C: Core>(e: &Elab<C>, a: Expr, b: Expr, seen: &mut rustc_hash::FxHashSet<(Expr, Expr)>) -> bool {
+    if a == b || !seen.insert((a, b)) {
+        return true;
+    }
+    let st = e.m.st_ref();
+    match (st.get(a), st.get(b)) {
+        (E::Const(c, us), E::Const(d, vs)) => {
+            let is_proof = |n: Name| st.names.last_str(n).is_some_and(|s| s.starts_with("_proof_"));
+            us == vs
+                && is_proof(c)
+                && is_proof(d)
+                && match (e.m.find(c), e.m.env().get(d)) {
+                    (Some(x), Some(y)) => alpha_eq(st, x.ty, y.ty, &mut rustc_hash::FxHashSet::default()),
+                    _ => false,
+                }
+        }
+        (E::App(f, x), E::App(g, y)) => alpha_eq_proofs(e, f, g, seen) && alpha_eq_proofs(e, x, y, seen),
+        (E::Lam(_, _, t, x), E::Lam(_, _, u, y)) | (E::Pi(_, _, t, x), E::Pi(_, _, u, y)) => alpha_eq_proofs(e, t, u, seen) && alpha_eq_proofs(e, x, y, seen),
+        (E::Let(_, t, v, x, _), E::Let(_, u, w, y, _)) => alpha_eq_proofs(e, t, u, seen) && alpha_eq_proofs(e, v, w, seen) && alpha_eq_proofs(e, x, y, seen),
+        (E::Proj(s, i, x), E::Proj(t, j, y)) => s == t && i == j && alpha_eq_proofs(e, x, y, seen),
+        (E::MData(_, x), _) => alpha_eq_proofs(e, x, b, seen),
+        (_, E::MData(_, y)) => alpha_eq_proofs(e, a, y, seen),
         _ => false,
     }
 }
@@ -1202,4 +1351,20 @@ pub fn rec_census<C: Core>(e: &mut Elab<C>) {
         }
     }
     eprintln!("functional induction constants: {fi:?}");
+    if std::env::var_os("LEAP_PREDEF_SHOW").is_some() {
+        for i in 0..n {
+            let c = Name(i);
+            if e.m.env().get(c).is_none() {
+                continue;
+            }
+            if let Some(s) = e.m.st_ref().names.last_str(c)
+                && matches!(s, "induct" | "mutual_induct" | "fun_cases" | "induct_unfolding" | "mutual_induct_unfolding")
+            {
+                let f = e.m.st_ref().names.prefix(c);
+                let i = e.m.info();
+                let kind = if i.structural_rec.contains_key(&f) { "structural" } else if i.wf_rec.contains(&f) { "wf" } else { "other" };
+                eprintln!("funind {s} {kind} {}", e.m.st_ref().names.display(f));
+            }
+        }
+    }
 }

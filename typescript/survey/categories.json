@@ -15,7 +15,7 @@
     "label": "Callbacks and closures",
     "semantics": "Functions and closures already execute; add reusable call specifications that quantify over captured state and effects.",
     "typing": "The checker already supports some function types; extend callback built-in contracts, overloads and effect-aware narrowing invalidation as needed.",
-    "generator": "Generate closure environments, higher-order shallow models, callback pre/postconditions and termination/effect obligations; plain arrow declarations also need a source-form rule."
+    "generator": "Module-bound const arrows and scalar-returning callback arrows have generated closure environments and deep links. Extend higher-order models to callbacks returning arrays, richer captures, and callback pre/postconditions and termination/effect obligations."
   },
   "generics": {
     "label": "Generics and constraints",

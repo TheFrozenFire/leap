@@ -244,6 +244,7 @@ impl Input {
             kind,
             unsafe_,
             partial: false,
+            identity: None,
         })
     }
     /// Read and check an export. `size` is its length in bytes, if known: the
@@ -662,7 +663,7 @@ impl Input {
     }
     /// Add an axiom, definition, opaque constant or theorem and queue it for
     /// checking.
-    pub(crate) fn declaration(&mut self, d: Decl, value: Option<Expr>, theorem: bool) -> Result<()> {
+    pub(crate) fn declaration(&mut self, mut d: Decl, value: Option<Expr>, theorem: bool) -> Result<()> {
         if self.env.decls.contains_key(&d.name) {
             return Err(
                 format!("duplicate declaration {}", self.env.names[d.name as usize]).into(),
@@ -674,6 +675,9 @@ impl Input {
         self.check_dependencies(d.ty)?;
         if let Some(value) = value {
             self.check_dependencies(value)?;
+        }
+        if matches!(d.kind, Kind::Opaque) && d.identity.is_none() {
+            d.identity = Some(std::sync::Arc::new(crate::env::Identity::Body { value: value.expect("opaque body"), theorem }));
         }
         self.jobs.push(Job {
             decl: d.clone(),
@@ -739,6 +743,7 @@ impl Input {
             kind,
             unsafe_: false,
             partial: false,
+            identity: if theorem { Some(std::sync::Arc::new(crate::env::Identity::Body { value, theorem })) } else { None },
         };
         Some((d, value, theorem, len))
     }
@@ -1362,3 +1367,27 @@ pub mod trusted;
 #[path = "parse/transaction.rs"]
 mod transaction;
 pub use transaction::Checkpoint;
+
+#[cfg(test)]
+mod redeclaration_tests {
+    use super::*;
+    use crate::declaration::{Declaration, Signature};
+    #[test]
+    fn identical_typed_declaration_does_not_queue_or_copy_the_environment() {
+        let mut input = Input::new(NonZeroUsize::MIN);
+        let name = input.env.name("A");
+        let ty = input.t.node(Node::Sort(0));
+        let declaration = Declaration::Axiom {
+            signature: Signature { name, params: vec![], ty }, unsafe_: false,
+        };
+        input.declare(declaration.clone()).unwrap();
+        let environment = input.env.decls.clone();
+        let count = input.count;
+        let jobs = input.jobs.len();
+        input.declare(declaration).unwrap();
+        assert!(std::sync::Arc::ptr_eq(&environment, &input.env.decls));
+        assert_eq!(input.count, count);
+        assert_eq!(input.jobs.len(), jobs);
+        input.flush().unwrap();
+    }
+}
