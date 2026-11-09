@@ -82,9 +82,11 @@ import Proof.Inductive.DeclarationCheckingSequence
 import Proof.Inductive.DeclarationEffects
 import Proof.Inductive.DeclarationEnvironmentInvariant
 import Proof.Inductive.DeclarationHistory
+import Proof.Inductive.DeclarationImage
 import Proof.Inductive.DeclarationInitialization
 import Proof.Inductive.DeclarationJobReadings
 import Proof.Inductive.DeclarationReadingGrowth
+import Proof.Inductive.DeclarationWorld
 import Proof.Inductive.Declare
 import Proof.Inductive.DeclareConstructors
 import Proof.Inductive.DeclareInductives
@@ -97,6 +99,7 @@ import Proof.Inductive.ExecutableCertificates
 import Proof.Inductive.Expansion
 import Proof.Inductive.ExportLevel
 import Proof.Inductive.ExportLevelInvariant
+import Proof.Inductive.FormerInstallation
 import Proof.Inductive.GenerateInstallation
 import Proof.Inductive.GenerateNestedInstallation
 import Proof.Inductive.GeneratedBodyTyping
@@ -160,6 +163,7 @@ import Proof.Inductive.PiOpeningIntegration
 import Proof.Inductive.PiOpeningInterface
 import Proof.Inductive.PreActivationCertificates
 import Proof.Inductive.PreActivationChecks
+import Proof.Inductive.ProvisionalConstructorMetadata
 import Proof.Inductive.ProvisionalPhase
 import Proof.Inductive.ProvisionalUniverseSupport
 import Proof.Inductive.RangeTelescope
