@@ -1,4 +1,4 @@
-import Proof.Spec.BlockRecursorMatching
+import Proof.Spec.BlockRecursorFamily
 
 open ConLeche ConLeche.SetTheory ConLeche.SetModel
 
@@ -111,7 +111,10 @@ noncomputable def graph (shape : r.Shape) (positive : r.PositiveShape)
       (r.recPred ψ (consList (xs.take r.nP) ρ)) (SpineFit ρ (pre ψ) xs) where
   bound := T.bound ψ xs
   step := T.step ψ ρ xs
-  supported := r.recPred_supported shape positive holeGraded
+  supported := by
+    intro hs X hX c hc t ht j fs hfit u hu
+    rw [BlockReading.data_params shape] at hs
+    exact r.recursiveCall_supported shape positive holeGraded hs X hX c hc t ht j fs hfit u (mem_sep.mp hu).2
   boundTyped := grading.boundTyped xs
   stepTyped := grading.stepTyped xs
   fieldsFixed := grading.fieldsFixed xs
