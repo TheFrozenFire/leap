@@ -169,6 +169,8 @@ pub struct SimpCtx {
     pub lean_simprocs: Vec<super::lean_meta::LeanSimproc>,
     pub lean_simproc_pre: Trie,
     pub lean_simproc_post: Trie,
+    /// `WF.preprocess`'s dsimprocs `paramMatcher`, `paramProj` and `paramLet` on `wfParam` markers.
+    pub wf_param: bool,
     pub(crate) discharge_depth: u32,
     cache: FxHashMap<Expr, SRes>,
     steps: u32,
@@ -206,6 +208,7 @@ impl SimpCtx {
             lean_simprocs: Vec::new(),
             lean_simproc_pre: Trie::new(),
             lean_simproc_post: Trie::new(),
+            wf_param: false,
             discharge_depth: 0,
             cache: FxHashMap::default(),
             steps: 0,
@@ -400,6 +403,11 @@ impl<C: Core> Elab<C> {
         if let Some(r) = self.rewrite(ctx, e, false, false)? {
             return Ok(Step::Visit(r));
         }
+        if ctx.wf_param
+            && let Some(x) = self.wf_param_pre(e)?
+        {
+            return Ok(Step::Continue(Some(SRes::same(x))));
+        }
         if let Some(s) = self.simproc(ctx, e, false)? {
             return Ok(s);
         }
@@ -456,6 +464,11 @@ impl<C: Core> Elab<C> {
         }
         if let Some(r) = self.rewrite(ctx, e, true, false)? {
             return Ok(Step::Visit(r));
+        }
+        if ctx.wf_param
+            && let Some((x, done)) = self.wf_param_post(e)?
+        {
+            return Ok(if done { Step::Done(SRes::same(x)) } else { Step::Continue(Some(SRes::same(x))) });
         }
         if let Some(s) = self.simproc(ctx, e, true)? {
             return Ok(s);
@@ -1661,6 +1674,9 @@ impl<C: Core> Elab<C> {
             return Ok(None);
         }
         let rhs = self.m.instantiate_mvars(rhs0);
+        // `Simp.tryTheoremCore`: a theorem's `binderNameHint`s resolved in its instance.
+        let hint = self.m.n("binderNameHint");
+        let rhs = if self.mentions_any(ty, &[hint]) { self.resolve_binder_name_hint(rhs) } else { rhs };
         let e_i = self.m.instantiate_mvars(e);
         if e_i == rhs {
             return Ok(None);
@@ -2117,6 +2133,7 @@ impl<C: Core> Elab<C> {
         if let Some(r) = self.rewrite(ctx, e, false, true)? {
             return self.dsimp_go(ctx, r.expr, depth + 1, cache);
         }
+        let e = if ctx.wf_param && let Some(x) = self.wf_param_pre(e)? { x } else { e };
         let e1 = match self.m.st_ref().get(e) {
             E::App(..) => {
                 let (f, args) = self.m.st_ref().app_args(e);
@@ -2181,6 +2198,11 @@ impl<C: Core> Elab<C> {
         if let Some(v) = self.lit_dsimproc(ctx, e1) {
             return Ok(v);
         }
+        let e1 = match if ctx.wf_param { self.wf_param_post(e1)? } else { None } {
+            Some((x, true)) => return Ok(x),
+            Some((x, false)) => x,
+            None => e1,
+        };
         let e1 = match self.lean_dsimproc(ctx, e1)? {
             Some(Step::Done(r)) => return Ok(r.expr),
             Some(Step::Visit(r)) => return self.dsimp_go(ctx, r.expr, depth + 1, cache),
@@ -2366,12 +2388,11 @@ impl<C: Core> Elab<C> {
             return Ok(None);
         }
         let ng = self.m.new_mvar(r.expr, crate::meta::MKind::SyntheticOpaque);
+        let u = self.m.get_level(t)?;
         let v = match r.proof {
-            None => ng,
-            Some(h) => {
-                let u = self.m.get_level(t)?;
-                self.mk_const_app("Eq.mpr", &[u], &[t, r.expr, h, ng])
-            }
+            // `replaceTargetDefEq`: the new goal under `mkExpectedTypeHint` for the old target.
+            None => self.mk_const_app("id", &[u], &[t, ng]),
+            Some(h) => self.mk_const_app("Eq.mpr", &[u], &[t, r.expr, h, ng]),
         };
         self.m.assign(g, v);
         Ok(Some(self.mvar_id(ng)))

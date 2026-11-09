@@ -20,6 +20,8 @@ use crate::syntax::Syntax;
 pub(super) struct WfNonRec {
     /// The unary pre-definition, recursive calls as constants.
     pub unary_pre: PreDef,
+    /// Its value after `WF.preprocess`, and the proof of the change (over the parameters) unless definitional.
+    pub preprocessed: (Expr, Option<Expr>),
     pub unary: PreDef,
     pub preds: Vec<PreDef>,
 }
@@ -657,6 +659,8 @@ impl<C: Core> Elab<C> {
         let nsv = preds[0].num_section_vars;
         let preds2: Vec<PreDef> = preds.iter().map(|p| PreDef { value: self.unfold_if_arg_is_app_of(p.value, &names, nsv), ..p.clone() }).collect();
         let unary = self.pack_mutual(&perms, &ap, &preds2)?;
+        let preprocessed = self.wf_preprocess(&unary)?;
+        let processed = PreDef { value: preprocessed.0, ..unary.clone() };
         let decr: Vec<Option<Syntax>> = preds.iter().map(|p| p.termination.decreasing_by.clone()).collect();
         let saved = self.m.lctx();
         let value = (|| {
@@ -665,11 +669,11 @@ impl<C: Core> Elab<C> {
             let E::Pi(_, _, arg_type, _) = self.m.st_ref().get(t) else { return err("wfRecursion: expected unary function type") };
             let measures = match measures.into_iter().collect::<Option<Vec<_>>>() {
                 Some(m) => m,
-                None => self.guess_lex(preds, &unary, &perms, &ap)?,
+                None => self.guess_lex(preds, &processed, &perms, &ap)?,
             };
             let rel = self.elab_wf_rel(&names, &perms, &fixed, &ap, arg_type, &measures)?;
             let aux0 = self.aux_decls.len();
-            let v = self.mk_fix(&unary, &fixed, &ap, rel, &names, &decr)?;
+            let v = self.mk_fix(&processed, &fixed, &ap, rel, &names, &decr)?;
             // Auxiliary theorems the tactics made are unfolded (`unfoldDeclsFrom`).
             let made: Vec<(Name, Vec<Name>, Expr)> = self.aux_decls.drain(aux0..).map(|d| (d.name, d.lparams, d.value)).collect();
             let mut v = v;
@@ -687,7 +691,7 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(saved);
         let unary_non_rec = PreDef { value: value?, ..unary.clone() };
         let preds_non_rec = self.preds_from_unary_non_rec(&perms, &ap, preds, &unary_non_rec)?;
-        Ok(WfNonRec { unary_pre: unary, unary: unary_non_rec, preds: preds_non_rec })
+        Ok(WfNonRec { unary_pre: unary, preprocessed, unary: unary_non_rec, preds: preds_non_rec })
     }
 
     /// Lean's `preDefsFromUnaryNonRec`.
@@ -713,10 +717,11 @@ impl<C: Core> Elab<C> {
         Ok(out)
     }
 
-    /// Lean's `WF.mkUnfoldEq` where the fixpoint's one-step unfolding is the body definitionally (no matcher took
-    /// an extra argument): `c.eq_def : ∀ xs, c xs = body` proved by `fix_eq` and `rfl` (`rwFixEq`). `value` is
-    /// the non-recursive value of `c`. Returns whether it was made.
-    pub(super) fn wf_mk_unfold_eq(&mut self, pre: &PreDef, unary_name: Name, value: Expr, unary_value: Expr) -> R<bool> {
+    /// Lean's `WF.mkUnfoldEq` where the fixpoint's one-step unfolding is the preprocessed body definitionally (no
+    /// matcher took an extra argument): `c.eq_def : ∀ xs, c xs = body` proved by rewriting `body` to the
+    /// preprocessed body with `preprocessed`'s proof, then `fix_eq` and `rfl` (`rwFixEq`). `value` is the
+    /// non-recursive value of `c`. Returns whether it was made.
+    pub(super) fn wf_mk_unfold_eq(&mut self, pre: &PreDef, unary_name: Name, value: Expr, unary_value: Expr, preprocessed: &(Expr, Option<Expr>)) -> R<bool> {
         let name = self.eq_like_name(pre.name, "eq_def");
         let us: Vec<Level> = pre.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
         let saved = self.m.lctx();
@@ -757,17 +762,40 @@ impl<C: Core> Elab<C> {
             })();
             self.m.set_lctx(saved2);
             let lhs_new = self.m.st().apps(ff, &[x, fp?]);
-            if !self.m.is_def_eq(lhs_new, body)? {
+            let body2 = if pre.name == unary_name { self.m.st().beta(preprocessed.0, &xs) } else { body };
+            if !self.m.is_def_eq(lhs_new, body2)? {
                 return Ok(None);
             }
             let alpha = self.m.infer(lhs)?;
             let u = self.m.get_level(alpha)?;
             let refl = self.m.n("Eq.refl");
             let refl = self.cnst(refl, &[u]);
-            let h2 = self.m.st().apps(refl, &[alpha, body]);
+            let h2 = self.m.st().apps(refl, &[alpha, body2]);
             let trans = self.m.n("Eq.trans");
             let trans = self.cnst(trans, &[u]);
-            let prf = self.m.st().apps(trans, &[alpha, lhs, lhs_new, body, h, h2]);
+            let mut prf = self.m.st().apps(trans, &[alpha, lhs, lhs_new, body2, h, h2]);
+            // `applySimpResultToTarget` with the preprocessing proof `body = body2`.
+            if pre.name == unary_name
+                && let Some(p) = preprocessed.1
+            {
+                let p = self.m.st().beta(p, &xs);
+                let prop = self.m.st().sort(crate::level::Level(0));
+                let one = self.m.st().lv.one();
+                let y = self.m.n("y");
+                let eqc = self.m.n("Eq");
+                let eqc = self.cnst(eqc, &[u]);
+                let bv = self.m.st().bvar(0);
+                let motive_body = self.m.st().apps(eqc, &[alpha, lhs, bv]);
+                let motive = self.m.st().lam(y, crate::expr::BI::Default, alpha, motive_body);
+                let ca = self.m.n("congrArg");
+                let ca = self.cnst(ca, &[u, one]);
+                let hc = self.m.st().apps(ca, &[alpha, prop, body, body2, motive, p]);
+                let ty2 = self.mk_eq(lhs, body2)?;
+                let mpr = self.m.n("Eq.mpr");
+                let zero = crate::level::Level(0);
+                let mpr = self.cnst(mpr, &[zero]);
+                prf = self.m.st().apps(mpr, &[ty, ty2, hc, prf]);
+            }
             Ok(Some((self.m.mk_forall(&xs, ty)?, self.m.mk_lambda(&xs, prf)?)))
         })();
         self.m.set_lctx(saved);
