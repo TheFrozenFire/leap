@@ -5,7 +5,7 @@
 //! stores fresh. Snapshots are trusted local state, not an untrusted input format.
 use crate::{
     arena::{Arena, Interner},
-    env::{Decl, Environment, Hints, Kind, NameKey, Rule},
+    env::{Decl, Environment, Hints, Identity, Kind, NameKey, Rule},
     flat::{self, Data, Image, *},
     parse::Input,
     scope_backend::{Meta, Storage},
@@ -295,6 +295,23 @@ fn decode_decl_entry(image: &Image, i: usize) -> (u32, Arc<Decl>) {
         ),
         _ => panic!("invalid base declaration tag"),
     };
+    let prefix = match r[4] { 0 | 2 => 0, 1 | 4 | 6 => 3, 3 => 7, 5 => 8, _ => unreachable!() };
+    let identity = &p[prefix..];
+    let identity = match identity[0] {
+        0 => None,
+        1 | 2 => Some(Arc::new(Identity::Body { value: identity[1], theorem: identity[0] == 2 })),
+        3 => Some(Arc::new(Identity::Inductive {
+            params: identity[1] as usize, indices: identity[2] as usize,
+            nested: identity[3] as usize, recursive: identity[4] != 0, reflexive: identity[5] != 0,
+            ctors: words(image, identity[6], identity[7]).to_vec(),
+            all: words(image, identity[8], identity[9]).to_vec(),
+            unsafe_: identity[10] != 0,
+        })),
+        4 => Some(Arc::new(Identity::Constructor {
+            induct: identity[1], params: identity[2] as usize, fields: identity[3] as usize, unsafe_: identity[4] != 0,
+        })),
+        _ => panic!("invalid declaration identity tag"),
+    };
     assert!(r[5] & !3 == 0, "invalid declaration flags");
     (
         r[0],
@@ -305,6 +322,7 @@ fn decode_decl_entry(image: &Image, i: usize) -> (u32, Arc<Decl>) {
             kind,
             unsafe_: r[5] & 1 != 0,
             partial: r[5] & 2 != 0,
+            identity,
         }),
     )
 }
@@ -406,7 +424,7 @@ fn encode(input: &Input) -> Image {
     entries.sort_by_key(|(name, _)| **name);
     for (name, d) in entries {
         let (ps, nps) = pool.words(&d.params);
-        let (kind, payload) = match &d.kind {
+        let (kind, mut payload) = match &d.kind {
             Kind::Axiom => (0, vec![]),
             Kind::Opaque => (2, vec![]),
             Kind::Definition { value, hints } => {
@@ -474,6 +492,18 @@ fn encode(input: &Input) -> Image {
             }
             Kind::Quot(s) => (6, pool.bytes(s.as_bytes()).to_vec()),
         };
+        match d.identity.as_deref() {
+            None => payload.push(0),
+            Some(Identity::Body { value, theorem }) => payload.extend_from_slice(&[if *theorem { 2 } else { 1 }, *value]),
+            Some(Identity::Inductive { params, indices, ctors, all, nested, recursive, reflexive, unsafe_ }) => {
+                let (cs, ncs) = pool.words(ctors);
+                let (all, nall) = pool.words(all);
+                payload.extend_from_slice(&[3, narrow(*params), narrow(*indices), narrow(*nested),
+                    *recursive as u32, *reflexive as u32, cs, ncs, all, nall, *unsafe_ as u32]);
+            },
+            Some(Identity::Constructor { induct, params, fields, unsafe_ }) =>
+                payload.extend_from_slice(&[4, *induct, narrow(*params), narrow(*fields), *unsafe_ as u32]),
+        }
         let (payload, n) = pool.words(&payload);
         decl_index[*name as usize] = narrow(decls.len() / 8)
             .checked_add(1)
@@ -626,6 +656,7 @@ mod tests {
                     kind,
                     unsafe_: i % 2 == 0,
                     partial: i % 3 == 0,
+                    identity: None,
                 })
                 .unwrap();
             input.count += 1;

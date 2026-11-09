@@ -1,6 +1,6 @@
 //! The library's public handles and declarations also extend a loaded base.
 use leap_kernel::{
-    declaration::{Declaration, Safety, Signature},
+    declaration::{Constructor, Declaration, Inductive, InductiveBlock, Safety, Signature},
     env::{Hints, Kind},
     parse::Input,
     snapshot,
@@ -89,6 +89,35 @@ fn unsafe_inductive_signatures_survive_snapshots_and_reject_safe_uses() {
         assert!(d.unsafe_);
         assert!(matches!(d.kind, Kind::Axiom));
     }
+    let n = loaded.env.name("UnsafeBox");
+    let c = loaded.env.name("UnsafeBox.mk");
+    loaded
+        .declare(Declaration::Inductive(InductiveBlock {
+            params: 0,
+            types: vec![Inductive {
+                signature: Signature {
+                    name: n,
+                    params: vec![],
+                    ty: loaded.env.get(n).unwrap().ty,
+                },
+                indices: 0,
+                nested: 0,
+                recursive: false,
+                reflexive: false,
+                unsafe_: true,
+                constructors: vec![Constructor {
+                    signature: Signature {
+                        name: c,
+                        params: vec![],
+                        ty: loaded.env.get(c).unwrap().ty,
+                    },
+                    fields: 0,
+                    unsafe_: false,
+                }],
+            }],
+        }))
+        .unwrap();
+    assert_eq!(loaded.count, 1);
     let records = r#"{"meta":{"format":{"version":"3.1.0"}}}
 {"in":1,"str":{"pre":0,"str":"UnsafeBox"}}
 {"in":2,"str":{"pre":1,"str":"mk"}}
