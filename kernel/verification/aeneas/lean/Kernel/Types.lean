@@ -1411,7 +1411,7 @@ def inductive.ctor_fields.closure_1 := Unit
 def inductive.ctor_fields.closure := Slice Std.U32
 
 /-- [leap_kernel::inductive::declare_inductives::{closure}]
-    Source: 'src/inductive.rs', lines 1893:32-1893:44 -/
+    Source: 'src/inductive.rs', lines 1895:32-1895:44 -/
 @[reducible]
 def inductive.declare_inductives.closure := Unit
 
