@@ -254,11 +254,73 @@ pub trait Host: Sized {
     fn ext_sproj(rt: &mut Rt<Self>, o: O, n: usize, off: usize) -> R<u64>;
 }
 
+/// Primitives by the text of their name, as `name_string` prints it, found from a name object without building the
+/// text: keyed by a hash of the text read backwards, which a name gives walking from its last component.
+struct ByText<H: Host>(FxHashMap<u64, Vec<(Box<str>, Prim<H>, Own)>>);
+
+impl<H: Host> ByText<H> {
+    fn insert(&mut self, s: &str, f: Prim<H>, own: Own) {
+        let v = self.0.entry(hash_bytes(s.bytes().rev())).or_default();
+        v.retain(|e| &*e.0 != s);
+        v.push((s.into(), f, own));
+    }
+
+    /// The primitive named `n`, whose `text_hash` is `h`.
+    fn get(&self, h: u64, n: O) -> Option<(Prim<H>, Own)> {
+        let v = self.0.get(&h)?;
+        v.iter()
+            .find(|e| {
+                let mut s = e.0.bytes().rev();
+                let mut eq = true;
+                rev_text(n, |b| eq &= s.next() == Some(b));
+                eq && s.next().is_none()
+            })
+            .map(|e| (e.1, e.2))
+    }
+}
+
+/// The bytes of `name_string(n)` (but `[anonymous]`), last first.
+fn rev_text(mut n: O, mut f: impl FnMut(u8)) {
+    let mut first = true;
+    unsafe {
+        while !is_scalar(n) {
+            if !first {
+                f(b'.');
+            }
+            first = false;
+            let c = ctor_get(n, 1);
+            if tag(n) == 1 {
+                str_bytes(c).iter().rev().for_each(|&b| f(b));
+            } else {
+                let mut k = if is_scalar(c) { unbx(c) as u64 } else { u64::MAX };
+                loop {
+                    f(b'0' + (k % 10) as u8);
+                    k /= 10;
+                    if k == 0 {
+                        break;
+                    }
+                }
+            }
+            n = ctor_get(n, 0);
+        }
+    }
+}
+
+fn hash_bytes(bytes: impl Iterator<Item = u8>) -> u64 {
+    bytes.fold(0xcbf29ce484222325, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3))
+}
+
+fn text_hash(n: O) -> u64 {
+    let mut h = 0xcbf29ce484222325u64;
+    rev_text(n, |b| h = (h ^ b as u64).wrapping_mul(0x100000001b3));
+    h
+}
+
 pub struct Rt<H: Host> {
     pub fns: Vec<Fun<H>>,
     pub by_name: FxHashMap<NameKey, u32>,
-    prims: FxHashMap<String, (Prim<H>, Own)>,
-    overrides: FxHashMap<String, (Prim<H>, Own)>,
+    prims: ByText<H>,
+    overrides: ByText<H>,
     /// Initializers: a nullary declaration's value is computed by the `IO` action of its `[init]` function.
     pub inits: FxHashMap<u32, u32>,
     stack: Stack,
@@ -285,20 +347,20 @@ pub struct Rt<H: Host> {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { fns: Vec::new(), by_name: FxHashMap::default(), prims: FxHashMap::default(), overrides: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, calls: 0, trace: false, trace_frames: false, profile: None, frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default() }
+        Rt { fns: Vec::new(), by_name: FxHashMap::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, calls: 0, trace: false, trace_frames: false, profile: None, frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default() }
     }
 
     /// Register the primitive implementing the extern `name` (Lean's C runtime), before the IR is added.
     pub fn prim(&mut self, name: &str, f: Prim<H>, own: Own) {
         assert!(self.fns.is_empty(), "primitive {name} registered after the IR");
-        self.prims.insert(name.to_string(), (f, own));
+        self.prims.insert(name, f, own);
     }
 
     /// Replace the function `name`, whatever its IR, by a primitive (the host's boundary), before the IR
     /// is added.
     pub fn over(&mut self, name: &str, f: Prim<H>, own: Own) {
         assert!(self.fns.is_empty(), "override {name} registered after the IR");
-        self.overrides.insert(name.to_string(), (f, own));
+        self.overrides.insert(name, f, own);
     }
 
     /// Send the `_redArg` variants of replaced functions to the replacements (after the IR is added).
@@ -330,15 +392,16 @@ impl<H: Host> Rt<H> {
         let head = unsafe { decode_head(d) };
         let name = head.name;
         let id = self.fun_id(name);
-        let f = &mut self.fns[id as usize];
-        if f.head.is_some() {
+        if self.fns[id as usize].head.is_some() {
             return;
         }
-        let s = name_string(name);
-        let prim = if head.ext.is_some() { self.prims.get(&s) } else { None };
-        f.host = self.overrides.contains_key(&s);
-        f.kind = match self.overrides.get(&s).or(prim) {
-            Some(&(p, o)) => Kind::Prim(p, o),
+        let h = text_hash(name);
+        let over = self.overrides.get(h, name);
+        let prim = if head.ext.is_some() { self.prims.get(h, name) } else { None };
+        let f = &mut self.fns[id as usize];
+        f.host = over.is_some();
+        f.kind = match over.or(prim) {
+            Some((p, o)) => Kind::Prim(p, o),
             None if head.ext.is_some() => Kind::Missing,
             None => Kind::Ir,
         };
@@ -351,12 +414,13 @@ impl<H: Host> Rt<H> {
             return i;
         }
         let i = self.fns.len() as u32;
-        let s = name_string(name);
-        let kind = match self.overrides.get(&s).or(self.prims.get(&s)) {
-            Some(&(p, o)) => Kind::Prim(p, o),
+        let h = text_hash(name);
+        let over = self.overrides.get(h, name);
+        let kind = match over.or_else(|| self.prims.get(h, name)) {
+            Some((p, o)) => Kind::Prim(p, o),
             None => Kind::Missing,
         };
-        let host = self.overrides.contains_key(&s);
+        let host = over.is_some();
         self.fns.push(Fun { name, head: None, kind, code: None, cval: None, host });
         self.entry.push(Entry::Slow);
         self.by_name.insert(NameKey(name), i);

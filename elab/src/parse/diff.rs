@@ -452,24 +452,11 @@ pub fn main(args: &[String]) {
             }
             diff_file(&mut ps, &mut srcenv, &namespaces, &export, &src, &stock, scaffold, rel, &mut st, fmt.as_mut());
             if let Some(f) = fmt {
-                fmt_total.total += f.total;
-                fmt_total.same += f.same;
-                for (k, n) in f.failures {
-                    *fmt_total.failures.entry(k).or_default() += n;
-                }
-                fmt_total.samples.extend(f.samples);
+                fmt_total.add(f);
             }
         }
         if pp_dumps.is_some() {
-            println!("   formatter: {}/{} printed expressions as stock's text", fmt_total.same, fmt_total.total);
-            let mut fs: Vec<_> = fmt_total.failures.iter().collect();
-            fs.sort_by(|a, b| b.1.cmp(a.1));
-            for (k, n) in fs.iter().take(25) {
-                println!("   {n:5} {k}");
-            }
-            for s in fmt_total.samples.iter().take(30) {
-                println!("   {s}");
-            }
+            fmt_total.report();
         }
         println!("   files {}/{}, commands {}/{} ({:.2}%); parsing {:.1} M instructions, stock parse {:.1} M, scopes {:.1} M, {:.1} MB; stock elaboration errors {}; {} files changed since, left out",
             st.files_ok, st.files, st.commands_ok, st.commands, 100.0 * st.commands_ok as f64 / st.commands.max(1) as f64,

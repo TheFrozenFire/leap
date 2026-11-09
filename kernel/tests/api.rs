@@ -1,7 +1,7 @@
 //! The library's public handles and declarations also extend a loaded base.
 use leap_kernel::{
     declaration::{Constructor, Declaration, Inductive, InductiveBlock, Safety, Signature},
-    env::{Hints, Kind},
+    env::{Hints, Kind, NameKey},
     parse::Input,
     snapshot,
     term::Node,
@@ -128,4 +128,69 @@ fn unsafe_inductive_signatures_survive_snapshots_and_reject_safe_uses() {
 "#;
     let error = loaded.read(records.as_bytes(), None).unwrap_err();
     assert!(error.to_string().contains("unsafe or partial constant"));
+}
+
+#[test]
+fn generated_recursors_are_readable_through_public_handles() {
+    let mut input = Input::new(NonZeroUsize::MIN);
+    let unit = input.env.str_name(0, "Unit'");
+    let mk = input.env.str_name(unit, "mk");
+    let one = input.t.succ(0);
+    let ty = input.t.node(Node::Sort(one));
+    let mk_ty = input.t.constant(unit, &[]);
+    input
+        .declare(Declaration::Inductive(InductiveBlock {
+            params: 0,
+            types: vec![Inductive {
+                signature: Signature {
+                    name: unit,
+                    params: vec![],
+                    ty,
+                },
+                indices: 0,
+                nested: 0,
+                recursive: false,
+                reflexive: false,
+                unsafe_: false,
+                constructors: vec![Constructor {
+                    signature: Signature {
+                        name: mk,
+                        params: vec![],
+                        ty: mk_ty,
+                    },
+                    fields: 0,
+                    unsafe_: false,
+                }],
+            }],
+        }))
+        .unwrap();
+    input.flush().unwrap();
+    let rec = input.env.str_name(unit, "rec");
+    assert!(matches!(input.env.name_key(rec), NameKey::Str(p, s) if *p == unit && &**s == "rec"));
+    let d = input.env.get(rec).unwrap();
+    assert_eq!(d.params.len(), 1);
+    let Kind::Recursor {
+        params,
+        indices,
+        motives,
+        minors,
+        rules,
+        k,
+        induct,
+    } = &d.kind
+    else {
+        panic!("not a recursor");
+    };
+    assert_eq!(
+        (*params, *indices, *motives, *minors, *induct),
+        (0, 0, 1, 1, unit)
+    );
+    assert!(!k);
+    assert_eq!(rules.len(), 1);
+    assert_eq!((rules[0].ctor, rules[0].nfields), (mk, 0));
+    assert!(matches!(
+        input.t.nodes[rules[0].rhs as usize],
+        Node::Lam(..)
+    ));
+    assert!(matches!(input.t.nodes[d.ty as usize], Node::Pi(..)));
 }

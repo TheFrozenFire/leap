@@ -26,18 +26,29 @@ def runTactic (tac : Tactic.Tactic) (stx : Syntax) (env : Environment) (opts : O
     fileName := "<leap>", fileMap := default, options := opts, currNamespace, openDecls, maxHeartbeats := 0,
     quotContext := mainModule, currMacroScope := nextMacroScope }
   let coreState : Core.State := { env, nextMacroScope := nextMacroScope + 1, ngen := { namePrefix } }
-  let x : Tactic.TacticM (List MVarId) := do
-    tac stx
-    Tactic.getUnsolvedGoals
-  let m : TermElabM (List MVarId) := x.run { elaborator := .anonymous } |>.run' { goals }
+  -- An error the tactic throws is caught here, so that the traces it left are reported with it; internal
+  -- exceptions (`unsupportedSyntax`) go on.
+  let x : Tactic.TacticM (Except Exception (List MVarId)) := do
+    try
+      tac stx
+      return .ok (← Tactic.getUnsolvedGoals)
+    catch ex =>
+      if let .internal .. := ex then throw ex
+      return .error ex
+  let m : TermElabM (Except Exception (List MVarId)) := x.run { elaborator := .anonymous } |>.run' { goals }
   let r ← ((m.run' {}).run { lctx, localInstances } { mctx }).toIO coreCtx coreState |>.toBaseIO
   match r with
-  | .ok ((gs, ms), s) =>
+  | .ok ((gs?, ms), s) =>
+    let traceMsgs ← s.traceState.traces.toList.mapM fun t => t.msg.toString
+    let gs ← match gs? with
+      | .ok gs => pure gs
+      | .error ex =>
+        let msg ← ex.toMessageData.toString
+        return .error (if traces.isEmpty then msg else msg ++ "\n[traces]\n" ++ String.intercalate "\n" traceMsgs)
     -- The lookup checks that the environment the tactic leaves is one (the meta layer's lookups trap on
     -- anything else).
     unless s.env.contains ``Nat do
       return .error "the environment the tactic leaves lacks Nat"
-    let traceMsgs ← s.traceState.traces.toList.mapM fun t => t.msg.toString
     if s.messages.hasErrors then
       let msgs ← s.messages.toList.filterMapM fun m =>
         if m.severity == .error then some <$> m.data.toString else pure none
