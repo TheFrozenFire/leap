@@ -51,7 +51,7 @@ impl<C: Core> Elab<C> {
                     let y = self.m.push_local(x, t, Some(v), crate::expr::BI::Default, nd);
                     let b = self.m.st().instantiate1(b, y);
                     let b = self.sunfold_visit(f, pos, b)?;
-                    Ok(self.let_close(y, b, true))
+                    self.let_close(y, b, true)
                 })();
                 self.m.set_lctx(saved);
                 r

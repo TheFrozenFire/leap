@@ -121,7 +121,8 @@ fn command() {
         }
         Some("match-eqs-check") => {
             // match-eqs-check ENV: the match equations leap-elab makes against the stock ones in the environment.
-            let m = load(&args[2]);
+            let mut m = load(&args[2]);
+            m.modules = Some(modules::Modules::load(std::path::Path::new(&args[2]), &mut m.st.names, &m.env));
             let mut e = elab::Elab::new(m);
             elab::predef::dev::match_eqs_check(&mut e);
         }
@@ -131,9 +132,16 @@ fn command() {
             let mut e = elab::Elab::new(m);
             elab::matcher::splitter_check(&mut e);
         }
+        Some("rec-census") => {
+            // rec-census ENV: the environment's theorems by structural recursion, over inductive predicates or not.
+            let m = load(&args[2]);
+            let mut e = elab::Elab::new(m);
+            elab::predef::dev::rec_census(&mut e);
+        }
         Some("eqns-check") => {
             // eqns-check ENV: the equation lemmas leap-elab makes against the stock ones in the environment.
-            let m = load(&args[2]);
+            let mut m = load(&args[2]);
+            m.modules = Some(modules::Modules::load(std::path::Path::new(&args[2]), &mut m.st.names, &m.env));
             let mut e = elab::Elab::new(m);
             elab::predef::dev::eqns_check(&mut e);
         }

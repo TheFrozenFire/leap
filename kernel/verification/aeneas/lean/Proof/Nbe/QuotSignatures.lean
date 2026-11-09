@@ -1,7 +1,4 @@
-import Proof.Nbe.ValueTypeAgreement
 import Proof.Inductive.Syntax
-
-open Aeneas Aeneas.Std Kernel.Proof.Spec
 
 namespace Kernel.Proof.Nbe
 
@@ -43,15 +40,5 @@ def quotientExpectedType (kind : String) (parameters : List ConLeche.Name) : Opt
   | [u] => if kind = "lift" then none else quotientTypeAt kind (.param u) .zero
   | [u, v] => if kind = "lift" then quotientTypeAt kind (.param u) (.param v) else none
   | _ => none
-
-/-- The current-world result-typing consequence of the four primitive quotient signatures. The actual signature check is `quotient::check_quotient_type`: `builtins::validate` checks the reserved declaration kind. Its comparison against `quotientExpectedType` belongs to the checking source, since `Input.commit` rewinds generated syntax. This contract requires no surviving handle for that temporary expected term. -/
-structure QuotSignatures (W : World) : Prop where
-  /-- An actual lift/ind step on a string-expansion exposure path types its representative application and remaining eliminations at the eliminator's declared result. -/
-  steps : ∀ frame handle levels tag eliminations result expected,
-    StringExposurePrefix W frame (.neutral (.const handle levels tag) eliminations) →
-    (tag = .QuotLift ∨ tag = .QuotInd) →
-    Derives W frame (.step (.neutral (.const handle levels tag) eliminations) result) →
-    VTypeD W frame .full (.neutral (.const handle levels tag) eliminations) expected →
-    FullValueTypeAgreement W frame result expected
 
 end Kernel.Proof.Nbe

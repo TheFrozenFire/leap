@@ -47,6 +47,9 @@ structure InstalledDeclarationCertificates (W : World) (raw : env.Decl) : Prop w
   constructorType : ∀ declaration parent params fields, W.decl raw.name = some declaration →
     declaration.kind = .Constructor parent params fields →
     Nonempty (CheckedConstructorType W declaration.params declaration.ty)
+  constructorFieldLevels : ∀ declaration parent params fields, W.decl raw.name = some declaration →
+    declaration.kind = .Constructor parent params fields →
+    Nonempty (ConstructorFieldLevelCheck W raw.name declaration parent params fields)
 
 /-- Fresh installation classifies every final declaration as an unchanged earlier declaration or a member of the actual installed package. Structural-name growth preserves the earlier record's formal universe parameters. -/
 theorem DeclarationAdditions.world_coverage {source target names sourceEngine targetEngine declarations}
@@ -100,6 +103,23 @@ theorem DeclarationAdditions.checkedDeclarations {source target sourceNames targ
       exact ⟨certificate.mono growth extension⟩
     · exact (installed raw member).constructorType declaration parent params fields (key.symm ▸ found) kind
 
+/-- Fresh declarations retain earlier constructor field-universe checks and provide the checks of new constructors. -/
+theorem DeclarationAdditions.constructorFieldLevels {source target sourceNames targetNames sourceEngine targetEngine declarations}
+    (effect : DeclarationAdditions source.environment target.environment declarations)
+    (sourceMatching : StructuralWorldMatches source sourceNames sourceEngine)
+    (targetMatching : StructuralWorldMatches target targetNames targetEngine)
+    (growth : ReadingExtends source.terms target.terms source.environment target.environment)
+    (earlier : ConstructorFieldLevels source)
+    (installed : ∀ raw ∈ declarations, InstalledDeclarationCertificates target raw) : ConstructorFieldLevels target := by
+  have coverage := effect.world_coverage sourceMatching
+    (by simpa only [targetMatching.nameKeys] using targetMatching) growth
+  intro handle declaration parent params fields found kind
+  rcases coverage handle declaration found with old | ⟨raw, member, key⟩
+  · obtain ⟨certificate⟩ := earlier handle declaration parent params fields old kind
+    exact ⟨certificate.mono growth⟩
+  · subst handle
+    exact (installed raw member).constructorFieldLevels declaration parent params fields found kind
+
 /-- A fresh package's structural matching and source checking certificates establish final `WorldMatches` in the invariant evaluator engine. -/
 theorem DeclarationAdditions.worldMatches {source target sourceNames targetNames sourceEngine targetEngine declarations G Δ}
     (effect : DeclarationAdditions source.environment target.environment declarations)
@@ -111,5 +131,7 @@ theorem DeclarationAdditions.worldMatches {source target sourceNames targetNames
   WorldMatches.of_inv targetInvariant
     (effect.checkedDeclarations sourceMatching.toStructuralWorldMatches targetInvariant.world growth extension
       sourceMatching.checkedDeclarations installed)
+    (effect.constructorFieldLevels sourceMatching.toStructuralWorldMatches targetInvariant.world growth
+      sourceMatching.constructorFieldLevels installed)
 
 end Kernel.Proof.Inductive

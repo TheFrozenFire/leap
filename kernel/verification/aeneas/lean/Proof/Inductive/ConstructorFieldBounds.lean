@@ -103,7 +103,12 @@ theorem verify_recs_constructorFields {before after recs generated names}
   obtain ⟨declarations', selected', replacements⟩ := verify_recs_installation accepted
   have same : declarations = declarations' := Option.some.inj (selected.symm.trans selected')
   subst declarations'
-  exact replacements.constructorFields old (supplied_declarations_constructorFields verification.metadata
-    (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using selected))
+  have fresh := supplied_declarations_constructorFields verification.metadata
+    (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using selected)
+  intro handle declaration found
+  rcases replacements.coverage found with prior | ⟨member, key⟩
+  · exact old _ _ prior
+  · exact fresh declaration member
+
 
 end Kernel.Proof.Inductive

@@ -24,9 +24,10 @@ theorem add_declarations {before after value}
       DeclarationAdditions before.env generatedState.env
         (generatedDeclarationList inds ctors first names recursive generated) ∧
       suppliedDeclarations generated.val supplied.val = some replacements ∧
-      Overrides generatedState.env after.env replacements ∧
+      PrunedOverrides generatedState.env after.env replacements generated.val ∧
+      ∃ removed : List U32, (∀ n ∈ removed, ∃ d ∈ generated.val, d.name = n) ∧
       ∀ n, after.env.decls.contents.lookup n =
-        match replacements.reverse.find? (fun d => decide (d.name = n)) with
+        if n ∈ removed then none else match replacements.reverse.find? (fun d => decide (d.name = n)) with
         | some d => some d
         | none => match (generatedDeclarationList inds ctors first names recursive generated).find?
             (fun d => decide (d.name = n)) with
@@ -42,8 +43,10 @@ theorem add_declarations {before after value}
   refine ⟨prepared, generatedState, inds, ctors, recnames, first, names, generated,
     recursive, reflexive, supplied, replacements, generation, head, namesEq,
     flags, additions, suppliedDecls, overrides, ?_⟩
+  obtain ⟨installed, removed, replaced, pruned, sources⟩ := overrides
+  refine ⟨removed, sources, ?_⟩
   intro n
-  rw [overrides.lookup n, additions.lookup n]
+  rw [pruned n, replaced.lookup n, additions.lookup n]
   rfl
 
 end Kernel.Proof.Inductive

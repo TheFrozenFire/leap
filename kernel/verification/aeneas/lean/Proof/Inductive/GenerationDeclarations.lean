@@ -2,7 +2,7 @@ import Proof.Inductive.ComputationCheckingFrame
 import Proof.Inductive.DeclareInductives
 import Proof.Inductive.DeclareConstructors
 import Proof.Inductive.NameDeclarationFrame
-import Proof.Inductive.DeclarationEffects
+import Proof.Inductive.RuleInstallation
 
 open Aeneas Aeneas.Std Result Kernel.Proof.Spec Proof.Fixpoint
 
@@ -130,6 +130,7 @@ theorem generate_declarations {before after inds ctors recnames decls recursive 
             cases generated with
             | Err error => simp at h
             | Ok generated =>
+              obtain ⟨stripped, stripping, h⟩ := bind_eq_ok h
               obtain ⟨⟨installedResult, installed⟩, installation, h⟩ := bind_eq_ok h
               try dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
               cases installedResult with
@@ -140,6 +141,7 @@ theorem generate_declarations {before after inds ctors recnames decls recursive 
                 cases checkedResult with
                 | Err error => simp at h
                 | Ok _ =>
+                  obtain ⟨activated, activation, h⟩ := bind_eq_ok h
                   cases Result.ok_injective h
                   obtain ⟨formerEnv, formerFrame, formerTrace⟩ := declare_checked_inductives_spec head formers
                   obtain ⟨ctorEnv, ctorFrame, ctorTrace⟩ := declare_constructors_spec constructors
@@ -151,12 +153,19 @@ theorem generate_declarations {before after inds ctors recnames decls recursive 
                   have ce : DeclarationAdditions withFormers.env withConstructors.env
                       (ctors.val.map (constructorDeclaration first.params)) := by
                     simpa only [ctorFrame] using ctorTrace.effect
+                  obtain ⟨activeEnv, store, activeFrame, activeTrace, reset⟩ := install_rules_spec activation
+                  have checkingEnv : checked.env = recEnv :=
+                    (congrArg parse.Input.env (check_computation_rules_frame checking)).trans
+                      (congrArg parse.Input.env recFrame)
+                  have activeTrace' : Overrides recEnv activeEnv decls.val := by
+                    simpa only [checkingEnv, alloc.vec.Vec.deref, Slice.from_val] using activeTrace
+                  have activatedEffect := recTrace.effect.activate activeTrace' (by
+                    simpa only [alloc.vec.Vec.deref, alloc.vec.Vec.val, Slice.from_val] using
+                      (without_rules_names stripping).symm)
                   have re : DeclarationAdditions withConstructors.env after.env decls.val := by
-                    have finalEnv : after.env = recEnv :=
-                      (congrArg parse.Input.env (check_computation_rules_frame checking)).trans
-                        (congrArg parse.Input.env recFrame)
+                    have finalEnv : after.env = activeEnv := by rw [activeFrame]
                     simpa only [alloc.vec.Vec.deref, Slice.from_val] using
-                      recTrace.effect.maps (congrArg (·.contents) eliminationFrame.symm)
+                      activatedEffect.maps (congrArg (·.contents) eliminationFrame.symm)
                         (congrArg (fun e => e.decls.contents) finalEnv)
                   exact ⟨first, names, head, namesEq, (fe.append ce).append re⟩
 

@@ -1,6 +1,5 @@
 import Proof.Nbe.RecursorRuleTyping
-import Proof.Nbe.NativeStepsTyped
-import Proof.Nbe.QuotSignatures
+import Proof.Nbe.ValueTypeAgreement
 import Proof.Nbe.ReductionReads
 
 open Aeneas Aeneas.Std
@@ -14,7 +13,7 @@ theorem StringExposurePrefix.whnf {W frame source result}
   obtain ⟨literal, expansion, expanded, path⟩ := exposure
   exact ⟨literal, expansion, expanded, path.trans reduced⟩
 
-/-- The native and quotient reductions whose typing comes from the validated signatures. The native case retains its actual arithmetic witnesses, so a delta step at the same definition is not treated as a native firing. -/
+/-- Provenance of native and quotient reductions. The native case retains its actual arithmetic witnesses, so a delta step at the same definition is not treated as a native firing. No result-typing preservation is asserted. -/
 inductive PrimitiveStep (W : World) (frame : Ctx) : CVal → CVal → Prop
   | native {handle levels left right operation x y result} :
       W.ClassIs handle .Definition → W.natOp handle = some operation → W.authorized handle →
@@ -34,18 +33,6 @@ theorem PrimitiveStep.derives {W frame source result}
   | native tag operation authorized left right result =>
     exact .stepNative tag operation authorized left right result
   | quotient _ reduction => exact reduction
-
-/-- The validated signature contracts discharge their exact executable reduction cases in full value-type preservation. -/
-theorem PrimitiveStep.typed {W frame source result expected}
-    (step : PrimitiveStep W frame source result)
-    (native : NativeStepsTyped W) (quotient : QuotSignatures W)
-    (exposure : StringExposurePrefix W frame source)
-    (typed : VTypeD W frame .full source expected) :
-    FullValueTypeAgreement W frame result expected := by
-  cases step with
-  | native tag operation authorized left right result =>
-    exact native _ _ _ _ _ _ _ _ _ _ exposure tag operation authorized left right result typed
-  | quotient tag reduction => exact quotient.steps _ _ _ _ _ _ _ exposure tag reduction typed
 
 /-- The rule selected by an actual iota step retains IND3's original checking source, replacement link and current-world formal application certificate. -/
 theorem Derives.recursor_rule_certificate {W frame handle levels eliminations result}

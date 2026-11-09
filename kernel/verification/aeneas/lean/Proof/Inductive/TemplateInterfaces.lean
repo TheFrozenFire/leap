@@ -1,10 +1,8 @@
 import Proof.Inductive.CheckingInterpretation
-import Proof.Nbe.StoredSyntax
+import Proof.Inductive.StoredSyntax
 import Proof.Nbe.SemanticInst
-import Proof.Nbe.ValidatedSignatures
-import Proof.Nbe.RecursorRuleTyping
-import Proof.Nbe.NativeStepsTyped
-import Proof.Nbe.QuotSignatures
+import Proof.Nbe.SourceInstantiation
+import Proof.Inductive.WorldClosure
 
 open Aeneas Aeneas.Std Kernel.Proof.Spec
 
@@ -35,6 +33,27 @@ theorem template_ambient_declarations_scoped {W G Δ names engine ambient binder
   have bound := Nat.le_of_lt (ordered index member binder abstracted)
   exact ⟨typeScoped.mono bound, fun expression defined => (valueScoped expression defined).mono bound⟩
 
+/-- Provenance of an exact stored lambda abstraction. Annotation and body checks remain in their source world; ordered support and the ambient prefix record the dependencies being closed. The target reading is the mathematical abstraction, with no asserted inference run on it. -/
+structure AbstractedTemplate (source target : World) (frame : Ctx)
+    (assignment : U32 → Option ConLeche.Expr) (ambient : List Nat) (binders : List Local)
+    (body closed : U32) (expression : ConLeche.Expr) (bodyType : CVal) : Prop where
+  syntaxStored : source.SyntaxStored
+  closedWorld : source.Closed
+  worldExtension : WorldExtends source target
+  readingExtension : ReadingExtends source.terms target.terms source.environment target.environment
+  distinct : (ambient ++ binders.map Local.id).Nodup
+  ambientPrefix : TemplateAmbientPrefix ambient binders
+  ambientDeclarations : ∀ index ∈ ambient, ∀ type value, frame.termLocals[index]? = some (type, value) →
+    ∀ binder ∈ binders, TermScoped source binder.id type ∧
+      ∀ expression, value = some expression → TermScoped source binder.id expression
+  ordered : ∀ index binder, binders[index]? = some binder →
+    LocalSupport (ambient ++ (binders.take index).map Local.id) binder.type
+  annotations : ∀ binder ∈ binders, CheckedTemplateBinder source frame assignment binder
+  supported : LocalSupport (ambient ++ binders.map Local.id) expression
+  bodyReading : ExprReads source.terms source.environment assignment body expression
+  abstractedReading : ExprReads target.terms target.environment assignment closed (bindLambda binders expression)
+  bodyChecked : InferD source frame .full (.mk id []) body bodyType
+
 /-- The local arguments used by generation contain no loose term indices, so they satisfy the closed-argument substitution interface. -/
 theorem template_arguments_closed (binders : List Local) :
     ∀ argument ∈ arguments binders, argument.bvarBound = 0 := by
@@ -44,25 +63,27 @@ theorem template_arguments_closed (binders : List Local) :
 
 namespace Needs
 
-/-- SP interface: replacing the innermost capture by its fully checked, bound-variable-closed source term preserves full inference, up to conversion of the inferred type. Declaration syntax is index-free; current-world constructor checks and definition-body comparisons retain declaration formation. The successor signature and step-gated recursor, native and quotient contracts support literal exposure. -/
+/-- Substitution retains the actual source checks, argument evaluation and exact stored syntax as an instantiation certificate. Its source world precedes the target syntax extension; no successful inference on the substituted term is asserted. -/
 def TypedTermSubstitution (W : World) : Prop :=
-  W.SyntaxStored → WorldComplete W → ConstructorTypesChecked W → DefinitionBodiesChecked W →
-  NatSuccSignature W → RecursorRulesTyped W → NativeStepsTyped W → QuotSignatures W →
-  ∀ Δ G names engine assignment captured body argument substituted bodyExpr argumentExpr argumentType value bodyType,
-    Inv W G Δ names engine →
+  W.SyntaxStored → W.Closed →
+  ∀ target Δ assignment captured body argument substituted bodyExpr argumentExpr argumentType value bodyType,
+    WorldExtends W target →
+    ReadingExtends W.terms target.terms W.environment target.environment →
     ExprReads W.terms W.environment assignment body bodyExpr →
     ExprReads W.terms W.environment assignment argument argumentExpr →
-    ExprReads W.terms W.environment assignment substituted (bodyExpr.instantiate1 argumentExpr) →
+    ExprReads target.terms target.environment assignment substituted (bodyExpr.instantiate1 argumentExpr) →
     argumentExpr.bvarBound = 0 →
     InferD W Δ .full captured argument argumentType → EvalD W Δ captured argument value →
     InferD W Δ .full (captured.push value) body bodyType →
-    ∃ resultType, InferD W Δ .full captured substituted resultType ∧ ConvD W Δ resultType bodyType
+    InstantiatedTemplate W target Δ assignment captured body argument substituted
+      bodyExpr argumentExpr argumentType value bodyType
 
-/-- SP interface: full checks of an ordered local telescope's annotations and body supply the full check of its stored lambda closure. Every annotation uses only the preceding telescope; the body may also use an earlier ambient prefix whose types and definitions are independent of the abstracted suffix. -/
+/-- Local abstraction retains exact source checks and the stored closure reading, together with the ambient-prefix and telescope support evidence. It produces provenance rather than algorithmic inference of the closure. -/
 def TypedLocalAbstraction (W : World) : Prop :=
-  W.SyntaxStored → WorldComplete W →
-  ∀ Δ G names engine assignment ambient binders body closed expression bodyType,
+  ∀ target Δ G names engine assignment ambient binders body closed expression bodyType,
     Inv W G Δ names engine →
+    WorldExtends W target →
+    ReadingExtends W.terms target.terms W.environment target.environment →
     (ambient ++ binders.map Local.id).Nodup →
     TemplateAmbientPrefix ambient binders →
     (∀ index binder, binders[index]? = some binder →
@@ -70,9 +91,9 @@ def TypedLocalAbstraction (W : World) : Prop :=
     (∀ binder ∈ binders, CheckedTemplateBinder W Δ assignment binder) →
     LocalSupport (ambient ++ binders.map Local.id) expression →
     ExprReads W.terms W.environment assignment body expression →
-    ExprReads W.terms W.environment assignment closed (bindLambda binders expression) →
+    ExprReads target.terms target.environment assignment closed (bindLambda binders expression) →
     InferD W Δ .full (.mk id []) body bodyType →
-    ∃ closedType, InferD W Δ .full (.mk id []) closed closedType
+    AbstractedTemplate W target Δ assignment ambient binders body closed expression bodyType
 
 universe v
 
@@ -87,6 +108,17 @@ def CheckedTypeEvaluationReady {V : Type v} [ConLeche.SetTheory V]
 
 end Needs
 
+/-- Exact substitution readings package the original checks without replaying algorithmic inference. -/
+theorem typedTermSubstitution (W : World) : Needs.TypedTermSubstitution W := by
+  intro nodes closed target Δ assignment captured body argument substituted bodyExpr argumentExpr
+    argumentType value bodyType worldGrowth readingGrowth bodyRead argumentRead targetRead
+    closedArgument argumentChecked argumentEvaluated bodyChecked
+  exact {
+    syntaxStored := nodes, closedWorld := closed, worldExtension := worldGrowth,
+    readingExtension := readingGrowth, bodyReading := bodyRead, argumentReading := argumentRead,
+    substitutedReading := targetRead, closedArgument := closedArgument,
+    argumentChecked := argumentChecked, argumentEvaluated := argumentEvaluated, bodyChecked := bodyChecked }
+
 /-- Full realization and evaluation soundness discharge the local-type readiness interface at the actual sort witness. -/
 theorem checkedTypeEvaluationReady_of_semantics {V : Type v} [ConLeche.SetTheory V]
     {W : World} {R : Reading V} (realization : RealizeFull W R) (evaluation : EvalSound W R) :
@@ -99,23 +131,16 @@ theorem checkedTypeEvaluationReady_of_semantics {V : Type v} [ConLeche.SetTheory
   have readyValue := result.2.1 .atom 0 (.atom (whnf_sort_not_lamType sort))
   exact .conv readyValue rfl (whnf_conv sort) (.atom (by simp [CVal.IsLamType]))
 
-/-- The abstraction interface supplies the exact stored term's full-check template at the checking frame's formal parameters. -/
-theorem fullCheckTemplate_of_typedLocalAbstraction {W G Δ names engine assignment ambient binders body closed expression bodyType parameters}
-    (abstraction : Needs.TypedLocalAbstraction W)
-    (nodes : W.SyntaxStored) (complete : WorldComplete W)
-    (invariant : Inv W G Δ names engine)
-    (distinct : (ambient ++ binders.map Local.id).Nodup)
-    (independent : TemplateAmbientPrefix ambient binders)
-    (ordered : ∀ index binder, binders[index]? = some binder →
-      LocalSupport (ambient ++ (binders.take index).map Local.id) binder.type)
-    (annotations : ∀ binder ∈ binders, CheckedTemplateBinder W Δ assignment binder)
-    (supported : LocalSupport (ambient ++ binders.map Local.id) expression)
-    (source : ExprReads W.terms W.environment assignment body expression)
-    (target : ExprReads W.terms W.environment assignment closed (bindLambda binders expression))
-    (checked : InferD W Δ .full (.mk id []) body bodyType)
-    (params : Δ.params = parameters) : FullCheckTemplate W parameters closed := by
-  obtain ⟨type, inference⟩ := abstraction nodes complete Δ G names engine assignment ambient binders body closed expression bodyType
-    invariant distinct independent ordered annotations supported source target checked
-  exact ⟨Δ, type, params, inference⟩
+/-- Exact abstraction readings retain the original checks and the independence of the earlier ambient declarations. -/
+theorem typedLocalAbstraction (W : World) : Needs.TypedLocalAbstraction W := by
+  intro target Δ G names engine assignment ambient binders body closed expression bodyType
+    invariant worldGrowth readingGrowth distinct independent ordered annotations supported source targetRead checked
+  exact {
+    syntaxStored := invariant.syntaxStored, closedWorld := inv_closed invariant,
+    worldExtension := worldGrowth, readingExtension := readingGrowth,
+    distinct := distinct, ambientPrefix := independent,
+    ambientDeclarations := template_ambient_declarations_scoped invariant independent,
+    ordered := ordered, annotations := annotations, supported := supported,
+    bodyReading := source, abstractedReading := targetRead, bodyChecked := checked }
 
 end Kernel.Proof.Inductive

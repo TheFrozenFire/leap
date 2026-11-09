@@ -1,5 +1,5 @@
 import Proof.Inductive.SuppliedSignatureMetadata
-import Proof.Inductive.DeclareSupplied
+import Proof.Inductive.OmittedRecursors
 
 open Aeneas Aeneas.Std Result Proof.Fixpoint
 
@@ -31,11 +31,11 @@ theorem SuppliedVerifications.metadata {generated names before after recs}
 /-- The verification loop either checks every remaining supplied recursor in order or returns a Rust error. -/
 theorem verify_recs_loop_spec (generated : Slice env.Decl) (names : Slice U32) :
     ∀ iter before out,
-      inductive.verify_recs_loop generated names iter before = ok out →
+      inductive.verify_recs_loop0 generated names iter before = ok out →
       match out with
       | .inl after => SuppliedVerifications generated names before (iter.slice.val.drop iter.i) after
       | .inr (result, _) => result ≠ .Ok () := by
-  partial_induct inductive.verify_recs_loop
+  partial_induct inductive.verify_recs_loop0
   intro rec ih iter before out h
   dsimp only at h
   obtain ⟨⟨item, next⟩, hn, h⟩ := bind_eq_ok h
@@ -71,12 +71,16 @@ theorem verify_recs_spec {input after recs generated names}
     ∃ checked ds environment,
       SuppliedVerifications generated names input recs.val checked ∧
       suppliedDeclarations generated.val recs.val = some ds ∧
-      after = {checked with env := environment} ∧ Overrides checked.env environment ds := by
+      after = {checked with env := environment} ∧ PrunedOverrides checked.env environment ds generated.val := by
   unfold inductive.verify_recs at h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨iter, iteration, h⟩ := bind_eq_ok h
+  cases Result.ok_injective iteration
+  obtain ⟨mapped, mapping, h⟩ := bind_eq_ok h
+  cases Result.ok_injective mapping
+  obtain ⟨filtered, filtering, h⟩ := bind_eq_ok h
+  cases Result.ok_injective filtering
+  obtain ⟨omitted, collection, h⟩ := bind_eq_ok h
+  have omittedSources := omitted_names_sources collection
   obtain ⟨guard, hg, h⟩ := bind_eq_ok h
   cases guard with
   | Err error => simp at h
@@ -92,8 +96,23 @@ theorem verify_recs_spec {input after recs generated names}
     | inl middle =>
       dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
       obtain ⟨final, install, h⟩ := bind_eq_ok h
+      obtain ⟨⟨borrowed, back⟩, copying, h⟩ := bind_eq_ok h
+      obtain ⟨contents, commit⟩ := Terms.copy_on_write_map (by intro k; rfl) (by intro v; rfl) copying
+      obtain ⟨iterator, iteration, h⟩ := bind_eq_ok h
+      cases Result.ok_injective iteration
+      obtain ⟨remaining, removal, h⟩ := bind_eq_ok h
       cases Result.ok_injective h
       obtain ⟨ds, environment, declarations, frame, overrides⟩ := declare_supplied_spec install
-      exact ⟨middle, ds, environment, by simpa using checked, declarations, frame, overrides⟩
+      refine ⟨middle, ds, {final.env with decls := back remaining}, by simpa using checked,
+        declarations, ?_, environment, omitted.val, overrides, ?_, omittedSources⟩
+      · rw [frame]
+      · intro handle
+        rw [commit]
+        have removed := verify_recs_removal_spec _ _ _ removal handle
+        change remaining.contents.lookup handle = _
+        rw [List.drop_zero] at removed
+        rw [removed]
+        congr 1
+        rw [contents, frame]
 
 end Kernel.Proof.Inductive

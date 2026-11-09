@@ -42,6 +42,7 @@ import Proof.Inductive.CheckerSort
 import Proof.Inductive.CheckerSortEval
 import Proof.Inductive.CheckerTerms
 import Proof.Inductive.CheckerWhnf
+import Proof.Inductive.CheckerWorldMatching
 import Proof.Inductive.CheckingAlphaClosure
 import Proof.Inductive.CheckingCertificates
 import Proof.Inductive.CheckingEvidence
@@ -64,9 +65,11 @@ import Proof.Inductive.ConstructorGenerationTransport
 import Proof.Inductive.ConstructorMutations
 import Proof.Inductive.ConstructorOrder
 import Proof.Inductive.ConstructorPackageMetadata
+import Proof.Inductive.ConstructorRestart
 import Proof.Inductive.ConstructorScopes
 import Proof.Inductive.ConstructorState
 import Proof.Inductive.ConstructorTelescopeRefinement
+import Proof.Inductive.ConstructorTelescopeTyping
 import Proof.Inductive.ConstructorTypeChecking
 import Proof.Inductive.ConstructorTypeChecks
 import Proof.Inductive.ConstructorTypeProvenance
@@ -85,8 +88,10 @@ import Proof.Inductive.ExportLevel
 import Proof.Inductive.ExportLevelInvariant
 import Proof.Inductive.GenerateInstallation
 import Proof.Inductive.GenerateNestedInstallation
+import Proof.Inductive.GeneratedBodyTyping
 import Proof.Inductive.GeneratedKLike
 import Proof.Inductive.GeneratedPackageMetadata
+import Proof.Inductive.GeneratedRecursorKinds
 import Proof.Inductive.GeneratedRuleCertificates
 import Proof.Inductive.GeneratedTemplateIntegration
 import Proof.Inductive.GenerationConstructorMetadata
@@ -97,6 +102,7 @@ import Proof.Inductive.HistoryBridge
 import Proof.Inductive.InputPreparationFrame
 import Proof.Inductive.InputScoping
 import Proof.Inductive.Install
+import Proof.Inductive.InstallerReadiness
 import Proof.Inductive.InstallerTermScope
 import Proof.Inductive.InstantiateParameters
 import Proof.Inductive.IteratorFind
@@ -123,11 +129,14 @@ import Proof.Inductive.Needs
 import Proof.Inductive.Nested
 import Proof.Inductive.NestedPreparationFrame
 import Proof.Inductive.NodeEquality
+import Proof.Inductive.OmittedRecursors
 import Proof.Inductive.Package
 import Proof.Inductive.PackageAssembly
 import Proof.Inductive.PackageCertificates
 import Proof.Inductive.ParameterLevels
 import Proof.Inductive.ParameterTelescopeCount
+import Proof.Inductive.PiOpeningIntegration
+import Proof.Inductive.PiOpeningInterface
 import Proof.Inductive.ProvisionalPhase
 import Proof.Inductive.RangeTelescope
 import Proof.Inductive.ReadbackTransport
@@ -136,6 +145,7 @@ import Proof.Inductive.Recursor
 import Proof.Inductive.RecursorDeclarationMetadata
 import Proof.Inductive.RecursorGenerationMetadata
 import Proof.Inductive.RecursorRuleMetadata
+import Proof.Inductive.Replace
 import Proof.Inductive.ReplacementCertificates
 import Proof.Inductive.RestorationClosure
 import Proof.Inductive.RestorationLookup
@@ -159,14 +169,18 @@ import Proof.Inductive.RestoredCheckingFrame
 import Proof.Inductive.RestoredDeclarationReading
 import Proof.Inductive.RestoredRuleCertificates
 import Proof.Inductive.RestoredTypeChecking
+import Proof.Inductive.ReusedCheckerInitialization
 import Proof.Inductive.ReverseRange
 import Proof.Inductive.ReverseRemaining
 import Proof.Inductive.RewindInterfaces
 import Proof.Inductive.RollbackDeclarations
 import Proof.Inductive.RuleApplications
 import Proof.Inductive.RuleChecking
-import Proof.Inductive.RuleTemplateObstruction
+import Proof.Inductive.RuleInstallation
 import Proof.Inductive.SameTerm
+import Proof.Inductive.SavedLocalInvariant
+import Proof.Inductive.ScopeIssuance
+import Proof.Inductive.ScopeSelection
 import Proof.Inductive.SpineExpressions
 import Proof.Inductive.StoredSyntax
 import Proof.Inductive.SubstitutionInvariant
@@ -703,6 +717,7 @@ import Proof.Nbe.CheckedClosure
 import Proof.Nbe.CheckedDeclarations
 import Proof.Nbe.CheckedRuleCertificates
 import Proof.Nbe.CheckedTypePrefix
+import Proof.Nbe.CheckedUniverseSupport
 import Proof.Nbe.ClassCacheObstruction
 import Proof.Nbe.ClassGate
 import Proof.Nbe.ClosedArgument
@@ -732,6 +747,7 @@ import Proof.Nbe.CongruentStep
 import Proof.Nbe.ConstLevelsPrimitiveBE
 import Proof.Nbe.ConstantFootprintBT
 import Proof.Nbe.ConstantPrimitiveBE
+import Proof.Nbe.ConstructorFieldLevels
 import Proof.Nbe.Contracts
 import Proof.Nbe.Conv
 import Proof.Nbe.ConvActionFootprint
@@ -765,6 +781,7 @@ import Proof.Nbe.DerivesCases
 import Proof.Nbe.DomainFootprintBE
 import Proof.Nbe.DomainPrefix
 import Proof.Nbe.DomainPrefixInv
+import Proof.Nbe.EliminationTyping
 import Proof.Nbe.ElimsBE
 import Proof.Nbe.ElimsFootprintBE
 import Proof.Nbe.ElimsLoopFootprintBE
@@ -913,7 +930,6 @@ import Proof.Nbe.NatConstructorNames
 import Proof.Nbe.NatPredecessorBC
 import Proof.Nbe.NatPrimitiveBE
 import Proof.Nbe.NativeFootprint
-import Proof.Nbe.NativeStepsTyped
 import Proof.Nbe.NeedsBC
 import Proof.Nbe.NeedsBE
 import Proof.Nbe.NeedsBR
@@ -1013,6 +1029,7 @@ import Proof.Nbe.Readback
 import Proof.Nbe.Reads
 import Proof.Nbe.Realize
 import Proof.Nbe.Rebuild
+import Proof.Nbe.RecursorEliminations
 import Proof.Nbe.RecursorOwners
 import Proof.Nbe.RecursorRuleTyping
 import Proof.Nbe.Reduction
@@ -1055,6 +1072,8 @@ import Proof.Nbe.RegisterLocalBE
 import Proof.Nbe.Rename
 import Proof.Nbe.ReusedCaptureBE
 import Proof.Nbe.RootEnv
+import Proof.Nbe.RuleActivation
+import Proof.Nbe.RuleActivationTyping
 import Proof.Nbe.RuleSyntaxBR
 import Proof.Nbe.SameClosureBC
 import Proof.Nbe.ScalarBinderFootprint
@@ -1093,6 +1112,7 @@ import Proof.Nbe.SizedRename
 import Proof.Nbe.SortFootprintBT
 import Proof.Nbe.SortLevelPrefix
 import Proof.Nbe.SortPrimitiveBE
+import Proof.Nbe.SourceInstantiation
 import Proof.Nbe.SpineAllocationBE
 import Proof.Nbe.SpineCollect
 import Proof.Nbe.SpineCollectSupport
@@ -1131,6 +1151,8 @@ import Proof.Nbe.SubstRootPrimitiveBR
 import Proof.Nbe.Support
 import Proof.Nbe.TableBE
 import Proof.Nbe.TableClearable
+import Proof.Nbe.TagVariant
+import Proof.Nbe.TagVariantSupport
 import Proof.Nbe.TelescopeClosure
 import Proof.Nbe.TelescopeFootprint
 import Proof.Nbe.TelescopeSignature
@@ -1144,6 +1166,7 @@ import Proof.Nbe.TermStore
 import Proof.Nbe.TransportObstruction
 import Proof.Nbe.TypeDescriptorFootprintBT
 import Proof.Nbe.TypeLevelFootprintBT
+import Proof.Nbe.TypedOrientation
 import Proof.Nbe.TypingBodies
 import Proof.Nbe.TypingCacheBT
 import Proof.Nbe.TypingCheckedBT
@@ -1174,8 +1197,11 @@ import Proof.Nbe.UnderTypeLevel
 import Proof.Nbe.UnfoldFootprint
 import Proof.Nbe.Unit
 import Proof.Nbe.UnitFootprint
+import Proof.Nbe.UniverseDeclarationSupport
+import Proof.Nbe.UniverseInstanceScope
 import Proof.Nbe.UniverseNativeBT
 import Proof.Nbe.UniverseScopeBT
+import Proof.Nbe.UniverseSpecialization
 import Proof.Nbe.UniverseSyntaxBT
 import Proof.Nbe.UnorderedCacheReplayBC
 import Proof.Nbe.UnorderedConversionSound
@@ -1184,6 +1210,8 @@ import Proof.Nbe.ValidatedSignatures
 import Proof.Nbe.ValueBinderLevelPrefix
 import Proof.Nbe.ValueTypeAgreement
 import Proof.Nbe.ValueTypeFootprintBT
+import Proof.Nbe.VariantEvidence
+import Proof.Nbe.VariantTyping
 import Proof.Nbe.WhnfPrefix
 import Proof.QuoteBlock
 import Proof.Reader.BinderDecoderSource
