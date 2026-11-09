@@ -304,7 +304,7 @@ structure BlockRecursorMatching {r : BlockReading} {pre : (Name → Nat) → Lis
           (interp V (consList (xs ++ fs) (chainFrame r.names.length (famCandG (F.data model)) ρ)))
 
 /-- **(SEM3) Grading of the recursor types and ι equations over the block's package reading.** -/
-structure BlockRecursorGrading {W : Nbe.World} {b : Kernel.Proof.Inductive.InstalledOrdinaryBlock W}
+structure BlockRecursorGrading {b : Kernel.Proof.Inductive.GeneratedPackage}
     {acval : Name → (Name → Nat) → Term} {env : Env} {r : BlockReading}
     (_reading : BlockReadsPackage b acval env r) {pre : (Name → Nat) → List Term} {minor : Nat → Nat → Nat}
     (T : BlockRecursorTower r pre minor) : Prop where
@@ -376,7 +376,7 @@ theorem candidate (shape : r.Shape) :
 end BlockRecursorMatching
 
 /-- The recursor leaf's premises, with the candidate constructed by graph recursion. -/
-theorem blockRecursorPre {W : Nbe.World} {b : Kernel.Proof.Inductive.InstalledOrdinaryBlock W}
+theorem blockRecursorPre {b : Kernel.Proof.Inductive.GeneratedPackage}
     {acval : Name → (Name → Nat) → Term} {env : Env} {r : BlockReading}
     {reading : BlockReadsPackage b acval env r} {pre : (Name → Nat) → List Term} {minor : Nat → Nat → Nat}
     {T : BlockRecursorTower r pre minor} (shape : r.Shape) (grading : BlockRecursorGrading (V := V) reading T)
@@ -391,7 +391,7 @@ theorem blockRecursorPre {W : Nbe.World} {b : Kernel.Proof.Inductive.InstalledOr
   hCand := matching.candidate shape
 
 /-- The constructed recursor leaves compute at every fitting constructor, in the exact package-matching interface. -/
-theorem blockRecursorIota {W : Nbe.World} {b : Kernel.Proof.Inductive.InstalledOrdinaryBlock W}
+theorem blockRecursorIota {b : Kernel.Proof.Inductive.GeneratedPackage}
     {acval : Name → (Name → Nat) → Term} {env : Env} {r : BlockReading}
     {reading : BlockReadsPackage b acval env r} {pre : (Name → Nat) → List Term} {minor : Nat → Nat → Nat}
     {T : BlockRecursorTower r pre minor} (shape : r.Shape) (grading : BlockRecursorGrading (V := V) reading T)
