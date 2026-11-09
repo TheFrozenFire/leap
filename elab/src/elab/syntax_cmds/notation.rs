@@ -19,7 +19,7 @@ fn atom(s: &str) -> Stx {
 }
 fn mk_ident<H: Host>(h: &mut H, s: &str) -> Stx {
     let n = h.st().names.of(s);
-    Stx::Ident(Info::None, (0, 0), n)
+    Stx::Ident(Info::None, (0, 0), n, Vec::new())
 }
 fn num<H: Host>(h: &mut H, k: u32) -> Stx {
     node(h, "num", vec![atom(&k.to_string())])
@@ -76,7 +76,7 @@ fn term_antiquot<H: Host>(h: &mut H, x: Stx) -> Stx {
 /// `antiquote`: the occurrences of the identifiers `vars` in `stx` as antiquotations.
 fn antiquote<H: Host>(h: &mut H, vars: &[Name], stx: &Stx) -> Stx {
     match stx {
-        Stx::Ident(_, _, n) if vars.contains(n) => term_antiquot(h, stx.clone()),
+        Stx::Ident(_, _, n, _) if vars.contains(n) => term_antiquot(h, stx.clone()),
         Stx::Node(i, k, a) => {
             let a: Vec<Stx> = a.iter().map(|x| antiquote(h, vars, x)).collect();
             Stx::Node(*i, *k, a.into())
@@ -219,7 +219,7 @@ fn has_duplicate_antiquot<H: Host>(h: &H, stxs: &[Stx]) -> bool {
 /// fun | `($$f:ident args) => withRef f `($pat) | _ => throw ()`.
 fn unexpander<H: Host>(h: &mut H, kind: Kind, pat: &Stx, qrhs: &Stx, out: &mut Out) -> R<()> {
     let (c, args) = match qrhs {
-        Stx::Ident(_, _, c) => (*c, Vec::new()),
+        Stx::Ident(_, _, c, _) => (*c, Vec::new()),
         _ if kind_is(h, qrhs, "Lean.Parser.Term.app") && matches!(arg(qrhs, 0), Stx::Ident(..)) => (ident(&arg(qrhs, 0)).unwrap(), arg(qrhs, 1).args().to_vec()),
         _ => return Ok(()),
     };
@@ -233,7 +233,7 @@ fn unexpander<H: Host>(h: &mut H, kind: Kind, pat: &Stx, qrhs: &Stx, out: &mut O
     }
     let mut q = Q { h: &mut *h };
     let f = q.fresh_pub("f");
-    let f_id = Stx::Ident(Info::None, (0, 0), f);
+    let f_id = Stx::Ident(Info::None, (0, 0), f, Vec::new());
     // `$f:ident`, its kind named.
     let (nesting, spec) = (null(q.h, vec![]), node(q.h, "antiquotName", vec![atom(":"), atom("ident")]));
     let lhs = node(q.h, "ident.antiquot", vec![atom("$"), nesting, f_id, spec]);
@@ -425,7 +425,7 @@ fn macro_syntax<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<(Name, Vec<St
             arg(&arg(&a, 0), 0)
         } else {
             let x = h.fresh_name("x");
-            Stx::Ident(Info::None, (0, 0), x)
+            Stx::Ident(Info::None, (0, 0), x, Vec::new())
         };
         let (part, pat) = syntax_and_pat(h, named, &id, &arg(&a, 1))?;
         parts.push(part);

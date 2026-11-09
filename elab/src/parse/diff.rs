@@ -40,7 +40,16 @@ pub fn stx_json(names: &Names, s: &Stx) -> Value {
     match s {
         Stx::Missing => Value::Null,
         Stx::Atom(i, v) => json!({"a": &**v, "s": info_json(*i)}),
-        Stx::Ident(i, _, v) => json!({"i": name_json(names, *v), "s": info_json(*i), "p": []}),
+        Stx::Ident(i, _, v, pre) => {
+            let pre: Vec<Value> = pre
+                .iter()
+                .map(|p| match p {
+                    crate::syntax::Pre::Namespace(ns) => json!({"ns": name_json(names, *ns)}),
+                    crate::syntax::Pre::Decl(n, fs) => json!({"decl": name_json(names, *n), "fields": fs.iter().map(|f| &**f).collect::<Vec<_>>()}),
+                })
+                .collect();
+            json!({"i": name_json(names, *v), "s": info_json(*i), "p": pre})
+        }
         Stx::Node(i, k, a) => {
             let mut m = serde_json::Map::new();
             m.insert("k".into(), name_json(names, *k));
@@ -136,7 +145,7 @@ impl<'a> NsTrack<'a> {
     }
     pub(crate) fn update(&mut self, names: &mut Names, stx: &Stx) {
         let Some(k) = stx.node_kind() else { return };
-        let ident = |s: &Stx| if let Stx::Ident(_, _, n) = s { Some(*n) } else { None };
+        let ident = |s: &Stx| if let Stx::Ident(_, _, n, _) = s { Some(*n) } else { None };
         match names.display(k).as_str() {
             "Lean.Parser.Command.namespace" => {
                 self.stack.push((self.cur, self.opened.clone()));
