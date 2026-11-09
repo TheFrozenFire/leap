@@ -40,32 +40,25 @@ theorem DenseArray.elemsAt {st : State} {l : Loc} {vals : List Value} (h : Dense
 theorem elemsAt_congr {st st' : State} {l : Loc} (h : st'.obj? l = st.obj? l) : elemsAt st' l = elemsAt st l := by
   simp [JS.Shallow.elemsAt, h]
 
-theorem flatMap_congr' {α β : Type} {l : List α} {f g : α → List β} (h : ∀ x ∈ l, f x = g x) :
-    l.flatMap f = l.flatMap g := by
-  induction l with
-  | nil => rfl
-  | cons a l ih => simp [h a (List.mem_cons_self ..), ih fun x hx => h x (List.mem_cons_of_mem _ hx)]
-
-theorem DenseArray.frame {st st' : State} {l : Loc} {vals : List Value} (h : DenseArray st l vals)
-    (ho : st'.obj? l = st.obj? l) (hi : st'.intrinsics = st.intrinsics) : DenseArray st' l vals := by
-  simp only [DenseArray] at h ⊢; rw [ho, hi]; exact h
-
 /-! ## Element types -/
 
 /-- An array element type whose values are objects: `At st v a` says that the deep value `v`
-encodes `a` in `st`, `locs st v a` lists the locations of the arrays of that encoding. Both
-depend only on the objects at these locations, which are allocated dense arrays, the first the
-location `v` refers to. -/
+encodes `a` in `st`; `locs st v a` lists the locations of the arrays of that encoding a body may
+write (the rows of an array of arrays), and `frozen st v a` those of the immutable pairs, which
+nothing writes and which other values may share. All depend only on the objects at these
+locations, which are allocated dense arrays, the first the location `v` refers to. -/
 class Nested (α : Type) where
   At : State → Value → α → Prop
   locs : State → Value → α → List Loc
-  frame : ∀ {st st' : State} {v : Value} {a : α}, At st v a → (∀ m ∈ locs st v a, st'.obj? m = st.obj? m) →
-    st'.intrinsics = st.intrinsics → At st' v a ∧ locs st' v a = locs st v a
-  dense : ∀ {st : State} {v : Value} {a : α}, At st v a → ∀ m ∈ locs st v a, ∃ vs, DenseArray st m vs
-  head : ∀ {st : State} {v : Value} {a : α}, At st v a → ∃ l, v = .object l ∧ l ∈ locs st v a
+  frozen : State → Value → α → List Loc
+  frame : ∀ {st st' : State} {v : Value} {a : α}, At st v a →
+    (∀ m ∈ locs st v a ++ frozen st v a, st'.obj? m = st.obj? m) →
+    st'.intrinsics = st.intrinsics → At st' v a ∧ locs st' v a = locs st v a ∧ frozen st' v a = frozen st v a
+  dense : ∀ {st : State} {v : Value} {a : α}, At st v a → ∀ m ∈ locs st v a ++ frozen st v a, ∃ vs, DenseArray st m vs
+  head : ∀ {st : State} {v : Value} {a : α}, At st v a → ∃ l, v = .object l ∧ l ∈ locs st v a ++ frozen st v a
 
 theorem Nested.lt {α : Type} [Nested α] {st : State} {v : Value} {a : α} (h : Nested.At st v a) :
-    ∀ m ∈ Nested.locs st v a, m < st.objs.size := fun m hm => by
+    ∀ m ∈ Nested.locs st v a ++ Nested.frozen st v a, m < st.objs.size := fun m hm => by
   obtain ⟨vs, hd⟩ := Nested.dense h m hm
   exact lt_of_obj? hd
 
@@ -75,28 +68,30 @@ instance Nested.prims {α : Type} [Prim α] : Nested (Array α) where
   locs _ v _ := match v with
     | .object l => [l]
     | _ => []
+  frozen _ _ _ := []
   frame := by
     rintro st st' v a ⟨l, rfl, hd⟩ hm hi
-    exact ⟨⟨l, rfl, DenseArray.frame hd (hm l (by simp)) hi⟩, rfl⟩
+    exact ⟨⟨l, rfl, DenseArray.frame hd (hm l (by simp)) hi⟩, rfl, rfl⟩
   dense := by
     rintro st v a ⟨l, rfl, hd⟩ m hm
-    simp only [List.mem_singleton] at hm; subst hm; exact ⟨_, hd⟩
+    simp only [List.append_nil, List.mem_singleton] at hm; subst hm; exact ⟨_, hd⟩
   head := by
     rintro st v a ⟨l, rfl, hd⟩
     exact ⟨l, rfl, by simp⟩
 
-/-- A pair of primitives: a fixed-length array of two elements. -/
+/-- A pair of primitives: a fixed-length array of two elements, immutable. -/
 instance Nested.pair {α β : Type} [Prim α] [Prim β] : Nested (α × β) where
   At st v p := ∃ l, v = .object l ∧ DenseArray st l [Enc.enc p.1, Enc.enc p.2]
-  locs _ v _ := match v with
+  locs _ _ _ := []
+  frozen _ v _ := match v with
     | .object l => [l]
     | _ => []
   frame := by
     rintro st st' v a ⟨l, rfl, hd⟩ hm hi
-    exact ⟨⟨l, rfl, DenseArray.frame hd (hm l (by simp)) hi⟩, rfl⟩
+    exact ⟨⟨l, rfl, DenseArray.frame hd (hm l (by simp)) hi⟩, rfl, rfl⟩
   dense := by
     rintro st v a ⟨l, rfl, hd⟩ m hm
-    simp only [List.mem_singleton] at hm; subst hm; exact ⟨_, hd⟩
+    simp only [List.nil_append, List.mem_singleton] at hm; subst hm; exact ⟨_, hd⟩
   head := by
     rintro st v a ⟨l, rfl, hd⟩
     exact ⟨l, rfl, by simp⟩
@@ -105,35 +100,46 @@ instance Nested.pair {α β : Type} [Prim α] [Prim β] : Nested (α × β) wher
 def Nested.ArrAt {α : Type} [Nested α] (st : State) (l : Loc) (a : Array α) : Prop :=
   ∃ vals, DenseArray st l vals ∧ vals.length = a.size ∧ ∀ p ∈ vals.zip a.toList, Nested.At st p.1 p.2
 
-/-- The locations of the arrays inside an array of nested arrays at `l`. -/
+/-- The locations of the arrays inside an array of nested arrays at `l` that a body may write. -/
 def Nested.innerAt {α : Type} [Nested α] (st : State) (l : Loc) (a : Array α) : List Loc :=
   ((elemsAt st l).zip a.toList).flatMap fun p => Nested.locs st p.1 p.2
 
+/-- The locations of the immutable pairs inside an array of nested arrays at `l`. -/
+def Nested.frozenAt {α : Type} [Nested α] (st : State) (l : Loc) (a : Array α) : List Loc :=
+  ((elemsAt st l).zip a.toList).flatMap fun p => Nested.frozen st p.1 p.2
+
 theorem Nested.arrAt_frame {α : Type} [Nested α] {st st' : State} {l : Loc} {a : Array α}
-    (h : Nested.ArrAt st l a) (hm : ∀ m ∈ l :: Nested.innerAt st l a, st'.obj? m = st.obj? m)
+    (h : Nested.ArrAt st l a) (hm : ∀ m ∈ l :: (Nested.innerAt st l a ++ Nested.frozenAt st l a), st'.obj? m = st.obj? m)
     (hi : st'.intrinsics = st.intrinsics) :
-    Nested.ArrAt st' l a ∧ Nested.innerAt st' l a = Nested.innerAt st l a := by
+    Nested.ArrAt st' l a ∧ Nested.innerAt st' l a = Nested.innerAt st l a ∧
+      Nested.frozenAt st' l a = Nested.frozenAt st l a := by
   obtain ⟨vals, hd, hlen, hall⟩ := h
   have hl : st'.obj? l = st.obj? l := hm l (List.mem_cons_self ..)
   have hel : elemsAt st' l = elemsAt st l := elemsAt_congr hl
-  have hchild : ∀ p ∈ vals.zip a.toList, Nested.At st' p.1 p.2 ∧ Nested.locs st' p.1 p.2 = Nested.locs st p.1 p.2 := by
+  have hchild : ∀ p ∈ vals.zip a.toList, Nested.At st' p.1 p.2 ∧ Nested.locs st' p.1 p.2 = Nested.locs st p.1 p.2 ∧
+      Nested.frozen st' p.1 p.2 = Nested.frozen st p.1 p.2 := by
     intro p hp
     refine Nested.frame (hall p hp) (fun m hm' => hm m (List.mem_cons_of_mem _ ?_)) hi
-    simp only [Nested.innerAt, DenseArray.elemsAt hd]
-    exact List.mem_flatMap.2 ⟨p, hp, hm'⟩
-  refine ⟨⟨vals, DenseArray.frame hd hl hi, hlen, fun p hp => (hchild p hp).1⟩, ?_⟩
-  simp only [Nested.innerAt, hel, DenseArray.elemsAt hd]
-  exact flatMap_congr' fun p hp => (hchild p hp).2
+    simp only [Nested.innerAt, Nested.frozenAt, DenseArray.elemsAt hd, List.mem_append]
+    rcases List.mem_append.1 hm' with hm' | hm'
+    · exact .inl (List.mem_flatMap.2 ⟨p, hp, hm'⟩)
+    · exact .inr (List.mem_flatMap.2 ⟨p, hp, hm'⟩)
+  refine ⟨⟨vals, DenseArray.frame hd hl hi, hlen, fun p hp => (hchild p hp).1⟩, ?_, ?_⟩
+  · simp only [Nested.innerAt, hel, DenseArray.elemsAt hd]
+    exact flatMap_congr' fun p hp => (hchild p hp).2.1
+  · simp only [Nested.frozenAt, hel, DenseArray.elemsAt hd]
+    exact flatMap_congr' fun p hp => (hchild p hp).2.2
 
 theorem Nested.arrAt_dense {α : Type} [Nested α] {st : State} {l : Loc} {a : Array α}
-    (h : Nested.ArrAt st l a) : ∀ m ∈ l :: Nested.innerAt st l a, ∃ vs, DenseArray st m vs := by
+    (h : Nested.ArrAt st l a) : ∀ m ∈ l :: (Nested.innerAt st l a ++ Nested.frozenAt st l a), ∃ vs, DenseArray st m vs := by
   obtain ⟨vals, hd, hlen, hall⟩ := h
   intro m hm
   rcases List.mem_cons.1 hm with rfl | hm
   · exact ⟨_, hd⟩
-  · simp only [Nested.innerAt, DenseArray.elemsAt hd, List.mem_flatMap] at hm
-    obtain ⟨p, hp, hm⟩ := hm
-    exact Nested.dense (hall p hp) m hm
+  · simp only [Nested.innerAt, Nested.frozenAt, DenseArray.elemsAt hd, List.mem_append, List.mem_flatMap] at hm
+    rcases hm with ⟨p, hp, hm⟩ | ⟨p, hp, hm⟩
+    · exact Nested.dense (hall p hp) m (List.mem_append_left _ hm)
+    · exact Nested.dense (hall p hp) m (List.mem_append_right _ hm)
 
 /-- An array of nested arrays, itself an element. -/
 instance (priority := low) Nested.array {α : Type} [Nested α] : Nested (Array α) where
@@ -141,21 +147,25 @@ instance (priority := low) Nested.array {α : Type} [Nested α] : Nested (Array 
   locs st v a := match v with
     | .object l => l :: Nested.innerAt st l a
     | _ => []
+  frozen st v a := match v with
+    | .object l => Nested.frozenAt st l a
+    | _ => []
   frame := by
     rintro st st' v a ⟨l, rfl, h⟩ hm hi
-    obtain ⟨h1, h2⟩ := Nested.arrAt_frame h hm hi
-    exact ⟨⟨l, rfl, h1⟩, by simp only; rw [h2]⟩
+    obtain ⟨h1, h2, h3⟩ := Nested.arrAt_frame h (fun m hm' => hm m (by simpa using hm')) hi
+    exact ⟨⟨l, rfl, h1⟩, by simp only; rw [h2], by simp only; rw [h3]⟩
   dense := by
     rintro st v a ⟨l, rfl, h⟩ m hm
-    exact Nested.arrAt_dense h m hm
+    exact Nested.arrAt_dense h m (by simpa using hm)
   head := by
     rintro st v a ⟨l, rfl, h⟩
-    exact ⟨l, rfl, List.mem_cons_self ..⟩
+    exact ⟨l, rfl, by simp⟩
 
 /-- The shallow value of a variable holding an array of nested arrays. -/
 def Nest.of {α : Type} [Nested α] (a : Array α) : Nest where
   holds st l := Nested.ArrAt st l a
   inner st l := Nested.innerAt st l a
+  frozen st l := Nested.frozenAt st l a
   frame h hm hi := Nested.arrAt_frame h hm hi
   lt h m hm := by
     obtain ⟨vs, hd⟩ := Nested.arrAt_dense h m hm
@@ -169,15 +179,18 @@ among the arrays inside. -/
 theorem Nested.ArrAt.elem {α : Type} [Nested α] {st : State} {l : Loc} {a : Array α}
     (h : Nested.ArrAt st l a) {i : Nat} (hi : i < a.size) :
     ∃ vals, DenseArray st l vals ∧ vals.length = a.size ∧ ∃ hv : i < vals.length,
-      Nested.At st vals[i] a[i] ∧ ∀ m ∈ Nested.locs st vals[i] a[i], m ∈ Nested.innerAt st l a := by
+      Nested.At st vals[i] a[i] ∧ (∀ m ∈ Nested.locs st vals[i] a[i], m ∈ Nested.innerAt st l a) ∧
+      ∀ m ∈ Nested.frozen st vals[i] a[i], m ∈ Nested.frozenAt st l a := by
   obtain ⟨vals, hd, hlen, hall⟩ := h
   have hv : i < vals.length := by omega
   have hp : (vals[i], a[i]) ∈ vals.zip a.toList := by
     rw [List.mem_iff_getElem]
     exact ⟨i, by simp; omega, by simp⟩
-  refine ⟨vals, hd, hlen, hv, hall _ hp, fun m hm => ?_⟩
-  simp only [Nested.innerAt, DenseArray.elemsAt hd]
-  exact List.mem_flatMap.2 ⟨(vals[i], a[i]), hp, hm⟩
+  refine ⟨vals, hd, hlen, hv, hall _ hp, fun m hm => ?_, fun m hm => ?_⟩
+  · simp only [Nested.innerAt, DenseArray.elemsAt hd]
+    exact List.mem_flatMap.2 ⟨(vals[i], a[i]), hp, hm⟩
+  · simp only [Nested.frozenAt, DenseArray.elemsAt hd]
+    exact List.mem_flatMap.2 ⟨(vals[i], a[i]), hp, hm⟩
 
 /-- `a[i][j]` of an array of primitive arrays at integer keys below `2^32 - 1`: stuck where
 `a[i]` is `undefined`. -/
@@ -215,9 +228,10 @@ theorem getMemberP_read {α : Type} [Prim α] {st : State} (hw : World st) {l : 
 theorem getMemberP_elem {α : Type} [Nested α] {st : State} (hw : World st) {l : Loc} {a : Array α}
     (h : Nested.ArrAt st l a) {i : Int} (hi : 0 ≤ i ∧ i.toNat < a.size) :
     ∃ v, getMemberP st (.object l) (.number (.ofInt i)) = some v ∧ Nested.At st v a[i.toNat] ∧
-      ∀ m ∈ Nested.locs st v a[i.toNat], m ∈ Nested.innerAt st l a := by
-  obtain ⟨vals, hd, hlen, hv, hat, hin⟩ := h.elem hi.2
-  refine ⟨vals[i.toNat], ?_, hat, hin⟩
+      (∀ m ∈ Nested.locs st v a[i.toNat], m ∈ Nested.innerAt st l a) ∧
+      ∀ m ∈ Nested.frozen st v a[i.toNat], m ∈ Nested.frozenAt st l a := by
+  obtain ⟨vals, hd, hlen, hv, hat, hin, hfz⟩ := h.elem hi.2
+  refine ⟨vals[i.toNat], ?_, hat, hin, hfz⟩
   have hsize := hd.length_le hw
   have hkey : Number.ofInt i = Number.ofNat i.toNat := by rw [Number.ofNat_eq_ofInt, Int.toNat_of_nonneg hi.1]
   rw [hkey, hd.getMemberP_index hsize hv]
