@@ -1,0 +1,67 @@
+include!("../src/main.rs");
+
+#[test]
+fn zero_field_pprod_rejects_native_packages() {
+    use std::{num::NonZeroUsize, sync::Arc};
+    use term::Node;
+
+    const OPERATIONS: [&str; 14] = [
+        "add", "sub", "mul", "pow", "div", "mod", "gcd", "beq", "ble", "land", "lor",
+        "xor", "shiftLeft", "shiftRight",
+    ];
+    let mut fixture = parse::Input::new(NonZeroUsize::MIN);
+    fixture
+        .read(
+            include_bytes!("../verification/counterexamples/partial-package-projection.ndjson")
+                .as_slice(),
+            None,
+        )
+        .unwrap();
+    let family = fixture.env.name_map["PProd"];
+    assert!(!native::authorized(&fixture.t, &fixture.env, family));
+
+    for source in [
+        include_str!("../src/nat_reference/v4.34.1.ndjson"),
+        include_str!("../src/nat_reference/v4.35.0.ndjson"),
+        include_str!("../src/nat_reference/v4.29.1.ndjson"),
+    ] {
+        let mut input = parse::Input::new(NonZeroUsize::MIN);
+        input.read(source.as_bytes(), None).unwrap();
+        for operation in OPERATIONS {
+            let name = input.env.name_map[format!("Nat.{operation}").as_str()];
+            assert!(native::authorized(&input.t, &input.env, name), "Nat.{operation}");
+        }
+
+        let family = input.env.name_map["PProd"];
+        let constructor = input.env.name_map["PProd.mk"];
+        let mut declaration = (*input.env.decls[&constructor]).clone();
+        let Node::Pi(alpha, tail) = input.t.nodes[declaration.ty as usize] else {
+            panic!("PProd.mk lacks its first parameter");
+        };
+        let Node::Pi(beta, _) = input.t.nodes[tail as usize] else {
+            panic!("PProd.mk lacks its second parameter");
+        };
+        let levels = input.t.param_levels(&declaration.params);
+        let head = input.t.node(Node::Const(family, levels.into()));
+        let a = input.t.node(Node::Bound(1));
+        let b = input.t.node(Node::Bound(0));
+        let result = input.t.apps(head, &[a, b]);
+        let tail = input.t.node(Node::Pi(beta, result));
+        declaration.ty = input.t.node(Node::Pi(alpha, tail));
+        declaration.kind = env::Kind::Constructor {
+            induct: family,
+            params: 2,
+            fields: 0,
+        };
+        Arc::make_mut(&mut input.env.decls).insert(constructor, Arc::new(declaration));
+
+        assert!(!native::authorized(&input.t, &input.env, family));
+        for operation in OPERATIONS {
+            let name = input.env.name_map[format!("Nat.{operation}").as_str()];
+            assert!(
+                !native::authorized(&input.t, &input.env, name),
+                "Nat.{operation} authorized with zero-field PProd.mk"
+            );
+        }
+    }
+}
