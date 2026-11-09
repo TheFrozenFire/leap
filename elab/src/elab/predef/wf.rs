@@ -24,6 +24,8 @@ pub(super) struct WfNonRec {
     pub preprocessed: (Expr, Option<Expr>),
     pub unary: PreDef,
     pub preds: Vec<PreDef>,
+    pub perms: FixedParamPerms,
+    pub ap: ArgsPacker,
 }
 
 /// WF `replaceRecApps`' cache: each term's result with the last local of the context it was made in.
@@ -698,7 +700,7 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(saved);
         let unary_non_rec = PreDef { value: value?, ..unary.clone() };
         let preds_non_rec = self.preds_from_unary_non_rec(&perms, &ap, preds, &unary_non_rec)?;
-        Ok(WfNonRec { unary_pre: unary, preprocessed, unary: unary_non_rec, preds: preds_non_rec })
+        Ok(WfNonRec { unary_pre: unary, preprocessed, unary: unary_non_rec, preds: preds_non_rec, perms, ap })
     }
 
     /// Lean's `preDefsFromUnaryNonRec`.

@@ -109,10 +109,13 @@ impl<C: Core> Elab<C> {
         Ok(t)
     }
 
-    /// Lean's `instantiateLambda`.
+    /// Lean's `instantiateLambda`: `whnf` where `e` is not a lambda.
     pub(super) fn instantiate_lambda(&mut self, e: Expr, args: &[Expr]) -> R<Expr> {
         let mut e = e;
         for &a in args {
+            if !matches!(self.m.st_ref().get(e), E::Lam(..)) {
+                e = self.m.whnf(e);
+            }
             match self.m.st_ref().get(e) {
                 E::Lam(_, _, _, b) => e = self.m.st().instantiate1(b, a),
                 _ => return err("invalid instantiateLambda, too many arguments"),

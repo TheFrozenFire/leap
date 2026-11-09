@@ -356,7 +356,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `Mutual.uncurryWithType`.
-    fn mutual_uncurry_with_type(&mut self, result_type: Expr, es: &[Expr]) -> R<Expr> {
+    pub(super) fn mutual_uncurry_with_type(&mut self, result_type: Expr, es: &[Expr]) -> R<Expr> {
         let saved = self.m.lctx();
         let r = (|| {
             let (xs, codomain) = self.forall_bounded(result_type, 1);
@@ -510,4 +510,88 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(saved);
         self.unary_curry(&ap.var_namess[i], unary?)
     }
+
+    /// Lean's `Unary.curryType`: `(x : A ⊗' B …) → R[x]` as `(a : A) → (b : B) → … → R[⟨a, b, …⟩]`.
+    fn unary_curry_type(&mut self, var_names: &[Name], t: Expr) -> R<Expr> {
+        let E::Pi(_, _, packed_domain, _) = self.m.st_ref().get(t) else { return err("curryType: Expected forall type") };
+        let saved = self.m.lctx();
+        let r = self.unary_curry_type_go(t, packed_domain, packed_domain, Vec::new(), var_names);
+        self.m.set_lctx(saved);
+        r
+    }
+
+    fn unary_curry_type_go(&mut self, t: Expr, packed_domain: Expr, domain: Expr, args: Vec<Expr>, names: &[Name]) -> R<Expr> {
+        match names {
+            [] => {
+                let packed = self.unary_pack(packed_domain, &args)?;
+                self.instantiate_forall(t, &[packed])
+            }
+            [n] => {
+                let x = self.m.push_local(*n, domain, None, BI::Default, false);
+                let dummy = self.const_app("Unit", &[], &[]);
+                let mut args = args;
+                args.push(x);
+                let b = self.unary_curry_type_go(t, packed_domain, dummy, args, &[])?;
+                self.m.mk_forall(&[x], b)
+            }
+            [n, rest @ ..] => {
+                let Some((_, ab)) = self.app_of(domain, "PSigma", 2) else { return err("curryType: Expected PSigma type") };
+                let x = self.m.push_local(*n, ab[0], None, BI::Default, false);
+                let d2 = self.m.st().beta(ab[1], &[x]);
+                let mut args = args;
+                args.push(x);
+                let b = self.unary_curry_type_go(t, packed_domain, d2, args, rest)?;
+                self.m.mk_forall(&[x], b)
+            }
+        }
+    }
+
+    /// Lean's `Mutual.curryType`: `(x : A ⊕' C) → R[x]` as `(x : A) → R[inl x]` and `(x : C) → R[inr x]`.
+    fn mutual_curry_type(&mut self, n: usize, t: Expr) -> R<Vec<Expr>> {
+        let E::Pi(_, _, domain, _) = self.m.st_ref().get(t) else { return err("curryType: Expected forall type") };
+        let ds = self.mutual_unpack_type(n, domain)?;
+        let mut out = Vec::new();
+        for (i, &d) in ds.iter().enumerate() {
+            let saved = self.m.lctx();
+            let r = (|| {
+                let xn = self.m.n("x");
+                let x = self.m.push_local(xn, d, None, BI::Default, false);
+                let packed = self.mutual_pack(ds.len(), domain, i, x)?;
+                let b = self.instantiate_forall(t, &[packed])?;
+                self.m.mk_forall(&[x], b)
+            })();
+            self.m.set_lctx(saved);
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    /// Lean's `ArgsPacker.curryType`.
+    pub(super) fn args_curry_type(&mut self, ap: &ArgsPacker, t: Expr) -> R<Vec<Expr>> {
+        let unary = self.mutual_curry_type(ap.num_funcs(), t)?;
+        let mut out = Vec::new();
+        for (ns, &u) in ap.var_namess.iter().zip(&unary) {
+            out.push(self.unary_curry_type(ns, u)?);
+        }
+        Ok(out)
+    }
+
+    /// Lean's `ArgsPacker.uncurryWithType`.
+    pub(super) fn args_uncurry_with_type(&mut self, ap: &ArgsPacker, result_type: Expr, es: &[Expr]) -> R<Expr> {
+        let mut unary = Vec::new();
+        for (ns, &e) in ap.var_namess.iter().zip(es) {
+            unary.push(self.unary_uncurry(ns, e)?);
+        }
+        self.mutual_uncurry_with_type(result_type, &unary)
+    }
+
+    /// Lean's `ArgsPacker.curry`: the packed `e` as the `PProd` (`And`) of its curried functions.
+    pub(super) fn args_curry(&mut self, ap: &ArgsPacker, e: Expr) -> R<Expr> {
+        let mut es = Vec::new();
+        for i in 0..ap.num_funcs() {
+            es.push(self.args_curry_proj(ap, e, i)?);
+        }
+        self.pprod_mk(Level(0), &es)
+    }
 }
+
