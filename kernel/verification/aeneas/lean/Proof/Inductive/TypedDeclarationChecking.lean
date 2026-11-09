@@ -100,16 +100,8 @@ theorem constructorState_post_full {α names before after result Q}
   let target : ConstructorState names after :=
     ⟨world, ghost, frame, state.context, state.ambient, valid,
       carry _ (by intro index bound; rfl) state.store, telescope⟩
-  exact ⟨target, ⟨environment, nodes, levels, extension, List.prefix_refl _, hf.extends_⟩,
+  exact ⟨target, ⟨environment, nodes, levels, extension, List.prefix_refl _, hf.extends_, storage.issuance⟩,
     hg, hf, storage, checked⟩
-
-/-- The arena readings of a checker phase agree with its source and target worlds. -/
-theorem ConstructorStateExtension.worldReading {names before after source target}
-    (extension : @ConstructorStateExtension names before after source target) :
-    ReadingExtends source.world.terms target.world.terms source.world.environment target.world.environment := by
-  rw [← source.invariant.world.storage, ← target.invariant.world.storage,
-    ← source.invariant.world.environment, ← target.invariant.world.environment]
-  exact extension.reading
 
 /-- Complete declaration checks retain the type certificate and exact declared-type agreement for an original body. -/
 def TypedDeclarationCertificates (world : World) (parameters : List ConLeche.Name)

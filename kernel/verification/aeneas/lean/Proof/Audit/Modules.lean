@@ -145,6 +145,7 @@ import Proof.Inductive.PackageCertificates
 import Proof.Inductive.ParameterLevels
 import Proof.Inductive.ParameterSupport
 import Proof.Inductive.ParameterTelescopeCount
+import Proof.Inductive.PhaseSourceIssuance
 import Proof.Inductive.PiOpeningIntegration
 import Proof.Inductive.PiOpeningInterface
 import Proof.Inductive.PreActivationCertificates
