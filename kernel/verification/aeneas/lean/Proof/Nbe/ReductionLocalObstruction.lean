@@ -45,16 +45,18 @@ def independentHandles : Handles :=
   ⟨fun _ => .independent, fun _ => .independent, fun _ => .independent⟩
 
 theorem independent_local_head {R : Rd} {v : nbe.V} {lid : Std.U32} {info : nbe.LocalInfo}
-    (hl : R.s.locals.val[lid.val]? = some info) (ht : (R.slotVal info.ty).isSome) :
+    (hl : R.s.locals.val[lid.val]? = some info) (ht : (R.slotVal info.ty).isSome)
+    (back : R.slotVal info.head = some (.Neutral (.Local lid) 0#u32)) :
     HeadOrigins independentHandles R v (.Local lid) :=
-  ⟨info, hl, ht, LocalOrigin.Refines.refl _⟩
+  ⟨info, hl, ht, LocalOrigin.Refines.refl _, back, LocalOrigin.Refines.refl _⟩
 
 /-- The complete slot-origin clause also admits such an independent local head. -/
 theorem independent_local_slot {W : World} {R : Rd} {v : nbe.V} {lid : Std.U32}
     {info : nbe.LocalInfo} (hl : R.s.locals.val[lid.val]? = some info)
-    (ht : (R.slotVal info.ty).isSome) (hroot : (R.s.spines.val[0]?).isSome) :
+    (ht : (R.slotVal info.ty).isSome) (hroot : (R.s.spines.val[0]?).isSome)
+    (back : R.slotVal info.head = some (.Neutral (.Local lid) 0#u32)) :
     SlotOrigins W independentHandles R v (.Neutral (.Local lid) 0#u32) :=
-  ⟨hroot, LocalOrigin.Refines.refl _, independent_local_head hl ht⟩
+  ⟨hroot, LocalOrigin.Refines.refl _, independent_local_head hl ht back⟩
 
 /-- The let value's term origin cannot refine an independent source-handle origin. -/
 theorem let_term_origin_not_independent :

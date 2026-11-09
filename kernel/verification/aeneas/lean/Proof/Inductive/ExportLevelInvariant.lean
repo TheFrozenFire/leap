@@ -91,13 +91,13 @@ theorem inv_withLevels {W G Δ names} {en : nbe.Engine} {t' : term.Terms} {local
   · refine ⟨⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree,
       h.frame.created, h.frame.termLocals, h.frame.recorded⟩, h.current, h.scope, ?_,
       ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv, (by first | exact h.store.emptyLevels | exact hx.lvls h.store.emptyLevels), h.store.spines,
-        h.store.universes, h.store.strings, h.store.bounds⟩,
+        h.store.universes, h.store.strings, h.store.bounds, h.store.frameStorage⟩,
       h.cache.replay extends_ closed, ?_, ?_, ?_, ?_, h.termRoots.congr rfl rfl rfl rfl, { h.clearable with }, h.memoPrefixes.congr rfl, h.localFresh⟩
     · intro i l hl
       obtain ⟨info, term, ht, hi, hidx, hv, hr, he⟩ := h.frame.locals i l hl
       exact ⟨info, term, ht, hi, hidx, hv, hr, extends_.derives closed he⟩
     · refine ⟨h.world.nameKeys, ?_, ?_, h.world.decls, ?_, h.world.known, h.world.natOp, ?_, ?_,
-        h.world.natConstructors, rfl, h.world.environment⟩
+        h.world.natConstructors, rfl, h.world.environment, h.world.constructorFields⟩
       · intro view e n hv hn
         cases Result.ok_injective hv
         apply h.world.terms _ e n rfl

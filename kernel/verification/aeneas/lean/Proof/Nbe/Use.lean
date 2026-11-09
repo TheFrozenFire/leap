@@ -50,7 +50,9 @@ theorem termOrigin_refines {W : World} {Δ : Ctx} {o : LocalOrigin} {e : Std.U32
 def HeadOrigins (H : Handles) (R : Rd) (v : nbe.V) : nbe.Head → Prop
   | .Var _ ty => (R.slotVal ty).isSome ∧ (H.val ty).Refines (H.val v)
   | .Local i => ∃ info, R.s.locals.val[i.val]? = some info ∧ (R.slotVal info.ty).isSome ∧
-      (H.val info.ty).Refines (H.val v)
+      (H.val info.ty).Refines (H.val v) ∧
+      R.slotVal info.head = some (.Neutral (.Local i) 0#u32) ∧
+      (H.val info.head).Refines (H.val v)
   | .Const .. => True
 
 /-- The parts of a slot's value exist and have origins refining the value's;
@@ -76,6 +78,12 @@ theorem LocalHeads.congr {H H' : Handles} {R R' : Rd} (h : LocalHeads H R)
   rw [hv] at hs
   rw [ho]
   exact h v i sp hs
+
+/-- Every framed environment references an occupied frame and every mask-selected captured slot is occupied. -/
+def FrameStorage (R : Rd) : Prop :=
+  ∀ (e : nbe.EnvId) node, R.s.envs.val[e.val]? = some node → node.frame ≠ nbe.NONE →
+    ∃ fr, R.s.frames.val[node.frame.val]? = some fr ∧
+      ∀ i, fr.mask.val.testBit i = true → (frameValue R.s fr i).isSome
 
 /-- The handle origins are coherent with the store: every part of a value,
 environment or spine exists and has an origin refining the whole's; the root

@@ -140,16 +140,17 @@ theorem UniverseInert.whnf {W Δ v r} (hv : UniverseInert v) (h : WhnfD W Δ v r
       case const n us c =>
         rcases hv with rfl | rfl <;> cases hs <;> simp_all
 
-/-- The known string constructor retains an inert recorded class. -/
-def StringConstructorClass (W : World) : Prop :=
-  ∀ n, W.Known W.known.string_of_list n → W.cls n = .Constructor
+/-- Universe support of an actual string expansion after the reduction used by a projection. The recorded class is supplied by the expansion, without a global class requirement on the known name. -/
+def StringExposureUniverse (W : World) : Prop :=
+  ∀ Δ e c c' n i r, Derives W Δ (.strCtor (.str e) c) → WhnfD W Δ c c' →
+    Derives W Δ (.project c' n i r) → UniverseVal W c'
 
 private def ScopeClaim (W : World) (Δ : Ctx) : Form → Prop
   | .eval σ e v => UniverseClosed W e → UniverseCaptures W σ e → UniverseVal W v
   | .apply f a r => UniverseVal W f → UniverseVal W a → UniverseVal W r
   | .project s _ _ r => UniverseVal W s → UniverseVal W r
   | .strList check cs r => UniverseVal W r ∧ ∀ ps sc, Derives W (Δ.rescope ps sc) (.strList check cs r)
-  | .strCtor _ r => UniverseVal W r ∧ UniverseInert r
+  | .strCtor _ r => UniverseVal W r
   | .infer g σ e T => UniverseClosed W e → UniverseCaptures W σ e →
       ∀ ps sc, InferD W (Δ.rescope ps sc) g σ e T
   | .vtype g a T => UniverseVal W a → ∀ ps sc, VTypeD W (Δ.rescope ps sc) g a T
@@ -159,7 +160,7 @@ private def ScopeClaim (W : World) (Δ : Ctx) : Form → Prop
   | .stringType g a T => ∀ ps sc, Derives W (Δ.rescope ps sc) (.stringType g a T)
   | _ => True
 
-private theorem scopeClaim {W Δ f} (stringClass : StringConstructorClass W) (h : Derives W Δ f) :
+private theorem scopeClaim {W Δ f} (exposure : StringExposureUniverse W) (h : Derives W Δ f) :
     ScopeClaim W Δ f := by
   induction h
   all_goals dsimp only [ScopeClaim] at *
@@ -217,8 +218,7 @@ private theorem scopeClaim {W Δ f} (stringClass : StringConstructorClass W) (h 
   case neutralProj hp => exact fun hs => hs.snoc (by intro a h; cases h)
   case strProj hc hw hp ihc ihw ihp =>
     intro _
-    rw [ihc.2.whnf hw] at hp ihp
-    exact ihp ihc.1
+    exact ihp (exposure _ _ _ _ _ _ _ hc hw hp)
   case strNil hch hni hco hcn hol hchC hniC happ ht ihapp iht =>
     have hs := ihapp (UniverseVal.named hniC (by simp [Lvl.Constant, Lvl.zero]))
       (UniverseVal.named hchC (by simp))
@@ -237,12 +237,7 @@ private theorem scopeClaim {W Δ f} (stringClass : StringConstructorClass W) (h 
       (h3.unscoped trivial (fun _ _ h => h)) (h4.unscoped trivial (fun _ _ h => h))
       (fun hc => iht hc sr ps sc)⟩
   case strCtor hn hL hol holC happ ihL ihapp =>
-    refine ⟨ihapp (UniverseVal.named holC (by simp)) ihL.1, ?_⟩
-    obtain ⟨cl, hcl, rfl⟩ := holC
-    have hinert : cl = .Constructor ∨ cl = .Opaque := hcl.imp (fun h => h.trans (stringClass _ hol)) id
-    cases happ with
-    | succLit => trivial
-    | neutralApp => exact hinert
+    exact ihapp (UniverseVal.named holC (by simp)) ihL.1
   case stringIO hn ht => exact fun _ _ => .stringIO hn ht
   case stringFull hn ht hs hL hol holC happ hv hc ht' ihL ihapp ihv ihc =>
     have sC := ihapp (UniverseVal.named holC (by simp)) ihL.1
@@ -385,7 +380,7 @@ private theorem scopeClaim {W Δ f} (stringClass : StringConstructorClass W) (h 
 
 /-- Full inference of parameter-free syntax replays at every checking scope
 when all observed captures have parameter-free evaluation provenance. -/
-theorem InferD.rescope_universeClosed {W Δ g σ e T} (hc : StringConstructorClass W)
+theorem InferD.rescope_universeClosed {W Δ g σ e T} (hc : StringExposureUniverse W)
     (h : InferD W Δ g σ e T) (hm : UniverseClosed W e) (he : UniverseCaptures W σ e)
     (ps sc) : InferD W (Δ.rescope ps sc) g σ e T := scopeClaim hc h hm he ps sc
 
@@ -483,9 +478,9 @@ theorem Inv.avoids_of_bvarBound {W G Δ names en locals e x} (hi : Inv W G Δ na
   | proj hn _ hs ihs => exact fun i hb => .proj (hi.worldNode hn) (ihs i hb)
 
 /-- Closed monomorphic metadata supplies scope-independent full inference,
-under the known string constructor's inertness invariant. -/
-theorem scopeIndependentInfer_of_stringConstructorBT {W names}
-    (hc : StringConstructorClass W) : ScopeIndependentInferBT W names := by
+under universe support of the actual reduced string expansions. -/
+theorem scopeIndependentInfer_of_stringExposureBT {W names}
+    (hc : StringExposureUniverse W) : ScopeIndependentInferBT W names := by
   intro self view e G Δ hv hl hp hi Δ' ps sc σ T ht
   cases Result.ok_injective hv
   unfold nbe.View.loose at hl
@@ -508,12 +503,12 @@ theorem scopeIndependentInfer_of_stringConstructorBT {W names}
   have hb : x.bvarBound = 0 := hmetadata.loose.symm.trans (congrArg UScalar.val hloose)
   exact (hi.avoids_of_bvarBound hx i (by omega)).not_mentions hm |>.elim
 
-/-- The constructor-class premise is needed only for worlds represented by an engine invariant. -/
-theorem scopeIndependentInfer_of_representedStringConstructorBT {W names}
-    (hc : (∃ G Δ en, Inv W G Δ names en) → StringConstructorClass W) :
+/-- String exposure support is needed only for worlds represented by an engine invariant. -/
+theorem scopeIndependentInfer_of_representedStringExposureBT {W names}
+    (hc : (∃ G Δ en, Inv W G Δ names en) → StringExposureUniverse W) :
     ScopeIndependentInferBT W names := by
   intro self view e G Δ hv hl hp hi
-  exact scopeIndependentInfer_of_stringConstructorBT (hc ⟨G, Δ, self, hi⟩)
+  exact scopeIndependentInfer_of_stringExposureBT (hc ⟨G, Δ, self, hi⟩)
     self view e G Δ hv hl hp hi
 
 end Kernel.Proof.Nbe

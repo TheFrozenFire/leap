@@ -331,8 +331,9 @@ theorem HandlesOK.envs_grow {W H H'} {R R' : Rd} (h : HandlesOK W H R) (hx : Sto
       unfold HeadOrigins at h3 ⊢
       split at h3
       · exact ⟨hx.isSome_val h3.1, by rw [hv]; exact h3.2⟩
-      · obtain ⟨info, hi, h1, h2⟩ := h3
-        exact ⟨info, by rw [hlocals]; exact hi, hx.isSome_val h1, by rw [hv]; exact h2⟩
+      · obtain ⟨info, hi, h1, h2, back, origin⟩ := h3
+        exact ⟨info, by rw [hlocals]; exact hi, hx.isSome_val h1, by rw [hv]; exact h2,
+          hx.vals _ _ back, by rw [hv]; exact origin⟩
       · trivial
     · obtain ⟨h1, h2, h3⟩ := this
       exact ⟨hx.isSome_env h1, by rw [he _ h1, hv]; exact h2, by rw [hv]; exact h3⟩
@@ -463,7 +464,16 @@ theorem Inv.extend {W G Δ names} {en : nbe.Engine} {env env' : nbe.EnvId} {a : 
     simp only [Rd.envAt, Rd.ofEngine, nbe.ROOT]
     rw [List.getElem?_eq_getElem (by simp; omega)]; rfl
   refine ⟨G', ⟨?_, h.current, h.scope, ?_, ⟨hok, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, (by first | exact h.store.emptyLevels | exact hx.lvls h.store.emptyLevels), h.store.spines, h.store.universes, h.store.strings,
-      ⟨h.store.bounds.vals, hbound, h.store.bounds.spines, h.store.bounds.lists⟩⟩, ?_, ?_, ?_,
+      ⟨h.store.bounds.vals, hbound, h.store.bounds.spines, h.store.bounds.lists⟩, (by
+        intro e node hn hf
+        by_cases old : e.val < en.s.envs.val.length
+        · have ho := List.getElem?_eq_getElem old
+          have same := hold _ _ ho
+          rw [hn] at same
+          cases same
+          exact h.store.frameStorage e _ ho hf
+        · obtain ⟨_, _, _, _, _, none, _⟩ := hnew _ _ hn (by omega)
+          exact (hf none).elim)⟩, ?_, ?_, ?_,
       h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl, { h.clearable with extended := ready }, (by first | exact h.memoPrefixes | exact h.memoPrefixes.of_eq (by assumption) rfl rfl rfl rfl), h.localFresh⟩,
     ⟨fun _ _ h => h, fun _ _ _ h => h, fun _ _ _ => rfl,
       fun e x he => hGe e (by rw [he]; rfl), fun _ _ _ => rfl⟩,
@@ -476,7 +486,7 @@ theorem Inv.extend {W G Δ names} {en : nbe.Engine} {env env' : nbe.EnvId} {a : 
       obtain ⟨l, hl, hr⟩ := h.frame.created i ty value v hv
       exact ⟨l, hl, hr.mono hx⟩
   · refine ⟨h.world.nameKeys, ?_, h.world.levels, h.world.decls, h.world.installer, h.world.known,
-      h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment⟩
+      h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment, h.world.constructorFields⟩
     intro view e n hv hn
     cases Result.ok_injective hv
     exact h.world.terms _ e n rfl hn
@@ -595,8 +605,8 @@ theorem HandlesOK.setDom {W H} {R : Rd} {i : Std.Usize} {slot : nbe.Slot}
       unfold HeadOrigins at h3 ⊢
       split at h3
       · exact ⟨by rw [hsv]; exact h3.1, h3.2⟩
-      · obtain ⟨info, hi', h1, h2⟩ := h3
-        exact ⟨info, hi', by rw [hsv]; exact h1, h2⟩
+      · obtain ⟨info, hi', h1, h2, back, origin⟩ := h3
+        exact ⟨info, hi', by rw [hsv]; exact h1, h2, by rw [hsv]; exact back, origin⟩
       · trivial
     · exact this
     · exact this
@@ -633,13 +643,13 @@ theorem Inv.setDom {W G Δ names} {en : nbe.Engine} {v : nbe.V} {i : Std.Usize} 
   scope := h.scope
   world := by
     refine ⟨h.world.nameKeys, ?_, h.world.levels, h.world.decls, h.world.installer, h.world.known,
-      h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment⟩
+      h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment, h.world.constructorFields⟩
     intro view e n hv hn
     cases Result.ok_injective hv
     exact h.world.terms _ e n rfl hn
   store := by
     refine ⟨h.store.extended, fun w n l c sp hw => h.store.classes w n l c sp ?_, h.store.emptySpine,
-      h.store.rootEnv.mono (StoreExtends.memo (Rd.ofEngine names en) i slot hs dom), (by first | exact h.store.emptyLevels | exact hx.lvls h.store.emptyLevels), h.store.spines, h.store.universes, ?_, h.store.bounds.setVal _ _⟩
+      h.store.rootEnv.mono (StoreExtends.memo (Rd.ofEngine names en) i slot hs dom), (by first | exact h.store.emptyLevels | exact hx.lvls h.store.emptyLevels), h.store.spines, h.store.universes, ?_, h.store.bounds.setVal _ _, h.store.frameStorage⟩
     · rw [← slotVal_setDom (Rd.ofEngine names en) i slot hs dom w]
       exact hw
     · intro w e hw

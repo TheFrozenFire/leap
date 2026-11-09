@@ -136,8 +136,8 @@ theorem HandlesOK.appendLocals {W H R} (h : HandlesOK W H R) (locals : alloc.vec
     | Var k ty => exact hp.2.2
     | Const nm levels cls => trivial
     | Local i =>
-      obtain ⟨info, hi, ht, hu⟩ := hp.2.2
-      exact ⟨info, hold _ _ hi, ht, hu⟩
+      obtain ⟨info, hi, ht, hu, back, origin⟩ := hp.2.2
+      exact ⟨info, hold _ _ hi, ht, hu, back, origin⟩
   all_goals exact hp
 
 /-- Local metadata can be appended before allocating its fresh head slot. -/
@@ -149,7 +149,7 @@ theorem Inv.appendLocals {W G Δ names self} (h : Inv W G Δ names self)
       ∀ e, info.value = some e → (W.node e).isSome) :
     Inv W G Δ names { self with s := { self.s with locals := locals } } := by
   have hx := StoreExtends.appendLocals (Rd.ofEngine names self) locals hold
-  refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, (by first | exact h.store.emptyLevels | exact hx.lvls h.store.emptyLevels), h.store.spines, h.store.universes, h.store.strings, ⟨h.store.bounds.vals, h.store.bounds.envs, h.store.bounds.spines, h.store.bounds.lists⟩⟩, h.cache.appendLocals locals hold,
+  refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, (by first | exact h.store.emptyLevels | exact hx.lvls h.store.emptyLevels), h.store.spines, h.store.universes, h.store.strings, ⟨h.store.bounds.vals, h.store.bounds.envs, h.store.bounds.spines, h.store.bounds.lists⟩, h.store.frameStorage⟩, h.cache.appendLocals locals hold,
     h.handles.appendLocals locals hold, ⟨h.termScopes.declarations, h.termScopes.closures, fun v lid sp hv hu => by
       obtain ⟨info, hi, hb⟩ := h.termScopes.localHeads v lid sp hv hu
       exact ⟨info, hold _ _ hi, hb⟩⟩, hp, h.termStore, ⟨h.termRoots.slots, hr, h.termRoots.declarations⟩, {h.clearable with }, (by first | exact h.memoPrefixes | exact h.memoPrefixes.of_eq (by assumption) rfl rfl rfl rfl), h.localFresh⟩
