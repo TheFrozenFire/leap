@@ -1700,17 +1700,33 @@ impl<C: Core> Elab<C> {
         for gi in 0..sets.len().max(1) {
             // (the set and theorem, or the local theorem; extra arguments; priority; keys)
             let mut cands: Vec<(Option<Name>, u32, u32, u32, Vec<crate::meta::discr::Key>)> = Vec::new();
-            if let Some(&set) = sets.get(gi) {
-                if let Some(s) = self.m.info().simp_sets.get(&set) {
-                    let trie = if post { s.post } else { s.pre };
-                    let found = self.with_simp_index(|me| me.m.dt_get_match_with_extra(&trie, e))?;
-                    let s = &self.m.info().simp_sets[&set];
-                    for (i, extra) in found {
-                        if !self.m.visible_entry(s.thm(i).module, s.thm(i).origin) {
-                            continue;
-                        }
-                        cands.push((Some(set), i, extra, s.thm(i).prio, s.keys(i)));
+            if let Some(&set) = sets.get(gi)
+                && let Some(s) = self.m.info().simp_set(set)
+            {
+                let (trie, added, from) = (s.trie(post), s.added_trie(post).map(|t| t as *const Trie), s.added_from());
+                let mut found = match trie {
+                    Some(t) => self.with_simp_index(|me| me.m.dt_get_match_with_extra(&t, e))?,
+                    None => Vec::new(),
+                };
+                let mapped = found.len();
+                if let Some(t) = added {
+                    // SAFETY: what the run added to the set is not modified while rewriting.
+                    let more = self.with_simp_index(|me| me.m.dt_get_match_with_extra(unsafe { &*t }, e))?;
+                    found.extend(more.into_iter().map(|(i, extra)| (from + i, extra)));
+                }
+                let merge = mapped > 0 && found.len() > mapped;
+                let s = self.m.info().simp_set(set).expect("the set");
+                for (i, extra) in found {
+                    let t = s.thm(i);
+                    if !self.m.visible_entry(t.module, t.origin) {
+                        continue;
                     }
+                    cands.push((Some(set), i, extra, t.prio, s.keys(i)));
+                }
+                if merge {
+                    // The set's one tree in Lean: by extra arguments, then in the order of its depth-first traversal,
+                    // the mapped entries before the run's at the same node.
+                    cands.sort_by(|a, b| a.2.cmp(&b.2).then_with(|| crate::meta::discr::dfs_order(&a.4, &b.4)));
                 }
             }
             if gi == 0 {
@@ -1726,7 +1742,7 @@ impl<C: Core> Elab<C> {
                     // `insertVal`: an argument with the proof of one of the set's theorems replaces that
                     // entry in place.
                     let same = cands.iter().position(|c| {
-                        c.0.is_some_and(|set| matches!(l.proof, LocalProof::Const(p) if p == self.m.info().simp_sets[&set].thm(c.1).proof)) && c.2 == extra
+                        c.0.is_some_and(|set| matches!(l.proof, LocalProof::Const(p) if p == self.m.info().simp_set(set).expect("the set").thm(c.1).proof)) && c.2 == extra
                     });
                     let cand = (None, i, extra, l.prio, l.keys.clone());
                     match same {
@@ -1744,11 +1760,11 @@ impl<C: Core> Elab<C> {
             cands.sort_by(|a, b| b.3.cmp(&a.3));
             for (set, i, extra, _, _) in cands {
                 if let Some(set) = set {
-                    let (origin, inv, proof, perm, rfl, scope) = {
-                        let t = self.m.info().simp_sets[&set].thm(i);
-                        (t.origin, t.inv, t.proof, t.perm, t.rfl, t.scope)
+                    let (origin, inv, proof, perm, rfl, scope, erased) = {
+                        let t = self.m.info().simp_set(set).expect("the set").thm(i);
+                        (t.origin, t.inv, t.proof, t.perm, t.rfl, t.scope, t.erased)
                     };
-                    if ctx.erased.contains(&origin) || ctx.erased_dir.contains(&(origin, inv)) || (rfl_only && !rfl) {
+                    if erased || ctx.erased.contains(&origin) || ctx.erased_dir.contains(&(origin, inv)) || (rfl_only && !rfl) {
                         continue;
                     }
                     if let Some(ns) = scope
@@ -2750,7 +2766,7 @@ impl<C: Core> Elab<C> {
                 }
                 // A simp set by its attribute name.
                 let n_plain = self.m.st_ref().names.erase_macro_scopes(n);
-                if self.m.info().simp_sets.contains_key(&n_plain) {
+                if self.m.info().simp_set(n_plain).is_some() {
                     ctx.sets.push(n_plain);
                     self.add_set_unfolds(&mut ctx, n_plain);
                     continue;
@@ -2774,7 +2790,7 @@ impl<C: Core> Elab<C> {
                             // by pattern matching or recursion (unfolded too with smart unfolding),
                             // else unfolding.
                             let in_sets = self.m.info().eqns.get(&c).cloned()
-                                .or_else(|| self.m.info().simp_sets.values().find_map(|s| s.unfold_thms(c).filter(|&(_, m)| self.m.visible_entry(m, c)).map(|(ns, _)| ns.to_vec())));
+                                .or_else(|| self.m.info().simp_sets_all().find_map(|s| s.unfold_thms(c).filter(|&(_, m)| self.m.visible_entry(m, c)).map(|(ns, _)| ns.to_vec())));
                             let eqns = in_sets.or_else(|| self.recursive_eqns(c));
                             match eqns {
                                 Some(thms) if !inv => {
@@ -2819,7 +2835,7 @@ impl<C: Core> Elab<C> {
     /// A simp set's declarations to unfold (Lean's `SimpTheorems.toUnfold`, `@[simp]` on a
     /// definition), those of inactive scopes left out.
     fn add_set_unfolds(&mut self, ctx: &mut SimpCtx, set: Name) {
-        let Some(s) = self.m.info().simp_sets.get(&set) else { return };
+        let Some(s) = self.m.info().simp_set(set) else { return };
         let ns: Vec<Name> = s.unfold().filter(|&(n, scope, m)| scope.is_none_or(|ns| self.scope.active.contains(&ns)) && self.m.visible_entry(m, n)).map(|(n, _, _)| n).collect();
         ctx.unfold.extend(ns);
     }
@@ -3209,7 +3225,10 @@ impl<C: Core> Elab<C> {
         let xe = self.m.st().fvar(x);
         let hv = match r.proof {
             None => xe,
-            Some(p) => self.mk_const_app("Eq.mp", &[crate::level::LevelStore::ZERO], &[ty, r.expr, p, xe]),
+            Some(p) => {
+                let u = self.m.get_level(ty)?;
+                self.mk_const_app("Eq.mp", &[u], &[ty, r.expr, p, xe])
+            }
         };
         if self.is_false(r.expr) {
             let u = self.m.get_level(target)?;
@@ -3461,7 +3480,10 @@ impl<C: Core> Elab<C> {
         let r = self.simp(&mut ctx, et)?;
         let h = match r.proof {
             None => e,
-            Some(p) => self.mk_const_app("Eq.mp", &[crate::level::LevelStore::ZERO], &[et, r.expr, p, e]),
+            Some(p) => {
+                let u = self.m.get_level(et)?;
+                self.mk_const_app("Eq.mp", &[u], &[et, r.expr, p, e])
+            }
         };
         let t = self.m.instantiate_mvars(t);
         if self.is_false(r.expr) {

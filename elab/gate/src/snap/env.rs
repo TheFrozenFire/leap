@@ -67,10 +67,12 @@ impl Snap for Kind {
                 hints.put(w);
             }
             Kind::Opaque => 2u8.put(w),
-            Kind::Inductive { params, indices, ctors, recursive, all } => {
+            Kind::Inductive { params, indices, ctors, recursive, reflexive, nested, all } => {
                 (3u8, *params, *indices).put(w);
                 ctors.put(w);
                 recursive.put(w);
+                reflexive.put(w);
+                nested.put(w);
                 all.put(w);
             }
             Kind::Constructor { induct, params, fields } => {
@@ -101,7 +103,9 @@ impl Snap for Kind {
                 let (params, indices) = Snap::get(r);
                 let ctors = Snap::get(r);
                 let recursive = Snap::get(r);
-                Kind::Inductive { params, indices, ctors, recursive, all: Snap::get(r) }
+                let reflexive = Snap::get(r);
+                let nested = Snap::get(r);
+                Kind::Inductive { params, indices, ctors, recursive, reflexive, nested, all: Snap::get(r) }
             }
             4 => {
                 let induct = u32::get(r);

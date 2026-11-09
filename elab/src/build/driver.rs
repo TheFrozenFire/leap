@@ -2,8 +2,8 @@
 //! project checked out at PROJECT, in import order, or the named modules and the project modules they import. The
 //! environment starts as the project's dependencies alone, from their stock export (EXPORT, per module, their
 //! elaboration data in META, and their parser-extension entries in PARSE, `ParseExport.lean`'s output, of which the
-//! project's own modules are dropped; and KERNEL, their lean4export, whose trusted base `leap-kernel snapshot KERNEL`
-//! writes for the kernel check); a project module sees its imports only as our own
+//! project's own modules are dropped; and KERNEL, their lean4export, whose trusted base (the kernel's snapshot of it,
+//! made when there is none) the kernel check starts from); a project module sees its imports only as our own
 //! outputs, and stock's version of a project module is never loaded. Each module is parsed, every command
 //! elaborated, every constant it adds checked with leap-kernel, and its output written to OUT (`M.bin` in the
 //! per-module export's binary form, `M.jsonl` its elaboration data), then compared with stock's. A module whose
@@ -103,13 +103,44 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     status.flush().expect("write status");
 }
 
-/// The snapshot of the dependencies in `snap`, built from their export (reusing what `snap` has of it).
+/// The snapshot of the dependencies in `snap`, built from their export, or kept as it is when it was built by this
+/// program from the same inputs (`inputs.key`): it is the dependencies' prebuilt state, as their `.olean` files are
+/// stock's.
 pub(crate) fn deps_snapshot(export: &Path, meta: &Path, snap: &Path) {
+    let key = inputs_key(&[export, meta]);
+    let keyfile = snap.join("inputs.key");
+    if std::fs::read_to_string(&keyfile).is_ok_and(|k| k == key) {
+        return;
+    }
+    let _ = std::fs::remove_file(&keyfile);
     let (mut st, env, modules, table) = crate::ingest::build(export, snap);
     let env_names = st.names.len() as u32;
     let info = crate::info::Info::load(&mut st.names, meta);
     let stamp = crate::env::save(snap, &st, &env, env_names, export, &modules, &table).expect("save the dependencies' snapshot");
     info.save(snap, stamp).expect("save the dependencies' elaboration data");
+    crate::env::replace(&keyfile, key.as_bytes()).expect("write inputs.key");
+}
+
+/// A key of this program and the files in `dirs`: a link by its target's size and modification time, another file by
+/// its contents.
+fn inputs_key(dirs: &[&Path]) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let stamp = |m: std::fs::Metadata| (m.len(), m.modified().ok());
+    stamp(std::fs::metadata(std::env::current_exe().expect("this program")).expect("this program")).hash(&mut h);
+    for d in dirs {
+        let mut names: Vec<_> = std::fs::read_dir(d).expect("an input directory").map(|e| e.expect("an entry").path()).collect();
+        names.sort();
+        for p in names {
+            p.file_name().hash(&mut h);
+            if std::fs::symlink_metadata(&p).expect("an entry").file_type().is_symlink() {
+                stamp(std::fs::metadata(&p).expect("a link's target")).hash(&mut h);
+            } else {
+                std::fs::read(&p).expect("an input file").hash(&mut h);
+            }
+        }
+    }
+    format!("{:016x}", h.finish())
 }
 
 /// What the build keeps across modules: the environment, the parsers and the parser-extension entries of the modules
@@ -243,11 +274,18 @@ struct Checker {
 const KERNEL_THREADS: usize = 4;
 
 impl Checker {
-    /// The checker on the trusted base of the dependencies' export `kernel`.
+    /// The checker on the trusted base of the dependencies' export `kernel`: the kernel's snapshot of it, made again
+    /// when there is none for this kernel (it is the export's prebuilt state, as the dependencies' own snapshot is).
     fn start(kernel: &Path) -> Checker {
         let threads = std::num::NonZeroUsize::new(KERNEL_THREADS).expect("positive");
         let i0 = crate::instr::count_with_threads();
-        let k = leap_kernel::snapshot::load(kernel, threads).map_err(|e| format!("the trusted base of {}: {e}", kernel.display()));
+        let k = leap_kernel::snapshot::load(kernel, threads)
+            .or_else(|e| {
+                eprintln!("kernel base of {}: {e}; making it", kernel.display());
+                leap_kernel::snapshot::create(kernel)?;
+                leap_kernel::snapshot::load(kernel, threads)
+            })
+            .map_err(|e| format!("the trusted base of {}: {e}", kernel.display()));
         match &k {
             Ok(_) => eprintln!("kernel base loaded: {:.2} G instructions", (crate::instr::count_with_threads() - i0) as f64 / 1e9),
             Err(e) => eprintln!("kernel check: {e}"),

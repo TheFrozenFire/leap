@@ -28,6 +28,8 @@ pub enum Kind {
         indices: usize,
         ctors: Vec<Name>,
         recursive: bool,
+        reflexive: bool,
+        nested: usize,
         all: Vec<Name>,
     },
     Constructor {
