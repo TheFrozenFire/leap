@@ -24,7 +24,7 @@ variable {V : Type v} [SetTheory V]
 below. -/
 theorem BodyCoherenceT.var_case {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace}
     {arg : Nat → CVal → Option CVal} {cert : CVal → Prop} {θs θ : Valuation V} {o : SupInst}
-    (IH : ∀ o', (supportOrder tr).rel o' o → FragAll W R Δ tr arg cert θs θ o')
+    (IH : ∀ o', (supportOrder tr).rel o' o → ∀ arg θs θ, FragAll W R Δ tr arg cert θs θ o')
     (hb : Binds W R Δ arg θs θ) {σg σa : CEnv} {b i bt r τ S ng ne nv κbt κτ Sbt Sτ X Y}
     (hn : W.node b = some (.Bound i))
     (hcg : ∀ j c, σg.cell j = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θs c X)
@@ -70,7 +70,7 @@ theorem BodyCoherenceT.var_case {W : World} {R : Reading V} {Δ : Ctx} {tr : Tra
         rcases Finset.mem_insert.mp hj with rfl | hj
         · exact Trace.mem_supp.mpr ⟨j, by simp, hjr⟩
         · exact hrest (Trace.mem_supp.mpr ⟨j, hj, hjr⟩)
-  exact (IH _ hlt).typeCoh hb cg r S₀ .full .io bt τ m nv κbt κτ Sbt Sτ X Y (hcg _ _ hcgi).1
+  exact (IH _ hlt arg θs θ).typeCoh hb cg r S₀ .full .io bt τ m nv κbt κτ Sbt Sτ X Y (hcg _ _ hcgi).1
     (hca _ _ hr).1 hp hvg hv hκbt hκτ (hdg.mono hm_ng hrest)
     (hdv.mono_right (Trace.supp_mono fun j hj => ⟨j, by
       simp only [Finset.mem_union] at hj

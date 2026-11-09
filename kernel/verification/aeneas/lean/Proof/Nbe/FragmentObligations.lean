@@ -210,14 +210,16 @@ structure FragAll (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (arg : Nat
   inst : InstDenotesT W R Δ tr θs o
 
 /-- **The fragment closes under the support order**, given each kind's step:
-its claim at an instance from every kind's claim strictly below it. The
-hypothesis families enter only through their steps, in the form a later case
-of the same induction supplies. -/
-theorem fragment_of_steps {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace}
-    {arg : Nat → CVal → Option CVal} {cert : CVal → Prop} {θs θ : Valuation V}
-    (step : ∀ o, (∀ o', (supportOrder tr).rel o' o → FragAll W R Δ tr arg cert θs θ o') →
-      FragAll W R Δ tr arg cert θs θ o) :
-    ∀ o, FragAll W R Δ tr arg cert θs θ o :=
+its claim at an instance, under every designation map and pair of
+valuations, from every kind's claims strictly below it. Designations and
+valuations vary along the order: a fibre comparison designates its binder and
+binds both sides' rigid variables to one value. The hypothesis families enter
+only through their steps, in the form a later case of the same induction
+supplies. -/
+theorem fragment_of_steps {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace} {cert : CVal → Prop}
+    (step : ∀ o, (∀ o', (supportOrder tr).rel o' o → ∀ arg θs θ, FragAll W R Δ tr arg cert θs θ o') →
+      ∀ arg θs θ, FragAll W R Δ tr arg cert θs θ o) :
+    ∀ o arg θs θ, FragAll W R Δ tr arg cert θs θ o :=
   fun o => (supportOrder tr).wf.induction o step
 
 end Kernel.Proof.Nbe
