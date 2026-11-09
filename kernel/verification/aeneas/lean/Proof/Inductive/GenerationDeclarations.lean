@@ -3,6 +3,7 @@ import Proof.Inductive.DeclareInductives
 import Proof.Inductive.DeclareConstructors
 import Proof.Inductive.NameDeclarationFrame
 import Proof.Inductive.RuleInstallation
+import Proof.Inductive.PreActivationChecks
 
 open Aeneas Aeneas.Std Result Kernel.Proof.Spec Proof.Fixpoint
 
@@ -65,7 +66,8 @@ theorem generate_declarations {before after inds ctors recnames decls recursive 
       names.val = inds.val.map (·.d.name) ∧
       DeclarationAdditions before.env after.env
         ((inds.val.map (formerDeclaration first.params names recursive) ++
-          ctors.val.map (constructorDeclaration first.params)) ++ decls.val) := by
+          ctors.val.map (constructorDeclaration first.params)) ++ decls.val) ∧
+      ∃ checking, Nonempty (CheckedRuleActivation checking after decls.deref) := by
   unfold inductive.generate at h
   obtain ⟨iter, iteration, h⟩ := bind_eq_ok h
   cases Result.ok_injective iteration
@@ -167,6 +169,7 @@ theorem generate_declarations {before after inds ctors recnames decls recursive 
                     simpa only [alloc.vec.Vec.deref, Slice.from_val] using
                       activatedEffect.maps (congrArg (·.contents) eliminationFrame.symm)
                         (congrArg (fun e => e.decls.contents) finalEnv)
-                  exact ⟨first, names, head, namesEq, (fe.append ce).append re⟩
+                  exact ⟨first, names, head, namesEq, (fe.append ce).append re,
+                    installed, ⟨⟨checked, checking, activation⟩⟩⟩
 
 end Kernel.Proof.Inductive

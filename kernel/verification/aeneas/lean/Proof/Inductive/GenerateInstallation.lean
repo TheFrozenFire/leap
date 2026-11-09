@@ -8,7 +8,7 @@ namespace Kernel.Proof.Inductive
 theorem generate_recursors_installed {before after inds ctors recnames decls recursive reflexive}
     (h : inductive.generate before inds ctors recnames = ok (.Ok (decls, recursive, reflexive), after)) :
     ∀ declaration ∈ decls.val, lookupDecl after.env declaration.name = ok (some declaration) := by
-  obtain ⟨_, _, _, _, effect⟩ := generate_declarations h
+  obtain ⟨_, _, _, _, effect, _⟩ := generate_declarations h
   intro declaration member
   exact effect.present declaration (List.mem_append_right _ member)
 
@@ -16,7 +16,7 @@ theorem generate_recursors_installed {before after inds ctors recnames decls rec
 theorem generate_nested_recursors_installed {before after inds ctors recnames decls recursive reflexive}
     (h : inductive.generate_nested before inds ctors recnames = ok (.Ok (decls, recursive, reflexive), after)) :
     ∀ declaration ∈ decls.val, lookupDecl after.env declaration.name = ok (some declaration) := by
-  obtain ⟨_, _, _, _, effect⟩ := generate_nested_declarations h
+  obtain ⟨_, _, _, _, effect, _⟩ := generate_nested_declarations h
   intro declaration member
   exact effect.present declaration (List.mem_append_right _ member)
 

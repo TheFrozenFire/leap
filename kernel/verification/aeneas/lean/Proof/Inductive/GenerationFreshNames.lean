@@ -18,7 +18,7 @@ theorem DeclarationAdditions.names_reading_nodup {before after declarations name
 theorem generate_names_nodup {before after inds ctors recnames decls recursive reflexive}
     (h : inductive.generate before inds ctors recnames = ok (.Ok (decls, recursive, reflexive), after)) :
     ((inds.val.map (·.d.name) ++ ctors.val.map (·.d.name)) ++ decls.val.map env.Decl.name).Nodup := by
-  obtain ⟨first, names, _, _, effect⟩ := generate_declarations h
+  obtain ⟨first, names, _, _, effect, _⟩ := generate_declarations h
   simpa only [List.map_append, List.map_map, Function.comp_def, formerDeclaration, constructorDeclaration]
     using effect.unique
 
@@ -26,7 +26,7 @@ theorem generate_names_nodup {before after inds ctors recnames decls recursive r
 theorem generate_nested_names_nodup {before after inds ctors recnames decls recursive reflexive}
     (h : inductive.generate_nested before inds ctors recnames = ok (.Ok (decls, recursive, reflexive), after)) :
     ((inds.val.map (·.d.name) ++ ctors.val.map (·.d.name)) ++ decls.val.map env.Decl.name).Nodup := by
-  obtain ⟨first, names, _, _, effect⟩ := generate_nested_declarations h
+  obtain ⟨first, names, _, _, effect, _⟩ := generate_nested_declarations h
   simpa only [List.map_append, List.map_map, Function.comp_def, formerDeclaration, constructorDeclaration]
     using effect.unique
 

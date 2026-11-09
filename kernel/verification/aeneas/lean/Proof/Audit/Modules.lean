@@ -36,6 +36,7 @@ import Proof.Inductive.CheckerInitialization
 import Proof.Inductive.CheckerLocal
 import Proof.Inductive.CheckerLocalContext
 import Proof.Inductive.CheckerLocalReset
+import Proof.Inductive.CheckerPhaseBounds
 import Proof.Inductive.CheckerPi
 import Proof.Inductive.CheckerProposition
 import Proof.Inductive.CheckerSort
@@ -65,6 +66,7 @@ import Proof.Inductive.ConstructorGenerationTransport
 import Proof.Inductive.ConstructorMutations
 import Proof.Inductive.ConstructorOrder
 import Proof.Inductive.ConstructorPackageMetadata
+import Proof.Inductive.ConstructorPhaseBounds
 import Proof.Inductive.ConstructorRestart
 import Proof.Inductive.ConstructorScopes
 import Proof.Inductive.ConstructorState
@@ -81,6 +83,7 @@ import Proof.Inductive.DeclareInductives
 import Proof.Inductive.DeclareSupplied
 import Proof.Inductive.DefinitionChecking
 import Proof.Inductive.DefinitionValueCertificates
+import Proof.Inductive.EvaluatorIssuance
 import Proof.Inductive.EvaluatorSequences
 import Proof.Inductive.ExecutableCertificates
 import Proof.Inductive.Expansion
@@ -105,6 +108,7 @@ import Proof.Inductive.Install
 import Proof.Inductive.InstallerReadiness
 import Proof.Inductive.InstallerTermScope
 import Proof.Inductive.InstantiateParameters
+import Proof.Inductive.IssuedCheckingSequence
 import Proof.Inductive.IteratorFind
 import Proof.Inductive.IteratorQuantifiers
 import Proof.Inductive.IteratorRemaining
@@ -137,6 +141,8 @@ import Proof.Inductive.ParameterLevels
 import Proof.Inductive.ParameterTelescopeCount
 import Proof.Inductive.PiOpeningIntegration
 import Proof.Inductive.PiOpeningInterface
+import Proof.Inductive.PreActivationCertificates
+import Proof.Inductive.PreActivationChecks
 import Proof.Inductive.ProvisionalPhase
 import Proof.Inductive.RangeTelescope
 import Proof.Inductive.ReadbackTransport
@@ -180,6 +186,7 @@ import Proof.Inductive.RuleInstallation
 import Proof.Inductive.SameTerm
 import Proof.Inductive.SavedLocalInvariant
 import Proof.Inductive.ScopeIssuance
+import Proof.Inductive.ScopePreservation
 import Proof.Inductive.ScopeSelection
 import Proof.Inductive.SpineExpressions
 import Proof.Inductive.StoredSyntax

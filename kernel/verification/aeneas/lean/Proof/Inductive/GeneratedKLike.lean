@@ -66,7 +66,7 @@ theorem generate_installed_kLike_of_field_counts {before after inds ctors recnam
       ((∀ entry ∈ ctors.val.zip arguments.val, entry.2.1.val.length = entry.1.fields.val) →
         KLikeInvariant after.env) := by
   obtain ⟨params, arguments, extracted, certificates⟩ := generate_kLike_of_field_counts run
-  obtain ⟨first, names, head, order, additions⟩ := generate_declarations run
+  obtain ⟨first, names, head, order, additions, _⟩ := generate_declarations run
   refine ⟨params, arguments, extracted, ?_⟩
   intro fields handle declaration present
   rcases additions.coverage handle declaration present with previous | ⟨member, _⟩

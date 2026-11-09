@@ -36,7 +36,7 @@ theorem add_declarations {before after value}
   obtain ⟨prepared, generatedState, verified, inds, ctors, recnames, supplied, sourceNames,
     generated, recursive, reflexive, used, replacements, generation, verification,
     validation, suppliedDecls, overrides, flags, present, baseline⟩ := add_installation h
-  obtain ⟨first, names, head, namesEq, effect⟩ := generate_nested_declarations generation
+  obtain ⟨first, names, head, namesEq, effect, _⟩ := generate_nested_declarations generation
   have additions : DeclarationAdditions before.env generatedState.env
       (generatedDeclarationList inds ctors first names recursive generated) :=
     effect.maps baseline.symm rfl
