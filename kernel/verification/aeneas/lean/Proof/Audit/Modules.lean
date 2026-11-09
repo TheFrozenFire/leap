@@ -1019,6 +1019,7 @@ import Proof.Nbe.ReductionRuleCacheObstruction
 import Proof.Nbe.ReductionSpines
 import Proof.Nbe.ReductionStep
 import Proof.Nbe.ReductionStepBody
+import Proof.Nbe.ReductionTyping
 import Proof.Nbe.ReductionUnfold
 import Proof.Nbe.RegisterLocalBE
 import Proof.Nbe.Rename
