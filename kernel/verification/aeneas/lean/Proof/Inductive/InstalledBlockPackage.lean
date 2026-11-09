@@ -90,10 +90,43 @@ structure InstalledNestedBlock (W : World) where
   supplied : List SuppliedRecursor
   suppliedChecked : SuppliedChecked (Checking.interpretation phases.withRecursors recursorUniverses)
     source.names supplied restored
+  /-- The post-rollback phases containing original declarations and restored recursors before rule activation. -/
+  restoredPhases : BlockPhases
+  /-- **(IND3)** Original constructor signatures are fully checked after rollback and before restored recursors are declared. -/
+  sourceConstructorChecks : ∀ c ∈ source.constructors, ∃ u,
+    (Checking.interpretation restoredPhases.withConstructors source.universes).hasType
+      [] true c.signature.type (.sort u)
+  /-- **(IND3)** Actual restored signatures are fully checked as types and actual restored rule bodies are fully inferred. -/
+  restoredDeclarationChecks : ∀ r ∈ restored,
+    (∃ u, (Checking.interpretation restoredPhases.withRecursors recursorUniverses).hasType
+      [] true r.signature.type (.sort u)) ∧
+    ∀ rule ∈ r.rules, ∃ type,
+      (Checking.interpretation restoredPhases.withRecursors recursorUniverses).hasType
+        [] true rule.rhs type
   recursive : Bool
   installed : PackageInstalled W
     (packageDeclarations source recursive (supplied.map (·.recursor)) restored)
     (omittedRecursors supplied restored)
+
+/-- A complete generation package in its actual phases: the block it generates for, its recursor universes and names, and its generated recursors. An ordinary block generates for its source block; a nested block generates for its expanded block. -/
+structure GeneratedPackage where
+  block : Block
+  phases : BlockPhases
+  recursorUniverses : List Name
+  recnames : Name → Name
+  generated : List Recursor
+  generation : GeneratedBlock (Checking.interpretation phases.before block.universes)
+    (Checking.interpretation phases.withFormers block.universes)
+    (Checking.interpretation phases.withConstructors recursorUniverses)
+    (Checking.interpretation phases.withRecursors recursorUniverses) block recnames generated
+
+/-- The generation package of an installed ordinary block. -/
+def InstalledOrdinaryBlock.package {W} (b : InstalledOrdinaryBlock W) : GeneratedPackage :=
+  ⟨b.block, b.phases, b.recursorUniverses, recursorName, b.generated, b.generation⟩
+
+/-- The generation package of an installed nested block, over its expanded block. -/
+def InstalledNestedBlock.package {W} (b : InstalledNestedBlock W) : GeneratedPackage :=
+  ⟨b.expanded, b.phases, b.recursorUniverses, b.recnames, b.generated, b.generation⟩
 
 /-- The installer's block export: every installed inductive block of `W` is an ordinary or nested installed block, and every stored type former belongs to one. -/
 inductive InstalledBlock (W : World) where

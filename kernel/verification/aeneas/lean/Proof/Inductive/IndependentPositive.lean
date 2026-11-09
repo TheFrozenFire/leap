@@ -31,8 +31,8 @@ inductive IndependentPositive (J : Checking) (names : List Name) (nindices : Nam
 def recursiveLocals (fields : List Local) (kinds : List Bool) : List Nat :=
   (fields.zip kinds).filterMap fun (field, recursive) => if recursive then some field.id else none
 
-/-- **(IND3) No field depends on an earlier recursive field**: every constructor field of an installed ordinary block is strictly positive with every reduced field type and Π domain mentioning no earlier recursive field. This is read off the kernel's check rejecting such a mention on the weak-head-reduced expression the positivity check reads. -/
-def FieldsIndependentOfRecursive {W : Nbe.World} (b : InstalledOrdinaryBlock W) : Prop :=
+/-- **(IND3) No field depends on an earlier recursive field**: every constructor field of a generation package's block is strictly positive with every reduced field type and Π domain mentioning no earlier recursive field. This is read off the kernel's check rejecting such a mention on the weak-head-reduced expression the positivity check reads. -/
+def FieldsIndependentOfRecursive (b : GeneratedPackage) : Prop :=
   ∀ c view, (c, view) ∈ b.block.constructors.zip b.generation.checked.views →
     ∃ kinds : List Bool, kinds.length = view.fields.length ∧
       ∀ j field, view.fields[j]? = some field →
