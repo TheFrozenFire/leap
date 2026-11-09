@@ -94,6 +94,9 @@ impl<C: Core> Elab<C> {
         if c.kind() == self.k.module_doc {
             return Ok(());
         }
+        if c.kind() == self.k.declaration {
+            return self.file_declaration(&c);
+        }
         if let Some(r) = self.lean_meta_command(stx) {
             return r;
         }
@@ -120,6 +123,115 @@ impl<C: Core> Elab<C> {
             let h = open.header;
             let shown = if h == Name::ANON { "section".to_string() } else { format!("'{}'", self.m.st_ref().names.display(h)) };
             return err(format!("invalid 'end', {shown} is not closed"));
+        }
+        Ok(())
+    }
+
+    /// Lean's `elabDeclaration` for a non-recursive `def`, `theorem` or `abbrev` of a file: the declaration named
+    /// as `mkDeclName` does (the current namespace, `_root_`, `private`), elaborated, and its constants added as
+    /// `addDecl` adds them, the auxiliary ones in their order around it.
+    fn file_declaration(&mut self, c: &Syntax) -> R<()> {
+        let mods = c.arg(0);
+        let d = c.arg(1);
+        let k = d.kind();
+        if k != self.k.theorem && k != self.k.definition && k != self.k.abbrev {
+            return err(format!("declaration not supported: {}", self.m.st_ref().names.display(k)));
+        }
+        if mods.arg(1).nargs() > 0 {
+            return err("declaration attributes not supported yet");
+        }
+        if mods.has_atom("unsafe") || mods.has_atom("partial") {
+            return err("unsafe and partial declarations not supported yet");
+        }
+        let private = mods.arg(2).has_atom("private");
+        let id = d.arg(1).arg(0).ident_name().unwrap_or(Name::ANON);
+        let id = self.m.st().names.erase_macro_scopes(id);
+        let root = self.m.k().root_prefix;
+        let name = match self.m.st().names.strip_prefix(root, id) {
+            Some(n) => n,
+            None => self.m.st().names.append(self.scope.ns, id),
+        };
+        let name = if private { self.mk_private_name(name) } else { name };
+        if self.m.find(name).is_some() {
+            return err(format!("'{}' has already been declared", self.m.st_ref().names.display(name)));
+        }
+        self.reset();
+        self.m.set_hidden(&[name]);
+        self.decl_name = name;
+        self.aux_name_base = name;
+        self.aux_name_idx = 1;
+        self.exporting = !private;
+        let vars = self.scope.vars.clone();
+        let scope = self.scope.clone();
+        self.m.set_scope(&scope.active, &scope.local_instances, &scope.erased_instances);
+        let r = self.elab_declaration(c, &vars);
+        self.scope = scope;
+        let el = r?;
+        // `addDecl`'s view for importers that do not see the module's private part.
+        let module_file = self.module_file;
+        let exported = |thm: bool, exposed: bool| match () {
+            _ if !module_file => crate::modules::Exported::AsIs,
+            _ if private => crate::modules::Exported::Absent,
+            _ if thm || !exposed => crate::modules::Exported::Axiom,
+            _ => crate::modules::Exported::AsIs,
+        };
+        let ty = self.m.st().strip_mdata(el.ty);
+        let value = self.m.st().strip_mdata(el.value);
+        let kind = match el.kind {
+            super::decl::DeclKind::Theorem => crate::env::Kind::Thm { value },
+            super::decl::DeclKind::Abbrev => crate::env::Kind::Def { value, hints: crate::env::Hints::Abbrev },
+            super::decl::DeclKind::Opaque => crate::env::Kind::Opaque { value },
+            _ => crate::env::Kind::Def { value, hints: self.regular_hints(value) },
+        };
+        let main = (crate::env::Const { name, lparams: el.lparams.clone(), ty, kind, unsafe_: false }, exported(el.kind == super::decl::DeclKind::Theorem, self.exporting));
+        let mut consts = Vec::new();
+        let aux = std::mem::take(&mut self.aux_decls);
+        for (i, a) in aux.iter().enumerate() {
+            if i == el.aux_before {
+                consts.push(main.clone());
+            }
+            let (ty, value) = (self.m.st().strip_mdata(a.ty), self.m.st().strip_mdata(a.value));
+            let thm = matches!(a.kind, super::decl::AuxKind::Thm);
+            let kind = match a.kind {
+                super::decl::AuxKind::Thm => crate::env::Kind::Thm { value },
+                super::decl::AuxKind::Def(hints) => crate::env::Kind::Def { value, hints },
+                super::decl::AuxKind::Opaque => crate::env::Kind::Opaque { value },
+            };
+            let aux_private = self.m.st_ref().names.display(self.m.st_ref().names.root(a.name)) == "_private";
+            let e = if !module_file { crate::modules::Exported::AsIs } else if aux_private { crate::modules::Exported::Absent } else if thm { crate::modules::Exported::Axiom } else { crate::modules::Exported::AsIs };
+            consts.push((crate::env::Const { name: a.name, lparams: a.lparams.clone(), ty, kind, unsafe_: false }, e));
+        }
+        if el.aux_before >= aux.len() {
+            consts.push(main);
+        }
+        // The matcher information and reducibility the auxiliary declarations set stay: they are the module's now.
+        self.aux_restore.clear();
+        for (c, e) in consts {
+            self.m.add_const(c.clone(), e);
+            self.register_name_prefixes(c.name)?;
+            self.effects.consts.push(c);
+        }
+        if el.kind == super::decl::DeclKind::Abbrev {
+            // `abbrev` is `@[reducible]`.
+            let rec = serde_json::json!({ "reducibility": crate::run::name_json(&self.m.st_ref().names, name), "status": "reducible", "scope": null });
+            self.m.add_entry(&rec);
+            self.effects.entries.push(rec);
+        }
+        Ok(())
+    }
+
+    /// Lean's `registerNamePrefixes` (in `addDecl`): the proper prefixes of a declared name, as a user name, are
+    /// namespaces, unless its last component starts with `_`; only prefixes made of strings count.
+    fn register_name_prefixes(&mut self, name: Name) -> R<()> {
+        let user = self.private_to_user(name);
+        let internal = self.m.st_ref().names.last_str(user).is_none_or(|s| s.starts_with('_'));
+        if internal {
+            return Ok(());
+        }
+        let mut p = self.m.st().names.prefix(user);
+        while p != Name::ANON && self.m.st().names.parts(p).iter().all(|c| matches!(c, crate::name::Part::Str(_))) {
+            self.register_namespace(p)?;
+            p = self.m.st().names.prefix(p);
         }
         Ok(())
     }

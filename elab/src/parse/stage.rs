@@ -83,12 +83,7 @@ pub fn main(args: &[String]) {
         let mut fmt = pp_dumps.as_ref().and_then(|d| crate::pretty::check::FormatCheck::load(&Path::new(d).join(format!("{name}.jsonl"))));
         let r = module(&mut e, &mut ps, &mut pexport, project, &stock.join(format!("{rel}.jsonl")), name, exported, fmt.as_mut());
         if let Some(f) = fmt {
-            fmt_total.total += f.total;
-            fmt_total.same += f.same;
-            for (k, n) in f.failures {
-                *fmt_total.failures.entry(k).or_default() += n;
-            }
-            fmt_total.samples.extend(f.samples);
+            fmt_total.add(f);
         }
         // An import's incomplete parser state reaches the importers through this module too, as the cause.
         incomplete[k] = upstream.clone().or_else(|| r.incomplete.clone());
@@ -116,15 +111,7 @@ pub fn main(args: &[String]) {
     }
     println!("{} modules: {} identical, {} different, {} blocked", counts[3], counts[0], counts[1], counts[2]);
     if pp_dumps.is_some() {
-        println!("formatter: {}/{} printed expressions as stock's text", fmt_total.same, fmt_total.total);
-        let mut fs: Vec<_> = fmt_total.failures.iter().collect();
-        fs.sort_by(|a, b| b.1.cmp(a.1));
-        for (k, n) in fs.iter().take(25) {
-            println!("   {n:5} {k}");
-        }
-        for s in fmt_total.samples.iter().take(30) {
-            println!("   {s}");
-        }
+        fmt_total.report();
     }
     for (d, why) in &ps.failures {
         println!("   parser declaration {} not read: {why}", e.m.st.names.display(*d));

@@ -1,6 +1,6 @@
 # Fifteen verification candidates
 
-These are proposed functional specifications for unmodified pinned source. Stage diagnostics below come from the dependency probes, not from an implementation of the proposed semantics extensions. Link generation alone does not establish these properties. The order emphasizes reusable proof machinery and informative invariants, rather than claiming all candidates are close to automatic verification.
+These are proposed functional specifications for unmodified pinned source. Stage diagnostics below come from the dependency probes. Requirements name semantic and proof ingredients, including capabilities the pipeline supports. Link generation alone does not establish these properties. The order emphasizes reusable proof machinery and informative invariants, rather than claiming all candidates are close to automatic verification.
 
 ## 1. thealgorithms: mergeSort
 
@@ -110,7 +110,7 @@ Property: The two outputs are stable complementary subsequences, jointly preserv
 
 Needs: Overloads/type predicates, parametric arrays, callback contracts, tuple results, two fresh accumulators and a header-loop invariant. Require a total deterministic predicate with no mutation of the input or captured relevant state for a pure extensional partition theorem; otherwise specify the actual callback trace.
 
-Measured first blocker: generator / Mutation, ownership and effects: verification requires named function declarations, imports, interfaces and type aliases
+Measured first blocker: generator / Declaration forms and explicit signatures: verification requires named function declarations, const arrows, classes, imports, interfaces and type aliases
 
 ## 12. es-toolkit: unzip
 

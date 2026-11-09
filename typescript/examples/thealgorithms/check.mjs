@@ -32,12 +32,12 @@ const blocked = [
 ];
 
 try {
-  for (const file of ['TheAlgorithms/LinearSearch.lean', 'TheAlgorithms/MergeSort.lean', 'TheAlgorithms/CalculateMean.lean']) {
+  for (const file of ['TheAlgorithms/LinearSearch.lean', 'TheAlgorithms/MergeSort.lean', 'TheAlgorithms/CalculateMean.lean', 'TheAlgorithms/AbsoluteValue.lean', 'TheAlgorithms/HammingDistance.lean', 'TheAlgorithms/Signum.lean']) {
     const accepted = runLean(readFileSync(join(examples, file), 'utf8'));
     assert.equal(accepted.status, 0, accepted.output);
     assert.equal(accepted.output.trim(), '', `${file}: accepted proofs must be warning-free`);
   }
-  console.log('Verified semantic links and contracts: linearSearch, mergeSort, calculateMean');
+  console.log('Verified semantic links and contracts: linearSearch, mergeSort, calculateMean, absoluteValue, hammingDistance, signum');
   for (const file of ['TheAlgorithms/Heap.lean', 'TheAlgorithms/Stack.lean']) {
     const accepted = runLean(readFileSync(join(examples, file), 'utf8'));
     assert.equal(accepted.status, 0, accepted.output);

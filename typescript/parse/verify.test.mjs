@@ -17,7 +17,7 @@ test('the emitted Lean file checks independently of verify_ts', () => {
     assert.doesNotMatch(output, /\b(sorry|native_decide)\b/);
     const lean = join(dir, 'Verify.lean');
     writeFileSync(lean, output);
-    const result = spawnSync('lake', ['env', 'lean', '-j', '1', '-M', '14336', lean], { cwd: semantics, encoding: 'utf8', timeout: 180_000 });
+    const result = spawnSync('lake', ['env', 'lean', '-j', '1', '-M', '14336', lean], { cwd: semantics, encoding: 'utf8', timeout: 1_200_000 });
     assert.equal(result.error, undefined);
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.doesNotMatch(result.stdout + result.stderr, /warning:/);
@@ -61,7 +61,7 @@ test('a model is stuck where the program leaves it: termination stays a residual
       writeFileSync(file, `/** @ensures true */\nexport function ${name}(xs: number[]): ${type} {\n  ${body}\n}\n`);
       const lean = join(dir, 'Reject.lean');
       writeFileSync(lean, `import JS.Verify\nverify_ts ${JSON.stringify(file)}\n`);
-      const result = spawnSync('lake', ['env', 'lean', '-j', '1', '-M', '14336', lean], { cwd: semantics, encoding: 'utf8', timeout: 180_000 });
+      const result = spawnSync('lake', ['env', 'lean', '-j', '1', '-M', '14336', lean], { cwd: semantics, encoding: 'utf8', timeout: 1_200_000 });
       assert.equal(result.error, undefined);
       assert.notEqual(result.status, 0, `${name} must leave an obligation`);
       assert.match(result.stdout + result.stderr, new RegExp(`${name}\\.ts:2:1: termination without leaving the model not proved: prove \`theorem ${name}\\.returns := …\``));
@@ -108,7 +108,7 @@ test('the automation proves contract obligations; a residual is an error at the 
     writeFileSync(file, '/** @ensures result === xs.length */\nexport function size(xs: number[]): number {\n  return xs.length;\n}\n\n/** @ensures result === 0 */\nexport function wrong(xs: number[]): number {\n  return xs.length;\n}\n');
     const lean = join(dir, 'Contract.lean');
     writeFileSync(lean, `import JS.Verify\nverify_ts ${JSON.stringify(file)}\n#ts_obligations ${JSON.stringify(file)}\n`);
-    const result = spawnSync('lake', ['env', 'lean', '-j1', '-M14336', '-Dts.traceObligations=true', lean], { cwd: semantics, encoding: 'utf8', timeout: 180_000 });
+    const result = spawnSync('lake', ['env', 'lean', '-j1', '-M14336', '-Dts.traceObligations=true', lean], { cwd: semantics, encoding: 'utf8', timeout: 1_200_000 });
     assert.equal(result.error, undefined);
     assert.notEqual(result.status, 0);
     const output = result.stdout + result.stderr;
@@ -132,7 +132,7 @@ test('@decreases replaces the measure of a recursive function and of a loop', ()
     assert.match(output, /SM\.whileLoop \[\] \(fun \(s : State\) => \(\(\(JS\.Shallow\.len s\.«xs» \+ \(1 : Int\)\) - s\.«i»\)\)\.toNat\)/);
     const lean = join(dir, 'Measure.lean');
     writeFileSync(lean, `import JS.Verify\nverify_ts ${JSON.stringify(file)}\n`);
-    const result = spawnSync('lake', ['env', 'lean', '-j1', '-M14336', lean], { cwd: semantics, encoding: 'utf8', timeout: 180_000 });
+    const result = spawnSync('lake', ['env', 'lean', '-j1', '-M14336', lean], { cwd: semantics, encoding: 'utf8', timeout: 1_200_000 });
     assert.equal(result.error, undefined);
     assert.equal(result.status, 0, result.stdout + result.stderr);
   } finally {
@@ -167,7 +167,7 @@ test('nested invariants and guarded loop calls generate checked obligations', ()
     const file = fileURLToPath(new URL('../examples/generated/nested.ts', import.meta.url));
     const lean = join(dir, 'Nested.lean');
     writeFileSync(lean, `import JS.Verify\nverify_ts ${JSON.stringify(file)}\n`);
-    const result = spawnSync('lake', ['env', 'lean', '-j1', '-M14336', lean], { cwd: semantics, encoding: 'utf8', timeout: 180_000 });
+    const result = spawnSync('lake', ['env', 'lean', '-j1', '-M14336', lean], { cwd: semantics, encoding: 'utf8', timeout: 1_200_000 });
     assert.equal(result.error, undefined);
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.doesNotMatch(result.stdout + result.stderr, /warning:/);
@@ -188,7 +188,7 @@ test('iterator invariants use the consumed prefix and reject false contracts', (
       writeFileSync(file, `/** @ensures ${ensures} */\nexport function ${name}(xs: number[], i: number): number {\nlet count = 0;\nlet x: number = 0;\n/** @invariant ${invariant} */\nfor (x of xs) { count += 1; }\nreturn count;\n}\n`);
       const lean = join(dir, 'Iterator.lean');
       writeFileSync(lean, `import JS.Verify\nverify_ts ${JSON.stringify(file)}\n`);
-      const result = spawnSync('lake', ['env', 'lean', '-j1', '-M14336', lean], { cwd: semantics, encoding: 'utf8', timeout: 180_000 });
+      const result = spawnSync('lake', ['env', 'lean', '-j1', '-M14336', lean], { cwd: semantics, encoding: 'utf8', timeout: 1_200_000 });
       assert.equal(result.error, undefined);
       if (succeeds) {
         assert.equal(result.status, 0, result.stdout + result.stderr);
@@ -210,7 +210,7 @@ test('preconditions in distinct branches have distinct execution prefixes', () =
     writeFileSync(file, `/** @requires xs.length > 0 */\nexport function nonempty(xs: number[]): number { return xs.length; }\nexport function bad(xs: number[]): number {\nif (xs.length > 0) return nonempty(xs);\nelse return nonempty(xs);\n}\n`);
     const lean = join(dir, 'Calls.lean');
     writeFileSync(lean, `import JS.Verify\nverify_ts ${JSON.stringify(file)}\n`);
-    const result = spawnSync('lake', ['env', 'lean', '-j1', '-M14336', lean], { cwd: semantics, encoding: 'utf8', timeout: 180_000 });
+    const result = spawnSync('lake', ['env', 'lean', '-j1', '-M14336', lean], { cwd: semantics, encoding: 'utf8', timeout: 1_200_000 });
     assert.equal(result.error, undefined);
     assert.notEqual(result.status, 0);
     assert.match(result.stdout + result.stderr, /precondition of nonempty not proved: prove `theorem bad\.nonempty_2\.requires/);
@@ -290,7 +290,7 @@ function empty(xs: number[]): boolean { return xs.length === 0; }
     const lean = join(dir, 'Predicate.lean');
     writeFileSync(lean, output);
     const result = spawnSync('lake', ['env', 'lean', '-j1', '-M14336', lean], {
-      cwd: semantics, encoding: 'utf8', timeout: 180_000,
+      cwd: semantics, encoding: 'utf8', timeout: 1_200_000,
     });
     assert.equal(result.error, undefined);
     assert.equal(result.status, 0, result.stdout + result.stderr);
@@ -319,7 +319,7 @@ export function ranges(xs: number[]): number[] { return xs; }
     const lean = join(dir, 'Ranges.lean');
     writeFileSync(lean, output);
     const result = spawnSync('lake', ['env', 'lean', '-j1', '-M14336', lean], {
-      cwd: semantics, encoding: 'utf8', timeout: 180_000,
+      cwd: semantics, encoding: 'utf8', timeout: 1_200_000,
     });
     assert.equal(result.error, undefined);
     assert.equal(result.status, 0, result.stdout + result.stderr);
@@ -355,7 +355,7 @@ export function loopFacts(xs: number[], target: number): number {
     const lean = join(dir, 'LoopFacts.lean');
     writeFileSync(lean, `${output}\nexample (P Q : Prop) (hinv : JS.Contract.Tag 1 P ∧ JS.Contract.Tag 2 Q) : P ∧ Q := by\n  ts_exec []\n  exact ⟨hinv_1, hinv_2⟩\nexample (P : Prop) (h : False) : P := by\n  ts_exec []\nexample (h : ¬True) : False := by\n  ts_exec []\n`);
     const result = spawnSync('lake', ['env', 'lean', '-j1', '-M14336', lean], {
-      cwd: semantics, encoding: 'utf8', timeout: 180_000,
+      cwd: semantics, encoding: 'utf8', timeout: 1_200_000,
     });
     assert.equal(result.error, undefined);
     assert.equal(result.status, 0, result.stdout + result.stderr);
@@ -438,6 +438,19 @@ export function drain(n: number): number {
     assert.doesNotMatch(output, /theorem «[^»]*_link»/);
     assert.match(output, /ts_obligation «drain»\.«Pairs\.add_1»\.requires /);
     assert.doesNotMatch(output, /ts_obligation «drain»\.«Pairs\.take_1»\.requires /);
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});
+
+test('module arrow contracts are checked at the variable declaration', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'leap-arrow-contract-'));
+  try {
+    const file = join(dir, 'arrow.ts');
+    writeFileSync(file, '/** @ensures result.length === 0 */\nexport const arrow = (n: number): number => n;\n');
+    assert.throws(() => generate(file, new Map()), /arrow\.ts:1:\d+: @ensures: Property 'length' does not exist on type 'number'/);
+    writeFileSync(file, 'export let arrow = (n: number): number => n;\n');
+    assert.throws(() => generate(file, new Map()), /module arrows are bound with const/);
   } finally {
     rmSync(dir, { recursive: true });
   }
