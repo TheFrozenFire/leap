@@ -107,7 +107,7 @@ structure AuxiliaryContainerInstance (d : BlockData V) (ψ : Name → Nat) (ρp 
   auxiliaryOperator : ∀ X, InTupleSpace (d.w ψ) d.N (d.idx ψ ρp) X → ∀ c, c < container.N →
     d.Φ ψ ρp X (slot c) = container.Φ levels (frame X) (fun m => X (slot m)) c
 
-/-- **(MC with Q/history models)** The container operator is monotone between the relevant parameter instances. -/
+/-- The container operator is monotone between the relevant parameter instances of the expanded block. -/
 def ContainerParameterMonotone {d : BlockData V} {ψ : Name → Nat} {ρp : Nat → V}
     (occurrence : AuxiliaryContainerInstance d ψ ρp) : Prop :=
   ∀ X Y, InTupleSpace (d.w ψ) d.N (d.idx ψ ρp) X →

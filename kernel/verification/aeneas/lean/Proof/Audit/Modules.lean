@@ -1394,6 +1394,8 @@ import Proof.Spec.BlockRecursorAssembly
 import Proof.Spec.BlockRecursorFamily
 import Proof.Spec.BlockRecursorMatching
 import Proof.Spec.BlockRecursorModel
+import Proof.Spec.BlockRecursorPackage
+import Proof.Spec.BlockRecursorSplit
 import Proof.Spec.BlockRuleReading
 import Proof.Spec.CheckedPrefix
 import Proof.Spec.CleanDerivation
@@ -1409,7 +1411,10 @@ import Proof.Spec.History
 import Proof.Spec.HistoryModel
 import Proof.Spec.HistoryModelProperties
 import Proof.Spec.HistorySupport
+import Proof.Spec.NestedBlockFixedPoint
 import Proof.Spec.NestedBlockStatements
+import Proof.Spec.NestedRestorationDenotation
+import Proof.Spec.OpeningsAgree
 import Proof.Spec.Public
 import Proof.Spec.QuotientModel
 import Proof.Spec.QuotientReading
