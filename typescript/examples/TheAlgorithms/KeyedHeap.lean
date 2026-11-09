@@ -10,6 +10,7 @@ is this relation in the form of the class invariant of `PriorityQueue`, with the
 numbers below `k.size`. The priorities `prios h` carry the heap order of `TheAlgorithms.HeapOrder`;
 the operations of the queue move entries with swaps (`swE`), append them, replace one in place and
 remove the root (`popRootE`), and each keeps `Keyed` with the matching updates of the positions.
+The entries of a keyed heap have distinct keys; `Queued h v` says that `v` has one.
 -/
 
 open JS JS.Verify.Lib TheAlgorithms.HeapOrder
@@ -452,5 +453,122 @@ theorem Keyed.popRoot {h : Array Entry} {k : Array Number} (hk : Keyed h k) (hn 
         subst hi0
         have := (hk.2.2 v hvk 0 h0).2 h2
         rw [he0, inj (by omega) (by omega)] at this; exact absurd this a2
+
+/-- `v` has an entry in the queue. -/
+def Queued (h : Array Entry) (v : Nat) : Prop := ∃ e ∈ h.toList, e.1 = JS.Number.ofNat v
+
+theorem set_append_perm {α : Type} [Inhabited α] (a : Array α) (k : Nat) (hk : k < a.size) (x : α) :
+    ((a.set! k x) ++ #[a[k]]).toList.Perm (a ++ #[x]).toList := by
+  simp only [Array.set!_eq_setIfInBounds, Array.toList_append, Array.toList_setIfInBounds]
+  have hk' : k < a.toList.length := by simpa using hk
+  simp only [List.set_eq_take_append_cons_drop, hk', ↓reduceIte]
+  conv => rhs; rw [← List.take_append_drop k a.toList, List.drop_eq_getElem_cons hk']
+  simp only [List.append_assoc, List.cons_append, Array.getElem_toList]
+  refine List.Perm.append_left _ ?_
+  exact (List.Perm.cons x (List.perm_append_singleton _ _)).trans ((List.Perm.swap _ _ _).trans
+    (List.Perm.cons _ (List.perm_append_singleton _ _).symm))
+
+theorem get_set! {a : Array JS.Number} {k m : Nat} (hk : k < a.size) (x : JS.Number) :
+    (a.set! k x)[m]! = if m = k then x else a[m]! := by
+  by_cases hm : m < a.size
+  · simp only [Array.set!_eq_setIfInBounds]
+    rw [getElem!_pos _ m (by simpa using hm), Array.getElem_setIfInBounds hm, getElem!_pos a m hm]
+    by_cases e : m = k
+    · subst e; simp
+    · simp [e, Ne.symm e]
+  · rw [getElem!_neg _ m (by simpa using hm), getElem!_neg a m hm]
+    simp [show m ≠ k by omega]
+
+/-- Lowering the element at `k` of a heap leaves an upward hole there. -/
+theorem up_decrease {a : Array JS.Number} {k : Nat} {x : JS.Number} (h : HeapOrd a) (hk : k < a.size) (hx : le x a[k]!) :
+    UpHole (a.set! k x) k := by
+  refine ⟨fun i j hj hij hjk => ?_, fun p c hp hc hkc => ?_⟩
+  · simp only [Array.size_set!] at hj
+    rw [get_set! hk, get_set! hk]
+    simp only [hjk, ite_false]
+    by_cases hik : i = k
+    · subst hik; simp only [ite_true]; exact le_trans hx (h i j hj hij)
+    · simp only [hik, ite_false]; exact h i j hj hij
+  · simp only [Array.size_set!] at hc
+    have h1 := child_lt hp
+    have h2 := child_lt hkc
+    rw [get_set! hk, get_set! hk]
+    simp only [show p ≠ k by omega, show c ≠ k by omega, ite_false]
+    exact le_trans (h p k hk hp) (h k c hc hkc)
+
+theorem push_noNaNs {a : Array JS.Number} {x : JS.Number} (h : NoNaNs a) (hx : x.isNaN = false) : NoNaNs (a.push x) := by
+  intro i hi
+  simp at hi
+  by_cases h' : i < a.size
+  · rw [get_push_lt h']; exact h i h'
+  · rw [show i = a.size by omega]; simpa using hx
+
+theorem set_noNaNs {a : Array JS.Number} {k : Nat} {x : JS.Number} (h : NoNaNs a) (hx : x.isNaN = false) :
+    NoNaNs (a.set! k x) := by
+  intro i hi
+  simp only [Array.size_set!] at hi
+  by_cases hk : k < a.size
+  · rw [get_set! hk]; split
+    · exact hx
+    · exact h i hi
+  · simp only [Array.set!_eq_setIfInBounds, Array.setIfInBounds, hk, ↓reduceDIte]; exact h i hi
+
+/-- The keys of a keyed heap are distinct. -/
+theorem Keyed.nodup {h : Array Entry} {k : Array JS.Number} (hk : Keyed h k) (hh : h.size ≤ 2 ^ 53) :
+    (h.toList.map Prod.fst).Nodup := by
+  rw [List.Nodup, List.pairwise_iff_getElem]
+  intro i j hi hj hij heq
+  simp only [List.length_map, Array.length_toList] at hi hj
+  simp only [List.getElem_map, Array.getElem_toList] at heq
+  obtain ⟨v, hv, he⟩ := hk.1 i hi
+  have pi := hk.pos_of hv hi he
+  have pj := hk.pos_of hv hj (by rw [← heq]; exact he)
+  rw [pi, Number.ofNat_inj (by omega) (by omega)] at pj
+  omega
+
+theorem Keyed.queued_iff {h : Array Entry} {k : Array JS.Number} (hk : Keyed h k) (hh : h.size ≤ 2 ^ 53) {v : Nat} (hv : v < k.size) : Queued h v ↔ k[v] ≠ JS.Number.ofInt (-1) := by
+  constructor
+  · rintro ⟨e, he, hev⟩
+    obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem he
+    simp only [Array.length_toList] at hi
+    have := hk.pos_of hv hi (by simpa using hev)
+    rw [this]; exact ofNat_ne_neg_one (by omega)
+  · intro hne
+    rcases hk.2.1 v hv with h1 | ⟨i, hi, h1⟩
+    · exact absurd h1 hne
+    · exact ⟨h[i], by simp, (hk.2.2 v hv i hi).2 h1⟩
+
+theorem Keyed.entry_unique {h : Array Entry} {k : Array JS.Number} (hk : Keyed h k) (hh : h.size ≤ 2 ^ 53)
+    {e₁ e₂ : Entry} (h₁ : e₁ ∈ h.toList) (h₂ : e₂ ∈ h.toList) (he : e₁.1 = e₂.1) : e₁ = e₂ := by
+  obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem h₁
+  obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem h₂
+  simp only [Array.length_toList] at hi hj
+  simp only [Array.getElem_toList] at he ⊢
+  obtain ⟨v, hv, hev⟩ := hk.1 i hi
+  have pi := hk.pos_of hv hi hev
+  have pj := hk.pos_of hv hj (by rw [← he]; exact hev)
+  rw [pi, Number.ofNat_inj (by omega) (by omega)] at pj
+  subst pj; rfl
+
+theorem Keyed.nodup_entries {h : Array Entry} {k : Array JS.Number} (hk : Keyed h k) (hh : h.size ≤ 2 ^ 53) :
+    h.toList.Nodup := by
+  rw [List.Nodup, List.pairwise_iff_getElem]
+  intro i j hi hj hij heq
+  simp only [Array.length_toList] at hi hj
+  simp only [Array.getElem_toList] at heq
+  obtain ⟨v, hv, hev⟩ := hk.1 i hi
+  have pi := hk.pos_of hv hi hev
+  have pj := hk.pos_of hv hj (by rw [← heq]; exact hev)
+  rw [pi, Number.ofNat_inj (by omega) (by omega)] at pj
+  omega
+
+theorem perm_replace {l r : List Entry} {old new : Entry} (hold : old ∈ l) (h : (r ++ [old]).Perm (l ++ [new])) :
+    r.Perm (l.erase old ++ [new]) := by
+  have h1 : (l ++ [new]).Perm ((l.erase old ++ [new]) ++ [old]) := by
+    have := (List.perm_cons_erase hold).append_right [new]
+    refine this.trans ?_
+    simp only [List.cons_append]
+    exact (List.perm_append_singleton old (l.erase old ++ [new])).symm
+  exact (List.perm_append_right_iff [old]).1 (h.trans h1)
 
 end TheAlgorithms.KeyedHeap

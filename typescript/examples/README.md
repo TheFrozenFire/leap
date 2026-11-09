@@ -90,6 +90,8 @@ The meaning of a contract expression is its translation over the models, so a co
 | `a / b` on numbers | `JS.Number.div a b` |
 | `subsequence(a, b)` | `⟦a⟧.toList.Sublist ⟦b⟧.toList`: `a` is `b` with some elements removed, in order |
 | `result[0]`, `result[1]` of a function returning a pair of arrays | `r.1`, `r.2` |
+| `p[0]`, `p[1]` of a pair of primitives, such as an element of an array of pairs | `p.1`, `p.2` |
+| `Infinity` | the Number `+∞` |
 
 A callback parameter's contract is a property of its model in the higher-order function's `@requires`, such as `forall(i, i < xs.length, pred(xs[i]))`, and the function's postconditions speak of the model: `partition`'s are `same(result[0], arr.filter((x, i) => isInTruthy(x, i, arr)))` and its complement. At a call with an arrow function, the model is the arrow's model applied to the values it captures, which unfolds to its body: the obligation `f.«g_k».requires` states the callee's preconditions of it, and the caller's facts from the callee's `_spec` theorem hold of it. The higher-order function and its contract are verified once, and every call site instantiates them; the arrow's certificate (`«f.arrow_k».callback`) discharges the callee's `Callback` hypothesis in the link.
 | `a[i][j]`, `a[i].length` on arrays of arrays | `a[i]![j]!`, `a[i]!.size` |
@@ -197,7 +199,8 @@ theorem Sorting.Merge.merge.loop_1.preserved -- sorting/mergeSort.ts:42:3: loop 
 | `TheAlgorithms/Stack` (`stack.ts`, `array_queue.ts`) | 14 | 11 (78.6%) | 3 |
 | `TheAlgorithms/Knapsack` | 7 | 0 (0.0%) | 7 |
 | `TheAlgorithms/QuickSort` | 21 | 2 (9.5%) | 19 |
-| total | 238 | 154 (64.7%) | 84 |
+| `TheAlgorithms/Dijkstra` | 45 | 1 (2.2%) | 44 |
+| total | 283 | 155 (54.8%) | 128 |
 
 Bubble sort, selection sort and iterative binary search carry their loop invariants as tags. Their loop inductions and semantic models are generated; hand proofs discharge preservation and the remaining entry or finishing obligations. Insertion sort states its held-value hole using loop-entry snapshots in nested-loop contracts. Recursive binary search's contract fixes the initial window, so its induction hypothesis does not apply to recursive subwindows; the hand proof strengthens the statement to arbitrary windows.
 
@@ -237,6 +240,9 @@ The hand proofs fall into the following groups. Names are relative to the namesp
 | `thealgorithms/quick_sort.ts` | `partition.choosePivot_1.requires`, `partition.loop_1.init`, `partition.loop_1.preserved`, `partition.loop_2.init`, `partition.loop_2.preserved`, `partition.loop_3.init`, `partition.loop_3.preserved` | Keep the scans in bounds with the pivot at `right`; compose the scans' generated entry and exit theorems for an outer iteration and evaluate its swap (`outer_step`). |
 | `thealgorithms/quick_sort.ts` | `partition.returns`, `partition.ensures_1` to `partition.ensures_5` | Run the model to the outer loop's exit and place the pivot with the final swap (`partition_run`, `final_step`). |
 | `thealgorithms/quick_sort.ts` | `QuickSort.returns`, `QuickSort.ensures_1` to `QuickSort.ensures_4` | Unfold one recursion step with the recursive calls' contracts; the sorted parts on both sides of the pivot make the interval sorted (`QuickSort_step`, `sorted_of_partition`). |
+| `thealgorithms/graph/dijkstra.ts` | `PriorityQueue.bubbleUp` (10), `PriorityQueue.sinkDown` (11) | Preserve the heap order on priorities, the positions of the keys and the multiset through swaps, child selection and loop exits; the order goes through `HeapOrder` on the priorities, the positions through `KeyedHeap.Keyed.swap`. |
+| `thealgorithms/graph/dijkstra.ts` | `PriorityQueue.constructor` (3), `insert` (5), `extract` (6), `increasePriority` (6) | Evaluate the models over the array of pairs with `simp (disch := omega)`; append, remove the root and replace an entry, keeping the positions (`Keyed.push`, `Keyed.popRoot`, `Keyed.setSame`) and the hole of the helper they call. |
+| `thealgorithms/graph/dijkstra.ts` | `dijkstra.returns`, `dijkstra.«PriorityQueue.constructor_1».requires`, `dijkstra.«PriorityQueue.insert_1».requires` | Run the search with `Runs` (`dijkstra_runs`): the extracted vertex has a least distance in the queue, so a relaxation inserts a vertex without a distance or lowers a queued one; `dijkstra_model` gives the least costs of walks. |
 
 The hand proofs supply invariants or strengthened induction hypotheses, connect recursive specification models to the library's order predicates, and prove the merge invariant's order properties. They use the same execution tactics and `JS.Verify.Lib` lemmas as the automatic stages.
 
