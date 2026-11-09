@@ -53,6 +53,7 @@ import Proof.Inductive.CloseInterval
 import Proof.Inductive.CloseLocals
 import Proof.Inductive.ComputationCheckingFrame
 import Proof.Inductive.ComputationPhase
+import Proof.Inductive.ConcreteConstructorTelescope
 import Proof.Inductive.ConsecutiveLocals
 import Proof.Inductive.ConstructorArityBound
 import Proof.Inductive.ConstructorCheckingFrame
