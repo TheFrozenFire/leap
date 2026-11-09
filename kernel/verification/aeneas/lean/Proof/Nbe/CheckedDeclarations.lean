@@ -132,36 +132,66 @@ def CheckedConstructorType.mono {target target' parameters term}
       extension.natOp.trans certificate.sourceExtends.natOp,
       fun _ h => extension.authorized _ (certificate.sourceExtends.authorized _ h)⟩
 
-/-- A definition value retains its exact original full check and a direct extension from that checking source to the current declaration world. -/
-structure CheckedDefinitionValue (target : World) (parameters : List ConLeche.Name) (term : U32)
+/-- A definition value is fully inferred and its inferred type converts, in either cache orientation, to the evaluation of its declared type in the same frame. -/
+def DefinitionValueCheck (W : World) (parameters : List ConLeche.Name) (value declaredType : U32) : Prop :=
+  ∃ frame inferred declared, frame.params = parameters ∧
+    InferD W frame .full (.mk id []) value inferred ∧
+    EvalD W frame (.mk id []) declaredType declared ∧
+    (ConvD W frame inferred declared ∨ ConvD W frame declared inferred)
+
+/-- The recorded inference in a typed definition certificate supplies its full-check template. -/
+theorem DefinitionValueCheck.template {W parameters value declaredType}
+    (checked : DefinitionValueCheck W parameters value declaredType) : FullCheckTemplate W parameters value := by
+  obtain ⟨frame, inferred, declared, params, inference, evaluation, agreement⟩ := checked
+  exact ⟨frame, inferred, params, inference⟩
+
+/-- World extension transports a definition's inference, declared-type evaluation and recorded conversion together. -/
+theorem DefinitionValueCheck.transport {source target parameters value declaredType}
+    (checked : DefinitionValueCheck source parameters value declaredType)
+    (extension : WorldExtends source target) (closed : source.Closed) :
+    DefinitionValueCheck target parameters value declaredType := by
+  obtain ⟨frame, inferred, declared, params, inference, evaluation, agreement⟩ := checked
+  exact ⟨frame, inferred, declared, params, extension.derives closed inference,
+    extension.derives closed evaluation, agreement.imp (extension.derives closed) (extension.derives closed)⟩
+
+/-- A definition value retains its exact original inference, declared-type evaluation and positive conversion, with a direct extension from the checking source to the current world. -/
+structure CheckedDefinitionValue (target : World) (parameters : List ConLeche.Name) (term declaredType : U32)
     extends CheckedBody target parameters term where
   sourceClosed : source.Closed
   sourceExtends : WorldExtends source target
   parametersEq : sourceParameters = parameters
   representativeEq : representative = term
+  typing : DefinitionValueCheck source sourceParameters representative declaredType
 
-/-- An installed definition value has its exact full-check template in the current world. -/
-theorem CheckedDefinitionValue.template {target parameters term}
-    (certificate : CheckedDefinitionValue target parameters term) : FullCheckTemplate target parameters term := by
-  have checked := certificate.checked.replay certificate.sourceExtends certificate.sourceClosed
+/-- An installed definition's full inference and recorded agreement with its declared type hold in the current world. -/
+theorem CheckedDefinitionValue.valueCheck {target parameters term declaredType}
+    (certificate : CheckedDefinitionValue target parameters term declaredType) :
+    DefinitionValueCheck target parameters term declaredType := by
+  have checked := certificate.typing.transport certificate.sourceExtends certificate.sourceClosed
   simpa only [certificate.parametersEq, certificate.representativeEq] using checked
 
-/-- Retargeting a persistent definition value keeps its original checking source, even across a phase that replaces freshly generated recursors. -/
-def CheckedDefinitionValue.retarget {target target' parameters term}
-    (certificate : CheckedDefinitionValue target parameters term)
+/-- An installed definition value has its exact full-check template in the current world. -/
+theorem CheckedDefinitionValue.template {target parameters term declaredType}
+    (certificate : CheckedDefinitionValue target parameters term declaredType) : FullCheckTemplate target parameters term :=
+  certificate.valueCheck.template
+
+/-- Retargeting a persistent definition value keeps its original checking source and the entire recorded type comparison, including across replacement of freshly generated recursors. -/
+def CheckedDefinitionValue.retarget {target target' parameters term declaredType}
+    (certificate : CheckedDefinitionValue target parameters term declaredType)
     (growth : ReadingExtends target.terms target'.terms target.environment target'.environment)
-    (sourceExtends : WorldExtends certificate.source target') : CheckedDefinitionValue target' parameters term :=
+    (sourceExtends : WorldExtends certificate.source target') : CheckedDefinitionValue target' parameters term declaredType :=
   { certificate.toCheckedBody.mono growth with
     sourceClosed := certificate.sourceClosed
     sourceExtends := sourceExtends
     parametersEq := certificate.parametersEq
-    representativeEq := certificate.representativeEq }
+    representativeEq := certificate.representativeEq
+    typing := certificate.typing }
 
-/-- Appended declarations and syntax preserve a definition value's exact source derivation. -/
-def CheckedDefinitionValue.mono {target target' parameters term}
-    (certificate : CheckedDefinitionValue target parameters term)
+/-- Appended declarations and syntax preserve a definition value's exact source inference and type comparison. -/
+def CheckedDefinitionValue.mono {target target' parameters term declaredType}
+    (certificate : CheckedDefinitionValue target parameters term declaredType)
     (growth : ReadingExtends target.terms target'.terms target.environment target'.environment)
-    (extension : WorldExtends target target') : CheckedDefinitionValue target' parameters term :=
+    (extension : WorldExtends target target') : CheckedDefinitionValue target' parameters term declaredType :=
   certificate.retarget growth
     ⟨fun _ _ h => extension.node _ _ (certificate.sourceExtends.node _ _ h),
       fun _ _ h => extension.level _ _ (certificate.sourceExtends.level _ _ h),
@@ -170,11 +200,11 @@ def CheckedDefinitionValue.mono {target target' parameters term}
       extension.natOp.trans certificate.sourceExtends.natOp,
       fun _ h => extension.authorized _ (certificate.sourceExtends.authorized _ h)⟩
 
-/-- Every installed safe definition value has a full check at its declaration's formal universe parameters in the current world. -/
+/-- Every installed safe definition's full inference and recorded conversion to its declared type hold in the current world at its formal universe parameters. -/
 def DefinitionBodiesChecked (W : World) : Prop :=
   ∀ handle declaration value hints,
     W.decl handle = some declaration → declaration.kind = .Definition value hints → declaration.Safe →
-    FullCheckTemplate W declaration.params value
+    DefinitionValueCheck W declaration.params value declaration.ty
 
 /-- Every installed constructor signature has a full check in the current declaration world. -/
 def ConstructorTypesChecked (W : World) : Prop :=
@@ -189,13 +219,13 @@ def CheckedRule.mono {target target' handle declaration rule}
     CheckedRule target' handle declaration rule :=
   { certificate with reading := certificate.reading.mono growth }
 
-/-- Final declaration checking certificates, retaining source worlds and explicit bounded rule links across supplied-rule installation, and source extensions for exact constructor-signature checks. -/
+/-- Final declaration checking certificates, retaining source worlds and explicit bounded rule links across supplied-rule installation, and source extensions for exact constructor-signature checks and typed definition values. -/
 structure CheckedDeclarations (W : World) : Prop where
   types : ∀ handle declaration, W.decl handle = some declaration →
     Nonempty (CheckedBody W declaration.params declaration.ty)
   definitions : ∀ handle declaration value hints,
     W.decl handle = some declaration → declaration.kind = .Definition value hints →
-    Nonempty (CheckedDefinitionValue W declaration.params value)
+    Nonempty (CheckedDefinitionValue W declaration.params value declaration.ty)
   rules : ∀ handle declaration np ni nm minors rules k parent rule,
     W.decl handle = some declaration → declaration.kind = .Recursor np ni nm minors rules k parent →
     rule ∈ rules.val → Nonempty (CheckedRule W handle declaration rule)
@@ -215,7 +245,7 @@ theorem CheckedDeclarations.definitionBodiesChecked {W} (checked : CheckedDeclar
     DefinitionBodiesChecked W := by
   intro handle declaration value hints declared kind safe
   obtain ⟨certificate⟩ := checked.definitions handle declaration value hints declared kind
-  exact certificate.template
+  exact certificate.valueCheck
 
 /-- Appending target syntax with declarations fixed retains all source snapshots and explicit replacement comparisons. -/
 theorem CheckedDeclarations.replay {W W'} (checked : CheckedDeclarations W)
@@ -256,7 +286,7 @@ structure WorldMatches (W : World) (names : verified_arena.Arena env.NameKey)
 theorem WorldMatches.constructorTypesChecked {W names engine} (matching : WorldMatches W names engine) :
     ConstructorTypesChecked W := matching.checkedDeclarations.constructorTypesChecked
 
-/-- A fully matching installed world supplies current-world full checks of safe definition bodies. -/
+/-- A fully matching installed world supplies current-world full checks of safe definition bodies and the recorded agreement with each declared type. -/
 theorem WorldMatches.definitionBodiesChecked {W names engine} (matching : WorldMatches W names engine) :
     DefinitionBodiesChecked W := matching.checkedDeclarations.definitionBodiesChecked
 

@@ -40,7 +40,7 @@ theorem template_arguments_closed (binders : List Local) :
 
 namespace Needs
 
-/-- SP interface: replacing the innermost capture by its fully checked, bound-variable-closed source term preserves full inference, up to conversion of the inferred type. Declaration syntax is index-free so substitution cannot capture a declaration's loose indices; installed constructor types and safe definition bodies have full checks in the current world. -/
+/-- SP interface: replacing the innermost capture by its fully checked, bound-variable-closed source term preserves full inference, up to conversion of the inferred type. Declaration syntax is index-free so substitution cannot capture a declaration's loose indices; installed constructor types have full checks, and safe definition values retain full inference and conversion to their declared types, in the current world. -/
 def TypedTermSubstitution (W : World) : Prop :=
   W.SyntaxStored → WorldComplete W → ConstructorTypesChecked W → DefinitionBodiesChecked W →
   ∀ Δ G names engine assignment captured body argument substituted bodyExpr argumentExpr argumentType value bodyType,

@@ -40,7 +40,7 @@ structure InstalledDeclarationCertificates (W : World) (raw : env.Decl) : Prop w
   type : ∀ declaration, W.decl raw.name = some declaration →
     Nonempty (CheckedBody W declaration.params declaration.ty)
   definition : ∀ declaration value hints, W.decl raw.name = some declaration →
-    declaration.kind = .Definition value hints → Nonempty (CheckedDefinitionValue W declaration.params value)
+    declaration.kind = .Definition value hints → Nonempty (CheckedDefinitionValue W declaration.params value declaration.ty)
   rules : ∀ declaration np ni nm minors rules k parent rule, W.decl raw.name = some declaration →
     declaration.kind = .Recursor np ni nm minors rules k parent → rule ∈ rules.val →
     Nonempty (CheckedRule W raw.name declaration rule)

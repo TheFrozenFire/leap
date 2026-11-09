@@ -19,6 +19,56 @@ theorem Overrides.retains_away {before after declarations handle declaration}
   rw [lookupDecl_eq, trace.lookup handle, missing]
   simpa only [lookupDecl_eq] using found
 
+/-- Every verified supplied declaration replaces a generated recursor, with its exact source lookup retained. -/
+theorem supplied_declarations_recursor_sources {environment : env.Environment} {generated declarations : List env.Decl}
+    {actuals : List inductive.Rec} {sourceNames : List U32}
+    (present : ∀ declaration ∈ generated, lookupDecl environment declaration.name = ok (some declaration))
+    (verified : ∀ actual ∈ actuals, ∃ expected ∈ generated,
+      generated.find? (fun d => decide (d.name = actual.d.name)) = some expected ∧
+      SuppliedMetadataAgrees actual expected sourceNames)
+    (selected : suppliedDeclarations generated actuals = some declarations) :
+    ∀ replacement ∈ declarations, ∃ previous, lookupDecl environment replacement.name = ok (some previous) ∧
+      ∃ np ni nm minors rules k parent, previous.kind = .Recursor np ni nm minors rules k parent := by
+  induction actuals generalizing declarations with
+  | nil =>
+    simp only [suppliedDeclarations, Option.some.injEq] at selected
+    subst declarations
+    simp
+  | cons actual rest ih =>
+    obtain ⟨expected, member, found, agreement⟩ := verified actual (by simp)
+    cases tail : suppliedDeclarations generated rest with
+    | none => simp [suppliedDeclarations, found, tail] at selected
+    | some remaining =>
+      simp only [suppliedDeclarations, found, tail] at selected
+      cases Option.some.inj selected
+      intro replacement included
+      rcases List.mem_cons.mp included with rfl | included
+      · obtain ⟨_, _, key, _, np, ni, nm, minors, ar, er, k, parent, expectedParent,
+          actualKind, expectedKind, rules⟩ := agreement
+        exact ⟨expected, by simpa only [suppliedDeclaration, ← key] using present expected member,
+          np, ni, nm, minors, er, k, expectedParent, expectedKind⟩
+      · exact ih (fun item member => verified item (by simp [member])) tail replacement included
+
+/-- Successful supplied-recursors verification preserves every definition's exact value and declared type: its actual replacements target only recursors. -/
+theorem verify_recs_retains_definition {before after recs generated sourceNames handle declaration value hints}
+    (present : ∀ raw ∈ generated.val, lookupDecl before.env raw.name = ok (some raw))
+    (accepted : inductive.verify_recs before recs generated sourceNames = ok (.Ok (), after))
+    (found : lookupDecl before.env handle = ok (some declaration))
+    (kind : declaration.kind = .Definition value hints) : lookupDecl after.env handle = ok (some declaration) := by
+  obtain ⟨checked, declarations, environment, verified, selected, frame, _⟩ := verify_recs_spec accepted
+  obtain ⟨declarations', selected', replacements⟩ := verify_recs_installation accepted
+  have same := Option.some.inj (selected.symm.trans selected')
+  subst declarations'
+  have sources := supplied_declarations_recursor_sources present verified.metadata selected
+  apply replacements.retains_away _ found
+  intro replacement member equal
+  obtain ⟨previous, prior, np, ni, nm, minors, rules, k, parent, previousKind⟩ := sources replacement member
+  rw [equal] at prior
+  have same := Option.some.inj (Result.ok_injective (prior.symm.trans found))
+  subst previous
+  rw [kind] at previousKind
+  cases previousKind
+
 /-- Recursor replacement retains every declaration in an original checking source that predates the replaced names. The generated checking world may contain the declarations being replaced. -/
 theorem Overrides.checking_source_declarations
     {source checking target sourceNames targetNames sourceEngine targetEngine declarations}
@@ -112,7 +162,7 @@ def RetainedConstructorSources (source target : World) : Prop :=
 def RetainedDefinitionSources (source target : World) : Prop :=
   ∀ handle declaration value hints,
     source.decl handle = some declaration → declaration.kind = .Definition value hints →
-    ∃ certificate : CheckedDefinitionValue source declaration.params value,
+    ∃ certificate : CheckedDefinitionValue source declaration.params value declaration.ty,
       WorldExtends certificate.source target
 
 /-- Exact declaration overwrites combine new source certificates with the retained checking snapshots. Rules retain their original generated checks and comparison links, while constructors retain direct extensions from their original checking sources. -/

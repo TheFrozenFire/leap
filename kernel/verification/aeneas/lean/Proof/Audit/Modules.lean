@@ -76,6 +76,7 @@ import Proof.Inductive.DeclareConstructors
 import Proof.Inductive.DeclareInductives
 import Proof.Inductive.DeclareSupplied
 import Proof.Inductive.DefinitionChecking
+import Proof.Inductive.DefinitionValueCertificates
 import Proof.Inductive.EvaluatorSequences
 import Proof.Inductive.ExecutableCertificates
 import Proof.Inductive.Expansion
