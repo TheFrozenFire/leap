@@ -65,6 +65,28 @@ impl<C: Core> Elab<C> {
         err(format!("command not supported: {}", self.m.st_ref().names.display(c.kind())))
     }
 
+    /// Lean's `Frontend` state for a new file: the module `module` (a `module` file when `module_file`), with no
+    /// scopes open, no options set, and none of the module's matchers or auxiliary lemmas made yet.
+    pub fn new_file(&mut self, module: Name, module_file: bool) {
+        self.module = module;
+        self.module_file = module_file;
+        self.scope = Scope::default();
+        self.scopes.clear();
+        self.module_matchers.clear();
+        self.module_aux_lemmas.clear();
+        self.effects = CommandEffects::default();
+    }
+
+    /// The end of the file: every `namespace` and `section` closed, as Lean requires.
+    pub fn end_file(&mut self) -> R<()> {
+        if let Some(open) = self.scopes.last() {
+            let h = open.header;
+            let shown = if h == Name::ANON { "section".to_string() } else { format!("'{}'", self.m.st_ref().names.display(h)) };
+            return err(format!("invalid 'end', {shown} is not closed"));
+        }
+        Ok(())
+    }
+
     /// The effects of the commands since the last call.
     pub fn take_effects(&mut self) -> CommandEffects {
         std::mem::take(&mut self.effects)
