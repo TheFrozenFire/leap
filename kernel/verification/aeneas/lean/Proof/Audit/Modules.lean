@@ -1437,6 +1437,7 @@ import Proof.Terms.AbstractResult
 import Proof.Terms.Abstraction
 import Proof.Terms.Apps
 import Proof.Terms.Arena
+import Proof.Terms.Base
 import Proof.Terms.Block
 import Proof.Terms.BlockMemo
 import Proof.Terms.BlockPublic

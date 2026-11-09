@@ -1,4 +1,5 @@
 import Proof.Levels.Arena
+import Proof.Terms.Base
 import Kernel.Model.StdSpec
 import Kernel.Model.Library
 
@@ -43,19 +44,10 @@ theorem arena_freeze {α : Type} {a b : verified_arena.Arena α} {answer}
       | some value =>
         obtain ⟨hv, hb⟩ := hs.resolve_left (by simp)
         cases Option.some.inj hv
-        dsimp! only at h
-        split at h
-        · next hempty =>
-          cases Result.ok_injective h
-          have hbase : a.base.val = [] := by simpa using hempty
-          simp [arenaData, hb, core.mem.swap, alloc.sync.Arc.deref, hbase]
-        · obtain ⟨⟨base, tail⟩, ha, h⟩ := bind_eq_ok h
-          cases Result.ok_injective h
-          unfold alloc.vec.Vec.append at ha
-          split at ha
-          · cases Result.ok_injective ha
-            simp [arenaData, hb, alloc.vec.Vec.new, alloc.sync.Arc.deref]
-          · simp_all
+        obtain ⟨⟨base, tail⟩, ha, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
+        have hd := base_append_data ha
+        simpa only [arenaData, hb, alloc.sync.Arc.deref] using hd
 
 /-- Successful truncation preserves exactly the retained prefix; failure leaves logical contents unchanged. -/
 theorem arena_truncate {α : Type} {a b : verified_arena.Arena α} {n answer}
@@ -176,11 +168,9 @@ theorem arena_reserve {α : Type} {a b : verified_arena.Arena α} {n}
         obtain ⟨hv, hb⟩ := hs.resolve_left (by simp)
         cases Option.some.inj hv
         obtain ⟨base, hr, h⟩ := bind_eq_ok h
-        unfold alloc.vec.Vec.reserve at hr
-        split at hr
-        · cases Result.ok_injective hr
-          cases Result.ok_injective h
-          simp only [arenaData, hb]
-        · simp_all
+        cases Result.ok_injective h
+        have hd := base_reserve_data hr
+        simpa only [arenaData, hb, alloc.sync.Arc.deref] using
+          congrArg (fun xs => xs ++ a.tail.val) hd
 
 end Kernel.Proof.Terms

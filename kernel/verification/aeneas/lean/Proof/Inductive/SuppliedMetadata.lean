@@ -10,14 +10,14 @@ set_option maxHeartbeats 2000000
 
 /-- Successful supplied-recursor checking compares constructor names and field counts for every remaining pair of computation rules. -/
 theorem verify_rec_loop0_rules_metadata :
-    ∀ iter input i v i1 ap ai am an ar ak i2 b b1 v1 i3 v2 i4 ep ei em en er ek i5 b2 b3 s s1 out,
-      inductive.verify_rec_loop0 iter input i v i1 ap ai am an ar ak i2 b b1 v1
-        i3 v2 i4 ep ei em en er ek i5 b2 b3 s s1 = ok out →
+    ∀ iter input i v i1 ap ai am an ar ak i2 b b1 identity v1 i3 v2 i4 ep ei em en er ek i5 b2 b3 identity' s s1 out,
+      inductive.verify_rec_loop0 iter input i v i1 ap ai am an ar ak i2 b b1 identity v1
+        i3 v2 i4 ep ei em en er ek i5 b2 b3 identity' s s1 = ok out →
       out.elim Prod.fst Prod.fst = .Ok () →
       ∀ pair ∈ (iter.fst.slice.val.drop iter.fst.i).zip (iter.snd.slice.val.drop iter.snd.i),
         pair.1.ctor = pair.2.ctor ∧ pair.1.nfields = pair.2.nfields := by
   partial_induct inductive.verify_rec_loop0
-  intro rec ih iter input i v i1 ap ai am an ar ak i2 b b1 v1 i3 v2 i4 ep ei em en er ek i5 b2 b3 s s1 out h success
+  intro rec ih iter input i v i1 ap ai am an ar ak i2 b b1 identity v1 i3 v2 i4 ep ei em en er ek i5 b2 b3 identity' s s1 out h success
   dsimp only at h
   obtain ⟨⟨item, next⟩, hn, h⟩ := bind_eq_ok h
   have remaining := zip_next_remaining _ _ _ _
@@ -31,7 +31,8 @@ theorem verify_rec_loop0_rules_metadata :
     by_cases ctor : actual.ctor = expected.ctor
     · by_cases fields : actual.nfields = expected.nfields
       · simp [ctor, fields] at h
-        have tail := ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h success
+        have tail := ih next input i v i1 ap ai am an ar ak i2 b b1 identity v1
+          i3 v2 i4 ep ei em en er ek i5 b2 b3 identity' s s1 out h success
         rw [remaining]
         intro pair hp
         rcases List.mem_cons.mp hp with rfl | hp

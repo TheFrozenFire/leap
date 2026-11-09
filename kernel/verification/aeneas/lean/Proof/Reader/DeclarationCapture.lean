@@ -110,6 +110,12 @@ theorem declaration_clone_result {decl out : env.Decl}
   have he := kind_clone_result hk
   subst kind
   simp only [core.clone.impls.CloneBool.clone] at h
+  have hi : core.option.Option.Insts.CoreCloneClone.clone
+      (core.clone.CloneArc env.Identity) decl.identity = ok decl.identity := by
+    cases decl.identity <;> simp [core.option.Option.Insts.CoreCloneClone.clone,
+      core.clone.CloneArc, alloc.sync.Arc.clone, bind_ok]
+  rw [hi] at h
+  simp only [bind_ok] at h
   exact (Result.ok_injective h).symm
 
 /-- A successful declaration call enqueues the exact original job in the same term and environment snapshot, before a possible batch submission. -/
