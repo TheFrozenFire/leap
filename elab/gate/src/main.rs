@@ -19,6 +19,12 @@ pub mod env {
 pub mod error;
 #[path = "../../../kernel/src/error_ast.rs"]
 pub mod error_ast;
+#[path = "../../../kernel/src/declaration.rs"]
+pub mod declaration;
+#[path = "../../../kernel/src/flat.rs"]
+pub mod flat;
+#[path = "../../../kernel/src/storage.rs"]
+pub mod storage;
 #[path = "../../../kernel/src/expr_ast.rs"]
 pub mod expr_ast;
 #[path = "../../../kernel/src/inductive.rs"]
@@ -35,9 +41,7 @@ pub mod native;
 pub mod nbe;
 /// The kernel's `parse` module, with the gate's trusted reader as a child module.
 pub mod parse {
-    include!("../../../kernel/src/parse.rs");
-    pub mod trusted;
-    pub mod snap;
+    include!(concat!(env!("OUT_DIR"), "/parse.rs"));
 }
 #[path = "../../../kernel/src/quotient.rs"]
 pub mod quotient;
