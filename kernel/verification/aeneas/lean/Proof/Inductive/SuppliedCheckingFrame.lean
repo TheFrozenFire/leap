@@ -166,7 +166,7 @@ theorem SuppliedVerifications.frame {generated names before after recs}
 theorem verify_recs_installation {input after recs generated names}
     (h : inductive.verify_recs input recs generated names = ok (.Ok (), after)) :
     ∃ ds, suppliedDeclarations generated.val recs.val = some ds ∧
-      Overrides input.env after.env ds := by
+      PrunedOverrides input.env after.env ds generated.val := by
   obtain ⟨checked, ds, environment, verification, declarations, frame, overrides⟩ := verify_recs_spec h
   have verificationFrame := verification.frame
   refine ⟨ds, declarations, ?_⟩

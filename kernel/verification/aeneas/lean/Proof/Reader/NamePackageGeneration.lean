@@ -1,4 +1,5 @@
 import Proof.Reader.NamePackages
+import Proof.Inductive.Replace
 
 open Aeneas Aeneas.Std Result Proof.Fixpoint
 namespace Kernel.Proof.Reader
@@ -9,6 +10,41 @@ set_option maxRecDepth 20000
 set_option synthInstance.maxSize 1048576
 set_option linter.unusedTactic false
 set_option linter.unreachableTactic false
+
+/-- Shared declaration replacement retains canonical structural names. -/
+theorem inductive_replace_names_coherent {before after declaration}
+    (call : inductive.replace before declaration = ok after) (coherent : NamesCoherent before.env) :
+    NamesCoherent after.env := by
+  obtain ⟨updated, effect, frame⟩ := Inductive.replace_spec call
+  rw [frame]
+  exact coherent.congr rfl rfl (fun _ => rfl) (fun _ => rfl)
+
+/-- Rule activation retains the canonical name tables through every replacement. -/
+theorem inductive_install_rules_loop_names_coherent : ∀ iter before after,
+    inductive.install_rules_loop iter before = ok after → NamesCoherent before.env → NamesCoherent after.env := by
+  partial_induct inductive.install_rules_loop
+  intro rec ih iter before after call coherent
+  dsimp only at call
+  obtain ⟨⟨item, next⟩, step, call⟩ := bind_eq_ok call
+  cases item with
+  | none => cases Result.ok_injective call; exact coherent
+  | some declaration =>
+    try dsimp only at call
+    obtain ⟨copied, clone, call⟩ := bind_eq_ok call
+    obtain ⟨middle, replacement, call⟩ := bind_eq_ok call
+    exact ih _ _ _ call (inductive_replace_names_coherent replacement coherent)
+
+/-- Installing checked rules changes declarations and checking storage while retaining canonical names. -/
+theorem inductive_install_rules_names_coherent {before after declarations}
+    (call : inductive.install_rules before declarations = ok after) (coherent : NamesCoherent before.env) :
+    NamesCoherent after.env := by
+  unfold inductive.install_rules at call
+  obtain ⟨iter, iteration, call⟩ := bind_eq_ok call
+  obtain ⟨installed, installation, call⟩ := bind_eq_ok call
+  have names := inductive_install_rules_loop_names_coherent _ _ _ installation coherent
+  obtain ⟨store, reset, call⟩ := bind_eq_ok call
+  cases Result.ok_injective call
+  exact names
 
 local instance inductive_Nested_replace_uncached_loop_names_coherentOrder22 : Lean.Order.CCPO (core.slice.iter.Iter Std.U32 → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested ×
     parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
@@ -554,6 +590,16 @@ theorem inductive_generate_names_coherent : ∀ {input : parse.Input} {inds : Sl
        have hf := inductive_declare_checked_inductives_names_coherent hr (by name_assumption)
        rcases result with ⟨namesValue67, namesValue68⟩
        try dsimp only at hf)
+    | (guard_cursor_call h inductive.replace
+       have step := bind_eq_ok h
+       clear h
+       obtain ⟨result, hr, h⟩ := step
+       have hf := inductive_replace_names_coherent hr (by name_assumption))
+    | (guard_cursor_call h inductive.install_rules
+       have step := bind_eq_ok h
+       clear h
+       obtain ⟨result, hr, h⟩ := step
+       have hf := inductive_install_rules_names_coherent hr (by name_assumption))
     | dependency_step h)
   all_goals first
   | (have hm := congrArg Result.match (by assumption : Result.fail _ = ok _); simp only [Result.match.fail, Result.match.ok, reduceCtorEq] at hm; done)
@@ -675,6 +721,16 @@ theorem inductive_generate_nested_names_coherent : ∀ {input : parse.Input} {in
        have hf := inductive_generate_names_coherent hr (by name_assumption)
        rcases result with ⟨namesValue97, namesValue98⟩
        try dsimp only at hf)
+    | (guard_cursor_call h inductive.replace
+       have step := bind_eq_ok h
+       clear h
+       obtain ⟨result, hr, h⟩ := step
+       have hf := inductive_replace_names_coherent hr (by name_assumption))
+    | (guard_cursor_call h inductive.install_rules
+       have step := bind_eq_ok h
+       clear h
+       obtain ⟨result, hr, h⟩ := step
+       have hf := inductive_install_rules_names_coherent hr (by name_assumption))
     | dependency_step h)
   all_goals first
   | (have hm := congrArg Result.match (by assumption : Result.fail _ = ok _); simp only [Result.match.fail, Result.match.ok, reduceCtorEq] at hm; done)
@@ -873,6 +929,16 @@ theorem inductive_declare_supplied_loop_names_coherent : ∀ {generated : Slice 
        | have hf := ih hr (by name_assumption)
        all_goals rcases result with namesValue113
        all_goals try dsimp only at hf)
+    | (guard_cursor_call h inductive.replace
+       have step := bind_eq_ok h
+       clear h
+       obtain ⟨result, hr, h⟩ := step
+       have hf := inductive_replace_names_coherent hr (by name_assumption))
+    | (guard_cursor_call h inductive.install_rules
+       have step := bind_eq_ok h
+       clear h
+       obtain ⟨result, hr, h⟩ := step
+       have hf := inductive_install_rules_names_coherent hr (by name_assumption))
     | dependency_step h)
   all_goals first
   | (have hm := congrArg Result.match (by assumption : Result.fail _ = ok _); simp only [Result.match.fail, Result.match.ok, reduceCtorEq] at hm; done)
@@ -913,12 +979,12 @@ theorem inductive_declare_supplied_names_coherent : ∀ {input : parse.Input} {r
   | exact inductive_declare_names_coherent h (by name_assumption)
   | exact inductive_declare_supplied_loop_names_coherent h (by name_assumption)
 
-/-- Returning `inductive.verify_recs_loop` executions preserve canonical structural names. -/
-theorem inductive_verify_recs_loop_names_coherent : ∀ {generated : Slice env.Decl} {names : Slice Std.U32} {iter : core.slice.iter.Iter inductive.Rec} {input : parse.Input} {finalResult : (_root_.Sum parse.Input ((core.result.Result Unit error_ast.Error) ×
+/-- Returning `inductive.verify_recs_loop0` executions preserve canonical structural names. -/
+theorem inductive_verify_recs_loop0_names_coherent : ∀ {generated : Slice env.Decl} {names : Slice Std.U32} {iter : core.slice.iter.Iter inductive.Rec} {input : parse.Input} {finalResult : (_root_.Sum parse.Input ((core.result.Result Unit error_ast.Error) ×
     parse.Input))},
-    inductive.verify_recs_loop generated names iter input = ok finalResult → NamesCoherent input.env → (match finalResult with | .inl left => NamesCoherent (left).env | .inr right => NamesCoherent ((right).2).env) := by
+    inductive.verify_recs_loop0 generated names iter input = ok finalResult → NamesCoherent input.env → (match finalResult with | .inl left => NamesCoherent (left).env | .inr right => NamesCoherent ((right).2).env) := by
   intro generated names
-  partial_induct inductive.verify_recs_loop
+  partial_induct inductive.verify_recs_loop0
   intro loop ih iter input finalResult h hw
   dsimp! only at h
   repeat' (first
@@ -955,49 +1021,28 @@ theorem inductive_verify_recs_names_coherent : ∀ {input : parse.Input} {recs :
     inductive.verify_recs input recs generated names = ok finalResult → NamesCoherent input.env → NamesCoherent ((finalResult).2).env := by
   intro input recs generated names finalResult h hw
   unfold inductive.verify_recs at h
-  repeat' (first
-    | (guard_cursor_call h alloc.string.String.Insts.CoreOpsDerefDerefStr.deref
-       have step := bind_eq_ok h
-       clear h
-       obtain ⟨text, hr, h⟩ := step
-       have hs := str_of_string_reads hr
-       have hs' : StrReadable text := ⟨_,hs⟩)
-    | (guard_cursor_call h inductive.declare
-       have step := bind_eq_ok h
-       clear h
-       obtain ⟨result, hr, h⟩ := step
-       have hf := inductive_declare_names_coherent hr (by name_assumption)
-       rcases result with ⟨namesValue122, namesValue123⟩
-       try dsimp only at hf)
-    | (guard_cursor_call h inductive.verify_rec
-       have step := bind_eq_ok h
-       clear h
-       obtain ⟨result, hr, h⟩ := step
-       have hf := inductive_verify_rec_names_coherent hr (by name_assumption)
-       rcases result with ⟨namesValue124, namesValue125⟩
-       try dsimp only at hf)
-    | (guard_cursor_call h inductive.declare_supplied
-       have step := bind_eq_ok h
-       clear h
-       obtain ⟨result, hr, h⟩ := step
-       have hf := inductive_declare_supplied_names_coherent hr (by name_assumption)
-       rcases result with namesValue126
-       try dsimp only at hf)
-    | (guard_cursor_call h inductive.verify_recs_loop
-       have step := bind_eq_ok h
-       clear h
-       obtain ⟨result, hr, h⟩ := step
-       have hf := inductive_verify_recs_loop_names_coherent hr (by name_assumption)
-       rcases result with (namesValue127 | ⟨namesValue128, namesValue129⟩)
-       try dsimp only at hf)
-    | dependency_step h)
-  all_goals first
-  | (have hm := congrArg Result.match (by assumption : Result.fail _ = ok _); simp only [Result.match.fail, Result.match.ok, reduceCtorEq] at hm; done)
-  | (cases Result.ok_injective h; name_finish)
-  | exact inductive_declare_names_coherent h (by name_assumption)
-  | exact inductive_verify_rec_names_coherent h (by name_assumption)
-  | exact inductive_declare_supplied_names_coherent h (by name_assumption)
-  | exact inductive_verify_recs_loop_names_coherent h (by name_assumption)
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨guard, guarded, h⟩ := bind_eq_ok h
+  cases guard with
+  | Err error => cases Result.ok_injective h; exact hw
+  | Ok unit =>
+    obtain ⟨iter, iteration, h⟩ := bind_eq_ok h
+    obtain ⟨out, verified, h⟩ := bind_eq_ok h
+    have checkedNames := inductive_verify_recs_loop0_names_coherent verified hw
+    cases out with
+    | inr result => cases Result.ok_injective h; exact checkedNames
+    | inl checked =>
+      dsimp only at h checkedNames
+      obtain ⟨installed, installation, h⟩ := bind_eq_ok h
+      have installedNames := inductive_declare_supplied_names_coherent installation checkedNames
+      obtain ⟨_, _, h⟩ := bind_eq_ok h
+      obtain ⟨_, _, h⟩ := bind_eq_ok h
+      obtain ⟨_, _, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+      exact installedNames.congr rfl rfl (fun _ => rfl) (fun _ => rfl)
 
 /-- Returning `inductive.validate_all_loop` executions preserve canonical structural names. -/
 theorem inductive_validate_all_loop_names_coherent : ∀ {iter : std.collections.hash.set.IntoIter Std.U32 alloc.alloc.Global} {input : parse.Input} {finalResult : ((core.result.Result Unit error_ast.Error) × parse.Input)},

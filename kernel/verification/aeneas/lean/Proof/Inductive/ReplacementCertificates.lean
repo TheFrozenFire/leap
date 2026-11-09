@@ -51,6 +51,7 @@ theorem supplied_declarations_recursor_sources {environment : env.Environment} {
 
 /-- Successful supplied-recursors verification preserves every definition's exact value and declared type: its actual replacements target only recursors. -/
 theorem verify_recs_retains_definition {before after recs generated sourceNames handle declaration value hints}
+    (recursors : RecursorDeclarations generated.val)
     (present : ∀ raw ∈ generated.val, lookupDecl before.env raw.name = ok (some raw))
     (accepted : inductive.verify_recs before recs generated sourceNames = ok (.Ok (), after))
     (found : lookupDecl before.env handle = ok (some declaration))
@@ -60,14 +61,21 @@ theorem verify_recs_retains_definition {before after recs generated sourceNames 
   have same := Option.some.inj (selected.symm.trans selected')
   subst declarations'
   have sources := supplied_declarations_recursor_sources present verified.metadata selected
-  apply replacements.retains_away _ found
-  intro replacement member equal
-  obtain ⟨previous, prior, np, ni, nm, minors, rules, k, parent, previousKind⟩ := sources replacement member
-  rw [equal] at prior
-  have same := Option.some.inj (Result.ok_injective (prior.symm.trans found))
-  subst previous
-  rw [kind] at previousKind
-  cases previousKind
+  apply replacements.retains_away _ _ found
+  · intro replacement member equal
+    obtain ⟨previous, prior, np, ni, nm, minors, rules, k, parent, previousKind⟩ := sources replacement member
+    rw [equal] at prior
+    have same := Option.some.inj (Result.ok_injective (prior.symm.trans found))
+    subst previous
+    rw [kind] at previousKind
+    cases previousKind
+  · intro generatedDecl member equal
+    have prior := present generatedDecl member
+    rw [equal] at prior
+    have same := Option.some.inj (Result.ok_injective (prior.symm.trans found))
+    obtain ⟨np, ni, nm, minors, rules, k, parent, previousKind⟩ := recursors generatedDecl member
+    rw [same, kind] at previousKind
+    cases previousKind
 
 /-- Recursor replacement retains every declaration in an original checking source that predates the replaced names. The generated checking world may contain the declarations being replaced. -/
 theorem Overrides.checking_source_declarations

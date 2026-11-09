@@ -6,7 +6,7 @@ open Aeneas Aeneas.Std Result Kernel.Proof.Spec Proof.Fixpoint
 
 namespace Kernel.Proof.Inductive
 
-/-- Each computation-rule check runs with exactly the phase's declaration environment, including rules whose validation is still pending. -/
+/-- Each computation-rule check runs with exactly the phase's declaration environment, with its active declarations fixed. -/
 theorem check_computation_rules_loop_environments :
     ∀ iter before after,
       inductive.check_computation_rules_loop iter before = ok (.Ok (), after) →
@@ -37,14 +37,14 @@ theorem check_computation_rules_loop_environments :
       · obtain ⟨start, finish, call, startEnv, finishEnv⟩ := tail item member
         exact ⟨start, finish, call, startEnv.trans environment, finishEnv.trans environment⟩
 
-/-- Computation-rule validation observes every provisional binding unchanged at each actual recursor-check boundary. -/
-theorem check_computation_rules_generated_bindings {before after declarations}
+/-- Computation-rule validation observes every active binding unchanged at each actual recursor-check boundary. -/
+theorem check_computation_rules_generated_bindings {before after declarations} {active : List env.Decl}
     (run : inductive.check_computation_rules before declarations = ok (.Ok (), after))
-    (installed : ∀ declaration ∈ declarations.val,
+    (installed : ∀ declaration ∈ active,
       lookupDecl before.env declaration.name = ok (some declaration)) :
     ∀ declaration ∈ declarations.val, ∃ start finish,
       inductive.check_recursor_rules start declaration = ok (.Ok (), finish) ∧
-      ∀ generated ∈ declarations.val,
+      ∀ generated ∈ active,
         lookupDecl start.env generated.name = ok (some generated) ∧
         lookupDecl finish.env generated.name = ok (some generated) := by
   unfold inductive.check_computation_rules at run
@@ -56,7 +56,7 @@ theorem check_computation_rules_generated_bindings {before after declarations}
     rw [startEnv, finishEnv]
     exact ⟨installed generated member, installed generated member⟩⟩
 
-/-- Each restored-type check runs with the entire restored package already installed, including rule bodies whose full inference has not yet run. -/
+/-- Each restored-type check runs with the phase's active declaration environment fixed. -/
 theorem check_all_restored_loop_environments :
     ∀ iter before after,
       inductive.check_all_restored_loop iter before = ok (.Ok (), after) →
@@ -87,14 +87,14 @@ theorem check_all_restored_loop_environments :
       · obtain ⟨start, finish, call, startEnv, finishEnv⟩ := tail item member
         exact ⟨start, finish, call, startEnv.trans environment, finishEnv.trans environment⟩
 
-/-- Restored-type validation keeps every provisional restored declaration visible at every actual check boundary. -/
-theorem check_all_restored_generated_bindings {before after declarations}
+/-- Restored-type validation keeps every active declaration visible at every actual check boundary. -/
+theorem check_all_restored_generated_bindings {before after declarations} {active : List env.Decl}
     (run : inductive.check_all_restored before declarations = ok (.Ok (), after))
-    (installed : ∀ declaration ∈ declarations.val,
+    (installed : ∀ declaration ∈ active,
       lookupDecl before.env declaration.name = ok (some declaration)) :
     ∀ declaration ∈ declarations.val, ∃ start finish,
       inductive.check_restored start declaration = ok (.Ok (), finish) ∧
-      ∀ generated ∈ declarations.val,
+      ∀ generated ∈ active,
         lookupDecl start.env generated.name = ok (some generated) ∧
         lookupDecl finish.env generated.name = ok (some generated) := by
   unfold inductive.check_all_restored at run
@@ -130,14 +130,14 @@ theorem check_recursor_rules_checker {before after declaration}
   cases Result.ok_injective run
   exact ⟨checker, checked, created, (checker_new_shape created).2.1, checking, rfl⟩
 
-/-- The live checker performing each computation-rule validation sees the complete provisional generated package. Rule validation does not hide rules whose own check is pending. -/
-theorem check_computation_rules_generated_checkers {before after declarations}
+/-- The live computation-rule checker sees the exact active bindings, independently of its proposed declaration list. -/
+theorem check_computation_rules_generated_checkers {before after declarations} {active : List env.Decl}
     (run : inductive.check_computation_rules before declarations = ok (.Ok (), after))
-    (installed : ∀ declaration ∈ declarations.val,
+    (installed : ∀ declaration ∈ active,
       lookupDecl before.env declaration.name = ok (some declaration)) :
     ∀ declaration ∈ declarations.val, ∃ checker checked,
       inductive.recursor_rules_preserve_types checker declaration = ok (.Ok (), checked) ∧
-      ∀ generated ∈ declarations.val,
+      ∀ generated ∈ active,
         lookupDecl checker.en.env generated.name = ok (some generated) := by
   intro declaration member
   obtain ⟨start, finish, call, present⟩ := check_computation_rules_generated_bindings run installed declaration member
@@ -170,14 +170,14 @@ theorem check_restored_checker {before after declaration}
   cases Result.ok_injective run
   exact ⟨checker, checked, created, (checker_new_shape created).2.1, checking, rfl⟩
 
-/-- Every live restored-declaration checker sees the complete provisional restored package, including rules whose full inference is pending. -/
-theorem check_all_restored_generated_checkers {before after declarations}
+/-- Every live restored-declaration checker sees the exact active bindings, independently of its proposed declaration list. -/
+theorem check_all_restored_generated_checkers {before after declarations} {active : List env.Decl}
     (run : inductive.check_all_restored before declarations = ok (.Ok (), after))
-    (installed : ∀ declaration ∈ declarations.val,
+    (installed : ∀ declaration ∈ active,
       lookupDecl before.env declaration.name = ok (some declaration)) :
     ∀ declaration ∈ declarations.val, ∃ checker checked,
       inductive.restored_types checker declaration = ok (.Ok (), checked) ∧
-      ∀ generated ∈ declarations.val,
+      ∀ generated ∈ active,
         lookupDecl checker.en.env generated.name = ok (some generated) := by
   intro declaration member
   obtain ⟨start, finish, call, present⟩ := check_all_restored_generated_bindings run installed declaration member

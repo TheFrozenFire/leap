@@ -125,12 +125,13 @@ theorem checkedTemplateBinder_of_checked_pi {W G Δ names engine assignment bind
   exact checkedTemplateBinder_of_recorded invariant raw recorded reading annotationChecked sorted
 
 /-- Executed binder closure receives its body check from full traversal of the stored applications. The remaining annotation and telescope premises are the local certificates consumed by SP's abstraction interface. -/
-theorem LambdaClosing.template_of_applications
-    {W G Δ names before after body closed groups binders assignment expression bodyType parameters ambient head arguments headType}
+theorem LambdaClosing.source_abstraction_of_applications
+    {W target G Δ names before after body closed groups binders assignment expression bodyType ambient head arguments headType}
     (trace : LambdaClosing before body groups closed after)
-    (abstraction : Needs.TypedLocalAbstraction W)
-    (invariant : Inv W G Δ names after.en)
-    (complete : WorldComplete W)
+    (invariant : Inv W G Δ names before.en)
+    (extension : WorldExtends W target)
+    (storage : target.terms = after.en.t)
+    (environment : target.environment = before.en.env)
     (sourceNames : Levels.NamesInjective before.en.env.name_keys)
     (store : Terms.StoreInvariant before.en.t before.en.env assignment)
     (source : ExprReads before.en.t before.en.env assignment body expression)
@@ -146,11 +147,12 @@ theorem LambdaClosing.template_of_applications
     (supported : LocalSupport (ambient ++ (closingBinders binders).map Local.id) expression)
     (applications : StoredApplications before.en.t head arguments body)
     (headChecked : InferD W Δ .full (.mk id []) head headType)
-    (argumentsChecked : InferAppsBT W Δ .full (.mk id []) (.value headType) arguments bodyType)
-    (universes : Δ.params = parameters) : FullCheckTemplate W parameters closed := by
-  obtain ⟨_, _, growth, _⟩ := trace.reading sourceNames store source bounded readings
-  have checked := ((applications.mono growth.nodes).in_world invariant).infer_full headChecked argumentsChecked
-  exact trace.template abstraction invariant complete sourceNames store source bounded readings distinct
-    independent ordered annotations supported checked universes
+    (argumentsChecked : InferAppsBT W Δ .full (.mk id []) (.value headType) arguments bodyType) :
+    Terms.StoreInvariant after.en.t before.en.env assignment ∧
+    ExprReads target.terms target.environment assignment closed (bindLambda (closingBinders binders) expression) ∧
+    AbstractedTemplate W target Δ assignment ambient (closingBinders binders) body closed expression bodyType := by
+  have checked := (applications.in_world invariant).infer_full headChecked argumentsChecked
+  exact trace.source_abstraction invariant extension storage environment sourceNames store source bounded
+    readings distinct independent ordered annotations supported checked
 
 end Kernel.Proof.Inductive

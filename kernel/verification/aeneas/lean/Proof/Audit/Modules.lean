@@ -91,6 +91,7 @@ import Proof.Inductive.GenerateNestedInstallation
 import Proof.Inductive.GeneratedBodyTyping
 import Proof.Inductive.GeneratedKLike
 import Proof.Inductive.GeneratedPackageMetadata
+import Proof.Inductive.GeneratedRecursorKinds
 import Proof.Inductive.GeneratedRuleCertificates
 import Proof.Inductive.GeneratedTemplateIntegration
 import Proof.Inductive.GenerationConstructorMetadata
@@ -101,6 +102,7 @@ import Proof.Inductive.HistoryBridge
 import Proof.Inductive.InputPreparationFrame
 import Proof.Inductive.InputScoping
 import Proof.Inductive.Install
+import Proof.Inductive.InstallerReadiness
 import Proof.Inductive.InstallerTermScope
 import Proof.Inductive.InstantiateParameters
 import Proof.Inductive.IteratorFind
@@ -127,6 +129,7 @@ import Proof.Inductive.Needs
 import Proof.Inductive.Nested
 import Proof.Inductive.NestedPreparationFrame
 import Proof.Inductive.NodeEquality
+import Proof.Inductive.OmittedRecursors
 import Proof.Inductive.Package
 import Proof.Inductive.PackageAssembly
 import Proof.Inductive.PackageCertificates
@@ -142,6 +145,7 @@ import Proof.Inductive.Recursor
 import Proof.Inductive.RecursorDeclarationMetadata
 import Proof.Inductive.RecursorGenerationMetadata
 import Proof.Inductive.RecursorRuleMetadata
+import Proof.Inductive.Replace
 import Proof.Inductive.ReplacementCertificates
 import Proof.Inductive.RestorationClosure
 import Proof.Inductive.RestorationLookup
@@ -172,7 +176,7 @@ import Proof.Inductive.RewindInterfaces
 import Proof.Inductive.RollbackDeclarations
 import Proof.Inductive.RuleApplications
 import Proof.Inductive.RuleChecking
-import Proof.Inductive.RuleTemplateObstruction
+import Proof.Inductive.RuleInstallation
 import Proof.Inductive.SameTerm
 import Proof.Inductive.SavedLocalInvariant
 import Proof.Inductive.ScopeIssuance
@@ -1062,6 +1066,8 @@ import Proof.Nbe.RegisterLocalBE
 import Proof.Nbe.Rename
 import Proof.Nbe.ReusedCaptureBE
 import Proof.Nbe.RootEnv
+import Proof.Nbe.RuleActivation
+import Proof.Nbe.RuleActivationTyping
 import Proof.Nbe.RuleSyntaxBR
 import Proof.Nbe.SameClosureBC
 import Proof.Nbe.ScalarBinderFootprint
