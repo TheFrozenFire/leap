@@ -251,7 +251,14 @@ impl<C: Core> Elab<C> {
                         Some(v) => self.m.infer(v).and_then(|t| self.m.is_def_eq(t, c.ty)).unwrap_or(false),
                         None => false,
                     };
-                    eprintln!("funind-check {shown}: {}{}", if same { "same" } else { "differ" }, if checks { "" } else { " (value does not check)" });
+                    let verdict = if same {
+                        "same"
+                    } else if c.lparams == theirs.lparams && alpha_eq_proofs(self, c.ty, theirs.ty, &mut rustc_hash::FxHashSet::default()) {
+                        "same up to aux-lemma names"
+                    } else {
+                        "differ"
+                    };
+                    eprintln!("funind-check {shown}: {verdict}{}", if checks { "" } else { " (value does not check)" });
                     if !same && std::env::var_os("LEAP_PREDEF_SHOW").is_some() {
                         let (x, y) = first_diff(self.m.st_ref(), c.ty, theirs.ty);
                         eprintln!("  ours:  {}\n  stock: {}", self.show(x), self.show(y));
@@ -792,6 +799,34 @@ fn alpha_eq(st: &crate::env::Store, a: Expr, b: Expr, seen: &mut rustc_hash::FxH
         (E::Proj(s, i, x), E::Proj(t, j, y)) => s == t && i == j && alpha_eq(st, x, y, seen),
         (E::MData(_, x), _) => alpha_eq(st, x, b, seen),
         (_, E::MData(_, y)) => alpha_eq(st, a, y, seen),
+        _ => false,
+    }
+}
+
+/// `alpha_eq` with abstracted proofs (`_proof_i`) of equal statements identified: ours (`a`'s) and stock's (`b`'s)
+/// may name the same lemma differently, as Lean's module-wide auxiliary lemma cache picks an earlier declaration's.
+fn alpha_eq_proofs<C: Core>(e: &Elab<C>, a: Expr, b: Expr, seen: &mut rustc_hash::FxHashSet<(Expr, Expr)>) -> bool {
+    if a == b || !seen.insert((a, b)) {
+        return true;
+    }
+    let st = e.m.st_ref();
+    match (st.get(a), st.get(b)) {
+        (E::Const(c, us), E::Const(d, vs)) => {
+            let is_proof = |n: Name| st.names.last_str(n).is_some_and(|s| s.starts_with("_proof_"));
+            us == vs
+                && is_proof(c)
+                && is_proof(d)
+                && match (e.m.find(c), e.m.env().get(d)) {
+                    (Some(x), Some(y)) => alpha_eq(st, x.ty, y.ty, &mut rustc_hash::FxHashSet::default()),
+                    _ => false,
+                }
+        }
+        (E::App(f, x), E::App(g, y)) => alpha_eq_proofs(e, f, g, seen) && alpha_eq_proofs(e, x, y, seen),
+        (E::Lam(_, _, t, x), E::Lam(_, _, u, y)) | (E::Pi(_, _, t, x), E::Pi(_, _, u, y)) => alpha_eq_proofs(e, t, u, seen) && alpha_eq_proofs(e, x, y, seen),
+        (E::Let(_, t, v, x, _), E::Let(_, u, w, y, _)) => alpha_eq_proofs(e, t, u, seen) && alpha_eq_proofs(e, v, w, seen) && alpha_eq_proofs(e, x, y, seen),
+        (E::Proj(s, i, x), E::Proj(t, j, y)) => s == t && i == j && alpha_eq_proofs(e, x, y, seen),
+        (E::MData(_, x), _) => alpha_eq_proofs(e, x, b, seen),
+        (_, E::MData(_, y)) => alpha_eq_proofs(e, a, y, seen),
         _ => false,
     }
 }

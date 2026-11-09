@@ -536,6 +536,8 @@ impl<C: Core> Elab<C> {
         let rt = self.m.whnf(rt);
         let E::Pi(_, _, decreasing, _) = self.m.st_ref().get(rt) else { return err("replaceRecApps: unexpected type of F") };
         let h = self.m.new_mvar(decreasing, MKind::SyntheticOpaque);
+        let hid = self.mvar_id(h);
+        self.mvar_cleanup(hid);
         let mut r = self.m.st().app(r, h);
         for &a in &args[fixed + 1..] {
             let a = self.wf_loop(fn_name, fixed, f, a, memo)?;
