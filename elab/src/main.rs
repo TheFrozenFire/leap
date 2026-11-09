@@ -15,6 +15,7 @@ mod name;
 mod parse;
 mod core;
 mod pp;
+mod pretty;
 mod qlog;
 mod probe;
 mod run;
@@ -162,6 +163,10 @@ fn command() {
         Some("parse-diff") => {
             // parse-diff STOCK P=ROOT... [--stock-state-scaffold]: leap's parser against stock's trees (bench/file-build).
             parse::diff::main(&args[2..]);
+        }
+        Some("pretty-check") => {
+            // pretty-check FORMATS: Std.Format layouts against Lean's (FormatCases.lean).
+            pretty::check::main(&args[2..]);
         }
         Some("parse-stage") => {
             // parse-stage PROJECT EXPORT META STOCK OUT: the parse stage of a file build against stock's trees.
