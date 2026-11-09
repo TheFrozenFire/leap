@@ -101,6 +101,7 @@ These names are in `JS.Number`. Natural operands and exact results are bounded b
 | `array_index_lt_limit` | A valid index of a JavaScript-sized array is below `2^32 - 1`. |
 | `JS.Verify.Lib.signedRightShift_one` | Number `>> 1` equals integer floor division by two within signed 32-bit bounds. |
 | `JS.Verify.Lib.ihalf_of`, `isar1_of` | Checked shallow half and signed-shift operations return integer floor division under their exactness bounds. |
+| `floor_mul_lt` | `Math.floor(x * c)` of a Number `x` in `[0, 1)` with positive sign, a `Math.random` sample, and a natural `1 <= c <= 2^53` is a natural below `c`. |
 
 ## Lists, arrays and permutation counts
 
@@ -204,7 +205,7 @@ The following names are in `JS.Verify.Lib`. Length, lookup, membership and count
 | `fill2_of`, `read2_of`, `upd2_of` | The table `new Array(n).fill(0).map(() => new Array(m).fill(w))`, `a[i][j]` and `a[i][j] = v` at in-bounds integer indices. |
 | `getElem!_replicate`, `getElem!_set!_self`, `getElem!_set!_ne`, `size_set!` | Reads of replicated and updated arrays, and the size of an update. |
 | `Runs`, `Runs.seq`, `Runs.step`, `Runs.skip`, `Runs.ret`, `Runs.ite`, `Runs.bindLift`, `Runs.mono` | `Runs m P Q R`: from every state of `P`, `m` completes in a state of `Q` or returns a value satisfying `R`; the rules compose a model's statements, with the pieces unified against the generated model. |
-| `Runs.forLoop`, `Runs.forOf`, `Runs.forOf₀` | Runs of `for` loops from an invariant whose iterations decrease the measure, and of `for-of` loops from an invariant indexed by the next element. |
+| `Runs.forLoop`, `Runs.whileLoop`, `Runs.forOf`, `Runs.forOf₀` | Runs of `for` and `while` loops from an invariant whose iterations decrease the measure, and of `for-of` loops from an invariant indexed by the next element. |
 
 ## Callbacks and array methods
 

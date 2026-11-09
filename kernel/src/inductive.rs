@@ -229,7 +229,12 @@ fn rec_arg(
 ) -> Result<Option<RecursiveArgument>> {
     let mut e = ck.whnf(e)?;
     let mut xs = Vec::new();
-    while let Node::Pi(a, b) = ck.en.t.nodes[e as usize] {
+    loop {
+        let step = match ck.en.t.nodes[e as usize] {
+            Node::Pi(a, b) => Some((a, b)),
+            _ => None,
+        };
+        let Some((a, b)) = step else { break };
         let x = ck.local(a, None);
         xs.push(x);
         let b = ck.en.t.subst(b, x);
@@ -251,23 +256,105 @@ pub fn add(input: &mut Input, v: Value<'_>) -> Result<()> {
     input.checks = Store::default();
     exactly(v, &["types", "ctors", "recs"])?;
     let inds = read_inds(input, v.field("types")?)?;
+    let header = block_header(input, &inds)?;
+    let ctors = read_ctors(input, v.field("ctors")?)?;
+    let ctors = ordered_ctors(&inds, ctors)?;
+    let recs = read_recs(input, v.field("recs")?)?;
+    check_block(input, inds, ctors, header, RecursorRecords::Export(recs))
+}
+struct BlockHeader {
+    names: Vec<Name>,
+    np: usize,
+    ps: Vec<Name>,
+    levels: Vec<Level>,
+}
+enum RecursorRecords {
+    Generated,
+    Export(Vec<Rec>),
+}
+fn block_header(input: &mut Input, inds: &[Ind]) -> Result<BlockHeader> {
     if inds.is_empty() {
         return Err("empty inductive declaration".into());
     }
-    let names = inds.iter().map(|i| i.d.name).collect::<Vec<_>>();
+    let names = inds.iter().map(|i| i.d.name).collect();
     let np = inds[0].params;
     let ps = inds[0].d.params.clone();
     let levels = input.t.param_levels(&ps);
-    let mut ctors = read_ctors(input, v.field("ctors")?)?;
-    // The block's constructor order is the type records' `ctors` lists,
-    // not the order of the constructor records.
-    let order = ctor_order(&inds);
+    Ok(BlockHeader {
+        names,
+        np,
+        ps,
+        levels,
+    })
+}
+fn ordered_ctors(inds: &[Ind], mut ctors: Vec<Ctor>) -> Result<Vec<Ctor>> {
+    // The type records fix constructor order, independently of record order.
+    let order = ctor_order(inds);
     if order.len() != ctors.len() || !all_ordered(&order, &ctors) {
         return Err("constructor list or recursion metadata mismatch".into());
     }
     ctors.sort_by_key(|c| ctor_position(&order, c));
-    let recs = read_recs(input, v.field("recs")?)?;
-    let used = reserve_names(input, &inds, &ctors, &recs)?;
+    Ok(ctors)
+}
+pub(crate) fn add_typed(
+    input: &mut Input,
+    block: crate::declaration::InductiveBlock,
+) -> Result<()> {
+    input.checks = Store::default();
+    let names = block
+        .types
+        .iter()
+        .map(|i| i.signature.name)
+        .collect::<Vec<_>>();
+    let mut inds = Vec::new();
+    let mut ctors = Vec::new();
+    for i in block.types {
+        let name = i.signature.name;
+        let ctor_names = i.constructors.iter().map(|c| c.signature.name).collect();
+        inds.push(Ind {
+            d: i.signature
+                .into_decl(input, Kind::Axiom, i.unsafe_, false)?,
+            params: block.params as usize,
+            indices: i.indices as usize,
+            ctors: ctor_names,
+            nested: i.nested as usize,
+            recursive: i.recursive,
+            reflexive: i.reflexive,
+            all: names.clone(),
+        });
+        for (index, c) in i.constructors.into_iter().enumerate() {
+            let index = u32::try_from(index).map_err(|_| "too many constructors")?;
+            ctors.push(Ctor {
+                d: c.signature
+                    .into_decl(input, Kind::Axiom, c.unsafe_, false)?,
+                induct: name,
+                index: index as usize,
+                params: block.params as usize,
+                fields: c.fields as usize,
+            });
+        }
+    }
+    let header = block_header(input, &inds)?;
+    let ctors = ordered_ctors(&inds, ctors)?;
+    check_block(input, inds, ctors, header, RecursorRecords::Generated)
+}
+fn check_block(
+    input: &mut Input,
+    inds: Vec<Ind>,
+    ctors: Vec<Ctor>,
+    header: BlockHeader,
+    recursors: RecursorRecords,
+) -> Result<()> {
+    let BlockHeader {
+        names,
+        np,
+        ps,
+        levels,
+    } = header;
+    let mut used = match &recursors {
+        RecursorRecords::Generated => reserve_names(input, &inds, &ctors, &[])?,
+        RecursorRecords::Export(recs) => reserve_names(input, &inds, &ctors, recs)?,
+    };
     check_ind_metadata(&inds, np, &ps, &names)?;
     check_ctor_params(input, &ctors, &ps, np, &names, &levels)?;
     reject_block_nested_names(input, &inds, &ctors)?;
@@ -280,9 +367,17 @@ pub fn add(input: &mut Input, v: Value<'_>) -> Result<()> {
     {
         return Err("recursion metadata mismatch".into());
     }
-    verify_recs(input, &recs, &generated, &names)?;
+    match recursors {
+        RecursorRecords::Export(recs) => verify_recs(input, &recs, &generated, &names)?,
+        RecursorRecords::Generated => {
+            for d in &generated {
+                used.insert(d.name);
+            }
+        }
+    }
     validate_all(input, used)
 }
+
 fn read_inds(input: &mut Input, types: Value<'_>) -> Result<Vec<Ind>> {
     let mut inds = Vec::new();
     for i in types.elements()? {
@@ -1440,11 +1535,13 @@ fn check_supplied_rules(
 /// The number of leading Π binders of `e`.
 fn pi_arity(t: &Terms, mut e: Expr) -> usize {
     let mut arity = 0;
-    while let Node::Pi(_, b) = t.nodes[e as usize] {
+    loop {
+        e = match t.nodes[e as usize] {
+            Node::Pi(_, b) => b,
+            _ => return arity,
+        };
         arity += 1;
-        e = b;
     }
-    arity
 }
 /// Locals for the first `np` binders of `ty`.
 fn param_locals(ck: &mut Checker<'_>, mut ty: Expr, np: usize) -> Result<Vec<Expr>> {
@@ -1617,13 +1714,16 @@ impl Nested {
                     return Ok(input.t.apps(aux, &args[np..]));
                 }
                 let mut result = None;
-                for &j in all {
+                let mut at = 0;
+                while at < all.len() {
+                    let j = all[at];
                     let aux = self.add_auxiliary(input, j, &us, &args[..np])?;
                     if j == n {
                         let aux = input.t.constant(aux, &self.levels);
                         let aux = input.t.apps(aux, &self.params);
                         result = Some(input.t.apps(aux, &args[np..]));
                     }
+                    at += 1;
                 }
                 return result.ok_or_else(|| "nested mutual group missing its member".into());
             }

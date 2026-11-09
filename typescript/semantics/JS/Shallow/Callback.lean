@@ -65,6 +65,26 @@ theorem KeepsBut.trans_nil {s s' s'' : State} {owned : List Loc} (h : KeepsBut s
 theorem KeepsBut.nil_owned {s s' : State} {owned : List Loc} (h : KeepsBut s s' []) : KeepsBut s s' owned :=
   ⟨h.objs_size, h.envs_size, fun l hl _ => h.obj l hl (by simp), h.env, h.intrinsics, h.globalEnv, h.proto⟩
 
+/-- A later world that keeps every cell of the state and its host. -/
+structure ExtendsH (s s' : State) : Prop extends Extends s s' where
+  host : s'.host = s.host
+
+theorem ExtendsH.refl (s : State) : ExtendsH s s := ⟨Extends.refl s, rfl⟩
+
+theorem ExtendsH.trans {s s' s'' : State} (h : ExtendsH s s') (h' : ExtendsH s' s'') : ExtendsH s s'' :=
+  ⟨h.toExtends.trans h'.toExtends, h'.host.trans h.host⟩
+
+theorem ExtendsH.pushObj {s : State} (o : Obj) : ExtendsH s { s with objs := s.objs.push o } :=
+  ⟨Extends.pushObj o, rfl⟩
+
+theorem ExtendsH.pushEnv {s : State} (r : EnvRec) : ExtendsH s { s with envs := s.envs.push r } :=
+  ⟨Extends.pushEnv r, rfl⟩
+
+theorem RepL.extendH {σ ν : Type} [VarNames ν] [Vars σ ν] {Δ : Fn ν} {L : ν → Loc} {Es : List EnvLoc}
+    {scs : List (Scope ν)} {s : σ} {st st' : State} (h : RepL Δ L Es scs s st) (hw : World st')
+    (hx : ExtendsH st st') : RepL Δ L Es scs s st' :=
+  h.extend hw hx.toExtends hx.host
+
 /-! ## Callbacks -/
 
 /-- An argument of a callback: a primitive is its encoding, an array of primitives an object
@@ -101,7 +121,7 @@ structure Callback {α β : Type} [Args α] [Prim β] (s₀ : State) (owned : Li
   call : ∀ s, World s → KeepsBut s₀ s owned → ∀ a vs thisV, Args.rel s a vs → thisV.Valid s →
     (∀ v ∈ vs, v.Valid s) →
     Total (callFunction · (.object l) thisV vs)
-      ⟨fun v s' => v = Enc.enc (m a) ∧ World s' ∧ Extends s s', fun _ _ => False⟩ s
+      ⟨fun v s' => v = Enc.enc (m a) ∧ World s' ∧ ExtendsH s s', fun _ _ => False⟩ s
 
 section callback
 
@@ -130,7 +150,7 @@ def ElemCallback {α β : Type} [Prim α] [Prim β] (s₀ : State) (l a : Loc) (
   ∀ s, World s → KeepsBut s₀ s [] → DenseArray s a (xs.toList.map Enc.enc) → ∀ k (hk : k < xs.size) thisV,
     thisV.Valid s →
     Total (callFunction · (.object l) thisV [Enc.enc xs[k], .number (.ofNat k), .object a])
-      ⟨fun v s' => v = Enc.enc (f xs[k] k) ∧ World s' ∧ Extends s s', fun _ _ => False⟩ s
+      ⟨fun v s' => v = Enc.enc (f xs[k] k) ∧ World s' ∧ ExtendsH s s', fun _ _ => False⟩ s
 
 section elem
 
@@ -178,10 +198,10 @@ variable {α β : Type} [Prim α] [Prim β]
 /-- The call of the callback on the element at `i` of a dense array, as `Array.prototype` methods
 make it: the element, the index and the array. -/
 theorem total_elemCall {γ : Type} {s₀ st : State} {l cl : Loc} {xs : Array α} {f : α → Nat → β}
-    (hcb : ElemCallback s₀ cl l xs f) (hw : World st) (hx : Extends s₀ st)
+    (hcb : ElemCallback s₀ cl l xs f) (hw : World st) (hx : ExtendsH s₀ st)
     (hd : DenseArray st l (xs.toList.map Enc.enc)) {i : Nat} (hi : i < xs.size) {thisV : Value}
     (hthis : thisV.Valid st) {g : Nat → Value → Value → M γ} {Q : Post γ}
-    (hg : ∀ st', World st' → Extends st st' → Total (fun k => g k (Enc.enc xs[i]) (Enc.enc (f xs[i] i))) Q st') :
+    (hg : ∀ st', World st' → ExtendsH st st' → Total (fun k => g k (Enc.enc xs[i]) (Enc.enc (f xs[i] i))) Q st') :
     Total (fun k => Builtins.Array.getIndex (callFunction (k + 1)) l i >>= fun value =>
       callValue (callFunction (k + 1)) (.object cl) thisV [value, Builtins.Array.num i, .object l] >>=
         fun mapped => g k value mapped) Q st := by
@@ -194,7 +214,7 @@ theorem total_elemCall {γ : Type} {s₀ st : State} {l cl : Loc} {xs : Array α
   simp only [hval, Builtins.Array.num, callValue, bind_assoc]
   refine Total.bind_run (fun _ => run_isCallable_closure ho' hc) ?_
   simp only [↓reduceIte]
-  refine Total.bind (Total.succ (Total.mono (hcb.2 st hw (KeepsBut.of_extends hx) hd i hi thisV hthis)
+  refine Total.bind (Total.succ (Total.mono (hcb.2 st hw (KeepsBut.of_extends hx.toExtends) hd i hi thisV hthis)
     (fun v st' hv => ?_) (fun _ _ h => h.elim)))
   obtain ⟨rfl, hw', hx'⟩ := hv
   exact hg st' hw' hx'
@@ -208,10 +228,10 @@ theorem run_hasIndex_dense {st : State} {l : Loc} {vals : List Value} (hw : Worl
 
 /-- Defining the next index of an array the call allocated after `s₀`, of length `n`, keeps a world. -/
 theorem createIndex_next {s₀ st : State} {R n : Nat} {vals : List Value} {v : Value}
-    (hw₀ : World s₀) (hx : Extends s₀ st) (hw : World st) (hR : st.obj? R = some (arrayPrefix st.intrinsics.arrayPrototype n vals))
+    (hw₀ : World s₀) (hx : ExtendsH s₀ st) (hw : World st) (hR : st.obj? R = some (arrayPrefix st.intrinsics.arrayPrototype n vals))
     (hRge : s₀.objs.size ≤ R) (hlen : vals.length < 2^32 - 1) (hvals : ∀ w ∈ vals, w.Valid st) (hv : v.Valid st) (k : Nat) :
     let st' : State := { st with objs := st.objs.set! R (arrayPrefix st.intrinsics.arrayPrototype (max n (vals.length + 1)) (vals ++ [v])) }
-    run (Builtins.Array.createIndex (callFunction k) R vals.length v) st = (.ok (), st') ∧ World st' ∧ Extends s₀ st' := by
+    run (Builtins.Array.createIndex (callFunction k) R vals.length v) st = (.ok (), st') ∧ World st' ∧ ExtendsH s₀ st' := by
   intro st'
   have hrun := run_createDataProperty_next (call := callFunction k) (v := v) hR hlen
   refine ⟨by simp [Builtins.Array.createIndex, createDataPropertyOrThrow, run_bind, hrun, st'], ?_⟩
@@ -227,7 +247,8 @@ theorem createIndex_next {s₀ st : State} {R n : Nat} {vals : List Value} {v : 
       have := (hw.cells.objs R _ hR).kind
       simp only [KindWF, arrayPrefix] at this
       omega
-  exact World.setObj hw₀ hx hw.cells hRge hwf
+  obtain ⟨hw', hx'⟩ := World.setObj hw₀ hx.toExtends hw.cells hRge hwf
+  exact ⟨hw', hx', hx.host⟩
 
 /-! ### Models -/
 
@@ -306,7 +327,7 @@ theorem total_filter {s : State} {l cl : Loc} {xs : Array α} {f : α → Nat �
     (rest : List Value) (hthis : (arg rest 0).Valid s) :
     Total (fun k => Builtins.Array.iterate "filter" (callFunction k) (.object l) (.object cl :: rest))
       ⟨fun v s' => v = .object s.objs.size ∧ DenseArray s' s.objs.size ((filterI xs f).toList.map Enc.enc) ∧
-        World s' ∧ Extends s s', fun _ _ => False⟩ s := by
+        World s' ∧ ExtendsH s s', fun _ _ => False⟩ s := by
   have hn := hd.length_le hw
   simp only [List.length_map, Array.length_toList] at hn
   obtain ⟨o, c, ho, hc⟩ := hcb.1
@@ -325,10 +346,10 @@ theorem total_filter {s : State} {l cl : Loc} {xs : Array α} {f : α → Nat �
   simp only [Std.Legacy.Range.forIn_eq_forIn_range', Std.Legacy.Range.size, Nat.sub_zero, Nat.add_sub_cancel,
     Nat.div_one]
   let I : Nat → Option Value × Nat → State → Prop := fun i b st =>
-    b = (none, (filterUpTo xs f i).size) ∧ World st ∧ Extends s st ∧
+    b = (none, (filterUpTo xs f i).size) ∧ World st ∧ ExtendsH s st ∧
       DenseArray st R ((filterUpTo xs f i).toList.map Enc.enc)
   refine Total.forIn_range' _ I xs.size 0 (none, 0) s1
-    ⟨rfl, hw1, Extends.pushObj _, by simp [DenseArray, s1, R, filterUpTo, denseArray, State.obj?]⟩ ?_ ?_
+    ⟨rfl, hw1, ExtendsH.pushObj _, by simp [DenseArray, s1, R, filterUpTo, denseArray, State.obj?]⟩ ?_ ?_
   · intro i b st hi ⟨hb, hwst, hxst, hR⟩
     subst hb
     simp only [Nat.zero_add]
@@ -361,7 +382,7 @@ theorem total_map {s : State} {l cl : Loc} {xs : Array α} {f : α → Nat → �
     (rest : List Value) (hthis : (arg rest 0).Valid s) :
     Total (fun k => Builtins.Array.iterate "map" (callFunction k) (.object l) (.object cl :: rest))
       ⟨fun v s' => v = .object s.objs.size ∧ DenseArray s' s.objs.size ((mapI xs f).toList.map Enc.enc) ∧
-        World s' ∧ Extends s s', fun _ _ => False⟩ s := by
+        World s' ∧ ExtendsH s s', fun _ _ => False⟩ s := by
   have hn := hd.length_le hw
   simp only [List.length_map, Array.length_toList] at hn
   obtain ⟨o, c, ho, hc⟩ := hcb.1
@@ -381,10 +402,10 @@ theorem total_map {s : State} {l cl : Loc} {xs : Array α} {f : α → Nat → �
   simp only [Std.Legacy.Range.forIn_eq_forIn_range', Std.Legacy.Range.size, Nat.sub_zero, Nat.add_sub_cancel,
     Nat.div_one]
   let I : Nat → Option Value × Nat → State → Prop := fun i b st =>
-    b = (none, 0) ∧ World st ∧ Extends s st ∧
+    b = (none, 0) ∧ World st ∧ ExtendsH s st ∧
       st.obj? R = some (arrayPrefix st.intrinsics.arrayPrototype xs.size ((mapUpTo xs f i).toList.map Enc.enc))
   refine Total.forIn_range' _ I xs.size 0 (none, 0) s1
-    ⟨rfl, hw1, Extends.pushObj _, by simp [s1, R, mapUpTo, State.obj?]⟩ ?_ ?_
+    ⟨rfl, hw1, ExtendsH.pushObj _, by simp [s1, R, mapUpTo, State.obj?]⟩ ?_ ?_
   · intro i b st hi ⟨hb, hwst, hxst, hR⟩
     subst hb
     simp only [Nat.zero_add]
@@ -414,7 +435,7 @@ theorem total_some {s : State} {l cl : Loc} {xs : Array α} {f : α → Nat → 
     (hw : World s) (hd : DenseArray s l (xs.toList.map Enc.enc)) (hcb : ElemCallback s cl l xs f)
     (rest : List Value) (hthis : (arg rest 0).Valid s) :
     Total (fun k => Builtins.Array.iterate "some" (callFunction k) (.object l) (.object cl :: rest))
-      ⟨fun v s' => v = Enc.enc (someI xs f) ∧ World s' ∧ Extends s s', fun _ _ => False⟩ s := by
+      ⟨fun v s' => v = Enc.enc (someI xs f) ∧ World s' ∧ ExtendsH s s', fun _ _ => False⟩ s := by
   have hn := hd.length_le hw
   simp only [List.length_map, Array.length_toList] at hn
   obtain ⟨o, c, ho, hc⟩ := hcb.1
@@ -430,8 +451,8 @@ theorem total_some {s : State} {l cl : Loc} {xs : Array α} {f : α → Nat → 
   simp only [Std.Legacy.Range.forIn_eq_forIn_range', Std.Legacy.Range.size, Nat.sub_zero, Nat.add_sub_cancel,
     Nat.div_one]
   let I : Nat → Option Value × Nat → State → Prop := fun i b st =>
-    b = (none, 0) ∧ World st ∧ Extends s st ∧ findIdxUpTo xs f i = none
-  refine Total.forIn_range' _ I xs.size 0 (none, 0) s ⟨rfl, hw, Extends.refl s, rfl⟩ ?_ ?_
+    b = (none, 0) ∧ World st ∧ ExtendsH s st ∧ findIdxUpTo xs f i = none
+  refine Total.forIn_range' _ I xs.size 0 (none, 0) s ⟨rfl, hw, ExtendsH.refl s, rfl⟩ ?_ ?_
   · intro i b st hi ⟨hb, hwst, hxst, hR⟩
     subst hb
     simp only [Nat.zero_add]
@@ -457,7 +478,7 @@ theorem total_every {s : State} {l cl : Loc} {xs : Array α} {f : α → Nat →
     (hw : World s) (hd : DenseArray s l (xs.toList.map Enc.enc)) (hcb : ElemCallback s cl l xs f)
     (rest : List Value) (hthis : (arg rest 0).Valid s) :
     Total (fun k => Builtins.Array.iterate "every" (callFunction k) (.object l) (.object cl :: rest))
-      ⟨fun v s' => v = Enc.enc (everyI xs f) ∧ World s' ∧ Extends s s', fun _ _ => False⟩ s := by
+      ⟨fun v s' => v = Enc.enc (everyI xs f) ∧ World s' ∧ ExtendsH s s', fun _ _ => False⟩ s := by
   have hn := hd.length_le hw
   simp only [List.length_map, Array.length_toList] at hn
   obtain ⟨o, c, ho, hc⟩ := hcb.1
@@ -473,8 +494,8 @@ theorem total_every {s : State} {l cl : Loc} {xs : Array α} {f : α → Nat →
   simp only [Std.Legacy.Range.forIn_eq_forIn_range', Std.Legacy.Range.size, Nat.sub_zero, Nat.add_sub_cancel,
     Nat.div_one]
   let I : Nat → Option Value × Nat → State → Prop := fun i b st =>
-    b = (none, 0) ∧ World st ∧ Extends s st ∧ findIdxUpTo xs (fun x k => !f x k) i = none
-  refine Total.forIn_range' _ I xs.size 0 (none, 0) s ⟨rfl, hw, Extends.refl s, rfl⟩ ?_ ?_
+    b = (none, 0) ∧ World st ∧ ExtendsH s st ∧ findIdxUpTo xs (fun x k => !f x k) i = none
+  refine Total.forIn_range' _ I xs.size 0 (none, 0) s ⟨rfl, hw, ExtendsH.refl s, rfl⟩ ?_ ?_
   · intro i b st hi ⟨hb, hwst, hxst, hR⟩
     subst hb
     simp only [Nat.zero_add]
@@ -500,7 +521,7 @@ theorem total_find {s : State} {l cl : Loc} {xs : Array α} {f : α → Nat → 
     (hw : World s) (hd : DenseArray s l (xs.toList.map Enc.enc)) (hcb : ElemCallback s cl l xs f)
     (rest : List Value) (hthis : (arg rest 0).Valid s) :
     Total (fun k => Builtins.Array.iterate "find" (callFunction k) (.object l) (.object cl :: rest))
-      ⟨fun v s' => v = Enc.enc (findI xs f) ∧ World s' ∧ Extends s s', fun _ _ => False⟩ s := by
+      ⟨fun v s' => v = Enc.enc (findI xs f) ∧ World s' ∧ ExtendsH s s', fun _ _ => False⟩ s := by
   have hn := hd.length_le hw
   simp only [List.length_map, Array.length_toList] at hn
   obtain ⟨o, c, ho, hc⟩ := hcb.1
@@ -516,8 +537,8 @@ theorem total_find {s : State} {l cl : Loc} {xs : Array α} {f : α → Nat → 
   simp only [Std.Legacy.Range.forIn_eq_forIn_range', Std.Legacy.Range.size, Nat.sub_zero, Nat.add_sub_cancel,
     Nat.div_one]
   let I : Nat → Option Value × Nat → State → Prop := fun i b st =>
-    b = (none, 0) ∧ World st ∧ Extends s st ∧ findIdxUpTo xs f i = none
-  refine Total.forIn_range' _ I xs.size 0 (none, 0) s ⟨rfl, hw, Extends.refl s, rfl⟩ ?_ ?_
+    b = (none, 0) ∧ World st ∧ ExtendsH s st ∧ findIdxUpTo xs f i = none
+  refine Total.forIn_range' _ I xs.size 0 (none, 0) s ⟨rfl, hw, ExtendsH.refl s, rfl⟩ ?_ ?_
   · intro i b st hi ⟨hb, hwst, hxst, hR⟩
     subst hb
     simp only [Nat.zero_add]
@@ -543,7 +564,7 @@ theorem total_findIndex {s : State} {l cl : Loc} {xs : Array α} {f : α → Nat
     (hw : World s) (hd : DenseArray s l (xs.toList.map Enc.enc)) (hcb : ElemCallback s cl l xs f)
     (rest : List Value) (hthis : (arg rest 0).Valid s) :
     Total (fun k => Builtins.Array.iterate "findIndex" (callFunction k) (.object l) (.object cl :: rest))
-      ⟨fun v s' => v = Enc.enc (findIndexI xs f) ∧ World s' ∧ Extends s s', fun _ _ => False⟩ s := by
+      ⟨fun v s' => v = Enc.enc (findIndexI xs f) ∧ World s' ∧ ExtendsH s s', fun _ _ => False⟩ s := by
   have hn := hd.length_le hw
   simp only [List.length_map, Array.length_toList] at hn
   obtain ⟨o, c, ho, hc⟩ := hcb.1
@@ -558,8 +579,8 @@ theorem total_findIndex {s : State} {l cl : Loc} {xs : Array α} {f : α → Nat
   simp only [Std.Legacy.Range.forIn_eq_forIn_range', Std.Legacy.Range.size, Nat.sub_zero, Nat.add_sub_cancel,
     Nat.div_one]
   let I : Nat → Option Value × Nat → State → Prop := fun i b st =>
-    b = (none, 0) ∧ World st ∧ Extends s st ∧ findIdxUpTo xs f i = none
-  refine Total.forIn_range' _ I xs.size 0 (none, 0) s ⟨rfl, hw, Extends.refl s, rfl⟩ ?_ ?_
+    b = (none, 0) ∧ World st ∧ ExtendsH s st ∧ findIdxUpTo xs f i = none
+  refine Total.forIn_range' _ I xs.size 0 (none, 0) s ⟨rfl, hw, ExtendsH.refl s, rfl⟩ ?_ ?_
   · intro i b st hi ⟨hb, hwst, hxst, hR⟩
     subst hb
     simp only [Nat.zero_add]
@@ -588,7 +609,7 @@ def ReduceCallback (s₀ : State) (l a : Loc) (xs : Array α) (g : β → α →
   (∃ o c, s₀.obj? l = some o ∧ o.kind = .closure c) ∧
   ∀ s, World s → KeepsBut s₀ s [] → DenseArray s a (xs.toList.map Enc.enc) → ∀ (acc : β) k (hk : k < xs.size),
     Total (callFunction · (.object l) .undefined [Enc.enc acc, Enc.enc xs[k], .number (.ofNat k), .object a])
-      ⟨fun v s' => v = Enc.enc (g acc xs[k] k) ∧ World s' ∧ Extends s s', fun _ _ => False⟩ s
+      ⟨fun v s' => v = Enc.enc (g acc xs[k] k) ∧ World s' ∧ ExtendsH s s', fun _ _ => False⟩ s
 
 theorem Callback.reduce2 {s₀ : State} {l a : Loc} {xs : Array α} {m : β × α → β} (h : Callback s₀ [] l m) :
     ReduceCallback s₀ l a xs fun acc x _ => m (acc, x) :=
@@ -627,7 +648,7 @@ theorem total_reduce {s : State} {l cl : Loc} {xs : Array α} {g : β → α →
     (hw : World s) (hd : DenseArray s l (xs.toList.map Enc.enc)) (hcb : ReduceCallback s cl l xs g)
     (rest : List Value) :
     Total (fun k => Builtins.Array.reduce false (callFunction k) (.object l) (.object cl :: Enc.enc init :: rest))
-      ⟨fun v s' => v = Enc.enc (reduceI xs g init) ∧ World s' ∧ Extends s s', fun _ _ => False⟩ s := by
+      ⟨fun v s' => v = Enc.enc (reduceI xs g init) ∧ World s' ∧ ExtendsH s s', fun _ _ => False⟩ s := by
   have hn := hd.length_le hw
   simp only [List.length_map, Array.length_toList] at hn
   obtain ⟨o, c, ho, hc⟩ := hcb.1
@@ -641,8 +662,8 @@ theorem total_reduce {s : State} {l cl : Loc} {xs : Array α} {g : β → α →
   simp only [Std.Legacy.Range.forIn_eq_forIn_range', Std.Legacy.Range.size, Nat.sub_zero, Nat.add_sub_cancel,
     Nat.div_one]
   let I : Nat → Bool × Value → State → Prop := fun i b st =>
-    b = (true, Enc.enc (foldUpTo xs g init i)) ∧ World st ∧ Extends s st
-  refine Total.forIn_range' _ I xs.size 0 _ s ⟨rfl, hw, Extends.refl s⟩ ?_ ?_
+    b = (true, Enc.enc (foldUpTo xs g init i)) ∧ World st ∧ ExtendsH s st
+  refine Total.forIn_range' _ I xs.size 0 _ s ⟨rfl, hw, ExtendsH.refl s⟩ ?_ ?_
   · intro i b st hi ⟨hb, hwst, hxst⟩
     subst hb
     simp only [Nat.zero_add]
@@ -654,7 +675,7 @@ theorem total_reduce {s : State} {l cl : Loc} {xs : Array α} {g : β → α →
     refine Total.bind_run (fun _ => run_getProp (hdst.getPropP_index hlen hil)) ?_
     have hval : (xs.toList.map Enc.enc)[i] = Enc.enc xs[i] := by simp
     simp only [hval, Builtins.Array.num]
-    refine Total.bind (Total.mono (hcb.2 st hwst (KeepsBut.of_extends hxst) hdst _ i hi)
+    refine Total.bind (Total.mono (hcb.2 st hwst (KeepsBut.of_extends hxst.toExtends) hdst _ i hi)
       (fun v st' hv => ?_) (fun _ _ h => h.elim))
     obtain ⟨rfl, hw', hx'⟩ := hv
     exact Total.pure ⟨by simp [foldUpTo, hi], hw', hxst.trans hx'⟩

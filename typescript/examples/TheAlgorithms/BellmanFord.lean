@@ -644,7 +644,7 @@ theorem bellmanFord_correct {realm s : State} {menv : EnvLoc} {bellmanFordL arra
     (hg : (SVal.nest (Nest.of g)).Holds s graphL) (hgl : realm.objs.size ≤ graphL)
     (hgi : ∀ m ∈ (SVal.nest (Nest.of g)).inner s graphL, realm.objs.size ≤ m) :
     ∃ r, Total (callFunction · (.object bellmanFordL) .undefined [.object graphL, .number (.ofInt start)])
-        (CallPost s realm [] (fun v st' => Ret.rel s [graphL] r v st') False) s ∧ BFResult g start r := by
+        (CallPost s realm [] (fun v st' => Ret.rel s [graphL] r v st') False s.host) s ∧ BFResult g start r := by
   obtain ⟨r, hm, hr⟩ := bellmanFord_model g start W hs hsz hwf hb
   exact ⟨r, «bellmanFord_link» hm s graphL hW hR hx henv hg hgl hgi (by omega), hr⟩
 

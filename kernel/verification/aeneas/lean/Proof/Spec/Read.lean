@@ -11,9 +11,16 @@ namespace Kernel.Proof.Spec
 
 noncomputable section
 
+/-- The logical contents of a frozen base: ordinary values or the immutable
+packed sequence followed by its frozen append suffix. -/
+def baseData (base : storage.Base α) : List α :=
+  match base.flat with
+  | none => base.values.val
+  | some flat => (show List α from flat.pages) ++ flat.tail.val
+
 /-- The logical contents of an arena, independent of freezing and private suffixes. -/
 def arenaData (a : verified_arena.Arena α) : List α :=
-  (alloc.sync.Arc.deref a.base).val ++ a.tail.val
+  baseData (alloc.sync.Arc.deref a.base) ++ a.tail.val
 
 /-- Append-only growth: every occupied index retains its value. -/
 def ArenaExtends (a b : verified_arena.Arena α) : Prop :=
@@ -228,9 +235,10 @@ structure ScratchPreserves (foot : ReadFootprint) (t t' : term.Terms)
 
 /-- The declaration-map lookup used by the generated environment API, before error formatting. -/
 def lookupDecl (e : env.Environment) (n : Std.U32) : Result (Option env.Decl) :=
-  std.collections.hash.map.HashMap.get core.cmp.EqU32 U32.Insts.CoreHashHash
-    rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-    (core.borrow.Borrow.Blanket Std.U32) U32.Insts.CoreHashHash core.cmp.EqU32 e.decls n
+  storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
+    U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash
+    core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+    (core.borrow.Borrow.Blanket Std.U32) e.decls n
 
 /-- Reading a name directly into con-leche's structural name type. -/
 def CNameReads (e : env.Environment) (i : Std.U32) (n : ConLeche.Name) : Prop :=

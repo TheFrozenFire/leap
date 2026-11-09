@@ -1,0 +1,142 @@
+//! Reading an export without checking it: Mathlib's declarations are
+//! trusted (stock Lean checked them), so only the gate's own declarations
+//! go through the kernel.
+use super::*;
+
+impl Input {
+    /// Like `read`, but definitions, theorems, axioms and opaque constants
+    /// are added without checking. Safe inductive types and quotients use
+    /// their validators. Unsafe inductive packages retain their exported
+    /// signatures as unsafe axioms, with no structural reduction rules.
+    pub fn read_trusted(&mut self, input: impl Read + Send, size: Option<u64>) -> Result<()> {
+        self.transaction_ready()?;
+        let result = self.read_trusted_inner(input, size);
+        self.transaction_result(result)
+    }
+    fn read_trusted_inner(&mut self, input: impl Read + Send, size: Option<u64>) -> Result<()> {
+        if let Some(size) = size {
+            let nodes = usize::try_from(size / 48).unwrap_or(usize::MAX);
+            self.t.reserve(nodes);
+            self.exprs.dense.reserve(nodes);
+        }
+        let mut doc = crate::json::Document::default();
+        crate::ingest::lines(input, |line_no, rest| {
+            if line_no > 1 {
+                if let Some(len) = self.fast_line(rest) {
+                    return Ok(len);
+                }
+                if let Some((d, _, _, len)) = self.fast_declaration(rest) {
+                    return self
+                        .trusted_declaration(d)
+                        .map(|()| len)
+                        .map_err(|e| e.context(&format!("line {line_no}")));
+                }
+            }
+            let len = memchr::memchr(b'\n', rest).unwrap_or(rest.len());
+            let line = std::str::from_utf8(&rest[..len]).map_err(|_| "input is not valid UTF-8")?;
+            let record = crate::ingest::decode(&mut doc, line);
+            let result = if line_no == 1 {
+                record.and_then(metadata)
+            } else {
+                record.and_then(|r| match r {
+                    Record::Other(v) => self.trusted_record(v),
+                    r => self.commit(r),
+                })
+            };
+            result
+                .map(|()| len)
+                .map_err(|e| e.context(&format!("line {line_no}")))
+        })?;
+        self.flush()
+    }
+
+    fn trusted_declaration(&mut self, d: Decl) -> Result<()> {
+        self.trusted_entry(d)?;
+        self.count += 1;
+        Ok(())
+    }
+
+    fn trusted_entry(&mut self, d: Decl) -> Result<()> {
+        if self.env.decls.contains_key(&d.name) {
+            return Err(
+                format!("duplicate declaration {}", self.env.names[d.name as usize]).into(),
+            );
+        }
+        self.env.insert(d)?;
+        Ok(())
+    }
+
+    fn trusted_record(&mut self, v: Value<'_>) -> Result<()> {
+        if let Some(block) = v.get("inductive") {
+            if self.trusted_unsafe_inductive(block)? {
+                self.count += 1;
+                return Ok(());
+            }
+        }
+        if v.get("inductive").is_some() || v.get("quot").is_some() {
+            return self.record(v);
+        }
+        for key in ["axiom", "def", "opaque", "thm"] {
+            if let Some(v) = v.get(key) {
+                let kind = if key == "def" {
+                    let value = self.expr(v.field("value")?)?;
+                    let h = v.field("hints")?;
+                    let hint = h.as_str().ok();
+                    let hints = if hint.as_deref() == Some("abbrev") {
+                        Hints::Abbrev
+                    } else if hint.as_deref() == Some("opaque") {
+                        Hints::Opaque
+                    } else {
+                        Hints::Regular(
+                            u32::try_from(uint(h, "regular")?)
+                                .map_err(|_| "definition height too big")?,
+                        )
+                    };
+                    Kind::Definition { value, hints }
+                } else if key == "axiom" {
+                    Kind::Axiom
+                } else {
+                    Kind::Opaque
+                };
+                let mut d = self.base_decl(v, kind)?;
+                if key == "def" {
+                    match &*v.field("safety")?.as_str()? {
+                        "safe" => {}
+                        "unsafe" => d.unsafe_ = true,
+                        "partial" => d.partial = true,
+                        _ => return Err("unknown definition safety".into()),
+                    }
+                }
+                return self.trusted_declaration(d);
+            }
+        }
+        Err("unknown record".into())
+    }
+
+    /// Unsafe packages are uninterpreted: the evaluator sees ordinary opaque
+    /// heads, never constructors, inductive metadata or iota rules. Every
+    /// signature in the package is tainted, even if its export flag is safe.
+    fn trusted_unsafe_inductive(&mut self, block: Value<'_>) -> Result<bool> {
+        exactly(block, &["types", "ctors", "recs"])?;
+        let mut unsafe_ = false;
+        for key in ["types", "ctors", "recs"] {
+            for record in block.field(key)?.elements()? {
+                unsafe_ |= flag(record, "isUnsafe")?;
+            }
+        }
+        if !unsafe_ {
+            return Ok(false);
+        }
+        for key in ["types", "ctors", "recs"] {
+            for record in block.field(key)?.elements()? {
+                let mut d = self.base_decl(record, Kind::Axiom)?;
+                d.unsafe_ = true;
+                self.trusted_entry(d)?;
+            }
+        }
+        Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests;

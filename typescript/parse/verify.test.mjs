@@ -364,3 +364,81 @@ export function loopFacts(xs: number[], target: number): number {
     rmSync(dir, { recursive: true });
   }
 });
+
+test('a function that calls Math.random, directly or through a callee, takes the random stream; Math.random in an arrow function or a module with classes is rejected', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'leap-verify-'));
+  try {
+    const dice = join(dir, 'dice.ts');
+    writeFileSync(dice, 'export function roll(n: number): number {\n  return Math.floor(Math.random() * n)\n}\nexport function twice(n: number): number {\n  const a = roll(n)\n  const b = roll(n)\n  return a + b\n}\nexport function double(n: number): number {\n  return n + n\n}\n');
+    const output = generate(dice, new Map());
+    assert.match(output, /def «roll» \(«n» : JS\.Number\) \(«#rand» : JS\.Shallow\.Rand\)/);
+    assert.match(output, /def «twice» \(«n» : JS\.Number\) \(«#rand» : JS\.Shallow\.Rand\)/);
+    assert.match(output, /def «double» \(«n» : JS\.Number\) : Option/);
+    for (const [name, text, diagnostic] of [
+      ['arrow', 'export function below(xs: number[]): number[] {\n  return xs.filter(x => x < Math.random())\n}\n', /arrow\.ts:2:29: unknown variable Math/],
+      ['classes', 'class C { x = 0 }\nexport function roll(): number {\n  return Math.random()\n}\n', /Math\.random is supported in modules without classes/],
+    ]) {
+      const file = join(dir, `${name}.ts`);
+      writeFileSync(file, text);
+      assert.throws(() => generate(file, new Map()), error => {
+        assert.match(error.message, diagnostic);
+        return true;
+      });
+    }
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});
+
+test('a class holding an array of pairs has models and contracts without links; a loop measure may call a @spec method; calls in loops without invariants have no call obligations', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'leap-verify-'));
+  try {
+    const file = join(dir, 'pairs.ts');
+    writeFileSync(file, `export class Pairs {
+  items: [number, number][]
+
+  constructor() {
+    this.items = []
+  }
+
+  /** @spec */
+  size(): number {
+    return this.items.length
+  }
+
+  /** @requires this.items.length < 4294967295 */
+  add(p: [number, number]): void {
+    this.items.push(p)
+  }
+
+  /** @requires this.items.length > 0 */
+  take(): [number, number] {
+    const last = this.items[this.items.length - 1]
+    this.items.pop()
+    return last
+  }
+}
+
+export function drain(n: number): number {
+  const q = new Pairs()
+  q.add([n, 0])
+  let total = 0
+  /** @decreases q.size() */
+  while (q.size() > 0) {
+    const x = q.take()[0]
+    total = total + x
+  }
+  return total
+}
+`);
+    const output = generate(file, new Map());
+    assert.match(output, /structure «Pairs» where\n  «items» : Array \(\(JS\.Number × JS\.Number\)\)/);
+    assert.match(output, /def «Pairs\.take» \(«this» : «Pairs»\) : Option \(\(JS\.Number × JS\.Number\) × «Pairs»\)/);
+    assert.match(output, /SM\.whileLoop \[\] \(fun \(s : State\) => \(\(\(\(«Pairs\.size» s\.«q»\)\)\.getD default\)\)\.toNat\)/);
+    assert.doesNotMatch(output, /theorem «[^»]*_link»/);
+    assert.match(output, /ts_obligation «drain»\.«Pairs\.add_1»\.requires /);
+    assert.doesNotMatch(output, /ts_obligation «drain»\.«Pairs\.take_1»\.requires /);
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});

@@ -169,7 +169,7 @@ impl<H: Host> Q<'_, H> {
         match stx {
             Stx::Missing => Ok(Syntax::missing()),
             Stx::Atom(_, v) => Ok(Syntax(Rc::new(Node::Atom(v.clone())))),
-            Stx::Ident(_, _, n) => Ok(Syntax::ident(*n)),
+            Stx::Ident(_, _, n, pre) => Ok(Syntax(Rc::new(Node::Ident(*n, pre.clone())))),
             Stx::Node(_, k, args) => {
                 if self.is_quot(stx) {
                     return self.stx_quot_expand(stx);
@@ -335,7 +335,7 @@ impl<H: Host> Q<'_, H> {
     fn quote_syntax(&mut self, stx: &Stx) -> R<Syntax> {
         let info = Syntax::ident(self.h.quot_var("info"));
         match stx {
-            Stx::Ident(_, (a, b), val) => {
+            Stx::Ident(_, (a, b), val, own) => {
                 let raw = self.h.source()[*a as usize..*b as usize].to_string();
                 let mut pre = Vec::new();
                 for (c, fields) in self.h.resolve_global(*val) {
@@ -356,6 +356,21 @@ impl<H: Host> Q<'_, H> {
                 for ns in self.h.resolve_namespace(*val) {
                     let n = self.q_name(ns);
                     pre.push(self.capp("Lean.Syntax.Preresolved.namespace", vec![n]));
+                }
+                // Then the names the identifier was preresolved to already.
+                for p in own {
+                    pre.push(match p {
+                        Pre::Namespace(ns) => {
+                            let n = self.q_name(*ns);
+                            self.capp("Lean.Syntax.Preresolved.namespace", vec![n])
+                        }
+                        Pre::Decl(d, fields) => {
+                            let n = self.q_name(*d);
+                            let fs: Vec<Syntax> = fields.iter().map(|f| self.str_lit(f)).collect();
+                            let fs = self.q_list(fs);
+                            self.capp("Lean.Syntax.Preresolved.decl", vec![n, fs])
+                        }
+                    });
                 }
                 let raw = self.str_lit(&raw);
                 let raw = self.capp("String.toRawSubstring'", vec![raw]);
@@ -564,7 +579,7 @@ impl<H: Host> Q<'_, H> {
                 let t = self.antiquot_term(&x);
                 match &t {
                     // `floatOutAntiquotTerms` lifts the others into `let`s.
-                    Stx::Ident(_, _, n) if self.h.st_ref().names.prefix(*n).is_anon() => out.push(*n),
+                    Stx::Ident(_, _, n, _) if self.h.st_ref().names.prefix(*n).is_anon() => out.push(*n),
                     _ if kind_is(self.h, &t, "Lean.Parser.Term.hole") => {}
                     _ => return Err("antiquotation splice with a term other than an identifier".into()),
                 }
@@ -650,7 +665,7 @@ impl<H: Host> Q<'_, H> {
                 Ok(Pat::At(x, Box::new(inner)))
             }
             _ => match p {
-                Stx::Ident(_, _, n) => Ok(Pat::Var(*n)),
+                Stx::Ident(_, _, n, _) => Ok(Pat::Var(*n)),
                 _ => Err(format!("match (syntax) : unexpected pattern kind {}", self.kind(p))),
             },
         }
@@ -777,7 +792,7 @@ impl<H: Host> Q<'_, H> {
                     let c = self.canonical_antiquot(quoted);
                     let t = self.antiquot_term(&c);
                     let b = match &t {
-                        Stx::Ident(_, _, x) => Bind::TSyntax(*x, ks.clone()),
+                        Stx::Ident(_, _, x, _) => Bind::TSyntax(*x, ks.clone()),
                         _ if kind_is(self.h, &t, "Lean.Parser.Term.hole") => Bind::None,
                         _ => return Err("unsupported antiquotation kind in pattern".into()),
                     };
@@ -798,7 +813,7 @@ impl<H: Host> Q<'_, H> {
                         _ => String::new(),
                     };
                     return Ok(Head::Unconditional(match &t {
-                        Stx::Ident(_, _, x) => Bind::Splice(*x, ks, sk, sep),
+                        Stx::Ident(_, _, x, _) => Bind::Splice(*x, ks, sk, sep),
                         _ if kind_is(self.h, &t, "Lean.Parser.Term.hole") => Bind::None,
                         _ => return Err("unsupported antiquotation kind in pattern".into()),
                     }));
@@ -990,7 +1005,7 @@ impl<H: Host> Q<'_, H> {
                         let n = self.num_lit(args.len() as u64);
                         self.capp("Lean.Syntax.matchesNull", vec![d.clone(), n])
                     } else if *ident {
-                        let Stx::Ident(_, _, id) = quoted else { unreachable!() };
+                        let Stx::Ident(_, _, id, _) = quoted else { unreachable!() };
                         let q = self.q_name(*id);
                         self.capp("Lean.Syntax.matchesIdent", vec![d.clone(), q])
                     } else {

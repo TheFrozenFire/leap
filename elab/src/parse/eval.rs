@@ -20,6 +20,9 @@ pub enum Thunk {
     Busy,
 }
 
+/// The error of a parser structure whose function is not one of the `ParserFn`s parsers are made of.
+const OWN_FN: &str = "parser with its own function";
+
 #[derive(Clone)]
 pub enum V {
     Nat(u64),
@@ -370,11 +373,26 @@ impl<'a> Eval<'a> {
                     args.push(a);
                     f = g;
                 }
-                let mut v = self.eval(env, f)?;
-                for &a in args.iter().rev() {
-                    v = self.apply(v, Self::lazy(env, a))?;
+                args.reverse();
+                // A function of parsers (not one of the combinators we have) whose parser we cannot read, its
+                // function being one of its own or its definition beyond our evaluator, runs in Lean; with other
+                // arguments, an application around it does.
+                if self.g.lean.is_some()
+                    && let E::Const(c, _) = self.ex.get(f)
+                    && !self.prims.contains_key(&c)
+                    && self.parser_fn_arity(c) == Some(args.len())
+                {
+                    let r = self.apply_all(env, f, &args);
+                    let own = match &r {
+                        Err(_) => true,
+                        Ok(v) => self.has_own_fn(v)?,
+                    };
+                    if own && let Some(v) = self.lean_app(env, c, &args)? {
+                        return Ok(v);
+                    }
+                    return r;
                 }
-                Ok(v)
+                self.apply_all(env, f, &args)
             }
             E::Lam(..) => Ok(V::Clo(env.clone(), e)),
             E::Let(_, _, val, body, _) => {
@@ -393,6 +411,65 @@ impl<'a> Eval<'a> {
             E::Sort(_) | E::Pi(..) => Ok(V::Erased),
             E::FVar(_) | E::MVar(_) => Err("free variable".into()),
         }
+    }
+
+    fn apply_all(&mut self, env: &Rc<Vec<Th>>, f: Expr, args: &[Expr]) -> R<V> {
+        let mut v = self.eval(env, f)?;
+        for &a in args {
+            v = self.apply(v, Self::lazy(env, a))?;
+        }
+        Ok(v)
+    }
+
+    /// The number of arguments of `c` when it is a function to parsers.
+    fn parser_fn_arity(&self, c: Name) -> Option<usize> {
+        let ci = self.env.get(c)?;
+        if !matches!(ci.kind, Kind::Def { .. }) {
+            return None;
+        }
+        let mut t = ci.ty;
+        let mut n = 0;
+        while let E::Pi(_, _, _, b) = self.ex.get(t) {
+            t = b;
+            n += 1;
+        }
+        match self.ex.get(t) {
+            E::Const(r, _) if n > 0 && (r == self.kn.parser || r == self.kn.trailing_parser) => Some(n),
+            _ => None,
+        }
+    }
+
+    /// Whether `v` is a parser structure around a function of its own.
+    fn has_own_fn(&mut self, v: &V) -> R<bool> {
+        match v {
+            V::App(Head::Ctor(c), args) if *c == self.kn.parser_mk && args.len() == 2 => Ok(!matches!(self.force(&args[1])?, V::Fn(_))),
+            _ => Ok(false),
+        }
+    }
+
+    /// The parser written in Lean `c` applied to `args`, when they are all parsers.
+    fn lean_app(&mut self, env: &Rc<Vec<Th>>, c: Name, args: &[Expr]) -> R<Option<V>> {
+        let mut ps = Vec::new();
+        for &a in args {
+            let v = self.eval(env, a)?;
+            match self.to_parser(v) {
+                Ok(p) => ps.push(p),
+                Err(_) => return Ok(None),
+            }
+        }
+        self.lean_parser(c, ps).map(|p| Some(V::P(p)))
+    }
+
+    /// The node of the parser written in Lean `c` applied to `ps`, made once.
+    fn lean_parser(&mut self, c: Name, ps: Vec<Pid>) -> R<Pid> {
+        if let Some(&p) = self.g.lean_apps.get(&(c, ps.clone())) {
+            return Ok(p);
+        }
+        let lean = self.g.lean.clone().expect("a Lean parser without what runs it");
+        let (h, first, tokens) = lean.eval(c, &ps).map_err(|e| format!("Lean parser {}: {e}", self.names.display(c)))?;
+        let p = self.g.add(P::Lean(h, c, Rc::new(PInfo { first, tokens })));
+        self.g.lean_apps.insert((c, ps), p);
+        Ok(p)
     }
 
     fn proj(&mut self, v: V, i: u32) -> R<V> {
@@ -464,6 +541,12 @@ impl<'a> Eval<'a> {
         self.stack.push(n);
         let r = self.eval(&Rc::new(Vec::new()), value).and_then(|v| self.to_parser(v));
         self.stack.pop();
+        // A parser we cannot read, its function being one of its own or its definition beyond our evaluator,
+        // runs in Lean.
+        let r = match r {
+            Err(e) if self.g.lean.is_some() => self.lean_parser(n, Vec::new()).map_err(|l| format!("{e}; in Lean: {l}")),
+            r => r,
+        };
         match r {
             Ok(p) => self.g.set(hole, P::Alias(p)),
             Err(e) => {
@@ -570,9 +653,22 @@ impl<'a> Eval<'a> {
         let (n, args) = match x {
             Stx::Missing => ("Lean.Syntax.missing", vec![]),
             Stx::Atom(i, v) => ("Lean.Syntax.atom", vec![info(self, *i), V::Str(v.clone())]),
-            Stx::Ident(i, (a, b), v) => {
-                let nil = ctor(self, "List.nil", vec![V::Erased]);
-                ("Lean.Syntax.ident", vec![info(self, *i), substr(self, *a, *b), V::Name(*v), nil])
+            Stx::Ident(i, (a, b), v, pre) => {
+                let mut l = ctor(self, "List.nil", vec![V::Erased]);
+                for p in pre.iter().rev() {
+                    let p = match p {
+                        crate::syntax::Pre::Namespace(ns) => ctor(self, "Lean.Syntax.Preresolved.namespace", vec![V::Name(*ns)]),
+                        crate::syntax::Pre::Decl(n, fs) => {
+                            let mut fl = ctor(self, "List.nil", vec![V::Erased]);
+                            for f in fs.iter().rev() {
+                                fl = ctor(self, "List.cons", vec![V::Erased, V::Str(f.clone()), fl]);
+                            }
+                            ctor(self, "Lean.Syntax.Preresolved.decl", vec![V::Name(*n), fl])
+                        }
+                    };
+                    l = ctor(self, "List.cons", vec![V::Erased, p, l]);
+                }
+                ("Lean.Syntax.ident", vec![info(self, *i), substr(self, *a, *b), V::Name(*v), l])
             }
             Stx::Node(i, k, a) => {
                 let mut l = ctor(self, "List.nil", vec![V::Erased]);
@@ -649,7 +745,7 @@ impl<'a> Eval<'a> {
             V::App(Head::Ctor(c), args) if c == self.kn.parser_mk && args.len() == 2 => {
                 let f = match self.force(&args[1])? {
                     V::Fn(p) => p,
-                    f => return Err(format!("parser with its own function ({}{})", self.show(&f), self.trail.last().map_or(String::new(), |n| format!(", under {}", self.names.display(*n))))),
+                    f => return Err(format!("{OWN_FN} ({}{})", self.show(&f), self.trail.last().map_or(String::new(), |n| format!(", under {}", self.names.display(*n))))),
                 };
                 let info = match self.force(&args[0])? {
                     V::PInfo(q) if q == f => return Ok(f),

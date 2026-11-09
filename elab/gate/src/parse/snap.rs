@@ -10,7 +10,7 @@ impl Snap for IndexMap {
     }
     fn get(r: &mut Rd) -> Self {
         let dense = Snap::get(r);
-        IndexMap { dense, sparse: Snap::get(r) }
+        IndexMap { dense, sparse: Snap::get(r), ..IndexMap::default() }
     }
 }
 

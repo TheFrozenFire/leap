@@ -861,6 +861,127 @@ pub fn match_eqs_check<C: Core>(e: &mut Elab<C>) {
     }
 }
 
+/// `match-congr-check ENV`: for each matcher whose congruence equations some module realized (`m.congr_eq_i`), the
+/// statements leap-elab makes against stock's, up to binder names.
+pub fn match_congr_check<C: Core>(e: &mut Elab<C>) {
+    let mut stock: rustc_hash::FxHashMap<Name, Vec<Name>> = Default::default();
+    let n = e.m.st_ref().names.len() as u32;
+    for i in 0..n {
+        let c = Name(i);
+        if e.m.env().get(c).is_none() {
+            continue;
+        }
+        let Some(last) = e.m.st_ref().names.last_str(c).map(|s| s.to_string()) else { continue };
+        let Some(k) = last.strip_prefix("congr_eq_").and_then(|d| d.parse::<usize>().ok()) else { continue };
+        let m = e.m.st_ref().names.prefix(c);
+        if !e.m.info().matchers.contains_key(&m) {
+            continue;
+        }
+        let v = stock.entry(m).or_default();
+        if v.len() < k {
+            v.resize(k, Name::ANON);
+        }
+        v[k - 1] = c;
+    }
+    let mut ms: Vec<Name> = stock.keys().copied().collect();
+    ms.sort_by_key(|&m| e.m.st_ref().names.display(m));
+    let (mut same, mut differ, mut failed) = (0, 0, 0);
+    let mut reasons: rustc_hash::FxHashMap<String, usize> = Default::default();
+    for m in ms {
+        e.reset();
+        let theirs = stock[&m].clone();
+        e.m.set_hidden(&theirs);
+        let r = e.match_congr_eqns(m);
+        let names = match r {
+            Ok(ns) => ns,
+            Err(x) => {
+                failed += 1;
+                *reasons.entry(format!("{x:?}")).or_default() += 1;
+                continue;
+            }
+        };
+        let mut ok = names.len() == theirs.len();
+        for (k, &s) in theirs.iter().enumerate() {
+            if s == Name::ANON || k >= names.len() {
+                continue;
+            }
+            let ours = e.m.find(names[k]).map(|c| c.ty);
+            let stock_ty = e.m.env().get(s).map(|c| c.ty);
+            if let (Some(a), Some(b)) = (ours, stock_ty)
+                && !alpha_eq(e.m.st_ref(), a, b, &mut rustc_hash::FxHashSet::default())
+            {
+                ok = false;
+                if std::env::var_os("LEAP_PREDEF_SHOW").is_some() {
+                    let (x, y) = first_diff(e.m.st_ref(), a, b);
+                    eprintln!("{} congr_eq_{}:\n  ours:  {}\n  stock: {}", e.m.st_ref().names.display(m), k + 1, e.show(x), e.show(y));
+                }
+            }
+        }
+        if ok { same += 1 } else { differ += 1 }
+    }
+    e.m.set_hidden(&[]);
+    eprintln!("match congruence equations: {same} matchers as stock, {differ} differ, {failed} not made");
+    let mut rs: Vec<(String, usize)> = reasons.into_iter().collect();
+    rs.sort_by_key(|(_, k)| std::cmp::Reverse(*k));
+    for (r, k) in rs.iter().take(8) {
+        eprintln!("  {k} {}", &r[..r.len().min(150)]);
+    }
+}
+
+/// `matcher-transform-check ENV`: each matcher applied to locals, transformed onto its splitter with equations added
+/// (`MatcherApp.transform (useSplitter := true) (addEqualities := true)`) and identity callbacks; counts how many
+/// results type-check.
+pub fn matcher_transform_check<C: Core>(e: &mut Elab<C>) {
+    let mut ms: Vec<Name> = e.m.info().matchers.keys().copied().collect();
+    ms.sort_by_key(|&m| e.m.st_ref().names.display(m));
+    let (mut ok, mut bad, mut failed) = (0, 0, 0);
+    let mut reasons: rustc_hash::FxHashMap<String, usize> = Default::default();
+    for m in ms {
+        e.reset();
+        let Some(c) = e.m.find(m).cloned() else { continue };
+        let saved = e.m.lctx();
+        let r = (|| {
+            let (xs, _) = e.m.forall_telescope_reducing(c.ty);
+            let us: Vec<crate::level::Level> = c.lparams.iter().map(|&p| e.m.st().lv.param(p)).collect();
+            let f = e.m.st().cnst(m, &us);
+            let app = e.m.st().apps(f, &xs);
+            let Some(mut ma) = e.match_matcher_app(app, false) else { return Err(crate::meta::Ex::Error("not a matcher application".into())) };
+            // A motive and alternatives as `mkMatcher` makes them: lambdas.
+            ma.motive = e.eta_expand(ma.motive)?;
+            for k in 0..ma.alts.len() {
+                ma.alts[k] = e.eta_expand(ma.alts[k])?;
+            }
+            let t = e.matcher_app_transform(&ma, true, true, &mut |_, x| Ok(x), &mut |_, _, b| Ok(b), &mut |_, _, _, _, alt| Ok(alt), &mut |_, r| Ok(r.to_vec()))?;
+            let out = e.matcher_app_to_expr(&t);
+            Ok(e.m.is_type_correct(out))
+        })();
+        e.m.set_lctx(saved);
+        match r {
+            Ok(true) => ok += 1,
+            Ok(false) => {
+                bad += 1;
+                if std::env::var_os("LEAP_PREDEF_SHOW").is_some() {
+                    eprintln!("ill-typed: {}", e.m.st_ref().names.display(m));
+                }
+            }
+            Err(x) => {
+                failed += 1;
+                let s = format!("{x:?}");
+                if std::env::var_os("LEAP_PREDEF_SHOW").is_some() && s.contains("pre-splitter") {
+                    eprintln!("pre-splitter: {}", e.m.st_ref().names.display(m));
+                }
+                *reasons.entry(s[..s.len().min(120)].to_string()).or_default() += 1;
+            }
+        }
+    }
+    eprintln!("matcher transforms: {ok} type-correct, {bad} ill-typed, {failed} failed");
+    let mut rs: Vec<(String, usize)> = reasons.into_iter().collect();
+    rs.sort_by_key(|(_, k)| std::cmp::Reverse(*k));
+    for (r, k) in rs.iter().take(8) {
+        eprintln!("  {k} {r}");
+    }
+}
+
 /// `eqns-check ENV`: for each definition whose equation lemmas some module realized, the statements leap-elab
 /// makes against stock's, up to binder names.
 pub fn eqns_check<C: Core>(e: &mut Elab<C>) {
@@ -1075,6 +1196,9 @@ pub fn rec_census<C: Core>(e: &mut Elab<C>) {
             && matches!(s, "induct" | "mutual_induct" | "fun_cases" | "induct_unfolding" | "mutual_induct_unfolding")
         {
             *fi.entry(s.to_string()).or_default() += 1;
+        }
+        if e.m.st_ref().names.last_str(c).is_some_and(|s| s.starts_with("congr_eq_")) {
+            *fi.entry("congr_eq_i".to_string()).or_default() += 1;
         }
     }
     eprintln!("functional induction constants: {fi:?}");
