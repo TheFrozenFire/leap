@@ -1,52 +1,33 @@
-#[macro_use]
-mod verified_macros;
-#[macro_use]
-mod verified_engine_macros;
-mod arena;
-mod builtins;
-mod check;
-#[cfg(feature = "diagnostic")]
-mod diagnostic;
-mod env;
-mod error;
-mod error_ast;
-mod expr_ast;
-mod inductive;
-mod ingest;
-mod json;
-mod level_ast;
-#[cfg(test)]
-mod model_tests;
-mod native;
-mod nbe;
-mod parse;
-mod quotient;
-mod scope_backend;
-mod scope_store;
-mod small_args;
-mod table;
-mod term;
-mod universe;
-mod verified_arena;
-mod verified_cache;
-mod verified_driver;
-mod verified_interner;
-mod verified_leaf_scope;
-mod verified_level;
-mod verified_level_scope;
-mod verified_level_store;
-mod verified_level_subst;
-mod verified_metadata;
-mod verified_node_eq;
-mod verified_scope;
-mod verified_scope_engine;
-mod verified_shift;
-mod verified_structural;
-mod verified_universe;
+use leap_kernel::{parse, verified_driver};
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 fn main() {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if !args.is_empty() {
+        if args.len() == 2 && args[0] == "snapshot" {
+            let export = std::path::PathBuf::from(&args[1]);
+            let worker = std::thread::Builder::new()
+                .stack_size(parse::STACK_BYTES)
+                .spawn(move || leap_kernel::snapshot::create(&export));
+            match worker
+                .expect("snapshot worker")
+                .join()
+                .expect("snapshot worker panic")
+            {
+                Ok(path) => {
+                    println!("{}", path.display());
+                    return;
+                }
+                Err(e) => {
+                    eprintln!("{e}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        eprintln!("usage: leap-kernel [snapshot EXPORT]");
+        std::process::exit(1);
+    }
     let threads = match std::env::var("KERNEL_THREADS") {
         Ok(v) => match v.parse::<std::num::NonZeroUsize>() {
             Ok(n) => n,

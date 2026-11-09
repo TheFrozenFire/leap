@@ -656,8 +656,8 @@ enum Step {
 pub struct Engine<'a> {
     pub t: Terms,
     /// The frozen terms, indexed directly; later terms are read through `t`.
-    nodes: &'a [Node],
-    meta: &'a [Meta],
+    nodes: Option<&'a crate::storage::Base<Node>>,
+    meta: Option<&'a crate::storage::Base<Meta>>,
     pub env: &'a Environment,
     s: Store,
     params: Vec<Name>,
@@ -687,8 +687,8 @@ pub struct Engine<'a> {
 struct View<'v, 'a: 'v> {
     t: &'v Terms,
     s: &'v Store,
-    nodes: &'a [Node],
-    meta: &'a [Meta],
+    nodes: Option<&'a crate::storage::Base<Node>>,
+    meta: Option<&'a crate::storage::Base<Meta>>,
     env: &'a Environment,
     locals: &'v [(Expr, Option<Expr>)],
     known: &'v Known,
@@ -834,7 +834,7 @@ impl<'v, 'a> View<'v, 'a> {
 
     #[inline(always)]
     fn meta(self, e: Expr) -> Meta {
-        match self.meta.get(e as usize) {
+        match self.meta.and_then(|m| m.get(e as usize)) {
             Some(&m) => m,
             None => self.t.meta[e as usize],
         }
@@ -848,7 +848,7 @@ impl<'v, 'a> View<'v, 'a> {
 
     #[inline(always)]
     fn node(self, e: Expr) -> &'v Node {
-        match self.nodes.get(e as usize) {
+        match self.nodes.and_then(|n| n.get(e as usize)) {
             Some(n) => n,
             None => &self.t.nodes[e as usize],
         }
@@ -1082,8 +1082,8 @@ impl<'a> Engine<'a> {
     /// are the frozen prefix of `t`, read directly.
     pub fn new(
         t: Terms,
-        nodes: &'a [Node],
-        meta: &'a [Meta],
+        nodes: Option<&'a crate::storage::Base<Node>>,
+        meta: Option<&'a crate::storage::Base<Meta>>,
         env: &'a Environment,
         mut s: Store,
         params: Vec<Name>,
@@ -3870,8 +3870,8 @@ mod tests {
         let environment = Environment::new();
         let mut engine = Engine::new(
             Terms::new(),
-            &[],
-            &[],
+            None,
+            None,
             &environment,
             Store::default(),
             Vec::new(),

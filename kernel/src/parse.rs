@@ -148,6 +148,10 @@ impl Drop for Input {
     }
 }
 impl Input {
+    pub(crate) fn ensure_quiescent(&self) -> std::io::Result<()> {
+        if self.jobs.is_empty() && self.pending.is_empty() { Ok(()) }
+        else { Err(std::io::Error::other("snapshot requires a reader without pending checks")) }
+    }
     pub fn new(threads: NonZeroUsize) -> Self {
         Self {
             t: Terms::new(),
@@ -1293,3 +1297,5 @@ mod tests {
         }
     }
 }
+
+pub mod trusted;

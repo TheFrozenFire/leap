@@ -21,3 +21,15 @@ VERUS=path/to/verus python3 verification/check_formal.py   # Verus proofs
 | [`pgo/`](pgo) | the Lean prelude export that trains the profile-guided build |
 
 [REPORT.md](REPORT.md) has the measurements against the official kernel, the full design, and the soundness argument with its limits; [SPEC.md](SPEC.md) is the task specification the kernel was built to.
+
+## Trusted environment bases
+
+`leap-kernel snapshot EXPORT` reads a trusted stock lean4export stream and writes `EXPORT.kernelbase` through a temporary file and an atomic rename. The producer preserves unsafe and partial declaration flags. This command constructs trusted state; it does not establish the correctness of the dependency export.
+
+The `leap_kernel::snapshot` library module provides `create(&Path)`, `write(&Input, &Path)` for a reader without pending checks, and `load(&Path, NonZeroUsize) -> io::Result<Input>`. Loading requires an existing base matching the export's length and modification time and the kernel's source fingerprint. The loader does not rebuild a missing or outdated base. Export-index maps start fresh, with only anonymous name and zero universe predefined. Value stores and traversal caches start empty. Subsequent NDJSON fragments identify dependency constants by their structural names.
+
+The format contains fixed-width little-endian arrays, offset-based pools, a dense declaration index and precomputed open-addressing tables using the kernel-defined `leap-splitmix32-v1` hash. Loading checks the header, source identity, section ranges, widths, counts and table capacities, then bulk-reads aligned vectors through safe `bytemuck` APIs. It requires a little-endian host and performs no per-object decoding or rehashing at load time. It copies the file into memory rather than mapping it.
+
+`storage::Base` and `storage::Map` form the storage boundary for translation and proofs. A base denotes an immutable sequence, indexed references remain valid for its lifetime, and decoding a page preserves that sequence. Arenas append above the base; forks share it and have independent mutable suffixes. Maps validate complete keys after probing; mutable entries and deletions shadow the base. Pages decode on first access, including names, declarations and literal payloads. Bulk I/O, page initialization and base lookup are opaque storage operations whose refinement to this contract is a proof obligation; the existing in-memory storage proofs do not establish that refinement.
+
+`cargo build --release --example load-base` builds a load-only benchmark. Run `KERNEL_THREADS=1 perf stat -e instructions:u target/release/examples/load-base EXPORT` to measure loading separately from checking and teardown.
