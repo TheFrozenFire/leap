@@ -1390,6 +1390,7 @@ import Proof.Spec.BlockHoleReading
 import Proof.Spec.BlockModelConstruction
 import Proof.Spec.BlockPackageModel
 import Proof.Spec.BlockPackageReading
+import Proof.Spec.BlockRecursorAssembly
 import Proof.Spec.BlockRecursorFamily
 import Proof.Spec.BlockRecursorMatching
 import Proof.Spec.BlockRecursorModel
@@ -1403,6 +1404,7 @@ import Proof.Spec.FixedSupport
 import Proof.Spec.History
 import Proof.Spec.HistoryModel
 import Proof.Spec.HistoryModelProperties
+import Proof.Spec.NestedBlockStatements
 import Proof.Spec.Public
 import Proof.Spec.QuotientModel
 import Proof.Spec.QuotientReading
