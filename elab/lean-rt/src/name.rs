@@ -1,0 +1,166 @@
+//! Lean `Name`s as objects: `anonymous` is the scalar 0, `str p s` and `num p n` are constructors 1 and 2
+//! with the fields `p` and `s`/`n` and the cached hash (a computed field) as an 8-byte scalar.
+use crate::obj::*;
+use std::hash::{Hash, Hasher};
+
+pub unsafe fn name_hash(n: O) -> u64 {
+    if is_scalar(n) {
+        1723
+    } else {
+        unsafe { *(ctor_scalar(n, 2, 0) as *const u64) }
+    }
+}
+
+pub unsafe fn name_eq(mut a: O, mut b: O) -> bool {
+    unsafe {
+        loop {
+            if a == b {
+                return true;
+            }
+            if is_scalar(a) || is_scalar(b) {
+                return false;
+            }
+            if tag(a) != tag(b) || name_hash(a) != name_hash(b) {
+                return false;
+            }
+            let (x, y) = (ctor_get(a, 1), ctor_get(b, 1));
+            if tag(a) == 1 {
+                if str_bytes(x) != str_bytes(y) {
+                    return false;
+                }
+            } else if !nat_eq(x, y) {
+                return false;
+            }
+            a = ctor_get(a, 0);
+            b = ctor_get(b, 0);
+        }
+    }
+}
+
+unsafe fn nat_eq(x: O, y: O) -> bool {
+    if is_scalar(x) || is_scalar(y) { x == y } else { unsafe { mpz_value(x) == mpz_value(y) } }
+}
+
+/// The components of a name, outermost last.
+pub enum Comp<'a> {
+    Str(&'a str),
+    Num(u64),
+}
+pub unsafe fn components<'a>(mut n: O) -> Vec<Comp<'a>> {
+    let mut v = Vec::new();
+    unsafe {
+        while !is_scalar(n) {
+            let c = ctor_get(n, 1);
+            v.push(if tag(n) == 1 { Comp::Str(str_ref(c)) } else { Comp::Num(if is_scalar(c) { unbx(c) as u64 } else { u64::MAX }) });
+            n = ctor_get(n, 0);
+        }
+    }
+    v.reverse();
+    v
+}
+
+/// The name as Lean prints it without escaping: components joined by dots.
+pub fn name_string(n: O) -> String {
+    let mut s = String::new();
+    for (i, c) in unsafe { components(n) }.iter().enumerate() {
+        if i > 0 {
+            s.push('.');
+        }
+        match c {
+            Comp::Str(x) => s.push_str(x),
+            Comp::Num(k) => s.push_str(&k.to_string()),
+        }
+    }
+    if s.is_empty() {
+        s.push_str("[anonymous]");
+    }
+    s
+}
+
+/// A name as a hash-map key, compared structurally.
+#[derive(Clone, Copy)]
+pub struct NameKey(pub O);
+impl Hash for NameKey {
+    fn hash<H: Hasher>(&self, h: &mut H) {
+        h.write_u64(unsafe { name_hash(self.0) })
+    }
+}
+impl PartialEq for NameKey {
+    fn eq(&self, o: &Self) -> bool {
+        unsafe { name_eq(self.0, o.0) }
+    }
+}
+impl Eq for NameKey {}
+
+/// Lean's `String.hash` (`lean_string_hash`, MurmurHash64A with seed 11).
+pub fn string_hash(s: &[u8]) -> u64 {
+    murmur_hash_64a(s, 11)
+}
+
+pub fn murmur_hash_64a(key: &[u8], seed: u64) -> u64 {
+    let m: u64 = 0xc6a4a7935bd1e995;
+    let r = 47;
+    let len = key.len();
+    let mut h: u64 = seed ^ (len as u64).wrapping_mul(m);
+    let nblocks = len / 8;
+    for i in 0..nblocks {
+        let mut k = u64::from_le_bytes(key[i * 8..i * 8 + 8].try_into().unwrap());
+        k = k.wrapping_mul(m);
+        k ^= k >> r;
+        k = k.wrapping_mul(m);
+        h ^= k;
+        h = h.wrapping_mul(m);
+    }
+    let tail = &key[nblocks * 8..];
+    let rem = len & 7;
+    if rem >= 7 { h ^= (tail[6] as u64) << 48; }
+    if rem >= 6 { h ^= (tail[5] as u64) << 40; }
+    if rem >= 5 { h ^= (tail[4] as u64) << 32; }
+    if rem >= 4 { h ^= (tail[3] as u64) << 24; }
+    if rem >= 3 { h ^= (tail[2] as u64) << 16; }
+    if rem >= 2 { h ^= (tail[1] as u64) << 8; }
+    if rem >= 1 {
+        h ^= tail[0] as u64;
+        h = h.wrapping_mul(m);
+    }
+    h ^= h >> r;
+    h = h.wrapping_mul(m);
+    h ^= h >> r;
+    h
+}
+
+/// Lean's `mixHash` (`lean_uint64_mix_hash`, `hash(u64, u64)` of `runtime/hash.h`).
+pub fn mix_hash(mut h: u64, mut k: u64) -> u64 {
+    let m: u64 = 0xc6a4a7935bd1e995;
+    let r = 47;
+    k = k.wrapping_mul(m);
+    k ^= k >> r;
+    k ^= m;
+    h ^= k;
+    h = h.wrapping_mul(m);
+    h
+}
+
+/// `Name.str p s` (consumes `p`), with Lean's hash: `mixHash p.hash s.hash`.
+pub fn mk_name_str(p: O, s: &str) -> O {
+    unsafe {
+        let o = alloc_ctor(1, 2, 8);
+        let h = mix_hash(name_hash(p), string_hash(s.as_bytes()));
+        ctor_set(o, 0, p);
+        ctor_set(o, 1, mk_string(s));
+        *(ctor_scalar(o, 2, 0) as *mut u64) = h;
+        o
+    }
+}
+
+/// `Name.num p k` (consumes `p`).
+pub fn mk_name_num(p: O, k: usize) -> O {
+    unsafe {
+        let o = alloc_ctor(2, 2, 8);
+        let h = mix_hash(name_hash(p), k as u64);
+        ctor_set(o, 0, p);
+        ctor_set(o, 1, bx(k));
+        *(ctor_scalar(o, 2, 0) as *mut u64) = h;
+        o
+    }
+}

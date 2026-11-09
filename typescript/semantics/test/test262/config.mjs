@@ -28,6 +28,7 @@ export const features = new Set([
   'Symbol.unscopables', 'Map', 'Set', 'set-methods',
   'generators', 'async-functions', 'top-level-await', 'Promise', 'Promise.prototype.finally',
   'Promise.allSettled', 'Promise.any', 'promise-with-resolvers', 'promise-try', 'AggregateError',
+  'export-star-as-namespace-from-module', 'arbitrary-module-namespace-names',
 ]);
 
 export const workers = 12;

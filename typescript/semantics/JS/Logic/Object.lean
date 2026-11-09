@@ -152,6 +152,27 @@ theorem run_findProperty {r : Option Property} (h : findPropertyP s l k = some r
   · have := lt_of_findPropertyP h
     simp [Std.Legacy.Range.size]; exact Nat.lt_succ_of_lt this
 
+/-- HasProperty of an object other than a module namespace object: whether the lookup finds a
+property. -/
+theorem run_hasProperty {o : Obj} {r : Option Property} (ho : s.obj? l = some o)
+    (hk : ∀ m e, o.kind ≠ .moduleNamespace m e) (h : findPropertyP s l k = some r) :
+    run (hasProperty l k) s = (.ok r.isSome, s) := by
+  unfold hasProperty
+  simp only [run_bind, run_getObj ho]
+  cases hc : o.kind <;> first
+    | exact absurd hc (hk _ _)
+    | simp [run_findProperty h]
+
+/-- [[Set]] of an object other than a module namespace object: OrdinarySet. -/
+theorem run_objSet_nonNamespace {o : Obj} {call : CallFn} {v r : Value} (ho : s.obj? l = some o)
+    (hk : ∀ m e, o.kind ≠ .moduleNamespace m e) :
+    run (objSet call l k v r) s = run (do setWithOwnDescriptor call k v r (← findProperty? l k)) s := by
+  unfold objSet
+  simp only [run_bind, run_getObj ho]
+  cases hc : o.kind <;> first
+    | exact absurd hc (hk _ _)
+    | simp [run_bind]
+
 theorem run_objGet {call : CallFn} {receiver v : Value} (h : getPropP s l k = some v) :
     run (objGet call l k receiver) s = (.ok v, s) := by
   simp only [getPropP, Option.bind_eq_some_iff] at h

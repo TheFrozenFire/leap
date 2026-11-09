@@ -144,7 +144,7 @@ theorem ValueHasType.narrowField_subst {σ : List (String × Ty)} {W : StoreTy} 
 theorem EnvMatches.narrowField {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ : List (String × Ty)} {Φ : Flow}
     (h : EnvMatches W s env Γ σ (some Φ)) {x : String} {t u : Ty}
     {l : EnvLoc} {b : Binding} {v field w : Value} {name : String} {pass : Bool}
-    (hx : (Γ.lookup x).isSome = true) (hb : BindingAt s env x l b) (hv : b.value = some v) (ht : ValueHasType W v (t.subst σ))
+    (hx : (Γ.lookup x).isSome = true) (hb : BindingAt s env x l b) (hv : bindingValue s l x b = some v) (ht : ValueHasType W v (t.subst σ))
     (hu : SingletonValue u w) (hf : FieldObservation W σ v field t name)
     (he : isStrictlyEqual field w = pass) :
     EnvMatches W s env Γ σ (Φ.refine x (t.narrowField name u pass)) := by
@@ -156,7 +156,7 @@ theorem EnvMatches.narrowField_test {W : StoreTy} {s : State} {env : EnvLoc} {Γ
     {σ : List (String × Ty)} {Φ : Flow} (h : EnvMatches W s env Γ σ (some Φ)) (hs : StoreOK W s)
     {x : String} {vt : VarTy} {t u : Ty} {l : EnvLoc} {b : Binding} {v field w : Value}
     {name : String} {pass : Bool} (hx : Γ.lookup x = some vt)
-    (ht : Φ.typeOf Γ x = some t) (hb : BindingAt s env x l b) (hv : b.value = some v)
+    (ht : Φ.typeOf Γ x = some t) (hb : BindingAt s env x l b) (hv : bindingValue s l x b = some v)
     (hu : SingletonValue u w)
     (hr : ∀ loc o, v = .object loc → s.obj? loc = some o → FieldRead s (PropertyKey.ofString name) o field)
     (he : isStrictlyEqual field w = pass) :

@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { format } from 'node:util';
 import { serialize } from '../../../parse/serialize.mjs';
@@ -14,6 +16,13 @@ process.on('uncaughtException', error => { outcome = threw(error); process.exit(
 process.on('exit', () => {
   process.stdout.write(JSON.stringify({ ...outcome, output }));
   process.exitCode = 0;
+});
+// Every file the test imports is an ECMAScript module.
+registerHooks({
+  load(url, context, next) {
+    if (!url.startsWith('file:')) return next(url, context);
+    return { format: 'module', source: readFileSync(new URL(url), 'utf8'), shortCircuit: true };
+  },
 });
 try {
   await import(pathToFileURL(process.argv[2]).href);

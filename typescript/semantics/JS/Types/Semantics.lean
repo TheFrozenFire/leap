@@ -97,6 +97,13 @@ inductive Resolves (s : State) : EnvLoc → String → EnvLoc → Prop
 def BindingAt (s : State) (env : EnvLoc) (x : String) (l : EnvLoc) (b : Binding) : Prop :=
   Resolves s env x l ∧ ∃ e, s.env? l = some e ∧ e.vars.lookup x = some b
 
+/-- The value reading the binding `b` of `x` in the record `l` gives (GetBindingValue, §9.1.1.1.6,
+§9.1.1.5.1): its own once initialized; an import binding, which stays uninitialized, reads the
+binding it imports. -/
+def bindingValue (s : State) (l : EnvLoc) (x : String) (b : Binding) : Option Value :=
+  b.value.or (((s.env? l).bind (·.indirect.lookup x)).bind fun (t, y) =>
+    ((s.env? t).bind (·.vars.lookup y)).bind (·.value))
+
 /-- The `this` value `env` resolves to (ResolveThisBinding). -/
 inductive ThisIs (s : State) : EnvLoc → Value → Prop
   | here : s.env? env = some e → e.thisBinding = some tb → tb.value = some v → ThisIs s env v
@@ -106,13 +113,13 @@ inductive ThisIs (s : State) : EnvLoc → Value → Prop
 /-- The natural number an index denotes. -/
 def IdxValue (s : State) (env : EnvLoc) : Idx → Nat → Prop
   | .lit n, m => n = m
-  | .var x, m => ∃ l b v, BindingAt s env x l b ∧ b.value = some (.number v) ∧
+  | .var x, m => ∃ l b v, BindingAt s env x l b ∧ bindingValue s l x b = some (.number v) ∧
       v.toRat? = some (m : Rat)
 
 /-- The semantic content of a bounds fact: the index is below the length of the array the
 variable holds. -/
 def BoundHolds (s : State) (env : EnvLoc) (i : Idx) (a : String) : Prop :=
-  ∃ la ba loc len w n, BindingAt s env a la ba ∧ ba.value = some (.object loc) ∧
+  ∃ la ba loc len w n, BindingAt s env a la ba ∧ bindingValue s la a ba = some (.object loc) ∧
     (s.obj? loc).map (·.kind) = some (.array len w) ∧ IdxValue s env i n ∧ n < len
 
 /-- Flow facts hold in an environment, for a typing context under a substitution `σ` for its
@@ -125,7 +132,7 @@ structure FlowOK (W : StoreTy) (s : State) (env : EnvLoc) (Γ : Ctx) (σ : List 
     (Φ : Flow) : Prop where
   vars : ∀ x vt, Γ.lookup x = some vt → ∃ l b bs, BindingAt s env x l b ∧ W.envs l = some bs ∧
     (x, vt.ty.subst σ) ∈ bs ∧ (vt.mutable = true → b.mutable = true) ∧
-    (∀ v, b.value = some v → ∀ t, Φ.typeOf Γ x = some t → ValueHasType W v (t.subst σ)) ∧
+    (∀ v, bindingValue s l x b = some v → ∀ t, Φ.typeOf Γ x = some t → ValueHasType W v (t.subst σ)) ∧
     (Γ.stable x = true → x ∉ W.shared l) ∧
     (vt.mutable = true → x ∈ Γ.closureWritten → x ∈ W.shared l)
   scope : ∀ y l bs t, Resolves s env y l → W.envs l = some bs → (y, t) ∈ bs →
@@ -136,7 +143,8 @@ structure FlowOK (W : StoreTy) (s : State) (env : EnvLoc) (Γ : Ctx) (σ : List 
   this : ∃ v, ThisIs s env v ∧ ValueHasType W v (Γ.this.subst σ)
 
 /-- An environment matches a typing context with flow facts (`FlowOK`); an unreachable program
-point matches none. A binding in its temporal dead zone holds no value, and reading it throws. -/
+point matches none. A binding in its temporal dead zone holds no value, and reading it throws; an
+import binding reads the binding it imports. -/
 def EnvMatches (W : StoreTy) (s : State) (env : EnvLoc) (Γ : Ctx) (σ : List (String × Ty)) : Fl → Prop
   | none => False
   | some Φ => FlowOK W s env Γ σ Φ
@@ -221,21 +229,44 @@ def ObjOK (W : StoreTy) (s : State) (o : Obj) : ObjTy → Prop
     | _ => False
   | .builtin name F => (∃ a r ps rest res, F = .fn a r ps rest res) ∧ o.kind = .builtin name
 
+/-- An import binding `x` of the typed record `l`, declared `bs`, imports the binding `y` of the typed
+record `t` of another module (CreateImportBinding, §9.1.1.5.5), an older one: the import binding is
+immutable; both records' outer record is the global one, the outermost; and the imported binding
+is declared with the import binding's type and not shared, so only its declaration initializes it.
+The importing record, a module's, has a `this` binding. -/
+structure ImportOK (W : StoreTy) (s : State) (l : EnvLoc) (e : EnvRec) (bs : List (String × Ty))
+    (x : String) (t : EnvLoc) (y : String) : Prop where
+  immutable : (e.vars.lookup x).map (·.mutable) = some false
+  outer : e.outer = some s.globalEnv
+  this : e.thisBinding.isSome = true
+  global : ∃ g, s.env? s.globalEnv = some g ∧ g.outer = none
+  lt : t < l
+  target : ∃ ty bs' et, (x, ty) ∈ bs ∧ W.envs t = some bs' ∧ (y, ty) ∈ bs' ∧ y ∉ W.shared t ∧
+    s.env? t = some et ∧ et.outer = some s.globalEnv ∧ (et.vars.lookup y).isSome = true
+
+/-- The import bindings of the records a store typing types (`ImportOK`). -/
+def ImportsOK (W : StoreTy) (s : State) : Prop :=
+  ∀ l bs, W.envs l = some bs → ∃ e, s.env? l = some e ∧
+    ∀ x t y, e.indirect.lookup x = some (t, y) → ImportOK W s l e bs x t y
+
 /-- A state agrees with a store typing: every typed object and environment record exists and
 agrees with its type, a typed record declares each name once, and initialized bindings hold
 values of their declared types. Its cells
 are well-formed (`JS.Logic.CellsWF`): values refer to existing objects, and prototype and
-environment chains point backwards in the stores, so they are acyclic. -/
+environment chains point backwards in the stores, so they are acyclic. The import bindings of
+typed records import initialized bindings of typed records (`ImportOK`). -/
 structure StoreOK (W : StoreTy) (s : State) : Prop where
   objs : ∀ l d, W.objs l = some d → ∃ o, s.obj? l = some o ∧ ObjOK W s o d
   envs : ∀ l bs, W.envs l = some bs → (bs.map (·.1)).Nodup ∧ ∃ e, s.env? l = some e ∧
     ∀ x t, (x, t) ∈ bs → ∃ b, e.vars.lookup x = some b ∧ ∀ v, b.value = some v → ValueHasType W v t
   cells : Logic.CellsWF s
+  imports : ImportsOK W s
 
 /-- What evaluation may change: the stores only grow; existing environment records keep their
 outer records, `this` bindings and the names and mutability of their bindings, and initialized
 bindings stay initialized; objects typed code may not write are unchanged; arrays do not shrink;
-the intrinsics and the global environment stay. -/
+the intrinsics, the global environment, the import bindings of existing records and the module
+records stay. -/
 structure Preserves (W : StoreTy) (s s' : State) : Prop where
   objs_size : s.objs.size ≤ s'.objs.size
   envs_size : s.envs.size ≤ s'.envs.size
@@ -250,6 +281,8 @@ structure Preserves (W : StoreTy) (s s' : State) : Prop where
     ∃ len' w', (s'.obj? l).map (·.kind) = some (.array len' w') ∧ len ≤ len'
   intrinsics : s'.intrinsics = s.intrinsics
   globalEnv : s'.globalEnv = s.globalEnv
+  indirect : ∀ l e e', s.env? l = some e → s'.env? l = some e' → e'.indirect = e.indirect
+  modules : s'.modules = s.modules
 
 /-- The typed bindings evaluation changes: those it assigns through `env` by name, shared ones
 when it calls functions, and those of `env` itself among `inits` when it initializes

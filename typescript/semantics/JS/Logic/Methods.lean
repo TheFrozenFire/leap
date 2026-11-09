@@ -65,17 +65,6 @@ theorem evalExpr_call_slice (hw : World s) {obj : Expr} {args : List ArrayElem} 
   refine ⟨⟨f, fo, rfl, hfo, Or.inr ⟨_, hk⟩⟩, callFunction_builtin hfo hk findBuiltin_slice ?_⟩
   exact Total.of_succ (Total.of_forall (fun _ => run_slice hw hd ha0 ha' hstop) hq)
 
-/-- `Math.floor(x)` for a Number `x`, `Math` being an object whose `floor` is the built-in. -/
-theorem evalExpr_call_floor {obj argE : Expr} {m f : Loc} {fo : Obj} {x : Number}
-    (hobj : evalPure s env obj = some (.object m))
-    (hf : getPropP s m (ofString "floor") = some (.object f)) (hfo : s.obj? f = some fo)
-    (hk : fo.kind = .builtin "Math.floor") (harg : evalPure s env argE = some (.number x))
-    (hq : Q.ok (.number x.floor) s) :
-    Total (evalExpr · env (.call (.member obj "floor") [.expr argE])) Q s := by
-  refine evalExpr_call_member hobj hf (evalArgs_pure (vs := [.number x]) (by simp [evalPureArgs, harg]) ?_)
-  refine ⟨⟨f, fo, rfl, hfo, Or.inr ⟨_, hk⟩⟩, callFunction_builtin hfo hk findBuiltin_floor ?_⟩
-  exact Total.of_forall (fun _ => run_floor (thisV := .object m)) hq
-
 end methods
 
 end JS.Logic

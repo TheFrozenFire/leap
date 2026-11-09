@@ -192,7 +192,7 @@ theorem safe_named_function {k : Nat} {W : StoreTy} {s : State} {env : EnvLoc} {
     (d := .function (F.subst σ)) hfree
   have hn := selfState_env?_new (s := s) (env := env) (x := x) (f := .mk (some x) ps r b .normal)
   have hflowN := FlowOK.enter_rec (env := env) (Φ := Φ) (Ψ := Φ) (decls := [(x, ⟨F, false⟩)]) hfresh'
-    h₂.vars h₂.scope h₂.types h₂.bounds hn rfl rfl
+    h₂.vars h₂.scope h₂.types h₂.bounds hn rfl rfl rfl
     (fun y hy _ => by
       have : y ≠ x := by rintro rfl; simp at hy
       simp [selfRec, this])
@@ -231,7 +231,14 @@ theorem safe_named_function {k : Nat} {W : StoreTy} {s : State} {env : EnvLoc} {
       refine ⟨hnd', e, by rw [selfState_env?_old (Logic.lt_of_env? he)]; exact he, fun y t hm => ?_⟩
       obtain ⟨b', hb, hvb⟩ := hv y t hm
       exact ⟨b', hb, fun v h => ValueHasType.mono hext _ (hvb v h)⟩
-  have hentry := FlowOK.entry_of henvs hflowSelf
+  have himports := hs.imports_new hext (fun _ h => selfState_env?_old h) rfl (fun l bs h h' => by
+    simp only [StoreTy.withObj, StoreTy.withEnv] at h
+    split at h
+    · rename_i hl
+      subst hl
+      exact ⟨_, hn, rfl⟩
+    · rw [h] at h'; cases h')
+  have hentry := FlowOK.entry_of henvs himports hflowSelf
   have hWF : (Γ.withSelf (.mk (some x) ps r b .normal) F).WF := by
     have h := ht.wf.extend (decls := [(x, ⟨F, false⟩)]) (by simp [hwF]) (fresh_arguments hfresh')
     refine ⟨fun y vt hy => ?_, ?_, ?_⟩
@@ -258,7 +265,7 @@ theorem safe_named_function {k : Nat} {W : StoreTy} {s : State} {env : EnvLoc} {
     exact hsh hmut (hc y hy)
   have hstore : StoreOK W' (selfState s env x (.mk (some x) ps r b .normal)) := by
     refine ⟨fun l d hd => ?_, henvs, selfState_cells hs.cells (Logic.lt_of_env? he₀)
-      ht.library.functionPrototype_lt ht.library.objectPrototype_lt⟩
+      ht.library.functionPrototype_lt ht.library.objectPrototype_lt, himports⟩
     simp only [W', StoreTy.withObj] at hd
     split at hd
     · rename_i hl
@@ -272,7 +279,7 @@ theorem safe_named_function {k : Nat} {W : StoreTy} {s : State} {env : EnvLoc} {
   refine ⟨W', ⟨hext, hstore, ?_, ?_, ?_, ?_, ?_⟩, by simp [Value.Valid, selfState]; lomega, hval, ?_⟩
   · refine ⟨by simp [selfState]; omega, by simp [selfState], fun l e he => ?_,
       fun l o ho => .inr (by rw [selfState_obj?_old (Logic.lt_of_obj? ho)]; exact ho), fun l len w h => ?_,
-      rfl, rfl⟩
+      rfl, rfl, fun l e e' h h' => by rw [selfState_env?_old (Logic.lt_of_env? h), h] at h'; cases h'; rfl, rfl⟩
     · exact ⟨e, by rw [selfState_env?_old (Logic.lt_of_env? he)]; exact he, rfl, rfl, rfl, fun _ => rfl,
         fun _ b hb hi => ⟨b, hb, hi⟩⟩
     · cases hlo : s.obj? l with

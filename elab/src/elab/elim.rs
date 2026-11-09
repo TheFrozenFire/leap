@@ -149,7 +149,7 @@ impl<C: Core> Elab<C> {
                 self.collect_fvars(v, out);
                 self.collect_fvars(b, out);
             }
-            E::Proj(_, _, x) => self.collect_fvars(x, out),
+            E::Proj(_, _, x) | E::MData(_, x) => self.collect_fvars(x, out),
             _ => {}
         }
     }
@@ -163,7 +163,7 @@ impl<C: Core> Elab<C> {
             }
             E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => self.is_first_order(t) && self.is_first_order(b),
             E::Let(_, t, v, b, _) => self.is_first_order(t) && self.is_first_order(v) && self.is_first_order(b),
-            E::Proj(_, _, x) => self.is_first_order(x),
+            E::Proj(_, _, x) | E::MData(_, x) => self.is_first_order(x),
             _ => true,
         }
     }

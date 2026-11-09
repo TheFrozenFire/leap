@@ -36588,7 +36588,7 @@ def term.Terms.reserve
   ok { self with scope := { self.scope with nodes := a, «meta» := a1 } }
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::flush]:
-    Source: 'src/parse.rs', lines 781:4-784:5 -/
+    Source: 'src/parse.rs', lines 784:4-787:5 -/
 def parse.Input.flush
   (self : parse.Input) :
   Result ((core.result.Result Unit error_ast.Error) × parse.Input)
@@ -37011,11 +37011,11 @@ def parse.Input.fast_declaration
   | Sum.inr o1 => ok o1
 
 /-- [leap_kernel::parse::BATCH]
-    Source: 'src/parse.rs', lines 861:0-861:27 -/
+    Source: 'src/parse.rs', lines 864:0-864:27 -/
 @[global_simps, irreducible] def parse.BATCH : Std.Usize := 32768#usize
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::literal_dependencies::{impl core::ops::function::FnOnce<(), alloc::string::String> for leap_kernel::parse::{leap_kernel::parse::Input}::literal_dependencies::{closure}<'_0, '_1, '_2>}::call_once]:
-    Source: 'src/parse.rs', lines 761:28-761:73 -/
+    Source: 'src/parse.rs', lines 764:28-764:73 -/
 def
   parse.Input.literal_dependencies.closure.Insts.CoreOpsFunctionFnOnceTupleString.call_once
   (c : parse.Input.literal_dependencies.closure) (_ : Unit) :
@@ -37036,7 +37036,7 @@ def
   core.hint.must_use s
 
 /-- Trait implementation: [leap_kernel::parse::{leap_kernel::parse::Input}::literal_dependencies::{impl core::ops::function::FnOnce<(), alloc::string::String> for leap_kernel::parse::{leap_kernel::parse::Input}::literal_dependencies::{closure}<'_0, '_1, '_2>}]
-    Source: 'src/parse.rs', lines 761:28-761:73 -/
+    Source: 'src/parse.rs', lines 764:28-764:73 -/
 @[reducible]
 def
   parse.Input.literal_dependencies.closure.Insts.CoreOpsFunctionFnOnceTupleString
@@ -37047,7 +37047,7 @@ def
 }
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::literal_dependencies]: loop 0:
-    Source: 'src/parse.rs', lines 756:8-765:5 -/
+    Source: 'src/parse.rs', lines 759:8-768:5 -/
 @[rust_loop]
 def parse.Input.literal_dependencies_loop
   (iter : core.slice.iter.Iter Str) (self : parse.Input) :
@@ -37083,7 +37083,7 @@ def parse.Input.literal_dependencies_loop
 partial_fixpoint
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::literal_dependencies]:
-    Source: 'src/parse.rs', lines 755:4-765:5 -/
+    Source: 'src/parse.rs', lines 758:4-768:5 -/
 def parse.Input.literal_dependencies
   (self : parse.Input) (names : Slice Str) :
   Result (core.result.Result Unit error_ast.Error)
@@ -37135,7 +37135,7 @@ def
     ok ((), (v3, v2), back, back1)
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::check_dependencies]: loop 0:
-    Source: 'src/parse.rs', lines 718:8-754:5 -/
+    Source: 'src/parse.rs', lines 718:8-757:5 -/
 @[rust_loop]
 def parse.Input.check_dependencies_loop
   (ret : alloc.vec.Vec Std.U32) (i : parse.Input) :
@@ -37224,9 +37224,10 @@ def parse.Input.check_dependencies_loop
         do
         let s2 ←
           lift (Array.to_slice
-            (Array.make 6#usize [
+            (Array.make 9#usize [
               toStr "String", toStr "String.ofList", toStr "Char", toStr
-              "Char.ofNat", toStr "List.nil", toStr "List.cons"
+              "Char.ofNat", toStr "List.nil", toStr "List.cons", toStr "Nat",
+              toStr "Nat.zero", toStr "Nat.succ"
               ]))
         let r ← parse.Input.literal_dependencies i s2
         match r with
@@ -37274,7 +37275,7 @@ def parse.Input.check_dependencies_loop
 partial_fixpoint
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::check_dependencies]:
-    Source: 'src/parse.rs', lines 707:4-754:5 -/
+    Source: 'src/parse.rs', lines 707:4-757:5 -/
 def parse.Input.check_dependencies
   (self : parse.Input) (e : Std.U32) :
   Result ((core.result.Result Unit error_ast.Error) × parse.Input)
@@ -39505,26 +39506,26 @@ def
     ok (r2, (line_no, i3, d1), back, back1, back2)
 
 /-- [leap_kernel::parse::STACK_BYTES]
-    Source: 'src/parse.rs', lines 855:0-855:39
+    Source: 'src/parse.rs', lines 858:0-858:39
     Visibility: public -/
 @[global_simps, irreducible]
 def parse.STACK_BYTES : Result Std.Usize := 1#usize <<< 30#i32
 
 /-- [leap_kernel::parse::STORE_BYTES]
-    Source: 'src/parse.rs', lines 858:0-858:37 -/
+    Source: 'src/parse.rs', lines 861:0-861:37 -/
 @[global_simps, irreducible]
 def parse.STORE_BYTES : Result Std.Usize := 256#usize <<< 20#i32
 
 /-- [leap_kernel::parse::MIN_RUN]
-    Source: 'src/parse.rs', lines 863:0-863:26 -/
+    Source: 'src/parse.rs', lines 866:0-866:26 -/
 @[global_simps, irreducible] def parse.MIN_RUN : Std.Usize := 16#usize
 
 /-- [leap_kernel::parse::MAX_RUN]
-    Source: 'src/parse.rs', lines 864:0-864:28 -/
+    Source: 'src/parse.rs', lines 867:0-867:28 -/
 @[global_simps, irreducible] def parse.MAX_RUN : Std.Usize := 4096#usize
 
 /-- [leap_kernel::parse::check_job]:
-    Source: 'src/parse.rs', lines 917:0-927:1 -/
+    Source: 'src/parse.rs', lines 920:0-930:1 -/
 def parse.check_job
   (t : term.Terms) (env1 : env.Environment) (store : nbe.Store)
   (job : parse.Job) :
@@ -39537,7 +39538,7 @@ def parse.check_job
   | core.result.Result.Err _ => ok (t1, store, r)
 
 /-- [leap_kernel::parse::check_jobs]: loop 0:
-    Source: 'src/parse.rs', lines 899:15-915:1 -/
+    Source: 'src/parse.rs', lines 902:15-918:1 -/
 @[rust_loop]
 def parse.check_jobs_loop
   (iter : core.slice.iter.Iter parse.Job) (t : term.Terms)
@@ -39591,7 +39592,7 @@ def parse.check_jobs_loop
 partial_fixpoint
 
 /-- [leap_kernel::parse::check_jobs]:
-    Source: 'src/parse.rs', lines 892:0-915:1 -/
+    Source: 'src/parse.rs', lines 895:0-918:1 -/
 def parse.check_jobs
   (t : term.Terms) (env1 : env.Environment) (store : nbe.Store)
   (jobs : Slice parse.Job) (base : (Std.Usize × Std.Usize)) :
@@ -39603,7 +39604,7 @@ def parse.check_jobs
   parse.check_jobs_loop iter t env1 store base
 
 /-- [leap_kernel::parse::check_run]:
-    Source: 'src/parse.rs', lines 877:0-888:1 -/
+    Source: 'src/parse.rs', lines 880:0-891:1 -/
 def parse.check_run
   (t : term.Terms) (env1 : env.Environment) (store : nbe.Store)
   (jobs : Slice parse.Job) (base : (Std.Usize × Std.Usize)) :

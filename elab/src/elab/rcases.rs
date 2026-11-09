@@ -21,14 +21,6 @@ enum Pat {
     Paren(Box<Pat>),
 }
 
-/// Lean's `CasesSubgoal`.
-struct CasesSub {
-    goal: u32,
-    fields: Vec<Expr>,
-    subst: FVarSubst,
-    ctor: Name,
-}
-
 impl Pat {
     fn blank(e: &mut impl FnMut(&str) -> Name) -> Pat {
         Pat::One(e("_"))
@@ -156,112 +148,11 @@ impl<C: Core> Elab<C> {
         (names, r)
     }
 
-    /// The number of leading binders of `t` (Lean's `getTargetArity`).
-    fn target_arity(&mut self, t: Expr) -> usize {
-        let mut t = t;
-        let mut n = 0;
-        loop {
-            match self.m.st_ref().get(t) {
-                E::Pi(_, _, _, b) => {
-                    n += 1;
-                    t = b;
-                }
-                _ => {
-                    let h = self.m.st().head_beta(t);
-                    if h == t {
-                        return n;
-                    }
-                    t = h;
-                }
-            }
-        }
+    /// Whether `cases` on `x` closes `g`, leaving no alternatives.
+    pub(super) fn cases_closes(&mut self, g: u32, x: u32) -> bool {
+        self.meta_cases(g, x, &[], false, None).is_ok_and(|subs| subs.is_empty())
     }
 
-    /// Lean's `MVarId.cases` for a type with independent variable indices: `casesOn` (or
-    /// `Nat.casesAuxOn`) on the reverted major premise, one goal per constructor with its fields
-    /// introduced by `names`.
-    fn meta_cases(&mut self, g: u32, major: u32, names: &[(bool, Vec<Name>)], nat_aux: bool) -> R<Vec<CasesSub>> {
-        self.goal_type(g);
-        let mt = self.m.fdecl(major).ty;
-        let mt = self.m.whnf(mt);
-        let (h, targs) = self.m.st_ref().app_args(mt);
-        let E::Const(ind, us) = self.m.st_ref().get(h) else { return err("cases: inductive type expected") };
-        let Some(crate::env::Kind::Induct { nparams, nindices, ctors, .. }) = self.m.const_kind(ind).cloned() else {
-            return err("cases: inductive type expected");
-        };
-        let (np, ni) = (nparams as usize, nindices as usize);
-        if targs.len() != np + ni {
-            return err("cases: ill-formed major premise type");
-        }
-        let params = targs[..np].to_vec();
-        let mut indices = Vec::new();
-        for &i in &targs[np..] {
-            let E::FVar(x) = self.m.st_ref().get(i) else { return err("cases: dependent indices are not supported") };
-            if indices.contains(&x) || params.iter().any(|&p| self.depends_on(p, x)) {
-                return err("cases: dependent indices are not supported");
-            }
-            indices.push(x);
-        }
-        let nat = self.m.n("Nat");
-        let aux = self.m.n("Nat.casesAuxOn");
-        let cases_on = if nat_aux && ind == nat && self.m.find(aux).is_some() { aux } else { self.m.st().names.str(ind, "casesOn") };
-        let mut revert_xs = indices.clone();
-        revert_xs.push(major);
-        let (reverted, g1) = self.revert(g, &revert_xs, true)?;
-        let (idx2, g2) = self.intro_n(g1, indices.len(), &[], false, true)?;
-        let (maj2, g3) = self.intro_n(g2, 1, &[], false, true)?;
-        let major2 = maj2[0];
-        let target = self.goal_type(g3);
-        let mut motive_xs: Vec<Expr> = idx2.iter().map(|&x| self.m.st().fvar(x)).collect();
-        let maj_e = self.m.st().fvar(major2);
-        motive_xs.push(maj_e);
-        let motive = self.m.mk_lambda(&motive_xs, target)?;
-        let ind_us: Vec<crate::level::Level> = self.m.st_ref().lv.list_get(us).to_vec();
-        let Some(ci) = self.m.find(cases_on) else { return err("cases: casesOn not found") };
-        let n_lps = ci.lparams.len();
-        let mut levels = Vec::new();
-        if n_lps > ind_us.len() {
-            let u = self.m.get_level(target)?;
-            levels.push(u);
-        }
-        levels.extend_from_slice(&ind_us);
-        let rc = self.m.st().cnst(cases_on, &levels);
-        let mut app = self.m.st().apps(rc, &params);
-        app = self.m.st().app(app, motive);
-        app = self.m.st().apps(app, &motive_xs);
-        let initial = self.target_arity(target);
-        let nextra = reverted.len() - indices.len() - 1;
-        let mut t = self.m.infer(app)?;
-        let mut subs = Vec::new();
-        for (k, &ctor) in ctors.iter().enumerate() {
-            // Each alternative's goal is in the goal's context, not the last alternative's.
-            self.goal_type(g3);
-            t = self.m.whnf(t);
-            let E::Pi(_, _, d, b) = self.m.st_ref().get(t) else { return err("cases: ill-formed recursor") };
-            let d = self.m.st().head_beta(d);
-            let nfields = self.target_arity(d).checked_sub(initial).ok_or(crate::meta::Ex::Error("cases: ill-formed recursor".into()))?;
-            let m = self.m.new_mvar(d, MKind::SyntheticOpaque);
-            app = self.m.st().app(app, m);
-            t = self.m.st().instantiate1(b, m);
-            let mg = self.mvar_id(m);
-            let mg = self.try_clear(mg, major2);
-            let (explicit, ns) = names.get(k).cloned().unwrap_or((false, Vec::new()));
-            let (fields, mg) = self.intro_n(mg, nfields, &ns, !explicit, false)?;
-            let (extra, mg) = self.intro_n(mg, nextra, &[], false, true)?;
-            let mut subst = FVarSubst::default();
-            for (i, &x) in indices.iter().enumerate() {
-                subst.insert(x, self.m.st().fvar(idx2[i]));
-            }
-            subst.insert(major, maj_e);
-            for (i, &x) in reverted[indices.len() + 1..].iter().enumerate() {
-                subst.insert(x, self.m.st().fvar(extra[i]));
-            }
-            let fields = fields.iter().map(|&x| self.m.st().fvar(x)).collect();
-            subs.push(CasesSub { goal: mg, fields, subst, ctor });
-        }
-        self.m.assign(g3, app);
-        Ok(subs)
-    }
 
     fn apply_subst(&mut self, fs: &FVarSubst, e: Expr) -> Expr {
         let mut e = e;
@@ -358,17 +249,17 @@ impl<C: Core> Elab<C> {
                     return err("rcases: not an inductive datatype");
                 };
                 let (names, mut r) = self.process_constructors(nparams as usize, &ctors, &pat.as_alts());
-                let subs = self.meta_cases(g, x, &names, true)?;
+                let subs = self.meta_cases(g, x, &names, true, None)?;
                 let mut out = Vec::new();
                 for s in subs {
                     // `align`: the first remaining pattern for this constructor.
-                    let Some(i) = r.iter().position(|(c, _)| *c == s.ctor) else { continue };
+                    let Some(i) = r.iter().position(|(c, _)| Some(*c) == s.ctor) else { continue };
                     let (_, ps) = r.remove(i);
                     let mut fs2 = fs.clone();
                     fs2.extend(s.subst);
                     let mut pats: Vec<(Pat, Expr)> = ps.into_iter().zip(s.fields).collect();
                     pats.extend(rest.iter().cloned());
-                    out.extend(self.rc_continue(s.goal, fs2, clears.clone(), pats)?);
+                    out.extend(self.rc_continue(s.g, fs2, clears.clone(), pats)?);
                 }
                 Ok(out)
             }
@@ -409,14 +300,19 @@ impl<C: Core> Elab<C> {
         let mut pairs = Vec::new();
         for ((h, t), p) in tgts.iter().zip(pats) {
             self.goal_type(g);
-            let (p, ty) = match p {
-                Pat::Typed(p2, ty_stx) => {
-                    let ty = self.elab_type(&ty_stx)?;
-                    (Pat::Typed(p2, ty_stx), Some(ty))
-                }
+            // The type and the target are synthesized together (Lean's `rcases` runs in one
+            // `withSynthesize`), so the type's tactic blocks run.
+            let (p, ty_stx) = match p {
+                Pat::Typed(p2, ty_stx) => (Pat::Typed(p2, ty_stx.clone()), Some(ty_stx)),
                 p => (p, None),
             };
-            let e = self.with_synthesize(|el| el.elab_ensuring(t, ty))?;
+            let e = self.with_synthesize(|el| {
+                let ty = match &ty_stx {
+                    Some(s) => Some(el.elab_type(s)?),
+                    None => None,
+                };
+                el.elab_ensuring(t, ty)
+            })?;
             let e = self.m.instantiate_mvars(e);
             let x = match (self.m.st_ref().get(e), h) {
                 (E::FVar(x), None) => x,
