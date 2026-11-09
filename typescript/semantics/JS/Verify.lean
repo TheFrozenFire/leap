@@ -110,14 +110,20 @@ elab_rules : command
   | `(ts_theorem $name $pos [$deps,*] $binders* : $concl := by $proof) =>
     register name "" pos.getString "" deps binders concl proof true
 
-/-- Proves the open obligation `name` of a `verify_ts` command earlier in this file; its statement is the generated one. -/
+/-- Proves the open obligation `name` of a `verify_ts` command earlier in this file; its statement is the generated one. A proof of a function's `_spec` theorem, which waits for the obligations of its contract, proves those obligations: `ts_summary` derives each from it. -/
 syntax (name := tsProof) (docComment)? "theorem " ident " := " term : command
+
+/-- Registers a summary of a function, a proved theorem in the shape of its `_spec` theorem, `∀ xs, hyps → ∃ r, f xs = some r ∧ post`, such as one step of a recursive function from its induction hypothesis, and proves the open obligations of `f`'s contract from it. -/
+syntax (name := tsSummary) "ts_summary " ident : command
 
 open Command Term in
 @[command_elab tsProof] def elabProof : CommandElab := fun stx => do
   let id := stx[2].getId
   let names := (← getCurrNamespace).components.foldl (fun ns c => (ns.head! ++ c) :: ns) [Name.anonymous] |>.map (· ++ id)
-  let some o := (obligations.getState (← Lean.getEnv)).find? fun o => !o.generated && names.contains o.name
+  let spec (o : Obligation) : Bool := o.generated && match o.name with
+    | .str _ last => last.endsWith "_spec"
+    | _ => false
+  let some o := (obligations.getState (← Lean.getEnv)).find? fun o => (!o.generated || spec o) && names.contains o.name
     | if names.any (← Lean.getEnv).contains then throwError "obligation {id} is already proved; remove this theorem"
       else throwError "no open contract obligation named {id}"
   modifyEnv fun env => obligations.modifyState env (·.filter (·.name != o.name))
@@ -138,6 +144,7 @@ open Command Term in
   unless value.hasSorry || value.hasMVar do
     addTheorem o.name o.type value
     liftTermElabM <| addDocString' o.name .missing (stx[0].getOptional?.map (⟨·⟩))
+    if spec o then elabCommand (← `(command| ts_summary $(mkCIdent o.name):ident))
     discharge
 
 /-- Refutes the open obligation `name` of a `verify_ts` command earlier in this file: the term proves the negation of its statement, the theorem `name.refuted`. The obligations that wait for it, directly or through generated theorems, stay unproved without errors. -/
@@ -260,15 +267,19 @@ theorem Shallow.dite_neg {α : Type} {c : Prop} [Decidable c] {a : c → α} {b 
 
 open Lean Meta Elab Tactic
 
-/-- Times an automation stage and identifies it in a failed obligation's diagnostic. -/
-elab "ts_stage " label:str " => " body:tacticSeq : tactic => do
+/-- Times an automation stage of an obligation that runs `loops` loops and identifies it in a failed
+obligation's diagnostic. The stage's heartbeat budget grows with the loops it runs. Its recursion
+limit admits the deep terms of decided array bounds such as `k < 4294967295`. -/
+elab "ts_stage " label:str loops:num " => " body:tacticSeq : tactic => do
   let start ← IO.monoMsNow
   let before := (← getGoals).length
-  let limit := if label.getString == "loop execution" then 200000000
+  let base := if label.getString == "loop execution" then 200000000
     else if label.getString == "execution" then 80000000 else 40000000
+  let limit := base * (loops.getNat + 1)
   tryCatchRuntimeEx
     (do
-      withCurrHeartbeats <| withTheReader Core.Context (fun ctx => { ctx with maxHeartbeats := limit }) <| evalTactic body
+      withCurrHeartbeats <| withTheReader Core.Context (fun ctx => { ctx with maxHeartbeats := limit, maxRecDepth := 100000 }) <|
+        evalTactic body
       if Contract.ts.traceObligations.get (← getOptions) then
         logInfo m!"stage {label.getString}: {(← IO.monoMsNow) - start} ms, {before} → {(← getUnsolvedGoals).length} goals")
     fun e => do
@@ -361,7 +372,7 @@ elab "ts_side" : tactic => do
       | (simp_all [ts_predicate, ts_simp, ts_model] <;> omega)))
 
 /-- The model at the head of a call contract's result equation. -/
-def factHead (f : Term) : TacticM (Option Name) := withMainContext do
+def factHeadOf (f : Term) : TermElabM (Option Name) := do
   let e ← Term.elabTerm f none
   forallTelescopeReducing (← inferType e) fun _ t => do
     unless t.isAppOfArity ``Exists 2 do return none
@@ -369,6 +380,9 @@ def factHead (f : Term) : TacticM (Option Name) := withMainContext do
     unless post.isAppOfArity ``And 2 do return none
     let some (_, lhs, _) := (post.getArg! 0).eq? | return none
     return lhs.getAppFn.constName?
+
+/-- `factHeadOf` in the main goal's context. -/
+def factHead (f : Term) : TacticM (Option Name) := withMainContext (factHeadOf f)
 
 /-- A readable stem for a symbolic test or computed value. -/
 partial def valueStem (e : Lean.Expr) : MetaM String := do
@@ -683,6 +697,87 @@ elab "ts_spec_bridge " lemma:ident : command => do
   modifyEnv fun env => Contract.obligations.modifyState env (·.map fun o => { o with residual := false })
   Contract.discharge
 
+/-- The integers next to the ends of the range of the natural index `k` that `e` bounds: `a` for
+`a ≤ ↑k`, `a + 1` for `a < ↑k`, `b - 1` for `↑k < b` and `b` for `↑k ≤ b`, and the same for natural
+bounds. -/
+partial def rangeEnds (k : FVarId) (e : Lean.Expr) : MetaM (Array Lean.Expr) := do
+  let e ← instantiateMVars e
+  if e.isAppOfArity ``And 2 then return (← rangeEnds k (e.getArg! 0)) ++ (← rangeEnds k (e.getArg! 1))
+  let isK (x : Lean.Expr) : Bool := x.isFVarOf k ||
+    (x.isAppOfArity ``Nat.cast 3 && (x.getArg! 2).isFVarOf k) || (x.isAppOfArity ``Int.ofNat 1 && x.appArg!.isFVarOf k)
+  let int (x : Lean.Expr) : MetaM Lean.Expr := do
+    if (← whnfR (← inferType x)).isConstOf ``Nat then return mkApp (mkConst ``Int.ofNat) x else return x
+  let one := mkApp (mkConst ``Int.ofNat) (mkNatLit 1)
+  let some (strict, a, b) := (if e.isAppOfArity ``LT.lt 4 then some (true, e.getArg! 2, e.getArg! 3)
+    else if e.isAppOfArity ``LE.le 4 then some (false, e.getArg! 2, e.getArg! 3) else none) | return #[]
+  -- `x` for `x - 1 + 1` and `x + 1 - 1`, which the end points of ranges of loop counters often are
+  let offset (x : Lean.Expr) (op : Name) : Option Lean.Expr :=
+    if x.isAppOfArity op 6 && ((x.getArg! 5).int? == some 1 || (x.getArg! 5).nat? == some 1) then some (x.getArg! 4) else none
+  if isK b && !a.containsFVar k then
+    let a ← int a
+    if !strict then return #[a]
+    return #[← match offset a ``HSub.hSub with | some x => pure x | none => mkAppM ``HAdd.hAdd #[a, one]]
+  if isK a && !b.containsFVar k then
+    let b ← int b
+    if !strict then return #[b]
+    return #[← match offset b ``HAdd.hAdd with | some x => pure x | none => mkAppM ``HSub.hSub #[b, one]]
+  return #[]
+
+/-- Closes a goal `∀ k : Nat, ∀ h : R k, P k` from a hypothesis `∀ k, ∀ h : R' k, P k` whose range
+`R'` contains `R` or misses one of the ends of `R`, where `close` proves `P` at that end. -/
+def tsRange (close : TacticM Unit) : TacticM Unit := do
+  let t ← whnfR (← getMainTarget)
+  let .forallE _ dom (.forallE ..) _ := t | throwError "ts_range: not a quantified range"
+  unless dom.isConstOf ``Nat do throwError "ts_range: not a natural index"
+  let k := mkIdent `ts_k
+  let hk := mkIdent `ts_hk
+  let hend := mkIdent `ts_hend
+  evalTactic (← `(tactic| intro $k:ident $hk:ident))
+  let hyps ← withMainContext do
+    let mut hs := #[]
+    for d in ← getLCtx do
+      if d.isImplementationDetail then continue
+      if let .forallE _ dom' (.forallE ..) _ ← whnfR (← instantiateMVars d.type) then
+        if dom'.isConstOf ``Nat then hs := hs.push (mkIdent d.userName)
+    return hs
+  let attempt (tac : TacticM Unit) : TacticM Bool := do
+    let s ← saveState
+    try
+      Term.withoutErrToSorry tac
+      if (← getUnsolvedGoals).isEmpty then return true else s.restore; return false
+    catch _ => s.restore; return false
+  let fromHyp : TacticM Bool := do
+    for h in hyps do
+      if ← attempt (evalTactic (← `(tactic| exact $h:ident $k:ident (by omega)))) then return true
+    return false
+  if ← fromHyp then return
+  let ends ← withMainContext do
+    let some k := (← getLCtx).findFromUserName? `ts_k | return #[]
+    let some hk := (← getLCtx).findFromUserName? `ts_hk | return #[]
+    rangeEnds k.fvarId hk.type
+  for c in ends do
+    let c ← withMainContext <| Term.exprToSyntax c
+    let ok ← attempt do
+      evalTactic (← `(tactic| by_cases $hend:ident : ($k:ident : Int) = $c))
+      let [pos, neg] ← getGoals | throwError "ts_range: expected two cases"
+      setGoals [neg]
+      unless ← fromHyp do throwError "ts_range: no hypothesis covers the range"
+      setGoals [pos]
+      evalTactic (← `(tactic| obtain rfl : $k:ident = Int.toNat $c := by omega))
+      close
+    if ok then return
+  throwError "ts_range: no hypothesis extends to the range"
+
+/-- Discharges the bounds in the hypotheses of index steps. -/
+macro "ts_step_disch" : tactic => `(tactic| first | omega |
+  (simp only [Array.size_push, Array.size_extract, Array.size_setIfInBounds, Array.size_pop]; omega))
+
+/-- `tsRange`, closing the end points by index steps, hypotheses and bounded saturation. -/
+elab "ts_range" : tactic => tsRange do
+  evalTactic (← `(tactic| (
+    try simp (disch := ts_step_disch) only [ts_step] at *
+    first | assumption | omega | (simp_all; done) | grind (gen := 3) (splits := 4))))
+
 /-- Closes symbolic executions with cheap simplification and arithmetic before bounded saturation. -/
 elab "ts_auto " "[" facts:term,* "]" " [" eqs:term,* "]" : tactic => do
   let mut simps := #[← `(Lean.Parser.Tactic.simpLemma| ts_predicate), ← `(Lean.Parser.Tactic.simpLemma| ts_simp), ← `(Lean.Parser.Tactic.simpLemma| ts_measure),
@@ -700,6 +795,10 @@ elab "ts_auto " "[" facts:term,* "]" " [" eqs:term,* "]" : tactic => do
     first
       | assumption
       | omega
+      | (
+        try simp (disch := ts_step_disch) only [ts_step] at *
+        and_intros
+        all_goals first | assumption | omega | ts_range)
       | (
         ts_lengths
         try simp only [ts_model, ts_measure, Array.size_extract, Array.length_toList, List.length_append, List.length_cons, List.length_nil] at *
@@ -720,8 +819,55 @@ elab "ts_auto " "[" facts:term,* "]" " [" eqs:term,* "]" : tactic => do
             ts_lengths
             try simp_all only [ts_model, ts_measure, Array.size_extract, Array.length_toList, List.length_append, List.length_cons, List.length_nil, List.length_take, List.length_drop]
             omega)
-          | grind (gen := 3) (splits := 4))))
+          | grind (gen := 3) (splits := 4)
+          | (
+            try simp (disch := ts_step_disch) only [ts_step] at *
+            and_intros
+            all_goals first | assumption | omega | ts_range | grind (gen := 3) (splits := 4) | (simp_all; done)))))
 
+
+/-- Proves an obligation of the model `f` from a summary of `f`: a theorem `∀ xs, hyps → ∃ r, f xs = some r ∧ post` in the shape of `f_spec`. The call of `f` in the statement becomes its result, whose `post` closes the goal. -/
+elab "ts_summary_close " fact:term : tactic => do
+  let some f ← factHead fact | throwError "ts_summary_close: {fact} is not a summary `∀ xs, hyps → ∃ r, f xs = some r ∧ post`"
+  let arity := (← inferType (← mkConstWithLevelParams f)).getForallArity
+  evalTactic (← `(tactic| intros))
+  let call ← withMainContext do
+    let mut types := #[← instantiateMVars (← getMainTarget)]
+    for d in ← getLCtx do
+      unless d.isImplementationDetail do types := types.push (← instantiateMVars d.type)
+    let isCall (e : Lean.Expr) : Bool := !e.hasLooseBVars && e.isAppOfArity f arity
+    let some call := types.findSome? (·.find? isCall) | throwError "ts_summary_close: no call of {f}"
+    return call
+  unless ← withMainContext (useFact fact call) do throwError "ts_summary_close: the summary does not apply to {call}"
+  evalTactic (← `(tactic| ts_exec []))
+  evalTactic (← `(tactic| all_goals ts_auto [] []))
+
+namespace Contract
+open Command
+
+/-- Proves the open obligations of `f`'s contract (`returns`, `ensures_k`, `invariant`) from the summary `name` of `f`, a proved theorem in the shape of its `_spec` theorem, `∀ xs, hyps → ∃ r, f xs = some r ∧ post`; the number of obligations proved. The other obligations, such as those of its loops and calls, keep their proofs. -/
+def summarize (name : Name) : CommandElabM Nat := do
+  let fact := mkCIdent name
+  let some f ← liftTermElabM <| factHeadOf fact
+    | throwError "{name} is not a summary `∀ xs, hyps → ∃ r, f xs = some r ∧ post`"
+  let open_ := (obligations.getState (← Lean.getEnv)).filter fun o => !o.generated && o.name.getPrefix == f
+  let mut proved := 0
+  for o in open_ do
+    modifyEnv fun env => obligations.modifyState env (·.filter (·.name != o.name))
+    match ← attempt { o with proof := ← `(Lean.Parser.Tactic.tacticSeq| ts_summary_close $fact) } with
+    | some value =>
+      addTheorem o.name o.type value
+      proved := proved + 1
+    | none => modifyEnv fun env => obligations.modifyState env (·.push o)
+  discharge
+  return proved
+
+elab_rules : command
+  | `(ts_summary $lemma) => do
+    let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo lemma
+    if (← summarize name) == 0 then throwError "ts_summary: {name} proves no open obligation"
+
+end Contract
 
 /-- A loop body without `break` statements never leaves by `break`. -/
 macro "ts_no_break" : tactic => `(tactic| repeat' (first | apply Shallow.SM.NoBrk.seq | apply Shallow.SM.NoBrk.ite | apply Shallow.SM.NoBrk.forOf | apply Shallow.SM.NoBrk.forLoop | apply Shallow.SM.NoBrk.whileLoop | apply Shallow.SM.NoBrk.step | apply Shallow.SM.NoBrk.skip | apply Shallow.SM.NoBrk.lift | apply Shallow.SM.NoBrk.ret | apply Shallow.SM.NoBrk.retWith | apply Shallow.SM.NoBrk.cont))

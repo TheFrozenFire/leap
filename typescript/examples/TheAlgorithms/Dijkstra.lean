@@ -340,30 +340,11 @@ theorem bubbleUp_req (this : «PriorityQueue») (index : Int) (hok_0 : this.heap
   bubbleUp_post this index hok_0 hok_1 hok_2 requires_1.1 requires_1.2
     ((up_tags_iff _ _ requires_1.1).1 ⟨requires_2, requires_3, requires_4⟩) ((nan_tags_iff _).1 requires_5) requires_6
 
-theorem bubbleUp_ens (this : «PriorityQueue») (index : Int) (hok_0 : this.heap.size ≤ 4294967295)
-    (hok_1 : this.keys.size ≤ 4294967295) (hok_2 : index.natAbs ≤ 2 ^ 53)
-    (requires_1 : 0 ≤ index ∧ index < this.heap.size)
-    (requires_2 : ∀ (i : Nat) (h_i : 2 * i + 1 < this.heap.size ∧ ((2 * i + 1 : Nat) : Int) ≠ index), JS.Number.lessThan (this.heap[2 * i + 1]'h_i.1).2 this.heap[i]!.2 = some false)
-    (requires_3 : ∀ (i : Nat) (h_i : 2 * i + 2 < this.heap.size ∧ ((2 * i + 2 : Nat) : Int) ≠ index), JS.Number.lessThan (this.heap[2 * i + 2]'h_i.1).2 this.heap[i]!.2 = some false)
-    (requires_4 : ∀ (p : Nat), ((2 * p + 1 : Nat) : Int) = index ∨ ((2 * p + 2 : Nat) : Int) = index →
-      ∀ (c : Nat) (h_c : c < this.heap.size ∧ ((c : Int) = ((2 : Nat) : Int) * index + ((1 : Nat) : Int) ∨ (c : Int) = ((2 : Nat) : Int) * index + ((2 : Nat) : Int))),
-        JS.Number.lessThan (this.heap[c]'h_c.1).2 this.heap[p]!.2 = some false)
-    (requires_5 : ∀ i : Nat, ∀ (h_i : i < this.heap.size), (!(this.heap[i]'h_i).2.isNaN) = true)
-    (requires_6 : Keyed this.heap this.keys) (r : Unit × «PriorityQueue») (hr : «PriorityQueue.bubbleUp» this index = some r) :
-    HeapOrd (prios r.2.heap) ∧ NoNaNs (prios r.2.heap) ∧ Keyed r.2.heap r.2.keys ∧
-      r.2.heap.toList.Perm this.heap.toList ∧ r.2.keys.size = this.keys.size := by
-  obtain ⟨r', hr', h⟩ := bubbleUp_req this index hok_0 hok_1 hok_2 requires_1 requires_2 requires_3 requires_4 requires_5 requires_6
-  rw [hr] at hr'; cases hr'; exact h
-
-theorem «PriorityQueue.bubbleUp».ensures_1 := by
-  intro r hr
-  exact ((ord_tags_iff _).2 (bubbleUp_ens this index hok_0 hok_1 hok_2 requires_1 requires_2 requires_3 requires_4 requires_5
-    ⟨requires_6, requires_7, requires_8⟩ r hr).1).1
-
-theorem «PriorityQueue.bubbleUp».ensures_2 := by
-  intro r hr
-  exact ((ord_tags_iff _).2 (bubbleUp_ens this index hok_0 hok_1 hok_2 requires_1 requires_2 requires_3 requires_4 requires_5
-    ⟨requires_6, requires_7, requires_8⟩ r hr).1).2
+theorem «PriorityQueue.bubbleUp_spec» := by
+  obtain ⟨r, hr, hH, hN, hK, hp, hks⟩ := bubbleUp_req this index hok_0 hok_1 hok_2 requires_1 requires_2 requires_3 requires_4
+    requires_5 ⟨requires_6, requires_7, requires_8⟩
+  exact ⟨r, hr, ((ord_tags_iff _).2 hH).1, ((ord_tags_iff _).2 hH).2, (nan_tags_iff _).2 hN, hK.1, hK.2.1, hK.2.2, hp, hks,
+    by simpa using hp.length_eq⟩
 
 /-- The child `getChildIndexToSwap` selects is a child of least priority. -/
 theorem child_min (h : Array Entry) (hN : NoNaNs (prios h)) (k l r c : Int) (hk0 : 0 ≤ k)
@@ -540,58 +521,11 @@ theorem down_of_tags (h : Array Entry)
   (down_tags_iff h 0 (by omega)).1 ⟨fun i hi => requires_1 i ⟨hi.1, by omega⟩, fun i hi => requires_2 i ⟨hi.1, by omega⟩,
     fun p hp => by omega⟩
 
-theorem «PriorityQueue.sinkDown».returns := by
-  obtain ⟨r, hr, -⟩ := sinkDown_post this hok_0 hok_1 (down_of_tags _ requires_1 requires_2) ((nan_tags_iff _).1 requires_3)
-    ⟨requires_4, requires_5, requires_6⟩
-  exact ⟨r, hr⟩
-
-theorem sinkDown_ens (this : «PriorityQueue») (hok_0 : this.heap.size ≤ 4294967295) (hok_1 : this.keys.size ≤ 4294967295)
-    (hD : DownHole (prios this.heap) 0) (hN : NoNaNs (prios this.heap)) (hK : Keyed this.heap this.keys)
-    (r : Unit × «PriorityQueue») (hr : «PriorityQueue.sinkDown» this = some r) :
-    HeapOrd (prios r.2.heap) ∧ NoNaNs (prios r.2.heap) ∧ Keyed r.2.heap r.2.keys ∧
-      r.2.heap.toList.Perm this.heap.toList ∧ r.2.keys.size = this.keys.size := by
-  obtain ⟨r', hr', h⟩ := sinkDown_post this hok_0 hok_1 hD hN hK
-  rw [hr] at hr'; cases hr'; exact h
-
-theorem «PriorityQueue.sinkDown».ensures_1 := by
-  intro r hr
-  exact ((ord_tags_iff _).2 (sinkDown_ens this hok_0 hok_1 (down_of_tags _ requires_1 requires_2) ((nan_tags_iff _).1 requires_3)
-    ⟨requires_4, requires_5, requires_6⟩ r hr).1).1
-
-theorem «PriorityQueue.sinkDown».ensures_2 := by
-  intro r hr
-  exact ((ord_tags_iff _).2 (sinkDown_ens this hok_0 hok_1 (down_of_tags _ requires_1 requires_2) ((nan_tags_iff _).1 requires_3)
-    ⟨requires_4, requires_5, requires_6⟩ r hr).1).2
-
-theorem «PriorityQueue.sinkDown».ensures_3 := by
-  intro r hr
-  exact (nan_tags_iff _).2 (sinkDown_ens this hok_0 hok_1 (down_of_tags _ requires_1 requires_2) ((nan_tags_iff _).1 requires_3)
-    ⟨requires_4, requires_5, requires_6⟩ r hr).2.1
-
-theorem «PriorityQueue.sinkDown».ensures_4 := by
-  intro r hr
-  exact (sinkDown_ens this hok_0 hok_1 (down_of_tags _ requires_1 requires_2) ((nan_tags_iff _).1 requires_3)
-    ⟨requires_4, requires_5, requires_6⟩ r hr).2.2.1.1
-
-theorem «PriorityQueue.sinkDown».ensures_5 := by
-  intro r hr
-  exact (sinkDown_ens this hok_0 hok_1 (down_of_tags _ requires_1 requires_2) ((nan_tags_iff _).1 requires_3)
-    ⟨requires_4, requires_5, requires_6⟩ r hr).2.2.1.2.1
-
-theorem «PriorityQueue.sinkDown».ensures_6 := by
-  intro r hr
-  exact (sinkDown_ens this hok_0 hok_1 (down_of_tags _ requires_1 requires_2) ((nan_tags_iff _).1 requires_3)
-    ⟨requires_4, requires_5, requires_6⟩ r hr).2.2.1.2.2
-
-theorem «PriorityQueue.sinkDown».ensures_7 := by
-  intro r hr
-  exact (sinkDown_ens this hok_0 hok_1 (down_of_tags _ requires_1 requires_2) ((nan_tags_iff _).1 requires_3)
-    ⟨requires_4, requires_5, requires_6⟩ r hr).2.2.2.1
-
-theorem «PriorityQueue.sinkDown».ensures_8 := by
-  intro r hr
-  exact (sinkDown_ens this hok_0 hok_1 (down_of_tags _ requires_1 requires_2) ((nan_tags_iff _).1 requires_3)
-    ⟨requires_4, requires_5, requires_6⟩ r hr).2.2.2.2
+theorem «PriorityQueue.sinkDown_spec» := by
+  obtain ⟨r, hr, hH, hN, hK, hp, hks⟩ := sinkDown_post this hok_0 hok_1 (down_of_tags _ requires_1 requires_2)
+    ((nan_tags_iff _).1 requires_3) ⟨requires_4, requires_5, requires_6⟩
+  exact ⟨r, hr, ((ord_tags_iff _).2 hH).1, ((ord_tags_iff _).2 hH).2, (nan_tags_iff _).2 hN, hK.1, hK.2.1, hK.2.2, hp, hks,
+    by simpa using hp.length_eq⟩
 
 /-! ## The constructor -/
 
@@ -607,23 +541,10 @@ theorem constructor_eq (n : Nat) (hn : n < 4294967295) :
 theorem keyed_empty (n : Nat) : Keyed #[] (Array.replicate n (JS.Number.ofInt (-1))) :=
   ⟨fun i hi => by simp at hi, fun v hv => .inl (by simp), fun v hv i hi => by simp at hi⟩
 
-theorem «PriorityQueue.constructor».returns := by
+theorem «PriorityQueue.constructor_spec» := by
   obtain ⟨n, hn, rfl⟩ := requires_1
-  exact ⟨_, constructor_eq n hn⟩
-
-theorem «PriorityQueue.constructor».ensures_1 := by
-  intro r hr
-  obtain ⟨n, hn, rfl⟩ := requires_1
-  rw [constructor_eq n hn] at hr
-  cases hr
-  simp
-
-theorem «PriorityQueue.constructor».invariant := by
-  intro r hr
-  obtain ⟨n, hn, rfl⟩ := requires_1
-  rw [constructor_eq n hn] at hr
-  cases hr
-  exact (inv_iff _).2 ⟨fun i j hj => by simp [prios] at hj, fun i hi => by simp [prios] at hi, keyed_empty n⟩
+  exact ⟨_, constructor_eq n hn, by simp,
+    (inv_iff _).2 ⟨fun i j hj => by simp [prios] at hj, fun i hi => by simp [prios] at hi, keyed_empty n⟩⟩
 
 /-! ## `insert` -/
 
@@ -659,28 +580,10 @@ theorem insert_post (this : «PriorityQueue») (value : Entry) (hok_1 : this.key
   · simpa using hp₁
   · simpa using hks₁
 
-theorem «PriorityQueue.insert».returns := by
+theorem «PriorityQueue.insert_spec» := by
   obtain ⟨v, hvk, hv, hfree⟩ := requires_2
-  obtain ⟨r, hr, -⟩ := insert_post this value hok_1 requires_1.1 (by simpa using requires_1.2) hv hvk hfree invariant
-  exact ⟨r, hr⟩
-
-theorem «PriorityQueue.insert».ensures_1 := by
-  intro r hr
-  obtain ⟨v, hvk, hv, hfree⟩ := requires_2
-  obtain ⟨r', hr', -, hp, -⟩ := insert_post this value hok_1 requires_1.1 (by simpa using requires_1.2) hv hvk hfree invariant
-  rw [hr] at hr'; cases hr'; exact hp
-
-theorem «PriorityQueue.insert».ensures_2 := by
-  intro r hr
-  obtain ⟨v, hvk, hv, hfree⟩ := requires_2
-  obtain ⟨r', hr', -, -, hks⟩ := insert_post this value hok_1 requires_1.1 (by simpa using requires_1.2) hv hvk hfree invariant
-  rw [hr] at hr'; cases hr'; exact hks
-
-theorem «PriorityQueue.insert».invariant := by
-  intro r hr
-  obtain ⟨v, hvk, hv, hfree⟩ := requires_2
-  obtain ⟨r', hr', hi, -⟩ := insert_post this value hok_1 requires_1.1 (by simpa using requires_1.2) hv hvk hfree invariant
-  rw [hr] at hr'; cases hr'; exact hi
+  obtain ⟨r, hr, hi, hp, hks⟩ := insert_post this value hok_1 requires_1.1 (by simpa using requires_1.2) hv hvk hfree invariant
+  exact ⟨r, hr, hp, hks, hi, by simpa using hp.length_eq⟩
 
 theorem «PriorityQueue.insert».«PriorityQueue.bubbleUp_1».requires := by
   intro s hs x5 hx5
@@ -771,32 +674,10 @@ theorem extract_post (this : «PriorityQueue») (hok_0 : this.heap.size ≤ 4294
   have hroot := mem_le_root hH hN hm2
   rwa [prios_get!, getElem!_pos this.heap 0 h0] at hroot
 
-theorem «PriorityQueue.extract».returns := by
-  obtain ⟨r, hr, -⟩ := extract_post this hok_0 hok_1 requires_1 invariant
-  exact ⟨r, hr⟩
-
-theorem «PriorityQueue.extract».ensures_1 := by
-  intro r hr
-  obtain ⟨r', hr', -, -, hp, -⟩ := extract_post this hok_0 hok_1 requires_1 invariant
-  rw [hr] at hr'; cases hr'; exact hp
-
-theorem «PriorityQueue.extract».ensures_2 := by
-  intro r hr
-  obtain ⟨r', hr', h1, -, -, -, hle⟩ := extract_post this hok_0 hok_1 requires_1 invariant
-  rw [hr] at hr'; cases hr'
-  intro i hi
-  rw [h1]
-  exact hle _ (by simp)
-
-theorem «PriorityQueue.extract».ensures_3 := by
-  intro r hr
-  obtain ⟨r', hr', -, -, -, hks, -⟩ := extract_post this hok_0 hok_1 requires_1 invariant
-  rw [hr] at hr'; cases hr'; exact hks
-
-theorem «PriorityQueue.extract».invariant := by
-  intro r hr
-  obtain ⟨r', hr', -, hi, -⟩ := extract_post this hok_0 hok_1 requires_1 invariant
-  rw [hr] at hr'; cases hr'; exact hi
+theorem «PriorityQueue.extract_spec» := by
+  obtain ⟨r, hr, h1, hi, hp, hks, hle⟩ := extract_post this hok_0 hok_1 requires_1 invariant
+  refine ⟨r, hr, hp, fun i hi' => ?_, hks, hi, by simpa using hp.length_eq⟩
+  rw [h1]; exact hle _ (by simp)
 
 theorem «PriorityQueue.extract».«PriorityQueue.sinkDown_1».requires := by
   intro s hs
@@ -916,28 +797,10 @@ theorem increasePriority_post (this : «PriorityQueue») (idx : Int) (value : En
           (show w.2.heap.toList.Perm (this.heap.set! k value).toList by simpa using hp₁)
         simpa using h1.trans (by simpa using h2)
 
-theorem «PriorityQueue.increasePriority».returns := by
+theorem «PriorityQueue.increasePriority_spec» := by
   obtain ⟨⟨⟨⟨h0, hidx⟩, hv⟩, hnan⟩, hn⟩ := requires_1
-  obtain ⟨r, hr, -⟩ := increasePriority_post this idx value hok_0 hok_1 h0 hidx hv (by simpa using hnan) hn invariant
-  exact ⟨r, hr⟩
-
-theorem «PriorityQueue.increasePriority».ensures_1 := by
-  intro r hr
-  obtain ⟨⟨⟨⟨h0, hidx⟩, hv⟩, hnan⟩, hn⟩ := requires_1
-  obtain ⟨r', hr', -, -, h⟩ := increasePriority_post this idx value hok_0 hok_1 h0 hidx hv (by simpa using hnan) hn invariant
-  rw [hr] at hr'; cases hr'; exact h
-
-theorem «PriorityQueue.increasePriority».ensures_2 := by
-  intro r hr
-  obtain ⟨⟨⟨⟨h0, hidx⟩, hv⟩, hnan⟩, hn⟩ := requires_1
-  obtain ⟨r', hr', -, hks, -⟩ := increasePriority_post this idx value hok_0 hok_1 h0 hidx hv (by simpa using hnan) hn invariant
-  rw [hr] at hr'; cases hr'; exact hks
-
-theorem «PriorityQueue.increasePriority».invariant := by
-  intro r hr
-  obtain ⟨⟨⟨⟨h0, hidx⟩, hv⟩, hnan⟩, hn⟩ := requires_1
-  obtain ⟨r', hr', hi, -⟩ := increasePriority_post this idx value hok_0 hok_1 h0 hidx hv (by simpa using hnan) hn invariant
-  rw [hr] at hr'; cases hr'; exact hi
+  obtain ⟨r, hr, hi, hks, h⟩ := increasePriority_post this idx value hok_0 hok_1 h0 hidx hv (by simpa using hnan) hn invariant
+  exact ⟨r, hr, h, hks, hi⟩
 
 theorem «PriorityQueue.increasePriority».«PriorityQueue.insert_1».requires := by
   intro s hs x3 hx3
