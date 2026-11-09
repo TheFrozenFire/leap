@@ -1,8 +1,9 @@
 //! Terms between the engine and Lean objects.
 //!
-//! An `Expr` or `Level` the engine returns is a handle: an external object holding the store id, which the
-//! interpreter's `case`, `proj` and `sproj` read through [`tag`], [`proj`] and [`sproj`], so that Lean code sees
-//! the inductive type. Terms Lean code builds are Lean's own objects (its constructors run from IR) and become
+//! An `Expr` or `Level` the engine returns is a handle: an external object whose data is the index of its slot,
+//! which holds the store id, Lean's constructor index, the `data` once computed and the object fields once
+//! projected. The interpreter's `case`, `proj` and `sproj` read it through [`case_tag`], [`proj`] and [`sproj`],
+//! so that Lean code sees the inductive type; store terms do not change, so what a slot caches stays right. Terms Lean code builds are Lean's own objects (its constructors run from IR) and become
 //! store ids when they reach the engine ([`to_expr`]). A handle's cached `data` is the one Lean computes: it
 //! runs Lean's constructor (`Lean.Expr.app._override`, ...) on the handle's fields and reads the result's.
 //!
@@ -48,10 +49,11 @@ pub struct Handles {
     local_lv: FxHashMap<u32, O>,
     /// `List Level` objects of level lists.
     lists: FxHashMap<u32, O>,
-    /// Literal objects of literal terms, and Lean's `data` of terms and levels.
+    /// Literal objects of literal terms.
     lits: FxHashMap<u32, O>,
-    data: FxHashMap<u32, u64>,
-    lv_data: FxHashMap<u32, u64>,
+    /// The slots of lasting handles and of the declaration's (index with [`LOCAL`] set).
+    slots: Vec<Slot>,
+    local_slots: Vec<Slot>,
     /// Handles and objects made for this declaration, marked dead when it ends.
     made: Vec<O>,
     /// Lean names of the engine's free variables, metavariables and universe metavariables, and back.
@@ -81,8 +83,7 @@ impl Handles {
         self.made.clear();
         self.local.clear();
         self.local_lv.clear();
-        self.data.retain(|k, _| *k >= crate::expr::PERSIST_BASE);
-        self.lv_data.retain(|k, _| *k >= crate::expr::PERSIST_BASE);
+        self.local_slots.clear();
         self.fvar_name.clear();
         self.fvar_of.clear();
         self.mvar_name.clear();
@@ -90,6 +91,62 @@ impl Handles {
         self.lmvar_name.clear();
         self.lmvar_of.clear();
         self.lmvar_log.clear();
+    }
+}
+
+/// A handle's slot: the store id, Lean's constructor index, the `data` once computed, and the object fields once
+/// projected (0 until then).
+#[derive(Clone, Copy)]
+struct Slot {
+    id: u32,
+    tag: u8,
+    data: Option<u64>,
+    fields: [usize; 4],
+}
+
+/// The bit of a slot index that marks the declaration's slots.
+const LOCAL: usize = 1 << 40;
+
+impl Handles {
+    fn slot(&mut self, d: usize) -> &mut Slot {
+        if d & LOCAL != 0 { &mut self.local_slots[d & !LOCAL] } else { &mut self.slots[d] }
+    }
+    fn new_slot(&mut self, lasting: bool, id: u32, tag: usize) -> usize {
+        let s = Slot { id, tag: tag as u8, data: None, fields: [0; 4] };
+        if lasting {
+            self.slots.push(s);
+            self.slots.len() - 1
+        } else {
+            self.local_slots.push(s);
+            (self.local_slots.len() - 1) | LOCAL
+        }
+    }
+}
+
+fn expr_tag(n: E) -> usize {
+    match n {
+        E::BVar(_) => tags::BVAR,
+        E::FVar(_) => tags::FVAR,
+        E::MVar(_) => tags::MVAR,
+        E::Sort(_) => tags::SORT,
+        E::Const(..) => tags::CONST,
+        E::App(..) => tags::APP,
+        E::Lam(..) => tags::LAM,
+        E::Pi(..) => tags::FORALL,
+        E::Let(..) => tags::LET,
+        E::Nat(_) | E::BigNat(_) | E::Str(_) => tags::LIT,
+        E::Proj(..) => tags::PROJ,
+        E::MData(..) => tags::MDATA,
+    }
+}
+fn level_tag(n: LNode) -> usize {
+    match n {
+        LNode::Zero => 0,
+        LNode::Succ(_) => 1,
+        LNode::Max(..) => 2,
+        LNode::IMax(..) => 3,
+        LNode::Param(_) => 4,
+        LNode::MVar(_) => 5,
     }
 }
 
@@ -101,12 +158,14 @@ fn persistent(o: O) -> O {
 /// The handle of store term `e`.
 pub fn expr<C: Core>(h: &mut MetaHost<C>, e: Expr) -> O {
     let lasting = h.elab().m.st_ref().ex.is_lasting(e);
-    let map = if lasting { &mut h.hs.lasting } else { &mut h.hs.local };
+    let map = if lasting { &h.hs.lasting } else { &h.hs.local };
     if let Some(&o) = map.get(&e.0) {
         return o;
     }
-    let o = persistent(unsafe { alloc_external(K_EXPR, e.0 as usize) });
-    map.insert(e.0, o);
+    let t = expr_tag(h.elab().m.st_ref().get(e));
+    let d = h.hs.new_slot(lasting, e.0, t);
+    let o = persistent(unsafe { alloc_external(K_EXPR, d) });
+    if lasting { h.hs.lasting.insert(e.0, o) } else { h.hs.local.insert(e.0, o) };
     if !lasting {
         h.hs.made.push(o);
     }
@@ -115,12 +174,14 @@ pub fn expr<C: Core>(h: &mut MetaHost<C>, e: Expr) -> O {
 
 pub fn level<C: Core>(h: &mut MetaHost<C>, l: Level) -> O {
     let lasting = h.elab().m.st_ref().lv.is_lasting(l);
-    let map = if lasting { &mut h.hs.lasting_lv } else { &mut h.hs.local_lv };
+    let map = if lasting { &h.hs.lasting_lv } else { &h.hs.local_lv };
     if let Some(&o) = map.get(&l.0) {
         return o;
     }
-    let o = persistent(unsafe { alloc_external(K_LEVEL, l.0 as usize) });
-    map.insert(l.0, o);
+    let t = level_tag(h.elab().m.st_ref().lv.get(l));
+    let d = h.hs.new_slot(lasting, l.0, t);
+    let o = persistent(unsafe { alloc_external(K_LEVEL, d) });
+    if lasting { h.hs.lasting_lv.insert(l.0, o) } else { h.hs.local_lv.insert(l.0, o) };
     if !lasting {
         h.hs.made.push(o);
     }
@@ -187,6 +248,7 @@ fn bi_byte(b: BI) -> u64 {
     }
 }
 
+/// The kind and data of a live external object (a handle's data is its slot index).
 fn live(o: O) -> R<(usize, usize)> {
     let (k, d) = unsafe { (external_kind(o), external_data(o)) };
     if k == K_DEAD {
@@ -198,41 +260,36 @@ fn live(o: O) -> R<(usize, usize)> {
 /// `case` on a handle.
 pub fn case_tag<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O) -> R<usize> {
     let (k, d) = live(o)?;
-    let st = rt.host.elab().m.st_ref();
-    Ok(match k {
-        K_EXPR => match st.get(Expr(d as u32)) {
-            E::BVar(_) => tags::BVAR,
-            E::FVar(_) => tags::FVAR,
-            E::MVar(_) => tags::MVAR,
-            E::Sort(_) => tags::SORT,
-            E::Const(..) => tags::CONST,
-            E::App(..) => tags::APP,
-            E::Lam(..) => tags::LAM,
-            E::Pi(..) => tags::FORALL,
-            E::Let(..) => tags::LET,
-            E::Nat(_) | E::BigNat(_) | E::Str(_) => tags::LIT,
-            E::Proj(..) => tags::PROJ,
-            E::MData(..) => tags::MDATA,
-        },
-        K_LEVEL => match st.lv.get(Level(d as u32)) {
-            LNode::Zero => 0,
-            LNode::Succ(_) => 1,
-            LNode::Max(..) => 2,
-            LNode::IMax(..) => 3,
-            LNode::Param(_) => 4,
-            LNode::MVar(_) => 5,
-        },
-        _ => return trap(format!("case on an external object of kind {k}")),
-    })
+    match k {
+        K_EXPR | K_LEVEL => Ok(rt.host.hs.slot(d).tag as usize),
+        _ => trap(format!("case on an external object of kind {k}")),
+    }
 }
 
 /// `proj[i]` on a handle.
 pub fn proj<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O, i: usize) -> R<O> {
     let (k, d) = live(o)?;
+    if k != K_EXPR && k != K_LEVEL {
+        return trap(format!("projection of an external object of kind {k}"));
+    }
     let h = &mut rt.host;
+    let (id, f) = {
+        let s = h.hs.slot(d);
+        (s.id, if i < 4 { s.fields[i] } else { 0 })
+    };
+    if f != 0 {
+        return Ok(f as O);
+    }
+    let r = proj_go(h, k, id, i)?;
+    if i < 4 {
+        h.hs.slot(d).fields[i] = r as usize;
+    }
+    Ok(r)
+}
+fn proj_go<C: Core>(h: &mut MetaHost<C>, k: usize, id: u32, i: usize) -> R<O> {
     match k {
         K_EXPR => {
-            let e = Expr(d as u32);
+            let e = Expr(id);
             let n = h.elab().m.st_ref().get(e);
             Ok(match (n, i) {
                 (E::BVar(j), 0) => bx(j as usize),
@@ -260,7 +317,7 @@ pub fn proj<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O, i: usize) -> R<O> {
             })
         }
         K_LEVEL => {
-            let l = Level(d as u32);
+            let l = Level(id);
             Ok(match (h.elab().m.st_ref().lv.get(l), i) {
                 (LNode::Succ(u), 0) | (LNode::Max(u, _), 0) | (LNode::IMax(u, _), 0) => level(h, u),
                 (LNode::Max(_, v), 1) | (LNode::IMax(_, v), 1) => level(h, v),
@@ -304,7 +361,10 @@ pub fn sproj<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O, _n: usize, off: usize) -> 
     let (k, d) = live(o)?;
     match (k, off) {
         (K_EXPR, 0) => expr_data(rt, o),
-        (K_EXPR, 8) => Ok(match rt.host.elab().m.st_ref().get(Expr(d as u32)) {
+        (K_EXPR, 8) => Ok(match {
+            let id = rt.host.hs.slot(d).id;
+            rt.host.elab().m.st_ref().get(Expr(id))
+        } {
             E::Lam(_, b, _, _) | E::Pi(_, b, _, _) => bi_byte(b),
             E::Let(_, _, _, _, nd) => nd as u64,
             n => return trap(format!("scalar field of {n:?}")),
@@ -322,7 +382,7 @@ pub fn expr_data<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O) -> R<u64> {
         }
     }
     let (_, d) = live(o)?;
-    if let Some(&v) = rt.host.hs.data.get(&(d as u32)) {
+    if let Some(v) = rt.host.hs.slot(d).data {
         return Ok(v);
     }
     let t = case_tag(rt, o)?;
@@ -335,14 +395,14 @@ pub fn expr_data<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O) -> R<u64> {
     let r = rt.call(f, &args)? as O;
     let v = unsafe { *(ctor_scalar(r, ctor_num_objs(r), 0) as *const u64) };
     dec(r);
-    rt.host.hs.data.insert(d as u32, v);
+    rt.host.hs.slot(d).data = Some(v);
     Ok(v)
 }
 
 /// Lean's `Level.data` of a level handle: that of Lean's constructor applied to its fields.
 pub fn level_data<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O) -> R<u64> {
     let (_, d) = live(o)?;
-    if let Some(&v) = rt.host.hs.lv_data.get(&(d as u32)) {
+    if let Some(v) = rt.host.hs.slot(d).data {
         return Ok(v);
     }
     let t = case_tag(rt, o)?;
@@ -358,7 +418,7 @@ pub fn level_data<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O) -> R<u64> {
         dec(r);
         v
     };
-    rt.host.hs.lv_data.insert(d as u32, v);
+    rt.host.hs.slot(d).data = Some(v);
     Ok(v)
 }
 
@@ -385,7 +445,7 @@ fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: O, memo: &mut FxHashMap<usize, Ex
     unsafe {
         if tag(o) == EXTERNAL {
             let (k, d) = live(o)?;
-            return if k == K_EXPR { Ok(Expr(d as u32)) } else { trap(format!("an external object of kind {k} as a term")) };
+            return if k == K_EXPR { Ok(Expr(h.hs.slot(d).id)) } else { trap(format!("an external object of kind {k} as a term")) };
         }
     }
     if let Some(&e) = memo.get(&(o as usize)) {
@@ -552,7 +612,7 @@ pub fn to_level<C: Core>(h: &mut MetaHost<C>, o: O) -> R<Level> {
     unsafe {
         if tag(o) == EXTERNAL {
             let (k, d) = live(o)?;
-            return if k == K_LEVEL { Ok(Level(d as u32)) } else { trap(format!("an external object of kind {k} as a level")) };
+            return if k == K_LEVEL { Ok(Level(h.hs.slot(d).id)) } else { trap(format!("an external object of kind {k} as a level")) };
         }
     }
     let f = |i| unsafe { ctor_get(o, i) };

@@ -41,8 +41,9 @@ pub struct HostFns {
 /// The interpreter's host: the elaborator it runs on behalf of.
 pub struct MetaHost<C: Core> {
     elab: *mut Elab<C>,
-    /// Native names as Lean objects (persistent).
+    /// Native names as Lean objects (persistent), and the native names of persistent Lean names by address.
     names: FxHashMap<u32, O>,
+    native_names: FxHashMap<usize, crate::name::Name>,
     /// Macros and tactic elaborators by syntax kind, in import order, with the namespace scoped ones need.
     macros: FxHashMap<String, Vec<Entry>>,
     tactics: FxHashMap<String, Vec<Entry>>,
@@ -189,6 +190,7 @@ impl<C: Core> Meta<C> {
         let host = MetaHost {
             elab: std::ptr::null_mut(),
             names: FxHashMap::default(),
+            native_names: FxHashMap::default(),
             macros: FxHashMap::default(),
             tactics: FxHashMap::default(),
             next_scope: 1 << 30,
