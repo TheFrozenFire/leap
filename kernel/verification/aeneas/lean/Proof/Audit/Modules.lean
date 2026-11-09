@@ -1377,6 +1377,7 @@ import Proof.Spec.CleanModel
 import Proof.Spec.CleanModelInterface
 import Proof.Spec.History
 import Proof.Spec.Public
+import Proof.Spec.QuotientModel
 import Proof.Spec.Read
 import Proof.Spec.Records
 import Proof.Telescope
