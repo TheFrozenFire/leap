@@ -7,6 +7,7 @@ mod instr;
 mod info;
 mod ingest;
 mod json;
+mod kernel;
 mod known;
 mod level;
 mod meta;
@@ -33,10 +34,10 @@ fn command() {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
         Some("build") => {
-            // build PROJECT EXPORT META PARSE KERNEL OUT: build every module of the project checked out at PROJECT
-            // (build/driver.rs).
+            // build PROJECT EXPORT META PARSE KERNEL OUT [MODULE…]: build every module of the project checked out at
+            // PROJECT, or the named ones and the project modules they import (build/driver.rs).
             let p = |i: usize| std::path::Path::new(&args[i]);
-            build::driver::build(p(2), p(3), p(4), p(5), p(6), p(7));
+            build::driver::build(p(2), p(3), p(4), p(5), p(6), p(7), &args[8..]);
         }
         Some("equiv") => {
             // equiv STOCK.bin OURS.bin [STOCK.jsonl OURS.jsonl]
