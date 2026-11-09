@@ -67,7 +67,7 @@ fn kind_str(v: &Value) -> String {
 }
 
 /// Where two trees first differ: the path of kinds to it, and what differs.
-fn first_diff(ours: &Value, stock: &Value, path: &mut Vec<String>) -> String {
+pub(crate) fn first_diff(ours: &Value, stock: &Value, path: &mut Vec<String>) -> String {
     let (ko, ks) = (kind_str(ours), kind_str(stock));
     if std::env::var("LEAP_PARSE_DIFF_SHOW").is_ok() && (ko != ks || ours.get("s") != stock.get("s")) {
         let cut = |v: &Value| v.to_string().chars().take(700).collect::<String>();

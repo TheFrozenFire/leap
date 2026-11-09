@@ -171,9 +171,6 @@ impl<C: Core> Elab<C> {
     }
 
     fn apply_out(&mut self, out: Out) -> crate::meta::R<()> {
-        if !out.missing.is_empty() {
-            return crate::meta::err(format!("not produced yet: {}", out.missing.join("; ")));
-        }
         for c in out.consts {
             let private = self.m.st_ref().names.display(self.m.st_ref().names.root(c.name)) == "_private";
             let export = if private { crate::modules::Exported::Absent } else { crate::modules::Exported::AsIs };
@@ -204,6 +201,10 @@ impl<C: Core> Elab<C> {
             let target = crate::syntax::Syntax::node(null, vec![crate::syntax::Syntax::ident(decl)]);
             let c = crate::syntax::Syntax::node(cmd, vec![crate::syntax::Syntax::atom("attribute"), crate::syntax::Syntax::atom("["), instances, crate::syntax::Syntax::atom("]"), target]);
             self.process_attribute(&c)?;
+        }
+        // What the command made stays, as after the errors Lean logs.
+        if !out.errors.is_empty() {
+            return crate::meta::err(out.errors.join("; "));
         }
         Ok(())
     }

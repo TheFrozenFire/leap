@@ -212,7 +212,7 @@ object or record to a new array holding the shallow value, whose arrays inside a
 distinct. -/
 def SimNest {α : Type} [Nested α] (Δ : Fn ν) (scs : List (Scope ν)) (e : Expr) (f : σ → Option (Array α)) : Prop :=
   ∀ L E es s st a, RepL Δ L (E :: es) scs s st → f s = some a →
-    Total (evalExpr · E e) ⟨fun v st' => World st' ∧ Extends st st' ∧ ∃ l, v = .object l ∧
+    Total (evalExpr · E e) ⟨fun v st' => World st' ∧ Extends st st' ∧ st'.host = st.host ∧ ∃ l, v = .object l ∧
       Nested.ArrAt st' l a ∧ st.objs.size ≤ l ∧ (∀ m ∈ Nested.innerAt st' l a, st.objs.size ≤ m) ∧
       (l :: Nested.innerAt st' l a).Nodup, fun _ _ => False⟩ st
 
@@ -250,7 +250,7 @@ theorem simNest_fillMap {α α₀ : Type} [Prim α] [Enc α₀] {ao : Loc} (hA :
   have hE : E < st.envs.size := hr.chain.lt
   -- `new Array(n).fill(v)`
   have hr1 := hr.extend (hw.pushObj (ObjWF.arrayPrefix (n := n.toNat) (vals := []) hpl (by omega) (by simp)))
-    (Extends.pushObj (s := st) (arrayPrefix st.intrinsics.arrayPrototype n.toNat []))
+    (Extends.pushObj (s := st) (arrayPrefix st.intrinsics.arrayPrototype n.toNat [])) rfl
   obtain ⟨evV, -⟩ := hV L E es s _ v0 hr1 hv0
   have hvv : ∀ t : State, (Enc.enc v0 : Value).Valid t := fun t => by
     cases h : (Enc.enc v0 : Value) with
@@ -299,21 +299,22 @@ theorem simNest_fillMap {α α₀ : Type} [Prim α] [Enc α₀] {ao : Loc} (hA :
   have hR1 : s1.objs.size = s0.objs.size + 1 := by rw [← hs1]; simp
   have hs0sz : s0.objs.size = st.objs.size + 1 := by rw [← hs0]; simp
   have hxs1 : Extends st s1 := hx0.trans hx1
+  have hs1h : s1.host = st.host := by rw [← hs1, ← hs0]
   let R := s1.objs.size
   let vals := List.replicate n.toNat (Enc.enc v0)
   let mapped : Nat → Value := fun j => .object (R + 1 + j)
   let row : Obj := arrayPrefix st.intrinsics.arrayPrototype m.toNat (List.replicate m.toNat (Enc.enc w))
-  let Inv : Nat → State → Prop := fun i t => World t ∧ Extends s1 t ∧ t.objs.size = R + 1 + i ∧
+  let Inv : Nat → State → Prop := fun i t => World t ∧ Extends s1 t ∧ t.host = s1.host ∧ t.objs.size = R + 1 + i ∧
     (∀ j < i, t.obj? (R + 1 + j) = some row) ∧
     t.obj? R = some (arrayPrefix t.intrinsics.arrayPrototype vals.length ((List.range i).map mapped))
   have hpl1 : s1.intrinsics.arrayPrototype < s1.objs.size := by
     rw [hint1]; exact Nat.lt_of_lt_of_le hpl hxs1.objs_size
   have h0 : Inv 0 { s1 with objs := s1.objs.push (arrayPrefix s1.intrinsics.arrayPrototype vals.length []) } :=
-    ⟨hw1.pushObj (ObjWF.arrayPrefix hpl1 (by simp [vals]; omega) (by simp)), Extends.pushObj _, by simp [R],
+    ⟨hw1.pushObj (ObjWF.arrayPrefix hpl1 (by simp [vals]; omega) (by simp)), Extends.pushObj _, rfl, by simp [R],
       fun j hj => by omega, by simp [R]⟩
   have hinv : ∀ i t, Inv i t → DenseArray t st.objs.size vals ∧ Callable t (.object s0.objs.size) ∧
       t.obj? s1.objs.size = some (arrayPrefix t.intrinsics.arrayPrototype vals.length ((List.range i).map mapped)) := by
-    rintro i t ⟨-, hxt, -, -, hRt⟩
+    rintro i t ⟨-, hxt, -, -, -, hRt⟩
     obtain ⟨l, o, hl, ho, hko⟩ := hcb1
     exact ⟨DenseArray.kept hxt.kept hd1, ⟨l, o, hl, (hxt.obj l (lt_of_obj? ho)).trans ho, hko⟩, hRt⟩
   have hstep : ∀ i (hi : i < vals.length), ∀ t, Inv i t →
@@ -323,7 +324,7 @@ theorem simNest_fillMap {α α₀ : Type} [Prim α] [Enc α₀] {ao : Loc} (hA :
         Inv (i + 1) { t' with
           objs := (t'.objs.set! s1.objs.size (arrayPrefix t.intrinsics.arrayPrototype vals.length
             ((List.range (i + 1)).map mapped))) } := by
-    rintro i hi t ⟨hwt, hxt, hsz, hrows, hRt⟩
+    rintro i hi t ⟨hwt, hxt, hht, hsz, hrows, hRt⟩
     have hxst : Extends st t := hxs1.trans hxt
     have hintt : t.intrinsics = st.intrinsics := hxst.intrinsics
     have hEt : E < t.envs.size := Nat.lt_of_lt_of_le hE hxst.envs_size
@@ -332,7 +333,7 @@ theorem simNest_fillMap {α α₀ : Type} [Prim α] [Enc α₀] {ao : Loc} (hA :
     have hwt1 := hwt.pushEnv hwf_env
     have hxt1 : Extends t { t with envs := t.envs.push (arrowEnv E) } := Extends.pushEnv _
     generalize ht1 : ({ t with envs := t.envs.push (arrowEnv E) } : State) = t1 at hwt1 hxt1
-    have hrT1 := hr.extend hwt1 (hxst.trans hxt1)
+    have hrT1 := hr.extend hwt1 (hxst.trans hxt1) (by rw [← ht1]; exact hht.trans hs1h)
     have hlook1 : t1.env? t.envs.size = some (arrowEnv E) := by rw [← ht1]; simp
     have hempty1 : ∀ x, lookupVar t1 t.envs.size x = lookupVar t1 E x :=
       lookupVar_empty hlook1 rfl rfl rfl hEt
@@ -341,7 +342,7 @@ theorem simNest_fillMap {α α₀ : Type} [Prim α] [Enc α₀] {ao : Loc} (hA :
     have hpl1' : t1.intrinsics.arrayPrototype < t1.objs.size := by
       obtain ⟨ap1, hap1, -⟩ := hRr1.2; exact lt_of_obj? hap1
     have hwt2 := hwt1.pushObj (ObjWF.arrayPrefix (n := m.toNat) (vals := []) hpl1' (by omega) (by simp))
-    have hrT2 := hrT1.extend hwt2 (Extends.pushObj (s := t1) (arrayPrefix t1.intrinsics.arrayPrototype m.toNat []))
+    have hrT2 := hrT1.extend hwt2 (Extends.pushObj (s := t1) (arrayPrefix t1.intrinsics.arrayPrototype m.toNat [])) rfl
     obtain ⟨evW, -⟩ := hW L E es s _ w hrT2 hwv
     have hlook2 : ({ t1 with objs := t1.objs.push (arrayPrefix t1.intrinsics.arrayPrototype m.toNat []) } : State).env?
         t.envs.size = some (arrowEnv E) := hlook1
@@ -379,8 +380,8 @@ theorem simNest_fillMap {α α₀ : Type} [Prim α] [Enc α₀] {ao : Loc} (hA :
         rw [ht3sz]; omega
       obtain ⟨hwF, hxF⟩ := World.setObj hr.realmWorld (hr.realm.trans ((hxst.trans hxt1).trans hxt3)) hwt3.cells
         (Nat.le_trans hr.realm.objs_size hxs1.objs_size) hwfR
-      refine ⟨hwF, ((hxt.trans hxt1).trans hxt3).setObj (Nat.le_refl _) _, by simp [ht3sz]; omega,
-        fun j hj => ?_, ?_⟩
+      refine ⟨hwF, ((hxt.trans hxt1).trans hxt3).setObj (Nat.le_refl _) _, by rw [← ht3, ← ht1]; exact hht,
+        by simp [ht3sz]; omega, fun j hj => ?_, ?_⟩
       · have hne : s1.objs.size ≠ R + 1 + j := by show s1.objs.size ≠ s1.objs.size + 1 + j; omega
         simp only [obj?_setObj, hne, ↓reduceIte]
         by_cases hji : j = i
@@ -397,8 +398,8 @@ theorem simNest_fillMap {α α₀ : Type} [Prim α] [Enc α₀] {ao : Loc} (hA :
         rw [obj?_setObj]
         simp [hRlt, ht3int, hintt]
   obtain ⟨stF, hcF, hIF⟩ := converges_map hw1 hd1 hcb1 Inv mapped h0 hinv hstep
-  obtain ⟨hwF, hxF, hszF, hrowsF, hRF⟩ := hIF
-  refine Total.of_converges hcF ⟨hwF, hxs1.trans hxF, s1.objs.size, rfl, ?_⟩
+  obtain ⟨hwF, hxF, hhF, hszF, hrowsF, hRF⟩ := hIF
+  refine Total.of_converges hcF ⟨hwF, hxs1.trans hxF, hhF.trans hs1h, s1.objs.size, rfl, ?_⟩
   let refs : List Loc := (List.range n.toNat).map (fun j => R + 1 + j)
   have hlenv : vals.length = n.toNat := by simp [vals]
   have hdR : DenseArray stF s1.objs.size (refs.map .object) := by
@@ -439,6 +440,7 @@ theorem sim_declNest {ρ α : Type} [Ret ρ] [Nested α] [DecidableEq ν] {kind 
     (he : SimNest Δ (sc :: scs) e f) (hpin : sl.var ∉ Δ.pins.map Prod.fst)
     (upd : σ → Array α → σ) (hval : ∀ s a, Vars.val (upd s a) sl.var = .nest (Nest.of a))
     (hother : ∀ s a y, y ≠ sl.var → Vars.val (upd s a) y = Vars.val s y)
+    (hrand : ∀ s a, Vars.rand (upd s a) = Vars.rand s)
     (hf : ∀ fn, e ≠ .function fn) (hc : ∀ n c, e ≠ .class n c) (A : List (Scope ν) → Prop) :
     Sim (ρ := ρ) Δ (sc :: scs) (.decl kind [(.ident (VarNames.name sl.var), some e)])
       (SM.step fun s => (f s).map (upd s)) (sc.initSlot sl.var :: scs) A := by
@@ -450,9 +452,9 @@ theorem sim_declNest {ρ α : Type} [Ret ρ] [Nested α] [DecidableEq ν] {kind 
   rw [hm]
   refine evalStmt_labeled (evalLabeled_decl (evalDecls_cons hk ?_))
   refine Total.mono (evalNamed_expr hf hc (he L E es s st a hr ha))
-    (fun v st1 ⟨hw1, hx1, l, hv, hd, hfr, hinr, hnd⟩ => ?_) (fun _ _ h => h)
+    (fun v st1 ⟨hw1, hx1, hh1, l, hv, hd, hfr, hinr, hnd⟩ => ?_) (fun _ _ h => h)
   subst hv
-  have hr1 := hr.extend hw1 hx1
+  have hr1 := hr.extend hw1 hx1 hh1
   have hobj' : (Vars.val (upd s a) sl.var).isObj = true := by rw [hval]; rfl
   have hL' : ∀ y, y ≠ sl.var → updL L sl.var l y = L y := fun y hy => by simp [updL, hy]
   have hLx := updL_self L sl.var l
@@ -500,7 +502,7 @@ theorem sim_declNest {ρ α : Type} [Ret ρ] [Nested α] [DecidableEq ν] {kind 
       · exact absurd e (Nat.ne_of_gt (Nat.lt_of_lt_of_le (lt_of_obj? (hr.temps p hp).1) hm'))
       · exact ⟨Nat.ne_of_lt (Nat.lt_of_lt_of_le (hold y hy hoy).1 hm'),
           fun hin => absurd ((hold y hy hoy).2 m hin) (Nat.not_lt.2 hm')⟩
-  obtain ⟨r, hrE, hlk, hr'⟩ := hr1.declareAt (L' := updL L sl.var l) hsl hun (hother s a) hL'
+  obtain ⟨r, hrE, hlk, hr'⟩ := hr1.declareAt (L' := updL L sl.var l) hsl hun (hother s a) (hrand s a) hL'
     (by
       rw [hLx, SVal.enc_obj hobj']
       obtain ⟨_, h⟩ := Nested.arrAt_dense hd l (List.mem_cons_self ..)

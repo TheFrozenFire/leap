@@ -195,7 +195,7 @@ IteratorStep gives the new iterator result object, IteratorStepValue its value. 
 theorem step (h : Iterating s₀ σ r l vals i) (hi : i < vals.length) :
     ∃ σ', (∀ k, run (iteratorStep (callFunction (k + 1)) r) σ = (.ok (some σ.objs.size), σ')) ∧
       (∀ k, run (iteratorStepValue (callFunction (k + 1)) r) σ = (.ok (some vals[i]), σ')) ∧
-      Iterating s₀ σ' r l vals (i + 1) ∧ σ'.envs = σ.envs := by
+      Iterating s₀ σ' r l vals (i + 1) ∧ σ'.envs = σ.envs ∧ σ'.host = σ.host := by
   obtain ⟨nf, fo, hnf, hfo, hfk⟩ := h.next
   have hw := h.world
   have hlen := h.array.length_le hw
@@ -230,7 +230,7 @@ theorem step (h : Iterating s₀ σ r l vals i) (hi : i < vals.length) :
       rw [← hσ']; exact run_generatorResume h.iter (hres k)
     simp [iteratorStep, callValue, run_bind, run_isCallable_builtin hfo hfk, hnf,
       run_callFunction_builtin hfo hfk findBuiltin_next, hc, run_getProp hdone, toBoolean]
-  refine ⟨σ', hstep, fun k => ?_, ?_, by rw [← hσ']; rfl⟩
+  refine ⟨σ', hstep, fun k => ?_, ?_, by rw [← hσ']; rfl, by rw [← hσ']; rfl⟩
   · simp [iteratorStepValue, run_bind, hstep k, run_getProp hvalue, run_map]
   · subst hσ'
     have hv : vals[i].Valid σ := h.array.valid hw _ (List.getElem_mem hi)
@@ -299,21 +299,21 @@ theorem finish (h : Iterating s₀ σ r l vals vals.length) :
 theorem toList (h : Iterating s₀ σ r l vals i) :
     ∃ σ', (∀ n k, vals.length - i < n →
         run (iteratorToList n (callFunction (k + 1)) r) σ = (.ok (vals.drop i), σ')) ∧
-      CellsWF σ' ∧ Kept s₀ σ' ∧ σ'.envs = σ.envs := by
+      CellsWF σ' ∧ Kept s₀ σ' ∧ σ'.envs = σ.envs ∧ σ'.host = σ.host := by
   generalize hd : vals.length - i = d
   induction d generalizing i σ with
   | zero =>
     have hi : i = vals.length := by have := h.le; omega
     subst hi
-    obtain ⟨σ', -, hrun, hc, hk, he, -⟩ := h.finish
-    refine ⟨σ', fun n k hn => ?_, hc, hk, he⟩
+    obtain ⟨σ', -, hrun, hc, hk, he, hσ'⟩ := h.finish
+    refine ⟨σ', fun n k hn => ?_, hc, hk, he, by rw [hσ']; rfl⟩
     obtain ⟨n, rfl⟩ : ∃ n', n = n' + 1 := ⟨n - 1, by omega⟩
     simp [iteratorToList, run_bind, hrun k]
   | succ d ih =>
     have hi : i < vals.length := by omega
-    obtain ⟨σ1, -, hrun1, h1, he1⟩ := h.step hi
-    obtain ⟨σ2, hrun2, hc, hk, he2⟩ := ih h1 (by omega)
-    refine ⟨σ2, fun n k hn => ?_, hc, hk, he2.trans he1⟩
+    obtain ⟨σ1, -, hrun1, h1, he1, hh1⟩ := h.step hi
+    obtain ⟨σ2, hrun2, hc, hk, he2, hh2⟩ := ih h1 (by omega)
+    refine ⟨σ2, fun n k hn => ?_, hc, hk, he2.trans he1, hh2.trans hh1⟩
     obtain ⟨n, rfl⟩ : ∃ n', n = n' + 1 := ⟨n - 1, by omega⟩
     simp only [iteratorToList, run_bind, hrun1 k]
     rw [hrun2 n k (by omega)]
@@ -347,7 +347,7 @@ theorem run_getIterator {s₀ σ : State} {l : Loc} {vals : List Value} (hw : Wo
     (hk : Kept s₀ σ) (hc : CellsWF σ) (h : DenseArray σ l vals) :
     ∃ r σ', r.iterator = σ.objs.size ∧
       (∀ k, run (getIterator (callFunction (k + 1)) (.object l)) σ = (.ok r, σ')) ∧
-      Iterating s₀ σ' r l vals 0 ∧ σ'.envs = σ.envs := by
+      Iterating s₀ σ' r l vals 0 ∧ σ'.envs = σ.envs ∧ σ'.host = σ.host := by
   have hwσ : World σ := hw.of_kept hk hc
   have hint := hk.intrinsics
   obtain ⟨vf, vfo, hvf, hvfo, hvk⟩ := h.getPropP_method hwσ (key := .ofWellKnown .iterator)
@@ -366,7 +366,7 @@ theorem run_getIterator {s₀ σ : State} {l : Loc} {vals : List Value} (hw : Wo
   have halloc : run (createIteratorFromClosure .arrayIterator σ.intrinsics.arrayIteratorPrototype
       (.array l .value 0)) σ = (.ok (.object σ.objs.size), σ') := by
     rw [← hσ']; simp [createIteratorFromClosure, run_allocObj, run_map]; rfl
-  refine ⟨⟨σ.objs.size, .object nf⟩, σ', rfl, fun k => ?_, ?_, by rw [← hσ']⟩
+  refine ⟨⟨σ.objs.size, .object nf⟩, σ', rfl, fun k => ?_, ?_, by rw [← hσ'], by rw [← hσ']⟩
   · simp [getIterator, run_bind, run_getMethod_builtin hvf hvfo hvk, getIteratorFromMethod, callValue,
       run_isCallable_builtin hvfo hvk, run_callFunction_builtin hvfo hvk findBuiltin_values,
       Builtins.Array.iterator, Builtins.Object.toObject, intrinsics, halloc, getIteratorDirect,

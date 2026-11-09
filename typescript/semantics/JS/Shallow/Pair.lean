@@ -46,7 +46,7 @@ theorem simObj_pair {α β : Type} [Prim α] [Prim β] {e₁ e₂ : Expr} {f₁ 
     ObjWF.denseArray hr.world.arrayPrototype_lt (by simp) fun w hw => by
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hw
       rcases hw with rfl | rfl <;> exact Prim.valid _ _
-  refine ⟨hr.world.pushObj hwf, Extends.pushObj _, st.objs.size, rfl, ?_, .inl (Nat.le_refl _)⟩
+  refine ⟨hr.world.pushObj hwf, Extends.pushObj _, rfl, st.objs.size, rfl, ?_, .inl (Nat.le_refl _)⟩
   show DenseArray _ _ _
   simp [DenseArray, State.obj?]
 
@@ -127,15 +127,17 @@ theorem RepL.bindPair {α β : Type} [Prim α] [Prim β] {E : EnvLoc} {es : List
     (toY : β → SVal) (hencY : ∀ b l, (toY b).enc l = Enc.enc b) (hscalY : ∀ b, (toY b).isObj = false)
     (hokY : ∀ b, (toY b).Ok)
     {s₁ s₂ : σ} (hvx : Vars.val s₁ sx.var = toX a) (hox : ∀ v, v ≠ sx.var → Vars.val s₁ v = Vars.val s v)
-    (hvy : Vars.val s₂ sy.var = toY b) (hoy : ∀ v, v ≠ sy.var → Vars.val s₂ v = Vars.val s₁ v) :
+    (hrx : Vars.rand s₁ = Vars.rand s)
+    (hvy : Vars.val s₂ sy.var = toY b) (hoy : ∀ v, v ≠ sy.var → Vars.val s₂ v = Vars.val s₁ v)
+    (hry : Vars.rand s₂ = Vars.rand s₁) :
     ∃ st', (∀ k, run (bindPattern (k + 2) E .init
         (.array [some (.ident (VarNames.name sx.var)), some (.ident (VarNames.name sy.var))] none) (.object p)) st =
         (.ok ⟨⟩, st')) ∧ Kept st st' ∧
       RepL Δ L (E :: es) (Scope.initSlot (Scope.initSlot sc sx.var) sy.var :: scs) s₂ st' := by
   have hw := hr.world
   have hlen : [Enc.enc a, Enc.enc b].length = 2 := rfl
-  obtain ⟨r, σA, -, hgetI, hitA, heA⟩ := run_getIterator hw (Kept.refl st) hw.cells hd
-  obtain ⟨σB, -, hstepB, hitB, heB⟩ := hitA.step (by simp)
+  obtain ⟨r, σA, -, hgetI, hitA, heA, hhA⟩ := run_getIterator hw (Kept.refl st) hw.cells hd
+  obtain ⟨σB, -, hstepB, hitB, heB, hhB⟩ := hitA.step (by simp)
   obtain ⟨rE, hrE⟩ : ∃ rE, st.env? E = some rE := by
     cases hr.chain with
     | fn he => exact ⟨_, he⟩
@@ -163,7 +165,7 @@ theorem RepL.bindPair {α β : Type} [Prim α] [Prim β] {E : EnvLoc} {es : List
   generalize hσC : writeBinding σB E rE (VarNames.name sx.var) ⟨some (Enc.enc a), sx.mutable⟩ = σC
   have hitC : Iterating st σC r p [Enc.enc a, Enc.enc b] 1 := by
     rw [← hσC]; exact hitB.write hRB hglob fun w hw' => by cases hw'; exact Prim.valid _ _
-  obtain ⟨σD, -, hstepD, hitD, heD⟩ := hitC.step (by simp)
+  obtain ⟨σD, -, hstepD, hitD, heD, hhD⟩ := hitC.step (by simp)
   let R' : EnvRec := { rE with vars := updateVars rE.vars (VarNames.name sx.var) ⟨some (Enc.enc a), sx.mutable⟩ }
   have hlt : E < σB.envs.size := by rw [heB, heA]; exact lt_of_env? hrE
   have hRD : σD.env? E = some R' := by
@@ -196,8 +198,12 @@ theorem RepL.bindPair {α β : Type} [Prim α] [Prim β] {E : EnvLoc} {es : List
   have hwX := World.revertEnvs hw hwF hkF hsize
   have hxX : Extends st { σF with envs := st.envs } :=
     ⟨hkF.objs_size, Nat.le_refl _, hkF.obj, fun _ _ => rfl, hkF.intrinsics, hkF.globalEnv⟩
-  have hrX := hr.extend hwX hxX
-  obtain ⟨r1, hr1, -, hrY⟩ := hrX.declare hsx hxi (s' := s₁) hox
+  have hrX := hr.extend hwX hxX (by
+    show σF.host = st.host
+    rw [← hσF]; show σD.host = st.host
+    rw [hhD, ← hσC]; show σB.host = st.host
+    rw [hhB, hhA])
+  obtain ⟨r1, hr1, -, hrY⟩ := hrX.declare hsx hxi (s' := s₁) hox hrx
     (by rw [hvx]; exact hscalX _) (by rw [hvx]; exact hokX _)
   have hr1e : r1 = rE := by
     have : ({ σF with envs := st.envs } : State).env? E = st.env? E := rfl
@@ -207,7 +213,7 @@ theorem RepL.bindPair {α β : Type} [Prim α] [Prim β] {E : EnvLoc} {es : List
   have hsy1 : sy ∈ Scope.initSlot sc sx.var := by
     simp only [Scope.initSlot, List.mem_map]
     exact ⟨sy, hsy, by simp [show sy.var ≠ sx.var from fun e => hne e.symm]⟩
-  obtain ⟨r2, hr2, -, hrZ⟩ := hrY.declare hsy1 hyi (s' := s₂) hoy
+  obtain ⟨r2, hr2, -, hrZ⟩ := hrY.declare hsy1 hyi (s' := s₂) hoy hry
     (by rw [hvy]; exact hscalY _) (by rw [hvy]; exact hokY _)
   have hr2e : r2 = R' := by
     rw [writeBinding_env?] at hr2
@@ -232,9 +238,11 @@ theorem sim_declPair {α β : Type} [Prim α] [Prim β] {kind : DeclKind} (hk : 
     (toX : α → SVal) (hencX : ∀ a l, (toX a).enc l = Enc.enc a) (hscalX : ∀ a, (toX a).isObj = false)
     (hokX : ∀ a, (toX a).Ok) (setX : σ → α → σ) (hvalX : ∀ s a, Vars.val (setX s a) sx.var = toX a)
     (hotherX : ∀ s a v, v ≠ sx.var → Vars.val (setX s a) v = Vars.val s v)
+    (hrandX : ∀ s a, Vars.rand (setX s a) = Vars.rand s)
     (toY : β → SVal) (hencY : ∀ b l, (toY b).enc l = Enc.enc b) (hscalY : ∀ b, (toY b).isObj = false)
     (hokY : ∀ b, (toY b).Ok) (setY : σ → β → σ) (hvalY : ∀ s b, Vars.val (setY s b) sy.var = toY b)
     (hotherY : ∀ s b v, v ≠ sy.var → Vars.val (setY s b) v = Vars.val s v)
+    (hrandY : ∀ s b, Vars.rand (setY s b) = Vars.rand s)
     (hf : ∀ fn, e ≠ .function fn) (hc : ∀ n c, e ≠ .class n c) (A : List (Scope ν) → Prop) :
     Sim (ρ := ρ) Δ (sc :: scs)
       (.decl kind [(.array [some (.ident (VarNames.name sx.var)), some (.ident (VarNames.name sy.var))] none, some e)])
@@ -249,7 +257,7 @@ theorem sim_declPair {α β : Type} [Prim α] [Prim β] {kind : DeclKind} (hk : 
   rw [hm]
   obtain ⟨l, hev, hd⟩ := he L E es s st p hr hp
   obtain ⟨st', hrun, -, hr'⟩ := hr.bindPair hsx hsy hxi hyi hne hd toX hencX hscalX hokX toY hencY hscalY hokY
-    (hvalX s _) (hotherX s _) (hvalY _ _) (hotherY _ _)
+    (hvalX s _) (hotherX s _) (hrandX s _) (hvalY _ _) (hotherY _ _) (hrandY _ _)
   refine evalStmt_labeled (evalLabeled_decl (evalDecls_cons hk
     (evalNamed_expr hf hc (Total.of_converges (evalP_converges e hev) ?_))))
   refine ⟨(.ok ⟨⟩, st'), ⟨2, fun k hk' => ?_⟩, evalDecls_nil ⟨L, hr'⟩⟩

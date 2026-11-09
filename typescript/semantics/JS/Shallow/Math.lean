@@ -3,8 +3,8 @@ import JS.Shallow.Expr
 /-!
 # `Math` and integer conversions
 
-`MathRealm s mo`: the object `mo` has the built-ins `Math.floor`, `Math.round`, `Math.sqrt` and
-`Math.max` and `Math.min` as its methods; the initial realm's global `Math` is such an object
+`MathRealm s mo`: the object `mo` has the built-ins `Math.floor`, `Math.round`, `Math.sqrt`,
+`Math.max`, `Math.min` and `Math.random` as its methods; the initial realm's global `Math` is such an object
 (`mathRealm_initialState`). `MathEnv`: from the closure's environment, `Math` names it. The
 expression lemmas for calls of these methods, and `pure_ofNum`, the checked conversion of a
 Number to an integer (`toIntP`), which is stuck unless the Number is a safe integer.
@@ -16,7 +16,7 @@ open JS.Logic
 open JSString (ofString)
 
 /-- The certified `Math` methods. -/
-def mathNames : List String := ["floor", "round", "sqrt", "max", "min"]
+def mathNames : List String := ["floor", "round", "sqrt", "max", "min", "random"]
 
 /-- The object `mo` has the certified `Math` methods. -/
 def MathRealm (s : State) (mo : Loc) : Prop :=
@@ -117,24 +117,32 @@ section math
 
 variable {σ ν : Type} [VarNames ν] [Vars σ ν] {Δ : Fn ν} {scs : List (Scope ν)}
 
-theorem RepL.math {L : ν → Loc} {E : EnvLoc} {es : List EnvLoc} {s : σ} {st : State} {mo : Loc}
-    (h : RepL Δ L (E :: es) scs s st) (hM : MathEnv Δ.s₀ Δ.menv Δ.realm mo) (hn : "Math" ∉ names scs)
-    {m : String} (hm : m ∈ mathNames) : ∃ f, mathBuiltin st E m = some (mo, f) := by
+/-- A certified `Math` method is the built-in object `f` of the realm in every represented state. -/
+theorem MathEnv.method {mo : Loc} (hM : MathEnv Δ.s₀ Δ.menv Δ.realm mo) {m : String} (hm : m ∈ mathNames) :
+    ∃ f fo, fo.kind = .builtin ("Math." ++ m) ∧ ∀ {L : ν → Loc} {E : EnvLoc} {es : List EnvLoc} {s : σ} {st : State},
+      RepL Δ L (E :: es) scs s st → "Math" ∉ names scs → mathBuiltin st E m = some (mo, f) ∧ st.obj? f = some fo := by
   obtain ⟨hlook, o, ho, hmeth⟩ := hM
+  obtain ⟨f, w, e, c, fo, hp, hf, hk⟩ := hmeth m hm
+  refine ⟨f, fo, hk, fun {L E es s st} h hn => ?_⟩
   have hl : lookupVar st E "Math" = some (.object mo) := by
     unfold lookupVar at hlook ⊢
     rw [h.chain.lookupBinding_outer h.menv_lt_fenv hn (by decide),
       lookupBinding_envs_eq h.keeps.env h.menv]
     exact hlook
-  obtain ⟨f, w, e, c, fo, hp, hf, hk⟩ := hmeth m hm
   have hko := h.realm.kept
   have ho' : st.obj? mo = some o := (hko.obj mo (lt_of_obj? ho)).trans ho
   have hf' : st.obj? f = some fo := (hko.obj f (lt_of_obj? hf)).trans hf
   have hgp : getPropP st mo (ofString m) = some (.object f) := by
     rw [getPropP, findPropertyP_own ho' hp]; rfl
-  refine ⟨f, ?_⟩
+  refine ⟨?_, hf'⟩
   unfold JS.Shallow.mathBuiltin
   rw [hl]; simp only; rw [hgp]; simp only; rw [hf']; simp only; rw [hk]; simp
+
+theorem RepL.math {L : ν → Loc} {E : EnvLoc} {es : List EnvLoc} {s : σ} {st : State} {mo : Loc}
+    (h : RepL Δ L (E :: es) scs s st) (hM : MathEnv Δ.s₀ Δ.menv Δ.realm mo) (hn : "Math" ∉ names scs)
+    {m : String} (hm : m ∈ mathNames) : ∃ f, mathBuiltin st E m = some (mo, f) := by
+  obtain ⟨f, fo, -, hall⟩ := hM.method (σ := σ) (scs := scs) hm
+  exact ⟨f, (hall h hn).1⟩
 
 /-- `Math.m(e)` for a method of one argument. -/
 theorem pure_math1 {mo : Loc} (hM : MathEnv Δ.s₀ Δ.menv Δ.realm mo)

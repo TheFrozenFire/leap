@@ -214,9 +214,9 @@ theorem callFunction_frame {s : State} {l : Loc} {o : Obj} {cl : Closure} {names
     (ho : s.obj? l = some o) (hk : o.kind = .closure cl) (hc : SimpleCall cl names body)
     (hthis : thisV.Valid s) (hargs : ∀ a ∈ args, a.Valid s)
     (h : ∀ σ, Frame (Ctx.call s cl l thisV) (bodyVars s.objs.size names args (lexicalNames body))
-      s.envs.size σ → Total (evalStmts · s.envs.size body) (StmtPost.ofCall Q).post σ) :
+      s.envs.size σ → σ.host = s.host → Total (evalStmts · s.envs.size body) (StmtPost.ofCall Q).post σ) :
     Total (callFunction · (.object l) thisV args) Q s := by
-  refine callFunction_closure ho hk hc (h _ ?_)
+  refine callFunction_closure ho hk hc (h _ ?_ rfl)
   have hA := ObjWF.argumentsObj (s := { s with objs := s.objs.push (argumentsObj s.intrinsics args) })
     (args := args) (i := s.intrinsics) (l := s.objs.size)
     (hw.realm.objectPrototype.elim fun _ h => lt_of_obj? h.1)
@@ -328,7 +328,7 @@ theorem Frame.spread {e : Expr} {rest : List ArrayElem} {Q : Post (List (Option 
        Q.throw⟩ σ) :
     Total (evalElems · env (.spread e :: rest)) Q σ :=
   evalElems_spread (Total.mono h (fun _ _ ⟨l, vals, hv, hF1, hd, hk⟩ =>
-    ⟨l, vals, hv, hF1.world, hd, fun σ2 hw2 hx2 => hk σ2 (hF1.extend hw2 hx2) hx2.kept⟩)
+    ⟨l, vals, hv, hF1.world, hd, fun σ2 hw2 hx2 _ => hk σ2 (hF1.extend hw2 hx2) hx2.kept⟩)
     (fun _ _ h => h))
 
 /-- `a.slice(…)` with safe natural arguments on a dense array in a frame: a new dense array. -/

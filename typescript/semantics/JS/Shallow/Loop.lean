@@ -167,7 +167,7 @@ theorem RepL.copy {E e' : EnvLoc} {es : List EnvLoc} {sc : Scope ν} {scs : List
   refine ⟨h.realmWorld, h.world.pushEnv hwf, h.realm.trans hx, h.keeps.trans (KeepsBut.of_extends hx),
     h.realm_s₀, h.fresh, h.menv, .blk (by simp) (by lomega) (hc.extend hx.env), h.nodup,
     h.oks, fun y hy ho => ?_, h.distinct, h.pins, fun p hp => ?_, h.nest.of_objs (h.inner_of_objs (by rfl) (by rfl)),
-    hre, hin, hpr⟩
+    hre, hin, hpr, h.host.congr rfl⟩
   · obtain ⟨hd, h3, h4, h5⟩ := h.objs y hy ho
     exact ⟨hd.of_objs rfl rfl, h3, h4, h5⟩
   · obtain ⟨h1, h3⟩ := h.temps p hp
@@ -367,6 +367,7 @@ theorem sim_for_letC {scs : List (Scope ν)} {j : Slot ν} (hjm : j.mutable = tr
     {fe : σ → Option α} (he : SimPure Δ ([j] :: scs) e fe) (upd : σ → α → σ)
     (hval : ∀ s a, Vars.val (upd s a) j.var = Slotted.toS a)
     (hother : ∀ s a y, y ≠ j.var → Vars.val (upd s a) y = Vars.val s y)
+    (hrand : ∀ s a, Vars.rand (upd s a) = Vars.rand s)
     (hf : ∀ fn, e ≠ .function fn) (hcl : ∀ n c, e ≠ .class n c)
     {c u : Expr} {body : Stmt} {fc : σ → Option Bool}
     (hc : SimC Δ ([{ j with init := true }] :: scs) c fc) {mu : SM σ ρ Unit}
@@ -396,7 +397,7 @@ theorem sim_for_letC {scs : List (Scope ν)} {j : Slot ν} (hjm : j.mutable = tr
     simp [blockRec, bindingOf, hji, hjm]
   -- the declaration
   obtain ⟨ev, ok⟩ := he L σ₀.envs.size (E :: es) s₀ _ a hr₂ ha
-  obtain ⟨r, hrE, hlk, hr₃⟩ := hr₂.declare (sl := j) (by simp) hji (hother s₀ a) (by rw [hval]; exact Slotted.scalar a)
+  obtain ⟨r, hrE, hlk, hr₃⟩ := hr₂.declare (sl := j) (by simp) hji (hother s₀ a) (hrand s₀ a) (by rw [hval]; exact Slotted.scalar a)
     (by rw [hval]; exact (Slotted.ok_iff a).2 ok)
   have hjs : Scope.initSlot [j] j.var = [jI] := by simp [Scope.initSlot, jI]
   rw [hjs, hval, Slotted.enc_toS] at hr₃
@@ -469,6 +470,7 @@ theorem sim_for_let {scs : List (Scope ν)} {j : Slot ν} (hjm : j.mutable = tru
     {fe : σ → Option α} (he : SimPure Δ ([j] :: scs) e fe) (upd : σ → α → σ)
     (hval : ∀ s a, Vars.val (upd s a) j.var = Slotted.toS a)
     (hother : ∀ s a y, y ≠ j.var → Vars.val (upd s a) y = Vars.val s y)
+    (hrand : ∀ s a, Vars.rand (upd s a) = Vars.rand s)
     (hf : ∀ fn, e ≠ .function fn) (hcl : ∀ n c, e ≠ .class n c)
     {c u : Expr} {body : Stmt} {fc : σ → Option Bool}
     (hc : SimPure Δ ([{ j with init := true }] :: scs) c fc) {mu : SM σ ρ Unit}
@@ -477,7 +479,7 @@ theorem sim_for_let {scs : List (Scope ν)} {j : Slot ν} (hjm : j.mutable = tru
       (· = [{ j with init := true }] :: scs)) (μ : σ → Nat) :
     Sim Δ scs (.for (some (.decl .let [(.ident (VarNames.name j.var), some e)])) (some c) (some u) body)
       (SM.seq (SM.step fun s => (fe s).map (upd s)) (SM.forLoop [] μ (SM.lift fc) mu mb)) scs (· = scs) :=
-  sim_for_letC hjm hji hnd he upd hval hother hf hcl (cond_pure hc) hu hb μ
+  sim_for_letC hjm hji hnd he upd hval hother hrand hf hcl (cond_pure hc) hu hb μ
 
 end forLoops
 

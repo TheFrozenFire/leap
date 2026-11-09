@@ -9,6 +9,7 @@ pub mod eval;
 pub mod lex;
 pub mod module;
 pub mod parsers;
+pub mod stage;
 pub mod state;
 pub mod stx;
 pub mod tokens;
