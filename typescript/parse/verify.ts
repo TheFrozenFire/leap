@@ -789,6 +789,10 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     return ts.isCallExpression(n) && n.arguments.length === 0 && ts.isPropertyAccessExpression(n.expression) &&
       ts.isIdentifier(n.expression.expression) && n.expression.expression.text === 'Math' && n.expression.name.text === 'random';
   }
+  /** Whether `n` draws a sample of `Math.random`. */
+  function drawsRandom(n: ts.Node): boolean {
+    return isMathRandom(n) || !!ts.forEachChild(n, c => drawsRandom(c) || undefined);
+  }
 
   function unitParams(u: Unit): readonly ts.ParameterDeclaration[] {
     return ts.isClassDeclaration(u) ? [] : u.parameters;
@@ -2151,7 +2155,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         if (a.kind !== 'num') fail(e.arguments[0], 'Math.floor of a number');
         return { kind: 'num', model: `(${a.model}).map fun p => (p.1.floor, p.2)`, proof: `(simE_floor henv.math ${inScope} ${a.proof})` };
       }
-      if (ts.isBinaryExpression(e) && ['+', '-', '*', '/'].includes(e.operatorToken.getText(source)) && hasEffects(e.left) && !hasEffects(e.right)) {
+      if (ts.isBinaryExpression(e) && ['+', '-', '*', '/'].includes(e.operatorToken.getText(source)) && drawsRandom(e.left) && !hasEffects(e.right)) {
         const op = e.operatorToken.getText(source);
         const l = effV(e.left, scs);
         if (l.kind !== 'num') fail(e.left, 'arithmetic after an effect is on numbers');
