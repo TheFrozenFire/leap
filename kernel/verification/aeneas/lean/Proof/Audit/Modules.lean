@@ -1389,6 +1389,7 @@ import Proof.Spec.BlockHoleReading
 import Proof.Spec.BlockModelConstruction
 import Proof.Spec.BlockPackageModel
 import Proof.Spec.BlockPackageReading
+import Proof.Spec.BlockRecursorAssembly
 import Proof.Spec.BlockRecursorFamily
 import Proof.Spec.BlockRecursorMatching
 import Proof.Spec.BlockRecursorModel
