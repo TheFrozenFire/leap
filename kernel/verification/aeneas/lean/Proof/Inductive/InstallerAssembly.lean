@@ -3,6 +3,8 @@ import Proof.Inductive.ExecutableCertificates
 import Proof.Inductive.ReplacementCertificates
 import Proof.Inductive.GeneratedRecursorKinds
 import Proof.Inductive.InstallerReadiness
+import Proof.Inductive.ConstructorSourcePhases
+import Proof.Inductive.ComputationIssuance
 import Proof.Inductive.ProvisionalUniverseSupport
 import Proof.Nbe.CoreSpec
 
@@ -36,12 +38,20 @@ private theorem supplied_recursors {generated actuals replacements sourceNames}
 /-- The public installer's actual declaration effects, including nested rollback,
 checked rule activation, supplied replacement and omitted-recursor removal. -/
 structure InstallerTrace (before after : parse.Input) where
-  generatedEnvironment : env.Environment
+  generatedState : parse.Input
   additions : List env.Decl
   replacements : List env.Decl
-  generated : List env.Decl
-  installed : DeclarationAdditions before.env generatedEnvironment additions
-  replaced : PrunedOverrides generatedEnvironment after.env replacements generated
+  generated : alloc.vec.Vec env.Decl
+  installed : DeclarationAdditions before.env generatedState.env additions
+  replaced : PrunedOverrides generatedState.env after.env replacements generated.val
+  constructors : Slice inductive.Ctor
+  constructorPhase : ConstructorSignaturePhase constructors
+  constructorEntries : ∀ raw ∈ additions, ∀ parent parameters fields,
+    raw.kind = .Constructor parent parameters fields →
+    ∃ ctor ∈ constructors.val, raw.name = ctor.d.name ∧ raw.ty = ctor.d.ty ∧ raw.params = ctor.d.params
+  ruleCheckpoint : parse.Input
+  ruleActivation : CheckedRuleActivation ruleCheckpoint generatedState generated.deref
+  replacementRecursors : RecursorDeclarations replacements
   nonDefinition : ∀ raw ∈ additions ++ replacements, ∀ value hints, raw.kind ≠ .Definition value hints
 
 /-- Successful ordinary or nested public installation has the same final trace.
@@ -52,7 +62,9 @@ theorem installer_trace {before after value}
   obtain ⟨prepared, generatedState, verified, inds, ctors, recnames, supplied, sourceNames,
     generated, recursive, reflexive, used, replacements, generation, verification,
     validation, selected, overrides, flags, present, baseline⟩ := add_installation accepted
-  obtain ⟨first, names, head, namesRead, additions, _⟩ := generate_nested_declarations generation
+  obtain ⟨first, names, head, namesRead, additions, checkpoint, ⟨activation⟩⟩ :=
+    generate_nested_declarations generation
+  obtain ⟨constructorPhase⟩ := generate_nested_constructor_signature_phase generation
   obtain ⟨checked, selectedDeclarations, environment, verifications, selected', _⟩ := verify_recs_spec verification
   have selected'' : suppliedDeclarations generated.deref.val supplied.val = some replacements := by
     simpa only [alloc.vec.Vec.deref, Slice.from_val] using selected
@@ -60,22 +72,33 @@ theorem installer_trace {before after value}
   have suppliedKinds := supplied_recursors verifications.metadata selected'
   rw [same] at suppliedKinds
   have generatedKinds := generate_nested_recursor_kinds generation
-  refine ⟨⟨generatedState.env, _, replacements, generated.val,
-    additions.maps baseline.symm rfl, overrides, ?_⟩⟩
-  intro raw member value hints impossible
-  rcases List.mem_append.mp member with member | member
-  · rcases List.mem_append.mp member with member | member
+  refine ⟨⟨generatedState, _, replacements, generated,
+    additions.maps baseline.symm rfl, overrides, ctors, constructorPhase,
+    ?_, checkpoint, activation, suppliedKinds, ?_⟩⟩
+  · intro raw member parent parameters fields kind
+    rcases List.mem_append.mp member with member | member
     · rcases List.mem_append.mp member with member | member
-      · obtain ⟨former, _, rfl⟩ := List.mem_map.mp member
+      · obtain ⟨former, present, rfl⟩ := List.mem_map.mp member
+        cases kind
+      · obtain ⟨ctor, present, rfl⟩ := List.mem_map.mp member
+        exact ⟨ctor, present, rfl, rfl, rfl⟩
+    · obtain ⟨np, ni, nm, minors, rules, k, parent', recursor⟩ := generatedKinds raw member
+      rw [recursor] at kind
+      cases kind
+  · intro raw member value hints impossible
+    rcases List.mem_append.mp member with member | member
+    · rcases List.mem_append.mp member with member | member
+      · rcases List.mem_append.mp member with member | member
+        · obtain ⟨former, _, rfl⟩ := List.mem_map.mp member
+          cases impossible
+        · obtain ⟨ctor, _, rfl⟩ := List.mem_map.mp member
+          cases impossible
+      · obtain ⟨np, ni, nm, minors, rules, k, parent, kind⟩ := generatedKinds raw member
+        rw [kind] at impossible
         cases impossible
-      · obtain ⟨ctor, _, rfl⟩ := List.mem_map.mp member
-        cases impossible
-    · obtain ⟨np, ni, nm, minors, rules, k, parent, kind⟩ := generatedKinds raw member
+    · obtain ⟨np, ni, nm, minors, rules, k, parent, kind⟩ := suppliedKinds raw member
       rw [kind] at impossible
       cases impossible
-  · obtain ⟨np, ni, nm, minors, rules, k, parent, kind⟩ := suppliedKinds raw member
-    rw [kind] at impossible
-    cases impossible
 
 theorem InstallerTrace.coverage {before after} (trace : InstallerTrace before after) {handle raw}
     (found : lookupDecl after.env handle = ok (some raw)) :
@@ -86,6 +109,27 @@ theorem InstallerTrace.coverage {before after} (trace : InstallerTrace before af
     · exact .inl old
     · exact .inr ⟨List.mem_append_left _ member, key⟩
   · exact .inr ⟨List.mem_append_right _ member, key⟩
+
+/-- A final constructor is retained from the input or has exactly one of the
+original signatures covered by the executed constructor phase. Supplied
+recursors and omission pruning introduce no constructor source obligations. -/
+theorem InstallerTrace.constructor_coverage {before after}
+    (trace : InstallerTrace before after) {handle raw parent parameters fields}
+    (found : lookupDecl after.env handle = ok (some raw))
+    (kind : raw.kind = .Constructor parent parameters fields) :
+    lookupDecl before.env handle = ok (some raw) ∨
+      ∃ ctor ∈ trace.constructors.val, ctor.d.name = handle ∧
+        raw.ty = ctor.d.ty ∧ raw.params = ctor.d.params := by
+  rcases trace.coverage found with old | ⟨member, key⟩
+  · exact .inl old
+  · rcases List.mem_append.mp member with addition | replacement
+    · obtain ⟨ctor, present, nameEq, typeEq, paramsEq⟩ :=
+        trace.constructorEntries raw addition parent parameters fields kind
+      exact .inr ⟨ctor, present, nameEq.symm.trans key, typeEq, paramsEq⟩
+    · obtain ⟨np, ni, nm, minors, rules, k, owner, recursor⟩ :=
+        trace.replacementRecursors raw replacement
+      rw [recursor] at kind
+      cases kind
 
 namespace Needs
 

@@ -65,6 +65,7 @@ theorem check_ctor_types_spec {before after params constructors}
     (h : inductive.check_ctor_types before params constructors = ok (.Ok (), after)) :
     ∃ checker checked,
       check.Checker.new before.t before.env before.checks params = ok checker ∧
+      inductive.ctor_types checker constructors = ok (.Ok (), checked) ∧
       CheckSequence checker (constructors.val.map (fun ctor => (.sort, ctor.d.ty))) checked ∧
       after = {before with t := checked.en.t, checks := checked.en.s} := by
   unfold inductive.check_ctor_types at h
@@ -78,6 +79,6 @@ theorem check_ctor_types_spec {before after params constructors}
   obtain ⟨⟨result, checked⟩, checking, h⟩ := bind_eq_ok h
   simp only [check.Checker.into_parts, nbe.Engine.into_parts, bind_ok] at h
   cases Result.ok_injective h
-  exact ⟨checker, checked, created, ctor_types_spec checking, rfl⟩
+  exact ⟨checker, checked, created, checking, ctor_types_spec checking, rfl⟩
 
 end Kernel.Proof.Inductive
