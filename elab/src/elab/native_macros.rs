@@ -12,7 +12,6 @@ pub type NativeMacro<C> = fn(&mut Elab<C>, &Syntax) -> R<Option<Syntax>>;
 impl<C: Core> Elab<C> {
     /// The native expansion of the macro declared as `decl`, if there is one.
     pub fn native_macro(&self, decl: Name) -> Option<NativeMacro<C>> {
-        let _ = decl;
-        None
+        super::predef::decreasing::native_macro(self, decl)
     }
 }
