@@ -237,7 +237,7 @@ theorem RepL.writeFieldArr {L : ν → Loc} {s : σ} {st : State} {Es : List Env
     (hm : ∃ o, st.obj? (L x) = some o ∧ o.ownProperty? (fs[i]'hi).1 = some (.data (.object m)))
     {vs' : List Value} (hsize : vs'.length ≤ 2^32 - 1) (hvalid : ∀ v ∈ vs', v.Valid st)
     {s' : σ} (hx' : Vars.val s' x = .inst (fs.set i ((fs[i]'hi).1, .arr vs')))
-    (hother : ∀ y, y ≠ x → Vars.val s' y = Vars.val s y)
+    (hother : ∀ y, y ≠ x → Vars.val s' y = Vars.val s y) (hrand : Vars.rand s' = Vars.rand s)
     (hflat : ∀ (s : σ) y st l, (Vars.val s y).inner st l = []) :
     RepL Δ L Es scs s' (RepL.arrayWrite st m vs') := by
   have hobx : (Vars.val s x).isObj = true := by rw [hfs]; rfl
@@ -321,7 +321,7 @@ theorem RepL.writeFieldArr {L : ν → Loc} {s : σ} {st : State} {Es : List Env
   refine ⟨h.realmWorld, hw, hxr, h.keeps.setObj (hmw hwr) hlt (fun _ => by
       unfold DenseArray at hfm; simp [protoOf, hfm, denseArray]), h.realm_s₀, h.fresh, h.menv,
     (h.chain.congr_bindings hbind).extend fun _ _ => rfl, h.nodup, ?_, ?_, ?_, h.pins, ?_,
-    NestOk.of_flat hflat, ?_, ?_, ?_⟩
+    NestOk.of_flat hflat, ?_, ?_, ?_, by rw [hrand]; exact h.host.congr rfl⟩
   · intro y hy
     by_cases hye : y = x
     · subst hye; exact hok'
@@ -422,7 +422,8 @@ theorem RepL.writeFieldScalar {L : ν → Loc} {s : σ} {st : State} {Es : List 
     (hsc : (fs[i]'hi).2.isObj = false) {v : SVal} (hv : v.isObj = false) (hvok : v.Ok)
     {o : Obj} (ho : st.obj? (L x) = some o)
     {s' : σ} (hx' : Vars.val s' x = .inst (fs.set i ((fs[i]'hi).1, v)))
-    (hother : ∀ y, y ≠ x → Vars.val s' y = Vars.val s y) (hnorecs : ∀ y rs, Vars.val s y ≠ .records rs)
+    (hother : ∀ y, y ≠ x → Vars.val s' y = Vars.val s y) (hrand : Vars.rand s' = Vars.rand s)
+    (hnorecs : ∀ y rs, Vars.val s y ≠ .records rs)
     (hflat : ∀ (s : σ) y st l, (Vars.val s y).inner st l = []) :
     RepL Δ L Es scs s' { st with objs := st.objs.set! (L x) { o with props := replaceData o.props (fs[i]'hi).1 (v.enc 0) } } := by
   have hobx : (Vars.val s x).isObj = true := by rw [hfs]; rfl
@@ -510,7 +511,7 @@ theorem RepL.writeFieldScalar {L : ν → Loc} {s : σ} {st : State} {Es : List 
   refine ⟨h.realmWorld, hw, hxr, h.keeps.setObj (hown hwr) hlt (fun _ => by
       simp [protoOf, ho', recordObject, o']), h.realm_s₀, h.fresh, h.menv,
     (h.chain.congr_bindings hbind).extend fun _ _ => rfl, h.nodup, ?_, ?_, ?_, h.pins, ?_,
-    NestOk.of_flat hflat, ?_, ?_, ?_⟩
+    NestOk.of_flat hflat, ?_, ?_, ?_, by rw [hrand]; exact h.host.congr rfl⟩
   · intro y hy
     have hyx : y ≠ x := fun e => h.live_ne_recv hy hx e
     rw [hother y hyx]; exact h.oks y hy
@@ -579,7 +580,8 @@ theorem RepL.afterInstCall {L : ν → Loc} {s : σ} {st : State} {Es : List Env
     (hnorecs : ∀ y rs, Vars.val s y ≠ .records rs) (hflat : ∀ (s : σ) y st l, (Vars.val s y).inner st l = [])
     {st' : State} (hw : World st') (hrx : Extends Δ.realm st')
     (hk : KeepsBut st st' (L x :: (SVal.inst fs).fieldLocs st (L x))) (hd : (SVal.inst fs').Holds st' (L x))
-    (hprov : ∀ m ∈ (SVal.inst fs').fieldLocs st' (L x), st.objs.size ≤ m ∨ m ∈ (SVal.inst fs).fieldLocs st (L x)) :
+    (hprov : ∀ m ∈ (SVal.inst fs').fieldLocs st' (L x), st.objs.size ≤ m ∨ m ∈ (SVal.inst fs).fieldLocs st (L x))
+    (hh : HostRep Δ.s₀ (Vars.rand s') st') :
     RepL Δ L Es scs s' st' := by
   have hobx : (Vars.val s x).isObj = true := by rw [hfs]; rfl
   have hdx := h.holdsR hx hobx
@@ -645,7 +647,7 @@ theorem RepL.afterInstCall {L : ν → Loc} {s : σ} {st : State} {Es : List Env
     · rw [← hinx] at hm; exact h.fieldLocs_lt hx hm
   refine ⟨h.realmWorld, hw, hrx, ?_, h.realm_s₀, h.fresh, h.menv,
     (h.chain.congr_bindings hbind).extend hk.env, h.nodup, ?_, ?_, ?_, h.pins, ?_,
-    NestOk.of_flat hflat, ?_, ?_, ?_⟩
+    NestOk.of_flat hflat, ?_, ?_, ?_, hh⟩
   · refine ⟨Nat.le_trans h.keeps.objs_size hk.objs_size, Nat.le_trans h.keeps.envs_size hk.envs_size,
       fun l hl ho => ?_, fun e he => (hk.env e (Nat.lt_of_lt_of_le he h.keeps.envs_size)).trans (h.keeps.env e he),
       hk.intrinsics.trans h.keeps.intrinsics, hk.globalEnv.trans h.keeps.globalEnv,
@@ -861,13 +863,14 @@ theorem ArrW.var {α : Type} [Prim α] {sl : Slot ν} (hsl : sl ∈ scs.flatten)
     (hwr : sl.var ∈ Δ.writable)
     (get : σ → Array α) (hget : ∀ s, Vars.val s sl.var = .arr ((get s).toList.map Enc.enc))
     (set : σ → Array α → σ) (hval : ∀ s a, Vars.val (set s a) sl.var = .arr (a.toList.map Enc.enc))
-    (hother : ∀ s a y, y ≠ sl.var → Vars.val (set s a) y = Vars.val s y) :
+    (hother : ∀ s a y, y ≠ sl.var → Vars.val (set s a) y = Vars.val s y)
+    (hrand : ∀ s a, Vars.rand (set s a) = Vars.rand s) :
     ArrW Δ scs (.ident (VarNames.name sl.var)) get set := fun L E es s st hr => by
   have hl := hr.read_obj hsl hinit (hget s) rfl
   refine ⟨L sl.var, by simp [evalP, hl], hr.holds ⟨sl, hsl, rfl, hinit⟩ (hget s) rfl,
     (hr.objs sl.var ⟨sl, hsl, rfl, hinit⟩ (by rw [hget s]; rfl)).2.1, fun st' he _ _ => ?_,
     fun a ha => hr.writeArr ⟨sl, hsl, rfl, hinit⟩ hwr (hget s) (by simpa using ha)
-      (fun w hw => by obtain ⟨x, -, rfl⟩ := List.mem_map.1 hw; exact Prim.valid x st) (hval s a) (hother s a)⟩
+      (fun w hw => by obtain ⟨x, -, rfl⟩ := List.mem_map.1 hw; exact Prim.valid x st) (hval s a) (hother s a) (hrand s a)⟩
   simp only [evalP, lookupVar, lookupBinding_envs he]
   simpa [lookupVar] using hl
 
@@ -893,7 +896,8 @@ theorem ArrW.this {α : Type} [Prim α] {r : ν} (hrecv : RecvAt (σ := σ) Δ r
     (hi : ∀ s, (F s)[i]? = some (.string (ofString key), .arr ((get s).toList.map Enc.enc)))
     (set : σ → Array α → σ)
     (hset : ∀ s a, F (set s a) = (F s).set i (.string (ofString key), .arr (a.toList.map Enc.enc)))
-    (hother : ∀ s a y, y ≠ r → Vars.val (set s a) y = Vars.val s y) :
+    (hother : ∀ s a y, y ≠ r → Vars.val (set s a) y = Vars.val s y)
+    (hrand : ∀ s a, Vars.rand (set s a) = Vars.rand s) :
     ArrW Δ scs (.member .this key) get set := fun L E es s st hr => by
   have hlt : i < (F s).length := by
     have := hi s; rw [List.getElem?_eq_some_iff] at this; exact this.1
@@ -923,7 +927,7 @@ theorem ArrW.this {α : Type} [Prim α] {r : ν} (hrecv : RecvAt (σ := σ) Δ r
     exact getPropP_own ho' hpm
   · exact hr.writeFieldArr (.inr hrecv.1) hwr (hF s) hlt (by rw [hfi]) ⟨o, ho, by rw [hfi]; exact hpm⟩
       (by simpa using ha) (fun w hw => by obtain ⟨x, -, rfl⟩ := List.mem_map.1 hw; exact Prim.valid x st)
-      (by rw [hF, hset, hfi]) (hother s a) hrecv.2.2.2
+      (by rw [hF, hset, hfi]) (hother s a) (hrand s a) hrecv.2.2.2
 
 /-- A scalar field of the receiver. -/
 theorem pure_thisScalar {α : Type} [Slotted α] {r : ν} (hrecv : RecvAt (σ := σ) Δ r) (F : σ → List (PropertyKey × SVal))
@@ -1018,6 +1022,7 @@ theorem eff_thisScalar {α : Type} [Slotted α] {r : ν} (hrecv : RecvAt (σ := 
     (get : σ → α) (hi : ∀ s, (F s)[i]? = some (.string (ofString key), Slotted.toS (get s)))
     (set : σ → α → σ) (hset : ∀ s a, F (set s a) = (F s).set i (.string (ofString key), Slotted.toS a))
     (hother : ∀ s a y, y ≠ r → Vars.val (set s a) y = Vars.val s y)
+    (hrand : ∀ s a, Vars.rand (set s a) = Vars.rand s)
     (hnorecs : ∀ (s : σ) (y : ν) rs, Vars.val s y ≠ .records rs) {e : Expr} {f : σ → Option α} (he : SimPure Δ scs e f) :
     SimEff (ρ := ρ) Δ scs (.assign none (.member .this key) e) (SM.step fun s => (f s).map (set s)) := by
   intro E es s st ⟨L, hr⟩ hns
@@ -1038,7 +1043,7 @@ theorem eff_thisScalar {α : Type} [Slotted α] {r : ν} (hrecv : RecvAt (σ := 
     rw [hfi] at this; exact this
   have hr' := hr.writeFieldScalar (o := recordObject P (instProps (F s) ls)) hrecv.1 hwr (hF s) hlt
     (by rw [hfi]; exact Slotted.scalar _) (Slotted.scalar a) ((Slotted.ok_iff a).2 ok) ho
-    (s' := set s a) (by rw [hF, hset, hfi]) (hother s a) (hnorecs s) hrecv.2.2.2
+    (s' := set s a) (by rw [hF, hset, hfi]) (hother s a) (hrand s a) (hnorecs s) hrecv.2.2.2
   rw [hfi] at hr'
   simp only [Slotted.enc_toS] at hr'
   exact total_assign_memberP hthis ev ho rfl rfl rfl hlook ⟨set s a, by simp [SM.step, ha], L, hr'⟩
@@ -1179,11 +1184,11 @@ theorem eff_swapA {α : Type} [Prim α] {ae : Expr} {get : σ → Array α} {set
   refine total_swapA (realm := Δ.realm) (i1 := k1.toNat) (i2 := k2.toNat) hr.world hr.realmWorld hr.realm.kept hrealm hd
     hstable ev1 ev2 (Prim.valid _ _) (Prim.valid _ _) henv1 henv2 (by rw [ek1]; simp [Enc.enc, hkey k1 hb1.1])
     (by rw [ek2]; simp [Enc.enc, hkey k2 hb2.1]) (by simpa using hb1.2) (by simpa using hb2') (fun _ _ h => h)
-    (fun v st' hw' henv' hes hos hobj hint hglob hd' => ⟨set s (((get s).set! k1.toNat x1).set! k2.toNat x2),
+    (fun v st' hw' henv' hes hos hobj hint hglob hd' hh' => ⟨set s (((get s).set! k1.toNat x1).set! k2.toNat x2),
       by simp [SM.step, hx1, hx2, hk1v, hk2v, upd, hb1, hb2i, hb2.1], L, ?_⟩)
   have hr' := hw (((get s).set! k1.toNat x1).set! k2.toNat x2) (by simp; omega)
   rw [map_enc_set, map_enc_set] at hr'
-  refine hr'.extend hw' ⟨by simp [RepL.arrayWrite]; exact hos, hes, fun l hl => ?_, fun e he => ?_, hint, hglob⟩
+  refine hr'.extend hw' ⟨by simp [RepL.arrayWrite]; exact hos, hes, fun l hl => ?_, fun e he => ?_, hint, hglob⟩ hh'
   · simp only [RepL.arrayWrite, Array.size_set!] at hl
     by_cases hlm : l = m
     · subst hlm

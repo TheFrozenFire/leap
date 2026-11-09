@@ -550,7 +550,7 @@ theorem knapsack_optimal {realm s : State} {menv : EnvLoc} {knapsackL mo arrayL 
     (hvs : (Shape.toS (vs.map Number.ofInt).toArray).Holds s valuesL) (hvl : realm.objs.size ≤ valuesL) :
     ∃ v : Int, Total (callFunction · (.object knapsackL) .undefined [.number (.ofInt capacity), .object weightsL, .object valuesL])
         (CallPost s realm [] (fun r st' => Ret.rel s [weightsL, valuesL] (Thrown.ret (Number.ofInt v)) r st')
-          (Thrown.ret (Number.ofInt v) = Thrown.throw)) s ∧
+          (Thrown.ret (Number.ofInt v) = Thrown.throw) s.host) s ∧
       (∃ sel : List Bool, sel.length = ws.length ∧ selSum ws sel ≤ capacity ∧ selSum vs sel = v) ∧
       ∀ sel : List Bool, sel.length = ws.length → selSum ws sel ≤ capacity → selSum vs sel ≤ v := by
   obtain ⟨v, hm, hach, hopt⟩ := knapsack_model_optimal capacity ws vs hcap hlen hs hw hv

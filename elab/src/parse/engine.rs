@@ -87,6 +87,8 @@ pub enum P {
     Skip,
     /// A parser whose implementation leap does not have: running it is an error naming the declaration.
     Unsupported(Name),
+    /// A parser written in Lean ([`LeanParsers`]): its handle, its declaration, and its info.
+    Lean(u32, Name, Rc<PInfo>),
     /// A parser structure: its function and its info.
     Mk(Pid, Rc<PInfo>),
     WithForbiddens(Rc<[Rc<str>]>, Pid),
@@ -108,6 +110,16 @@ pub enum P {
 }
 
 /// What runs the Lean functions parsers take as arguments: predicates on characters and on syntax.
+/// The parsers written in Lean (a `Parser` structure around a function of its own, like Mathlib's
+/// superscripts), which the meta layer runs from IR.
+pub trait LeanParsers {
+    /// The parser `decl` applied to the parsers `args`: a handle to run it by, its first tokens and its tokens.
+    fn eval(&self, decl: Name, args: &[Pid]) -> Result<(u32, First, Vec<Rc<str>>), String>;
+    /// Run parser `h` on `input` in context `c` from state `s`; `native` runs a parser of ours the Lean code calls
+    /// (one of the arguments `eval` was given), possibly on another input.
+    fn run(&self, h: u32, input: &str, c: &Ctx, s: &mut St, native: &mut dyn FnMut(Pid, &str, &Ctx, &mut St)) -> Result<(), String>;
+}
+
 pub trait Interp {
     fn names(&self) -> &Names;
     fn names_mut(&mut self) -> &mut Names;
@@ -251,6 +263,10 @@ pub struct Graph {
     pub decls: FxHashMap<Name, Pid>,
     /// The parser of each constant parser alias (`register_parser_alias`).
     pub aliases: FxHashMap<Name, Pid>,
+    /// What runs the parsers written in Lean; without it they are unsupported.
+    pub lean: Option<Rc<dyn LeanParsers>>,
+    /// The parsers written in Lean, by declaration and arguments.
+    pub lean_apps: FxHashMap<(Name, Vec<Pid>), Pid>,
 }
 
 impl Graph {
@@ -285,6 +301,7 @@ impl Graph {
         let same = |g: &mut Graph, q: Pid| (*g.info(q)).clone();
         match p {
             P::Hole(n) => panic!("parser info of {n:?} while it is being defined"),
+            P::Lean(_, _, i) => (*i).clone(),
             P::Alias(q) | P::Atomic(q) | P::Lookahead(q) | P::Many1NoAntiquot(q) | P::TokenWithAntiquot(q) | P::WithPosition(q) | P::WithPositionAfterLinebreak(q) | P::AddQuotDepth(_, q) | P::SuppressInsideQuot(q) | P::WithoutPosition(q) | P::WithForbidden(_, q) | P::WithoutForbidden(q) | P::WithCache(_, q) | P::WithResetCache(q) | P::SetExpected(_, q) | P::Recover(q, _) | P::Node(_, q) | P::TrailingNodeAux(_, q) | P::WithForbiddens(_, q) | P::WithoutVerso(q) | P::WithOpen(q, _) => same(self, q),
             P::Mk(_, i) => (*i).clone(),
             P::AndThen(a, b) | P::WithAntiquotSuffixSplice(_, a, b) => {
@@ -1156,6 +1173,36 @@ impl<'a> Engine<'a> {
                 self.run(*p, &c2, s);
                 s.cache = cache;
                 s.drop = drop;
+            }
+            P::Lean(h, decl, _) => {
+                let lean = self.g.lean.clone().expect("a Lean parser without what runs it");
+                let (g, k, src, lines, ae) = (self.g, self.k, self.src, self.lines, self.antiquot_expr);
+                let rt: &mut dyn Interp = &mut *self.rt;
+                let (mut unsupported, mut needed): (FxHashMap<Name, u32>, Vec<Name>) = (FxHashMap::default(), Vec::new());
+                let mut native = |id: Pid, input: &str, c: &Ctx, s: &mut St| {
+                    let own;
+                    let lines: &[u32] = if input == src {
+                        lines
+                    } else {
+                        own = line_starts(input);
+                        &own
+                    };
+                    let mut e = Engine::new(g, &mut *rt, k, input, lines, ae);
+                    e.run(id, c, s);
+                    for (n, k) in e.unsupported {
+                        *unsupported.entry(n).or_default() += k;
+                    }
+                    needed.extend(e.needed);
+                };
+                let r = lean.run(*h, src, c, s, &mut native);
+                for (n, k) in unsupported {
+                    *self.unsupported.entry(n).or_default() += k;
+                }
+                self.needed.extend(needed);
+                if let Err(m) = r {
+                    *self.unsupported.entry(*decl).or_default() += 1;
+                    s.mk_unexpected(&format!("Lean parser {}: {m}", self.rt.names().display(*decl)), true);
+                }
             }
             P::Unsupported(n) => {
                 *self.unsupported.entry(*n).or_default() += 1;

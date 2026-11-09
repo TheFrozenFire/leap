@@ -48,6 +48,7 @@ pub struct MetaHost<C: Core> {
     /// Macros and tactic elaborators by syntax kind, in import order, with the namespace scoped ones need.
     macros: FxHashMap<String, Vec<Entry>>,
     tactics: FxHashMap<String, Vec<Entry>>,
+    commands: FxHashMap<String, Vec<Entry>>,
     /// The next fresh macro scope, past those of the corpus's syntax.
     next_scope: usize,
     hs: handles::Handles,
@@ -109,6 +110,8 @@ pub struct Meta<C: Core> {
 thread_local! {
     static META: std::cell::Cell<*mut ()> = const { std::cell::Cell::new(std::ptr::null_mut()) };
     static META_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The modules a file build's meta layer imports (its dependencies' roots), given before the meta layer loads.
+    static IMPORTS: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
 }
 
 /// The builtin entries of the `KeyedDeclsAttribute` constant `attr` (`[builtin_tactic]`, `[builtin_macro]`), which
@@ -147,6 +150,22 @@ fn builtin_entries<H: Host>(rt: &mut Rt<H>, attr: &str) -> Vec<(String, u32)> {
 /// A macro or tactic elaborator: its function, the namespace a scoped one needs active, the module that adds it
 /// (`usize::MAX` for a builtin one), and whether its module's exported `.olean` has it.
 type Entry = (u32, Option<String>, usize, bool);
+
+/// The attribute tables a command's kind is looked up in.
+#[derive(Clone, Copy)]
+enum Table {
+    Macros,
+    Commands,
+}
+
+/// Whether an identifier of `s` carries preresolved names, which the parser's trees cannot hold.
+fn has_preresolved(s: &Stx) -> bool {
+    match &*s.0 {
+        crate::syntax::Node::Ident(_, pre) => !pre.is_empty(),
+        crate::syntax::Node::Node(_, args) => args.iter().any(has_preresolved),
+        _ => false,
+    }
+}
 
 /// The entries of a `KeyedDeclsAttribute` (a `ScopedEnvExtension` of `OLeanEntry { key, declName }`:
 /// `Entry.global e` or `Entry.scoped ns e`), over all modules in import order: the declaration, and the
@@ -189,13 +208,15 @@ fn fun<H: Host>(rt: &mut Rt<H>, n: &str) -> u32 {
 impl<C: Core> Meta<C> {
     fn load() -> Option<Box<Meta<C>>> {
         let path = std::env::var("LEAP_LEAN_PATH").ok()?;
-        let imports = std::env::var("LEAP_LEAN_IMPORTS").ok()?;
-        let mut roots: Vec<O> = std::fs::read_to_string(&imports)
-            .unwrap_or_else(|e| panic!("{imports}: {e}"))
-            .lines()
-            .filter(|l| !l.is_empty())
-            .map(mk_name)
-            .collect();
+        let given = IMPORTS.with(|i| i.borrow().clone());
+        let names: Vec<String> = match &given {
+            Some(ns) => ns.clone(),
+            None => {
+                let imports = std::env::var("LEAP_LEAN_IMPORTS").ok()?;
+                std::fs::read_to_string(&imports).unwrap_or_else(|e| panic!("{imports}: {e}")).lines().filter(|l| !l.is_empty()).map(String::from).collect()
+            }
+        };
+        let mut roots: Vec<O> = names.iter().map(|n| mk_name(n)).collect();
         roots.push(mk_name("LeapMeta"));
         let host = MetaHost {
             elab: std::ptr::null_mut(),
@@ -203,6 +224,7 @@ impl<C: Core> Meta<C> {
             native_names: FxHashMap::default(),
             macros: FxHashMap::default(),
             tactics: FxHashMap::default(),
+            commands: FxHashMap::default(),
             next_scope: 1 << 30,
             hs: handles::Handles::default(),
             sync: state::Sync::new(state::Fns::default()),
@@ -231,6 +253,7 @@ impl<C: Core> Meta<C> {
         .unwrap_or_else(|e| panic!("loading the meta layer: {e}"));
         rt.host.macros = keyed_entries(&mut rt, &mut im, "Lean.Elab.macroAttribute");
         rt.host.tactics = keyed_entries(&mut rt, &mut im, "Lean.Elab.Tactic.tacticElabAttribute");
+        rt.host.commands = keyed_entries(&mut rt, &mut im, "Lean.Elab.Command.commandElabAttribute");
         rt.host.im = im;
         let methods = ["expandMacro?", "getCurrNamespace", "hasDecl", "resolveNamespace", "resolveGlobalName"].map(|m| rt.fun_id(mk_name(&format!("leap.macro.{m}"))));
         let ectors = ["bvar", "fvar", "mvar", "sort", "const", "app", "lam", "forallE", "letE", "lit", "mdata", "proj"];
@@ -381,6 +404,22 @@ impl<C: Core> Meta<C> {
         }
         dec(stx);
         Ok(None)
+    }
+
+    /// The entries of `kind` in `table` that dependencies declare (not builtin) and that apply in the current scope,
+    /// the latest first.
+    fn imported(&mut self, table: Table, kind: &str) -> Vec<u32> {
+        let t = std::mem::take(match table {
+            Table::Macros => &mut self.rt.host.macros,
+            Table::Commands => &mut self.rt.host.commands,
+        });
+        let builtin: rustc_hash::FxHashSet<u32> = t.get(kind).into_iter().flatten().filter(|e| e.2 == usize::MAX).map(|e| e.0).collect();
+        let fs = self.applicable(&t, kind).into_iter().filter(|f| !builtin.contains(f)).collect();
+        match table {
+            Table::Macros => self.rt.host.macros = t,
+            Table::Commands => self.rt.host.commands = t,
+        }
+        fs
     }
 
     /// The macros of `kind` that apply in the current scope, the latest first.
@@ -544,6 +583,16 @@ pub fn enter_module<C: Core>(e: &Elab<C>, view: &[(crate::name::Name, bool)]) {
     }
 }
 
+/// A file build's imports for the meta layer (the dependencies' modules its project imports; `run` reads them from
+/// `LEAP_LEAN_IMPORTS`), before the meta layer loads. The build's own modules are then outside the meta layer's
+/// imports: entering a module whose view has them leaves their entries to the engine.
+pub fn set_imports(names: &[String]) {
+    IMPORTS.with(|i| *i.borrow_mut() = Some(names.to_vec()));
+}
+fn file_build() -> bool {
+    IMPORTS.with(|i| i.borrow().is_some())
+}
+
 /// Load the meta layer with the environment, before any declaration is measured.
 pub fn preload<C: Core>() {
     Meta::<C>::get();
@@ -609,6 +658,58 @@ pub fn end_declaration<C: Core>() {
 
 impl<C: Core> Elab<C> {
     /// Run the Lean macros or tactic elaborators of `stx`'s kind; `None` when it has none.
+    /// Lean's `elabCommand` on a command whose kind has macros or command elaborators that dependencies declare
+    /// (the builtin ones are the native elaborator's): the latest macro that does not reject the command expands
+    /// it (a native expansion when there is one), and the expansion is elaborated; `None` when the kind has neither.
+    pub(super) fn lean_meta_command(&mut self, stx: &crate::parse::stx::Stx) -> Option<R<()>> {
+        let k = stx.node_kind()?;
+        let meta = Meta::<C>::get()?;
+        let kind = self.m.st_ref().names.display(k);
+        let saved = meta.rt.host.elab;
+        meta.rt.host.elab = self as *mut Elab<C>;
+        let ms = meta.imported(Table::Macros, &kind);
+        let es = meta.imported(Table::Commands, &kind);
+        let out = if ms.is_empty() && es.is_empty() { None } else { Some(self.lean_meta_command_go(meta, &kind, stx, &ms, &es)) };
+        meta.rt.host.elab = saved;
+        out
+    }
+
+    fn lean_meta_command_go(&mut self, meta: &mut Meta<C>, kind: &str, stx: &crate::parse::stx::Stx, ms: &[u32], es: &[u32]) -> R<()> {
+        use crate::parse::stx::Stx as PStx;
+        for &f in ms {
+            let decl = meta.rt.name_of(f);
+            let decl = self.m.n(&decl);
+            let expansion = match self.native_macro(decl) {
+                Some(native) => match native(self, &stx.to_syntax())? {
+                    Some(s) if has_preresolved(&s) => return err("a macro expansion with preresolved names"),
+                    Some(s) => Some(PStx::of_syntax(&s)),
+                    None => None,
+                },
+                None => {
+                    let inp = mk_string("");
+                    let l = parser::encode_stx(&mut meta.rt.host, inp, stx);
+                    dec(inp);
+                    match meta.expand_one(f, l) {
+                        Ok(Some(e)) => {
+                            let s = parser::decode_stx(&mut meta.rt.host, e).map_err(|Trap(t)| crate::meta::Ex::Error(format!("meta layer: {t}")));
+                            dec(e);
+                            Some(s?)
+                        }
+                        Ok(None) => None,
+                        Err(msg) => return err(msg),
+                    }
+                }
+            };
+            if let Some(s) = expansion {
+                return self.elab_command(&s);
+            }
+        }
+        if !es.is_empty() {
+            return err(format!("command elaborators of dependencies are not run yet: {kind}"));
+        }
+        err(format!("elaboration function for '{kind}' has not been implemented"))
+    }
+
     /// Lean's `expandMacro?` on `stx`: the expansion by the latest macro of its kind that does not reject it as
     /// unsupported, `None` when no macro applies, the error a macro throws otherwise.
     pub(super) fn lean_meta_expand_macro(&mut self, stx: &Stx) -> Option<Result<Stx, String>> {

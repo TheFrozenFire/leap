@@ -224,10 +224,10 @@ does, gives its elements and keeps every cell. -/
 theorem converges_spread {s : State} {l : Loc} {vals : List Value} (hw : World s)
     (h : DenseArray s l vals) :
     ∃ s', Converges (fun k => getIterator (callFunction k) (.object l) >>= fun r =>
-        iteratorToList k (callFunction k) r) s (.ok vals, s') ∧ World s' ∧ Extends s s' := by
-  obtain ⟨r, σ, -, hget, hit, he⟩ := run_getIterator hw (Kept.refl s) hw.cells h
-  obtain ⟨s', hlist, hc, hk, he'⟩ := hit.toList
-  refine ⟨s', ⟨vals.length + 1, fun k hk' => ?_⟩, hw.of_kept hk hc, hk.extends (he'.trans he)⟩
+        iteratorToList k (callFunction k) r) s (.ok vals, s') ∧ World s' ∧ Extends s s' ∧ s'.host = s.host := by
+  obtain ⟨r, σ, -, hget, hit, he, hh⟩ := run_getIterator hw (Kept.refl s) hw.cells h
+  obtain ⟨s', hlist, hc, hk, he', hh'⟩ := hit.toList
+  refine ⟨s', ⟨vals.length + 1, fun k hk' => ?_⟩, hw.of_kept hk hc, hk.extends (he'.trans he), hh'.trans hh⟩
   obtain ⟨k, rfl⟩ : ∃ k', k = k' + 1 := ⟨k - 1, by omega⟩
   rw [run_bind_ok (hget k), hlist (k + 1) k (by omega)]
   simp
@@ -267,7 +267,7 @@ theorem evalElems_expr {e : Expr} {rest : List ArrayElem}
 theorem evalElems_spread {e : Expr} {rest : List ArrayElem}
     (h : Total (evalExpr · env e)
       ⟨fun v s1 => ∃ l vals, v = .object l ∧ World s1 ∧ DenseArray s1 l vals ∧
-        ∀ s2, World s2 → Extends s1 s2 →
+        ∀ s2, World s2 → Extends s1 s2 → s2.host = s1.host →
           Total (evalElems · env rest) ⟨fun vs => Q.ok (vals.map some ++ vs), Q.throw⟩ s2,
        Q.throw⟩ s) :
     Total (evalElems · env (.spread e :: rest)) Q s := by
@@ -278,10 +278,10 @@ theorem evalElems_spread {e : Expr} {rest : List ArrayElem}
   apply Total.bind
   refine Total.mono h (fun v s1 hv => ?_) (fun _ _ h => h)
   obtain ⟨l, vals, rfl, hw1, hd, hrest⟩ := hv
-  obtain ⟨s2, hc, hw2, hx⟩ := converges_spread hw1 hd
+  obtain ⟨s2, hc, hw2, hx, hh⟩ := converges_spread hw1 hd
   refine Total.bind_converges hc ?_
   apply Total.bind
-  exact Total.mono (hrest s2 hw2 hx) (fun vs s3 h => Total.pure h) (fun _ _ h => h)
+  exact Total.mono (hrest s2 hw2 hx hh) (fun vs s3 h => Total.pure h) (fun _ _ h => h)
 
 /-- An array literal of at most 2^32 − 1 elements allocates an array with the elements' values. -/
 theorem evalExpr_array {elems : List ArrayElem} {Q : Post Value}

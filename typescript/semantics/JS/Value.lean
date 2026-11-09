@@ -554,11 +554,13 @@ structure Timer where
   callback : Value
   args : List Value
 
-/-- A host-provided `Math.random` result in the half-open interval `[0, 1)`. -/
+/-- A host-provided `Math.random` result (§21.3.2.27): a Number with positive sign in the half-open
+interval `[0, 1)`. -/
 structure RandomSample where
   value : Number
   nonnegative : Number.lessThan value Number.posZero = some false
   belowOne : Number.lessThan value (Number.ofNat 1) = some true
+  positiveSign : value.isNegative = false
 
 /-- An infinite stream of host-provided random samples. Verification quantifies over the stream. -/
 abbrev RandomOracle := Nat → RandomSample
@@ -569,7 +571,7 @@ structure HostState where
   timers : List Timer := []
   now : Nat := 0
   nextTimer : Nat := 1
-  randomOracle : RandomOracle := fun _ => ⟨Number.posZero, by decide +kernel, by decide +kernel⟩
+  randomOracle : RandomOracle := fun _ => ⟨Number.posZero, by decide +kernel, by decide +kernel, by decide +kernel⟩
   randomCursor : Nat := 0
 
 /-- The [[Status]] of a Cyclic Module Record (§16.2.1.6, Table 47). The loading phase is the
