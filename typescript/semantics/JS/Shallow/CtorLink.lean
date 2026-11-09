@@ -208,4 +208,154 @@ theorem construct_frame {s realm : State} {F P : Loc} {cenv : EnvLoc} {ks : List
     ⟨none, .classConstructor, by rw [hcode, hfn]⟩ hvar hfun hnodup harg rfl (h _ hS rfl hOS)
   exact this.succ.succ
 
+
+/-! ## Field assignments -/
+
+/-- The properties of an instance whose first fields `fs` hold their values, with `ls` the
+locations of its object fields, and whose other fields, with the keys `rest`, are `undefined`. -/
+def ctorProps (fs : List (PropertyKey × SVal)) (ls : List Loc) (rest : List PropertyKey) : Fields :=
+  instProps fs ls ++ rest.map fun k => (k, .data .undefined)
+
+/-- The model of a constructor's body of field assignments: their steps in order. -/
+def ctorModel {σ ρ : Type} : List (σ → Option σ) → SM σ ρ Unit
+  | [] => SM.skip
+  | f :: fs => SM.seq (SM.step f) (ctorModel fs)
+
+/-- The assignments `this.key = e` of a constructor's body, in order. -/
+def fieldAssigns : List (String × Expr) → List Stmt
+  | [] => []
+  | (k, e) :: rest => .expr (.assign none (.member .this k) e) :: fieldAssigns rest
+
+theorem instProps_append (fs : List (PropertyKey × SVal)) (ls : List Loc) (hlen : ls.length = fs.length)
+    (f : PropertyKey × SVal) (l : Loc) : instProps (fs ++ [f]) (ls ++ [l]) = instProps fs ls ++ [(f.1, .data (f.2.enc l))] := by
+  simp [instProps, List.zip_append hlen.symm]
+
+theorem objLocs_append (fs : List (PropertyKey × SVal)) (ls : List Loc) (hlen : ls.length = fs.length)
+    (f : PropertyKey × SVal) (l : Loc) :
+    objLocs (fs ++ [f]) (ls ++ [l]) = objLocs fs ls ++ (if f.2.isObj then [l] else []) := by
+  obtain ⟨k, v⟩ := f
+  simp only [objLocs, List.zip_append hlen.symm, List.filter_append, List.map_append]
+  cases h : v.isObj <;> simp [h]
+
+theorem replaceData_ctorProps {fs : List (PropertyKey × SVal)} {ls : List Loc} {k : PropertyKey}
+    {rest : List PropertyKey} (hk : k ∉ fs.map Prod.fst) (hr : k ∉ rest) (w : Value) :
+    replaceData (ctorProps fs ls (k :: rest)) k w = instProps fs ls ++ (k, .data w) :: rest.map fun k => (k, .data .undefined) := by
+  have h1 : replaceData (instProps fs ls) k w = instProps fs ls := by
+    unfold replaceData
+    refine (List.map_congr_left (g := id) fun p hp => ?_).trans (List.map_id _)
+    have : p.1 ≠ k := by
+      intro e
+      simp only [instProps, List.mem_map] at hp
+      obtain ⟨q, hq, rfl⟩ := hp
+      exact hk (List.mem_map.2 ⟨q.1, (List.of_mem_zip hq).1, e⟩)
+    simp [this]
+  have h2 : replaceData (rest.map fun k => (k, Property.data .undefined)) k w = rest.map fun k => (k, Property.data .undefined) := by
+    unfold replaceData
+    simp only [List.map_map]
+    refine List.map_congr_left fun k' hk' => ?_
+    have : k' ≠ k := fun e => hr (e ▸ hk')
+    simp [this]
+  simp only [ctorProps, List.map_cons]
+  unfold replaceData at h1 h2 ⊢
+  simp only [List.map_append, List.map_cons, h1, h2, ↓reduceIte]
+
+theorem lookup_ctorProps {fs : List (PropertyKey × SVal)} {ls : List Loc} {k : PropertyKey}
+    {rest : List PropertyKey} (hk : k ∉ fs.map Prod.fst) :
+    (ctorProps fs ls (k :: rest)).lookup k = some (.data .undefined) := by
+  have h1 : (instProps fs ls).lookup k = none := by
+    apply List.lookup_eq_none_iff.mpr
+    intro p hp
+    simp only [bne_iff_ne, ne_eq]
+    intro e
+    simp only [instProps, List.mem_map] at hp
+    obtain ⟨q, hq, rfl⟩ := hp
+    exact hk (List.mem_map.2 ⟨q.1, (List.of_mem_zip hq).1, e.symm⟩)
+  simp [ctorProps, List.lookup_append, h1, List.lookup]
+
+section run
+
+variable {σ ν : Type} [VarNames ν] [Vars σ ν] {Δ : Fn ν} {scs : List (Scope ν)}
+
+/-- A field's new value: an expression that evaluates, from any state the scopes represent with
+the shallow state `s`, to the encoding of `v` in a later world, at a new location that holds it
+as a field without pairs for an object. -/
+def FieldInit (Δ : Fn ν) (scs : List (Scope ν)) (s : σ) (e : Expr) (v : SVal) : Prop :=
+  ∀ L E es st, RepL Δ L (E :: es) scs s st →
+    Total (evalExpr · E e) ⟨fun w st' => World st' ∧ Extends st st' ∧ st'.host = st.host ∧ v.Ok ∧ ∃ l,
+      w = v.enc l ∧ (v.isObj = true → v.FieldHolds st' l ∧ v.fieldFrozen st' l = [] ∧ st.objs.size ≤ l),
+      fun _ _ => False⟩ st
+
+theorem FieldInit.ofPure {α : Type} [Slotted α] {e : Expr} {f : σ → Option α} (h : SimPure Δ scs e f) {s : σ}
+    {a : α} (ha : f s = some a) : FieldInit Δ scs s e (Slotted.toS a) := by
+  intro L E es st hr
+  obtain ⟨ev, ok⟩ := h L E es s st a hr ha
+  exact Total.of_converges (evalP_converges e ev) ⟨hr.world, Extends.refl st, rfl, (Slotted.ok_iff a).2 ok, 0,
+    (Slotted.enc_toS a 0).symm, fun ho => by rw [Slotted.scalar] at ho; cases ho⟩
+
+theorem FieldInit.ofObj {α : Type} [Shape α] {e : Expr} {f : σ → Option α} (h : SimObj Δ scs e f false) {s : σ}
+    {a : α} (ha : f s = some a) (hok : (Shape.toS a).Ok)
+    (hf : ∀ st l, (Shape.toS a).Holds st l → (Shape.toS a).FieldHolds st l ∧ (Shape.toS a).fieldFrozen st l = []) :
+    FieldInit Δ scs s e (Shape.toS a) := by
+  intro L E es st hr
+  refine Total.mono (h L E es s st a hr ha) (fun w st' ⟨hw, hx, hh, l, hv, hd, hfrom⟩ =>
+    ⟨hw, hx, hh, hok, l, by rw [hv, SVal.enc_obj (Shape.obj a)], fun _ => ⟨(hf _ _ hd).1, (hf _ _ hd).2, ?_⟩⟩)
+    (fun _ _ h => h)
+  rcases hfrom with h1 | ⟨h1, -⟩
+  · exact h1
+  · cases h1
+
+/-- `[]` for a field holding nested arrays or pairs. -/
+theorem FieldInit.emptyNest {α : Type} [Nested α] {s : σ} :
+    FieldInit Δ scs s (.array []) (.nest (Nest.of (#[] : Array α))) := by
+  intro L E es st hr
+  refine evalExpr_array (evalElems_nil ⟨by simp, ?_⟩)
+  have hpl : st.intrinsics.arrayPrototype < st.objs.size := hr.world.arrayPrototype_lt
+  have hwf : ObjWF { st with objs := st.objs.push (literalArray st.intrinsics.arrayPrototype []) } st.objs.size
+      (literalArray st.intrinsics.arrayPrototype []) := by
+    rw [show ([] : List (Option Value)) = ([] : List Value).map some from rfl, literalArray_some]
+    exact ObjWF.denseArray hpl (by simp) (by simp)
+  have hd : DenseArray { st with objs := st.objs.push (literalArray st.intrinsics.arrayPrototype []) } st.objs.size [] := by
+    simp [DenseArray, State.obj?, literalArray, denseArray, arrayPrefix, denseProps]
+  have hel : elemsAt { st with objs := st.objs.push (literalArray st.intrinsics.arrayPrototype []) } st.objs.size = [] :=
+    DenseArray.elemsAt hd
+  refine ⟨hr.world.pushObj hwf, Extends.pushObj _, rfl, trivial, st.objs.size, rfl, fun _ => ⟨⟨⟨[], hd, rfl, by simp⟩, ?_⟩, ?_, Nat.le_refl _⟩⟩
+  · show Nested.innerAt _ _ _ = []
+    simp [Nested.innerAt, hel]
+  · show Nested.frozenAt _ _ _ = []
+    simp [Nested.frozenAt, hel]
+
+/-- The `j`-th assignment `this.key = e` of a constructor's body with the step `f` of its model: it
+changes the receiver's fields `F`, of which `e` gives the `j`-th, and no variable of the scopes. -/
+def CtorStep (Δ : Fn ν) (scs : List (Scope ν)) (F : σ → List (PropertyKey × SVal)) (j : Nat) (key : String)
+    (e : Expr) (f : σ → Option σ) : Prop :=
+  ∀ s s', f s = some s' → (∀ x, Live scs x → Vars.val s' x = Vars.val s x) ∧ Vars.rand s' = Vars.rand s ∧
+    ∃ v, FieldInit Δ scs s e v ∧ F s' = (F s).set j (.string (ofString key), v)
+
+/-- The assignments of a constructor's body from the `j`-th, with the steps of its model. -/
+def CtorSteps (Δ : Fn ν) (scs : List (Scope ν)) (F : σ → List (PropertyKey × SVal)) :
+    Nat → List (String × Expr × (σ → Option σ)) → Prop
+  | _, [] => True
+  | j, (k, e, f) :: rest => CtorStep Δ scs F j k e f ∧ CtorSteps Δ scs F (j + 1) rest
+
+theorem CtorStep.ofPure {α : Type} [Slotted α] {F : σ → List (PropertyKey × SVal)} {j : Nat} {key : String}
+    {e : Expr} {g : σ → Option α} (h : SimPure Δ scs e g) (set : σ → α → σ)
+    (hset : ∀ s a, F (set s a) = (F s).set j (.string (ofString key), Slotted.toS a))
+    (hvars : ∀ s a x, Live scs x → Vars.val (set s a) x = Vars.val s x) (hrand : ∀ s a, Vars.rand (set s a) = Vars.rand s) :
+    CtorStep Δ scs F j key e (fun s => (g s).map (set s)) := by
+  intro s s' hs
+  obtain ⟨a, ha, rfl⟩ := Option.map_eq_some_iff.1 hs
+  exact ⟨hvars s a, hrand s a, _, FieldInit.ofPure h ha, hset s a⟩
+
+theorem CtorStep.ofObj {α : Type} [Shape α] {F : σ → List (PropertyKey × SVal)} {j : Nat} {key : String}
+    {e : Expr} {g : σ → Option α} (h : SimObj Δ scs e g false) (hok : ∀ a : α, (Shape.toS a).Ok)
+    (hf : ∀ st l (a : α), (Shape.toS a).Holds st l → (Shape.toS a).FieldHolds st l ∧ (Shape.toS a).fieldFrozen st l = [])
+    (set : σ → α → σ) (hset : ∀ s a, F (set s a) = (F s).set j (.string (ofString key), Shape.toS a))
+    (hvars : ∀ s a x, Live scs x → Vars.val (set s a) x = Vars.val s x) (hrand : ∀ s a, Vars.rand (set s a) = Vars.rand s) :
+    CtorStep Δ scs F j key e (fun s => (g s).map (set s)) := by
+  intro s s' hs
+  obtain ⟨a, ha, rfl⟩ := Option.map_eq_some_iff.1 hs
+  exact ⟨hvars s a, hrand s a, _, FieldInit.ofObj h ha (hok a) (fun st l => hf st l a), hset s a⟩
+
+end run
+
 end JS.Shallow
