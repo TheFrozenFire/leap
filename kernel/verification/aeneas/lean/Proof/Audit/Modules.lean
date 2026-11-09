@@ -1128,6 +1128,7 @@ import Proof.Nbe.Support
 import Proof.Nbe.TableBE
 import Proof.Nbe.TableClearable
 import Proof.Nbe.TagVariant
+import Proof.Nbe.TagVariantSupport
 import Proof.Nbe.TelescopeClosure
 import Proof.Nbe.TelescopeFootprint
 import Proof.Nbe.TelescopeSignature
@@ -1184,6 +1185,8 @@ import Proof.Nbe.ValidatedSignatures
 import Proof.Nbe.ValueBinderLevelPrefix
 import Proof.Nbe.ValueTypeAgreement
 import Proof.Nbe.ValueTypeFootprintBT
+import Proof.Nbe.VariantEvidence
+import Proof.Nbe.VariantTyping
 import Proof.Nbe.WhnfPrefix
 import Proof.QuoteBlock
 import Proof.Reader.BytewiseNatural
