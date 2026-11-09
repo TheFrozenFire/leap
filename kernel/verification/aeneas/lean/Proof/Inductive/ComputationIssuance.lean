@@ -2,6 +2,7 @@ import Proof.Inductive.RuleIssuance
 import Proof.Inductive.ConstructorRestart
 import Proof.Inductive.StoredSyntax
 import Proof.Inductive.DeclarationCheckingSequence
+import Proof.Inductive.GeneratedRuleCertificates
 
 open Aeneas Aeneas.Std Result Kernel.Proof.Spec Proof.Fixpoint
 
@@ -34,10 +35,12 @@ theorem check_recursor_rules_source_certificates
       ReadingExtends before.t after.t before.env after.env ∧
       CheckingJobExtension state target ∧
       CheckerPhaseBounds target.ghost checked.en.s ∧
-      Nonempty (CheckedBody target.world keys declaration.ty) ∧
+      (Nonempty (CheckedBody target.world keys declaration.ty) ∧
+        FullCheckTemplate target.world keys declaration.ty) ∧
       ∀ np ni nm minors rules k parent,
         declaration.kind = .Recursor np ni nm minors rules k parent →
-        ∀ rule ∈ rules.val, Nonempty (CheckedBody target.world keys rule.rhs) := by
+        ∀ rule ∈ rules.val, Nonempty (CheckedBody target.world keys rule.rhs) ∧
+          FullCheckTemplate target.world keys rule.rhs := by
   obtain ⟨checker, checked, created, checkerEnvironment, checking, returned⟩ :=
     check_recursor_rules_checker run
   have created' : check.Checker.new entry.en.t entry.en.env entry.en.s declaration.params = ok checker := by
@@ -73,9 +76,10 @@ theorem check_recursor_rules_source_certificates
       by simpa only [initialTerms] using growth.nodes,
       by simpa only [initialTerms] using growth.levels,
       by simpa only [sameWorld, initialTerms, initialEnvironment] using growth.world⟩
-  · exact ⟨checkedBody_of_inv target.invariant
-      (by simpa only [returned, targetEnvironment] using signatureRead.mono readingGrowth)
-      (by simpa only [parameters] using signature)⟩
+  · have checked : FullCheckTemplate target.world keys declaration.ty := by
+      simpa only [parameters] using signature
+    exact ⟨⟨checkedBody_of_inv target.invariant
+      (by simpa only [returned, targetEnvironment] using signatureRead.mono readingGrowth) checked⟩, checked⟩
   · intro np ni nm minors rs k parent kind rule member
     have sameRules : rs = calls.rules := by
       have same := kind.symm.trans calls.kind
@@ -83,8 +87,9 @@ theorem check_recursor_rules_source_certificates
       rfl
     rw [sameRules] at member
     obtain ⟨expression, reading⟩ := rhsReadings _ _ _ _ _ _ _ calls.kind rule member
-    exact ⟨checkedBody_of_inv target.invariant (reading.mono readingGrowth)
-      (by simpa only [parameters] using rules rule member)⟩
+    have checked : FullCheckTemplate target.world keys rule.rhs := by
+      simpa only [parameters] using rules rule member
+    exact ⟨⟨checkedBody_of_inv target.invariant (reading.mono readingGrowth) checked⟩, checked⟩
 
 /-- Proposed recursor syntax has closed source readings before its rules are
 activated, with one structural reading of each formal universe parameter. -/
@@ -115,23 +120,68 @@ theorem ProposedRecursorReads.mono {terms target environment environment' declar
 run and independent of when the declaration activates its rules. -/
 def PreActivationSources (world : World) (declaration : env.Decl) : Prop :=
   ∃ parameters, Levels.ParamsRead world.environment.name_keys declaration.params.val parameters ∧
-    Nonempty (CheckedBody world parameters declaration.ty) ∧
+    (Nonempty (CheckedBody world parameters declaration.ty) ∧
+      FullCheckTemplate world parameters declaration.ty) ∧
     ∀ np ni nm minors rules k parent,
       declaration.kind = .Recursor np ni nm minors rules k parent →
-      ∀ rule ∈ rules.val, Nonempty (CheckedBody world parameters rule.rhs)
+      ∀ rule ∈ rules.val, Nonempty (CheckedBody world parameters rule.rhs) ∧
+        FullCheckTemplate world parameters rule.rhs
 
 theorem PreActivationSources.mono {source target declaration}
     (certificates : PreActivationSources source declaration)
-    (growth : ReadingExtends source.terms target.terms source.environment target.environment) :
+    (growth : ReadingExtends source.terms target.terms source.environment target.environment)
+    (extension : WorldExtends source target) (closed : source.Closed) :
     PreActivationSources target declaration := by
-  obtain ⟨parameters, universes, ⟨signature⟩, rules⟩ := certificates
-  refine ⟨parameters, ?_, ⟨signature.mono growth⟩, ?_⟩
+  obtain ⟨parameters, universes, ⟨⟨signature⟩, signatureCheck⟩, rules⟩ := certificates
+  refine ⟨parameters, ?_, ⟨⟨signature.mono growth⟩, signatureCheck.replay extension closed⟩, ?_⟩
   · exact universes.imp (fun _ _ reading => by
       obtain ⟨structuralName, read, equal⟩ := reading
       exact ⟨structuralName, read.mono growth.names, equal⟩)
   · intro np ni nm minors rs k parent kind rule member
-    obtain ⟨body⟩ := rules _ _ _ _ _ _ _ kind rule member
-    exact ⟨body.mono growth⟩
+    obtain ⟨⟨body⟩, checked⟩ := rules _ _ _ _ _ _ _ kind rule member
+    exact ⟨⟨body.mono growth⟩, checked.replay extension closed⟩
+
+/-- Rule activation transports the actual pre-install full checks, while
+retaining their original source bodies and formal-parameter readings. -/
+theorem PreActivationSources.activate {source target declaration}
+    (certificates : PreActivationSources source declaration)
+    (growth : ReadingExtends source.terms target.terms source.environment target.environment)
+    (activation : WorldActivates source target) (closed : source.Closed) :
+    PreActivationSources target declaration := by
+  obtain ⟨parameters, universes, ⟨⟨signature⟩, signatureCheck⟩, rules⟩ := certificates
+  refine ⟨parameters, ?_, ⟨⟨signature.mono growth⟩, signatureCheck.activate activation closed⟩, ?_⟩
+  · exact universes.imp (fun _ _ reading => by
+      obtain ⟨structuralName, read, equal⟩ := reading
+      exact ⟨structuralName, read.mono growth.names, equal⟩)
+  · intro np ni nm minors rs k parent kind rule member
+    obtain ⟨⟨body⟩, checked⟩ := rules _ _ _ _ _ _ _ kind rule member
+    exact ⟨⟨body.mono growth⟩, checked.activate activation closed⟩
+
+/-- The actual pre-activation templates, transported across activation, issue
+identity rule certificates for the installed declarations. No rule-typing
+certificate from a later check is used. -/
+theorem PreActivationSources.installed_rules {world raw names engine}
+    (certificates : PreActivationSources world raw)
+    (matching : StructuralWorldMatches world names engine) (nodes : world.SyntaxStored)
+    (installed : lookupDecl world.environment raw.name = ok (some raw)) :
+    ∀ declaration np ni nm minors rules k parent rule,
+      world.decl raw.name = some declaration →
+      declaration.kind = .Recursor np ni nm minors rules k parent → rule ∈ rules.val →
+      Nonempty (CheckedRule world raw.name declaration rule) := by
+  obtain ⟨parameters, universes, signature, checks⟩ := certificates
+  intro declaration np ni nm minors rules k parent rule declared kind member
+  obtain ⟨actual, lookup, reading⟩ := matching.declLookup declared
+  have lookup' : lookupDecl world.environment raw.name = ok (some actual) := by
+    simpa only [matching.environment] using lookup
+  have same : actual = raw := Option.some.inj (Result.ok_injective (lookup'.symm.trans installed))
+  subst actual
+  have info : DeclInfoReads world.environment raw declaration := by
+    simpa only [matching.environment] using reading
+  have parametersEq : declaration.params = parameters :=
+    forall₂_functional (r := CNameReads world.environment) CNameReads.functional info.params universes
+  apply checked_rule_of_installed_template matching nodes declared kind member
+  rw [parametersEq]
+  exact (checks _ _ _ _ _ _ _ (info.kind.symm.trans kind) rule member).2
 
 /-- Ordered recursor checks retain the exact parser state at every phase boundary. -/
 inductive RecursorCheckingSequence : parse.Input → List env.Decl → parse.Input → Prop
@@ -221,7 +271,7 @@ theorem RecursorCheckingSequence.source_certificates
     refine ⟨finished, target, finalSnapshot, first.trans last, finalBounds, ?_⟩
     intro selected member
     rcases List.mem_cons.mp member with rfl | member
-    · exact issued.mono last.worldReading
+    · exact issued.mono last.worldReading last.world.toWorldExtends (inv_closed current.invariant)
     · exact checkedRest selected member
 
 /-- The executable computation phase issues every proposed signature and RHS
@@ -243,5 +293,52 @@ theorem check_computation_rules_source_certificates
       ∀ declaration ∈ declarations.val, PreActivationSources target.world declaration :=
   (check_computation_rules_sequence run).source_certificates core readback gate
     state snapshot bounds known injectiveNames readings
+
+/-- An actual checking-and-activation run exports its precise pre-activation
+state and issues installed rule sources in every matching activated world.
+Syntax growth through installation follows from the executed overwrite trace. -/
+theorem CheckedRuleActivation.source_certificates
+    {before after declarations names entry}
+    (activation : CheckedRuleActivation before after declarations)
+    (core : ∀ world, Needs.EvaluatorCore world names) (readback : Needs.Readback names)
+    (gate : Needs.NativeTermsFrame) (state : ConstructorState names entry)
+    (snapshot : entry.en.t = before.t ∧ entry.en.env = before.env ∧ entry.en.s = before.checks)
+    (bounds : CheckerPhaseBounds state.ghost entry.en.s)
+    (known : nbe.Known.new entry.en.env = ok state.world.known)
+    (injectiveNames : Levels.NamesInjective before.env.name_keys)
+    (readings : ∀ raw ∈ declarations.val, ProposedRecursorReads before.t before.env raw) :
+    ∃ (checked : check.Checker) (current : ConstructorState names checked),
+      (checked.en.t = activation.checked.t ∧ checked.en.env = activation.checked.env ∧
+        checked.en.s = activation.checked.checks) ∧
+      CheckingJobExtension state current ∧ CheckerPhaseBounds current.ghost checked.en.s ∧
+      (∀ raw ∈ declarations.val, PreActivationSources current.world raw) ∧
+      ∀ (world : World) targetNames engine,
+        StructuralWorldMatches world targetNames engine →
+        (engine.t = after.t ∧ engine.env = after.env) → world.SyntaxStored →
+        WorldActivates current.world world →
+        ∀ raw ∈ declarations.val, lookupDecl after.env raw.name = ok (some raw) →
+        ∀ declaration np ni nm minors rules k parent rule,
+          world.decl raw.name = some declaration →
+          declaration.kind = .Recursor np ni nm minors rules k parent → rule ∈ rules.val →
+          Nonempty (CheckedRule world raw.name declaration rule) := by
+  obtain ⟨checked, current, finalSnapshot, growth, retained, sources⟩ :=
+    check_computation_rules_source_certificates core readback gate state snapshot bounds known
+      injectiveNames readings activation.checking
+  refine ⟨checked, current, finalSnapshot, growth, retained, sources, ?_⟩
+  intro world targetNames engine matching targetSnapshot nodes worldActivation raw member installed
+  obtain ⟨environment, store, frame, overrides, reset⟩ := install_rules_spec activation.installation
+  have sameTerms : world.terms = current.world.terms := by
+    rw [← matching.storage, targetSnapshot.1, frame, ← finalSnapshot.1,
+      current.invariant.world.storage]
+  have sameNames : world.environment.name_keys = current.world.environment.name_keys := by
+    rw [← matching.environment, targetSnapshot.2, frame, overrides.names.1,
+      ← finalSnapshot.2.1, current.invariant.world.environment]
+  have syntaxGrowth : ReadingExtends current.world.terms world.terms
+      current.world.environment world.environment := by
+    exact ⟨by rw [sameTerms]; exact .refl _, by rw [sameTerms]; exact .refl _,
+      by rw [sameNames]; exact .refl _⟩
+  have activeSources := (sources raw member).activate syntaxGrowth worldActivation (inv_closed current.invariant)
+  apply activeSources.installed_rules matching nodes
+  simpa only [← matching.environment, targetSnapshot.2] using installed
 
 end Kernel.Proof.Inductive
