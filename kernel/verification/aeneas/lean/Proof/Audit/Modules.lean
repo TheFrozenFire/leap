@@ -1090,6 +1090,8 @@ import Proof.Nbe.TermRootDefs
 import Proof.Nbe.TermRoots
 import Proof.Nbe.TermScope
 import Proof.Nbe.TermStore
+import Proof.Nbe.Traced
+import Proof.Nbe.TracedCases
 import Proof.Nbe.TransportObstruction
 import Proof.Nbe.TypeDescriptorFootprintBT
 import Proof.Nbe.TypeLevelFootprintBT
