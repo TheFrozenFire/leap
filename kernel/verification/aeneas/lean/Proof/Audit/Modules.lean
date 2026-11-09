@@ -885,6 +885,7 @@ import Proof.Nbe.InferPiFootprintBT
 import Proof.Nbe.InferProjectionFootprintBT
 import Proof.Nbe.InferStampBT
 import Proof.Nbe.InferSupportBT
+import Proof.Nbe.InstalledDeclarationComposition
 import Proof.Nbe.InstantiatePrefix
 import Proof.Nbe.IotaApplyFootprint
 import Proof.Nbe.IotaCheckFootprint

@@ -222,7 +222,7 @@ theorem DeclarationCheckingSequence.checkedHistory {names before after jobs hist
     extension.worldMatches matching⟩
 
 /-- Installation followed by successful declaration checking yields a complete checked history. The installer supplies its initial invariant/world extension and the bridge from checked jobs and generated-package evidence to per-installed-declaration certificates. No declaration is assumed checked at insertion time. -/
-theorem ArenaInstallations.checkedAfterJobs {names before installed after batches jobs history source}
+theorem ArenaInstallations.checkedAfterJobs {names sourceNames before installed after batches jobs history source}
     (core : ∀ world, Needs.EvaluatorCore world names)
     (installations : ArenaInstallations before batches installed.en)
     (checks : DeclarationCheckingSequence installed jobs after)
@@ -230,7 +230,7 @@ theorem ArenaInstallations.checkedAfterJobs {names before installed after batche
     (bounds : CheckerPhaseBounds state.ghost installed.en.s)
     (known : nbe.Known.new installed.en.env = ok state.world.known)
     (readings : ∀ job ∈ jobs, job.Reads installed.en.t installed.en.env)
-    (initialMatching : WorldMatches source names before)
+    (initialMatching : WorldMatches source sourceNames before)
     (initialHistory : ArenaHistorySnapshot history before.t before.env)
     (worldExtension : WorldExtends source state.world)
     (certifyInstalled : ∀ target : ConstructorState names after, CheckingJobExtension state target →
