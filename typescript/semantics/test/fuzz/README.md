@@ -1,6 +1,6 @@
 # Seeded JavaScript differential fuzzing
 
-The generator combines recursive expression trees with 65 randomized scenario grammars covering the frontend's syntax: mixed primitive/object coercions, arbitrary binary64 literals and signed zero, lone UTF-16 surrogates, descriptors and accessors, sparse arrays, lexical closures, labelled control flow, completion records, nested binding and assignment patterns, classes and `super`, symbols, user iterators, Map/Set, spread, optional chains and the supported built-ins. Each module exports `main`, returning intermediate values, side-effect traces and caught exception names.
+The generator combines recursive expression trees with 66 randomized scenario grammars covering the frontend's syntax: mixed primitive/object coercions, arbitrary binary64 literals and signed zero, lone UTF-16 surrogates, descriptors and accessors, sparse arrays, lexical closures, labelled control flow, completion records, nested binding and assignment patterns, classes and `super`, symbols, user iterators, Map/Set, spread, optional chains, regular expressions and the supported built-ins. Each module exports `main`, returning intermediate values, side-effect traces and caught exception names.
 
 Run from `typescript/semantics`, with Node 26 and the pinned Lean toolchain:
 
