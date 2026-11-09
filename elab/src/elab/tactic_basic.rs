@@ -45,11 +45,17 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// `rename_i xs*`: name the last inaccessible hypotheses (Lean's `renameInaccessibles`).
+    /// `rename_i xs*`.
     pub(super) fn tac_rename_i(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
         let g = self.main_goal_pub(goals)?;
+        let names = self.ident_list(&stx.arg(1));
+        goals[0] = self.rename_inaccessibles(g, names)?;
+        Ok(())
+    }
+
+    /// Lean's `renameInaccessibles`: the last inaccessible hypotheses of `g` named `names` (`_` keeps one).
+    fn rename_inaccessibles(&mut self, g: u32, mut names: Vec<Name>) -> R<u32> {
         self.goal_type(g);
-        let mut names = self.ident_list(&stx.arg(1));
         let underscore = self.m.n("_");
         let fvars = self.m.ctx_fvars(self.m.lctx());
         let mut renames: Vec<(u32, Name)> = Vec::new();
@@ -70,15 +76,95 @@ impl<C: Core> Elab<C> {
             return err("rename_i: too many variable names provided");
         }
         let Some(first) = fvars.iter().position(|x| renames.iter().any(|(y, _)| y == x)) else {
-            return Ok(());
+            return Ok(g);
         };
         // Revert from the first renamed variable on and reintroduce, renamed.
         let tail: Vec<u32> = fvars[first..].to_vec();
         let (reverted, g2) = self.revert(g, &tail, true)?;
         let new_names: Vec<Name> = reverted.iter().map(|x| renames.iter().find(|(y, _)| y == x).map(|&(_, n)| n).unwrap_or(self.m.fdecl(*x).name)).collect();
         let (_, g3) = self.intro_n(g2, reverted.len(), &new_names, false, true)?;
-        goals[0] = g3;
+        Ok(g3)
+    }
+
+    /// Lean's `case` (`closed`) and `case'`: for each `tag hs*`, the goal it names (`findTag?`, the main goal for
+    /// `_`) with its inaccessible hypotheses renamed `hs`, the tactic run on it alone, and for `case` the goal
+    /// required to be closed; `case'` keeps what the tactic leaves, before the other goals.
+    pub(super) fn tac_case(&mut self, stx: &Syntax, goals: &mut Goals, closed: bool) -> R<()> {
+        let tac = stx.arg(3);
+        let mut acc = Vec::new();
+        for arg in stx.arg(1).args().to_vec() {
+            if arg.atom_val().is_some() {
+                continue;
+            }
+            self.prune(goals);
+            let tag = arg.arg(0);
+            let i = match tag.arg(0).ident_name() {
+                Some(t) => {
+                    let t = self.m.st().names.erase_macro_scopes(t);
+                    match self.find_tag(goals, t) {
+                        Some(i) => i,
+                        None => return err(format!("Case tag `{}` not found.", self.m.st_ref().names.display(t))),
+                    }
+                }
+                None => {
+                    if goals.is_empty() {
+                        return err("no goals to be proved");
+                    }
+                    0
+                }
+            };
+            let g = goals.remove(i);
+            let hs = self.ident_list(&arg.arg(1));
+            let g = self.rename_inaccessibles(g, hs)?;
+            let mut gs = vec![g];
+            self.eval_tactic(&tac, &mut gs)?;
+            self.prune(&mut gs);
+            if closed {
+                if let Some(&g) = gs.first() {
+                    let ty = self.m.mdecl(g).ty;
+                    let ty = self.m.instantiate_mvars(ty);
+                    return err(format!("unsolved goals: {}", self.show(ty)));
+                }
+            } else {
+                acc.extend(gs);
+            }
+        }
+        goals.splice(0..0, acc);
         Ok(())
+    }
+
+    /// Lean's `findTag?`: the goal whose tag is `tag`, else one it is a suffix of, else one it is a prefix of.
+    fn find_tag(&mut self, goals: &[u32], tag: Name) -> Option<usize> {
+        let tags: Vec<Name> = goals.iter().map(|&g| self.m.mdecl(g).user_name).collect();
+        let tp = self.m.st().names.parts(tag);
+        let is_suffix = |me: &mut Self, t: Name| {
+            let p = me.m.st().names.parts(t);
+            p.len() >= tp.len() && p[p.len() - tp.len()..] == tp[..]
+        };
+        if let Some(i) = tags.iter().position(|&t| t == tag) {
+            return Some(i);
+        }
+        for (i, &t) in tags.iter().enumerate() {
+            if is_suffix(self, t) {
+                return Some(i);
+            }
+        }
+        tags.iter().position(|&t| self.m.st_ref().names.is_prefix_of(tag, t))
+    }
+
+    /// Lean's `fail msg?`: an error with the message and the goals.
+    pub(super) fn tac_fail(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        let msg = match stx.arg(1).arg(0).arg(0).atom_val() {
+            Some(lit) => super::notation::unescape(lit),
+            None => "Failed: `fail` tactic was invoked".to_string(),
+        };
+        let mut shown = Vec::new();
+        for &g in goals.iter() {
+            let ty = self.m.mdecl(g).ty;
+            let ty = self.m.instantiate_mvars(ty);
+            shown.push(self.show(ty));
+        }
+        err(format!("{msg}\n{}", shown.join("\n\n")))
     }
 
     /// `revert xs*`.

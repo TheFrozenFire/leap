@@ -350,6 +350,27 @@ impl<C: Core> Elab<C> {
         if k == kk.tactic_rename_i {
             return self.tac_rename_i(stx, goals);
         }
+        if k == kk.tactic_case || k == kk.tactic_case_prime {
+            return self.tac_case(stx, goals, k == kk.tactic_case);
+        }
+        if k == kk.tactic_fail {
+            return self.tac_fail(stx, goals);
+        }
+        if k == kk.tactic_with_reducible {
+            let old = self.m.transparency();
+            self.m.set_transparency(crate::meta::Transparency::Reducible);
+            let r = self.eval_tactic(&stx.arg(1), goals);
+            self.m.set_transparency(old);
+            return r;
+        }
+        if k == kk.tactic_seq1_sep {
+            return self.eval_seq_items(&stx.arg(0), goals);
+        }
+        if k == kk.tactic_subst_vars {
+            let g = self.main_goal_pub(goals)?;
+            goals[0] = self.subst_vars(g)?;
+            return Ok(());
+        }
         if k == kk.tactic_revert {
             return self.tac_revert(stx, goals);
         }

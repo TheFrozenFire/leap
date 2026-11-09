@@ -66,8 +66,9 @@ impl<C: Core> Elab<C> {
         self.private_name(r)
     }
     fn resolve_open_decls(&mut self, id: Name, mut acc: Vec<Name>) -> Vec<Name> {
+        // Lean's `openDecls`, most recent first.
         let opens = self.scope.opens.clone();
-        for o in opens {
+        for o in opens.into_iter().rev() {
             match o {
                 OpenDecl::Simple(ns, exs) => {
                     if exs.contains(&id) {
@@ -257,11 +258,14 @@ impl<C: Core> Elab<C> {
             }
             ns = self.m.st().names.prefix(ns);
         }
+        // Lean's `resolveNamespaceUsingOpenDecls`: the simple `open`s without exceptions, most recent first.
         let opens = self.scope.opens.clone();
-        for o in opens {
-            if let OpenDecl::Simple(ns, exs) = o {
+        for o in opens.into_iter().rev() {
+            if let OpenDecl::Simple(ns, exs) = o
+                && exs.is_empty()
+            {
                 let c = self.m.st().names.append(ns, x);
-                if self.is_namespace(c) && !exs.contains(&x) {
+                if self.is_namespace(c) {
                     out.push(c);
                 }
             }

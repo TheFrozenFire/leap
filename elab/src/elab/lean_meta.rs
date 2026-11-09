@@ -643,15 +643,28 @@ impl<C: Core> Elab<C> {
         let mut first: Option<crate::meta::Ex> = None;
         let ms = if meta.rt.host.macros.contains_key(kind) { meta.macro_fns(kind) } else { Vec::new() };
         for f in ms {
-            let lstx = syntax::to_lean(&mut meta.rt.host, stx);
-            let r = match meta.expand_one(f, lstx) {
-                Ok(None) => continue,
-                Ok(Some(e)) => {
-                    let s = syntax::of_lean(&mut meta.rt.host, e);
-                    dec(e);
-                    self.backtracking(goals, |me, gs| me.eval_tactic(&s, gs))
+            // A macro with a native expansion (core's, by its declaration) is expanded natively.
+            let decl = meta.rt.name_of(f);
+            let decl = self.m.n(&decl);
+            let expansion = match self.native_macro(decl) {
+                Some(native) => native(self, stx),
+                None => {
+                    let lstx = syntax::to_lean(&mut meta.rt.host, stx);
+                    match meta.expand_one(f, lstx) {
+                        Ok(Some(e)) => {
+                            let s = syntax::of_lean(&mut meta.rt.host, e);
+                            dec(e);
+                            Ok(Some(s))
+                        }
+                        Ok(None) => Ok(None),
+                        Err(msg) => err(msg),
+                    }
                 }
-                Err(msg) => err(msg),
+            };
+            let r = match expansion {
+                Ok(None) => continue,
+                Ok(Some(s)) => self.backtracking(goals, |me, gs| me.eval_tactic(&s, gs)),
+                Err(e) => Err(e),
             };
             match r {
                 Ok(()) => return Some(Ok(())),
