@@ -63,7 +63,7 @@ theorem BlockReading.spineFit_recSuffix (shape : r.Shape)
       ∃ is x, zs = is ++ [x] ∧ SpineFit (consList (xs.take r.nP) ρ) (r.indices c ψ) is ∧
         x ∈ˢ app (r.carrierAt ψ (consList (xs.take r.nP) ρ) c) ((r.data (V := V)).tup ψ c is) := by
   have hrel := storedToRule_frame (V := V) (K := 0) (xs := xs) (hs := []) (ρ := ρ) rfl hnP
-  simp only [consList_nil, Nat.add_zero] at hrel
+  simp only [consList_nil] at hrel
   have hparams' : SpineFit ρ ((r.data (V := V)).params ψ) (xs.take r.nP) := by
     rwa [BlockReading.data_params shape]
   have hidxTele : ∀ is, SpineFit (consList xs ρ)
