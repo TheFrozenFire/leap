@@ -27,9 +27,22 @@ impl<C: Core> Elab<C> {
         if self.is_recursive_definition(c) { vec![c] } else { Vec::new() }
     }
 
-    /// Lean's `mkEqLikeNameFor`.
-    fn eq_like_name(&mut self, c: Name, suffix: &str) -> Name {
-        self.m.st().names.str(c, suffix)
+    /// Lean's `mkEqLikeNameFor`: `c.suffix`, private to the current module unless `c`'s body is public.
+    pub(super) fn eq_like_name(&mut self, c: Name, suffix: &str) -> Name {
+        let n = self.m.st().names.str(c, suffix);
+        if self.has_exposed_body(c) { n } else { self.mk_private_name(n) }
+    }
+
+    /// Lean's `hasExposedBody`: outside the module system, any definition; in a module file, a definition whose
+    /// body is public: for one the current command adds, one it elaborated in the exporting context.
+    fn has_exposed_body(&self, c: Name) -> bool {
+        if !self.module_file {
+            return true;
+        }
+        if c == self.decl_name || self.aux_decls.iter().any(|d| d.name == c) {
+            return self.exporting;
+        }
+        self.m.has_exposed_body(c)
     }
 
     /// Lean's `getUnfoldEqnFor?`: `c.eq_def`, realized when missing; for a non-recursive definition only when

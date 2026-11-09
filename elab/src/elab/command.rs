@@ -34,15 +34,19 @@ pub struct OuterScope {
 }
 
 /// The current namespace and `open`s as the parser asks for them (`open … in` inside a command, parser names in
-/// `parserOfStack`).
-pub struct NsView<'a, C: Core>(&'a Elab<C>);
+/// `parserOfStack`): the scope and the environment's namespaces, borrowed apart from the rest of the elaborator so
+/// that the parser can intern names meanwhile.
+pub struct NsView<'a> {
+    pub scope: &'a Scope,
+    pub namespaces: &'a rustc_hash::FxHashSet<Name>,
+}
 
-impl<C: Core> crate::parse::eval::NsScope for NsView<'_, C> {
+impl crate::parse::eval::NsScope for NsView<'_> {
     fn current(&self) -> Name {
-        self.0.scope.ns
+        self.scope.ns
     }
     fn opened(&self) -> Vec<Name> {
-        (self.0.scope.opens.iter())
+        (self.scope.opens.iter())
             .map(|o| match o {
                 super::OpenDecl::Simple(ns, _) => *ns,
                 super::OpenDecl::Explicit(_, n) => *n,
@@ -50,7 +54,7 @@ impl<C: Core> crate::parse::eval::NsScope for NsView<'_, C> {
             .collect()
     }
     fn is_namespace(&self, n: Name) -> bool {
-        self.0.m.info().namespaces.contains(&n)
+        self.namespaces.contains(&n)
     }
 }
 
@@ -96,8 +100,8 @@ impl<C: Core> Elab<C> {
     }
 
     /// The scope as the parser sees it.
-    pub fn ns_scope(&self) -> NsView<'_, C> {
-        NsView(self)
+    pub fn ns_scope(&self) -> NsView<'_> {
+        NsView { scope: &self.scope, namespaces: &self.m.info().namespaces }
     }
 
     /// The scope commands: `namespace`, `section`, `end`, `open`, `variable`, `universe`, `include`, `omit`,
