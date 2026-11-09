@@ -362,11 +362,11 @@ impl<H: Host> Rt<H> {
         let head = self.fns[f as usize].head.take().unwrap();
         let tree = unsafe { decode_code(&head, &mut Res(self)) };
         let bi = |g: u32| self.builtin(g);
-        let c: &'static Prog = Box::leak(Box::new(flatten(f, &tree, &bi)));
+        let c: &'static Prog = Box::leak(Box::new(flatten(f, tree, &bi)));
         let fun = &mut self.fns[f as usize];
         fun.head = Some(head);
         fun.code = Some(c);
-        if matches!(fun.kind, Kind::Ir) && !c.params.is_empty() {
+        if matches!(fun.kind, Kind::Ir) && c.np > 0 {
             self.entry[f as usize] = Entry::Ir(c);
         }
         c
@@ -547,8 +547,8 @@ impl<H: Host> Rt<H> {
     /// Run `f`'s flattened body on arguments `args`, in a new frame.
     fn enter(&mut self, f: u32, code: &'static Prog, args: &[u64]) -> R<u64> {
         let fp = self.stack.frame(code)?;
-        for (p, &a) in code.params.iter().zip(args) {
-            unsafe { *fp.add(*p as usize) = a };
+        for (i, &a) in args.iter().enumerate() {
+            unsafe { *fp.add(i) = a };
         }
         self.frames.push(f);
         let r = self.run(f, code, fp);
@@ -644,8 +644,8 @@ impl<H: Host> Rt<H> {
                     pr.sample(&self.frames);
                 }
                 let nfp = self.stack.frame(p)?;
-                for (&x, &y) in p.params.iter().zip(a) {
-                    unsafe { *nfp.add(x as usize) = val(fp, y) };
+                for (i, &y) in a.iter().enumerate() {
+                    unsafe { *nfp.add(i) = val(fp, y) };
                 }
                 self.frames.push(g);
                 let r = self.run(g, p, nfp);
@@ -730,8 +730,8 @@ impl<H: Host> Rt<H> {
                             pr.sample(&self.frames);
                         }
                         let nfp = self.stack.frame(q)?;
-                        for (&x, &y) in q.params.iter().zip(sl!(a, n)) {
-                            unsafe { *nfp.add(x as usize) = val(fp, y) };
+                        for (i, &y) in sl!(a, n).iter().enumerate() {
+                            unsafe { *nfp.add(i) = val(fp, y) };
                         }
                         self.frames.push(g);
                         self.ctl.push(Return { f, p, pc: pc as u32, fp, x });
@@ -849,8 +849,8 @@ impl<H: Host> Rt<H> {
                 Op::TailSelf { a, n } => {
                     unsafe {
                         with_vals(fp, sl!(a, n), |vs| {
-                            for (&x, &v) in p.params.iter().zip(vs) {
-                                wr!(x, v);
+                            for (i, &v) in vs.iter().enumerate() {
+                                wr!(i, v);
                             }
                         })
                     };

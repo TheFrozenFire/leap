@@ -304,8 +304,8 @@ pub struct Prog {
     pub tables: Vec<u32>,
     /// The frame size: one more than the largest variable index, and the variable of erased arguments.
     pub nvars: u32,
-    /// The variables of the parameters, in order.
-    pub params: Vec<u32>,
+    /// The number of parameters, which are the first variables, in order.
+    pub np: u32,
 }
 
 struct Fl<'a> {
@@ -547,8 +547,84 @@ impl Fl<'_> {
 }
 
 /// The flattened form of function `f`'s body.
-pub fn flatten(f: u32, code: &Code, bi: &dyn Fn(u32) -> Option<Bi>) -> Prog {
-    let mut fl = Fl { f, bi, code, p: Prog { ops: Vec::new(), args: Vec::new(), tables: Vec::new(), nvars: code.nvars + 1, params: code.params.clone() }, jp_at: vec![NONE; code.jps.len()] };
+pub fn flatten(f: u32, mut code: Code, bi: &dyn Fn(u32) -> Option<Bi>) -> Prog {
+    renumber(&mut code);
+    let code = &code;
+    let mut fl = Fl { f, bi, code, p: Prog { ops: Vec::new(), args: Vec::new(), tables: Vec::new(), nvars: code.nvars + 1, np: code.params.len() as u32 }, jp_at: vec![NONE; code.jps.len()] };
     fl.block(&code.body);
     fl.p
+}
+
+/// Number the variables of `code` so that the parameters come first, in order, and the others follow in order of their
+/// old numbers: a call writes its arguments to the first variables of the callee's frame.
+fn renumber(code: &mut Code) {
+    let mut map = vec![u32::MAX; code.nvars as usize];
+    for (i, &p) in code.params.iter().enumerate() {
+        map[p as usize] = i as u32;
+    }
+    let mut next = code.params.len() as u32;
+    for m in map.iter_mut() {
+        if *m == u32::MAX {
+            *m = next;
+            next += 1;
+        }
+    }
+    let m = |x: &mut u32| *x = map[*x as usize];
+    let arg = |a: &mut Arg| {
+        if let Arg::Var(x) = a {
+            m(x)
+        }
+    };
+    fn block(b: &mut Block, m: &dyn Fn(&mut u32), arg: &dyn Fn(&mut Arg)) {
+        for ins in &mut b.instrs {
+            match ins {
+                Instr::VDecl(x, _, e) => {
+                    m(x);
+                    match e {
+                        Expr::Ctor(_, ys) | Expr::Fap(_, ys) | Expr::Pap(_, ys) => ys.iter_mut().for_each(arg),
+                        Expr::Reuse(y, _, _, ys) => {
+                            m(y);
+                            ys.iter_mut().for_each(arg);
+                        }
+                        Expr::Ap(y, ys) => {
+                            m(y);
+                            ys.iter_mut().for_each(arg);
+                        }
+                        Expr::Reset(_, y) | Expr::Proj(_, y) | Expr::UProj(_, y) | Expr::SProj(_, _, y) | Expr::Box(_, y) | Expr::Unbox(y) | Expr::IsShared(y) => m(y),
+                        Expr::Lit(_) => {}
+                    }
+                }
+                Instr::Set(x, _, y) => {
+                    m(x);
+                    arg(y);
+                }
+                Instr::SetTag(x, _) | Instr::Inc(x, _, _) | Instr::Dec(x, _, _) | Instr::Del(x) => m(x),
+                Instr::USet(x, _, y) | Instr::SSet(x, _, _, y, _) => {
+                    m(x);
+                    m(y);
+                }
+            }
+        }
+        match &mut *b.term {
+            Term::Case(_, x, _, alts) => {
+                m(x);
+                for (_, b) in alts {
+                    block(b, m, arg);
+                }
+            }
+            Term::Ret(a) => arg(a),
+            Term::Jmp(_, ys) => ys.iter_mut().for_each(arg),
+            Term::Unreachable => {}
+        }
+    }
+    block(&mut code.body, &m, &arg);
+    for jp in &mut code.jps {
+        for p in &mut jp.params {
+            m(&mut p.x);
+        }
+        block(&mut jp.body, &m, &arg);
+    }
+    for p in &mut code.params {
+        m(p);
+    }
 }
