@@ -132,7 +132,7 @@ def generate(release):
     files = {}
     chunks = [definitions[i:i+CHUNK_SIZE] for i in range(0, len(definitions), CHUNK_SIZE)]
     for i, chunk in enumerate(chunks):
-        imports = ("import Proof.Native.PackageLayout" if i == 0 else
+        imports = ("import ConLeche.Denotes" if i == 0 else
                    f"import Proof.Native.FixedImages.{ns}.Chunk{i-1}")
         files[Path(ns) / f"Chunk{i}.lean"] = "\n".join([
             header, imports, "", "open ConLeche", "",
@@ -140,7 +140,7 @@ def generate(release):
             *chunk, "", f"end Kernel.Proof.Native.FixedImages.{ns}", "",
         ])
 
-    output = [header, f"import Proof.Native.FixedImages.{ns}.Chunk{len(chunks)-1}", "import Proof.Native.PackageLayout", "import Proof.Native.PrivateMapReading", "import Proof.Native.SuccessfulLoading", "",
+    data = [header, f"import Proof.Native.FixedImages.{ns}.Chunk{len(chunks)-1}", "import Proof.Spec.Read", "",
               "open ConLeche", "", f"namespace Kernel.Proof.Native.FixedImages.{ns}", "",
               "set_option maxRecDepth 1000000", "set_option maxHeartbeats 0", "",
               "/-- Fixed complete declaration syntax in the private map's newest-first order.",
@@ -148,6 +148,24 @@ def generate(release):
               f"def constants : List ConstantInfo := {seq(reversed(declarations))}", "",
               "/-- The fixed syntax carrier, including its denotation projection tables. -/",
               "def image : Env := ⟨constants, Spec.projectionTables constants⟩", ""]
+
+
+    group_names = {}
+    for i, members in enumerate(packages):
+        data += [f"def g{i} : List Name := {seq('n' + str(k) for k in members)}"]
+        for key in members:
+            group_names[names[key]] = i
+    bindings = [f"(n{key}, g{i})" for i, members in enumerate(packages) for key in members]
+    data += ["", "/-- Complete fixed group-map syntax in newest-first private-map order. -/",
+               f"def groups : List (Name × List Name) := {seq(reversed(bindings))}", ""]
+    data += [f"end Kernel.Proof.Native.FixedImages.{ns}", ""]
+    files[Path(ns) / "Data.lean"] = "\n".join(data)
+
+    output = [header, f"import Proof.Native.FixedImages.{ns}.Data",
+              "import Proof.Native.PackageLayout", "import Proof.Native.PrivateMapReading",
+              "import Proof.Native.SuccessfulLoading", "", "open ConLeche", "",
+              f"namespace Kernel.Proof.Native.FixedImages.{ns}", "",
+              "set_option maxRecDepth 1000000", "set_option maxHeartbeats 0", ""]
 
     for full in (('Nat', 'zero'), ('Nat', 'succ'), ('Bool', 'true'), ('Bool', 'false')):
         decl, tag, cv, d = by_name[full]
@@ -170,6 +188,18 @@ def generate(release):
         output += [f"  · exact ⟨{cv}, {('_'.join(full)).lower()}_lookup⟩"]
     output += [""]
 
+    output += ["/-- Exact parameter-free types of the pinned Boolean constructors. -/",
+               "theorem boolConstructorTypes : ∀ nm ∈ [boolTrueName, boolFalseName], ∀ cv,",
+               "    image.find? nm = some (.ctorInfo cv 0 0) →",
+               "    cv.levelParams = [] ∧ cv.type = .const boolName [] := by",
+               "  intro nm member cv found",
+               "  simp only [List.mem_cons, List.not_mem_nil, or_false] at member",
+               "  rcases member with rfl | rfl"]
+    for full in (('Bool', 'true'), ('Bool', 'false')):
+        output += [f"  · cases Option.some.inj ({('_'.join(full)).lower()}_lookup.symm.trans found)",
+                   "    exact ⟨rfl, rfl⟩"]
+    output += [""]
+
     output += ["/-- Kernel-checked head signatures for all fourteen dispatched operations",
                "and their Nat and Bool constructor results in this fixed syntax carrier. -/",
                "theorem referenceLayout : NativeReferenceLayout image where"]
@@ -185,14 +215,14 @@ def generate(release):
     for op, suffix in OPERATIONS.items():
         _, _, cv, d = by_name[('Nat', suffix)]
         output += [f"    · exact ⟨{cv}, e{d['value']}, .opaque, {suffix}_lookup, rfl⟩"]
-    group_names = {}
-    for i, members in enumerate(packages):
-        output += [f"def g{i} : List Name := {seq('n' + str(k) for k in members)}"]
-        for key in members:
-            group_names[names[key]] = i
-    bindings = [f"(n{key}, g{i})" for i, members in enumerate(packages) for key in members]
-    output += ["", "/-- Complete fixed group-map syntax in newest-first private-map order. -/",
-               f"def groups : List (Name × List Name) := {seq(reversed(bindings))}", ""]
+    output += ["", "/-- Exact parameter-free binary signatures of the dispatched native operations. -/",
+               "theorem operationTypes (operation : nbe.NatOp) (ci : ConstantInfo)",
+               "    (found : image.find? (operationName operation) = some ci) :",
+               "    ci.toConstantVal.levelParams = [] ∧ ci.toConstantVal.type = nativeOperationType operation := by",
+               "  cases operation"]
+    for op, suffix in OPERATIONS.items():
+        output += [f"  · cases Option.some.inj ({suffix}_lookup.symm.trans found)", "    exact ⟨rfl, rfl⟩"]
+
     for label, target, ctors in (("nat", ('Nat',), "natZeroName, natSuccName"),
                                  ("bool", ('Bool',), "boolTrueName, boolFalseName")):
         i = group_names[target]
@@ -261,8 +291,8 @@ def generate(release):
                f"    (groupReads : ∀ reference, native.Reference.load ReferenceVersion.v{release.replace('.', '_')}.source = Aeneas.Std.Result.ok reference →",
                "      GroupMapReads reference.input.env reference.group.contents groups) :",
                f"    SuccessfulLoaderCertificate .v{release.replace('.', '_')} where",
-               "  image := image", "  reads := reads", "  referenceLayout := referenceLayout",
-               "  boolConstructors := boolConstructors",
+               "  image := image", "  reads := reads", "  referenceLayout := referenceLayout", "  operationTypes := operationTypes",
+               "  boolConstructors := boolConstructors", "  boolConstructorTypes := boolConstructorTypes",
                "  natInductive := by rfl", "  boolInductive := by rfl",
                "  packageLayout reference loaded := packageLayout reference (by",
                "    intro a b nm ha hb",
