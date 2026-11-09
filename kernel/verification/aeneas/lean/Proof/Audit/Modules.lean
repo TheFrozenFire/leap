@@ -1413,6 +1413,7 @@ import Proof.Spec.HistoryModel
 import Proof.Spec.HistoryModelProperties
 import Proof.Spec.HistorySupport
 import Proof.Spec.NestedBlockFixedPoint
+import Proof.Spec.NestedBlockPackageModel
 import Proof.Spec.NestedBlockStatements
 import Proof.Spec.NestedRestorationDenotation
 import Proof.Spec.OpeningsAgree
