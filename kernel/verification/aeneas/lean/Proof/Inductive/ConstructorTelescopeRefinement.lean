@@ -20,7 +20,7 @@ theorem constructor_callback_supplies {next before position domain value after c
   repeat' dependency_step call
   all_goals first | (cases Result.ok_injective call; rfl) | cases Result.ok_injective call
 
-/-- Accepted constructor callbacks retain either the parameter's inference and positive comparison, or the field's sort check, positivity check and actual local allocation. Structural guards retain each intervening checker state. -/
+/-- Accepted constructor callbacks retain either the parameter's inference and positive comparison, or the field's sort check, accepted universe guard, positivity check and actual local allocation. Structural guards retain each intervening checker state. -/
 private theorem constructor_callback_raw_calls {np params result inds levels names flag before count domain handle after closure back}
     (call : inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut8CheckerUsizeU32ResultOptionU32Error.call_mut
       (np, params, result, inds, levels, names, flag) (before, count, domain) =
@@ -29,9 +29,11 @@ private theorem constructor_callback_raw_calls {np params result inds levels nam
       Slice.index_usize params count = ok parameter ∧
       check.Checker.infer before parameter false = ok inferred ∧ inferred.1 = .Ok type ∧
       check.Checker.defeq inferred.2 domain type = ok compared ∧ compared.1 = .Ok true ∧
-      after = compared.2 ∧ handle = parameter) ∨
+      after = compared.2 ∧ handle = parameter ∧ count.val < np.val) ∨
     (∃ level sorted positive success,
       check.Checker.infer_sort before domain false = ok sorted ∧ sorted.1 = .Ok level ∧
+      (universe.Terms.level_eq sorted.2.en.t result 0#u32 = ok true ∨
+        universe.Terms.level_le sorted.2.en.t level result = ok true) ∧
       inductive.positive sorted.2 domain inds params levels = ok positive ∧ positive.1 = .Ok success ∧
       check.Checker.local positive.2 domain none = ok (handle, after)) := by
   unfold inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut8CheckerUsizeU32ResultOptionU32Error.call_mut at call
@@ -40,8 +42,10 @@ private theorem constructor_callback_raw_calls {np params result inds levels nam
   all_goals cases Result.ok_injective call
   all_goals simp_all only
   all_goals first
-    | exact .inl ⟨_, _, _, _, by first | assumption | rfl, by first | assumption | rfl, by first | assumption | rfl, by first | assumption | rfl, by first | assumption | rfl, rfl, rfl⟩
-    | exact .inr ⟨_, _, _, _, by first | assumption | rfl, by first | assumption | rfl, by first | assumption | rfl, by first | assumption | rfl, by first | assumption | rfl⟩
+    | exact .inl ⟨_, _, _, _, by first | assumption | rfl, by first | assumption | rfl, by first | assumption | rfl, by first | assumption | rfl, by first | assumption | rfl, rfl, rfl, by scalar_tac⟩
+    | exact .inr ⟨_, _, _, _, by first | assumption | rfl, by first | assumption | rfl,
+        by first | exact .inl (by assumption) | exact .inr (by assumption),
+        by first | assumption | rfl, by first | assumption | rfl, by first | assumption | rfl⟩
 
 /-- An accepted constructor callback exposes the exact successful checking and allocation calls used by its two branches. -/
 theorem constructor_callback_calls {np params result inds levels names flag before count domain handle after closure back}
@@ -54,17 +58,41 @@ theorem constructor_callback_calls {np params result inds levels names flag befo
       check.Checker.defeq inferred domain type = ok (.Ok true, after) ∧ handle = parameter) ∨
     (∃ level sorted positive,
       check.Checker.infer_sort before domain false = ok (.Ok level, sorted) ∧
+      (universe.Terms.level_eq sorted.en.t result 0#u32 = ok true ∨
+        universe.Terms.level_le sorted.en.t level result = ok true) ∧
       inductive.positive sorted domain inds params levels = ok (.Ok (), positive) ∧
       check.Checker.local positive domain none = ok (handle, after)) := by
   rcases constructor_callback_raw_calls call with
-    ⟨parameter, type, inferred, compared, parameterCall, inference, inferredOk, comparison, comparedOk, rfl, equal⟩ |
-    ⟨level, sorted, positive, success, inference, sortedOk, positivity, positiveOk, allocation⟩
+    ⟨parameter, type, inferred, compared, parameterCall, inference, inferredOk, comparison, comparedOk, rfl, equal, _⟩ |
+    ⟨level, sorted, positive, success, inference, sortedOk, universeGuard, positivity, positiveOk, allocation⟩
   · exact .inl ⟨parameter, type, inferred.2, parameterCall,
       inference.trans (congrArg ok (Prod.ext inferredOk rfl)),
       comparison.trans (congrArg ok (Prod.ext comparedOk rfl)), equal⟩
   · cases success
     exact .inr ⟨level, sorted.2, positive.2,
-      inference.trans (congrArg ok (Prod.ext sortedOk rfl)),
+      inference.trans (congrArg ok (Prod.ext sortedOk rfl)), universeGuard,
+      positivity.trans (congrArg ok (Prod.ext positiveOk rfl)), allocation⟩
+
+/-- A callback beyond the shared parameter prefix has an actual field sort
+check and an accepted universe guard before positivity and local allocation. -/
+theorem constructor_callback_field_calls {np params result inds levels names flag before count domain handle after closure back}
+    (field : np.val ≤ count.val)
+    (call : inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut8CheckerUsizeU32ResultOptionU32Error.call_mut
+      (np, params, result, inds, levels, names, flag) (before, count, domain) =
+        ok (.Ok (some handle), after, closure, back)) :
+    ∃ level sorted positive,
+      check.Checker.infer_sort before domain false = ok (.Ok level, sorted) ∧
+      (universe.Terms.level_eq sorted.en.t result 0#u32 = ok true ∨
+        universe.Terms.level_le sorted.en.t level result = ok true) ∧
+      inductive.positive sorted domain inds params levels = ok (.Ok (), positive) ∧
+      check.Checker.local positive domain none = ok (handle, after) := by
+  rcases constructor_callback_raw_calls call with
+    ⟨parameter, type, inferred, compared, parameterCall, inference, inferredOk, comparison, comparedOk, equal, handleEq, bound⟩ |
+    ⟨level, sorted, positive, success, inference, sortedOk, universeGuard, positivity, positiveOk, allocation⟩
+  · omega
+  · cases success
+    exact ⟨level, sorted.2, positive.2,
+      inference.trans (congrArg ok (Prod.ext sortedOk rfl)), universeGuard,
       positivity.trans (congrArg ok (Prod.ext positiveOk rfl)), allocation⟩
 
 /-- The constructor loop's stateful step certificate covers the actual domain substitution and successful callback. Its invariant may record the evaluator world, ghost and active checker frame, as well as captured metadata. It is assumed only at the checker state before substitution and is re-established at the callback's actual result. -/

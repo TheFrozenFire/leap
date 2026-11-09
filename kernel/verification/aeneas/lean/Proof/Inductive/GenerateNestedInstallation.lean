@@ -31,6 +31,8 @@ def NestedReinstallation (inds : Slice inductive.Ind) (ctors : Slice inductive.C
     DeclarationAdditions {restored.env with decls := saved} after.env
       ((inds.val.map (formerDeclaration first.params names recursive) ++
         ctors.val.map (constructorDeclaration first.params)) ++ decls.val) ∧
+    (∃ constructorInput constructorOutput,
+      inductive.check_ctor_types constructorInput first.d.params ctors = ok (.Ok (), constructorOutput)) ∧
     RecursorDeclarations decls.val ∧
     ∃ checking, Nonempty (CheckedRuleActivation checking after decls.deref)
 
@@ -99,7 +101,10 @@ theorem generate_nested_installation {before after inds ctors recnames decls rec
                   cases ctorResult with
                   | Err error => simp at h
                   | Ok unit =>
-                    obtain ⟨_, _, h⟩ := bind_eq_ok h
+                    obtain ⟨parameters, copiedParameters, h⟩ := bind_eq_ok h
+                    have parametersEq := Reader.vec_clone_result (clone := core.clone.CloneU32)
+                      (fun _ => rfl) copiedParameters
+                    subst parameters
                     obtain ⟨⟨typeResult, checkedTypes⟩, typeChecks, h⟩ := bind_eq_ok h
                     dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
                     cases typeResult with
@@ -134,7 +139,7 @@ theorem generate_nested_installation {before after inds ctors recnames decls rec
                               auxiliaryNames, recmap, auxiliaryDecls, saved, first, names,
                               naming, generation, restoration,
                               congrArg (·.contents) (Result.ok_injective snapshot).symm,
-                              ?_, head, namesEq, ?_, ?_, checkedRestored, ⟨⟨checkedRules, rulesChecks, activation⟩⟩⟩
+                              ?_, head, namesEq, ?_, ⟨withConstructors, checkedTypes, typeChecks⟩, ?_, checkedRestored, ⟨⟨checkedRules, rulesChecks, activation⟩⟩⟩
                             · exact congrArg (·.contents) ((nested_recursor_names_declarations naming).trans
                                 ((replace_ctors_declarations replacement).trans
                                   (congrArg env.Environment.decls (nested_new_environment creation))))
@@ -179,7 +184,7 @@ theorem generate_nested_declarations {before after inds ctors recnames decls rec
     exact ⟨first, names, head, namesEq, effect.maps mapEq.symm rfl, checking⟩
   · obtain ⟨nested, naming, prepared, temporary, restored, auxiliaryNames, recmap,
       auxiliaryDecls, saved, first, names, namingCall, generation, restoration,
-      snapshot, baseline, head, namesEq, trace, recursors, checking⟩ := nested
+      snapshot, baseline, head, namesEq, trace, originalTypes, recursors, checking⟩ := nested
     refine ⟨first, names, head, namesEq, trace.maps ?_ rfl, checking⟩
     exact (snapshot.trans baseline).symm
 

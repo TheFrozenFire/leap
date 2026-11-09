@@ -71,6 +71,7 @@ import Proof.Inductive.ConstructorPackageMetadata
 import Proof.Inductive.ConstructorPhaseBounds
 import Proof.Inductive.ConstructorRestart
 import Proof.Inductive.ConstructorScopes
+import Proof.Inductive.ConstructorSourcePhases
 import Proof.Inductive.ConstructorState
 import Proof.Inductive.ConstructorTelescopeRefinement
 import Proof.Inductive.ConstructorTelescopeTyping

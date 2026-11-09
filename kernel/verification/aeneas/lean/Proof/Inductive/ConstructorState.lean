@@ -343,7 +343,7 @@ theorem constructor_callback_state {names before after np params result inds lev
       ∃ expr, ExprReads after.en.t after.en.env (localTypes target.context) handle expr := by
   rcases constructor_callback_calls call with
     ⟨parameter, type, inferred, selected, inference, comparison, equal⟩ |
-    ⟨level, sorted, positive, sorting, positivity, allocation⟩
+    ⟨level, sorted, positive, sorting, universeGuard, positivity, allocation⟩
   · have member : parameter ∈ params.val := by
       have entry : params.val[position.val]? = some parameter := by
         unfold Slice.index_usize at selected
