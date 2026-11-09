@@ -19,7 +19,7 @@ theorem add_metadata_of_package_certificates {before after value}
     (h : inductive.add before value = ok (.Ok (), after)) : MetadataInvariant after.env := by
   obtain ⟨prepared, generatedState, verified, inds, ctors, recnames, supplied, sourceNames,
     generated, recursive, reflexive, used, replacements, generation, verification,
-    validation, suppliedDecls, overrides, flags, present, baseline⟩ := add_installation h
+    validation, suppliedDecls, overrides, flags, present, baseline, preparation⟩ := add_installation h
   obtain ⟨first, names, head, namesRead, effect, _⟩ := generate_nested_declarations generation
   have initial : MetadataInvariant prepared.env := by
     have lookup : ∀ index, lookupDecl prepared.env index = lookupDecl before.env index := by
