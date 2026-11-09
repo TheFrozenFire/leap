@@ -140,6 +140,7 @@ impl Signature {
             kind,
             unsafe_,
             partial,
+            identity: None,
         })
     }
 }
@@ -163,6 +164,8 @@ impl Input {
     /// Declare using this input's interned handles. This has the same safety,
     /// scope, dependency and typing checks as the NDJSON reader. Ordinary
     /// declarations are queued: call [`Input::flush`] to obtain their verdict.
+    /// Identical existing declarations are no-ops, including their count and
+    /// queue; differing content or partially present mutual blocks is an error.
     /// Inductive blocks retain all generated recursors and their terms.
     pub fn declare(&mut self, declaration: Declaration) -> Result<()> {
         self.transaction_ready()?;
@@ -170,6 +173,7 @@ impl Input {
         self.transaction_result(result)
     }
     fn declare_inner(&mut self, declaration: Declaration) -> Result<()> {
+        if self.identical_redeclaration(&declaration)? { return Ok(()); }
         match declaration {
             Declaration::Axiom { signature, unsafe_ } => {
                 let d = signature.into_decl(self, Kind::Axiom, unsafe_, false)?;
@@ -222,3 +226,6 @@ impl Input {
 
 #[cfg(test)]
 mod tests;
+
+#[path = "declaration/identical.rs"]
+mod identical;
