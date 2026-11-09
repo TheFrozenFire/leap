@@ -110,6 +110,8 @@ pub trait Core {
     fn with_transparency<T>(&mut self, t: Transparency, f: impl FnOnce(&mut Self) -> T) -> T;
     /// Run `f` with structure eta on or off (Lean's `Meta.Config.etaStruct`, `.all` or `.none`).
     fn with_eta_struct<T>(&mut self, on: bool, f: impl FnOnce(&mut Self) -> T) -> T;
+    /// Lean's `hasExposedBody`: whether `n`'s body is visible to importers of its module.
+    fn has_exposed_body(&self, n: Name) -> bool;
     fn transparency(&self) -> Transparency;
     fn set_transparency(&mut self, t: Transparency);
     fn is_def_eq(&mut self, t: Expr, s: Expr) -> R<bool>;
@@ -346,6 +348,9 @@ impl Core for Meta {
     }
     fn with_eta_struct<T>(&mut self, on: bool, f: impl FnOnce(&mut Self) -> T) -> T {
         Meta::with_eta_struct(self, on, f)
+    }
+    fn has_exposed_body(&self, n: Name) -> bool {
+        Meta::has_exposed_body(self, n)
     }
     fn transparency(&self) -> Transparency {
         self.transparency
