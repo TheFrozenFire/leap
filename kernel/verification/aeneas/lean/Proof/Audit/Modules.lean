@@ -1089,6 +1089,7 @@ import Proof.Nbe.SizedRename
 import Proof.Nbe.SortFootprintBT
 import Proof.Nbe.SortLevelPrefix
 import Proof.Nbe.SortPrimitiveBE
+import Proof.Nbe.SourceInstantiation
 import Proof.Nbe.SpineAllocationBE
 import Proof.Nbe.SpineCollect
 import Proof.Nbe.SpineCollectSupport

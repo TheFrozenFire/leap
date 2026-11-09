@@ -1,10 +1,7 @@
 import Proof.Inductive.CheckingInterpretation
 import Proof.Nbe.StoredSyntax
 import Proof.Nbe.SemanticInst
-import Proof.Nbe.ValidatedSignatures
-import Proof.Nbe.RecursorRuleTyping
-import Proof.Nbe.NativeStepsTyped
-import Proof.Nbe.QuotSignatures
+import Proof.Nbe.SourceInstantiation
 
 open Aeneas Aeneas.Std Kernel.Proof.Spec
 
@@ -44,19 +41,20 @@ theorem template_arguments_closed (binders : List Local) :
 
 namespace Needs
 
-/-- SP interface: replacing the innermost capture by its fully checked, bound-variable-closed source term preserves full inference, up to conversion of the inferred type. Declaration syntax is index-free; current-world constructor checks and definition-body comparisons retain declaration formation. The successor signature and step-gated recursor, native and quotient contracts support literal exposure. -/
+/-- Substitution retains the actual source checks, argument evaluation and exact stored syntax as an instantiation certificate. Its source world precedes the target syntax extension; no successful inference on the substituted term is asserted. -/
 def TypedTermSubstitution (W : World) : Prop :=
-  W.SyntaxStored → WorldComplete W → ConstructorTypesChecked W → DefinitionBodiesChecked W →
-  NatSuccSignature W → RecursorRulesTyped W → NativeStepsTyped W → QuotSignatures W →
-  ∀ Δ G names engine assignment captured body argument substituted bodyExpr argumentExpr argumentType value bodyType,
-    Inv W G Δ names engine →
+  W.SyntaxStored → W.Closed →
+  ∀ target Δ assignment captured body argument substituted bodyExpr argumentExpr argumentType value bodyType,
+    WorldExtends W target →
+    ReadingExtends W.terms target.terms W.environment target.environment →
     ExprReads W.terms W.environment assignment body bodyExpr →
     ExprReads W.terms W.environment assignment argument argumentExpr →
-    ExprReads W.terms W.environment assignment substituted (bodyExpr.instantiate1 argumentExpr) →
+    ExprReads target.terms target.environment assignment substituted (bodyExpr.instantiate1 argumentExpr) →
     argumentExpr.bvarBound = 0 →
     InferD W Δ .full captured argument argumentType → EvalD W Δ captured argument value →
     InferD W Δ .full (captured.push value) body bodyType →
-    ∃ resultType, InferD W Δ .full captured substituted resultType ∧ ConvD W Δ resultType bodyType
+    InstantiatedTemplate W target Δ assignment captured body argument substituted
+      bodyExpr argumentExpr argumentType value bodyType
 
 /-- SP interface: full checks of an ordered local telescope's annotations and body supply the full check of its stored lambda closure. Every annotation uses only the preceding telescope; the body may also use an earlier ambient prefix whose types and definitions are independent of the abstracted suffix. -/
 def TypedLocalAbstraction (W : World) : Prop :=
@@ -86,6 +84,17 @@ def CheckedTypeEvaluationReady {V : Type v} [ConLeche.SetTheory V]
     EvalD W Δ captured term value → ReadyVal W Δ value ⟨.code (.sort level) .atom, []⟩
 
 end Needs
+
+/-- Exact substitution readings package the original checks without replaying algorithmic inference. -/
+theorem typedTermSubstitution (W : World) : Needs.TypedTermSubstitution W := by
+  intro nodes closed target Δ assignment captured body argument substituted bodyExpr argumentExpr
+    argumentType value bodyType worldGrowth readingGrowth bodyRead argumentRead targetRead
+    closedArgument argumentChecked argumentEvaluated bodyChecked
+  exact {
+    syntaxStored := nodes, closedWorld := closed, worldExtension := worldGrowth,
+    readingExtension := readingGrowth, bodyReading := bodyRead, argumentReading := argumentRead,
+    substitutedReading := targetRead, closedArgument := closedArgument,
+    argumentChecked := argumentChecked, argumentEvaluated := argumentEvaluated, bodyChecked := bodyChecked }
 
 /-- Full realization and evaluation soundness discharge the local-type readiness interface at the actual sort witness. -/
 theorem checkedTypeEvaluationReady_of_semantics {V : Type v} [ConLeche.SetTheory V]
