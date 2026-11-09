@@ -6,7 +6,9 @@ extensions and Lean code a file runs, attributes and #-commands. A module declar
 `syntax`, `macro`, `macro_rules`, `notation` (or mixfix), `declare_syntax_cat` or `syntax_abbrev` command; its own
 elaborators when it has an `elab`, `elab_rules`, `simproc`, `initialize` command or a declaration with an
 elaborator attribute (`tactic`, `term_elab`, `command_elab`, `macro`, `simproc`, ...); and runs Lean code when it
-has a #-command that evaluates (`#eval`, `run_cmd`, `run_tac`, ...)."""
+has a #-command that evaluates (`#eval`, `run_cmd`, `run_tac`, ...). Commands are also counted by where their syntax is
+defined: Lean, a library the project depends on, or the project itself (its syntax kind is in a namespace that is the
+first component of one of the project's modules)."""
 import collections, json, os, sys
 
 out = sys.argv[1]
@@ -27,6 +29,17 @@ def last(n):
     return str(n[-1]) if n else ''
 
 
+def origin(kind, roots):
+    k = [str(c) for c in kind]
+    if k and k[0] == '_private':
+        k = k[k.index('0') + 1:] if '0' in k else k[1:]
+    if not k or len(k) == 1:
+        return 'a library'
+    if k[0] == 'Lean':
+        return 'Lean'
+    return 'the project' if k[0] in roots else 'a library'
+
+
 def censused(p):
     for m in open(f'{out}/{p}/modules.txt').read().split():
         path = f'{out}/{p}/{m}.jsonl'
@@ -44,14 +57,18 @@ def count(row, p, k=1):
 
 
 for p in projects:
+    roots = {m.split('.')[0] for m in open(f'{out}/{p}/modules.txt').read().split()}
     for m, cmds in censused(p):
         count(('modules', 'all'), p)
         if cmds is None:
             count(('modules', 'census failed'), p)
             continue
-        own_syntax = own_elab = runs = False
+        own_syntax = own_elab = runs = uses_own = False
         for c in cmds:
             count(('commands', 'all'), p)
+            o = origin(c['inner'], roots)
+            count(('commands', f'with syntax from {o}'), p)
+            uses_own |= o == 'the project'
             if not c['ok']:
                 count(('commands', 'with errors in stock'), p)
             kind, inner = last(c['kind']), last(c['inner'])
@@ -88,6 +105,8 @@ for p in projects:
             count(('modules', 'declaring elaborators'), p)
         if runs:
             count(('modules', 'running Lean code (#eval, run_cmd)'), p)
+        if uses_own:
+            count(('modules', 'using commands the project defines'), p)
 
 print('| | ' + ' | '.join(projects) + ' | total |')
 print('| --- |' + ' ---: |' * (len(projects) + 1))
