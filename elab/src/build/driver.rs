@@ -2,8 +2,8 @@
 //! project checked out at PROJECT, in import order, or the named modules and the project modules they import. The
 //! environment starts as the project's dependencies alone, from their stock export (EXPORT, per module, their
 //! elaboration data in META, and their parser-extension entries in PARSE, `ParseExport.lean`'s output, of which the
-//! project's own modules are dropped; and KERNEL, their lean4export, whose trusted base `leap-kernel snapshot KERNEL`
-//! writes for the kernel check); a project module sees its imports only as our own
+//! project's own modules are dropped; and KERNEL, their lean4export, whose trusted base (the kernel's snapshot of it,
+//! made when there is none) the kernel check starts from); a project module sees its imports only as our own
 //! outputs, and stock's version of a project module is never loaded. Each module is parsed, every command
 //! elaborated, every constant it adds checked with leap-kernel, and its output written to OUT (`M.bin` in the
 //! per-module export's binary form, `M.jsonl` its elaboration data), then compared with stock's. A module whose
@@ -274,11 +274,18 @@ struct Checker {
 const KERNEL_THREADS: usize = 4;
 
 impl Checker {
-    /// The checker on the trusted base of the dependencies' export `kernel`.
+    /// The checker on the trusted base of the dependencies' export `kernel`: the kernel's snapshot of it, made again
+    /// when there is none for this kernel (it is the export's prebuilt state, as the dependencies' own snapshot is).
     fn start(kernel: &Path) -> Checker {
         let threads = std::num::NonZeroUsize::new(KERNEL_THREADS).expect("positive");
         let i0 = crate::instr::count_with_threads();
-        let k = leap_kernel::snapshot::load(kernel, threads).map_err(|e| format!("the trusted base of {}: {e}", kernel.display()));
+        let k = leap_kernel::snapshot::load(kernel, threads)
+            .or_else(|e| {
+                eprintln!("kernel base of {}: {e}; making it", kernel.display());
+                leap_kernel::snapshot::create(kernel)?;
+                leap_kernel::snapshot::load(kernel, threads)
+            })
+            .map_err(|e| format!("the trusted base of {}: {e}", kernel.display()));
         match &k {
             Ok(_) => eprintln!("kernel base loaded: {:.2} G instructions", (crate::instr::count_with_threads() - i0) as f64 / 1e9),
             Err(e) => eprintln!("kernel check: {e}"),
