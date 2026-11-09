@@ -1,4 +1,5 @@
 import Proof.Reader.TableLookups
+import Proof.Reader.NaturalAccessors
 import Proof.Native.PackageTrace
 
 open Aeneas Aeneas.Std Result ConLeche Proof.Fixpoint
@@ -10,12 +11,12 @@ noncomputable section
 set_option maxHeartbeats 3000000
 set_option maxRecDepth 20000
 
-/-- Every generated index has its exact mathematical value, including an
-arbitrary-precision index. -/
-theorem indexValue_exists (index : ingest.Index) : ∃ n, Spec.IndexValue index n := by
+/-- Every successfully decoded export index has its exact mathematical value. -/
+theorem indexValue_exists {value index}
+    (decoded : ingest.index value = ok (.Ok index)) : ∃ n, Spec.IndexValue index n := by
   cases index with
   | Small n => exact ⟨n.val, .small⟩
-  | Big n => exact ⟨n.val, .big rfl⟩
+  | Big n => exact ⟨n.val, .big rfl (Reader.index_big_overflow decoded)⟩
 
 /-- Successful generic JSON name lookup resolves to a structurally readable
 name in the complete reader tables, independently of source index size. -/
@@ -38,7 +39,7 @@ theorem input_name_readable {input : parse.Input} {tables : Spec.RecordTables} {
       simp only [core.option.OptionShared0T.copied, bind_ok, core.option.Option.ok_or_else,
         Result.ok.injEq, core.result.Result.Ok.injEq] at h
       subst id
-      obtain ⟨n, hn⟩ := indexValue_exists index
+      obtain ⟨n, hn⟩ := indexValue_exists hi
       obtain ⟨nm, _, hr⟩ := ht.nameCoverage n found ⟨index, hn, hf⟩
       exact ⟨nm, hr⟩
 
@@ -63,7 +64,7 @@ theorem input_expr_readable {input : parse.Input} {tables : Spec.RecordTables} {
       simp only [core.option.OptionShared0T.copied, bind_ok, core.option.Option.ok_or_else,
         Result.ok.injEq, core.result.Result.Ok.injEq] at h
       subst id
-      obtain ⟨n, hn⟩ := indexValue_exists index
+      obtain ⟨n, hn⟩ := indexValue_exists hi
       obtain ⟨_, expression, _, hr, _⟩ := ht.exprCoverage n found ⟨index, hn, hf⟩
       exact ⟨expression, hr⟩
 

@@ -28,11 +28,12 @@ def NestedReinstallation (inds : Slice inductive.Ind) (ctors : Slice inductive.C
     saved.contents = prepared.env.decls.contents ∧
     prepared.env.decls.contents = before.env.decls.contents ∧
     Slice.index_usize inds 0#usize = ok first ∧ names.val = inds.val.map (·.d.name) ∧
-    Insertions {restored.env with decls := saved} after.env
+    DeclarationAdditions {restored.env with decls := saved} after.env
       ((inds.val.map (formerDeclaration first.params names recursive) ++
-        ctors.val.map (constructorDeclaration first.params)) ++ decls.val)
+        ctors.val.map (constructorDeclaration first.params)) ++ decls.val) ∧
+    RecursorDeclarations decls.val
 
-/-- A successful nested generator either uses ordinary generation directly or performs the exact rollback and installation boundary certified by `NestedReinstallation`. The checks after reinstallation retain its declaration environment. -/
+/-- A successful nested generator either uses ordinary generation directly or rolls back temporary declarations, checks the original constructors, and validates restored recursors before activating their rules. -/
 theorem generate_nested_installation {before after inds ctors recnames decls recursive reflexive}
     (h : inductive.generate_nested before inds ctors recnames = ok (.Ok (decls, recursive, reflexive), after)) :
     (∃ expanded, expanded.env.decls.contents = before.env.decls.contents ∧
@@ -97,15 +98,16 @@ theorem generate_nested_installation {before after inds ctors recnames decls rec
                   cases ctorResult with
                   | Err error => simp at h
                   | Ok unit =>
-                    obtain ⟨⟨recResult, installed⟩, recursors, h⟩ := bind_eq_ok h
+                    obtain ⟨_, _, h⟩ := bind_eq_ok h
+                    obtain ⟨⟨typeResult, checkedTypes⟩, typeChecks, h⟩ := bind_eq_ok h
                     dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
-                    cases recResult with
+                    cases typeResult with
                     | Err error => simp at h
                     | Ok unit =>
-                      obtain ⟨_, _, h⟩ := bind_eq_ok h
-                      obtain ⟨⟨typeResult, checkedTypes⟩, typeChecks, h⟩ := bind_eq_ok h
+                      obtain ⟨stripped, stripping, h⟩ := bind_eq_ok h
+                      obtain ⟨⟨recResult, installed⟩, recursors, h⟩ := bind_eq_ok h
                       dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
-                      cases typeResult with
+                      cases recResult with
                       | Err error => simp at h
                       | Ok unit =>
                         obtain ⟨⟨restoredResult, checkedRestored⟩, restoredChecks, h⟩ := bind_eq_ok h
@@ -118,6 +120,7 @@ theorem generate_nested_installation {before after inds ctors recnames decls rec
                           cases rulesResult with
                           | Err error => simp at h
                           | Ok unit =>
+                            obtain ⟨activated, activation, h⟩ := bind_eq_ok h
                             cases Result.ok_injective h
                             obtain ⟨names, formerEnv, namesEq, formerFrame, formerTrace⟩ :=
                               declare_inductives_spec head formers
@@ -130,7 +133,7 @@ theorem generate_nested_installation {before after inds ctors recnames decls rec
                               auxiliaryNames, recmap, auxiliaryDecls, saved, first, names,
                               naming, generation, restoration,
                               congrArg (·.contents) (Result.ok_injective snapshot).symm,
-                              ?_, head, namesEq, ?_⟩
+                              ?_, head, namesEq, ?_, ?_⟩
                             · exact congrArg (·.contents) ((nested_recursor_names_declarations naming).trans
                                 ((replace_ctors_declarations replacement).trans
                                   (congrArg env.Environment.decls (nested_new_environment creation))))
@@ -138,16 +141,28 @@ theorem generate_nested_installation {before after inds ctors recnames decls rec
                               have ctrace : Insertions formerEnv ctorEnv
                                   (ctors.val.map (constructorDeclaration first.params)) := by
                                 simpa only [formerFrame] using ctorTrace
-                              have rtrace : Insertions ctorEnv recEnv decls.val := by
-                                simpa only [ctorFrame, alloc.vec.Vec.deref, alloc.vec.Vec.val, Slice.from_val] using recTrace
-                              have combined := (formerTrace.append ctrace).append rtrace
-                              have finalEnv : after.env = recEnv :=
+                              obtain ⟨activeEnv, store, activeFrame, activeTrace, reset⟩ := install_rules_spec activation
+                              have checkingEnv : checkedRules.env = recEnv :=
                                 (congrArg parse.Input.env rulesFrame).trans
                                   ((congrArg parse.Input.env restoredFrame).trans
-                                    ((congrArg parse.Input.env typeFrame).trans
-                                      (congrArg parse.Input.env recFrame)))
+                                    (congrArg parse.Input.env recFrame))
+                              have activeTrace' : Overrides recEnv activeEnv decls.val := by
+                                simpa only [checkingEnv, alloc.vec.Vec.deref, Slice.from_val] using activeTrace
+                              have recEffect := recTrace.effect.activate activeTrace' (by
+                                simpa only [alloc.vec.Vec.deref, alloc.vec.Vec.val, Slice.from_val] using
+                                  (without_rules_names stripping).symm)
+                              have rtrace : DeclarationAdditions ctorEnv activeEnv decls.val := by
+                                have typeEnv := congrArg parse.Input.env typeFrame
+                                change checkedTypes.env = withConstructors.env at typeEnv
+                                have constructorEnv : withConstructors.env = ctorEnv :=
+                                  congrArg parse.Input.env ctorFrame
+                                simpa only [typeEnv, constructorEnv, alloc.vec.Vec.deref,
+                                  alloc.vec.Vec.val, Slice.from_val] using recEffect
+                              have combined := (formerTrace.append ctrace).effect.append rtrace
+                              have finalEnv : after.env = activeEnv := by rw [activeFrame]
                               rw [finalEnv]
                               simpa only [alloc.vec.Vec.deref] using combined
+                            · simpa only [alloc.vec.Vec.deref, Slice.from_val] using check_computation_rules_kinds rulesChecks
 
 /-- Nested generation installs exactly the original formers, original constructors and returned restored recursors. Every binding in the original input survives, and no temporary auxiliary declaration leaks through rollback. -/
 theorem generate_nested_declarations {before after inds ctors recnames decls recursive reflexive}
@@ -162,8 +177,8 @@ theorem generate_nested_declarations {before after inds ctors recnames decls rec
     exact ⟨first, names, head, namesEq, effect.maps mapEq.symm rfl⟩
   · obtain ⟨nested, naming, prepared, temporary, restored, auxiliaryNames, recmap,
       auxiliaryDecls, saved, first, names, namingCall, generation, restoration,
-      snapshot, baseline, head, namesEq, trace⟩ := nested
-    refine ⟨first, names, head, namesEq, trace.effect.maps ?_ rfl⟩
+      snapshot, baseline, head, namesEq, trace, recursors⟩ := nested
+    refine ⟨first, names, head, namesEq, trace.maps ?_ rfl⟩
     exact (snapshot.trans baseline).symm
 
 end Kernel.Proof.Inductive

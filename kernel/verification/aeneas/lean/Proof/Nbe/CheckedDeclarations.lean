@@ -1,4 +1,5 @@
 import Proof.Nbe.StoredSyntax
+import Proof.Nbe.ConstructorFieldLevels
 import Proof.Nbe.Contracts
 import Proof.Nbe.Sized
 import Proof.Terms.LevelEquiv
@@ -281,6 +282,7 @@ structure WorldMatches (W : World) (names : verified_arena.Arena env.NameKey)
     (en : nbe.Engine) : Prop extends StructuralWorldMatches W names en where
   checkedDeclarations : CheckedDeclarations W
   syntaxStored : W.SyntaxStored
+  constructorFieldLevels : ConstructorFieldLevels W
 
 /-- A fully matching installed world supplies SP's current-world constructor-signature hypothesis. -/
 theorem WorldMatches.constructorTypesChecked {W names engine} (matching : WorldMatches W names engine) :

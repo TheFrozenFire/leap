@@ -31,7 +31,7 @@ theorem add_installation {before after value}
       inductive.verify_recs generatedState supplied generated.deref names = ok (.Ok (), verified) ∧
       inductive.validate_all verified used = ok (.Ok (), after) ∧
       suppliedDeclarations generated.val supplied.val = some ds ∧
-      Overrides generatedState.env after.env ds ∧
+      PrunedOverrides generatedState.env after.env ds generated.val ∧
       (∀ former ∈ inds.val, former.recursive = recursive ∧ former.reflexive = reflexive) ∧
       (∀ declaration ∈ generated.val,
         lookupDecl generatedState.env declaration.name = ok (some declaration)) ∧
@@ -142,7 +142,7 @@ theorem add_installation {before after value}
                                         recursive, reflexive, used, ds, generation, verification, h,
                                         ?_, ?_, ?_, generate_nested_recursors_installed generation, ?_⟩
                                       · simpa [alloc.vec.Vec.deref, alloc.vec.Vec.val] using declarations
-                                      · simpa only [finalFrame] using replacements
+                                      · simpa only [finalFrame, alloc.vec.Vec.deref, alloc.vec.Vec.val, Slice.from_val] using replacements
                                       · intro former member
                                         have result := List.any_eq_false.mp flags.symm former
                                           (by simpa [alloc.vec.Vec.deref, alloc.vec.Vec.val] using member)

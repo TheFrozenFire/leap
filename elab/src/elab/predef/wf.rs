@@ -129,7 +129,7 @@ impl<C: Core> Elab<C> {
                     let y = self.m.push_local(x, t, Some(v), BI::Default, nd);
                     let b = self.m.st().instantiate1(b, y);
                     let b = self.pack_calls_visit(perms, ap, names, new_f, domain, b, memo)?;
-                    Ok(self.let_close(y, b, false))
+                    self.let_close(y, b, false)
                 })();
                 self.m.set_lctx(saved);
                 r?
@@ -451,7 +451,7 @@ impl<C: Core> Elab<C> {
                     let y = self.m.push_local(x, t, Some(v), BI::Default, nd);
                     let b = self.m.st().instantiate1(b, y);
                     let b = self.wf_loop(fn_name, fixed, f, b, memo)?;
-                    Ok(self.let_close(y, b, false))
+                    self.let_close(y, b, false)
                 })();
                 self.m.set_lctx(saved);
                 r?
@@ -717,7 +717,7 @@ impl<C: Core> Elab<C> {
     /// an extra argument): `c.eq_def : ∀ xs, c xs = body` proved by `fix_eq` and `rfl` (`rwFixEq`). `value` is
     /// the non-recursive value of `c`. Returns whether it was made.
     pub(super) fn wf_mk_unfold_eq(&mut self, pre: &PreDef, unary_name: Name, value: Expr, unary_value: Expr) -> R<bool> {
-        let name = self.m.st().names.str(pre.name, "eq_def");
+        let name = self.eq_like_name(pre.name, "eq_def");
         let us: Vec<Level> = pre.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
         let saved = self.m.lctx();
         let r = (|| {
@@ -779,8 +779,8 @@ impl<C: Core> Elab<C> {
     /// Lean's `WF.mkBinaryUnfoldEq`: `c.eq_def` of a function packed into the unary one, from the unary
     /// function's `eq_def` at its packed arguments.
     pub(super) fn wf_mk_binary_unfold_eq(&mut self, pre: &PreDef, value: Expr, unary_name: Name) -> R<bool> {
-        let name = self.m.st().names.str(pre.name, "eq_def");
-        let unary_eq = self.m.st().names.str(unary_name, "eq_def");
+        let name = self.eq_like_name(pre.name, "eq_def");
+        let unary_eq = self.eq_like_name(unary_name, "eq_def");
         let us: Vec<Level> = pre.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
         let saved = self.m.lctx();
         let r = (|| {

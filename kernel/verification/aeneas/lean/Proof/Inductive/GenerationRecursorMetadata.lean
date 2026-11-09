@@ -117,6 +117,7 @@ theorem generate_recursor_arguments {before after inds ctors recnames decls recu
             | Err error => simp at h
             | Ok generated =>
               have certificate := recursor_generation_metadata call
+              obtain ⟨stripped, stripping, h⟩ := bind_eq_ok h
               obtain ⟨⟨installedResult, installed⟩, _, h⟩ := bind_eq_ok h
               try dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
               cases installedResult with
@@ -127,6 +128,7 @@ theorem generate_recursor_arguments {before after inds ctors recnames decls recu
                 cases checkedResult with
                 | Err error => simp at h
                 | Ok _ =>
+                  obtain ⟨activated, activation, h⟩ := bind_eq_ok h
                   cases Result.ok_injective h
                   obtain ⟨parameters, arguments, count, extracted, metadata⟩ := certificate
                   exact ⟨k, parameters, arguments, shape, count, extracted, metadata⟩

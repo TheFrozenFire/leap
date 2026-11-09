@@ -1,3 +1,4 @@
+import Proof.Inductive.StoredSyntax
 import Proof.Inductive.CheckerBinding
 import Proof.Inductive.TemplateInterfaces
 
