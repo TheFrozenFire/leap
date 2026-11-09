@@ -239,6 +239,11 @@ def runModel {σ ρ α : Type} (m : SM σ ρ Unit) (s₀ : σ) (onRet : ρ → �
   | .ok () s => onOk s
   | _ => none
 
+/-- A model that returns `r` runs to `onRet r`. -/
+theorem runModel_ret {σ ρ α : Type} {m : SM σ ρ Unit} {s₀ s : σ} {r : ρ} {onRet : ρ → σ → Option α}
+    {onOk : σ → Option α} (h : m s₀ = .ret r s) : runModel m s₀ onRet onOk = onRet r s := by
+  simp [runModel, h]
+
 theorem runModel_some {σ ρ α : Type} {m : SM σ ρ Unit} {s₀ : σ} {onRet : ρ → σ → Option α}
     {onOk : σ → Option α} {a : α} (h : runModel m s₀ onRet onOk = some a) :
     (∃ r s, m s₀ = .ret r s ∧ onRet r s = some a) ∨ (∃ s, m s₀ = .ok () s ∧ onOk s = some a) := by

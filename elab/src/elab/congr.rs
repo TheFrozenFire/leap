@@ -48,11 +48,19 @@ impl<C: Core> Elab<C> {
         let u = self.m.get_level(tgt)?;
         let val = if symm { self.mk_const_app("Eq.mp", &[u], &[src, tgt, v, e]) } else { self.mk_const_app("Eq.mpr", &[u], &[tgt, src, v, e]) };
         self.m.assign(g, val);
-        let holes: Goals = self.mvars_no_delayed_pub(e).into_iter().filter(|&m| m >= mark && self.m.mdecl(m).kind != MKind::Natural && !self.m.is_assigned(m)).collect();
+        // `withCollectingNewGoalsFrom (allowNaturalHoles := true)` on the term with its type as a hint: its new holes,
+        // natural ones included, in creation order, become goals after the congruence goals.
+        let mut holes: Goals = Vec::new();
+        for m in self.mvars_no_delayed_pub(e).into_iter().chain(self.mvars_no_delayed_pub(src)) {
+            if m >= mark && !self.m.is_assigned(m) && !holes.contains(&m) {
+                holes.push(m);
+            }
+        }
+        holes.sort_unstable();
         let mut out = Vec::new();
         let vid = self.mvar_id(v);
         self.congr_go(depth, vid, true, &mut out)?;
-        out.extend(holes);
+        out.extend(holes.into_iter().filter(|&m| !self.m.is_assigned(m)));
         goals.splice(0..1, out);
         Ok(())
     }

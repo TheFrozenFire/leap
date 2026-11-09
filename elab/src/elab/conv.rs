@@ -62,6 +62,9 @@ impl<C: Core> Elab<C> {
         let ty = self.m.infer(lhs)?;
         let rhs = self.m.new_mvar(ty, MKind::Natural);
         let eq = self.mk_eq(lhs, rhs)?;
+        // Lean's `mkLHSGoal`: the annotation Lean conv tactics recognize the goal by.
+        let k = self.m.n("_lhsGoal");
+        let eq = self.mk_annotation(k, eq);
         let g = self.m.new_mvar(eq, MKind::SyntheticOpaque);
         Ok((rhs, g))
     }
@@ -69,6 +72,7 @@ impl<C: Core> Elab<C> {
     /// The sides of the conversion goal `g`, in its context.
     fn conv_sides(&mut self, g: u32) -> R<(Expr, Expr)> {
         let t = self.goal_type(g);
+        let t = self.cleanup_annotations(t);
         let Some((_, lhs, rhs)) = self.match_eq(t) else { return err("conv: invalid conv goal") };
         Ok((self.m.instantiate_mvars(lhs), rhs))
     }
@@ -258,6 +262,10 @@ impl<C: Core> Elab<C> {
             let seq = stx.arg(2);
             let (lhs2, prf) = self.conv_convert(lhs, |me, gs| me.eval_conv(&seq, gs))?;
             return self.conv_update_lhs(lhs2, prf, goals);
+        }
+        // A conv tactic written in Lean (Mathlib's conv `norm_num`, …) runs on the meta layer.
+        if let Some(r) = self.lean_meta_tactic(stx, goals) {
+            return r;
         }
         err(format!("conv tactic not supported: {}", self.m.st_ref().names.display(k)))
     }
