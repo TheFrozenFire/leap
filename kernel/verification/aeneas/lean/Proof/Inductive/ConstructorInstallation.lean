@@ -18,14 +18,14 @@ and parameter count. -/
 theorem projections_of_singleton_links {terms environment image}
     (reading : EnvironmentReads terms environment image)
     (coherent : LookupCoherent terms environment image)
-    (links : ∀ handle raw np ni ctors recursive all ctor cd parent params fields,
+    (links : ∀ handle raw np ni ctors recursive reflexive nested all ctor cd parent params fields,
       lookupDecl environment handle = ok (some raw) →
-      raw.kind = .Inductive np ni ctors recursive all → ctors.val = [ctor] →
+      raw.kind = .Inductive np ni ctors recursive reflexive nested all → ctors.val = [ctor] →
       lookupDecl environment ctor = ok (some cd) → cd.kind = .Constructor parent params fields →
       parent = handle ∧ params = np) :
-    ∀ table ∈ image.tables, ∃ id d np ni ctors recursive all ctor cd nf,
+    ∀ table ∈ image.tables, ∃ id d np ni ctors recursive reflexive nested all ctor cd nf,
       CNameReads environment id table.structName ∧ lookupDecl environment id = ok (some d) ∧
-      d.kind = .Inductive np ni ctors recursive all ∧ ctors.val = [ctor] ∧
+      d.kind = .Inductive np ni ctors recursive reflexive nested all ∧ ctors.val = [ctor] ∧
       lookupDecl environment ctor = ok (some cd) ∧ cd.kind = .Constructor id np nf ∧
       table.numParams = np.val ∧ table.numFields = nf.val := by
   intro table member
@@ -37,7 +37,7 @@ theorem projections_of_singleton_links {terms environment image}
   | decl signature kindRead =>
     generalize kind : raw.kind = rawKind at kindRead
     cases kindRead <;> simp only [projectionTable] at computed <;> try contradiction
-    case inductiveK np ni ctors recursive all ns cs nsRead csRead =>
+    case inductiveK np ni ctors recursive reflexive nested all ns cs nsRead csRead =>
       cases cs with
       | nil => simp at computed
       | cons cn tail =>
@@ -68,7 +68,7 @@ theorem projections_of_singleton_links {terms environment image}
                 subst parent
                 subst params
                 cases Option.some.inj computed
-                exact ⟨handle, raw, np, ni, ctors, recursive, all, ctor, cd, fields,
+                exact ⟨handle, raw, np, ni, ctors, recursive, reflexive, nested, all, ctor, cd, fields,
                   by simpa only [coherent.keys _ _ found] using signature.nm,
                   found, kind, singleton, ctorFound, ctorKind, rfl, rfl⟩
 
@@ -100,6 +100,7 @@ theorem DeclarationAdditions.package_installer
     · exact source.lookup.keys _ _ old
     · exact key
   obtain ⟨image, imageRead, coherent⟩ := declaration_image_exists
+    (by simpa only [nameKeys] using source.lookup.nameStorage)
     (by simpa only [nameKeys] using environment_read_name_bound source.reading)
     keys (by simpa only [CNameReads, nameKeys] using source.lookup.names) readable
   have installed : ∀ raw ∈ declarations, MetadataGood after raw.name raw := by
@@ -113,16 +114,16 @@ theorem DeclarationAdditions.package_installer
   refine ⟨image, imageRead, coherent, ?_, ?_, ?_, ?_⟩
   · intro handle raw parent np nf found kind
     rcases effect.coverage handle raw found with old | ⟨member, key⟩
-    · obtain ⟨p, ni, ctors, recursive, all, declared, pkind, included⟩ :=
+    · obtain ⟨p, ni, ctors, recursive, reflexive, nested, all, declared, pkind, included⟩ :=
         source.constructors _ _ _ _ _ old kind
-      exact ⟨p, ni, ctors, recursive, all, effect.retains _ _ declared, pkind, included⟩
+      exact ⟨p, ni, ctors, recursive, reflexive, nested, all, effect.retains _ _ declared, pkind, included⟩
     · have links := installed raw member
       simpa only [MetadataGood, MetadataLinks, kind, key] using links
   · intro handle raw np ni nm minors rules k parent found kind
     rcases effect.coverage handle raw found with old | ⟨member, key⟩
-    · obtain ⟨p, ctors, recursive, all, declared, pkind⟩ :=
+    · obtain ⟨p, ctors, recursive, reflexive, nested, all, declared, pkind⟩ :=
         source.recursors _ _ _ _ _ _ _ _ _ old kind
-      exact ⟨p, ctors, recursive, all, effect.retains _ _ declared, pkind⟩
+      exact ⟨p, ctors, recursive, reflexive, nested, all, effect.retains _ _ declared, pkind⟩
     · have links := installed raw member
       simp only [MetadataGood, MetadataLinks, kind] at links
       exact links.1
@@ -135,7 +136,7 @@ theorem DeclarationAdditions.package_installer
       simp only [MetadataGood, MetadataLinks, kind] at links
       exact links.2 rule member
   · apply projections_of_singleton_links imageRead coherent
-    intro handle raw np ni ctors recursive all ctor cd parent params fields found kind singleton ctorFound ctorKind
+    intro handle raw np ni ctors recursive reflexive nested all ctor cd parent params fields found kind singleton ctorFound ctorKind
     rcases effect.coverage handle raw found with old | ⟨member, key⟩
     · obtain ⟨original, originalFound⟩ := closed _ _ _ _ _ _ _ old kind ctor (by simp [singleton])
       have same := Option.some.inj (Result.ok_injective

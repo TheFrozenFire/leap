@@ -60,6 +60,7 @@ import Proof.Inductive.ComputationPhase
 import Proof.Inductive.ConcreteConstructorTelescope
 import Proof.Inductive.ConsecutiveLocals
 import Proof.Inductive.ConstructorArityBound
+import Proof.Inductive.ConstructorCallback
 import Proof.Inductive.ConstructorCheckingFrame
 import Proof.Inductive.ConstructorExtraction
 import Proof.Inductive.ConstructorFieldArity
@@ -267,6 +268,7 @@ import Proof.Levels.Normalization
 import Proof.Levels.Parameters
 import Proof.Levels.Polynomial
 import Proof.Levels.Positive
+import Proof.Levels.Representation
 import Proof.Levels.Scope
 import Proof.Levels.ScopeComplete
 import Proof.Levels.Store
@@ -1508,6 +1510,7 @@ import Proof.Terms.Metadata
 import Proof.Terms.NameExtension
 import Proof.Terms.NodeEq
 import Proof.Terms.NodePrefix
+import Proof.Terms.OverlayMap
 import Proof.Terms.PackedMemo
 import Proof.Terms.PublicConstruction
 import Proof.Terms.PublicInvariants
@@ -1517,6 +1520,7 @@ import Proof.Terms.Reachable
 import Proof.Terms.ReachableTraversal
 import Proof.Terms.Reading
 import Proof.Terms.Rebinding
+import Proof.Terms.Representation
 import Proof.Terms.Rewind
 import Proof.Terms.ScopeFrame
 import Proof.Terms.ScopeLifecycle

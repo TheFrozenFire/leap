@@ -39,8 +39,8 @@ theorem string_literal_uses_ofList (s : String) :
 inductive KindUses (t : term.Terms) (e : env.Environment) : env.Kind → ConLeche.Name → Prop
   | definition {v h expr n} : ExprReads t e noLocals v expr → ExprUses expr n →
       KindUses t e (.Definition v h) n
-  | inductiveMember {np ni cs recursive all id n} : id ∈ all.val ++ cs.val → CNameReads e id n →
-      KindUses t e (.Inductive np ni cs recursive all) n
+  | inductiveMember {np ni cs recursive reflexive nested all id n} : id ∈ all.val ++ cs.val → CNameReads e id n →
+      KindUses t e (.Inductive np ni cs recursive reflexive nested all) n
   | constructorParent {p np nf n} : CNameReads e p n → KindUses t e (.Constructor p np nf) n
   | recursorParent {np ni nm minors rules k p n} : CNameReads e p n →
       KindUses t e (.Recursor np ni nm minors rules k p) n
@@ -259,9 +259,9 @@ inductive SourceKindReads (t : term.Terms) (e : env.Environment) : env.Kind → 
   | theoremK : SourceKindReads t e .Opaque .theoremK
   | definition {id hint} :
       SourceKindReads t e (.Definition id hint) (.definition (hintsRead hint) "safe")
-  | inductiveK {np ni cs recursive all names ctors nested reflexive} :
+  | inductiveK {np ni cs recursive storedReflexive storedNested all names ctors nested reflexive} :
       List.Forall₂ (CNameReads e) all.val names → List.Forall₂ (CNameReads e) cs.val ctors →
-      SourceKindReads t e (.Inductive np ni cs recursive all)
+      SourceKindReads t e (.Inductive np ni cs recursive storedReflexive storedNested all)
         (.inductiveK np.val ni.val ctors nested recursive reflexive)
   | constructorK {parent np nf n index} : CNameReads e parent n →
       SourceKindReads t e (.Constructor parent np nf) (.constructorK n index np.val nf.val)
@@ -309,7 +309,7 @@ def DeclarationMatches (t : term.Terms) (e : env.Environment) (d : env.Decl) (in
      | _ => installed.declaration.value = none) ∧
     (d.kind = .Axiom ↔ installed.declaration.kind = .axiomK) ∧
     (match d.kind with
-     | .Inductive _ _ _ _ all => List.Forall₂ (CNameReads e) all.val installed.declaration.all
+     | .Inductive _ _ _ _ _ _ all => List.Forall₂ (CNameReads e) all.val installed.declaration.all
      | _ => installed.declaration.all = [])
 
 /-- Each final installed declaration has its exact stored association. -/

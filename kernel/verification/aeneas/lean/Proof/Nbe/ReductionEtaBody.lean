@@ -202,7 +202,7 @@ theorem structure_eta_body (W : World) (names : verified_arena.Arena env.NameKey
                     all_goals try
                       cases Result.ok_injective h
                       exact same hg1234 hfg1234 hinv4 hx1234
-                    rename_i params ni ctors recursive all
+                    rename_i params ni ctors recursive reflexive nested all
                     obtain ⟨ctor, hctor, h⟩ := bind_eq_ok h
                     have hctor0 : ctors.val[0]? = some ctor := by simpa using vec_index hctor
                     obtain ⟨rcd, hcd, h⟩ := bind_eq_ok h
@@ -259,7 +259,7 @@ theorem structure_eta_body (W : World) (names : verified_arena.Arena env.NameKey
                           obtain ⟨tail, htail, h⟩ := bind_eq_ok h
                           obtain ⟨G7, Δ7, hg7, hfg7, hinv7, hx7, hq7⟩ :=
                             ih.structure_eta_loop ⟨0#usize, fields⟩ en6 induct major ty tyw induct ls sp params ctors
-                              decl.name decl.params decl.ty params ni recursive all decl.unsafe_ decl.partial ctor fields
+                              decl.name decl.params decl.ty params ni recursive reflexive nested all decl.unsafe_ decl.partial ctor fields
                               args c acc self.env en1.nodes en1.meta en1.env en2.nodes en2.meta en2.env
                               en4.nodes en4.meta en4.env en4.nodes en4.meta en4.env en5.nodes en5.meta en5.env
                               tail htail G6 Δ6 m ACC m.Below (G.handles.val major) hinv6 (hm.mono hx123456)

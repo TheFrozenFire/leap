@@ -50,7 +50,7 @@ theorem constructorState_constant {names before handle cname levels universes re
   obtain ⟨nodes, metadata, universesEq⟩ := Terms.node_prefix node
   obtain ⟨extension, invariant⟩ := inv_withTerms gate state.invariant nodes metadata
     (by rw [universesEq]) stored.terms
-    (Terms.node_count_bound state.invariant.termStore.choose_spec.2.2.2.2 node)
+    (Terms.node_count_bound (state.invariant.termStore.choose_spec.1.nodes) state.invariant.termStore.choose_spec.2.2.2.2 node)
   let target : ConstructorState names {en := {before.en with t := terms}} :=
     ⟨worldWithTerms state.world before.en terms, state.ghost, state.frame, state.context,
       state.ambient, invariant, stored, localContextReads_mono state.telescope growth⟩

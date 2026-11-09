@@ -184,7 +184,7 @@ structure SemWorld (history : Spec.DeclHistory) (W : World) (R : Reading V) : Pr
     field (i + 1) (appN C args) = x
   structEta : ∀ induct d np ctors all ctor cd cparent cparams fields (us : List Lvl) φ I C
       (ps : List V) (s : V), W.decl induct = some d →
-    d.kind = .Inductive np 0#usize ctors false all → ctors.val = [ctor] → W.decl ctor = some cd →
+    d.kind = .Inductive np 0#usize ctors false reflexive nested all → ctors.val = [ctor] → W.decl ctor = some cd →
     cd.kind = .Constructor cparent cparams fields → ps.length = np.val →
     R.ConstDen induct us φ I → R.ConstDen ctor us φ C → s ∈ˢ appN I ps →
     s = appN C (ps ++ (List.range fields.val).map fun i => field (i + 1) s)

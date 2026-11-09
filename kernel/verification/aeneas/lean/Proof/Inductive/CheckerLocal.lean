@@ -48,7 +48,7 @@ theorem checker_local_refines {before after ty value handle locals type}
   obtain ⟨index, length, entries, interned, frame⟩ := checker_local_shape h
   have freeRead : Terms.NodeReads before.en.t before.en.env locals (.Free index) (.fvar index.val type) :=
     .free (assigned index length)
-  obtain ⟨growth, reading⟩ := Terms.node_spec freeRead interned
+  obtain ⟨growth, reading⟩ := Terms.node_spec invariant.terms.nodes freeRead interned
   have slot : (arenaData after.en.t.scope.nodes)[handle.val]? = some (.Free index) := by
     generalize idEq : index.val = id at reading
     cases reading with

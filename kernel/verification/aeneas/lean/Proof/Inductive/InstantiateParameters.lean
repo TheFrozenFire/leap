@@ -33,7 +33,7 @@ theorem instantiate_params_loop_spec (locals : U32 → Option ConLeche.Expr) :
       simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, lift, bind_ok] at h
       obtain ⟨node, hn, h⟩ := bind_eq_ok h
       have hslot : (arenaData before.t.scope.nodes)[e.val]? = some node := by
-        simpa using Terms.node_index hn
+        simpa using Terms.node_index hn hw.nodes
       obtain ⟨stored, hstored, hnode⟩ := Terms.exprReads_node hx
       have he : node = stored := Option.some.inj (hslot.symm.trans hstored)
       subst node

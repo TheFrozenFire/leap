@@ -307,8 +307,8 @@ structure ReductionWF (W : World) : Prop where
     d.kind = .Recursor np ni nm nmin rules true induct → ∃ rule, rules.val = [rule] ∧ rule.nfields.val = 0
   ruleCtor : ∀ n d np ni nm nmin rules k induct rule, W.decl n = some d →
     d.kind = .Recursor np ni nm nmin rules k induct → rule ∈ rules.val →
-    ∃ id inp ini ctors recursive all cd cparams fields, W.decl induct = some id ∧
-      id.kind = .Inductive inp ini ctors recursive all ∧ rule.ctor ∈ ctors.val ∧
+    ∃ id inp ini ctors recursive reflexive nested all cd cparams fields, W.decl induct = some id ∧
+      id.kind = .Inductive inp ini ctors recursive reflexive nested all ∧ rule.ctor ∈ ctors.val ∧
       W.decl rule.ctor = some cd ∧ cd.kind = .Constructor induct cparams fields
 
 end Kernel.Proof.Nbe

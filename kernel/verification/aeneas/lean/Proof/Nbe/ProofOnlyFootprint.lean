@@ -150,7 +150,7 @@ theorem proof_only_structure_footprint_body (W : World) (names : verified_arena.
     all_goals try
       cases Result.ok_injective h
       exact ⟨.refl _ _, prefixes⟩
-    rename_i params indices ctors recursive all
+    rename_i params indices ctors recursive reflexive nested all
     obtain ⟨ctor, hctor, h⟩ := bind_eq_ok h
     have hctor' := vec_index hctor
     have hctor0 : ctors.val[0]? = some ctor := by simpa using hctor'
@@ -187,7 +187,7 @@ theorem proof_only_structure_footprint_body (W : World) (names : verified_arena.
       obtain ⟨tail, htail, h⟩ := bind_eq_ok h
       obtain ⟨foot2, prefixes2⟩ :=
         loop ⟨pre, 0⟩ en1 induct ls sp params ctors decl.name decl.params
-          decl.ty params indices recursive all decl.unsafe_ decl.partial ty args pre
+          decl.ty params indices recursive reflexive nested all decl.unsafe_ decl.partial ty args pre
           self.nodes self.meta self.env self.env en1.nodes en1.meta en1.env tail htail
           G1 Δ1 T (codes.take params.val) key o hinv1 hT (fun k _ => hscT k trivial)
           (huT.trans (LocalOrigin.Refines.independent o)) (by rw [hfg1.depth]; exact hk)

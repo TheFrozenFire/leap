@@ -14,6 +14,7 @@ theorem free_names_default {s}
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
+  refine ⟨Levels.arena_default_wf hn, ?_⟩
   intro var index hi
   simp [Kernel.Proof.Levels.arena_default_empty hn] at hi
 
@@ -54,6 +55,7 @@ theorem cache_fork_get {cache cache'} (h : verified_cache.Cache.fork cache = ok 
 /-- Forking retains each free-local representative, including table entries beyond the committed prefix. -/
 theorem FreeNamesWF.fork {s s'} (hw : FreeNamesWF s)
     (h : scope_backend.Storage.fork s = ok s') : FreeNamesWF s' := by
+  have representation := storage_fork_node_wf hw.storage h
   have hn := (storage_fork_spec h).1
   unfold scope_backend.Storage.fork at h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
@@ -63,6 +65,7 @@ theorem FreeNamesWF.fork {s s'} (hw : FreeNamesWF s)
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
+  refine ⟨representation, ?_⟩
   intro var index hi
   rw [cache_fork_get hc]
   exact hw var index (by simpa only [hn] using hi)
@@ -70,8 +73,9 @@ theorem FreeNamesWF.fork {s s'} (hw : FreeNamesWF s)
 /-- Commit changes storage layout without changing free-local representatives. -/
 theorem FreeNamesWF.freeze {s s' flag} (hw : FreeNamesWF s)
     (h : scope_backend.Storage.freeze s = ok (flag, s')) : FreeNamesWF s' := by
+  have representation := storage_freeze_node_wf hw.storage h
   have hn := (storage_freeze_spec h).1
-  apply hw.frame ?_ (fun _ _ hi => by simpa only [hn] using hi)
+  apply hw.frame representation ?_ (fun _ _ hi => by simpa only [hn] using hi)
   unfold scope_backend.Storage.freeze at h
   obtain ⟨⟨flag, _⟩, _, h⟩ := bind_eq_ok h
   cases flag with
@@ -147,9 +151,9 @@ theorem rewind_free_names {s s' length}
 /-- Every surviving free local remains the recorded representative after rewind. -/
 theorem FreeNamesWF.rewind {s s' length} (hw : FreeNamesWF s)
     (h : scope_backend.Storage.rewind s length = ok (true, s')) : FreeNamesWF s' := by
-  apply hw.frame (rewind_free_names h)
+  apply hw.frame (storage_rewind_node_wf hw.storage h) (rewind_free_names h)
   intro var index hi
-  rw [(storage_rewind_spec h).1] at hi
+  rw [storage_rewind_node_spec hw.storage h] at hi
   have hlt := (List.getElem?_eq_some_iff.mp hi).1
   have hbound : index.val < length.val := by
     simp only [List.length_take] at hlt

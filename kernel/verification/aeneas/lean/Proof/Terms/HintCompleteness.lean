@@ -43,52 +43,81 @@ theorem HintMiss.mono {nodes nodes' node bucket} (hp : HintMiss nodes node bucke
   | nil => exact .nil
   | skip hi ne _ ih => exact .skip (he _ _ hi) ne ih
 
+/-- An optional collision chain is scanned only when its head is present. -/
+def scanBucket (s : scope_backend.Storage) (bucket : Option verified_interner.HintBucket)
+    (node : expr_ast.Node) (leaf : Bool) : Result (Option U32) :=
+  match bucket with
+  | none => ok none
+  | some head => scope_backend.Storage.find_bucket_loop s head node leaf
+
 private theorem hint_scan_skip {s bucket node old leaf answer}
-    (hn : ScopeNode node) (hi : (arenaData s.nodes)[bucket.id.val]? = some old)
+    (hw : ArenaWF s.nodes) (hn : ScopeNode node) (hi : (arenaData s.nodes)[bucket.id.val]? = some old)
     (hne : old ≠ node)
-    (h : scope_backend.Storage.find_hinted_loop (some bucket) s node leaf = ok answer) :
-    scope_backend.Storage.find_hinted_loop bucket.rest s node leaf = ok answer := by
-  unfold scope_backend.Storage.find_hinted_loop at h
+    (h : scanBucket s (some bucket) node leaf = ok answer) :
+    scanBucket s bucket.rest node leaf = ok answer := by
+  unfold scanBucket scope_backend.Storage.find_bucket_loop at h
   simp only [lift, bind_ok] at h
   obtain ⟨found, hf, h⟩ := bind_eq_ok h
   have he : (arenaData s.nodes)[bucket.id.val]? = found := by
-    simpa using Kernel.Proof.Levels.arena_try_get hf
+    simpa using Kernel.Proof.Levels.arena_try_get hf hw
   rw [he.symm.trans hi] at h
   have hs := scope_same node old hn
   cases node <;> simp only [ScopeNode] at hn <;> try cases hn
   all_goals
     simp only [bind_ok, hs, hne, decide_false, Bool.false_eq_true, ↓reduceIte] at h
-    obtain ⟨rest, hr, h⟩ := bind_eq_ok h
-    have he : rest = bucket.rest := by
-      cases hb : bucket.rest <;>
-        simp_all [core.option.Option.as_deref, lift, alloc.sync.Arc.deref]
-    subst rest
-    exact h
+    cases rest : bucket.rest with
+    | none => simpa [scanBucket, rest] using h
+    | some next => simpa [scanBucket, rest, lift, alloc.sync.Arc.deref, bind_ok] using h
 
 /-- Collision-chain completeness, independent of the number of colliding entries. -/
 theorem HintPath.complete {s node index bucket leaf answer}
-    (hn : ScopeNode node) (hp : HintPath (arenaData s.nodes) node index bucket)
-    (h : scope_backend.Storage.find_hinted_loop bucket s node leaf = ok answer) : answer = some index := by
+    (hw : ArenaWF s.nodes) (hn : ScopeNode node) (hp : HintPath (arenaData s.nodes) node index bucket)
+    (h : scanBucket s bucket node leaf = ok answer) : answer = some index := by
   induction hp with
-  | head hi eq => exact (find_hinted_head hn hi h).trans (congrArg some eq)
-  | skip hi ne path ih => exact ih (hint_scan_skip hn hi ne h)
+  | head hi eq => exact (find_hinted_head hw hn hi h).trans (congrArg some eq)
+  | skip hi ne path ih => exact ih (hint_scan_skip hw hn hi ne h)
 
 /-- A chain certified to contain only different syntax cannot produce a positive hit. -/
 theorem HintMiss.complete {s node bucket leaf answer}
-    (hn : ScopeNode node) (hp : HintMiss (arenaData s.nodes) node bucket)
-    (h : scope_backend.Storage.find_hinted_loop bucket s node leaf = ok answer) : answer = none := by
+    (hw : ArenaWF s.nodes) (hn : ScopeNode node) (hp : HintMiss (arenaData s.nodes) node bucket)
+    (h : scanBucket s bucket node leaf = ok answer) : answer = none := by
   induction hp with
-  | nil => simpa [scope_backend.Storage.find_hinted_loop] using h.symm
-  | skip hi ne path ih => exact ih (hint_scan_skip hn hi ne h)
+  | nil => simpa [scanBucket] using h.symm
+  | skip hi ne path ih => exact ih (hint_scan_skip hw hn hi ne h)
 
 /-- The mathematical contents of the local hint segment. -/
 def localBucket (s : scope_backend.Storage) (hash : U64) := s.hints.tail.contents.lookup hash
 /-- The mathematical contents of the committed hint segment. -/
-def baseBucket (s : scope_backend.Storage) (hash : U64) := s.hints.base.contents.lookup hash
+private def successfulBucket (call : Result (Option verified_interner.HintBucket)) :
+    Option verified_interner.HintBucket :=
+  if found : ∃ bucket, call = ok bucket then found.choose else none
+
+private theorem successfulBucket_ok {call : Result (Option verified_interner.HintBucket)}
+    {bucket} (h : call = ok bucket) : successfulBucket call = bucket := by
+  unfold successfulBucket
+  have found : ∃ value, call = ok value := ⟨bucket, h⟩
+  rw [dif_pos found]
+  exact Result.ok_injective (found.choose_spec.symm.trans h)
+
+def baseBucket (s : scope_backend.Storage) (hash : U64) : Option verified_interner.HintBucket :=
+  successfulBucket (storage.Map.get U64.Insts.CoreHashHash core.cmp.EqU64
+    U64.Insts.Leap_kernelStorageStableHash U64.Insts.CoreHashHash core.cmp.EqU64
+    U64.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket U64) s.hints.base hash)
+
+/-- A successful frozen hint lookup identifies its logical bucket. -/
+theorem baseBucket_read {s : scope_backend.Storage} {hash bucket}
+    (call : verified_interner.Interner.get_base U64.Insts.CoreHashHash core.cmp.EqU64
+      U64.Insts.Leap_kernelStorageStableHash core.clone.CloneU64 s.hints hash = ok bucket) :
+    baseBucket s hash = bucket := by
+  apply successfulBucket_ok
+  simpa only [verified_interner.Interner.get_base, lift, bind_ok, alloc.sync.Arc.deref] using call
+
+
 
 /-- A canonical interned representative is the first matching entry on the actual construction route. This is immediate-node sharing, not injectivity of expression readings; imported compound duplicates are permitted. -/
 structure CanonicalRepresentative (s : scope_backend.Storage) (node : expr_ast.Node) (index : U32) : Prop where
   scope : ScopeNode node
+  storage : ArenaWF s.nodes
   route : ∃ hash, verified_node_eq.fingerprint node = ok hash ∧
     (HintPath (arenaData s.nodes) node index (localBucket s hash) ∨
       (HintMiss (arenaData s.nodes) node (localBucket s hash) ∧
@@ -99,7 +128,7 @@ structure CanonicalRepresentative (s : scope_backend.Storage) (node : expr_ast.N
 theorem CanonicalRepresentative.reuses {s s' node index leaf result}
     (hc : CanonicalRepresentative s node index)
     (h : scope_backend.Storage.node s node leaf true = ok (some result, s')) : result = index ∧ s' = s := by
-  obtain ⟨hn, hash, hh, route⟩ := hc
+  obtain ⟨hn, storage, hash, hh, route⟩ := hc
   unfold scope_backend.Storage.node at h
   split at h
   · simp_all [ScopeNode]
@@ -115,12 +144,12 @@ theorem CanonicalRepresentative.reuses {s s' node index leaf result}
       unfold scope_backend.Storage.find_hinted at hl
       simp only [verified_interner.Interner.get_local, map_get_lookup u64_eq_spec, Bool.false_eq_true, ↓reduceIte, bind_ok] at hl
       rcases route with path | ⟨miss, eligible, path⟩
-      · have he := path.complete hn hl
+      · have he := path.complete storage hn hl
         subst cached
         cases Result.ok_injective hc
         cases Result.ok_injective h
         exact ⟨rfl, rfl⟩
-      · have he := miss.complete hn hl
+      · have he := miss.complete storage hn hl
         subst cached
         have hbase : includeBase = true := by
           rcases eligible with hz | he
@@ -132,9 +161,10 @@ theorem CanonicalRepresentative.reuses {s s' node index leaf result}
         simp only [↓reduceIte] at hc
         obtain ⟨cached, hl, hc⟩ := bind_eq_ok hc
         unfold scope_backend.Storage.find_hinted at hl
-        simp only [verified_interner.Interner.get_base, lift, alloc.sync.Arc.deref,
-          map_get_lookup u64_eq_spec, ↓reduceIte, bind_ok] at hl
-        have he := path.complete hn hl
+        simp only [↓reduceIte] at hl
+        obtain ⟨bucket, hbucket, hl⟩ := bind_eq_ok hl
+        rw [baseBucket_read (s := s) hbucket] at path
+        have he := path.complete storage hn hl
         subst cached
         cases Result.ok_injective hc
         cases Result.ok_injective h
@@ -146,9 +176,9 @@ theorem CanonicalRepresentative.frame {s s' node index}
     (he : ArenaExtends s.nodes s'.nodes)
     (hl : ∀ hash, localBucket s' hash = localBucket s hash)
     (hb : ∀ hash, baseBucket s' hash = baseBucket s hash)
-    (hz : s'.base_len = s.base_len) : CanonicalRepresentative s' node index := by
-  obtain ⟨hn, hash, hh, route⟩ := hc
-  refine ⟨hn, hash, hh, ?_⟩
+    (hz : s'.base_len = s.base_len) (hw : ArenaWF s'.nodes) : CanonicalRepresentative s' node index := by
+  obtain ⟨hn, storage, hash, hh, route⟩ := hc
+  refine ⟨hn, hw, hash, hh, ?_⟩
   rcases route with path | ⟨miss, eligible, path⟩
   · exact .inl (hl hash ▸ path.mono he)
   · exact .inr ⟨hl hash ▸ miss.mono he, hz ▸ eligible, hb hash ▸ path.mono he⟩
@@ -165,26 +195,38 @@ theorem hint_extend_eq (previous : Option verified_interner.HintBucket) (index :
         lift, alloc.sync.Arc.clone, alloc.sync.Arc.new]
 
 /-- The insertion chain includes the committed segment exactly when it is mutable. -/
-theorem get_for_insert_contents (s : scope_backend.Storage) (hash : U64) :
-    verified_interner.Interner.get_for_insert U64.Insts.CoreHashHash core.cmp.EqU64 s.hints hash =
-      ok (if s.hints.private then localBucket s hash
-        else (localBucket s hash).orElse (fun _ => baseBucket s hash)) := by
-  unfold verified_interner.Interner.get_for_insert verified_interner.Interner.get
-  simp only [map_get_lookup u64_eq_spec, lift, alloc.sync.Arc.deref, bind_ok]
-  cases s.hints.private <;> cases hlocal : localBucket s hash <;>
-    simp_all [localBucket, baseBucket]
+theorem get_for_insert_contents {s : scope_backend.Storage} {hash bucket}
+    (call : verified_interner.Interner.get_for_insert U64.Insts.CoreHashHash core.cmp.EqU64
+      U64.Insts.Leap_kernelStorageStableHash core.clone.CloneU64 s.hints hash = ok bucket) :
+    bucket = if s.hints.private then localBucket s hash
+      else (localBucket s hash).orElse (fun _ => baseBucket s hash) := by
+  unfold verified_interner.Interner.get_for_insert verified_interner.Interner.get at call
+  simp only [map_get_lookup u64_eq_spec, lift, bind_ok] at call
+  cases hp : s.hints.private <;> simp only [hp, Bool.false_eq_true, ↓reduceIte] at call ⊢
+  · cases hl : s.hints.tail.contents.lookup hash with
+    | none =>
+      rw [hl] at call
+      simp only [localBucket, hl, Option.orElse_none]
+      exact (successfulBucket_ok call).symm
+    | some value =>
+      rw [hl] at call
+      simp only [localBucket, hl, Option.orElse_some]
+      exact (Result.ok_injective call).symm
+  · exact (Result.ok_injective call).symm
+
 
 /-- Inserting different syntax preserves a canonical representative even when fingerprints collide. -/
 theorem CanonicalRepresentative.insert_other {s node index nodes metadata hints hash bucket newNode}
     (hc : CanonicalRepresentative s node index) (he : ArenaExtends s.nodes nodes)
+    (hw : ArenaWF nodes)
     (hnew : (arenaData nodes)[bucket.id.val]? = some newNode) (hne : newNode ≠ node)
     (hrest : bucket.rest = if s.hints.private then localBucket s hash
       else (localBucket s hash).orElse (fun _ => baseBucket s hash))
-    (hi : verified_interner.Interner.insert U64.Insts.CoreHashHash core.cmp.EqU64 s.hints hash bucket = ok hints) :
+    (hi : verified_interner.Interner.insert U64.Insts.CoreHashHash core.cmp.EqU64 U64.Insts.Leap_kernelStorageStableHash core.clone.CloneU64 s.hints hash bucket = ok hints) :
     CanonicalRepresentative {s with nodes := nodes, «meta» := metadata, hints := hints} node index := by
-  obtain ⟨hn, key, hh, route⟩ := hc
+  obtain ⟨hn, oldStorage, key, hh, route⟩ := hc
   obtain ⟨hp, seg⟩ := interner_insert_segments u64_eq_spec hi
-  refine ⟨hn, key, hh, ?_⟩
+  refine ⟨hn, hw, key, hh, ?_⟩
   by_cases hk : key = hash
   · subst key
     rcases seg with ⟨ht, hb⟩ | ⟨hprivate, hempty, ht, hb⟩
@@ -225,7 +267,9 @@ theorem CanonicalRepresentative.insert_other {s node index nodes metadata hints 
       · right
         refine ⟨hl' ▸ HintMiss.nil, eligible, ?_⟩
         have hb' : baseBucket {s with nodes := nodes, «meta» := metadata, hints := hints} hash = some bucket := by
-          simp [baseBucket, hb]
+          apply baseBucket_read
+          simpa only [verified_interner.Interner.get_base, lift, bind_ok, ↓reduceIte]
+            using hb hash
         rw [hb']
         apply HintPath.skip hnew hne
         simpa only [hrest, hprivate, Bool.false_eq_true, ↓reduceIte, hl, Option.orElse_none] using path.mono he
@@ -236,7 +280,14 @@ theorem CanonicalRepresentative.insert_other {s node index nodes metadata hints 
     have hb : baseBucket {s with nodes := nodes, «meta» := metadata, hints := hints} key = baseBucket s key := by
       rcases seg with ⟨_, hb⟩ | ⟨_, _, _, hb⟩
       · simp [baseBucket, hb]
-      · simp [baseBucket, hb, hk]
+      · have same : verified_interner.Interner.get_base U64.Insts.CoreHashHash core.cmp.EqU64
+            U64.Insts.Leap_kernelStorageStableHash core.clone.CloneU64 hints key =
+            verified_interner.Interner.get_base U64.Insts.CoreHashHash core.cmp.EqU64
+              U64.Insts.Leap_kernelStorageStableHash core.clone.CloneU64 s.hints key := by
+          simpa only [verified_interner.Interner.get_base, lift, bind_ok, if_neg hk]
+            using hb key
+        simp only [baseBucket, verified_interner.Interner.get_base, lift, bind_ok, alloc.sync.Arc.deref] at same ⊢
+        rw [same]
     rcases route with path | ⟨miss, eligible, path⟩
     · exact .inl (hl ▸ path.mono he)
     · exact .inr ⟨hl ▸ miss.mono he, eligible, hb ▸ path.mono he⟩

@@ -51,7 +51,7 @@ theorem installedDeclarationsCheckedHistory
   have initialMatching := worldMatches_environment_new initialEmpty sourceRepresentation sourceStored
   have initialHistory := ArenaHistorySnapshot.environment_new sourceChecker.en.t initialEmpty
   have entryConstructorClosure : Inductive.Needs.InstallerEntryConstructorClosure before.env := by
-    intro handle raw np ni ctors recursive all found
+    intro handle raw np ni ctors recursive reflexive nested all found
     rw [environment_new_declarations empty] at found
     cases Result.ok_injective found
   obtain ⟨state, worldEq, bounds, known⟩ := declarationCheckingInitialState default created representation

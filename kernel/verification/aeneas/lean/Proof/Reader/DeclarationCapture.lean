@@ -98,7 +98,7 @@ theorem kind_clone_result {kind out : env.Kind}
     core.clone.impls.CloneUsize.clone, core.clone.impls.CloneBool.clone,
     env.Hints.Insts.CoreCloneClone.clone, alloc.string.String.Insts.CoreCloneClone.clone] at h
   all_goals try exact (Result.ok_injective h).symm
-  case Inductive np ni ctors recursive all =>
+  case Inductive np ni ctors recursive reflexive nested all =>
     obtain ⟨ctors', hc, h⟩ := bind_eq_ok h
     have he := vec_clone_result (clone := core.clone.CloneU32) (fun _ => rfl) hc
     subst ctors'

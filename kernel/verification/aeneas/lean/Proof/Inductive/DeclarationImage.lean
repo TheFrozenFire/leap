@@ -31,6 +31,7 @@ private theorem list_related_exists {α β : Type} (relation : α → β → Pro
 image and coherent denotation lookup. The image follows name-arena order;
 there is no assumption that a target image or installer invariant exists. -/
 theorem declaration_image_exists {terms environment}
+    (storage : ArenaWF environment.name_keys)
     (bound : (arenaData environment.name_keys).length ≤ U32.max + 1)
     (keys : ∀ handle raw, lookupDecl environment handle = ok (some raw) → raw.name = handle)
     (names : ∀ a b nm, CNameReads environment a nm → CNameReads environment b nm → a = b)
@@ -58,7 +59,7 @@ theorem declaration_image_exists {terms environment}
   obtain ⟨slots, readings⟩ := list_related_exists (SlotReads terms environment) _ slotsExist
   let image : ConLeche.Env := ⟨slots.filterMap id, projectionTables (slots.filterMap id)⟩
   have imageReading : EnvironmentReads terms environment image := .image coverage readings
-  refine ⟨image, imageReading, keys, names, ?_⟩
+  refine ⟨image, imageReading, keys, names, ?_, storage⟩
   intro declaration member other included same
   obtain ⟨handle, raw, found, reading⟩ := (imageReading.mem_iff declaration).mp member
   obtain ⟨otherHandle, otherRaw, otherFound, otherReading⟩ := (imageReading.mem_iff other).mp included

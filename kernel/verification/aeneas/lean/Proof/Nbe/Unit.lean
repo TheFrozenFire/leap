@@ -35,12 +35,12 @@ theorem nonrec_structure_of_test {W G Δ names self n}
     simp [bind_ok, core.option.Option.map,
       nbe.View.nonrec_structure.closure.Insts.CoreOpsFunctionFnOnceTupleShared2ArcDeclShared3Kind.call_once,
       lift, alloc.sync.Arc.deref] at h
-    have hk : ∃ np ni ctors recursive all, d.kind = .Inductive np ni ctors recursive all := by
+    have hk : ∃ np ni ctors recursive reflexive nested all, d.kind = .Inductive np ni ctors recursive reflexive nested all := by
       split at h
-      · rename_i np ni ctors recursive all hk
-        exact ⟨np, ni, ctors, recursive, all, hk⟩
+      · rename_i np ni ctors recursive reflexive nested all hk
+        exact ⟨np, ni, ctors, recursive, reflexive, nested, all, hk⟩
       · simp at h
-    obtain ⟨np, ni, ctors, recursive, all, hk⟩ := hk
+    obtain ⟨np, ni, ctors, recursive, reflexive, nested, all, hk⟩ := hk
     simp only [hk] at h
     cases hz : ni.val with
     | zero =>
@@ -162,7 +162,7 @@ theorem conv_unit_body (W : World) (names : verified_arena.Arena env.NameKey)
                     obtain ⟨di, hdi, hrdi⟩ := declared_info hi2 hdr
                     dsimp only at h
                     split at h
-                    · rename_i np ni ctors recursive all hkind
+                    · rename_i np ni ctors recursive reflexive nested all hkind
                       obtain ⟨ctor, hctor, h⟩ := bind_eq_ok h
                       have hctor0 : ctors.val[0]? = some ctor := by
                         simpa using vec_index hctor

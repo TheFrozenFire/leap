@@ -119,6 +119,7 @@ def stringDependencyNames : Slice Str :=
 
 /-- Visiting a string node in a successful dependency traversal checks its complete generated support list. -/
 theorem string_literal_dependency_check {before after : parse.Input} {todo rest handle text}
+    (storage : ArenaWF before.t.scope.nodes)
     (popped : alloc.vec.Vec.pop alloc.alloc.Global todo = ok (some handle, rest))
     (stored : (arenaData before.t.scope.nodes)[handle.val]? = some (.Str text))
     (called : parse.Input.check_dependencies_loop todo before = ok (.inl after)) :
@@ -127,18 +128,17 @@ theorem string_literal_dependency_check {before after : parse.Input} {todo rest 
   rw [popped, bind_ok] at called
   simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, lift, bind_ok] at called
   obtain ⟨node, looked, called⟩ := bind_eq_ok called
-  have found := Levels.arena_get looked
+  have found := Levels.arena_get looked storage
   simp only [U32.cast_Usize_val_eq] at found
   rw [stored] at found
   cases Option.some.inj found
-  simp only [Array.to_slice, Array.make, Aeneas.Std.bind_assoc] at called
-  obtain ⟨result, checked, called⟩ := bind_eq_ok called
-  change parse.Input.literal_dependencies before stringDependencyNames = ok result at checked
-  cases result with
-  | Ok success => cases success; exact checked
-  | Err error =>
-    repeat' dependency_step called
-    all_goals cases Result.ok_injective called
-
-end
-end Kernel.Proof.Reader
+  repeat' first
+  | (guard_cursor_call called parse.Input.literal_dependencies
+     obtain ⟨result, checked, called⟩ := bind_eq_ok called
+     change parse.Input.literal_dependencies before stringDependencyNames = ok result at checked
+     cases result with
+     | Ok success => cases success; exact checked
+     | Err error =>
+       repeat' dependency_step called
+       all_goals cases Result.ok_injective called)
+  | dependency_step called

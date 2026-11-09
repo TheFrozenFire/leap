@@ -49,7 +49,7 @@ private theorem compare_split {source a b cs p}
         · exact hpos ψ n m (he.symm ▸ hn) (he.symm ▸ hm)
 
 /-- Returning true from the generated comparison is sound for every natural branch valuation. -/
-theorem compare_sound (source : verified_arena.Arena level_ast.Univ) (a b : U32) :
+theorem compare_sound (source : verified_arena.Arena level_ast.Univ) (a b : U32) (hw : ArenaWF source) :
     ∀ cs, verified_universe.compare source a b cs = ok true →
       CompareValid source a b cs.val := by
   partial_induct verified_universe.compare
@@ -61,12 +61,12 @@ theorem compare_sound (source : verified_arena.Arena level_ast.Univ) (a b : U32)
     intro ρ n m hn hm
     exact Nat.le_of_eq (hn.functional hm)
   · obtain ⟨left, hl, h⟩ := bind_eq_ok h
-    have hl' := normalize_spec source cs a left hl
+    have hl' := normalize_spec source cs hw a left hl
     cases left with
     | none => simp at h
     | some left =>
       obtain ⟨right, hr, h⟩ := bind_eq_ok h
-      have hr' := normalize_spec source cs b right hr
+      have hr' := normalize_spec source cs hw b right hr
       cases right with
       | none => simp at h
       | some right =>
@@ -90,10 +90,10 @@ theorem compare_sound (source : verified_arena.Arena level_ast.Univ) (a b : U32)
 
 /-- The generated public inequality test is sound at every natural structural-name valuation. -/
 theorem less_or_equal_sound {names source a b u v}
-    (hu : LevelReads names source a u) (hv : LevelReads names source b v)
+    (hw : ArenaWF source) (hu : LevelReads names source a u) (hv : LevelReads names source b v)
     (h : verified_universe.less_or_equal source a b = ok true) :
     ∀ φ, ConLeche.Level.eval φ u ≤ ConLeche.Level.eval φ v := by
-  have hc := compare_sound source a b _ h
+  have hc := compare_sound source a b hw _ h
   intro φ
   have hempty : assignment [] (nameValue names φ) = nameValue names φ := by funext p; rfl
   apply hc (nameValue names φ) _ _
@@ -102,7 +102,7 @@ theorem less_or_equal_sound {names source a b u v}
 
 /-- The generated public equality test is sound at every natural valuation, including zero parameters. -/
 theorem equivalent_sound {names source a b u v}
-    (hu : LevelReads names source a u) (hv : LevelReads names source b v)
+    (hw : ArenaWF source) (hu : LevelReads names source a u) (hv : LevelReads names source b v)
     (h : verified_universe.equivalent source a b = ok true) :
     ∀ φ, ConLeche.Level.eval φ u = ConLeche.Level.eval φ v := by
   unfold verified_universe.equivalent at h
@@ -111,30 +111,30 @@ theorem equivalent_sound {names source a b u v}
   | false => simp at h
   | true =>
     intro φ
-    exact Nat.le_antisymm (less_or_equal_sound hu hv ha φ) (less_or_equal_sound hv hu h φ)
+    exact Nat.le_antisymm (less_or_equal_sound hw hu hv ha φ) (less_or_equal_sound hw hv hu h φ)
 
 /-- The universe-store inequality entry point preserves natural ordering. -/
 theorem level_le_sound {names self a b u v}
-    (hu : LevelReads names self.levels a u) (hv : LevelReads names self.levels b v)
+    (hw : UniversesWF names self) (hu : LevelReads names self.levels a u) (hv : LevelReads names self.levels b v)
     (h : term.Universes.level_le self a b = ok true) :
-    ∀ φ, ConLeche.Level.eval φ u ≤ ConLeche.Level.eval φ v := less_or_equal_sound hu hv h
+    ∀ φ, ConLeche.Level.eval φ u ≤ ConLeche.Level.eval φ v := less_or_equal_sound hw.storage hu hv h
 
 /-- The universe-store equality entry point preserves every natural valuation. -/
 theorem level_eq_sound {names self a b u v}
-    (hu : LevelReads names self.levels a u) (hv : LevelReads names self.levels b v)
+    (hw : UniversesWF names self) (hu : LevelReads names self.levels a u) (hv : LevelReads names self.levels b v)
     (h : term.Universes.level_eq self a b = ok true) :
-    ∀ φ, ConLeche.Level.eval φ u = ConLeche.Level.eval φ v := equivalent_sound hu hv h
+    ∀ φ, ConLeche.Level.eval φ u = ConLeche.Level.eval φ v := equivalent_sound hw.storage hu hv h
 
 /-- The terms inequality wrapper uses the same readable universe arena. -/
 theorem terms_level_le_sound {names self a b u v}
-    (hu : LevelReads names self.u.levels a u) (hv : LevelReads names self.u.levels b v)
+    (hw : UniversesWF names self.u) (hu : LevelReads names self.u.levels a u) (hv : LevelReads names self.u.levels b v)
     (h : universe.Terms.level_le self a b = ok true) :
-    ∀ φ, ConLeche.Level.eval φ u ≤ ConLeche.Level.eval φ v := level_le_sound hu hv h
+    ∀ φ, ConLeche.Level.eval φ u ≤ ConLeche.Level.eval φ v := level_le_sound hw hu hv h
 
 /-- The terms equality wrapper uses the same readable universe arena. -/
 theorem terms_level_eq_sound {names self a b u v}
-    (hu : LevelReads names self.u.levels a u) (hv : LevelReads names self.u.levels b v)
+    (hw : UniversesWF names self.u) (hu : LevelReads names self.u.levels a u) (hv : LevelReads names self.u.levels b v)
     (h : universe.Terms.level_eq self a b = ok true) :
-    ∀ φ, ConLeche.Level.eval φ u = ConLeche.Level.eval φ v := level_eq_sound hu hv h
+    ∀ φ, ConLeche.Level.eval φ u = ConLeche.Level.eval φ v := level_eq_sound hw hu hv h
 
 end Kernel.Proof.Levels

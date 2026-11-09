@@ -17,16 +17,16 @@ theorem MetadataLinks.mono_targets {before after : U32 → env.Decl → Prop} {i
     (h : MetadataLinks before id d) : MetadataLinks after id d := by
   unfold MetadataLinks at *
   cases hk : d.kind <;> simp only [hk] at h ⊢
-  case Inductive np ni ctors recursive all =>
+  case Inductive np ni ctors recursive reflexive nested all =>
     intro ctor member
     obtain ⟨cd, nf, present, kind⟩ := h ctor member
     exact ⟨cd, nf, growth _ _ present (by simp [MetadataTarget, kind]), kind⟩
   case Constructor parent np nf =>
-    obtain ⟨p, ni, ctors, recursive, all, present, kind, member⟩ := h
-    exact ⟨p, ni, ctors, recursive, all, growth _ _ present (by simp [MetadataTarget, kind]), kind, member⟩
+    obtain ⟨p, ni, ctors, recursive, reflexive, nested, all, present, kind, member⟩ := h
+    exact ⟨p, ni, ctors, recursive, reflexive, nested, all, growth _ _ present (by simp [MetadataTarget, kind]), kind, member⟩
   case Recursor np ni nm minors rules k parent =>
-    obtain ⟨⟨p, ctors, recursive, all, present, kind⟩, hr⟩ := h
-    refine ⟨⟨p, ctors, recursive, all, growth _ _ present (by simp [MetadataTarget, kind]), kind⟩, ?_⟩
+    obtain ⟨⟨p, ctors, recursive, reflexive, nested, all, present, kind⟩, hr⟩ := h
+    refine ⟨⟨p, ctors, recursive, reflexive, nested, all, growth _ _ present (by simp [MetadataTarget, kind]), kind⟩, ?_⟩
     intro rule member
     obtain ⟨ctor, params, present, kind⟩ := hr rule member
     exact ⟨ctor, params, growth _ _ present (by simp [MetadataTarget, kind]), kind⟩

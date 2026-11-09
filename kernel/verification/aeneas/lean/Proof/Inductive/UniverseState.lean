@@ -9,20 +9,22 @@ open Nbe
 private def SyntaxGrowth (before after : scope_backend.Storage) : Prop :=
   arenaData before.nodes <+: arenaData after.nodes ∧
   arenaData before.meta <+: arenaData after.meta ∧
-  ((arenaData before.nodes).length ≤ U32.max → (arenaData after.nodes).length ≤ U32.max)
+  (ArenaWF before.nodes → ArenaWF after.nodes ∧
+    ((arenaData before.nodes).length ≤ U32.max → (arenaData after.nodes).length ≤ U32.max))
 
 private instance : Terms.TermEffectRules (fun before after => SyntaxGrowth before.scope after.scope) where
-  refl := fun _ => ⟨List.prefix_refl _, List.prefix_refl _, fun bound => bound⟩
+  refl := fun _ => ⟨List.prefix_refl _, List.prefix_refl _, fun hw => ⟨hw, fun bound => bound⟩⟩
   trans := fun first second => ⟨first.1.trans second.1, first.2.1.trans second.2.1,
-    fun bound => second.2.2 (first.2.2 bound)⟩
+    fun hw => ⟨(second.2.2 (first.2.2 hw).1).1,
+      fun bound => (second.2.2 (first.2.2 hw).1).2 ((first.2.2 hw).2 bound)⟩⟩
   node := fun run => ⟨(Terms.node_prefix run).1, (Terms.node_prefix run).2.1,
-    fun bound => Terms.node_count_bound bound run⟩
+    fun hw => ⟨Terms.public_node_arena_wf hw run, fun bound => Terms.node_count_bound hw bound run⟩⟩
   level := by
     intro before level parameters levels result after run
     unfold term.Terms.subst_level at run
     obtain ⟨_, _, run⟩ := bind_eq_ok run
     cases Result.ok_injective run
-    exact ⟨List.prefix_refl _, List.prefix_refl _, fun bound => bound⟩
+    exact ⟨List.prefix_refl _, List.prefix_refl _, fun hw => ⟨hw, fun bound => bound⟩⟩
 
 private theorem evalLevels_hasFvar (valuation : ConLeche.Name → Nat) (expression : ConLeche.Expr) :
     (Terms.evalLevels valuation expression).hasFvar = expression.hasFvar := by
@@ -60,7 +62,7 @@ theorem constructorState_instantiate_levels {names before body parameters levels
     (R := SyntaxGrowth) run
   have levelPrefix := prefix_of_arenaExtends growth.levels
   obtain ⟨extension, invariant⟩ := inv_withTerms gate state.invariant nodes metadata levelPrefix stored.terms
-    (bound state.invariant.termStore.choose_spec.2.2.2.2)
+    ((bound state.store.terms.nodes).2 state.invariant.termStore.choose_spec.2.2.2.2)
   have actualClosed : actual.hasFvar = false := by
     rw [← evalLevels_hasFvar (fun _ => 0) actual, equivalent (fun _ => 0),
       evalLevels_hasFvar, instantiate_hasFvar]

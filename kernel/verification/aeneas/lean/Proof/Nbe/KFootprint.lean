@@ -157,7 +157,7 @@ theorem k_constructor_footprint_body (W : World) (names : verified_arena.Arena e
                 all_goals try
                   cases Result.ok_injective h
                   exact ⟨foot1.trans foot2, prefixes2, fun _ hv => by cases hv⟩
-                rename_i inp ini ctors recursive all
+                rename_i inp ini ctors recursive reflexive nested all
                 obtain ⟨first, hfirst, h⟩ := bind_eq_ok h
                 cases first with
                 | none =>

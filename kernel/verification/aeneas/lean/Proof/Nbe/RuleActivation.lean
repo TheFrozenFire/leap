@@ -260,8 +260,8 @@ theorem absentArg (activation : WorldActivates W W') {n i} (absent : AbsentArg W
 
 theorem nonrecStructure (activation : WorldActivates W W') {n} (structure_ : NonrecStructure W n) :
     NonrecStructure W' n := by
-  obtain ⟨d, np, ctors, all, declared, kind, fields⟩ := structure_
-  exact ⟨d, np, ctors, all, activation.unchanged declared (by
+  obtain ⟨d, np, ctors, reflexive, nested, all, declared, kind, fields⟩ := structure_
+  exact ⟨d, np, ctors, reflexive, nested, all, activation.unchanged declared (by
     intro np ni nm minors k parent empty; rw [kind] at empty; cases empty), kind, fields⟩
 
 theorem projStuck (activation : WorldActivates W W') {h es n i} (stuck : ProjStuck W h es n i) :

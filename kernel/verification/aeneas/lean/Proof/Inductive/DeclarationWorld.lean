@@ -223,10 +223,10 @@ theorem Insertions.former_world
     (matching : StructuralWorldMatches W names engine)
     (trace : Insertions engine.env environment declarations)
     (readings : ∀ raw ∈ declarations, ∃ ci, DeclReads engine.t engine.env raw ci)
-    (formers : ∀ raw ∈ declarations, ∃ np ni ctors recursive all,
-      raw.kind = .Inductive np ni ctors recursive all)
-    (pending : ∀ raw ∈ declarations, ∀ np ni ctors recursive all,
-      raw.kind = .Inductive np ni ctors recursive all →
+    (formers : ∀ raw ∈ declarations, ∃ np ni ctors recursive reflexive nested all,
+      raw.kind = .Inductive np ni ctors recursive reflexive nested all)
+    (pending : ∀ raw ∈ declarations, ∀ np ni ctors recursive reflexive nested all,
+      raw.kind = .Inductive np ni ctors recursive reflexive nested all →
       ∀ ctor ∈ ctors.val, lookupDecl environment ctor = ok none)
     (universes : ∀ target : World, target.node = W.node → target.level = W.level →
       target.decl = environmentDeclarations environment → DeclarationUniverseSupport target) :
@@ -252,10 +252,10 @@ theorem Insertions.former_state
     (state : ConstructorState names before)
     (trace : Insertions before.en.env environment declarations)
     (readings : ∀ raw ∈ declarations, ∃ ci, DeclReads before.en.t before.en.env raw ci)
-    (formers : ∀ raw ∈ declarations, ∃ np ni ctors recursive all,
-      raw.kind = .Inductive np ni ctors recursive all)
-    (pending : ∀ raw ∈ declarations, ∀ np ni ctors recursive all,
-      raw.kind = .Inductive np ni ctors recursive all →
+    (formers : ∀ raw ∈ declarations, ∃ np ni ctors recursive reflexive nested all,
+      raw.kind = .Inductive np ni ctors recursive reflexive nested all)
+    (pending : ∀ raw ∈ declarations, ∀ np ni ctors recursive reflexive nested all,
+      raw.kind = .Inductive np ni ctors recursive reflexive nested all →
       ∀ ctor ∈ ctors.val, lookupDecl environment ctor = ok none)
     (universes : ∀ target : World, target.node = state.world.node → target.level = state.world.level →
       target.decl = environmentDeclarations environment → DeclarationUniverseSupport target) :
@@ -275,10 +275,10 @@ theorem Insertions.former_matching
     (initial : WorldMatches state.world names before.en)
     (trace : Insertions before.en.env environment declarations)
     (readings : ∀ raw ∈ declarations, ∃ ci, DeclReads before.en.t before.en.env raw ci)
-    (formers : ∀ raw ∈ declarations, ∃ np ni ctors recursive all,
-      raw.kind = .Inductive np ni ctors recursive all)
-    (pending : ∀ raw ∈ declarations, ∀ np ni ctors recursive all,
-      raw.kind = .Inductive np ni ctors recursive all →
+    (formers : ∀ raw ∈ declarations, ∃ np ni ctors recursive reflexive nested all,
+      raw.kind = .Inductive np ni ctors recursive reflexive nested all)
+    (pending : ∀ raw ∈ declarations, ∀ np ni ctors recursive reflexive nested all,
+      raw.kind = .Inductive np ni ctors recursive reflexive nested all →
       ∀ ctor ∈ ctors.val, lookupDecl environment ctor = ok none)
     (checks : ∀ raw ∈ declarations, ∃ parameters,
       List.Forall₂ (CNameReads before.en.env) raw.params.val parameters ∧
@@ -304,7 +304,7 @@ theorem Insertions.former_matching
     simpa only [← sourceEnvironment, ← targetEnvironment] using trace.effect
   have certificates : ∀ raw ∈ declarations, InstalledDeclarationCertificates result.world raw := by
     intro raw member
-    obtain ⟨np, ni, ctors, recursive, all, kind⟩ := formers raw member
+    obtain ⟨np, ni, ctors, recursive, reflexive, nested, all, kind⟩ := formers raw member
     obtain ⟨parameters, parametersRead, ⟨checked⟩⟩ := checks raw member
     have targetParameters : List.Forall₂ (CNameReads result.world.environment) raw.params.val parameters := by
       rw [← targetEnvironment]

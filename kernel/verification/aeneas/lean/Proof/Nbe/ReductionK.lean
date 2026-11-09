@@ -90,7 +90,7 @@ theorem k_constructor_body (W : World) (names : verified_arena.Arena env.NameKey
                 all_goals try
                   cases Result.ok_injective h
                   exact ⟨G2, Δ2, hg12, hfg12, hinv2, hx12, fun opt hop _ hr => by cases hop; cases hr⟩
-                rename_i inp ini ctors recursive all
+                rename_i inp ini ctors recursive reflexive nested all
                 obtain ⟨first, hfirst, h⟩ := bind_eq_ok h
                 cases first with
                 | none =>

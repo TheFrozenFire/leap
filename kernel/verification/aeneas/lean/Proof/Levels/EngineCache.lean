@@ -57,7 +57,7 @@ theorem engine_level_eq_spec {names self a b u v answer self'}
       have he : answer = true → ∀ φ, ConLeche.Level.eval φ u = ConLeche.Level.eval φ v := by
         intro ht
         subst answer
-        exact level_eq_sound hu hv hr
+        exact level_eq_sound ha hu hv hr
       refine ⟨rfl, ?_, he⟩
       exact insertLevelEq_wf hw hx hy (fun ht φ => (hxy φ).mpr (he ht φ))
         (fun hx0 hy0 =>

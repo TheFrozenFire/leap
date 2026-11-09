@@ -103,7 +103,7 @@ theorem abstract_free_invariants {t t' env locals e x var ty depth result}
     have hw' := node_wf hi hw (.free hl) hn
     have hc' := hc.node (.free hl) hn
     have hf' := hf.node hn
-    have hg := node_spec (env := env) (.free hl) hn
+    have hg := node_spec (env := env) hw.nodes (.free hl) hn
     have ht := hf'.target hg.2
     obtain ⟨⟨out, final⟩, hclose, h⟩ := bind_eq_ok h
     obtain ⟨_, _, h⟩ := bind_eq_ok h

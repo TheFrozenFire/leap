@@ -1,5 +1,4 @@
 import Proof.Terms.LeafFlags
-import Proof.Terms.Apps
 
 open Aeneas Aeneas.Std Result Kernel.Proof.Spec Proof.Fixpoint
 open Kernel.Proof.Levels (NamesInjective)
@@ -33,16 +32,21 @@ theorem import_node_spec {t env locals node x result t'}
   cases node <;> dsimp only at hc
   all_goals
     have hw' := storage_node_wf hw hr hleaf hc
-    have hs := storage_node_spec hr hc
+    have hs := storage_node_spec hw.nodes hr hc
     refine ⟨hw', ⟨hs.1, .refl _, .refl _⟩, hs.2 result ?_⟩
     cases ho : out.1 <;> simp_all [core.option.Option.expect, Result.ofOption]
 
 /-- Application construction preserves the store invariant. -/
 theorem app_wf {t env locals f a F A result t'}
-    (hi : NamesInjective env.name_keys) (hw : TermsWF t env locals)
+    (hw : TermsWF t env locals)
     (hf : ExprReads t env locals f F) (ha : ExprReads t env locals a A)
-    (h : term.Terms.app t f a = ok (result, t')) : TermsWF t' env locals :=
-  node_wf hi hw (.app hf ha) h
+    (h : term.Terms.app t f a = ok (result, t')) : TermsWF t' env locals := by
+  unfold term.Terms.app term.Terms.node scope_backend.Storage.construct at h
+  obtain ⟨out, hc, h⟩ := bind_eq_ok h
+  obtain ⟨leaf, _, hc⟩ := bind_eq_ok hc
+  obtain ⟨index, _, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact storage_node_wf hw (.app hf ha) trivial hc
 
 /-- Repeated application preserves the invariant throughout its allocation loop. -/
 theorem apps_loop_wf (env : env.Environment) (locals : U32 → Option ConLeche.Expr)
@@ -65,8 +69,8 @@ theorem apps_loop_wf (env : env.Environment) (locals : U32 → Option ConLeche.E
       obtain ⟨⟨f', next⟩, hc, h⟩ := bind_eq_ok h
       have helem : iter.slice[iter.i]'hlt = iter.slice.val[iter.i]'hlt := rfl
       rw [helem] at hc
-      obtain ⟨hg, hr⟩ := app_spec hf ha hc
-      exact ih _ next f' result t' _ _ (app_wf hi hw hf ha hc) hr
+      obtain ⟨hg, hr⟩ := node_spec hw.nodes (.app hf ha) hc
+      exact ih _ next f' result t' _ _ (app_wf hw hf ha hc) hr
         (has.imp fun _ _ h => h.mono hg) h
   · cases Result.ok_injective hn
     cases Result.ok_injective h
@@ -92,7 +96,7 @@ theorem reserve_spec {t env locals t' n} (hw : TermsWF t env locals)
   cases Result.ok_injective h
   have hnodes := arena_reserve hn
   have hmeta := arena_reserve hm
-  exact ⟨hw.transport hnodes hmeta rfl,
+  exact ⟨hw.transport (arena_reserve_eq hn) (arena_reserve_eq hm) rfl,
     ⟨fun _ _ hi => by simpa only [hnodes] using hi, .refl _, .refl _⟩⟩
 
 end Kernel.Proof.Terms

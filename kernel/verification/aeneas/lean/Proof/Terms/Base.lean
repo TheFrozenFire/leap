@@ -48,9 +48,9 @@ theorem base_append_data {α : Type} {a b : storage.Base α} {tail rest : alloc.
         exact (List.append_assoc (show List α from flat.pages) flat.tail.val tail.val).symm
       · simp_all
 
-/-- Reserving capacity leaves the physical base's logical contents unchanged. -/
-theorem base_reserve_data {α : Type} {a b : storage.Base α} {n}
-    (h : storage.Base.reserve a n = ok b) : baseData b = baseData a := by
+/-- Capacity reservation preserves the complete base representation. -/
+theorem base_reserve_eq {α : Type} {a b : storage.Base α} {n}
+    (h : storage.Base.reserve a n = ok b) : b = a := by
   unfold storage.Base.reserve at h
   cases hf : a.flat with
   | none =>
@@ -60,7 +60,8 @@ theorem base_reserve_data {α : Type} {a b : storage.Base α} {n}
     split at hv
     · cases Result.ok_injective hv
       cases Result.ok_injective h
-      simp [baseData, hf]
+      cases a
+      simp_all
     · simp_all
   | some flat =>
     simp only [hf] at h
@@ -69,8 +70,79 @@ theorem base_reserve_data {α : Type} {a b : storage.Base α} {n}
     split at hv
     · cases Result.ok_injective hv
       cases Result.ok_injective h
-      simp [baseData, hf]
+      cases a
+      simp_all
     · simp_all
+
+/-- Reserving capacity preserves every frozen logical slot. -/
+theorem base_reserve_data {α : Type} {a b : storage.Base α} {n}
+    (h : storage.Base.reserve a n = ok b) : baseData b = baseData a :=
+  congrArg baseData (base_reserve_eq h)
+
+/-- Freezing an append suffix preserves the base representation. The generated
+checked addition supplies the length bound for the combined allocation. -/
+theorem base_append_wf {α : Type} {a b : storage.Base α} {tail rest : alloc.vec.Vec α}
+    (hw : BaseWF a) (h : storage.Base.append a tail = ok (b, rest)) : BaseWF b := by
+  unfold storage.Base.append at h
+  obtain ⟨length, hl, h⟩ := bind_eq_ok h
+  have hs := UScalar.add_equiv a.len (alloc.vec.Vec.len tail)
+  rw [hl] at hs
+  have hlength : length.val = a.len.val + tail.val.length := by
+    simpa only [alloc.vec.Vec.len_val] using hs.2.1
+  cases hf : a.flat with
+  | none =>
+    have ha : a.len.val = a.values.val.length := by simpa only [baseData, hf] using hw.length
+    simp only [hf, bind_ok, alloc.vec.Vec.is_empty] at h
+    dsimp! only at h
+    split at h
+    · next hempty =>
+      cases Result.ok_injective h
+      have he : a.values.val = [] := by simpa only [List.isEmpty_iff] using hempty
+      refine ⟨?_, trivial⟩
+      simp only [baseData, core.mem.swap]
+      simp only [he, List.length_nil] at ha
+      omega
+    · obtain ⟨⟨values, tail'⟩, hv, h⟩ := bind_eq_ok h
+      unfold alloc.vec.Vec.append at hv
+      split at hv
+      · cases Result.ok_injective hv
+        cases Result.ok_injective h
+        refine ⟨?_, trivial⟩
+        simp only [baseData, alloc.vec.Vec.from_val, List.length_append]
+        omega
+      · simp_all
+  | some flat =>
+    have hp := hw.layout
+    simp only [hf] at hp
+    have ha := hw.length
+    simp only [baseData, hf] at ha
+    change a.len.val = ((show List α from flat.pages) ++ flat.tail.val).length at ha
+    rw [List.length_append] at ha
+    simp only [hf, bind_ok, alloc.vec.Vec.is_empty] at h
+    dsimp! only at h
+    split at h
+    · next hempty =>
+      cases Result.ok_injective h
+      have he : flat.tail.val = [] := by simpa only [List.isEmpty_iff] using hempty
+      refine ⟨?_, hp⟩
+      simp only [baseData, core.mem.swap]
+      change length.val = ((show List α from flat.pages) ++ tail.val).length
+      rw [List.length_append]
+      change a.len.val = (show List α from flat.pages).length + flat.tail.val.length at ha
+      have haz : a.len.val = (show List α from flat.pages).length := by
+        simpa only [he, List.length_nil, Nat.add_zero] using ha
+      exact hlength.trans (congrArg (fun size => size + tail.val.length) haz)
+    · obtain ⟨⟨values, tail'⟩, hv, h⟩ := bind_eq_ok h
+      unfold alloc.vec.Vec.append at hv
+      split at hv
+      · cases Result.ok_injective hv
+        cases Result.ok_injective h
+        refine ⟨?_, hp⟩
+        simp only [baseData, alloc.vec.Vec.from_val]
+        change length.val = ((show List α from flat.pages) ++ (flat.tail.val ++ tail.val)).length
+        rw [List.length_append, List.length_append]
+        omega
+      · simp_all
 
 /-- Successful truncation retains the logical prefix, including packed pages.
 The checked subtraction rejects truncation below the immutable packed prefix. -/

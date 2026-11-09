@@ -54,7 +54,7 @@ theorem RuleSequence.reads {m out : native.Match} {xs ys : List env.Rule}
           | rule hname hbody =>
             cases head' with
             | rule hname' hbody' =>
-              have hnm := match_name_reads hname hname' hn
+              have hnm := match_name_reads hi.actualStorage hi.referenceStorage hname hname' hn
               have hexpr := child.reads hi he hl hbody hbody' us hu
               obtain ⟨he', hl'⟩ := child.graph [] he hl
               have hi' := hi.frame child.growth.1.frame

@@ -6,7 +6,7 @@ open Aeneas Aeneas.Std Result Kernel.Proof.Spec Proof.Fixpoint
 namespace Kernel.Proof.Terms
 
 /-- The spine traversal collects arguments in reverse order after its accumulator. -/
-theorem spine_loop_spec {t env locals} :
+theorem spine_loop_spec {t env locals} (storage : ArenaWF t.scope.nodes) :
     ∀ e args head out x xs, ArgsWF args → ExprReads t env locals e x →
       List.Forall₂ (ExprReads t env locals) (argsData args) xs →
       verified_structural.spine_loop t.scope.nodes e args = ok (head, out) →
@@ -18,7 +18,7 @@ theorem spine_loop_spec {t env locals} :
   simp only [lift, bind_ok] at h
   obtain ⟨node, hn, h⟩ := bind_eq_ok h
   obtain ⟨flag, hf, h⟩ := bind_eq_ok h
-  have hi : (arenaData t.scope.nodes)[e.val]? = some node := by simpa using node_index hn
+  have hi : (arenaData t.scope.nodes)[e.val]? = some node := by simpa using node_index hn storage
   obtain ⟨stored, hs, hx⟩ := exprReads_node hr
   have he : node = stored := Option.some.inj (hi.symm.trans hs)
   subst node
@@ -29,7 +29,7 @@ theorem spine_loop_spec {t env locals} :
   | true =>
     simp only [lift, bind_ok] at h
     obtain ⟨node, hn, h⟩ := bind_eq_ok h
-    have hi : (arenaData t.scope.nodes)[e.val]? = some node := by simpa using node_index hn
+    have hi : (arenaData t.scope.nodes)[e.val]? = some node := by simpa using node_index hn storage
     have he : node = stored := Option.some.inj (hi.symm.trans hs)
     subst node
     cases hx <;> simp_all
@@ -44,6 +44,7 @@ theorem spine_loop_spec {t env locals} :
 
 /-- The public spine query returns the con-leche head and its arguments in application order. -/
 theorem spine_spec {t env locals e x head args}
+    (storage : ArenaWF t.scope.nodes)
     (hr : ExprReads t env locals e x)
     (h : term.Terms.spine t e = ok (head, args)) :
     ArgsWF args ∧ ExprReads t env locals head x.getAppFn ∧
@@ -56,7 +57,7 @@ theorem spine_spec {t env locals e x head args}
   obtain ⟨result, hv, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
   obtain ⟨hw, he⟩ := args_new_spec hn
-  obtain ⟨hw', hh, ha⟩ := spine_loop_spec e empty head collected x [] hw hr
+  obtain ⟨hw', hh, ha⟩ := spine_loop_spec storage e empty head collected x [] hw hr
     (by rw [he]; exact .nil) hs
   obtain ⟨hw'', hv⟩ := args_reverse_spec hw' hv
   refine ⟨hw'', hh, ?_⟩

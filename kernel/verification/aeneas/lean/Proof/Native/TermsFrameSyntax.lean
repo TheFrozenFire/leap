@@ -324,7 +324,7 @@ theorem match_expr_terms {t t' : term.Terms} {e locals a expr}
     | (guard_cursor_bind call
        obtain ⟨value, equation, call⟩ := bind_eq_ok call
        first
-       | (have hf := match_expr_loop_frame _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ equation
+       | (have hf := match_expr_loop_frame _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ equation
           have replay := match_expr_loop_terms levels _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ equation ha
             (by
               intro p hp

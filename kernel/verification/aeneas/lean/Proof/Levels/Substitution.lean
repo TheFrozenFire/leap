@@ -118,7 +118,7 @@ theorem substitute_spec {names ps args ks vs}
       rw [verified_level_subst.substitute.eq_def] at h
       simp only [lift, bind_ok] at h
       obtain ⟨node, hget, h⟩ := bind_eq_ok h
-      have hn := arena_get hget
+      have hn := arena_get hget hw.storage
       simp only [U32.cast_Usize_val_eq, hi, Option.some.injEq] at hn
       subst node
       simp only [bind_ok] at h
@@ -134,7 +134,7 @@ theorem substitute_spec {names ps args ks vs}
       rw [verified_level_subst.substitute.eq_def] at h
       simp only [lift, bind_ok] at h
       obtain ⟨node, hget, h⟩ := bind_eq_ok h
-      have hnode := arena_get hget
+      have hnode := arena_get hget hw.storage
       simp only [U32.cast_Usize_val_eq, hi, Option.some.injEq] at hnode
       subst node
       simp only [Aeneas.Std.bind_assoc] at h
@@ -164,7 +164,7 @@ theorem substitute_spec {names ps args ks vs}
       rw [verified_level_subst.substitute.eq_def] at h
       simp only [lift, bind_ok] at h
       obtain ⟨node, hget, h⟩ := bind_eq_ok h
-      have hnode := arena_get hget
+      have hnode := arena_get hget hw.storage
       simp only [U32.cast_Usize_val_eq, hi, Option.some.injEq] at hnode
       subst node
       simp only [Aeneas.Std.bind_assoc] at h
@@ -184,7 +184,7 @@ theorem substitute_spec {names ps args ks vs}
         simp only [Aeneas.Std.bind_assoc, bind_ok] at h
         obtain ⟨⟨r, final, hints''⟩, ht, h⟩ := bind_eq_ok h
         cases Result.ok_injective h
-        have ht' := intern_spec (.succ hw') ht
+        have ht' := intern_spec hs'.1.storage (.succ hw') ht
         refine ⟨intern_wf hs'.1 (.succ hw') ht, hs'.2.1.trans ht'.1, ?_⟩
         intro i hi'
         refine ⟨.succ w, ht'.2.1 i hi', ?_⟩
@@ -197,7 +197,7 @@ theorem substitute_spec {names ps args ks vs}
       rw [verified_level_subst.substitute.eq_def] at h
       simp only [lift, bind_ok] at h
       obtain ⟨node, hget, h⟩ := bind_eq_ok h
-      have hnode := arena_get hget
+      have hnode := arena_get hget hw.storage
       simp only [U32.cast_Usize_val_eq, hi, Option.some.injEq] at hnode
       subst node
       simp only [bind_ok] at h
@@ -228,7 +228,7 @@ theorem substitute_spec {names ps args ks vs}
         | some b =>
           obtain ⟨z, hz, hez⟩ := ht'.2.2 b rfl
           have hw'' := hw'.mono (.refl _) ht'.2.1
-          have hc := make_max_spec ht'.1.zero_reads hw'' hz h
+          have hc := make_max_spec ht'.1.storage ht'.1.zero_reads hw'' hz h
           refine ⟨make_max_wf ht'.1 hw'' hz h,
             hs'.2.1.trans (ht'.2.1.trans hc.1), ?_⟩
           intro i hi'
@@ -244,7 +244,7 @@ theorem substitute_spec {names ps args ks vs}
       rw [verified_level_subst.substitute.eq_def] at h
       simp only [lift, bind_ok] at h
       obtain ⟨node, hget, h⟩ := bind_eq_ok h
-      have hnode := arena_get hget
+      have hnode := arena_get hget hw.storage
       simp only [U32.cast_Usize_val_eq, hi, Option.some.injEq] at hnode
       subst node
       simp only [bind_ok] at h
@@ -275,7 +275,7 @@ theorem substitute_spec {names ps args ks vs}
         | some b =>
           obtain ⟨z, hz, hez⟩ := ht'.2.2 b rfl
           have hw'' := hw'.mono (.refl _) ht'.2.1
-          have hc := make_imax_spec ht'.1.zero_reads hw'' hz h
+          have hc := make_imax_spec ht'.1.storage ht'.1.zero_reads hw'' hz h
           refine ⟨make_imax_wf ht'.1 hw'' hz h,
             hs'.2.1.trans (ht'.2.1.trans hc.1), ?_⟩
           intro i hi'

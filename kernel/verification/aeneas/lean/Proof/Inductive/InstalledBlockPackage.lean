@@ -140,8 +140,8 @@ def InstalledBlock.source {W} : InstalledBlock W → Block
 
 /-- IND3's block export for a world: every stored type former reads as a former of some installed block's source. -/
 def InstalledBlocksExport (W : World) : Prop :=
-  ∀ handle raw np ni ctors recursive all, lookupDecl W.environment handle = ok (some raw) →
-    raw.kind = .Inductive np ni ctors recursive all →
+  ∀ handle raw np ni ctors recursive reflexive nested all, lookupDecl W.environment handle = ok (some raw) →
+    raw.kind = .Inductive np ni ctors recursive reflexive nested all →
     ∃ b : InstalledBlock W, ∃ i ∈ b.source.formers, ∃ i', DeclarationReading W.terms W.environment raw (.former i') ∧
       i'.signature = i.signature
 

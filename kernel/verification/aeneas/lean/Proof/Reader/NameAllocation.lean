@@ -35,7 +35,8 @@ theorem NamesCoherent.append {before after : env.Environment} {key : env.NameKey
     (hn : arenaData after.names = arenaData before.names ++ [text])
     (hi : after.name_intern.contents = before.name_intern.contents.put key fresh)
     (hd : after.name_map.contents = before.name_map.contents.put text fresh)
-    (hr : NameReads after.name_keys fresh n) : NamesCoherent after := by
+    (hr : NameReads after.name_keys fresh n)
+    (hkw : ArenaWF after.name_keys) (hnw : ArenaWF after.names) : NamesCoherent after := by
   have hext : ArenaExtends before.name_keys after.name_keys := by
     apply arenaExtends_of_prefix
     rw [hk]
@@ -47,7 +48,7 @@ theorem NamesCoherent.append {before after : env.Environment} {key : env.NameKey
   have oldFresh : (arenaData before.name_keys)[fresh.val]? = none := by
     simp [hf]
   have hfNames : fresh.val = (arenaData before.names).length := hf.trans hw.aligned.symm
-  refine ⟨hext _ _ hw.root, by simp [hk, hn, hw.aligned], ?_, ?_, ?_, ?_⟩
+  refine ⟨hext _ _ hw.root, by simp [hk, hn, hw.aligned], ?_, ?_, ?_, ?_, hkw, hnw⟩
   · intro q id
     rw [hi, hk, name_arena_append_lookup hf]
     by_cases hq : q = key
@@ -168,13 +169,14 @@ theorem map_entry_effect {K V S A H : Type} {eq : core.cmp.Eq K}
 
 /-- Changes to map representation and declaration storage preserve coherence when every relevant lookup and arena slot is unchanged. -/
 theorem NamesCoherent.congr {before after : env.Environment} (hw : NamesCoherent before)
-    (hk : arenaData after.name_keys = arenaData before.name_keys)
-    (hn : arenaData after.names = arenaData before.names)
+    (hk : after.name_keys = before.name_keys)
+    (hn : after.names = before.names)
     (hi : ∀ key, after.name_intern.contents.lookup key = before.name_intern.contents.lookup key)
     (hd : ∀ text, after.name_map.contents.lookup text = before.name_map.contents.lookup text) :
     NamesCoherent after := by
-  have hext : ArenaExtends before.name_keys after.name_keys := fun _ _ h => hk ▸ h
-  refine ⟨by simpa [hk] using hw.root, by simpa [hk, hn] using hw.aligned, ?_, ?_, ?_, ?_⟩
+  have hext : ArenaExtends before.name_keys after.name_keys := fun _ _ h => by simpa only [hk] using h
+  refine ⟨by simpa [hk] using hw.root, by simpa [hk, hn] using hw.aligned, ?_, ?_, ?_, ?_,
+    by simpa only [hk] using hw.storage, by simpa only [hn] using hw.displayStorage⟩
   · intro key id; simpa [hi, hk] using hw.intern key id
   · intro id key hg
     obtain ⟨n, hr⟩ := hw.readable id key (by simpa [hk] using hg)
@@ -246,8 +248,13 @@ private theorem name_commit_spec {before after : env.Environment} {key : env.Nam
   cases Result.ok_injective h
   have he := Levels.arena_push_extends hk
   have hread := (hr.mono he).at_handle (id := id) (by rw [Levels.arena_push hk, hf]; simp)
+  have hbound : (arenaData before.name_keys).length < Usize.max := by
+    rw [← hf]
+    scalar_tac
+  have hkw := Levels.ArenaWF.push hw.storage hk hbound
+  have hnw := Levels.ArenaWF.push hw.displayStorage hn (by simpa [hw.aligned] using hbound)
   exact ⟨hw.append hf ha (Levels.arena_push hk) (Levels.arena_push hn) hb
-    (by rw [map_insert_contents display_eq_spec hd, contents]) hread, he, hread⟩
+    (by rw [map_insert_contents display_eq_spec hd, contents]) hread hkw hnw, he, hread⟩
 
 /-- Name interning preserves coherent structural identity and reads the requested component. -/
 theorem intern_name_spec {before after : env.Environment} {key : env.NameKey}
@@ -267,7 +274,7 @@ theorem intern_name_spec {before after : env.Environment} {key : env.NameKey}
   clear h
   obtain ⟨fresh, hf, h⟩ := step
   have hfresh : fresh.val = (arenaData before.name_keys).length :=
-    (name_length_cast hc hf).trans ((Levels.arena_len hlen).trans hw.aligned)
+    (name_length_cast hc hf).trans ((Levels.arena_len hlen hw.displayStorage.base).trans hw.aligned)
   have step := bind_eq_ok h
   clear h
   obtain ⟨⟨entry, back⟩, he, h⟩ := step

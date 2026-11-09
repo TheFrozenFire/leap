@@ -7,12 +7,17 @@ namespace Kernel.Proof.Terms
 /-- A store property preserved by constructors and updates that retain node contents and hint routing. -/
 class RequestInvariant (P : scope_backend.Storage → Prop) : Prop where
   node : ∀ {s node leaf hints out}, P s → scope_backend.Storage.node s node leaf hints = ok out → P out.2
-  frame : ∀ {s s'}, P s → HintFrame s s' → arenaData s'.nodes = arenaData s.nodes → P s'
+  frame : ∀ {s s'}, P s → HintFrame s s' → s'.nodes = s.nodes → P s'
 
 instance canonicalRequestInvariant (node index) :
     RequestInvariant (fun s => CanonicalRepresentative s node index) where
   node := fun hc h => hc.storage_node h
-  frame := fun hc hf _ => hc.hint_frame hf
+  frame := fun hc hf nodes => hc.hint_frame hf (by simpa only [nodes] using hc.storage)
+
+/-- Constructor requests and exact arena frames preserve physical syntax validity. -/
+instance arenaRequestInvariant : RequestInvariant (fun s => ArenaWF s.nodes) where
+  node := fun hw h => storage_node_arena_wf hw h
+  frame := fun hw _ nodes => by simpa only [nodes] using hw
 
 variable {P : scope_backend.Storage → Prop} [RequestInvariant P]
 
@@ -208,5 +213,15 @@ instance canonicalScopeEffects (node index) : EffectRules
 instance canonicalTermEffects (node index) : TermEffectRules
     (fun t t' => CanonicalRepresentative t.scope node index → CanonicalRepresentative t'.scope node index) :=
   requestTermEffects (P := fun s => CanonicalRepresentative s node index)
+
+/-- Physical syntax validity is a compositional scope effect. -/
+instance arenaScopeEffects : EffectRules
+    (fun s s' => ArenaWF s.nodes → ArenaWF s'.nodes) :=
+  requestEffects (P := fun s => ArenaWF s.nodes)
+
+/-- Physical syntax validity is a compositional term-construction effect. -/
+instance arenaTermEffects : TermEffectRules
+    (fun t t' => ArenaWF t.scope.nodes → ArenaWF t'.scope.nodes) :=
+  requestTermEffects (P := fun s => ArenaWF s.nodes)
 
 end Kernel.Proof.Terms

@@ -96,7 +96,7 @@ theorem unit_orientation {W : World} {Δ : Ctx} {n ctor e j : U32}
     {d cd : DeclInfo} {ctors all : alloc.vec.Vec U32}
     (hd : W.decl n = some d) (ht : d.ty = e) (hparams : d.params = [])
     (hn : W.node e = some (.Sort j)) (hl : W.level j = some Lvl.zero.succ)
-    (hk : d.kind = .Inductive 0#usize 0#usize ctors false all)
+    (hk : d.kind = .Inductive 0#usize 0#usize ctors false reflexive nested all)
     (hc : ctors.val = [ctor]) (hcd : W.decl ctor = some cd)
     (hck : cd.kind = .Constructor n 0#usize 0#usize) :
     let a := CVal.rigidVar 0 (.neutral (.const n [] .Inductive) [])
@@ -112,7 +112,7 @@ theorem unit_orientation {W : World} {Δ : Ctx} {n ctor e j : U32}
     · simp [IsTypeV, CVal.rigidVar]
     · exact .vNeutral .headRigid .spineNil
     · exact .whnfRefl
-    · exact ⟨d, 0#usize, ctors, all, hd, hk, by simp [hc]⟩
+    · exact ⟨d, 0#usize, ctors, reflexive, nested, all, hd, hk, by simp [hc]⟩
     · exact hd
     · exact hk
     · simp [hc]

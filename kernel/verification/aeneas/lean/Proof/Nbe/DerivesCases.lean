@@ -338,7 +338,7 @@ structure DerivesCases (W : World) (M : Ctx → Form → Prop) : Prop where
       Derives W Δ (.sameFamily A E) →
       M Δ (.sameFamily A E) →
       M Δ (.quotCheck n (l :: us) pre m)
-  kCtor : ∀ {Δ induct np m ty i ls ci tes targs id inp ini ctors recursive all ctor cc c ct},
+  kCtor : ∀ {Δ induct np m ty i ls ci tes targs id inp ini ctors recursive reflexive nested all ctor cc c ct},
       Derives W Δ (.vtype .io m ty) →
       M Δ (.vtype .io m ty) →
       Derives W Δ (.whnf ty (.neutral (.const i ls ci) tes)) →
@@ -347,7 +347,7 @@ structure DerivesCases (W : World) (M : Ctx → Form → Prop) : Prop where
       appArgs tes = some targs →
       np ≤ targs.length →
       W.decl i = some id →
-      id.kind = .Inductive inp ini ctors recursive all →
+      id.kind = .Inductive inp ini ctors recursive reflexive nested all →
       ctors.val.head? = some ctor →
       W.Named ctor ls cc →
       Derives W Δ (.applyElims cc (appElims (targs.take np)) c) →
@@ -357,7 +357,7 @@ structure DerivesCases (W : World) (M : Ctx → Form → Prop) : Prop where
       Derives W Δ (.conv ct (.neutral (.const i ls ci) tes)) →
       M Δ (.conv ct (.neutral (.const i ls ci) tes)) →
       M Δ (.kCtor induct np m c)
-  structEta : ∀ {Δ induct m ty ls ci tes targs d params ni ctors recursive all ctor cd cparent cparams fields cc r0 r},
+  structEta : ∀ {Δ induct m ty ls ci tes targs d params ni ctors recursive reflexive nested all ctor cd cparent cparams fields cc r0 r},
       NonrecStructure W induct →
       m.IsNeutral →
       Derives W Δ (.vtype .io m ty) →
@@ -368,7 +368,7 @@ structure DerivesCases (W : World) (M : Ctx → Form → Prop) : Prop where
       Derives W Δ (.etaProp (.neutral (.const induct ls ci) tes) induct ls targs) →
       M Δ (.etaProp (.neutral (.const induct ls ci) tes) induct ls targs) →
       W.decl induct = some d →
-      d.kind = .Inductive params ni ctors recursive all →
+      d.kind = .Inductive params ni ctors recursive reflexive nested all →
       ctors.val[0]? = some ctor →
       W.decl ctor = some cd →
       cd.kind = .Constructor cparent cparams fields →
@@ -400,9 +400,9 @@ structure DerivesCases (W : World) (M : Ctx → Form → Prop) : Prop where
       Derives W Δ (.etaFields m induct (f + 1) fields acc' r) →
       M Δ (.etaFields m induct (f + 1) fields acc' r) →
       M Δ (.etaFields m induct f fields acc r)
-  proofOnly : ∀ {Δ induct us targs d params ni ctors recursive all ctor T0 T},
+  proofOnly : ∀ {Δ induct us targs d params ni ctors recursive reflexive nested all ctor T0 T},
       W.decl induct = some d →
-      d.kind = .Inductive params ni ctors recursive all →
+      d.kind = .Inductive params ni ctors recursive reflexive nested all →
       ctors.val[0]? = some ctor →
       params.val ≤ targs.length →
       Derives W Δ (.constType ctor us T0) →
@@ -677,7 +677,7 @@ structure DerivesCases (W : World) (M : Ctx → Form → Prop) : Prop where
       Derives W Δ (.etaConv y x) →
       M Δ (.etaConv y x) →
       M Δ (.conv x y)
-  convUnit : ∀ {Δ x y t i is tes d np ni ctors recursive all ctor cd cparent cparams ty dir},
+  convUnit : ∀ {Δ x y t i is tes d np ni ctors recursive reflexive nested all ctor cd cparent cparams ty dir},
       ¬ IsTypeV x →
       ¬ IsTypeV y →
       Derives W Δ (.vtype .io x t) →
@@ -686,7 +686,7 @@ structure DerivesCases (W : World) (M : Ctx → Form → Prop) : Prop where
       M Δ (.whnf t (.neutral (.const i is .Inductive) tes)) →
       NonrecStructure W i →
       W.decl i = some d →
-      d.kind = .Inductive np ni ctors recursive all →
+      d.kind = .Inductive np ni ctors recursive reflexive nested all →
       ctors.val[0]? = some ctor →
       W.decl ctor = some cd →
       cd.kind = .Constructor cparent cparams 0#usize →
@@ -1232,12 +1232,12 @@ structure DerivesCases (W : World) (M : Ctx → Form → Prop) : Prop where
       Derives W Δ (.isProp st b) →
       M Δ (.isProp st b) →
       M Δ (.projProp .full st b)
-  projType : ∀ {Δ g s st n i ls cs ses sargs d params indices ctors ctor recursive all prop T0 T1 T2 P τ},
+  projType : ∀ {Δ g s st n i ls cs ses sargs d params indices ctors ctor recursive reflexive nested all prop T0 T1 T2 P τ},
       Derives W Δ (.whnf st (.neutral (.const n ls cs) ses)) →
       M Δ (.whnf st (.neutral (.const n ls cs) ses)) →
       appArgs ses = some sargs →
       W.decl n = some d →
-      d.kind = .Inductive params indices ctors recursive all →
+      d.kind = .Inductive params indices ctors recursive reflexive nested all →
       ctors.val = [ctor] →
       sargs.length = params.val + indices.val →
       Derives W Δ (.projProp g (.neutral (.const n ls cs) ses) prop) →

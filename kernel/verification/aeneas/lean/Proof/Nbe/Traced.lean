@@ -319,14 +319,14 @@ inductive DerivesT (W : World) (tr : Trace) : Ctx → Form → Nat → Prop
       DerivesT W tr Δ (.sameFamily A E) nd3 →
       tr.deps nd = insert nd3 (insert nd2 (insert nd1 ∅)) →
       DerivesT W tr Δ (.quotCheck n (l :: us) pre m) nd
-  | kCtor {Δ induct np m ty i ls ci tes targs id inp ini ctors recursive all ctor cc c ct nd1 nd2 nd3 nd4 nd5 nd} :
+  | kCtor {Δ induct np m ty i ls ci tes targs id inp ini ctors recursive reflexive nested all ctor cc c ct nd1 nd2 nd3 nd4 nd5 nd} :
       DerivesT W tr Δ (.vtype .io m ty) nd1 →
       DerivesT W tr Δ (.whnf ty (.neutral (.const i ls ci) tes)) nd2 →
       i = induct →
       appArgs tes = some targs →
       np ≤ targs.length →
       W.decl i = some id →
-      id.kind = .Inductive inp ini ctors recursive all →
+      id.kind = .Inductive inp ini ctors recursive reflexive nested all →
       ctors.val.head? = some ctor →
       W.Named ctor ls cc →
       DerivesT W tr Δ (.applyElims cc (appElims (targs.take np)) c) nd3 →
@@ -334,7 +334,7 @@ inductive DerivesT (W : World) (tr : Trace) : Ctx → Form → Nat → Prop
       DerivesT W tr Δ (.conv ct (.neutral (.const i ls ci) tes)) nd5 →
       tr.deps nd = insert nd5 (insert nd4 (insert nd3 (insert nd2 (insert nd1 ∅)))) →
       DerivesT W tr Δ (.kCtor induct np m c) nd
-  | structEta {Δ induct m ty ls ci tes targs d params ni ctors recursive all ctor cd cparent cparams fields cc r0 r nd1 nd2 nd3 nd4 nd5 nd} :
+  | structEta {Δ induct m ty ls ci tes targs d params ni ctors recursive reflexive nested all ctor cd cparent cparams fields cc r0 r nd1 nd2 nd3 nd4 nd5 nd} :
       NonrecStructure W induct →
       m.IsNeutral →
       DerivesT W tr Δ (.vtype .io m ty) nd1 →
@@ -342,7 +342,7 @@ inductive DerivesT (W : World) (tr : Trace) : Ctx → Form → Nat → Prop
       appArgs tes = some targs →
       DerivesT W tr Δ (.etaProp (.neutral (.const induct ls ci) tes) induct ls targs) nd3 →
       W.decl induct = some d →
-      d.kind = .Inductive params ni ctors recursive all →
+      d.kind = .Inductive params ni ctors recursive reflexive nested all →
       ctors.val[0]? = some ctor →
       W.decl ctor = some cd →
       cd.kind = .Constructor cparent cparams fields →
@@ -371,9 +371,9 @@ inductive DerivesT (W : World) (tr : Trace) : Ctx → Form → Nat → Prop
       DerivesT W tr Δ (.etaFields m induct (f + 1) fields acc' r) nd3 →
       tr.deps nd = insert nd3 (insert nd2 (insert nd1 ∅)) →
       DerivesT W tr Δ (.etaFields m induct f fields acc r) nd
-  | proofOnly {Δ induct us targs d params ni ctors recursive all ctor T0 T nd1 nd2 nd3 nd} :
+  | proofOnly {Δ induct us targs d params ni ctors recursive reflexive nested all ctor T0 T nd1 nd2 nd3 nd} :
       W.decl induct = some d →
-      d.kind = .Inductive params ni ctors recursive all →
+      d.kind = .Inductive params ni ctors recursive reflexive nested all →
       ctors.val[0]? = some ctor →
       params.val ≤ targs.length →
       DerivesT W tr Δ (.constType ctor us T0) nd1 →
@@ -596,14 +596,14 @@ inductive DerivesT (W : World) (tr : Trace) : Ctx → Form → Nat → Prop
       DerivesT W tr Δ (.etaConv y x) nd1 →
       tr.deps nd = insert nd1 ∅ →
       DerivesT W tr Δ (.conv x y) nd
-  | convUnit {Δ x y t i is tes d np ni ctors recursive all ctor cd cparent cparams ty dir nd1 nd2 nd3 nd4 nd5 nd} :
+  | convUnit {Δ x y t i is tes d np ni ctors recursive reflexive nested all ctor cd cparent cparams ty dir nd1 nd2 nd3 nd4 nd5 nd} :
       ¬ IsTypeV x →
       ¬ IsTypeV y →
       DerivesT W tr Δ (.vtype .io x t) nd1 →
       DerivesT W tr Δ (.whnf t (.neutral (.const i is .Inductive) tes)) nd2 →
       NonrecStructure W i →
       W.decl i = some d →
-      d.kind = .Inductive np ni ctors recursive all →
+      d.kind = .Inductive np ni ctors recursive reflexive nested all →
       ctors.val[0]? = some ctor →
       W.decl ctor = some cd →
       cd.kind = .Constructor cparent cparams 0#usize →
@@ -1067,11 +1067,11 @@ inductive DerivesT (W : World) (tr : Trace) : Ctx → Form → Nat → Prop
       DerivesT W tr Δ (.isProp st b) nd1 →
       tr.deps nd = insert nd1 ∅ →
       DerivesT W tr Δ (.projProp .full st b) nd
-  | projType {Δ g s st n i ls cs ses sargs d params indices ctors ctor recursive all prop T0 T1 T2 P τ nd1 nd2 nd3 nd4 nd5 nd6 nd7 nd8 nd} :
+  | projType {Δ g s st n i ls cs ses sargs d params indices ctors ctor recursive reflexive nested all prop T0 T1 T2 P τ nd1 nd2 nd3 nd4 nd5 nd6 nd7 nd8 nd} :
       DerivesT W tr Δ (.whnf st (.neutral (.const n ls cs) ses)) nd1 →
       appArgs ses = some sargs →
       W.decl n = some d →
-      d.kind = .Inductive params indices ctors recursive all →
+      d.kind = .Inductive params indices ctors recursive reflexive nested all →
       ctors.val = [ctor] →
       sargs.length = params.val + indices.val →
       DerivesT W tr Δ (.projProp g (.neutral (.const n ls cs) ses) prop) nd2 →

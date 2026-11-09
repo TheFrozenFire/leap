@@ -45,7 +45,7 @@ theorem DeclarationCheck.reading {t e r n out image pinned}
   have hkeyA := hw.keys actualId actual ha
   have hn' : native.Match.name (declarationMatcher t e r actual expected memo)
       actual.name expected.name = ok true := by simpa only [hkeyA, hkey] using hn
-  have hnames : a.name = b.name := match_name_reads hA.name hb.name hn'
+  have hnames : a.name = b.name := match_name_reads hw.nameStorage hp.nameStorage hA.name hb.name hn'
   refine ⟨b.name, a, b, hname, ?_, hB, ?_⟩
   · apply (hr.lookup_iff hw ?_).mpr ⟨actual, ha, hA⟩
     rw [← hnames, ← hkeyA]
@@ -54,7 +54,7 @@ theorem DeclarationCheck.reading {t e r n out image pinned}
       (m := declarationMatcher t e r actual expected memo)
       (by simp [declarationMatcher, alloc.vec.Vec.val, alloc.vec.Vec.deref])
       (by simp [declarationMatcher, alloc.vec.Vec.val, alloc.vec.Vec.deref]) hlen hmemo hmemo
-      hw.names hi hn' ht hk hA hb
+      hw.nameStorage hp.nameStorage hw.names hi hn' ht hk hA hb
 
 /-- A checked package reads as its fixed reference package up to renaming
 of bound universe parameters and reducibility hints, for every checked member.
