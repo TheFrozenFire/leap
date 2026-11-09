@@ -74,7 +74,7 @@ theorem desig_typed_of_via {W : World} {R : Reading V} {Δ arg θs θ cert} {k D
     {κ : CVal → ViewCert} {wof : CVal → Nat} {w κD wD}
     (hI : ProvInterpV W R Δ arg cert θs θ (m + n + s₁ + wD + 2 * w + 2))
     (hC : ConvInterpV W R Δ θ cert (m + n + s₁ + wD + 2 * w + 2))
-    (hS : CheckedSound W R Δ θ (m + n + s₁ + wD + 2 * w + 2)) (hbind : Binds W R Δ arg θs θ)
+    (hS : CheckedSound W R Δ θ (m + n + s₁ + wD + 2 * w + 2)) (hbind : Binds W R Δ arg M θs θ)
     (harg : arg k D = some a) (hlink : Prov W Δ arg D D' m) (hch : ConvChain W Δ D' ta zs n)
     (hcD : cert D) (hcz : ∀ z ∈ zs, cert z) (hfD : ViewCert.OK W Δ κD D wD)
     (hf : ∀ z ∈ zs, ViewCert.OK W Δ (κ z) z (wof z) ∧ wof z ≤ w) (hden : ∀ z ∈ zs, ∃ X, Interp W R Δ (κ z) θ z X)
@@ -83,7 +83,7 @@ theorem desig_typed_of_via {W : World} {R : Reading V} {Δ arg θs θ cert} {k D
   obtain ⟨T, hT⟩ := hden ta hch.last_mem
   obtain ⟨hfD', hwD'⟩ := hf D' hch.head_mem
   obtain ⟨hfta, hwta⟩ := hf ta hch.last_mem
-  have h₁ := (hI hbind).1 _ _ _ _ _ _ _ hcD (hcz D' hch.head_mem) ⟨_, _, _, hlink, hfD, hfD', rfl⟩ (by omega)
+  have h₁ := (hI _ hbind).1 _ _ _ _ _ _ _ hcD (hcz D' hch.head_mem) ⟨_, _, _, hlink, hfD, hfD', rfl⟩ (by omega)
     hX hX'
   have h₂ := ConvChain.den_eq hC hch (by omega) hcz hf hden X' T hX' hT
   rw [h₁, h₂]

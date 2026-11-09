@@ -56,13 +56,44 @@ def ExprTele (R : Reading V) (φ : Assign) : (Nat → V) → ConLeche.Expr → L
 def Reading.TypeTele (R : Reading V) (φ : Assign) (ty : Std.U32) (args : List V) : Prop :=
   ∃ E, Spec.ExprReads R.t R.env Spec.noLocals ty E ∧ ExprTele R φ (fun _ => pt) E args
 
+/-- `args` walk the Π telescope of an expression and the residual's arguments read as `out`. -/
+def ExprResultArgs (R : Reading V) (φ : Assign) : (Nat → V) → ConLeche.Expr → List V → List V → Prop
+  | ρ, .forallE _ b, x :: xs, out => ExprResultArgs R φ (push x ρ) b xs out
+  | ρ, e, [], out => List.Forall₂ (fun a v => Denotes R.cval R.image φ ρ a v) e.getAppArgs out
+  | _, _, _ :: _, _ => False
+
+/-- `args` walk the Π telescope of the closed type term `ty`, whose residual's arguments read as `out`. -/
+def Reading.TypeResult (R : Reading V) (φ : Assign) (ty : Std.U32) (args out : List V) : Prop :=
+  ∃ E, Spec.ExprReads R.t R.env Spec.noLocals ty E ∧ ExprResultArgs R φ (fun _ => pt) E args out
+
+/-- **The recursor law**, at the strength the model of an inductive block satisfies. A recursor fires on a redex meeting its firing premises whose arguments fit the recursor's telescope; at a non-K recursor the fields fit the constructor's telescope at the recursor's parameters and the constructor's result indices read as the redex's indices. The kernel establishes both fits by typing the redex and its major premise.
+
+Without the fits the law fails in the model. A proof-valued constructor reads as the point at every argument, so the firing premises fix no field of a proof-valued major. Take `Acc.rec` with the motive `fun _ _ => α` and the minor `fun a _ _ => a`, at the index `x` and the major `pt` (`x` accessible): the recursor computes `x` from the major's decoding, while the rule's right-hand side at the fields `[x', pt]`, for an accessible `x' ≠ x`, computes `x'`. -/
+def RecursorLaw (W : World) (R : Reading V) : Prop :=
+  ∀ n d np ni nm nmin rules k induct rule cd cparent cparams fields id
+      (us : List Lvl) φ Rc Rr (pre idx cps fs : List V) (cus : List Lvl) (major : V),
+    W.decl n = some d → d.kind = .Recursor np ni nm nmin rules k induct → rule ∈ rules.val →
+    W.decl rule.ctor = some cd → cd.kind = .Constructor cparent cparams fields →
+    W.decl induct = some id →
+    pre.length = np.val + nm.val + nmin.val → idx.length = ni.val → cps.length = cparams.val →
+    fs.length = fields.val → d.params.length = us.length → R.ConstDen n us φ Rc →
+    TermDen R (substOf d.params us φ) (fun _ => pt) (fun _ => pt) rule.rhs Rr →
+    RecFires R induct np.val (us.drop (us.length - id.params.length)) k rule.ctor cparent cus φ
+      pre idx cps fs major →
+    R.TypeTele (substOf d.params us φ) d.ty (pre ++ idx ++ [major]) →
+    (k = false → R.TypeTele (substOf cd.params cus φ) cd.ty (pre.take np.val ++ fs) ∧
+      ∃ out, R.TypeResult (substOf cd.params cus φ) cd.ty (pre.take np.val ++ fs) out ∧
+        out.drop np.val = idx) →
+    appN Rc (pre ++ idx ++ [major]) = appN Rr (pre ++ fs)
+
 /-- The semantic laws of the declarations of `W` under reading `R`, in the form
 the evaluation, reduction and typing rules use them, each with the premises the
 kernel's checks establish before the rule fires: the reading is the world's;
 declared constants clean in the declaration history belong to their types; definitions denote their values;
 authorized native operations compute their BigUint results at every universe
-arguments of matching arity; recursors and quotient eliminators compute on
-redexes meeting their firing premises; constructor projections select fields;
+arguments of matching arity; recursors compute on redexes meeting their firing
+premises whose arguments fit the recursor's telescope (`RecursorLaw`) and
+quotient eliminators on redexes meeting theirs; constructor projections select fields;
 and the elements of a non-recursive structure type are their constructor
 applied to their projections. The equations of quotient eliminators and
 constructor projections hold for arguments in the declared types' telescopes.
@@ -84,17 +115,7 @@ structure SemWorld (history : Spec.DeclHistory) (W : World) (R : Reading V) : Pr
     W.decl n = some d → d.params.length = us.length → NativeResult W op a b r →
     ∀ Δ θ C A B x, R.ConstDen n us θ.φ C → R.NatDen θ.φ a A → R.NatDen θ.φ b B →
       ValDenotes W R Δ θ r x → appN C [A, B] = x
-  recursor : ∀ n d np ni nm nmin rules k induct rule cd cparent cparams fields id
-      (us : List Lvl) φ Rc Rr (pre idx cps fs : List V) (cus : List Lvl) (major : V),
-    W.decl n = some d → d.kind = .Recursor np ni nm nmin rules k induct → rule ∈ rules.val →
-    W.decl rule.ctor = some cd → cd.kind = .Constructor cparent cparams fields →
-    W.decl induct = some id →
-    pre.length = np.val + nm.val + nmin.val → idx.length = ni.val → cps.length = cparams.val →
-    fs.length = fields.val → d.params.length = us.length → R.ConstDen n us φ Rc →
-    TermDen R (substOf d.params us φ) (fun _ => pt) (fun _ => pt) rule.rhs Rr →
-    RecFires R induct np.val (us.drop (us.length - id.params.length)) k rule.ctor cparent cus φ
-      pre idx cps fs major →
-    appN Rc (pre ++ idx ++ [major]) = appN Rr (pre ++ fs)
+  recursor : RecursorLaw W R
   quotLift : ∀ n mk dn dmk (us mus : List Lvl) φ L Mk (α r β f h a : V), W.ClassIs n .QuotLift →
     W.ClassIs mk .QuotMk → W.decl n = some dn → W.decl mk = some dmk → R.ConstDen n us φ L →
     R.ConstDen mk mus φ Mk → mus.map (· φ) = (us.take 1).map (· φ) →

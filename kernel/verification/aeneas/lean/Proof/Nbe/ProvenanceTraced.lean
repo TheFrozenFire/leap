@@ -15,6 +15,11 @@ argument's recorded checks (`ArgCheckedT`), a designated fresh rigid variable
 linked to the other side's fresh rigid variable of a linked type (the binders
 of two certificates' fibres), and two recorded evaluations of one source
 occurrence under environments whose mentioned cells are linked.
+Links carry their scope `M`, the depth of what they compare: a reflexive
+link's code is below `M`, as every value a run at that depth touches is
+(`Derives.occ`). With designations below a bound `K ≥ M` (`ArgBelow`), a
+designation at a level from `K` on keeps every link a link, in the same scope
+(`ProvT.extend`).
 A link is indexed by the trace nodes it records, its **roots**: the nodes of
 its recorded derivations and its sub-links' roots. Its support is the
 support of its roots (`Trace.supp`), so evidence shared between links counts
@@ -39,9 +44,13 @@ def ConvEitherT (W : World) (tr : Trace) (Δ : Ctx) (x y : CVal) (n : Nat) : Pro
 /-- **A certificate recorded in the ghost trace**, with its roots. Views are
 selected only at λ types: a code that is not a λ type has the atom
 certificate, which records nothing and means its denotation; a λ type has a Π
-certificate, recording its domain and its instantiation at the fresh rigid
-variable, or, as the result of an instantiation, the instantiation
-certificate recording that instantiation. -/
+certificate, recording its domain and its instantiation at a rigid variable
+above the code, or, as the result of an instantiation, the instantiation
+certificate recording that instantiation. A Π certificate's binder type need
+not be the domain: a recorded comparison of two Π-like codes (`convPi`)
+instantiates both at one side's domain, and that instantiation certifies the
+other side; its instantiation at its own domain is not recorded, so such a
+certificate has no replacement of the same code. -/
 inductive ViewCertT.OK (W : World) (tr : Trace) (Δ : Ctx) : ViewCert → CVal → Finset Nat → Prop
   | atom {c} : ¬ c.IsLamType → ViewCertT.OK W tr Δ .atom c ∅
   | pi {P D k A β dc bc nD nβ SD Sβ} : P.IsLamType → DerivesT W tr Δ (.dom P D) nD → P.Below k → A.Below k →
@@ -95,46 +104,46 @@ def ArgCheckedT (W : World) (tr : Trace) (Δ : Ctx) (D a : CVal) (S : Finset Nat
     ViewCertT.OK W tr Δ κD D SD ∧ ViewCertT.OK W tr Δ κt ta Sκ ∧ S = insert nc (St ∪ SD ∪ Sκ)
 
 /-- **Provenance links recorded in a ghost trace**, with their roots. -/
-inductive ProvT (W : World) (tr : Trace) (Δ : Ctx) (arg : Nat → CVal → Option CVal) :
+inductive ProvT (W : World) (tr : Trace) (Δ : Ctx) (arg : Nat → CVal → Option CVal) (K : Nat) :
     CVal → CVal → Finset Nat → Prop
-  | refl {c} : DesigFresh arg c → ProvT W tr Δ arg c c ∅
-  | variant {c₀ c c' S} : ProvT W tr Δ arg c₀ c S → TagVariant W.ClassFits c c' → ProvT W tr Δ arg c₀ c' S
-  | rigidArg {k D a S} : arg k D = some a → ArgCheckedT W tr Δ D a S → ProvT W tr Δ arg (.rigidVar k D) a S
-  | binder {k A k' A' S} : arg k A = some (.rigidVar k' A') → ProvT W tr Δ arg A A' S →
-      ProvT W tr Δ arg (.rigidVar k A) (.rigidVar k' A') S
+  | refl {c} : c.Below K → DesigFresh arg c → ProvT W tr Δ arg K c c ∅
+  | variant {c₀ c c' S} : ProvT W tr Δ arg K c₀ c S → TagVariant W.ClassFits c c' → ProvT W tr Δ arg K c₀ c' S
+  | rigidArg {k D a S} : arg k D = some a → ArgCheckedT W tr Δ D a S → ProvT W tr Δ arg K (.rigidVar k D) a S
+  | binder {k A k' A' S} : arg k A = some (.rigidVar k' A') → ProvT W tr Δ arg K A A' S →
+      ProvT W tr Δ arg K (.rigidVar k A) (.rigidVar k' A') S
   | sameOcc {σ σ' : CEnv} {e c c' ps sc ps' sc' n n' S} {Sf : Nat → Finset Nat} : σ.subst = σ'.subst →
       (∀ i, Mentions W e i → ((σ.cell i).isSome ↔ (σ'.cell i).isSome)) →
       (∀ i c₀ c₀', Mentions W e i → σ.cell i = some c₀ → σ'.cell i = some c₀' →
-        ProvT W tr Δ arg c₀ c₀' (Sf i)) → (∀ i, Mentions W e i → Sf i ⊆ S) →
+        ProvT W tr Δ arg K c₀ c₀' (Sf i)) → (∀ i, Mentions W e i → Sf i ⊆ S) →
       DerivesT W tr (Δ.rescope ps sc) (.eval σ e c) n → DerivesT W tr (Δ.rescope ps' sc') (.eval σ' e c') n' →
-      ProvT W tr Δ arg c c' (insert n (insert n' S))
+      ProvT W tr Δ arg K c c' (insert n (insert n' S))
 
 /-- Two environments have the same cells on what `m` selects, linked by
 recorded links whose roots lie in `S`. -/
-def CellsLinkedT (W : World) (tr : Trace) (Δ : Ctx) (arg : Nat → CVal → Option CVal) (m : Nat → Prop)
-    (σ σ' : CEnv) (S : Finset Nat) : Prop :=
+def CellsLinkedT (W : World) (tr : Trace) (Δ : Ctx) (arg : Nat → CVal → Option CVal) (K : Nat)
+    (m : Nat → Prop) (σ σ' : CEnv) (S : Finset Nat) : Prop :=
   σ.subst = σ'.subst ∧ (∀ i, m i → ((σ.cell i).isSome ↔ (σ'.cell i).isSome)) ∧
-    ∀ i c c', m i → σ.cell i = some c → σ'.cell i = some c' → ∃ S₀, S₀ ⊆ S ∧ ProvT W tr Δ arg c c' S₀
+    ∀ i c c', m i → σ.cell i = some c → σ'.cell i = some c' → ∃ S₀, S₀ ⊆ S ∧ ProvT W tr Δ arg K c c' S₀
 
-theorem CellsLinkedT.mono {Δ arg m σ σ' S S'} (h : CellsLinkedT W tr Δ arg m σ σ' S) (hS : S ⊆ S') :
-    CellsLinkedT W tr Δ arg m σ σ' S' :=
+theorem CellsLinkedT.mono {Δ arg K m σ σ' S S'} (h : CellsLinkedT W tr Δ arg K m σ σ' S) (hS : S ⊆ S') :
+    CellsLinkedT W tr Δ arg K m σ σ' S' :=
   ⟨h.1, h.2.1, fun i c c' hm hc hc' => (h.2.2 i c c' hm hc hc').imp fun _ h => ⟨h.1.trans hS, h.2⟩⟩
 
-theorem CellsLinkedT.restrict {Δ arg m m' σ σ' S} (h : CellsLinkedT W tr Δ arg m σ σ' S)
-    (hm : ∀ i, m' i → m i) : CellsLinkedT W tr Δ arg m' σ σ' S :=
+theorem CellsLinkedT.restrict {Δ arg K m m' σ σ' S} (h : CellsLinkedT W tr Δ arg K m σ σ' S)
+    (hm : ∀ i, m' i → m i) : CellsLinkedT W tr Δ arg K m' σ σ' S :=
   ⟨h.1, fun i hi => h.2.1 i (hm i hi), fun i c c' hi hc hc' => h.2.2 i c c' (hm i hi) hc hc'⟩
 
 /-- Equal environments of cells free of designated variables are linked
 without evidence. -/
-theorem CellsLinkedT.of_eq {Δ arg m} (σ : CEnv) (hf : ∀ i c, σ.cell i = some c → DesigFresh arg c) :
-    CellsLinkedT W tr Δ arg m σ σ ∅ :=
+theorem CellsLinkedT.of_eq {Δ arg K m} (σ : CEnv) (hK : σ.Below K)
+    (hf : ∀ i c, σ.cell i = some c → DesigFresh arg c) : CellsLinkedT W tr Δ arg K m σ σ ∅ :=
   ⟨rfl, fun _ _ => Iff.rfl, fun i c c' _ h h' => by
-    rw [h] at h'; cases h'; exact ⟨∅, le_refl _, .refl (hf i c h)⟩⟩
+    rw [h] at h'; cases h'; exact ⟨∅, le_refl _, .refl (hK.cell h) (hf i c h)⟩⟩
 
 /-- Links extend across a tag variant of the target environment, cell by cell. -/
-theorem CellsLinkedT.variantR {Δ arg m} {σ σ' σ'' : CEnv} {S : Finset Nat}
-    (h : CellsLinkedT W tr Δ arg m σ σ' S) (hv : CEnv.TagVariant W.ClassFits σ' σ'') :
-    CellsLinkedT W tr Δ arg m σ σ'' S := by
+theorem CellsLinkedT.variantR {Δ arg K m} {σ σ' σ'' : CEnv} {S : Finset Nat}
+    (h : CellsLinkedT W tr Δ arg K m σ σ' S) (hv : CEnv.TagVariant W.ClassFits σ' σ'') :
+    CellsLinkedT W tr Δ arg K m σ σ'' S := by
   refine ⟨h.1.trans (CEnv.TagVariant.subst_eq hv), fun i hm => ?_, fun i c₀ c'' hm h₀ h'' => ?_⟩
   · rw [h.2.1 i hm]
     exact ⟨fun hs => CEnv.TagVariant.cell_isSome hv hs, fun hs => CEnv.TagVariant.cell_isSome (TagRel.symm hv) hs⟩
@@ -144,14 +153,14 @@ theorem CellsLinkedT.variantR {Δ arg m} {σ σ' σ'' : CEnv} {S : Finset Nat}
 
 /-- **A recorded same-occurrence link from linked environments**: the two
 evaluations' nodes and the cells' roots. -/
-theorem ProvT.sameOcc_of_links {Δ arg} {σ σ' : CEnv} {e c c' ps sc ps' sc' n n' S}
-    (hl : CellsLinkedT W tr Δ arg (Mentions W e) σ σ' S)
+theorem ProvT.sameOcc_of_links {Δ arg K} {σ σ' : CEnv} {e c c' ps sc ps' sc' n n' S}
+    (hl : CellsLinkedT W tr Δ arg K (Mentions W e) σ σ' S)
     (he : DerivesT W tr (Δ.rescope ps sc) (.eval σ e c) n)
     (he' : DerivesT W tr (Δ.rescope ps' sc') (.eval σ' e c') n') :
-    ProvT W tr Δ arg c c' (insert n (insert n' S)) := by
+    ProvT W tr Δ arg K c c' (insert n (insert n' S)) := by
   classical
   let P : Nat → Finset Nat → Prop := fun i S₀ => S₀ ⊆ S ∧ ∀ c₀ c₀', Mentions W e i → σ.cell i = some c₀ →
-    σ'.cell i = some c₀' → ProvT W tr Δ arg c₀ c₀' S₀
+    σ'.cell i = some c₀' → ProvT W tr Δ arg K c₀ c₀' S₀
   let Sf : Nat → Finset Nat := fun i => if h : ∃ S₀, P i S₀ then Classical.choose h else ∅
   have hP : ∀ i, (∃ S₀, P i S₀) → P i (Sf i) := fun i h => by
     simp only [Sf, dif_pos h]; exact Classical.choose_spec h
@@ -166,5 +175,37 @@ theorem ProvT.sameOcc_of_links {Δ arg} {σ σ' : CEnv} {e c c' ps sc ps' sc' n 
           rw [hc] at ha; rw [hc'] at ha'; cases ha; cases ha'; exact hp⟩
   exact .sameOcc (Sf := Sf) hl.1 hl.2.1 (fun i c₀ c₀' hm h₀ h₀' => (hP i (hex i hm)).2 c₀ c₀' hm h₀ h₀')
     (fun i hm => (hP i (hex i hm)).1) he he'
+
+/-- **Designations below a level**: designated variables, their types and
+their arguments. -/
+def ArgBelow (arg : Nat → CVal → Option CVal) (K : Nat) : Prop :=
+  ∀ k D a, arg k D = some a → k < K ∧ D.Below K ∧ a.Below K
+
+theorem ArgBelow.mono {arg K K'} (h : ArgBelow arg K) (hK : K ≤ K') : ArgBelow arg K' :=
+  fun k D a ha => (h k D a ha).imp (by omega) fun h => ⟨h.1.mono hK, h.2.mono hK⟩
+
+/-- **A designation from the designation bound on keeps every link a link**,
+in the same scope. -/
+theorem ProvT.extend {Δ arg M K k₀ D₀ a₀} (harg : ArgBelow arg K) (hMK : M ≤ K) (hk : K ≤ k₀) :
+    ∀ {x y S}, ProvT W tr Δ arg M x y S → ProvT W tr Δ (desigSet arg k₀ D₀ a₀) M x y S := by
+  intro x y S h
+  induction h with
+  | refl hb hf => exact .refl hb (hf.set (hb.fresh (hMK.trans hk)))
+  | variant _ hv ih => exact .variant ih hv
+  | rigidArg ha hchk =>
+    have hne := (harg _ _ _ ha).1
+    exact .rigidArg (by rw [desigSet_other (by omega)]; exact ha) hchk
+  | binder ha _ ih =>
+    have hne := (harg _ _ _ ha).1
+    exact .binder (by rw [desigSet_other (by omega)]; exact ha) ih
+  | sameOcc hs hcells _ hSf he he' ih => exact .sameOcc hs hcells ih hSf he he'
+
+/-- Linked environments stay linked under a designation from the designation
+bound on. -/
+theorem CellsLinkedT.extend {Δ arg M K k₀ D₀ a₀ m σ σ' S} (harg : ArgBelow arg K) (hMK : M ≤ K)
+    (hk : K ≤ k₀) (h : CellsLinkedT W tr Δ arg M m σ σ' S) :
+    CellsLinkedT W tr Δ (desigSet arg k₀ D₀ a₀) M m σ σ' S :=
+  ⟨h.1, h.2.1, fun i c c' hm hc hc' => (h.2.2 i c c' hm hc hc').imp fun _ h =>
+    ⟨h.1, ProvT.extend harg hMK hk h.2⟩⟩
 
 end Kernel.Proof.Nbe

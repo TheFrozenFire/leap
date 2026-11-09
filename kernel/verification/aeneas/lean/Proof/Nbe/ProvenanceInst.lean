@@ -72,7 +72,7 @@ rank `n + si + sc + se` plus the certificates' sizes. -/
 theorem desig_typed_of_inst {W : World} {R : Reading V} {Δ arg θs θ cert} {k D a} {σg σa : CEnv}
     {e ta si sc se n X T κD κta wD wta}
     (hI : InstArgSound W R Δ arg θs θ (n + si + sc + se + wD + wta + 1))
-    (hC : ConvInterpV W R Δ θs cert (n + si + sc + se + wD + wta + 1)) (hbind : Binds W R Δ arg θs θ)
+    (hC : ConvInterpV W R Δ θs cert (n + si + sc + se + wD + wta + 1)) (hbind : Binds W R Δ arg M θs θ)
     (harg : arg k D = some a) (hcells : CellsLinked W Δ arg (Mentions W e) σg σa n)
     (hi : DerivesS W Δ (.infer .full σg e ta) si) (hc : ConvEither W Δ D ta sc)
     (he : DerivesS W Δ (.eval σa e a) se) (hcD : cert D) (hcta : cert ta)
