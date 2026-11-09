@@ -1391,6 +1391,7 @@ import Proof.Spec.History
 import Proof.Spec.Public
 import Proof.Spec.Read
 import Proof.Spec.Records
+import Proof.Spec.RecursorIota
 import Proof.Telescope
 import Proof.Terms
 import Proof.Terms.AbstractMemo
