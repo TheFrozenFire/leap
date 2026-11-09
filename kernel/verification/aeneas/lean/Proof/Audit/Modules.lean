@@ -1183,6 +1183,7 @@ import Proof.Reader.JsonMembers
 import Proof.Reader.JsonMutual
 import Proof.Reader.JsonNumberReads
 import Proof.Reader.JsonNumbers
+import Proof.Reader.JsonObjectShape
 import Proof.Reader.JsonObjectSteps
 import Proof.Reader.JsonParser
 import Proof.Reader.JsonRoot
