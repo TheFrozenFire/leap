@@ -917,7 +917,7 @@ structure DerivesCases (W : World) (M : Ctx → Form → Prop) : Prop where
       Derives W Δ (.inst P .unused τ) →
       M Δ (.inst P .unused τ) →
       M Δ (.infer .io σ e τ)
-  appFullUses : ∀ {Δ σ e f a T P D ta A τ},
+  appFullUses : ∀ {Δ σ e f a T P D ta dir A τ},
       W.node e = some (.App f a) →
       Derives W Δ (.infer .full σ f T) →
       M Δ (.infer .full σ f T) →
@@ -928,15 +928,17 @@ structure DerivesCases (W : World) (M : Ctx → Form → Prop) : Prop where
       M Δ (.dom P D) →
       Derives W Δ (.infer .full σ a ta) →
       M Δ (.infer .full σ a ta) →
-      Derives W Δ (.conv D ta) →
-      M Δ (.conv D ta) →
+      (dir = true → Derives W Δ (.conv D ta)) →
+      (dir = true → M Δ (.conv D ta)) →
+      (dir = false → Derives W Δ (.conv ta D)) →
+      (dir = false → M Δ (.conv ta D)) →
       PiUses W P →
       Derives W Δ (.eval σ a A) →
       M Δ (.eval σ a A) →
       Derives W Δ (.inst P A τ) →
       M Δ (.inst P A τ) →
       M Δ (.infer .full σ e τ)
-  appFullAvoids : ∀ {Δ σ e f a T P D ta τ},
+  appFullAvoids : ∀ {Δ σ e f a T P D ta dir τ},
       W.node e = some (.App f a) →
       Derives W Δ (.infer .full σ f T) →
       M Δ (.infer .full σ f T) →
@@ -947,8 +949,10 @@ structure DerivesCases (W : World) (M : Ctx → Form → Prop) : Prop where
       M Δ (.dom P D) →
       Derives W Δ (.infer .full σ a ta) →
       M Δ (.infer .full σ a ta) →
-      Derives W Δ (.conv D ta) →
-      M Δ (.conv D ta) →
+      (dir = true → Derives W Δ (.conv D ta)) →
+      (dir = true → M Δ (.conv D ta)) →
+      (dir = false → Derives W Δ (.conv ta D)) →
+      (dir = false → M Δ (.conv ta D)) →
       PiAvoids W P →
       Derives W Δ (.inst P .unused τ) →
       M Δ (.inst P .unused τ) →
@@ -995,7 +999,7 @@ structure DerivesCases (W : World) (M : Ctx → Form → Prop) : Prop where
       Derives W Δ (.infer .io (σ.push x) b τ) →
       M Δ (.infer .io (σ.push x) b τ) →
       M Δ (.infer .io σ e τ)
-  letFull : ∀ {Δ σ e t v b tt u vt tv x τ},
+  letFull : ∀ {Δ σ e t v b tt u vt tv dir x τ},
       W.node e = some (.Let t v b) →
       Derives W Δ (.infer .full σ t tt) →
       M Δ (.infer .full σ t tt) →
@@ -1005,8 +1009,10 @@ structure DerivesCases (W : World) (M : Ctx → Form → Prop) : Prop where
       M Δ (.infer .full σ v vt) →
       Derives W Δ (.eval σ t tv) →
       M Δ (.eval σ t tv) →
-      Derives W Δ (.conv tv vt) →
-      M Δ (.conv tv vt) →
+      (dir = true → Derives W Δ (.conv tv vt)) →
+      (dir = true → M Δ (.conv tv vt)) →
+      (dir = false → Derives W Δ (.conv vt tv)) →
+      (dir = false → M Δ (.conv vt tv)) →
       Derives W Δ (.eval σ v x) →
       M Δ (.eval σ v x) →
       Derives W Δ (.infer .full (σ.push x) b τ) →
@@ -1104,7 +1110,7 @@ structure DerivesCases (W : World) (M : Ctx → Form → Prop) : Prop where
       Derives W Δ (.spine .io (c.snoc (.app a)) T' es τ) →
       M Δ (.spine .io (c.snoc (.app a)) T' es τ) →
       M Δ (.spine .io c T (.app a :: es) τ)
-  spineAppFull : ∀ {Δ c T P D a ta T' es τ},
+  spineAppFull : ∀ {Δ c T P D a ta dir T' es τ},
       Derives W Δ (.whnf T P) →
       M Δ (.whnf T P) →
       IsPi P →
@@ -1112,8 +1118,10 @@ structure DerivesCases (W : World) (M : Ctx → Form → Prop) : Prop where
       M Δ (.dom P D) →
       Derives W Δ (.vtype .full a ta) →
       M Δ (.vtype .full a ta) →
-      Derives W Δ (.conv D ta) →
-      M Δ (.conv D ta) →
+      (dir = true → Derives W Δ (.conv D ta)) →
+      (dir = true → M Δ (.conv D ta)) →
+      (dir = false → Derives W Δ (.conv ta D)) →
+      (dir = false → M Δ (.conv ta D)) →
       Derives W Δ (.inst P a T') →
       M Δ (.inst P a T') →
       Derives W Δ (.spine .full (c.snoc (.app a)) T' es τ) →
@@ -1387,13 +1395,13 @@ theorem Derives.induction {W : World} {M : Ctx → Form → Prop} (hc : DerivesC
   | inferStr h0 h1 ih1 => exact hc.inferStr h0 h1 ih1
   | appIOUses h0 h1 h2 h3 h4 h5 h6 ih1 ih2 ih5 ih6 => exact hc.appIOUses h0 h1 ih1 h2 ih2 h3 h4 h5 ih5 h6 ih6
   | appIOAvoids h0 h1 h2 h3 h4 h5 ih1 ih2 ih5 => exact hc.appIOAvoids h0 h1 ih1 h2 ih2 h3 h4 h5 ih5
-  | appFullUses h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 ih1 ih2 ih4 ih5 ih6 ih8 ih9 => exact hc.appFullUses h0 h1 ih1 h2 ih2 h3 h4 ih4 h5 ih5 h6 ih6 h7 h8 ih8 h9 ih9
-  | appFullAvoids h0 h1 h2 h3 h4 h5 h6 h7 h8 ih1 ih2 ih4 ih5 ih6 ih8 => exact hc.appFullAvoids h0 h1 ih1 h2 ih2 h3 h4 ih4 h5 ih5 h6 ih6 h7 h8 ih8
+  | appFullUses h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 ih1 ih2 ih4 ih5 ih6 ih7 ih9 ih10 => exact hc.appFullUses h0 h1 ih1 h2 ih2 h3 h4 ih4 h5 ih5 h6 ih6 h7 ih7 h8 h9 ih9 h10 ih10
+  | appFullAvoids h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 ih1 ih2 ih4 ih5 ih6 ih7 ih9 => exact hc.appFullAvoids h0 h1 ih1 h2 ih2 h3 h4 ih4 h5 ih5 h6 ih6 h7 ih7 h8 h9 ih9
   | lamIO h0 h1 h2 ih1 => exact hc.lamIO h0 h1 ih1 h2
   | lamFull h0 h1 h2 h3 h4 h5 h6 h7 ih1 ih2 ih3 ih6 => exact hc.lamFull h0 h1 ih1 h2 ih2 h3 ih3 h4 h5 h6 ih6 h7
   | inferPi h0 h1 h2 h3 h4 h5 h6 h7 ih1 ih2 ih3 ih6 ih7 => exact hc.inferPi h0 h1 ih1 h2 ih2 h3 ih3 h4 h5 h6 ih6 h7 ih7
   | letIO h0 h1 h2 ih1 ih2 => exact hc.letIO h0 h1 ih1 h2 ih2
-  | letFull h0 h1 h2 h3 h4 h5 h6 h7 ih1 ih2 ih3 ih4 ih5 ih6 ih7 => exact hc.letFull h0 h1 ih1 h2 ih2 h3 ih3 h4 ih4 h5 ih5 h6 ih6 h7 ih7
+  | letFull h0 h1 h2 h3 h4 h5 h6 h7 h8 ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 => exact hc.letFull h0 h1 ih1 h2 ih2 h3 ih3 h4 ih4 h5 ih5 h6 ih6 h7 ih7 h8 ih8
   | inferProj h0 h1 h2 h3 ih1 ih2 ih3 => exact hc.inferProj h0 h1 ih1 h2 ih2 h3 ih3
   | ioOfFull h0 ih0 => exact hc.ioOfFull h0 ih0
   | vSortIO  => exact hc.vSortIO 
@@ -1408,7 +1416,7 @@ theorem Derives.induction {W : World} {M : Ctx → Form → Prop} (hc : DerivesC
   | vNeutral h0 h1 ih0 ih1 => exact hc.vNeutral h0 ih0 h1 ih1
   | spineNil  => exact hc.spineNil 
   | spineAppIO h0 h1 h2 h3 ih0 ih2 ih3 => exact hc.spineAppIO h0 ih0 h1 h2 ih2 h3 ih3
-  | spineAppFull h0 h1 h2 h3 h4 h5 h6 ih0 ih2 ih3 ih4 ih5 ih6 => exact hc.spineAppFull h0 ih0 h1 h2 ih2 h3 ih3 h4 ih4 h5 ih5 h6 ih6
+  | spineAppFull h0 h1 h2 h3 h4 h5 h6 h7 ih0 ih2 ih3 ih4 ih5 ih6 ih7 => exact hc.spineAppFull h0 ih0 h1 h2 ih2 h3 ih3 h4 ih4 h5 ih5 h6 ih6 h7 ih7
   | spineProj h0 h1 ih0 ih1 => exact hc.spineProj h0 ih0 h1 ih1
   | instPi h0 ih0 => exact hc.instPi h0 ih0
   | instLamType h0 ih0 => exact hc.instLamType h0 ih0

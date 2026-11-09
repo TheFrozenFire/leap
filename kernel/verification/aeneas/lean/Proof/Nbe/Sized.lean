@@ -692,29 +692,31 @@ inductive DerivesS (W : World) : Ctx → Form → Nat → Prop
       PiAvoids W P →
       DerivesS W Δ (.inst P .unused τ) s3 →
       DerivesS W Δ (.infer .io σ e τ) (s1 + s2 + s3 + 1)
-  | appFullUses {Δ σ e f a T P D ta A τ s1 s2 s3 s4 s5 s6 s7} :
+  | appFullUses {Δ σ e f a T P D ta dir A τ s1 s2 s3 s4 s5 s6 s7 s8} :
       W.node e = some (.App f a) →
       DerivesS W Δ (.infer .full σ f T) s1 →
       DerivesS W Δ (.whnf T P) s2 →
       IsPi P →
       DerivesS W Δ (.dom P D) s3 →
       DerivesS W Δ (.infer .full σ a ta) s4 →
-      DerivesS W Δ (.conv D ta) s5 →
+      (dir = true → DerivesS W Δ (.conv D ta) s5) →
+      (dir = false → DerivesS W Δ (.conv ta D) s6) →
       PiUses W P →
-      DerivesS W Δ (.eval σ a A) s6 →
-      DerivesS W Δ (.inst P A τ) s7 →
-      DerivesS W Δ (.infer .full σ e τ) (s1 + s2 + s3 + s4 + s5 + s6 + s7 + 1)
-  | appFullAvoids {Δ σ e f a T P D ta τ s1 s2 s3 s4 s5 s6} :
+      DerivesS W Δ (.eval σ a A) s7 →
+      DerivesS W Δ (.inst P A τ) s8 →
+      DerivesS W Δ (.infer .full σ e τ) (s1 + s2 + s3 + s4 + s5 + s6 + s7 + s8 + 1)
+  | appFullAvoids {Δ σ e f a T P D ta dir τ s1 s2 s3 s4 s5 s6 s7} :
       W.node e = some (.App f a) →
       DerivesS W Δ (.infer .full σ f T) s1 →
       DerivesS W Δ (.whnf T P) s2 →
       IsPi P →
       DerivesS W Δ (.dom P D) s3 →
       DerivesS W Δ (.infer .full σ a ta) s4 →
-      DerivesS W Δ (.conv D ta) s5 →
+      (dir = true → DerivesS W Δ (.conv D ta) s5) →
+      (dir = false → DerivesS W Δ (.conv ta D) s6) →
       PiAvoids W P →
-      DerivesS W Δ (.inst P .unused τ) s6 →
-      DerivesS W Δ (.infer .full σ e τ) (s1 + s2 + s3 + s4 + s5 + s6 + 1)
+      DerivesS W Δ (.inst P .unused τ) s7 →
+      DerivesS W Δ (.infer .full σ e τ) (s1 + s2 + s3 + s4 + s5 + s6 + s7 + 1)
   | lamIO {Δ σ σ' e dom body d s1} :
       W.node e = some (.Lam dom body) →
       DerivesS W Δ (.eval σ dom d) s1 →
@@ -745,16 +747,17 @@ inductive DerivesS (W : World) : Ctx → Form → Nat → Prop
       DerivesS W Δ (.eval σ v x) s1 →
       DerivesS W Δ (.infer .io (σ.push x) b τ) s2 →
       DerivesS W Δ (.infer .io σ e τ) (s1 + s2 + 1)
-  | letFull {Δ σ e t v b tt u vt tv x τ s1 s2 s3 s4 s5 s6 s7} :
+  | letFull {Δ σ e t v b tt u vt tv dir x τ s1 s2 s3 s4 s5 s6 s7 s8} :
       W.node e = some (.Let t v b) →
       DerivesS W Δ (.infer .full σ t tt) s1 →
       DerivesS W Δ (.whnf tt (.sort u)) s2 →
       DerivesS W Δ (.infer .full σ v vt) s3 →
       DerivesS W Δ (.eval σ t tv) s4 →
-      DerivesS W Δ (.conv tv vt) s5 →
-      DerivesS W Δ (.eval σ v x) s6 →
-      DerivesS W Δ (.infer .full (σ.push x) b τ) s7 →
-      DerivesS W Δ (.infer .full σ e τ) (s1 + s2 + s3 + s4 + s5 + s6 + s7 + 1)
+      (dir = true → DerivesS W Δ (.conv tv vt) s5) →
+      (dir = false → DerivesS W Δ (.conv vt tv) s6) →
+      DerivesS W Δ (.eval σ v x) s7 →
+      DerivesS W Δ (.infer .full (σ.push x) b τ) s8 →
+      DerivesS W Δ (.infer .full σ e τ) (s1 + s2 + s3 + s4 + s5 + s6 + s7 + s8 + 1)
   | inferProj {Δ g σ e n i s st sv τ s1 s2 s3} :
       W.node e = some (.Proj n i s) →
       DerivesS W Δ (.infer g σ s st) s1 →
@@ -821,15 +824,16 @@ inductive DerivesS (W : World) : Ctx → Form → Nat → Prop
       DerivesS W Δ (.inst P a T') s2 →
       DerivesS W Δ (.spine .io (c.snoc (.app a)) T' es τ) s3 →
       DerivesS W Δ (.spine .io c T (.app a :: es) τ) (s1 + s2 + s3 + 1)
-  | spineAppFull {Δ c T P D a ta T' es τ s1 s2 s3 s4 s5 s6} :
+  | spineAppFull {Δ c T P D a ta dir T' es τ s1 s2 s3 s4 s5 s6 s7} :
       DerivesS W Δ (.whnf T P) s1 →
       IsPi P →
       DerivesS W Δ (.dom P D) s2 →
       DerivesS W Δ (.vtype .full a ta) s3 →
-      DerivesS W Δ (.conv D ta) s4 →
-      DerivesS W Δ (.inst P a T') s5 →
-      DerivesS W Δ (.spine .full (c.snoc (.app a)) T' es τ) s6 →
-      DerivesS W Δ (.spine .full c T (.app a :: es) τ) (s1 + s2 + s3 + s4 + s5 + s6 + 1)
+      (dir = true → DerivesS W Δ (.conv D ta) s4) →
+      (dir = false → DerivesS W Δ (.conv ta D) s5) →
+      DerivesS W Δ (.inst P a T') s6 →
+      DerivesS W Δ (.spine .full (c.snoc (.app a)) T' es τ) s7 →
+      DerivesS W Δ (.spine .full c T (.app a :: es) τ) (s1 + s2 + s3 + s4 + s5 + s6 + s7 + 1)
   | spineProj {Δ g c T n i T' es τ s1 s2} :
       DerivesS W Δ (.projType g c T n i T') s1 →
       DerivesS W Δ (.spine g (c.snoc (.proj n i)) T' es τ) s2 →
@@ -1054,13 +1058,13 @@ theorem DerivesS.derives {W : World} {Δ f s} (h : DerivesS W Δ f s) : Derives 
   | inferStr h0 h1 ih1 => exact .inferStr h0 ih1
   | appIOUses h0 h1 h2 h3 h4 h5 h6 ih1 ih2 ih5 ih6 => exact .appIOUses h0 ih1 ih2 h3 h4 ih5 ih6
   | appIOAvoids h0 h1 h2 h3 h4 h5 ih1 ih2 ih5 => exact .appIOAvoids h0 ih1 ih2 h3 h4 ih5
-  | appFullUses h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 ih1 ih2 ih4 ih5 ih6 ih8 ih9 => exact .appFullUses h0 ih1 ih2 h3 ih4 ih5 ih6 h7 ih8 ih9
-  | appFullAvoids h0 h1 h2 h3 h4 h5 h6 h7 h8 ih1 ih2 ih4 ih5 ih6 ih8 => exact .appFullAvoids h0 ih1 ih2 h3 ih4 ih5 ih6 h7 ih8
+  | appFullUses h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 ih1 ih2 ih4 ih5 ih6 ih7 ih9 ih10 => exact .appFullUses h0 ih1 ih2 h3 ih4 ih5 ih6 ih7 h8 ih9 ih10
+  | appFullAvoids h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 ih1 ih2 ih4 ih5 ih6 ih7 ih9 => exact .appFullAvoids h0 ih1 ih2 h3 ih4 ih5 ih6 ih7 h8 ih9
   | lamIO h0 h1 h2 ih1 => exact .lamIO h0 ih1 h2
   | lamFull h0 h1 h2 h3 h4 h5 h6 h7 ih1 ih2 ih3 ih6 => exact .lamFull h0 ih1 ih2 ih3 h4 h5 ih6 h7
   | inferPi h0 h1 h2 h3 h4 h5 h6 h7 ih1 ih2 ih3 ih6 ih7 => exact .inferPi h0 ih1 ih2 ih3 h4 h5 ih6 ih7
   | letIO h0 h1 h2 ih1 ih2 => exact .letIO h0 ih1 ih2
-  | letFull h0 h1 h2 h3 h4 h5 h6 h7 ih1 ih2 ih3 ih4 ih5 ih6 ih7 => exact .letFull h0 ih1 ih2 ih3 ih4 ih5 ih6 ih7
+  | letFull h0 h1 h2 h3 h4 h5 h6 h7 h8 ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 => exact .letFull h0 ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8
   | inferProj h0 h1 h2 h3 ih1 ih2 ih3 => exact .inferProj h0 ih1 ih2 ih3
   | ioOfFull h0 ih0 => exact .ioOfFull ih0
   | vSortIO  => exact .vSortIO 
@@ -1075,7 +1079,7 @@ theorem DerivesS.derives {W : World} {Δ f s} (h : DerivesS W Δ f s) : Derives 
   | vNeutral h0 h1 ih0 ih1 => exact .vNeutral ih0 ih1
   | spineNil  => exact .spineNil 
   | spineAppIO h0 h1 h2 h3 ih0 ih2 ih3 => exact .spineAppIO ih0 h1 ih2 ih3
-  | spineAppFull h0 h1 h2 h3 h4 h5 h6 ih0 ih2 ih3 ih4 ih5 ih6 => exact .spineAppFull ih0 h1 ih2 ih3 ih4 ih5 ih6
+  | spineAppFull h0 h1 h2 h3 h4 h5 h6 h7 ih0 ih2 ih3 ih4 ih5 ih6 ih7 => exact .spineAppFull ih0 h1 ih2 ih3 ih4 ih5 ih6 ih7
   | spineProj h0 h1 ih0 ih1 => exact .spineProj ih0 ih1
   | instPi h0 ih0 => exact .instPi ih0
   | instLamType h0 ih0 => exact .instLamType ih0
@@ -1572,23 +1576,25 @@ theorem Derives.sized {W : World} {Δ f} (h : Derives W Δ f) : ∃ s, DerivesS 
     obtain ⟨_, ih2⟩ := ih2
     obtain ⟨_, ih5⟩ := ih5
     exact ⟨_, .appIOAvoids h0 ih1 ih2 h3 h4 ih5⟩
-  | appFullUses h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 ih1 ih2 ih4 ih5 ih6 ih8 ih9 =>
+  | appFullUses h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 ih1 ih2 ih4 ih5 ih6 ih7 ih9 ih10 =>
     obtain ⟨_, ih1⟩ := ih1
     obtain ⟨_, ih2⟩ := ih2
     obtain ⟨_, ih4⟩ := ih4
     obtain ⟨_, ih5⟩ := ih5
-    obtain ⟨_, ih6⟩ := ih6
-    obtain ⟨_, ih8⟩ := ih8
+    obtain ⟨_, ih6⟩ := cond_sized ih6
+    obtain ⟨_, ih7⟩ := cond_sized ih7
     obtain ⟨_, ih9⟩ := ih9
-    exact ⟨_, .appFullUses h0 ih1 ih2 h3 ih4 ih5 ih6 h7 ih8 ih9⟩
-  | appFullAvoids h0 h1 h2 h3 h4 h5 h6 h7 h8 ih1 ih2 ih4 ih5 ih6 ih8 =>
+    obtain ⟨_, ih10⟩ := ih10
+    exact ⟨_, .appFullUses h0 ih1 ih2 h3 ih4 ih5 ih6 ih7 h8 ih9 ih10⟩
+  | appFullAvoids h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 ih1 ih2 ih4 ih5 ih6 ih7 ih9 =>
     obtain ⟨_, ih1⟩ := ih1
     obtain ⟨_, ih2⟩ := ih2
     obtain ⟨_, ih4⟩ := ih4
     obtain ⟨_, ih5⟩ := ih5
-    obtain ⟨_, ih6⟩ := ih6
-    obtain ⟨_, ih8⟩ := ih8
-    exact ⟨_, .appFullAvoids h0 ih1 ih2 h3 ih4 ih5 ih6 h7 ih8⟩
+    obtain ⟨_, ih6⟩ := cond_sized ih6
+    obtain ⟨_, ih7⟩ := cond_sized ih7
+    obtain ⟨_, ih9⟩ := ih9
+    exact ⟨_, .appFullAvoids h0 ih1 ih2 h3 ih4 ih5 ih6 ih7 h8 ih9⟩
   | lamIO h0 h1 h2 ih1 =>
     obtain ⟨_, ih1⟩ := ih1
     exact ⟨_, .lamIO h0 ih1 h2⟩
@@ -1609,15 +1615,16 @@ theorem Derives.sized {W : World} {Δ f} (h : Derives W Δ f) : ∃ s, DerivesS 
     obtain ⟨_, ih1⟩ := ih1
     obtain ⟨_, ih2⟩ := ih2
     exact ⟨_, .letIO h0 ih1 ih2⟩
-  | letFull h0 h1 h2 h3 h4 h5 h6 h7 ih1 ih2 ih3 ih4 ih5 ih6 ih7 =>
+  | letFull h0 h1 h2 h3 h4 h5 h6 h7 h8 ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
     obtain ⟨_, ih1⟩ := ih1
     obtain ⟨_, ih2⟩ := ih2
     obtain ⟨_, ih3⟩ := ih3
     obtain ⟨_, ih4⟩ := ih4
-    obtain ⟨_, ih5⟩ := ih5
-    obtain ⟨_, ih6⟩ := ih6
+    obtain ⟨_, ih5⟩ := cond_sized ih5
+    obtain ⟨_, ih6⟩ := cond_sized ih6
     obtain ⟨_, ih7⟩ := ih7
-    exact ⟨_, .letFull h0 ih1 ih2 ih3 ih4 ih5 ih6 ih7⟩
+    obtain ⟨_, ih8⟩ := ih8
+    exact ⟨_, .letFull h0 ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8⟩
   | inferProj h0 h1 h2 h3 ih1 ih2 ih3 =>
     obtain ⟨_, ih1⟩ := ih1
     obtain ⟨_, ih2⟩ := ih2
@@ -1672,14 +1679,15 @@ theorem Derives.sized {W : World} {Δ f} (h : Derives W Δ f) : ∃ s, DerivesS 
     obtain ⟨_, ih2⟩ := ih2
     obtain ⟨_, ih3⟩ := ih3
     exact ⟨_, .spineAppIO ih0 h1 ih2 ih3⟩
-  | spineAppFull h0 h1 h2 h3 h4 h5 h6 ih0 ih2 ih3 ih4 ih5 ih6 =>
+  | spineAppFull h0 h1 h2 h3 h4 h5 h6 h7 ih0 ih2 ih3 ih4 ih5 ih6 ih7 =>
     obtain ⟨_, ih0⟩ := ih0
     obtain ⟨_, ih2⟩ := ih2
     obtain ⟨_, ih3⟩ := ih3
-    obtain ⟨_, ih4⟩ := ih4
-    obtain ⟨_, ih5⟩ := ih5
+    obtain ⟨_, ih4⟩ := cond_sized ih4
+    obtain ⟨_, ih5⟩ := cond_sized ih5
     obtain ⟨_, ih6⟩ := ih6
-    exact ⟨_, .spineAppFull ih0 h1 ih2 ih3 ih4 ih5 ih6⟩
+    obtain ⟨_, ih7⟩ := ih7
+    exact ⟨_, .spineAppFull ih0 h1 ih2 ih3 ih4 ih5 ih6 ih7⟩
   | spineProj h0 h1 ih0 ih1 =>
     obtain ⟨_, ih0⟩ := ih0
     obtain ⟨_, ih1⟩ := ih1

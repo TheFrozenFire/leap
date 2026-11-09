@@ -15,11 +15,13 @@ theorem InferAppsBT.locals_mono {W Δ Δ' g σ tc args T}
   | done hm => exact .done (hm.locals_mono hf)
   | uses hm hw hp hu hc he hi hr ihr =>
     exact .uses (hm.locals_mono hf) (hw.locals_mono hf) hp hu
-      (fun hg => ⟨(hc hg).1.locals_mono hf, (hc hg).2.1.locals_mono hf, (hc hg).2.2.locals_mono hf⟩)
+      (fun hg => ⟨(hc hg).1.locals_mono hf, (hc hg).2.1.locals_mono hf,
+        (hc hg).2.2.imp (·.locals_mono hf) (·.locals_mono hf)⟩)
       (he.locals_mono hf) (hi.locals_mono hf) ihr
   | avoids hm hw hp hu hc hi hr ihr =>
     exact .avoids (hm.locals_mono hf) (hw.locals_mono hf) hp hu
-      (fun hg => ⟨(hc hg).1.locals_mono hf, (hc hg).2.1.locals_mono hf, (hc hg).2.2.locals_mono hf⟩)
+      (fun hg => ⟨(hc hg).1.locals_mono hf, (hc hg).2.1.locals_mono hf,
+        (hc hg).2.2.imp (·.locals_mono hf) (·.locals_mono hf)⟩)
       (hi.locals_mono hf) ihr
 
 /-- The checking phase of one syntactic application. -/

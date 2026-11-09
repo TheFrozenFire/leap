@@ -282,21 +282,23 @@ private theorem scopeClaim {W Δ f} (stringClass : StringConstructorClass W) (h 
     obtain ⟨hmf, hma⟩ := hm.app_inv hn
     exact .appIOAvoids hn (ihf hmf (hc.sub fun _ h => .appF hn h) ps sc)
       (hw.unscoped trivial (fun _ _ h => h)) hp hu (hi.unscoped trivial (fun _ _ h => h))
-  case appFullUses hn hf hw hp hd ha hconv hu he hi ihf ihw ihd iha ihconv ihe ihi =>
+  case appFullUses hn hf hw hp hd ha hconv hconv' hu he hi ihf ihw ihd iha ihconv ihconv' ihe ihi =>
     intro hm hc ps sc
     obtain ⟨hmf, hma⟩ := hm.app_inv hn
     exact .appFullUses hn (ihf hmf (hc.sub fun _ h => .appF hn h) ps sc)
       (hw.unscoped trivial (fun _ _ h => h)) hp (hd.unscoped trivial (fun _ _ h => h))
       (iha hma (hc.sub fun _ h => .appA hn h) ps sc)
-      (hconv.unscoped trivial (fun _ _ h => h)) hu
+      (fun hd₁ => (hconv hd₁).unscoped trivial (fun _ _ h => h))
+      (fun hd₁ => (hconv' hd₁).unscoped trivial (fun _ _ h => h)) hu
       (he.unscoped trivial (fun _ _ h => h)) (hi.unscoped trivial (fun _ _ h => h))
-  case appFullAvoids hn hf hw hp hd ha hconv hu hi ihf ihw ihd iha ihconv ihi =>
+  case appFullAvoids hn hf hw hp hd ha hconv hconv' hu hi ihf ihw ihd iha ihconv ihconv' ihi =>
     intro hm hc ps sc
     obtain ⟨hmf, hma⟩ := hm.app_inv hn
     exact .appFullAvoids hn (ihf hmf (hc.sub fun _ h => .appF hn h) ps sc)
       (hw.unscoped trivial (fun _ _ h => h)) hp (hd.unscoped trivial (fun _ _ h => h))
       (iha hma (hc.sub fun _ h => .appA hn h) ps sc)
-      (hconv.unscoped trivial (fun _ _ h => h)) hu (hi.unscoped trivial (fun _ _ h => h))
+      (fun hd₁ => (hconv hd₁).unscoped trivial (fun _ _ h => h))
+      (fun hd₁ => (hconv' hd₁).unscoped trivial (fun _ _ h => h)) hu (hi.unscoped trivial (fun _ _ h => h))
   case lamIO hn hd ha ihd =>
     exact fun _ _ ps sc => .lamIO hn (hd.unscoped trivial (fun _ _ h => h)) ha
   case lamFull hn hd hw he hfσ hfd hb ha ihd ihw ihe ihb =>
@@ -318,13 +320,13 @@ private theorem scopeClaim {W Δ f} (stringClass : StringConstructorClass W) (h 
     obtain ⟨hmt, hmv, hmb⟩ := hm.let_inv hn
     exact .letIO hn (hv.unscoped trivial (fun _ _ h => h))
       (ihb hmb (hc.under (fun _ h => .letB hn h) (ihv hmv (hc.sub fun _ h => .letV hn h))) ps sc)
-  case letFull hn ht hw hv he hc hx hb iht ihw ihv ihe ihc ihx ihb =>
+  case letFull hn ht hw hv he hc hc' hx hb iht ihw ihv ihe ihc ihc' ihx ihb =>
     intro hm hcap ps sc
     obtain ⟨hmt, hmv, hmb⟩ := hm.let_inv hn
     exact .letFull hn (iht hmt (hcap.sub fun _ h => .letT hn h) ps sc)
       (hw.unscoped trivial (fun _ _ h => h)) (ihv hmv (hcap.sub fun _ h => .letV hn h) ps sc)
-      (he.unscoped trivial (fun _ _ h => h)) (hc.unscoped trivial (fun _ _ h => h))
-      (hx.unscoped trivial (fun _ _ h => h))
+      (he.unscoped trivial (fun _ _ h => h)) (fun hd₁ => (hc hd₁).unscoped trivial (fun _ _ h => h))
+      (fun hd₁ => (hc' hd₁).unscoped trivial (fun _ _ h => h)) (hx.unscoped trivial (fun _ _ h => h))
       (ihb hmb (hcap.under (fun _ h => .letB hn h) (ihx hmv (hcap.sub fun _ h => .letV hn h))) ps sc)
   case inferProj hn ht hv hp iht ihv ihp =>
     exact fun hm hc ps sc => .inferProj hn (iht (hm.proj_inv hn) (hc.sub fun _ h => .proj hn h) ps sc)
@@ -372,11 +374,11 @@ private theorem scopeClaim {W Δ f} (stringClass : StringConstructorClass W) (h 
     intro he ps sc
     exact .spineAppIO (hw.unscoped trivial (fun _ _ h => h)) hp (hi.unscoped trivial (fun _ _ h => h))
       (ihs (fun a ha => he a (List.mem_cons_of_mem _ ha)) ps sc)
-  case spineAppFull hw hp hd ha hc hi hs ihw ihd iha ihc ihi ihs =>
+  case spineAppFull hw hp hd ha hc hc' hi hs ihw ihd iha ihc ihc' ihi ihs =>
     intro he ps sc
     exact .spineAppFull (hw.unscoped trivial (fun _ _ h => h)) hp (hd.unscoped trivial (fun _ _ h => h))
-      (iha (he _ (List.mem_cons_self ..)) ps sc) (hc.unscoped trivial (fun _ _ h => h))
-      (hi.unscoped trivial (fun _ _ h => h)) (ihs (fun a ha => he a (List.mem_cons_of_mem _ ha)) ps sc)
+      (iha (he _ (List.mem_cons_self ..)) ps sc) (fun hd₁ => (hc hd₁).unscoped trivial (fun _ _ h => h))
+      (fun hd₁ => (hc' hd₁).unscoped trivial (fun _ _ h => h)) (hi.unscoped trivial (fun _ _ h => h)) (ihs (fun a ha => he a (List.mem_cons_of_mem _ ha)) ps sc)
   case spineProj hp hs ihp ihs =>
     exact fun he ps sc => .spineProj (hp.unscoped trivial (fun _ _ h => h))
       (ihs (fun a ha => he a (List.mem_cons_of_mem _ ha)) ps sc)

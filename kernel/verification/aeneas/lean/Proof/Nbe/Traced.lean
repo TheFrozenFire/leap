@@ -816,30 +816,32 @@ inductive DerivesT (W : World) (tr : Trace) : Ctx → Form → Nat → Prop
       DerivesT W tr Δ (.inst P .unused τ) nd3 →
       tr.deps nd = insert nd3 (insert nd2 (insert nd1 ∅)) →
       DerivesT W tr Δ (.infer .io σ e τ) nd
-  | appFullUses {Δ σ e f a T P D ta A τ nd1 nd2 nd3 nd4 nd5 nd6 nd7 nd} :
+  | appFullUses {Δ σ e f a T P D ta dir A τ nd1 nd2 nd3 nd4 nd5 nd6 nd7 nd8 nd} :
       W.node e = some (.App f a) →
       DerivesT W tr Δ (.infer .full σ f T) nd1 →
       DerivesT W tr Δ (.whnf T P) nd2 →
       IsPi P →
       DerivesT W tr Δ (.dom P D) nd3 →
       DerivesT W tr Δ (.infer .full σ a ta) nd4 →
-      DerivesT W tr Δ (.conv D ta) nd5 →
+      (dir = true → DerivesT W tr Δ (.conv D ta) nd5) →
+      (dir = false → DerivesT W tr Δ (.conv ta D) nd6) →
       PiUses W P →
-      DerivesT W tr Δ (.eval σ a A) nd6 →
-      DerivesT W tr Δ (.inst P A τ) nd7 →
-      tr.deps nd = insert nd7 (insert nd6 (insert nd5 (insert nd4 (insert nd3 (insert nd2 (insert nd1 ∅)))))) →
+      DerivesT W tr Δ (.eval σ a A) nd7 →
+      DerivesT W tr Δ (.inst P A τ) nd8 →
+      tr.deps nd = insert nd8 (insert nd7 (((insert nd4 (insert nd3 (insert nd2 (insert nd1 ∅)))) ∪ Trace.opt (dir = true) nd5) ∪ Trace.opt (dir = false) nd6)) →
       DerivesT W tr Δ (.infer .full σ e τ) nd
-  | appFullAvoids {Δ σ e f a T P D ta τ nd1 nd2 nd3 nd4 nd5 nd6 nd} :
+  | appFullAvoids {Δ σ e f a T P D ta dir τ nd1 nd2 nd3 nd4 nd5 nd6 nd7 nd} :
       W.node e = some (.App f a) →
       DerivesT W tr Δ (.infer .full σ f T) nd1 →
       DerivesT W tr Δ (.whnf T P) nd2 →
       IsPi P →
       DerivesT W tr Δ (.dom P D) nd3 →
       DerivesT W tr Δ (.infer .full σ a ta) nd4 →
-      DerivesT W tr Δ (.conv D ta) nd5 →
+      (dir = true → DerivesT W tr Δ (.conv D ta) nd5) →
+      (dir = false → DerivesT W tr Δ (.conv ta D) nd6) →
       PiAvoids W P →
-      DerivesT W tr Δ (.inst P .unused τ) nd6 →
-      tr.deps nd = insert nd6 (insert nd5 (insert nd4 (insert nd3 (insert nd2 (insert nd1 ∅))))) →
+      DerivesT W tr Δ (.inst P .unused τ) nd7 →
+      tr.deps nd = insert nd7 (((insert nd4 (insert nd3 (insert nd2 (insert nd1 ∅)))) ∪ Trace.opt (dir = true) nd5) ∪ Trace.opt (dir = false) nd6) →
       DerivesT W tr Δ (.infer .full σ e τ) nd
   | lamIO {Δ σ σ' e dom body d nd1 nd} :
       W.node e = some (.Lam dom body) →
@@ -875,16 +877,17 @@ inductive DerivesT (W : World) (tr : Trace) : Ctx → Form → Nat → Prop
       DerivesT W tr Δ (.infer .io (σ.push x) b τ) nd2 →
       tr.deps nd = insert nd2 (insert nd1 ∅) →
       DerivesT W tr Δ (.infer .io σ e τ) nd
-  | letFull {Δ σ e t v b tt u vt tv x τ nd1 nd2 nd3 nd4 nd5 nd6 nd7 nd} :
+  | letFull {Δ σ e t v b tt u vt tv dir x τ nd1 nd2 nd3 nd4 nd5 nd6 nd7 nd8 nd} :
       W.node e = some (.Let t v b) →
       DerivesT W tr Δ (.infer .full σ t tt) nd1 →
       DerivesT W tr Δ (.whnf tt (.sort u)) nd2 →
       DerivesT W tr Δ (.infer .full σ v vt) nd3 →
       DerivesT W tr Δ (.eval σ t tv) nd4 →
-      DerivesT W tr Δ (.conv tv vt) nd5 →
-      DerivesT W tr Δ (.eval σ v x) nd6 →
-      DerivesT W tr Δ (.infer .full (σ.push x) b τ) nd7 →
-      tr.deps nd = insert nd7 (insert nd6 (insert nd5 (insert nd4 (insert nd3 (insert nd2 (insert nd1 ∅)))))) →
+      (dir = true → DerivesT W tr Δ (.conv tv vt) nd5) →
+      (dir = false → DerivesT W tr Δ (.conv vt tv) nd6) →
+      DerivesT W tr Δ (.eval σ v x) nd7 →
+      DerivesT W tr Δ (.infer .full (σ.push x) b τ) nd8 →
+      tr.deps nd = insert nd8 (insert nd7 (((insert nd4 (insert nd3 (insert nd2 (insert nd1 ∅)))) ∪ Trace.opt (dir = true) nd5) ∪ Trace.opt (dir = false) nd6)) →
       DerivesT W tr Δ (.infer .full σ e τ) nd
   | inferProj {Δ g σ e n i s st sv τ nd1 nd2 nd3 nd} :
       W.node e = some (.Proj n i s) →
@@ -966,15 +969,16 @@ inductive DerivesT (W : World) (tr : Trace) : Ctx → Form → Nat → Prop
       DerivesT W tr Δ (.spine .io (c.snoc (.app a)) T' es τ) nd3 →
       tr.deps nd = insert nd3 (insert nd2 (insert nd1 ∅)) →
       DerivesT W tr Δ (.spine .io c T (.app a :: es) τ) nd
-  | spineAppFull {Δ c T P D a ta T' es τ nd1 nd2 nd3 nd4 nd5 nd6 nd} :
+  | spineAppFull {Δ c T P D a ta dir T' es τ nd1 nd2 nd3 nd4 nd5 nd6 nd7 nd} :
       DerivesT W tr Δ (.whnf T P) nd1 →
       IsPi P →
       DerivesT W tr Δ (.dom P D) nd2 →
       DerivesT W tr Δ (.vtype .full a ta) nd3 →
-      DerivesT W tr Δ (.conv D ta) nd4 →
-      DerivesT W tr Δ (.inst P a T') nd5 →
-      DerivesT W tr Δ (.spine .full (c.snoc (.app a)) T' es τ) nd6 →
-      tr.deps nd = insert nd6 (insert nd5 (insert nd4 (insert nd3 (insert nd2 (insert nd1 ∅))))) →
+      (dir = true → DerivesT W tr Δ (.conv D ta) nd4) →
+      (dir = false → DerivesT W tr Δ (.conv ta D) nd5) →
+      DerivesT W tr Δ (.inst P a T') nd6 →
+      DerivesT W tr Δ (.spine .full (c.snoc (.app a)) T' es τ) nd7 →
+      tr.deps nd = insert nd7 (insert nd6 (((insert nd3 (insert nd2 (insert nd1 ∅))) ∪ Trace.opt (dir = true) nd4) ∪ Trace.opt (dir = false) nd5)) →
       DerivesT W tr Δ (.spine .full c T (.app a :: es) τ) nd
   | spineProj {Δ g c T n i T' es τ nd1 nd2 nd} :
       DerivesT W tr Δ (.projType g c T n i T') nd1 →
@@ -1218,13 +1222,13 @@ theorem DerivesT.derives {W : World} {T : Trace} {Δ f n} (h : DerivesT W T Δ f
   | inferStr h0 h1 _ ih1 => exact .inferStr h0 ih1
   | appIOUses h0 h1 h2 h3 h4 h5 h6 _ ih1 ih2 ih5 ih6 => exact .appIOUses h0 ih1 ih2 h3 h4 ih5 ih6
   | appIOAvoids h0 h1 h2 h3 h4 h5 _ ih1 ih2 ih5 => exact .appIOAvoids h0 ih1 ih2 h3 h4 ih5
-  | appFullUses h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 _ ih1 ih2 ih4 ih5 ih6 ih8 ih9 => exact .appFullUses h0 ih1 ih2 h3 ih4 ih5 ih6 h7 ih8 ih9
-  | appFullAvoids h0 h1 h2 h3 h4 h5 h6 h7 h8 _ ih1 ih2 ih4 ih5 ih6 ih8 => exact .appFullAvoids h0 ih1 ih2 h3 ih4 ih5 ih6 h7 ih8
+  | appFullUses h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 _ ih1 ih2 ih4 ih5 ih6 ih7 ih9 ih10 => exact .appFullUses h0 ih1 ih2 h3 ih4 ih5 ih6 ih7 h8 ih9 ih10
+  | appFullAvoids h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 _ ih1 ih2 ih4 ih5 ih6 ih7 ih9 => exact .appFullAvoids h0 ih1 ih2 h3 ih4 ih5 ih6 ih7 h8 ih9
   | lamIO h0 h1 h2 _ ih1 => exact .lamIO h0 ih1 h2
   | lamFull h0 h1 h2 h3 h4 h5 h6 h7 _ ih1 ih2 ih3 ih6 => exact .lamFull h0 ih1 ih2 ih3 h4 h5 ih6 h7
   | inferPi h0 h1 h2 h3 h4 h5 h6 h7 _ ih1 ih2 ih3 ih6 ih7 => exact .inferPi h0 ih1 ih2 ih3 h4 h5 ih6 ih7
   | letIO h0 h1 h2 _ ih1 ih2 => exact .letIO h0 ih1 ih2
-  | letFull h0 h1 h2 h3 h4 h5 h6 h7 _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 => exact .letFull h0 ih1 ih2 ih3 ih4 ih5 ih6 ih7
+  | letFull h0 h1 h2 h3 h4 h5 h6 h7 h8 _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 => exact .letFull h0 ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8
   | inferProj h0 h1 h2 h3 _ ih1 ih2 ih3 => exact .inferProj h0 ih1 ih2 ih3
   | ioOfFull h0 _ ih0 => exact .ioOfFull ih0
   | vSortIO _ => exact .vSortIO 
@@ -1239,7 +1243,7 @@ theorem DerivesT.derives {W : World} {T : Trace} {Δ f n} (h : DerivesT W T Δ f
   | vNeutral h0 h1 _ ih0 ih1 => exact .vNeutral ih0 ih1
   | spineNil _ => exact .spineNil 
   | spineAppIO h0 h1 h2 h3 _ ih0 ih2 ih3 => exact .spineAppIO ih0 h1 ih2 ih3
-  | spineAppFull h0 h1 h2 h3 h4 h5 h6 _ ih0 ih2 ih3 ih4 ih5 ih6 => exact .spineAppFull ih0 h1 ih2 ih3 ih4 ih5 ih6
+  | spineAppFull h0 h1 h2 h3 h4 h5 h6 h7 _ ih0 ih2 ih3 ih4 ih5 ih6 ih7 => exact .spineAppFull ih0 h1 ih2 ih3 ih4 ih5 ih6 ih7
   | spineProj h0 h1 _ ih0 ih1 => exact .spineProj ih0 ih1
   | instPi h0 _ ih0 => exact .instPi ih0
   | instLamType h0 _ ih0 => exact .instLamType ih0
@@ -1853,25 +1857,27 @@ theorem Derives.traced {W : World} {Δ f} (h : Derives W Δ f) :
     obtain ⟨B2, nd2, k2, a2, t2⟩ := a1.step ih2
     obtain ⟨B3, nd3, k3, a3, t3⟩ := a2.step ih5
     exact a3.close (Q := fun tr n => DerivesT W tr _ _ n) fun Bf k hd => .appIOAvoids h0 (t1 Bf (k2.trans (k3.trans k))) (t2 Bf (k3.trans k)) h3 h4 (t3 Bf k) hd
-  | appFullUses h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 ih1 ih2 ih4 ih5 ih6 ih8 ih9 =>
+  | appFullUses h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 ih1 ih2 ih4 ih5 ih6 ih7 ih9 ih10 =>
     intro B0
     obtain ⟨B1, nd1, k1, a1, t1⟩ := (Build.Acc.start B0).step ih1
     obtain ⟨B2, nd2, k2, a2, t2⟩ := a1.step ih2
     obtain ⟨B3, nd3, k3, a3, t3⟩ := a2.step ih4
     obtain ⟨B4, nd4, k4, a4, t4⟩ := a3.step ih5
-    obtain ⟨B5, nd5, k5, a5, t5⟩ := a4.step ih6
-    obtain ⟨B6, nd6, k6, a6, t6⟩ := a5.step ih8
+    obtain ⟨B5, nd5, k5, a5, t5⟩ := a4.stepOpt ih6
+    obtain ⟨B6, nd6, k6, a6, t6⟩ := a5.stepOpt ih7
     obtain ⟨B7, nd7, k7, a7, t7⟩ := a6.step ih9
-    exact a7.close (Q := fun tr n => DerivesT W tr _ _ n) fun Bf k hd => .appFullUses h0 (t1 Bf (k2.trans (k3.trans (k4.trans (k5.trans (k6.trans (k7.trans k))))))) (t2 Bf (k3.trans (k4.trans (k5.trans (k6.trans (k7.trans k)))))) h3 (t3 Bf (k4.trans (k5.trans (k6.trans (k7.trans k))))) (t4 Bf (k5.trans (k6.trans (k7.trans k)))) (t5 Bf (k6.trans (k7.trans k))) h7 (t6 Bf (k7.trans k)) (t7 Bf k) hd
-  | appFullAvoids h0 h1 h2 h3 h4 h5 h6 h7 h8 ih1 ih2 ih4 ih5 ih6 ih8 =>
+    obtain ⟨B8, nd8, k8, a8, t8⟩ := a7.step ih10
+    exact a8.close (Q := fun tr n => DerivesT W tr _ _ n) fun Bf k hd => .appFullUses h0 (t1 Bf (k2.trans (k3.trans (k4.trans (k5.trans (k6.trans (k7.trans (k8.trans k)))))))) (t2 Bf (k3.trans (k4.trans (k5.trans (k6.trans (k7.trans (k8.trans k))))))) h3 (t3 Bf (k4.trans (k5.trans (k6.trans (k7.trans (k8.trans k)))))) (t4 Bf (k5.trans (k6.trans (k7.trans (k8.trans k))))) (fun hc => t5 hc Bf (k6.trans (k7.trans (k8.trans k)))) (fun hc => t6 hc Bf (k7.trans (k8.trans k))) h8 (t7 Bf (k8.trans k)) (t8 Bf k) hd
+  | appFullAvoids h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 ih1 ih2 ih4 ih5 ih6 ih7 ih9 =>
     intro B0
     obtain ⟨B1, nd1, k1, a1, t1⟩ := (Build.Acc.start B0).step ih1
     obtain ⟨B2, nd2, k2, a2, t2⟩ := a1.step ih2
     obtain ⟨B3, nd3, k3, a3, t3⟩ := a2.step ih4
     obtain ⟨B4, nd4, k4, a4, t4⟩ := a3.step ih5
-    obtain ⟨B5, nd5, k5, a5, t5⟩ := a4.step ih6
-    obtain ⟨B6, nd6, k6, a6, t6⟩ := a5.step ih8
-    exact a6.close (Q := fun tr n => DerivesT W tr _ _ n) fun Bf k hd => .appFullAvoids h0 (t1 Bf (k2.trans (k3.trans (k4.trans (k5.trans (k6.trans k)))))) (t2 Bf (k3.trans (k4.trans (k5.trans (k6.trans k))))) h3 (t3 Bf (k4.trans (k5.trans (k6.trans k)))) (t4 Bf (k5.trans (k6.trans k))) (t5 Bf (k6.trans k)) h7 (t6 Bf k) hd
+    obtain ⟨B5, nd5, k5, a5, t5⟩ := a4.stepOpt ih6
+    obtain ⟨B6, nd6, k6, a6, t6⟩ := a5.stepOpt ih7
+    obtain ⟨B7, nd7, k7, a7, t7⟩ := a6.step ih9
+    exact a7.close (Q := fun tr n => DerivesT W tr _ _ n) fun Bf k hd => .appFullAvoids h0 (t1 Bf (k2.trans (k3.trans (k4.trans (k5.trans (k6.trans (k7.trans k))))))) (t2 Bf (k3.trans (k4.trans (k5.trans (k6.trans (k7.trans k)))))) h3 (t3 Bf (k4.trans (k5.trans (k6.trans (k7.trans k))))) (t4 Bf (k5.trans (k6.trans (k7.trans k)))) (fun hc => t5 hc Bf (k6.trans (k7.trans k))) (fun hc => t6 hc Bf (k7.trans k)) h8 (t7 Bf k) hd
   | lamIO h0 h1 h2 ih1 =>
     intro B0
     obtain ⟨B1, nd1, k1, a1, t1⟩ := (Build.Acc.start B0).step ih1
@@ -1896,16 +1902,17 @@ theorem Derives.traced {W : World} {Δ f} (h : Derives W Δ f) :
     obtain ⟨B1, nd1, k1, a1, t1⟩ := (Build.Acc.start B0).step ih1
     obtain ⟨B2, nd2, k2, a2, t2⟩ := a1.step ih2
     exact a2.close (Q := fun tr n => DerivesT W tr _ _ n) fun Bf k hd => .letIO h0 (t1 Bf (k2.trans k)) (t2 Bf k) hd
-  | letFull h0 h1 h2 h3 h4 h5 h6 h7 ih1 ih2 ih3 ih4 ih5 ih6 ih7 =>
+  | letFull h0 h1 h2 h3 h4 h5 h6 h7 h8 ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
     intro B0
     obtain ⟨B1, nd1, k1, a1, t1⟩ := (Build.Acc.start B0).step ih1
     obtain ⟨B2, nd2, k2, a2, t2⟩ := a1.step ih2
     obtain ⟨B3, nd3, k3, a3, t3⟩ := a2.step ih3
     obtain ⟨B4, nd4, k4, a4, t4⟩ := a3.step ih4
-    obtain ⟨B5, nd5, k5, a5, t5⟩ := a4.step ih5
-    obtain ⟨B6, nd6, k6, a6, t6⟩ := a5.step ih6
+    obtain ⟨B5, nd5, k5, a5, t5⟩ := a4.stepOpt ih5
+    obtain ⟨B6, nd6, k6, a6, t6⟩ := a5.stepOpt ih6
     obtain ⟨B7, nd7, k7, a7, t7⟩ := a6.step ih7
-    exact a7.close (Q := fun tr n => DerivesT W tr _ _ n) fun Bf k hd => .letFull h0 (t1 Bf (k2.trans (k3.trans (k4.trans (k5.trans (k6.trans (k7.trans k))))))) (t2 Bf (k3.trans (k4.trans (k5.trans (k6.trans (k7.trans k)))))) (t3 Bf (k4.trans (k5.trans (k6.trans (k7.trans k))))) (t4 Bf (k5.trans (k6.trans (k7.trans k)))) (t5 Bf (k6.trans (k7.trans k))) (t6 Bf (k7.trans k)) (t7 Bf k) hd
+    obtain ⟨B8, nd8, k8, a8, t8⟩ := a7.step ih8
+    exact a8.close (Q := fun tr n => DerivesT W tr _ _ n) fun Bf k hd => .letFull h0 (t1 Bf (k2.trans (k3.trans (k4.trans (k5.trans (k6.trans (k7.trans (k8.trans k)))))))) (t2 Bf (k3.trans (k4.trans (k5.trans (k6.trans (k7.trans (k8.trans k))))))) (t3 Bf (k4.trans (k5.trans (k6.trans (k7.trans (k8.trans k)))))) (t4 Bf (k5.trans (k6.trans (k7.trans (k8.trans k))))) (fun hc => t5 hc Bf (k6.trans (k7.trans (k8.trans k)))) (fun hc => t6 hc Bf (k7.trans (k8.trans k))) (t7 Bf (k8.trans k)) (t8 Bf k) hd
   | inferProj h0 h1 h2 h3 ih1 ih2 ih3 =>
     intro B0
     obtain ⟨B1, nd1, k1, a1, t1⟩ := (Build.Acc.start B0).step ih1
@@ -1974,15 +1981,16 @@ theorem Derives.traced {W : World} {Δ f} (h : Derives W Δ f) :
     obtain ⟨B2, nd2, k2, a2, t2⟩ := a1.step ih2
     obtain ⟨B3, nd3, k3, a3, t3⟩ := a2.step ih3
     exact a3.close (Q := fun tr n => DerivesT W tr _ _ n) fun Bf k hd => .spineAppIO (t1 Bf (k2.trans (k3.trans k))) h1 (t2 Bf (k3.trans k)) (t3 Bf k) hd
-  | spineAppFull h0 h1 h2 h3 h4 h5 h6 ih0 ih2 ih3 ih4 ih5 ih6 =>
+  | spineAppFull h0 h1 h2 h3 h4 h5 h6 h7 ih0 ih2 ih3 ih4 ih5 ih6 ih7 =>
     intro B0
     obtain ⟨B1, nd1, k1, a1, t1⟩ := (Build.Acc.start B0).step ih0
     obtain ⟨B2, nd2, k2, a2, t2⟩ := a1.step ih2
     obtain ⟨B3, nd3, k3, a3, t3⟩ := a2.step ih3
-    obtain ⟨B4, nd4, k4, a4, t4⟩ := a3.step ih4
-    obtain ⟨B5, nd5, k5, a5, t5⟩ := a4.step ih5
+    obtain ⟨B4, nd4, k4, a4, t4⟩ := a3.stepOpt ih4
+    obtain ⟨B5, nd5, k5, a5, t5⟩ := a4.stepOpt ih5
     obtain ⟨B6, nd6, k6, a6, t6⟩ := a5.step ih6
-    exact a6.close (Q := fun tr n => DerivesT W tr _ _ n) fun Bf k hd => .spineAppFull (t1 Bf (k2.trans (k3.trans (k4.trans (k5.trans (k6.trans k)))))) h1 (t2 Bf (k3.trans (k4.trans (k5.trans (k6.trans k))))) (t3 Bf (k4.trans (k5.trans (k6.trans k)))) (t4 Bf (k5.trans (k6.trans k))) (t5 Bf (k6.trans k)) (t6 Bf k) hd
+    obtain ⟨B7, nd7, k7, a7, t7⟩ := a6.step ih7
+    exact a7.close (Q := fun tr n => DerivesT W tr _ _ n) fun Bf k hd => .spineAppFull (t1 Bf (k2.trans (k3.trans (k4.trans (k5.trans (k6.trans (k7.trans k))))))) h1 (t2 Bf (k3.trans (k4.trans (k5.trans (k6.trans (k7.trans k)))))) (t3 Bf (k4.trans (k5.trans (k6.trans (k7.trans k))))) (fun hc => t4 hc Bf (k5.trans (k6.trans (k7.trans k)))) (fun hc => t5 hc Bf (k6.trans (k7.trans k))) (t6 Bf (k7.trans k)) (t7 Bf k) hd
   | spineProj h0 h1 ih0 ih1 =>
     intro B0
     obtain ⟨B1, nd1, k1, a1, t1⟩ := (Build.Acc.start B0).step ih0

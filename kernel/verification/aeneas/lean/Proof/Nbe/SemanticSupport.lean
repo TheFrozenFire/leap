@@ -489,12 +489,12 @@ theorem Derives.occ {W Δ f} (h : Derives W Δ f) :
     rcases ihinst hfr l ty hp with h | h
     · exact envOcc_mono (ihf hfr l ty (ihw hfr l ty h)) fun _ hm => .appF hn hm
     · exact absurd h occ_unused
-  | appFullUses hn _ _ _ _ _ _ _ _ _ ihf ihw _ _ _ iha ihinst =>
+  | appFullUses hn _ _ _ _ _ _ _ _ _ _ ihf ihw _ _ _ _ iha ihinst =>
     intro hfr l ty hp
     rcases ihinst hfr l ty hp with h | h
     · exact envOcc_mono (ihf hfr l ty (ihw hfr l ty h)) fun _ hm => .appF hn hm
     · exact envOcc_mono (iha hfr l ty h) fun _ hm => .appA hn hm
-  | appFullAvoids hn _ _ _ _ _ _ _ _ ihf ihw _ _ _ ihinst =>
+  | appFullAvoids hn _ _ _ _ _ _ _ _ _ ihf ihw _ _ _ _ ihinst =>
     intro hfr l ty hp
     rcases ihinst hfr l ty hp with h | h
     · exact envOcc_mono (ihf hfr l ty (ihw hfr l ty h)) fun _ hm => .appF hn hm
@@ -517,7 +517,7 @@ theorem Derives.occ {W Δ f} (h : Derives W Δ f) :
     rcases envOcc_push (ihb hfr l ty hp) with h | ⟨i, a, hi, hc, ha⟩
     · exact envOcc_mono (ihv hfr l ty h) fun _ hm => .letV hn hm
     · exact ⟨i, a, .letB hn hi, hc, ha⟩
-  | letFull hn _ _ _ _ _ _ _ _ _ _ _ _ ihv ihb =>
+  | letFull hn _ _ _ _ _ _ _ _ _ _ _ _ _ _ ihv ihb =>
     intro hfr l ty hp
     rcases envOcc_push (ihb hfr l ty hp) with h | ⟨i, a, hi, hc, ha⟩
     · exact envOcc_mono (ihv hfr l ty h) fun _ hm => .letV hn hm
@@ -562,7 +562,7 @@ theorem Derives.occ {W Δ f} (h : Derives W Δ f) :
       · exact Or.inr (Or.inl (ihw hfr l ty h))
       · exact Or.inr (Or.inr ⟨_, List.mem_cons_self, h⟩)
     · exact Or.inr (Or.inr (elimsOcc_mono h fun _ hm => List.mem_cons_of_mem _ hm))
-  | spineAppFull _ _ _ _ _ _ _ ihw _ _ _ ihinst ihsp =>
+  | spineAppFull _ _ _ _ _ _ _ _ ihw _ _ _ _ ihinst ihsp =>
     intro hfr l ty hp
     rcases ihsp hfr l ty hp with h | h | h
     · rcases occ_snoc_app h with h | h

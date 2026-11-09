@@ -98,7 +98,7 @@ theorem infer_empty {Δ g τ} (hΔ : Δ.locals = emptyFrame.locals) :
     | instPi he => exact nofree _ _ _ hl he
   cases h with
   | appIOUses hn hf hw _ _ _ hi | appIOAvoids hn hf hw _ _ hi
-  | appFullUses hn hf hw _ _ _ _ _ _ hi | appFullAvoids hn hf hw _ _ _ _ _ hi =>
+  | appFullUses hn hf hw _ _ _ _ _ _ _ hi | appFullAvoids hn hf hw _ _ _ _ _ _ hi =>
     rw [app_node] at hn
     cases hn
     rw [bound_type hf] at hw
@@ -106,7 +106,7 @@ theorem infer_empty {Δ g τ} (hΔ : Δ.locals = emptyFrame.locals) :
     exact inst _ _ _ rfl hi
   | ioOfFull hf =>
     cases hf with
-    | appFullUses hn hf hw _ _ _ _ _ _ hi | appFullAvoids hn hf hw _ _ _ _ _ hi =>
+    | appFullUses hn hf hw _ _ _ _ _ _ _ hi | appFullAvoids hn hf hw _ _ _ _ _ _ hi =>
       rw [app_node] at hn
       cases hn
       rw [bound_type hf] at hw

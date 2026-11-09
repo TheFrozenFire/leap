@@ -33,12 +33,12 @@ theorem captured_application_untypable {W Δ} {σ : CEnv} {b0 app k τ}
     rcases typing with typing | ⟨_, _, typing⟩ <;> exact vtype_rigid_inv typing
   intro h
   cases h with
-  | appFullUses hn hf hw hp _ _ _ _ _ _ =>
+  | appFullUses hn hf hw hp _ _ _ _ _ _ _ =>
     rw [application] at hn; cases hn
     rw [functionType hf] at hw
     cases sort_whnf_eq hw
     exact hp
-  | appFullAvoids hn hf hw hp _ _ _ _ _ =>
+  | appFullAvoids hn hf hw hp _ _ _ _ _ _ =>
     rw [application] at hn; cases hn
     rw [functionType hf] at hw
     cases sort_whnf_eq hw
@@ -94,10 +94,10 @@ theorem source_lambda_typed {W Δ prop j b0 b1 app lam}
   · simp [CEnv.Fresh, CEnv.FreshCells, CEnv.push, CEnv.subst, CEnv.cells,
       CVal.rigidVar, CVal.Fresh, CHead.Fresh, CElim.FreshAll]
   · exact True.intro
-  · refine Derives.appFullAvoids application
+  · refine Derives.appFullAvoids (dir := true) application
       (.inferBound bound1 rfl (vtyped 0 P)) .whnfRefl (by trivial)
       (.domPi (evaluated _)) (.inferBound bound0 rfl (vtyped 1 (.sort Lvl.zero)))
-      .convRefl ?_ ?_
+      (fun _ => .convRefl) (fun h => absurd h (by decide)) ?_ ?_
     · exact Avoids.sort sort
     · exact .instPi (evaluated _)
 

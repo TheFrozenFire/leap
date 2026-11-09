@@ -76,6 +76,13 @@ conversions accept both. -/
 def ConvEither (W : World) (Δ : Ctx) (x y : CVal) (s : Nat) : Prop :=
   DerivesS W Δ (.conv x y) s ∨ DerivesS W Δ (.conv y x) s
 
+/-- The conversion an argument-checking rule records in orientation `dir`. -/
+theorem ConvEither.of_oriented {W Δ x y s₁ s₂} {dir : Bool} (h₁ : dir = true → DerivesS W Δ (.conv x y) s₁)
+    (h₂ : dir = false → DerivesS W Δ (.conv y x) s₂) : ∃ s, ConvEither W Δ x y s ∧ s ≤ s₁ + s₂ := by
+  cases dir
+  · exact ⟨_, .inr (h₂ rfl), by omega⟩
+  · exact ⟨_, .inl (h₁ rfl), by omega⟩
+
 /-- **A chain of recorded conversions** through the codes `zs`, in either
 orientation, of total size `n`. -/
 inductive ConvChain (W : World) (Δ : Ctx) : CVal → CVal → List CVal → Nat → Prop

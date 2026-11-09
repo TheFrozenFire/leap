@@ -71,7 +71,8 @@ theorem AppPathBT.infer {W Δ g σ f args e tc T} (hp : AppPathBT W f args e)
       | io => exact .appIOUses hn (hh _ hm) hw hpi hu he hi
       | full =>
         obtain ⟨hd, ht, hv⟩ := hc rfl
-        exact .appFullUses hn (hh _ hm) hw hpi hd ht hv hu he hi
+        obtain ⟨_, hv₁, hv₂⟩ := ConvD.oriented hv
+        exact .appFullUses hn (hh _ hm) hw hpi hd ht hv₁ hv₂ hu he hi
     | avoids hm hw hpi hu hc hi hr =>
       apply ih hr
       intro U hm'
@@ -80,6 +81,7 @@ theorem AppPathBT.infer {W Δ g σ f args e tc T} (hp : AppPathBT W f args e)
       | io => exact .appIOAvoids hn (hh _ hm) hw hpi hu hi
       | full =>
         obtain ⟨hd, ht, hv⟩ := hc rfl
-        exact .appFullAvoids hn (hh _ hm) hw hpi hd ht hv hu hi
+        obtain ⟨_, hv₁, hv₂⟩ := ConvD.oriented hv
+        exact .appFullAvoids hn (hh _ hm) hw hpi hd ht hv₁ hv₂ hu hi
 
 end Kernel.Proof.Nbe

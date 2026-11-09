@@ -818,13 +818,16 @@ inductive Derives (W : World) : Ctx → Form → Prop
   | appIOAvoids {Δ σ e f a T P τ} : W.node e = some (.App f a) →
       Derives W Δ (.infer .io σ f T) → Derives W Δ (.whnf T P) → IsPi P → PiAvoids W P →
       Derives W Δ (.inst P .unused τ) → Derives W Δ (.infer .io σ e τ)
-  | appFullUses {Δ σ e f a T P D ta A τ} : W.node e = some (.App f a) →
+  /- Argument and let-value checks convert in orientation `dir`: an unordered conversion cache replays either. -/
+  | appFullUses {Δ σ e f a T P D ta dir A τ} : W.node e = some (.App f a) →
       Derives W Δ (.infer .full σ f T) → Derives W Δ (.whnf T P) → IsPi P →
-      Derives W Δ (.dom P D) → Derives W Δ (.infer .full σ a ta) → Derives W Δ (.conv D ta) → PiUses W P →
+      Derives W Δ (.dom P D) → Derives W Δ (.infer .full σ a ta) →
+      (dir = true → Derives W Δ (.conv D ta)) → (dir = false → Derives W Δ (.conv ta D)) → PiUses W P →
       Derives W Δ (.eval σ a A) → Derives W Δ (.inst P A τ) → Derives W Δ (.infer .full σ e τ)
-  | appFullAvoids {Δ σ e f a T P D ta τ} : W.node e = some (.App f a) →
+  | appFullAvoids {Δ σ e f a T P D ta dir τ} : W.node e = some (.App f a) →
       Derives W Δ (.infer .full σ f T) → Derives W Δ (.whnf T P) → IsPi P →
-      Derives W Δ (.dom P D) → Derives W Δ (.infer .full σ a ta) → Derives W Δ (.conv D ta) → PiAvoids W P →
+      Derives W Δ (.dom P D) → Derives W Δ (.infer .full σ a ta) →
+      (dir = true → Derives W Δ (.conv D ta)) → (dir = false → Derives W Δ (.conv ta D)) → PiAvoids W P →
       Derives W Δ (.inst P .unused τ) → Derives W Δ (.infer .full σ e τ)
   | lamIO {Δ σ σ' e dom body d} : W.node e = some (.Lam dom body) →
       Derives W Δ (.eval σ dom d) → Agree W e σ σ' →
@@ -841,9 +844,10 @@ inductive Derives (W : World) : Ctx → Form → Prop
       Derives W Δ (.infer g σ e (.sort (u1.imax u2)))
   | letIO {Δ σ e t v b x τ} : W.node e = some (.Let t v b) → Derives W Δ (.eval σ v x) →
       Derives W Δ (.infer .io (σ.push x) b τ) → Derives W Δ (.infer .io σ e τ)
-  | letFull {Δ σ e t v b tt u vt tv x τ} : W.node e = some (.Let t v b) →
+  | letFull {Δ σ e t v b tt u vt tv dir x τ} : W.node e = some (.Let t v b) →
       Derives W Δ (.infer .full σ t tt) → Derives W Δ (.whnf tt (.sort u)) →
-      Derives W Δ (.infer .full σ v vt) → Derives W Δ (.eval σ t tv) → Derives W Δ (.conv tv vt) →
+      Derives W Δ (.infer .full σ v vt) → Derives W Δ (.eval σ t tv) →
+      (dir = true → Derives W Δ (.conv tv vt)) → (dir = false → Derives W Δ (.conv vt tv)) →
       Derives W Δ (.eval σ v x) → Derives W Δ (.infer .full (σ.push x) b τ) →
       Derives W Δ (.infer .full σ e τ)
   | inferProj {Δ g σ e n i s st sv τ} : W.node e = some (.Proj n i s) →
@@ -878,8 +882,9 @@ inductive Derives (W : World) : Ctx → Form → Prop
   | spineAppIO {Δ c T P a T' es τ} : Derives W Δ (.whnf T P) → IsPi P →
       Derives W Δ (.inst P a T') → Derives W Δ (.spine .io (c.snoc (.app a)) T' es τ) →
       Derives W Δ (.spine .io c T (.app a :: es) τ)
-  | spineAppFull {Δ c T P D a ta T' es τ} : Derives W Δ (.whnf T P) → IsPi P →
-      Derives W Δ (.dom P D) → Derives W Δ (.vtype .full a ta) → Derives W Δ (.conv D ta) →
+  | spineAppFull {Δ c T P D a ta dir T' es τ} : Derives W Δ (.whnf T P) → IsPi P →
+      Derives W Δ (.dom P D) → Derives W Δ (.vtype .full a ta) →
+      (dir = true → Derives W Δ (.conv D ta)) → (dir = false → Derives W Δ (.conv ta D)) →
       Derives W Δ (.inst P a T') → Derives W Δ (.spine .full (c.snoc (.app a)) T' es τ) →
       Derives W Δ (.spine .full c T (.app a :: es) τ)
   | spineProj {Δ g c T n i T' es τ} : Derives W Δ (.projType g c T n i T') →
@@ -936,6 +941,20 @@ abbrev EvalD (W : World) (Δ : Ctx) (σ : CEnv) (e : Std.U32) (v : CVal) : Prop 
 abbrev WhnfD (W : World) (Δ : Ctx) (v r : CVal) : Prop := Derives W Δ (.whnf v r)
 
 abbrev ConvD (W : World) (Δ : Ctx) (x y : CVal) : Prop := Derives W Δ (.conv x y)
+
+/-- A conversion in orientation `dir`, as the argument-checking rules take it. -/
+theorem ConvD.oriented {W Δ x y} (h : ConvD W Δ x y ∨ ConvD W Δ y x) :
+    ∃ dir : Bool, (dir = true → ConvD W Δ x y) ∧ (dir = false → ConvD W Δ y x) := by
+  rcases h with h | h
+  · exact ⟨true, fun _ => h, fun h' => absurd h' (by decide)⟩
+  · exact ⟨false, fun h' => absurd h' (by decide), fun _ => h⟩
+
+/-- The conversion an argument-checking rule records, in either orientation. -/
+theorem ConvD.of_oriented {W Δ x y} {dir : Bool} (h₁ : dir = true → ConvD W Δ x y)
+    (h₂ : dir = false → ConvD W Δ y x) : ConvD W Δ x y ∨ ConvD W Δ y x := by
+  cases dir
+  · exact .inr (h₂ rfl)
+  · exact .inl (h₁ rfl)
 
 abbrev InferD (W : World) (Δ : Ctx) (g : Grade) (σ : CEnv) (e : Std.U32) (τ : CVal) : Prop :=
   Derives W Δ (.infer g σ e τ)

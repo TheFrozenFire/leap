@@ -384,12 +384,12 @@ theorem DerivesS.complete {W : World} (hW : WorldComplete W) {Δ f s} (h : Deriv
   | appIOAvoids h0 h1 h2 h3 h4 h5 ih1 ih2 ih5 =>
     intro hΔ henv
     exact ih5 hΔ (ih2 hΔ (ih1 hΔ (henv.mono fun _ hi => .appF h0 hi))).1 ⟨.unused, fun h => h⟩
-  | appFullUses h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 ih1 ih2 ih4 ih5 ih6 ih8 ih9 =>
+  | appFullUses h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 ih1 ih2 ih4 ih5 ih6 ih7 ih9 ih10 =>
     intro hΔ henv
-    exact ih9 hΔ (ih2 hΔ (ih1 hΔ (henv.mono fun _ hi => .appF h0 hi))).1 (ih8 hΔ (henv.mono fun _ hi => .appA h0 hi))
-  | appFullAvoids h0 h1 h2 h3 h4 h5 h6 h7 h8 ih1 ih2 ih4 ih5 ih6 ih8 =>
+    exact ih10 hΔ (ih2 hΔ (ih1 hΔ (henv.mono fun _ hi => .appF h0 hi))).1 (ih9 hΔ (henv.mono fun _ hi => .appA h0 hi))
+  | appFullAvoids h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 ih1 ih2 ih4 ih5 ih6 ih7 ih9 =>
     intro hΔ henv
-    exact ih8 hΔ (ih2 hΔ (ih1 hΔ (henv.mono fun _ hi => .appF h0 hi))).1 ⟨.unused, fun h => h⟩
+    exact ih9 hΔ (ih2 hΔ (ih1 hΔ (henv.mono fun _ hi => .appF h0 hi))).1 ⟨.unused, fun h => h⟩
   | lamIO h0 h1 h2 ih1 =>
     intro hΔ henv
     exact .lamType_of h0 h2 henv (ih1 hΔ (henv.mono fun _ hi => .lamD h0 hi))
@@ -400,9 +400,9 @@ theorem DerivesS.complete {W : World} (hW : WorldComplete W) {Δ f s} (h : Deriv
   | letIO h0 h1 h2 ih1 ih2 =>
     intro hΔ henv
     exact ih2 hΔ (.push (henv.mono fun _ hi => .letB h0 hi) (ih1 hΔ (henv.mono fun _ hi => .letV h0 hi)))
-  | letFull h0 h1 h2 h3 h4 h5 h6 h7 ih1 ih2 ih3 ih4 ih5 ih6 ih7 =>
+  | letFull h0 h1 h2 h3 h4 h5 h6 h7 h8 ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
     intro hΔ henv
-    exact ih7 hΔ (.push (henv.mono fun _ hi => .letB h0 hi) (ih6 hΔ (henv.mono fun _ hi => .letV h0 hi)))
+    exact ih8 hΔ (.push (henv.mono fun _ hi => .letB h0 hi) (ih7 hΔ (henv.mono fun _ hi => .letV h0 hi)))
   | inferProj h0 h1 h2 h3 ih1 ih2 ih3 =>
     intro hΔ henv
     exact ih3 hΔ (ih2 hΔ (henv.mono fun _ hi => .proj h0 hi)) (ih1 hΔ (henv.mono fun _ hi => .proj h0 hi))
@@ -424,9 +424,9 @@ theorem DerivesS.complete {W : World} (hW : WorldComplete W) {Δ f s} (h : Deriv
   | spineAppIO h0 h1 h2 h3 ih0 ih2 ih3 =>
     intro hΔ hc hT hes
     exact ih3 hΔ (hc.snoc fun a he => by cases he; exact hes.head) (ih2 hΔ (ih0 hΔ hT).1 hes.head) hes.tail
-  | spineAppFull h0 h1 h2 h3 h4 h5 h6 ih0 ih2 ih3 ih4 ih5 ih6 =>
+  | spineAppFull h0 h1 h2 h3 h4 h5 h6 h7 ih0 ih2 ih3 ih4 ih5 ih6 ih7 =>
     intro hΔ hc hT hes
-    exact ih6 hΔ (hc.snoc fun a he => by cases he; exact hes.head) (ih5 hΔ (ih0 hΔ hT).1 hes.head) hes.tail
+    exact ih7 hΔ (hc.snoc fun a he => by cases he; exact hes.head) (ih6 hΔ (ih0 hΔ hT).1 hes.head) hes.tail
   | spineProj h0 h1 ih0 ih1 =>
     intro hΔ hc hT hes
     exact ih1 hΔ (hc.snoc fun a he => by cases he) (ih0 hΔ hc hT) hes.tail

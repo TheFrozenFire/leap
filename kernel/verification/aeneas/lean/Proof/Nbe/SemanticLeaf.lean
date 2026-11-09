@@ -335,11 +335,11 @@ theorem Derives.leafSat {W : World} {R : Reading V} {θ : Valuation V} {Δ f} (h
   | appIOAvoids hn _ _ _ _ _ ihf ihw ihinst =>
     intro hfl henv
     exact ihinst hfl (ihw hfl (ihf hfl (cellsSat_mono henv fun _ hm => .appF hn hm))) ls_unused
-  | appFullUses hn _ _ _ _ _ _ _ _ _ ihf ihw _ _ _ iha ihinst =>
+  | appFullUses hn _ _ _ _ _ _ _ _ _ _ ihf ihw _ _ _ _ iha ihinst =>
     intro hfl henv
     exact ihinst hfl (ihw hfl (ihf hfl (cellsSat_mono henv fun _ hm => .appF hn hm)))
       (iha hfl (cellsSat_mono henv fun _ hm => .appA hn hm))
-  | appFullAvoids hn _ _ _ _ _ _ _ _ ihf ihw _ _ _ ihinst =>
+  | appFullAvoids hn _ _ _ _ _ _ _ _ _ ihf ihw _ _ _ _ ihinst =>
     intro hfl henv
     exact ihinst hfl (ihw hfl (ihf hfl (cellsSat_mono henv fun _ hm => .appF hn hm))) ls_unused
   | lamIO hn _ hA ihd =>
@@ -357,7 +357,7 @@ theorem Derives.leafSat {W : World} {R : Reading V} {θ : Valuation V} {Δ f} (h
     intro hfl henv
     exact ihb hfl (cellsSat_push (ihv hfl (cellsSat_mono henv fun _ hm => .letV hn hm))
       fun i c hi hc => henv i c (.letB hn hi) hc)
-  | letFull hn _ _ _ _ _ _ _ _ _ _ _ _ ihv ihb =>
+  | letFull hn _ _ _ _ _ _ _ _ _ _ _ _ _ _ ihv ihb =>
     intro hfl henv
     exact ihb hfl (cellsSat_push (ihv hfl (cellsSat_mono henv fun _ hm => .letV hn hm))
       fun i c hi hc => henv i c (.letB hn hi) hc)
@@ -390,7 +390,7 @@ theorem Derives.leafSat {W : World} {R : Reading V} {θ : Valuation V} {Δ f} (h
     intro hfl hc hT hes
     exact ihsp hfl (ls_snoc_app hc (hes _ List.mem_cons_self))
       (ihinst hfl (ihw hfl hT) (hes _ List.mem_cons_self)) (elimsSat_tail hes)
-  | spineAppFull _ _ _ _ _ _ _ ihw _ _ _ ihinst ihsp =>
+  | spineAppFull _ _ _ _ _ _ _ _ ihw _ _ _ _ ihinst ihsp =>
     intro hfl hc hT hes
     exact ihsp hfl (ls_snoc_app hc (hes _ List.mem_cons_self))
       (ihinst hfl (ihw hfl hT) (hes _ List.mem_cons_self)) (elimsSat_tail hes)

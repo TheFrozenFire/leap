@@ -35,8 +35,8 @@ private theorem spine_noProj_auxBT {W Δ f} (h : Derives W Δ f) :
   · exact .spineNil
   · rename_i hw hp hi hs ihw ihi ih
     exact .spineAppIO hw hp hi (ih _ _ _ _ _ _ rfl (fun e he => hn e (by simp [he])))
-  · rename_i hw hp hd ha hc hi hs ihw ihd iha ihc ihi ih
-    exact .spineAppFull hw hp hd ha hc hi (ih _ _ _ _ _ _ rfl (fun e he => hn e (by simp [he])))
+  · rename_i hw hp hd ha hc hc' hi hs ihw ihd iha ihc ihc' ihi ih
+    exact .spineAppFull hw hp hd ha hc hc' hi (ih _ _ _ _ _ _ rfl (fun e he => hn e (by simp [he])))
   · obtain ⟨a, bad⟩ := hn _ (List.mem_cons_self ..)
     cases bad
 

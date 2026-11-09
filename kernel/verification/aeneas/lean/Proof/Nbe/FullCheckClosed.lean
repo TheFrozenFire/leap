@@ -24,11 +24,11 @@ theorem inferFull_cells : ∀ size, ∀ {W Δ σ term type},
     | inferConst node _ _ => cases mentioned <;> simp_all
     | inferNat node _ _ => cases mentioned <;> simp_all
     | inferStr node _ => cases mentioned <;> simp_all
-    | appFullUses node function _ _ _ argument _ _ _ _ =>
+    | appFullUses node function _ _ _ argument _ _ _ _ _ =>
       cases mentioned <;> simp_all
       · exact ih _ (by omega) function _ (by assumption)
       · exact ih _ (by omega) argument _ (by assumption)
-    | appFullAvoids node function _ _ _ argument _ _ _ =>
+    | appFullAvoids node function _ _ _ argument _ _ _ _ =>
       cases mentioned <;> simp_all
       · exact ih _ (by omega) function _ (by assumption)
       · exact ih _ (by omega) argument _ (by assumption)
@@ -40,7 +40,7 @@ theorem inferFull_cells : ∀ size, ∀ {W Δ σ term type},
       cases mentioned <;> simp_all
       · exact ih _ (by omega) domain _ (by assumption)
       · simpa only [CEnv.cell_push_succ] using ih _ (by omega) body (i + 1) (by assumption)
-    | letFull node annotation _ value _ _ _ body =>
+    | letFull node annotation _ value _ _ _ _ body =>
       cases mentioned <;> simp_all
       · exact ih _ (by omega) annotation _ (by assumption)
       · exact ih _ (by omega) value _ (by assumption)

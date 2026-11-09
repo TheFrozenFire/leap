@@ -37,14 +37,14 @@ theorem inferS_agree : ∀ s, ∀ {W Δ g σ σ' e T},
     | appIOAvoids hn ht hw hp hu hi =>
       exact .appIOAvoids hn (ih _ (by omega) ht hf (hA.sub fun _ h => .appF hn h))
         hw.derives hp hu hi.derives
-    | appFullUses hn ht hw hp hd ha hc hu hev hi =>
+    | appFullUses hn ht hw hp hd ha hc hc' hu hev hi =>
       exact .appFullUses hn (ih _ (by omega) ht hf (hA.sub fun _ h => .appF hn h))
         hw.derives hp hd.derives (ih _ (by omega) ha hf (hA.sub fun _ h => .appA hn h))
-        hc.derives hu (EvalD.agree hev.derives (hA.sub fun _ h => .appA hn h)) hi.derives
-    | appFullAvoids hn ht hw hp hd ha hc hu hi =>
+        (fun h => (hc h).derives) (fun h => (hc' h).derives) hu (EvalD.agree hev.derives (hA.sub fun _ h => .appA hn h)) hi.derives
+    | appFullAvoids hn ht hw hp hd ha hc hc' hu hi =>
       exact .appFullAvoids hn (ih _ (by omega) ht hf (hA.sub fun _ h => .appF hn h))
         hw.derives hp hd.derives (ih _ (by omega) ha hf (hA.sub fun _ h => .appA hn h))
-        hc.derives hu hi.derives
+        (fun h => (hc h).derives) (fun h => (hc' h).derives) hu hi.derives
     | lamIO hn hd ha =>
       exact .lamIO hn (EvalD.agree hd.derives (hA.sub fun _ h => .lamD hn h)) (hA.symm.trans ha)
     | @lamFull _ σ σc e dom body dt u d k bt sd sw se sb hn hd hw he hσ hD hb ha =>
@@ -74,11 +74,11 @@ theorem inferS_agree : ∀ s, ∀ {W Δ g σ σ' e T},
     | letIO hn hv hb =>
       exact .letIO hn (EvalD.agree hv.derives (hA.sub fun _ h => .letV hn h))
         (ih _ (by omega) hb hf (hA.under (fun _ h => .letB hn h) _))
-    | letFull hn ht hw hv hev hc hx hb =>
+    | letFull hn ht hw hv hev hc hc' hx hb =>
       exact .letFull hn (ih _ (by omega) ht hf (hA.sub fun _ h => .letT hn h)) hw.derives
         (ih _ (by omega) hv hf (hA.sub fun _ h => .letV hn h))
-        (EvalD.agree hev.derives (hA.sub fun _ h => .letT hn h)) hc.derives
-        (EvalD.agree hx.derives (hA.sub fun _ h => .letV hn h))
+        (EvalD.agree hev.derives (hA.sub fun _ h => .letT hn h))
+        (fun h => (hc h).derives) (fun h => (hc' h).derives) (EvalD.agree hx.derives (hA.sub fun _ h => .letV hn h))
         (ih _ (by omega) hb hf (hA.under (fun _ h => .letB hn h) _))
     | inferProj hn ht hv hp =>
       exact .inferProj hn (ih _ (by omega) ht hf (hA.sub fun _ h => .proj hn h))
