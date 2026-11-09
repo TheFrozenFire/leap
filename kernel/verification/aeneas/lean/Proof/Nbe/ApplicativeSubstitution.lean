@@ -122,24 +122,24 @@ theorem InferD.substitute_applicative
       | app targetNode targetFunction targetArgument =>
         have node := (nodes _).trans sourceNode
         cases checked with
-        | appFullUses stored functionCheck reduced pi domain argumentCheck comparison uses argumentEval instantiated =>
+        | appFullUses stored functionCheck reduced pi domain argumentCheck comparison comparison' uses argumentEval instantiated =>
           rw [node] at stored
           cases stored
           exact .appFullUses (by simpa only [nodes] using targetNode)
             (ihf functionRead targetFunction functionFragment insertion evaluatedArgument functionCheck)
             reduced pi domain
             (iha argumentRead' targetArgument argumentFragment insertion evaluatedArgument argumentCheck)
-            comparison uses
+            comparison comparison' uses
             (EvalD.substitute_applicative invariant nodes argumentRead' argumentRead targetArgument
               argumentFragment argumentScalar argumentClosed insertion evaluatedArgument argumentEval) instantiated
-        | appFullAvoids stored functionCheck reduced pi domain argumentCheck comparison avoids instantiated =>
+        | appFullAvoids stored functionCheck reduced pi domain argumentCheck comparison comparison' avoids instantiated =>
           rw [node] at stored
           cases stored
           exact .appFullAvoids (by simpa only [nodes] using targetNode)
             (ihf functionRead targetFunction functionFragment insertion evaluatedArgument functionCheck)
             reduced pi domain
             (iha argumentRead' targetArgument argumentFragment insertion evaluatedArgument argumentCheck)
-            comparison avoids instantiated
+            comparison comparison' avoids instantiated
         | _ => simp_all
   | letE annotation definition body iht ihv ihb =>
     obtain ⟨annotationFragment, valueFragment, bodyFragment⟩ := bodyFragment
@@ -149,17 +149,17 @@ theorem InferD.substitute_applicative
       | letE targetNode targetAnnotation targetDefinition targetBody =>
         have node := (nodes _).trans sourceNode
         cases checked with
-        | letFull stored annotationCheck sort valueCheck annotationEval comparison valueEval bodyCheck =>
+        | letFull stored annotationCheck sort valueCheck annotationEval comparison comparison' valueEval bodyCheck =>
           rw [node] at stored
           cases stored
-          rename_i annotationType annotationLevel valueType annotationCode boundValue
+          rename_i annotationType annotationLevel valueType annotationCode _ boundValue
           have innerArgument := evaluatedArgument.closed_argument (σ' := targetEnv.push boundValue)
             nodes argumentRead argumentClosed rfl
           exact .letFull (by simpa only [nodes] using targetNode)
             (iht annotationRead targetAnnotation annotationFragment insertion evaluatedArgument annotationCheck) sort
             (ihv definitionRead targetDefinition valueFragment insertion evaluatedArgument valueCheck)
             (EvalD.substitute_applicative invariant nodes annotationRead argumentRead targetAnnotation
-              annotationFragment argumentScalar argumentClosed insertion evaluatedArgument annotationEval) comparison
+              annotationFragment argumentScalar argumentClosed insertion evaluatedArgument annotationEval) comparison comparison'
             (EvalD.substitute_applicative invariant nodes definitionRead argumentRead targetDefinition
               valueFragment argumentScalar argumentClosed insertion evaluatedArgument valueEval)
             (ihb bodyRead targetBody bodyFragment (insertion.push boundValue) innerArgument bodyCheck)

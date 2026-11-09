@@ -74,9 +74,12 @@ private theorem instantiated_type {W Δ argument type} (fixture : Fixture W)
 /-- Every value typing of the local family application returns Type, independently of the unit argument. -/
 theorem family_type_eq {W Δ grade argument type} (fixture : Fixture W)
     (typed : VTypeD W Δ grade (familyAt argument) type) : type = .sort Lvl.zero.succ := by
-  cases typed with
-  | vPiIO pi => cases pi
+  unfold VTypeD at typed
+  generalize hf : Form.vtype grade (familyAt argument) type = f at typed
+  induction typed generalizing argument type with
+  | vPiIO pi => cases hf; cases pi
   | vNeutral head spine =>
+    cases hf
     cases head
     cases spine with
     | spineAppIO reduced pi instantiated rest =>
@@ -84,11 +87,19 @@ theorem family_type_eq {W Δ grade argument type} (fixture : Fixture W)
       cases instantiated_type fixture instantiated
       cases rest
       rfl
-    | spineAppFull reduced pi domain typed comparison instantiated rest =>
+    | spineAppFull reduced pi domain typed comparison comparison' instantiated rest =>
       cases whnf_pi reduced
       cases instantiated_type fixture instantiated
       cases rest
       rfl
+  | vtypeVariant variant _ ih =>
+    cases hf
+    obtain ⟨_, _, rfl, head, spine⟩ := variant.neutral_inv
+    obtain rfl := head.loc_inv
+    obtain ⟨argument', _, rfl, _, rest⟩ := spine.app_inv
+    obtain rfl := rest.nil_inv
+    exact ih (argument := argument') rfl
+  | _ => cases hf
 
 private theorem domain_evaluated {W Δ σ} (fixture : Fixture W) :
     EvalD W Δ σ 0#u32 (.neutral (.const 0#u32 [] .Inductive) []) :=
@@ -114,8 +125,8 @@ private theorem family_typed {W Δ argument argumentType} (fixture : Fixture W)
     (typed : VTypeD W Δ .full argument argumentType)
     (compared : ConvD W Δ (.neutral (.const 0#u32 [] .Inductive) []) argumentType) :
     VTypeD W Δ .full (familyAt argument) (.sort Lvl.zero.succ) := by
-  refine .vNeutral .headLoc (.spineAppFull .whnfRefl trivial
-    (.domPi (domain_evaluated fixture)) typed compared ?_ .spineNil)
+  refine .vNeutral .headLoc (.spineAppFull (dir := true) .whnfRefl trivial
+    (.domPi (domain_evaluated fixture)) typed (fun _ => compared) (fun h => absurd h (by decide)) ?_ .spineNil)
   exact .instPi (.sort fixture.result fixture.one rfl)
 
 /-- Both sides of the asymmetric type comparison are fully formed types. -/
@@ -189,9 +200,8 @@ def opaqueUnitLocal (index : Nat) : CVal :=
 
 private theorem local_type {W Δ grade index type result}
     (typed : VTypeD W Δ grade (.neutral (.loc index index type none) []) result) : result = type := by
-  cases typed with
-  | vPiIO pi => cases pi
-  | vNeutral head spine => cases head; cases spine; rfl
+  cases VTypeD.headNil_inv (fun _ hh => hh.loc_inv) typed
+  rfl
 
 private theorem opaque_whnf {W Δ eliminations result}
     (reduced : WhnfD W Δ (.neutral (.const 0#u32 [] .Opaque) eliminations) result) :
@@ -203,22 +213,19 @@ private theorem opaque_whnf {W Δ eliminations result}
 private theorem opaque_unit_type {W Δ grade result} (fixture : Fixture W)
     (typed : VTypeD W Δ grade (.neutral (.const 0#u32 [] .Opaque) []) result) :
     result = .sort Lvl.zero.succ := by
-  cases typed with
-  | vPiIO pi => cases pi
-  | vNeutral head spine =>
-    cases spine
-    cases head with
-    | headConst declared _ _ checked =>
+  obtain ⟨_, head⟩ := VTypeD.constNil_inv typed
+  cases head with
+  | headConst declared _ _ checked =>
+    cases fixture.unit.symm.trans declared
+    cases checked with
+    | constType declared _ evaluated =>
       cases fixture.unit.symm.trans declared
-      cases checked with
-      | constType declared _ evaluated =>
-        cases fixture.unit.symm.trans declared
-        cases evaluated with
-        | sort node level equality =>
-          cases fixture.result.symm.trans node
-          cases fixture.one.symm.trans level
-          exact equality
-        | _ => simp_all [unitDeclaration, fixture.result]
+      cases evaluated with
+      | sort node level equality =>
+        cases fixture.result.symm.trans node
+        cases fixture.one.symm.trans level
+        exact equality
+      | _ => simp_all [unitDeclaration, fixture.result]
 
 private theorem opaque_unit_not_prop {W Δ} (fixture : Fixture W) :
     ¬ Derives W Δ (.isProp (.neutral (.const 0#u32 [] .Opaque) []) true) := by
@@ -389,15 +396,15 @@ theorem checked_elimination_transport_obstruction {W Δ} (fixture : Fixture W) :
       (.convSpines (by simp [SameHead]) .spinesNil) bFresh,
     argumentTypeFormed, .vNeutral .headLoc .spineNil, .vNeutral .headLoc .spineNil,
     function_converted fixture firstComparison aFresh bFresh, ?_, ?_, missingComparison⟩
-  · exact .spineAppFull .whnfRefl trivial .domLamType (.vNeutral .headLoc .spineNil)
-      lastComparison (function_instantiated fixture) .spineNil
+  · exact .spineAppFull (dir := true) .whnfRefl trivial .domLamType (.vNeutral .headLoc .spineNil)
+      (fun _ => lastComparison) (fun h => absurd h (by decide)) (function_instantiated fixture) .spineNil
   · rintro ⟨result, checked⟩
     cases checked with
-    | spineAppFull reduced pi domain typed comparison instantiated rest =>
+    | spineAppFull reduced pi domain typed comparison comparison' instantiated rest =>
       cases function_whnf reduced
       cases domain
       have equality := local_type (index := 4) typed
-      rw [equality] at comparison
-      exact missingComparison (.inl comparison)
+      rw [equality] at comparison comparison'
+      exact missingComparison (ConvD.of_oriented comparison comparison')
 
 end Kernel.Proof.Nbe.TypedOrientation

@@ -109,15 +109,18 @@ import Proof.Inductive.GenerationDeclarations
 import Proof.Inductive.GenerationFreshNames
 import Proof.Inductive.GenerationRecursorMetadata
 import Proof.Inductive.HistoryBridge
+import Proof.Inductive.IndependentPositive
 import Proof.Inductive.InputPreparationFrame
 import Proof.Inductive.InputScoping
 import Proof.Inductive.Install
 import Proof.Inductive.InstalledBlockPackage
 import Proof.Inductive.InstallerAssembly
 import Proof.Inductive.InstallerDeclarationCertificates
+import Proof.Inductive.InstallerEntryInitialization
 import Proof.Inductive.InstallerEntryStorage
 import Proof.Inductive.InstallerReadiness
 import Proof.Inductive.InstallerTermScope
+import Proof.Inductive.InstallerWorldGrowth
 import Proof.Inductive.InstantiateParameters
 import Proof.Inductive.IssuedCheckingSequence
 import Proof.Inductive.IteratorFind
@@ -167,6 +170,7 @@ import Proof.Inductive.RecursorGenerationMetadata
 import Proof.Inductive.RecursorRuleMetadata
 import Proof.Inductive.Replace
 import Proof.Inductive.ReplacementCertificates
+import Proof.Inductive.ReservedNameStorage
 import Proof.Inductive.RestorationClosure
 import Proof.Inductive.RestorationLookup
 import Proof.Inductive.RestorationReading
@@ -1246,6 +1250,8 @@ import Proof.Nbe.TermRootDefs
 import Proof.Nbe.TermRoots
 import Proof.Nbe.TermScope
 import Proof.Nbe.TermStore
+import Proof.Nbe.Traced
+import Proof.Nbe.TracedCases
 import Proof.Nbe.TransportObstruction
 import Proof.Nbe.TypeDescriptorFootprintBT
 import Proof.Nbe.TypeLevelFootprintBT
@@ -1424,8 +1430,11 @@ import Proof.Reader.TableUpdates
 import Proof.Reader.Tables
 import Proof.Reader.TermReachability
 import Proof.Reader.Utf8
+import Proof.Spec.BlockAccessibility
+import Proof.Spec.BlockHoleReading
 import Proof.Spec.BlockModelConstruction
 import Proof.Spec.BlockPackageModel
+import Proof.Spec.BlockPackageReading
 import Proof.Spec.CleanDerivation
 import Proof.Spec.CleanModel
 import Proof.Spec.CleanModelInterface
@@ -1478,6 +1487,7 @@ import Proof.Terms.LocalAssignment
 import Proof.Terms.Mask
 import Proof.Terms.Memo
 import Proof.Terms.Metadata
+import Proof.Terms.NameExtension
 import Proof.Terms.NodeEq
 import Proof.Terms.NodePrefix
 import Proof.Terms.PackedMemo

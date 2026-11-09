@@ -134,6 +134,43 @@ inductive UniverseVal (W : World) : CVal → Prop
   | str {e} : UniverseVal W (.str e)
   | unused : UniverseVal W .unused
 
+/-- Universe support under an environment depends only on its substitution. -/
+theorem UniverseUnder.of_subst {W σ σ' e} (h : UniverseUnder W σ e) (hs : σ.subst = σ'.subst) :
+    UniverseUnder W σ' e := fun level hl => by
+  have he : level.under σ' = level.under σ := by funext φ; simp only [Lvl.under, hs]
+  rw [he]
+  exact h level hl
+
+/-- Tag variants keep the universe-support invariant: they keep the shape,
+the constants' levels and the observed captures, up to variation. -/
+theorem UniverseVal.tagVariant {W c c'} (h : UniverseVal W c) (hv : TagVariant W.ClassFits c c') :
+    UniverseVal W c' := by
+  induction h generalizing c' with
+  | neutral hh _ ihes =>
+    obtain ⟨h', _, rfl, hh', hs⟩ := hv.neutral_inv
+    refine .neutral ?_ fun a' ha' => ?_
+    · cases hh' <;> exact hh
+    · obtain ⟨a, ha, hva⟩ := CElim.TagVariants.app_rev hs a' ha'
+      exact ihes a ha hva
+  | lam hd hb _ ihc =>
+    cases hv with
+    | lam hσ =>
+      have hs := CEnv.TagVariant.subst_eq hσ
+      refine .lam (hd.of_subst hs) (hb.of_subst hs) fun i a' hi ha' => ?_
+      obtain ⟨a, ha, hva⟩ := CEnv.TagVariant.cell_rev hσ ha'
+      exact ihc i a hi ha hva
+  | pi hd hb _ ihc =>
+    cases hv with
+    | pi hσ =>
+      have hs := CEnv.TagVariant.subst_eq hσ
+      refine .pi (hd.of_subst hs) (hb.of_subst hs) fun i a' hi ha' => ?_
+      obtain ⟨a, ha, hva⟩ := CEnv.TagVariant.cell_rev hσ ha'
+      exact ihc i a hi ha hva
+  | sort hu => rw [hv.sort_inv]; exact .sort hu
+  | nat => rw [hv.nat_inv]; exact .nat
+  | str => rw [hv.str_inv]; exact .str
+  | unused => cases hv; exact .unused
+
 /-- All observed captured values satisfy the universe-support invariant. -/
 def UniverseCaptures (W : World) (σ : CEnv) (e : U32) : Prop :=
   ∀ i a, Mentions W e i → σ.cell i = some a → UniverseVal W a
@@ -329,21 +366,23 @@ private theorem scopeClaim {W Δ f} (exposure : StringExposureUniverse W) (h : D
     obtain ⟨hmf, hma⟩ := hm.app_inv hn
     exact .appIOAvoids hn (ihf hmf (hc.sub fun _ h => .appF hn h) ps sc)
       (hw.unscoped trivial (fun _ _ h => h)) hp hu (hi.unscoped trivial (fun _ _ h => h))
-  case appFullUses hn hf hw hp hd ha hconv hu he hi ihf ihw ihd iha ihconv ihe ihi =>
+  case appFullUses hn hf hw hp hd ha hconv hconv' hu he hi ihf ihw ihd iha ihconv ihconv' ihe ihi =>
     intro hm hc ps sc
     obtain ⟨hmf, hma⟩ := hm.app_inv hn
     exact .appFullUses hn (ihf hmf (hc.sub fun _ h => .appF hn h) ps sc)
       (hw.unscoped trivial (fun _ _ h => h)) hp (hd.unscoped trivial (fun _ _ h => h))
       (iha hma (hc.sub fun _ h => .appA hn h) ps sc)
-      (hconv.unscoped trivial (fun _ _ h => h)) hu
+      (fun hd₁ => (hconv hd₁).unscoped trivial (fun _ _ h => h))
+      (fun hd₁ => (hconv' hd₁).unscoped trivial (fun _ _ h => h)) hu
       (he.unscoped trivial (fun _ _ h => h)) (hi.unscoped trivial (fun _ _ h => h))
-  case appFullAvoids hn hf hw hp hd ha hconv hu hi ihf ihw ihd iha ihconv ihi =>
+  case appFullAvoids hn hf hw hp hd ha hconv hconv' hu hi ihf ihw ihd iha ihconv ihconv' ihi =>
     intro hm hc ps sc
     obtain ⟨hmf, hma⟩ := hm.app_inv hn
     exact .appFullAvoids hn (ihf hmf (hc.sub fun _ h => .appF hn h) ps sc)
       (hw.unscoped trivial (fun _ _ h => h)) hp (hd.unscoped trivial (fun _ _ h => h))
       (iha hma (hc.sub fun _ h => .appA hn h) ps sc)
-      (hconv.unscoped trivial (fun _ _ h => h)) hu (hi.unscoped trivial (fun _ _ h => h))
+      (fun hd₁ => (hconv hd₁).unscoped trivial (fun _ _ h => h))
+      (fun hd₁ => (hconv' hd₁).unscoped trivial (fun _ _ h => h)) hu (hi.unscoped trivial (fun _ _ h => h))
   case lamIO hn hd ha ihd =>
     exact fun _ _ ps sc => .lamIO hn (hd.unscoped trivial (fun _ _ h => h)) ha
   case lamFull hn hd hw he hfσ hfd hb ha ihd ihw ihe ihb =>
@@ -365,13 +404,13 @@ private theorem scopeClaim {W Δ f} (exposure : StringExposureUniverse W) (h : D
     obtain ⟨hmt, hmv, hmb⟩ := hm.let_inv hn
     exact .letIO hn (hv.unscoped trivial (fun _ _ h => h))
       (ihb hmb (hc.under (fun _ h => .letB hn h) (ihv hmv (hc.sub fun _ h => .letV hn h))) ps sc)
-  case letFull hn ht hw hv he hc hx hb iht ihw ihv ihe ihc ihx ihb =>
+  case letFull hn ht hw hv he hc hc' hx hb iht ihw ihv ihe ihc ihc' ihx ihb =>
     intro hm hcap ps sc
     obtain ⟨hmt, hmv, hmb⟩ := hm.let_inv hn
     exact .letFull hn (iht hmt (hcap.sub fun _ h => .letT hn h) ps sc)
       (hw.unscoped trivial (fun _ _ h => h)) (ihv hmv (hcap.sub fun _ h => .letV hn h) ps sc)
-      (he.unscoped trivial (fun _ _ h => h)) (hc.unscoped trivial (fun _ _ h => h))
-      (hx.unscoped trivial (fun _ _ h => h))
+      (he.unscoped trivial (fun _ _ h => h)) (fun hd₁ => (hc hd₁).unscoped trivial (fun _ _ h => h))
+      (fun hd₁ => (hc' hd₁).unscoped trivial (fun _ _ h => h)) (hx.unscoped trivial (fun _ _ h => h))
       (ihb hmb (hcap.under (fun _ h => .letB hn h) (ihx hmv (hcap.sub fun _ h => .letV hn h))) ps sc)
   case inferProj hn ht hv hp iht ihv ihp =>
     exact fun hm hc ps sc => .inferProj hn (iht (hm.proj_inv hn) (hc.sub fun _ h => .proj hn h) ps sc)
@@ -414,16 +453,17 @@ private theorem scopeClaim {W Δ f} (exposure : StringExposureUniverse W) (h : D
     intro hv ps sc
     cases hv with
     | neutral hh' hes => exact .vNeutral (ihh hh' ps sc) (ihs hes ps sc)
+  case vtypeVariant hv _ ih => exact fun hu ps sc => .vtypeVariant hv (ih (hu.tagVariant hv) ps sc)
   case spineNil => exact fun _ _ _ => .spineNil
   case spineAppIO hw hp hi hs ihw ihi ihs =>
     intro he ps sc
     exact .spineAppIO (hw.unscoped trivial (fun _ _ h => h)) hp (hi.unscoped trivial (fun _ _ h => h))
       (ihs (fun a ha => he a (List.mem_cons_of_mem _ ha)) ps sc)
-  case spineAppFull hw hp hd ha hc hi hs ihw ihd iha ihc ihi ihs =>
+  case spineAppFull hw hp hd ha hc hc' hi hs ihw ihd iha ihc ihc' ihi ihs =>
     intro he ps sc
     exact .spineAppFull (hw.unscoped trivial (fun _ _ h => h)) hp (hd.unscoped trivial (fun _ _ h => h))
-      (iha (he _ (List.mem_cons_self ..)) ps sc) (hc.unscoped trivial (fun _ _ h => h))
-      (hi.unscoped trivial (fun _ _ h => h)) (ihs (fun a ha => he a (List.mem_cons_of_mem _ ha)) ps sc)
+      (iha (he _ (List.mem_cons_self ..)) ps sc) (fun hd₁ => (hc hd₁).unscoped trivial (fun _ _ h => h))
+      (fun hd₁ => (hc' hd₁).unscoped trivial (fun _ _ h => h)) (hi.unscoped trivial (fun _ _ h => h)) (ihs (fun a ha => he a (List.mem_cons_of_mem _ ha)) ps sc)
   case spineProj hp hs ihp ihs =>
     exact fun he ps sc => .spineProj (hp.unscoped trivial (fun _ _ h => h))
       (ihs (fun a ha => he a (List.mem_cons_of_mem _ ha)) ps sc)

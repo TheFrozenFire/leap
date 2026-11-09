@@ -27,7 +27,7 @@ theorem SpineArgBT.locals_mono {W Δ Δ' g P a} (h : SpineArgBT W Δ g P a)
     (hf : FrameExtends Δ Δ') : SpineArgBT W Δ' g P a := by
   intro hg
   obtain ⟨D, ta, hd, ht, hc⟩ := h hg
-  exact ⟨D, ta, hd.locals_mono hf, ht.locals_mono hf, hc.locals_mono hf⟩
+  exact ⟨D, ta, hd.locals_mono hf, ht.locals_mono hf, hc.imp (·.locals_mono hf) (·.locals_mono hf)⟩
 
 /-- A neutral's checked traversal prefix persists when local declarations grow. -/
 theorem SpineTrailBT.locals_mono {W Δ Δ' g h done tc} (ht : SpineTrailBT W Δ g h done tc)
@@ -65,8 +65,8 @@ private theorem spine_append_auxBT {W Δ f} (h : Derives W Δ f) :
     exact .spineAppIO hw hi hinst (by
       apply ih _ _ _ _ _ _ _ _ rfl
       simpa [CVal.snoc, List.append_assoc] using ht)
-  · rename_i hw hi hd ha hc hinst hsp ihw ihd iha ihc ihi ih
-    exact .spineAppFull hw hi hd ha hc hinst (by
+  · rename_i hw hi hd ha hc hc' hinst hsp ihw ihd iha ihc ihc' ihi ih
+    exact .spineAppFull hw hi hd ha hc hc' hinst (by
       apply ih _ _ _ _ _ _ _ _ rfl
       simpa [CVal.snoc, List.append_assoc] using ht)
   · rename_i hp hsp ihp ih
@@ -96,7 +96,8 @@ theorem SpineTrailBT.materializes {W Δ g ch done tc T}
     | io => exact .spineAppIO hw hi hinst .spineNil
     | full =>
       obtain ⟨D, ta, hd, hta, hc⟩ := ha rfl
-      exact .spineAppFull hw hi hd hta hc hinst .spineNil
+      obtain ⟨_, hc₁, hc₂⟩ := ConvD.oriented hc
+      exact .spineAppFull hw hi hd hta hc₁ hc₂ hinst .spineNil
   | proj ht hmat hp ih =>
     cases hm
     obtain ⟨T0, hh, hs⟩ := ih hmat

@@ -115,9 +115,10 @@ theorem DerivesS.app_full_checked {W : World} {Δ σ e f x τ s} (hn : W.node e 
       ((∃ A nk sa, ArgChecked W Δ D A nk ∧ DerivesS W Δ (.inst P A τ) sa) ∨
         (PiAvoids W P ∧ ∃ sa, DerivesS W Δ (.inst P .unused τ) sa)) := by
   cases h with
-  | appFullUses _ _ hw hpi hd hi hc _ he hinst =>
-    exact ⟨_, _, _, _, hw, hpi, hd.derives, Or.inl ⟨_, _, _, ⟨_, _, _, Or.inr ⟨_, _, _, _, he, hi, rfl⟩, Or.inl hc, rfl⟩, hinst⟩⟩
-  | appFullAvoids _ _ hw hpi hd _ _ hav hinst =>
+  | appFullUses _ _ hw hpi hd hi hc hc' _ he hinst =>
+    obtain ⟨_, hc, -⟩ := ConvEither.of_oriented hc hc'
+    exact ⟨_, _, _, _, hw, hpi, hd.derives, Or.inl ⟨_, _, _, ⟨_, _, _, Or.inr ⟨_, _, _, _, he, hi, rfl⟩, hc, rfl⟩, hinst⟩⟩
+  | appFullAvoids _ _ hw hpi hd _ _ _ hav hinst =>
     exact ⟨_, _, _, _, hw, hpi, hd.derives, Or.inr ⟨hav, _, hinst⟩⟩
   | _ => simp_all
 
@@ -128,8 +129,9 @@ theorem DerivesS.spine_full_checked {W : World} {Δ c T a es τ s}
     ∃ P D T' nk sa, IsPi P ∧ Derives W Δ (.whnf T P) ∧ Derives W Δ (.dom P D) ∧
       ArgChecked W Δ D a nk ∧ DerivesS W Δ (.inst P a T') sa := by
   cases h with
-  | spineAppFull hw hpi hd hv hc hinst _ =>
-    exact ⟨_, _, _, _, _, hpi, hw.derives, hd.derives, ⟨_, _, _, Or.inl hv, Or.inl hc, rfl⟩, hinst⟩
+  | spineAppFull hw hpi hd hv hc hc' hinst _ =>
+    obtain ⟨_, hc, -⟩ := ConvEither.of_oriented hc hc'
+    exact ⟨_, _, _, _, _, hpi, hw.derives, hd.derives, ⟨_, _, _, Or.inl hv, hc, rfl⟩, hinst⟩
 
 /-! ## Spines -/
 

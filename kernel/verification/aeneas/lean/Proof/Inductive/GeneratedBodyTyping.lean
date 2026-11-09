@@ -28,9 +28,13 @@ theorem CheckedApplication.infer {W Δ captured functionType argumentType functi
     InferD W Δ .full captured result resultType := by
   cases application with
   | uses weakHead pi domain comparison uses evaluated instantiated =>
-    exact .appFullUses node functionChecked weakHead pi domain argumentChecked comparison uses evaluated instantiated
+    obtain ⟨_, forward, backward⟩ := ConvD.oriented (.inl comparison)
+    exact .appFullUses node functionChecked weakHead pi domain argumentChecked forward backward uses evaluated
+      instantiated
   | avoids weakHead pi domain comparison avoids instantiated =>
-    exact .appFullAvoids node functionChecked weakHead pi domain argumentChecked comparison avoids instantiated
+    obtain ⟨_, forward, backward⟩ := ConvD.oriented (.inl comparison)
+    exact .appFullAvoids node functionChecked weakHead pi domain argumentChecked forward backward avoids
+      instantiated
 
 /-- A stored application spine has the evaluator's forward application path. -/
 theorem _root_.Kernel.Proof.Nbe.AppliedTerms.appPath {W head arguments result}

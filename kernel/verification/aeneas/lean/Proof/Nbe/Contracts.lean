@@ -1022,7 +1022,7 @@ inductive InstResultBT (W : World) (Δ : Ctx) : CVal → CVal → TyCodeBT → P
 
 /-- The checked arguments of one spine application. -/
 def SpineArgBT (W : World) (Δ : Ctx) (g : Grade) (P a : CVal) : Prop :=
-  g = .full → ∃ D ta, Derives W Δ (.dom P D) ∧ VTypeD W Δ .full a ta ∧ ConvD W Δ D ta
+  g = .full → ∃ D ta, Derives W Δ (.dom P D) ∧ VTypeD W Δ .full a ta ∧ (ConvD W Δ D ta ∨ ConvD W Δ ta D)
 
 /-- A typed neutral prefix retains all checks performed before its suspended
 or materialized final type. -/
@@ -1209,12 +1209,12 @@ inductive InferAppsBT (W : World) (Δ : Ctx) (g : Grade) (σ : CEnv) :
   | done {tc T} : MaterializesBT W Δ tc T → InferAppsBT W Δ g σ tc [] T
   | uses {tc a args T P D ta A result R} : MaterializesBT W Δ tc T →
       WhnfD W Δ T P → IsPi P → PiUses W P →
-      (g = .full → Derives W Δ (.dom P D) ∧ InferD W Δ .full σ a ta ∧ ConvD W Δ D ta) →
+      (g = .full → Derives W Δ (.dom P D) ∧ InferD W Δ .full σ a ta ∧ (ConvD W Δ D ta ∨ ConvD W Δ ta D)) →
       EvalD W Δ σ a A → InstResultBT W Δ P A result →
       InferAppsBT W Δ g σ result args R → InferAppsBT W Δ g σ tc (a :: args) R
   | avoids {tc a args T P D ta result R} : MaterializesBT W Δ tc T →
       WhnfD W Δ T P → IsPi P → PiAvoids W P →
-      (g = .full → Derives W Δ (.dom P D) ∧ InferD W Δ .full σ a ta ∧ ConvD W Δ D ta) →
+      (g = .full → Derives W Δ (.dom P D) ∧ InferD W Δ .full σ a ta ∧ (ConvD W Δ D ta ∨ ConvD W Δ ta D)) →
       InstResultBT W Δ P .unused result → InferAppsBT W Δ g σ result args R →
       InferAppsBT W Δ g σ tc (a :: args) R
 

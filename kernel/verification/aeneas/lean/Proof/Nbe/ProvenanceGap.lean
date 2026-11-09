@@ -115,11 +115,8 @@ theorem node_cases {e nd} (h : world.node e = some nd) :
 
 /-- A rigid variable's full value type is its type. -/
 theorem vtype_rigid {Δ k D τ s} (h : DerivesS world Δ (.vtype .full (.rigidVar k D) τ) s) : τ = D := by
-  cases h with
-  | vNeutral hh hs =>
-    cases hh
-    cases hs
-    rfl
+  cases VTypeD.headNil_inv (fun _ hh => hh.rigid_inv) h.derives
+  rfl
 
 /-- **`a`'s only checked type is `Q`**: by its value type, or by the inference of
 a source occurrence that evaluates to it, the bound variable. -/
