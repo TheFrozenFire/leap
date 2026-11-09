@@ -174,6 +174,12 @@ fn keyed_entries<H: Host>(rt: &mut Rt<H>, im: &mut Images, ext: &str) -> FxHashM
     t
 }
 
+/// The `LeapMeta.lean` this binary was built with.
+const LEAP_META_SOURCE: &str = include_str!("../../lean-meta/LeapMeta.lean");
+
+/// The `LeapMeta.lean` this binary was compiled with.
+const LEAP_META_SOURCE: &str = include_str!("../../lean-meta/LeapMeta.lean");
+
 fn fun<H: Host>(rt: &mut Rt<H>, n: &str) -> u32 {
     let f = rt.find(mk_name(n)).unwrap_or_else(|| panic!("meta layer: no function {n}"));
     assert!(rt.fns[f as usize].head.is_some(), "meta layer: no IR for {n}");
@@ -232,6 +238,12 @@ impl<C: Core> Meta<C> {
         }
         for (i, c) in ["zero", "succ", "max", "imax", "param", "mvar"].iter().enumerate() {
             rt.host.hs.level_ctor[i] = fun(&mut rt, &format!("Lean.Level.{c}._override"));
+        }
+        // The `LeapMeta` build must be of the `LeapMeta.lean` this binary was compiled with.
+        let built = fun(&mut rt, "Leap.sourceText");
+        let text = rt.call(built, &[]).unwrap_or_else(|t| panic!("meta layer: Leap.sourceText: {}", t.0)) as O;
+        if unsafe { str_ref(text) } != LEAP_META_SOURCE {
+            panic!("meta layer: the LeapMeta build on LEAP_LEAN_PATH is not of this binary's LeapMeta.lean: run `lake build` in the lean-meta directory of the tree the binary was built from, and put that build on LEAP_LEAN_PATH");
         }
         rt.host.hs.level_data_fn = fun(&mut rt, "Lean.Level.data._override");
         rt.host.parsing_fns = parser::fns(&mut rt);

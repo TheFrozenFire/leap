@@ -108,4 +108,7 @@ open Parser in
 def nativeParser (id : Nat) : Parser :=
   { fn := nativeParserFn id }
 
+/-- This file's text as it was built, which the meta layer checks against the text it was compiled with. -/
+def sourceText : String := include_str "LeapMeta.lean"
+
 end Leap
