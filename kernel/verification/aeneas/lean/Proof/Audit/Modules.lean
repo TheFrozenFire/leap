@@ -1170,6 +1170,7 @@ import Proof.Nbe.Unit
 import Proof.Nbe.UnitFootprint
 import Proof.Nbe.UniverseNativeBT
 import Proof.Nbe.UniverseScopeBT
+import Proof.Nbe.UniverseSpecialization
 import Proof.Nbe.UniverseSyntaxBT
 import Proof.Nbe.UnorderedCacheReplayBC
 import Proof.Nbe.UnorderedConversionSound
