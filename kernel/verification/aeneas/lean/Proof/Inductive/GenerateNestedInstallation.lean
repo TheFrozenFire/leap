@@ -31,7 +31,8 @@ def NestedReinstallation (inds : Slice inductive.Ind) (ctors : Slice inductive.C
     DeclarationAdditions {restored.env with decls := saved} after.env
       ((inds.val.map (formerDeclaration first.params names recursive) ++
         ctors.val.map (constructorDeclaration first.params)) ++ decls.val) ∧
-    RecursorDeclarations decls.val
+    RecursorDeclarations decls.val ∧
+    ∃ checking, Nonempty (CheckedRuleActivation checking after decls.deref)
 
 /-- A successful nested generator either uses ordinary generation directly or rolls back temporary declarations, checks the original constructors, and validates restored recursors before activating their rules. -/
 theorem generate_nested_installation {before after inds ctors recnames decls recursive reflexive}
@@ -133,7 +134,7 @@ theorem generate_nested_installation {before after inds ctors recnames decls rec
                               auxiliaryNames, recmap, auxiliaryDecls, saved, first, names,
                               naming, generation, restoration,
                               congrArg (·.contents) (Result.ok_injective snapshot).symm,
-                              ?_, head, namesEq, ?_, ?_⟩
+                              ?_, head, namesEq, ?_, ?_, checkedRestored, ⟨⟨checkedRules, rulesChecks, activation⟩⟩⟩
                             · exact congrArg (·.contents) ((nested_recursor_names_declarations naming).trans
                                 ((replace_ctors_declarations replacement).trans
                                   (congrArg env.Environment.decls (nested_new_environment creation))))
@@ -171,14 +172,15 @@ theorem generate_nested_declarations {before after inds ctors recnames decls rec
       names.val = inds.val.map (·.d.name) ∧
       DeclarationAdditions before.env after.env
         ((inds.val.map (formerDeclaration first.params names recursive) ++
-          ctors.val.map (constructorDeclaration first.params)) ++ decls.val) := by
+          ctors.val.map (constructorDeclaration first.params)) ++ decls.val) ∧
+      ∃ checking, Nonempty (CheckedRuleActivation checking after decls.deref) := by
   rcases generate_nested_installation h with ⟨expanded, mapEq, ordinary⟩ | nested
-  · obtain ⟨first, names, head, namesEq, effect⟩ := generate_declarations ordinary
-    exact ⟨first, names, head, namesEq, effect.maps mapEq.symm rfl⟩
+  · obtain ⟨first, names, head, namesEq, effect, checking⟩ := generate_declarations ordinary
+    exact ⟨first, names, head, namesEq, effect.maps mapEq.symm rfl, checking⟩
   · obtain ⟨nested, naming, prepared, temporary, restored, auxiliaryNames, recmap,
       auxiliaryDecls, saved, first, names, namingCall, generation, restoration,
-      snapshot, baseline, head, namesEq, trace, recursors⟩ := nested
-    refine ⟨first, names, head, namesEq, trace.maps ?_ rfl⟩
+      snapshot, baseline, head, namesEq, trace, recursors, checking⟩ := nested
+    refine ⟨first, names, head, namesEq, trace.maps ?_ rfl, checking⟩
     exact (snapshot.trans baseline).symm
 
 end Kernel.Proof.Inductive

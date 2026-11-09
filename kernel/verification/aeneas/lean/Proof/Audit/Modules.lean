@@ -138,6 +138,8 @@ import Proof.Inductive.ParameterLevels
 import Proof.Inductive.ParameterTelescopeCount
 import Proof.Inductive.PiOpeningIntegration
 import Proof.Inductive.PiOpeningInterface
+import Proof.Inductive.PreActivationCertificates
+import Proof.Inductive.PreActivationChecks
 import Proof.Inductive.ProvisionalPhase
 import Proof.Inductive.RangeTelescope
 import Proof.Inductive.ReadbackTransport

@@ -22,7 +22,7 @@ theorem generate_nested_recursor_kinds {before after inds ctors recnames declara
   · exact generate_recursor_kinds ordinary
   · obtain ⟨nested, naming, prepared, temporary, restored, auxiliaryNames, recmap,
       auxiliaryDecls, saved, first, names, namingCall, generation, restoration,
-      snapshot, baseline, head, namesEq, trace, recursors⟩ := nested
+      snapshot, baseline, head, namesEq, trace, recursors, _⟩ := nested
     exact recursors
 
 end Kernel.Proof.Inductive

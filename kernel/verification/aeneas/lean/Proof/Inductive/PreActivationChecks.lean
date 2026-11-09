@@ -1,0 +1,188 @@
+import Proof.Inductive.ComputationPhase
+import Proof.Inductive.RuleChecking
+
+open Aeneas Aeneas.Std Result Kernel.Proof.Spec Proof.Fixpoint
+
+namespace Kernel.Proof.Inductive
+
+/-- Successful computation-rule calls in their actual execution order, with each call consuming the preceding checker's store and syntax. -/
+inductive RuleCheckSequence (application : inductive.RecursorApp) :
+    check.Checker → List env.Rule → check.Checker → Prop
+  | nil {checker} : RuleCheckSequence application checker [] checker
+  | cons {before middle after rule rules} :
+      inductive.RecursorApp.check_rule application before rule = ok (.Ok (), middle) →
+      RuleCheckSequence application middle rules after →
+      RuleCheckSequence application before (rule :: rules) after
+
+/-- Each proposed rule retains its actual application construction, both full inference calls and the accepted type comparison. -/
+theorem RuleCheckSequence.calls {application before after rules}
+    (sequence : RuleCheckSequence application before rules after) :
+    ∀ rule ∈ rules, ∃ start finish,
+      inductive.RecursorApp.check_rule application start rule = ok (.Ok (), finish) ∧
+      Nonempty (RuleCheckCalls application start rule finish) := by
+  induction sequence with
+  | nil => simp
+  | @cons before middle after rule rules call tail ih =>
+    intro selected member
+    rcases List.mem_cons.mp member with rfl | member
+    · exact ⟨before, middle, call, check_rule_applications_checked call⟩
+    · exact ih selected member
+
+private theorem recursor_rule_loop_sequence (application : inductive.RecursorApp) :
+    ∀ iter before out,
+      inductive.recursor_rules_preserve_types_loop iter before application = ok out →
+      ∀ after, (out = .inl after ∨ out = .inr (.Ok (), after)) →
+        RuleCheckSequence application before (iter.slice.val.drop iter.i) after := by
+  partial_induct inductive.recursor_rules_preserve_types_loop
+  intro rec ih iter before out run after success
+  dsimp only at run
+  obtain ⟨⟨item, next⟩, step, run⟩ := bind_eq_ok run
+  have remaining := slice_next_remaining env.Rule _ _ _ step
+  dsimp only [NextRemaining] at remaining
+  cases item with
+  | none =>
+    cases Result.ok_injective run
+    rcases success with equal | equal
+    · cases equal
+      rw [remaining]
+      exact .nil
+    · cases equal
+  | some rule =>
+    dsimp! (config := {zeta := true, iota := true, proj := true}) only at run
+    obtain ⟨⟨verdict, middle⟩, checked, run⟩ := bind_eq_ok run
+    cases verdict with
+    | Err error =>
+      cases Result.ok_injective run
+      rcases success with equal | equal <;> cases equal
+    | Ok result =>
+      cases result
+      rw [remaining]
+      exact .cons checked (ih _ _ _ run after success)
+
+/-- The signature's actual full sort check and all successful proposed-rule checks before installation. The proposed declaration can carry rules while the active recursor has an empty rule list. -/
+structure RecursorCheckCalls (before : check.Checker) (declaration : env.Decl)
+    (after : check.Checker) where
+  parameters : Usize
+  indices : Usize
+  motives : Usize
+  minors : Usize
+  rules : alloc.vec.Vec env.Rule
+  k : Bool
+  parent : U32
+  kind : declaration.kind = .Recursor parameters indices motives minors rules k parent
+  levels : alloc.vec.Vec U32
+  levelTerms : term.Terms
+  levelCall : term.Terms.param_levels before.en.t declaration.params.deref = ok (levels, levelTerms)
+  signatureLevel : U32
+  signatureChecker : check.Checker
+  signatureCheck : check.Checker.infer_sort {en := {before.en with t := levelTerms}} declaration.ty true =
+    ok (.Ok signatureLevel, signatureChecker)
+  application : inductive.RecursorApp
+  recursorName : application.name = declaration.name
+  ruleChecker : check.Checker
+  checked : RuleCheckSequence application ruleChecker rules.val after
+
+/-- A passing recursor check supplies the signature check and the ordered calls for every proposed rule without using installed rule-typing certificates. -/
+theorem recursor_rules_preActivation_checks {before after declaration}
+    (run : inductive.recursor_rules_preserve_types before declaration = ok (.Ok (), after)) :
+    Nonempty (RecursorCheckCalls before declaration after) := by
+  unfold inductive.recursor_rules_preserve_types at run
+  cases kind : declaration.kind <;> simp only [kind] at run
+  all_goals try { simp at run }
+  case Recursor params indices motives minors rules k parent =>
+    obtain ⟨⟨levels, terms⟩, levelCall, run⟩ := bind_eq_ok run
+    obtain ⟨⟨verdict, signature⟩, signatureCall, run⟩ := bind_eq_ok run
+    cases verdict with
+    | Err error => simp at run
+    | Ok level =>
+      obtain ⟨_, _, run⟩ := bind_eq_ok run
+      obtain ⟨_, _, run⟩ := bind_eq_ok run
+      obtain ⟨_, _, run⟩ := bind_eq_ok run
+      obtain ⟨⟨verdict, telescope⟩, _, run⟩ := bind_eq_ok run
+      cases verdict with
+      | Err error => simp at run
+      | Ok pair =>
+        rcases pair with ⟨leadingArguments, rest⟩
+        dsimp! (config := {zeta := true, iota := true, proj := true}) only at run
+        split at run
+        · obtain ⟨_, _, run⟩ := bind_eq_ok run; simp at run
+        · obtain ⟨_, _, run⟩ := bind_eq_ok run
+          obtain ⟨leadingArguments, _, run⟩ := bind_eq_ok run
+          obtain ⟨⟨verdict, exposed⟩, _, run⟩ := bind_eq_ok run
+          cases verdict with
+          | Err error => simp at run
+          | Ok pair =>
+            rcases pair with ⟨major, body⟩
+            dsimp! (config := {zeta := true, iota := true, proj := true}) only at run
+            obtain ⟨⟨head, arguments⟩, _, run⟩ := bind_eq_ok run
+            obtain ⟨_, _, run⟩ := bind_eq_ok run
+            obtain ⟨_, _, run⟩ := bind_eq_ok run
+            obtain ⟨_, _, run⟩ := bind_eq_ok run
+            obtain ⟨node, _, run⟩ := bind_eq_ok run
+            cases node <;> try { obtain ⟨_, _, run⟩ := bind_eq_ok run; simp at run }
+            case Const majorName universeArguments =>
+              obtain ⟨_, _, run⟩ := bind_eq_ok run
+              obtain ⟨_, _, run⟩ := bind_eq_ok run
+              obtain ⟨iter, iteration, run⟩ := bind_eq_ok run
+              simp only [SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter] at iteration
+              cases Result.ok_injective iteration
+              obtain ⟨out, checked, run⟩ := bind_eq_ok run
+              have sequence := recursor_rule_loop_sequence _ _ _ _ checked
+              cases out with
+              | inl finish =>
+                cases Result.ok_injective run
+                exact ⟨{
+                  parameters := params, indices := indices, motives := motives, minors := minors,
+                  rules := rules, k := k, parent := parent, kind := kind,
+                  levels := levels, levelTerms := terms, levelCall := levelCall,
+                  signatureLevel := level, signatureChecker := signature, signatureCheck := signatureCall,
+                  application := _, recursorName := rfl, ruleChecker := exposed,
+                  checked := by simpa [alloc.vec.Vec.val] using sequence after (.inl rfl) }⟩
+              | inr result =>
+                cases Result.ok_injective run
+                exact ⟨{
+                  parameters := params, indices := indices, motives := motives, minors := minors,
+                  rules := rules, k := k, parent := parent, kind := kind,
+                  levels := levels, levelTerms := terms, levelCall := levelCall,
+                  signatureLevel := level, signatureChecker := signature, signatureCheck := signatureCall,
+                  application := _, recursorName := rfl, ruleChecker := exposed,
+                  checked := by simpa [alloc.vec.Vec.val] using sequence after (.inr rfl) }⟩
+
+/-- Every proposed recursor in an accepted computation phase has its pre-install checker creation, signature check and ordered successful rule checks. -/
+theorem check_computation_rules_preActivation_checks {before after declarations}
+    (run : inductive.check_computation_rules before declarations = ok (.Ok (), after)) :
+    ∀ declaration ∈ declarations.val, ∃ start finish checker checked,
+      start.env = before.env ∧
+      inductive.check_recursor_rules start declaration = ok (.Ok (), finish) ∧
+      check.Checker.new start.t start.env start.checks declaration.params = ok checker ∧
+      checker.en.env = before.env ∧
+      inductive.recursor_rules_preserve_types checker declaration = ok (.Ok (), checked) ∧
+      Nonempty (RecursorCheckCalls checker declaration checked) := by
+  unfold inductive.check_computation_rules at run
+  simp only [SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter, bind_ok] at run
+  intro declaration member
+  obtain ⟨start, finish, call, environment, _⟩ :=
+    check_computation_rules_loop_environments _ _ _ run declaration (by simpa using member)
+  obtain ⟨checker, checked, created, checkerEnv, checking, _⟩ := check_recursor_rules_checker call
+  exact ⟨start, finish, checker, checked, environment, call, created, checkerEnv.trans environment,
+    checking, recursor_rules_preActivation_checks checking⟩
+
+/-- The proposed rule list is checked to completion before the executable installation activates it. -/
+structure CheckedRuleActivation (before after : parse.Input) (declarations : Slice env.Decl) where
+  checked : parse.Input
+  checking : inductive.check_computation_rules before declarations = ok (.Ok (), checked)
+  installation : inductive.install_rules checked declarations = ok after
+
+/-- Activation retains the actual earlier signature and rule-check calls for every proposed recursor. -/
+theorem CheckedRuleActivation.calls {before after declarations}
+    (activation : CheckedRuleActivation before after declarations) :
+    ∀ declaration ∈ declarations.val, ∃ start finish checker checked,
+      start.env = before.env ∧
+      inductive.check_recursor_rules start declaration = ok (.Ok (), finish) ∧
+      check.Checker.new start.t start.env start.checks declaration.params = ok checker ∧
+      checker.en.env = before.env ∧
+      inductive.recursor_rules_preserve_types checker declaration = ok (.Ok (), checked) ∧
+      Nonempty (RecursorCheckCalls checker declaration checked) :=
+  check_computation_rules_preActivation_checks activation.checking
+
+end Kernel.Proof.Inductive

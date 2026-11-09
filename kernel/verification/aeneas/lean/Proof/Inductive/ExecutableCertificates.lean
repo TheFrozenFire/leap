@@ -149,7 +149,7 @@ theorem generate_worldMatches_of_certificates
       ∀ raw ∈ ((inds.val.map (formerDeclaration first.params names recursive) ++
         ctors.val.map (constructorDeclaration first.params)) ++ declarations.val),
         InstalledDeclarationCertificates target raw) : WorldMatches target targetNames targetEngine := by
-  obtain ⟨first, names, head, members, effect⟩ := generate_declarations run
+  obtain ⟨first, names, head, members, effect, _⟩ := generate_declarations run
   have installed : DeclarationAdditions source.environment target.environment
       ((inds.val.map (formerDeclaration first.params names recursive) ++
         ctors.val.map (constructorDeclaration first.params)) ++ declarations.val) := by
