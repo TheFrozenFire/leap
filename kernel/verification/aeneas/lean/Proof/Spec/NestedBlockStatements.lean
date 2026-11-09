@@ -66,11 +66,16 @@ def AuxiliaryRealizationStatement {cval : Name → (Name → Nat) → V} {names 
         (occurrence.container.idx occurrence.levels (occurrence.frame L))
         (occurrence.container.Φ occurrence.levels (occurrence.frame L)) c
 
+/-- The nested application's parameter values at the originals' restored leaves. -/
+noncomputable def restoredContainerParameters (m : Restoration) (family : Kernel.Proof.Inductive.NestedFamily)
+    (restored : Name → (Name → Nat) → Term) (image : Env) (ψ : Name → Nat) (ρp : Nat → V) : List V :=
+  family.parameters.map fun p => interp V ρp
+    (readAt restored image (place m.parameters 0) m.parameters.length p ψ)
+
 /-- The existing container's parameter frame read from its nested application at the originals' restored leaves. -/
 noncomputable def restoredContainerFrame (m : Restoration) (family : Kernel.Proof.Inductive.NestedFamily)
     (restored : Name → (Name → Nat) → Term) (image : Env) (ψ : Name → Nat) (ρp : Nat → V) : Nat → V :=
-  consList (family.parameters.map fun p => interp V ρp
-    (readAt restored image (place m.parameters 0) m.parameters.length p ψ))
+  consList (restoredContainerParameters m family restored image ψ ρp)
     (shiftE m.parameters.length 0 ρp)
 
 /-- An auxiliary's diagonal carrier is the existing container model at the nested parameters interpreted by the originals' restored leaves. -/
@@ -108,6 +113,17 @@ structure RestoredAuxiliaryModel {W : Nbe.World} (b : InstalledNestedBlock W) (r
     lfpTuple (occurrence.container.w occurrence.levels) occurrence.container.N
       (occurrence.container.idx occurrence.levels (restoredContainerFrame b.restoration family restored image ψ ρp))
       (occurrence.container.Φ occurrence.levels (restoredContainerFrame b.restoration family restored image ψ ρp)) member
+
+  /-- The existing constructor at fitting nested parameters and fields is the corresponding expanded injection. -/
+  constructorIdentification : ∀ j ctor, (occurrence.container.ctorsM member)[j]? = some ctor →
+    ∀ fs : List V,
+    SpineFit (shiftE b.restoration.parameters.length 0 ρp) (occurrence.container.params occurrence.levels)
+      (restoredContainerParameters b.restoration family restored image ψ ρp) →
+    SpineFit (restoredContainerFrame b.restoration family restored image ψ ρp)
+      ((occurrence.container.Fss member occurrence.levels).getD j []) fs →
+    (restoredContainerParameters b.restoration family restored image ψ ρp ++ fs).foldl app
+      (interp V (shiftE b.restoration.parameters.length 0 ρp) (restored ctor.1.name occurrence.levels)) =
+        (r.data (V := V)).inj ψ (occurrence.slot member) j fs
 
 /-- Successful readings of two expressions have the same interpretation at a placed local context. -/
 def RestorationDenotationAt (expanded restored : Name → (Name → Nat) → Term)

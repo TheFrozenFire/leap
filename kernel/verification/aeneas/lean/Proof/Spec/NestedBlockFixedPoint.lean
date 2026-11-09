@@ -63,6 +63,16 @@ theorem operator_congr (hs : Sat V (d.params ψ).reverse ρp) {X Y : Nat → V}
 
 end BlockModelAtValuation
 
+/-- A block's constructor values use the common tagged-field encoding, with proof injections collapsed to the point. -/
+def CanonicalBlockInjections (d : BlockData V) : Prop :=
+  ∀ ψ c j fs, d.inj ψ c j fs =
+    if d.w ψ = 0 then (pt : V) else Tower.inj j (Tower.mkTower (fs ++ [pt]))
+
+/-- Package block readings use the common constructor encoding at every universe, including Prop. -/
+theorem BlockReading.canonicalInjections (r : BlockReading) : CanonicalBlockInjections (r.data (V := V)) := by
+  intro ψ c j fs
+  rfl
+
 namespace AuxiliaryContainerInstance
 
 variable {d : BlockData V} {ψ : Name → Nat} {ρp : Nat → V}
@@ -255,6 +265,60 @@ theorem diagonal {cval : Name → (Name → Nat) → V} {names : List Name}
     rw [occurrence.replace_slot L C hc, ← occurrence.indexSets L hL c hc] at component
     exact component i hi
   · exact below c hc i hi
+
+/-- Matching constructor numbers and result universes identify the canonical container and expanded injections. -/
+theorem injection_eq (containerEncoding : CanonicalBlockInjections occurrence.container)
+    (expandedEncoding : CanonicalBlockInjections d) (c j : Nat) (fs : List V) :
+    occurrence.container.inj occurrence.levels c j fs = d.inj ψ (occurrence.slot c) j fs := by
+  rw [containerEncoding, expandedEncoding, occurrence.levelEq]
+
+/-- A fitting existing constructor at the nested parameter instance is the corresponding expanded injection. -/
+theorem constructorIdentification (containerEncoding : CanonicalBlockInjections occurrence.container)
+    (expandedEncoding : CanonicalBlockInjections d) {c : Nat} (hc : c < occurrence.container.N)
+    {j : Nat} {ctor : ConstantVal × Nat} (found : (occurrence.container.ctorsM c)[j]? = some ctor)
+    {ρ : Nat → V} {params fs : List V}
+    (parametersFit : SpineFit ρ (occurrence.container.params occurrence.levels) params)
+    (fieldsFit : SpineFit (consList params ρ) ((occurrence.container.Fss c occurrence.levels).getD j []) fs) :
+    (params ++ fs).foldl app (occurrence.values ctor.1.name occurrence.levels) =
+      d.inj ψ (occurrence.slot c) j fs :=
+  (occurrence.model.ctor c hc j ctor found occurrence.levels ρ params fs parametersFit fieldsFit).trans
+    (occurrence.injection_eq containerEncoding expandedEncoding c j fs)
+
+/-- Package readings identify existing constructor leaves without adding an injection equation to the fixed-point premises. -/
+theorem constructorIdentification_of_reading {expanded : BlockReading}
+    (occurrence : AuxiliaryContainerInstance (expanded.data (V := V)) ψ ρp)
+    (container : BlockReading) (dataEq : occurrence.container = container.data (V := V))
+    {c : Nat} (hc : c < occurrence.container.N)
+    {j : Nat} {ctor : ConstantVal × Nat} (found : (occurrence.container.ctorsM c)[j]? = some ctor)
+    {ρ : Nat → V} {params fs : List V}
+    (parametersFit : SpineFit ρ (occurrence.container.params occurrence.levels) params)
+    (fieldsFit : SpineFit (consList params ρ) ((occurrence.container.Fss c occurrence.levels).getD j []) fs) :
+    (params ++ fs).foldl app (occurrence.values ctor.1.name occurrence.levels) =
+      (expanded.data (V := V)).inj ψ (occurrence.slot c) j fs := by
+  apply occurrence.constructorIdentification _ expanded.canonicalInjections hc found parametersFit fieldsFit
+  rw [dataEq]
+  exact container.canonicalInjections
+
+/-- Carrier realization and constructor identification hold together for the same embedded container group. -/
+theorem realizationAndConstructors {cval : Name → (Name → Nat) → V} {names : List Name}
+    (model : BlockModelAtValuation cval names d) (hs : Sat V (d.params ψ).reverse ρp)
+    (containerEncoding : CanonicalBlockInjections occurrence.container)
+    (expandedEncoding : CanonicalBlockInjections d) :
+    (let L := lfpTuple (d.w ψ) d.N (d.idx ψ ρp) (d.Φ ψ ρp)
+      ∀ c, c < occurrence.container.N →
+        L (occurrence.slot c) = lfpTuple (occurrence.container.w occurrence.levels) occurrence.container.N
+          (occurrence.container.idx occurrence.levels (occurrence.frame L))
+          (occurrence.container.Φ occurrence.levels (occurrence.frame L)) c) ∧
+    (∀ c, c < occurrence.container.N → ∀ j ctor,
+      (occurrence.container.ctorsM c)[j]? = some ctor →
+      ∀ (ρ : Nat → V) (params fs : List V),
+      SpineFit ρ (occurrence.container.params occurrence.levels) params →
+      SpineFit (consList params ρ) ((occurrence.container.Fss c occurrence.levels).getD j []) fs →
+      (params ++ fs).foldl app (occurrence.values ctor.1.name occurrence.levels) =
+        d.inj ψ (occurrence.slot c) j fs) :=
+  ⟨occurrence.diagonal model hs,
+    fun _ hc _ _ found _ _ _ hp hf =>
+      occurrence.constructorIdentification containerEncoding expandedEncoding hc found hp hf⟩
 
 /-- The auxiliary realization interface follows from the expanded and existing block laws and operator identification. -/
 theorem realizationStatement {cval : Name → (Name → Nat) → V} {names : List Name}

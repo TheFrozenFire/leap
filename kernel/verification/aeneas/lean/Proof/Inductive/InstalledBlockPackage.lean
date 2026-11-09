@@ -90,6 +90,19 @@ structure InstalledNestedBlock (W : World) where
   supplied : List SuppliedRecursor
   suppliedChecked : SuppliedChecked (Checking.interpretation phases.withRecursors recursorUniverses)
     source.names supplied restored
+  /-- The post-rollback phases containing original declarations and restored recursors before rule activation. -/
+  restoredPhases : BlockPhases
+  /-- **(IND3)** Original constructor signatures are fully checked after rollback and before restored recursors are declared. -/
+  sourceConstructorChecks : ∀ c ∈ source.constructors, ∃ u,
+    (Checking.interpretation restoredPhases.withConstructors source.universes).hasType
+      [] true c.signature.type (.sort u)
+  /-- **(IND3)** Actual restored signatures are fully checked as types and actual restored rule bodies are fully inferred. -/
+  restoredDeclarationChecks : ∀ r ∈ restored,
+    (∃ u, (Checking.interpretation restoredPhases.withRecursors recursorUniverses).hasType
+      [] true r.signature.type (.sort u)) ∧
+    ∀ rule ∈ r.rules, ∃ type,
+      (Checking.interpretation restoredPhases.withRecursors recursorUniverses).hasType
+        [] true rule.rhs type
   recursive : Bool
   installed : PackageInstalled W
     (packageDeclarations source recursive (supplied.map (·.recursor)) restored)
