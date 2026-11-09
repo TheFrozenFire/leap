@@ -72,7 +72,7 @@ impl<C: Core> Elab<C> {
             self.effects.entries.push(rec);
         }
         for rec in std::mem::take(&mut self.new_entries) {
-            self.m.add_entry(&rec).map_err(crate::meta::Ex::Error)?;
+            self.m.add_entry(&rec);
             self.effects.entries.push(rec);
         }
         Ok(())
