@@ -392,12 +392,12 @@ theorem simObj_fill {α : Type} [Prim α] {ao : Loc} (hA : ArrayEnv Δ.s₀ Δ.m
   have hpl : st.intrinsics.arrayPrototype < st.objs.size := by
     obtain ⟨ap, hap, -⟩ := hR.2; exact lt_of_obj? hap
   have hr1 := hr.extend (hr.world.pushObj (ObjWF.arrayPrefix (n := n.toNat) (vals := []) hpl (by omega) (by simp)))
-    (Extends.pushObj (s := st) (arrayPrefix st.intrinsics.arrayPrototype n.toNat []))
+    (Extends.pushObj (s := st) (arrayPrefix st.intrinsics.arrayPrototype n.toNat [])) rfl
   obtain ⟨evV, -⟩ := hV L E es s _ v hr1 hvv
   refine Total.of_converges (converges_fill hr.realmWorld hr.realm hr.world (isNew := isNew) hA' hR (by rw [evN, hkey])
     (show n.toNat < 2^32 by omega) evV (Prim.valid v _)) ?_
   obtain ⟨hw2, hx2⟩ := fill_world hr.world (show n.toNat < 2^32 by omega) (Prim.valid v st) hpl
-  refine ⟨hw2, hx2, st.objs.size, rfl, ?_, .inl (Nat.le_refl _)⟩
+  refine ⟨hw2, hx2, rfl, st.objs.size, rfl, ?_, .inl (Nat.le_refl _)⟩
   show DenseArray _ _ _
   simp [DenseArray, denseArray, Array.toList_replicate, List.map_replicate]
 

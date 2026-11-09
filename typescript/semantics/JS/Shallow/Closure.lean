@@ -129,6 +129,7 @@ theorem link_arrow {s : State} {l : Loc} {o : Obj} {cl : Closure} {body : List S
     (hscalar : ∀ sl ∈ params, (Vars.val s₀ sl.var).isObj = false)
     (hoks : ∀ sl ∈ params, (Vars.val s₀ sl.var).Ok)
     (hargs : paramBindings (params.map fun sl => VarNames.name sl.var) args = params.map (bindingOf L s₀))
+    (hhost : HostRep s (Vars.rand s₀) s)
     {m : SM σ ρ Unit} {scN : Scope ν}
     (hbody : Sims (arrowCtx s cl) [params ++ lex] body m [scN] (FnA params))
     (hns : m s₀ ≠ .stuck) {Q : Post Value} (hq : FnExit (arrowCtx s cl) params scN (m s₀) Q) :
@@ -159,7 +160,7 @@ theorem link_arrow {s : State} {l : Loc} {o : Obj} {cl : Closure} {body : List S
     refine ⟨hw, hw', Extends.pushEnv R, KeepsBut.of_extends (Extends.pushEnv R), Extends.refl s, Nat.le_refl _,
       hw.closure_env ho hk, .fn (by rw [← hrec]; exact env?_top), hnd, ?_, ?_, ?_, (fun p hp => by cases hp),
       (fun p hp => by cases hp), ?_, fun r hr => by simp [Δ, arrowCtx] at hr, ?_,
-      fun p hp => by simp [Δ, arrowCtx] at hp⟩
+      fun p hp => by simp [Δ, arrowCtx] at hp, hhost.congr rfl⟩
     · intro x hx
       obtain ⟨sl, hsl, rfl⟩ := hlive x hx
       exact hoks sl hsl
@@ -207,7 +208,7 @@ theorem Callback.of_arrow {α β : Type} [Args α] [Prim β] [Ret β] {st₀ : S
     (hlex : lexicalNames body = lex.map fun sl => (VarNames.name sl.var, sl.mutable))
     (hlinit : ∀ sl ∈ lex, sl.init = false)
     (hnd : ("arguments" :: "this" :: names [params ++ lex]).Nodup)
-    (init : α → σ) (mdl : α → β)
+    (init : α → σ) (mdl : α → β) (hnr : ∀ s : σ, Vars.rand s = none)
     (hscalar : ∀ a, ∀ sl ∈ params, (Vars.val (init a) sl.var).isObj = false)
     (hoks : ∀ a, ∀ sl ∈ params, (Vars.val (init a) sl.var).Ok)
     (hargs : ∀ s a vs, Args.rel s a vs → ∀ L : ν → Loc,
@@ -221,9 +222,10 @@ theorem Callback.of_arrow {α β : Type} [Args α] [Prim β] [Ret β] {st₀ : S
   have ho' : s.obj? l = some o := (hks.obj l (lt_of_obj? ho) (by simp)).trans ho
   obtain ⟨s', hms⟩ := hm a
   refine link_arrow hw ho' hk params lex hc hlex hlinit hnd (fun _ => 0) (init a) (hscalar a) (hoks a)
-    (hargs s a vs hrel _) (hbody s hw hks) (by rw [hms]; simp) ?_
+    (hargs s a vs hrel _) (by unfold HostRep; rw [hnr]; rfl) (hbody s hw hks) (by rw [hms]; simp) ?_
   rw [hms]
-  exact ⟨fun L sc st' w _ hr hrel' => ⟨hret _ _ _ _ _ hrel', hr.world, KeepsBut.extends_nil hr.keeps⟩,
+  exact ⟨fun L sc st' w _ hr hrel' => ⟨hret _ _ _ _ _ hrel', hr.world, KeepsBut.extends_nil hr.keeps,
+    by have h := hr.host; unfold HostRep at h; rw [hnr] at h; exact h⟩,
     fun ht => (hthrown _ ht).elim⟩
 
 end link
@@ -300,7 +302,7 @@ theorem evalExpr_call_arrayMethod {st : State} {E : EnvLoc} {obj : Expr} {name :
     {l : Loc} {vals : List Value} {b : Builtin} {Q : Post Value} (hn : name ∈ arrayMethodNames) (hw : World st)
     (hobj : evalPure st E obj = some (.object l)) (hd : DenseArray st l vals)
     (hb : findBuiltin ("Array.prototype." ++ name) = some b)
-    (h : Total (evalArgs · E args) ⟨fun vs st1 => Extends st st1 ∧
+    (h : Total (evalArgs · E args) ⟨fun vs st1 => ExtendsH st st1 ∧
       Total (fun k => b.call k (callFunction k) (.object l) vs) Q st1, Q.throw⟩ st) :
     Total (evalExpr · E (.call (.member obj name) args)) Q st := by
   obtain ⟨f, fo, hf, hfo, hk⟩ := hd.getPropP_method (key := .string (ofString name))
@@ -327,7 +329,7 @@ variable {σ ν : Type} [VarNames ν] [Vars σ ν] {Δ : Fn ν} {scs : List (Sco
 implements the callback model of the state. -/
 def SimCb {α β : Type} [Args α] [Prim β] (Δ : Fn ν) (scs : List (Scope ν)) (e : Expr) (f : σ → α → β) : Prop :=
   ∀ L E es s st, RepL Δ L (E :: es) scs s st →
-    Total (evalExpr · E e) ⟨fun v st' => World st' ∧ Extends st st' ∧ ∃ l, v = .object l ∧ Callback st' [] l (f s),
+    Total (evalExpr · E e) ⟨fun v st' => World st' ∧ ExtendsH st st' ∧ ∃ l, v = .object l ∧ Callback st' [] l (f s),
       fun _ _ => False⟩ st
 
 /-- A name bound to a callback: its value is a closure that implements the callback model. -/
@@ -338,7 +340,7 @@ theorem CbName.simCb {α β : Type} [Args α] [Prim β] {x : String} {f : σ →
     SimCb Δ scs (.ident x) f := by
   intro L E es s st hr
   obtain ⟨l, hl, hcb⟩ := h L E es s st hr
-  exact Total.of_converges (evalP_converges (.ident x) (v := .object l) hl) ⟨hr.world, Extends.refl st, l, rfl, hcb⟩
+  exact Total.of_converges (evalP_converges (.ident x) (v := .object l) hl) ⟨hr.world, ExtendsH.refl st, l, rfl, hcb⟩
 
 /-- A function-typed variable, pinned to the location of a closure that implements `m` from the
 call's state. -/
@@ -447,14 +449,14 @@ theorem simE_callback {α β : Type} [Args α] [Prim β] {g : String} {args : Li
   refine evalExpr_call_ident (lookupValue_of_lookupVar hl) (evalArgs_pure hvs ?_)
   obtain ⟨o, c, ho, hc⟩ := hcb.closure
   refine ⟨⟨l, o, rfl, ho, .inl ⟨c, hc⟩⟩, Total.mono (hcb.call st hr.world (KeepsBut.refl st []) a vs .undefined hrel
-    trivial hval) (fun v st' ⟨hv, hw', hx'⟩ => ⟨hv, Prim.okay _, hr.extend hw' hx'⟩) (fun _ _ h => h)⟩
+    trivial hval) (fun v st' ⟨hv, hw', hx'⟩ => ⟨hv, Prim.okay _, hr.extendH hw' hx'⟩) (fun _ _ h => h)⟩
 
 /-- A callback expression as the methods of `Array.prototype` call it: on every array, the
 element, its index and the array. -/
 def SimElemCb {α β : Type} [Prim α] [Prim β] (Δ : Fn ν) (scs : List (Scope ν)) (e : Expr) (f : σ → α → Nat → β) :
     Prop :=
   ∀ L E es s st, RepL Δ L (E :: es) scs s st →
-    Total (evalExpr · E e) ⟨fun v st' => World st' ∧ Extends st st' ∧ ∃ cl, v = .object cl ∧
+    Total (evalExpr · E e) ⟨fun v st' => World st' ∧ ExtendsH st st' ∧ ∃ cl, v = .object cl ∧
       ∀ a (xs : Array α), ElemCallback st' cl a xs (f s), fun _ _ => False⟩ st
 
 theorem SimCb.elem1 {α β : Type} [Prim α] [Prim β] {e : Expr} {m : σ → α → β} (h : SimCb Δ scs e m) :
@@ -471,7 +473,7 @@ theorem SimCb.elem2 {α β : Type} [Prim α] [Prim β] {e : Expr} {m : σ → α
 def SimRedCb {α β : Type} [Prim α] [Prim β] (Δ : Fn ν) (scs : List (Scope ν)) (e : Expr) (f : σ → β → α → Nat → β) :
     Prop :=
   ∀ L E es s st, RepL Δ L (E :: es) scs s st →
-    Total (evalExpr · E e) ⟨fun v st' => World st' ∧ Extends st st' ∧ ∃ cl, v = .object cl ∧
+    Total (evalExpr · E e) ⟨fun v st' => World st' ∧ ExtendsH st st' ∧ ∃ cl, v = .object cl ∧
       ∀ a (xs : Array α), ReduceCallback st' cl a xs (f s), fun _ _ => False⟩ st
 
 theorem SimCb.reduce2 {α β : Type} [Prim α] [Prim β] {e : Expr} {m : σ → β × α → β} (h : SimCb Δ scs e m) :
@@ -498,7 +500,7 @@ theorem simCb_arrow {α β : Type} [Args α] [Prim β] {ps : List Pattern} {r : 
     SimCb Δ scs (.function (.mk none ps r b .arrow)) m := by
   intro L E es s st hr
   have hE := hr.env_lt
-  refine evalExpr_arrow ⟨World.pushArrow hr.world hE, Extends.pushObj _, _, rfl, ?_⟩
+  refine evalExpr_arrow ⟨World.pushArrow hr.world hE, ExtendsH.pushObj _, _, rfl, ?_⟩
   exact hcert s _ E _ (arrowFunctionObj (.mk none ps r b .arrow) E st.intrinsics.functionPrototype)
     (World.pushArrow hr.world hE) (hPx s st _ E hE (hP L E es s st hr) (Extends.pushObj _))
     (by simp [State.obj?]) rfl
@@ -513,11 +515,11 @@ theorem simCb_arrow_fresh {α β : Type} [Args α] [Prim β] {ps : List Pattern}
       o.kind = .closure { code := .function (.mk none ps r b .arrow), env := E, kind := .arrow, homeObject := none } →
       Callback st [] l (m s)) :
     ∀ L E es s st, RepL Δ L (E :: es) scs s st →
-      Total (evalExpr · E (.function (.mk none ps r b .arrow))) ⟨fun v st' => World st' ∧ Extends st st' ∧
+      Total (evalExpr · E (.function (.mk none ps r b .arrow))) ⟨fun v st' => World st' ∧ ExtendsH st st' ∧
         ∃ l, v = .object l ∧ st.objs.size ≤ l ∧ Callback st' [] l (m s), fun _ _ => False⟩ st := by
   intro L E es s st hr
   have hE := hr.env_lt
-  refine evalExpr_arrow ⟨World.pushArrow hr.world hE, Extends.pushObj _, _, rfl, Nat.le_refl _, ?_⟩
+  refine evalExpr_arrow ⟨World.pushArrow hr.world hE, ExtendsH.pushObj _, _, rfl, Nat.le_refl _, ?_⟩
   exact hcert s _ E _ (arrowFunctionObj (.mk none ps r b .arrow) E st.intrinsics.functionPrototype)
     (World.pushArrow hr.world hE) (hPx s st _ E hE (hP L E es s st hr) (Extends.pushObj _))
     (by simp [State.obj?]) rfl
@@ -533,10 +535,10 @@ theorem simObj_filter {α : Type} [Prim α] {e cb : Expr} {fa : σ → Option (A
   refine evalExpr_call_arrayMethod (name := "filter") (by decide) hr.world
     (by rw [evalPure_eq_evalP _ ha.1]; exact hl) hd findBuiltin_array_filter ?_
   refine ArgsK.evalArgs (argsK_eff (Total.mono (hcb L E es s st hr)
-    (fun v st1 ⟨hw1, hx1, cl, hv, hcl⟩ => ⟨hw1, hx1, argsK_nil hw1 ⟨hx1, ?_⟩⟩) (fun _ _ h => h)))
+    (fun v st1 ⟨hw1, hx1, cl, hv, hcl⟩ => ⟨hw1, hx1.toExtends, hx1.host, argsK_nil hw1 ⟨hx1, ?_⟩⟩) (fun _ _ h => h)))
   subst hv
   refine Total.mono (total_filter hw1 (hd.kept hx1.kept) (hcl l a) [] trivial)
-    (fun v st2 ⟨hv, hd2, hw2, hx2⟩ => ⟨hw2, hx1.trans hx2, _, hv, hd2, .inl hx1.objs_size⟩) (fun _ _ h => h)
+    (fun v st2 ⟨hv, hd2, hw2, hx2⟩ => ⟨hw2, (hx1.trans hx2).toExtends, (hx1.trans hx2).host, _, hv, hd2, .inl hx1.objs_size⟩) (fun _ _ h => h)
 
 theorem simObj_map {α β : Type} [Prim α] [Prim β] {e cb : Expr} {fa : σ → Option (Array α)} {fc : σ → α → Nat → β}
     (ha : SimArr Δ scs e fa) (hcb : SimElemCb Δ scs cb fc) :
@@ -547,10 +549,10 @@ theorem simObj_map {α β : Type} [Prim α] [Prim β] {e cb : Expr} {fa : σ →
   refine evalExpr_call_arrayMethod (name := "map") (by decide) hr.world
     (by rw [evalPure_eq_evalP _ ha.1]; exact hl) hd findBuiltin_array_map ?_
   refine ArgsK.evalArgs (argsK_eff (Total.mono (hcb L E es s st hr)
-    (fun v st1 ⟨hw1, hx1, cl, hv, hcl⟩ => ⟨hw1, hx1, argsK_nil hw1 ⟨hx1, ?_⟩⟩) (fun _ _ h => h)))
+    (fun v st1 ⟨hw1, hx1, cl, hv, hcl⟩ => ⟨hw1, hx1.toExtends, hx1.host, argsK_nil hw1 ⟨hx1, ?_⟩⟩) (fun _ _ h => h)))
   subst hv
   refine Total.mono (total_map hw1 (hd.kept hx1.kept) (hcl l a) [] trivial)
-    (fun v st2 ⟨hv, hd2, hw2, hx2⟩ => ⟨hw2, hx1.trans hx2, _, hv, hd2, .inl hx1.objs_size⟩) (fun _ _ h => h)
+    (fun v st2 ⟨hv, hd2, hw2, hx2⟩ => ⟨hw2, (hx1.trans hx2).toExtends, (hx1.trans hx2).host, _, hv, hd2, .inl hx1.objs_size⟩) (fun _ _ h => h)
 
 /-- A method with a callback whose result is a scalar and which keeps the shallow state. -/
 theorem simE_elemMethod {α β γ : Type} [Prim α] [Prim β] [Enc γ] {e cb : Expr} {name : String} {b : Builtin}
@@ -559,7 +561,7 @@ theorem simE_elemMethod {α β γ : Type} [Prim α] [Prim β] [Enc γ] {e cb : E
     (hrun : ∀ st l cl (xs : Array α) (f : α → Nat → β), World st → DenseArray st l (xs.toList.map Enc.enc) →
       ElemCallback st cl l xs f →
       Total (fun k => b.call k (callFunction k) (.object l) [.object cl])
-        ⟨fun v st' => v = Enc.enc (g xs f) ∧ World st' ∧ Extends st st', fun _ _ => False⟩ st)
+        ⟨fun v st' => v = Enc.enc (g xs f) ∧ World st' ∧ ExtendsH st st', fun _ _ => False⟩ st)
     (hok : ∀ (xs : Array α) f, xs.size ≤ 2^32 - 1 → Enc.ok (g xs f))
     {fa : σ → Option (Array α)} {fc : σ → α → Nat → β} (ha : SimArr Δ scs e fa) (hcb : SimElemCb Δ scs cb fc) :
     SimE Δ scs (.call (.member e name) [.expr cb]) (fun s => ((fa s).map fun a => g a (fc s)).map fun b => (b, s)) := by
@@ -569,10 +571,10 @@ theorem simE_elemMethod {α β γ : Type} [Prim α] [Prim β] [Enc γ] {e cb : E
   obtain ⟨l, hl, hd⟩ := ha.2 L E es s st a hr hfa
   refine evalExpr_call_arrayMethod hn hr.world (by rw [evalPure_eq_evalP _ ha.1]; exact hl) hd hb ?_
   refine ArgsK.evalArgs (argsK_eff (Total.mono (hcb L E es s st hr)
-    (fun v st1 ⟨hw1, hx1, cl, hv, hcl⟩ => ⟨hw1, hx1, argsK_nil hw1 ⟨hx1, ?_⟩⟩) (fun _ _ h => h)))
+    (fun v st1 ⟨hw1, hx1, cl, hv, hcl⟩ => ⟨hw1, hx1.toExtends, hx1.host, argsK_nil hw1 ⟨hx1, ?_⟩⟩) (fun _ _ h => h)))
   subst hv
   exact Total.mono (hrun st1 l cl a (fc s) hw1 (hd.kept hx1.kept) (hcl l a))
-    (fun v st2 ⟨hv, hw2, hx2⟩ => ⟨hv, hok _ _ (by simpa using hd.length_le hr.world), hr.extend hw2 (hx1.trans hx2)⟩)
+    (fun v st2 ⟨hv, hw2, hx2⟩ => ⟨hv, hok _ _ (by simpa using hd.length_le hr.world), hr.extendH hw2 (hx1.trans hx2)⟩)
     (fun _ _ h => h)
 
 theorem simE_arrSome {α : Type} [Prim α] {e cb : Expr} {fa : σ → Option (Array α)} {fc : σ → α → Nat → Bool}
@@ -636,12 +638,12 @@ theorem simE_arrReduce {α β : Type} [Prim α] [Prim β] {e cb ie : Expr} {fa :
   refine evalExpr_call_arrayMethod (name := "reduce") (by decide) hr.world
     (by rw [evalPure_eq_evalP _ ha.1]; exact hl) hd findBuiltin_array_reduce ?_
   refine ArgsK.evalArgs (argsK_eff (Total.mono (hcb L E es s st hr)
-    (fun v st1 ⟨hw1, hx1, cl, hv, hcl⟩ => ⟨hw1, hx1, ?_⟩) (fun _ _ h => h)))
+    (fun v st1 ⟨hw1, hx1, cl, hv, hcl⟩ => ⟨hw1, hx1.toExtends, hx1.host, ?_⟩) (fun _ _ h => h)))
   subst hv
-  have hr1 := hr.extend hw1 hx1
+  have hr1 := hr.extendH hw1 hx1
   refine argsK_pure (hi L E es s st1 i hr1 hfi).1 (argsK_nil hw1 ⟨hx1, ?_⟩)
   exact Total.mono (total_reduce hw1 (hd.kept hx1.kept) (hcl l a) [])
-    (fun v st2 ⟨hv, hw2, hx2⟩ => ⟨hv, Prim.okay _, hr.extend hw2 (hx1.trans hx2)⟩) (fun _ _ h => h)
+    (fun v st2 ⟨hv, hw2, hx2⟩ => ⟨hv, Prim.okay _, hr.extendH hw2 (hx1.trans hx2)⟩) (fun _ _ h => h)
 
 /-- `a.includes(v)` of an array without effects. -/
 theorem simE_arrIncludes {α : Type} [Prim α] {e ve : Expr} {fa : σ → Option (Array α)} {fv : σ → Option α}
@@ -655,7 +657,7 @@ theorem simE_arrIncludes {α : Type} [Prim α] {e ve : Expr} {fa : σ → Option
   obtain ⟨l, hl, hd⟩ := ha.2 L E es s st a hr hfa
   refine evalExpr_call_arrayMethod (name := "includes") (by decide) hr.world
     (by rw [evalPure_eq_evalP _ ha.1]; exact hl) hd findBuiltin_array_arrIncludes ?_
-  refine evalArgs_pure (vs := [Enc.enc v]) (evalPureArgs_one hp (hv L E es s st v hr hfv).1) ⟨Extends.refl st, ?_⟩
+  refine evalArgs_pure (vs := [Enc.enc v]) (evalPureArgs_one hp (hv L E es s st v hr hfv).1) ⟨ExtendsH.refl st, ?_⟩
   exact Total.mono (total_includes hr.world hd) (fun r st' ⟨hr', hst⟩ => by subst hst; exact ⟨hr', trivial, hr⟩)
     (fun _ _ h => h)
 
@@ -671,7 +673,7 @@ theorem simE_arrIndexOf {α : Type} [Prim α] {e ve : Expr} {fa : σ → Option 
   obtain ⟨l, hl, hd⟩ := ha.2 L E es s st a hr hfa
   refine evalExpr_call_arrayMethod (name := "indexOf") (by decide) hr.world
     (by rw [evalPure_eq_evalP _ ha.1]; exact hl) hd findBuiltin_array_arrIndexOf ?_
-  refine evalArgs_pure (vs := [Enc.enc v]) (evalPureArgs_one hp (hv L E es s st v hr hfv).1) ⟨Extends.refl st, ?_⟩
+  refine evalArgs_pure (vs := [Enc.enc v]) (evalPureArgs_one hp (hv L E es s st v hr hfv).1) ⟨ExtendsH.refl st, ?_⟩
   exact Total.mono (total_indexOf hr.world hd) (fun r st' ⟨hr', hst⟩ => by
     subst hst; exact ⟨hr', findIndexI_ok _ _ (by simpa using hd.length_le hr.world), hr⟩) (fun _ _ h => h)
 
@@ -679,11 +681,11 @@ theorem simE_arrIndexOf {α : Type} [Prim α] {e ve : Expr} {fa : σ → Option 
 keeps the state of the call. -/
 theorem argsK_cb {α β : Type} [Args α] [Prim β] {E : EnvLoc} {st : State} {e : Expr} {rest : List ArrayElem}
     {Q : List Value → State → Prop} {m : α → β}
-    (h : Total (evalExpr · E e) ⟨fun v st1 => World st1 ∧ Extends st st1 ∧ ∃ l, v = .object l ∧ Callback st1 [] l m,
+    (h : Total (evalExpr · E e) ⟨fun v st1 => World st1 ∧ ExtendsH st st1 ∧ ∃ l, v = .object l ∧ Callback st1 [] l m,
       fun _ _ => False⟩ st)
-    (hk : ∀ l st1, World st1 → Extends st st1 → Callback st1 [] l m → ArgsK E st1 rest fun vs => Q (.object l :: vs)) :
+    (hk : ∀ l st1, World st1 → ExtendsH st st1 → Callback st1 [] l m → ArgsK E st1 rest fun vs => Q (.object l :: vs)) :
     ArgsK E st (.expr e :: rest) Q :=
-  argsK_eff (Total.mono h (fun v st1 ⟨hw1, hx1, l, hv, hcb⟩ => ⟨hw1, hx1, by subst hv; exact hk l st1 hw1 hx1 hcb⟩)
+  argsK_eff (Total.mono h (fun v st1 ⟨hw1, hx1, l, hv, hcb⟩ => ⟨hw1, hx1.toExtends, hx1.host, by subst hv; exact hk l st1 hw1 hx1 hcb⟩)
     (fun _ _ h => h))
 
 /-- `!e` of a Boolean expression with effects. -/
@@ -757,10 +759,10 @@ theorem sim_return_pair {α : Type} [Prim α] {sx sy : Slot ν} (hsx : sx ∈ sc
       · exact Nat.lt_of_lt_of_le (hdx.lt (Shape.obj _)) (by simp)
       · exact Nat.lt_of_lt_of_le (hdy.lt (Shape.obj _)) (by simp)
   have hw' := hr.world.pushObj hwf
-  have hx' : Extends st { st with objs := st.objs.push (denseArray st.intrinsics.arrayPrototype vals) } := Extends.pushObj _
+  have hx' : ExtendsH st { st with objs := st.objs.push (denseArray st.intrinsics.arrayPrototype vals) } := ExtendsH.pushObj _
   refine evalStmt_labeled (evalLabeled_return (evalExpr_array (evalElems_pure (vs := vals) hargs ⟨by simp [vals], ?_⟩)))
   rw [literalArray_some]
-  refine ⟨L, scs, rfl, hr.extend hw' hx', st.objs.size, L sx.var, L sy.var, rfl, ?_, hdx.kept hx'.kept, hdy.kept hx'.kept,
+  refine ⟨L, scs, rfl, hr.extendH hw' hx', st.objs.size, L sx.var, L sy.var, rfl, ?_, hdx.kept hx'.kept, hdy.kept hx'.kept,
     hr.keeps.objs_size, hox, hoy⟩
   simp [DenseArray, State.obj?, vals]
 

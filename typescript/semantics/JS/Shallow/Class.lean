@@ -185,7 +185,7 @@ theorem sim_method_stmt {recvE : Expr} {name : String} {args : List ArrayElem} {
   have hstep : (SM.step (ρ := ρ) m) s = .ok () s' := by simp [SM.step, hs']
   rw [hstep]
   obtain ⟨xl, fv, hx, hf, hargs⟩ := h L E es s st s' hr hs'
-  exact evalStmt_labeled (evalLabeled_expr (evalExpr_call_memberP hx hf (hargs.mono fun vs st1 _ _ ⟨hc, ht⟩ =>
+  exact evalStmt_labeled (evalLabeled_expr (evalExpr_call_memberP hx hf (hargs.mono fun vs st1 _ _ _ ⟨hc, ht⟩ =>
     ⟨hc, Total.mono ht (fun _ st' h => ⟨L, h⟩) (fun _ _ h => h.elim)⟩).evalArgs))
 
 /-- A call whose postcondition is the callee's `CallPost` writing the instance variable `x` keeps
@@ -198,11 +198,12 @@ theorem RepL.ofInstCall {L : ν → Loc} {Es : List EnvLoc} {s : σ} {st : State
     (hflat : ∀ (s : σ) y st l, (Vars.val s y).inner st l = [])
     {fv thisV : Value} {vs : List Value} {ret Q : Value → State → Prop}
     (hq : ∀ v st', ret v st' → RepL Δ L Es scs s' st' → Q v st')
-    (ht : Total (callFunction · fv thisV vs) (CallPost st Δ.realm [(L x, .inst fs')] ret False) st) :
+    {host : HostState} (ht : Total (callFunction · fv thisV vs) (CallPost st Δ.realm [(L x, .inst fs')] ret False host) st)
+    (hhost : host = hostOf Δ.s₀.host (Vars.rand s')) :
     Total (callFunction · fv thisV vs) ⟨Q, fun _ _ => False⟩ st := by
-  refine Total.mono ht (fun v st' ⟨hret, hw, hrx, hk, hd⟩ => hq v st' hret ?_) (fun _ _ h => h.1)
+  refine Total.mono ht (fun v st' ⟨hret, hw, hrx, hk, hd, hh⟩ => hq v st' hret ?_) (fun _ _ h => h.1)
   obtain ⟨hd, hok, hprov⟩ := hd _ (List.mem_singleton_self _)
-  refine h.afterInstCall hx hwr hfs hx' hother hok hnorecs hflat hw hrx ?_ hd ?_
+  refine h.afterInstCall hx hwr hfs hx' hother hok hnorecs hflat hw hrx ?_ hd ?_ (hh.trans hhost)
   · exact hk.mono fun l hl => by simpa [ownedLocs, SVal.fieldLocs] using hl
   · intro m hm
     rcases hprov m hm with h1 | h1
@@ -244,6 +245,7 @@ theorem link_method {s realm : State} {l : Loc} {o : Obj} {cl : Closure} {body :
     (hnest : ∀ x ∈ params, ∀ m ∈ (Vars.val s₀ x.var).inner s (L x.var), realm.objs.size ≤ m ∧ x.var ∉ writable ∧
       ∀ y ∈ params, (Vars.val s₀ y.var).isObj = true → y.var ∈ writable →
         L y.var ≠ m ∧ m ∉ (Vars.val s₀ y.var).inner s (L y.var))
+    (hhost : HostRep s (Vars.rand s₀) s)
     {m : SM σ ρ Unit} {scN : Scope ν}
     (hbody : Sims (fnCtxR s realm l cl (.object thisL) (some r) [(r, P)] owned pins writable) [params ++ lex]
       body m [scN] (FnA params))
@@ -274,7 +276,7 @@ theorem link_method {s realm : State} {l : Loc} {o : Obj} {cl : Closure} {body :
     | _ => rfl
   have hfsi : (Vars.val s₀ r).fieldLocs s (L r) = (SVal.inst fs).fieldLocs s thisL := by rw [hfs, hrl]
   refine link_runR (thisV := .object thisL) hw hrw hrx hlt ho hk params lex hc hp hlex hlinit hnd L s₀ owned pins
-    writable hpins hoks hobjs hdistinct hnest ?_ ?_ ?_ hbody hm hret hthrow hok
+    writable hpins hoks hobjs hdistinct hnest ?_ ?_ ?_ hhost hbody hm hret hthrow hok
   · intro r' hr'
     cases hr'
     refine ⟨hname, ⟨fs, hfs⟩, by rw [hfs]; exact hok', by rw [hfs, hrl]; exact hd, by rw [hrl]; exact hrealm,
@@ -307,11 +309,11 @@ section client
 
 /-- An instance after a call of a method that writes it: it holds the fields the call leaves. -/
 theorem InstAt.ofCallPost {s realm st' : State} {l P : Loc} {fs fs' : List (PropertyKey × SVal)}
-    {ret : Value → State → Prop} {v : Value} (h : InstAt s realm l P fs)
-    (hp : (CallPost s realm [(l, .inst fs')] ret False).ok v st') :
+    {ret : Value → State → Prop} {host : HostState} {v : Value} (h : InstAt s realm l P fs)
+    (hp : (CallPost s realm [(l, .inst fs')] ret False host).ok v st') :
     InstAt st' realm l P fs' ∧ ret v st' ∧ World st' ∧ Extends realm st' ∧
       KeepsBut s st' (ownedLocs s [(l, .inst fs')]) := by
-  obtain ⟨hret, hw, hx, hk, hd⟩ := hp
+  obtain ⟨hret, hw, hx, hk, hd, -⟩ := hp
   obtain ⟨hd', hok, hprov⟩ := hd _ (List.mem_singleton_self _)
   obtain ⟨hd, -, hproto, hrealm, hinner⟩ := h
   have hl : l < s.objs.size := hd.lt rfl
@@ -322,10 +324,10 @@ theorem InstAt.ofCallPost {s realm st' : State} {l P : Loc} {fs fs' : List (Prop
 
 /-- An instance after a call that writes no object it holds. -/
 theorem InstAt.ofCallPost_nil {s realm st' : State} {l P : Loc} {fs : List (PropertyKey × SVal)}
-    {ret : Value → State → Prop} {v : Value} (h : InstAt s realm l P fs)
-    (hp : (CallPost s realm [] ret False).ok v st') :
+    {ret : Value → State → Prop} {host : HostState} {v : Value} (h : InstAt s realm l P fs)
+    (hp : (CallPost s realm [] ret False host).ok v st') :
     InstAt st' realm l P fs ∧ ret v st' ∧ World st' ∧ Extends realm st' ∧ Extends s st' := by
-  obtain ⟨hret, hw, hx, hk, -⟩ := hp
+  obtain ⟨hret, hw, hx, hk, -, -⟩ := hp
   have hx' : Extends s st' := KeepsBut.extends_nil (by simpa [ownedLocs] using hk)
   obtain ⟨hd, hok, hproto, hrealm, hinner⟩ := h
   have hl : l < s.objs.size := hd.lt rfl
@@ -353,7 +355,7 @@ theorem callPost_exitM {s realm : State} {l : Loc} {cl : Closure} {thisV : Value
     (hflat : ∀ p ∈ ws, p.1 ≠ r → ∀ fs, Vars.val s' p.1 ≠ .inst fs)
     (howned : ∀ x ∈ owned, x ∈ ownedLocs s (ws.map fun p => (p.2, Vars.val s' p.1)))
     {ret : Value → State → Prop} {v : Value} (hret : ret v st') :
-    (CallPost s realm (ws.map fun p => (p.2, Vars.val s' p.1)) ret False).ok v st' := by
+    (CallPost s realm (ws.map fun p => (p.2, Vars.val s' p.1)) ret False (hostOf s.host (Vars.rand s'))).ok v st' := by
   have hliveR : ∀ p ∈ ws, LiveR (fnCtxR s realm l cl thisV (some r) [(r, P)] owned pins writable) [sc] p.1 := by
     intro p hp
     rcases (hlive p hp).1 with he | ⟨sl, hsl, hv, hi⟩
@@ -362,7 +364,7 @@ theorem callPost_exitM {s realm : State} {l : Loc} {cl : Closure} {thisV : Value
       rw [← hpre] at hsl
       simpa using List.mem_of_mem_take hsl
   have hpin : ∀ p ∈ ws, L p.1 = p.2 := fun p hp => h.pins p (hw p hp).1
-  refine ⟨hret, h.world, h.realm, h.keeps.mono howned, fun q hq => ?_⟩
+  refine ⟨hret, h.world, h.realm, h.keeps.mono howned, fun q hq => ?_, h.host⟩
   obtain ⟨p, hp, rfl⟩ := List.mem_map.1 hq
   have hd := h.holdsR (hliveR p hp) (hlive p hp).2
   rw [hpin p hp] at hd

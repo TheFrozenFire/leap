@@ -78,7 +78,8 @@ theorem simE_compound {α : Type} [Slotted α] {sl : Slot ν} (hsl : sl ∈ scs.
     (hmut : sl.mutable = true) {op : BinaryOp} {e : Expr} {f : σ → Option α}
     (he : SimPure Δ scs (.binary op (.ident (VarNames.name sl.var)) e) f)
     (upd : σ → α → σ) (hval : ∀ s a, Vars.val (upd s a) sl.var = Slotted.toS a)
-    (hother : ∀ s a y, y ≠ sl.var → Vars.val (upd s a) y = Vars.val s y) :
+    (hother : ∀ s a y, y ≠ sl.var → Vars.val (upd s a) y = Vars.val s y)
+    (hrand : ∀ s a, Vars.rand (upd s a) = Vars.rand s) :
     SimE Δ scs (.assign (some op) (.ident (VarNames.name sl.var)) e) (fun s => (f s).map fun a => (a, upd s a)) := by
   intro L E es s st a s' hr hm
   simp only [Option.map_eq_some_iff, Prod.mk.injEq] at hm
@@ -89,7 +90,7 @@ theorem simE_compound {α : Type} [Slotted α] {sl : Slot ν} (hsl : sl ∈ scs.
   · cases ev
   · simp only [Option.bind_eq_some_iff] at ev
     obtain ⟨old, hold, v, hv, hb⟩ := ev
-    obtain ⟨st', hrun, hr', -⟩ := hr.assign hsl hinit hmut (hother s a')
+    obtain ⟨st', hrun, hr', -⟩ := hr.assign hsl hinit hmut (hother s a') (hrand s a')
       (by rw [hval]; exact Slotted.scalar a') (by rw [hval]; exact (Slotted.ok_iff a').2 ok)
     rw [hval, Slotted.enc_toS] at hrun
     exact total_compound_ident hold hv hb hrun ⟨rfl, ok, hr'⟩
@@ -122,37 +123,37 @@ theorem simE_cond {α : Type} [Enc α] {c t e : Expr} {fc : σ → Option Bool} 
 /-- Arguments evaluate, left to right, to values satisfying `Q`, in a later world that keeps
 every cell of the state. -/
 def ArgsK (E : EnvLoc) (st : State) (args : List ArrayElem) (Q : List Value → State → Prop) : Prop :=
-  Total (evalElems · E args) ⟨fun vals st' => World st' ∧ Extends st st' ∧ ∃ vs, vals = vs.map some ∧ Q vs st',
-    fun _ _ => False⟩ st
+  Total (evalElems · E args) ⟨fun vals st' => World st' ∧ Extends st st' ∧ st'.host = st.host ∧
+    ∃ vs, vals = vs.map some ∧ Q vs st', fun _ _ => False⟩ st
 
 theorem argsK_nil {E : EnvLoc} {st : State} {Q : List Value → State → Prop} (hw : World st) (hq : Q [] st) :
     ArgsK E st [] Q :=
-  evalElems_nil ⟨hw, Extends.refl st, [], rfl, hq⟩
+  evalElems_nil ⟨hw, Extends.refl st, rfl, [], rfl, hq⟩
 
 /-- An argument without effects. -/
 theorem argsK_pure {E : EnvLoc} {st : State} {e : Expr} {v : Value} {rest : List ArrayElem}
     {Q : List Value → State → Prop} (hv : evalP st E e = some v) (h : ArgsK E st rest fun vs => Q (v :: vs)) :
     ArgsK E st (.expr e :: rest) Q := by
   refine evalElems_expr (Total.of_converges (evalP_converges e hv) ?_)
-  exact Total.mono h (fun vals st' ⟨hw, hx, vs, hvs, hq⟩ => ⟨hw, hx, v :: vs, by simp [hvs], hq⟩) (fun _ _ h => h)
+  exact Total.mono h (fun vals st' ⟨hw, hx, hh, vs, hvs, hq⟩ => ⟨hw, hx, hh, v :: vs, by simp [hvs], hq⟩) (fun _ _ h => h)
 
 /-- An argument whose evaluation allocates objects or calls functions that write nothing. -/
 theorem argsK_eff {E : EnvLoc} {st : State} {e : Expr} {rest : List ArrayElem} {Q : List Value → State → Prop}
-    (h : Total (evalExpr · E e) ⟨fun v st1 => World st1 ∧ Extends st st1 ∧ ArgsK E st1 rest fun vs => Q (v :: vs),
-      fun _ _ => False⟩ st) :
+    (h : Total (evalExpr · E e) ⟨fun v st1 => World st1 ∧ Extends st st1 ∧ st1.host = st.host ∧
+      ArgsK E st1 rest fun vs => Q (v :: vs), fun _ _ => False⟩ st) :
     ArgsK E st (.expr e :: rest) Q := by
-  refine evalElems_expr (Total.mono h (fun v st1 ⟨_, hx1, hk⟩ => ?_) (fun _ _ h => h))
-  exact Total.mono hk (fun vals st' ⟨hw, hx, vs, hvs, hq⟩ => ⟨hw, hx1.trans hx, v :: vs, by simp [hvs], hq⟩)
+  refine evalElems_expr (Total.mono h (fun v st1 ⟨_, hx1, hh1, hk⟩ => ?_) (fun _ _ h => h))
+  exact Total.mono hk (fun vals st' ⟨hw, hx, hh, vs, hvs, hq⟩ => ⟨hw, hx1.trans hx, hh.trans hh1, v :: vs, by simp [hvs], hq⟩)
     (fun _ _ h => h)
 
 theorem ArgsK.mono {E : EnvLoc} {st : State} {args : List ArrayElem} {Q Q' : List Value → State → Prop}
-    (h : ArgsK E st args Q) (hq : ∀ vs st', World st' → Extends st st' → Q vs st' → Q' vs st') :
+    (h : ArgsK E st args Q) (hq : ∀ vs st', World st' → Extends st st' → st'.host = st.host → Q vs st' → Q' vs st') :
     ArgsK E st args Q' :=
-  Total.mono h (fun _ st' ⟨hw, hx, vs, hvs, h⟩ => ⟨hw, hx, vs, hvs, hq vs st' hw hx h⟩) (fun _ _ h => h)
+  Total.mono h (fun _ st' ⟨hw, hx, hh, vs, hvs, h⟩ => ⟨hw, hx, hh, vs, hvs, hq vs st' hw hx hh h⟩) (fun _ _ h => h)
 
 theorem ArgsK.evalArgs {E : EnvLoc} {st : State} {args : List ArrayElem} {Q : Post (List Value)}
     (h : ArgsK E st args fun vs st' => Q.ok vs st') : Total (evalArgs · E args) Q st := by
-  refine evalArgs_total (Total.mono h (fun vals st' ⟨_, _, vs, hvs, hq⟩ => ?_) (fun _ _ h => h.elim))
+  refine evalArgs_total (Total.mono h (fun vals st' ⟨_, _, _, vs, hvs, hq⟩ => ?_) (fun _ _ h => h.elim))
   subst hvs
   simpa [Function.comp_def] using hq
 
@@ -195,7 +196,8 @@ theorem RepL.afterCall {L : ν → Loc} {Es : List EnvLoc} {s : σ} {st : State}
     {s' : σ} (hval : ∀ p ∈ eff, Vars.val s' p.1 = .arr p.2)
     (hother : ∀ y, y ∉ eff.map Prod.fst → Vars.val s' y = Vars.val s y)
     {st' : State} (hw : World st') (hrx : Extends Δ.realm st')
-    (hk : KeepsBut st st' (eff.map fun p => L p.1)) (hd : ∀ p ∈ eff, DenseArray st' (L p.1) p.2) :
+    (hk : KeepsBut st st' (eff.map fun p => L p.1)) (hd : ∀ p ∈ eff, DenseArray st' (L p.1) p.2)
+    (hh : HostRep Δ.s₀ (Vars.rand s') st') :
     RepL Δ L Es scs s' st' := by
   have hobjp : ∀ p ∈ eff, (Vars.val s p.1).isObj = true := fun p hp => by
     obtain ⟨vs, hvs⟩ := (hlive p hp).2; rw [hvs]; rfl
@@ -270,7 +272,7 @@ theorem RepL.afterCall {L : ν → Loc} {Es : List EnvLoc} {s : σ} {st : State}
     (fun x hx fs => by obtain ⟨p, hp, rfl⟩ := List.mem_map.1 hx; rw [hval p hp]; intro e; cases e)
     hother hkind (fun l hl hn => hkept l hl (by rw [hmap]; exact hn)) hk.intrinsics hrecs
   refine ⟨h.realmWorld, hw, hrx, ?_, h.realm_s₀, h.fresh, h.menv,
-    (h.chain.congr_bindings hbind).extend hk.env, h.nodup, ?_, ?_, ?_, h.pins, ?_, ?_, hre, hin, hpr⟩
+    (h.chain.congr_bindings hbind).extend hk.env, h.nodup, ?_, ?_, ?_, h.pins, ?_, ?_, hre, hin, hpr, hh⟩
   rotate_left 5
   · refine h.nest.transport (fun y hy hoy => ?_) rfl rfl rfl fun _ hp => hp
     rw [hkind] at hoy
@@ -324,13 +326,15 @@ theorem RepL.ofCall {L : ν → Loc} {Es : List EnvLoc} {s : σ} {st : State}
     (hlive : ∀ p ∈ eff, Live scs p.1 ∧ ∃ vs, Vars.val s p.1 = .arr vs) (hwr : ∀ p ∈ eff, p.1 ∈ Δ.writable)
     {s' : σ} (hval : ∀ p ∈ eff, Vars.val s' p.1 = .arr p.2)
     (hother : ∀ y, y ∉ eff.map Prod.fst → Vars.val s' y = Vars.val s y)
-    {fv : Value} {vs : List Value} {ret Q : Value → State → Prop}
+    {fv : Value} {vs : List Value} {ret Q : Value → State → Prop} {host : HostState}
     (hq : ∀ v st', ret v st' → RepL Δ L Es scs s' st' → Q v st')
     (ht : Total (callFunction · fv .undefined vs)
-      (CallPost st Δ.realm (eff.map fun p => (L p.1, .arr p.2)) ret False) st) :
+      (CallPost st Δ.realm (eff.map fun p => (L p.1, .arr p.2)) ret False host) st)
+    (hhost : host = hostOf Δ.s₀.host (Vars.rand s')) :
     Total (callFunction · fv .undefined vs) ⟨Q, fun _ _ => False⟩ st := by
-  refine Total.mono ht (fun v st' ⟨hret, hw, hx, hk, hd⟩ => hq v st' hret ?_) (fun _ _ h => h.1)
+  refine Total.mono ht (fun v st' ⟨hret, hw, hx, hk, hd, hh⟩ => hq v st' hret ?_) (fun _ _ h => h.1)
   refine h.afterCall eff hlive hwr hval hother hw hx (hk.mono fun l hl => ?_) ?_
+    (hh.trans hhost)
   · simp only [ownedLocs, List.mem_flatMap, List.mem_map] at hl
     obtain ⟨_, ⟨p, hp, rfl⟩, hl⟩ := hl
     simp only [SVal.fieldLocs, List.mem_cons, List.not_mem_nil, or_false] at hl
@@ -376,6 +380,7 @@ theorem effE_assign {α : Type} [Slotted α] {sl : Slot ν} (hsl : sl ∈ scs.fl
     (hmut : sl.mutable = true) {e : Expr} {m : σ → Option (α × σ)} (he : SimE Δ scs e m)
     (upd : σ → α → σ) (hval : ∀ s a, Vars.val (upd s a) sl.var = Slotted.toS a)
     (hother : ∀ s a y, y ≠ sl.var → Vars.val (upd s a) y = Vars.val s y)
+    (hrand : ∀ s a, Vars.rand (upd s a) = Vars.rand s)
     (hf : ∀ fn, e ≠ .function fn) (hc : ∀ n c, e ≠ .class n c) (A : List (Scope ν) → Prop) :
     Sim (ρ := ρ) Δ scs (.expr (.assign none (.ident (VarNames.name sl.var)) e))
       (SM.step fun s => (m s).map fun p => upd p.2 p.1) scs A := by
@@ -395,7 +400,7 @@ theorem effE_assign {α : Type} [Slotted α] {sl : Slot ν} (hsl : sl ∈ scs.fl
   refine Total.mono ((evalNamed_expr hf hc (he L E es s st a s₁ hr hm)).succ) (fun v st₁ ⟨hv, ok, hr₁⟩ => ?_)
     (fun _ _ h => h.elim)
   subst hv
-  obtain ⟨st', hrun, hr', -⟩ := hr₁.assign hsl hinit hmut (hother s₁ a)
+  obtain ⟨st', hrun, hr', -⟩ := hr₁.assign hsl hinit hmut (hother s₁ a) (hrand s₁ a)
     (by rw [hval]; exact Slotted.scalar a) (by rw [hval]; exact (Slotted.ok_iff a).2 ok)
   rw [hval, Slotted.enc_toS] at hrun
   change Total (fun _ => setBinding E (VarNames.name sl.var) (Enc.enc a) >>= fun _ => pure (Enc.enc a)) _ st₁
@@ -407,6 +412,7 @@ theorem simE_decl {α : Type} [DecidableEq ν] [Slotted α] {kind : DeclKind} (h
     (hsl : sl ∈ sc) (hun : sl.init = false) {e : Expr} {m : σ → Option (α × σ)} (he : SimE Δ (sc :: scs) e m)
     (upd : σ → α → σ) (hval : ∀ s a, Vars.val (upd s a) sl.var = Slotted.toS a)
     (hother : ∀ s a y, y ≠ sl.var → Vars.val (upd s a) y = Vars.val s y)
+    (hrand : ∀ s a, Vars.rand (upd s a) = Vars.rand s)
     (hf : ∀ fn, e ≠ .function fn) (hc : ∀ n c, e ≠ .class n c) (A : List (Scope ν) → Prop) :
     Sim (ρ := ρ) Δ (sc :: scs) (.decl kind [(.ident (VarNames.name sl.var), some e)])
       (SM.step fun s => (m s).map fun p => upd p.2 p.1) (sc.initSlot sl.var :: scs) A := by
@@ -421,7 +427,7 @@ theorem simE_decl {α : Type} [DecidableEq ν] [Slotted α] {kind : DeclKind} (h
   refine Total.mono (evalNamed_expr hf hc (he L E es s st a s₁ hr hm)) (fun v st₁ ⟨hv, ok, hr₁⟩ => ?_)
     (fun _ _ h => h.elim)
   subst hv
-  obtain ⟨r, hrE, hlk, hr'⟩ := hr₁.declare hsl hun (hother s₁ a) (by rw [hval]; exact Slotted.scalar a)
+  obtain ⟨r, hrE, hlk, hr'⟩ := hr₁.declare hsl hun (hother s₁ a) (hrand s₁ a) (by rw [hval]; exact Slotted.scalar a)
     (by rw [hval]; exact (Slotted.ok_iff a).2 ok)
   rw [hval, Slotted.enc_toS] at hr'
   exact bindPattern_ident hrE hlk (evalDecls_nil ⟨L, hr'⟩)
@@ -453,7 +459,7 @@ theorem sim_call_stmt {g : String} {args : List ArrayElem} {m : σ → Option σ
   have hstep : (SM.step (ρ := ρ) m) s = .ok () s' := by simp [SM.step, hs']
   rw [hstep]
   obtain ⟨fv, hl, hargs⟩ := h L E es s st s' hr hs'
-  exact evalStmt_labeled (evalLabeled_expr (evalExpr_call_ident hl (hargs.mono fun vs st1 _ _ ⟨hc, ht⟩ =>
+  exact evalStmt_labeled (evalLabeled_expr (evalExpr_call_ident hl (hargs.mono fun vs st1 _ _ _ ⟨hc, ht⟩ =>
     ⟨hc, Total.mono ht (fun _ st' h => ⟨L, h⟩) (fun _ _ h => h.elim)⟩).evalArgs))
 
 /-- An object other than a function is not a closure. -/
