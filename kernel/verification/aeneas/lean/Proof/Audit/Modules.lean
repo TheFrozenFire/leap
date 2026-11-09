@@ -64,6 +64,7 @@ import Proof.Inductive.ConstructorMutations
 import Proof.Inductive.ConstructorOrder
 import Proof.Inductive.ConstructorPackageMetadata
 import Proof.Inductive.ConstructorScopes
+import Proof.Inductive.ConstructorState
 import Proof.Inductive.ConstructorTelescopeRefinement
 import Proof.Inductive.ConstructorTypeChecking
 import Proof.Inductive.DeclarationEffects
