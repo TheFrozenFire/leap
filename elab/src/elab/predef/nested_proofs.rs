@@ -76,7 +76,7 @@ impl<C: Core> Elab<C> {
                         }
                         let b = self.m.st().instantiate_rev(b, &xs);
                         let b = self.anp_visit(b, base, cache, memo)?;
-                        Ok::<_, crate::meta::Ex>(self.mk_lambda_keeping_haves(&xs, b))
+                        self.mk_lambda_keeping_haves(&xs, b)
                     })();
                     self.m.set_lctx(saved);
                     r?
@@ -124,8 +124,10 @@ impl<C: Core> Elab<C> {
     }
 
     /// `mkLambdaFVars xs b (generalizeNondepLet := false)`: `let`s, `have`s included, stay `let`s.
-    fn mk_lambda_keeping_haves(&mut self, xs: &[Expr], b: Expr) -> Expr {
+    fn mk_lambda_keeping_haves(&mut self, xs: &[Expr], b: Expr) -> R<Expr> {
         let ids: Vec<u32> = xs.iter().map(|&x| self.m.fvar_id(x)).collect();
+        let b = self.m.instantiate_mvars(b);
+        let b = self.m.elim_mvar_deps(&ids, b)?;
         let mut r = self.m.st().abstract_fvars(b, &ids);
         for i in (0..xs.len()).rev() {
             let d = self.m.fdecl(ids[i]).clone();
@@ -138,7 +140,7 @@ impl<C: Core> Elab<C> {
                 None => self.m.st().lam(d.name, d.bi, t, r),
             };
         }
-        r
+        Ok(r)
     }
 
     /// Whether `e` mentions `sorryAx`.

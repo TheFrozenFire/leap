@@ -166,7 +166,8 @@ impl<C: Core> Elab<C> {
             let ty = self.m.infer(aux).ok()?;
             let (hs, _) = self.forall_bounded(ty, ma.alts.len());
             let app = self.m.st().apps(aux, &hs);
-            let r = self.m.with_transparency(Transparency::Default, |me| me.whnf_core(app));
+            // `simpMatch` and `MatchEqs` run with `etaStruct := .none`.
+            let r = self.m.with_eta_struct(false, |me| me.with_transparency(Transparency::Default, |me| me.whnf_core(app)));
             let (h, rargs) = self.m.st_ref().app_args(r);
             let j = hs.iter().position(|&x| x == h)?;
             let rargs = rargs.to_vec();
@@ -375,7 +376,7 @@ impl<C: Core> Elab<C> {
                 t = self.m.st().instantiate1(b, d);
             }
             let (_, lhs, rhs) = self.match_eq(t)?;
-            if !self.m.with_transparency(Transparency::Reducible, |m| m.is_def_eq(lhs, e)).ok()? {
+            if !self.m.with_eta_struct(false, |m| m.with_transparency(Transparency::Reducible, |m| m.is_def_eq(lhs, e))).ok()? {
                 return None;
             }
             for h in hyps {

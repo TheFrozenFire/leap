@@ -118,7 +118,7 @@ structure inductive.Ind where
   all : alloc.vec.Vec Std.U32
 
 /-- [leap_kernel::inductive::check_ctor::{closure}]
-    Source: 'src/inductive.rs', lines 725:44-743:5 -/
+    Source: 'src/inductive.rs', lines 726:44-744:5 -/
 def inductive.check_ctor.closure :=
   Std.Usize × Slice Std.U32 × Std.U32 × Slice inductive.Ind × Slice Std.U32 ×
   Slice Std.U32 × Bool
@@ -1411,37 +1411,37 @@ def inductive.ctor_fields.closure_1 := Unit
 def inductive.ctor_fields.closure := Slice Std.U32
 
 /-- [leap_kernel::inductive::declare_inductives::{closure}]
-    Source: 'src/inductive.rs', lines 1895:32-1895:44 -/
+    Source: 'src/inductive.rs', lines 1925:32-1925:44 -/
 @[reducible]
 def inductive.declare_inductives.closure := Unit
 
 /-- [leap_kernel::inductive::generate_nested::{closure}]
-    Source: 'src/inductive.rs', lines 1868:23-1868:46 -/
+    Source: 'src/inductive.rs', lines 1897:23-1897:46 -/
 @[reducible]
 def inductive.generate_nested.closure := Std.Usize
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure#3}]
-    Source: 'src/inductive.rs', lines 1699:26-1699:46 -/
+    Source: 'src/inductive.rs', lines 1728:26-1728:46 -/
 @[reducible]
 def inductive.Nested.restore.closure_3 := Std.U32
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure#2}]
-    Source: 'src/inductive.rs', lines 1694:46-1694:67 -/
+    Source: 'src/inductive.rs', lines 1723:46-1723:67 -/
 @[reducible]
 def inductive.Nested.restore.closure_2 := Std.U32
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure#1}]
-    Source: 'src/inductive.rs', lines 1690:79-1690:99 -/
+    Source: 'src/inductive.rs', lines 1719:79-1719:99 -/
 @[reducible]
 def inductive.Nested.restore.closure_1 := Std.U32
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure}]
-    Source: 'src/inductive.rs', lines 1685:56-1685:76 -/
+    Source: 'src/inductive.rs', lines 1714:56-1714:76 -/
 @[reducible]
 def inductive.Nested.restore.closure := Std.U32
 
 /-- [leap_kernel::inductive::Nested]
-    Source: 'src/inductive.rs', lines 1384:0-1398:1 -/
+    Source: 'src/inductive.rs', lines 1413:0-1427:1 -/
 structure inductive.Nested where
   params : alloc.vec.Vec Std.U32
   locals : alloc.vec.Vec (Std.U32 × (Option Std.U32))
@@ -1457,75 +1457,75 @@ structure inductive.Nested where
     rustc_hash.FxBuildHasher alloc.alloc.Global
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure#5}]
-    Source: 'src/inductive.rs', lines 1795:32-1802:17 -/
+    Source: 'src/inductive.rs', lines 1824:32-1831:17 -/
 @[reducible]
 def inductive.Nested.restore_recursor.closure_5 := term.Terms
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure#4}]
-    Source: 'src/inductive.rs', lines 1794:22-1794:47 -/
+    Source: 'src/inductive.rs', lines 1823:22-1823:47 -/
 @[reducible]
 def inductive.Nested.restore_recursor.closure_4 := Std.U32
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure#3}]
-    Source: 'src/inductive.rs', lines 1783:35-1783:53 -/
+    Source: 'src/inductive.rs', lines 1812:35-1812:53 -/
 @[reducible]
 def inductive.Nested.restore_recursor.closure_3 := Unit
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure#2}]
-    Source: 'src/inductive.rs', lines 1782:22-1782:53 -/
+    Source: 'src/inductive.rs', lines 1811:22-1811:53 -/
 @[reducible]
 def inductive.Nested.restore_recursor.closure_2 := Std.U32
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure#1}]
-    Source: 'src/inductive.rs', lines 1763:28-1763:43 -/
+    Source: 'src/inductive.rs', lines 1792:28-1792:43 -/
 @[reducible]
 def inductive.Nested.restore_recursor.closure_1 := Unit
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure}]
-    Source: 'src/inductive.rs', lines 1762:18-1762:43 -/
+    Source: 'src/inductive.rs', lines 1791:18-1791:43 -/
 @[reducible]
 def inductive.Nested.restore_recursor.closure := Std.U32
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::auxiliary_name::{closure}]
-    Source: 'src/inductive.rs', lines 1634:76-1634:95 -/
+    Source: 'src/inductive.rs', lines 1663:76-1663:95 -/
 @[reducible]
 def inductive.Nested.auxiliary_name.closure := Std.U32
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure#3}]
-    Source: 'src/inductive.rs', lines 1550:41-1550:91 -/
+    Source: 'src/inductive.rs', lines 1579:41-1579:91 -/
 @[reducible]
 def inductive.Nested.replace_uncached.closure_3 := Unit
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure#2}]
-    Source: 'src/inductive.rs', lines 1535:26-1535:69 -/
+    Source: 'src/inductive.rs', lines 1564:26-1564:69 -/
 def inductive.Nested.replace_uncached.closure_2 := term.Terms × Std.U32
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure#1}]
-    Source: 'src/inductive.rs', lines 1528:41-1528:80 -/
+    Source: 'src/inductive.rs', lines 1557:41-1557:80 -/
 @[reducible]
 def inductive.Nested.replace_uncached.closure_1 := term.Terms
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure}::{closure}]
-    Source: 'src/inductive.rs', lines 1524:46-1524:58 -/
+    Source: 'src/inductive.rs', lines 1553:46-1553:58 -/
 @[reducible]
 def inductive.Nested.replace_uncached.closure.closure := Unit
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure}]
-    Source: 'src/inductive.rs', lines 1520:41-1526:17 -/
+    Source: 'src/inductive.rs', lines 1549:41-1555:17 -/
 def inductive.Nested.replace_uncached.closure :=
   term.Terms × alloc.vec.Vec inductive.Ind
 
 /-- [leap_kernel::inductive::whnf_fields::{closure}]
-    Source: 'src/inductive.rs', lines 1188:43-1188:81 -/
+    Source: 'src/inductive.rs', lines 1208:43-1208:81 -/
 @[reducible]
 def inductive.whnf_fields.closure := Unit
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::RecursorApp<'_0>}::check_rule::{closure}]
-    Source: 'src/inductive.rs', lines 1155:42-1157:9 -/
+    Source: 'src/inductive.rs', lines 1175:42-1177:9 -/
 def inductive.RecursorApp.check_rule.closure := Slice Std.U32 × Std.Usize
 
 /-- [leap_kernel::inductive::RecursorApp]
-    Source: 'src/inductive.rs', lines 1126:0-1133:1 -/
+    Source: 'src/inductive.rs', lines 1146:0-1153:1 -/
 structure inductive.RecursorApp where
   «name» : Std.U32
   levels : Slice Std.U32
@@ -1535,17 +1535,17 @@ structure inductive.RecursorApp where
   induct_args : Slice Std.U32
 
 /-- [leap_kernel::inductive::recursor_rules_preserve_types::{closure}]
-    Source: 'src/inductive.rs', lines 1095:48-1101:5 -/
+    Source: 'src/inductive.rs', lines 1115:48-1121:5 -/
 @[reducible]
 def inductive.recursor_rules_preserve_types.closure := Std.Usize
 
 /-- [leap_kernel::inductive::fresh_universe::{closure}]
-    Source: 'src/inductive.rs', lines 775:24-775:64 -/
+    Source: 'src/inductive.rs', lines 776:24-776:64 -/
 def inductive.fresh_universe.closure :=
   verified_arena.Arena (alloc.sync.Arc Str) × String
 
 /-- [leap_kernel::inductive::Recursors]
-    Source: 'src/inductive.rs', lines 958:0-966:1 -/
+    Source: 'src/inductive.rs', lines 959:0-967:1 -/
 structure inductive.Recursors where
   names : Slice Std.U32
   universes : Slice Std.U32
@@ -1556,14 +1556,14 @@ structure inductive.Recursors where
   minors : Slice Std.U32
 
 /-- [leap_kernel::inductive::Info]
-    Source: 'src/inductive.rs', lines 824:0-828:1 -/
+    Source: 'src/inductive.rs', lines 825:0-829:1 -/
 structure inductive.Info where
   indices : alloc.vec.Vec Std.U32
   major : Std.U32
   motive : Std.U32
 
 /-- [leap_kernel::inductive::recursor_declarations::{closure}]
-    Source: 'src/inductive.rs', lines 603:35-603:53 -/
+    Source: 'src/inductive.rs', lines 604:35-604:53 -/
 @[reducible]
 def inductive.recursor_declarations.closure := Unit
 
@@ -1573,36 +1573,36 @@ def inductive.recursor_declarations.closure := Unit
 def inductive.generate.closure := Unit
 
 /-- [leap_kernel::inductive::verify_rec::{closure#1}]
-    Source: 'src/inductive.rs', lines 1298:40-1298:52 -/
+    Source: 'src/inductive.rs', lines 1327:40-1327:52 -/
 @[reducible]
 def inductive.verify_rec.closure_1 := Unit
 
 /-- [leap_kernel::inductive::verify_rec::{closure}]
-    Source: 'src/inductive.rs', lines 1246:14-1246:41 -/
+    Source: 'src/inductive.rs', lines 1275:14-1275:41 -/
 @[reducible]
 def inductive.verify_rec.closure := inductive.Rec
 
 /-- [leap_kernel::inductive::declare_supplied::{closure}]
-    Source: 'src/inductive.rs', lines 1229:46-1229:66 -/
+    Source: 'src/inductive.rs', lines 1254:46-1254:66 -/
 @[reducible]
 def inductive.declare_supplied.closure := Std.U32
 
 /-- [leap_kernel::inductive::reject_omitted_reductions::{closure}]
-    Source: 'src/inductive.rs', lines 1218:28-1218:65 -/
+    Source: 'src/inductive.rs', lines 1243:28-1243:65 -/
 def inductive.reject_omitted_reductions.closure := parse.Input × Slice Std.U32
 
 /-- [leap_kernel::inductive::verify_recs::{closure#1}::{closure}]
-    Source: 'src/inductive.rs', lines 1202:37-1202:54 -/
+    Source: 'src/inductive.rs', lines 1222:37-1222:54 -/
 @[reducible]
 def inductive.verify_recs.closure_1.closure := Std.U32
 
 /-- [leap_kernel::inductive::verify_recs::{closure#1}]
-    Source: 'src/inductive.rs', lines 1202:16-1202:55 -/
+    Source: 'src/inductive.rs', lines 1222:16-1222:55 -/
 @[reducible]
 def inductive.verify_recs.closure_1 := Slice inductive.Rec
 
 /-- [leap_kernel::inductive::verify_recs::{closure}]
-    Source: 'src/inductive.rs', lines 1201:13-1201:23 -/
+    Source: 'src/inductive.rs', lines 1221:13-1221:23 -/
 @[reducible]
 def inductive.verify_recs.closure := Unit
 
