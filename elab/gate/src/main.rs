@@ -103,7 +103,6 @@ pub mod verified_structural;
 pub mod verified_universe;
 
 mod gate;
-mod modules;
 mod snapshot;
 
 #[global_allocator]
@@ -111,14 +110,14 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let run: Box<dyn FnOnce() -> i32 + Send> = match args.len() {
-        4 => Box::new(move || gate::run(&args[1], &args[2], &args[3])),
-        3 if args[1] == "modules" => Box::new(move || modules::run(&args[2])),
-        _ => {
-            eprintln!("usage: leap-gate EXPORT FRAGMENTS OUT | leap-gate modules EXPORT");
-            std::process::exit(2);
-        }
-    };
-    let worker = std::thread::Builder::new().name("gate".into()).stack_size(parse::STACK_BYTES).spawn(run).expect("gate thread");
+    if args.len() != 4 {
+        eprintln!("usage: leap-gate EXPORT FRAGMENTS OUT");
+        std::process::exit(2);
+    }
+    let worker = std::thread::Builder::new()
+        .name("gate".into())
+        .stack_size(parse::STACK_BYTES)
+        .spawn(move || gate::run(&args[1], &args[2], &args[3]))
+        .expect("gate thread");
     std::process::exit(worker.join().map_or(1, |r| r));
 }

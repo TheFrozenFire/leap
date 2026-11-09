@@ -7,6 +7,7 @@ mod instr;
 mod info;
 mod ingest;
 mod json;
+mod kernel;
 mod known;
 mod level;
 mod meta;
@@ -15,6 +16,7 @@ mod name;
 mod parse;
 mod core;
 mod pp;
+mod pretty;
 mod qlog;
 mod probe;
 mod run;
@@ -33,10 +35,10 @@ fn command() {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
         Some("build") => {
-            // build PROJECT EXPORT META PARSE KERNEL OUT: build every module of the project checked out at PROJECT
-            // (build/driver.rs).
+            // build PROJECT EXPORT META PARSE KERNEL OUT [MODULE…]: build every module of the project checked out at
+            // PROJECT, or the named ones and the project modules they import (build/driver.rs).
             let p = |i: usize| std::path::Path::new(&args[i]);
-            build::driver::build(p(2), p(3), p(4), p(5), p(6), p(7));
+            build::driver::build(p(2), p(3), p(4), p(5), p(6), p(7), &args[8..]);
         }
         Some("equiv") => {
             // equiv STOCK.bin OURS.bin [STOCK.jsonl OURS.jsonl]
@@ -162,6 +164,10 @@ fn command() {
         Some("parse-diff") => {
             // parse-diff STOCK P=ROOT... [--stock-state-scaffold]: leap's parser against stock's trees (bench/file-build).
             parse::diff::main(&args[2..]);
+        }
+        Some("pretty-check") => {
+            // pretty-check FORMATS: Std.Format layouts against Lean's (FormatCases.lean).
+            pretty::check::main(&args[2..]);
         }
         Some("parse-stage") => {
             // parse-stage PROJECT EXPORT META STOCK OUT: the parse stage of a file build against stock's trees.

@@ -22,6 +22,7 @@ smallvec = "1"
 mimalloc = { version = "0.1", default-features = false }
 libc = "0.2"
 lean-rt = { path = "lean-rt" }
+leap-kernel = { path = "../kernel" }
 
 [profile.release]
 debug = 1

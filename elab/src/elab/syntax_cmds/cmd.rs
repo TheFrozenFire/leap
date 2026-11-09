@@ -239,7 +239,7 @@ pub fn elab_syntax_abbrev<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()>
     if private {
         decl = private_name(h, decl);
     }
-    let text = super::name_to_string(&h.st_ref().names, id);
+    let text = crate::pretty::names::to_string(&h.st_ref().names, id);
     let mut mk = Mk(h);
     let (s, k) = (mk.str(&text), mk.name(node_kind));
     let value = mk.app("Lean.ParserDescr.nodeWithAntiquot", &[s, k, val]);
