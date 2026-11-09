@@ -1398,6 +1398,7 @@ import Proof.Spec.BlockRecursorPackage
 import Proof.Spec.BlockRecursorSplit
 import Proof.Spec.BlockRuleBody
 import Proof.Spec.BlockRuleCallLayout
+import Proof.Spec.BlockRuleCallMatch
 import Proof.Spec.BlockRuleCalls
 import Proof.Spec.BlockRuleClosed
 import Proof.Spec.BlockRuleFields
