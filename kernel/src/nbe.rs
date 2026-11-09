@@ -1082,8 +1082,8 @@ impl<'a> Engine<'a> {
     /// are the frozen prefix of `t`, read directly.
     pub fn new(
         t: Terms,
-        nodes: &'a [Node],
-        meta: &'a [Meta],
+        nodes: Option<&'a crate::storage::Base<Node>>,
+        meta: Option<&'a crate::storage::Base<Meta>>,
         env: &'a Environment,
         mut s: Store,
         params: Vec<Name>,
@@ -1096,9 +1096,9 @@ impl<'a> Engine<'a> {
             .entry((params.clone(), unsafe_, partial))
             .or_insert(next);
         Self {
+            nodes: nodes.map_or(&[], |b| b.contiguous()),
+            meta: meta.map_or(&[], |b| b.contiguous()),
             t,
-            nodes,
-            meta,
             env,
             s,
             params,
@@ -3870,8 +3870,8 @@ mod tests {
         let environment = Environment::new();
         let mut engine = Engine::new(
             Terms::new(),
-            &[],
-            &[],
+            None,
+            None,
             &environment,
             Store::default(),
             Vec::new(),
