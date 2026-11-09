@@ -73,6 +73,7 @@ import Proof.Inductive.DeclareInductives
 import Proof.Inductive.DeclareSupplied
 import Proof.Inductive.DefinitionChecking
 import Proof.Inductive.EvaluatorSequences
+import Proof.Inductive.ExecutableCertificates
 import Proof.Inductive.Expansion
 import Proof.Inductive.ExportLevel
 import Proof.Inductive.ExportLevelInvariant
