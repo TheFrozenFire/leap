@@ -266,7 +266,7 @@ impl<H: Host> Descr<'_, H> {
             return Ok(Res::Category);
         }
         let mut found = Vec::new();
-        for c in self.h.resolve_global(id) {
+        for (c, _) in self.h.resolve_global(id).into_iter().filter(|(_, fields)| fields.is_empty()) {
             let Some(k) = self.h.find(c) else { continue };
             let ty = self.h.st_ref().get(k.ty);
             let crate::expr::E::Const(t, _) = ty else { continue };
@@ -303,6 +303,17 @@ impl<H: Host> Descr<'_, H> {
         let f = if one { "Lean.ParserDescr.sepBy1" } else { "Lean.ParserDescr.sepBy" };
         Ok((self.mk().app(f, &[p, sep_e, psep, t]), 1))
     }
+}
+
+/// `getQuotKind` of `` `(id| ...) ``: the parser's declaration, the category, or the alias's node kind.
+pub fn quot_kind_of<H: Host>(h: &mut H, id: Name) -> R<Name> {
+    let erased = h.st_ref().names.erase_macro_scopes(id);
+    let mut d = Descr { h, lhs_prec: None };
+    Ok(match d.resolve(id, erased)? {
+        Res::Category => erased,
+        Res::Parser(c) | Res::Descr(c) => c,
+        Res::Alias => d.h.alias(erased).and_then(|a| a.kind).ok_or("parser alias without a node kind")?,
+    })
 }
 
 enum Res {

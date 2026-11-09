@@ -230,6 +230,10 @@ pub(crate) fn apply_stock_state(ps: &mut Parsers, src: &mut Src, scope: &mut sup
         }
         for a in c["add"].as_array().into_iter().flatten() {
             let decl = name_in(src.names, &a[0]);
+            // A syntax command's parser declaration is its node kind.
+            if !scope.kinds.contains(&decl) {
+                Rc::make_mut(&mut scope.kinds).insert(decl);
+            }
             let prio = a[2].as_u64().unwrap() as u32;
             let cats = scope.cats.keys().copied().collect();
             match ps.parser_of_decl(src, &cats, decl) {

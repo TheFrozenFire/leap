@@ -7,6 +7,8 @@ pub mod check;
 pub mod cmd;
 pub mod descr;
 pub mod notation;
+pub mod quot;
+pub mod rules;
 
 use crate::env::{Const, Store};
 use crate::expr::{E, Expr};
@@ -29,8 +31,22 @@ pub trait Host {
     fn module(&self) -> Name;
     /// The parser state in force.
     fn parser_scope(&self) -> &Scope;
-    /// `ResolveName.resolveGlobalName`: the constants a name may refer to in the current scope.
-    fn resolve_global(&mut self, id: Name) -> Vec<Name>;
+    /// `resolveGlobalName`: the constants a name may refer to in the current scope, with the fields after them.
+    fn resolve_global(&mut self, id: Name) -> Vec<(Name, Vec<String>)>;
+    /// `resolveNamespaceCore (allowEmpty := true)`: the namespaces a name may refer to.
+    fn resolve_namespace(&mut self, id: Name) -> Vec<Name>;
+    /// The section variable a name refers to (the term elaborator's `sectionVars`).
+    fn section_var(&self, id: Name) -> Option<Name>;
+    /// The file's text, for identifiers' source text.
+    fn source(&self) -> &str;
+    /// A fresh hygienic name for a variable an expansion binds.
+    fn fresh_name(&mut self, base: &str) -> Name;
+    /// The hygienic name of the variables a quotation's expansion binds (`info`, `scp`, `quotCtx`).
+    fn quot_var(&mut self, base: &str) -> Name;
+    /// Whether `n` is a syntax node kind (`isValidSyntaxNodeKind`).
+    fn is_node_kind(&self, n: Name) -> bool;
+    /// `value` elaborated against `ty` as a definition's value is, metavariables instantiated.
+    fn elab_value(&mut self, value: &crate::syntax::Syntax, ty: crate::expr::Expr) -> R<crate::expr::Expr>;
     /// Lean's `expandMacro?`: the expansion of `stx` by the macros of its kind, `None` without any.
     fn expand_macro(&mut self, stx: &Stx) -> Option<R<Stx>>;
     /// `getParserAliasInfo`, `None` for a name that is no alias.
@@ -48,6 +64,8 @@ pub struct Out {
     pub attrs: Vec<(Name, Stx)>,
     /// What stock's command adds that this one does not produce yet: the command is then not done.
     pub missing: Vec<String>,
+    /// The macros the command declares, `@[macro kind] decl`, with how they are in force.
+    pub macros: Vec<(Name, Name, Kind)>,
 }
 
 impl Out {
@@ -74,6 +92,7 @@ pub fn command<H: Host>(h: &mut H, stx: &Stx) -> Option<R<Out>> {
         "Lean.Parser.Command.notation" => notation::notation(h, stx, &mut out),
         "Lean.Parser.Command.mixfix" => notation::mixfix(h, stx, &mut out),
         "Lean.Parser.Command.macro" => notation::macro_cmd(h, stx, &mut out),
+        "Lean.Parser.Command.macro_rules" => rules::macro_rules(h, stx, &mut out),
         _ => return None,
     };
     Some(r.map(|()| out))

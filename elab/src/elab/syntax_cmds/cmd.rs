@@ -229,6 +229,8 @@ pub fn elab_syntax<H: Host>(h: &mut H, c: &SyntaxCmd, out: &mut Out) -> R<Name> 
     let cst = def(h, decl, ty, value);
     out.consts.push(cst);
     out.decorate(h, decl, &c.doc, &c.attrs);
+    // `addSyntaxNodeKind` of the parser's kinds, global whatever the attribute's kind.
+    out.parser.push((Entry::Kind(node_kind), Kind::Global));
     out.parser.push((Entry::Parser { cat, decl, prio }, kind));
     Ok(node_kind)
 }

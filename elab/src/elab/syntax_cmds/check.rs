@@ -32,6 +32,19 @@ struct Checker<'a> {
     /// The module's own constants of the commands' kinds, hidden until produced.
     hidden: FxHashSet<Name>,
     made: FxHashMap<Name, Const>,
+    src: Rc<str>,
+    fresh: u64,
+    /// The node kinds the file's commands declared so far.
+    kinds: FxHashSet<Name>,
+}
+
+/// `base._@.module._hyg.k`, Lean's macro-scoped name.
+fn hygienic(names: &mut crate::name::Names, base: &str, module: Name, k: u64) -> Name {
+    let b = names.str(Name::ANON, base);
+    let at = names.str(b, "_@");
+    let m = names.append(at, module);
+    let hyg = names.str(m, "_hyg");
+    names.num(hyg, k)
 }
 
 impl Host for Checker<'_> {
@@ -59,8 +72,41 @@ impl Host for Checker<'_> {
     fn parser_scope(&self) -> &Scope {
         &self.scope
     }
-    fn resolve_global(&mut self, id: Name) -> Vec<Name> {
-        self.e.resolve_global(id).into_iter().filter(|(_, fields)| fields.is_empty()).map(|(n, _)| n).collect()
+    fn resolve_global(&mut self, id: Name) -> Vec<(Name, Vec<String>)> {
+        let r = self.e.resolve_global(id);
+        r.into_iter().map(|(n, fs)| (n, fs.iter().map(|f| self.e.m.st.names.display(*f)).collect())).collect()
+    }
+    fn resolve_namespace(&mut self, id: Name) -> Vec<Name> {
+        self.e.resolve_namespace(id).unwrap_or_default()
+    }
+    fn section_var(&self, _id: Name) -> Option<Name> {
+        None
+    }
+    fn source(&self) -> &str {
+        &self.src
+    }
+    fn fresh_name(&mut self, base: &str) -> Name {
+        self.fresh += 1;
+        hygienic(&mut self.e.m.st.names, base, self.e.module, self.fresh)
+    }
+    fn quot_var(&mut self, base: &str) -> Name {
+        hygienic(&mut self.e.m.st.names, base, self.e.module, 0)
+    }
+    fn is_node_kind(&self, n: Name) -> bool {
+        self.scope.kinds.contains(&n) || self.kinds.contains(&n)
+    }
+    fn elab_value(&mut self, v: &crate::syntax::Syntax, ty: crate::expr::Expr) -> R<crate::expr::Expr> {
+        self.e.reset();
+        let r = (|| {
+            let x = self.e.elab(v, Some(ty))?;
+            self.e.synthesize_with_defaults()?;
+            Ok(x)
+        })();
+        match r {
+            Ok(x) => Ok(self.e.m.instantiate_mvars(x)),
+            Err(crate::meta::Ex::Error(m)) => Err(format!("elaboration: {m}")),
+            Err(_) => Err("elaboration: postponed or out of fuel".into()),
+        }
     }
     fn expand_macro(&mut self, stx: &Stx) -> Option<R<Stx>> {
         let k = stx.node_kind().map(|k| self.e.m.st.names.display(k)).unwrap_or_default();
@@ -117,7 +163,7 @@ fn same(e: &Elab<crate::meta::Meta>, ours: &Const) -> Result<(), String> {
     }
     match (&stock.kind, &ours.kind) {
         (crate::env::Kind::Def { value: a, hints: ha }, crate::env::Kind::Def { value: b, hints: hb }) => {
-            if a != b {
+            if !alpha_eq(&e.m.st, *a, *b, &mut FxHashSet::default()) {
                 return Err("value".into());
             }
             if ha != hb {
@@ -126,6 +172,22 @@ fn same(e: &Elab<crate::meta::Meta>, ours: &Const) -> Result<(), String> {
             Ok(())
         }
         _ => Err("kind".into()),
+    }
+}
+
+/// Whether two terms are equal up to their binders' names (which carry macro scopes).
+fn alpha_eq(st: &crate::env::Store, a: crate::expr::Expr, b: crate::expr::Expr, seen: &mut FxHashSet<(u32, u32)>) -> bool {
+    if a == b || !seen.insert((a.0, b.0)) {
+        return a == b || seen.contains(&(a.0, b.0));
+    }
+    match (st.get(a), st.get(b)) {
+        (E::App(f, x), E::App(g, y)) => alpha_eq(st, f, g, seen) && alpha_eq(st, x, y, seen),
+        (E::Lam(_, bi, t, x), E::Lam(_, bj, u, y)) | (E::Pi(_, bi, t, x), E::Pi(_, bj, u, y)) => bi == bj && alpha_eq(st, t, u, seen) && alpha_eq(st, x, y, seen),
+        (E::Let(_, t, v, x, nd), E::Let(_, u, w, y, ne)) => nd == ne && alpha_eq(st, t, u, seen) && alpha_eq(st, v, w, seen) && alpha_eq(st, x, y, seen),
+        (E::Proj(s1, i, x), E::Proj(s2, j, y)) => s1 == s2 && i == j && alpha_eq(st, x, y, seen),
+        (E::MData(_, x), y) => alpha_eq(st, x, b, seen) || matches!(y, E::MData(..)),
+        (_, E::MData(_, y)) => alpha_eq(st, a, y, seen),
+        _ => false,
     }
 }
 
@@ -151,6 +213,8 @@ fn entry_in_delta(e: &Elab<crate::meta::Meta>, ps: &Parsers, scope: &Scope, (ent
             };
             c["cat"].as_array() == Some(&disp(*cat)) && c["new"].as_bool() == Some(true) && c["decl"].as_array() == Some(&disp(*decl)) && c["behavior"].as_str() == Some(b)
         }),
+        // Stock's change records no node kinds.
+        Entry::Kind(_) => unreachable!(),
         Entry::Token(t) => scope.tokens.contains(t) || d["tokAdd"].as_array().is_some_and(|a| a.iter().any(|x| x.as_str() == Some(t))) || ps.builtin.tokens.contains(t),
     }
 }
@@ -214,6 +278,7 @@ fn check_file(e: &mut Elab<crate::meta::Meta>, ps: &mut Parsers, export: &Export
     e.module = e.m.st.names.of(module);
     let hidden = module_consts(e, lo, hi);
     let mut made: FxHashMap<Name, Const> = FxHashMap::default();
+    let mut kinds: FxHashSet<Name> = FxHashSet::default();
     let mut ns = NsTrack::new(namespaces);
     let mut fe = None;
     for (idx, v) in lines.iter().enumerate() {
@@ -249,12 +314,20 @@ fn check_file(e: &mut Elab<crate::meta::Meta>, ps: &mut Parsers, export: &Export
         if KINDS.contains(&kind_of(&want).as_str()) {
             e.scope.ns = ns.cur;
             st.commands += 1;
-            let mut ck = Checker { e: &mut *e, scope: fe.scope().clone(), aliases: &ps.alias_info, hidden: hidden.clone(), made: std::mem::take(&mut made) };
+            let mut ck = Checker { e: &mut *e, scope: fe.scope().clone(), aliases: &ps.alias_info, hidden: hidden.clone(), made: std::mem::take(&mut made), src: fe.file.src.clone(), fresh: 0, kinds: std::mem::take(&mut kinds) };
             for n in ck.made.keys().copied().collect::<Vec<_>>() {
                 ck.hidden.remove(&n);
             }
             let r: Option<R<Out>> = super::command(&mut ck, &got);
             made = std::mem::take(&mut ck.made);
+            kinds = std::mem::take(&mut ck.kinds);
+            if let Some(Ok(out)) = &r {
+                for (en, _) in &out.parser {
+                    if let Entry::Kind(k) = en {
+                        kinds.insert(*k);
+                    }
+                }
+            }
             let mut ok = true;
             let mut fail = |st: &mut Stats, what: String| {
                 ok = false;
@@ -279,7 +352,7 @@ fn check_file(e: &mut Elab<crate::meta::Meta>, ps: &mut Parsers, export: &Export
                         }
                         made.insert(c.name, c.clone());
                     }
-                    for x in &out.parser {
+                    for x in out.parser.iter().filter(|x| !matches!(x.0, Entry::Kind(_))) {
                         st.entries += 1;
                         if entry_in_delta(e, ps, fe.scope(), x, v.get("state")) {
                             st.entries_ok += 1;
