@@ -76,4 +76,69 @@ theorem Opening.good {environment : env.Environment} {parameters : List Name}
     exact ⟨hr, hb, fun y hy => by simpa using htypes i x hx y hy⟩
   · exact ⟨(Opening.rest_read reads h).1, (Opening.rest_read reads h).2, hrest⟩
 
+theorem spineFit_take_values {V : Type v} [SetTheory V] : ∀ (n : Nat) {ρ : Nat → V} {Ds : List Term} {xs : List V},
+    SpineFit ρ Ds xs → SpineFit ρ (Ds.take n) (xs.take n)
+  | 0, _, _, _, _ => trivial
+  | _ + 1, _, [], [], h => h
+  | _ + 1, _, [], _ :: _, h => h.elim
+  | _ + 1, _, _ :: _, [], h => h.elim
+  | n + 1, _, _ :: _, _ :: _, h => ⟨h.1, spineFit_take_values n h.2⟩
+
+theorem readTele_take {acval : Name → (Name → Nat) → Term} {pairs : List (Nat × Nat)} (ψ : Name → Nat) :
+    ∀ (d n : Nat) (xs : List Local),
+      (readTele acval E pairs d xs ψ).take n = readTele acval E pairs d (xs.take n) ψ
+  | _, 0, _ => by simp [readTele]
+  | _, _ + 1, [] => by simp [readTele]
+  | d, n + 1, x :: xs => by simp [readTele, readTele_take ψ (d + 1) n xs]
+
+variable {acval : Name → (Name → Nat) → Term} {b : GeneratedPackage} {r : BlockReading}
+
+/-- **The context of a recursive field fits**: parameters fitting the parameter telescope and fields fitting the stored fields fit, up to field `i`, the telescope of the parameters and the first `i` fields. -/
+theorem Pkg.context_fit (reads : ∀ J ∈ Pkg.phases b, PhaseSyntaxReads E J) (reading : BlockReadsPackage b acval E r)
+    {c j : Nat} {ctor : Constructor} {view : ConstructorView} (hcv : (Pkg.ctorsOf b c)[j]? = some (ctor, view))
+    {k : Nat} (hc : b.block.constructors[k]? = some ctor) (hv : b.generation.checked.views[k]? = some view)
+    {V : Type v} [SetTheory V] {ψ : Name → Nat} {ρ : Nat → V} {xsP fs : List V}
+    (hp : SpineFit ρ (r.params ψ) xsP) (hf : SpineFit (consList xsP ρ) (r.fields c j ψ) fs) (i : Nat) :
+    SpineFit ρ (readTele acval E (place (Pkg.params b ++ view.fields.take i) 0) 0
+      (Pkg.params b ++ view.fields.take i) ψ) (xsP ++ fs.take i) := by
+  obtain ⟨hnd, hgood, -⟩ := Pkg.view_good reads hc hv
+  obtain ⟨-, hpgood⟩ := Pkg.params_good reads
+  have hΓnd : ((Pkg.params b ++ view.fields.take i).map Local.id).Nodup := hnd.sublist (by
+    simp only [List.map_append]; exact (List.Sublist.refl _).append ((List.take_sublist _ _).map _))
+  have hplen : xsP.length = (Pkg.params b).length := by
+    rw [hp.length_eq, reading.paramReadings, readTele_length]
+  rw [readTele_append, Nat.zero_add, spineFit_append_iff (by rw [readTele_length]; exact hplen)]
+  constructor
+  · rw [reading.paramReadings] at hp
+    refine (readTele_congr ψ 0 _ fun x hx y hy => ?_) ▸ hp
+    obtain ⟨a, ha⟩ := List.getElem?_of_mem hx
+    have hm := (hpgood a x ha).2.2 y hy
+    simp only [List.nil_append] at hm
+    obtain ⟨z, hz, rfl⟩ := List.mem_map.mp hm
+    obtain ⟨n, hn, hzn⟩ := take_getElem?_of_mem hz
+    have hpnd : ((Pkg.params b).map Local.id).Nodup := by
+      rw [List.map_append] at hΓnd; exact (List.nodup_append.mp hΓnd).1
+    rw [levelOf_place hpnd hzn, levelOf_place hΓnd (by rw [List.getElem?_append_left (by
+      have := (List.getElem?_eq_some_iff.mp hzn).1; omega)]; exact hzn)]
+  · have hft := spineFit_take_values i hf
+    rw [(reading.fieldReadings c j ctor view hcv ψ).1, readTele_take] at hft
+    have hstored : Pkg.storedLayout b view = place (Pkg.params b ++ view.fields) 0 := by
+      rw [place_append, Nat.zero_add]; rfl
+    rw [hstored] at hft
+    refine (readTele_congr ψ _ _ fun x hx y hy => ?_) ▸ hft
+    obtain ⟨a, hai, ha⟩ := take_getElem?_of_mem hx
+    have hm := (hgood a x ha).2.2 y hy
+    have hpre : Pkg.params b ++ view.fields.take a = (Pkg.params b ++ view.fields).take ((Pkg.params b).length + a) := by
+      rw [List.take_append, List.take_of_length_le (show (Pkg.params b).length ≤ (Pkg.params b).length + a by omega),
+        Nat.add_sub_cancel_left]
+    rw [← List.map_append, hpre] at hm
+    obtain ⟨z, hz, rfl⟩ := List.mem_map.mp hm
+    obtain ⟨n, hn, hzn⟩ := take_getElem?_of_mem hz
+    have hΓ : Pkg.params b ++ view.fields.take i = (Pkg.params b ++ view.fields).take ((Pkg.params b).length + i) := by
+      rw [List.take_append, List.take_of_length_le (show (Pkg.params b).length ≤ (Pkg.params b).length + i by omega),
+        Nat.add_sub_cancel_left]
+    have hzΓ : (Pkg.params b ++ view.fields.take i)[n]? = some z := by
+      rw [hΓ, List.getElem?_take_of_lt (by omega)]; exact hzn
+    rw [levelOf_place hnd hzn, levelOf_place hΓnd hzΓ]
+
 end Kernel.Proof.ModelConstruction
