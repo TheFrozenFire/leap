@@ -844,6 +844,10 @@ fn declare_checked_inductives(
             return Err("constructor list or recursion metadata mismatch".into());
         }
         let mut d = i.d.clone();
+        d.identity = Some(std::sync::Arc::new(Identity::Inductive {
+            params: i.params, indices: i.indices, ctors: i.ctors.clone(), all: i.all.clone(),
+            nested: i.nested, recursive: i.recursive, reflexive: i.reflexive, unsafe_: i.d.unsafe_,
+        }));
         d.kind = Kind::Inductive {
             params: inds[0].params,
             indices: i.indices,
@@ -1183,6 +1187,7 @@ impl Recursors<'_> {
                 },
                 unsafe_: false,
                 partial: false,
+                identity: None,
             });
         }
         generated
@@ -1839,6 +1844,7 @@ impl Nested {
                 kind: Kind::Axiom,
                 unsafe_: false,
                 partial: false,
+                identity: None,
             },
             params: self.np,
             indices: *indices,
@@ -1896,6 +1902,7 @@ impl Nested {
             kind: Kind::Axiom,
             unsafe_: false,
             partial: false,
+            identity: None,
         };
         self.ctors.push(Ctor {
             d,
@@ -2043,6 +2050,7 @@ impl Nested {
             },
             unsafe_: false,
             partial: false,
+            identity: None,
         })
     }
     fn restore_binders(
@@ -2124,6 +2132,10 @@ fn declare_inductives(input: &mut Input, inds: &[Ind], recursive: bool) -> Resul
     let names = inds.iter().map(|i| i.d.name).collect::<Vec<_>>();
     for i in inds {
         let mut d = i.d.clone();
+        d.identity = Some(std::sync::Arc::new(Identity::Inductive {
+            params: i.params, indices: i.indices, ctors: i.ctors.clone(), all: i.all.clone(),
+            nested: i.nested, recursive: i.recursive, reflexive: i.reflexive, unsafe_: i.d.unsafe_,
+        }));
         d.kind = Kind::Inductive {
             params: inds[0].params,
             indices: i.indices,

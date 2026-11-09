@@ -68,3 +68,5 @@ input.declare(Declaration::Definition {
 })?;
 input.flush()?;
 ```
+
+An identical typed redeclaration is accepted without queueing, installing or incrementing the declaration count. Identity includes the kind, safety, ordered universe parameters, type, body and definition hints; inductive blocks must match every type and constructor, their order and their mutual group. A partially present block or any differing field is an error. Terms compare by handle where possible and otherwise by memoized structural equality, because imported compound terms need not share handles with reconstructed terms. The environment and trusted snapshots retain theorem/opaque bodies and inductive source metadata for this comparison. The NDJSON reader rejects all duplicate declarations.
