@@ -1,5 +1,5 @@
 import JS.Shallow.Callback
-import JS.Shallow.Map
+import JS.Shallow.Construct
 
 /-!
 # Function values: arrow functions, callback parameters and the array methods

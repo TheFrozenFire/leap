@@ -1,5 +1,5 @@
-import JS.Shallow.Class
 import JS.Shallow.Pair
+import JS.Shallow.ReadOnly
 
 /-!
 # Arrays of pairs in fields
@@ -7,7 +7,8 @@ import JS.Shallow.Pair
 An instance field holding an array of immutable pairs, `[A, B][]`: its array at a location of its
 own, which the instance owns, and its pairs, which other values may share (`FrozenSafe`).
 `PairsR` gives the array of pairs an expression without effects evaluates to: the receiver's field
-(`PairsR.this`), with its length (`pure_lengthP`) and its elements (`pair_elemP`).
+(`PairsR.this`), with its length (`pure_lengthP`) and its elements (`pair_elemP`), also at a key
+whose effects write nothing (`pair_elemPR`).
 -/
 
 namespace JS.Shallow
@@ -78,6 +79,37 @@ theorem pair_elemP {α β : Type} [Prim α] [Prim β] {ae : Expr} {get : σ → 
   obtain ⟨v, hv, ⟨l, rfl, hdl⟩, -, hfz⟩ := getMemberP_elem hr.world hh hin
   refine ⟨l, ?_, hdl, hz l (hfz l (by simp [Nested.frozen]))⟩
   simp only [evalP, hev, Option.bind_some, (hi L E es s st i hr hiv).1, Enc.enc, hv]
+
+/-- An expression whose effects write nothing, whose value is a pair that `f` gives: a dense array
+of its two encodings, which values may share. -/
+def SimPairR {α β : Type} [Prim α] [Prim β] (Δ : Fn ν) (scs : List (Scope ν)) (e : Expr)
+    (f : σ → Option (α × β)) : Prop :=
+  ∀ L E es s st p, RepL Δ L (E :: es) scs s st → f s = some p →
+    Total (evalExpr · E e) ⟨fun v st' => ∃ l, v = .object l ∧ DenseArray st' l [Enc.enc p.1, Enc.enc p.2] ∧
+      FrozenSafe Δ L scs s st' l ∧ RepL Δ L (E :: es) scs s st' ∧ Extends st st', fun _ _ => False⟩ st
+
+/-- The element `a[k]` of an array of pairs, with a key whose effects write nothing. -/
+theorem pair_elemPR {α β : Type} [Prim α] [Prim β] {ae : Expr} {get : σ → Array (α × β)}
+    (ha : PairsR Δ scs ae get) {k : Expr} {mk : σ → Option (Int × σ)} (hk : SimER Δ scs k mk) :
+    SimPairR Δ scs (.index ae k) (fun s => (mk s).bind fun p => idx (get p.2) p.1) := by
+  intro L E es s st v hr hv
+  simp only [Option.bind_eq_some_iff] at hv
+  obtain ⟨⟨x, s₁⟩, hx, hv⟩ := hv
+  obtain ⟨hs₁, ht⟩ := hk L E es s st x s₁ hr hx
+  subst s₁
+  simp only [idx] at hv
+  split at hv <;> cases hv
+  rename_i hin
+  refine evalExpr_index ?_
+  obtain ⟨m, hl, -⟩ := ha L E es s st hr
+  refine Total.of_converges (evalP_converges ae hl) (Total.mono ht (fun kv st' ⟨hkv, _, hr', hx'⟩ => ?_)
+    (fun _ _ h => h.elim))
+  obtain ⟨m', hl', hh, hz⟩ := ha L E es s st' hr'
+  rw [evalP_extends hx' ae hl] at hl'
+  cases hl'
+  subst hkv
+  obtain ⟨w, hw, ⟨l, rfl, hdl⟩, -, hfz⟩ := getMemberP_elem hr'.world hh hin
+  exact ⟨_, by simpa only [Enc.enc] using hw, l, rfl, hdl, hz l (hfz l (by simp [Nested.frozen])), hr', hx'⟩
 
 /-- Writing the array of an array-of-pairs field of an instance variable the body may write: it
 becomes the array of the shareable pairs at `refs`, which hold the new contents. -/
@@ -515,6 +547,49 @@ theorem eff_indexAssignP {α β : Type} [Prim α] [Prim β] {ae : Expr} {get : �
     (fun call => run_putV_index hd (by simpa using hsize) (by simpa using hkr))
     ⟨set s ((get s).set! k.toNat v), by simp [SM.step, upd, hb, hkv, hv], L, ?_⟩
   simpa [RepL.arrayWrite, List.map_set] using hr'
+
+/-- `a[k] = e` of a shareable pair inside an array of pairs, with `e` writing nothing. -/
+theorem eff_indexAssignPE {α β : Type} [Prim α] [Prim β] {ae : Expr} {get : σ → Array (α × β)}
+    {set : σ → Array (α × β) → σ} (ha : PairsW Δ scs ae get set) {key e : Expr} {fk : σ → Option Int}
+    {fv : σ → Option (α × β)} (hk : SimPure Δ scs key fk) (he : SimPairR Δ scs e fv) :
+    SimEff (ρ := ρ) Δ scs (.assign none (.index ae key) e)
+      (SM.step fun s => (fk s).bind fun k => (fv s).bind fun v => (upd (get s) k v).map (set s)) := by
+  intro E es s st ⟨L, hr⟩ hns
+  obtain ⟨s', hs'⟩ := step_some hns
+  simp only [Option.bind_eq_some_iff, Option.map_eq_some_iff] at hs'
+  obtain ⟨k, hkv, v, hv, a', ha', rfl⟩ := hs'
+  obtain ⟨ek, -⟩ := hk L E es s st k hr hkv
+  simp only [upd] at ha'; split at ha' <;> cases ha'
+  rename_i hb
+  obtain ⟨m, refs₀, hl, hd₀, hlen₀, -⟩ := ha L E es s st hr
+  have hsize₀ := hd₀.length_le hr.world
+  simp only [List.length_map] at hsize₀
+  have hkey : Number.ofInt k = Number.ofNat k.toNat := by rw [Number.ofNat_eq_ofInt, Int.toNat_of_nonneg hb.1]
+  refine total_assign_indexE (l := m) (pk := .ofNat k.toNat) hl ek
+    (by simp [Enc.enc, propertyKeyP, hkey, Number.toJSString_ofNat (show k.toNat < 2^52 by omega)]; rfl) ?_
+  refine Total.mono (he L E es s st v hr hv) (fun w st₂ ⟨p, hw, hdp, hsp, hr₂, hx₂⟩ => ?_) (fun _ _ h => h.elim)
+  subst hw
+  obtain ⟨m', refs, hl', hd, hlen, -, hpairs, hz, -, hwr⟩ := ha L E es s st₂ hr₂
+  rw [evalP_extends hx₂ ae hl] at hl'
+  cases hl'
+  have hsize := hd.length_le hr₂.world
+  simp only [List.length_map] at hsize
+  have hkr : k.toNat < refs.length := by rw [hlen]; exact hb.2
+  have hr' := hwr ((get s).set! k.toNat v) (refs.set k.toNat p) (by simp [hlen]) (by simpa using hsize)
+    (fun j hj hj' => by
+      simp only [Array.set!_eq_setIfInBounds] at hj' ⊢
+      by_cases hjk : j = k.toNat
+      · subst hjk
+        rw [List.getElem_set_self, Array.getElem_setIfInBounds_self]; exact hdp
+      · rw [List.getElem_set_ne (Ne.symm hjk), Array.getElem_setIfInBounds_ne (by simpa using hj') (Ne.symm hjk)]
+        exact hpairs j (by simpa using hj) (by simpa using hj'))
+    (fun q hq => by
+      rcases List.mem_or_eq_of_mem_set hq with hq | rfl
+      · exact hz q hq
+      · exact hsp)
+  exact ⟨_, fun call => run_putV_index hd (by simpa using hsize) (by simpa using hkr),
+    set s ((get s).set! k.toNat v), by simp [SM.step, upd, hb, hkv, hv], L,
+    by simpa [RepL.arrayWrite, List.map_set] using hr'⟩
 
 /-- `a.pop()` as a statement on an array of pairs. -/
 theorem eff_popP {α β : Type} [Prim α] [Prim β] {ae : Expr} {get : σ → Array (α × β)}
