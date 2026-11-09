@@ -55,6 +55,40 @@ fn has_occ(t: &Terms, e: Expr, names: &[Name]) -> bool {
     }
     false
 }
+/// Whether the sorts and constants of `e` mention only universe parameters `ps`.
+fn params_within(t: &Terms, e: Expr, ps: &[Name]) -> bool {
+    let mut todo = vec![e];
+    let mut seen = FxHashSet::default();
+    while let Some(e) = todo.pop() {
+        if !t.meta[e as usize].polymorphic || !seen.insert(e) {
+            continue;
+        }
+        match &t.nodes[e as usize] {
+            Node::Sort(l) => {
+                if !t.u.level_allowed(*l, ps) {
+                    return false;
+                }
+            }
+            Node::Const(_, us) => {
+                if us.as_slice().iter().any(|&l| !t.u.level_allowed(l, ps)) {
+                    return false;
+                }
+            }
+            Node::App(a, b) | Node::Pi(a, b) | Node::Lam(a, b) => {
+                todo.push(*a);
+                todo.push(*b);
+            }
+            Node::Let(a, b, c) => {
+                todo.push(*a);
+                todo.push(*b);
+                todo.push(*c);
+            }
+            Node::Proj(_, _, a) => todo.push(*a),
+            _ => {}
+        }
+    }
+    true
+}
 /// Whether `a` and `b` are the same term, whatever their sharing. `seen`
 /// holds pairs already found the same.
 fn same_term(t: &Terms, a: Expr, b: Expr, seen: &mut FxHashSet<(Expr, Expr)>) -> bool {
@@ -1277,6 +1311,18 @@ fn verify_rec(input: &mut Input, actual: &Rec, generated: &[Decl], names: &[Name
     if actual.d.params.len() != expected.params.len() {
         return Err("recursor universe arity mismatch".into());
     }
+    // The supplied terms are compared after renaming the record's own
+    // universe parameters to the generated ones, so they may mention no other.
+    let Kind::Recursor { rules, .. } = &actual.d.kind else {
+        unreachable!()
+    };
+    if !params_within(&input.t, actual.d.ty, &actual.d.params)
+        || rules
+            .iter()
+            .any(|r| !params_within(&input.t, r.rhs, &actual.d.params))
+    {
+        return Err("recursor mentions an undeclared universe parameter".into());
+    }
     let (
         Kind::Recursor {
             params: ap,
@@ -2117,5 +2163,30 @@ mod tests {
     #[test]
     fn an_omitted_recursor_is_not_declared() {
         rejected(OMITTED_RECURSOR, "unknown constant N.rec");
+    }
+
+    /// A supplied `Eq.rec` declaring universe parameters `rogue_rec_v` and
+    /// `rogue_rec_w` while its terms mention `u` and `u_1`, the generated
+    /// recursor's.
+    const UNIVERSE_CAPTURE: &str =
+        include_str!("../verification/counterexamples/recursor-universe-parameter-capture.ndjson");
+
+    #[test]
+    fn supplied_recursors_mention_only_their_own_universe_parameters() {
+        rejected(
+            UNIVERSE_CAPTURE,
+            "recursor mentions an undeclared universe parameter",
+        );
+        let own =
+            UNIVERSE_CAPTURE.replace(r#""levelParams": [900, 901]"#, r#""levelParams": [2, 14]"#);
+        check(&own).unwrap();
+        // The record's parameters are renamed to the generated ones by position.
+        let renamed = own
+            .replace(r#""str":"u"}"#, r#""str":"v"}"#)
+            .replace(r#""str":"u_1"}"#, r#""str":"w"}"#);
+        check(&renamed).unwrap();
+        let swapped =
+            UNIVERSE_CAPTURE.replace(r#""levelParams": [900, 901]"#, r#""levelParams": [14, 2]"#);
+        rejected(&swapped, "recursor type mismatch");
     }
 }
