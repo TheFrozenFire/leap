@@ -376,15 +376,7 @@ impl<C: Core> Elab<C> {
             });
         }
         // The export drops `nonDep`; the `let`s of stock's values are `have`s (Lean's `letToHave`).
-        let value = self.m.st().replace(value, &mut |st, e, _| match st.get(e) {
-            E::Let(n, t, v, b, false) => {
-                let t = to_have(st, t);
-                let v = to_have(st, v);
-                let b = to_have(st, b);
-                Some(st.mk(E::Let(n, t, v, b, true)))
-            }
-            _ => None,
-        });
+        let value = to_have(self.m.st(), value);
         (value, consts, num_section_vars)
     }
 
@@ -467,6 +459,7 @@ impl<C: Core> Elab<C> {
                 })();
                 self.m.set_lctx(saved2);
                 measures.push(TerminationMeasure { structural: false, fn_: m? });
+                let value = to_have(self.m.st(), value);
                 preds.push(PreDef { name: g, lparams: gc.lparams.clone(), ty: gc.ty, ..mk(value, false, nsv) });
             }
             Ok((preds, consts, measures))
@@ -604,6 +597,13 @@ impl<C: Core> Elab<C> {
         let mut made: Vec<(Name, Expr, Option<Expr>)> = vec![(target, d.ty, Some(d.value))];
         made.extend(self.aux_decls[aux0..].iter().map(|a| (a.name, a.ty, (a.kind != AuxKind::Thm).then_some(a.value))));
         for (n, ty, v) in made {
+            for (what, x) in [("type", Some(ty)), ("value", v)] {
+                if let Some(x) = x
+                    && (self.m.st_ref().ex.has_fvar(x) || self.m.st_ref().ex.has_any_mvar(x))
+                {
+                    eprintln!("predef-dev: {} {what} has a free or meta variable", self.m.st_ref().names.display(n));
+                }
+            }
             let Some(c) = self.m.env().get(n).cloned() else { continue };
             for (what, ours, stock) in [("type", Some(ty), Some(c.ty)), ("value", v, c.value())] {
                 let (Some(a), Some(b)) = (ours, stock) else { continue };
@@ -858,9 +858,8 @@ pub fn eqns_check<C: Core>(e: &mut Elab<C>) {
         }
         let Some(last) = e.m.st_ref().names.last_str(c).map(|s| s.to_string()) else { continue };
         let Some(k) = last.strip_prefix("eq_").and_then(|d| d.parse::<usize>().ok()) else { continue };
-        let base = e.m.st_ref().names.prefix(c);
-        // The definition under its own name: a private one under its private name.
-        let d = if matches!(e.m.env().get(base).map(|k| &k.kind), Some(Kind::Def { .. })) { base } else { e.private_to_user(base) };
+        // The definition the equation is about: the head of its left side.
+        let Some(d) = eq_lhs_head(e, e.m.env().get(c).unwrap().ty) else { continue };
         if e.m.info().matchers.contains_key(&d) || !matches!(e.m.env().get(d).map(|k| &k.kind), Some(Kind::Def { .. })) {
             continue;
         }
@@ -981,4 +980,81 @@ fn to_have(st: &mut crate::env::Store, e: Expr) -> Expr {
         }
         _ => None,
     })
+}
+
+/// The constant at the head of the left side of `∀ xs, lhs = rhs`.
+fn eq_lhs_head<C: Core>(e: &Elab<C>, ty: Expr) -> Option<Name> {
+    let st = e.m.st_ref();
+    let mut t = ty;
+    while let E::Pi(_, _, _, b) = st.get(t) {
+        t = b;
+    }
+    let (f, args) = st.app_args(t);
+    if st.const_name(f).map(|n| st.names.display(n)).as_deref() != Some("Eq") || args.len() != 3 {
+        return None;
+    }
+    st.const_name(st.app_fn(args[1]))
+}
+
+/// `rec-census ENV`: theorems whose values recurse through a `.brecOn` (structural recursion), counted by whether
+/// the inductive is a predicate (Lean's `IndPred` path) and by root namespace.
+pub fn rec_census<C: Core>(e: &mut Elab<C>) {
+    let mut by_root: rustc_hash::FxHashMap<(String, bool), usize> = Default::default();
+    let mut examples: rustc_hash::FxHashMap<bool, Vec<String>> = Default::default();
+    let n = e.m.st_ref().names.len() as u32;
+    for i in 0..n {
+        let c = Name(i);
+        let Some(k) = e.m.env().get(c).cloned() else { continue };
+        let Kind::Thm { value } = k.kind else { continue };
+        let mut inds: Vec<Name> = Vec::new();
+        let mut stack = vec![value];
+        let mut seen = rustc_hash::FxHashSet::default();
+        while let Some(x) = stack.pop() {
+            if !seen.insert(x) {
+                continue;
+            }
+            match e.m.st_ref().get(x) {
+                E::Const(d, _) if e.m.st_ref().names.last_str(d) == Some("brecOn") => {
+                    let ind = e.m.st_ref().names.prefix(d);
+                    if !inds.contains(&ind) {
+                        inds.push(ind);
+                    }
+                }
+                E::App(f, a) => stack.extend([f, a]),
+                E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => stack.extend([t, b]),
+                E::Let(_, t, v, b, _) => stack.extend([t, v, b]),
+                E::Proj(_, _, y) | E::MData(_, y) => stack.push(y),
+                _ => {}
+            }
+        }
+        let Some(&ind) = inds.first() else { continue };
+        let Some(ity) = e.m.env().get(ind).map(|k| k.ty) else { continue };
+        let pred = e.is_inductive_predicate(ity);
+        let name = e.m.st_ref().names.display(c);
+        let root = name.split('.').next().unwrap_or("").to_string();
+        *by_root.entry((root, pred)).or_default() += 1;
+        let ex = examples.entry(pred).or_default();
+        if ex.len() < 5 && !name.starts_with("Lean.") && !name.starts_with("Std.") {
+            ex.push(name);
+        }
+    }
+    let mut rows: Vec<_> = by_root.into_iter().collect();
+    rows.sort_by_key(|(_, k)| std::cmp::Reverse(*k));
+    for ((root, pred), k) in rows.iter().take(25) {
+        eprintln!("{k:6} {} {root}", if *pred { "indpred" } else { "data   " });
+    }
+    eprintln!("examples: {examples:?}");
+    let mut fi: rustc_hash::FxHashMap<String, usize> = Default::default();
+    for i in 0..n {
+        let c = Name(i);
+        if e.m.env().get(c).is_none() {
+            continue;
+        }
+        if let Some(s) = e.m.st_ref().names.last_str(c)
+            && matches!(s, "induct" | "mutual_induct" | "fun_cases" | "induct_unfolding" | "mutual_induct_unfolding")
+        {
+            *fi.entry(s.to_string()).or_default() += 1;
+        }
+    }
+    eprintln!("functional induction constants: {fi:?}");
 }
