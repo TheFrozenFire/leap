@@ -4,7 +4,7 @@
 use super::cmd::{attr_kind, private_name};
 use super::quot::{Pat, Q};
 use super::{Host, Out, R, arg, ident, is_none};
-use crate::env::{Const, Kind as CKind};
+use crate::env::Const;
 use crate::name::{Name, Part};
 use crate::parse::module::Kind;
 use crate::parse::stx::Stx;
@@ -150,15 +150,15 @@ pub fn rules<H: Host>(h: &mut H, kind: Kind, k: Name, mut alts: Vec<(Vec<Pat>, S
     alts.push((vec![Pat::Hole], throw));
     let body = q.compile(vec![Syntax::ident(x)], alts)?;
     let value = q.fun_pub(x, body);
-    let c = elab_def(h, name, "Lean.Macro", &value)?;
-    out.add_const(h, c);
+    for c in elab_def(h, name, "Lean.Macro", &value)? {
+        out.add_const(h, c);
+    }
     out.macros.push((k, name, kind));
     Ok(name)
 }
 
-/// A definition of type `ty` whose value is `value` elaborated, as `meta def` adds it.
-pub fn elab_def<H: Host>(h: &mut H, name: Name, ty: &str, value: &Syntax) -> R<Const> {
+/// The definition `name : ty := value` as `meta def` adds it, after the auxiliary declarations it makes.
+pub fn elab_def<H: Host>(h: &mut H, name: Name, ty: &str, value: &Syntax) -> R<Vec<Const>> {
     let ty = h.st().names.of(ty);
-    let (ty, v, hints) = h.elab_value(value, ty)?;
-    Ok(Const { name, lparams: Vec::new(), ty, kind: CKind::Def { value: v, hints }, unsafe_: false })
+    h.elab_value(value, ty, name)
 }
