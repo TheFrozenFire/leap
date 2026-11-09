@@ -262,11 +262,53 @@ impl<C: Core> Elab<C> {
                     if !same && std::env::var_os("LEAP_PREDEF_SHOW").is_some() {
                         let (x, y) = first_diff(self.m.st_ref(), c.ty, theirs.ty);
                         eprintln!("  ours:  {}\n  stock: {}", self.show(x), self.show(y));
+                        if let Some(depth) = std::env::var("LEAP_PREDEF_FULL").ok().and_then(|d| d.parse().ok()) {
+                            eprintln!("  ours full:  {}\n  stock full: {}", crate::pp::pp(&self.m, c.ty, depth), crate::pp::pp(&self.m, theirs.ty, depth));
+                        }
+                        // The unfolding equations the `_unfolding` variants rewrite with.
+                        for g in fns.clone() {
+                            let eq = self.eq_like_name(g, "eq_def");
+                            let ours = self.m.find(eq).map(|k| k.ty);
+                            let stock = self.m.env().get(eq).map(|k| k.ty);
+                            if let (Some(a), Some(b)) = (ours, stock)
+                                && !alpha_eq(self.m.st_ref(), a, b, &mut rustc_hash::FxHashSet::default())
+                            {
+                                let (x, y) = first_diff(self.m.st_ref(), a, b);
+                                eprintln!("  {} ours:  {}\n  {} stock: {}", self.m.st_ref().names.display(eq), self.show(x), self.m.st_ref().names.display(eq), self.show(y));
+                            }
+                        }
                     }
                 }
             }
         }
         self.m.set_hidden(hidden);
+    }
+
+    /// Whether the fixpoint of our unary function for `target` (`WellFounded.fix` or `WellFounded.Nat.fix`, with its
+    /// relation or measure) is stock's.
+    fn dev_wf_relation_is_stocks(&mut self, target: Name, d: Option<&Elaborated>) -> bool {
+        let Some(info) = self.rec_eqn_infos.get(&target).cloned() else { return true };
+        let super::fun_ind::RecEqnInfo::Wf { non_rec, .. } = &*info else { return true };
+        let ours = if *non_rec == target {
+            d.map(|d| d.value)
+        } else {
+            self.aux_decls.iter().find(|a| a.name == *non_rec).map(|a| a.value)
+        };
+        let stock = self.m.env().get(*non_rec).and_then(|k| k.value());
+        let (Some(a), Some(b)) = (ours, stock) else { return true };
+        let fix_of = |st: &crate::env::Store, mut e: Expr| {
+            while let E::Lam(_, _, _, b) = st.get(e) {
+                e = b;
+            }
+            let (f, args) = st.app_args(e);
+            (st.const_name(f), args.get(2).copied())
+        };
+        let ((fa, ra), (fb, rb)) = (fix_of(self.m.st_ref(), a), fix_of(self.m.st_ref(), b));
+        fa == fb
+            && match (ra, rb) {
+                (Some(x), Some(y)) => alpha_eq(self.m.st_ref(), x, y, &mut rustc_hash::FxHashSet::default()),
+                _ => ra.is_none() && rb.is_none(),
+            }
     }
 
     fn predef_dev_core(&mut self, hidden: &[Name]) -> R<Elaborated> {
@@ -283,10 +325,16 @@ impl<C: Core> Elab<C> {
                 let aux0 = self.aux_decls.len();
                 let s = self.m.save();
                 let lctx = self.m.lctx();
-                let d = match self.wf_recursion(&preds, vec![None; preds.len()], target) {
+                // A relation other than stock's means the source had `termination_by`, which the corpus line lacks.
+                let guessed = match self.wf_recursion(&preds, vec![None; preds.len()], target) {
+                    Ok(d) if self.dev_wf_relation_is_stocks(target, d.as_ref()) => Ok(d),
+                    Ok(_) => Err("guessLex chose another relation than stock's".to_string()),
+                    Err(e) => Err(format!("guessLex failed: {e:?}")),
+                };
+                let d = match guessed {
                     Ok(d) => d,
-                    Err(e) => {
-                        eprintln!("predef-dev: {}: guessLex failed, using stock's measures: {e:?}", self.m.st_ref().names.display(target));
+                    Err(why) => {
+                        eprintln!("predef-dev: {}: {why}, using stock's measures", self.m.st_ref().names.display(target));
                         self.m.restore(s);
                         self.m.set_lctx(lctx);
                         self.aux_decls.truncate(aux0);
