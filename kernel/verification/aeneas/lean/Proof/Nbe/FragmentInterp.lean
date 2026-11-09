@@ -94,7 +94,7 @@ theorem Binds.denotes_fresh {W : World} {R : Reading V} {Δ arg M θs θ} {x : C
 soundness of the recorded same-occurrence runs: two evaluations of one
 occurrence denote equally when the cells the occurrence mentions denote
 equally. -/
-theorem ProvT.interp {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace} {arg M θs θ}
+theorem ProvT.interp {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace} {arg bnd M θs θ}
     (hR : ReadingMatches W R) (hfr : ∀ i l, Δ.locals i = some l → l.ty.Below 0)
     (hb : Binds W R Δ arg M θs θ)
     (hocc : ∀ {σ σ' : CEnv} {e c c' ps sc ps' sc' n n'},
@@ -103,11 +103,11 @@ theorem ProvT.interp {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace} {arg M 
           ValDenotes W R Δ θ c₀' Y₀ → X₀ = Y₀) →
       DerivesT W tr (Δ.rescope ps sc) (.eval σ e c) n → DerivesT W tr (Δ.rescope ps' sc') (.eval σ' e c') n' →
       ValComplete W c → ValComplete W c' → ∀ X Y, ValDenotes W R Δ θs c X → ValDenotes W R Δ θ c' Y → X = Y) :
-    ∀ {x y S}, ProvT W tr Δ arg M x y S → ValComplete W x → ValComplete W y →
+    ∀ {x y S}, ProvT W tr Δ arg bnd M x y S → ValComplete W x → ValComplete W y →
       ∀ X Y, ValDenotes W R Δ θs x X → ValDenotes W R Δ θ y Y → X = Y := by
   intro x y S h
   induction h with
-  | refl hc hf =>
+  | refl hc hf _ =>
     intro hx _ X Y hX hY
     exact ValComplete.determinate hR hx.1 hx.2 _ _ (hb.denotes_fresh hfr hc hf hX) hY
   | variant _ hv ih =>
@@ -122,7 +122,7 @@ theorem ProvT.interp {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace} {arg M 
       exact ValComplete.determinate hR hy.1 hy.2 _ _ (hb.2.2.2 _ _ _ harg) hY
     · cases he
     · cases he
-  | binder harg _ _ _ _ =>
+  | binder _ harg _ _ =>
     intro _ hy X Y hX hY
     obtain ⟨k', ty', he, rfl⟩ | ⟨_, _, _, _, he, -⟩ | ⟨_, _, _, he, -⟩ := ValDenotes.head_inv hX
     · cases he

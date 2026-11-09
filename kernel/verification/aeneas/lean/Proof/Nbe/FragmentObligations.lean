@@ -90,6 +90,16 @@ def rankInferCoh : Nat := 1
 def TracedClean (history : Spec.DeclHistory) (W : World) (R : Reading V) (tr : Trace) : Prop :=
   ∀ Δ J n, DerivesT W tr Δ J n → ModelConstruction.CleanDerives history W R Δ J
 
+/-- **The binder designations' types mean alike**: a rigid variable designated
+as a binder and the other side's binder have types meaning one set, whenever
+both mean something. A fibre comparison designating two certificates'
+binders establishes it from their recorded binder conversions and the
+domains' common meaning. -/
+def BinderTypes (W : World) (R : Reading V) (Δ : Ctx) (arg : Nat → CVal → Option CVal)
+    (bnd : Nat → CVal → Prop) (θs θ : Valuation V) : Prop :=
+  ∀ k A k' A', bnd k A → arg k A = some (.rigidVar k' A') → ∀ X Y, ValDenotes W R Δ θs A X →
+    ValDenotes W R Δ θ A' Y → X = Y
+
 /-- **The interpretation of a recorded link at instance `o`**: under
 valuations binding the designations, its endpoints denote equally, the
 source endpoint at the source valuation. The fragment's links connect
@@ -100,8 +110,8 @@ witnesses, so a link between λ types has no certificate-independent
 meaning; λ types are compared only through the certificates a run records
 (`BodyCoherenceT`). -/
 def ProvInterpT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (arg : Nat → CVal → Option CVal)
-    (M : Nat) (θs θ : Valuation V) (o : SupInst) : Prop :=
-  Binds W R Δ arg M θs θ → ∀ x y S X Y, ValComplete W x → ValComplete W y → ProvT W tr Δ arg M x y S →
+    (bnd : Nat → CVal → Prop) (M : Nat) (θs θ : Valuation V) (o : SupInst) : Prop :=
+  Binds W R Δ arg M θs θ → ∀ x y S X Y, ValComplete W x → ValComplete W y → ProvT W tr Δ arg bnd M x y S →
     o = ⟨rankInterp, S⟩ → ValDenotes W R Δ θs x X → ValDenotes W R Δ θ y Y → X = Y
 
 /-- **Conversion soundness at instance `o`** (hypothesis family): a recorded
@@ -151,13 +161,15 @@ theorem typeJoin_decreases {T : Trace} {n₁ n₂ r : Nat} {S C : Finset Nat}
 /-- **Type coherence across a link at instance `o`**: under valuations binding
 the designations, recorded value types of a link's endpoints, with recorded
 certificates independent of the typings, mean equally, the source endpoint's
-at the source valuation. -/
+at the source valuation. The target's typing may type a tag variant of it, as
+a variant link's target is typed through its source's: a value-typing memo
+returns the type of a variant (`vtypeVariant`), recorded for that variant. -/
 def TypeCohT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (arg : Nat → CVal → Option CVal)
-    (M K : Nat) (θs θ : Valuation V) (o : SupInst) : Prop :=
-  Binds W R Δ arg M θs θ → ArgBelow arg K → M ≤ K →
-  ∀ x y S g₁ g₂ t₁ t₂ ps₁ sc₁ ps₂ sc₂ n₁ n₂ κ₁ κ₂ S₁ S₂ X Y, ValComplete W x → ValComplete W y →
-    ProvT W tr Δ arg M x y S → DerivesT W tr (Δ.rescope ps₁ sc₁) (.vtype g₁ x t₁) n₁ →
-    DerivesT W tr (Δ.rescope ps₂ sc₂) (.vtype g₂ y t₂) n₂ →
+    (bnd : Nat → CVal → Prop) (M K : Nat) (θs θ : Valuation V) (o : SupInst) : Prop :=
+  Binds W R Δ arg M θs θ → BinderTypes W R Δ arg bnd θs θ → ArgBelow arg K → M ≤ K →
+  ∀ x y y' S g₁ g₂ t₁ t₂ ps₁ sc₁ ps₂ sc₂ n₁ n₂ κ₁ κ₂ S₁ S₂ X Y, ValComplete W x → ValComplete W y →
+    ProvT W tr Δ arg bnd M x y S → DerivesT W tr (Δ.rescope ps₁ sc₁) (.vtype g₁ x t₁) n₁ →
+    (y' = y ∨ TagVariant W.ClassFits y y') → DerivesT W tr (Δ.rescope ps₂ sc₂) (.vtype g₂ y' t₂) n₂ →
     ViewCertT.OK W tr Δ κ₁ t₁ S₁ → ViewCertT.OK W tr Δ κ₂ t₂ S₂ → κ₁.NoInst → κ₂.NoInst →
     κ₁.BindersComplete W → κ₂.BindersComplete W → CertWellLeveled W κ₁ t₁ → CertWellLeveled W κ₂ t₂ →
     Disjoint (tr.supp {n₁}) (tr.supp (S ∪ S₁ ∪ S₂)) → Disjoint (tr.supp {n₂}) (tr.supp (S ∪ S₁ ∪ S₂)) →
@@ -172,13 +184,13 @@ equally through recorded Π-only certificates. A λ type's two certificates are
 compared fibre by fibre, the fibres being two inferences of the body under the
 captures extended by the certificates' binders. -/
 def InferCohT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (arg : Nat → CVal → Option CVal)
-    (M K : Nat) (θs θ : Valuation V) (o : SupInst) : Prop :=
-  Binds W R Δ arg M θs θ → ArgBelow arg K → M ≤ K →
+    (bnd : Nat → CVal → Prop) (M K : Nat) (θs θ : Valuation V) (o : SupInst) : Prop :=
+  Binds W R Δ arg M θs θ → BinderTypes W R Δ arg bnd θs θ → ArgBelow arg K → M ≤ K →
   ∀ σ₁ σ₂ e g₁ g₂ t₁ t₂ ps₁ sc₁ ps₂ sc₂ S n₁ n₂ κ₁ κ₂ S₁ S₂ X Y, FragUnder W e →
     (∀ i, Mentions W e i → (σ₁.cell i).isSome) →
     (∀ i c, Mentions W e i → σ₁.cell i = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θs c X) →
     (∀ i c, Mentions W e i → σ₂.cell i = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θ c X) →
-    CellsLinkedT W tr Δ arg M (Mentions W e) σ₁ σ₂ S →
+    CellsLinkedT W tr Δ arg bnd M (Mentions W e) σ₁ σ₂ S →
     DerivesT W tr (Δ.rescope ps₁ sc₁) (.infer g₁ σ₁ e t₁) n₁ →
     DerivesT W tr (Δ.rescope ps₂ sc₂) (.infer g₂ σ₂ e t₂) n₂ →
     ViewCertT.OK W tr Δ κ₁ t₁ S₁ → ViewCertT.OK W tr Δ κ₂ t₂ S₂ → κ₁.NoInst → κ₂.NoInst →
@@ -233,13 +245,13 @@ recorded certificate is an instantiation certificate; recording the
 argument's checking evidence in that certificate, as `ArgCheckedT` does,
 covers it. -/
 def BodyCoherenceT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (arg : Nat → CVal → Option CVal)
-    (M K : Nat) (θs θ : Valuation V) (o : SupInst) : Prop :=
-  Binds W R Δ arg M θs θ → ArgBelow arg K → M ≤ K →
+    (bnd : Nat → CVal → Prop) (M K : Nat) (θs θ : Valuation V) (o : SupInst) : Prop :=
+  Binds W R Δ arg M θs θ → BinderTypes W R Δ arg bnd θs θ → ArgBelow arg K → M ≤ K →
   ∀ σg σa b bt r τ S ng ne nv κbt κτ Sbt Sτ X Y, FragTerm W b →
     (∀ i, Mentions W b i → (σg.cell i).isSome) →
     (∀ i c, Mentions W b i → σg.cell i = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θs c X) →
     (∀ i c, Mentions W b i → σa.cell i = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θ c X) →
-    CellsLinkedT W tr Δ arg M (Mentions W b) σg σa S →
+    CellsLinkedT W tr Δ arg bnd M (Mentions W b) σg σa S →
     DerivesT W tr Δ (.infer .full σg b bt) ng → DerivesT W tr Δ (.eval σa b r) ne →
     DerivesT W tr Δ (.vtype .io r τ) nv → ViewCertT.OK W tr Δ κbt bt Sbt → ViewCertT.OK W tr Δ κτ τ Sτ →
     κbt.NoInst → κτ.NoInst → κbt.BindersComplete W → κτ.BindersComplete W → CertWellLeveled W κbt bt →
@@ -252,11 +264,11 @@ def BodyCoherenceT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (arg : Na
 
 /-- **The fragment's obligations and hypothesis families at one instance.** -/
 structure FragAll (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (arg : Nat → CVal → Option CVal)
-    (M K : Nat) (cert : CVal → Prop) (θs θ : Valuation V) (o : SupInst) : Prop where
-  interp : ProvInterpT W R Δ tr arg M θs θ o
-  typeCoh : TypeCohT W R Δ tr arg M K θs θ o
-  inferCoh : InferCohT W R Δ tr arg M K θs θ o
-  body : BodyCoherenceT W R Δ tr arg M K θs θ o
+    (bnd : Nat → CVal → Prop) (M K : Nat) (cert : CVal → Prop) (θs θ : Valuation V) (o : SupInst) : Prop where
+  interp : ProvInterpT W R Δ tr arg bnd M θs θ o
+  typeCoh : TypeCohT W R Δ tr arg bnd M K θs θ o
+  inferCoh : InferCohT W R Δ tr arg bnd M K θs θ o
+  body : BodyCoherenceT W R Δ tr arg bnd M K θs θ o
   conv : ConvInterpT W R Δ tr θ cert o
   convSource : ConvInterpT W R Δ tr θs cert o
   typeJoin : TypeJoinT W R Δ tr θ cert o
@@ -267,15 +279,15 @@ structure FragAll (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (arg : Nat
 /-- **The fragment closes under the support order**, given each kind's step:
 its claim at an instance, under every designation map and pair of
 valuations, from every kind's claims strictly below it. Designations and
-valuations and level bounds vary along the order: a fibre comparison
+valuations, binder designations and level bounds vary along the order: a fibre comparison
 designates its binder and binds both sides' rigid variables to one value,
 above the bound. The hypothesis families enter
 only through their steps, in the form a later case of the same induction
 supplies. -/
 theorem fragment_of_steps {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace} {cert : CVal → Prop}
-    (step : ∀ o, (∀ o', (supportOrder tr).rel o' o → ∀ arg M K θs θ, FragAll W R Δ tr arg M K cert θs θ o') →
-      ∀ arg M K θs θ, FragAll W R Δ tr arg M K cert θs θ o) :
-    ∀ o arg M K θs θ, FragAll W R Δ tr arg M K cert θs θ o :=
+    (step : ∀ o, (∀ o', (supportOrder tr).rel o' o → ∀ arg bnd M K θs θ, FragAll W R Δ tr arg bnd M K cert θs θ o') →
+      ∀ arg bnd M K θs θ, FragAll W R Δ tr arg bnd M K cert θs θ o) :
+    ∀ o arg bnd M K θs θ, FragAll W R Δ tr arg bnd M K cert θs θ o :=
   fun o => (supportOrder tr).wf.induction o step
 
 end Kernel.Proof.Nbe
