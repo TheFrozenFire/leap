@@ -176,4 +176,47 @@ theorem Pkg.rule_teleMentions {k : Nat} {ctor : Constructor} {view : Constructor
   rw [Pkg.rule_rhs, ← hmc.1] at hsup
   exact teleMentions_mem_of_support hsup hy
 
+theorem map_sublist_flatMap {α β : Type} {g : α → β} {f : α → List β} (h : ∀ a, g a ∈ f a) :
+    ∀ l : List α, (l.map g).Sublist (l.flatMap f)
+  | [] => List.Sublist.slnil
+  | a :: l => by
+    simp only [List.map_cons, List.flatMap_cons]
+    exact (List.singleton_sublist.mpr (h a)).append (map_sublist_flatMap h l)
+
+theorem minor_mem_locals (m : Minor) : m.minor ∈ m.locals := by simp [Minor.locals]
+
+/-- **Prefix locals and a minor's own locals are distinct**: the prefix with any sublist of one minor premise's locals that leaves out the minor itself has distinct ids. -/
+theorem Pkg.prefix_nodup {k : Nat} {m : Minor} (hm : b.generation.minors[k]? = some m) {S : List Local}
+    (hS : (S ++ [m.minor]).Sublist m.locals) :
+    ((Pkg.prefixLocals b ++ S).map Local.id).Nodup := by
+  have hd := b.generation.distinctLocals
+  have hk : k < b.generation.minors.length := (List.getElem?_eq_some_iff.mp hm).1
+  have hsplit : b.generation.minors =
+      b.generation.minors.take k ++ m :: b.generation.minors.drop (k + 1) := by
+    conv_lhs => rw [← List.take_append_drop k b.generation.minors]
+    rw [List.drop_eq_getElem_cons hk, (List.getElem?_eq_some_iff.mp hm).2]
+  set pre := b.generation.minors.take k
+  set post := b.generation.minors.drop (k + 1)
+  have hsub : (Pkg.params b ++ b.generation.motives.map (·.motive) ++
+      (pre.map (·.minor) ++ (S ++ [m.minor]) ++ post.map (·.minor))).Sublist
+      (b.generation.checked.params ++
+        b.generation.motives.flatMap (fun m => m.indices ++ [m.major, m.motive]) ++
+        b.generation.minors.flatMap Minor.locals) := by
+    rw [hsplit, List.flatMap_append, List.flatMap_cons]
+    refine ((List.Sublist.refl _).append (map_sublist_flatMap (fun a => by simp) _)).append ?_
+    have h := ((map_sublist_flatMap minor_mem_locals pre).append hS).append
+      (map_sublist_flatMap minor_mem_locals post)
+    simpa only [List.append_assoc] using h
+  have hperm : (Pkg.prefixLocals b ++ S).Perm (Pkg.params b ++ b.generation.motives.map (·.motive) ++
+      (pre.map (·.minor) ++ (S ++ [m.minor]) ++ post.map (·.minor))) := by
+    have hmin : Pkg.minorLocals b = pre.map (·.minor) ++ m.minor :: post.map (·.minor) := by
+      simp only [Pkg.minorLocals]
+      conv_lhs => rw [hsplit]
+      simp
+    rw [Pkg.prefixLocals, hmin, Pkg.motiveLocals, List.perm_iff_count]
+    intro a
+    simp only [List.count_append, List.count_cons, List.count_nil]
+    omega
+  exact (hperm.map Local.id).nodup_iff.mpr ((hsub.map Local.id).nodup hd)
+
 end Kernel.Proof.ModelConstruction
