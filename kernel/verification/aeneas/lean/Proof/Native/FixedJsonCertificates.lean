@@ -65,7 +65,7 @@ def evaluate (call : Lean.Expr) : MetaM (Lean.Expr × Lean.Expr) := do
   let (exposed, cache) ← (expandData call.consumeMData.headBeta).run
     (expandedDataCache.getState (← getEnv))
   modifyEnv fun env => expandedDataCache.setState env cache
-  let result ← checkedCbv exposed
+  let result ← checkedCbvShared exposed
   let proof ← match result with
     | .rfl .. => mkEqRefl exposed
     | .step _ proof .. => pure proof
@@ -77,7 +77,7 @@ def evaluate (call : Lean.Expr) : MetaM (Lean.Expr × Lean.Expr) := do
   -- the auxiliary-name counter while retaining checked helper declarations.
   addDecl (.defnDecl ⟨⟨declName, [], mkConst ``Unit⟩, mkConst ``Unit.unit,
     .abbrev, .safe, [declName]⟩)
-  let value ← exposeFixedControl (← (shareFixedData declName rawValue).run' 0)
+  let value ← exposeFixedControl (← (shareLoaderData declName rawValue).run' 0)
   return (value, Lean.Meta.mkExpectedPropHint proof (← mkEq call value))
 
 /-- Extract the successful payload of a fixed model computation. -/

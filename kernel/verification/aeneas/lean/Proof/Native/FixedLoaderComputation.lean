@@ -21,7 +21,7 @@ elab "loader_result " resultName:ident " := " callTerm:term : command => do
     unless reduced.isAppOfArity ``Aeneas.Std.Result.ok 2 do
       throwError "fixed computation did not reduce to success: {reduced}"
     let declName := (← getCurrNamespace) ++ resultName.getId
-    let value ← (shareFixedData declName reduced.appArg!).run' 0
+    let value ← (shareLoaderData declName reduced.appArg!).run' 0
     let type ← inferType value
     let proofName := declName.appendAfter "_eq"
     let proof ← match result with

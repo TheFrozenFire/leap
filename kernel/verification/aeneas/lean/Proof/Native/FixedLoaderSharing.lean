@@ -1,6 +1,7 @@
 module
 
 public import Proof.Native.FixedSharing
+public import Kernel.Types
 import all Lean.Meta.Tactic.Cbv.Main
 
 public meta section
@@ -45,6 +46,32 @@ partial def canonicalizeFixedScalars (e : Expr) : MetaM Expr := do
   modifyEnv fun env => scalarNormalForms.modifyState env (·.insert e result)
   return result
 
+/-- Share immutable parser fields while leaving monadic product constructors visible. -/
+partial def shareLoaderData (dataName : Name) (e : Expr) : StateT Nat MetaM Expr := do
+  if let some declId := sharedData.getState (← getEnv) |>.get? e then
+    return mkConst declId
+  if e.hasLooseBVars || e.hasFVar || (← isProof e) then return e
+  let .const head levels := e.getAppFn | return e
+  if head ∈ [``Aeneas.Std.UScalar.ofNatCore, ``Aeneas.Std.UScalar.mk,
+      ``Aeneas.Std.IScalar.ofIntCore, ``Aeneas.Std.IScalar.mk] then return e
+  let mut args := #[]
+  for arg in e.getAppArgs do
+    args := args.push (← shareLoaderData dataName arg)
+  let rebuilt := mkAppN (mkConst head levels) args
+  unless head ∈ [``Aeneas.Std.alloc.vec.Vec.from, ``Aeneas.Std.Slice.from,
+      ``Aeneas.Std.Array.make, ``Aeneas.Std.Array.from, ``Kernel.json.Document.mk,
+      ``Kernel.json.Value.mk, ``Kernel.json.Elements.mk] do return rebuilt
+  if let some declId := sharedData.getState (← getEnv) |>.get? rebuilt then
+    return mkConst declId
+  let index ← get
+  modify (· + 1)
+  let declId := dataName ++ Name.num `_data index
+  addDecl (.defnDecl ⟨⟨declId, [], ← inferType rebuilt⟩, rebuilt, .regular 0, .safe, [declId]⟩)
+  modifyEnv fun env => Lean.addNoncomputable env declId
+  Lean.Meta.Tactic.Cbv.cbvOpaqueExt.add declId .global
+  modifyEnv fun env => sharedData.modifyState env (·.insert e declId |>.insert rebuilt declId)
+  return mkConst declId
+
 /-- Keep tuple and result constructors visible when immutable state fields
 are represented by checked named definitions. -/
 partial def exposeFixedControl (e : Expr) : MetaM Expr := do
@@ -87,7 +114,7 @@ def checkedCbvShared (e : Lean.Expr) : MetaM Lean.Meta.Sym.Simp.Result := do
         unless e.isAppOfArity ``Aeneas.Std.Result.ok 2 do return r
         if e.hasFVar || e.hasLooseBVars || e.hasMVar then return r
         let dataName ← freshFixedDataName `_cbvState
-        let value ← exposeFixedControl (← (shareFixedData dataName e).run' 0)
+        let value ← exposeFixedControl (← (shareLoaderData dataName e).run' 0)
         if value == e then return r
         return .step (← Sym.shareCommon value) (← Sym.mkEqRefl e) (done := true)}
   let config : Lean.Meta.Sym.Simp.Config :=

@@ -15,16 +15,9 @@ theorem bind_step {α β : Type} (before : Result α) (value : α) (next : α �
   rw [h, bind_ok]
 
 open Lean Meta in
-/-- Retain a closed action's equality as its own kernel-checked theorem.
-The final parser certificate refers to these lemmas without duplicating their
-proof terms across continuations. -/
-def checkedAction (action reduced proof : Expr) : MetaM Expr := do
-  if proof.hasFVar || proof.hasMVar || proof.hasLooseBVars then return proof
-  let mut declName ← mkAuxDeclName `fixedAction
-  while (← getEnv).contains declName do
-    declName ← mkAuxDeclName `fixedAction
-  addDecl (.thmDecl ⟨⟨declName, [], ← mkEq action reduced⟩, proof, [declName]⟩)
-  return mkConst declName
+/-- Checked action results shared by successive fixed records in one module. -/
+initialize checkedActions : EnvExtension (Std.HashMap Expr (Expr × Expr)) ←
+  registerEnvExtension (pure {}) (asyncMode := .local)
 
 open Lean Meta Sym Sym.Simp in
 /-- Evaluate the action before a monadic continuation. The returned equality
@@ -34,14 +27,20 @@ cbv_simproc ↓ sharedResultBind (@Aeneas.Std.bind _ _ _ _) := fun e => do
   let args := e.getAppArgs
   let action := args[2]!
   let next := args[3]!
-  let reduction ← Lean.Meta.Sym.Simp.simp action
-  let normalized ← canonicalizeFixedScalars (reduction.getResultExpr action)
-  let dataName ← freshFixedDataName `_fixedActionData
-  let reduced ← exposeFixedControl (← (shareFixedData dataName normalized).run' 0)
-  let proof ← match reduction with
-    | .rfl .. => Lean.Meta.mkEqRefl action
-    | .step _ proof .. => pure proof
-  let proof ← checkedAction action reduced proof
+  let (reduced, proof) ← match checkedActions.getState (← getEnv) |>.get? action with
+    | some pair => pure pair
+    | none => do
+      let reduction ← Lean.Meta.Sym.Simp.simp action
+      let normalized ← canonicalizeFixedScalars (reduction.getResultExpr action)
+      let dataName ← freshFixedDataName `_fixedActionData
+      let reduced ← exposeFixedControl (← (shareLoaderData dataName normalized).run' 0)
+      let proof ← match reduction with
+        | .rfl .. => Lean.Meta.mkEqRefl action
+        | .step _ proof .. => pure proof
+      unless action.hasFVar || action.hasMVar || action.hasLooseBVars ||
+          proof.hasFVar || proof.hasMVar || proof.hasLooseBVars do
+        modifyEnv fun env => checkedActions.modifyState env (·.insert action (reduced, proof))
+      pure (reduced, proof)
   if reduced.isAppOfArity ``Aeneas.Std.Result.ok 2 then
     let value := reduced.appArg!
     let proof := mkAppN (mkConst ``bind_step) #[args[0]!, args[1]!, action, value, next, proof]
