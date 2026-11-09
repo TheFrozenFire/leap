@@ -80,6 +80,7 @@ import Proof.Inductive.ConstructorTypeChecks
 import Proof.Inductive.ConstructorTypeProvenance
 import Proof.Inductive.DeclarationCheckingSequence
 import Proof.Inductive.DeclarationEffects
+import Proof.Inductive.DeclarationEnvironmentInvariant
 import Proof.Inductive.DeclarationHistory
 import Proof.Inductive.DeclarationInitialization
 import Proof.Inductive.DeclarationJobReadings
