@@ -86,6 +86,9 @@ impl<C: Core> Elab<C> {
         if c.kind() == self.k.module_doc {
             return Ok(());
         }
+        if let Some(r) = self.lean_meta_command(stx) {
+            return r;
+        }
         err(format!("command not supported: {}", self.m.st_ref().names.display(c.kind())))
     }
 
