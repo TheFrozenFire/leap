@@ -32,9 +32,12 @@ theorem BodyCoherenceT.var_case {W : World} {R : Reading V} {Δ : Ctx} {tr : Tra
     (hl : CellsLinkedT W tr Δ arg M (Mentions W b) σg σa S)
     (hg : DerivesT W tr Δ (.infer .full σg b bt) ng) (he : DerivesT W tr Δ (.eval σa b r) ne)
     (hv : DerivesT W tr Δ (.vtype .io r τ) nv) (hκbt : ViewCertT.OK W tr Δ κbt bt Sbt)
-    (hκτ : ViewCertT.OK W tr Δ κτ τ Sτ)
+    (hκτ : ViewCertT.OK W tr Δ κτ τ Sτ) (hn₁ : κbt.NoInst) (hn₂ : κτ.NoInst)
+    (hc₁ : κbt.BindersComplete W) (hc₂ : κτ.BindersComplete W) (hw₁ : CertWellLeveled W κbt bt)
+    (hw₂ : CertWellLeveled W κτ τ)
     (hdg : Disjoint (tr.supp {ng}) (tr.supp (insert ne (insert nv (S ∪ Sbt ∪ Sτ)))))
     (hdv : Disjoint (tr.supp {nv}) (tr.supp (S ∪ Sbt ∪ Sτ)))
+    (hdc : Disjoint (tr.supp Sbt) (tr.supp (S ∪ Sτ))) (hdc' : Disjoint (tr.supp Sτ) (tr.supp S))
     (ho : o = ⟨rankBody, insert ng (insert ne (insert nv (S ∪ Sbt ∪ Sτ)))⟩)
     (hX : Interp W R Δ κbt θs bt X) (hY : Interp W R Δ κτ θ τ Y) : X = Y := by
   obtain ⟨cg, m, hcgi, hm, hvg⟩ := hg.inferBound_inv hn
@@ -71,12 +74,17 @@ theorem BodyCoherenceT.var_case {W : World} {R : Reading V} {Δ : Ctx} {tr : Tra
         · exact Trace.mem_supp.mpr ⟨j, by simp, hjr⟩
         · exact hrest (Trace.mem_supp.mpr ⟨j, hj, hjr⟩)
   exact (IH _ hlt arg M K θs θ).typeCoh hb hK hMK cg r S₀ .full .io bt τ m nv κbt κτ Sbt Sτ X Y (hcg _ _ hcgi).1
-    (hca _ _ hr).1 hp hvg hv hκbt hκτ (hdg.mono hm_ng hrest)
+    (hca _ _ hr).1 hp hvg hv hκbt hκτ hn₁ hn₂ hc₁ hc₂ hw₁ hw₂ (hdg.mono hm_ng hrest)
     (hdv.mono_right (Trace.supp_mono fun j hj => ⟨j, by
       simp only [Finset.mem_union] at hj
       rcases hj with (hj | hj) | hj
       · simp [hS₀ hj]
       · simp [hj]
-      · simp [hj], .refl⟩)) rfl hX hY
+      · simp [hj], .refl⟩))
+    (hdc.mono_right (Trace.supp_mono fun j hj => ⟨j, by
+      rcases Finset.mem_union.mp hj with hj | hj
+      · simp [hS₀ hj]
+      · simp [hj], .refl⟩))
+    (hdc'.mono_right (Trace.supp_mono fun j hj => ⟨j, hS₀ hj, .refl⟩)) rfl hX hY
 
 end Kernel.Proof.Nbe

@@ -56,7 +56,12 @@ certificate recording that instantiation. A Π certificate's binder type need
 not be the domain: a recorded comparison of two Π-like codes (`convPi`)
 instantiates both at one side's domain, and that instantiation certifies the
 other side; its instantiation at its own domain is not recorded, so such a
-certificate has no replacement of the same code. The certificate records the
+certificate has no replacement of the same code. A Π certificate's
+instantiation, its fibre's certificate and its binder conversion are recorded
+apart, with disjoint supports: `Derives.traced` records every derivation with
+fresh nodes, and a node recorded after a checkpoint depends only on nodes
+after it (`Build.Ext`), so separately recorded derivations share no node.
+The certificate records the
 conversion of its binder type with the domain (`BinderConvT`), as the
 comparison does: without it, the binder type fixes a meaning unrelated to the
 domain (`BinderTypeObstruction.binder_type_changes_meaning`). -/
@@ -65,6 +70,7 @@ inductive ViewCertT.OK (W : World) (tr : Trace) (Δ : Ctx) : ViewCert → CVal �
   | pi {P D k A β dc bc nD nβ SD Sβ Sc} : P.IsLamType → DerivesT W tr Δ (.dom P D) nD → P.Below k →
       A.Below k → BinderConvT W tr Δ A D Sc → DerivesT W tr Δ (.inst P (.rigidVar k A) β) nβ →
       ViewCertT.OK W tr Δ dc D SD → ViewCertT.OK W tr Δ bc β Sβ →
+      Disjoint (tr.supp {nβ}) (tr.supp (SD ∪ Sβ ∪ Sc)) → Disjoint (tr.supp Sβ) (tr.supp Sc) →
       ViewCertT.OK W tr Δ (.pi D k A β dc bc) P (insert nD (insert nβ (SD ∪ Sβ ∪ Sc)))
   | inst {P cP a τ SP n} : τ.IsLamType → IsPi P → ViewCertT.OK W tr Δ cP P SP → ¬ a.IsLamType →
       (∀ d σ b, P = .pi d σ b → cP = .atom → ∀ i, ClosureMentions W d b i →
@@ -94,7 +100,7 @@ theorem ViewCertT.OK.interp_atom {R : Reading V} {Δ κ c S θ X} (h : ViewCertT
 theorem ViewCertT.OK.forget {Δ κ c S} (h : ViewCertT.OK W tr Δ κ c S) : ∃ w, ViewCert.OK W Δ κ c w := by
   induction h with
   | atom h => exact ⟨0, .atom h⟩
-  | pi hP hD hPk hAk _ hβ _ _ ihD ihβ =>
+  | pi hP hD hPk hAk _ hβ _ _ _ _ ihD ihβ =>
     obtain ⟨_, sD⟩ := hD.derives.sized
     obtain ⟨_, sβ⟩ := hβ.derives.sized
     obtain ⟨_, oD⟩ := ihD
@@ -104,6 +110,19 @@ theorem ViewCertT.OK.forget {Δ κ c S} (h : ViewCertT.OK W tr Δ κ c S) : ∃ 
     obtain ⟨_, si⟩ := hi.derives.sized
     obtain ⟨_, oP⟩ := ih
     exact ⟨_, .inst hP oP ha hcells si⟩
+
+/-- A certificate with no instantiation certificate in it: Π certificates at
+every λ type it reaches. -/
+def ViewCert.NoInst : ViewCert → Prop
+  | .atom => True
+  | .pi _ _ _ _ dc bc => dc.NoInst ∧ bc.NoInst
+  | .inst .. => False
+
+/-- A certificate whose binder types are complete codes that are not λ types. -/
+def ViewCert.BindersComplete (W : World) : ViewCert → Prop
+  | .atom => True
+  | .pi _ _ A _ dc bc => ValComplete W A ∧ dc.BindersComplete W ∧ bc.BindersComplete W
+  | .inst _ cP _ => cP.BindersComplete W
 
 /-- **An argument's recorded checking evidence** against a domain `D`: a
 checked typing of the argument, a conversion of `D` with that type, and

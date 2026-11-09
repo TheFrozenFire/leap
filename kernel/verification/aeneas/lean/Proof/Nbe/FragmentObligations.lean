@@ -1,4 +1,4 @@
-import Proof.Nbe.ProvenanceTraced
+import Proof.Nbe.FragmentRename
 import Proof.Spec.CleanDerivation
 
 open Aeneas Aeneas.Std
@@ -72,6 +72,7 @@ def rankInst : Nat := 0
 def rankCert : Nat := 0
 def rankJoin : Nat := 0
 def rankTypeCoh : Nat := 1
+def rankInferCoh : Nat := 1
 
 /-- **Every recorded derivation is supported**: its constants are clean. -/
 def TracedClean (history : Spec.DeclHistory) (W : World) (R : Reading V) (tr : Trace) : Prop :=
@@ -143,9 +144,32 @@ def TypeCohT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (arg : Nat → 
     (M K : Nat) (θs θ : Valuation V) (o : SupInst) : Prop :=
   Binds W R Δ arg M θs θ → ArgBelow arg K → M ≤ K → ∀ x y S g₁ g₂ t₁ t₂ n₁ n₂ κ₁ κ₂ S₁ S₂ X Y, ValComplete W x → ValComplete W y →
     ProvT W tr Δ arg M x y S → DerivesT W tr Δ (.vtype g₁ x t₁) n₁ → DerivesT W tr Δ (.vtype g₂ y t₂) n₂ →
-    ViewCertT.OK W tr Δ κ₁ t₁ S₁ → ViewCertT.OK W tr Δ κ₂ t₂ S₂ →
+    ViewCertT.OK W tr Δ κ₁ t₁ S₁ → ViewCertT.OK W tr Δ κ₂ t₂ S₂ → κ₁.NoInst → κ₂.NoInst →
+    κ₁.BindersComplete W → κ₂.BindersComplete W → CertWellLeveled W κ₁ t₁ → CertWellLeveled W κ₂ t₂ →
     Disjoint (tr.supp {n₁}) (tr.supp (S ∪ S₁ ∪ S₂)) → Disjoint (tr.supp {n₂}) (tr.supp (S ∪ S₁ ∪ S₂)) →
+    Disjoint (tr.supp S₁) (tr.supp (S ∪ S₂)) → Disjoint (tr.supp S₂) (tr.supp S) →
     o = ⟨rankTypeCoh, insert n₁ (insert n₂ (S ∪ S₁ ∪ S₂))⟩ →
+    Interp W R Δ κ₁ θs t₁ X → Interp W R Δ κ₂ θ t₂ Y → X = Y
+
+/-- **Inference coherence at instance `o`**: under valuations binding the
+designations, two recorded inferences of one occurrence under linked complete
+captures, the source's denoting at the source valuation, give types meaning
+equally through recorded Π-only certificates. A λ type's two certificates are
+compared fibre by fibre, the fibres being two inferences of the body under the
+captures extended by the certificates' binders. -/
+def InferCohT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (arg : Nat → CVal → Option CVal)
+    (M K : Nat) (θs θ : Valuation V) (o : SupInst) : Prop :=
+  Binds W R Δ arg M θs θ → ArgBelow arg K → M ≤ K →
+  ∀ σ₁ σ₂ e g₁ g₂ t₁ t₂ S n₁ n₂ κ₁ κ₂ S₁ S₂ X Y,
+    (∀ i c, σ₁.cell i = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θs c X) →
+    (∀ i c, σ₂.cell i = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θ c X) →
+    CellsLinkedT W tr Δ arg M (Mentions W e) σ₁ σ₂ S →
+    DerivesT W tr Δ (.infer g₁ σ₁ e t₁) n₁ → DerivesT W tr Δ (.infer g₂ σ₂ e t₂) n₂ →
+    ViewCertT.OK W tr Δ κ₁ t₁ S₁ → ViewCertT.OK W tr Δ κ₂ t₂ S₂ → κ₁.NoInst → κ₂.NoInst →
+    κ₁.BindersComplete W → κ₂.BindersComplete W → CertWellLeveled W κ₁ t₁ → CertWellLeveled W κ₂ t₂ →
+    Disjoint (tr.supp {n₁}) (tr.supp (S ∪ S₁ ∪ S₂)) → Disjoint (tr.supp {n₂}) (tr.supp (S ∪ S₁ ∪ S₂)) →
+    Disjoint (tr.supp S₁) (tr.supp (S ∪ S₂)) → Disjoint (tr.supp S₂) (tr.supp S) →
+    o = ⟨rankInferCoh, insert n₁ (insert n₂ (S ∪ S₁ ∪ S₂))⟩ →
     Interp W R Δ κ₁ θs t₁ X → Interp W R Δ κ₂ θ t₂ Y → X = Y
 
 /-- **Type coherence → body coherence at the link's nodes.** A body coherence
@@ -181,7 +205,17 @@ source valuation, its recorded actual evaluation under linked complete
 captures denoting at the actual valuation, and a recorded infer-only value
 type of the result give equal meanings through certificates of the two types.
 The generic inference and the observation are recorded independently of the
-other evidence. -/
+other evidence, as are the two certificates.
+
+Certificates of λ types are Π certificates (`ViewCert.NoInst`): an
+instantiation certificate means its code through the instantiated code's
+fibre at an argument whose typing it does not record, so coherence through it
+is not covered. The application body returning a closure needs it: its
+generic type is the instantiation of the function's type at the argument,
+and the generic run records only that instantiation, so the type's only
+recorded certificate is an instantiation certificate; recording the
+argument's checking evidence in that certificate, as `ArgCheckedT` does,
+covers it. -/
 def BodyCoherenceT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (arg : Nat → CVal → Option CVal)
     (M K : Nat) (θs θ : Valuation V) (o : SupInst) : Prop :=
   Binds W R Δ arg M θs θ → ArgBelow arg K → M ≤ K →
@@ -191,8 +225,11 @@ def BodyCoherenceT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (arg : Na
     CellsLinkedT W tr Δ arg M (Mentions W b) σg σa S →
     DerivesT W tr Δ (.infer .full σg b bt) ng → DerivesT W tr Δ (.eval σa b r) ne →
     DerivesT W tr Δ (.vtype .io r τ) nv → ViewCertT.OK W tr Δ κbt bt Sbt → ViewCertT.OK W tr Δ κτ τ Sτ →
+    κbt.NoInst → κτ.NoInst → κbt.BindersComplete W → κτ.BindersComplete W → CertWellLeveled W κbt bt →
+    CertWellLeveled W κτ τ →
     Disjoint (tr.supp {ng}) (tr.supp (insert ne (insert nv (S ∪ Sbt ∪ Sτ)))) →
     Disjoint (tr.supp {nv}) (tr.supp (S ∪ Sbt ∪ Sτ)) →
+    Disjoint (tr.supp Sbt) (tr.supp (S ∪ Sτ)) → Disjoint (tr.supp Sτ) (tr.supp S) →
     o = ⟨rankBody, insert ng (insert ne (insert nv (S ∪ Sbt ∪ Sτ)))⟩ →
     Interp W R Δ κbt θs bt X → Interp W R Δ κτ θ τ Y → X = Y
 
@@ -201,6 +238,7 @@ structure FragAll (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (arg : Nat
     (M K : Nat) (cert : CVal → Prop) (θs θ : Valuation V) (o : SupInst) : Prop where
   interp : ProvInterpT W R Δ tr arg M θs θ o
   typeCoh : TypeCohT W R Δ tr arg M K θs θ o
+  inferCoh : InferCohT W R Δ tr arg M K θs θ o
   body : BodyCoherenceT W R Δ tr arg M K θs θ o
   conv : ConvInterpT W R Δ tr θ cert o
   convSource : ConvInterpT W R Δ tr θs cert o
