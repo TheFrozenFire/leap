@@ -123,6 +123,26 @@ theorem Pkg.calls_ihValues (reads : ∀ J ∈ Pkg.phases b, PhaseSyntaxReads E J
       rw [hC, Option.getD_some]
       exact hval C hC
 
+/-- **A generated computation rule is closed**: its right-hand side has no free local. -/
+theorem Pkg.rule_closed (reads : ∀ J ∈ Pkg.phases b, PhaseSyntaxReads E J) (consts : PackageConstantsRead E b)
+    {k : Nat} {ctor : Constructor} {view : ConstructorView} {m : Minor}
+    (hc : b.block.constructors[k]? = some ctor) (hv : b.generation.checked.views[k]? = some view)
+    (hm : b.generation.minors[k]? = some m) : (Pkg.rule b ctor m).rhs.hasFvar = false := by
+  obtain ⟨hfields, -, -, -, -⟩ := Pkg.minorChecked hc hv hm
+  have htele : GoodTele E [] (Pkg.prefixLocals b ++ m.fields) := by
+    refine goodTele_append (Pkg.prefix_good reads consts) ?_
+    rw [hfields]
+    refine (Pkg.view_good reads hc hv).2.1.mono fun y hy => ?_
+    simp only [List.nil_append, Pkg.prefixLocals, List.map_append, List.mem_append]
+    exact Or.inl (Or.inl hy)
+  have hgood : Good E [] (Pkg.rule b ctor m).rhs := by
+    rw [Pkg.rule_rhs]
+    exact good_bindLambda _ _ htele (by simpa using Pkg.ruleBody_good reads consts hc hv hm)
+  exact hasFvar_false_of_mentions _ fun y => by
+    cases h : mentionsLocal y (Pkg.rule b ctor m).rhs
+    · rfl
+    · exact absurd (hgood.2.2 y h) (by simp)
+
 /-- **The generated computation rule reads as its ι residue.** Member `c`'s constructor `j` has a block position `k` and minor premise `m`; the generated rule's right-hand side is closed and reads as a term which, applied to a prefix fitting the recursors' prefix and fields fitting the constructor's stored fields, is the constructor's minor applied to the fields and the induction hypotheses of the hole-shaped fields. -/
 theorem Pkg.generatedRule_reads (reads : ∀ J ∈ Pkg.phases b, PhaseSyntaxReads E J)
     (consts : PackageConstantsRead E b) (hcl : ∀ n ψ, Term.Closed (acval n ψ))
@@ -149,21 +169,7 @@ theorem Pkg.generatedRule_reads (reads : ∀ J ∈ Pkg.phases b, PhaseSyntaxRead
     rw [List.length_zip, ← h2, Nat.min_self] at h1
     exact ⟨_, List.getElem?_eq_getElem (by omega)⟩
   obtain ⟨hfields, -, -, -, -⟩ := Pkg.minorChecked hc hv hm
-  -- the rule is closed
-  have htele : GoodTele E [] (Pkg.prefixLocals b ++ m.fields) := by
-    refine goodTele_append (Pkg.prefix_good reads consts) ?_
-    rw [hfields]
-    refine (Pkg.view_good reads hc hv).2.1.mono fun y hy => ?_
-    simp only [List.nil_append, Pkg.prefixLocals, List.map_append, List.mem_append]
-    exact Or.inl (Or.inl hy)
-  have hgood : Good E [] (Pkg.rule b ctor m).rhs := by
-    rw [Pkg.rule_rhs]
-    exact good_bindLambda _ _ htele (by simpa using Pkg.ruleBody_good reads consts hc hv hm)
-  have hclosed : (Pkg.rule b ctor m).rhs.hasFvar = false :=
-    hasFvar_false_of_mentions _ fun y => by
-      cases h : mentionsLocal y (Pkg.rule b ctor m).rhs
-      · rfl
-      · exact absurd (hgood.2.2 y h) (by simp)
+  have hclosed := Pkg.rule_closed reads consts hc hv hm
   obtain ⟨B, hB, hrhs⟩ := Pkg.rule_rhs_reads (acval := acval) reads consts hc hv hm ψ
   rw [rename_closed _ _ hclosed] at hrhs
   refine ⟨k, m, hc, hm, hclosed, _, hrhs, fun ρ xs fs hxs hfs => ?_⟩
