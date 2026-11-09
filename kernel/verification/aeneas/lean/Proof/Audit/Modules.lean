@@ -1148,6 +1148,7 @@ import Proof.Reader.EvaluatorEntry
 import Proof.Reader.ExprAllocation
 import Proof.Reader.ExprConstants
 import Proof.Reader.ExprConstructors
+import Proof.Reader.ExprReachability
 import Proof.Reader.ExprRecords
 import Proof.Reader.FastComposition
 import Proof.Reader.FastCursor
@@ -1237,6 +1238,7 @@ import Proof.Reader.SwarValue
 import Proof.Reader.TableLookups
 import Proof.Reader.TableUpdates
 import Proof.Reader.Tables
+import Proof.Reader.TermReachability
 import Proof.Reader.Utf8
 import Proof.Spec.History
 import Proof.Spec.Public
