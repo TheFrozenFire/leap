@@ -1414,12 +1414,14 @@ import Proof.Spec.HistoryModelProperties
 import Proof.Spec.HistorySupport
 import Proof.Spec.NestedBlockFixedPoint
 import Proof.Spec.NestedBlockStatements
+import Proof.Spec.NestedRestorationDenotation
 import Proof.Spec.OpeningsAgree
 import Proof.Spec.Public
 import Proof.Spec.QuotientModel
 import Proof.Spec.QuotientReading
 import Proof.Spec.Read
 import Proof.Spec.Records
+import Proof.Spec.RecursorFires
 import Proof.Spec.RecursorIota
 import Proof.Spec.SupportAgreement
 import Proof.Spec.SupportInterface
