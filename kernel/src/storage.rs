@@ -7,19 +7,21 @@
 //! Maps compare complete keys after probing and overlays shadow base entries,
 //! including deletions. Hashes affect lookup speed, never key equality.
 //!
-//! Bulk I/O, page initialization and lookup are the opaque storage boundary
-//! for Aeneas. The checking algorithms above this interface use ordinary loops
-//! and the same terms as an eagerly decoded store.
-use crate::flat::Image;
+//! Packed-page decoding and cache initialization form the opaque checking-path
+//! boundary for Aeneas: `packed::Pages<T>` denotes a fixed sequence and `get(i)`
+//! returns its ith value. Base selection, overlay reads and table probing are
+//! translated. Whole-map enumeration is an opaque trusted-producer operation.
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::{
     borrow::Borrow,
     hash::Hash,
     ops::Index,
-    sync::{Arc, OnceLock},
+    sync::Arc,
 };
-
-const PAGE: usize = 256;
+#[path = "storage/packed.rs"]
+pub(crate) mod packed;
+#[path = "storage/producer.rs"]
+mod producer;
 
 pub struct Base<T> {
     values: Vec<T>,
@@ -27,11 +29,9 @@ pub struct Base<T> {
     flat: Option<Flat<T>>,
 }
 struct Flat<T> {
-    image: Arc<Image>,
     prefix_len: usize,
     tail: Vec<T>,
-    pages: Box<[OnceLock<Box<[T]>>]>,
-    decode: fn(&Image, usize) -> T,
+    pages: packed::Pages<T>,
 }
 impl<T> Default for Base<T> {
     fn default() -> Self {
@@ -46,16 +46,14 @@ impl<T> Base<T> {
             flat: None,
         }
     }
-    pub fn flat(image: Arc<Image>, len: usize, decode: fn(&Image, usize) -> T) -> Self {
+    pub(crate) fn from_packed(len: usize, pages: packed::Pages<T>) -> Self {
         Self {
             values: Vec::new(),
             len,
             flat: Some(Flat {
-                image,
                 prefix_len: len,
                 tail: Vec::new(),
-                decode,
-                pages: (0..len.div_ceil(PAGE)).map(|_| OnceLock::new()).collect(),
+                pages,
             }),
         }
     }
@@ -88,20 +86,7 @@ impl<T> Base<T> {
     fn get_packed(&self, i: usize) -> Option<&T> {
         let flat = self.flat.as_ref()?;
         if i >= flat.prefix_len { return flat.tail.get(i - flat.prefix_len); }
-        let page = i / PAGE;
-        let values = flat.pages[page].get_or_init(|| self.decode_page(page));
-        Some(&values[i % PAGE])
-    }
-    #[cold]
-    fn decode_page(&self, page: usize) -> Box<[T]> {
-        let flat = self.flat.as_ref().expect("flat prefix");
-        let start = page * PAGE;
-        let end = (start + PAGE).min(flat.prefix_len);
-        let mut values = Vec::with_capacity(end - start);
-        for j in start..end {
-            values.push((flat.decode)(&flat.image, j));
-        }
-        values.into_boxed_slice()
+        Some(flat.pages.get(i))
     }
     pub fn capacity(&self) -> usize {
         match &self.flat {
@@ -127,7 +112,10 @@ impl<T> Base<T> {
         else { values.append(tail); }
     }
     pub fn can_rewind(&self, n: usize) -> bool {
-        self.flat.as_ref().is_none_or(|flat| n >= flat.prefix_len)
+        match &self.flat {
+            None => true,
+            Some(flat) => n >= flat.prefix_len,
+        }
     }
     pub fn truncate(&mut self, n: usize) {
         match &mut self.flat {
@@ -151,7 +139,7 @@ impl<T> Base<T> {
     pub fn decoded_pages(&self) -> usize {
         self.flat
             .as_ref()
-            .map_or(0, |f| f.pages.iter().filter(|p| p.get().is_some()).count())
+            .map_or(0, |f| f.pages.decoded_pages())
     }
     #[cfg(test)]
     pub fn as_ptr(&self) -> *const T {
@@ -298,10 +286,13 @@ pub(crate) enum VacantEntry<'a, K, V> {
     Overlay(&'a mut Map<K, V>, K),
 }
 impl<K: Hash + Eq + StableHash + Clone, V> VacantEntry<'_, K, V> {
-    pub fn key(&self) -> &K {
+    pub fn with_key(self) -> (K, Self) {
         match self {
-            Self::Local(entry) => entry.key(),
-            Self::Overlay(_, key) => key,
+            Self::Local(entry) => {
+                let key = entry.key().clone();
+                (key, Self::Local(entry))
+            }
+            Self::Overlay(map, key) => (key.clone(), Self::Overlay(map, key)),
         }
     }
     pub fn insert(self, value: V) {
@@ -473,21 +464,7 @@ impl<K: Hash + Eq + StableHash, V> Map<K, V> {
         }
         self.len = undo.len;
     }
-    /// Enumerating the whole map is a producer operation, not a loading step.
-    pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
-        let mut entries = Vec::with_capacity(self.len());
-        if let Some(flat) = &self.flat {
-            for (k, v) in flat.entries.iter() {
-                if !self.local.contains_key(k) && !self.removed.contains(k) {
-                    entries.push((k, v));
-                }
-            }
-        }
-        for (k, v) in &self.local {
-            entries.push((k, v));
-        }
-        entries.into_iter()
-    }
+
 }
 impl<K: Hash + Eq + StableHash, Q: Hash + Eq + StableHash + ?Sized, V> Index<&Q> for Map<K, V>
 where

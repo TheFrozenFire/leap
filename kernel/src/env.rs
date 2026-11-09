@@ -144,7 +144,7 @@ impl Environment {
             crate::storage::Entry::Occupied(found) => return found,
             crate::storage::Entry::Vacant(entry) => entry,
         };
-        let key = entry.key().clone();
+        let (key, entry) = entry.with_key();
         let (pre, part) = match &key {
             NameKey::Root => return 0,
             NameKey::Str(pre, part) => (

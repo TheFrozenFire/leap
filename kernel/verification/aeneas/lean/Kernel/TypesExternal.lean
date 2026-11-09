@@ -67,3 +67,10 @@ axiom std.sync.mpsc.SyncSender (T : Type _) : Type
 /-- A token for a OnceLock cell. The extracted API erases cell identity and interior updates; this type deliberately records no cache value. The program-specific coherence obligation is `LibraryModel.CacheCoherent`. -/
 @[rust_type "std::sync::once_lock::OnceLock"]
 def std.sync.once_lock.OnceLock (T : Type _) : Type := Unit
+
+/-- The fixed semantic sequence represented by a trusted packed base. The Rust
+page cache, image ownership and decoder function pointer are erased. Establishing
+that the safe Rust decoder implements this sequence is a storage-refinement
+obligation, independent of declaration checking. -/
+@[rust_type "leap_kernel::storage::packed::Pages"]
+def Kernel.storage.packed.Pages (T : Type _) : Type _ := List T
