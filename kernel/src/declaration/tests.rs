@@ -448,3 +448,320 @@ fn nested_inductives_retain_auxiliary_recursors() {
         ));
     }
 }
+
+fn unchanged(input: &Input) -> (usize, usize, usize, usize) {
+    (
+        input.count,
+        input.env.decls.len(),
+        input.t.nodes.len(),
+        input.t.u.levels.len(),
+    )
+}
+
+#[test]
+fn identical_plain_declarations_are_noops_and_conflicts_fail() {
+    for kind in 0..4 {
+        let mut i = input();
+        i.read(PREFIX.as_bytes(), None).unwrap();
+        let declaration = match kind {
+            0 => Declaration::Axiom {
+                signature: signature(&i, 1),
+                unsafe_: false,
+            },
+            1 => Declaration::Definition {
+                signature: signature(&i, 1),
+                value: expr(&i, 0),
+                hints: Hints::Regular(4),
+                safety: Safety::Safe,
+            },
+            2 => Declaration::Opaque {
+                signature: signature(&i, 1),
+                value: expr(&i, 0),
+                unsafe_: false,
+            },
+            _ => Declaration::Theorem {
+                signature: signature(&i, 5),
+                value: expr(&i, 7),
+            },
+        };
+        i.declare(declaration.clone()).unwrap();
+        // Both queued candidates and accepted entries have the same identity.
+        let state = unchanged(&i);
+        i.declare(declaration.clone()).unwrap();
+        assert_eq!(unchanged(&i), state);
+        i.flush().unwrap();
+        let state = unchanged(&i);
+        i.declare(declaration.clone()).unwrap();
+        assert_eq!(unchanged(&i), state);
+        let mut bad = declaration;
+        match &mut bad {
+            Declaration::Axiom { signature, .. } => signature.ty = expr(&i, 0),
+            Declaration::Definition { value, .. }
+            | Declaration::Opaque { value, .. }
+            | Declaration::Theorem { value, .. } => *value = expr(&i, 1),
+            _ => unreachable!(),
+        }
+        assert!(i.declare(bad).is_err());
+        assert_eq!(unchanged(&i), state);
+    }
+}
+
+#[test]
+fn identical_block_is_noop_and_every_source_field_is_compared() {
+    for change in 0..13 {
+        let mut i = input();
+        let (block, _, _, _, _) = nat_block(&mut i);
+        i.declare(Declaration::Inductive(block.clone())).unwrap();
+        i.flush().unwrap();
+        let state = unchanged(&i);
+        i.declare(Declaration::Inductive(block.clone())).unwrap();
+        assert_eq!(unchanged(&i), state);
+        let mut bad = block;
+        match change {
+            0 => bad.params += 1,
+            1 => bad.types[0].indices += 1,
+            2 => bad.types[0].constructors.reverse(),
+            3 => bad.types[0].constructors[0].signature.ty = bad.types[0].signature.ty,
+            4 => bad.types[0].constructors[0].fields += 1,
+            5 => bad.types[0].constructors[0].unsafe_ = true,
+            6 => bad.types[0].recursive = false,
+            7 => bad.types[0].reflexive = true,
+            8 => bad.types[0].nested += 1,
+            9 => bad.types[0].unsafe_ = true,
+            10 => bad.types[0].constructors.pop().map(|_| ()).unwrap(),
+            11 => {
+                let name = bad.types[0].signature.name;
+                bad.types[0].signature.params.push(name);
+            }
+            _ => {
+                let mut extra = bad.types[0].clone();
+                extra.signature.name = i.env.name("Other");
+                bad.types.push(extra);
+            }
+        }
+        let before = unchanged(&i);
+        assert!(
+            i.declare(Declaration::Inductive(bad)).is_err(),
+            "case {change}"
+        );
+        assert_eq!(unchanged(&i), before);
+    }
+}
+
+#[test]
+fn partially_present_block_is_rejected_without_installing_the_rest() {
+    let mut i = input();
+    let (block, n, z, _, _) = nat_block(&mut i);
+    i.declare(Declaration::Axiom {
+        signature: block.types[0].signature.clone(),
+        unsafe_: false,
+    })
+    .unwrap();
+    i.flush().unwrap();
+    let state = unchanged(&i);
+    assert!(
+        i.declare(Declaration::Inductive(block))
+            .unwrap_err()
+            .to_string()
+            .contains("partially present")
+    );
+    assert_eq!(unchanged(&i), state);
+    assert!(i.env.get(n).is_ok() && i.env.get(z).is_err());
+}
+
+#[test]
+fn ndjson_still_rejects_identical_duplicates() {
+    let mut i = input();
+    i.read(PREFIX.as_bytes(), None).unwrap();
+    let declaration = r#"{"axiom":{"name":1,"levelParams":[],"type":1,"isUnsafe":false}}"#;
+    let mut doc = Document::default();
+    i.record(doc.parse(declaration).unwrap()).unwrap();
+    i.flush().unwrap();
+    assert!(
+        i.record(doc.parse(declaration).unwrap())
+            .unwrap_err()
+            .to_string()
+            .contains("duplicate declaration")
+    );
+}
+
+#[test]
+fn snapshot_duplicate_comparison_walks_unshared_terms_and_retains_erased_source() {
+    use std::{
+        fs,
+        sync::atomic::{AtomicUsize, Ordering},
+    };
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "typed-identity-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("export.ndjson");
+    fs::write(&path, b"identity fixture").unwrap();
+    let mut i = input();
+    i.read_trusted(PREFIX.as_bytes(), None).unwrap();
+    for record in [r#"{"thm":{"name":1,"levelParams":[],"type":5,"value":7,"all":[1]}}"#] {
+        let source = format!("{{\"meta\":{{\"format\":{{\"version\":\"3.1.0\"}}}}}}\n{record}\n");
+        i.read_trusted(source.as_bytes(), None).unwrap();
+    }
+    let f = i.env.name("F");
+    let a = i.env.name("A");
+    let o = i.env.name("O");
+    i.declare(Declaration::Definition {
+        signature: sig(f, &[], expr(&i, 5)),
+        value: expr(&i, 7),
+        hints: Hints::Abbrev,
+        safety: Safety::Safe,
+    })
+    .unwrap();
+    i.declare(Declaration::Axiom {
+        signature: sig(a, &[], expr(&i, 1)),
+        unsafe_: false,
+    })
+    .unwrap();
+    i.declare(Declaration::Opaque {
+        signature: sig(o, &[], expr(&i, 1)),
+        value: expr(&i, 0),
+        unsafe_: false,
+    })
+    .unwrap();
+    let (block, _, _, _, _) = nat_block(&mut i);
+    i.declare(Declaration::Inductive(block.clone())).unwrap();
+    i.flush().unwrap();
+    crate::snapshot::write(&i, &path).unwrap();
+    let mut loaded = crate::snapshot::load(&path, NonZeroUsize::MIN).unwrap();
+    assert_eq!(loaded.env.name("D"), i.env.name("D"));
+    let b0 = loaded.t.node(Node::Bound(0));
+    let prop = loaded.t.node(Node::Sort(0));
+    let body = loaded.t.node(Node::Lam(b0, b0));
+    let value = loaded.t.node(Node::Lam(prop, body));
+    let b1 = loaded.t.node(Node::Bound(1));
+    let ty = loaded.t.node(Node::Pi(b0, b1));
+    let ty = loaded.t.node(Node::Pi(prop, ty));
+    assert_ne!(
+        ty,
+        expr(&i, 5),
+        "imported compound nodes have no interner hints"
+    );
+    let name = loaded.env.name("D");
+    let state = unchanged(&loaded);
+    loaded
+        .declare(Declaration::Theorem {
+            signature: sig(name, &[], ty),
+            value,
+        })
+        .unwrap();
+    assert_eq!(unchanged(&loaded), state);
+    loaded.declare(Declaration::Inductive(block)).unwrap();
+    loaded
+        .declare(Declaration::Definition {
+            signature: sig(f, &[], ty),
+            value,
+            hints: Hints::Abbrev,
+            safety: Safety::Safe,
+        })
+        .unwrap();
+    loaded
+        .declare(Declaration::Axiom {
+            signature: sig(a, &[], expr(&i, 1)),
+            unsafe_: false,
+        })
+        .unwrap();
+    loaded
+        .declare(Declaration::Opaque {
+            signature: sig(o, &[], expr(&i, 1)),
+            value: prop,
+            unsafe_: false,
+        })
+        .unwrap();
+    assert_eq!(unchanged(&loaded), state);
+    assert!(
+        loaded
+            .declare(Declaration::Opaque {
+                signature: sig(name, &[], ty),
+                value,
+                unsafe_: false
+            })
+            .is_err(),
+        "theorem and opaque are different kinds"
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn duplicate_identity_includes_hints_safety_parameter_order_and_kind() {
+    for case in 0..6 {
+        let mut i = input();
+        let n = i.env.name("D");
+        let u = i.env.name("u");
+        let v = i.env.name("v");
+        let one = i.t.succ(0);
+        let ty = i.t.node(Node::Sort(one));
+        let value = i.t.node(Node::Sort(0));
+        let signature = sig(n, &[u, v], ty);
+        let original = Declaration::Definition {
+            signature: signature.clone(),
+            value,
+            hints: Hints::Regular(4),
+            safety: Safety::Safe,
+        };
+        i.declare(original.clone()).unwrap();
+        i.flush().unwrap();
+        let mut candidate = original;
+        if let Declaration::Definition {
+            signature,
+            hints,
+            safety,
+            ..
+        } = &mut candidate
+        {
+            match case {
+                0 => *hints = Hints::Abbrev,
+                1 => *safety = Safety::Unsafe,
+                2 => *safety = Safety::Partial,
+                3 => signature.params.reverse(),
+                4 => signature.ty = value,
+                _ => {}
+            }
+        }
+        if case == 5 {
+            candidate = Declaration::Axiom {
+                signature,
+                unsafe_: false,
+            };
+        }
+        let state = unchanged(&i);
+        assert!(i.declare(candidate).is_err(), "case {case}");
+        assert_eq!(unchanged(&i), state);
+    }
+}
+
+#[test]
+fn separately_existing_types_cannot_be_redeclared_as_a_mutual_group() {
+    let mut i = input();
+    let (a, _, _, _, _) = nat_block(&mut i);
+    let mut b = a.clone();
+    let n = i.env.name("M");
+    let nt = i.t.constant(n, &[]);
+    let st = i.t.node(Node::Pi(nt, nt));
+    b.types[0].signature.name = n;
+    b.types[0].constructors[0].signature.name = i.env.str_name(n, "z");
+    b.types[0].constructors[0].signature.ty = nt;
+    b.types[0].constructors[1].signature.name = i.env.str_name(n, "s");
+    b.types[0].constructors[1].signature.ty = st;
+    i.declare(Declaration::Inductive(a.clone())).unwrap();
+    i.declare(Declaration::Inductive(b.clone())).unwrap();
+    i.flush().unwrap();
+    let mut group = a;
+    group.types.extend(b.types);
+    let state = unchanged(&i);
+    assert!(
+        i.declare(Declaration::Inductive(group))
+            .unwrap_err()
+            .to_string()
+            .contains("metadata")
+    );
+    assert_eq!(unchanged(&i), state);
+}
