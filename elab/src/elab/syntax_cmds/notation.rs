@@ -226,8 +226,9 @@ fn unexpander<H: Host>(h: &mut H, kind: Kind, pat: &Stx, qrhs: &Stx, out: &mut O
     let mut q = Q { h: &mut *h };
     let f = q.fresh_pub("f");
     let f_id = Stx::Ident(Info::None, (0, 0), f);
-    let ident_kind = q.h.st().names.of("ident");
-    let lhs = antiquot(q.h, ident_kind, false, f_id);
+    // `$f:ident`, its kind named.
+    let (nesting, spec) = (null(q.h, vec![]), node(q.h, "antiquotName", vec![atom(":"), atom("ident")]));
+    let lhs = node(q.h, "ident.antiquot", vec![atom("$"), nesting, f_id, spec]);
     let lhs = if args.is_empty() {
         lhs
     } else {
