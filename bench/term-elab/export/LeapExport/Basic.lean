@@ -563,6 +563,30 @@ unsafe def visibilityLineImpl (env : Environment) (i : Nat) : IO String := do
 @[implemented_by visibilityLineImpl]
 opaque visibilityLine (env : Environment) (i : Nat) : IO String
 
+/-- A function's `WF.EqnInfo` as record 36: its name, universe parameters, the type and the value (the definition
+after `cleanPreDef`, its recursive calls to the functions of its clique), the clique's names, the name of the
+non-recursive definition, and the fixed parameters: their number, each function's map from its parameters to the
+fixed ones (an index plus one, 0 for a varying parameter), and the dependencies among them. -/
+def dumpWfEqnInfo (info : Elab.WF.EqnInfo) : M Unit := do
+  let name ← dumpName info.declName
+  let lps ← info.levelParams.toArray.mapM dumpName
+  let ty ← dumpExpr info.type
+  let v ← dumpExpr info.value
+  let decls ← info.declNames.mapM dumpName
+  let nonRec ← dumpName info.declNameNonRec
+  let ps := info.fixedParamPerms
+  let mut b := Binary.nats (Binary.nat (Binary.nat (Binary.nats (Binary.nat (Binary.tag 36) name) lps) ty) v) decls
+  b := Binary.nat (Binary.nat b nonRec) ps.numFixed
+  b := Binary.nat b ps.perms.size
+  for perm in ps.perms do
+    b := Binary.nats b (perm.map fun | some k => k + 1 | none => 0)
+  b := Binary.nat b ps.revDeps.size
+  for ds in ps.revDeps do
+    b := Binary.nat b ds.size
+    for d in ds do
+      b := Binary.nats b d
+  (← IO.getStdout).write b
+
 /--
 Exports the constants of each module of `env`'s import closure to its own file in `dir`, `i.bin` for the
 `i`-th module in import order (whose names `modules.txt` lists and whose direct imports `imports.txt` lists by
@@ -587,7 +611,9 @@ public def dumpModules (env : Environment) (dir : System.FilePath) (only? : Opti
     h.putStrLn (← visibilityLine env i)
   M.run env do
     let _ ← initState env cliOptions
-    modify fun st => { st with binary := true }
+    -- The environment holds every constant, unsafe ones too (`implemented_by` targets, `unsafe def`s, the
+    -- `_unsafe_rec` copies of `partial` definitions).
+    modify fun st => { st with binary := true, exportUnsafe := true }
     for i in [0:modules.size] do
       if only?.any (!·.contains modules[i]!) then continue
       modify fun st => { st with
@@ -597,5 +623,10 @@ public def dumpModules (env : Environment) (dir : System.FilePath) (only? : Opti
       IO.withStdout (.ofHandle h) do
         for c in env.header.moduleData[i]!.constNames do
           dumpConstant c
+        -- After the constants, the equation information of each function defined by well-founded recursion
+        -- (`WF.eqnInfoExt`): the definition its equation lemmas are stated from.
+        for c in env.header.moduleData[i]!.constNames do
+          if let some info := Elab.WF.eqnInfoExt.find? env c then
+            dumpWfEqnInfo info
 
 end LeapExport

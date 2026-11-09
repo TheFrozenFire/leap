@@ -7,11 +7,14 @@ use crate::{
     term::*,
 };
 pub fn add(input: &mut Input, v: Value<'_>) -> Result<()> {
-    input.checks = crate::nbe::Store::default();
     exactly(v, &["name", "levelParams", "type", "kind"])?;
     let kind = v.field("kind")?.as_str()?;
     let kind = &*kind;
     let d = input.base_decl(v, Kind::Quot(kind.into()))?;
+    declare(input, d, kind)
+}
+pub(crate) fn declare(input: &mut Input, d: Decl, kind: &str) -> Result<()> {
+    input.checks = crate::nbe::Store::default();
     let expected = match kind {
         "type" => "Quot",
         "ctor" => "Quot.mk",
