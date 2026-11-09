@@ -1,4 +1,5 @@
 import Proof.Spec.BlockRecursorAssembly
+import Proof.Spec.BlockRecursorMatching
 
 open ConLeche ConLeche.SetTheory ConLeche.SetModel
 
