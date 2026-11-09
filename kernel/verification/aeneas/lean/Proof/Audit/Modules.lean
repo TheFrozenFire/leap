@@ -88,6 +88,7 @@ import Proof.Inductive.GenerateNestedInstallation
 import Proof.Inductive.GeneratedKLike
 import Proof.Inductive.GeneratedPackageMetadata
 import Proof.Inductive.GeneratedRuleCertificates
+import Proof.Inductive.GeneratedTemplateIntegration
 import Proof.Inductive.GenerationConstructorMetadata
 import Proof.Inductive.GenerationDeclarations
 import Proof.Inductive.GenerationFreshNames
@@ -1008,7 +1009,7 @@ import Proof.Nbe.Reads
 import Proof.Nbe.Realize
 import Proof.Nbe.Rebuild
 import Proof.Nbe.RecursorOwners
-import Proof.Nbe.RecursorRulesTyped
+import Proof.Nbe.RecursorRuleTyping
 import Proof.Nbe.Reduction
 import Proof.Nbe.ReductionChoice
 import Proof.Nbe.ReductionClosedMemo

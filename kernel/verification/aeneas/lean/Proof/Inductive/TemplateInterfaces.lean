@@ -2,7 +2,7 @@ import Proof.Inductive.CheckingInterpretation
 import Proof.Nbe.StoredSyntax
 import Proof.Nbe.SemanticInst
 import Proof.Nbe.ValidatedSignatures
-import Proof.Nbe.RecursorRulesTyped
+import Proof.Nbe.RecursorRuleTyping
 import Proof.Nbe.NativeStepsTyped
 import Proof.Nbe.QuotSignatures
 
