@@ -56,11 +56,11 @@ use std::sync::{Arc, Mutex};
 /// The CPU seconds one declaration's check may take. Every declaration that passes takes far less.
 const BUDGET_SECS: u64 = 120;
 /// `/proc` reports CPU time in these ticks per second on Linux.
-pub(crate) const TICKS_PER_SEC: u64 = 100;
+const TICKS_PER_SEC: u64 = 100;
 const NONE: usize = usize::MAX;
 
 /// The process's CPU time in ticks (`utime + stime` of `/proc/self/stat`).
-pub(crate) fn cpu_ticks() -> u64 {
+fn cpu_ticks() -> u64 {
     let stat = std::fs::read_to_string("/proc/self/stat").expect("/proc/self/stat");
     let fields: Vec<&str> = stat[stat.rfind(')').expect("stat") + 2..].split(' ').collect();
     // Fields 14 and 15 of the line, counted from the state, the third.
@@ -366,7 +366,7 @@ fn replay_records(recs: &[Value], index: u64) -> Result<(String, HashMap<String,
     Ok((out, params))
 }
 
-pub(crate) fn feed(input: &mut Input, records: &str) -> Result<(), String> {
+fn feed(input: &mut Input, records: &str) -> Result<(), String> {
     let text = format!("{META}{records}");
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| input.read(text.as_bytes(), None)))
         .map_err(|_| "kernel panic".to_string())?

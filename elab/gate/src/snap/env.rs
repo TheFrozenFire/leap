@@ -1,5 +1,5 @@
 //! Snapshot of the environment: names, their interning tables, and the declarations.
-use super::{Decl, Environment, Hints, Kind, NameKey, Rule};
+use super::{Decl, Environment, Hints, Identity, Kind, NameKey, Rule};
 use crate::snapshot::{Rd, Snap, W};
 
 impl Snap for NameKey {
@@ -120,6 +120,52 @@ impl Snap for Kind {
     }
 }
 
+impl Snap for Identity {
+    fn put(&self, w: &mut W) {
+        match self {
+            Identity::Body { value, theorem } => {
+                0u8.put(w);
+                (*value, *theorem).put(w);
+            }
+            Identity::Inductive { params, indices, ctors, all, nested, recursive, reflexive, unsafe_ } => {
+                1u8.put(w);
+                (*params, *indices).put(w);
+                ctors.put(w);
+                all.put(w);
+                (*nested, *recursive, *reflexive).put(w);
+                unsafe_.put(w);
+            }
+            Identity::Constructor { induct, params, fields, unsafe_ } => {
+                2u8.put(w);
+                (*induct, *params, *fields).put(w);
+                unsafe_.put(w);
+            }
+        }
+    }
+    fn get(r: &mut Rd) -> Self {
+        match u8::get(r) {
+            0 => {
+                let (value, theorem) = Snap::get(r);
+                Identity::Body { value, theorem }
+            }
+            1 => {
+                let (params, indices) = Snap::get(r);
+                let ctors = Snap::get(r);
+                let all = Snap::get(r);
+                let (nested, recursive, reflexive) = Snap::get(r);
+                let unsafe_ = Snap::get(r);
+                Identity::Inductive { params, indices, ctors, all, nested, recursive, reflexive, unsafe_ }
+            }
+            2 => {
+                let (induct, params, fields) = Snap::get(r);
+                let unsafe_ = Snap::get(r);
+                Identity::Constructor { induct, params, fields, unsafe_ }
+            }
+            _ => panic!("invalid declaration identity"),
+        }
+    }
+}
+
 impl Snap for Decl {
     fn put(&self, w: &mut W) {
         self.name.put(w);
@@ -127,6 +173,7 @@ impl Snap for Decl {
         self.ty.put(w);
         self.kind.put(w);
         (self.unsafe_, self.partial).put(w);
+        self.identity.put(w);
     }
     fn get(r: &mut Rd) -> Self {
         let name = Snap::get(r);
@@ -134,7 +181,8 @@ impl Snap for Decl {
         let ty = Snap::get(r);
         let kind = Snap::get(r);
         let (unsafe_, partial) = Snap::get(r);
-        Decl { name, params, ty, kind, unsafe_, partial }
+        let identity = Snap::get(r);
+        Decl { name, params, ty, kind, unsafe_, partial, identity }
     }
 }
 
