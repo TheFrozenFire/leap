@@ -77,7 +77,7 @@ theorem toForOf {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es scs
     RepL (Δ.forOfCtx x (L x) ts) L Es scs s st := by
   refine ⟨h.realmWorld, h.world, h.realm, h.keeps, h.realm_s₀, h.fresh, h.menv, h.chain.changeFn rfl fun _ => rfl,
     h.nodup, h.oks, fun y hy ho => ?_, h.distinct, fun p hp => ?_, fun p hp => ?_, fun y hy => ?_, fun r hr => ?_,
-    fun y hy m hm => ?_, h.protos⟩
+    fun y hy m hm => ?_, h.protos, h.host⟩
   rotate_left 3
   · obtain ⟨n1, n2⟩ := h.nest y hy
     refine ⟨fun m hm => ?_, n2⟩
@@ -120,7 +120,7 @@ theorem ofForOf {Es : List EnvLoc} {scs : List (Scope ν)} {x : ν} {l : Loc} {t
     fun y hy ho => ?_, h.distinct, fun p hp => h.pins p (List.mem_cons_of_mem _ hp),
     fun p hp => h.temps p (List.mem_append_right _ hp),
     h.nest.transport (fun x hx ho => ⟨hx, ho, rfl, rfl⟩) rfl rfl rfl fun p hp => List.mem_append_right _ hp,
-    fun r hr => ?_, fun y hy m hm => ?_, h.protos⟩,
+    fun r hr => ?_, fun y hy m hm => ?_, h.protos, h.host⟩,
     h.pins _ (List.mem_cons_self ..), fun p hp => h.temps p (List.mem_append_left _ hp)⟩
   rotate_left
   · obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := h.recv r hr
@@ -146,7 +146,8 @@ theorem setOther {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es sc
     (htmp : ∀ p ∈ Δ.temps, p.1 ≠ it) (hs₀ : Δ.s₀.objs.size ≤ it)
     (hrec : ∀ fs, st.obj? it ≠ some (recordObject st.intrinsics.objectPrototype fs))
     (hrv : ∀ r, Δ.recv = some r → L r ≠ it) (hin : ∀ x, LiveR Δ scs x → it ∉ (Vars.val s x).fieldLocs st (L x))
-    (harr : ∀ o, st.obj? it = some o → ∀ n, o.kind ≠ .array n true) :
+    (harr : ∀ o, st.obj? it = some o → ∀ n, o.kind ≠ .array n true)
+    (hhost : st'.host = st.host) :
     RepL Δ L Es scs s st' := by
   have henv : ∀ e, st'.env? e = st.env? e := fun e => by simp [State.env?, he]
   have hrealm := h.realm_s₀.objs_size
@@ -180,7 +181,8 @@ theorem setOther {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es sc
       fun l hl => ?_, fun e he' => (henv e).trans (h.realm.env e he'), hint.trans h.realm.intrinsics,
       hglob.trans h.realm.globalEnv⟩, ?_, h.realm_s₀, h.fresh, h.menv,
     h.chain.extend fun e _ => henv e, h.nodup, h.oks, fun x hx ho => ?_, h.distinct, h.pins, fun p hp => ?_,
-    h.nest.of_objs fun x hx => ?_, fun r hr => ?_, fun x hx m hm => ?_, fun p hp hx fs hfs => ?_⟩
+    h.nest.of_objs fun x hx => ?_, fun r hr => ?_, fun x hx m hm => ?_, fun p hp hx fs hfs => ?_,
+    h.host.congr hhost⟩
   rotate_left 4
   · by_cases ho : (Vars.val s x).isObj = true
     · refine SVal.inner_frame (h.objs x hx ho).1 (fun m hm => hobj m ?_ ?_) hint
@@ -308,6 +310,7 @@ theorem sim_forOf {α : Type} [Prim α] [DecidableEq α] {sa : Slot ν} (hsa : s
     (hok : ∀ a, (toS a).Ok)
     (set : σ → α → σ) (hval : ∀ s a, Vars.val (set s a) sx.var = toS a)
     (hother : ∀ s a y, y ≠ sx.var → Vars.val (set s a) y = Vars.val s y)
+    (hrand : ∀ s a, Vars.rand (set s a) = Vars.rand s)
     {body : Stmt} {mb : SM σ ρ Unit}
     (hb : ∀ l ts, Sim (Δ.forOfCtx sa.var l ts) scs body mb scs (· = scs)) (hnt : ∀ r : ρ, ¬ Ret.thrown r) :
     Sim Δ scs (.forOf none (.ident (VarNames.name sx.var)) (.ident (VarNames.name sa.var)) body)
@@ -354,19 +357,19 @@ theorem sim_forOf {α : Type} [Prim α] [DecidableEq α] {sa : Slot ν} (hsa : s
       st.objs.size ≤ st'.objs.size → st'.intrinsics = st.intrinsics → st'.globalEnv = st.globalEnv →
       (∀ l, l < st.objs.size → l ≠ r.iterator → st'.obj? l = st.obj? l) →
       (∃ i, st.obj? r.iterator = some (arrayIterator Δ.realm.intrinsics.arrayIteratorPrototype (L₀ sa.var) i)) →
-      RepL Δ L (E :: es) scs s st' := by
-    intro st st' s L hr hw he hs hi hg hobj ⟨i, hiter⟩
+      st'.host = st.host → RepL Δ L (E :: es) scs s st' := by
+    intro st st' s L hr hw he hs hi hg hobj ⟨i, hiter⟩ hh
     refine hr.setOther hw he hs hi hg hobj (fun x hx ho => (hr.holds hx rfl ho).ne_of_kind ho hiter (hit_kind i) (hit_kind' i) (hit_kind'' i))
       (fun p hp e => by have := htmp₀ p hp; rw [hrit] at e; lomega) (by rw [hrit]; exact hst₀) (fun fs e => ?_)
       (fun r hr' => (hr.recv r hr').2.2.2.1.ne_of_kind (isObj_of_inst (hr.recv r hr').2.1) hiter (hit_kind i) (hit_kind' i) (hit_kind'' i))
       (fun x hx hm => hr.fieldLocs_ne_of_kind hx hm hiter (hit_kind i) (hit_kind' i) rfl)
-      (fun o e => by rw [hiter] at e; cases e; exact hit_kind i)
+      (fun o e => by rw [hiter] at e; cases e; exact hit_kind i) hh
     rw [hiter] at e; cases e
   refine evalStmt_labeled (evalLabeled_forOf_assign (Total.of_converges
     (evalP_converges (.ident _) (v := .object (L₀ sa.var)) (by simpa [evalP] using hl₀)) ?_))
   refine Total.of_succ (Total.of_forall (o := (.ok r, _)) hgetI ?_)
   refine forOf_rule (Q := outPost Δ (E :: es) scs (· = scs) R) I hit ?_ ?_ 0 _
-    ⟨s₀, L₀, hr₀.extend hitA.world (Extends.pushObj _), rfl, rfl, by simp [hrit, hint₀, State.obj?], hfo, Nat.zero_le _, rfl⟩
+    ⟨s₀, L₀, hr₀.extend hitA.world (Extends.pushObj _) rfl, rfl, rfl, by simp [hrit, hint₀, State.obj?], hfo, Nat.zero_le _, rfl⟩
   · rintro i st ⟨s, L, hr, hL, hgs, hiter, hnfo, hle, hR⟩ hlt
     have hiS : i < (get s).size := by rw [hgs, ← hsize₀]; exact hlt
     have hvi : vals[i] = Enc.enc (get s)[i] := by subst hvals; simp [hgs]
@@ -378,11 +381,11 @@ theorem sim_forOf {α : Type} [Prim α] [DecidableEq α] {sa : Slot ν} (hsa : s
     have hobj' : ∀ l, l < st.objs.size → l ≠ r.iterator → st'.obj? l = st.obj? l := by
       intro l hl hl'; rw [hst', Iterating.obj?_stepped hitl]; simp [Nat.ne_of_lt hl, hl']
     have hr' := hstep st st' s L hr hit'.world (by rw [hst']; rfl) (by rw [hst']; simp)
-      (by rw [hst']; rfl) (by rw [hst']; rfl) hobj' ⟨i, hiter⟩
+      (by rw [hst']; rfl) (by rw [hst']; rfl) hobj' ⟨i, hiter⟩ (by rw [hst']; rfl)
     have hiter' : st'.obj? r.iterator = some (arrayIterator Δ.realm.intrinsics.arrayIteratorPrototype (L₀ sa.var) (i + 1)) := by
       rw [hst', Iterating.obj?_stepped hitl]; simp [Nat.ne_of_lt hitl]
     have hnfo' : st'.obj? nf = some fo := by rw [hobj' nf hnfl hnfi]; exact hnfo
-    obtain ⟨st₂, hrun, hr₂, hobjs₂⟩ := hr'.assign hsx hxi hxm (s' := set s (get s)[i]) (hother s _)
+    obtain ⟨st₂, hrun, hr₂, hobjs₂⟩ := hr'.assign hsx hxi hxm (s' := set s (get s)[i]) (hother s _) (hrand s _)
       (by rw [hval]; exact hscal _) (by rw [hval]; exact hok _)
     rw [hval, henc] at hrun
     have hobj₂ : ∀ l, st₂.obj? l = st'.obj? l := fun l => by simp [State.obj?, hobjs₂]
@@ -513,6 +516,7 @@ theorem sim_forOf {α : Type} [Prim α] [DecidableEq α] {sa : Slot ν} (hsa : s
     have hr' := hstep st st' s L hr (hr.realmWorld.of_kept hkF hcF) (by rw [hst']; rfl) (by rw [hst']; simp)
       (by rw [hst']; rfl) (by rw [hst']; rfl)
       (fun l hl hl' => by rw [hst', Iterating.obj?_stepped hitl]; simp [Nat.ne_of_lt hl, hl']) ⟨_, hiter⟩
+      (by rw [hst']; rfl)
     have hnS : ¬ vals.length < (get s).size := by rw [hgs, ← hsize₀]; omega
     rw [SM.forOf_eq] at hR
     simp only [hnS, ↓reduceDIte] at hR

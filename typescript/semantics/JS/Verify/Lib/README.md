@@ -101,6 +101,7 @@ These names are in `JS.Number`. Natural operands and exact results are bounded b
 | `array_index_lt_limit` | A valid index of a JavaScript-sized array is below `2^32 - 1`. |
 | `JS.Verify.Lib.signedRightShift_one` | Number `>> 1` equals integer floor division by two within signed 32-bit bounds. |
 | `JS.Verify.Lib.ihalf_of`, `isar1_of` | Checked shallow half and signed-shift operations return integer floor division under their exactness bounds. |
+| `floor_mul_lt` | `Math.floor(x * c)` of a Number `x` in `[0, 1)` with positive sign, a `Math.random` sample, and a natural `1 <= c <= 2^53` is a natural below `c`. |
 
 ## Lists, arrays and permutation counts
 

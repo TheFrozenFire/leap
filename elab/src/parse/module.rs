@@ -209,30 +209,39 @@ impl Frontend {
         stx.node_kind() == Some(ps.k.eoi)
     }
 
-    /// Register an entry a command adds (`parserExtension.add`). A parser's declaration must be in the
-    /// environment first.
-    pub fn register(&mut self, ps: &mut Parsers, src: &mut Src, e: &Entry, kind: Kind) -> Result<(), String> {
+    /// Register an entry a command adds (`parserExtension.add`), as Lean's parser attribute does for a parser: its
+    /// tokens first (`addToken`, each an entry of its own), then the parser. A parser's declaration must be in the
+    /// environment first. The entries registered, in order.
+    pub fn register(&mut self, ps: &mut Parsers, src: &mut Src, e: &Entry, kind: Kind) -> Result<Vec<Entry>, String> {
         let cats = self.scope().cats.keys().copied().collect();
-        let x = ps.read(src, &cats, e)?;
-        let n = self.scopes.len();
-        for (i, s) in self.scopes.iter_mut().enumerate() {
-            let s = Rc::make_mut(s);
-            match kind {
-                Kind::Global => s.apply(&x),
-                Kind::Scoped(ns) => {
-                    Rc::make_mut(&mut s.scoped).entry(ns).or_default().push(x.clone());
-                    if s.active.contains(&ns) {
-                        s.apply(&x);
+        let mut entries = Vec::new();
+        if let Entry::Parser { decl, .. } = e {
+            let (_, p) = ps.parser_of_decl(src, &cats, *decl)?;
+            entries.extend(ps.g.info(p).tokens.iter().map(|t| Entry::Token(t.clone())));
+        }
+        entries.push(e.clone());
+        for en in &entries {
+            let x = ps.read(src, &cats, en)?;
+            let n = self.scopes.len();
+            for (i, s) in self.scopes.iter_mut().enumerate() {
+                let s = Rc::make_mut(s);
+                match kind {
+                    Kind::Global => s.apply(&x),
+                    Kind::Scoped(ns) => {
+                        Rc::make_mut(&mut s.scoped).entry(ns).or_default().push(x.clone());
+                        if s.active.contains(&ns) {
+                            s.apply(&x);
+                        }
                     }
-                }
-                Kind::Local => {
-                    if i + 1 == n {
-                        s.apply(&x);
+                    Kind::Local => {
+                        if i + 1 == n {
+                            s.apply(&x);
+                        }
                     }
                 }
             }
         }
-        Ok(())
+        Ok(entries)
     }
 
     /// `activateScoped`: the entries scoped to `ns` come into force in the current scope.

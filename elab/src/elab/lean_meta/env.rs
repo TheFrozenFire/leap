@@ -601,8 +601,20 @@ fn add_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         };
         aux.push(crate::elab::decl::AuxDecl { name, lparams, ty, value, kind });
     }
+    // A constant realized for an earlier declaration is visible to later elaboration and is not the command's: the
+    // gate takes it from stock's environment, as the native realizations do.
+    let older = rt.host.realizing.last().copied().unwrap_or(false);
     for x in aux {
-        rt.host.elab().add_aux_decl(x, None, None);
+        if older {
+            let kind = match x.kind {
+                crate::elab::decl::AuxKind::Thm => Kind::Thm { value: x.value },
+                crate::elab::decl::AuxKind::Def(hints) => Kind::Def { value: x.value, hints },
+                crate::elab::decl::AuxKind::Opaque => Kind::Opaque { value: x.value },
+            };
+            rt.host.elab().add_realized(crate::env::Const { name: x.name, lparams: x.lparams, ty: x.ty, kind, unsafe_: false });
+        } else {
+            rt.host.elab().add_aux_decl(x, None, None);
+        }
     }
     Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64)
 }
@@ -635,7 +647,12 @@ fn realize_const<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         inc(x as O);
     }
     let args: Vec<O> = a[3..8].iter().map(|&x| x as O).collect();
-    let r = rt.apply(a[2] as O, &args)?;
+    let for_const = native_name(&mut rt.host, a[0] as O);
+    let older = !rt.host.elab().m.is_hidden(for_const);
+    rt.host.realizing.push(older);
+    let r = rt.apply(a[2] as O, &args);
+    rt.host.realizing.pop();
+    let r = r?;
     if unsafe { tag(r) } != 0 {
         return Ok(r as u64);
     }

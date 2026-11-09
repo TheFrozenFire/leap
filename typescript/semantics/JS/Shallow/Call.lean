@@ -89,6 +89,7 @@ theorem link_callR {s realm : State} {l : Loc} {o : Obj} {cl : Closure} {body : 
     (hrecv : RecvOk (fnCtxR s realm l cl thisV recv protos owned pins writable) L [params ++ lex] s₀ s)
     (hinner : InnerOk (fnCtxR s realm l cl thisV recv protos owned pins writable) L [params ++ lex] s₀ s)
     (hprotos : ProtosOk (fnCtxR s realm l cl thisV recv protos owned pins writable) L [params ++ lex] s₀ s)
+    (hhost : HostRep s (Vars.rand s₀) s)
     {m : SM σ ρ Unit} {scN : Scope ν}
     (hbody : Sims (fnCtxR s realm l cl thisV recv protos owned pins writable) [params ++ lex] body m [scN] (FnA params))
     (hns : m s₀ ≠ .stuck) {Q : Post Value} (hq : FnExit (fnCtxR s realm l cl thisV recv protos owned pins writable) params scN (m s₀) Q) :
@@ -100,7 +101,7 @@ theorem link_callR {s realm : State} {l : Loc} {o : Obj} {cl : Closure} {body : 
     cases ho : (Vars.val s₀ sl.var).isObj
     · cases hv : Vars.val s₀ sl.var <;> simp_all [SVal.isObj, SVal.enc, Value.Valid]
     · rw [SVal.enc_obj ho]; exact (hobjs sl hsl ho).1.lt ho
-  refine callFunction_frame hw ho hk hc hthis hvalid fun σ' hF => ?_
+  refine callFunction_frame hw ho hk hc hthis hvalid fun σ' hF hσh => ?_
   have hrec : σ'.env? Δ.fenv = some (Δ.record ((params ++ lex).map (bindingOf L s₀))) := by
     have := hF.record
     simp only [Ctx.call, Ctx.record, bodyVars, paramBindings_map params hp] at this
@@ -126,7 +127,8 @@ theorem link_callR {s realm : State} {l : Loc} {o : Obj} {cl : Closure} {body : 
       · simp only [SVal.inner_scalar (by simpa using hob)]
     refine ⟨hrw, hF.world, hrx.trans hF.ext, KeepsBut.of_extends hF.ext, hrx, Nat.le_refl _,
       hw.closure_env ho hk, .fn hrec, hnd, ?_, ?_, ?_, hpins, (fun p hp => by cases hp), ?_,
-      RecvOk.kept hrecv hF.ext.kept, InnerOk.kept hinner hF.ext.kept ?_, ProtosOk.kept hprotos hF.ext.kept⟩
+      RecvOk.kept hrecv hF.ext.kept, InnerOk.kept hinner hF.ext.kept ?_, ProtosOk.kept hprotos hF.ext.kept,
+      hhost.congr hσh⟩
     rotate_left 3
     · intro x hx
       obtain ⟨sl, hsl, rfl⟩ := hlive x hx
@@ -204,6 +206,7 @@ theorem link_call {s realm : State} {l : Loc} {o : Obj} {cl : Closure} {body : L
       ∀ y ∈ params, (Vars.val s₀ y.var).isObj = true → y.var ∈ writable →
         L y.var ≠ m ∧ m ∉ (Vars.val s₀ y.var).inner s (L y.var))
     (hflat : ∀ sl ∈ params, ∀ fs, Vars.val s₀ sl.var ≠ .inst fs)
+    (hhost : HostRep s (Vars.rand s₀) s)
     {m : SM σ ρ Unit} {scN : Scope ν}
     (hbody : Sims (fnCtx s realm l cl owned pins writable) [params ++ lex] body m [scN] (FnA params))
     (hns : m s₀ ≠ .stuck) {Q : Post Value} (hq : FnExit (fnCtx s realm l cl owned pins writable) params scN (m s₀) Q) :
@@ -217,7 +220,7 @@ theorem link_call {s realm : State} {l : Loc} {o : Obj} {cl : Closure} {body : L
     · cases hx
   refine link_callR (thisV := .undefined) (recv := none) (protos := []) hw hrw hrx trivial ho hk params lex hc.toCall hp
     hlex hlinit hnd L s₀ owned pins writable hpins hoks hobjs hdistinct hnest (fun r hr => by cases hr) ?_
-    (fun p hp => by cases hp) hbody hns hq
+    (fun p hp => by cases hp) hhost hbody hns hq
   intro x hx m hm
   obtain ⟨sl, hsl, rfl⟩ := hlive x hx
   have : (Vars.val s₀ sl.var).fieldLocs s (L sl.var) = [] := by
@@ -276,6 +279,7 @@ theorem link_run {σ ν ρ : Type} [VarNames ν] [Vars σ ν] [Ret ρ] {s realm 
     (hnest : ∀ x ∈ params, ∀ m ∈ (Vars.val s₀ x.var).inner s (L x.var), realm.objs.size ≤ m ∧ x.var ∉ writable ∧
       ∀ y ∈ params, (Vars.val s₀ y.var).isObj = true → y.var ∈ writable →
         L y.var ≠ m ∧ m ∉ (Vars.val s₀ y.var).inner s (L y.var))
+    (hhost : HostRep s (Vars.rand s₀) s)
     {m : SM σ ρ Unit} {scN : Scope ν}
     (hbody : Sims (fnCtx s realm l cl owned pins writable) [params ++ lex] body m [scN] (FnA params))
     {α : Type} {onRet : ρ → σ → Option α} {onOk : σ → Option α} {a : α} (hm : runModel m s₀ onRet onOk = some a)
@@ -291,9 +295,9 @@ theorem link_run {σ ν ρ : Type} [VarNames ν] [Vars σ ν] [Ret ρ] {s realm 
     Total (callFunction · (.object l) .undefined (params.map fun sl => (Vars.val s₀ sl.var).enc (L sl.var))) Q s := by
   rcases runModel_some hm with ⟨r, s', hb, hout⟩ | ⟨s', hb, hout⟩
   · exact link_call hw hrw hrx ho hk params lex hc hp hlex hlinit hnd L s₀ owned pins writable hpins hoks hobjs
-      hdistinct hnest hflat hbody (by rw [hb]; simp) (by rw [hb]; exact ⟨hret r s' hout, hthrow r s' hout⟩)
+      hdistinct hnest hflat hhost hbody (by rw [hb]; simp) (by rw [hb]; exact ⟨hret r s' hout, hthrow r s' hout⟩)
   · exact link_call hw hrw hrx ho hk params lex hc hp hlex hlinit hnd L s₀ owned pins writable hpins hoks hobjs
-      hdistinct hnest hflat hbody (by rw [hb]; simp) (by rw [hb]; exact hok s' hout)
+      hdistinct hnest hflat hhost hbody (by rw [hb]; simp) (by rw [hb]; exact hok s' hout)
 
 /-- `link_callR` for a model whose outcome `runModel` turns into `some a`. -/
 theorem link_runR {σ ν ρ : Type} [VarNames ν] [Vars σ ν] [Ret ρ] {s realm : State} {l : Loc} {o : Obj}
@@ -320,6 +324,7 @@ theorem link_runR {σ ν ρ : Type} [VarNames ν] [Vars σ ν] [Ret ρ] {s realm
     (hrecv : RecvOk (fnCtxR s realm l cl thisV recv protos owned pins writable) L [params ++ lex] s₀ s)
     (hinner : InnerOk (fnCtxR s realm l cl thisV recv protos owned pins writable) L [params ++ lex] s₀ s)
     (hprotos : ProtosOk (fnCtxR s realm l cl thisV recv protos owned pins writable) L [params ++ lex] s₀ s)
+    (hhost : HostRep s (Vars.rand s₀) s)
     {m : SM σ ρ Unit} {scN : Scope ν}
     (hbody : Sims (fnCtxR s realm l cl thisV recv protos owned pins writable) [params ++ lex] body m [scN] (FnA params))
     {α : Type} {onRet : ρ → σ → Option α} {onOk : σ → Option α} {a : α} (hm : runModel m s₀ onRet onOk = some a)
@@ -334,9 +339,9 @@ theorem link_runR {σ ν ρ : Type} [VarNames ν] [Vars σ ν] [Ret ρ] {s realm
     Total (callFunction · (.object l) thisV (params.map fun sl => (Vars.val s₀ sl.var).enc (L sl.var))) Q s := by
   rcases runModel_some hm with ⟨r, s', hb, hout⟩ | ⟨s', hb, hout⟩
   · exact link_callR hw hrw hrx hthis ho hk params lex hc hp hlex hlinit hnd L s₀ owned pins writable hpins hoks hobjs
-      hdistinct hnest hrecv hinner hprotos hbody (by rw [hb]; simp) (by rw [hb]; exact ⟨hret r s' hout, hthrow r s' hout⟩)
+      hdistinct hnest hrecv hinner hprotos hhost hbody (by rw [hb]; simp) (by rw [hb]; exact ⟨hret r s' hout, hthrow r s' hout⟩)
   · exact link_callR hw hrw hrx hthis ho hk params lex hc hp hlex hlinit hnd L s₀ owned pins writable hpins hoks hobjs
-      hdistinct hnest hrecv hinner hprotos hbody (by rw [hb]; simp) (by rw [hb]; exact hok s' hout)
+      hdistinct hnest hrecv hinner hprotos hhost hbody (by rw [hb]; simp) (by rw [hb]; exact hok s' hout)
 
 /-- The locations a call may write for the objects `owned`: theirs and their object fields'. -/
 def ownedLocs (s : State) (owned : List (Loc × SVal)) : List Loc :=
@@ -346,13 +351,15 @@ def ownedLocs (s : State) (owned : List (Loc × SVal)) : List Loc :=
 
 /-- A call returns a value satisfying `ret`, in a world that keeps the realm and every cell of the
 caller's state except the objects `owned` and their object fields, which hold the given contents,
-the fields new objects or ones the instance had; or, where `thr` holds, it throws, in a world that
-keeps the realm and every cell except the objects `owned` and their object fields. -/
-def CallPost (s realm : State) (owned : List (Loc × SVal)) (ret : Value → State → Prop) (thr : Prop) :
-    Post Value :=
+the fields new objects or ones the instance had, with the host `host`; or, where `thr` holds, it
+throws, in a world that keeps the realm and every cell except the objects `owned` and their object
+fields, with the host `host`. -/
+def CallPost (s realm : State) (owned : List (Loc × SVal)) (ret : Value → State → Prop) (thr : Prop)
+    (host : HostState) : Post Value :=
   ⟨fun v s' => ret v s' ∧ World s' ∧ Extends realm s' ∧ KeepsBut s s' (ownedLocs s owned) ∧
-    ∀ p ∈ owned, p.2.Holds s' p.1 ∧ p.2.Ok ∧ ∀ m ∈ p.2.fieldLocs s' p.1, s.objs.size ≤ m ∨ m ∈ p.2.fieldLocs s p.1,
-   fun _ s' => thr ∧ World s' ∧ Extends realm s' ∧ KeepsBut s s' (ownedLocs s owned)⟩
+    (∀ p ∈ owned, p.2.Holds s' p.1 ∧ p.2.Ok ∧ ∀ m ∈ p.2.fieldLocs s' p.1, s.objs.size ≤ m ∨ m ∈ p.2.fieldLocs s p.1) ∧
+    s'.host = host,
+   fun _ s' => thr ∧ World s' ∧ Extends realm s' ∧ KeepsBut s s' (ownedLocs s owned) ∧ s'.host = host⟩
 
 section exit
 
@@ -368,8 +375,8 @@ theorem callPost_exit {s realm : State} {l : Loc} {cl : Closure} {pins wpins : L
     (hpins : ∀ p ∈ wpins, ∃ sl ∈ params, sl.var = p.1 ∧ sl.init = true ∧ (Vars.val s' p.1).isObj = true)
     {ret : Value → State → Prop} {thr : Prop} {v : Value} (hret : ret v st')
     (hwr : ∀ p ∈ wpins, p.1 ∈ writable := by simp) :
-    (CallPost s realm (wpins.map fun p => (p.2, Vars.val s' p.1)) ret thr).ok v st' := by
-  refine ⟨hret, h.world, h.realm, ?_, fun p hp => ?_⟩
+    (CallPost s realm (wpins.map fun p => (p.2, Vars.val s' p.1)) ret thr (hostOf s.host (Vars.rand s'))).ok v st' := by
+  refine ⟨hret, h.world, h.realm, ?_, fun p hp => ?_, h.host⟩
   · have := h.keeps
     simp only [fnCtx] at this
     refine this.mono fun l hl => ?_
@@ -401,8 +408,8 @@ theorem callPost_throw {s realm : State} {l : Loc} {cl : Closure} {pins : List (
     (h : RepL (fnCtx s realm l cl owned pins writable) L [s.envs.size] [sc] s' st')
     {own : List (Loc × SVal)} (hown : own.map Prod.fst = owned)
     {ret : Value → State → Prop} {thr : Prop} (ht : thr) {v : Value} :
-    (CallPost s realm own ret thr).throw v st' := by
-  refine ⟨ht, h.world, h.realm, ?_⟩
+    (CallPost s realm own ret thr (hostOf s.host (Vars.rand s'))).throw v st' := by
+  refine ⟨ht, h.world, h.realm, ?_, h.host⟩
   have := h.keeps
   simp only [fnCtx] at this
   refine this.mono fun l hl => ?_

@@ -196,11 +196,11 @@ variable `x`, which then holds the contents of `x` in `s'`. -/
 theorem change {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es scs s st) {x : ν}
     (hx : Live scs x) (hwr : x ∈ Δ.writable) {vs : List Value} (ha : Vars.val s x = .arr vs) {vs' : List Value}
     {s' : σ} (hx' : Vars.val s' x = .arr vs') (hother : ∀ y, y ≠ x → Vars.val s' y = Vars.val s y)
-    {st' : State} (hw : World st') (henv : ∀ e, e < st.envs.size → st'.env? e = st.env? e)
+    (hrand : Vars.rand s' = Vars.rand s) {st' : State} (hw : World st') (henv : ∀ e, e < st.envs.size → st'.env? e = st.env? e)
     (hesize : st.envs.size ≤ st'.envs.size) (hosize : st.objs.size ≤ st'.objs.size)
     (hobj : ∀ l, l < st.objs.size → l ≠ L x → st'.obj? l = st.obj? l)
     (hint : st'.intrinsics = st.intrinsics) (hglob : st'.globalEnv = st.globalEnv)
-    (hd : DenseArray st' (L x) vs') : RepL Δ L Es scs s' st' := by
+    (hd : DenseArray st' (L x) vs') (hhost : st'.host = st.host) : RepL Δ L Es scs s' st' := by
   have hox : (Vars.val s x).isObj = true := by rw [ha]; rfl
   obtain ⟨hd0, hrealm, hown, horig⟩ := h.objs x hx hox
   rw [ha] at hd0
@@ -254,7 +254,8 @@ theorem change {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es scs 
     (fun y hy => hother y (by simpa using hy)) hkind (fun l hl hn => hobj l hl (by simpa using hn)) hint
     (fun _ _ _ _ _ hm => by simp at hm; subst hm; exact DenseArray.not_record hd0')
   refine ⟨h.realmWorld, hw, hrx, ?_, h.realm_s₀, h.fresh, h.menv,
-    (h.chain.congr_bindings hbind).extend henv, h.nodup, ?_, ?_, ?_, h.pins, ?_, ?_, hre, hin, hpr⟩
+    (h.chain.congr_bindings hbind).extend henv, h.nodup, ?_, ?_, ?_, h.pins, ?_, ?_, hre, hin, hpr,
+    by rw [hrand]; exact h.host.congr hhost⟩
   rotate_left 5
   · refine h.nest.transport (fun y hy hoy => ?_) rfl rfl rfl fun _ hp => hp
     rw [hkind] at hoy
@@ -356,7 +357,7 @@ theorem total_swapA {st realm : State} {E : EnvLoc} {aE : Expr} {k1E k2E v1E v2E
     (hq : ∀ v st', World st' → (∀ e, st'.env? e = st.env? e) → st.envs.size ≤ st'.envs.size →
       st.objs.size ≤ st'.objs.size → (∀ l', l' < st.objs.size → l' ≠ l → st'.obj? l' = st.obj? l') →
       st'.intrinsics = st.intrinsics → st'.globalEnv = st.globalEnv →
-      DenseArray st' l ((vals.set i1 x1).set i2 x2) → Q.ok v st') :
+      DenseArray st' l ((vals.set i1 x1).set i2 x2) → st'.host = st.host → Q.ok v st') :
     Total (evalExpr · E (.assign none (.array [.expr (.index aE k1E), .expr (.index aE k2E)])
       (.array [.expr v1E, .expr v2E]))) Q st := by
   apply Total.of_succ
@@ -500,7 +501,7 @@ theorem total_swapA {st realm : State} {E : EnvLoc} {aE : Expr} {k1E k2E v1E v2E
   simp only []
   refine Total.of_forall (fun k => hit6.close _) ?_
   show Total (fun _ => pure _) Q st6
-  refine Total.pure (hq _ st6 hit6.world (fun e => ?_) ?_ ?_ (fun l' hl' hne => ?_) ?_ ?_ ?_)
+  refine Total.pure (hq _ st6 hit6.world (fun e => ?_) ?_ ?_ (fun l' hl' hne => ?_) ?_ ?_ ?_ ?_)
   · rw [← hst6, hst5, ← hst4, hst3, ← hst2, ← hst1]; rfl
   · rw [← hst6, hst5, ← hst4, hst3, ← hst2, ← hst1]; simp [stepped]
   · rw [← hst6]; simp [hsz5]
@@ -516,6 +517,7 @@ theorem total_swapA {st realm : State} {E : EnvLoc} {aE : Expr} {k1E k2E v1E v2E
   · rw [← hst6]
     simp [DenseArray, State.obj?, Array.set!_eq_setIfInBounds,
       show l < st5.objs.size by lomega, hint5]
+  · rw [← hst6, hst5, ← hst4, hst3, ← hst2, ← hst1]; rfl
 
 /-- `[a[k₁], a[k₂]] = [v₁, v₂]` on the dense array that `a` names, with keys that depend only on
 the environment records and values without effects. -/
@@ -531,7 +533,7 @@ theorem total_swap {st realm : State} {E : EnvLoc} {aN : String} {k1E k2E v1E v2
     (hq : ∀ v st', World st' → (∀ e, st'.env? e = st.env? e) → st.envs.size ≤ st'.envs.size →
       st.objs.size ≤ st'.objs.size → (∀ l', l' < st.objs.size → l' ≠ l → st'.obj? l' = st.obj? l') →
       st'.intrinsics = st.intrinsics → st'.globalEnv = st.globalEnv →
-      DenseArray st' l ((vals.set i1 x1).set i2 x2) → Q.ok v st') :
+      DenseArray st' l ((vals.set i1 x1).set i2 x2) → st'.host = st.host → Q.ok v st') :
     Total (evalExpr · E (.assign none (.array [.expr (.index (.ident aN) k1E), .expr (.index (.ident aN) k2E)])
       (.array [.expr v1E, .expr v2E]))) Q st :=
   total_swapA hw hrw hrk hlr hd (fun st' he _ _ => by
@@ -550,7 +552,8 @@ theorem eff_swap {α : Type} [Prim α] {sl : Slot ν} (hsl : sl ∈ scs.flatten)
     (hk1 : SimPure Δ scs k1E fk1) (hk2 : SimPure Δ scs k2E fk2) (hv1 : SimPure Δ scs v1E fv1)
     (hv2 : SimPure Δ scs v2E fv2) (henv1 : envOnly k1E = true) (henv2 : envOnly k2E = true)
     (set : σ → Array α → σ) (hval : ∀ s a, Vars.val (set s a) sl.var = .arr (a.toList.map Enc.enc))
-    (hother : ∀ s a y, y ≠ sl.var → Vars.val (set s a) y = Vars.val s y) :
+    (hother : ∀ s a y, y ≠ sl.var → Vars.val (set s a) y = Vars.val s y)
+    (hrand : ∀ s a, Vars.rand (set s a) = Vars.rand s) :
     SimEff (ρ := ρ) Δ scs (.assign none (.array [.expr (.index (.ident (VarNames.name sl.var)) k1E),
         .expr (.index (.ident (VarNames.name sl.var)) k2E)]) (.array [.expr v1E, .expr v2E]))
       (SM.step fun s => (fv1 s).bind fun x1 => (fv2 s).bind fun x2 => (fk1 s).bind fun k1 =>
@@ -580,9 +583,9 @@ theorem eff_swap {α : Type} [Prim α] {sl : Slot ν} (hsl : sl ∈ scs.flatten)
   refine total_swap (realm := Δ.realm) (i1 := k1.toNat) (i2 := k2.toNat) hr.world hr.realmWorld hr.realm.kept hrealm hd
     hl ev1 ev2 (Prim.valid _ _) (Prim.valid _ _) henv1 henv2 (by rw [ek1]; simp [Enc.enc, hkey k1 hb1.1])
     (by rw [ek2]; simp [Enc.enc, hkey k2 hb2.1]) (by simpa using hb1.2) (by simpa using hb2') (fun _ _ h => h)
-    (fun v st' hw' henv' hes hos hobj hint hglob hd' => ⟨set s (((get s).set! k1.toNat x1).set! k2.toNat x2),
+    (fun v st' hw' henv' hes hos hobj hint hglob hd' hh' => ⟨set s (((get s).set! k1.toNat x1).set! k2.toNat x2),
       by simp [SM.step, hx1, hx2, hk1v, hk2v, upd, hb1, hb2i, hb2.1], L, ?_⟩)
-  refine hr.change ⟨sl, hsl, rfl, hinit⟩ hwr (hget s) (hval s _) (hother s _) hw' (fun e _ => henv' e) hes hos hobj hint hglob ?_
+  refine hr.change ⟨sl, hsl, rfl, hinit⟩ hwr (hget s) (hval s _) (hother s _) (hrand s _) hw' (fun e _ => henv' e) hes hos hobj hint hglob ?_ hh'
   simp only [map_enc_set]
   exact hd'
 
