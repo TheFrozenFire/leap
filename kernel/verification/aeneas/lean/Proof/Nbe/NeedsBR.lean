@@ -41,7 +41,7 @@ def UnderBoolSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop 
       G.UsableVal Δ P → G.UsableVal Δ dom →
       EnginePost W names G Δ self out (fun d g _ r => r = true →
         AtOrigin g (G.pairOrigin P dom) d fun d' =>
-          ∃ k, a.Fresh k ∧ D.Fresh k ∧ rel d' a (.rigidVar k D))
+          ∃ k, a.Below k ∧ D.Below k ∧ rel d' a (.rigidVar k D))
 
 /-- Universe-substitution roots at matching declaration arity preserve the engine invariant and are independent empty environments. -/
 def SubstRootSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=

@@ -73,7 +73,7 @@ the inner `lamFull` check of the body's body, at a level fresh for the
 domain and the source environment. -/
 theorem cert_anchor {W : World} {Δ} {bG d₂ b₂ : Std.U32} {σ : CEnv} {btG sb}
     (hn : W.node bG = some (.Lam d₂ b₂)) (hb : DerivesS W Δ (.infer .full σ bG btG) sb) :
-    ∃ D₂ k₂ bt₂ sD sb₂, DerivesS W Δ (.eval σ d₂ D₂) sD ∧ σ.Fresh k₂ ∧ D₂.Fresh k₂ ∧
+    ∃ D₂ k₂ bt₂ sD sb₂, DerivesS W Δ (.eval σ d₂ D₂) sD ∧ σ.Below k₂ ∧ D₂.Below k₂ ∧
       DerivesS W Δ (.infer .full (σ.push (.rigidVar k₂ D₂)) b₂ bt₂) sb₂ ∧ sD + sb₂ < sb := by
   cases hb with
   | lamFull hn' _ _ he hσk hdk hinner _ =>
@@ -85,7 +85,7 @@ theorem cert_anchor {W : World} {Δ} {bG d₂ b₂ : Std.U32} {σ : CEnv} {btG s
 body's infer-only instantiation, and certificates of the domain and the
 inner body type. -/
 theorem anchor_ok {W : World} {Δ} {b₂ : Std.U32} {σ : CEnv} {D₂ k₂ bt₂ sb₂ κD κb wD wb}
-    (hσk : σ.Fresh k₂) (hdk : D₂.Fresh k₂)
+    (hσk : σ.Below k₂) (hdk : D₂.Below k₂)
     (hinner : DerivesS W Δ (.infer .full (σ.push (.rigidVar k₂ D₂)) b₂ bt₂) sb₂)
     (hκD : ViewCert.OK W Δ κD D₂ wD) (hκb : ViewCert.OK W Δ κb bt₂ wb) :
     ViewCert.OK W Δ (.pi D₂ k₂ D₂ bt₂ κD κb) (.lamType D₂ σ b₂) (1 + (sb₂ + 1 + 1) + wD + wb + 1) :=
@@ -102,8 +102,8 @@ theorem typeObs_of_cert {W : World} {Δ arg} {dG bG d₂ b₂ : Std.U32} {σs σ
     {D₂ k₂ bt₂ sD sb₂ κD κb wD wb}
     (hc : CellsLinked W Δ arg (ClosureMentions W dG bG) σs σG C) (harg : arg kc Ds = some Xa)
     (hchk : ArgChecked W Δ Ds Xa nk) (hn : W.node bG = some (.Lam d₂ b₂))
-    (he : DerivesS W Δ (.eval (σs.push (.rigidVar kc Ds)) d₂ D₂) sD) (hσk : (σs.push (.rigidVar kc Ds)).Fresh k₂)
-    (hdk : D₂.Fresh k₂) (hinner : DerivesS W Δ (.infer .full ((σs.push (.rigidVar kc Ds)).push (.rigidVar k₂ D₂)) b₂ bt₂) sb₂)
+    (he : DerivesS W Δ (.eval (σs.push (.rigidVar kc Ds)) d₂ D₂) sD) (hσk : (σs.push (.rigidVar kc Ds)).Below k₂)
+    (hdk : D₂.Below k₂) (hinner : DerivesS W Δ (.infer .full ((σs.push (.rigidVar kc Ds)).push (.rigidVar k₂ D₂)) b₂ bt₂) sb₂)
     (hκD : ViewCert.OK W Δ κD D₂ wD) (hκb : ViewCert.OK W Δ κb bt₂ wb)
     (hβ : DerivesS W Δ (.eval (σG.push Xa) bG r) sr) (hv : DerivesS W Δ (.vtype .io r τ) sv) :
     ∃ n, TypeObs W Δ arg τ (.lamType D₂ (σs.push (.rigidVar kc Ds)) b₂) (.pi D₂ k₂ D₂ bt₂ κD κb) n := by
@@ -229,14 +229,11 @@ from the recorded level, in a frame whose local types mention no rigid
 variable. -/
 theorem anchor_rechoose {W : World} {Δ : Ctx} (hfr : ∀ i l, Δ.locals i = some l → l.ty.Below 0)
     {σA : CEnv} {d bt : CVal} {b : Std.U32} {k sb : Nat}
-    (hgen : DerivesS W Δ (.infer .full (σA.push (.rigidVar k d)) b bt) sb) (hσ : σA.Fresh k) (hd : d.Fresh k)
-    (L : Nat) : ∃ k', L ≤ k' ∧ σA.Fresh k' ∧ d.Fresh k' ∧
-      DerivesS W Δ (.infer .full (σA.push (.rigidVar k' d)) b (bt.rename (Equiv.swap k k'))) sb := by
-  obtain ⟨k', hL, hc, he⟩ := exists_fresh [d] [σA] L
-  have hd' := hc d (by simp)
-  have hσ' := he σA (by simp)
-  exact ⟨k', hL, hσ', hd', hgen.alpha ⟨hσ, hσ'⟩ ⟨hd, hd'⟩ fun i l hl =>
-    ⟨(hfr i l hl).fresh (Nat.zero_le _), (hfr i l hl).fresh (Nat.zero_le _)⟩⟩
+    (hgen : DerivesS W Δ (.infer .full (σA.push (.rigidVar k d)) b bt) sb) (hσ : σA.Below k) (hd : d.Below k)
+    (L : Nat) : ∃ k', L ≤ k' ∧ σA.Below k' ∧ d.Below k' ∧
+      DerivesS W Δ (.infer .full (σA.push (.rigidVar k' d)) b (bt.rename (shiftUp k k'))) sb :=
+  ⟨max k L, Nat.le_max_right _ _, hσ.mono (Nat.le_max_left _ _), hd.mono (Nat.le_max_left _ _),
+    hgen.alpha (Nat.le_max_left _ _) hσ hd fun i l hl => (hfr i l hl).mono (Nat.zero_le _)⟩
 
 /-- **A subsequent application of an observed closure is sound relative to
 its anchor, from the observation's own links.** The anchor's body check is
@@ -246,28 +243,28 @@ applies with the links under the extended designation map. -/
 theorem obs_apply_sound_of_links {W : World} {R : Reading V} {Δ arg cert θs θ N}
     (hfr : ∀ i l, Δ.locals i = some l → l.ty.Below 0)
     {d : CVal} {σA σr : CEnv} {b : Std.U32} {k bt sb Dr z x tz s₁ s₂ out sβ ta si kD B}
-    (hgen : DerivesS W Δ (.infer .full (σA.push (.rigidVar k d)) b bt) sb) (hσ : σA.Fresh k) (hd : d.Fresh k)
+    (hgen : DerivesS W Δ (.infer .full (σA.push (.rigidVar k d)) b bt) sb) (hσ : σA.Below k) (hd : d.Below k)
     (hdl : Prov W Δ arg d Dr kD) (hcl : CellsLinked W Δ arg (fun i => Mentions W b (i + 1)) σA σr B)
     (hty : CheckedTyping W Δ z tz s₁) (hcz : ConvEither W Δ Dr tz s₂)
     (hout : DerivesS W Δ (.eval (σr.push z) b out) sβ) (hta : DerivesS W Δ (.infer .io (σr.push z) b ta) si) :
-    ∃ k', σA.Fresh k' ∧ d.Fresh k' ∧
-      DerivesS W Δ (.infer .full (σA.push (.rigidVar k' d)) b (bt.rename (Equiv.swap k k'))) sb ∧
+    ∃ k', σA.Below k' ∧ d.Below k' ∧
+      DerivesS W Δ (.infer .full (σA.push (.rigidVar k' d)) b (bt.rename (shiftUp k k'))) sb ∧
       ∀ {κD κDr κtz κb κta wD wDr wtz wb wta},
         ProvInterpV W R Δ arg cert θs θ N → ConvInterpV W R Δ θ cert N → CheckedSound W R Δ θ N →
         ProvInterpV W R Δ (desigSet arg k' d z) cert (θs.bind k' d x) θ N →
         InstArgSound W R Δ (desigSet arg k' d z) (θs.bind k' d x) θ N →
         Binds W R Δ arg θs θ → ValDenotes W R Δ θ z x →
-        cert d → cert Dr → cert tz → cert (bt.rename (Equiv.swap k k')) → cert ta →
+        cert d → cert Dr → cert tz → cert (bt.rename (shiftUp k k')) → cert ta →
         ViewCert.OK W Δ κD d wD → ViewCert.OK W Δ κDr Dr wDr → ViewCert.OK W Δ κtz tz wtz →
-        ViewCert.OK W Δ κb (bt.rename (Equiv.swap k k')) wb → ViewCert.OK W Δ κta ta wta →
+        ViewCert.OK W Δ κb (bt.rename (shiftUp k k')) wb → ViewCert.OK W Δ κta ta wta →
         (∃ Y, Interp W R Δ κDr θ Dr Y) → (∃ Y, Interp W R Δ κtz θ tz Y) →
         (kD + wD + wDr < N ∧ s₂ + wDr + wtz < N ∧ s₁ + wtz < N ∧
           max B (kD + (s₂ + 0) + s₁) + sb + sβ + wb < N ∧
           max B (kD + (s₂ + 0) + s₁) + (sb + 1) + si + wb + wta < N) →
         (∀ X, Interp W R Δ κD θs d X → x ∈ˢ X) ∧
-        (∀ T Y, Interp W R Δ κb (θs.bind k' d x) (bt.rename (Equiv.swap k k')) T → ValDenotes W R Δ θ out Y →
+        (∀ T Y, Interp W R Δ κb (θs.bind k' d x) (bt.rename (shiftUp k k')) T → ValDenotes W R Δ θ out Y →
           Y ∈ˢ T) ∧
-        (∀ T T', Interp W R Δ κb (θs.bind k' d x) (bt.rename (Equiv.swap k k')) T →
+        (∀ T T', Interp W R Δ κb (θs.bind k' d x) (bt.rename (shiftUp k k')) T →
           Interp W R Δ κta θ ta T' → T = T') := by
   obtain ⟨L, hL⟩ := obs_links_lift hdl hcl
   obtain ⟨k', hk', hσ', hd', hgen'⟩ := anchor_rechoose hfr hgen hσ hd L
@@ -291,8 +288,8 @@ theorem typeObs_of_inst {W : World} {Δ arg} {dG bG d₂ b₂ : Std.U32} {σs σ
     {D₂ k₂ bt₂ sD sb₂ κD κb wD wb}
     (hcert : CellsLinked W Δ arg (ClosureMentions W dG bG) σs σT C)
     (hpair : Prov W Δ arg (.rigidVar kc Ds) (.rigidVar k' dx) mp) (hn : W.node bG = some (.Lam d₂ b₂))
-    (he : DerivesS W Δ (.eval (σs.push (.rigidVar kc Ds)) d₂ D₂) sD) (hσk : (σs.push (.rigidVar kc Ds)).Fresh k₂)
-    (hdk : D₂.Fresh k₂) (hinner : DerivesS W Δ (.infer .full ((σs.push (.rigidVar kc Ds)).push (.rigidVar k₂ D₂)) b₂ bt₂) sb₂)
+    (he : DerivesS W Δ (.eval (σs.push (.rigidVar kc Ds)) d₂ D₂) sD) (hσk : (σs.push (.rigidVar kc Ds)).Below k₂)
+    (hdk : D₂.Below k₂) (hinner : DerivesS W Δ (.infer .full ((σs.push (.rigidVar kc Ds)).push (.rigidVar k₂ D₂)) b₂ bt₂) sb₂)
     (hκD : ViewCert.OK W Δ κD D₂ wD) (hκb : ViewCert.OK W Δ κb bt₂ wb)
     (hb2 : DerivesS W Δ (.inst (.lamType DT σT bG) (.rigidVar k' dx) b2) sb2) :
     ∃ n, TypeObs W Δ arg b2 (.lamType D₂ (σs.push (.rigidVar kc Ds)) b₂) (.pi D₂ k₂ D₂ bt₂ κD κb) n := by
@@ -343,8 +340,8 @@ theorem bt_anchored {W : World} {R : Reading V} {Δ arg₁ arg₃}
     (hcert : CellsLinked W Δ arg₃ (ClosureMentions W dG bG) σs σT C)
     (harg₃ : arg₃ kc Ds = some (.rigidVar k' dx)) (hDs : ConvEither W Δ Ds dx s₃)
     (hn : W.node bG = some (.Lam d₂ b₂))
-    (he : DerivesS W Δ (.eval (σs.push (.rigidVar kc Ds)) d₂ D₂) sD) (hσk : (σs.push (.rigidVar kc Ds)).Fresh k₂)
-    (hdk : D₂.Fresh k₂) (hinner : DerivesS W Δ (.infer .full ((σs.push (.rigidVar kc Ds)).push (.rigidVar k₂ D₂)) b₂ bt₂) sb₂)
+    (he : DerivesS W Δ (.eval (σs.push (.rigidVar kc Ds)) d₂ D₂) sD) (hσk : (σs.push (.rigidVar kc Ds)).Below k₂)
+    (hdk : D₂.Below k₂) (hinner : DerivesS W Δ (.infer .full ((σs.push (.rigidVar kc Ds)).push (.rigidVar k₂ D₂)) b₂ bt₂) sb₂)
     (hκD : ViewCert.OK W Δ κD D₂ wD) (hκb : ViewCert.OK W Δ κb bt₂ wb)
     (hb2 : DerivesS W Δ (.inst (.lamType DT σT bG) (.rigidVar k' dx) b2) sb2) :
     ∃ n, ∀ θ₁ θs X, ObsMeans W R Δ arg₃ (.lamType D₂ (σs.push (.rigidVar kc Ds)) b₂) (.pi D₂ k₂ D₂ bt₂ κD κb)

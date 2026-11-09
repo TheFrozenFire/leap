@@ -50,7 +50,7 @@ theorem conv_lamType_exposure {W : World} {Δ DG σG bG} : ∀ s {x},
       ((D' = .lamType DG σG bG ∧ sw ≤ s) ∨
        ∃ dx dy k' b1 b2 s₁ s₂ s₃ s₄ s₅ s₆, IsPi D' ∧ DerivesS W Δ (.dom D' dx) s₁ ∧
         DerivesS W Δ (.dom (.lamType DG σG bG) dy) s₂ ∧ (DerivesS W Δ (.conv dx dy) s₃ ∨ DerivesS W Δ (.conv dy dx) s₃) ∧
-        D'.Fresh k' ∧ (CVal.lamType DG σG bG).Fresh k' ∧ dx.Fresh k' ∧ dy.Fresh k' ∧
+        D'.Below k' ∧ (CVal.lamType DG σG bG).Below k' ∧ dx.Below k' ∧ dy.Below k' ∧
         DerivesS W Δ (.inst D' (.rigidVar k' dx) b1) s₄ ∧
         DerivesS W Δ (.inst (.lamType DG σG bG) (.rigidVar k' dx) b2) s₅ ∧
         (DerivesS W Δ (.conv b1 b2) s₆ ∨ DerivesS W Δ (.conv b2 b1) s₆) ∧ sw + s₁ + s₂ + s₃ + s₄ + s₅ + s₆ ≤ s) := by
@@ -64,7 +64,7 @@ theorem conv_lamType_exposure {W : World} {Δ DG σG bG} : ∀ s {x},
         ((D' = .lamType DG σG bG ∧ sw < s) ∨
          ∃ dx dy k' b1 b2 s₁ s₂ s₃ s₄ s₅ s₆, IsPi D' ∧ DerivesS W Δ (.dom D' dx) s₁ ∧
           DerivesS W Δ (.dom (.lamType DG σG bG) dy) s₂ ∧ (DerivesS W Δ (.conv dx dy) s₃ ∨ DerivesS W Δ (.conv dy dx) s₃) ∧
-          D'.Fresh k' ∧ (CVal.lamType DG σG bG).Fresh k' ∧ dx.Fresh k' ∧ dy.Fresh k' ∧
+          D'.Below k' ∧ (CVal.lamType DG σG bG).Below k' ∧ dx.Below k' ∧ dy.Below k' ∧
           DerivesS W Δ (.inst D' (.rigidVar k' dx) b1) s₄ ∧
           DerivesS W Δ (.inst (.lamType DG σG bG) (.rigidVar k' dx) b2) s₅ ∧
           (DerivesS W Δ (.conv b1 b2) s₆ ∨ DerivesS W Δ (.conv b2 b1) s₆) ∧ sw + s₁ + s₂ + s₃ + s₄ + s₅ + s₆ < s) := by
@@ -193,8 +193,8 @@ theorem pi_align {W : World} {Δ arg} {D₀ P D DG σG bG sA sc sD} (hal : PiAli
       ((D' = .lamType DG σG bG ∧ PiCorrB W Δ arg D' P (sw + sA)) ∨
        ∃ dx dy k' b1 b2 s₁ s₂ s₃ s₄ s₅ s₆, PiCorrB W Δ arg D' P (sw + sA) ∧
         DerivesS W Δ (.dom D' dx) s₁ ∧ DerivesS W Δ (.dom (.lamType DG σG bG) dy) s₂ ∧
-        (DerivesS W Δ (.conv dx dy) s₃ ∨ DerivesS W Δ (.conv dy dx) s₃) ∧ D'.Fresh k' ∧ (CVal.lamType DG σG bG).Fresh k' ∧ dx.Fresh k' ∧
-        dy.Fresh k' ∧ DerivesS W Δ (.inst D' (.rigidVar k' dx) b1) s₄ ∧
+        (DerivesS W Δ (.conv dx dy) s₃ ∨ DerivesS W Δ (.conv dy dx) s₃) ∧ D'.Below k' ∧ (CVal.lamType DG σG bG).Below k' ∧ dx.Below k' ∧
+        dy.Below k' ∧ DerivesS W Δ (.inst D' (.rigidVar k' dx) b1) s₄ ∧
         DerivesS W Δ (.inst (.lamType DG σG bG) (.rigidVar k' dx) b2) s₅ ∧
         (DerivesS W Δ (.conv b1 b2) s₆ ∨ DerivesS W Δ (.conv b2 b1) s₆) ∧ sw + s₁ + s₂ + s₃ + s₄ + s₅ + s₆ ≤ sc ∧
         (∃ k, k ≤ sw + sA + s₁ + sD ∧ Prov W Δ arg dx D k) ∧

@@ -299,8 +299,8 @@ theorem eval_prop (σ : CEnv) {e} (hn : world.node e = some (.Sort 0#u32)) :
 theorem conv_P_Q' : DerivesS world frame (.conv P Q') 11 :=
   .convPi (x := P) (y := Q') (k := 0) (dirD := true) (dirB := true) (s4 := 0) (s8 := 0) trivial trivial (.domPi (eval_prop σ0 (e := 1#u32) rfl))
     (.domPi (eval_prop σ0 (e := 4#u32) rfl)) (fun _ => .convRefl) (fun h => Bool.noConfusion h)
-    (by simp [P, σ0, CVal.Fresh, CEnv.Fresh, CEnv.FreshCells])
-    (by simp [Q', σ0, CVal.Fresh, CEnv.Fresh, CEnv.FreshCells]) trivial trivial
+    (by simp [P, σ0, CVal.Below, CEnv.Below, CEnv.BelowCells])
+    (by simp [Q', σ0, CVal.Below, CEnv.Below, CEnv.BelowCells]) trivial trivial
     (.instPi (eval_prop _ (e := 3#u32) rfl)) (.instPi (eval_prop _ (e := 3#u32) rfl))
     (fun _ => .convRefl) (fun h => Bool.noConfusion h)
 

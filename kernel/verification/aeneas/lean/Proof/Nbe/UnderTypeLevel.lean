@@ -20,6 +20,6 @@ theorem under_type_level_spec (W : World) (names : verified_arena.Arena env.Name
   refine ⟨u, read, (related.restrict (entry.pairRefines hp up ud)).mono ?_⟩
   intro Δ'' body
   obtain ⟨B, instantiated, typed⟩ := body
-  exact ⟨Δ.depth, B, bp.fresh (Nat.le_refl _), bd.fresh (Nat.le_refl _), instantiated, typed⟩
+  exact ⟨Δ.depth, B, bp, bd, instantiated, typed⟩
 
 end Kernel.Proof.Nbe

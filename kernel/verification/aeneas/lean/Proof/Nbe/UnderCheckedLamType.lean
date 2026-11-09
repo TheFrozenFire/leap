@@ -20,6 +20,6 @@ theorem under_checked_lam_type_spec (W : World) (names : verified_arena.Arena en
   refine ⟨u, read, (related.restrict (entry.pairRefines hp up ud)).mono ?_⟩
   intro Δ'' evidence
   obtain ⟨B, instantiated, T, typed, reduced⟩ := evidence
-  exact ⟨Δ.depth, B, T, bd.fresh (Nat.le_refl _), be.fresh (Nat.le_refl _), instantiated, typed, reduced⟩
+  exact ⟨Δ.depth, B, T, bd, be, instantiated, typed, reduced⟩
 
 end Kernel.Proof.Nbe

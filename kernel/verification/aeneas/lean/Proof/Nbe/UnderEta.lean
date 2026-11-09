@@ -18,7 +18,7 @@ theorem under_eta_spec (W : World) (names : verified_arena.Arena env.NameKey)
   intro Δ2 G2 R verdict positive ht
   exact ((positive ht).restrict (entry.tripleRefines hp hq up uq ud)).mono fun _ related => by
     obtain ⟨B, C, TL, TC, ps, sc, evidence⟩ := related
-    exact ⟨Δ.depth, B, C, TL, TC, ps, sc, bp.fresh (Nat.le_refl _), bq.fresh (Nat.le_refl _),
-      bt.fresh (Nat.le_refl _), bd.fresh (Nat.le_refl _), be.fresh (Nat.le_refl _), evidence⟩
+    exact ⟨Δ.depth, B, C, TL, TC, ps, sc, bp, bq,
+      bt, bd, be, evidence⟩
 
 end Kernel.Proof.Nbe

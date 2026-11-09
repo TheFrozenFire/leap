@@ -117,7 +117,7 @@ theorem formed_family_type {W Δ} (fixture : Fixture W) :
       (.sort (Lvl.zero.succ.imax Lvl.zero.succ.succ)) := by
     refine .vPiFull (.inferConst fixture.domain rfl unitType) .whnfRefl
       (.domPi (domain_evaluated fixture)) (k := 0) trivial
-      (by simp [CVal.Fresh, CHead.Fresh, CElim.FreshAll]) ?_ .whnfRefl
+      (by simp [CVal.Below, CHead.Below, CElim.BelowAll]) ?_ .whnfRefl
     exact .inferSort fixture.result fixture.one (fun _ _ _ _ => rfl) rfl
   exact inferred
 
@@ -317,13 +317,13 @@ private theorem function_instantiated {W Δ argument value} (fixture : Fixture W
     InstD W Δ (functionType argument) value (.sort Lvl.zero.succ.succ) :=
   .instLamType (.inferSort fixture.result fixture.one (by intro impossible; cases impossible) rfl)
 
-private theorem family_fresh {argument} (fresh : argument.Fresh 0) : (familyAt argument).Fresh 0 := by
-  simpa [familyAt, familyType, CVal.Fresh, CHead.Fresh, CElim.FreshAll, CEnv.Fresh,
-    CEnv.FreshCells] using fresh
+private theorem family_fresh {argument} (fresh : argument.Below 0) : (familyAt argument).Below 0 := by
+  simpa [familyAt, familyType, CVal.Below, CHead.Below, CElim.BelowAll, CEnv.Below,
+    CEnv.BelowCells] using fresh
 
 private theorem function_converted {W Δ left right} (fixture : Fixture W)
     (comparison : ConvD W Δ (familyAt left) (familyAt right))
-    (leftFresh : left.Fresh 0) (rightFresh : right.Fresh 0) :
+    (leftFresh : left.Below 0) (rightFresh : right.Below 0) :
     ConvD W Δ (functionType left) (functionType right) := by
   have fl := family_fresh leftFresh
   have fr := family_fresh rightFresh
@@ -335,7 +335,7 @@ private theorem function_converted {W Δ left right} (fixture : Fixture W)
 private theorem function_formed {W Δ argument argumentType} (fixture : Fixture W)
     (checked : VTypeD W Δ .full argument argumentType)
     (compared : ConvD W Δ (.neutral (.const 0#u32 [] .Inductive) []) argumentType)
-    (fresh : argument.Fresh 0) :
+    (fresh : argument.Below 0) :
     VTypeD W Δ .full (functionType argument) (.sort Lvl.zero.succ.succ.succ) := by
   exact .vLamTypeFull (σ := .mk id []) (b := 1#u32) (family_typed fixture checked compared) .whnfRefl
     (family_fresh fresh) trivial (function_instantiated fixture)
@@ -366,9 +366,9 @@ theorem checked_elimination_transport_obstruction {W Δ} (fixture : Fixture W) :
   dsimp only
   obtain ⟨_, _, argumentTypeFormed, firstComparison, lastComparison, missingComparison⟩ :=
     formed_type_chain_without_comparison (Δ := Δ) fixture
-  have aFresh : a.Fresh 0 := by simp [a, CVal.Fresh, CHead.Fresh, CElim.FreshAll]
-  have bFresh : (opaqueUnitLocal 1).Fresh 0 := by
-    simp [opaqueUnitLocal, CVal.Fresh, CHead.Fresh, CElim.FreshAll]
+  have aFresh : a.Below 0 := by simp [a, CVal.Below, CHead.Below, CElim.BelowAll]
+  have bFresh : (opaqueUnitLocal 1).Below 0 := by
+    simp [opaqueUnitLocal, CVal.Below, CHead.Below, CElim.BelowAll]
   refine ⟨function_formed fixture (.vNeutral .headLoc .spineNil) .convRefl aFresh,
     function_formed fixture (.vNeutral .headLoc .spineNil)
       (.convSpines (by simp [SameHead]) .spinesNil) bFresh,

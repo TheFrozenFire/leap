@@ -95,7 +95,7 @@ variant of it. -/
 theorem DerivesS.vtype_lam_full_inv {W : World} {Δ d σ b T s}
     (h : DerivesS W Δ (.vtype .full (.lam d σ b) T) s) :
     ∃ σ' D k bt sd sb, (σ' = σ ∨ CEnv.TagVariant W.ClassFits σ σ') ∧ DerivesS W Δ (.eval σ' d D) sd ∧
-      σ'.Fresh k ∧ D.Fresh k ∧ DerivesS W Δ (.infer .full (σ'.push (.rigidVar k D)) b bt) sb ∧
+      σ'.Below k ∧ D.Below k ∧ DerivesS W Δ (.infer .full (σ'.push (.rigidVar k D)) b bt) sb ∧
       sd + sb < s := by
   generalize hf : Form.vtype .full (.lam d σ b) T = f at h
   induction h generalizing σ T with
@@ -119,7 +119,7 @@ theorem closureCert_of_vLamFull {W : World} {Δ arg d σ b T s}
     (hf : ∀ i c, σ.cell i = some c → DesigFresh arg c)
     (h : DerivesS W Δ (.vtype .full (.lam d σ b) T) s) : ClosureCert W Δ arg (.lam d σ b) s := by
   obtain ⟨σ', D, k, bt, sd, sb, hvar, he, hfr, hDf, hb, hlt⟩ := DerivesS.vtype_lam_full_inv h
-  refine ⟨d, σ, b, σ', _, _, _, sd, sb, 0, rfl, he, hfr, hDf, hb, ?_, by omega⟩
+  refine ⟨d, σ, b, σ', _, _, _, sd, sb, 0, rfl, he, hfr.fresh le_rfl, hDf.fresh le_rfl, hb, ?_, by omega⟩
   rcases hvar with rfl | hvar
   · exact CellsLinked.of_eq σ' hf
   · refine (CellsLinked.of_eq σ' fun i c' h' => ?_).variantR (TagRel.symm hvar)
@@ -151,7 +151,7 @@ theorem closureCert_of_lamFull {W : World} {Δ arg σ e T F s se}
     cases he with
     | lam hn'' hag =>
       rw [hn] at hn''; cases hn''
-      exact ⟨d, _, b, σ, _, _, _, _, _, 0, rfl, hd, hfr, hDf, hb, CellsLinked.of_agree hn hf hag, by omega⟩
+      exact ⟨d, _, b, σ, _, _, _, _, _, 0, rfl, hd, hfr.fresh le_rfl, hDf.fresh le_rfl, hb, CellsLinked.of_agree hn hf hag, by omega⟩
     | _ => simp_all
   | _ => simp_all
 

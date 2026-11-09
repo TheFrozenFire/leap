@@ -23,6 +23,6 @@ theorem under_infer_pi_spec (W : World) (names : verified_arena.Arena env.NameKe
   refine ⟨u, read, (related.restrict (entry.envRefines he ue ud body)).mono ?_⟩
   intro Δ'' evidence
   obtain ⟨T, inferred, reduced⟩ := evidence
-  exact ⟨Δ.depth, T, bd.fresh (Nat.le_refl _), be.fresh (Nat.le_refl _), inferred, reduced⟩
+  exact ⟨Δ.depth, T, bd, be, inferred, reduced⟩
 
 end Kernel.Proof.Nbe

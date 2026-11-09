@@ -73,7 +73,7 @@ def TelescopeBinderSpec (W : World) (names : verified_arena.Arena env.NameKey)
       EnginePost W names G Δ self out (fun _ G' _ sig =>
         ∀ i, i < 64 → sig.argument_props.val.testBit i = true →
           ∀ Δ'', Δ''.Current G'.locals → (G.pairOrigin p dom).Allows Δ'' →
-            ∃ x B, P.Fresh x ∧ D.Fresh x ∧
+            ∃ x B, P.Below x ∧ D.Below x ∧
               InstD W Δ'' P (.rigidVar x D) B ∧
               Derives W Δ'' (.teleArg B (k.val + 1) i))
 
@@ -92,7 +92,7 @@ def PiBinderSpec (W : World) (names : verified_arena.Arena env.NameKey)
       G.UsableVal Δ p → G.UsableVal Δ q → G.UsableVal Δ dom →
       EnginePost W names G Δ self out (fun Δ' G' _ r => r = true →
         AtOrigin G' ((G.pairOrigin p q).join (G.handles.val dom)) Δ' fun Δ'' =>
-          ∃ x B C, P.Fresh x ∧ Q.Fresh x ∧ D.Fresh x ∧ E.Fresh x ∧
+          ∃ x B C, P.Below x ∧ Q.Below x ∧ D.Below x ∧ E.Below x ∧
             InstD W Δ'' P (.rigidVar x D) B ∧ InstD W Δ'' Q (.rigidVar x D) C ∧
             ConvD W Δ'' B C)
 
@@ -111,7 +111,7 @@ def LambdaBinderSpec (W : World) (names : verified_arena.Arena env.NameKey)
       G.UsableVal Δ p → G.UsableVal Δ q → G.UsableVal Δ dom → IsLam P → IsLam Q →
       EnginePost W names G Δ self out (fun Δ' G' _ r => r = true →
         AtOrigin G' ((G.pairOrigin p q).join (G.handles.val dom)) Δ' fun Δ'' =>
-          ∃ x B C, P.Fresh x ∧ Q.Fresh x ∧ D.Fresh x ∧ E.Fresh x ∧
+          ∃ x B C, P.Below x ∧ Q.Below x ∧ D.Below x ∧ E.Below x ∧
             Derives W Δ'' (.apply P (.rigidVar x D) B) ∧
             Derives W Δ'' (.apply Q (.rigidVar x D) C) ∧
             Derives W Δ'' (.lamBodies P Q (.rigidVar x D) B C) ∧ ConvD W Δ'' B C)
@@ -133,8 +133,8 @@ def EtaBinderSpec (W : World) (names : verified_arena.Arena env.NameKey)
       G.UsableVal Δ p → G.UsableVal Δ q → G.UsableVal Δ dom →
       EnginePost W names G Δ self out (fun Δ' G' _ r => r = true →
         AtOrigin G' ((G.pairOrigin p q).join (G.handles.val dom)) Δ' fun Δ'' =>
-          ∃ x B C TL TC ps sc, σ.Fresh x ∧ (CVal.neutral h es).Fresh x ∧
-            P.Fresh x ∧ D.Fresh x ∧ E.Fresh x ∧
+          ∃ x B C TL TC ps sc, σ.Below x ∧ (CVal.neutral h es).Below x ∧
+            P.Below x ∧ D.Below x ∧ E.Below x ∧
             Derives W Δ'' (.apply (.lam d σ body) (.rigidVar x D) B) ∧
             Derives W Δ'' (.apply (.neutral h es) (.rigidVar x D) C) ∧
             InferD W (Δ''.rescope ps sc) .full (σ.push (.rigidVar x D)) body TL ∧

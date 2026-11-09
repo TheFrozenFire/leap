@@ -183,7 +183,7 @@ def UnderTypeLevelBT (W : World) (names : verified_arena.Arena env.NameKey)
       G.UsableVal Δ dom → G.UsableVal Δ p →
       EnginePost W names G Δ self out (fun Δ' G' R l =>
         ∃ u, R.LvlReads l u ∧ AtOrigin G' (G.pairOrigin p dom) Δ' fun Δ'' =>
-          ∃ k B, P.Fresh k ∧ D.Fresh k ∧ InstD W Δ'' P (.rigidVar k D) B ∧
+          ∃ k B, P.Below k ∧ D.Below k ∧ InstD W Δ'' P (.rigidVar k D) B ∧
             Derives W Δ'' (.level B u))
 
 /-- Equality with the canonical zero level certifies both verdicts and
@@ -208,7 +208,7 @@ def UnderPropBT (W : World) (names : verified_arena.Arena env.NameKey)
       G.UsableVal Δ dom → G.UsableVal Δ p →
       EnginePost W names G Δ self out (fun Δ' G' _ b =>
         AtOrigin G' (G.pairOrigin p dom) Δ' fun Δ'' =>
-          ∃ k B, P.Fresh k ∧ D.Fresh k ∧ InstD W Δ'' P (.rigidVar k D) B ∧
+          ∃ k B, P.Below k ∧ D.Below k ∧ InstD W Δ'' P (.rigidVar k D) B ∧
             Derives W Δ'' (.isProp B b))
 
 /-- Constant checking leaves the engine unchanged and certifies declaration
@@ -276,7 +276,7 @@ def UnderCheckedLamBT (W : World) (names : verified_arena.Arena env.NameKey)
       G.UsableVal Δ dom → G.UsableEnv Δ env → TermScoped W Δ.termLocals.length body →
       EnginePost W names G Δ self out (fun Δ' G' _ _ =>
         AtOrigin G' (((G.handles.val dom).join (G.handles.env env)).join (termOrigin W Δ body)) Δ'
-          fun Δ'' => ∃ k T, D.Fresh k ∧ σ.Fresh k ∧
+          fun Δ'' => ∃ k T, D.Below k ∧ σ.Below k ∧
             InferD W Δ'' .full (σ.push (.rigidVar k D)) body T)
 
 /-- Fresh-binder entry for a checked Π restores the frame and retains the
@@ -294,7 +294,7 @@ def UnderCheckedPiBT (W : World) (names : verified_arena.Arena env.NameKey)
       EnginePost W names G Δ self out (fun Δ' G' R l =>
         ∃ u, R.LvlReads l u ∧ AtOrigin G'
           (((G.handles.val dom).join (G.handles.env env)).join (termOrigin W Δ body)) Δ'
-          fun Δ'' => ∃ k T, D.Fresh k ∧ σ.Fresh k ∧
+          fun Δ'' => ∃ k T, D.Below k ∧ σ.Below k ∧
             InferD W Δ'' .full (σ.push (.rigidVar k D)) body T ∧ WhnfD W Δ'' T (.sort u))
 
 /-- Fresh-binder entry for a delayed lambda type retains its instantiated
@@ -311,7 +311,7 @@ def UnderCheckedLamTypeBT (W : World) (names : verified_arena.Arena env.NameKey)
       D.Below Δ.depth → σ.Below Δ.depth → G.UsableVal Δ dom → G.UsableVal Δ p →
       EnginePost W names G Δ self out (fun Δ' G' R l =>
         ∃ u, R.LvlReads l u ∧ AtOrigin G' (G.pairOrigin p dom) Δ'
-          fun Δ'' => ∃ k B T, D.Fresh k ∧ σ.Fresh k ∧
+          fun Δ'' => ∃ k B T, D.Below k ∧ σ.Below k ∧
             InstD W Δ'' (.lamType D σ body) (.rigidVar k D) B ∧
             VTypeD W Δ'' .full B T ∧ WhnfD W Δ'' T (.sort u))
 
@@ -521,7 +521,7 @@ def UnderInferLamBT (W : World) (names : verified_arena.Arena env.NameKey)
     G.UsableVal Δ dom → G.UsableEnv Δ env → TermScoped W Δ.termLocals.length body →
     EnginePost W names G Δ self out (fun Δ' G' _ _ =>
       AtOrigin G' (((G.handles.val dom).join (G.handles.env env)).join (termOrigin W Δ body)) Δ'
-        fun Δ'' => ∃ k T, D.Fresh k ∧ σ.Fresh k ∧ InferD W Δ'' .full (σ.push (.rigidVar k D)) body T)
+        fun Δ'' => ∃ k T, D.Below k ∧ σ.Below k ∧ InferD W Δ'' .full (σ.push (.rigidVar k D)) body T)
 
 /-- Fresh-binder entry for inferred Π types retains the body's inference and sort level. -/
 def UnderInferPiBT (W : World) (names : verified_arena.Arena env.NameKey)
@@ -535,7 +535,7 @@ def UnderInferPiBT (W : World) (names : verified_arena.Arena env.NameKey)
     G.UsableVal Δ dom → G.UsableEnv Δ env → TermScoped W Δ.termLocals.length body →
     EnginePost W names G Δ self out (fun Δ' G' R l => ∃ u, R.LvlReads l u ∧
       AtOrigin G' (((G.handles.val dom).join (G.handles.env env)).join (termOrigin W Δ body)) Δ'
-        fun Δ'' => ∃ k T, D.Fresh k ∧ σ.Fresh k ∧
+        fun Δ'' => ∃ k T, D.Below k ∧ σ.Below k ∧
           InferD W Δ'' (if check then .full else .io) (σ.push (.rigidVar k D)) body T ∧ WhnfD W Δ'' T (.sort u))
 
 /-- Importing a term level yields its world reading and preserves the engine. -/

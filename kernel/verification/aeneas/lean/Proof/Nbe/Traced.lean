@@ -391,8 +391,8 @@ inductive DerivesT (W : World) (tr : Trace) : Ctx → Form → Nat → Prop
       IsPi P →
       DerivesT W tr Δ (.dom P D) nd2 →
       DerivesT W tr Δ (.isProp D true) nd3 →
-      P.Fresh k →
-      D.Fresh k →
+      P.Below k →
+      D.Below k →
       DerivesT W tr Δ (.inst P (.rigidVar k D) B) nd4 →
       DerivesT W tr Δ (.fieldsProofs B) nd5 →
       tr.deps nd = insert nd5 (insert nd4 (insert nd3 (insert nd2 (insert nd1 ∅)))) →
@@ -448,10 +448,10 @@ inductive DerivesT (W : World) (tr : Trace) : Ctx → Form → Nat → Prop
       DerivesT W tr Δ (.dom (.lam d1 σ1 b1) dx) nd1 →
       DerivesT W tr Δ (.dom (.lam d2 σ2 b2) dy) nd2 →
       DerivesT W tr Δ (.conv dx dy) nd3 →
-      σ1.Fresh k →
-      σ2.Fresh k →
-      dx.Fresh k →
-      dy.Fresh k →
+      σ1.Below k →
+      σ2.Below k →
+      dx.Below k →
+      dy.Below k →
       DerivesT W tr Δ (.apply (.lam d1 σ1 b1) (.rigidVar k dx) bx) nd4 →
       DerivesT W tr Δ (.apply (.lam d2 σ2 b2) (.rigidVar k dx) by') nd5 →
       DerivesT W tr Δ (.lamBodies (.lam d1 σ1 b1) (.lam d2 σ2 b2) (.rigidVar k dx) bx by') nd6 →
@@ -476,10 +476,10 @@ inductive DerivesT (W : World) (tr : Trace) : Ctx → Form → Nat → Prop
       DerivesT W tr Δ (.dom y dy) nd2 →
       (dirD = true → DerivesT W tr Δ (.conv dx dy) nd3) →
       (dirD = false → DerivesT W tr Δ (.conv dy dx) nd4) →
-      x.Fresh k →
-      y.Fresh k →
-      dx.Fresh k →
-      dy.Fresh k →
+      x.Below k →
+      y.Below k →
+      dx.Below k →
+      dy.Below k →
       DerivesT W tr Δ (.inst x (.rigidVar k dx) bx) nd5 →
       DerivesT W tr Δ (.inst y (.rigidVar k dx) by') nd6 →
       (dirB = true → DerivesT W tr Δ (.conv bx by') nd7) →
@@ -533,11 +533,11 @@ inductive DerivesT (W : World) (tr : Trace) : Ctx → Form → Nat → Prop
       DerivesT W tr Δ (.dom (.lam d σ b) dl) nd3 →
       DerivesT W tr Δ (.dom P dt) nd4 →
       DerivesT W tr Δ (.conv dl dt) nd5 →
-      σ.Fresh k →
-      (CVal.neutral h es).Fresh k →
-      P.Fresh k →
-      dl.Fresh k →
-      dt.Fresh k →
+      σ.Below k →
+      (CVal.neutral h es).Below k →
+      P.Below k →
+      dl.Below k →
+      dt.Below k →
       DerivesT W tr Δ (.apply (.lam d σ b) (.rigidVar k dl) bl) nd6 →
       DerivesT W tr Δ (.apply (.neutral h es) (.rigidVar k dl) bo) nd7 →
       DerivesT W tr (Δ.rescope ps sc) (.infer .full (σ.push (.rigidVar k dl)) b tl) nd8 →
@@ -553,11 +553,11 @@ inductive DerivesT (W : World) (tr : Trace) : Ctx → Form → Nat → Prop
       DerivesT W tr Δ (.dom (.lam d σ b) dl) nd3 →
       DerivesT W tr Δ (.dom P dt) nd4 →
       DerivesT W tr Δ (.conv dl dt) nd5 →
-      σ.Fresh k →
-      (CVal.neutral h es).Fresh k →
-      P.Fresh k →
-      dl.Fresh k →
-      dt.Fresh k →
+      σ.Below k →
+      (CVal.neutral h es).Below k →
+      P.Below k →
+      dl.Below k →
+      dt.Below k →
       DerivesT W tr Δ (.apply (.lam d σ b) (.rigidVar k dl) bl) nd6 →
       DerivesT W tr Δ (.apply (.neutral h es) (.rigidVar k dl) bo) nd7 →
       DerivesT W tr (Δ.rescope ps sc) (.infer .full (σ.push (.rigidVar k dl)) b tl) nd8 →
@@ -651,10 +651,10 @@ inductive DerivesT (W : World) (tr : Trace) : Ctx → Form → Nat → Prop
       DerivesT W tr Δ (.dom (.lam d1 σ1 b1) dx) nd1 →
       DerivesT W tr Δ (.dom (.lam d2 σ2 b2) dy) nd2 →
       DerivesT W tr Δ (.cong dx dy) nd3 →
-      σ1.Fresh k →
-      σ2.Fresh k →
-      dx.Fresh k →
-      dy.Fresh k →
+      σ1.Below k →
+      σ2.Below k →
+      dx.Below k →
+      dy.Below k →
       DerivesT W tr Δ (.apply (.lam d1 σ1 b1) (.rigidVar k dx) bx) nd4 →
       DerivesT W tr Δ (.apply (.lam d2 σ2 b2) (.rigidVar k dx) by') nd5 →
       DerivesT W tr Δ (.cong bx by') nd6 →
@@ -664,10 +664,10 @@ inductive DerivesT (W : World) (tr : Trace) : Ctx → Form → Nat → Prop
       DerivesT W tr Δ (.dom (.pi d1 σ1 b1) dx) nd1 →
       DerivesT W tr Δ (.dom (.pi d2 σ2 b2) dy) nd2 →
       DerivesT W tr Δ (.cong dx dy) nd3 →
-      σ1.Fresh k →
-      σ2.Fresh k →
-      dx.Fresh k →
-      dy.Fresh k →
+      σ1.Below k →
+      σ2.Below k →
+      dx.Below k →
+      dy.Below k →
       DerivesT W tr Δ (.inst (.pi d1 σ1 b1) (.rigidVar k dx) bx) nd4 →
       DerivesT W tr Δ (.inst (.pi d2 σ2 b2) (.rigidVar k dx) by') nd5 →
       DerivesT W tr Δ (.cong bx by') nd6 →
@@ -731,8 +731,8 @@ inductive DerivesT (W : World) (tr : Trace) : Ctx → Form → Nat → Prop
       DerivesT W tr Δ (.whnf T P) nd1 →
       IsPi P →
       DerivesT W tr Δ (.dom P D) nd2 →
-      P.Fresh x →
-      D.Fresh x →
+      P.Below x →
+      D.Below x →
       DerivesT W tr Δ (.inst P (.rigidVar x D) B) nd3 →
       DerivesT W tr Δ (.teleArg B (j + 1) k) nd4 →
       tr.deps nd = insert nd4 (insert nd3 (insert nd2 (insert nd1 ∅))) →
@@ -860,8 +860,8 @@ inductive DerivesT (W : World) (tr : Trace) : Ctx → Form → Nat → Prop
       DerivesT W tr Δ (.infer .full σ dom dt) nd1 →
       DerivesT W tr Δ (.whnf dt (.sort u)) nd2 →
       DerivesT W tr Δ (.eval σ dom d) nd3 →
-      σ.Fresh k →
-      d.Fresh k →
+      σ.Below k →
+      d.Below k →
       DerivesT W tr Δ (.infer .full (σ.push (.rigidVar k d)) body bt) nd4 →
       Agree W e σ σ' →
       tr.deps nd = insert nd4 (insert nd3 (insert nd2 (insert nd1 ∅))) →
@@ -871,8 +871,8 @@ inductive DerivesT (W : World) (tr : Trace) : Ctx → Form → Nat → Prop
       DerivesT W tr Δ (.infer g σ dom dt) nd1 →
       DerivesT W tr Δ (.whnf dt (.sort u1)) nd2 →
       DerivesT W tr Δ (.eval σ dom d) nd3 →
-      σ.Fresh k →
-      d.Fresh k →
+      σ.Below k →
+      d.Below k →
       DerivesT W tr Δ (.infer g (σ.push (.rigidVar k d)) body bt) nd4 →
       DerivesT W tr Δ (.whnf bt (.sort u2)) nd5 →
       tr.deps nd = insert nd5 (insert nd4 (insert nd3 (insert nd2 (insert nd1 ∅)))) →
@@ -930,8 +930,8 @@ inductive DerivesT (W : World) (tr : Trace) : Ctx → Form → Nat → Prop
       DerivesT W tr Δ (.infer .full σ d dt) nd1 →
       DerivesT W tr Δ (.whnf dt (.sort u)) nd2 →
       DerivesT W tr Δ (.dom (.lam d σ b) D) nd3 →
-      σ.Fresh k →
-      D.Fresh k →
+      σ.Below k →
+      D.Below k →
       DerivesT W tr Δ (.infer .full (σ.push (.rigidVar k D)) b bt) nd4 →
       tr.deps nd = insert nd4 (insert nd3 (insert nd2 (insert nd1 ∅))) →
       DerivesT W tr Δ (.vtype .full (.lam d σ b) (.lamType D σ b)) nd
@@ -944,8 +944,8 @@ inductive DerivesT (W : World) (tr : Trace) : Ctx → Form → Nat → Prop
       DerivesT W tr Δ (.infer .full σ d dt) nd1 →
       DerivesT W tr Δ (.whnf dt (.sort u1)) nd2 →
       DerivesT W tr Δ (.dom (.pi d σ b) D) nd3 →
-      σ.Fresh k →
-      D.Fresh k →
+      σ.Below k →
+      D.Below k →
       DerivesT W tr Δ (.infer .full (σ.push (.rigidVar k D)) b bt) nd4 →
       DerivesT W tr Δ (.whnf bt (.sort u2)) nd5 →
       tr.deps nd = insert nd5 (insert nd4 (insert nd3 (insert nd2 (insert nd1 ∅)))) →
@@ -953,8 +953,8 @@ inductive DerivesT (W : World) (tr : Trace) : Ctx → Form → Nat → Prop
   | vLamTypeFull {Δ d σ b dt u1 k B bt u2 nd1 nd2 nd3 nd4 nd5 nd} :
       DerivesT W tr Δ (.vtype .full d dt) nd1 →
       DerivesT W tr Δ (.whnf dt (.sort u1)) nd2 →
-      d.Fresh k →
-      σ.Fresh k →
+      d.Below k →
+      σ.Below k →
       DerivesT W tr Δ (.inst (.lamType d σ b) (.rigidVar k d) B) nd3 →
       DerivesT W tr Δ (.vtype .full B bt) nd4 →
       DerivesT W tr Δ (.whnf bt (.sort u2)) nd5 →
@@ -1013,8 +1013,8 @@ inductive DerivesT (W : World) (tr : Trace) : Ctx → Form → Nat → Prop
       IsPi P →
       DerivesT W tr Δ (.dom P D) nd2 →
       DerivesT W tr Δ (.level D u1) nd3 →
-      P.Fresh k →
-      D.Fresh k →
+      P.Below k →
+      D.Below k →
       DerivesT W tr Δ (.inst P (.rigidVar k D) B) nd4 →
       DerivesT W tr Δ (.level B u2) nd5 →
       tr.deps nd = insert nd5 (insert nd4 (insert nd3 (insert nd2 (insert nd1 ∅)))) →
@@ -1033,8 +1033,8 @@ inductive DerivesT (W : World) (tr : Trace) : Ctx → Form → Nat → Prop
       DerivesT W tr Δ (.whnf T P) nd1 →
       IsPi P →
       DerivesT W tr Δ (.dom P D) nd2 →
-      P.Fresh k →
-      D.Fresh k →
+      P.Below k →
+      D.Below k →
       DerivesT W tr Δ (.inst P (.rigidVar k D) B) nd3 →
       DerivesT W tr Δ (.isProp B b) nd4 →
       tr.deps nd = insert nd4 (insert nd3 (insert nd2 (insert nd1 ∅))) →

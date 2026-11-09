@@ -425,8 +425,8 @@ structure DerivesCases (W : World) (M : Ctx → Form → Prop) : Prop where
       M Δ (.dom P D) →
       Derives W Δ (.isProp D true) →
       M Δ (.isProp D true) →
-      P.Fresh k →
-      D.Fresh k →
+      P.Below k →
+      D.Below k →
       Derives W Δ (.inst P (.rigidVar k D) B) →
       M Δ (.inst P (.rigidVar k D) B) →
       Derives W Δ (.fieldsProofs B) →
@@ -489,10 +489,10 @@ structure DerivesCases (W : World) (M : Ctx → Form → Prop) : Prop where
       M Δ (.dom (.lam d2 σ2 b2) dy) →
       Derives W Δ (.conv dx dy) →
       M Δ (.conv dx dy) →
-      σ1.Fresh k →
-      σ2.Fresh k →
-      dx.Fresh k →
-      dy.Fresh k →
+      σ1.Below k →
+      σ2.Below k →
+      dx.Below k →
+      dy.Below k →
       Derives W Δ (.apply (.lam d1 σ1 b1) (.rigidVar k dx) bx) →
       M Δ (.apply (.lam d1 σ1 b1) (.rigidVar k dx) bx) →
       Derives W Δ (.apply (.lam d2 σ2 b2) (.rigidVar k dx) by') →
@@ -525,10 +525,10 @@ structure DerivesCases (W : World) (M : Ctx → Form → Prop) : Prop where
       (dirD = true → M Δ (.conv dx dy)) →
       (dirD = false → Derives W Δ (.conv dy dx)) →
       (dirD = false → M Δ (.conv dy dx)) →
-      x.Fresh k →
-      y.Fresh k →
-      dx.Fresh k →
-      dy.Fresh k →
+      x.Below k →
+      y.Below k →
+      dx.Below k →
+      dy.Below k →
       Derives W Δ (.inst x (.rigidVar k dx) bx) →
       M Δ (.inst x (.rigidVar k dx) bx) →
       Derives W Δ (.inst y (.rigidVar k dx) by') →
@@ -595,11 +595,11 @@ structure DerivesCases (W : World) (M : Ctx → Form → Prop) : Prop where
       M Δ (.dom P dt) →
       Derives W Δ (.conv dl dt) →
       M Δ (.conv dl dt) →
-      σ.Fresh k →
-      (CVal.neutral h es).Fresh k →
-      P.Fresh k →
-      dl.Fresh k →
-      dt.Fresh k →
+      σ.Below k →
+      (CVal.neutral h es).Below k →
+      P.Below k →
+      dl.Below k →
+      dt.Below k →
       Derives W Δ (.apply (.lam d σ b) (.rigidVar k dl) bl) →
       M Δ (.apply (.lam d σ b) (.rigidVar k dl) bl) →
       Derives W Δ (.apply (.neutral h es) (.rigidVar k dl) bo) →
@@ -625,11 +625,11 @@ structure DerivesCases (W : World) (M : Ctx → Form → Prop) : Prop where
       M Δ (.dom P dt) →
       Derives W Δ (.conv dl dt) →
       M Δ (.conv dl dt) →
-      σ.Fresh k →
-      (CVal.neutral h es).Fresh k →
-      P.Fresh k →
-      dl.Fresh k →
-      dt.Fresh k →
+      σ.Below k →
+      (CVal.neutral h es).Below k →
+      P.Below k →
+      dl.Below k →
+      dt.Below k →
       Derives W Δ (.apply (.lam d σ b) (.rigidVar k dl) bl) →
       M Δ (.apply (.lam d σ b) (.rigidVar k dl) bl) →
       Derives W Δ (.apply (.neutral h es) (.rigidVar k dl) bo) →
@@ -742,10 +742,10 @@ structure DerivesCases (W : World) (M : Ctx → Form → Prop) : Prop where
       M Δ (.dom (.lam d2 σ2 b2) dy) →
       Derives W Δ (.cong dx dy) →
       M Δ (.cong dx dy) →
-      σ1.Fresh k →
-      σ2.Fresh k →
-      dx.Fresh k →
-      dy.Fresh k →
+      σ1.Below k →
+      σ2.Below k →
+      dx.Below k →
+      dy.Below k →
       Derives W Δ (.apply (.lam d1 σ1 b1) (.rigidVar k dx) bx) →
       M Δ (.apply (.lam d1 σ1 b1) (.rigidVar k dx) bx) →
       Derives W Δ (.apply (.lam d2 σ2 b2) (.rigidVar k dx) by') →
@@ -760,10 +760,10 @@ structure DerivesCases (W : World) (M : Ctx → Form → Prop) : Prop where
       M Δ (.dom (.pi d2 σ2 b2) dy) →
       Derives W Δ (.cong dx dy) →
       M Δ (.cong dx dy) →
-      σ1.Fresh k →
-      σ2.Fresh k →
-      dx.Fresh k →
-      dy.Fresh k →
+      σ1.Below k →
+      σ2.Below k →
+      dx.Below k →
+      dy.Below k →
       Derives W Δ (.inst (.pi d1 σ1 b1) (.rigidVar k dx) bx) →
       M Δ (.inst (.pi d1 σ1 b1) (.rigidVar k dx) bx) →
       Derives W Δ (.inst (.pi d2 σ2 b2) (.rigidVar k dx) by') →
@@ -837,8 +837,8 @@ structure DerivesCases (W : World) (M : Ctx → Form → Prop) : Prop where
       IsPi P →
       Derives W Δ (.dom P D) →
       M Δ (.dom P D) →
-      P.Fresh x →
-      D.Fresh x →
+      P.Below x →
+      D.Below x →
       Derives W Δ (.inst P (.rigidVar x D) B) →
       M Δ (.inst P (.rigidVar x D) B) →
       Derives W Δ (.teleArg B (j + 1) k) →
@@ -983,8 +983,8 @@ structure DerivesCases (W : World) (M : Ctx → Form → Prop) : Prop where
       M Δ (.whnf dt (.sort u)) →
       Derives W Δ (.eval σ dom d) →
       M Δ (.eval σ dom d) →
-      σ.Fresh k →
-      d.Fresh k →
+      σ.Below k →
+      d.Below k →
       Derives W Δ (.infer .full (σ.push (.rigidVar k d)) body bt) →
       M Δ (.infer .full (σ.push (.rigidVar k d)) body bt) →
       Agree W e σ σ' →
@@ -997,8 +997,8 @@ structure DerivesCases (W : World) (M : Ctx → Form → Prop) : Prop where
       M Δ (.whnf dt (.sort u1)) →
       Derives W Δ (.eval σ dom d) →
       M Δ (.eval σ dom d) →
-      σ.Fresh k →
-      d.Fresh k →
+      σ.Below k →
+      d.Below k →
       Derives W Δ (.infer g (σ.push (.rigidVar k d)) body bt) →
       M Δ (.infer g (σ.push (.rigidVar k d)) body bt) →
       Derives W Δ (.whnf bt (.sort u2)) →
@@ -1067,8 +1067,8 @@ structure DerivesCases (W : World) (M : Ctx → Form → Prop) : Prop where
       M Δ (.whnf dt (.sort u)) →
       Derives W Δ (.dom (.lam d σ b) D) →
       M Δ (.dom (.lam d σ b) D) →
-      σ.Fresh k →
-      D.Fresh k →
+      σ.Below k →
+      D.Below k →
       Derives W Δ (.infer .full (σ.push (.rigidVar k D)) b bt) →
       M Δ (.infer .full (σ.push (.rigidVar k D)) b bt) →
       M Δ (.vtype .full (.lam d σ b) (.lamType D σ b))
@@ -1084,8 +1084,8 @@ structure DerivesCases (W : World) (M : Ctx → Form → Prop) : Prop where
       M Δ (.whnf dt (.sort u1)) →
       Derives W Δ (.dom (.pi d σ b) D) →
       M Δ (.dom (.pi d σ b) D) →
-      σ.Fresh k →
-      D.Fresh k →
+      σ.Below k →
+      D.Below k →
       Derives W Δ (.infer .full (σ.push (.rigidVar k D)) b bt) →
       M Δ (.infer .full (σ.push (.rigidVar k D)) b bt) →
       Derives W Δ (.whnf bt (.sort u2)) →
@@ -1096,8 +1096,8 @@ structure DerivesCases (W : World) (M : Ctx → Form → Prop) : Prop where
       M Δ (.vtype .full d dt) →
       Derives W Δ (.whnf dt (.sort u1)) →
       M Δ (.whnf dt (.sort u1)) →
-      d.Fresh k →
-      σ.Fresh k →
+      d.Below k →
+      σ.Below k →
       Derives W Δ (.inst (.lamType d σ b) (.rigidVar k d) B) →
       M Δ (.inst (.lamType d σ b) (.rigidVar k d) B) →
       Derives W Δ (.vtype .full B bt) →
@@ -1170,8 +1170,8 @@ structure DerivesCases (W : World) (M : Ctx → Form → Prop) : Prop where
       M Δ (.dom P D) →
       Derives W Δ (.level D u1) →
       M Δ (.level D u1) →
-      P.Fresh k →
-      D.Fresh k →
+      P.Below k →
+      D.Below k →
       Derives W Δ (.inst P (.rigidVar k D) B) →
       M Δ (.inst P (.rigidVar k D) B) →
       Derives W Δ (.level B u2) →
@@ -1195,8 +1195,8 @@ structure DerivesCases (W : World) (M : Ctx → Form → Prop) : Prop where
       IsPi P →
       Derives W Δ (.dom P D) →
       M Δ (.dom P D) →
-      P.Fresh k →
-      D.Fresh k →
+      P.Below k →
+      D.Below k →
       Derives W Δ (.inst P (.rigidVar k D) B) →
       M Δ (.inst P (.rigidVar k D) B) →
       Derives W Δ (.isProp B b) →

@@ -331,8 +331,8 @@ inductive DerivesS (W : World) : Ctx → Form → Nat → Prop
       IsPi P →
       DerivesS W Δ (.dom P D) s2 →
       DerivesS W Δ (.isProp D true) s3 →
-      P.Fresh k →
-      D.Fresh k →
+      P.Below k →
+      D.Below k →
       DerivesS W Δ (.inst P (.rigidVar k D) B) s4 →
       DerivesS W Δ (.fieldsProofs B) s5 →
       DerivesS W Δ (.fieldsProofs T) (s1 + s2 + s3 + s4 + s5 + 1)
@@ -378,10 +378,10 @@ inductive DerivesS (W : World) : Ctx → Form → Nat → Prop
       DerivesS W Δ (.dom (.lam d1 σ1 b1) dx) s1 →
       DerivesS W Δ (.dom (.lam d2 σ2 b2) dy) s2 →
       DerivesS W Δ (.conv dx dy) s3 →
-      σ1.Fresh k →
-      σ2.Fresh k →
-      dx.Fresh k →
-      dy.Fresh k →
+      σ1.Below k →
+      σ2.Below k →
+      dx.Below k →
+      dy.Below k →
       DerivesS W Δ (.apply (.lam d1 σ1 b1) (.rigidVar k dx) bx) s4 →
       DerivesS W Δ (.apply (.lam d2 σ2 b2) (.rigidVar k dx) by') s5 →
       DerivesS W Δ (.lamBodies (.lam d1 σ1 b1) (.lam d2 σ2 b2) (.rigidVar k dx) bx by') s6 →
@@ -403,10 +403,10 @@ inductive DerivesS (W : World) : Ctx → Form → Nat → Prop
       DerivesS W Δ (.dom y dy) s2 →
       (dirD = true → DerivesS W Δ (.conv dx dy) s3) →
       (dirD = false → DerivesS W Δ (.conv dy dx) s4) →
-      x.Fresh k →
-      y.Fresh k →
-      dx.Fresh k →
-      dy.Fresh k →
+      x.Below k →
+      y.Below k →
+      dx.Below k →
+      dy.Below k →
       DerivesS W Δ (.inst x (.rigidVar k dx) bx) s5 →
       DerivesS W Δ (.inst y (.rigidVar k dx) by') s6 →
       (dirB = true → DerivesS W Δ (.conv bx by') s7) →
@@ -452,11 +452,11 @@ inductive DerivesS (W : World) : Ctx → Form → Nat → Prop
       DerivesS W Δ (.dom (.lam d σ b) dl) s3 →
       DerivesS W Δ (.dom P dt) s4 →
       DerivesS W Δ (.conv dl dt) s5 →
-      σ.Fresh k →
-      (CVal.neutral h es).Fresh k →
-      P.Fresh k →
-      dl.Fresh k →
-      dt.Fresh k →
+      σ.Below k →
+      (CVal.neutral h es).Below k →
+      P.Below k →
+      dl.Below k →
+      dt.Below k →
       DerivesS W Δ (.apply (.lam d σ b) (.rigidVar k dl) bl) s6 →
       DerivesS W Δ (.apply (.neutral h es) (.rigidVar k dl) bo) s7 →
       DerivesS W (Δ.rescope ps sc) (.infer .full (σ.push (.rigidVar k dl)) b tl) s8 →
@@ -471,11 +471,11 @@ inductive DerivesS (W : World) : Ctx → Form → Nat → Prop
       DerivesS W Δ (.dom (.lam d σ b) dl) s3 →
       DerivesS W Δ (.dom P dt) s4 →
       DerivesS W Δ (.conv dl dt) s5 →
-      σ.Fresh k →
-      (CVal.neutral h es).Fresh k →
-      P.Fresh k →
-      dl.Fresh k →
-      dt.Fresh k →
+      σ.Below k →
+      (CVal.neutral h es).Below k →
+      P.Below k →
+      dl.Below k →
+      dt.Below k →
       DerivesS W Δ (.apply (.lam d σ b) (.rigidVar k dl) bl) s6 →
       DerivesS W Δ (.apply (.neutral h es) (.rigidVar k dl) bo) s7 →
       DerivesS W (Δ.rescope ps sc) (.infer .full (σ.push (.rigidVar k dl)) b tl) s8 →
@@ -555,10 +555,10 @@ inductive DerivesS (W : World) : Ctx → Form → Nat → Prop
       DerivesS W Δ (.dom (.lam d1 σ1 b1) dx) s1 →
       DerivesS W Δ (.dom (.lam d2 σ2 b2) dy) s2 →
       DerivesS W Δ (.cong dx dy) s3 →
-      σ1.Fresh k →
-      σ2.Fresh k →
-      dx.Fresh k →
-      dy.Fresh k →
+      σ1.Below k →
+      σ2.Below k →
+      dx.Below k →
+      dy.Below k →
       DerivesS W Δ (.apply (.lam d1 σ1 b1) (.rigidVar k dx) bx) s4 →
       DerivesS W Δ (.apply (.lam d2 σ2 b2) (.rigidVar k dx) by') s5 →
       DerivesS W Δ (.cong bx by') s6 →
@@ -567,10 +567,10 @@ inductive DerivesS (W : World) : Ctx → Form → Nat → Prop
       DerivesS W Δ (.dom (.pi d1 σ1 b1) dx) s1 →
       DerivesS W Δ (.dom (.pi d2 σ2 b2) dy) s2 →
       DerivesS W Δ (.cong dx dy) s3 →
-      σ1.Fresh k →
-      σ2.Fresh k →
-      dx.Fresh k →
-      dy.Fresh k →
+      σ1.Below k →
+      σ2.Below k →
+      dx.Below k →
+      dy.Below k →
       DerivesS W Δ (.inst (.pi d1 σ1 b1) (.rigidVar k dx) bx) s4 →
       DerivesS W Δ (.inst (.pi d2 σ2 b2) (.rigidVar k dx) by') s5 →
       DerivesS W Δ (.cong bx by') s6 →
@@ -623,8 +623,8 @@ inductive DerivesS (W : World) : Ctx → Form → Nat → Prop
       DerivesS W Δ (.whnf T P) s1 →
       IsPi P →
       DerivesS W Δ (.dom P D) s2 →
-      P.Fresh x →
-      D.Fresh x →
+      P.Below x →
+      D.Below x →
       DerivesS W Δ (.inst P (.rigidVar x D) B) s3 →
       DerivesS W Δ (.teleArg B (j + 1) k) s4 →
       DerivesS W Δ (.teleArg T j k) (s1 + s2 + s3 + s4 + 1)
@@ -733,8 +733,8 @@ inductive DerivesS (W : World) : Ctx → Form → Nat → Prop
       DerivesS W Δ (.infer .full σ dom dt) s1 →
       DerivesS W Δ (.whnf dt (.sort u)) s2 →
       DerivesS W Δ (.eval σ dom d) s3 →
-      σ.Fresh k →
-      d.Fresh k →
+      σ.Below k →
+      d.Below k →
       DerivesS W Δ (.infer .full (σ.push (.rigidVar k d)) body bt) s4 →
       Agree W e σ σ' →
       DerivesS W Δ (.infer .full σ e (.lamType d σ' body)) (s1 + s2 + s3 + s4 + 1)
@@ -743,8 +743,8 @@ inductive DerivesS (W : World) : Ctx → Form → Nat → Prop
       DerivesS W Δ (.infer g σ dom dt) s1 →
       DerivesS W Δ (.whnf dt (.sort u1)) s2 →
       DerivesS W Δ (.eval σ dom d) s3 →
-      σ.Fresh k →
-      d.Fresh k →
+      σ.Below k →
+      d.Below k →
       DerivesS W Δ (.infer g (σ.push (.rigidVar k d)) body bt) s4 →
       DerivesS W Δ (.whnf bt (.sort u2)) s5 →
       DerivesS W Δ (.infer g σ e (.sort (u1.imax u2))) (s1 + s2 + s3 + s4 + s5 + 1)
@@ -792,8 +792,8 @@ inductive DerivesS (W : World) : Ctx → Form → Nat → Prop
       DerivesS W Δ (.infer .full σ d dt) s1 →
       DerivesS W Δ (.whnf dt (.sort u)) s2 →
       DerivesS W Δ (.dom (.lam d σ b) D) s3 →
-      σ.Fresh k →
-      D.Fresh k →
+      σ.Below k →
+      D.Below k →
       DerivesS W Δ (.infer .full (σ.push (.rigidVar k D)) b bt) s4 →
       DerivesS W Δ (.vtype .full (.lam d σ b) (.lamType D σ b)) (s1 + s2 + s3 + s4 + 1)
   | vPiIO {Δ v u s1} :
@@ -804,16 +804,16 @@ inductive DerivesS (W : World) : Ctx → Form → Nat → Prop
       DerivesS W Δ (.infer .full σ d dt) s1 →
       DerivesS W Δ (.whnf dt (.sort u1)) s2 →
       DerivesS W Δ (.dom (.pi d σ b) D) s3 →
-      σ.Fresh k →
-      D.Fresh k →
+      σ.Below k →
+      D.Below k →
       DerivesS W Δ (.infer .full (σ.push (.rigidVar k D)) b bt) s4 →
       DerivesS W Δ (.whnf bt (.sort u2)) s5 →
       DerivesS W Δ (.vtype .full (.pi d σ b) (.sort (u1.imax u2))) (s1 + s2 + s3 + s4 + s5 + 1)
   | vLamTypeFull {Δ d σ b dt u1 k B bt u2 s1 s2 s3 s4 s5} :
       DerivesS W Δ (.vtype .full d dt) s1 →
       DerivesS W Δ (.whnf dt (.sort u1)) s2 →
-      d.Fresh k →
-      σ.Fresh k →
+      d.Below k →
+      σ.Below k →
       DerivesS W Δ (.inst (.lamType d σ b) (.rigidVar k d) B) s3 →
       DerivesS W Δ (.vtype .full B bt) s4 →
       DerivesS W Δ (.whnf bt (.sort u2)) s5 →
@@ -862,8 +862,8 @@ inductive DerivesS (W : World) : Ctx → Form → Nat → Prop
       IsPi P →
       DerivesS W Δ (.dom P D) s2 →
       DerivesS W Δ (.level D u1) s3 →
-      P.Fresh k →
-      D.Fresh k →
+      P.Below k →
+      D.Below k →
       DerivesS W Δ (.inst P (.rigidVar k D) B) s4 →
       DerivesS W Δ (.level B u2) s5 →
       DerivesS W Δ (.level T (u1.imax u2)) (s1 + s2 + s3 + s4 + s5 + 1)
@@ -879,8 +879,8 @@ inductive DerivesS (W : World) : Ctx → Form → Nat → Prop
       DerivesS W Δ (.whnf T P) s1 →
       IsPi P →
       DerivesS W Δ (.dom P D) s2 →
-      P.Fresh k →
-      D.Fresh k →
+      P.Below k →
+      D.Below k →
       DerivesS W Δ (.inst P (.rigidVar k D) B) s3 →
       DerivesS W Δ (.isProp B b) s4 →
       DerivesS W Δ (.isProp T b) (s1 + s2 + s3 + s4 + 1)

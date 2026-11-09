@@ -8,69 +8,6 @@ open Aeneas Aeneas.Std
 
 namespace Kernel.Proof.Nbe
 
-/-! ## Scoping of codes -/
-
-mutual
-
-/-- Every rigid variable of a value has level below `k`. -/
-def CVal.Below (k : Nat) : CVal → Prop
-  | .neutral h es => h.Below k ∧ CElim.BelowAll k es
-  | .lam _ σ _ | .pi _ σ _ => σ.Below k
-  | .lamType d σ _ => d.Below k ∧ σ.Below k
-  | .sort _ | .nat _ | .str _ | .unused => True
-
-def CHead.Below (k : Nat) : CHead → Prop
-  | .rigid l ty => l < k ∧ ty.Below k
-  | .loc _ _ ty _ => ty.Below k
-  | .const .. => True
-
-def CElim.BelowAll (k : Nat) : List CElim → Prop
-  | [] => True
-  | .app a :: es => a.Below k ∧ CElim.BelowAll k es
-  | .proj .. :: es => CElim.BelowAll k es
-
-def CEnv.Below (k : Nat) : CEnv → Prop
-  | .mk _ cells => CEnv.BelowCells k cells
-
-def CEnv.BelowCells (k : Nat) : List (Option CVal) → Prop
-  | [] => True
-  | none :: cs => CEnv.BelowCells k cs
-  | some a :: cs => a.Below k ∧ CEnv.BelowCells k cs
-
-end
-
-mutual
-
-/-- A value whose rigid variables lie below `k` is fresh for every level from `k` on. -/
-theorem CVal.Below.fresh {k j : Nat} (hj : k ≤ j) : ∀ {a : CVal}, a.Below k → a.Fresh j
-  | .neutral _ _, ⟨hh, hs⟩ => ⟨CHead.Below.fresh hj hh, CElim.BelowAll.fresh hj hs⟩
-  | .lam _ _ _, h => CEnv.Below.fresh hj h
-  | .pi _ _ _, h => CEnv.Below.fresh hj h
-  | .lamType _ _ _, ⟨hd, hσ⟩ => ⟨CVal.Below.fresh hj hd, CEnv.Below.fresh hj hσ⟩
-  | .sort _, _ | .nat _, _ | .str _, _ | .unused, _ => trivial
-
-theorem CHead.Below.fresh {k j : Nat} (hj : k ≤ j) : ∀ {h : CHead}, h.Below k → h.Fresh j
-  | .rigid _ _, ⟨hl, hty⟩ => ⟨by omega, CVal.Below.fresh hj hty⟩
-  | .loc _ _ _ _, h => CVal.Below.fresh hj h
-  | .const .., _ => trivial
-
-theorem CElim.BelowAll.fresh {k j : Nat} (hj : k ≤ j) : ∀ {es : List CElim},
-    CElim.BelowAll k es → CElim.FreshAll j es
-  | [], _ => trivial
-  | .app _ :: _, ⟨ha, hs⟩ => ⟨CVal.Below.fresh hj ha, CElim.BelowAll.fresh hj hs⟩
-  | .proj .. :: es, h => CElim.BelowAll.fresh (es := es) hj h
-
-theorem CEnv.Below.fresh {k j : Nat} (hj : k ≤ j) : ∀ {σ : CEnv}, σ.Below k → σ.Fresh j
-  | .mk _ _, h => CEnv.BelowCells.fresh hj h
-
-theorem CEnv.BelowCells.fresh {k j : Nat} (hj : k ≤ j) : ∀ {cs : List (Option CVal)},
-    CEnv.BelowCells k cs → CEnv.FreshCells j cs
-  | [], _ => trivial
-  | none :: cs, h => CEnv.BelowCells.fresh (cs := cs) hj h
-  | some _ :: _, ⟨ha, hs⟩ => ⟨CVal.Below.fresh hj ha, CEnv.BelowCells.fresh hj hs⟩
-
-end
-
 /-! ## Compatible declaration worlds -/
 
 /-- The direct subterms of a term node. -/

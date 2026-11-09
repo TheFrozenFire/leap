@@ -17,6 +17,6 @@ theorem under_bool_spec (W : World) (names : verified_arena.Arena env.NameKey) :
     entry.inv hp1 entry.reads bp1 bx up1 ux).map
   intro Δ2 G2 R verdict positive ht
   exact ((positive ht).restrict (entry.pairRefines hp up ud)).mono fun _ related =>
-    ⟨Δ.depth, bp.fresh (Nat.le_refl _), bd.fresh (Nat.le_refl _), related⟩
+    ⟨Δ.depth, bp, bd, related⟩
 
 end Kernel.Proof.Nbe
