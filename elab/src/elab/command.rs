@@ -68,7 +68,7 @@ impl<C: Core> Elab<C> {
         // The namespaces the command registered, for importers.
         for ns in std::mem::take(&mut self.new_namespaces) {
             let rec = serde_json::json!({ "namespace": crate::run::name_json(&self.m.st_ref().names, ns) });
-            self.m.add_entry(&rec).map_err(crate::meta::Ex::Error)?;
+            self.m.add_entry(&rec);
             self.effects.entries.push(rec);
         }
         for rec in std::mem::take(&mut self.new_entries) {

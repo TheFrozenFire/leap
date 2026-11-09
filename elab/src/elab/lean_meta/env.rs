@@ -40,6 +40,13 @@ pub struct Exts {
     /// `.olean.private` part) rather than the exported ones (its `.olean`); all when the declarations do not see their
     /// modules' environments.
     pub visible: Option<FxHashMap<usize, bool>>,
+    /// Why the current module's view is incomplete (a module outside the meta layer's imports, in a run that is no
+    /// file build): Lean code does not run in it.
+    pub module_error: Option<String>,
+    /// The persistent Lean names `contains` found in this declaration and module (a constant found stays found
+    /// until either changes), by address, and the persistent environment object last checked.
+    pub found: rustc_hash::FxHashSet<usize>,
+    pub checked_env: usize,
 }
 
 impl Exts {
@@ -287,9 +294,26 @@ fn is_imported<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     contains(rt, a)
 }
 fn contains<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    check_env(a[0] as O)?;
-    let n = native_name(&mut rt.host, a[1] as O);
-    Ok(rt.host.elab().m.find(n).is_some() as u64)
+    let (env, name) = (a[0] as O, a[1] as O);
+    // A persistent environment object checked once stays one.
+    if env as usize != rt.host.exts.checked_env {
+        check_env(env)?;
+        if unsafe { (*env).rc } == 0 {
+            rt.host.exts.checked_env = env as usize;
+        }
+    }
+    let persistent = !is_scalar(name) && unsafe { (*name).rc } == 0;
+    if persistent && rt.host.exts.found.contains(&(name as usize)) {
+        return Ok(1);
+    }
+    let n = native_name(&mut rt.host, name);
+    // Only what is found is kept: `find` notes a miss of the hidden target, and an auxiliary declaration can make
+    // a miss a hit.
+    let found = rt.host.elab().m.find(n).is_some();
+    if found && persistent {
+        rt.host.exts.found.insert(name as usize);
+    }
+    Ok(found as u64)
 }
 // `getModuleIdxFor? (env) (declName)`: the module that declares a constant, by which Lean code finds the constant's
 // entries in an extension's `importedEntries` (reducibility, `@[simp]`, equation lemmas...).
@@ -434,19 +458,22 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
 pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)]) {
     let index: FxHashMap<String, usize> = rt.host.im.modules.iter().enumerate().map(|(i, m)| (lean_rt::name::name_string(m.name), i)).collect();
     let mut visible = FxHashMap::default();
+    let mut missing = None;
     for (n, private) in view {
         let Some(&i) = index.get(n) else {
-            if super::file_build() {
-                continue;
+            if !super::file_build() && missing.is_none() {
+                missing = Some(format!("meta layer: module {n} is not among LEAP_LEAN_IMPORTS's"));
             }
-            panic!("meta layer: module {n} is not among LEAP_LEAN_IMPORTS's")
+            continue;
         };
         visible.insert(i, *private);
     }
+    rt.host.exts.module_error = missing;
     if rt.host.exts.visible.as_ref() == Some(&visible) {
         return;
     }
     rt.host.exts.visible = Some(visible);
+    rt.host.exts.found.clear();
     for (_, s) in rt.host.exts.base.drain() {
         dec(s);
     }

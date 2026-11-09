@@ -132,11 +132,30 @@ impl TCache {
     }
 }
 
+/// A function defined by well-founded recursion as Lean's `WF.EqnInfo` records it, for its equation lemmas: the
+/// definition after `cleanPreDef` (`ty`, `value`, with recursive calls to the clique's functions), the clique, the
+/// non-recursive definition, and the fixed parameters (their number, each function's map from its parameters to
+/// them, the dependencies among them); with the module that defined it.
+#[derive(Clone, Debug)]
+pub struct WfEqnInfo {
+    pub lparams: Vec<Name>,
+    pub ty: Expr,
+    pub value: Expr,
+    pub decl_names: Vec<Name>,
+    pub non_rec: Name,
+    pub num_fixed: u32,
+    pub perms: Vec<Vec<Option<u32>>>,
+    pub rev_deps: Vec<Vec<Vec<u32>>>,
+    pub module: u32,
+}
+
 pub struct Env {
     consts: Vec<Const>,
     /// The constant of each name id, `u32::MAX` for names without one: the snapshot's, mapped, then those
     /// [`Env::push`] adds.
     index: crate::name::MapVec<u32>,
+    /// The functions defined by well-founded recursion, outside the constant index.
+    pub wf: rustc_hash::FxHashMap<Name, WfEqnInfo>,
 }
 
 impl Env {
@@ -149,7 +168,7 @@ impl Env {
         for (i, c) in consts.iter().enumerate() {
             index.set(c.name.0 as usize, i as u32);
         }
-        Env { consts, index }
+        Env { consts, index, wf: Default::default() }
     }
     /// Add a constant, after the environment's; its terms must outlive the declaration (persisted). Its
     /// position among the constants is returned.
@@ -219,6 +238,61 @@ impl R<'_> {
     fn done(&self) -> bool {
         self.1 >= self.0.len()
     }
+}
+
+/// `wf.bin`: the snapshot's [`WfEqnInfo`]s, each its function's name and module, then its fields.
+fn write_wf(dir: &Path, wf: &rustc_hash::FxHashMap<Name, WfEqnInfo>) -> std::io::Result<()> {
+    let mut w = W(Vec::new());
+    let mut es: Vec<(&Name, &WfEqnInfo)> = wf.iter().collect();
+    es.sort_by_key(|(n, _)| n.0);
+    w.u32(es.len() as u32);
+    for (n, x) in es {
+        w.u32(n.0);
+        w.u32(x.module);
+        w.names(&x.lparams);
+        w.u32(x.ty.0);
+        w.u32(x.value.0);
+        w.names(&x.decl_names);
+        w.u32(x.non_rec.0);
+        w.u32(x.num_fixed);
+        w.u32(x.perms.len() as u32);
+        for p in &x.perms {
+            w.u32(p.len() as u32);
+            for k in p {
+                w.u32(k.map_or(0, |k| k + 1));
+            }
+        }
+        w.u32(x.rev_deps.len() as u32);
+        for ds in &x.rev_deps {
+            w.u32(ds.len() as u32);
+            for d in ds {
+                w.u32(d.len() as u32);
+                for &k in d {
+                    w.u32(k);
+                }
+            }
+        }
+    }
+    replace(&dir.join("wf.bin"), &w.0)
+}
+
+/// The snapshot's [`WfEqnInfo`]s (`wf.bin`), none if it has no such file.
+pub fn read_wf(dir: &Path) -> Option<rustc_hash::FxHashMap<Name, WfEqnInfo>> {
+    let data = std::fs::read(dir.join("wf.bin")).ok()?;
+    let mut r = R(&data, 0);
+    let mut out = rustc_hash::FxHashMap::default();
+    for _ in 0..r.u32() {
+        let n = Name(r.u32());
+        let module = r.u32();
+        let lparams = r.names();
+        let (ty, value) = (Expr(r.u32()), Expr(r.u32()));
+        let decl_names = r.names();
+        let (non_rec, num_fixed) = (Name(r.u32()), r.u32());
+        let perms = (0..r.u32()).map(|_| (0..r.u32()).map(|_| r.u32().checked_sub(1)).collect()).collect();
+        let rev_deps = (0..r.u32()).map(|_| (0..r.u32()).map(|_| (0..r.u32()).map(|_| r.u32()).collect()).collect()).collect();
+        out.insert(n, WfEqnInfo { lparams, ty, value, decl_names, non_rec, num_fixed, perms, rev_deps, module });
+    }
+    Some(out)
 }
 
 /// Write the snapshot to `dir`, whose terms mention the first `env_names` names; its stamp, which data built
@@ -370,6 +444,7 @@ pub fn save(dir: &Path, st: &Store, env: &Env, env_names: u32, export: &Path, mo
         replace(&dir.join(f), &std::fs::read(export.join(f))?)?;
     }
     replace(&dir.join("modules.bin"), bytemuck::cast_slice(modules))?;
+    write_wf(dir, &env.wf)?;
     Ok(stamp)
 }
 
@@ -467,7 +542,7 @@ pub fn load(dir: &Path) -> (Store, Env, u64) {
     while !r.done() {
         consts.push(read_const(&mut r));
     }
-    let env = Env { consts, index: crate::name::MapVec::of_file(&dir.join("const_index.bin")) };
+    let env = Env { consts, index: crate::name::MapVec::of_file(&dir.join("const_index.bin")), wf: read_wf(dir).expect("wf.bin") };
     (Store { names, lv, ex, pool: MapPool::default() }, env, stamp)
 }
 

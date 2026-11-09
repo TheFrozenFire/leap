@@ -1,0 +1,546 @@
+//! Shared storage contract for trusted flat bases and private mutable overlays.
+//!
+//! A base denotes a fixed sequence. `get` returns its exact indexed value,
+//! with a stable reference for the base's lifetime. Decoding a page does not
+//! change that sequence. An arena appends above its base; forks share the base
+//! and have independent suffixes. Rewinding cannot remove trusted base values.
+//! Maps compare complete keys after probing and overlays shadow base entries,
+//! including deletions. Hashes affect lookup speed, never key equality.
+//!
+//! Packed-page decoding and cache initialization form the opaque checking-path
+//! boundary for Aeneas: `packed::Pages<T>` denotes a fixed sequence and `get(i)`
+//! returns its ith value. Base selection, overlay reads and table probing are
+//! translated. Whole-map enumeration is an opaque trusted-producer operation.
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::{
+    borrow::Borrow,
+    hash::Hash,
+    ops::Index,
+    sync::Arc,
+};
+#[path = "storage/packed.rs"]
+pub(crate) mod packed;
+#[path = "storage/producer.rs"]
+mod producer;
+
+pub struct Base<T> {
+    values: Vec<T>,
+    len: usize,
+    flat: Option<Flat<T>>,
+}
+struct Flat<T> {
+    prefix_len: usize,
+    tail: Vec<T>,
+    pages: packed::Pages<T>,
+}
+impl<T> Default for Base<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+impl<T> Base<T> {
+    pub fn new() -> Self {
+        Self {
+            values: Vec::new(),
+            len: 0,
+            flat: None,
+        }
+    }
+    pub(crate) fn from_packed(len: usize, pages: packed::Pages<T>) -> Self {
+        Self {
+            values: Vec::new(),
+            len,
+            flat: Some(Flat {
+                prefix_len: len,
+                tail: Vec::new(),
+                pages,
+            }),
+        }
+    }
+    #[inline(always)]
+    pub fn len(&self) -> usize {
+        self.len
+    }
+    /// Direct slice for ordinary frozen terms; packed bases use indexed access.
+    #[inline]
+    pub fn contiguous(&self) -> &[T] {
+        &self.values
+    }
+    #[inline(always)]
+    pub fn get(&self, i: usize) -> Option<&T> {
+        if let Some(value) = self.values.get(i) { return Some(value); }
+        if self.flat.is_none() { return None; }
+        self.get_packed(i)
+    }
+    /// Lookup in the frozen sequence followed by an arena's private suffix.
+    /// Subtracting with wrap lets out-of-range packed-prefix indices miss the
+    /// suffix bounds check before the cold lookup; a well-formed arena cannot
+    /// span that wrap.
+    #[inline(always)]
+    pub fn get_with_tail<'a>(&'a self, i: usize, tail: &'a [T]) -> Option<&'a T> {
+        if let Some(value) = self.values.get(i) { return Some(value); }
+        if let Some(value) = tail.get(i.wrapping_sub(self.len)) { return Some(value); }
+        self.get_packed(i)
+    }
+    #[cold]
+    fn get_packed(&self, i: usize) -> Option<&T> {
+        let flat = self.flat.as_ref()?;
+        if i >= flat.prefix_len { return flat.tail.get(i - flat.prefix_len); }
+        Some(flat.pages.get(i))
+    }
+    pub fn capacity(&self) -> usize {
+        match &self.flat {
+            Some(flat) => flat.prefix_len + flat.tail.capacity(),
+            None => self.values.capacity(),
+        }
+    }
+    #[inline]
+    pub fn is_empty(&self) -> bool { self.len == 0 }
+    pub fn reserve(&mut self, n: usize) {
+        match &mut self.flat {
+            Some(flat) => flat.tail.reserve(n),
+            None => self.values.reserve(n),
+        }
+    }
+    pub fn append(&mut self, tail: &mut Vec<T>) {
+        self.len += tail.len();
+        let values = match &mut self.flat {
+            Some(flat) => &mut flat.tail,
+            None => &mut self.values,
+        };
+        if values.is_empty() { std::mem::swap(values, tail); }
+        else { values.append(tail); }
+    }
+    pub fn can_rewind(&self, n: usize) -> bool {
+        match &self.flat {
+            None => true,
+            Some(flat) => n >= flat.prefix_len,
+        }
+    }
+    pub fn truncate(&mut self, n: usize) {
+        match &mut self.flat {
+            Some(flat) => flat.tail.truncate(n.checked_sub(flat.prefix_len).expect("rewind below base")),
+            None => self.values.truncate(n),
+        }
+        self.len = self.len.min(n);
+    }
+    pub fn split_off(&mut self, n: usize) -> Vec<T> {
+        let result = match &mut self.flat {
+            Some(flat) => flat.tail.split_off(n.checked_sub(flat.prefix_len).expect("rewind below base")),
+            None => self.values.split_off(n),
+        };
+        self.len = n;
+        result
+    }
+    pub fn iter(&self) -> impl Iterator<Item = &T> {
+        (0..self.len()).map(|i| &self[i])
+    }
+    #[cfg(test)]
+    pub fn decoded_pages(&self) -> usize {
+        self.flat
+            .as_ref()
+            .map_or(0, |f| f.pages.decoded_pages())
+    }
+    #[cfg(test)]
+    pub fn as_ptr(&self) -> *const T {
+        self.values.as_ptr()
+    }
+    #[cfg(test)]
+    pub fn as_slice(&self) -> &[T] {
+        assert!(self.flat.is_none());
+        &self.values
+    }
+}
+impl<T> Index<usize> for Base<T> {
+    type Output = T;
+    #[inline(always)]
+    fn index(&self, i: usize) -> &T {
+        self.get(i).expect("base index out of bounds")
+    }
+}
+
+/// Stable, kernel-owned `leap-splitmix32-v1` hashing. Equal borrowed and owned
+/// keys have equal hashes. The on-disk algorithm is independent of crate Hash.
+pub trait StableHash {
+    fn stable_hash(&self) -> u32;
+    fn dense_id(&self) -> Option<usize> {
+        None
+    }
+}
+pub fn mix(mut h: u64, word: u64) -> u64 {
+    h ^= word;
+    h = h.wrapping_mul(0x9e3779b97f4a7c15);
+    h ^= h >> 31;
+    h = h.wrapping_mul(0xbf58476d1ce4e5b9);
+    h ^= h >> 29;
+    h.wrapping_mul(0x94d049bb133111eb)
+}
+pub fn words_hash(words: &[u32]) -> u32 {
+    let mut h = 0u64;
+    for &word in words {
+        h = mix(h, word as u64);
+    }
+    (h >> 32) as u32
+}
+impl StableHash for u64 {
+    fn stable_hash(&self) -> u32 {
+        (mix(0, *self) >> 32) as u32
+    }
+}
+impl StableHash for u32 {
+    fn stable_hash(&self) -> u32 {
+        (*self as u64).stable_hash()
+    }
+    fn dense_id(&self) -> Option<usize> {
+        Some(*self as usize)
+    }
+}
+impl StableHash for str {
+    fn stable_hash(&self) -> u32 {
+        let mut h = 0;
+        for &b in self.as_bytes() {
+            h = mix(h, b as u64);
+        }
+        (h >> 32) as u32
+    }
+}
+impl StableHash for Arc<str> {
+    fn stable_hash(&self) -> u32 {
+        (**self).stable_hash()
+    }
+}
+pub fn slot(hash: u32, len: usize) -> usize {
+    ((hash as u64).wrapping_mul(0x9e3779b97f4a7c15) >> 32) as usize & (len - 1)
+}
+pub fn table(hashes: &[u32]) -> Vec<u64> {
+    let cap = hashes
+        .len()
+        .checked_mul(2)
+        .and_then(usize::checked_next_power_of_two)
+        .expect("table too large")
+        .max(16);
+    let mut slots = vec![0; cap];
+    for (i, &hash) in hashes.iter().enumerate() {
+        let id = u32::try_from(i)
+            .expect("table exhausted")
+            .checked_add(1)
+            .expect("table exhausted");
+        let mut s = slot(hash, cap);
+        while slots[s] != 0 {
+            s = (s + 1) & (cap - 1);
+        }
+        slots[s] = (hash as u64) << 32 | id as u64;
+    }
+    slots
+}
+
+enum Lookup {
+    Hash(Arc<Vec<u64>>),
+    Dense(Arc<Vec<u32>>),
+}
+pub struct FlatMap<K, V> {
+    entries: Base<(K, V)>,
+    lookup: Lookup,
+}
+pub struct Map<K, V> {
+    flat: Option<Arc<FlatMap<K, V>>>,
+    local: FxHashMap<K, V>,
+    removed: FxHashSet<K>,
+    len: usize,
+    undo: Option<MapUndo<K, V>>,
+}
+#[derive(Clone)]
+struct MapUndo<K, V> {
+    len: usize,
+    entries: Vec<(K, Option<V>, bool)>,
+}
+impl<K, V> Default for Map<K, V> {
+    fn default() -> Self {
+        Self {
+            flat: None,
+            local: FxHashMap::default(),
+            removed: FxHashSet::default(),
+            len: 0,
+            undo: None,
+        }
+    }
+}
+impl<K: Clone, V: Clone> Clone for Map<K, V> {
+    fn clone(&self) -> Self {
+        Self {
+            flat: self.flat.clone(),
+            local: self.local.clone(),
+            removed: self.removed.clone(),
+            len: self.len,
+            undo: self.undo.clone(),
+        }
+    }
+}
+/// Name interning holds one ordinary hash-table probe while building its value.
+pub(crate) enum Entry<'a, K, V> {
+    Occupied(V),
+    Vacant(VacantEntry<'a, K, V>),
+}
+pub(crate) enum VacantEntry<'a, K, V> {
+    Local(std::collections::hash_map::VacantEntry<'a, K, V>),
+    Overlay(&'a mut Map<K, V>, K),
+}
+impl<K: Hash + Eq + StableHash + Clone, V> VacantEntry<'_, K, V> {
+    pub fn with_key(self) -> (K, Self) {
+        match self {
+            Self::Local(entry) => {
+                let key = entry.key().clone();
+                (key, Self::Local(entry))
+            }
+            Self::Overlay(map, key) => (key.clone(), Self::Overlay(map, key)),
+        }
+    }
+    pub fn insert(self, value: V) {
+        match self {
+            Self::Local(entry) => { entry.insert(value); }
+            Self::Overlay(map, key) => map.insert(key, value),
+        }
+    }
+}
+impl<K: Hash + Eq + StableHash + Clone, V: Clone> Map<K, V> {
+    pub(crate) fn entry(&mut self, key: K) -> Entry<'_, K, V> {
+        if self.flat.is_some() || self.undo.is_some() {
+            if let Some(value) = self.get(&key) { return Entry::Occupied(value.clone()); }
+            return Entry::Vacant(VacantEntry::Overlay(self, key));
+        }
+        match self.local.entry(key) {
+            std::collections::hash_map::Entry::Occupied(entry) => Entry::Occupied(entry.get().clone()),
+            std::collections::hash_map::Entry::Vacant(entry) => Entry::Vacant(VacantEntry::Local(entry)),
+        }
+    }
+}
+impl<K: Hash + Eq + StableHash, V> Map<K, V> {
+    pub fn from_flat(entries: Base<(K, V)>, slots: Arc<Vec<u64>>) -> Self {
+        let len = entries.len();
+        Self {
+            flat: Some(Arc::new(FlatMap {
+                entries,
+                lookup: Lookup::Hash(slots),
+            })),
+            local: FxHashMap::default(),
+            removed: FxHashSet::default(),
+            len,
+            undo: None,
+        }
+    }
+    pub fn from_dense(entries: Base<(K, V)>, index: Arc<Vec<u32>>) -> Self {
+        let len = entries.len();
+        Self {
+            flat: Some(Arc::new(FlatMap {
+                entries,
+                lookup: Lookup::Dense(index),
+            })),
+            local: FxHashMap::default(),
+            removed: FxHashSet::default(),
+            len,
+            undo: None,
+        }
+    }
+    pub fn len(&self) -> usize {
+        if self.flat.is_none() { self.local.len() } else { self.len }
+    }
+    pub fn capacity(&self) -> usize {
+        self.local.capacity()
+            + self.flat.as_ref().map_or(0, |f| match &f.lookup {
+                Lookup::Hash(s) => s.len(),
+                Lookup::Dense(s) => s.len(),
+            })
+    }
+    #[inline(always)]
+    pub fn get<Q: Hash + Eq + StableHash + ?Sized>(&self, key: &Q) -> Option<&V>
+    where
+        K: Borrow<Q>,
+    {
+        if let Some(value) = self.local.get(key) {
+            return Some(value);
+        }
+        if self.flat.is_none() || self.removed.contains(key) {
+            return None;
+        }
+        self.get_base(key)
+    }
+    #[cold]
+    fn get_base<Q: Hash + Eq + StableHash + ?Sized>(&self, key: &Q) -> Option<&V>
+    where
+        K: Borrow<Q>,
+    {
+        let flat = self.flat.as_ref()?;
+        let slots = match &flat.lookup {
+            Lookup::Hash(slots) => slots,
+            Lookup::Dense(index) => {
+                let id = *index.get(key.dense_id()?)?;
+                if id == 0 {
+                    return None;
+                }
+                let (k, v) = &flat.entries[id as usize - 1];
+                return if k.borrow() == key { Some(v) } else { None };
+            }
+        };
+        let hash = key.stable_hash();
+        let mut s = slot(hash, slots.len());
+        // A malformed trusted file cannot make probing loop forever.
+        let mut remaining = slots.len();
+        while remaining > 0 {
+            let entry = slots[s];
+            if entry == 0 {
+                return None;
+            }
+            if (entry >> 32) as u32 == hash {
+                let id = (entry as u32).checked_sub(1).expect("invalid flat slot");
+                let (k, v) = &flat.entries[id as usize];
+                if k.borrow() == key {
+                    return Some(v);
+                }
+            }
+            s = (s + 1) & (slots.len() - 1);
+            remaining -= 1;
+        }
+        None
+    }
+    pub fn contains_key<Q: Hash + Eq + StableHash + ?Sized>(&self, key: &Q) -> bool
+    where
+        K: Borrow<Q>,
+    {
+        self.get(key).is_some()
+    }
+    #[inline]
+    pub fn insert(&mut self, key: K, value: V) where K: Clone {
+        if self.flat.is_none() && self.undo.is_none() {
+            self.local.insert(key, value);
+            return;
+        }
+        if self.flat.is_some() && !self.contains_key(&key) {
+            self.len += 1;
+        }
+        let undo_key = self.undo.as_ref().map(|_| key.clone());
+        let removed = self.removed.remove(&key);
+        let old = self.local.insert(key, value);
+        if let Some(key) = undo_key {
+            self.undo.as_mut().unwrap().entries.push((key, old, removed));
+        }
+    }
+    pub fn remove(&mut self, key: &K) -> bool
+    where
+        K: Clone,
+    {
+        if self.flat.is_none() && self.undo.is_none() {
+            return self.local.remove(key).is_some();
+        }
+        if !self.contains_key(key) {
+            return false;
+        }
+        let removed = self.removed.contains(key);
+        if self.get_base(key).is_some() {
+            self.removed.insert(key.clone());
+        }
+        let old = self.local.remove(key);
+        if self.flat.is_some() { self.len -= 1; }
+        if let Some(undo) = &mut self.undo {
+            undo.entries.push((key.clone(), old, removed));
+        }
+        true
+    }
+    pub(crate) fn begin(&mut self) {
+        assert!(self.undo.is_none(), "nested map checkpoint");
+        self.undo = Some(MapUndo { len: self.len, entries: Vec::new() });
+    }
+    pub(crate) fn commit(&mut self) {
+        assert!(self.undo.take().is_some(), "missing map checkpoint");
+    }
+    pub(crate) fn rollback(&mut self) where K: Clone {
+        let mut undo = self.undo.take().expect("missing map checkpoint");
+        while let Some((key, old, removed)) = undo.entries.pop() {
+            if removed { self.removed.insert(key.clone()); }
+            else { self.removed.remove(&key); }
+            match old {
+                Some(value) => { self.local.insert(key, value); }
+                None => { self.local.remove(&key); }
+            }
+        }
+        self.len = undo.len;
+    }
+
+}
+impl<K: Hash + Eq + StableHash, Q: Hash + Eq + StableHash + ?Sized, V> Index<&Q> for Map<K, V>
+where
+    K: Borrow<Q>,
+{
+    type Output = V;
+    fn index(&self, key: &Q) -> &V {
+        self.get(key).expect("missing map key")
+    }
+}
+impl<K: Hash + Eq + StableHash + Clone, V> FromIterator<(K, V)> for Map<K, V> {
+    fn from_iter<I: IntoIterator<Item = (K, V)>>(entries: I) -> Self {
+        let mut map = Self::default();
+        for (key, value) in entries {
+            map.insert(key, value);
+        }
+        map
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[derive(Clone, Hash, PartialEq, Eq)]
+    struct Key(u32);
+    impl StableHash for Key {
+        fn stable_hash(&self) -> u32 {
+            7
+        }
+    }
+    #[test]
+    fn probing_compares_full_keys_and_overlays_shadow_shared_entries() {
+        let mut base = Base::new();
+        base.append(&mut vec![(Key(1), 10), (Key(2), 20), (Key(3), 30)]);
+        let mut map = Map::from_flat(base, Arc::new(table(&[7, 7, 7])));
+        let fork = map.clone();
+        assert_eq!(map.get(&Key(2)), Some(&20));
+        assert_eq!(map.get(&Key(4)), None);
+        map.insert(Key(2), 99);
+        map.remove(&Key(1));
+        map.insert(Key(4), 40);
+        assert_eq!(map.get(&Key(2)), Some(&99));
+        assert_eq!(map.get(&Key(1)), None);
+        assert_eq!(fork.get(&Key(2)), Some(&20));
+        assert_eq!(fork.get(&Key(1)), Some(&10));
+        assert_eq!(map.len(), 3);
+        assert_eq!(map.iter().count(), 3);
+        assert!(map.remove(&Key(4)));
+        assert!(!map.local.contains_key(&Key(4)));
+        assert!(map.removed.contains(&Key(1)));
+    }
+    #[test]
+    fn transaction_restores_shadows_tombstones_and_copy_on_write_changes() {
+        let mut base = Base::new();
+        base.append(&mut vec![(Key(1), 10), (Key(2), 20), (Key(3), 30)]);
+        let mut map = Map::from_flat(base, Arc::new(table(&[7, 7, 7])));
+        map.remove(&Key(1));
+        map.insert(Key(2), 22);
+        map.insert(Key(4), 40);
+        let mut expected = map.iter().map(|(k, v)| (k.0, *v)).collect::<Vec<_>>();
+        expected.sort();
+        map.begin();
+        map.insert(Key(1), 11);
+        map.insert(Key(2), 99);
+        map.remove(&Key(3));
+        map.remove(&Key(4));
+        // Copy-on-write during checking and nested-inductive generation keeps
+        // the transaction's complete inverse, including earlier changes.
+        let mut fork = map.clone();
+        fork.insert(Key(5), 50);
+        fork.remove(&Key(1));
+        fork.rollback();
+        let mut actual = fork.iter().map(|(k, v)| (k.0, *v)).collect::<Vec<_>>();
+        actual.sort();
+        assert_eq!(actual, expected);
+        assert_eq!(fork.len(), expected.len());
+        assert!(Arc::ptr_eq(map.flat.as_ref().unwrap(), fork.flat.as_ref().unwrap()));
+    }
+}

@@ -4,15 +4,16 @@ use crate::snapshot::{Rd, Snap, W};
 use rustc_hash::FxHashMap;
 use std::hash::Hash;
 use std::sync::Arc;
+use crate::storage::{Map, StableHash};
 
-impl<K: Snap + Eq + Hash, V: Snap> Snap for Interner<K, V> {
+impl<K: Snap + Eq + Hash + StableHash + Clone, V: Snap> Snap for Interner<K, V> {
     fn put(&self, w: &mut W) {
         self.base.as_ref().put(w);
         self.tail.put(w);
         self.private.put(w);
     }
     fn get(r: &mut Rd) -> Self {
-        let base: Arc<FxHashMap<K, V>> = Arc::new(Snap::get(r));
+        let base: Arc<Map<K, V>> = Arc::new(Snap::get(r));
         let tail: FxHashMap<K, V> = Snap::get(r);
         Interner { base, tail, private: bool::get(r) }
     }
