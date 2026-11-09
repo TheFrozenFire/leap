@@ -178,6 +178,7 @@ import Proof.Inductive.SuppliedStructuralRefinement
 import Proof.Inductive.Syntax
 import Proof.Inductive.TelescopeArity
 import Proof.Inductive.TelescopeRefinement
+import Proof.Inductive.TemplateClosure
 import Proof.Inductive.TemplateInterfaces
 import Proof.Inductive.TermsExtension
 import Proof.Inductive.ValidationFrame
