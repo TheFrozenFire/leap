@@ -596,6 +596,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
           if (a.call) return { code: `(${a.code} = some ${asVal(b)})`, ty: 'prop' };
           if (b.call) return { code: `(${b.code} = some ${asVal(a)})`, ty: 'prop' };
           if (isIntish(a.ty) && isIntish(b.ty) && a.ty !== b.ty) return { code: `(${cInt(a)} = ${cInt(b)})`, ty: 'prop' };
+          if ((tk(a.ty) === 'num' && isIntish(b.ty)) || (isIntish(a.ty) && tk(b.ty) === 'num')) return { code: `(${asNumber(a, args[0])} = ${asNumber(b, args[1])})`, ty: 'prop' };
           return { code: `(${asVal(a)} = ${asVal(b)})`, ty: 'prop' };
         }
         if (c.text === 'permutation') return { code: `(${asVal(L(args[0]))}.toList.Perm ${asVal(L(args[1]))}.toList)`, ty: 'prop' };
@@ -3594,7 +3595,7 @@ simpa [${q(cls!.name + '_inst')}] using construct_newArray (key := ${str(ctorFie
     function cspec(xs: string[], r: string | undefined) {
       const env = new Map<string, CV>(params.map((sl, i) => [sl.v.name, vOf(xs[i], sl.v.ty)]));
       const ok = params.flatMap((sl, i) => sl.v.ty.k === 'arr' || sl.v.ty.k === 'recs' ? [`${xs[i]}.size ≤ 4294967295`] : sl.v.ty.k === 'int' ? [`${xs[i]}.natAbs ≤ 2^53`] :
-        sl.v.ty.k === 'cls' ? classes.get(sl.v.ty.name)!.fields.flatMap(fl => fl.ty.k === 'arr' ? [`${xs[i]}.${q(fl.name)}.size ≤ 4294967295`] : fl.ty.k === 'int' ? [`${xs[i]}.${q(fl.name)}.natAbs ≤ 2^53`] : []) : []);
+        sl.v.ty.k === 'cls' ? classes.get(sl.v.ty.name)!.fields.flatMap(fl => fl.ty.k === 'arr' || fl.ty.k === 'nest' ? [`${xs[i]}.${q(fl.name)}.size ≤ 4294967295`] : fl.ty.k === 'int' ? [`${xs[i]}.${q(fl.name)}.natAbs ≤ 2^53`] : []) : []);
       // Instances other than the receiver satisfy their class invariants, as the arrays' bounds hold.
       const instances = params.filter(sl => sl.v.name !== 'this' && sl.v.ty.k === 'cls' && classes.get(sl.v.ty.name)!.invariant.length);
       for (const sl of instances) ok.push(`${q((sl.v.ty as { name: string }).name)}.Inv ${xs[params.indexOf(sl)]}`);

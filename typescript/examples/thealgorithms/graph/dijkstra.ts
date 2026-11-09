@@ -12,9 +12,9 @@
  * @invariant forall(i, 2 * i + 1 < this.heap.length, this.heap[i][1] <= this.heap[2 * i + 1][1])
  * @invariant forall(i, 2 * i + 2 < this.heap.length, this.heap[i][1] <= this.heap[2 * i + 2][1])
  * @invariant forall(i, i < this.heap.length, !Number.isNaN(this.heap[i][1]))
- * @invariant forall(i, i < this.heap.length, exists(v, v < this.keys.length, this.heap[i][0] === v))
- * @invariant forall(v, v < this.keys.length, this.keys[v] === -1 || exists(i, i < this.heap.length, this.keys[v] === i))
- * @invariant forall(v, v < this.keys.length, forall(i, i < this.heap.length, (this.heap[i][0] === v) === (this.keys[v] === i)))
+ * @invariant forall(i, i < this.heap.length, exists(v, v < this.keys.length, same(this.heap[i][0], v)))
+ * @invariant forall(v, v < this.keys.length, same(this.keys[v], -1) || exists(i, i < this.heap.length, same(this.keys[v], i)))
+ * @invariant forall(v, v < this.keys.length, forall(i, i < this.heap.length, same(this.heap[i][0], v) === same(this.keys[v], i)))
  */
 export class PriorityQueue {
   protected heap: [number, number][]
@@ -22,8 +22,8 @@ export class PriorityQueue {
   private keys: number[]
 
   /**
-   * @requires Number.isSafeInteger(num_keys) && 0 <= num_keys && num_keys < 4294967295
-   * @ensures this.heap.length === 0 && this.keys.length === num_keys
+   * @requires exists(n, n < 4294967295, same(num_keys, n))
+   * @ensures this.heap.length === 0 && same(this.keys.length, num_keys)
    */
   constructor(num_keys: number) {
     this.heap = []
@@ -75,7 +75,7 @@ export class PriorityQueue {
 
   /**
    * @requires this.heap.length < 4294967295 && !Number.isNaN(value[1])
-   * @requires exists(v, v < this.keys.length, value[0] === v && this.keys[v] === -1)
+   * @requires exists(v, v < this.keys.length, same(value[0], v) && same(this.keys[v], -1))
    * @ensures permutation(this.heap, [...old(this.heap), value])
    * @ensures this.keys.length === old(this.keys).length
    */
@@ -125,20 +125,20 @@ export class PriorityQueue {
   /**
    * Restores the heap order after `this.heap[index]` may have become smaller than its ancestors.
    * @noinvariant
-   * @requires index < this.heap.length
+   * @requires 0 <= index && index < this.heap.length
    * @requires forall(i, 2 * i + 1 < this.heap.length && 2 * i + 1 !== index, this.heap[i][1] <= this.heap[2 * i + 1][1])
    * @requires forall(i, 2 * i + 2 < this.heap.length && 2 * i + 2 !== index, this.heap[i][1] <= this.heap[2 * i + 2][1])
    * @requires forall(p, 2 * p + 1 === index || 2 * p + 2 === index, forall(c, c < this.heap.length && (c === 2 * index + 1 || c === 2 * index + 2), this.heap[p][1] <= this.heap[c][1]))
    * @requires forall(i, i < this.heap.length, !Number.isNaN(this.heap[i][1]))
-   * @requires forall(i, i < this.heap.length, exists(v, v < this.keys.length, this.heap[i][0] === v))
-   * @requires forall(v, v < this.keys.length, this.keys[v] === -1 || exists(i, i < this.heap.length, this.keys[v] === i))
-   * @requires forall(v, v < this.keys.length, forall(i, i < this.heap.length, (this.heap[i][0] === v) === (this.keys[v] === i)))
+   * @requires forall(i, i < this.heap.length, exists(v, v < this.keys.length, same(this.heap[i][0], v)))
+   * @requires forall(v, v < this.keys.length, same(this.keys[v], -1) || exists(i, i < this.heap.length, same(this.keys[v], i)))
+   * @requires forall(v, v < this.keys.length, forall(i, i < this.heap.length, same(this.heap[i][0], v) === same(this.keys[v], i)))
    * @ensures forall(i, 2 * i + 1 < this.heap.length, this.heap[i][1] <= this.heap[2 * i + 1][1])
    * @ensures forall(i, 2 * i + 2 < this.heap.length, this.heap[i][1] <= this.heap[2 * i + 2][1])
    * @ensures forall(i, i < this.heap.length, !Number.isNaN(this.heap[i][1]))
-   * @ensures forall(i, i < this.heap.length, exists(v, v < this.keys.length, this.heap[i][0] === v))
-   * @ensures forall(v, v < this.keys.length, this.keys[v] === -1 || exists(i, i < this.heap.length, this.keys[v] === i))
-   * @ensures forall(v, v < this.keys.length, forall(i, i < this.heap.length, (this.heap[i][0] === v) === (this.keys[v] === i)))
+   * @ensures forall(i, i < this.heap.length, exists(v, v < this.keys.length, same(this.heap[i][0], v)))
+   * @ensures forall(v, v < this.keys.length, same(this.keys[v], -1) || exists(i, i < this.heap.length, same(this.keys[v], i)))
+   * @ensures forall(v, v < this.keys.length, forall(i, i < this.heap.length, same(this.heap[i][0], v) === same(this.keys[v], i)))
    * @ensures permutation(this.heap, old(this.heap))
    * @ensures this.keys.length === old(this.keys).length
    */
@@ -146,14 +146,14 @@ export class PriorityQueue {
     let parentIndex = 0
 
     /**
-     * @invariant index < this.heap.length
+     * @invariant 0 <= index && index < this.heap.length
      * @invariant forall(i, 2 * i + 1 < this.heap.length && 2 * i + 1 !== index, this.heap[i][1] <= this.heap[2 * i + 1][1])
      * @invariant forall(i, 2 * i + 2 < this.heap.length && 2 * i + 2 !== index, this.heap[i][1] <= this.heap[2 * i + 2][1])
      * @invariant forall(p, 2 * p + 1 === index || 2 * p + 2 === index, forall(c, c < this.heap.length && (c === 2 * index + 1 || c === 2 * index + 2), this.heap[p][1] <= this.heap[c][1]))
      * @invariant forall(i, i < this.heap.length, !Number.isNaN(this.heap[i][1]))
-     * @invariant forall(i, i < this.heap.length, exists(v, v < this.keys.length, this.heap[i][0] === v))
-     * @invariant forall(v, v < this.keys.length, this.keys[v] === -1 || exists(i, i < this.heap.length, this.keys[v] === i))
-     * @invariant forall(v, v < this.keys.length, forall(i, i < this.heap.length, (this.heap[i][0] === v) === (this.keys[v] === i)))
+     * @invariant forall(i, i < this.heap.length, exists(v, v < this.keys.length, same(this.heap[i][0], v)))
+     * @invariant forall(v, v < this.keys.length, same(this.keys[v], -1) || exists(i, i < this.heap.length, same(this.keys[v], i)))
+     * @invariant forall(v, v < this.keys.length, forall(i, i < this.heap.length, same(this.heap[i][0], v) === same(this.keys[v], i)))
      * @invariant permutation(this.heap, old(this.heap))
      * @invariant this.keys.length === old(this.keys).length
      */
@@ -171,15 +171,15 @@ export class PriorityQueue {
    * @requires forall(i, 2 * i + 1 < this.heap.length && i !== 0, this.heap[i][1] <= this.heap[2 * i + 1][1])
    * @requires forall(i, 2 * i + 2 < this.heap.length && i !== 0, this.heap[i][1] <= this.heap[2 * i + 2][1])
    * @requires forall(i, i < this.heap.length, !Number.isNaN(this.heap[i][1]))
-   * @requires forall(i, i < this.heap.length, exists(v, v < this.keys.length, this.heap[i][0] === v))
-   * @requires forall(v, v < this.keys.length, this.keys[v] === -1 || exists(i, i < this.heap.length, this.keys[v] === i))
-   * @requires forall(v, v < this.keys.length, forall(i, i < this.heap.length, (this.heap[i][0] === v) === (this.keys[v] === i)))
+   * @requires forall(i, i < this.heap.length, exists(v, v < this.keys.length, same(this.heap[i][0], v)))
+   * @requires forall(v, v < this.keys.length, same(this.keys[v], -1) || exists(i, i < this.heap.length, same(this.keys[v], i)))
+   * @requires forall(v, v < this.keys.length, forall(i, i < this.heap.length, same(this.heap[i][0], v) === same(this.keys[v], i)))
    * @ensures forall(i, 2 * i + 1 < this.heap.length, this.heap[i][1] <= this.heap[2 * i + 1][1])
    * @ensures forall(i, 2 * i + 2 < this.heap.length, this.heap[i][1] <= this.heap[2 * i + 2][1])
    * @ensures forall(i, i < this.heap.length, !Number.isNaN(this.heap[i][1]))
-   * @ensures forall(i, i < this.heap.length, exists(v, v < this.keys.length, this.heap[i][0] === v))
-   * @ensures forall(v, v < this.keys.length, this.keys[v] === -1 || exists(i, i < this.heap.length, this.keys[v] === i))
-   * @ensures forall(v, v < this.keys.length, forall(i, i < this.heap.length, (this.heap[i][0] === v) === (this.keys[v] === i)))
+   * @ensures forall(i, i < this.heap.length, exists(v, v < this.keys.length, same(this.heap[i][0], v)))
+   * @ensures forall(v, v < this.keys.length, same(this.keys[v], -1) || exists(i, i < this.heap.length, same(this.keys[v], i)))
+   * @ensures forall(v, v < this.keys.length, forall(i, i < this.heap.length, same(this.heap[i][0], v) === same(this.keys[v], i)))
    * @ensures permutation(this.heap, old(this.heap))
    * @ensures this.keys.length === old(this.keys).length
    */
@@ -197,9 +197,9 @@ export class PriorityQueue {
      * @invariant forall(i, 2 * i + 2 < this.heap.length && i !== index, this.heap[i][1] <= this.heap[2 * i + 2][1])
      * @invariant forall(p, 2 * p + 1 === index || 2 * p + 2 === index, forall(c, c < this.heap.length && (c === 2 * index + 1 || c === 2 * index + 2), this.heap[p][1] <= this.heap[c][1]))
      * @invariant forall(i, i < this.heap.length, !Number.isNaN(this.heap[i][1]))
-     * @invariant forall(i, i < this.heap.length, exists(v, v < this.keys.length, this.heap[i][0] === v))
-     * @invariant forall(v, v < this.keys.length, this.keys[v] === -1 || exists(i, i < this.heap.length, this.keys[v] === i))
-     * @invariant forall(v, v < this.keys.length, forall(i, i < this.heap.length, (this.heap[i][0] === v) === (this.keys[v] === i)))
+     * @invariant forall(i, i < this.heap.length, exists(v, v < this.keys.length, same(this.heap[i][0], v)))
+     * @invariant forall(v, v < this.keys.length, same(this.keys[v], -1) || exists(i, i < this.heap.length, same(this.keys[v], i)))
+     * @invariant forall(v, v < this.keys.length, forall(i, i < this.heap.length, same(this.heap[i][0], v) === same(this.keys[v], i)))
      * @invariant permutation(this.heap, old(this.heap))
      * @invariant this.keys.length === old(this.keys).length
      */
@@ -227,8 +227,8 @@ export class PriorityQueue {
   }
 
   /**
-   * @requires 0 <= idx && idx < this.keys.length && value[0] === idx && !Number.isNaN(value[1]) && this.heap.length < 4294967295
-   * @ensures old(this.keys[idx]) === -1 ? permutation(this.heap, [...old(this.heap), value]) : exists(k, k < old(this.heap).length && old(this.heap)[k][0] === idx, old(this.heap)[k][1] < value[1] ? permutation(this.heap, old(this.heap)) : permutation([...this.heap, old(this.heap)[k]], [...old(this.heap), value]))
+   * @requires 0 <= idx && idx < this.keys.length && same(value[0], idx) && !Number.isNaN(value[1]) && this.heap.length < 4294967295
+   * @ensures same(old(this.keys[idx]), -1) ? permutation(this.heap, [...old(this.heap), value]) : exists(k, k < old(this.heap).length && same(old(this.heap)[k][0], idx), old(this.heap)[k][1] < value[1] ? permutation(this.heap, old(this.heap)) : permutation([...this.heap, old(this.heap)[k]], [...old(this.heap), value]))
    * @ensures this.keys.length === old(this.keys).length
    */
   public increasePriority(idx: number, value: [number, number]): void {
@@ -259,8 +259,7 @@ export class PriorityQueue {
  * @return {number[]} - The shortest path to each node
  * @see https://en.wikipedia.org/wiki/Dijkstra%27s_algorithm
  * @requires 0 <= start && start < graph.length && graph.length < 4294967295
- * @requires forall(u, u < graph.length, forall(j, j < graph[u].length, Number.isSafeInteger(graph[u][j][0]) && 0 <= graph[u][j][0] && graph[u][j][0] < graph.length))
- * @requires exists(W, graph.length * W <= 9007199254740991, forall(u, u < graph.length, forall(j, j < graph[u].length, Number.isSafeInteger(graph[u][j][1]) && 0 <= graph[u][j][1] && graph[u][j][1] <= W)))
+ * @requires exists(W, graph.length * W <= 9007199254740991, forall(u, u < graph.length, forall(j, j < graph[u].length, exists(v, v < graph.length, same(graph[u][j][0], v)) && exists(w, w <= W, same(graph[u][j][1], w)))))
  */
 export function dijkstra(
   graph: [number, number][][],

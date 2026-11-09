@@ -204,7 +204,7 @@ The following names are in `JS.Verify.Lib`. Length, lookup, membership and count
 | `fill2_of`, `read2_of`, `upd2_of` | The table `new Array(n).fill(0).map(() => new Array(m).fill(w))`, `a[i][j]` and `a[i][j] = v` at in-bounds integer indices. |
 | `getElem!_replicate`, `getElem!_set!_self`, `getElem!_set!_ne`, `size_set!` | Reads of replicated and updated arrays, and the size of an update. |
 | `Runs`, `Runs.seq`, `Runs.step`, `Runs.skip`, `Runs.ret`, `Runs.ite`, `Runs.bindLift`, `Runs.mono` | `Runs m P Q R`: from every state of `P`, `m` completes in a state of `Q` or returns a value satisfying `R`; the rules compose a model's statements, with the pieces unified against the generated model. |
-| `Runs.forLoop`, `Runs.forOf`, `Runs.forOf₀` | Runs of `for` loops from an invariant whose iterations decrease the measure, and of `for-of` loops from an invariant indexed by the next element. |
+| `Runs.forLoop`, `Runs.whileLoop`, `Runs.forOf`, `Runs.forOf₀` | Runs of `for` and `while` loops from an invariant whose iterations decrease the measure, and of `for-of` loops from an invariant indexed by the next element. |
 
 ## Callbacks and array methods
 
