@@ -162,6 +162,7 @@ import Proof.Inductive.RestoredCheckingFrame
 import Proof.Inductive.RestoredDeclarationReading
 import Proof.Inductive.RestoredRuleCertificates
 import Proof.Inductive.RestoredTypeChecking
+import Proof.Inductive.ReusedCheckerInitialization
 import Proof.Inductive.ReverseRange
 import Proof.Inductive.ReverseRemaining
 import Proof.Inductive.RewindInterfaces
@@ -170,6 +171,7 @@ import Proof.Inductive.RuleApplications
 import Proof.Inductive.RuleChecking
 import Proof.Inductive.RuleTemplateObstruction
 import Proof.Inductive.SameTerm
+import Proof.Inductive.SavedLocalInvariant
 import Proof.Inductive.SpineExpressions
 import Proof.Inductive.StoredSyntax
 import Proof.Inductive.SubstitutionInvariant
