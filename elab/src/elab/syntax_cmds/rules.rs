@@ -83,50 +83,58 @@ fn alt_kind<H: Host>(h: &mut H, alt: &Stx) -> R<Name> {
     })
 }
 
-/// A `macro_rules` command.
+/// A `macro_rules` command. Without `(kind := k)`, `expandNoKindMacroRulesAux`: the alternatives of the first
+/// one's kind make a `macro_rules (kind := k)` command, the others again a `macro_rules` command, each with the
+/// command's doc comment and attributes.
 pub fn macro_rules<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
     let kind = attr_kind(h, &arg(stx, 2));
     let alts: Vec<Stx> = arg(&arg(stx, 5), 0).args().to_vec();
     let opt_kind = arg(stx, 4);
-    let k = if is_none(h, &opt_kind) {
-        // `expandNoKindMacroRulesAux`: the first alternative's kind, the others of that kind with it.
-        let mut k = alt_kind(h, &alts[0])?;
-        if h.st_ref().names.last_str(k) == Some("antiquot") {
-            k = h.st_ref().names.prefix(k);
-        }
-        if h.st_ref().names.display(k) == "choice" {
-            return Err("invalid macro_rules alternative, multiple interpretations for pattern".into());
-        }
-        for a in &alts {
-            let ak = alt_kind(h, a)?;
-            if !check_rule_kind(h, ak, k) {
-                return Err("macro_rules with alternatives of several kinds".into());
+    let mut groups: Vec<(Name, Vec<Stx>)> = Vec::new();
+    if is_none(h, &opt_kind) {
+        let mut rest = alts;
+        while !rest.is_empty() {
+            let mut k = alt_kind(h, &rest[0])?;
+            if h.st_ref().names.last_str(k) == Some("antiquot") {
+                k = h.st_ref().names.prefix(k);
             }
+            if h.st_ref().names.display(k) == "choice" {
+                return Err("invalid macro_rules alternative, multiple interpretations for pattern".into());
+            }
+            let (mut of_k, mut others) = (Vec::new(), Vec::new());
+            for a in rest {
+                let ak = alt_kind(h, &a)?;
+                if check_rule_kind(h, ak, k) { of_k.push(a) } else { others.push(a) }
+            }
+            // `macro_rules (kind := k)` resolves `k` again.
+            groups.push((resolve_syntax_kind(h, k)?, of_k));
+            rest = others;
         }
-        k
     } else {
         let id = ident(&arg(&opt_kind, 3)).ok_or("unsupported syntax")?;
         if alts.len() == 1 && matches!(super::quot::alt_pats(&alts[0])?.as_slice(), [Stx::Ident(..)]) {
             return Err("macro_rules (kind := k) | x => rhs".into());
         }
-        let k = resolve_syntax_kind(h, id)?;
+        groups.push((resolve_syntax_kind(h, id)?, alts));
+    }
+    for (k, alts) in groups {
+        // `elabMacroRulesAux`.
         for a in &alts {
             let ak = alt_kind(h, a)?;
             if !check_rule_kind(h, ak, k) {
                 return Err(format!("macro_rules alternative of kind `{}`", h.st_ref().names.display(ak)));
             }
         }
-        k
-    };
-    let mut q = Q { h: &mut *h };
-    let mut compiled = Vec::new();
-    for alt in &alts {
-        let pats = super::quot::alt_pats(alt)?.iter().map(|p| q.pat_pub(p)).collect::<R<Vec<_>>>()?;
-        let rhs = q.conv(&arg(alt, 3))?;
-        compiled.push((pats, rhs));
+        let mut q = Q { h: &mut *h };
+        let mut compiled = Vec::new();
+        for alt in &alts {
+            let pats = super::quot::alt_pats(alt)?.iter().map(|p| q.pat_pub(p)).collect::<R<Vec<_>>>()?;
+            let rhs = q.conv(&arg(alt, 3))?;
+            compiled.push((pats, rhs));
+        }
+        let name = rules(h, kind, k, compiled, out)?;
+        out.decorate(h, name, &arg(stx, 0), &arg(stx, 1));
     }
-    let name = rules(h, kind, k, compiled, out)?;
-    out.decorate(h, name, &arg(stx, 0), &arg(stx, 1));
     Ok(())
 }
 

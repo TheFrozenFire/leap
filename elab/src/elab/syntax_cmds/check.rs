@@ -99,6 +99,9 @@ impl Host for Checker<'_> {
     fn elab_value(&mut self, v: &crate::syntax::Syntax, ty: Name) -> R<(crate::expr::Expr, crate::expr::Expr, crate::env::Hints)> {
         self.e.syntax_value(v, ty)
     }
+    fn regular_hints(&self, value: crate::expr::Expr) -> crate::env::Hints {
+        self.e.regular_hints(value)
+    }
     fn expand_macro(&mut self, stx: &Stx) -> Option<R<Stx>> {
         self.e.lean_meta_expand_macro(&stx.to_syntax()).map(|r| r.map(|x| Stx::of_syntax(&x)))
     }
@@ -156,7 +159,11 @@ fn same(e: &Elab<crate::meta::Meta>, ours: &Const) -> Result<(), String> {
             if !alpha_eq(&e.m.st, *a, *b, &mut FxHashSet::default()) {
                 let (x, y) = first_diff(&e.m.st, *a, *b);
                 let show = |t| crate::pp::pp(&e.m, t, 6).chars().take(300).collect::<String>();
-                return Err(format!("value: ours {} for stock {}", show(y), show(x)));
+                // Where the two values' literals (the quoted names and strings) part, with some before.
+                let (la, lb) = (lits(&e.m.st, *a), lits(&e.m.st, *b));
+                let i = la.iter().zip(&lb).position(|(p, q)| p != q).unwrap_or(la.len().min(lb.len()));
+                let around = |l: &[String]| l[i.saturating_sub(6)..(i + 4).min(l.len())].join(" ");
+                return Err(format!("value: ours {} for stock {}; literals ours [{}] for stock [{}]", show(y), show(x), around(&lb), around(&la)));
             }
             if ha != hb {
                 // The constant that sets our height.
@@ -229,7 +236,20 @@ fn first_diff(st: &crate::env::Store, a: crate::expr::Expr, b: crate::expr::Expr
 }
 
 /// Whether stock's parser-state change for the command has the entry.
-fn entry_in_delta(e: &Elab<crate::meta::Meta>, ps: &Parsers, scope: &Scope, (entry, _): &(Entry, Kind), delta: Option<&Value>) -> bool {
+/// Whether the `ParserDescr` definition `c` of `decl` is a node of kind `decl`.
+fn kinds_include_decl(e: &Elab<crate::meta::Meta>, c: Option<&Const>, decl: Name) -> bool {
+    let Some(crate::env::Kind::Def { value, .. }) = c.map(|c| &c.kind) else { return false };
+    let st = &e.m.st;
+    let (f, args) = st.app_args(*value);
+    let kind_arg = match st.get(f) {
+        E::Const(n, _) if matches!(st.names.display(n).as_str(), "Lean.ParserDescr.node" | "Lean.TrailingParserDescr.trailingNode") => args.first(),
+        E::Const(n, _) if st.names.display(n) == "Lean.ParserDescr.nodeWithAntiquot" => args.get(1),
+        _ => None,
+    };
+    kind_arg.is_some_and(|k| lits(st, *k).join(".").replace('"', "") == st.names.display(decl))
+}
+
+fn entry_in_delta(e: &Elab<crate::meta::Meta>, ps: &Parsers, scope: &Scope, made: &FxHashMap<Name, Const>, (entry, _): &(Entry, Kind), delta: Option<&Value>) -> bool {
     let names = &e.m.st.names;
     let disp = |n: Name| names.parts(n).into_iter().map(|p| match p {
         crate::name::Part::Str(s) => Value::String(names.sym_str(s).into()),
@@ -239,8 +259,11 @@ fn entry_in_delta(e: &Elab<crate::meta::Meta>, ps: &Parsers, scope: &Scope, (ent
     let cats = d["cats"].as_array().cloned().unwrap_or_default();
     match entry {
         Entry::Parser { cat, decl, prio } => cats.iter().any(|c| {
+            // ParseDump finds a parser's priority by its declaration name among the parser's node kinds, and records 0
+            // for one whose node kinds do not include it (a category's quotation parser).
+            let prio_ok = |p: u64| p == *prio as u64 || p == 0 && !kinds_include_decl(e, made.get(decl), *decl);
             c["cat"].as_array() == Some(&disp(*cat))
-                && c["add"].as_array().is_some_and(|a| a.iter().any(|x| x[0].as_array() == Some(&disp(*decl)) && x[2].as_u64() == Some(*prio as u64)))
+                && c["add"].as_array().is_some_and(|a| a.iter().any(|x| x[0].as_array() == Some(&disp(*decl)) && x[2].as_u64().is_some_and(prio_ok)))
         }),
         Entry::Category { cat, decl, behavior } => cats.iter().any(|c| {
             let b = match behavior {
@@ -304,7 +327,7 @@ pub fn main(args: &[String]) {
         for (f, n) in fs.iter().take(25) {
             println!("   {n:5} {f}");
         }
-        for s in st.samples.iter().take(30) {
+        for s in &st.samples {
             println!("   {s}");
         }
     }
@@ -413,7 +436,7 @@ fn check_file(e: &mut Elab<crate::meta::Meta>, ps: &mut Parsers, export: &Export
                     }
                     for x in out.parser.iter().filter(|x| !matches!(x.0, Entry::Kind(_))) {
                         st.entries += 1;
-                        if entry_in_delta(e, ps, fe.scope(), x, v.get("state")) {
+                        if entry_in_delta(e, ps, fe.scope(), &made, x, v.get("state")) {
                             st.entries_ok += 1;
                         } else {
                             fail(st, format!("parser entry {:?}", x.0));
@@ -441,6 +464,24 @@ fn check_file(e: &mut Elab<crate::meta::Meta>, ps: &mut Parsers, export: &Export
             }
         }
     }
+}
+
+/// A term's string and number literals, functions before arguments.
+fn lits(st: &crate::env::Store, e: crate::expr::Expr) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut stack = vec![e];
+    while let Some(x) = stack.pop() {
+        match st.get(x) {
+            E::App(f, a) => stack.extend([a, f]),
+            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => stack.extend([b, t]),
+            E::Let(_, t, v, b, _) => stack.extend([b, v, t]),
+            E::Proj(_, _, y) | E::MData(_, y) => stack.push(y),
+            E::Str(i) => out.push(format!("{:?}", &*st.ex.strs[i as usize])),
+            E::Nat(k) => out.push(format!("#{k}")),
+            _ => {}
+        }
+    }
+    out
 }
 
 /// The commands that change the elaborator's scope.

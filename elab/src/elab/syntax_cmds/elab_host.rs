@@ -83,6 +83,9 @@ impl<C: Core> Host for ElabHost<'_, C> {
     fn elab_value(&mut self, v: &crate::syntax::Syntax, ty: Name) -> R<(crate::expr::Expr, crate::expr::Expr, crate::env::Hints)> {
         self.e.syntax_value(v, ty)
     }
+    fn regular_hints(&self, value: crate::expr::Expr) -> crate::env::Hints {
+        self.e.regular_hints(value)
+    }
     fn expand_macro(&mut self, stx: &Stx) -> Option<R<Stx>> {
         self.e.lean_meta_expand_macro(&stx.to_syntax()).map(|r| r.map(|x| Stx::of_syntax(&x)))
     }
