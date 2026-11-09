@@ -1,3 +1,10 @@
 import EsToolkit.Sum
 import EsToolkit.Mean
 import EsToolkit.SortedIndex
+import EsToolkit.Partition
+import EsToolkit.Difference
+import EsToolkit.Intersection
+import EsToolkit.Compact
+import EsToolkit.Uniq
+import EsToolkit.TakeWhile
+import EsToolkit.DropWhile

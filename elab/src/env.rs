@@ -67,6 +67,14 @@ pub struct Store {
     pub pool: MapPool,
 }
 
+impl Store {
+    /// A store with no names, levels or terms beyond the ones every store has.
+    pub fn empty() -> Store {
+        let ex = crate::expr::Exprs::new(crate::expr::Base { nodes: &[], info: &[], table: &[] }, Vec::new(), Vec::new());
+        Store { names: crate::name::Names::new(), lv: crate::level::LevelStore::new(), ex, pool: Default::default() }
+    }
+}
+
 /// Traversal caches handed out to term traversals, so that each traversal neither allocates nor clears one.
 #[derive(Default)]
 pub struct MapPool {
@@ -126,18 +134,34 @@ impl TCache {
 
 pub struct Env {
     consts: Vec<Const>,
-    /// The constant of each name id, `u32::MAX` for names without one.
-    index: &'static [u32],
+    /// The constant of each name id, `u32::MAX` for names without one: the snapshot's, mapped, then those
+    /// [`Env::push`] adds.
+    index: crate::name::MapVec<u32>,
 }
 
 impl Env {
     pub fn new(consts: Vec<Const>) -> Env {
         let len = consts.iter().map(|c| c.name.0 as usize + 1).max().unwrap_or(0);
-        let mut index = vec![u32::MAX; len];
-        for (i, c) in consts.iter().enumerate() {
-            index[c.name.0 as usize] = i as u32;
+        let mut index = crate::name::MapVec::default();
+        for _ in 0..len {
+            index.push(u32::MAX);
         }
-        Env { consts, index: Vec::leak(index) }
+        for (i, c) in consts.iter().enumerate() {
+            index.set(c.name.0 as usize, i as u32);
+        }
+        Env { consts, index }
+    }
+    /// Add a constant, after the environment's; its terms must outlive the declaration (persisted). Its
+    /// position among the constants is returned.
+    pub fn push(&mut self, c: Const) -> usize {
+        let (i, n) = (self.consts.len(), c.name.0 as usize);
+        while self.index.len() <= n {
+            self.index.push(u32::MAX);
+        }
+        assert!(self.index[n] == u32::MAX, "a second constant of one name");
+        self.index.set(n, i as u32);
+        self.consts.push(c);
+        i
     }
     pub fn len(&self) -> usize {
         self.consts.len()
@@ -149,7 +173,7 @@ impl Env {
     /// The constant named `n` with its position among the environment's constants.
     #[inline]
     pub fn get_indexed(&self, n: Name) -> Option<(usize, &Const)> {
-        match self.index.get(n.0 as usize) {
+        match self.index.as_slice().get(n.0 as usize) {
             Some(&i) if i != u32::MAX => Some((i as usize, &self.consts[i as usize])),
             _ => None,
         }
@@ -334,7 +358,7 @@ pub fn save(dir: &Path, st: &Store, env: &Env, env_names: u32, export: &Path, mo
         write_const(&mut w, c);
     }
     replace(&dir.join("consts.bin"), &w.0)?;
-    replace(&dir.join("const_index.bin"), bytemuck::cast_slice(env.index))?;
+    replace(&dir.join("const_index.bin"), bytemuck::cast_slice(env.index.as_slice()))?;
 
     // Expression nodes, infos and their index.
     let [n0, n1] = st.ex.node_parts();
@@ -443,7 +467,7 @@ pub fn load(dir: &Path) -> (Store, Env, u64) {
     while !r.done() {
         consts.push(read_const(&mut r));
     }
-    let env = Env { consts, index: bytemuck::cast_slice(map(&dir.join("const_index.bin"))) };
+    let env = Env { consts, index: crate::name::MapVec::of_file(&dir.join("const_index.bin")) };
     (Store { names, lv, ex, pool: MapPool::default() }, env, stamp)
 }
 

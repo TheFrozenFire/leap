@@ -1,6 +1,6 @@
 //! Scope commands and declarations (Lean's `Command.lean`, `MutualDef.lean`).
 use crate::core::Core;
-use super::{Elab, OpenDecl, Postpone, Scope};
+use super::{Elab, OpenDecl, Postpone};
 use crate::expr::{E, Expr, BI};
 use crate::info::Red;
 use crate::level::{LNode, Level};
@@ -82,6 +82,68 @@ impl<C: Core> Elab<C> {
         self.aux_decls.push(d);
     }
 
+    /// Lean's `withDeclNameForAuxNaming`: run `f` with auxiliary declarations named after `base`, the name
+    /// generator's index reset unless the base is unchanged.
+    pub fn with_aux_name_base<T>(&mut self, base: Name, f: impl FnOnce(&mut Self) -> T) -> T {
+        let saved = std::mem::replace(&mut self.aux_name_base, base);
+        let saved_idx = self.aux_name_idx;
+        if saved != base {
+            self.aux_name_idx = 1;
+        }
+        let r = f(self);
+        self.aux_name_base = saved;
+        self.aux_name_idx = saved_idx;
+        r
+    }
+
+    /// Lean's `mkAuxDeclName (kind)`: `D.kind_i` from the declaration name generator, whose index is shared by every
+    /// kind and moves past existing names; private (`_private.M.0.D.kind_i`) in a `module` file outside an exporting
+    /// context.
+    pub fn mk_aux_decl_name(&mut self, kind: &str) -> Name {
+        loop {
+            let base = self.aux_name_base;
+            let n = self.m.st().names.str(base, &format!("{kind}_{}", self.aux_name_idx));
+            let n = if self.module_file && !self.exporting && !self.is_private_name(n) { self.mk_private_name(n) } else { n };
+            if !self.aux_name_conflict(n) {
+                return n;
+            }
+            self.aux_name_idx += 1;
+        }
+    }
+
+    fn is_private_name(&self, n: Name) -> bool {
+        let names = &self.m.st_ref().names;
+        let r = names.root(n);
+        names.display(r) == "_private"
+    }
+
+    /// Whether `n`, its private form or its public form names a constant (`isConflict`): the declaration's own
+    /// auxiliary declarations so far, or a constant other than the stock ones it hides.
+    fn aux_name_conflict(&mut self, n: Name) -> bool {
+        let taken = |me: &mut Self, x: Name| me.aux_decls.iter().any(|d| d.name == x) || (!me.m.is_hidden(x) && me.m.find(x).is_some());
+        if taken(self, n) {
+            return true;
+        }
+        if self.is_private_name(n) {
+            let user = self.private_to_user_name(n);
+            taken(self, user)
+        } else {
+            let p = self.mk_private_name(n);
+            taken(self, p)
+        }
+    }
+
+    /// Lean's `privateToUserName`: `n` without its `_private.M.0` prefix.
+    fn private_to_user_name(&mut self, n: Name) -> Name {
+        let parts = self.m.st().names.parts(n);
+        let Some(k) = parts.iter().position(|p| matches!(p, crate::name::Part::Num(0))) else { return n };
+        let mut out = Name::ANON;
+        for &p in &parts[k + 1..] {
+            out = self.m.st().names.mk(out, p);
+        }
+        out
+    }
+
     /// Add a constant realized for an older declaration (an equation lemma Lean makes on demand): later elaboration
     /// of the current declaration sees it, and it is not the command's own, so the gate does not check it.
     pub fn add_realized(&mut self, c: crate::env::Const) {
@@ -139,66 +201,6 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// Interpret the preamble's scope commands.
-    pub fn process_preamble(&mut self, cmds: &[Syntax]) -> R<Vec<Var>> {
-        self.scope = Scope::default();
-        let mut vars: Vec<Var> = Vec::new();
-        for c in cmds {
-            let k = c.kind();
-            if k == self.k.namespace {
-                let id = c.arg(1).ident_name().unwrap_or(Name::ANON);
-                for p in self.m.st().names.parts(id) {
-                    self.scope.ns = self.m.st().names.mk(self.scope.ns, p);
-                    let ns = self.scope.ns;
-                    self.scope.active.push(ns);
-                }
-            } else if k == self.k.section || k == self.k.noncomputable_section {
-            } else if k == self.k.open {
-                self.process_open(&c.arg(1))?;
-            } else if k == self.k.variable {
-                for b in c.arg(1).args() {
-                    self.add_variable(&mut vars, b)?;
-                }
-            } else if k == self.k.universe {
-                for u in c.arg(1).args() {
-                    if let Some(n) = u.ident_name() {
-                        self.scope.univs.push(n);
-                    }
-                }
-            } else if k == self.k.include {
-                for u in c.arg(1).args() {
-                    if let Some(n) = u.ident_name() {
-                        self.scope.includes.push(n);
-                        self.scope.omits.retain(|&x| x != n);
-                    }
-                }
-            } else if k == self.k.omit {
-                for u in c.arg(1).args() {
-                    if let Some(n) = u.ident_name() {
-                        self.scope.omits.push(n);
-                        self.scope.includes.retain(|&x| x != n);
-                    } else if u.kind() == self.k.inst_binder {
-                        // `[x : T]` omits `x`; `[T]` the variables declared so far whose type is `T`.
-                        match u.arg(1).arg(0).ident_name() {
-                            Some(n) => {
-                                self.scope.omits.push(n);
-                                self.scope.includes.retain(|&x| x != n);
-                            }
-                            None => self.scope.omit_types.push((u.arg(2), vars.len())),
-                        }
-                    }
-                }
-            } else if k == self.k.attribute {
-                self.process_attribute(c)?;
-            } else if k == self.k.set_option {
-                let name = c.arg(1).ident_name().map(|n| self.m.st().names.display(n)).unwrap_or_default();
-                let value = self.text(&c.arg(2)).trim().to_string();
-                self.m.opts_mut().set(&name, &value);
-            }
-        }
-        Ok(vars)
-    }
-
     pub(super) fn process_open(&mut self, o: &Syntax) -> R<()> {
         let k = o.kind();
         if k == self.k.open_simple {
@@ -246,7 +248,7 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    fn process_attribute(&mut self, c: &Syntax) -> R<()> {
+    pub(super) fn process_attribute(&mut self, c: &Syntax) -> R<()> {
         let targets: Vec<Name> = c.arg(4).args().iter().filter_map(|i| i.ident_name()).collect();
         for a in c.arg(2).args() {
             if a.kind() == self.k.erase_attr {
@@ -306,7 +308,7 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    fn add_variable(&mut self, vars: &mut Vec<Var>, b: &Syntax) -> R<()> {
+    pub(super) fn add_variable(&mut self, vars: &mut Vec<Var>, b: &Syntax) -> R<()> {
         let k = b.kind();
         // Without a type, identifiers naming variables update their binder annotation (Lean's
         // `replaceBinderAnnotation`); the others are new variables.
@@ -371,9 +373,18 @@ impl<C: Core> Elab<C> {
             DeclKind::Instance => (d.arg(3).arg(0), d.arg(4), d.arg(5)),
             _ => (d.arg(1), d.arg(2), d.arg(3)),
         };
-        if val.kind() != self.k.decl_val_simple {
+        // Lean's `declValToTerm`: the body, `declValEqns` as `@fun x₁ … xₙ => match x₁, …, xₙ with alts`.
+        let body_stx = if val.kind() == self.k.decl_val_simple {
+            val.arg(1)
+        } else if val.kind() == self.k.decl_val_eqns {
+            let maw = val.arg(0);
+            if maw.arg(2).nargs() > 0 {
+                return err("unsupported declaration body: where declarations");
+            }
+            self.expand_match_alts_into_match(&maw.arg(0), true)
+        } else {
             return err("unsupported declaration body");
-        }
+        };
         // `def A.b` elaborates inside namespace `A`.
         let mut decl_univs: Vec<Name> = Vec::new();
         if !decl_id.is_missing() {
@@ -401,15 +412,24 @@ impl<C: Core> Elab<C> {
         user_univs.extend(decl_univs);
         self.level_names = user_univs;
 
+        // Lean's `@[expose]`/`@[no_expose]` on the declaration.
+        let mods = stx.arg(0);
+        let attr_expose = if mods.has_atom("no_expose") || mods.arg(1).args().iter().any(|a| a.head_token(&self.m.st().names) == "no_expose") {
+            Some(false)
+        } else if mods.arg(1).args().iter().any(|a| a.head_token(&self.m.st().names) == "expose") {
+            Some(true)
+        } else {
+            None
+        };
         let undo = self.apply_scope_attrs();
-        let r = self.elab_decl_core(kind, &sig, &val, vars);
+        let r = self.elab_decl_core(kind, &sig, &body_stx, vars, attr_expose);
         for (n, r) in undo {
             self.m.info_mut().red.insert(n, r);
         }
         r
     }
 
-    fn elab_decl_core(&mut self, kind: DeclKind, sig: &Syntax, val: &Syntax, vars: &[Var]) -> R<Elaborated> {
+    fn elab_decl_core(&mut self, kind: DeclKind, sig: &Syntax, body_stx: &Syntax, vars: &[Var], attr_expose: Option<bool>) -> R<Elaborated> {
         // Section variables (Lean's `runTermElabM`), auto-bound implicits first.
         let (var_fvars, var_autos) = self.with_auto_bound(|me| {
             let mut xs = Vec::new();
@@ -482,9 +502,22 @@ impl<C: Core> Elab<C> {
             let c = self.m.ctx_erase(self.m.lctx(), &erase);
             self.m.set_lctx(c);
         }
+        // Lean's `finishElab`: the body is elaborated outside the exporting context unless the declaration is
+        // exposed: an `abbrev`, an instance of a non-proposition, a definition in an `@[expose] section`, or
+        // `@[expose]`.
+        let exposed = match attr_expose {
+            Some(e) => e,
+            None => match kind {
+                DeclKind::Abbrev => true,
+                DeclKind::Instance => !self.m.is_prop(ty),
+                DeclKind::Def => self.scope.expose,
+                DeclKind::Theorem | DeclKind::Opaque => false,
+            },
+        };
+        self.exporting = self.exporting && exposed;
         let body = (|| {
             let ty = self.m.instantiate_mvars(ty);
-            let v = self.elab_ensuring(&val.arg(1), Some(ty))?;
+            let v = self.elab_ensuring(body_stx, Some(ty))?;
             self.synthesize(Postpone::No)?;
             Ok(self.m.instantiate_mvars(v))
         })();

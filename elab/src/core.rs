@@ -51,6 +51,12 @@ pub trait Core {
     /// Add an auxiliary declaration the current declaration's elaboration made: `find` returns it, ahead of the
     /// hidden stock constant of the same name, until `reset`.
     fn add_aux(&mut self, c: Const);
+    /// Add a constant a command's elaboration made (Lean's `addDecl`), for the rest of the run: `find` sees it at
+    /// once, and importers that do not see the module's private part see it as `export` says.
+    fn add_const(&mut self, c: Const, export: crate::modules::Exported);
+    /// Take up a record of `TermElab.lean meta` the current module adds (Lean's `modifyEnv` on an extension), in
+    /// force at once; an error names a record kind that is not supported yet.
+    fn add_entry(&mut self, e: &serde_json::Value) -> Result<(), String>;
     /// The open namespaces, the local instances with their priorities in the order they were added, and the
     /// erased instances.
     fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]);
@@ -102,6 +108,10 @@ pub trait Core {
 
     // Queries.
     fn with_transparency<T>(&mut self, t: Transparency, f: impl FnOnce(&mut Self) -> T) -> T;
+    /// Run `f` with structure eta on or off (Lean's `Meta.Config.etaStruct`, `.all` or `.none`).
+    fn with_eta_struct<T>(&mut self, on: bool, f: impl FnOnce(&mut Self) -> T) -> T;
+    /// Lean's `hasExposedBody`: whether `n`'s body is visible to importers of its module.
+    fn has_exposed_body(&self, n: Name) -> bool;
     fn transparency(&self) -> Transparency;
     fn set_transparency(&mut self, t: Transparency);
     fn is_def_eq(&mut self, t: Expr, s: Expr) -> R<bool>;
@@ -138,6 +148,8 @@ pub trait Core {
 
     // For tactics.
     fn is_prop(&mut self, e: Expr) -> bool;
+    /// Lean's `evalNat`.
+    fn eval_nat(&mut self, e: Expr) -> Option<num_bigint::BigUint>;
     fn is_proof(&mut self, e: Expr) -> bool;
     /// Field `i` of a constructor application.
     fn project_core(&mut self, e: Expr, i: u32) -> Option<Expr>;
@@ -210,6 +222,12 @@ impl Core for Meta {
     }
     fn add_aux(&mut self, c: Const) {
         self.aux.push(c);
+    }
+    fn add_const(&mut self, c: Const, export: crate::modules::Exported) {
+        Meta::add_const(self, c, export)
+    }
+    fn add_entry(&mut self, e: &serde_json::Value) -> Result<(), String> {
+        Meta::add_entry(self, e)
     }
     fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]) {
         Meta::set_scope(self, active, local, erased)
@@ -328,6 +346,12 @@ impl Core for Meta {
     fn with_transparency<T>(&mut self, t: Transparency, f: impl FnOnce(&mut Self) -> T) -> T {
         Meta::with_transparency(self, t, f)
     }
+    fn with_eta_struct<T>(&mut self, on: bool, f: impl FnOnce(&mut Self) -> T) -> T {
+        Meta::with_eta_struct(self, on, f)
+    }
+    fn has_exposed_body(&self, n: Name) -> bool {
+        Meta::has_exposed_body(self, n)
+    }
     fn transparency(&self) -> Transparency {
         self.transparency
     }
@@ -423,6 +447,9 @@ impl Core for Meta {
         Meta::mk_nat_big(self, n)
     }
 
+    fn eval_nat(&mut self, e: Expr) -> Option<num_bigint::BigUint> {
+        Meta::eval_nat(self, e)
+    }
     fn is_prop(&mut self, e: Expr) -> bool {
         Meta::is_prop(self, e)
     }

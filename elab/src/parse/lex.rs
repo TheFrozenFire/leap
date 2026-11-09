@@ -205,6 +205,11 @@ impl<'a> Lexer<'a> {
         self.mk(Kind::Num, start, i)
     }
 
+    /// Hexadecimal digits from `i` (Lean's `hexNumberFn` without the prefix), at least one.
+    pub fn hex_digits(&self, i: usize) -> R<usize> {
+        self.take_digits(i, |c| c.is_ascii_hexdigit(), true)
+    }
+
     fn hex_digit(&self, i: usize) -> R<usize> {
         match self.get(i) {
             Some(c) if c.is_ascii_hexdigit() => Ok(i + 1),
@@ -214,9 +219,15 @@ impl<'a> Lexer<'a> {
     }
     /// After a `\` (Lean's `quotedCharCoreFn`); `in_string` admits string gaps.
     fn quoted_char(&self, i: usize, in_string: bool) -> R<usize> {
+        self.quoted_char_core(i, in_string, false)
+    }
+    /// An escape after `\\` (Lean's `quotedCharCoreFn`); with `brace`, `{` is quotable too (inside
+    /// interpolated strings).
+    pub fn quoted_char_core(&self, i: usize, in_string: bool, brace: bool) -> R<usize> {
         match self.get(i) {
             None => Self::err(i, "unexpected end of input"),
             Some('\\' | '"' | '\'' | 'r' | 'n' | 't') => Ok(i + 1),
+            Some('{') if brace => Ok(i + 1),
             Some('x') => self.hex_digit(i + 1).and_then(|j| self.hex_digit(j)),
             Some('u') => (0..4).try_fold(i + 1, |j, _| self.hex_digit(j)),
             Some('\n') if in_string => self.string_gap(i),

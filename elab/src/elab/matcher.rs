@@ -81,6 +81,9 @@ pub(super) struct MkMatcherInput {
     pub match_type: Expr,
     pub discr_infos: Vec<DiscrInfo>,
     pub lhss: Vec<AltLhs>,
+    /// For a splitter, the matcher's overlaps (as `MatcherInfo.overlaps`): its alternatives take the hypotheses that
+    /// the earlier alternatives overlapping them do not match.
+    pub is_splitter: Option<Vec<(u32, Vec<u32>)>>,
 }
 
 /// Lean's `MatcherResult`, with the matcher already added.
@@ -94,16 +97,17 @@ pub(super) struct MatcherResult {
 /// Lean's `AltParamInfo`.
 struct AltInfo {
     num_fields: usize,
+    num_overlaps: usize,
     has_unit_thunk: bool,
 }
 
 /// Lean's `Closure.MkValueTypeClosureResult`.
-struct Closure {
-    level_params: Vec<Name>,
-    level_args: Vec<Level>,
-    ty: Expr,
-    value: Expr,
-    expr_args: Vec<Expr>,
+pub(super) struct Closure {
+    pub level_params: Vec<Name>,
+    pub level_args: Vec<Level>,
+    pub ty: Expr,
+    pub value: Expr,
+    pub expr_args: Vec<Expr>,
 }
 
 const MAX_COUNTER_EXAMPLES: usize = 5;
@@ -131,6 +135,9 @@ impl<C: Core> Elab<C> {
     }
 
     /// `#[xs]` at type `t`: `List.toArray [xs]`.
+    pub(super) fn mk_array_lit_pub(&mut self, t: Expr, xs: &[Expr]) -> Expr {
+        self.mk_array_lit(t, xs)
+    }
     fn mk_array_lit(&mut self, t: Expr, xs: &[Expr]) -> Expr {
         let u = self.m.get_level(t).unwrap_or(crate::level::LevelStore::ZERO);
         let u = self.m.dec_level(u).unwrap_or(crate::level::LevelStore::ZERO);
@@ -545,14 +552,30 @@ impl<C: Core> Elab<C> {
         }
         let target = self.goal_type(g);
         let ety = self.m.infer(alt.rhs)?;
-        if !alt.not_alt_idxs.is_empty() {
-            return err("match: overlap hypotheses are for splitters");
+        // A splitter's alternative takes its overlap hypotheses, proved by `solveOverlap`.
+        let mut not_alts = Vec::new();
+        let mut ety = ety;
+        for _ in &alt.not_alt_idxs {
+            let t = self.whnf_forall_pub(ety);
+            let E::Pi(_, _, d, b) = self.m.st_ref().get(t) else {
+                return err(format!("Incorrect number of overlap hypotheses in the right-hand-side, expected {}", alt.not_alt_idxs.len()));
+            };
+            let h = self.m.new_mvar(d, MKind::Natural);
+            ety = self.m.st().instantiate1(b, h);
+            not_alts.push(h);
         }
         if !self.def_eq_guarded(target, ety) {
             let (a, b) = (self.m.instantiate_mvars(ety), self.m.instantiate_mvars(target));
             return err(format!("Dependent elimination failed: Type mismatch when solving this alternative: it has type {} but is expected to have type {}", self.show(a), self.show(b)));
         }
-        self.m.assign(g, alt.rhs);
+        let saved = self.m.lctx();
+        for &h in &not_alts {
+            let hg = self.mvar_id(h);
+            self.solve_overlap(hg)?;
+        }
+        self.m.set_lctx(saved);
+        let rhs = self.m.st().apps(alt.rhs, &not_alts);
+        self.m.assign(g, rhs);
         st.used.insert(alt.idx);
         Ok(())
     }
@@ -627,7 +650,7 @@ impl<C: Core> Elab<C> {
             Some((alt, overlapped)) => {
                 self.solve_cnstrs(p.g, alt, st)?;
                 for o in overlapped {
-                    st.overlaps.entry(alt.idx).or_default().push(o.idx);
+                    st.overlaps.entry(o.idx).or_default().push(alt.idx);
                 }
                 Ok(())
             }
@@ -1228,7 +1251,7 @@ impl<C: Core> Elab<C> {
                     let mut q = p.clone();
                     let first = q.alts[0].idx;
                     for o in &q.alts[1..] {
-                        st.overlaps.entry(first).or_default().push(o.idx);
+                        st.overlaps.entry(o.idx).or_default().push(first);
                     }
                     q.alts.truncate(1);
                     return self.process(q, st);
@@ -1285,21 +1308,33 @@ impl<C: Core> Elab<C> {
     // The matcher definition.
 
     /// Lean's `withAlts`: a minor premise `h_i : (xs) → motive pats` per alternative (a thunk on `Unit` when it has
-    /// no parameters), with the alternative as an `Alt`.
-    fn with_alts(&mut self, motive: Expr, discrs: &[Expr], infos: &[DiscrInfo], lhss: &[AltLhs]) -> R<(Vec<Alt>, Vec<Expr>, Vec<AltInfo>)> {
+    /// no parameters), with the alternative as an `Alt`. A splitter's minor premises also take the hypotheses that
+    /// the overlapping earlier alternatives do not match (`mkSplitterHyps`).
+    fn with_alts(&mut self, motive: Expr, discrs: &[Expr], infos: &[DiscrInfo], lhss: &[AltLhs], is_splitter: Option<&[(u32, Vec<u32>)]>) -> R<(Vec<Alt>, Vec<Expr>, Vec<AltInfo>)> {
+        let overlapping_alts: FxHashSet<usize> = is_splitter.into_iter().flatten().flat_map(|(_, js)| js.iter().map(|&j| j as usize)).collect();
         let mut alts = Vec::new();
         let mut minors = Vec::new();
         let mut alt_infos = Vec::new();
+        let mut not_alts: Vec<Option<Expr>> = Vec::new();
         for (idx, lhs) in lhss.iter().enumerate() {
             let xs: Vec<Expr> = lhs.fvar_decls.iter().map(|&x| self.m.st().fvar(x)).collect();
+            let (not_alt_hs, not_alt_idxs) = match is_splitter {
+                Some(o) => self.mk_splitter_hyps(idx, lhs, o, &not_alts)?,
+                None => (Vec::new(), Vec::new()),
+            };
             let saved = self.m.lctx();
             let args: Vec<Expr> = lhs.patterns.iter().map(|p| self.pattern_expr_annotated(p)).collect();
             let mut minor_ty = self.m.st().apps(motive, &args);
             let eqs = self.discr_eqs(discrs, &args, infos)?;
             minor_ty = self.m.mk_forall(&eqs, minor_ty)?;
+            for &h in not_alt_hs.iter().rev() {
+                minor_ty = self.mk_arrow(h, minor_ty)?;
+            }
             minor_ty = self.m.mk_forall(&xs, minor_ty)?;
             self.m.set_lctx(saved);
-            let has_params = !xs.is_empty() || infos.iter().any(|i| i.h_name.is_some());
+            let not_alt = if overlapping_alts.contains(&idx) { Some(self.mk_not_alt(discrs, &xs, lhs)?) } else { None };
+            not_alts.push(not_alt);
+            let has_params = !xs.is_empty() || !not_alt_hs.is_empty() || infos.iter().any(|i| i.h_name.is_some());
             if !has_params {
                 let unit = self.mk_const_app("Unit", &[], &[]);
                 let x = self.m.n("x");
@@ -1314,10 +1349,46 @@ impl<C: Core> Elab<C> {
                 self.m.st().app(minor, u)
             };
             minors.push(minor);
-            alt_infos.push(AltInfo { num_fields: xs.len(), has_unit_thunk: !has_params });
-            alts.push(Alt { idx, rhs, fvar_decls: lhs.fvar_decls.clone(), patterns: lhs.patterns.clone(), cnstrs: Vec::new(), not_alt_idxs: Vec::new() });
+            alt_infos.push(AltInfo { num_fields: xs.len(), num_overlaps: not_alt_hs.len(), has_unit_thunk: !has_params });
+            alts.push(Alt { idx, rhs, fvar_decls: lhs.fvar_decls.clone(), patterns: lhs.patterns.clone(), cnstrs: Vec::new(), not_alt_idxs });
         }
         Ok((alts, minors, alt_infos))
+    }
+
+    /// Lean's `mkSplitterHyps`: for each earlier alternative overlapping alternative `idx`, its `notAlt` at this
+    /// alternative's patterns, simplified by `simpH?` (dropped when it holds trivially), with that alternative's index.
+    fn mk_splitter_hyps(&mut self, idx: usize, lhs: &AltLhs, overlaps: &[(u32, Vec<u32>)], not_alts: &[Option<Expr>]) -> R<(Vec<Expr>, Vec<usize>)> {
+        let patterns: Vec<Expr> = lhs.patterns.iter().map(|p| self.pattern_expr_annotated(p)).collect();
+        let mut hs = Vec::new();
+        let mut idxs = Vec::new();
+        let overlapping = overlaps.iter().find(|(k, _)| *k as usize == idx).map(|(_, js)| js.clone()).unwrap_or_default();
+        for j in overlapping {
+            let j = j as usize;
+            let Some(not_alt) = not_alts[j] else { return err("match: overlapping alternative without its notAlt") };
+            let h = self.instantiate_forall(not_alt, &patterns)?;
+            if let Some(h) = self.simp_h(h, patterns.len())? {
+                idxs.push(j);
+                hs.push(h);
+            }
+        }
+        Ok((hs, idxs))
+    }
+
+    /// Lean's `mkNotAlt`: `∀ discrs xs, discr₁ = pat₁ → … → False` (`HEq` across types).
+    fn mk_not_alt(&mut self, discrs: &[Expr], xs: &[Expr], lhs: &AltLhs) -> R<Expr> {
+        let saved = self.m.lctx();
+        let fls = self.mk_const_app("False", &[], &[]);
+        let mut not_alt = fls;
+        for (&d, p) in discrs.iter().zip(&lhs.patterns).rev() {
+            let pe = self.pattern_expr(p);
+            let e = self.mk_eq_heq(d, pe)?;
+            not_alt = self.mk_arrow(e, not_alt)?;
+        }
+        let mut bs = discrs.to_vec();
+        bs.extend(xs.iter().copied());
+        let r = self.m.mk_forall(&bs, not_alt);
+        self.m.set_lctx(saved);
+        r
     }
 
     /// `Pattern.toExpr (annotate := true)`: inaccessible terms marked, `x@p` as `namedPattern x p h`.
@@ -1361,6 +1432,13 @@ impl<C: Core> Elab<C> {
         Ok(out)
     }
 
+    /// `HEq.refl a`.
+    fn mk_heq_refl(&mut self, a: Expr) -> R<Expr> {
+        let t = self.m.infer(a)?;
+        let u = self.m.get_level(t)?;
+        Ok(self.mk_const_app("HEq.refl", &[u], &[t, a]))
+    }
+
     /// Lean's `mkEqHEq`.
     pub(super) fn mk_eq_heq(&mut self, a: Expr, b: Expr) -> R<Expr> {
         let (at, bt) = (self.m.infer(a)?, self.m.infer(b)?);
@@ -1369,6 +1447,174 @@ impl<C: Core> Elab<C> {
             Ok(self.mk_const_app("Eq", &[u], &[at, a, b]))
         } else {
             Ok(self.mk_const_app("HEq", &[u], &[at, a, bt, b]))
+        }
+    }
+
+    /// The splitter of the matcher `m` (Lean's `getEquationsFor` when `m` has overlaps or named patterns): the
+    /// matcher made again from its type with named patterns unfolded, its alternatives taking the hypotheses that the
+    /// overlapping earlier ones do not match, realized as `name`.
+    pub fn mk_splitter(&mut self, m: Name, name: Name) -> R<()> {
+        let Some(mi) = self.m.info().matchers.get(&m).cloned() else { return err("mk_splitter: not a matcher") };
+        let Some(c) = self.m.find(m).cloned() else { return err("mk_splitter: unknown matcher") };
+        let arity = (mi.num_params + 1 + mi.num_discrs) as usize + mi.alt_num_params.len();
+        let saved = self.m.lctx();
+        let r = (|| {
+            let mut t = c.ty;
+            let mut xs = Vec::new();
+            for _ in 0..arity {
+                t = self.whnf_forall_pub(t);
+                let E::Pi(n, bi, d, b) = self.m.st_ref().get(t) else { return err("mk_splitter: unexpected matcher type") };
+                let x = self.m.push_local(n, d, None, bi, false);
+                xs.push(x);
+                t = self.m.st().instantiate1(b, x);
+            }
+            let us: Vec<Level> = c.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
+            let f = self.m.st().cnst(m, &us);
+            let app = self.m.st().apps(f, &xs);
+            let Some(app) = self.match_matcher_app(app, false) else { return err("mk_splitter: not a matcher application") };
+            let mut input = self.mk_matcher_input_in_context(&app, true)?;
+            input.name = name;
+            input.is_splitter = Some(mi.overlaps.clone());
+            self.mk_matcher(input)?;
+            Ok(())
+        })();
+        self.m.set_lctx(saved);
+        r
+    }
+
+    /// Lean's `getMkMatcherInputInContext`: the input that makes the matcher of `app` again, its alternatives'
+    /// patterns read off their types (named patterns unfolded when `unfold_named`).
+    pub(in crate::elab) fn mk_matcher_input_in_context(&mut self, app: &super::predef::MatcherApp, unfold_named: bool) -> R<MkMatcherInput> {
+        let Some(mi) = self.m.info().matchers.get(&app.matcher_name).cloned() else {
+            return err(format!("Could not find a matcher named `{}`", self.m.st_ref().names.display(app.matcher_name)));
+        };
+        let Some((lparams, ty)) = self.m.find(app.matcher_name).map(|c| (c.lparams.clone(), c.ty)) else { return err("unknown matcher") };
+        let mt = self.m.st().instantiate_lparams(ty, &lparams, &app.matcher_levels);
+        let mut pm = app.params.clone();
+        pm.push(app.motive);
+        let mt = self.instantiate_forall(mt, &pm)?;
+        let u = match mi.uelim_pos {
+            Some(i) => self.m.st().lv.param(lparams[i as usize]),
+            None => crate::level::LevelStore::ZERO,
+        };
+        let saved = self.m.lctx();
+        let r = (|| {
+            let mut t = mt;
+            let mut ds = Vec::new();
+            for _ in 0..mi.num_discrs {
+                t = self.whnf_forall_pub(t);
+                let E::Pi(n, bi, d, b) = self.m.st_ref().get(t) else { return err("matcher: unexpected type") };
+                let x = self.m.push_local(n, d, None, bi, false);
+                ds.push(x);
+                t = self.m.st().instantiate1(b, x);
+            }
+            let punit = self.mk_const_app("PUnit", &[u], &[]);
+            let match_type = self.m.mk_forall(&ds, punit)?;
+            self.m.set_lctx(saved);
+            let mut t = self.instantiate_forall(mt, &app.discrs)?;
+            let mut lhss = Vec::new();
+            for _ in 0..app.alts.len() {
+                t = self.whnf_forall_pub(t);
+                let E::Pi(n, bi, d, b) = self.m.st_ref().get(t) else { return err("matcher: unexpected type") };
+                let a = self.m.push_local(n, d, None, bi, false);
+                let ty = if unfold_named { self.unfold_named_pattern(d) } else { d };
+                let saved2 = self.m.lctx();
+                let (xs, body) = self.m.forall_telescope(ty);
+                let mut fvar_decls = Vec::new();
+                for &x in &xs {
+                    let xi = self.m.fvar_id(x);
+                    if self.depends_on(body, xi) {
+                        fvar_decls.push(xi);
+                    }
+                }
+                let (_, args) = self.m.st_ref().app_args(body);
+                let mut patterns = Vec::new();
+                for arg in args.to_vec() {
+                    patterns.push(self.to_pattern(arg)?);
+                }
+                self.m.set_lctx(saved2);
+                lhss.push(AltLhs { fvar_decls, patterns });
+                t = self.m.st().instantiate1(b, a);
+            }
+            Ok(MkMatcherInput {
+                name: app.matcher_name,
+                match_type,
+                discr_infos: mi.discr_hnames.iter().map(|&h_name| DiscrInfo { h_name }).collect(),
+                lhss,
+                is_splitter: None,
+            })
+        })();
+        self.m.set_lctx(saved);
+        r
+    }
+
+    /// Lean's `Match.toPattern`.
+    fn to_pattern(&mut self, e: Expr) -> R<Pattern> {
+        let inacc = self.m.n("_inaccessible");
+        if let Some(t) = self.annotation(inacc, e) {
+            return Ok(Pattern::Inaccessible(t));
+        }
+        let (f, args) = self.m.st_ref().app_args(e);
+        let args = args.to_vec();
+        let fname = self.m.st_ref().const_name(f);
+        if fname == Some(self.m.n("List.toArray")) && args.len() == 2
+            && let Some(lits) = self.list_lit(args[1])
+        {
+            let mut ps = Vec::new();
+            for l in lits {
+                ps.push(self.to_pattern(l)?);
+            }
+            return Ok(Pattern::ArrayLit(args[0], ps));
+        }
+        if fname == Some(self.m.n("namedPattern")) && args.len() == 4 {
+            let p = self.to_pattern(args[2])?;
+            return match (self.m.st_ref().get(args[1]), self.m.st_ref().get(args[3])) {
+                (E::FVar(x), E::FVar(h)) => Ok(Pattern::As(x, Box::new(p), h)),
+                _ => err("Unexpected occurrence of auxiliary declaration 'namedPattern'"),
+            };
+        }
+        if self.is_match_value(e) {
+            return Ok(Pattern::Val(e));
+        }
+        if let E::FVar(x) = self.m.st_ref().get(e) {
+            return Ok(Pattern::Var(x));
+        }
+        let e2 = self.m.whnf(e);
+        if e2 != e {
+            return self.to_pattern(e2);
+        }
+        if let E::Const(c, us) = self.m.st_ref().get(f)
+            && let Some(Kind::Ctor { nparams, nfields, .. }) = self.m.const_kind(c).cloned()
+            && args.len() == (nparams + nfields) as usize
+        {
+            let us = self.m.st_ref().lv.list_get(us).to_vec();
+            let (ps, fs) = args.split_at(nparams as usize);
+            let mut fields = Vec::new();
+            for &x in fs {
+                fields.push(self.to_pattern(x)?);
+            }
+            return Ok(Pattern::Ctor(c, us, ps.to_vec(), fields));
+        }
+        let shown = self.show(e);
+        err(format!("Unexpected pattern {shown}"))
+    }
+
+    /// Lean's `Expr.listLit?`: the elements of `[a, b, …]` (`List.cons`/`List.nil` applications).
+    fn list_lit(&mut self, e: Expr) -> Option<Vec<Expr>> {
+        let (cons, nil) = (self.m.n("List.cons"), self.m.n("List.nil"));
+        let mut out = Vec::new();
+        let mut e = e;
+        loop {
+            let (f, args) = self.m.st_ref().app_args(e);
+            let c = self.m.st_ref().const_name(f)?;
+            if c == nil && args.len() == 1 {
+                return Some(out);
+            }
+            if c != cons || args.len() != 3 {
+                return None;
+            }
+            out.push(args[1]);
+            e = args[2];
         }
     }
 
@@ -1399,13 +1645,37 @@ impl<C: Core> Elab<C> {
         let motive_ty = self.m.mk_forall(&discrs, sort)?;
         let mn = self.m.n("motive");
         let motive = self.m.push_local(mn, motive_ty, None, BI::Default, false);
-        if input.discr_infos.iter().any(|i| i.h_name.is_some()) {
-            return err("match: discriminants with `h :` are not supported yet");
-        }
-        let mvar_ty = self.m.st().apps(motive, &discrs);
-        let (alts, minors, alt_infos) = self.with_alts(motive, &discrs, &input.discr_infos, &input.lhss)?;
+        let has_eqs = input.discr_infos.iter().any(|i| i.h_name.is_some());
+        // With `h :` discriminants the goal is over fresh copies `discrs'` of the discriminants, under equations
+        // `h : discr = discr'`, and the body is applied to the discriminants and reflexivity proofs.
+        let (vars, mvar_ty, eq_mask) = if has_eqs {
+            let mut t2 = input.match_type;
+            let mut ds2 = Vec::new();
+            for _ in 0..num_discrs {
+                t2 = self.whnf_forall_pub(t2);
+                let E::Pi(n, bi, d, b) = self.m.st_ref().get(t2) else { return err("match: unexpected match type") };
+                let x = self.m.push_local(n, d, None, bi, false);
+                ds2.push(x);
+                t2 = self.m.st().instantiate1(b, x);
+            }
+            let saved = self.m.lctx();
+            let eqs = self.discr_eqs(&discrs, &ds2, &input.discr_infos)?;
+            let mut mask = Vec::new();
+            for &h in &eqs {
+                let t = self.m.infer(h)?;
+                let (f, _) = self.m.st_ref().app_args(t);
+                mask.push(self.m.st_ref().const_name(f) == Some(self.m.n("Eq")));
+            }
+            let body = self.m.st().apps(motive, &ds2);
+            let mt = self.m.mk_forall(&eqs, body)?;
+            self.m.set_lctx(saved);
+            (ds2, mt, mask)
+        } else {
+            (discrs.clone(), self.m.st().apps(motive, &discrs), Vec::new())
+        };
+        let (alts, minors, alt_infos) = self.with_alts(motive, &discrs, &input.discr_infos, &input.lhss, input.is_splitter.as_deref())?;
         let mv = self.m.new_mvar(mvar_ty, MKind::Natural);
-        let examples = discrs
+        let examples = vars
             .iter()
             .map(|&d| match self.m.st_ref().get(d) {
                 E::FVar(x) => Example::Var(x),
@@ -1413,13 +1683,29 @@ impl<C: Core> Elab<C> {
             })
             .collect();
         let mut st = MState::default();
-        self.process(Problem { g: self.mvar_id(mv), vars: discrs.clone(), alts, examples }, &mut st)?;
+        self.process(Problem { g: self.mvar_id(mv), vars: vars.clone(), alts, examples }, &mut st)?;
+        let mut body = mv;
+        if has_eqs {
+            body = self.m.mk_lambda(&vars, mv)?;
+            let mut rfls = Vec::new();
+            let mut k = 0;
+            for (d, info) in discrs.iter().zip(&input.discr_infos) {
+                if info.h_name.is_some() {
+                    rfls.push(if eq_mask[k] { self.mk_eq_refl(*d)? } else { self.mk_heq_refl(*d)? });
+                    k += 1;
+                }
+            }
+            body = self.m.st().apps(body, &discrs);
+            body = self.m.st().apps(body, &rfls);
+        }
         let mut args = vec![motive];
         args.extend(discrs.iter().copied());
         args.extend(minors.iter().copied());
-        let ty = self.m.mk_forall(&args, mvar_ty)?;
-        let val = self.m.mk_lambda(&args, mv)?;
-        let (matcher, added) = self.mk_matcher_aux_definition(input.name, ty, val)?;
+        let result_ty = self.m.st().apps(motive, &discrs);
+        let ty = self.m.mk_forall(&args, result_ty)?;
+        let val = self.m.mk_lambda(&args, body)?;
+        let splitter = input.is_splitter.is_some();
+        let (matcher, added) = self.mk_matcher_aux_definition(input.name, ty, val, splitter)?;
         let (mf, margs) = self.m.st_ref().app_args(matcher);
         let num_params = margs.len();
         let E::Const(mname, mlevels) = self.m.st_ref().get(mf) else { unreachable!() };
@@ -1430,21 +1716,25 @@ impl<C: Core> Elab<C> {
         } else {
             match mlevels.iter().position(|&l| l == u_elim_gen) {
                 Some(p) => Some(p as u32),
-                None => return err("Dependent match elimination failed: Universe level not found"),
+                None => {
+                    let ls: Vec<String> = mlevels.iter().map(|&l| format!("{:?}", self.m.st_ref().lv.get(l))).collect();
+                    return err(format!("Dependent match elimination failed: Universe level not found {:?} in {:?}", self.m.st_ref().lv.get(u_elim_gen), ls));
+                }
             }
         };
         let (s1, s2) = (self.m.st().sort(u_elim_gen), self.m.st().sort(u_elim));
         self.m.is_def_eq(s1, s2)?;
-        if added {
+        if added && splitter {
+            self.register_splitter()?;
+        } else if added {
             let mi = crate::info::MatcherInfo {
                 num_params: num_params as u32,
                 num_discrs: num_discrs as u32,
                 alt_num_params: alt_infos.iter().map(|a| (a.num_fields + a.has_unit_thunk as usize) as u32).collect(),
-                // A matcher's alternatives take no overlap hypotheses; a splitter's do.
                 alt_infos: (alt_infos.iter())
                     .map(|a| crate::info::AltInfo {
                         num_fields: a.num_fields as u32,
-                        num_overlaps: 0,
+                        num_overlaps: a.num_overlaps as u32,
                         has_unit_thunk: a.has_unit_thunk,
                     })
                     .collect(),
@@ -1503,8 +1793,10 @@ impl<C: Core> Elab<C> {
                     continue;
                 }
                 let d = self.m.fdecl(y).clone();
-                let mut deps = self.fvars_of(d.ty);
+                let t = self.m.instantiate_mvars(d.ty);
+                let mut deps = self.fvars_of(t);
                 if let Some(v) = d.val {
+                    let v = self.m.instantiate_mvars(v);
                     deps.extend(self.fvars_of(v));
                 }
                 for z in deps {
@@ -1521,22 +1813,42 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `mkMatcherAuxDefinition`: the matcher closed over its variables and universes, reusing an identical one
-    /// the module made, else added as an auxiliary declaration; whether it was added.
-    fn mk_matcher_aux_definition(&mut self, name: Name, ty: Expr, value: Expr) -> R<(Expr, bool)> {
-        let c = self.mk_value_type_closure(ty, value)?;
+    /// the module made (never for a splitter), else prepared for adding; whether it is new.
+    fn mk_matcher_aux_definition(&mut self, name: Name, ty: Expr, value: Expr, splitter: bool) -> R<(Expr, bool)> {
+        let c = self.mk_value_type_closure(ty, value, false)?;
         let mk = |me: &mut Self, n: Name| {
             let f = me.m.st().cnst(n, &c.level_args);
             me.m.st().apps(f, &c.expr_args)
         };
-        if let Some(n) = self.find_module_matcher(&c)? {
+        for e in [c.ty, c.value] {
+            if self.m.st_ref().has_fvar(e) || self.m.st_ref().ex.has_any_mvar(e) {
+                let shown = self.show(e);
+                return err(format!("match: the matcher is not closed: {shown}"));
+            }
+        }
+        if !splitter && let Some(n) = self.find_module_matcher(&c)? {
             return Ok((mk(self, n), false));
         }
         let d = super::decl::AuxDecl { name, lparams: c.level_params.clone(), ty: c.ty, value: c.value, kind: super::decl::AuxKind::Def(crate::env::Hints::Abbrev) };
         let private = self.m.st_ref().names.display(name).starts_with("_private.");
         let red = (!private).then_some(crate::info::Red::InstanceReducible);
         self.pending_matcher = Some((d, red));
-        self.module_matchers.push(name);
+        if !splitter {
+            self.module_matchers.push(name);
+        }
         Ok((mk(self, name), true))
+    }
+
+    /// Realizes the splitter `mk_matcher_aux_definition` prepared, without matcher info (Lean's `addMatcher` for a
+    /// splitter).
+    fn register_splitter(&mut self) -> R<()> {
+        let Some((d, red)) = self.pending_matcher.take() else { return err("match: no splitter to add") };
+        self.add_realized(crate::env::Const { name: d.name, lparams: d.lparams, ty: d.ty, kind: Kind::Def { value: d.value, hints: crate::env::Hints::Abbrev }, unsafe_: false });
+        if let Some(r) = red {
+            let prev = self.m.info_mut().red.insert(d.name, r);
+            self.aux_restore.push(super::decl::AuxRestore::Red(d.name, prev));
+        }
+        Ok(())
     }
 
     /// Adds the matcher `mk_matcher_aux_definition` prepared, with its info.
@@ -1546,36 +1858,48 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// `D.suffix_i` for the current declaration `D` and the first `i` not taken (Lean's `Term.mkAuxName`).
-    pub(super) fn mk_aux_name(&mut self, suffix: &str) -> Name {
-        let mut i = 1;
-        loop {
-            let n = self.m.st().names.str(self.decl_name, &format!("{suffix}_{i}"));
-            if self.aux_decls.iter().all(|d| d.name != n) && (self.m.is_hidden(n) || self.m.find(n).is_none()) {
-                return n;
-            }
-            i += 1;
-        }
-    }
-
-    /// An earlier matcher of the module with the same closed value (Lean's `matcherExt` lookup).
+    /// An earlier matcher of the module with the same closed value (Lean's `matcherExt` lookup). The environment's
+    /// values carry no metadata (the export drops it), so the values are compared without it.
     fn find_module_matcher(&mut self, c: &Closure) -> R<Option<Name>> {
+        let ours = self.m.st().strip_mdata(c.value);
         for n in self.module_matchers.clone() {
             if !self.m.info().matchers.contains_key(&n) {
                 continue;
             }
             let Some(k) = self.m.find(n) else { continue };
-            if k.lparams == c.level_params && k.value() == Some(c.value) {
+            let (lps, v) = (k.lparams.clone(), k.value());
+            let same = lps == c.level_params && v.is_some_and(|v| self.alpha_eq(v, ours));
+            if self.trace {
+                eprintln!("matcher reuse: {} {}", self.m.st_ref().names.display(n), if same { "same" } else { "differs" });
+            }
+            if same {
                 return Ok(Some(n));
             }
         }
         Ok(None)
     }
 
-    /// Lean's `Closure.mkValueTypeClosure` (no `zetaDelta`): `type` and `value` abstracted over the variables and
-    /// metavariables they mention, with universe parameters `u_1, …` for their levels in order of occurrence.
-    fn mk_value_type_closure(&mut self, ty: Expr, value: Expr) -> R<Closure> {
-        let mut cl = ClosureState::default();
+    /// Lean's `Expr.eqv`: equality up to binder names and binder annotations.
+    pub(super) fn alpha_eq(&self, a: Expr, b: Expr) -> bool {
+        if a == b {
+            return true;
+        }
+        let st = self.m.st_ref();
+        match (st.get(a), st.get(b)) {
+            (E::App(f1, a1), E::App(f2, a2)) => self.alpha_eq(f1, f2) && self.alpha_eq(a1, a2),
+            (E::Lam(_, _, t1, b1), E::Lam(_, _, t2, b2)) | (E::Pi(_, _, t1, b1), E::Pi(_, _, t2, b2)) => self.alpha_eq(t1, t2) && self.alpha_eq(b1, b2),
+            (E::Let(_, t1, v1, b1, n1), E::Let(_, t2, v2, b2, n2)) => n1 == n2 && self.alpha_eq(t1, t2) && self.alpha_eq(v1, v2) && self.alpha_eq(b1, b2),
+            (E::MData(k1, x1), E::MData(k2, x2)) => k1 == k2 && self.alpha_eq(x1, x2),
+            (E::Proj(s1, i1, x1), E::Proj(s2, i2, x2)) => s1 == s2 && i1 == i2 && self.alpha_eq(x1, x2),
+            _ => false,
+        }
+    }
+
+    /// Lean's `Closure.mkValueTypeClosure`: `type` and `value` abstracted over the variables and metavariables they
+    /// mention, with universe parameters `u_1, …` for their levels in order of occurrence; with `zeta_delta`, `let`
+    /// variables replaced by their values.
+    pub(super) fn mk_value_type_closure(&mut self, ty: Expr, value: Expr, zeta_delta: bool) -> R<Closure> {
+        let mut cl = ClosureState { zeta_delta, ..ClosureState::default() };
         let ty = self.m.instantiate_mvars(ty);
         let value = self.m.instantiate_mvars(value);
         let ty2 = self.closure_expr(&mut cl, ty)?;
@@ -1633,7 +1957,7 @@ impl<C: Core> Elab<C> {
 
     fn closure_visit(&mut self, cl: &mut ClosureState, e: Expr) -> R<Expr> {
         let st = self.m.st_ref();
-        if !st.has_fvar(e) && !st.has_mvar(e) && !st.ex.has_lparam(e) {
+        if !st.has_fvar(e) && !st.ex.has_any_mvar(e) && !st.ex.has_lparam(e) {
             return Ok(e);
         }
         if let Some(&r) = cl.visited.get(&e) {
@@ -1687,6 +2011,11 @@ impl<C: Core> Elab<C> {
                 cl.mvar_args.push(e);
                 x
             }
+            // Lean's `getValue?`: a non-dependent `let` (`have`) is abstracted like a hypothesis.
+            E::FVar(x) if cl.zeta_delta && self.m.fdecl(x).val.is_some() && !self.m.fdecl(x).nondep => {
+                let v = self.m.fdecl(x).val.unwrap();
+                self.closure_expr(cl, v)?
+            }
             E::FVar(x) => {
                 let d = self.m.fdecl(x).clone();
                 let saved = self.m.lctx();
@@ -1707,7 +2036,11 @@ impl<C: Core> Elab<C> {
     /// their types mention.
     fn closure_process(&mut self, cl: &mut ClosureState) -> R<()> {
         let lctx = self.m.lctx();
-        let order = self.m.ctx_fvars(lctx);
+        let order = self.dependency_order(self.m.ctx_fvars(lctx));
+        if let Some(&(x, _)) = cl.to_process.iter().find(|(x, _)| !order.contains(x)) {
+            let xe = self.m.st().fvar(x);
+            return err(format!("match: the matcher mentions a variable outside its context: {}", self.show(xe)));
+        }
         let pos = |x: u32| order.iter().position(|&y| y == x).unwrap_or(0);
         // `pickNextToProcess?`: the element of largest context index.
         while let Some(mut elem) = cl.to_process.pop() {
@@ -1728,6 +2061,37 @@ impl<C: Core> Elab<C> {
             cl.fvar_args.push(self.m.st().fvar(x));
         }
         Ok(())
+    }
+
+    /// The variables of a context, each after the variables its type and value mention once metavariables are
+    /// instantiated: the context order (Lean's `LocalDecl.index`) where it respects dependencies, as when variables
+    /// the header elaboration made from metavariables were added after the variables that use them.
+    fn dependency_order(&mut self, xs: Vec<u32>) -> Vec<u32> {
+        let mut out: Vec<u32> = Vec::new();
+        let mut visiting = rustc_hash::FxHashSet::default();
+        fn visit<C: Core>(me: &mut Elab<C>, x: u32, xs: &[u32], out: &mut Vec<u32>, visiting: &mut rustc_hash::FxHashSet<u32>) {
+            if out.contains(&x) || !visiting.insert(x) {
+                return;
+            }
+            let d = me.m.fdecl(x).clone();
+            let t = me.m.instantiate_mvars(d.ty);
+            let mut deps = me.fvars_of(t);
+            if let Some(v) = d.val {
+                let v = me.m.instantiate_mvars(v);
+                deps.extend(me.fvars_of(v));
+            }
+            deps.sort_by_key(|y| xs.iter().position(|z| z == y).unwrap_or(usize::MAX));
+            for y in deps {
+                if xs.contains(&y) {
+                    visit(me, y, xs, out, visiting);
+                }
+            }
+            out.push(x);
+        }
+        for &x in &xs {
+            visit(self, x, &xs, &mut out, &mut visiting);
+        }
+        out
     }
 
     /// `Closure.mkBinding`: the declarations abstracted around `b`.
@@ -1786,6 +2150,7 @@ struct ClosureState {
     mvar_args: Vec<Expr>,
     fvar_args: Vec<Expr>,
     to_process: Vec<(u32, u32)>,
+    zeta_delta: bool,
 }
 
 impl Default for ClosureState {
@@ -1803,6 +2168,85 @@ impl Default for ClosureState {
             mvar_args: Vec::new(),
             fvar_args: Vec::new(),
             to_process: Vec::new(),
+            zeta_delta: false,
         }
     }
+}
+
+/// `splitter-check ENV`: for each matcher whose splitter some module realized as a definition of its own (overlaps or
+/// named patterns), the splitter `mk_splitter` makes against stock's, type and value up to binder names.
+pub fn splitter_check<C: Core>(e: &mut Elab<C>) {
+    let mut ms: Vec<(Name, Name)> = Vec::new();
+    let n = e.m.st_ref().names.len() as u32;
+    for i in 0..n {
+        let c = Name(i);
+        if !e.m.st_ref().names.is_private(c) || e.m.st_ref().names.last_str(c) != Some("splitter") {
+            continue;
+        }
+        let Some(Kind::Def { value, .. }) = e.m.env().get(c).map(|k| k.kind.clone()) else { continue };
+        let m = e.private_to_user(e.m.st_ref().names.prefix(c));
+        if e.m.info().matchers.contains_key(&m) && e.m.st_ref().const_name(value).is_none() {
+            ms.push((m, c));
+        }
+    }
+    ms.sort_by_key(|&(m, _)| e.m.st_ref().names.display(m));
+    let (mut same, mut ty_differ, mut val_differ, mut failed) = (0, 0, 0, 0);
+    let mut reasons: FxHashMap<String, usize> = FxHashMap::default();
+    let show = std::env::var_os("LEAP_SPLITTER_SHOW").is_some();
+    for (m, stock) in ms {
+        e.reset();
+        let name = e.m.n("_splitter_check");
+        if let Err(x) = e.mk_splitter(m, name) {
+            failed += 1;
+            let r = format!("{x:?}");
+            if show {
+                eprintln!("{}: {}", e.m.st_ref().names.display(m), &r[..r.len().min(300)]);
+            }
+            *reasons.entry(r[..r.len().min(150)].to_string()).or_default() += 1;
+            continue;
+        }
+        let Some(ours) = e.m.find(name).cloned() else { failed += 1; continue };
+        let theirs = e.m.env().get(stock).cloned().unwrap();
+        let (Kind::Def { value: ov, .. }, Kind::Def { value: tv, .. }) = (&ours.kind, &theirs.kind) else { unreachable!() };
+        let ov = e.m.st().strip_mdata(*ov);
+        if !e.alpha_eq(ours.ty, theirs.ty) {
+            ty_differ += 1;
+            if show {
+                eprintln!("{} type:\n  ours:  {}\n  stock: {}", e.m.st_ref().names.display(m), e.show(ours.ty), e.show(theirs.ty));
+            }
+        } else if let Some((x, y)) = first_diff_mod_sparse(e, ov, *tv) {
+            val_differ += 1;
+            if show {
+                eprintln!("{} value:\n  ours:  {}\n  stock: {}", e.m.st_ref().names.display(m), e.show(x), e.show(y));
+            }
+        } else {
+            same += 1;
+        }
+    }
+    eprintln!("splitters: {same} as stock, {ty_differ} types differ, {val_differ} values differ, {failed} not made");
+    let mut rs: Vec<(String, usize)> = reasons.into_iter().collect();
+    rs.sort_by_key(|(_, k)| std::cmp::Reverse(*k));
+    for (r, k) in rs.iter().take(8) {
+        eprintln!("  {k} {r}");
+    }
+}
+
+/// The first subterms where `a` and `b` differ up to binder names, with the names of sparse `casesOn`s (which
+/// depend on the realizing context's name generator) taken as equal.
+fn first_diff_mod_sparse<C: Core>(e: &Elab<C>, a: Expr, b: Expr) -> Option<(Expr, Expr)> {
+    if a == b {
+        return None;
+    }
+    let st = e.m.st_ref();
+    let sparse = |n: Name| st.names.last_str(n).is_some_and(|s| s.starts_with("_sparseCasesOn"));
+    let pairs: Vec<(Expr, Expr)> = match (st.get(a), st.get(b)) {
+        (E::App(f1, a1), E::App(f2, a2)) => vec![(f1, f2), (a1, a2)],
+        (E::Lam(_, _, t1, b1), E::Lam(_, _, t2, b2)) | (E::Pi(_, _, t1, b1), E::Pi(_, _, t2, b2)) => vec![(t1, t2), (b1, b2)],
+        (E::Let(_, t1, v1, b1, _), E::Let(_, t2, v2, b2, _)) => vec![(t1, t2), (v1, v2), (b1, b2)],
+        (E::MData(_, x1), E::MData(_, x2)) => vec![(x1, x2)],
+        (E::Proj(s1, i1, x1), E::Proj(s2, i2, x2)) if s1 == s2 && i1 == i2 => vec![(x1, x2)],
+        (E::Const(n1, l1), E::Const(n2, l2)) if l1 == l2 && sparse(n1) && sparse(n2) => vec![],
+        _ => return Some((a, b)),
+    };
+    pairs.into_iter().find_map(|(x, y)| first_diff_mod_sparse(e, x, y))
 }

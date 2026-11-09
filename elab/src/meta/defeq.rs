@@ -1475,7 +1475,7 @@ impl Meta {
             LB::False => return Ok(false),
             LB::Undef => {}
         }
-        if self.eta_struct(t, s)? || self.eta_struct(s, t)? {
+        if self.eta_struct && (self.eta_struct(t, s)? || self.eta_struct(s, t)?) {
             return Ok(true);
         }
         match (self.st.get(t), self.st.get(s)) {

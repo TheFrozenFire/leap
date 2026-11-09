@@ -270,7 +270,7 @@ impl<C: Core> Elab<C> {
         }
         // Structural recursion, with the other members of a mutual block in the order of their functionals in
         // the target's `.brecOn`.
-        let mut sunfold = |me: &mut Self, c: Name| -> Option<Expr> {
+        let sunfold = |me: &mut Self, c: Name| -> Option<Expr> {
             if !me.m.info().structural_rec.contains_key(&c) {
                 return None;
             }
@@ -375,6 +375,16 @@ impl<C: Core> Elab<C> {
                 Some(st.beta(v, &args))
             });
         }
+        // The export drops `nonDep`; the `let`s of stock's values are `have`s (Lean's `letToHave`).
+        let value = self.m.st().replace(value, &mut |st, e, _| match st.get(e) {
+            E::Let(n, t, v, b, false) => {
+                let t = to_have(st, t);
+                let v = to_have(st, v);
+                let b = to_have(st, b);
+                Some(st.mk(E::Let(n, t, v, b, true)))
+            }
+            _ => None,
+        });
         (value, consts, num_section_vars)
     }
 
@@ -605,6 +615,9 @@ impl<C: Core> Elab<C> {
                     let (x, y) = first_diff(self.m.st_ref(), a, b);
                     eprintln!("  ours:  {}\n  stock: {}", self.show(x), self.show(y));
                 }
+                if std::env::var_os("LEAP_PREDEF_FULL").is_some() {
+                    eprintln!("  ours full:  {}\n  stock full: {}", crate::pp::pp(&self.m, a, 6), crate::pp::pp(&self.m, b, 6));
+                }
             }
         }
     }
@@ -831,4 +844,141 @@ pub fn match_eqs_check<C: Core>(e: &mut Elab<C>) {
     for (r, k) in rs.iter().take(8) {
         eprintln!("  {k} {}", &r[..r.len().min(150)]);
     }
+}
+
+/// `eqns-check ENV`: for each definition whose equation lemmas some module realized, the statements leap-elab
+/// makes against stock's, up to binder names.
+pub fn eqns_check<C: Core>(e: &mut Elab<C>) {
+    let mut stock: rustc_hash::FxHashMap<Name, Vec<Name>> = Default::default();
+    let n = e.m.st_ref().names.len() as u32;
+    for i in 0..n {
+        let c = Name(i);
+        if e.m.env().get(c).is_none() {
+            continue;
+        }
+        let Some(last) = e.m.st_ref().names.last_str(c).map(|s| s.to_string()) else { continue };
+        let Some(k) = last.strip_prefix("eq_").and_then(|d| d.parse::<usize>().ok()) else { continue };
+        let base = e.m.st_ref().names.prefix(c);
+        // The definition under its own name: a private one under its private name.
+        let d = if matches!(e.m.env().get(base).map(|k| &k.kind), Some(Kind::Def { .. })) { base } else { e.private_to_user(base) };
+        if e.m.info().matchers.contains_key(&d) || !matches!(e.m.env().get(d).map(|k| &k.kind), Some(Kind::Def { .. })) {
+            continue;
+        }
+        let v = stock.entry(d).or_default();
+        if v.len() < k {
+            v.resize(k, Name::ANON);
+        }
+        v[k - 1] = c;
+    }
+    let mut ds: Vec<Name> = stock.keys().copied().collect();
+    ds.sort_by_key(|&d| e.m.st_ref().names.display(d));
+    let (mut same, mut differ, mut count_differ, mut failed) = (0, 0, 0, 0);
+    let mut reasons: rustc_hash::FxHashMap<String, usize> = Default::default();
+    let only = std::env::var("LEAP_PREDEF_ONLY").ok();
+    for c in std::env::var("LEAP_PREDEF_TYPES").unwrap_or_default().split(',').filter(|c| !c.is_empty()) {
+        let n = e.m.n(c);
+        if let Some(t) = e.m.env().get(n).map(|k| k.ty) {
+            eprintln!("{c} : {}", crate::pp::pp(&e.m, t, 40));
+        }
+    }
+    for d in ds {
+        if only.as_ref().is_some_and(|o| *o != e.m.st_ref().names.display(d)) {
+            continue;
+        }
+        e.reset();
+        let types = match e.eqn_statements(d) {
+            Ok(t) => t,
+            Err(x) => {
+                failed += 1;
+                let s = format!("{x:?}");
+                *reasons.entry(s[..s.len().min(120)].to_string()).or_default() += 1;
+                continue;
+            }
+        };
+        let theirs = &stock[&d];
+        if only.is_some() {
+            for &a in &types {
+                eprintln!("ours:  {}", crate::pp::pp(&e.m, a, 40));
+            }
+            for &s in theirs {
+                if let Some(b) = e.m.env().get(s).map(|c| c.ty) {
+                    eprintln!("stock: {}", crate::pp::pp(&e.m, b, 40));
+                }
+            }
+        }
+        if types.len() != theirs.len() {
+            count_differ += 1;
+            if std::env::var_os("LEAP_PREDEF_SHOW").is_some() {
+                eprintln!("{}: {} equations, stock {}", e.m.st_ref().names.display(d), types.len(), theirs.len());
+            }
+            continue;
+        }
+        let mut ok = true;
+        for (k, (&a, &s)) in types.iter().zip(theirs).enumerate() {
+            let Some(b) = e.m.env().get(s).map(|c| c.ty) else { continue };
+            if !alpha_eq_levels(e, a, b, &mut rustc_hash::FxHashSet::default()) {
+                ok = false;
+                if std::env::var_os("LEAP_PREDEF_SHOW").is_some() {
+                    let (x, y) = first_diff(e.m.st_ref(), a, b);
+                    let lv = |e: &Elab<C>, z: Expr| match e.m.st_ref().get(z) {
+                        E::Const(_, us) => e.m.st_ref().lv.list_get(us).iter().map(|&l| level_str(e.m.st_ref(), l)).collect::<Vec<_>>().join(", "),
+                        _ => String::new(),
+                    };
+                    eprintln!("{} eq_{}:\n  ours:  {} {{{}}}\n  stock: {} {{{}}}", e.m.st_ref().names.display(d), k + 1, e.show(x), lv(e, x), e.show(y), lv(e, y));
+                }
+            }
+        }
+        if ok { same += 1 } else { differ += 1 }
+    }
+    eprintln!("equation lemmas: {same} definitions as stock, {differ} differ, {count_differ} with another number of equations, {failed} not made");
+    let mut rs: Vec<(String, usize)> = reasons.into_iter().collect();
+    rs.sort_by_key(|(_, k)| std::cmp::Reverse(*k));
+    for (r, k) in rs.iter().take(10) {
+        eprintln!("  {k} {r}");
+    }
+}
+
+fn level_str(st: &crate::env::Store, l: crate::level::Level) -> String {
+    use crate::level::LNode;
+    match st.lv.get(l) {
+        LNode::Zero => "0".into(),
+        LNode::Succ(a) => format!("({}+1)", level_str(st, a)),
+        LNode::Max(a, b) => format!("max({}, {})", level_str(st, a), level_str(st, b)),
+        LNode::IMax(a, b) => format!("imax({}, {})", level_str(st, a), level_str(st, b)),
+        LNode::Param(n) => st.names.display(n),
+        LNode::MVar(i) => format!("?{i}"),
+    }
+}
+
+/// `alpha_eq` with universe levels compared after normalization.
+fn alpha_eq_levels<C: Core>(e: &mut Elab<C>, a: Expr, b: Expr, seen: &mut rustc_hash::FxHashSet<(Expr, Expr)>) -> bool {
+    if a == b || !seen.insert((a, b)) {
+        return true;
+    }
+    match (e.m.st_ref().get(a), e.m.st_ref().get(b)) {
+        (E::Const(c, us), E::Const(d, vs)) => {
+            let (us, vs) = (e.m.st_ref().lv.list_get(us).to_vec(), e.m.st_ref().lv.list_get(vs).to_vec());
+            c == d && us.len() == vs.len() && us.iter().zip(&vs).all(|(&u, &v)| e.m.normalize_level(u) == e.m.normalize_level(v))
+        }
+        (E::Sort(u), E::Sort(v)) => e.m.normalize_level(u) == e.m.normalize_level(v),
+        (E::App(f, x), E::App(g, y)) => alpha_eq_levels(e, f, g, seen) && alpha_eq_levels(e, x, y, seen),
+        (E::Lam(_, _, t, x), E::Lam(_, _, u, y)) | (E::Pi(_, _, t, x), E::Pi(_, _, u, y)) => alpha_eq_levels(e, t, u, seen) && alpha_eq_levels(e, x, y, seen),
+        (E::Let(_, t, v, x, _), E::Let(_, u, w, y, _)) => alpha_eq_levels(e, t, u, seen) && alpha_eq_levels(e, v, w, seen) && alpha_eq_levels(e, x, y, seen),
+        (E::Proj(s, i, x), E::Proj(t, j, y)) => s == t && i == j && alpha_eq_levels(e, x, y, seen),
+        (E::MData(_, x), _) => alpha_eq_levels(e, x, b, seen),
+        (_, E::MData(_, y)) => alpha_eq_levels(e, a, y, seen),
+        _ => false,
+    }
+}
+
+fn to_have(st: &mut crate::env::Store, e: Expr) -> Expr {
+    st.replace(e, &mut |st, x, _| match st.get(x) {
+        E::Let(n, t, v, b, false) => {
+            let t = to_have(st, t);
+            let v = to_have(st, v);
+            let b = to_have(st, b);
+            Some(st.mk(E::Let(n, t, v, b, true)))
+        }
+        _ => None,
+    })
 }

@@ -203,4 +203,148 @@ theorem num_some (x : Number) : num (some x) = x := rfl
 attribute [ts_simp] seq_ok step_ok lift_ok ite_ok seq_ret iadd_of isub_of upd_of
 attribute [ts_simp] toNum_number toNum_option num_some read_nat upd_nat read_int upd_int
 
+theorem seq_seq_ok {σ ρ : Type} {m k j : SM σ ρ Unit} {s s' : σ} (h : m s = .ok () s') :
+    SM.seq (SM.seq m k) j s = SM.seq k j s' := by
+  simp only [SM.seq, SM.bind, h]
+
+/-! ## Runs of models
+
+`Runs m P Q R`: from every state of `P`, `m` completes normally in a state of `Q` or returns a
+value `r` in a state where `R r` holds. The rules compose runs of a model's statements; the loop
+rules take an invariant, and the `for-of` rule one indexed by the next element. -/
+
+section runs
+
+variable {σ ρ : Type}
+
+def Runs (m : SM σ ρ Unit) (P Q : σ → Prop) (R : ρ → σ → Prop) : Prop :=
+  ∀ s, P s → (∃ s', m s = .ok () s' ∧ Q s') ∨ ∃ r s', m s = .ret r s' ∧ R r s'
+
+theorem Runs.mono {m : SM σ ρ Unit} {P P' Q Q' : σ → Prop} {R R' : ρ → σ → Prop} (h : Runs m P Q R)
+    (hp : ∀ s, P' s → P s) (hq : ∀ s, Q s → Q' s) (hr : ∀ r s, R r s → R' r s) : Runs m P' Q' R' := by
+  intro s hs
+  rcases h s (hp s hs) with ⟨s', h1, h2⟩ | ⟨r, s', h1, h2⟩
+  · exact .inl ⟨s', h1, hq _ h2⟩
+  · exact .inr ⟨r, s', h1, hr _ _ h2⟩
+
+theorem Runs.seq {m k : SM σ ρ Unit} {P Q T : σ → Prop} {R : ρ → σ → Prop} (hm : Runs m P Q R)
+    (hk : Runs k Q T R) : Runs (SM.seq m k) P T R := by
+  intro s hs
+  rcases hm s hs with ⟨s', h1, h2⟩ | ⟨r, s', h1, h2⟩
+  · simp only [SM.seq, SM.bind, h1]; exact hk s' h2
+  · exact .inr ⟨r, s', by simp only [SM.seq, SM.bind, h1], h2⟩
+
+theorem Runs.step {f : σ → Option σ} {P Q : σ → Prop} {R : ρ → σ → Prop}
+    (h : ∀ s, P s → ∃ s', f s = some s' ∧ Q s') : Runs (SM.step f) P Q R := by
+  intro s hs
+  obtain ⟨s', h1, h2⟩ := h s hs
+  exact .inl ⟨s', by simp [SM.step, h1], h2⟩
+
+theorem Runs.skip {P : σ → Prop} {R : ρ → σ → Prop} : Runs (SM.skip : SM σ ρ Unit) P P R :=
+  fun s hs => .inl ⟨s, rfl, hs⟩
+
+theorem Runs.ret {f : σ → Option ρ} {P Q : σ → Prop} {R : ρ → σ → Prop}
+    (h : ∀ s, P s → ∃ r, f s = some r ∧ R r s) : Runs (SM.ret f) P Q R := by
+  intro s hs
+  obtain ⟨r, h1, h2⟩ := h s hs
+  exact .inr ⟨r, s, by simp [SM.ret, h1], h2⟩
+
+theorem Runs.ite {c : σ → Option Bool} {t e : SM σ ρ Unit} {P Q : σ → Prop} {R : ρ → σ → Prop}
+    (hc : ∀ s, P s → ∃ b, c s = some b) (ht : Runs t (fun s => P s ∧ c s = some true) Q R)
+    (he : Runs e (fun s => P s ∧ c s = some false) Q R) : Runs (SM.ite (SM.lift c) t e) P Q R := by
+  intro s hs
+  obtain ⟨b, hb⟩ := hc s hs
+  cases b with
+  | true =>
+    have := ht s ⟨hs, hb⟩
+    simpa [SM.ite, SM.bind, SM.lift, hb] using this
+  | false =>
+    have := he s ⟨hs, hb⟩
+    simpa [SM.ite, SM.bind, SM.lift, hb] using this
+
+theorem Runs.bindLift {α : Type} {f : σ → Option α} {g : α → SM σ ρ Unit} {P Q : σ → Prop}
+    {R : ρ → σ → Prop} (h : ∀ s, P s → ∃ a, f s = some a ∧ Runs (g a) (· = s) Q R) :
+    Runs (SM.bind (SM.lift f) g) P Q R := by
+  intro s hs
+  obtain ⟨a, h1, h2⟩ := h s hs
+  have := h2 s rfl
+  simpa [SM.bind, SM.lift, h1] using this
+
+/-- `for (; c; u) b` from a state of the invariant `I`, where each iteration whose test holds runs
+the body and the update to a state of `I` with a smaller measure, or returns. -/
+theorem Runs.forLoop {μ : σ → Nat} {c : σ → Option Bool} {u b : SM σ ρ Unit} {I : σ → Prop}
+    {R : ρ → σ → Prop} (hc : ∀ s, I s → ∃ v, c s = some v)
+    (hb : ∀ s₀, Runs (SM.seq b u) (fun s => s = s₀ ∧ I s ∧ c s = some true) (fun s => I s ∧ μ s < μ s₀) R) :
+    Runs (SM.forLoop [] μ (SM.lift c) u b) I (fun s => I s ∧ c s = some false) R := by
+  intro s
+  induction hn : μ s using Nat.strongRecOn generalizing s with
+  | _ n ih =>
+    intro hI
+    obtain ⟨v, hv⟩ := hc s hI
+    rw [SM.forLoop_eq]
+    cases v with
+    | false => exact .inl ⟨s, by simp [SM.lift, hv], hI, hv⟩
+    | true =>
+      simp only [SM.lift, hv]
+      rcases hb s s ⟨rfl, hI, hv⟩ with ⟨s', h1, h2, h3⟩ | ⟨r, s', h1, h2⟩
+      · simp only [SM.seq, SM.bind] at h1
+        cases hbs : b s with
+        | ok x s₁ =>
+          simp only [hbs] at h1
+          simp only [SM.afterBody, h1, h3, ↓reduceIte]
+          exact ih _ (hn ▸ h3) s' rfl h2
+        | ret r s₁ => rw [hbs] at h1; cases h1
+        | brk l s₁ => rw [hbs] at h1; cases h1
+        | cont l s₁ => rw [hbs] at h1; cases h1
+        | stuck => rw [hbs] at h1; cases h1
+      · simp only [SM.seq, SM.bind] at h1
+        cases hbs : b s with
+        | ok x s₁ =>
+          simp only [hbs] at h1
+          simp only [SM.afterBody, h1]
+          exact .inr ⟨r, s', rfl, h2⟩
+        | ret r' s₁ =>
+          rw [hbs] at h1; cases h1
+          exact .inr ⟨r, s', by simp [SM.afterBody], h2⟩
+        | brk l s₁ => rw [hbs] at h1; cases h1
+        | cont l s₁ => rw [hbs] at h1; cases h1
+        | stuck => rw [hbs] at h1; cases h1
+
+/-- `for (x of a) b` over `get s`, with an invariant `I i` before the element `i`: each iteration
+keeps the array and goes on to `I (i + 1)`, or returns. -/
+theorem Runs.forOf {α : Type} [DecidableEq α] {get : σ → Array α} {set : σ → α → σ} {b : SM σ ρ Unit}
+    {I : Nat → σ → Prop} {R : ρ → σ → Prop}
+    (hb : ∀ i s, I i s → ∀ hi : i < (get s).size,
+      Runs b (· = set s (get s)[i]) (fun s' => get s' = get s ∧ I (i + 1) s') (fun r s' => get s' = get s ∧ R r s')) :
+    ∀ i s, I i s → i ≤ (get s).size →
+      (∃ s', SM.forOf [] get set b i s = .ok () s' ∧ I (get s').size s') ∨
+        ∃ r s', SM.forOf [] get set b i s = .ret r s' ∧ R r s' := by
+  intro i s
+  induction hn : (get s).size - i using Nat.strongRecOn generalizing i s with
+  | _ n ih =>
+    intro hI hle
+    rw [SM.forOf_eq]
+    by_cases hi : i < (get s).size
+    · simp only [hi, ↓reduceDIte]
+      rcases hb i s hI hi _ rfl with ⟨s', h1, h2, h3⟩ | ⟨r, s', h1, h2, h3⟩
+      · rw [h1]
+        simp only [SM.keepsArr, h2, decide_true, ↓reduceIte, SM.afterBody]
+        exact ih ((get s).size - (i + 1)) (by omega) (i + 1) s' (by rw [h2]) h3 (by rw [h2]; omega)
+      · rw [h1]
+        simp only [SM.keepsArr, h2, decide_true, ↓reduceIte, SM.afterBody]
+        exact .inr ⟨r, s', rfl, h3⟩
+    · simp only [hi, ↓reduceDIte]
+      have : i = (get s).size := by omega
+      exact .inl ⟨s, rfl, this ▸ hI⟩
+
+/-- `Runs.forOf` from the first element. -/
+theorem Runs.forOf₀ {α : Type} [DecidableEq α] {get : σ → Array α} {set : σ → α → σ} {b : SM σ ρ Unit}
+    {I : Nat → σ → Prop} {R : ρ → σ → Prop}
+    (hb : ∀ i s, I i s → ∀ hi : i < (get s).size,
+      Runs b (· = set s (get s)[i]) (fun s' => get s' = get s ∧ I (i + 1) s') (fun r s' => get s' = get s ∧ R r s')) :
+    Runs (SM.forOf [] get set b 0) (I 0) (fun s' => I (get s').size s') R :=
+  fun s hs => Runs.forOf hb 0 s hs (Nat.zero_le _)
+
+end runs
+
 end JS.Verify.Lib
