@@ -1179,6 +1179,7 @@ import Proof.Reader.JsonDeterminism
 import Proof.Reader.JsonLeaves
 import Proof.Reader.JsonLiterals
 import Proof.Reader.JsonLoopContracts
+import Proof.Reader.JsonMembers
 import Proof.Reader.JsonMutual
 import Proof.Reader.JsonNumberReads
 import Proof.Reader.JsonNumbers
