@@ -43,7 +43,7 @@ theorem binaryMeaning_of_conservative_support {version : ReferenceVersion}
     {n us φ C} (hn : Spec.CNameReads R.env n (operationName op))
     (hC : R.ConstDen n us φ C) : BinaryMeaning W R φ C op := by
   let source := sources version pins
-  obtain ⟨_, _, model, ρ, hi⟩ := hc.conservativeSupportConstruction version pins members hp
+  obtain ⟨_, auxiliary, agreement, _, model, ρ, hi⟩ := hc.conservativeSupportConstruction version pins members hp
   have hie := hi.of_enrichment source.enrichment
   have hext : LookupExtension R.image (versionSupportExtension pins R.image members) :=
     supportExtension_lookups _ _
@@ -53,7 +53,7 @@ theorem binaryMeaning_of_conservative_support {version : ReferenceVersion}
   obtain ⟨checkedSucc, hcs, hss⟩ := source.enrichment.symm.signature hfs
   obtain ⟨cv, body, hint, hf, hparams⟩ := hl.operations op
   obtain ⟨checkedHint, hchecked⟩ := source.enrichment.definition hf
-  apply binaryMeaning_of_support model ρ hR hie hext
+  apply binaryMeaning_of_support model ρ hR hie hext agreement
     (supportPlacement_kept _ members hz) (supportPlacement_kept _ members hs)
     hcz (by rw [hsz]; exact hpz) hcs (by rw [hss]; exact hps) op
     ?_ hchecked hparams (supportPlacement_kept _ members hop) hn hC

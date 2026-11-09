@@ -3,50 +3,10 @@ import Proof.Native.BooleanResults
 open Aeneas Aeneas.Std Result ConLeche ConLeche.SetTheory ConLeche.SetModel
 
 namespace Kernel.Proof.Native
-open Nbe
+open Nbe ModelConstruction
 
 universe v
 variable {V : Type v} [SetTheory V]
-
-/-- The result type of a fieldless constructor of a parameter-free singleton
-block in `Type` is its family's constant at the empty universe spine. The
-declaration key supplies both the former's index count and the constructor's
-stored result. -/
-theorem InstalledInductiveModel.singleton_fieldless_type
-    {image : Env} {cval : Name → (Name → Nat) → V}
-    (installed : InstalledInductiveModel image cval)
-    {n a : Name} {cv cvA : ConstantVal} {caps : IndCaps}
-    (hind : image.find? n = some (.indInfo cv caps)) (hall : caps.all = [n])
-    (hp : caps.nparams = 0) (ht : cv.type = .sort (.succ .zero))
-    (ha : a ∈ caps.ctors) (hca : image.find? a = some (.ctorInfo cvA 0 0))
-    (hu : cvA.levelParams = []) : cvA.type = .const n [] := by
-  obtain ⟨data, _, _, hnames, key, _⟩ := installed.coverage n cv caps hind
-  have names : data.memberNames = [n] := hnames.trans hall
-  have size : data.k = 1 := by rw [key.members, names]; rfl
-  have member : 0 < data.k := by omega
-  have component : 0 < data.N := by simp only [Model.BlockData.N]; omega
-  obtain ⟨cv', caps', lookup, _, params, constructors, ⟨domains, former⟩, _⟩ :=
-    key.formers 0 member
-  have hname : data.memberName 0 = n := by simp [Model.BlockData.memberName, names]
-  rw [hname, hind] at lookup
-  cases Option.some.inj lookup
-  have parameters : data.nP = 0 := params.symm.trans hp
-  have indices : data.nIdxAt 0 = 0 := by
-    rw [ht, parameters, Nat.zero_add] at former
-    cases hi : data.nIdxAt 0 with
-    | zero => rfl
-    | succ i => simp [hi, Expr.stripPis] at former
-  obtain ⟨ctor, hctor, hctorName⟩ := List.mem_map.mp (constructors ▸ ha)
-  obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp hctor
-  have facts := key.constructors 0 component j ctor hj
-  have lookup := installed.enrichment.symm.constructor facts.1
-  rw [hctorName, hca] at lookup
-  obtain ⟨cvEq, _, fields⟩ := ConstantInfo.ctorInfo.inj (Option.some.inj lookup)
-  obtain ⟨ds, is, residual, length⟩ := facts.2.2.resid
-  rw [← cvEq, parameters, ← fields, hu] at residual
-  rw [indices] at length
-  have empty : is = [] := List.eq_nil_of_length_eq_zero length
-  simpa [Expr.stripPis, empty, hname, structPsAt, Expr.mkAppN] using (congrArg Prod.snd (Option.some.inj residual))
 
 /-- A world's stored constructor belongs to the complete declaration reading
 of its actual parent, including its declared parameter and field counts. -/
@@ -91,15 +51,16 @@ theorem constructor_parent_image {W : World} {names en image k d parent np nf}
 /-- A constructor sharing the parent of a pinned Boolean constructor is
 one of the two fieldless constructors of that complete block. The parent's
 identity follows from its stored result type and general block coverage. -/
-theorem bool_sibling_image {W : World} {names en image}
+theorem bool_sibling_image {clean : Name → Prop} {W : World} {names en image}
     (world : WorldMatches W names en)
     (reading : Spec.EnvironmentReads en.t en.env image)
     (lookup : Spec.LookupCoherent en.t en.env image)
-    (installed : InstalledInductiveModel image (cval : Name → (Name → Nat) → V))
+    (installed : InstalledInductiveModel image clean (cval : Name → (Name → Nat) → V))
+    (cleanParents : ConstructorOwnersClean image clean [boolTrueName, boolFalseName])
     (hind : image.find? boolName =
       some (nativeResultInductive boolName [boolFalseName, boolTrueName]))
     (hctors : ∀ nm ∈ [boolTrueName, boolFalseName], ∃ cv,
-      image.find? nm = some (.ctorInfo cv 0 0) ∧ cv.levelParams = [])
+      image.find? nm = some (.ctorInfo cv 0 0) ∧ cv.levelParams = [] ∧ cv.type = .const boolName [])
     {kb k' db d' parent np nf np' nf' nm}
     (knownName : Spec.CNameReads en.env kb nm) (known : nm ∈ [boolTrueName, boolFalseName])
     (knownDecl : W.decl kb = some db) (knownKind : db.kind = .Constructor parent np nf)
@@ -112,14 +73,11 @@ theorem bool_sibling_image {W : World} {names en image}
     constructor_parent_image world reading lookup knownDecl knownKind
   have hnameEq := hnameA.functional knownName
   subst nameA
-  obtain ⟨cv, hc, hu⟩ := hctors nm known
+  obtain ⟨cv, hc, hu, ht⟩ := hctors nm known
   rw [hc] at hcA
   obtain ⟨rfl, hnp, hnf⟩ := ConstantInfo.ctorInfo.inj (Option.some.inj hcA)
-  have ht := installed.singleton_fieldless_type hind rfl rfl rfl
-    (by simpa [nativeResultInductive, or_comm] using known)
-    hc hu
-  have parentBool : parentA = boolName := installed.fieldless_owner hiA hmA
-    (by simpa only [← hnp, ← hnf] using hc) hu ht
+  have parentBool : parentA = boolName := installed.fieldless_owner hiA (cleanParents _ _ _ hiA ⟨nm, known, hmA⟩) hmA
+    (by simpa only [← hnp, ← hnf] using hc) hu ht ⟨_, _, hind⟩
   obtain ⟨nameB, cvB, parentB, pvB, capsB, hnameB, hpB, hcB, hiB, hmB⟩ :=
     constructor_parent_image world reading lookup otherDecl otherKind
   obtain rfl := hpB.functional hpA
@@ -127,7 +85,7 @@ theorem bool_sibling_image {W : World} {names en image}
   cases Option.some.inj hiB
   have member : nameB ∈ [boolTrueName, boolFalseName] := by
     simpa [nativeResultInductive, or_comm] using hmB
-  obtain ⟨cv', hc', hu'⟩ := hctors nameB member
+  obtain ⟨cv', hc', hu', _⟩ := hctors nameB member
   rw [hc'] at hcB
   obtain ⟨_, hnp', hnf'⟩ := ConstantInfo.ctorInfo.inj (Option.some.inj hcB)
   exact ⟨nameB, cv', hnameB, member, hc', hu', hnp'.symm, hnf'.symm⟩
@@ -149,10 +107,11 @@ theorem constDen_parameter_free {R : Reading V} {k nm ci us φ Z}
 observation for exposures at their declared constructor arities. The typed
 run supplies arity and grading; the proof uses the actual parent metadata,
 complete pinned block syntax and its general constructor injection law. -/
-theorem boolObservation_of_authorization {W : World} {R : Reading V} {names en}
+theorem boolObservation_of_authorization {clean : Name → Prop} {W : World} {R : Reading V} {names en}
     (world : WorldMatches W names en)
     (terms : R.t = en.t) (environment : R.env = en.env)
-    (installed : InstalledInductiveModel R.image R.cval)
+    (installed : InstalledInductiveModel R.image clean R.cval)
+    (cleanParents : ConstructorOwnersClean R.image clean [boolTrueName, boolFalseName])
     (hR : ReadingMatches W R) (pins : ∀ version, SuccessfulLoaderCertificate version)
     (ha : Reader.NamesCoherent R.env)
     (hd : ∀ n s, (Spec.arenaData R.env.names)[n.val]? = some s →
@@ -177,7 +136,7 @@ theorem boolObservation_of_authorization {W : World} {R : Reading V} {names en}
     bool_sibling_image world
       (by simpa only [terms, environment] using hr)
       (by simpa only [terms, environment] using hw)
-      installed hind ctors (by simpa only [environment] using hname) member hdk hkk hcd hck
+      installed cleanParents hind ctors (by simpa only [environment] using hname) member hdk hkk hcd hck
   have hnameB : Spec.CNameReads R.env k' nmB := by simpa only [environment] using hnameB
   have empty : es' = [] := by
     obtain ⟨d, parent', np'', nf'', args, decl, kind, spine, length⟩ := harity
@@ -189,72 +148,12 @@ theorem boolObservation_of_authorization {W : World} {R : Reading V} {names en}
   rw [empty] at hden
   have valueB := constDen_parameter_free hnameB lookupB paramsB hden.const_inv
   obtain ⟨nmA, memberA, hnameA⟩ := knownName k hk
-  obtain ⟨cvA, lookupA, paramsA⟩ := ctors nmA memberA
+  obtain ⟨cvA, lookupA, paramsA, _⟩ := ctors nmA memberA
   have valueA := constDen_parameter_free hnameA lookupA paramsA hZ
-  have sameName := installed.fieldless_names_injective hind rfl rfl rfl
+  have sameName := installed.fieldless_names_injective hind (cleanParents _ _ _ hind ⟨boolTrueName, by simp, by simp [nativeResultInductive]⟩) rfl rfl rfl
     (by simpa [nativeResultInductive, or_comm] using memberB)
     (by simpa [nativeResultInductive, or_comm] using memberA)
     lookupB lookupA θ.φ (valueB.symm.trans valueA)
   exact ⟨hw.names k' k nmA (sameName ▸ hnameB) hnameA, empty⟩
-
-/-- A stored Nat zero leaf has the direct basis interpretation of zero.
-The model's basis law is conditional on the actual declaration lookup. -/
-theorem InstalledInductiveModel.natZero_value
-    {image : Env} {cval : Name → (Name → Nat) → V}
-    (installed : InstalledInductiveModel image cval) {ci : ConstantInfo}
-    (lookup : image.find? natZeroName = some ci) (φ : Name → Nat) :
-    cval natZeroName φ = natzero := by
-  obtain ⟨checked, lookup', _⟩ := installed.enrichment.symm.signature lookup
-  rw [installed.agrees,
-    installed.model.acval_pinned lookup' (by decide +kernel) (by rfl)]
-  rfl
-
-/-- A stored Nat successor leaf has the direct basis interpretation of
-successor, whose function-space domain is exactly the natural numbers. -/
-theorem InstalledInductiveModel.natSucc_value
-    {image : Env} {cval : Name → (Name → Nat) → V}
-    (installed : InstalledInductiveModel image cval) {ci : ConstantInfo}
-    (lookup : image.find? natSuccName = some ci) (φ : Name → Nat) :
-    cval natSuccName φ = natSuccV V := by
-  obtain ⟨checked, lookup', _⟩ := installed.enrichment.symm.signature lookup
-  rw [installed.agrees,
-    installed.model.acval_pinned lookup' (by decide +kernel) (by rfl)]
-  rfl
-
-/-- Numeral denotation in the installed interpretation is exactly the finite
-ordinal. Existence and injectivity follow from the two stored basis leaves,
-without an arithmetic or native-operation equation as a premise. -/
-theorem natDen_iff_vnat {R : Reading V}
-    (installed : InstalledInductiveModel R.image R.cval) {zero succ : ConstantInfo}
-    (hz : R.image.find? natZeroName = some zero)
-    (hs : R.image.find? natSuccName = some succ) (φ : Name → Nat) :
-    ∀ k X, R.NatDen φ k X ↔ X = vnat k := by
-  obtain ⟨cz, hcz, ez⟩ := installed.enrichment.symm.signature hz
-  obtain ⟨cs, hcs, es⟩ := installed.enrichment.symm.signature hs
-  have zp := ez.symm.trans (congrArg ConstantInfo.toConstantVal
-    (installed.model.basis_pinned natZeroName cz hcz (by decide +kernel)).1)
-  have sp := es.symm.trans (congrArg ConstantInfo.toConstantVal
-    (installed.model.basis_pinned natSuccName cs hcs (by decide +kernel)).1)
-  have zeroParams : zero.toConstantVal.levelParams = [] := by rw [zp]; rfl
-  have succParams : succ.toConstantVal.levelParams = [] := by rw [sp]; rfl
-  have zeroDen : ∀ ρ, Denotes R.cval R.image φ ρ (.const natZeroName []) (natzero : V) := by
-    intro ρ
-    have h := Denotes.const (cval := R.cval) (φ := φ) (ρ := ρ) hz
-      (by rw [zeroParams]; rfl : [].length = zero.toConstantVal.levelParams.length)
-    simpa only [zeroParams, Level.substFn, installed.natZero_value hz] using h
-  have succDen : ∀ ρ, Denotes R.cval R.image φ ρ (.const natSuccName []) (natSuccV V) := by
-    intro ρ
-    have h := Denotes.const (cval := R.cval) (φ := φ) (ρ := ρ) hs
-      (by rw [succParams]; rfl : [].length = succ.toConstantVal.levelParams.length)
-    simpa only [succParams, Level.substFn, installed.natSucc_value hs] using h
-  have denotes : ∀ k, R.NatDen φ k (vnat k) := by
-    intro k
-    induction k with
-    | zero => simpa only [Reading.NatDen, natLitToConstructor, natzero, vnat] using zeroDen (fun _ => pt)
-    | succ k ih =>
-      have appDen := Denotes.app (succDen (fun _ => pt)) (Denotes.natLit ih)
-      simpa only [Reading.NatDen, natLitToConstructor, natSuccV_app V (vnat_mem_omega k), natsucc, vnat] using appDen
-  intro k X
-  exact ⟨fun h => Denotes_functional h (denotes k), fun h => h ▸ denotes k⟩
 
 end Kernel.Proof.Native

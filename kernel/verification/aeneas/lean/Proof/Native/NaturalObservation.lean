@@ -1,9 +1,9 @@
-import Proof.Native.Observations
+import Proof.Native.NaturalBasis
 
 open Aeneas Aeneas.Std Result ConLeche ConLeche.SetTheory ConLeche.SetModel
 
 namespace Kernel.Proof.Native
-open Nbe
+open Nbe ModelConstruction
 
 universe v
 variable {V : Type v} [SetTheory V]
@@ -31,47 +31,15 @@ theorem declaredCtorArity_image {W : World} {R : Reading V} {names en k nm cv np
   obtain ⟨_, ep, ef⟩ := ConstantInfo.ctorInfo.inj (Option.some.inj hc)
   exact ⟨args, spine, by simpa only [← ep, ← ef] using length⟩
 
-/-- The head of a constructor's stored residual identifies the family that
-lists it. The declaration key retains the raw constructor's result even
-though the denotation image does not retain its parent handle. -/
-theorem InstalledInductiveModel.constructor_owner
-    {image : Env} {cval : Name → (Name → Nat) → V}
-    (installed : InstalledInductiveModel image cval)
-    {n a result : Name} {cv cvA : ConstantVal} {caps : IndCaps} {np nf : Nat}
-    (hind : image.find? n = some (.indInfo cv caps)) (ha : a ∈ caps.ctors)
-    (hca : image.find? a = some (.ctorInfo cvA np nf)) (hp : cvA.levelParams = [])
-    {domains : List Expr} (ht : cvA.type.stripPis (np + nf) = some (domains, .const result [])) :
-    n = result := by
-  obtain ⟨data, _, hmem, _, key, _⟩ := installed.coverage n cv caps hind
-  obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hmem
-  have member : i < data.k := by rw [key.members]; exact (List.getElem?_eq_some_iff.mp hi).1
-  have component : i < data.N := by simp only [Model.BlockData.N]; omega
-  have hname : data.memberName i = n := by
-    simp [Model.BlockData.memberName, List.getD_eq_getElem?_getD, hi]
-  obtain ⟨cv', caps', lookup, _, _, constructors, _⟩ := key.formers i member
-  rw [hname, hind] at lookup
-  cases Option.some.inj lookup
-  obtain ⟨ctor, hctor, hctorName⟩ := List.mem_map.mp (constructors ▸ ha)
-  obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp hctor
-  have facts := key.constructors i component j ctor hj
-  have lookup := installed.enrichment.symm.constructor facts.1
-  rw [hctorName, hca] at lookup
-  obtain ⟨cvEq, parameters, fields⟩ := ConstantInfo.ctorInfo.inj (Option.some.inj lookup)
-  obtain ⟨ds, indices, residual, _⟩ := facts.2.2.resid
-  rw [← cvEq, ← parameters, ← fields, hp, ht] at residual
-  have head := congrArg (fun pair : List Expr × Expr => pair.2.getAppFn)
-    (Option.some.inj residual)
-  have same : Expr.const result [] = Expr.const n [] := by
-    simpa [Expr.getAppFn_mkAppN, Expr.getAppFn, hname] using head
-  exact (Expr.const.inj same).1.symm
-
 /-- A constructor of a known Nat constructor's actual parent has one of
-Nat's two structural names. The model's basis pin fixes the stored signature;
+Nat's two structural names. The matched reference fixes the stored signature;
 the installer supplies the common parent and its complete constructor list. -/
-theorem nat_sibling_image {W : World} {R : Reading V} {names en}
+theorem nat_sibling_image {clean : Name → Prop} {W : World} {R : Reading V} {names en}
     (world : WorldMatches W names en)
     (terms : R.t = en.t) (environment : R.env = en.env)
-    (installed : InstalledInductiveModel R.image R.cval)
+    (installed : InstalledInductiveModel R.image clean R.cval)
+    (cleanParents : ConstructorOwnersClean R.image clean [natZeroName, natSuccName])
+    (basis : NativeNatBasis R.image R.cval)
     (hR : ReadingMatches W R)
     (hr : Spec.EnvironmentReads R.t R.env R.image)
     (hw : Spec.LookupCoherent R.t R.env R.image)
@@ -91,8 +59,7 @@ theorem nat_sibling_image {W : World} {R : Reading V} {names en}
     · have name_ := hnA.functional
         (hR.known (W.known.nat_zero, natZeroName) (by simp [knownNames]) kn hz.1)
       rw [name_] at hcA
-      have pin := (installed.model.basis_pinned natZeroName _
-        (installed.enrichment.constructor hcA) (by decide +kernel)).1
+      have pin := Option.some.inj (hcA.symm.trans basis.zero)
       change ConstantInfo.ctorInfo cvA np'.val nf'.val = natZeroA at pin
       obtain ⟨cvEq, ep, ef⟩ := ConstantInfo.ctorInfo.inj pin
       rw [cvEq, ep, ef]
@@ -100,35 +67,34 @@ theorem nat_sibling_image {W : World} {R : Reading V} {names en}
     · have name_ := hnA.functional
         (hR.known (W.known.nat_succ, natSuccName) (by simp [knownNames]) kn hs.1)
       rw [name_] at hcA
-      have pin := (installed.model.basis_pinned natSuccName _
-        (installed.enrichment.constructor hcA) (by decide +kernel)).1
+      have pin := Option.some.inj (hcA.symm.trans basis.succ)
       change ConstantInfo.ctorInfo cvA np'.val nf'.val = natSuccA at pin
       obtain ⟨cvEq, ep, ef⟩ := ConstantInfo.ctorInfo.inj pin
       rw [cvEq, ep, ef]
       exact ⟨rfl, [.const natName []], rfl⟩
   obtain ⟨domains, strip⟩ := hsyntax.2
-  have parentNat : parentA = natName := installed.constructor_owner hiA hmA hcA hsyntax.1 strip
+  have knownName : nmA ∈ [natZeroName, natSuccName] := by
+    rcases known with hz | hs
+    · rw [hnA.functional (hR.known (W.known.nat_zero, natZeroName) (by simp [knownNames]) kn hz.1)]; simp
+    · rw [hnA.functional (hR.known (W.known.nat_succ, natSuccName) (by simp [knownNames]) kn hs.1)]; simp
+  have parentNat : parentA = natName := installed.constructor_owner hiA (cleanParents _ _ _ hiA ⟨nmA, knownName, hmA⟩) hmA hcA hsyntax.1 strip ⟨_, _, basis.nat⟩
   obtain ⟨nmB, cvB, parentB, pvB, capsB, hnB, hpB, hcB, hiB, hmB⟩ :=
     constructor_parent_image world reading lookup declared kind
   obtain rfl := hpB.functional hpA
   rw [parentNat] at hiB
-  obtain ⟨ci, hci, _⟩ := installed.enrichment.symm.signature hiB
-  have pin := (installed.model.basis_pinned natName ci hci (by decide +kernel)).1
-  rw [pin] at hci
-  have skeleton := installed.enrichment.constants natName
-  rw [hci, hiB] at skeleton
-  have ctorNames := congrArg (fun ci : ConstantInfo =>
-    match ci with | .indInfo _ caps => caps.ctors | _ => []) (Option.some.inj skeleton)
-  have order : capsB.ctors = [natZeroName, natSuccName] := ctorNames.symm
+  rw [basis.nat] at hiB
+  cases Option.some.inj hiB
+  have member : nmB ∈ [natZeroName, natSuccName] := by
+    simpa only [nativeResultInductive] using hmB
   exact ⟨nmB, cvB, np.val, nf.val,
-    by simpa only [environment] using hnB, order ▸ hmB, hcB⟩
+    by simpa only [environment] using hnB, member, hcB⟩
 
 /-- Grading of a declared successor application forces the argument into
 the natural-number domain. A graph has a unique domain, so the existential
 function space in `ValGraded.gApp` suffices once the head is the pinned Nat
 successor and the spine has its declared single argument. -/
 theorem graded_natSucc_argument {W : World} {R : Reading V} {Δ θ k us a cv np nf}
-    (installed : InstalledInductiveModel R.image R.cval)
+    (basis : NativeNatBasis R.image R.cval)
     (name_ : Spec.CNameReads R.env k natSuccName)
     (lookup : R.image.find? natSuccName = some (.ctorInfo cv np nf))
     (params : cv.levelParams = [])
@@ -143,7 +109,7 @@ theorem graded_natSucc_argument {W : World} {R : Reading V} {Δ θ k us a cv np 
     obtain ⟨rfl, arg⟩ := List.append_inj' spine rfl
     cases arg
     have hF := (constDen_parameter_free name_ lookup params (ValDenotes.const_inv hF)).trans
-      (installed.natSucc_value lookup θ.φ)
+      (basis.succValue θ.φ)
     rw [hF] at slot
     obtain ⟨u, A, B, hmem, hA, _, _⟩ := slot
     have nonpoint : natSuccV V ≠ (pt : V) := (mem_piR_pos Nat.one_ne_zero (natSuccV_mem V)).2.2.2
@@ -156,39 +122,26 @@ theorem graded_natSucc_argument {W : World} {R : Reading V} {Δ θ k us a cv np 
     simp at h
   | _ => simp at hs
 
-/-- The Nat type's stored leaf has the direct basis interpretation `omega`.
-Metadata enrichment supplies the checked carrier without changing the leaf. -/
-theorem InstalledInductiveModel.natType_value
-    {image : Env} {cval : Name → (Name → Nat) → V}
-    (installed : InstalledInductiveModel image cval) {ci : ConstantInfo}
-    (lookup : image.find? natName = some ci) (φ : Name → Nat) :
-    cval natName φ = (omega : V) := by
-  obtain ⟨checked, lookup', _⟩ := installed.enrichment.symm.signature lookup
-  rw [installed.agrees,
-    installed.model.acval_pinned lookup' (by decide +kernel) (by rfl)]
-  rfl
-
 /-- A typed Nat constructor exposure at its declared arity is zero or
 successor of the supplied field denotation's predecessor. All application and
 field-membership evidence uses the typed run's chosen interpretation. -/
-theorem nat_ctor_observation {W : World} {R : Reading V} {names en}
+theorem nat_ctor_observation {clean : Name → Prop} {W : World} {R : Reading V} {names en}
     (world : WorldMatches W names en)
     (terms : R.t = en.t) (environment : R.env = en.env)
-    (installed : InstalledInductiveModel R.image R.cval)
+    (installed : InstalledInductiveModel R.image clean R.cval)
+    (cleanParents : ConstructorOwnersClean R.image clean [natZeroName, natSuccName])
+    (basis : NativeNatBasis R.image R.cval)
     (hR : ReadingMatches W R)
     (hr : Spec.EnvironmentReads R.t R.env R.image)
     (hw : Spec.LookupCoherent R.t R.env R.image)
-    {zero succ : ConstantInfo}
-    (hz : R.image.find? natZeroName = some zero)
-    (hs : R.image.find? natSuccName = some succ)
     {Δ θ j k us es Z} (sibling : IsNatCtor W k) (arity : DeclaredCtorArity W k es)
     (typed : CtorExposureDenotes W R Δ θ k us es Z)
     (numeral : R.NatDen θ.φ j Z) :
     (j = 0 ∧ W.Known W.known.nat_zero k ∧ es = []) ∨
     (∃ i a X, j = i + 1 ∧ W.Known W.known.nat_succ k ∧ es = [.app a] ∧ NatRep W R Δ θ a X i) := by
-  have numbered := natDen_iff_vnat installed hz hs θ.φ j Z |>.mp numeral
+  have numbered := natDen_iff_vnat basis θ.φ j Z |>.mp numeral
   obtain ⟨nm, cv, np, nf, hname, member, lookup⟩ :=
-    nat_sibling_image world terms environment installed hR hr hw sibling
+    nat_sibling_image world terms environment installed cleanParents basis hR hr hw sibling
   have knownNames :
       (Spec.CNameReads en.env k natZeroName → W.Known W.known.nat_zero k) ∧
       (Spec.CNameReads en.env k natSuccName → W.Known W.known.nat_succ k) := by
@@ -205,8 +158,7 @@ theorem nat_ctor_observation {W : World} {R : Reading V} {names en}
   subst targs
   simp only [List.mem_cons, List.not_mem_nil, or_false] at member
   rcases member with rfl | rfl
-  · have pin := (installed.model.basis_pinned natZeroName _
-      (installed.enrichment.constructor lookup) (by decide +kernel)).1
+  · have pin := Option.some.inj (lookup.symm.trans basis.zero)
     change ConstantInfo.ctorInfo cv np nf = natZeroA at pin
     obtain ⟨cvEq, ep, ef⟩ := ConstantInfo.ctorInfo.inj pin
     have len : args.length = 0 := by simpa only [ep, ef] using length
@@ -216,12 +168,11 @@ theorem nat_ctor_observation {W : World} {R : Reading V} {names en}
     cases tden
     have params : cv.levelParams = [] := by rw [cvEq]
     have head := (constDen_parameter_free hname lookup params hC).trans
-      (installed.natZero_value lookup θ.φ)
+      (basis.zeroValue θ.φ)
     have value' : Z = vnat 0 := by simpa only [appN, List.foldl_nil, head, vnat, natzero] using value
     exact .inl ⟨vnat_inj (numbered.symm.trans value'),
       knownNames.1 (by simpa only [environment] using hname), empty⟩
-  · have pin := (installed.model.basis_pinned natSuccName _
-      (installed.enrichment.constructor lookup) (by decide +kernel)).1
+  · have pin := Option.some.inj (lookup.symm.trans basis.succ)
     change ConstantInfo.ctorInfo cv np nf = natSuccA at pin
     obtain ⟨cvEq, ep, ef⟩ := ConstantInfo.ctorInfo.inj pin
     have len : args.length = 1 := by simpa only [ep, ef] using length
@@ -238,18 +189,18 @@ theorem nat_ctor_observation {W : World} {R : Reading V} {names en}
       obtain ⟨A, hA, inA, _⟩ := htele
       have eqA : A = (omega : V) := by
         cases hA with
-        | const found _ => exact installed.natType_value found _
+        | const found _ => exact basis.natValue _
       have inNat := eqA ▸ inA
       obtain ⟨i, eq⟩ := mem_omega_iff.mp inNat
       have head := (constDen_parameter_free hname lookup params hC).trans
-        (installed.natSucc_value lookup θ.φ)
+        (basis.succValue θ.φ)
       have result : Z = vnat (i + 1) := by
         rw [value, head]
         simp only [appN, List.foldl_cons, List.foldl_nil, eq,
           natSuccV_app V (vnat_mem_omega i), natsucc, vnat]
       exact .inr ⟨i, a, _, vnat_inj (numbered.symm.trans result),
         knownNames.2 (by simpa only [environment] using hname), shape,
-        hX, (natDen_iff_vnat installed hz hs θ.φ i _).mpr eq⟩
+        hX, (natDen_iff_vnat basis θ.φ i _).mpr eq⟩
 
 omit [SetTheory V] in
 /-- Every authorized native operation checks both Nat leaves in its complete
@@ -283,13 +234,50 @@ theorem authorized_nat_leaves {W : World} {R : Reading V}
   obtain ⟨succ, _, hs, _, _⟩ := package natSuccName succMember
   exact ⟨zero, succ, hz, hs⟩
 
-/-- Authorization and installed-block coverage establish the numeral
-observation. A typed exposure supplies its chosen field interpretations in
-the declared telescope; no functionality of arbitrary value codes is used. -/
+/-- Actual authorization selects the fixed-source interpretation of the
+complete matched Nat block. No basis pin is required of the whole actual image. -/
+theorem authorized_nat_basis {W : World} {R : Reading V}
+    {sources : ∀ version, (pin : VersionReading version) → VersionCertificateSource pin}
+    {clean : Name → Prop}
+    (hc : ModelConstructionHypothesis sources R.image R.cval clean)
+    (pins : ∀ version, SuccessfulLoaderCertificate version)
+    (ha : Reader.NamesCoherent R.env)
+    (hd : ∀ n s, (Spec.arenaData R.env.names)[n.val]? = some s →
+      nbe.nat_op (alloc.sync.Arc.deref s) = ok (W.natOp n))
+    (rendered : Reader.NamesRendered R.env)
+    (hr : Spec.EnvironmentReads R.t R.env R.image)
+    (hw : Spec.LookupCoherent R.t R.env R.image)
+    (gate : ∀ n, W.authorized n → native.authorized R.t R.env n = ok true)
+    {n op} (authorized : W.authorized n) (operation : W.natOp n = some op) :
+    NativeNatBasis R.image R.cval := by
+  obtain ⟨version, reference, loaded, matched⟩ := authorized_version (gate n authorized)
+  let pin := (pins version).reading loaded
+  have coherent := reference_load_names_coherent version.source_readable loaded
+  have injective : ∀ a b nm, Spec.CNameReads reference.input.env a nm →
+      Spec.CNameReads reference.input.env b nm → a = b := by
+    intro a b nm hA hB
+    obtain ⟨A, hA, heA⟩ := hA
+    obtain ⟨B, hB, heB⟩ := hB
+    exact coherent.namesInjective a b A B hA hB (heA.symm.trans heB)
+  obtain ⟨ids, checked, package, member⟩ :=
+    matches_operation_package matched ha coherent hd rendered operation hr hw pin.reads
+  have layout := (pins version).packageLayout reference loaded
+  have natMember := checked.named_type_dependency pin.reads injective member (layout.natDependency op)
+  obtain ⟨zeroMember, succMember, _⟩ := checked.native_constructors pin.reads injective layout member
+  exact nativeNatBasis_of_conservative_support hc package
+    (pins version).referenceLayout (pins version).natInductive natMember zeroMember succMember
+
+/-- Conditional fixed-source replay and clean installed-block coverage supply
+numeral observations. The exposure's clean owner comes from clean derivation
+provenance, independently of its grading and declared-arity evidence. -/
 theorem natObservation_of_authorization {W : World} {R : Reading V} {names en}
+    {sources : ∀ version, (pin : VersionReading version) → VersionCertificateSource pin}
+    {clean : Name → Prop}
     (world : WorldMatches W names en)
     (terms : R.t = en.t) (environment : R.env = en.env)
-    (installed : InstalledInductiveModel R.image R.cval)
+    (installed : InstalledInductiveModel R.image clean R.cval)
+    (cleanParents : ConstructorOwnersClean R.image clean [natZeroName, natSuccName])
+    (hc : ModelConstructionHypothesis sources R.image R.cval clean)
     (hR : ReadingMatches W R) (pins : ∀ version, SuccessfulLoaderCertificate version)
     (ha : Reader.NamesCoherent R.env)
     (hd : ∀ n s, (Spec.arenaData R.env.names)[n.val]? = some s →
@@ -299,17 +287,16 @@ theorem natObservation_of_authorization {W : World} {R : Reading V} {names en}
     (hw : Spec.LookupCoherent R.t R.env R.image)
     (gate : ∀ n, W.authorized n → native.authorized R.t R.env n = ok true) :
     NatObservation W R := by
+  have basis := fun {n op} auth operation =>
+    authorized_nat_basis hc pins ha hd rendered hr hw gate (n := n) (op := op) auth operation
   constructor
   · intro n op auth operation φ k
-    obtain ⟨zero, succ, hz, hs⟩ := authorized_nat_leaves pins ha hd rendered hr hw gate auth operation
-    exact ⟨vnat k, (natDen_iff_vnat installed hz hs φ k _).mpr rfl⟩
+    exact ⟨vnat k, (natDen_iff_vnat (basis auth operation) φ k _).mpr rfl⟩
   · intro n op auth operation φ k k' X hk hk'
-    obtain ⟨zero, succ, hz, hs⟩ := authorized_nat_leaves pins ha hd rendered hr hw gate auth operation
-    exact vnat_inj (((natDen_iff_vnat installed hz hs φ k X).mp hk).symm.trans
-      ((natDen_iff_vnat installed hz hs φ k' X).mp hk'))
+    exact vnat_inj (((natDen_iff_vnat (basis auth operation) φ k X).mp hk).symm.trans
+      ((natDen_iff_vnat (basis auth operation) φ k' X).mp hk'))
   · intro n op auth operation Δ θ k k' us es Z sibling arity _ typed _ numeral
-    obtain ⟨zero, succ, hz, hs⟩ := authorized_nat_leaves pins ha hd rendered hr hw gate auth operation
-    exact nat_ctor_observation world terms environment installed hR hr hw hz hs
-      sibling arity typed numeral
+    exact nat_ctor_observation world terms environment installed cleanParents
+      (basis auth operation) hR hr hw sibling arity typed numeral
 
 end Kernel.Proof.Native

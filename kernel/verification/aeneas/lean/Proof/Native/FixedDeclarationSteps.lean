@@ -1,5 +1,4 @@
 import Proof.Native.LoaderRefinement
-import Proof.Native.FixedJsonCertificates
 
 open Aeneas Aeneas.Std Result ConLeche
 namespace Kernel.Proof.Native

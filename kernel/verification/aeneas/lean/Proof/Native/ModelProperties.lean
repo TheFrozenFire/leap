@@ -9,6 +9,7 @@ public import Proof.Native.InductiveCoverage
 
 open Aeneas Aeneas.Std
 open ConLeche ConLeche.SetTheory ConLeche.SetModel
+open Kernel.Proof.ModelConstruction
 
 namespace Kernel.Proof.Native
 
@@ -73,15 +74,13 @@ model properties, independent of the evaluator's `CoreObligations`. -/
 structure ModelConstructionHypothesis
     (sources : ∀ version, (pins : VersionReading version) → VersionCertificateSource pins)
     (actual : Env) (cval : Name → (Name → Nat) → V) (clean : Name → Prop) : Prop where
-  /-- Every inductive block installed in the accepted history has its
-  declaration-keyed `BlockModelAt` in the constructed interpretation's
-  `lfpBlocks`. Complete reading connects the actual image to the history.
-  The interpretation's carrier enriches the raw reading with evaluator
-  metadata and has the same declaration skeleton; it does not require the
-  raw denotation image to satisfy con-leche's evaluator-metadata invariants.
-  Model construction establishes coverage at each block installation and
-  preserves it thereafter, as required by iota soundness for all blocks. -/
-  inductiveCoverage : Nonempty (InstalledInductiveModel actual cval)
+  /-- Every clean installed inductive has declaration-keyed block laws over
+  the constructed valuation. The carrier preserves the actual declaration
+  skeleton and uses explicit closed leaves; it makes no unconditional
+  reserved-name shape claim and carries no whole-image `EnvModel`.
+  Model construction establishes and preserves coverage at installation;
+  clean semantic derivations supply the clean-name premise at each use. -/
+  inductiveCoverage : Nonempty (InstalledInductiveModel actual clean cval)
   /-- The constructed constant valuation depends only on the declaration's
   universe parameters, as con-leche's `EnvModel.acval_params` guarantees for
   interpreted source leaves. This permits semantic transport at the positional
@@ -90,7 +89,10 @@ structure ModelConstructionHypothesis
     (∀ p ∈ ci.toConstantVal.levelParams, φ p = ψ p) → cval n φ = cval n ψ
   /-- The model construction interprets the actual environment extended by
   freshly placed fixed support, replays the checked source certificates, and
-  proves positional agreement of its interpreted leaves with `Reading.cval`.
+  proves positional agreement of its interpreted leaves with a package-specific
+  auxiliary valuation. That valuation agrees with `Reading.cval` on every
+  actual declaration, including excluded constants. Auxiliary names from
+  different packages need no simultaneous global interpretation.
   Clean actual types resolve in the actual image, so the auxiliary valuation
   restricts without changing actual meanings or memberships. Actual lookups
   win name clashes; conflicting support outside the matched package receives
@@ -98,10 +100,12 @@ structure ModelConstructionHypothesis
   conservativeSupportConstruction : ∀ version (pins : VersionReading version) members,
       PackageReading actual pins.image members →
       (∀ c ∈ actual.consts, clean c.name → Resolved actual c.toConstantVal.type) ∧
-      RelevantValuation (versionSupportExtension pins actual members) clean cval ∧
-      ∃ (model : Model.EnvModelM V .verified (sources version pins).image) (ρ : Nat → V),
-        SupportInterpretation pins.image (versionSupportExtension pins actual members)
-          (versionSupportPlacement actual members) (certificateVal model.base2 ρ) cval
+      ∃ (auxiliary : Name → (Name → Nat) → V),
+        ActualValuationAgreement actual auxiliary cval ∧
+        RelevantValuation (versionSupportExtension pins actual members) clean auxiliary ∧
+        ∃ (model : Model.EnvModelM V .verified (sources version pins).image) (ρ : Nat → V),
+          SupportInterpretation pins.image (versionSupportExtension pins actual members)
+            (versionSupportPlacement actual members) (certificateVal model.base2 ρ) auxiliary
 
 /-- The conservative-support obligation produces a model of the actual image
 at exactly the same valuation, preserving every clean constant's membership.
@@ -112,7 +116,7 @@ theorem ModelConstructionHypothesis.restrict {version : ReferenceVersion}
     {actual : Env} {cval : Name → (Name → Nat) → V} {clean : Name → Prop} {members : List Name}
     (hc : ModelConstructionHypothesis sources actual cval clean) (pins : VersionReading version)
     (hp : PackageReading actual pins.image members) : RelevantValuation actual clean cval := by
-  obtain ⟨ht, hm, _⟩ := hc.conservativeSupportConstruction version pins members hp
-  exact (supportExtension_restriction actual _ clean ht).restrict_valuation hm
+  obtain ⟨ht, auxiliary, agreement, hm, _⟩ := hc.conservativeSupportConstruction version pins members hp
+  exact ((supportExtension_restriction actual _ clean ht).restrict_valuation hm).congr agreement
 
 end Kernel.Proof.Native

@@ -499,7 +499,6 @@ import Proof.Native.FixedImages.V4_35_0.Chunk9
 import Proof.Native.FixedImages.V4_35_0.Data
 import Proof.Native.FixedInitial
 import Proof.Native.FixedInterner
-import Proof.Native.FixedJsonCertificates
 import Proof.Native.FixedKeys
 import Proof.Native.FixedLiterals
 import Proof.Native.FixedLoaderComputation
@@ -512,8 +511,6 @@ import Proof.Native.FixedNameSafety.V4_29_1
 import Proof.Native.FixedNameSafety.V4_34_1
 import Proof.Native.FixedNameSafety.V4_35_0
 import Proof.Native.FixedParserReduction
-import Proof.Native.FixedRecordChecks
-import Proof.Native.FixedRecordTactic
 import Proof.Native.FixedRecordTrace
 import Proof.Native.FixedReduction
 import Proof.Native.FixedSharing
@@ -723,6 +720,7 @@ import Proof.Native.ModelConstruction
 import Proof.Native.ModelProperties
 import Proof.Native.NameSafety
 import Proof.Native.Names
+import Proof.Native.NaturalBasis
 import Proof.Native.NaturalObservation
 import Proof.Native.Numerals
 import Proof.Native.Observations
@@ -751,6 +749,7 @@ import Proof.Native.ReferenceData
 import Proof.Native.ReferenceLookup
 import Proof.Native.RenderingPreservation
 import Proof.Native.Restriction
+import Proof.Native.RuntimeReferenceInitialization
 import Proof.Native.Semantics
 import Proof.Native.SourceLayout
 import Proof.Native.SourceTree
@@ -1430,6 +1429,7 @@ import Proof.Reader.TableUpdates
 import Proof.Reader.Tables
 import Proof.Reader.TermReachability
 import Proof.Reader.Utf8
+import Proof.Spec.AuthorizedBasisPinned
 import Proof.Spec.BlockAccessibility
 import Proof.Spec.BlockHoleReading
 import Proof.Spec.BlockModelConstruction
@@ -1439,6 +1439,7 @@ import Proof.Spec.CleanDerivation
 import Proof.Spec.CleanModel
 import Proof.Spec.CleanModelInterface
 import Proof.Spec.History
+import Proof.Spec.InstalledInductiveModel
 import Proof.Spec.Model
 import Proof.Spec.Public
 import Proof.Spec.Read

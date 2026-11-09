@@ -5,7 +5,7 @@ import Proof.Nbe.CheckedDeclarations
 open Aeneas Aeneas.Std Result ConLeche
 
 namespace Kernel.Proof.Native
-open Nbe
+open Nbe ModelConstruction
 
 /-- Authorization of a comparison checks the whole pinned Bool block and its
 two fieldless constructors. This is a declaration-syntax consequence of the
@@ -24,7 +24,7 @@ theorem authorized_bool_syntax {V : Type v} {W : World} {R : Reading V}
     R.image.find? boolName =
         some (nativeResultInductive boolName [boolFalseName, boolTrueName]) ∧
       ∀ nm ∈ [boolTrueName, boolFalseName], ∃ cv,
-        R.image.find? nm = some (.ctorInfo cv 0 0) ∧ cv.levelParams = [] := by
+        R.image.find? nm = some (.ctorInfo cv 0 0) ∧ cv.levelParams = [] ∧ cv.type = .const boolName [] := by
   obtain ⟨version, reference, loaded, matched⟩ := authorized_version (gate n authorized)
   let pin := (pins version).reading loaded
   have coherent := reference_load_names_coherent version.source_readable loaded
@@ -56,14 +56,15 @@ theorem authorized_bool_syntax {V : Type v} {W : World} {R : Reading V}
     have eq := equal.parameter_free params
     have same : a = .ctorInfo cv 0 0 := by
       cases a <;> simp_all [ReadingEq, eraseHint]
-    exact ⟨cv, same ▸ actual, params⟩
+    exact ⟨cv, same ▸ actual, params, ((pins version).boolConstructorTypes nm hnm cv ctor).2⟩
 
 /-- Under an authorized comparison the two pinned Boolean values are
 distinct. The general installed-block coverage law supplies their constructor
 injection law; no Boolean-specific model bridge is assumed. -/
-theorem authorized_bool_values_distinct {V : Type v} [SetTheory V]
+theorem authorized_bool_values_distinct {V : Type v} [SetTheory V] {clean : Name → Prop}
     {W : World} {R : Reading V}
-    (installed : InstalledInductiveModel R.image R.cval)
+    (installed : InstalledInductiveModel R.image clean R.cval)
+    (cleanBool : clean boolName)
     (pins : ∀ version, SuccessfulLoaderCertificate version)
     (ha : Reader.NamesCoherent R.env)
     (hd : ∀ n s, (Spec.arenaData R.env.names)[n.val]? = some s →
@@ -79,7 +80,7 @@ theorem authorized_bool_values_distinct {V : Type v} [SetTheory V]
   obtain ⟨cvA, hca, _⟩ := ctors boolTrueName (by simp)
   obtain ⟨cvB, hcb, _⟩ := ctors boolFalseName (by simp)
   intro equal
-  have names := installed.fieldless_names_injective hind rfl rfl rfl
+  have names := installed.fieldless_names_injective hind cleanBool rfl rfl rfl
     (by simp) (by simp) hca hcb φ equal
   exact (by decide : boolTrueName ≠ boolFalseName) names
 
@@ -126,7 +127,7 @@ theorem authorized_bool_declarations {V : Type v} {W : World} {R : Reading V}
     · exact ⟨boolFalseName, by simp,
         hR.known (W.known.bool_false, boolFalseName) (by simp [knownNames]) k falseName⟩
   obtain ⟨nm, member, hname⟩ := nameReading
-  obtain ⟨cv, lookup, params⟩ := hsyntax nm member
+  obtain ⟨cv, lookup, params, _⟩ := hsyntax nm member
   exact ⟨nm, cv, hname, lookup, params⟩
 
 /-- Authorization of a native comparison pins both Boolean result declarations
