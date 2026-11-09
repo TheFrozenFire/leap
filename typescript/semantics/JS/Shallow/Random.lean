@@ -1,4 +1,5 @@
 import JS.Shallow.Alloc
+import JS.Number.Random
 
 /-!
 # `Math.random`
@@ -18,6 +19,7 @@ namespace JS.Shallow
 open JS.Logic
 open JSString (ofString)
 
+set_option maxRecDepth 4000 in
 theorem findBuiltin_random :
     findBuiltin "Math.random" = some { name := "Math.random", call := fun _ _ _ _ => Builtins.Math.random } := rfl
 
@@ -25,7 +27,7 @@ theorem findBuiltin_random :
 theorem Extends.withHost {s : State} (h : HostState) : Extends s { s with host := h } :=
   ⟨Nat.le_refl _, Nat.le_refl _, fun _ _ => rfl, fun _ _ => rfl, rfl, rfl⟩
 
-theorem World.withHost {s : State} (hw : World s) (h : HostState) : World { s with host := h } :=
+theorem _root_.JS.Logic.World.withHost {s : State} (hw : World s) (h : HostState) : World { s with host := h } :=
   hw.of_extends (Extends.withHost h)
     ⟨fun l o ho => ObjWF.mono (s := s) (Nat.le_refl _) (Nat.le_refl _) (hw.cells.objs l o ho),
      fun e r he => EnvWF.mono (s := s) (Nat.le_refl _) (hw.cells.envs e r he)⟩

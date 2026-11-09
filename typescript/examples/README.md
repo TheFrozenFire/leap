@@ -14,13 +14,13 @@ The contracts of `insert`, `sort`, `merge` and `mergeSort` state that each retur
 
 [`Sorting/Safety.lean`](Sorting/Safety.lean) applies the [type system](../semantics/JS/Types)'s safety theorem to the programs of `sort.ts`, which imports `insert` and `isSorted` from `insert.ts`, and of `mergeSort.ts`. The type checker, evaluated in the kernel, accepts them (`sort_hasProgram`, `mergeSort_hasProgram`). So evaluating either program from the initial realm, for any fuel, never reaches unsupported behavior, and every module whose evaluation completes binds its exports to functions of their declared types; `sort_callSafety` calls the evaluated `sort` on number arrays.
 
-[`Generated.lean`](Generated.lean) verifies the modules in [`generated/`](generated), including recursive array operations, loop accumulators, assignment expressions, counter-loop exits, `for-of` iteration, boolean and string arrays, UTF-16 strings and templates, flat records and record arrays, an argument-array effect, and mutually recursive functions. Contracts in the sources state a functional specification for each extension: copying returns its input, reversal its reverse, concatenation the two inputs in order, the accumulator result is three times the input length (with a loop invariant), string copying preserves code units, formatted labels have the expected UTF-16 length, swapping record fields is an involution, in-place append adds the value after the old contents, and the mutually recursive length predicates are complementary. The nested counter-loop and guarded-call contracts are automatic. The residual proofs in `Generated.lean` are induction on length for the parity predicates and preservation of the consumed-prefix invariant for an exact iterator copy.
+[`Generated.lean`](Generated.lean) verifies the modules in [`generated/`](generated), including recursive array operations, loop accumulators, assignment expressions, counter-loop exits, `for-of` iteration, boolean and string arrays, UTF-16 strings and templates, flat records and record arrays, an argument-array effect, mutually recursive functions, and pairs: literals, their elements, destructuring declarations and arrays of pairs. Contracts in the sources state a functional specification for each extension: copying returns its input, reversal its reverse, concatenation the two inputs in order, the accumulator result is three times the input length (with a loop invariant), string copying preserves code units, formatted labels have the expected UTF-16 length, swapping record fields is an involution, in-place append adds the value after the old contents, the mutually recursive length predicates are complementary, and destructuring a pair literal returns the difference of its elements. The nested counter-loop and guarded-call contracts are automatic. In [`callbacks.ts`](generated/callbacks.ts), `countAll` requires its callback to accept every element, and `countAbove` passes it an arrow function that captures a bound, which discharges that requirement from its own precondition. The residual proofs in `Generated.lean` are induction on length for the parity predicates and preservation of the consumed-prefix invariant for an exact iterator copy.
 
 Lake tracks the TypeScript sources and generator files as dependencies, so editing a program or the translator rechecks the generated links.
 
-[`estoolkit/`](estoolkit/README.md) holds `sum`, `mean` and the numeric fast path of `sortedIndex` from [es-toolkit](https://github.com/toss/es-toolkit) at commit `c70e15eab45a4b6e34a3c29041ded945266a20d7` ([LICENSE](estoolkit/LICENSE)), where `mean` imports `sum`. The sources are es-toolkit's `src/math/sum.ts` and `src/math/mean.ts` with contract tags added. Their contracts are the documented results for an empty array: `sum` returns `0`, which its loop invariant carries, and `mean` returns `NaN`. [`EsToolkit/Sum.lean`](EsToolkit/Sum.lean) verifies `sum.ts`; [`EsToolkit/Mean.lean`](EsToolkit/Mean.lean) imports it and verifies `mean.ts`, whose generated proof of termination and hand proof of the postcondition use `sum_spec`, and states `mean_empty`: a call of the deep `mean`, from a world binding `mean` and the imported `sum`, on an empty array returns NaN. [`EsToolkit/SortedIndex.lean`](EsToolkit/SortedIndex.lean) proves the least insertion index of a sorted dense NaN-free numeric array, with bounded unsigned midpoint arithmetic and duplicate values allowed. Its source patches, pin and differential checks are in the corpus README.
+[`estoolkit/`](estoolkit/README.md) holds `sum`, `mean` and the numeric fast path of `sortedIndex` from [es-toolkit](https://github.com/toss/es-toolkit) at commit `c70e15eab45a4b6e34a3c29041ded945266a20d7` ([LICENSE](estoolkit/LICENSE)), where `mean` imports `sum`. The sources are es-toolkit's `src/math/sum.ts` and `src/math/mean.ts` with contract tags added. Their contracts are the documented results for an empty array: `sum` returns `0`, which its loop invariant carries, and `mean` returns `NaN`. [`EsToolkit/Sum.lean`](EsToolkit/Sum.lean) verifies `sum.ts`; [`EsToolkit/Mean.lean`](EsToolkit/Mean.lean) imports it and verifies `mean.ts`, whose generated proof of termination and hand proof of the postcondition use `sum_spec`, and states `mean_empty`: a call of the deep `mean`, from a world binding `mean` and the imported `sum`, on an empty array returns NaN. [`EsToolkit/SortedIndex.lean`](EsToolkit/SortedIndex.lean) proves the least insertion index of a sorted dense NaN-free numeric array, with bounded unsigned midpoint arithmetic and duplicate values allowed. Its source patches, pin and differential checks are in the corpus README. Seven more es-toolkit functions are higher-order: `partition`, `takeWhile` and `dropWhile` take predicate callbacks, `dropWhile` passes `findIndex` an arrow function that captures the array and the predicate, and `difference`, `intersection`, `uniq` and `compact` use `filter`, `includes` and number truthiness. Their contracts state the results as filters, prefixes and suffixes of the input and as membership by SameValueZero; [`EsToolkit/`](EsToolkit) proves them.
 
-The [TheAlgorithms case study](thealgorithms/README.md) pins fifteen real search/sort implementations. [`TheAlgorithms/`](TheAlgorithms) verifies linear search and merge sort with contracts; [`TheAlgorithmsShallow/`](TheAlgorithmsShallow) generates the models and links of nine more algorithms with in-place writes, swaps, nested loops and calls between helpers, and states the correctness of bubble, insertion and selection sort and of both binary searches as contracts whose obligations their hand proofs discharge. Its [data structures](thealgorithms/README.md#data-structures) are classes: [`TheAlgorithms/Heap.lean`](TheAlgorithms/Heap.lean) verifies the min-heap, with the heap order as its class invariant and the multiset behavior of `insert` and `extract` as contracts, after fixing the [bug](thealgorithms/HEAP_BUG.md) that a zero-valued child stops `sinkDown`; [`TheAlgorithms/Stack.lean`](TheAlgorithms/Stack.lean) verifies the stack and the array queue.
+The [TheAlgorithms case study](thealgorithms/README.md) pins sixteen real search, sort and arithmetic implementations. [`TheAlgorithms/`](TheAlgorithms) verifies linear search and merge sort with contracts; [`TheAlgorithmsShallow/`](TheAlgorithmsShallow) generates the models and links of nine more algorithms with in-place writes, swaps, nested loops and calls between helpers, and states the correctness of bubble, insertion and selection sort and of both binary searches as contracts whose obligations their hand proofs discharge. Its [data structures](thealgorithms/README.md#data-structures) are classes: [`TheAlgorithms/Heap.lean`](TheAlgorithms/Heap.lean) verifies the min-heap, with the heap order as its class invariant and the multiset behavior of `insert` and `extract` as contracts, after fixing the [bug](thealgorithms/HEAP_BUG.md) that a zero-valued child stops `sinkDown`; [`TheAlgorithms/Stack.lean`](TheAlgorithms/Stack.lean) verifies the stack and the array queue. [`TheAlgorithms/CalculateMean.lean`](TheAlgorithms/CalculateMean.lean) verifies the mean, a `reduce` with an arrow function. [`TheAlgorithms/Knapsack.lean`](TheAlgorithms/Knapsack.lean) verifies the 0-1 knapsack table down to optimality, and [`TheAlgorithms/BellmanFord.lean`](TheAlgorithms/BellmanFord.lean) Bellman-Ford over adjacency lists of pairs: its distances are the least costs of walks from the start, and it returns `undefined` exactly when a cycle of negative cost is reachable.
 
 ## TypeScript display and counterexamples
 
@@ -83,13 +83,22 @@ The meaning of a contract expression is its translation over the models, so a co
 | `Number.isNaN(x)` | `x.isNaN` |
 | `String(n)` | `n.toJSString` |
 | `xs.toReversed()` | `xs.reverse` |
+| `p(x, i, a)` of a callback parameter `p` | `p (x, i, a)`, the callback's model applied to the tuple of its arguments; it is total, so the value is not an `Option` |
+| `xs.filter(x => e)`, `xs.map(x => e)`, `xs.some(x => e)`, `xs.every(x => e)` | `xs.filter (fun x => ⟦e⟧)`, `xs.map …`, `xs.any …`, `xs.all …`; with an index parameter `(x, i) => e`, `filterI`, `mapI`, `someI` and `everyI` of `fun x i => ⟦e⟧` with `i : Nat`; a callback parameter in place of the arrow is its model |
+| `xs.includes(v)`, `xs.indexOf(v)` of an array | `includesA xs v` (SameValueZero), `indexOfA xs v` (strict equality, `-1` when absent) |
+| `xs.reduce((a, x) => e, init)` | `xs.foldl (fun a x => ⟦e⟧) init` |
+| `a / b` on numbers | `JS.Number.div a b` |
+| `subsequence(a, b)` | `⟦a⟧.toList.Sublist ⟦b⟧.toList`: `a` is `b` with some elements removed, in order |
+| `result[0]`, `result[1]` of a function returning a pair of arrays | `r.1`, `r.2` |
+
+A callback parameter's contract is a property of its model in the higher-order function's `@requires`, such as `forall(i, i < xs.length, pred(xs[i]))`, and the function's postconditions speak of the model: `partition`'s are `same(result[0], arr.filter((x, i) => isInTruthy(x, i, arr)))` and its complement. At a call with an arrow function, the model is the arrow's model applied to the values it captures, which unfolds to its body: the obligation `f.«g_k».requires` states the callee's preconditions of it, and the caller's facts from the callee's `_spec` theorem hold of it. The higher-order function and its contract are verified once, and every call site instantiates them; the arrow's certificate (`«f.arrow_k».callback`) discharges the callee's `Callback` hypothesis in the link.
 | `a[i][j]`, `a[i].length` on arrays of arrays | `a[i]![j]!`, `a[i]!.size` |
 | `Number.isSafeInteger(x)` | `JS.Shallow.isSafeInteger x` |
 | `thrown` | in `@ensures` of a function that may throw, `r = .throw`: the call threw |
 | `result` of a function that may throw | `r.result`, the returned value of `r = .ret v` |
 | `result === undefined`, `result !== undefined` | `r = none`, `r ≠ none` for a function returning `T \| undefined` |
 
-A function with a `throw` statement may throw: its model's result is `Thrown R`, `.ret v` for a returned value and `.throw` for a thrown exception, and its link's call postcondition has the exception case, a thrown value that leaves the caller's cells as they were. The thrown value is `new Error(message)` with a literal message, through the realm's `Error`; such a function returns no object or `undefined`, and has no `for-of` loop. Contracts say when the function throws with the reserved name `thrown`, and what it returns otherwise with `result`; calls of a function that may throw are not supported. A function returning `T | undefined` for an object type `T` returns `undefined` or an object variable, `Option T` in its model. JSDoc `@throws` stays prose.
+A function with a `throw new Error(message)` statement may throw: its model's result is `Thrown R`, `.ret v` for a returned value and `.throw` for a thrown exception, and its link's call postcondition has the exception case, a thrown value that leaves the caller's cells as they were. The thrown value is `new Error(message)` with a literal message, through the realm's `Error`; such a function returns no object or `undefined`, and has no `for-of` loop. Contracts say when the function throws with the reserved name `thrown`, and what it returns otherwise with `result`; calls of a function that may throw are not supported. A function returning `T | undefined` for an object type `T` returns `undefined` or an object variable, `Option T` in its model. JSDoc `@throws` stays prose. Any other `throw` leaves the modelled fragment: the model is stuck there.
 
 ### Obligations and their proofs
 
@@ -162,11 +171,12 @@ theorem Sorting.Merge.merge.loop_1.preserved -- sorting/mergeSort.ts:42:3: loop 
 
 | Lean module | obligations | automatic (share) | hand proofs |
 | --- | ---: | ---: | ---: |
-| `Generated` | 53 | 51 (96.2%) | 2 |
+| `Generated` | 62 | 60 (96.8%) | 2 |
 | `Sorting/Insert`, `Sorting/Insertion` | 7 | 5 (71.4%) | 2 |
 | `Sorting/Merge` | 9 | 6 (66.7%) | 3 |
 | `TheAlgorithms/LinearSearch` | 4 | 3 (75.0%) | 1 |
 | `TheAlgorithms/MergeSort` | 9 | 6 (66.7%) | 3 |
+| `TheAlgorithms/CalculateMean` | 2 | 1 (50.0%) | 1 |
 | `TheAlgorithmsShallow/BinarySearch` | 8 | 2 (25.0%) | 6 |
 | `TheAlgorithmsShallow/BubbleSort` | 8 | 6 (75.0%) | 2 |
 | `TheAlgorithmsShallow/InsertionSort` | 8 | 4 (50.0%) | 4 |
@@ -174,10 +184,17 @@ theorem Sorting.Merge.merge.loop_1.preserved -- sorting/mergeSort.ts:42:3: loop 
 | `EsToolkit/Sum` | 4 | 4 (100.0%) | 0 |
 | `EsToolkit/Mean` | 2 | 1 (50.0%) | 1 |
 | `EsToolkit/SortedIndex` | 6 | 5 (83.3%) | 1 |
+| `EsToolkit/Partition` | 5 | 4 (80.0%) | 1 |
+| `EsToolkit/Difference` | 5 | 4 (80.0%) | 1 |
+| `EsToolkit/Intersection` | 4 | 4 (100.0%) | 0 |
+| `EsToolkit/Compact` | 4 | 3 (75.0%) | 1 |
+| `EsToolkit/Uniq` | 6 | 5 (83.3%) | 1 |
+| `EsToolkit/TakeWhile` | 6 | 4 (66.7%) | 2 |
+| `EsToolkit/DropWhile` | 4 | 2 (50.0%) | 2 |
 | `TheAlgorithms/Heap` | 25 | 6 (24.0%) | 19 |
 | `TheAlgorithms/Stack` (`stack.ts`, `array_queue.ts`) | 14 | 11 (78.6%) | 3 |
 | `TheAlgorithms/Knapsack` | 7 | 0 (0.0%) | 7 |
-| total | 172 | 116 (67.4%) | 56 |
+| total | 217 | 152 (70.0%) | 65 |
 
 Bubble sort, selection sort and iterative binary search carry their loop invariants as tags. Their loop inductions and semantic models are generated; hand proofs discharge preservation and the remaining entry or finishing obligations. Insertion sort states its held-value hole using loop-entry snapshots in nested-loop contracts. Recursive binary search's contract fixes the initial window, so its induction hypothesis does not apply to recursive subwindows; the hand proof strengthens the statement to arbitrary windows.
 
@@ -205,6 +222,13 @@ The hand proofs fall into the following groups. Names are relative to the namesp
 | `thealgorithms/data_structures/heap.ts` | `MinHeap.bubbleUp` (3), `MinHeap.sinkDown` (7) | Preserve heap order and permutations through swaps, child selection and loop exits. Registered predicate bridges translate the quantified contracts to `HeapOrd`, `UpHole`, `DownHole` and `NoNaN`. |
 | `thealgorithms/data_structures/heap.ts` | `MinHeap.insert` (4), `MinHeap.extract` (5) | Establish helper preconditions and transfer heap order, no-NaN and multiset facts through append, root removal and the helper contracts. |
 | `thealgorithms/data_structures/stack.ts`, `array_queue.ts` | `Stack.push.returns`, `Stack.push.ensures_1`, `ArrayQueue.dequeue.ensures_1` | Resolve bounded push branches and relate the shifted element and remainder to the original queue. |
+| `estoolkit/partition.ts` | `partition.loop_1.preserved` | Extend the prefix filter of the branch the predicate takes by the next element and keep the other. |
+| `estoolkit/difference.ts` | `difference.ensures_4` | An element the second array does not include is a member of the filtered result. |
+| `estoolkit/compact.ts` | `compact.loop_1.preserved` | Extend the prefix filter, identifying the test `if (item)` with the contract's `x !== 0 && !Number.isNaN(x)`. |
+| `estoolkit/uniq.ts` | `uniq.loop_1.preserved` | Coverage, provenance and first occurrence after a push or a skip, with SameValueZero relating the key `0` to a signed zero. |
+| `estoolkit/takeWhile.ts` | `takeWhile.loop_1.preserved`, `takeWhile.ensures_3` | Extend the prefix by the accepted element; distinguish the normal loop exit from the `break` at a rejected element. |
+| `estoolkit/dropWhile.ts` | `dropWhile.ensures_2`, `dropWhile.ensures_3` | Case on `findIndexI_spec`: no rejected element, or a first one at the start of the suffix. |
+| `thealgorithms/calculate_mean.ts` | `calculateMean.ensures_1` | `reduceI_eq` turns the model's `reduce` into the contract's `Array.foldl`. |
 | `thealgorithms/dynamic_programming/knapsack.ts` | `knapsack.loop_1.init`, `knapsack.loop_1.preserved`, `knapsack.loop_2.init`, `knapsack.loop_2.preserved`, `knapsack.returns`, `knapsack.ensures_1`, `knapsack.ensures_2` | Evaluate the table's allocation, reads and writes at natural indices and unfold one step of the `best` model per cell; compose the outer iteration from the inner loop's entry and exit. The automation does not unfold `fill2`, `read2` and `upd2` or the recurrence's one-step equations. |
 
 The hand proofs supply invariants or strengthened induction hypotheses, connect recursive specification models to the library's order predicates, and prove the merge invariant's order properties. They use the same execution tactics and `JS.Verify.Lib` lemmas as the automatic stages.

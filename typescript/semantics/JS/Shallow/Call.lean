@@ -23,7 +23,7 @@ variable {σ ν ρ : Type} [VarNames ν] [Vars σ ν] [Ret ρ]
 def fnCtx (s realm : State) (l : Loc) (cl : Closure) (owned : List Loc) (pins : List (ν × Loc))
     (writable : List ν) : Fn ν :=
   ⟨s, realm, s.envs.size, cl.env, { value := some .undefined, functionObject := some l, newTarget := .undefined },
-    s.objs.size, owned, pins, writable, []⟩
+    s.objs.size, owned, pins, writable, [], false⟩
 
 /-- The scopes of a function body's abrupt completions: the function scope, whose parameters
 stay initialized. -/
@@ -92,9 +92,9 @@ theorem link_call {s realm : State} {l : Loc} {o : Obj} {cl : Closure} {body : L
     simp only [Ctx.call, Ctx.record, bodyVars, paramBindings_map params hp] at this
     show σ'.env? s.envs.size = _
     rw [this]
-    simp only [Δ, fnCtx, Fn.record, List.map_append, List.singleton_append, Option.some.injEq,
-      EnvRec.mk.injEq, and_true]
-    rw [hlex, List.map_map, List.cons_append]
+    simp only [Δ, fnCtx, Fn.record, Fn.pre, Bool.false_eq_true, ↓reduceIte, List.map_append,
+      List.cons_append, List.nil_append, Option.some.injEq, EnvRec.mk.injEq, and_true]
+    rw [hlex, List.map_map]
     congr 2
     exact List.map_congr_left fun sl hsl => by simp [bindingOf, hlinit sl hsl]
   have hlive : ∀ x, Live [params ++ lex] x → ∃ sl ∈ params, sl.var = x := by
@@ -170,6 +170,11 @@ def runModel {σ ρ α : Type} (m : SM σ ρ Unit) (s₀ : σ) (onRet : ρ → �
   | .ret r s => onRet r s
   | .ok () s => onOk s
   | _ => none
+
+/-- A model that returns `r` runs to `onRet r`. -/
+theorem runModel_ret {σ ρ α : Type} {m : SM σ ρ Unit} {s₀ s : σ} {r : ρ} {onRet : ρ → σ → Option α}
+    {onOk : σ → Option α} (h : m s₀ = .ret r s) : runModel m s₀ onRet onOk = onRet r s := by
+  simp [runModel, h]
 
 theorem runModel_some {σ ρ α : Type} {m : SM σ ρ Unit} {s₀ : σ} {onRet : ρ → σ → Option α}
     {onOk : σ → Option α} {a : α} (h : runModel m s₀ onRet onOk = some a) :

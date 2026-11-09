@@ -240,6 +240,7 @@ theorem RepL.afterCall {L : ν → Loc} {Es : List EnvLoc} {s : σ} {st : State}
         have hpn : p.1 ∉ eff.map (fun p => L p.1) := by
           intro hm; obtain ⟨vs, hvs⟩ := hdense _ hm; exact DenseArray.not_record hvs p.2 hr
         rw [hkept p.1 (lt_of_obj? hr) hpn, hk.intrinsics]; exact hr
+    | fn => obtain ⟨o, c, ho, hc⟩ := hv; exact ⟨⟨o, c, by rw [hkept l (lt_of_obj? ho) hl]; exact ho, hc⟩, rfl⟩
     | nest N =>
       refine N.frame hv (fun m hm => hkept m (N.lt hv m hm) ?_) hk.intrinsics
       rcases List.mem_cons.1 hm with rfl | hm
@@ -437,13 +438,14 @@ theorem sim_call_stmt {g : String} {args : List ArrayElem} {m : σ → Option σ
   exact evalStmt_labeled (evalLabeled_expr (evalExpr_call_ident hl (hargs.mono fun vs st1 _ _ _ ⟨hc, ht⟩ =>
     ⟨hc, Total.mono ht (fun _ st' h => ⟨L, h⟩) (fun _ _ h => h.elim)⟩).evalArgs))
 
-/-- An object is not a closure. -/
+/-- An object other than a function is not a closure. -/
 theorem SVal.Holds.not_closure {st : State} {l : Loc} {v : SVal} (h : v.Holds st l) (hv : v.isObj = true)
-    {o : Obj} (ho : st.obj? l = some o) (c : Closure) : o.kind ≠ .closure c := by
+    (hf : v ≠ .fn) {o : Obj} (ho : st.obj? l = some o) (c : Closure) : o.kind ≠ .closure c := by
   cases v with
   | arr vs => rw [show st.obj? l = _ from h] at ho; cases ho; simp [denseArray, arrayPrefix]
   | record fs => rw [show st.obj? l = _ from h] at ho; cases ho; simp [recordObject]
   | records rs => obtain ⟨_, hd, _⟩ := h; rw [show st.obj? l = _ from hd] at ho; cases ho; simp [denseArray, arrayPrefix]
+  | fn => exact absurd rfl hf
   | nest N => obtain ⟨_, hd⟩ := N.dense h l (List.mem_cons_self ..); rw [show st.obj? l = _ from hd] at ho; cases ho; simp [denseArray, arrayPrefix]
   | _ => simp [SVal.isObj] at hv
 

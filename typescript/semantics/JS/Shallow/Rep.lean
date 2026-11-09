@@ -57,6 +57,8 @@ inductive SVal where
   | records (rs : List Fields)
   /-- A dense array of arrays. -/
   | nest (N : Nest)
+  /-- A function value, whose behavior a callback hypothesis on its location gives. -/
+  | fn
 
 /-- The deep value a shallow value encodes, with `l` the location of an object. -/
 def SVal.enc (l : Loc) : SVal → Value
@@ -64,11 +66,11 @@ def SVal.enc (l : Loc) : SVal → Value
   | .int k => .number (.ofInt k)
   | .bool b => .bool b
   | .str t => .string t
-  | .arr _ | .record _ | .records _ | .nest _ => .object l
+  | .arr _ | .record _ | .records _ | .nest _ | .fn => .object l
 
 /-- The shallow values that are objects. -/
 def SVal.isObj : SVal → Bool
-  | .arr _ | .record _ | .records _ | .nest _ => true
+  | .arr _ | .record _ | .records _ | .nest _ | .fn => true
   | _ => false
 
 /-- The locations of the arrays inside a nested array at `l`; none for other values. -/
@@ -88,6 +90,7 @@ def SVal.Holds (st : State) (l : Loc) : SVal → Prop
   | .records rs => ∃ refs : List Loc, DenseArray st l (refs.map .object) ∧ refs.length = rs.length ∧
       ∀ p ∈ refs.zip rs, st.obj? p.1 = some (recordObject st.intrinsics.objectPrototype p.2)
   | .nest N => N.holds st l
+  | .fn => ∃ o c, st.obj? l = some o ∧ o.kind = .closure c
   | _ => True
 
 /-- The JavaScript names of the variables of a function. -/
@@ -175,15 +178,22 @@ structure Fn (ν : Type) where
   pins : List (ν × Loc)
   writable : List ν
   temps : List (Loc × Obj) := []
+  /-- Whether the function is an arrow function, whose record binds neither `arguments` nor
+  `this`. -/
+  arrow : Bool := false
 
 section
 
 variable {σ ν : Type} [VarNames ν] [Vars σ ν]
 
+/-- The bindings of the function environment record before those of the function scope: the
+arguments object, except for an arrow function. -/
+def Fn.pre (Δ : Fn ν) : List (String × Binding) :=
+  if Δ.arrow then [] else [("arguments", ⟨some (.object Δ.argsL), false⟩)]
+
 /-- The function environment record with the bindings of the function scope. -/
 def Fn.record (Δ : Fn ν) (vars : List (String × Binding)) : EnvRec :=
-  { vars := ("arguments", ⟨some (.object Δ.argsL), false⟩) :: vars, outer := some Δ.menv,
-    thisBinding := some Δ.this }
+  { vars := Δ.pre ++ vars, outer := some Δ.menv, thisBinding := if Δ.arrow then none else some Δ.this }
 
 /-- The record of a block or loop scope. -/
 def blockRec (vars : List (String × Binding)) (outer : EnvLoc) : EnvRec :=
@@ -377,6 +387,20 @@ theorem updateVars_args_ne {vars : List (String × Binding)} {b b' : Binding} {x
     updateVars (("arguments", b) :: vars) x b' = ("arguments", b) :: updateVars vars x b' := by
   simp [updateVars, Ne.symm hx]
 
+omit [VarNames ν] in
+theorem lookup_pre_ne {Δ : Fn ν} {vars : List (String × Binding)} {x : String} (hx : x ≠ "arguments") :
+    (Δ.pre ++ vars).lookup x = vars.lookup x := by
+  unfold Fn.pre; split
+  · rfl
+  · exact lookup_args_ne hx
+
+omit [VarNames ν] in
+theorem updateVars_pre_ne {Δ : Fn ν} {vars : List (String × Binding)} {b' : Binding} {x : String}
+    (hx : x ≠ "arguments") : updateVars (Δ.pre ++ vars) x b' = Δ.pre ++ updateVars vars x b' := by
+  unfold Fn.pre; split
+  · rfl
+  · exact updateVars_args_ne hx
+
 end scopes
 
 /-! ## Chains -/
@@ -460,7 +484,7 @@ theorem lookupBinding_slot {E : EnvLoc} {es : List EnvLoc} {scs : List (Scope ν
     simp only [List.flatten_cons, List.flatten_nil, List.append_nil] at hsl
     refine ⟨_, _, lookupBinding_here he ?_, he, Nat.le_refl _, Nat.le_refl _⟩
     simp only [Fn.record]
-    rw [lookup_args_ne (hn.2.2.2 sl hsl), lookup_scope hn.2.1 hsl]
+    rw [lookup_pre_ne (hn.2.2.2 sl hsl), lookup_scope hn.2.1 hsl]
   | @blk e e' es' sc scs he hlt hc ih =>
     cases hE
     have hn := nodup_cons_scope hnd
@@ -493,7 +517,7 @@ theorem lookupBinding_outer {E : EnvLoc} {es : List EnvLoc} {scs : List (Scope �
     cases hE
     have hnot : ∀ sl ∈ sc, VarNames.name sl.var ≠ x := fun sl hsl e =>
       hx (by simp only [names, List.flatten_cons, List.flatten_nil, List.append_nil]; exact e ▸ List.mem_map_of_mem hsl)
-    rw [JS.Logic.lookupBinding_outer he (by simp only [Fn.record]; rw [lookup_args_ne ha, lookup_scope_none hnot]) rfl rfl hm]
+    rw [JS.Logic.lookupBinding_outer he (by simp only [Fn.record]; rw [lookup_pre_ne ha, lookup_scope_none hnot]) rfl rfl hm]
   | @blk e e' es' sc scs he hlt hc ih =>
     cases hE
     have hnot : ∀ sl ∈ sc, VarNames.name sl.var ≠ x := fun sl hsl e =>
@@ -521,10 +545,10 @@ theorem write {E : EnvLoc} {es : List EnvLoc} {scs : List (Scope ν)} (h : Chain
     have hn := nodup_cons_scope (scs := []) hnd
     simp only [List.flatten_cons, List.flatten_nil, List.append_nil] at hsl
     refine ⟨_, _, he, Nat.le_refl _, Nat.le_refl _, lookupBinding_here he ?_, .fn ?_⟩
-    · simp only [Fn.record]; rw [lookup_args_ne (hn.2.2.2 sl hsl), lookup_scope hn.2.1 hsl]
+    · simp only [Fn.record]; rw [lookup_pre_ne (hn.2.2.2 sl hsl), lookup_scope hn.2.1 hsl]
     · rw [writeBinding_env?]
       simp only [lt_of_env? he, ↓reduceIte, Fn.record, Option.some.injEq]
-      rw [updateVars_args_ne (hn.2.2.2 sl hsl), updateVars_map_bindingOf hn.2.1 hsl hinit hother]
+      rw [updateVars_pre_ne (hn.2.2.2 sl hsl), updateVars_map_bindingOf hn.2.1 hsl hinit hother]
   | @blk e₀ e' es' sc scs he hlt hc ih =>
     cases hE
     have hn := nodup_cons_scope hnd
@@ -598,6 +622,7 @@ theorem SVal.Holds.kept {st st' : State} {l : Loc} {v : SVal} (h : v.Holds st l)
     have hr := hf p hp
     rw [hk.intrinsics, hk.obj p.1 (lt_of_obj? hr)]; exact hr
   | nest N => exact (N.frame h (fun m hm => hk.obj m (N.lt h m hm)) hk.intrinsics).1
+  | fn => obtain ⟨o, c, ho, hc⟩ := h; exact ⟨o, c, (hk.obj l (lt_of_obj? ho)).trans ho, hc⟩
   | _ => trivial
 
 /-- The arrays inside a nested array are kept by a state that keeps its objects. -/
@@ -613,6 +638,9 @@ theorem SVal.inner_kept {st st' : State} {l : Loc} {v : SVal} (h : v.Holds st l)
   cases v with
   | nest N => exact (N.frame h (fun m hm => hk.obj m (N.lt h m hm)) hk.intrinsics).2
   | _ => rfl
+
+theorem SVal.inner_of_not_obj {st : State} {l : Loc} {v : SVal} (h : v.isObj = false) : v.inner st l = [] := by
+  cases v <;> first | rfl | cases h
 
 theorem SVal.inner_lt {st : State} {l : Loc} {v : SVal} (h : v.Holds st l) :
     ∀ m ∈ v.inner st l, m < st.objs.size := by
@@ -647,6 +675,7 @@ theorem SVal.Holds.setObj {st : State} {l m : Loc} {o : Obj} {v : SVal} (h : v.H
       · exact hl hk.symm
       · exact hn hk
     simp [hne]
+  | fn => obtain ⟨o, c, ho, hc⟩ := h; exact ⟨o, c, by simpa [Ne.symm hl] using ho, hc⟩
   | _ => trivial
 
 /-- The arrays inside a nested array are kept by writing the object at another location. -/
@@ -669,6 +698,7 @@ theorem SVal.Holds.of_objs {st st' : State} {l : Loc} {v : SVal} (h : v.Holds st
   | record fs => simp only [SVal.Holds, hobj, hi]; exact h
   | records rs => simp only [SVal.Holds, DenseArray, hobj, hi]; exact h
   | nest N => exact (N.frame h (fun m _ => hobj m) hi).1
+  | fn => simp only [SVal.Holds, hobj]; exact h
   | _ => trivial
 
 theorem SVal.Holds.lt {st : State} {l : Loc} {v : SVal} (h : v.Holds st l) (hv : v.isObj = true) :
@@ -678,6 +708,7 @@ theorem SVal.Holds.lt {st : State} {l : Loc} {v : SVal} (h : v.Holds st l) (hv :
   | record fs => exact lt_of_obj? h
   | records rs => obtain ⟨_, hd, _, _⟩ := h; exact lt_of_obj? hd
   | nest N => exact N.lt h l (List.mem_cons_self ..)
+  | fn => obtain ⟨_, _, ho, _⟩ := h; exact lt_of_obj? ho
   | _ => simp [SVal.isObj] at hv
 
 /-- A dense array is not a record. -/
@@ -1093,10 +1124,10 @@ theorem Chain.declare {Δ : Fn ν} {L : ν → Loc} {s : σ} {st : State} {E : E
   cases h with
   | fn he =>
     refine ⟨_, he, ?_, Nat.le_refl _, .fn ?_⟩
-    · simp only [Fn.record]; rw [lookup_args_ne (hn.2.2.2 sl hsl), hb]
+    · simp only [Fn.record]; rw [lookup_pre_ne (hn.2.2.2 sl hsl), hb]
     · rw [writeBinding_env?]
       simp only [lt_of_env? he, ↓reduceIte, Fn.record, Option.some.injEq]
-      rw [updateVars_args_ne (hn.2.2.2 sl hsl), updateVars_initSlot hn.2.1 hsl hother]
+      rw [updateVars_pre_ne (hn.2.2.2 sl hsl), updateVars_initSlot hn.2.1 hsl hother]
   | blk he hlt hc =>
     refine ⟨_, he, hb, by have := hc.fenv_le; lomega, .blk ?_ hlt ?_⟩
     · rw [writeBinding_env?]

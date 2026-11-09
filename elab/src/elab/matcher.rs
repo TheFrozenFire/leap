@@ -2011,7 +2011,8 @@ impl<C: Core> Elab<C> {
                 cl.mvar_args.push(e);
                 x
             }
-            E::FVar(x) if cl.zeta_delta && self.m.fdecl(x).val.is_some() => {
+            // Lean's `getValue?`: a non-dependent `let` (`have`) is abstracted like a hypothesis.
+            E::FVar(x) if cl.zeta_delta && self.m.fdecl(x).val.is_some() && !self.m.fdecl(x).nondep => {
                 let v = self.m.fdecl(x).val.unwrap();
                 self.closure_expr(cl, v)?
             }

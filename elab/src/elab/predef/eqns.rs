@@ -3,8 +3,8 @@
 use super::super::Elab;
 use crate::core::Core;
 use crate::env::{Const, Kind};
-use crate::expr::{E, Expr};
-use crate::meta::{R, Transparency, err};
+use crate::expr::Expr;
+use crate::meta::{R, Transparency};
 use crate::name::Name;
 
 impl<C: Core> Elab<C> {
@@ -19,6 +19,12 @@ impl<C: Core> Elab<C> {
     fn is_recursive_definition(&self, c: Name) -> bool {
         let i = self.m.info();
         i.structural_rec.contains_key(&c) || i.wf_rec.contains(&c) || i.partial_fixpoint.contains(&c)
+    }
+
+    /// The functions of `c`'s recursive clique (Lean's `info.all` of a recursive definition), empty for a
+    /// non-recursive one: `c` itself, which is what `mkEqnTypes`'s split rule reads.
+    fn recursive_clique(&self, c: Name) -> Vec<Name> {
+        if self.is_recursive_definition(c) { vec![c] } else { Vec::new() }
     }
 
     /// Lean's `mkEqLikeNameFor`.
@@ -97,6 +103,26 @@ impl<C: Core> Elab<C> {
         self.add_realized(Const { name, lparams, ty, kind: Kind::Axiom, unsafe_: false });
     }
 
+    /// Lean's `mkEqns` up to the statements: the unfolding equation split into one equation per case.
+    pub fn eqn_statements(&mut self, c: Name) -> R<Vec<Expr>> {
+        let target = match self.unfold_eqn_for(c, false)? {
+            Some(u) => self.m.find(u).unwrap().ty,
+            None => {
+                let k = self.m.find(c).cloned().unwrap();
+                let v = k.value().unwrap();
+                self.unfold_eq_type(c, &k.lparams, v, true)?.0
+            }
+        };
+        let saved = self.m.lctx();
+        let types = (|| {
+            let (xs, goal) = self.m.forall_telescope(target);
+            let names = self.recursive_clique(c);
+            self.mk_eqn_types(&names, &xs, goal)
+        })();
+        self.m.set_lctx(saved);
+        types
+    }
+
     /// Lean's `getEqnsFor?`: `c.eq_1`, `c.eq_2`, …, the ones in the environment or realized.
     pub fn eqns_for(&mut self, c: Name) -> R<Option<Vec<Name>>> {
         if !self.should_generate_eqn_thms(c) {
@@ -115,23 +141,8 @@ impl<C: Core> Elab<C> {
             }
             return Ok(Some(eqs));
         }
-        // `mkEqns`: the unfolding equation's statement split into one equation per case.
-        let target = match self.unfold_eqn_for(c, false)? {
-            Some(u) => self.m.find(u).unwrap().ty,
-            None => {
-                let k = self.m.find(c).cloned().unwrap();
-                let v = k.value().unwrap();
-                self.unfold_eq_type(c, &k.lparams, v, true)?.0
-            }
-        };
         let lparams = self.m.find(c).unwrap().lparams.clone();
-        let saved = self.m.lctx();
-        let types = (|| {
-            let (xs, goal) = self.m.forall_telescope(target);
-            self.mk_eqn_types(&xs, goal)
-        })();
-        self.m.set_lctx(saved);
-        let types = types?;
+        let types = self.eqn_statements(c)?;
         let mut names = Vec::new();
         for (i, ty) in types.into_iter().enumerate() {
             let n = self.eq_like_name(c, &format!("eq_{}", i + 1));
@@ -151,51 +162,4 @@ impl<C: Core> Elab<C> {
         Ok(Some(names))
     }
 
-    /// Lean's `mkEqnTypes` on the goal `goal` over the locals `xs`, for a right side with no `match` on a local to
-    /// split: `expandRHS?`, then `saveEqn`.
-    fn mk_eqn_types(&mut self, xs: &[Expr], goal: Expr) -> R<Vec<Expr>> {
-        let Some((_, lhs, rhs)) = self.match_eq(goal) else { return err("mkEqnTypes: not an equation") };
-        // `expand`: `let`s and metadata at the head of the right side.
-        let mut rhs = rhs;
-        loop {
-            match self.m.st_ref().get(rhs) {
-                E::Let(_, _, v, b, _) => rhs = self.m.st().instantiate1(b, v),
-                E::MData(_, b) => rhs = b,
-                _ => break,
-            }
-        }
-        if self.has_match_on_local(rhs) {
-            return err("equation lemmas that split a `match` are not supported yet");
-        }
-        let eq = self.mk_eq(lhs, rhs)?;
-        // `saveEqn`: over the locals the equation mentions, in context order.
-        let used: Vec<Expr> = xs.iter().copied().filter(|&x| self.has_local(eq, x) || xs.iter().any(|&y| y != x && self.has_local(eq, y) && self.depends_on_local(self.m.fdecl(self.m.fvar_id(y)).ty, x))).collect();
-        Ok(vec![self.m.mk_forall(&used, eq)?])
-    }
-
-    /// Whether `e` has a matcher application with a local discriminant (Lean's `findMatchToSplit?`, without the
-    /// `.brecOn`/`WellFounded.fix` cut-off).
-    fn has_match_on_local(&mut self, e: Expr) -> bool {
-        let mut stack = vec![e];
-        let mut seen = rustc_hash::FxHashSet::default();
-        while let Some(x) = stack.pop() {
-            if !seen.insert(x) {
-                continue;
-            }
-            if self.m.st_ref().ex.lbr(x) == 0
-                && let Some(ma) = self.match_matcher_app(x, false)
-                && ma.discrs.iter().any(|&d| matches!(self.m.st_ref().get(d), E::FVar(_)))
-            {
-                return true;
-            }
-            match self.m.st_ref().get(x) {
-                E::App(f, a) => stack.extend([f, a]),
-                E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => stack.extend([t, b]),
-                E::Let(_, t, v, b, _) => stack.extend([t, v, b]),
-                E::Proj(_, _, y) | E::MData(_, y) => stack.push(y),
-                _ => {}
-            }
-        }
-        false
-    }
 }

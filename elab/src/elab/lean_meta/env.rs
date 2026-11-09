@@ -541,6 +541,112 @@ fn eval_check_meta<C: Core>(_: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
     Ok(mk(1, &[bx(0)], 0) as u64)
 }
 
+// `addDecl (decl) (forceExpose)` and the Core context and state: the declaration becomes an auxiliary
+// declaration of the one being elaborated, which later elaboration sees and the gate checks. Definitions and
+// theorems are supported; inductive types, quotients, axioms and unsafe or partial definitions are not.
+fn add_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let d = a[0] as O;
+    let decls: Vec<O> = unsafe {
+        match if is_scalar(d) { 4 } else { tag(d) } {
+            1..=3 => vec![d],
+            5 => {
+                let mut v = Vec::new();
+                let mut l = ctor_get(d, 0);
+                while !is_scalar(l) {
+                    v.push(l);
+                    l = ctor_get(l, 1);
+                }
+                v
+            }
+            0 => return super::boundary::meta_error(rt, "addDecl from Lean code: an axiom"),
+            _ => return super::boundary::meta_error(rt, "addDecl from Lean code: an inductive type or the quotient"),
+        }
+    };
+    let mut aux = Vec::new();
+    for x in decls {
+        // A `mutualDefnDecl` lists `DefinitionVal`s, the others hold their value in field 0.
+        let (t, v) = unsafe { if tag(d) == 5 { (1, ctor_get(x, 0)) } else { (tag(d), ctor_get(d, 0)) } };
+        let cv = unsafe { ctor_get(v, 0) };
+        let name = native_name(&mut rt.host, unsafe { ctor_get(cv, 0) });
+        let mut lparams = Vec::new();
+        let mut l = unsafe { ctor_get(cv, 1) };
+        while !is_scalar(l) {
+            lparams.push(native_name(&mut rt.host, unsafe { ctor_get(l, 0) }));
+            l = unsafe { ctor_get(l, 1) };
+        }
+        let ty = super::handles::to_expr(&mut rt.host, unsafe { ctor_get(cv, 2) })?;
+        let value = super::handles::to_expr(&mut rt.host, unsafe { ctor_get(v, 1) })?;
+        let kind = match t {
+            // `DefinitionVal`: objects toConstantVal, value, hints, all; scalar safety (unsafe, safe, partial).
+            1 => {
+                if unsafe { *ctor_scalar(v, 4, 0) } != 1 {
+                    return super::boundary::meta_error(rt, "addDecl from Lean code: an unsafe or partial definition");
+                }
+                let h = unsafe { ctor_get(v, 2) };
+                let hints = if is_scalar(h) {
+                    if unbx(h) == 0 { Hints::Opaque } else { Hints::Abbrev }
+                } else {
+                    Hints::Regular(unsafe { *(ctor_scalar(h, 0, 0) as *const u32) })
+                };
+                crate::elab::decl::AuxKind::Def(hints)
+            }
+            2 => crate::elab::decl::AuxKind::Thm,
+            // `OpaqueVal`: objects toConstantVal, value, all; scalar isUnsafe.
+            _ => {
+                if unsafe { *ctor_scalar(v, 3, 0) } != 0 {
+                    return super::boundary::meta_error(rt, "addDecl from Lean code: an unsafe opaque constant");
+                }
+                crate::elab::decl::AuxKind::Opaque
+            }
+        };
+        aux.push(crate::elab::decl::AuxDecl { name, lparams, ty, value, kind });
+    }
+    for x in aux {
+        rt.host.elab().add_aux_decl(x, None, None);
+    }
+    Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64)
+}
+
+// `compileDecl (decl) (logErrors)` and `compileDecls (decls) (logErrors)`: compiling code at run time waits for
+// the compiler's design, so only declarations without code (theorems) pass.
+fn compile_decl<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let d = a[0] as O;
+    if !is_scalar(d) && unsafe { tag(d) } == 2 {
+        return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
+    }
+    trap("compiling a declaration Lean code added")
+}
+fn compile_decls<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    if unsafe { array_size(a[0] as O) } == 0 {
+        return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
+    }
+    trap("compiling a declaration Lean code added")
+}
+
+// `Meta.realizeConst (forConst) (constName) (realize)` and the Meta and Core contexts and states: `realize` runs
+// in the caller's context when the constant is missing. Stock runs it in a fresh Core and Meta state, which a
+// single engine context cannot stand beside; what it adds (through `addDecl`) is the same.
+fn realize_const<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let n = native_name(&mut rt.host, a[1] as O);
+    if rt.host.elab().m.find(n).is_some() {
+        return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
+    }
+    for &x in &a[2..7] {
+        inc(x as O);
+    }
+    let args: Vec<O> = a[3..8].iter().map(|&x| x as O).collect();
+    let r = rt.apply(a[2] as O, &args)?;
+    if unsafe { tag(r) } != 0 {
+        return Ok(r as u64);
+    }
+    dec(r);
+    if rt.host.elab().m.find(n).is_none() {
+        let s = format!("Lean.Meta.realizeConst: {} was not added to the environment", rt.host.elab().m.st_ref().names.display(n));
+        return super::boundary::meta_error(rt, &s);
+    }
+    Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64)
+}
+
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     let b = Own::Borrow;
     let ps: &[(&str, Prim<H<C>>)] = &[
@@ -556,6 +662,10 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Kernel.isDiagnosticsEnabled", kernel_diag),
         ("Lean.Environment.areRealizationsEnabledForConst", kernel_diag),
         ("Lean.Environment.replayConsts", replay_consts),
+        ("Lean.addDecl", add_decl),
+        ("Lean.compileDecl", compile_decl),
+        ("Lean.compileDecls", compile_decls),
+        ("Lean.Meta.realizeConst", realize_const),
         ("_private.Lean.Environment.0.Lean.EnvExtension.getStateImpl", get_state_impl),
         ("_private.Lean.Environment.0.Lean.EnvExtension.getStateUnsafe", get_state_unsafe),
         ("_private.Lean.Environment.0.Lean.Environment.evalConstCore", eval_const),

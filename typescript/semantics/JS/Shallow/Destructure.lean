@@ -97,7 +97,7 @@ theorem sim_declHeadTail {α : Type} [Prim α] {kind : DeclKind} (hk : kind ≠ 
     | fn he =>
       rw [hrE] at he; cases he
       simp only [Fn.record]
-      rw [lookup_args_ne (hnd.2.2.2 sl hsl), lookup_scope hnd.2.1 hsl]; simp [bindingOf, hun]
+      rw [lookup_pre_ne (hnd.2.2.2 sl hsl), lookup_scope hnd.2.1 hsl]; simp [bindingOf, hun]
     | blk he _ _ =>
       rw [hrE] at he; cases he
       simp only [blockRec]

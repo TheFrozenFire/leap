@@ -8,6 +8,18 @@ use crate::meta::{R, Transparency, err};
 use crate::name::Name;
 
 impl<C: Core> Elab<C> {
+    /// Lean's `mapLetDecl` closing: the `let` of the local `y` (its `nonDep` flag kept) around `b`, dropped when
+    /// `used_only` and `b` does not use it.
+    pub(super) fn let_close(&mut self, y: Expr, b: Expr, used_only: bool) -> Expr {
+        if used_only && !self.has_local(b, y) {
+            return b;
+        }
+        let id = self.m.fvar_id(y);
+        let d = self.m.fdecl(id).clone();
+        let b = self.m.st().abstract_fvars(b, &[id]);
+        self.m.st().mk(E::Let(d.name, d.ty, d.val.expect("a let-bound local"), b, d.nondep))
+    }
+
     /// Lean's `lambdaTelescope` (no `let`s): the leading lambdas of `e` as locals, and the body.
     pub(super) fn lambda_telescope(&mut self, e: Expr) -> (Vec<Expr>, Expr) {
         self.lambda_bounded(e, usize::MAX)

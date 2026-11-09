@@ -8,15 +8,16 @@ use crate::info::MatcherInfo;
 use crate::meta::{R, err};
 use crate::name::Name;
 
-/// The error of `match_eqns` when it made the equations but not the splitter.
-pub(super) const SPLITTER_UNSUPPORTED: &str = "splitters of this matcher are not supported yet";
 
 /// A matcher's equations and splitter (Lean's `MatchEqns`).
 #[derive(Clone, Debug)]
 pub struct MatchEqns {
     pub eqn_names: Vec<Name>,
+    /// The splitter: the matcher itself, or with overlapping alternatives or named patterns a matcher of its own.
     pub splitter: Name,
     pub splitter_info: MatcherInfo,
+    /// The splitter's type.
+    pub splitter_type: Expr,
 }
 
 impl<C: Core> Elab<C> {
@@ -156,9 +157,6 @@ impl<C: Core> Elab<C> {
         let splitter = self.m.st().names.str(base, "splitter");
         let n_alts = mi.alt_num_params.len();
         let eqn_names: Vec<Name> = (1..=n_alts).map(|i| self.m.st().names.str(base, &format!("eq_{i}"))).collect();
-        if self.m.find(splitter).is_some() {
-            return Ok(MatchEqns { eqn_names, splitter, splitter_info: mi });
-        }
         let Some(c) = self.m.find(m).cloned() else { return err("unknown matcher") };
         let num_discr_eqs = mi.discr_hnames.iter().filter(|h| h.is_some()).count();
         let us: Vec<crate::level::Level> = c.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
@@ -173,6 +171,7 @@ impl<C: Core> Elab<C> {
             let alts = xs[xs.len() - n_alts..].to_vec();
             let mut types = Vec::new();
             let mut not_alts: Vec<Expr> = Vec::new();
+            let mut alt_infos = Vec::new();
             for i in 0..n_alts {
                 let ai = &mi.alt_infos[i];
                 let alt_ty = self.m.fdecl(self.m.fvar_id(alts[i])).ty;
@@ -232,31 +231,43 @@ impl<C: Core> Elab<C> {
                     bs.extend(ys.iter().copied());
                     bs.extend(alts2.iter().copied());
                     let t = self.m.mk_forall(&bs, t)?;
-                    Ok::<_, crate::meta::Ex>((self.unfold_named_pattern(t), not_alt))
+                    let has_unit_thunk = ys.is_empty() && hs.is_empty() && num_discr_eqs == 0;
+                    let info = crate::info::AltInfo { num_fields: ys.len() as u32, num_overlaps: hs.len() as u32, has_unit_thunk };
+                    Ok::<_, crate::meta::Ex>((self.unfold_named_pattern(t), not_alt, info))
                 })();
                 self.m.set_lctx(saved2);
-                let (t, na) = r?;
+                let (t, na, info) = r?;
                 types.push(t);
                 not_alts.push(na);
+                alt_infos.push(info);
             }
-            Ok::<_, crate::meta::Ex>(types)
+            Ok::<_, crate::meta::Ex>((types, alt_infos))
         })();
         self.m.set_lctx(saved);
-        let types = r?;
+        let (types, alt_infos) = r?;
         for (n, t) in eqn_names.iter().zip(types) {
+            if self.m.find(*n).is_some() {
+                continue;
+            }
             self.add_realized(Const { name: *n, lparams: c.lparams.clone(), ty: t, kind: Kind::Axiom, unsafe_: false });
         }
         // Without overlaps or named patterns the matcher is its own splitter.
         let np = self.m.n("namedPattern");
-        if !mi.overlaps.is_empty() {
-            return err(format!("{SPLITTER_UNSUPPORTED}: overlapping alternatives"));
+        let splitter_info = MatcherInfo { alt_infos, ..mi.clone() };
+        if !mi.overlaps.is_empty() || self.mentions_any(c.ty, &[np]) {
+            if self.m.find(splitter).is_none() {
+                // `realizeConst`: the splitter's auxiliary names are generated under its own name.
+                self.with_aux_name_base(splitter, |me| me.mk_splitter(m, splitter))?;
+            }
+            let Some(splitter_type) = self.m.find(splitter).map(|k| k.ty) else { return err("the splitter was not made") };
+            return Ok(MatchEqns { eqn_names, splitter, splitter_info, splitter_type });
         }
-        if self.mentions_any(c.ty, &[np]) {
-            return err(format!("{SPLITTER_UNSUPPORTED}: named patterns"));
+        if self.m.find(splitter).is_some() {
+            return Ok(MatchEqns { eqn_names, splitter, splitter_info, splitter_type: c.ty });
         }
         let value = self.cnst(m, &us);
         self.add_realized(Const { name: splitter, lparams: c.lparams.clone(), ty: c.ty, kind: Kind::Def { value, hints: crate::env::Hints::Abbrev }, unsafe_: false });
-        Ok(MatchEqns { eqn_names, splitter, splitter_info: mi })
+        Ok(MatchEqns { eqn_names, splitter, splitter_info, splitter_type: c.ty })
     }
 
     /// Lean's `simpH?` on the statement `∀ xs, eqs → False` with `num_eqs` equations: the hypothesis that an
