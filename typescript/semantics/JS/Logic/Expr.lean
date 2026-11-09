@@ -322,7 +322,7 @@ satisfies `Q`. -/
 def Post.call (Q : Post Value) (f thisV : Value) : Post (List Value) :=
   ⟨fun argv s1 => Callable s1 f ∧ Total (callFunction · f thisV argv) Q s1, Q.throw⟩
 
-private theorem total_call_tail {c : Nat → M (List Value)} {g : Nat → List Value → M Value}
+theorem total_call_tail {c : Nat → M (List Value)} {g : Nat → List Value → M Value}
     {f : Value} {Q : Post Value}
     (h : Total c ⟨fun argv s1 => Callable s1 f ∧ Total (fun k => g k argv) Q s1, Q.throw⟩ s) :
     Total (fun k => c k >>= fun argv =>
@@ -334,7 +334,7 @@ private theorem total_call_tail {c : Nat → M (List Value)} {g : Nat → List V
   simpa using ht
 
 /-- `Post.call` for a callee and argument list one fuel step later. -/
-private theorem Post.call_succ {f thisV : Value} {args : List ArrayElem} {Q : Post Value}
+theorem Post.call_succ {f thisV : Value} {args : List ArrayElem} {Q : Post Value}
     (h : Total (evalArgs · env args) (Q.call f thisV) s) :
     Total (fun k => evalArgs (k + 1) env args) ⟨fun argv s1 => Callable s1 f ∧
       Total (fun k => callFunction (k + 1) f thisV argv) Q s1, Q.throw⟩ s :=

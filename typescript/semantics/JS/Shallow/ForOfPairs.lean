@@ -151,10 +151,12 @@ theorem RepL.toForOfRow {Es : List EnvLoc} {L : ν → Loc} {s : σ} {st : State
     (ht : ∀ p ∈ ts, st.obj? p.1 = some p.2 ∧
       ∀ y, Live scs y → (Vars.val s y).isObj = true → y ∈ Δ.writable → L y ≠ p.1)
     (hn : ∀ p ∈ ts, ∀ y, Live scs y → (Vars.val s y).isObj = true → y ∈ Δ.writable →
-      p.1 ∉ (Vars.val s y).inner st (L y)) :
+      p.1 ∉ (Vars.val s y).inner st (L y)) (hni : ∀ (s : σ) y fs, Vars.val s y ≠ .inst fs) :
     RepL (Δ.forOfCtx x (L x) ts) L Es scs s st := by
   refine ⟨h.realmWorld, h.world, h.realm, h.keeps, h.realm_s₀, h.fresh, h.menv, h.chain.changeFn rfl fun _ => rfl,
-    h.nodup, h.oks, fun y hy ho => ?_, h.distinct, fun p hp => ?_, fun p hp => ?_, fun y hy => ?_, h.host⟩
+    h.nodup, h.oks, fun y hy ho => ?_, h.distinct, fun p hp => ?_, fun p hp => ?_, fun y hy => ?_,
+    fun r hr => absurd (h.recv r hr).2.1.choose_spec (hni s r _),
+    fun y _ m hm => by simp [SVal.fieldLocs.eq_def, hni s y] at hm, h.protos, h.host⟩
   rotate_left 3
   · obtain ⟨n1, n2⟩ := h.nest y hy
     refine ⟨fun m hm => ?_, n2⟩
@@ -224,7 +226,7 @@ theorem sim_forOfPairs {α β : Type} [Prim α] [Prim β] [DecidableEq α] [Deci
     {sa : Slot ν} (hsa : sa ∈ scs.flatten) (hai : sa.init = true)
     (get : σ → Array (Array (α × β))) (hget : ∀ s, Vars.val s sa.var = .nest (Nest.of (get s)))
     (hnw : sa.var ∉ Δ.writable) {x y : ν}
-    (hnd : ("arguments" :: names ([⟨x, true, false⟩, ⟨y, true, false⟩] :: scs)).Nodup)
+    (hnd : ("arguments" :: "this" :: names ([⟨x, true, false⟩, ⟨y, true, false⟩] :: scs)).Nodup)
     {ek : Expr} {fk : σ → Option Int} (hk : SimPure Δ ([⟨x, true, false⟩, ⟨y, true, false⟩] :: scs) ek fk)
     (toX : α → SVal) (hencX : ∀ a l, (toX a).enc l = Enc.enc a) (hscalX : ∀ a, (toX a).isObj = false)
     (hokX : ∀ a, (toX a).Ok) (setX : σ → α → σ) (hvalX : ∀ s a, Vars.val (setX s a) x = toX a)
@@ -237,7 +239,7 @@ theorem sim_forOfPairs {α β : Type} [Prim α] [Prim β] [DecidableEq α] [Deci
     {body : Stmt} {mb : SM σ ρ Unit}
     (hb : ∀ l ts, Sim (Δ.forOfCtx sa.var l ts) ([⟨x, false, true⟩, ⟨y, false, true⟩] :: scs) body mb
       ([⟨x, false, true⟩, ⟨y, false, true⟩] :: scs) (· = [⟨x, false, true⟩, ⟨y, false, true⟩] :: scs))
-    (hnt : ∀ r : ρ, ¬ Ret.thrown r) :
+    (hnt : ∀ r : ρ, ¬ Ret.thrown r) (hni : ∀ (s : σ) y fs, Vars.val s y ≠ .inst fs) :
     Sim Δ scs (.forOf (some .const) (.array [some (.ident (VarNames.name x)), some (.ident (VarNames.name y))] none)
         (.index (.ident (VarNames.name sa.var)) ek) body)
       (SM.bind (SM.lift fun s => (fk s).bind (rowKey (get s))) fun k =>
@@ -267,7 +269,7 @@ theorem sim_forOfPairs {α β : Type} [Prim α] [Prim β] [DecidableEq α] [Deci
   generalize hst₁ : ({ st₀ with envs := st₀.envs.push (blockRec
     (([⟨x, true, false⟩, ⟨y, true, false⟩] : Scope ν).map (bindingOf L₀ s₀)) E) } : State) = st₁ at hrT
   have hnxy : VarNames.name x ≠ VarNames.name y := by
-    have := (nodup_cons_scope hnd).2.1; simpa using this
+    have := (nodup_cons_scope (nodup_drop_this hnd)).2.1; simpa using this
   have hxy : x ≠ y := fun e => hnxy (congrArg _ e)
   have hbn : (Pattern.array [some (.ident (VarNames.name x)), some (.ident (VarNames.name y))] none).boundNames =
       [VarNames.name x, VarNames.name y] := by
@@ -312,11 +314,11 @@ theorem sim_forOfPairs {α β : Type} [Prim α] [Prim β] [DecidableEq α] [Deci
     obtain ⟨vs, hd⟩ := hGd l hl; exact lt_of_obj? hd
   have hxsa : sa.var ≠ x := by
     intro e
-    have := (nodup_cons_scope hnd).2.2.1 ⟨x, true, false⟩ (by simp)
+    have := (nodup_cons_scope (nodup_drop_this hnd)).2.2.1 ⟨x, true, false⟩ (by simp)
     exact this (List.mem_map.2 ⟨sa, hsa, by rw [e]⟩)
   have hysa : sa.var ≠ y := by
     intro e
-    have := (nodup_cons_scope hnd).2.2.1 ⟨y, true, false⟩ (by simp)
+    have := (nodup_cons_scope (nodup_drop_this hnd)).2.2.1 ⟨y, true, false⟩ (by simp)
     exact this (List.mem_map.2 ⟨sa, hsa, by rw [e]⟩)
   have hit_kind : ∀ j, ∀ n, (arrayIterator Δ.realm.intrinsics.arrayIteratorPrototype m j).kind ≠ .array n true :=
     fun _ _ h => by simp [arrayIterator] at h
@@ -350,6 +352,8 @@ theorem sim_forOfPairs {α β : Type} [Prim α] [Prim β] [DecidableEq α] [Deci
     intro st st' s L hr hw he hs hi hg hobj ⟨j, hiter⟩ hh
     refine hr.setOther hw he hs hi hg hobj (fun x hx ho => (hr.holds hx rfl ho).ne_of_kind ho hiter (hit_kind j) (hit_kind' j) (hit_kind'' j))
       (fun p hp e => by have := htmp₀ p hp; rw [hrit] at e; lomega) (by rw [hrit]; exact hst₀) (fun fs e => ?_)
+      (fun r hr' => absurd (hr.recv r hr').2.1.choose_spec (hni s r _))
+      (fun x _ hm => by simp [SVal.fieldLocs.eq_def, hni s x] at hm)
       (fun o e => by rw [hiter] at e; cases e; exact hit_kind j) hh
     rw [hiter] at e; cases e
   have hG₂ : ∀ l ∈ G, st₂.obj? l = st₁.obj? l := fun l hl => by
@@ -393,7 +397,7 @@ theorem sim_forOfPairs {α β : Type} [Prim α] [Prim β] [DecidableEq α] [Deci
       rw [hobj' l (Nat.lt_trans (hGlt l hl) h1lt) (by rw [hrit]; exact Nat.ne_of_lt (hGlt l hl))]; exact hG l hl
     have hint' : st'.intrinsics = st₁.intrinsics := hr'.realm.intrinsics.trans hint₁.symm
     -- the record of the iteration and the pair's destructuring
-    have hndI : ("arguments" :: names ([⟨x, false, false⟩, ⟨y, false, false⟩] :: scs)).Nodup := hnd
+    have hndI : ("arguments" :: "this" :: names ([⟨x, false, false⟩, ⟨y, false, false⟩] :: scs)).Nodup := hnd
     have hrI := hr'.push [⟨x, false, false⟩, ⟨y, false, false⟩] (by simp) hndI
     have hdeclI : run (forIn [VarNames.name x, VarNames.name y] PUnit.unit fun z _ => do
         declare st'.envs.size z false none
@@ -453,7 +457,7 @@ theorem sim_forOfPairs {α β : Type} [Prim α] [Prim β] [DecidableEq α] [Deci
         refine ⟨?_, hr''.unwritten hLive hsaO hnw (hGin _ hqG)⟩
         rw [hobj'' _ (Nat.lt_trans (hGlt _ hqG) hs'1), hG' _ hqG]; exact hqo
     have hrB := hr''.toForOfRow (x := sa.var) (ts := ts) (fun q hq => ⟨(hts q hq).1, fun y' a b c => ((hts q hq).2 y' a b c).1⟩)
-      (fun q hq y' a b c => ((hts q hq).2 y' a b c).2)
+      (fun q hq y' a b c => ((hts q hq).2 y' a b c).2) hni
     rw [hL] at hrB
     have hns : mb (set s row₀[j]) ≠ .stuck := by
       intro e

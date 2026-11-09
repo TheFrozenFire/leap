@@ -334,7 +334,8 @@ theorem evalP_extends {s s' : State} (hx : Extends s s') {env : EnvLoc} :
       obtain ⟨r, hb, x, hx', y, hy, hv⟩ := h
       exact ⟨r, mathBuiltin_extends hx hb, x, evalP_extends hx _ hx', y, evalP_extends hx _ hy, hv⟩
     · cases h
-  | .template _ _, v, h | .this, v, h | .array _, v, h | .object _, v, h | .function _, v, h
+  | .this, v, h => by simp only [evalP] at h ⊢; exact thisValueP_envs hx.env h
+  | .template _ _, v, h | .array _, v, h | .object _, v, h | .function _, v, h
   | .class _ _, v, h | .assign _ _ _, v, h | .update _ _ _, v, h
   | .superMember _, v, h | .superIndex _, v, h | .optionalChain _ _, v, h
   | .new _ _, v, h | .superCall _, v, h | .seq _ _, v, h | .yield _, v, h | .yieldStar _, v, h
@@ -465,7 +466,7 @@ section stmts
 
 variable {ρ : Type} [Ret ρ]
 
-theorem SVal.ok_of_obj {v : SVal} (h : v.isObj = true) : v.Ok := by
+theorem SVal.ok_of_obj {v : SVal} (h : v.isObj = true) (hni : ∀ fs, v ≠ .inst fs) : v.Ok := by
   cases v <;> simp_all [SVal.isObj, SVal.Ok]
 
 /-- The locations `L` with `x` at `l`. -/
@@ -506,21 +507,32 @@ theorem sim_declObj {α : Type} [Shape α] [DecidableEq ν] {kind : DeclKind} (h
           updL L sl.var l sl.var ∈ Δ.pins.map Prod.snd) ∧
         (∀ y, Live (sc :: scs) y → (Vars.val s y).isObj = true → (sl.var ∈ Δ.writable ∨ y ∈ Δ.writable) →
           L y ≠ updL L sl.var l sl.var) ∧
-        (sl.var ∈ Δ.writable → ∀ p ∈ Δ.temps, updL L sl.var l sl.var ≠ p.1) := by
+        (sl.var ∈ Δ.writable → ∀ p ∈ Δ.temps, updL L sl.var l sl.var ≠ p.1) ∧
+        (∀ r, Δ.recv = some r → L r ≠ updL L sl.var l sl.var) ∧
+        (∀ y, LiveR Δ (sc :: scs) y → updL L sl.var l sl.var ∉ (Vars.val s y).fieldLocs st1 (L y)) := by
     intro _
     rw [hLx, hval]
     rcases hfrom with hfr | ⟨hw, z, hz, hoz, hzw, rfl⟩
-    · refine ⟨hd, by have := hr.realm.objs_size; omega, fun _ => .inl (by omega), .inl (by omega), ?_, ?_⟩
+    · refine ⟨hd, by have := hr.realm.objs_size; omega, fun _ => .inl (by omega), .inl (by omega), ?_, ?_, ?_, ?_⟩
       · intro y hy hoy _ e
         exact absurd e (Nat.ne_of_lt (Nat.lt_of_lt_of_le ((hr.objs y hy hoy).1.lt hoy) hfr))
       · intro _ p hp e
         exact absurd e.symm (Nat.ne_of_lt (Nat.lt_of_lt_of_le (lt_of_obj? (hr.temps p hp).1) hfr))
+      · intro r hrr e
+        have := (hr.recv r hrr).2.2.2.1.lt (isObj_of_inst (hr.recv r hrr).2.1)
+        lomega
+      · intro y hy hm
+        rw [hr.fieldLocs_eq hx1.obj hy] at hm
+        have := hr.fieldLocs_lt hy hm
+        lomega
     · obtain ⟨-, hrl, -, horig⟩ := hr1.objs z hz hoz
-      refine ⟨hd, hrl, fun hx => absurd hx (hweak hw), horig, ?_, fun hx => absurd hx (hweak hw)⟩
-      intro y hy hoy hwy
-      rcases hwy with hwx | hwy
-      · exact absurd hwx (hweak hw)
-      · exact hr1.distinct y z hy hz hoy hoz (fun e => hzw (e ▸ hwy)) (.inl hwy)
+      refine ⟨hd, hrl, fun hx => absurd hx (hweak hw), horig, ?_, fun hx => absurd hx (hweak hw),
+        fun r hrr e => (hr1.recv r hrr).2.2.2.2.2.2.1 z hz hoz e.symm, fun y hy hm => ?_⟩
+      · intro y hy hoy hwy
+        rcases hwy with hwx | hwy
+        · exact absurd hwx (hweak hw)
+        · exact hr1.distinct y z hy hz hoy hoz (fun e => hzw (e ▸ hwy)) (.inl hwy)
+      · exact (hr1.inner y hy _ hm).2.2.1 z (.inl hz) hoz rfl
   have hnest : (Vars.val (upd s a) sl.var).isObj = true →
       NestNew Δ L (sc :: scs) s st1 sl.var (Vars.val (upd s a) sl.var) (updL L sl.var l sl.var) := by
     intro _
@@ -535,7 +547,7 @@ theorem sim_declObj {α : Type} [Shape α] [DecidableEq ν] {kind : DeclKind} (h
       exact ((hr.nest y hy).1 _ hm).2.2 z hz hoz hyz (.inl hyw) |>.1 rfl
   obtain ⟨r, hrE, hlk, hr'⟩ := hr1.declareAt (L' := updL L sl.var l) hsl hun (hother s a) (hrand s a) hL'
     (by rw [hLx, SVal.enc_obj hobj']; exact hd.lt (Shape.obj a))
-    (SVal.ok_of_obj hobj') hprem hnest (.inl hpin)
+    (SVal.ok_of_obj hobj' (by rw [hval]; exact Shape.noInst a)) (by rw [hval]; exact Shape.noInst a) hprem hnest (.inl hpin)
   rw [SVal.enc_obj hobj', hLx] at hr'
   exact bindPattern_ident hrE hlk (evalDecls_nil ⟨_, hr'⟩)
 
@@ -632,8 +644,10 @@ theorem eff_field {α β : Type} [Record α] [Enc β] {sl : Slot ν} (hsl : sl �
       | object m => exact absurd h (hprim b m)
       | _ => simp [Property.Valid, Value.Valid]
     · exact (hr.world.cells.objs _ _ hd).props _ hm
-  have hr' := hr.writeObj ⟨sl, hsl, rfl, hinit⟩ hwr (by rw [hget]; rfl) hwf (s' := set s (setF (get s) b))
-    (by rw [hval]; rfl) (by rw [hval]; simp [SVal.Holds, lt_of_obj? hd]) (by rw [hval]; trivial) (hother s _) (hrand s _)
+  have hr' := hr.writeObj ⟨sl, hsl, rfl, hinit⟩ hwr (by rw [hget]; rfl) hwf (by simp [protoOf, hd, recordObject])
+    (s' := set s (setF (get s) b))
+    (by rw [hval]; rfl) (by rw [hval]; simp [SVal.Holds, lt_of_obj? hd]) (by rw [hval]; trivial)
+    (by rw [hget]; intro _ e; cases e) (by rw [hval]; intro _ e; cases e) (hother s _) (hrand s _)
     (fun y _ rs hrs => absurd hrs (hnorecs s y rs)) (fun _ _ => by rw [hget]; rfl) (fun _ _ => by rw [hval]; rfl)
   refine evalExpr_assign_record (encode := Record.fields) (x := get s) (y := setF (get s) b)
     (by simpa [evalPure] using hl) (by rw [evalPure_eq_evalP e hpe]; exact ev) hd hold (hrep _ _) ⟨_, ?_, L, hr'⟩
@@ -809,7 +823,7 @@ theorem callPost_obj {α : Type} [Shape α] {st st1 realm st' : State} {ps : Lis
     World st' ∧ Extends st1 st' ∧ st'.host = st1.host ∧ ∃ l, v = .object l ∧ (Shape.toS a).Holds st' l ∧
       ObjFrom Δ L scs s st weak l := by
   obtain ⟨⟨l, hv, hd, hl⟩, hw, -, hk, -, hh⟩ := h
-  refine ⟨hw, KeepsBut.extends_nil (by simpa using hk), hh, l, hv, hd, ?_⟩
+  refine ⟨hw, KeepsBut.extends_nil (by simpa [ownedLocs] using hk), hh, l, hv, hd, ?_⟩
   rcases hl with hl | hl
   · exact .inl (Nat.le_trans hx hl)
   · exact hps l hl
@@ -819,6 +833,6 @@ theorem callPost_scalar {ρ : Type} [Enc ρ] {st1 realm st' : State} {r : ρ} {v
     {host : HostState} (h : (CallPost st1 realm [] (fun v _ => v = Enc.enc r ∧ Enc.ok r) False host).ok v st') :
     v = Enc.enc r ∧ Enc.ok r ∧ World st' ∧ Extends st1 st' ∧ st'.host = host := by
   obtain ⟨⟨hv, ho⟩, hw, -, hk, -, hh⟩ := h
-  exact ⟨hv, ho, hw, KeepsBut.extends_nil (by simpa using hk), hh⟩
+  exact ⟨hv, ho, hw, KeepsBut.extends_nil (by simpa [ownedLocs] using hk), hh⟩
 
 end JS.Shallow

@@ -316,8 +316,41 @@ theorem sim_return_null :
   exact evalStmt_labeled (evalLabeled_return (Total.of_converges
     (evalP_converges .null (v := .null) rfl) ⟨L, scs, rfl, hr, rfl, trivial⟩))
 
-/-- `if (c) t else e`. -/
-theorem sim_if {c : Expr} {f : σ → Option Bool} (hc : SimPure Δ scs c f) {t e : Stmt} {mt me : SM σ ρ Unit}
+/-- A condition simulates `f`: from a represented state the deep expression evaluates to a value
+whose truthiness is the shallow value, in a state that represents the same shallow state. -/
+def SimC (Δ : Fn ν) (scs : List (Scope ν)) (c : Expr) (f : σ → Option Bool) : Prop :=
+  ∀ L E es s st b, RepL Δ L (E :: es) scs s st → f s = some b →
+    Total (evalExpr · E c) ⟨fun v st' => toBoolean v = b ∧ RepL Δ L (E :: es) scs s st', fun _ _ => False⟩ st
+
+omit [Ret ρ] in
+/-- A Boolean expression without effects is a condition. -/
+theorem cond_pure {c : Expr} {f : σ → Option Bool} (h : SimPure Δ scs c f) : SimC Δ scs c f := by
+  intro L E es s st b hr hf
+  obtain ⟨ev, -⟩ := h L E es s st b hr hf
+  exact Total.of_converges (evalP_converges c ev) ⟨by cases b <;> rfl, hr⟩
+
+omit [Ret ρ] in
+/-- A number tested by its truthiness. -/
+theorem cond_truthyN {c : Expr} {f : σ → Option Number} (h : SimPure Δ scs c f) :
+    SimC Δ scs c (fun s => (f s).map truthyN) := by
+  intro L E es s st b hr hf
+  simp only [Option.map_eq_some_iff] at hf
+  obtain ⟨n, hn, rfl⟩ := hf
+  obtain ⟨ev, -⟩ := h L E es s st n hr hn
+  exact Total.of_converges (evalP_converges c ev) ⟨rfl, hr⟩
+
+omit [Ret ρ] in
+/-- `!a` tested as a condition. -/
+theorem cond_not {a : Expr} {fa : σ → Option Bool} (ha : SimC Δ scs a fa) :
+    SimC Δ scs (.unary .not a) (fun s => (fa s).map (!·)) := by
+  intro L E es s st c hr hf
+  simp only [Option.map_eq_some_iff] at hf
+  obtain ⟨x, hx, rfl⟩ := hf
+  refine Total.of_succ (Total.bind (Total.mono (ha L E es s st x hr hx) (fun v st₁ ⟨hv, hr₁⟩ => ?_) (fun _ _ h => h)))
+  exact Total.of_forall (o := (.ok (.bool !(toBoolean v)), st₁)) (fun _ => by simp [unaryOp]) ⟨by rw [← hv]; rfl, hr₁⟩
+
+/-- `if (c) t else e` with a condition that may call functions or test truthiness. -/
+theorem sim_ifC {c : Expr} {f : σ → Option Bool} (hc : SimC Δ scs c f) {t e : Stmt} {mt me : SM σ ρ Unit}
     {scsN : List (Scope ν)} {A : List (Scope ν) → Prop} (ht : Sim Δ scs t mt scsN A) (he : Sim Δ scs e me scsN A) :
     Sim Δ scs (.if c t (some e)) (SM.ite (SM.lift f) mt me) scsN A := by
   intro E es s σ' hr hns
@@ -325,19 +358,21 @@ theorem sim_if {c : Expr} {f : σ → Option Bool} (hc : SimPure Δ scs c f) {t 
   cases hf : f s with
   | none => simp [SM.ite, SM.bind, SM.lift, hf] at hns
   | some b =>
-    obtain ⟨ev, -⟩ := hc L E es s σ' b hrL hf
     have hm : SM.ite (SM.lift f) mt me s = if b then mt s else me s := by
       simp only [SM.ite, SM.bind, SM.lift, hf]; cases b <;> rfl
     rw [hm] at hns ⊢
-    refine evalStmt_labeled (evalLabeled_if (Total.of_converges (evalP_converges c ev) ?_))
+    refine evalStmt_labeled (evalLabeled_if (Total.mono (hc L E es s σ' b hrL hf)
+      (fun v σ' ⟨hv, hrL⟩ => ?_) (fun _ _ h => h.elim)))
+    dsimp only
+    rw [hv]
     cases b
-    · simp only [Enc.enc, toBoolean, Bool.false_eq_true, ↓reduceIte] at hns ⊢
+    · simp only [Bool.false_eq_true, ↓reduceIte] at hns ⊢
       exact he E es s σ' ⟨L, hrL⟩ hns
-    · simp only [Enc.enc, toBoolean, ↓reduceIte] at hns ⊢
+    · simp only [↓reduceIte] at hns ⊢
       exact ht E es s σ' ⟨L, hrL⟩ hns
 
-/-- `if (c) t`. -/
-theorem sim_if_then {c : Expr} {f : σ → Option Bool} (hc : SimPure Δ scs c f) {t : Stmt} {mt : SM σ ρ Unit}
+/-- `if (c) t` with a condition that may call functions or test truthiness. -/
+theorem sim_if_thenC {c : Expr} {f : σ → Option Bool} (hc : SimC Δ scs c f) {t : Stmt} {mt : SM σ ρ Unit}
     {A : List (Scope ν) → Prop} (ht : Sim Δ scs t mt scs A) :
     Sim Δ scs (.if c t none) (SM.ite (SM.lift f) mt SM.skip) scs A := by
   intro E es s σ' hr hns
@@ -345,16 +380,30 @@ theorem sim_if_then {c : Expr} {f : σ → Option Bool} (hc : SimPure Δ scs c f
   cases hf : f s with
   | none => simp [SM.ite, SM.bind, SM.lift, hf] at hns
   | some b =>
-    obtain ⟨ev, -⟩ := hc L E es s σ' b hrL hf
     have hm : SM.ite (SM.lift f) mt SM.skip s = if b then mt s else .ok () s := by
       simp only [SM.ite, SM.bind, SM.lift, hf]; cases b <;> rfl
     rw [hm] at hns ⊢
-    refine evalStmt_labeled (evalLabeled_if (Total.of_converges (evalP_converges c ev) ?_))
+    refine evalStmt_labeled (evalLabeled_if (Total.mono (hc L E es s σ' b hrL hf)
+      (fun v σ' ⟨hv, hrL⟩ => ?_) (fun _ _ h => h.elim)))
+    dsimp only
+    rw [hv]
     cases b
-    · simp only [Enc.enc, toBoolean, Bool.false_eq_true, ↓reduceIte, outPost]
+    · simp only [Bool.false_eq_true, ↓reduceIte, outPost]
       exact ⟨L, hrL⟩
-    · simp only [Enc.enc, toBoolean, ↓reduceIte] at hns ⊢
+    · simp only [↓reduceIte] at hns ⊢
       exact ht E es s σ' ⟨L, hrL⟩ hns
+
+/-- `if (c) t else e`. -/
+theorem sim_if {c : Expr} {f : σ → Option Bool} (hc : SimPure Δ scs c f) {t e : Stmt} {mt me : SM σ ρ Unit}
+    {scsN : List (Scope ν)} {A : List (Scope ν) → Prop} (ht : Sim Δ scs t mt scsN A) (he : Sim Δ scs e me scsN A) :
+    Sim Δ scs (.if c t (some e)) (SM.ite (SM.lift f) mt me) scsN A :=
+  sim_ifC (cond_pure hc) ht he
+
+/-- `if (c) t`. -/
+theorem sim_if_then {c : Expr} {f : σ → Option Bool} (hc : SimPure Δ scs c f) {t : Stmt} {mt : SM σ ρ Unit}
+    {A : List (Scope ν) → Prop} (ht : Sim Δ scs t mt scs A) :
+    Sim Δ scs (.if c t none) (SM.ite (SM.lift f) mt SM.skip) scs A :=
+  sim_if_thenC (cond_pure hc) ht
 
 /-! ## Statement lists -/
 
@@ -432,14 +481,14 @@ omit [DecidableEq ν] in
 theorem sim_block {body : List Stmt} (sc : Scope ν)
     (hlex : lexicalNames body = sc.map fun sl => (VarNames.name sl.var, sl.mutable))
     (hfun : functionDecls body = []) (hun : ∀ sl ∈ sc, sl.init = false)
-    (hnd : ("arguments" :: names (sc :: scs)).Nodup) {m : SM σ ρ Unit} {scN : Scope ν}
+    (hnd : ("arguments" :: "this" :: names (sc :: scs)).Nodup) {m : SM σ ρ Unit} {scN : Scope ν}
     (h : Sims Δ (sc :: scs) body m (scN :: scs) (fun x => ∃ sc', x = sc' :: scs)) :
     Sim Δ scs (.block body) m scs (· = scs) := by
   intro E es s σ' ⟨L, hr⟩ hns
   have hpush := hr.push sc hun hnd
   have hnd' : ((lexicalNames body).map Prod.fst).Nodup := by
     rw [hlex, List.map_map]
-    exact (nodup_cons_scope hnd).2.1
+    exact (nodup_cons_scope (nodup_drop_this hnd)).2.1
   apply evalStmt_labeled
   apply Total.of_succ
   conv => enter [1, k]; simp only [evalLabeled, instantiateLexical, hfun, List.forIn_nil, bind_pure,
@@ -530,7 +579,7 @@ section loops
 variable {σ ν ρ : Type} [VarNames ν] [Vars σ ν] [Ret ρ] {Δ : Fn ν} {scs : List (Scope ν)}
 
 /-- `while (c) b` with the measure `μ`. -/
-theorem sim_while {c : Expr} {f : σ → Option Bool} (hc : SimPure Δ scs c f) {body : Stmt}
+theorem sim_whileC {c : Expr} {f : σ → Option Bool} (hc : SimC Δ scs c f) {body : Stmt}
     {mb : SM σ ρ Unit} (hb : Sim Δ scs body mb scs (· = scs)) (μ : σ → Nat) :
     Sim Δ scs (.while c body) (SM.whileLoop [] μ (SM.lift f) mb) scs (· = scs) := by
   intro E es s₀ σ₀ hr₀ hns₀
@@ -545,14 +594,15 @@ theorem sim_while {c : Expr} {f : σ → Option Bool} (hc : SimPure Δ scs c f) 
   cases hf : f s with
   | none => simp [SM.lift, hf] at hR'; exact absurd hR'.symm hns₀
   | some b =>
-    obtain ⟨ev, -⟩ := hc L E es s st b hr hf
-    refine Total.of_converges (evalP_converges c ev) ?_
+    refine Total.mono (hc L E es s st b hr hf) (fun v st ⟨hv, hr⟩ => ?_) (fun _ _ h => h.elim)
+    dsimp only
+    rw [hv]
     simp only [SM.lift, hf] at hR'
     cases b
-    · simp only [Enc.enc, toBoolean] at hR' ⊢
+    · simp only at hR'
       show (outPost Δ (E :: es) scs (· = scs) R).normal st
       rw [← hR']; exact ⟨L, hr⟩
-    · simp only [Enc.enc, toBoolean] at hR' ⊢
+    · simp only at hR'
       have hnb : mb s ≠ .stuck := by
         intro e; rw [e] at hR'; exact hns₀ (by simp [SM.afterBody] at hR'; exact hR'.symm)
       refine Total.mono (hb E es s st ⟨L, hr⟩ hnb) (fun cpl st' hcpl => ?_) (fun v st' hv => ?_)
@@ -620,6 +670,12 @@ theorem sim_while {c : Expr} {f : σ → Option Bool} (hc : SimPure Δ scs c f) 
           show Q.throw _ st'
           simp only [Q, ← hR', outPost]; exact hv
         · exact absurd hm hnb
+
+/-- `while (c) b` with the measure `μ`. -/
+theorem sim_while {c : Expr} {f : σ → Option Bool} (hc : SimPure Δ scs c f) {body : Stmt}
+    {mb : SM σ ρ Unit} (hb : Sim Δ scs body mb scs (· = scs)) (μ : σ → Nat) :
+    Sim Δ scs (.while c body) (SM.whileLoop [] μ (SM.lift f) mb) scs (· = scs) :=
+  sim_whileC (cond_pure hc) hb μ
 
 end loops
 

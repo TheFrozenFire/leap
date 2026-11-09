@@ -21,9 +21,8 @@ A function-typed parameter is a variable of value `SVal.fn`, pinned to a closure
 its model from the call's state (`cbName_var`); `simE_callback` calls it, `argsK_cb` passes a
 callback to a module function, and `simObj_filter`, `simObj_map`, `simE_arrSome`, `simE_arrEvery`,
 `simE_arrFind`, `simE_arrFindIndex`, `simE_arrReduce`, `simE_arrIncludes` and `simE_arrIndexOf` call the
-methods of arrays. `SimCond` is a condition whose evaluation may call callbacks or test the
-truthiness of a number, with `sim_ifC` and `sim_if_thenC`; `sim_throw` is a `throw`, which the
-models leave the fragment at. A function may return a pair of arrays as a new two-element array
+methods of arrays. `cond_eff` is a condition that may call callbacks; `sim_throw` is a `throw`,
+which the models leave the fragment at. A function may return a pair of arrays as a new two-element array
 of their objects (`sim_return_pair`).
 -/
 
@@ -103,7 +102,7 @@ variable {σ ν ρ : Type} [VarNames ν] [Vars σ ν] [Ret ρ]
 /-- The fixed parts of a call of the arrow function `cl` from `s`, which is its own realm: the
 body keeps every cell of the caller's state and writes no object of it. -/
 def arrowCtx (s : State) (cl : Closure) : Fn ν :=
-  ⟨s, s, s.envs.size, cl.env, ⟨none, none, .undefined⟩, 0, [], [], [], [], true⟩
+  ⟨s, s, s.envs.size, cl.env, ⟨none, none, .undefined⟩, 0, [], [], [], [], true, none, []⟩
 
 theorem paramBindings_valid {s : State} {params : Scope ν} {L : ν → Loc} {s₀ : σ} {args : List Value}
     (hscalar : ∀ sl ∈ params, (Vars.val s₀ sl.var).isObj = false)
@@ -125,7 +124,7 @@ theorem link_arrow {s : State} {l : Loc} {o : Obj} {cl : Closure} {body : List S
     (hc : ArrowFunction cl (params.map fun sl => VarNames.name sl.var) body)
     (hlex : lexicalNames body = lex.map fun sl => (VarNames.name sl.var, sl.mutable))
     (hlinit : ∀ sl ∈ lex, sl.init = false)
-    (hnd : ("arguments" :: names [params ++ lex]).Nodup)
+    (hnd : ("arguments" :: "this" :: names [params ++ lex]).Nodup)
     (L : ν → Loc) (s₀ : σ)
     (hscalar : ∀ sl ∈ params, (Vars.val s₀ sl.var).isObj = false)
     (hoks : ∀ sl ∈ params, (Vars.val s₀ sl.var).Ok)
@@ -160,7 +159,8 @@ theorem link_arrow {s : State} {l : Loc} {o : Obj} {cl : Closure} {body : List S
   have hr : RepL Δ L [Δ.fenv] [params ++ lex] s₀ { s with envs := s.envs.push R } := by
     refine ⟨hw, hw', Extends.pushEnv R, KeepsBut.of_extends (Extends.pushEnv R), Extends.refl s, Nat.le_refl _,
       hw.closure_env ho hk, .fn (by rw [← hrec]; exact env?_top), hnd, ?_, ?_, ?_, (fun p hp => by cases hp),
-      (fun p hp => by cases hp), ?_, hhost.congr rfl⟩
+      (fun p hp => by cases hp), ?_, fun r hr => by simp [Δ, arrowCtx] at hr, ?_,
+      fun p hp => by simp [Δ, arrowCtx] at hp, hhost.congr rfl⟩
     · intro x hx
       obtain ⟨sl, hsl, rfl⟩ := hlive x hx
       exact hoks sl hsl
@@ -173,6 +173,11 @@ theorem link_arrow {s : State} {l : Loc} {o : Obj} {cl : Closure} {body : List S
       obtain ⟨sl, hsl, rfl⟩ := hlive x hx
       rw [SVal.inner_of_not_obj (hscalar sl hsl)]
       exact ⟨fun m hm => (by cases hm), fun _ => by simp⟩
+    · rintro x (hx | hx) m hm
+      · obtain ⟨sl, hsl, rfl⟩ := hlive x hx
+        have := hscalar sl hsl
+        cases hv : Vars.val s₀ sl.var <;> simp_all [SVal.isObj, SVal.fieldLocs]
+      · simp [Δ, arrowCtx] at hx
   refine Total.mono (hbody Δ.fenv [] s₀ _ ⟨L, hr⟩ hns) (fun cpl st' hcpl => ?_) (fun v st' hv => ?_)
   · revert hq hcpl
     cases m s₀ with
@@ -202,7 +207,7 @@ theorem Callback.of_arrow {α β : Type} [Args α] [Prim β] [Ret β] {st₀ : S
     (hc : ArrowFunction cl (params.map fun sl => VarNames.name sl.var) body)
     (hlex : lexicalNames body = lex.map fun sl => (VarNames.name sl.var, sl.mutable))
     (hlinit : ∀ sl ∈ lex, sl.init = false)
-    (hnd : ("arguments" :: names [params ++ lex]).Nodup)
+    (hnd : ("arguments" :: "this" :: names [params ++ lex]).Nodup)
     (init : α → σ) (mdl : α → β) (hnr : ∀ s : σ, Vars.rand s = none)
     (hscalar : ∀ a, ∀ sl ∈ params, (Vars.val (init a) sl.var).isObj = false)
     (hoks : ∀ a, ∀ sl ∈ params, (Vars.val (init a) sl.var).Ok)
@@ -303,10 +308,10 @@ theorem evalExpr_call_arrayMethod {st : State} {E : EnvLoc} {obj : Expr} {name :
   obtain ⟨f, fo, hf, hfo, hk⟩ := hd.getPropP_method (key := .string (ofString name))
     (name := "Array.prototype." ++ name) hw (by
       simp only [arrayMethodNames, List.mem_cons, List.not_mem_nil, or_false] at hn
-      rcases hn with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide)
+      rcases hn with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide)
     (by
       simp only [arrayMethodNames, List.mem_cons, List.not_mem_nil, or_false] at hn
-      rcases hn with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide)
+      rcases hn with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide)
     (fun o ho => by
       obtain ⟨am, ham, hm⟩ := hw.realm.arrayMethods
       rw [ham] at ho; cases ho; exact hm name hn)
@@ -698,87 +703,12 @@ theorem simE_not {c : Expr} {m : σ → Option (Bool × σ)} (h : SimE Δ scs c 
 
 /-! ### Conditions -/
 
-/-- A condition: the deep expression evaluates, in a state the scopes represent with the same
-shallow state, to a value whose truthiness is the shallow condition. -/
-def SimCond (Δ : Fn ν) (scs : List (Scope ν)) (c : Expr) (f : σ → Option Bool) : Prop :=
-  ∀ L E es s st b, RepL Δ L (E :: es) scs s st → f s = some b →
-    Total (evalExpr · E c) ⟨fun v st' => toBoolean v = b ∧ RepL Δ L (E :: es) scs s st', fun _ _ => False⟩ st
-
-theorem cond_pure {c : Expr} {f : σ → Option Bool} (h : SimPure Δ scs c f) : SimCond Δ scs c f := by
-  intro L E es s st b hr hb
-  exact Total.of_converges (evalP_converges c (h L E es s st b hr hb).1) ⟨by simp [Enc.enc, toBoolean], hr⟩
-
-/-- The truthiness of a number. -/
-theorem cond_truthyN {c : Expr} {f : σ → Option Number} (h : SimPure Δ scs c f) :
-    SimCond Δ scs c (fun s => (f s).map truthyN) := by
-  intro L E es s st b hr hb
-  simp only [Option.map_eq_some_iff] at hb
-  obtain ⟨n, hn, rfl⟩ := hb
-  exact Total.of_converges (evalP_converges c (h L E es s st n hr hn).1) ⟨by simp [Enc.enc, toBoolean, truthyN], hr⟩
-
 /-- A Boolean expression with effects that keep the shallow state, such as a callback call. -/
 theorem cond_eff {c : Expr} {f : σ → Option Bool} (h : SimE Δ scs c (fun s => (f s).map fun b => (b, s))) :
-    SimCond Δ scs c f := by
+    SimC Δ scs c f := by
   intro L E es s st b hr hb
   exact Total.mono (h L E es s st b s hr (by simp [hb])) (fun v st' ⟨hv, _, hr'⟩ => ⟨by simp [hv, Enc.enc, toBoolean], hr'⟩)
     (fun _ _ h => h)
-
-theorem cond_not {c : Expr} {f : σ → Option Bool} (h : SimCond Δ scs c f) :
-    SimCond Δ scs (.unary .not c) (fun s => (f s).map (!·)) := by
-  intro L E es s st b hr hb
-  simp only [Option.map_eq_some_iff] at hb
-  obtain ⟨a, ha, rfl⟩ := hb
-  apply Total.of_succ
-  simp only [evalExpr]
-  refine Total.bind (Total.mono (h L E es s st a hr ha) (fun v st' ⟨hv, hr'⟩ => ?_) (fun _ _ h => h))
-  show Total (fun k => unaryOp (callFunction k) .not v) _ _
-  simp only [unaryOp]
-  exact Total.pure ⟨by show toBoolean (.bool (!(toBoolean v))) = !a; rw [hv]; rfl, hr'⟩
-
-/-- `if (c) t else e` with a condition that may call callbacks. -/
-theorem sim_ifC {ρ : Type} [Ret ρ] {c : Expr} {f : σ → Option Bool} (hc : SimCond Δ scs c f) {t e : Stmt}
-    {mt me : SM σ ρ Unit} {scsN : List (Scope ν)} {A : List (Scope ν) → Prop} (ht : Sim Δ scs t mt scsN A)
-    (he : Sim Δ scs e me scsN A) :
-    Sim Δ scs (.if c t (some e)) (SM.ite (SM.lift f) mt me) scsN A := by
-  intro E es s σ' hr hns
-  obtain ⟨L, hrL⟩ := hr
-  cases hf : f s with
-  | none => simp [SM.ite, SM.bind, SM.lift, hf] at hns
-  | some b =>
-    have hm : SM.ite (SM.lift f) mt me s = if b then mt s else me s := by
-      simp only [SM.ite, SM.bind, SM.lift, hf]; cases b <;> rfl
-    rw [hm] at hns ⊢
-    refine evalStmt_labeled (evalLabeled_if (Total.mono (hc L E es s σ' b hrL hf) (fun v st' ⟨hv, hr'⟩ => ?_)
-      (fun _ _ h => h.elim)))
-    dsimp only
-    rw [hv]
-    cases b
-    · simp only [Bool.false_eq_true, ↓reduceIte] at hns ⊢
-      exact he E es s st' ⟨L, hr'⟩ hns
-    · simp only [↓reduceIte] at hns ⊢
-      exact ht E es s st' ⟨L, hr'⟩ hns
-
-/-- `if (c) t` with a condition that may call callbacks. -/
-theorem sim_if_thenC {ρ : Type} [Ret ρ] {c : Expr} {f : σ → Option Bool} (hc : SimCond Δ scs c f) {t : Stmt}
-    {mt : SM σ ρ Unit} {A : List (Scope ν) → Prop} (ht : Sim Δ scs t mt scs A) :
-    Sim Δ scs (.if c t none) (SM.ite (SM.lift f) mt SM.skip) scs A := by
-  intro E es s σ' hr hns
-  obtain ⟨L, hrL⟩ := hr
-  cases hf : f s with
-  | none => simp [SM.ite, SM.bind, SM.lift, hf] at hns
-  | some b =>
-    have hm : SM.ite (SM.lift f) mt SM.skip s = if b then mt s else .ok () s := by
-      simp only [SM.ite, SM.bind, SM.lift, hf]; cases b <;> rfl
-    rw [hm] at hns ⊢
-    refine evalStmt_labeled (evalLabeled_if (Total.mono (hc L E es s σ' b hrL hf) (fun v st' ⟨hv, hr'⟩ => ?_)
-      (fun _ _ h => h.elim)))
-    dsimp only
-    rw [hv]
-    cases b
-    · simp only [Bool.false_eq_true, ↓reduceIte, outPost]
-      exact ⟨L, hr'⟩
-    · simp only [↓reduceIte] at hns ⊢
-      exact ht E es s st' ⟨L, hr'⟩ hns
 
 /-- `throw e` leaves the modelled fragment. -/
 theorem sim_throw {ρ : Type} [Ret ρ] {e : Expr} (A : List (Scope ν) → Prop) :

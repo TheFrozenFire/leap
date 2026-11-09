@@ -19,7 +19,7 @@ open JSString (ofString)
 
 /-- A pair, as a variable's value. -/
 instance Pair.shape {α β : Type} [Prim α] [Prim β] : Shape (α × β) :=
-  ⟨fun p => .arr [Enc.enc p.1, Enc.enc p.2], fun _ => rfl, fun _ _ _ => rfl⟩
+  ⟨fun p => .arr [Enc.enc p.1, Enc.enc p.2], fun _ => rfl, fun _ _ _ => rfl, fun _ _ h => by cases h⟩
 
 variable {σ ν : Type} [VarNames ν] [Vars σ ν]
 
@@ -142,7 +142,7 @@ theorem RepL.bindPair {α β : Type} [Prim α] [Prim β] {E : EnvLoc} {es : List
     cases hr.chain with
     | fn he => exact ⟨_, he⟩
     | blk he _ _ => exact ⟨_, he⟩
-  have hnd := nodup_cons_scope hr.nodup
+  have hnd := nodup_cons_scope hr.nodup'
   have hlk : ∀ sl ∈ sc, sl.init = false → rE.vars.lookup (VarNames.name sl.var) = some ⟨none, sl.mutable⟩ := by
     intro sl hsl hun
     cases hr.chain with

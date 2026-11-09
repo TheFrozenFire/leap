@@ -60,10 +60,10 @@ theorem Total.succ {α : Type} {c : Nat → M α} {Q : Post α} {s : State} (h :
 
 theorem KeepsBut.trans_nil {s s' s'' : State} {owned : List Loc} (h : KeepsBut s s' owned)
     (h' : KeepsBut s' s'' []) : KeepsBut s s'' owned :=
-  h.trans ⟨h'.objs_size, h'.envs_size, fun l hl _ => h'.obj l hl (by simp), h'.env, h'.intrinsics, h'.globalEnv⟩
+  h.trans ⟨h'.objs_size, h'.envs_size, fun l hl _ => h'.obj l hl (by simp), h'.env, h'.intrinsics, h'.globalEnv, h'.proto⟩
 
 theorem KeepsBut.nil_owned {s s' : State} {owned : List Loc} (h : KeepsBut s s' []) : KeepsBut s s' owned :=
-  ⟨h.objs_size, h.envs_size, fun l hl _ => h.obj l hl (by simp), h.env, h.intrinsics, h.globalEnv⟩
+  ⟨h.objs_size, h.envs_size, fun l hl _ => h.obj l hl (by simp), h.env, h.intrinsics, h.globalEnv, h.proto⟩
 
 /-- A later world that keeps every cell of the state and its host. -/
 structure ExtendsH (s s' : State) : Prop extends Extends s s' where

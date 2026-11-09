@@ -63,9 +63,15 @@ theorem RepL.redraw {L : ν → Loc} {Es : List EnvLoc} {s s' : σ} {st st' : St
   have hfun : Vars.val s' = Vars.val s := funext hv
   have hnest : NestOk Δ L scs s' st' := by
     unfold NestOk; rw [hfun]; exact h.nest.of_objs (h.inner_kept hx.kept)
+  have hrecv : RecvOk Δ L scs s' st' := by
+    unfold RecvOk; rw [hfun]; exact h.recvOk_kept fun _ _ hd => hd.kept hx.kept
+  have hinner : InnerOk Δ L scs s' st' := by
+    unfold InnerOk; rw [hfun]; exact h.innerOk_kept hx.obj
+  have hprotos : ProtosOk Δ L scs s' st' := by
+    unfold ProtosOk; rw [hfun]; exact h.protosOk_kept hx.obj
   refine ⟨h.realmWorld, hw, h.realm.trans hx, h.keeps.trans (KeepsBut.of_extends hx), h.realm_s₀, h.fresh,
     h.menv, (h.chain.congr fun sl _ => hv sl.var).extend hx.env, h.nodup, fun x hx' => ?_, fun x hx' ho => ?_,
-    fun x y hx' hy ho1 ho2 => ?_, h.pins, fun p hp => ?_, hnest, hh⟩
+    fun x y hx' hy ho1 ho2 => ?_, h.pins, fun p hp => ?_, hnest, hrecv, hinner, hprotos, hh⟩
   · rw [hv]; exact h.oks x hx'
   · rw [hv] at ho ⊢
     obtain ⟨hd, h1, h3⟩ := h.objs x hx' ho
@@ -97,16 +103,6 @@ theorem simE_random {mo : Loc} (hM : MathEnv Δ.s₀ Δ.menv Δ.realm mo) (hn : 
     show _ = hostOf Δ.s₀.host (Vars.rand (set s (get s).next.2))
     rw [hrand]
     simp [hostOf, Rand.host, Rand.next, hhost]
-
-/-- A Number with effects used as an integer, stuck unless it is a safe integer. -/
-theorem simE_ofNum {e : Expr} {m : σ → Option (Number × σ)} (he : SimE Δ scs e m) :
-    SimE Δ scs e (fun s => (m s).bind fun p => (toIntP p.1).map fun a => (a, p.2)) := by
-  intro L E es s st k s' hr hm
-  simp only [Option.bind_eq_some_iff, Option.map_eq_some_iff, Prod.mk.injEq] at hm
-  obtain ⟨⟨n, s₁⟩, hn, k', hk, rfl, rfl⟩ := hm
-  obtain ⟨h1, h2⟩ := toIntP_spec hk
-  refine Total.mono (he L E es s st n s₁ hr hn) (fun v st' ⟨hv, _, hr'⟩ => ⟨?_, h2, hr'⟩) (fun _ _ h => h)
-  rw [hv]; simp [Enc.enc, h1]
 
 /-- `Math.floor(e)` for an expression `e` with effects. -/
 theorem simE_floor {mo : Loc} (hM : MathEnv Δ.s₀ Δ.menv Δ.realm mo) (hn : "Math" ∉ names scs)

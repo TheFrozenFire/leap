@@ -26,6 +26,9 @@ pub(super) struct WfNonRec {
     pub preds: Vec<PreDef>,
 }
 
+/// WF `replaceRecApps`' cache: each term's result with the last local of the context it was made in.
+type RecCache = rustc_hash::FxHashMap<Expr, (Expr, Option<u32>)>;
+
 impl<C: Core> Elab<C> {
     /// Lean's `varyingVarNames`: the names of the varying parameters, from the type.
     fn varying_var_names(&mut self, perms: &FixedParamPerms, idx: usize, p: &PreDef) -> R<Vec<Name>> {
@@ -422,14 +425,17 @@ impl<C: Core> Elab<C> {
         self.wf_loop(fn_name, fixed, f, e, &mut memo)
     }
 
-    fn wf_loop(&mut self, fn_name: Name, fixed: usize, f: Expr, e: Expr, memo: &mut rustc_hash::FxHashMap<(Expr, Expr), Expr>) -> R<Expr> {
+    fn wf_loop(&mut self, fn_name: Name, fixed: usize, f: Expr, e: Expr, memo: &mut RecCache) -> R<Expr> {
         if !self.mentions_any(e, &[fn_name]) {
             return Ok(e);
         }
-        // Lean's cache holds only within the local context it was made in; locals are unique here, so keying by
-        // `F` and the term is the same.
-        if let Some(&r) = memo.get(&(f, e)) {
-            return Ok(r);
+        // Lean's `RecM` cache: an entry made in a local context holds there and in contexts extending it, the
+        // context named by its last local (`LCtxId`).
+        if let Some(&(r, at)) = memo.get(&e) {
+            let fvars = self.m.ctx_fvars(self.m.lctx());
+            if at.is_none_or(|x| fvars.contains(&x)) {
+                return Ok(r);
+            }
         }
         let r = match self.m.st_ref().get(e) {
             E::Lam(x, bi, d, b) | E::Pi(x, bi, d, b) => {
@@ -510,12 +516,13 @@ impl<C: Core> Elab<C> {
             }
             _ => return err(format!("unexpected occurrence of recursive application {}", self.show(e))),
         };
-        memo.insert((f, e), r);
+        let at = self.m.ctx_fvars(self.m.lctx()).last().copied();
+        memo.insert(e, (r, at));
         Ok(r)
     }
 
     /// `processRec` of WF `replaceRecApps`.
-    fn wf_process_rec(&mut self, fn_name: Name, fixed: usize, f: Expr, e: Expr, memo: &mut rustc_hash::FxHashMap<(Expr, Expr), Expr>) -> R<Expr> {
+    fn wf_process_rec(&mut self, fn_name: Name, fixed: usize, f: Expr, e: Expr, memo: &mut RecCache) -> R<Expr> {
         let (_, args) = self.m.st_ref().app_args(e);
         if args.len() < fixed + 1 {
             let e2 = self.eta_expand(e)?;

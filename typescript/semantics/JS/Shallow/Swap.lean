@@ -219,9 +219,10 @@ theorem change {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es scs 
       hint.trans h.realm.intrinsics, hglob.trans h.realm.globalEnv⟩
     rw [hobj l (Nat.lt_of_lt_of_le hl h.realm.objs_size) (by lomega)]
     exact h.realm.obj l hl
-  have hkeep : ∀ (v : SVal) l, v.Holds st l → l ≠ L x → L x ∉ v.inner st l →
+  have hd0' : DenseArray st (L x) vs := hd0
+  have hkeep : ∀ (v : SVal) l, v.Holds st l → l ≠ L x → L x ∉ v.inner st l → L x ∉ v.fieldLocs st l →
       v.Holds st' l ∧ v.inner st' l = v.inner st l := by
-    intro v l hv hl hn
+    intro v l hv hl hn hi
     cases v with
     | arr ws => simp only [SVal.Holds, DenseArray] at hv ⊢; rw [hobj l (lt_of_obj? hv) hl, hint]; exact ⟨hv, rfl⟩
     | record fs => simp only [SVal.Holds] at hv ⊢; rw [hobj l (lt_of_obj? hv) hl, hint]; exact ⟨hv, rfl⟩
@@ -239,12 +240,21 @@ theorem change {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es scs 
       rcases List.mem_cons.1 hm with hm | hm
       · exact hl hm.symm
       · exact hn hm
+    | inst fs =>
+      refine ⟨hv.frame (ms := [L x]) (fun k hk hk' => hobj k hk (by simpa using hk')) hint (by simpa using hl)
+        (fun _ e => by cases e) (fun m hm => by simp at hm; subst hm; exact hn)
+        (fun m hm => by simp at hm; subst hm; exact hi), rfl⟩
     | _ => exact ⟨trivial, rfl⟩
+  have hnin : ∀ y, Live scs y → L x ∉ (Vars.val s y).fieldLocs st (L y) := fun y hy hm' =>
+    (h.inner y (.inl hy) _ hm').2.2.1 x (.inl hx) hox rfl
   have hout : ∀ y, Live scs y → (Vars.val s y).isObj = true → y ≠ x → L x ∉ (Vars.val s y).inner st (L y) := by
     intro y hy hoy hne hm
     exact ((h.nest y hy).1 _ hm).2.2 x hx hox (Ne.symm hne) (.inr hwr) |>.1 rfl
+  obtain ⟨hre, hin, hpr⟩ := h.ext_changes [x] (by simpa using ⟨hx, hwr, hox⟩) (by simp [hx'])
+    (fun y hy => hother y (by simpa using hy)) hkind (fun l hl hn => hobj l hl (by simpa using hn)) hint
+    (fun _ _ _ _ _ hm => by simp at hm; subst hm; exact DenseArray.not_record hd0')
   refine ⟨h.realmWorld, hw, hrx, ?_, h.realm_s₀, h.fresh, h.menv,
-    (h.chain.congr_bindings hbind).extend henv, h.nodup, ?_, ?_, ?_, h.pins, ?_, ?_,
+    (h.chain.congr_bindings hbind).extend henv, h.nodup, ?_, ?_, ?_, h.pins, ?_, ?_, hre, hin, hpr,
     by rw [hrand]; exact h.host.congr hhost⟩
   rotate_left 5
   · refine h.nest.transport (fun y hy hoy => ?_) rfl rfl rfl fun _ hp => hp
@@ -253,17 +263,24 @@ theorem change {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es scs 
     · subst hye; rw [hx', ha]; exact ⟨hy, rfl, rfl, rfl⟩
     · rw [hother y hye]
       exact ⟨hy, hoy, rfl, (hkeep _ _ (h.objs y hy hoy).1 (h.distinct y x hy hx hoy hox hye (.inr hwr))
-        (hout y hy hoy hye)).2⟩
+        (hout y hy hoy hye) (hnin y hy)).2⟩
   · refine ⟨Nat.le_trans h.keeps.objs_size hosize, Nat.le_trans h.keeps.envs_size hesize, fun l hl ho => ?_,
       fun e he => (henv e (Nat.lt_of_lt_of_le he h.keeps.envs_size)).trans (h.keeps.env e he),
-      hint.trans h.keeps.intrinsics, hglob.trans h.keeps.globalEnv⟩
-    have hne : l ≠ L x := by
-      rintro rfl
-      rcases hown hwr with h' | h'
-      · lomega
-      · exact ho h'
-    rw [hobj l (Nat.lt_of_lt_of_le hl h.keeps.objs_size) hne]
-    exact h.keeps.obj l hl ho
+      hint.trans h.keeps.intrinsics, hglob.trans h.keeps.globalEnv, fun l hl => ?_⟩
+    · have hne : l ≠ L x := by
+        rintro rfl
+        rcases hown hwr with h' | h'
+        · lomega
+        · exact ho h'
+      rw [hobj l (Nat.lt_of_lt_of_le hl h.keeps.objs_size) hne]
+      exact h.keeps.obj l hl ho
+    · rw [← h.keeps.proto l hl]
+      by_cases hne : l = L x
+      · subst hne
+        simp only [protoOf]
+        unfold DenseArray at hd hd0'
+        rw [hd, hd0', hint]; rfl
+      · simp only [protoOf, hobj l (Nat.lt_of_lt_of_le hl h.keeps.objs_size) hne]
   · intro y hy
     by_cases hye : y = x
     · subst hye; rw [hx']; trivial
@@ -276,7 +293,7 @@ theorem change {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es scs 
     · rw [hother y hye] at hoy ⊢
       obtain ⟨hdy, h3, h4, h5⟩ := h.objs y hy hoy
       have hne : L y ≠ L x := h.distinct y x hy hx hoy hox hye (.inr hwr)
-      exact ⟨(hkeep _ _ hdy hne (hout y hy hoy hye)).1, h3, h4, h5⟩
+      exact ⟨(hkeep _ _ hdy hne (hout y hy hoy hye) (hnin y hy)).1, h3, h4, h5⟩
   · intro y z hy hz hoy hoz hne
     rw [hkind] at hoy hoz
     exact h.distinct y z hy hz hoy hoz hne
@@ -307,6 +324,14 @@ theorem converges_evalRef_index {st : State} {E : EnvLoc} {aN : String} {kE : Ex
   exact (evalP_converges (.ident aN) (by simpa [evalP] using ha)).bind_ok
     ((evalP_converges kE hk).bind_ok (Converges.of_forall fun _ => rfl))
 
+theorem converges_evalRef_indexP {st : State} {E : EnvLoc} {aE kE : Expr} {b kv : Value}
+    (ha : evalP st E aE = some b) (hk : evalP st E kE = some kv) :
+    Converges (evalRef · E (.index aE kE)) st (.ok (.prop b kv b), st) := by
+  refine Converges.of_succ ?_
+  change Converges (fun k => evalExpr k E aE >>= fun b' => evalExpr k E kE >>= fun kv' =>
+    pure (Ref.prop b' kv' b')) st _
+  exact (evalP_converges aE ha).bind_ok ((evalP_converges kE hk).bind_ok (Converges.of_forall fun _ => rfl))
+
 theorem run_assignTarget_prop {st : State} {E : EnvLoc} {t : Expr} {l : Loc} {kv x : Value} {pk : PropertyKey}
     {st' : State} (hpk : propertyKeyP kv = some pk)
     (hput : ∀ call, run (putV call (.object l) pk x (.object l)) st = (.ok ⟨⟩, st')) (k : Nat) :
@@ -315,12 +340,15 @@ theorem run_assignTarget_prop {st : State} {E : EnvLoc} {t : Expr} {l : Loc} {kv
   rw [run_bind, run_toPropertyKey hpk]
   exact hput _
 
-/-- `[a[k₁], a[k₂]] = [v₁, v₂]` on the dense array that `a` names, with keys that depend only on
-the environment records and values without effects. -/
-theorem total_swap {st realm : State} {E : EnvLoc} {aN : String} {k1E k2E v1E v2E : Expr} {l : Loc}
+/-- `[a[k₁], a[k₂]] = [v₁, v₂]` on the dense array that the expression `a` evaluates to without
+effects, in every state that keeps the environment records and the objects other than the array,
+with keys that depend only on the environment records and values without effects. -/
+theorem total_swapA {st realm : State} {E : EnvLoc} {aE : Expr} {k1E k2E v1E v2E : Expr} {l : Loc}
     {vals : List Value} {x1 x2 : Value} {i1 i2 : Nat}
     (hw : World st) (hrw : World realm) (hrk : Kept realm st) (hlr : realm.objs.size ≤ l)
-    (hd : DenseArray st l vals) (hl : lookupVar st E aN = some (.object l))
+    (hd : DenseArray st l vals)
+    (hl : ∀ st', (∀ e, st'.env? e = st.env? e) → st'.intrinsics = st.intrinsics →
+      (∀ l', l' < st.objs.size → l' ≠ l → st'.obj? l' = st.obj? l') → evalP st' E aE = some (.object l))
     (hv1 : evalP st E v1E = some x1) (hv2 : evalP st E v2E = some x2)
     (hx1 : x1.Valid st) (hx2 : x2.Valid st)
     (henv1 : envOnly k1E = true) (henv2 : envOnly k2E = true)
@@ -330,11 +358,11 @@ theorem total_swap {st realm : State} {E : EnvLoc} {aN : String} {k1E k2E v1E v2
       st.objs.size ≤ st'.objs.size → (∀ l', l' < st.objs.size → l' ≠ l → st'.obj? l' = st.obj? l') →
       st'.intrinsics = st.intrinsics → st'.globalEnv = st.globalEnv →
       DenseArray st' l ((vals.set i1 x1).set i2 x2) → st'.host = st.host → Q.ok v st') :
-    Total (evalExpr · E (.assign none (.array [.expr (.index (.ident aN) k1E), .expr (.index (.ident aN) k2E)])
+    Total (evalExpr · E (.assign none (.array [.expr (.index aE k1E), .expr (.index aE k2E)])
       (.array [.expr v1E, .expr v2E]))) Q st := by
   apply Total.of_succ
   change Total (fun k => evalExpr k E (.array [.expr v1E, .expr v2E]) >>= fun v =>
-    destructure k E (.array [.expr (.index (.ident aN) k1E), .expr (.index (.ident aN) k2E)]) v >>= fun _ => pure v) Q st
+    destructure k E (.array [.expr (.index aE k1E), .expr (.index aE k2E)]) v >>= fun _ => pure v) Q st
   apply Total.bind
   refine evalExpr_array (evalElems_expr (Total.of_converges (evalP_converges v1E hv1)
     (evalElems_expr (Total.of_converges (evalP_converges v2E hv2) (evalElems_nil ?_)))))
@@ -358,7 +386,7 @@ theorem total_swap {st realm : State} {E : EnvLoc} {aN : String} {k1E k2E v1E v2
   apply Total.of_succ
   change Total (fun k => do
       let r ← getIterator (callFunction (k + 1)) (.object st.objs.size)
-      let done ← assignElems (k + 1) E [.expr (.index (.ident aN) k1E), .expr (.index (.ident aN) k2E)] r false
+      let done ← assignElems (k + 1) E [.expr (.index aE k1E), .expr (.index aE k2E)] r false
       unless done do iteratorClose (callFunction (k + 1)) r) _ st1
   obtain ⟨r, hr2, hgi, hit2⟩ := run_getIterator_state hrw hkr1 hw1.cells hd1
   generalize hst2 : ({ st1 with objs := st1.objs.push (arrayIterator st1.intrinsics.arrayIteratorPrototype st.objs.size 0) } : State) = st2 at hgi hit2
@@ -372,11 +400,17 @@ theorem total_swap {st realm : State} {E : EnvLoc} {aN : String} {k1E k2E v1E v2
     Expr.isPattern, Bool.false_eq_true, ↓reduceIte, bind_assoc]
   have henvs2 : ∀ e, st2.env? e = st.env? e := by
     intro e; simp only [State.env?, he2, ← hst1]
-  have hl2 : lookupVar st2 E aN = some (.object l) := by
-    rw [← hl]; simp only [lookupVar, lookupBinding_envs henvs2]
+  have hint2 : st2.intrinsics = st.intrinsics := by rw [← hst2, ← hst1]
+  have hold2 : ∀ l', l' < st.objs.size → l' ≠ l → st2.obj? l' = st.obj? l' := by
+    intro l' hl' _
+    rw [← hst2, ← hst1]
+    have h1 : l' ≠ st.objs.size := by lomega
+    have h2 : l' ≠ st.objs.size + 1 := by lomega
+    simp [State.obj?, Array.getElem?_push, h1, h2]
+  have hl2 : evalP st2 E aE = some (.object l) := hl st2 henvs2 hint2 hold2
   have hk12 : evalP st2 E k1E = some (.number (.ofNat i1)) := by rw [evalP_envs henvs2 E k1E henv1, hk1]
   apply Total.bind
-  refine Total.closeIfAbrupt' (Total.of_converges ((converges_evalRef_index hl2 hk12).succ.succ.succ.succ.bind_ok
+  refine Total.closeIfAbrupt' (Total.of_converges ((converges_evalRef_indexP hl2 hk12).succ.succ.succ.succ.bind_ok
     (d := fun _ ref => pure (some ref)) (Converges.of_forall fun _ => rfl) |>.of_eq fun _ => (map_eq_pure_bind _ _).symm) ?_)
     (fun _ _ h => hthrow _ _ h)
   -- the first element
@@ -417,13 +451,17 @@ theorem total_swap {st realm : State} {E : EnvLoc} {aN : String} {k1E k2E v1E v2
   generalize hst4 : ({ st3 with objs := st3.objs.set! l (denseArray st3.intrinsics.arrayPrototype (vals.set i1 x1)) } : State) = st4 at hit4 ⊢
   show Total _ _ st4
   have hint3 : st3.intrinsics = st.intrinsics := by rw [hst3, ← hst2, ← hst1]; rfl
+  have hint4' : st4.intrinsics = st.intrinsics := by rw [← hst4]; exact hint3
   have henvs4 : ∀ e, st4.env? e = st.env? e := by
     intro e; rw [← hst4, hst3, ← hst2, ← hst1]; rfl
-  have hl4 : lookupVar st4 E aN = some (.object l) := by
-    rw [← hl]; simp only [lookupVar, lookupBinding_envs henvs4]
+  have hl4 : evalP st4 E aE = some (.object l) := by
+    refine hl st4 henvs4 hint4' fun l' hl' hne => ?_
+    have h3 : st4.obj? l' = st3.obj? l' := by
+      rw [← hst4]; simp [State.obj?, Array.set!_eq_setIfInBounds, Ne.symm hne]
+    rw [h3, hold3 l' hl']
   have hk24 : evalP st4 E k2E = some (.number (.ofNat i2)) := by rw [evalP_envs henvs4 E k2E henv2, hk2]
   apply Total.bind
-  refine Total.closeIfAbrupt' (Total.of_converges ((converges_evalRef_index hl4 hk24).succ.succ.succ.bind_ok
+  refine Total.closeIfAbrupt' (Total.of_converges ((converges_evalRef_indexP hl4 hk24).succ.succ.succ.bind_ok
     (d := fun _ ref => pure (some ref)) (Converges.of_forall fun _ => rfl) |>.of_eq fun _ => (map_eq_pure_bind _ _).symm) ?_)
     (fun _ _ h => hthrow _ _ h)
   obtain ⟨st5, hstep5, hit5, hst5⟩ := hit4.stepped_state (by simp : 1 < [x1, x2].length)
@@ -480,6 +518,27 @@ theorem total_swap {st realm : State} {E : EnvLoc} {aN : String} {k1E k2E v1E v2
     simp [DenseArray, State.obj?, Array.set!_eq_setIfInBounds,
       show l < st5.objs.size by lomega, hint5]
   · rw [← hst6, hst5, ← hst4, hst3, ← hst2, ← hst1]; rfl
+
+/-- `[a[k₁], a[k₂]] = [v₁, v₂]` on the dense array that `a` names, with keys that depend only on
+the environment records and values without effects. -/
+theorem total_swap {st realm : State} {E : EnvLoc} {aN : String} {k1E k2E v1E v2E : Expr} {l : Loc}
+    {vals : List Value} {x1 x2 : Value} {i1 i2 : Nat}
+    (hw : World st) (hrw : World realm) (hrk : Kept realm st) (hlr : realm.objs.size ≤ l)
+    (hd : DenseArray st l vals) (hl : lookupVar st E aN = some (.object l))
+    (hv1 : evalP st E v1E = some x1) (hv2 : evalP st E v2E = some x2)
+    (hx1 : x1.Valid st) (hx2 : x2.Valid st)
+    (henv1 : envOnly k1E = true) (henv2 : envOnly k2E = true)
+    (hk1 : evalP st E k1E = some (.number (.ofNat i1))) (hk2 : evalP st E k2E = some (.number (.ofNat i2)))
+    (hi1 : i1 < vals.length) (hi2 : i2 < vals.length) {Q : Post Value} (hthrow : ∀ v s, ¬ Q.throw v s)
+    (hq : ∀ v st', World st' → (∀ e, st'.env? e = st.env? e) → st.envs.size ≤ st'.envs.size →
+      st.objs.size ≤ st'.objs.size → (∀ l', l' < st.objs.size → l' ≠ l → st'.obj? l' = st.obj? l') →
+      st'.intrinsics = st.intrinsics → st'.globalEnv = st.globalEnv →
+      DenseArray st' l ((vals.set i1 x1).set i2 x2) → st'.host = st.host → Q.ok v st') :
+    Total (evalExpr · E (.assign none (.array [.expr (.index (.ident aN) k1E), .expr (.index (.ident aN) k2E)])
+      (.array [.expr v1E, .expr v2E]))) Q st :=
+  total_swapA hw hrw hrk hlr hd (fun st' he _ _ => by
+      rw [← hl]; simp only [evalP, lookupVar, lookupBinding_envs he])
+    hv1 hv2 hx1 hx2 henv1 henv2 hk1 hk2 hi1 hi2 hthrow hq
 
 section eff
 

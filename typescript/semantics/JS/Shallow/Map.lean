@@ -19,7 +19,7 @@ open Builtins.Array Builtins.Object
 
 /-- `evalP` reads the environment only by `lookupVar`. -/
 theorem evalP_congr_env {s : State} {env env' : EnvLoc} (h : ∀ x, lookupVar s env x = lookupVar s env' x)
-    (e : Expr) : evalP s env e = evalP s env' e := by
+    (ht : thisValueP s env = thisValueP s env') (e : Expr) : evalP s env e = evalP s env' e := by
   induction e using evalP.induct <;> simp_all [evalP, mathBuiltin]
 
 /-- In a state whose record at `f` binds nothing and has the outer environment `env`, names
@@ -29,6 +29,15 @@ theorem lookupVar_empty {s : State} {f env : EnvLoc} {r : EnvRec} (hr : s.env? f
     lookupVar s f x = lookupVar s env x := by
   unfold lookupVar
   rw [lookupBinding_outer hr (by simp [hv]) (by simp [hu]) ho hlt]
+
+/-- In a state whose record at `f` binds no `this` and has the outer environment `env`, `this`
+resolves from `f` as from `env`. -/
+theorem thisValueP_empty {s : State} {f env : EnvLoc} {r : EnvRec} (hr : s.env? f = some r)
+    (ht : r.thisBinding = none) (ho : r.outer = some env) (hlt : env < f) :
+    thisValueP s f = thisValueP s env := by
+  unfold thisValueP
+  rw [thisBindingP_eq]
+  simp [hr, ht, ho, hlt]
 
 /-! ## Arrow functions -/
 
@@ -339,8 +348,8 @@ theorem simNest_fillMap {α α₀ : Type} [Prim α] [Enc α₀] {ao : Loc} (hA :
         t.envs.size = some (arrowEnv E) := hlook1
     have hconvR := converges_fill hr.realmWorld (hr.realm.trans (hxst.trans hxt1)) hwt1 (isNew := isNewRow)
       (env := t.envs.size) (eN := eM) (eV := eW) (by rw [hempty1]; exact hA1) hRr1
-      (by rw [evalP_congr_env hempty1, evM, hkeyM]) (by omega)
-      (by rw [evalP_congr_env (lookupVar_empty hlook2 rfl rfl rfl hEt), evW]) (Prim.valid w _)
+      (by rw [evalP_congr_env hempty1 (thisValueP_empty hlook1 rfl rfl hEt), evM, hkeyM]) (by omega)
+      (by rw [evalP_congr_env (lookupVar_empty hlook2 rfl rfl rfl hEt) (thisValueP_empty hlook2 rfl rfl hEt), evW]) (Prim.valid w _)
     have hlct : t.obj? s0.objs.size = some (arrowObj s0.intrinsics.functionPrototype (rowFn isNewRow eM eW) E) :=
       (hxt.obj _ (lt_of_obj? hlc)).trans hlc
     have hcall := Converges.of_total_ok (callFunction_arrow (thisV := .undefined)
@@ -465,14 +474,23 @@ theorem sim_declNest {ρ α : Type} [Ret ρ] [Nested α] [DecidableEq ν] {kind 
           updL L sl.var l sl.var ∈ Δ.pins.map Prod.snd) ∧
         (∀ y, Live (sc :: scs) y → (Vars.val s y).isObj = true → (sl.var ∈ Δ.writable ∨ y ∈ Δ.writable) →
           L y ≠ updL L sl.var l sl.var) ∧
-        (sl.var ∈ Δ.writable → ∀ p ∈ Δ.temps, updL L sl.var l sl.var ≠ p.1) := by
+        (sl.var ∈ Δ.writable → ∀ p ∈ Δ.temps, updL L sl.var l sl.var ≠ p.1) ∧
+        (∀ r, Δ.recv = some r → L r ≠ updL L sl.var l sl.var) ∧
+        (∀ y, LiveR Δ (sc :: scs) y → updL L sl.var l sl.var ∉ (Vars.val s y).fieldLocs st1 (L y)) := by
     intro _
     rw [hLx, hval]
-    refine ⟨hd, by have := hr.realm.objs_size; omega, fun _ => .inl (by omega), .inl (by omega), ?_, ?_⟩
+    refine ⟨hd, by have := hr.realm.objs_size; omega, fun _ => .inl (by omega), .inl (by omega), ?_, ?_, ?_, ?_⟩
     · intro y hy hoy _ e
       exact absurd e (Nat.ne_of_lt (Nat.lt_of_lt_of_le (hold y hy hoy).1 hfr))
     · intro _ p hp e
       exact absurd e.symm (Nat.ne_of_lt (Nat.lt_of_lt_of_le (lt_of_obj? (hr.temps p hp).1) hfr))
+    · intro r hrr e
+      have := (hr.recv r hrr).2.2.2.1.lt (isObj_of_inst (hr.recv r hrr).2.1)
+      lomega
+    · intro y hy hm
+      rw [hr.fieldLocs_eq hx1.obj hy] at hm
+      have := hr.fieldLocs_lt hy hm
+      lomega
   have hnest : (Vars.val (upd s a) sl.var).isObj = true →
       NestNew Δ L (sc :: scs) s st1 sl.var (Vars.val (upd s a) sl.var) (updL L sl.var l sl.var) := by
     intro _
@@ -489,7 +507,7 @@ theorem sim_declNest {ρ α : Type} [Ret ρ] [Nested α] [DecidableEq ν] {kind 
       rw [hLx, SVal.enc_obj hobj']
       obtain ⟨_, h⟩ := Nested.arrAt_dense hd l (List.mem_cons_self ..)
       exact lt_of_obj? h)
-    (by rw [hval]; trivial) hprem hnest (.inl hpin)
+    (by rw [hval]; trivial) (fun fs => by rw [hval]; intro h; cases h) hprem hnest (.inl hpin)
   rw [SVal.enc_obj hobj', hLx] at hr'
   exact bindPattern_ident hrE hlk (evalDecls_nil ⟨_, hr'⟩)
 

@@ -115,7 +115,7 @@ The proof runs the model with the `Runs` rules of [`JS.Verify.Lib`](../../semant
 
 ## Data structures
 
-The classes of `data_structures/` that fit the verifier's class support live in [`data_structures/`](data_structures); [`TheAlgorithms/Heap.lean`](../TheAlgorithms/Heap.lean) and [`TheAlgorithms/Stack.lean`](../TheAlgorithms/Stack.lean) generate their models and contract obligations and prove the residual ones. Modules with classes have models and contracts but no link theorems to the deep semantics yet.
+The classes of `data_structures/` that fit the verifier's class support live in [`data_structures/`](data_structures); [`TheAlgorithms/Heap.lean`](../TheAlgorithms/Heap.lean) and [`TheAlgorithms/Stack.lean`](../TheAlgorithms/Stack.lean) generate their models and contract obligations and prove the residual ones. The methods and getters of the three classes and `MinHeap`'s constructor are linked to the deep semantics; the constructors of `Stack` and `ArrayQueue`, which run field initializers, have models and contracts only.
 
 | Class and original file at U | Local source | Every source change | Result |
 | --- | --- | --- | --- |

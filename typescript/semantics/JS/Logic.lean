@@ -18,3 +18,4 @@ import JS.Logic.Values
 import JS.Logic.String
 import JS.Logic.Template
 import JS.Logic.Record
+import JS.Logic.Pop
