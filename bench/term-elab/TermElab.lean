@@ -793,7 +793,13 @@ def warmUp (env : Environment) (opts : Options) : IO Unit := do
 def replay (projectOpts : Options) (corpus out : System.FilePath) (imports : Array Import)
     (level := OLeanLevel.private) : IO Unit := do
   let opts := projectOpts.setBool `Elab.async false |>.setBool `debug.skipKernelTC true
-  let env ← importModules imports opts (loadExts := true) (level := level)
+  -- The declarations are of `module` files, whose elaboration names a theorem's auxiliary definitions privately:
+  -- the environment is a module's at every level, importing every module of MODULE...'s closure publicly, so that
+  -- each declaration sees all of them as a build of its own file sees its imports.
+  let imports := imports.map ({ · with isExported := true })
+  let env ← withImporting do
+    let (_, s) ← importModulesCore imports (globalLevel := level) |>.run
+    finalizeImport s.markAllExported imports opts (leakEnv := false) (loadExts := true) (level := level) (isModule := true)
   warmUp env opts
   let h ← IO.FS.Handle.mk out .write
   for line in (← IO.FS.lines corpus) do
