@@ -264,17 +264,19 @@ theorem BlockReading.positive_holeField {r : BlockReading} (positive : r.Positiv
     obtain rfl : t' = rf.target := by omega
     exact ⟨noBVarTele_mono hholes htele, fun e he => (hes e he).mono (shiftPs_mono hholes rf.args.length), hlen⟩
 
-/-- **Recursive calls are occurrences of every tuple at which their constructor hole-fits**: a recursive field's value lies in its target's hole at the tuple's hole frame, its arguments and indices read alike at every hole frame, and its hole field's grading makes the indices fit the target's index telescope. -/
-theorem BlockReading.recursiveCall_supported {r : BlockReading} (shape : r.Shape) (positive : r.PositiveShape)
+/-- **A recursive call of a hole-fitting decoding fits its target**: a recursive field's value lies in its target's hole at the tuple's hole frame, its arguments and indices read alike at every hole frame, and its hole field's grading makes the indices fit the target's index telescope; the call lies in the tuple's target component at its index tuple. -/
+theorem BlockReading.recursiveCall_fits {r : BlockReading} (shape : r.Shape) (positive : r.PositiveShape)
     (holeGraded : r.HoleFieldsGraded (V := V)) {ψ : Name → Nat} {ρp : Nat → V}
-    (hs : Sat V (r.params ψ).reverse ρp) :
-    ∀ X, InTupleSpace ((r.data (V := V)).w ψ) (r.data (V := V)).N ((r.data (V := V)).idx ψ ρp) X →
-    ∀ c, c < (r.data (V := V)).N → ∀ t, t ∈ˢ (r.data (V := V)).idx ψ ρp c → ∀ j fs,
-      (r.data (V := V)).toLfp.HFits ψ ρp X t c j fs → ∀ u, r.RecursiveCall ψ ρp (c, j, fs) u →
-      ∃ m i x, InTup (r.data (V := V)).N ((r.data (V := V)).idx ψ ρp) X (m, i, x) ∧ u = tagged m i x := by
-  intro X hX c hc _ _ j fs hfit u hu
+    (hs : Sat V (r.params ψ).reverse ρp) {X : Nat → V}
+    (hX : InTupleSpace ((r.data (V := V)).w ψ) (r.data (V := V)).N ((r.data (V := V)).idx ψ ρp) X)
+    {c : Nat} (hc : c < (r.data (V := V)).N) {t : V} {j : Nat} {fs : List V}
+    (hfit : (r.data (V := V)).toLfp.HFits ψ ρp X t c j fs) {rf : RecursiveField}
+    (htgt : rf.target < r.names.length) (hfield : (r.holeFields c j ψ)[rf.pos]? = some (rf.holeField r.names.length))
+    {args : List V} (hargs : SpineFit (r.callFrame ψ ρp fs rf) rf.args args) :
+    SpineFit ρp (r.indices rf.target ψ) (rf.indices.map (interp V (consList args (r.callFrame ψ ρp fs rf)))) ∧
+      args.foldl app (fs.getD rf.pos pt) ∈ˢ app (X rf.target)
+        (tupW (r.indexSort rf.target ψ) (rf.indices.map (interp V (consList args (r.callFrame ψ ρp fs rf))))) := by
   obtain ⟨hj, hsp, -⟩ := hfit
-  obtain ⟨rf, htgt, hfield, args, hargs, rfl⟩ := hu
   have hc' : c < r.names.length := hc
   have hj' : j < (r.ctors c).length := hj
   have hsp' : SpineFit ((r.data (V := V)).toLfp.frame ψ ρp X) (r.holeFields c j ψ) fs := hsp
@@ -318,12 +320,29 @@ theorem BlockReading.recursiveCall_supported {r : BlockReading} (shape : r.Shape
   unfold Model.LfpDatum.holeVal at happ hty'
   rcases Model.holeFam_foldl_full _ hlenE with ⟨hfitI, hval⟩ | ⟨-, hval | hval⟩
   · rw [hval] at happ
-    refine ⟨rf.target, _, _, ⟨htgt, ?_, happ⟩, ?_⟩
-    · exact tupW_mem hfitI
-    · rw [hidx]; rfl
+    rw [hidx]
+    refine ⟨?_, happ⟩
+    rw [← data_IdsM (V := V) shape]
+    exact hfitI
   · rw [hval] at happ
     exact absurd happ (not_mem_empty _)
   · rw [hval] at hty'
     exact absurd rfl hty'.ne_pt
+
+/-- **Recursive calls are occurrences of every tuple at which their constructor hole-fits.** -/
+theorem BlockReading.recursiveCall_supported {r : BlockReading} (shape : r.Shape) (positive : r.PositiveShape)
+    (holeGraded : r.HoleFieldsGraded (V := V)) {ψ : Name → Nat} {ρp : Nat → V}
+    (hs : Sat V (r.params ψ).reverse ρp) :
+    ∀ X, InTupleSpace ((r.data (V := V)).w ψ) (r.data (V := V)).N ((r.data (V := V)).idx ψ ρp) X →
+    ∀ c, c < (r.data (V := V)).N → ∀ t, t ∈ˢ (r.data (V := V)).idx ψ ρp c → ∀ j fs,
+      (r.data (V := V)).toLfp.HFits ψ ρp X t c j fs → ∀ u, r.RecursiveCall ψ ρp (c, j, fs) u →
+      ∃ m i x, InTup (r.data (V := V)).N ((r.data (V := V)).idx ψ ρp) X (m, i, x) ∧ u = tagged m i x := by
+  intro X hX c hc _ _ j fs hfit u hu
+  obtain ⟨rf, htgt, hfield, args, hargs, rfl⟩ := hu
+  obtain ⟨hfitI, hx⟩ := r.recursiveCall_fits shape positive holeGraded hs hX hc hfit htgt hfield hargs
+  have hids : SpineFit ρp ((r.data (V := V)).IdsM rf.target ψ)
+      (rf.indices.map (interp V (consList args (r.callFrame ψ ρp fs rf)))) := by
+    rwa [data_IdsM shape]
+  exact ⟨rf.target, _, _, ⟨htgt, tupW_mem hids, hx⟩, rfl⟩
 
 end Kernel.Proof.ModelConstruction

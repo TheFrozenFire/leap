@@ -246,6 +246,113 @@ theorem BlockReading.blockRecursor_ruleFit (shape : r.Shape)
   have hi := model.resIdxFit ψ _ hs c hc j hj fs hf'
   rwa [BlockReading.data_Ess hj, BlockReading.data_IdsM shape] at hi
 
+
+/-- λ-towers over one telescope agree when their bodies agree at every fitting spine. -/
+theorem lamTowerA_congr_fit : ∀ (Ds : List Term) (σ : Nat → V) (acc : List V)
+    (g₁ g₂ : List V → (Nat → V) → V),
+    (∀ zs, SpineFit σ Ds zs → g₁ (acc ++ zs) (consList zs σ) = g₂ (acc ++ zs) (consList zs σ)) →
+    lamTowerA σ acc Ds g₁ = lamTowerA σ acc Ds g₂
+  | [], σ, acc, g₁, g₂, hg => by simpa [lamTowerA] using hg [] trivial
+  | D :: Ds, σ, acc, g₁, g₂, hg => by
+    simp only [lamTowerA]
+    refine lamV_congr fun x hx => lamTowerA_congr_fit Ds (cons x σ) (acc ++ [x]) g₁ g₂ fun zs hzs => ?_
+    simpa using hg (x :: zs) ⟨hx, hzs⟩
+
+/-- **The graph's hypotheses are the recursor tower's** at the graph family's candidate: each recursive call is a predecessor of its decoding, where the graph is the kit's recursor, and its spine fits its target's recursor type, where the candidate folds to the same kit value. -/
+theorem BlockReading.blockRecursor_graphHypotheses {ψ : Name → Nat} {ρ : Nat → V} (shape : r.Shape)
+    (positive : r.PositiveShape) (holeGraded : r.HoleFieldsGraded (V := V))
+    (agrees : ∀ n φ ρ, cval n φ = interp V ρ (acval n φ))
+    (memberLeaves : ∀ c, c < r.names.length → ∀ ψ : Name → Nat,
+      acval (r.names.getD c .anonymous) ψ = r.memberLeaf (V := V) c ψ)
+    (model : BlockModelAtValuation cval r.names (r.data (V := V)))
+    (prefixLength : ∀ ψ, r.nP + r.names.length ≤ (pre ψ).length)
+    (preParams : ∀ ψ, (pre ψ).take r.nP = r.params ψ)
+    (F : BlockRecursorFamily (r.blockRecursorTower (V := V) pre minor level minorBound) ψ ρ)
+    (hih : F.ihGraph = (r.blockRecursorTower (V := V) pre minor level minorBound).ihGraph ψ ρ) :
+    ∀ c, c < r.names.length → ∀ j, j < (r.ctors c).length → ∀ xs fs : List V,
+      SpineFit ρ (pre ψ) xs → SpineFit (consList (xs.take r.nP) ρ) (r.fields c j ψ) fs →
+      F.ihGraph xs (c, j, fs)
+        (graph (fun z => ((F.data model).kit xs).recAt z) (((F.data model).kit xs).pred (c, j, fs)))
+        = ((r.blockRecursorTower (V := V) pre minor level minorBound).hypotheses c j ψ).map
+            (interp V (consList (xs ++ fs) (chainFrame r.names.length (famCandG (F.data model)) ρ))) := by
+  intro c hc j hj xs fs hp hf
+  have hxl := hp.length_eq
+  have hnP : r.nP ≤ xs.length := by have := prefixLength ψ; omega
+  have hparams : SpineFit ρ (r.params ψ) (xs.take r.nP) := by
+    rw [← preParams ψ]
+    have hsplit := (spineFit_append_iff (σ := ρ) (A := (pre ψ).take r.nP) (B := (pre ψ).drop r.nP)
+      (xs := xs.take r.nP) (ys := xs.drop r.nP) (by simp; omega)).mp
+      (by rw [List.take_append_drop, List.take_append_drop]; exact hp)
+    exact hsplit.1
+  have hparams' : SpineFit ρ ((r.data (V := V)).params ψ) (xs.take r.nP) := by
+    rwa [BlockReading.data_params shape]
+  have hs := (r.data (V := V)).satOfSpine hparams'
+  have hs' : Sat V (r.params ψ).reverse (consList (xs.take r.nP) ρ) := by
+    rwa [BlockReading.data_params shape] at hs
+  rw [hih]
+  refine Eq.trans ?_ (recursorTower_hypothesesRead (V := V) (suffix := fun c ψ => r.recSuffix (V := V) pre c ψ)
+    (conclusion := fun c ψ => r.recConclusion pre c ψ) (level := level) (minorBound := minorBound)
+    shape positive ψ ρ _ hc hj xs fs hp hf).symm
+  show List.map _ (r.recursiveOf ψ c j) = List.map _ (r.recursiveOf ψ c j)
+  refine List.map_congr_left fun rf hrf => ?_
+  obtain ⟨htgt, hfield⟩ := ((r.recursiveOf_spec ψ c j).2 rf).mp hrf
+  -- the decoding hole-fits the carrier at its result tuple
+  have hf' : SpineFit (consList (xs.take r.nP) ρ) (((r.data (V := V)).Fss c ψ).getD j []) fs := by
+    rwa [BlockReading.data_Fss shape hj]
+  have hi := model.resIdxFit ψ _ hs c hc j hj fs hf'
+  rw [BlockReading.data_Ess hj] at hi
+  have ht : (r.data (V := V)).tup ψ c ((r.results c j ψ).map (interp V (consList fs (consList (xs.take r.nP) ρ))))
+      ∈ˢ (r.data (V := V)).idx ψ (consList (xs.take r.nP) ρ) c := tupW_mem hi
+  have hhole := (model.carrier ψ _ hs c hc _ ht j fs).mpr (r.storedFit_result shape model hs hc hj hf)
+  refine lamTowerA_congr_fit _ _ _ _ _ fun zs hzs => ?_
+  simp only [List.nil_append]
+  obtain ⟨hfitI, hx⟩ := r.recursiveCall_fits shape positive holeGraded hs' (lfpTuple_mem _ _ _ _) hc hhole
+    htgt hfield hzs
+  -- the call is a predecessor, where the graph is the kit's recursor
+  have hmem : tagged rf.target (tupW (r.indexSort rf.target ψ)
+        (rf.indices.map (interp V (consList zs (r.callFrame ψ (consList (xs.take r.nP) ρ) fs rf)))))
+        (zs.foldl app (fs.getD rf.pos pt))
+      ∈ˢ ((F.data model).kit xs).pred (c, j, fs) := by
+    show _ ∈ˢ r.recPred ψ (consList (xs.take r.nP) ρ) (c, j, fs)
+    have hids : SpineFit (consList (xs.take r.nP) ρ) ((r.data (V := V)).IdsM rf.target ψ)
+        (rf.indices.map (interp V (consList zs (r.callFrame ψ (consList (xs.take r.nP) ρ) fs rf)))) := by
+      rwa [BlockReading.data_IdsM shape]
+    exact mem_sep.mpr ⟨tagged_mem_unionSet htgt (tupW_mem hids) hx, ⟨rf, htgt, hfield, zs, hzs, rfl⟩⟩
+  rw [app_graph hmem]
+  -- the candidate folds to the same kit value along the call's spine
+  have hfitT : SpineFit ρ ((r.blockRecursorTower (V := V) pre minor level minorBound).domains rf.target ψ)
+      (xs ++ (rf.indices.map (interp V (consList zs (r.callFrame ψ (consList (xs.take r.nP) ρ) fs rf))) ++
+        [zs.foldl app (fs.getD rf.pos pt)])) :=
+    (spineFit_append_iff hxl).mpr ⟨hp,
+      (r.spineFit_recSuffix shape agrees memberLeaves model htgt hxl hnP hparams _).mpr ⟨_, _, rfl, hfitI, hx⟩⟩
+  have hfold := famCandG_fold (F.data model) (c := rf.target) hxl hfitT
+  simp only [List.append_assoc] at hfold ⊢
+  rw [hfold]
+  rfl
+
+/-- **The package matching of the block's recursor tower**: all six matching facts for any graph family whose induction hypotheses are the tower's graph lookups. -/
+theorem BlockReading.blockRecursorMatching {ψ : Name → Nat} {ρ : Nat → V} (shape : r.Shape)
+    (positive : r.PositiveShape) (holeGraded : r.HoleFieldsGraded (V := V))
+    (agrees : ∀ n φ ρ, cval n φ = interp V ρ (acval n φ))
+    (memberLeaves : ∀ c, c < r.names.length → ∀ ψ : Name → Nat,
+      acval (r.names.getD c .anonymous) ψ = r.memberLeaf (V := V) c ψ)
+    (constructorLeaves : ∀ c, c < r.names.length → ∀ (j : Nat) (cA : ConstantVal × Nat),
+      (r.ctors c)[j]? = some cA → ∀ ψ : Name → Nat, acval cA.1.name ψ = r.constructorLeaf (V := V) c j ψ)
+    (model : BlockModelAtValuation cval r.names (r.data (V := V)))
+    (prefixLength : ∀ ψ, r.nP + r.names.length ≤ (pre ψ).length)
+    (preParams : ∀ ψ, (pre ψ).take r.nP = r.params ψ)
+    (F : BlockRecursorFamily (r.blockRecursorTower (V := V) pre minor level minorBound) ψ ρ)
+    (hih : F.ihGraph = (r.blockRecursorTower (V := V) pre minor level minorBound).ihGraph ψ ρ) :
+    BlockRecursorMatching model F where
+  ruleSpines a _ hc _ hj xs fs hxl := recursorTower_ruleSpines ψ ρ a hc hj xs fs hxl
+  indicesRead a _ hc _ hj xs fs hp hf := recursorTower_indicesRead ψ ρ a hc hj xs fs hp hf
+  constructorRead a _ hc _ hj xs fs hp hf :=
+    recursorTower_constructorRead shape agrees constructorLeaves model preParams ψ ρ a hc hj xs fs hp hf
+  hypothesesRead a _ hc _ hj xs fs hp hf := recursorTower_hypothesesRead shape positive ψ ρ a hc hj xs fs hp hf
+  ruleFit := r.blockRecursor_ruleFit shape agrees memberLeaves model prefixLength preParams ψ ρ
+  graphHypotheses := r.blockRecursor_graphHypotheses shape positive holeGraded agrees memberLeaves model
+    prefixLength preParams F hih
+
 end Family
 
 end Kernel.Proof.ModelConstruction
