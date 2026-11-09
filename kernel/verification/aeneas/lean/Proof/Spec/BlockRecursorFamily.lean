@@ -161,7 +161,7 @@ variable {r : BlockReading} {pre : (Name → Nat) → List Term} {minor : Nat �
   {cval : Name → (Name → Nat) → V}
   (model : BlockModelAtValuation cval r.names (r.data (V := V))) (F : BlockRecursorFamily T ψ ρ)
 
-/-- The class index sets are empty at prefixes outside the parameter telescope. -/
+/-- The class index sets are empty outside the parameter and shared-prefix telescopes. -/
 noncomputable def indexSets (_F : BlockRecursorFamily T ψ ρ) (xs : List V) (c : Nat) : V :=
   open Classical in
   if Sat V ((r.data (V := V)).params ψ).reverse (consList (xs.take r.nP) ρ) ∧ SpineFit ρ (pre ψ) xs

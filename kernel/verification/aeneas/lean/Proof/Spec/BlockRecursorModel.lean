@@ -129,8 +129,8 @@ structure BlockRecursorGraph (d : BlockData V) (ψ : Name → Nat) (ρp : Nat �
   bound : V → V
   /-- The residue at the fields and a graph of recursive-call values. -/
   step : (Nat × Nat × List V) → V → V
-  /-- Recursive calls are occurrences of every tuple at which their constructor hole-fits. -/
-  supported : BlockRecursorSupported d ψ ρp pred
+  /-- At fitting parameters, recursive calls are occurrences of every tuple at which their constructor hole-fits. -/
+  supported : Sat V (d.params ψ).reverse ρp → BlockRecursorSupported d ψ ρp pred
   /-- The motive is a set of the eliminating universe on every carrier major. -/
   boundTyped : ready → Sat V (d.params ψ).reverse ρp → ∀ u,
     u ∈ˢ unionSet d.N (d.idx ψ ρp) (lfpTuple (d.w ψ) d.N (d.idx ψ ρp) (d.Φ ψ ρp)) →
@@ -163,7 +163,7 @@ noncomputable def kit (hs : Sat V (d.params ψ).reverse ρp) (hr : ready) :
     intro u hu e he z hz
     obtain ⟨hc, t, ht, hf, -⟩ := he
     have hhole := (model.carrier ψ ρp hs e.1 hc t ht e.2.1 e.2.2).mpr hf
-    obtain ⟨m, i, x, hm, rfl⟩ := G.supported _ (lfpTuple_mem _ _ _ _) e.1 hc t ht e.2.1 e.2.2 hhole z hz
+    obtain ⟨m, i, x, hm, rfl⟩ := G.supported hs _ (lfpTuple_mem _ _ _ _) e.1 hc t ht e.2.1 e.2.2 hhole z hz
     exact tagged_mem_unionSet hm.1 hm.2.1 hm.2.2
   hB := G.boundTyped hr hs
   hst := G.stepTyped hr hs
@@ -176,7 +176,7 @@ noncomputable def kit (hs : Sat V (d.params ψ).reverse ρp) (hr : ready) :
     · by_cases hw : d.w ψ = 0
       · exact Or.inl (G.fieldsFixed hs hw hℓ u hu e e' he he')
       · exact Or.inl (blockRecursorDec_unique model hw he he')
-  ind := blockRecursor_induction model hs G.supported
+  ind := blockRecursor_induction model hs (G.supported hs)
 
 end BlockRecursorGraph
 
