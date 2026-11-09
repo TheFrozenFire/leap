@@ -213,27 +213,20 @@ theorem CellsLinkedT.fibre {arg : Nat → CVal → Option CVal} {bnd : Nat → C
       obtain ⟨S₀, hS₀, hp⟩ := hσ.2.2 i c c' hi hc hc'
       exact ⟨S₀, hS₀, ProvT.extend hK hMK hKK (fun _ _ h => Or.inl h) hp⟩
 
-/-- **The fibre's captures are complete and denote** at the shifted valuation:
-the binder reads its value, and the captures, below the binder, read as before. -/
-theorem fibre_cells (hfr : ∀ i l, Δ.locals i = some l → l.ty.Below 0) {σ : CEnv} {θ : Valuation V}
-    {k K'' : Nat} {A : CVal} {x : V} {b : Std.U32} (hσk : σ.Below k) (hK : k ≤ K'') (hA : ValComplete W A)
-    (hc : ∀ i c, Mentions W b (i + 1) → σ.cell i = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θ c X) :
-    ∀ i c, Mentions W b i → (σ.push (.rigidVar K'' A)).cell i = some c →
-      ValComplete W c ∧ ∃ X, ValDenotes W R Δ (shiftVal θ k K'' A x) c X := by
+/-- **The fibre's captures are complete**: the binder, a rigid variable of a
+complete type, and the captures. -/
+theorem fibre_cells {σ : CEnv} {K'' : Nat} {A : CVal} {b : Std.U32} (hA : ValComplete W A)
+    (hc : ∀ i c, Mentions W b (i + 1) → σ.cell i = some c → ValComplete W c) :
+    ∀ i c, Mentions W b i → (σ.push (.rigidVar K'' A)).cell i = some c → ValComplete W c := by
   intro i c hm h
   cases i with
   | zero =>
     simp only [CEnv.cell_push_zero, Option.some.injEq] at h
     subst h
-    exact ⟨⟨.rigid hA.1 (by simp) (by simp), by simp [CVal.rigidVar, CVal.IsLamType]⟩, _, Sem.rigid⟩
+    exact ⟨.rigid hA.1 (by simp) (by simp), by simp [CVal.rigidVar, CVal.IsLamType]⟩
   | succ i =>
     simp only [CEnv.cell_push_succ] at h
-    obtain ⟨hcc, X, hX⟩ := hc i c hm h
-    have hcb := hσk.cell h
-    refine ⟨hcc, X, ?_⟩
-    have := Sem.agree (f := .val Δ θ c X) hX hfr (shiftVal θ k K'' A x).rigid fun l ty ho =>
-      (shiftVal_low (θ := θ) (by have := (ho.below_pair hcb).1; omega)).symm
-    exact this
+    exact hc i c hm h
 
 end Fibre
 
@@ -253,8 +246,8 @@ theorem lamType_coherent {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace}
     (hD : ProvT W tr Δ arg bnd M D₁ D₂ SD) (hD₁ : ValComplete W D₁) (hD₂ : ValComplete W D₂)
     (hσ : CellsLinkedT W tr Δ arg bnd M (fun i => Mentions W b (i + 1)) σ₁ σ₂ Sσ)
     (hs₁ : ∀ i, Mentions W b (i + 1) → (σ₁.cell i).isSome)
-    (hc₁ : ∀ i c, Mentions W b (i + 1) → σ₁.cell i = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θs c X)
-    (hc₂ : ∀ i c, Mentions W b (i + 1) → σ₂.cell i = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θ c X)
+    (hc₁ : ∀ i c, Mentions W b (i + 1) → σ₁.cell i = some c → ValComplete W c)
+    (hc₂ : ∀ i c, Mentions W b (i + 1) → σ₂.cell i = some c → ValComplete W c)
     (hfrag : FragUnder W b)
     (hκ₁ : ViewCertT.OK W tr Δ κ₁ (.lamType D₁ σ₁ b) S₁) (hκ₂ : ViewCertT.OK W tr Δ κ₂ (.lamType D₂ σ₂ b) S₂)
     (hn₁ : κ₁.NoInst) (hn₂ : κ₂.NoInst) (hbc₁ : κ₁.BindersComplete W) (hbc₂ : κ₂.BindersComplete W)
@@ -386,7 +379,7 @@ theorem lamType_coherent {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace}
     (by omega) _ _ b .io .io _ _ Δ.params Δ.scope Δ.params Δ.scope _ nI₁ nI₂ (bc₁.rename (shiftUp k₁ K'')) (bc₂.rename (shiftUp k₂ K''))
     Sβ₁ Sβ₂ _ _ hfrag
     (fun i hi => by cases i with | zero => simp | succ i => simpa using hs₁ i hi)
-    (fibre_cells hfr hσ₁k hK₁ hbc₁.1 hc₁) (fibre_cells hfr hσ₂k hK₂ hbc₂.1 hc₂)
+    (fibre_cells hbc₁.1 hc₁) (fibre_cells hbc₂.1 hc₂)
     (CellsLinkedT.fibre hK hMK hKK hσ hbc₁.1 hbc₂.1) hI₁' hI₂'
     (hbc₁'.rename hfr shiftUp_strictMono hn₁.2) (hbc₂'.rename hfr shiftUp_strictMono hn₂.2)
     hn₁.2.rename hn₂.2.rename hbc₁.2.2.rename hbc₂.2.2.rename
@@ -547,8 +540,8 @@ theorem BodyCoherenceT.lam_case {W : World} {R : Reading V} {Δ : Ctx} {tr : Tra
   have hng : ng ∈ tr.supp {ng} := Trace.mem_supp.mpr ⟨ng, Finset.mem_singleton_self _, .refl⟩
   refine lamType_coherent IH hR hcert hfr hb hbt hK hMK hD hDgC hDaC hσ
     (fun i hi => by rw [← hagg.2 i (Mentions.lamB hn hi)]; exact hsg i (Mentions.lamB hn hi))
-    (fun i c hi hc => hcg i c (Mentions.lamB hn hi) (by rw [hagg.2 i (Mentions.lamB hn hi)]; exact hc))
-    (fun i c hi hc => hcv i c (Mentions.lamB hn hi) hc)
+    (fun i c hi hc => (hcg i c (Mentions.lamB hn hi) (by rw [hagg.2 i (Mentions.lamB hn hi)]; exact hc)).1)
+    (fun i c hi hc => (hcv i c (Mentions.lamB hn hi) hc).1)
     (hfrag.lam_body hn) hκbt hκτ hn₁ hn₂ hc₁ hc₂ hw₁ hw₂ ?_ ?_ ?_ hX hY
   · simp only [Trace.supp_insert', Trace.supp_union', Finset.disjoint_union_right]
     exact ⟨⟨⟨(hgbt.symm.mono_right hm₃s), (hvbt.symm.mono_right hmas), hbtS⟩, hbtS⟩, hbtτ⟩

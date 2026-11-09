@@ -137,8 +137,8 @@ theorem InferCohT.var_case {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace}
     {σ₁ σ₂ : CEnv} {e : Std.U32} {i : Std.U32} {g₁ g₂ : Grade} {t₁ t₂ : CVal} {ps₁ ps₂ sc₁ sc₂}
     {S : Finset Nat} {n₁ n₂ : Nat} {κ₁ κ₂ : ViewCert} {S₁ S₂ : Finset Nat} {X Y : V}
     (hn : W.node e = some (.Bound i))
-    (hc₁ : ∀ i c, Mentions W e i → σ₁.cell i = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θs c X)
-    (hc₂ : ∀ i c, Mentions W e i → σ₂.cell i = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θ c X)
+    (hc₁ : ∀ i c, Mentions W e i → σ₁.cell i = some c → ValComplete W c)
+    (hc₂ : ∀ i c, Mentions W e i → σ₂.cell i = some c → ValComplete W c)
     (hl : CellsLinkedT W tr Δ arg bnd M (Mentions W e) σ₁ σ₂ S)
     (h₁ : DerivesT W tr (Δ.rescope ps₁ sc₁) (.infer g₁ σ₁ e t₁) n₁)
     (h₂ : DerivesT W tr (Δ.rescope ps₂ sc₂) (.infer g₂ σ₂ e t₂) n₂)
@@ -166,8 +166,9 @@ theorem InferCohT.var_case {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace}
         · exact Or.inl ⟨j, by simp [hS₀ hj], .refl⟩
         · exact Or.inl ⟨j, by simp [hj], .refl⟩
       · exact Or.inl ⟨j, by simp [hj], .refl⟩
-  exact (IH _ hlt arg bnd M K θs θ).typeCoh hb hbt hK hMK a₁ a₂ a₂ S₀ g₁' g₂' t₁ t₂ ps₁' sc₁' ps₂' sc₂' m₁ m₂ κ₁ κ₂
-    S₁ S₂ X Y (hc₁ _ _ (Mentions.bound hn) ha₁).1 (hc₂ _ _ (Mentions.bound hn) ha₂).1 hp hv₁ (Or.inl rfl) hv₂ hκ₁ hκ₂
+  exact (IH _ hlt arg bnd M K θs θ).typeCoh hb hbt hK hMK a₁ a₁ a₂ a₂ S₀ g₁' g₂' t₁ t₂ ps₁' sc₁' ps₂' sc₂' m₁ m₂
+    κ₁ κ₂ S₁ S₂ X Y (hc₁ _ _ (Mentions.bound hn) ha₁) (hc₂ _ _ (Mentions.bound hn) ha₂) hp (Or.inl rfl) hv₁
+    (Or.inl rfl) hv₂ hκ₁ hκ₂
     hn₁ hn₂ hbc₁ hbc₂ hw₁ hw₂ (d₁.mono (Trace.supp_of_reach hr₁) hsub) (d₂.mono (Trace.supp_of_reach hr₂) hsub)
     (dc.mono_right (Trace.supp_subset_of_subset (Finset.union_subset_union hS₀ le_rfl)))
     (dc'.mono_right (Trace.supp_subset_of_subset hS₀)) rfl hX hY
@@ -186,8 +187,8 @@ theorem InferCohT.lam_case {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace}
     {S : Finset Nat} {n₁ n₂ : Nat} {κ₁ κ₂ : ViewCert} {S₁ S₂ : Finset Nat} {X Y : V}
     (hn : W.node e = some (.Lam d b)) (hfrag : FragUnder W e)
     (hs₁ : ∀ i, Mentions W e i → (σ₁.cell i).isSome)
-    (hc₁ : ∀ i c, Mentions W e i → σ₁.cell i = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θs c X)
-    (hc₂ : ∀ i c, Mentions W e i → σ₂.cell i = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θ c X)
+    (hc₁ : ∀ i c, Mentions W e i → σ₁.cell i = some c → ValComplete W c)
+    (hc₂ : ∀ i c, Mentions W e i → σ₂.cell i = some c → ValComplete W c)
     (hl : CellsLinkedT W tr Δ arg bnd M (Mentions W e) σ₁ σ₂ S)
     (h₁ : DerivesT W tr (Δ.rescope ps₁ sc₁) (.infer g₁ σ₁ e t₁) n₁)
     (h₂ : DerivesT W tr (Δ.rescope ps₂ sc₂) (.infer g₂ σ₂ e t₂) n₂)
@@ -202,9 +203,9 @@ theorem InferCohT.lam_case {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace}
   obtain ⟨σ₂', D₂, ps₂', sc₂', m₂, hm₂, hr₂, hD₂, hag₂, rfl⟩ := h₂.inferLam_any_inv hn
   have hs₂ : ∀ i, Mentions W e i → (σ₂.cell i).isSome := fun i hi => (hl.2.1 i hi).mp (hs₁ i hi)
   have hD₁C : ValComplete W D₁ := hD₁.derives.sized.choose_spec.complete hW hΔc
-    ⟨fun i hi => hs₁ i (Mentions.lamD hn hi), fun i a hi ha => (hc₁ i a (Mentions.lamD hn hi) ha).1⟩
+    ⟨fun i hi => hs₁ i (Mentions.lamD hn hi), fun i a hi ha => hc₁ i a (Mentions.lamD hn hi) ha⟩
   have hD₂C : ValComplete W D₂ := hD₂.derives.sized.choose_spec.complete hW hΔc
-    ⟨fun i hi => hs₂ i (Mentions.lamD hn hi), fun i a hi ha => (hc₂ i a (Mentions.lamD hn hi) ha).1⟩
+    ⟨fun i hi => hs₂ i (Mentions.lamD hn hi), fun i a hi ha => hc₂ i a (Mentions.lamD hn hi) ha⟩
   have hD : ProvT W tr Δ arg bnd M D₁ D₂ (insert m₁ (insert m₂ S)) :=
     ProvT.sameOcc_of_links (Or.inr (hfrag.lam_dom hn)) (hl.restrict fun i hi => Mentions.lamD hn hi) hD₁ hD₂
   have hσ : CellsLinkedT W tr Δ arg bnd M (fun i => Mentions W b (i + 1)) σ₁' σ₂' S :=

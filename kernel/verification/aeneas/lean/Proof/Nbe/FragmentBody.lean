@@ -74,8 +74,9 @@ theorem BodyCoherenceT.var_case {W : World} {R : Reading V} {Δ : Ctx} {tr : Tra
         rcases Finset.mem_insert.mp hj with rfl | hj
         · exact Trace.mem_supp.mpr ⟨j, by simp, hjr⟩
         · exact hrest (Trace.mem_supp.mpr ⟨j, hj, hjr⟩)
-  exact (IH _ hlt arg bnd M K θs θ).typeCoh hb hbt hK hMK cg r r S₀ .full .io bt τ Δ.params Δ.scope Δ.params Δ.scope m nv κbt κτ Sbt Sτ X Y (hcg _ _ (Mentions.bound hn) hcgi).1
-    (hca _ _ (Mentions.bound hn) hr).1 hp hvg (Or.inl rfl) hv hκbt hκτ hn₁ hn₂ hc₁ hc₂ hw₁ hw₂ (hdg.mono hm_ng hrest)
+  exact (IH _ hlt arg bnd M K θs θ).typeCoh hb hbt hK hMK cg cg r r S₀ .full .io bt τ Δ.params Δ.scope Δ.params
+    Δ.scope m nv κbt κτ Sbt Sτ X Y (hcg _ _ (Mentions.bound hn) hcgi).1
+    (hca _ _ (Mentions.bound hn) hr).1 hp (Or.inl rfl) hvg (Or.inl rfl) hv hκbt hκτ hn₁ hn₂ hc₁ hc₂ hw₁ hw₂ (hdg.mono hm_ng hrest)
     (hdv.mono_right (Trace.supp_mono fun j hj => ⟨j, by
       simp only [Finset.mem_union] at hj
       rcases hj with (hj | hj) | hj

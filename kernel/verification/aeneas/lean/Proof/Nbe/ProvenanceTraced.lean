@@ -11,7 +11,7 @@ namespace Kernel.Proof.Nbe
 
 The fragment's links (`ProvT`) are the five kinds its cycle produces:
 reflexive links of fragment values free of designated variables (`FragVal`),
-tag variants of a link's target, a designated rigid variable linked to its
+tag variants of a link's endpoints, a designated rigid variable linked to its
 argument by the argument's recorded checks (`ArgCheckedT`), a fresh rigid
 variable designated as a binder (`bnd`) linked to the other side's fresh rigid
 variable (the binders of two certificates' fibres), and two recorded
@@ -194,6 +194,8 @@ inductive ProvT (W : World) (tr : Trace) (Δ : Ctx) (arg : Nat → CVal → Opti
   | refl {c} : c.Below M → DesigFresh arg c → FragVal W c → ProvT W tr Δ arg bnd M c c ∅
   | variant {c₀ c c' S} : ProvT W tr Δ arg bnd M c₀ c S → TagVariant W.ClassFits c c' →
       ProvT W tr Δ arg bnd M c₀ c' S
+  | variantL {c₀ c₀' c S} : ProvT W tr Δ arg bnd M c₀ c S → TagVariant W.ClassFits c₀ c₀' →
+      ProvT W tr Δ arg bnd M c₀' c S
   | rigidArg {k D a S} : arg k D = some a → ArgCheckedT W tr Δ D a S →
       ProvT W tr Δ arg bnd M (.rigidVar k D) a S
   | binder {k A k' A'} : bnd k A → arg k A = some (.rigidVar k' A') → ValComplete W A → ValComplete W A' →
@@ -224,10 +226,10 @@ theorem CellsLinkedT.restrict {Δ arg bnd K m m' σ σ' S} (h : CellsLinkedT W t
 /-- Equal environments of cells free of designated variables are linked
 without evidence. -/
 theorem CellsLinkedT.of_eq {Δ arg bnd K m} (σ : CEnv) (hK : σ.Below K)
-    (hf : ∀ i c, σ.cell i = some c → DesigFresh arg c) (hv : ∀ i c, σ.cell i = some c → FragVal W c) :
+    (hf : ∀ i c, σ.cell i = some c → DesigFresh arg c) (hv : ∀ i c, m i → σ.cell i = some c → FragVal W c) :
     CellsLinkedT W tr Δ arg bnd K m σ σ ∅ :=
-  ⟨rfl, fun _ _ => Iff.rfl, fun i c c' _ h h' => by
-    rw [h] at h'; cases h'; exact ⟨∅, le_refl _, .refl (hK.cell h) (hf i c h) (hv i c h)⟩⟩
+  ⟨rfl, fun _ _ => Iff.rfl, fun i c c' hm h h' => by
+    rw [h] at h'; cases h'; exact ⟨∅, le_refl _, .refl (hK.cell h) (hf i c h) (hv i c hm h)⟩⟩
 
 /-- Links extend across a tag variant of the target environment, cell by cell. -/
 theorem CellsLinkedT.variantR {Δ arg bnd K m} {σ σ' σ'' : CEnv} {S : Finset Nat}
@@ -282,6 +284,7 @@ theorem ProvT.extend {Δ arg bnd bnd' M K k₀ D₀ a₀} (harg : ArgBelow arg K
   induction h with
   | refl hb hf hv => exact .refl hb (hf.set (hb.fresh (hMK.trans hk))) hv
   | variant _ hv ih => exact .variant ih hv
+  | variantL _ hv ih => exact .variantL ih hv
   | rigidArg ha hchk =>
     have hne := (harg _ _ _ ha).1
     exact .rigidArg (by rw [desigSet_other (by omega)]; exact ha) hchk

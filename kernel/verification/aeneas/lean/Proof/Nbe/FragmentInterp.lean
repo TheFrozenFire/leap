@@ -115,6 +115,11 @@ theorem ProvT.interp {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace} {arg bn
     have hvs := TagRel.symm hv
     have hc : ValComplete W _ := ⟨hy.1.tagVariant hvs, (TagVariant.isLamType_iff hvs).not.mp hy.2⟩
     exact ih hx hc X Y hX (hY.tagVariant hy.1 hy.2 hvs)
+  | variantL _ hv ih =>
+    intro hx hy X Y hX hY
+    have hvs := TagRel.symm hv
+    have hc : ValComplete W _ := ⟨hx.1.tagVariant hvs, (TagVariant.isLamType_iff hvs).not.mp hx.2⟩
+    exact ih hc hy X Y (hX.tagVariant hx.1 hx.2 hvs) hY
   | rigidArg harg =>
     intro _ hy X Y hX hY
     obtain ⟨k', ty', he, rfl⟩ | ⟨_, _, _, _, he, -⟩ | ⟨_, _, _, he, -⟩ := ValDenotes.head_inv hX

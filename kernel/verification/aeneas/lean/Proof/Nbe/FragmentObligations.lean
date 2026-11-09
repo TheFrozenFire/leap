@@ -161,14 +161,16 @@ theorem typeJoin_decreases {T : Trace} {n₁ n₂ r : Nat} {S C : Finset Nat}
 /-- **Type coherence across a link at instance `o`**: under valuations binding
 the designations, recorded value types of a link's endpoints, with recorded
 certificates independent of the typings, mean equally, the source endpoint's
-at the source valuation. The target's typing may type a tag variant of it, as
-a variant link's target is typed through its source's: a value-typing memo
-returns the type of a variant (`vtypeVariant`), recorded for that variant. -/
+at the source valuation. Each typing may type a tag variant of its endpoint,
+as a variant link's endpoint is typed through the linked one's: a value-typing
+memo returns the type of a variant (`vtypeVariant`), recorded for that
+variant. -/
 def TypeCohT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (arg : Nat → CVal → Option CVal)
     (bnd : Nat → CVal → Prop) (M K : Nat) (θs θ : Valuation V) (o : SupInst) : Prop :=
   Binds W R Δ arg M θs θ → BinderTypes W R Δ arg bnd θs θ → ArgBelow arg K → M ≤ K →
-  ∀ x y y' S g₁ g₂ t₁ t₂ ps₁ sc₁ ps₂ sc₂ n₁ n₂ κ₁ κ₂ S₁ S₂ X Y, ValComplete W x → ValComplete W y →
-    ProvT W tr Δ arg bnd M x y S → DerivesT W tr (Δ.rescope ps₁ sc₁) (.vtype g₁ x t₁) n₁ →
+  ∀ x x' y y' S g₁ g₂ t₁ t₂ ps₁ sc₁ ps₂ sc₂ n₁ n₂ κ₁ κ₂ S₁ S₂ X Y, ValComplete W x → ValComplete W y →
+    ProvT W tr Δ arg bnd M x y S → (x' = x ∨ TagVariant W.ClassFits x x') →
+    DerivesT W tr (Δ.rescope ps₁ sc₁) (.vtype g₁ x' t₁) n₁ →
     (y' = y ∨ TagVariant W.ClassFits y y') → DerivesT W tr (Δ.rescope ps₂ sc₂) (.vtype g₂ y' t₂) n₂ →
     ViewCertT.OK W tr Δ κ₁ t₁ S₁ → ViewCertT.OK W tr Δ κ₂ t₂ S₂ → κ₁.NoInst → κ₂.NoInst →
     κ₁.BindersComplete W → κ₂.BindersComplete W → CertWellLeveled W κ₁ t₁ → CertWellLeveled W κ₂ t₂ →
@@ -179,17 +181,17 @@ def TypeCohT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (arg : Nat → 
 
 /-- **Inference coherence at instance `o`**: under valuations binding the
 designations, two recorded inferences of one occurrence under linked complete
-captures, the source's denoting at the source valuation, give types meaning
-equally through recorded Π-only certificates. A λ type's two certificates are
-compared fibre by fibre, the fibres being two inferences of the body under the
+captures give types meaning equally through recorded Π-only certificates. A
+λ type's two certificates are compared fibre by fibre, the fibres being two
+inferences of the body under the
 captures extended by the certificates' binders. -/
 def InferCohT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (arg : Nat → CVal → Option CVal)
     (bnd : Nat → CVal → Prop) (M K : Nat) (θs θ : Valuation V) (o : SupInst) : Prop :=
   Binds W R Δ arg M θs θ → BinderTypes W R Δ arg bnd θs θ → ArgBelow arg K → M ≤ K →
   ∀ σ₁ σ₂ e g₁ g₂ t₁ t₂ ps₁ sc₁ ps₂ sc₂ S n₁ n₂ κ₁ κ₂ S₁ S₂ X Y, FragUnder W e →
     (∀ i, Mentions W e i → (σ₁.cell i).isSome) →
-    (∀ i c, Mentions W e i → σ₁.cell i = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θs c X) →
-    (∀ i c, Mentions W e i → σ₂.cell i = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θ c X) →
+    (∀ i c, Mentions W e i → σ₁.cell i = some c → ValComplete W c) →
+    (∀ i c, Mentions W e i → σ₂.cell i = some c → ValComplete W c) →
     CellsLinkedT W tr Δ arg bnd M (Mentions W e) σ₁ σ₂ S →
     DerivesT W tr (Δ.rescope ps₁ sc₁) (.infer g₁ σ₁ e t₁) n₁ →
     DerivesT W tr (Δ.rescope ps₂ sc₂) (.infer g₂ σ₂ e t₂) n₂ →
