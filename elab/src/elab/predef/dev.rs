@@ -858,9 +858,8 @@ pub fn eqns_check<C: Core>(e: &mut Elab<C>) {
         }
         let Some(last) = e.m.st_ref().names.last_str(c).map(|s| s.to_string()) else { continue };
         let Some(k) = last.strip_prefix("eq_").and_then(|d| d.parse::<usize>().ok()) else { continue };
-        let base = e.m.st_ref().names.prefix(c);
-        // The definition under its own name: a private one under its private name.
-        let d = if matches!(e.m.env().get(base).map(|k| &k.kind), Some(Kind::Def { .. })) { base } else { e.private_to_user(base) };
+        // The definition the equation is about: the head of its left side.
+        let Some(d) = eq_lhs_head(e, e.m.env().get(c).unwrap().ty) else { continue };
         if e.m.info().matchers.contains_key(&d) || !matches!(e.m.env().get(d).map(|k| &k.kind), Some(Kind::Def { .. })) {
             continue;
         }
@@ -981,4 +980,18 @@ fn to_have(st: &mut crate::env::Store, e: Expr) -> Expr {
         }
         _ => None,
     })
+}
+
+/// The constant at the head of the left side of `∀ xs, lhs = rhs`.
+fn eq_lhs_head<C: Core>(e: &Elab<C>, ty: Expr) -> Option<Name> {
+    let st = e.m.st_ref();
+    let mut t = ty;
+    while let E::Pi(_, _, _, b) = st.get(t) {
+        t = b;
+    }
+    let (f, args) = st.app_args(t);
+    if st.const_name(f).map(|n| st.names.display(n)).as_deref() != Some("Eq") || args.len() != 3 {
+        return None;
+    }
+    st.const_name(st.app_fn(args[1]))
 }
