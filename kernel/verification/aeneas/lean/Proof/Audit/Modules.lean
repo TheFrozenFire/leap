@@ -55,6 +55,7 @@ import Proof.Inductive.CloseDomain
 import Proof.Inductive.CloseInterval
 import Proof.Inductive.CloseLocals
 import Proof.Inductive.ComputationCheckingFrame
+import Proof.Inductive.ComputationIssuance
 import Proof.Inductive.ComputationPhase
 import Proof.Inductive.ConcreteConstructorTelescope
 import Proof.Inductive.ConsecutiveLocals
@@ -188,6 +189,7 @@ import Proof.Inductive.RuleApplicationCertificates
 import Proof.Inductive.RuleApplications
 import Proof.Inductive.RuleChecking
 import Proof.Inductive.RuleInstallation
+import Proof.Inductive.RuleIssuance
 import Proof.Inductive.RuleTelescopeState
 import Proof.Inductive.SameTerm
 import Proof.Inductive.SavedLocalInvariant
