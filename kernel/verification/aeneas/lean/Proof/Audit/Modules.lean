@@ -1406,6 +1406,7 @@ import Proof.Spec.HistoryModelProperties
 import Proof.Spec.HistorySupport
 import Proof.Spec.NestedBlockFixedPoint
 import Proof.Spec.NestedBlockStatements
+import Proof.Spec.NestedRestorationDenotation
 import Proof.Spec.Public
 import Proof.Spec.QuotientModel
 import Proof.Spec.QuotientReading
