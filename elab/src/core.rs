@@ -55,8 +55,8 @@ pub trait Core {
     /// once, and importers that do not see the module's private part see it as `export` says.
     fn add_const(&mut self, c: Const, export: crate::modules::Exported);
     /// Take up a record of `TermElab.lean meta` the current module adds (Lean's `modifyEnv` on an extension), in
-    /// force at once; an error names a record kind that is not supported yet.
-    fn add_entry(&mut self, e: &serde_json::Value) -> Result<(), String>;
+    /// force at once.
+    fn add_entry(&mut self, e: &serde_json::Value);
     /// The open namespaces, the local instances with their priorities in the order they were added, and the
     /// erased instances.
     fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]);
@@ -228,7 +228,7 @@ impl Core for Meta {
     fn add_const(&mut self, c: Const, export: crate::modules::Exported) {
         Meta::add_const(self, c, export)
     }
-    fn add_entry(&mut self, e: &serde_json::Value) -> Result<(), String> {
+    fn add_entry(&mut self, e: &serde_json::Value) {
         Meta::add_entry(self, e)
     }
     fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]) {

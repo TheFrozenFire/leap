@@ -7,3 +7,5 @@ import TheAlgorithms.KnapsackSpec
 import TheAlgorithms.Knapsack
 import TheAlgorithms.BellmanFord
 import TheAlgorithms.QuickSort
+import TheAlgorithms.KeyedHeap
+import TheAlgorithms.Dijkstra
