@@ -270,6 +270,126 @@ impl<C: Core> Elab<C> {
         Ok(MatchEqns { eqn_names, splitter, splitter_info, splitter_type: c.ty })
     }
 
+    /// Lean's `genMatchCongrEqns`: the generalized equations `m.congr_eq_i : ∀ params motive discrs alts ys heqs,
+    /// hs → m params motive discrs alts ≍ alt_i args`, the discriminants related to the patterns by `heqs`
+    /// (`HEq` across types), realized as statements when missing.
+    pub fn match_congr_eqns(&mut self, m: Name) -> R<Vec<Name>> {
+        let Some(mi) = self.m.info().matchers.get(&m).cloned() else { return err("not a matcher") };
+        let n_alts = mi.alt_num_params.len();
+        let names: Vec<Name> = (1..=n_alts).map(|i| self.m.st().names.str(m, &format!("congr_eq_{i}"))).collect();
+        if self.m.find(names[0]).is_some() {
+            return Ok(names);
+        }
+        let Some(c) = self.m.find(m).cloned() else { return err("unknown matcher") };
+        let num_discr_eqs = mi.discr_hnames.iter().filter(|h| h.is_some()).count();
+        let us: Vec<crate::level::Level> = c.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
+        let saved = self.m.lctx();
+        let r = (|| {
+            let (xs, _) = self.m.forall_telescope_reducing(c.ty);
+            let np = mi.num_params as usize;
+            let nd = mi.num_discrs as usize;
+            let params = xs[..np].to_vec();
+            let motive = xs[np];
+            let discrs = xs[np + 1..np + 1 + nd].to_vec();
+            let alts = xs[xs.len() - n_alts..].to_vec();
+            let mut types = Vec::new();
+            let mut not_alts: Vec<Expr> = Vec::new();
+            for i in 0..n_alts {
+                let ai = &mi.alt_infos[i];
+                let alt_ty = self.m.fdecl(self.m.fvar_id(alts[i])).ty;
+                let overlapping: Vec<usize> = mi.overlaps.iter().filter(|(k, _)| *k as usize == i).flat_map(|(_, v)| v.iter().map(|&j| j as usize)).collect();
+                let saved2 = self.m.lctx();
+                let r = (|| {
+                    // `forallAltVarsTelescope`: the pattern variables, the discriminant equations left in the type.
+                    let (ys, _, args, alt_result) = self.forall_alt_telescope(alt_ty, ai.num_fields as usize, ai.has_unit_thunk, 0)?;
+                    let saved3 = self.m.lctx();
+                    let (_, res_body) = self.m.forall_telescope(alt_result);
+                    let patterns = self.m.st_ref().app_args(res_body).1.to_vec();
+                    self.m.set_lctx(saved3);
+                    if patterns.len() != nd {
+                        return err("unexpected alternative type");
+                    }
+                    let mut heqs = Vec::new();
+                    for (k, (&d, &p)) in discrs.iter().zip(&patterns).enumerate() {
+                        let t = self.mk_eq_heq(d, p)?;
+                        let n = self.m.st().names.of(&format!("heq_{}", k + 1));
+                        heqs.push(self.m.push_local(n, t, None, BI::Default, false));
+                    }
+                    let rhs = self.m.st().apps(alts[i], &args);
+                    let rhs = self.mk_app_discr_eqs(rhs, &heqs, num_discr_eqs)?;
+                    let mut hs = Vec::new();
+                    for j in overlapping {
+                        let h = self.instantiate_forall(not_alts[j], &patterns)?;
+                        if let Some(h) = self.simp_h(h, patterns.len())? {
+                            hs.push(h);
+                        }
+                    }
+                    let fls = self.m.n("False");
+                    let mut not_alt = self.cnst(fls, &[]);
+                    for (&d, &p) in discrs.iter().zip(&patterns).rev() {
+                        let e = self.mk_eq_heq(d, p)?;
+                        not_alt = self.mk_arrow(e, not_alt)?;
+                    }
+                    let mut bs = discrs.clone();
+                    bs.extend(ys.iter().copied());
+                    let not_alt = self.m.mk_forall(&bs, not_alt)?;
+                    let f = self.cnst(m, &us);
+                    let mut lhs_args = params.clone();
+                    lhs_args.push(motive);
+                    lhs_args.extend(discrs.iter().copied());
+                    lhs_args.extend(alts.iter().copied());
+                    let lhs = self.m.st().apps(f, &lhs_args);
+                    let (lt, rt) = (self.m.infer(lhs)?, self.m.infer(rhs)?);
+                    let u = self.m.get_level(lt)?;
+                    let mut t = self.mk_const_app("HEq", &[u], &[lt, lhs, rt, rhs]);
+                    for &h in hs.iter().rev() {
+                        t = self.mk_arrow(h, t)?;
+                    }
+                    let mut bs = params.clone();
+                    bs.push(motive);
+                    bs.extend(discrs.iter().copied());
+                    bs.extend(alts.iter().copied());
+                    bs.extend(ys.iter().copied());
+                    bs.extend(heqs.iter().copied());
+                    let t = self.m.mk_forall(&bs, t)?;
+                    Ok::<_, crate::meta::Ex>((self.unfold_named_pattern(t), not_alt))
+                })();
+                self.m.set_lctx(saved2);
+                let (t, na) = r?;
+                types.push(t);
+                not_alts.push(na);
+            }
+            Ok::<_, crate::meta::Ex>(types)
+        })();
+        self.m.set_lctx(saved);
+        for (n, t) in names.iter().zip(r?) {
+            self.add_realized(Const { name: *n, lparams: c.lparams.clone(), ty: t, kind: Kind::Axiom, unsafe_: false });
+        }
+        Ok(names)
+    }
+
+    /// Lean's `Match.mkAppDiscrEqs`: `alt` applied to its `h : discr = pattern` parameters, each the equation of
+    /// `heqs` of its type.
+    fn mk_app_discr_eqs(&mut self, alt: Expr, heqs: &[Expr], num_discr_eqs: usize) -> R<Expr> {
+        let mut e = alt;
+        let mut ty = self.m.infer(alt)?;
+        for _ in 0..num_discr_eqs {
+            let E::Pi(_, _, d, b) = self.m.st_ref().get(ty) else { return err("expecting more discriminant equations") };
+            let mut found = None;
+            for &h in heqs {
+                let ht = self.m.fdecl(self.m.fvar_id(h)).ty;
+                if self.m.is_def_eq(ht, d)? {
+                    found = Some(h);
+                    break;
+                }
+            }
+            let Some(h) = found else { return err("could not find a discriminant equation") };
+            e = self.m.st().app(e, h);
+            ty = self.m.st().instantiate1(b, h);
+        }
+        Ok(e)
+    }
+
     /// Lean's `simpH?` on the statement `∀ xs, eqs → False` with `num_eqs` equations: the hypothesis that an
     /// earlier alternative does not match, simplified as Lean's tactics do (equations whose sides agree dropped,
     /// pattern variables substituted, `HEq` made `Eq`, constructor equations split into their fields), `None` when
