@@ -137,6 +137,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
     stages.parse += crate::instr::count() - i0;
     e.new_file(name, header.to_syntax().has_atom("module"));
     let (mut consts, mut entries, mut parser_entries) = (Vec::new(), Vec::new(), Vec::new());
+    let aliases = std::rc::Rc::new(cx.ps.alias_info.clone());
     for k in 0.. {
         let i0 = crate::instr::count();
         let stx = {
@@ -157,6 +158,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
         }
         let kind = stx.node_kind().map(|n| e.m.st.names.display(n).to_string());
         let i0 = crate::instr::count();
+        e.set_parser_view(crate::elab::syntax_cmds::elab_host::ParserView { scope: fe.scope().clone(), aliases: aliases.clone(), src: fe.file.src.clone() });
         let r = e.elab_command(&stx);
         stages.elaborate += crate::instr::count() - i0;
         if let Err(x) = r {
