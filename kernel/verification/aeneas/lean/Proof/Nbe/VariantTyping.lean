@@ -3,9 +3,15 @@ import Proof.Nbe.TagVariant
 
 namespace Kernel.Proof.Nbe
 
-/-- Value typing at an explicitly retained structural tag variant of the subject. The inferred type is the one actually recorded; no typing or conversion at the original subject is asserted. -/
+/-- Value typing at an explicitly retained structural tag variant of the subject. The inferred type is the one actually recorded; the value-typing rule exposes typing at the original subject. -/
 def VariantVTypeD (W : World) (frame : Ctx) (grade : Grade) (subject type : CVal) : Prop :=
   ∃ checked, TagVariant W.ClassFits subject checked ∧ VTypeD W frame grade checked type
+
+/-- The value-typing judgment consumes a retained tag-variant check in one step. -/
+theorem VariantVTypeD.exact {W frame grade subject type}
+    (checked : VariantVTypeD W frame grade subject type) : VTypeD W frame grade subject type := by
+  obtain ⟨actual, related, derived⟩ := checked
+  exact .vtypeVariant related derived
 
 /-- An exact check with fitting subject tags supplies variant typing. -/
 theorem VTypeD.variant {W frame grade subject type}

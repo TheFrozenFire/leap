@@ -163,7 +163,7 @@ theorem quot_body (W : World) (names : verified_arena.Arena env.NameKey)
                       dsimp! at hchoice
                       obtain ⟨⟨ra, en3⟩, ha, hchoice⟩ := bind_eq_ok hchoice
                       obtain ⟨G3, Δ3, hg3, hfg3, hinv3, hx3, hq3⟩ :=
-                        ih.checked_type en2 reduced _ ha G2 Δ2 _ hinv2 (hM.mono hx2)
+                        (ih.checked_type.exact) en2 reduced _ ha G2 Δ2 _ hinv2 (hM.mono hx2)
                           (hbM _ (hfg12.depth ▸ hb))
                           (by unfold Ghost.UsableVal; rw [hg2.val_read hM]; exact huM _ (hfg12.usable hu))
                       have hg123 := hg12.trans hg3 hx12

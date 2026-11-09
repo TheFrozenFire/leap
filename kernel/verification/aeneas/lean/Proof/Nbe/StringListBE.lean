@@ -157,7 +157,7 @@ theorem string_list_body (W : World) (names : verified_arena.Arena env.NameKey)
         split at hprepared
         · obtain ⟨⟨r7, self7⟩, hcheck, hprepared⟩ := bind_eq_ok hprepared
           obtain ⟨G7, Δ7, hg7, hf7, hinv7, hs7, hq7⟩ :=
-            ih.checked_type self6 li _ hcheck G6 Δ6 li6.code hinv6 li6.reads (li6.closed _)
+            (ih.checked_type.exact) self6 li _ hcheck G6 Δ6 li6.code hinv6 li6.reads (li6.closed _)
               (li6.origin _ True.intro)
           cases r7 with
           | Err err =>

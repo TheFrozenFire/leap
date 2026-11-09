@@ -59,7 +59,8 @@ theorem Derives.piReach {W : World} {Δ f} (h : Derives W Δ f) : f.PiReach W Δ
       rcases hxy with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
       · exact absurd hy (by simp [IsPi])
       · exact ⟨_, .whnfRefl, trivial, Or.inr (Or.inl hs)⟩
-  | convPi hx hy hdx hdy hc =>
+  | convPi hx hy hdx hdy hc hc' =>
+    have hc := ConvD.of_oriented hc hc'
     exact ⟨fun _ => ⟨_, .whnfRefl, hy, Or.inr (Or.inr ⟨_, _, hdx, hdy, hc⟩)⟩,
       fun _ => ⟨_, .whnfRefl, hx, Or.inr (Or.inr ⟨_, _, hdx, hdy, hc⟩)⟩⟩
   | convCong _ ih => exact ih
@@ -75,8 +76,8 @@ theorem Derives.piReach {W : World} {Δ f} (h : Derives W Δ f) : f.PiReach W Δ
       · exact absurd hy (by simp [IsPi])
       · exact ⟨_, .whnfRefl, trivial, Or.inr (Or.inl hs)⟩
   | congPi hdx hdy hc =>
-    exact ⟨fun _ => ⟨_, .whnfRefl, trivial, Or.inr (Or.inr ⟨_, _, hdx, hdy, .convCong hc⟩)⟩,
-      fun _ => ⟨_, .whnfRefl, trivial, Or.inr (Or.inr ⟨_, _, hdx, hdy, .convCong hc⟩)⟩⟩
+    exact ⟨fun _ => ⟨_, .whnfRefl, trivial, Or.inr (Or.inr ⟨_, _, hdx, hdy, Or.inl (.convCong hc)⟩)⟩,
+      fun _ => ⟨_, .whnfRefl, trivial, Or.inr (Or.inr ⟨_, _, hdx, hdy, Or.inl (.convCong hc)⟩)⟩⟩
   | @convStepL _ x x' y hs _ _ ih =>
     refine ⟨fun hx => absurd hs.step_neutral (by cases x <;> simp_all [IsPi, CVal.IsNeutral]), fun hy => ?_⟩
     obtain ⟨x'', hw, hp, hl⟩ := ih.2 hy
@@ -85,10 +86,10 @@ theorem Derives.piReach {W : World} {Δ f} (h : Derives W Δ f) : f.PiReach W Δ
     refine ⟨fun hx => ?_, fun hy => absurd hs.step_neutral (by cases y <;> simp_all [IsPi, CVal.IsNeutral])⟩
     obtain ⟨y'', hw, hp, hl⟩ := ih.1 hx
     exact ⟨y'', .whnfStep hs hw, hp, hl⟩
-  | @convProof _ x y _ _ hx hy =>
+  | @convProof _ x y _ _ _ hx hy =>
     exact ⟨fun hp => absurd (by cases x <;> simp_all [IsPi, IsTypeOrLit]) hx,
       fun hp => absurd (by cases y <;> simp_all [IsPi, IsTypeOrLit]) hy⟩
-  | @convUnit _ x y _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hx hy =>
+  | @convUnit _ x y _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hx hy =>
     exact ⟨fun hp => absurd (by cases x <;> simp_all [IsPi, IsTypeV]) hx,
       fun hp => absurd (by cases y <;> simp_all [IsPi, IsTypeV]) hy⟩
   | @convNatSucc _ x y _ _ hx hy =>

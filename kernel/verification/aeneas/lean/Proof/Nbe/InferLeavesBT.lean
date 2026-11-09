@@ -30,8 +30,8 @@ theorem inferBound_specBT {W names fs} (ih : CoreSpec W names fs)
     have hpost : EnginePost W names G Δ self out (fun Δ' G' =>
         ValOut A.Below (G.handles.val a) (fun Δ'' T => VTypeD W Δ'' (if check then .full else .io) A T) Δ' G') := by
       cases check with
-      | false => exact ih.value_type self a out h G Δ A hi hA hba hua
-      | true => exact ih.checked_type self a out h G Δ A hi hA hba hua
+      | false => exact (ih.value_type.exact) self a out h G Δ A hi hA hba hua
+      | true => exact (ih.checked_type.exact) self a out h G Δ A hi hA hba hua
     obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := hpost
     have ho : (G.handles.val a).Refines (G.termOrigin W Δ env e) := hoA.trans (LocalOrigin.Refines.join_left _ _)
     refine ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun t ht => ?_⟩
@@ -60,7 +60,7 @@ theorem inferFree_specBT {W names fs} (ih : CoreSpec W names fs)
     have hop : (LocalOrigin.dependent Δ.context).Refines (G.termOrigin W Δ env e) := by
       unfold Ghost.termOrigin; rw [hdep]; exact LocalOrigin.Refines.join_right hu rfl
     have hu1 : (LocalOrigin.dependent Δ.context).Allows Δ1 := by simpa [LocalOrigin.Allows, hf1.context]
-    obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ := ih.value_type en1 v _ h G1 Δ1 (l.code i.val) hi1 hl (hsc _) (ho _ hu1)
+    obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ := (ih.value_type.exact) en1 v _ h G1 Δ1 (l.code i.val) hi1 hl (hsc _) (ho _ hu1)
     have hloc := (hatl.growPredBT hg2.locals (fun _ _ hf hl => hf.locals _ _ hl)).frameBT hf2
     refine ⟨G2, Δ2, hg1.trans hg2 hs1, hf1.trans hf2, hi2, hs1.trans hs2, fun t ht => ?_⟩
     obtain ⟨T, hT, hscT, hoT, hatT⟩ := hq2 t ht

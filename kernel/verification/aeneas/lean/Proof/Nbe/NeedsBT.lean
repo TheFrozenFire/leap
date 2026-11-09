@@ -397,6 +397,28 @@ def CHead.ClassFitsBT (W : World) : CHead → Prop
   | .const n _ c => W.ClassFits n c
   | _ => True
 
+/-- Head typing does not inspect a constant's evaluation class. -/
+theorem Derives.headTy_materializesBT {W Δ g h h' T}
+    (hm : HeadMaterializesBT h h') (ht : Derives W Δ (.headTy g h T)) :
+    Derives W Δ (.headTy g h' T) := by
+  cases hm with
+  | same => exact ht
+  | const => cases ht with
+    | headConst hd hl hs ht => exact .headConst hd hl hs ht
+
+/-- Re-materializing a constant head relates the full neutral up to fitting class tags. -/
+theorem HeadMaterializesBT.neutralVariant {W h h' spine}
+    (materialized : HeadMaterializesBT h h') (fits : h'.ClassFitsBT W)
+    (source : TagsFit W.ClassFits (.neutral h spine)) :
+    TagVariant W.ClassFits (.neutral h spine) (.neutral h' spine) := by
+  cases materialized with
+  | same => exact source
+  | const =>
+    cases source with
+    | neutral head rest =>
+      cases head with
+      | const old _ => exact .neutral (.const old fits) rest
+
 /-- Head interning returns the same payload with some fitting constant class,
 retaining the containing neutral's usable origin. -/
 def HeadValueBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
@@ -409,21 +431,7 @@ def HeadValueBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
       ValOut (CVal.neutral ch []).Below (G.handles.val v)
         (fun _ C => ∃ ch', HeadMaterializesBT ch ch' ∧ ch'.ClassFitsBT W ∧ C = .neutral ch' []) Δ' G')
 
-/-- Projection traversal requires the rebuilt prefix to retain the class
-recorded by its typing derivation. Existential head materialization alone
-does not supply this exact representation certificate. -/
-def ProjectionHeadValueBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
-  ∀ self h t en G Δ v ch sp g T, nbe.Engine.head_value self h = ok (t, en) →
-    Inv W G Δ names self → (Rd.ofEngine names self).slotVal v = some (.Neutral h sp) →
-    Reads (Rd.ofEngine names self) .head h ch →
-    HeadOrigins G.handles (Rd.ofEngine names self) v h →
-    (CVal.neutral ch []).Below Δ.depth → G.UsableVal Δ v →
-    (∃ view, nbe.Engine.view self = ok view ∧ nbe.View.has_projections view sp = ok true) →
-    AtOrigin G (G.handles.val v) Δ (fun Δ'' => Derives W Δ'' (.headTy g ch T)) →
-    EnginePost W names G Δ self (.Ok t, en) (fun Δ' G' =>
-      ValOut (CVal.neutral ch []).Below (G.handles.val v) (fun _ C => C = .neutral ch []) Δ' G')
-
-/-- The constant case of exact projection-prefix materialization. A stored opaque head can differ from the current class after declaration extension, so its replay needs a separate class-coherence certificate. -/
+/-- Diagnostic exact-tag materialization contract for constant projection prefixes. A stored opaque head can differ from the current class after declaration extension. -/
 def ProjectionConstantHeadValueBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
   ∀ self n l c t en G Δ v us sp g T,
     nbe.Engine.head_value self (.Const n l c) = ok (t, en) →

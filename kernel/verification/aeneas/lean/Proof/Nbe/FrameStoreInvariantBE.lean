@@ -274,7 +274,7 @@ theorem Inv.captureStore {W G Δ names self} (h : Inv W G Δ names self)
       exact ⟨l, hl, hr.mono hx⟩
   · refine ⟨h.world.nameKeys, ?_, h.world.levels, h.world.decls, h.world.installer,
       h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete,
-      h.world.natConstructors, h.world.storage, h.world.environment, h.world.constructorFields⟩
+      h.world.natConstructors, h.world.storage, h.world.environment, h.world.constructorFields, h.world.declarationUniverses⟩
     intro view e node hv hn
     cases Result.ok_injective hv
     exact h.world.terms _ e node rfl hn

@@ -18,7 +18,8 @@ theorem structural_worldWithNatOpAt {world names engine handle operation}
     StructuralWorldMatches (worldWithNatOpAt world handle operation) names engine := by
   refine ⟨matching.nameKeys, matching.terms, matching.levels, matching.decls, matching.installer,
     matching.known, ?_, matching.authorized, matching.levelsComplete, matching.natConstructors,
-    matching.storage, matching.environment, matching.constructorFields⟩
+    matching.storage, matching.environment, matching.constructorFields,
+    matching.declarationUniverses.congr rfl rfl rfl⟩
   intro current text stored
   have distinct : current ≠ handle := by
     rintro rfl

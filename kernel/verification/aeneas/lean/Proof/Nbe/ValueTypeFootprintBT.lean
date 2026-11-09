@@ -66,7 +66,7 @@ theorem value_type_footprint_body (W : World) (names : verified_arena.Arena env.
               (fun Δ'' T => VTypeD W Δ'' .io (.neutral ch es) T) Δ' G') := by
           apply guarded_postBT hinv hguard
           intro depth out hc
-          exact ih.value_type_closure_call_once _ hhead sp out hc G Δ v ch es
+          exact (ih.value_type_closure_call_once.exact) _ hhead sp out hc G Δ v ch es
             (hinv.setDepthBT depth) hv hh hsp hb hu
         obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := hpost
         cases r with

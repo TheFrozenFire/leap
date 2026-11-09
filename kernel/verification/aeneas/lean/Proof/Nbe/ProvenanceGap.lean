@@ -173,9 +173,16 @@ theorem no_conv : ∀ s, (∀ Δ x y, DerivesS world Δ (.conv x y) s → Bad x 
   · intro Δ x y h hb
     rcases hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨u, v, rfl, rfl, huv⟩
     · cases h with
-      | convPi _ _ hdx hdy hc =>
-        rw [dom_P hdx, dom_Q hdy] at hc
-        exact (ih _ (by omega)).1 _ _ _ hc (Or.inr (Or.inr ⟨_, _, rfl, rfl, sorts_ne⟩))
+      | @convPi _ _ _ _ _ _ _ _ dir _ _ _ _ _ _ _ _ _ _ _ hdx hdy hc hc' =>
+        cases dir with
+        | true =>
+          have comparison := hc rfl
+          rw [dom_P hdx, dom_Q hdy] at comparison
+          exact (ih _ (by omega)).1 _ _ _ comparison (Or.inr (Or.inr ⟨_, _, rfl, rfl, sorts_ne⟩))
+        | false =>
+          have comparison := hc' rfl
+          rw [dom_P hdx, dom_Q hdy] at comparison
+          exact (ih _ (by omega)).1 _ _ _ comparison (Or.inr (Or.inr ⟨_, _, rfl, rfl, Ne.symm sorts_ne⟩))
       | convClosure hs =>
         obtain ⟨_, _, _, _, h, -⟩ := hs
         rcases h with ⟨h, -⟩ | ⟨h₁, h₂⟩
@@ -192,9 +199,16 @@ theorem no_conv : ∀ s, (∀ Δ x y, DerivesS world Δ (.conv x y) s → Bad x 
       | convStructEtaR he => cases he
       | convUnit hx => exact hx trivial
     · cases h with
-      | convPi _ _ hdx hdy hc =>
-        rw [dom_Q hdx, dom_P hdy] at hc
-        exact (ih _ (by omega)).1 _ _ _ hc (Or.inr (Or.inr ⟨_, _, rfl, rfl, sorts_ne.symm⟩))
+      | @convPi _ _ _ _ _ _ _ _ dir _ _ _ _ _ _ _ _ _ _ _ hdx hdy hc hc' =>
+        cases dir with
+        | true =>
+          have comparison := hc rfl
+          rw [dom_Q hdx, dom_P hdy] at comparison
+          exact (ih _ (by omega)).1 _ _ _ comparison (Or.inr (Or.inr ⟨_, _, rfl, rfl, Ne.symm sorts_ne⟩))
+        | false =>
+          have comparison := hc' rfl
+          rw [dom_Q hdx, dom_P hdy] at comparison
+          exact (ih _ (by omega)).1 _ _ _ comparison (Or.inr (Or.inr ⟨_, _, rfl, rfl, sorts_ne⟩))
       | convClosure hs =>
         obtain ⟨_, _, _, _, h, -⟩ := hs
         rcases h with ⟨h, -⟩ | ⟨h₁, h₂⟩
@@ -283,11 +297,12 @@ theorem eval_prop (σ : CEnv) {e} (hn : world.node e = some (.Sort 0#u32)) :
 
 /-- The recorded conversion of `P` with `Q'`. -/
 theorem conv_P_Q' : DerivesS world frame (.conv P Q') 11 :=
-  .convPi (x := P) (y := Q') (k := 0) trivial trivial (.domPi (eval_prop σ0 (e := 1#u32) rfl))
-    (.domPi (eval_prop σ0 (e := 4#u32) rfl)) .convRefl
+  .convPi (x := P) (y := Q') (k := 0) (dirD := true) (dirB := true) (s4 := 0) (s8 := 0) trivial trivial (.domPi (eval_prop σ0 (e := 1#u32) rfl))
+    (.domPi (eval_prop σ0 (e := 4#u32) rfl)) (fun _ => .convRefl) (fun h => Bool.noConfusion h)
     (by simp [P, σ0, CVal.Fresh, CEnv.Fresh, CEnv.FreshCells])
     (by simp [Q', σ0, CVal.Fresh, CEnv.Fresh, CEnv.FreshCells]) trivial trivial
-    (.instPi (eval_prop _ (e := 3#u32) rfl)) (.instPi (eval_prop _ (e := 3#u32) rfl)) .convRefl
+    (.instPi (eval_prop _ (e := 3#u32) rfl)) (.instPi (eval_prop _ (e := 3#u32) rfl))
+    (fun _ => .convRefl) (fun h => Bool.noConfusion h)
 
 /-- `a'` is checked at `P`. -/
 theorem checked' : ArgChecked world frame P a' 14 :=

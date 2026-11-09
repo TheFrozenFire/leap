@@ -392,10 +392,10 @@ inductive ScopedDerives (W : World) (Rd : Reading V) (allowed : Name → Prop) :
       ScopedDerives W Rd allowed (Δ.rescope ps sc) (.infer .full (σ2.push v) b2 ty) →
       ScopedDerives W Rd allowed Δ (.conv tx ty) → Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.lamBodies (.lam d1 σ1 b1) (.lam d2 σ2 b2) v bx by')) →
       ScopedDerives W Rd allowed Δ (.lamBodies (.lam d1 σ1 b1) (.lam d2 σ2 b2) v bx by')
-  | convPi {Δ x y dx dy k bx by'} : IsPi x → IsPi y → ScopedDerives W Rd allowed Δ (.dom x dx) →
-      ScopedDerives W Rd allowed Δ (.dom y dy) → ScopedDerives W Rd allowed Δ (.conv dx dy) → x.Fresh k → y.Fresh k → dx.Fresh k →
+  | convPi {Δ x y dx dy k bx by' dirD dirB} : IsPi x → IsPi y → ScopedDerives W Rd allowed Δ (.dom x dx) →
+      ScopedDerives W Rd allowed Δ (.dom y dy) → (dirD = true → ScopedDerives W Rd allowed Δ (.conv dx dy)) → (dirD = false → ScopedDerives W Rd allowed Δ (.conv dy dx)) → x.Fresh k → y.Fresh k → dx.Fresh k →
       dy.Fresh k → ScopedDerives W Rd allowed Δ (.inst x (.rigidVar k dx) bx) →
-      ScopedDerives W Rd allowed Δ (.inst y (.rigidVar k dx) by') → ScopedDerives W Rd allowed Δ (.conv bx by') →
+      ScopedDerives W Rd allowed Δ (.inst y (.rigidVar k dx) by') → (dirB = true → ScopedDerives W Rd allowed Δ (.conv bx by')) → (dirB = false → ScopedDerives W Rd allowed Δ (.conv by' bx)) →
       Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.conv x y)) →
       ScopedDerives W Rd allowed Δ (.conv x y)
   | convNatSucc {Δ x y px py} : natPred W x = some px → natPred W y = some py →
@@ -414,8 +414,8 @@ inductive ScopedDerives (W : World) (Rd : Reading V) (allowed : Name → Prop) :
       ScopedDerives W Rd allowed Δ (.conv x y)
   | convCong {Δ x y} : ScopedDerives W Rd allowed Δ (.cong x y) → Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.conv x y)) →
       ScopedDerives W Rd allowed Δ (.conv x y)
-  | convProof {Δ x y tx ty} : ¬ IsTypeOrLit x → ¬ IsTypeOrLit y → ScopedDerives W Rd allowed Δ (.vtype .io x tx) →
-      ScopedDerives W Rd allowed Δ (.isProp tx true) → ScopedDerives W Rd allowed Δ (.vtype .io y ty) → ScopedDerives W Rd allowed Δ (.conv tx ty) →
+  | convProof {Δ x y tx ty dir} : ¬ IsTypeOrLit x → ¬ IsTypeOrLit y → ScopedDerives W Rd allowed Δ (.vtype .io x tx) →
+      ScopedDerives W Rd allowed Δ (.isProp tx true) → ScopedDerives W Rd allowed Δ (.vtype .io y ty) → (dir = true → ScopedDerives W Rd allowed Δ (.conv tx ty)) → (dir = false → ScopedDerives W Rd allowed Δ (.conv ty tx)) →
       Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.conv x y)) →
       ScopedDerives W Rd allowed Δ (.conv x y)
   | convEta {Δ d σ b h es t P dl dt k bl bo ps sc tl tb} :
@@ -456,12 +456,13 @@ inductive ScopedDerives (W : World) (Rd : Reading V) (allowed : Name → Prop) :
       ScopedDerives W Rd allowed Δ (.conv x y)
   | convStructEtaR {Δ x y} : ScopedDerives W Rd allowed Δ (.etaConv y x) → Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.conv x y)) →
       ScopedDerives W Rd allowed Δ (.conv x y)
-  | convUnit {Δ x y t i is tes d np ni ctors recursive all ctor cd cparent cparams ty} :
+  | convUnit {Δ x y t i is tes d np ni ctors recursive all ctor cd cparent cparams ty dir} :
       ¬ IsTypeV x → ¬ IsTypeV y → ScopedDerives W Rd allowed Δ (.vtype .io x t) →
       ScopedDerives W Rd allowed Δ (.whnf t (.neutral (.const i is .Inductive) tes)) → NonrecStructure W i →
       W.decl i = some d → d.kind = .Inductive np ni ctors recursive all → ctors.val[0]? = some ctor →
       W.decl ctor = some cd → cd.kind = .Constructor cparent cparams 0#usize →
-      ScopedDerives W Rd allowed Δ (.vtype .io y ty) → ScopedDerives W Rd allowed Δ (.conv (.neutral (.const i is .Inductive) tes) ty) →
+      ScopedDerives W Rd allowed Δ (.vtype .io y ty) → (dir = true → ScopedDerives W Rd allowed Δ (.conv (.neutral (.const i is .Inductive) tes) ty)) →
+      (dir = false → ScopedDerives W Rd allowed Δ (.conv ty (.neutral (.const i is .Inductive) tes))) →
       Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.conv x y)) →
       ScopedDerives W Rd allowed Δ (.conv x y)
   | etaConv {Δ x c cus yes yargs cd induct params fields tx ty} : ¬ IsTypeV x →
@@ -501,7 +502,7 @@ inductive ScopedDerives (W : World) (Rd : Reading V) (allowed : Name → Prop) :
       ScopedDerives W Rd allowed Δ (.cong (.pi d1 σ1 b1) (.pi d2 σ2 b2))
   | congElimsNil {Δ} : Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.congElims [] [])) →
       ScopedDerives W Rd allowed Δ (.congElims [] [])
-  | congElimsApp {Δ a b xs ys} : ScopedDerives W Rd allowed Δ (.cong a b) → ScopedDerives W Rd allowed Δ (.congElims xs ys) →
+  | congElimsApp {Δ a b xs ys dir} : (dir = true → ScopedDerives W Rd allowed Δ (.cong a b)) → (dir = false → ScopedDerives W Rd allowed Δ (.cong b a)) → ScopedDerives W Rd allowed Δ (.congElims xs ys) →
       Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.congElims (.app a :: xs) (.app b :: ys))) →
       ScopedDerives W Rd allowed Δ (.congElims (.app a :: xs) (.app b :: ys))
   | congElimsProj {Δ n i xs ys} : ScopedDerives W Rd allowed Δ (.congElims xs ys) →
@@ -509,7 +510,7 @@ inductive ScopedDerives (W : World) (Rd : Reading V) (allowed : Name → Prop) :
       ScopedDerives W Rd allowed Δ (.congElims (.proj n i :: xs) (.proj n i :: ys))
   | spinesNil {Δ h} : Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.spines h [] [])) →
       ScopedDerives W Rd allowed Δ (.spines h [] [])
-  | spinesApp {Δ h xs ys a b} : ScopedDerives W Rd allowed Δ (.spines h xs ys) → ScopedDerives W Rd allowed Δ (.conv a b) →
+  | spinesApp {Δ h xs ys a b dir} : ScopedDerives W Rd allowed Δ (.spines h xs ys) → (dir = true → ScopedDerives W Rd allowed Δ (.conv a b)) → (dir = false → ScopedDerives W Rd allowed Δ (.conv b a)) →
       Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.spines h (xs ++ [.app a]) (ys ++ [.app b]))) →
       ScopedDerives W Rd allowed Δ (.spines h (xs ++ [.app a]) (ys ++ [.app b]))
   | spinesProj {Δ h xs ys n i} : ScopedDerives W Rd allowed Δ (.spines h xs ys) →

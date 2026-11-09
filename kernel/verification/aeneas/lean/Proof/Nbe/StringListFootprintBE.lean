@@ -182,7 +182,7 @@ theorem string_list_footprint_body (W : World) (names : verified_arena.Arena env
           have pp7 := hcheckfp self6 li _ hcheck G6 Δ6 li6.code hinv6 li6.reads
             (li6.closed _) (li6.origin _ (hf06.allows hu)) bound pp6.2.1 lip
           obtain ⟨G7, Δ7, hg7, hf7, hinv7, hs7, hq7⟩ :=
-            ih.checked_type self6 li _ hcheck G6 Δ6 li6.code hinv6 li6.reads (li6.closed _)
+            (ih.checked_type.exact) self6 li _ hcheck G6 Δ6 li6.code hinv6 li6.reads (li6.closed _)
               (li6.origin _ (hf06.allows hu))
           cases r7 with
           | Err err =>

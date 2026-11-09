@@ -71,7 +71,7 @@ theorem Derives.step_neutral {W : World} {Δ v r} (h : Derives W Δ (.step v r))
 one domain term under agreeing environments, or their domains by conversion. -/
 def PiLinked (W : World) (Δ : Ctx) (x y : CVal) : Prop :=
   x = y ∨ SameClosure W x y ∨
-    ∃ dx dy, Derives W Δ (.dom x dx) ∧ Derives W Δ (.dom y dy) ∧ ConvD W Δ dx dy
+    ∃ dx dy, Derives W Δ (.dom x dx) ∧ Derives W Δ (.dom y dy) ∧ (ConvD W Δ dx dy ∨ ConvD W Δ dy dx)
 
 /-- The motive: conversion and congruence of Π-like codes are linked. -/
 def Form.PiCompare (W : World) (Δ : Ctx) : Form → Prop
@@ -86,18 +86,18 @@ theorem Derives.piCompare {W : World} {Δ f} (h : Derives W Δ f) : f.PiCompare 
   induction h with
   | convRefl => exact fun _ _ => Or.inl rfl
   | convClosure hs => exact fun _ _ => Or.inr (Or.inl hs)
-  | convPi _ _ hx hy hc => exact fun _ _ => Or.inr (Or.inr ⟨_, _, hx, hy, hc⟩)
+  | convPi _ _ hx hy hc hc' => exact fun _ _ => Or.inr (Or.inr ⟨_, _, hx, hy, ConvD.of_oriented hc hc'⟩)
   | convCong _ ih => exact ih
   | congConv _ ih => exact ih
   | congClosure hs => exact fun _ _ => Or.inr (Or.inl hs)
-  | congPi hx hy hc => exact fun _ _ => Or.inr (Or.inr ⟨_, _, hx, hy, .convCong hc⟩)
+  | congPi hx hy hc => exact fun _ _ => Or.inr (Or.inr ⟨_, _, hx, hy, Or.inl (.convCong hc)⟩)
   | @convStepL _ x _ _ hs =>
     intro hx; have := hs.step_neutral; cases x <;> simp_all [IsPi, CVal.IsNeutral]
   | @convStepR _ _ y _ hs =>
     intro _ hy; have := hs.step_neutral; cases y <;> simp_all [IsPi, CVal.IsNeutral]
-  | @convProof _ x _ _ _ hx =>
+  | @convProof _ x _ _ _ _ hx =>
     intro hp; cases x <;> simp_all [IsPi, IsTypeOrLit]
-  | @convUnit _ x _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hx =>
+  | @convUnit _ x _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hx =>
     intro hp; cases x <;> simp_all [IsPi, IsTypeV]
   | @convNatSucc _ x _ _ _ hx =>
     intro hp; cases x <;> simp_all [IsPi, natPred, NatZero]
@@ -155,12 +155,12 @@ theorem ownDomain_of_check {W : World} {R : Reading V} (hCS : ConvSound W R) {Δ
       · exact ⟨Dc, .domLamType, Or.inl rfl⟩
       · cases h
       · cases h
-      · cases hx; exact ⟨dy, hy, Or.inr (Or.inl hc)⟩
+      · cases hx; exact ⟨dy, hy, Or.inr hc⟩
     · rcases h with rfl | ⟨_, _, _, _, (⟨-, h⟩ | ⟨-, h⟩), -⟩ | ⟨dx, dy, hx, hy, hc⟩
       · exact ⟨Dc, .domLamType, Or.inl rfl⟩
       · cases h
       · cases h
-      · cases hy; exact ⟨dx, hx, Or.inr (Or.inr hc)⟩
+      · cases hy; exact ⟨dx, hx, Or.inr hc.symm⟩
   obtain ⟨dP, hdP, hrel⟩ := hpick
   obtain ⟨-, -, -, Y, hY, hYpt⟩ := hPd dP hdP
   have hzY := hz dP Y hdP hY
