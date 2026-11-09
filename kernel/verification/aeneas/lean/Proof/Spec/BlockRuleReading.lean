@@ -224,4 +224,46 @@ theorem denote_bindLambda {pairs : List (Nat × Nat)} (ψ : Name → Nat) :
     rw [denote_erasedEq herase, hrest]
     simp [readTele, readAt, hT, mkLamsAV]
 
+/-! ## Readings under agreeing layouts -/
+
+/-- Renamings agreeing on the mentioned locals give erasure-equal expressions. -/
+theorem renameLocals_erasedEq {f g : Nat → Nat} :
+    ∀ (e : ConLeche.Expr), (∀ y, mentionsLocal y e = true → f y = g y) →
+      ConLeche.Expr.ErasedEq (renameLocals f e) (renameLocals g e) := by
+  intro e
+  induction e with
+  | fvar i t _ => intro h; exact h i (by simp [mentionsLocal])
+  | bvar i => intro _; rfl
+  | sort u => intro _; rfl
+  | const n us => intro _; exact ⟨rfl, rfl⟩
+  | lit l => intro _; rfl
+  | app a b iha ihb | lam a b iha ihb | forallE a b iha ihb =>
+    intro h
+    exact ⟨iha fun y hy => h y (by simp [mentionsLocal, hy]), ihb fun y hy => h y (by simp [mentionsLocal, hy])⟩
+  | letE a v b iha ihv ihb =>
+    intro h
+    exact ⟨iha fun y hy => h y (by simp [mentionsLocal, hy]), ihv fun y hy => h y (by simp [mentionsLocal, hy]),
+      ihb fun y hy => h y (by simp [mentionsLocal, hy])⟩
+  | proj n j a ih => intro h; exact ⟨rfl, rfl, ih fun y hy => h y (by simpa [mentionsLocal] using hy)⟩
+
+/-- Two layouts placing every mentioned local at the same level read alike. -/
+theorem readAt_congr {acval : Name → (Name → Nat) → Term} {env : Env} {pairs₁ pairs₂ : List (Nat × Nat)}
+    {e : ConLeche.Expr} (h : ∀ y, mentionsLocal y e = true → levelOf pairs₁ y = levelOf pairs₂ y) (d : Nat)
+    (ψ : Name → Nat) : readAt acval env pairs₁ d e ψ = readAt acval env pairs₂ d e ψ := by
+  unfold readAt
+  rw [denote_erasedEq (renameLocals_erasedEq e h)]
+
+theorem readTele_append {acval : Name → (Name → Nat) → Term} {env : Env} {pairs : List (Nat × Nat)}
+    (ψ : Name → Nat) : ∀ (d : Nat) (xs ys : List Local),
+      readTele acval env pairs d (xs ++ ys) ψ = readTele acval env pairs d xs ψ ++ readTele acval env pairs (d + xs.length) ys ψ
+  | d, [], ys => by simp [readTele]
+  | d, x :: xs, ys => by
+    simp only [List.cons_append, readTele, List.length_cons]
+    rw [readTele_append ψ (d + 1) xs ys, show d + 1 + xs.length = d + (xs.length + 1) by omega]
+
+theorem place_append (xs ys : List Local) (base : Nat) :
+    place (xs ++ ys) base = place xs base ++ place ys (base + xs.length) := by
+  simp only [place, List.map_append, List.length_append]
+  rw [← List.range'_append_1, List.zip_append (by simp)]
+
 end Kernel.Proof.ModelConstruction
