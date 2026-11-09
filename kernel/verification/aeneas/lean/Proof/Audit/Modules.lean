@@ -79,6 +79,8 @@ import Proof.Inductive.ConstructorTypeProvenance
 import Proof.Inductive.DeclarationCheckingSequence
 import Proof.Inductive.DeclarationEffects
 import Proof.Inductive.DeclarationHistory
+import Proof.Inductive.DeclarationInitialization
+import Proof.Inductive.DeclarationJobReadings
 import Proof.Inductive.DeclarationReadingGrowth
 import Proof.Inductive.Declare
 import Proof.Inductive.DeclareConstructors
