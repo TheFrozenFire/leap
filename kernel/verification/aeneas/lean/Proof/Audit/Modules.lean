@@ -109,6 +109,7 @@ import Proof.Inductive.InputPreparationFrame
 import Proof.Inductive.InputScoping
 import Proof.Inductive.Install
 import Proof.Inductive.InstallerAssembly
+import Proof.Inductive.InstallerDeclarationCertificates
 import Proof.Inductive.InstallerReadiness
 import Proof.Inductive.InstallerTermScope
 import Proof.Inductive.InstantiateParameters
