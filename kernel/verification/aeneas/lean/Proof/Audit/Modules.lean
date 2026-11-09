@@ -1405,6 +1405,7 @@ import Proof.Spec.BlockRuleLayout
 import Proof.Spec.BlockRuleReading
 import Proof.Spec.BlockRuleReady
 import Proof.Spec.BlockRuleRhs
+import Proof.Spec.BlockRuleTower
 import Proof.Spec.CheckedPrefix
 import Proof.Spec.CleanDerivation
 import Proof.Spec.CleanModel
