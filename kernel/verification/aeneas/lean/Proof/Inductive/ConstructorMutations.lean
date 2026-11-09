@@ -99,7 +99,7 @@ theorem constructor_callback_mutations {next before position domain handle after
   rcases next with ⟨np, params, result, inds, levels, names, flag⟩
   rcases constructor_callback_calls call with
     ⟨parameter, type, inferred, _, inference, comparison, _⟩ |
-    ⟨level, sorted, positive, sorting, positivity, allocation⟩
+    ⟨level, sorted, positive, sorting, universeGuard, positivity, allocation⟩
   · exact (ConstructorMutation.infer inference).steps.append (ConstructorMutation.defeq comparison).steps
   · exact (ConstructorMutation.inferSort sorting).steps.append
       ((positive_mutations inds params levels _ _ _ positivity).append (ConstructorMutation.local allocation).steps)

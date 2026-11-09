@@ -70,7 +70,7 @@ theorem eval_app_loop_footprint_body (W : World) (names : verified_arena.Arena e
       obtain ⟨view, hv, hstep⟩ := bind_eq_ok hstep
       obtain ⟨node, hn, hstep⟩ := bind_eq_ok hstep
       have hslot := view_val_slot (names := names) hv hn
-      have ha1 := ha.mono hs1
+      have ha1 := ha.mono hs1.toStoreExtends
       have nonlam : ∀ (r : core.result.Result nbe.V nbe.Failure) self2,
           Proof.Core.apply fs self1 f val = ok (r, self2) →
           (match r with
@@ -118,12 +118,12 @@ theorem eval_app_loop_footprint_body (W : World) (names : verified_arena.Arena e
         have hargs1 : ∀ e ∈ args.val, TermScoped W Δ1.termLocals.length e := by rw [hf1.termLocals]; exact hargs
         obtain ⟨⟨rlam, self3⟩, hlam, hstep⟩ := bind_eq_ok hstep
         obtain ⟨hfp3, hp3, hpr3⟩ := ih.eval_lam_args_footprint _ env args i1 lenv1 body _ hlam
-          G2 Δ1 σ (τ.push b) hinv2 (hσ.mono (hs1.trans hs2)) hr2
+          G2 Δ1 σ (τ.push b) hinv2 (hσ.mono (hs1.toStoreExtends.trans hs2)) hr2
           (by rw [hf1.depth]; exact hbσ) hbt huenv2 hul2 (by omega) hbd hargs1
           n (hp1.transfer hs2 rfl rfl) hσp (hτp.push hbp) hbodyp hargsp
         obtain ⟨G3, Δ3, hg3, hf3, hinv3, hs3, hq3⟩ :=
           ih.eval_lam_args _ env args i1 lenv1 body _ hlam G2 Δ1 σ (τ.push b) hinv2
-            (hσ.mono (hs1.trans hs2)) hr2 (by rw [hf1.depth]; exact hbσ)
+            (hσ.mono (hs1.toStoreExtends.trans hs2)) hr2 (by rw [hf1.depth]; exact hbσ)
             hbt huenv2 hul2 (by omega) hbd hargs1
         have hp03 : LocalFootprint n self self3 :=
           fun c j ty value hj => (hfp3 c j ty value hj).trans (hfp1 c j ty value hj)
@@ -168,7 +168,7 @@ theorem eval_app_loop_footprint_body (W : World) (names : verified_arena.Arena e
             subst c'
             exact finish self4 val2 next G4 Δ4 c
               (hg1.trans (hg2.trans (hg3.trans hg4 hs3) hs2) hs1) (hf1.trans (hf3.trans hf4)) hinv4
-              (hs1.trans (hs2.trans (hs3.trans hs4))) hc (by rw [hf4.depth]; exact hscc _ hbτ')
+              (hs1.toStoreExtends.trans (hs2.trans (hs3.trans hs4).toStoreExtends)) hc (by rw [hf4.depth]; exact hscc _ hbτ')
               (huc _ (hf4.allows (LocalOrigin.join_allows huτ'1 (termOrigin_allows W Δ3 body1))))
               (hp03.trans hfp4) hcp (by have hh : next.val ≤ i1.val := hpath1.remaining_le; omega) h
       | _ =>

@@ -1,3 +1,4 @@
+import Proof.Nbe.Issuance
 import Proof.Nbe.Lookup
 import Proof.Nbe.TermScope
 import Proof.Nbe.EvaluationCodeBE
@@ -245,7 +246,7 @@ def EnginePost (W : World) (names : verified_arena.Arena env.NameKey) (G : Ghost
     (self : nbe.Engine) {α : Type} (out : core.result.Result α nbe.Failure × nbe.Engine)
     (Q : Ctx → Ghost → Rd → α → Prop) : Prop :=
   ∃ G' Δ', GhostExtends G G' (Rd.ofEngine names self) ∧ FrameGrows Δ Δ' ∧
-    Inv W G' Δ' names out.2 ∧ StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names out.2) ∧
+    Inv W G' Δ' names out.2 ∧ EngineExtends G G' (Rd.ofEngine names self) (Rd.ofEngine names out.2) ∧
     ∀ v, out.1 = .Ok v → Q Δ' G' (Rd.ofEngine names out.2) v
 
 /-- A returned value reads as a code scoped by the inputs, usable wherever the

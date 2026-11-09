@@ -160,13 +160,13 @@ def UniverseConstructorsBT (W : World) (names : verified_arena.Arena env.NameKey
   (∀ self l i u' G Δ u, term.Universes.succ self.s.u l = ok (i, u') →
     Inv W G Δ names self → (Rd.ofEngine names self).LvlReads l u →
     Inv W G Δ names { self with s := { self.s with u := u' } } ∧
-    StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names { self with s := { self.s with u := u' } }) ∧
+    EngineExtends G G (Rd.ofEngine names self) (Rd.ofEngine names { self with s := { self.s with u := u' } }) ∧
     (Rd.ofEngine names { self with s := { self.s with u := u' } }).LvlReads i u.succ) ∧
   (∀ self l r i u' G Δ u v, term.Universes.imax self.s.u l r = ok (i, u') →
     Inv W G Δ names self → (Rd.ofEngine names self).LvlReads l u →
     (Rd.ofEngine names self).LvlReads r v →
     Inv W G Δ names { self with s := { self.s with u := u' } } ∧
-    StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names { self with s := { self.s with u := u' } }) ∧
+    EngineExtends G G (Rd.ofEngine names self) (Rd.ofEngine names { self with s := { self.s with u := u' } }) ∧
     (Rd.ofEngine names { self with s := { self.s with u := u' } }).LvlReads i (u.imax v))
 
 /-- Binder entry for the level closure supplies a fresh rigid argument,
@@ -191,7 +191,7 @@ preserves the evaluator invariant, including the equality cache. -/
 def LevelEqZeroBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
   ∀ self l answer en G Δ u, nbe.Engine.level_eq self l 0#u32 = ok (answer, en) →
     Inv W G Δ names self → (Rd.ofEngine names self).LvlReads l u →
-    Inv W G Δ names en ∧ StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names en) ∧
+    Inv W G Δ names en ∧ EngineExtends G G (Rd.ofEngine names self) (Rd.ofEngine names en) ∧
     (answer = true ↔ u = Lvl.zero)
 
 /-- Binder entry for the proposition closure supplies a fresh rigid argument
@@ -534,13 +534,13 @@ def UnderInferPiBT (W : World) (names : verified_arena.Arena env.NameKey)
 def ImportLevelBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
   ∀ self j l en G Δ, nbe.Engine.import_level self j = ok (l, en) → Inv W G Δ names self →
     ∃ u, W.level j = some u ∧ Inv W G Δ names en ∧
-      StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names en) ∧ (Rd.ofEngine names en).LvlReads l u
+      EngineExtends G G (Rd.ofEngine names self) (Rd.ofEngine names en) ∧ (Rd.ofEngine names en).LvlReads l u
 
 /-- Level substitution follows the represented environment's universe assignment. -/
 def SubstLevelBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
   ∀ self env l r en G Δ σ u, nbe.Engine.subst_level self env l = ok (r, en) →
     Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ → (Rd.ofEngine names self).LvlReads l u →
-    Inv W G Δ names en ∧ StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names en) ∧
+    Inv W G Δ names en ∧ EngineExtends G G (Rd.ofEngine names self) (Rd.ofEngine names en) ∧
       (Rd.ofEngine names en).LvlReads r (u.under σ)
 
 /-- Local lookup returns the current frame's stored local and its origin. -/
@@ -588,13 +588,13 @@ def ConstLevelsBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop 
   ∀ self e n tus l en G Δ, nbe.Engine.const_levels self e = ok (l, en) →
     Inv W G Δ names self → W.node e = some (.Const n tus) →
     ∃ us, W.args tus = some us ∧ Inv W G Δ names en ∧
-      StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names en) ∧ (Rd.ofEngine names en).LvlsReads l us
+      EngineExtends G G (Rd.ofEngine names self) (Rd.ofEngine names en) ∧ (Rd.ofEngine names en).LvlsReads l us
 
 /-- List substitution follows the represented environment's universe assignment. -/
 def SubstListBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
   ∀ self env l r en G Δ σ us, nbe.Engine.subst_list self env l = ok (r, en) →
     Inv W G Δ names self → EnvRep (Rd.ofEngine names self) env σ → (Rd.ofEngine names self).LvlsReads l us →
-    Inv W G Δ names en ∧ StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names en) ∧
+    Inv W G Δ names en ∧ EngineExtends G G (Rd.ofEngine names self) (Rd.ofEngine names en) ∧
       (Rd.ofEngine names en).LvlsReads r (us.map (·.under σ))
 
 /-- Environment normalization preserves term agreement, binder bounds and origin. -/
@@ -659,7 +659,9 @@ theorem pushLamType_of_invBT (W : World) (names : verified_arena.Arena env.NameK
     cases G.handles.val d <;> cases G.handles.env env <;> simp [LocalOrigin.join]
   obtain ⟨hi', hg, hx', hr⟩ := hi.push hp o hparts (by intros; contradiction)
     hscope (by intros; contradiction) (by intros; contradiction) hroot
-  refine ⟨G.withVal v o, Δ, hg, .refl _, hi', hx', fun result hresult => ?_⟩
+  refine ⟨G.withVal v o, Δ, hg, .refl _, hi', hx'.issued (EvaluatorIssuance.push (G := G) (o := o) hp (fun c equal =>
+      (LocalOrigin.activeContext (LocalOrigin.join_allows (LocalOrigin.join_allows hud hue)
+        (termOrigin_allows W Δ b)) equal).trans hi.frame.context)), fun result hresult => ?_⟩
   cases hresult
   refine ⟨.lamType D σ b, .lamType hr (hd.mono hx') (he.mono hx'),
     fun k hk => hk, ?_, fun _ _ _ _ _ => rfl⟩
@@ -676,14 +678,14 @@ theorem universeConstructors_of_invBT (W : World) (names : verified_arena.Arena 
     have hw := Levels.level_wf hi.store.universes (.succ hcu) hc
     refine ⟨hi.levelStore u' self.s.lists self.s.list_ids self.s.level_eqs he hw
       (fun _ _ h => h) hi.cache.listIds (hi.cache.levelEqs.mono he) hi.store.bounds.lists,
-      StoreExtends.levelStore _ _ _ _ _ he (fun _ _ h => h), .succ cu, hr, rfl⟩
+      (StoreExtends.levelStore _ _ _ _ _ he (fun _ _ h => h)).issued, .succ cu, hr, rfl⟩
   · intro self l r i u' G Δ u v hc hi hu hv
     obtain ⟨cu, hcu, rfl⟩ := hu
     obtain ⟨cv, hcv, rfl⟩ := hv
     obtain ⟨hw, he, hr⟩ := Levels.imax_spec hi.store.universes hcu hcv hc
     refine ⟨hi.levelStore u' self.s.lists self.s.list_ids self.s.level_eqs he hw
       (fun _ _ h => h) hi.cache.listIds (hi.cache.levelEqs.mono he) hi.store.bounds.lists,
-      StoreExtends.levelStore _ _ _ _ _ he (fun _ _ h => h), ?_⟩
+      (StoreExtends.levelStore _ _ _ _ _ he (fun _ _ h => h)).issued, ?_⟩
     obtain ⟨c, hc, heval⟩ := hr
     exact ⟨c, hc, funext fun φ => (heval φ).symm⟩
 

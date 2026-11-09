@@ -156,7 +156,7 @@ theorem structure_eta_loop_footprint_body (W : World) (names : verified_arena.Ar
         obtain ⟨foot3, prefixes3, bounded3⟩ :=
           loop iter' en2 induct major ty ty1 i ls sp params ctors i1 v i2
             params1 i3 b v1 b1 b2 ctor fields type_args c next e s s1 e1 s2 s3 e2 s4 s5 e3
-            s6 s7 e4 s8 s9 e5 out h G2 Δ2 m A key o hinv2 ((hm.mono hx1).mono hx2) hA
+            s6 s7 e4 s8 s9 e5 out h G2 Δ2 m A key o hinv2 ((hm.mono hx1.toStoreExtends).mono hx2) hA
             hbm hbm' hum' (huA.trans hj) (by rw [hfg2.depth, hfg1.depth]; exact hk)
             (hfg2.usable (hfg1.usable hu)) (by rw [hstart, hend]; omega) (by rw [hend]; exact hbound) (hnm.imp fun _ h => (hx1.trans hx2).cname h) n prefixes2 withinMajor withinA
         exact ⟨(foot1.trans foot2).trans foot3, prefixes3, bounded3⟩

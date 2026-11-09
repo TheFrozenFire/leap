@@ -104,7 +104,7 @@ theorem fields_are_proofs_footprint_body (W : World) (names : verified_arena.Are
             have hu3 := (hfg1.trans (hfg2.trans hfg3)).usable hu
             obtain ⟨foot4, prefixes4⟩ := under_scalar_footprint
               { call_once := Proof.Core.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFailure.call_once fs }
-              binder en3 dom P out h G3 Δ3 D a hinv3 (hD.mono hx3) ((ha.mono hx2).mono hx3)
+              binder en3 dom P out h G3 Δ3 D a hinv3 (hD.mono hx3.toStoreExtends) ((ha.mono hx2.toStoreExtends).mono hx3.toStoreExtends)
               (by rw [hfg3.depth, hfg2.depth, hfg1.depth]; exact hscD _ (hsca _ hb))
               (by rw [hfg3.depth, hfg2.depth, hfg1.depth]; exact hsca _ hb)
               (huD3 _ hu3) (hua3 _ hu3) n prefixes3 withinD withinP

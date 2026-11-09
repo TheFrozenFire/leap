@@ -13,7 +13,7 @@ private theorem levelEq_inv {W G Δ names self a b answer en u v}
     (hi : Inv W G Δ names self) (hu : (Rd.ofEngine names self).LvlReads a u)
     (hv : (Rd.ofEngine names self).LvlReads b v)
     (hc : nbe.Engine.level_eq self a b = ok (answer, en)) :
-    Inv W G Δ names en ∧ StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names en) ∧
+    Inv W G Δ names en ∧ EngineExtends G G (Rd.ofEngine names self) (Rd.ofEngine names en) ∧
       (answer = true → u = v) := by
   obtain ⟨cu, hcu, rfl⟩ := hu
   obtain ⟨cv, hcv, rfl⟩ := hv
@@ -26,8 +26,8 @@ private theorem levelEq_inv {W G Δ names self a b answer en u v}
     exact hi.levelStore self.s.u self.s.lists self.s.list_ids en.s.level_eqs (.refl _)
       hi.store.universes (fun _ _ h => h) hi.cache.listIds cache hi.store.bounds.lists
   · rw [state]
-    exact StoreExtends.levelStore (Rd.ofEngine names self) self.s.u self.s.lists
-      self.s.list_ids en.s.level_eqs (.refl _) (fun _ _ h => h)
+    exact (StoreExtends.levelStore (Rd.ofEngine names self) self.s.u self.s.lists
+      self.s.list_ids en.s.level_eqs (.refl _) (fun _ _ h => h)).issued
 
 private theorem slice_index {α} {s : Slice α} {i : Usize} {x}
     (h : Slice.index_usize s i = ok x) : s.val[i.val]? = some x := by
@@ -50,7 +50,7 @@ private theorem levelsEq_loop {W G Δ names} (a b : nbe.List) :
     ∀ us vs, Inv W G Δ names self → (Rd.ofEngine names self).LvlsReads a us →
       (Rd.ofEngine names self).LvlsReads b vs → iter.end.val = us.length → us.length = vs.length →
       Inv W G Δ names (levelLoopEngine out) ∧
-      StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names (levelLoopEngine out)) ∧
+      EngineExtends G G (Rd.ofEngine names self) (Rd.ofEngine names (levelLoopEngine out)) ∧
       (∀ en, out = .inl en → ∀ j, iter.start.val ≤ j → j < us.length → us[j]? = vs[j]?) := by
   partial_induct nbe.Engine.levels_eq_loop
   intro loop ih iter self out hc us vs hi hu hv hend hlen

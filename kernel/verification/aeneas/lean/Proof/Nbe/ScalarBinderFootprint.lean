@@ -12,7 +12,7 @@ theorem under_scalar_footprint {α W names}
     (callback : Scalar2FootprintContract W names (fun self p x => fn.call_once p (self, x))) :
     Scalar2FootprintContract W names (fun self dom p => nbe.Engine.under fn self dom p) := by
   intro self dom p out call G Δ D P inv hd hp bd bp ud up n prefixes withinD withinP
-  have safe := under_footprint_contract fn (fun _ _ => True) call inv hd withinD (by
+  have safe := under_footprint_contract fn (fun _ _ => True) call inv hd ud withinD (by
     intro en x G1 Δ1 result entry withinX invoked
     obtain ⟨hp1, bp1, up1⟩ := entry.val hp bp up
     obtain ⟨bx, ux⟩ := entry.argument bd ud

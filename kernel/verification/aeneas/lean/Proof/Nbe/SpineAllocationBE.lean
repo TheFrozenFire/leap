@@ -176,7 +176,7 @@ theorem Inv.pushSpine {W G Δ names en node parent sp spines}
     let G' := G.withSpines (Function.update G.handles.spine sp o)
     let en' := {en with s := {en.s with spines}}
     Inv W G' Δ names en' ∧ GhostExtends G G' (Rd.ofEngine names en) ∧
-      StoreExtends (Rd.ofEngine names en) (Rd.ofEngine names en') ∧
+      EngineExtends G G' (Rd.ofEngine names en) (Rd.ofEngine names en') ∧
       spines.val[sp.val]? = some node ∧ G'.handles.spine sp = o := by
   dsimp only
   have hvec := vec_push hp
@@ -229,7 +229,7 @@ theorem Inv.pushSpine {W G Δ names en node parent sp spines}
   refine ⟨hi.setSpines spines hold _ (hi.store.spines.push hparent hlen hproj hp)
     (by rw [hvec, List.length_append, List.length_singleton]; omega) hh,
     ⟨fun _ _ h => h, fun _ _ _ h => h, fun _ _ _ => rfl, fun _ _ _ => rfl, ?_⟩,
-    hx, by simp [hvec, hsp], by simp [Ghost.withSpines]⟩
+    hx.issued, by simp [hvec, hsp], by simp [Ghost.withSpines]⟩
   intro i x hi
   exact horg i (Option.isSome_iff_exists.mpr ⟨x, hi⟩)
 
@@ -333,11 +333,12 @@ theorem neutral_allocate {W G Δ names self node parent sp spines v en ch es ce 
       obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp hi.store.emptySpine
       exact (List.getElem?_eq_some_iff.mp hx).1
     intro heq; rw [heq] at hidx; change 0 = self.s.spines.val.length at hidx; omega
-  refine ⟨G1.withVal v o, Δ, hg1.trans hg2 hx1, .refl _, hi2, hx1.trans hx2, ?_⟩
+  refine ⟨G1.withVal v o, Δ, hg1.trans hg2 hx1, .refl _, hi2, hx1.trans (hx2.issued (EvaluatorIssuance.push (G := G1) (o := o) hp
+    (fun c equal => (LocalOrigin.activeContext ho equal).trans hi1.frame.context))), ?_⟩
   intro r hr
   cases hr
-  exact ⟨.neutral hv (hh.mono (hx1.trans hx2))
-    (.snoc hzero (hx2.spines _ _ hnew) (hs.mono (hx1.trans hx2)) (he.mono (hx1.trans hx2))),
+  exact ⟨.neutral hv (hh.mono (hx1.toStoreExtends.trans hx2))
+    (.snoc hzero (hx2.spines _ _ hnew) (hs.mono (hx1.toStoreExtends.trans hx2)) (he.mono (hx1.toStoreExtends.trans hx2))),
     by simp [Ghost.withVal]⟩
 
 end Kernel.Proof.Nbe

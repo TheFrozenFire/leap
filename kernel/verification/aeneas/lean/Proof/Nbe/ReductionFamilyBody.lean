@@ -101,7 +101,7 @@ theorem same_family_instance_body (W : World) (names : verified_arena.Arena env.
                 exact ⟨G2, Δ2, hg12, hfg12, hinv2, hx12, fun v hv ht => by cases hv; cases ht⟩
               · obtain ⟨la, hlenA, h⟩ := bind_eq_ok h
                 obtain ⟨le, hlenE, h⟩ := bind_eq_ok h
-                have hlaLen := spine_len_spec hinv2.store.spines (hspa.mono hx2) hlenA
+                have hlaLen := spine_len_spec hinv2.store.spines (hspa.mono hx2.toStoreExtends) hlenA
                 have hleLen := spine_len_spec hinv2.store.spines hspe hlenE
                 split at h
                 · cases Result.ok_injective h

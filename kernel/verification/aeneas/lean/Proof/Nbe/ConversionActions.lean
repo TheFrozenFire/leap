@@ -149,7 +149,7 @@ theorem afterAction_spec {W names f next}
     exact ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩
   | inl en =>
     exact convStep_prepend hx hy hg1 hf1 hs1
-      (hn en x y out hc G1 Δ1 a b hi1 (hx.mono hs1) (hy.mono hs1)
+      (hn en x y out hc G1 Δ1 a b hi1 (hx.mono hs1.toStoreExtends) (hy.mono hs1.toStoreExtends)
         (by rw [hf1.depth]; exact hba) (by rw [hf1.depth]; exact hbb)
         (hg1.usableVal hf1 hx hux) (hg1.usableVal hf1 hy huy))
 
@@ -194,7 +194,7 @@ theorem afterAction_for_spec {W names P f next}
     exact ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩
   | inl en =>
     exact convStep_prepend hx hy hg1 hf1 hs1
-      (hn en x y out hc G1 Δ1 a b hi1 (hx.mono hs1) (hy.mono hs1)
+      (hn en x y out hc G1 Δ1 a b hi1 (hx.mono hs1.toStoreExtends) (hy.mono hs1.toStoreExtends)
         (by rw [hf1.depth]; exact hba) (by rw [hf1.depth]; exact hbb)
         (hg1.usableVal hf1 hx hux) (hg1.usableVal hf1 hy huy) hP)
 
@@ -204,7 +204,7 @@ noncomputable def passAction : ConvAction := fun self _ _ => ok (.inl self)
 theorem passAction_spec (W names) : ActionContract W names passAction := by
   intro self x y out hc G Δ a b hi hx hy hba hbb hux huy
   cases Result.ok_injective hc
-  exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, StoreExtends.refl _,
+  exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, EngineExtends.refl _,
     fun _ hr => by cases hr; intro ht; cases ht⟩
 
 /-- A Boolean result may decide conversion immediately or continue after a negative verdict. -/
@@ -265,7 +265,7 @@ theorem reduceAction_spec {W names fs} (ih : CoreSpec W names fs) (left : Bool) 
         obtain ⟨b', hv, hsc, hu, hd⟩ := hq1 _ rfl v rfl
         refine ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun _ hr => ?_⟩
         cases hr
-        refine ⟨a, b', hx.mono hs1, hv, fun _ hk => hk.1, fun _ hk => hsc _ hk.2, ?_,
+        refine ⟨a, b', hx.mono hs1.toStoreExtends, hv, fun _ hk => hk.1, fun _ hk => hsc _ hk.2, ?_,
           hu.trans (LocalOrigin.Refines.join_right hux huy), ?_⟩
         · obtain ⟨slot, hslot⟩ := Option.isSome_iff_exists.mp (Reads.isSome hx)
           rw [hg1.vals _ _ hslot]
@@ -289,7 +289,7 @@ theorem reduceAction_spec {W names fs} (ih : CoreSpec W names fs) (left : Bool) 
         obtain ⟨a', hv, hsc, hu, hd⟩ := hq1 _ rfl v rfl
         refine ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun _ hr => ?_⟩
         cases hr
-        refine ⟨a', b, hv, hy.mono hs1, fun _ hk => hsc _ hk.1, fun _ hk => hk.2,
+        refine ⟨a', b, hv, hy.mono hs1.toStoreExtends, fun _ hk => hsc _ hk.1, fun _ hk => hk.2,
           hu.trans (LocalOrigin.Refines.join_left _ _), ?_, ?_⟩
         · obtain ⟨slot, hslot⟩ := Option.isSome_iff_exists.mp (Reads.isSome hy)
           rw [hg1.vals _ _ hslot]

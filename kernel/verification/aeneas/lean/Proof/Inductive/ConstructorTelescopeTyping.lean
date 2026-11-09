@@ -6,13 +6,38 @@ open Aeneas Aeneas.Std Result Kernel.Proof.Spec Proof.Fixpoint
 namespace Kernel.Proof.Inductive
 open Nbe
 
-/-- Readings in constructor states also extend between their exact evaluator worlds. -/
-theorem ConstructorStateExtension.worldReading {names before after source target}
-    (extension : @ConstructorStateExtension names before after source target) :
-    ReadingExtends source.world.terms target.world.terms source.world.environment target.world.environment := by
-  rw [← source.invariant.world.storage, ← target.invariant.world.storage,
-    ← source.invariant.world.environment, ← target.invariant.world.environment]
-  exact extension.reading
+/-- Each field callback retains its actual sort inference and conditional
+universe bound in the complete output state. The guard is interpreted in the
+store where it executes, before positivity can allocate further locals. -/
+theorem constructor_callback_field_checked
+    {names before after np params result inds levels sourceNames flag position domain handle closure back expression resultLevel}
+    (core : ∀ world, Needs.EvaluatorCore world names) (readback : Needs.Readback names)
+    (gate : Needs.NativeTermsFrame) (state : ConstructorState names before)
+    (field : np.val ≤ position.val)
+    (domainRead : ExprReads before.en.t before.en.env (localTypes state.context) domain expression)
+    (resultRead : LevelReads before.en.env.name_keys before.en.t.u.levels result resultLevel)
+    (call : inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut8CheckerUsizeU32ResultOptionU32Error.call_mut
+      (np, params, result, inds, levels, sourceNames, flag) (before, position, domain) =
+        ok (.Ok (some handle), after, closure, back)) :
+    ∃ target : ConstructorState names after, ConstructorStateExtension state target ∧
+      ∃ code level, InferD target.world target.frame .io (.mk id []) domain code ∧
+        WhnfD target.world target.frame code (.sort (fun valuation => level.eval valuation)) ∧
+        (¬ LevelEq resultLevel .zero → LevelLE level resultLevel) ∧
+        ∃ index, ExprReads after.en.t after.en.env (localTypes target.context) handle
+          (.fvar index expression) := by
+  obtain ⟨levelHandle, sorted, positive, sorting, guard, positivity, allocation⟩ :=
+    constructor_callback_field_calls field call
+  obtain ⟨sortedState, sortingGrowth, code, level, typing, reduced, levelRead⟩ :=
+    constructorState_infer_sort_checked core gate state domainRead sorting
+  have resultRead' := resultRead.mono sortingGrowth.reading.names sortingGrowth.reading.levels
+  have bound := constructor_field_level_guard levelRead resultRead' sortedState.store.terms.levels.zero_reads guard
+  obtain ⟨positiveState, positivityGrowth⟩ := positive_constructorState names core readback gate
+    inds params levels _ _ _ positivity sortedState _ (sortingGrowth.expr domainRead)
+  obtain ⟨target, allocationGrowth, handleRead⟩ := constructorState_local gate positiveState
+    (positivityGrowth.expr (sortingGrowth.expr domainRead)) allocation
+  have growth := positivityGrowth.trans allocationGrowth
+  exact ⟨target, sortingGrowth.trans growth, code, level, growth.derives typing,
+    growth.derives reduced, bound, positiveState.context.length, handleRead⟩
 
 /-- The actual full constructor-signature check survives all telescope substitutions, positivity callbacks and field allocations. The final state retains the original signature's check and its sort witness; no fresh inference of an opened codomain is asserted. -/
 theorem check_ctor_concrete_typing {names before after ctor inds params levels result sourceNames reflexive expression}
@@ -71,7 +96,7 @@ theorem check_ctors_loop_concrete_typing (names : verified_arena.Arena env.NameK
   | none =>
     cases Result.ok_injective call
     refine ⟨state, ⟨rfl, List.prefix_refl _, List.prefix_refl _,
-      TermsWorldExtends.refl _ _ _, List.prefix_refl _, .refl _⟩, ?_⟩
+      TermsWorldExtends.refl _ _ _, List.prefix_refl _, .refl _, .refl _ _⟩, ?_⟩
     simp [remaining]
   | some ctor =>
     dsimp only at remaining

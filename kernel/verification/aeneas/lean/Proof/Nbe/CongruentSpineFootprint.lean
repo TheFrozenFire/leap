@@ -64,7 +64,7 @@ theorem congruent_step_loop_footprint_body {W names fs} (ih : CoreSpec W names f
     obtain ⟨hprevY, huPrevY, hargY⟩ := hi.handles.spines sy2 ny hnY hny'
     have finish : ∀ en budget1 G1 Δ1,
         GhostExtends G G1 (Rd.ofEngine names self) → FrameGrows Δ Δ1 → Inv W G1 Δ1 names en →
-        StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names en) →
+        EngineExtends G G1 (Rd.ofEngine names self) (Rd.ofEngine names en) →
         LocalFootprint n self en → StorePrefixInv W (Rd.ofEngine names en) →
         Proof.Core.congruent_step_loop fs en x y budget1 rh sx rh1 sy sx1 sy1 nx.prev ny.prev e1 s s1 e2 = ok out →
         LocalFootprint n self (congruentLoopEngine out) ∧
@@ -73,7 +73,7 @@ theorem congruent_step_loop_footprint_body {W names fs} (ih : CoreSpec W names f
       obtain ⟨nxprev, hnxprev⟩ := Option.isSome_iff_exists.mp hprevX
       obtain ⟨nyprev, hnyprev⟩ := Option.isSome_iff_exists.mp hprevY
       obtain ⟨foot2, prefixes2⟩ := loop en x y budget1 rh sx rh1 sy sx1 sy1 nx.prev ny.prev e1 s s1 e2 out hloop
-        G1 Δ1 px py o hi1 (hpx.mono hs1) (hpy.mono hs1) hplen
+        G1 Δ1 px py o hi1 (hpx.mono hs1.toStoreExtends) (hpy.mono hs1.toStoreExtends) hplen
         (hf1.depth ▸ hbpx) (hf1.depth ▸ hbpy)
         (by rw [hg1.spines _ _ hnxprev]; exact huPrevX.trans huX)
         (by rw [hg1.spines _ _ hnyprev]; exact huPrevY.trans huY) (hf1.allows ho)

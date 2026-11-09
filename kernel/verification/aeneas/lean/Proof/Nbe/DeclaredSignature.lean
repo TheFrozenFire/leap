@@ -53,7 +53,7 @@ theorem declared_signature_body (W : World) (names : verified_arena.Arena env.Na
   cases decl with
   | Err err =>
     cases Result.ok_injective h
-    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, StoreExtends.refl _,
+    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, EngineExtends.refl _,
       fun _ hr => by cases hr⟩
   | Ok d =>
     obtain ⟨di, hw, hdi⟩ := declared_info hi hd

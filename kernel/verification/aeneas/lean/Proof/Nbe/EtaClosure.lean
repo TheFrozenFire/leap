@@ -118,7 +118,7 @@ theorem conv_eta_closure_body (W : World) (names : verified_arena.Arena env.Name
               have huC5 : UsableBy o (G5.handles.val c) := by
                 rw [hg25.vals c cv hcv]; exact huC2
               obtain ⟨G6, Δ6, hg6, hf6, hi6, hs6, hq6⟩ := ih.conv en5 b c out h G5 Δ5 B C hi5
-                ((hb.mono hs2).mono hs25) (hc.mono hs25)
+                ((hb.mono hs2.toStoreExtends).mono hs25) (hc.mono hs25)
                 (by rw [hf05.depth]; exact hscB Δ.depth ⟨hbP, hba⟩)
                 (by rw [hf05.depth]; exact hscC Δ.depth ⟨hbQ, hba⟩)
                 (huB5 Δ5 (hf05.allows ho)) (huC5 Δ5 (hf05.allows ho))

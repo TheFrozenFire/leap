@@ -131,7 +131,7 @@ theorem check_typed_value_certificate {W names}
   have closed2 := wx2.closed closed1 hw2 inv2.world
   obtain ⟨W3, wx3, env3, locals3, nodes3, levels3, carry3, hw3, G3, Δ3, hg3, hf3, inv3, hx3, certificate⟩ :=
     definition_value_calls_certificate core inference evaluation comparison inv2 closed2 hw2
-      (reading.mono prefixGrowth) ((root.mono hx1).mono hx2)
+      (reading.mono prefixGrowth) ((root.mono hx1.toStoreExtends).mono hx2.toStoreExtends)
       (scopeValue.transport both.toWorldExtends closed (hf1.trans hf2))
       (scopeType.transport both.toWorldExtends closed (hf1.trans hf2))
       ((hf2.extends_.params.trans hf1.extends_.params).trans params) () rfl

@@ -8,7 +8,7 @@ namespace Kernel.Proof.Nbe
 def PrefixRunPost (W : World) (names : verified_arena.Arena env.NameKey) (G : Ghost) (Δ : Ctx)
     (self : nbe.Engine) (n : Nat) (out : core.result.Result nbe.V nbe.Failure × nbe.Engine) : Prop :=
   ∃ G' Δ', GhostExtends G G' (Rd.ofEngine names self) ∧ FrameGrows Δ Δ' ∧
-    Inv W G' Δ' names out.2 ∧ StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names out.2) ∧
+    Inv W G' Δ' names out.2 ∧ EngineExtends G G' (Rd.ofEngine names self) (Rd.ofEngine names out.2) ∧
     LocalFootprint n self out.2 ∧ StorePrefixInv W (Rd.ofEngine names out.2) ∧
     ∀ v, out.1 = .Ok v → ∃ a, ReadsVal (Rd.ofEngine names out.2) v a ∧
       a.Below Δ'.depth ∧ G'.UsableVal Δ' v ∧ a.LocalPrefix W n

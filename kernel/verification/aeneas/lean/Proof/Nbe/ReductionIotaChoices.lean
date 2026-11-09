@@ -18,7 +18,7 @@ theorem EnginePost.prependBR {W names G Δ self en G1 Δ1 α out}
     {Q : Ctx → Ghost → Rd → α → Prop}
     (h : EnginePost W names G1 Δ1 en out Q)
     (hg : GhostExtends G G1 (Rd.ofEngine names self)) (hf : FrameGrows Δ Δ1)
-    (hx : StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names en)) :
+    (hx : EngineExtends G G1 (Rd.ofEngine names self) (Rd.ofEngine names en)) :
     EnginePost W names G Δ self out Q := by
   obtain ⟨G2, Δ2, hg2, hf2, hi2, hx2, hq⟩ := h
   exact ⟨G2, Δ2, hg.trans hg2 hx, hf.trans hf2, hi2, hx.trans hx2, hq⟩

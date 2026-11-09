@@ -198,7 +198,7 @@ theorem prune_correct {W G Δ names self env σ mask out}
         obtain ⟨⟨oldNode, back⟩, indexed, call⟩ := bind_eq_ok call
         cases Result.ok_injective call
         obtain ⟨hinv, hread⟩ := finish ids (fun hh f ht => Or.inl ((probe_has hp).1 hh f ht)) (hi.clearable.frameIds.probe hp)
-        exact prune_finish hinv (growth _) ghost source hread rfl
+        exact prune_finish hinv (growth _).issued ghost source hread rfl
           (σ.masked_cell_of_bound bound) origin indexed
       | Vacant slot =>
         obtain ⟨ids', inserted, call⟩ := bind_eq_ok call
@@ -213,7 +213,7 @@ theorem prune_correct {W G Δ names self env σ mask out}
           · exact Or.inr rfl
           · exact Or.inl ((probe_has hp).1 hh f ht)
         obtain ⟨hinv, hread⟩ := finish ids' entries (TableClearable.insert_at inserted)
-        exact prune_finish hinv (growth _) ghost source hread rfl
+        exact prune_finish hinv (growth _).issued ghost source hread rfl
           (σ.masked_cell_of_bound bound) origin indexed
 
 end Kernel.Proof.Nbe

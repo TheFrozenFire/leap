@@ -41,7 +41,7 @@ theorem conv_eta_closure_footprint_body {W names fs} (ih : CoreSpec W names fs)
     | Err err => cases Result.ok_injective call; exact ⟨foot02, prefixes2⟩
     | Ok c =>
       obtain ⟨C, hc, bc, uc, withinC⟩ := result2 c rfl
-      have hb2 := hb.mono growth2
+      have hb2 := hb.mono growth2.toStoreExtends
       have bb2 : B.Below Δ2.depth := frame2.depth ▸ bb
       have ub2 := ghost2.usableVal frame2 hb ub
       obtain ⟨⟨r3, en3⟩, typedB, call⟩ := bind_eq_ok call
@@ -67,10 +67,10 @@ theorem conv_eta_closure_footprint_body {W names fs} (ih : CoreSpec W names fs)
         | Ok tc =>
           obtain ⟨TC, htc, btc, utc, withinTC⟩ := result4 tc rfl
           obtain ⟨⟨r5, en5⟩, comparedTypes, call⟩ := bind_eq_ok call
-          obtain ⟨foot5, prefixes5⟩ := convTypes en4 tb tc _ comparedTypes G4 Δ4 TB TC inv4 (htb.mono growth4) htc
+          obtain ⟨foot5, prefixes5⟩ := convTypes en4 tb tc _ comparedTypes G4 Δ4 TB TC inv4 (htb.mono growth4.toStoreExtends) htc
             (frame4.depth ▸ btb) btc (ghost4.usableVal frame4 htb utb) utc n prefixes4 withinTB withinTC
           obtain ⟨G5, Δ5, ghost5, frame5, inv5, growth5, _⟩ := ih.conv_types en4 tb tc _ comparedTypes G4 Δ4 TB TC inv4
-            (htb.mono growth4) htc (frame4.depth ▸ btb) btc (ghost4.usableVal frame4 htb utb) utc
+            (htb.mono growth4.toStoreExtends) htc (frame4.depth ▸ btb) btc (ghost4.usableVal frame4 htb utb) utc
           have foot05 := foot04.trans foot5
           cases r5 with
           | Err err => cases Result.ok_injective call; exact ⟨foot05, prefixes5⟩
@@ -81,7 +81,7 @@ theorem conv_eta_closure_footprint_body {W names fs} (ih : CoreSpec W names fs)
               have ghost25 := ghost3.trans (ghost4.trans ghost5 growth4) growth3
               have frame25 := frame3.trans (frame4.trans frame5)
               have growth25 := growth3.trans (growth4.trans growth5)
-              obtain ⟨foot6, prefixes6⟩ := conv en5 b c out call G5 Δ5 B C inv5 (hb2.mono growth25) (hc.mono growth25)
+              obtain ⟨foot6, prefixes6⟩ := conv en5 b c out call G5 Δ5 B C inv5 (hb2.mono growth25.toStoreExtends) (hc.mono growth25.toStoreExtends)
                 (frame25.depth ▸ bb2) (frame25.depth ▸ bc)
                 (ghost25.usableVal frame25 hb2 ub2) (ghost25.usableVal frame25 hc uc) n prefixes5 withinB withinC
               exact ⟨foot05.trans foot6, prefixes6⟩
@@ -144,7 +144,7 @@ theorem conv_eta_footprint_body {W names fs} (ih : CoreSpec W names fs)
           | Ok dp =>
             obtain ⟨E, he, be, ue, withinE⟩ := result4 dp rfl
             obtain ⟨⟨r5, en5⟩, compared, call⟩ := bind_eq_ok call
-            have hd4 := hd.mono growth4
+            have hd4 := hd.mono growth4.toStoreExtends
             have bd4 : D.Below Δ4.depth := frame4.depth ▸ bd
             have ud4 := ghost4.usableVal frame4 hd ud
             obtain ⟨foot5, prefixes5⟩ := conv en4 dx dp _ compared G4 Δ4 D E inv4 hd4 he bd4 be ud4 ue

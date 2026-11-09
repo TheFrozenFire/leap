@@ -242,9 +242,14 @@ theorem missing_argument {W n fnInfo p propInfo j Δ}
   · simp [world, node, propType, nodes]
   · exact missing
 
-/-- The stated rewind interface excludes matching closed worlds with ordinary zero-parameter axioms: their frozen views may shadow the arena with unsupported universe references. -/
+/-- Rewind without recorded source syntax excludes matching closed worlds with ordinary zero-parameter axioms: their frozen views may shadow the arena with unsupported universe references. -/
 theorem excludes_matching_world
-    (rewind : Inductive.Needs.SignatureArgumentRewind)
+    (rewind : ∀ (frozen scratch : World) names engine,
+      StructuralWorldMatches frozen names engine → frozen.Closed →
+      WorldExtends frozen scratch → scratch.decl = frozen.decl →
+      (∀ n, scratch.authorized n → frozen.authorized n) →
+      ∀ table declaration index, Evidence scratch table .independent (.sigArg declaration index) →
+        Evidence frozen table .independent (.sigArg declaration index))
     {W names en n fnInfo p propInfo j}
     (matched : StructuralWorldMatches W names en) (sourceClosed : W.Closed)
     (bound : 4 ≤ en.nodes.val.length)

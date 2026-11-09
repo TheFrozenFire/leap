@@ -130,7 +130,7 @@ theorem parameter_telescope_callback {names} :
     simp only [core.slice.Slice.get, core.slice.index.Usize.get, Slice.getElem?_Usize_eq] at selectedCall
     cases Result.ok_injective selectedCall
     refine ⟨state, ⟨rfl, List.prefix_refl _, List.prefix_refl _, TermsWorldExtends.refl _ _ _,
-      List.prefix_refl _, .refl _⟩, ?_⟩
+      List.prefix_refl _, .refl _, .refl _ _⟩, ?_⟩
     cases selectedRead : parameters.val[position.val]? with
     | none => exact ⟨none, trivial, trivial, readings⟩
     | some handle =>
@@ -156,7 +156,7 @@ theorem recursor_telescope_callback {names} (gate : Needs.NativeTermsFrame) :
   · cases Result.ok_injective wrapped
     cases Result.ok_injective call
     exact ⟨state, ⟨rfl, List.prefix_refl _, List.prefix_refl _, TermsWorldExtends.refl _ _ _,
-      List.prefix_refl _, .refl _⟩, none, trivial, trivial, trivial⟩
+      List.prefix_refl _, .refl _, .refl _ _⟩, none, trivial, trivial, trivial⟩
 
 /-- Major-premise exposure preserves the readable checker state and exports the actual domain and body readings. -/
 theorem constructorState_pi {names before after term domain body expression}
