@@ -194,7 +194,8 @@ impl Profile {
     }
     fn sample(&mut self, frames: &[u32]) {
         let now = (self.clock)();
-        let d = now - self.last;
+        // The clock steps back when instructions are excluded after the fact: nothing is charged then.
+        let d = now.saturating_sub(self.last);
         self.last = now;
         let mut seen = rustc_hash::FxHashSet::default();
         for &f in frames {
