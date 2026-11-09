@@ -179,6 +179,9 @@ pub struct Elab<C: Core> {
     /// The auxiliary lemmas the module made before the current declaration (Lean's module-local `auxLemmasExt`),
     /// from the corpus line, then the current declaration's.
     pub module_aux_lemmas: Vec<Name>,
+    /// The structural and well-founded recursive definitions the file made (Lean's `Structural.eqnInfoExt` and
+    /// `WF.eqnInfoExt`), under each function of their clique.
+    pub(in crate::elab) rec_eqn_infos: rustc_hash::FxHashMap<Name, std::rc::Rc<predef::fun_ind::RecEqnInfo>>,
     /// The declaration being elaborated, which auxiliary declarations are named after (Lean's `declName?`).
     pub decl_name: Name,
     /// The declaration auxiliary declarations are named after (Lean's `declName?` and the name generator's prefix,
@@ -238,6 +241,7 @@ impl<C: Core> Elab<C> {
             aux_restore: Vec::new(),
             module_matchers: Vec::new(),
             module_aux_lemmas: Vec::new(),
+            rec_eqn_infos: Default::default(),
             decl_name: Name::ANON,
             aux_name_base: Name::ANON,
             aux_name_idx: 1,

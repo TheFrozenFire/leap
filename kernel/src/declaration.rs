@@ -4,7 +4,18 @@
 //! `input.t`. Handles and every handle embedded in a node belong to that input;
 //! they must remain stored while declarations refer to them. `declare` queues
 //! ordinary declarations. A sequence is accepted only after `flush` succeeds;
-//! discard the input if declaring or flushing fails.
+//! roll back an active [`crate::parse::Checkpoint`] if declaring or flushing
+//! fails, or discard the input. Declaration candidates are installed before
+//! their checks finish; failure does not remove them automatically.
+//!
+//! Names, universes and expressions created before a checkpoint survive its
+//! rollback with the same meaning. `declare`, `flush`, freezing and cache
+//! resets do not invalidate input handles. Rewinding term storage invalidates
+//! its removed expression/universe suffix; rollback also invalidates its
+//! removed names. Removed numeric IDs can be reused, so caller memos must
+//! discard entries created after the rollback checkpoint. Typed declarations
+//! retain generated terms; the NDJSON reader reclaims only its record-local
+//! scratch, and checking workers reclaim only their private scratch.
 use crate::{
     check::Result,
     env::{Decl, Hints, Kind},
@@ -154,6 +165,11 @@ impl Input {
     /// declarations are queued: call [`Input::flush`] to obtain their verdict.
     /// Inductive blocks retain all generated recursors and their terms.
     pub fn declare(&mut self, declaration: Declaration) -> Result<()> {
+        self.transaction_ready()?;
+        let result = self.declare_inner(declaration);
+        self.transaction_result(result)
+    }
+    fn declare_inner(&mut self, declaration: Declaration) -> Result<()> {
         match declaration {
             Declaration::Axiom { signature, unsafe_ } => {
                 let d = signature.into_decl(self, Kind::Axiom, unsafe_, false)?;

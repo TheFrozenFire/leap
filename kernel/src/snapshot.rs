@@ -80,19 +80,19 @@ pub fn write(input: &Input, export: &Path) -> io::Result<()> {
 /// zero universe are predefined). This never reads or parses the export body.
 pub fn load(export: &Path, threads: NonZeroUsize) -> io::Result<Input> {
     let image = Image::read(&path(export), flat::identity(export)?)?;
-    let nodes = Arena::from_base(Base::flat(image.clone(), image.records(NODES), decode_node));
-    let meta = Arena::from_base(Base::flat(image.clone(), image.records(META), decode_meta));
+    let nodes = Arena::from_base(base(image.clone(), image.records(NODES), decode_node));
+    let meta = Arena::from_base(base(image.clone(), image.records(META), decode_meta));
     let hints = Map::from_flat(
-        Base::flat(image.clone(), image.records(HINTS), decode_hint),
+        base(image.clone(), image.records(HINTS), decode_hint),
         image.u64s(HINT_TABLE).clone(),
     );
-    let levels = Arena::from_base(Base::flat(
+    let levels = Arena::from_base(base(
         image.clone(),
         image.records(LEVELS),
         decode_level,
     ));
     let level_map = Map::from_flat(
-        Base::flat(image.clone(), image.records(LEVELS), decode_level_entry),
+        base(image.clone(), image.records(LEVELS), decode_level_entry),
         image.u64s(LEVEL_TABLE).clone(),
     );
     let mut terms = Terms::new();
@@ -106,22 +106,22 @@ pub fn load(export: &Path, threads: NonZeroUsize) -> io::Result<Input> {
         levels,
         map: Interner::from_base(level_map),
     };
-    let names = Arena::from_base(Base::flat(
+    let names = Arena::from_base(base(
         image.clone(),
         image.records(NAMES),
         decode_display,
     ));
-    let name_keys = Arena::from_base(Base::flat(image.clone(), image.records(NAMES), decode_name));
+    let name_keys = Arena::from_base(base(image.clone(), image.records(NAMES), decode_name));
     let name_map = Map::from_flat(
-        Base::flat(image.clone(), image.records(NAMES), decode_display_entry),
+        base(image.clone(), image.records(NAMES), decode_display_entry),
         image.u64s(DISPLAY_TABLE).clone(),
     );
     let name_intern = Map::from_flat(
-        Base::flat(image.clone(), image.records(NAMES), decode_name_entry),
+        base(image.clone(), image.records(NAMES), decode_name_entry),
         image.u64s(NAME_TABLE).clone(),
     );
     let decls = Map::from_dense(
-        Base::flat(image.clone(), image.records(DECLS), decode_decl_entry),
+        base(image.clone(), image.records(DECLS), decode_decl_entry),
         image.u32s(DECL_INDEX).clone(),
     );
     let mut input = Input::new(threads);
@@ -135,6 +135,10 @@ pub fn load(export: &Path, threads: NonZeroUsize) -> io::Result<Input> {
     };
     input.count = image.count;
     Ok(input)
+}
+
+fn base<T>(image: Arc<Image>, len: usize, decode: fn(&Image, usize) -> T) -> Base<T> {
+    Base::from_packed(len, crate::storage::packed::Pages::new(image, len, decode))
 }
 
 fn record(image: &Image, section: usize, width: usize, i: usize) -> &[u32] {

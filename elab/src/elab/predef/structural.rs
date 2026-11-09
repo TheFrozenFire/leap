@@ -44,6 +44,8 @@ pub(super) struct NonRec {
     pub preds: Vec<PreDef>,
     pub heights: Vec<(Name, u32)>,
     pub rec_arg_pos: Vec<usize>,
+    /// The fixed parameters, those recursed on (and their indices) varying.
+    pub perms: FixedParamPerms,
 }
 
 /// For each type former of the group, the functions recursing on it, in order (Lean's `Positions`).
@@ -68,7 +70,7 @@ impl BreconConst {
 
 /// Lean's `RecArgInfo.pickIndicesMajor`: the indices and major argument among the varying arguments `xs`, and
 /// the other varying arguments.
-fn pick_indices_major(info: &RecArgInfo, xs: &[Expr], dummy: Expr) -> (Vec<Expr>, Vec<Expr>) {
+pub(super) fn pick_indices_major(info: &RecArgInfo, xs: &[Expr], dummy: Expr) -> (Vec<Expr>, Vec<Expr>) {
     let nf = info.perm.iter().filter(|x| x.is_some()).count();
     let xs = build_args(&info.perm, &vec![dummy; nf], xs);
     let mut pos = info.indices_pos.clone();
@@ -84,7 +86,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `IndGroupInfo.brecOnName`.
-    fn brecon_name(&mut self, g: &IndGroupInst, idx: usize) -> Name {
+    pub(super) fn brecon_name(&mut self, g: &IndGroupInst, idx: usize) -> Name {
         if idx < g.all.len() {
             self.m.st().names.str(g.all[idx], "brecOn")
         } else {
@@ -266,7 +268,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `getRecArgInfo`: whether parameter `i` of `xs` (all parameters, fixed ones included) can be
     /// recursed on.
-    fn rec_arg_info(&mut self, fn_name: Name, perm: &FixedParamPerm, xs: &[Expr], i: usize) -> R<RecArgInfo> {
+    pub(super) fn rec_arg_info(&mut self, fn_name: Name, perm: &FixedParamPerm, xs: &[Expr], i: usize) -> R<RecArgInfo> {
         if i >= xs.len() {
             return err(format!("the index #{} exceeds {}, the number of parameters", i + 1, xs.len()));
         }
@@ -344,7 +346,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `argsInGroup`.
-    fn args_in_group(&mut self, g: &IndGroupInst, xs: &[Expr], value: Expr, infos: &[RecArgInfo]) -> R<Vec<RecArgInfo>> {
+    pub(super) fn args_in_group(&mut self, g: &IndGroupInst, xs: &[Expr], value: Expr, infos: &[RecArgInfo]) -> R<Vec<RecArgInfo>> {
         let nested = self.nested_type_formers(g)?;
         let mut out = Vec::new();
         for info in infos {
@@ -606,7 +608,7 @@ impl<C: Core> Elab<C> {
             let value = self.m.instantiate_mvars(r?);
             out.push(PreDef { value, ..preds[i].clone() });
         }
-        Ok(NonRec { preds: out, heights, rec_arg_pos: infos.iter().map(|i| i.rec_arg_pos).collect() })
+        Ok(NonRec { preds: out, heights, rec_arg_pos: infos.iter().map(|i| i.rec_arg_pos).collect(), perms: perms.clone() })
     }
 
     /// Lean's `isInductivePredicate` on the type of an inductive.

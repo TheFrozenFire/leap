@@ -6,7 +6,7 @@ use std::hash::Hash;
 use std::sync::Arc;
 use crate::storage::{Map, StableHash};
 
-impl<K: Snap + Eq + Hash + StableHash, V: Snap> Snap for Interner<K, V> {
+impl<K: Snap + Eq + Hash + StableHash + Clone, V: Snap> Snap for Interner<K, V> {
     fn put(&self, w: &mut W) {
         self.base.as_ref().put(w);
         self.tail.put(w);

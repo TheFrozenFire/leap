@@ -205,7 +205,7 @@ pub fn run(export: &str, fragments: &str, out: &str) -> i32 {
     for (i, b) in blocks.iter().enumerate().skip(from) {
         watch.start.store(cpu_ticks(), Ordering::SeqCst);
         watch.current.store(i, Ordering::SeqCst);
-        let verdict = check(&mut input, b);
+        let verdict = check_transaction(&mut input, b);
         let secs = (cpu_ticks() - watch.start.load(Ordering::SeqCst)) as f64 / TICKS_PER_SEC as f64;
         // The watchdog may have claimed this block already.
         if watch.current.compare_exchange(i, NONE, Ordering::SeqCst, Ordering::SeqCst).is_err() {
@@ -273,6 +273,16 @@ fn stock_params(input: &mut Input, parts: &[Value]) -> Option<Vec<String>> {
     }
     let stock = input.env.get(n).ok()?.clone();
     Some(stock.params.iter().map(|p| input.env.names[*p as usize].to_string()).collect())
+}
+
+fn check_transaction(input: &mut Input, b: &Block) -> Result<(), (&'static str, String)> {
+    let checkpoint = input.checkpoint().map_err(|e| ("decl", e.to_string()))?;
+    let verdict = check(input, b)
+        .and_then(|()| input.commit_checkpoint(&checkpoint).map_err(|e| ("decl", e.to_string())));
+    if verdict.is_err() {
+        input.rollback(checkpoint).map_err(|e| ("decl", e.to_string()))?;
+    }
+    verdict
 }
 
 fn check(input: &mut Input, b: &Block) -> Result<(), (&'static str, String)> {
