@@ -67,7 +67,7 @@ impl FromIterator<(Index, u32)> for IndexMap {
         result
     }
 }
-fn has_duplicates(names: &[Name]) -> bool {
+pub(crate) fn has_duplicates(names: &[Name]) -> bool {
     let mut seen = FxHashSet::default();
     for &n in names {
         if !seen.insert(n) {
@@ -613,7 +613,7 @@ impl Input {
     }
     /// Add an axiom, definition, opaque constant or theorem and queue it for
     /// checking.
-    fn declaration(&mut self, d: Decl, value: Option<Expr>, theorem: bool) -> Result<()> {
+    pub(crate) fn declaration(&mut self, d: Decl, value: Option<Expr>, theorem: bool) -> Result<()> {
         if self.env.decls.contains_key(&d.name) {
             return Err(
                 format!("duplicate declaration {}", self.env.names[d.name as usize]).into(),
@@ -785,7 +785,9 @@ impl Input {
         }
         crate::verified_driver::Results::finish(result)
     }
-    fn flush(&mut self) -> Result<()> {
+    /// Finish all queued declaration checks, reporting the first failing
+    /// declaration in submission order. A failed sequence must be discarded.
+    pub fn flush(&mut self) -> Result<()> {
         self.submit()?;
         self.finish()
     }

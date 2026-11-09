@@ -35,3 +35,30 @@ The format contains fixed-width little-endian arrays, offset-based pools, a dens
 `cargo build --release --example load-base` builds a load-only benchmark. Run `KERNEL_THREADS=1 perf stat -e instructions:u target/release/examples/load-base EXPORT` to measure loading separately from checking and teardown.
 
 The evaluator borrows contiguous slices for ordinary frozen terms. Arena lookup checks the ordinary vector and its private suffix directly; packed records are reached on a miss. `Base::get_with_tail` indexes the concatenation of the frozen sequence and the supplied suffix, returning `None` exactly outside its length.
+
+## Typed declarations
+
+`parse::Input::declare(declaration::Declaration)` accepts kernel handles without export indices or JSON. Names are interned through `input.env.str_name` and `num_name` (anonymous name is `0`); terms and universes are interned through `input.t.node`, `constant`, `app`, `level`, `succ`, `max` and `imax` (zero universe is `0`). `term::{Name, Expr, Level, Node, Univ}` describe these handles and nodes. Every handle embedded in a node or declaration belongs to that input and must remain stored while referenced. Binders use de Bruijn indices; binder names and elaborator metadata do not affect kernel expressions.
+
+`declaration::Signature` holds a name, distinct universe-parameter names and a type. `Declaration` covers axioms, definitions with `env::Hints` and `declaration::Safety`, theorems, opaque constants, inductive blocks and the four `QuotientKind` primitives. An `InductiveBlock` gives the common parameter count and its types, each with its constructors; mutual-name lists and constructor indices follow their order. The kernel validates the package and retains all generated recursors, including nested recursors, and their terms. Callers cannot submit arbitrary constructor or recursor declarations through this interface.
+
+Ordinary declarations are queued through the same safety, dependency, scope and typing checks as NDJSON declarations. Call `input.flush()` before accepting a declaration sequence; it finishes the queued checks and reports the first failing declaration in submission order. Discard the input after a declaration or flush error. Inductive and quotient validators are shared by both interfaces. Typed declarations do not rewind generated terms, so handles retained by their declarations remain valid.
+
+```rust
+use leap_kernel::{
+    declaration::{Declaration, Safety, Signature}, env::Hints,
+    parse::Input, term::Node,
+};
+use std::num::NonZeroUsize;
+
+let mut input = Input::new(NonZeroUsize::MIN);
+let name = input.env.str_name(0, "PropAlias");
+let one = input.t.succ(0);
+let ty = input.t.node(Node::Sort(one));
+let value = input.t.node(Node::Sort(0));
+input.declare(Declaration::Definition {
+    signature: Signature { name, params: vec![], ty },
+    value, hints: Hints::Abbrev, safety: Safety::Safe,
+})?;
+input.flush()?;
+```
