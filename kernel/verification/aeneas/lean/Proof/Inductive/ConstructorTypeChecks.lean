@@ -8,7 +8,7 @@ open Nbe
 
 /-- Current-world constructor checks exclude the unformed constructor in the closed-substitution fixture. -/
 theorem constructorTypesChecked_excludes_fixture {W Δ}
-    (checked : Needs.ConstructorTypesChecked W)
+    (checked : Nbe.ConstructorTypesChecked W)
     (fixture : ClosedSubstitutionObstruction.Fixture W Δ) : False := by
   have present := fixture.decl 3#u32
   change W.decl 3#u32 = some ClosedSubstitutionObstruction.declarations[3] at present

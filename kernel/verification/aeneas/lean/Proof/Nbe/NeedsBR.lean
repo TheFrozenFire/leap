@@ -1,5 +1,6 @@
 import Proof.Nbe.Contracts
 import Proof.Nbe.ReductionSpines
+import Proof.Nbe.StructuralNames
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -91,5 +92,12 @@ def NonrecStructureSpec (W : World) (names : verified_arena.Arena env.NameKey) :
 def ConstructorFieldsBound (W : World) : Prop :=
   ∀ n d parent params fields, W.decl n = some d → d.kind = .Constructor parent params fields →
     fields.val ≤ U32.max
+
+/-- Structurally matching worlds retain the installer's representable constructor-field counts. -/
+theorem constructorFieldsBound_of_matching {W names engine}
+    (matching : StructuralWorldMatches W names engine) : ConstructorFieldsBound W := by
+  intro handle declaration parent params fields found kind
+  obtain ⟨raw, present, reading⟩ := matching.declLookup found
+  exact matching.constructorFields handle raw present parent params fields (reading.kind.symm.trans kind)
 
 end Kernel.Proof.Nbe.NeedsBR

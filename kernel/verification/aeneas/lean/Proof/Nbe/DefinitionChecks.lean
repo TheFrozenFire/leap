@@ -1,17 +1,8 @@
-import Proof.Nbe.FullCheckTemplate
+import Proof.Nbe.CheckedDeclarations
 
 open Aeneas Aeneas.Std
 
 namespace Kernel.Proof.Nbe
-
-/-- Every installed safe definition retains its full body check, the evaluation of its declared type, and their recorded conversion in the current world at its formal universe parameters. The conversion may have either orientation, as in an unordered conversion-cache entry. -/
-def DefinitionBodiesChecked (W : World) : Prop :=
-  ∀ n declaration value hints,
-    W.decl n = some declaration → declaration.kind = .Definition value hints → declaration.Safe →
-    ∃ frame inferred declared, frame.params = declaration.params ∧
-      InferD W frame .full (.mk id []) value inferred ∧
-      EvalD W frame (.mk id []) declaration.ty declared ∧
-      (ConvD W frame inferred declared ∨ ConvD W frame declared inferred)
 
 /-- A definition's check against its declared type includes its full-check template. -/
 theorem DefinitionBodiesChecked.template {W n declaration value hints}

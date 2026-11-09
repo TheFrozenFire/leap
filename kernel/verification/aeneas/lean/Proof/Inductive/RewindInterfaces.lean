@@ -1,0 +1,40 @@
+import Proof.Nbe.SignatureRewind
+import Proof.Nbe.StoreReset
+import Proof.Inductive.AppendTermInvariant
+
+open Aeneas Aeneas.Std Kernel.Proof.Spec
+
+namespace Kernel.Proof.Inductive
+open Nbe
+
+namespace Needs
+
+/-- Q interface: independent proof-argument certificates restrict to a closed declaration world when only appended scratch syntax is removed. The declaration table and authorization are unchanged. -/
+def SignatureArgumentRewind : Prop :=
+  ∀ (frozen scratch : World) names engine,
+    StructuralWorldMatches frozen names engine → frozen.Closed →
+    WorldExtends frozen scratch → scratch.decl = frozen.decl →
+    (∀ n, scratch.authorized n → frozen.authorized n) →
+    ∀ table declaration index, Evidence scratch table .independent (.sigArg declaration index) →
+      Evidence frozen table .independent (.sigArg declaration index)
+
+end Needs
+
+/-- Scratch rewind retains native and absent-argument certificates from the frozen declarations; only proof-argument restriction uses the judgment dependency interface. -/
+theorem clearCarries_of_scratch_rewind {frozen scratch : World} {names engine}
+    (proofArguments : Needs.SignatureArgumentRewind)
+    (matching : StructuralWorldMatches frozen names engine) (closed : frozen.Closed)
+    (growth : WorldExtends frozen scratch) (declarations : scratch.decl = frozen.decl)
+    (authorization : ∀ n, scratch.authorized n → frozen.authorized n) : ClearCarries scratch frozen :=
+  ⟨authorization, proofArguments frozen scratch names engine matching closed growth declarations authorization,
+    fun _ _ absent => matching.absentArg_source closed growth declarations absent⟩
+
+/-- Syntax-only scratch growth keeps authorization and declarations definitionally fixed. Its surviving cache certificates therefore need only proof-argument restriction at rewind. -/
+theorem clearCarries_worldWithTerms {W names engine terms}
+    (proofArguments : Needs.SignatureArgumentRewind)
+    (matching : StructuralWorldMatches W names engine) (closed : W.Closed)
+    (growth : WorldExtends W (worldWithTerms W engine terms)) :
+    ClearCarries (worldWithTerms W engine terms) W :=
+  clearCarries_of_scratch_rewind proofArguments matching closed growth rfl (fun _ h => h)
+
+end Kernel.Proof.Inductive

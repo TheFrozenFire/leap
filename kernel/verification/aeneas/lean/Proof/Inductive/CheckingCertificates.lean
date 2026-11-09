@@ -23,6 +23,21 @@ theorem CheckEvidence.checkedBody {W G Δ names engine parameters entry expressi
     obtain ⟨type, _, _, typing, _, _⟩ := evidence
     exact ⟨checkedBody_of_inv invariant reading ⟨Δ, type, parametersEq, typing⟩⟩
 
+/-- A full signature check retains an exact constructor-type certificate with its closed checking world and reflexive source extension. -/
+theorem CheckEvidence.checkedConstructorType {W G Δ names engine parameters entry expression locals}
+    (evidence : CheckEvidence W Δ (.mk id []) engine.t engine.env locals entry)
+    (invariant : Inv W G Δ names engine)
+    (reading : ExprReads engine.t engine.env noLocals entry.2 expression)
+    (parametersEq : Δ.params = parameters) : Nonempty (CheckedConstructorType W parameters entry.2) := by
+  rcases entry with ⟨kind, input⟩
+  cases kind with
+  | term =>
+    obtain ⟨type, _, _, typing, _, _⟩ := evidence
+    exact ⟨checkedConstructorType_of_inv invariant reading ⟨Δ, type, parametersEq, typing⟩⟩
+  | sort =>
+    obtain ⟨type, _, _, typing, _, _⟩ := evidence
+    exact ⟨checkedConstructorType_of_inv invariant reading ⟨Δ, type, parametersEq, typing⟩⟩
+
 /-- A successful engine inference retains its exact input reading and full source check as a declaration certificate in the returned world. -/
 theorem infer_term_checkedBody {W names}
     (core : Needs.EvaluatorCore W names)
