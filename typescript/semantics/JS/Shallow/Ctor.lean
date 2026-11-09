@@ -122,7 +122,7 @@ theorem construct_newArray {s realm : State} {F P : Loc} {cenv : EnvLoc} {key : 
   let X : State := { s with objs := (s.objs.push oO).set! O oO1 }
   apply Total.of_succ; apply Total.of_succ; apply Total.of_succ
   conv => enter [1, k]; rw [construct]
-  simp only [bind_assoc]
+  simp only
   refine Total.bind_run (b := fo) (fun _ => run_getObj hF) ?_
   simp only [hk, hck, hcode]
   refine Total.bind_step (b := O) (s' := { s with objs := s.objs.push oO })
@@ -174,7 +174,7 @@ theorem construct_newArray {s realm : State} {F P : Loc} {cenv : EnvLoc} {key : 
     have hR1 : EnvWF { X with objs := X.objs.push argsO } X.envs.size R1 := by
       refine ⟨fun o ho => by simp only [R1, R0, Option.some.injEq] at ho; subst ho; simpa [X] using hcenvlt,
         fun xb hxb v hv => ?_, fun b hb => ?_⟩
-      · simp only [R1, bodyVarsOf, paramBindings, List.nil_append, List.map_nil, List.append_nil,
+      · simp only [R1, bodyVarsOf, paramBindings, List.map_nil, List.append_nil,
           List.mem_cons, List.not_mem_nil, or_false] at hxb
         subst hxb; cases hv; simp [Value.Valid]
       · simp only [R1, R0, Option.some.injEq] at hb; subst hb

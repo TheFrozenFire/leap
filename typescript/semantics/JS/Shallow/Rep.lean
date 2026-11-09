@@ -947,6 +947,7 @@ theorem RecvOk.kept {Δ : Fn ν} {L : ν → Loc} {scs : List (Scope ν)} {s : �
   obtain ⟨h1, h2, h3, h4, h5⟩ := h r hr
   exact ⟨h1, h2, h3, h4.kept hk, h5⟩
 
+omit [VarNames ν] in
 /-- The instance clause in a state that keeps the objects, the instances being older. -/
 theorem InnerOk.kept {Δ : Fn ν} {L : ν → Loc} {scs : List (Scope ν)} {s : σ} {st st' : State}
     (h : InnerOk Δ L scs s st) (hk : Kept st st')
@@ -962,6 +963,7 @@ theorem InnerOk.kept {Δ : Fn ν} {L : ν → Loc} {scs : List (Scope ν)} {s : 
   obtain ⟨h1, h2, h3, h4, h5⟩ := h x hx m hm
   exact ⟨h1, h2, h3, fun y hy hne => by rw [he y hy]; exact h4 y hy hne, h5⟩
 
+omit [VarNames ν] in
 /-- The prototype clause in a state that keeps the objects. -/
 theorem ProtosOk.kept {Δ : Fn ν} {L : ν → Loc} {scs : List (Scope ν)} {s : σ} {st st' : State}
     (h : ProtosOk Δ L scs s st) (hk : Kept st st') : ProtosOk Δ L scs s st' := by

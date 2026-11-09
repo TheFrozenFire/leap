@@ -81,7 +81,7 @@ theorem denseProps_filter_last (vals : List Value) (v : Value) (h : vals.length 
     | nil => rfl
     | cons w ws ih =>
       simp only [denseProps, List.filter_cons]
-      rw [if_pos (by simp [ofNat_ne_of_lt h (show i < vals.length by simp at hw; omega)]), ih (i + 1) (by simp at hw; omega)]
+      rw [ite_eq_left (by simp [ofNat_ne_of_lt h (show i < vals.length by simp at hw; omega)]), ih (i + 1) (by simp at hw; omega)]
   rw [hkeep 0 vals (by omega)]
   simp [denseProps]
 

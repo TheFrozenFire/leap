@@ -377,7 +377,7 @@ theorem replaceData_instProps_absent {fs : List (PropertyKey × SVal)} {ls : Lis
     | cons n ns =>
       have := ih (ls := ns) (fun q hq => hk q (by simp [hq]))
       simp only [instProps, replaceData, List.zip_cons_cons, List.map_cons] at this ⊢
-      rw [if_neg (hk g (by simp)), this]
+      rw [ite_eq_right (hk g (by simp)), this]
 
 theorem instProps_replace {fs : List (PropertyKey × SVal)} {ls : List Loc} {i : Nat} {v : SVal} (hi : i < fs.length)
     (hlen : ls.length = fs.length) (hkeys : (fs.map Prod.fst).Nodup) (hv : v.isObj = false) :
@@ -397,14 +397,14 @@ theorem instProps_replace {fs : List (PropertyKey × SVal)} {ls : List Loc} {i :
         simp only [instProps, replaceData, List.zip_cons_cons, List.map_cons, List.getElem_cons_zero,
           List.set_cons_zero]
         simp only [instProps, replaceData] at hr
-        rw [if_pos trivial, hr, SVal.enc_scalar hv 0 m]
+        rw [ite_eq_left trivial, hr, SVal.enc_scalar hv 0 m]
       | succ i =>
         have hne : f.1 ≠ (fs[i]'(by simpa using hi)).1 := fun e => hk.1 (by
           rw [e]; exact List.mem_map_of_mem (List.getElem_mem _))
         have := ih (i := i) (ls := ls) (by simpa using hi) (by simpa using hlen) hk.2
         simp only [instProps, replaceData, List.zip_cons_cons, List.map_cons, List.getElem_cons_succ,
           List.set_cons_succ] at this ⊢
-        rw [if_neg hne, this]
+        rw [ite_eq_right hne, this]
 
 theorem replaceData_mem {props : Fields} {k : PropertyKey} {w : Value} {kp : PropertyKey × Property}
     (h : kp ∈ replaceData props k w) : kp ∈ props ∨ kp = (k, .data w) := by

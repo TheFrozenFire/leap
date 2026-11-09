@@ -352,6 +352,7 @@ theorem sim_forC {scs : List (Scope ν)} {c u : Expr} {body : Stmt} {fc : σ →
           simp only [Q, ← hR, outPost]; exact hv
         · exact absurd hm hnb
 
+omit [DecidableEq ν] in
 /-- `for (; c; u) b` with the measure `μ`. -/
 theorem sim_for {scs : List (Scope ν)} {c u : Expr} {body : Stmt} {fc : σ → Option Bool}
     (hc : SimPure Δ scs c fc) {mu : SM σ ρ Unit} (hu : SimEff Δ scs u mu) {mb : SM σ ρ Unit}

@@ -139,7 +139,7 @@ theorem run_shift {v : Value} {rest : List Value} (h : DenseArray s l (v :: rest
     (s := { s with objs := s.objs.setIfInBounds l (arrayPrefix s.intrinsics.arrayPrototype (rest.length + 1) rest) })
     (by simp [State.obj?, hl]) (Nat.le_refl _) (by simp) (by omega)
   simp only [Array.set!_eq_setIfInBounds, Array.setIfInBounds_setIfInBounds] at hset'
-  simp [run_map, setLength, Builtins.Object.set, run_bind, st, denseArray, Array.set!_eq_setIfInBounds,
+  simp [setLength, Builtins.Object.set, run_bind, st, denseArray, Array.set!_eq_setIfInBounds,
     Array.setIfInBounds_setIfInBounds, hset']
 
 /-- `a.shift()` on an empty dense array returns `undefined` and changes nothing. -/
