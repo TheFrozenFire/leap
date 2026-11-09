@@ -33,10 +33,10 @@ fn command() {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
         Some("build") => {
-            // build PROJECT EXPORT META PARSE OUT: build every module of the project checked out at PROJECT
+            // build PROJECT EXPORT META PARSE KERNEL OUT: build every module of the project checked out at PROJECT
             // (build/driver.rs).
             let p = |i: usize| std::path::Path::new(&args[i]);
-            build::driver::build(p(2), p(3), p(4), p(5), p(6));
+            build::driver::build(p(2), p(3), p(4), p(5), p(6), p(7));
         }
         Some("equiv") => {
             // equiv STOCK.bin OURS.bin [STOCK.jsonl OURS.jsonl]
@@ -121,7 +121,8 @@ fn command() {
         }
         Some("match-eqs-check") => {
             // match-eqs-check ENV: the match equations leap-elab makes against the stock ones in the environment.
-            let m = load(&args[2]);
+            let mut m = load(&args[2]);
+            m.modules = Some(modules::Modules::load(std::path::Path::new(&args[2]), &mut m.st.names, &m.env));
             let mut e = elab::Elab::new(m);
             elab::predef::dev::match_eqs_check(&mut e);
         }
@@ -131,9 +132,16 @@ fn command() {
             let mut e = elab::Elab::new(m);
             elab::matcher::splitter_check(&mut e);
         }
+        Some("rec-census") => {
+            // rec-census ENV: the environment's theorems by structural recursion, over inductive predicates or not.
+            let m = load(&args[2]);
+            let mut e = elab::Elab::new(m);
+            elab::predef::dev::rec_census(&mut e);
+        }
         Some("eqns-check") => {
             // eqns-check ENV: the equation lemmas leap-elab makes against the stock ones in the environment.
-            let m = load(&args[2]);
+            let mut m = load(&args[2]);
+            m.modules = Some(modules::Modules::load(std::path::Path::new(&args[2]), &mut m.st.names, &m.env));
             let mut e = elab::Elab::new(m);
             elab::predef::dev::eqns_check(&mut e);
         }
