@@ -697,7 +697,7 @@ impl<C: Core> Elab<C> {
     /// again. An unknown dotted identifier on the way is elaborated as `sorry`, as a later name may be bound
     /// and resolve it; a pass that ends without that fails with its error. Returns `k`'s result with the
     /// locals bound, oldest first.
-    fn with_auto_bound<T>(&mut self, mut k: impl FnMut(&mut Self) -> R<T>) -> R<(T, Vec<Expr>)> {
+    pub(super) fn with_auto_bound<T>(&mut self, mut k: impl FnMut(&mut Self) -> R<T>) -> R<(T, Vec<Expr>)> {
         if !self.m.opts().auto_implicit {
             return Ok((k(self)?, Vec::new()));
         }
@@ -728,7 +728,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `addAutoBoundImplicits` and `mkForallFVars'`: `autos ++ xs`, each auto-bound local
     /// preceded by the unassigned metavariables of its type (`collectUnassignedMVars`), which
     /// become implicit locals.
-    fn add_auto_bound(&mut self, autos: Vec<Expr>, xs: Vec<Expr>) -> R<Vec<Expr>> {
+    pub(super) fn add_auto_bound(&mut self, autos: Vec<Expr>, xs: Vec<Expr>) -> R<Vec<Expr>> {
         let ids: Vec<u32> = xs.iter().map(|&x| self.m.fvar_id(x)).collect();
         let mut r = Vec::new();
         for a in autos {
@@ -812,7 +812,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// `removeUnused`: variables used by `es`, with dependencies.
-    fn used_vars(&mut self, var_ids: &[u32], es: &[Expr]) -> Vec<u32> {
+    pub(super) fn used_vars(&mut self, var_ids: &[u32], es: &[Expr]) -> Vec<u32> {
         let mut used = Vec::new();
         for &e in es {
             for f in self.fvars_of(e) {
@@ -885,7 +885,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// `sortDeclLevelParams`: user universes in order, then the others by `Name.lt`.
-    fn sort_level_params(&mut self, user: &[Name], es: &[Expr]) -> Vec<Name> {
+    pub(super) fn sort_level_params(&mut self, user: &[Name], es: &[Expr]) -> Vec<Name> {
         let mut used: Vec<Name> = Vec::new();
         for &e in es {
             self.collect_lparams(e, &mut used, &mut rustc_hash::FxHashSet::default());

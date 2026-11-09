@@ -140,6 +140,9 @@ impl<C: Core> Elab<C> {
         let mods = c.arg(0);
         let d = c.arg(1);
         let k = d.kind();
+        if k == self.k.inductive || k == self.k.structure {
+            return self.file_inductive(c);
+        }
         if k != self.k.theorem && k != self.k.definition && k != self.k.abbrev {
             return err(format!("declaration not supported: {}", self.m.st_ref().names.display(k)));
         }
@@ -147,17 +150,7 @@ impl<C: Core> Elab<C> {
             return err("unsafe and partial declarations not supported yet");
         }
         let private = mods.arg(2).has_atom("private");
-        let id = d.arg(1).arg(0).ident_name().unwrap_or(Name::ANON);
-        let id = self.m.st().names.erase_macro_scopes(id);
-        let root = self.m.k().root_prefix;
-        let name = match self.m.st().names.strip_prefix(root, id) {
-            Some(n) => n,
-            None => self.m.st().names.append(self.scope.ns, id),
-        };
-        let name = if private { self.mk_private_name(name) } else { name };
-        if self.m.find(name).is_some() {
-            return err(format!("'{}' has already been declared", self.m.st_ref().names.display(name)));
-        }
+        let name = self.file_decl_name(c)?;
         self.reset();
         self.m.set_hidden(&[name]);
         self.decl_name = name;
@@ -225,6 +218,59 @@ impl<C: Core> Elab<C> {
             self.new_entries.push(rec);
         }
         Ok(())
+    }
+
+    /// Lean's `mkDeclName` for the declaration command `c` of a file: its identifier in the current namespace, or
+    /// at the root under `_root_`, private under `private`; an error when the name is taken.
+    fn file_decl_name(&mut self, c: &Syntax) -> R<Name> {
+        let private = c.arg(0).arg(2).has_atom("private");
+        let id = c.arg(1).arg(1).arg(0).ident_name().unwrap_or(Name::ANON);
+        let id = self.m.st().names.erase_macro_scopes(id);
+        let root = self.m.k().root_prefix;
+        let name = match self.m.st().names.strip_prefix(root, id) {
+            Some(n) => n,
+            None => self.m.st().names.append(self.scope.ns, id),
+        };
+        let name = if private { self.mk_private_name(name) } else { name };
+        if self.m.find(name).is_some() {
+            return err(format!("'{}' has already been declared", self.m.st_ref().names.display(name)));
+        }
+        Ok(name)
+    }
+
+    /// Lean's `elabInductives` for one `inductive` command of a file: the block elaborated (`elab_inductive`) and
+    /// declared through the kernel, which adds the type, its constructors and its recursor.
+    fn file_inductive(&mut self, c: &Syntax) -> R<()> {
+        let mods = c.arg(0);
+        if mods.has_atom("unsafe") || mods.has_atom("partial") || mods.arg(1).nargs() > 0 {
+            return err("inductive modifiers not supported yet");
+        }
+        let private = mods.arg(2).has_atom("private");
+        let name = self.file_decl_name(c)?;
+        self.reset();
+        self.m.set_hidden(&[name]);
+        self.decl_name = name;
+        self.exporting = !private;
+        let vars = self.scope.vars.clone();
+        let scope = self.scope.clone();
+        self.m.set_scope(&scope.active, &scope.local_instances, &scope.erased_instances);
+        let d = c.arg(1);
+        let ctors = d.arg(4);
+        let r = if d.kind() == self.k.inductive {
+            self.elab_inductive(&d, super::inductive::Ctors::Inductive(&ctors), name, &vars)
+        } else {
+            let parents = d.arg(3);
+            let class = d.arg(0).has_atom("class");
+            self.elab_inductive(&d, super::inductive::Ctors::Structure { block: &ctors, parents: &parents, class }, name, &vars)
+        };
+        self.scope = scope;
+        let block = r?;
+        let _ = block;
+        let deriving = if c.arg(1).kind() == self.k.inductive { c.arg(1).arg(6) } else { c.arg(1).arg(5) };
+        if deriving.arg(0).nargs() > 0 {
+            return err("inductive types: declaring through the kernel is not available yet; deriving not supported yet");
+        }
+        err("inductive types: declaring through the kernel is not available yet")
     }
 
     /// Lean's attribute application in a file: `inst`, an `attrInstance`, applied to the constant `decl`, its

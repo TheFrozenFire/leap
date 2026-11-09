@@ -1,0 +1,494 @@
+//! Lean's `inductive` and `structure` commands (`Lean.Elab.Inductive`, `Lean.Elab.Structure`, over
+//! `Lean.Elab.MutualInductive`) for one inductive type: the header and the constructors elaborated under the
+//! section variables, the parameters and the type as a local (`withInductiveLocalDecls`), the resulting universe
+//! inferred (`inferResultingUniverse`), and the block's constants, the type's and its constructors', for the
+//! kernel to declare. A structure's constructor is its fields'.
+use super::decl::Var;
+use super::{Elab, Postpone};
+use crate::core::Core;
+use crate::env::{Const, Kind};
+use crate::expr::{BI, E, Expr};
+use crate::level::{LNode, Level, LevelStore};
+use crate::meta::{R, err};
+use crate::name::Name;
+use crate::syntax::Syntax;
+
+/// Where a block's constructors come from.
+#[derive(Clone, Copy)]
+pub(super) enum Ctors<'a> {
+    /// An `inductive` command's `ctor` nodes.
+    Inductive(&'a Syntax),
+    /// A `structure` command's constructor and fields (its optional `where` part), its `extends` clause, and
+    /// whether it declares a class.
+    Structure { block: &'a Syntax, parents: &'a Syntax, class: bool },
+}
+
+impl<C: Core> Elab<C> {
+    /// The constants of an `inductive` or `structure` command `d` declaring `name`: the type first, then its
+    /// constructors in order.
+    pub(super) fn elab_inductive(&mut self, d: &Syntax, ctors_stx: Ctors, name: Name, vars: &[Var]) -> R<Vec<Const>> {
+        // The universe names: the scope's, then the declaration's own (`expandDeclId`).
+        let decl_id = d.arg(1);
+        let mut univs = self.scope.univs.clone();
+        let us = decl_id.arg(1);
+        if us.nargs() > 0 {
+            for u in us.arg(1).args() {
+                if let Some(n) = u.ident_name() {
+                    univs.push(n);
+                }
+            }
+        }
+        self.level_names = univs.clone();
+        // Section variables (Lean's `runTermElabM`), auto-bound implicits first.
+        let (var_fvars, var_autos) = self.with_auto_bound(|me| {
+            let mut xs = Vec::new();
+            for v in vars {
+                let t = me.elab_type(&v.ty)?;
+                me.synthesize(Postpone::Yes)?;
+                xs.push(me.m.push_local(v.name, t, None, v.bi, false));
+            }
+            me.synthesize(Postpone::No)?;
+            Ok(xs)
+        })?;
+        let var_fvars = self.add_auto_bound(var_autos, var_fvars)?;
+        let var_ids: Vec<u32> = var_fvars.iter().map(|&x| self.m.fvar_id(x)).collect();
+        // The header (`elabHeadersAux`): the binders are the parameters, with the auto-bound implicits they
+        // introduce; those the type introduces are indices. The type is `Sort _` when omitted.
+        let sig = d.arg(2);
+        let binders: Vec<Syntax> = sig.arg(0).args().to_vec();
+        let ty_spec = sig.arg(1);
+        let ty_stx = if ty_spec.kind() == self.k.type_spec {
+            Some(ty_spec.arg(1))
+        } else if ty_spec.nargs() > 0 {
+            Some(ty_spec.arg(0).arg(1))
+        } else {
+            None
+        };
+        let ((params, ty), autos) = self.with_auto_bound(|me| {
+            let params = me.elab_binders(&binders)?;
+            let ty = match &ty_stx {
+                Some(t) => {
+                    let lctx = me.m.lctx();
+                    let (t, indices) = me.with_auto_bound(|me| {
+                        let t = me.elab_type(t)?;
+                        me.synthesize(Postpone::No)?;
+                        Ok(t)
+                    })?;
+                    let indices = me.add_auto_bound(indices, Vec::new())?;
+                    let t = me.m.instantiate_mvars(t);
+                    let t = me.m.mk_forall(&indices, t)?;
+                    me.m.set_lctx(lctx);
+                    t
+                }
+                None => {
+                    let u = me.m.new_lmvar();
+                    me.m.st().sort(u)
+                }
+            };
+            Ok((params, ty))
+        })?;
+        let params = self.add_auto_bound(autos, params)?;
+        let ty = self.m.instantiate_mvars(ty);
+        let (nindices, result) = {
+            let (mut n, mut t) = (0u32, ty);
+            while let E::Pi(_, _, _, b) = self.m.st_ref().get(t) {
+                n += 1;
+                t = b;
+            }
+            (n, t)
+        };
+        let E::Sort(_) = self.m.st_ref().get(result) else {
+            return err("invalid inductive type, resultant type is not a sort");
+        };
+        if nindices > 0 {
+            return err("inductive families not supported yet");
+        }
+        let header = self.m.mk_forall(&params, ty)?;
+        // The type as a local under its short name (`withInductiveLocalDecls`), its type over the parameters.
+        let short = {
+            let last = self.m.st_ref().names.last_str(name).unwrap_or_default().to_string();
+            self.m.n(&last)
+        };
+        let ind = self.m.push_local(short, header, None, BI::Default, false);
+        let ind_id = self.m.fvar_id(ind);
+        let ind_params = self.m.st().apps(ind, &params);
+        // The constructors (`elabCtors`): binders and type under the parameters, the type `I params` when omitted;
+        // each is `∀ params, binders → type`.
+        let mut ctors: Vec<(Name, Expr)> = Vec::new();
+        let cs = match ctors_stx {
+            Ctors::Inductive(cs) => cs.args().to_vec(),
+            Ctors::Structure { block, parents, class } => {
+                ctors.push(self.structure_ctor(block, parents, class, name, ind_params)?);
+                Vec::new()
+            }
+        };
+        for c in cs {
+            let cmods = c.arg(2);
+            if cmods.has_atom("private") || cmods.has_atom("protected") {
+                return err("constructor modifiers not supported yet");
+            }
+            let id = c.arg(3).ident_name().unwrap_or(Name::ANON);
+            let id = self.m.st().names.erase_macro_scopes(id);
+            let cname = self.m.st().names.append(name, id);
+            let csig = c.arg(4);
+            let cbinders: Vec<Syntax> = csig.arg(0).args().to_vec();
+            let cspec = csig.arg(1);
+            let cty_stx = if cspec.kind() == self.k.type_spec {
+                Some(cspec.arg(1))
+            } else if cspec.nargs() > 0 {
+                Some(cspec.arg(0).arg(1))
+            } else {
+                None
+            };
+            let lctx = self.m.lctx();
+            let ((xs, t), cautos) = self.with_auto_bound(|me| {
+                let xs = me.elab_binders(&cbinders)?;
+                let t = match &cty_stx {
+                    Some(t) => {
+                        let t = me.elab_type(t)?;
+                        me.synthesize(Postpone::Yes)?;
+                        t
+                    }
+                    None => ind_params,
+                };
+                Ok((xs, t))
+            })?;
+            let xs = self.add_auto_bound(cautos, xs)?;
+            let t = self.m.instantiate_mvars(t);
+            let mut r = t;
+            while let E::Pi(_, _, _, b) = self.m.st_ref().get(r) {
+                r = b;
+            }
+            let (head, _) = self.m.st().app_args(r);
+            if !matches!(self.m.st_ref().get(head), E::FVar(f) if f == ind_id) {
+                return err(format!("unexpected constructor resulting type for '{}'", self.m.st_ref().names.display(cname)));
+            }
+            let cty = self.m.mk_forall(&xs, t)?;
+            self.m.set_lctx(lctx);
+            ctors.push((cname, cty));
+        }
+        self.synthesize(Postpone::No)?;
+        let header = self.m.instantiate_mvars(header);
+        for c in ctors.iter_mut() {
+            c.1 = self.m.instantiate_mvars(c.1);
+        }
+        self.infer_resulting_universe(ty, ind_id, &ctors)?;
+        let header = self.m.instantiate_mvars(header);
+        let header = self.level_mvar_to_param(header, true);
+        let mut ctor_tys = Vec::new();
+        for (_, t) in &ctors {
+            let t = self.m.instantiate_mvars(*t);
+            ctor_tys.push(self.level_mvar_to_param(t, false));
+        }
+        for &e in std::iter::once(&header).chain(&ctor_tys) {
+            if self.m.st_ref().ex.has_any_mvar(e) {
+                return err(format!("failed to infer universe levels in '{}'", self.m.st_ref().names.display(name)));
+            }
+        }
+        // The section variables the block uses (`withUsed`), before the parameters.
+        let mut es = vec![header];
+        es.extend(&ctor_tys);
+        let used = self.used_vars(&var_ids, &es);
+        let used: Vec<u32> = var_ids.iter().copied().filter(|x| used.contains(x)).collect();
+        let lparams = self.sort_level_params(&univs, &es);
+        let us: Vec<Level> = lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
+        // `replaceIndFVarsWithConsts`: the local becomes the constant applied to the section variables.
+        let used_fvars: Vec<Expr> = used.iter().map(|&x| self.m.st().fvar(x)).collect();
+        let k = self.m.st().cnst(name, &us);
+        let k = self.m.st().apps(k, &used_fvars);
+        let nparams = (used.len() + params.len()) as u32;
+        let param_ids: Vec<u32> = params.iter().map(|&x| self.m.fvar_id(x)).collect();
+        let ty_full = self.m.mk_binding(false, &used, header, false)?;
+        let mut out = vec![Const {
+            name,
+            lparams: lparams.clone(),
+            ty: ty_full,
+            kind: Kind::Induct {
+                nparams,
+                nindices,
+                all: vec![name],
+                ctors: ctors.iter().map(|c| c.0).collect(),
+                is_rec: false,
+                reflexive: false,
+                nnested: 0,
+            },
+            unsafe_: false,
+        }];
+        for (cidx, ((cname, _), t)) in ctors.iter().zip(ctor_tys).enumerate() {
+            let t = self.m.st().abstract_fvars(t, &[ind_id]);
+            let t = self.m.st().instantiate1(t, k);
+            // `withExplicitToImplicit`: the section variables and the parameters are implicit in constructors.
+            let mut all: Vec<u32> = used.clone();
+            all.extend(&param_ids);
+            let t = self.m.mk_binding(false, &param_ids, t, false)?;
+            let t = self.m.mk_binding(false, &used, t, false)?;
+            let t = self.explicit_to_implicit(t, all.len());
+            let mut nfields = 0;
+            let mut r = t;
+            for _ in 0..nparams {
+                let E::Pi(_, _, _, b) = self.m.st_ref().get(r) else { unreachable!("a constructor binds the parameters") };
+                r = b;
+            }
+            while let E::Pi(_, _, _, b) = self.m.st_ref().get(r) {
+                nfields += 1;
+                r = b;
+            }
+            out.push(Const {
+                name: *cname,
+                lparams: lparams.clone(),
+                ty: t,
+                kind: Kind::Ctor { induct: name, cidx: cidx as u32, nparams, nfields },
+                unsafe_: false,
+            });
+        }
+        Ok(out)
+    }
+
+    /// A structure's constructor (`mkCtor`): named by `block`'s `structCtor`, `mk` otherwise, and binding its
+    /// parents' subobject fields (`withParents`) and then its own fields in order, each with its binder's kind and
+    /// its binders' type, before `result`.
+    fn structure_ctor(&mut self, block: &Syntax, parents: &Syntax, class: bool, name: Name, result: Expr) -> R<(Name, Expr)> {
+        let opt = if block.nargs() > 0 { block.arg(1) } else { Syntax::missing() };
+        let cname = if opt.nargs() > 0 {
+            let ctor = opt.arg(0);
+            if ctor.arg(0).args().iter().skip(1).any(|m| m.nargs() > 0) || ctor.arg(2).nargs() > 0 {
+                return err("structure constructor modifiers not supported yet");
+            }
+            let id = ctor.arg(1).ident_name().unwrap_or(Name::ANON);
+            let id = self.m.st().names.erase_macro_scopes(id);
+            self.m.st().names.append(name, id)
+        } else {
+            self.m.st().names.str(name, "mk")
+        };
+        let fields: Vec<Syntax> = if block.nargs() > 0 { block.arg(2).arg(0).args().to_vec() } else { Vec::new() };
+        let lctx = self.m.lctx();
+        let mut xs = Vec::new();
+        // The parents' fields under their names, as locals whose values are their projections; the constructor's
+        // type has them replaced by those values (`mkCtorLCtx`).
+        let mut lets: Vec<(u32, Expr)> = Vec::new();
+        let mut taken: Vec<Name> = Vec::new();
+        if parents.nargs() > 0 {
+            for p in parents.arg(0).arg(1).args().to_vec() {
+                if p.atom_val().is_some() {
+                    continue;
+                }
+                self.structure_parent(&p, class, &mut xs, &mut lets, &mut taken)?;
+            }
+        }
+        for f in fields {
+            let k = self.m.st_ref().names.display(f.kind());
+            let (bi, ids, sig, default) = match k.as_str() {
+                "Lean.Parser.Command.structExplicitBinder" => (BI::Default, f.arg(2).args().to_vec(), f.arg(3), f.arg(4)),
+                "Lean.Parser.Command.structImplicitBinder" => (BI::Implicit, f.arg(2).args().to_vec(), f.arg(3), Syntax::missing()),
+                "Lean.Parser.Command.structInstBinder" => (BI::Inst, f.arg(2).args().to_vec(), f.arg(3), Syntax::missing()),
+                "Lean.Parser.Command.structSimpleBinder" => (BI::Default, vec![f.arg(1)], f.arg(2), f.arg(3)),
+                _ => return err(format!("structure field not supported: {k}")),
+            };
+            // Modifiers other than a doc comment (`declModifiers` slot 0).
+            if f.arg(0).args().iter().skip(1).any(|m| m.nargs() > 0) {
+                return err("structure field modifiers not supported yet");
+            }
+            if default.nargs() > 0 {
+                return err("structure field defaults not supported yet");
+            }
+            let binders: Vec<Syntax> = sig.arg(0).args().to_vec();
+            let ty_spec = sig.arg(1);
+            let ty_stx = if ty_spec.kind() == self.k.type_spec {
+                ty_spec.arg(1)
+            } else if ty_spec.nargs() > 0 {
+                ty_spec.arg(0).arg(1)
+            } else {
+                return err("structure fields without a type not supported yet");
+            };
+            for id in ids {
+                let n = id.ident_name().unwrap_or(Name::ANON);
+                let n = self.m.st().names.erase_macro_scopes(n);
+                // Lean's `elabFieldType`: the field's binders around its type.
+                let flctx = self.m.lctx();
+                let (t, autos) = self.with_auto_bound(|me| {
+                    let ys = me.elab_binders(&binders)?;
+                    let t = me.elab_type(&ty_stx)?;
+                    me.synthesize(Postpone::Yes)?;
+                    let t = me.m.instantiate_mvars(t);
+                    me.m.mk_forall(&ys, t)
+                })?;
+                let autos = self.add_auto_bound(autos, Vec::new())?;
+                let t = self.m.mk_forall(&autos, t)?;
+                self.m.set_lctx(flctx);
+                if taken.contains(&n) {
+                    return err(format!("field '{}' from a parent structure not supported yet", self.m.st_ref().names.display(n)));
+                }
+                taken.push(n);
+                let t = self.zeta_lets(t, &lets);
+                xs.push(self.m.push_local(n, t, None, bi, false));
+            }
+        }
+        let t = self.m.mk_forall(&xs, result)?;
+        self.m.set_lctx(lctx);
+        Ok((cname, t))
+    }
+
+    /// Lean's `withParents` for one `extends` entry `p` whose fields overlap no earlier field: the parent as a
+    /// subobject field `toP` (instance-implicit when a class extends a class), and its fields, its subobjects'
+    /// included, as locals valued by their projections.
+    fn structure_parent(&mut self, p: &Syntax, class: bool, xs: &mut Vec<Expr>, lets: &mut Vec<(u32, Expr)>, taken: &mut Vec<Name>) -> R<()> {
+        let t = self.elab_type(&p.arg(1))?;
+        self.synthesize(Postpone::No)?;
+        let t = self.m.instantiate_mvars(t);
+        let (head, args) = self.m.st().app_args(t);
+        let E::Const(pn, us) = self.m.st_ref().get(head) else {
+            return err("expected a structure");
+        };
+        if !self.m.info().structures.contains_key(&pn) {
+            return err(format!("'{}' is not a structure", self.m.st_ref().names.display(pn)));
+        }
+        let proj = match p.arg(0).nargs() {
+            0 => {
+                let last = self.m.st_ref().names.last_str(pn).unwrap_or_default().to_string();
+                self.m.n(&format!("to{last}"))
+            }
+            _ => match p.arg(0).arg(0).args().iter().find_map(|a| a.ident_name()) {
+                Some(n) => n,
+                None => return err("parent projection name"),
+            },
+        };
+        let bi = if class && self.m.info().classes.contains_key(&pn) { BI::Inst } else { BI::Default };
+        let t = self.zeta_lets(t, lets);
+        let x = self.m.push_local(proj, t, None, bi, false);
+        xs.push(x);
+        taken.push(proj);
+        let us: Vec<Level> = self.m.st_ref().lv.list_get(us).to_vec();
+        self.parent_fields(pn, &us, &args, x, lets, taken)
+    }
+
+    /// The fields of structure `s` (at universes `us` and parameters `args`) of the value `x`, as locals valued by
+    /// their projections, those of its subobjects after them.
+    fn parent_fields(&mut self, s: Name, us: &[Level], args: &[Expr], x: Expr, lets: &mut Vec<(u32, Expr)>, taken: &mut Vec<Name>) -> R<()> {
+        let si = self.m.info().structures.get(&s).cloned().expect("a structure");
+        for f in si.field_names.clone() {
+            let fi = si.field(f).cloned().expect("a field of the structure");
+            if taken.contains(&f) {
+                return err(format!("parent structures with overlapping fields not supported yet: '{}'", self.m.st_ref().names.display(f)));
+            }
+            let pf = self.m.st().cnst(fi.proj_fn, us);
+            let pf = self.m.st().apps(pf, args);
+            let v = self.m.st().app(pf, x);
+            let t = self.m.infer(v)?;
+            let t = self.m.instantiate_mvars(t);
+            let y = self.m.push_local(f, t, Some(v), BI::Default, false);
+            lets.push((self.m.fvar_id(y), v));
+            taken.push(f);
+            if let Some(sub) = fi.subobject {
+                let t = self.m.whnf(t);
+                let (shead, sargs) = self.m.st().app_args(t);
+                let E::Const(_, sus) = self.m.st_ref().get(shead) else { return err("expected a structure") };
+                let sus: Vec<Level> = self.m.st_ref().lv.list_get(sus).to_vec();
+                self.parent_fields(sub, &sus, &sargs, y, lets, taken)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// `t` with the parents' field locals replaced by their values, latest first.
+    fn zeta_lets(&mut self, t: Expr, lets: &[(u32, Expr)]) -> Expr {
+        let mut t = self.m.instantiate_mvars(t);
+        for &(id, v) in lets.iter().rev() {
+            let a = self.m.st().abstract_fvars(t, &[id]);
+            t = self.m.st().instantiate1(a, v);
+        }
+        t
+    }
+
+    /// The first `n` binders of `t`, explicit ones made implicit.
+    fn explicit_to_implicit(&mut self, t: Expr, n: usize) -> Expr {
+        if n == 0 {
+            return t;
+        }
+        let E::Pi(x, bi, d, b) = self.m.st_ref().get(t) else { return t };
+        let b = self.explicit_to_implicit(b, n - 1);
+        let bi = if bi == BI::Default { BI::Implicit } else { bi };
+        self.m.st().pi(x, bi, d, b)
+    }
+
+    /// Lean's `inferResultingUniverse`: when the type's resulting universe is `?r + k` for an unassigned `?r`,
+    /// `?r := 0` for a proposition candidate (`isPropCandidate`: at most one constructor, with fields, all of them
+    /// non-recursive proofs), otherwise the least level above every field's, and above 1 when `k = 0`.
+    fn infer_resulting_universe(&mut self, ty: Expr, ind: u32, ctors: &[(Name, Expr)]) -> R<()> {
+        let mut r = ty;
+        while let E::Pi(_, _, _, b) = self.m.st_ref().get(r) {
+            r = b;
+        }
+        let E::Sort(u) = self.m.st_ref().get(r) else { unreachable!("the header ends in a sort") };
+        let u = self.m.instantiate_level(u);
+        let u = self.m.normalize_level(u);
+        let (mut base, mut k) = (u, 0u32);
+        while let LNode::Succ(l) = self.m.st_ref().lv.get(base) {
+            base = l;
+            k += 1;
+        }
+        let LNode::MVar(m) = self.m.st_ref().lv.get(base) else {
+            return Ok(());
+        };
+        // The fields of each constructor, after its parameters, with whether each is a recursive occurrence.
+        let lctx = self.m.lctx();
+        let mut fields: Vec<(Level, bool, bool)> = Vec::new();
+        for (_, t) in ctors {
+            let mut t = *t;
+            while let E::Pi(x, bi, d, b) = self.m.st_ref().get(t) {
+                let d = self.m.instantiate_mvars(d);
+                let rec = self.fvars_of(d).contains(&ind);
+                let l = self.m.get_level(d)?;
+                let l = self.m.instantiate_level(l);
+                let l = self.m.normalize_level(l);
+                let proof = self.m.is_prop(d);
+                fields.push((l, rec, proof));
+                let h = self.m.push_local(x, d, None, bi, false);
+                t = self.m.st().instantiate1(b, h);
+            }
+        }
+        self.m.set_lctx(lctx);
+        let prop_candidate = ctors.len() <= 1 && !fields.is_empty() && fields.iter().all(|&(_, rec, proof)| !rec && proof);
+        if prop_candidate {
+            self.m.lassign_set(m, LevelStore::ZERO);
+            return Ok(());
+        }
+        let mut r = if k == 0 {
+            let z = LevelStore::ZERO;
+            Some(self.m.st().lv.succ(z))
+        } else {
+            None
+        };
+        for (l, rec, _) in fields {
+            if rec || self.m.st_ref().lv.has_mvar(l) {
+                continue;
+            }
+            let (mut b, mut n) = (l, 0u32);
+            while let LNode::Succ(x) = self.m.st_ref().lv.get(b) {
+                b = x;
+                n += 1;
+            }
+            let c = if n >= k {
+                let mut c = b;
+                for _ in 0..n - k {
+                    c = self.m.st().lv.succ(c);
+                }
+                c
+            } else if b == LevelStore::ZERO {
+                continue;
+            } else {
+                return err("universe inference: a field's universe is not below the resulting universe's offset");
+            };
+            if c == LevelStore::ZERO {
+                continue;
+            }
+            r = Some(match r {
+                Some(r) => self.m.st().lv.max(r, c),
+                None => c,
+            });
+        }
+        let r = r.unwrap_or(LevelStore::ZERO);
+        let r = self.m.normalize_level(r);
+        self.m.lassign_set(m, r);
+        Ok(())
+    }
+}

@@ -3,6 +3,7 @@ pub mod ac;
 pub mod app;
 pub mod binders;
 pub mod command;
+mod inductive;
 pub mod congr;
 pub mod conv;
 pub mod decl;
