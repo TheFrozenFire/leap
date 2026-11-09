@@ -472,37 +472,6 @@ theorem «partition».loop_3.init := by
     · rw [sw_get hpn hrn hrn, ite_eq_left rfl]
     · rw [sw_get hpn hrn hrn, ite_eq_left rfl]; exact JS.Number.lessThan_self_ne_true _
 
-theorem «partition».loop_1.init := by
-  intro s hs
-  simp only [«partition».loop_3.frame, «partition».loop_3.invariant, «partition».loop_3.cond, «partition».loop_1.entry,
-    «partition».loop_1.frame, «partition».loop_1.invariant] at *
-  simp only [ts_model] at *
-  obtain ⟨⟨⟨⟨⟨h1, h2⟩, -⟩, h4⟩, h5⟩, hperm, hout, hpiv, h6, h7, h8, h9⟩ := hinv
-  have hsz : sOuter.array.size = «array».size := by simpa using hperm.length_eq
-  clear h5 h6 h7 h8 h9 hout
-  ts_exec []
-  all_goals
-    and_intros
-    all_goals first | assumption | omega | (intro k hk1 hk2; omega) | skip
-
-theorem «partition».loop_2.init := by
-  intro s hs
-  ts_stage "model" =>
-    have hexit_loop_1 := «partition».loop_1.exit «array» «left» «right» «#rand» «hok_0» «hok_1» «hok_2» «requires_1»
-    have hinit_loop_1 := «partition».loop_1.init «array» «left» «right» «#rand» «hok_0» «hok_1» «hok_2» «requires_1» s₀ sOuter hframe hinv
-    simp only [«partition».loop_3.frame, «partition».loop_3.invariant, «partition».loop_3.cond, «partition».loop_2.entry, «partition».loop_2.frame, «partition».loop_2.invariant] at *; simp only [ts_model] at *
-  ts_stage "loops" =>
-    skip
-    all_goals ts_prepare [«choosePivot_spec»]
-    all_goals try ts_loop «partition».loop_1.measure (fun t h => hexit_loop_1 t t (hinit_loop_1 (by simp; omega) t h)) [«partition».loop_1.entry, «partition».loop_1.frame, «partition».loop_1.invariant, «partition».loop_1.cond, «partition».loop_1.no_break, «partition».loop_1.no_return, ts_model, «partition».body]
-  ts_stage "loop execution" =>
-    all_goals ts_exec [«choosePivot_spec»]
-  all_goals
-    have hsz : sOuter.array.size = «array».size := by simpa using hinv_2.length_eq
-    and_intros
-    all_goals first | assumption | omega | (intro k hk1 hk2; omega) | skip
-
-
 theorem «partition».loop_3.preserved := by
   have hinit1 := «partition».loop_1.init «array» «left» «right» «#rand» «hok_0» «hok_1» «hok_2» «requires_1» s₀ s hframe hinv
   have hinit2 := «partition».loop_2.init «array» «left» «right» «#rand» «hok_0» «hok_1» «hok_2» «requires_1» s₀ s hframe hinv

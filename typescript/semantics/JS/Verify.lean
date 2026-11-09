@@ -268,18 +268,19 @@ theorem Shallow.dite_neg {α : Type} {c : Prop} [Decidable c] {a : c → α} {b 
 open Lean Meta Elab Tactic
 
 /-- Times an automation stage of an obligation that runs `loops` loops and identifies it in a failed
-obligation's diagnostic. The stage's heartbeat budget grows with the loops it runs. Its recursion
-limit admits the deep terms of decided array bounds such as `k < 4294967295`. -/
+obligation's diagnostic. The stage's heartbeat budget grows with the loops it runs, and the closing
+stage's with its goals. -/
 elab "ts_stage " label:str loops:num " => " body:tacticSeq : tactic => do
   let start ← IO.monoMsNow
   let before := (← getGoals).length
   let base := if label.getString == "loop execution" then 200000000
     else if label.getString == "execution" then 80000000 else 40000000
-  let limit := base * (loops.getNat + 1)
+  -- the closing stage closes each of its goals separately, with a budget for each
+  let goals := if label.getString == "closing" then max before 1 else 1
+  let limit := base * (loops.getNat + 1) * goals
   tryCatchRuntimeEx
     (do
-      withCurrHeartbeats <| withTheReader Core.Context (fun ctx => { ctx with maxHeartbeats := limit, maxRecDepth := 100000 }) <|
-        evalTactic body
+      withCurrHeartbeats <| withTheReader Core.Context (fun ctx => { ctx with maxHeartbeats := limit }) <| evalTactic body
       if Contract.ts.traceObligations.get (← getOptions) then
         logInfo m!"stage {label.getString}: {(← IO.monoMsNow) - start} ms, {before} → {(← getUnsolvedGoals).length} goals")
     fun e => do
@@ -407,8 +408,8 @@ def factName (stem : String) : TacticM Name := do
     n := Name.mkSimple s!"{stem}_{k}"
   return n
 
-/-- Applies the fact `f`, a theorem `∀ xs, hyps → ∃ r, g xs = some r ∧ post`, to the call `call` of `g`, proving `hyps` by `ts_side`, and rewrites the call to its result everywhere. -/
-def useFact (f : Term) (call : Lean.Expr) : TacticM Bool := do
+/-- Applies the fact `f`, a theorem `∀ xs, hyps → ∃ r, g xs = some r ∧ post`, to the call `call` of `g`, proving `hyps` by `ts_side`, and rewrites the call to its result everywhere. With `predicates`, `post` is stated with the registered library predicates (`ts_predicate`). -/
+def useFact (f : Term) (call : Lean.Expr) (predicates : Bool) : TacticM Bool := do
   let s ← saveState
   try
     let fe ← Term.elabTerm f none
@@ -444,7 +445,7 @@ def useFact (f : Term) (call : Lean.Expr) : TacticM Bool := do
       if d.isImplementationDetail || d.userName == hr.getId then hs else hs.push (mkIdent d.userName)
     evalTactic (← `(tactic| simp only [$hr:ident] at $(others.map (⟨·.raw⟩)):term* ⊢))
     evalTactic (← `(tactic| clear $hr:ident))
-    evalTactic (← `(tactic| try simp only [ts_predicate] at $hp:ident))
+    if predicates then evalTactic (← `(tactic| try simp only [ts_predicate] at $hp:ident))
     return true
   catch e =>
     s.restore
@@ -553,7 +554,7 @@ def tsExecStep (facts : Array Term) (keepVariables : Bool) : TacticM Bool := do
     unless result.isAppOf ``Option.some && call.getAppFn.isConst do continue
     for f in facts do
       unless (← factHead f) == call.getAppFn.constName? do continue
-      if ← withMainContext (useFact f call) then return true
+      if ← withMainContext (useFact f call true) then return true
   let types := #[← instantiateMVars (← getMainTarget)] ++ (← hyps.mapM fun d => instantiateMVars d.type)
   let some (x, test) ← withMainContext <| types.findSomeM? (fun e => (splitCandidate env e : MetaM _)) | return false
   let stem ← withMainContext <| valueStem x
@@ -563,7 +564,7 @@ def tsExecStep (facts : Array Term) (keepVariables : Bool) : TacticM Bool := do
     for f in facts do
       if (← factHead f) == x.getAppFn.constName? then
         blocked := true
-        if ← withMainContext (useFact f x) then return true
+        if ← withMainContext (useFact f x true) then return true
     if blocked then
       if Contract.ts.traceObligations.get (← getOptions) then
         logInfo m!"execution stopped at {x}: call preconditions were not proved"
@@ -768,6 +769,13 @@ def tsRange (close : TacticM Unit) : TacticM Unit := do
     if ok then return
   throwError "ts_range: no hypothesis extends to the range"
 
+/-- Runs `body` within `budget` thousand heartbeats; running out of them, or of recursion depth, is an ordinary failure, so that a `first` alternative falls through to the next. -/
+elab "ts_bounded " budget:num " => " body:tacticSeq : tactic => do
+  tryCatchRuntimeEx
+    (withCurrHeartbeats <| withTheReader Core.Context (fun ctx => { ctx with maxHeartbeats := budget.getNat * 1000 }) <|
+      evalTactic body)
+    fun e => throwError "ts_bounded: {e.toMessageData}"
+
 /-- Discharges the bounds in the hypotheses of index steps. -/
 macro "ts_step_disch" : tactic => `(tactic| first | omega |
   (simp only [Array.size_push, Array.size_extract, Array.size_setIfInBounds, Array.size_pop]; omega))
@@ -795,8 +803,8 @@ elab "ts_auto " "[" facts:term,* "]" " [" eqs:term,* "]" : tactic => do
     first
       | assumption
       | omega
-      | (
-        try simp (disch := ts_step_disch) only [ts_step] at *
+      | ts_bounded 10000 => (
+        try simp (disch := ts_step_disch) only [ts_step]
         and_intros
         all_goals first | assumption | omega | ts_range)
       | (
@@ -826,19 +834,49 @@ elab "ts_auto " "[" facts:term,* "]" " [" eqs:term,* "]" : tactic => do
             all_goals first | assumption | omega | ts_range | grind (gen := 3) (splits := 4) | (simp_all; done)))))
 
 
-/-- Proves an obligation of the model `f` from a summary of `f`: a theorem `∀ xs, hyps → ∃ r, f xs = some r ∧ post` in the shape of `f_spec`. The call of `f` in the statement becomes its result, whose `post` closes the goal. -/
+/-- The proof `e` and the proofs of the conjuncts of its statement. -/
+partial def conjuncts (e : Lean.Expr) : MetaM (Array Lean.Expr) := do
+  unless (← whnfR (← inferType e)).isAppOfArity ``And 2 do return #[e]
+  return #[e] ++ (← conjuncts (← mkAppM ``And.left #[e])) ++ (← conjuncts (← mkAppM ``And.right #[e]))
+
+/-- Closes the goal by a hypothesis or one of the conjuncts of a hypothesis, up to definitional unfolding. -/
+def closeByConjunct : TacticM Bool := withMainContext do
+  let goal ← getMainGoal
+  let target ← goal.getType
+  for d in ← getLCtx do
+    if d.isImplementationDetail then continue
+    unless ← isProp d.type do continue
+    for c in ← conjuncts (mkFVar d.fvarId) do
+      let s ← saveState
+      if ← isDefEq (← inferType c) target then
+        goal.assign c
+        replaceMainGoal []
+        return true
+      s.restore
+  return false
+
+/-- Proves an obligation of the model `f` from a summary of `f`: a theorem `∀ xs, hyps → ∃ r, f xs = some r ∧ post` in the shape of `f_spec`. The binders up to the call of `f` are introduced, the call becomes its result, and the goal is one of the summary's conjuncts or follows from them by execution and closing. -/
 elab "ts_summary_close " fact:term : tactic => do
   let some f ← factHead fact | throwError "ts_summary_close: {fact} is not a summary `∀ xs, hyps → ∃ r, f xs = some r ∧ post`"
   let arity := (← inferType (← mkConstWithLevelParams f)).getForallArity
-  evalTactic (← `(tactic| intros))
-  let call ← withMainContext do
+  let findCall : TacticM (Option Lean.Expr) := withMainContext do
     let mut types := #[← instantiateMVars (← getMainTarget)]
     for d in ← getLCtx do
       unless d.isImplementationDetail do types := types.push (← instantiateMVars d.type)
     let isCall (e : Lean.Expr) : Bool := !e.hasLooseBVars && e.isAppOfArity f arity
-    let some call := types.findSome? (·.find? isCall) | throwError "ts_summary_close: no call of {f}"
-    return call
-  unless ← withMainContext (useFact fact call) do throwError "ts_summary_close: the summary does not apply to {call}"
+    return types.findSome? (·.find? isCall)
+  let mut call? ← findCall
+  while call?.isNone do
+    let g ← getMainGoal
+    unless (← whnfR (← g.getType)).isForall do throwError "ts_summary_close: no call of {f}"
+    let (_, g') ← g.intro1P
+    replaceMainGoal [g']
+    call? ← findCall
+  let some call := call? | throwError "ts_summary_close: no call of {f}"
+  unless ← withMainContext (useFact fact call false) do throwError "ts_summary_close: the summary does not apply to {call}"
+  evalTactic (← `(tactic| try simp only [Option.some.injEq, forall_eq', forall_eq] at *))
+  evalTactic (← `(tactic| try subst_vars))
+  if ← closeByConjunct then return
   evalTactic (← `(tactic| ts_exec []))
   evalTactic (← `(tactic| all_goals ts_auto [] []))
 

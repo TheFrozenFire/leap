@@ -1549,15 +1549,6 @@ theorem «dijkstra».returns := by
     exact ⟨v, w, hv, hw, Prod.ext h1 h2⟩) (by omega)
   exact ⟨d, hd⟩
 
-theorem «dijkstra».«PriorityQueue.constructor_1».requires := by
-  intro s hs x0 hx0
-  have hat : «dijkstra».at_PriorityQueue.constructor_1 graph start =
-      some ⟨graph, start, default, #[], 0, .posZero, .posZero, .posZero⟩ := by
-    simp [«dijkstra».at_PriorityQueue.constructor_1, JS.Shallow.SM.skip]
-  rw [hat] at hs; cases hs
-  simp only [JS.Shallow.len, map_some', Option.some.injEq] at hx0
-  exact ⟨graph.size, requires_1.2, by rw [← hx0]; rfl⟩
-
 theorem «dijkstra».«PriorityQueue.insert_1».requires := by
   intro s hs x3 hx3
   have hat : «dijkstra».at_PriorityQueue.insert_1 graph start =
