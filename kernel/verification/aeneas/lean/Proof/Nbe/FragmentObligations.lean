@@ -33,18 +33,18 @@ that inference with the argument's value type, a body coherence on that
 occurrence at the link's own nodes: equal support, and the rank decreases
 (`typeCoh_body_le`).
 
-**Steps at equal support.** Three steps keep the support and decrease only
+**Steps at equal support.** Two steps keep the support and decrease only
 the rank:
 - interpretation → run soundness (`linkRun_le`);
-- type coherence → body coherence at the link's nodes (`typeCoh_body_le`);
-- type coherence → conversion soundness of a certificate's recorded binder
-  conversion (`typeCoh_conv_le`), which lies among the certificate's roots.
+- type coherence → body coherence at the link's nodes (`typeCoh_body_le`).
 
-Conversion soundness has the lowest rank, so a step proving it may call
-type coherence, inference coherence, body coherence and link interpretation
-only strictly below in support: at equal support none of them is below it,
-and with the rank-only steps back to conversion such calls would form a
-cycle.
+A type coherence's calls of conversion soundness, on its certificates'
+binder conversions and its links' recorded conversions, drop both typing
+nodes, which nothing else reaches: they are strictly below. Conversion
+soundness has the lowest rank, so a step proving it may call type
+coherence, inference coherence, body coherence and link interpretation only
+strictly below in support: at equal support none of them is below it, and
+with the rank-only steps such calls would form a cycle.
 
 **Uniqueness of value types** (`TypeJoinT`) is a hypothesis family too: two
 recorded value-type derivations of one code at one valuation, with recorded
@@ -198,17 +198,6 @@ theorem typeCoh_body_le {T : Trace} {L C : Finset Nat} (hC : ∀ i ∈ C, ∃ j 
   · show Prod.Lex _ _ ((T.supp C).card, rankBody) ((T.supp L).card, rankTypeCoh)
     rw [h]
     exact Prod.Lex.right _ (show rankBody < rankTypeCoh by decide)
-
-/-- **Type coherence → conversion soundness of a recorded conversion.** A
-conversion soundness recording only nodes the type coherence reaches is below
-it: the support does not grow, and the rank decreases. -/
-theorem typeCoh_conv_le {T : Trace} {L C : Finset Nat} (hC : ∀ i ∈ C, ∃ j ∈ L, T.Reach j i) :
-    (supportOrder T).rel ⟨rankConv, C⟩ ⟨rankTypeCoh, L⟩ := by
-  rcases Nat.lt_or_eq_of_le (Finset.card_le_card (Trace.supp_mono hC)) with h | h
-  · exact Prod.Lex.left _ _ h
-  · show Prod.Lex _ _ ((T.supp C).card, rankConv) ((T.supp L).card, rankTypeCoh)
-    rw [h]
-    exact Prod.Lex.right _ (show rankConv < rankTypeCoh by decide)
 
 /-- **A recorded full inference's type means something** at instance `o`
 (hypothesis family), under captures that denote. -/
