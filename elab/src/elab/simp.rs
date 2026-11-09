@@ -1530,7 +1530,7 @@ impl<C: Core> Elab<C> {
                     let found = self.with_simp_index(|me| me.m.dt_get_match_with_extra(&trie, e))?;
                     let s = &self.m.info().simp_sets[&set];
                     for (i, extra) in found {
-                        if !self.m.visible_module(s.thm(i).module) {
+                        if !self.m.visible_entry(s.thm(i).module, s.thm(i).origin) {
                             continue;
                         }
                         cands.push((Some(set), i, extra, s.thm(i).prio, s.keys(i)));
@@ -2598,7 +2598,7 @@ impl<C: Core> Elab<C> {
                             // by pattern matching or recursion (unfolded too with smart unfolding),
                             // else unfolding.
                             let in_sets = self.m.info().eqns.get(&c).cloned()
-                                .or_else(|| self.m.info().simp_sets.values().find_map(|s| s.unfold_thms(c).filter(|&(_, m)| self.m.visible_module(m)).map(|(ns, _)| ns.to_vec())));
+                                .or_else(|| self.m.info().simp_sets.values().find_map(|s| s.unfold_thms(c).filter(|&(_, m)| self.m.visible_entry(m, c)).map(|(ns, _)| ns.to_vec())));
                             let eqns = in_sets.or_else(|| self.recursive_eqns(c));
                             match eqns {
                                 Some(thms) if !inv => {
@@ -2644,7 +2644,7 @@ impl<C: Core> Elab<C> {
     /// definition), those of inactive scopes left out.
     fn add_set_unfolds(&mut self, ctx: &mut SimpCtx, set: Name) {
         let Some(s) = self.m.info().simp_sets.get(&set) else { return };
-        let ns: Vec<Name> = s.unfold().filter(|&(_, scope, m)| scope.is_none_or(|ns| self.scope.active.contains(&ns)) && self.m.visible_module(m)).map(|(n, _, _)| n).collect();
+        let ns: Vec<Name> = s.unfold().filter(|&(n, scope, m)| scope.is_none_or(|ns| self.scope.active.contains(&ns)) && self.m.visible_entry(m, n)).map(|(n, _, _)| n).collect();
         ctx.unfold.extend(ns);
     }
 

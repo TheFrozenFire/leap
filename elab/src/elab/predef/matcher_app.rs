@@ -8,12 +8,27 @@ use crate::level::Level;
 use crate::meta::{R, err};
 use crate::name::Name;
 
+/// The locals of a matcher alternative in `matcher_app_transform` (Lean's `TransformAltFVars`): `args` instantiate the
+/// original alternative (`Unit.unit` for a thunk), `fields` are the pattern variables, `overlaps` the splitter's
+/// overlap hypotheses, `discr_eqs` the matcher's discriminant equations and `extra_eqs` those `add_equalities` added.
+pub struct AltFVars {
+    pub args: Vec<Expr>,
+    pub fields: Vec<Expr>,
+    pub overlaps: Vec<Expr>,
+    pub discr_eqs: Vec<Expr>,
+    pub extra_eqs: Vec<Expr>,
+}
+
 /// A matcher application (Lean's `MatcherApp`).
 #[derive(Clone, Debug)]
 pub struct MatcherApp {
     pub num_params: usize,
     pub num_discrs: usize,
     pub alt_num_params: Vec<usize>,
+    /// Each alternative's fields, overlap hypotheses and `Unit` thunk (Lean's `altInfos`).
+    pub alt_infos: Vec<crate::info::AltInfo>,
+    /// Whether each discriminant has an equation `h : discr = pattern` (Lean's `discrInfos`' `hName?`).
+    pub discr_eqs: Vec<bool>,
     pub uelim_pos: Option<usize>,
     pub matcher_name: Name,
     pub matcher_levels: Vec<Level>,
@@ -45,6 +60,8 @@ impl<C: Core> Elab<C> {
                 num_params: np,
                 num_discrs: nd,
                 uelim_pos: mi.uelim_pos.map(|p| p as usize),
+                alt_infos: mi.alt_infos.clone(),
+                discr_eqs: mi.discr_hnames.iter().map(|h| h.is_some()).collect(),
                 alt_num_params,
                 matcher_name: name,
                 matcher_levels: levels,
@@ -77,6 +94,8 @@ impl<C: Core> Elab<C> {
             num_params: np,
             num_discrs: nd,
             uelim_pos: if ind_lparams == levels.len() { None } else { Some(0) },
+            alt_infos: alt_num_params.iter().map(|&k| crate::info::AltInfo { num_fields: k as u32, num_overlaps: 0, has_unit_thunk: false }).collect(),
+            discr_eqs: vec![false; nd],
             alt_num_params,
             matcher_name: name,
             matcher_levels: levels,
@@ -185,6 +204,215 @@ impl<C: Core> Elab<C> {
             return err("failed to add argument to matcher application, argument type was not refined by `casesOn`");
         }
         Ok(out)
+    }
+
+    /// Lean's `MatcherApp.transform`: a possibly type-changing transformation of a matcher application. `on_params`
+    /// runs on the parameters and discriminants, `on_motive` on the motive's body (with its parameters), `on_alt` on
+    /// each alternative's body (with its index, its expected type from the new motive and its locals) and
+    /// `on_remaining` on the remaining arguments. With `use_splitter` the matcher becomes its splitter; with
+    /// `add_equalities` each discriminant without one gets an equation `discr = x` (`HEq` across types) in the
+    /// motive, passed `rfl` among the remaining arguments.
+    #[allow(clippy::too_many_arguments)]
+    pub fn matcher_app_transform(
+        &mut self,
+        a: &MatcherApp,
+        use_splitter: bool,
+        add_equalities: bool,
+        on_params: &mut dyn FnMut(&mut Self, Expr) -> R<Expr>,
+        on_motive: &mut dyn FnMut(&mut Self, &[Expr], Expr) -> R<Expr>,
+        on_alt: &mut dyn FnMut(&mut Self, usize, Expr, &AltFVars, Expr) -> R<Expr>,
+        on_remaining: &mut dyn FnMut(&mut Self, &[Expr]) -> R<Vec<Expr>>,
+    ) -> R<MatcherApp> {
+        let is_cases_on = !self.m.info().matchers.contains_key(&a.matcher_name);
+        let num_discr_eqs = if is_cases_on { 0 } else { a.discr_eqs.iter().filter(|&&h| h).count() };
+        let mut params = Vec::new();
+        for &p in &a.params {
+            params.push(on_params(self, p)?);
+        }
+        let mut discrs = Vec::new();
+        for &d in &a.discrs {
+            discrs.push(on_params(self, d)?);
+        }
+        let saved = self.m.lctx();
+        let r = (|| {
+            let (args, body) = self.lambda_telescope(a.motive);
+            if args.len() != a.discrs.len() {
+                return err(format!("unexpected matcher application, motive must be lambda expression with #{} arguments", a.discrs.len()));
+            }
+            let mut body = on_motive(self, &args, body)?;
+            let mut add_heq: Vec<Option<bool>> = Vec::new();
+            let mut discr_eqs = Vec::new();
+            for ((&arg, &d), &di) in args.iter().zip(&discrs).zip(&a.discr_eqs) {
+                if add_equalities && !di && !self.m.is_proof(arg) {
+                    let heq = self.mk_eq_heq(d, arg)?;
+                    let is_heq = self.m.st_ref().const_name(self.m.st_ref().app_fn(heq)) == Some(self.m.n("HEq"));
+                    body = self.mk_arrow(heq, body)?;
+                    add_heq.push(Some(is_heq));
+                    discr_eqs.push(true);
+                } else {
+                    add_heq.push(None);
+                    discr_eqs.push(di);
+                }
+            }
+            let u = self.m.get_level(body)?;
+            Ok::<_, crate::meta::Ex>((self.m.mk_lambda(&args, body)?, u, add_heq, discr_eqs))
+        })();
+        self.m.set_lctx(saved);
+        let (motive, u_elim, add_heq, discr_eqs) = r?;
+        let mut levels = a.matcher_levels.clone();
+        if let Some(pos) = a.uelim_pos {
+            levels[pos] = u_elim;
+        }
+        // `Eq.refl`s for the equations added, as extra arguments.
+        let mut remaining = Vec::new();
+        let mut extra = 0;
+        for (&d, b) in discrs.iter().zip(&add_heq).rev() {
+            if let Some(is_heq) = *b {
+                let t = self.m.infer(d)?;
+                let lu = self.m.get_level(t)?;
+                remaining.push(if is_heq { self.mk_const_app("HEq.refl", &[lu], &[t, d]) } else { self.mk_const_app("Eq.refl", &[lu], &[t, d]) });
+                extra += 1;
+            }
+        }
+        let aux_of = |me: &mut Self, name: Name| {
+            let f = me.m.st().cnst(name, &levels);
+            let mut x = me.m.st().apps(f, &params);
+            x = me.m.st().app(x, motive);
+            me.m.st().apps(x, &discrs)
+        };
+        let mut alts = Vec::new();
+        let mut name = a.matcher_name;
+        if use_splitter && !is_cases_on {
+            let aux1 = aux_of(self, a.matcher_name);
+            if !self.m.is_type_correct(aux1) {
+                return err("failed to transform matcher, type error when constructing new pre-splitter motive");
+            }
+            let orig_alt_types = self.infer_argument_types_n(a.alts.len(), aux1)?;
+            let eqns = self.match_eqns(a.matcher_name)?;
+            name = eqns.splitter;
+            let aux2 = aux_of(self, name);
+            if !self.m.is_type_correct(aux2) {
+                return err("failed to transform matcher, type error when constructing splitter motive");
+            }
+            let alt_types = self.infer_argument_types_n(a.alts.len(), aux2)?;
+            for i in 0..a.alts.len() {
+                let info = a.alt_infos[i].clone();
+                let sinfo = eqns.splitter_info.alt_infos[i].clone();
+                let saved = self.m.lctx();
+                let r = (|| {
+                    let (ys, _, args, _) = self.forall_alt_telescope(orig_alt_types[i], info.num_fields as usize, info.has_unit_thunk, 0)?;
+                    let mut alt_type = self.instantiate_forall(alt_types[i], &ys)?;
+                    if info.has_unit_thunk {
+                        let unit = self.m.n("Unit.unit");
+                        let unit = self.cnst(unit, &[]);
+                        alt_type = self.instantiate_forall(alt_type, &[unit])?;
+                    }
+                    let (ys2, t) = self.forall_bounded(alt_type, sinfo.num_overlaps as usize);
+                    let (ys3, t) = self.forall_bounded(t, num_discr_eqs);
+                    let (ys4, alt_type) = self.forall_bounded(t, extra);
+                    let mut alt_params = args.clone();
+                    alt_params.extend(ys3.iter().copied());
+                    let alt = self.instantiate_lambda(a.alts[i], &alt_params)?;
+                    let fvars = AltFVars { args, fields: ys.clone(), overlaps: ys2.clone(), discr_eqs: ys3.clone(), extra_eqs: ys4.clone() };
+                    let alt = on_alt(self, i, alt_type, &fvars, alt)?;
+                    let mut bs = ys;
+                    bs.extend(ys2);
+                    bs.extend(ys3);
+                    bs.extend(ys4);
+                    let alt = self.m.mk_lambda(&bs, alt)?;
+                    if sinfo.has_unit_thunk {
+                        // `Function.const Unit alt'`: no `x : Unit` in the context of the alternative.
+                        let t = self.m.infer(alt)?;
+                        let lu = self.m.get_level(t)?;
+                        let unit = self.m.n("Unit");
+                        let unit = self.cnst(unit, &[]);
+                        let one = self.m.st().lv.one();
+                        Ok(self.mk_const_app("Function.const", &[lu, one], &[t, unit, alt]))
+                    } else {
+                        Ok(alt)
+                    }
+                })();
+                self.m.set_lctx(saved);
+                alts.push(r?);
+            }
+        } else {
+            let aux = aux_of(self, a.matcher_name);
+            if !self.m.is_type_correct(aux) {
+                return err("failed to transform matcher, type error when constructing new motive");
+            }
+            let alt_types = self.infer_argument_types_n(a.alts.len(), aux)?;
+            for i in 0..a.alts.len() {
+                let saved = self.m.lctx();
+                let r = (|| {
+                    let (xs, t) = self.forall_bounded(alt_types[i], a.alt_num_params[i]);
+                    let (ys4, alt_type) = self.forall_bounded(t, extra);
+                    let alt = self.instantiate_lambda(a.alts[i], &xs)?;
+                    let fvars = AltFVars { args: xs.clone(), fields: xs.clone(), overlaps: Vec::new(), discr_eqs: Vec::new(), extra_eqs: ys4.clone() };
+                    let alt = on_alt(self, i, alt_type, &fvars, alt)?;
+                    let mut bs = xs;
+                    bs.extend(ys4);
+                    self.m.mk_lambda(&bs, alt)
+                })();
+                self.m.set_lctx(saved);
+                alts.push(r?);
+            }
+        }
+        remaining.extend(on_remaining(self, &a.remaining)?);
+        Ok(MatcherApp { matcher_name: name, matcher_levels: levels, params, motive, discrs, discr_eqs, alts, remaining, ..a.clone() })
+    }
+
+    /// Lean's `MatcherApp.inferMatchType`: the motive replaced by one inferred from the alternatives' types, as a
+    /// match on the motive's parameters into `Prop` over the splitter, each alternative coerced to the type the new
+    /// motive gives it. The coercions are definitional (Lean proves them by `Split.simpMatchTarget` and `rfl`).
+    pub fn matcher_app_infer_match_type(&mut self, a: &MatcherApp) -> R<MatcherApp> {
+        let n_extra = a.remaining.len();
+        let a0 = a.clone();
+        self.matcher_app_transform(
+            a,
+            true,
+            false,
+            &mut |_, e| Ok(e),
+            &mut |me, motive_args, body| {
+                let extra = me.arrow_domains_n(n_extra, body)?;
+                let prop = me.m.st().sort(crate::level::Level(0));
+                let prop_motive = me.m.mk_lambda(motive_args, prop)?;
+                let mut prop_alts = Vec::new();
+                for &alt in &a0.alts {
+                    let saved = me.m.lctx();
+                    let r = (|| {
+                        let (xs, body) = me.lambda_telescope(alt);
+                        let (xs1, xs2) = xs.split_at(xs.len() - n_extra);
+                        let alt_type = me.m.infer(body)?;
+                        for &x in xs2 {
+                            if me.has_local(alt_type, x) {
+                                return err("inferMatchType: the type of an alternative depends on an extra argument");
+                            }
+                        }
+                        me.m.mk_lambda(xs1, alt_type)
+                    })();
+                    me.m.set_lctx(saved);
+                    prop_alts.push(r?);
+                }
+                let mut levels = a0.matcher_levels.clone();
+                if let Some(pos) = a0.uelim_pos {
+                    levels[pos] = me.m.st().lv.one();
+                }
+                let tm = MatcherApp { motive: prop_motive, matcher_levels: levels, discrs: motive_args.to_vec(), alts: prop_alts, remaining: Vec::new(), ..a0.clone() };
+                let mut t = me.matcher_app_to_expr(&tm);
+                for &d in extra.iter().rev() {
+                    t = me.mk_arrow(d, t)?;
+                }
+                Ok(t)
+            },
+            &mut |me, _, exp_alt_type, _, alt| {
+                let alt_type = me.m.infer(alt)?;
+                if !me.m.with_transparency(crate::meta::Transparency::Default, |m| m.is_def_eq(exp_alt_type, alt_type))? {
+                    return err("inferMatchType: the alternative's type needs rewriting by the match equations");
+                }
+                Ok(alt)
+            },
+            &mut |_, r| Ok(r.to_vec()),
+        )
     }
 
     /// Lean's `MatcherApp.refineThrough?`: for `B[discrs]`, each alternative's `fun ys => B[C_i[ys]]`; `None`

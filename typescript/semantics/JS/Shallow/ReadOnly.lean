@@ -353,7 +353,7 @@ theorem simER_method {α : Type} [Enc α] {recvE : Expr} {name : String} {args :
   obtain ⟨hs, xl, fv, hx, hf, hargs⟩ := h L E es s st a s' hr hm
   subst s'
   refine ⟨rfl, evalExpr_call_memberP hx hf ?_⟩
-  refine (hargs.mono fun vs st1 _ hx1 ⟨hc, ht⟩ => ⟨hc, Total.mono ht
+  refine (hargs.mono fun vs st1 _ hx1 _ ⟨hc, ht⟩ => ⟨hc, Total.mono ht
     (fun v st' ⟨h1, h2, h3, h4⟩ => ⟨h1, h2, h3, hx1.trans h4⟩) (fun _ _ h => h)⟩).evalArgs
 
 /-- A read of a getter that writes nothing. -/
@@ -381,7 +381,7 @@ theorem simER_call {α : Type} [Enc α] {g : String} {args : List ArrayElem} {m 
   obtain ⟨hs, fv, hl, hargs⟩ := h L E es s st a s' hr hm
   subst s'
   refine ⟨rfl, evalExpr_call_ident hl ?_⟩
-  refine (hargs.mono fun vs st1 _ hx1 ⟨hc, ht⟩ => ⟨hc, Total.mono ht
+  refine (hargs.mono fun vs st1 _ hx1 _ ⟨hc, ht⟩ => ⟨hc, Total.mono ht
     (fun v st' ⟨h1, h2, h3, h4⟩ => ⟨h1, h2, h3, hx1.trans h4⟩) (fun _ _ h => h)⟩).evalArgs
 
 end readOnly

@@ -156,7 +156,7 @@ theorem RepL.toForOfRow {Es : List EnvLoc} {L : ν → Loc} {s : σ} {st : State
   refine ⟨h.realmWorld, h.world, h.realm, h.keeps, h.realm_s₀, h.fresh, h.menv, h.chain.changeFn rfl fun _ => rfl,
     h.nodup, h.oks, fun y hy ho => ?_, h.distinct, fun p hp => ?_, fun p hp => ?_, fun y hy => ?_,
     fun r hr => absurd (h.recv r hr).2.1.choose_spec (hni s r _),
-    fun y _ m hm => by simp [SVal.fieldLocs.eq_def, hni s y] at hm, h.protos⟩
+    fun y _ m hm => by simp [SVal.fieldLocs.eq_def, hni s y] at hm, h.protos, h.host⟩
   rotate_left 3
   · obtain ⟨n1, n2⟩ := h.nest y hy
     refine ⟨fun m hm => ?_, n2⟩
@@ -231,9 +231,11 @@ theorem sim_forOfPairs {α β : Type} [Prim α] [Prim β] [DecidableEq α] [Deci
     (toX : α → SVal) (hencX : ∀ a l, (toX a).enc l = Enc.enc a) (hscalX : ∀ a, (toX a).isObj = false)
     (hokX : ∀ a, (toX a).Ok) (setX : σ → α → σ) (hvalX : ∀ s a, Vars.val (setX s a) x = toX a)
     (hotherX : ∀ s a v, v ≠ x → Vars.val (setX s a) v = Vars.val s v)
+    (hrandX : ∀ s a, Vars.rand (setX s a) = Vars.rand s)
     (toY : β → SVal) (hencY : ∀ b l, (toY b).enc l = Enc.enc b) (hscalY : ∀ b, (toY b).isObj = false)
     (hokY : ∀ b, (toY b).Ok) (setY : σ → β → σ) (hvalY : ∀ s b, Vars.val (setY s b) y = toY b)
     (hotherY : ∀ s b v, v ≠ y → Vars.val (setY s b) v = Vars.val s v)
+    (hrandY : ∀ s b, Vars.rand (setY s b) = Vars.rand s)
     {body : Stmt} {mb : SM σ ρ Unit}
     (hb : ∀ l ts, Sim (Δ.forOfCtx sa.var l ts) ([⟨x, false, true⟩, ⟨y, false, true⟩] :: scs) body mb
       ([⟨x, false, true⟩, ⟨y, false, true⟩] :: scs) (· = [⟨x, false, true⟩, ⟨y, false, true⟩] :: scs))
@@ -346,18 +348,19 @@ theorem sim_forOfPairs {α β : Type} [Prim α] [Prim β] [DecidableEq α] [Deci
       st.objs.size ≤ st'.objs.size → st'.intrinsics = st.intrinsics → st'.globalEnv = st.globalEnv →
       (∀ l, l < st.objs.size → l ≠ r.iterator → st'.obj? l = st.obj? l) →
       (∃ j, st.obj? r.iterator = some (arrayIterator Δ.realm.intrinsics.arrayIteratorPrototype m j)) →
-      RepL Δ L (E :: es) scs s st' := by
-    intro st st' s L hr hw he hs hi hg hobj ⟨j, hiter⟩
+      st'.host = st.host → RepL Δ L (E :: es) scs s st' := by
+    intro st st' s L hr hw he hs hi hg hobj ⟨j, hiter⟩ hh
     refine hr.setOther hw he hs hi hg hobj (fun x hx ho => (hr.holds hx rfl ho).ne_of_kind ho hiter (hit_kind j) (hit_kind' j) (hit_kind'' j))
       (fun p hp e => by have := htmp₀ p hp; rw [hrit] at e; lomega) (by rw [hrit]; exact hst₀) (fun fs e => ?_)
       (fun r hr' => absurd (hr.recv r hr').2.1.choose_spec (hni s r _))
       (fun x _ hm => by simp [SVal.fieldLocs.eq_def, hni s x] at hm)
-      (fun o e => by rw [hiter] at e; cases e; exact hit_kind j)
+      (fun o e => by rw [hiter] at e; cases e; exact hit_kind j) hh
     rw [hiter] at e; cases e
   have hG₂ : ∀ l ∈ G, st₂.obj? l = st₁.obj? l := fun l hl => by
     rw [← hst₂]; simp [State.obj?, Array.getElem?_push, Nat.ne_of_lt (hGlt l hl)]
   refine forOfConst_rule (Q := outPost Δ (E :: es) scs (· = scs) R) I hit ?_ ?_ 0 _
-    ⟨s₀, L₀, hr₀.extend (hst₂ ▸ hitA.world) (by rw [← hst₂, ← hst₁]; exact (Extends.pushEnv _).trans (Extends.pushObj _)),
+    ⟨s₀, L₀, hr₀.extend (hst₂ ▸ hitA.world) (by rw [← hst₂, ← hst₁]; exact (Extends.pushEnv _).trans (Extends.pushObj _))
+      (by rw [← hst₂, ← hst₁]),
       rfl, rfl, by rw [← hst₂]; simp [hrit, hint₁, State.obj?], by rw [← hst₂]; exact hfo, hG₂, Nat.zero_le _, rfl⟩
   · rintro j st ⟨s, L, hr, hL, hgs, hiter, hnfo, hG, hle, hR⟩ hlt
     have hrowS : getR s = row₀ := hgs.trans hrow₀
@@ -386,7 +389,7 @@ theorem sim_forOfPairs {α β : Type} [Prim α] [Prim β] [DecidableEq α] [Deci
     have hobj' : ∀ l, l < st.objs.size → l ≠ r.iterator → st'.obj? l = st.obj? l := by
       intro l hl hl'; rw [hst', Iterating.obj?_stepped hitl]; simp [Nat.ne_of_lt hl, hl']
     have hr' := hstep st st' s L hr hit'.world (by rw [hst']; rfl) (by rw [hst']; simp)
-      (by rw [hst']; rfl) (by rw [hst']; rfl) hobj' ⟨j, hiter⟩
+      (by rw [hst']; rfl) (by rw [hst']; rfl) hobj' ⟨j, hiter⟩ (by rw [hst']; rfl)
     have hiter' : st'.obj? r.iterator = some (arrayIterator Δ.realm.intrinsics.arrayIteratorPrototype m (j + 1)) := by
       rw [hst', Iterating.obj?_stepped hitl]; simp [Nat.ne_of_lt hitl]
     have hnfo' : st'.obj? nf = some fo := by rw [hobj' nf hnfl hnfi]; exact hnfo
@@ -408,7 +411,7 @@ theorem sim_forOfPairs {α β : Type} [Prim α] [Prim β] [DecidableEq α] [Deci
         [Enc.enc row₀[j].1, Enc.enc row₀[j].2] := by
       unfold DenseArray; show st'.obj? p = _; rw [hG' p hpG, hint']; exact hdp
     obtain ⟨st'', hrun, hkept'', hr''⟩ := hrI.bindPair (sx := ⟨x, false, false⟩) (sy := ⟨y, false, false⟩) (by simp)
-      (by simp) rfl rfl hxy hdI toX hencX hscalX hokX toY hencY hscalY hokY (hvalX s _) (hotherX s _) (hvalY _ _) (hotherY _ _)
+      (by simp) rfl rfl hxy hdI toX hencX hscalX hokX toY hencY hscalY hokY (hvalX s _) (hotherX s _) (hrandX s _) (hvalY _ _) (hotherY _ _) (hrandY _ _)
     have hscP : Scope.initSlot (Scope.initSlot [⟨x, false, false⟩, ⟨y, false, false⟩] x) y =
         ([⟨x, false, true⟩, ⟨y, false, true⟩] : Scope ν) := by
       simp [Scope.initSlot, hxy, Ne.symm hxy]
@@ -573,6 +576,7 @@ theorem sim_forOfPairs {α β : Type} [Prim α] [Prim β] [DecidableEq α] [Deci
     have hr' := hstep st st' s L hr (hr.realmWorld.of_kept hkF hcF) (by rw [hst']; rfl) (by rw [hst']; simp)
       (by rw [hst']; rfl) (by rw [hst']; rfl)
       (fun l hl hl' => by rw [hst', Iterating.obj?_stepped hitl]; simp [Nat.ne_of_lt hl, hl']) ⟨_, hiter⟩
+      (by rw [hst']; rfl)
     have hnS : ¬ vals.length < (getR s).size := by rw [hgs, hrow₀, ← hsize₀]; omega
     rw [SM.forOf_eq] at hR
     simp only [hnS, ↓reduceDIte] at hR

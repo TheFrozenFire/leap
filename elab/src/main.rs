@@ -138,6 +138,20 @@ fn command() {
             let mut e = elab::Elab::new(m);
             elab::predef::dev::rec_census(&mut e);
         }
+        Some("match-congr-check") => {
+            // match-congr-check ENV: the match congruence equations leap-elab makes against the stock ones.
+            let mut m = load(&args[2]);
+            m.modules = Some(modules::Modules::load(std::path::Path::new(&args[2]), &mut m.st.names, &m.env));
+            let mut e = elab::Elab::new(m);
+            elab::predef::dev::match_congr_check(&mut e);
+        }
+        Some("matcher-transform-check") => {
+            // matcher-transform-check ENV: every matcher transformed onto its splitter, type-checked.
+            let mut m = load(&args[2]);
+            m.modules = Some(modules::Modules::load(std::path::Path::new(&args[2]), &mut m.st.names, &m.env));
+            let mut e = elab::Elab::new(m);
+            elab::predef::dev::matcher_transform_check(&mut e);
+        }
         Some("eqns-check") => {
             // eqns-check ENV: the equation lemmas leap-elab makes against the stock ones in the environment.
             let mut m = load(&args[2]);

@@ -364,3 +364,28 @@ export function loopFacts(xs: number[], target: number): number {
     rmSync(dir, { recursive: true });
   }
 });
+
+test('a function that calls Math.random, directly or through a callee, takes the random stream; Math.random in an arrow function or a module with classes is rejected', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'leap-verify-'));
+  try {
+    const dice = join(dir, 'dice.ts');
+    writeFileSync(dice, 'export function roll(n: number): number {\n  return Math.floor(Math.random() * n)\n}\nexport function twice(n: number): number {\n  const a = roll(n)\n  const b = roll(n)\n  return a + b\n}\nexport function double(n: number): number {\n  return n + n\n}\n');
+    const output = generate(dice, new Map());
+    assert.match(output, /def «roll» \(«n» : JS\.Number\) \(«#rand» : JS\.Shallow\.Rand\)/);
+    assert.match(output, /def «twice» \(«n» : JS\.Number\) \(«#rand» : JS\.Shallow\.Rand\)/);
+    assert.match(output, /def «double» \(«n» : JS\.Number\) : Option/);
+    for (const [name, text, diagnostic] of [
+      ['arrow', 'export function below(xs: number[]): number[] {\n  return xs.filter(x => x < Math.random())\n}\n', /arrow\.ts:2:29: unknown variable Math/],
+      ['classes', 'class C { x = 0 }\nexport function roll(): number {\n  return Math.random()\n}\n', /Math\.random is supported in modules without classes/],
+    ]) {
+      const file = join(dir, `${name}.ts`);
+      writeFileSync(file, text);
+      assert.throws(() => generate(file, new Map()), error => {
+        assert.match(error.message, diagnostic);
+        return true;
+      });
+    }
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});
