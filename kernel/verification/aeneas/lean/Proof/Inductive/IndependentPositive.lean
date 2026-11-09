@@ -41,4 +41,31 @@ def FieldsIndependentOfRecursive (b : GeneratedPackage) : Prop :=
           (recursiveLocals (view.fields.take j) kinds)
           (b.generation.checked.params ++ view.fields.take j) field.type (kinds.getD j false)
 
+
+/-- A field type's Π telescope, exposed by weak-head reduction, ends in an application of the family member `n`. -/
+inductive ReachesFamily (J : Checking) (names : List Name) (nindices : Name → Nat) (levels : List Level)
+    (params : List Expr) : List Local → Expr → Name → Prop
+  | function {Γ e a b x n} : J.whnf Γ e (.forallE a b) → x.type = a → x.id ∉ Γ.map Local.id →
+      ReachesFamily J names nindices levels params (Γ ++ [x]) (b.instantiate1 x.expr) n →
+      ReachesFamily J names nindices levels params Γ e n
+  | family {Γ e w n is} : J.whnf Γ e w → FamilyApp names nindices levels params w n is →
+      ReachesFamily J names nindices levels params Γ e n
+
+/-- **(IND3) Classification agreement**: the recursor generation's field classification marks exactly the recursive fields of every independent positivity derivation of a constructor's fields, and a field classified as recursive reaches only its classification's target family. -/
+def ClassificationAgreement (b : GeneratedPackage) : Prop :=
+  ∀ (k : Nat) (ctor : Constructor) (view : ConstructorView) (m : Minor), b.block.constructors[k]? = some ctor →
+    b.generation.checked.views[k]? = some view →
+    b.generation.minors[k]? = some m → ∀ kinds : List Bool,
+    (∀ (j : Nat) (field : Local), view.fields[j]? = some field →
+      IndependentPositive (Checking.interpretation b.phases.withFormers b.block.universes)
+        b.block.names b.block.indexCount b.block.levels (arguments b.generation.checked.params)
+        (recursiveLocals (view.fields.take j) kinds)
+        (b.generation.checked.params ++ view.fields.take j) field.type (kinds.getD j false)) →
+    ∀ (j : Nat) (field : Local), view.fields[j]? = some field →
+      (kinds.getD j false = true ↔ ∃ r, m.classification[j]? = some (some r)) ∧
+      ∀ r n, m.classification[j]? = some (some r) →
+        ReachesFamily (Checking.interpretation b.phases.withFormers b.block.universes)
+          b.block.names b.block.indexCount b.block.levels (arguments b.generation.checked.params)
+          (b.generation.checked.params ++ view.fields.take j) field.type n → n = r.target
+
 end Kernel.Proof.Inductive

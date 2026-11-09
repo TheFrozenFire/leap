@@ -65,6 +65,7 @@ import Proof.Inductive.ConstructorExtraction
 import Proof.Inductive.ConstructorFieldArity
 import Proof.Inductive.ConstructorFieldBounds
 import Proof.Inductive.ConstructorGenerationTransport
+import Proof.Inductive.ConstructorInstallation
 import Proof.Inductive.ConstructorMutations
 import Proof.Inductive.ConstructorOrder
 import Proof.Inductive.ConstructorPackageMetadata
@@ -82,9 +83,11 @@ import Proof.Inductive.DeclarationCheckingSequence
 import Proof.Inductive.DeclarationEffects
 import Proof.Inductive.DeclarationEnvironmentInvariant
 import Proof.Inductive.DeclarationHistory
+import Proof.Inductive.DeclarationImage
 import Proof.Inductive.DeclarationInitialization
 import Proof.Inductive.DeclarationJobReadings
 import Proof.Inductive.DeclarationReadingGrowth
+import Proof.Inductive.DeclarationWorld
 import Proof.Inductive.Declare
 import Proof.Inductive.DeclareConstructors
 import Proof.Inductive.DeclareInductives
@@ -97,6 +100,8 @@ import Proof.Inductive.ExecutableCertificates
 import Proof.Inductive.Expansion
 import Proof.Inductive.ExportLevel
 import Proof.Inductive.ExportLevelInvariant
+import Proof.Inductive.FormerInstallation
+import Proof.Inductive.GenerateConstructorState
 import Proof.Inductive.GenerateInstallation
 import Proof.Inductive.GenerateNestedInstallation
 import Proof.Inductive.GeneratedBodyTyping
@@ -160,6 +165,7 @@ import Proof.Inductive.PiOpeningIntegration
 import Proof.Inductive.PiOpeningInterface
 import Proof.Inductive.PreActivationCertificates
 import Proof.Inductive.PreActivationChecks
+import Proof.Inductive.ProvisionalConstructorMetadata
 import Proof.Inductive.ProvisionalPhase
 import Proof.Inductive.ProvisionalUniverseSupport
 import Proof.Inductive.RangeTelescope
@@ -1404,7 +1410,21 @@ import Proof.Spec.BlockRecursorMatching
 import Proof.Spec.BlockRecursorModel
 import Proof.Spec.BlockRecursorPackage
 import Proof.Spec.BlockRecursorSplit
+import Proof.Spec.BlockRuleBody
+import Proof.Spec.BlockRuleCallLayout
+import Proof.Spec.BlockRuleCallMatch
+import Proof.Spec.BlockRuleCalls
+import Proof.Spec.BlockRuleClosed
+import Proof.Spec.BlockRuleCore
+import Proof.Spec.BlockRuleFields
+import Proof.Spec.BlockRuleGood
+import Proof.Spec.BlockRuleIh
+import Proof.Spec.BlockRuleIhMatch
+import Proof.Spec.BlockRuleLayout
 import Proof.Spec.BlockRuleReading
+import Proof.Spec.BlockRuleReady
+import Proof.Spec.BlockRuleRhs
+import Proof.Spec.BlockRuleTower
 import Proof.Spec.CheckedPrefix
 import Proof.Spec.CleanDerivation
 import Proof.Spec.CleanModel
@@ -1423,6 +1443,7 @@ import Proof.Spec.HistorySupport
 import Proof.Spec.NestedBlockFixedPoint
 import Proof.Spec.NestedBlockPackageModel
 import Proof.Spec.NestedBlockStatements
+import Proof.Spec.NestedGeneratedRules
 import Proof.Spec.NestedRestorationDenotation
 import Proof.Spec.OpeningsAgree
 import Proof.Spec.Public
