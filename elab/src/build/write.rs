@@ -1,0 +1,403 @@
+//! A module's output in the binary form of the per-module export (`leapexport --modules`, see
+//! `bench/term-elab/export/LeapExport/Binary.lean`), the form build-env ingests and the equivalence check reads: the
+//! names, levels and terms its constants mention, numbered from the file's start, each before its first use, then
+//! the constants. A definition's, theorem's or opaque's mutual block (`all`) is not kept in the environment and is
+//! written empty, and a partial definition is written unsafe; metadata is dropped, as the export drops it.
+use crate::env::{Const, Hints, Kind, Store};
+use crate::expr::{E, Expr, BI};
+use crate::level::{LNode, Level, LevelStore};
+use crate::name::{Name, Part};
+use rustc_hash::FxHashMap;
+
+pub struct Writer<'a> {
+    st: &'a Store,
+    out: Vec<u8>,
+    names: FxHashMap<Name, u64>,
+    levels: FxHashMap<Level, u64>,
+    exprs: FxHashMap<Expr, u64>,
+    /// The number of expression records written.
+    n_exprs: u64,
+}
+
+impl<'a> Writer<'a> {
+    pub fn new(st: &'a Store) -> Writer<'a> {
+        let mut w = Writer {
+            st,
+            out: Vec::new(),
+            names: FxHashMap::default(),
+            levels: FxHashMap::default(),
+            exprs: FxHashMap::default(),
+            n_exprs: 0,
+        };
+        w.names.insert(Name::ANON, 0);
+        w.levels.insert(LevelStore::ZERO, 0);
+        w
+    }
+
+    /// The output of the constants `cs`: a constant of an inductive block comes with the block, written where its
+    /// first type is.
+    pub fn module(st: &'a Store, cs: &[&Const]) -> Vec<u8> {
+        let mut w = Writer::new(st);
+        let by_name: FxHashMap<Name, &Const> = cs.iter().map(|c| (c.name, *c)).collect();
+        let mut done = rustc_hash::FxHashSet::default();
+        for c in cs {
+            if done.contains(&c.name) {
+                continue;
+            }
+            match &c.kind {
+                Kind::Induct { all, .. } | Kind::Rec { all, .. } => {
+                    let block: Vec<&Const> = all.iter().map(|n| by_name[n]).collect();
+                    let ctors: Vec<&Const> = (block.iter())
+                        .flat_map(|t| match &t.kind {
+                            Kind::Induct { ctors, .. } => ctors.iter().map(|n| by_name[n]).collect(),
+                            _ => Vec::new(),
+                        })
+                        .collect();
+                    let recs: Vec<&Const> = (cs.iter().copied())
+                        .filter(|r| matches!(&r.kind, Kind::Rec { all: a, .. } if a == all))
+                        .collect();
+                    for x in block.iter().chain(&ctors).chain(&recs) {
+                        done.insert(x.name);
+                    }
+                    w.inductive(&block, &ctors, &recs);
+                }
+                Kind::Ctor { .. } => {}
+                _ => {
+                    done.insert(c.name);
+                    w.constant(c);
+                }
+            }
+        }
+        w.out
+    }
+
+    fn nat(&mut self, mut x: u64) {
+        while x >= 128 {
+            self.out.push((x % 128 + 128) as u8);
+            x /= 128;
+        }
+        self.out.push(x as u8);
+    }
+    fn big(&mut self, x: &num_bigint::BigUint) {
+        let digits = x.to_radix_le(128);
+        let (last, init) = digits.split_last().expect("a number has a digit");
+        for &d in init {
+            self.out.push(d + 128);
+        }
+        self.out.push(*last);
+    }
+    fn str(&mut self, s: &str) {
+        self.nat(s.len() as u64);
+        self.out.extend_from_slice(s.as_bytes());
+    }
+    fn bool(&mut self, b: bool) {
+        self.out.push(b as u8);
+    }
+    fn nats(&mut self, xs: &[u64]) {
+        self.nat(xs.len() as u64);
+        for &x in xs {
+            self.nat(x);
+        }
+    }
+
+    fn name(&mut self, n: Name) -> u64 {
+        if let Some(&i) = self.names.get(&n) {
+            return i;
+        }
+        let st = self.st;
+        let pre = self.name(st.names.prefix(n));
+        match st.names.part(n) {
+            Part::Str(s) => {
+                self.out.push(1);
+                self.nat(pre);
+                self.str(st.names.sym_str(s));
+            }
+            Part::Num(k) => {
+                self.out.push(2);
+                self.nat(pre);
+                self.nat(k);
+            }
+        }
+        let i = self.names.len() as u64;
+        self.names.insert(n, i);
+        i
+    }
+    fn names_of(&mut self, ns: &[Name]) -> Vec<u64> {
+        ns.iter().map(|&n| self.name(n)).collect()
+    }
+
+    fn level(&mut self, l: Level) -> u64 {
+        if let Some(&i) = self.levels.get(&l) {
+            return i;
+        }
+        match self.st.lv.get(l) {
+            LNode::Zero => unreachable!("zero is the first level"),
+            LNode::Succ(a) => {
+                let a = self.level(a);
+                self.out.push(3);
+                self.nat(a);
+            }
+            LNode::Max(a, b) => {
+                let (a, b) = (self.level(a), self.level(b));
+                self.out.push(4);
+                self.nat(a);
+                self.nat(b);
+            }
+            LNode::IMax(a, b) => {
+                let (a, b) = (self.level(a), self.level(b));
+                self.out.push(5);
+                self.nat(a);
+                self.nat(b);
+            }
+            LNode::Param(n) => {
+                let n = self.name(n);
+                self.out.push(6);
+                self.nat(n);
+            }
+            LNode::MVar(_) => panic!("a module's output mentions a universe metavariable"),
+        }
+        let i = self.levels.len() as u64;
+        self.levels.insert(l, i);
+        i
+    }
+
+    /// The index of `e`, its records written first, children before parents.
+    fn expr(&mut self, e: Expr) -> u64 {
+        let st = self.st;
+        let mut stack = vec![(e, false)];
+        while let Some((x, ready)) = stack.pop() {
+            if self.exprs.contains_key(&x) {
+                continue;
+            }
+            let node = st.ex.get(x);
+            if !ready {
+                stack.push((x, true));
+                match node {
+                    E::App(f, a) => stack.extend([(a, false), (f, false)]),
+                    E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => stack.extend([(b, false), (t, false)]),
+                    E::Let(_, t, v, b, _) => stack.extend([(b, false), (v, false), (t, false)]),
+                    E::Proj(_, _, y) | E::MData(_, y) => stack.push((y, false)),
+                    _ => {}
+                }
+                continue;
+            }
+            if let E::MData(_, y) = node {
+                let i = self.exprs[&y];
+                self.exprs.insert(x, i);
+                continue;
+            }
+            self.expr_record(node);
+            self.exprs.insert(x, self.n_exprs);
+            self.n_exprs += 1;
+        }
+        self.exprs[&e]
+    }
+    /// The record of a term whose subterms are written.
+    fn expr_record(&mut self, node: E) {
+        let st = self.st;
+        match node {
+            E::BVar(i) => {
+                self.out.push(11);
+                self.nat(i as u64);
+            }
+            E::Nat(k) => {
+                self.out.push(12);
+                self.nat(k);
+            }
+            E::BigNat(i) => {
+                self.out.push(12);
+                self.big(&st.ex.bignats[i as usize]);
+            }
+            E::Str(i) => {
+                self.out.push(13);
+                self.str(&st.ex.strs[i as usize]);
+            }
+            E::Sort(l) => {
+                let l = self.level(l);
+                self.out.push(14);
+                self.nat(l);
+            }
+            E::Const(n, us) => {
+                let n = self.name(n);
+                let us: Vec<u64> = st.lv.list_get(us).iter().map(|&l| self.level(l)).collect();
+                self.out.push(15);
+                self.nat(n);
+                self.nats(&us);
+            }
+            E::App(f, a) => {
+                let (f, a) = (self.exprs[&f], self.exprs[&a]);
+                self.out.push(16);
+                self.nat(f);
+                self.nat(a);
+            }
+            E::Lam(x, bi, t, b) | E::Pi(x, bi, t, b) => {
+                let tag = if matches!(node, E::Lam(..)) { 17 } else { 18 };
+                let x = self.name(x);
+                let (t, b) = (self.exprs[&t], self.exprs[&b]);
+                self.out.push(tag);
+                self.nat(x);
+                self.nat(t);
+                self.nat(b);
+                self.out.push(match bi {
+                    BI::Default => 0,
+                    BI::Implicit => 1,
+                    BI::StrictImplicit => 2,
+                    BI::Inst => 3,
+                });
+            }
+            E::Let(x, t, v, b, nondep) => {
+                let x = self.name(x);
+                let (t, v, b) = (self.exprs[&t], self.exprs[&v], self.exprs[&b]);
+                self.out.push(19);
+                self.nat(x);
+                self.nat(t);
+                self.nat(v);
+                self.nat(b);
+                self.bool(nondep);
+            }
+            E::Proj(s, i, y) => {
+                let s = self.name(s);
+                let y = self.exprs[&y];
+                self.out.push(20);
+                self.nat(s);
+                self.nat(i as u64);
+                self.nat(y);
+            }
+            E::FVar(_) | E::MVar(_) => panic!("a module's output mentions a free variable or a metavariable"),
+            E::MData(..) => unreachable!("metadata is not written"),
+        }
+    }
+
+    /// The fields every constant record starts with (its name, universe parameters as a list, type), after the
+    /// records they mention.
+    fn common(&mut self, c: &Const) -> Vec<u64> {
+        let (name, lparams, ty) = (self.name(c.name), self.names_of(&c.lparams), self.expr(c.ty));
+        let mut v = vec![name, lparams.len() as u64];
+        v.extend(lparams);
+        v.push(ty);
+        v
+    }
+
+    fn constant(&mut self, c: &Const) {
+        let head = self.common(c);
+        match &c.kind {
+            Kind::Axiom => {
+                self.out.push(30);
+                self.raw(&head);
+                self.bool(c.unsafe_);
+            }
+            Kind::Def { value, hints } => {
+                let value = self.expr(*value);
+                self.out.push(31);
+                self.raw(&head);
+                self.nat(value);
+                match hints {
+                    Hints::Opaque => self.out.push(0),
+                    Hints::Abbrev => self.out.push(1),
+                    Hints::Regular(h) => {
+                        self.out.push(2);
+                        self.nat(*h as u64);
+                    }
+                }
+                self.out.push(if c.unsafe_ { 0 } else { 1 });
+                self.nats(&[]);
+            }
+            Kind::Opaque { value } => {
+                let value = self.expr(*value);
+                self.out.push(32);
+                self.raw(&head);
+                self.nat(value);
+                self.nats(&[]);
+                self.bool(c.unsafe_);
+            }
+            Kind::Thm { value } => {
+                let value = self.expr(*value);
+                self.out.push(33);
+                self.raw(&head);
+                self.nat(value);
+                self.nats(&[]);
+            }
+            Kind::Quot(k) => {
+                self.out.push(34);
+                self.raw(&head);
+                self.out.push(*k);
+            }
+            Kind::Induct { .. } | Kind::Ctor { .. } | Kind::Rec { .. } => unreachable!("inductive blocks are written whole"),
+        }
+    }
+
+    /// Fields of a record whose records are written already.
+    fn raw(&mut self, xs: &[u64]) {
+        for &x in xs {
+            self.nat(x);
+        }
+    }
+
+    fn inductive(&mut self, types: &[&Const], ctors: &[&Const], recs: &[&Const]) {
+        // Every record the block's fields mention comes before the block's record.
+        let mut heads = Vec::new();
+        for c in types.iter().chain(ctors).chain(recs) {
+            heads.push(self.common(c));
+        }
+        let mut ty_fields = Vec::new();
+        for t in types {
+            let Kind::Induct { all, ctors, .. } = &t.kind else { unreachable!() };
+            ty_fields.push((self.names_of(all), self.names_of(ctors)));
+        }
+        let mut ctor_fields = Vec::new();
+        for c in ctors {
+            let Kind::Ctor { induct, .. } = &c.kind else { unreachable!() };
+            ctor_fields.push(self.name(*induct));
+        }
+        let mut rec_fields = Vec::new();
+        for r in recs {
+            let Kind::Rec { all, rules, .. } = &r.kind else { unreachable!() };
+            let all = self.names_of(all);
+            let rules: Vec<(u64, u32, u64)> = rules.iter().map(|ru| (self.name(ru.ctor), ru.nfields, self.expr(ru.rhs))).collect();
+            rec_fields.push((all, rules));
+        }
+        self.out.push(35);
+        let mut heads = heads.into_iter();
+        self.nat(types.len() as u64);
+        for (t, (all, cs)) in types.iter().zip(ty_fields) {
+            let Kind::Induct { nparams, nindices, nnested, is_rec, reflexive, .. } = &t.kind else { unreachable!() };
+            self.raw(&heads.next().unwrap());
+            self.nat(*nparams as u64);
+            self.nat(*nindices as u64);
+            self.nats(&all);
+            self.nats(&cs);
+            self.nat(*nnested as u64);
+            self.bool(*is_rec);
+            self.bool(*reflexive);
+            self.bool(t.unsafe_);
+        }
+        self.nat(ctors.len() as u64);
+        for (c, induct) in ctors.iter().zip(ctor_fields) {
+            let Kind::Ctor { cidx, nparams, nfields, .. } = &c.kind else { unreachable!() };
+            self.raw(&heads.next().unwrap());
+            self.nat(induct);
+            self.nat(*cidx as u64);
+            self.nat(*nparams as u64);
+            self.nat(*nfields as u64);
+            self.bool(c.unsafe_);
+        }
+        self.nat(recs.len() as u64);
+        for (r, (all, rules)) in recs.iter().zip(rec_fields) {
+            let Kind::Rec { nparams, nindices, nmotives, nminors, k, .. } = &r.kind else { unreachable!() };
+            self.raw(&heads.next().unwrap());
+            self.nats(&all);
+            self.nat(*nparams as u64);
+            self.nat(*nindices as u64);
+            self.nat(*nmotives as u64);
+            self.nat(*nminors as u64);
+            self.nat(rules.len() as u64);
+            for (ctor, nfields, rhs) in rules {
+                self.nat(ctor);
+                self.nat(nfields as u64);
+                self.nat(rhs);
+            }
+            self.bool(*k);
+            self.bool(r.unsafe_);
+        }
+    }
+}
