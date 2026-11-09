@@ -95,6 +95,9 @@ const numberLit = (v: number) => `(⟨0x${numberBits(v)}⟩ : JS.Number)`;
 const isObj = (t: Ty) => t.k === 'arr' || t.k === 'nest' || t.k === 'tuple' || t.k === 'rec' || t.k === 'recs' || t.k === 'cls';
 const isPrim = (t: Ty | undefined): t is { k: Prim } => !!t && (t.k === 'num' || t.k === 'bool' || t.k === 'str');
 const isFn = (t: Ty | { k: 'unit' }) => t.k === 'fn';
+/** A proof of membership in the `i`-th of `n` lists joined by `++`, from the proof `h` for that list. */
+const memAppend = (i: number, n: number, h: string): string =>
+  n === 1 ? h : i === 0 ? `List.mem_append_left _ ${h}` : `List.mem_append_right _ ${memAppend(i - 1, n - 1, h)}`;
 /** Whether a value of the type holds immutable pairs inside it. */
 const hasPairs = (t: Ty): boolean => t.k === 'tuple' || (t.k === 'nest' && hasPairs(t.el));
 const primLean: { [k in Prim]: string } = { num: 'JS.Number', bool: 'Bool', str: 'JS.JSString' };
@@ -3595,8 +3598,9 @@ theorem ${ref(name)}.callback${capB} (st : JS.State) (E : EnvLoc) (l : Loc) (o :
     const pairParams = params.filter(sl => sl.v.name !== 'this' && hasPairs(sl.v.ty));
     const sharedTerm = pairParams.length ? `(${pairParams.map(sl => `(${sval(sl.v.ty, q(sl.v.name))}).frozen s ${q(sl.v.name + 'L')}`).join(' ++ ')})` : '[]';
     const frozenProof = params.length
-      ? `(frozenOk_entry (by decide) rfl (by simp [fnCtx]) (by intro sl hsl m hm; simp only [List.mem_cons, List.not_mem_nil, or_false] at hsl
-        rcases hsl with ${params.map(() => 'rfl').join(' | ')} <;> first | exact nomatch (show m ∈ ([] : List Loc) from hm) | exact absurd hm (by show m ∉ Nested.frozenAt _ _ _; rw [Nested.frozenAt_prims]; exact List.not_mem_nil)${pairParams.map(sl => ` | exact ⟨${q('h' + sl.v.name + '_frozen')} m hm, by simp [fnCtx, hm], fun y hy _ hw => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hy; rcases hy with ${params.map(() => 'rfl').join(' | ')} <;> rcases hw with hw | ⟨_, hw⟩ <;> first | (simp [fnCtx] at hw; done) | cases hw⟩`).join('')}))`
+      ? `(frozenOk_entry (by decide) rfl (by simp [fnCtx])
+        (by intro sl hsl m hm; simp only [List.mem_cons, List.not_mem_nil, or_false] at hsl
+            rcases hsl with ${params.map(() => 'rfl').join(' | ')} <;> first | exact nomatch (show m ∈ ([] : List Loc) from hm) | exact absurd hm (by show m ∉ Nested.frozenAt _ _ _; rw [Nested.frozenAt_prims]; exact List.not_mem_nil)${pairParams.map((sl, i) => ` | exact ⟨${q('h' + sl.v.name + '_frozen')} m hm, ${memAppend(i, pairParams.length, 'hm')}, fun y hy _ hw => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hy; rcases hy with ${params.map(() => 'rfl').join(' | ')} <;> rcases hw with hw | ⟨_, hw⟩ <;> first | (simp [fnCtx] at hw; done) | cases hw⟩`).join('')}))`
       : '(frozenOk_entry (by decide) rfl (by simp) (by simp))';
     // The arrays inside the nested arrays of the parameters, which the function does not write.
     const nestProof = params.length
@@ -3661,7 +3665,9 @@ refine link_method (σ := ${q(name)}.State) (ρ := ${q(name)}.R) (L := (fun (v :
     ${overParams('hsl fs h', '(cases h; done)')}
     ${overParams('hsl ho', '(cases ho; done)')}
     ${overParams('hsl m hm', '(simp [Vars.val, SVal.inner] at hm; done)')}
-    (by simp) (by simp) ${overParams('hsl', 'rfl')} (fun _ h => h)
+    (by simp) (by simp)
+    ${overParams('hsl', 'rfl')}
+    (fun _ h => h)
     ${params.some(sl => sl.v.name !== 'this') ? `(by intro m hm sl hsl ho; simp only [List.mem_cons, List.not_mem_nil, or_false] at hsl; rcases hsl with ${params.filter(sl => sl.v.name !== 'this').map(() => 'rfl').join(' | ')} <;> (cases ho; done))` : '(by intro m hm sl hsl; simp at hsl)'}
     (HostRep.keep s)
     (${q(name)}.body_sim _ henv ⟨rfl, ⟨_, rfl, by simp [fnCtxR]⟩, rfl, fun s y st l => by cases y <;> rfl⟩ rfl rfl rfl rfl) hm ?_ ?_ ?_
