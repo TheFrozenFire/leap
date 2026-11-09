@@ -161,8 +161,9 @@ def InferCohT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (arg : Nat →
     (M K : Nat) (θs θ : Valuation V) (o : SupInst) : Prop :=
   Binds W R Δ arg M θs θ → ArgBelow arg K → M ≤ K →
   ∀ σ₁ σ₂ e g₁ g₂ t₁ t₂ S n₁ n₂ κ₁ κ₂ S₁ S₂ X Y,
-    (∀ i c, σ₁.cell i = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θs c X) →
-    (∀ i c, σ₂.cell i = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θ c X) →
+    (∀ i, Mentions W e i → (σ₁.cell i).isSome) →
+    (∀ i c, Mentions W e i → σ₁.cell i = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θs c X) →
+    (∀ i c, Mentions W e i → σ₂.cell i = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θ c X) →
     CellsLinkedT W tr Δ arg M (Mentions W e) σ₁ σ₂ S →
     DerivesT W tr Δ (.infer g₁ σ₁ e t₁) n₁ → DerivesT W tr Δ (.infer g₂ σ₂ e t₂) n₂ →
     ViewCertT.OK W tr Δ κ₁ t₁ S₁ → ViewCertT.OK W tr Δ κ₂ t₂ S₂ → κ₁.NoInst → κ₂.NoInst →
@@ -220,8 +221,9 @@ def BodyCoherenceT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (arg : Na
     (M K : Nat) (θs θ : Valuation V) (o : SupInst) : Prop :=
   Binds W R Δ arg M θs θ → ArgBelow arg K → M ≤ K →
   ∀ σg σa b bt r τ S ng ne nv κbt κτ Sbt Sτ X Y,
-    (∀ i c, σg.cell i = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θs c X) →
-    (∀ i c, σa.cell i = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θ c X) →
+    (∀ i, Mentions W b i → (σg.cell i).isSome) →
+    (∀ i c, Mentions W b i → σg.cell i = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θs c X) →
+    (∀ i c, Mentions W b i → σa.cell i = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θ c X) →
     CellsLinkedT W tr Δ arg M (Mentions W b) σg σa S →
     DerivesT W tr Δ (.infer .full σg b bt) ng → DerivesT W tr Δ (.eval σa b r) ne →
     DerivesT W tr Δ (.vtype .io r τ) nv → ViewCertT.OK W tr Δ κbt bt Sbt → ViewCertT.OK W tr Δ κτ τ Sτ →
