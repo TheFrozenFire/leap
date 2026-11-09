@@ -1396,6 +1396,7 @@ import Proof.Spec.BlockRecursorMatching
 import Proof.Spec.BlockRecursorModel
 import Proof.Spec.BlockRecursorPackage
 import Proof.Spec.BlockRecursorSplit
+import Proof.Spec.BlockRuleBody
 import Proof.Spec.BlockRuleClosed
 import Proof.Spec.BlockRuleFields
 import Proof.Spec.BlockRuleGood
