@@ -1262,6 +1262,7 @@ import Proof.Reader.LiteralSupport
 import Proof.Reader.NameAllocation
 import Proof.Reader.NameCoherence
 import Proof.Reader.NameDecoder
+import Proof.Reader.NameDecoderSource
 import Proof.Reader.NameEnvironment
 import Proof.Reader.NameEscape
 import Proof.Reader.NameFast
@@ -1282,6 +1283,8 @@ import Proof.Reader.NaturalAccessors
 import Proof.Reader.NaturalJson
 import Proof.Reader.NaturalSource
 import Proof.Reader.RecordResolution
+import Proof.Reader.SourceObjects
+import Proof.Reader.StringSource
 import Proof.Reader.Swar
 import Proof.Reader.SwarBytes
 import Proof.Reader.SwarDigits
