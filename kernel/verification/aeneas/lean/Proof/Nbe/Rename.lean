@@ -444,6 +444,51 @@ end
 
 end
 
+/-! ## Scoping under strictly monotone renamings -/
+
+section
+
+variable {ρ : Nat → Nat}
+
+mutual
+
+theorem CVal.Below.rename (hρ : StrictMono ρ) {k : Nat} : ∀ {a : CVal}, a.Below k → (a.rename ρ).Below (ρ k)
+  | .neutral h es, ⟨hh, hs⟩ => by
+    simp only [CVal.rename_neutral, CVal.Below]
+    exact ⟨CHead.Below.rename hρ hh, CElim.BelowAll.rename hρ hs⟩
+  | .lam _ _ _, h => by simp only [CVal.rename_lam, CVal.Below]; exact CEnv.Below.rename hρ h
+  | .pi _ _ _, h => by simp only [CVal.rename_pi, CVal.Below]; exact CEnv.Below.rename hρ h
+  | .lamType d σ _, ⟨hd, hσ⟩ => by
+    simp only [CVal.rename_lamType, CVal.Below]
+    exact ⟨CVal.Below.rename hρ hd, CEnv.Below.rename hρ hσ⟩
+  | .sort _, _ | .nat _, _ | .str _, _ | .unused, _ => by simp [CVal.rename, CVal.Below]
+
+theorem CHead.Below.rename (hρ : StrictMono ρ) {k : Nat} : ∀ {h : CHead}, h.Below k → (h.rename ρ).Below (ρ k)
+  | .rigid l ty, ⟨hl, hty⟩ => by
+    simp only [CHead.rename_rigid, CHead.Below]
+    exact ⟨hρ hl, CVal.Below.rename hρ hty⟩
+  | .loc _ _ ty _, h => by simp only [CHead.rename_loc, CHead.Below]; exact CVal.Below.rename hρ h
+  | .const .., _ => by simp [CHead.rename, CHead.Below]
+
+theorem CElim.BelowAll.rename (hρ : StrictMono ρ) {k : Nat} : ∀ {es : List CElim},
+    CElim.BelowAll k es → CElim.BelowAll (ρ k) (CElim.renameAll ρ es)
+  | [], _ => trivial
+  | .app _ :: _, ⟨ha, hs⟩ => ⟨CVal.Below.rename hρ ha, CElim.BelowAll.rename hρ hs⟩
+  | .proj .. :: es, h => CElim.BelowAll.rename hρ (es := es) h
+
+theorem CEnv.Below.rename (hρ : StrictMono ρ) {k : Nat} : ∀ {σ : CEnv}, σ.Below k → (σ.rename ρ).Below (ρ k)
+  | .mk _ _, h => CEnv.BelowCells.rename hρ h
+
+theorem CEnv.BelowCells.rename (hρ : StrictMono ρ) {k : Nat} : ∀ {cs : List (Option CVal)},
+    CEnv.BelowCells k cs → CEnv.BelowCells (ρ k) (CEnv.renameCells ρ cs)
+  | [], _ => trivial
+  | none :: cs, h => CEnv.BelowCells.rename hρ (cs := cs) h
+  | some _ :: _, ⟨ha, hs⟩ => ⟨CVal.Below.rename hρ ha, CEnv.BelowCells.rename hρ hs⟩
+
+end
+
+end
+
 /-! ## Renaming fixes codes fresh for the moved levels -/
 
 section
@@ -513,10 +558,11 @@ end
 
 /-! ## Equivariance -/
 
-/-- The judgments are equivariant under injective renamings of rigid levels: a
-derivation renames to a derivation of the renamed judgment in the frame with
-renamed local types. Fresh-variable choices are therefore immaterial. -/
-theorem Derives.rename {W Δ f} (h : Derives W Δ f) {ρ : Nat → Nat} (hρ : Function.Injective ρ) :
+/-- The judgments are equivariant under strictly monotone renamings of rigid
+levels: a derivation renames to a derivation of the renamed judgment in the
+frame with renamed local types. A binder stays above the variables it meets,
+so its level may move up (`InferD.alpha`). -/
+theorem Derives.rename {W Δ f} (h : Derives W Δ f) {ρ : Nat → Nat} (hρ : StrictMono ρ) :
     Derives W (Δ.rename ρ) (f.rename ρ) := by
   induction h
   all_goals
@@ -533,9 +579,9 @@ theorem Derives.rename {W Δ f} (h : Derives W Δ f) {ρ : Nat → Nat} (hρ : F
     | exact named_rename (ρ := ρ) ‹_›
     | exact natCtor_rename (ρ := ρ) ‹_›
     | assumption
-    | exact CVal.Fresh.rename hρ ‹_›
-    | exact CEnv.Fresh.rename hρ ‹_›
-    | (have := CVal.Fresh.rename hρ ‹CVal.Fresh _ (CVal.neutral _ _)›; simpa using this)
+    | exact CVal.Below.rename hρ ‹_›
+    | exact CEnv.Below.rename hρ ‹_›
+    | (have := CVal.Below.rename hρ ‹CVal.Below _ (CVal.neutral _ _)›; simpa using this)
     | exact NoProj.rename ‹_›
     | exact getElem_renameAll ‹_›
     | exact appArgs_rename ‹_›
@@ -577,28 +623,46 @@ theorem Ctx.rename_eq_self {ρ : Nat → Nat} {Δ : Ctx}
   · simp only [Option.map_some, LocalCode.rename]
     rw [CVal.rename_eq_self (fun j hj => h j hj i l hl)]
 
-theorem swap_moved {k k' j : Nat} (h : Equiv.swap k k' j ≠ j) : j = k ∨ j = k' := by
-  by_contra hc
-  simp only [not_or] at hc
-  exact h (Equiv.swap_apply_of_ne_of_ne hc.1 hc.2)
+/-- The renaming moving level `k` up to `k'`, fixing the levels below `k` and
+shifting the others by `k' - k`. -/
+def shiftUp (k k' j : Nat) : Nat := if j < k then j else j + (k' - k)
+
+theorem shiftUp_strictMono {k k' : Nat} : StrictMono (shiftUp k k') := by
+  intro i j hij
+  unfold shiftUp
+  split_ifs <;> omega
+
+theorem shiftUp_self {k k' : Nat} (hk : k ≤ k') : shiftUp k k' k = k' := by
+  unfold shiftUp; split_ifs <;> omega
+
+theorem shiftUp_lt {k k' j : Nat} (h : j < k) : shiftUp k k' j = j := by
+  unfold shiftUp; simp [h]
+
+theorem shiftUp_moved {k k' j : Nat} (h : shiftUp k k' j ≠ j) : k ≤ j := by
+  unfold shiftUp at h; split_ifs at h <;> omega
+
+/-- Moving level `k` up fixes a code below it. -/
+theorem CVal.shift_eq_self {k k' : Nat} {a : CVal} (h : a.Below k) : a.rename (shiftUp k k') = a :=
+  CVal.rename_eq_self fun _ hj => h.fresh (shiftUp_moved hj)
+
+/-- Moving level `k` up fixes an environment below it. -/
+theorem CEnv.shift_eq_self {k k' : Nat} {σ : CEnv} (h : σ.Below k) : σ.rename (shiftUp k k') = σ :=
+  CEnv.rename_eq_self fun _ hj => h.fresh (shiftUp_moved hj)
 
 /-- **Alpha-invariance.** Inference under a binder whose rigid variable has
-level `k` gives inference at any other level `k'` fresh for the same captures,
-domain and local types, with the result renamed by the swap of the two levels. -/
+level `k`, above its captures, domain and local types, gives inference at any
+higher level `k'`, with the result shifted. -/
 theorem InferD.alpha {W : World} {Δ : Ctx} {g : Grade} {σ : CEnv} {b : Std.U32} {d β : CVal}
-    {k k' : Nat} (h : InferD W Δ g (σ.push (.rigidVar k d)) b β)
-    (hσ : σ.Fresh k ∧ σ.Fresh k') (hd : d.Fresh k ∧ d.Fresh k')
-    (hl : ∀ i l, Δ.locals i = some l → l.ty.Fresh k ∧ l.ty.Fresh k') :
-    InferD W Δ g (σ.push (.rigidVar k' d)) b (β.rename (Equiv.swap k k')) := by
-  have hr := h.rename (Equiv.swap k k').injective
-  have hσ' : σ.rename (Equiv.swap k k') = σ :=
-    CEnv.rename_eq_self fun j hj => by rcases swap_moved hj with rfl | rfl <;> simp [hσ]
-  have hd' : d.rename (Equiv.swap k k') = d :=
-    CVal.rename_eq_self fun j hj => by rcases swap_moved hj with rfl | rfl <;> simp [hd]
-  have hΔ : Δ.rename (Equiv.swap k k') = Δ :=
-    Ctx.rename_eq_self fun j hj i l hil => by
-      rcases swap_moved hj with rfl | rfl <;> simp [hl i l hil]
-  simpa only [Form.rename, CEnv.push_rename, CVal.rename_rigidVar, hσ', hd', hΔ,
-    Equiv.swap_apply_left] using hr
+    {k k' : Nat} (h : InferD W Δ g (σ.push (.rigidVar k d)) b β) (hk : k ≤ k')
+    (hσ : σ.Below k) (hd : d.Below k) (hl : ∀ i l, Δ.locals i = some l → l.ty.Below k) :
+    InferD W Δ g (σ.push (.rigidVar k' d)) b (β.rename (shiftUp k k')) := by
+  have hr := h.rename (shiftUp_strictMono (k := k) (k' := k'))
+  have hσ' : σ.rename (shiftUp k k') = σ :=
+    CEnv.rename_eq_self fun j hj => hσ.fresh (shiftUp_moved hj)
+  have hd' : d.rename (shiftUp k k') = d :=
+    CVal.rename_eq_self fun j hj => hd.fresh (shiftUp_moved hj)
+  have hΔ : Δ.rename (shiftUp k k') = Δ :=
+    Ctx.rename_eq_self fun j hj i l hil => (hl i l hil).fresh (shiftUp_moved hj)
+  simpa only [Form.rename, CEnv.push_rename, CVal.rename_rigidVar, hσ', hd', hΔ, shiftUp_self hk] using hr
 
 end Kernel.Proof.Nbe

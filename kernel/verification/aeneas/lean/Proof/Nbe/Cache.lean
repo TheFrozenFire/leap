@@ -1,74 +1,12 @@
 import Proof.Nbe.Reads
 import Proof.Nbe.Judgments
+import Proof.Nbe.VariantTyping
 import Proof.Nbe.Rebuild
 import Proof.Levels.Invariant
 
 open Aeneas Aeneas.Std
 
 namespace Kernel.Proof.Nbe
-
-/-! ## Scoping of codes -/
-
-mutual
-
-/-- Every rigid variable of a value has level below `k`. -/
-def CVal.Below (k : Nat) : CVal → Prop
-  | .neutral h es => h.Below k ∧ CElim.BelowAll k es
-  | .lam _ σ _ | .pi _ σ _ => σ.Below k
-  | .lamType d σ _ => d.Below k ∧ σ.Below k
-  | .sort _ | .nat _ | .str _ | .unused => True
-
-def CHead.Below (k : Nat) : CHead → Prop
-  | .rigid l ty => l < k ∧ ty.Below k
-  | .loc _ _ ty _ => ty.Below k
-  | .const .. => True
-
-def CElim.BelowAll (k : Nat) : List CElim → Prop
-  | [] => True
-  | .app a :: es => a.Below k ∧ CElim.BelowAll k es
-  | .proj .. :: es => CElim.BelowAll k es
-
-def CEnv.Below (k : Nat) : CEnv → Prop
-  | .mk _ cells => CEnv.BelowCells k cells
-
-def CEnv.BelowCells (k : Nat) : List (Option CVal) → Prop
-  | [] => True
-  | none :: cs => CEnv.BelowCells k cs
-  | some a :: cs => a.Below k ∧ CEnv.BelowCells k cs
-
-end
-
-mutual
-
-/-- A value whose rigid variables lie below `k` is fresh for every level from `k` on. -/
-theorem CVal.Below.fresh {k j : Nat} (hj : k ≤ j) : ∀ {a : CVal}, a.Below k → a.Fresh j
-  | .neutral _ _, ⟨hh, hs⟩ => ⟨CHead.Below.fresh hj hh, CElim.BelowAll.fresh hj hs⟩
-  | .lam _ _ _, h => CEnv.Below.fresh hj h
-  | .pi _ _ _, h => CEnv.Below.fresh hj h
-  | .lamType _ _ _, ⟨hd, hσ⟩ => ⟨CVal.Below.fresh hj hd, CEnv.Below.fresh hj hσ⟩
-  | .sort _, _ | .nat _, _ | .str _, _ | .unused, _ => trivial
-
-theorem CHead.Below.fresh {k j : Nat} (hj : k ≤ j) : ∀ {h : CHead}, h.Below k → h.Fresh j
-  | .rigid _ _, ⟨hl, hty⟩ => ⟨by omega, CVal.Below.fresh hj hty⟩
-  | .loc _ _ _ _, h => CVal.Below.fresh hj h
-  | .const .., _ => trivial
-
-theorem CElim.BelowAll.fresh {k j : Nat} (hj : k ≤ j) : ∀ {es : List CElim},
-    CElim.BelowAll k es → CElim.FreshAll j es
-  | [], _ => trivial
-  | .app _ :: _, ⟨ha, hs⟩ => ⟨CVal.Below.fresh hj ha, CElim.BelowAll.fresh hj hs⟩
-  | .proj .. :: es, h => CElim.BelowAll.fresh (es := es) hj h
-
-theorem CEnv.Below.fresh {k j : Nat} (hj : k ≤ j) : ∀ {σ : CEnv}, σ.Below k → σ.Fresh j
-  | .mk _ _, h => CEnv.BelowCells.fresh hj h
-
-theorem CEnv.BelowCells.fresh {k j : Nat} (hj : k ≤ j) : ∀ {cs : List (Option CVal)},
-    CEnv.BelowCells k cs → CEnv.FreshCells j cs
-  | [], _ => trivial
-  | none :: cs, h => CEnv.BelowCells.fresh (cs := cs) hj h
-  | some _ :: _, ⟨ha, hs⟩ => ⟨CVal.Below.fresh hj ha, CEnv.BelowCells.fresh hj hs⟩
-
-end
 
 /-! ## Compatible declaration worlds -/
 
@@ -458,7 +396,7 @@ abbrev EvalEvidence (W : World) (T : LocalTable) (origin : LocalOrigin) (σ : CE
 
 /-- A cached value type replays in every current frame its origin allows. -/
 abbrev TypeEvidence (W : World) (T : LocalTable) (origin : LocalOrigin) (a τ : CVal) : Prop :=
-  Evidence W T origin (.vtype .io a τ)
+  ValueTypingEvidence W T origin .io a τ
 
 /-- A domain memo replays in every current frame its origin allows. -/
 abbrev DomainEvidence (W : World) (T : LocalTable) (origin : LocalOrigin) (a D : CVal) : Prop :=
@@ -537,7 +475,7 @@ structure CacheOK (W : World) (G : Ghost) (R : Rd) : Prop where
     ∃ (v : nbe.V) (scope : Std.U32) (a τ : CVal), k.val = v.val * 2 ^ 32 + scope.val ∧
       ReadsVal R v a ∧ ReadsVal R t τ ∧ ScopedBy a.Below τ ∧
       UsableBy (G.handles.val v) (G.handles.val t) ∧
-      ScopedEvidence W G (G.handles.val v) scope.val (.vtype .full a τ)
+      ScopedValueTypingEvidence W G.locals G.scopes (G.handles.val v) scope.val a τ
   props : ∀ (v : nbe.V) (b : Bool), Kernel.Model.FiniteMap.lookup R.s.props.contents v = some b →
     ∃ a, ReadsVal R v a ∧ Evidence W G.locals (G.handles.val v) (.isProp a b)
   constTypes : ∀ (n : Std.U32) (l : nbe.List) (t : nbe.V),
@@ -681,6 +619,30 @@ theorem InferEvidence.replay {W W' G origin stamp σ e τ}
     InferEvidence W' G origin stamp σ e τ :=
   ⟨fun z => (h.1 z).replay hx hc, fun a => (h.2.1 a).replay hx hc,
     fun z a => (h.2.2 z a).replay hx hc⟩
+
+/-- A variant check replays its actual derivation and both fitting endpoint tags. -/
+theorem VariantVTypeD.replay {W W' frame grade subject type}
+    (growth : WorldExtends W W') (closed : W.Closed)
+    (checked : VariantVTypeD W frame grade subject type) :
+    VariantVTypeD W' frame grade subject type := by
+  obtain ⟨actual, related, derived⟩ := checked
+  exact ⟨actual, related.mono (fun _ _ fitting => growth.classFits fitting), growth.derives closed derived⟩
+
+/-- Memoized variant typing persists through declaration-world extension. -/
+theorem ValueTypingEvidence.replay {W W' T origin grade subject type}
+    (growth : WorldExtends W W') (closed : W.Closed)
+    (checked : ValueTypingEvidence W T origin grade subject type) :
+    ValueTypingEvidence W' T origin grade subject type :=
+  fun frame current allowed => (checked frame current allowed).replay growth closed
+
+/-- Scoped memoized variant typing retains its scope and actual checking witness in a later world. -/
+theorem ScopedValueTypingEvidence.replay {W W' locals scopes origin stamp subject type}
+    (growth : WorldExtends W W') (closed : W.Closed)
+    (checked : ScopedValueTypingEvidence W locals scopes origin stamp subject type) :
+    ScopedValueTypingEvidence W' locals scopes origin stamp subject type := by
+  obtain ⟨parameters, present, checked⟩ := checked
+  exact ⟨parameters, present, fun frame current params scope allowed =>
+    (checked frame current params scope allowed).replay growth closed⟩
 
 /-- Cache entries retain their exact readings and derivations in a later
 declaration world. -/

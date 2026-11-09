@@ -32,9 +32,7 @@ theorem installedDeclarationsCheckedHistory
       Inductive.Needs.InstallerConstructorSources trace target)
     (fieldLevels : ∀ trace : InstallerTrace before installed, Inductive.Needs.InstallerFieldLevels trace target)
     (ruleSources : ∀ trace : InstallerTrace before installed, Inductive.Needs.InstallerRuleSources trace target)
-    (stringExposure : Inductive.Needs.CoreStringExposure names)
     (cacheOrientation : Inductive.Needs.CoreCacheOrientation names)
-    (projectionHead : Inductive.Needs.CoreProjectionHead names)
     (checks : DeclarationCheckingSequence first jobs after)
     (jobsInstalled : ∀ job ∈ jobs, job.declaration ∈ batches.declarations)
     (bodies : ∀ job ∈ jobs, ∀ body, job.value = some body →
@@ -63,7 +61,7 @@ theorem installedDeclarationsCheckedHistory
   have installer := add_worldMatches_and_core accepted initialMatching
     sourceCreated finalInvariant ⟨finalShape.1, finalShape.2.1⟩
     syntaxGrowth worldGrowth typeSources constructorSources fieldLevels ruleSources
-    stringExposure cacheOrientation projectionHead
+    cacheOrientation
   have historyReads : ArenaHistorySnapshot batches first.en.t first.en.env := by
     simpa only [List.nil_append] using installations.historySnapshot initialHistory
   have readings : ∀ job ∈ jobs, job.Reads first.en.t first.en.env :=

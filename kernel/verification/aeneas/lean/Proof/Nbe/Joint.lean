@@ -53,7 +53,7 @@ mentions. -/
 def ClosureProv (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (d : Std.U32) (σ : CEnv)
     (b : Std.U32) : Prop :=
   ∃ σ₀ ps sc ps' sc' dt u D₀ k τb, InferD W (Δ.rescope ps sc) .full σ₀ d dt ∧
-    WhnfD W Δ dt (.sort u) ∧ EvalD W Δ σ₀ d D₀ ∧ σ₀.Fresh k ∧ D₀.Fresh k ∧
+    WhnfD W Δ dt (.sort u) ∧ EvalD W Δ σ₀ d D₀ ∧ σ₀.Below k ∧ D₀.Below k ∧
     InferD W (Δ.rescope ps' sc') .full (σ₀.push (.rigidVar k D₀)) b τb ∧
     EnvMatch W R Δ θ (ClosureMentions W d b) σ₀ σ
 

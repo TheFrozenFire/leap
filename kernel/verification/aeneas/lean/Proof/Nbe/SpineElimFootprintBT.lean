@@ -59,7 +59,7 @@ theorem spineArgStep_footprint {W names fs} (ih : CoreSpec W names fs)
         cases Result.ok_injective call
         exact ⟨foot02, prefixes2⟩
       | Ok actual =>
-        obtain ⟨G2, Δ2, ghost2, frame2, inv2, growth2, typed2⟩ := ih.checked_type en1 a _ typed G1 Δ1 A
+        obtain ⟨G2, Δ2, ghost2, frame2, inv2, growth2, typed2⟩ := (ih.checked_type.exact) en1 a _ typed G1 Δ1 A
           inv1 (ha.mono growth1) (scopeA _ (frame1.depth ▸ depth)) argUse
         obtain ⟨TA, hTA, scopeTA, originTA, _⟩ := typed2 actual rfl
         obtain ⟨TA', hTA', withinTA⟩ := result2 actual rfl

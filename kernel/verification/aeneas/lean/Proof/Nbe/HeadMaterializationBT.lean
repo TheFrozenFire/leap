@@ -5,15 +5,6 @@ import Proof.Nbe.ConstantPrimitiveBE
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 namespace Kernel.Proof.Nbe
 
-/-- Head typing does not inspect a constant's evaluation class. -/
-theorem Derives.headTy_materializesBT {W Δ g h h' T}
-    (hm : HeadMaterializesBT h h') (ht : Derives W Δ (.headTy g h T)) :
-    Derives W Δ (.headTy g h' T) := by
-  cases hm with
-  | same => exact ht
-  | const => cases ht with
-    | headConst hd hl hs ht => exact .headConst hd hl hs ht
-
 /-- Constant-head materialization returns a fitting class with the same name and universes. -/
 theorem head_value_const_materializesBT {W names self en n l us v c G Δ}
     (hi : Inv W G Δ names self) (hn : ∃ nm, Spec.CNameReads self.env n nm)

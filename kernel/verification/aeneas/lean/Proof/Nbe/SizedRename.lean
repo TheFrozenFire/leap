@@ -6,7 +6,7 @@ open Aeneas Aeneas.Std
 namespace Kernel.Proof.Nbe
 
 /-- Renaming preserves the exact cost of a judgment derivation. -/
-theorem DerivesS.rename {W Δ f s} (h : DerivesS W Δ f s) {ρ : Nat → Nat} (hρ : Function.Injective ρ) :
+theorem DerivesS.rename {W Δ f s} (h : DerivesS W Δ f s) {ρ : Nat → Nat} (hρ : StrictMono ρ) :
     DerivesS W (Δ.rename ρ) (f.rename ρ) s := by
   induction h
   all_goals
@@ -23,9 +23,9 @@ theorem DerivesS.rename {W Δ f s} (h : DerivesS W Δ f s) {ρ : Nat → Nat} (h
     | exact named_rename (ρ := ρ) ‹_›
     | exact natCtor_rename (ρ := ρ) ‹_›
     | assumption
-    | exact CVal.Fresh.rename hρ ‹_›
-    | exact CEnv.Fresh.rename hρ ‹_›
-    | (have := CVal.Fresh.rename hρ ‹CVal.Fresh _ (CVal.neutral _ _)›; simpa using this)
+    | exact CVal.Below.rename hρ ‹_›
+    | exact CEnv.Below.rename hρ ‹_›
+    | (have := CVal.Below.rename hρ ‹CVal.Below _ (CVal.neutral _ _)›; simpa using this)
     | exact NoProj.rename ‹_›
     | exact getElem_renameAll ‹_›
     | exact appArgs_rename ‹_›
@@ -59,20 +59,16 @@ theorem DerivesS.rename {W Δ f s} (h : DerivesS W Δ f s) {ρ : Nat → Nat} (h
 
 /-- Binder renaming preserves the exact derivation size. -/
 theorem DerivesS.alpha {W : World} {Δ : Ctx} {g : Grade} {σ : CEnv} {b : Std.U32} {d β : CVal}
-    {k k' s : Nat} (h : DerivesS W Δ (.infer g (σ.push (.rigidVar k d)) b β) s)
-    (hσ : σ.Fresh k ∧ σ.Fresh k') (hd : d.Fresh k ∧ d.Fresh k')
-    (hl : ∀ i l, Δ.locals i = some l → l.ty.Fresh k ∧ l.ty.Fresh k') :
-    DerivesS W Δ (.infer g (σ.push (.rigidVar k' d)) b (β.rename (Equiv.swap k k'))) s := by
-  have hr := h.rename (Equiv.swap k k').injective
-  have hσ' : σ.rename (Equiv.swap k k') = σ :=
-    CEnv.rename_eq_self fun j hj => by rcases swap_moved hj with rfl | rfl <;> simp [hσ]
-  have hd' : d.rename (Equiv.swap k k') = d :=
-    CVal.rename_eq_self fun j hj => by rcases swap_moved hj with rfl | rfl <;> simp [hd]
-  have hΔ : Δ.rename (Equiv.swap k k') = Δ :=
-    Ctx.rename_eq_self fun j hj i l hil => by
-      rcases swap_moved hj with rfl | rfl <;> simp [hl i l hil]
-  simpa only [Form.rename, CEnv.push_rename, CVal.rename_rigidVar, hσ', hd', hΔ,
-    Equiv.swap_apply_left] using hr
-
+    {k k' s : Nat} (h : DerivesS W Δ (.infer g (σ.push (.rigidVar k d)) b β) s) (hk : k ≤ k')
+    (hσ : σ.Below k) (hd : d.Below k) (hl : ∀ i l, Δ.locals i = some l → l.ty.Below k) :
+    DerivesS W Δ (.infer g (σ.push (.rigidVar k' d)) b (β.rename (shiftUp k k'))) s := by
+  have hr := h.rename (shiftUp_strictMono (k := k) (k' := k'))
+  have hσ' : σ.rename (shiftUp k k') = σ :=
+    CEnv.rename_eq_self fun j hj => hσ.fresh (shiftUp_moved hj)
+  have hd' : d.rename (shiftUp k k') = d :=
+    CVal.rename_eq_self fun j hj => hd.fresh (shiftUp_moved hj)
+  have hΔ : Δ.rename (shiftUp k k') = Δ :=
+    Ctx.rename_eq_self fun j hj i l hil => (hl i l hil).fresh (shiftUp_moved hj)
+  simpa only [Form.rename, CEnv.push_rename, CVal.rename_rigidVar, hσ', hd', hΔ, shiftUp_self hk] using hr
 
 end Kernel.Proof.Nbe

@@ -15,6 +15,7 @@ value constructor before returning its type. -/
 theorem checked_type_closure_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
     Contract.checked_type_closure_call_once W names (Proof.Core.body fs) := by
+  apply ValContract.variant
   intro self v out h G Δ a hinv ha hb hu
   dsimp only [Proof.Core.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFailure.call_once,
     Proof.Core.body] at h
@@ -28,7 +29,7 @@ theorem checked_type_closure_body (W : World) (names : verified_arena.Arena env.
     subst view0
     have he := Result.ok_injective (hslot.symm.trans hv2)
     subst slot
-    exact ih.spine_type true self hd sp out h G Δ v ch es hinv hv hh hsp hb hu
+    exact (ih.spine_type true).exact self hd sp out h G Δ v ch es hinv hv hh hsp hb hu
   | sort hv hl =>
     obtain ⟨view, hv1, hv2⟩ := engine_view_val hv
     have he := Result.ok_injective (hview0.symm.trans hv1)
@@ -43,7 +44,7 @@ theorem checked_type_closure_body (W : World) (names : verified_arena.Arena env.
       exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, EngineExtends.refl _, fun _ h => by cases h⟩
     | true =>
       have hal := levelAllowed_of_invBT W names self _ G Δ _ hinv hl hallow
-      obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := ih.value_type self v out h G Δ _ hinv ha0 hb hu
+      obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := (ih.value_type.exact) self v out h G Δ _ hinv ha0 hb hu
       refine ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun t ht => ?_⟩
       obtain ⟨T, hT, hsc, hut, hat⟩ := hq1 t ht
       refine ⟨T, hT, hsc, hut, ?_⟩
@@ -58,7 +59,7 @@ theorem checked_type_closure_body (W : World) (names : verified_arena.Arena env.
     subst view0
     have he := Result.ok_injective (hslot.symm.trans hv2)
     subst slot
-    obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := ih.value_type self v out h G Δ _ hinv ha0 hb hu
+    obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := (ih.value_type.exact) self v out h G Δ _ hinv ha0 hb hu
     refine ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun t ht => ?_⟩
     obtain ⟨T, hT, hsc, hut, hat⟩ := hq1 t ht
     refine ⟨T, hT, hsc, hut, ?_⟩
@@ -292,7 +293,7 @@ theorem checked_type_closure_body (W : World) (names : verified_arena.Arena env.
     subst slot
     obtain ⟨_, hod, _, _⟩ := hinv.slotOriginsBT hv
     obtain ⟨⟨r1, en1⟩, hc1, h⟩ := bind_eq_ok h
-    obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := ih.checked_type self d _ hc1 G Δ D hinv hd hb.1 (hod _ hu)
+    obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := (ih.checked_type.exact) self d _ hc1 G Δ D hinv hd hb.1 (hod _ hu)
     cases r1 with
     | Err err =>
       cases Result.ok_injective h

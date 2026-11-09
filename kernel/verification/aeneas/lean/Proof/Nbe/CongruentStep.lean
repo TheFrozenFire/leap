@@ -124,8 +124,8 @@ theorem binder_test_of_runtime {names} {view : nbe.View} {v useApply d σ b runt
 theorem cong_binder {W Δ useApply d σ b d' σ' b' D E k B C}
     (hd : Derives W Δ (.dom (congruentBinder useApply d σ b) D))
     (he : Derives W Δ (.dom (congruentBinder useApply d' σ' b') E))
-    (hde : Derives W Δ (.cong D E)) (hf : σ.Fresh k) (hf' : σ'.Fresh k)
-    (hD : D.Fresh k) (hE : E.Fresh k)
+    (hde : Derives W Δ (.cong D E)) (hf : σ.Below k) (hf' : σ'.Below k)
+    (hD : D.Below k) (hE : E.Below k)
     (hB : Derives W Δ (if useApply then .apply (congruentBinder useApply d σ b) (.rigidVar k D) B
       else .inst (congruentBinder useApply d σ b) (.rigidVar k D) B))
     (hC : Derives W Δ (if useApply then .apply (congruentBinder useApply d' σ' b') (.rigidVar k D) C
@@ -283,10 +283,9 @@ theorem compareBinders_spec (W : World) (names : verified_arena.Arena env.NameKe
           obtain ⟨B, C, hiB, hiC, hcBC⟩ := hbodies Δ'' hcur ho hps hscope
           have hσ : σ.Below Δ.depth := by cases useApply <;> simpa [congruentBinder, CVal.Below] using hba
           have hσ' : σ'.Below Δ.depth := by cases useApply <;> simpa [congruentBinder, CVal.Below] using hbb
-          exact cong_binder (hd0 Δ'' hcur ho) (he0 Δ'' hcur ho) (hdc Δ'' hcur ho)
-            (hσ.fresh (by rw [hf03.depth])) (hσ'.fresh (by rw [hf03.depth]))
-            ((hscD _ hba).fresh (by rw [hf03.depth])) ((hscE _ hbb).fresh (by rw [hf03.depth]))
-            hiB hiC hcBC
+          refine cong_binder (hd0 Δ'' hcur ho) (he0 Δ'' hcur ho) (hdc Δ'' hcur ho)
+            (hσ.mono ?_) (hσ'.mono ?_) ((hscD _ hba).mono ?_) ((hscE _ hbb).mono ?_) hiB hiC hcBC
+          all_goals rw [hf03.depth]
 
 /-- A neutral's spine origin refines the origin of its value handle. -/
 theorem neutral_spine_origins {W G Δ names self v rh sp ch es}

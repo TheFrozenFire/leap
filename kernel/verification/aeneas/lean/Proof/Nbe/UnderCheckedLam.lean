@@ -21,6 +21,6 @@ theorem under_checked_lam_spec (W : World) (names : verified_arena.Arena env.Nam
   intro Δ2 G2 R value evidence
   obtain ⟨T, _, _, _, inferred⟩ := evidence
   exact (inferred.restrict (entry.envRefines he ue ud body)).mono fun _ typed =>
-    ⟨Δ.depth, T, bd.fresh (Nat.le_refl _), be.fresh (Nat.le_refl _), typed⟩
+    ⟨Δ.depth, T, bd, be, typed⟩
 
 end Kernel.Proof.Nbe

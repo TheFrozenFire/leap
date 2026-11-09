@@ -152,7 +152,7 @@ theorem Inv.setPropsBT {W G Δ names} {en : nbe.Engine}
       obtain ⟨l, hl, hr⟩ := h.frame.created i ty value v hv
       exact ⟨l, hl, hr.mono hx⟩
   · refine ⟨h.world.nameKeys, ?_, h.world.levels, h.world.decls, h.world.installer,
-      h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment, h.world.constructorFields⟩
+      h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment, h.world.constructorFields, h.world.declarationUniverses⟩
     intro view e n hv hn
     cases Result.ok_injective hv
     exact h.world.terms _ e n rfl hn
@@ -333,7 +333,7 @@ theorem Inv.setTypesBT {W G Δ names} {en : nbe.Engine}
       obtain ⟨l, hl, hr⟩ := h.frame.created i ty value v hv
       exact ⟨l, hl, hr.mono hx⟩
   · refine ⟨h.world.nameKeys, ?_, h.world.levels, h.world.decls, h.world.installer,
-      h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment, h.world.constructorFields⟩
+      h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment, h.world.constructorFields, h.world.declarationUniverses⟩
     intro view e n hv hn
     cases Result.ok_injective hv
     exact h.world.terms _ e n rfl hn
@@ -366,7 +366,7 @@ theorem CacheOK.setCheckedBT {W G} {R : Rd}
     (hchecked : ∀ k t, TableHas checked k t →
       ∃ (v sc : Std.U32) (a τ : CVal), k.val = v.val * 2 ^ 32 + sc.val ∧ ReadsVal R v a ∧ ReadsVal R t τ ∧
         ScopedBy a.Below τ ∧ UsableBy (G.handles.val v) (G.handles.val t) ∧
-        ScopedEvidence W G (G.handles.val v) sc.val (.vtype .full a τ)) :
+        ScopedValueTypingEvidence W G.locals G.scopes (G.handles.val v) sc.val a τ) :
     CacheOK W G ⟨R.names, { R.s with checked }, R.environment⟩ := by
   let R' : Rd := ⟨R.names, { R.s with checked }, R.environment⟩
   have hx : StoreExtends R R' := checked_store_extendsBT R checked
@@ -484,7 +484,7 @@ theorem Inv.setCheckedBT {W G Δ names} {en : nbe.Engine}
       ∃ (v sc : Std.U32) (a τ : CVal), k.val = v.val * 2 ^ 32 + sc.val ∧
         ReadsVal (Rd.ofEngine names en) v a ∧ ReadsVal (Rd.ofEngine names en) t τ ∧
         ScopedBy a.Below τ ∧ UsableBy (G.handles.val v) (G.handles.val t) ∧
-        ScopedEvidence W G (G.handles.val v) sc.val (.vtype .full a τ)) :
+        ScopedValueTypingEvidence W G.locals G.scopes (G.handles.val v) sc.val a τ) :
     Inv W G Δ names { en with s := { en.s with checked } } := by
   have hx := checked_store_extendsBT (Rd.ofEngine names en) checked
   refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, (by first | exact h.store.emptyLevels | exact hx.lvls h.store.emptyLevels), h.store.spines, h.store.universes, h.store.strings, ⟨h.store.bounds.vals, h.store.bounds.envs, h.store.bounds.spines, h.store.bounds.lists⟩, h.store.frameStorage⟩,
@@ -498,7 +498,7 @@ theorem Inv.setCheckedBT {W G Δ names} {en : nbe.Engine}
       obtain ⟨l, hl, hr⟩ := h.frame.created i ty value v hv
       exact ⟨l, hl, hr.mono hx⟩
   · refine ⟨h.world.nameKeys, ?_, h.world.levels, h.world.decls, h.world.installer,
-      h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment, h.world.constructorFields⟩
+      h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment, h.world.constructorFields, h.world.declarationUniverses⟩
     intro view e n hv hn
     cases Result.ok_injective hv
     exact h.world.terms _ e n rfl hn
@@ -619,7 +619,7 @@ theorem Inv.insertCheckedBT {W G Δ names} {en : nbe.Engine} {v t k checked a τ
   · refine ⟨v, en.scope, a, τ, pack_val hp, hv, ht, hsc, hu, Δ.params, ?_, ?_⟩
     · simpa only [← hi.frame.scope] using hi.scope.1
     · intro Δ'' hcur hparams hscope huse
-      exact hev Δ'' hcur huse hparams (hscope.trans hi.frame.scope.symm)
+      exact (hev Δ'' hcur huse hparams (hscope.trans hi.frame.scope.symm)).variant (hv.tagsFit hi.store.classes)
   · exact hi.cache.checked _ _ hold
 
 /-- Updating only the constant-type memo preserves every store reading. -/
@@ -766,7 +766,7 @@ theorem Inv.setConstTypesBT {W G Δ names} {en : nbe.Engine}
       obtain ⟨l, hl, hr⟩ := h.frame.created i ty value v hv
       exact ⟨l, hl, hr.mono hx⟩
   · refine ⟨h.world.nameKeys, ?_, h.world.levels, h.world.decls, h.world.installer,
-      h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment, h.world.constructorFields⟩
+      h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment, h.world.constructorFields, h.world.declarationUniverses⟩
     intro view e n hv hn
     cases Result.ok_injective hv
     exact h.world.terms _ e n rfl hn
@@ -966,7 +966,7 @@ theorem Inv.setStringTypesBT {W G Δ names} {en : nbe.Engine}
       obtain ⟨l, hl, hr⟩ := h.frame.created i ty value v hv
       exact ⟨l, hl, hr.mono hx⟩
   · refine ⟨h.world.nameKeys, ?_, h.world.levels, h.world.decls, h.world.installer,
-      h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment, h.world.constructorFields⟩
+      h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment, h.world.constructorFields, h.world.declarationUniverses⟩
     intro view e n hv hn
     cases Result.ok_injective hv
     exact h.world.terms _ e n rfl hn

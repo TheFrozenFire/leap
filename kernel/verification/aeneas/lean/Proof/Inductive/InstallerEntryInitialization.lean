@@ -6,6 +6,7 @@ import Proof.Inductive.TypeFormerState
 import Proof.Terms.NameExtension
 import Proof.Inductive.AddInstallation
 import Proof.Inductive.ReservedNameStorage
+import Proof.Nbe.CheckedUniverseSupport
 import Proof.Inductive.UniverseState
 
 open Aeneas Aeneas.Std Result Kernel.Proof.Spec
@@ -47,6 +48,7 @@ theorem InstallerPreparation.storage {before prepared inds recnames assignment p
 appended, before any checker or evaluator store has been initialized. -/
 theorem structural_world_withLevels {W names engine terms assignment}
     (matching : StructuralWorldMatches W names engine)
+    (nodes : W.SyntaxStored)
     (scope : terms.scope = engine.t.scope)
     (levels : arenaData engine.t.u.levels <+: arenaData terms.u.levels)
     (wellformed : Terms.TermsWF terms engine.env assignment) :
@@ -65,7 +67,7 @@ theorem structural_world_withLevels {W names engine terms assignment}
     rw [targetRead.functional existsRead.choose_spec]
   refine ⟨⟨fun _ _ h => h, reads, fun _ _ h => h, rfl, rfl, fun _ h => h⟩, ?_⟩
   refine ⟨matching.nameKeys, ?_, ?_, matching.decls, ?_, matching.known, matching.natOp,
-    ?_, ?_, matching.natConstructors, rfl, matching.environment, matching.constructorFields⟩
+    ?_, ?_, matching.natConstructors, rfl, matching.environment, matching.constructorFields, ?_⟩
   · intro view handle node viewed stored
     cases Result.ok_injective viewed
     apply matching.terms _ handle node rfl
@@ -85,6 +87,67 @@ theorem structural_world_withLevels {W names engine terms assignment}
       ⟨matching.installer.choose, matching.installer.choose_spec.reading⟩
       (by rw [scope]) levels authorized)
   · exact NeedsBE.levelsComplete_of_construction wellformed.levels rfl
+  · let target := worldWithLevels W engine terms
+    have targetNodes : target.SyntaxStored := by
+      intro handle
+      change W.node handle = (arenaData terms.scope.nodes)[handle.val]?
+      rw [scope, matching.storage]
+      exact nodes handle
+    have targetLevels : ∀ handle level, LevelReads engine.env.name_keys terms.u.levels handle level →
+        target.level handle = some (fun assignment => level.eval assignment) := by
+      intro handle level reading
+      have existsRead : ∃ levelExpr, LevelReads engine.env.name_keys terms.u.levels handle levelExpr :=
+        ⟨level, reading⟩
+      simp only [target, worldWithLevels, NeedsBE.sourceLevels, dite_eq_left existsRead]
+      rw [reading.functional existsRead.choose_spec]
+    have template : ∀ {parameters term expression}, UniverseTemplateSupport W parameters term →
+        ExprReads engine.t engine.env noLocals term expression → UniverseTemplateSupport target parameters term := by
+      intro parameters term expression support reading
+      have sourceReading : ExprReads W.terms W.environment noLocals term expression := by
+        simpa only [matching.storage, matching.environment] using reading
+      have targetReading : ExprReads target.terms target.environment noLocals term expression := by
+        simpa only [target, worldWithLevels, matching.environment] using
+          reading.mono ⟨by rw [scope]; exact .refl _, levelGrowth, .refl _⟩
+      refine ⟨TermScoped.congr (W := W) (W' := target) rfl support.1, ?_⟩
+      intro level leaf left right agree
+      have sourceAgreement := (sourceReading.universeAgreement_of_levels
+        (fun handle level read => matching.level_of_read
+          (by simpa only [matching.environment, matching.storage, matching.nameKeys] using read))
+        nodes left right).mp (fun level leaf => support.2 level leaf left right agree)
+      exact ((targetReading.universeAgreement_of_levels
+        (fun handle level read => targetLevels handle level
+          (by simpa only [target, worldWithLevels, matching.environment] using read))
+        targetNodes left right).mpr sourceAgreement) level leaf
+    constructor
+    · intro handle declaration found
+      obtain ⟨raw, lookup, info⟩ := matching.declLookup found
+      obtain ⟨image, reading⟩ := matching.installedDecl lookup
+      cases reading with
+      | decl signature body =>
+        exact template (matching.declarationUniverses.types handle declaration found)
+          (by simpa only [info.ty] using signature.type)
+    · intro handle declaration value hints found kind safe
+      obtain ⟨raw, lookup, info⟩ := matching.declLookup found
+      obtain ⟨image, reading⟩ := matching.installedDecl lookup
+      cases reading with
+      | decl signature body =>
+        rw [← info.kind, kind] at body
+        cases body with
+        | definition reading =>
+          exact template (matching.declarationUniverses.definitions handle declaration value hints found kind safe) reading
+    · intro handle declaration np ni nm minors rules k parent rule found kind member
+      obtain ⟨raw, lookup, info⟩ := matching.declLookup found
+      obtain ⟨image, reading⟩ := matching.installedDecl lookup
+      cases reading with
+      | decl signature body =>
+        rw [← info.kind, kind] at body
+        cases body with
+        | recursor readings =>
+          obtain ⟨rhs, included, reading⟩ := forall₂_mem_left readings member
+          cases reading with
+          | rule nameRead expression =>
+            exact template (matching.declarationUniverses.rules handle declaration np ni nm minors rules k parent rule
+              found kind member) expression
 
 /-- The input arena invariant and node bound initialize the actual default-store
 checker after construction of the declaration's formal universe levels. -/
@@ -118,7 +181,7 @@ theorem checker_default_after_parameter_levels
     rfl
   have stored' : Terms.TermsWF levelTerms engine.env assignment := by
     simpa only [inputEnvironment] using stored.terms
-  obtain ⟨extension, representation⟩ := structural_world_withLevels matching
+  obtain ⟨extension, representation⟩ := structural_world_withLevels matching nodes
     (scope.trans (congrArg term.Terms.scope inputTerms.symm))
     (by rw [inputTerms]; exact prefix_of_arenaExtends growth.levels) stored'
   let target := worldWithLevels W engine levelTerms

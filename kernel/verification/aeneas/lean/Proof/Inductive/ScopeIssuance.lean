@@ -26,7 +26,9 @@ theorem cache_scopes_extend {W G R} (cache : CacheOK W G R) (scopes : Scopes)
     checked := fun key type present => by
       obtain ⟨value, stamp, code, inferredType, packed, valueRead, typeRead, scope, usable, evidence⟩ :=
         cache.checked key type present
-      exact ⟨value, stamp, code, inferredType, packed, valueRead, typeRead, scope, usable, scopedEvidence evidence⟩
+      exact ⟨value, stamp, code, inferredType, packed, valueRead, typeRead, scope, usable, by
+        obtain ⟨parameters, issued, derivation⟩ := evidence
+        exact ⟨parameters, retained stamp.val parameters issued, derivation⟩⟩
     constInfer := fun key type levels stamp present => by
       obtain ⟨substitution, term, constantName, arguments, universeLevels, assignment, inferredType,
         packed, substitutionRead, node, levelsRead, storedLevels, typeRead, closed, independent, head, evidence⟩ :=

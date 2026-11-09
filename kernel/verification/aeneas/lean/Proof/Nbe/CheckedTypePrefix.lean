@@ -61,7 +61,7 @@ theorem checked_type_prefix_body (W : World) (names : verified_arena.Arena env.N
         ValOut a.Below (G.handles.val v) (fun Δ'' T => VTypeD W Δ'' .full a T) Δ' G') := by
       apply guarded_postBT hinv hguard
       intro depth out callback
-      exact ih.checked_type_closure_call_once _ v out callback G Δ a (hinv.setDepthBT depth) ha hb hu
+      exact (ih.checked_type_closure_call_once.exact) _ v out callback G Δ a (hinv.setDepthBT depth) ha hb hu
     obtain ⟨G1, Δ1, hg1, hf1, hi1, hx1, hq1⟩ := semantic
     cases r with
     | Err err =>

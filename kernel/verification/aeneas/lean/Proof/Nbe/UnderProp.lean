@@ -18,6 +18,6 @@ theorem under_prop_spec (W : World) (names : verified_arena.Arena env.NameKey)
   intro Δ2 G2 R verdict related
   exact (related.restrict (entry.pairRefines hp up ud)).mono fun _ evidence => by
     obtain ⟨B, instantiated, tested⟩ := evidence
-    exact ⟨Δ.depth, B, bp.fresh (Nat.le_refl _), bd.fresh (Nat.le_refl _), instantiated, tested⟩
+    exact ⟨Δ.depth, B, bp, bd, instantiated, tested⟩
 
 end Kernel.Proof.Nbe

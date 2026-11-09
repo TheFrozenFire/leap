@@ -54,7 +54,7 @@ theorem proof_irrelevant_body (W : World) (names : verified_arena.Arena env.Name
           exact ⟨G2, Δ2, hg02, hf02, hi2, hs02, fun _ hr ht => by cases hr; cases ht⟩
         | false =>
           obtain ⟨⟨rx, en3⟩, hc3, h⟩ := bind_eq_ok h
-          obtain ⟨G3, Δ3, hg3, hf3, hi3, hs3, hq3⟩ := ih.value_type en2 x _ hc3 G2 Δ2 a hi2
+          obtain ⟨G3, Δ3, hg3, hf3, hi3, hs3, hq3⟩ := (ih.value_type.exact) en2 x _ hc3 G2 Δ2 a hi2
             (ha.mono hs02) (by simpa only [hf02.depth] using hba)
             (hg02.usableVal hf02 ha hux)
           have hg03 := hg02.trans hg3 hs02
@@ -87,7 +87,7 @@ theorem proof_irrelevant_body (W : World) (names : verified_arena.Arena env.Name
               | true =>
                 have hatp := (hq4 true rfl).restrict husex
                 obtain ⟨⟨ry, en5⟩, hc5, h⟩ := bind_eq_ok h
-                obtain ⟨G5, Δ5, hg5, hf5, hi5, hs5, hq5⟩ := ih.value_type en4 y _ hc5 G4 Δ4 b hi4
+                obtain ⟨G5, Δ5, hg5, hf5, hi5, hs5, hq5⟩ := (ih.value_type.exact) en4 y _ hc5 G4 Δ4 b hi4
                   (hb.mono hs04) (by simpa only [hf04.depth] using hbb)
                   (hg04.usableVal hf04 hb huy)
                 have hg05 := hg04.trans hg5 hs04
@@ -147,7 +147,7 @@ theorem proof_irrelevant_body (W : World) (names : verified_arena.Arena env.Name
                     have hyc := ((haty.grow hg6.locals).reframe hf6).restrict hor
                     have hcc := (hq6 true rfl rfl).restrict hoc
                     intro Δ'' hc ho hp hs
-                    exact .convProof hna hnb (hxc Δ'' hc ho hp hs) (hpc Δ'' hc ho hp hs)
-                      (hyc Δ'' hc ho hp hs) (hcc Δ'' hc ho hp hs)
+                    exact .convProof (dir := true) hna hnb (hxc Δ'' hc ho hp hs) (hpc Δ'' hc ho hp hs)
+                      (hyc Δ'' hc ho hp hs) (fun _ => hcc Δ'' hc ho hp hs) (fun h => Bool.noConfusion h)
 
 end Kernel.Proof.Nbe

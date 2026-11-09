@@ -241,9 +241,9 @@ theorem ready_lt : ∃ u, ReadyVal world frame lt.ty ⟨.code (.sort u) .atom, [
 
 theorem ready_lT : ∃ u, ReadyVal world frame lT.ty ⟨.code (.sort u) .atom, []⟩ := by
   have hl : world.level 1#u32 = some fun _ => 1 := by simp [world]
-  have hfr : (σ0 : CEnv).Fresh 0 := by simp [σ0, CEnv.Fresh, CEnv.FreshCells]
-  have hdf : (lt.code 0).Fresh 0 := by
-    simp [lt, LocalCode.code, CVal.Fresh, CHead.Fresh, CElim.FreshAll]
+  have hfr : (σ0 : CEnv).Below 0 := by simp [σ0, CEnv.Below, CEnv.BelowCells]
+  have hdf : (lt.code 0).Below 0 := by
+    simp [lt, LocalCode.code, CVal.Below, CHead.Below, CElim.BelowAll]
   exact ⟨_, .inst (ps := []) (sc := 0) .nil
     (.vPiFull (.inferFree node2 rfl (.vNeutral .headLoc .spineNil)) .whnfRefl (.domPi (.free node2 rfl))
       hfr hdf (.inferSort node1 hl (fun _ _ _ _ => rfl) rfl) .whnfRefl) (w := 0) (.atom fun h => h)
@@ -287,17 +287,14 @@ theorem frameSat : FrameSat world (reading (V := V)) frame val := by
     refine ⟨trivial, fun h hin => absurd hin (frame_types_headless 1 lT rfl h), ⟨ready_lT.elim fun u h => ⟨u, [], ⟨h, fun _ h => by cases h⟩, fun _ h => by cases h⟩, graded_lT⟩,
       fun T hT => ?_, fun _ h => by cases h⟩
     cases hT with
-    | @rPi _ _ _ _ _ dc D β Bk B hd hD hβ hB he =>
+    | @rPi _ _ _ _ _ dc D K β Bk B hd hD _ _ hβ hB he =>
       obtain rfl := eval_free0 rfl hd
       obtain ⟨X, rfl, hX⟩ := TypeRealizes.neutral_inv hD
       rw [ValDenotes.loc_inv hX] at hB he ⊢
-      have h0 : σ0.Fresh 0 := by simp [σ0, CEnv.Fresh, CEnv.FreshCells]
-      have hs : (lt.code 0).Fresh 0 := by
-        simp [lt, LocalCode.code, CVal.Fresh, CHead.Fresh, CElim.FreshAll]
       have hB' : ∀ x, x ∈ˢ (unitSet : V) → B x = .atom (univ 1) := fun x hx => by
-        have h1 := hB 0 h0 hs x hx
-        rw [eval_type (hβ 0 h0 hs)] at h1
-        have h2 := he 0 h0 hs x hx
+        have h1 := hB K le_rfl x hx
+        rw [eval_type (hβ K le_rfl)] at h1
+        have h2 := he K le_rfl x hx
         rw [TypeRealizes.sort_inv h1] at h2
         exact h2.atom_left
       simp only [TypeShape.meaning]

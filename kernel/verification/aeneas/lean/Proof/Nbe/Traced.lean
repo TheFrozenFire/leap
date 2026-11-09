@@ -391,8 +391,8 @@ inductive DerivesT (W : World) (tr : Trace) : Ctx → Form → Nat → Prop
       IsPi P →
       DerivesT W tr Δ (.dom P D) nd2 →
       DerivesT W tr Δ (.isProp D true) nd3 →
-      P.Fresh k →
-      D.Fresh k →
+      P.Below k →
+      D.Below k →
       DerivesT W tr Δ (.inst P (.rigidVar k D) B) nd4 →
       DerivesT W tr Δ (.fieldsProofs B) nd5 →
       tr.deps nd = insert nd5 (insert nd4 (insert nd3 (insert nd2 (insert nd1 ∅)))) →
@@ -448,10 +448,10 @@ inductive DerivesT (W : World) (tr : Trace) : Ctx → Form → Nat → Prop
       DerivesT W tr Δ (.dom (.lam d1 σ1 b1) dx) nd1 →
       DerivesT W tr Δ (.dom (.lam d2 σ2 b2) dy) nd2 →
       DerivesT W tr Δ (.conv dx dy) nd3 →
-      σ1.Fresh k →
-      σ2.Fresh k →
-      dx.Fresh k →
-      dy.Fresh k →
+      σ1.Below k →
+      σ2.Below k →
+      dx.Below k →
+      dy.Below k →
       DerivesT W tr Δ (.apply (.lam d1 σ1 b1) (.rigidVar k dx) bx) nd4 →
       DerivesT W tr Δ (.apply (.lam d2 σ2 b2) (.rigidVar k dx) by') nd5 →
       DerivesT W tr Δ (.lamBodies (.lam d1 σ1 b1) (.lam d2 σ2 b2) (.rigidVar k dx) bx by') nd6 →
@@ -469,20 +469,22 @@ inductive DerivesT (W : World) (tr : Trace) : Ctx → Form → Nat → Prop
       DerivesT W tr Δ (.conv tx ty) nd3 →
       tr.deps nd = insert nd3 (insert nd2 (insert nd1 ∅)) →
       DerivesT W tr Δ (.lamBodies (.lam d1 σ1 b1) (.lam d2 σ2 b2) v bx by') nd
-  | convPi {Δ x y dx dy k bx by' nd1 nd2 nd3 nd4 nd5 nd6 nd} :
+  | convPi {Δ x y dx dy k bx by' dirD dirB nd1 nd2 nd3 nd4 nd5 nd6 nd7 nd8 nd} :
       IsPi x →
       IsPi y →
       DerivesT W tr Δ (.dom x dx) nd1 →
       DerivesT W tr Δ (.dom y dy) nd2 →
-      DerivesT W tr Δ (.conv dx dy) nd3 →
-      x.Fresh k →
-      y.Fresh k →
-      dx.Fresh k →
-      dy.Fresh k →
-      DerivesT W tr Δ (.inst x (.rigidVar k dx) bx) nd4 →
-      DerivesT W tr Δ (.inst y (.rigidVar k dx) by') nd5 →
-      DerivesT W tr Δ (.conv bx by') nd6 →
-      tr.deps nd = insert nd6 (insert nd5 (insert nd4 (insert nd3 (insert nd2 (insert nd1 ∅))))) →
+      (dirD = true → DerivesT W tr Δ (.conv dx dy) nd3) →
+      (dirD = false → DerivesT W tr Δ (.conv dy dx) nd4) →
+      x.Below k →
+      y.Below k →
+      dx.Below k →
+      dy.Below k →
+      DerivesT W tr Δ (.inst x (.rigidVar k dx) bx) nd5 →
+      DerivesT W tr Δ (.inst y (.rigidVar k dx) by') nd6 →
+      (dirB = true → DerivesT W tr Δ (.conv bx by') nd7) →
+      (dirB = false → DerivesT W tr Δ (.conv by' bx) nd8) →
+      tr.deps nd = ((insert nd6 (insert nd5 (((insert nd2 (insert nd1 ∅)) ∪ Trace.opt (dirD = true) nd3) ∪ Trace.opt (dirD = false) nd4))) ∪ Trace.opt (dirB = true) nd7) ∪ Trace.opt (dirB = false) nd8 →
       DerivesT W tr Δ (.conv x y) nd
   | convNatSucc {Δ x y px py nd1 nd} :
       natPred W x = some px →
@@ -514,14 +516,15 @@ inductive DerivesT (W : World) (tr : Trace) : Ctx → Form → Nat → Prop
       DerivesT W tr Δ (.cong x y) nd1 →
       tr.deps nd = insert nd1 ∅ →
       DerivesT W tr Δ (.conv x y) nd
-  | convProof {Δ x y tx ty nd1 nd2 nd3 nd4 nd} :
+  | convProof {Δ x y tx ty dir nd1 nd2 nd3 nd4 nd5 nd} :
       ¬ IsTypeOrLit x →
       ¬ IsTypeOrLit y →
       DerivesT W tr Δ (.vtype .io x tx) nd1 →
       DerivesT W tr Δ (.isProp tx true) nd2 →
       DerivesT W tr Δ (.vtype .io y ty) nd3 →
-      DerivesT W tr Δ (.conv tx ty) nd4 →
-      tr.deps nd = insert nd4 (insert nd3 (insert nd2 (insert nd1 ∅))) →
+      (dir = true → DerivesT W tr Δ (.conv tx ty) nd4) →
+      (dir = false → DerivesT W tr Δ (.conv ty tx) nd5) →
+      tr.deps nd = ((insert nd3 (insert nd2 (insert nd1 ∅))) ∪ Trace.opt (dir = true) nd4) ∪ Trace.opt (dir = false) nd5 →
       DerivesT W tr Δ (.conv x y) nd
   | convEta {Δ d σ b h es t P dl dt k bl bo ps sc tl tb nd1 nd2 nd3 nd4 nd5 nd6 nd7 nd8 nd9 nd10 nd11 nd} :
       DerivesT W tr Δ (.vtype .io (.neutral h es) t) nd1 →
@@ -530,11 +533,11 @@ inductive DerivesT (W : World) (tr : Trace) : Ctx → Form → Nat → Prop
       DerivesT W tr Δ (.dom (.lam d σ b) dl) nd3 →
       DerivesT W tr Δ (.dom P dt) nd4 →
       DerivesT W tr Δ (.conv dl dt) nd5 →
-      σ.Fresh k →
-      (CVal.neutral h es).Fresh k →
-      P.Fresh k →
-      dl.Fresh k →
-      dt.Fresh k →
+      σ.Below k →
+      (CVal.neutral h es).Below k →
+      P.Below k →
+      dl.Below k →
+      dt.Below k →
       DerivesT W tr Δ (.apply (.lam d σ b) (.rigidVar k dl) bl) nd6 →
       DerivesT W tr Δ (.apply (.neutral h es) (.rigidVar k dl) bo) nd7 →
       DerivesT W tr (Δ.rescope ps sc) (.infer .full (σ.push (.rigidVar k dl)) b tl) nd8 →
@@ -550,11 +553,11 @@ inductive DerivesT (W : World) (tr : Trace) : Ctx → Form → Nat → Prop
       DerivesT W tr Δ (.dom (.lam d σ b) dl) nd3 →
       DerivesT W tr Δ (.dom P dt) nd4 →
       DerivesT W tr Δ (.conv dl dt) nd5 →
-      σ.Fresh k →
-      (CVal.neutral h es).Fresh k →
-      P.Fresh k →
-      dl.Fresh k →
-      dt.Fresh k →
+      σ.Below k →
+      (CVal.neutral h es).Below k →
+      P.Below k →
+      dl.Below k →
+      dt.Below k →
       DerivesT W tr Δ (.apply (.lam d σ b) (.rigidVar k dl) bl) nd6 →
       DerivesT W tr Δ (.apply (.neutral h es) (.rigidVar k dl) bo) nd7 →
       DerivesT W tr (Δ.rescope ps sc) (.infer .full (σ.push (.rigidVar k dl)) b tl) nd8 →
@@ -593,7 +596,7 @@ inductive DerivesT (W : World) (tr : Trace) : Ctx → Form → Nat → Prop
       DerivesT W tr Δ (.etaConv y x) nd1 →
       tr.deps nd = insert nd1 ∅ →
       DerivesT W tr Δ (.conv x y) nd
-  | convUnit {Δ x y t i is tes d np ni ctors recursive all ctor cd cparent cparams ty nd1 nd2 nd3 nd4 nd} :
+  | convUnit {Δ x y t i is tes d np ni ctors recursive all ctor cd cparent cparams ty dir nd1 nd2 nd3 nd4 nd5 nd} :
       ¬ IsTypeV x →
       ¬ IsTypeV y →
       DerivesT W tr Δ (.vtype .io x t) nd1 →
@@ -605,8 +608,9 @@ inductive DerivesT (W : World) (tr : Trace) : Ctx → Form → Nat → Prop
       W.decl ctor = some cd →
       cd.kind = .Constructor cparent cparams 0#usize →
       DerivesT W tr Δ (.vtype .io y ty) nd3 →
-      DerivesT W tr Δ (.conv (.neutral (.const i is .Inductive) tes) ty) nd4 →
-      tr.deps nd = insert nd4 (insert nd3 (insert nd2 (insert nd1 ∅))) →
+      (dir = true → DerivesT W tr Δ (.conv (.neutral (.const i is .Inductive) tes) ty) nd4) →
+      (dir = false → DerivesT W tr Δ (.conv ty (.neutral (.const i is .Inductive) tes)) nd5) →
+      tr.deps nd = ((insert nd3 (insert nd2 (insert nd1 ∅))) ∪ Trace.opt (dir = true) nd4) ∪ Trace.opt (dir = false) nd5 →
       DerivesT W tr Δ (.conv x y) nd
   | etaConv {Δ x c cus yes yargs cd induct params fields tx ty nd1 nd2 nd3 nd4 nd} :
       ¬ IsTypeV x →
@@ -647,10 +651,10 @@ inductive DerivesT (W : World) (tr : Trace) : Ctx → Form → Nat → Prop
       DerivesT W tr Δ (.dom (.lam d1 σ1 b1) dx) nd1 →
       DerivesT W tr Δ (.dom (.lam d2 σ2 b2) dy) nd2 →
       DerivesT W tr Δ (.cong dx dy) nd3 →
-      σ1.Fresh k →
-      σ2.Fresh k →
-      dx.Fresh k →
-      dy.Fresh k →
+      σ1.Below k →
+      σ2.Below k →
+      dx.Below k →
+      dy.Below k →
       DerivesT W tr Δ (.apply (.lam d1 σ1 b1) (.rigidVar k dx) bx) nd4 →
       DerivesT W tr Δ (.apply (.lam d2 σ2 b2) (.rigidVar k dx) by') nd5 →
       DerivesT W tr Δ (.cong bx by') nd6 →
@@ -660,10 +664,10 @@ inductive DerivesT (W : World) (tr : Trace) : Ctx → Form → Nat → Prop
       DerivesT W tr Δ (.dom (.pi d1 σ1 b1) dx) nd1 →
       DerivesT W tr Δ (.dom (.pi d2 σ2 b2) dy) nd2 →
       DerivesT W tr Δ (.cong dx dy) nd3 →
-      σ1.Fresh k →
-      σ2.Fresh k →
-      dx.Fresh k →
-      dy.Fresh k →
+      σ1.Below k →
+      σ2.Below k →
+      dx.Below k →
+      dy.Below k →
       DerivesT W tr Δ (.inst (.pi d1 σ1 b1) (.rigidVar k dx) bx) nd4 →
       DerivesT W tr Δ (.inst (.pi d2 σ2 b2) (.rigidVar k dx) by') nd5 →
       DerivesT W tr Δ (.cong bx by') nd6 →
@@ -672,10 +676,11 @@ inductive DerivesT (W : World) (tr : Trace) : Ctx → Form → Nat → Prop
   | congElimsNil {Δ nd} :
       tr.deps nd = ∅ →
       DerivesT W tr Δ (.congElims [] []) nd
-  | congElimsApp {Δ a b xs ys nd1 nd2 nd} :
-      DerivesT W tr Δ (.cong a b) nd1 →
-      DerivesT W tr Δ (.congElims xs ys) nd2 →
-      tr.deps nd = insert nd2 (insert nd1 ∅) →
+  | congElimsApp {Δ a b xs ys dir nd1 nd2 nd3 nd} :
+      (dir = true → DerivesT W tr Δ (.cong a b) nd1) →
+      (dir = false → DerivesT W tr Δ (.cong b a) nd2) →
+      DerivesT W tr Δ (.congElims xs ys) nd3 →
+      tr.deps nd = insert nd3 (((∅) ∪ Trace.opt (dir = true) nd1) ∪ Trace.opt (dir = false) nd2) →
       DerivesT W tr Δ (.congElims (.app a :: xs) (.app b :: ys)) nd
   | congElimsProj {Δ n i xs ys nd1 nd} :
       DerivesT W tr Δ (.congElims xs ys) nd1 →
@@ -684,10 +689,11 @@ inductive DerivesT (W : World) (tr : Trace) : Ctx → Form → Nat → Prop
   | spinesNil {Δ h nd} :
       tr.deps nd = ∅ →
       DerivesT W tr Δ (.spines h [] []) nd
-  | spinesApp {Δ h xs ys a b nd1 nd2 nd} :
+  | spinesApp {Δ h xs ys a b dir nd1 nd2 nd3 nd} :
       DerivesT W tr Δ (.spines h xs ys) nd1 →
-      DerivesT W tr Δ (.conv a b) nd2 →
-      tr.deps nd = insert nd2 (insert nd1 ∅) →
+      (dir = true → DerivesT W tr Δ (.conv a b) nd2) →
+      (dir = false → DerivesT W tr Δ (.conv b a) nd3) →
+      tr.deps nd = ((insert nd1 ∅) ∪ Trace.opt (dir = true) nd2) ∪ Trace.opt (dir = false) nd3 →
       DerivesT W tr Δ (.spines h (xs ++ [.app a]) (ys ++ [.app b])) nd
   | spinesProj {Δ h xs ys n i nd1 nd} :
       DerivesT W tr Δ (.spines h xs ys) nd1 →
@@ -725,8 +731,8 @@ inductive DerivesT (W : World) (tr : Trace) : Ctx → Form → Nat → Prop
       DerivesT W tr Δ (.whnf T P) nd1 →
       IsPi P →
       DerivesT W tr Δ (.dom P D) nd2 →
-      P.Fresh x →
-      D.Fresh x →
+      P.Below x →
+      D.Below x →
       DerivesT W tr Δ (.inst P (.rigidVar x D) B) nd3 →
       DerivesT W tr Δ (.teleArg B (j + 1) k) nd4 →
       tr.deps nd = insert nd4 (insert nd3 (insert nd2 (insert nd1 ∅))) →
@@ -854,8 +860,8 @@ inductive DerivesT (W : World) (tr : Trace) : Ctx → Form → Nat → Prop
       DerivesT W tr Δ (.infer .full σ dom dt) nd1 →
       DerivesT W tr Δ (.whnf dt (.sort u)) nd2 →
       DerivesT W tr Δ (.eval σ dom d) nd3 →
-      σ.Fresh k →
-      d.Fresh k →
+      σ.Below k →
+      d.Below k →
       DerivesT W tr Δ (.infer .full (σ.push (.rigidVar k d)) body bt) nd4 →
       Agree W e σ σ' →
       tr.deps nd = insert nd4 (insert nd3 (insert nd2 (insert nd1 ∅))) →
@@ -865,8 +871,8 @@ inductive DerivesT (W : World) (tr : Trace) : Ctx → Form → Nat → Prop
       DerivesT W tr Δ (.infer g σ dom dt) nd1 →
       DerivesT W tr Δ (.whnf dt (.sort u1)) nd2 →
       DerivesT W tr Δ (.eval σ dom d) nd3 →
-      σ.Fresh k →
-      d.Fresh k →
+      σ.Below k →
+      d.Below k →
       DerivesT W tr Δ (.infer g (σ.push (.rigidVar k d)) body bt) nd4 →
       DerivesT W tr Δ (.whnf bt (.sort u2)) nd5 →
       tr.deps nd = insert nd5 (insert nd4 (insert nd3 (insert nd2 (insert nd1 ∅)))) →
@@ -924,8 +930,8 @@ inductive DerivesT (W : World) (tr : Trace) : Ctx → Form → Nat → Prop
       DerivesT W tr Δ (.infer .full σ d dt) nd1 →
       DerivesT W tr Δ (.whnf dt (.sort u)) nd2 →
       DerivesT W tr Δ (.dom (.lam d σ b) D) nd3 →
-      σ.Fresh k →
-      D.Fresh k →
+      σ.Below k →
+      D.Below k →
       DerivesT W tr Δ (.infer .full (σ.push (.rigidVar k D)) b bt) nd4 →
       tr.deps nd = insert nd4 (insert nd3 (insert nd2 (insert nd1 ∅))) →
       DerivesT W tr Δ (.vtype .full (.lam d σ b) (.lamType D σ b)) nd
@@ -938,8 +944,8 @@ inductive DerivesT (W : World) (tr : Trace) : Ctx → Form → Nat → Prop
       DerivesT W tr Δ (.infer .full σ d dt) nd1 →
       DerivesT W tr Δ (.whnf dt (.sort u1)) nd2 →
       DerivesT W tr Δ (.dom (.pi d σ b) D) nd3 →
-      σ.Fresh k →
-      D.Fresh k →
+      σ.Below k →
+      D.Below k →
       DerivesT W tr Δ (.infer .full (σ.push (.rigidVar k D)) b bt) nd4 →
       DerivesT W tr Δ (.whnf bt (.sort u2)) nd5 →
       tr.deps nd = insert nd5 (insert nd4 (insert nd3 (insert nd2 (insert nd1 ∅)))) →
@@ -947,8 +953,8 @@ inductive DerivesT (W : World) (tr : Trace) : Ctx → Form → Nat → Prop
   | vLamTypeFull {Δ d σ b dt u1 k B bt u2 nd1 nd2 nd3 nd4 nd5 nd} :
       DerivesT W tr Δ (.vtype .full d dt) nd1 →
       DerivesT W tr Δ (.whnf dt (.sort u1)) nd2 →
-      d.Fresh k →
-      σ.Fresh k →
+      d.Below k →
+      σ.Below k →
       DerivesT W tr Δ (.inst (.lamType d σ b) (.rigidVar k d) B) nd3 →
       DerivesT W tr Δ (.vtype .full B bt) nd4 →
       DerivesT W tr Δ (.whnf bt (.sort u2)) nd5 →
@@ -1007,8 +1013,8 @@ inductive DerivesT (W : World) (tr : Trace) : Ctx → Form → Nat → Prop
       IsPi P →
       DerivesT W tr Δ (.dom P D) nd2 →
       DerivesT W tr Δ (.level D u1) nd3 →
-      P.Fresh k →
-      D.Fresh k →
+      P.Below k →
+      D.Below k →
       DerivesT W tr Δ (.inst P (.rigidVar k D) B) nd4 →
       DerivesT W tr Δ (.level B u2) nd5 →
       tr.deps nd = insert nd5 (insert nd4 (insert nd3 (insert nd2 (insert nd1 ∅)))) →
@@ -1027,8 +1033,8 @@ inductive DerivesT (W : World) (tr : Trace) : Ctx → Form → Nat → Prop
       DerivesT W tr Δ (.whnf T P) nd1 →
       IsPi P →
       DerivesT W tr Δ (.dom P D) nd2 →
-      P.Fresh k →
-      D.Fresh k →
+      P.Below k →
+      D.Below k →
       DerivesT W tr Δ (.inst P (.rigidVar k D) B) nd3 →
       DerivesT W tr Δ (.isProp B b) nd4 →
       tr.deps nd = insert nd4 (insert nd3 (insert nd2 (insert nd1 ∅))) →
@@ -1176,14 +1182,14 @@ theorem DerivesT.derives {W : World} {T : Trace} {Δ f n} (h : DerivesT W T Δ f
   | convLam h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 _ ih0 ih1 ih2 ih7 ih8 ih9 ih10 => exact .convLam ih0 ih1 ih2 h3 h4 h5 h6 ih7 ih8 ih9 ih10
   | bodiesLam h0 h1 _ => exact .bodiesLam h0 h1
   | bodiesTyped h0 h1 h2 _ ih0 ih1 ih2 => exact .bodiesTyped ih0 ih1 ih2
-  | convPi h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 _ ih2 ih3 ih4 ih9 ih10 ih11 => exact .convPi h0 h1 ih2 ih3 ih4 h5 h6 h7 h8 ih9 ih10 ih11
+  | convPi h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 _ ih2 ih3 ih4 ih5 ih10 ih11 ih12 ih13 => exact .convPi h0 h1 ih2 ih3 ih4 ih5 h6 h7 h8 h9 ih10 ih11 ih12 ih13
   | convNatSucc h0 h1 h2 _ ih2 => exact .convNatSucc h0 h1 ih2
   | convNatZero h0 h1 _ => exact .convNatZero h0 h1
   | convSpines h0 h1 _ ih1 => exact .convSpines h0 ih1
   | convStepL h0 h1 _ ih0 ih1 => exact .convStepL ih0 ih1
   | convStepR h0 h1 _ ih0 ih1 => exact .convStepR ih0 ih1
   | convCong h0 _ ih0 => exact .convCong ih0
-  | convProof h0 h1 h2 h3 h4 h5 _ ih2 ih3 ih4 ih5 => exact .convProof h0 h1 ih2 ih3 ih4 ih5
+  | convProof h0 h1 h2 h3 h4 h5 h6 _ ih2 ih3 ih4 ih5 ih6 => exact .convProof h0 h1 ih2 ih3 ih4 ih5 ih6
   | convEta h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 _ ih0 ih1 ih3 ih4 ih5 ih11 ih12 ih13 ih14 ih15 ih16 => exact .convEta ih0 ih1 h2 ih3 ih4 ih5 h6 h7 h8 h9 h10 ih11 ih12 ih13 ih14 ih15 ih16
   | convEtaR h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 _ ih0 ih1 ih3 ih4 ih5 ih11 ih12 ih13 ih14 ih15 ih16 => exact .convEtaR ih0 ih1 h2 ih3 ih4 ih5 h6 h7 h8 h9 h10 ih11 ih12 ih13 ih14 ih15 ih16
   | convNatL h0 h1 _ ih1 => exact .convNatL h0 ih1
@@ -1192,7 +1198,7 @@ theorem DerivesT.derives {W : World} {T : Trace} {Δ f n} (h : DerivesT W T Δ f
   | convStrR h0 h1 h2 _ ih0 ih1 ih2 => exact .convStrR ih0 ih1 ih2
   | convStructEta h0 _ ih0 => exact .convStructEta ih0
   | convStructEtaR h0 _ ih0 => exact .convStructEtaR ih0
-  | convUnit h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 _ ih2 ih3 ih10 ih11 => exact .convUnit h0 h1 ih2 ih3 h4 h5 h6 h7 h8 h9 ih10 ih11
+  | convUnit h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 _ ih2 ih3 ih10 ih11 ih12 => exact .convUnit h0 h1 ih2 ih3 h4 h5 h6 h7 h8 h9 ih10 ih11 ih12
   | etaConv h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 _ ih6 ih7 ih8 ih9 => exact .etaConv h0 h1 h2 h3 h4 h5 ih6 ih7 ih8 ih9
   | etaConvNil _ => exact .etaConvNil 
   | etaConvCons h0 h1 h2 _ ih0 ih1 ih2 => exact .etaConvCons ih0 ih1 ih2
@@ -1202,10 +1208,10 @@ theorem DerivesT.derives {W : World} {T : Trace} {Δ f n} (h : DerivesT W T Δ f
   | congLam h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 _ ih0 ih1 ih2 ih7 ih8 ih9 => exact .congLam ih0 ih1 ih2 h3 h4 h5 h6 ih7 ih8 ih9
   | congPi h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 _ ih0 ih1 ih2 ih7 ih8 ih9 => exact .congPi ih0 ih1 ih2 h3 h4 h5 h6 ih7 ih8 ih9
   | congElimsNil _ => exact .congElimsNil 
-  | congElimsApp h0 h1 _ ih0 ih1 => exact .congElimsApp ih0 ih1
+  | congElimsApp h0 h1 h2 _ ih0 ih1 ih2 => exact .congElimsApp ih0 ih1 ih2
   | congElimsProj h0 _ ih0 => exact .congElimsProj ih0
   | spinesNil _ => exact .spinesNil 
-  | spinesApp h0 h1 _ ih0 ih1 => exact .spinesApp ih0 ih1
+  | spinesApp h0 h1 h2 _ ih0 ih1 ih2 => exact .spinesApp ih0 ih1 ih2
   | spinesProj h0 _ ih0 => exact .spinesProj ih0
   | spinesProof h0 h1 h2 h3 _ ih0 ih3 => exact .spinesProof ih0 h1 h2 ih3
   | spinesAbsent h0 h1 h2 h3 _ ih0 => exact .spinesAbsent ih0 h1 h2 h3
@@ -1603,15 +1609,17 @@ theorem Derives.traced {W : World} {Δ f} (h : Derives W Δ f) :
     obtain ⟨B2, nd2, k2, a2, t2⟩ := a1.step ih1
     obtain ⟨B3, nd3, k3, a3, t3⟩ := a2.step ih2
     exact a3.close (Q := fun tr n => DerivesT W tr _ _ n) fun Bf k hd => .bodiesTyped (t1 Bf (k2.trans (k3.trans k))) (t2 Bf (k3.trans k)) (t3 Bf k) hd
-  | convPi h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 ih2 ih3 ih4 ih9 ih10 ih11 =>
+  | convPi h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 ih2 ih3 ih4 ih5 ih10 ih11 ih12 ih13 =>
     intro B0
     obtain ⟨B1, nd1, k1, a1, t1⟩ := (Build.Acc.start B0).step ih2
     obtain ⟨B2, nd2, k2, a2, t2⟩ := a1.step ih3
-    obtain ⟨B3, nd3, k3, a3, t3⟩ := a2.step ih4
-    obtain ⟨B4, nd4, k4, a4, t4⟩ := a3.step ih9
+    obtain ⟨B3, nd3, k3, a3, t3⟩ := a2.stepOpt ih4
+    obtain ⟨B4, nd4, k4, a4, t4⟩ := a3.stepOpt ih5
     obtain ⟨B5, nd5, k5, a5, t5⟩ := a4.step ih10
     obtain ⟨B6, nd6, k6, a6, t6⟩ := a5.step ih11
-    exact a6.close (Q := fun tr n => DerivesT W tr _ _ n) fun Bf k hd => .convPi h0 h1 (t1 Bf (k2.trans (k3.trans (k4.trans (k5.trans (k6.trans k)))))) (t2 Bf (k3.trans (k4.trans (k5.trans (k6.trans k))))) (t3 Bf (k4.trans (k5.trans (k6.trans k)))) h5 h6 h7 h8 (t4 Bf (k5.trans (k6.trans k))) (t5 Bf (k6.trans k)) (t6 Bf k) hd
+    obtain ⟨B7, nd7, k7, a7, t7⟩ := a6.stepOpt ih12
+    obtain ⟨B8, nd8, k8, a8, t8⟩ := a7.stepOpt ih13
+    exact a8.close (Q := fun tr n => DerivesT W tr _ _ n) fun Bf k hd => .convPi h0 h1 (t1 Bf (k2.trans (k3.trans (k4.trans (k5.trans (k6.trans (k7.trans (k8.trans k)))))))) (t2 Bf (k3.trans (k4.trans (k5.trans (k6.trans (k7.trans (k8.trans k))))))) (fun hc => t3 hc Bf (k4.trans (k5.trans (k6.trans (k7.trans (k8.trans k)))))) (fun hc => t4 hc Bf (k5.trans (k6.trans (k7.trans (k8.trans k))))) h6 h7 h8 h9 (t5 Bf (k6.trans (k7.trans (k8.trans k)))) (t6 Bf (k7.trans (k8.trans k))) (fun hc => t7 hc Bf (k8.trans k)) (fun hc => t8 hc Bf k) hd
   | convNatSucc h0 h1 h2 ih2 =>
     intro B0
     obtain ⟨B1, nd1, k1, a1, t1⟩ := (Build.Acc.start B0).step ih2
@@ -1637,13 +1645,14 @@ theorem Derives.traced {W : World} {Δ f} (h : Derives W Δ f) :
     intro B0
     obtain ⟨B1, nd1, k1, a1, t1⟩ := (Build.Acc.start B0).step ih0
     exact a1.close (Q := fun tr n => DerivesT W tr _ _ n) fun Bf k hd => .convCong (t1 Bf k) hd
-  | convProof h0 h1 h2 h3 h4 h5 ih2 ih3 ih4 ih5 =>
+  | convProof h0 h1 h2 h3 h4 h5 h6 ih2 ih3 ih4 ih5 ih6 =>
     intro B0
     obtain ⟨B1, nd1, k1, a1, t1⟩ := (Build.Acc.start B0).step ih2
     obtain ⟨B2, nd2, k2, a2, t2⟩ := a1.step ih3
     obtain ⟨B3, nd3, k3, a3, t3⟩ := a2.step ih4
-    obtain ⟨B4, nd4, k4, a4, t4⟩ := a3.step ih5
-    exact a4.close (Q := fun tr n => DerivesT W tr _ _ n) fun Bf k hd => .convProof h0 h1 (t1 Bf (k2.trans (k3.trans (k4.trans k)))) (t2 Bf (k3.trans (k4.trans k))) (t3 Bf (k4.trans k)) (t4 Bf k) hd
+    obtain ⟨B4, nd4, k4, a4, t4⟩ := a3.stepOpt ih5
+    obtain ⟨B5, nd5, k5, a5, t5⟩ := a4.stepOpt ih6
+    exact a5.close (Q := fun tr n => DerivesT W tr _ _ n) fun Bf k hd => .convProof h0 h1 (t1 Bf (k2.trans (k3.trans (k4.trans (k5.trans k))))) (t2 Bf (k3.trans (k4.trans (k5.trans k)))) (t3 Bf (k4.trans (k5.trans k))) (fun hc => t4 hc Bf (k5.trans k)) (fun hc => t5 hc Bf k) hd
   | convEta h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 ih0 ih1 ih3 ih4 ih5 ih11 ih12 ih13 ih14 ih15 ih16 =>
     intro B0
     obtain ⟨B1, nd1, k1, a1, t1⟩ := (Build.Acc.start B0).step ih0
@@ -1700,13 +1709,14 @@ theorem Derives.traced {W : World} {Δ f} (h : Derives W Δ f) :
     intro B0
     obtain ⟨B1, nd1, k1, a1, t1⟩ := (Build.Acc.start B0).step ih0
     exact a1.close (Q := fun tr n => DerivesT W tr _ _ n) fun Bf k hd => .convStructEtaR (t1 Bf k) hd
-  | convUnit h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 ih2 ih3 ih10 ih11 =>
+  | convUnit h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 ih2 ih3 ih10 ih11 ih12 =>
     intro B0
     obtain ⟨B1, nd1, k1, a1, t1⟩ := (Build.Acc.start B0).step ih2
     obtain ⟨B2, nd2, k2, a2, t2⟩ := a1.step ih3
     obtain ⟨B3, nd3, k3, a3, t3⟩ := a2.step ih10
-    obtain ⟨B4, nd4, k4, a4, t4⟩ := a3.step ih11
-    exact a4.close (Q := fun tr n => DerivesT W tr _ _ n) fun Bf k hd => .convUnit h0 h1 (t1 Bf (k2.trans (k3.trans (k4.trans k)))) (t2 Bf (k3.trans (k4.trans k))) h4 h5 h6 h7 h8 h9 (t3 Bf (k4.trans k)) (t4 Bf k) hd
+    obtain ⟨B4, nd4, k4, a4, t4⟩ := a3.stepOpt ih11
+    obtain ⟨B5, nd5, k5, a5, t5⟩ := a4.stepOpt ih12
+    exact a5.close (Q := fun tr n => DerivesT W tr _ _ n) fun Bf k hd => .convUnit h0 h1 (t1 Bf (k2.trans (k3.trans (k4.trans (k5.trans k))))) (t2 Bf (k3.trans (k4.trans (k5.trans k)))) h4 h5 h6 h7 h8 h9 (t3 Bf (k4.trans (k5.trans k))) (fun hc => t4 hc Bf (k5.trans k)) (fun hc => t5 hc Bf k) hd
   | etaConv h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 ih6 ih7 ih8 ih9 =>
     intro B0
     obtain ⟨B1, nd1, k1, a1, t1⟩ := (Build.Acc.start B0).step ih6
@@ -1755,11 +1765,12 @@ theorem Derives.traced {W : World} {Δ f} (h : Derives W Δ f) :
   | congElimsNil  =>
     intro B0
     exact (Build.Acc.start B0).close (Q := fun tr n => DerivesT W tr _ _ n) fun Bf k hd => .congElimsNil  hd
-  | congElimsApp h0 h1 ih0 ih1 =>
+  | congElimsApp h0 h1 h2 ih0 ih1 ih2 =>
     intro B0
-    obtain ⟨B1, nd1, k1, a1, t1⟩ := (Build.Acc.start B0).step ih0
-    obtain ⟨B2, nd2, k2, a2, t2⟩ := a1.step ih1
-    exact a2.close (Q := fun tr n => DerivesT W tr _ _ n) fun Bf k hd => .congElimsApp (t1 Bf (k2.trans k)) (t2 Bf k) hd
+    obtain ⟨B1, nd1, k1, a1, t1⟩ := (Build.Acc.start B0).stepOpt ih0
+    obtain ⟨B2, nd2, k2, a2, t2⟩ := a1.stepOpt ih1
+    obtain ⟨B3, nd3, k3, a3, t3⟩ := a2.step ih2
+    exact a3.close (Q := fun tr n => DerivesT W tr _ _ n) fun Bf k hd => .congElimsApp (fun hc => t1 hc Bf (k2.trans (k3.trans k))) (fun hc => t2 hc Bf (k3.trans k)) (t3 Bf k) hd
   | congElimsProj h0 ih0 =>
     intro B0
     obtain ⟨B1, nd1, k1, a1, t1⟩ := (Build.Acc.start B0).step ih0
@@ -1767,11 +1778,12 @@ theorem Derives.traced {W : World} {Δ f} (h : Derives W Δ f) :
   | spinesNil  =>
     intro B0
     exact (Build.Acc.start B0).close (Q := fun tr n => DerivesT W tr _ _ n) fun Bf k hd => .spinesNil  hd
-  | spinesApp h0 h1 ih0 ih1 =>
+  | spinesApp h0 h1 h2 ih0 ih1 ih2 =>
     intro B0
     obtain ⟨B1, nd1, k1, a1, t1⟩ := (Build.Acc.start B0).step ih0
-    obtain ⟨B2, nd2, k2, a2, t2⟩ := a1.step ih1
-    exact a2.close (Q := fun tr n => DerivesT W tr _ _ n) fun Bf k hd => .spinesApp (t1 Bf (k2.trans k)) (t2 Bf k) hd
+    obtain ⟨B2, nd2, k2, a2, t2⟩ := a1.stepOpt ih1
+    obtain ⟨B3, nd3, k3, a3, t3⟩ := a2.stepOpt ih2
+    exact a3.close (Q := fun tr n => DerivesT W tr _ _ n) fun Bf k hd => .spinesApp (t1 Bf (k2.trans (k3.trans k))) (fun hc => t2 hc Bf (k3.trans k)) (fun hc => t3 hc Bf k) hd
   | spinesProj h0 ih0 =>
     intro B0
     obtain ⟨B1, nd1, k1, a1, t1⟩ := (Build.Acc.start B0).step ih0

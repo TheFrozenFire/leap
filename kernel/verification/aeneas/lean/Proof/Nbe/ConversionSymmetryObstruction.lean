@@ -104,7 +104,7 @@ theorem unit_orientation {W : World} {Δ : Ctx} {n ctor e j : U32}
     ConvD W Δ a b ∧ ¬ ConvD W Δ b a := by
   dsimp only
   constructor
-  · apply Derives.convUnit (i := n) (d := d) (cd := cd) (ctor := ctor)
+  · apply Derives.convUnit (dir := true) (i := n) (d := d) (cd := cd) (ctor := ctor)
       (ctors := ctors) (all := all) (np := 0#usize) (ni := 0#usize)
       (recursive := false) (cparent := n) (cparams := 0#usize)
       (is := []) (tes := [])
@@ -119,7 +119,8 @@ theorem unit_orientation {W : World} {Δ : Ctx} {n ctor e j : U32}
     · exact hcd
     · exact hck
     · exact .vNeutral .headRigid .spineNil
-    · exact .convSpines (by simp [SameHead]) .spinesNil
+    · exact fun _ => .convSpines (by simp [SameHead]) .spinesNil
+    · exact fun h => Bool.noConfusion h
   · intro h
     exact noReverse hd ht hparams hn hl h rfl rfl
 

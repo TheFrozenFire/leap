@@ -16,8 +16,8 @@ def SpineLoopFootprintContract (W : World) (names : verified_arena.Arena env.Nam
         (core.result.Result nbe.V nbe.Failure × nbe.Engine))) : Prop :=
   ∀ iter self h sp check t cur ty s s1 e e1 s2 s3 e2 out,
     f iter self h sp check t cur ty s s1 e e1 s2 s3 e2 = ok out →
-    ∀ G Δ v ch es done rest tc, Inv W G Δ names self →
-      ReadsVal (Rd.ofEngine names self) v (.neutral ch es) →
+    ∀ G Δ v ch es done rest tc {source}, Inv W G Δ names self →
+      ReadsVal (Rd.ofEngine names self) v source →
       (CVal.neutral ch es).Below Δ.depth → G.UsableVal Δ v → es = done ++ rest →
       List.Forall₂ (fun x ce => Reads (Rd.ofEngine names self) .elim x ce ∧ ElimUseBT G (G.handles.val v) x)
         iter.remaining rest →
@@ -46,7 +46,7 @@ theorem spine_type_loop_footprint_body {W names fs} (ih : CoreSpec W names fs)
     (loop : SpineLoopFootprintContract W names (Proof.Core.spine_type_loop fs)) :
     SpineLoopFootprintContract W names (Proof.Core.spine_type_loop (Proof.Core.body fs)) := by
   intro iter self h sp check t cur ty s s1 e e1 s2 s3 e2 out call
-    G Δ v ch es done rest tc inv hv below usable esEq helims ht hcur trail n prefixes within withinTy
+    G Δ v ch es done rest tc source inv hv below usable esEq helims ht hcur trail n prefixes within withinTy
   dsimp only [Proof.Core.spine_type_loop, Proof.Core.body] at call
   change (do
     let (o, it) ← smallvec.IntoIter.Insts.CoreIterTraitsIteratorIterator.next
@@ -176,10 +176,10 @@ theorem head_value_local_ids {self self' : nbe.Engine} {head v}
 /-- The initialized spine traversal inherits the typed head and the original neutral's prefix. -/
 theorem spineFinish_footprint {W names fs}
     (loop : SpineLoopFootprintContract W names (Proof.Core.spine_type_loop fs))
-    {self h sp check t cur nodes metas env prior out G Δ v ch es T n}
+    {self h sp check t cur nodes metas env prior out G Δ v ch sourceHead es T n}
     (call : spineFinishBT fs self h sp check t cur nodes metas env prior = ok out)
     (inv : Inv W G Δ names self) (hv : (Rd.ofEngine names self).slotVal v = some (.Neutral h sp))
-    (hh : Reads (Rd.ofEngine names self) .head h ch) (hsp : Reads (Rd.ofEngine names self) .spine sp es)
+    (hh : Reads (Rd.ofEngine names self) .head h sourceHead) (hsp : Reads (Rd.ofEngine names self) .spine sp es)
     (below : (CVal.neutral ch es).Below Δ.depth) (usable : G.UsableVal Δ v)
     (ht : ReadsVal (Rd.ofEngine names self) t T) (scopeT : ScopedBy (CVal.neutral ch es).Below T)
     (originT : (G.handles.val t).Refines (G.handles.val v))
@@ -205,7 +205,7 @@ theorem spineFinish_footprint {W names fs}
 
 /-- Creating the optional projection prefix retains its represented head and typed-head prefix. -/
 theorem spineRest_footprint {W names fs}
-    (headValue : ProjectionHeadValueBT W names)
+    (headValue : HeadValueBT W names)
     (loop : SpineLoopFootprintContract W names (Proof.Core.spine_type_loop fs))
     {self h sp check t env out G Δ v ch es T n}
     (call : spineRestBT fs self h sp check t env = ok out)
@@ -229,24 +229,25 @@ theorem spineRest_footprint {W names fs}
   | true =>
     obtain ⟨⟨c, en1⟩, interned, created⟩ := bind_eq_ok created
     cases Result.ok_injective created
-    obtain ⟨G1, Δ1, ghost1, frame1, inv1, growth1, typed1⟩ := headValue self h c _ G Δ v ch sp (if check then .full else .io) T interned inv hv hh
-      (inv.slotOriginsBT hv).2.2 ⟨below.1, trivial⟩ usable ⟨view, viewed, projected⟩ hhead
+    obtain ⟨G1, Δ1, ghost1, frame1, inv1, growth1, typed1⟩ := headValue self h c _ G Δ v ch sp interned inv hv hh
+      (inv.slotOriginsBT hv).2.2 ⟨below.1, trivial⟩ usable
     obtain ⟨C, hC, scopeC, originC, codeC⟩ := typed1 c rfl
-    have eq := codeC.here inv1.current (frame1.usable usable)
-    subst C
+    obtain ⟨ch', materialized, fitting, rfl⟩ := codeC.here inv1.current (frame1.usable usable)
     have read : ReadsVal (Rd.ofEngine names self) v (.neutral ch es) := .neutral hv hh hsp
-    have head1 := (hhead.grow ghost1.locals).frameBT frame1
+    have variant := materialized.neutralVariant fitting (read.tagsFit inv.store.classes)
+    have head1 := ((hhead.grow ghost1.locals).frameBT frame1).mono
+      fun _ typed => typed.headTy_materializesBT materialized
     have origin1 : G1.handles.val v = G.handles.val v := ghost1.valBT read
     obtain ⟨foot, prefixes2, result2⟩ := spineFinish_footprint loop call inv1 (growth1.vals _ _ hv)
-      (hh.mono growth1) (hsp.mono growth1) (frame1.depth ▸ below)
+      (hh.mono growth1) (hsp.mono growth1) (frame1.depth ▸ (variant.below_iff _).mp below)
       (by change (G1.handles.val v).Allows Δ1; rw [origin1]; exact frame1.usable usable)
-      (ht.mono growth1) scopeT (by rw [ghost1.valBT ht, origin1]; exact originT)
-      ⟨hC, by rw [origin1]; exact originC⟩ (by rwa [origin1]) inv1.prefixes within withinT
+      (ht.mono growth1) (fun k hk => scopeT k ((variant.below_iff k).mpr hk)) (by rw [ghost1.valBT ht, origin1]; exact originT)
+      ⟨hC, by rw [origin1]; exact originC⟩ (by rwa [origin1]) inv1.prefixes ((variant.localPrefix_iff W n).mp within) withinT
     exact ⟨(LocalFootprint.of_eq (congrArg (·.contents) (head_value_local_ids interned))).trans foot, prefixes2, result2⟩
 
 /-- The spine entry composes the requested head-typing grade with its prefix-bounded traversal. -/
 theorem spine_type_footprint_body {W names fs} (ih : CoreSpec W names fs)
-    (headValue : ProjectionHeadValueBT W names)
+    (headValue : HeadValueBT W names)
     (loop : SpineLoopFootprintContract W names (Proof.Core.spine_type_loop fs)) :
     ∀ check, SpineTypeFootprintContractBT W names check
       (fun self h sp => Proof.Core.spine_type (Proof.Core.body fs) self h sp check) := by

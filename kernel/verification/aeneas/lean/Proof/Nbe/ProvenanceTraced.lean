@@ -44,7 +44,7 @@ variable, or, as the result of an instantiation, the instantiation
 certificate recording that instantiation. -/
 inductive ViewCertT.OK (W : World) (tr : Trace) (Δ : Ctx) : ViewCert → CVal → Finset Nat → Prop
   | atom {c} : ¬ c.IsLamType → ViewCertT.OK W tr Δ .atom c ∅
-  | pi {P D k A β dc bc nD nβ SD Sβ} : P.IsLamType → DerivesT W tr Δ (.dom P D) nD → P.Fresh k → A.Fresh k →
+  | pi {P D k A β dc bc nD nβ SD Sβ} : P.IsLamType → DerivesT W tr Δ (.dom P D) nD → P.Below k → A.Below k →
       DerivesT W tr Δ (.inst P (.rigidVar k A) β) nβ → ViewCertT.OK W tr Δ dc D SD →
       ViewCertT.OK W tr Δ bc β Sβ → ViewCertT.OK W tr Δ (.pi D k A β dc bc) P (insert nD (insert nβ (SD ∪ Sβ)))
   | inst {P cP a τ SP n} : τ.IsLamType → IsPi P → ViewCertT.OK W tr Δ cP P SP → ¬ a.IsLamType →

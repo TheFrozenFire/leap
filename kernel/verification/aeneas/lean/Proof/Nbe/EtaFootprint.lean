@@ -102,7 +102,7 @@ theorem structure_eta_footprint_body (W : World) (names : verified_arena.Arena e
       trivial
     obtain ⟨⟨rt, en1⟩, ht, h⟩ := bind_eq_ok h
     obtain ⟨G1, Δ1, hg1, hfg1, hinv1, hx1, hq1⟩ :=
-      ih.value_type self major _ ht G Δ m hinv hm hbm hum
+      (ih.value_type.exact) self major _ ht G Δ m hinv hm hbm hum
     obtain ⟨foot1, prefixes1, bounded1⟩ := valueType self major _ ht G Δ m hinv hm hbm hum n prefixes bounded
     cases rt with
     | Err err =>

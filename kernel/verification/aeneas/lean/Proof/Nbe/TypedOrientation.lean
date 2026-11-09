@@ -117,7 +117,7 @@ theorem formed_family_type {W Δ} (fixture : Fixture W) :
       (.sort (Lvl.zero.succ.imax Lvl.zero.succ.succ)) := by
     refine .vPiFull (.inferConst fixture.domain rfl unitType) .whnfRefl
       (.domPi (domain_evaluated fixture)) (k := 0) trivial
-      (by simp [CVal.Fresh, CHead.Fresh, CElim.FreshAll]) ?_ .whnfRefl
+      (by simp [CVal.Below, CHead.Below, CElim.BelowAll]) ?_ .whnfRefl
     exact .inferSort fixture.result fixture.one (fun _ _ _ _ => rfl) rfl
   exact inferred
 
@@ -138,61 +138,32 @@ theorem formed_types {W Δ} (fixture : Fixture W) :
   · exact family_typed fixture (.vNeutral .headLoc .spineNil)
       (.convSpines (by simp [SameHead]) .spinesNil)
 
-private def NoReverse : Form → Prop
-  | .conv x y | .cong x y => x = familyAt b → y = familyAt a → False
-  | _ => True
-
 private theorem single_spine {W Δ x y xs ys}
     (spine : Derives W Δ (.spines (.loc 2 2 familyType none) xs ys))
-    (left : xs = [.app x]) (right : ys = [.app y]) : ConvD W Δ x y := by
+    (left : xs = [.app x]) (right : ys = [.app y]) : ConvD W Δ x y ∨ ConvD W Δ y x := by
   cases spine with
   | spinesNil => cases left
-  | spinesApp _ compared =>
+  | spinesApp _ compared reverse =>
     have hx := (List.cons.inj (List.append_inj_right' (s₂ := []) (t₂ := [CElim.app x]) left rfl)).1
     have hy := (List.cons.inj (List.append_inj_right' (s₂ := []) (t₂ := [CElim.app y]) right rfl)).1
     cases CElim.app.inj hx
     cases CElim.app.inj hy
-    exact compared
+    exact ConvD.of_oriented compared reverse
   | spinesProj =>
     have hx := (List.cons.inj (List.append_inj_right' (s₂ := []) (t₂ := [CElim.app x]) left rfl)).1
     cases hx
 
-private theorem no_reverse {W Δ form} (fixture : Fixture W) (derived : Derives W Δ form) :
-    NoReverse form := by
-  induction derived
-  all_goals simp only [NoReverse] at *
-  all_goals try trivial
-  all_goals try (intro hx hy; cases hx; cases hy)
-  all_goals try solve | simp_all [familyAt, a, b, SameClosure, SameHead, natPred, NatZero, IsPi]
-  all_goals try solve | exact (no_step (by assumption)).elim
-  all_goals try solve | cases (show Derives W _ (.etaConv _ _) from by assumption)
-  case convSpines =>
-    exact (unit_orientation fixture).2 (single_spine (by assumption) rfl rfl)
-  case convProof =>
-    have eq := family_type_eq fixture (argument := b) (by assumption)
-    have prop := ‹Derives W _ (.isProp _ true)›
-    rw [eq] at prop
-    exact sort_not_prop prop
-  case convUnit =>
-    have eq := family_type_eq fixture (argument := b) (by assumption)
-    have reduced := ‹Derives W _ (.whnf _ (.neutral _ _))›
-    rw [eq] at reduced
-    cases whnf_sort reduced
-  case congNeutral =>
-    cases ‹Derives W _ (.congElims _ _)› with
-    | congElimsApp comparison _ =>
-      exact (unit_orientation fixture).2 (.convCong comparison)
-
-/-- Query-oriented conversion is asymmetric even between fully checked types, by applying a checked local family to the unit-conversion witnesses. -/
-theorem formed_type_orientation {W Δ} (fixture : Fixture W) :
+/-- The checked local family accepts the unit comparison in either orientation. -/
+theorem formed_type_both_orientations {W Δ} (fixture : Fixture W) :
     VTypeD W Δ .full (familyAt a) (.sort Lvl.zero.succ) ∧
     VTypeD W Δ .full (familyAt b) (.sort Lvl.zero.succ) ∧
-    ConvD W Δ (familyAt a) (familyAt b) ∧
-    ¬ ConvD W Δ (familyAt b) (familyAt a) := by
+    ConvD W Δ (familyAt a) (familyAt b) ∧ ConvD W Δ (familyAt b) (familyAt a) := by
   obtain ⟨first, second⟩ := formed_types fixture
-  exact ⟨first, second,
-    .convSpines (by simp [SameHead]) (.spinesApp .spinesNil (unit_orientation fixture).1),
-    fun derived => no_reverse fixture derived rfl rfl⟩
+  refine ⟨first, second, ?_, ?_⟩
+  · exact .convSpines (by simp [SameHead]) (.spinesApp (dir := true) .spinesNil
+      (fun _ => (unit_orientation fixture).1) (fun h => Bool.noConfusion h))
+  · exact .convSpines (by simp [SameHead]) (.spinesApp (dir := false) .spinesNil
+      (fun h => Bool.noConfusion h) (fun _ => (unit_orientation fixture).1))
 
 /-- A local with the opaque representation of the formed unit type. -/
 def opaqueUnitLocal (index : Nat) : CVal :=
@@ -264,7 +235,7 @@ private theorem no_opaque_pair {W Δ form left right} (fixture : Fixture W)
 
 private theorem unit_forward {W Δ} (fixture : Fixture W) (index : Nat) :
     ConvD W Δ a (opaqueUnitLocal index) := by
-  apply Derives.convUnit (i := 0#u32) (ctor := 1#u32) (np := 0#usize) (ni := 0#usize)
+  apply Derives.convUnit (dir := true) (i := 0#u32) (ctor := 1#u32) (np := 0#usize) (ni := 0#usize)
     (recursive := false) (cparent := 0#u32) (cparams := 0#usize) (is := []) (tes := [])
   · simp [a, IsTypeV]
   · simp [opaqueUnitLocal, IsTypeV]
@@ -277,7 +248,8 @@ private theorem unit_forward {W Δ} (fixture : Fixture W) (index : Nat) :
   · exact fixture.constructor
   · rfl
   · exact .vNeutral .headLoc .spineNil
-  · exact .convSpines (by simp [SameHead]) .spinesNil
+  · exact fun _ => .convSpines (by simp [SameHead]) .spinesNil
+  · exact fun h => Bool.noConfusion h
 
 private def NoFamilyPair (left right : Nat) : Form → Prop
   | .conv x y | .cong x y =>
@@ -294,7 +266,9 @@ private theorem no_family_pair {W Δ form left right} (fixture : Fixture W)
   all_goals try solve | exact (no_step (by assumption)).elim
   all_goals try solve | cases (show Derives W _ (.etaConv _ _) from by assumption)
   case convSpines =>
-    exact no_opaque_pair fixture different (single_spine (by assumption) rfl rfl) rfl rfl
+    rcases single_spine (by assumption) rfl rfl with compared | compared
+    · exact no_opaque_pair fixture different compared rfl rfl
+    · exact no_opaque_pair fixture (Ne.symm different) compared rfl rfl
   case convProof =>
     have equality := family_type_eq fixture (argument := opaqueUnitLocal left) (by assumption)
     have classified := ‹Derives W _ (.isProp _ true)›
@@ -307,8 +281,11 @@ private theorem no_family_pair {W Δ form left right} (fixture : Fixture W)
     cases whnf_sort reduced
   case congNeutral =>
     cases ‹Derives W _ (.congElims _ _)› with
-    | congElimsApp comparison _ =>
-      exact no_opaque_pair fixture different (.convCong comparison) rfl rfl
+    | congElimsApp comparison reverse _ =>
+      rcases ConvD.of_oriented (fun h => .convCong (comparison h))
+        (fun h => .convCong (reverse h)) with compared | compared
+      · exact no_opaque_pair fixture different compared rfl rfl
+      · exact no_opaque_pair fixture (Ne.symm different) compared rfl rfl
 
 /-- Either-orientation conversion has a two-edge chain between fully formed types without an edge in either orientation between its endpoints. -/
 theorem formed_type_chain_without_comparison {W Δ} (fixture : Fixture W) :
@@ -326,8 +303,8 @@ theorem formed_type_chain_without_comparison {W Δ} (fixture : Fixture W) :
       (.convSpines (by simp [SameHead]) .spinesNil)
   · exact family_typed fixture (.vNeutral .headLoc .spineNil)
       (.convSpines (by simp [SameHead]) .spinesNil)
-  · exact .convSpines (by simp [SameHead]) (.spinesApp .spinesNil (unit_forward fixture 1))
-  · exact .convSpines (by simp [SameHead]) (.spinesApp .spinesNil (unit_forward fixture 3))
+  · exact .convSpines (by simp [SameHead]) (.spinesApp (dir := true) .spinesNil (fun _ => unit_forward fixture 1) (fun h => Bool.noConfusion h))
+  · exact .convSpines (by simp [SameHead]) (.spinesApp (dir := true) .spinesNil (fun _ => unit_forward fixture 3) (fun h => Bool.noConfusion h))
   · intro compared
     rcases compared with compared | compared
     · exact no_family_pair fixture (by decide : 1 ≠ 3) compared rfl rfl
@@ -340,24 +317,25 @@ private theorem function_instantiated {W Δ argument value} (fixture : Fixture W
     InstD W Δ (functionType argument) value (.sort Lvl.zero.succ.succ) :=
   .instLamType (.inferSort fixture.result fixture.one (by intro impossible; cases impossible) rfl)
 
-private theorem family_fresh {argument} (fresh : argument.Fresh 0) : (familyAt argument).Fresh 0 := by
-  simpa [familyAt, familyType, CVal.Fresh, CHead.Fresh, CElim.FreshAll, CEnv.Fresh,
-    CEnv.FreshCells] using fresh
+private theorem family_fresh {argument} (fresh : argument.Below 0) : (familyAt argument).Below 0 := by
+  simpa [familyAt, familyType, CVal.Below, CHead.Below, CElim.BelowAll, CEnv.Below,
+    CEnv.BelowCells] using fresh
 
 private theorem function_converted {W Δ left right} (fixture : Fixture W)
     (comparison : ConvD W Δ (familyAt left) (familyAt right))
-    (leftFresh : left.Fresh 0) (rightFresh : right.Fresh 0) :
+    (leftFresh : left.Below 0) (rightFresh : right.Below 0) :
     ConvD W Δ (functionType left) (functionType right) := by
   have fl := family_fresh leftFresh
   have fr := family_fresh rightFresh
-  exact .convPi trivial trivial .domLamType .domLamType comparison
-    ⟨fl, trivial⟩ ⟨fr, trivial⟩ fl fr
-    (function_instantiated fixture) (function_instantiated fixture) .convRefl
+  exact .convPi (dirD := true) (dirB := true) trivial trivial .domLamType .domLamType
+    (fun _ => comparison) (fun h => Bool.noConfusion h) ⟨fl, trivial⟩ ⟨fr, trivial⟩ fl fr
+    (function_instantiated fixture) (function_instantiated fixture) (fun _ => .convRefl)
+    (fun h => Bool.noConfusion h)
 
 private theorem function_formed {W Δ argument argumentType} (fixture : Fixture W)
     (checked : VTypeD W Δ .full argument argumentType)
     (compared : ConvD W Δ (.neutral (.const 0#u32 [] .Inductive) []) argumentType)
-    (fresh : argument.Fresh 0) :
+    (fresh : argument.Below 0) :
     VTypeD W Δ .full (functionType argument) (.sort Lvl.zero.succ.succ.succ) := by
   exact .vLamTypeFull (σ := .mk id []) (b := 1#u32) (family_typed fixture checked compared) .whnfRefl
     (family_fresh fresh) trivial (function_instantiated fixture)
@@ -388,9 +366,9 @@ theorem checked_elimination_transport_obstruction {W Δ} (fixture : Fixture W) :
   dsimp only
   obtain ⟨_, _, argumentTypeFormed, firstComparison, lastComparison, missingComparison⟩ :=
     formed_type_chain_without_comparison (Δ := Δ) fixture
-  have aFresh : a.Fresh 0 := by simp [a, CVal.Fresh, CHead.Fresh, CElim.FreshAll]
-  have bFresh : (opaqueUnitLocal 1).Fresh 0 := by
-    simp [opaqueUnitLocal, CVal.Fresh, CHead.Fresh, CElim.FreshAll]
+  have aFresh : a.Below 0 := by simp [a, CVal.Below, CHead.Below, CElim.BelowAll]
+  have bFresh : (opaqueUnitLocal 1).Below 0 := by
+    simp [opaqueUnitLocal, CVal.Below, CHead.Below, CElim.BelowAll]
   refine ⟨function_formed fixture (.vNeutral .headLoc .spineNil) .convRefl aFresh,
     function_formed fixture (.vNeutral .headLoc .spineNil)
       (.convSpines (by simp [SameHead]) .spinesNil) bFresh,

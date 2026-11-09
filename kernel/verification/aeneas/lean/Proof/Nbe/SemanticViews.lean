@@ -53,7 +53,7 @@ theorem realizesGraded {W : World} {R : Reading V} (hRS : ReadySound W R)
     obtain ⟨θ₁, hθ₁⟩ := InstVal.exists hRS hSW hFS hr.readyInst hent
     have hrel := (hRS _ _ _ _ hSW hFS ⟨hr, hent⟩ hL).2.1 _ hX
     exact IsTy_of_mem_univ (hrel.2.2.2 θ₁ hθ₁ _ (Interp.atom_iff.mpr .sort))
-  | @rPi Δ θ d σ b dc D β Bk B hd hD hβ hB he ihD ihB =>
+  | @rPi Δ θ d σ b dc D K β Bk B hd hD _ _ hβ hB he ihD ihB =>
     intro _ _ _ _ heq hFS hΔc hPc hL hτ
     cases heq
     have hrf : ∀ i l, Δ.locals i = some l → l.ty.Below 0 := fun i l hl => (hFS i l hl).1
@@ -71,7 +71,7 @@ theorem realizesGraded {W : World} {R : Reading V} (hRS : ReadySound W R)
     have hgdc := (hreldc.1 ydc hydc).2.1
     have hDm : D.meaning = ydc := hRD Δ θ dc D ydc hSW hFS hLdc hgdc hRdc hdcC.2 hD hydc
     refine ⟨hDg.isTy, fun x hx => ?_⟩
-    obtain ⟨k, -, hk1, hk2⟩ := exists_fresh (dc :: ι.map (·.val)) [σ] 0
+    obtain ⟨k, hkK, hk1, hk2⟩ := exists_fresh (dc :: ι.map (·.val)) [σ] K
     have hσk : σ.Fresh k := hk2 σ (by simp)
     have hdck : dc.Fresh k := hk1 dc (by simp)
     have hιk : ∀ e ∈ ι, e.val.Fresh k := fun e he =>
@@ -94,7 +94,7 @@ theorem realizesGraded {W : World} {R : Reading V} (hRS : ReadySound W R)
       | succ i =>
         simp only [CEnv.cell_push_succ] at hc
         exact ((hFI Δ θ k dc x c hrf (hσk.cell hc)).2.2.2).mp (hcells i c (Or.inr hi) hc)
-    have hβk := hβ k hσk hdck
+    have hβk := hβ k hkK
     have hβC : ValComplete W (β k) := by
       obtain ⟨s, hs⟩ := hβk.sized
       exact (hs.complete hW hΔc) (EnvComplete.push (m := Mentions W b) (hPc.pi_env.mono fun _ hi => Or.inr hi)
@@ -105,9 +105,9 @@ theorem realizesGraded {W : World} {R : Reading V} (hRS : ReadySound W R)
       rcases hsub e he with he' | he'
       · exact ((hFI Δ θ k dc x e.val hrf (hιk e he')).2.2.2).mp (hent e he')
       · rw [he']; exact hLv₂⟩
-    exact (he k hσk hdck x hx).graded
-      (ihB k hσk hdck x hx Δ _ (β k) (Bk k x) rfl hFS₂ hΔc hβC.1 hLβ hRβ)
-  | @rLamType Δ θ d σ b D β Bk B hD hβ hB he ihD ihB =>
+    exact (he k hkK x hx).graded
+      (ihB k hkK x hx Δ _ (β k) (Bk k x) rfl hFS₂ hΔc hβC.1 hLβ hRβ)
+  | @rLamType Δ θ d σ b D K β Bk B hD _ _ hβ hB he ihD ihB =>
     intro _ _ _ _ heq hFS hΔc hPc hL hτ
     cases heq
     have hrf : ∀ i l, Δ.locals i = some l → l.ty.Below 0 := fun i l hl => (hFS i l hl).1
@@ -123,7 +123,7 @@ theorem realizesGraded {W : World} {R : Reading V} (hRS : ReadySound W R)
     have hgd := (hreld.1 yd hyd).2.1
     have hDm : D.meaning = yd := hRD Δ θ d D yd hSW hFS hLd hgd hRd hdC.2 hD hyd
     refine ⟨hDg.isTy, fun x hx => ?_⟩
-    obtain ⟨k, -, hk1, hk2⟩ := exists_fresh (d :: ι.map (·.val)) [σ] 0
+    obtain ⟨k, hkK, hk1, hk2⟩ := exists_fresh (d :: ι.map (·.val)) [σ] K
     have hσk : σ.Fresh k := hk2 σ (by simp)
     have hdk : d.Fresh k := hk1 d (by simp)
     have hιk : ∀ e ∈ ι, e.val.Fresh k := fun e he =>
@@ -146,7 +146,7 @@ theorem realizesGraded {W : World} {R : Reading V} (hRS : ReadySound W R)
       | succ i =>
         simp only [CEnv.cell_push_succ] at hc
         exact ((hFI Δ θ k d x c hrf (hσk.cell hc)).2.2.2).mp (hcells i c hi hc)
-    have hβk := hβ k hdk hσk
+    have hβk := hβ k hkK
     have hβC : CVal.Complete W (β k) := by
       obtain ⟨s, hs⟩ := hβk.sized
       exact (hs.complete hW hΔc) (EnvComplete.push (m := Mentions W b) henv
@@ -157,8 +157,8 @@ theorem realizesGraded {W : World} {R : Reading V} (hRS : ReadySound W R)
       rcases hsub e he with he' | he'
       · exact ((hFI Δ θ k d x e.val hrf (hιk e he')).2.2.2).mp (hent e he')
       · rw [he']; exact hLv₂⟩
-    exact (he k hdk hσk x hx).graded
-      (ihB k hdk hσk x hx Δ _ (β k) (Bk k x) rfl hFS₂ hΔc hβC hLβ hRβ)
+    exact (he k hkK x hx).graded
+      (ihB k hkK x hx Δ _ (β k) (Bk k x) rfl hFS₂ hΔc hβC hLβ hRβ)
   | _ => intro _ _ _ _ he; cases he
 
 /-- **The selected views of a ready type are graded**, through directly
