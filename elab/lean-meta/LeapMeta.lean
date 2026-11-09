@@ -53,4 +53,59 @@ def mkError (msg : String) : Exception :=
 def exceptionToString (e : Exception) : IO String :=
   e.toMessageData.toString
 
+/-! Parsers written in Lean, which leap's parser runs through the meta layer (`elab/src/elab/lean_meta/parser.rs`).
+The constructors of `ParserContext` and `SyntaxStack`'s fields are private, so contexts and states are built and
+read here. -/
+
+open Parser in
+/-- Run `p` on `input` from `s` with the cacheable context `cc`. -/
+def runParserFn (p : ParserFn) (input fileName : String) (env : Environment) (opts : Options) (currNamespace : Name)
+    (tokens : TokenTable) (cc : CacheableParserContext) (s : ParserState) : ParserState :=
+  let ictx := mkInputContext input fileName (normalizeLineEndings := false)
+  (adaptCacheableContextFn (fun _ => cc) p).run ictx { env, options := opts, currNamespace } tokens s
+
+open Parser in
+/-- A parser state on `input`: the syntax stack, `lhsPrec`, the position, the error and the recovered errors, and
+a fresh cache. -/
+def parserState (input : String) (stack : SyntaxStack) (lhsPrec pos : Nat) (errorMsg : Option Error)
+    (recovered : Array (String.Pos.Raw × SyntaxStack × Error)) : ParserState :=
+  { stxStack := stack, lhsPrec, pos := ⟨pos⟩, cache := initCacheForInput input, errorMsg, recoveredErrors := recovered }
+
+open Parser in
+/-- The parts of a parser state `parserState` takes, but the cache. -/
+def parserStateParts (s : ParserState) :
+    SyntaxStack × Nat × Nat × Option Error × Array (String.Pos.Raw × SyntaxStack × Error) :=
+  (s.stxStack, s.lhsPrec, s.pos.byteIdx, s.errorMsg, s.recoveredErrors)
+
+open Parser in
+/-- The parts of a parser context the meta layer's native parsers read: the input, the file name, the cacheable
+context and the token table. -/
+def parserContextParts (c : ParserContext) : String × String × CacheableParserContext × TokenTable :=
+  (c.inputString, c.fileName, c.toCacheableParserContext, c.tokens)
+
+open Parser in
+/-- The cacheable context with these fields. -/
+def cacheableContext (prec quotDepth : Nat) (suppressInsideQuot : Bool) (savedPos? : Option Nat)
+    (forbiddenTks : Array String) : CacheableParserContext :=
+  { prec, quotDepth, suppressInsideQuot, savedPos? := savedPos?.map (⟨·⟩), forbiddenTks }
+
+open Parser in
+/-- The fields of a cacheable context. -/
+def cacheableContextParts (c : CacheableParserContext) : Nat × Nat × Bool × Option Nat × Array String :=
+  (c.prec, c.quotDepth, c.suppressInsideQuot, c.savedPos?.map (·.byteIdx), c.forbiddenTks)
+
+open Parser in
+/-- The first tokens and the tokens of a parser's info. -/
+def parserInfoParts (p : Parser) : FirstTokens × List Token :=
+  (p.info.firstTokens, p.info.collectTokens [])
+
+open Parser in
+/-- The parser function of the meta layer's native parser `id` (replaced by the meta layer). -/
+@[noinline] opaque nativeParserFn (id : Nat) (c : ParserContext) (s : ParserState) : ParserState := s
+
+open Parser in
+/-- The meta layer's native parser `id`, with the default info. -/
+def nativeParser (id : Nat) : Parser :=
+  { fn := nativeParserFn id }
+
 end Leap

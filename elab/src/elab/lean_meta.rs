@@ -8,6 +8,7 @@
 mod boundary;
 mod env;
 mod handles;
+pub mod parser;
 mod phm;
 mod simp;
 pub use simp::{LeanDisch, LeanSimproc};
@@ -61,6 +62,9 @@ pub struct MetaHost<C: Core> {
     simp_counts: simp::Counts,
     /// Instructions synchronizing the engine and Lean's metavariable contexts in the declaration.
     sync_instr: u64,
+    /// The parsing calls in progress and `LeapMeta`'s parser helpers.
+    parsing: parser::Parsing,
+    parsing_fns: parser::Fns,
     /// The `Core.State` reference of the Lean code running the native elaborator, whose macro scopes a Lean
     /// tactic the native elaborator runs in turn continues.
     core_state: Option<O>,
@@ -203,6 +207,8 @@ impl<C: Core> Meta<C> {
             simp_counts: simp::Counts::default(),
             sync_instr: 0,
             core_state: None,
+            parsing: parser::Parsing::default(),
+            parsing_fns: parser::Fns::default(),
         };
         let (mut rt, mut im) = lean_rt::load::load(host, path.split(':').map(Into::into).collect(), &roots, |rt| {
             rt.over("leap.macro.expandMacro?", m_expand_macro::<C>, Own::Decl);
@@ -213,6 +219,7 @@ impl<C: Core> Meta<C> {
             boundary::register(rt);
             simp::register(rt);
             env::register(rt);
+            parser::register(rt);
         })
         .unwrap_or_else(|e| panic!("loading the meta layer: {e}"));
         rt.host.macros = keyed_entries(&mut rt, &mut im, "Lean.Elab.macroAttribute");
@@ -227,6 +234,7 @@ impl<C: Core> Meta<C> {
             rt.host.hs.level_ctor[i] = fun(&mut rt, &format!("Lean.Level.{c}._override"));
         }
         rt.host.hs.level_data_fn = fun(&mut rt, "Lean.Level.data._override");
+        rt.host.parsing_fns = parser::fns(&mut rt);
         rt.host.sync.f = state::Fns {
             add_mvar_decl: fun(&mut rt, "Lean.MetavarContext.addExprMVarDecl"),
             assign: fun(&mut rt, "Lean.assignExp"),
