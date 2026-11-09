@@ -232,6 +232,36 @@ def generate(release):
                    "  intro nm hn", "  simp only [List.mem_cons, List.not_mem_nil, or_false] at hn",
                    "  rcases hn with rfl | rfl <;> decide +kernel", ""]
 
+    output += ["/-- Every fixed inductive retains its constructors in the complete loader group map. -/",
+               "theorem constructorGroups (reference : native.Reference)",
+               "    (injective : ∀ a b nm, Spec.CNameReads reference.input.env a nm →",
+               "      Spec.CNameReads reference.input.env b nm → a = b)",
+               "    (hg : GroupMapReads reference.input.env reference.group.contents groups) :",
+               "    ReferenceGroups reference image := by",
+               "  intro nm cv caps found id named",
+               "  have member := Env.find?_mem found",
+               "  change ConstantInfo.indInfo cv caps ∈ constants at member",
+               f"  simp only [constants, {', '.join(declarations)}, List.mem_cons, List.not_mem_nil,",
+               "    or_false, false_or, reduceCtorEq, ConstantInfo.indInfo.injEq] at member",
+               "  have namedFamily := Env.find?_name found",
+               "  rcases member with " + " | ".join("⟨rfl, rfl⟩" for _ in
+                   (entry for entry in by_name.values() if entry[1] == 'types'))]
+    for full, (decl, tag, cv, d) in reversed(list(by_name.items())):
+        if tag != 'types':
+            continue
+        group = group_names[full]
+        output += [f"  · have familyName : nm = n{d['name']} := namedFamily.symm",
+                   "    subst nm",
+                   f"    exact hg.constructors injective named (show groups.find? (fun p => p.1 == n{d['name']}) =",
+                   f"      some (n{d['name']}, g{group}) from rfl)",
+                   ]
+        if d['ctors']:
+            output += ["      (by intro ctor member; simp only [List.mem_cons, List.not_mem_nil, or_false] at member;",
+                       "          rcases member with " + " | ".join("rfl" for _ in d['ctors']) + " <;> decide +kernel)"]
+        else:
+            output += ["      (by simp)"]
+    output += [""]
+
     def occurrence(index, target):
         record = expressions[index]
         if 'const' in record:
@@ -276,6 +306,7 @@ def generate(release):
                "      Spec.CNameReads reference.input.env b nm → a = b)",
                "    (hg : GroupMapReads reference.input.env reference.group.contents groups) :",
                "    NativePackageLayout reference image where",
+               "  constructorGroups := constructorGroups reference injective hg",
                "  natDependency := natDependency",
                "  boolDependency op ci hb hc := by",
                "    rcases hb with rfl | rfl",

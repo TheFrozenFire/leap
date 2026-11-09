@@ -11,6 +11,7 @@ open Nbe
 These are syntax certificates for the embedded reference, established by the
 native package's checked fixed-data computation. -/
 structure NativePackageLayout (reference : native.Reference) (image : Env) : Prop where
+  constructorGroups : ReferenceGroups reference image
   natDependency : ∀ op ci, image.find? (operationName op) = some ci →
     ConstantOccurs natName ci.toConstantVal.type
   boolDependency : ∀ op ci, op = .Beq ∨ op = .Ble →
@@ -23,24 +24,6 @@ structure NativePackageLayout (reference : native.Reference) (image : Env) : Pro
     ∃ group, reference.group.contents.lookup id = some group ∧
       ∀ nm ∈ [boolTrueName, boolFalseName],
         ∃ k ∈ group.val, Spec.CNameReads reference.input.env k nm
-
-/-- Every checked handle has a declaration in the loader's private map. -/
-theorem CheckedPackage.reference_entry {t e r ids} (h : CheckedPackage t e r ids)
-    {k} (hk : k ∈ ids) : ∃ raw, r.declarations.contents.lookup k = some raw := by
-  obtain ⟨_, hc, _⟩ := h k hk
-  obtain ⟨_, _, raw, _, _, _, _, _, he, _⟩ := hc
-  exact ⟨raw, he⟩
-
-/-- A checked handle's structural name is a member of the whole-package image. -/
-theorem CheckedPackage.name_mem {t e r ids image} (h : CheckedPackage t e r ids)
-    (hp : ReferenceReads r image) {k nm} (hk : k ∈ ids)
-    (hn : Spec.CNameReads r.input.env k nm) : nm ∈ packageNames r image ids := by
-  classical
-  obtain ⟨raw, he⟩ := h.reference_entry hk
-  obtain ⟨ci, hc, hname, _⟩ := hp.entry he
-  obtain rfl := hn.functional hname
-  exact List.mem_filter.mpr ⟨List.mem_map.mpr ⟨ci, hc, rfl⟩,
-    decide_eq_true ⟨k, hk, hn⟩⟩
 
 /-- Type dependencies remain members after translating checked handles to
 structural names in the fixed complete reference reading. -/
@@ -57,22 +40,6 @@ theorem CheckedPackage.named_type_dependency {t e r ids image}
   obtain ⟨ci, hf, hname', hr, _⟩ := hp.lookup hi he
   obtain rfl := hname.functional hname'
   exact h.type_dependency_name hp hk he hr (hd ci hf)
-
-/-- Group closure retains the named constructors of a checked inductive type. -/
-theorem CheckedPackage.named_group {t e r ids image}
-    (h : CheckedPackage t e r ids) (hp : ReferenceReads r image)
-    {nm : Name} {constructors : List Name} (hn : nm ∈ packageNames r image ids)
-    (hg : ∀ id, Spec.CNameReads r.input.env id nm →
-      ∃ group, r.group.contents.lookup id = some group ∧
-        ∀ name_ ∈ constructors, ∃ k ∈ group.val, Spec.CNameReads r.input.env k name_) :
-    ∀ name_ ∈ constructors, name_ ∈ packageNames r image ids := by
-  classical
-  obtain ⟨id, hid, hname⟩ := of_decide_eq_true (List.mem_filter.mp hn).2
-  obtain ⟨group, hf, hm⟩ := hg id hname
-  obtain ⟨_, _, _, hclosed⟩ := h id hid
-  intro name_ hn
-  obtain ⟨k, hk, hname⟩ := hm name_ hn
-  exact h.name_mem hp (hclosed group hf k hk) hname
 
 /-- Checked operation packages include Nat's constructors and, for comparisons,
 Bool's constructors, by their fixed type dependencies and loader groups. -/
@@ -113,7 +80,7 @@ theorem nativePackagesRead_of_authorized {V : Type v} {W : World} {R : Reading V
   refine ⟨matches_dispatch_name rendered hd hmatch hop, ?_⟩
   obtain rfl := Result.ok_injective (hload.symm.trans (pins version).loaded)
   obtain ⟨ids, hc, hp, ho⟩ := matches_operation_package hmatch ha (hb version) hd rendered hop hr hw
-    (pins version).reads
+    (pins version).reads (pins version).groups
   have hi : ∀ a b nm,
       Spec.CNameReads (pins version).reference.input.env a nm →
       Spec.CNameReads (pins version).reference.input.env b nm → a = b := by

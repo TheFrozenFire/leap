@@ -24,8 +24,8 @@ theorem authorized_operation_signature {V : Type v} {W : World} {R : Reading V}
   let pin := (pins version).reading loaded
   have coherent := reference_load_names_coherent version.source_readable loaded
   obtain ⟨ids, checked, package, member⟩ :=
-    matches_operation_package matched ha coherent hd rendered operation hr hw pin.reads
-  obtain ⟨actual, expected, actualFound, expectedFound, equal⟩ := package _ member
+    matches_operation_package matched ha coherent hd rendered operation hr hw pin.reads pin.groups
+  obtain ⟨actual, expected, actualFound, expectedFound, equal⟩ := package.member _ member
   obtain ⟨parameters, signature⟩ := (pins version).operationTypes op expected expectedFound
   have same := (equal.parameter_free parameters).signature
   exact ⟨actual, actualFound, by rw [same]; exact parameters, by rw [same]; exact signature⟩
@@ -100,7 +100,7 @@ theorem authorized_result_type_present {V : Type v} {W : World} {R : Reading V}
     obtain ⟨B, hB, heB⟩ := hB
     exact coherent.namesInjective a b A B hA hB (heA.symm.trans heB)
   obtain ⟨ids, checked, package, member⟩ :=
-    matches_operation_package matched ha coherent hd rendered operation hr hw pin.reads
+    matches_operation_package matched ha coherent hd rendered operation hr hw pin.reads pin.groups
   have dependency : ∀ ci, pin.image.find? (operationName op) = some ci →
       ConstantOccurs (nativeOperationResultName op) ci.toConstantVal.type := by
     intro ci found
@@ -108,7 +108,7 @@ theorem authorized_result_type_present {V : Type v} {W : World} {R : Reading V}
     rw [signature]
     exact .piBody (.piBody (.const []))
   have resultMember := checked.named_type_dependency pin.reads injective member dependency
-  obtain ⟨actual, expected, located, _, _⟩ := package _ resultMember
+  obtain ⟨actual, expected, located, _, _⟩ := package.member _ resultMember
   exact ⟨actual, located⟩
 
 /-- An authorized comparison checks both Boolean constructors' exact signatures
@@ -144,10 +144,10 @@ theorem authorized_bool_signatures {V : Type v} {W : World} {R : Reading V}
     obtain ⟨B, hB, heB⟩ := hB
     exact coherent.namesInjective a b A B hA hB (heA.symm.trans heB)
   obtain ⟨ids, checked, package, member⟩ :=
-    matches_operation_package matched ha coherent hd rendered operation hr hw pin.reads
+    matches_operation_package matched ha coherent hd rendered operation hr hw pin.reads pin.groups
   have boolMembers := (checked.native_constructors pin.reads injective
     ((pins version).packageLayout reference loaded) member).2.2 comparison
-  obtain ⟨actual, expected, actualFound, expectedFound, equal⟩ := package nm (boolMembers nm nmMember)
+  obtain ⟨actual, expected, actualFound, expectedFound, equal⟩ := package.member nm (boolMembers nm nmMember)
   obtain ⟨cv, ctor⟩ := (pins version).boolConstructors nm nmMember
   cases Option.some.inj (expectedFound.symm.trans ctor)
   obtain ⟨parameters, signature⟩ := (pins version).boolConstructorTypes nm nmMember cv ctor

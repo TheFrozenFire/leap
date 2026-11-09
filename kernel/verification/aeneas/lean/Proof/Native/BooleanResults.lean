@@ -35,12 +35,12 @@ theorem authorized_bool_syntax {V : Type v} {W : World} {R : Reading V}
     obtain ⟨B, hB, heB⟩ := hB
     exact coherent.namesInjective a b A B hA hB (heA.symm.trans heB)
   obtain ⟨ids, checked, package, member⟩ :=
-    matches_operation_package matched ha coherent hd rendered operation hr hw pin.reads
+    matches_operation_package matched ha coherent hd rendered operation hr hw pin.reads pin.groups
   have layout := (pins version).packageLayout reference loaded
   have boolMember := checked.named_type_dependency pin.reads injective member
     (fun ci => layout.boolDependency op ci comparison)
   constructor
-  · obtain ⟨a, b, actual, expected, equal⟩ := package boolName boolMember
+  · obtain ⟨a, b, actual, expected, equal⟩ := package.member boolName boolMember
     cases Option.some.inj (expected.symm.trans (pins version).boolInductive)
     have eq := equal.parameter_free rfl
     have same : a = nativeResultInductive boolName [boolFalseName, boolTrueName] := by
@@ -48,7 +48,7 @@ theorem authorized_bool_syntax {V : Type v} {W : World} {R : Reading V}
     exact same ▸ actual
   · have boolMembers := (checked.native_constructors pin.reads injective layout member).2.2 comparison
     intro nm hnm
-    obtain ⟨a, b, actual, expected, equal⟩ := package nm (boolMembers nm hnm)
+    obtain ⟨a, b, actual, expected, equal⟩ := package.member nm (boolMembers nm hnm)
     obtain ⟨cv, ctor⟩ := (pins version).boolConstructors nm hnm
     cases Option.some.inj (expected.symm.trans ctor)
     obtain ⟨ci, lookup, params⟩ := (pins version).referenceLayout.bools nm hnm

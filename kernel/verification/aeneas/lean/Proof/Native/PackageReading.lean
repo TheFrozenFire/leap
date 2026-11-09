@@ -57,14 +57,6 @@ theorem DeclarationCheck.reading {t e r n out image pinned}
       (by simp [declarationMatcher, alloc.vec.Vec.val, alloc.vec.Vec.deref]) hlen hmemo hmemo
       hw.names hi hn' ht hk hA hb
 
-/-- The structural names of all checked package members, in the fixed
-reference image's enumeration order. Selection depends on structural reading,
-not on display strings or hash-map order. -/
-noncomputable def packageNames (r : native.Reference) (pinned : Env) (ids : List U32) : List Name := by
-  classical
-  exact (pinned.consts.map ConstantInfo.name).filter
-    (fun nm => decide (∃ n ∈ ids, Spec.CNameReads r.input.env n nm))
-
 /-- A checked package reads as its fixed reference package up to renaming
 of bound universe parameters and reducibility hints, for every checked member.
 The accompanying coverage clause keeps every raw checked member represented
@@ -74,12 +66,14 @@ theorem CheckedPackage.reading {t e r ids image pinned}
     (hr : Spec.EnvironmentReads t e image) (hw : Spec.LookupCoherent t e image)
     (hp : ReferenceReads r pinned)
     (hi : ∀ a b nm, Spec.CNameReads r.input.env a nm →
-      Spec.CNameReads r.input.env b nm → a = b) :
+      Spec.CNameReads r.input.env b nm → a = b)
+    (groups : ReferenceGroups r pinned) :
     PackageReading image pinned (packageNames r pinned ids) ∧
       (∀ n ∈ ids, ∃ nm ∈ packageNames r pinned ids, Spec.CNameReads r.input.env n nm) := by
   classical
   constructor
-  · intro nm hn
+  · refine ⟨?_, ⟨t, e, r, ids, hr, hw, hp, hi, groups, h, rfl⟩⟩
+    intro nm hn
     have hs : ∃ n ∈ ids, Spec.CNameReads r.input.env n nm := by
       have := (List.mem_filter.mp hn).2
       exact of_decide_eq_true this
@@ -95,6 +89,49 @@ theorem CheckedPackage.reading {t e r ids image pinned}
     · exact List.mem_map.mpr ⟨b, List.mem_of_find?_eq_some hb, by simpa using List.find?_some hb⟩
     · exact decide_eq_true (show ∃ n ∈ ids, Spec.CNameReads r.input.env n nm from ⟨n, hn, hname⟩)
 
+/-- Every checked handle has a declaration in the loader's private map. -/
+theorem CheckedPackage.reference_entry {t e r ids} (h : CheckedPackage t e r ids)
+    {k} (hk : k ∈ ids) : ∃ raw, r.declarations.contents.lookup k = some raw := by
+  obtain ⟨_, hc, _⟩ := h k hk
+  obtain ⟨_, _, raw, _, _, _, _, _, he, _⟩ := hc
+  exact ⟨raw, he⟩
+
+/-- A checked handle's structural name is a member of the whole-package image. -/
+theorem CheckedPackage.name_mem {t e r ids image} (h : CheckedPackage t e r ids)
+    (hp : ReferenceReads r image) {k nm} (hk : k ∈ ids)
+    (hn : Spec.CNameReads r.input.env k nm) : nm ∈ packageNames r image ids := by
+  classical
+  obtain ⟨raw, he⟩ := h.reference_entry hk
+  obtain ⟨ci, hc, hname, _⟩ := hp.entry he
+  obtain rfl := hn.functional hname
+  exact List.mem_filter.mpr ⟨List.mem_map.mpr ⟨ci, hc, rfl⟩,
+    decide_eq_true ⟨k, hk, hn⟩⟩
+
+/-- Group closure retains the named constructors of a checked inductive type. -/
+theorem CheckedPackage.named_group {t e r ids image}
+    (h : CheckedPackage t e r ids) (hp : ReferenceReads r image)
+    {nm : Name} {constructors : List Name} (hn : nm ∈ packageNames r image ids)
+    (hg : ∀ id, Spec.CNameReads r.input.env id nm →
+      ∃ group, r.group.contents.lookup id = some group ∧
+        ∀ name_ ∈ constructors, ∃ k ∈ group.val, Spec.CNameReads r.input.env k name_) :
+    ∀ name_ ∈ constructors, name_ ∈ packageNames r image ids := by
+  classical
+  obtain ⟨id, hid, hname⟩ := of_decide_eq_true (List.mem_filter.mp hn).2
+  obtain ⟨group, hf, hm⟩ := hg id hname
+  obtain ⟨_, _, _, hclosed⟩ := h id hid
+  intro name_ hn
+  obtain ⟨k, hk, hname⟩ := hm name_ hn
+  exact h.name_mem hp (hclosed group hf k hk) hname
+
+/-- A retained inductive retains every source constructor of that family.
+The proof uses the checked handle list and its actual loader-group closure. -/
+theorem PackageReading.constructor_mem {actual source members}
+    (package : PackageReading actual source members) {n cv caps}
+    (member : n ∈ members) (found : source.find? n = some (.indInfo cv caps)) :
+    ∀ ctor ∈ caps.ctors, ctor ∈ members := by
+  obtain ⟨t, e, reference, ids, _, _, reads, _, groups, checked, rfl⟩ := package.closed
+  exact checked.named_group reads member (groups n cv caps found)
+
 /-- A successful generated match reads every declaration of a closed defining
 package as the same fixed reference package, up to bound universe names and
 reducibility hints. The root is selected by the matcher's concrete display
@@ -104,7 +141,8 @@ theorem matches_package_reading {t e r handle image pinned}
     (hr : Spec.EnvironmentReads t e image) (hw : Spec.LookupCoherent t e image)
     (hp : ReferenceReads r pinned)
     (hi : ∀ a b nm, Spec.CNameReads r.input.env a nm →
-      Spec.CNameReads r.input.env b nm → a = b) :
+      Spec.CNameReads r.input.env b nm → a = b)
+    (groups : ReferenceGroups r pinned) :
     ∃ text root ids,
       verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index e.names
         (UScalar.cast .Usize handle) = ok text ∧
@@ -112,7 +150,7 @@ theorem matches_package_reading {t e r handle image pinned}
       CheckedPackage t e r ids ∧ PackageReading image pinned (packageNames r pinned ids) ∧
       (∀ n ∈ ids, ∃ nm ∈ packageNames r pinned ids, Spec.CNameReads r.input.env n nm) := by
   obtain ⟨text, root, ids, htext, hroot, hm, hc⟩ := matches_checked_package h
-  obtain ⟨hpkg, hnames⟩ := hc.reading hr hw hp hi
+  obtain ⟨hpkg, hnames⟩ := hc.reading hr hw hp hi groups
   exact ⟨text, root, ids, htext, hroot, hm, hc, hpkg, hnames⟩
 
 /-- Successful authorization reads a whole closed package from the exact
@@ -137,7 +175,7 @@ theorem authorized_package_reading {t e handle image}
   have he := Result.ok_injective (hl.symm.trans (pins version).loaded)
   subst reference
   obtain ⟨text, root, ids, ht, hr, hm, hc, hp, hn⟩ :=
-    matches_package_reading hm hr hw (pins version).reads (hi version)
+    matches_package_reading hm hr hw (pins version).reads (hi version) (pins version).groups
   exact ⟨version, text, root, ids, ht, hr, hm, hc, hp, hn⟩
 
 end Kernel.Proof.Native

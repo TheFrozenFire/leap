@@ -227,11 +227,11 @@ theorem authorized_nat_leaves {W : World} {R : Reading V}
     obtain ⟨B, hB, heB⟩ := hB
     exact coherent.namesInjective a b A B hA hB (heA.symm.trans heB)
   obtain ⟨ids, checked, package, member⟩ :=
-    matches_operation_package matched ha coherent hd rendered operation hr hw pin.reads
+    matches_operation_package matched ha coherent hd rendered operation hr hw pin.reads pin.groups
   obtain ⟨zeroMember, succMember, _⟩ := checked.native_constructors pin.reads injective
     ((pins version).packageLayout reference loaded) member
-  obtain ⟨zero, _, hz, _, _⟩ := package natZeroName zeroMember
-  obtain ⟨succ, _, hs, _, _⟩ := package natSuccName succMember
+  obtain ⟨zero, _, hz, _, _⟩ := package.member natZeroName zeroMember
+  obtain ⟨succ, _, hs, _, _⟩ := package.member natSuccName succMember
   exact ⟨zero, succ, hz, hs⟩
 
 /-- Actual authorization selects the fixed-source interpretation of the
@@ -260,7 +260,7 @@ theorem authorized_nat_basis {W : World} {R : Reading V}
     obtain ⟨B, hB, heB⟩ := hB
     exact coherent.namesInjective a b A B hA hB (heA.symm.trans heB)
   obtain ⟨ids, checked, package, member⟩ :=
-    matches_operation_package matched ha coherent hd rendered operation hr hw pin.reads
+    matches_operation_package matched ha coherent hd rendered operation hr hw pin.reads pin.groups
   have layout := (pins version).packageLayout reference loaded
   have natMember := checked.named_type_dependency pin.reads injective member (layout.natDependency op)
   obtain ⟨zeroMember, succMember, _⟩ := checked.native_constructors pin.reads injective layout member

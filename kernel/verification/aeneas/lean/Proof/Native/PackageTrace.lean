@@ -1,4 +1,5 @@
 import Proof.Native.DeclarationReading
+import Proof.Native.MatchData
 import Proof.Reader.NameCoherence
 
 open Aeneas Aeneas.Std Result Proof.Fixpoint
@@ -7,33 +8,6 @@ namespace Kernel.Proof.Native
 
 set_option maxRecDepth 20000
 set_option maxHeartbeats 4000000
-
-/-- The generated matcher starts each declaration with independent empty
-expression and level memos and that declaration's two universe-binder lists. -/
-def declarationMatcher (t : term.Terms) (e : env.Environment) (r : native.Reference)
-    (a b : env.Decl) (hs : std.collections.hash.set.HashSet (U32 × U32)
-      rustc_hash.FxBuildHasher alloc.alloc.Global) : native.Match :=
-  {actual := t, env := e, reference := r, dependencies := alloc.vec.Vec.new U32,
-   expressions := hs, levels := hs, params := a.params.deref, reference_params := b.params.deref}
-
-/-- A successful declaration comparison records its exact map lookups,
-universe arity, safety checks, and type and kind comparisons. -/
-def DeclarationCheck (t : term.Terms) (e : env.Environment) (r : native.Reference)
-    (n : U32) (out : native.Match) : Prop :=
-  ∃ (actualId : U32) (actual expected : env.Decl)
-    (memo : std.collections.hash.set.HashSet (U32 × U32) rustc_hash.FxBuildHasher alloc.alloc.Global)
-    (typed : native.Match) (display : alloc.sync.Arc Str),
-    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index r.input.env.names
-      (UScalar.cast .Usize n) = ok display ∧
-    e.name_map.contents.lookup display = some actualId ∧
-    r.declarations.contents.lookup n = some expected ∧
-    Spec.lookupDecl e actualId = ok (some actual) ∧ cacheKeys memo = [] ∧
-    actual.params.val.length = expected.params.val.length ∧
-    actual.unsafe_ = false ∧ actual.partial = false ∧
-    native.Match.name (declarationMatcher t e r actual expected memo) actualId n = ok true ∧
-    native.Match.expr (declarationMatcher t e r actual expected memo)
-      actual.ty expected.ty = ok (true, typed) ∧
-    native.Match.kind typed actual.kind expected.kind = ok (true, out)
 
 /-- A package traversal's complete finite sequence of worklist transitions.
 Every first visit checks a declaration and appends all generated dependencies
