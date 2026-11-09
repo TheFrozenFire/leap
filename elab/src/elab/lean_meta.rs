@@ -174,9 +174,6 @@ fn keyed_entries<H: Host>(rt: &mut Rt<H>, im: &mut Images, ext: &str) -> FxHashM
     t
 }
 
-/// The `LeapMeta.lean` this binary was built with.
-const LEAP_META_SOURCE: &str = include_str!("../../lean-meta/LeapMeta.lean");
-
 /// The `LeapMeta.lean` this binary was compiled with.
 const LEAP_META_SOURCE: &str = include_str!("../../lean-meta/LeapMeta.lean");
 
