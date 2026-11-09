@@ -25,8 +25,8 @@ partial def canonicalizeFixedScalars (e : Expr) : MetaM Expr := do
     let value ← withTransparency .all <| whnf args[1]!
     let maximum ← withTransparency .all <| whnf
       (mkApp (mkConst ``Aeneas.Std.UScalar.cMax) args[0]!)
-    if let some n := Lean.Meta.Sym.getNatValue? value then
-      if let some limit := Lean.Meta.Sym.getNatValue? maximum then
+    if let some n ← Lean.Meta.getNatValue? value then
+      if let some limit ← Lean.Meta.getNatValue? maximum then
         if n ≤ limit then
           let bound ← mkDecideProof (← mkAppM ``LE.le #[value, maximum])
           let portable := mkApp3 (mkConst ``Aeneas.Std.UScalar.bound_suffices) args[0]! value bound

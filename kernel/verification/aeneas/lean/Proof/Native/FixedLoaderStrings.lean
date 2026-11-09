@@ -119,10 +119,15 @@ cbv_simproc ↓ plainStringRun (Kernel.json.string_loop _ _ _ _) := fun e => do
   let cursor := args[1]!
   let start := args[2]!
   let escaped := args[3]!
-  let contents ← mkAppM ``Slice.val #[bytes]
-  let cursorVal ← mkAppM ``UScalar.val #[cursor]
-  let some initial ← getNatValue? cursorVal | return .rfl
-  let some raw ← getListLitOf? contents (fun byte => do getNatValue? (← mkAppM ``UScalar.val #[byte])) | return .rfl
+  let contents ← withTransparency .all <| whnf (← mkAppM ``Slice.val #[bytes])
+  let cursorVal ← withTransparency .all <| whnf (← mkAppM ``UScalar.val #[cursor])
+  let some initial ← Lean.Meta.getNatValue? cursorVal | return .rfl
+  let some elements := Lean.Meta.Tactic.Cbv.getListLitElems contents | return .rfl
+  let mut raw := #[]
+  for byte in elements do
+    let value ← withTransparency .all <| whnf (← mkAppM ``UScalar.val #[byte])
+    let some n ← Lean.Meta.getNatValue? value | return .rfl
+    raw := raw.push n
   let mut position := initial
   while position < raw.size && raw[position]! != 34 do
     let byte := raw[position]!
