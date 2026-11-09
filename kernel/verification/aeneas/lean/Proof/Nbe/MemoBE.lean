@@ -110,7 +110,7 @@ theorem eval_memo_semantics (W : World) (names : verified_arena.Arena env.NameKe
               exact Reads.functional ha' ha ▸ hp')
           have hx3 := StoreExtends.evalTable (Rd.ofEngine names self2) table
           refine ⟨G2, Δ2, hg1.trans hg2 hx1, hf1.trans hf2, hinv3,
-            hx1.trans (hx2.trans hx3), fun v hv => ?_⟩
+            hx1.trans (hx2.trans hx3.issued), fun v hv => ?_⟩
           cases hv
           refine ⟨a, ha.mono hx3, fun k hk => hsc k (hscτ k hk), ?_, ?_⟩
           · rw [horig]

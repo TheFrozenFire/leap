@@ -91,7 +91,7 @@ theorem inferLam_footprint {W names fs} (ih : CoreSpec W names fs)
     dsimp only at call
     obtain ⟨_, _, G1, Δ1, ghost1, frame1, inv1, growth1, _⟩ := semantic
     obtain ⟨⟨r, en2⟩, evaluated, call⟩ := bind_eq_ok call
-    have read1 := read.mono growth1
+    have read1 := read.mono growth1.toStoreExtends
     have below1 : σ.Below Δ1.depth := frame1.depth ▸ below
     have usable1 : G1.UsableEnv Δ1 env := by
       change (G1.handles.env env).Allows Δ1
@@ -127,7 +127,7 @@ theorem inferLam_footprint {W names fs} (ih : CoreSpec W names fs)
         intro en3 v en4 G3 Δ3 inv3 growth3 frame3 useD3 useEnv3 pushed
         obtain ⟨G4, Δ4, _, frame4, inv4, growth4, result4⟩ := pushLamType_of_invBT W names
           en3 dv env body v en4 G3 Δ3 D σ pushed inv3 (readsD.mono growth3)
-          (read.mono (growth02.trans growth3))
+          (read.mono (growth02.toStoreExtends.trans growth3))
           (frame3.depth ▸ boundD _ (frame02.depth ▸ below))
           ((frame02.trans frame3).depth ▸ below) useD3 useEnv3
           ((frame02.trans frame3).termLocals ▸ bodyTerms) root

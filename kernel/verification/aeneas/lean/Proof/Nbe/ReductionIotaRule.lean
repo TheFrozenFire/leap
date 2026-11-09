@@ -106,7 +106,7 @@ theorem iotaRuleChoice_spec {W names fs} (ih : CoreSpec W names fs)
           ⟨d, np, ni, nm, nmin, rules, k, induct, us, a, hd, hk, ⟨rule, hr, rfl⟩,
             (hx1.trans hx2).lvls hls, harity, ha, hclosed, ho.eq_independent, hat.evidence trivial⟩
         have hxmem := StoreExtends.setRules (Rd.ofEngine names en2) memo
-        exact ⟨G2, Δ2, hg1.trans hg2 hx1, hf1.trans hf2, hmem, (hx1.trans hx2).trans hxmem,
+        exact ⟨G2, Δ2, hg1.trans hg2 hx1, hf1.trans hf2, hmem, (hx1.trans hx2).trans hxmem.issued,
           fun _ hv => by cases hv; exact ⟨a, ha.mono hxmem, hb, ho, hat⟩⟩
 
 end Kernel.Proof.Nbe

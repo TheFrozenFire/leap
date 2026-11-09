@@ -189,13 +189,14 @@ def RecordCongruenceSpec (W : World) (names : verified_arena.Arena env.NameKey) 
       ReadsVal (Rd.ofEngine names self) x a → ReadsVal (Rd.ofEngine names self) y b →
       (same = true → AtOrigin G (G.pairOrigin x y) Δ fun Δ'' => ConvD W Δ'' a b) →
       Inv W G Δ names {self with s := store} ∧
-        StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names {self with s := store})
+        EngineExtends G G (Rd.ofEngine names self) (Rd.ofEngine names {self with s := store})
 
 /-- Fresh rigid-variable allocation preserves the engine and gives the new
  handle an origin usable wherever its type is. -/
 def FreshSpec (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
   ∀ self i dom v self', nbe.Engine.fresh self i dom = ok (v, self') →
     ∀ G Δ D, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) dom D →
+      G.UsableVal Δ dom →
       EnginePost W names G Δ self (.Ok v, self') (fun _ G' R result =>
         ReadsVal R result (.rigidVar i.val D) ∧
           UsableBy (G.handles.val dom) (G'.handles.val result))
@@ -215,7 +216,7 @@ def RecordComparisonsSpec (W : World) (names : verified_arena.Arena env.NameKey)
   ∀ iter self eager verdict self', nbe.Engine.conv_loop1 iter self eager verdict = ok self' →
     ∀ G Δ, Inv W G Δ names self →
       (verdict = true → ConversionBatch W G (Rd.ofEngine names self) iter.remaining) →
-      Inv W G Δ names self' ∧ StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names self')
+      Inv W G Δ names self' ∧ EngineExtends G G (Rd.ofEngine names self) (Rd.ofEngine names self')
 
 /-- Guarding the verified conversion continuation preserves its step contract. -/
 def GuardedConvSpec (W : World) (names : verified_arena.Arena env.NameKey)

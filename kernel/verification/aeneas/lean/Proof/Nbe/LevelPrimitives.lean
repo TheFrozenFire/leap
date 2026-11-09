@@ -20,7 +20,7 @@ theorem parameterLevels_spec (W : World) (names : verified_arena.Arena env.NameK
     self.s.list_ids self.s.level_eqs he (fun _ _ h => h)
   refine ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ,
     hi.levelStore u self.s.lists self.s.list_ids self.s.level_eqs he hw
-      (fun _ _ h => h) hi.cache.listIds (hi.cache.levelEqs.mono he) hi.store.bounds.lists, hs, ?_⟩
+      (fun _ _ h => h) hi.cache.listIds (hi.cache.levelEqs.mono he) hi.store.bounds.lists, hs.issued, ?_⟩
   intro result hresult
   cases hresult
   have hr' := hr.imp (fun l c h =>
@@ -69,7 +69,7 @@ theorem levelEq_spec {W G Δ names self a b answer self' u v}
     exact hi.levelStore self.s.u self.s.lists self.s.list_ids self'.s.level_eqs
       (.refl _) hi.store.universes (fun _ _ h => h) hi.cache.listIds hw' hi.store.bounds.lists
   · rw [hstate]
-    exact hs
+    exact hs.issued
   · intro result hr ht
     cases hr
     funext φ
@@ -129,7 +129,7 @@ theorem levelList_spec (W : World) (names : verified_arena.Arena env.NameKey) :
   cases hit with
   | some found =>
     cases Result.ok_injective hc
-    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, StoreExtends.refl _,
+    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, EngineExtends.refl _,
       fun _ hr => by cases hr; exact ⟨levels, hi.cache.listIds levels l hlookup, hus⟩⟩
   | none =>
     obtain ⟨i, hid, hc⟩ := bind_eq_ok hc
@@ -170,7 +170,7 @@ theorem levelList_spec (W : World) (names : verified_arena.Arena env.NameKey) :
       omega
     refine ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ,
       hi.levelStore self.s.u lists ids self.s.level_eqs (.refl _) hi.store.universes
-        hl hids hi.cache.levelEqs hlb, hs, ?_⟩
+        hl hids hi.cache.levelEqs hlb, hs.issued, ?_⟩
     intro result hr
     cases hr
     exact ⟨levels, hnew, hus⟩

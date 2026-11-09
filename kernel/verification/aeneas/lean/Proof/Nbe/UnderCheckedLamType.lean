@@ -9,7 +9,7 @@ namespace Kernel.Proof.Nbe
 theorem under_checked_lam_type_spec (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : UnderCheckedLamTypeBT W names fs := by
   intro callback self dom p out call G Δ D σ body inv hd hp bd be ud up
-  apply under_contract _ _ call inv hd (fun _ _ _ _ h => h)
+  apply under_contract _ _ call inv hd ud (fun _ _ _ _ h => h)
   intro en x G1 Δ1 result entry invoked
   obtain ⟨hp1, bp1, up1⟩ := entry.val hp ⟨bd, be⟩ up
   obtain ⟨bx, ux⟩ := entry.argument bd ud

@@ -17,7 +17,7 @@ private theorem clone_level_list (xs : List U32) :
 theorem levelList_inv (W : World) (names : verified_arena.Arena env.NameKey) :
     ∀ self (levels : Slice U32) l en, nbe.Engine.list self levels = ok (l, en) →
       ∀ G Δ us, Inv W G Δ names self → List.Forall₂ (Rd.LvlReads (Rd.ofEngine names self)) levels.val us →
-      Inv W G Δ names en ∧ StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names en) ∧
+      Inv W G Δ names en ∧ EngineExtends G G (Rd.ofEngine names self) (Rd.ofEngine names en) ∧
         (Rd.ofEngine names en).LvlsReads l us ∧ LocalFootprint 0 self en := by
   intro self levels l self' hc G Δ us hi hus
   unfold nbe.Engine.list at hc
@@ -70,7 +70,7 @@ theorem levelList_inv (W : World) (names : verified_arena.Arena env.NameKey) :
       simp only [hv, List.length_append, List.length_singleton]
       omega
     exact ⟨hi.levelStore self.s.u lists ids self.s.level_eqs (.refl _) hi.store.universes
-        hl hids hi.cache.levelEqs hlb, hs, ⟨levels, hnew, hus⟩, LocalFootprint.of_eq rfl⟩
+        hl hids hi.cache.levelEqs hlb, hs.issued, ⟨levels, hnew, hus⟩, LocalFootprint.of_eq rfl⟩
 
 end Kernel.Proof.Nbe
 

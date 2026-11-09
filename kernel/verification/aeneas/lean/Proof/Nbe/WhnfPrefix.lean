@@ -50,7 +50,7 @@ theorem whnf_loop_prefix_body (W : World) (names : verified_arena.Arena env.Name
         dsimp! at h
         simp only [bind_ok] at h
         cases Result.ok_injective h
-        exact ⟨⟨foot1, prefixes1, fun _ hv => by cases hv; exact ⟨a, ha.mono hx1, hap⟩⟩, memos1⟩
+        exact ⟨⟨foot1, prefixes1, fun _ hv => by cases hv; exact ⟨a, ha.mono hx1.toStoreExtends, hap⟩⟩, memos1⟩
       | some next =>
         dsimp! at h
         obtain ⟨b, hr, hsc, hus, hat⟩ := hq1 (some next) rfl next rfl

@@ -339,7 +339,7 @@ theorem NeedsBC.sameClosure_spec (W : World) (names : verified_arena.Arena env.N
   rcases out with ⟨res, en⟩
   dsimp only at hen hsame
   subst en
-  refine ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, StoreExtends.refl _, ?_⟩
+  refine ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, EngineExtends.refl _, ?_⟩
   intro answer hr htrue Δ'' hcurrent ho hp hs
   subst answer
   exact .convClosure (hsame hr)

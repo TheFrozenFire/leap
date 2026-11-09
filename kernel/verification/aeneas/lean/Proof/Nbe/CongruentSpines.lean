@@ -107,7 +107,7 @@ theorem congruent_step_loop_body (W : World) (names : verified_arena.Arena env.N
     obtain ⟨hprevY, huPrevY, hargY⟩ := hi.handles.spines sy2 ny hnY hny'
     have finish : ∀ en budget1 G1 Δ1,
         GhostExtends G G1 (Rd.ofEngine names self) → FrameGrows Δ Δ1 → Inv W G1 Δ1 names en →
-        StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names en) →
+        EngineExtends G G1 (Rd.ofEngine names self) (Rd.ofEngine names en) →
         AtOrigin G1 o Δ1 (fun Δ'' => Derives W Δ'' (.congElims [cx] [cy])) →
         Proof.Core.congruent_step_loop fs en x y budget1 rh sx rh1 sy sx1 sy1 nx.prev ny.prev e1 s s1 e2 = ok out →
         EnginePost W names G Δ self
@@ -137,7 +137,7 @@ theorem congruent_step_loop_body (W : World) (names : verified_arena.Arena env.N
         | Proj n i =>
           repeat' (first | dsimp! at h | simp only [hex, hey, bind_ok, Aeneas.Std.bind_assoc] at h)
           cases Result.ok_injective h
-          exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, StoreExtends.refl _,
+          exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, EngineExtends.refl _,
             fun _ hr ht => by cases hr; cases ht⟩
         | App ay =>
           rw [hey] at hcy
@@ -174,7 +174,7 @@ theorem congruent_step_loop_body (W : World) (names : verified_arena.Arena env.N
       | App ay =>
         repeat' (first | dsimp! at h | simp only [hex, hey, bind_ok, Aeneas.Std.bind_assoc] at h)
         cases Result.ok_injective h
-        exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, StoreExtends.refl _,
+        exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, EngineExtends.refl _,
           fun _ hr ht => by cases hr; cases ht⟩
       | Proj m j =>
         rw [hey] at hcy
@@ -190,10 +190,10 @@ theorem congruent_step_loop_body (W : World) (names : verified_arena.Arena env.N
           simp only [heq, bind_ok, ite_true] at h
           repeat' (first | dsimp! at h | simp only [bind_ok, Aeneas.Std.bind_assoc] at h)
           exact finish self budget G Δ (GhostExtends.refl G _) (FrameGrows.refl Δ) hi
-            (StoreExtends.refl _) (fun _ _ _ _ _ => .congElimsProj .congElimsNil) h
+            (EngineExtends.refl _) (fun _ _ _ _ _ => .congElimsProj .congElimsNil) h
         · repeat' (first | dsimp! at h | simp only [bind_ok, Aeneas.Std.bind_assoc] at h)
           cases Result.ok_injective h
-          exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, StoreExtends.refl _,
+          exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, EngineExtends.refl _,
             fun _ hr ht => by cases hr; contradiction⟩
   · rename_i heq
     have heq : sx2 = sy2 := by apply UScalar.eq_of_val_eq; simpa using heq
@@ -201,7 +201,7 @@ theorem congruent_step_loop_body (W : World) (names : verified_arena.Arena env.N
     have heq := Reads.functional hx hy
     subst ys
     cases Result.ok_injective h
-    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, StoreExtends.refl _,
+    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, EngineExtends.refl _,
       fun _ hr _ => by cases hr; exact fun Δ' _ _ _ _ => congElims_refl W Δ' xs⟩
 
 end Kernel.Proof.Nbe

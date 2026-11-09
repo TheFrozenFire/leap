@@ -51,7 +51,7 @@ theorem inferConstFinish_specBT {W names}
       cases Result.ok_injective h
       have hi1 := hi.insertConstInferBT hp hfact htab
       have hs1 := const_inferStoreExtendsBT (Rd.ofEngine names self) tab
-      exact ⟨G, Δ, .refl _ _, .refl _, hi1, hs1, fun _ h => by
+      exact ⟨G, Δ, .refl _ _, .refl _, hi1, hs1.issued, fun _ h => by
         cases h; obtain ⟨T, ht, hsc, ho, hev⟩ := hval
         exact ⟨T, ht.mono hs1, hsc, ho, hev⟩⟩
     | true =>
@@ -59,7 +59,7 @@ theorem inferConstFinish_specBT {W names}
       cases Result.ok_injective h
       have hi1 := hi.insertConstInferBT hp hfact htab
       have hs1 := const_inferStoreExtendsBT (Rd.ofEngine names self) tab
-      exact ⟨G, Δ, .refl _ _, .refl _, hi1, hs1, fun _ h => by
+      exact ⟨G, Δ, .refl _ _, .refl _, hi1, hs1.issued, fun _ h => by
         cases h; obtain ⟨T, ht, hsc, ho, hev⟩ := hval
         exact ⟨T, ht.mono hs1, hsc, ho, hev⟩⟩
   · cases Result.ok_injective h

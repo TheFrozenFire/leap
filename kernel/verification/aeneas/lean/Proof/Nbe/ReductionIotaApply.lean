@@ -136,7 +136,7 @@ theorem iotaApplyStage_spec {W names fs}
     obtain ⟨⟨r2, en2⟩, helimcall, h⟩ := bind_eq_ok h
     obtain ⟨G2, Δ2, hg2, hf2, hi2, hx2, hq2⟩ :=
       helims en1 r _ _ helimcall G1 Δ1 B res key o hi1 hB (hr.imp fun _ _ hr => hr.mono hx1)
-        hbB hbr huB (hro.grow hr hx1 hg1) (hf1.depth ▸ hb) (hf1.usable hu)
+        hbB hbr huB (hro.grow hr hx1.toStoreExtends hg1) (hf1.depth ▸ hb) (hf1.usable hu)
     cases r2 with
     | Err err =>
       dsimp! at h
