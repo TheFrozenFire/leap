@@ -99,6 +99,33 @@ unsafe fn with_vals<T>(fp: *mut u64, a: &[u32], k: impl FnOnce(&[u64]) -> T) -> 
     }
 }
 
+/// Write the values of arguments `a` (variables of the frame at `fp`) to the first variables of the frame at `nfp`.
+#[cfg_attr(feature = "rc-check", allow(dead_code))]
+#[inline(always)]
+unsafe fn copy_args(nfp: *mut u64, fp: *mut u64, a: &[u32]) {
+    unsafe {
+        macro_rules! cp {
+            ($($i:literal)*) => {{ $(*nfp.add($i) = val(fp, *a.get_unchecked($i));)* }};
+        }
+        match a.len() {
+            0 => {}
+            1 => cp!(0),
+            2 => cp!(0 1),
+            3 => cp!(0 1 2),
+            4 => cp!(0 1 2 3),
+            5 => cp!(0 1 2 3 4),
+            6 => cp!(0 1 2 3 4 5),
+            7 => cp!(0 1 2 3 4 5 6),
+            8 => cp!(0 1 2 3 4 5 6 7),
+            _ => {
+                for (i, &y) in a.iter().enumerate() {
+                    *nfp.add(i) = val(fp, y);
+                }
+            }
+        }
+    }
+}
+
 #[inline(always)]
 unsafe fn val(fp: *mut u64, a: u32) -> u64 {
     unsafe { *fp.add(a as usize) }
@@ -719,9 +746,7 @@ impl<H: Host> Rt<H> {
                             pr.sample(&self.frames);
                         }
                         let nfp = self.stack.frame(q, RET)?;
-                        for (i, &y) in sl!(a, n).iter().enumerate() {
-                            unsafe { *nfp.add(i) = val(fp, y) };
-                        }
+                        unsafe { copy_args(nfp, fp, sl!(a, n)) };
                         self.frames.push(g);
                         unsafe {
                             let r = nfp.sub(RET as usize);
