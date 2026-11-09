@@ -2185,7 +2185,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       if (ro && (gi.writes.some(x => x) || temps.length)) fail(e, `the call of ${g} writes nothing`);
       const dests = ro ? steps.filter(t => !t.startsWith('refine')) : [];
       const refines = ro ? steps.filter(t => t.startsWith('refine')) : steps;
-      if (ro) final = `exact Total.mono ${apply}\n    (fun v st' hp => by obtain ⟨h1, h2, h3, h4⟩ := callPost_scalar hp; exact ⟨h1, h2, ${hr}.extend h3 h4, h4⟩) (fun _ _ h => h)`;
+      if (ro) final = `exact Total.mono ${apply}\n    (fun v st' hp => by obtain ⟨h1, h2, h3, h4⟩ := callPost_scalar hp; exact ⟨h1, h2, ${hr}.extend h3 h4, h4⟩) (fun _ _ h => h.1.elim)`;
       const head = mode === 'stmt' ? `(fun L E es s st s' hr hm => by` : mode === 'obj' ? `(fun L E es s st a hr hm => by` : `(fun L E es s st a s' hr hm => by`;
       const proof = `${head}
   try dsimp only at hm
@@ -2239,8 +2239,8 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     (by intro y rs h; cases y <;> cases h) hrecv.2.2.2 ${mode === 'stmt' ? '(fun _ _ _ h => h)' : "(fun _ _ h h' => ⟨h.1, h.2, h'⟩)"}
     ${apply}`
         : mode === 'stmt'
-          ? `exact Total.mono ${apply}\n    (fun v st' hp => hr.extend hp.2.1 (KeepsBut.extends_nil (by simpa using hp.2.2.2.1))) (fun _ _ h => h)`
-          : `exact Total.mono ${apply}\n    (fun v st' hp => by obtain ⟨h1, h2, h3, h4⟩ := callPost_scalar hp; exact ⟨h1, h2, hr.extend h3 h4${ro ? ', h4' : ''}⟩) (fun _ _ h => h)`;
+          ? `exact Total.mono ${apply}\n    (fun v st' hp => hr.extend hp.2.1 (KeepsBut.extends_nil (by simpa using hp.2.2.2.1))) (fun _ _ h => h.1.elim)`
+          : `exact Total.mono ${apply}\n    (fun v st' hp => by obtain ⟨h1, h2, h3, h4⟩ := callPost_scalar hp; exact ⟨h1, h2, hr.extend h3 h4${ro ? ', h4' : ''}⟩) (fun _ _ h => h.1.elim)`;
       const head = mode === 'stmt' ? `(fun L E es s st s' hr hm => by` : `(fun L E es s st a s' hr hm => by`;
       const proof = `${head}
   try dsimp only at hm
@@ -3461,7 +3461,7 @@ refine link_method (σ := ${q(name)}.State) (ρ := ${q(name)}.R) (L := (fun (v :
     ${params.some(sl => sl.v.name !== 'this') ? `(by intro x hx y hy ha; simp only [List.mem_cons, List.not_mem_nil, or_false] at hx; rcases hx with ${params.filter(sl => sl.v.name !== 'this').map(() => 'rfl').join(' | ')} <;> (cases ha; done))` : '(by intro x hx; simp at hx)'}
     ${overParams('hsl fs h', '(cases h; done)')}
     ${overParams('hsl ho', '(cases ho; done)')}
-    ${nestProof}
+    ${overParams('hsl m hm', '(simp [Vars.val, SVal.inner] at hm; done)')}
     (${q(name)}.body_sim _ henv ⟨rfl, ⟨_, rfl, by simp [fnCtxR]⟩, rfl, fun s y st l => by cases y <;> rfl⟩ rfl rfl rfl) hm ?_ ?_ ?_
 · intro x s' hout L sc st' w hpre hr hrel
   cases hout

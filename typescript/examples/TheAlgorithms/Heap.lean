@@ -583,7 +583,7 @@ theorem extract_min {s : State} {l : Loc} {h : MinHeap} (hw : World s) (hrw : Wo
     ∃ m h', (h'.heap ++ #[m]).toList.Perm h.heap.toList ∧ (∀ x ∈ h'.heap.toList, JS.Number.lessThan x m = some false) ∧
       «MinHeap».Inv h' ∧
       Total (callFunction · (.object f₅) (.object l) [])
-        (CallPost s realm [(l, .inst («MinHeap_inst» h'))] fun v _ => v = .number m ∧ True) s := by
+        (CallPost s realm [(l, .inst («MinHeap_inst» h'))] (fun v _ => v = .number m ∧ True) False) s := by
   obtain ⟨r, hr, hp, hm, hi, -⟩ := «MinHeap.extract_spec» h hn h0 hinv
   exact ⟨r.1, r.2, hp, (min_of_perm hp hm).2.2, hi, «MinHeap.extract_link» hr s l hw hrw hx henv hinst⟩
 
@@ -600,7 +600,7 @@ theorem insert_step {s : State} {l : Loc} {h : MinHeap} {x : JS.Number} {Q : Pos
       Q.ok .undefined st) :
     Total (callFunction · (.object f₄) (.object l) [.number x]) Q s := by
   obtain ⟨r, hr, hp, hi, -⟩ := «MinHeap.insert_spec» h x (by omega) ⟨hn, by simp [hnan]⟩ hinv
-  refine Total.mono («MinHeap.insert_link» hr s l hw hrw hx henv hinst) (fun v st hpost => ?_) (fun _ _ h => h.elim)
+  refine Total.mono («MinHeap.insert_link» hr s l hw hrw hx henv hinst) (fun v st hpost => ?_) (fun _ _ h => h.1.elim)
   obtain ⟨hinst', ⟨hv, -⟩, hw', hx', hk⟩ := hinst.ofCallPost hpost
   subst hv
   exact hq st r.2 hw' hx' (henv.keepsBut hk hcenv) (Nat.lt_of_lt_of_le hcenv hk.envs_size) hinst' hp hi
@@ -627,7 +627,7 @@ theorem extract_step {s : State} {l : Loc} {h : MinHeap} {xs : List JS.Number} {
   have hrx : r.1 = x := hmin _ _ hp2 hm
   have hrest := (min_of_perm hp2 hm).2.1
   rw [hrx] at hrest
-  refine Total.mono («MinHeap.extract_link» hr s l hw hrw hx henv hinst) (fun v st hpost => ?_) (fun _ _ h => h.elim)
+  refine Total.mono («MinHeap.extract_link» hr s l hw hrw hx henv hinst) (fun v st hpost => ?_) (fun _ _ h => h.1.elim)
   obtain ⟨hinst', ⟨hv, -⟩, hw', hx', hk⟩ := hinst.ofCallPost hpost
   rw [show v = .number x by rw [hv, hrx]; rfl]
   exact hq st r.2 hw' hx' (henv.keepsBut hk hcenv) (Nat.lt_of_lt_of_le hcenv hk.envs_size) hinst' hrest hi
