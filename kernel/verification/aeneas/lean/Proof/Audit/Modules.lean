@@ -211,6 +211,7 @@ import Proof.Inductive.TemplateBinderTyping
 import Proof.Inductive.TemplateClosure
 import Proof.Inductive.TemplateInterfaces
 import Proof.Inductive.TermsExtension
+import Proof.Inductive.TypedDeclarationChecking
 import Proof.Inductive.ValidationFrame
 import Proof.Inductive.VerifiedInstallationMetadata
 import Proof.Inductive.VerifySupplied
