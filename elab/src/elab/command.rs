@@ -64,6 +64,17 @@ impl<C: Core> Elab<C> {
     /// Lean's `elabCommand`: one command, its effects added to those `take_effects` returns. A command a syntax
     /// command expands to is elaborated by calling this again.
     pub fn elab_command(&mut self, stx: &Stx) -> R<()> {
+        self.elab_command_core(stx)?;
+        // The namespaces the command registered, for importers.
+        for ns in std::mem::take(&mut self.new_namespaces) {
+            let rec = serde_json::json!({ "namespace": crate::run::name_json(&self.m.st_ref().names, ns) });
+            self.m.add_entry(&rec).map_err(crate::meta::Ex::Error)?;
+            self.effects.entries.push(rec);
+        }
+        Ok(())
+    }
+
+    fn elab_command_core(&mut self, stx: &Stx) -> R<()> {
         if let Some(r) = self.syntax_command(stx) {
             return r;
         }
@@ -86,6 +97,7 @@ impl<C: Core> Elab<C> {
         self.scope = Scope::default();
         self.scopes.clear();
         self.file_namespaces.clear();
+        self.new_namespaces.clear();
         self.module_matchers.clear();
         self.module_aux_lemmas.clear();
         self.effects = CommandEffects::default();
@@ -207,12 +219,9 @@ impl<C: Core> Elab<C> {
     /// Lean's `registerNamespace`: `ns` a namespace for the rest of the file, and for importers unless it is the
     /// anonymous one (which a top-level `section` registers, and which the module's records never carry).
     fn register_namespace(&mut self, ns: Name) -> R<()> {
-        if !self.file_namespaces.insert(ns) || ns == Name::ANON || self.m.info().namespaces.contains(&ns) {
-            return Ok(());
+        if self.file_namespaces.insert(ns) && ns != Name::ANON && !self.m.info().namespaces.contains(&ns) {
+            self.new_namespaces.push(ns);
         }
-        let rec = serde_json::json!({ "namespace": crate::run::name_json(&self.m.st_ref().names, ns) });
-        self.m.add_entry(&rec).map_err(crate::meta::Ex::Error)?;
-        self.effects.entries.push(rec);
         Ok(())
     }
 
@@ -256,6 +265,7 @@ impl<C: Core> Elab<C> {
         self.scope = Scope::default();
         self.scopes.clear();
         self.file_namespaces.clear();
+        self.new_namespaces.clear();
         for c in cmds {
             self.scope_command(c)?;
         }
