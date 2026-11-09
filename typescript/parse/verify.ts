@@ -95,6 +95,8 @@ const numberLit = (v: number) => `(⟨0x${numberBits(v)}⟩ : JS.Number)`;
 const isObj = (t: Ty) => t.k === 'arr' || t.k === 'nest' || t.k === 'tuple' || t.k === 'rec' || t.k === 'recs' || t.k === 'cls';
 const isPrim = (t: Ty | undefined): t is { k: Prim } => !!t && (t.k === 'num' || t.k === 'bool' || t.k === 'str');
 const isFn = (t: Ty | { k: 'unit' }) => t.k === 'fn';
+/** Whether a value of the type holds immutable pairs inside it. */
+const hasPairs = (t: Ty): boolean => t.k === 'tuple' || (t.k === 'nest' && hasPairs(t.el));
 const primLean: { [k in Prim]: string } = { num: 'JS.Number', bool: 'Bool', str: 'JS.JSString' };
 const tyEq = (a: Ty, b: Ty) => JSON.stringify(a) === JSON.stringify(b);
 const jsString = (s: string) => `(JS.JSString.ofString ${str(s)})`;
@@ -314,7 +316,7 @@ function analyze(file: string, verified: Verified, ns: string): { text: string; 
   for (const c of classes.values()) {
     out.push(at(c.node, `/-- The state of a \`${c.name}\` instance: its fields. -/\nstructure ${q(c.name)} where\n${c.fields.map(fl => `  ${q(fl.name)} : ${leanType(fl.ty)}`).join('\n')}\n  deriving DecidableEq, Inhabited\n\n/-- The keys of the fields of a \`${c.name}\` instance, in order. -/\ndef ${q(c.name + '_keys')} : List JS.JSString := [${c.fields.map(fl => jsString(fl.name)).join(', ')}]`));
     for (const t of c.invariant) { const w = (n: ts.Node) => { if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && strip(n.expression.expression).kind === ts.SyntaxKind.ThisKeyword) fail(n, 'a class invariant reads fields and calls no methods'); ts.forEachChild(n, w); }; w(t.expr); }
-    out.push(at(c.node, `/-- The fields of a \`${c.name}\` instance as its object holds them. -/\ndef ${q(c.name + '_inst')} (x : ${q(c.name)}) : List (PropertyKey × SVal) :=\n  [${c.fields.map(fl => `(.string ${jsString(fl.name)}, ${sval(fl.ty, `x.${q(fl.name)}`)})`).join(', ')}]\n\ntheorem ${q(c.name + '_inst_keys')} (x : ${q(c.name)}) : (${q(c.name + '_inst')} x).map Prod.fst = [${c.fields.map(fl => `.string ${jsString(fl.name)}`).join(', ')}] := rfl`));
+    out.push(at(c.node, `/-- The fields of a \`${c.name}\` instance as its object holds them. -/\ndef ${q(c.name + '_inst')} (x : ${q(c.name)}) : List (PropertyKey × SVal) :=\n  [${c.fields.map(fl => `(.string ${jsString(fl.name)}, ${sval(fl.ty, `x.${q(fl.name)}`)})`).join(', ')}]\n\ntheorem ${q(c.name + '_inst_keys')} (x : ${q(c.name)}) : (${q(c.name + '_inst')} x).map Prod.fst = [${c.fields.map(fl => `.string ${jsString(fl.name)}`).join(', ')}] := rfl${c.fields.some(fl => hasPairs(fl.ty)) ? '' : `\n\ntheorem ${q(c.name + '_inst_flat')} (x : ${q(c.name)}) : ∀ p ∈ ${q(c.name + '_inst')} x, ∀ N, p.2 ≠ .nest N := by\n  intro p hp N; simp only [${q(c.name + '_inst')}, List.mem_cons, List.not_mem_nil, or_false] at hp\n  rcases hp with ${c.fields.map(() => 'rfl').join(' | ')} <;> simp`}`));
   }
   // The declarations of every function come first; the module environment refers to them.
   for (const d of decls.filter(d => !ts.isFunctionDeclaration(d) && !ts.isClassDeclaration(d)) as (ts.MethodDeclaration | ts.ConstructorDeclaration | ts.GetAccessorDeclaration)[]) {
@@ -2174,7 +2176,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
             steps.push(`refine argsK_pure (evalP_objVar ${hr} (sl := ${slotLit(sl)}) ${inScope} rfl rfl) ?_`);
             objLocs.push(`(L ${varLit(sl.v)})`);
             if (!gi.writes[i]) {
-              if (written.has(sl.v.name)) objFrom.push('none'); else objFrom.push(`(ObjFrom.var (st := st) ⟨${slotLit(sl)}, by decide, rfl, rfl⟩ rfl (by rw [hwr]; decide))`);
+              if (written.has(sl.v.name)) objFrom.push('none'); else objFrom.push(`(ObjFrom.var (st := st) ⟨${slotLit(sl)}, by decide, rfl, rfl⟩ rfl (by rw [hwr]; decide) (by rw [hfv]; decide))`);
               weak = true;
             }
           } else {
@@ -2321,7 +2323,12 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       const apply = `(${linkOf(g)} hcall st (L .«this») hr.world hr.realmWorld hr.realm hc0 (hr.instAt (.inr hrecv.1) rfl (by rw [hprotos]; simp)) ${specHyps.join(' ')})`;
       const final = writes
         ? `exact RepL.ofInstCall hr (.inr hrecv.1) (by rw [hwr]; decide) rfl rfl (by intro y hy; cases y <;> first | rfl | exact absurd rfl hy)
-    (by intro y rs h; cases y <;> cases h) hrecv.2.2.2 ${mode === 'stmt' ? '(fun _ _ _ h => h)' : "(fun _ _ h h' => ⟨h.1, h.2, h'⟩)"}
+    (by intro y rs h; cases y <;> cases h) hrecv.2.2.2
+    (fun m hm hne => by
+      rcases List.mem_cons.1 hm with rfl | hm
+      · exact absurd rfl hne
+      · rw [SVal.frozen_inst_flat (${q(c.name + '_inst_flat')} _)] at hm; cases hm)
+    ${mode === 'stmt' ? '(fun _ _ _ h => h)' : "(fun _ _ h h' => ⟨h.1, h.2, h'⟩)"}
     ${apply} hr.host`
         : mode === 'stmt'
           ? `exact Total.mono ${apply}\n    (fun v st' hp => hr.extend hp.2.1 (KeepsBut.extends_nil (by simpa using hp.2.2.2.1)) hp.2.2.2.2.2) (fun _ _ h => h.1.elim)`
@@ -3049,7 +3056,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
           const toS = { num: '.num', bool: '.bool', str: '.str' }[el];
           return {
             model: `SM.step fun (s : State) => (headTail s.${q(sa.v.name)}).map fun p => ${setter(t)} (${setter(h)} s p.1) p.2`,
-            proof: `(sim_declHeadTail ${declS} (ρ := R) (kind := ${kind}) (by decide) (sc := ${scopeLit(scs[0])}) (sh := ${slotLit(sh)}) (stl := ${slotLit(stl)}) (by decide) (by decide) rfl rfl (by decide) (sa := ${slotLit(sa)}) ${inScope} rfl ${getter(sa.v)} ${hget}\n  ${toS} (fun _ _ => rfl) (fun _ => rfl) (fun _ => trivial) ${setter(h)} (fun _ _ => rfl) ${hother(h)} ${setter(t)} (fun _ _ => rfl) ${hother(t)} (by rw [hpins]; decide) ${A})`,
+            proof: `(sim_declHeadTail ${declS} (ρ := R) (kind := ${kind}) (by decide) (sc := ${scopeLit(scs[0])}) (sh := ${slotLit(sh)}) (stl := ${slotLit(stl)}) (by decide) (by decide) rfl rfl (by decide) (sa := ${slotLit(sa)}) ${inScope} rfl ${getter(sa.v)} ${hget}\n  ${toS} (fun _ _ => rfl) (fun _ => rfl) (fun _ => trivial) ${setter(h)} (fun _ _ => rfl) ${hother(h)} ${setter(t)} (fun _ _ => rfl) ${hother(t)} (by rw [hpins]; decide) (by rw [hfv]; decide) ${A})`,
             after: initHead(initHead(scs, h), t),
           };
         }
@@ -3067,7 +3074,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
           const [a, b, c, e2] = [nm(), nm(), nm(), nm()];
           return {
             model: `SM.step fun (s : State) => ((${n.model}).bind fun ${a} => (${v0.model}).bind fun _ => (${m.model}).bind fun ${b} => (${w.model}).bind fun ${c} => fill2 ${a} ${b} ${c}).map fun ${e2} => ${upd(v, e2)}`,
-            proof: `(sim_declNest ${declS} (ρ := R) (kind := ${kind}) (by decide) (sc := ${scopeLit(scs[0])}) (sl := ${slotLit(sl!)}) (by decide) rfl\n  (simNest_fillMap henv.${q('Array_env')} (by decide) ${outer!.isNew} ${row!.isNew} ${n.proof} ${v0.proof} (fun _ _ h => by cases h) ${m.proof} ${w.proof})\n  (by rw [hpins]; decide) ${setter(v)} (fun _ _ => rfl) ${hother(v)} ${noFn} ${A})`,
+            proof: `(sim_declNest ${declS} (ρ := R) (kind := ${kind}) (by decide) (sc := ${scopeLit(scs[0])}) (sl := ${slotLit(sl!)}) (by decide) rfl\n  (simNest_fillMap henv.${q('Array_env')} (by decide) ${outer!.isNew} ${row!.isNew} ${n.proof} ${v0.proof} (fun _ _ h => by cases h) ${m.proof} ${w.proof})\n  (by rw [hpins]; decide) (by rw [hfv]; decide) (fun a st l => Nested.frozenAt_prims st l a) ${setter(v)} (fun _ _ => rfl) ${hother(v)} ${noFn} ${A})`,
             after: initHead(scs, v),
           };
         }
@@ -3076,7 +3083,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
           if (o.weak && written.has(v.name)) fail(d, `${v.name} may alias an argument; the function writes it`);
           return {
             model: `SM.step fun (s : State) => (${o.model}).map (${setter(v)} s)`,
-            proof: `(sim_declObj ${declS} (ρ := R) (kind := ${kind}) (by decide) (sc := ${scopeLit(scs[0])}) (sl := ${slotLit(sl!)}) (by decide) rfl\n  ${o.proof}\n  ${o.weak ? '(fun _ => by rw [hwr]; decide)' : '(fun h => by cases h)'} (by rw [hpins]; decide) ${setter(v)} (fun _ _ => rfl) ${hother(v)} ${noFn} ${A})`,
+            proof: `(sim_declObj ${declS} (ρ := R) (kind := ${kind}) (by decide) (sc := ${scopeLit(scs[0])}) (sl := ${slotLit(sl!)}) (by decide) rfl\n  ${o.proof}\n  ${o.weak ? '(fun _ => by rw [hwr]; decide)' : '(fun h => by cases h)'} (by rw [hpins]; decide) (by rw [hfv]; decide) ${setter(v)} (fun _ _ => rfl) ${hother(v)} ${noFn} ${A})`,
             after: initHead(scs, v),
           };
         }
@@ -3159,7 +3166,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
           const xs = ts.isArrayLiteralExpression(e) && e.elements.length === 2 ? e.elements.map(x => strip(x)) : fail(e, 'a pair of arrays is returned as [x, y] of array variables');
           const [sx, sy] = xs.map(x => ts.isIdentifier(x) ? find(scs, x) : fail(x, 'an element of a returned pair is an array variable'));
           for (const sl of [sx, sy]) if (!tyEq(sl.v.ty, { k: 'arr', el: rt.el })) fail(e, 'the pair holds arrays of its element type');
-          return { model: `SM.ret fun (s : State) => some (s.${q(sx.v.name)}, s.${q(sy.v.name)})`, proof: mono(`(sim_return_pair ${S} (Δ := Δ) (sx := ${slotLit(sx)}) (sy := ${slotLit(sy)}) ${inScope} rfl ${inScope} rfl ${getter(sx.v)} ${getter(sy.v)} ${hget} ${hget})`), after: scs };
+          return { model: `SM.ret fun (s : State) => some (s.${q(sx.v.name)}, s.${q(sy.v.name)})`, proof: mono(`(sim_return_pair ${S} (Δ := Δ) (sx := ${slotLit(sx)}) (sy := ${slotLit(sy)}) ${inScope} rfl ${inScope} rfl ${getter(sx.v)} ${getter(sy.v)} ${hget} ${hget} (by rw [hfv]; decide) (by rw [hfv]; decide))`), after: scs };
         }
         if (isObj(rt as Ty) && result.nullable) {
           if (result.throws) fail(st, 'a function that may throw returns no object or undefined');
@@ -3167,14 +3174,14 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
           if (!ts.isIdentifier(e)) fail(e, 'a function returning T | undefined returns a variable or undefined');
           const sl = find(scs, e);
           if (!tyEq(sl.v.ty, rt as Ty)) fail(st, 'the returned object does not match the result type');
-          return { model: `SM.ret fun s => some (some s.${q(sl.v.name)})`, proof: mono(`(sim_return_someObj ${S} (sl := ${slotLit(sl)}) ${inScope} rfl ${getter(sl.v)} ${hget})`), after: scs };
+          return { model: `SM.ret fun s => some (some s.${q(sl.v.name)})`, proof: mono(`(sim_return_someObj ${S} (sl := ${slotLit(sl)}) ${inScope} rfl ${getter(sl.v)} ${hget} (by rw [hfv]; decide))`), after: scs };
         }
         if (isObj(rt as Ty)) {
           if (result.throws) fail(st, 'a function that may throw returns no object');
           if (ts.isIdentifier(e)) {
             const sl = find(scs, e);
             if (!tyEq(sl.v.ty, rt as Ty)) fail(st, 'the returned object does not match the result type');
-            return { model: `SM.ret fun s => some s.${q(sl.v.name)}`, proof: mono(`(sim_return_obj ${S} (sl := ${slotLit(sl)}) ${inScope} rfl ${getter(sl.v)} ${hget})`), after: scs };
+            return { model: `SM.ret fun s => some s.${q(sl.v.name)}`, proof: mono(`(sim_return_obj ${S} (sl := ${slotLit(sl)}) ${inScope} rfl ${getter(sl.v)} ${hget} (by rw [hfv]; decide))`), after: scs };
           }
           const o = obj(e, scs, rt as Ty);
           return { model: `SM.ret fun (s : State) => ${o.model}`, proof: mono(`(sim_returnObj ${o.proof})`), after: scs };
@@ -3274,7 +3281,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         const k = nm();
         return {
           model: `SM.bind (SM.lift fun (s : State) => (${row!.key.model}).bind (rowKey s.${q(sa.v.name)})) fun ${k} =>\n${indent(`SM.forOf [] (fun (s : State) => s.${q(sa.v.name)}[${k}]!) (fun s p => ${setter(y)} (${setter(x)} s p.1) p.2)\n${indent(`(${b.model}) 0`)}`)}`,
-          proof: mono(`(sim_forOfPairs ${SCS(scs)} (ρ := R) (sa := ${slotLit(sa)}) ${inScope} rfl ${getter(sa.v)} ${hget} (by rw [hwr]; decide) (x := ${varLit(x)}) (y := ${varLit(y)}) (by decide)\n  ${row!.key.proof}\n  ${toS(x)} (fun _ _ => rfl) (fun _ => rfl) (fun _ => trivial) ${setter(x)} (fun _ _ => rfl) ${hother(x)}\n  ${toS(y)} (fun _ _ => rfl) (fun _ => rfl) (fun _ => trivial) ${setter(y)} (fun _ _ => rfl) ${hother(y)}\n  (fun l ts => by\n    have hwr : ${ctx}.writable = [${writable.map(varLit).join(', ')}] := hwr\n    have hpins : ${ctx}.pins.map Prod.fst = ${pinsList} := by simp [Fn.forOfCtx, hpins]\n    exact\n${indent(bodyProof, 4)})\n  (fun _ h => (h : False)) (by intro s y fs h; cases y <;> cases h))`),
+          proof: mono(`(sim_forOfPairs ${SCS(scs)} (ρ := R) (sa := ${slotLit(sa)}) ${inScope} rfl ${getter(sa.v)} ${hget} (by rw [hwr]; decide) (by rw [hfv]; decide) (x := ${varLit(x)}) (y := ${varLit(y)}) (by decide)\n  ${row!.key.proof}\n  ${toS(x)} (fun _ _ => rfl) (fun _ => rfl) (fun _ => trivial) ${setter(x)} (fun _ _ => rfl) ${hother(x)}\n  ${toS(y)} (fun _ _ => rfl) (fun _ => rfl) (fun _ => trivial) ${setter(y)} (fun _ _ => rfl) ${hother(y)}\n  (fun l ts => by\n    have hwr : ${ctx}.writable = [${writable.map(varLit).join(', ')}] := hwr\n    have hpins : ${ctx}.pins.map Prod.fst = ${pinsList} := by simp [Fn.forOfCtx, hpins]\n    have hfv : ${ctx}.frozenVars = [] := hfv\n    exact\n${indent(bodyProof, 4)})\n  (fun _ h => (h : False)) (by intro s y fs h; cases y <;> cases h))`),
           after: scs,
         };
       }
@@ -3295,7 +3302,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         const lp = loopPieces(st, 'forOf', [], `s.${q(sa.v.name)}`, b.model, '', setter(sx.v));
         return {
           model: lp ?? `SM.forOf [] (fun (s : State) => s.${q(sa.v.name)}) ${setter(sx.v)}\n${indent(`(${b.model}) 0`)}`,
-          proof: mono(`(sim_forOf ${S} (ρ := R) (sa := ${slotLit(sa)}) ${inScope} rfl ${getter(sa.v)} ${hget} (sx := ${slotLit(sx)}) ${inScope} rfl rfl ${toS} (fun _ _ => rfl) (fun _ => rfl) (fun _ => trivial) ${setter(sx.v)} (fun _ _ => rfl) ${hother(sx.v)}\n  (fun l ts => by\n    have hwr : ${ctx}.writable = [${writable.map(varLit).join(', ')}] := hwr\n    have hpins : ${ctx}.pins.map Prod.fst = ${pinsList} := by simp [Fn.forOfCtx, hpins]\n    exact\n${indent(bodyProof, 4)})\n  (fun _ h => (h : False)))`),
+          proof: mono(`(sim_forOf ${S} (ρ := R) (sa := ${slotLit(sa)}) ${inScope} rfl ${getter(sa.v)} ${hget} (by rw [hfv]; decide) (sx := ${slotLit(sx)}) ${inScope} rfl rfl ${toS} (fun _ _ => rfl) (fun _ => rfl) (fun _ => trivial) ${setter(sx.v)} (fun _ _ => rfl) ${hother(sx.v)}\n  (fun l ts => by\n    have hwr : ${ctx}.writable = [${writable.map(varLit).join(', ')}] := hwr\n    have hpins : ${ctx}.pins.map Prod.fst = ${pinsList} := by simp [Fn.forOfCtx, hpins]\n    have hfv : ${ctx}.frozenVars = [] := hfv\n    exact\n${indent(bodyProof, 4)})\n  (fun _ h => (h : False)))`),
           after: scs,
         };
       }
@@ -3439,6 +3446,11 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         specHyps.push(`(${sval(sl.v.ty, x)}).Holds s ${q(sl.v.name + 'L')}`, `realm.objs.size ≤ ${q(sl.v.name + 'L')}`,
           `(∀ m ∈ (${sval(sl.v.ty, x)}).inner s ${q(sl.v.name + 'L')}, realm.objs.size ≤ m)`);
         specHypNames.push(q('h' + sl.v.name), q('h' + sl.v.name + '_own'), q('h' + sl.v.name + '_inner'));
+        if (hasPairs(sl.v.ty)) {
+          // Its pairs, which the caller lends, are allocated after the realm.
+          specHyps.push(`(∀ m ∈ (${sval(sl.v.ty, x)}).frozen s ${q(sl.v.name + 'L')}, realm.objs.size ≤ m)`);
+          specHypNames.push(q('h' + sl.v.name + '_frozen'));
+        }
         args.push(`.object ${q(sl.v.name + 'L')}`);
       } else if (isObj(sl.v.ty)) {
         specHyps.push(`(Shape.toS ${x}).Holds s ${q(sl.v.name + 'L')}`, `realm.objs.size ≤ ${q(sl.v.name + 'L')}`);
@@ -3468,7 +3480,7 @@ outcome \`r\` says: it returns the encoding of the result${effParams.length ? ` 
 def Spec (realm : JS.State) (menv : EnvLoc) ${cLocs.map(l => `(${l} : Loc)`).join(' ')} ${pBinders} (r : ${outType}) : Prop :=
   ∀ (s : JS.State) («thisL» : Loc), World s → World realm → Extends realm s → ${cEnv} s menv realm ${cLocs.join(' ')} →
     InstAt s realm «thisL» ${q(cls!.name + '_proto')} (${q(cls!.name + '_inst')} «this») → ${[...specHyps, ''].join(' → ')}Total (callFunction · (.object ${q(name + '_fn')}) (.object «thisL») [${args.join(', ')}])
-      (CallPost s realm ${ownedList} ${retPred} False s.host) s`);
+      (CallPost s realm ${ownedList} («thisL» :: (SVal.inst (${q(cls!.name + '_inst')} «this»)).frozen s «thisL») ${retPred} False s.host) s`);
     const ctorLocs = cls ? [q(cls.name + '_ctor'), q(cls.name + '_proto'), q(cls.name + '_cenv')] : [];
     if (ctorField) lines.push(`\n/-- \`new ${cls!.name}()\`, from a world that extends the realm with the class's constructor, returns a new instance whose fields are the model's \`r\`. -/
 def Spec (realm : JS.State) ${ctorLocs.map(l => `(${l} : Loc)`).join(' ')} (r : ${q(cls!.name)}) : Prop :=
@@ -3481,7 +3493,7 @@ outcome \`r\` says: it returns the encoding of the result${effParams.length ? ` 
 def Spec (realm : JS.State) (menv : EnvLoc) ${locs} ${pBinders} (r : ${outType}) : Prop :=
   ∀ (s : JS.State) ${locParams.map(sl => `(${q(sl.v.name + 'L')} : Loc)`).join(' ')}, World s → World realm → Extends realm s → ${env} s menv realm ${locArgs} →
     ${[...specHyps, ''].join(' → ')}Total (callFunction · (.object ${fnLoc(name)}) .undefined [${args.join(', ')}])
-      (CallPost s realm ${ownedList} ${retPred} ${thrPred} ${info.random ? '(r.2.host s.host)' : 's.host'}) s`);
+      (CallPost s realm ${ownedList} [] ${retPred} ${thrPred} ${info.random ? '(r.2.host s.host)' : 's.host'}) s`);
     if (recursive) lines.push(`\n@[ts_measure] def measure ${pBinders} : Nat := ${measureBody}`);
     lines.push(...pieceDefs);
     lines.push(`\n/-- The shallow model of the body of \`${name}\`${recursive ? ', with the calls of its component as arguments' : ''}. -/\n${arrowInfo ? '@[ts_model, ts_simp] ' : ''}def body ${recs.join(' ')}${cbBinders} : SM State R Unit :=\n${indent(bodyModel)}`);
@@ -3493,17 +3505,17 @@ def Spec (realm : JS.State) (menv : EnvLoc) ${locs} ${pBinders} (r : ${outType})
     const recApp = (recursive ? ' ' + scc.map(g => q('rec_' + g)).join(' ') : '') + cbNames;
     const cbHyps = fnParams.map(sl => `\n    {${q(sl.v.name)} : ${leanType(sl.v.ty)}} {${q(sl.v.name + 'L')} : Loc} (${q('hpin_' + sl.v.name)} : (.${q(sl.v.name)}, ${q(sl.v.name + 'L')}) ∈ Δ.pins) (${q('hcb_' + sl.v.name)} : Callback Δ.s₀ Δ.owned ${q(sl.v.name + 'L')} ${q(sl.v.name)})`).join('');
     if (arrowInfo) lines.push(`\nset_option maxHeartbeats 4000000 in\nset_option maxRecDepth 100000 in\ntheorem body_sim (Δ : Fn Var)${cbBinders} (hcap : Captured${cbNames} Δ.s₀ Δ.menv)
-    (howned : Δ.owned = []) (hwr : Δ.writable = []) (hpins : Δ.pins.map Prod.fst = []) :
+    (howned : Δ.owned = []) (hwr : Δ.writable = []) (hpins : Δ.pins.map Prod.fst = []) (hfv : Δ.frozenVars = []) :
     Sims (σ := State) Δ ${fnScs} stmts (body${cbNames}) ${afterScs}
       (FnA (ν := Var) ${scopeLit(params)}) :=\n${indent(body.proof)}`);
     if (isMethod && linkedUnit) lines.push(`\nset_option maxHeartbeats 4000000 in\nset_option maxRecDepth 100000 in\ntheorem body_sim (Δ : Fn Var) ${cLocs.map(l => `{${l} : Loc}`).join(' ')} (henv : ${cEnv} Δ.s₀ Δ.menv Δ.realm ${cLocs.join(' ')})
     (hrecv : RecvAt (σ := State) Δ .«this») (hprotos : Δ.protos = [(.«this», ${q(cls!.name + '_proto')})])
-    (hwr : Δ.writable = [${writable.map(varLit).join(', ')}]) (hpins : Δ.pins.map Prod.fst = [${arrParams.map(sl => varLit(sl.v)).join(', ')}])${recHyp} :
+    (hwr : Δ.writable = [${writable.map(varLit).join(', ')}]) (hpins : Δ.pins.map Prod.fst = [${arrParams.map(sl => varLit(sl.v)).join(', ')}]) (hfv : Δ.frozenVars = [])${recHyp} :
     Sims (σ := State) Δ ${fnScs} stmts (body${recApp}) ${afterScs}
       (FnA (ν := Var) ${scopeLit(params)}) :=\n${indent(body.proof)}`);
     if (!cls && linkedUnit && !arrowInfo) lines.push(`\nset_option maxHeartbeats 4000000 in\nset_option maxRecDepth 100000 in\ntheorem body_sim (Δ : Fn Var) ${locsImplicit} (henv : ${env} Δ.s₀ Δ.menv Δ.realm ${locArgs})
     (hown : ∀ l' ∈ Δ.owned, ∀ o, Δ.s₀.obj? l' = some o → ∀ c, o.kind ≠ .closure c)
-    (hwr : Δ.writable = [${writable.map(varLit).join(', ')}]) (hpins : Δ.pins.map Prod.fst = [${locParams.map(sl => varLit(sl.v)).join(', ')}])${recHyp}${cbHyps} :
+    (hwr : Δ.writable = [${writable.map(varLit).join(', ')}]) (hpins : Δ.pins.map Prod.fst = [${locParams.map(sl => varLit(sl.v)).join(', ')}]) (hfv : Δ.frozenVars = [])${recHyp}${cbHyps} :
     Sims (σ := State) Δ ${fnScs} stmts (body${recApp}) ${afterScs}
       (FnA (ν := Var) ${scopeLit(params)}) :=\n${indent(body.proof)}`);
     lines.push(`\nend ${q(name)}`);
@@ -3535,7 +3547,7 @@ theorem ${ref(name)}.callback${capB} (st : JS.State) (E : EnvLoc) (l : Loc) (o :
     ⟨rfl, ⟨none, rfl⟩, rfl, rfl, by decide, by decide⟩ rfl (by simp) (by decide) (fun a => ${initA}) _ (fun _ => rfl)
     ${members}rfl) ${members}trivial)
     (fun s a vs h L => by obtain ${rcases(params.length)} := h; rfl)
-    (fun s hw' hks => ${ref(name)}.body_sim (arrowCtx s _)${cbNames} (hcap.extend (hw.closure_env ho hk) (KeepsBut.extends_nil hks)) rfl rfl rfl)
+    (fun s hw' hks => ${ref(name)}.body_sim (arrowCtx s _)${cbNames} (hcap.extend (hw.closure_env ho hk) (KeepsBut.extends_nil hks)) rfl rfl rfl rfl)
     (${ref(name)}.ret${cbNames}) (fun _ _ _ _ _ h => h.1) (fun _ h => h)`;
       return { f, name, info, decls: [at(f, declsA.join('\n')), at(f, lines.join('\n')), at(f, tail)].join('\n\n') } as unknown as Part;
     }
@@ -3575,6 +3587,17 @@ theorem ${ref(name)}.callback${capB} (st : JS.State) (E : EnvLoc) (l : Loc) (o :
       : '(by simp)';
     const retProof = resultTy.k === 'unit' ? '⟨rfl, trivial⟩' : 'hrel';
     const exit = `callPost_exit (params := (${scopeLit(params)} : Scope ${q(name)}.Var)) (wpins := ${wpins})`;
+    // The arrays the function writes hold no pairs.
+    const exitSh = effParams.length
+      ? `(by intro p hp m hm; simp only [List.mem_cons, List.not_mem_nil, or_false] at hp; rcases hp with ${effParams.map(() => 'rfl').join(' | ')} <;> exact nomatch (show m ∈ ([] : List Loc) from hm))`
+      : '(by simp)';
+    // The pairs inside the parameters, which the caller lends.
+    const pairParams = params.filter(sl => sl.v.name !== 'this' && hasPairs(sl.v.ty));
+    const sharedTerm = pairParams.length ? `(${pairParams.map(sl => `(${sval(sl.v.ty, q(sl.v.name))}).frozen s ${q(sl.v.name + 'L')}`).join(' ++ ')})` : '[]';
+    const frozenProof = params.length
+      ? `(frozenOk_entry (by decide) rfl (by simp [fnCtx]) (by intro sl hsl m hm; simp only [List.mem_cons, List.not_mem_nil, or_false] at hsl
+        rcases hsl with ${params.map(() => 'rfl').join(' | ')} <;> first | exact nomatch (show m ∈ ([] : List Loc) from hm) | exact absurd hm (by show m ∉ Nested.frozenAt _ _ _; rw [Nested.frozenAt_prims]; exact List.not_mem_nil)${pairParams.map(sl => ` | exact ⟨${q('h' + sl.v.name + '_frozen')} m hm, by simp [fnCtx, hm], fun y hy _ hw => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hy; rcases hy with ${params.map(() => 'rfl').join(' | ')} <;> rcases hw with hw | ⟨_, hw⟩ <;> first | (simp [fnCtx] at hw; done) | cases hw⟩`).join('')}))`
+      : '(frozenOk_entry (by decide) rfl (by simp) (by simp))';
     // The arrays inside the nested arrays of the parameters, which the function does not write.
     const nestProof = params.length
       ? `(by intro x hx m hm; simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
@@ -3586,6 +3609,7 @@ obtain ⟨o, cl, ho, hk, hcode, hcenv, hkind⟩ := henv.${q(name + '_closure')}
 subst hcenv
 refine link_run (σ := ${q(name)}.State) (ρ := ${q(name)}.R) (s₀ := (${init} : ${q(name)}.State)) (L := ${Lfun})
     (owned := (${wpins}).map Prod.snd) (pins := ${pins}) (writable := [${writable.map(v => `.${q(v.name)}`).join(', ')}])
+    (protos := []) (frozenVars := []) (shared := ${sharedTerm})
   hw hrw hrx ho hk (${scopeLit(params)} : Scope ${q(name)}.Var) (${scopeLit(lex)} : Scope ${q(name)}.Var)
     ⟨hkind, ⟨_, _, by rw [hcode, ${q(name)}.fn_eq]; rfl⟩, by rfl, by rfl, by decide, by decide⟩
     (by decide) (by rfl) (by decide) (by decide) (by simp)
@@ -3596,16 +3620,18 @@ refine link_run (σ := ${q(name)}.State) (ρ := ${q(name)}.R) (s₀ := (${init} 
     (by intro x hx y hy ha hb hne hwx; simp only [List.mem_cons, List.not_mem_nil, or_false] at hx hy
         rcases hx with ${params.map(() => 'rfl').join(' | ')} <;> rcases hy with ${params.map(() => 'rfl').join(' | ')} <;>
           first | exact absurd rfl hne | (cases ha; done) | (cases hb; done) | (simp at hwx; done)${distinctPairs.map(p => ` | exact ${p[2]} | exact Ne.symm ${p[2]}`).join('')})
-    ${nestProof} ${info.random ? '(HostRep.init hro hrc)' : '(HostRep.keep s)'}
-    (${q(name)}.body_sim _ henv ${hownProof} rfl rfl${recLink}${fnParams.map(sl => ` (by simp [fnCtx]) ${q('h' + sl.v.name)}`).join('')}) hm ?_ ?_ ?_
+    ${nestProof} (fun p hp => by cases hp)
+    ${frozenProof}
+    ${info.random ? '(HostRep.init hro hrc)' : '(HostRep.keep s)'}
+    (${q(name)}.body_sim _ henv ${hownProof} rfl rfl rfl${recLink}${fnParams.map(sl => ` (by simp [fnCtx]) ${q('h' + sl.v.name)}`).join('')}) hm ?_ ?_ ?_
 · intro x s' hout L sc st' w hpre hr hrel
   cases hout
-  exact ${exit} hr hpre (by simp) ${hpins} ${resultTy.k === 'unit' ? '⟨by cases x; exact hrel.1, trivial⟩' : retProof}
+  exact ${exit} hr hpre (by simp) ${hpins} ${resultTy.k === 'unit' ? '⟨by cases x; exact hrel.1, trivial⟩' : retProof} ${exitSh}
 · intro x s' hout ht L sc st' w hpre hr
   ${throwProof}
 · intro s' hout${resultTy.k === 'unit' ? ` L st' hr
   cases hout
-  exact ${exit} hr (by decide) (by simp) ${hpins} ⟨rfl, trivial⟩` : `
+  exact ${exit} hr (by decide) (by simp) ${hpins} ⟨rfl, trivial⟩ ${exitSh}` : `
   cases hout`}`;
     // The link of a method: its receiver is the instance at `thisL`.
     const overParams = (h: string, tac: string) => params.some(sl => sl.v.name !== 'this')
@@ -3624,6 +3650,7 @@ subst hcenv
 refine link_method (σ := ${q(name)}.State) (ρ := ${q(name)}.R) (L := (fun (v : ${q(name)}.Var) => match v with | .«this» => «thisL»${all.length > 1 ? ' | _ => 0' : ''}))
     (s₀ := (${init} : ${q(name)}.State)) (owned := ${thisOwned}) (pins := ([(.«this», «thisL»)] : List (${q(name)}.Var × Loc)))
     (writable := [${writable.map(v => `.${q(v.name)}`).join(', ')}]) (r := .«this»)
+    (frozenVars := []) (shared := (SVal.inst (${q(cls?.name + '_inst')} «this»)).frozen s «thisL»)
   hw hrw hrx ho hk (${scopeLit(params)} : Scope ${q(name)}.Var) (${scopeLit(lex)} : Scope ${q(name)}.Var)
     ⟨.inr hkind, ⟨_, _, by rw [hcode, ${q(name)}.fn_eq]; rfl⟩, by rfl, by rfl, by decide, by decide⟩
     (by decide) (by rfl) (by decide) (by decide) (by simp) rfl rfl rfl hinst
@@ -3634,8 +3661,10 @@ refine link_method (σ := ${q(name)}.State) (ρ := ${q(name)}.R) (L := (fun (v :
     ${overParams('hsl fs h', '(cases h; done)')}
     ${overParams('hsl ho', '(cases ho; done)')}
     ${overParams('hsl m hm', '(simp [Vars.val, SVal.inner] at hm; done)')}
+    (by simp) (by simp) ${overParams('hsl', 'rfl')} (fun _ h => h)
+    ${params.some(sl => sl.v.name !== 'this') ? `(by intro m hm sl hsl ho; simp only [List.mem_cons, List.not_mem_nil, or_false] at hsl; rcases hsl with ${params.filter(sl => sl.v.name !== 'this').map(() => 'rfl').join(' | ')} <;> (cases ho; done))` : '(by intro m hm sl hsl; simp at hsl)'}
     (HostRep.keep s)
-    (${q(name)}.body_sim _ henv ⟨rfl, ⟨_, rfl, by simp [fnCtxR]⟩, rfl, fun s y st l => by cases y <;> rfl⟩ rfl rfl rfl) hm ?_ ?_ ?_
+    (${q(name)}.body_sim _ henv ⟨rfl, ⟨_, rfl, by simp [fnCtxR]⟩, rfl, fun s y st l => by cases y <;> rfl⟩ rfl rfl rfl rfl) hm ?_ ?_ ?_
 · intro x s' hout L sc st' w hpre hr hrel
   cases hout
   exact ${exitM} ${resultTy.k === 'unit' ? '⟨by cases x; exact hrel.1, trivial⟩' : 'hrel'}

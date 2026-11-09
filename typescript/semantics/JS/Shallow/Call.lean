@@ -418,10 +418,10 @@ theorem callPost_exit {s realm : State} {l : Loc} {cl : Closure} {pins wpins : L
     (h : RepL (fnCtx s realm l cl (wpins.map Prod.snd) pins writable protos frozenVars shared) L [s.envs.size] [sc] s' st')
     (hpre : sc.take params.length = params) (hw : ∀ p ∈ wpins, p ∈ pins)
     (hpins : ∀ p ∈ wpins, ∃ sl ∈ params, sl.var = p.1 ∧ sl.init = true ∧ (Vars.val s' p.1).isObj = true)
-    {ret : Value → State → Prop} {thr : Prop} {v : Value} (hret : ret v st')
+    {ret : Value → State → Prop} {thr : Prop} {v : Value} (hret : ret v st') {sh : List Loc}
+    (hsh : ∀ p ∈ wpins, ∀ m ∈ (Vars.val s' p.1).frozen st' p.2, m ∈ sh)
     (hwr : ∀ p ∈ wpins, p.1 ∈ writable := by simp) :
-    (CallPost s realm (wpins.map fun p => (p.2, Vars.val s' p.1)) (pins.map Prod.snd ++ shared) ret thr
-      (hostOf s.host (Vars.rand s'))).ok v st' := by
+    (CallPost s realm (wpins.map fun p => (p.2, Vars.val s' p.1)) sh ret thr (hostOf s.host (Vars.rand s'))).ok v st' := by
   refine ⟨hret, h.world, h.realm, ?_, fun p hp => ?_, h.host⟩
   · have := h.keeps
     simp only [fnCtx] at this
@@ -441,11 +441,8 @@ theorem callPost_exit {s realm : State} {l : Loc} {cl : Closure} {pins wpins : L
   · rw [← h.pins q (hw q hq)] at hm ⊢
     obtain ⟨⟨hr, hp⟩, hdis⟩ := h.frozen q.1 (.inl hlive) m (.inr hm)
     obtain ⟨h1, -, h3⟩ := hdis q.1 (.inl hlive) ho (.inl (hwr q hq))
-    refine ⟨h1.symm, h3, hr, ?_⟩
-    rcases hp with hp | hp | hp
-    · exact .inl hp
-    · exact .inr (List.mem_append_left _ hp)
-    · exact .inr (List.mem_append_right _ hp)
+    refine ⟨h1.symm, h3, hr, .inr (hsh q hq m ?_)⟩
+    rw [← h.pins q (hw q hq)]; exact hm
   rw [← h.pins q (hw q hq)] at hm
   obtain ⟨-, h2, h3, -⟩ := h.inner q.1 (.inl hlive) m hm
   rcases h2 (hwr q hq) with h' | h'
