@@ -4,7 +4,7 @@ import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { translateProgram } from './ts2ast.ts';
 import { numberBits } from './serialize.mjs';
-import { checkContracts, readContracts, type FunctionContract, type Tag } from './contracts.ts';
+import { checkContracts, readContracts, type FunctionContract, type Loop, type Tag } from './contracts.ts';
 
 /** The type of a variable: a scalar, an array of primitives, a record, an array of records, or an
 array of nested arrays, whose elements are arrays or tuples of primitives or nested arrays. A tuple
@@ -381,11 +381,13 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
   h.keepsBut hr.keeps hr.menv hown`);
   // The units without links, which have models only: constructors other than those
   // `construct_newArray` covers, units over instances other than the receiver or creating
-  // instances, and the units calling them.
+  // instances, the units of classes with a field holding an array of pairs, the methods taking
+  // pairs, and the units calling them.
   const unlinkedUnits = new Set<string>();
   for (const d of decls) {
     const c = classOf.get(d);
-    let over = unitParams(d).some(p => p.type && ts.isTypeReferenceNode(p.type) && ts.isIdentifier(p.type.typeName) && classes.has(p.type.typeName.text));
+    let over = unitParams(d).some(p => p.type && ts.isTypeReferenceNode(p.type) && ts.isIdentifier(p.type.typeName) && classes.has(p.type.typeName.text)) ||
+      (!!c && c.fields.some(fl => fl.ty.k === 'nest')) || (!!c && unitParams(d).some(p => !!p.type && typeOf(p.type, p)?.k === 'tuple'));
     // A field of a record field of the receiver.
     const recField = (n: ts.Node) => c && ts.isPropertyAccessExpression(n) && ts.isPropertyAccessExpression(strip(n.expression)) &&
       strip((strip(n.expression) as ts.PropertyAccessExpression).expression).kind === ts.SyntaxKind.ThisKeyword &&
@@ -474,6 +476,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
   function logic(e: ts.Expression, env: Map<string, CV>, old: Map<string, CV> | undefined): CV {
     e = strip(e);
     const L = (x: ts.Expression) => logic(x, env, old);
+    if (ts.isIdentifier(e) && e.text === 'Infinity' && !env.has('Infinity')) return { code: numberLit(Infinity), ty: { k: 'num' } };
     if (ts.isIdentifier(e)) {
       const v = env.get(e.text);
       if (!v) fail(e, `unknown name ${e.text} in a contract`);
@@ -540,10 +543,10 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       const a = L(e.expression), i = L(e.argumentExpression);
       const t = a.ty;
       const idx = isNat(i.ty) ? asVal(i) : tk(i.ty) === 'int' ? `(${asVal(i)}).toNat` : fail(e.argumentExpression, 'an index is an integer');
-      if (typeof t === 'object' && t.k === 'pair') {
+      if (typeof t === 'object' && (t.k === 'pair' || t.k === 'tuple')) {
         const k = strip(e.argumentExpression);
         if (!ts.isNumericLiteral(k) || !['0', '1'].includes(k.text)) fail(e.argumentExpression, 'a component of a pair is 0 or 1');
-        return { code: `${asVal(a)}.${k.text === '0' ? '1' : '2'}`, ty: { k: 'arr', el: t.el } };
+        return { code: `${asVal(a)}.${k.text === '0' ? '1' : '2'}`, ty: t.k === 'pair' ? { k: 'arr', el: t.el } : { k: k.text === '0' ? t.fst : t.snd } };
       }
       const bound = env.get(`@bound:${asVal(a)}:${idx}`);
       const read = bound ? `(${asVal(a)}[${idx}]'(${bound.code}))` : `${asVal(a)}[${idx}]!`;
@@ -1361,6 +1364,11 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       if (fl && fl.ty.k === 'arr') return { el: fl.ty.el, get: `s.«this».${q(fl.name)}`, setter: `set_this_${fl.name}`, sl: find(scs, (e as ts.PropertyAccessExpression).expression), field: fl };
       return undefined;
     };
+    /** An array-of-pairs field of the receiver, which units without links read and write. */
+    const pairsField = (e: ts.Expression): FieldInfo | undefined => {
+      const fl = thisField(e);
+      return fl && fl.ty.k === 'nest' && fl.ty.el.k === 'tuple' ? fl : undefined;
+    };
     /** The `ArrR` and `ArrW` judgments of an array variable or field. */
     const arrR = (r: ARef) => r.field ? `(this_${r.field.name}_R hrecv)` : `(ArrR.var (sl := ${slotLit(r.sl)}) (by decide) rfl ${getter(r.sl.v)} ${hget})`;
     const arrW = (r: ARef) => r.field ? `(this_${r.field.name}_W hrecv (by rw [hwr]; decide))` : `(ArrW.var (sl := ${slotLit(r.sl)}) (by decide) rfl (by rw [hwr]; decide) ${getter(r.sl.v)} ${hget} ${r.setter} (fun _ _ => rfl) ${r.setter}_other (fun _ _ => rfl))`;
@@ -1382,6 +1390,18 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         const sl = find(scs, e);
         const t = sl.v.ty as { fst: Prim; snd: Prim };
         return { fst: t.fst, snd: t.snd, model: `some s.${q(sl.v.name)}`, proof: `(pair_var ${S} (sl := ${slotLit(sl)}) ${inScope} rfl ${getter(sl.v)} ${hget})` };
+      }
+      if (ts.isElementAccessExpression(e) && pairsField(e.expression)) {
+        const fl = pairsField(e.expression)!;
+        const t = (fl.ty as { el: Ty }).el as { fst: Prim; snd: Prim };
+        unlinkedOnly(e, 'an element of an array of pairs');
+        if (hasEffects(e.argumentExpression)) {
+          const k = effStored(e.argumentExpression, scs, { k: 'int' }, true);
+          return { fst: t.fst, snd: t.snd, model: `(${k.model}).bind fun p => idx p.2.«this».${q(fl.name)} p.1`, proof: '_' };
+        }
+        const k = asInt(pure(e.argumentExpression, scs), e.argumentExpression);
+        const x = nm();
+        return { fst: t.fst, snd: t.snd, model: `(${k.model}).bind fun ${x} => idx s.«this».${q(fl.name)} ${x}`, proof: '_' };
       }
       if (ts.isElementAccessExpression(e) && ts.isIdentifier(strip(e.expression))) {
         const v = V((strip(e.expression) as ts.Identifier).text);
@@ -1484,6 +1504,11 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       if (ts.isPropertyAccessExpression(e) && e.name.text === 'length' && arrRef(e.expression, scs)?.field) {
         const r = arrRef(e.expression, scs)!;
         return { kind: 'int', model: `some (len ${r.get})`, proof: `(pure_lengthA ${S} ${arrR(r)})` };
+      }
+      if (ts.isPropertyAccessExpression(e) && e.name.text === 'length' && pairsField(e.expression)) {
+        const fl = pairsField(e.expression)!;
+        unlinkedOnly(e, 'the length of an array of pairs');
+        return { kind: 'int', model: `some (len s.«this».${q(fl.name)})`, proof: '_' };
       }
       if (thisField(e)) {
         const fl = thisField(e)!;
@@ -1987,6 +2012,12 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         const x = nm(), y = nm();
         return { ty: want, model: `(${a.model}).bind fun ${x} => (${b.model}).map fun ${y} => (${x}, ${y})`, proof: `(simObj_pair ${a.proof} ${b.proof})`, weak: false };
       }
+      if (want.k === 'tuple' && pairExpr(e, scs)) {
+        const pe = pairExpr(e, scs)!;
+        if (pe.fst !== want.fst || pe.snd !== want.snd) fail(e, 'a pair of other element types');
+        unlinkedOnly(e, 'a pair value');
+        return { ty: want, model: pe.model, proof: '_', weak: false };
+      }
       if (want.k === 'arr' && ts.isArrayLiteralExpression(e)) {
         const el = want.el;
         const elems = e.elements.map(x => {
@@ -2008,6 +2039,10 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         const model = elems.reduceRight((acc, p) => p.model(acc), 'some #[]');
         const proof = elems.reduceRight((acc, p) => p.proof(acc), `(elems_nil ${S})`);
         return { ty: want, model: `(${model}).bind arrayOf`, proof: `(simObj_array ${proof})`, weak: false };
+      }
+      if (want.k === 'nest' && want.el.k === 'tuple' && ts.isArrayLiteralExpression(e) && !e.elements.length) {
+        unlinkedOnly(e, 'an empty array of pairs');
+        return { ty: want, model: 'some #[]', proof: '_', weak: false };
       }
       if (want.k === 'recs' && ts.isArrayLiteralExpression(e)) {
         const elems = e.elements.map(x => {
@@ -2189,6 +2224,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       const distinct: string[] = [];
       for (let a = 0; a < argObjs.length; a++) for (let b = a + 1; b < argObjs.length; b++) {
         if (!argObjs[a].written && !argObjs[b].written) continue;
+        if (!argObjs[a].sl || !argObjs[b].sl) { unlinkedOnly(e, 'a new object passed with an argument the call writes'); continue; }
         const x = argObjs[a].sl!, y = argObjs[b].sl!;
         distinct.push(`(${hr}.distinct ${varLit(x.v)} ${varLit(y.v)} ⟨${slotLit(x)}, by decide, rfl, rfl⟩ ⟨${slotLit(y)}, by decide, rfl, rfl⟩ rfl rfl (by decide) (by rw [hwr]; decide))`);
       }
@@ -2255,6 +2291,14 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       const binds: string[] = [], callArgs: string[] = ['s.«this»'], dests: string[] = [], steps: string[] = [], specHyps: string[] = [];
       uc.args.forEach((a, i) => {
         const p = gi.params[i + 1];
+        if (p.ty.k === 'tuple') {
+          unlinkedOnly(a, 'a pair argument of a method');
+          const o = obj(a, scs, p.ty);
+          const x = nm();
+          binds.push(`(${o.model}).bind fun ${x} =>`);
+          callArgs.push(x);
+          return;
+        }
         if (isObj(p.ty)) fail(a, 'a method takes no object arguments');
         const v = stored(a, scs, p.ty);
         const x = nm();
@@ -2351,6 +2395,15 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         const r = arrRef(e.expression.expression, scs) ?? fail(e, `${e.expression.name.text} of an array variable or field`);
         const f = e.expression.name.text === 'pop' ? 'popA' : 'shiftA';
         return { kind: `${r.el}U` as Kind, model: `(${f} ${r.get}).map fun p => (p.1, ${r.setter} s p.2)`, proof: `(simE_${f} ${arrW(r)})` };
+      }
+      if (ts.isElementAccessExpression(e) && unitCall(strip(e.expression)) && infos.get(unitCall(strip(e.expression))!.g)!.result.ty.k === 'tuple') {
+        const uc = unitCall(strip(e.expression))!;
+        const t = infos.get(uc.g)!.result.ty as { fst: Prim; snd: Prim };
+        const c = strip(e.argumentExpression);
+        if (!ts.isNumericLiteral(c) || (c.text !== '0' && c.text !== '1')) fail(e.argumentExpression, 'an element of a pair is read at 0 or 1');
+        unlinkedOnly(e, 'an element of a pair a call returns');
+        const r = call(uc.node, scs, 'scalar', ro);
+        return { kind: c.text === '0' ? t.fst : t.snd, model: `(${r.model}).map fun p => (p.1.${c.text === '0' ? 1 : 2}, p.2)`, proof: '_' };
       }
       if (ts.isElementAccessExpression(e)) {
         const r = arrRef(e.expression, scs) ?? fail(e, 'indexing an array variable or field');
@@ -2620,12 +2673,8 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         if (ts.isBinaryExpression(e) && ['+', '-', '*'].includes(e.operatorToken.getText(source))) return `(${intModel(e.left)} ${e.operatorToken.getText(source)} ${intModel(e.right)})`;
         return fail(e, 'unsupported measure expression');
       };
-      if (text) {
-        const m = ts.createSourceFile('m.ts', text, ts.ScriptTarget.ESNext, true);
-        const st = m.statements[0];
-        if (!st || !ts.isExpressionStatement(st)) fail(n, 'the @decreases tag needs an expression');
-        return `(fun (s : State) => (${intModelIn(st.expression, m)}).toNat)`;
-      }
+      const tagged = contracts.loops.get(n as Loop)?.decreases;
+      if (text && tagged) return `(fun (s : State) => (${measureInt(tagged.expr)}).toNat)`;
       const conj = (e: ts.Expression): ts.Expression[] => {
         e = strip(e);
         return ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken ? [...conj(e.left), ...conj(e.right)] : [e];
@@ -2641,15 +2690,18 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         if (op === '>=') return `(fun (s : State) => (${intModel(c.left)} - ${intModel(c.right)} + 1).toNat)`;
       }
       return fail(n, 'cannot find a measure for this loop; add a @decreases tag');
-      function intModelIn(e: ts.Expression, sf: ts.SourceFile): string {
-        if (ts.isParenthesizedExpression(e)) return intModelIn(e.expression, sf);
+      /** A `@decreases` expression: integer arithmetic over the integer variables and the lengths
+      of arrays, and contract expressions of integer value, such as calls of `@spec` methods. */
+      function measureInt(e: ts.Expression): string {
+        e = strip(e);
         if (ts.isNumericLiteral(e)) return `(${e.text} : Int)`;
-        if (ts.isIdentifier(e)) { const v = V(e.text); if (v?.ty.k !== 'int') fail(n, `the measure's ${e.text} is not an integer variable`); return `s.${q(e.text)}`; }
-        if (ts.isPropertyAccessExpression(e) && e.name.text === 'length' && ts.isIdentifier(e.expression)) return `len s.${q(e.expression.text)}`;
-        if (ts.isPropertyAccessExpression(e) && e.name.text === 'length' && ts.isPropertyAccessExpression(e.expression) && e.expression.expression.kind === ts.SyntaxKind.ThisKeyword &&
-            cls?.fields.some(fl => fl.name === (e.expression as ts.PropertyAccessExpression).name.text && fl.ty.k === 'arr')) return `len s.«this».${q(e.expression.name.text)}`;
-        if (ts.isBinaryExpression(e) && ['+', '-', '*'].includes(e.operatorToken.getText(sf))) return `(${intModelIn(e.left, sf)} ${e.operatorToken.getText(sf)} ${intModelIn(e.right, sf)})`;
-        return fail(n, 'unsupported @decreases expression');
+        if (ts.isIdentifier(e)) { const v = V(e.text); if (v?.ty.k !== 'int') fail(e, `the measure's ${e.text} is not an integer variable`); return `s.${q(e.text)}`; }
+        if (ts.isPropertyAccessExpression(e) && e.name.text === 'length' && ts.isIdentifier(e.expression) && V(e.expression.text)) return `len s.${q(e.expression.text)}`;
+        if (ts.isPropertyAccessExpression(e) && e.name.text === 'length' && thisField(e.expression) && ['arr', 'nest', 'recs'].includes(thisField(e.expression)!.ty.k)) return `len s.«this».${q(thisField(e.expression)!.name)}`;
+        if (ts.isBinaryExpression(e) && ['+', '-', '*'].includes(e.operatorToken.getText(source))) return `(${measureInt(e.left)} ${e.operatorToken.getText(source)} ${measureInt(e.right)})`;
+        const v = logic(e, new Map(all.map(x => [x.name, vOf(isFn(x.ty) ? q(x.name) : `s.${q(x.name)}`, x.ty)])), undefined);
+        if (!isIntish(v.ty)) fail(e, 'a measure is an integer expression');
+        return cInt(v);
       }
     }
 
@@ -2681,6 +2733,19 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         const v = stored(e.arguments[0], scs, { k: r.el });
         const x = nm();
         return { model: `SM.step fun (s : State) => (${v.model}).bind fun ${x} => (pushA ${r.get} ${x}).map (${r.setter} s)`, proof: `(eff_pushA ${S} ${arrW(r)} ${v.proof})` };
+      }
+      if (ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && e.expression.name.text === 'push' && pairsField(e.expression.expression)) {
+        const fl = pairsField(e.expression.expression)!;
+        if (e.arguments.length !== 1) fail(e, 'push takes one value');
+        const v = obj(e.arguments[0], scs, (fl.ty as { el: Ty }).el);
+        const x = nm();
+        unlinkedOnly(e, 'a push to an array of pairs');
+        return { model: `SM.step fun (s : State) => (${v.model}).bind fun ${x} => (pushA s.«this».${q(fl.name)} ${x}).map fun a => { s with «this» := { s.«this» with ${q(fl.name)} := a } }`, proof: '_' };
+      }
+      if (ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && e.expression.name.text === 'pop' && pairsField(e.expression.expression)) {
+        const fl = pairsField(e.expression.expression)!;
+        unlinkedOnly(e, 'a pop from an array of pairs');
+        return { model: `SM.step fun (s : State) => (popA s.«this».${q(fl.name)}).map fun p => { s with «this» := { s.«this» with ${q(fl.name)} := p.2 } }`, proof: '_' };
       }
       if (ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && ['pop', 'shift'].includes(e.expression.name.text)) {
         const v = effV(e, scs, false);
@@ -2765,6 +2830,22 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         }
         if (ts.isArrayLiteralExpression(e.left) && ts.isArrayLiteralExpression(e.right) && op === '=' &&
             e.left.elements.length === 2 && e.right.elements.length === 2 && ts.isElementAccessExpression(strip(e.left.elements[0] as ts.Expression)) &&
+            pairsField((strip(e.left.elements[0] as ts.Expression) as ts.ElementAccessExpression).expression)) {
+          const [t1, t2] = e.left.elements.map(x => strip(x as ts.Expression));
+          const fl = pairsField((t1 as ts.ElementAccessExpression).expression)!;
+          if (!ts.isElementAccessExpression(t2) || pairsField(t2.expression) !== fl) fail(e, 'destructuring assignment to two elements of one array');
+          const k1 = asInt(pure((t1 as ts.ElementAccessExpression).argumentExpression, scs), t1), k2 = asInt(pure(t2.argumentExpression, scs), t2);
+          const el = (fl.ty as { el: Ty }).el;
+          const v1 = obj(e.right.elements[0], scs, el), v2 = obj(e.right.elements[1], scs, el);
+          const [a, b, c, d, a1, a2] = [nm(), nm(), nm(), nm(), nm(), nm()];
+          unlinkedOnly(e, 'a swap of elements of an array of pairs');
+          return {
+            model: `SM.step fun (s : State) => (${v1.model}).bind fun ${a} => (${v2.model}).bind fun ${b} => (${k1.model}).bind fun ${c} => (${k2.model}).bind fun ${d} => (upd s.«this».${q(fl.name)} ${c} ${a}).bind fun ${a1} => (upd ${a1} ${d} ${b}).map fun ${a2} => { s with «this» := { s.«this» with ${q(fl.name)} := ${a2} } }`,
+            proof: '_',
+          };
+        }
+        if (ts.isArrayLiteralExpression(e.left) && ts.isArrayLiteralExpression(e.right) && op === '=' &&
+            e.left.elements.length === 2 && e.right.elements.length === 2 && ts.isElementAccessExpression(strip(e.left.elements[0] as ts.Expression)) &&
             arrRef((strip(e.left.elements[0] as ts.Expression) as ts.ElementAccessExpression).expression, scs)?.field) {
           const [t1, t2] = e.left.elements.map(x => strip(x as ts.Expression));
           const r = arrRef((t1 as ts.ElementAccessExpression).expression, scs)!;
@@ -2777,6 +2858,28 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
           return {
             model: `SM.step fun (s : State) => (${v1.model}).bind fun ${a} => (${v2.model}).bind fun ${b} => (${k1.model}).bind fun ${c} => (${k2.model}).bind fun ${d} => (upd ${r.get} ${c} ${a}).bind fun ${a1} => (upd ${a1} ${d} ${b}).map fun ${a2} => ${r.setter} s ${a2}`,
             proof: `(eff_swapA ${S} ${arrW(r)} ${k1.proof} ${k2.proof} ${v1.proof} ${v2.proof} (by decide) (by decide))`,
+          };
+        }
+        if (ts.isElementAccessExpression(e.left) && pairsField(e.left.expression) && op === '=') {
+          const fl = pairsField(e.left.expression)!;
+          const k = asInt(pure(e.left.argumentExpression, scs), e.left.argumentExpression);
+          const v = obj(e.right, scs, (fl.ty as { el: Ty }).el);
+          const [x, y, z] = [nm(), nm(), nm()];
+          unlinkedOnly(e, 'an assignment to an element of an array of pairs');
+          return {
+            model: `SM.step fun (s : State) => (${k.model}).bind fun ${x} => (${v.model}).bind fun ${y} => (upd s.«this».${q(fl.name)} ${x} ${y}).map fun ${z} => { s with «this» := { s.«this» with ${q(fl.name)} := ${z} } }`,
+            proof: '_',
+          };
+        }
+        if (ts.isElementAccessExpression(e.left) && arrRef(e.left.expression, scs)?.field && op === '=' && hasEffects(e.left.argumentExpression)) {
+          const r = arrRef(e.left.expression, scs)!;
+          const k = effStored(e.left.argumentExpression, scs, { k: 'int' }, true);
+          const v = effStored(e.right, scs, { k: r.el }, true);
+          const z = nm();
+          unlinkedOnly(e.left.argumentExpression, 'a key with effects');
+          return {
+            model: `SM.step fun (s : State) => (${k.model}).bind fun p => ((fun (s : State) => ${v.model}) p.2).bind fun p' => (upd ((fun (s : State) => ${r.get}) p'.2) p.1 p'.1).map fun ${z} => ${r.setter} p'.2 ${z}`,
+            proof: '_',
           };
         }
         if (ts.isElementAccessExpression(e.left) && arrRef(e.left.expression, scs)?.field && op === '=') {
@@ -3348,7 +3451,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       } else args.push(sl.v.ty.k === 'bool' ? `.bool ${x}` : sl.v.ty.k === 'str' ? `.string ${x}` : `.number ${x}`);
     }
     const distinctPairs: [Slot, Slot, string][] = [];
-    if (isMethod && argObjs.length) fail(f, 'a method takes no object arguments');
+    if (isMethod && linkedUnit && argObjs.length) fail(f, 'a method takes no object arguments');
     for (let a = 0; a < arrParams.length; a++) for (let b = a + 1; b < arrParams.length; b++) {
       if (!written.has(arrParams[a].v.name) && !written.has(arrParams[b].v.name)) continue;
       const h = q('h' + arrParams[a].v.name + '_' + arrParams[b].v.name);
@@ -3562,7 +3665,7 @@ simpa [${q(cls!.name + '_inst')}] using construct_newArray (key := ${str(ctorFie
     function cspec(xs: string[], r: string | undefined) {
       const env = new Map<string, CV>(params.map((sl, i) => [sl.v.name, vOf(xs[i], sl.v.ty)]));
       const ok = params.flatMap((sl, i) => sl.v.ty.k === 'arr' || sl.v.ty.k === 'recs' ? [`${xs[i]}.size ≤ 4294967295`] : sl.v.ty.k === 'int' ? [`${xs[i]}.natAbs ≤ 2^53`] :
-        sl.v.ty.k === 'cls' ? classes.get(sl.v.ty.name)!.fields.flatMap(fl => fl.ty.k === 'arr' ? [`${xs[i]}.${q(fl.name)}.size ≤ 4294967295`] : fl.ty.k === 'int' ? [`${xs[i]}.${q(fl.name)}.natAbs ≤ 2^53`] : []) : []);
+        sl.v.ty.k === 'cls' ? classes.get(sl.v.ty.name)!.fields.flatMap(fl => fl.ty.k === 'arr' || fl.ty.k === 'nest' ? [`${xs[i]}.${q(fl.name)}.size ≤ 4294967295`] : fl.ty.k === 'int' ? [`${xs[i]}.${q(fl.name)}.natAbs ≤ 2^53`] : []) : []);
       // Instances other than the receiver satisfy their class invariants, as the arrays' bounds hold.
       const instances = params.filter(sl => sl.v.name !== 'this' && sl.v.ty.k === 'cls' && classes.get(sl.v.ty.name)!.invariant.length);
       for (const sl of instances) ok.push(`${q((sl.v.ty as { name: string }).name)}.Inv ${xs[params.indexOf(sl)]}`);
@@ -3825,10 +3928,17 @@ ${cases.join('\n')}`));
         const exit = l.kind === 'while' ? `SM.LoopExit ${L}.cond ${body} ${I} (${loopTerm})` : `SM.LoopExit ${L}.cond ${body} ${I} (${loopTerm})`;
         out.push(at(l.node, `ts_theorem ${L}.exit ${pos} [${L}.preserved] ${binders} :\n  ∀ s₀ s, ${L}.frame ${xs.join(' ')} s₀ s ∧ ${inv(l, 's₀')}s → ${exit} := by\n  exact fun s₀ => SM.${l.kind === 'while' ? 'whileLoop_inv' : 'forLoop_inv'} (fun s h => ${L}.preserved ${hypArgs} s₀ s h.1 h.2)`));
       }
-      // Calls of functions with contracts.
+      // Calls of functions with contracts. A call in a loop without invariant tags has no
+      // obligation: proofs that run such a loop establish the callee's preconditions themselves.
       const counts = new Map<string, number>();
+      const inUntaggedLoop = (node: ts.Node) => {
+        for (let n = node.parent; n && n !== p.f; n = n.parent) {
+          if ((ts.isWhileStatement(n) || ts.isForStatement(n) || ts.isForOfStatement(n)) && !ci.loops.some(l => l.node === n)) return true;
+        }
+        return false;
+      };
       for (const cs of ci.callSites) {
-        if (!contractNames.has(cs.g) || specFnNames.has(cs.g) || !specAt(parts.find(x => x.name === cs.g) ?? partOf.get(cs.g)!, cs.args, 'r').req.length) continue;
+        if (!contractNames.has(cs.g) || specFnNames.has(cs.g) || inUntaggedLoop(cs.node) || !specAt(parts.find(x => x.name === cs.g) ?? partOf.get(cs.g)!, cs.args, 'r').req.length) continue;
         const k = (counts.get(cs.g) ?? 0) + 1;
         counts.set(cs.g, k);
         const ctx = context(cs.node);

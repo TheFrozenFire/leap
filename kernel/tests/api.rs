@@ -45,6 +45,7 @@ fn typed_declarations_extend_a_trusted_base_with_public_api_only() {
     assert_eq!(dependency, name);
     let copy = loaded.env.str_name(0, "CopyAlias");
     let value = loaded.t.constant(dependency, &[]);
+    let checkpoint = loaded.checkpoint().unwrap();
     loaded
         .declare(Declaration::Definition {
             signature: Signature {
@@ -57,12 +58,21 @@ fn typed_declarations_extend_a_trusted_base_with_public_api_only() {
             safety: Safety::Safe,
         })
         .unwrap();
-    loaded.flush().unwrap();
+    loaded.commit_checkpoint(&checkpoint).unwrap();
     assert!(matches!(
         loaded.env.get(copy).unwrap().kind,
         Kind::Definition { .. }
     ));
     assert_eq!(loaded.count, 2);
+    let prefix = loaded.t.checkpoint();
+    let checkpoint = loaded.checkpoint().unwrap();
+    loaded.env.str_name(copy, "speculative");
+    loaded.t.app(value, value);
+    loaded.rollback(checkpoint).unwrap();
+    assert_eq!(loaded.t.checkpoint(), prefix);
+    assert_eq!(loaded.env.str_name(0, "CopyAlias"), copy);
+    assert_eq!(loaded.t.constant(dependency, &[]), value);
+    assert!(loaded.env.get(copy).is_ok());
 }
 
 #[test]

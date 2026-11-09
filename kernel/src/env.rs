@@ -70,6 +70,28 @@ pub struct Environment {
     pub(crate) name_intern: Map<NameKey, Name>,
 }
 impl Environment {
+    pub(crate) fn begin_transaction(&mut self) -> crate::check::Result<usize> {
+        if Arc::strong_count(&self.decls) != 1 || Arc::strong_count(&self.name_map) != 1 {
+            return Err("checkpoint requires exclusive environment maps".into());
+        }
+        assert!(self.names.freeze() && self.name_keys.freeze(), "cannot freeze names");
+        Arc::get_mut(&mut self.decls).unwrap().begin();
+        Arc::get_mut(&mut self.name_map).unwrap().begin();
+        self.name_intern.begin();
+        Ok(self.names.len())
+    }
+    pub(crate) fn commit_transaction(&mut self) {
+        Arc::get_mut(&mut self.decls).expect("shared transaction environment").commit();
+        Arc::get_mut(&mut self.name_map).expect("shared transaction names").commit();
+        self.name_intern.commit();
+    }
+    pub(crate) fn rollback_transaction(&mut self, names: usize) {
+        Arc::get_mut(&mut self.decls).expect("shared transaction environment").rollback();
+        Arc::get_mut(&mut self.name_map).expect("shared transaction names").rollback();
+        self.name_intern.rollback();
+        assert!(self.names.freeze() && self.name_keys.freeze(), "cannot freeze names");
+        assert!(self.names.truncate(names) && self.name_keys.truncate(names), "cannot rewind names");
+    }
     pub fn new() -> Self {
         let mut e = Self::default();
         e.names.push(Arc::from(""));
@@ -122,7 +144,7 @@ impl Environment {
             crate::storage::Entry::Occupied(found) => return found,
             crate::storage::Entry::Vacant(entry) => entry,
         };
-        let key = entry.key().clone();
+        let (key, entry) = entry.with_key();
         let (pre, part) = match &key {
             NameKey::Root => return 0,
             NameKey::Str(pre, part) => (

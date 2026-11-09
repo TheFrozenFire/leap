@@ -204,15 +204,26 @@ axiom ingest.lines
   Std.Usize error_ast.Error)) :
   T0 → T1 → Result (core.result.Result Unit error_ast.Error)
 
-/-- [leap_kernel::ingest::lines::<_, leap_kernel::parse::{leap_kernel::parse::Input}::read::{closure}<_, _, _, _>>]:
-    Source: 'src/ingest.rs', lines 364:0-398:1
+/-- [leap_kernel::ingest::lines::<_, leap_kernel::parse::{leap_kernel::parse::Input}::read_inner::{closure}<_, _, _, _>>]:
+    Source: 'src/ingest.rs', lines 363:0-397:1
     Visibility: public -/
-axiom ingest.linesT0readclosure
+axiom ingest.linesT0read_innerclosure
   {T0 : Type _} (allocioreadReadInst : alloc.io.read.Read T0)
   (allocioreadReadInst1 : alloc.io.read.Read T0) :
-  T0 → parse.Input.read.closure T0 → Result ((core.result.Result Unit
-    error_ast.Error) × (parse.Input.read.closure T0) ×
-    (parse.Input.read.closure T0) × (parse.Input.read.closure T0))
+  T0 → parse.Input.read_inner.closure T0 → Result ((core.result.Result Unit
+    error_ast.Error) × (parse.Input.read_inner.closure T0) ×
+    (parse.Input.read_inner.closure T0) × (parse.Input.read_inner.closure T0))
+
+/-- [leap_kernel::ingest::lines::<_, leap_kernel::parse::trusted::{leap_kernel::parse::Input}::read_trusted_inner::{closure}<_, _, _>>]:
+    Source: 'src/ingest.rs', lines 363:0-397:1
+    Visibility: public -/
+axiom ingest.linesT0read_trusted_innerclosure
+  {T0 : Type _} (allocioreadReadInst : alloc.io.read.Read T0)
+  (allocioreadReadInst1 : alloc.io.read.Read T0) :
+  T0 → parse.trusted.Input.read_trusted_inner.closure T0 → Result
+    ((core.result.Result Unit error_ast.Error) ×
+    (parse.trusted.Input.read_trusted_inner.closure T0) ×
+    (parse.trusted.Input.read_trusted_inner.closure T0))
 
 /-- [leap_kernel::main]:
     Source: 'src/main.rs', lines 49:0-96:1 -/
@@ -224,3 +235,22 @@ axiom parse.Input.submit
   :
   parse.Input → Result ((core.result.Result Unit error_ast.Error) ×
     parse.Input)
+
+/-- Packed-page lookup returns the fixed sequence's indexed value. Its result
+does not depend on which pages have been initialized. Out-of-range lookup
+panics. The Rust image/decoder/cache implementation must refine this model. -/
+@[rust_fun "leap_kernel::storage::packed::{leap_kernel::storage::packed::Pages<@T>}::get"]
+def Kernel.storage.packed.Pages.get {T : Type _}
+    (pages : Kernel.storage.packed.Pages T) (i : Std.Usize) : Result T :=
+  match (show List T from pages)[i.val]? with
+  | some value => ok value
+  | none => fail .panic
+
+/-- Whole-map enumeration belongs to trusted snapshot production. It returns
+all visible entries, with local values shadowing base values and removed keys
+absent. No declaration-checking function calls this operation. -/
+@[rust_fun "leap_kernel::storage::producer::{leap_kernel::storage::Map<@K, @V>}::iter"]
+axiom Kernel.storage.producer.Map.iter
+    {K : Type _} {V : Type _} (hashInst : core.hash.Hash K)
+    (eqInst : core.cmp.Eq K) (stableHashInst : storage.StableHash K) :
+    storage.Map K V → Result (alloc.vec.into_iter.IntoIter (K × V))

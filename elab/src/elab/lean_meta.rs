@@ -670,7 +670,13 @@ impl<C: Core> Elab<C> {
         meta.rt.host.elab = self as *mut Elab<C>;
         let ms = meta.imported(Table::Macros, &kind);
         let es = meta.imported(Table::Commands, &kind);
-        let out = if ms.is_empty() && es.is_empty() { None } else { Some(self.lean_meta_command_go(meta, &kind, stx, &ms, &es)) };
+        let out = if ms.is_empty() && es.is_empty() {
+            None
+        } else if let Some(e) = &meta.rt.host.exts.module_error {
+            Some(err(e.clone()))
+        } else {
+            Some(self.lean_meta_command_go(meta, &kind, stx, &ms, &es))
+        };
         meta.rt.host.elab = saved;
         out
     }
@@ -715,6 +721,9 @@ impl<C: Core> Elab<C> {
     /// unsupported, `None` when no macro applies, the error a macro throws otherwise.
     pub(super) fn lean_meta_expand_macro(&mut self, stx: &Stx) -> Option<Result<Stx, String>> {
         let meta = Meta::<C>::get()?;
+        if let Some(e) = &meta.rt.host.exts.module_error {
+            return Some(Err(e.clone()));
+        }
         let saved = meta.rt.host.elab;
         meta.rt.host.elab = self as *mut Elab<C>;
         let lstx = syntax::to_lean(&mut meta.rt.host, stx);
@@ -733,6 +742,9 @@ impl<C: Core> Elab<C> {
 
     pub(super) fn lean_meta_tactic(&mut self, stx: &Stx, goals: &mut Goals) -> Option<R<()>> {
         let meta = Meta::<C>::get()?;
+        if let Some(e) = &meta.rt.host.exts.module_error {
+            return Some(err(e.clone()));
+        }
         let kind = self.m.st_ref().names.display(stx.kind());
         if kind == "choice" {
             // Lean's `evalChoice`: the first alternative that does not reject its syntax as unsupported.
