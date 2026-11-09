@@ -65,6 +65,7 @@ import Proof.Inductive.ConstructorExtraction
 import Proof.Inductive.ConstructorFieldArity
 import Proof.Inductive.ConstructorFieldBounds
 import Proof.Inductive.ConstructorGenerationTransport
+import Proof.Inductive.ConstructorInstallation
 import Proof.Inductive.ConstructorMutations
 import Proof.Inductive.ConstructorOrder
 import Proof.Inductive.ConstructorPackageMetadata
@@ -100,6 +101,7 @@ import Proof.Inductive.Expansion
 import Proof.Inductive.ExportLevel
 import Proof.Inductive.ExportLevelInvariant
 import Proof.Inductive.FormerInstallation
+import Proof.Inductive.GenerateConstructorState
 import Proof.Inductive.GenerateInstallation
 import Proof.Inductive.GenerateNestedInstallation
 import Proof.Inductive.GeneratedBodyTyping

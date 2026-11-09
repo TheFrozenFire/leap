@@ -8,6 +8,7 @@ import Proof.Inductive.ComputationIssuance
 import Proof.Inductive.ProvisionalUniverseSupport
 import Proof.Nbe.CoreSpec
 import Proof.Inductive.InstallerEntryInitialization
+import Proof.Inductive.GenerateConstructorState
 
 open Aeneas Aeneas.Std Result Kernel.Proof.Spec
 
@@ -356,6 +357,7 @@ theorem add_worldMatches_and_core
     {before after value source target sourceNames names sourceStore sourceParams sourceChecker targetEngine G frame}
     (accepted : inductive.add before value = ok (.Ok (), after))
     (initialMatching : WorldMatches source sourceNames sourceChecker.en)
+    (entryConstructorClosure : Needs.InstallerEntryConstructorClosure before.env)
     (sourceCreated : check.Checker.new before.t before.env sourceStore sourceParams = ok sourceChecker)
     (finalInvariant : Inv target G frame names targetEngine)
     (finalSnapshot : targetEngine.t = after.t ∧ targetEngine.env = after.env)

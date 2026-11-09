@@ -4,7 +4,7 @@ import Proof.Inductive.CheckedConstructorLists
 import Proof.Inductive.DeclareConstructors
 import Proof.Inductive.ExecutableCertificates
 
-open Aeneas Aeneas.Std Result Kernel.Proof.Spec
+open Aeneas Aeneas.Std Result Kernel.Proof.Spec Proof.Fixpoint
 
 namespace Kernel.Proof.Inductive
 open Nbe
@@ -62,6 +62,109 @@ theorem Insertions.displayNames {before after ds} (trace : Insertions before aft
   | nil => rfl
   | cons call _ ih => exact ih.trans (environment_insert_spec call).2.2.2
 
+/-- Declaration insertion leaves the canonical known-name lookup unchanged. -/
+theorem environment_insert_known {before after declaration}
+    (run : env.Environment.insert before declaration = ok (.Ok (), after)) :
+    nbe.Known.new after = nbe.Known.new before := by
+  unfold env.Environment.insert at run
+  repeat' dependency_step run
+  all_goals cases Result.ok_injective run <;> rfl
+
+/-- A declaration-only insertion trace retains the canonical known-name table. -/
+theorem Insertions.known {before after declarations} (trace : Insertions before after declarations) :
+    nbe.Known.new after = nbe.Known.new before := by
+  induction trace with
+  | nil => rfl
+  | cons call _ ih => exact ih.trans (environment_insert_known call)
+
+/-- An executed insertion trace and its constructed installer image determine
+the extended checker world. New constructors provide their checked field bound
+and their known-name equalities; all other structural fields are retained. -/
+theorem Insertions.declaration_world
+    {W names engine environment declarations image}
+    (matching : StructuralWorldMatches W names engine)
+    (trace : Insertions engine.env environment declarations)
+    (installed : InstallerInvariant engine.t environment image)
+    (fields : ∀ raw ∈ declarations, ∀ parent params count,
+      raw.kind = .Constructor parent params count → count.val ≤ U32.max)
+    (natNames : ∀ raw ∈ declarations, ∀ parent params count,
+      raw.kind = .Constructor parent params count →
+      (CNameReads environment raw.name ConLeche.natZeroName → W.known.nat_zero = some raw.name) ∧
+      (CNameReads environment raw.name ConLeche.natSuccName → W.known.nat_succ = some raw.name)) :
+    ∃ target, WorldExtends W target ∧
+      target.node = W.node ∧ target.level = W.level ∧ target.terms = W.terms ∧
+      StructuralWorldMatches target names {engine with env := environment} := by
+  let target : World := {W with
+    decl := environmentDeclarations environment
+    environment := environment
+    authorized := fun handle => W.authorized handle ∨ native.authorized engine.t environment handle = ok true}
+  have growth := (trace.extension engine.t).toReadingExtends
+  have oldBinding : ∀ handle info, W.decl handle = some info → target.decl handle = some info := by
+    intro handle info found
+    obtain ⟨raw, lookup, reading⟩ := matching.declLookup found
+    exact environmentDeclarations_present (trace.retains _ _ lookup) (reading.mono growth)
+  refine ⟨target, ⟨fun _ _ h => h, fun _ _ h => h, oldBinding, rfl, rfl, fun _ h => .inl h⟩,
+    rfl, rfl, rfl, ?_⟩
+  refine ⟨matching.nameKeys.trans trace.nameKeys.symm, ?_, matching.levels, ?_, ⟨image, installed⟩,
+    matching.known, ?_, fun _ h => .inr h, ?_, ?_, matching.storage, rfl, ?_⟩
+  · intro view handle node viewed stored
+    cases Result.ok_injective viewed
+    exact matching.terms _ handle node rfl stored
+  · intro handle
+    cases present : environment.decls.contents.lookup handle with
+    | none =>
+      have missing : lookupDecl environment handle = ok none := by rw [lookupDecl_eq, present]
+      exact .inr ⟨missing, environmentDeclarations_missing missing⟩
+    | some raw =>
+      have lookup : lookupDecl environment handle = ok (some raw) := by rw [lookupDecl_eq, present]
+      obtain ⟨ci, read⟩ := environment_read_lookup installed.reading lookup
+      obtain ⟨info, infoRead⟩ := declaration_readable_info read
+      exact .inl ⟨raw, info, lookup, environmentDeclarations_present lookup infoRead, infoRead⟩
+  · intro handle text stored
+    exact matching.natOp handle text (by simpa only [trace.displayNames] using stored)
+  · simpa only [LevelsComplete, trace.nameKeys] using matching.levelsComplete
+  · intro handle info parent np nf found kind
+    obtain ⟨raw, lookup, reading⟩ := environmentDeclarations_read found
+    have rawKind := reading.kind.symm.trans kind
+    have available : (target.decl handle).isSome := by simp [found]
+    rcases trace.coverage handle raw lookup with old | ⟨member, key⟩
+    · obtain ⟨original, declared, read⟩ := matching.declaration_of_lookup
+        (by simpa only [matching.environment] using old)
+      rw [← matching.environment] at read
+      have same := (read.mono growth).functional reading
+      subst original
+      obtain ⟨zero, succ⟩ := matching.natConstructors _ _ _ _ _ declared kind
+      exact ⟨fun named => ⟨(zero (by simpa only [CNameReads, trace.nameKeys] using named)).1, available⟩,
+        fun named => ⟨(succ (by simpa only [CNameReads, trace.nameKeys] using named)).1, available⟩⟩
+    · obtain ⟨zero, succ⟩ := natNames raw member parent np nf rawKind
+      exact ⟨fun named => ⟨by simpa only [key] using zero (by simpa only [key] using named), available⟩,
+        fun named => ⟨by simpa only [key] using succ (by simpa only [key] using named), available⟩⟩
+  · intro handle raw lookup parent np nf kind
+    rcases trace.coverage handle raw lookup with old | ⟨member, _⟩
+    · exact matching.constructorFields handle raw old parent np nf kind
+    · exact fields raw member parent np nf kind
+
+/-- The new installer image propagates the full checker state and saved local
+telescope across an actual declaration-only insertion checkpoint. -/
+theorem Insertions.declaration_state
+    {names before environment declarations image}
+    (state : ConstructorState names before)
+    (trace : Insertions before.en.env environment declarations)
+    (installed : InstallerInvariant before.en.t environment image)
+    (fields : ∀ raw ∈ declarations, ∀ parent params count,
+      raw.kind = .Constructor parent params count → count.val ≤ U32.max)
+    (natNames : ∀ raw ∈ declarations, ∀ parent params count,
+      raw.kind = .Constructor parent params count →
+      (CNameReads environment raw.name ConLeche.natZeroName → state.world.known.nat_zero = some raw.name) ∧
+      (CNameReads environment raw.name ConLeche.natSuccName → state.world.known.nat_succ = some raw.name)) :
+    ∃ result : ConstructorState names {en := {before.en with env := environment}},
+      WorldExtends state.world result.world ∧ result.world.node = state.world.node ∧
+      result.context = state.context ∧ result.ghost = state.ghost ∧ result.frame = state.frame := by
+  obtain ⟨world, extension, nodes, _, _, matching⟩ :=
+    trace.declaration_world state.invariant.world installed fields natNames
+  exact ⟨state.withEnvironment extension nodes trace.nameKeys matching,
+    extension, nodes, rfl, rfl, rfl⟩
+
 /-- A type-former-only installation constructs its extended logical world and
 structural matching, without assuming a matching target world. -/
 theorem Insertions.former_world
@@ -79,61 +182,15 @@ theorem Insertions.former_world
       StructuralWorldMatches target names {engine with env := environment} := by
   obtain ⟨sourceImage, installed⟩ := matching.installer
   obtain ⟨image, invariant⟩ := trace.former_installer installed readings formers pending
-  let target : World := {W with
-    decl := environmentDeclarations environment
-    environment := environment
-    authorized := fun handle => W.authorized handle ∨ native.authorized engine.t environment handle = ok true}
-  have oldBinding : ∀ handle info, W.decl handle = some info → target.decl handle = some info := by
-    intro handle info found
-    obtain ⟨raw, lookup, reading⟩ := matching.declLookup found
-    exact environmentDeclarations_present (trace.retains _ _ lookup)
-      (reading.mono (trace.extension engine.t).toReadingExtends)
-  have oldConstructor : ∀ handle raw parent np nf,
-      lookupDecl environment handle = ok (some raw) → raw.kind = .Constructor parent np nf →
-      lookupDecl engine.env handle = ok (some raw) := by
-    intro handle raw parent np nf found kind
-    rcases trace.coverage handle raw found with old | ⟨member, _⟩
-    · exact old
-    · obtain ⟨_, _, _, _, _, former⟩ := formers raw member
-      rw [former] at kind
-      cases kind
-  refine ⟨target, ⟨fun _ _ h => h, fun _ _ h => h, oldBinding, rfl, rfl, fun _ h => .inl h⟩,
-    rfl, rfl, rfl, ?_⟩
-  refine ⟨matching.nameKeys.trans trace.nameKeys.symm, ?_, matching.levels, ?_, ⟨image, invariant⟩,
-    matching.known, ?_, fun _ h => .inr h, ?_, ?_, matching.storage, rfl, ?_⟩
-  · intro view handle node viewed stored
-    cases Result.ok_injective viewed
-    exact matching.terms _ handle node rfl stored
-  · intro handle
-    cases present : environment.decls.contents.lookup handle with
-    | none =>
-      have missing : lookupDecl environment handle = ok none := by rw [lookupDecl_eq, present]
-      exact .inr ⟨missing, environmentDeclarations_missing missing⟩
-    | some raw =>
-      have lookup : lookupDecl environment handle = ok (some raw) := by rw [lookupDecl_eq, present]
-      obtain ⟨ci, read⟩ := environment_read_lookup invariant.reading lookup
-      obtain ⟨info, infoRead⟩ := declaration_readable_info read
-      exact .inl ⟨raw, info, lookup, environmentDeclarations_present lookup infoRead, infoRead⟩
-  · intro handle text stored
-    exact matching.natOp handle text (by simpa only [trace.displayNames] using stored)
-  · simpa only [LevelsComplete, trace.nameKeys] using matching.levelsComplete
-  · intro handle info parent np nf found kind
-    obtain ⟨raw, lookup, reading⟩ := environmentDeclarations_read found
-    have rawKind := reading.kind.symm.trans kind
-    have old := oldConstructor _ _ _ _ _ lookup rawKind
-    obtain ⟨original, declared, read⟩ := matching.declaration_of_lookup
-      (by simpa only [matching.environment] using old)
-    rw [← matching.environment] at read
-    have same := (read.mono (trace.extension engine.t).toReadingExtends).functional reading
-    subst original
-    obtain ⟨zero, succ⟩ := matching.natConstructors _ _ _ _ _ declared kind
-    refine ⟨?_, ?_⟩
-    · intro named
-      exact ⟨(zero (by simpa only [CNameReads, trace.nameKeys] using named)).1, by simp [found]⟩
-    · intro named
-      exact ⟨(succ (by simpa only [CNameReads, trace.nameKeys] using named)).1, by simp [found]⟩
-  · intro handle raw lookup parent np nf kind
-    exact matching.constructorFields handle raw (oldConstructor _ _ _ _ _ lookup kind) parent np nf kind
+  apply trace.declaration_world matching invariant
+  · intro raw member parent params count kind
+    obtain ⟨_, _, _, _, _, former⟩ := formers raw member
+    rw [former] at kind
+    cases kind
+  · intro raw member parent params count kind
+    obtain ⟨_, _, _, _, _, former⟩ := formers raw member
+    rw [former] at kind
+    cases kind
 
 /-- Executed type-former insertion propagates the complete checker invariant
 and readable saved telescope into its constructed declaration world. -/
