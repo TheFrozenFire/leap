@@ -153,6 +153,7 @@ dependencies = [
  "hashbrown 0.15.5",
  "im",
  "lean-rt",
+ "leap-kernel",
  "libc",
  "memmap2",
  "mimalloc",
@@ -162,6 +163,20 @@ dependencies = [
  "rustc-hash",
  "serde",
  "serde_json",
+ "smallvec",
+]
+
+[[package]]
+name = "leap-kernel"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "memchr",
+ "mimalloc",
+ "num-bigint",
+ "num-integer",
+ "num-traits",
+ "rustc-hash",
  "smallvec",
 ]
 
