@@ -1313,13 +1313,16 @@ fn verify_rec(input: &mut Input, actual: &Rec, generated: &[Decl], names: &[Name
     }
     // The supplied terms are compared after renaming the record's own
     // universe parameters to the generated ones, so they may mention no other.
+    // Under the generated names the renaming is the identity, and a term that
+    // is not the generated one is checked under exactly those parameters.
     let Kind::Recursor { rules, .. } = &actual.d.kind else {
         unreachable!()
     };
-    if !params_within(&input.t, actual.d.ty, &actual.d.params)
-        || rules
-            .iter()
-            .any(|r| !params_within(&input.t, r.rhs, &actual.d.params))
+    if actual.d.params != expected.params
+        && (!params_within(&input.t, actual.d.ty, &actual.d.params)
+            || rules
+                .iter()
+                .any(|r| !params_within(&input.t, r.rhs, &actual.d.params)))
     {
         return Err("recursor mentions an undeclared universe parameter".into());
     }
@@ -2188,5 +2191,12 @@ mod tests {
         let swapped =
             UNIVERSE_CAPTURE.replace(r#""levelParams": [900, 901]"#, r#""levelParams": [14, 2]"#);
         rejected(&swapped, "recursor type mismatch");
+        // Under the generated names, a term mentioning another parameter is
+        // not the generated one and is checked under those names.
+        let stray = own.replace(
+            r#"{"il":1,"param":2}"#,
+            concat!(r#"{"in":902,"str":{"pre":0,"str":"x"}}"#, "\n", r#"{"il":1,"param":902}"#),
+        );
+        rejected(&stray, "undeclared universe parameter");
     }
 }
