@@ -6,6 +6,7 @@
 pub mod check;
 pub mod cmd;
 pub mod descr;
+pub mod elab_host;
 pub mod notation;
 pub mod quot;
 pub mod rules;
@@ -66,6 +67,8 @@ pub struct Out {
     pub missing: Vec<String>,
     /// The macros the command declares, `@[macro kind] decl`, with how they are in force.
     pub macros: Vec<(Name, Name, Kind)>,
+    /// The unexpanders the command declares, `@[app_unexpander c] decl` as `(c, decl)`, with how they are in force.
+    pub unexpanders: Vec<(Name, Name, Kind)>,
 }
 
 impl Out {

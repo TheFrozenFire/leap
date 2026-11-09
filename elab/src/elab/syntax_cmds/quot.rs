@@ -49,7 +49,7 @@ impl<H: Host> Q<'_, H> {
         self.node("null", args)
     }
     /// `mkCIdent c`: an identifier that refers to the constant `c` whatever is in scope.
-    fn cid(&mut self, c: &str) -> Syntax {
+    pub(super) fn cid(&mut self, c: &str) -> Syntax {
         let n = self.n(c);
         Syntax(Rc::new(Node::Ident(n, vec![Pre::Decl(n, Vec::new())])))
     }
@@ -57,18 +57,18 @@ impl<H: Host> Q<'_, H> {
     fn fresh(&mut self, base: &str) -> Name {
         self.h.fresh_name(base)
     }
-    fn app(&mut self, f: Syntax, args: Vec<Syntax>) -> Syntax {
+    pub(super) fn app(&mut self, f: Syntax, args: Vec<Syntax>) -> Syntax {
         if args.is_empty() {
             return f;
         }
         let a = self.null(args);
         self.node("Lean.Parser.Term.app", vec![f, a])
     }
-    fn capp(&mut self, c: &str, args: Vec<Syntax>) -> Syntax {
+    pub(super) fn capp(&mut self, c: &str, args: Vec<Syntax>) -> Syntax {
         let f = self.cid(c);
         self.app(f, args)
     }
-    fn explicit(&mut self, c: &str) -> Syntax {
+    pub(super) fn explicit(&mut self, c: &str) -> Syntax {
         let i = self.cid(c);
         self.node("Lean.Parser.Term.explicit", vec![Syntax::atom("@"), i])
     }
@@ -104,7 +104,7 @@ impl<H: Host> Q<'_, H> {
     fn q_bool(&mut self, b: bool) -> Syntax {
         self.cid(if b { "Bool.true" } else { "Bool.false" })
     }
-    fn q_name(&mut self, n: Name) -> Syntax {
+    pub(super) fn q_name(&mut self, n: Name) -> Syntax {
         let names = &self.h.st_ref().names;
         let parts = names.parts(n);
         let escaped: Option<Vec<String>> = if parts.is_empty() {
@@ -423,7 +423,7 @@ impl<H: Host> Q<'_, H> {
                                     let sep = suffix.strip_suffix('*').unwrap_or(&suffix).to_string();
                                     let ks = self.q_names(&ks);
                                     let sep = self.str_lit(&sep);
-                                    let f = self.explicit("Lean.TSepArray.elemsAndSeps");
+                                    let f = self.explicit("Lean.Syntax.TSepArray.elemsAndSeps");
                                     self.app(f, vec![ks, sep, val])
                                 }
                                 other => return Err(format!("antiquotation suffix splice `{other}`")),
@@ -738,7 +738,7 @@ impl<H: Host> Q<'_, H> {
                         self.app(mk, vec![ks, args])
                     }
                     _ => {
-                        let mk = self.explicit("Lean.TSepArray.mk");
+                        let mk = self.explicit("Lean.Syntax.TSepArray.mk");
                         let sep = self.str_lit(sep);
                         let args = self.capp("Lean.Syntax.getArgs", vec![d]);
                         self.app(mk, vec![ks, sep, args])

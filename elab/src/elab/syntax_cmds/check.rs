@@ -109,8 +109,7 @@ impl Host for Checker<'_> {
         }
     }
     fn expand_macro(&mut self, stx: &Stx) -> Option<R<Stx>> {
-        let k = stx.node_kind().map(|k| self.e.m.st.names.display(k)).unwrap_or_default();
-        Some(Err(format!("macro expansion of {k} through the meta layer")))
+        self.e.lean_meta_expand_macro(&stx.to_syntax()).map(|r| r.map(|x| Stx::of_syntax(&x)))
     }
     fn alias(&self, n: Name) -> Option<AliasInfo> {
         self.aliases.get(&n).copied()
@@ -164,7 +163,9 @@ fn same(e: &Elab<crate::meta::Meta>, ours: &Const) -> Result<(), String> {
     match (&stock.kind, &ours.kind) {
         (crate::env::Kind::Def { value: a, hints: ha }, crate::env::Kind::Def { value: b, hints: hb }) => {
             if !alpha_eq(&e.m.st, *a, *b, &mut FxHashSet::default()) {
-                return Err("value".into());
+                let (x, y) = first_diff(&e.m.st, *a, *b);
+                let show = |t| crate::pp::pp(&e.m, t, 6).chars().take(300).collect::<String>();
+                return Err(format!("value: ours {} for stock {}", show(y), show(x)));
             }
             if ha != hb {
                 return Err(format!("hints {hb:?} for {ha:?}"));
@@ -183,11 +184,29 @@ fn alpha_eq(st: &crate::env::Store, a: crate::expr::Expr, b: crate::expr::Expr, 
     match (st.get(a), st.get(b)) {
         (E::App(f, x), E::App(g, y)) => alpha_eq(st, f, g, seen) && alpha_eq(st, x, y, seen),
         (E::Lam(_, bi, t, x), E::Lam(_, bj, u, y)) | (E::Pi(_, bi, t, x), E::Pi(_, bj, u, y)) => bi == bj && alpha_eq(st, t, u, seen) && alpha_eq(st, x, y, seen),
-        (E::Let(_, t, v, x, nd), E::Let(_, u, w, y, ne)) => nd == ne && alpha_eq(st, t, u, seen) && alpha_eq(st, v, w, seen) && alpha_eq(st, x, y, seen),
+        // Stock's export writes every `let` as dependent, so the flag is not compared.
+        (E::Let(_, t, v, x, _), E::Let(_, u, w, y, _)) => alpha_eq(st, t, u, seen) && alpha_eq(st, v, w, seen) && alpha_eq(st, x, y, seen),
         (E::Proj(s1, i, x), E::Proj(s2, j, y)) => s1 == s2 && i == j && alpha_eq(st, x, y, seen),
         (E::MData(_, x), y) => alpha_eq(st, x, b, seen) || matches!(y, E::MData(..)),
         (_, E::MData(_, y)) => alpha_eq(st, a, y, seen),
         _ => false,
+    }
+}
+
+/// The first subterms where two terms differ beyond binder names (stock's first).
+fn first_diff(st: &crate::env::Store, a: crate::expr::Expr, b: crate::expr::Expr) -> (crate::expr::Expr, crate::expr::Expr) {
+    let eq = |x, y| alpha_eq(st, x, y, &mut FxHashSet::default());
+    match (st.get(a), st.get(b)) {
+        (E::App(f, x), E::App(g, y)) => {
+            if !eq(f, g) { first_diff(st, f, g) } else if !eq(x, y) { first_diff(st, x, y) } else { (a, b) }
+        }
+        (E::Lam(_, _, t, x), E::Lam(_, _, u, y)) | (E::Pi(_, _, t, x), E::Pi(_, _, u, y)) => {
+            if !eq(t, u) { first_diff(st, t, u) } else if !eq(x, y) { first_diff(st, x, y) } else { (a, b) }
+        }
+        (E::Let(_, t, v, x, _), E::Let(_, u, w, y, _)) => {
+            if !eq(t, u) { first_diff(st, t, u) } else if !eq(v, w) { first_diff(st, v, w) } else if !eq(x, y) { first_diff(st, x, y) } else { (a, b) }
+        }
+        _ => (a, b),
     }
 }
 
@@ -227,6 +246,7 @@ pub fn main(args: &[String]) {
         let (Some(p), Some(root), Some(snap)) = (it.next(), it.next(), it.next()) else { continue };
         let dir = format!("{stock_dir}/{p}");
         let mut m = crate::load(snap);
+        m.modules = Some(crate::modules::Modules::load(std::path::Path::new(snap), &mut m.st.names, &m.env));
         let export = Export::load(&format!("{dir}/export.jsonl"), &mut m.st.names);
         let mut ps = {
             let mut src = Src { names: &mut m.st.names, ex: &m.st.ex, env: &m.env };
@@ -276,9 +296,14 @@ pub fn main(args: &[String]) {
 fn check_file(e: &mut Elab<crate::meta::Meta>, ps: &mut Parsers, export: &Export, namespaces: &FxHashSet<Name>, module: &str, lo: usize, hi: usize, text: &str, lines: &[Value], rel: &str, st: &mut Stats) {
     st.files += 1;
     e.module = e.m.st.names.of(module);
+    // The environment and the meta layer's entries as the module sees them.
+    e.m.enter_module(e.module);
+    let view = e.m.module_view();
+    crate::elab::lean_meta::enter_module(e, &view);
     let hidden = module_consts(e, lo, hi);
     let mut made: FxHashMap<Name, Const> = FxHashMap::default();
     let mut kinds: FxHashSet<Name> = FxHashSet::default();
+    let mut registered: Vec<Name> = Vec::new();
     let mut ns = NsTrack::new(namespaces);
     let mut fe = None;
     for (idx, v) in lines.iter().enumerate() {
@@ -303,6 +328,12 @@ fn check_file(e: &mut Elab<crate::meta::Meta>, ps: &mut Parsers, export: &Export
             continue;
         }
         ns.update(&mut e.m.st.names, &got);
+        // Lean's `addScope` registers the namespace a `namespace` or `section` command opens (the current one
+        // for a section), the anonymous one included.
+        let k = got.node_kind().map(|k| e.m.st.names.display(k)).unwrap_or_default();
+        if matches!(k.as_str(), "Lean.Parser.Command.section" | "Lean.Parser.Command.noncomputableSection" | "Lean.Parser.Command.namespace") && e.m.info.namespaces.insert(ns.cur) {
+            registered.push(ns.cur);
+        }
         let want = &v["stx"];
         if stx_json(&e.m.st.names, &got) != *want {
             if let Some(end) = crate::parse::diff::stock_end(want) {
@@ -313,6 +344,7 @@ fn check_file(e: &mut Elab<crate::meta::Meta>, ps: &mut Parsers, export: &Export
         let (got, want) = unwrap_in(e, &got, want);
         if KINDS.contains(&kind_of(&want).as_str()) {
             e.scope.ns = ns.cur;
+            e.scope.opens = ns.opened_names().into_iter().map(|n| crate::elab::OpenDecl::Simple(n, Vec::new())).collect();
             st.commands += 1;
             let mut ck = Checker { e: &mut *e, scope: fe.scope().clone(), aliases: &ps.alias_info, hidden: hidden.clone(), made: std::mem::take(&mut made), src: fe.file.src.clone(), fresh: 0, kinds: std::mem::take(&mut kinds) };
             for n in ck.made.keys().copied().collect::<Vec<_>>() {
@@ -370,6 +402,9 @@ fn check_file(e: &mut Elab<crate::meta::Meta>, ps: &mut Parsers, export: &Export
             let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env };
             apply_stock_state(ps, &mut src, Rc::make_mut(fe.scopes.last_mut().unwrap()), s);
         }
+    }
+    for n in registered {
+        e.m.info.namespaces.remove(&n);
     }
     for n in &hidden {
         if !made.contains_key(n) {

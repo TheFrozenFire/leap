@@ -316,6 +316,24 @@ pub fn quot_kind_of<H: Host>(h: &mut H, id: Name) -> R<Name> {
     })
 }
 
+/// `resolveParserName` as `elabParserName?` takes it: a category, a parser declaration, or an alias with its
+/// node kind.
+pub enum Resolution {
+    Category(Name),
+    Parser(Name),
+    Alias(Option<Name>),
+}
+
+pub fn parser_resolution<H: Host>(h: &mut H, id: Name) -> R<Resolution> {
+    let erased = h.st_ref().names.erase_macro_scopes(id);
+    let mut d = Descr { h, lhs_prec: None };
+    Ok(match d.resolve(id, erased)? {
+        Res::Category => Resolution::Category(erased),
+        Res::Parser(c) | Res::Descr(c) => Resolution::Parser(c),
+        Res::Alias => Resolution::Alias(d.h.alias(erased).and_then(|a| a.kind)),
+    })
+}
+
 enum Res {
     Category,
     Parser(Name),

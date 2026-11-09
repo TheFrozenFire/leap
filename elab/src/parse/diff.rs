@@ -131,6 +131,9 @@ impl<'a> NsTrack<'a> {
     pub(crate) fn new(namespaces: &'a FxHashSet<Name>) -> NsTrack<'a> {
         NsTrack { cur: Name::ANON, opened: Vec::new(), stack: Vec::new(), namespaces }
     }
+    pub(crate) fn opened_names(&self) -> Vec<Name> {
+        self.opened.clone()
+    }
     pub(crate) fn update(&mut self, names: &mut Names, stx: &Stx) {
         let Some(k) = stx.node_kind() else { return };
         let ident = |s: &Stx| if let Stx::Ident(_, _, n) = s { Some(*n) } else { None };

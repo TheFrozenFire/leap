@@ -119,27 +119,34 @@ pub fn macro_rules<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
         }
         k
     };
-    let private = matches!(kind, Kind::Local);
-    let mr = h.st().names.of("macroRules");
-    let name = aux_def_name(h, &[mr, k], private);
-    // `fun $alts:matchAlt* | _ => no_error_if_unused% throw Lean.Macro.Exception.unsupportedSyntax`.
     let mut q = Q { h: &mut *h };
-    let x = q.fresh_pub("x");
     let mut compiled = Vec::new();
     for alt in &alts {
         let pats = super::quot::alt_pats(alt)?.iter().map(|p| q.pat_pub(p)).collect::<R<Vec<_>>>()?;
         let rhs = q.conv(&arg(alt, 3))?;
         compiled.push((pats, rhs));
     }
+    let name = rules(h, kind, k, compiled, out)?;
+    out.decorate(h, name, &arg(stx, 0), &arg(stx, 1));
+    Ok(())
+}
+
+/// `elabMacroRulesAux`: the macro of kind `k` whose alternatives are `alts`,
+/// `fun $alts:matchAlt* | _ => no_error_if_unused% throw Lean.Macro.Exception.unsupportedSyntax`.
+pub fn rules<H: Host>(h: &mut H, kind: Kind, k: Name, mut alts: Vec<(Vec<Pat>, Syntax)>, out: &mut Out) -> R<Name> {
+    let private = matches!(kind, Kind::Local);
+    let mr = h.st().names.of("macroRules");
+    let name = aux_def_name(h, &[mr, k], private);
+    let mut q = Q { h: &mut *h };
+    let x = q.fresh_pub("x");
     let throw = q.throw_unsupported("Lean.Macro.Exception.unsupportedSyntax");
-    compiled.push((vec![Pat::Hole], throw));
-    let body = q.compile(vec![Syntax::ident(x)], compiled)?;
+    alts.push((vec![Pat::Hole], throw));
+    let body = q.compile(vec![Syntax::ident(x)], alts)?;
     let value = q.fun_pub(x, body);
     let c = elab_def(h, name, "Lean.Macro", &value)?;
     out.consts.push(c);
-    out.decorate(h, name, &arg(stx, 0), &arg(stx, 1));
     out.macros.push((k, name, kind));
-    Ok(())
+    Ok(name)
 }
 
 /// A definition of type `ty` whose value is `value` elaborated, as `meta def` adds it.

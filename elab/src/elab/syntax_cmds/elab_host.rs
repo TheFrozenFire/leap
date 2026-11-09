@@ -1,0 +1,164 @@
+//! The syntax commands and quotations inside `elab_command`: the [`Host`] over the elaborator and the parser
+//! state the driver gives it, and a command's [`Out`] turned into the command's effects.
+use super::{Host, Out, R};
+use crate::core::Core;
+use crate::elab::Elab;
+use crate::elab::command::ParserEffect;
+use crate::env::Const;
+use crate::name::Name;
+use crate::parse::engine::Scope;
+use crate::parse::parsers::AliasInfo;
+use crate::parse::stx::Stx;
+use rustc_hash::FxHashMap;
+use std::rc::Rc;
+
+/// What the elaborator sees of the parser while it elaborates a command: the parser state the command was
+/// parsed in, the parser aliases, and the file's text. The driver sets it before each command.
+#[derive(Clone)]
+pub struct ParserView {
+    pub scope: Rc<Scope>,
+    pub aliases: Rc<FxHashMap<Name, AliasInfo>>,
+    pub src: Rc<str>,
+}
+
+struct ElabHost<'a, C: Core> {
+    e: &'a mut Elab<C>,
+    view: ParserView,
+}
+
+/// `base._@.module._hyg.k`, Lean's macro-scoped name.
+fn hygienic(names: &mut crate::name::Names, base: &str, module: Name, k: u64) -> Name {
+    let b = names.str(Name::ANON, base);
+    let at = names.str(b, "_@");
+    let m = names.append(at, module);
+    let hyg = names.str(m, "_hyg");
+    names.num(hyg, k)
+}
+
+impl<C: Core> Host for ElabHost<'_, C> {
+    fn st(&mut self) -> &mut crate::env::Store {
+        self.e.m.st()
+    }
+    fn st_ref(&self) -> &crate::env::Store {
+        self.e.m.st_ref()
+    }
+    fn find(&self, n: Name) -> Option<&Const> {
+        self.e.m.find(n)
+    }
+    fn namespace(&self) -> Name {
+        self.e.scope.ns
+    }
+    fn module(&self) -> Name {
+        self.e.module
+    }
+    fn parser_scope(&self) -> &Scope {
+        &self.view.scope
+    }
+    fn resolve_global(&mut self, id: Name) -> Vec<(Name, Vec<String>)> {
+        let r = self.e.resolve_global(id);
+        r.into_iter().map(|(n, fs)| (n, fs.iter().map(|f| self.e.m.st_ref().names.display(*f)).collect())).collect()
+    }
+    fn resolve_namespace(&mut self, id: Name) -> Vec<Name> {
+        self.e.resolve_namespace(id).unwrap_or_default()
+    }
+    fn section_var(&self, id: Name) -> Option<Name> {
+        self.e.scope.vars.iter().any(|v| v.name == id).then_some(id)
+    }
+    fn source(&self) -> &str {
+        &self.view.src
+    }
+    fn fresh_name(&mut self, base: &str) -> Name {
+        self.e.syntax_fresh += 1;
+        let (m, k) = (self.e.module, self.e.syntax_fresh);
+        hygienic(&mut self.e.m.st().names, base, m, k)
+    }
+    fn quot_var(&mut self, base: &str) -> Name {
+        let m = self.e.module;
+        hygienic(&mut self.e.m.st().names, base, m, 0)
+    }
+    fn is_node_kind(&self, n: Name) -> bool {
+        self.view.scope.kinds.contains(&n)
+    }
+    fn elab_value(&mut self, v: &crate::syntax::Syntax, ty: crate::expr::Expr) -> R<crate::expr::Expr> {
+        self.e.reset();
+        let r = (|| {
+            let x = self.e.elab(v, Some(ty))?;
+            self.e.synthesize_with_defaults()?;
+            Ok(x)
+        })();
+        match r {
+            Ok(x) => Ok(self.e.m.instantiate_mvars(x)),
+            Err(crate::meta::Ex::Error(m)) => Err(format!("elaboration: {m}")),
+            Err(_) => Err("elaboration: postponed or out of fuel".into()),
+        }
+    }
+    fn expand_macro(&mut self, stx: &Stx) -> Option<R<Stx>> {
+        self.e.lean_meta_expand_macro(&stx.to_syntax()).map(|r| r.map(|x| Stx::of_syntax(&x)))
+    }
+    fn alias(&self, n: Name) -> Option<AliasInfo> {
+        self.view.aliases.get(&n).copied()
+    }
+}
+
+impl<C: Core> Elab<C> {
+    /// The parser view the next commands are elaborated with.
+    pub fn set_parser_view(&mut self, v: ParserView) {
+        self.parser_view = Some(v);
+    }
+
+    fn host(&mut self) -> crate::meta::R<ElabHost<'_, C>> {
+        let Some(view) = self.parser_view.clone() else { return crate::meta::err("the parser view is not set (set_parser_view)") };
+        Ok(ElabHost { e: self, view })
+    }
+
+    /// `stx` as the elaborator's tree, its quotations and syntax matches expanded.
+    pub fn command_syntax(&mut self, stx: &Stx) -> crate::meta::R<crate::syntax::Syntax> {
+        let mut h = self.host()?;
+        super::quot::to_syntax(&mut h, stx).map_err(crate::meta::Ex::Error)
+    }
+
+    /// A syntax-extending command, its effects added to the command's; `None` when `stx` is none of them.
+    pub fn syntax_command(&mut self, stx: &Stx) -> Option<crate::meta::R<()>> {
+        let mut h = match self.host() {
+            Ok(h) => h,
+            Err(e) => return Some(Err(e)),
+        };
+        let out = match super::command(&mut h, stx)? {
+            Ok(out) => out,
+            Err(e) => return Some(crate::meta::err(e)),
+        };
+        Some(self.apply_out(out))
+    }
+
+    fn apply_out(&mut self, out: Out) -> crate::meta::R<()> {
+        if !out.missing.is_empty() {
+            return crate::meta::err(format!("not produced yet: {}", out.missing.join("; ")));
+        }
+        if !out.macros.is_empty() {
+            return crate::meta::err("the macro attribute of a macro_rules declaration");
+        }
+        if !out.unexpanders.is_empty() {
+            return crate::meta::err("the app_unexpander attribute of a notation's unexpander");
+        }
+        for c in out.consts {
+            let private = self.m.st_ref().names.display(self.m.st_ref().names.root(c.name)) == "_private";
+            let export = if private { crate::modules::Exported::Absent } else { crate::modules::Exported::AsIs };
+            self.m.add_const(c.clone(), export);
+            self.effects.consts.push(c);
+        }
+        for (e, k) in out.parser {
+            self.effects.parser.push(ParserEffect::Register(e, k));
+        }
+        for (decl, attrs) in out.attrs {
+            // The attributes as `attribute [...] decl` gives them.
+            let attrs = self.command_syntax(&attrs)?;
+            let k = |s: &str, me: &mut Self| me.m.st().names.of(s);
+            let (cmd, null) = (k("Lean.Parser.Command.attribute", self), k("null", self));
+            let instances = attrs.arg(1);
+            let target = crate::syntax::Syntax::node(null, vec![crate::syntax::Syntax::ident(decl)]);
+            let c = crate::syntax::Syntax::node(cmd, vec![crate::syntax::Syntax::atom("attribute"), crate::syntax::Syntax::atom("["), instances, crate::syntax::Syntax::atom("]"), target]);
+            self.process_attribute(&c)?;
+        }
+        Ok(())
+    }
+}
