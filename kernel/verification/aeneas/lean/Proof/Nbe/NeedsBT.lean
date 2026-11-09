@@ -423,6 +423,20 @@ def ProjectionHeadValueBT (W : World) (names : verified_arena.Arena env.NameKey)
     EnginePost W names G Δ self (.Ok t, en) (fun Δ' G' =>
       ValOut (CVal.neutral ch []).Below (G.handles.val v) (fun _ C => C = .neutral ch []) Δ' G')
 
+/-- The constant case of exact projection-prefix materialization. A stored opaque head can differ from the current class after declaration extension, so its replay needs a separate class-coherence certificate. -/
+def ProjectionConstantHeadValueBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=
+  ∀ self n l c t en G Δ v us sp g T,
+    nbe.Engine.head_value self (.Const n l c) = ok (t, en) →
+    Inv W G Δ names self →
+    (Rd.ofEngine names self).slotVal v = some (.Neutral (.Const n l c) sp) →
+    (∃ nm, Spec.CNameReads self.env n nm) → (Rd.ofEngine names self).LvlsReads l us →
+    (CVal.neutral (.const n us c) []).Below Δ.depth → G.UsableVal Δ v →
+    (∃ view, nbe.Engine.view self = ok view ∧ nbe.View.has_projections view sp = ok true) →
+    AtOrigin G (G.handles.val v) Δ (fun Δ'' => Derives W Δ'' (.headTy g (.const n us c) T)) →
+    EnginePost W names G Δ self (.Ok t, en) (fun Δ' G' =>
+      ValOut (CVal.neutral (.const n us c) []).Below (G.handles.val v)
+        (fun _ C => C = .neutral (.const n us c) []) Δ' G')
+
 /-- Flattening the eliminations of a readable neutral preserves their order,
 readings and inherited handle origins. -/
 def NeutralElimsBT (W : World) (names : verified_arena.Arena env.NameKey) : Prop :=

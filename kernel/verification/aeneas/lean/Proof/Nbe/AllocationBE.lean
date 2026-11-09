@@ -40,8 +40,9 @@ theorem HandlesOK.appendVals {W H H'} {R : Rd} {vals : alloc.vec.Vec nbe.Slot}
         unfold HeadOrigins at h3 ⊢
         split at h3
         · exact ⟨hx.isSome_val h3.1, by rw [hval _ h3.1, hval _ hex]; exact h3.2⟩
-        · obtain ⟨info, hi, h1, h2⟩ := h3
-          exact ⟨info, hi, hx.isSome_val h1, by rw [hval _ h1, hval _ hex]; exact h2⟩
+        · obtain ⟨info, hi, h1, h2, back, origin⟩ := h3
+          exact ⟨info, hi, hx.isSome_val h1, by rw [hval _ h1, hval _ hex]; exact h2,
+            hx.vals _ _ back, by rw [hval _ (by rw [back]; rfl), hval _ hex]; exact origin⟩
         · trivial
       · exact ⟨hv.1, by rw [henv, hval _ hex]; exact hv.2.1,
           by rw [hval _ hex]; exact hv.2.2⟩

@@ -50,7 +50,9 @@ theorem termOrigin_refines {W : World} {Δ : Ctx} {o : LocalOrigin} {e : Std.U32
 def HeadOrigins (H : Handles) (R : Rd) (v : nbe.V) : nbe.Head → Prop
   | .Var _ ty => (R.slotVal ty).isSome ∧ (H.val ty).Refines (H.val v)
   | .Local i => ∃ info, R.s.locals.val[i.val]? = some info ∧ (R.slotVal info.ty).isSome ∧
-      (H.val info.ty).Refines (H.val v)
+      (H.val info.ty).Refines (H.val v) ∧
+      R.slotVal info.head = some (.Neutral (.Local i) 0#u32) ∧
+      (H.val info.head).Refines (H.val v)
   | .Const .. => True
 
 /-- The parts of a slot's value exist and have origins refining the value's;

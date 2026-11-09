@@ -160,8 +160,9 @@ theorem HandlesOK.substStore {W H H'} {R R' : Rd} (h : HandlesOK W H R) (hx : St
       unfold HeadOrigins at h3 ⊢
       split at h3
       · exact ⟨hx.isSome_val h3.1, by rw [hv]; exact h3.2⟩
-      · obtain ⟨info, hi, h1, h2⟩ := h3
-        exact ⟨info, by rw [hlocals]; exact hi, hx.isSome_val h1, by rw [hv]; exact h2⟩
+      · obtain ⟨info, hi, h1, h2, back, origin⟩ := h3
+        exact ⟨info, by rw [hlocals]; exact hi, hx.isSome_val h1, by rw [hv]; exact h2,
+          hx.vals _ _ back, by rw [hv]; exact origin⟩
       · trivial
     · obtain ⟨h1, h2, h3⟩ := this
       exact ⟨hx.isSome_env h1, by rw [he _ h1, hv]; exact h2, by rw [hv]; exact h3⟩

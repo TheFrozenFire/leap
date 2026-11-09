@@ -136,8 +136,8 @@ theorem HandlesOK.appendLocals {W H R} (h : HandlesOK W H R) (locals : alloc.vec
     | Var k ty => exact hp.2.2
     | Const nm levels cls => trivial
     | Local i =>
-      obtain ⟨info, hi, ht, hu⟩ := hp.2.2
-      exact ⟨info, hold _ _ hi, ht, hu⟩
+      obtain ⟨info, hi, ht, hu, back, origin⟩ := hp.2.2
+      exact ⟨info, hold _ _ hi, ht, hu, back, origin⟩
   all_goals exact hp
 
 /-- Local metadata can be appended before allocating its fresh head slot. -/

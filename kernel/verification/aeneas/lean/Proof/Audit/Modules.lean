@@ -905,9 +905,11 @@ import Proof.Nbe.ProbePairs
 import Proof.Nbe.ProbeSpineFootprint
 import Proof.Nbe.ProjectBE
 import Proof.Nbe.ProjectFootprintBE
+import Proof.Nbe.ProjectionClassReplayBT
 import Proof.Nbe.ProjectionFieldsBT
 import Proof.Nbe.ProjectionFinishBT
 import Proof.Nbe.ProjectionFootprintBT
+import Proof.Nbe.ProjectionHeadValueBT
 import Proof.Nbe.ProjectionHelperFootprintBT
 import Proof.Nbe.ProjectionLoopFootprintBT
 import Proof.Nbe.ProjectionObstructionBT

@@ -331,8 +331,9 @@ theorem HandlesOK.envs_grow {W H H'} {R R' : Rd} (h : HandlesOK W H R) (hx : Sto
       unfold HeadOrigins at h3 ⊢
       split at h3
       · exact ⟨hx.isSome_val h3.1, by rw [hv]; exact h3.2⟩
-      · obtain ⟨info, hi, h1, h2⟩ := h3
-        exact ⟨info, by rw [hlocals]; exact hi, hx.isSome_val h1, by rw [hv]; exact h2⟩
+      · obtain ⟨info, hi, h1, h2, back, origin⟩ := h3
+        exact ⟨info, by rw [hlocals]; exact hi, hx.isSome_val h1, by rw [hv]; exact h2,
+          hx.vals _ _ back, by rw [hv]; exact origin⟩
       · trivial
     · obtain ⟨h1, h2, h3⟩ := this
       exact ⟨hx.isSome_env h1, by rw [he _ h1, hv]; exact h2, by rw [hv]; exact h3⟩
@@ -604,8 +605,8 @@ theorem HandlesOK.setDom {W H} {R : Rd} {i : Std.Usize} {slot : nbe.Slot}
       unfold HeadOrigins at h3 ⊢
       split at h3
       · exact ⟨by rw [hsv]; exact h3.1, h3.2⟩
-      · obtain ⟨info, hi', h1, h2⟩ := h3
-        exact ⟨info, hi', by rw [hsv]; exact h1, h2⟩
+      · obtain ⟨info, hi', h1, h2, back, origin⟩ := h3
+        exact ⟨info, hi', by rw [hsv]; exact h1, h2, by rw [hsv]; exact back, origin⟩
       · trivial
     · exact this
     · exact this
