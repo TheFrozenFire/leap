@@ -1,0 +1,450 @@
+use super::*;
+use crate::{check::Checker, env::Kind, ingest::Record, json::Document, nbe::Store, term::*};
+use std::num::NonZeroUsize;
+
+const PREFIX: &str = r#"{"meta":{"format":{"version":"3.1.0"}}}
+{"in":1,"str":{"pre":0,"str":"D"}}
+{"in":2,"str":{"pre":0,"str":"u"}}
+{"il":1,"succ":0}
+{"il":2,"param":2}
+{"ie":0,"sort":0}
+{"ie":1,"sort":1}
+{"ie":2,"bvar":0}
+{"ie":3,"bvar":1}
+{"ie":4,"forallE":{"name":0,"type":2,"body":3,"binderInfo":"default"}}
+{"ie":5,"forallE":{"name":0,"type":0,"body":4,"binderInfo":"default"}}
+{"ie":6,"lam":{"name":0,"type":2,"body":2,"binderInfo":"default"}}
+{"ie":7,"lam":{"name":0,"type":0,"body":6,"binderInfo":"default"}}
+{"ie":8,"const":{"name":1,"us":[]}}
+{"ie":9,"sort":2}
+"#;
+
+fn input() -> Input {
+    Input::new(NonZeroUsize::MIN)
+}
+fn expr(input: &Input, index: u32) -> Expr {
+    let mut doc = Document::default();
+    let text = index.to_string();
+    input.expr(doc.parse(&text).unwrap()).unwrap()
+}
+fn signature(input: &Input, ty: u32) -> Signature {
+    Signature {
+        name: input.env.name_map["D"],
+        params: vec![],
+        ty: expr(input, ty),
+    }
+}
+fn verdict(input: &mut Input, result: Result<()>) -> (i32, String) {
+    match result.and_then(|()| input.flush()) {
+        Ok(()) => (0, String::new()),
+        Err(e) => (e.exit_code(), e.to_string()),
+    }
+}
+fn differential(json: &str, declaration: impl FnOnce(&Input) -> Declaration) {
+    let (mut ndjson, mut typed) = (input(), input());
+    ndjson.read(PREFIX.as_bytes(), None).unwrap();
+    typed.read(PREFIX.as_bytes(), None).unwrap();
+    let declaration = declaration(&typed);
+    let mut doc = Document::default();
+    let a = ndjson.record(doc.parse(json).unwrap());
+    let b = typed.declare(declaration);
+    assert_eq!(verdict(&mut ndjson, a), verdict(&mut typed, b), "{json}");
+    assert_eq!(ndjson.count, typed.count);
+}
+
+#[test]
+fn plain_declarations_match_ndjson_verdicts_and_errors() {
+    for unsafe_ in [false, true] {
+        for ty in [0, 2, 9] {
+            let json = format!(
+                r#"{{"axiom":{{"name":1,"levelParams":[],"type":{ty},"isUnsafe":{unsafe_}}}}}"#
+            );
+            differential(&json, |i| Declaration::Axiom {
+                signature: signature(i, ty),
+                unsafe_,
+            });
+        }
+        for (ty, value) in [(1, 0), (0, 1), (1, 2), (1, 8)] {
+            let json = format!(
+                r#"{{"opaque":{{"name":1,"levelParams":[],"type":{ty},"value":{value},"isUnsafe":{unsafe_},"all":[1]}}}}"#
+            );
+            differential(&json, |i| Declaration::Opaque {
+                signature: signature(i, ty),
+                value: expr(i, value),
+                unsafe_,
+            });
+        }
+    }
+    for (hints, text) in [
+        (Hints::Abbrev, "\"abbrev\""),
+        (Hints::Opaque, "\"opaque\""),
+        (Hints::Regular(u32::MAX), "{\"regular\":4294967295}"),
+    ] {
+        for (safety, name) in [
+            (Safety::Safe, "safe"),
+            (Safety::Unsafe, "unsafe"),
+            (Safety::Partial, "partial"),
+        ] {
+            for (ty, value) in [(1, 0), (0, 1), (1, 2), (1, 8)] {
+                let json = format!(
+                    r#"{{"def":{{"name":1,"levelParams":[],"type":{ty},"value":{value},"hints":{text},"safety":"{name}","all":[1]}}}}"#
+                );
+                differential(&json, |i| Declaration::Definition {
+                    signature: signature(i, ty),
+                    value: expr(i, value),
+                    hints,
+                    safety,
+                });
+            }
+        }
+    }
+    for (ty, value) in [(5, 7), (0, 0), (5, 2), (5, 8)] {
+        let json = format!(
+            r#"{{"thm":{{"name":1,"levelParams":[],"type":{ty},"value":{value},"all":[1]}}}}"#
+        );
+        differential(&json, |i| Declaration::Theorem {
+            signature: signature(i, ty),
+            value: expr(i, value),
+        });
+    }
+    differential(
+        r#"{"axiom":{"name":1,"levelParams":[2,2],"type":0,"isUnsafe":false}}"#,
+        |i| {
+            let mut signature = signature(i, 0);
+            let u = i.env.name_map["u"];
+            signature.params = vec![u, u];
+            Declaration::Axiom {
+                signature,
+                unsafe_: false,
+            }
+        },
+    );
+}
+
+fn raw_signature(input: &Input, v: crate::json::Value<'_>) -> Signature {
+    let d = input.base_decl(v, Kind::Axiom).unwrap();
+    Signature {
+        name: d.name,
+        params: d.params,
+        ty: d.ty,
+    }
+}
+/// Convert declaration records only; term records exercise the public mixed
+/// ingress, whose export indices are independent of the typed handles.
+fn typed_record(input: &mut Input, v: crate::json::Value<'_>) -> Result<()> {
+    if let Some(v) = v.get("inductive") {
+        let mut types = Vec::new();
+        for i in v.field("types")?.elements()? {
+            let mut constructors = Vec::new();
+            for name in input.names(i.field("ctors")?)? {
+                let c = v
+                    .field("ctors")?
+                    .elements()?
+                    .find(|c| input.name(c.field("name").unwrap()).unwrap() == name)
+                    .unwrap();
+                constructors.push(Constructor {
+                    signature: raw_signature(input, c),
+                    fields: crate::parse::uint(c, "numFields")? as u32,
+                    unsafe_: crate::parse::flag(c, "isUnsafe")?,
+                });
+            }
+            types.push(Inductive {
+                signature: raw_signature(input, i),
+                indices: crate::parse::uint(i, "numIndices")? as u32,
+                constructors,
+                nested: crate::parse::uint(i, "numNested")? as u32,
+                recursive: crate::parse::flag(i, "isRec")?,
+                reflexive: crate::parse::flag(i, "isReflexive")?,
+                unsafe_: crate::parse::flag(i, "isUnsafe")?,
+            });
+        }
+        let first = v.field("types")?.elements()?.next().unwrap();
+        input.declare(Declaration::Inductive(InductiveBlock {
+            params: crate::parse::uint(first, "numParams")? as u32,
+            types,
+        }))
+    } else if let Some(v) = v.get("quot") {
+        let kind = match &*v.field("kind")?.as_str()? {
+            "type" => QuotientKind::Type,
+            "ctor" => QuotientKind::Constructor,
+            "lift" => QuotientKind::Lift,
+            "ind" => QuotientKind::Induction,
+            _ => unreachable!(),
+        };
+        input.declare(Declaration::Quotient {
+            signature: raw_signature(input, v),
+            kind,
+        })
+    } else {
+        // This stock fixture ends in a definition with opaque hints.
+        let v = v.field("def")?;
+        input.declare(Declaration::Definition {
+            signature: raw_signature(input, v),
+            value: input.expr(v.field("value")?)?,
+            hints: Hints::Opaque,
+            safety: Safety::Safe,
+        })
+    }
+}
+#[test]
+fn stock_eq_and_all_quotient_primitives_check_through_typed_ingress() {
+    let source = include_str!("../../tests/api/quotient.ndjson");
+    let mut reference = input();
+    reference.read(source.as_bytes(), None).unwrap();
+    let mut typed = input();
+    let mut doc = Document::default();
+    for line in source.lines().skip(1) {
+        match crate::ingest::decode(&mut doc, line).unwrap() {
+            Record::Other(v) => typed_record(&mut typed, v).unwrap(),
+            term => typed.commit(term).unwrap(),
+        }
+    }
+    typed.flush().unwrap();
+    assert_eq!(reference.count, typed.count);
+    for name in [
+        "Eq",
+        "Eq.refl",
+        "Eq.rec",
+        "Quot",
+        "Quot.mk",
+        "Quot.lift",
+        "Quot.ind",
+        "quotMkType",
+    ] {
+        assert!(typed.env.get(typed.env.name_map[name]).is_ok(), "{name}");
+    }
+    let quot = typed.env.name_map["Quot"];
+    let bad = Declaration::Quotient {
+        signature: Signature {
+            name: quot,
+            params: vec![],
+            ty: typed.t.node(Node::Sort(0)),
+        },
+        kind: QuotientKind::Type,
+    };
+    assert!(typed.declare(bad).is_err());
+}
+
+fn sig(name: Name, params: &[Name], ty: Expr) -> Signature {
+    Signature {
+        name,
+        params: params.to_vec(),
+        ty,
+    }
+}
+fn ctor(name: Name, params: &[Name], ty: Expr, fields: u32) -> Constructor {
+    Constructor {
+        signature: sig(name, params, ty),
+        fields,
+        unsafe_: false,
+    }
+}
+fn ind(signature: Signature, constructors: Vec<Constructor>, recursive: bool) -> Inductive {
+    Inductive {
+        signature,
+        indices: 0,
+        constructors,
+        nested: 0,
+        recursive,
+        reflexive: false,
+        unsafe_: false,
+    }
+}
+fn nat_block(input: &mut Input) -> (InductiveBlock, Name, Name, Name, Expr) {
+    let n = input.env.name("N");
+    let z = input.env.str_name(n, "z");
+    let s = input.env.str_name(n, "s");
+    let one = input.t.succ(0);
+    let ty = input.t.node(Node::Sort(one));
+    let nt = input.t.constant(n, &[]);
+    let st = input.t.node(Node::Pi(nt, nt));
+    (
+        InductiveBlock {
+            params: 0,
+            types: vec![ind(
+                sig(n, &[], ty),
+                vec![ctor(z, &[], nt, 0), ctor(s, &[], st, 1)],
+                true,
+            )],
+        },
+        n,
+        z,
+        s,
+        nt,
+    )
+}
+#[test]
+fn generated_recursors_and_their_terms_survive_and_reduce() {
+    let mut input = input();
+    let (block, n, z, s, nt) = nat_block(&mut input);
+    input.declare(Declaration::Inductive(block)).unwrap();
+    input.flush().unwrap();
+    let rec = input.env.str_name(n, "rec");
+    assert!(matches!(
+        input.env.get(rec).unwrap().kind,
+        Kind::Recursor { .. }
+    ));
+    let one = input.t.succ(0);
+    let rec = input.t.constant(rec, &[one]);
+    let motive = input.t.node(Node::Lam(nt, nt));
+    let z = input.t.constant(z, &[]);
+    let s = input.t.constant(s, &[]);
+    let b = input.t.node(Node::Bound(0));
+    let step = input.t.app(s, b);
+    let step = input.t.node(Node::Lam(nt, step));
+    let step = input.t.node(Node::Lam(nt, step));
+    let major = input.t.app(s, z);
+    let rec = input.t.apps(rec, &[motive, z, step, major]);
+    let mut ck = Checker::new(
+        std::mem::take(&mut input.t),
+        &input.env,
+        Store::default(),
+        vec![],
+    );
+    let inferred = ck.infer(rec, true).unwrap();
+    assert!(ck.defeq(inferred, nt).unwrap());
+    assert!(ck.defeq(rec, major).unwrap());
+}
+
+#[test]
+fn mutual_inductives_generate_each_recursor() {
+    let mut input = input();
+    let a = input.env.name("Even");
+    let b = input.env.name("Odd");
+    let z = input.env.str_name(a, "zero");
+    let s = input.env.str_name(a, "succ");
+    let t = input.env.str_name(b, "succ");
+    let one = input.t.succ(0);
+    let ty = input.t.node(Node::Sort(one));
+    let at = input.t.constant(a, &[]);
+    let bt = input.t.constant(b, &[]);
+    let st = input.t.node(Node::Pi(bt, at));
+    let tt = input.t.node(Node::Pi(at, bt));
+    input
+        .declare(Declaration::Inductive(InductiveBlock {
+            params: 0,
+            types: vec![
+                ind(
+                    sig(a, &[], ty),
+                    vec![ctor(z, &[], at, 0), ctor(s, &[], st, 1)],
+                    true,
+                ),
+                ind(sig(b, &[], ty), vec![ctor(t, &[], tt, 1)], true),
+            ],
+        }))
+        .unwrap();
+    input.flush().unwrap();
+    for name in [a, b] {
+        let rec = input.env.str_name(name, "rec");
+        assert!(
+            matches!(input.env.get(rec).unwrap().kind, Kind::Recursor { induct, .. } if induct == name)
+        );
+    }
+}
+
+#[test]
+fn typed_inductives_reject_negative_occurrences_and_bad_metadata() {
+    for case in 0..4 {
+        let mut input = input();
+        let (mut block, _, _, _, nt) = nat_block(&mut input);
+        match case {
+            0 => {
+                block.types[0].recursive = false;
+            }
+            1 => {
+                block.types[0].unsafe_ = true;
+            }
+            2 => {
+                block.types[0].constructors[1].fields = 2;
+            }
+            _ => {
+                let negative = input.t.node(Node::Pi(nt, nt));
+                block.types[0].constructors[1].signature.ty = input.t.node(Node::Pi(negative, nt));
+            }
+        }
+        assert!(
+            input.declare(Declaration::Inductive(block)).is_err(),
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn invalid_top_level_handles_are_errors() {
+    let mut input = input();
+    let ty = input.t.node(Node::Sort(0));
+    let bad = Declaration::Axiom {
+        signature: sig(u32::MAX, &[], ty),
+        unsafe_: false,
+    };
+    assert!(input.declare(bad).is_err());
+    let n = input.env.name("Bad");
+    let bad = Declaration::Axiom {
+        signature: sig(n, &[], u32::MAX),
+        unsafe_: false,
+    };
+    assert!(input.declare(bad).is_err());
+}
+
+#[test]
+fn nested_inductives_retain_auxiliary_recursors() {
+    let mut input = input();
+    let list = input.env.name("Seq");
+    let nil = input.env.str_name(list, "nil");
+    let cons = input.env.str_name(list, "cons");
+    let u = input.env.name("u");
+    let ul = input.t.level(Univ::Param(u));
+    let ul1 = input.t.succ(ul);
+    let sort = input.t.node(Node::Sort(ul1));
+    let list_ty = input.t.node(Node::Pi(sort, sort));
+    let lf = input.t.constant(list, &[ul]);
+    let b0 = input.t.node(Node::Bound(0));
+    let b1 = input.t.node(Node::Bound(1));
+    let b2 = input.t.node(Node::Bound(2));
+    let l0 = input.t.app(lf, b0);
+    let l1 = input.t.app(lf, b1);
+    let l2 = input.t.app(lf, b2);
+    let nil_ty = input.t.node(Node::Pi(sort, l0));
+    let cons_ty = input.t.node(Node::Pi(l1, l2));
+    let cons_ty = input.t.node(Node::Pi(b0, cons_ty));
+    let cons_ty = input.t.node(Node::Pi(sort, cons_ty));
+    input
+        .declare(Declaration::Inductive(InductiveBlock {
+            params: 1,
+            types: vec![ind(
+                sig(list, &[u], list_ty),
+                vec![ctor(nil, &[u], nil_ty, 0), ctor(cons, &[u], cons_ty, 2)],
+                true,
+            )],
+        }))
+        .unwrap();
+
+    let tree = input.env.name("Tree");
+    let node = input.env.str_name(tree, "node");
+    let one = input.t.succ(0);
+    let sort = input.t.node(Node::Sort(one));
+    let tree_term = input.t.constant(tree, &[]);
+    let lf = input.t.constant(list, &[0]);
+    let children = input.t.app(lf, tree_term);
+    let node_ty = input.t.node(Node::Pi(children, tree_term));
+    let mut tree_info = ind(
+        sig(tree, &[], sort),
+        vec![ctor(node, &[], node_ty, 1)],
+        true,
+    );
+    tree_info.nested = 1;
+    input
+        .declare(Declaration::Inductive(InductiveBlock {
+            params: 0,
+            types: vec![tree_info],
+        }))
+        .unwrap();
+    input.flush().unwrap();
+    for suffix in ["rec", "rec_1"] {
+        let rec = input.env.str_name(tree, suffix);
+        assert!(matches!(
+            input.env.get(rec).unwrap().kind,
+            Kind::Recursor { .. }
+        ));
+    }
+}

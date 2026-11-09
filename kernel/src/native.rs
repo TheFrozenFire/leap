@@ -449,7 +449,8 @@ mod tests {
                 todo.extend(matcher.dependencies);
                 todo.extend(&reference.group[&n]);
             }
-            std::sync::Arc::make_mut(&mut actual.decls).retain(|n, _| members.contains(n));
+            actual.decls = std::sync::Arc::new(actual.decls.iter()
+                .filter(|(n,_)| members.contains(n)).map(|(&n,d)| (n,d.clone())).collect());
             for name in [
                 "Nat.ble",
                 "Nat.sub",

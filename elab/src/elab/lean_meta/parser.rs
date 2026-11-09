@@ -404,7 +404,7 @@ fn decode_info(o: O) -> R<Info> {
 }
 
 /// `Syntax`: `missing`, `node` (info, kind, args), `atom` (info, val), `ident` (info, rawVal, val, preresolved).
-fn encode_stx<C: Core>(h: &mut H<C>, inp: O, s: &Stx) -> O {
+pub(super) fn encode_stx<C: Core>(h: &mut H<C>, inp: O, s: &Stx) -> O {
     unsafe {
         match s {
             Stx::Missing => bx(0),
@@ -433,7 +433,7 @@ fn encode_stx<C: Core>(h: &mut H<C>, inp: O, s: &Stx) -> O {
         }
     }
 }
-fn decode_stx<C: Core>(h: &mut H<C>, o: O) -> R<Stx> {
+pub(super) fn decode_stx<C: Core>(h: &mut H<C>, o: O) -> R<Stx> {
     if is_scalar(o) {
         return Ok(Stx::Missing);
     }
@@ -447,6 +447,10 @@ fn decode_stx<C: Core>(h: &mut H<C>, o: O) -> R<Stx> {
             }
             2 => Stx::Atom(info, Rc::from(str_ref(ctor_get(o, 1)))),
             3 => {
+                // The parser's identifiers carry no preresolution; one a macro's quotation gives would be lost.
+                if !is_scalar(ctor_get(o, 3)) {
+                    return trap("an identifier with preresolved names");
+                }
                 let raw = ctor_get(o, 1);
                 Stx::Ident(info, (nat(ctor_get(raw, 1))? as u32, nat(ctor_get(raw, 2))? as u32), native_name(h, ctor_get(o, 2)))
             }

@@ -10,7 +10,7 @@ impl<T: Snap> Snap for Arena<T> {
         self.private.put(w);
     }
     fn get(r: &mut Rd) -> Self {
-        let base = Arc::new(Vec::get(r));
+        let base = Arc::new(Snap::get(r));
         let tail = Vec::get(r);
         Arena { base, tail, private: bool::get(r) }
     }
