@@ -1163,6 +1163,7 @@ import Proof.Reader.Json
 import Proof.Reader.JsonAccessors
 import Proof.Reader.JsonArena
 import Proof.Reader.JsonArraySteps
+import Proof.Reader.JsonArrays
 import Proof.Reader.JsonAssembly
 import Proof.Reader.JsonClose
 import Proof.Reader.JsonContainerFinish
