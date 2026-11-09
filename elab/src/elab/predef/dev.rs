@@ -890,7 +890,13 @@ pub fn eqns_check<C: Core>(e: &mut Elab<C>) {
     let mut reasons: rustc_hash::FxHashMap<String, usize> = Default::default();
     let only = std::env::var("LEAP_PREDEF_ONLY").ok();
     for c in std::env::var("LEAP_PREDEF_TYPES").unwrap_or_default().split(',').filter(|c| !c.is_empty()) {
-        let n = e.m.n(c);
+        let mut n = Name::ANON;
+        for part in c.split('.') {
+            n = match part.parse::<u64>() {
+                Ok(k) => e.m.st().names.num(n, k),
+                Err(_) => e.m.st().names.str(n, part),
+            };
+        }
         if let Some(t) = e.m.env().get(n).map(|k| k.ty) {
             eprintln!("{c} : {}", crate::pp::pp(&e.m, t, 40));
         }

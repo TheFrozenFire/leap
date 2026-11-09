@@ -171,6 +171,8 @@ pub struct SimpCtx {
     pub lean_simproc_post: Trie,
     /// `WF.preprocess`'s dsimprocs `paramMatcher`, `paramProj` and `paramLet` on `wfParam` markers.
     pub wf_param: bool,
+    /// Whether the `@[congr]` theorems apply (Lean's `Simp.Context.congrTheorems`, empty in `WF.preprocess`).
+    pub user_congr: bool,
     pub(crate) discharge_depth: u32,
     cache: FxHashMap<Expr, SRes>,
     steps: u32,
@@ -209,6 +211,7 @@ impl SimpCtx {
             lean_simproc_pre: Trie::new(),
             lean_simproc_post: Trie::new(),
             wf_param: false,
+            user_congr: true,
             discharge_depth: 0,
             cache: FxHashMap::default(),
             steps: 0,
@@ -679,7 +682,9 @@ impl<C: Core> Elab<C> {
                     return Ok(SRes::same(e));
                 }
                 // Lean's `Simp.congr`: the user congruence theorems of the head first.
-                if let Some(r) = self.user_congr(ctx, e)? {
+                if ctx.user_congr
+                    && let Some(r) = self.user_congr(ctx, e)?
+                {
                     return Ok(r);
                 }
                 self.simp_app(ctx, e)
