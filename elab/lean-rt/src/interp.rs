@@ -54,14 +54,9 @@ impl<H: Host> Clone for Entry<H> {
 }
 impl<H: Host> Copy for Entry<H> {}
 
-/// Where a call between IR functions returns to: the caller's body, the operation after the call, its frame, and the
-/// variable the result goes to (the caller is the innermost of `frames` once the callee's is popped).
-struct Return {
-    p: &'static Prog,
-    pc: u32,
-    fp: *mut u64,
-    x: u32,
-}
+/// The words before a callee's frame that say where its call returns to.
+#[cfg_attr(feature = "rc-check", allow(dead_code))]
+const RET: u32 = 3;
 
 /// Argument words of a call, on the Rust stack up to `INLINE` of them.
 const INLINE: usize = 12;
@@ -134,11 +129,13 @@ impl Stack {
         self.top += n as usize;
         Ok(fp)
     }
-    /// A frame for body `p`, its erased-argument variable set.
+    /// A frame for body `p` after `extra` words, its erased-argument variable set.
     #[inline(always)]
-    fn frame(&mut self, p: &Prog) -> R<*mut u64> {
-        let fp = self.push(p.nvars)?;
-        unsafe { *fp.add(p.nvars as usize - 1) = bx(0) as u64 };
+    fn frame(&mut self, p: &Prog, extra: u32) -> R<*mut u64> {
+        let fp = unsafe { self.push(p.nvars + extra)?.add(extra as usize) };
+        if p.erased {
+            unsafe { *fp.add(p.nvars as usize - 1) = bx(0) as u64 };
+        }
         Ok(fp)
     }
     /// Release the frames from `fp` on.
@@ -239,8 +236,6 @@ pub struct Rt<H: Host> {
     stack: Stack,
     /// By function id, how a call from IR runs it, once known.
     entry: Vec<Entry<H>>,
-    /// The calls between IR functions that `run` continues in its loop, innermost last.
-    ctl: Vec<Return>,
     pub host: H,
     /// Calls made, for the trace of what ran.
     pub calls: u64,
@@ -262,7 +257,7 @@ pub struct Rt<H: Host> {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { fns: Vec::new(), by_name: FxHashMap::default(), prims: FxHashMap::default(), overrides: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), ctl: Vec::new(), host, calls: 0, trace: false, trace_frames: false, profile: None, frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default() }
+        Rt { fns: Vec::new(), by_name: FxHashMap::default(), prims: FxHashMap::default(), overrides: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, calls: 0, trace: false, trace_frames: false, profile: None, frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default() }
     }
 
     /// Register the primitive implementing the extern `name` (Lean's C runtime), before the IR is added.
@@ -545,7 +540,7 @@ impl<H: Host> Rt<H> {
 
     /// Run `f`'s flattened body on arguments `args`, in a new frame.
     fn enter(&mut self, f: u32, code: &'static Prog, args: &[u64]) -> R<u64> {
-        let fp = self.stack.frame(code)?;
+        let fp = self.stack.frame(code, 0)?;
         for (i, &a) in args.iter().enumerate() {
             unsafe { *fp.add(i) = a };
         }
@@ -616,7 +611,7 @@ impl<H: Host> Rt<H> {
             }
         } else {
             let code = self.code(f);
-            let fp = self.stack.frame(code)?;
+            let fp = self.stack.frame(code, 0)?;
             let r = self.run(f, code, fp);
             self.stack.pop(fp);
             r?
@@ -642,7 +637,7 @@ impl<H: Host> Rt<H> {
                 {
                     pr.sample(&self.frames);
                 }
-                let nfp = self.stack.frame(p)?;
+                let nfp = self.stack.frame(p, 0)?;
                 for (i, &y) in a.iter().enumerate() {
                     unsafe { *nfp.add(i) = val(fp, y) };
                 }
@@ -675,16 +670,11 @@ impl<H: Host> Rt<H> {
         unsafe { with_vals(fp, a, |vs| self.call(g, vs)) }
     }
 
-    /// Run function `f`'s body `p` in the frame at `fp`. Calls to functions that run from IR continue in this loop,
-    /// with their return recorded in `ctl`.
-    fn run(&mut self, f: u32, p: &'static Prog, fp: *mut u64) -> R<u64> {
-        let base = self.ctl.len();
-        let r = self.run_loop(f, p, fp, base);
-        self.ctl.truncate(base);
-        r
-    }
-
-    fn run_loop(&mut self, mut f: u32, mut p: &'static Prog, mut fp: *mut u64, base: usize) -> R<u64> {
+    /// Run function `f`'s body `p` in the frame at `fp`. Calls to functions that run from IR continue in this loop: the
+    /// callee's frame follows the words of its return ([`RET`]: the caller's body, its frame, and the operation after
+    /// the call with the variable the result goes to), and `depth` counts the calls the loop is in.
+    fn run(&mut self, mut f: u32, mut p: &'static Prog, mut fp: *mut u64) -> R<u64> {
+        let mut depth = 0usize;
         let (mut ops, mut args, mut tables) = (p.ops.as_ptr(), p.args.as_ptr(), p.tables.as_ptr());
         // Inline primitives run unless calls are traced or sampled (set when the layer loads, constant during a run).
         let inline = !self.trace && self.profile.is_none();
@@ -728,12 +718,18 @@ impl<H: Host> Rt<H> {
                         {
                             pr.sample(&self.frames);
                         }
-                        let nfp = self.stack.frame(q)?;
+                        let nfp = self.stack.frame(q, RET)?;
                         for (i, &y) in sl!(a, n).iter().enumerate() {
                             unsafe { *nfp.add(i) = val(fp, y) };
                         }
                         self.frames.push(g);
-                        self.ctl.push(Return { p, pc: pc as u32, fp, x });
+                        unsafe {
+                            let r = nfp.sub(RET as usize);
+                            *r = p as *const Prog as u64;
+                            *r.add(1) = fp as u64;
+                            *r.add(2) = pc as u64 | (x as u64) << 32;
+                        }
+                        depth += 1;
                         (f, p, fp, pc) = (g, q, nfp, 0);
                         (ops, args, tables) = (p.ops.as_ptr(), p.args.as_ptr(), p.tables.as_ptr());
                         continue;
@@ -783,19 +779,29 @@ impl<H: Host> Rt<H> {
                     }
                     pc = e as usize;
                 }
+                Op::CaseU { y, t, len } => {
+                    let tg = unsafe { *fp.add(y as usize) } as usize;
+                    let e = unsafe { if tg < len as usize { *tables.add(t as usize + tg) } else { *tables.add((t + len) as usize) } };
+                    if e == NONE {
+                        return trap(format!("no alternative for tag {tg} of x_{y} = {tg:x} in {}", self.name_of(f)));
+                    }
+                    pc = e as usize;
+                }
                 Op::Ret { y } => {
                     let v = unsafe { val(fp, y) };
-                    if self.ctl.len() == base {
+                    if depth == 0 {
                         return Ok(v);
                     }
-                    let r = unsafe { self.ctl.pop().unwrap_unchecked() };
-                    self.stack.pop(fp);
+                    depth -= 1;
+                    let r = unsafe { fp.sub(RET as usize) };
+                    let (q, cfp, w) = unsafe { (&*(*r as *const Prog), *r.add(1) as *mut u64, *r.add(2)) };
+                    self.stack.pop(r);
                     self.frames.pop();
                     // The caller is the innermost frame again.
                     f = unsafe { *self.frames.last().unwrap_unchecked() };
-                    (p, fp, pc) = (r.p, r.fp, r.pc as usize);
+                    (p, fp, pc) = (q, cfp, w as u32 as usize);
                     (ops, args, tables) = (p.ops.as_ptr(), p.args.as_ptr(), p.tables.as_ptr());
-                    wr!(r.x, v);
+                    wr!((w >> 32) as u32, v);
                 }
                 Op::Ctor { x, cidx, size, scalar, a } => unsafe {
                     let o = alloc_ctor(cidx as u8, size as usize, scalar as usize);
