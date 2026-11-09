@@ -38,8 +38,11 @@ checking skipped, `Elab.async` off), checks that the result's type, and value fo
 the original declaration's (with the constants the replay added in place of the original's of the
 same names) or definitionally equal to it, and then, untimed, checks every constant the replay
 added but unsafe and partial ones with the kernel (`kernelError`, null when the kernel accepts
-them). `replay-module` replays against what a build of MODULE sees: `import all MODULE` at the
-exported level.
+them). It writes the other constants the replay added as lean4export records (`replayAux`, numbered
+from 1, under the original's names: the suffix dropped), the reference a gate compares a stack's
+auxiliary constants with, and where their names under the declaration's differ from the original
+build's, reserved names aside, both sides' (`auxDivergence`, null when none do). `replay-module`
+replays against what a build of MODULE sees: `import all MODULE` at the exported level.
 
 `meta` imports MODULE... and writes the environment data that term elaboration, unification,
 whnf and instance synthesis consult beyond kernel terms, one JSON object per line whose first key
@@ -579,6 +582,99 @@ def kernelCheck (env : Environment) (cs : Array Name) : IO (Option String) := do
       return some (← (e.toMessageData {}).toString)
   return none
 
+/-! ### The replay's auxiliary constants as lean4export records -/
+
+structure ExportState where
+  names : Std.HashMap Name Nat := ({} : Std.HashMap Name Nat).insert .anonymous 0
+  levels : Std.HashMap Level Nat := ({} : Std.HashMap Level Nat).insert .zero 0
+  exprs : Std.HashMap Expr Nat := {}
+  next : Nat := 0
+  out : Array Json := #[]
+
+abbrev ExportM := ReaderT (Name → Name) (StateM ExportState)
+
+def exFresh (record : Nat → Json) : ExportM Nat :=
+  modifyGet fun s => (s.next + 1, { s with next := s.next + 1, out := s.out.push (record (s.next + 1)) })
+
+partial def exName (n : Name) : ExportM Nat := do
+  if let some i := (← get).names[n]? then return i
+  let i ← match n with
+    | .str p str => do let p ← exName p; exFresh fun i => Json.mkObj [("in", i), ("str", Json.mkObj [("pre", p), ("str", str)])]
+    | .num p k => do let p ← exName p; exFresh fun i => Json.mkObj [("in", i), ("num", Json.mkObj [("i", k), ("pre", p)])]
+    | .anonymous => pure 0
+  modify fun s => { s with names := s.names.insert n i }
+  return i
+
+partial def exLevel (l : Level) : ExportM Nat := do
+  if let some i := (← get).levels[l]? then return i
+  let body ← match l with
+    | .succ a => do pure [("succ", toJson (← exLevel a))]
+    | .max a b => do pure [("max", toJson [← exLevel a, ← exLevel b])]
+    | .imax a b => do pure [("imax", toJson [← exLevel a, ← exLevel b])]
+    | .param n => do pure [("param", toJson (← exName n))]
+    | .zero | .mvar _ => pure []
+  let i ← exFresh fun i => Json.mkObj (("il", toJson i) :: body)
+  modify fun s => { s with levels := s.levels.insert l i }
+  return i
+
+def binderInfoName : BinderInfo → String
+  | .default => "default" | .implicit => "implicit" | .strictImplicit => "strictImplicit" | .instImplicit => "instImplicit"
+
+/-- `e` as lean4export writes it: metadata dropped, constants named as the reader's map says. -/
+partial def exExpr (e : Expr) : ExportM Nat := do
+  if let .mdata _ b := e then return ← exExpr b
+  if let some i := (← get).exprs[e]? then return i
+  let body : String × Json ← match e with
+    | .bvar k => pure ("bvar", toJson k)
+    | .sort l => do pure ("sort", toJson (← exLevel l))
+    | .const n us => do
+      let n ← exName ((← read) n)
+      pure ("const", Json.mkObj [("name", n), ("us", toJson (← us.mapM exLevel))])
+    | .app f a => do pure ("app", Json.mkObj [("arg", ← exExpr a), ("fn", ← exExpr f)])
+    | .lam n t b bi => do
+      pure ("lam", Json.mkObj [("binderInfo", binderInfoName bi), ("body", ← exExpr b), ("name", ← exName n), ("type", ← exExpr t)])
+    | .forallE n t b bi => do
+      pure ("forallE", Json.mkObj [("binderInfo", binderInfoName bi), ("body", ← exExpr b), ("name", ← exName n), ("type", ← exExpr t)])
+    | .letE n t v b nd => do
+      pure ("letE", Json.mkObj [("body", ← exExpr b), ("name", ← exName n), ("nondep", nd), ("type", ← exExpr t), ("value", ← exExpr v)])
+    | .proj s k b => do pure ("proj", Json.mkObj [("idx", k), ("struct", ← exExpr b), ("typeName", ← exName s)])
+    | .lit (.natVal k) => pure ("natVal", toJson (toString k))
+    | .lit (.strVal str) => pure ("strVal", toJson str)
+    | _ => pure ("unexported", toJson (toString e))
+  let i ← exFresh fun i => Json.mkObj [("ie", toJson i), body]
+  modify fun s => { s with exprs := s.exprs.insert e i }
+  return i
+
+/-- The record of constant `ci`, named as the reader's map says. Constants of other kinds than a definition,
+theorem, opaque or axiom are named, not written. -/
+def exConstant (ci : ConstantInfo) : ExportM Unit := do
+  let ren ← read
+  let n ← exName (ren ci.name)
+  let ps := toJson (← ci.levelParams.mapM exName)
+  let ty ← exExpr ci.type
+  let all := fun (ns : List Name) => do return toJson (← ns.mapM (exName ∘ ren))
+  let record ← match ci with
+    | .defnInfo v => do
+      let hints : Json := match v.hints with
+        | .opaque => "opaque" | .abbrev => "abbrev" | .regular h => Json.mkObj [("regular", toJson h.toNat)]
+      let safety := match v.safety with | .safe => "safe" | .unsafe => "unsafe" | .partial => "partial"
+      pure (Json.mkObj [("def", Json.mkObj [("name", n), ("levelParams", ps), ("type", ty), ("value", ← exExpr v.value),
+        ("hints", hints), ("safety", safety), ("all", ← all v.all)])])
+    | .thmInfo v => do
+      pure (Json.mkObj [("thm", Json.mkObj [("name", n), ("levelParams", ps), ("type", ty), ("value", ← exExpr v.value), ("all", ← all v.all)])])
+    | .opaqueInfo v => do
+      pure (Json.mkObj [("opaque", Json.mkObj [("name", n), ("levelParams", ps), ("type", ty), ("value", ← exExpr v.value),
+        ("isUnsafe", v.isUnsafe), ("all", ← all v.all)])])
+    | .axiomInfo v => pure (Json.mkObj [("axiom", Json.mkObj [("name", n), ("levelParams", ps), ("type", ty), ("isUnsafe", v.isUnsafe)])])
+    | _ => pure (Json.mkObj [("unexported", toString ci.name)])
+  modify fun s => { s with out := s.out.push record }
+
+/-- The lean4export records of the constants `cs` of `env` (in dependency order), numbered from 1 and each
+defining the names, levels and terms it uses first, the constants named as `ren` says. -/
+def exportConstants (env : Environment) (ren : Name → Name) (cs : Array Name) : Array Json :=
+  let act : ExportM Unit := cs.forM fun c => do if let some ci := env.find? c then exConstant ci
+  ((act.run ren).run {}).2.out
+
 def replayOne (env : Environment) (opts : Options) (line : Json) : IO Json := do
   let ofJ {α} (r : Except String α) : IO α := IO.ofExcept (r.mapError IO.userError)
   let name ← ofJ <| nameFromJson (← ofJ <| line.getObjVal? "name")
@@ -596,8 +692,9 @@ def replayOne (env : Environment) (opts : Options) (line : Json) : IO Json := do
     let i₀ ← Leap.instructions
     elabCommand (forReplay decl suffix)
     let i₁ ← Leap.instructions
-    let result (ok : Bool) (reason : String) (kernel : Json := Json.null) : Json := Json.mkObj
-      [("name", nameToJson name), ("ok", ok), ("reason", reason), ("instructions", i₁ - i₀), ("kernelError", kernel)]
+    let result (ok : Bool) (reason : String) (kernel : Json := Json.null) (more : List (String × Json) := []) : Json :=
+      Json.mkObj ([("name", nameToJson name), ("ok", ok), ("reason", reason), ("instructions", i₁ - i₀),
+        ("kernelError", kernel)] ++ more)
     if errorCount (← get).messages != errs then
       let msg := (← get).messages.toList.find? (·.severity == .error)
       return result false s!"error: {← match msg with | some m => m.toString | none => pure ""}"
@@ -633,7 +730,24 @@ def replayOne (env : Environment) (opts : Options) (line : Json) : IO Json := do
     -- The kernel check of the constants the replay added, untimed (`debug.skipKernelTC` skips it
     -- while elaborating).
     let kernel ← kernelCheck env (depOrder env added)
+    -- The replay's auxiliary constants under the original's names (the suffix dropped, the target as the
+    -- original), the reference the gate compares a stack's with.
+    let back (n : Name) : Name := if n == r then name else if added.contains n then dropSuffix suffix n else n
+    let aux := (depOrder env added).filter (· != r)
+    let replayAux := exportConstants env back aux
+    -- The auxiliary names of the replay and of the original build: the constants under the names the command
+    -- declares, but reserved ones (equation lemmas and the like, which other commands realize on demand).
+    let declared := renamed.map back
+    let under (n : Name) := declared.any fun d => (privateToUserName d).isPrefixOf (privateToUserName n) && n != d
+    let mine := (aux.map back).toList.filter fun n => under n && !isReservedName env n
+    let some mod := env.getModuleIdx? module | return result false "module not found"
+    let original := (env.header.moduleData[mod.toNat]!.constNames.toList).filter fun n => under n && !isReservedName env n
+    let replayOnly := mine.filter (!original.contains ·)
+    let originalOnly := original.filter (!mine.contains ·)
+    let divergence : Json := if replayOnly.isEmpty && originalOnly.isEmpty then Json.null else
+      Json.mkObj [("replayOnly", toJson (replayOnly.map nameToJson)), ("originalOnly", toJson (originalOnly.map nameToJson))]
     return result same (if same then "" else "not definitionally equal") (toJson kernel)
+      [("replayAux", toJson replayAux), ("auxDivergence", divergence)]
   match ← (act ctx |>.run (Command.mkState env {} opts)).toBaseIO with
   | .ok (j, _) => return j
   | .error e => return Json.mkObj [("name", nameToJson name), ("ok", false),

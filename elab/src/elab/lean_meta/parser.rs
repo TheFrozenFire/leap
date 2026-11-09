@@ -87,6 +87,9 @@ pub fn fns<C: Core>(rt: &mut Rt<H<C>>) -> Fns {
 /// The meta layer, working for `e`.
 fn meta<'a, C: Core>(e: &mut Elab<C>) -> Result<&'a mut Meta<C>, String> {
     let m = Meta::<C>::get().ok_or("the meta layer is not available")?;
+    if let Some(e) = &m.rt.host.exts.module_error {
+        return Err(e.clone());
+    }
     m.rt.host.elab = e as *mut Elab<C>;
     Ok(m)
 }
