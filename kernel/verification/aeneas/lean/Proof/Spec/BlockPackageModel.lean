@@ -1,4 +1,5 @@
 import Proof.Spec.BlockModelConstruction
+import Proof.Spec.BlockAccessibility
 import ConLeche.Model.Inductives.BlockHoleFold
 
 open ConLeche ConLeche.SetTheory ConLeche.SetModel
@@ -87,11 +88,15 @@ def IndexTelescopesGraded : Prop :=
   ∀ (ψ : Name → Nat) (ρp : Nat → V), Sat V (r.params ψ).reverse ρp →
     ∀ c, c < r.names.length → IdxOk (r.indexSort c ψ) ρp (r.indices c ψ)
 
-/-- **(SEM3, uniform over the formers' interpretations) The hole chains are graded**: at every family tuple of the block's space, every hole field is well denoted and bounded by the result sort. This is typing soundness for the constructor field checks `hasType (params ++ fields.take j) false field.type (.sort u)` with `¬ LevelEq result 0 → LevelLE u result`, in the phase with the formers, at every interpretation of the former constants by families of the tuple space, transported along the weak-head steps of the fields' `StrictPositive` trees. -/
-def HoleChainsGraded : Prop :=
+/-- **(SEM3, uniform over the formers' interpretations) The hole fields are graded**: at the hole frame of every family tuple of the block's space, every constructor's hole fields are well denoted, types, and bounded by the result sort, and its result index readings are well denoted below every fitting spine. This is typing soundness for the constructor field checks `hasType (params ++ fields.take j) false field.type (.sort u)` with `¬ LevelEq result 0 → LevelLE u result` and for the result's `FamilyApp`, in the phase with the formers, at every interpretation of the former constants by families of the tuple space, transported along the weak-head steps of the fields' `StrictPositive` trees. -/
+def HoleFieldsGraded : Prop :=
   ∀ (ψ : Name → Nat) (ρp : Nat → V), Sat V (r.params ψ).reverse ρp →
-    BlockChainsOkG (r.data (V := V)).k ((r.data (V := V)).w ψ) ρp (fun c => r.indexSort c ψ)
-      (fun c => (r.data (V := V)).IdsM c ψ) ((r.data (V := V)).toLfp.holeChains ψ)
+    ∀ X, InTupleSpaceU ((r.data (V := V)).w ψ) (r.data (V := V)).N ((r.data (V := V)).toLfp.idx ψ ρp) X →
+    ∀ c, c < r.names.length → ∀ j, j < (r.ctors c).length →
+      FieldsOkB ((r.data (V := V)).w ψ) ((r.data (V := V)).toLfp.frame ψ ρp X) (r.holeFields c j ψ) ∧
+      ∀ fs, SpineFit ((r.data (V := V)).toLfp.frame ψ ρp X) (r.holeFields c j ψ) fs →
+        ∀ e ∈ (r.data (V := V)).toLfp.resIdx ψ c j,
+          WellDenoted V (consList fs ((r.data (V := V)).toLfp.frame ψ ρp X)) e
 
 /-- **(SEM3) The stored field domains are graded at the leaves**: typing soundness for the same field checks at the constructed valuation. -/
 def StoredFieldsGraded : Prop :=
@@ -115,11 +120,20 @@ def FieldOverride : Prop :=
       interp V (consList xs (consList (r.leafValues ψ ρp) ρp)) ((r.holeFields c j ψ).getD i default)
         = interp V (consList xs ρp) ((r.fields c j ψ).getD i default)
 
-/-- **(MC) The hole fit is accessible**, with a bound of the level at a `Type`-valued block. For hole fields that are positive normal forms this is the syntactic positivity argument (`LfpDatum.fitAcc_holeOp`). -/
+/-- The hole fit is accessible, with a bound of the level at a `Type`-valued block. -/
 def HoleFitAccessible : Prop :=
   ∀ (ψ : Name → Nat) (ρp : Nat → V), Sat V (r.params ψ).reverse ρp →
     ∃ A, ((r.data (V := V)).w ψ ≠ 0 → A ∈ˢ (tg ((r.data (V := V)).w ψ) : V)) ∧
       (r.data (V := V)).toLfp.FitAcc ψ ρp A
+
+/-- Member `t`'s hole at its full arity: position `k - 1 - t` of the hole frame, applied to its indices. -/
+def memberHoles (ψ : Name → Nat) : Nat → Nat → Prop :=
+  fun i n => ∃ t, t < r.names.length ∧ i = r.names.length - 1 - t ∧ n = (r.indices t ψ).length
+
+/-- **(MC) The hole fields are positive**: with every constructor's fields classified as recursive or not, a recursive field is a Π over hole-free domains ending in a member hole at hole-free indices, any other field reads no hole, and no field reads an earlier recursive field. -/
+def PositiveShape : Prop :=
+  ∃ ks : Nat → Nat → List Bool, ∀ (ψ : Name → Nat) c, c < r.names.length → ∀ j, j < (r.ctors c).length →
+    ∀ i F, (r.holeFields c j ψ)[i]? = some F → FieldShape r.names.length (r.memberHoles ψ) (ks c j) i F
 
 /-! ## Reading facts -/
 
@@ -239,9 +253,116 @@ theorem hfits_lfp_iff (shape : r.Shape) {ψ : Name → Nat} {ρp : Nat → V}
     rw [hliftE fs hlenfs]
     exact hall l hl
 
+/-! ## Derived block laws -/
+
+theorem data_resIdx_length (shape : r.Shape) {c j : Nat} (hj : j < (r.ctors c).length) (ψ : Name → Nat) :
+    ((r.data (V := V)).toLfp.resIdx ψ c j).length = ((r.data (V := V)).toLfp.ids c ψ).length := by
+  show ((r.data (V := V)).absE ψ c j).length = ((r.data (V := V)).IdsM c ψ).length
+  simp only [BlockData.absE, List.length_map]
+  rw [data_Ess hj, data_IdsM shape, shape.resultsLen c j ψ hj]
+
+/-- The hole chains are graded at every family tuple of the space, from the graded hole fields (con-leche's `holeChains_ok`). -/
+theorem holeChainsGraded (shape : r.Shape) (indexGraded : r.IndexTelescopesGraded (V := V))
+    (holeGraded : r.HoleFieldsGraded (V := V)) {ψ : Name → Nat} {ρp : Nat → V}
+    (hs : Sat V (r.params ψ).reverse ρp) :
+    BlockChainsOkG (r.data (V := V)).k ((r.data (V := V)).w ψ) ρp (fun c => (r.data (V := V)).uM c ψ)
+      (fun c => (r.data (V := V)).IdsM c ψ) ((r.data (V := V)).toLfp.holeChains ψ) := by
+  have hI : BlockIdxOk (V := V) (r.data (V := V)).toLfp.N (fun c => (r.data (V := V)).toLfp.u c ψ) ρp
+      (fun c => (r.data (V := V)).toLfp.ids c ψ) := by
+    intro m hm
+    show IdxOk _ ρp ((r.data (V := V)).IdsM m ψ)
+    rw [data_IdsM shape]
+    exact indexGraded ψ ρp hs m hm
+  exact LfpDatum.holeChains_ok (fun m hm _ => (hI m hm).2) (Nat.le_refl _) hI
+    (fun c _ j hj => data_resIdx_length shape hj ψ)
+    (fun X hX c hc j hj => holeGraded ψ ρp hs X hX c hc j hj)
+
+omit [SetTheory V] in
+theorem agreeOff_of_tagr {k : Nat} {ks : List Bool} {l : Nat} {τ τ' : Nat → V}
+    (h : TAgr k (fun l => !ks.getD l false) l τ τ') : AgreeOff (unreadAt k ks l) τ τ' := by
+  intro i hi
+  simp only [unreadAt, not_or, not_and] at hi
+  by_cases hil : i < l
+  · refine (h i).1 hil ?_
+    cases hk : ks.getD (l - 1 - i) false
+    · show (!ks.getD (l - 1 - i) false) = true
+      rw [hk]; rfl
+    · exact absurd hk (hi.2 hil)
+  · exact (h i).2 (by have := hi.1; omega)
+
+/-- **The hole fit is accessible** at positive hole fields graded at every hole frame: con-leche's `fitAcc_holeOp`, with every field's support bound read off its positive shape. -/
+theorem holeFitAccessible (shape : r.Shape) (positive : r.PositiveShape)
+    (holeGraded : r.HoleFieldsGraded (V := V)) : r.HoleFitAccessible (V := V) := by
+  obtain ⟨ks, hks⟩ := positive
+  intro ψ ρp hs
+  have hQ : (r.data (V := V)).toLfp.MemberQ ψ = r.memberHoles ψ := by
+    funext i n
+    apply propext
+    constructor
+    · rintro ⟨t, ht, hi, hn⟩
+      refine ⟨t, ht, hi, ?_⟩
+      rw [hn]
+      show ((r.data (V := V)).IdsM t ψ).length = _
+      rw [data_IdsM shape]
+    · rintro ⟨t, ht, hi, hn⟩
+      refine ⟨t, ht, hi, ?_⟩
+      rw [hn]
+      show _ = ((r.data (V := V)).IdsM t ψ).length
+      rw [data_IdsM shape]
+  refine LfpDatum.fitAcc_holeOp (D := (r.data (V := V)).toLfp) (ψ := ψ) (ρp := ρp)
+    (Nat.le_refl _) (fun c j l => !(ks c j).getD l false)
+    (fun c j => fieldBound ((r.data (V := V)).w ψ) (ks c j) (r.holeFields c j ψ)) ?_ ?_ ?_ ?_
+  · -- every field's bound reads the agreeing positions
+    intro c hc j hj l τ τ' hag
+    unfold fieldBound
+    cases hF : (r.holeFields c j ψ)[l]? with
+    | none => rfl
+    | some F =>
+      cases hk : (ks c j).getD l false with
+      | false => rfl
+      | true =>
+        have hsh := hks ψ c hc j hj l F hF
+        unfold FieldShape at hsh
+        rw [hk] at hsh
+        exact hsh.bound_agree (agreeOff_of_tagr hag)
+  · -- the ordinary fields read the agreeing positions
+    intro c hc j hj i F hF hord τ τ' hag
+    have hsh := hks ψ c hc j hj i F hF
+    unfold FieldShape at hsh
+    have hk : (ks c j).getD i false = false := by simpa using hord
+    rw [hk] at hsh
+    exact interp_congr_noBVar F hsh (agreeOff_of_tagr hag)
+  · -- every field telescope is accessible
+    intro c hc j hj
+    rw [hQ]
+    refine teleAccP_of_shape (r.holeFields c j ψ) (r.holeFields c j ψ) 0 _ List.drop_zero
+      (fun i F hF _ => hks ψ c hc j hj i F hF) ?_ ?_ (fun hw => ?_)
+    · intro σ σ' hr i hi
+      have hk : (r.data (V := V)).toLfp.k = r.names.length := rfl
+      exact LfpDatum.accRel_agreeOff hr i (by simp at hi; omega)
+    · rintro _ _ ⟨X, Y, hX, hY, rfl, rfl⟩
+      exact ⟨(holeGraded ψ ρp hs X hX.toU c hc j hj).1, (holeGraded ψ ρp hs Y hY.toU c hc j hj).1⟩
+    · have hfree := LfpDatum.accRel_ptFree (D := (r.data (V := V)).toLfp) (ρp := ρp) (Nat.le_refl _) hw
+      rw [hQ] at hfree
+      exact hfree
+  · -- the result indices read no hole
+    intro c _ j hj X X' _ _ fs hfit _ e he
+    have hlen : fs.length = (((r.data (V := V)).Fss c ψ).getD j []).length := by
+      rw [hfit.length_eq, data_Fss shape hj]
+      exact shape.holeLen c j ψ hj
+    obtain ⟨E, -, rfl⟩ := List.mem_map.mp he
+    have hX := interp_liftN_consList2 E fs
+      ((List.range (r.data (V := V)).toLfp.k).map ((r.data (V := V)).toLfp.holeVal ψ ρp X)) ρp
+    have hX' := interp_liftN_consList2 E fs
+      ((List.range (r.data (V := V)).toLfp.k).map ((r.data (V := V)).toLfp.holeVal ψ ρp X')) ρp
+    simp only [List.length_map, List.length_range] at hX hX'
+    show interp V (consList fs (consList _ ρp)) (Term.liftN (r.data (V := V)).toLfp.k E _)
+      = interp V (consList fs (consList _ ρp)) (Term.liftN (r.data (V := V)).toLfp.k E _)
+    rw [← hlen, hX, hX']
+
 /-! ## The block model -/
 
-/-- **The block model of a reading.** Given leaves installed at the reading's member and constructor leaves, the eleven least-fixed-point laws follow from the named semantic premises; every other hypothesis of `blockModelAtValuation_of_stages` is discharged from the reading's arity facts and the hole operator. -/
+/-- **The block model of a reading.** Given leaves installed at the reading's member and constructor leaves, the eleven least-fixed-point laws follow from the named semantic premises and the hole fields' positive shape; every other hypothesis of `blockModelAtValuation_of_stages` is discharged from the reading's arity facts and the hole operator. -/
 theorem blockModelAtValuation_of_reading (shape : r.Shape)
     (acval : Name → (Name → Nat) → ConLeche.Term.Term)
     (cval : Name → (Name → Nat) → V)
@@ -251,11 +372,11 @@ theorem blockModelAtValuation_of_reading (shape : r.Shape)
     (constructorLeaves : ∀ c, c < r.names.length → ∀ (j : Nat) (cA : ConstantVal × Nat),
       (r.ctors c)[j]? = some cA → ∀ ψ : Name → Nat, acval cA.1.name ψ = r.constructorLeaf (V := V) c j ψ)
     (indexGraded : r.IndexTelescopesGraded (V := V))
-    (chainsGraded : r.HoleChainsGraded (V := V))
+    (holeGraded : r.HoleFieldsGraded (V := V))
     (storedGraded : r.StoredFieldsGraded (V := V))
     (resultFit : r.ResultIndicesFit (V := V))
     (override : r.FieldOverride (V := V))
-    (accessible : r.HoleFitAccessible (V := V)) :
+    (positive : r.PositiveShape) :
     BlockModelAtValuation cval r.names (r.data (V := V)) := by
   let d := r.data (V := V)
   have hparamsD : ∀ ψ, d.params ψ = r.params ψ := data_params shape
@@ -269,7 +390,7 @@ theorem blockModelAtValuation_of_reading (shape : r.Shape)
       BlockChainsOkG d.k (d.w ψ) ρp (fun c => d.uM c ψ) (fun c => d.IdsM c ψ) (d.toLfp.holeChains ψ) := by
     intro ψ ρp hs
     rw [hparamsD] at hs
-    exact chainsGraded ψ ρp hs
+    exact holeChainsGraded shape indexGraded holeGraded hs
   refine blockModelAtValuation_of_stages acval cval agrees (d := d) rfl (fun _ _ _ _ => rfl)
     (fun ψ c => data_Fss_length c ψ) shape.members ?_ hIdx ?_ ?_ ?_ ?_
     (fun ψ => d.toLfp.holeChains ψ) memberLeaves ?_ ?_ constructorLeaves ?_ ?_ ?_ ?_ ?_
@@ -295,11 +416,11 @@ theorem blockModelAtValuation_of_reading (shape : r.Shape)
   · -- accessibility
     intro ψ ρp hs
     rw [hparamsD] at hs
-    exact accessible ψ ρp hs
+    exact holeFitAccessible shape positive holeGraded ψ ρp hs
   · -- the carrier's fit is the stored fit
     intro ψ ρp hs c hc t _ j fs
     rw [hparamsD] at hs
-    have hok := chainsGraded ψ ρp hs
+    have hok := holeChainsGraded shape indexGraded holeGraded hs
     have hI : BlockIdxOk (V := V) d.k (fun c => d.uM c ψ) ρp (fun c => d.IdsM c ψ) := by
       intro m hm
       show IdxOk _ ρp (d.IdsM m ψ)
