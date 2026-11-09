@@ -3,7 +3,7 @@
 leap's pretty printer. The file is processed as the frontend does; every expression the pretty printer prints
 (`ppExprWithInfos`, which messages' embedded expressions go through) gets a JSON line with the command it is in,
 the delaborated syntax (`delabCore`'s, before sanitizing, parenthesizing and formatting) and the text it prints to
-at the default width; every `#guard_msgs` gets a line with the command and its expected messages (its doc
+at the default width (and the syntax sanitized and parenthesized, which the formatter formats); every `#guard_msgs` gets a line with the command and its expected messages (its doc
 comment, which the messages match, the project building).
 -/
 import Lean
@@ -41,15 +41,17 @@ partial def stxJ : Syntax → Json
 def recording (h : IO.FS.Handle) (command : IO.Ref Nat) (orig : PPFns) : PPFns := { orig with
   ppExprWithInfos := fun ctx e => do
     let r ← orig.ppExprWithInfos ctx e
-    let delab : IO Syntax := ctx.runMetaM do
+    -- `ppTerm`'s steps: the delaborated syntax, sanitized and parenthesized, then formatted.
+    let delab : IO (Syntax × Syntax) := ctx.runMetaM do
       let lctx := (← getLCtx).sanitizeNames.run' { options := (← getOptions) }
       Meta.withLCtx' lctx do
         let (stx, _) ← delabCore e {} Delaborator.delab
-        return stx.raw
+        let sanitized := (sanitizeSyntax stx).run' { options := (← getOptions) }
+        return (stx.raw, ← parenthesizeCategory `term sanitized)
     match ← delab.toBaseIO with
-    | .ok stx =>
+    | .ok (stx, paren) =>
       h.putStrLn <| Json.compress <| Json.mkObj
-        [("pp", Json.mkObj [("command", (← command.get)), ("delab", stxJ stx), ("text", r.fmt.pretty)])]
+        [("pp", Json.mkObj [("command", (← command.get)), ("delab", stxJ stx), ("paren", stxJ paren), ("text", r.fmt.pretty)])]
     | .error ex =>
       h.putStrLn <| Json.compress <| Json.mkObj [("pp", Json.mkObj [("command", (← command.get)), ("error", toString ex)])]
     return r }
