@@ -16,6 +16,7 @@ pub mod matcher;
 pub mod solve_overlap;
 pub mod pattern_vars;
 pub mod meta_cases;
+pub mod native_macros;
 pub mod norm_cast;
 pub mod kinds;
 pub mod lean_meta;
