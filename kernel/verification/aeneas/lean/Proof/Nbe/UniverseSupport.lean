@@ -116,27 +116,27 @@ theorem UniverseLeaf.congr {W W' term level} (nodes : W'.node = W.node)
     | (rw [levels]; assumption)
     | (simpa only [World.args, levels] using ‹W.args _ = some _›)
 
-/-- Declaration support is unchanged by world fields outside syntax, universes and declarations. -/
-theorem DeclarationUniverseSupport.congr {W W'} (support : DeclarationUniverseSupport W)
-    (nodes : W'.node = W.node) (levels : W'.level = W.level) (declarations : W'.decl = W.decl) :
-    DeclarationUniverseSupport W' := by
+/-- Template support depends only on the syntax nodes and level readings. -/
+theorem UniverseTemplateSupport.congr {W W' parameters term} (support : UniverseTemplateSupport W parameters term)
+    (nodes : W'.node = W.node) (levels : W'.level = W.level) : UniverseTemplateSupport W' parameters term := by
   have freeBack : ∀ {term i}, FreeIn W' term i → FreeIn W term i := by
     intro term i free
     induction free with
     | here node => exact .here (by rwa [nodes] at node)
     | sub node child free ih => exact .sub (by rwa [nodes] at node) child ih
-  have localBound : ∀ {term}, TermScoped W 0 term → TermScoped W' 0 term :=
-    fun bound i free => bound i (freeBack free)
-  have template : ∀ {parameters term}, UniverseTemplateSupport W parameters term →
-      UniverseTemplateSupport W' parameters term := fun h =>
-    ⟨localBound h.1, fun level leaf => h.2 level (leaf.congr nodes.symm levels.symm)⟩
+  exact ⟨fun i free => support.1 i (freeBack free), fun level leaf => support.2 level (leaf.congr nodes.symm levels.symm)⟩
+
+/-- Declaration support is unchanged by world fields outside syntax, universes and declarations. -/
+theorem DeclarationUniverseSupport.congr {W W'} (support : DeclarationUniverseSupport W)
+    (nodes : W'.node = W.node) (levels : W'.level = W.level) (declarations : W'.decl = W.decl) :
+    DeclarationUniverseSupport W' := by
   constructor
   · intro n d found
-    exact template (support.types n d (by rwa [declarations] at found))
+    exact (support.types n d (by rwa [declarations] at found)).congr nodes levels
   · intro n d value hints found kind safe
-    exact template (support.definitions n d value hints (by rwa [declarations] at found) kind safe)
+    exact (support.definitions n d value hints (by rwa [declarations] at found) kind safe).congr nodes levels
   · intro n d np ni nm minors rules k parent rule found kind member
-    exact template (support.rules n d np ni nm minors rules k parent rule
-      (by rwa [declarations] at found) kind member)
+    exact (support.rules n d np ni nm minors rules k parent rule
+      (by rwa [declarations] at found) kind member).congr nodes levels
 
 end Kernel.Proof.Nbe

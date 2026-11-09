@@ -22,12 +22,13 @@ def Pkg.phases (b : GeneratedPackage) : List Checking :=
 universe v
 variable {V : Type v} [SetTheory V]
 
-/-- **(SEM3) Two openings of one type agree**: two weak-head openings, in phases of the generation package, of one type in one context read the same binder domains at every universe assignment, every spine fitting the context and all values fitting the earlier binders. At every fitting spine their residuals read alike; when both residuals apply the same constant, their arguments read alike pointwise. This is soundness of the openings' weak-head and conversion steps at the constructed valuation, with the weak-head results of one type agreeing on the arguments of a common head. -/
+/-- **(SEM3) Two openings of one type agree**: two weak-head openings, in phases of the generation package, of one type in one context, of equal length or both fully exposed, have equal length and read the same binder domains at every universe assignment, every spine fitting the context and all values fitting the earlier binders. At every fitting spine their residuals read alike; when both residuals apply the same constant, their arguments read alike pointwise. This is soundness of the openings' weak-head and conversion steps at the constructed valuation, with the weak-head results of one type agreeing on the arguments of a common head and on their number of exposed binders. -/
 def OpeningsAgree (b : GeneratedPackage) (acval : Name → (Name → Nat) → Term)
     (env : Env) : Prop :=
   ∀ J₁ J₂, J₁ ∈ Pkg.phases b → J₂ ∈ Pkg.phases b → ∀ (Γ : List Local) (e : ConLeche.Expr)
     (xs₁ xs₂ : List Local) (rest₁ rest₂ : ConLeche.Expr), Opening J₁ Γ e xs₁ rest₁ → Opening J₂ Γ e xs₂ rest₂ →
-    xs₁.length = xs₂.length → ∀ (ψ : Name → Nat) (ρ : Nat → V) (γs : List V),
+    (xs₁.length = xs₂.length ∨ (∀ a c, rest₁ ≠ .forallE a c) ∧ ∀ a c, rest₂ ≠ .forallE a c) →
+    xs₁.length = xs₂.length ∧ ∀ (ψ : Name → Nat) (ρ : Nat → V) (γs : List V),
     SpineFit ρ (readTele acval env (place Γ 0) 0 Γ ψ) γs →
     (∀ i vs, SpineFit (consList γs ρ) ((readTele acval env (place (Γ ++ xs₁) 0) Γ.length xs₁ ψ).take i) vs →
       (readTele acval env (place (Γ ++ xs₁) 0) Γ.length xs₁ ψ)[i]?.map (interp V (consList (γs ++ vs) ρ))
