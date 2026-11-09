@@ -2,8 +2,8 @@
 # verif.sh CORPUS OUT: score a verification corpus. CORPUS holds corpus.jsonl (declarations with a `project`),
 # baseline.jsonl (stock Lean's instructions per declaration) and, per project P, P-env/export.ndjson,
 # P-env/modules, P-env/meta and P-env/lean-path.txt (written by env.sh) and P/imports.txt (by corpus.sh). Builds as
-# score.sh does and the meta layer's entry points (lean-meta, elab/META.md), builds each project's environment
-# snapshot once (OUT/P-env), splits each project's declarations into the term part and the tactic part (those
+# score.sh does and the meta layer's entry points (lean-meta, elab/META.md), takes each project's environment
+# snapshot from the shared cache (env_snapshot below), splits each project's declarations into the term part and the tactic part (those
 # with a `by` block), elaborates each part with every declaration against what a build of its module sees (as
 # the stock baseline's replay does), gates each part, and prints the scoreboard
 # (verif.py).
@@ -16,9 +16,30 @@ s=${SCRATCH:-$HOME/code/leap-scratch}
 "$here/build.sh"
 (cd "$here/gate" && cargo build --release -q)
 (cd "$here/lean-meta" && lake build -q)
+# Environment snapshots are shared by every run in $s/env-cache, one per key: the hash of the sources that define the
+# snapshot's format and of the inputs (each file's path, size and modification time). A snapshot is built into a
+# temporary directory and renamed into place under the key's lock; keys no run has used for a day are removed.
+cache="$s/env-cache"
+mkdir -p "$cache"
+find "$cache" -mindepth 1 -maxdepth 1 -mmin +1440 -exec rm -rf {} +
+env_snapshot() {
+  local inputs=$1 key
+  key=$( { (cd "$here/src" && cat env.rs expr.rs term.rs name.rs level.rs ingest.rs info.rs info/load.rs json.rs modules.rs meta/discr.rs)
+           (cd "$inputs" && find -L modules meta -type f -printf '%p %s %T@\n' | sort); } | sha256sum | cut -c1-16)
+  (
+    flock 9
+    if [ ! -d "$cache/$key" ]; then
+      rm -rf "$cache/$key.tmp"
+      "$here/target/release/leap-elab" build-env "$inputs/modules" "$inputs/meta" "$cache/$key.tmp" >&2
+      mv "$cache/$key.tmp" "$cache/$key"
+    fi
+    touch "$cache/$key"
+  ) 9>"$cache/$key.lock"
+  echo "$cache/$key"
+}
 projects=$(python3 -c 'import json, sys; print(" ".join(sorted({json.loads(l)["project"] for l in open(sys.argv[1])})))' "$corpus/corpus.jsonl")
 for p in $projects; do
-  [ -d "$out/$p-env" ] || "$here/target/release/leap-elab" build-env "$corpus/$p-env/modules" "$corpus/$p-env/meta" "$out/$p-env"
+  env=$(env_snapshot "$corpus/$p-env")
   python3 - "$corpus/corpus.jsonl" "$p" "$out" <<'EOF'
 import json, os, sys
 corpus, project, out = sys.argv[1:]
@@ -40,7 +61,7 @@ EOF
     # The run's exit status: a crash leaves the declarations after it without results, which verif.py counts.
     status=0
     systemd-run --user --scope -q -p MemoryMax=16G -E LEAP_LEAN_PATH -E LEAP_LEAN_IMPORTS "$here/target/release/leap-elab" \
-      run "$out/$p-env" "$d/corpus.jsonl" "$d" --module-env > "$d/run.log" 2>&1 || status=$?
+      run "$env" "$d/corpus.jsonl" "$d" --module-env > "$d/run.log" 2>&1 || status=$?
     echo "$part $p: $(grep elaborated "$d/run.log" || echo 'no summary') (exit $status)"
     KERNEL_THREADS=${KERNEL_THREADS:-8} "$s/heavy-run" systemd-run --user --scope -q -p MemoryMax=24G \
       "$here/gate/target/release/leap-gate" "$corpus/$p-env/export.ndjson" "$d/fragments.ndjson" "$d/gate.jsonl" 2>&1 | tail -1

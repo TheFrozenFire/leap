@@ -75,6 +75,14 @@ impl<C: Core> Elab<C> {
     }
 
     fn elab_command_core(&mut self, stx: &Stx) -> R<()> {
+        // `cmd₁ in cmd₂` is Lean's macro for `section cmd₁ cmd₂ end`.
+        if stx.node_kind() == Some(self.k.in_cmd) {
+            let ns = self.scope.ns;
+            self.push_scope(Name::ANON, ns)?;
+            let r = self.elab_command_core(&stx.args()[0]).and_then(|_| self.elab_command_core(&stx.args()[2]));
+            self.end_scopes(None)?;
+            return r;
+        }
         if let Some(r) = self.syntax_command(stx) {
             return r;
         }
@@ -85,6 +93,9 @@ impl<C: Core> Elab<C> {
         // Lean's `addMainModuleDoc`: the docstring extension only, which the build's records do not carry.
         if c.kind() == self.k.module_doc {
             return Ok(());
+        }
+        if let Some(r) = self.lean_meta_command(stx) {
+            return r;
         }
         err(format!("command not supported: {}", self.m.st_ref().names.display(c.kind())))
     }
