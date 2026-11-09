@@ -86,7 +86,7 @@ theorem ViewCertT.OK.wellLeveled {Δ κ c S} (hfr : ∀ i l, Δ.locals i = some 
     CertWellLeveled W κ c := by
   induction h with
   | atom => exact hc
-  | @pi P D k A β dc bc nD nβ SD Sβ _ hD _ hAk hβ _ _ ihD ihβ =>
+  | @pi P D k A β dc bc nD nβ SD Sβ Sc _ hD _ hAk _ hβ _ _ ihD ihβ =>
     obtain ⟨hA, hdc, hbc⟩ := hb
     have hDw := hD.dom_wellLeveled hfr hc
     have hβw := hβ.inst_wellLeveled hfr hc (hA.rigidVar hAk)
