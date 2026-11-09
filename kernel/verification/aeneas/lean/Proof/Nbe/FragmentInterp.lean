@@ -122,7 +122,7 @@ theorem ProvT.interp {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace} {arg M 
       exact ValComplete.determinate hR hy.1 hy.2 _ _ (hb.2.2.2 _ _ _ harg) hY
     · cases he
     · cases he
-  | binder harg _ _ =>
+  | binder harg _ _ _ _ =>
     intro _ hy X Y hX hY
     obtain ⟨k', ty', he, rfl⟩ | ⟨_, _, _, _, he, -⟩ | ⟨_, _, _, he, -⟩ := ValDenotes.head_inv hX
     · cases he

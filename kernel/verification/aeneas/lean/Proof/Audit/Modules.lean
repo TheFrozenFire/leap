@@ -739,6 +739,7 @@ import Proof.Nbe.AtomicTyping
 import Proof.Nbe.BetaCompatible
 import Proof.Nbe.BinderFootprintBT
 import Proof.Nbe.BinderMaskBT
+import Proof.Nbe.BinderTypeObstruction
 import Proof.Nbe.Bodies
 import Proof.Nbe.Bridge
 import Proof.Nbe.Cache

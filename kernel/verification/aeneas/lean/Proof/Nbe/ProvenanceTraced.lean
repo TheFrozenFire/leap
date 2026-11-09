@@ -1,4 +1,5 @@
 import Proof.Nbe.TracedCases
+import Proof.Nbe.BinderTypeObstruction
 import Proof.Nbe.ProvenanceClosure
 
 open Aeneas Aeneas.Std
@@ -12,8 +13,8 @@ The fragment's links (`ProvT`) are the five kinds its cycle produces:
 reflexive links of codes free of designated variables, tag variants of a
 link's target, a designated rigid variable linked to its argument by the
 argument's recorded checks (`ArgCheckedT`), a designated fresh rigid variable
-linked to the other side's fresh rigid variable of a linked type (the binders
-of two certificates' fibres), and two recorded evaluations of one source
+linked to the other side's fresh rigid variable, their types recorded as
+linked domains (the binders of two certificates' fibres), and two recorded evaluations of one source
 occurrence under environments whose mentioned cells are linked.
 Links carry their scope `M`, the depth of what they compare: a reflexive
 link's code is below `M`, as every value a run at that depth touches is
@@ -41,6 +42,11 @@ def CheckedTypingT (W : World) (tr : Trace) (Δ : Ctx) (a ta : CVal) (S : Finset
 def ConvEitherT (W : World) (tr : Trace) (Δ : Ctx) (x y : CVal) (n : Nat) : Prop :=
   DerivesT W tr Δ (.conv x y) n ∨ DerivesT W tr Δ (.conv y x) n
 
+/-- **A binder type recorded as its domain**: the domain itself, or a code
+with a recorded conversion with it, at node `n`. -/
+def BinderConvT (W : World) (tr : Trace) (Δ : Ctx) (A D : CVal) (S : Finset Nat) : Prop :=
+  (A = D ∧ S = ∅) ∨ ∃ n, ConvEitherT W tr Δ A D n ∧ S = {n}
+
 /-- **A certificate recorded in the ghost trace**, with its roots. Views are
 selected only at λ types: a code that is not a λ type has the atom
 certificate, which records nothing and means its denotation; a λ type has a Π
@@ -50,12 +56,16 @@ certificate recording that instantiation. A Π certificate's binder type need
 not be the domain: a recorded comparison of two Π-like codes (`convPi`)
 instantiates both at one side's domain, and that instantiation certifies the
 other side; its instantiation at its own domain is not recorded, so such a
-certificate has no replacement of the same code. -/
+certificate has no replacement of the same code. The certificate records the
+conversion of its binder type with the domain (`BinderConvT`), as the
+comparison does: without it, the binder type fixes a meaning unrelated to the
+domain (`BinderTypeObstruction.binder_type_changes_meaning`). -/
 inductive ViewCertT.OK (W : World) (tr : Trace) (Δ : Ctx) : ViewCert → CVal → Finset Nat → Prop
   | atom {c} : ¬ c.IsLamType → ViewCertT.OK W tr Δ .atom c ∅
-  | pi {P D k A β dc bc nD nβ SD Sβ} : P.IsLamType → DerivesT W tr Δ (.dom P D) nD → P.Below k → A.Below k →
-      DerivesT W tr Δ (.inst P (.rigidVar k A) β) nβ → ViewCertT.OK W tr Δ dc D SD →
-      ViewCertT.OK W tr Δ bc β Sβ → ViewCertT.OK W tr Δ (.pi D k A β dc bc) P (insert nD (insert nβ (SD ∪ Sβ)))
+  | pi {P D k A β dc bc nD nβ SD Sβ Sc} : P.IsLamType → DerivesT W tr Δ (.dom P D) nD → P.Below k →
+      A.Below k → BinderConvT W tr Δ A D Sc → DerivesT W tr Δ (.inst P (.rigidVar k A) β) nβ →
+      ViewCertT.OK W tr Δ dc D SD → ViewCertT.OK W tr Δ bc β Sβ →
+      ViewCertT.OK W tr Δ (.pi D k A β dc bc) P (insert nD (insert nβ (SD ∪ Sβ ∪ Sc)))
   | inst {P cP a τ SP n} : τ.IsLamType → IsPi P → ViewCertT.OK W tr Δ cP P SP → ¬ a.IsLamType →
       (∀ d σ b, P = .pi d σ b → cP = .atom → ∀ i, ClosureMentions W d b i →
         ∃ c, σ.cell i = some c ∧ ¬ c.IsLamType) →
@@ -84,7 +94,7 @@ theorem ViewCertT.OK.interp_atom {R : Reading V} {Δ κ c S θ X} (h : ViewCertT
 theorem ViewCertT.OK.forget {Δ κ c S} (h : ViewCertT.OK W tr Δ κ c S) : ∃ w, ViewCert.OK W Δ κ c w := by
   induction h with
   | atom h => exact ⟨0, .atom h⟩
-  | pi hP hD hPk hAk hβ _ _ ihD ihβ =>
+  | pi hP hD hPk hAk _ hβ _ _ ihD ihβ =>
     obtain ⟨_, sD⟩ := hD.derives.sized
     obtain ⟨_, sβ⟩ := hβ.derives.sized
     obtain ⟨_, oD⟩ := ihD
@@ -104,26 +114,27 @@ def ArgCheckedT (W : World) (tr : Trace) (Δ : Ctx) (D a : CVal) (S : Finset Nat
     ViewCertT.OK W tr Δ κD D SD ∧ ViewCertT.OK W tr Δ κt ta Sκ ∧ S = insert nc (St ∪ SD ∪ Sκ)
 
 /-- **Provenance links recorded in a ghost trace**, with their roots. -/
-inductive ProvT (W : World) (tr : Trace) (Δ : Ctx) (arg : Nat → CVal → Option CVal) (K : Nat) :
+inductive ProvT (W : World) (tr : Trace) (Δ : Ctx) (arg : Nat → CVal → Option CVal) (M : Nat) :
     CVal → CVal → Finset Nat → Prop
-  | refl {c} : c.Below K → DesigFresh arg c → ProvT W tr Δ arg K c c ∅
-  | variant {c₀ c c' S} : ProvT W tr Δ arg K c₀ c S → TagVariant W.ClassFits c c' → ProvT W tr Δ arg K c₀ c' S
-  | rigidArg {k D a S} : arg k D = some a → ArgCheckedT W tr Δ D a S → ProvT W tr Δ arg K (.rigidVar k D) a S
-  | binder {k A k' A' S} : arg k A = some (.rigidVar k' A') → ProvT W tr Δ arg K A A' S →
-      ProvT W tr Δ arg K (.rigidVar k A) (.rigidVar k' A') S
+  | refl {c} : c.Below M → DesigFresh arg c → ProvT W tr Δ arg M c c ∅
+  | variant {c₀ c c' S} : ProvT W tr Δ arg M c₀ c S → TagVariant W.ClassFits c c' → ProvT W tr Δ arg M c₀ c' S
+  | rigidArg {k D a S} : arg k D = some a → ArgCheckedT W tr Δ D a S → ProvT W tr Δ arg M (.rigidVar k D) a S
+  | binder {k A k' A' D D' S Sc Sc'} : arg k A = some (.rigidVar k' A') → BinderConvT W tr Δ A D Sc →
+      ProvT W tr Δ arg M D D' S → BinderConvT W tr Δ A' D' Sc' →
+      ProvT W tr Δ arg M (.rigidVar k A) (.rigidVar k' A') (S ∪ Sc ∪ Sc')
   | sameOcc {σ σ' : CEnv} {e c c' ps sc ps' sc' n n' S} {Sf : Nat → Finset Nat} : σ.subst = σ'.subst →
       (∀ i, Mentions W e i → ((σ.cell i).isSome ↔ (σ'.cell i).isSome)) →
       (∀ i c₀ c₀', Mentions W e i → σ.cell i = some c₀ → σ'.cell i = some c₀' →
-        ProvT W tr Δ arg K c₀ c₀' (Sf i)) → (∀ i, Mentions W e i → Sf i ⊆ S) →
+        ProvT W tr Δ arg M c₀ c₀' (Sf i)) → (∀ i, Mentions W e i → Sf i ⊆ S) →
       DerivesT W tr (Δ.rescope ps sc) (.eval σ e c) n → DerivesT W tr (Δ.rescope ps' sc') (.eval σ' e c') n' →
-      ProvT W tr Δ arg K c c' (insert n (insert n' S))
+      ProvT W tr Δ arg M c c' (insert n (insert n' S))
 
 /-- Two environments have the same cells on what `m` selects, linked by
 recorded links whose roots lie in `S`. -/
-def CellsLinkedT (W : World) (tr : Trace) (Δ : Ctx) (arg : Nat → CVal → Option CVal) (K : Nat)
+def CellsLinkedT (W : World) (tr : Trace) (Δ : Ctx) (arg : Nat → CVal → Option CVal) (M : Nat)
     (m : Nat → Prop) (σ σ' : CEnv) (S : Finset Nat) : Prop :=
   σ.subst = σ'.subst ∧ (∀ i, m i → ((σ.cell i).isSome ↔ (σ'.cell i).isSome)) ∧
-    ∀ i c c', m i → σ.cell i = some c → σ'.cell i = some c' → ∃ S₀, S₀ ⊆ S ∧ ProvT W tr Δ arg K c c' S₀
+    ∀ i c c', m i → σ.cell i = some c → σ'.cell i = some c' → ∃ S₀, S₀ ⊆ S ∧ ProvT W tr Δ arg M c c' S₀
 
 theorem CellsLinkedT.mono {Δ arg K m σ σ' S S'} (h : CellsLinkedT W tr Δ arg K m σ σ' S) (hS : S ⊆ S') :
     CellsLinkedT W tr Δ arg K m σ σ' S' :=
@@ -195,9 +206,9 @@ theorem ProvT.extend {Δ arg M K k₀ D₀ a₀} (harg : ArgBelow arg K) (hMK : 
   | rigidArg ha hchk =>
     have hne := (harg _ _ _ ha).1
     exact .rigidArg (by rw [desigSet_other (by omega)]; exact ha) hchk
-  | binder ha _ ih =>
+  | binder ha hc _ hc' ih =>
     have hne := (harg _ _ _ ha).1
-    exact .binder (by rw [desigSet_other (by omega)]; exact ha) ih
+    exact .binder (by rw [desigSet_other (by omega)]; exact ha) hc ih hc'
   | sameOcc hs hcells _ hSf he he' ih => exact .sameOcc hs hcells ih hSf he he'
 
 /-- Linked environments stay linked under a designation from the designation
