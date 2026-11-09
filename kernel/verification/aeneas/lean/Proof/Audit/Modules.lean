@@ -1405,6 +1405,7 @@ import Proof.Spec.History
 import Proof.Spec.HistoryModel
 import Proof.Spec.HistoryModelProperties
 import Proof.Spec.HistorySupport
+import Proof.Spec.NestedBlockFixedPoint
 import Proof.Spec.NestedBlockStatements
 import Proof.Spec.OpeningsAgree
 import Proof.Spec.Public
