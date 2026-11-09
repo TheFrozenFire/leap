@@ -189,7 +189,7 @@ impl<C: Core> Elab<C> {
                 Kind::Local => continue,
             };
             let rec = serde_json::json!({ "macro": crate::run::name_json(names, k), "decl": crate::run::name_json(names, decl), "scope": scope });
-            self.m.add_entry(&rec).map_err(crate::meta::Ex::Error)?;
+            self.m.add_entry(&rec);
             self.effects.entries.push(rec);
         }
         for (decl, attrs) in out.attrs {
