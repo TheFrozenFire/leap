@@ -85,6 +85,35 @@ impl Layout {
         std::fs::write(e.join("visibility.jsonl"), vis).expect("write");
         (e, m)
     }
+
+    /// Which modules, by build-order index, a build of the project modules `only` takes: those and the project
+    /// modules they import, directly or not; all project modules when `only` is empty.
+    pub fn closure(&self, only: &[String]) -> Vec<bool> {
+        let mut take: Vec<bool> = (0..self.names.len()).map(|k| k >= self.deps && only.is_empty()).collect();
+        let mut todo: Vec<usize> = (only.iter())
+            .map(|m| (self.deps..self.names.len()).find(|&k| self.names[k] == *m).unwrap_or_else(|| panic!("{m} is not a module of the project")))
+            .collect();
+        while let Some(k) = todo.pop() {
+            if !take[k] {
+                take[k] = true;
+                todo.extend(self.imports[k].iter().map(|&(j, _)| j).filter(|&j| j >= self.deps));
+            }
+        }
+        take
+    }
+
+    /// The dependency modules the project's modules import directly, in build order.
+    pub fn roots(&self) -> Vec<&str> {
+        let mut is_root = vec![false; self.deps];
+        for k in self.deps..self.names.len() {
+            for &(j, _) in &self.imports[k] {
+                if j < self.deps {
+                    is_root[j] = true;
+                }
+            }
+        }
+        (0..self.deps).filter(|&j| is_root[j]).map(|j| self.names[j].as_str()).collect()
+    }
 }
 
 /// The source file of module `m` in the checkout at `project`.

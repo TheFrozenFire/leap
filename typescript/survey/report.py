@@ -22,6 +22,8 @@ def category(stage, result, features):
         return "proof-obligations"
     if "importdeclaration" in lower or "only local named value exports" in lower or lower in ("an import or re-export", "an import", "a re-export") or any(s in lower for s in ("is not verified: verify it", "namespace imports are unsupported", "re-exports are unsupported", "is not a function of a verified module", "exports no function declaration")):
         return "module-linking"
+    if lower.startswith("verification requires named function declarations"):
+        return "declaration-shape"
     if "class" in lower or re.search(r"unsupported modifier (abstract|public|private|protected)", lower):
         return "classes"
     if "a function must have a body" in lower:
@@ -88,6 +90,7 @@ def main():
     exposure = {name: Counter() for name in corpora}
     examples = {cat: [] for cat in CATEGORIES}
     reason_counts = {}
+    stage_reasons = {stage: Counter() for stage in STAGES}
     for m in modules:
         fs = failures(m["stages"], m["features"]["categories"])
         if fs: module_first[m["corpus"]][fs[0][1]] += 1
@@ -102,6 +105,7 @@ def main():
                 examples[cat].append(dict(corpus=f["corpus"], file=f["file"], name=f["name"], line=f["line"], stage=stage, reason=f["isolated"][stage]["diagnostic"]["reason"]))
         for stage, cat in fs:
             stage_failures[stage][cat] += 1
+            stage_reasons[stage][f["isolated"][stage]["diagnostic"]["reason"]] += 1
         observed = set(f["dependencies"]["categories"]) | {cat for _, cat in fs}
         for cat in observed:
             exposure[f["corpus"]][cat] += 1
@@ -111,6 +115,12 @@ def main():
     ranking = sorted(CATEGORIES, key=lambda cat: (-sum(first[c][cat] for c in corpora), -sum(stage_failures[s][cat] for s in STAGES), cat))
     summary = dict(metrics=metrics, ranked_categories=[dict(category=cat, label=CATEGORIES[cat]["label"], first_function_blockers={c: first[c][cat] for c in corpora}, first_module_blockers={c: module_first[c][cat] for c in corpora}, stage_failures={s: stage_failures[s][cat] for s in STAGES}, observed_exposure={c: exposure[c][cat] for c in corpora}, examples=examples[cat]) for cat in ranking])
     (output / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+    totals = {stage: sum(metrics[c]["probes_by_stage"][stage].get("accepted", 0) for c in corpora) for stage in STAGES}
+    overview = ["# Survey summary", "", f"The pinned corpora contain {len(functions)} exported callables. Counts below measure callable dependency probes; typing and generation run independently. [Coverage](coverage.md) explains the inventory and [run.json](run.json) records provenance.", "", table(["Stage", "Accepted callables"], [[stage, totals[stage]] for stage in STAGES]), "", "## Ranked first blockers per stage", "", "The five most frequent first diagnostics are ranked per stage. Each callable contributes its first diagnostic at that stage, including independent generator failures after a typing rejection. Unreached stages contribute no diagnostic.", ""]
+    for stage in STAGES:
+        reasons = sorted(stage_reasons[stage].items(), key=lambda p: (-p[1], p[0]))[:5]
+        overview += [f"### {stage}", "", table(["Rank", "Callables", "First diagnostic"], [[i, count, reason[:240]] for i, (reason, count) in enumerate(reasons, 1)]) if reasons else "No first diagnostics.", ""]
+    (output / "README.md").write_text("\n".join(overview))
     lines = ["# TypeScript verification coverage survey", "", "This report measures the pinned corpora in `corpora.json` against the pipeline recorded in `run.json`. `functions.jsonl` records every callable's original module result and its separate dependency-closure probe. A checked link establishes semantic equivalence to a shallow model; functional correctness remains a separate theorem.", "", "## Corpus pins and scope", ""]
     lines.append(table(["Corpus", "Pinned commit", "Modules", "Direct functions", "Callable members / instance methods"], [[s["name"], f"[{s['commit'][:12]}]({s['url']}/tree/{s['commit']})", metrics[s["name"]]["modules"], metrics[s["name"]]["kinds"].get("function", 0), metrics[s["name"]]["callables"] - metrics[s["name"]]["kinds"].get("function", 0)] for s in metadata["corpora"]]))
     lines += ["", "Tests, declarations, benchmarks and package-manager directories are excluded. es-toolkit includes all of `src/`, including compat, internal, iterator, fp and server modules. Re-export barrels count as modules; their function exports are counted at the defining module, avoiding multiplication through barrels. Callable members include codec methods and instance methods visible in an exported class type, including inherited and TypeScript-private members; these member records are separated by `kind`. Static class methods and nested callable members beyond one level are outside the member inventory.", "", "scure-base supplies a production, pure TypeScript byte/text encoding workload whose round-trip, canonicality and checksum properties differ from the sorting and collection workloads. Its exported `__TESTS` helpers remain in scope because they are exports of `index.ts`.", "", "## Measured stage reach", "", "Every cell gives accepted original modules / accepted exported callables in their original module / accepted callable dependency probes. A probe retaining every statement reuses the identical module measurement. Probe counts are callable-weighted; multiple methods of the same exported object can share one measurement. Blocked stages are not failures and have not run. The typed frontend is shown separately so its rejection is not attributed to `jstypecheck`. Generator and Lean link checking run independently of sound-typing acceptance, because `verify_ts` does not call `jstypecheck`.", ""]
@@ -140,7 +150,7 @@ def main():
     (output / "coverage.md").write_text("\n".join(lines) + "\n")
     (output / "calls.json").write_text(json.dumps({call: {c: call_counts[c][call] for c in corpora} for call in calls}, indent=2) + "\n")
     candidates = json.loads((HERE / "candidates.json").read_text())
-    candidate_lines = ["# Fifteen verification candidates", "", "These are proposed functional specifications for unmodified pinned source. Stage diagnostics below come from the dependency probes, not from an implementation of the proposed semantics extensions. Link generation alone does not establish these properties. The order emphasizes reusable proof machinery and informative invariants, rather than claiming all candidates are close to automatic verification.", ""]
+    candidate_lines = ["# Fifteen verification candidates", "", "These are proposed functional specifications for unmodified pinned source. Stage diagnostics below come from the dependency probes. Requirements name semantic and proof ingredients, including capabilities the pipeline supports. Link generation alone does not establish these properties. The order emphasizes reusable proof machinery and informative invariants, rather than claiming all candidates are close to automatic verification.", ""]
     for index, candidate in enumerate(candidates, 1):
         match = next(f for f in functions if all(f[k] == candidate[k] for k in ("corpus", "file", "name")))
         spec = next(s for s in metadata["corpora"] if s["name"] == candidate["corpus"])

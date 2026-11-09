@@ -31,7 +31,8 @@ reuses from the module's caches.
 
 `replay` imports MODULE... once and, for each corpus line, elaborates the preamble and then the
 declaration from its recorded syntax, renamed so that it does not clash with the original (its
-identifier renamed throughout, so that recursive references follow), stripped of attributes and
+identifier renamed throughout when the original recurses, so that recursive references follow, field
+names aside; else only where it is declared), stripped of attributes and
 with definitions other than `partial` ones made `noncomputable` so that code generation does not
 run. It counts the user instructions of the declaration's elaboration on the calling thread (kernel
 checking skipped, `Elab.async` off), checks that the result's type, and value for definitions, is
@@ -544,20 +545,41 @@ def declIdOf? (stx : Syntax) : Option Name :=
   let id := if decl.getKind == `Lean.Parser.Command.instance then decl[3][0] else decl[1]
   if id.isMissing then none else some id[0].getId.eraseMacroScopes
 
+/-- `stx` with the identifiers `id` renamed to `new`, but for field names (`.x`, `e.x`), which name
+other constants. -/
 partial def renameIdent (id new : Name) : Syntax → Syntax
   | s@(.ident ..) => if s.getId.eraseMacroScopes == id then mkIdent new else s
-  | .node info k args => .node info k (args.map (renameIdent id new))
+  | s@(.node info k args) =>
+    if k == ``Lean.Parser.Term.dotIdent then s
+    else if k == ``Lean.Parser.Term.proj then .node info k (args.modify 0 (renameIdent id new))
+    else .node info k (args.map (renameIdent id new))
   | s => s
 
+/-- A declaration (`declaration` command) with the identifier it declares renamed to `new`. -/
+def renameDeclId (new : Name) (stx : Syntax) : Syntax :=
+  let decl := stx[1]
+  let pos := if decl.getKind == `Lean.Parser.Command.instance then 3 else 1
+  if decl[pos][0].isMissing then stx else
+  stx.setArg 1 (decl.setArg pos (decl[pos].setArg 0 (mkIdent new)))
+
 /-- The declaration command (a `declaration` or a `mutual` block of them) prepared by
-`stripForReplay`, with each identifier it declares renamed with `suffix` throughout, so that it does
-not clash with the original and its recursive references follow. -/
-def forReplay (stx : Syntax) (suffix : String) : Syntax :=
+`stripForReplay`, with each identifier it declares renamed with `suffix` so that it does not clash
+with the original: throughout when the original recurses (`recursive`), so that its recursive
+references follow, else where it is declared, the same name in its body naming another constant. -/
+def forReplay (stx : Syntax) (suffix : String) (recursive : Bool) : Syntax :=
   let (decls, stx) := if stx.getKind == `Lean.Parser.Command.mutual then
       let ds := stx[1].getArgs.map (stripForReplay · suffix)
       (ds, stx.setArg 1 (mkNullNode ds))
     else let d := stripForReplay stx suffix; (#[d], d)
-  (decls.filterMap declIdOf?).foldl (init := stx) fun stx id => renameIdent id (id.appendAfter suffix) stx
+  if recursive then
+    (decls.filterMap declIdOf?).foldl (init := stx) fun stx id => renameIdent id (id.appendAfter suffix) stx
+  else if stx.getKind == `Lean.Parser.Command.mutual then
+    stx.setArg 1 (mkNullNode (decls.map fun d => match declIdOf? d with
+      | some id => renameDeclId (id.appendAfter suffix) d
+      | none => d))
+  else match declIdOf? stx with
+    | some id => renameDeclId (id.appendAfter suffix) stx
+    | none => stx
 
 /-- `n` with `suffix` removed from each of its components. -/
 def dropSuffix (suffix : String) : Name → Name
@@ -681,6 +703,10 @@ def replayOne (env : Environment) (opts : Options) (line : Json) : IO Json := do
   let module := (← ofJ <| line.getObjValAs? String "module").toName
   let preamble ← ofJ <| (← ofJ <| (← ofJ <| line.getObjVal? "preamble").getArr?).mapM stxFromJson
   let decl ← ofJ <| stxFromJson (← ofJ <| line.getObjVal? "decl")
+  let features ← ofJ <| (← ofJ <| line.getObjVal? "features").getArr?
+  let recursive := features.any fun f => match f.getStr? with
+    | .ok k => ["structural", "wf", "partial fixpoint", "partial"].contains k
+    | .error _ => false
   let suffix := "_leapReplay"
   let env := env.setMainModule module
   let ctx : Command.Context := { fileName := "<replay>", fileMap := default, snap? := none, cancelTk? := none }
@@ -690,7 +716,7 @@ def replayOne (env : Environment) (opts : Options) (line : Json) : IO Json := do
     let before := localConstants (← getEnv)
     let errs := errorCount (← get).messages
     let i₀ ← Leap.instructions
-    elabCommand (forReplay decl suffix)
+    elabCommand (forReplay decl suffix recursive)
     let i₁ ← Leap.instructions
     let result (ok : Bool) (reason : String) (kernel : Json := Json.null) (more : List (String × Json) := []) : Json :=
       Json.mkObj ([("name", nameToJson name), ("ok", ok), ("reason", reason), ("instructions", i₁ - i₀),
