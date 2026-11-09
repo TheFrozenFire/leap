@@ -141,7 +141,7 @@ theorem Inv.setImported {W G Δ names} {en : nbe.Engine}
       ∃ u, W.level l = some u ∧ (Rd.ofEngine names en).LvlReads r u) :
     Inv W G Δ names { en with s := { en.s with imported := imported } } := by
   have hx := imported_store_extends (Rd.ofEngine names en) imported
-  refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, (by first | exact h.store.emptyLevels | exact hx.lvls h.store.emptyLevels), h.store.spines, h.store.universes, h.store.strings, ⟨h.store.bounds.vals, h.store.bounds.envs, h.store.bounds.spines, h.store.bounds.lists⟩⟩,
+  refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, (by first | exact h.store.emptyLevels | exact hx.lvls h.store.emptyLevels), h.store.spines, h.store.universes, h.store.strings, ⟨h.store.bounds.vals, h.store.bounds.envs, h.store.bounds.spines, h.store.bounds.lists⟩, h.store.frameStorage⟩,
     h.cache.setImported imported himported,
     ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty, h.handles.localHeads, h.handles.unused, h.handles.substRoots⟩, ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl, {h.clearable with }, h.memoPrefixes.of_eq hx rfl rfl rfl rfl, h.localFresh⟩
   · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_, h.frame.termLocals, h.frame.recorded⟩
@@ -152,7 +152,7 @@ theorem Inv.setImported {W G Δ names} {en : nbe.Engine}
       obtain ⟨l, hl, hr⟩ := h.frame.created i ty value v hv
       exact ⟨l, hl, hr.mono hx⟩
   · refine ⟨h.world.nameKeys, ?_, h.world.levels, h.world.decls, h.world.installer,
-      h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment⟩
+      h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment, h.world.constructorFields⟩
     intro view e n hv hn
     cases Result.ok_injective hv
     exact h.world.terms _ e n rfl hn

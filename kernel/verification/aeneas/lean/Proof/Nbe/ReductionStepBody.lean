@@ -17,7 +17,7 @@ theorem Inv.control {W G Δ names} {self : nbe.Engine} (h : Inv W G Δ names sel
   current := h.current
   scope := h.scope
   world := ⟨h.world.nameKeys, h.world.terms, h.world.levels, h.world.decls, h.world.installer,
-    h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment⟩
+    h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment, h.world.constructorFields⟩
   store := h.store
   cache := h.cache
   handles := h.handles

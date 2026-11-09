@@ -160,8 +160,9 @@ theorem HandlesOK.substStore {W H H'} {R R' : Rd} (h : HandlesOK W H R) (hx : St
       unfold HeadOrigins at h3 ⊢
       split at h3
       · exact ⟨hx.isSome_val h3.1, by rw [hv]; exact h3.2⟩
-      · obtain ⟨info, hi, h1, h2⟩ := h3
-        exact ⟨info, by rw [hlocals]; exact hi, hx.isSome_val h1, by rw [hv]; exact h2⟩
+      · obtain ⟨info, hi, h1, h2, back, origin⟩ := h3
+        exact ⟨info, by rw [hlocals]; exact hi, hx.isSome_val h1, by rw [hv]; exact h2,
+          hx.vals _ _ back, by rw [hv]; exact origin⟩
       · trivial
     · obtain ⟨h1, h2, h3⟩ := this
       exact ⟨hx.isSome_env h1, by rw [he _ h1, hv]; exact h2, by rw [hv]; exact h3⟩
@@ -310,13 +311,17 @@ theorem Inv.appendSubst {W G Δ names self} (h : Inv W G Δ names self)
       obtain ⟨l, hl, hr⟩ := h.frame.created i ty value v hv
       exact ⟨l, hl, hr.mono hx⟩
   · refine ⟨h.world.nameKeys, ?_, h.world.levels, h.world.decls, h.world.installer,
-      h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment⟩
+      h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment, h.world.constructorFields⟩
     intro view e n hv hn
     cases Result.ok_injective hv
     exact h.world.terms _ e n rfl hn
   · refine ⟨?_, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx,
       h.store.emptyLevels, h.store.spines, h.store.universes, h.store.strings,
-      ⟨h.store.bounds.vals, ?_, h.store.bounds.spines, h.store.bounds.lists⟩⟩
+      ⟨h.store.bounds.vals, ?_, h.store.bounds.spines, h.store.bounds.lists⟩, (by
+        intro e nd hi hf
+        rcases hsplit _ _ hi with old | ⟨_, rfl⟩
+        · exact h.store.frameStorage e nd old hf
+        · exact (hf hn.2.1).elim)⟩
     · intro k e hk
       obtain ⟨p, v, nd, pn, hkey, he, hp, hparent, hv, hf, hl, hs⟩ := h.store.extended k e hk
       exact ⟨p, v, nd, pn, hkey, hx.envs _ _ he, hx.envs _ _ hp, hparent, hv, hf, hl, hs⟩

@@ -38,7 +38,7 @@ theorem CheckedDeclarations.definition_closureCert {W}
           DerivesS certificate.source frame (.eval (.mk id []) certificate.representative result) evaluationSize →
           ClosureCert certificate.source frame arg result bound := by
   obtain ⟨certificate⟩ := checked.definitions handle declaration value hints found kind
-  exact ⟨certificate, fun _ _ node => certificate.closureCert node⟩
+  exact ⟨certificate.toCheckedBody, fun _ _ node => certificate.toCheckedBody.closureCert node⟩
 
 /-- Installed rules expose their retained source world, generated rule and bounded comparison; their checked representative supplies its closure certificate in that source world. -/
 theorem CheckedDeclarations.rule_closureCert {W}

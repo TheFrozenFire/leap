@@ -10,13 +10,15 @@ theorem check_typed_value_checked {before after declaration value}
     ∃ start inferred evaluated valueType declaredType,
       nbe.Engine.infer_term start true value = ok (.Ok valueType, inferred) ∧
       nbe.Engine.eval_term inferred declaration.ty = ok (.Ok declaredType, evaluated) ∧
-      nbe.Engine.types_agree evaluated valueType declaredType = ok (.Ok true, after) := by
+      nbe.Engine.types_agree evaluated valueType declaredType = ok (.Ok true, after) ∧
+      ∃ type typed level, nbe.Engine.infer_term before true declaration.ty = ok (.Ok type, typed) ∧
+        nbe.Engine.level_of_sort typed type = ok (.Ok level, start) := by
   unfold check.check_typed at accepted
-  obtain ⟨⟨typeResult, typed⟩, _, accepted⟩ := bind_eq_ok accepted
+  obtain ⟨⟨typeResult, typed⟩, typeInference, accepted⟩ := bind_eq_ok accepted
   cases typeResult with
   | Err error => simp at accepted
   | Ok type =>
-    obtain ⟨⟨sortResult, sorted⟩, _, accepted⟩ := bind_eq_ok accepted
+    obtain ⟨⟨sortResult, sorted⟩, sortInference, accepted⟩ := bind_eq_ok accepted
     cases sortResult with
     | Err error => simp at accepted
     | Ok level =>
@@ -37,7 +39,8 @@ theorem check_typed_value_checked {before after declaration value}
             | false => obtain ⟨_, _, accepted⟩ := bind_eq_ok accepted; simp at accepted
             | true =>
               cases Result.ok_injective accepted
-              exact ⟨sorted, inferred, evaluated, valueType, declaredType, inference, evaluation, comparison⟩
+              exact ⟨sorted, inferred, evaluated, valueType, declaredType, inference, evaluation, comparison,
+                type, typed, level, typeInference, sortInference⟩
 
 /-- Every accepted declaration check starts by fully checking its declared type, including axioms, opaque declarations and definitions at every safety setting. -/
 theorem check_typed_type_checked {before after declaration value theorem_}
