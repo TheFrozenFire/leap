@@ -1144,6 +1144,7 @@ import Proof.Nbe.UniverseSyntaxBT
 import Proof.Nbe.UnorderedCacheReplayBC
 import Proof.Nbe.UnorderedConversionSound
 import Proof.Nbe.Use
+import Proof.Nbe.ValidatedSignatures
 import Proof.Nbe.ValueBinderLevelPrefix
 import Proof.Nbe.ValueTypeFootprintBT
 import Proof.Nbe.WhnfPrefix
