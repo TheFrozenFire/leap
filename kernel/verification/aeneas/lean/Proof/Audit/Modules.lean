@@ -1185,6 +1185,7 @@ import Proof.Reader.JsonMutual
 import Proof.Reader.JsonNumberReads
 import Proof.Reader.JsonNumbers
 import Proof.Reader.JsonObjectShape
+import Proof.Reader.JsonObjectSource
 import Proof.Reader.JsonObjectSteps
 import Proof.Reader.JsonParser
 import Proof.Reader.JsonRoot
@@ -1199,6 +1200,7 @@ import Proof.Reader.JsonUtf8
 import Proof.Reader.JsonUtf8Boundaries
 import Proof.Reader.LevelDecoder
 import Proof.Reader.LevelRecords
+import Proof.Reader.LevelSource
 import Proof.Reader.Levels
 import Proof.Reader.Lines
 import Proof.Reader.LiteralDependency
