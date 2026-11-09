@@ -131,12 +131,14 @@ theorem LambdaClosing.reading {before after body closed groups binders assignmen
         Terms.readingExtends_trans growth (by simpa only [environment] using finalGrowth), ?_⟩
       simpa only [environment, closingBinders_cons, bindLambda, List.foldr_append] using finalRead
 
-/-- The final invariant and SP's independent-ambient abstraction lemma type the entire executed binder sequence at once. Intermediate closing calls need no evaluator invariant or assumed typing certificate. -/
-theorem LambdaClosing.template {W G Δ names before after body closed groups binders assignment expression bodyType parameters ambient}
+/-- Executed binder groups retain their combined abstraction and original checking source. The source world's annotation and body checks are recorded once, independently of any inference on intermediate or final closures. -/
+theorem LambdaClosing.source_abstraction
+    {W target G Δ names before after body closed groups binders assignment expression bodyType ambient}
     (trace : LambdaClosing before body groups closed after)
-    (abstraction : Needs.TypedLocalAbstraction W)
-    (invariant : Inv W G Δ names after.en)
-    (complete : WorldComplete W)
+    (invariant : Inv W G Δ names before.en)
+    (extension : WorldExtends W target)
+    (storage : target.terms = after.en.t)
+    (environment : target.environment = before.en.env)
     (sourceNames : Levels.NamesInjective before.en.env.name_keys)
     (store : Terms.StoreInvariant before.en.t before.en.env assignment)
     (source : ExprReads before.en.t before.en.env assignment body expression)
@@ -150,17 +152,21 @@ theorem LambdaClosing.template {W G Δ names before after body closed groups bin
       LocalSupport (ambient ++ ((closingBinders binders).take index).map Local.id) binder.type)
     (annotations : ∀ binder ∈ closingBinders binders, CheckedTemplateBinder W Δ assignment binder)
     (supported : LocalSupport (ambient ++ (closingBinders binders).map Local.id) expression)
-    (checked : InferD W Δ .full (.mk id []) body bodyType)
-    (universes : Δ.params = parameters) : FullCheckTemplate W parameters closed := by
-  obtain ⟨shape, _, growth, target⟩ := trace.reading sourceNames store source bounded readings
-  have environment : after.en.env = before.en.env := by rw [shape]
+    (checked : InferD W Δ .full (.mk id []) body bodyType) :
+    Terms.StoreInvariant after.en.t before.en.env assignment ∧
+    ExprReads target.terms target.environment assignment closed (bindLambda (closingBinders binders) expression) ∧
+    AbstractedTemplate W target Δ assignment ambient (closingBinders binders) body closed expression bodyType := by
+  obtain ⟨_, preserved, growth, targetRead⟩ := trace.reading sourceNames store source bounded readings
+  have readingGrowth : ReadingExtends W.terms target.terms W.environment target.environment := by
+    simpa only [invariant.world.storage, invariant.world.environment, storage, environment] using growth
   have sourceWorld : ExprReads W.terms W.environment assignment body expression := by
-    simpa only [← environment, invariant.world.storage, invariant.world.environment] using source.mono growth
-  have targetWorld : ExprReads W.terms W.environment assignment closed (bindLambda (closingBinders binders) expression) := by
-    simpa only [← environment, invariant.world.storage, invariant.world.environment] using target
-  exact fullCheckTemplate_of_typedLocalAbstraction abstraction invariant.syntaxStored
-    complete invariant distinct independent ordered annotations
-    supported sourceWorld targetWorld checked universes
+    simpa only [invariant.world.storage, invariant.world.environment] using source
+  have targetWorld : ExprReads target.terms target.environment assignment closed
+      (bindLambda (closingBinders binders) expression) := by
+    simpa only [storage, environment] using targetRead
+  exact ⟨preserved, targetWorld, typedLocalAbstraction W target Δ G names before.en assignment ambient
+    (closingBinders binders) body closed expression bodyType invariant extension readingGrowth distinct
+    independent ordered annotations supported sourceWorld targetWorld checked⟩
 
 /-- Actual rule construction closes fields, minors, motives and parameters in that order, after applying the selected minor to its fields and generated induction hypotheses. -/
 theorem recursor_rule_closing {generator before after ctor fields recursive minor rule}
