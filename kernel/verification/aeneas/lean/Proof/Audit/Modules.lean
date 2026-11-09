@@ -1186,6 +1186,7 @@ import Proof.Nbe.ValueTypeAgreement
 import Proof.Nbe.ValueTypeFootprintBT
 import Proof.Nbe.WhnfPrefix
 import Proof.QuoteBlock
+import Proof.Reader.BinderDecoderSource
 import Proof.Reader.BytewiseNatural
 import Proof.Reader.CheckerReadiness
 import Proof.Reader.CheckingJobs
@@ -1202,14 +1203,21 @@ import Proof.Reader.EvaluatorEntry
 import Proof.Reader.ExprAllocation
 import Proof.Reader.ExprConstants
 import Proof.Reader.ExprConstructors
+import Proof.Reader.ExprDecoded
+import Proof.Reader.ExprDecoder
 import Proof.Reader.ExprReachability
 import Proof.Reader.ExprRecords
+import Proof.Reader.ExprSource
+import Proof.Reader.ExprSourceResolution
+import Proof.Reader.ExpressionArraySource
+import Proof.Reader.ExpressionDecoderSource
 import Proof.Reader.FastComposition
 import Proof.Reader.FastCursor
 import Proof.Reader.FastDeclarationBridge
 import Proof.Reader.FastDeclarationReads
 import Proof.Reader.FastPaths
 import Proof.Reader.FastTables
+import Proof.Reader.FieldSource
 import Proof.Reader.GeneralIndexUpdates
 import Proof.Reader.IndexUpdates
 import Proof.Reader.Indices
@@ -1258,6 +1266,7 @@ import Proof.Reader.LevelRecords
 import Proof.Reader.LevelSource
 import Proof.Reader.Levels
 import Proof.Reader.Lines
+import Proof.Reader.LiteralDecoderSource
 import Proof.Reader.LiteralDependency
 import Proof.Reader.LiteralSupport
 import Proof.Reader.NameAllocation
