@@ -210,10 +210,13 @@ theorem ViewDen.declared_member {W : World} {R : Reading V} (hE : EvalSound W R)
     ⟨⟨fun i a _ hc => (hnone i a hc).elim, fun i a _ hc => (hnone i a hc).elim,
       fun i a _ hc => (hnone i a hc).elim⟩, fun i a _ hc => (hnone i a hc).elim⟩
   obtain ⟨y, hy⟩ := (hWD Δ θ _ ty S ι ρ hSW hFS hcap hRT).2
-  obtain ⟨hv, hR, hg, hL, -⟩ := hE Δ θ _ ty S ι T₀ ρ y hSW hFS hcap hRT hy hev
+  obtain ⟨hv, ⟨_, -, hε, -, hR⟩, hg, hL, -⟩ := hE Δ θ _ ty S ι T₀ ρ y hSW hFS hcap hRT hy hev
   obtain ⟨s, hs⟩ := hev.sized
   have hT₀L := ((hs.complete hW hΔc) (EnvComplete.closed hcl)).2
-  have hτ : ReadyTypeSat W R Δ θ T₀ := ReadySat.type ⟨hR .atom 0 (.atom (whnf_sort_not_lamType hS)), hι⟩ hS
+  have hτ : ReadyTypeSat W R Δ θ T₀ := ReadySat.type ⟨hR .atom 0 (.atom (whnf_sort_not_lamType hS)), fun e he => by
+    rcases List.mem_append.mp he with he | he
+    · exact hε e he
+    · exact hι e he⟩ hS
   have hm := hRD Δ θ T₀ T y hSW hFS hL hg hτ hT₀L (hT.realizes (fun i l hl => (hFS i l hl).1) hok hd) hv
   exact ⟨y, (readingAgrees hE').mp hy, hm ▸ hmem⟩
 

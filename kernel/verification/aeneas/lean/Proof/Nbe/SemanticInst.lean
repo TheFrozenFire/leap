@@ -170,9 +170,12 @@ theorem instMeaning_pi {W : World} {R : Reading V} (hE : EvalSound W R) (hRS : R
   have hcap := ReadyCaptures.typed hcap' hRS hSW hFS
   have hRTd : ReadyTerm W Δ σ d _ [] := ⟨σ, _, _, .nil, hdt, envInst_self⟩
   obtain ⟨yd, hyd⟩ := (hWD Δ θ σ d _ [] ρ hSW hFS hcap hRTd).2
-  obtain ⟨hvdc, hRdc, hgdc, hLdc, -⟩ := hE Δ θ σ d _ [] dc ρ yd hSW hFS hcap hRTd hyd hd
+  obtain ⟨hvdc, ⟨_, -, hεd, -, hRdc⟩, hgdc, hLdc, -⟩ := hE Δ θ σ d _ [] dc ρ yd hSW hFS hcap hRTd hyd hd
   have hRTdc : ReadyTypeSat W R Δ θ dc := ReadySat.type
-    ⟨hRdc .atom 0 (.atom (whnf_sort_not_lamType hdts)), fun _ h => by cases h⟩ hdts
+    ⟨hRdc .atom 0 (.atom (whnf_sort_not_lamType hdts)), fun e he => by
+      rcases List.mem_append.mp he with he | he
+      · exact hεd e he
+      · cases he⟩ hdts
   have hdcL := (hdomC _ hd).2
   have hDm : D'.meaning = yd := hRD Δ θ dc D' yd hSW hFS hLdc hgdc hRTdc hdcL hD' hvdc
   -- The fibre, at a level fresh for everything it depends on.
@@ -228,9 +231,12 @@ theorem instMeaning_pi {W : World} {R : Reading V} (hE : EvalSound W R) (hRS : R
     ⟨_, _, _, .cons .nil (by simp [instLevels]) hD₁ hRv, hbt, envInst_push hσ₁⟩
   obtain ⟨yb, hyb⟩ := (hWD Δ _ _ b _ _ _ hSW hFS₂ hcap₂ hRTb₂).2
   have hβk := hβ k hσk hdck
-  obtain ⟨hvβ, hRβ, hgβ, hLβ, -⟩ := hE Δ _ _ b _ _ (β k) _ yb hSW hFS₂ hcap₂ hRTb₂ hyb hβk
-  have hRTβ : ReadyTypeSat W R Δ (θ.bind k dc x) (β k) := ReadySat.type ⟨hRβ .atom 0 (.atom (whnf_sort_not_lamType hbts)), fun e he => by
-    simp only [List.mem_singleton] at he; subst he; exact hLv₂⟩ hbts
+  obtain ⟨hvβ, ⟨_, -, hεβ, -, hRβ⟩, hgβ, hLβ, -⟩ := hE Δ _ _ b _ _ (β k) _ yb hSW hFS₂ hcap₂ hRTb₂ hyb hβk
+  have hRTβ : ReadyTypeSat W R Δ (θ.bind k dc x) (β k) := ReadySat.type
+    ⟨hRβ .atom 0 (.atom (whnf_sort_not_lamType hbts)), fun e he => by
+      rcases List.mem_append.mp he with he | he
+      · exact hεβ e he
+      · simp only [List.mem_singleton] at he; subst he; exact hLv₂⟩ hbts
   have hBm : (Bk k x).meaning = yb :=
     hRD Δ _ (β k) (Bk k x) yb hSW hFS₂ hLβ hgβ hRTβ
       (hbodyL _ _ ⟨(CVal.Complete.rigid (hdomC _ hd).1 (by simp) (by simp)), fun h => h⟩ hβk)
@@ -260,9 +266,12 @@ theorem instMeaning_pi {W : World} {R : Reading V} (hE : EvalSound W R) (hRS : R
   have hcapa := ReadyCaptures.typed hcapa' hRS hSW hFS
   have hRTba : ReadyTerm W Δ (σ.push a) b _ [⟨_, _, .term σ d, a⟩] :=
     ⟨_, _, _, .cons .nil (by simp [instLevels]) hD₁ haR, hbt, envInst_push hσ₁⟩
-  obtain ⟨hvτ, hRτ, hgτ, hLτ, -⟩ := hE Δ θ _ b _ _ τ _ yb hSW hFS hcapa hRTba hyb hτ
-  have hRTτ : ReadyTypeSat W R Δ θ τ := ReadySat.type ⟨hRτ .atom 0 (.atom (whnf_sort_not_lamType hbts)), fun e he => by
-    simp only [List.mem_singleton] at he; subst he; exact hLa⟩ hbts
+  obtain ⟨hvτ, ⟨_, -, hετ, -, hRτ⟩, hgτ, hLτ, -⟩ := hE Δ θ _ b _ _ τ _ yb hSW hFS hcapa hRTba hyb hτ
+  have hRTτ : ReadyTypeSat W R Δ θ τ := ReadySat.type
+    ⟨hRτ .atom 0 (.atom (whnf_sort_not_lamType hbts)), fun e he => by
+      rcases List.mem_append.mp he with he | he
+      · exact hετ e he
+      · simp only [List.mem_singleton] at he; subst he; exact hLa⟩ hbts
   rw [hRD Δ θ τ T yb hSW hFS hLτ hgτ hRTτ (hbodyL _ _ haC hτ) hT hvτ, (he k hσk hdck x hxD).meaning_eq.symm,
     hBm]
 
