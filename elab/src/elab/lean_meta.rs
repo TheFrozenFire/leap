@@ -68,6 +68,9 @@ pub struct MetaHost<C: Core> {
     /// The `Core.State` reference of the Lean code running the native elaborator, whose macro scopes a Lean
     /// tactic the native elaborator runs in turn continues.
     core_state: Option<O>,
+    /// Realizations in progress (`realizeConst`), each whether it is for a declaration before the one being
+    /// elaborated.
+    realizing: Vec<bool>,
 }
 
 impl<C: Core> MetaHost<C> {
@@ -210,6 +213,7 @@ impl<C: Core> Meta<C> {
             simp_counts: simp::Counts::default(),
             sync_instr: 0,
             core_state: None,
+            realizing: Vec::new(),
             parsing: parser::Parsing::default(),
             parsing_fns: parser::Fns::default(),
         };
