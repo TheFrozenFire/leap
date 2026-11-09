@@ -148,6 +148,12 @@ impl Modules {
             .map(|m| (self.names[m as usize], v.private(m) || !self.is_module[m as usize]))
             .collect()
     }
+    /// Whether a declaration seeing `v` sees an entry module `m` added; `private_only` says whether Lean exports the
+    /// entry only at the private level, which takes `m`'s private part.
+    #[inline]
+    pub fn sees_entry(&self, v: &ModuleSet, m: u32, private_only: impl FnOnce() -> bool) -> bool {
+        v.contains(m) && (v.private(m) || !self.is_module[m as usize] || !private_only())
+    }
     /// Whether the `i`-th constant's module shows it as it is to importers that do not see its private part: in
     /// a `module` file, neither left out nor turned into an axiom; outside the module system, always.
     pub fn exposed(&self, i: usize) -> bool {

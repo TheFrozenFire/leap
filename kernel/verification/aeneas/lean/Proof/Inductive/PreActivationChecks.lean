@@ -77,9 +77,24 @@ structure RecursorCheckCalls (before : check.Checker) (declaration : env.Decl)
   signatureChecker : check.Checker
   signatureCheck : check.Checker.infer_sort {en := {before.en with t := levelTerms}} declaration.ty true =
     ok (.Ok signatureLevel, signatureChecker)
+  parameterMotives : Usize
+  parameterMotivesCall : Shared1Usize.Insts.CoreOpsArithAddShared0UsizeUsize.add parameters motives = ok parameterMotives
+  prefixCount : Usize
+  prefixCountCall : Usize.Insts.CoreOpsArithAddShared0UsizeUsize.add parameterMotives minors = ok prefixCount
+  leadingCount : Usize
+  leadingCountCall : Usize.Insts.CoreOpsArithAddShared0UsizeUsize.add prefixCount indices = ok leadingCount
+  leadingArguments : alloc.vec.Vec U32
+  signatureTail : U32
+  telescopeChecker : check.Checker
+  telescopeCall : check.Checker.telescope
+    inductive.recursor_rules_preserve_types.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32ResultOptionU32Error
+    signatureChecker declaration.ty leadingCount = ok (.Ok (leadingArguments, signatureTail), telescopeChecker)
   application : inductive.RecursorApp
   recursorName : application.name = declaration.name
   ruleChecker : check.Checker
+  majorType : U32
+  majorBody : U32
+  majorCall : check.Checker.pi telescopeChecker signatureTail = ok (.Ok (majorType, majorBody), ruleChecker)
   checked : RuleCheckSequence application ruleChecker rules.val after
 
 /-- A passing recursor check supplies the signature check and the ordered calls for every proposed rule without using installed rule-typing certificates. -/
@@ -95,10 +110,10 @@ theorem recursor_rules_preActivation_checks {before after declaration}
     cases verdict with
     | Err error => simp at run
     | Ok level =>
-      obtain ⟨_, _, run⟩ := bind_eq_ok run
-      obtain ⟨_, _, run⟩ := bind_eq_ok run
-      obtain ⟨_, _, run⟩ := bind_eq_ok run
-      obtain ⟨⟨verdict, telescope⟩, _, run⟩ := bind_eq_ok run
+      obtain ⟨parameterMotives, parameterMotivesCall, run⟩ := bind_eq_ok run
+      obtain ⟨prefixCount, prefixCountCall, run⟩ := bind_eq_ok run
+      obtain ⟨leadingCount, leadingCountCall, run⟩ := bind_eq_ok run
+      obtain ⟨⟨verdict, telescope⟩, telescopeCall, run⟩ := bind_eq_ok run
       cases verdict with
       | Err error => simp at run
       | Ok pair =>
@@ -107,8 +122,8 @@ theorem recursor_rules_preActivation_checks {before after declaration}
         split at run
         · obtain ⟨_, _, run⟩ := bind_eq_ok run; simp at run
         · obtain ⟨_, _, run⟩ := bind_eq_ok run
-          obtain ⟨leadingArguments, _, run⟩ := bind_eq_ok run
-          obtain ⟨⟨verdict, exposed⟩, _, run⟩ := bind_eq_ok run
+          obtain ⟨prefixArguments, _, run⟩ := bind_eq_ok run
+          obtain ⟨⟨verdict, exposed⟩, majorCall, run⟩ := bind_eq_ok run
           cases verdict with
           | Err error => simp at run
           | Ok pair =>
@@ -136,7 +151,13 @@ theorem recursor_rules_preActivation_checks {before after declaration}
                   rules := rules, k := k, parent := parent, kind := kind,
                   levels := levels, levelTerms := terms, levelCall := levelCall,
                   signatureLevel := level, signatureChecker := signature, signatureCheck := signatureCall,
+                  parameterMotives := parameterMotives, parameterMotivesCall := parameterMotivesCall,
+                  prefixCount := prefixCount, prefixCountCall := prefixCountCall,
+                  leadingCount := leadingCount, leadingCountCall := leadingCountCall,
+                  leadingArguments := leadingArguments, signatureTail := rest, telescopeChecker := telescope,
+                  telescopeCall := telescopeCall,
                   application := _, recursorName := rfl, ruleChecker := exposed,
+                  majorType := major, majorBody := body, majorCall := majorCall,
                   checked := by simpa [alloc.vec.Vec.val] using sequence after (.inl rfl) }⟩
               | inr result =>
                 cases Result.ok_injective run
@@ -145,7 +166,13 @@ theorem recursor_rules_preActivation_checks {before after declaration}
                   rules := rules, k := k, parent := parent, kind := kind,
                   levels := levels, levelTerms := terms, levelCall := levelCall,
                   signatureLevel := level, signatureChecker := signature, signatureCheck := signatureCall,
+                  parameterMotives := parameterMotives, parameterMotivesCall := parameterMotivesCall,
+                  prefixCount := prefixCount, prefixCountCall := prefixCountCall,
+                  leadingCount := leadingCount, leadingCountCall := leadingCountCall,
+                  leadingArguments := leadingArguments, signatureTail := rest, telescopeChecker := telescope,
+                  telescopeCall := telescopeCall,
                   application := _, recursorName := rfl, ruleChecker := exposed,
+                  majorType := major, majorBody := body, majorCall := majorCall,
                   checked := by simpa [alloc.vec.Vec.val] using sequence after (.inr rfl) }⟩
 
 /-- Every proposed recursor in an accepted computation phase has its pre-install checker creation, signature check and ordered successful rule checks. -/

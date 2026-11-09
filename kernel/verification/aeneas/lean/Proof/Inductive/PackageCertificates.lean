@@ -36,7 +36,7 @@ theorem Checking.codeDerived_checkedBody {target environment parameters handle e
     simpa only [← realization.worldMatches.storage, ← realization.worldMatches.environment, realization.environment_eq] using sourceRead
   refine ⟨⟨realization.world, ⟨environment.name_keys, realization.engine, realization.worldMatches⟩,
     realization.syntaxStored, parameters, input, ?_, realization.frame, inferred, realization.params, ?_⟩⟩
-  · refine ⟨rfl, expression, reading, ?_⟩
+  · refine ⟨rfl, expression, reading, ?_, .inl rfl⟩
     rw [ConLeche.Expr.instantiateLevelParams_self]
     exact .of_reads stored
   · simpa only [↓reduceIte] using checked
