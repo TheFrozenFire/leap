@@ -7,6 +7,7 @@ pub mod check;
 pub mod cmd;
 pub mod descr;
 pub mod elab_host;
+pub mod lean_parsers;
 pub mod notation;
 pub mod quot;
 pub mod rules;
@@ -67,13 +68,19 @@ pub struct Out {
     pub parser: Vec<(Entry, Kind)>,
     pub docs: Vec<(Name, Stx)>,
     pub attrs: Vec<(Name, Stx)>,
-    /// What stock's command adds that this one does not produce yet: the command is then not done.
-    pub missing: Vec<String>,
+    /// The errors of the commands the command is made of, which Lean logs: what the others made stays.
+    pub errors: Vec<String>,
     /// The macros the command declares, `@[macro kind] decl`, with how they are in force.
     pub macros: Vec<(Name, Name, Kind)>,
 }
 
 impl Out {
+    /// Log the error of one of the commands this one is made of.
+    pub fn log(&mut self, r: R<()>) {
+        if let Err(e) = r {
+            self.errors.push(e);
+        }
+    }
     /// A constant the command makes, its terms persisted at once: the elaboration of a later part of the command
     /// discards the terms it did not persist.
     pub fn add_const<H: Host>(&mut self, h: &mut H, c: Const) {
@@ -113,6 +120,8 @@ pub fn command<H: Host>(h: &mut H, stx: &Stx) -> Option<R<Out>> {
         "Lean.Parser.Command.mixfix" => notation::mixfix(h, stx, &mut out),
         "Lean.Parser.Command.macro" => notation::macro_cmd(h, stx, &mut out),
         "Lean.Parser.Command.macro_rules" => rules::macro_rules(h, stx, &mut out),
+        "Lean.Parser.Command.elab" => notation::elab_cmd(h, stx, &mut out),
+        "Lean.Parser.Command.elab_rules" => Err("elab_rules: not ported yet".into()),
         _ => return None,
     };
     Some(r.map(|()| out))
@@ -239,7 +248,7 @@ pub fn is_none<H: Host>(h: &H, stx: &Stx) -> bool {
 
 pub fn ident(stx: &Stx) -> Option<Name> {
     match stx {
-        Stx::Ident(_, _, n) => Some(*n),
+        Stx::Ident(_, _, n, _) => Some(*n),
         _ => None,
     }
 }

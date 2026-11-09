@@ -163,6 +163,10 @@ fn command() {
             // parse-diff STOCK P=ROOT... [--stock-state-scaffold]: leap's parser against stock's trees (bench/file-build).
             parse::diff::main(&args[2..]);
         }
+        Some("parse-stage") => {
+            // parse-stage PROJECT EXPORT META STOCK OUT: the parse stage of a file build against stock's trees.
+            parse::stage::main(&args[2..]);
+        }
         Some("syntax-check") => {
             // syntax-check STOCK P=ROOT=ENV...: the syntax-extending commands' constants and parser entries against stock's.
             elab::syntax_cmds::check::main(&args[2..]);

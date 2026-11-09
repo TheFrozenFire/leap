@@ -20,8 +20,8 @@ pub fn check_declaration(
     let frozen = t.frozen();
     let mut en = Engine::new(
         t,
-        &frozen.nodes,
-        &frozen.meta,
+        Some(&frozen.nodes),
+        Some(&frozen.meta),
         env,
         store,
         d.params.clone(),
@@ -63,7 +63,7 @@ impl<'a> Checker<'a> {
     pub fn new(t: Terms, env: &'a Environment, mut store: Store, params: Vec<Name>) -> Self {
         store.new_local_context();
         Self {
-            en: Engine::new(t, &[], &[], env, store, params, false, false),
+            en: Engine::new(t, None, None, env, store, params, false, false),
         }
     }
     /// The term storage and the store, handed back to their owner.
