@@ -119,6 +119,7 @@ import Proof.Inductive.InstallerEntryInitialization
 import Proof.Inductive.InstallerEntryStorage
 import Proof.Inductive.InstallerReadiness
 import Proof.Inductive.InstallerTermScope
+import Proof.Inductive.InstallerWorldGrowth
 import Proof.Inductive.InstantiateParameters
 import Proof.Inductive.IssuedCheckingSequence
 import Proof.Inductive.IteratorFind
