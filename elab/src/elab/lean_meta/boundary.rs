@@ -595,6 +595,14 @@ fn elab_term<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let outer = rt.host.core_state.replace(a[9] as O);
     let r = rt.host.elab().elab_term(&stx, expected, a[2] != 0, a[3] != 0);
     rt.host.core_state = outer;
+    if rt.trace_frames {
+        let e = rt.host.elab();
+        let shown = match &r {
+            Ok(t) => e.show(*t),
+            Err(err) => format!("{err:?}"),
+        };
+        eprintln!("[meta] elabTerm `{}`: {}", e.text(&stx).chars().take(200).collect::<String>(), shown.chars().take(600).collect::<String>());
+    }
     leave(rt, ms_ref, old, r.as_ref().ok().copied().as_slice())?;
     match r {
         Ok(e) => ok(expr(&mut rt.host, e)),
@@ -684,9 +692,6 @@ fn mk_aux_theorem<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     inc(a[1] as O);
     ok(a[1] as O)
 }
-fn add_decl<C: Core>(_: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
-    trap("adding a declaration to the environment from Lean code")
-}
 
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     let b = Own::Borrow;
@@ -729,7 +734,6 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Meta.mkLambdaFVars", mk_lambda_fvars),
         ("Lean.Meta.mkForallFVars", mk_forall_fvars),
         ("Lean.Meta.mkAuxTheorem", mk_aux_theorem),
-        ("Lean.addDecl", add_decl),
     ];
     for (n, f) in ps {
         rt.over(n, *f, b);
