@@ -796,6 +796,8 @@ import Proof.Nbe.FrameStoreInvariantBE
 import Proof.Nbe.Fresh
 import Proof.Nbe.FreshCaptureBE
 import Proof.Nbe.FreshPrefix
+import Proof.Nbe.FrozenTerms
+import Proof.Nbe.FrozenValues
 import Proof.Nbe.FullCheckClosed
 import Proof.Nbe.FullCheckTemplate
 import Proof.Nbe.GrowLocalsBE
