@@ -80,8 +80,8 @@ impl<C: Core> Host for ElabHost<'_, C> {
     fn is_node_kind(&self, n: Name) -> bool {
         self.view.scope.kinds.contains(&n)
     }
-    fn elab_value(&mut self, v: &crate::syntax::Syntax, ty: Name) -> R<(crate::expr::Expr, crate::expr::Expr, crate::env::Hints)> {
-        self.e.syntax_value(v, ty)
+    fn elab_value(&mut self, v: &crate::syntax::Syntax, ty: Name, decl: Name) -> R<Vec<Const>> {
+        self.e.syntax_value(v, ty, decl)
     }
     fn regular_hints(&self, value: crate::expr::Expr) -> crate::env::Hints {
         self.e.regular_hints(value)
@@ -95,10 +95,19 @@ impl<C: Core> Host for ElabHost<'_, C> {
 }
 
 impl<C: Core> Elab<C> {
-    /// `value` elaborated against the constant `ty` as a definition's value, metavariables instantiated: the
-    /// type, the value, and the regular hints Lean gives the definition.
-    pub fn syntax_value(&mut self, value: &crate::syntax::Syntax, ty: Name) -> R<(crate::expr::Expr, crate::expr::Expr, crate::env::Hints)> {
+    /// The definition `decl : ty := value` as `meta def` elaborates it: the auxiliary declarations the elaboration
+    /// makes (matchers), then the definition, metavariables instantiated, with the regular hints Lean gives it.
+    /// They are the elaboration's terms, which the next elaboration discards unless persisted; the matchers'
+    /// information stays, as the command commits them.
+    pub fn syntax_value(&mut self, value: &crate::syntax::Syntax, ty: Name, decl: Name) -> R<Vec<Const>> {
         self.reset();
+        // `elabMutualDef`'s context: the declaration name for auxiliary names, exported unless private or the body
+        // is not exposed (a definition outside an `@[expose] section`).
+        self.decl_name = decl;
+        self.aux_name_base = decl;
+        self.aux_name_idx = 1;
+        let private = self.m.st_ref().names.display(self.m.st_ref().names.root(decl)) == "_private";
+        self.exporting = !private && self.scope.expose;
         let ty = self.m.st().cnst(ty, &[]);
         let r = (|| {
             let x = self.elab(value, Some(ty))?;
@@ -110,10 +119,26 @@ impl<C: Core> Elab<C> {
             Err(crate::meta::Ex::Error(m)) => return Err(format!("elaboration: {m}")),
             Err(_) => return Err("elaboration: postponed or out of fuel".into()),
         };
+        let mut out = Vec::new();
+        for a in std::mem::take(&mut self.aux_decls) {
+            let (ty, value) = (self.m.st().strip_mdata(a.ty), self.m.st().strip_mdata(a.value));
+            if self.m.st_ref().ex.has_any_mvar(ty) || self.m.st_ref().ex.has_any_mvar(value) {
+                return Err("elaboration: an auxiliary declaration has metavariables left".into());
+            }
+            let kind = match a.kind {
+                crate::elab::decl::AuxKind::Thm => crate::env::Kind::Thm { value },
+                crate::elab::decl::AuxKind::Def(hints) => crate::env::Kind::Def { value, hints },
+                crate::elab::decl::AuxKind::Opaque => crate::env::Kind::Opaque { value },
+            };
+            out.push(Const { name: a.name, lparams: a.lparams, ty, kind, unsafe_: false });
+        }
+        self.aux_restore.clear();
         if self.m.st_ref().ex.has_any_mvar(x) {
             return Err("elaboration: the value has metavariables left".into());
         }
-        Ok((ty, x, self.regular_hints(x)))
+        let hints = self.regular_hints(x);
+        out.push(Const { name: decl, lparams: Vec::new(), ty, kind: crate::env::Kind::Def { value: x, hints }, unsafe_: false });
+        Ok(out)
     }
 
     /// The parser view the next commands are elaborated with.

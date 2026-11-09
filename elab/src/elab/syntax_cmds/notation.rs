@@ -246,9 +246,11 @@ fn unexpander<H: Host>(h: &mut H, kind: Kind, pat: &Stx, qrhs: &Stx, out: &mut O
     let value = q.fun_pub(x, body);
     let un = h.st().names.of("unexpand");
     let name = super::rules::aux_def_name(h, &[un, c], matches!(kind, Kind::Local));
-    let d = super::rules::elab_def(h, name, "Lean.PrettyPrinter.Unexpander", &value)?;
+    let made = super::rules::elab_def(h, name, "Lean.PrettyPrinter.Unexpander", &value)?;
     // Its `app_unexpander` attribute feeds only the pretty printer.
-    out.add_const(h, d);
+    for d in made {
+        out.add_const(h, d);
+    }
     Ok(())
 }
 

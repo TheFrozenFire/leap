@@ -46,10 +46,10 @@ pub trait Host {
     fn quot_var(&mut self, base: &str) -> Name;
     /// Whether `n` is a syntax node kind (`isValidSyntaxNodeKind`).
     fn is_node_kind(&self, n: Name) -> bool;
-    /// `value` elaborated against the constant `ty` as a definition's value is, metavariables instantiated: the
-    /// type, the value and the regular hints Lean gives the definition. They are the elaboration's terms, which
-    /// the next elaboration discards unless persisted.
-    fn elab_value(&mut self, value: &crate::syntax::Syntax, ty: Name) -> R<(Expr, Expr, crate::env::Hints)>;
+    /// The definition `decl : ty := value` as `meta def` elaborates it: the auxiliary declarations its
+    /// elaboration makes, then the definition. Their terms are the elaboration's, which the next one discards
+    /// unless persisted.
+    fn elab_value(&mut self, value: &crate::syntax::Syntax, ty: Name, decl: Name) -> R<Vec<Const>>;
     /// The regular hints Lean gives a definition whose value is `value` (one more than `getMaxHeight`).
     fn regular_hints(&self, value: Expr) -> crate::env::Hints;
     /// Lean's `expandMacro?`: the expansion of `stx` by the macros of its kind, `None` without any.
@@ -82,7 +82,9 @@ impl Out {
         let ty = persist(c.ty);
         let kind = match c.kind {
             crate::env::Kind::Def { value, hints } => crate::env::Kind::Def { value: persist(value), hints },
-            _ => unreachable!("the syntax commands make definitions"),
+            crate::env::Kind::Thm { value } => crate::env::Kind::Thm { value: persist(value) },
+            crate::env::Kind::Opaque { value } => crate::env::Kind::Opaque { value: persist(value) },
+            _ => unreachable!("the syntax commands make definitions, theorems and opaque constants"),
         };
         self.consts.push(Const { ty, kind, ..c });
     }

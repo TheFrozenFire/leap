@@ -430,6 +430,19 @@ impl<H: Host> Q<'_, H> {
                                     let f = self.explicit("Lean.Syntax.TSepArray.elemsAndSeps");
                                     self.app(f, vec![ks, sep, val])
                                 }
+                                // `match Option.map (@TSyntax.raw ks) val with | some x => Array.empty.push x | none => Array.empty`.
+                                "optional" => {
+                                    let ks = self.q_names(&ks);
+                                    let raw = self.explicit("Lean.TSyntax.raw");
+                                    let raw = self.app(raw, vec![ks]);
+                                    let d = self.capp("Option.map", vec![raw, val]);
+                                    let x = self.fresh("x");
+                                    let some = self.capp("Option.some", vec![s_ident(x)]);
+                                    let empty = self.cid("Array.empty");
+                                    let pushed = self.capp("Array.push", vec![empty.clone(), s_ident(x)]);
+                                    let none = self.cid("Option.none");
+                                    self.mk_match(vec![d], vec![(vec![some], pushed), (vec![none], empty)])
+                                }
                                 other => return Err(format!("antiquotation suffix splice `{other}`")),
                             };
                             let built = match arr.take() {
@@ -440,8 +453,17 @@ impl<H: Host> Q<'_, H> {
                             continue;
                         }
                     }
-                    if *k == null && self.splice_kind(a).is_some() && !self.is_escaped(a) {
-                        return Err("antiquotation splice `$[...]` in a quotation".into());
+                    if *k == null
+                        && let Some(sk) = self.splice_kind(a)
+                        && !self.is_escaped(a)
+                    {
+                        let part = self.quote_splice(sk, a)?;
+                        let built = match arr.take() {
+                            Some(x) => x,
+                            None => self.q_array(std::mem::take(&mut elems)),
+                        };
+                        arr = Some(self.capp("Array.append", vec![built, part]));
+                        continue;
                     }
                     let q = self.quote_syntax(a)?;
                     match arr.take() {
@@ -494,6 +516,117 @@ impl<H: Host> Q<'_, H> {
         }
         let discrs = arg(stx, 4).args().iter().filter(|d| !matches!(d, Stx::Atom(..))).map(|d| self.conv(&arg(d, 1))).collect::<R<Vec<_>>>();
         Some(discrs.and_then(|ds| self.compile_alts(ds, &alts)))
+    }
+
+    /// The array of nodes an antiquotation splice `$[...]?`, `$[...]*` or `$[...],*` in a quotation stands for.
+    fn quote_splice(&mut self, sk: Name, splice: &Stx) -> R<Syntax> {
+        let ids = self.antiquotation_ids(splice)?;
+        if ids.is_empty() {
+            return Err("antiquotation splice must contain at least one antiquotation".into());
+        }
+        let inner = arg(splice, 3).args().iter().map(|c| self.quote_syntax(c)).collect::<R<Vec<_>>>()?;
+        let id_terms: Vec<Syntax> = ids.iter().map(|x| s_ident(*x)).collect();
+        let kind = self.h.st_ref().names.display(sk);
+        let arr = if kind == "optional" {
+            let somes = id_terms.iter().map(|x| self.capp("Option.some", vec![x.clone()])).collect();
+            let holes = ids.iter().map(|_| self.hole()).collect();
+            let yes = self.q_array(inner);
+            let empty = self.cid("Array.empty");
+            self.mk_match(id_terms, vec![(somes, yes), (holes, empty)])
+        } else {
+            let last = id_terms.last().unwrap().clone();
+            let zipped = id_terms[..id_terms.len() - 1].iter().rev().fold(last, |acc, x| self.capp("Array.zip", vec![x.clone(), acc]));
+            let tuple = self.mk_tuple(&id_terms);
+            let body = inner.into_iter().next().ok_or("unsupported syntax")?;
+            let f = self.fun_pat(tuple, body);
+            self.capp("Array.map", vec![f, zipped])
+        };
+        if kind == "sepBy" {
+            let Stx::Atom(_, suffix) = arg(splice, 5) else { return Err("unsupported syntax".into()) };
+            let sep = suffix.strip_suffix('*').unwrap_or(&suffix).to_string();
+            let sep = if sep.is_empty() {
+                self.cid("Lean.mkNullNode")
+            } else {
+                let lit = self.str_lit(&sep);
+                self.capp("Lean.mkAtom", vec![lit])
+            };
+            return Ok(self.capp("Lean.mkSepArray", vec![arr, sep]));
+        }
+        Ok(arr)
+    }
+
+    /// `getAntiquotationIds`: the identifiers of the antiquotations in `stx`, the first interpretation of a choice.
+    fn antiquotation_ids(&mut self, stx: &Stx) -> R<Vec<Name>> {
+        let mut out = Vec::new();
+        let mut stack = vec![stx.clone()];
+        while let Some(x) = stack.pop() {
+            if (self.is_antiquot(&x) || self.is_token_antiquot(&x)) && !self.is_escaped(&x) {
+                let t = self.antiquot_term(&x);
+                match &t {
+                    // `floatOutAntiquotTerms` lifts the others into `let`s.
+                    Stx::Ident(_, _, n) if self.h.st_ref().names.prefix(*n).is_anon() => out.push(*n),
+                    _ if kind_is(self.h, &t, "Lean.Parser.Term.hole") => {}
+                    _ => return Err("antiquotation splice with a term other than an identifier".into()),
+                }
+            }
+            let args = if kind_is(self.h, &x, "choice") { x.args().first().cloned().into_iter().collect() } else { x.args().to_vec() };
+            stack.extend(args.into_iter().rev());
+        }
+        Ok(out)
+    }
+
+    /// `mkTuple`: `Unit.unit`, `e`, or `Prod.mk e₀ (mkTuple es)`.
+    fn mk_tuple(&mut self, es: &[Syntax]) -> Syntax {
+        match es {
+            [] => self.cid("Unit.unit"),
+            [e] => e.clone(),
+            [e, rest @ ..] => {
+                let r = self.mk_tuple(rest);
+                self.capp("Prod.mk", vec![e.clone(), r])
+            }
+        }
+    }
+
+    /// `fun p => b` for a binder pattern `p`.
+    fn fun_pat(&mut self, p: Syntax, body: Syntax) -> Syntax {
+        let b = self.null(vec![p]);
+        let t = self.null(vec![]);
+        let basic = self.node("Lean.Parser.Term.basicFun", vec![b, t, Syntax::atom("=>"), body]);
+        self.node("Lean.Parser.Term.fun", vec![Syntax::atom("fun"), basic])
+    }
+
+    /// `match d₀, … with | p₀, … => rhs | …`.
+    fn mk_match(&mut self, discrs: Vec<Syntax>, alts: Vec<(Vec<Syntax>, Syntax)>) -> Syntax {
+        let comma = |xs: Vec<Syntax>| -> Vec<Syntax> {
+            let mut out = Vec::new();
+            for (i, x) in xs.into_iter().enumerate() {
+                if i > 0 {
+                    out.push(Syntax::atom(","));
+                }
+                out.push(x);
+            }
+            out
+        };
+        let ds = discrs
+            .into_iter()
+            .map(|d| {
+                let h = self.null(vec![]);
+                self.node("Lean.Parser.Term.matchDiscr", vec![h, d])
+            })
+            .collect();
+        let ds = self.null(comma(ds));
+        let alts = alts
+            .into_iter()
+            .map(|(ps, rhs)| {
+                let ps = self.null(comma(ps));
+                let groups = self.null(vec![ps]);
+                self.node("Lean.Parser.Term.matchAlt", vec![Syntax::atom("|"), groups, Syntax::atom("=>"), rhs])
+            })
+            .collect();
+        let alts = self.null(alts);
+        let alts = self.node("Lean.Parser.Term.matchAlts", vec![alts]);
+        let (g, m) = (self.null(vec![]), self.null(vec![]));
+        self.node("Lean.Parser.Term.match", vec![Syntax::atom("match"), g, m, ds, Syntax::atom("with"), alts])
     }
 
     /// Whether an alternative has a quotation pattern (`x@` of one included).
