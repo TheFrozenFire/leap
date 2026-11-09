@@ -274,7 +274,7 @@ theorem frameSat : FrameSat world (reading (V := V)) frame val := by
   · subst h0
     simp only [frame, ↓reduceIte] at hl
     cases hl
-    refine ⟨trivial, fun h hin => absurd hin (frame_types_headless 0 lt rfl h), ⟨ready_lt, .gSort⟩,
+    refine ⟨trivial, fun h hin => absurd hin (frame_types_headless 0 lt rfl h), ⟨ready_lt.elim fun u h => ⟨u, [], ⟨h, fun _ h => by cases h⟩, fun _ h => by cases h⟩, .gSort⟩,
       fun T hT => ?_, fun _ h => by cases h⟩
     rw [TypeRealizes.sort_inv hT]
     show (unitSet : V) ∈ˢ univ 0
@@ -284,7 +284,7 @@ theorem frameSat : FrameSat world (reading (V := V)) frame val := by
   · subst h1
     simp only [frame, Nat.one_ne_zero, ↓reduceIte] at hl
     cases hl
-    refine ⟨trivial, fun h hin => absurd hin (frame_types_headless 1 lT rfl h), ⟨ready_lT, graded_lT⟩,
+    refine ⟨trivial, fun h hin => absurd hin (frame_types_headless 1 lT rfl h), ⟨ready_lT.elim fun u h => ⟨u, [], ⟨h, fun _ h => by cases h⟩, fun _ h => by cases h⟩, graded_lT⟩,
       fun T hT => ?_, fun _ h => by cases h⟩
     cases hT with
     | @rPi _ _ _ _ _ dc D β Bk B hd hD hβ hB he =>
@@ -460,12 +460,19 @@ noncomputable def junkVal : Valuation V := { val with rigid := fun _ _ => univ 0
 
 theorem junk_frameSat : FrameSat world (reading (V := V)) frame junkVal := by
   intro i l hl
-  obtain ⟨hb, hls, ⟨hr, hg⟩, hm, hv⟩ := frameSat (V := V) i l hl
+  obtain ⟨hb, hls, ⟨-, hg⟩, hm, hv⟩ := frameSat (V := V) i l hl
   have back : ∀ {τ T}, τ.Below 0 → TypeRealizes world frame (reading (V := V)) junkVal τ T →
       TypeRealizes world frame reading val τ T := fun hτ hT =>
     hT.agree (fun i l hl => (frameSat (V := V) i l hl).1) (val (V := V)).rigid
       fun _ _ ho => absurd ho (Occ.not_below_zero hτ)
-  refine ⟨hb, fun h hin => absurd hin (frame_types_headless i l hl h), ⟨hr, ?_⟩,
+  have hrj : ReadyLocalType world (reading (V := V)) frame junkVal l.ty := by
+    have hl' : l = lt ∨ l = lT := by
+      simp only [frame] at hl
+      split_ifs at hl <;> simp_all
+    rcases hl' with rfl | rfl
+    · exact ready_lt.elim fun u h => ⟨u, [], ⟨h, fun _ h => by cases h⟩, fun _ h => by cases h⟩
+    · exact ready_lT.elim fun u h => ⟨u, [], ⟨h, fun _ h => by cases h⟩, fun _ h => by cases h⟩
+  refine ⟨hb, fun h hin => absurd hin (frame_types_headless i l hl h), ⟨hrj, ?_⟩,
     fun T hT => hm T (back hb hT), hv⟩
   exact hg.agree (fun i l hl => (frameSat (V := V) i l hl).1) (junkVal (V := V)).rigid
     fun _ _ ho => absurd ho (Occ.not_below_zero hb)

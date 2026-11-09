@@ -173,11 +173,11 @@ def ReadyLocalType (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (τ
 
 /-- The term-level locals of the frame are satisfied: each local's type
 mentions no rigid variable (`FrameMatches.rigidFree`), has satisfied leaves and
-is a graded type ready at a sort under no source variables, its value lies in the meaning of every type
+is a graded, ready local type (`ReadyLocalType`), its value lies in the meaning of every type
 view its type realizes, and a let-local equals its defining term's denotation. -/
 def FrameSat (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) : Prop :=
   ∀ i l, Δ.locals i = some l → l.ty.Below 0 ∧ LeafSat W R Δ θ l.ty ∧
-    ((∃ u, ReadyVal W Δ l.ty ⟨.code (.sort u) .atom, []⟩) ∧ ValGraded W R Δ θ l.ty) ∧
+    (ReadyLocalType W R Δ θ l.ty ∧ ValGraded W R Δ θ l.ty) ∧
     (∀ T, TypeRealizes W Δ R θ l.ty T → θ.loc l.id ∈ˢ T.meaning) ∧ ∀ t, l.value = some t → TermDen R θ.φ (θ.free Δ) (fun _ => pt) t (θ.loc l.id)
 
 /-- The cells a term mentions denote the corresponding values of `ρ` and carry
