@@ -883,6 +883,7 @@ import Proof.Nbe.NatConstructorNames
 import Proof.Nbe.NatPredecessorBC
 import Proof.Nbe.NatPrimitiveBE
 import Proof.Nbe.NativeFootprint
+import Proof.Nbe.NativeStepsTyped
 import Proof.Nbe.NeedsBC
 import Proof.Nbe.NeedsBE
 import Proof.Nbe.NeedsBR
