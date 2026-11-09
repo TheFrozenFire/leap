@@ -8,11 +8,13 @@ namespace Kernel.Proof.Nbe
 
 /-! # Provenance links recorded in a ghost trace
 
-The fragment's links (`ProvT`) are the four kinds its cycle produces:
+The fragment's links (`ProvT`) are the five kinds its cycle produces:
 reflexive links of codes free of designated variables, tag variants of a
 link's target, a designated rigid variable linked to its argument by the
-argument's recorded checks (`ArgCheckedT`), and two recorded evaluations of
-one source occurrence under environments whose mentioned cells are linked.
+argument's recorded checks (`ArgCheckedT`), a designated fresh rigid variable
+linked to the other side's fresh rigid variable of a linked type (the binders
+of two certificates' fibres), and two recorded evaluations of one source
+occurrence under environments whose mentioned cells are linked.
 A link is indexed by the trace nodes it records, its **roots**: the nodes of
 its recorded derivations and its sub-links' roots. Its support is the
 support of its roots (`Trace.supp`), so evidence shared between links counts
@@ -98,6 +100,8 @@ inductive ProvT (W : World) (tr : Trace) (Δ : Ctx) (arg : Nat → CVal → Opti
   | refl {c} : DesigFresh arg c → ProvT W tr Δ arg c c ∅
   | variant {c₀ c c' S} : ProvT W tr Δ arg c₀ c S → TagVariant W.ClassFits c c' → ProvT W tr Δ arg c₀ c' S
   | rigidArg {k D a S} : arg k D = some a → ArgCheckedT W tr Δ D a S → ProvT W tr Δ arg (.rigidVar k D) a S
+  | binder {k A k' A' S} : arg k A = some (.rigidVar k' A') → ProvT W tr Δ arg A A' S →
+      ProvT W tr Δ arg (.rigidVar k A) (.rigidVar k' A') S
   | sameOcc {σ σ' : CEnv} {e c c' ps sc ps' sc' n n' S} {Sf : Nat → Finset Nat} : σ.subst = σ'.subst →
       (∀ i, Mentions W e i → ((σ.cell i).isSome ↔ (σ'.cell i).isSome)) →
       (∀ i c₀ c₀', Mentions W e i → σ.cell i = some c₀ → σ'.cell i = some c₀' →
