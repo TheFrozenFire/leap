@@ -997,7 +997,6 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       return r;
     });
     if (random && !linked) fail(fs[0], 'Math.random is supported in modules without classes');
-    if (random && fs.some(f => ts.isArrowFunction(f))) fail(fs[0], 'Math.random is not supported in arrow functions');
     for (const f of fs) infos.set(nameOf(f), { ...signature(f, names), random });
     if (recursive) for (let pass = 0; pass < 3; pass++) fs.forEach(f => fn(f, names, recursive, pass === 0, true));
     const parts = fs.map(f => fn(f, names, recursive));
