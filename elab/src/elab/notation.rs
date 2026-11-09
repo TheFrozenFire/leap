@@ -1444,7 +1444,7 @@ fn decode_name_lit(s: &str) -> Vec<String> {
     out
 }
 
-fn unescape(s: &str) -> String {
+pub(super) fn unescape(s: &str) -> String {
     let inner = s.strip_prefix('"').and_then(|x| x.strip_suffix('"')).unwrap_or(s);
     let mut out = String::new();
     let mut it = inner.chars();

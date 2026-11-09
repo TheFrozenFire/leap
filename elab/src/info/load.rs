@@ -42,12 +42,14 @@ impl Info {
                 info.record(names, &v, module);
             }
         }
-        info.view(|_| true);
+        info.view(names, |_, _| true);
         info
     }
-    /// Make the maps of entries modules add ([`Added`], instances) from those of the modules `visible` holds, in
-    /// load order: what a declaration seeing those modules sees.
-    pub fn view(&mut self, visible: impl Fn(u32) -> bool) {
+    /// Make the maps of entries modules add ([`Added`], instances) from those `sees` holds, in load order: what a
+    /// declaration seeing them sees. `sees(m, private_name)` decides for an entry of module `m` whose declaration
+    /// has a private name or not: Lean exports an instance on a private name only at the private level, and a default
+    /// instance only when its constant is at the exported level, which an instance is when its name is not private.
+    pub fn view(&mut self, names: &Names, sees: impl Fn(u32, bool) -> bool) {
         self.red.clear();
         self.default_instances.clear();
         self.custom_eliminators.clear();
@@ -61,10 +63,15 @@ impl Info {
         self.eqns.clear();
         for i in 0..self.added.len() {
             let (m, a) = self.added[i].clone();
-            if visible(m) {
+            let private_name = match &a {
+                Added::DefaultInstance { inst, .. } => names.is_private(*inst),
+                _ => false,
+            };
+            if sees(m, private_name) {
                 self.apply(a);
             }
         }
+        let visible: Vec<bool> = self.instances.iter().map(|e| sees(e.module, names.is_private(e.name))).collect();
         self.build_instance_trie(&visible);
     }
     /// Take up an entry a module added into the maps a declaration seeing it consults.
@@ -108,11 +115,11 @@ impl Info {
     }
     /// The instance index of the visible instances from the exported keys. Re-registered instances keep their first
     /// visible slot with the last visible priority.
-    fn build_instance_trie(&mut self, visible: &impl Fn(u32) -> bool) {
+    fn build_instance_trie(&mut self, visible: &[bool]) {
         let mut first: FxHashMap<Name, u32> = FxHashMap::default();
         let mut last_prio: FxHashMap<Name, u32> = FxHashMap::default();
         for (i, e) in self.instances.iter().enumerate() {
-            if visible(e.module) {
+            if visible[i] {
                 first.entry(e.name).or_insert(i as u32);
                 last_prio.insert(e.name, self.inst_prio[i]);
             }
@@ -120,16 +127,16 @@ impl Info {
         self.inst_trie = crate::meta::discr::Trie::new();
         self.inst_index.clear();
         for (i, ks) in self.inst_keys.iter().enumerate() {
-            let e = &self.instances[i];
-            if !visible(e.module) {
+            if !visible[i] {
                 continue;
             }
+            let e = &self.instances[i];
             self.inst_index.insert(e.name, i as u32);
             if first[&e.name] == i as u32 {
                 self.inst_trie.insert(ks, i as u32);
             }
         }
-        for e in self.instances.iter_mut().filter(|e| visible(e.module)) {
+        for (e, _) in self.instances.iter_mut().zip(visible).filter(|(_, v)| **v) {
             e.prio = last_prio[&e.name];
         }
     }

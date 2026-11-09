@@ -68,6 +68,9 @@ pub struct MetaHost<C: Core> {
     /// The `Core.State` reference of the Lean code running the native elaborator, whose macro scopes a Lean
     /// tactic the native elaborator runs in turn continues.
     core_state: Option<O>,
+    /// Realizations in progress (`realizeConst`), each whether it is for a declaration before the one being
+    /// elaborated.
+    realizing: Vec<bool>,
 }
 
 impl<C: Core> MetaHost<C> {
@@ -174,6 +177,9 @@ fn keyed_entries<H: Host>(rt: &mut Rt<H>, im: &mut Images, ext: &str) -> FxHashM
     t
 }
 
+/// The `LeapMeta.lean` this binary was compiled with.
+const LEAP_META_SOURCE: &str = include_str!("../../lean-meta/LeapMeta.lean");
+
 fn fun<H: Host>(rt: &mut Rt<H>, n: &str) -> u32 {
     let f = rt.find(mk_name(n)).unwrap_or_else(|| panic!("meta layer: no function {n}"));
     assert!(rt.fns[f as usize].head.is_some(), "meta layer: no IR for {n}");
@@ -207,6 +213,7 @@ impl<C: Core> Meta<C> {
             simp_counts: simp::Counts::default(),
             sync_instr: 0,
             core_state: None,
+            realizing: Vec::new(),
             parsing: parser::Parsing::default(),
             parsing_fns: parser::Fns::default(),
         };
@@ -232,6 +239,12 @@ impl<C: Core> Meta<C> {
         }
         for (i, c) in ["zero", "succ", "max", "imax", "param", "mvar"].iter().enumerate() {
             rt.host.hs.level_ctor[i] = fun(&mut rt, &format!("Lean.Level.{c}._override"));
+        }
+        // The `LeapMeta` build must be of the `LeapMeta.lean` this binary was compiled with.
+        let built = fun(&mut rt, "Leap.sourceText");
+        let text = rt.call(built, &[]).unwrap_or_else(|t| panic!("meta layer: Leap.sourceText: {}", t.0)) as O;
+        if unsafe { str_ref(text) } != LEAP_META_SOURCE {
+            panic!("meta layer: the LeapMeta build on LEAP_LEAN_PATH is not of this binary's LeapMeta.lean: run `lake build` in the lean-meta directory of the tree the binary was built from, and put that build on LEAP_LEAN_PATH");
         }
         rt.host.hs.level_data_fn = fun(&mut rt, "Lean.Level.data._override");
         rt.host.parsing_fns = parser::fns(&mut rt);
@@ -445,7 +458,8 @@ impl<C: Core> Meta<C> {
                 }
             }
         }
-        let args = [tac as u64, stx as u64, env as u64, opts, traces as u64, module as u64, ns as u64, bx(0) as u64, lctx as u64, insts as u64, mctx as u64, gl as u64, bx(scope) as u64, prefix as u64, bx(0) as u64];
+        let opens = open_decls(&mut rt.host);
+        let args = [tac as u64, stx as u64, env as u64, opts, traces as u64, module as u64, ns as u64, opens as u64, lctx as u64, insts as u64, mctx as u64, gl as u64, bx(scope) as u64, prefix as u64, bx(0) as u64];
         if let Some(p) = &mut rt.profile {
             p.reset();
         }
@@ -643,15 +657,28 @@ impl<C: Core> Elab<C> {
         let mut first: Option<crate::meta::Ex> = None;
         let ms = if meta.rt.host.macros.contains_key(kind) { meta.macro_fns(kind) } else { Vec::new() };
         for f in ms {
-            let lstx = syntax::to_lean(&mut meta.rt.host, stx);
-            let r = match meta.expand_one(f, lstx) {
-                Ok(None) => continue,
-                Ok(Some(e)) => {
-                    let s = syntax::of_lean(&mut meta.rt.host, e);
-                    dec(e);
-                    self.backtracking(goals, |me, gs| me.eval_tactic(&s, gs))
+            // A macro with a native expansion (core's, by its declaration) is expanded natively.
+            let decl = meta.rt.name_of(f);
+            let decl = self.m.n(&decl);
+            let expansion = match self.native_macro(decl) {
+                Some(native) => native(self, stx),
+                None => {
+                    let lstx = syntax::to_lean(&mut meta.rt.host, stx);
+                    match meta.expand_one(f, lstx) {
+                        Ok(Some(e)) => {
+                            let s = syntax::of_lean(&mut meta.rt.host, e);
+                            dec(e);
+                            Ok(Some(s))
+                        }
+                        Ok(None) => Ok(None),
+                        Err(msg) => err(msg),
+                    }
                 }
-                Err(msg) => err(msg),
+            };
+            let r = match expansion {
+                Ok(None) => continue,
+                Ok(Some(s)) => self.backtracking(goals, |me, gs| me.eval_tactic(&s, gs)),
+                Err(e) => Err(e),
             };
             match r {
                 Ok(()) => return Some(Ok(())),
@@ -721,6 +748,39 @@ impl<C: Core> Elab<C> {
         }
         out
     }
+}
+
+/// The scope's `open`s as Lean's `List OpenDecl` (`simple ns except`, `explicit id declName`), the latest first.
+fn open_decls<C: Core>(h: &mut MetaHost<C>) -> O {
+    let opens = h.elab().scope.opens.clone();
+    let cons = |x: O, l: O| unsafe {
+        let c = alloc_ctor(1, 2, 0);
+        ctor_set(c, 0, x);
+        ctor_set(c, 1, l);
+        c
+    };
+    let mut l = bx(0);
+    for o in opens {
+        let d = unsafe {
+            match o {
+                super::OpenDecl::Simple(ns, exs) => {
+                    let ex = exs.iter().rev().fold(bx(0), |l, &n| cons(syntax::lean_name(h, n), l));
+                    let d = alloc_ctor(0, 2, 0);
+                    ctor_set(d, 0, syntax::lean_name(h, ns));
+                    ctor_set(d, 1, ex);
+                    d
+                }
+                super::OpenDecl::Explicit(id, decl) => {
+                    let d = alloc_ctor(1, 2, 0);
+                    ctor_set(d, 0, syntax::lean_name(h, id));
+                    ctor_set(d, 1, syntax::lean_name(h, decl));
+                    d
+                }
+            }
+        };
+        l = cons(d, l);
+    }
+    l
 }
 
 // `Macro.Methods`, as closures over the elaborator. Each takes its arguments owned, then the macro
