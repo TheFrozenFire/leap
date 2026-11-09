@@ -1366,6 +1366,8 @@ import Proof.Reader.TableUpdates
 import Proof.Reader.Tables
 import Proof.Reader.TermReachability
 import Proof.Reader.Utf8
+import Proof.Spec.CleanDerivation
+import Proof.Spec.CleanModelInterface
 import Proof.Spec.History
 import Proof.Spec.Public
 import Proof.Spec.Read
