@@ -5,44 +5,6 @@ import Proof.Spec.BlockRecursorModel
 open Aeneas Aeneas.Std
 open ConLeche ConLeche.SetModel ConLeche.SetTheory
 
-namespace Kernel.Proof.Nbe
-
-universe v
-
-variable {V : Type v} [SetTheory V]
-
-/-- `args` walk the Π telescope of an expression and the residual's arguments read as `out`. -/
-def ExprResultArgs (R : Reading V) (φ : Assign) : (Nat → V) → ConLeche.Expr → List V → List V → Prop
-  | ρ, .forallE _ b, x :: xs, out => ExprResultArgs R φ (push x ρ) b xs out
-  | ρ, e, [], out => List.Forall₂ (fun a v => Denotes R.cval R.image φ ρ a v) e.getAppArgs out
-  | _, _, _ :: _, _ => False
-
-/-- `args` walk the Π telescope of the closed type term `ty`, whose residual's arguments read as `out`. -/
-def Reading.TypeResult (R : Reading V) (φ : Assign) (ty : Std.U32) (args out : List V) : Prop :=
-  ∃ E, Spec.ExprReads R.t R.env Spec.noLocals ty E ∧ ExprResultArgs R φ (fun _ => pt) E args out
-
-/-- **The recursor law**, at the strength the model of an inductive block satisfies. A recursor fires on a redex meeting its firing premises whose arguments fit the recursor's telescope; at a non-K recursor the fields fit the constructor's telescope at the recursor's parameters and the constructor's result indices read as the redex's indices. The kernel establishes both fits by typing the redex and its major premise.
-
-Without the fits the law fails in the model. A proof-valued constructor reads as the point at every argument, so the firing premises fix no field of a proof-valued major. Take `Acc.rec` with the motive `fun _ _ => α` and the minor `fun a _ _ => a`, at the index `x` and the major `pt` (`x` accessible): the recursor computes `x` from the major's decoding, while the rule's right-hand side at the fields `[x', pt]`, for an accessible `x' ≠ x`, computes `x'`. -/
-def RecursorLaw (W : World) (R : Reading V) : Prop :=
-  ∀ n d np ni nm nmin rules k induct rule cd cparent cparams fields id
-      (us : List Lvl) φ Rc Rr (pre idx cps fs : List V) (cus : List Lvl) (major : V),
-    W.decl n = some d → d.kind = .Recursor np ni nm nmin rules k induct → rule ∈ rules.val →
-    W.decl rule.ctor = some cd → cd.kind = .Constructor cparent cparams fields →
-    W.decl induct = some id →
-    pre.length = np.val + nm.val + nmin.val → idx.length = ni.val → cps.length = cparams.val →
-    fs.length = fields.val → d.params.length = us.length → R.ConstDen n us φ Rc →
-    TermDen R (substOf d.params us φ) (fun _ => pt) (fun _ => pt) rule.rhs Rr →
-    RecFires R induct np.val (us.drop (us.length - id.params.length)) k rule.ctor cparent cus φ
-      pre idx cps fs major →
-    R.TypeTele (substOf d.params us φ) d.ty (pre ++ idx ++ [major]) →
-    (k = false → R.TypeTele (substOf cd.params cus φ) cd.ty (pre.take np.val ++ fs) ∧
-      ∃ out, R.TypeResult (substOf cd.params cus φ) cd.ty (pre.take np.val ++ fs) out ∧
-        out.drop np.val = idx) →
-    appN Rc (pre ++ idx ++ [major]) = appN Rr (pre ++ fs)
-
-end Kernel.Proof.Nbe
-
 namespace Kernel.Proof.ModelConstruction
 open Semantics ConLeche.Term ConLeche.Verify
 
