@@ -110,6 +110,8 @@ pub struct Meta<C: Core> {
 thread_local! {
     static META: std::cell::Cell<*mut ()> = const { std::cell::Cell::new(std::ptr::null_mut()) };
     static META_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The modules a file build's meta layer imports (its dependencies' roots), given before the meta layer loads.
+    static IMPORTS: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
 }
 
 /// The builtin entries of the `KeyedDeclsAttribute` constant `attr` (`[builtin_tactic]`, `[builtin_macro]`), which
@@ -206,13 +208,15 @@ fn fun<H: Host>(rt: &mut Rt<H>, n: &str) -> u32 {
 impl<C: Core> Meta<C> {
     fn load() -> Option<Box<Meta<C>>> {
         let path = std::env::var("LEAP_LEAN_PATH").ok()?;
-        let imports = std::env::var("LEAP_LEAN_IMPORTS").ok()?;
-        let mut roots: Vec<O> = std::fs::read_to_string(&imports)
-            .unwrap_or_else(|e| panic!("{imports}: {e}"))
-            .lines()
-            .filter(|l| !l.is_empty())
-            .map(mk_name)
-            .collect();
+        let given = IMPORTS.with(|i| i.borrow().clone());
+        let names: Vec<String> = match &given {
+            Some(ns) => ns.clone(),
+            None => {
+                let imports = std::env::var("LEAP_LEAN_IMPORTS").ok()?;
+                std::fs::read_to_string(&imports).unwrap_or_else(|e| panic!("{imports}: {e}")).lines().filter(|l| !l.is_empty()).map(String::from).collect()
+            }
+        };
+        let mut roots: Vec<O> = names.iter().map(|n| mk_name(n)).collect();
         roots.push(mk_name("LeapMeta"));
         let host = MetaHost {
             elab: std::ptr::null_mut(),
@@ -579,6 +583,16 @@ pub fn enter_module<C: Core>(e: &Elab<C>, view: &[(crate::name::Name, bool)]) {
     }
 }
 
+/// A file build's imports for the meta layer (the dependencies' modules its project imports; `run` reads them from
+/// `LEAP_LEAN_IMPORTS`), before the meta layer loads. The build's own modules are then outside the meta layer's
+/// imports: entering a module whose view has them leaves their entries to the engine.
+pub fn set_imports(names: &[String]) {
+    IMPORTS.with(|i| *i.borrow_mut() = Some(names.to_vec()));
+}
+fn file_build() -> bool {
+    IMPORTS.with(|i| i.borrow().is_some())
+}
+
 /// Load the meta layer with the environment, before any declaration is measured.
 pub fn preload<C: Core>() {
     Meta::<C>::get();
@@ -651,16 +665,13 @@ impl<C: Core> Elab<C> {
         let k = stx.node_kind()?;
         let meta = Meta::<C>::get()?;
         let kind = self.m.st_ref().names.display(k);
-        let ms = meta.imported(Table::Macros, &kind);
-        let es = meta.imported(Table::Commands, &kind);
-        if ms.is_empty() && es.is_empty() {
-            return None;
-        }
         let saved = meta.rt.host.elab;
         meta.rt.host.elab = self as *mut Elab<C>;
-        let out = self.lean_meta_command_go(meta, &kind, stx, &ms, &es);
+        let ms = meta.imported(Table::Macros, &kind);
+        let es = meta.imported(Table::Commands, &kind);
+        let out = if ms.is_empty() && es.is_empty() { None } else { Some(self.lean_meta_command_go(meta, &kind, stx, &ms, &es)) };
         meta.rt.host.elab = saved;
-        Some(out)
+        out
     }
 
     fn lean_meta_command_go(&mut self, meta: &mut Meta<C>, kind: &str, stx: &crate::parse::stx::Stx, ms: &[u32], es: &[u32]) -> R<()> {

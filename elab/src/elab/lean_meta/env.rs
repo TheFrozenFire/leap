@@ -435,7 +435,12 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)]) {
     let index: FxHashMap<String, usize> = rt.host.im.modules.iter().enumerate().map(|(i, m)| (lean_rt::name::name_string(m.name), i)).collect();
     let mut visible = FxHashMap::default();
     for (n, private) in view {
-        let Some(&i) = index.get(n) else { panic!("meta layer: module {n} is not among LEAP_LEAN_IMPORTS's") };
+        let Some(&i) = index.get(n) else {
+            if super::file_build() {
+                continue;
+            }
+            panic!("meta layer: module {n} is not among LEAP_LEAN_IMPORTS's")
+        };
         visible.insert(i, *private);
     }
     if rt.host.exts.visible.as_ref() == Some(&visible) {
