@@ -269,10 +269,6 @@ theorem InstallerTrace.worldMatches
 
 namespace Needs
 
-/-- The evaluator's string-exposure universe obligation, independently of installation. -/
-def CoreStringExposure (names : verified_arena.Arena env.NameKey) : Prop :=
-  ∀ W, (∃ G frame engine, Inv W G frame names engine) → StringExposureUniverse W
-
 /-- Query-oriented replay for the evaluator's unordered conversion cache. -/
 def CoreCacheOrientation (names : verified_arena.Arena env.NameKey) : Prop :=
   ∀ W, NeedsBC.OrientedCacheReplaySpec W names
@@ -296,7 +292,7 @@ structure InstallerConclusion (W : World) (names : verified_arena.Arena env.Name
 
 /-- Public installation, covering both ordinary and nested blocks, establishes all
 final world exports and the evaluator obligation bundle. The checking-source
-issuance premises are separate from final invariant propagation and the three
+issuance premises are separate from final invariant propagation and the two
 remaining evaluator-side obligations. -/
 theorem add_worldMatches_and_core
     {before after value source target sourceNames names sourceEngine targetEngine G frame}
@@ -311,7 +307,6 @@ theorem add_worldMatches_and_core
     (constructorSources : ∀ trace : InstallerTrace before after, Needs.InstallerConstructorSources trace target)
     (fieldLevels : ∀ trace : InstallerTrace before after, Needs.InstallerFieldLevels trace target)
     (ruleSources : ∀ trace : InstallerTrace before after, Needs.InstallerRuleSources trace target)
-    (stringExposure : Needs.CoreStringExposure names)
     (cacheOrientation : Needs.CoreCacheOrientation names)
     (projectionHead : Needs.CoreProjectionHead names) :
     InstallerConclusion target names targetEngine := by
@@ -324,6 +319,6 @@ theorem add_worldMatches_and_core
   exact ⟨matching, NeedsBR.constructorFieldsBound_of_matching matching.toStructuralWorldMatches,
     matching.declarationUniverseSupport, matching.worldComplete,
     fun coherent rendered store parameters => matching.checkerWorldReady coherent rendered store parameters,
-    ⟨stringExposure, cacheOrientation, projectionHead⟩⟩
+    ⟨cacheOrientation, projectionHead⟩⟩
 
 end Kernel.Proof.Inductive

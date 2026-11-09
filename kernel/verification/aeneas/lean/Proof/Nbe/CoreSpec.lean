@@ -1,6 +1,7 @@
 import Proof.Nbe.ReductionFootprints
 import Proof.Nbe.ConversionFootprints
 import Proof.Nbe.UniverseSyntaxBT
+import Proof.Nbe.UniverseReductionSupport
 import Proof.Nbe.AbsentArgumentsBC
 import Proof.Nbe.CoreFootprints
 import Proof.Nbe.DomainFootprintBE
@@ -193,11 +194,8 @@ theorem stringLiteral_of_literalBT {W names} (h : NeedsBE.LiteralSpec W names) :
   have heq : a = .str e := by cases heval <;> simp_all
   exact ⟨a, ha, fun k _ => hs k, by rw [ho]; exact .refl _, fun _ _ _ _ _ => heq⟩
 
-/-- External primitive, syntax, reader and universe specifications used by the evaluator. -/
+/-- Cache replay and projection-head specifications used by the evaluator. -/
 structure CoreObligations (names : verified_arena.Arena env.NameKey) : Prop where
-  /-- A projected string expansion retains universe support after its actual weak-head reduction.
-  No class requirement is imposed on the known `String.ofList` name. -/
-  btStringExposureUniverse : ∀ W, (∃ G Δ en, Inv W G Δ names en) → StringExposureUniverse W
   /-- Query-oriented conversion is required where Rust may replay an unordered
   cache entry. The planned resolution is to migrate `appFullUses`,
   `appFullAvoids`, `letFull` and `SpineArgBT` to either-orientation conversion. -/
@@ -231,7 +229,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     under01Boolcongruent_stepclosure_body W names fs ih,
     congruent_step_closure_body W names fs ih,
     instantiate_body W names fs ih,
-    infer_body W names fs ih typing.inferClosure (importLevel_of_invBT W names) (substLevel_of_invBT W names) (namedEmpty_of_namedBT (NeedsBE.named_spec W names)) (stringLiteral_of_literalBT (NeedsBE.literal_of_nat (NeedsBE.nat_spec W names))) (constLevels_of_invBT W names) (substList_of_invBT W names) (keyEnv_of_keyEnvBT (NeedsBE.keyEnv_spec W names)) (scopeIndependentInfer_of_representedStringExposureBT (h.btStringExposureUniverse W)) (inferAgreement_of_rigidFreeBT W),
+    infer_body W names fs ih typing.inferClosure (importLevel_of_invBT W names) (substLevel_of_invBT W names) (namedEmpty_of_namedBT (NeedsBE.named_spec W names)) (stringLiteral_of_literalBT (NeedsBE.literal_of_nat (NeedsBE.nat_spec W names))) (constLevels_of_invBT W names) (substList_of_invBT W names) (keyEnv_of_keyEnvBT (NeedsBE.keyEnv_spec W names)) (scopeIndependentInfer_of_declarationUniversesBT W names) (inferAgreement_of_rigidFreeBT W),
     infer_closure_call_once_body W names fs ih,
     infer_compound_body W names fs ih,
     projection_type_body W names fs ih,
