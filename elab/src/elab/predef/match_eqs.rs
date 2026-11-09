@@ -45,7 +45,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `forallAltVarsTelescope` and `forallAltTelescope`: the locals `ys` of an alternative's pattern
     /// variables (the equations of named patterns eliminated, a `Unit` thunk instantiated), its discriminant
     /// equations `eqs`, the arguments that apply the alternative, and the alternative's result type.
-    fn forall_alt_telescope(&mut self, alt_type: Expr, num_fields: usize, has_unit_thunk: bool, num_discr_eqs: usize) -> R<(Vec<Expr>, Vec<Expr>, Vec<Expr>, Expr)> {
+    pub(super) fn forall_alt_telescope(&mut self, alt_type: Expr, num_fields: usize, has_unit_thunk: bool, num_discr_eqs: usize) -> R<(Vec<Expr>, Vec<Expr>, Vec<Expr>, Expr)> {
         let mut ys: Vec<Expr> = Vec::new();
         let mut args: Vec<Expr> = Vec::new();
         let mut ty;

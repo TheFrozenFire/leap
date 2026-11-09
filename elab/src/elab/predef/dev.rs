@@ -928,6 +928,57 @@ pub fn match_congr_check<C: Core>(e: &mut Elab<C>) {
     }
 }
 
+/// `matcher-transform-check ENV`: each matcher applied to locals, transformed onto its splitter with equations added
+/// (`MatcherApp.transform (useSplitter := true) (addEqualities := true)`) and identity callbacks; counts how many
+/// results type-check.
+pub fn matcher_transform_check<C: Core>(e: &mut Elab<C>) {
+    let mut ms: Vec<Name> = e.m.info().matchers.keys().copied().collect();
+    ms.sort_by_key(|&m| e.m.st_ref().names.display(m));
+    let (mut ok, mut bad, mut failed) = (0, 0, 0);
+    let mut reasons: rustc_hash::FxHashMap<String, usize> = Default::default();
+    for m in ms {
+        e.reset();
+        let Some(c) = e.m.find(m).cloned() else { continue };
+        let saved = e.m.lctx();
+        let r = (|| {
+            let (xs, _) = e.m.forall_telescope_reducing(c.ty);
+            let us: Vec<crate::level::Level> = c.lparams.iter().map(|&p| e.m.st().lv.param(p)).collect();
+            let f = e.m.st().cnst(m, &us);
+            let app = e.m.st().apps(f, &xs);
+            let Some(mut ma) = e.match_matcher_app(app, false) else { return Err(crate::meta::Ex::Error("not a matcher application".into())) };
+            // A motive and alternatives as `mkMatcher` makes them: lambdas.
+            ma.motive = e.eta_expand(ma.motive)?;
+            for k in 0..ma.alts.len() {
+                ma.alts[k] = e.eta_expand(ma.alts[k])?;
+            }
+            let t = e.matcher_app_transform(&ma, true, true, &mut |_, x| Ok(x), &mut |_, _, b| Ok(b), &mut |_, _, _, _, alt| Ok(alt), &mut |_, r| Ok(r.to_vec()))?;
+            let out = e.matcher_app_to_expr(&t);
+            Ok(e.m.is_type_correct(out))
+        })();
+        e.m.set_lctx(saved);
+        match r {
+            Ok(true) => ok += 1,
+            Ok(false) => {
+                bad += 1;
+                if std::env::var_os("LEAP_PREDEF_SHOW").is_some() {
+                    eprintln!("ill-typed: {}", e.m.st_ref().names.display(m));
+                }
+            }
+            Err(x) => {
+                failed += 1;
+                let s = format!("{x:?}");
+                *reasons.entry(s[..s.len().min(120)].to_string()).or_default() += 1;
+            }
+        }
+    }
+    eprintln!("matcher transforms: {ok} type-correct, {bad} ill-typed, {failed} failed");
+    let mut rs: Vec<(String, usize)> = reasons.into_iter().collect();
+    rs.sort_by_key(|(_, k)| std::cmp::Reverse(*k));
+    for (r, k) in rs.iter().take(8) {
+        eprintln!("  {k} {r}");
+    }
+}
+
 /// `eqns-check ENV`: for each definition whose equation lemmas some module realized, the statements leap-elab
 /// makes against stock's, up to binder names.
 pub fn eqns_check<C: Core>(e: &mut Elab<C>) {

@@ -543,7 +543,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `etaExpand`.
-    fn eta_expand(&mut self, e: Expr) -> R<Expr> {
+    pub(super) fn eta_expand(&mut self, e: Expr) -> R<Expr> {
         let t = self.m.infer(e)?;
         let saved = self.m.lctx();
         let r = (|| {
