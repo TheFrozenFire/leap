@@ -17,11 +17,31 @@ mkdir -p "$(dirname "$llbc")"
 # - ingest::lines: the reader thread handing blocks of lines to the line consumer in order;
 # - Input::submit and Input::finish: scheduling runs of jobs on worker threads (each run is
 #   checked by check_run) and joining the workers' results.
+# - snapshot and flat: trusted base production, file I/O, envelope validation,
+#   record codecs and allocation. Their entry points do not check declarations.
+# - storage::producer: whole-map enumeration used only to write trusted bases.
+# - storage::packed: decoder function pointers and OnceLock page initialization.
+#   Pages<T> denotes a fixed sequence; get(i) returns its ith value unchanged by
+#   cache initialization (lean/Kernel/TypesExternal.lean and FunsExternal.lean).
+# - Input checkpoint coordination: worker joins and transaction-token identity.
+#   A checkpoint records an accepted prefix; rollback restores that prefix.
 opaque=(
   leap_kernel::main
   leap_kernel::ingest::lines
   leap_kernel::parse::_::submit
   leap_kernel::parse::_::finish
+  leap_kernel::snapshot
+  leap_kernel::snapshot::create
+  leap_kernel::snapshot::write
+  leap_kernel::snapshot::load
+  leap_kernel::flat
+  leap_kernel::storage::producer
+  leap_kernel::storage::packed
+  leap_kernel::parse::_::ensure_quiescent
+  leap_kernel::parse::transaction::_::checkpoint
+  leap_kernel::parse::transaction::_::commit_checkpoint
+  leap_kernel::parse::transaction::_::rollback
+  leap_kernel::parse::transaction::_::owns_checkpoint
 )
 
 # The Aeneas binary must be the revision whose Lean library the project builds against.
