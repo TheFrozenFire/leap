@@ -1,5 +1,7 @@
 import Proof.Inductive.ConstructorPhaseBounds
 import Proof.Inductive.RestoredTypeChecking
+import Proof.Inductive.ConstructorRestart
+import Proof.Inductive.DeclarationCheckingSequence
 
 open Aeneas Aeneas.Std Result Kernel.Proof.Spec
 
@@ -56,6 +58,47 @@ theorem ctor_types_source_certificates {names before after constructors}
         exact checker_input_scoping_of_inv state.invariant state.telescope
           (exprReads_assignment_mono reading (by intro index type absent; cases absent))) readings)
   exact ⟨target, extension, retained, certificates⟩
+
+/-- The parser's constructor-signature phase creates its checker over the actual
+retained store, issues every original signature certificate, and returns the
+snapshot and issuance bounds required by recursor checking. -/
+theorem check_ctor_types_source_certificates
+    {before after constructors parameters names entry keys}
+    (core : ∀ world, Needs.EvaluatorCore world names) (readback : Needs.Readback names)
+    (gate : Needs.NativeTermsFrame) (state : ConstructorState names entry)
+    (snapshot : entry.en.t = before.t ∧ entry.en.env = before.env ∧ entry.en.s = before.checks)
+    (bounds : CheckerPhaseBounds state.ghost entry.en.s)
+    (known : nbe.Known.new entry.en.env = ok state.world.known)
+    (universes : List.Forall₂ (CNameReads before.env) parameters.val keys)
+    (readings : ∀ ctor ∈ constructors.val, ∃ expression,
+      ExprReads before.t before.env noLocals ctor.d.ty expression)
+    (run : inductive.check_ctor_types before parameters constructors = ok (.Ok (), after)) :
+    ∃ (checked : check.Checker) (target : ConstructorState names checked),
+      (checked.en.t = after.t ∧ checked.en.env = after.env ∧ checked.en.s = after.checks) ∧
+      CheckingJobExtension state target ∧ CheckerPhaseBounds target.ghost checked.en.s ∧
+      ∀ ctor ∈ constructors.val, Nonempty (CheckedConstructorType target.world keys ctor.d.ty) := by
+  obtain ⟨checker, checked, created, checking, _, returned⟩ := check_ctor_types_spec run
+  have created' : check.Checker.new entry.en.t entry.en.env entry.en.s parameters = ok checker := by
+    simpa only [snapshot.1, snapshot.2.1, snapshot.2.2] using created
+  obtain ⟨fresh, sameWorld, _, _, freshFrame, freshBounds⟩ := constructorState_fresh state
+    bounds.contexts bounds.catalog bounds.scopes known
+    (by simpa only [snapshot.2.1] using universes) created'
+  obtain ⟨termsEq, envEq, _⟩ := checker_new_shape created
+  obtain ⟨target, growth, targetBounds, certificates⟩ := ctor_types_source_certificates
+    core readback gate fresh freshBounds (by
+      intro ctor member
+      obtain ⟨expression, reading⟩ := readings ctor member
+      exact ⟨expression, by simpa only [termsEq, envEq] using reading⟩) checking
+  have targetEnv : checked.en.env = before.env := growth.environment.trans envEq
+  refine ⟨checked, target, ⟨by rw [returned], by rw [returned]; exact targetEnv,
+    by rw [returned]⟩, ?_, targetBounds, ?_⟩
+  · obtain ⟨initialTerms, initialEnvironment, _⟩ := checker_new_shape created'
+    exact ⟨growth.environment.trans initialEnvironment,
+      by simpa only [initialTerms] using growth.nodes,
+      by simpa only [initialTerms] using growth.levels,
+      by simpa only [sameWorld, initialTerms, initialEnvironment] using growth.world⟩
+  · have parametersEq : fresh.frame.params = keys := by rw [freshFrame]; rfl
+    simpa only [parametersEq] using certificates
 
 /-- Restored declaration checking issues its signature and every proposed rule
 body from their executed full checks, preserving the state needed for the
