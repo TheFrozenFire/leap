@@ -8,6 +8,7 @@
 mod boundary;
 mod env;
 mod handles;
+pub mod parser;
 mod phm;
 mod simp;
 pub use simp::{LeanDisch, LeanSimproc};
@@ -41,8 +42,9 @@ pub struct HostFns {
 /// The interpreter's host: the elaborator it runs on behalf of.
 pub struct MetaHost<C: Core> {
     elab: *mut Elab<C>,
-    /// Native names as Lean objects (persistent).
+    /// Native names as Lean objects (persistent), and the native names of persistent Lean names by address.
     names: FxHashMap<u32, O>,
+    native_names: FxHashMap<usize, crate::name::Name>,
     /// Macros and tactic elaborators by syntax kind, in import order, with the namespace scoped ones need.
     macros: FxHashMap<String, Vec<Entry>>,
     tactics: FxHashMap<String, Vec<Entry>>,
@@ -60,6 +62,9 @@ pub struct MetaHost<C: Core> {
     simp_counts: simp::Counts,
     /// Instructions synchronizing the engine and Lean's metavariable contexts in the declaration.
     sync_instr: u64,
+    /// The parsing calls in progress and `LeapMeta`'s parser helpers.
+    parsing: parser::Parsing,
+    parsing_fns: parser::Fns,
     /// The `Core.State` reference of the Lean code running the native elaborator, whose macro scopes a Lean
     /// tactic the native elaborator runs in turn continues.
     core_state: Option<O>,
@@ -189,6 +194,7 @@ impl<C: Core> Meta<C> {
         let host = MetaHost {
             elab: std::ptr::null_mut(),
             names: FxHashMap::default(),
+            native_names: FxHashMap::default(),
             macros: FxHashMap::default(),
             tactics: FxHashMap::default(),
             next_scope: 1 << 30,
@@ -201,6 +207,8 @@ impl<C: Core> Meta<C> {
             simp_counts: simp::Counts::default(),
             sync_instr: 0,
             core_state: None,
+            parsing: parser::Parsing::default(),
+            parsing_fns: parser::Fns::default(),
         };
         let (mut rt, mut im) = lean_rt::load::load(host, path.split(':').map(Into::into).collect(), &roots, |rt| {
             rt.over("leap.macro.expandMacro?", m_expand_macro::<C>, Own::Decl);
@@ -211,6 +219,7 @@ impl<C: Core> Meta<C> {
             boundary::register(rt);
             simp::register(rt);
             env::register(rt);
+            parser::register(rt);
         })
         .unwrap_or_else(|e| panic!("loading the meta layer: {e}"));
         rt.host.macros = keyed_entries(&mut rt, &mut im, "Lean.Elab.macroAttribute");
@@ -225,6 +234,7 @@ impl<C: Core> Meta<C> {
             rt.host.hs.level_ctor[i] = fun(&mut rt, &format!("Lean.Level.{c}._override"));
         }
         rt.host.hs.level_data_fn = fun(&mut rt, "Lean.Level.data._override");
+        rt.host.parsing_fns = parser::fns(&mut rt);
         rt.host.sync.f = state::Fns {
             add_mvar_decl: fun(&mut rt, "Lean.MetavarContext.addExprMVarDecl"),
             assign: fun(&mut rt, "Lean.assignExp"),
@@ -585,6 +595,26 @@ pub fn end_declaration<C: Core>() {
 
 impl<C: Core> Elab<C> {
     /// Run the Lean macros or tactic elaborators of `stx`'s kind; `None` when it has none.
+    /// Lean's `expandMacro?` on `stx`: the expansion by the latest macro of its kind that does not reject it as
+    /// unsupported, `None` when no macro applies, the error a macro throws otherwise.
+    pub(super) fn lean_meta_expand_macro(&mut self, stx: &Stx) -> Option<Result<Stx, String>> {
+        let meta = Meta::<C>::get()?;
+        let saved = meta.rt.host.elab;
+        meta.rt.host.elab = self as *mut Elab<C>;
+        let lstx = syntax::to_lean(&mut meta.rt.host, stx);
+        let out = match meta.expand(lstx) {
+            Ok(Some(e)) => {
+                let s = syntax::of_lean(&mut meta.rt.host, e);
+                dec(e);
+                Some(Ok(s))
+            }
+            Ok(None) => None,
+            Err(m) => Some(Err(m)),
+        };
+        meta.rt.host.elab = saved;
+        out
+    }
+
     pub(super) fn lean_meta_tactic(&mut self, stx: &Stx, goals: &mut Goals) -> Option<R<()>> {
         let meta = Meta::<C>::get()?;
         let kind = self.m.st_ref().names.display(stx.kind());
@@ -645,7 +675,9 @@ impl<C: Core> Elab<C> {
             let next = unsafe { unbx(ctor_get(*cell_val(s), 1)) };
             meta.rt.host.next_scope = meta.rt.host.next_scope.max(next);
         }
-        let mut out = Some(Err(first.unwrap_or_else(|| crate::meta::Ex::Error(format!("unsupported syntax {kind}")))));
+        // Lean's `handleEx`: an elaborator's error (the engine back at the run's base) lets the next one run, and the
+        // first failure is reported when none succeeds; a trap of the meta layer ends the search.
+        let mut out = None;
         for f in fs {
             let lstx = syntax::to_lean(&mut meta.rt.host, stx);
             let r = meta.run_tactic(f, lstx, goals);
@@ -664,11 +696,15 @@ impl<C: Core> Elab<C> {
                     if meta.rt.trace_frames {
                         eprintln!("[meta] {kind} failed: {}", msg.chars().take(600).collect::<String>());
                     }
-                    out = Some(err(msg));
-                    break;
+                    if msg.starts_with("meta layer:") {
+                        out = Some(err(msg));
+                        break;
+                    }
+                    first.get_or_insert(crate::meta::Ex::Error(msg));
                 }
             }
         }
+        let out = out.or_else(|| Some(Err(first.unwrap_or_else(|| crate::meta::Ex::Error(format!("unsupported syntax {kind}"))))));
         meta.rt.host.sync.versions = outer;
         meta.rt.host.sync.depth = outer_depth;
         if let Some(s) = core_state {
