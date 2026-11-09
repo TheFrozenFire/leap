@@ -639,6 +639,7 @@ pub fn end_declaration<C: Core>() {
             m.rt.host.exts.excluded = 0;
         }
         m.rt.host.hs.end_declaration();
+        m.rt.host.exts.found.clear();
         m.rt.host.sync.end_declaration();
         m.rt.host.exts.end_declaration();
         m.rt.io.end_declaration();
