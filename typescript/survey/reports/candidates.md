@@ -110,7 +110,7 @@ Property: The two outputs are stable complementary subsequences, jointly preserv
 
 Needs: Overloads/type predicates, parametric arrays, callback contracts, tuple results, two fresh accumulators and a header-loop invariant. Require a total deterministic predicate with no mutation of the input or captured relevant state for a pure extensional partition theorem; otherwise specify the actual callback trace.
 
-Measured first blocker: generator / Mutation, ownership and effects: verification requires named function declarations, imports, interfaces and type aliases
+Measured first blocker: generator / Declaration forms and explicit signatures: verification requires named function declarations, classes, imports, interfaces and type aliases
 
 ## 12. es-toolkit: unzip
 
