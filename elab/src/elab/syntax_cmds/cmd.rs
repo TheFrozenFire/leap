@@ -227,7 +227,7 @@ pub fn elab_syntax<H: Host>(h: &mut H, c: &SyntaxCmd, out: &mut Out) -> R<Name> 
         None => (mk.app("Lean.ParserDescr.node", &[k, p, val]), "Lean.ParserDescr"),
     };
     let cst = def(h, decl, ty, value);
-    out.consts.push(cst);
+    out.add_const(h, cst);
     out.decorate(h, decl, &c.doc, &c.attrs);
     // `addSyntaxNodeKind` of the parser's kinds, global whatever the attribute's kind.
     out.parser.push((Entry::Kind(node_kind), Kind::Global));
@@ -253,7 +253,7 @@ pub fn elab_syntax_abbrev<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()>
     let (s, k) = (mk.str(&text), mk.name(node_kind));
     let value = mk.app("Lean.ParserDescr.nodeWithAntiquot", &[s, k, val]);
     let c = def(h, decl, "Lean.ParserDescr", value);
-    out.consts.push(c);
+    out.add_const(h, c);
     out.decorate(h, decl, &arg(stx, 0), &Stx::Missing);
     Ok(())
 }
@@ -303,13 +303,13 @@ pub fn elab_declare_syntax_cat<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> 
         let node = mk.app("Lean.ParserDescr.node", &[nk, mp, seq]);
         let value = mk.app("Lean.ParserDescr.node", &[qk, mp, node]);
         let c = def(h, decl, "Lean.ParserDescr", value);
-        out.consts.push(c);
+        out.add_const(h, c);
         let term = h.st().names.str(Name::ANON, "term");
         out.parser.push((Entry::Parser { cat: term, decl, prio: 1000 }, Kind::Global));
     }
     let value = Mk(h).c("Lean.Parser.Category.mk");
     let c = def(h, cat_decl, "Lean.Parser.Category", value);
-    out.consts.push(c);
+    out.add_const(h, c);
     out.decorate(h, cat_decl, &arg(stx, 0), &Stx::Missing);
     Ok(())
 }

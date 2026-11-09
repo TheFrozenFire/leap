@@ -344,10 +344,14 @@ impl<H: Host> Q<'_, H> {
                     let fs = self.q_list(fs);
                     pre.push(self.capp("Lean.Syntax.Preresolved.decl", vec![n, fs]));
                 }
-                if let Some(v) = self.h.section_var(*val) {
-                    let n = self.q_name(v);
-                    let fs = self.q_list(vec![]);
-                    pre.push(self.capp("Lean.Syntax.Preresolved.decl", vec![n, fs]));
+                // `resolveSectionVariable`: a section variable, or one followed by fields.
+                let mut id = *val;
+                while self.h.st_ref().names.last_str(id).is_some() {
+                    if self.h.is_section_var(id) {
+                        let d = self.h.st_ref().names.display(id);
+                        return Err(format!("section variable `{d}` in a quotation: its unique name (stock's varUIds) is not reproduced"));
+                    }
+                    id = self.h.st_ref().names.prefix(id);
                 }
                 for ns in self.h.resolve_namespace(*val) {
                     let n = self.q_name(ns);
@@ -835,7 +839,7 @@ impl<H: Host> Q<'_, H> {
                 for k in ks.clone() {
                     let kq = self.q_name(k);
                     let is = self.capp("Lean.Syntax.isOfKind", vec![d.clone(), kq]);
-                    cond = self.capp("or", vec![cond, is]);
+                    cond = self.capp("Bool.or", vec![cond, is]);
                 }
                 let y = self.compile(rest, yes)?;
                 let n = self.compile(discrs.clone(), non_exhaustive)?;

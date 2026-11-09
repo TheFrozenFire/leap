@@ -7,6 +7,7 @@ use crate::elab::command::ParserEffect;
 use crate::env::Const;
 use crate::name::Name;
 use crate::parse::engine::Scope;
+use crate::parse::module::Kind;
 use crate::parse::parsers::AliasInfo;
 use crate::parse::stx::Stx;
 use rustc_hash::FxHashMap;
@@ -61,8 +62,8 @@ impl<C: Core> Host for ElabHost<'_, C> {
     fn resolve_namespace(&mut self, id: Name) -> Vec<Name> {
         self.e.resolve_namespace(id).unwrap_or_default()
     }
-    fn section_var(&self, id: Name) -> Option<Name> {
-        self.e.scope.vars.iter().any(|v| v.name == id).then_some(id)
+    fn is_section_var(&self, id: Name) -> bool {
+        self.e.scope.vars.iter().any(|v| v.name == id)
     }
     fn source(&self) -> &str {
         &self.view.src
@@ -79,18 +80,8 @@ impl<C: Core> Host for ElabHost<'_, C> {
     fn is_node_kind(&self, n: Name) -> bool {
         self.view.scope.kinds.contains(&n)
     }
-    fn elab_value(&mut self, v: &crate::syntax::Syntax, ty: crate::expr::Expr) -> R<crate::expr::Expr> {
-        self.e.reset();
-        let r = (|| {
-            let x = self.e.elab(v, Some(ty))?;
-            self.e.synthesize_with_defaults()?;
-            Ok(x)
-        })();
-        match r {
-            Ok(x) => Ok(self.e.m.instantiate_mvars(x)),
-            Err(crate::meta::Ex::Error(m)) => Err(format!("elaboration: {m}")),
-            Err(_) => Err("elaboration: postponed or out of fuel".into()),
-        }
+    fn elab_value(&mut self, v: &crate::syntax::Syntax, ty: Name) -> R<(crate::expr::Expr, crate::expr::Expr, crate::env::Hints)> {
+        self.e.syntax_value(v, ty)
     }
     fn expand_macro(&mut self, stx: &Stx) -> Option<R<Stx>> {
         self.e.lean_meta_expand_macro(&stx.to_syntax()).map(|r| r.map(|x| Stx::of_syntax(&x)))
@@ -101,6 +92,27 @@ impl<C: Core> Host for ElabHost<'_, C> {
 }
 
 impl<C: Core> Elab<C> {
+    /// `value` elaborated against the constant `ty` as a definition's value, metavariables instantiated: the
+    /// type, the value, and the regular hints Lean gives the definition.
+    pub fn syntax_value(&mut self, value: &crate::syntax::Syntax, ty: Name) -> R<(crate::expr::Expr, crate::expr::Expr, crate::env::Hints)> {
+        self.reset();
+        let ty = self.m.st().cnst(ty, &[]);
+        let r = (|| {
+            let x = self.elab(value, Some(ty))?;
+            self.synthesize_with_defaults()?;
+            Ok(x)
+        })();
+        let x = match r {
+            Ok(x) => self.m.instantiate_mvars(x),
+            Err(crate::meta::Ex::Error(m)) => return Err(format!("elaboration: {m}")),
+            Err(_) => return Err("elaboration: postponed or out of fuel".into()),
+        };
+        if self.m.st_ref().ex.has_any_mvar(x) {
+            return Err("elaboration: the value has metavariables left".into());
+        }
+        Ok((ty, x, self.regular_hints(x)))
+    }
+
     /// The parser view the next commands are elaborated with.
     pub fn set_parser_view(&mut self, v: ParserView) {
         self.parser_view = Some(v);
@@ -134,12 +146,6 @@ impl<C: Core> Elab<C> {
         if !out.missing.is_empty() {
             return crate::meta::err(format!("not produced yet: {}", out.missing.join("; ")));
         }
-        if !out.macros.is_empty() {
-            return crate::meta::err("the macro attribute of a macro_rules declaration");
-        }
-        if !out.unexpanders.is_empty() {
-            return crate::meta::err("the app_unexpander attribute of a notation's unexpander");
-        }
         for c in out.consts {
             let private = self.m.st_ref().names.display(self.m.st_ref().names.root(c.name)) == "_private";
             let export = if private { crate::modules::Exported::Absent } else { crate::modules::Exported::AsIs };
@@ -148,6 +154,18 @@ impl<C: Core> Elab<C> {
         }
         for (e, k) in out.parser {
             self.effects.parser.push(ParserEffect::Register(e, k));
+        }
+        // `@[macro k] decl`; a local one is not in the module's records.
+        for (k, decl, kind) in out.macros {
+            let names = &self.m.st_ref().names;
+            let scope = match kind {
+                Kind::Global => serde_json::Value::Null,
+                Kind::Scoped(ns) => crate::run::name_json(names, ns),
+                Kind::Local => continue,
+            };
+            let rec = serde_json::json!({ "macro": crate::run::name_json(names, k), "decl": crate::run::name_json(names, decl), "scope": scope });
+            self.m.add_entry(&rec).map_err(crate::meta::Ex::Error)?;
+            self.effects.entries.push(rec);
         }
         for (decl, attrs) in out.attrs {
             // The attributes as `attribute [...] decl` gives them.

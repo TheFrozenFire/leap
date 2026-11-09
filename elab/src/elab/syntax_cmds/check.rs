@@ -6,6 +6,7 @@
 //! constants of these kinds are hidden until a command produces them.
 use super::{Host, Out, R};
 use crate::elab::Elab;
+use crate::elab::syntax_cmds::elab_host::ParserView;
 use crate::env::Const;
 use crate::expr::E;
 use crate::name::Name;
@@ -79,8 +80,8 @@ impl Host for Checker<'_> {
     fn resolve_namespace(&mut self, id: Name) -> Vec<Name> {
         self.e.resolve_namespace(id).unwrap_or_default()
     }
-    fn section_var(&self, _id: Name) -> Option<Name> {
-        None
+    fn is_section_var(&self, id: Name) -> bool {
+        self.e.scope.vars.iter().any(|v| v.name == id)
     }
     fn source(&self) -> &str {
         &self.src
@@ -95,18 +96,8 @@ impl Host for Checker<'_> {
     fn is_node_kind(&self, n: Name) -> bool {
         self.scope.kinds.contains(&n) || self.kinds.contains(&n)
     }
-    fn elab_value(&mut self, v: &crate::syntax::Syntax, ty: crate::expr::Expr) -> R<crate::expr::Expr> {
-        self.e.reset();
-        let r = (|| {
-            let x = self.e.elab(v, Some(ty))?;
-            self.e.synthesize_with_defaults()?;
-            Ok(x)
-        })();
-        match r {
-            Ok(x) => Ok(self.e.m.instantiate_mvars(x)),
-            Err(crate::meta::Ex::Error(m)) => Err(format!("elaboration: {m}")),
-            Err(_) => Err("elaboration: postponed or out of fuel".into()),
-        }
+    fn elab_value(&mut self, v: &crate::syntax::Syntax, ty: Name) -> R<(crate::expr::Expr, crate::expr::Expr, crate::env::Hints)> {
+        self.e.syntax_value(v, ty)
     }
     fn expand_macro(&mut self, stx: &Stx) -> Option<R<Stx>> {
         self.e.lean_meta_expand_macro(&stx.to_syntax()).map(|r| r.map(|x| Stx::of_syntax(&x)))
@@ -168,7 +159,30 @@ fn same(e: &Elab<crate::meta::Meta>, ours: &Const) -> Result<(), String> {
                 return Err(format!("value: ours {} for stock {}", show(y), show(x)));
             }
             if ha != hb {
-                return Err(format!("hints {hb:?} for {ha:?}"));
+                // The constant that sets our height.
+                let mut stack = vec![*b];
+                let mut seen = FxHashSet::default();
+                let mut top = (0, Name::ANON);
+                while let Some(x) = stack.pop() {
+                    if !seen.insert(x.0) {
+                        continue;
+                    }
+                    match e.m.st.get(x) {
+                        E::Const(c, _) => {
+                            if let Some(crate::env::Kind::Def { hints: crate::env::Hints::Regular(k), .. }) = e.m.find(c).map(|c| &c.kind)
+                                && *k > top.0
+                            {
+                                top = (*k, c);
+                            }
+                        }
+                        E::App(f, a) => stack.extend([f, a]),
+                        E::Lam(_, _, t, y) | E::Pi(_, _, t, y) => stack.extend([t, y]),
+                        E::Let(_, t, v, y, _) => stack.extend([t, v, y]),
+                        E::Proj(_, _, y) | E::MData(_, y) => stack.push(y),
+                        _ => {}
+                    }
+                }
+                return Err(format!("hints {hb:?} for {ha:?} (height {} of {})", top.0, e.m.st.names.display(top.1)));
             }
             Ok(())
         }
@@ -187,7 +201,8 @@ fn alpha_eq(st: &crate::env::Store, a: crate::expr::Expr, b: crate::expr::Expr, 
         // Stock's export writes every `let` as dependent, so the flag is not compared.
         (E::Let(_, t, v, x, _), E::Let(_, u, w, y, _)) => alpha_eq(st, t, u, seen) && alpha_eq(st, v, w, seen) && alpha_eq(st, x, y, seen),
         (E::Proj(s1, i, x), E::Proj(s2, j, y)) => s1 == s2 && i == j && alpha_eq(st, x, y, seen),
-        (E::MData(_, x), y) => alpha_eq(st, x, b, seen) || matches!(y, E::MData(..)),
+        (E::MData(_, x), E::MData(_, y)) => alpha_eq(st, x, y, seen),
+        (E::MData(_, x), _) => alpha_eq(st, x, b, seen),
         (_, E::MData(_, y)) => alpha_eq(st, a, y, seen),
         _ => false,
     }
@@ -206,6 +221,9 @@ fn first_diff(st: &crate::env::Store, a: crate::expr::Expr, b: crate::expr::Expr
         (E::Let(_, t, v, x, _), E::Let(_, u, w, y, _)) => {
             if !eq(t, u) { first_diff(st, t, u) } else if !eq(v, w) { first_diff(st, v, w) } else if !eq(x, y) { first_diff(st, x, y) } else { (a, b) }
         }
+        (E::MData(_, x), E::MData(_, y)) => first_diff(st, x, y),
+        (E::MData(_, x), _) => first_diff(st, x, b),
+        (_, E::MData(_, y)) => first_diff(st, a, y),
         _ => (a, b),
     }
 }
@@ -303,8 +321,8 @@ fn check_file(e: &mut Elab<crate::meta::Meta>, ps: &mut Parsers, export: &Export
     let hidden = module_consts(e, lo, hi);
     let mut made: FxHashMap<Name, Const> = FxHashMap::default();
     let mut kinds: FxHashSet<Name> = FxHashSet::default();
-    let mut registered: Vec<Name> = Vec::new();
     let mut ns = NsTrack::new(namespaces);
+    let aliases = Rc::new(ps.alias_info.clone());
     let mut fe = None;
     for (idx, v) in lines.iter().enumerate() {
         if v.get("errors").is_some() {
@@ -325,14 +343,25 @@ fn check_file(e: &mut Elab<crate::meta::Meta>, ps: &mut Parsers, export: &Export
         if idx == 0 {
             let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env };
             fe.start(ps, &mut src, export);
+            let m = e.module;
+            e.new_file(m, got.to_syntax().has_atom("module"));
             continue;
         }
         ns.update(&mut e.m.st.names, &got);
-        // Lean's `addScope` registers the namespace a `namespace` or `section` command opens (the current one
-        // for a section), the anonymous one included.
+        // The elaborator's scope: its scope commands elaborated, `cmd` of `cmd in cmd'` until the command's end.
         let k = got.node_kind().map(|k| e.m.st.names.display(k)).unwrap_or_default();
-        if matches!(k.as_str(), "Lean.Parser.Command.section" | "Lean.Parser.Command.noncomputableSection" | "Lean.Parser.Command.namespace") && e.m.info.namespaces.insert(ns.cur) {
-            registered.push(ns.cur);
+        let saved = (k == "Lean.Parser.Command.in").then(|| e.scope.clone());
+        let scope_cmd = if saved.is_some() { got.args()[0].clone() } else { got.clone() };
+        if SCOPE_KINDS.contains(&kind_of_stx(e, &scope_cmd).as_str()) {
+            e.set_parser_view(ParserView { scope: fe.scope().clone(), aliases: aliases.clone(), src: fe.file.src.clone() });
+            if let Err(x) = e.elab_command(&scope_cmd) {
+                let what = match x {
+                    crate::meta::Ex::Error(m) => format!("scope command: {m}"),
+                    _ => "scope command: postponed or out of fuel".into(),
+                };
+                *st.failures.entry(what).or_default() += 1;
+            }
+            e.take_effects();
         }
         let want = &v["stx"];
         if stx_json(&e.m.st.names, &got) != *want {
@@ -343,8 +372,6 @@ fn check_file(e: &mut Elab<crate::meta::Meta>, ps: &mut Parsers, export: &Export
         // `cmd in cmd'` is the elaborator's: the syntax command is the inner one.
         let (got, want) = unwrap_in(e, &got, want);
         if KINDS.contains(&kind_of(&want).as_str()) {
-            e.scope.ns = ns.cur;
-            e.scope.opens = ns.opened_names().into_iter().map(|n| crate::elab::OpenDecl::Simple(n, Vec::new())).collect();
             st.commands += 1;
             let mut ck = Checker { e: &mut *e, scope: fe.scope().clone(), aliases: &ps.alias_info, hidden: hidden.clone(), made: std::mem::take(&mut made), src: fe.file.src.clone(), fresh: 0, kinds: std::mem::take(&mut kinds) };
             for n in ck.made.keys().copied().collect::<Vec<_>>() {
@@ -398,13 +425,13 @@ fn check_file(e: &mut Elab<crate::meta::Meta>, ps: &mut Parsers, export: &Export
                 st.commands_ok += 1;
             }
         }
+        if let Some(sc) = saved {
+            e.scope = sc;
+        }
         if let Some(s) = v.get("state") {
             let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env };
             apply_stock_state(ps, &mut src, Rc::make_mut(fe.scopes.last_mut().unwrap()), s);
         }
-    }
-    for n in registered {
-        e.m.info.namespaces.remove(&n);
     }
     for n in &hidden {
         if !made.contains_key(n) {
@@ -414,6 +441,24 @@ fn check_file(e: &mut Elab<crate::meta::Meta>, ps: &mut Parsers, export: &Export
             }
         }
     }
+}
+
+/// The commands that change the elaborator's scope.
+const SCOPE_KINDS: &[&str] = &[
+    "Lean.Parser.Command.namespace",
+    "Lean.Parser.Command.section",
+    "Lean.Parser.Command.noncomputableSection",
+    "Lean.Parser.Command.end",
+    "Lean.Parser.Command.open",
+    "Lean.Parser.Command.variable",
+    "Lean.Parser.Command.universe",
+    "Lean.Parser.Command.include",
+    "Lean.Parser.Command.omit",
+    "Lean.Parser.Command.set_option",
+];
+
+fn kind_of_stx(e: &Elab<crate::meta::Meta>, stx: &Stx) -> String {
+    stx.node_kind().map(|k| e.m.st.names.display(k)).unwrap_or_default()
 }
 
 /// The command inside `cmd in cmd'`, with stock's tree of it.

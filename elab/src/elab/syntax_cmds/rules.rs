@@ -4,8 +4,7 @@
 use super::cmd::{attr_kind, private_name};
 use super::quot::{Pat, Q};
 use super::{Host, Out, R, arg, ident, is_none};
-use crate::env::{Const, Hints, Kind as CKind};
-use crate::expr::E;
+use crate::env::{Const, Kind as CKind};
 use crate::name::{Name, Part};
 use crate::parse::module::Kind;
 use crate::parse::stx::Stx;
@@ -144,35 +143,14 @@ pub fn rules<H: Host>(h: &mut H, kind: Kind, k: Name, mut alts: Vec<(Vec<Pat>, S
     let body = q.compile(vec![Syntax::ident(x)], alts)?;
     let value = q.fun_pub(x, body);
     let c = elab_def(h, name, "Lean.Macro", &value)?;
-    out.consts.push(c);
+    out.add_const(h, c);
     out.macros.push((k, name, kind));
     Ok(name)
 }
 
 /// A definition of type `ty` whose value is `value` elaborated, as `meta def` adds it.
 pub fn elab_def<H: Host>(h: &mut H, name: Name, ty: &str, value: &Syntax) -> R<Const> {
-    let ty_n = h.st().names.of(ty);
-    let ty_e = h.st().cnst(ty_n, &[]);
-    let v = h.elab_value(value, ty_e)?;
-    let mut stack = vec![v];
-    let mut seen = rustc_hash::FxHashSet::default();
-    let mut height = 0;
-    while let Some(e) = stack.pop() {
-        if !seen.insert(e) {
-            continue;
-        }
-        match h.st_ref().get(e) {
-            E::Const(c, _) => {
-                if let Some(CKind::Def { hints: Hints::Regular(k), .. }) = h.find(c).map(|c| &c.kind) {
-                    height = height.max(*k);
-                }
-            }
-            E::App(f, a) => stack.extend([f, a]),
-            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => stack.extend([t, b]),
-            E::Let(_, t, v, b, _) => stack.extend([t, v, b]),
-            E::Proj(_, _, x) | E::MData(_, x) => stack.push(x),
-            _ => {}
-        }
-    }
-    Ok(Const { name, lparams: Vec::new(), ty: ty_e, kind: CKind::Def { value: v, hints: Hints::Regular(height + 1) }, unsafe_: false })
+    let ty = h.st().names.of(ty);
+    let (ty, v, hints) = h.elab_value(value, ty)?;
+    Ok(Const { name, lparams: Vec::new(), ty, kind: CKind::Def { value: v, hints }, unsafe_: false })
 }

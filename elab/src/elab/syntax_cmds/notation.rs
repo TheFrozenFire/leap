@@ -166,8 +166,9 @@ fn elab_notation<H: Host>(h: &mut H, c: &NotationCmd, out: &mut Out) -> R<()> {
 
 /// `removeParentheses`; `(·)` sections are not taken apart.
 fn remove_parens<H: Host>(h: &mut H, stx: &Stx) -> R<Stx> {
+    // `paren`: `hygienicLParen` (`(` and its hygiene info), the term, `)`.
     if kind_is(h, stx, "Lean.Parser.Term.paren") {
-        let e = arg(stx, 2);
+        let e = arg(stx, 1);
         if has_cdot(h, &e) {
             return Err("notation unexpander: a parenthesized `·` section".into());
         }
@@ -246,8 +247,8 @@ fn unexpander<H: Host>(h: &mut H, kind: Kind, pat: &Stx, qrhs: &Stx, out: &mut O
     let un = h.st().names.of("unexpand");
     let name = super::rules::aux_def_name(h, &[un, c], matches!(kind, Kind::Local));
     let d = super::rules::elab_def(h, name, "Lean.PrettyPrinter.Unexpander", &value)?;
-    out.consts.push(d);
-    out.unexpanders.push((c, name, kind));
+    // Its `app_unexpander` attribute feeds only the pretty printer.
+    out.add_const(h, d);
     Ok(())
 }
 

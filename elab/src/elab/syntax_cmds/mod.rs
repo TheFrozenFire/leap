@@ -36,8 +36,8 @@ pub trait Host {
     fn resolve_global(&mut self, id: Name) -> Vec<(Name, Vec<String>)>;
     /// `resolveNamespaceCore (allowEmpty := true)`: the namespaces a name may refer to.
     fn resolve_namespace(&mut self, id: Name) -> Vec<Name>;
-    /// The section variable a name refers to (the term elaborator's `sectionVars`).
-    fn section_var(&self, id: Name) -> Option<Name>;
+    /// Whether `id` is a section variable (in the term elaborator's `sectionVars`).
+    fn is_section_var(&self, id: Name) -> bool;
     /// The file's text, for identifiers' source text.
     fn source(&self) -> &str;
     /// A fresh hygienic name for a variable an expansion binds.
@@ -46,8 +46,10 @@ pub trait Host {
     fn quot_var(&mut self, base: &str) -> Name;
     /// Whether `n` is a syntax node kind (`isValidSyntaxNodeKind`).
     fn is_node_kind(&self, n: Name) -> bool;
-    /// `value` elaborated against `ty` as a definition's value is, metavariables instantiated.
-    fn elab_value(&mut self, value: &crate::syntax::Syntax, ty: crate::expr::Expr) -> R<crate::expr::Expr>;
+    /// `value` elaborated against the constant `ty` as a definition's value is, metavariables instantiated: the
+    /// type, the value and the regular hints Lean gives the definition. They are the elaboration's terms, which
+    /// the next elaboration discards unless persisted.
+    fn elab_value(&mut self, value: &crate::syntax::Syntax, ty: Name) -> R<(Expr, Expr, crate::env::Hints)>;
     /// Lean's `expandMacro?`: the expansion of `stx` by the macros of its kind, `None` without any.
     fn expand_macro(&mut self, stx: &Stx) -> Option<R<Stx>>;
     /// `getParserAliasInfo`, `None` for a name that is no alias.
@@ -67,11 +69,22 @@ pub struct Out {
     pub missing: Vec<String>,
     /// The macros the command declares, `@[macro kind] decl`, with how they are in force.
     pub macros: Vec<(Name, Name, Kind)>,
-    /// The unexpanders the command declares, `@[app_unexpander c] decl` as `(c, decl)`, with how they are in force.
-    pub unexpanders: Vec<(Name, Name, Kind)>,
 }
 
 impl Out {
+    /// A constant the command makes, its terms persisted at once: the elaboration of a later part of the command
+    /// discards the terms it did not persist.
+    pub fn add_const<H: Host>(&mut self, h: &mut H, c: Const) {
+        let st = h.st();
+        let mut persist = |e: Expr| st.persist(e).expect("the persistent segment is full");
+        let ty = persist(c.ty);
+        let kind = match c.kind {
+            crate::env::Kind::Def { value, hints } => crate::env::Kind::Def { value: persist(value), hints },
+            _ => unreachable!("the syntax commands make definitions"),
+        };
+        self.consts.push(Const { ty, kind, ..c });
+    }
+
     /// The doc comment and `@[...]` attributes a command's declaration `decl` gets (none when missing).
     pub fn decorate<H: Host>(&mut self, h: &H, decl: Name, doc: &Stx, attrs: &Stx) {
         if !is_none(h, doc) {
