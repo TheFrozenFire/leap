@@ -305,7 +305,7 @@ pub fn add(input: &mut Input, v: Value<'_>) -> Result<()> {
     let ctors = read_ctors(input, v.field("ctors")?)?;
     let ctors = ordered_ctors(&inds, ctors)?;
     let recs = read_recs(input, v.field("recs")?)?;
-    check_block(input, inds, ctors, header, RecursorRecords::Export(recs))
+    check_block(input, inds, ctors, header, BlockRecords::Export(recs))
 }
 struct BlockHeader {
     names: Vec<Name>,
@@ -313,7 +313,8 @@ struct BlockHeader {
     ps: Vec<Name>,
     levels: Vec<Level>,
 }
-enum RecursorRecords {
+/// Typed blocks compute metadata and recursors; exports must agree with both.
+enum BlockRecords {
     Generated,
     Export(Vec<Rec>),
 }
@@ -362,9 +363,9 @@ pub(crate) fn add_typed(
             params: block.params as usize,
             indices: i.indices as usize,
             ctors: ctor_names,
-            nested: i.nested as usize,
-            recursive: i.recursive,
-            reflexive: i.reflexive,
+            nested: 0,
+            recursive: false,
+            reflexive: false,
             all: names.clone(),
         });
         for (index, c) in i.constructors.into_iter().enumerate() {
@@ -381,14 +382,14 @@ pub(crate) fn add_typed(
     }
     let header = block_header(input, &inds)?;
     let ctors = ordered_ctors(&inds, ctors)?;
-    check_block(input, inds, ctors, header, RecursorRecords::Generated)
+    check_block(input, inds, ctors, header, BlockRecords::Generated)
 }
 fn check_block(
     input: &mut Input,
     inds: Vec<Ind>,
     ctors: Vec<Ctor>,
     header: BlockHeader,
-    recursors: RecursorRecords,
+    recursors: BlockRecords,
 ) -> Result<()> {
     let BlockHeader {
         names,
@@ -397,29 +398,30 @@ fn check_block(
         levels,
     } = header;
     let mut used = match &recursors {
-        RecursorRecords::Generated => reserve_names(input, &inds, &ctors, &[])?,
-        RecursorRecords::Export(recs) => reserve_names(input, &inds, &ctors, recs)?,
+        BlockRecords::Generated => reserve_names(input, &inds, &ctors, &[])?,
+        BlockRecords::Export(recs) => reserve_names(input, &inds, &ctors, recs)?,
     };
     check_ind_metadata(&inds, np, &ps, &names)?;
     check_ctor_params(input, &ctors, &ps, np, &names, &levels)?;
     reject_block_nested_names(input, &inds, &ctors)?;
     let recnames = reserved_recursor_names(input, &names);
     check_recursor_names(input, &recnames, &names, &ctors)?;
-    let (generated, recursive, reflexive) = generate_nested(input, &inds, &ctors, &recnames)?;
-    if inds
-        .iter()
-        .any(|i| i.recursive != recursive || i.reflexive != reflexive)
-    {
-        return Err("recursion metadata mismatch".into());
-    }
+    let (generated, recursive, reflexive, nested) =
+        generate_nested(input, &inds, &ctors, &recnames, &recursors)?;
     match recursors {
-        RecursorRecords::Export(recs) => verify_recs(input, &recs, &generated, &names)?,
-        RecursorRecords::Generated => {
+        BlockRecords::Export(recs) => {
+            if inds.iter().any(|i| i.recursive != recursive || i.reflexive != reflexive) {
+                return Err("recursion metadata mismatch".into());
+            }
+            verify_recs(input, &recs, &generated, &names)?;
+        }
+        BlockRecords::Generated => {
             for d in &generated {
                 used.insert(d.name);
             }
         }
     }
+    install_inductive_metadata(input, &inds, recursive, reflexive, nested);
     validate_all(input, used)
 }
 
@@ -853,6 +855,8 @@ fn declare_checked_inductives(
             indices: i.indices,
             ctors: i.ctors.clone(),
             recursive,
+            reflexive: i.reflexive,
+            nested: i.nested,
             all: names.to_vec(),
         };
         input.env.insert(d)?;
@@ -2097,15 +2101,19 @@ fn generate_nested(
     inds: &[Ind],
     ctors: &[Ctor],
     recnames: &[Name],
-) -> Result<(Vec<Decl>, bool, bool)> {
+    records: &BlockRecords,
+) -> Result<(Vec<Decl>, bool, bool, usize)> {
     let mut nested = Nested::new(input, inds, ctors)?;
     nested.replace_ctors(input)?;
     let nnested = nested.mapping.len();
-    if inds.iter().any(|i| i.nested != nnested) {
-        return Err("nested inductive count mismatch".into());
+    if let BlockRecords::Export(_) = records {
+        if inds.iter().any(|i| i.nested != nnested) {
+            return Err("nested inductive count mismatch".into());
+        }
     }
     if nnested == 0 {
-        return generate(input, inds, ctors, recnames);
+        let (generated, recursive, reflexive) = generate(input, inds, ctors, recnames)?;
+        return Ok((generated, recursive, reflexive, nnested));
     }
     nested.set_nested_count(nnested);
     let (auxrecnames, recmap) = nested.recursor_names(input, inds, recnames)?;
@@ -2125,9 +2133,41 @@ fn generate_nested(
     check_all_restored(input, &restored)?;
     check_computation_rules(input, &restored)?;
     install_rules(input, &restored);
-    Ok((restored, recursive, reflexive))
+    Ok((restored, recursive, reflexive, nnested))
 }
-/// Declare the block's inductive types with their final metadata.
+/// Publish the metadata derived from the checked constructor expansion.
+fn install_inductive_metadata(
+    input: &mut Input,
+    inds: &[Ind],
+    recursive: bool,
+    reflexive: bool,
+    nested: usize,
+) {
+    for i in inds {
+        let mut d = i.d.clone();
+        d.kind = Kind::Inductive {
+            params: i.params,
+            indices: i.indices,
+            ctors: i.ctors.clone(),
+            all: i.all.clone(),
+            recursive,
+            reflexive,
+            nested,
+        };
+        d.identity = Some(std::sync::Arc::new(Identity::Inductive {
+            params: i.params,
+            indices: i.indices,
+            ctors: i.ctors.clone(),
+            all: i.all.clone(),
+            recursive,
+            reflexive,
+            nested,
+            unsafe_: i.d.unsafe_,
+        }));
+        replace(input, d);
+    }
+}
+/// Install the original inductive signatures for restored nested recursors.
 fn declare_inductives(input: &mut Input, inds: &[Ind], recursive: bool) -> Result<()> {
     let names = inds.iter().map(|i| i.d.name).collect::<Vec<_>>();
     for i in inds {
@@ -2141,6 +2181,8 @@ fn declare_inductives(input: &mut Input, inds: &[Ind], recursive: bool) -> Resul
             indices: i.indices,
             ctors: i.ctors.clone(),
             recursive,
+            reflexive: i.reflexive,
+            nested: i.nested,
             all: names.clone(),
         };
         input.env.insert(d)?;

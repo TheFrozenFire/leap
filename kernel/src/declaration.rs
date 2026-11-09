@@ -65,17 +65,13 @@ pub struct InductiveBlock {
     pub types: Vec<Inductive>,
 }
 
+/// An inductive signature and its constructors. The kernel computes nested,
+/// recursive and reflexive metadata while validating the mutual block.
 #[derive(Clone, Debug)]
 pub struct Inductive {
     pub signature: Signature,
     pub indices: u32,
     pub constructors: Vec<Constructor>,
-    /// Auxiliary inductive types needed to unfold the nested occurrences.
-    pub nested: u32,
-    /// Whether the mutual block has recursive fields.
-    pub recursive: bool,
-    /// Whether a field is a function into a type of the mutual block.
-    pub reflexive: bool,
     pub unsafe_: bool,
 }
 
