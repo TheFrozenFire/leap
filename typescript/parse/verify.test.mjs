@@ -389,3 +389,56 @@ test('a function that calls Math.random, directly or through a callee, takes the
     rmSync(dir, { recursive: true });
   }
 });
+
+test('a class holding an array of pairs has models and contracts without links; a loop measure may call a @spec method; calls in loops without invariants have no call obligations', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'leap-verify-'));
+  try {
+    const file = join(dir, 'pairs.ts');
+    writeFileSync(file, `export class Pairs {
+  items: [number, number][]
+
+  constructor() {
+    this.items = []
+  }
+
+  /** @spec */
+  size(): number {
+    return this.items.length
+  }
+
+  /** @requires this.items.length < 4294967295 */
+  add(p: [number, number]): void {
+    this.items.push(p)
+  }
+
+  /** @requires this.items.length > 0 */
+  take(): [number, number] {
+    const last = this.items[this.items.length - 1]
+    this.items.pop()
+    return last
+  }
+}
+
+export function drain(n: number): number {
+  const q = new Pairs()
+  q.add([n, 0])
+  let total = 0
+  /** @decreases q.size() */
+  while (q.size() > 0) {
+    const x = q.take()[0]
+    total = total + x
+  }
+  return total
+}
+`);
+    const output = generate(file, new Map());
+    assert.match(output, /structure «Pairs» where\n  «items» : Array \(\(JS\.Number × JS\.Number\)\)/);
+    assert.match(output, /def «Pairs\.take» \(«this» : «Pairs»\) : Option \(\(JS\.Number × JS\.Number\) × «Pairs»\)/);
+    assert.match(output, /SM\.whileLoop \[\] \(fun \(s : State\) => \(\(\(\(«Pairs\.size» s\.«q»\)\)\.getD default\)\)\.toNat\)/);
+    assert.doesNotMatch(output, /theorem «[^»]*_link»/);
+    assert.match(output, /ts_obligation «drain»\.«Pairs\.add_1»\.requires /);
+    assert.doesNotMatch(output, /ts_obligation «drain»\.«Pairs\.take_1»\.requires /);
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});

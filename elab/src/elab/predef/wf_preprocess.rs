@@ -158,7 +158,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `Meta.letToHave`: each `let x := v; b` whose body `fun x => b` is type correct becomes a `have`.
-    fn let_to_have(&mut self, e: Expr) -> R<Expr> {
+    pub(in crate::elab) fn let_to_have(&mut self, e: Expr) -> R<Expr> {
         let mut memo = rustc_hash::FxHashMap::default();
         self.let_to_have_go(e, &mut memo)
     }

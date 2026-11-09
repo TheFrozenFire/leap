@@ -39,6 +39,10 @@ impl Meta {
     pub fn module_view(&self) -> Vec<(Name, bool)> {
         self.modules.as_ref().expect("modules").view(self.visible.as_ref().expect("module_view before enter_module"))
     }
+    /// The well-founded-recursion equation information of function `n` (Lean's `WF.eqnInfoExt`), if it has some.
+    pub fn wf_eqn_info(&self, n: Name) -> Option<&crate::env::WfEqnInfo> {
+        self.env.wf.get(&n)
+    }
     /// Lean's `hasExposedBody`: whether the definition `n` has its value in its module's public view.
     pub fn has_exposed_body(&self, n: Name) -> bool {
         let Some((i, c)) = self.env.get_indexed(n) else { return false };
@@ -71,14 +75,13 @@ impl Meta {
     /// Take up a record of `TermElab.lean meta` (an attribute, an instance, reducibility, …) that the current
     /// module adds (Lean's `modifyEnv` on an extension), for the rest of the run: in force at once, with the caches
     /// built on instances dropped.
-    pub fn add_entry(&mut self, v: &serde_json::Value) -> Result<(), String> {
+    pub fn add_entry(&mut self, v: &serde_json::Value) {
         let module = self.modules.as_ref().and_then(|m| m.current).expect("add_entry outside a module");
         // The scope's local instances are the last instances; the environment's go before them.
         let local = self.local_insts.clone();
         self.set_local_instances(&[]);
         let first = self.info.instances.len();
-        let r = self.info.add_record(&mut self.st.names, &crate::json::J::parse(&v.to_string()), module);
-        if let Ok(true) = r {
+        if self.info.add_record(&mut self.st.names, &crate::json::J::parse(&v.to_string()), module) {
             for i in first..self.info.instances.len() {
                 let n = self.info.instances[i].name;
                 // As at load: a re-registered instance keeps its first slot, with the new priority.
@@ -96,7 +99,6 @@ impl Meta {
             self.xcands.clear();
         }
         self.set_local_instances(&local);
-        r.map(|_| ())
     }
     /// Elaborate the following declarations as declarations of `module`: see only its import closure and itself.
     /// Cross-declaration results that depend on what is visible (instance answers and candidates) are dropped.
