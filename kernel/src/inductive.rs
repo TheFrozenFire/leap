@@ -193,31 +193,76 @@ fn ind_app(
     }
     Some((i, args[params.len()..].to_vec()))
 }
+/// Check that field type `e` mentions the block's types only strictly
+/// positively, and none of the `earlier` recursive fields. Returns whether
+/// the field is recursive.
 fn positive(
     ck: &mut Checker<'_>,
     e: Expr,
     inds: &[Ind],
     params: &[Expr],
     levels: &[Level],
-) -> Result<()> {
+    earlier: &[Expr],
+) -> Result<bool> {
     let e = ck.whnf(e)?;
     let names = inds.iter().map(|i| i.d.name).collect::<Vec<_>>();
     if !has_occ(&ck.en.t, e, &names) {
-        return Ok(());
+        independent(&ck.en.t, e, earlier)?;
+        return Ok(false);
     }
     if let Node::Pi(a, b) = ck.en.t.nodes[e as usize] {
         if has_occ(&ck.en.t, a, &names) {
             return Err("negative inductive occurrence".into());
         }
+        independent(&ck.en.t, a, earlier)?;
         let x = ck.local(a, None);
         let b = ck.en.t.subst(b, x);
-        return positive(ck, b, inds, params, levels);
+        return positive(ck, b, inds, params, levels, earlier);
     }
     if ind_app(ck, e, inds, params, levels).is_some() {
-        Ok(())
+        independent(&ck.en.t, e, earlier)?;
+        Ok(true)
     } else {
         Err("invalid recursive occurrence".into())
     }
+}
+/// Reject `e` if it mentions one of the locals `fields`.
+fn independent(t: &Terms, e: Expr, fields: &[Expr]) -> Result<()> {
+    let indices = fields
+        .iter()
+        .map(|&x| match t.nodes[x as usize] {
+            Node::Free(i) => i,
+            _ => unreachable!(),
+        })
+        .collect::<Vec<_>>();
+    let Some(&first) = indices.iter().min() else {
+        return Ok(());
+    };
+    let mut todo = vec![e];
+    let mut seen = FxHashSet::default();
+    while let Some(e) = todo.pop() {
+        // `free` is one more than the greatest local `e` mentions.
+        if t.meta[e as usize].free <= first || !seen.insert(e) {
+            continue;
+        }
+        match t.nodes[e as usize] {
+            Node::Free(i) if indices.contains(&i) => {
+                return Err("constructor field depends on an earlier recursive field".into());
+            }
+            Node::App(a, b) | Node::Pi(a, b) | Node::Lam(a, b) => {
+                todo.push(a);
+                todo.push(b);
+            }
+            Node::Let(a, b, c) => {
+                todo.push(a);
+                todo.push(b);
+                todo.push(c);
+            }
+            Node::Proj(_, _, a) => todo.push(a),
+            _ => {}
+        }
+    }
+    Ok(())
 }
 type RecursiveArgument = (usize, Vec<Expr>, Vec<Expr>);
 fn rec_arg(
@@ -852,6 +897,7 @@ fn check_ctor(
     let np = inds[0].params;
     ck.infer_sort(c.d.ty, true)?;
     let mut reflexive = false;
+    let mut recursive_fields = Vec::new();
     let (values, ty) = ck.telescope(c.d.ty, |ck, count, a| {
         if count < np {
             let p = params[count];
@@ -865,11 +911,15 @@ fn check_ctor(
         if !ck.en.t.level_eq(result, 0) && !ck.en.t.level_le(u, result) {
             return Err("constructor field universe too large".into());
         }
-        positive(ck, a, inds, params, levels)?;
+        let recursive = positive(ck, a, inds, params, levels, &recursive_fields)?;
         if matches!(ck.en.t.nodes[a as usize], Node::Pi(..)) && has_occ(&ck.en.t, a, names) {
             reflexive = true;
         }
-        Ok(Some(ck.local(a, None)))
+        let x = ck.local(a, None);
+        if recursive {
+            recursive_fields.push(x);
+        }
+        Ok(Some(x))
     })?;
     let count = values.len();
     let Some((idx, _)) = ind_app(ck, ty, inds, params, levels) else {
@@ -2298,5 +2348,49 @@ mod tests {
             concat!(r#"{"in":902,"str":{"pre":0,"str":"x"}}"#, "\n", r#"{"il":1,"param":902}"#),
         );
         rejected(&stray, "undeclared universe parameter");
+    }
+
+    #[test]
+    fn a_field_type_may_not_mention_an_earlier_recursive_field() {
+        let mut input = Input::new(NonZeroUsize::MIN);
+        input.read(NAT_LIKE.as_bytes(), None).unwrap_err();
+        let n = input.env.name_map["N"];
+        let d = input.env.get(n).unwrap().clone();
+        let ind = Ind {
+            d,
+            params: 0,
+            indices: 0,
+            ctors: vec![input.env.name_map["N.z"], input.env.name_map["N.s"]],
+            nested: 0,
+            recursive: true,
+            reflexive: false,
+            all: vec![n],
+        };
+        let inds = [ind];
+        let mut ck = Checker::new(
+            std::mem::take(&mut input.t),
+            &input.env,
+            Store::default(),
+            vec![],
+        );
+        let ty = ck.en.t.constant(n, &[]);
+        let prop = ck.en.t.node(Node::Sort(0));
+        let r = ck.local(ty, None);
+        let earlier = [r];
+        let error = "constructor field depends on an earlier recursive field";
+        // An ordinary field `r r`, a recursive field `r r → N`, and an
+        // ordinary field `(fun (_ : N) => Prop) r`, which reduces to `Prop`.
+        let uses_r = ck.en.t.app(r, r);
+        let domain = ck.en.t.node(Node::Pi(uses_r, ty));
+        let constant = ck.en.t.node(Node::Lam(ty, prop));
+        let reduced = ck.en.t.app(constant, r);
+        for (field, recursive) in [(uses_r, false), (domain, true)] {
+            assert_eq!(positive(&mut ck, field, &inds, &[], &[], &[]).unwrap(), recursive);
+            let found = positive(&mut ck, field, &inds, &[], &[], &earlier).unwrap_err();
+            assert!(found.to_string().contains(error), "{found}");
+        }
+        assert!(!positive(&mut ck, reduced, &inds, &[], &[], &earlier).unwrap());
+        // The recursive field `N` itself mentions no field.
+        assert!(positive(&mut ck, ty, &inds, &[], &[], &earlier).unwrap());
     }
 }
