@@ -355,12 +355,15 @@ pub struct Scope {
     /// The scoped entries of the visible modules by namespace, and the namespaces whose entries are active.
     pub scoped: Rc<FxHashMap<Name, Vec<Scoped>>>,
     pub active: FxHashSet<Name>,
+    /// The syntax node kinds (`isValidSyntaxNodeKind`).
+    pub kinds: Rc<FxHashSet<Name>>,
 }
 
 /// A parser-extension entry, its parser already read.
 #[derive(Clone)]
 pub enum Scoped {
     Token(Rc<str>),
+    Kind(Name),
     Category(Name, Category),
     Parser { cat: Name, decl: Name, leading: bool, p: Pid, prio: u32, first: First },
 }
@@ -380,6 +383,11 @@ impl Scope {
     pub fn apply(&mut self, e: &Scoped) {
         match e {
             Scoped::Token(t) => self.tokens.insert(t),
+            Scoped::Kind(k) => {
+                if !self.kinds.contains(k) {
+                    Rc::make_mut(&mut self.kinds).insert(*k);
+                }
+            }
             Scoped::Category(c, ct) => {
                 self.cats.entry(*c).or_insert_with(|| ct.clone());
             }
