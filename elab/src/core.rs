@@ -108,6 +108,8 @@ pub trait Core {
 
     // Queries.
     fn with_transparency<T>(&mut self, t: Transparency, f: impl FnOnce(&mut Self) -> T) -> T;
+    /// Lean's `zeta` and `zetaUnused` set as given.
+    fn set_zeta(&mut self, zeta: bool, zeta_unused: bool);
     /// Run `f` with structure eta on or off (Lean's `Meta.Config.etaStruct`, `.all` or `.none`).
     fn with_eta_struct<T>(&mut self, on: bool, f: impl FnOnce(&mut Self) -> T) -> T;
     /// Lean's `hasExposedBody`: whether `n`'s body is visible to importers of its module.
@@ -350,6 +352,9 @@ impl Core for Meta {
     }
     fn with_eta_struct<T>(&mut self, on: bool, f: impl FnOnce(&mut Self) -> T) -> T {
         Meta::with_eta_struct(self, on, f)
+    }
+    fn set_zeta(&mut self, zeta: bool, zeta_unused: bool) {
+        Meta::set_zeta(self, zeta, zeta_unused)
     }
     fn has_exposed_body(&self, n: Name) -> bool {
         Meta::has_exposed_body(self, n)
