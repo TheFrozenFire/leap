@@ -141,4 +141,28 @@ theorem Pkg.context_fit (reads : ∀ J ∈ Pkg.phases b, PhaseSyntaxReads E J) (
       rw [hΓ, List.getElem?_take_of_lt (by omega)]; exact hzn
     rw [levelOf_place hnd hzn, levelOf_place hΓnd hzΓ]
 
+theorem apps_const_ne_forallE {n : Name} {us : List Level} : ∀ (args : List ConLeche.Expr) (a b : ConLeche.Expr),
+    apps (.const n us) args ≠ .forallE a b := by
+  intro args a b
+  cases args using List.reverseRecOn with
+  | nil => simp [apps]
+  | append_singleton args x _ => simp [apps, List.foldl_append]
+
+theorem getAppArgs_apps_const {n : Name} {us : List Level} (args : List ConLeche.Expr) :
+    (apps (.const n us) args).getAppArgs = args := by
+  induction args using List.reverseRecOn with
+  | nil => rfl
+  | append_singleton args x ih =>
+    simp only [apps, List.foldl_append, List.foldl_cons, List.foldl_nil] at ih ⊢
+    simp [ConLeche.Expr.getAppArgs, ih]
+
+theorem getAppFn_apps_const {n : Name} {us : List Level} : ∀ (args : List ConLeche.Expr),
+    (apps (.const n us) args).getAppFn = .const n us := by
+  intro args
+  induction args using List.reverseRecOn with
+  | nil => rfl
+  | append_singleton args x ih =>
+    simp only [apps, List.foldl_append, List.foldl_cons, List.foldl_nil] at ih ⊢
+    exact ih
+
 end Kernel.Proof.ModelConstruction
