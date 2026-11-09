@@ -38,7 +38,7 @@ theorem under01Boolcongruent_stepclosure_body (W : World) (names : verified_aren
   intro self dom useApply p q budget out h G Δ P Q D hi hp hq hd hbP hbQ hbD hup huq hud
   dsimp only [Proof.Core.under01Boolcongruent_stepclosure, Proof.Core.body] at h
   obtain ⟨⟨v, en1⟩, hfresh, h⟩ := bind_eq_ok h
-  obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := fresh_spec W names self self.d dom v en1 hfresh G Δ D hi hd
+  obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := fresh_spec W names self self.d dom v en1 hfresh G Δ D hi hd hud
   obtain ⟨hv, huv⟩ := hq1 v rfl
   obtain ⟨up, hupCall, h⟩ := bind_eq_ok h
   have hupVal : up.val = Δ.depth + 1 := by

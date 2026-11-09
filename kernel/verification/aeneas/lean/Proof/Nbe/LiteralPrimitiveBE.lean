@@ -184,7 +184,7 @@ theorem literal_insert_post {W names G Δ self en1 e v ids}
     · rw [Model.FiniteMap.lookup_put_other _ _ _ _ he] at ht
       exact hi1.cache.literals e' r ht
   have hx2 := literals_store_extends (Rd.ofEngine names en1) ids.2
-  exact ⟨⟨G1, Δ1, hg1, hf1, hi1.setLiterals ids.2 hids, hx1.trans hx2,
+  exact ⟨⟨G1, Δ1, hg1, hf1, hi1.setLiterals ids.2 hids, hx1.trans hx2.issued,
     fun _ ht => by cases ht; exact ⟨a, hr.mono hx2, hs, ho, hev⟩⟩, hf⟩
 
 /-- Literal interning preserves evaluation evidence on hits and on fresh allocation. -/
@@ -231,7 +231,7 @@ theorem NeedsBE.literal_of_nat {W names} (hnat : NeedsBE.NatSpec W names) :
         obtain ⟨_, _, _, he⟩ := push_structure hp
         rw [he]
         exact .refl _ _
-      apply literal_insert_post (v := w) ⟨G.withVal w .independent, Δ, hg1, .refl _, hi1, hx1, ?_⟩
+      apply literal_insert_post (v := w) ⟨G.withVal w .independent, Δ, hg1, .refl _, hi1, hx1.issued (EvaluatorIssuance.push (G := G) (o := .independent) hp (by intro c equal; cases equal)), ?_⟩
         footprint hins
       intro r hr
       cases hr

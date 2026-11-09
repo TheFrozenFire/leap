@@ -127,7 +127,7 @@ theorem major_premise_loop_body (W : World) (names : verified_arena.Arena env.Na
         · rename_i htrue
           repeat' (first | dsimp! at h | simp only [bind_ok, Aeneas.Std.bind_assoc] at h)
           obtain ⟨⟨r2, en2⟩, hinst, h⟩ := bind_eq_ok h
-          have har' := har.mono hx1
+          have har' := har.mono hx1.toStoreExtends
           obtain ⟨x, hs⟩ : ∃ x, (Rd.ofEngine names self).slotVal arg = some x := by
             cases har <;> exact ⟨_, by assumption⟩
           have huar' : UsableBy o (G1.handles.val arg) := by rw [hg1.vals arg x hs]; exact huar

@@ -204,7 +204,7 @@ theorem same_family_instance_footprint_body (W : World) (names : verified_arena.
                 exact ⟨foot1.trans foot2, prefixes2⟩
               · obtain ⟨la, hlenA, h⟩ := bind_eq_ok h
                 obtain ⟨le, hlenE, h⟩ := bind_eq_ok h
-                have hlaLen := spine_len_spec hinv2.store.spines (hspa.mono hx2) hlenA
+                have hlaLen := spine_len_spec hinv2.store.spines (hspa.mono hx2.toStoreExtends) hlenA
                 have hleLen := spine_len_spec hinv2.store.spines hspe hlenE
                 split at h
                 · cases Result.ok_injective h

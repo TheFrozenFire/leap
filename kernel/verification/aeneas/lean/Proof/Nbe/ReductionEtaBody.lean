@@ -34,7 +34,7 @@ theorem structure_eta_body (W : World) (names : verified_arena.Arena env.NameKey
     Contract.structure_eta W names (Proof.Core.body fs) := by
   intro self induct major out h G Δ m hinv hm hbm hum hnot
   have same : ∀ {G' Δ' en}, GhostExtends G G' (Rd.ofEngine names self) → FrameGrows Δ Δ' →
-      Inv W G' Δ' names en → StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names en) →
+      Inv W G' Δ' names en → EngineExtends G G' (Rd.ofEngine names self) (Rd.ofEngine names en) →
       EnginePost W names G Δ self (.Ok major, en) (fun d g =>
         ValOut m.Below (G.handles.val major) (fun d' r => Derives W d' (.iotaEta induct m r)) d g) := by
     intro G' Δ' en hg hfg hi hx
@@ -53,7 +53,7 @@ theorem structure_eta_body (W : World) (names : verified_arena.Arena env.NameKey
     cases hvslot : slot <;> try simp only [hvslot, bind_ok, ite_true, Bool.false_eq_true, ite_false] at h
     all_goals try
       cases Result.ok_injective h
-      exact same (GhostExtends.refl G _) (FrameGrows.refl Δ) hinv (StoreExtends.refl _)
+      exact same (GhostExtends.refl G _) (FrameGrows.refl Δ) hinv (EngineExtends.refl _)
     rename_i head msp
     have hmneutral : m.IsNeutral := by
       obtain ⟨_, _, rfl, _, _⟩ := reads_neutral (hs.trans (congrArg some hvslot)) hm
@@ -146,7 +146,7 @@ theorem structure_eta_body (W : World) (names : verified_arena.Arena env.NameKey
                   | false =>
                     dsimp! at hchoice
                     cases Result.ok_injective hchoice
-                    exact ⟨G3, Δ3, GhostExtends.refl G3 _, FrameGrows.refl Δ3, hinv3, StoreExtends.refl _,
+                    exact ⟨G3, Δ3, GhostExtends.refl G3 _, FrameGrows.refl Δ3, hinv3, EngineExtends.refl _,
                       fun _ hv args ha d hc ho hp hs => .etaNotProp (hpropOrigin d hc ho hp hs)⟩
                   | true =>
                     dsimp! at hchoice
@@ -287,6 +287,6 @@ theorem structure_eta_body (W : World) (names : verified_arena.Arena env.NameKey
                                 (hcread.kind.trans hckind) (by rw [← hai.length_eq]; exact hbound)
                                 hnamed (happly d hc ho hp hs) (hatR d hc ho hp hs))⟩
   · cases Result.ok_injective h
-    exact same (GhostExtends.refl G _) (FrameGrows.refl Δ) hinv (StoreExtends.refl _)
+    exact same (GhostExtends.refl G _) (FrameGrows.refl Δ) hinv (EngineExtends.refl _)
 
 end Kernel.Proof.Nbe

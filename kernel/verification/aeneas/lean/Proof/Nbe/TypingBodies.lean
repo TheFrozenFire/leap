@@ -32,9 +32,10 @@ theorem instantiate_body (W : World) (names : verified_arena.Arena env.NameKey)
     obtain ⟨⟨env2, self1⟩, hx, h⟩ := bind_eq_ok h
     obtain ⟨hs1, hok1, hr1, -, -, envs, ext, rfl, hold, hnew, hext, hret⟩ :=
       extend_spec names self envId a env2 self1 σ ca hinv.store.extended hx henv ha
-    obtain ⟨G1, hinv1, hg1, -, -, hval1, huse1, href1⟩ :=
+    obtain ⟨G1, hinv1, hg1, scopes1, locals1, hval1, huse1, href1⟩ :=
       hinv.extend hs1 hok1 ((extend_clearable hinv.clearable hx).extended) hold hnew hext hret (EnvRep.isSome henv) (Reads.isSome ha)
         (hco Δ hup) hua
+    have hs1 := hs1.issued (EvaluatorIssuance.of_eq rfl rfl scopes1 locals1 rfl hval1 rfl)
     obtain ⟨G', Δ', hg, hfg, hinv', hs2, hq⟩ :=
       ih.eval _ env2 b out h G1 Δ (σ.push ca) hinv1 hr1 (hbp.push hba) huse1 ((hinv.termScopes.closures p _ hv hup).2)
     refine ⟨G', Δ', hg1.trans hg hs1, hfg, hinv', hs1.trans hs2, fun t ht => ?_⟩
@@ -111,7 +112,7 @@ theorem ty_value_body (W : World) (names : verified_arena.Arena env.NameKey)
   constructor
   · intro self v out h G Δ a hinv ha hb hu
     cases Result.ok_injective h
-    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, StoreExtends.refl _,
+    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, EngineExtends.refl _,
       fun _ hv => by cases hv; exact ⟨a, ha, fun _ h => h, fun _ h => h, fun _ _ _ _ _ => rfl⟩⟩
   · exact ih.eval_contract
 
@@ -140,8 +141,9 @@ theorem infer_compound_closure_call_once_body (W : World)
   obtain ⟨⟨inner, self1⟩, hx, h⟩ := bind_eq_ok h
   obtain ⟨hs1, hok1, hr1, -, -, envs, ext, rfl, hold, hnew, hext, hret⟩ :=
     extend_spec names self env a inner self1 σ ca hinv.store.extended hx henv ha
-  obtain ⟨G1, hinv1, hg1, -, -, _, huse1, href1⟩ :=
+  obtain ⟨G1, hinv1, hg1, scopes1, locals1, vals1, huse1, href1⟩ :=
     hinv.extend hs1 hok1 ((extend_clearable hinv.clearable hx).extended) hold hnew hext hret (EnvRep.isSome henv) (Reads.isSome ha) hu hua
+  have hs1 := hs1.issued (EvaluatorIssuance.of_eq rfl rfl scopes1 locals1 rfl vals1 rfl)
   obtain ⟨G', Δ', hg, hfg, hinv', hs2, hq⟩ :=
     ih.infer _ true inner body out h G1 Δ (σ.push ca) hinv1 hr1 (hb.push hba) huse1 hterms
   refine ⟨G', Δ', hg1.trans hg hs1, hfg, hinv', hs1.trans hs2, fun t ht => ?_⟩
@@ -291,7 +293,7 @@ theorem type_level_closure_call_once_body (W : World)
       subst slot
       obtain ⟨e, _, h⟩ := bind_eq_ok h
       cases Result.ok_injective h
-      exact ⟨G1, Δ1, GhostExtends.refl _ _, FrameGrows.refl _, hi1, StoreExtends.refl _,
+      exact ⟨G1, Δ1, GhostExtends.refl _ _, FrameGrows.refl _, hi1, EngineExtends.refl _,
         fun _ h => by cases h⟩
 
 /-- Rigid and local heads return their stored type; constant heads use
@@ -304,7 +306,7 @@ theorem head_type_body (W : World) (names : verified_arena.Arena env.NameKey)
   cases hh with
   | rigid hty =>
     cases Result.ok_injective hcall
-    refine ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, StoreExtends.refl _, fun t ht => ?_⟩
+    refine ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, EngineExtends.refl _, fun t ht => ?_⟩
     cases ht
     exact ⟨_, hty, fun _ h => h.1.2, ho.2, fun _ _ _ _ _ => .headRigid⟩
   | @loc i info τ hi hty =>
@@ -320,7 +322,7 @@ theorem head_type_body (W : World) (names : verified_arena.Arena env.NameKey)
     obtain ⟨info'', hi'', hex, href, _⟩ := ho
     rw [hi] at hi''
     cases Option.some.inj hi''
-    refine ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, StoreExtends.refl _, fun t ht => ?_⟩
+    refine ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, EngineExtends.refl _, fun t ht => ?_⟩
     cases ht
     exact ⟨τ, hty, fun _ h => h.1, href, fun _ _ _ _ _ => .headLoc⟩
   | const hnm hlevels =>
@@ -465,8 +467,8 @@ theorem levelEqZero_of_worldBT (W : World) (names : verified_arena.Arena env.Nam
     exact hi.levelStore self.s.u self.s.lists self.s.list_ids en.s.level_eqs (.refl _)
       hi.store.universes (fun _ _ h => h) hi.cache.listIds hw' hi.store.bounds.lists
   · rw [hstate]
-    exact StoreExtends.levelStore (Rd.ofEngine names self) self.s.u self.s.lists
-      self.s.list_ids en.s.level_eqs (.refl _) (fun _ _ h => h)
+    exact (StoreExtends.levelStore (Rd.ofEngine names self) self.s.u self.s.lists
+      self.s.list_ids en.s.level_eqs (.refl _) (fun _ _ h => h)).issued
   · rw [hz]
     exact ⟨fun h => funext h, fun h φ => congrFun h φ⟩
 
@@ -537,7 +539,7 @@ theorem is_prop_type_closure_call_once_body (W : World)
     have he := Result.ok_injective (hslot.symm.trans hv2)
     subst slot
     cases Result.ok_injective h
-    exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, StoreExtends.refl _,
+    exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, EngineExtends.refl _,
       fun _ he => by cases he; exact fun _ _ _ _ _ => .propSort .whnfRefl⟩
   | lam hv | nat hv | str hv | unused hv =>
     obtain ⟨view, hv1, hv2⟩ := engine_view_val hv
@@ -547,7 +549,7 @@ theorem is_prop_type_closure_call_once_body (W : World)
     subst slot
     obtain ⟨e, _, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, StoreExtends.refl _, fun _ h => by cases h⟩
+    exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, EngineExtends.refl _, fun _ h => by cases h⟩
 
 /-- The proposition-test wrapper replays justified cache hits and records
 fresh verdicts with evidence at the queried value's origin. -/
@@ -586,7 +588,7 @@ theorem is_prop_type_body (W : World) (names : verified_arena.Arena env.NameKey)
       obtain ⟨P', hp', hev⟩ := hi1.cache.props p b hlookup
       have he := Reads.functional hp hp'
       subst P'
-      exact ⟨G1, Δ1, GhostExtends.refl _ _, FrameGrows.refl _, hi1, StoreExtends.refl _,
+      exact ⟨G1, Δ1, GhostExtends.refl _ _, FrameGrows.refl _, hi1, EngineExtends.refl _,
         fun _ he => by cases he; exact fun Δ'' hc ho _ _ => hev Δ'' hc ho⟩
     | none =>
       obtain ⟨⟨r2, en2⟩, hguard, h⟩ := bind_eq_ok h
@@ -604,12 +606,12 @@ theorem is_prop_type_body (W : World) (names : verified_arena.Arena env.NameKey)
         have hprop := hq2 b rfl
         obtain ⟨⟨old, props⟩, hins, h⟩ := bind_eq_ok h
         cases Result.ok_injective h
-        have hp2 := hp.mono hs2
+        have hp2 := hp.mono hs2.toStoreExtends
         have hev : Evidence W G2.locals (G2.handles.val p) (.isProp P b) := by
           rw [hg2.valBT hp]
           exact hprop.evidence trivial
         have hi3 := hi2.insertPropBT hp2 hev hins
-        exact ⟨G2, Δ2, hg2, hf2, hi3, hs2.trans (props_store_extendsBT _ props),
+        exact ⟨G2, Δ2, hg2, hf2, hi3, hs2.trans (props_store_extendsBT _ props).issued,
           fun _ he => by cases he; exact hprop⟩
 
 /-- Checked head typing additionally checks constant safety and its universe
@@ -637,7 +639,7 @@ theorem checked_head_type_body (W : World) (names : verified_arena.Arena env.Nam
     cases r with
     | Err err =>
       cases Result.ok_injective hcall
-      exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, StoreExtends.refl _, fun _ h => by cases h⟩
+      exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, EngineExtends.refl _, fun _ h => by cases h⟩
     | Ok unit =>
       cases unit
       obtain ⟨d, hd, hsafe, hallowed⟩ := hsafe rfl
@@ -668,9 +670,9 @@ theorem pi_apply_body (W : World) (names : verified_arena.Arena env.NameKey)
     cases Result.ok_injective h
     obtain ⟨hs, hok, hr, -, -, envs, ext, rfl, hold, hnew, hext, hret⟩ :=
       extend_spec names self env a inner en σ ca hinv.store.extended hx henv ha
-    obtain ⟨G1, hi1, hg1, -, -, _, _, href1⟩ :=
+    obtain ⟨G1, hi1, hg1, scopes1, locals1, vals1, _, href1⟩ :=
       hinv.extend hs hok ((extend_clearable hinv.clearable hx).extended) hold hnew hext hret (EnvRep.isSome henv) (Reads.isSome ha) hu hua
-    exact ⟨G1, Δ, hg1, FrameGrows.refl _, hi1, hs, fun _ he => by cases he; exact ⟨inner, rfl, hr, href1⟩⟩
+    exact ⟨G1, Δ, hg1, FrameGrows.refl _, hi1, hs.issued (EvaluatorIssuance.of_eq rfl rfl scopes1 locals1 rfl vals1 rfl), fun _ he => by cases he; exact ⟨inner, rfl, hr, href1⟩⟩
   refine ⟨hterm, ?_, ?_⟩
   · intro p self env b a out h G Δ σ ca hinv henv ha hb hba hu hua
     exact hterm 0#u32 self env b a out h G Δ σ ca hinv henv ha hb hba hu hua
@@ -770,7 +772,7 @@ theorem ty_pi_body (W : World) (names : verified_arena.Arena env.NameKey)
         unfold Ghost.termOrigin termOrigin
         rw [if_pos hefree]
         cases G.handles.env env <;> simp [LocalOrigin.join]
-      exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, StoreExtends.refl _,
+      exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, EngineExtends.refl _,
         fun _ he => by
           cases he
           exact ⟨_, .term henv, fun _ h => h,
@@ -823,7 +825,7 @@ theorem value_type_body (W : World) (names : verified_arena.Arena env.NameKey)
         obtain ⟨A, T, hA, hT, hsc, huse, hev⟩ := hinv.cache.types v t hlookup
         have he := Reads.functional ha0 hA
         subst A
-        exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, StoreExtends.refl _,
+        exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, EngineExtends.refl _,
           fun _ he => by cases he; exact ⟨T, hT, hsc, huse, fun Δ'' hc ho _ _ => hev Δ'' hc ho⟩⟩
       | none =>
         obtain ⟨⟨r, en⟩, hguard, h⟩ := bind_eq_ok h
@@ -860,7 +862,7 @@ theorem value_type_body (W : World) (names : verified_arena.Arena env.NameKey)
             exact Reads.functional read hT ▸ pref
           have hi2 := hi1.insertTypeBT (ha0.mono hs1) hT hsc huse' hev ⟨_, _, ha0.mono hs1, hT, bound⟩ hins
           have hs2 := types_store_extendsBT (Rd.ofEngine names en) types
-          exact ⟨G1, Δ1, hg1, hf1, hi2, hs1.trans hs2,
+          exact ⟨G1, Δ1, hg1, hf1, hi2, hs1.trans hs2.issued,
             fun _ he => by cases he; exact ⟨T, hT.mono hs2, hsc, huse, hat⟩⟩
   | @lam _ dom env body σ hv henv =>
     obtain ⟨view, hv1, hv2⟩ := engine_view_val hv
@@ -877,7 +879,7 @@ theorem value_type_body (W : World) (names : verified_arena.Arena env.NameKey)
       exact ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun _ h => by cases h⟩
     | Ok d =>
       obtain ⟨D, hD, hscD, huD, hatD⟩ := hq1 d rfl
-      have henv1 := henv.mono hs1
+      have henv1 := henv.mono hs1.toStoreExtends
       have hrefenv1 : (G1.handles.env env).Refines (G.handles.val v) := by
         rw [hg1.envBT henv]
         exact hrefenv
@@ -929,7 +931,7 @@ theorem value_type_body (W : World) (names : verified_arena.Arena env.NameKey)
     cases r with
     | Err err =>
       cases Result.ok_injective h
-      exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, StoreExtends.refl _, fun _ h => by cases h⟩
+      exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, EngineExtends.refl _, fun _ h => by cases h⟩
     | Ok n =>
       have hkn := (knownConstant_of_worldBT W names) self view self.known.nat _ n G Δ hv1 hk hinv
       have hkn' : W.Known W.known.nat n := by simpa only [hinv.world.known] using hkn
@@ -964,7 +966,7 @@ theorem value_type_body (W : World) (names : verified_arena.Arena env.NameKey)
     subst slot
     obtain ⟨err, _, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, StoreExtends.refl _, fun _ h => by cases h⟩
+    exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, EngineExtends.refl _, fun _ h => by cases h⟩
   | pi hv henv | lamType hv hd henv =>
     obtain ⟨view, hv1, hv2⟩ := engine_view_val hv
     have he := Result.ok_injective (hview0.symm.trans hv1)
@@ -1015,7 +1017,7 @@ theorem checked_type_body (W : World) (names : verified_arena.Arena env.NameKey)
       rw [← hinv.frame.scope, hinv.scope.1] at hps
       exact Option.some.inj hps.symm
     subst ps
-    exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, StoreExtends.refl _,
+    exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, EngineExtends.refl _,
       fun _ he => by
         cases he
         exact ⟨T, hT, hsc, hut, fun Δ'' hc ho hp hs => hev Δ'' hc hp
@@ -1052,7 +1054,7 @@ theorem checked_type_body (W : World) (names : verified_arena.Arena env.NameKey)
         exact Reads.functional read hT ▸ pref
       have hi2 := hi1.insertCheckedBT (ha.mono hs1) hT hsc hut' hat' bound hkey1 hc
       have hs2 := checked_store_extendsBT (Rd.ofEngine names en) checked
-      exact ⟨G1, Δ1, hg1, hf1, hi2, hs1.trans hs2,
+      exact ⟨G1, Δ1, hg1, hf1, hi2, hs1.trans hs2.issued,
         fun _ he => by cases he; exact ⟨T, hT.mono hs2, hsc, hut, hat⟩⟩
 
 end Kernel.Proof.Nbe

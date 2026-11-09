@@ -1,3 +1,4 @@
+import Proof.Nbe.Issuance
 import Proof.Inductive.CheckerPhaseBounds
 import Proof.Inductive.ConstructorState
 
@@ -6,58 +7,11 @@ open Aeneas Aeneas.Std Result Kernel.Proof.Spec
 namespace Kernel.Proof.Inductive
 open Nbe
 
-namespace Needs
-
-/-- Issuance evidence for the same output ghost as an evaluator postcondition. Evaluation retains the issued scope table and catalog, and creates local declarations, dependent values and local-id keys only in its current context. -/
-structure EvaluatorIssuance (source target : Ghost) (before after : nbe.Store) : Prop where
-  context : after.context = before.context
-  scopes : after.scopes = before.scopes
-  catalog : target.scopes = source.scopes
-  locals : ∀ context index declaration, target.locals context index = some declaration →
-    source.locals context index = some declaration ∨ context = before.context.val
-  values : ∀ (handle : nbe.V) value context,
-    (after.vals.val[handle.val]?).map nbe.Slot.val = some value →
-    target.handles.val handle = .dependent context →
-    (∃ original, (before.vals.val[handle.val]?).map nbe.Slot.val = some original ∧
-      source.handles.val handle = .dependent context) ∨ context = before.context.val
-  localIds : ∀ context index ty value handle,
-    Kernel.Model.FiniteMap.lookup after.local_ids.contents (context, index, ty, value) = some handle →
-    Kernel.Model.FiniteMap.lookup before.local_ids.contents (context, index, ty, value) = some handle ∨
-      context = before.context
-
-/-- A phase that retains its store and ghost retains all issuance evidence. -/
-theorem EvaluatorIssuance.refl (ghost : Ghost) (store : nbe.Store) :
-    EvaluatorIssuance ghost ghost store store :=
-  ⟨rfl, rfl, rfl, fun _ _ _ present => .inl present,
-    fun _ value _ present origin => .inl ⟨value, present, origin⟩,
-    fun _ _ _ _ _ present => .inl present⟩
-
-/-- Issuance evidence composes along the actual evaluator stores and output ghosts. -/
-theorem EvaluatorIssuance.trans {first middle last before current after}
-    (left : EvaluatorIssuance first middle before current)
-    (right : EvaluatorIssuance middle last current after) :
-    EvaluatorIssuance first last before after := by
-  refine ⟨right.context.trans left.context, right.scopes.trans left.scopes,
-    right.catalog.trans left.catalog, ?_, ?_, ?_⟩
-  · intro context index declaration present
-    rcases right.locals context index declaration present with old | active
-    · exact left.locals context index declaration old
-    · exact .inr (by simpa only [left.context] using active)
-  · intro handle value context present origin
-    rcases right.values handle value context present origin with ⟨original, old, origin⟩ | active
-    · exact left.values handle original context old origin
-    · exact .inr (by simpa only [left.context] using active)
-  · intro context index ty value handle present
-    rcases right.localIds context index ty value handle present with old | active
-    · exact left.localIds context index ty value handle old
-    · exact .inr (active.trans left.context)
-
-end Needs
 
 /-- The evaluator's operational issuance evidence carries all three installer bounds through a phase, for its actual output ghost. -/
 theorem CheckerPhaseBounds.evaluator {source target before after}
     (bounds : CheckerPhaseBounds source before)
-    (issued : Needs.EvaluatorIssuance source target before after) : CheckerPhaseBounds target after := by
+    (issued : Nbe.EvaluatorIssuance source target before after) : CheckerPhaseBounds target after := by
   have contexts : StoreContextBounds target after := by
     constructor
     · intro context index declaration present

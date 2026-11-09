@@ -874,6 +874,8 @@ import Proof.Nbe.IotaCheckFootprint
 import Proof.Nbe.IotaChoiceFootprint
 import Proof.Nbe.IotaFootprint
 import Proof.Nbe.IotaRuleFootprint
+import Proof.Nbe.Issuance
+import Proof.Nbe.IssuedCheckCalls
 import Proof.Nbe.Joint
 import Proof.Nbe.Judgments
 import Proof.Nbe.KFootprint

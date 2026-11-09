@@ -201,7 +201,7 @@ theorem definition_body (W : World) (names : verified_arena.Arena env.NameKey)
       hinv.cache.unfolded n levels v hm
     have he := Rd.LvlsReads.functional hus hus'
     subst us'
-    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, StoreExtends.refl _,
+    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, EngineExtends.refl _,
       fun opt hop r hr => by
         cases hop; cases hr
         exact ⟨a, ha, fun k _ => hb k, by rw [hu]; exact LocalOrigin.Refines.refl _,
@@ -215,31 +215,31 @@ theorem definition_body (W : World) (names : verified_arena.Arena env.NameKey)
     | Err err =>
       dsimp! at h
       cases Result.ok_injective h
-      exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, StoreExtends.refl _,
+      exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, EngineExtends.refl _,
         fun _ hv => by cases hv⟩
     | Ok decl =>
       obtain ⟨di, hdi, hread⟩ := hinv.world.declRead hdecl
       cases hk : decl.kind <;> simp only [hk] at h
       all_goals try
         cases Result.ok_injective h
-        exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, StoreExtends.refl _,
+        exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, EngineExtends.refl _,
           fun opt hop _ hr => by cases hop; cases hr⟩
       rename_i value hints
       split at h
       · cases Result.ok_injective h
-        exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, StoreExtends.refl _,
+        exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, EngineExtends.refl _,
           fun opt hop _ hr => by cases hop; cases hr⟩
       · rename_i hsafe1
         split at h
         · cases Result.ok_injective h
-          exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, StoreExtends.refl _,
+          exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, EngineExtends.refl _,
             fun opt hop _ hr => by cases hop; cases hr⟩
         · rename_i hsafe2
           obtain ⟨ls, hls, h⟩ := bind_eq_ok h
           have hrs := view_levels_spec hus hls
           split at h
           · cases Result.ok_injective h
-            exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, StoreExtends.refl _,
+            exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, EngineExtends.refl _,
               fun opt hop _ hr => by cases hop; cases hr⟩
           · rename_i hlen
             have hkind : di.kind = .Definition value hints := hread.kind.trans hk
@@ -287,7 +287,7 @@ theorem definition_body (W : World) (names : verified_arena.Arena env.NameKey)
                 have hmem := hinv2.setUnfolded hi
                   ⟨us, di, value, hints, a, (hx1.trans hx2).lvls hus, ha, hclosed, hdi, hkind,
                     hsafe, harity, horig, hat.evidence trivial⟩
-                exact ⟨G2, Δ2, hg1.trans hg2 hx1, hfg1.trans hfg2, hmem, (hx1.trans hx2).trans (StoreExtends.setUnfolded _ memo),
+                exact ⟨G2, Δ2, hg1.trans hg2 hx1, hfg1.trans hfg2, hmem, (hx1.trans hx2).trans (StoreExtends.setUnfolded _ memo).issued,
                   fun opt hop r hr => by
                     cases hop; cases hr
                     exact ⟨a, ha.mono (StoreExtends.setUnfolded _ memo), fun k _ => hclosed k, hu,

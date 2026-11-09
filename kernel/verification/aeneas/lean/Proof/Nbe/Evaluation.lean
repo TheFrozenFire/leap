@@ -69,9 +69,10 @@ theorem eval_let_loop_body (W : World) (names : verified_arena.Arena env.NameKey
     obtain ⟨hs2, hok2, hr2, -, -, envs, ext, rfl, hold, hnew, hext2, hret⟩ :=
       extend_spec names self1 env val env2 self2 σ a hinv1.store.extended hext
         (henv.mono hs1) ha
-    obtain ⟨G2, hinv2, hg2, -, hloc2, -, hue2, href2⟩ :=
+    obtain ⟨G2, hinv2, hg2, scopes2, locals2, hval2, hue2, href2⟩ :=
       hinv1.extend hs2 hok2 ((extend_clearable hinv1.clearable hext).extended) hold hnew hext2 hret
         (EnvRep.isSome (henv.mono hs1)) (Reads.isSome ha) hue1 hua1
+    have hs2 := hs2.issued (EvaluatorIssuance.of_eq rfl rfl scopes2 locals2 rfl hval2 rfl)
     obtain ⟨view, hview, h⟩ := bind_eq_ok h
     obtain ⟨node, hnode, h⟩ := bind_eq_ok h
     have hW := hinv2.world.terms view body node hview hnode
@@ -159,7 +160,8 @@ theorem eval_compound_semantics (W : World) (names : verified_arena.Arena env.Na
       (by intro e he; cases he) (by intro lid sp he; cases he)
       ⟨Inductive.inv_closed hinv _ _ hn _ (by simp [nodeChildren]),
         Inductive.inv_closed hinv _ _ hn _ (by simp [nodeChildren])⟩
-    refine ⟨_, Δ, hg, .refl _, hinv1, hs, fun w hw => ?_⟩
+    refine ⟨_, Δ, hg, .refl _, hinv1, hs.issued (EvaluatorIssuance.push hp (fun c equal =>
+      (LocalOrigin.activeContext (LocalOrigin.join_allows hu (termOrigin_allows W Δ e)) equal).trans hinv.frame.context)), fun w hw => ?_⟩
     cases hw
     exact ⟨.lam d σ b, .lam hsv (henv.mono hs), fun _ hk => hk,
       by simp [Ghost.withVal]; exact LocalOrigin.Refines.refl _,
@@ -184,7 +186,8 @@ theorem eval_compound_semantics (W : World) (names : verified_arena.Arena env.Na
       (by intro e he; cases he) (by intro lid sp he; cases he)
       ⟨Inductive.inv_closed hinv _ _ hn _ (by simp [nodeChildren]),
         Inductive.inv_closed hinv _ _ hn _ (by simp [nodeChildren])⟩
-    refine ⟨_, Δ, hg, .refl _, hinv1, hs, fun w hw => ?_⟩
+    refine ⟨_, Δ, hg, .refl _, hinv1, hs.issued (EvaluatorIssuance.push hp (fun c equal =>
+      (LocalOrigin.activeContext (LocalOrigin.join_allows hu (termOrigin_allows W Δ e)) equal).trans hinv.frame.context)), fun w hw => ?_⟩
     cases hw
     exact ⟨.pi d σ b, .pi hsv (henv.mono hs), fun _ hk => hk,
       by simp [Ghost.withVal]; exact LocalOrigin.Refines.refl _,
@@ -294,9 +297,10 @@ theorem eval_lam_args_loop_body (W : World) (names : verified_arena.Arena env.Na
         obtain ⟨hs2, hok2, hr2, -, -, envs, ext, rfl, hold, hnew, hext2, hret⟩ :=
           extend_spec names self1 lenv val lenv1 self2 τ a hinv1.store.extended hext
             (hτ.mono hs1) ha
-        obtain ⟨G2, hinv2, hg2, -, -, -, hulenv2, href2⟩ :=
+        obtain ⟨G2, hinv2, hg2, scopes2, locals2, hval2, hulenv2, href2⟩ :=
           hinv1.extend hs2 hok2 ((extend_clearable hinv1.clearable hext).extended) hold hnew hext2 hret
             (EnvRep.isSome (hτ.mono hs1)) (Reads.isSome ha) hulenv1 huval1
+        have hs2 := hs2.issued (EvaluatorIssuance.of_eq rfl rfl scopes2 locals2 rfl hval2 rfl)
         have hge := (hg1.trans hg2 hs1).envOrigin hσ
         have huenv2 : G2.UsableEnv Δ1 env := by
           change (G2.handles.env env).Allows Δ1
@@ -422,7 +426,7 @@ theorem eval_app_loop_body (W : World) (names : verified_arena.Arena env.NameKey
   have finish : ∀ (self' : nbe.Engine) (f' : nbe.V) (next : Usize) G' Δ' a',
       GhostExtends G G' (Rd.ofEngine names self) → FrameGrows Δ Δ' →
       Inv W G' Δ' names self' →
-      StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names self') →
+      EngineExtends G G' (Rd.ofEngine names self) (Rd.ofEngine names self') →
       ReadsVal (Rd.ofEngine names self') f' a' →
       ScopedBy (fun k => σ.Below k ∧ a.Below k) a' →
       UsableBy o (G'.handles.val f') →
@@ -499,7 +503,7 @@ theorem eval_app_loop_body (W : World) (names : verified_arena.Arena env.NameKey
       obtain ⟨view, hv, hstep⟩ := bind_eq_ok hstep
       obtain ⟨node, hn, hstep⟩ := bind_eq_ok hstep
       have hslot := view_val_slot (names := names) hv hn
-      have ha1 := ha.mono hs1
+      have ha1 := ha.mono hs1.toStoreExtends
       have hatb1 := hatb.restrict hot
       have nonlam : ∀ (r : core.result.Result nbe.V nbe.Failure) self2,
           Proof.Core.apply fs self1 f val = ok (r, self2) →
@@ -544,8 +548,9 @@ theorem eval_app_loop_body (W : World) (names : verified_arena.Arena env.NameKey
         obtain ⟨⟨lenv1, self2⟩, hext, hstep⟩ := bind_eq_ok hstep
         obtain ⟨hs2, hok2, hr2, -, -, envs, ext, rfl, hold, hnew, hext2, hret⟩ :=
           extend_spec names self1 lenv val lenv1 self2 τ b hinv1.store.extended hext hτ hb
-        obtain ⟨G2, hinv2, hg2, -, -, -, hul2, href2⟩ :=
+        obtain ⟨G2, hinv2, hg2, scopes2, locals2, hval2, hul2, href2⟩ :=
           hinv1.extend hs2 hok2 ((extend_clearable hinv1.clearable hext).extended) hold hnew hext2 hret hτ.isSome hb.isSome hul hub1
+        have hs2 := hs2.issued (EvaluatorIssuance.of_eq rfl rfl scopes2 locals2 rfl hval2 rfl)
         have hoe2 : (G2.handles.env env).Refines o := by
           rw [(hg1.trans hg2 hs1).envOrigin hσ]; exact hoe
         have hol2 : (G2.handles.env lenv1).Refines o := href2.trans

@@ -67,12 +67,13 @@ theorem fresh_local_ids {self self' level ty v}
 theorem fresh_prefix {W names self self' level ty v G Δ D n}
     (call : nbe.Engine.fresh self level ty = ok (v, self'))
     (inv : Inv W G Δ names self) (read : ReadsVal (Rd.ofEngine names self) ty D)
+    (active : G.UsableVal Δ ty)
     (memos : MemoPrefixes W (Rd.ofEngine names self))
     (prefixes : StorePrefixInv W (Rd.ofEngine names self)) (bounded : D.LocalPrefix W n) :
     LocalFootprint n self self' ∧ StorePrefixInv W (Rd.ofEngine names self') ∧
       MemoPrefixes W (Rd.ofEngine names self') ∧ PrefixValReads W n (Rd.ofEngine names self') v := by
   obtain ⟨G', Δ', _, _, _, growth, result⟩ :=
-    fresh_spec W names self level ty v self' call G Δ D inv read
+    fresh_spec W names self level ty v self' call G Δ D inv read active
   have locals : self'.s.locals = self.s.locals ∧ self'.s.eval = self.s.eval := by
     unfold nbe.Engine.fresh at call
     obtain ⟨_, _, call⟩ := bind_eq_ok call

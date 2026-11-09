@@ -695,7 +695,7 @@ theorem eval_semantics (W : World) (names : verified_arena.Arena env.NameKey) (f
   · rename_i i
     obtain ⟨r, hr, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    refine ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, StoreExtends.refl _,
+    refine ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, EngineExtends.refl _,
       fun v hv => ?_⟩
     subst hv
     obtain ⟨⟨a, hc, ha⟩, ho⟩ := lookup_spec (names := names) hinv.handles hr henv
@@ -728,7 +728,7 @@ theorem lam_domain_correct (W : World) (names : verified_arena.Arena env.NameKey
     cases Result.ok_injective h
     obtain ⟨a', D, ha', hd, hsc, huse, hev⟩ := hinv.cache.domains v slot hs (by simpa using hne)
     rw [Reads.functional ha ha'] at *
-    refine ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, StoreExtends.refl _, ?_⟩
+    refine ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, EngineExtends.refl _, ?_⟩
     intro _ hv
     cases hv
     exact ⟨D, hd, hsc, huse, fun Δ'' hc ho _ _ => hev Δ'' hc ho⟩
@@ -771,7 +771,8 @@ theorem lam_domain_correct (W : World) (names : verified_arena.Arena env.NameKey
         refine ⟨G1, Δ1, hg, hfg,
           hinv1.setDom (slot := slot1) hcast (by rw [hcast]; exact hslot1) (ha0.mono hs1) hr1 hsc1
             huv (by rw [hGv]; exact hat.evidence trivial) bounded,
-          hs1.trans hm, ?_⟩
+          hs1.trans (hm.issued (EvaluatorIssuance.of_eq rfl rfl rfl rfl
+            (funext fun w => slotVal_setDom _ _ _ (by rw [hcast]; assumption) _ w) rfl rfl)), ?_⟩
         intro _ hv
         cases hv
         exact ⟨D, hr1.mono hm, hsc1, by rw [← hGv]; exact huv, hat⟩
@@ -810,7 +811,8 @@ theorem lam_domain_correct (W : World) (names : verified_arena.Arena env.NameKey
         refine ⟨G1, Δ1, hg, hfg,
           hinv1.setDom (slot := slot1) hcast (by rw [hcast]; exact hslot1) (ha0.mono hs1) hr1 hsc1
             huv (by rw [hGv]; exact hat.evidence trivial) bounded,
-          hs1.trans hm, ?_⟩
+          hs1.trans (hm.issued (EvaluatorIssuance.of_eq rfl rfl rfl rfl
+            (funext fun w => slotVal_setDom _ _ _ (by rw [hcast]; assumption) _ w) rfl rfl)), ?_⟩
         intro _ hv
         cases hv
         exact ⟨D, hr1.mono hm, hsc1, by rw [← hGv]; exact huv, hat⟩
@@ -825,7 +827,8 @@ theorem lam_domain_correct (W : World) (names : verified_arena.Arena env.NameKey
       refine ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ,
         hinv.setDom (slot := slot) hcast (by rw [hcast]; exact hs) ha0 hd (fun k hk => hk.1)
           hso.2.1 (fun _ _ _ => .domLamType) (fun _ keyWithin => keyWithin.1),
-        hm, ?_⟩
+        hm.issued (EvaluatorIssuance.of_eq rfl rfl rfl rfl
+          (funext fun w => slotVal_setDom _ _ _ (by rw [hcast]; assumption) _ w) rfl rfl), ?_⟩
       intro _ hv
       cases hv
       exact ⟨_, hd.mono hm, fun k hk => hk.1, hso.2.1, fun _ _ _ _ _ => .domLamType⟩
@@ -859,11 +862,11 @@ theorem instantiate_lamType_exact {W names} {fs : Proof.Core.Functions} (ih : Co
     obtain ⟨⟨env2, self1⟩, hx, h⟩ := bind_eq_ok h
     obtain ⟨hs1, hok1, hr1, -, -, envs, ext, rfl, hold, hnew, hext, hret⟩ :=
       extend_spec names self _ a env2 self1 σ ca hinv.store.extended hx henv ha
-    obtain ⟨G1, hinv1, hg1, -, -, hval1, huse1, href1⟩ :=
+    obtain ⟨G1, hinv1, hg1, hscopes1, hlocals1, hval1, huse1, href1⟩ :=
       hinv.extend hs1 hok1 ((extend_clearable hinv.clearable hx).extended) hold hnew hext hret (EnvRep.isSome henv) (Reads.isSome ha) (hco Δ hup) hua
     obtain ⟨G', Δ', hg, hfg, hinv', hs2, hq⟩ :=
       ih.infer _ false env2 b out h G1 Δ (σ.push ca) hinv1 hr1 (hσ.push hca) huse1 (hinv.termScopes.closures p _ hv hup)
-    refine ⟨G', Δ', hg1.trans hg hs1, hfg, hinv', hs1.trans hs2, fun t ht => ?_⟩
+    refine ⟨G', Δ', hg1.trans hg hs1, hfg, hinv', (hs1.issued (EvaluatorIssuance.of_eq rfl rfl hscopes1 hlocals1 rfl hval1 rfl)).trans hs2, fun t ht => ?_⟩
     obtain ⟨τ, hτ, hsc, hu, hat⟩ := hq t ht
     have hpair : ((G.handles.env envId).join (G.handles.val a)).Refines (G.pairOrigin p a) :=
       LocalOrigin.Refines.join (hco.trans (LocalOrigin.Refines.join_left _ _))

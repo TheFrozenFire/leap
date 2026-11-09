@@ -76,7 +76,7 @@ theorem structure_eta_footprint_body (W : World) (names : verified_arena.Arena e
     EtaFootprintContract W names (Proof.Core.structure_eta (Proof.Core.body fs)) := by
   intro self induct major out h G Δ m hinv hm hbm hum hnot n prefixes bounded
   have same : ∀ {G' Δ' en}, GhostExtends G G' (Rd.ofEngine names self) → FrameGrows Δ Δ' →
-      Inv W G' Δ' names en → StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names en) →
+      Inv W G' Δ' names en → EngineExtends G G' (Rd.ofEngine names self) (Rd.ofEngine names en) →
       LocalFootprint n self en → StorePrefixInv W (Rd.ofEngine names en) →
       PrefixPost W names n self (.Ok major, en) := by
     intro G' Δ' en _ _ _ growth foot prefixes
@@ -95,7 +95,7 @@ theorem structure_eta_footprint_body (W : World) (names : verified_arena.Arena e
     cases hvslot : slot <;> try simp only [hvslot, bind_ok, ite_true, Bool.false_eq_true, ite_false] at h
     all_goals try
       cases Result.ok_injective h
-      exact same (GhostExtends.refl G _) (FrameGrows.refl Δ) hinv (StoreExtends.refl _) (.refl _ _) prefixes
+      exact same (GhostExtends.refl G _) (FrameGrows.refl Δ) hinv (EngineExtends.refl _) (.refl _ _) prefixes
     rename_i head msp
     have hmneutral : m.IsNeutral := by
       obtain ⟨_, _, rfl, _, _⟩ := reads_neutral (hs.trans (congrArg some hvslot)) hm
@@ -199,7 +199,7 @@ theorem structure_eta_footprint_body (W : World) (names : verified_arena.Arena e
                   | false =>
                     dsimp! at hchoice
                     cases Result.ok_injective hchoice
-                    exact ⟨G3, Δ3, GhostExtends.refl G3 _, FrameGrows.refl Δ3, hinv3, StoreExtends.refl _,
+                    exact ⟨G3, Δ3, GhostExtends.refl G3 _, FrameGrows.refl Δ3, hinv3, EngineExtends.refl _,
                       fun _ hv args ha d hc ho hp hs => .etaNotProp (hpropOrigin d hc ho hp hs)⟩
                   | true =>
                     dsimp! at hchoice
@@ -333,10 +333,10 @@ theorem structure_eta_footprint_body (W : World) (names : verified_arena.Arena e
                           hmany en5 c pre _ happ G5 Δ5 CC (codes.take params.val) m.Below (G.handles.val major)
                             hinv5 hCC (fun k _ => hscCC k trivial)
                             (huCC.trans (LocalOrigin.Refines.independent _))
-                            (by rw [hpreeq]; exact ArgsIn.grow (List.forall₂_take _ hai) hx5 hg5)
+                            (by rw [hpreeq]; exact ArgsIn.grow (List.forall₂_take _ hai) hx5.toStoreExtends hg5)
                             (by rw [hfg5.depth, hfg1234.depth]; exact hbm)
                             (hfg5.usable (hfg1234.usable hum))
-                        have preReads := ArgsIn.grow (List.forall₂_take params.val hai) hx5 hg5
+                        have preReads := ArgsIn.grow (List.forall₂_take params.val hai) hx5.toStoreExtends hg5
                         have preWithin : ∀ a ∈ codes.take params.val, a.LocalPrefix W n := by
                           intro a ha
                           exact CElim.localPrefix_appElims.mp (hes ▸ withinTW.2) a (List.mem_of_mem_take ha)
@@ -383,6 +383,6 @@ theorem structure_eta_footprint_body (W : World) (names : verified_arena.Arena e
                           cases tail <;> dsimp! at h <;> cases Result.ok_injective h
                           all_goals exact ⟨((foot1234.trans foot5).trans foot6).trans foot7, prefixes7, bounded7⟩
   · cases Result.ok_injective h
-    exact same (GhostExtends.refl G _) (FrameGrows.refl Δ) hinv (StoreExtends.refl _) (.refl _ _) prefixes
+    exact same (GhostExtends.refl G _) (FrameGrows.refl Δ) hinv (EngineExtends.refl _) (.refl _ _) prefixes
 
 end Kernel.Proof.Nbe

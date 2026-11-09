@@ -180,7 +180,7 @@ theorem constLevels_loop_inv : ∀ iter self acc after result,
     nbe.Engine.const_levels_loop iter self acc = ok (after, result) → ∀ W G Δ names done,
     Inv W G Δ names self → List.Forall₂ (Rd.LvlReads (Rd.ofEngine names self)) acc.data.val done →
     ∃ us, (iter.slice.val.drop iter.i).mapM W.level = some us ∧ Inv W G Δ names after ∧
-      StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names after) ∧
+      EngineExtends G G (Rd.ofEngine names self) (Rd.ofEngine names after) ∧
       List.Forall₂ (Rd.LvlReads (Rd.ofEngine names after)) result.data.val (done ++ us) ∧
       LocalFootprint 0 self after := by
   partial_induct nbe.Engine.const_levels_loop
@@ -262,7 +262,7 @@ theorem constLevels_inv {W G Δ names self e n tus l en}
     (hi : Inv W G Δ names self) (hn : W.node e = some (.Const n tus))
     (hc : nbe.Engine.const_levels self e = ok (l, en)) :
     ∃ us, W.args tus = some us ∧ Inv W G Δ names en ∧
-      StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names en) ∧
+      EngineExtends G G (Rd.ofEngine names self) (Rd.ofEngine names en) ∧
       (Rd.ofEngine names en).LvlsReads l us ∧ LocalFootprint 0 self en := by
   unfold nbe.Engine.const_levels at hc
   obtain ⟨hit, hh, hc⟩ := bind_eq_ok hc
@@ -299,7 +299,7 @@ theorem constLevels_inv {W G Δ names self e n tus l en}
     · obtain ⟨ids, hins, hc⟩ := bind_eq_ok hc
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hc)
       have hx2 := constLists_store_extends (Rd.ofEngine names en1) ids.2
-      exact ⟨us, ha, constLevels_insert hi1 hn ha hr hins, hx0.trans (hx1.trans hx2),
+      exact ⟨us, ha, constLevels_insert hi1 hn ha hr hins, hx0.trans (hx1.trans hx2.issued),
         hx2.lvls hr, hf0.trans (hf1.trans (.of_eq rfl))⟩
     · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hc)
       exact ⟨us, ha, hi1, hx0.trans hx1, hr, hf0.trans hf1⟩

@@ -39,7 +39,7 @@ theorem conv_lambdas_closure_footprint_body {W names fs} (ih : CoreSpec W names 
     | Err err => cases Result.ok_injective call; exact ⟨foot02, prefixes2⟩
     | Ok c =>
       obtain ⟨C, hc, bc, uc, withinC⟩ := result2 c rfl
-      have hb2 := hb.mono growth2
+      have hb2 := hb.mono growth2.toStoreExtends
       have bb2 : B.Below Δ2.depth := frame2.depth ▸ bb
       have ub2 := ghost2.usableVal frame2 hb ub
       obtain ⟨_, _, call⟩ := bind_eq_ok call
@@ -89,7 +89,7 @@ theorem conv_lambdas_closure_footprint_body {W names fs} (ih : CoreSpec W names 
                 have ghost25 := ghost3.trans (ghost4.trans ghost5 growth4) growth3
                 have frame25 := frame3.trans (frame4.trans frame5)
                 have growth25 := growth3.trans (growth4.trans growth5)
-                obtain ⟨foot6, prefixes6⟩ := conv en5 b c out call G5 Δ5 B C inv5 (hb2.mono growth25) (hc.mono growth25)
+                obtain ⟨foot6, prefixes6⟩ := conv en5 b c out call G5 Δ5 B C inv5 (hb2.mono growth25.toStoreExtends) (hc.mono growth25.toStoreExtends)
                   (frame25.depth ▸ bb2) (frame25.depth ▸ bc)
                   (ghost25.usableVal frame25 hb2 ub2) (ghost25.usableVal frame25 hc uc) n prefixes5 withinB withinC
                 exact ⟨foot05.trans foot6, prefixes6⟩

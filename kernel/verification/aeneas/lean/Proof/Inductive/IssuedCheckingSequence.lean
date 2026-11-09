@@ -24,6 +24,19 @@ def IssuedCheckCalls (names : verified_arena.Arena env.NameKey) : Prop :=
 
 end Needs
 
+/-- The evaluator entry contracts retain issuance and semantic evidence on the same output ghost. -/
+theorem issuedCheckCalls_of_core {names}
+    (core : ∀ world, Needs.EvaluatorCore world names)
+    (gate : Needs.NativeTermsFrame) (readback : Needs.Readback names) :
+    Needs.IssuedCheckCalls names := by
+  intro kind before after input call W G frame captured context inv closed ambient hw telescope root below termScope
+  intro result positive
+  obtain ⟨world, growth, environment, locals, nodes, levels, carry, wf,
+    target, next, ghost, frames, invariant, storage, checked⟩ :=
+    call.refines core gate readback inv closed ambient hw telescope root below termScope result positive
+  exact ⟨world, growth, environment, locals, nodes, levels, carry, wf,
+    target, next, ghost, frames, invariant, storage, storage.issuance, checked⟩
+
 /-- Ordered installer checks compose their actual semantic evidence and operational issuance for the same sequence of output ghosts. -/
 theorem CheckSequence.refines_issued {names}
     (issuedCalls : Needs.IssuedCheckCalls names)
@@ -43,7 +56,7 @@ theorem CheckSequence.refines_issued {names}
     intro _ _
     exact ⟨W, .refl _ _ _, rfl, rfl, List.prefix_refl _, List.prefix_refl _,
       Needs.StoreInvariantPreserved.of_storage rfl rfl, hw,
-      G, Δ, .refl _ _, .refl _, inv, .refl _, Needs.EvaluatorIssuance.refl G _, trivial⟩
+      G, Δ, .refl _ _, .refl _, inv, .refl _, Nbe.EvaluatorIssuance.refl G _, trivial⟩
   | @cons kind input start middle final rest call tail ih =>
     obtain ⟨W1, wx1, env1, locals1, nodes1, levels1, carry1, hw1,
       G1, Δ1, hg1, hf1, inv1, hx1, issued1, checked⟩ :=

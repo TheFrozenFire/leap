@@ -96,7 +96,7 @@ theorem project_body (W : World) (names : verified_arena.Arena env.NameKey)
   obtain ⟨prep, hprep, h⟩ := bind_eq_ok h
   have after : ∀ self1 s1 G1 Δ1 b,
       GhostExtends G G1 (Rd.ofEngine names self) → FrameGrows Δ Δ1 →
-      Inv W G1 Δ1 names self1 → StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names self1) →
+      Inv W G1 Δ1 names self1 → EngineExtends G G1 (Rd.ofEngine names self) (Rd.ofEngine names self1) →
       ReadsVal (Rd.ofEngine names self1) s1 b → ScopedBy a.Below b →
       (G1.handles.val s1).Refines (G.handles.val s) →
       AtOrigin G1 (G.handles.val s) Δ1 (fun Δ'' => ProjectPrep W Δ'' a b) →

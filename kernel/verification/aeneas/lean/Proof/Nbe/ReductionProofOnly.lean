@@ -35,14 +35,14 @@ theorem proof_only_structure_body (W : World) (names : verified_arena.Arena env.
   | Err err =>
     dsimp! at h
     cases Result.ok_injective h
-    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, StoreExtends.refl _,
+    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, EngineExtends.refl _,
       fun _ hv => by cases hv⟩
   | Ok decl =>
     obtain ⟨di, hdi, hread⟩ := hinv.world.declRead hdecl
     cases hkind : decl.kind <;> simp only [hkind] at h
     all_goals try
       cases Result.ok_injective h
-      exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, StoreExtends.refl _,
+      exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, EngineExtends.refl _,
         fun v hv ht => by cases hv; cases ht⟩
     rename_i params indices ctors recursive all
     obtain ⟨ctor, hctor, h⟩ := bind_eq_ok h

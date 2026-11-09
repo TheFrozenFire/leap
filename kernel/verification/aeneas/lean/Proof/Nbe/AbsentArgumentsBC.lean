@@ -212,7 +212,7 @@ theorem NeedsBC.absentArguments_spec (W : World) (names : verified_arena.Arena e
       EnginePost W names G Δ self (.Ok mask, self) (fun _ _ _ r =>
         ∀ j, j < 64 → r.val.testBit j = true → AbsentArg W n j) := by
     intro mask hm
-    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, StoreExtends.refl _,
+    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, EngineExtends.refl _,
       fun _ hr => by cases hr; exact hm⟩
   have zero : ∀ j, j < 64 → (0#u64 : U64).val.testBit j = true → AbsentArg W n j := by
     intro j hj hb

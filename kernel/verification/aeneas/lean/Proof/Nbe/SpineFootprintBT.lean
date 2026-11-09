@@ -95,13 +95,13 @@ theorem spine_type_loop_footprint_body {W names fs} (ih : CoreSpec W names fs)
       subst el1
       obtain ⟨tc1, ht1, trail1⟩ := typed1 () rfl
       have origin1 : G1.handles.val v = G.handles.val v := ghost1.valBT hv
-      have hv1 := hv.mono growth1
+      have hv1 := hv.mono growth1.toStoreExtends
       have usable1 : G1.UsableVal Δ1 v := by
         change (G1.handles.val v).Allows Δ1
         rw [origin1]
         exact frame1.usable usable
       have esEq1 : es = (done ++ [ce]) ++ rest' := by simpa [List.append_assoc] using esEq
-      have helims1 := elims_monoBT helims ghost1 growth1
+      have helims1 := elims_monoBT helims ghost1 growth1.toStoreExtends
       have next (cur1 : Option nbe.V) (hcur1 : CurRepBT (Rd.ofEngine names en1) G1
           (G.handles.val v) ch (done ++ [ce]) cur1)
           (called : Proof.Core.spine_type_loop fs ⟨xs⟩ en1 h sp check t cur1 ty1 s s1 e e1 s2 s3 e2 = ok out) :
@@ -118,8 +118,8 @@ theorem spine_type_loop_footprint_body {W names fs} (ih : CoreSpec W names fs)
       | some c =>
         simp only [spineContinueBT, Aeneas.Std.uncurry, bind_ok, Aeneas.Std.bind_assoc] at call
         obtain ⟨⟨c1, en2⟩, interned, called⟩ := bind_eq_ok call
-        have hcur0 := hcur.monoBT ghost1 growth1
-        have he1 := he.1.mono growth1
+        have hcur0 := hcur.monoBT ghost1 growth1.toStoreExtends
+        have he1 := he.1.mono growth1.toStoreExtends
         have originE1 : ElimUseBT G1 (G.handles.val v) el := by
           cases he.1 with
           | app ha => change (G1.handles.val _).Refines _; rw [ghost1.valBT ha]; exact he.2
@@ -128,17 +128,17 @@ theorem spine_type_loop_footprint_body {W names fs} (ih : CoreSpec W names fs)
           interned inv1 hcur0.1 he1 hcur0.2 originE1 (frame1.usable usable)
         obtain ⟨readC, originC⟩ := typed2 c1 rfl
         have origin2 : G2.handles.val v = G.handles.val v := (ghost1.trans ghost2 growth1).valBT hv
-        have ht2 := ht1.monoBT ghost2 frame2 growth2
+        have ht2 := ht1.monoBT ghost2 frame2 growth2.toStoreExtends
         have trail2 := (trail1.growPredBT ghost2.locals (fun _ _ hf h => h.locals_mono hf)).frameBT frame2
-        have helims2 := elims_monoBT helims1 ghost2 growth2
+        have helims2 := elims_monoBT helims1 ghost2 growth2.toStoreExtends
         rw [← origin2] at ht2 trail2 helims2 originC
         obtain ⟨foot3, prefixes3, result3⟩ := loop _ en2 h sp check t (some c1) ty1
-          s s1 e e1 s2 s3 e2 out called G2 Δ2 v ch es (done ++ [ce]) rest' tc1 inv2 (hv1.mono growth2)
+          s s1 e e1 s2 s3 e2 out called G2 Δ2 v ch es (done ++ [ce]) rest' tc1 inv2 (hv1.mono growth2.toStoreExtends)
           ((frame1.trans frame2).depth ▸ below) (by
             change (G2.handles.val v).Allows Δ2
             rw [origin2]
             exact (frame1.trans frame2).usable usable)
-          esEq1 helims2 ht2 ⟨readC, originC⟩ trail2 n inv2.prefixes within (safe.2.2.mono growth2)
+          esEq1 helims2 ht2 ⟨readC, originC⟩ trail2 n inv2.prefixes within (safe.2.2.mono growth2.toStoreExtends)
         exact ⟨(safe.1.trans ((NeedsBE.neutralAppFootprint_spec _ _ _ _ _ interned).mono (Nat.zero_le n))).trans foot3,
           prefixes3, result3⟩
 

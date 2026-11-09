@@ -13,6 +13,7 @@ theorem under_prefix_contract {α β : Type} {W names G Δ self dom D capture ou
     (Q : Rd → α → Prop)
     (call : nbe.Engine.under fn self dom capture = ok out)
     (inv : Inv W G Δ names self) (read : ReadsVal (Rd.ofEngine names self) dom D)
+    (active : G.UsableVal Δ dom)
     (memos : MemoPrefixes W (Rd.ofEngine names self))
     (prefixes : StorePrefixInv W (Rd.ofEngine names self)) (bounded : D.LocalPrefix W n)
     (callback : ∀ en x G1 Δ1 result,
@@ -24,9 +25,9 @@ theorem under_prefix_contract {α β : Type} {W names G Δ self dom D capture ou
   unfold nbe.Engine.under at call
   obtain ⟨⟨x, en1⟩, allocated, call⟩ := bind_eq_ok call
   obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, result1⟩ :=
-    fresh_spec W names self self.d dom x en1 allocated G Δ D inv read
+    fresh_spec W names self self.d dom x en1 allocated G Δ D inv read active
   obtain ⟨rx, ux⟩ := result1 x rfl
-  obtain ⟨foot1, prefixes1, memos1, _⟩ := fresh_prefix allocated inv read memos prefixes bounded
+  obtain ⟨foot1, prefixes1, memos1, _⟩ := fresh_prefix allocated inv read active memos prefixes bounded
   obtain ⟨up, incremented, call⟩ := bind_eq_ok call
   have hu : up.val = Δ.depth + 1 := by
     have h := UScalar.add_equiv en1.d 1#u32

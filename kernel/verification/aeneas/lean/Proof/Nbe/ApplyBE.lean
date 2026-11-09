@@ -182,8 +182,9 @@ theorem apply_body (W : World) (names : verified_arena.Arena env.NameKey)
     obtain ⟨⟨env1, self1⟩, hext, h⟩ := bind_eq_ok h
     obtain ⟨hx1, hok1, hr1, -, -, envs, ext, rfl, hold, hnew, hext1, hret⟩ :=
       extend_spec names self env arg env1 self1 τ b hinv.store.extended hext henv hb
-    obtain ⟨G1, hinv1, hg1, -, -, -, huenv1, href1⟩ :=
+    obtain ⟨G1, hinv1, hg1, scopes1, locals1, vals1, huenv1, href1⟩ :=
       hinv.extend hx1 hok1 ((extend_clearable hinv.clearable hext).extended) hold hnew hext1 hret henv.isSome hb.isSome (hol _ huf) hub
+    have hx1 := hx1.issued (EvaluatorIssuance.of_eq rfl rfl scopes1 locals1 rfl vals1 rfl)
     have hor : (G1.termOrigin W Δ env1 body).Refines o := by
       apply LocalOrigin.Refines.join (href1.trans (LocalOrigin.Refines.join (hol.trans hof) hoa))
       exact termOrigin_refines huo (fun hf => hof.ne_independent (hfree hf))

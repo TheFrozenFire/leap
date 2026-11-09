@@ -47,7 +47,7 @@ theorem afterAction_footprint {W names f next} (semantic : ActionContract W name
     exact ⟨foot1, prefixes1, bounded1⟩
   | inl en =>
     obtain ⟨G1, Δ1, ghost1, frame1, inv1, growth1, _⟩ := semantic self x y _ called G Δ a b inv hx hy ba bb ux uy
-    obtain ⟨foot2, prefixes2, bounded2⟩ := rest en x y out call G1 Δ1 a b inv1 (hx.mono growth1) (hy.mono growth1)
+    obtain ⟨foot2, prefixes2, bounded2⟩ := rest en x y out call G1 Δ1 a b inv1 (hx.mono growth1.toStoreExtends) (hy.mono growth1.toStoreExtends)
       (frame1.depth ▸ ba) (frame1.depth ▸ bb) (ghost1.usableVal frame1 hx ux) (ghost1.usableVal frame1 hy uy)
       n prefixes1 withinA withinB
     exact ⟨foot1.trans foot2, prefixes2, bounded2⟩
@@ -125,7 +125,7 @@ theorem reduceAction_footprint {W names fs} (ih : CoreSpec W names fs)
         cases Result.ok_injective call
         refine ⟨foot, prefixes1, fun u w h => ?_⟩
         cases h
-        exact ⟨⟨a, hx.mono growth, withinA⟩, bounded v rfl⟩
+        exact ⟨⟨a, hx.mono growth.toStoreExtends, withinA⟩, bounded v rfl⟩
   case true =>
     obtain ⟨foot, prefixes1, bounded⟩ := safe self x _ reduced G Δ a inv hx ba ux n prefixes withinA
     obtain ⟨_, _, _, _, _, growth, _⟩ := ih.step self x _ reduced G Δ a inv hx ba ux
@@ -142,7 +142,7 @@ theorem reduceAction_footprint {W names fs} (ih : CoreSpec W names fs)
         cases Result.ok_injective call
         refine ⟨foot, prefixes1, fun u w h => ?_⟩
         cases h
-        exact ⟨bounded v rfl, ⟨b, hy.mono growth, withinB⟩⟩
+        exact ⟨bounded v rfl, ⟨b, hy.mono growth.toStoreExtends, withinB⟩⟩
 
 /-- A second action retains the first action's footprint when the first continues. -/
 theorem andAction_footprint {W names first next} (semantic : ActionContract W names first)
@@ -159,7 +159,7 @@ theorem andAction_footprint {W names first next} (semantic : ActionContract W na
     exact ⟨foot1, prefixes1, bounded1⟩
   | inl en =>
     obtain ⟨G1, Δ1, ghost1, frame1, inv1, growth1, _⟩ := semantic self x y _ called G Δ a b inv hx hy ba bb ux uy
-    obtain ⟨foot2, prefixes2, bounded2⟩ := safeNext en x y out call G1 Δ1 a b inv1 (hx.mono growth1) (hy.mono growth1)
+    obtain ⟨foot2, prefixes2, bounded2⟩ := safeNext en x y out call G1 Δ1 a b inv1 (hx.mono growth1.toStoreExtends) (hy.mono growth1.toStoreExtends)
       (frame1.depth ▸ ba) (frame1.depth ▸ bb) (ghost1.usableVal frame1 hx ux) (ghost1.usableVal frame1 hy uy)
       n prefixes1 withinA withinB
     exact ⟨foot1.trans foot2, prefixes2, bounded2⟩
@@ -177,9 +177,9 @@ theorem reduceBothAction_footprint {W names fs} (ih : CoreSpec W names fs)
   | Err err => cases Result.ok_injective call; exact ⟨foot1, prefixes1, fun _ _ h => by cases h⟩
   | Ok ox =>
     obtain ⟨⟨ry, en2⟩, reducedY, call⟩ := bind_eq_ok call
-    obtain ⟨foot2, prefixes2, bounded2⟩ := safe en1 y _ reducedY G1 Δ1 b inv1 (hy.mono growth1)
+    obtain ⟨foot2, prefixes2, bounded2⟩ := safe en1 y _ reducedY G1 Δ1 b inv1 (hy.mono growth1.toStoreExtends)
       (frame1.depth ▸ bb) (ghost1.usableVal frame1 hy uy) n prefixes1 withinB
-    obtain ⟨_, _, _, _, _, growth2, _⟩ := ih.step en1 y _ reducedY G1 Δ1 b inv1 (hy.mono growth1)
+    obtain ⟨_, _, _, _, _, growth2, _⟩ := ih.step en1 y _ reducedY G1 Δ1 b inv1 (hy.mono growth1.toStoreExtends)
       (frame1.depth ▸ bb) (ghost1.usableVal frame1 hy uy)
     cases ry with
     | Err err => cases Result.ok_injective call; exact ⟨foot1.trans foot2, prefixes2, fun _ _ h => by cases h⟩
@@ -189,7 +189,7 @@ theorem reduceBothAction_footprint {W names fs} (ih : CoreSpec W names fs)
         | none => exact ⟨a, hx.mono (growth1.trans growth2), withinA⟩
         | some v =>
           obtain ⟨A, hA, within⟩ := bounded1 v rfl
-          exact ⟨A, hA.mono growth2, within⟩
+          exact ⟨A, hA.mono growth2.toStoreExtends, within⟩
       have boundY : PrefixValReads W n (Rd.ofEngine names en2) (oy.getD y) := by
         cases oy with
         | none => exact ⟨b, hy.mono (growth1.trans growth2), withinB⟩
@@ -329,7 +329,7 @@ theorem predecessorAction_footprint (W names) : ActionFootprintContract W names 
   obtain ⟨⟨py, en2⟩, predY, call⟩ := bind_eq_ok call
   have uy1 := ghost1.usableVal frame1 hy uy
   obtain ⟨G2, Δ2, ghost2, frame2, inv2, growth2, result2⟩ :=
-    NeedsBC.natPredecessor_spec W names en1 y py en2 predY G1 Δ1 b inv1 (hy.mono growth1) (frame1.depth ▸ bb) uy1
+    NeedsBC.natPredecessor_spec W names en1 y py en2 predY G1 Δ1 b inv1 (hy.mono growth1.toStoreExtends) (frame1.depth ▸ bb) uy1
   have foot2 := nat_predecessor_local_footprint predY n
   cases px with
   | none => cases Result.ok_injective call; exact ⟨foot1.trans foot2, inv2.prefixes, fun _ _ h => by cases h⟩
@@ -343,7 +343,7 @@ theorem predecessorAction_footprint (W names) : ActionFootprintContract W names 
       have withinX := natPred_localPrefix (predA Δ1 inv1.current (frame1.allows ux) rfl rfl) withinA
       have withinY := natPred_localPrefix (predB Δ2 inv2.current (frame2.allows uy1) rfl rfl) withinB
       exact ⟨foot1.trans foot2, inv2.prefixes, fun u v h => by
-        cases h; exact ⟨⟨A, hA.mono growth2, withinX⟩, ⟨B, hB, withinY⟩⟩⟩
+        cases h; exact ⟨⟨A, hA.mono growth2.toStoreExtends, withinX⟩, ⟨B, hB, withinY⟩⟩⟩
 
 /-- Zero recognition leaves every term-local entry unchanged. -/
 theorem zeroAction_footprint (W names) : ActionFootprintContract W names zeroAction := by

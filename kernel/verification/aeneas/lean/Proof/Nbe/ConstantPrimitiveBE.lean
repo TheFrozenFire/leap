@@ -206,6 +206,7 @@ theorem NeedsBE.constant_spec (W : World) (names : verified_arena.Arena env.Name
     obtain ⟨hi1, hg1, hx1, hv⟩ := hi.push hp .independent hparts
       (by intro n' l' c' sp h; cases h; exact hclass) trivial
       (by intro e h; cases h) (by intro lid sp h; cases h) trivial
+    have hx1 := hx1.issued (EvaluatorIssuance.push (G := G) (o := .independent) hp (by intros c equal; cases equal))
     have hr : ReadsVal (Rd.ofEngine names en1) w (.neutral (.const n us cls) []) :=
       .neutral hv (.const (by obtain ⟨_, _, _, he⟩ := push_structure hp; rw [he]; exact hn) (hx1.lvls hl)) .nil
     have ho : (G.withVal w .independent).handles.val w = .independent := by simp [Ghost.withVal]
@@ -222,7 +223,7 @@ theorem NeedsBE.constant_spec (W : World) (names : verified_arena.Arena env.Name
         · exact hi1.cache.heads k r ht
       have hx2 := heads_store_extends (Rd.ofEngine names en1) heads
       refine ⟨⟨G.withVal w .independent, Δ, hg1, .refl _, hi1.setHeads heads hentries (hi1.clearable.heads.insert hins),
-        hx1.trans hx2, fun _ h => by cases h; exact ⟨cls, hclass, hr.mono hx2, ho⟩⟩, ?_⟩
+        hx1.trans hx2.issued, fun _ h => by cases h; exact ⟨cls, hclass, hr.mono hx2, ho⟩⟩, ?_⟩
       obtain ⟨_, _, _, he⟩ := push_structure hp
       intro c i ty value ht
       rw [he]

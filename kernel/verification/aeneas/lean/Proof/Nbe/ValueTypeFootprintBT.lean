@@ -97,7 +97,7 @@ theorem value_type_footprint_body (W : World) (names : verified_arena.Arena env.
       obtain ⟨D, hD, hscD, huD, hatD⟩ := hq1 d rfl
       obtain ⟨D', hD', withinD⟩ := result1 d rfl
       cases Reads.functional hD' hD
-      have henv1 := henv.mono hs1
+      have henv1 := henv.mono hs1.toStoreExtends
       have hrefenv1 : (G1.handles.env env).Refines (G.handles.val v) := by
         rw [hg1.envBT henv]
         exact hrefenv

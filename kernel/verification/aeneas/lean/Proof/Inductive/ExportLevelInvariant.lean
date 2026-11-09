@@ -145,6 +145,6 @@ theorem checker_export_level {W names} (gate : Needs.NativeTermsFrame)
     simpa only [congrArg nbe.Engine.env state] using preserved
   rw [frame] at invariant carry ⊢
   refine ⟨worldWithLevels W before after.t, extends_, rfl, rfl, by rw [scope], levels, carry, wf,
-    G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, invariant, StoreExtends.refl _, levelRead⟩
+    G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, invariant, EngineExtends.refl _, levelRead⟩
 
 end Kernel.Proof.Inductive

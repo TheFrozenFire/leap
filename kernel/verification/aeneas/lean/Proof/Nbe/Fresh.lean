@@ -165,7 +165,7 @@ theorem Inv.setVars {W G Δ names self} (h : Inv W G Δ names self) (t : table.T
 /-- The generated rigid-variable allocator preserves the invariant on cache hits and new slots. -/
 theorem fresh_spec (W : World) (names : verified_arena.Arena env.NameKey) :
     NeedsBC.FreshSpec W names := by
-  intro self i dom v self' call G Δ D inv read
+  intro self i dom v self' call G Δ D inv read active
   unfold nbe.Engine.fresh at call
   obtain ⟨key, packed, call⟩ := bind_eq_ok call
   obtain ⟨⟨probe, table⟩, probed, call⟩ := bind_eq_ok call
@@ -179,7 +179,7 @@ theorem fresh_spec (W : World) (names : verified_arena.Arena env.NameKey) :
     obtain ⟨rfl, rfl⟩ := pack_inj ((pack_val packed).symm.trans hkey)
     have eq := read.functional typed
     subst τ
-    exact ⟨G, Δ, .refl _ _, .refl _, hi, hs, fun _ returned => by
+    exact ⟨G, Δ, .refl _ _, .refl _, hi, hs.issued, fun _ returned => by
       cases returned; exact ⟨reading.mono hs, usable⟩⟩
   | Vacant slot =>
     obtain ⟨⟨v, en1⟩, pushed, call⟩ := bind_eq_ok call
@@ -228,7 +228,9 @@ theorem fresh_spec (W : World) (names : verified_arena.Arena env.NameKey) :
       · exact hi1.cache.vars k w previous)
     have hs2 := StoreExtends.varsTable (Rd.ofEngine names {self with s := {self.s with vars := table, vals := vals}}) table'
     refine ⟨G.withVal v (G.handles.val dom), Δ, (GhostExtends.refl G _).trans hg1 hs, .refl _, hi2,
-      growth.trans hs2, ?_⟩
+      ((hs.issued : EngineExtends G G _ _).trans
+        (hs1.issued (EvaluatorIssuance.push (G := G) (o := G.handles.val dom) pushed (fun c equal => by
+          exact (LocalOrigin.activeContext active equal).trans inv.frame.context)))).trans hs2.issued, ?_⟩
     intro w returned
     cases returned
     exact ⟨read1.mono hs2, usable⟩

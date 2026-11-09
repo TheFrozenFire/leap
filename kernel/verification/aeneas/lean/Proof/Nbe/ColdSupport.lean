@@ -13,7 +13,7 @@ theorem EnginePost.prepend {W names G Δ self en G1 Δ1} {α : Type}
     {out : core.result.Result α nbe.Failure × nbe.Engine}
     {Q : Ctx → Ghost → Rd → α → Prop}
     (hg : GhostExtends G G1 (Rd.ofEngine names self)) (hf : FrameGrows Δ Δ1)
-    (hs : StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names en))
+    (hs : EngineExtends G G1 (Rd.ofEngine names self) (Rd.ofEngine names en))
     (hp : EnginePost W names G1 Δ1 en out Q) : EnginePost W names G Δ self out Q := by
   obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ := hp
   exact ⟨G2, Δ2, hg.trans hg2 hs, hf.trans hf2, hi2, hs.trans hs2, hq2⟩
@@ -22,7 +22,7 @@ theorem EnginePost.prepend {W names G Δ self en G1 Δ1} {α : Type}
 theorem convStep_prepend {W names G Δ self en G1 Δ1 x y a b out}
     (hx : ReadsVal (Rd.ofEngine names self) x a) (hy : ReadsVal (Rd.ofEngine names self) y b)
     (hg : GhostExtends G G1 (Rd.ofEngine names self)) (hf : FrameGrows Δ Δ1)
-    (hs : StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names en))
+    (hs : EngineExtends G G1 (Rd.ofEngine names self) (Rd.ofEngine names en))
     (hp : EnginePost W names G1 Δ1 en out
       (ConvStepOut W (fun d => a.Below d ∧ b.Below d) (G1.pairOrigin x y) a b)) :
     EnginePost W names G Δ self out

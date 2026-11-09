@@ -127,7 +127,7 @@ theorem shapeAction_spec {W names fs} (ih : CoreSpec W names fs) :
       obtain ⟨ny, rfl, hny⟩ := nat_of_runtime hy hvy
       obtain ⟨same, hsame, hc⟩ := bind_eq_ok hc
       cases Result.ok_injective hc
-      refine ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, StoreExtends.refl _, fun _ hr => ?_⟩
+      refine ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, EngineExtends.refl _, fun _ hr => ?_⟩
       cases hr
       intro ht
       have heq := compareNats_true hnx hny (ht ▸ hsame)
@@ -140,7 +140,7 @@ theorem shapeAction_spec {W names fs} (ih : CoreSpec W names fs) :
       subst b
       obtain ⟨same, hsame, hc⟩ := bind_eq_ok hc
       cases Result.ok_injective hc
-      refine ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, StoreExtends.refl _, fun _ hr => ?_⟩
+      refine ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, EngineExtends.refl _, fun _ hr => ?_⟩
       cases hr
       intro ht
       exact fun _ _ _ _ _ => compareStrings_true hi hx hy (ht ▸ hsame) _)

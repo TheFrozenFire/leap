@@ -44,7 +44,7 @@ theorem guarded_step_spec (W : World) (names : verified_arena.Arena env.NameKey)
     obtain ⟨_, -, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
     exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ,
-      hinv.control self.probe self.aborted depth', StoreExtends.refl _, fun _ hv => by cases hv⟩
+      hinv.control self.probe self.aborted depth', EngineExtends.refl _, fun _ hv => by cases hv⟩
   · obtain ⟨⟨r, en⟩, hcall, h⟩ := bind_eq_ok h
     obtain ⟨depth', _, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
@@ -79,7 +79,7 @@ theorem step_body (W : World) (names : verified_arena.Arena env.NameKey)
   cases hval : slot.val <;> simp only [hval, bind_ok] at h
   all_goals try
     cases Result.ok_injective h
-    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, StoreExtends.refl _,
+    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, EngineExtends.refl _,
       fun opt hop _ hr => by cases hop; cases hr⟩
   simp only [lift, alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize, bind_ok,
     alloc.vec.Vec.getElem?_Nat_eq, hcast, hs] at h
@@ -102,7 +102,7 @@ theorem step_body (W : World) (names : verified_arena.Arena env.NameKey)
           obtain ⟨_, -, hchoice⟩ := bind_eq_ok hchoice
           cases Result.ok_injective hchoice
           exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ,
-            hinv.control (some left) true self.depth, StoreExtends.refl _, fun _ hv => by cases hv⟩
+            hinv.control (some left) true self.depth, EngineExtends.refl _, fun _ hv => by cases hv⟩
         · obtain ⟨left', _, hchoice⟩ := bind_eq_ok hchoice
           cases Result.ok_injective hchoice
     cases choice with
@@ -183,13 +183,14 @@ theorem step_body (W : World) (names : verified_arena.Arena env.NameKey)
               obtain ⟨b, read, _, _, _⟩ := hq1 (some next) rfl next rfl
               refine ⟨a, b, ha.mono hx1, read, fun n within => ?_⟩
               obtain ⟨b', read', pref⟩ := bounded n within (some next) rfl next rfl
-              exact Reads.functional read' read ▸ pref), hx1.trans hm,
+              exact Reads.functional read' read ▸ pref), hx1.trans (hm.issued (EvaluatorIssuance.of_eq rfl rfl rfl rfl
+            (funext fun w => slotVal_setRed _ _ _ (by rw [hcast]; exact hs1) _ w) rfl rfl)),
           fun val hv r hr => ?_⟩
         cases hv
         obtain ⟨b, hrb, hsc, hus, hat⟩ := hq1 opt rfl r hr
         exact ⟨b, hrb.mono hm, hsc, hus, hat⟩
   · cases Result.ok_injective h
-    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, StoreExtends.refl _,
+    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, EngineExtends.refl _,
       fun opt hop _ hr => by cases hop; cases hr⟩
   · rename_i red hnone hstuck
     cases Result.ok_injective h
@@ -210,7 +211,7 @@ theorem step_body (W : World) (names : verified_arena.Arena env.NameKey)
           change slot.red.val = 4294967294
           simpa [U32.max_eq] using he)
     rw [Reads.functional ha ha'] at *
-    refine ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, StoreExtends.refl _,
+    refine ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, EngineExtends.refl _,
       fun opt hop r hr => ?_⟩
     cases hop
     cases hr

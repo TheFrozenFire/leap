@@ -44,7 +44,7 @@ theorem string_list_loop_body (W : World) (names : verified_arena.Arena env.Name
     rw [hbu'] at hcode
     let code1 : ClosedHandle G1 (Rd.ofEngine names self1) o code :=
       ⟨.nat c.toNat, hcode, fun _ => trivial, by rw [hcodeOrigin]; exact .independent _⟩
-    let st1 := st.grow hg1 hf1 hs1
+    let st1 := st.grow hg1 hf1 hs1.toStoreExtends
     obtain ⟨⟨r2, self2⟩, happ2, h⟩ := bind_eq_ok h
     obtain ⟨G2, Δ2, hg2, hf2, hinv2, hs2, hq2⟩ :=
       closed_apply ih hinv1 st1.ofNatVal code1 (hf1.allows ho) happ2
@@ -59,7 +59,7 @@ theorem string_list_loop_body (W : World) (names : verified_arena.Arena env.Name
       exact ⟨G2, Δ2, hg02, hf02, hinv2, hs02, fun _ h => by cases h⟩
     | Ok ch =>
       obtain ⟨ch2, hat2⟩ := hq2 ch rfl
-      let st2 := st.grow hg02 hf02 hs02
+      let st2 := st.grow hg02 hf02 hs02.toStoreExtends
       obtain ⟨step, hstep, h⟩ := bind_eq_ok h
       obtain ⟨⟨r3, self3⟩, happ3, hstep⟩ := bind_eq_ok hstep
       obtain ⟨G3, Δ3, hg3, hf3, hinv3, hs3, hq3⟩ :=
@@ -76,7 +76,7 @@ theorem string_list_loop_body (W : World) (names : verified_arena.Arena env.Name
         exact ⟨G3, Δ3, hg03, hf03, hinv3, hs03, fun _ h => by cases h⟩
       | Ok pa =>
         obtain ⟨pa3, hat3⟩ := hq3 pa rfl
-        let st3 := st.grow hg03 hf03 hs03
+        let st3 := st.grow hg03 hf03 hs03.toStoreExtends
         obtain ⟨step1, hstep1, hstep⟩ := bind_eq_ok hstep
         obtain ⟨⟨r4, self4⟩, happ4, hstep1⟩ := bind_eq_ok hstep1
         obtain ⟨G4, Δ4, hg4, hf4, hinv4, hs4, hq4⟩ :=
@@ -93,7 +93,7 @@ theorem string_list_loop_body (W : World) (names : verified_arena.Arena env.Name
         | Ok li =>
           obtain ⟨li4, hat4⟩ := hq4 li rfl
           have build : ∀ G5 Δ5 self5 (hg45 : GhostExtends G4 G5 (Rd.ofEngine names self4))
-              (hf45 : FrameGrows Δ4 Δ5) (hs45 : StoreExtends (Rd.ofEngine names self4) (Rd.ofEngine names self5)) T,
+              (hf45 : FrameGrows Δ4 Δ5) (hs45 : EngineExtends G4 G5 (Rd.ofEngine names self4) (Rd.ofEngine names self5)) T,
               (check = true → AtOrigin G5 o Δ5 (fun Δ'' => VTypeD W Δ'' .full li4.code T)) →
               AtOrigin G5 o Δ5 (fun Δ'' => Derives W Δ'' (.strList check (c :: suffix) li4.code)) := by
             intro G5 Δ5 self5 hg45 hf45 hs45 T htype Δ'' hc huo hp hscope
@@ -112,7 +112,7 @@ theorem string_list_loop_body (W : World) (names : verified_arena.Arena env.Name
               ((hat4.grow hg45.locals) Δ'' hc huo (hp.trans hf45.extends_.params) (hscope.trans hf45.scope))
               (fun ht => htype ht Δ'' hc huo hp hscope)
           have finish : ∀ G5 Δ5 self5 (hg45 : GhostExtends G4 G5 (Rd.ofEngine names self4))
-              (hf45 : FrameGrows Δ4 Δ5) (hs45 : StoreExtends (Rd.ofEngine names self4) (Rd.ofEngine names self5)),
+              (hf45 : FrameGrows Δ4 Δ5) (hs45 : EngineExtends G4 G5 (Rd.ofEngine names self4) (Rd.ofEngine names self5)),
               Inv W G5 Δ5 names self5 →
               AtOrigin G5 o Δ5 (fun Δ'' => Derives W Δ'' (.strList check (c :: suffix) li4.code)) →
               Proof.Core.string_list_loop fs iter1 self5 s check e text char_ nil cons of_nat
@@ -125,7 +125,7 @@ theorem string_list_loop_body (W : World) (names : verified_arena.Arena env.Name
             have hg05 := hg04.trans hg45 hs04
             have hf05 := hf04.trans hf45
             have hs05 := hs04.trans hs45
-            let st5 := st.grow hg05 hf05 hs05
+            let st5 := st.grow hg05 hf05 hs05.toStoreExtends
             let newState : StringBuildState W check G5 Δ5 (Rd.ofEngine names self5) o
                 char_ty cons1 of_nat1 li cons2 (c :: suffix) :=
               { st5 with listVal := li4.grow hg45 hs45, built := hbuilt }

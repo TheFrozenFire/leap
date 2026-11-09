@@ -134,7 +134,7 @@ theorem NeedsBR.substRoot_spec (W : World) (names : verified_arena.Arena env.Nam
               · simp [Ghost.withEnv, Function.update_of_ne hroot', ho']⟩
         obtain ⟨hi', hg, hx', ho⟩ := hi.appendSubst root sid node sb envs substs ids hrval hsval hrbound
           he ht ⟨rfl, rfl, rfl, rfl⟩ rfl hids
-        exact ⟨G.withEnv root .independent, Δ, hg, .refl _, hi', hx',
+        exact ⟨G.withEnv root .independent, Δ, hg, .refl _, hi', hx'.issued,
           fun _ hh => by cases hh; exact ⟨hrootread, ho⟩⟩
 
 /-- Reading a substitution's root discards captured cells and retains its assignment. -/
