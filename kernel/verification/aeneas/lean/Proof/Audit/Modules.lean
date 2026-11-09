@@ -1173,6 +1173,7 @@ import Proof.Nbe.UnderTypeLevel
 import Proof.Nbe.UnfoldFootprint
 import Proof.Nbe.Unit
 import Proof.Nbe.UnitFootprint
+import Proof.Nbe.UniverseDeclarationSupport
 import Proof.Nbe.UniverseInstanceScope
 import Proof.Nbe.UniverseNativeBT
 import Proof.Nbe.UniverseScopeBT
