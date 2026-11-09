@@ -13,3 +13,5 @@ export function mixedString(text: string): string {
 export function sliceNegative(text: string): string { return text.slice(-2); }
 export function suffixMarker(text: string): string { return text.toLowerCase() + "!"; }
 export function equalCase(text: string): boolean { return text.toLowerCase() === text.toUpperCase(); }
+
+export function sliceBounds(text: string, start: number, end: number): string { return text.slice(start, end); }

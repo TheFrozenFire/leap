@@ -145,8 +145,8 @@ function analyze(file: string, verified: Verified, ns: string): { text: string; 
   const classDecls: ts.ClassDeclaration[] = [];
   let runtimeIndex = 0;
   for (const s of source.statements) {
-    // Imports that TypeScript erases, of types only, are not part of the program.
-    if (ts.isImportDeclaration(s)) continue;
+    // Imports and local exports belong to the module interface, outside its body.
+    if (ts.isImportDeclaration(s) || ts.isExportDeclaration(s) && !s.moduleSpecifier) continue;
     if (ts.isFunctionDeclaration(s) || ts.isClassDeclaration(s) || ts.isVariableStatement(s)) bodyIndex.set(s, runtimeIndex++);
     if (ts.isClassDeclaration(s)) {
       if (!s.name) fail(s, 'a class has a name');
@@ -1253,7 +1253,8 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       if (ts.isBinaryExpression(n) && (n.operatorToken.kind === ts.SyntaxKind.GreaterThanGreaterThanToken || n.operatorToken.kind === ts.SyntaxKind.GreaterThanGreaterThanGreaterThanToken)) demandInt(n.left);
       if ((ts.isPrefixUnaryExpression(n) || ts.isPostfixUnaryExpression(n)) && ts.isIdentifier(n.operand) &&
           (n.operator === ts.SyntaxKind.PlusPlusToken || n.operator === ts.SyntaxKind.MinusMinusToken)) intDemand.add(n.operand.text);
-      if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === 'slice') n.arguments.forEach(demandInt);
+      if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === 'slice' &&
+          !(tr.checker.getTypeAtLocation(n.expression.expression).flags & ts.TypeFlags.StringLike)) n.arguments.forEach(demandInt);
       const uc = ts.isExpression(n) ? unitCall(n) : undefined;
       if (uc) {
         const g = uc.g, off = uc.recv ? 1 : 0;
@@ -2700,7 +2701,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         e = strip(e);
         if (ts.isNumericLiteral(e)) return `(${e.text} : Int)`;
         if (ts.isIdentifier(e)) { const v = V(e.text); if (v?.ty.k !== 'int') fail(e, 'a measure is an integer expression'); return `s.${q(e.text)}`; }
-        if (ts.isPropertyAccessExpression(e) && e.name.text === 'length' && ts.isIdentifier(e.expression)) return `len s.${q(e.expression.text)}`;
+        if (ts.isPropertyAccessExpression(e) && e.name.text === 'length' && ts.isIdentifier(e.expression)) return V(e.expression.text)?.ty.k === 'str' ? `(s.${q(e.expression.text)}.length : Int)` : `len s.${q(e.expression.text)}`;
         if (ts.isPropertyAccessExpression(e) && e.name.text === 'length' && thisField(e.expression)?.ty.k === 'arr') return `len s.«this».${q((e.expression as ts.PropertyAccessExpression).name.text)}`;
         if (ts.isBinaryExpression(e) && ['+', '-', '*'].includes(e.operatorToken.getText(source))) return `(${intModel(e.left)} ${e.operatorToken.getText(source)} ${intModel(e.right)})`;
         return fail(e, 'unsupported measure expression');
@@ -2728,7 +2729,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         e = strip(e);
         if (ts.isNumericLiteral(e)) return `(${e.text} : Int)`;
         if (ts.isIdentifier(e)) { const v = V(e.text); if (v?.ty.k !== 'int') fail(e, `the measure's ${e.text} is not an integer variable`); return `s.${q(e.text)}`; }
-        if (ts.isPropertyAccessExpression(e) && e.name.text === 'length' && ts.isIdentifier(e.expression) && V(e.expression.text)) return `len s.${q(e.expression.text)}`;
+        if (ts.isPropertyAccessExpression(e) && e.name.text === 'length' && ts.isIdentifier(e.expression) && V(e.expression.text)) return V(e.expression.text)?.ty.k === 'str' ? `(s.${q(e.expression.text)}.length : Int)` : `len s.${q(e.expression.text)}`;
         if (ts.isPropertyAccessExpression(e) && e.name.text === 'length' && thisField(e.expression) && ['arr', 'nest', 'recs'].includes(thisField(e.expression)!.ty.k)) return `len s.«this».${q(thisField(e.expression)!.name)}`;
         if (ts.isBinaryExpression(e) && ['+', '-', '*'].includes(e.operatorToken.getText(source))) return `(${measureInt(e.left)} ${e.operatorToken.getText(source)} ${measureInt(e.right)})`;
         const v = logic(e, new Map(all.map(x => [x.name, vOf(isFn(x.ty) ? q(x.name) : `s.${q(x.name)}`, x.ty)])), undefined);
@@ -3382,7 +3383,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         if (ts.isParenthesizedExpression(e)) return render(e.expression);
         if (ts.isNumericLiteral(e)) return `(${e.text} : Int)`;
         if (ts.isIdentifier(e)) { const v = V(e.text); if (!v?.param || v.ty.k !== 'int') fail(f, `the measure's ${e.text} is not an integer parameter`); return q(e.text); }
-        if (ts.isPropertyAccessExpression(e) && e.name.text === 'length' && ts.isIdentifier(e.expression) && V(e.expression.text)?.param) return `len ${q(e.expression.text)}`;
+        if (ts.isPropertyAccessExpression(e) && e.name.text === 'length' && ts.isIdentifier(e.expression) && V(e.expression.text)?.param) return V(e.expression.text)?.ty.k === 'str' ? `(${q(e.expression.text)}.length : Int)` : `len ${q(e.expression.text)}`;
         if (ts.isBinaryExpression(e) && ['+', '-', '*'].includes(e.operatorToken.getText(m))) return `(${render(e.left)} ${e.operatorToken.getText(m)} ${render(e.right)})`;
         return fail(f, 'unsupported @decreases expression');
       };

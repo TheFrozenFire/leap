@@ -144,3 +144,9 @@ The linked lists, the binary search tree, the tries and the hash map and set are
 ## Absolute value
 
 [`absolute_value.ts`](absolute_value.ts) is the unmodified `maths/absolute_value.ts` at U. [`TheAlgorithms/AbsoluteValue.lean`](../TheAlgorithms/AbsoluteValue.lean) generates its module arrow, links unary negation to the deep Number semantics, and proves that every safe integer returns its absolute value, including zero.
+
+## String distance and sign
+
+[`hamming_distance.ts`](hamming_distance.ts) is the unmodified `maths/hamming_distance.ts` at U. [`TheAlgorithms/HammingDistance.lean`](../TheAlgorithms/HammingDistance.lean) links its module arrow and string loop, proves that unequal representable lengths throw, and computes the distance for every pair of single UTF-16 code units, including lone surrogates.
+
+[`signum.ts`](signum.ts) is the unmodified `maths/signum.ts` at U. [`TheAlgorithms/Signum.lean`](../TheAlgorithms/Signum.lean) proves the sign result for every safe integer and the canonical NaN result for every NaN input bit pattern.

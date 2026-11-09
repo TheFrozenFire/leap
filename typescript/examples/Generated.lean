@@ -119,4 +119,23 @@ example : arrowCountDown 3 = some 0 := by
 example : emptyState = some () := by unfold emptyState; rfl
 example : emptyArrow = some () := by unfold emptyArrow; rfl
 
+namespace ExportedArrows
+verify_ts "generated/moduleExports.ts"
+end ExportedArrows
+verify_ts "generated/moduleExportsClient.ts"
+verify_ts "generated/stringLoops.ts"
+
+example (n : JS.Number) : callRenamedArrow n = some n := by
+  unfold callRenamedArrow
+  simp only [ts_model, callRenamedArrow.body, ExportedArrows.exportedArrow, ExportedArrows.exportedArrow.body]
+  rfl
+example : sliceBounds (.ofString "abcdef") (JS.Number.mk 0x3ff8000000000000) (JS.Number.mk 0x4012000000000000) = some (.ofString "bcd") := by unfold sliceBounds; decide +kernel
+example : sliceBounds (.ofString "abcdef") .nan .posInf = some (.ofString "abcdef") := by unfold sliceBounds; decide +kernel
+example : stringIterations (.ofString "abc") = some 3 := by
+  unfold stringIterations
+  decide +kernel
+example : taggedStringIterations (.ofString "abc") = some 3 := by
+  unfold taggedStringIterations
+  decide +kernel
+
 end Generated

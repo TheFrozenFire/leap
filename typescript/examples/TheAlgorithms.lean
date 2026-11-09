@@ -10,3 +10,5 @@ import TheAlgorithms.QuickSort
 import TheAlgorithms.KeyedHeap
 import TheAlgorithms.Dijkstra
 import TheAlgorithms.AbsoluteValue
+import TheAlgorithms.HammingDistance
+import TheAlgorithms.Signum
