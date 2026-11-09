@@ -56,7 +56,12 @@ certificate recording that instantiation. A Π certificate's binder type need
 not be the domain: a recorded comparison of two Π-like codes (`convPi`)
 instantiates both at one side's domain, and that instantiation certifies the
 other side; its instantiation at its own domain is not recorded, so such a
-certificate has no replacement of the same code. The certificate records the
+certificate has no replacement of the same code. A Π certificate's
+instantiation, its fibre's certificate and its binder conversion are recorded
+apart, with disjoint supports: `Derives.traced` records every derivation with
+fresh nodes, and a node recorded after a checkpoint depends only on nodes
+after it (`Build.Ext`), so separately recorded derivations share no node.
+The certificate records the
 conversion of its binder type with the domain (`BinderConvT`), as the
 comparison does: without it, the binder type fixes a meaning unrelated to the
 domain (`BinderTypeObstruction.binder_type_changes_meaning`). -/
@@ -65,6 +70,7 @@ inductive ViewCertT.OK (W : World) (tr : Trace) (Δ : Ctx) : ViewCert → CVal �
   | pi {P D k A β dc bc nD nβ SD Sβ Sc} : P.IsLamType → DerivesT W tr Δ (.dom P D) nD → P.Below k →
       A.Below k → BinderConvT W tr Δ A D Sc → DerivesT W tr Δ (.inst P (.rigidVar k A) β) nβ →
       ViewCertT.OK W tr Δ dc D SD → ViewCertT.OK W tr Δ bc β Sβ →
+      Disjoint (tr.supp {nβ}) (tr.supp (SD ∪ Sβ ∪ Sc)) → Disjoint (tr.supp Sβ) (tr.supp Sc) →
       ViewCertT.OK W tr Δ (.pi D k A β dc bc) P (insert nD (insert nβ (SD ∪ Sβ ∪ Sc)))
   | inst {P cP a τ SP n} : τ.IsLamType → IsPi P → ViewCertT.OK W tr Δ cP P SP → ¬ a.IsLamType →
       (∀ d σ b, P = .pi d σ b → cP = .atom → ∀ i, ClosureMentions W d b i →
@@ -94,7 +100,7 @@ theorem ViewCertT.OK.interp_atom {R : Reading V} {Δ κ c S θ X} (h : ViewCertT
 theorem ViewCertT.OK.forget {Δ κ c S} (h : ViewCertT.OK W tr Δ κ c S) : ∃ w, ViewCert.OK W Δ κ c w := by
   induction h with
   | atom h => exact ⟨0, .atom h⟩
-  | pi hP hD hPk hAk _ hβ _ _ ihD ihβ =>
+  | pi hP hD hPk hAk _ hβ _ _ _ _ ihD ihβ =>
     obtain ⟨_, sD⟩ := hD.derives.sized
     obtain ⟨_, sβ⟩ := hβ.derives.sized
     obtain ⟨_, oD⟩ := ihD
@@ -105,6 +111,19 @@ theorem ViewCertT.OK.forget {Δ κ c S} (h : ViewCertT.OK W tr Δ κ c S) : ∃ 
     obtain ⟨_, oP⟩ := ih
     exact ⟨_, .inst hP oP ha hcells si⟩
 
+/-- A certificate with no instantiation certificate in it: Π certificates at
+every λ type it reaches. -/
+def ViewCert.NoInst : ViewCert → Prop
+  | .atom => True
+  | .pi _ _ _ _ dc bc => dc.NoInst ∧ bc.NoInst
+  | .inst .. => False
+
+/-- A certificate whose binder types are complete codes that are not λ types. -/
+def ViewCert.BindersComplete (W : World) : ViewCert → Prop
+  | .atom => True
+  | .pi _ _ A _ dc bc => ValComplete W A ∧ dc.BindersComplete W ∧ bc.BindersComplete W
+  | .inst _ cP _ => cP.BindersComplete W
+
 /-- **An argument's recorded checking evidence** against a domain `D`: a
 checked typing of the argument, a conversion of `D` with that type, and
 certificates of both conversion endpoints, so that every certificate a
@@ -112,6 +131,51 @@ conversion hypothesis consumes is among the evidence's roots. -/
 def ArgCheckedT (W : World) (tr : Trace) (Δ : Ctx) (D a : CVal) (S : Finset Nat) : Prop :=
   ∃ ta St nc κD SD κt Sκ, CheckedTypingT W tr Δ a ta St ∧ ConvEitherT W tr Δ D ta nc ∧
     ViewCertT.OK W tr Δ κD D SD ∧ ViewCertT.OK W tr Δ κt ta Sκ ∧ S = insert nc (St ∪ SD ∪ Sκ)
+
+/-- **The fragment's λ domains**: bound variables and sorts. -/
+inductive FragDom (W : World) : Std.U32 → Prop
+  | bound {e i} : W.node e = some (.Bound i) → FragDom W e
+  | sort {e j} : W.node e = some (.Sort j) → FragDom W e
+
+/-- **The fragment's occurrences under a λ**: bound variables and λs of such
+bodies, over fragment domains. -/
+inductive FragUnder (W : World) : Std.U32 → Prop
+  | bound {e i} : W.node e = some (.Bound i) → FragUnder W e
+  | lam {e d b} : W.node e = some (.Lam d b) → FragDom W d → FragUnder W b → FragUnder W e
+
+/-- **The fragment's closure bodies**: occurrences under a λ, and an
+application of a bound variable to a bound variable at the top. -/
+inductive FragTerm (W : World) : Std.U32 → Prop
+  | under {e} : FragUnder W e → FragTerm W e
+  | app {e f a i j} : W.node e = some (.App f a) → W.node f = some (.Bound i) → W.node a = some (.Bound j) →
+      FragTerm W e
+
+/-- **The fragment's evaluated occurrences**: closure bodies and λ domains. -/
+def FragOcc (W : World) (e : Std.U32) : Prop := FragTerm W e ∨ FragDom W e
+
+theorem FragUnder.lam_body {W : World} {e d b} (h : FragUnder W e) (hn : W.node e = some (.Lam d b)) :
+    FragUnder W b := by
+  cases h with
+  | bound h' => rw [hn] at h'; cases h'
+  | lam h' _ hb => rw [hn] at h'; cases h'; exact hb
+
+theorem FragUnder.lam_dom {W : World} {e d b} (h : FragUnder W e) (hn : W.node e = some (.Lam d b)) :
+    FragDom W d := by
+  cases h with
+  | bound h' => rw [hn] at h'; cases h'
+  | lam h' hd _ => rw [hn] at h'; cases h'; exact hd
+
+theorem FragTerm.lam_body {W : World} {e d b} (h : FragTerm W e) (hn : W.node e = some (.Lam d b)) :
+    FragUnder W b := by
+  cases h with
+  | under h => exact h.lam_body hn
+  | app h' => rw [hn] at h'; cases h'
+
+theorem FragTerm.lam_dom {W : World} {e d b} (h : FragTerm W e) (hn : W.node e = some (.Lam d b)) :
+    FragDom W d := by
+  cases h with
+  | under h => exact h.lam_dom hn
+  | app h' => rw [hn] at h'; cases h'
 
 /-- **Provenance links recorded in a ghost trace**, with their roots. -/
 inductive ProvT (W : World) (tr : Trace) (Δ : Ctx) (arg : Nat → CVal → Option CVal) (M : Nat) :
@@ -122,7 +186,8 @@ inductive ProvT (W : World) (tr : Trace) (Δ : Ctx) (arg : Nat → CVal → Opti
   | binder {k A k' A' D D' S Sc Sc'} : arg k A = some (.rigidVar k' A') → BinderConvT W tr Δ A D Sc →
       ProvT W tr Δ arg M D D' S → BinderConvT W tr Δ A' D' Sc' →
       ProvT W tr Δ arg M (.rigidVar k A) (.rigidVar k' A') (S ∪ Sc ∪ Sc')
-  | sameOcc {σ σ' : CEnv} {e c c' ps sc ps' sc' n n' S} {Sf : Nat → Finset Nat} : σ.subst = σ'.subst →
+  | sameOcc {σ σ' : CEnv} {e c c' ps sc ps' sc' n n' S} {Sf : Nat → Finset Nat} : FragOcc W e →
+      σ.subst = σ'.subst →
       (∀ i, Mentions W e i → ((σ.cell i).isSome ↔ (σ'.cell i).isSome)) →
       (∀ i c₀ c₀', Mentions W e i → σ.cell i = some c₀ → σ'.cell i = some c₀' →
         ProvT W tr Δ arg M c₀ c₀' (Sf i)) → (∀ i, Mentions W e i → Sf i ⊆ S) →
@@ -165,7 +230,7 @@ theorem CellsLinkedT.variantR {Δ arg K m} {σ σ' σ'' : CEnv} {S : Finset Nat}
 /-- **A recorded same-occurrence link from linked environments**: the two
 evaluations' nodes and the cells' roots. -/
 theorem ProvT.sameOcc_of_links {Δ arg K} {σ σ' : CEnv} {e c c' ps sc ps' sc' n n' S}
-    (hl : CellsLinkedT W tr Δ arg K (Mentions W e) σ σ' S)
+    (hfo : FragOcc W e) (hl : CellsLinkedT W tr Δ arg K (Mentions W e) σ σ' S)
     (he : DerivesT W tr (Δ.rescope ps sc) (.eval σ e c) n)
     (he' : DerivesT W tr (Δ.rescope ps' sc') (.eval σ' e c') n') :
     ProvT W tr Δ arg K c c' (insert n (insert n' S)) := by
@@ -184,7 +249,7 @@ theorem ProvT.sameOcc_of_links {Δ arg K} {σ σ' : CEnv} {e c c' ps sc ps' sc' 
       · obtain ⟨S₀, hS, hp⟩ := hl.2.2 i c₀ c₀' hm hc hc'
         exact ⟨S₀, hS, fun a a' _ ha ha' => by
           rw [hc] at ha; rw [hc'] at ha'; cases ha; cases ha'; exact hp⟩
-  exact .sameOcc (Sf := Sf) hl.1 hl.2.1 (fun i c₀ c₀' hm h₀ h₀' => (hP i (hex i hm)).2 c₀ c₀' hm h₀ h₀')
+  exact .sameOcc (Sf := Sf) hfo hl.1 hl.2.1 (fun i c₀ c₀' hm h₀ h₀' => (hP i (hex i hm)).2 c₀ c₀' hm h₀ h₀')
     (fun i hm => (hP i (hex i hm)).1) he he'
 
 /-- **Designations below a level**: designated variables, their types and
@@ -209,7 +274,7 @@ theorem ProvT.extend {Δ arg M K k₀ D₀ a₀} (harg : ArgBelow arg K) (hMK : 
   | binder ha hc _ hc' ih =>
     have hne := (harg _ _ _ ha).1
     exact .binder (by rw [desigSet_other (by omega)]; exact ha) hc ih hc'
-  | sameOcc hs hcells _ hSf he he' ih => exact .sameOcc hs hcells ih hSf he he'
+  | sameOcc hfo hs hcells _ hSf he he' ih => exact .sameOcc hfo hs hcells ih hSf he he'
 
 /-- Linked environments stay linked under a designation from the designation
 bound on. -/
