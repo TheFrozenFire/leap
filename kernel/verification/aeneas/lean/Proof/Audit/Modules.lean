@@ -797,6 +797,7 @@ import Proof.Nbe.Fresh
 import Proof.Nbe.FreshCaptureBE
 import Proof.Nbe.FreshPrefix
 import Proof.Nbe.FrozenJudgments
+import Proof.Nbe.FrozenRetraction
 import Proof.Nbe.FrozenStatic
 import Proof.Nbe.FrozenTerms
 import Proof.Nbe.FrozenValues

@@ -187,6 +187,19 @@ theorem natPred_frozen {W : World} {v p : CVal} (value : v.Frozen W) (pred : nat
     · cases pred
   · cases pred
 
+/-- Frozen neutral application preserves every stored argument. -/
+theorem CVal.Frozen.neutral_app {W h es a} (fn : (CVal.neutral h es).Frozen W) (arg : a.Frozen W) :
+    (CVal.neutral h (es ++ [.app a])).Frozen W := fn.snocApp arg
+
+/-- A projection appends no captured values to a frozen neutral. -/
+theorem CVal.Frozen.neutral_proj {W h es n i} (fn : (CVal.neutral h es).Frozen W) :
+    (CVal.neutral h (es ++ [.proj n i])).Frozen W := fn.snocProj
+
+/-- The predecessor of a frozen natural value is frozen in the baseline. -/
+theorem WorldExtends.pred_frozen {W W' : World} (growth : WorldExtends W W') {v p}
+    (value : v.Frozen W) (pred : natPred W' v = some p) : p.Frozen W :=
+  natPred_frozen value (by simpa only [growth.natPred_eq] using pred)
+
 theorem frozen_app_inputs {W : World} {σ : CEnv} {e f a}
     (inputs : FrozenTerm W e ∧ σ.FrozenOn W e) (node : W.node e = some (.App f a)) :
     (FrozenTerm W f ∧ σ.FrozenOn W f) ∧ (FrozenTerm W a ∧ σ.FrozenOn W a) :=
@@ -219,5 +232,19 @@ theorem frozen_proj_inputs {W : World} {σ : CEnv} {e n i a}
     (inputs : FrozenTerm W e ∧ σ.FrozenOn W e) (node : W.node e = some (.Proj n i a)) :
     FrozenTerm W a ∧ σ.FrozenOn W a :=
   ⟨inputs.1.child node (by simp [nodeChildren]), inputs.2.sub (fun _ h => .proj node h)⟩
+
+/-- An installed definition's unfolding body belongs to its recorded baseline syntax. -/
+theorem StructuralWorldMatches.frozen_definition {W names engine info value hints n}
+    (matching : StructuralWorldMatches W names engine) (stored : W.SyntaxStored)
+    (kind : info.kind = .Definition value hints) (declared : W.decl n = some info) : FrozenTerm W value :=
+  (matching.frozen_declaration stored declared).2.1 value hints kind
+
+/-- A recursor's selected computation rule belongs to its recorded baseline syntax. -/
+theorem StructuralWorldMatches.frozen_recursor_rule {W names engine info np ni nm minors rules k parent n rule ctor}
+    (matching : StructuralWorldMatches W names engine) (stored : W.SyntaxStored)
+    (kind : info.kind = .Recursor np ni nm minors rules k parent) (declared : W.decl n = some info)
+    (selected : rules.val.find? (·.ctor = ctor) = some rule) : FrozenTerm W rule.rhs :=
+  (matching.frozen_declaration stored declared).2.2 np ni nm minors rules k parent kind rule
+    (List.mem_of_find?_eq_some selected)
 
 end Kernel.Proof.Nbe

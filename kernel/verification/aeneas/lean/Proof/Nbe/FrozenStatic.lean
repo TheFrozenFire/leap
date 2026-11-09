@@ -83,18 +83,18 @@ theorem piUses_source (closed : W.Closed) {P} (h : PiUses W' P) (frozen : P.Froz
 end WorldExtends
 
 /-- Natural constructor expansions contain only frozen values. -/
-theorem NatCtor.frozen {W k c} (h : NatCtor W k c) : c.Frozen W := by
+theorem NatCtor.frozen_in {W k c} (h : NatCtor W k c) (target : World) : c.Frozen target := by
   cases k with
-  | zero => obtain ⟨z, _, named⟩ := h; exact named.frozen
+  | zero => obtain ⟨z, _, cl, _, rfl⟩ := h; exact CVal.frozen_const _ _ _ _
   | succ k =>
     obtain ⟨s, cl, _, _, rfl⟩ := h
     exact .neutral .const (by intro a mem; simp only [List.mem_singleton, CElim.app.injEq] at mem; subst a; exact .nat)
 
 /-- Native arithmetic results contain only literals or known constant values. -/
-theorem NativeResult.frozen {W op a b r} (h : NativeResult W op a b r) : r.Frozen W := by
+theorem NativeResult.frozen_in {W op a b r} (h : NativeResult W op a b r) (target : World) : r.Frozen target := by
   cases op <;> simp only [NativeResult] at h
   all_goals first
-  | solve | obtain ⟨k, _, named⟩ := h; exact named.frozen
+  | solve | obtain ⟨k, _, cl, _, rfl⟩ := h; exact CVal.frozen_const _ _ _ _
   | solve | obtain ⟨_, rfl⟩ := h; exact .nat
   | solve | rcases h with ⟨_, rfl⟩ | ⟨_, _, rfl⟩ <;> exact .nat
 
