@@ -917,6 +917,7 @@ import Proof.Nbe.KeyEnvPrefixBE
 import Proof.Nbe.KeyEnvironmentBE
 import Proof.Nbe.KeyEnvironmentCacheBE
 import Proof.Nbe.KeyEnvironmentPrimitiveBE
+import Proof.Nbe.KeyEnvironmentSupportBE
 import Proof.Nbe.LamArgsFootprintBE
 import Proof.Nbe.LamArgsLoopFootprintBE
 import Proof.Nbe.LambdaClosure
@@ -1404,8 +1405,13 @@ import Proof.Spec.CleanDerivation
 import Proof.Spec.CleanModel
 import Proof.Spec.CleanModelInterface
 import Proof.Spec.DependencySyntax
+import Proof.Spec.ExecutionAgreement
+import Proof.Spec.ExecutionClosures
+import Proof.Spec.ExecutionLeaves
+import Proof.Spec.ExecutionSupport
 import Proof.Spec.FixedSupport
 import Proof.Spec.History
+import Proof.Spec.HistoryExecutionSupport
 import Proof.Spec.HistoryModel
 import Proof.Spec.HistoryModelProperties
 import Proof.Spec.HistorySupport
