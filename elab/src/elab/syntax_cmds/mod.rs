@@ -6,7 +6,10 @@
 pub mod check;
 pub mod cmd;
 pub mod descr;
+pub mod elab_host;
 pub mod notation;
+pub mod quot;
+pub mod rules;
 
 use crate::env::{Const, Store};
 use crate::expr::{E, Expr};
@@ -29,8 +32,26 @@ pub trait Host {
     fn module(&self) -> Name;
     /// The parser state in force.
     fn parser_scope(&self) -> &Scope;
-    /// `ResolveName.resolveGlobalName`: the constants a name may refer to in the current scope.
-    fn resolve_global(&mut self, id: Name) -> Vec<Name>;
+    /// `resolveGlobalName`: the constants a name may refer to in the current scope, with the fields after them.
+    fn resolve_global(&mut self, id: Name) -> Vec<(Name, Vec<String>)>;
+    /// `resolveNamespaceCore (allowEmpty := true)`: the namespaces a name may refer to.
+    fn resolve_namespace(&mut self, id: Name) -> Vec<Name>;
+    /// Whether `id` is a section variable (in the term elaborator's `sectionVars`).
+    fn is_section_var(&self, id: Name) -> bool;
+    /// The file's text, for identifiers' source text.
+    fn source(&self) -> &str;
+    /// A fresh hygienic name for a variable an expansion binds.
+    fn fresh_name(&mut self, base: &str) -> Name;
+    /// The hygienic name of the variables a quotation's expansion binds (`info`, `scp`, `quotCtx`).
+    fn quot_var(&mut self, base: &str) -> Name;
+    /// Whether `n` is a syntax node kind (`isValidSyntaxNodeKind`).
+    fn is_node_kind(&self, n: Name) -> bool;
+    /// `value` elaborated against the constant `ty` as a definition's value is, metavariables instantiated: the
+    /// type, the value and the regular hints Lean gives the definition. They are the elaboration's terms, which
+    /// the next elaboration discards unless persisted.
+    fn elab_value(&mut self, value: &crate::syntax::Syntax, ty: Name) -> R<(Expr, Expr, crate::env::Hints)>;
+    /// The regular hints Lean gives a definition whose value is `value` (one more than `getMaxHeight`).
+    fn regular_hints(&self, value: Expr) -> crate::env::Hints;
     /// Lean's `expandMacro?`: the expansion of `stx` by the macros of its kind, `None` without any.
     fn expand_macro(&mut self, stx: &Stx) -> Option<R<Stx>>;
     /// `getParserAliasInfo`, `None` for a name that is no alias.
@@ -48,9 +69,24 @@ pub struct Out {
     pub attrs: Vec<(Name, Stx)>,
     /// What stock's command adds that this one does not produce yet: the command is then not done.
     pub missing: Vec<String>,
+    /// The macros the command declares, `@[macro kind] decl`, with how they are in force.
+    pub macros: Vec<(Name, Name, Kind)>,
 }
 
 impl Out {
+    /// A constant the command makes, its terms persisted at once: the elaboration of a later part of the command
+    /// discards the terms it did not persist.
+    pub fn add_const<H: Host>(&mut self, h: &mut H, c: Const) {
+        let st = h.st();
+        let mut persist = |e: Expr| st.persist(e).expect("the persistent segment is full");
+        let ty = persist(c.ty);
+        let kind = match c.kind {
+            crate::env::Kind::Def { value, hints } => crate::env::Kind::Def { value: persist(value), hints },
+            _ => unreachable!("the syntax commands make definitions"),
+        };
+        self.consts.push(Const { ty, kind, ..c });
+    }
+
     /// The doc comment and `@[...]` attributes a command's declaration `decl` gets (none when missing).
     pub fn decorate<H: Host>(&mut self, h: &H, decl: Name, doc: &Stx, attrs: &Stx) {
         if !is_none(h, doc) {
@@ -74,6 +110,7 @@ pub fn command<H: Host>(h: &mut H, stx: &Stx) -> Option<R<Out>> {
         "Lean.Parser.Command.notation" => notation::notation(h, stx, &mut out),
         "Lean.Parser.Command.mixfix" => notation::mixfix(h, stx, &mut out),
         "Lean.Parser.Command.macro" => notation::macro_cmd(h, stx, &mut out),
+        "Lean.Parser.Command.macro_rules" => rules::macro_rules(h, stx, &mut out),
         _ => return None,
     };
     Some(r.map(|()| out))
@@ -145,6 +182,42 @@ impl<H: Host> Mk<'_, H> {
 }
 
 /// The parts of a syntax tree the commands read.
+/// Lean's `Name.toString`: components escaped with `«»` where they are no identifiers, except in names with
+/// macro scopes, inaccessible names and the delaborator's pseudo-syntax.
+pub fn name_to_string(names: &crate::name::Names, n: Name) -> String {
+    use crate::parse::chars::{is_id_first, is_id_rest};
+    let parts = names.parts(n);
+    if parts.is_empty() {
+        return "[anonymous]".into();
+    }
+    let strs: Vec<String> = parts
+        .iter()
+        .map(|p| match p {
+            Part::Str(s) => names.sym_str(*s).to_string(),
+            Part::Num(k) => k.to_string(),
+        })
+        .collect();
+    let inaccessible = parts.iter().rev().find_map(|p| match p {
+        Part::Str(s) => Some(names.sym_str(*s)),
+        Part::Num(_) => None,
+    });
+    let inaccessible = inaccessible.is_some_and(|s| s.contains('✝') || s == "_inaccessible");
+    let pseudo = strs.len() == 1 && strs[0] == "_" || matches!(parts[0], Part::Str(_)) && (strs[0].starts_with('#') || strs[0].starts_with('?'));
+    let escape = !inaccessible && !names.has_macro_scopes(n) && !pseudo;
+    parts
+        .iter()
+        .zip(strs)
+        .map(|(p, s)| match p {
+            Part::Str(_) if escape => {
+                let mut cs = s.chars();
+                if cs.next().is_some_and(is_id_first) && cs.all(is_id_rest) || s.contains('»') { s } else { format!("«{s}»") }
+            }
+            _ => s,
+        })
+        .collect::<Vec<_>>()
+        .join(".")
+}
+
 pub fn kind_is<H: Host>(h: &H, stx: &Stx, k: &str) -> bool {
     stx.node_kind().is_some_and(|n| h.st_ref().names.display(n) == k)
 }
