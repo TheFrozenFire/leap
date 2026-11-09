@@ -57,4 +57,11 @@ theorem UniverseTemplateSupport.constant_under_root {W parameters term}
   obtain ⟨selected, included, equality⟩ := substOf_parameter_level parameters levels arity parameter member
   exact (equality left).trans ((arguments selected included left right).trans (equality right).symm)
 
+/-- Constant declaration arguments establish closure support under the actual root substitution. -/
+theorem UniverseTemplateSupport.under_root {W parameters term}
+    (supported : UniverseTemplateSupport W parameters term) (levels : List Lvl)
+    (arity : parameters.length = levels.length) (arguments : ∀ level ∈ levels, level.Constant) :
+    UniverseUnder W (CEnv.root parameters levels) term :=
+  fun _ leaf => supported.constant_under_root levels arity arguments leaf
+
 end Kernel.Proof.Nbe
