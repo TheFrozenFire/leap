@@ -354,7 +354,8 @@ theorem eff_index2_assign {ρ α : Type} [Prim α] {sl : Slot ν} (hsl : sl ∈ 
     {ei ej e : Expr} {fi fj : σ → Option Int} {fv : σ → Option α} (hi : SimPure Δ scs ei fi)
     (hj : SimPure Δ scs ej fj) (he : SimPure Δ scs e fv) (set : σ → Array (Array α) → σ)
     (hval : ∀ s a, Vars.val (set s a) sl.var = .nest (Nest.of a))
-    (hother : ∀ s a y, y ≠ sl.var → Vars.val (set s a) y = Vars.val s y) :
+    (hother : ∀ s a y, y ≠ sl.var → Vars.val (set s a) y = Vars.val s y)
+    (hni : ∀ (s : σ) y fs, Vars.val s y ≠ .inst fs) :
     SimEff (ρ := ρ) Δ scs (.assign none (.index (.index (.ident (VarNames.name sl.var)) ei) ej) e)
       (SM.step fun s => (fi s).bind fun i => (fj s).bind fun j => (fv s).bind fun v =>
         (upd2 (get s) i j v).map (set s)) := by
@@ -424,7 +425,7 @@ theorem eff_index2_assign {ρ α : Type} [Prim α] {sl : Slot ν} (hsl : sl ∈ 
     simp only [SVal.inner, Nest.of, Nested.innerAt, DenseArray.elemsAt hdL]
     exact Nested.flatMap_rows st' refs _ (by simp; omega)
   have hr' := hr.writeInner ⟨sl, hsl, rfl, hinit⟩ hwr hobj hm hwf (s' := set s ((get s).set! i.toNat row'))
-    (by rw [hval]; rfl) (by rw [hval]; exact hholds) hin' (by rw [hval]; trivial) (hother s _)
+    (by rw [hval]; rfl) (by rw [hval]; exact hholds) hin' (by rw [hval]; trivial) (hother s _) hni
   have hkey' : propertyKeyP (Enc.enc (Number.ofInt j) : Value) = some (.ofNat j.toNat) := by
     simp [Enc.enc, propertyKeyP, hkey, Number.toJSString_ofNat (show j.toNat < 2^52 by omega)]; rfl
   have hiKey : Number.ofInt i = Number.ofNat i.toNat := by rw [Number.ofNat_eq_ofInt, Int.toNat_of_nonneg hin.1]
