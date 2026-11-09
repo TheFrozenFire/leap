@@ -62,6 +62,10 @@ impl<C: Core> Elab<C> {
         if self.scope_command(&c)? {
             return Ok(());
         }
+        // Lean's `addMainModuleDoc`: the docstring extension only, which the build's records do not carry.
+        if c.kind() == self.k.module_doc {
+            return Ok(());
+        }
         err(format!("command not supported: {}", self.m.st_ref().names.display(c.kind())))
     }
 
