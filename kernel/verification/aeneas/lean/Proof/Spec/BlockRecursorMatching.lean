@@ -346,4 +346,192 @@ theorem recursorTower_constructorRead (shape : r.Shape) {acval : Name → (Name 
     exact model.ctor c hc j cA hcA ψ ρ (xs.take r.nP) fs hparams hfields
 end Tower
 
+/-! ## The induction hypotheses -/
+
+theorem interp_mkLamsAV_lamTowerA (b : Term) :
+    ∀ (Ds : List Term) (ρ : Nat → V) (acc : List V),
+      interp V ρ (mkLamsAV Ds b) = lamTowerA ρ acc Ds (fun _ σ => interp V σ b)
+  | [], _, _ => rfl
+  | D :: Ds, ρ, acc => by
+    simp only [mkLamsAV, interp_lam, lamTowerA]
+    congr 1
+    funext x
+    exact interp_mkLamsAV_lamTowerA b Ds (cons x ρ) (acc ++ [x])
+
+/-- A re-indexed reading avoiding the positions `P` reads as the original where the re-indexing lands on the original frame off `P`. -/
+theorem interp_remapAV_off {f : Nat → Nat} {P : Nat → Prop} {σR σS : Nat → V}
+    (hag : ∀ m, ¬ P m → σR (f m) = σS m) (ys : List V) {D : Term} (hD : NoBVar (shiftPs ys.length P) D) :
+    interp V (consList ys σR) (remapAV f D ys.length) = interp V (consList ys σS) D := by
+  rw [interp_remapAV]
+  refine interp_congr_noBVar D hD fun i hi => ?_
+  split
+  · rename_i hlt
+    rw [consList_getD_of_lt _ _ _ hlt, consList_getD_of_lt _ _ _ hlt]
+  · rename_i hge
+    obtain ⟨m, rfl⟩ : ∃ m, i = ys.length + m := ⟨i - ys.length, by omega⟩
+    rw [shiftPs_add] at hi
+    rw [Nat.add_sub_cancel_left, Nat.add_comm ys.length (f m), consList_apply_add, hag m hi,
+      Nat.add_comm, consList_apply_add]
+
+/-- **A re-indexed λ-tower is the original tower** when its domains avoid `P`, its re-indexing lands on the original frame off `P`, and its bodies agree at every spine of the domains' length. -/
+theorem lamTowerA_remap {f : Nat → Nat} {P : Nat → Prop} {σR σS : Nat → V}
+    (hag : ∀ m, ¬ P m → σR (f m) = σS m) :
+    ∀ (Ds : List Term) (ys acc : List V) (gR gS : List V → (Nat → V) → V),
+      NoBVarTele (shiftPs ys.length P) Ds →
+      (∀ zs : List V, zs.length = Ds.length →
+        gR (acc ++ zs) (consList (ys ++ zs) σR) = gS (acc ++ zs) (consList (ys ++ zs) σS)) →
+      lamTowerA (consList ys σR) acc (Ds.mapIdx fun l D => remapAV f D (ys.length + l)) gR
+        = lamTowerA (consList ys σS) acc Ds gS
+  | [], ys, acc, gR, gS, _, hg => by
+    simpa [lamTowerA] using hg [] rfl
+  | D :: Ds, ys, acc, gR, gS, ⟨hD, hDs⟩, hg => by
+    simp only [List.mapIdx_cons, lamTowerA, Nat.add_zero]
+    rw [interp_remapAV_off hag ys hD]
+    congr 1
+    funext x
+    have ih := lamTowerA_remap hag Ds (ys ++ [x]) (acc ++ [x]) gR gS
+      (by simpa [shiftPs] using hDs)
+      (fun zs hzs => by
+        simpa using hg (x :: zs) (by simp [hzs]))
+    simp only [List.length_append, List.length_singleton, consList_append, consList_cons,
+      consList_nil] at ih
+    rw [← ih]
+    simp only [Nat.add_assoc, Nat.add_comm 1]
+
+/-- The rule frame reads the hole layout's earlier fields, parameters and base off the holes. -/
+theorem holeToRule_frame {r : BlockReading} {ψ : Name → Nat} {ρ : Nat → V} {a : Nat → V}
+    {xs fs : List V} {rf : RecursiveField}
+    (hnP : r.nP ≤ xs.length) (hpos : rf.pos ≤ fs.length) :
+    ∀ m, ¬ (rf.pos ≤ m ∧ m < rf.pos + r.names.length) →
+      consList (xs ++ fs) (chainFrame r.names.length a ρ)
+          (holeToRule r.nP xs.length r.names.length r.names.length fs.length rf.pos m)
+        = r.callFrame ψ (consList (xs.take r.nP) ρ) fs rf m := by
+  intro m hm
+  have htl : (fs.take rf.pos).length = rf.pos := by simp; omega
+  have hxl : (xs.take r.nP).length = r.nP := by simp; omega
+  unfold holeToRule BlockReading.callFrame
+  split
+  · rename_i h1
+    rw [consList_append, consList_getD_of_lt _ _ _ (by omega), consList_getD_of_lt _ _ _ (by omega), htl,
+      List.getD_eq_getElem?_getD, List.getD_eq_getElem?_getD, List.getElem?_take, ite_eq_left (by omega)]
+    congr 2
+    omega
+  · rename_i h1
+    split
+    · exact absurd ⟨by omega, by omega⟩ hm
+    · rename_i h2
+      obtain ⟨q, rfl⟩ : ∃ q, m = q + (r.names.length + rf.pos) := ⟨m - r.names.length - rf.pos, by omega⟩
+      have hframe : consList (fs.take rf.pos) ((r.data (V := V)).toLfp.frame ψ (consList (xs.take r.nP) ρ)
+          ((r.data (V := V)).toLfp.carrier ψ (consList (xs.take r.nP) ρ))) (q + (r.names.length + rf.pos))
+          = consList (xs.take r.nP) ρ q := by
+        rw [show q + (r.names.length + rf.pos) = (q + (r.data (V := V)).toLfp.k) + (fs.take rf.pos).length by
+          rw [htl]; show _ = q + r.names.length + rf.pos; omega, consList_apply_add, Model.LfpDatum.frame_param]
+      rw [hframe]
+      split
+      · rename_i h3
+        rw [consList_append, show fs.length + xs.length - r.nP + (q + (r.names.length + rf.pos) - rf.pos -
+            r.names.length) = (xs.length - r.nP + q) + fs.length by omega, consList_apply_add,
+          consList_getD_of_lt _ _ _ (by omega), consList_getD_of_lt _ _ _ (by omega), hxl,
+          List.getD_eq_getElem?_getD, List.getD_eq_getElem?_getD, List.getElem?_take, ite_eq_left (by omega)]
+        congr 2
+        omega
+      · rename_i h3
+        obtain ⟨u, rfl⟩ : ∃ u, q = u + r.nP := ⟨q - r.nP, by omega⟩
+        rw [show fs.length + xs.length + r.names.length + (u + r.nP + (r.names.length + rf.pos) - rf.pos -
+            r.names.length - r.nP) = (u + ((List.range r.names.length).map a).length) + (xs ++ fs).length by
+            rw [List.length_map, List.length_range, List.length_append]; omega,
+          consList_apply_add, chainFrame_eq, consList_apply_add]
+        conv_rhs => rw [show u + r.nP = u + (xs.take r.nP).length by rw [hxl]]
+        rw [consList_apply_add]
+
+/-- **The induction hypotheses**: each recursive field's hypothesis term reads as its induction hypothesis at any recursor tuple. -/
+theorem recursorTower_hypothesesRead {r : BlockReading} {pre : (Name → Nat) → List Term}
+    {minor : Nat → Nat → Nat} {level : (Name → Nat) → Nat} {suffix : Nat → (Name → Nat) → List Term}
+    {conclusion : Nat → (Name → Nat) → Term}
+    {minorBound : ∀ c, c < r.names.length → ∀ j, j < (r.ctors c).length → ∀ ψ,
+      r.nP + r.names.length + minor c j < (pre ψ).length}
+    (shape : r.Shape) (positive : r.PositiveShape) (ψ : Name → Nat) (ρ : Nat → V) (a : Nat → V) {c : Nat}
+    (hc : c < r.names.length) {j : Nat} (hj : j < (r.ctors c).length) (xs fs : List V)
+    (hp : SpineFit ρ (pre ψ) xs) (hf : SpineFit (consList (xs.take r.nP) ρ) (r.fields c j ψ) fs) :
+    ((r.recursorTower (V := V) pre minor level suffix conclusion minorBound).hypotheses c j ψ).map
+        (interp V (consList (xs ++ fs) (chainFrame r.names.length a ρ)))
+      = ((r.recursorTower (V := V) pre minor level suffix conclusion minorBound).recursive c j ψ).map
+          (r.ihAt ψ ρ a xs fs) := by
+  have hxl := hp.length_eq
+  have hfl := hf.length_eq
+  have hnP : r.nP ≤ xs.length := by have := minorBound c hc j hj ψ; omega
+  show ((r.recursiveOf ψ c j).map (hypothesisTerm r.nP (pre ψ).length r.names.length
+    (r.fields c j ψ).length)).map _ = (r.recursiveOf ψ c j).map _
+  rw [List.map_map]
+  refine List.map_congr_left fun rf hrf => ?_
+  obtain ⟨htgt, hfield⟩ := ((r.recursiveOf_spec ψ c j).2 rf).mp hrf
+  have hpos : rf.pos < fs.length := by
+    rw [hfl, ← shape.holeLen c j ψ hj]; exact (List.getElem?_eq_some_iff.mp hfield).1
+  obtain ⟨htele, hes, -⟩ := r.positive_holeField positive hc hj htgt hfield
+  have hag : ∀ m, ¬ (rf.pos ≤ m ∧ m < rf.pos + r.names.length) →
+      consList (xs ++ fs) (chainFrame r.names.length a ρ)
+          (holeToRule r.nP (pre ψ).length r.names.length r.names.length (r.fields c j ψ).length rf.pos m)
+        = r.callFrame ψ (consList (xs.take r.nP) ρ) fs rf m := by
+    rw [← hxl, ← hfl]
+    exact holeToRule_frame hnP (Nat.le_of_lt hpos)
+  simp only [Function.comp, hypothesisTerm, BlockReading.ihAt]
+  rw [interp_mkLamsAV_lamTowerA _ _ _ []]
+  have htower := lamTowerA_remap hag rf.args [] []
+    (fun _ σ => interp V σ (Term.mkAppN (.bvar (rf.args.length + (r.fields c j ψ).length + (pre ψ).length +
+      (r.names.length - 1 - rf.target)))
+      (prefVarsAV (pre ψ).length ((r.fields c j ψ).length + rf.args.length) ++
+        rf.indices.map (fun E => remapAV (holeToRule r.nP (pre ψ).length r.names.length r.names.length
+          (r.fields c j ψ).length rf.pos) E rf.args.length) ++
+        [Term.mkAppN (.bvar (rf.args.length + (r.fields c j ψ).length - 1 - rf.pos)) (prefVarsAV rf.args.length 0)])))
+    (fun args σ => (xs ++ rf.indices.map (interp V σ) ++ [args.foldl app (fs.getD rf.pos pt)]).foldl app
+      (a rf.target))
+    (by simpa [shiftPs] using htele) ?_
+  · simp only [List.length_nil, Nat.zero_add, consList_nil] at htower
+    exact htower
+  · intro zs hzs
+    simp only [List.nil_append]
+    rw [interp_mkAppN, foldl_app_map, List.map_append, List.map_append, List.map_cons, List.map_nil]
+    -- the target recursor
+    have hhead : interp V (consList zs (consList (xs ++ fs) (chainFrame r.names.length a ρ)))
+        (.bvar (rf.args.length + (r.fields c j ψ).length + (pre ψ).length + (r.names.length - 1 - rf.target)))
+        = a rf.target := by
+      rw [interp_bvar, show rf.args.length + (r.fields c j ψ).length + (pre ψ).length +
+          (r.names.length - 1 - rf.target) = ((r.names.length - 1 - rf.target) + (xs ++ fs).length) + zs.length by
+          simp; omega, consList_apply_add, consList_apply_add, chainFrame_apply htgt]
+    -- the prefix
+    have hpre : (prefVarsAV (pre ψ).length ((r.fields c j ψ).length + rf.args.length)).map
+        (interp V (consList zs (consList (xs ++ fs) (chainFrame r.names.length a ρ)))) = xs := by
+      have := interp_prefVarsAV (V := V) (xs := xs) (bs := fs ++ zs)
+        (ρ := chainFrame r.names.length a ρ) hxl
+      rw [← List.append_assoc, consList_append] at this
+      simpa [hfl, hzs] using this
+    -- the indices
+    have hidx : (rf.indices.map fun E => remapAV (holeToRule r.nP (pre ψ).length r.names.length
+          r.names.length (r.fields c j ψ).length rf.pos) E rf.args.length).map
+        (interp V (consList zs (consList (xs ++ fs) (chainFrame r.names.length a ρ))))
+        = rf.indices.map (interp V (consList zs (r.callFrame ψ (consList (xs.take r.nP) ρ) fs rf))) := by
+      rw [List.map_map]
+      refine List.map_congr_left fun E hE => ?_
+      have h := interp_remapAV_off (f := holeToRule r.nP (pre ψ).length r.names.length r.names.length
+        (r.fields c j ψ).length rf.pos) hag zs (D := E)
+        (by rw [hzs]; exact hes E hE)
+      rw [← hzs]
+      exact h
+    -- the field applied to the arguments
+    have hfield' : interp V (consList zs (consList (xs ++ fs) (chainFrame r.names.length a ρ)))
+        (Term.mkAppN (.bvar (rf.args.length + (r.fields c j ψ).length - 1 - rf.pos)) (prefVarsAV rf.args.length 0))
+        = zs.foldl app (fs.getD rf.pos pt) := by
+      rw [interp_mkAppN, foldl_app_map]
+      have hzs' : (prefVarsAV rf.args.length 0).map
+          (interp V (consList zs (consList (xs ++ fs) (chainFrame r.names.length a ρ)))) = zs := by
+        have := interp_prefVarsAV (V := V) (xs := zs) (bs := [])
+          (ρ := consList (xs ++ fs) (chainFrame r.names.length a ρ)) hzs
+        simpa using this
+      rw [hzs', interp_bvar, show rf.args.length + (r.fields c j ψ).length - 1 - rf.pos
+          = ((r.fields c j ψ).length - 1 - rf.pos) + zs.length by omega, consList_apply_add, consList_append,
+        consList_getD_of_lt _ _ _ (by omega), hfl]
+      congr 2
+      omega
+    rw [hhead, hpre, hidx, hfield']
+
 end Kernel.Proof.ModelConstruction
