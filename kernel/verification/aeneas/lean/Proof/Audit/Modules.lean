@@ -1140,6 +1140,7 @@ import Proof.Nbe.TermStore
 import Proof.Nbe.TransportObstruction
 import Proof.Nbe.TypeDescriptorFootprintBT
 import Proof.Nbe.TypeLevelFootprintBT
+import Proof.Nbe.TypedOrientation
 import Proof.Nbe.TypingBodies
 import Proof.Nbe.TypingCacheBT
 import Proof.Nbe.TypingCheckedBT
