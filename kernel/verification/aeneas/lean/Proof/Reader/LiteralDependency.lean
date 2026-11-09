@@ -1,4 +1,5 @@
 import Proof.Spec.History
+import Proof.Reader.DeclarationCapture
 
 open Aeneas Aeneas.Std Result
 
@@ -100,3 +101,44 @@ theorem HistoryInstalled.string_literal_a_natSucc {history : DeclHistory} {final
 
 end
 end Kernel.Proof.Spec
+
+namespace Kernel.Proof.Reader
+
+open Spec Proof.Fixpoint
+
+noncomputable section
+
+set_option maxRecDepth 20000
+set_option maxHeartbeats 3000000
+
+/-- The exact support displays checked by the generated string-node branch, including its character-code numerals. -/
+def stringDependencyNames : Slice Str :=
+  Slice.from [toStr "String", toStr "String.ofList", toStr "Char", toStr "Char.ofNat",
+    toStr "List.nil", toStr "List.cons", toStr "Nat", toStr "Nat.zero", toStr "Nat.succ"]
+    (by simp; scalar_tac)
+
+/-- Visiting a string node in a successful dependency traversal checks its complete generated support list. -/
+theorem string_literal_dependency_check {before after : parse.Input} {todo rest handle text}
+    (popped : alloc.vec.Vec.pop alloc.alloc.Global todo = ok (some handle, rest))
+    (stored : (arenaData before.t.scope.nodes)[handle.val]? = some (.Str text))
+    (called : parse.Input.check_dependencies_loop todo before = ok (.inl after)) :
+    parse.Input.literal_dependencies before stringDependencyNames = ok (.Ok ()) := by
+  rw [parse.Input.check_dependencies_loop] at called
+  rw [popped, bind_ok] at called
+  simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, lift, bind_ok] at called
+  obtain ⟨node, looked, called⟩ := bind_eq_ok called
+  have found := Levels.arena_get looked
+  simp only [U32.cast_Usize_val_eq] at found
+  rw [stored] at found
+  cases Option.some.inj found
+  simp only [Array.to_slice, Array.make, Aeneas.Std.bind_assoc] at called
+  obtain ⟨result, checked, called⟩ := bind_eq_ok called
+  change parse.Input.literal_dependencies before stringDependencyNames = ok result at checked
+  cases result with
+  | Ok success => cases success; exact checked
+  | Err error =>
+    repeat' dependency_step called
+    all_goals cases Result.ok_injective called
+
+end
+end Kernel.Proof.Reader

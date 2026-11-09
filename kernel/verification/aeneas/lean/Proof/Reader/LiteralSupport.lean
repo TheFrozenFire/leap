@@ -101,34 +101,29 @@ theorem literal_dependencies_declared {input names}
     SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter, bind_ok] at run
   exact literal_dependencies_loop_declared _ _ run
 
-/-- The displays checked by the generated string-literal dependency branch. -/
-def stringDependencyNames : Slice Str :=
-  Slice.from [toStr "String", toStr "String.ofList", toStr "Char", toStr "Char.ofNat",
-    toStr "List.nil", toStr "List.cons"] (by simp; scalar_tac)
-
-/-- String character-code expansion requires the natural-number literal support declarations. -/
-def StringLiteralDependencies : Prop :=
-  ∀ input, parse.Input.literal_dependencies input stringDependencyNames = ok (.Ok ()) →
-    ∀ text ∈ [toStr "Nat", toStr "Nat.zero", toStr "Nat.succ"], LiteralDeclared input text
-
-/-- A successful string support check retains every direct support declaration and every character-code support declaration. -/
-theorem string_literal_declared (characters : StringLiteralDependencies) {input}
+/-- Successful string support checking retains every wrapper and every character-code support declaration. -/
+theorem string_literal_declared {input}
     (run : parse.Input.literal_dependencies input stringDependencyNames = ok (.Ok ())) :
-    ∀ text ∈ stringDependencyNames.val ++ [toStr "Nat", toStr "Nat.zero", toStr "Nat.succ"],
-      LiteralDeclared input text := by
+    ∀ text ∈ stringDependencyNames.val, LiteralDeclared input text :=
+  literal_dependencies_declared run
+
+/-- String-node support checking includes all three declarations required by its natural character codes. -/
+theorem string_literal_nat_support {input}
+    (run : parse.Input.literal_dependencies input stringDependencyNames = ok (.Ok ())) :
+    ∀ text ∈ [toStr "Nat", toStr "Nat.zero", toStr "Nat.succ"], LiteralDeclared input text := by
   intro text member
-  rcases List.mem_append.mp member with member | member
-  · exact literal_dependencies_declared run text member
-  · exact characters input run text member
+  apply string_literal_declared run text
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at member
+  rcases member with rfl | rfl | rfl <;> simp [stringDependencyNames]
 
 /-- Every name used by an expanded string literal has an installed declaration under its exact structural name. -/
-theorem string_literal_structural (characters : StringLiteralDependencies) {input text nm}
+theorem string_literal_structural {input text nm}
     (coherent : NamesCoherent input.env) (rendered : NamesRendered input.env)
     (run : parse.Input.literal_dependencies input stringDependencyNames = ok (.Ok ()))
     (used : ExprUses (.lit (.strVal text)) nm) :
     ∃ id declaration, env.Environment.get input.env id = ok (.Ok declaration) ∧
       CNameReads input.env id nm := by
-  have support := string_literal_declared characters run
+  have support := string_literal_declared run
   have member := string_literal_dependency used
   simp only [stringLiteralSupport, List.mem_cons, List.not_mem_nil, or_false] at member
   rcases member with rfl | rfl | rfl | rfl | rfl | rfl | rfl
@@ -161,6 +156,17 @@ theorem string_literal_structural (characters : StringLiteralDependencies) {inpu
       (text := toStr "Nat.succ") (display := "Nat.succ")
       (str_of_string_reads (Native.FixedEval.runtime_string_eq _ (by rw [U32.max_eq]; decide))) (by decide) (by decide)
       (support _ (by simp [stringDependencyNames]))
+
+/-- A successful generated string-node visit establishes structural support for its complete constructor expansion. -/
+theorem string_node_dependencies {before after : parse.Input} {todo rest handle bytes text nm}
+    (coherent : NamesCoherent before.env) (rendered : NamesRendered before.env)
+    (popped : alloc.vec.Vec.pop alloc.alloc.Global todo = ok (some handle, rest))
+    (stored : (arenaData before.t.scope.nodes)[handle.val]? = some (.Str bytes))
+    (called : parse.Input.check_dependencies_loop todo before = ok (.inl after))
+    (used : ExprUses (.lit (.strVal text)) nm) :
+    ∃ id declaration, env.Environment.get before.env id = ok (.Ok declaration) ∧
+      CNameReads before.env id nm :=
+  string_literal_structural coherent rendered (string_literal_dependency_check popped stored called) used
 
 end
 
