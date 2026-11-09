@@ -7,6 +7,7 @@ import Proof.Inductive.ConstructorSourcePhases
 import Proof.Inductive.ComputationIssuance
 import Proof.Inductive.ProvisionalUniverseSupport
 import Proof.Nbe.CoreSpec
+import Proof.Inductive.InstallerEntryInitialization
 
 open Aeneas Aeneas.Std Result Kernel.Proof.Spec
 
@@ -45,6 +46,13 @@ structure InstallerTrace (before after : parse.Input) where
   installed : DeclarationAdditions before.env generatedState.env additions
   replaced : PrunedOverrides generatedState.env after.env replacements generated.val
   constructors : Slice inductive.Ctor
+  prepared : parse.Input
+  formers : Slice inductive.Ind
+  recnames : Slice U32
+  preparation : InstallerPreparation before prepared formers recnames
+  generation : ∃ recursive reflexive,
+    inductive.generate_nested prepared formers constructors recnames =
+      ok (.Ok (generated, recursive, reflexive), generatedState)
   constructorPhase : ConstructorSignaturePhase constructors
   constructorEntries : ∀ raw ∈ additions, ∀ parent parameters fields,
     raw.kind = .Constructor parent parameters fields →
@@ -61,7 +69,8 @@ theorem installer_trace {before after value}
     Nonempty (InstallerTrace before after) := by
   obtain ⟨prepared, generatedState, verified, inds, ctors, recnames, supplied, sourceNames,
     generated, recursive, reflexive, used, replacements, generation, verification,
-    validation, selected, overrides, flags, present, baseline⟩ := add_installation accepted
+    validation, selected, overrides, flags, present, baseline, preparation⟩ := add_installation accepted
+  obtain ⟨preparation⟩ := preparation
   obtain ⟨first, names, head, namesRead, additions, checkpoint, ⟨activation⟩⟩ :=
     generate_nested_declarations generation
   obtain ⟨constructorPhase⟩ := generate_nested_constructor_signature_phase generation
@@ -73,7 +82,8 @@ theorem installer_trace {before after value}
   rw [same] at suppliedKinds
   have generatedKinds := generate_nested_recursor_kinds generation
   refine ⟨⟨generatedState, _, replacements, generated,
-    additions.maps baseline.symm rfl, overrides, ctors, constructorPhase,
+    additions.maps baseline.symm rfl, overrides, ctors, prepared, inds, recnames,
+    preparation, ⟨recursive, reflexive, generation⟩, constructorPhase,
     ?_, checkpoint, activation, suppliedKinds, ?_⟩⟩
   · intro raw member parent parameters fields kind
     rcases List.mem_append.mp member with member | member
@@ -343,10 +353,10 @@ final world exports and the evaluator obligation bundle. The checking-source
 issuance premises are separate from final invariant propagation and the three
 remaining evaluator-side obligations. -/
 theorem add_worldMatches_and_core
-    {before after value source target sourceNames names sourceEngine targetEngine G frame}
+    {before after value source target sourceNames names sourceStore sourceParams sourceChecker targetEngine G frame}
     (accepted : inductive.add before value = ok (.Ok (), after))
-    (initialMatching : WorldMatches source sourceNames sourceEngine)
-    (initialSnapshot : sourceEngine.t = before.t ∧ sourceEngine.env = before.env)
+    (initialMatching : WorldMatches source sourceNames sourceChecker.en)
+    (sourceCreated : check.Checker.new before.t before.env sourceStore sourceParams = ok sourceChecker)
     (finalInvariant : Inv target G frame names targetEngine)
     (finalSnapshot : targetEngine.t = after.t ∧ targetEngine.env = after.env)
     (syntaxGrowth : ReadingExtends source.terms target.terms source.environment target.environment)
@@ -360,8 +370,9 @@ theorem add_worldMatches_and_core
     (projectionHead : Needs.CoreProjectionHead names) :
     InstallerConclusion target names targetEngine := by
   obtain ⟨trace⟩ := installer_trace accepted
+  have sourceShape := checker_new_shape sourceCreated
   have matching := trace.worldMatches initialMatching finalInvariant
-    (initialMatching.environment.symm.trans initialSnapshot.2)
+    (initialMatching.environment.symm.trans sourceShape.2.1)
     (finalInvariant.world.environment.symm.trans finalSnapshot.2)
     syntaxGrowth worldGrowth (typeSources trace) (constructorSources trace)
     (fieldLevels trace) (ruleSources trace)

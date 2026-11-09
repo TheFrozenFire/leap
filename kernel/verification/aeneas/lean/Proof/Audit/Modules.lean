@@ -115,6 +115,7 @@ import Proof.Inductive.Install
 import Proof.Inductive.InstalledBlockPackage
 import Proof.Inductive.InstallerAssembly
 import Proof.Inductive.InstallerDeclarationCertificates
+import Proof.Inductive.InstallerEntryInitialization
 import Proof.Inductive.InstallerEntryStorage
 import Proof.Inductive.InstallerReadiness
 import Proof.Inductive.InstallerTermScope
@@ -167,6 +168,7 @@ import Proof.Inductive.RecursorGenerationMetadata
 import Proof.Inductive.RecursorRuleMetadata
 import Proof.Inductive.Replace
 import Proof.Inductive.ReplacementCertificates
+import Proof.Inductive.ReservedNameStorage
 import Proof.Inductive.RestorationClosure
 import Proof.Inductive.RestorationLookup
 import Proof.Inductive.RestorationReading
@@ -1426,6 +1428,7 @@ import Proof.Terms.LocalAssignment
 import Proof.Terms.Mask
 import Proof.Terms.Memo
 import Proof.Terms.Metadata
+import Proof.Terms.NameExtension
 import Proof.Terms.NodeEq
 import Proof.Terms.NodePrefix
 import Proof.Terms.PackedMemo
