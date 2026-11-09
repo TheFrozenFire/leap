@@ -132,7 +132,9 @@ theorem Inv.setRed {W G Δ names} {en : nbe.Engine} {v : nbe.V} {i : Std.Usize} 
     (hred : ∀ r, Memo red = some r → r.val ≠ U32.max - 1 →
       ∃ a b, ReadsVal (Rd.ofEngine names en) v a ∧ ReadsVal (Rd.ofEngine names en) r b ∧
         ScopedBy a.Below b ∧ UsableBy (G.handles.val v) (G.handles.val r) ∧
-        Evidence W G.locals (G.handles.val v) (.step a b)) :
+        Evidence W G.locals (G.handles.val v) (.step a b))
+    (bound : ∀ r, Memo red = some r → r.val ≠ U32.max - 1 →
+      MemoValuePrefix W (Rd.ofEngine names en) v r) :
     Inv W G Δ names { en with s := { en.s with vals := en.s.vals.set i { slot with red := red } } } where
   frame := by
     have hx := StoreExtends.redMemo (Rd.ofEngine names en) i slot hs red
@@ -171,7 +173,7 @@ theorem Inv.setRed {W G Δ names} {en : nbe.Engine} {v : nbe.V} {i : Std.Usize} 
   termStore := h.termStore
   termRoots := h.termRoots.congr rfl (funext fun w => slotVal_setRed (Rd.ofEngine names en) i slot hs red w) rfl rfl
   clearable := { h.clearable with }
-  domainPrefixes := h.domainPrefixes.setSlot hi hs rfl (fun set => h.domainPrefixes v slot (hi ▸ hs) set)
+  memoPrefixes := h.memoPrefixes.setRed hi hs bound
   localFresh := h.localFresh
 
 end Kernel.Proof.Nbe

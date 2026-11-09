@@ -43,14 +43,6 @@ theorem subst_root_prefix_state {self : nbe.Engine} {n levels out}
         cases Result.ok_injective call
         exact ⟨rfl, rfl, rfl⟩
 
-/-- Constant typing creates no term-level locals and returns a type inside every local prefix. -/
-def ConstTypeFootprintContract (W : World) (names : verified_arena.Arena env.NameKey)
-    (f : nbe.Engine → U32 → nbe.List →
-      Result (core.result.Result nbe.V nbe.Failure × nbe.Engine)) : Prop :=
-  ∀ self constant levels out, f self constant levels = ok out → ∀ G Δ us,
-    Inv W G Δ names self → (Rd.ofEngine names self).LvlsReads levels us →
-    ∀ n, StorePrefixInv W (Rd.ofEngine names self) → PrefixPost W names n self out
-
 /-- The constant-type body bounds memo replay by independent origin and fresh evaluation by source syntax. -/
 theorem const_type_footprint_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)

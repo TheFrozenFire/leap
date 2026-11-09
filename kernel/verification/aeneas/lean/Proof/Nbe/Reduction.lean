@@ -1,3 +1,4 @@
+import Proof.Nbe.PrefixContracts
 import Proof.Nbe.Bodies
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
@@ -223,7 +224,8 @@ theorem Inv.setWhnf {W G Δ names} {en : nbe.Engine} {v : nbe.V} {i : Std.Usize}
     (h : Inv W G Δ names en) (ha : ReadsVal (Rd.ofEngine names en) v a)
     (hd : ReadsVal (Rd.ofEngine names en) whnf D) (hsc : ScopedBy a.Below D)
     (hu : UsableBy (G.handles.val v) (G.handles.val whnf))
-    (hev : Evidence W G.locals (G.handles.val v) (.whnf a D)) :
+    (hev : Evidence W G.locals (G.handles.val v) (.whnf a D))
+    (bound : ∀ n, a.LocalPrefix W n → D.LocalPrefix W n) :
     Inv W G Δ names { en with s := { en.s with vals := en.s.vals.set i { slot with whnf := whnf } } } where
   frame := by
     have hx := StoreExtends.whnfMemo (Rd.ofEngine names en) i slot hs whnf
@@ -262,13 +264,14 @@ theorem Inv.setWhnf {W G Δ names} {en : nbe.Engine} {v : nbe.V} {i : Std.Usize}
   termStore := h.termStore
   termRoots := h.termRoots.congr rfl (funext fun w => slotVal_setWhnf (Rd.ofEngine names en) i slot hs whnf w) rfl rfl
   clearable := { h.clearable with }
-  domainPrefixes := h.domainPrefixes.setSlot hi hs rfl (fun set => h.domainPrefixes v slot (hi ▸ hs) set)
+  memoPrefixes := h.memoPrefixes.setWhnf hi hs ⟨a, D, ha, hd, bound⟩
   localFresh := h.localFresh
 
 
 /-- Weak-head reduction returns a derived reduct and records replayable memo evidence. -/
 theorem whnf_body (W : World) (names : verified_arena.Arena env.NameKey)
-    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
+    (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
+    (loopPrefix : WhnfLoopPrefixContract W names (Proof.Core.whnf_loop fs)) :
     Contract.whnf W names (Proof.Core.body fs) := by
   intro self v out h G Δ a hinv ha hb hu
   obtain ⟨x, hx⟩ : ∃ x, Rd.slotVal (Rd.ofEngine names self) v = some x := by
@@ -312,7 +315,11 @@ theorem whnf_body (W : World) (names : verified_arena.Arena env.NameKey)
         (by rw [hcast]; exact hs1) cur
       refine ⟨G1, Δ1, hg, hfg,
         hinv1.setWhnf hcast (by rw [hcast]; exact hs1) (ha.mono hx1) hr hsc
-          (by rw [hgo]; exact hus) (by rw [hgo]; exact hat.evidence trivial), hx1.trans hm,
+          (by rw [hgo]; exact hus) (by rw [hgo]; exact hat.evidence trivial) (by
+            intro n within
+            obtain ⟨b', read, pref⟩ := (loopPrefix self v v nbe.NONE self.env (.inl (en, cur)) hl
+              G Δ a hinv ha hb hu hinv.memoPrefixes n hinv.prefixes within).1.2.2 cur rfl
+            exact Reads.functional read hr ▸ pref), hx1.trans hm,
         fun _ hv => ?_⟩
       cases hv
       exact ⟨b, hr.mono hm, hsc, hus, hat⟩

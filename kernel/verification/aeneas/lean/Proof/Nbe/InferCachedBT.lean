@@ -1,3 +1,4 @@
+import Proof.Nbe.TypingPrefixDefs
 import Proof.Nbe.InferCachedPartsBT
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
@@ -91,6 +92,8 @@ theorem inferCacheGet_specBT {W names} {self check env stamp b out G Δ σ} {e :
 
 /-- Guarded compound inference stores its derivation at the selected stamp. -/
 theorem inferCacheRun_specBT {W names fs} (ih : CoreSpec W names fs)
+    (closurePrefix : InferFootprintContract W names (fun self check env e =>
+      Proof.Core.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFailure.call_once fs (check, env, e) self))
     {self check env e stamp b out G Δ σ}
     (h : inferCacheRunBT fs self check env e stamp b = ok out) (hi : Inv W G Δ names self)
     (he : EnvRep (Rd.ofEngine names self) env σ) (hb : σ.Below Δ.depth) (hu : G.UsableEnv Δ env)
@@ -134,7 +137,18 @@ theorem inferCacheRun_specBT {W names fs} (ih : CoreSpec W names fs)
           (check = true → stamp = en1.scope ∨ stamp = nbe.ANY_SCOPE ∧ InferScopeFreeBT W e) := by
         simpa only [hscope] using hst
       have hev := inferEvidence_atOriginBT hi1 hst1 (henv.symm ▸ hat)
-      have hi2 := hi1.insertInferBT he1 ht hsc (by change UsableBy _ _; simpa only [henv] using hot) hev hp htab
+      have bounded := guarded_read_property
+        { call_once := Proof.Core.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFailure.call_once fs }
+        (fun n => TermScoped W n e ∧ σ.LocalPrefix W n)
+        (fun n R t => PrefixValReads W n R t) hc1 (by
+          intro depth result callback n within r hr
+          exact (closurePrefix check {self with depth} env e result callback G Δ σ (hi.recursionDepth depth)
+            he hb hu hterms n hi.prefixes within.1 within.2).2.2 r hr)
+      have bound : ∀ n, TermScoped W n e → σ.LocalPrefix W n → T.LocalPrefix W n := by
+        intro n term within
+        obtain ⟨T', read, pref⟩ := bounded n ⟨term, within⟩ t rfl
+        exact Reads.functional read ht ▸ pref
+      have hi2 := hi1.insertInferBT he1 ht hsc (by change UsableBy _ _; simpa only [henv] using hot) hev bound hp htab
       have hs2 := inferStoreExtendsBT (Rd.ofEngine names en1) tab
       exact ⟨G1, Δ1, hg1, hf1, hi2, hs1.trans hs2, fun _ h => by
         cases h

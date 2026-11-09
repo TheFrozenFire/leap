@@ -116,4 +116,10 @@ theorem MemoReplayBack.of_eq {R R' : Rd}
   whnf := fun v slot r hs hm => by rw [vals] at hs; exact ⟨slot, hs, hm⟩
   red := fun v slot r hs hm _ => by rw [vals] at hs; exact ⟨slot, hs, hm⟩
 
+/-- Unchanged memo containers preserve every prefix certificate through representation growth. -/
+theorem MemoPrefixes.of_eq {W R R'} (h : MemoPrefixes W R) (growth : StoreExtends R R')
+    (slots : R'.s.vals = R.s.vals) (types : R'.s.types = R.s.types)
+    (infer : R'.s.infer = R.s.infer) (checked : R'.s.checked = R.s.checked) : MemoPrefixes W R' :=
+  h.transfer growth (.of_eq types infer checked slots)
+
 end Kernel.Proof.Nbe

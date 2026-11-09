@@ -300,7 +300,7 @@ theorem Inv.appendSubst {W G Δ names self} (h : Inv W G Δ names self)
       · exact ⟨hn.2.1, hn.2.2.1⟩
   refine ⟨⟨?_, h.current, h.scope, ?_, ?_, hcache, hhandles,
     ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore,
-    h.termRoots.congr rfl rfl rfl rfl, {h.clearable with}, h.domainPrefixes.of_eq hx rfl,
+    h.termRoots.congr rfl rfl rfl rfl, {h.clearable with}, h.memoPrefixes.of_eq hx rfl rfl rfl rfl,
     h.localFresh⟩, hghost, hx, by simp [G', Ghost.withEnv]⟩
   · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_, h.frame.termLocals, h.frame.recorded⟩
     · intro i l hl

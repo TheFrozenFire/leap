@@ -403,8 +403,22 @@ theorem checker_new_default_inv {terms environment store params checker names pa
     rw [shape]
     exact ⟨clearable.infer, clearable.eval, clearable.equal, clearable.checked, clearable.consts,
       clearable.constInfer, clearable.vars, clearable.heads, clearable.apps, clearable.extended, clearable.frameIds⟩
-  · intro v slot present set
-    exact (set (defaults.1.memos v slot (by simpa only [shape] using present)).1).elim
+  · change MemoPrefixes W ⟨names, checker.en.s, checker.en.env⟩
+    rw [shape, environmentEq]
+    constructor
+    · intro v t hit
+      rw [defaults.1.types v] at hit
+      cases hit
+    · intro key t scope hit
+      exact (defaults.1.infer key (t, scope) hit).elim
+    · intro v slot present set
+      exact (set (defaults.1.memos v slot present).1).elim
+    · intro v slot r present hit
+      simp [Memo, (defaults.1.memos v slot present).2.1] at hit
+    · intro v slot r present hit _
+      simp [Memo, (defaults.1.memos v slot present).2.2] at hit
+    · intro key t hit
+      exact (defaults.1.checked key t hit).elim
   · intro c i declaration absent
     cases absent
 

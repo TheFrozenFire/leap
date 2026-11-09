@@ -12,7 +12,7 @@ as a closed value independent of the checking frame. -/
 theorem const_type_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
     (hroot : SubstRootBT W names) :
-    Contract.const_type W names (Proof.Core.body fs) := by
+    Contract.const_type_semantics W names (Proof.Core.body fs) := by
   intro self n l out h G Δ us hinv hl
   dsimp only [Proof.Core.const_type, Proof.Core.body] at h
   obtain ⟨found, hget, h⟩ := bind_eq_ok h
