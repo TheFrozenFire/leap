@@ -99,6 +99,10 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, out_dir: &str, opts: &
                     a.ty = e.m.st().strip_mdata(a.ty);
                     a.value = e.m.st().strip_mdata(a.value);
                 }
+                // The stock constant each one stands for: the replay's of that name under its gate name
+                // `leap.gate.dI.replayK` (K its position in `aux`) when the line has the replay's, otherwise the
+                // export's of that name.
+                let replay = v.get("replayAux").is_some();
                 let aux_parts: Vec<_> = aux
                     .iter()
                     .enumerate()
@@ -107,7 +111,11 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, out_dir: &str, opts: &
                         let an_ty = e.m.st().names.str(an, "ty");
                         let an_val = e.m.st().names.str(an, "val");
                         let us: Vec<_> = a.lparams.iter().map(|&p| e.m.st().lv.param(p)).collect();
-                        let x = e.m.st().cnst(a.name, &us);
+                        let reference = match hidden[1..].iter().position(|&h| h == a.name) {
+                            Some(j) if replay => e.m.st().names.str(me, &format!("replay{j}")),
+                            _ => a.name,
+                        };
+                        let x = e.m.st().cnst(reference, &us);
                         let check = matches!(a.kind, AuxKind::Def(_)).then(|| val_check(e, a.ty, x, a.value));
                         (an, an_ty, an_val, x, check, name_json(&e.m.st_ref().names, a.name))
                     })
