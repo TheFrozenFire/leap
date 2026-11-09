@@ -182,6 +182,7 @@ import Proof.Inductive.ReverseRange
 import Proof.Inductive.ReverseRemaining
 import Proof.Inductive.RewindInterfaces
 import Proof.Inductive.RollbackDeclarations
+import Proof.Inductive.RuleApplicationCertificates
 import Proof.Inductive.RuleApplications
 import Proof.Inductive.RuleChecking
 import Proof.Inductive.RuleInstallation

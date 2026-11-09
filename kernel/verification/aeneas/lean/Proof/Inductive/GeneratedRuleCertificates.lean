@@ -35,4 +35,19 @@ theorem generate_rule_certificates
   obtain ⟨checked⟩ := checks raw member declaration np ni nm minors rules k parent rule declared kind ruleMember
   exact checked_rule_of_activated_application activation closed matching nodes declared checked
 
+/-- Actual pre-activation RHS checks issue the installed body certificates needed
+by `WorldMatches`. Value-spine realization is a separate obligation of the stronger
+`RecursorRulesTyped` interface. -/
+theorem checked_rule_of_activated_template
+    {source target names engine handle declaration np ni nm minors rules k parent rule}
+    (activation : WorldActivates source target) (closed : source.Closed)
+    (matching : StructuralWorldMatches target names engine) (nodes : target.SyntaxStored)
+    (declared : target.decl handle = some declaration)
+    (kind : declaration.kind = .Recursor np ni nm minors rules k parent)
+    (member : rule ∈ rules.val)
+    (checked : FullCheckTemplate source declaration.params rule.rhs) :
+    Nonempty (CheckedRule target handle declaration rule) :=
+  checked_rule_of_installed_template matching nodes declared kind member
+    (checked.activate activation closed)
+
 end Kernel.Proof.Inductive
