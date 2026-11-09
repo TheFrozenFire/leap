@@ -1,10 +1,13 @@
 import ts from 'typescript';
 import { numberBits } from './serialize.mjs';
-import { translateModule } from './ts2ast.ts';
+import { translateProgram, type Translation } from './ts2ast.ts';
+import { erasedDeclaration } from './project.ts';
 
-// The typed-module encoding of `JS.Types.TypedModule`: the module, the declared types TypeScript
-// gives its functions, bindings and literals, the type arguments of generic calls, and source
-// positions, keyed by the path of each node in the module's JSON encoding.
+// The typed-program encoding of `JS.Types.TypedProgram`: the module graph of a TypeScript module,
+// the entry first, each module with the index of the module each request resolves to, the declared
+// types TypeScript gives its functions, bindings and literals, the type arguments of generic calls,
+// and source positions, keyed by the path of each node in the module's JSON encoding, and the
+// positions of its requests.
 
 type Node = { tag: string; args: unknown[] };
 type Ty = Node;
@@ -32,8 +35,12 @@ function withoutUndefined(t: Ty): Ty {
 
 const patternTags = new Set(['ident', 'array', 'object', 'default']);
 
-export function translateTyped(file: string) {
-  const t = translateModule(file);
+export function translateTyped(file: string, project?: string) {
+  const p = translateProgram(file, project);
+  return { modules: p.modules.map((t, i) => ({ ...typedModule(t), resolved: p.resolved[i] })) };
+}
+
+function typedModule(t: Translation) {
   const { checker, source, fail } = t;
   if (!t.file.endsWith('.ts')) throw new Error(`${t.file}:1:1: typed mode needs a .ts module`);
   rejectTypeSyntax(source, fail);
@@ -154,7 +161,11 @@ export function translateTyped(file: string) {
       if (args?.length) typeArgs.push([path, args.map(a => tyOf(a, origin))]);
     }
   }
-  return { file: t.file, module: t.module, types, typeArgs, positions };
+  const requestPositions = t.requestNodes.map(node => {
+    const p = source.getLineAndCharacterOfPosition(node.getStart(source));
+    return [p.line + 1, p.character + 1];
+  });
+  return { file: t.file, module: t.module, types, typeArgs, positions, requestPositions };
 }
 
 /** Marks the pattern nodes in binding positions: declarators, `for-of` heads, parameters and
@@ -174,10 +185,10 @@ function markPatterns(node: Node, marks: Set<Node>) {
   if (node.tag === 'try' && node.args[1]) markShallow((node.args[1] as unknown[])[0]);
 }
 
-/** Rejects TypeScript syntax that has no sound reading: `any`, assertions, conditional, mapped,
-indexed access and query types, type predicates. */
+/** Rejects unchecked assertions and type syntax outside the admitted fragment. */
 function rejectTypeSyntax(source: ts.SourceFile, fail: (node: ts.Node, message: string) => never) {
   const visit = (node: ts.Node): void => {
+    if (erasedDeclaration(node) || ts.isImportDeclaration(node) && node.importClause?.isTypeOnly || ts.isExportDeclaration(node) && node.isTypeOnly) return;
     switch (node.kind) {
       case ts.SyntaxKind.AnyKeyword: fail(node, `'any' is unsupported in typed code`);
       case ts.SyntaxKind.ClassDeclaration: case ts.SyntaxKind.ClassExpression: fail(node, 'classes are unsupported in typed code');
@@ -187,7 +198,9 @@ function rejectTypeSyntax(source: ts.SourceFile, fail: (node: ts.Node, message: 
       case ts.SyntaxKind.MappedType: fail(node, 'mapped types are unsupported in typed code');
       case ts.SyntaxKind.IndexedAccessType: fail(node, 'indexed access types are unsupported in typed code');
       case ts.SyntaxKind.TypeQuery: fail(node, `'typeof' types are unsupported in typed code`);
-      case ts.SyntaxKind.TypePredicate: fail(node, 'type predicates are unsupported in typed code');
+      case ts.SyntaxKind.TypePredicate:
+        if ((node as ts.TypePredicateNode).assertsModifier) fail(node, 'assertion signatures are unsupported in typed code');
+        break;
       case ts.SyntaxKind.InferType: fail(node, `'infer' types are unsupported in typed code`);
       case ts.SyntaxKind.TemplateLiteralType: fail(node, 'template literal types are unsupported in typed code');
       case ts.SyntaxKind.TypeOperator:

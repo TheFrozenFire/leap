@@ -14,6 +14,8 @@ pub struct Writer<'a> {
     exprs: FxHashMap<Expr, u64>,
     next: u64,
     pub out: String,
+    /// Constants written under another name.
+    rename: FxHashMap<Name, Name>,
 }
 
 fn bi(b: BI) -> &'static str {
@@ -32,11 +34,27 @@ impl<'a> Writer<'a> {
         names.insert(Name::ANON, 0);
         let mut levels = FxHashMap::default();
         levels.insert(Level(0), 0);
-        Writer { st, names, levels, exprs: FxHashMap::default(), next: base, out: String::new() }
+        Writer { st, names, levels, exprs: FxHashMap::default(), next: base, out: String::new(), rename: FxHashMap::default() }
+    }
+    /// Write `from` as `to` from now on. Terms written before keep their records; the ones written later are
+    /// written afresh, as a cached term may mention `from`.
+    pub fn rename(&mut self, from: Name, to: Name) {
+        self.rename.insert(from, to);
+        self.exprs.clear();
     }
     fn fresh(&mut self) -> u64 {
         self.next += 1;
         self.next
+    }
+    /// Start a part (the line `header`) that defines every name, level and term it uses, so that the gate may
+    /// skip any part. Indices stay fresh across parts.
+    pub fn part(&mut self, header: &str) {
+        self.names.clear();
+        self.names.insert(Name::ANON, 0);
+        self.levels.clear();
+        self.levels.insert(Level(0), 0);
+        self.exprs.clear();
+        self.line(header);
     }
     pub fn line(&mut self, s: &str) {
         self.out.push_str(s);
@@ -120,7 +138,7 @@ impl<'a> Writer<'a> {
                     format!("\"sort\":{l}")
                 }
                 E::Const(c, us) => {
-                    let c = self.name(c);
+                    let c = self.name(self.rename.get(&c).copied().unwrap_or(c));
                     let us: Vec<u64> = self.st.lv.list_get(us).to_vec().into_iter().map(|l| self.level(l)).collect();
                     format!("\"const\":{{\"name\":{c},\"us\":{:?}}}", us)
                 }
@@ -150,6 +168,7 @@ impl<'a> Writer<'a> {
                 E::BigNat(i) => format!("\"natVal\":\"{}\"", self.st.ex.bignats[i as usize]),
                 E::Str(i) => format!("\"strVal\":{}", serde_json::to_string(&*self.st.ex.strs[i as usize]).unwrap()),
                 E::FVar(_) | E::MVar(_) => panic!("free or meta variable in exported term"),
+                E::MData(..) => panic!("metadata in exported term: lean4export removes it"),
             };
             let i = self.fresh();
             let mut s = String::new();
@@ -168,6 +187,14 @@ impl<'a> Writer<'a> {
         let t = self.expr(ty);
         let v = self.expr(value);
         let l = json!({"def": {"name": n, "levelParams": ps, "type": t, "value": v, "hints": {"regular": 1}, "safety": "safe", "all": [n]}});
+        self.line(&l.to_string());
+    }
+    pub fn opaque(&mut self, name: Name, lparams: &[Name], ty: Expr, value: Expr) {
+        let n = self.name(name);
+        let ps = self.names_list(lparams);
+        let t = self.expr(ty);
+        let v = self.expr(value);
+        let l = json!({"opaque": {"name": n, "levelParams": ps, "type": t, "value": v, "isUnsafe": false, "all": [n]}});
         self.line(&l.to_string());
     }
     pub fn thm(&mut self, name: Name, lparams: &[Name], ty: Expr, value: Expr) {

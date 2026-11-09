@@ -36,7 +36,7 @@ theorem run_putV_own (hs : StoreOK W s) (ho : s.obj? l = some o) (hk : o.kind = 
   have hown : o.ownProperty? k = some (.data v₀ true e c) := by simp [Obj.ownProperty?, hk, hp]
   have hfind : FindsProp s k l (some (.data v₀ true e c)) := .own ho hown
   have hu' : k ∉ o.unmodelled := by simpa using hu
-  simp only [putV, objSet, run_bind, run_findProperty hs hfind]
+  simp only [putV, run_bind, Logic.run_objSet_nonNamespace ho (by simp [hk]), run_findProperty hs hfind]
   simp [setWithOwnDescriptor, getOwnProperty?, run_bind, Logic.run_getObj ho, hu', hown,
     defineOwnProperty, hk, defineInProps, hp, validateAndApply_value, setObj, setValue, Logic.run_map]
 
@@ -48,7 +48,7 @@ theorem run_putV_new (hs : StoreOK W s) (ho : s.obj? l = some o) (hk : o.kind = 
       (.ok (), { s with objs := s.objs.set! l { o with props := o.props ++ [(k, .data v true true true)] } }) := by
   have hown : o.ownProperty? k = none := by simp [Obj.ownProperty?, hk, hp]
   have hu' : k ∉ o.unmodelled := by simpa using hu
-  simp only [putV, objSet, run_bind, run_findProperty hs hf]
+  simp only [putV, run_bind, Logic.run_objSet_nonNamespace ho (by simp [hk]), run_findProperty hs hf]
   simp [setWithOwnDescriptor, getOwnProperty?, run_bind, Logic.run_getObj ho, hu', hown,
     createDataProperty, defineOwnProperty, hk, defineInProps, hp, he, validateAndApply,
     Descriptor.ofValue, Property.toDescriptor, Descriptor.isAccessor, setObj, Logic.run_map]
@@ -72,7 +72,7 @@ theorem run_putV_element (hs : StoreOK W s) (ho : s.obj? l = some o) {len : Nat}
     simp [Obj.ownProperty?, hk, hp, hne]
   have hfind : FindsProp s (.ofNat n) l (some (.data v₀ true true true)) := .own ho hown
   have hidx := Logic.PropertyKey.isArrayIndex?_ofNat (i := n) (by omega)
-  simp only [putV, objSet, run_bind, run_findProperty hs hfind]
+  simp only [putV, run_bind, Logic.run_objSet_nonNamespace ho (by simp [hk]), run_findProperty hs hfind]
   simp [setWithOwnDescriptor, getOwnProperty?, run_bind, Logic.run_getObj ho, hu, hown,
     defineOwnProperty, hk, hne, hidx, Nat.not_le.mpr hn, defineInProps, hp, validateAndApply_value,
     setObj, setValue, Logic.run_map]

@@ -1,6 +1,6 @@
 //! Term construction and the substitution operations on the store.
 use crate::env::{Store, TCache};
-use crate::expr::{E, Expr, Node, BI, F_FVAR, F_LPARAM, F_MVAR};
+use crate::expr::{E, Expr, KVal, KV, Node, BI, F_FVAR, F_LPARAM, F_MDATA, F_MVAR};
 use crate::level::{Level, Levels};
 use crate::name::Name;
 use rustc_hash::FxHashMap;
@@ -37,7 +37,7 @@ impl Store {
                 E::App(f, a) => smallvec::smallvec![f, a],
                 E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => smallvec::smallvec![t, b],
                 E::Let(_, t, v, b, _) => smallvec::smallvec![t, v, b],
-                E::Proj(_, _, y) => smallvec::smallvec![y],
+                E::Proj(_, _, y) | E::MData(_, y) => smallvec::smallvec![y],
                 _ => smallvec::SmallVec::new(),
             };
             if !ready {
@@ -58,6 +58,10 @@ impl Store {
                 E::BigNat(i) => E::BigNat(self.ex.persist_bignat(i)),
                 E::Str(i) => E::Str(self.ex.persist_str(i)),
                 E::Proj(s, i, y) => E::Proj(s, i, p(y)),
+                E::MData(kv, y) => {
+                    let y = p(y);
+                    E::MData(self.ex.persist_kv(kv), y)
+                }
             };
             let r = self.ex.intern_persisted(&self.lv, Node::of(n))?;
             memo.insert(x, r);
@@ -112,6 +116,34 @@ impl Store {
     }
     pub fn nat_lit(&mut self, k: u64) -> Expr {
         self.mk(E::Nat(k))
+    }
+    /// The metadata map with these entries, in this order.
+    pub fn kv(&mut self, entries: &[(Name, KVal)]) -> KV {
+        KV(self.ex.kvs.intern(entries.into()))
+    }
+    /// The entries of a metadata map, in their order.
+    pub fn kv_entries(&self, kv: KV) -> &[(Name, KVal)] {
+        &self.ex.kvs[kv.0 as usize]
+    }
+    /// The value of the first entry of `kv` with key `k`, as Lean's `KVMap.find`.
+    pub fn kv_get(&self, kv: KV, k: Name) -> Option<&KVal> {
+        self.kv_entries(kv).iter().find(|(x, _)| *x == k).map(|(_, v)| v)
+    }
+    /// `e` annotated with the metadata `kv`.
+    pub fn mdata(&mut self, kv: KV, e: Expr) -> Expr {
+        self.mk(E::MData(kv, e))
+    }
+    /// `e` with every metadata node replaced by the term it annotates, as lean4export writes terms.
+    pub fn strip_mdata(&mut self, e: Expr) -> Expr {
+        self.replace(e, &mut |st, x, _| {
+            if st.ex.flags(x) & F_MDATA == 0 {
+                return Some(x);
+            }
+            match st.get(x) {
+                E::MData(_, y) => Some(st.strip_mdata(y)),
+                _ => None,
+            }
+        })
     }
     pub fn is_app(&self, e: Expr) -> bool {
         matches!(self.get(e), E::App(..))
@@ -234,6 +266,10 @@ impl Store {
                 let x2 = self.inst_go(x, off, subst, cache);
                 self.mk(E::Proj(s, i, x2))
             }
+            E::MData(kv, x) => {
+                let x2 = self.inst_go(x, off, subst, cache);
+                self.mk(E::MData(kv, x2))
+            }
             _ => e,
         };
         cache.put(e, off, r);
@@ -282,6 +318,10 @@ impl Store {
             E::Proj(n, i, x) => {
                 let x2 = self.lift_go(x, s, k, cache);
                 self.mk(E::Proj(n, i, x2))
+            }
+            E::MData(kv, x) => {
+                let x2 = self.lift_go(x, s, k, cache);
+                self.mk(E::MData(kv, x2))
             }
             _ => e,
         };
@@ -332,6 +372,10 @@ impl Store {
                 let x2 = self.lower_go(x, s, k, cache);
                 self.mk(E::Proj(n, i, x2))
             }
+            E::MData(kv, x) => {
+                let x2 = self.lower_go(x, s, k, cache);
+                self.mk(E::MData(kv, x2))
+            }
             _ => e,
         };
         cache.put(e, s, r);
@@ -347,7 +391,7 @@ impl Store {
             E::App(f, a) => self.has_loose_bvar_below(f, d) || self.has_loose_bvar_below(a, d),
             E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => self.has_loose_bvar_below(t, d) || self.has_loose_bvar_below(b, d + 1),
             E::Let(_, t, v, b, _) => self.has_loose_bvar_below(t, d) || self.has_loose_bvar_below(v, d) || self.has_loose_bvar_below(b, d + 1),
-            E::Proj(_, _, x) => self.has_loose_bvar_below(x, d),
+            E::Proj(_, _, x) | E::MData(_, x) => self.has_loose_bvar_below(x, d),
             _ => false,
         }
     }
@@ -360,7 +404,7 @@ impl Store {
             E::App(f, a) => self.has_loose_bvar(f, i) || self.has_loose_bvar(a, i),
             E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => self.has_loose_bvar(t, i) || self.has_loose_bvar(b, i + 1),
             E::Let(_, t, v, b, _) => self.has_loose_bvar(t, i) || self.has_loose_bvar(v, i) || self.has_loose_bvar(b, i + 1),
-            E::Proj(_, _, x) => self.has_loose_bvar(x, i),
+            E::Proj(_, _, x) | E::MData(_, x) => self.has_loose_bvar(x, i),
             _ => false,
         }
     }
@@ -412,6 +456,10 @@ impl Store {
                 let x2 = self.abs_go(x, off, xs, cache);
                 self.mk(E::Proj(n, i, x2))
             }
+            E::MData(kv, x) => {
+                let x2 = self.abs_go(x, off, xs, cache);
+                self.mk(E::MData(kv, x2))
+            }
             _ => e,
         };
         cache.put(e, off, r);
@@ -461,6 +509,10 @@ impl Store {
                 E::Proj(n, i, x) => {
                     let x2 = self.replace_go(x, off, f, cache);
                     self.mk(E::Proj(n, i, x2))
+                }
+                E::MData(kv, x) => {
+                    let x2 = self.replace_go(x, off, f, cache);
+                    self.mk(E::MData(kv, x2))
                 }
                 _ => e,
             }
@@ -529,6 +581,10 @@ impl Store {
             E::Proj(n, i, x) => {
                 let x2 = self.ilp_go(x, ps, us, cache);
                 self.mk(E::Proj(n, i, x2))
+            }
+            E::MData(kv, x) => {
+                let x2 = self.ilp_go(x, ps, us, cache);
+                self.mk(E::MData(kv, x2))
             }
             _ => e,
         };
@@ -601,6 +657,10 @@ impl Store {
             E::Proj(s, i, x) => {
                 let x2 = self.irl_go(x, off, subst, ps, us, cache);
                 self.mk(E::Proj(s, i, x2))
+            }
+            E::MData(kv, x) => {
+                let x2 = self.irl_go(x, off, subst, ps, us, cache);
+                self.mk(E::MData(kv, x2))
             }
             _ => e,
         };
@@ -685,7 +745,7 @@ impl Store {
                     todo.push(v);
                     todo.push(b)
                 }
-                E::Proj(_, _, x) => todo.push(x),
+                E::Proj(_, _, x) | E::MData(_, x) => todo.push(x),
                 _ => {}
             }
         }
@@ -696,7 +756,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use crate::env::{MapPool, Store};
-    use crate::expr::{BI, Base, E, Exprs};
+    use crate::expr::{BI, Base, E, Exprs, KVal};
     use crate::level::LevelStore;
     use crate::name::Names;
     use num_bigint::BigUint;
@@ -720,11 +780,9 @@ mod tests {
         let b = st.bvar(0);
         let body = st.app(k, b);
         let lam = st.lam(x, BI::Implicit, sort, body);
-        let big = st.ex.bignats.len() as u32;
-        st.ex.bignats.push(BigUint::from(1u32) << 100);
+        let big = st.ex.bignats.intern(BigUint::from(1u32) << 100);
         let n = st.mk(E::BigNat(big));
-        let s = st.ex.strs.len() as u32;
-        st.ex.strs.push("s".into());
+        let s = st.ex.strs.intern("s".into());
         let sv = st.mk(E::Str(s));
         let t = st.apps(lam, &[n, sv]);
         let p = st.persist(t).unwrap();
@@ -768,6 +826,54 @@ mod tests {
             d += 1;
         }
         assert_eq!(d, 100_000);
+    }
+
+    #[test]
+    fn equal_literals_are_one_term() {
+        let mut st = store();
+        let big = |st: &mut Store| {
+            let i = st.ex.bignats.intern(BigUint::from(3u32) << 70);
+            st.mk(E::BigNat(i))
+        };
+        let s = |st: &mut Store| {
+            let i = st.ex.strs.intern("range".into());
+            st.mk(E::Str(i))
+        };
+        let (b1, s1) = (big(&mut st), s(&mut st));
+        assert_eq!((big(&mut st), s(&mut st)), (b1, s1));
+        let p = st.persist(b1).unwrap();
+        st.ex.rewind();
+        // After the declaration, the value is the persisted literal.
+        assert_eq!(big(&mut st), p);
+        let s2 = s(&mut st);
+        assert_eq!(s(&mut st), s2);
+    }
+
+    #[test]
+    fn metadata_maps_are_interned_persisted_and_stripped() {
+        let mut st = store();
+        let (k1, k2) = (st.names.of("noImplicitLambda"), st.names.of("inaccessible"));
+        let entries = [(k1, KVal::Bool(true)), (k2, KVal::Nat(BigUint::from(7u32)))];
+        let kv = st.kv(&entries);
+        assert_eq!(st.kv(&entries), kv);
+        // The order of the entries is kept, and `kv_get` finds the first.
+        assert_ne!(st.kv(&[entries[1].clone(), entries[0].clone()]), kv);
+        assert_eq!(st.kv_entries(kv), &entries);
+        assert_eq!(st.kv_get(kv, k2), Some(&KVal::Nat(BigUint::from(7u32))));
+        let x = st.nat_lit(1);
+        let m = st.mdata(kv, x);
+        let f = st.cnst(k1, &[]);
+        let e = st.app(f, m);
+        let plain = st.app(f, x);
+        assert_eq!(st.strip_mdata(e), plain);
+        assert_eq!(st.strip_mdata(plain), plain);
+        let p = st.persist(e).unwrap();
+        st.ex.rewind();
+        // After the declaration, the same term is the persisted one.
+        let kv = st.kv(&entries);
+        let (x, f) = (st.nat_lit(1), st.cnst(k1, &[]));
+        let m = st.mdata(kv, x);
+        assert_eq!(st.app(f, m), p);
     }
 
     #[test]

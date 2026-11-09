@@ -1,0 +1,9 @@
+import TheAlgorithmsShallow.BubbleSort
+import TheAlgorithmsShallow.InsertionSort
+import TheAlgorithmsShallow.SelectionSort
+import TheAlgorithmsShallow.GnomeSort
+import TheAlgorithmsShallow.ShellSort
+import TheAlgorithmsShallow.InterpolationSearch
+import TheAlgorithmsShallow.HeapSort
+import TheAlgorithmsShallow.BinarySearch
+import TheAlgorithmsShallow.JumpSearch

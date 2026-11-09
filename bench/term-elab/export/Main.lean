@@ -13,6 +13,8 @@ def main (args : List String) : IO Unit := do
   let (imports, constants) := args.span (· != "--")
   let imports := imports.toArray.map fun mod => { module := Syntax.decodeNameLit ("`" ++ mod) |>.get! }
   let env ← importModules imports {}
-  let constants? := constants.tail?.map fun cs =>
+  let names? := constants.tail?.map fun cs =>
     cs.map fun c => Syntax.decodeNameLit ("`" ++ c) |>.get!
-  dumpEnv env constants? opts
+  if let some dir := opts.findSome? (·.dropPrefix? "--modules=" |>.map (·.toString)) then
+    return ← dumpModules env dir names? opts
+  dumpEnv env names? opts

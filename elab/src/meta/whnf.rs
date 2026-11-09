@@ -73,6 +73,10 @@ impl Meta {
         if let Some(&r) = self.caches.const_value.get(&(n, us)) {
             return Some(r);
         }
+        if let Some(r) = self.lasting_get(v, us) {
+            self.caches.const_value.insert((n, us), r);
+            return Some(r);
+        }
         let ps = c.lparams.clone();
         let usv: Vec<Level> = self.st.lv.list_get(us).to_vec();
         if ps.len() != usv.len() {
@@ -80,6 +84,7 @@ impl Meta {
         }
         let r = self.st.instantiate_lparams(v, &ps, &usv);
         self.caches.const_value.insert((n, us), r);
+        self.lasting_note(v, us, r);
         Some(r)
     }
     pub fn instantiate_type(&mut self, n: Name, us: crate::level::Levels) -> Option<Expr> {
@@ -92,6 +97,10 @@ impl Meta {
         if let Some(&r) = self.caches.const_type.get(&key) {
             return Some(r);
         }
+        if let Some(r) = self.lasting_get(t, us) {
+            self.caches.const_type.insert(key, r);
+            return Some(r);
+        }
         let ps = c.lparams.clone();
         let usv: Vec<Level> = self.st.lv.list_get(us).to_vec();
         if ps.len() != usv.len() {
@@ -99,6 +108,7 @@ impl Meta {
         }
         let r = self.st.instantiate_lparams(t, &ps, &usv);
         self.caches.const_type.insert(key, r);
+        self.lasting_note(t, us, r);
         Some(r)
     }
 
@@ -142,7 +152,9 @@ impl Meta {
                 let r = self.st.instantiate1(b, v);
                 self.whnf_core(r)
             }
-            E::App(..) => self.whnf_core_app(e),
+            // An annotated term goes through the application path, which looks through it.
+            E::App(..) | E::MData(..) => self.whnf_core_app(e),
+            E::Proj(..) if self.cfg.proj_none => e,
             E::Proj(_, i, c) => {
                 let c2 = self.whnf(c);
                 match self.project_core(c2, i) {
@@ -172,6 +184,10 @@ impl Meta {
             return e;
         }
         let (f, args) = self.st.app_args(e);
+        if args.is_empty() {
+            let E::MData(_, x) = self.st.get(e) else { unreachable!("an application has arguments") };
+            return self.whnf_core(x);
+        }
         let f2 = self.whnf_core(f);
         if let E::Lam(..) = self.st.get(f2) {
             let r = self.st.beta(f2, &args);
@@ -259,6 +275,25 @@ impl Meta {
                 let s = self.st.cnst(s, &[]);
                 self.st.app(s, p)
             }
+            // `String.ofList [Char.ofNat c, …]` in weak head normal form.
+            E::Str(i) => {
+                let cs: Vec<u32> = self.st.ex.strs[i as usize].chars().map(|c| c as u32).collect();
+                let z = crate::level::LevelStore::ZERO;
+                let [nc, nof, ncons, nnil, nlist] = ["Char", "Char.ofNat", "List.cons", "List.nil", "String.ofList"].map(|n| self.st.names.of(n));
+                let char_ty = self.st.cnst(nc, &[]);
+                let of_nat = self.st.cnst(nof, &[]);
+                let cons = self.st.cnst(ncons, &[z]);
+                let nil = self.st.cnst(nnil, &[z]);
+                let mut l = self.st.app(nil, char_ty);
+                for &c in cs.iter().rev() {
+                    let lit = self.st.nat_lit(c as u64);
+                    let ch = self.st.app(of_nat, lit);
+                    l = self.st.apps(cons, &[char_ty, ch, l]);
+                }
+                let of_list = self.st.cnst(nlist, &[]);
+                let s = self.st.app(of_list, l);
+                self.whnf(s)
+            }
             _ => e,
         }
     }
@@ -266,8 +301,7 @@ impl Meta {
         match n.to_u64() {
             Some(k) => self.st.nat_lit(k),
             None => {
-                let i = self.st.ex.bignats.len() as u32;
-                self.st.ex.bignats.push(n);
+                let i = self.st.ex.bignats.intern(n);
                 self.st.mk(E::BigNat(i))
             }
         }
@@ -308,13 +342,21 @@ impl Meta {
         let E::Const(ctor, _) = self.st.get(mf) else { return None };
         let ci = self.find(rec)?;
         let Kind::Rec { ref rules, .. } = ci.kind else { return None };
-        let rule = rules.iter().find(|r| r.ctor == ctor)?.clone();
-        let ps = ci.lparams.clone();
-        let usv: Vec<Level> = self.st.lv.list_get(us).to_vec();
-        let rhs = self.st.instantiate_lparams(rule.rhs, &ps, &usv);
+        let rule = rules.iter().find(|r| r.ctor == ctor)?;
+        let (rule_rhs, nfields) = (rule.rhs, rule.nfields);
+        let rhs = match self.caches.rec_rhs.get(&(rule_rhs, us)) {
+            Some(&r) => r,
+            None => {
+                let ps = ci.lparams.clone();
+                let usv: Vec<Level> = self.st.lv.list_get(us).to_vec();
+                let r = self.st.instantiate_lparams(rule_rhs, &ps, &usv);
+                self.caches.rec_rhs.insert((rule_rhs, us), r);
+                r
+            }
+        };
         let pre = (nparams + nmotives + nminors) as usize;
         let mut rhs = self.st.apps(rhs, &args[..pre]);
-        let np = margs.len() - rule.nfields as usize;
+        let np = margs.len() - nfields as usize;
         rhs = self.st.apps(rhs, &margs[np..]);
         Some(self.st.apps(rhs, &args[major_idx + 1..]))
     }
@@ -497,12 +539,45 @@ impl Meta {
         if args.len() < prefix + nalts {
             return Matcher::Partial;
         }
-        let Some(mut fv) = self.instantiate_value(c, us) else { return Matcher::NotMatcher };
+        // The alternative taken and its arguments depend on the matcher's application to its parameters, motive
+        // and discriminants alone; without metavariables, by transparency, they are reused.
+        let mut head = e;
+        for _ in prefix..args.len() {
+            let E::App(f, _) = self.st.get(head) else { unreachable!() };
+            head = f;
+        }
+        let key = (head, self.transparency);
+        let plain = !self.st.ex.has_any_mvar(head);
+        if plain && let Some(r) = self.caches.matcher.get(&key) {
+            return match r.clone() {
+                Some((j, rargs)) => self.matcher_alt(&args, prefix, nalts, j, &rargs),
+                None => Matcher::Stuck,
+            };
+        }
+        let (r, local) = self.matcher_alt_of(c, us, &args, prefix, nalts);
+        if plain && !local {
+            self.caches.matcher.insert(key, r.clone());
+        }
+        match r {
+            Some((j, rargs)) => self.matcher_alt(&args, prefix, nalts, j, &rargs),
+            None => Matcher::Stuck,
+        }
+    }
+    fn matcher_alt(&mut self, args: &[Expr], prefix: usize, nalts: usize, j: usize, rargs: &[Expr]) -> Matcher {
+        let alt = self.st.apps(args[prefix + j], rargs);
+        let res = self.st.apps(alt, &args[prefix + nalts..]);
+        Matcher::Reduced(self.st.head_beta(res))
+    }
+    /// The alternative a matcher application reduces to and the alternative's arguments, `None` when stuck; and
+    /// whether the arguments mention the locals standing for the alternatives.
+    #[allow(clippy::type_complexity)]
+    fn matcher_alt_of(&mut self, c: Name, us: crate::level::Levels, args: &[Expr], prefix: usize, nalts: usize) -> (Option<(usize, Vec<Expr>)>, bool) {
+        let Some(mut fv) = self.instantiate_value(c, us) else { return (None, false) };
         if matches!(self.transparency, T::Reducible | T::Instances | T::Implicit) {
             fv = self.unfold_nested_dite(fv);
         }
         let aux = self.st.apps(fv, &args[..prefix]);
-        let Ok(aux_ty) = self.infer(aux) else { return Matcher::Stuck };
+        let Ok(aux_ty) = self.infer(aux) else { return (None, false) };
         let saved = self.lctx;
         let mut hs = Vec::with_capacity(nalts);
         let mut ty = aux_ty;
@@ -510,7 +585,7 @@ impl Meta {
             ty = self.whnf(ty);
             let E::Pi(x, bi, d, b) = self.st.get(ty) else {
                 self.lctx = saved;
-                return Matcher::Stuck;
+                return (None, false);
             };
             let h = self.push_local(x, d, None, bi, false);
             hs.push(h);
@@ -524,14 +599,35 @@ impl Meta {
         self.at_matcher = old;
         self.lctx = saved;
         let (rf, rargs) = self.st.app_args(r);
-        for (j, &h) in hs.iter().enumerate() {
-            if rf == h {
-                let alt = self.st.apps(args[prefix + j], &rargs);
-                let res = self.st.apps(alt, &args[prefix + nalts..]);
-                return Matcher::Reduced(self.st.head_beta(res));
-            }
+        let Some(j) = hs.iter().position(|&h| rf == h) else { return (None, false) };
+        let first = self.fvar_id(hs[0]);
+        let local = rargs.iter().any(|&a| self.st.has_fvar(a) && self.mentions_fvar_from(a, first));
+        (Some((j, rargs.to_vec())), local)
+    }
+
+    /// Whether `e` mentions a free variable numbered `first` or later.
+    fn mentions_fvar_from(&mut self, e: Expr, first: u32) -> bool {
+        let mut seen = self.st.pool.take();
+        let r = self.mff_go(e, first, &mut seen);
+        self.st.pool.give(seen);
+        r
+    }
+    fn mff_go(&self, e: Expr, first: u32, seen: &mut crate::env::TCache) -> bool {
+        if !self.st.has_fvar(e) || seen.get(e, 0).is_some() {
+            return false;
         }
-        Matcher::Stuck
+        let r = match self.st.get(e) {
+            E::FVar(x) => x >= first,
+            E::App(f, a) => self.mff_go(f, first, seen) || self.mff_go(a, first, seen),
+            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => self.mff_go(t, first, seen) || self.mff_go(b, first, seen),
+            E::Let(_, t, v, b, _) => self.mff_go(t, first, seen) || self.mff_go(v, first, seen) || self.mff_go(b, first, seen),
+            E::Proj(_, _, x) | E::MData(_, x) => self.mff_go(x, first, seen),
+            _ => false,
+        };
+        if !r {
+            seen.put(e, 0, e);
+        }
+        r
     }
 
     pub(crate) fn unfold_nested_dite(&mut self, e: Expr) -> Expr {
@@ -652,7 +748,8 @@ impl Meta {
             return r;
         }
         let n = self.st.names.str(c, "_sunfold");
-        let r = self.env.get(n).is_some().then_some(n);
+        // The declaration's own `_sunfold` shadows the hidden stock one.
+        let r = (self.aux_const(n).is_some() || (!self.is_hidden(n) && self.seen(n).is_some())).then_some(n);
         self.caches.sunfold.insert(c, r);
         r
     }
@@ -753,7 +850,7 @@ impl Meta {
             E::Let(_, t, v, b, _) => {
                 self.rec_arg_bound_inside_go(t, f, pos, d, memo) || self.rec_arg_bound_inside_go(v, f, pos, d, memo) || self.rec_arg_bound_inside_go(b, f, pos, d + 1, memo)
             }
-            E::Proj(_, _, x) => self.rec_arg_bound_inside_go(x, f, pos, d, memo),
+            E::Proj(_, _, x) | E::MData(_, x) => self.rec_arg_bound_inside_go(x, f, pos, d, memo),
             _ => false,
         };
         memo.insert((e, d, f), r);
@@ -781,7 +878,7 @@ impl Meta {
             E::Let(_, t, v, b, _) => {
                 self.sunfold_contains_marked(t, f, pos) || self.sunfold_contains_marked(v, f, pos) || self.sunfold_contains_marked(b, f, pos)
             }
-            E::Proj(_, _, x) => self.sunfold_contains_marked(x, f, pos),
+            E::Proj(_, _, x) | E::MData(_, x) => self.sunfold_contains_marked(x, f, pos),
             _ => false,
         }
     }

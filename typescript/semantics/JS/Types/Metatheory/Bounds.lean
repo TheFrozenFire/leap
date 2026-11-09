@@ -20,7 +20,7 @@ theorem Number.natural_of_isNatValued {x : Number} (h : Number.isNatValued x = t
 
 /-- Natural index values can be installed directly from an observed typed variable binding. -/
 theorem IdxValue.of_nat_binding {W : StoreTy} {s : State} {env l : EnvLoc} {x : String}
-    {b : Binding} {v : Number} (hb : BindingAt s env x l b) (hv : b.value = some (.number v))
+    {b : Binding} {v : Number} (hb : BindingAt s env x l b) (hv : bindingValue s l x b = some (.number v))
     (ht : ValueHasType W (.number v) .nat) : ∃ n, IdxValue s env (.var x) n := by
   obtain ⟨m, he, hm⟩ := ht
   cases Value.number.inj he
@@ -75,7 +75,7 @@ theorem EnvMatches.boundLt {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {
     (h : EnvMatches W s env Γ σ (some Φ)) {i : Idx} {a : String}
     (hga : (Γ.lookup a).isSome = true) (hgi : ∀ y, i = .var y → (Γ.lookup y).isSome = true)
     {la : EnvLoc} {ba : Binding} {loc : Loc} {size n : Nat} {w : Bool} {iv len : Number}
-    (ha : BindingAt s env a la ba) (hv : ba.value = some (.object loc))
+    (ha : BindingAt s env a la ba) (hv : bindingValue s la a ba = some (.object loc))
     (ho : (s.obj? loc).map (·.kind) = some (.array size w))
     (hi : IdxValue s env i n) (hiv : iv.toRat? = some (n : Rat))
     (hlen : len.toRat? = some (size : Rat)) (htest : Number.lessThan iv len = some true) :
@@ -86,7 +86,7 @@ theorem EnvMatches.boundLt {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {
 theorem EnvMatches.lengthNeZero {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ} {Φ : Flow}
     (h : EnvMatches W s env Γ σ (some Φ)) {a : String} (hga : (Γ.lookup a).isSome = true)
     {la : EnvLoc} {ba : Binding} {loc : Loc} {size : Nat} {w : Bool} {len zero : Number}
-    (ha : BindingAt s env a la ba) (hv : ba.value = some (.object loc))
+    (ha : BindingAt s env a la ba) (hv : bindingValue s la a ba = some (.object loc))
     (ho : (s.obj? loc).map (·.kind) = some (.array size w))
     (hlen : len.toRat? = some (size : Rat)) (hz : zero.isZero = true)
     (htest : isStrictlyEqual (.number len) (.number zero) = false) :
@@ -99,7 +99,7 @@ theorem EnvMatches.boundLt_branches {W : StoreTy} {s : State} {env : EnvLoc} {Γ
     (h : EnvMatches W s env Γ σ (some Φ)) {i : Idx} {a : String}
     (hga : (Γ.lookup a).isSome = true) (hgi : ∀ y, i = .var y → (Γ.lookup y).isSome = true)
     {la : EnvLoc} {ba : Binding} {loc : Loc} {size n : Nat} {w pass : Bool} {iv len : Number}
-    (ha : BindingAt s env a la ba) (hv : ba.value = some (.object loc))
+    (ha : BindingAt s env a la ba) (hv : bindingValue s la a ba = some (.object loc))
     (ho : (s.obj? loc).map (·.kind) = some (.array size w))
     (hi : IdxValue s env i n) (hiv : iv.toRat? = some (n : Rat))
     (hlen : len.toRat? = some (size : Rat)) (htest : Number.lessThan iv len = some pass) :
@@ -112,7 +112,7 @@ theorem EnvMatches.boundLt_branches {W : StoreTy} {s : State} {env : EnvLoc} {Γ
 theorem EnvMatches.lengthZero_branches {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ} {Φ : Flow}
     (h : EnvMatches W s env Γ σ (some Φ)) {a : String} (hga : (Γ.lookup a).isSome = true)
     {la : EnvLoc} {ba : Binding} {loc : Loc} {size : Nat} {w pass : Bool} {len zero : Number}
-    (ha : BindingAt s env a la ba) (hv : ba.value = some (.object loc))
+    (ha : BindingAt s env a la ba) (hv : bindingValue s la a ba = some (.object loc))
     (ho : (s.obj? loc).map (·.kind) = some (.array size w))
     (hlen : len.toRat? = some (size : Rat)) (hz : zero.isZero = true)
     (htest : isStrictlyEqual (.number len) (.number zero) = pass) :
@@ -127,7 +127,7 @@ theorem EnvMatches.boundLt_length {W : StoreTy} {s : State} {env : EnvLoc} {Γ :
     (hga : (Γ.lookup a).isSome = true) (hgi : ∀ y, i = .var y → (Γ.lookup y).isSome = true)
     {la : EnvLoc} {ba : Binding} {loc : Loc} {size n : Nat} {w pass : Bool} {iv : Number}
     {elem : Ty} {ro : Bool} (ht : ValueHasType W (.object loc) (.array elem ro))
-    (ha : BindingAt s env a la ba) (hv : ba.value = some (.object loc))
+    (ha : BindingAt s env a la ba) (hv : bindingValue s la a ba = some (.object loc))
     (ho : (s.obj? loc).map (·.kind) = some (.array size w))
     (hi : IdxValue s env i n) (hiv : iv.toRat? = some (n : Rat))
     (htest : Number.lessThan iv (Number.ofNat size) = some pass) :
@@ -142,7 +142,7 @@ theorem EnvMatches.lengthZero_length {W : StoreTy} {s : State} {env : EnvLoc} {�
     (h : EnvMatches W s env Γ σ (some Φ)) (hs : StoreOK W s) {a : String}
     (hga : (Γ.lookup a).isSome = true) {la : EnvLoc} {ba : Binding} {loc : Loc} {size : Nat} {w pass : Bool} {zero : Number}
     {elem : Ty} {ro : Bool} (ht : ValueHasType W (.object loc) (.array elem ro))
-    (ha : BindingAt s env a la ba) (hv : ba.value = some (.object loc))
+    (ha : BindingAt s env a la ba) (hv : bindingValue s la a ba = some (.object loc))
     (ho : (s.obj? loc).map (·.kind) = some (.array size w)) (hz : zero.isZero = true)
     (htest : isStrictlyEqual (.number (Number.ofNat size)) (.number zero) = pass) :
     EnvMatches W s env Γ σ (some (if pass then Φ else Φ.addBound (.lit 0) a)) := by

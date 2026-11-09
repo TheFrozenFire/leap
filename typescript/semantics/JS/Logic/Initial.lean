@@ -100,6 +100,7 @@ def Realm? (s : State) : Bool :=
   objAt? s i.iteratorPrototype (fun o => o.proto == some i.objectPrototype && Lacks? o (ofString "return")) &&
   objAt? s i.objectPrototype (fun o => Lacks? o (ofString "return")) &&
   i.functionPrototype < s.objs.size && i.throwTypeError < s.objs.size && i.arrayValues < s.objs.size &&
+  i.promisePrototype < s.objs.size &&
   (match s.env? s.globalEnv with
   | some g => match g.vars.lookup "Math" with
     | some b => match b.value with
@@ -108,7 +109,9 @@ def Realm? (s : State) : Bool :=
     | none => false
   | none => false) &&
   objAt? s i.stringPrototype (fun o => stringMethodNames.all fun name =>
-    HasBuiltinMethod? s o (ofString name) ("String.prototype." ++ name))
+    HasBuiltinMethod? s o (ofString name) ("String.prototype." ++ name)) &&
+  objAt? s i.arrayPrototype (fun o => arrayMethodNames.all fun name =>
+    HasBuiltinMethod? s o (ofString name) ("Array.prototype." ++ name))
 
 def checkWorld (s : State) : Bool := CellsWF? s && Realm? s
 
@@ -244,7 +247,7 @@ theorem objAt?_sound {l : Loc} {p : Obj → Bool} (h : objAt? s l p = true) :
 
 theorem Realm?_sound (h : Realm? s = true) : Realm s := by
   simp only [Realm?, Bool.and_eq_true, decide_eq_true_eq] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hop, hap⟩, haip⟩, hip⟩, hopr⟩, hfp⟩, htt⟩, hav⟩, hmath⟩, hstring⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hop, hap⟩, haip⟩, hip⟩, hopr⟩, hfp⟩, htt⟩, hav⟩, hpp⟩, hmath⟩, hstring⟩, harray⟩ := h
   obtain ⟨oo, hoo, hop⟩ := objAt?_sound hop
   obtain ⟨ao, hao, hap⟩ := objAt?_sound hap
   obtain ⟨io, hio, haip⟩ := objAt?_sound haip
@@ -256,7 +259,7 @@ theorem Realm?_sound (h : Realm? s = true) : Realm s := by
     ⟨ao, hao, hap.1.1.1.1.1, NoIndexProps?_sound hap.1.1.1.1.2, HasBuiltinMethod?_sound hap.1.1.1.2,
       HasBuiltinMethod?_sound hap.1.1.2, HasArrayConstructor?_sound hap.1.2, HasBuiltinMethod?_sound hap.2⟩,
     ⟨io, hio, HasBuiltinMethod?_sound haip.1.1, haip.1.2, Lacks?_sound haip.2⟩,
-    ⟨po, hpo, hip.1, Lacks?_sound hip.2⟩, fun o ho => ?_, hfp, htt, hav, ?_, ?_⟩
+    ⟨po, hpo, hip.1, Lacks?_sound hip.2⟩, fun o ho => ?_, hfp, htt, hav, hpp, ?_, ?_, ?_⟩
   · rw [hoo] at ho; cases ho; exact Lacks?_sound hopr
   · split at hmath
     · rename_i g hg
@@ -272,6 +275,8 @@ theorem Realm?_sound (h : Realm? s = true) : Realm s := by
 
   · obtain ⟨so, hso, hsm⟩ := objAt?_sound hstring
     exact ⟨so, hso, fun name hn => HasBuiltinMethod?_sound (List.all_eq_true.mp hsm name hn)⟩
+  · obtain ⟨am, ham, hamm⟩ := objAt?_sound harray
+    exact ⟨am, ham, fun name hn => HasBuiltinMethod?_sound (List.all_eq_true.mp hamm name hn)⟩
 
 
 theorem checkWorld_sound (h : checkWorld s = true) : World s := by

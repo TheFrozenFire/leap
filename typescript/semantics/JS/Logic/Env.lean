@@ -34,6 +34,20 @@ termination_by env
 def lookupVar (s : State) (env : EnvLoc) (x : String) : Option Value :=
   (lookupBinding s env x).bind (·.2.value)
 
+/-- The value `x` has from `env` (GetBindingValue, §9.1.1.1.6 and §9.1.1.5.1): that of the
+initialized binding it resolves to, or, for an import binding, which has no value of its own, that
+of its target binding in an older environment record. -/
+def lookupValue (s : State) (env : EnvLoc) (x : String) : Option Value :=
+  match lookupBinding s env x with
+  | none => none
+  | some (l, b) =>
+    match b.value with
+    | some v => some v
+    | none =>
+      match (s.env? l).bind (·.indirect.lookup x) with
+      | some (t, y) => if t < l then ((s.env? t).bind (·.vars.lookup y)).bind (·.value) else none
+      | none => none
+
 /-- A record's variables with the binding of `x` replaced, as `updateBinding` writes them. -/
 def updateVars (vars : List (String × Binding)) (x : String) (b : Binding) :
     List (String × Binding) :=
@@ -212,6 +226,40 @@ theorem run_getBinding_of_lookupVar {v : Value} (h : lookupVar s env x = some v)
   simp only [lookupVar, Option.bind_eq_some_iff] at h
   obtain ⟨⟨l, b⟩, h, hv⟩ := h
   exact run_getBinding h hv
+
+theorem lookupValue_of_lookupVar {v : Value} (h : lookupVar s env x = some v) :
+    lookupValue s env x = some v := by
+  simp only [lookupVar, Option.bind_eq_some_iff] at h
+  obtain ⟨⟨l, b⟩, h, hv⟩ := h
+  simp only at hv
+  simp [lookupValue, h, hv]
+
+theorem run_getBinding_of_lookupValue {v : Value} (h : lookupValue s env x = some v) :
+    run (getBinding env x) s = (.ok v, s) := by
+  unfold lookupValue at h
+  split at h
+  · cases h
+  · rename_i l b hl
+    obtain ⟨r, hr, hb⟩ := lookupBinding_record hl
+    split at h
+    · rename_i v' hv
+      cases h
+      exact run_getBinding hl hv
+    · rename_i hv
+      split at h
+      · rename_i t y hi
+        split at h
+        · rw [hr] at hi
+          simp only [Option.bind_some] at hi
+          cases ht : s.env? t with
+          | none => rw [ht] at h; cases h
+          | some rt =>
+            rw [ht] at h
+            simp only [Option.bind_some] at h
+            simp [getBinding, run_bind, run_resolve hl, run_getEnv hr, hb, hv, hi, targetBindingValue,
+              run_getEnv ht, h]
+        · cases h
+      · cases h
 
 theorem run_updateBinding {r : EnvRec} (he : s.env? l = some r) :
     run (updateBinding l x b) s = (.ok ⟨⟩, writeBinding s l r x b) := by

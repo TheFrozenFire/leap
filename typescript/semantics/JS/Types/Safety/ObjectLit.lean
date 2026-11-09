@@ -76,7 +76,8 @@ theorem Step.withObj {W W' : StoreTy} {s s' : State} {env : EnvLoc} {sm : Summar
     Step W s (W'.withObj l d) s' env sm inits where
   ext := hst.ext.trans (StoreTy.withObj_ext hw)
   ok := by
-    refine ⟨fun l' d' hd' => ?_, fun l' bs hb => ?_, hst.ok.cells⟩
+    refine ⟨fun l' d' hd' => ?_, fun l' bs hb => ?_, hst.ok.cells,
+      hst.ok.imports_of_envs (StoreTy.withObj_ext hw) (fun _ => rfl) rfl⟩
     rotate_left
     · obtain ⟨hnd, e, he, hv⟩ := hst.ok.envs l' bs hb
       exact ⟨hnd, e, he, fun x t hx => (hv x t hx).imp fun b ⟨hb, hb'⟩ =>
@@ -378,7 +379,7 @@ theorem props_out {j : Nat} {P : Expr → Prop} (ih : ∀ j', j' < j → NamedSa
       have hct := closureHasType_new (c := { code := .function g, env, kind := .method, homeObject := some l })
         ht.store ht.flow ht.tvars ht.closed ht.wf hf hwF hcov hgA rfl rfl rfl
       have stepA : Step W₁ s₁ (W₁.withObj s₁.objs.size (.function ((Ty.fn tps recv ps rst res).subst σ))) sA env {} [] :=
-        Step.alloc_closure (o := mo) ht.store hgA hcellsA (by simp [sA]) rfl hFs hct rfl hg (by
+        Step.alloc_closure (o := mo) ht.store hgA rfl hcellsA (by simp [sA]) rfl hFs hct rfl hg (by
           intro l' o' c' ho' hk'
           simp only [sA, Logic.obj?_pushObj] at ho'
           split at ho'

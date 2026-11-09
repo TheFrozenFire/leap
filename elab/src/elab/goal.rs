@@ -25,24 +25,24 @@ impl<C: Core> Elab<C> {
     }
 
     /// Whether the declaration of `y` (its type or value) mentions `x`.
-    fn decl_depends_on(&mut self, y: u32, x: u32) -> bool {
+    pub(super) fn decl_depends_on(&mut self, y: u32, x: u32) -> bool {
         let d = self.m.fdecl(y);
         let (t, v) = (d.ty, d.val);
         self.depends_on(t, x) || v.is_some_and(|v| self.depends_on(v, x))
     }
 
-    /// Lean's `collectForwardDeps`: `xs` (in context order unless `preserve_order`) followed by the
-    /// later variables of the current context that depend on them.
+    /// Lean's `collectForwardDeps`: `xs` and the later variables of the current context that depend
+    /// on them, in context order, or `xs` first when `preserve_order`.
     pub(super) fn collect_forward_deps(&mut self, xs: &[u32], preserve_order: bool) -> Vec<u32> {
         let all = self.m.ctx_fvars(self.m.lctx());
-        let mut out: Vec<u32> = if preserve_order { xs.to_vec() } else { all.iter().copied().filter(|x| xs.contains(x)).collect() };
+        let mut out: Vec<u32> = if preserve_order { xs.to_vec() } else { Vec::new() };
         let Some(start) = all.iter().position(|x| xs.contains(x)) else { return out };
         for &y in &all[start..] {
             if out.contains(&y) {
                 continue;
             }
             let deps: Vec<u32> = out.clone();
-            if deps.iter().any(|&x| self.decl_depends_on(y, x)) {
+            if xs.contains(&y) || deps.iter().any(|&x| self.decl_depends_on(y, x)) {
                 out.push(y);
             }
         }
@@ -508,6 +508,10 @@ impl<C: Core> Elab<C> {
             h
         };
         Ok(self.m.st().app(e, h))
+    }
+
+    pub(super) fn ctor_app_pub(&mut self, e: Expr) -> Option<Name> {
+        self.ctor_app(e).map(|(c, _)| c)
     }
 
     /// Lean's `constructorApp'?` after `whnf`: the constructor and the arguments of `e`, a numeral

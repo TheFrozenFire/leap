@@ -10,11 +10,12 @@
 //! kinds are written whenever they change. A query record carries the core's configuration and
 //! inputs and is followed by its result and the state changes it made.
 use crate::core::Core;
-use crate::expr::{BI, E, Expr};
+use crate::env::{Const, Hints, Kind};
+use crate::expr::{BI, E, Expr, KVal, KV};
 use crate::level::{LNode, Level, Levels};
 use crate::meta::{Ctx, CtxNode, Delayed, Ex, FVarDecl, LMVarDecl, MKind, MVarDecl, Meta, Postponed, R, Transparency};
 use crate::name::{Name, Part};
-use num_bigint::BigUint;
+use num_bigint::{BigInt, BigUint, Sign};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::io::Write;
 
@@ -37,6 +38,7 @@ const T_QUERY: u8 = 16;
 const T_RESULT: u8 = 17;
 const T_END: u8 = 18;
 const T_HIDDEN: u8 = 19;
+const T_AUX: u8 = 20;
 
 pub const Q_DEFEQ: u8 = 0;
 pub const Q_WHNF: u8 = 1;
@@ -140,8 +142,10 @@ pub struct QLog {
     n_ctx: usize,
     n_mvars: usize,
     n_lmvars: usize,
+    /// The number of auxiliary declarations written.
+    n_aux: usize,
     postponed: Vec<(u32, u32)>,
-    scope: Option<(Vec<Name>, Vec<Name>, Vec<Name>)>,
+    scope: Option<(Vec<Name>, Vec<(Name, u32)>, Vec<Name>)>,
     /// The number of names right after the environment and elaboration data are loaded.
     name_base: u32,
     pub queries: u64,
@@ -167,6 +171,7 @@ impl QLog {
             n_ctx: 0,
             n_mvars: 0,
             n_lmvars: 0,
+            n_aux: 0,
             postponed: Vec::new(),
             scope: None,
             name_base: m.data_names,
@@ -275,7 +280,7 @@ impl QLog {
                     E::App(f, a) => stack.extend([(a, false), (f, false)]),
                     E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => stack.extend([(b, false), (t, false)]),
                     E::Let(_, t, v, b, _) => stack.extend([(b, false), (v, false), (t, false)]),
-                    E::Proj(_, _, x) => stack.push((x, false)),
+                    E::Proj(_, _, x) | E::MData(_, x) => stack.push((x, false)),
                     _ => {}
                 }
                 continue;
@@ -287,6 +292,14 @@ impl QLog {
                     self.list(m, us);
                 }
                 E::Lam(n, ..) | E::Pi(n, ..) | E::Let(n, ..) | E::Proj(n, ..) => self.name(m, n),
+                E::MData(kv, _) => {
+                    for (k, v) in m.st.kv_entries(kv) {
+                        self.name(m, *k);
+                        if let KVal::Name(n) = v {
+                            self.name(m, *n);
+                        }
+                    }
+                }
                 _ => {}
             }
             self.exprs.insert(e.0);
@@ -363,6 +376,39 @@ impl QLog {
                     o.b(12);
                     o.u(n.0 as u64);
                     o.u(i as u64);
+                    o.u(x.0 as u64);
+                }
+                E::MData(kv, x) => {
+                    o.b(13);
+                    let es = m.st.kv_entries(kv);
+                    o.u(es.len() as u64);
+                    for (k, v) in es {
+                        o.u(k.0 as u64);
+                        match v {
+                            KVal::Str(s) => {
+                                o.b(0);
+                                o.bytes(s.as_bytes());
+                            }
+                            KVal::Bool(b) => {
+                                o.b(1);
+                                o.b(*b as u8);
+                            }
+                            KVal::Name(n) => {
+                                o.b(2);
+                                o.u(n.0 as u64);
+                            }
+                            KVal::Nat(k) => {
+                                o.b(3);
+                                o.bytes(&k.to_bytes_le());
+                            }
+                            KVal::Int(k) => {
+                                o.b(4);
+                                let (sign, mag) = k.to_bytes_le();
+                                o.b((sign == Sign::Minus) as u8);
+                                o.bytes(&mag);
+                            }
+                        }
+                    }
                     o.u(x.0 as u64);
                 }
             }
@@ -511,21 +557,61 @@ impl QLog {
         }
         let scope = (m.active_ns.clone(), m.local_insts.clone(), m.erased_insts.clone());
         if self.scope.as_ref() != Some(&scope) {
-            for ns in [&scope.0, &scope.1, &scope.2] {
+            for ns in [&scope.0, &scope.2] {
                 for &n in ns {
                     self.name(m, n);
                 }
             }
+            for &(n, _) in &scope.1 {
+                self.name(m, n);
+            }
             let o = &mut self.out;
             o.b(T_SCOPE);
-            for ns in [&scope.0, &scope.1, &scope.2] {
-                o.u(ns.len() as u64);
-                for &n in ns {
-                    o.u(n.0 as u64);
-                }
+            o.u(scope.0.len() as u64);
+            for &n in &scope.0 {
+                o.u(n.0 as u64);
+            }
+            o.u(scope.1.len() as u64);
+            for &(n, prio) in &scope.1 {
+                o.u(n.0 as u64);
+                o.u(prio as u64);
+            }
+            o.u(scope.2.len() as u64);
+            for &n in &scope.2 {
+                o.u(n.0 as u64);
             }
             self.scope = Some(scope);
         }
+        for k in self.n_aux..m.aux.len() {
+            let c = &m.aux[k];
+            let (value, kind) = match c.kind {
+                Kind::Def { value, hints: Hints::Opaque } => (value, 0),
+                Kind::Def { value, hints: Hints::Abbrev } => (value, 1),
+                Kind::Def { value, hints: Hints::Regular(h) } => (value, 2 + h as u64),
+                Kind::Thm { value } => (value, u64::MAX),
+                Kind::Opaque { value } => (value, u64::MAX - 1),
+                // The type stands in for the value an axiom lacks.
+                Kind::Axiom => (c.ty, u64::MAX - 2),
+                _ => panic!("query log: an auxiliary declaration is a definition, theorem, opaque constant or axiom"),
+            };
+            self.name(m, c.name);
+            for &p in &c.lparams {
+                self.name(m, p);
+            }
+            self.expr(m, c.ty);
+            self.expr(m, value);
+            let o = &mut self.out;
+            o.b(T_AUX);
+            o.u(c.name.0 as u64);
+            o.u(c.lparams.len() as u64);
+            for &p in &c.lparams {
+                o.u(p.0 as u64);
+            }
+            o.u(c.ty.0 as u64);
+            o.u(value.0 as u64);
+            o.u(kind);
+        }
+        self.n_aux = m.aux.len();
     }
 
     fn write_file(&mut self) {
@@ -546,7 +632,7 @@ impl Meta {
     }
 
     /// Start the log of declaration `index`, after the core is reset for it.
-    pub fn qlog_start(&mut self, index: usize, target: Name) {
+    pub fn qlog_start(&mut self, index: usize) {
         let Some(mut q) = self.qlog.take() else { return };
         q.write_file();
         q.index = index;
@@ -559,6 +645,7 @@ impl Meta {
         q.n_ctx = self.ctx_nodes.len();
         q.n_mvars = self.mvars.len();
         q.n_lmvars = self.lmvars.len();
+        q.n_aux = 0;
         q.postponed.clear();
         q.scope = None;
         self.dirty_m.clear();
@@ -573,9 +660,15 @@ impl Meta {
         }
         o.u(q.n_fvars as u64);
         o.u(q.n_ctx as u64);
-        q.name(self, target);
+        let hidden: Vec<Name> = self.hidden_names().collect();
+        for &h in &hidden {
+            q.name(self, h);
+        }
         q.out.b(T_HIDDEN);
-        q.out.u(target.0 as u64);
+        q.out.u(hidden.len() as u64);
+        for &h in &hidden {
+            q.out.u(h.0 as u64);
+        }
         self.qlog = Some(q);
     }
     pub fn qlog_finish(&mut self) {
@@ -785,7 +878,8 @@ enum Change {
     Delayed(u32, Option<Delayed>),
     Kind(u32, MKind),
     Postponed(Vec<Postponed>),
-    Scope(Vec<Name>, Vec<Name>, Vec<Name>),
+    Scope(Vec<Name>, Vec<(Name, u32)>, Vec<Name>),
+    Aux(Const),
 }
 
 struct Query {
@@ -880,6 +974,7 @@ fn term_hash(m: &Meta, e: Expr, memo: &mut FxHashMap<Expr, u64>) -> u64 {
         E::BigNat(i) => mix(21, m.st.ex.bignats[i as usize].iter_u64_digits().fold(0, mix)),
         E::Str(i) => mix(22, m.st.ex.strs[i as usize].bytes().fold(0u64, |h, b| mix(h, b as u64))),
         E::Proj(n, i, x) => mix(mix(mix(23, n.0 as u64), i as u64), term_hash(m, x, memo)),
+        E::MData(kv, x) => mix(mix(24, kv_hash(m, kv)), term_hash(m, x, memo)),
     };
     memo.insert(e, h);
     h
@@ -916,8 +1011,23 @@ fn canon_hash(m: &Meta, e: Expr, vars: &mut Vec<(bool, u32)>) -> u64 {
             mix(mix(mix(19, ht), hv), canon_hash(m, b, vars))
         }
         E::Proj(n, i, x) => mix(mix(mix(23, n.0 as u64), i as u64), canon_hash(m, x, vars)),
+        E::MData(kv, x) => mix(mix(24, kv_hash(m, kv)), canon_hash(m, x, vars)),
         _ => term_hash(m, e, &mut FxHashMap::default()),
     }
+}
+/// A hash of a metadata map's entries, in order.
+fn kv_hash(m: &Meta, kv: KV) -> u64 {
+    let bytes = |h: u64, b: &[u8]| b.iter().fold(h, |h, &b| mix(h, b as u64));
+    m.st.kv_entries(kv).iter().fold(25, |h, (k, v)| {
+        let h = mix(h, k.0 as u64);
+        match v {
+            KVal::Str(s) => bytes(mix(h, 0), s.as_bytes()),
+            KVal::Bool(b) => mix(mix(h, 1), *b as u64),
+            KVal::Name(n) => mix(mix(h, 2), n.0 as u64),
+            KVal::Nat(k) => bytes(mix(h, 3), &k.to_bytes_le()),
+            KVal::Int(k) => bytes(mix(h, 4), &k.to_signed_bytes_le()),
+        }
+    })
 }
 /// Universe metavariables count alike.
 fn level_canon(m: &Meta, l: Level) -> u64 {
@@ -1002,7 +1112,7 @@ impl Reuse {
 /// Replay one declaration's log on the core `c`, checking each answer and state change
 /// exactly.
 /// `names` is the number of names `m` had right after loading its environment.
-pub fn replay_file<C: Core + AsMut<Meta>>(c: &mut C, names: u32, bytes: &[u8], stats: &mut Stats) {
+pub fn replay_file(c: &mut Meta, names: u32, bytes: &[u8], stats: &mut Stats) {
     let mut d = Dec { b: bytes, p: 0 };
     assert_eq!(d.b(), T_DECL);
     let index = d.u();
@@ -1012,8 +1122,8 @@ pub fn replay_file<C: Core + AsMut<Meta>>(c: &mut C, names: u32, bytes: &[u8], s
     }
     let bases_logged = Bases { name: bs[0], level: bs[1], list: bs[2], expr: bs[3], str_: bs[4], big: bs[5] };
     let (n_fvars, n_ctx) = (d.u() as usize, d.u() as usize);
-    c.reset();
-    let m = c.as_mut();
+    Core::reset(c);
+    let m = &mut *c;
     m.track = true;
     assert_eq!(bases(m, names), bases_logged, "log {index} was written against a different environment");
     assert_eq!((m.fvars.len(), m.ctx_nodes.len()), (n_fvars, n_ctx));
@@ -1033,7 +1143,7 @@ pub fn replay_file<C: Core + AsMut<Meta>>(c: &mut C, names: u32, bytes: &[u8], s
                     T_RESULT => res = Some(read_res(&mut d, &ids, q.kind)),
                     T_END => break,
                     _ => {
-                        if let Some(ch) = read_rec(t, &mut d, c.as_mut(), &mut ids) {
+                        if let Some(ch) = read_rec(t, &mut d, c, &mut ids) {
                             changes.push(ch);
                         }
                     }
@@ -1041,9 +1151,11 @@ pub fn replay_file<C: Core + AsMut<Meta>>(c: &mut C, names: u32, bytes: &[u8], s
             }
             run_query(c, &q, res.unwrap(), changes, &mut lens, stats, index);
         } else if t == T_HIDDEN {
-            c.as_mut().hidden = Some(ids.name(d.u32()));
-        } else if let Some(ch) = read_rec(t, &mut d, c.as_mut(), &mut ids) {
-            apply(c.as_mut(), ch, &mut lens);
+            let n = d.u() as usize;
+            let hidden: Vec<Name> = (0..n).map(|_| ids.name(d.u32())).collect();
+            c.set_hidden_names(&hidden);
+        } else if let Some(ch) = read_rec(t, &mut d, c, &mut ids) {
+            apply(c, ch, &mut lens);
         }
     }
 }
@@ -1159,26 +1271,42 @@ fn read_rec(t: u8, d: &mut Dec, m: &mut Meta, ids: &mut Ids) -> Option<Change> {
                         E::BigNat(d.u32())
                     } else {
                         let v = BigUint::from_bytes_le(d.bytes());
-                        let i = m.st.ex.bignats.len() as u32;
-                        m.st.ex.bignats.push(v);
-                        E::BigNat(i)
+                        E::BigNat(m.st.ex.bignats.intern(v))
                     }
                 }
                 11 => {
                     if d.b() == 0 {
                         E::Str(d.u32())
                     } else {
-                        let s = std::str::from_utf8(d.bytes()).unwrap().to_string();
-                        let i = m.st.ex.strs.len() as u32;
-                        m.st.ex.strs.push(s.into());
-                        E::Str(i)
+                        let s = std::str::from_utf8(d.bytes()).unwrap();
+                        E::Str(m.st.ex.strs.intern(s.into()))
                     }
                 }
-                _ => {
+                12 => {
                     let n = ids.name(d.u32());
                     let i = d.u32();
                     E::Proj(n, i, ids.expr(d.u32()))
                 }
+                13 => {
+                    let es: Vec<(Name, KVal)> = (0..d.u())
+                        .map(|_| {
+                            let k = ids.name(d.u32());
+                            let v = match d.b() {
+                                0 => KVal::Str(std::str::from_utf8(d.bytes()).unwrap().into()),
+                                1 => KVal::Bool(d.b() != 0),
+                                2 => KVal::Name(ids.name(d.u32())),
+                                3 => KVal::Nat(BigUint::from_bytes_le(d.bytes())),
+                                _ => {
+                                    let sign = if d.b() != 0 { Sign::Minus } else { Sign::Plus };
+                                    KVal::Int(BigInt::from_bytes_le(sign, d.bytes()))
+                                }
+                            };
+                            (k, v)
+                        })
+                        .collect();
+                    E::MData(m.st.kv(&es), ids.expr(d.u32()))
+                }
+                _ => unreachable!("query log: bad term tag"),
             };
             let e = m.st.mk(node);
             ids.exprs.insert(id, e);
@@ -1253,13 +1381,30 @@ fn read_rec(t: u8, d: &mut Dec, m: &mut Meta, ids: &mut Ids) -> Option<Change> {
                 .collect();
             Some(Change::Postponed(v))
         }
+        T_AUX => {
+            let name = ids.name(d.u32());
+            let n = d.u() as usize;
+            let lparams = (0..n).map(|_| ids.name(d.u32())).collect();
+            let ty = ids.expr(d.u32());
+            let value = ids.expr(d.u32());
+            let kind = match d.u() {
+                0 => Kind::Def { value, hints: Hints::Opaque },
+                1 => Kind::Def { value, hints: Hints::Abbrev },
+                u64::MAX => Kind::Thm { value },
+                k if k == u64::MAX - 1 => Kind::Opaque { value },
+                k if k == u64::MAX - 2 => Kind::Axiom,
+                h => Kind::Def { value, hints: Hints::Regular((h - 2) as u32) },
+            };
+            Some(Change::Aux(Const { name, lparams, ty, kind, unsafe_: false }))
+        }
         T_SCOPE => {
             let rd = |d: &mut Dec| -> Vec<Name> {
                 let n = d.u() as usize;
                 (0..n).map(|_| ids.name(d.u32())).collect()
             };
             let a = rd(d);
-            let l = rd(d);
+            let n = d.u() as usize;
+            let l = (0..n).map(|_| (ids.name(d.u32()), d.u32())).collect();
             let e = rd(d);
             Some(Change::Scope(a, l, e))
         }
@@ -1303,22 +1448,8 @@ fn apply(m: &mut Meta, c: Change, lens: &mut (usize, usize, usize, usize)) {
             m.lassign[i] = None;
             lens.3 = lens.3.max(i + 1);
         }
-        Change::Assign(i, v) => {
-            if std::env::var_os("LEAP_QTRACE").is_some() {
-                eprintln!("apply ?m{i} := {}", v.map_or("none".to_string(), |e| crate::pp::pp(m, e, 4)));
-            }
-            m.massign[i as usize] = v
-        }
-        Change::LAssign(i, v) => {
-            if std::env::var_os("LEAP_QTRACE").is_some() {
-                let shown = v.map(|l| {
-                    let e = m.st.sort(l);
-                    crate::pp::pp(m, e, 4)
-                });
-                eprintln!("apply ?u{i} := {shown:?}");
-            }
-            m.lassign[i as usize] = v
-        }
+        Change::Assign(i, v) => m.massign[i as usize] = v,
+        Change::LAssign(i, v) => m.lassign[i as usize] = v,
         Change::Delayed(i, v) => match v {
             Some(v) => {
                 m.dassign.insert(i, v);
@@ -1330,12 +1461,13 @@ fn apply(m: &mut Meta, c: Change, lens: &mut (usize, usize, usize, usize)) {
         Change::Kind(i, k) => m.mvars[i as usize].kind = k,
         Change::Postponed(v) => m.postponed = v,
         Change::Scope(a, l, e) => m.set_scope(&a, &l, &e),
+        Change::Aux(c) => m.aux.push(c),
     }
     m.bump_epoch();
 }
 
-fn run_query<C: Core + AsMut<Meta>>(c: &mut C, q: &Query, logged: Res, changes: Vec<Change>, lens: &mut (usize, usize, usize, usize), stats: &mut Stats, index: u64) {
-    let m = c.as_mut();
+fn run_query(c: &mut Meta, q: &Query, logged: Res, changes: Vec<Change>, lens: &mut (usize, usize, usize, usize), stats: &mut Stats, index: u64) {
+    let m = &mut *c;
     m.transparency = q.transparency;
     m.cfg = crate::meta::defeq::Cfg::of_bits(q.cfg as u32);
     m.opts.respect_transparency = q.opts & 1 != 0;
@@ -1351,29 +1483,23 @@ fn run_query<C: Core + AsMut<Meta>>(c: &mut C, q: &Query, logged: Res, changes: 
     let saved = m.save();
     let i0 = crate::instr::count();
     let got = match q.kind {
-        Q_DEFEQ => match c.is_def_eq(q.ins[0], q.ins[1]) {
+        Q_DEFEQ => match Core::is_def_eq(c, q.ins[0], q.ins[1]) {
             Ok(b) => Res::Bool(b),
             Err(x) => Res::Err(err_tag(&x)),
         },
-        Q_WHNF => Res::Expr(c.whnf(q.ins[0])),
-        Q_INFER => match c.infer(q.ins[0]) {
+        Q_WHNF => Res::Expr(Core::whnf(c, q.ins[0])),
+        Q_INFER => match Core::infer(c, q.ins[0]) {
             Ok(e) => Res::Expr(e),
             Err(x) => Res::Err(err_tag(&x)),
         },
-        Q_IMV => Res::Expr(c.instantiate_mvars(q.ins[0])),
-        _ => match c.synth_instance(q.ins[0]) {
+        Q_IMV => Res::Expr(Core::instantiate_mvars(c, q.ins[0])),
+        _ => match Core::synth_instance(c, q.ins[0]) {
             Ok(e) => Res::Opt(e),
             Err(x) => Res::Err(err_tag(&x)),
         },
     };
-    let m = c.as_mut();
+    let m = &mut *c;
     let instr = crate::instr::count() - i0;
-    if let Some(t) = std::env::var("LEAP_QSTATS").ok().and_then(|x| x.parse::<u64>().ok())
-        && instr >= t
-    {
-        let ins: Vec<String> = q.ins.iter().map(|&e| crate::pp::pp(m, e, 3)).collect();
-        eprintln!("query decl {index} {} {instr}: {}", KIND_NAMES[q.kind as usize], ins.join("  =?=  "));
-    }
     if let Some(r) = &mut stats.reuse {
         r.record(m, q, instr, index);
     }
@@ -1437,10 +1563,6 @@ fn run_query<C: Core + AsMut<Meta>>(c: &mut C, q: &Query, logged: Res, changes: 
     }
     for (i, v) in extra_m {
         if (i as usize) < lens.2 && !same_assignment(m, m.massign[i as usize], v) {
-            if std::env::var_os("LEAP_QSTATS").is_some() {
-                let show = |m: &Meta, x: Option<Expr>| x.map_or("none".to_string(), |e| crate::pp::pp(m, e, 4));
-                eprintln!("not logged ?m{i}: logged {} ours {}", show(m, m.massign[i as usize]), show(m, v));
-            }
             problems.push(format!("?m{i} assigned {v:?}, not logged"));
         }
     }
@@ -1467,9 +1589,6 @@ fn run_query<C: Core + AsMut<Meta>>(c: &mut C, q: &Query, logged: Res, changes: 
             }
         }
         let line = format!("decl {index} {}: {}", KIND_NAMES[q.kind as usize], problems.join("; "));
-        if std::env::var_os("LEAP_QSTATS").is_some() {
-            eprintln!("mismatch {line}");
-        }
         let defeq = (got == logged || result_ok) && state_ok;
         let list = if defeq { &mut stats.first_defeq } else { &mut stats.first_mismatches };
         if list.len() < 20 {
@@ -1516,12 +1635,6 @@ fn defeq_in_logged_state(m: &mut Meta, a: Expr, b: Expr, nmvars: usize) -> bool 
     let r = m.new_depth(|m| m.with_transparency(Transparency::Default, |m| m.is_def_eq(a, b)));
     m.restore(saved);
     matches!(r, Ok(true))
-}
-
-impl AsMut<Meta> for Meta {
-    fn as_mut(&mut self) -> &mut Meta {
-        self
-    }
 }
 
 fn err_tag(x: &Ex) -> u8 {

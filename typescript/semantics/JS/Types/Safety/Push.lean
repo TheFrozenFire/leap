@@ -64,7 +64,7 @@ theorem run_set_append {n : Nat} (ho : s.obj? l = some o) (hk : o.kind = .array 
       (.ok (), { s with objs := s.objs.set! l (withLength (appendProp o (.ofNat n) v) (n + 1)) }) := by
   have hl := Logic.lt_of_obj? ho
   have hown : o.ownProperty? (.ofNat n) = none := by simp [Obj.ownProperty?, hk, ofNat_ne_length, hlook]
-  simp only [Builtins.Object.set, objSet, run_bind, Logic.run_findProperty hfind]
+  simp only [Builtins.Object.set, run_bind, Logic.run_objSet_nonNamespace ho (by simp [hk]), Logic.run_findProperty hfind]
   simp [setWithOwnDescriptor, getOwnProperty?, run_bind, Logic.run_getObj ho, hu, hown, createDataProperty,
     defineOwnProperty, hk, ofNat_ne_length, Logic.PropertyKey.isArrayIndex?_ofNat hn, defineInProps, hlook,
     validateAndApply, Descriptor.ofValue, Property.toDescriptor, Descriptor.isAccessor, he, setObj, modifyObj,
@@ -79,7 +79,7 @@ theorem run_set_new {i n : Nat} (ho : s.obj? l = some o) (hk : o.kind = .array n
     run (Builtins.Object.set call l (.ofNat i) v) s =
       (.ok (), { s with objs := s.objs.set! l (appendProp o (.ofNat i) v) }) := by
   have hown : o.ownProperty? (.ofNat i) = none := by simp [Obj.ownProperty?, hk, ofNat_ne_length, hlook]
-  simp only [Builtins.Object.set, objSet, run_bind, Logic.run_findProperty hfind]
+  simp only [Builtins.Object.set, run_bind, Logic.run_objSet_nonNamespace ho (by simp [hk]), Logic.run_findProperty hfind]
   simp [setWithOwnDescriptor, getOwnProperty?, run_bind, Logic.run_getObj ho, hu, hown, createDataProperty,
     defineOwnProperty, hk, ofNat_ne_length, isArrayIndex?_ofNat_large hi, defineInProps, hlook,
     validateAndApply, Descriptor.ofValue, Property.toDescriptor, Descriptor.isAccessor, he, setObj,
@@ -93,7 +93,7 @@ theorem run_set_replace {i n : Nat} {v₀ : Value} (ho : s.obj? l = some o) (hk 
   have hown : o.ownProperty? (.ofNat i) = some (.data v₀) := by
     simp [Obj.ownProperty?, hk, ofNat_ne_length, hlook]
   have hfind := Logic.findPropertyP_own (k := .ofNat i) ho hown
-  simp only [Builtins.Object.set, objSet, run_bind, Logic.run_findProperty hfind]
+  simp only [Builtins.Object.set, run_bind, Logic.run_objSet_nonNamespace ho (by simp [hk]), Logic.run_findProperty hfind]
   simp [setWithOwnDescriptor, getOwnProperty?, run_bind, Logic.run_getObj ho, hu, hown, defineOwnProperty, hk,
     ofNat_ne_length, isArrayIndex?_ofNat_large hi, defineInProps, hlook, validateAndApply_value, setObj,
     setValue, Logic.run_map, replaceProp]
@@ -234,10 +234,10 @@ theorem run_setLength_same {s : State} {o : Obj} {n : Nat} (ho : s.obj? l = some
   have hset : s.objs.setIfInBounds l
       { kind := .array n true, props := o.props, proto := o.proto, extensible := o.extensible } = s.objs := by
     rw [hoeq]; exact Logic.setIfInBounds_self ho
-  simp [Builtins.Array.setLength, Builtins.Object.set, objSet, setWithOwnDescriptor, run_bind,
+  simp [Builtins.Array.setLength, Builtins.Object.set, Logic.run_objSet_nonNamespace ho (by simp [hk]), setWithOwnDescriptor, run_bind,
     Logic.run_findProperty hf, getOwnProperty?, Logic.run_getObj ho, hown, hu, defineOwnProperty, hk,
     arraySetLength, hu32, he, validateAndApply, Descriptor.isAccessor, Descriptor.isData, setObj,
-    Id.run, toNumber, hset]
+    Id.run, toNumber, hset, Logic.run_map]
 
 /-- [[Set]] of an array's `length` past the array-index range throws a RangeError. -/
 theorem run_setLength_large {s : State} {o : Obj} {n : Nat} (ho : s.obj? l = some o)
@@ -249,7 +249,7 @@ theorem run_setLength_large {s : State} {o : Obj} {n : Nat} (ho : s.obj? l = som
   have hown : o.ownProperty? (.string lengthKey) = some (.data (.number (.ofNat (2^32 - 1))) true false false) := by
     simp [Obj.ownProperty?, hk]
   have hf := Logic.findPropertyP_own ho hown
-  simp [Builtins.Array.setLength, Builtins.Object.set, objSet, setWithOwnDescriptor, run_bind,
+  simp [Builtins.Array.setLength, Builtins.Object.set, Logic.run_objSet_nonNamespace ho (by simp [hk]), setWithOwnDescriptor, run_bind,
     Logic.run_findProperty hf, getOwnProperty?, Logic.run_getObj ho, hown, hu, defineOwnProperty, hk,
     arraySetLength, hu32, he, hne, toNumber, run_throwError]
 
