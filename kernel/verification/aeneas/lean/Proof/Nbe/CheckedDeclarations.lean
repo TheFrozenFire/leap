@@ -9,19 +9,20 @@ open Aeneas Aeneas.Std Kernel.Proof.Spec
 
 namespace Kernel.Proof.Nbe
 
-/-- The installed body and its checked representative have the same syntax after the installed universe parameters are instantiated at the source check's formal parameters. Universe normalization is accounted for by equality at every valuation. This is a local syntax certificate, independent of agreement between declaration worlds. -/
+/-- The installed body and its checked representative have the same syntax after the installed universe parameters are instantiated at the source check's formal parameters. Universe normalization is accounted for by equality at every valuation. Renamed parameters retain support of the installed syntax in its own formal parameters. This is a local syntax certificate, independent of agreement between declaration worlds. -/
 def SourceBody (target : World) (parameters : List ConLeche.Name) (term : U32)
     (source : World) (sourceParameters : List ConLeche.Name) (representative : U32) : Prop :=
   parameters.length = sourceParameters.length ∧ ∃ expression,
     ExprReads target.terms target.environment noLocals term expression ∧
     Terms.EvalExprReads source.terms source.environment noLocals representative
-      (expression.instantiateLevelParams parameters (sourceParameters.map .param))
+      (expression.instantiateLevelParams parameters (sourceParameters.map .param)) ∧
+    (parameters = sourceParameters ∨ Terms.UniverseSupported parameters expression)
 
 /-- A body is its own representative under its own formal universe parameters. -/
 theorem SourceBody.refl {W parameters term expression}
     (reading : ExprReads W.terms W.environment noLocals term expression) :
     SourceBody W parameters term W parameters term := by
-  refine ⟨rfl, expression, reading, ?_⟩
+  refine ⟨rfl, expression, reading, ?_, .inl rfl⟩
   rw [ConLeche.Expr.instantiateLevelParams_self]
   exact .of_reads reading
 
@@ -30,16 +31,16 @@ theorem SourceBody.mono {W W' parameters term source sourceParameters representa
     (body : SourceBody W parameters term source sourceParameters representative)
     (growth : ReadingExtends W.terms W'.terms W.environment W'.environment) :
     SourceBody W' parameters term source sourceParameters representative := by
-  obtain ⟨arity, expression, target, checked⟩ := body
-  exact ⟨arity, expression, target.mono growth, checked⟩
+  obtain ⟨arity, expression, target, checked, hygiene⟩ := body
+  exact ⟨arity, expression, target.mono growth, checked, hygiene⟩
 
 /-- Appended source syntax retains the universe-instance reading of a representative. Checking derivations and declaration changes are separate from this syntax-only fact. -/
 theorem SourceBody.source_mono {target parameters term source source' sourceParameters representative}
     (body : SourceBody target parameters term source sourceParameters representative)
     (growth : ReadingExtends source.terms source'.terms source.environment source'.environment) :
     SourceBody target parameters term source' sourceParameters representative := by
-  obtain ⟨arity, expression, targetRead, representativeRead⟩ := body
-  exact ⟨arity, expression, targetRead, representativeRead.mono growth⟩
+  obtain ⟨arity, expression, targetRead, representativeRead, hygiene⟩ := body
+  exact ⟨arity, expression, targetRead, representativeRead.mono growth, hygiene⟩
 
 /-- A rule replacement's recorded agreement in its checking world. Identical representatives use the same occurrence. A changed representative retains both actual evaluations and the positive conversion, with their exact combined derivation size. Conversion is oriented as in `check_supplied_rules`: supplied code against generated code. No comparison is asserted in the replacement world. -/
 inductive RuleLink (source : World) (frame : Ctx) (generated supplied : U32) : Nat → Prop

@@ -68,6 +68,9 @@ pub struct XKey {
 
 const TC_FVAR_BASE: u32 = 0xF000_0000;
 
+/// The most tokens a key has: a larger problem's answer is not shared across declarations.
+const MAX_KEY_TOKENS: usize = 1 << 20;
+
 impl Meta {
     /// The indexes of the environment's instances that sharing across declarations consults; built with the
     /// environment, as they depend only on it.
@@ -251,6 +254,12 @@ impl Meta {
     /// declarations by their ids; `None` for universe metavariables, and strings and large literals of the
     /// declaration.
     pub(super) fn ser(&mut self, e: Expr, out: &mut Vec<u32>, vars: &mut Vec<(bool, u32)>, lvars: &mut Vec<u32>) -> Option<()> {
+        // A key written as a tree can be exponentially larger than its term (shared subterms, such as the let values
+        // of a well-founded definition's unfolding, are written each time): past this size the problem is not
+        // shared.
+        if out.len() > MAX_KEY_TOKENS {
+            return None;
+        }
         let var = |fv: bool, i: u32, vars: &mut Vec<(bool, u32)>| match vars.iter().position(|&v| v == (fv, i)) {
             Some(k) => k as u32,
             None => {

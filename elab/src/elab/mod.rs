@@ -16,6 +16,7 @@ pub mod matcher;
 pub mod solve_overlap;
 pub mod pattern_vars;
 pub mod meta_cases;
+pub mod native_macros;
 pub mod norm_cast;
 pub mod kinds;
 pub mod lean_meta;
@@ -107,10 +108,16 @@ pub struct Elab<C: Core> {
     pub scope: Scope,
     /// The namespaces this file's `namespace` and `section` commands registered.
     pub file_namespaces: rustc_hash::FxHashSet<Name>,
+    /// The namespaces the current command registered that importers do not know yet.
+    pub new_namespaces: Vec<Name>,
     /// The enclosing scopes, outermost first.
     pub scopes: Vec<command::OuterScope>,
     /// The effects of the commands since `take_effects`.
     pub effects: command::CommandEffects,
+    /// The parser state the current command was parsed in, for the syntax commands and quotations.
+    pub parser_view: Option<syntax_cmds::elab_host::ParserView>,
+    /// The hygienic names the syntax commands' expansions have made.
+    pub syntax_fresh: u64,
     pub pending: Pending,
     pub synth: Synth,
     /// Universe names usable in the declaration, in order.
@@ -198,7 +205,10 @@ impl<C: Core> Elab<C> {
             scope: Scope::default(),
             scopes: Vec::new(),
             file_namespaces: rustc_hash::FxHashSet::default(),
+            new_namespaces: Vec::new(),
             effects: command::CommandEffects::default(),
+            parser_view: None,
+            syntax_fresh: 0,
             pending: Pending::new(),
             synth: Synth::default(),
             level_names: Vec::new(),

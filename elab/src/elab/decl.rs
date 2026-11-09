@@ -208,14 +208,14 @@ impl<C: Core> Elab<C> {
                 let n = id.ident_name().unwrap_or(Name::ANON);
                 for ns in self.resolve_namespace(n)? {
                     self.scope.opens.push(OpenDecl::Simple(ns, Vec::new()));
-                    self.scope.active.push(ns);
+                    self.activate_scoped(ns);
                 }
             }
         } else if k == self.k.open_scoped {
             for id in o.arg(1).args() {
                 let n = id.ident_name().unwrap_or(Name::ANON);
                 for ns in self.resolve_namespace(n)? {
-                    self.scope.active.push(ns);
+                    self.activate_scoped(ns);
                 }
             }
         } else if k == self.k.open_only {
@@ -232,7 +232,7 @@ impl<C: Core> Elab<C> {
             let ns = self.resolve_namespace(n)?[0];
             let hidden: Vec<Name> = o.arg(2).args().iter().filter_map(|i| i.ident_name()).collect();
             self.scope.opens.push(OpenDecl::Simple(ns, hidden));
-            self.scope.active.push(ns);
+            self.activate_scoped(ns);
         } else if k == self.k.open_renaming {
             let n = o.arg(0).ident_name().unwrap_or(Name::ANON);
             let ns = self.resolve_namespace(n)?[0];

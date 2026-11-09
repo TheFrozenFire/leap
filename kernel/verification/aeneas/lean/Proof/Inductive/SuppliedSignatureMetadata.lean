@@ -1,3 +1,4 @@
+import Proof.Inductive.SuppliedUniverseGuard
 import Proof.Inductive.SuppliedMetadata
 import Proof.Inductive.MetadataComparison
 import Proof.Inductive.IteratorFind
@@ -59,37 +60,48 @@ theorem verify_rec_metadata {input after actual generated names}
         · simp [arity] at h
           cases actualKind : actual.d.kind <;> simp only [actualKind] at h <;> try {simp at h}
           case Recursor ap ai am an ar ak parent =>
-            cases expectedKind : expected.kind <;> simp only [expectedKind] at h <;> try {simp at h}
-            case Recursor ep ei em en er ek expectedParent =>
-              obtain ⟨different, hc, h⟩ := bind_eq_ok h
-              cases different with
-              | true =>
-                simp only [↓reduceIte] at h
-                obtain ⟨_, _, h⟩ := bind_eq_ok h
-                simp at h
-              | false =>
-                obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := recursor_counts_eq hc
-                simp only [Bool.false_eq_true, ↓reduceIte] at h
-                by_cases count : ar.val.length = er.val.length
-                · simp [count, core.slice.Slice.iter,
-                    core.iter.traits.iterator.Iterator.zip.trait_default,
-                    core.iter.traits.iterator.Iterator.zip.default,
-                    SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter,
-                    bind_ok] at h
-                  obtain ⟨out, loop, h⟩ := bind_eq_ok h
-                  have success : out.elim Prod.fst Prod.fst = .Ok () := by
-                    cases out <;> cases Result.ok_injective h <;> rfl
-                  have rules := verify_rec_loop0_rules_metadata _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ loop success
-                  refine ⟨expected, member, foundEq.symm, group, safe, nameEq, ?_, _, _, _, _, ar, er, _, parent, expectedParent, actualKind, expectedKind, ?_⟩
-                  · exact arity
-                  · apply List.forall₂_iff_zip.mpr
-                    constructor
-                    · exact count
-                    · intro a b hp
-                      exact rules (a, b) (by simpa [alloc.vec.Vec.deref, alloc.vec.Vec.val] using hp)
-                · simp [count] at h
+            obtain ⟨different, _, h⟩ := bind_eq_ok h
+            obtain ⟨guarded, guardCall, h⟩ := bind_eq_ok h
+            have guardCall : suppliedUniverseGuard input actual ar different = ok guarded := by
+              simpa only [suppliedUniverseGuard, core.slice.Slice.iter, bind_ok, core.convert.IntoFrom.into] using guardCall
+            have preserved := suppliedUniverseGuard_frame (input := input) (actual := actual) (rules := ar)
+              (different := different) guardCall
+            rcases preserved with same | ⟨error, rejected⟩
+            · subst guarded
+              dsimp! only at h
+              cases expectedKind : expected.kind <;> simp only [expectedKind] at h <;> try {simp at h}
+              case Recursor ep ei em en er ek expectedParent =>
+                obtain ⟨different, hc, h⟩ := bind_eq_ok h
+                cases different with
+                | true =>
+                  simp only [↓reduceIte] at h
                   obtain ⟨_, _, h⟩ := bind_eq_ok h
                   simp at h
+                | false =>
+                  obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := recursor_counts_eq hc
+                  simp only [Bool.false_eq_true, ↓reduceIte] at h
+                  by_cases count : ar.val.length = er.val.length
+                  · simp [count, core.slice.Slice.iter,
+                      core.iter.traits.iterator.Iterator.zip.trait_default,
+                      core.iter.traits.iterator.Iterator.zip.default,
+                      SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter,
+                      bind_ok] at h
+                    obtain ⟨out, loop, h⟩ := bind_eq_ok h
+                    have success : out.elim Prod.fst Prod.fst = .Ok () := by
+                      cases out <;> cases Result.ok_injective h <;> rfl
+                    have rules := verify_rec_loop0_rules_metadata _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ loop success
+                    refine ⟨expected, member, foundEq.symm, group, safe, nameEq, ?_, _, _, _, _, ar, er, _, parent, expectedParent, actualKind, expectedKind, ?_⟩
+                    · exact arity
+                    · apply List.forall₂_iff_zip.mpr
+                      constructor
+                      · exact count
+                      · intro a b hp
+                        exact rules (a, b) (by simpa [alloc.vec.Vec.deref, alloc.vec.Vec.val] using hp)
+                  · simp [count] at h
+                    obtain ⟨_, _, h⟩ := bind_eq_ok h
+                    simp at h
+            · subst guarded
+              simp at h
         · simp [arity] at h
           obtain ⟨_, _, h⟩ := bind_eq_ok h
           simp at h

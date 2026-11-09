@@ -1,4 +1,5 @@
 import Proof.Nbe.UniverseScopeBT
+import Proof.Nbe.UniverseInstanceScope
 import Proof.Nbe.NeedsBT
 import Proof.Nbe.TermMetadataBE
 import Proof.Nbe.ImportLevelPrimitiveBE
@@ -60,21 +61,72 @@ theorem proj_inv {W e n i s} (h : UniverseClosed W e) (hn : W.node e = some (.Pr
 
 end UniverseClosed
 
+/-- Every universe leaf is constant after the environment's captured substitution. -/
+def UniverseUnder (W : World) (σ : CEnv) (e : U32) : Prop :=
+  ∀ level, UniverseLeaf W e level → (level.under σ).Constant
+
+namespace UniverseUnder
+
+theorem sub {W σ e c} (h : UniverseUnder W σ e)
+    (leaves : ∀ level, UniverseLeaf W c level → UniverseLeaf W e level) :
+    UniverseUnder W σ c := fun level leaf => h level (leaves level leaf)
+
+theorem push {W σ e a} (h : UniverseUnder W σ e) : UniverseUnder W (σ.push a) e := h
+
+theorem agree {W σ σ' e} (h : UniverseUnder W σ e) (same : σ.subst = σ'.subst) :
+    UniverseUnder W σ' e := by
+  intro level leaf left right
+  change level (σ'.subst left) = level (σ'.subst right)
+  rw [← same]
+  exact h level leaf left right
+
+theorem sort_inv {W σ e j u} (h : UniverseUnder W σ e) (hn : W.node e = some (.Sort j))
+    (hl : W.level j = some u) : (u.under σ).Constant := h u (.sort hn hl)
+
+theorem const_inv {W σ e n us ls} (h : UniverseUnder W σ e) (hn : W.node e = some (.Const n us))
+    (hl : W.args us = some ls) : ∀ u ∈ ls, (u.under σ).Constant :=
+  fun u member => h u (.constant hn hl member)
+
+theorem app_inv {W σ e f a} (h : UniverseUnder W σ e) (hn : W.node e = some (.App f a)) :
+    UniverseUnder W σ f ∧ UniverseUnder W σ a :=
+  ⟨h.sub (fun _ => .appFunction hn), h.sub (fun _ => .appArgument hn)⟩
+
+theorem lam_inv {W σ e d b} (h : UniverseUnder W σ e) (hn : W.node e = some (.Lam d b)) :
+    UniverseUnder W σ d ∧ UniverseUnder W σ b :=
+  ⟨h.sub (fun _ => .lamDomain hn), h.sub (fun _ => .lamBody hn)⟩
+
+theorem pi_inv {W σ e d b} (h : UniverseUnder W σ e) (hn : W.node e = some (.Pi d b)) :
+    UniverseUnder W σ d ∧ UniverseUnder W σ b :=
+  ⟨h.sub (fun _ => .piDomain hn), h.sub (fun _ => .piBody hn)⟩
+
+theorem let_inv {W σ e t v b} (h : UniverseUnder W σ e) (hn : W.node e = some (.Let t v b)) :
+    UniverseUnder W σ t ∧ UniverseUnder W σ v ∧ UniverseUnder W σ b :=
+  ⟨h.sub (fun _ => .letType hn), h.sub (fun _ => .letValue hn), h.sub (fun _ => .letBody hn)⟩
+
+theorem proj_inv {W σ e n i s} (h : UniverseUnder W σ e) (hn : W.node e = some (.Proj n i s)) :
+    UniverseUnder W σ s := h.sub (fun _ => .projection hn)
+
+end UniverseUnder
+
+/-- Raw parameter-free syntax remains constant under every captured substitution. -/
+theorem UniverseClosed.under {W e} (h : UniverseClosed W e) (σ : CEnv) : UniverseUnder W σ e := by
+  intro level leaf
+  induction leaf <;> cases h <;> simp_all [Lvl.Constant.under]
+
 /-- The universe checks consulted by a neutral head. Rigid and local heads
 return their recorded types without checking those types' universe support. -/
 def HeadUniverseClosed : CHead → Prop
   | .const _ us _ => ∀ u ∈ us, u.Constant
   | _ => True
 
-/-- Values produced by parameter-free evaluation. Captures are constrained
-only at indices that the closure observes. -/
+/-- Values with constant instantiated universe leaves. Closure syntax is checked under its captured substitution, and captures only at observed indices. -/
 inductive UniverseVal (W : World) : CVal → Prop
   | neutral {h es} : HeadUniverseClosed h →
       (∀ a, CElim.app a ∈ es → UniverseVal W a) → UniverseVal W (.neutral h es)
-  | lam {d σ b} : UniverseClosed W d → UniverseClosed W b →
+  | lam {d σ b} : UniverseUnder W σ d → UniverseUnder W σ b →
       (∀ i a, (Mentions W d i ∨ Mentions W b (i + 1)) → σ.cell i = some a → UniverseVal W a) →
       UniverseVal W (.lam d σ b)
-  | pi {d σ b} : UniverseClosed W d → UniverseClosed W b →
+  | pi {d σ b} : UniverseUnder W σ d → UniverseUnder W σ b →
       (∀ i a, (Mentions W d i ∨ Mentions W b (i + 1)) → σ.cell i = some a → UniverseVal W a) →
       UniverseVal W (.pi d σ b)
   | sort {u} : u.Constant → UniverseVal W (.sort u)
@@ -174,12 +226,12 @@ def StringExposureUniverse (W : World) : Prop :=
     Derives W Δ (.project c' n i r) → UniverseVal W c'
 
 private def ScopeClaim (W : World) (Δ : Ctx) : Form → Prop
-  | .eval σ e v => UniverseClosed W e → UniverseCaptures W σ e → UniverseVal W v
+  | .eval σ e v => UniverseUnder W σ e → UniverseCaptures W σ e → UniverseVal W v
   | .apply f a r => UniverseVal W f → UniverseVal W a → UniverseVal W r
   | .project s _ _ r => UniverseVal W s → UniverseVal W r
   | .strList check cs r => UniverseVal W r ∧ ∀ ps sc, Derives W (Δ.rescope ps sc) (.strList check cs r)
   | .strCtor _ r => UniverseVal W r
-  | .infer g σ e T => UniverseClosed W e → UniverseCaptures W σ e →
+  | .infer g σ e T => UniverseUnder W σ e → UniverseCaptures W σ e →
       ∀ ps sc, InferD W (Δ.rescope ps sc) g σ e T
   | .vtype g a T => UniverseVal W a → ∀ ps sc, VTypeD W (Δ.rescope ps sc) g a T
   | .headTy g h T => HeadUniverseClosed h → ∀ ps sc, Derives W (Δ.rescope ps sc) (.headTy g h T)
@@ -197,26 +249,26 @@ private theorem scopeClaim {W Δ f} (exposure : StringExposureUniverse W) (h : D
   case sort hn hl hv =>
     intro hm _
     subst_vars
-    exact .sort ((hm.sort_inv hn hl).under _)
+    exact .sort (hm.sort_inv hn hl)
   case const hn hl hc hv =>
     intro hm _
     subst_vars
     exact .neutral (by
       intro u hu
       obtain ⟨v, hv, rfl⟩ := List.mem_map.mp hu
-      exact (hm.const_inv hn hl v hv).under _) (by simp)
+      exact hm.const_inv hn hl v hv) (by simp)
   case nat => exact fun _ _ => .nat
   case str => exact fun _ _ => .str
   case lam hn ha =>
     intro hm hc
     obtain ⟨hd, hb⟩ := hm.lam_inv hn
     have hc := hc.agree ha
-    exact .lam hd hb (fun i a hi hv => hc i a (hi.elim (Mentions.lamD hn) (Mentions.lamB hn)) hv)
+    exact .lam (hd.agree ha.1) (hb.agree ha.1) (fun i a hi hv => hc i a (hi.elim (Mentions.lamD hn) (Mentions.lamB hn)) hv)
   case pi hn ha =>
     intro hm hc
     obtain ⟨hd, hb⟩ := hm.pi_inv hn
     have hc := hc.agree ha
-    exact .pi hd hb (fun i a hi hv => hc i a (hi.elim (Mentions.piD hn) (Mentions.piB hn)) hv)
+    exact .pi (hd.agree ha.1) (hb.agree ha.1) (fun i a hi hv => hc i a (hi.elim (Mentions.piD hn) (Mentions.piB hn)) hv)
   case app hn _ _ _ ihf iha ihapp =>
     intro hm hc
     obtain ⟨hf, ha⟩ := hm.app_inv hn
@@ -285,13 +337,13 @@ private theorem scopeClaim {W Δ f} (exposure : StringExposureUniverse W) (h : D
     exact fun _ _ ps sc => .inferFree hn hl (ht.unscoped rfl (fun _ _ h => h))
   case inferSort hn hl ha he =>
     intro hm hc ps sc
-    exact .inferSort hn hl (fun _ => ((hm.sort_inv hn hl).under _).allows _) he
+    exact .inferSort hn hl (fun _ => (hm.sort_inv hn hl).allows _) he
   case inferConst hn hl ht iht =>
     intro hm hc ps sc
     apply Derives.inferConst hn hl (iht ?_ ps sc)
     intro u hu
     obtain ⟨v, hv, rfl⟩ := List.mem_map.mp hu
-    exact (hm.const_inv hn hl v hv).under _
+    exact hm.const_inv hn hl v hv
   case inferNat hn hk ht => exact fun _ _ _ _ => .inferNat hn hk ht
   case inferStr hn ht iht => exact fun _ _ ps sc => .inferStr hn (iht ps sc)
   case appIOUses hn hf hw hp hu ha hi ihf ihw iha ihi =>
@@ -407,10 +459,9 @@ private theorem scopeClaim {W Δ f} (exposure : StringExposureUniverse W) (h : D
     exact fun he ps sc => .spineProj (hp.unscoped trivial (fun _ _ h => h))
       (ihs (fun a ha => he a (List.mem_cons_of_mem _ ha)) ps sc)
 
-/-- Full inference of parameter-free syntax replays at every checking scope
-when all observed captures have parameter-free evaluation provenance. -/
-theorem InferD.rescope_universeClosed {W Δ g σ e T} (hc : StringExposureUniverse W)
-    (h : InferD W Δ g σ e T) (hm : UniverseClosed W e) (he : UniverseCaptures W σ e)
+/-- Full inference replays at every scope when universe leaves under the captured substitution and all observed captures are constant. -/
+theorem InferD.rescope_universeUnder {W Δ g σ e T} (hc : StringExposureUniverse W)
+    (h : InferD W Δ g σ e T) (hm : UniverseUnder W σ e) (he : UniverseCaptures W σ e)
     (ps sc) : InferD W (Δ.rescope ps sc) g σ e T := scopeClaim hc h hm he ps sc
 
 /-- Parameter-free level syntax denotes a constant universe level. -/
@@ -527,7 +578,7 @@ theorem scopeIndependentInfer_of_stringExposureBT {W names}
     exact (List.getElem?_eq_some_iff.mp hmeta).1
   obtain ⟨x, hx⟩ := wf.reads e _ (List.getElem?_eq_getElem he)
   have hmetadata := wf.metadata e x _ hx hmeta
-  apply ht.rescope_universeClosed hc (hi.universeClosed_of_read hx (hmetadata.polymorphic.symm.trans hpoly)) ?_ ps sc
+  apply ht.rescope_universeUnder hc ((hi.universeClosed_of_read hx (hmetadata.polymorphic.symm.trans hpoly)).under σ) ?_ ps sc
   intro i a hm _
   have hb : x.bvarBound = 0 := hmetadata.loose.symm.trans (congrArg UScalar.val hloose)
   exact (hi.avoids_of_bvarBound hx i (by omega)).not_mentions hm |>.elim

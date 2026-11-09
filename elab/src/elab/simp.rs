@@ -169,6 +169,10 @@ pub struct SimpCtx {
     pub lean_simprocs: Vec<super::lean_meta::LeanSimproc>,
     pub lean_simproc_pre: Trie,
     pub lean_simproc_post: Trie,
+    /// `WF.preprocess`'s dsimprocs `paramMatcher`, `paramProj` and `paramLet` on `wfParam` markers.
+    pub wf_param: bool,
+    /// Whether the `@[congr]` theorems apply (Lean's `Simp.Context.congrTheorems`, empty in `WF.preprocess`).
+    pub user_congr: bool,
     pub(crate) discharge_depth: u32,
     cache: FxHashMap<Expr, SRes>,
     steps: u32,
@@ -206,6 +210,8 @@ impl SimpCtx {
             lean_simprocs: Vec::new(),
             lean_simproc_pre: Trie::new(),
             lean_simproc_post: Trie::new(),
+            wf_param: false,
+            user_congr: true,
             discharge_depth: 0,
             cache: FxHashMap::default(),
             steps: 0,
@@ -400,6 +406,11 @@ impl<C: Core> Elab<C> {
         if let Some(r) = self.rewrite(ctx, e, false, false)? {
             return Ok(Step::Visit(r));
         }
+        if ctx.wf_param
+            && let Some(x) = self.wf_param_pre(e)?
+        {
+            return Ok(Step::Continue(Some(SRes::same(x))));
+        }
         if let Some(s) = self.simproc(ctx, e, false)? {
             return Ok(s);
         }
@@ -456,6 +467,11 @@ impl<C: Core> Elab<C> {
         }
         if let Some(r) = self.rewrite(ctx, e, true, false)? {
             return Ok(Step::Visit(r));
+        }
+        if ctx.wf_param
+            && let Some((x, done)) = self.wf_param_post(e)?
+        {
+            return Ok(if done { Step::Done(SRes::same(x)) } else { Step::Continue(Some(SRes::same(x))) });
         }
         if let Some(s) = self.simproc(ctx, e, true)? {
             return Ok(s);
@@ -666,7 +682,9 @@ impl<C: Core> Elab<C> {
                     return Ok(SRes::same(e));
                 }
                 // Lean's `Simp.congr`: the user congruence theorems of the head first.
-                if let Some(r) = self.user_congr(ctx, e)? {
+                if ctx.user_congr
+                    && let Some(r) = self.user_congr(ctx, e)?
+                {
                     return Ok(r);
                 }
                 self.simp_app(ctx, e)
@@ -1512,7 +1530,7 @@ impl<C: Core> Elab<C> {
                     let found = self.with_simp_index(|me| me.m.dt_get_match_with_extra(&trie, e))?;
                     let s = &self.m.info().simp_sets[&set];
                     for (i, extra) in found {
-                        if !self.m.visible_module(s.thm(i).module) {
+                        if !self.m.visible_entry(s.thm(i).module, s.thm(i).origin) {
                             continue;
                         }
                         cands.push((Some(set), i, extra, s.thm(i).prio, s.keys(i)));
@@ -1661,6 +1679,9 @@ impl<C: Core> Elab<C> {
             return Ok(None);
         }
         let rhs = self.m.instantiate_mvars(rhs0);
+        // `Simp.tryTheoremCore`: a theorem's `binderNameHint`s resolved in its instance.
+        let hint = self.m.n("binderNameHint");
+        let rhs = if self.mentions_any(ty, &[hint]) { self.resolve_binder_name_hint(rhs) } else { rhs };
         let e_i = self.m.instantiate_mvars(e);
         if e_i == rhs {
             return Ok(None);
@@ -2117,6 +2138,7 @@ impl<C: Core> Elab<C> {
         if let Some(r) = self.rewrite(ctx, e, false, true)? {
             return self.dsimp_go(ctx, r.expr, depth + 1, cache);
         }
+        let e = if ctx.wf_param && let Some(x) = self.wf_param_pre(e)? { x } else { e };
         let e1 = match self.m.st_ref().get(e) {
             E::App(..) => {
                 let (f, args) = self.m.st_ref().app_args(e);
@@ -2181,6 +2203,11 @@ impl<C: Core> Elab<C> {
         if let Some(v) = self.lit_dsimproc(ctx, e1) {
             return Ok(v);
         }
+        let e1 = match if ctx.wf_param { self.wf_param_post(e1)? } else { None } {
+            Some((x, true)) => return Ok(x),
+            Some((x, false)) => x,
+            None => e1,
+        };
         let e1 = match self.lean_dsimproc(ctx, e1)? {
             Some(Step::Done(r)) => return Ok(r.expr),
             Some(Step::Visit(r)) => return self.dsimp_go(ctx, r.expr, depth + 1, cache),
@@ -2366,12 +2393,11 @@ impl<C: Core> Elab<C> {
             return Ok(None);
         }
         let ng = self.m.new_mvar(r.expr, crate::meta::MKind::SyntheticOpaque);
+        let u = self.m.get_level(t)?;
         let v = match r.proof {
-            None => ng,
-            Some(h) => {
-                let u = self.m.get_level(t)?;
-                self.mk_const_app("Eq.mpr", &[u], &[t, r.expr, h, ng])
-            }
+            // `replaceTargetDefEq`: the new goal under `mkExpectedTypeHint` for the old target.
+            None => self.mk_const_app("id", &[u], &[t, ng]),
+            Some(h) => self.mk_const_app("Eq.mpr", &[u], &[t, r.expr, h, ng]),
         };
         self.m.assign(g, v);
         Ok(Some(self.mvar_id(ng)))
@@ -2572,7 +2598,7 @@ impl<C: Core> Elab<C> {
                             // by pattern matching or recursion (unfolded too with smart unfolding),
                             // else unfolding.
                             let in_sets = self.m.info().eqns.get(&c).cloned()
-                                .or_else(|| self.m.info().simp_sets.values().find_map(|s| s.unfold_thms(c).filter(|&(_, m)| self.m.visible_module(m)).map(|(ns, _)| ns.to_vec())));
+                                .or_else(|| self.m.info().simp_sets.values().find_map(|s| s.unfold_thms(c).filter(|&(_, m)| self.m.visible_entry(m, c)).map(|(ns, _)| ns.to_vec())));
                             let eqns = in_sets.or_else(|| self.recursive_eqns(c));
                             match eqns {
                                 Some(thms) if !inv => {
@@ -2618,7 +2644,7 @@ impl<C: Core> Elab<C> {
     /// definition), those of inactive scopes left out.
     fn add_set_unfolds(&mut self, ctx: &mut SimpCtx, set: Name) {
         let Some(s) = self.m.info().simp_sets.get(&set) else { return };
-        let ns: Vec<Name> = s.unfold().filter(|&(_, scope, m)| scope.is_none_or(|ns| self.scope.active.contains(&ns)) && self.m.visible_module(m)).map(|(n, _, _)| n).collect();
+        let ns: Vec<Name> = s.unfold().filter(|&(n, scope, m)| scope.is_none_or(|ns| self.scope.active.contains(&ns)) && self.m.visible_entry(m, n)).map(|(n, _, _)| n).collect();
         ctx.unfold.extend(ns);
     }
 

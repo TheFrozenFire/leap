@@ -14,6 +14,7 @@ import Proof.Inductive.AllocatedFieldCount
 import Proof.Inductive.AmbientLocals
 import Proof.Inductive.AppendLocalInvariant
 import Proof.Inductive.AppendTermInvariant
+import Proof.Inductive.ApplicationState
 import Proof.Inductive.ArgumentSlices
 import Proof.Inductive.Arity
 import Proof.Inductive.BinderInterval
@@ -138,6 +139,7 @@ import Proof.Inductive.Package
 import Proof.Inductive.PackageAssembly
 import Proof.Inductive.PackageCertificates
 import Proof.Inductive.ParameterLevels
+import Proof.Inductive.ParameterSupport
 import Proof.Inductive.ParameterTelescopeCount
 import Proof.Inductive.PiOpeningIntegration
 import Proof.Inductive.PiOpeningInterface
@@ -183,6 +185,7 @@ import Proof.Inductive.RollbackDeclarations
 import Proof.Inductive.RuleApplications
 import Proof.Inductive.RuleChecking
 import Proof.Inductive.RuleInstallation
+import Proof.Inductive.RuleTelescopeState
 import Proof.Inductive.SameTerm
 import Proof.Inductive.SavedLocalInvariant
 import Proof.Inductive.ScopeIssuance
@@ -204,13 +207,17 @@ import Proof.Inductive.SuppliedRuleCertificates
 import Proof.Inductive.SuppliedRuleRefinement
 import Proof.Inductive.SuppliedSignatureMetadata
 import Proof.Inductive.SuppliedStructuralRefinement
+import Proof.Inductive.SuppliedUniverseGuard
+import Proof.Inductive.SuppliedUniverseSupport
 import Proof.Inductive.Syntax
 import Proof.Inductive.TelescopeArity
 import Proof.Inductive.TelescopeRefinement
+import Proof.Inductive.TelescopeState
 import Proof.Inductive.TemplateBinderTyping
 import Proof.Inductive.TemplateClosure
 import Proof.Inductive.TemplateInterfaces
 import Proof.Inductive.TermsExtension
+import Proof.Inductive.UniverseState
 import Proof.Inductive.ValidationFrame
 import Proof.Inductive.VerifiedInstallationMetadata
 import Proof.Inductive.VerifySupplied

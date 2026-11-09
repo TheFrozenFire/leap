@@ -1,3 +1,4 @@
+import Proof.Inductive.SuppliedUniverseGuard
 import Proof.Inductive.SuppliedCheckingFrame
 import Proof.Inductive.SuppliedChecking
 import Proof.Inductive.SuppliedFlags
@@ -94,7 +95,7 @@ theorem verify_rec_loop0_comparison :
           cases Result.ok_injective hb
           cases Result.ok_injective h
           have eq := slice_all_spec
-            inductive.verify_rec.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0BoolBool
+            inductive.verify_rec.closure_2.Insts.CoreOpsFunctionFnMutTupleShared0BoolBool
             () id (fun _ => rfl) _ _ _ allCheck
           cases Result.ok_injective iteratorRead
           exact .inl ⟨rfl, by simpa [alloc.vec.Vec.deref, alloc.vec.Vec.val] using eq.symm, rfl⟩
@@ -163,40 +164,51 @@ theorem verify_rec_comparison {input after actual generated names}
           simp at h
         · cases actualKind : actual.d.kind <;> simp only [actualKind] at h <;> try {simp at h}
           case Recursor ap ai am an ar ak parent =>
-            cases expectedKind : expected.kind <;> simp only [expectedKind] at h <;> try {simp at h}
-            case Recursor ep ei em en er ek expectedParent =>
-              obtain ⟨different, _, h⟩ := bind_eq_ok h
-              cases different with
-              | true =>
-                simp only [↓reduceIte] at h
-                obtain ⟨_, _, h⟩ := bind_eq_ok h
-                simp at h
-              | false =>
-                simp only [Bool.false_eq_true, ↓reduceIte] at h
-                split at h
-                · obtain ⟨_, _, h⟩ := bind_eq_ok h
+            obtain ⟨different, _, h⟩ := bind_eq_ok h
+            obtain ⟨guarded, guardCall, h⟩ := bind_eq_ok h
+            have guardCall : suppliedUniverseGuard input actual ar different = ok guarded := by
+              simpa only [suppliedUniverseGuard, core.slice.Slice.iter, bind_ok, core.convert.IntoFrom.into] using guardCall
+            have preserved := suppliedUniverseGuard_frame (input := input) (actual := actual) (rules := ar)
+              (different := different) guardCall
+            rcases preserved with same | ⟨error, rejected⟩
+            · subst guarded
+              dsimp! only at h
+              cases expectedKind : expected.kind <;> simp only [expectedKind] at h <;> try {simp at h}
+              case Recursor ep ei em en er ek expectedParent =>
+                obtain ⟨different, _, h⟩ := bind_eq_ok h
+                cases different with
+                | true =>
+                  simp only [↓reduceIte] at h
+                  obtain ⟨_, _, h⟩ := bind_eq_ok h
                   simp at h
-                · simp only [core.slice.Slice.iter,
-                    core.iter.traits.iterator.Iterator.zip.trait_default,
-                    core.iter.traits.iterator.Iterator.zip.default,
-                    SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter,
-                    bind_ok] at h
-                  obtain ⟨out, loop, h⟩ := bind_eq_ok h
-                  have success : out.elim Prod.fst Prod.fst = .Ok () := by
-                    cases out <;> cases Result.ok_injective h <;> rfl
-                  have comparison := verify_rec_loop0_comparison _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ loop success
-                  obtain ⟨matched, member, find, metadata⟩ := verify_rec_metadata accepted
-                  have eq : matched = expected := Option.some.inj (find.symm.trans foundEq.symm)
-                  subst matched
-                  refine ⟨expected, member, find, metadata, ?_⟩
-                  have expectedRecord : {expected with kind := .Recursor ep ei em en er ek expectedParent} = expected := by
-                    rw [← expectedKind]
-                  change SuppliedBodyComparison input (out.elim Prod.snd Prod.snd) actual.d.params actual.d.ty ar
-                    {expected with kind := .Recursor ep ei em en er ek expectedParent} er at comparison
-                  rw [expectedRecord] at comparison
-                  cases out <;> cases Result.ok_injective h <;>
-                    simpa [SuppliedBodyAgreement, actualKind, expectedKind] using comparison
+                | false =>
+                  simp only [Bool.false_eq_true, ↓reduceIte] at h
+                  split at h
+                  · obtain ⟨_, _, h⟩ := bind_eq_ok h
+                    simp at h
+                  · simp only [core.slice.Slice.iter,
+                      core.iter.traits.iterator.Iterator.zip.trait_default,
+                      core.iter.traits.iterator.Iterator.zip.default,
+                      SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter,
+                      bind_ok] at h
+                    obtain ⟨out, loop, h⟩ := bind_eq_ok h
+                    have success : out.elim Prod.fst Prod.fst = .Ok () := by
+                      cases out <;> cases Result.ok_injective h <;> rfl
+                    have comparison := verify_rec_loop0_comparison _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ loop success
+                    obtain ⟨matched, member, find, metadata⟩ := verify_rec_metadata accepted
+                    have eq : matched = expected := Option.some.inj (find.symm.trans foundEq.symm)
+                    subst matched
+                    refine ⟨expected, member, find, metadata, ?_⟩
+                    have expectedRecord : {expected with kind := .Recursor ep ei em en er ek expectedParent} = expected := by
+                      rw [← expectedKind]
+                    change SuppliedBodyComparison input (out.elim Prod.snd Prod.snd) actual.d.params actual.d.ty ar
+                      {expected with kind := .Recursor ep ei em en er ek expectedParent} er at comparison
+                    rw [expectedRecord] at comparison
+                    cases out <;> cases Result.ok_injective h <;>
+                      simpa [SuppliedBodyAgreement, actualKind, expectedKind] using comparison
 
+            · subst guarded
+              simp at h
 /-- A structurally equal target inherits an instantiated source expression's reading at every universe valuation. -/
 theorem SameTerms.evalReads {t environment locals a b expr}
     (same : SameTerms t environment locals a b)
