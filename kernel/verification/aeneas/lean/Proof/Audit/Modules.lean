@@ -112,8 +112,10 @@ import Proof.Inductive.HistoryBridge
 import Proof.Inductive.InputPreparationFrame
 import Proof.Inductive.InputScoping
 import Proof.Inductive.Install
+import Proof.Inductive.InstalledBlockPackage
 import Proof.Inductive.InstallerAssembly
 import Proof.Inductive.InstallerDeclarationCertificates
+import Proof.Inductive.InstallerEntryStorage
 import Proof.Inductive.InstallerReadiness
 import Proof.Inductive.InstallerTermScope
 import Proof.Inductive.InstantiateParameters
@@ -1423,6 +1425,7 @@ import Proof.Reader.Tables
 import Proof.Reader.TermReachability
 import Proof.Reader.Utf8
 import Proof.Spec.BlockModelConstruction
+import Proof.Spec.BlockPackageModel
 import Proof.Spec.CleanDerivation
 import Proof.Spec.CleanModel
 import Proof.Spec.CleanModelInterface
