@@ -165,6 +165,12 @@ structure SemWorld (W : World) (R : Reading V) : Prop where
     R.ConstDen induct us φ I → R.ConstDen ctor us φ C → s ∈ˢ appN I ps →
     s = appN C (ps ++ (List.range fields.val).map fun i => field (i + 1) s)
 
+/-- **A ready local type**: satisfied-ready at a sort under a source
+instantiation whose values mention no rigid variable, as the frame's local
+types do not. -/
+def ReadyLocalType (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (τ : CVal) : Prop :=
+  ∃ u ι, ReadySat W R Δ θ τ ⟨.code (.sort u) .atom, ι⟩ ∧ ∀ e ∈ ι, e.val.Below 0
+
 /-- The term-level locals of the frame are satisfied: each local's type
 mentions no rigid variable (`FrameMatches.rigidFree`), has satisfied leaves and
 is a graded type ready at a sort under no source variables, its value lies in the meaning of every type
