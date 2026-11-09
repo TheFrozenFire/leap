@@ -39,7 +39,7 @@ def run_job(job):
         spec.write_text(json.dumps(job))
         process = subprocess.Popen(["node", str(HERE / "worker.ts"), str(spec)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
         try:
-            out, err = process.communicate(timeout=240)
+            out, err = process.communicate(timeout=1200)
             if process.returncode:
                 raise RuntimeError(f"worker {job['key']} failed: {err[:3000]}")
             return job["key"], first_diagnostics(json.loads(out))
@@ -93,7 +93,7 @@ def main():
         print(f"{spec['name']}: {len(inventory)} modules, {sum(len(m['functions']) for m in inventory)} exported callables", flush=True)
     cache_path = output / "measurements.jsonl"
     metadata_path = output / "run.json"
-    metadata = dict(schema=2, leap=git(REPO, "rev-parse", "HEAD"), node=subprocess.check_output(["node", "--version"], text=True).strip(), typescript="5.9.3", lean=(REPO / "typescript/semantics/lean-toolchain").read_text().strip(), workers=3, lean_memory_mib=14336, lean_address_space_bytes=17179869184, subprocess_timeout_seconds=60, worker_timeout_seconds=240, heartbeat_limit=2000000, corpora=specs,
+    metadata = dict(schema=2, leap=git(REPO, "rev-parse", "HEAD"), node=subprocess.check_output(["node", "--version"], text=True).strip(), typescript="5.9.3", lean=(REPO / "typescript/semantics/lean-toolchain").read_text().strip(), workers=3, lean_memory_mib=14336, lean_address_space_bytes=17179869184, subprocess_timeout_seconds=300, worker_timeout_seconds=1200, heartbeat_limit=2000000, corpora=specs,
                     tool_sha256={str(p.relative_to(REPO)): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted([*HERE.glob("*.ts"), *HERE.parent.joinpath("parse").glob("*.ts"), HERE.parent / "parse/package-lock.json", HERE.parent / "semantics/JS/Types/Library.lean", HERE.parent / "semantics/JSTypeCheck.lean"])},
                     project_sha256={str(p.relative_to(corpus_root)): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(corpus_root.rglob("tsconfig*.json"))})
     cache = {}
