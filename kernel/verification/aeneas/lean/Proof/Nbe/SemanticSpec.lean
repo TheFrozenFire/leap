@@ -211,11 +211,17 @@ def InferSoundIO (W : World) (R : Reading V) : Prop :=
 
 /-- **Evaluation** of a ready term with good captures: the term evaluates to a
 good value, denoting the term and ready at the term's type through every
-certificate fitting it. -/
+certificate fitting it, under the term's instantiation extended by source
+variables the evaluation binds (the binders of the closures it applies and the
+definitions it unfolds), whose values have satisfied leaves and mention only
+rigid variables the term's cells mention. -/
 def EvalSound (W : World) (R : Reading V) : Prop :=
   ∀ Δ θ σ e τ ι v ρ y, SemWorld W R → FrameSat W R Δ θ → TypedCaptures W R Δ θ σ e ρ →
     ReadyTerm W Δ σ e τ ι → TermDen R (σ.subst θ.φ) (θ.free Δ) ρ e y → EvalD W Δ σ e v →
-    ValDenotes W R Δ θ v y ∧ (∀ κ w, ViewCert.OK W Δ κ τ w → ReadyVal W Δ v ⟨.code τ κ, ι⟩) ∧
+    ValDenotes W R Δ θ v y ∧
+      (∃ ε, ReadyInst W Δ (ε ++ ι) ∧ (∀ entry ∈ ε, LeafSat W R Δ θ entry.val) ∧
+        (∀ K, (∀ i a, Mentions W e i → σ.cell i = some a → a.Below K) → ∀ entry ∈ ε, entry.val.Below K) ∧
+        ∀ κ w, ViewCert.OK W Δ κ τ w → ReadyVal W Δ v ⟨.code τ κ, ε ++ ι⟩) ∧
       ValGraded W R Δ θ v ∧
       LeafSat W R Δ θ v ∧ Good W R Δ θ v
 

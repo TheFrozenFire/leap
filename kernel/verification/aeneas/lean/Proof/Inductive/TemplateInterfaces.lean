@@ -126,14 +126,17 @@ theorem typedTermSubstitution (W : World) : Needs.TypedTermSubstitution W := by
 theorem checkedTypeEvaluationReady_of_semantics {V : Type v} [ConLeche.SetTheory V]
     {W : World} {R : Reading V} (realization : RealizeFull W R) (evaluation : EvalSound W R) :
     Needs.CheckedTypeEvaluationReady W R := by
-  intro _ _ Δ θ captured term type level value values semWorld frame captures typed _ checked sort evaluated
+  intro _ _ Δ θ captured term type level value values semWorld frame captures typed rigidFree checked sort evaluated
   obtain ⟨_, denotation, denotes⟩ := realization Δ θ captured term type values semWorld frame captures checked
   have ready : ReadyTerm W Δ captured term type [] :=
     ⟨captured, Δ.params, Δ.scope, .nil, checked, envInst_self⟩
-  have result := evaluation Δ θ captured term type [] value values denotation semWorld frame typed ready denotes evaluated
-  have readyValue := result.2.1 .atom 0 (.atom (whnf_sort_not_lamType sort))
-  exact ⟨level, [], ⟨.conv readyValue rfl (.inl (whnf_conv sort)) (.atom (by simp [CVal.IsLamType])),
-    fun _ h => by cases h⟩, fun _ h => by cases h⟩
+  obtain ⟨_, ⟨entries, _, satisfied, bounded, readyValue⟩, _⟩ :=
+    evaluation Δ θ captured term type [] value values denotation semWorld frame typed ready denotes evaluated
+  have rigidFreeEntries := bounded 0 fun i a _ cell => rigidFree i a cell
+  refine ⟨level, entries ++ [], ⟨.conv (readyValue .atom 0 (.atom (whnf_sort_not_lamType sort))) rfl
+    (.inl (whnf_conv sort)) (.atom (by simp [CVal.IsLamType])), fun entry member => ?_⟩, fun entry member => ?_⟩
+  · rw [List.append_nil] at member; exact satisfied entry member
+  · rw [List.append_nil] at member; exact rigidFreeEntries entry member
 
 /-- Exact abstraction readings retain the original checks and the independence of the earlier ambient declarations. -/
 theorem typedLocalAbstraction (W : World) : Needs.TypedLocalAbstraction W := by
