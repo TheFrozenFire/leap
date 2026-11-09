@@ -140,13 +140,14 @@ function analyze(file: string, verified: Verified, ns: string): { text: string; 
   /** The units of the module: its functions and its classes' constructors, methods and getters. */
   const unitNames = new Map<Unit, string>();
   const classOf = new Map<Unit, ClassInfo>();
-  /** The index of each function and class declaration in the module's body. */
+  /** The runtime statement index of each function, class and module arrow. */
   const bodyIndex = new Map<ts.Node, number>();
   const classDecls: ts.ClassDeclaration[] = [];
+  let runtimeIndex = 0;
   for (const s of source.statements) {
     // Imports that TypeScript erases, of types only, are not part of the program.
     if (ts.isImportDeclaration(s)) continue;
-    if (ts.isFunctionDeclaration(s) || ts.isClassDeclaration(s)) bodyIndex.set(s, bodyIndex.size);
+    if (ts.isFunctionDeclaration(s) || ts.isClassDeclaration(s) || ts.isVariableStatement(s)) bodyIndex.set(s, runtimeIndex++);
     if (ts.isClassDeclaration(s)) {
       if (!s.name) fail(s, 'a class has a name');
       classDecls.push(s);
@@ -166,8 +167,19 @@ function analyze(file: string, verified: Verified, ns: string): { text: string; 
       records.set(s.name.text, { name: s.name.text, fields });
       continue;
     }
+    if (ts.isVariableStatement(s)) {
+      if (!(s.declarationList.flags & ts.NodeFlags.Const)) fail(s, 'module arrows are bound with const');
+      for (const d of s.declarationList.declarations) {
+        if (!ts.isIdentifier(d.name) || !d.initializer || !ts.isArrowFunction(d.initializer)) fail(d, 'module constants initialize named arrow functions');
+        const f = d.initializer as ts.ArrowFunction;
+        decls.push(f);
+        unitNames.set(f, (d.name as ts.Identifier).text);
+        bodyIndex.set(f, bodyIndex.get(s)!);
+      }
+      continue;
+    }
     if (ts.isExportDeclaration(s) && s.moduleSpecifier) fail(s, 're-exports are unsupported in verified modules');
-    if (!ts.isFunctionDeclaration(s) || !s.name || !s.body) fail(s, 'verification requires named function declarations, classes, imports, interfaces and type aliases');
+    if (!ts.isFunctionDeclaration(s) || !s.name || !s.body) fail(s, 'verification requires named function declarations, const arrows, classes, imports, interfaces and type aliases');
     decls.push(s);
     unitNames.set(s, s.name!.text);
   }
@@ -259,10 +271,10 @@ function analyze(file: string, verified: Verified, ns: string): { text: string; 
     ts.forEachChild(n, findMath);
   };
   findMath(source);
-  // The globals the module reads: `Infinity`, and the constructors `Array` and `Error`.
+  // The numeric globals and constructors the module reads.
   const moduleGlobals = new Set<string>();
   const findGlobals = (n: ts.Node) => {
-    if (ts.isIdentifier(n) && n.text === 'Infinity' && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n)) moduleGlobals.add('Infinity');
+    if (ts.isIdentifier(n) && ['Infinity', 'NaN'].includes(n.text) && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n)) moduleGlobals.add(n.text);
     if ((ts.isCallExpression(n) || ts.isNewExpression(n)) && ts.isIdentifier(n.expression) && (n.expression.text === 'Array' || n.expression.text === 'Error')) moduleGlobals.add(n.expression.text);
     ts.forEachChild(n, findGlobals);
   };
@@ -273,7 +285,7 @@ function analyze(file: string, verified: Verified, ns: string): { text: string; 
   const env = q(stem + '_Env');
   /** The location parameters of the environment predicate: of the module's functions, `Math`,
   and for each imported module its environment record and its predicate's parameters. */
-  const fnDecls = order.filter(d => ts.isFunctionDeclaration(d));
+  const fnDecls = order.filter((d): d is ts.FunctionDeclaration | ts.ArrowFunction => ts.isFunctionDeclaration(d) || ts.isArrowFunction(d));
   /** The methods and getters of a class, on its prototype. */
   const methodsOf = (c: ClassInfo) => c.units.filter(u => ts.isMethodDeclaration(u) || ts.isGetAccessorDeclaration(u));
   /** The field of a class whose constructor `construct_newArray` covers: the class's only field,
@@ -317,7 +329,7 @@ function analyze(file: string, verified: Verified, ns: string): { text: string; 
     out.push(at(c.node, `/-- The fields of a \`${c.name}\` instance as its object holds them. -/\ndef ${q(c.name + '_inst')} (x : ${q(c.name)}) : List (PropertyKey × SVal) :=\n  [${c.fields.map(fl => `(.string ${jsString(fl.name)}, ${sval(fl.ty, `x.${q(fl.name)}`)})`).join(', ')}]\n\ntheorem ${q(c.name + '_inst_keys')} (x : ${q(c.name)}) : (${q(c.name + '_inst')} x).map Prod.fst = [${c.fields.map(fl => `.string ${jsString(fl.name)}`).join(', ')}] := rfl`));
   }
   // The declarations of every function come first; the module environment refers to them.
-  for (const d of decls.filter(d => !ts.isFunctionDeclaration(d) && !ts.isClassDeclaration(d)) as (ts.MethodDeclaration | ts.ConstructorDeclaration | ts.GetAccessorDeclaration)[]) {
+  for (const d of decls.filter(d => !ts.isFunctionDeclaration(d) && !ts.isClassDeclaration(d) && !ts.isArrowFunction(d)) as (ts.MethodDeclaration | ts.ConstructorDeclaration | ts.GetAccessorDeclaration)[]) {
     const n = nameOf(d);
     const c = classOf.get(d)!;
     const ps = d.parameters.map(p => p.name.getText(source));
@@ -325,10 +337,14 @@ function analyze(file: string, verified: Verified, ns: string): { text: string; 
     const pick = ts.isConstructorDeclaration(d) ? `.mk _ (some f) _)) => f` : `.mk _ _ es)) => match es[${elems.indexOf(d)}]? with\n    | some (JS.ClassElem.method _ _ _ f) => f\n    | _ => default`;
     out.push(`namespace ${q(n)}\n\ndef «fn» : JS.Function := match ${q(stem)}.module.body[${bodyIndex.get(c.node)}]? with\n  | some (JS.Stmt.classDecl _ (${pick}\n  | _ => default\n\ndef stmts : List Stmt := match «fn» with | .mk _ _ _ b _ => b\n\ntheorem fn_eq : «fn» = .mk none [${ps.map(x => `.ident ${str(x)}`).join(', ')}] none stmts .${ts.isConstructorDeclaration(d) ? 'classConstructor' : 'method'} := rfl\n\nend ${q(n)}`);
   }
-  for (const d of decls.filter(d => ts.isFunctionDeclaration(d)) as ts.FunctionDeclaration[]) {
+  for (const d of fnDecls) {
     const n = nameOf(d);
     const ps = d.parameters.map(p => p.name.getText(source));
-    out.push(`namespace ${q(n)}\n\ndef «fn» : JS.Function := match ${q(stem)}.module.body[${bodyIndex.get(d)}]? with\n  | some (JS.Stmt.funDecl _ f) => f\n  | _ => default\n\ndef stmts : List Stmt := match «fn» with | .mk _ _ _ b _ => b\n\ntheorem fn_eq : «fn» = .mk (some ${str(n)}) [${ps.map(x => `.ident ${str(x)}`).join(', ')}] none stmts .normal := rfl\n\nend ${q(n)}`);
+    const arrow = ts.isArrowFunction(d);
+    const extract = arrow
+      ? `some (JS.Stmt.decl _ ds) => match (ds[${(d.parent.parent as ts.VariableDeclarationList).declarations.indexOf(d.parent as ts.VariableDeclaration)}]? : Option (JS.Pattern × Option JS.Expr)) with\n    | some (_, some (JS.Expr.function f)) => f\n    | _ => default`
+      : 'some (JS.Stmt.funDecl _ f) => f';
+    out.push(`namespace ${q(n)}\n\ndef «fn» : JS.Function := match ${q(stem)}.module.body[${bodyIndex.get(d)}]? with\n  | ${extract}\n  | _ => default\n\ndef stmts : List Stmt := match «fn» with | .mk _ _ _ b _ => b\n\ntheorem fn_eq : «fn» = .mk ${arrow ? 'none' : `(some ${str(n)})`} [${ps.map(x => `.ident ${str(x)}`).join(', ')}] none stmts .${arrow ? 'arrow' : 'normal'} := rfl\n\nend ${q(n)}`);
   }
   for (const c of classes.values()) {
     const cl = classLocRaw(c).map(q);
@@ -347,11 +363,13 @@ function analyze(file: string, verified: Verified, ns: string): { text: string; 
   }
   const envFields: [string, string, string][] = fnDecls.flatMap(d => {
     const n = nameOf(d);
+    const closure = ts.isArrowFunction(d) ? 'ArrowAt' : 'ClosureAt';
     return [[q(n + '_binding'), `lookupValue s menv ${str(n)} = some (.object ${fnLoc(n)})`, `(lookupValue_envs_eq hk.env hm _).trans h.${q(n + '_binding')}`] as [string, string, string],
-      [q(n + '_closure'), `ClosureAt s ${fnLoc(n)} ${q(n)}.fn menv`, `ClosureAt.keepsBut h.${q(n + '_closure')} hk hown`] as [string, string, string]];
+      [q(n + '_closure'), `${closure} s ${fnLoc(n)} ${q(n)}.fn menv`, `${closure}.keepsBut h.${q(n + '_closure')} hk hown`] as [string, string, string]];
   });
   if (moduleMath) envFields.push(['math', 'MathEnv s menv realm mo', 'MathEnv.keepsBut h.math hk hm']);
   if (moduleGlobals.has('Infinity')) envFields.push([q('Infinity_env'), 'InfinityEnv s menv', `InfinityEnv.keepsBut h.${q('Infinity_env')} hk hm`]);
+  if (moduleGlobals.has('NaN')) envFields.push([q('NaN_env'), 'NaNEnv s menv', `NaNEnv.keepsBut h.${q('NaN_env')} hk hm`]);
   for (const g of ctorGlobals) envFields.push([q(`${g}_env`), `${g}Env s menv realm ${q(`${g}_ctor`)}`, `${g}Env.keepsBut h.${q(`${g}_env`)} hk hm`]);
   for (const m of importedModules) {
     const older = q(m.key + '/older'), menvB = q(m.key + '/menv');
@@ -477,6 +495,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     e = strip(e);
     const L = (x: ts.Expression) => logic(x, env, old);
     if (ts.isIdentifier(e) && e.text === 'Infinity' && !env.has('Infinity')) return { code: numberLit(Infinity), ty: { k: 'num' } };
+    if (ts.isIdentifier(e) && e.text === 'NaN' && !env.has('NaN')) return { code: numberLit(NaN), ty: { k: 'num' } };
     if (ts.isIdentifier(e)) {
       const v = env.get(e.text);
       if (!v) fail(e, `unknown name ${e.text} in a contract`);
@@ -888,7 +907,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
   }
 
   function unitStmts(u: Unit): readonly ts.Statement[] {
-    if (ts.isArrowFunction(u)) return [];
+    if (ts.isArrowFunction(u)) return ts.isBlock(u.body) ? u.body.statements : [];
     return ts.isClassDeclaration(u) ? [] : u.body!.statements;
   }
 
@@ -1270,10 +1289,10 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     unitRoots(f).forEach(walk);
     // The variables of `@decreases` measures are integers.
     const tagged = (n: ts.Node) => {
-      const tag = ts.getJSDocTags(n).find(t => t.tagName.text === 'decreases');
-      if (tag && typeof tag.comment === 'string') {
+      const tag = contracts.functions.get(n)?.decreases ?? contracts.loops.get(n as Loop)?.decreases;
+      if (tag) {
         const ids = (m: ts.Node) => { if (ts.isIdentifier(m) && !(ts.isPropertyAccessExpression(m.parent) && m.parent.name === m)) intDemand.add(m.text); ts.forEachChild(m, ids); };
-        ids(ts.createSourceFile('m.ts', tag.comment, ts.ScriptTarget.ESNext, true));
+        ids(tag.expr);
       }
       ts.forEachChild(n, tagged);
     };
@@ -1293,11 +1312,11 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     }
     // Parameters keep the types callers see; a parameter used as an integer is an integer.
     info.params.forEach((p, i) => { p.ty = vars.get(p.name)!.ty; });
-    if (ts.isArrowFunction(f)) for (const p of info.params) if (p.ty.k === 'int') fail(p.node, 'a parameter of an arrow function is a number, not an index');
+    if (ts.isArrowFunction(f) && arrows.has(f)) for (const p of info.params) if (p.ty.k === 'int') fail(p.node, 'a parameter of an arrow function is a number, not an index');
     function intExpr(e: ts.Expression): boolean {
       e = strip(e);
       if (ts.isNumericLiteral(e)) return Number.isInteger(Number(e.text));
-      if (ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.MinusToken && ts.isNumericLiteral(e.operand)) return Number.isInteger(Number(e.operand.text));
+      if (ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.MinusToken && ts.isNumericLiteral(e.operand)) return Number.isInteger(Number(e.operand.text)) && Number(e.operand.text) !== 0 && Number(e.operand.text) <= 2 ** 53;
       if (ts.isIdentifier(e)) return vars.get(e.text)?.ty.k === 'int';
       if (ts.isPropertyAccessExpression(e) && e.name.text === 'length') return true;
       const uc = unitCall(e);
@@ -1472,14 +1491,19 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     function pure(e: ts.Expression, scs: Scope[]): PE {
       e = strip(e);
       const S = SCS(scs);
-      if (ts.isNumericLiteral(e) || (ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.MinusToken && ts.isNumericLiteral(e.operand))) {
+      if (ts.isNumericLiteral(e) || (ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.MinusToken && ts.isNumericLiteral(e.operand) && Number.isInteger(Number(e.operand.text)) && Number(e.operand.text) !== 0 && Number(e.operand.text) <= 2 ** 53)) {
         const v = ts.isNumericLiteral(e) ? Number(e.text) : -Number((e.operand as ts.NumericLiteral).text);
         if (ts.isPrefixUnaryExpression(e)) {
-          if (!Number.isInteger(v) || v === 0) fail(e, 'negative literals are nonzero integers');
           return { kind: 'int', model: `some (${v} : Int)`, proof: `(pure_int_neg ${S} (${v}) (n := ${numberLit(-v)}) (by decide) (by decide))` };
         }
         if (Number.isInteger(v) && Math.abs(v) <= 2 ** 53) return { kind: 'int', model: `some (${v} : Int)`, proof: `(pure_int ${S} ${v} (n := ${numberLit(v)}) (by decide) (by decide))` };
         return { kind: 'num', model: `some ${numberLit(v)}`, proof: `(pure_num ${S} ${numberLit(v)})` };
+      }
+      if (ts.isPrefixUnaryExpression(e) && (e.operator === ts.SyntaxKind.MinusToken || e.operator === ts.SyntaxKind.PlusToken)) {
+        const v = pure(e.operand, scs);
+        numeric(v, e.operand);
+        const negative = e.operator === ts.SyntaxKind.MinusToken;
+        return { kind: 'num', model: `(${v.model}).map fun a => ${negative ? 'Number.neg ' : ''}(Numeric.toNum a)`, proof: `(pure_nunary ${v.proof} ${negative})` };
       }
       if (e.kind === ts.SyntaxKind.TrueKeyword || e.kind === ts.SyntaxKind.FalseKeyword) {
         const b = e.kind === ts.SyntaxKind.TrueKeyword;
@@ -1495,6 +1519,9 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       }
       if (ts.isIdentifier(e) && e.text === 'Infinity' && !V('Infinity')) {
         return { kind: 'num', model: `some ${numberLit(Infinity)}`, proof: `(pure_infinity ${S} henv.${q('Infinity_env')} (by decide))` };
+      }
+      if (ts.isIdentifier(e) && e.text === 'NaN' && !V('NaN')) {
+        return { kind: 'num', model: `some ${numberLit(NaN)}`, proof: `(pure_nan ${S} henv.${q('NaN_env')} (by decide))` };
       }
       if (ts.isIdentifier(e)) {
         const sl = find(scs, e);
@@ -1659,8 +1686,8 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       const both = (r: string, l = a, m = b) => `(${l.model}).bind fun ${x} => (${m.model}).bind fun ${y} => ${r}`;
       if (a.kind === 'str' || b.kind === 'str') {
         if (a.kind !== 'str' || b.kind !== 'str') fail(e, `${op} of a string and a non-string`);
-        if (op === '+') return { kind: 'str', model: `(${a.model}).bind fun ${x} => (${b.model}).map fun ${y} => ${x} ++ ${y}`, proof: `(pure_sconcat ${a.proof} ${b.proof})` };
-        if (op === '===' || op === '!==') return { kind: 'bool', model: both(`some (decide (${x} = ${y}) != ${op === '!=='})`), proof: `(pure_seq ${a.proof} ${b.proof} ${op === '!=='})` };
+        if (op === '+') return { kind: 'str', model: `(${a.model}).bind fun ${x} => (${b.model}).map fun ${y} => ${x} ++ ${y}`, proof: `(pure_sconcat ${a.proof} ${b.proof})`, bq: `binQ_sconcat` };
+        if (op === '===' || op === '!==') return { kind: 'bool', model: both(`some (decide (${x} = ${y}) != ${op === '!=='})`), proof: `(pure_seq ${a.proof} ${b.proof} ${op === '!=='})`, bq: `(binQ_seq ${op === '!=='})` };
         fail(e, `unsupported string operator ${op}`);
       }
       if (['+', '-', '*'].includes(op) && a.kind === 'int' && b.kind === 'int') {
@@ -2341,6 +2368,33 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       const judge = (A: string) => mode === 'stmt' ? `(sim_method_stmt (m := fun (s : State) => ${model}) ${proof}\n  ${A})` : `(${ro ? `simER_${kind}` : `simE_${kind}`} (m := fun (s : State) => ${model}) ${proof})`;
       return { model, proof, info: gi, judge };
     }
+    /** A string built-in, evaluating a receiver that may itself call string built-ins. */
+    function stringMethod(e: ts.Expression, scs: Scope[]): PE | undefined {
+      if (!ts.isCallExpression(e) || !ts.isPropertyAccessExpression(e.expression)) return undefined;
+      const m = e.expression.name.text;
+      if (!['slice', 'substring', 'toLowerCase', 'toUpperCase', 'startsWith', 'includes', 'indexOf'].includes(m)) return undefined;
+      if (!(tr.checker.getTypeAtLocation(e.expression.expression).flags & ts.TypeFlags.StringLike)) return undefined;
+      const recv = effV(e.expression.expression, scs, true);
+      if (recv.kind !== 'str') fail(e.expression.expression, `${m} of a non-string`);
+      const section = m === 'slice' || m === 'substring';
+      const changeCase = m === 'toLowerCase' || m === 'toUpperCase';
+      if (section ? e.arguments.length < 1 || e.arguments.length > 2 : changeCase ? e.arguments.length !== 0 : e.arguments.length !== 1) fail(e, section ? `${m} takes one or two numeric bounds` : changeCase ? `${m} takes no arguments` : `${m} takes one string`);
+      const args = e.arguments.map(a => {
+        const v = pure(a, scs);
+        if (section) return asNum(v, a);
+        if (v.kind !== 'str') fail(a, `${m} takes a string`);
+        return v;
+      });
+      const vars = args.map(() => nm());
+      const av = args.reduceRight((rest, arg, i) => `(${arg.model}).bind fun ${vars[i]} => (${rest}).map fun vs => Enc.enc ${vars[i]} :: vs`, 'some []');
+      const ap = args.reduceRight((rest, arg) => `(vals_cons ${arg.proof} ${rest})`, `(vals_nil ${SCS(scs)})`);
+      const g = section ? `(sectionArgs ${m === 'slice'})` : changeCase ? `(caseArgs ${m === 'toUpperCase'})` : m === 'indexOf' ? 'indexArgs' : `(searchArgs ${m === 'includes'})`;
+      const hb = section ? `(findBuiltin_stringSection ${m === 'slice'})` : changeCase ? `(findBuiltin_stringCase ${m === 'toUpperCase'})` : `(findBuiltin_string_search (name := ${str(m)}) (by simp))`;
+      const hg = section ? 'run_sectionArgs' : changeCase ? 'run_caseArgs' : m === 'indexOf' ? 'run_indexArgs' : 'run_searchArgs';
+      const kind = section || changeCase ? 'str' : m === 'indexOf' ? 'num' : 'bool';
+      const p = nm();
+      return { kind, model: `(${recv.model}).bind fun ${p} => (${av.replace(/\bs\./g, `${p}.2.`)}).bind fun vs => (${g} ${p}.1 vs).map fun a => (a, ${p}.2)`, proof: `(simER_stringBuiltin ${recv.proof} ${ap} (by decide) (by intro t; rfl) ${hb} ${g} (fun _ _ _ h => ${hg} h))` };
+    }
     /** An expression with effects and a scalar value: its kind, its value with the state after it
     as a Lean term of type `Option (α × State)` in the state `s`, and the proof of its judgment:
     `SimER` when `ro` asks for effects that write nothing, `SimE` otherwise. */
@@ -2374,6 +2428,8 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         return { kind: 'num', model: `(${l.model}).bind fun p => (${r.model.replace(/\bs\./g, 'p.2.')}).bind fun b => (${g} p.1 b).map fun c => (c, p.2)`,
           proof: `(simE_binaryL (op := .${tag}) (by simp) ${l.proof} ${r.proof} ${g} (fun a b c _ _ h => by cases h; exact ⟨by simp [binaryP, Enc.enc], trivial⟩))` };
       }
+      const sm = stringMethod(e, scs);
+      if (sm) return judged(sm);
       if (isCbCall(e)) return cbCall(e, scs);
       const am = arrayMethod(e, scs);
       if (am) return am;
@@ -2458,30 +2514,6 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       }
       const am = arrayMethod(e, scs);
       if (am) return am.kind === t.k ? am : effStored(e, scs, t as Ty, false);
-      if (ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && ['slice', 'startsWith', 'includes', 'indexOf'].includes(e.expression.name.text)) {
-        const m = e.expression.name.text;
-        const recv = e.expression.expression;
-        if (!pureSyntaxTs(recv)) fail(recv, 'a string method receiver is a variable');
-        const r = pure(recv, scs);
-        if (r.kind !== 'str') fail(recv, `${m} of a non-string`);
-        for (const a of e.arguments) if (!pureSyntaxTs(a)) fail(a, 'a string method argument is a variable or a literal');
-        const x = nm();
-        if (m === 'slice') {
-          const i = asInt(pure(e.arguments[0], scs), e.arguments[0]);
-          const xi = nm();
-          if (t.k !== 'str') fail(e, 'slice of a string is a string');
-          if (e.arguments.length === 1) return { model: `((${r.model}).bind fun ${x} => (${i.model}).bind fun ${xi} => if ${x}.length ≤ 2^53 then some (JS.Logic.sliceString ${x} (.ofInt ${xi}) (.ofNat ${x}.length)) else none).map fun a => (a, s)`, proof: `(simE_sslice1 ${r.proof} rfl ${i.proof} rfl)` };
-          const j = asInt(pure(e.arguments[1], scs), e.arguments[1]);
-          const xj = nm();
-          return { model: `((${r.model}).bind fun ${x} => (${i.model}).bind fun ${xi} => (${j.model}).map fun ${xj} => JS.Logic.sliceString ${x} (.ofInt ${xi}) (.ofInt ${xj})).map fun a => (a, s)`, proof: `(simE_sslice2 ${r.proof} rfl ${i.proof} rfl ${j.proof} rfl)` };
-        }
-        const n = pure(e.arguments[0], scs);
-        if (n.kind !== 'str' || e.arguments.length !== 1) fail(e, `${m} takes one string`);
-        const y = nm();
-        const [fnm, lem, k] = m === 'startsWith' ? [`JS.Builtins.String.matchesAt ${x} ${y} 0`, 'simE_startsWith', 'bool'] : m === 'includes' ? [`(JS.Builtins.String.findPosition false ${x} ${y} 0).isSome`, 'simE_includes', 'bool'] : [`sindexOf ${x} ${y}`, 'simE_indexOf', 'num'];
-        if (t.k !== k) fail(e, `${m} gives a ${k}`);
-        return { model: `((${r.model}).bind fun ${x} => (${n.model}).map fun ${y} => ${fnm}).map fun a => (a, s)`, proof: `(${lem} ${r.proof} rfl ${n.proof} rfl)` };
-      }
       if (ts.isBinaryExpression(e) && isAssign(e.operatorToken.kind) && e.operatorToken.kind !== ts.SyntaxKind.EqualsToken && ts.isIdentifier(e.left)) {
         const sl = find(scs, e.left);
         if (isObj(sl.v.ty) || !sl.mutable) fail(e, 'compound assignment to a mutable scalar');
@@ -2489,7 +2521,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         const v = pureVirtual(e.left, e.operatorToken.getText(source).slice(0, -1), e.right, scs, sl.v.ty);
         return { model: `(${v.model}).map fun a => (a, ${setter(sl.v)} s a)`, proof: `(simE_compound ${SCS(scs)} (sl := ${slotLit(sl)}) ${inScope} rfl rfl ${v.proof} ${setter(sl.v)} (fun _ _ => rfl) ${hother(sl.v)})` };
       }
-      if (ts.isBinaryExpression(e) && ['+', '-', '*', '/'].includes(e.operatorToken.getText(source)) && hasEffects(e.left) && !hasEffects(e.right)) {
+      if ((t.k === 'num' || t.k === 'int') && ts.isBinaryExpression(e) && ['+', '-', '*', '/'].includes(e.operatorToken.getText(source)) && hasEffects(e.left) && !hasEffects(e.right)) {
         const op = e.operatorToken.getText(source);
         if (t.k !== 'num' && t.k !== 'int') fail(e, 'arithmetic on numbers');
         if (op === '/' && t.k !== 'num') fail(e, 'a quotient is a number');
@@ -2527,7 +2559,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     function hasEffects(n: ts.Node): boolean {
       let r = false;
       const w = (m: ts.Node) => {
-        if (ts.isCallExpression(m) && ((ts.isIdentifier(m.expression) && fnNames.has(m.expression.text)) || (ts.isPropertyAccessExpression(m.expression) && ['slice', 'startsWith', 'includes', 'indexOf', 'pop', 'shift'].includes(m.expression.name.text)))) r = true;
+        if (ts.isCallExpression(m) && ((ts.isIdentifier(m.expression) && fnNames.has(m.expression.text)) || (ts.isPropertyAccessExpression(m.expression) && ['slice', 'substring', 'toLowerCase', 'toUpperCase', 'startsWith', 'includes', 'indexOf', 'pop', 'shift'].includes(m.expression.name.text)))) r = true;
         if (ts.isExpression(m) && unitCall(m)) r = true;
         if (isMathRandom(m)) r = true;
         if (isCbCall(m)) r = true;
@@ -2958,7 +2990,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         return { kind: 'int', model: `(${a.model}).bind ${g}`, proof: `(pure_${g} ${a.proof} (n := ${numberLit(1)}) (by decide))` };
       }
       if (op === '+' && a.kind === 'str' && b.kind === 'str') {
-        return { kind: 'str', model: `(${a.model}).bind fun ${y} => (${b.model}).map fun ${z} => ${y} ++ ${z}`, proof: `(pure_sconcat ${a.proof} ${b.proof})` };
+        return { kind: 'str', model: `(${a.model}).bind fun ${y} => (${b.model}).map fun ${z} => ${y} ++ ${z}`, proof: `(pure_sconcat ${a.proof} ${b.proof})`, bq: `binQ_sconcat` };
       }
       if (['+', '-', '*', '/'].includes(op) && t.k === 'num') {
         numeric(b, r);
@@ -3303,7 +3335,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     }
 
     // A numeric result is an integer when every returned value is one.
-    if (result.ty.k === 'num' && !ts.isArrowFunction(f)) {
+    if (result.ty.k === 'num' && !(ts.isArrowFunction(f) && arrows.has(f))) {
       const returns: ts.Expression[] = [];
       const leaves = (e: ts.Expression) => {
         e = strip(e);
@@ -3311,7 +3343,8 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         else if (e.kind !== ts.SyntaxKind.NullKeyword) returns.push(e);
       };
       const collect = (n: ts.Node) => { if (ts.isReturnStatement(n) && n.expression) leaves(n.expression); ts.forEachChild(n, collect); };
-      unitRoots(f).forEach(collect);
+      if (ts.isArrowFunction(f) && !ts.isBlock(f.body)) leaves(f.body);
+      else unitRoots(f).forEach(collect);
       if (returns.length && returns.every(intExpr)) result.ty = { k: 'int' };
     }
     const resultTy = result.ty;
@@ -3335,13 +3368,13 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     // The measure of a recursive function: its `@decreases` tag over its parameters, or the sum
     // of the sizes of its array parameters.
     const measureOf = (): string => {
-      const tag = ts.getJSDocTags(f).find(t => t.tagName.text === 'decreases');
+      const tag = contracts.functions.get(f)?.decreases;
       if (!tag) {
         const arrs = params.filter(sl => sl.v.ty.k === 'arr' || sl.v.ty.k === 'recs');
         if (!arrs.length) fail(f, 'a recursive function without array parameters needs a @decreases tag');
         return arrs.map(sl => `${q(sl.v.name)}.size`).join(' + ');
       }
-      const text = typeof tag.comment === 'string' ? tag.comment : fail(f, 'the @decreases tag needs an expression');
+      const text = tag.text;
       const m = ts.createSourceFile('m.ts', text, ts.ScriptTarget.ESNext, true);
       const st = m.statements[0];
       if (!st || !ts.isExpressionStatement(st)) fail(f, 'the @decreases tag needs an expression');
@@ -3362,7 +3395,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     const ctorThis: Scope = cls && isCtor(f) ? [{ v: V('this')!, mutable: true, init: true }] : [];
     const fnScope = [...params, ...ctorThis, ...lex];
     const fnA: ListA = { lit: () => `(FnA (ν := Var) ${scopeLit(params)})`, mono: scs => `(fun x (h : x = ${scsLit(scs)}) => ⟨_, h, by decide⟩)` };
-    const body = stmts(ts.isArrowFunction(f) ? [ts.factory.createReturnStatement(f.body as ts.Expression)] : unitStmts(f), [fnScope], fnA);
+    const body = stmts(ts.isArrowFunction(f) && !ts.isBlock(f.body) ? [ts.factory.createReturnStatement(f.body as ts.Expression)] : unitStmts(f), [fnScope], fnA);
     // A constructor first runs the initializers of the fields, in order.
     const prologue = cls && isCtor(f) ? cls.fields.filter(fl => fl.init).map(fl => {
       const set = (x: string, st = 's') => `{ ${st} with «this» := { ${st}.«this» with ${q(fl.name)} := ${x} } }`;
@@ -3395,9 +3428,9 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       lines.push(`\ntheorem Captured.extend ${implicit(capB)} {st st' : JS.State} {E : EnvLoc} (h : Captured ${capN} st E) (hE : E < st.envs.size)\n    (hx : Extends st st') : Captured ${capN} st' E :=\n  ⟨${arrowInfo.captured.flatMap(kept).join(',\n    ')}⟩`);
     }
     lines.push(`\ninductive Var where\n${all.map(v => `  | ${q(v.name)}`).join('\n')}\n  deriving DecidableEq`);
-    lines.push(`\ninstance : VarNames Var := ⟨fun\n${all.map(v => `  | .${q(v.name)} => ${str(v.name)}`).join('\n')}⟩`);
+    lines.push(`\ninstance : VarNames Var := ⟨${all.length ? `fun\n${all.map(v => `  | .${q(v.name)} => ${str(v.name)}`).join('\n')}` : 'fun v => nomatch v'}⟩`);
     lines.push(`\nstructure State where\n${fields}`);
-    lines.push(`\ninstance : Vars State Var := ⟨fun s v => match v with\n${all.map(v => `  | .${q(v.name)} => ${sval(v.ty, `s.${q(v.name)}`)}`).join('\n')},\n  ${info.random ? 'fun s => some s.«#rand»' : 'fun _ => none'}⟩`);
+    lines.push(`\ninstance : Vars State Var := ⟨${all.length ? `fun s v => match v with\n${all.map(v => `  | .${q(v.name)} => ${sval(v.ty, `s.${q(v.name)}`)}`).join('\n')}` : '(fun _ v => nomatch v)'},\n  ${info.random ? 'fun s => some s.«#rand»' : 'fun _ => none'}⟩`);
     for (const v of stateVars) {
       lines.push(`\n@[ts_model] def set_${v.name} (s : State) (a : ${leanType(v.ty)}) : State := { s with ${q(v.name)} := a }`);
       lines.push(`theorem set_${v.name}_other (s : State) (a : ${leanType(v.ty)}) (y : Var) (hy : y ≠ .${q(v.name)}) :\n    Vars.val (set_${v.name} s a) y = Vars.val s y := by\n  cases y <;> first | rfl | exact absurd rfl hy`);
@@ -3558,12 +3591,13 @@ theorem ${ref(name)}.callback${capB} (st : JS.State) (E : EnvLoc) (l : Loc) (o :
       : undefined;
     const model = `/-- \`${name}\`: the returned value${effParams.length ? ` and the final contents of ${effParams.map(sl => `\`${sl.v.name}\``).join(', ')}` : ''}; \`none\` where the model is stuck. -/\ndef ${q(name)} ${pBinders} : Option (${outType}) :=\n  runModel (${q(name)}.body${recArgs}${cbNames}) ${init}\n    ${onRet}\n    ${onOk}`;
     // The link: the hypotheses of `link_call` from those of `Spec`.
-    const Lfun = `(fun (v : ${q(name)}.Var) => match v with ${locParams.map(sl => `| .${q(sl.v.name)} => ${q(sl.v.name + 'L')} `).join('')}${locParams.length < all.length ? '| _ => 0' : ''})`;
+    const Lfun = all.length ? `(fun (v : ${q(name)}.Var) => match v with ${locParams.map(sl => `| .${q(sl.v.name)} => ${q(sl.v.name + 'L')} `).join('')}${locParams.length < all.length ? '| _ => 0' : ''})` : `(fun (v : ${q(name)}.Var) => nomatch v)`;
     const pins = `([${locParams.map(sl => `(.${q(sl.v.name)}, ${q(sl.v.name + 'L')})`).join(', ')}] : List (${q(name)}.Var × Loc))`;
     const wpins = `([${effParams.map(sl => `(.${q(sl.v.name)}, ${q(sl.v.name + 'L')})`).join(', ')}] : List (${q(name)}.Var × Loc))`;
+    const callCtx = ts.isArrowFunction(f) ? 'namedArrowCtx' : 'fnCtx';
     const hownProof = effParams.length
-      ? `(by intro l' hl o' ho' c'; simp only [fnCtx, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false] at hl; rcases hl with ${effParams.map(() => 'rfl').join(' | ')} <;> first ${effParams.map(sl => `| exact SVal.Holds.not_closure ${q('h' + sl.v.name)} rfl (fun h => nomatch h) ho' c'`).join(' ')})`
-      : `(by intro l' hl; simp [fnCtx] at hl)`;
+      ? `(by intro l' hl o' ho' c'; simp only [${callCtx}, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false] at hl; rcases hl with ${effParams.map(() => 'rfl').join(' | ')} <;> first ${effParams.map(sl => `| exact SVal.Holds.not_closure ${q('h' + sl.v.name)} rfl (fun h => nomatch h) ho' c'`).join(' ')})`
+      : `(by intro l' hl; simp [${callCtx}] at hl)`;
     const recLink = recursive ? scc.map(g => {
       const gi = infos.get(g)!;
       const ps = argNames(gi, "'").join(' ');
@@ -3574,30 +3608,30 @@ theorem ${ref(name)}.callback${capB} (st : JS.State) (E : EnvLoc) (l : Loc) (o :
       ? `(by intro p hp; simp only [List.mem_cons, List.not_mem_nil, or_false] at hp; rcases hp with ${effParams.map(() => 'rfl').join(' | ')} <;> first ${effParams.map(sl => `| exact ⟨${slotLit(sl)}, by simp, rfl, rfl, rfl⟩`).join(' ')})`
       : '(by simp)';
     const retProof = resultTy.k === 'unit' ? '⟨rfl, trivial⟩' : 'hrel';
-    const exit = `callPost_exit (params := (${scopeLit(params)} : Scope ${q(name)}.Var)) (wpins := ${wpins})`;
+    const exit = `${ts.isArrowFunction(f) ? 'callPost_exitArrow' : 'callPost_exit'} (params := (${scopeLit(params)} : Scope ${q(name)}.Var)) (wpins := ${wpins})`;
     // The arrays inside the nested arrays of the parameters, which the function does not write.
     const nestProof = params.length
       ? `(by intro x hx m hm; simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
         rcases hx with ${params.map(() => 'rfl').join(' | ')} <;> first | (simp [Vars.val, SVal.inner] at hm; done)${params.filter(sl => sl.v.ty.k === 'nest').map(sl => ` | exact ⟨${q('h' + sl.v.name + '_inner')} m hm, by decide, fun y hy _ hwy => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hy; rcases hy with ${params.map(() => 'rfl').join(' | ')} <;> simp at hwy⟩`).join('')})`
       : '(by intro x hx; cases hx)';
-    const throwProof = result.throws ? 'cases hout\n  exact callPost_throw hr (by simp) ht' : 'exact (ht : False).elim';
+    const throwProof = result.throws ? `cases hout\n  exact ${ts.isArrowFunction(f) ? 'callPost_throwArrow' : 'callPost_throw'} hr (by simp) ht` : 'exact (ht : False).elim';
     const proof = `intro s ${locParams.map(sl => q(sl.v.name + 'L')).join(' ')} hw hrw hrx henv ${specHypNames.join(' ')}
 obtain ⟨o, cl, ho, hk, hcode, hcenv, hkind⟩ := henv.${q(name + '_closure')}
 subst hcenv
-refine link_run (σ := ${q(name)}.State) (ρ := ${q(name)}.R) (s₀ := (${init} : ${q(name)}.State)) (L := ${Lfun})
-    (owned := (${wpins}).map Prod.snd) (pins := ${pins}) (writable := [${writable.map(v => `.${q(v.name)}`).join(', ')}])
+refine ${ts.isArrowFunction(f) ? 'link_runArrow' : 'link_run'} (σ := ${q(name)}.State) (ρ := ${q(name)}.R) (s₀ := (${init} : ${q(name)}.State)) (L := ${Lfun})
+    (owned := (${wpins}).map Prod.snd) (pins := ${pins}) (writable := [${writable.map(v => `.${q(v.name)}`).join(', ')}])${params.length ? '' : ' (hflat := by intro sl hsl; cases hsl)'}
   hw hrw hrx ho hk (${scopeLit(params)} : Scope ${q(name)}.Var) (${scopeLit(lex)} : Scope ${q(name)}.Var)
-    ⟨hkind, ⟨_, _, by rw [hcode, ${q(name)}.fn_eq]; rfl⟩, by rfl, by rfl, by decide, by decide⟩
+    ⟨hkind, ⟨${ts.isArrowFunction(f) ? '_' : '_, _'}, by rw [hcode, ${q(name)}.fn_eq]; rfl⟩, by rfl, by rfl, by decide, by decide⟩
     (by decide) (by rfl) (by decide) (by decide) (by simp)
-    (by intro sl hsl; simp only [List.mem_cons, List.not_mem_nil, or_false] at hsl
-        rcases hsl with ${params.map(() => 'rfl').join(' | ')} <;> first | exact True.intro${params.filter(sl => sl.v.ty.k === 'int').map(sl => ` | exact ${q('h' + sl.v.name)}`).join('')})
-    (by intro sl hsl ho; simp only [List.mem_cons, List.not_mem_nil, or_false] at hsl
-        rcases hsl with ${params.map(() => 'rfl').join(' | ')} <;> first | (cases ho; done)${arrParams.map(sl => ` | exact ⟨${q('h' + sl.v.name)}, ${q('h' + sl.v.name + '_own')}, by simp, by simp⟩`).join('')}${fnParams.map(sl => ` | exact ⟨${q('h' + sl.v.name)}.closure, ${q('h' + sl.v.name + '_own')}, by simp, by simp⟩`).join('')})
-    (by intro x hx y hy ha hb hne hwx; simp only [List.mem_cons, List.not_mem_nil, or_false] at hx hy
+    ${params.length ? `(by intro sl hsl; simp only [List.mem_cons, List.not_mem_nil, or_false] at hsl
+        rcases hsl with ${params.map(() => 'rfl').join(' | ')} <;> first | exact True.intro${params.filter(sl => sl.v.ty.k === 'int').map(sl => ` | exact ${q('h' + sl.v.name)}`).join('')})` : '(by intro sl hsl; cases hsl)'}
+    ${params.length ? `(by intro sl hsl ho; simp only [List.mem_cons, List.not_mem_nil, or_false] at hsl
+        rcases hsl with ${params.map(() => 'rfl').join(' | ')} <;> first | (cases ho; done)${arrParams.map(sl => ` | exact ⟨${q('h' + sl.v.name)}, ${q('h' + sl.v.name + '_own')}, by simp, by simp⟩`).join('')}${fnParams.map(sl => ` | exact ⟨${q('h' + sl.v.name)}.closure, ${q('h' + sl.v.name + '_own')}, by simp, by simp⟩`).join('')})` : '(by intro sl hsl; cases hsl)'}
+    ${params.length ? `(by intro x hx y hy ha hb hne hwx; simp only [List.mem_cons, List.not_mem_nil, or_false] at hx hy
         rcases hx with ${params.map(() => 'rfl').join(' | ')} <;> rcases hy with ${params.map(() => 'rfl').join(' | ')} <;>
-          first | exact absurd rfl hne | (cases ha; done) | (cases hb; done) | (simp at hwx; done)${distinctPairs.map(p => ` | exact ${p[2]} | exact Ne.symm ${p[2]}`).join('')})
+          first | exact absurd rfl hne | (cases ha; done) | (cases hb; done) | (simp at hwx; done)${distinctPairs.map(p => ` | exact ${p[2]} | exact Ne.symm ${p[2]}`).join('')})` : '(by intro x hx; cases hx)'}
     ${nestProof} ${info.random ? '(HostRep.init hro hrc)' : '(HostRep.keep s)'}
-    (${q(name)}.body_sim _ henv ${hownProof} rfl rfl${recLink}${fnParams.map(sl => ` (by simp [fnCtx]) ${q('h' + sl.v.name)}`).join('')}) hm ?_ ?_ ?_
+    (${q(name)}.body_sim _ henv ${hownProof} rfl rfl${recLink}${fnParams.map(sl => ` (by simp [${callCtx}]) ${q('h' + sl.v.name)}`).join('')}) hm ?_ ?_ ?_
 · intro x s' hout L sc st' w hpre hr hrel
   cases hout
   exact ${exit} hr hpre (by simp) ${hpins} ${resultTy.k === 'unit' ? '⟨by cases x; exact hrel.1, trivial⟩' : retProof}

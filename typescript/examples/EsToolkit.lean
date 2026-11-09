@@ -8,3 +8,5 @@ import EsToolkit.Compact
 import EsToolkit.Uniq
 import EsToolkit.TakeWhile
 import EsToolkit.DropWhile
+import EsToolkit.StringCase
+import EsToolkit.NaN

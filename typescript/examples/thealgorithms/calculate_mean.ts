@@ -10,7 +10,7 @@
  * @ensures same(result, numbers.reduce((sum, x) => sum + x, 0) / numbers.length)
  */
 
-export function calculateMean(numbers: number[]): number {
+export const calculateMean = (numbers: number[]): number => {
   if (numbers.length < 1) {
     throw new TypeError('Invalid Input')
   }

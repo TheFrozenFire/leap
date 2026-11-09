@@ -149,7 +149,7 @@ def main():
     (output / "coverage.md").write_text("\n".join(lines) + "\n")
     (output / "calls.json").write_text(json.dumps({call: {c: call_counts[c][call] for c in corpora} for call in calls}, indent=2) + "\n")
     candidates = json.loads((HERE / "candidates.json").read_text())
-    candidate_lines = ["# Fifteen verification candidates", "", "These are proposed functional specifications for unmodified pinned source. Stage diagnostics below come from the dependency probes, not from an implementation of the proposed semantics extensions. Link generation alone does not establish these properties. The order emphasizes reusable proof machinery and informative invariants, rather than claiming all candidates are close to automatic verification.", ""]
+    candidate_lines = ["# Fifteen verification candidates", "", "These are proposed functional specifications for unmodified pinned source. Stage diagnostics below come from the dependency probes. Requirements name semantic and proof ingredients, including capabilities the pipeline supports. Link generation alone does not establish these properties. The order emphasizes reusable proof machinery and informative invariants, rather than claiming all candidates are close to automatic verification.", ""]
     for index, candidate in enumerate(candidates, 1):
         match = next(f for f in functions if all(f[k] == candidate[k] for k in ("corpus", "file", "name")))
         spec = next(s for s in metadata["corpora"] if s["name"] == candidate["corpus"])

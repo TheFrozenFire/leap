@@ -9,3 +9,4 @@ import TheAlgorithms.BellmanFord
 import TheAlgorithms.QuickSort
 import TheAlgorithms.KeyedHeap
 import TheAlgorithms.Dijkstra
+import TheAlgorithms.AbsoluteValue
