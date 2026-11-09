@@ -40,7 +40,7 @@ struct Base {
 
 /// A growable array of plain values in one reserved mapping, starting with a snapshot file's values mapped
 /// copy-on-write: the file is not copied, and appending never moves the values.
-struct MapVec<T: bytemuck::Pod> {
+pub(crate) struct MapVec<T: bytemuck::Pod> {
     ptr: *mut T,
     len: usize,
 }
@@ -58,7 +58,7 @@ impl<T: bytemuck::Pod> MapVec<T> {
         p as *mut T
     }
     /// The values of the file at `path`, then room for more.
-    fn of_file(path: &Path) -> MapVec<T> {
+    pub(crate) fn of_file(path: &Path) -> MapVec<T> {
         let ptr = Self::reserve();
         let f = std::fs::File::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         let bytes = f.metadata().expect("snapshot file").len() as usize;
@@ -74,11 +74,11 @@ impl<T: bytemuck::Pod> MapVec<T> {
         MapVec { ptr, len: bytes / size_of::<T>() }
     }
     #[inline]
-    fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.len
     }
     #[inline]
-    fn push(&mut self, x: T) {
+    pub(crate) fn push(&mut self, x: T) {
         assert!(self.len < MAPVEC_CAP, "more than {MAPVEC_CAP} names or symbol bytes");
         // SAFETY: inside the reservation.
         unsafe { self.ptr.add(self.len).write(x) };
@@ -90,9 +90,15 @@ impl<T: bytemuck::Pod> MapVec<T> {
         }
     }
     #[inline]
-    fn as_slice(&self) -> &[T] {
+    pub(crate) fn as_slice(&self) -> &[T] {
         // SAFETY: the first `len` values are written or mapped.
         unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
+    }
+    /// Replace the `i`-th value (a mapped file's page is copied on the first write).
+    pub(crate) fn set(&mut self, i: usize, x: T) {
+        assert!(i < self.len, "setting past the end");
+        // SAFETY: inside the written or mapped values.
+        unsafe { self.ptr.add(i).write(x) };
     }
 }
 

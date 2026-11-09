@@ -1,0 +1,327 @@
+//! `syntax-check STOCK P=ROOT=ENV...`: the syntax-extending commands of every file that has them, run natively
+//! against stock: each command's constants against stock's constants of the same name in the environment
+//! snapshot ENV (type, value, hints and universe parameters), its parser entries against the parser-state change
+//! stock's elaboration of the command made, and the file's constants of these kinds that no command produced.
+//! The file is parsed by leap's parser with the stock-state scaffold (`parse-diff`'s), and the module's own
+//! constants of these kinds are hidden until a command produces them.
+use super::{Host, Out, R};
+use crate::elab::Elab;
+use crate::env::Const;
+use crate::expr::E;
+use crate::name::Name;
+use crate::parse::diff::{NsTrack, apply_stock_state, collect, parse_json, stx_json};
+use crate::parse::engine::Scope;
+use crate::parse::module::{Frontend, Kind};
+use crate::parse::parsers::{AliasInfo, Parsers, Src};
+use crate::parse::state::{Entry, Export};
+use crate::parse::stx::Stx;
+use rustc_hash::{FxHashMap, FxHashSet};
+use serde_json::Value;
+use std::rc::Rc;
+
+/// The command kinds this module elaborates, as the census names them.
+const KINDS: [&str; 7] = ["syntax", "syntaxAbbrev", "syntaxCat", "notation", "mixfix", "macro", "macro_rules"];
+
+/// The types of the constants these commands produce.
+const TYPES: [&str; 5] = ["Lean.ParserDescr", "Lean.TrailingParserDescr", "Lean.Parser.Category", "Lean.Macro", "Lean.PrettyPrinter.Unexpander"];
+
+struct Checker<'a> {
+    e: &'a mut Elab<crate::meta::Meta>,
+    scope: Rc<Scope>,
+    aliases: &'a FxHashMap<Name, AliasInfo>,
+    /// The module's own constants of the commands' kinds, hidden until produced.
+    hidden: FxHashSet<Name>,
+    made: FxHashMap<Name, Const>,
+}
+
+impl Host for Checker<'_> {
+    fn st(&mut self) -> &mut crate::env::Store {
+        &mut self.e.m.st
+    }
+    fn st_ref(&self) -> &crate::env::Store {
+        &self.e.m.st
+    }
+    fn find(&self, n: Name) -> Option<&Const> {
+        if let Some(c) = self.made.get(&n) {
+            return Some(c);
+        }
+        if self.hidden.contains(&n) {
+            return None;
+        }
+        self.e.m.env.get(n)
+    }
+    fn namespace(&self) -> Name {
+        self.e.scope.ns
+    }
+    fn module(&self) -> Name {
+        self.e.module
+    }
+    fn parser_scope(&self) -> &Scope {
+        &self.scope
+    }
+    fn resolve_global(&mut self, id: Name) -> Vec<Name> {
+        self.e.resolve_global(id).into_iter().filter(|(_, fields)| fields.is_empty()).map(|(n, _)| n).collect()
+    }
+    fn expand_macro(&mut self, stx: &Stx) -> Option<R<Stx>> {
+        let k = stx.node_kind().map(|k| self.e.m.st.names.display(k)).unwrap_or_default();
+        Some(Err(format!("macro expansion of {k} through the meta layer")))
+    }
+    fn alias(&self, n: Name) -> Option<AliasInfo> {
+        self.aliases.get(&n).copied()
+    }
+}
+
+#[derive(Default)]
+struct Stats {
+    files: usize,
+    commands: usize,
+    commands_ok: usize,
+    consts: usize,
+    consts_ok: usize,
+    entries: usize,
+    entries_ok: usize,
+    unproduced: usize,
+    failures: FxHashMap<String, usize>,
+    samples: Vec<String>,
+}
+
+fn kind_of(v: &Value) -> String {
+    v.get("k").and_then(Value::as_array).and_then(|a| a.last()).and_then(Value::as_str).unwrap_or("").to_string()
+}
+
+/// The constants of `module` in the snapshot whose type is one of `TYPES`.
+fn module_consts(e: &mut Elab<crate::meta::Meta>, lo: usize, hi: usize) -> FxHashSet<Name> {
+    let types: Vec<Name> = TYPES.iter().map(|t| e.m.st.names.of(t)).collect();
+    let mut out = FxHashSet::default();
+    for i in 0..e.m.st.names.len() as u32 {
+        let n = Name(i);
+        if let Some((pos, c)) = e.m.env.get_indexed(n)
+            && (lo..hi).contains(&pos)
+            && let E::Const(t, _) = e.m.st.get(c.ty)
+            && types.contains(&t)
+        {
+            out.insert(n);
+        }
+    }
+    out
+}
+
+/// Whether a produced constant is stock's: same type, value, hints and universe parameters.
+fn same(e: &Elab<crate::meta::Meta>, ours: &Const) -> Result<(), String> {
+    let Some(stock) = e.m.env.get(ours.name) else { return Err("no stock constant of that name".into()) };
+    if stock.ty != ours.ty {
+        return Err("type".into());
+    }
+    if stock.lparams != ours.lparams {
+        return Err("universe parameters".into());
+    }
+    match (&stock.kind, &ours.kind) {
+        (crate::env::Kind::Def { value: a, hints: ha }, crate::env::Kind::Def { value: b, hints: hb }) => {
+            if a != b {
+                return Err("value".into());
+            }
+            if ha != hb {
+                return Err(format!("hints {hb:?} for {ha:?}"));
+            }
+            Ok(())
+        }
+        _ => Err("kind".into()),
+    }
+}
+
+/// Whether stock's parser-state change for the command has the entry.
+fn entry_in_delta(e: &Elab<crate::meta::Meta>, ps: &Parsers, scope: &Scope, (entry, _): &(Entry, Kind), delta: Option<&Value>) -> bool {
+    let names = &e.m.st.names;
+    let disp = |n: Name| names.parts(n).into_iter().map(|p| match p {
+        crate::name::Part::Str(s) => Value::String(names.sym_str(s).into()),
+        crate::name::Part::Num(k) => Value::from(k),
+    }).collect::<Vec<_>>();
+    let Some(d) = delta else { return false };
+    let cats = d["cats"].as_array().cloned().unwrap_or_default();
+    match entry {
+        Entry::Parser { cat, decl, prio } => cats.iter().any(|c| {
+            c["cat"].as_array() == Some(&disp(*cat))
+                && c["add"].as_array().is_some_and(|a| a.iter().any(|x| x[0].as_array() == Some(&disp(*decl)) && x[2].as_u64() == Some(*prio as u64)))
+        }),
+        Entry::Category { cat, decl, behavior } => cats.iter().any(|c| {
+            let b = match behavior {
+                crate::parse::engine::Behavior::Default => "default",
+                crate::parse::engine::Behavior::Symbol => "symbol",
+                crate::parse::engine::Behavior::Both => "both",
+            };
+            c["cat"].as_array() == Some(&disp(*cat)) && c["new"].as_bool() == Some(true) && c["decl"].as_array() == Some(&disp(*decl)) && c["behavior"].as_str() == Some(b)
+        }),
+        Entry::Token(t) => scope.tokens.contains(t) || d["tokAdd"].as_array().is_some_and(|a| a.iter().any(|x| x.as_str() == Some(t))) || ps.builtin.tokens.contains(t),
+    }
+}
+
+pub fn main(args: &[String]) {
+    let stock_dir = &args[0];
+    let only = std::env::var("LEAP_PARSE_DIFF_ONLY").ok();
+    for a in &args[1..] {
+        let mut it = a.splitn(3, '=');
+        let (Some(p), Some(root), Some(snap)) = (it.next(), it.next(), it.next()) else { continue };
+        let dir = format!("{stock_dir}/{p}");
+        let mut m = crate::load(snap);
+        let export = Export::load(&format!("{dir}/export.jsonl"), &mut m.st.names);
+        let mut ps = {
+            let mut src = Src { names: &mut m.st.names, ex: &m.st.ex, env: &m.env };
+            Parsers::new(&mut src, &export)
+        };
+        let namespaces = m.info.namespaces.clone();
+        let modules = crate::env::read_modules(std::path::Path::new(snap));
+        let module_names: Vec<String> = std::fs::read_to_string(format!("{snap}/modules.txt")).unwrap().lines().map(str::to_string).collect();
+        let mut e = Elab::new(m);
+        let mut st = Stats::default();
+        let mut files = Vec::new();
+        collect(std::path::Path::new(&dir), &mut files);
+        files.sort();
+        for f in files {
+            let rel = f.strip_prefix(&dir).unwrap().trim_start_matches('/').to_string();
+            if only.as_ref().is_some_and(|o| !rel.contains(o.as_str())) {
+                continue;
+            }
+            let stock = std::fs::read_to_string(&f).unwrap();
+            let lines: Vec<Value> = stock.lines().map(parse_json).collect();
+            if !lines.iter().skip(1).any(|v| KINDS.contains(&kind_of(&v["stx"]).as_str())) {
+                continue;
+            }
+            let module = rel.trim_end_matches(".jsonl").replace('/', ".");
+            let Some(mi) = module_names.iter().position(|m| *m == module) else { continue };
+            let lo = if mi == 0 { 0 } else { modules[mi - 1].bounds[7] as usize };
+            let hi = modules[mi].bounds[7] as usize;
+            let src_text = std::fs::read_to_string(format!("{root}/{}.lean", rel.trim_end_matches(".jsonl"))).unwrap();
+            check_file(&mut e, &mut ps, &export, &namespaces, &module, lo, hi, &src_text, &lines, &rel, &mut st);
+        }
+        println!(
+            "== {p}: {} files, syntax commands {}/{} identical, constants {}/{}, parser entries {}/{}, {} constants of these kinds no command produced",
+            st.files, st.commands_ok, st.commands, st.consts_ok, st.consts, st.entries_ok, st.entries, st.unproduced
+        );
+        let mut fs: Vec<_> = st.failures.iter().collect();
+        fs.sort_by(|a, b| b.1.cmp(a.1));
+        for (f, n) in fs.iter().take(25) {
+            println!("   {n:5} {f}");
+        }
+        for s in st.samples.iter().take(30) {
+            println!("   {s}");
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn check_file(e: &mut Elab<crate::meta::Meta>, ps: &mut Parsers, export: &Export, namespaces: &FxHashSet<Name>, module: &str, lo: usize, hi: usize, text: &str, lines: &[Value], rel: &str, st: &mut Stats) {
+    st.files += 1;
+    e.module = e.m.st.names.of(module);
+    let hidden = module_consts(e, lo, hi);
+    let mut made: FxHashMap<Name, Const> = FxHashMap::default();
+    let mut ns = NsTrack::new(namespaces);
+    let mut fe = None;
+    for (idx, v) in lines.iter().enumerate() {
+        if v.get("errors").is_some() {
+            continue;
+        }
+        let got = {
+            let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env };
+            match &mut fe {
+                None => {
+                    let (f, h) = Frontend::new(ps, &mut src, text, &ns);
+                    fe = Some(f);
+                    h
+                }
+                Some(f) => f.next_command(ps, &mut src, &ns),
+            }
+        };
+        let fe = fe.as_mut().unwrap();
+        if idx == 0 {
+            let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env };
+            fe.start(ps, &mut src, export);
+            continue;
+        }
+        ns.update(&mut e.m.st.names, &got);
+        let want = &v["stx"];
+        if stx_json(&e.m.st.names, &got) != *want {
+            if let Some(end) = crate::parse::diff::stock_end(want) {
+                fe.file.pos = end as u32;
+            }
+        }
+        // `cmd in cmd'` is the elaborator's: the syntax command is the inner one.
+        let (got, want) = unwrap_in(e, &got, want);
+        if KINDS.contains(&kind_of(&want).as_str()) {
+            e.scope.ns = ns.cur;
+            st.commands += 1;
+            let mut ck = Checker { e: &mut *e, scope: fe.scope().clone(), aliases: &ps.alias_info, hidden: hidden.clone(), made: std::mem::take(&mut made) };
+            for n in ck.made.keys().copied().collect::<Vec<_>>() {
+                ck.hidden.remove(&n);
+            }
+            let r: Option<R<Out>> = super::command(&mut ck, &got);
+            made = std::mem::take(&mut ck.made);
+            let mut ok = true;
+            let mut fail = |st: &mut Stats, what: String| {
+                ok = false;
+                *st.failures.entry(what.clone()).or_default() += 1;
+                if st.samples.len() < 60 {
+                    let line = text[..stock_start(&want).unwrap_or(0)].matches('\n').count() + 1;
+                    st.samples.push(format!("{rel}:{line}: {what}"));
+                }
+            };
+            match r {
+                None => fail(st, format!("{}: not ported", kind_of(&want))),
+                Some(Err(err)) => fail(st, format!("{}: {err}", kind_of(&want))),
+                Some(Ok(out)) => {
+                    for m in &out.missing {
+                        fail(st, format!("{}: {m} not produced", kind_of(&want)));
+                    }
+                    for c in &out.consts {
+                        st.consts += 1;
+                        match same(e, c) {
+                            Ok(()) => st.consts_ok += 1,
+                            Err(w) => fail(st, format!("constant {}: {w}", e.m.st.names.display(c.name))),
+                        }
+                        made.insert(c.name, c.clone());
+                    }
+                    for x in &out.parser {
+                        st.entries += 1;
+                        if entry_in_delta(e, ps, fe.scope(), x, v.get("state")) {
+                            st.entries_ok += 1;
+                        } else {
+                            fail(st, format!("parser entry {:?}", x.0));
+                        }
+                    }
+                }
+            }
+            if ok {
+                st.commands_ok += 1;
+            }
+        }
+        if let Some(s) = v.get("state") {
+            let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env };
+            apply_stock_state(ps, &mut src, Rc::make_mut(fe.scopes.last_mut().unwrap()), s);
+        }
+    }
+    for n in &hidden {
+        if !made.contains_key(n) {
+            st.unproduced += 1;
+            if st.samples.len() < 60 {
+                st.samples.push(format!("{rel}: {} not produced", e.m.st.names.display(*n)));
+            }
+        }
+    }
+}
+
+/// The command inside `cmd in cmd'`, with stock's tree of it.
+fn unwrap_in(e: &mut Elab<crate::meta::Meta>, got: &Stx, want: &Value) -> (Stx, Value) {
+    let k = e.m.st.names.of("Lean.Parser.Command.in");
+    if got.node_kind() == Some(k) {
+        return unwrap_in(e, &got.args()[2], &want["c"][2]);
+    }
+    (got.clone(), want.clone())
+}
+
+fn stock_start(v: &Value) -> Option<usize> {
+    if let Some(s) = v.get("s").and_then(Value::as_array)
+        && s.first().and_then(Value::as_str) == Some("o")
+    {
+        return s[2].as_u64().map(|x| x as usize);
+    }
+    v.get("c")?.as_array()?.iter().find_map(stock_start)
+}

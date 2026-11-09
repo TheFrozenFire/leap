@@ -51,6 +51,12 @@ pub trait Core {
     /// Add an auxiliary declaration the current declaration's elaboration made: `find` returns it, ahead of the
     /// hidden stock constant of the same name, until `reset`.
     fn add_aux(&mut self, c: Const);
+    /// Add a constant a command's elaboration made (Lean's `addDecl`), for the rest of the run: `find` sees it at
+    /// once, and importers that do not see the module's private part see it as `export` says.
+    fn add_const(&mut self, c: Const, export: crate::modules::Exported);
+    /// Take up a record of `TermElab.lean meta` the current module adds (Lean's `modifyEnv` on an extension), in
+    /// force at once; an error names a record kind that is not supported yet.
+    fn add_entry(&mut self, e: &serde_json::Value) -> Result<(), String>;
     /// The open namespaces, the local instances with their priorities in the order they were added, and the
     /// erased instances.
     fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]);
@@ -214,6 +220,12 @@ impl Core for Meta {
     }
     fn add_aux(&mut self, c: Const) {
         self.aux.push(c);
+    }
+    fn add_const(&mut self, c: Const, export: crate::modules::Exported) {
+        Meta::add_const(self, c, export)
+    }
+    fn add_entry(&mut self, e: &serde_json::Value) -> Result<(), String> {
+        Meta::add_entry(self, e)
     }
     fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]) {
         Meta::set_scope(self, active, local, erased)
