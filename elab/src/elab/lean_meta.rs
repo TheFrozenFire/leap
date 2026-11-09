@@ -661,6 +661,9 @@ impl<C: Core> Elab<C> {
                 }
                 Ok(None) => continue,
                 Err(msg) => {
+                    if meta.rt.trace_frames {
+                        eprintln!("[meta] {kind} failed: {}", msg.chars().take(600).collect::<String>());
+                    }
                     out = Some(err(msg));
                     break;
                 }

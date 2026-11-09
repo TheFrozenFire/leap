@@ -236,6 +236,23 @@ impl<C: Core> Elab<C> {
     /// An alternative whose equations have no solution gives no goal.
     fn split_match_at(&mut self, g: &Goal, e: Expr) -> R<Vec<Goal>> {
         let Some(ma) = self.match_matcher_app(e, false) else { return err("match application expected") };
+        // `generalizeMatchPropDiscrs`: a proof discriminant becomes a new local, in the whole target.
+        let mut gen_goal = g.clone();
+        let mut e = e;
+        for &d in &ma.discrs {
+            if matches!(self.m.st_ref().get(d), E::FVar(_)) || !self.m.is_proof(d) {
+                continue;
+            }
+            let ty = self.m.infer(d)?;
+            let ty = self.m.instantiate_mvars(ty);
+            let x = self.m.n("x");
+            let h = self.m.push_local(x, ty, None, crate::expr::BI::Default, false);
+            gen_goal.ctx.push(h);
+            gen_goal.target = self.m.st().replace(gen_goal.target, &mut |_, y, _| (y == d).then_some(h));
+            e = self.m.st().replace(e, &mut |_, y, _| (y == d).then_some(h));
+        }
+        let g = &gen_goal;
+        let Some(ma) = self.match_matcher_app(e, false) else { return err("match application expected") };
         if !ma.discrs.iter().all(|&d| matches!(self.m.st_ref().get(d), E::FVar(_))) {
             return err("splitting a match on a discriminant that is not a local is not supported yet");
         }
