@@ -1,0 +1,93 @@
+//! A project's modules for a file build: which modules of its environment are the project's own (those whose
+//! source file is in the project's checkout) and which are dependencies, the build order (the dependencies in the
+//! export's order, then the project's modules in theirs: the export's order is an import order, and no dependency
+//! imports a project module), and the environment of the dependencies alone, built from their stock export.
+use std::path::{Path, PathBuf};
+
+pub struct Layout {
+    /// The modules in build order.
+    pub names: Vec<String>,
+    /// Each module's imports, as build-order indices with `imports.txt`'s flags (`p` public, `a` import all).
+    pub imports: Vec<Vec<(usize, String)>>,
+    /// Each module's index in the stock export.
+    pub stock: Vec<usize>,
+    /// The number of dependencies, which come first; the project's own modules follow.
+    pub deps: usize,
+}
+
+impl Layout {
+    /// The layout of the environment exported per module to `export` (`modules.txt`, `imports.txt`) for the project
+    /// checked out at `project`.
+    pub fn new(export: &Path, project: &Path) -> Layout {
+        let read = |f: &str| std::fs::read_to_string(export.join(f)).unwrap_or_else(|e| panic!("{f}: {e}"));
+        let names: Vec<String> = read("modules.txt").lines().map(String::from).collect();
+        let imports: Vec<Vec<(usize, String)>> = (read("imports.txt").lines())
+            .map(|l| {
+                (l.split_whitespace())
+                    .map(|t| {
+                        let k = t.trim_end_matches(['p', 'a']);
+                        (k.parse().expect("imports.txt"), t[k.len()..].to_string())
+                    })
+                    .collect()
+            })
+            .collect();
+        let own: Vec<bool> = names.iter().map(|m| source(project, m).is_file()).collect();
+        let order: Vec<usize> = (0..names.len()).filter(|&i| !own[i]).chain((0..names.len()).filter(|&i| own[i])).collect();
+        let mut new_index = vec![0; names.len()];
+        for (k, &i) in order.iter().enumerate() {
+            new_index[i] = k;
+        }
+        for (k, &i) in order.iter().enumerate() {
+            for &(j, _) in &imports[i] {
+                assert!(new_index[j] < k, "{} imports {}, which comes later", names[i], names[j]);
+            }
+        }
+        Layout {
+            names: order.iter().map(|&i| names[i].clone()).collect(),
+            imports: (order.iter())
+                .map(|&i| imports[i].iter().map(|(j, f)| (new_index[*j], f.clone())).collect())
+                .collect(),
+            stock: order.clone(),
+            deps: order.iter().filter(|&&i| !own[i]).count(),
+        }
+    }
+
+    /// `imports.txt` for the first `n` modules in build order.
+    fn imports_txt(&self, n: usize) -> String {
+        (self.imports[..n].iter())
+            .map(|is| is.iter().map(|(j, f)| format!("{j}{f}")).collect::<Vec<_>>().join(" ") + "\n")
+            .collect()
+    }
+
+    /// The dependencies' stock export and elaboration data under `dir` (`export/`, `meta/`), renumbered in build
+    /// order: links to the stock files, with `modules.txt`, `imports.txt` and `visibility.jsonl` for them alone.
+    pub fn deps_dirs(&self, export: &Path, meta: &Path, dir: &Path) -> (PathBuf, PathBuf) {
+        let (e, m) = (dir.join("export"), dir.join("meta"));
+        for d in [&e, &m] {
+            let _ = std::fs::remove_dir_all(d);
+            std::fs::create_dir_all(d).expect("create");
+        }
+        let visibility: Vec<String> = (std::fs::read_to_string(export.join("visibility.jsonl")).expect("visibility.jsonl").lines())
+            .map(String::from)
+            .collect();
+        let modules: String = self.names[..self.deps].iter().map(|n| format!("{n}\n")).collect();
+        for k in 0..self.deps {
+            let s = self.stock[k];
+            std::os::unix::fs::symlink(export.join(format!("{s}.bin")), e.join(format!("{k}.bin"))).expect("link");
+            std::os::unix::fs::symlink(meta.join(format!("{s}.jsonl")), m.join(format!("{k}.jsonl"))).expect("link");
+        }
+        std::os::unix::fs::symlink(meta.join("head.jsonl"), m.join("head.jsonl")).expect("link");
+        for d in [&e, &m] {
+            std::fs::write(d.join("modules.txt"), &modules).expect("write");
+        }
+        std::fs::write(e.join("imports.txt"), self.imports_txt(self.deps)).expect("write");
+        let vis: String = (0..self.deps).map(|k| format!("{}\n", visibility[self.stock[k]])).collect();
+        std::fs::write(e.join("visibility.jsonl"), vis).expect("write");
+        (e, m)
+    }
+}
+
+/// The source file of module `m` in the checkout at `project`.
+pub fn source(project: &Path, m: &str) -> PathBuf {
+    project.join(m.replace('.', "/") + ".lean")
+}

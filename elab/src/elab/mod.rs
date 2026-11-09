@@ -30,6 +30,7 @@ pub mod simp_arith;
 pub mod simp_lit;
 pub mod split;
 pub mod structinst;
+pub mod syntax_cmds;
 pub mod tactic;
 pub mod tactic_basic;
 
