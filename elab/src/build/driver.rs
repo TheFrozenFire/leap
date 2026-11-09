@@ -176,14 +176,17 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
             match p {
                 ParserEffect::Register(entry, scope) => {
                     let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env };
-                    if let Err(x) = fe.register(&mut cx.ps, &mut src, &entry, scope) {
-                        return Status::Failed { stage: "parse", command: Some(k), kind, reason: x };
-                    }
+                    let added = match fe.register(&mut cx.ps, &mut src, &entry, scope) {
+                        Ok(added) => added,
+                        Err(x) => return Status::Failed { stage: "parse", command: Some(k), kind, reason: x },
+                    };
                     // What importers see: the global and scoped entries.
-                    match scope {
-                        crate::parse::module::Kind::Global => parser_entries.push((None, entry)),
-                        crate::parse::module::Kind::Scoped(ns) => parser_entries.push((Some(ns), entry)),
-                        crate::parse::module::Kind::Local => {}
+                    for entry in added {
+                        match scope {
+                            crate::parse::module::Kind::Global => parser_entries.push((None, entry)),
+                            crate::parse::module::Kind::Scoped(ns) => parser_entries.push((Some(ns), entry)),
+                            crate::parse::module::Kind::Local => {}
+                        }
                     }
                 }
                 ParserEffect::PushScope => fe.push_scope(),

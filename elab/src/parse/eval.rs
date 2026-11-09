@@ -374,17 +374,23 @@ impl<'a> Eval<'a> {
                     f = g;
                 }
                 args.reverse();
-                // A function of parsers whose parser has a function of its own runs in Lean.
+                // A function of parsers (not one of the combinators we have) whose parser we cannot read, its
+                // function being one of its own or its definition beyond our evaluator, runs in Lean; with other
+                // arguments, an application around it does.
                 if self.g.lean.is_some()
                     && let E::Const(c, _) = self.ex.get(f)
+                    && !self.prims.contains_key(&c)
                     && self.parser_fn_arity(c) == Some(args.len())
                 {
                     let r = self.apply_all(env, f, &args);
                     let own = match &r {
-                        Err(m) => m.contains(OWN_FN),
+                        Err(_) => true,
                         Ok(v) => self.has_own_fn(v)?,
                     };
-                    return if own { self.lean_app(env, c, &args) } else { r };
+                    if own && let Some(v) = self.lean_app(env, c, &args)? {
+                        return Ok(v);
+                    }
+                    return r;
                 }
                 self.apply_all(env, f, &args)
             }
@@ -441,15 +447,17 @@ impl<'a> Eval<'a> {
         }
     }
 
-    /// The parser written in Lean `c` applied to the parsers `args`.
-    fn lean_app(&mut self, env: &Rc<Vec<Th>>, c: Name, args: &[Expr]) -> R<V> {
+    /// The parser written in Lean `c` applied to `args`, when they are all parsers.
+    fn lean_app(&mut self, env: &Rc<Vec<Th>>, c: Name, args: &[Expr]) -> R<Option<V>> {
         let mut ps = Vec::new();
         for &a in args {
             let v = self.eval(env, a)?;
-            let p = self.to_parser(v).map_err(|e| format!("an argument of the Lean parser {} that is no parser: {e}", self.names.display(c)))?;
-            ps.push(p);
+            match self.to_parser(v) {
+                Ok(p) => ps.push(p),
+                Err(_) => return Ok(None),
+            }
         }
-        self.lean_parser(c, ps).map(V::P)
+        self.lean_parser(c, ps).map(|p| Some(V::P(p)))
     }
 
     /// The node of the parser written in Lean `c` applied to `ps`, made once.
@@ -533,9 +541,10 @@ impl<'a> Eval<'a> {
         self.stack.push(n);
         let r = self.eval(&Rc::new(Vec::new()), value).and_then(|v| self.to_parser(v));
         self.stack.pop();
-        // A parser structure around a function of its own runs in Lean.
+        // A parser we cannot read, its function being one of its own or its definition beyond our evaluator,
+        // runs in Lean.
         let r = match r {
-            Err(e) if e.contains(OWN_FN) && self.g.lean.is_some() => self.lean_parser(n, Vec::new()),
+            Err(e) if self.g.lean.is_some() => self.lean_parser(n, Vec::new()).map_err(|l| format!("{e}; in Lean: {l}")),
             r => r,
         };
         match r {
