@@ -41,12 +41,21 @@ pub fn native_name<C: Core>(h: &mut MetaHost<C>, o: O) -> Name {
     if is_scalar(o) {
         return Name::ANON;
     }
-    unsafe {
+    // A persistent object is never freed, so its address names it for the run.
+    let persistent = unsafe { (*o).rc == 0 };
+    if persistent && let Some(&n) = h.native_names.get(&(o as usize)) {
+        return n;
+    }
+    let n = unsafe {
         let pre = native_name(h, ctor_get(o, 0));
         let c = ctor_get(o, 1);
         let names = &mut h.elab().m.st().names;
         if tag(o) == 1 { names.str(pre, str_ref(c)) } else { names.num(pre, unbx(c) as u64) }
+    };
+    if persistent {
+        h.native_names.insert(o as usize, n);
     }
+    n
 }
 
 fn mk(tag: u8, fields: &[O]) -> O {
