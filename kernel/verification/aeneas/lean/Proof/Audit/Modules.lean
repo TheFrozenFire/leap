@@ -66,6 +66,7 @@ import Proof.Inductive.ConstructorGenerationTransport
 import Proof.Inductive.ConstructorMutations
 import Proof.Inductive.ConstructorOrder
 import Proof.Inductive.ConstructorPackageMetadata
+import Proof.Inductive.ConstructorPhaseBounds
 import Proof.Inductive.ConstructorRestart
 import Proof.Inductive.ConstructorScopes
 import Proof.Inductive.ConstructorState
@@ -82,6 +83,7 @@ import Proof.Inductive.DeclareInductives
 import Proof.Inductive.DeclareSupplied
 import Proof.Inductive.DefinitionChecking
 import Proof.Inductive.DefinitionValueCertificates
+import Proof.Inductive.EvaluatorIssuance
 import Proof.Inductive.EvaluatorSequences
 import Proof.Inductive.ExecutableCertificates
 import Proof.Inductive.Expansion
@@ -106,6 +108,7 @@ import Proof.Inductive.Install
 import Proof.Inductive.InstallerReadiness
 import Proof.Inductive.InstallerTermScope
 import Proof.Inductive.InstantiateParameters
+import Proof.Inductive.IssuedCheckingSequence
 import Proof.Inductive.IteratorFind
 import Proof.Inductive.IteratorQuantifiers
 import Proof.Inductive.IteratorRemaining
