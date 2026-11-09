@@ -74,6 +74,10 @@ structure StructuralWorldMatches (W : World) (names : verified_arena.Arena env.N
   natConstructors : NatConstructorCompleteness W en.env
   storage : en.t = W.terms
   environment : en.env = W.environment
+  /-- Installed constructor field counts fit the runtime projection representation. -/
+  constructorFields : ∀ handle declaration,
+    Spec.lookupDecl en.env handle = ok (some declaration) →
+    ∀ parent params fields, declaration.kind = .Constructor parent params fields → fields.val ≤ U32.max
 
 /-- A declared constant's handle has the structural name read by its declaration. -/
 theorem StructuralWorldMatches.declName {W names en n di} (world : StructuralWorldMatches W names en)
