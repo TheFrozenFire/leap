@@ -103,13 +103,44 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     status.flush().expect("write status");
 }
 
-/// The snapshot of the dependencies in `snap`, built from their export (reusing what `snap` has of it).
+/// The snapshot of the dependencies in `snap`, built from their export, or kept as it is when it was built by this
+/// program from the same inputs (`inputs.key`): it is the dependencies' prebuilt state, as their `.olean` files are
+/// stock's.
 pub(crate) fn deps_snapshot(export: &Path, meta: &Path, snap: &Path) {
+    let key = inputs_key(&[export, meta]);
+    let keyfile = snap.join("inputs.key");
+    if std::fs::read_to_string(&keyfile).is_ok_and(|k| k == key) {
+        return;
+    }
+    let _ = std::fs::remove_file(&keyfile);
     let (mut st, env, modules, table) = crate::ingest::build(export, snap);
     let env_names = st.names.len() as u32;
     let info = crate::info::Info::load(&mut st.names, meta);
     let stamp = crate::env::save(snap, &st, &env, env_names, export, &modules, &table).expect("save the dependencies' snapshot");
     info.save(snap, stamp).expect("save the dependencies' elaboration data");
+    crate::env::replace(&keyfile, key.as_bytes()).expect("write inputs.key");
+}
+
+/// A key of this program and the files in `dirs`: a link by its target's size and modification time, another file by
+/// its contents.
+fn inputs_key(dirs: &[&Path]) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let stamp = |m: std::fs::Metadata| (m.len(), m.modified().ok());
+    stamp(std::fs::metadata(std::env::current_exe().expect("this program")).expect("this program")).hash(&mut h);
+    for d in dirs {
+        let mut names: Vec<_> = std::fs::read_dir(d).expect("an input directory").map(|e| e.expect("an entry").path()).collect();
+        names.sort();
+        for p in names {
+            p.file_name().hash(&mut h);
+            if std::fs::symlink_metadata(&p).expect("an entry").file_type().is_symlink() {
+                stamp(std::fs::metadata(&p).expect("a link's target")).hash(&mut h);
+            } else {
+                std::fs::read(&p).expect("an input file").hash(&mut h);
+            }
+        }
+    }
+    format!("{:016x}", h.finish())
 }
 
 /// What the build keeps across modules: the environment, the parsers and the parser-extension entries of the modules
