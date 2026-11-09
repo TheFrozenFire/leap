@@ -109,6 +109,7 @@ import Proof.Inductive.GenerationDeclarations
 import Proof.Inductive.GenerationFreshNames
 import Proof.Inductive.GenerationRecursorMetadata
 import Proof.Inductive.HistoryBridge
+import Proof.Inductive.IndependentPositive
 import Proof.Inductive.InputPreparationFrame
 import Proof.Inductive.InputScoping
 import Proof.Inductive.Install
@@ -1374,8 +1375,10 @@ import Proof.Reader.Tables
 import Proof.Reader.TermReachability
 import Proof.Reader.Utf8
 import Proof.Spec.BlockAccessibility
+import Proof.Spec.BlockHoleReading
 import Proof.Spec.BlockModelConstruction
 import Proof.Spec.BlockPackageModel
+import Proof.Spec.BlockPackageReading
 import Proof.Spec.CleanDerivation
 import Proof.Spec.CleanModel
 import Proof.Spec.CleanModelInterface
