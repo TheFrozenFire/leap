@@ -15,7 +15,7 @@ def TagKind.Code : TagKind → Type
   | .env => CEnv
   | .cells => List (Option CVal)
 
-/-- Structural class-tag variation, parameterized by the admissibility predicate so judgments can use their world's `ClassFits`. All non-tag payloads agree exactly, and every constant tag on either side is admissible. -/
+/-- Structural class-tag variation, parameterized by the admissibility predicate so judgments can use their world's `ClassFits`. All non-tag payloads agree exactly, and every constant tag on either side is admissible. Rigid and local head types agree exactly; their recursive premises only certify fitting tags in that fixed type. -/
 inductive TagRel (fits : U32 → nbe.Class → Prop) :
     (kind : TagKind) → kind.Code → kind.Code → Prop where
   | neutral {h h' es es'} : TagRel fits .head h h' → TagRel fits .spine es es' →
@@ -31,10 +31,10 @@ inductive TagRel (fits : U32 → nbe.Class → Prop) :
   | nat {value} : TagRel fits .val (.nat value) (.nat value)
   | str {term} : TagRel fits .val (.str term) (.str term)
   | unused : TagRel fits .val .unused .unused
-  | rigid {level type type'} : TagRel fits .val type type' →
-      TagRel fits .head (.rigid level type) (.rigid level type')
-  | loc {id index type type' value} : TagRel fits .val type type' →
-      TagRel fits .head (.loc id index type value) (.loc id index type' value)
+  | rigid {level type} : TagRel fits .val type type →
+      TagRel fits .head (.rigid level type) (.rigid level type)
+  | loc {id index type value} : TagRel fits .val type type →
+      TagRel fits .head (.loc id index type value) (.loc id index type value)
   | const {handle levels tag tag'} : fits handle tag → fits handle tag' →
       TagRel fits .head (.const handle levels tag) (.const handle levels tag')
   | nil : TagRel fits .spine [] []
@@ -50,7 +50,7 @@ inductive TagRel (fits : U32 → nbe.Class → Prop) :
   | some {value value' rest rest'} : TagRel fits .val value value' →
       TagRel fits .cells rest rest' → TagRel fits .cells (some value :: rest) (some value' :: rest')
 
-/-- Codes equal except for fitting constant-head class tags, including inside captured values and head types. -/
+/-- Codes equal except for fitting constant-head class tags, including inside captured values and spine arguments. Rigid and local head types stay fixed. -/
 abbrev TagVariant (fits : U32 → nbe.Class → Prop) (value value' : CVal) : Prop :=
   TagRel fits .val value value'
 
@@ -65,6 +65,19 @@ abbrev CEnv.TagVariant (fits : U32 → nbe.Class → Prop) (captured captured' :
 
 /-- Every tag in a code fits the given predicate. Reflexivity is conditional on this admissibility. -/
 abbrev TagsFit (fits : U32 → nbe.Class → Prop) (value : CVal) : Prop := TagVariant fits value value
+
+/-- A rigid variable retains the full type code that keys its semantic identity. -/
+theorem CHead.TagVariant.rigid_type_eq {fits level type type'}
+    (variant : CHead.TagVariant fits (.rigid level type) (.rigid level type')) : type = type' := by
+  cases variant
+  rfl
+
+/-- A recorded local head retains its exact stored type code. -/
+theorem CHead.TagVariant.loc_type_eq {fits id index type type' value}
+    (variant : CHead.TagVariant fits (.loc id index type value) (.loc id index type' value)) :
+    type = type' := by
+  cases variant
+  rfl
 
 /-- Structural tag variation is symmetric. -/
 theorem TagRel.symm {fits kind left right} (variant : TagRel fits kind left right) :
