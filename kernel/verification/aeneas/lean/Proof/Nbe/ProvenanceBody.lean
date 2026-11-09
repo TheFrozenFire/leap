@@ -57,7 +57,7 @@ evaluation under captures that denote at the actual valuation, linked within
 `n`, and an infer-only value type of the result give equal denotations. -/
 def BodyCoherence (W : World) (R : Reading V) (Δ : Ctx) (arg : Nat → CVal → Option CVal)
     (θs θ : Valuation V) (N : Nat) : Prop :=
-  Binds W R Δ arg θs θ →
+  ∀ M, Binds W R Δ arg M θs θ →
   ∀ σg σa b bt r τ n sb se sv, (∀ i c, σg.cell i = some c → ∃ X, ValDenotes W R Δ θs c X) →
     (∀ i c, σa.cell i = some c → ∃ X, ValDenotes W R Δ θ c X) →
     CellsLinked W Δ arg (Mentions W b) σg σa n →

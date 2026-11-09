@@ -37,12 +37,12 @@ determinate.** -/
 theorem ProvInterpV.determinate {W : World} {R : Reading V} {Δ arg cert θ N}
     (hI : ProvInterpV W R Δ arg cert θ θ N) (hnone : ∀ k D, arg k D = none) {c κ w}
     (hc : cert c) (hf : ViewCert.OK W Δ κ c w) (hN : w + w < N) : Interp.Determinate W R Δ κ θ c := by
-  have hb : Binds W R Δ arg θ θ :=
-    ⟨rfl, rfl, fun _ _ _ => rfl, fun k D a h => by rw [hnone] at h; cases h⟩
+  have hb : Binds W R Δ arg 0 θ θ :=
+    ⟨rfl, rfl, fun _ _ _ _ => rfl, fun k D a h => by rw [hnone] at h; cases h⟩
   have hl : LinkV W Δ arg c c κ κ (0 + w + w) :=
     ⟨0, w, w, Prov.refl (fun k D a h => by rw [hnone] at h; cases h), hf, hf, rfl⟩
   intro X Y hX hY
-  exact (hI hb).1 _ _ _ _ _ _ _ hc hc hl (by omega) hX hY
+  exact (hI _ hb).1 _ _ _ _ _ _ _ hc hc hl (by omega) hX hY
 
 /-- **Conversion soundness makes certified interpretations determinate.** -/
 theorem ConvInterpV.determinate {W : World} {R : Reading V} {Δ θ cert N}

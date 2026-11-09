@@ -192,7 +192,7 @@ theorem semWorld {history : Spec.DeclHistory} : SemWorld history world (reading 
   constTyped := by intros; simp_all [world]
   delta := by intros; simp_all [world]
   native := by intros; simp_all [world]
-  recursor := by intros; simp_all [world]
+  recursor := by unfold RecursorLaw; intros; simp_all [world]
   recursorPositive := by intros; simp_all [world]
   quotLiftPositive := by intros; simp_all [world, World.ClassIs, World.cls, classOf]
   quotIndPositive := by intros; simp_all [world, World.ClassIs, World.cls, classOf]

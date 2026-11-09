@@ -71,7 +71,7 @@ theorem slot_result_coherent {W : World} {R : Reading V} {Δ arg θs θ cert}
       (C + nk + sP + sL + sc + sta + sv + wP + wL + wbP + wbL + wτ + wta + 2))
     (hconv : ConvInterpV W R Δ θs cert (C + nk + sP + sL + sc + sta + sv + wP + wL + wbP + wbL + wτ + wta + 2))
     (hinst : InstDenotes W R Δ θs (C + nk + sP + sL + sc + sta + sv + wP + wL + wbP + wbL + wτ + wta + 2))
-    (hbind : Binds W R Δ arg θs θ)
+    (hbind : Binds W R Δ arg M θs θ)
     (hP : IsPi P) (hPf : DesigFresh arg P) (hfP : ViewCert.OK W Δ κP P wP) (hPden : ∃ X, Interp W R Δ κP θs P X)
     (hfL : ViewCert.OK W Δ κL (.lamType DL σL b) wL) (hLden : ∃ X, Interp W R Δ κL θs (.lamType DL σL b) X)
     (hbP : DerivesS W Δ (.inst P (.rigidVar k dx) bP) sP)
@@ -86,7 +86,7 @@ theorem slot_result_coherent {W : World} {R : Reading V} {Δ arg θs θ cert}
     (hβ : DerivesS W Δ (.eval (σ.push a) b r) sr) (hv : DerivesS W Δ (.vtype .io r τ) sv) :
     ∀ X Y, Interp W R Δ κτ θ τ X → Interp W R Δ κta θ ta Y → X = Y := by
   intro X Y hX hY
-  obtain ⟨hlink, hcorr⟩ := hI hbind
+  obtain ⟨hlink, hcorr⟩ := hI _ hbind
   have hk : ∃ Z, ValDenotes W R Δ θs (.rigidVar k dx) Z := ⟨_, .rigid⟩
   obtain ⟨GP, hGP⟩ := hinst _ _ _ _ _ _ _ _ hbP hfP hfbP (by omega) hPden hk
   obtain ⟨GL, hGL⟩ := hinst _ _ _ _ _ _ _ _ hbL hfL hfbL (by omega) hLden hk

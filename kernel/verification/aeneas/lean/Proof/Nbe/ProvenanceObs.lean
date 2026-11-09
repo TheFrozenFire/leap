@@ -66,7 +66,7 @@ def TypeObs (W : World) (Δ : Ctx) (arg : Nat → CVal → Option CVal) (τ A : 
 at the source valuation that `arg` relates to the actual one. -/
 def ObsMeans (W : World) (R : Reading V) (Δ : Ctx) (arg : Nat → CVal → Option CVal) (A : CVal)
     (κ : ViewCert) (θ : Valuation V) (X : V) : Prop :=
-  ∃ θs, Binds W R Δ arg θs θ ∧ Interp W R Δ κ θs A X
+  ∃ θs M, Binds W R Δ arg M θs θ ∧ Interp W R Δ κ θs A X
 
 /-- **The anchor a closure's source certificate gives** when its body is a λ:
 the inner `lamFull` check of the body's body, at a level fresh for the
@@ -119,15 +119,15 @@ theorem typeObs_of_cert {W : World} {Δ arg} {dG bG d₂ b₂ : Std.U32} {σs σ
 
 /-- Valuations binding a designation map, with one more variable bound at
 the source to an actual value's denotation, bind the extended map. -/
-theorem Binds.set {W : World} {R : Reading V} {Δ arg θs θ} (h : Binds W R Δ arg θs θ) {k D z x}
-    (hz : ValDenotes W R Δ θ z x) : Binds W R Δ (desigSet arg k D z) (θs.bind k D x) θ := by
+theorem Binds.set {W : World} {R : Reading V} {Δ arg θs θ} (h : Binds W R Δ arg M θs θ) {k D z x}
+    (hz : ValDenotes W R Δ θ z x) : Binds W R Δ (desigSet arg k D z) M (θs.bind k D x) θ := by
   classical
-  refine ⟨h.1, h.2.1, fun k' D' hn => ?_, fun k' D' a ha => ?_⟩
+  refine ⟨h.1, h.2.1, fun k' D' hk' hn => ?_, fun k' D' a ha => ?_⟩
   · by_cases hk : k' = k ∧ D' = D
     · simp [desigSet, hk] at hn
     · simp only [desigSet, hk, ↓reduceIte] at hn
       simp only [Valuation.bind, hk, ↓reduceIte]
-      exact h.2.2.1 k' D' hn
+      exact h.2.2.1 k' D' hk' hn
   · by_cases hk : k' = k ∧ D' = D
     · obtain ⟨rfl, rfl⟩ := hk
       simp only [desigSet, and_self, ↓reduceIte, Option.some.injEq] at ha
@@ -172,7 +172,7 @@ theorem obs_apply_sound {W : World} {R : Reading V} {Δ arg cert θs θ N}
     (hI : ProvInterpV W R Δ arg cert θs θ N) (hC : ConvInterpV W R Δ θ cert N) (hS : CheckedSound W R Δ θ N)
     (hI₅ : ProvInterpV W R Δ (desigSet arg k d z) cert (θs.bind k d x) θ N)
     (hA₅ : InstArgSound W R Δ (desigSet arg k d z) (θs.bind k d x) θ N)
-    (hbind : Binds W R Δ arg θs θ) (hz : ValDenotes W R Δ θ z x)
+    (hbind : Binds W R Δ arg M θs θ) (hz : ValDenotes W R Δ θ z x)
     (hgen : DerivesS W Δ (.infer .full (σA.push (.rigidVar k d)) b bt) sb)
     (hdl : Prov W Δ arg d Dr kD) (hdl₅ : Prov W Δ (desigSet arg k d z) d Dr kD₅)
     (hcl₅ : CellsLinked W Δ (desigSet arg k d z) (fun i => Mentions W b (i + 1)) σA σr B₅)
@@ -193,7 +193,7 @@ theorem obs_apply_sound {W : World} {R : Reading V} {Δ arg cert θs θ N}
   obtain ⟨Ytz, hYtz⟩ := htz
   refine ⟨fun X hX => ?_, fun T Y hT hY => ?_, fun T T' hT hT' => ?_⟩
   · -- The argument lies in the anchor's domain.
-    have h₁ := (hI hbind).1 _ _ _ _ _ _ _ hcd hcDr ⟨_, _, _, hdl, hfD, hfDr, rfl⟩ (by omega) hX hYDr
+    have h₁ := (hI _ hbind).1 _ _ _ _ _ _ _ hcd hcDr ⟨_, _, _, hdl, hfD, hfDr, rfl⟩ (by omega) hX hYDr
     have h₂ : YDr = Ytz := by
       rcases hcz with h | h
       · exact hC _ _ _ _ _ _ _ hcDr hctz ⟨_, _, _, h, hfDr, hftz, rfl⟩ (by omega) hYDr hYtz
@@ -212,7 +212,7 @@ theorem obs_apply_sound {W : World} {R : Reading V} {Δ arg cert θs θ N}
     have hio : DerivesS W Δ (.infer .io (σA.push (.rigidVar k d)) b bt) (sb + 1) :=
       DerivesS.ioOfFull (ps := Δ.params) (sc := Δ.scope) hgen
     have hL := Prov.sameInfer_of_links hcells.1 hcells.2.1 hcells.2.2 hio hta
-    exact ((hI₅ (hbind.set hz)).1 _ _ _ _ _ _ _ hcbt hcta ⟨_, _, _, hL, hfb, hfta, rfl⟩ (by omega) hT hT')
+    exact ((hI₅ _ (hbind.set hz)).1 _ _ _ _ _ _ _ hcbt hcta ⟨_, _, _, hL, hfb, hfta, rfl⟩ (by omega) hT hT')
 
 /-- **An observation's links lift** to every designation of one more variable
 at a level from some bound on. -/
@@ -253,7 +253,7 @@ theorem obs_apply_sound_of_links {W : World} {R : Reading V} {Δ arg cert θs θ
         ProvInterpV W R Δ arg cert θs θ N → ConvInterpV W R Δ θ cert N → CheckedSound W R Δ θ N →
         ProvInterpV W R Δ (desigSet arg k' d z) cert (θs.bind k' d x) θ N →
         InstArgSound W R Δ (desigSet arg k' d z) (θs.bind k' d x) θ N →
-        Binds W R Δ arg θs θ → ValDenotes W R Δ θ z x →
+        Binds W R Δ arg M θs θ → ValDenotes W R Δ θ z x →
         cert d → cert Dr → cert tz → cert (bt.rename (shiftUp k k')) → cert ta →
         ViewCert.OK W Δ κD d wD → ViewCert.OK W Δ κDr Dr wDr → ViewCert.OK W Δ κtz tz wtz →
         ViewCert.OK W Δ κb (bt.rename (shiftUp k k')) wb → ViewCert.OK W Δ κta ta wta →
@@ -317,7 +317,7 @@ inductive ObsPath (W : World) (R : Reading V) (Δ : Ctx) :
     CVal → CVal → ViewCert → Valuation V → V → Nat → Prop
   | base {arg τ A κ n θ X} : TypeObs W Δ arg τ A κ n → ObsMeans W R Δ arg A κ θ X → ObsPath W R Δ τ A κ θ X n
   | link {arg τ τ' A κ θ₁ θ₂ X n m} : ObsPath W R Δ τ A κ θ₁ X n → Prov W Δ arg τ τ' m →
-      Binds W R Δ arg θ₁ θ₂ → ObsPath W R Δ τ' A κ θ₂ X (n + m + 1)
+      Binds W R Δ arg M θ₁ θ₂ → ObsPath W R Δ τ' A κ θ₂ X (n + m + 1)
   | conv {τ τ' A κ θ X n s} : ObsPath W R Δ τ A κ θ X n → ConvEither W Δ τ τ' s →
       ObsPath W R Δ τ' A κ θ X (n + s + 1)
 
@@ -345,7 +345,7 @@ theorem bt_anchored {W : World} {R : Reading V} {Δ arg₁ arg₃}
     (hκD : ViewCert.OK W Δ κD D₂ wD) (hκb : ViewCert.OK W Δ κb bt₂ wb)
     (hb2 : DerivesS W Δ (.inst (.lamType DT σT bG) (.rigidVar k' dx) b2) sb2) :
     ∃ n, ∀ θ₁ θs X, ObsMeans W R Δ arg₃ (.lamType D₂ (σs.push (.rigidVar kc Ds)) b₂) (.pi D₂ k₂ D₂ bt₂ κD κb)
-      θ₁ X → Binds W R Δ arg₁ θ₁ θs →
+      θ₁ X → Binds W R Δ arg₁ M θ₁ θs →
       ObsPath W R Δ bt (.lamType D₂ (σs.push (.rigidVar kc Ds)) b₂) (.pi D₂ k₂ D₂ bt₂ κD κb) θs X n := by
   obtain ⟨n', -, hlink⟩ := inst_link_gen hcorr hx h₁ h₂
   obtain ⟨n, hobs2⟩ := typeObs_of_inst hcert (Prov.rigidPair harg₃ hDs) hn he hσk hdk hinner hκD hκb hb2
@@ -371,7 +371,7 @@ theorem fa_common_anchor {W : World} {R : Reading V} {Δ arg₁ arg₃ arg₄}
     (hb : DerivesS W Δ (.infer .full (σs.push (.rigidVar kc Ds)) bG btG) sb) :
     ∃ D₂ k₂ bt₂, ∀ κD κb wD wb, ViewCert.OK W Δ κD D₂ wD → ViewCert.OK W Δ κb bt₂ wb →
       (∃ n, ∀ θ₁ θs X, ObsMeans W R Δ arg₃ (.lamType D₂ (σs.push (.rigidVar kc Ds)) b₂) (.pi D₂ k₂ D₂ bt₂ κD κb)
-        θ₁ X → Binds W R Δ arg₁ θ₁ θs →
+        θ₁ X → Binds W R Δ arg₁ M θ₁ θs →
         ObsPath W R Δ bt (.lamType D₂ (σs.push (.rigidVar kc Ds)) b₂) (.pi D₂ k₂ D₂ bt₂ κD κb) θs X n) ∧
       ∃ n, TypeObs W Δ arg₄ τ (.lamType D₂ (σs.push (.rigidVar kc Ds)) b₂) (.pi D₂ k₂ D₂ bt₂ κD κb) n := by
   obtain ⟨D₂, k₂, bt₂, sD, sb₂, he, hσk, hdk, hinner, -⟩ := cert_anchor hn hb

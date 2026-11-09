@@ -745,6 +745,7 @@ import Proof.Nbe.AtomicTyping
 import Proof.Nbe.BetaCompatible
 import Proof.Nbe.BinderFootprintBT
 import Proof.Nbe.BinderMaskBT
+import Proof.Nbe.BinderTypeObstruction
 import Proof.Nbe.Bodies
 import Proof.Nbe.Bridge
 import Proof.Nbe.Cache
@@ -851,6 +852,7 @@ import Proof.Nbe.FootprintNeedsBE
 import Proof.Nbe.FootprintRun
 import Proof.Nbe.FragmentBody
 import Proof.Nbe.FragmentInterp
+import Proof.Nbe.FragmentLevels
 import Proof.Nbe.FragmentObligations
 import Proof.Nbe.FrameGrowth
 import Proof.Nbe.FrameStorageBE
@@ -1215,6 +1217,7 @@ import Proof.Nbe.TermScope
 import Proof.Nbe.TermStore
 import Proof.Nbe.Traced
 import Proof.Nbe.TracedCases
+import Proof.Nbe.TracedRename
 import Proof.Nbe.TransportObstruction
 import Proof.Nbe.TypeDescriptorFootprintBT
 import Proof.Nbe.TypeLevelFootprintBT
@@ -1267,6 +1270,7 @@ import Proof.Nbe.ValueTypeAgreement
 import Proof.Nbe.ValueTypeFootprintBT
 import Proof.Nbe.VariantEvidence
 import Proof.Nbe.VariantTyping
+import Proof.Nbe.ViewRename
 import Proof.Nbe.WhnfPrefix
 import Proof.QuoteBlock
 import Proof.Reader.BinderDecoderSource

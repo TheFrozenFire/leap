@@ -331,7 +331,7 @@ theorem lam_result_coherent {W : World} {R : Reading V} {Δ arg cert θs θ}
     (hcbt : cert bt) (hcτ : cert τ) (hcta : cert ta)
     (hfbt : ViewCert.OK W Δ κbt bt wbt) (hfτ : ViewCert.OK W Δ κτ τ wτ) (hfta : ViewCert.OK W Δ κta ta wta)
     (hD : InferDenotes W R Δ θs (C + C' + nk + sb + si + sv + wbt + wτ + wta + 2))
-    (hbind : Binds W R Δ arg θs θ)
+    (hbind : Binds W R Δ arg M θs θ)
     (hcells : ∀ i c, σs.cell i = some c → ∃ X, ValDenotes W R Δ θs c X)
     (hb : DerivesS W Δ (.infer .full (σs.push (.rigidVar k Ds)) b bt) sb)
     (hc : CellsLinked W Δ arg (ClosureMentions W d b) σs σ C)
@@ -343,7 +343,7 @@ theorem lam_result_coherent {W : World} {R : Reading V} {Δ arg cert θs θ}
     ∀ X Y, Interp W R Δ κτ θ τ X → Interp W R Δ κta θ ta Y → X = Y := by
   intro X Y hX hY
   obtain ⟨G, hG⟩ := cert_denotes hD hcells hb hfbt (by omega)
-  obtain ⟨hlink, hcorr⟩ := hI hbind
+  obtain ⟨hlink, hcorr⟩ := hI _ hbind
   have hL := lam_result_corr hb hc harg hchk hn hβ hv
   obtain ⟨n, hn', hR⟩ := lam_inst_link hb hct harg hchk hi
   have h₁ := hcorr _ _ _ _ _ _ _ hcbt hcτ ⟨_, _, _, hL, hfbt, hfτ, rfl⟩ (by omega) hG hX
