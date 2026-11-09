@@ -1377,6 +1377,7 @@ import Proof.Spec.CheckedPrefix
 import Proof.Spec.CleanDerivation
 import Proof.Spec.CleanModel
 import Proof.Spec.CleanModelInterface
+import Proof.Spec.FixedSupport
 import Proof.Spec.History
 import Proof.Spec.Public
 import Proof.Spec.QuotientModel
