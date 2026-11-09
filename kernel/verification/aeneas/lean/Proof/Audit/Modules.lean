@@ -765,6 +765,7 @@ import Proof.Nbe.DerivesCases
 import Proof.Nbe.DomainFootprintBE
 import Proof.Nbe.DomainPrefix
 import Proof.Nbe.DomainPrefixInv
+import Proof.Nbe.EliminationTyping
 import Proof.Nbe.ElimsBE
 import Proof.Nbe.ElimsFootprintBE
 import Proof.Nbe.ElimsLoopFootprintBE
@@ -1008,6 +1009,7 @@ import Proof.Nbe.Readback
 import Proof.Nbe.Reads
 import Proof.Nbe.Realize
 import Proof.Nbe.Rebuild
+import Proof.Nbe.RecursorEliminations
 import Proof.Nbe.RecursorOwners
 import Proof.Nbe.RecursorRuleTyping
 import Proof.Nbe.Reduction
