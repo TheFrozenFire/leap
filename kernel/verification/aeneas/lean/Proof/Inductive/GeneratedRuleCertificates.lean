@@ -28,26 +28,6 @@ theorem Needs.GeneratedRuleTemplates.installed_certificates {W names engine decl
     (templates raw member declaration.params parameters np ni nm minors rules k parent
       (info.kind.symm.trans kind) rule ruleMember)
 
-/-- Current-world subject reduction of the formal rule application supplies the independent generic templates for the exact installed generated declarations. Extraction uses the RHS at the head of that application, rather than later computation-rule validation. -/
-theorem generatedRuleTemplates_of_recursorRulesTyped {W names engine declarations}
-    (typed : RecursorRulesTyped W)
-    (matching : StructuralWorldMatches W names engine)
-    (installed : ∀ declaration ∈ declarations,
-      lookupDecl engine.env declaration.name = ok (some declaration)) :
-    Needs.GeneratedRuleTemplates W declarations := by
-  intro raw member parameters universes np ni nm minors rules k parent kind rule ruleMember
-  rcases matching.decls raw.name with ⟨actual, declaration, found, declared, info⟩ | ⟨missing, _⟩
-  · have equal := Option.some.inj (Result.ok_injective (found.symm.trans (installed raw member)))
-    subst actual
-    have params : declaration.params = parameters :=
-      forall₂_functional (r := CNameReads W.environment) CNameReads.functional
-        (by simpa only [matching.environment] using info.params) universes
-    rw [← params]
-    exact typed.template declared (info.kind.trans kind) ruleMember
-  · have impossible := installed raw member
-    rw [missing] at impossible
-    cases Result.ok_injective impossible
-
 /-- The current-world hypothesis retains the original supplied-rule source and `RuleLink` when exposing final declaration certificates. -/
 theorem RecursorRulesTyped.installed_certificates {W} (typed : RecursorRulesTyped W) :
     ∀ handle declaration np ni nm minors rules k parent rule,
@@ -57,12 +37,17 @@ theorem RecursorRulesTyped.installed_certificates {W} (typed : RecursorRulesType
   obtain ⟨certificate⟩ := typed handle declaration np ni nm minors rules k parent rule declared kind member
   exact ⟨certificate.toCheckedRule⟩
 
-/-- The actual ordinary generator's installed recursors receive templates from the named current-world rule-typing interface at their exact structural universe parameters. -/
-theorem generate_rule_templates {before after inds ctors recnames declarations recursive reflexive W names engine}
+/-- Ordinary generation exposes installed checking certificates from independently established builder templates. The templates are a separate generation-correctness input; checked recursor applications supply no provisional evidence. -/
+theorem generate_rule_certificates {before after inds ctors recnames declarations recursive reflexive W names engine}
     (run : inductive.generate before inds ctors recnames = ok (.Ok (declarations, recursive, reflexive), after))
     (matching : StructuralWorldMatches W names engine) (environment : engine.env = after.env)
-    (typed : RecursorRulesTyped W) : Needs.GeneratedRuleTemplates W declarations.val := by
-  apply generatedRuleTemplates_of_recursorRulesTyped typed matching
+    (nodes : W.SyntaxStored)
+    (builderTemplates : Needs.GeneratedRuleTemplates W declarations.val) :
+    ∀ raw ∈ declarations.val, ∀ declaration np ni nm minors rules k parent rule,
+      W.decl raw.name = some declaration →
+      declaration.kind = .Recursor np ni nm minors rules k parent → rule ∈ rules.val →
+      Nonempty (CheckedRule W raw.name declaration rule) := by
+  apply builderTemplates.installed_certificates matching nodes
   intro declaration member
   rw [environment]
   exact generate_recursors_installed run declaration member
