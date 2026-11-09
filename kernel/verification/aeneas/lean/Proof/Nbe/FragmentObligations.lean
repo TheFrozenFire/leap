@@ -87,8 +87,8 @@ witnesses, so a link between λ types has no certificate-independent
 meaning; λ types are compared only through the certificates a run records
 (`BodyCoherenceT`). -/
 def ProvInterpT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (arg : Nat → CVal → Option CVal)
-    (θs θ : Valuation V) (o : SupInst) : Prop :=
-  Binds W R Δ arg θs θ → ∀ x y S X Y, ValComplete W x → ValComplete W y → ProvT W tr Δ arg x y S →
+    (K : Nat) (θs θ : Valuation V) (o : SupInst) : Prop :=
+  Binds W R Δ arg θs θ → ∀ x y S X Y, ValComplete W x → ValComplete W y → ProvT W tr Δ arg K x y S →
     o = ⟨rankInterp, S⟩ → ValDenotes W R Δ θs x X → ValDenotes W R Δ θ y Y → X = Y
 
 /-- **Conversion soundness at instance `o`** (hypothesis family): a recorded
@@ -140,9 +140,9 @@ the designations, recorded value types of a link's endpoints, with recorded
 certificates independent of the typings, mean equally, the source endpoint's
 at the source valuation. -/
 def TypeCohT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (arg : Nat → CVal → Option CVal)
-    (θs θ : Valuation V) (o : SupInst) : Prop :=
-  Binds W R Δ arg θs θ → ∀ x y S g₁ g₂ t₁ t₂ n₁ n₂ κ₁ κ₂ S₁ S₂ X Y, ValComplete W x → ValComplete W y →
-    ProvT W tr Δ arg x y S → DerivesT W tr Δ (.vtype g₁ x t₁) n₁ → DerivesT W tr Δ (.vtype g₂ y t₂) n₂ →
+    (K : Nat) (θs θ : Valuation V) (o : SupInst) : Prop :=
+  Binds W R Δ arg θs θ → ArgBelow arg K → ∀ x y S g₁ g₂ t₁ t₂ n₁ n₂ κ₁ κ₂ S₁ S₂ X Y, ValComplete W x → ValComplete W y →
+    ProvT W tr Δ arg K x y S → DerivesT W tr Δ (.vtype g₁ x t₁) n₁ → DerivesT W tr Δ (.vtype g₂ y t₂) n₂ →
     ViewCertT.OK W tr Δ κ₁ t₁ S₁ → ViewCertT.OK W tr Δ κ₂ t₂ S₂ →
     Disjoint (tr.supp {n₁}) (tr.supp (S ∪ S₁ ∪ S₂)) → Disjoint (tr.supp {n₂}) (tr.supp (S ∪ S₁ ∪ S₂)) →
     o = ⟨rankTypeCoh, insert n₁ (insert n₂ (S ∪ S₁ ∪ S₂))⟩ →
@@ -183,12 +183,12 @@ type of the result give equal meanings through certificates of the two types.
 The generic inference and the observation are recorded independently of the
 other evidence. -/
 def BodyCoherenceT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (arg : Nat → CVal → Option CVal)
-    (θs θ : Valuation V) (o : SupInst) : Prop :=
-  Binds W R Δ arg θs θ →
+    (K : Nat) (θs θ : Valuation V) (o : SupInst) : Prop :=
+  Binds W R Δ arg θs θ → ArgBelow arg K →
   ∀ σg σa b bt r τ S ng ne nv κbt κτ Sbt Sτ X Y,
     (∀ i c, σg.cell i = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θs c X) →
     (∀ i c, σa.cell i = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θ c X) →
-    CellsLinkedT W tr Δ arg (Mentions W b) σg σa S →
+    CellsLinkedT W tr Δ arg K (Mentions W b) σg σa S →
     DerivesT W tr Δ (.infer .full σg b bt) ng → DerivesT W tr Δ (.eval σa b r) ne →
     DerivesT W tr Δ (.vtype .io r τ) nv → ViewCertT.OK W tr Δ κbt bt Sbt → ViewCertT.OK W tr Δ κτ τ Sτ →
     Disjoint (tr.supp {ng}) (tr.supp (insert ne (insert nv (S ∪ Sbt ∪ Sτ)))) →
@@ -198,10 +198,10 @@ def BodyCoherenceT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (arg : Na
 
 /-- **The fragment's obligations and hypothesis families at one instance.** -/
 structure FragAll (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (arg : Nat → CVal → Option CVal)
-    (cert : CVal → Prop) (θs θ : Valuation V) (o : SupInst) : Prop where
-  interp : ProvInterpT W R Δ tr arg θs θ o
-  typeCoh : TypeCohT W R Δ tr arg θs θ o
-  body : BodyCoherenceT W R Δ tr arg θs θ o
+    (K : Nat) (cert : CVal → Prop) (θs θ : Valuation V) (o : SupInst) : Prop where
+  interp : ProvInterpT W R Δ tr arg K θs θ o
+  typeCoh : TypeCohT W R Δ tr arg K θs θ o
+  body : BodyCoherenceT W R Δ tr arg K θs θ o
   conv : ConvInterpT W R Δ tr θ cert o
   convSource : ConvInterpT W R Δ tr θs cert o
   typeJoin : TypeJoinT W R Δ tr θ cert o
@@ -212,14 +212,15 @@ structure FragAll (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (arg : Nat
 /-- **The fragment closes under the support order**, given each kind's step:
 its claim at an instance, under every designation map and pair of
 valuations, from every kind's claims strictly below it. Designations and
-valuations vary along the order: a fibre comparison designates its binder and
-binds both sides' rigid variables to one value. The hypothesis families enter
+valuations and level bounds vary along the order: a fibre comparison
+designates its binder and binds both sides' rigid variables to one value,
+above the bound. The hypothesis families enter
 only through their steps, in the form a later case of the same induction
 supplies. -/
 theorem fragment_of_steps {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace} {cert : CVal → Prop}
-    (step : ∀ o, (∀ o', (supportOrder tr).rel o' o → ∀ arg θs θ, FragAll W R Δ tr arg cert θs θ o') →
-      ∀ arg θs θ, FragAll W R Δ tr arg cert θs θ o) :
-    ∀ o arg θs θ, FragAll W R Δ tr arg cert θs θ o :=
+    (step : ∀ o, (∀ o', (supportOrder tr).rel o' o → ∀ arg K θs θ, FragAll W R Δ tr arg K cert θs θ o') →
+      ∀ arg K θs θ, FragAll W R Δ tr arg K cert θs θ o) :
+    ∀ o arg K θs θ, FragAll W R Δ tr arg K cert θs θ o :=
   fun o => (supportOrder tr).wf.induction o step
 
 end Kernel.Proof.Nbe

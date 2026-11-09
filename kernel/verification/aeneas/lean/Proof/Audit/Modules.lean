@@ -1209,6 +1209,7 @@ import Proof.Nbe.TermScope
 import Proof.Nbe.TermStore
 import Proof.Nbe.Traced
 import Proof.Nbe.TracedCases
+import Proof.Nbe.TracedRename
 import Proof.Nbe.TransportObstruction
 import Proof.Nbe.TypeDescriptorFootprintBT
 import Proof.Nbe.TypeLevelFootprintBT
@@ -1261,6 +1262,7 @@ import Proof.Nbe.ValueTypeAgreement
 import Proof.Nbe.ValueTypeFootprintBT
 import Proof.Nbe.VariantEvidence
 import Proof.Nbe.VariantTyping
+import Proof.Nbe.ViewRename
 import Proof.Nbe.WhnfPrefix
 import Proof.QuoteBlock
 import Proof.Reader.BinderDecoderSource

@@ -23,13 +23,13 @@ variable {V : Type v} [SetTheory V]
 /-- **The body coherence of a bound variable**, from type coherence strictly
 below. -/
 theorem BodyCoherenceT.var_case {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace}
-    {arg : Nat → CVal → Option CVal} {cert : CVal → Prop} {θs θ : Valuation V} {o : SupInst}
-    (IH : ∀ o', (supportOrder tr).rel o' o → ∀ arg θs θ, FragAll W R Δ tr arg cert θs θ o')
-    (hb : Binds W R Δ arg θs θ) {σg σa : CEnv} {b i bt r τ S ng ne nv κbt κτ Sbt Sτ X Y}
+    {arg : Nat → CVal → Option CVal} {K : Nat} {cert : CVal → Prop} {θs θ : Valuation V} {o : SupInst}
+    (IH : ∀ o', (supportOrder tr).rel o' o → ∀ arg K θs θ, FragAll W R Δ tr arg K cert θs θ o')
+    (hb : Binds W R Δ arg θs θ) (hK : ArgBelow arg K) {σg σa : CEnv} {b i bt r τ S ng ne nv κbt κτ Sbt Sτ X Y}
     (hn : W.node b = some (.Bound i))
     (hcg : ∀ j c, σg.cell j = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θs c X)
     (hca : ∀ j c, σa.cell j = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θ c X)
-    (hl : CellsLinkedT W tr Δ arg (Mentions W b) σg σa S)
+    (hl : CellsLinkedT W tr Δ arg K (Mentions W b) σg σa S)
     (hg : DerivesT W tr Δ (.infer .full σg b bt) ng) (he : DerivesT W tr Δ (.eval σa b r) ne)
     (hv : DerivesT W tr Δ (.vtype .io r τ) nv) (hκbt : ViewCertT.OK W tr Δ κbt bt Sbt)
     (hκτ : ViewCertT.OK W tr Δ κτ τ Sτ)
@@ -70,7 +70,7 @@ theorem BodyCoherenceT.var_case {W : World} {R : Reading V} {Δ : Ctx} {tr : Tra
         rcases Finset.mem_insert.mp hj with rfl | hj
         · exact Trace.mem_supp.mpr ⟨j, by simp, hjr⟩
         · exact hrest (Trace.mem_supp.mpr ⟨j, hj, hjr⟩)
-  exact (IH _ hlt arg θs θ).typeCoh hb cg r S₀ .full .io bt τ m nv κbt κτ Sbt Sτ X Y (hcg _ _ hcgi).1
+  exact (IH _ hlt arg K θs θ).typeCoh hb hK cg r S₀ .full .io bt τ m nv κbt κτ Sbt Sτ X Y (hcg _ _ hcgi).1
     (hca _ _ hr).1 hp hvg hv hκbt hκτ (hdg.mono hm_ng hrest)
     (hdv.mono_right (Trace.supp_mono fun j hj => ⟨j, by
       simp only [Finset.mem_union] at hj
