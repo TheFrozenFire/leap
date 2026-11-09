@@ -1091,6 +1091,7 @@ import Proof.Nbe.ShiftRightBR
 import Proof.Nbe.Signature
 import Proof.Nbe.SignatureFootprint
 import Proof.Nbe.SignatureRewind
+import Proof.Nbe.SignatureRewindObstruction
 import Proof.Nbe.SignatureSupport
 import Proof.Nbe.Sized
 import Proof.Nbe.SizedInversion
@@ -1192,6 +1193,7 @@ import Proof.Nbe.ValueTypeFootprintBT
 import Proof.Nbe.WhnfPrefix
 import Proof.QuoteBlock
 import Proof.Reader.BytewiseNatural
+import Proof.Reader.CheckerReadiness
 import Proof.Reader.CheckingJobs
 import Proof.Reader.Cursor
 import Proof.Reader.CursorEncoding
@@ -1206,6 +1208,7 @@ import Proof.Reader.EvaluatorEntry
 import Proof.Reader.ExprAllocation
 import Proof.Reader.ExprConstants
 import Proof.Reader.ExprConstructors
+import Proof.Reader.ExprReachability
 import Proof.Reader.ExprRecords
 import Proof.Reader.FastComposition
 import Proof.Reader.FastCursor
@@ -1221,6 +1224,7 @@ import Proof.Reader.Json
 import Proof.Reader.JsonAccessors
 import Proof.Reader.JsonArena
 import Proof.Reader.JsonArraySteps
+import Proof.Reader.JsonArrays
 import Proof.Reader.JsonAssembly
 import Proof.Reader.JsonClose
 import Proof.Reader.JsonContainerFinish
@@ -1237,9 +1241,12 @@ import Proof.Reader.JsonDeterminism
 import Proof.Reader.JsonLeaves
 import Proof.Reader.JsonLiterals
 import Proof.Reader.JsonLoopContracts
+import Proof.Reader.JsonMembers
 import Proof.Reader.JsonMutual
 import Proof.Reader.JsonNumberReads
 import Proof.Reader.JsonNumbers
+import Proof.Reader.JsonObjectShape
+import Proof.Reader.JsonObjectSource
 import Proof.Reader.JsonObjectSteps
 import Proof.Reader.JsonParser
 import Proof.Reader.JsonRoot
@@ -1252,10 +1259,13 @@ import Proof.Reader.JsonUnicodeComplete
 import Proof.Reader.JsonUnicodeEscape
 import Proof.Reader.JsonUtf8
 import Proof.Reader.JsonUtf8Boundaries
+import Proof.Reader.LevelDecoder
 import Proof.Reader.LevelRecords
+import Proof.Reader.LevelSource
 import Proof.Reader.Levels
 import Proof.Reader.Lines
 import Proof.Reader.LiteralDependency
+import Proof.Reader.LiteralSupport
 import Proof.Reader.NameAllocation
 import Proof.Reader.NameCoherence
 import Proof.Reader.NameDecoder
@@ -1275,6 +1285,7 @@ import Proof.Reader.NameRendering
 import Proof.Reader.NameSnapshots
 import Proof.Reader.NameStrings
 import Proof.Reader.Natural
+import Proof.Reader.NaturalAccessors
 import Proof.Reader.NaturalJson
 import Proof.Reader.NaturalSource
 import Proof.Reader.RecordResolution
@@ -1287,6 +1298,7 @@ import Proof.Reader.SwarValue
 import Proof.Reader.TableLookups
 import Proof.Reader.TableUpdates
 import Proof.Reader.Tables
+import Proof.Reader.TermReachability
 import Proof.Reader.Utf8
 import Proof.Spec.History
 import Proof.Spec.Public
