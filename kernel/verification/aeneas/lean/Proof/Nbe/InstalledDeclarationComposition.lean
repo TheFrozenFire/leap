@@ -50,6 +50,10 @@ theorem installedDeclarationsCheckedHistory
     exact empty
   have initialMatching := worldMatches_environment_new initialEmpty sourceRepresentation sourceStored
   have initialHistory := ArenaHistorySnapshot.environment_new sourceChecker.en.t initialEmpty
+  have entryConstructorClosure : Inductive.Needs.InstallerEntryConstructorClosure before.env := by
+    intro handle raw np ni ctors recursive all found
+    rw [environment_new_declarations empty] at found
+    cases Result.ok_injective found
   obtain ⟨state, worldEq, bounds, known⟩ := declarationCheckingInitialState default created representation
     stored ambient arena bound universes
   have syntaxGrowth : ReadingExtends source.terms target.terms source.environment target.environment := by
@@ -59,7 +63,7 @@ theorem installedDeclarationsCheckedHistory
   have finalInvariant : Inv target state.ghost state.frame names first.en := by
     simpa only [worldEq] using state.invariant
   have installer := add_worldMatches_and_core accepted initialMatching
-    sourceCreated finalInvariant ⟨finalShape.1, finalShape.2.1⟩
+    entryConstructorClosure sourceCreated finalInvariant ⟨finalShape.1, finalShape.2.1⟩
     syntaxGrowth worldGrowth typeSources constructorSources fieldLevels ruleSources
     cacheOrientation
   have historyReads : ArenaHistorySnapshot batches first.en.t first.en.env := by

@@ -53,4 +53,36 @@ theorem constructorState_fresh {names before params checker parameters}
   obtain ⟨store, telescope⟩ := checker_new_ambient state.ambient state.store created
   exact ⟨⟨state.world, _, _, [], state.ambient.empty, initial, store, telescope⟩, rfl, rfl, rfl, rfl, bounds⟩
 
+/-- A reused checker restores the parameter telescope saved before later
+constructor fields were allocated. The retained source invariant supplies
+the saved declaration scopes and roots; the current state supplies the
+reused-store bounds and the whole arena invariant. -/
+theorem constructorState_restart_saved
+    {names savedChecker before params checker parameters}
+    (saved : ConstructorState names savedChecker)
+    (current : ConstructorState names before)
+    (bounds : CheckerPhaseBounds current.ghost before.en.s)
+    (extension : WorldExtends saved.world current.world)
+    (growth : ReadingExtends savedChecker.en.t before.en.t savedChecker.en.env before.en.env)
+    (known : nbe.Known.new before.en.env = ok current.world.known)
+    (universes : List.Forall₂ (CNameReads before.en.env) params.val parameters)
+    (created : check.Checker.new before.en.t before.en.env before.en.s params = ok checker) :
+    ∃ target : ConstructorState names {en := {checker.en with locals := savedChecker.en.locals}},
+      target.world = current.world ∧ target.context = saved.context ∧
+      target.ghost = issueCheckerScope current.ghost checker.en.scope.val parameters ∧
+      target.frame = {checkerInitialFrame checker.en parameters with termLocals := savedChecker.en.locals.val} ∧
+      CheckerPhaseBounds target.ghost checker.en.s := by
+  have issued := bounds.checker_new current.invariant (parameters := parameters) created
+  have initial := checker_new_reused_world_inv current.invariant
+    bounds.contexts bounds.catalog bounds.scopes known universes created
+  have restored := checker_restore_saved_frame_inv saved.invariant initial extension
+    created savedChecker.en.locals rfl
+  obtain ⟨termsEq, envEq, _⟩ := checker_new_shape created
+  refine ⟨⟨current.world, _, _, saved.context, saved.ambient, restored, ?_, ?_⟩,
+    rfl, rfl, rfl, rfl, issued⟩
+  · rw [termsEq, envEq]
+    exact current.store.rebind (fun index => ⟨saved.ambient.types index, rfl⟩)
+  · rw [termsEq, envEq]
+    exact localContextReads_mono saved.telescope growth
+
 end Kernel.Proof.Inductive
