@@ -9,6 +9,9 @@ use rustc_hash::FxHashMap;
 
 struct Builder {
     st: Store,
+    /// The module whose export is being read, and the functions defined by well-founded recursion so far.
+    module: u32,
+    wf: FxHashMap<Name, crate::env::WfEqnInfo>,
     consts: Vec<Const>,
     index: FxHashMap<Name, u32>,
     names: Vec<Name>,
@@ -194,6 +197,17 @@ impl Builder {
                     self.add(Const { name, lparams, ty, kind, unsafe_: r.bool() });
                 }
             }
+            36 => {
+                let n = self.name(r);
+                let lparams = self.names_of(r);
+                let (ty, value) = (self.expr(r), self.expr(r));
+                let decl_names = self.names_of(r);
+                let (non_rec, num_fixed) = (self.name(r), r.u32());
+                let perms = (0..r.u()).map(|_| (0..r.u()).map(|_| r.u32().checked_sub(1)).collect()).collect();
+                let rev_deps = (0..r.u()).map(|_| (0..r.u()).map(|_| (0..r.u()).map(|_| r.u32()).collect()).collect()).collect();
+                let w = crate::env::WfEqnInfo { lparams, ty, value, decl_names, non_rec, num_fixed, perms, rev_deps, module: self.module };
+                self.wf.insert(n, w);
+            }
             t => panic!("unknown record tag {t} at byte {}", r.at - 1),
         }
     }
@@ -243,7 +257,9 @@ pub fn build(dir: &std::path::Path, snap: &std::path::Path) -> (Store, Env, Vec<
     let exports: Vec<&[u8]> = (0..n).map(|i| crate::env::map(&dir.join(format!("{i}.bin")))).collect();
     let hashes: Vec<u64> = exports.iter().map(|e| hash(e)).collect();
     let mut recs = crate::env::read_modules(snap);
-    let keep = recs.iter().zip(&hashes).take_while(|(r, h)| r.hash == **h).count();
+    // A snapshot without `wf.bin` predates it: nothing of it is kept.
+    let old_wf = crate::env::read_wf(snap);
+    let keep = if old_wf.is_some() { recs.iter().zip(&hashes).take_while(|(r, h)| r.hash == **h).count() } else { 0 };
     recs.truncate(keep);
     let prefix = recs.last().map(|r| r.bounds[4] as usize);
     let (st, consts) = match recs.last() {
@@ -251,8 +267,10 @@ pub fn build(dir: &std::path::Path, snap: &std::path::Path) -> (Store, Env, Vec<
         None => (Store::empty(), Vec::new()),
     };
     let index = consts.iter().enumerate().map(|(i, c)| (c.name, i as u32)).collect();
-    let mut b = Builder { st, consts, index, names: Vec::new(), levels: Vec::new(), exprs: Vec::new() };
+    let wf = old_wf.unwrap_or_default().into_iter().filter(|(_, w)| (w.module as usize) < keep).collect();
+    let mut b = Builder { st, module: 0, wf, consts, index, names: Vec::new(), levels: Vec::new(), exprs: Vec::new() };
     for i in keep..n {
+        b.module = i as u32;
         (b.names, b.levels) = (vec![Name::ANON], vec![LevelStore::ZERO]);
         b.exprs.clear();
         let mut r = R { b: exports[i], at: 0 };
@@ -276,12 +294,14 @@ pub fn build(dir: &std::path::Path, snap: &std::path::Path) -> (Store, Env, Vec<
         }
         _ => expr::build_table(&[base, new]),
     };
-    (b.st, Env::new(b.consts), recs, table)
+    let mut env = Env::new(b.consts);
+    env.wf = b.wf;
+    (b.st, env, recs, table)
 }
 
 /// The constants of one module's export `bytes`, their terms made in `st`.
 pub fn read_module(st: Store, bytes: &[u8]) -> (Store, Vec<Const>) {
-    let mut b = Builder { st, consts: Vec::new(), index: FxHashMap::default(), names: vec![Name::ANON], levels: vec![LevelStore::ZERO], exprs: Vec::new() };
+    let mut b = Builder { st, module: 0, wf: FxHashMap::default(), consts: Vec::new(), index: FxHashMap::default(), names: vec![Name::ANON], levels: vec![LevelStore::ZERO], exprs: Vec::new() };
     let mut r = R { b: bytes, at: 0 };
     while r.at < bytes.len() {
         b.record(&mut r);

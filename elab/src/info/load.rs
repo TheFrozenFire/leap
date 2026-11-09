@@ -140,25 +140,31 @@ impl Info {
             e.prio = last_prio[&e.name];
         }
     }
+    /// The simp set `n` as a run sees it: the mapped set and what the run added to it.
+    pub fn simp_set(&self, n: Name) -> Option<SimpSetView<'_>> {
+        let (flat, added) = (self.simp_sets.get(&n), self.simp_data.get(&n));
+        (flat.is_some() || added.is_some()).then_some(SimpSetView { flat, added })
+    }
+    /// Every simp set as a run sees it.
+    pub fn simp_sets_all(&self) -> impl Iterator<Item = SimpSetView<'_>> + '_ {
+        let names = self.simp_sets.names().chain(self.simp_data.keys().copied().filter(|n| !self.simp_sets.contains_key(n)));
+        names.filter_map(|n| self.simp_set(n))
+    }
     /// The discrimination tree keys of the `i`-th instance.
     pub fn inst_keys(&self, i: usize) -> &[crate::meta::discr::Key] {
         &self.inst_keys[i]
     }
     /// Take up one record of `TermElab.lean meta` that module `module` adds while it is elaborated: as loading
-    /// does, and into the maps at once (instances are left to the caller's instance index). Whether it added
-    /// instances is returned; simp theorems and simprocs, which the mapped simp sets hold, are not supported yet.
-    pub fn add_record(&mut self, names: &mut Names, v: &J, module: u32) -> Result<bool, String> {
-        let k: &str = v.as_object().unwrap().iter().next().unwrap().0;
-        if k == "simp" || k == "simproc" {
-            return Err(format!("{k} entries are not supported yet"));
-        }
+    /// does, and into the maps at once (instances are left to the caller's instance index; simp theorems go after
+    /// the mapped sets', see [`Info::simp_set`]). Whether it added instances is returned.
+    pub fn add_record(&mut self, names: &mut Names, v: &J, module: u32) -> bool {
         let (added, instances) = (self.added.len(), self.instances.len());
         self.record(names, v, module);
         for i in added..self.added.len() {
             let a = self.added[i].1.clone();
             self.apply(a);
         }
-        Ok(self.instances.len() > instances)
+        self.instances.len() > instances
     }
     fn record(&mut self, names: &mut Names, v: &J, module: u32) {
         let o = v.as_object().unwrap();
