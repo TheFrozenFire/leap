@@ -214,6 +214,14 @@ impl Parsers {
                 let n = e.name(&Eval::thunk(n))?;
                 Ok((n, e.eval(&empty, args[2])?))
             })?;
+            // A parser alias (`AliasValue.const`) is also a parser `parserOfStack` may name.
+            if let V::App(Head::Ctor(ac), args) = &v
+                && self.c.alias_ctors.get(ac) == Some(&0)
+            {
+                let p = self.eval(src, |e| e.force_pub(&args[1]).and_then(|p| e.to_parser(p)))?;
+                self.g.info(p);
+                self.g.aliases.insert(n, p);
+            }
             self.aliases.insert(n, v);
             return Ok(());
         }
