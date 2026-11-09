@@ -13,6 +13,7 @@ pub mod dev;
 mod eqn_types;
 mod eqns;
 mod args_packer;
+pub(in crate::elab) mod decreasing;
 mod fixed_params;
 mod guess_lex;
 mod match_eqs;
@@ -204,6 +205,7 @@ impl<C: Core> Elab<C> {
         }
         // `cleanPreDef`, then the unfolding equations Lean proves eagerly: the unary function's, then each other
         // function's from it.
+        let preprocessed = nr.preprocessed;
         let mut unary_pre = nr.unary_pre;
         unary_pre.value = self.abstract_nested_proofs_pre_def(&unary_pre, false)?;
         let mut clean = Vec::new();
@@ -212,7 +214,7 @@ impl<C: Core> Elab<C> {
             q.value = self.abstract_nested_proofs_pre_def(p, false)?;
             clean.push(q);
         }
-        if !self.m.is_prop(unary_pre.ty) && self.wf_mk_unfold_eq(&unary_pre, unary_name, unary_value, unary_value)? {
+        if !self.m.is_prop(unary_pre.ty) && self.wf_mk_unfold_eq(&unary_pre, unary_name, unary_value, unary_value, &preprocessed)? {
             for (p, &v) in clean.iter().zip(&values) {
                 if p.name != unary_name && p.kind != DeclKind::Theorem && !self.m.is_prop(p.ty) {
                     self.wf_mk_binary_unfold_eq(p, v, unary_name)?;
@@ -306,7 +308,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Whether `e` mentions one of the constants `names`.
-    fn mentions_any(&self, e: Expr, names: &[Name]) -> bool {
+    pub(in crate::elab) fn mentions_any(&self, e: Expr, names: &[Name]) -> bool {
         let st = self.m.st_ref();
         let mut seen = rustc_hash::FxHashSet::default();
         let mut stack = vec![e];

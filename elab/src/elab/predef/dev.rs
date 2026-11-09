@@ -421,7 +421,7 @@ impl<C: Core> Elab<C> {
             let mut preds = Vec::new();
             let mut consts: Vec<crate::env::Const> = Vec::new();
             let mut measures = Vec::new();
-            for (i, &(_, g)) in members.iter().enumerate() {
+            for &(_, g) in &members {
                 let Some(gc) = self.m.find(g).cloned() else { return err("no member") };
                 let ed = self.m.st().names.str(g, "eq_def");
                 let Some(eq) = self.m.find(ed).cloned() else { return err("no eq_def") };
@@ -440,27 +440,36 @@ impl<C: Core> Elab<C> {
                         consts.push(c);
                     }
                 }
-                // The member's varying parameters, packed and injected as the measure expects.
-                let saved2 = self.m.lctx();
-                let arity = { let (xs, _) = self.lambda_telescope(value); xs.len() };
-                self.m.set_lctx(saved2);
+                let value = to_have(self.m.st(), value);
+                preds.push(PreDef { name: g, lparams: gc.lparams.clone(), ty: gc.ty, ..mk(value, false, nsv) });
+            }
+            // Each member's measure: its parameters in declaration order, the fixed ones (in `FixedParamPerms`
+            // order) for the unary function's fixed prefix, the varying ones packed and injected.
+            self.add_rec_funs_as_axioms(&preds);
+            let perms = self.fixed_param_perms(&preds)?;
+            for (i, p) in preds.iter().enumerate() {
                 let saved2 = self.m.lctx();
                 let m = (|| {
-                    let ft = self.instantiate_forall(gc.ty, &fixed)?;
-                    let (ys, _) = self.forall_bounded(ft, arity - fixed.len());
+                    let (params, _) = self.forall_bounded(p.ty, perms.perms[i].len());
+                    let fx = super::fixed_params::pick_fixed(&perms.perms[i], &params);
+                    let ys = super::fixed_params::pick_varying(&perms.perms[i], &params);
+                    if fx.len() != fixed.len() {
+                        return err("fixed parameters differ from stock's");
+                    }
+                    let mut packed_i = packed;
+                    for (&s, &o) in fixed.iter().zip(&fx) {
+                        let si = self.m.fvar_id(s);
+                        packed_i = self.replace_fvar(packed_i, si, o);
+                    }
                     let summand = self.dev_summand(dom, i, n)?;
                     let tuple = self.dev_pack(summand, &ys)?;
                     let arg = self.dev_inject(dom, i, n, tuple)?;
-                    let body = self.m.st().beta(packed, &[arg]);
+                    let body = self.m.st().beta(packed_i, &[arg]);
                     let body = self.m.whnf_core(body);
-                    let mut all = fixed.clone();
-                    all.extend(ys);
-                    self.m.mk_lambda(&all, body)
+                    self.m.mk_lambda(&params, body)
                 })();
                 self.m.set_lctx(saved2);
                 measures.push(TerminationMeasure { structural: false, fn_: m? });
-                let value = to_have(self.m.st(), value);
-                preds.push(PreDef { name: g, lparams: gc.lparams.clone(), ty: gc.ty, ..mk(value, false, nsv) });
             }
             Ok((preds, consts, measures))
         })();
@@ -613,10 +622,16 @@ impl<C: Core> Elab<C> {
                 eprintln!("predef-dev: {} {what} differs from stock beyond binder names", self.m.st_ref().names.display(n));
                 if std::env::var_os("LEAP_PREDEF_SHOW").is_some() {
                     let (x, y) = first_diff(self.m.st_ref(), a, b);
-                    eprintln!("  ours:  {}\n  stock: {}", self.show(x), self.show(y));
+                    let lv = |e: &Self, z: Expr| match e.m.st_ref().get(z) {
+                        E::Const(_, us) => e.m.st_ref().lv.list_get(us).iter().map(|&l| level_str(e.m.st_ref(), l)).collect::<Vec<_>>().join(", "),
+                        E::Sort(l) => level_str(e.m.st_ref(), l),
+                        _ => String::new(),
+                    };
+                    eprintln!("  ours:  {} {{{}}}\n  stock: {} {{{}}}", self.show(x), lv(self, x), self.show(y), lv(self, y));
                 }
                 if std::env::var_os("LEAP_PREDEF_FULL").is_some() {
-                    eprintln!("  ours full:  {}\n  stock full: {}", crate::pp::pp(&self.m, a, 6), crate::pp::pp(&self.m, b, 6));
+                    let depth = std::env::var("LEAP_PREDEF_FULL").ok().and_then(|d| d.parse().ok()).unwrap_or(6);
+                    eprintln!("  ours full:  {}\n  stock full: {}", crate::pp::pp(&self.m, a, depth), crate::pp::pp(&self.m, b, depth));
                 }
             }
         }
