@@ -96,8 +96,8 @@ impl Host for Checker<'_> {
     fn is_node_kind(&self, n: Name) -> bool {
         self.scope.kinds.contains(&n) || self.kinds.contains(&n)
     }
-    fn elab_value(&mut self, v: &crate::syntax::Syntax, ty: Name) -> R<(crate::expr::Expr, crate::expr::Expr, crate::env::Hints)> {
-        self.e.syntax_value(v, ty)
+    fn elab_value(&mut self, v: &crate::syntax::Syntax, ty: Name, decl: Name) -> R<Vec<Const>> {
+        self.e.syntax_value(v, ty, decl)
     }
     fn regular_hints(&self, value: crate::expr::Expr) -> crate::env::Hints {
         self.e.regular_hints(value)
@@ -140,6 +140,32 @@ fn module_consts(e: &mut Elab<crate::meta::Meta>, lo: usize, hi: usize) -> FxHas
             && types.contains(&t)
         {
             out.insert(n);
+        }
+    }
+    // The auxiliary declarations of those (`d.match_1`, private or not), which their elaboration makes again.
+    let user = |names: &mut crate::name::Names, n: Name| -> Name {
+        if names.display(names.root(n)) != "_private" {
+            return n;
+        }
+        let parts = names.parts(n);
+        let k = parts.iter().position(|p| matches!(p, crate::name::Part::Num(0))).map_or(0, |k| k + 1);
+        parts[k..].iter().fold(Name::ANON, |m, p| names.mk(m, *p))
+    };
+    let decls: FxHashSet<Name> = out.iter().map(|n| user(&mut e.m.st.names, *n)).collect();
+    for i in 0..e.m.st.names.len() as u32 {
+        let n = Name(i);
+        if let Some((pos, _)) = e.m.env.get_indexed(n)
+            && (lo..hi).contains(&pos)
+        {
+            let u = user(&mut e.m.st.names, n);
+            let mut p = e.m.st.names.prefix(u);
+            while !p.is_anon() {
+                if decls.contains(&p) {
+                    out.insert(n);
+                    break;
+                }
+                p = e.m.st.names.prefix(p);
+            }
         }
     }
     out
@@ -342,6 +368,8 @@ fn check_file(e: &mut Elab<crate::meta::Meta>, ps: &mut Parsers, export: &Export
     let view = e.m.module_view();
     crate::elab::lean_meta::enter_module(e, &view);
     let hidden = module_consts(e, lo, hi);
+    // What the commands make is not in the environment yet as they elaborate.
+    crate::core::Core::set_hidden(&mut e.m, &hidden.iter().copied().collect::<Vec<_>>());
     let mut made: FxHashMap<Name, Const> = FxHashMap::default();
     let mut kinds: FxHashSet<Name> = FxHashSet::default();
     let mut ns = NsTrack::new(namespaces);
@@ -451,6 +479,9 @@ fn check_file(e: &mut Elab<crate::meta::Meta>, ps: &mut Parsers, export: &Export
         if let Some(sc) = saved {
             e.scope = sc;
         }
+        // What the commands so far made is in the environment for the later ones.
+        let still: Vec<Name> = hidden.iter().copied().filter(|n| !made.contains_key(n)).collect();
+        crate::core::Core::set_hidden(&mut e.m, &still);
         if let Some(s) = v.get("state") {
             let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env };
             apply_stock_state(ps, &mut src, Rc::make_mut(fe.scopes.last_mut().unwrap()), s);
