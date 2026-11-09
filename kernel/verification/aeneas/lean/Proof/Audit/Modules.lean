@@ -220,10 +220,21 @@ import Proof.Levels.Zero
 import Proof.MutualFixpoint
 import Proof.Native.Authorization
 import Proof.Native.AuthorizedSemantics
+import Proof.Native.AuthorizedSignatures
 import Proof.Native.BaseDeclarationReading
 import Proof.Native.BooleanResults
 import Proof.Native.BoundPositions
 import Proof.Native.BoundReadings
+import Proof.Native.BuiltinAllowedAxioms
+import Proof.Native.BuiltinAtomic
+import Proof.Native.BuiltinChecks
+import Proof.Native.BuiltinConstruction
+import Proof.Native.BuiltinInstallation
+import Proof.Native.BuiltinNatSucc
+import Proof.Native.BuiltinPrefix
+import Proof.Native.BuiltinValidatedTypes
+import Proof.Native.BuiltinValidation
+import Proof.Native.BuiltinWorldSignatures
 import Proof.Native.Cache
 import Proof.Native.CertificateReading
 import Proof.Native.CertificateSupport
@@ -302,6 +313,7 @@ import Proof.Native.FixedImages.V4_29_1.Chunk6
 import Proof.Native.FixedImages.V4_29_1.Chunk7
 import Proof.Native.FixedImages.V4_29_1.Chunk8
 import Proof.Native.FixedImages.V4_29_1.Chunk9
+import Proof.Native.FixedImages.V4_29_1.Data
 import Proof.Native.FixedImages.V4_34_1
 import Proof.Native.FixedImages.V4_34_1.Chunk0
 import Proof.Native.FixedImages.V4_34_1.Chunk1
@@ -361,6 +373,7 @@ import Proof.Native.FixedImages.V4_34_1.Chunk6
 import Proof.Native.FixedImages.V4_34_1.Chunk7
 import Proof.Native.FixedImages.V4_34_1.Chunk8
 import Proof.Native.FixedImages.V4_34_1.Chunk9
+import Proof.Native.FixedImages.V4_34_1.Data
 import Proof.Native.FixedImages.V4_35_0
 import Proof.Native.FixedImages.V4_35_0.Chunk0
 import Proof.Native.FixedImages.V4_35_0.Chunk1
@@ -425,6 +438,7 @@ import Proof.Native.FixedImages.V4_35_0.Chunk62
 import Proof.Native.FixedImages.V4_35_0.Chunk7
 import Proof.Native.FixedImages.V4_35_0.Chunk8
 import Proof.Native.FixedImages.V4_35_0.Chunk9
+import Proof.Native.FixedImages.V4_35_0.Data
 import Proof.Native.FixedInitial
 import Proof.Native.FixedInterner
 import Proof.Native.FixedKeys
@@ -630,6 +644,7 @@ import Proof.Native.Hints
 import Proof.Native.InductiveCoverage
 import Proof.Native.KindReading
 import Proof.Native.KindTrace
+import Proof.Native.KnownTypes
 import Proof.Native.LevelGraph
 import Proof.Native.LevelTrace
 import Proof.Native.LevelTraceGraph
@@ -653,6 +668,7 @@ import Proof.Native.PackageDispatch
 import Proof.Native.PackageLayout
 import Proof.Native.PackageMatching
 import Proof.Native.PackageReading
+import Proof.Native.PackageSafety
 import Proof.Native.PackageSemantics
 import Proof.Native.PackageTrace
 import Proof.Native.ParameterLocality
@@ -664,6 +680,7 @@ import Proof.Native.PrivateDeclarations
 import Proof.Native.PrivateGroups
 import Proof.Native.PrivateMapReading
 import Proof.Native.PrivateRecordMaps
+import Proof.Native.QuotientValidation
 import Proof.Native.RecursorParents
 import Proof.Native.ReferenceData
 import Proof.Native.ReferenceLookup
@@ -1355,6 +1372,7 @@ import Proof.Terms.ReachableTraversal
 import Proof.Terms.Reading
 import Proof.Terms.Rebinding
 import Proof.Terms.Rewind
+import Proof.Terms.SameStructure
 import Proof.Terms.ScopeFrame
 import Proof.Terms.ScopeLifecycle
 import Proof.Terms.ScopeOperations

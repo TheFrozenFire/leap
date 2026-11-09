@@ -26,6 +26,7 @@ theorem builtin_expected_nat_succ {before after : check.Checker} {locals nat res
     (lookup : before.en.env.name_map.contents.lookup (toStr "Nat") = some nat)
     (named : CNameReads before.en.env nat (.str .anonymous "Nat"))
     (run : builtins.expected_type before (toStr "Nat.succ") 0#u32 = ok (.Ok result, after)) :
+    ReadingExtends before.en.t after.en.t before.en.env before.en.env ∧
     ExprReads after.en.t before.en.env (fun _ => some (.const (.str .anonymous "Nat") []))
       result (.forallE (.const (.str .anonymous "Nat") []) (.const (.str .anonymous "Nat") [])) := by
   let natExpr : Expr := .const (.str .anonymous "Nat") []
@@ -72,6 +73,9 @@ theorem builtin_expected_nat_succ {before after : check.Checker} {locals nat res
       (by exact .cons binderRead .nil)
       (by intro binder member; simp only [List.mem_cons, List.not_mem_nil, or_false] at member
           subst binder; rfl) bound
+    refine ⟨Terms.readingExtends_trans g0 (Terms.readingExtends_trans g1
+      (Terms.readingExtends_trans g2 (Terms.readingExtends_trans g3
+        (Terms.readingExtends_trans g4 (Terms.readingExtends_trans g5 g6))))), ?_⟩
     simpa only [Inductive.bindPi, List.foldr_cons, List.foldr_nil,
       Inductive.closeLocal, Bool.false_eq_true, ↓reduceIte, natExpr, assigned,
       Expr.abstract1] using read
@@ -84,9 +88,12 @@ theorem builtin_checked_nat_succ {before after : check.Checker} {locals nat ty}
     (lookup : before.en.env.name_map.contents.lookup (toStr "Nat") = some nat)
     (named : CNameReads before.en.env nat (.str .anonymous "Nat"))
     (accepted : builtins.check_signature before (toStr "Nat.succ") 0#u32 ty = ok (.Ok (), after)) :
+    ReadingExtends before.en.t after.en.t before.en.env before.en.env ∧
     ExprReads after.en.t before.en.env (fun _ => some (.const (.str .anonymous "Nat") []))
       ty (.forallE (.const (.str .anonymous "Nat") []) (.const (.str .anonymous "Nat") [])) :=
-  builtin_signature_reads accepted (fun _ generated =>
-    builtin_expected_nat_succ invariant names lookup named generated)
+by
+  obtain ⟨expected, generated, compared⟩ := builtin_signature_compared accepted
+  obtain ⟨growth, reading⟩ := builtin_expected_nat_succ invariant names lookup named generated
+  exact ⟨growth, Terms.same_structure_reads reading compared⟩
 
 end Kernel.Proof.Native

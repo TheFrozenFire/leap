@@ -11,6 +11,16 @@ def nativeResultInductive (name_ : Name) (constructors : List Name) : ConstantIn
   .indInfo ⟨name_, [], .sort (.succ .zero)⟩
     { all := [name_], nparams := 0, ctors := constructors }
 
+/-- The result type named by a native operation's pinned signature. -/
+def nativeOperationResultName : nbe.NatOp → Name
+  | .Beq | .Ble => boolName
+  | _ => natName
+
+/-- The exact binary signature of every dispatched native operation. -/
+def nativeOperationType (operation : nbe.NatOp) : Expr :=
+  .forallE (.const natName [])
+    (.forallE (.const natName []) (.const (nativeOperationResultName operation) []))
+
 /-- Fixed native-package data for an embedded release, certified for every
 successful generated load. The image is independent of the actual input and
 of the loader's erased allocation choices. Authorization supplies successful
@@ -20,10 +30,17 @@ structure SuccessfulLoaderCertificate (version : ReferenceVersion) where
   reads : ∀ reference, native.Reference.load version.source = ok reference →
     ReferenceReads reference image
   referenceLayout : NativeReferenceLayout image
+  /-- The fixed type of every matched operation is binary and parameter-free. -/
+  operationTypes : ∀ operation ci, image.find? (operationName operation) = some ci →
+    ci.toConstantVal.levelParams = [] ∧ ci.toConstantVal.type = nativeOperationType operation
   /-- The two Boolean results pinned by authorization are fieldless
   constructors of their fixed Boolean package. -/
   boolConstructors : ∀ nm ∈ [boolTrueName, boolFalseName],
     ∃ cv, image.find? nm = some (.ctorInfo cv 0 0)
+  /-- The two Boolean constructors have the exact parameter-free Bool type. -/
+  boolConstructorTypes : ∀ nm ∈ [boolTrueName, boolFalseName], ∀ cv,
+    image.find? nm = some (.ctorInfo cv 0 0) →
+    cv.levelParams = [] ∧ cv.type = .const boolName []
   /-- The complete pinned Nat block signature, including constructor order. -/
   natInductive : image.find? natName =
     some (nativeResultInductive natName [natZeroName, natSuccName])

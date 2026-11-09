@@ -78,6 +78,7 @@ theorem builtin_expected_atomic {before after : check.Checker} {locals result}
       before.en.env.name_map.contents.lookup (toStr target) = some handle ∧
         CNameReads before.en.env handle (.str .anonymous target))
     (run : builtins.expected_type before (toStr atom.spelling) 0#u32 = ok (.Ok result, after)) :
+    ReadingExtends before.en.t after.en.t before.en.env before.en.env ∧
     ExprReads after.en.t before.en.env locals result atom.expression := by
   unfold builtins.expected_type at run
   obtain ⟨⟨one, t0⟩, successor, run⟩ := bind_eq_ok run
@@ -89,25 +90,29 @@ theorem builtin_expected_atomic {before after : check.Checker} {locals result}
   obtain ⟨hw2, g2, typeRead⟩ := builtin_sort_reads hw1 names
     (oneRead.mono (.refl _) g1.levels) typeBuilt
   obtain ⟨hw3, g3, _⟩ := builtin_sort_reads hw2 names hw2.terms.levels.zero_reads sortBuilt
+  have prefixGrowth := Terms.readingExtends_trans g0
+    (Terms.readingExtends_trans g1 (Terms.readingExtends_trans g2 g3))
   simp only [atomic_cmp0, atomic_cmp1, atomic_cmp2, atomic_cmp3, atomic_cmp4,
     atomic_cmp5, atomic_cmp6, atomic_cmp7, atomic_cmp8] at run
   cases atom <;> simp [AtomicSignature.spelling, bind_ok, lift] at run
   case falseType =>
     obtain ⟨rfl, rfl⟩ := run
-    exact (propRead.mono g2).mono g3
+    exact ⟨prefixGrowth, (propRead.mono g2).mono g3⟩
   case trueType =>
     obtain ⟨rfl, rfl⟩ := run
-    exact (propRead.mono g2).mono g3
+    exact ⟨prefixGrowth, (propRead.mono g2).mono g3⟩
   case natType =>
     obtain ⟨rfl, rfl⟩ := run
-    exact typeRead.mono g3
+    exact ⟨prefixGrowth, typeRead.mono g3⟩
   case boolType =>
     obtain ⟨rfl, rfl⟩ := run
-    exact typeRead.mono g3
+    exact ⟨prefixGrowth, typeRead.mono g3⟩
   all_goals
     obtain ⟨handle, lookup, named⟩ := dependencies _ rfl
-    exact (builtin_named_constant_reads (before := ⟨{before.en with t := t3}⟩)
-      hw3 names lookup named .nil run).2.2.2
+    obtain ⟨frame, store, growth, reading⟩ :=
+      builtin_named_constant_reads (before := ⟨{before.en with t := t3}⟩)
+        hw3 names lookup named .nil run
+    exact ⟨Terms.readingExtends_trans prefixGrowth growth, reading⟩
 
 /-- Atomic reserved-signature comparison certifies the installed type itself. -/
 theorem builtin_checked_atomic {before after : check.Checker} {locals ty}
@@ -118,8 +123,10 @@ theorem builtin_checked_atomic {before after : check.Checker} {locals ty}
       before.en.env.name_map.contents.lookup (toStr target) = some handle ∧
         CNameReads before.en.env handle (.str .anonymous target))
     (accepted : builtins.check_signature before (toStr atom.spelling) 0#u32 ty = ok (.Ok (), after)) :
-    ExprReads after.en.t before.en.env locals ty atom.expression :=
-  builtin_signature_reads accepted (fun _ generated =>
-    builtin_expected_atomic atom invariant names dependencies generated)
+    ReadingExtends before.en.t after.en.t before.en.env before.en.env ∧
+    ExprReads after.en.t before.en.env locals ty atom.expression := by
+  obtain ⟨expected, generated, compared⟩ := builtin_signature_compared accepted
+  obtain ⟨growth, reading⟩ := builtin_expected_atomic atom invariant names dependencies generated
+  exact ⟨growth, Terms.same_structure_reads reading compared⟩
 
 end Kernel.Proof.Native

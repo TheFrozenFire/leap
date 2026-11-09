@@ -1,4 +1,5 @@
 import Proof.Terms.SameStructure
+import Proof.Terms.LocalAssignment
 
 open Aeneas Aeneas.Std Result Kernel.Proof.Spec Proof.Fixpoint
 
@@ -48,5 +49,19 @@ theorem builtin_signature_reads_mono {t t' environment environment' locals ty ex
     (signature : ExprReads t environment locals ty expression)
     (growth : ReadingExtends t t' environment environment') :
     ExprReads t' environment' locals ty expression := signature.mono growth
+
+/-- A checked closed declaration signature restricts to its committed source
+reading. Only the committed type's reading is transported into the checking
+store; temporary canonical syntax need not survive a later scratch rewind. -/
+theorem builtin_closed_signature_restrict {committed checking : term.Terms}
+    {environment environment' locals ty actual expected}
+    (stored : ExprReads committed environment noLocals ty actual)
+    (growth : ReadingExtends committed checking environment environment')
+    (validated : ExprReads checking environment' locals ty expected) :
+    ExprReads committed environment noLocals ty expected := by
+  have reassigned : ExprReads committed environment locals ty actual :=
+    Terms.exprReads_locals_mono stored (by intro i type impossible; cases impossible)
+  have equality := validated.functional (reassigned.mono growth)
+  exact equality ▸ stored
 
 end Kernel.Proof.Native
