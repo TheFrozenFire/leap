@@ -31,7 +31,7 @@ impl<T: Snap> Snap for Base<T> {
     }
 }
 
-impl<K: Snap + Eq + Hash + StableHash, V: Snap> Snap for Map<K, V> {
+impl<K: Snap + Eq + Hash + StableHash + Clone, V: Snap> Snap for Map<K, V> {
     fn put(&self, w: &mut W) {
         self.len().put(w);
         for (k, v) in self.iter() {

@@ -259,6 +259,12 @@ pub struct Map<K, V> {
     local: FxHashMap<K, V>,
     removed: FxHashSet<K>,
     len: usize,
+    undo: Option<MapUndo<K, V>>,
+}
+#[derive(Clone)]
+struct MapUndo<K, V> {
+    len: usize,
+    entries: Vec<(K, Option<V>, bool)>,
 }
 impl<K, V> Default for Map<K, V> {
     fn default() -> Self {
@@ -267,6 +273,7 @@ impl<K, V> Default for Map<K, V> {
             local: FxHashMap::default(),
             removed: FxHashSet::default(),
             len: 0,
+            undo: None,
         }
     }
 }
@@ -277,6 +284,7 @@ impl<K: Clone, V: Clone> Clone for Map<K, V> {
             local: self.local.clone(),
             removed: self.removed.clone(),
             len: self.len,
+            undo: self.undo.clone(),
         }
     }
 }
@@ -289,7 +297,7 @@ pub(crate) enum VacantEntry<'a, K, V> {
     Local(std::collections::hash_map::VacantEntry<'a, K, V>),
     Overlay(&'a mut Map<K, V>, K),
 }
-impl<K: Hash + Eq + StableHash, V> VacantEntry<'_, K, V> {
+impl<K: Hash + Eq + StableHash + Clone, V> VacantEntry<'_, K, V> {
     pub fn key(&self) -> &K {
         match self {
             Self::Local(entry) => entry.key(),
@@ -303,9 +311,9 @@ impl<K: Hash + Eq + StableHash, V> VacantEntry<'_, K, V> {
         }
     }
 }
-impl<K: Hash + Eq + StableHash, V: Clone> Map<K, V> {
+impl<K: Hash + Eq + StableHash + Clone, V: Clone> Map<K, V> {
     pub(crate) fn entry(&mut self, key: K) -> Entry<'_, K, V> {
-        if self.flat.is_some() {
+        if self.flat.is_some() || self.undo.is_some() {
             if let Some(value) = self.get(&key) { return Entry::Occupied(value.clone()); }
             return Entry::Vacant(VacantEntry::Overlay(self, key));
         }
@@ -326,6 +334,7 @@ impl<K: Hash + Eq + StableHash, V> Map<K, V> {
             local: FxHashMap::default(),
             removed: FxHashSet::default(),
             len,
+            undo: None,
         }
     }
     pub fn from_dense(entries: Base<(K, V)>, index: Arc<Vec<u32>>) -> Self {
@@ -338,6 +347,7 @@ impl<K: Hash + Eq + StableHash, V> Map<K, V> {
             local: FxHashMap::default(),
             removed: FxHashSet::default(),
             len,
+            undo: None,
         }
     }
     pub fn len(&self) -> usize {
@@ -408,33 +418,60 @@ impl<K: Hash + Eq + StableHash, V> Map<K, V> {
         self.get(key).is_some()
     }
     #[inline]
-    pub fn insert(&mut self, key: K, value: V) {
-        if self.flat.is_none() {
+    pub fn insert(&mut self, key: K, value: V) where K: Clone {
+        if self.flat.is_none() && self.undo.is_none() {
             self.local.insert(key, value);
             return;
         }
-        if !self.contains_key(&key) {
+        if self.flat.is_some() && !self.contains_key(&key) {
             self.len += 1;
         }
-        self.removed.remove(&key);
-        self.local.insert(key, value);
+        let undo_key = self.undo.as_ref().map(|_| key.clone());
+        let removed = self.removed.remove(&key);
+        let old = self.local.insert(key, value);
+        if let Some(key) = undo_key {
+            self.undo.as_mut().unwrap().entries.push((key, old, removed));
+        }
     }
     pub fn remove(&mut self, key: &K) -> bool
     where
         K: Clone,
     {
-        if self.flat.is_none() {
+        if self.flat.is_none() && self.undo.is_none() {
             return self.local.remove(key).is_some();
         }
         if !self.contains_key(key) {
             return false;
         }
+        let removed = self.removed.contains(key);
         if self.get_base(key).is_some() {
             self.removed.insert(key.clone());
         }
-        self.local.remove(key);
-        self.len -= 1;
+        let old = self.local.remove(key);
+        if self.flat.is_some() { self.len -= 1; }
+        if let Some(undo) = &mut self.undo {
+            undo.entries.push((key.clone(), old, removed));
+        }
         true
+    }
+    pub(crate) fn begin(&mut self) {
+        assert!(self.undo.is_none(), "nested map checkpoint");
+        self.undo = Some(MapUndo { len: self.len, entries: Vec::new() });
+    }
+    pub(crate) fn commit(&mut self) {
+        assert!(self.undo.take().is_some(), "missing map checkpoint");
+    }
+    pub(crate) fn rollback(&mut self) where K: Clone {
+        let mut undo = self.undo.take().expect("missing map checkpoint");
+        while let Some((key, old, removed)) = undo.entries.pop() {
+            if removed { self.removed.insert(key.clone()); }
+            else { self.removed.remove(&key); }
+            match old {
+                Some(value) => { self.local.insert(key, value); }
+                None => { self.local.remove(&key); }
+            }
+        }
+        self.len = undo.len;
     }
     /// Enumerating the whole map is a producer operation, not a loading step.
     pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
@@ -461,7 +498,7 @@ where
         self.get(key).expect("missing map key")
     }
 }
-impl<K: Hash + Eq + StableHash, V> FromIterator<(K, V)> for Map<K, V> {
+impl<K: Hash + Eq + StableHash + Clone, V> FromIterator<(K, V)> for Map<K, V> {
     fn from_iter<I: IntoIterator<Item = (K, V)>>(entries: I) -> Self {
         let mut map = Self::default();
         for (key, value) in entries {
@@ -501,5 +538,32 @@ mod tests {
         assert!(map.remove(&Key(4)));
         assert!(!map.local.contains_key(&Key(4)));
         assert!(map.removed.contains(&Key(1)));
+    }
+    #[test]
+    fn transaction_restores_shadows_tombstones_and_copy_on_write_changes() {
+        let mut base = Base::new();
+        base.append(&mut vec![(Key(1), 10), (Key(2), 20), (Key(3), 30)]);
+        let mut map = Map::from_flat(base, Arc::new(table(&[7, 7, 7])));
+        map.remove(&Key(1));
+        map.insert(Key(2), 22);
+        map.insert(Key(4), 40);
+        let mut expected = map.iter().map(|(k, v)| (k.0, *v)).collect::<Vec<_>>();
+        expected.sort();
+        map.begin();
+        map.insert(Key(1), 11);
+        map.insert(Key(2), 99);
+        map.remove(&Key(3));
+        map.remove(&Key(4));
+        // Copy-on-write during checking and nested-inductive generation keeps
+        // the transaction's complete inverse, including earlier changes.
+        let mut fork = map.clone();
+        fork.insert(Key(5), 50);
+        fork.remove(&Key(1));
+        fork.rollback();
+        let mut actual = fork.iter().map(|(k, v)| (k.0, *v)).collect::<Vec<_>>();
+        actual.sort();
+        assert_eq!(actual, expected);
+        assert_eq!(fork.len(), expected.len());
+        assert!(Arc::ptr_eq(map.flat.as_ref().unwrap(), fork.flat.as_ref().unwrap()));
     }
 }
