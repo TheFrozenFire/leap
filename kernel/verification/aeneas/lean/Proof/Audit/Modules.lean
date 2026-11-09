@@ -146,6 +146,7 @@ import Proof.Inductive.PiOpeningInterface
 import Proof.Inductive.PreActivationCertificates
 import Proof.Inductive.PreActivationChecks
 import Proof.Inductive.ProvisionalPhase
+import Proof.Inductive.ProvisionalUniverseSupport
 import Proof.Inductive.RangeTelescope
 import Proof.Inductive.ReadbackTransport
 import Proof.Inductive.Readings
