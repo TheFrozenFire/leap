@@ -10,14 +10,20 @@ use crate::name::Name;
 impl<C: Core> Elab<C> {
     /// Lean's `mapLetDecl` closing: the `let` of the local `y` (its `nonDep` flag kept) around `b`, dropped when
     /// `used_only` and `b` does not use it.
-    pub(super) fn let_close(&mut self, y: Expr, b: Expr, used_only: bool) -> Expr {
-        if used_only && !self.has_local(b, y) {
-            return b;
+    pub(super) fn let_close(&mut self, y: Expr, b: Expr, used_only: bool) -> R<Expr> {
+        let b = self.m.instantiate_mvars(b);
+        if used_only && !self.has_local(b, y) && !self.m.st_ref().ex.has_any_mvar(b) {
+            return Ok(b);
         }
         let id = self.m.fvar_id(y);
+        // `mkBinding`: metavariables whose context has the local are abstracted over it first.
+        let b = self.m.elim_mvar_deps(&[id], b)?;
+        if used_only && !self.has_local(b, y) {
+            return Ok(b);
+        }
         let d = self.m.fdecl(id).clone();
         let b = self.m.st().abstract_fvars(b, &[id]);
-        self.m.st().mk(E::Let(d.name, d.ty, d.val.expect("a let-bound local"), b, d.nondep))
+        Ok(self.m.st().mk(E::Let(d.name, d.ty, d.val.expect("a let-bound local"), b, d.nondep)))
     }
 
     /// Lean's `lambdaTelescope` (no `let`s): the leading lambdas of `e` as locals, and the body.
