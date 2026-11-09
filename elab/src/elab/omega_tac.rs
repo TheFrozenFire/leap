@@ -1050,6 +1050,10 @@ impl<C: Core> Elab<C> {
     /// Lean's `falseOrByContra`: a goal `False` with the negated target as hypothesis.
     fn false_or_by_contra(&mut self, g: u32) -> R<u32> {
         let ty = self.goal_type(g);
+        if self.trace_omega {
+            let t = self.m.instantiate_mvars(ty);
+            eprintln!("omega goal: {} (prop {})", self.show(t), self.m.is_prop(t));
+        }
         let ty = self.m.whnf_r(ty);
         if self.m.st_ref().is_const_of(ty, self.m.k().false_) {
             return Ok(g);
