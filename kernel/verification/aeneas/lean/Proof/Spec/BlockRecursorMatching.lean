@@ -108,4 +108,242 @@ theorem BlockReading.recursiveOf_spec (r : BlockReading) (ψ : Name → Nat) (c 
       exact ⟨rf.pos, (List.getElem?_eq_some_iff.mp hT).1,
         Option.bind_eq_some_iff.mpr ⟨_, hT, holeShape?_iff.mpr ⟨rfl, ht, rfl⟩⟩⟩
 
+/-! ## Re-indexing readings -/
+
+/-- Re-index the free variables above the cut `k` by `f`. -/
+def remapAV (f : Nat → Nat) (e : Term) (k : Nat) : Term := Term.substAV (fun j => .bvar (f j)) e k
+
+theorem interp_remapAV (f : Nat → Nat) (e : Term) (k : Nat) (ρ : Nat → V) :
+    interp V ρ (remapAV f e k) = interp V (fun i => if i < k then ρ i else ρ (k + f (i - k))) e := by
+  rw [remapAV, interp_substAV]
+  congr 1
+  funext i
+  simp only [substE]
+  split
+  · rfl
+  · rw [interp_bvar]
+    simp only [shiftE, Nat.not_lt_zero, ite_false]
+    rw [Nat.add_comm]
+
+/-- The stored readings' variables seen in a recursor rule: the parameters below the motives and minors, everything above them below the recursor chain too. -/
+def storedToRule (nP nPre K : Nat) (j : Nat) : Nat :=
+  if j < nP then j + (nPre - nP) else j + (nPre - nP) + K
+
+/-- The hole layout's variables seen in a recursor rule below a recursive field's arguments: earlier fields among all fields, holes (never read) anywhere, parameters below the motives and minors, everything above below the recursor chain too. -/
+def holeToRule (nP nPre K k nF pos : Nat) (j : Nat) : Nat :=
+  if j < pos then nF - pos + j
+  else if j < pos + k then 0
+  else if j < pos + k + nP then nF + nPre - nP + (j - pos - k)
+  else nF + nPre + K + (j - pos - k - nP)
+
+/-- A recursive field's induction-hypothesis term in a recursor rule, below the prefix of length `nPre` and the `nF` fields: the λ over its re-indexed argument domains of its target's chain variable applied to the prefix, its re-indexed indices and the field applied to the arguments. -/
+def hypothesisTerm (nP nPre K nF : Nat) (rf : RecursiveField) : Term :=
+  mkLamsAV (rf.args.mapIdx fun m A => remapAV (holeToRule nP nPre K K nF rf.pos) A m)
+    (Term.mkAppN (.bvar (rf.args.length + nF + nPre + (K - 1 - rf.target)))
+      (prefVarsAV nPre (nF + rf.args.length) ++
+        rf.indices.map (fun E => remapAV (holeToRule nP nPre K K nF rf.pos) E rf.args.length) ++
+        [Term.mkAppN (.bvar (rf.args.length + nF - 1 - rf.pos)) (prefVarsAV rf.args.length 0)]))
+
+/-- **The recursor tower of a block reading**: the constructor fields and result indices re-indexed below the shared prefix, the constructor application, and the induction hypotheses of the recursive fields read off the hole fields. The prefix, recursor types and minors' positions come from the generated package. -/
+noncomputable def BlockReading.recursorTower (r : BlockReading) (pre : (Name → Nat) → List Term)
+    (minor : Nat → Nat → Nat) (level : (Name → Nat) → Nat) (suffix : Nat → (Name → Nat) → List Term)
+    (conclusion : Nat → (Name → Nat) → Term)
+    (minorBound : ∀ c, c < r.names.length → ∀ j, j < (r.ctors c).length → ∀ ψ,
+      r.nP + r.names.length + minor c j < (pre ψ).length) :
+    BlockRecursorTower r pre minor where
+  level := level
+  suffix := suffix
+  conclusion := conclusion
+  fields c j ψ := (r.fields c j ψ).mapIdx fun i D =>
+    remapAV (storedToRule r.nP (pre ψ).length r.names.length) D i
+  indices c j ψ := (r.results c j ψ).map fun E =>
+    remapAV (storedToRule r.nP (pre ψ).length r.names.length) E (r.fields c j ψ).length
+  constructor c j ψ := Term.mkAppN (r.constructorLeaf (V := V) c j ψ)
+    ((prefVarsAV (pre ψ).length (r.fields c j ψ).length).take r.nP ++ prefVarsAV (r.fields c j ψ).length 0)
+  recursive c j ψ := r.recursiveOf ψ c j
+  recursiveFields c _ j _ ψ := r.recursiveOf_spec ψ c j
+  hypotheses c j ψ := (r.recursiveOf ψ c j).map
+    (hypothesisTerm r.nP (pre ψ).length r.names.length (r.fields c j ψ).length)
+  minorBound := minorBound
+  fieldsLength c j ψ := by simp
+  hypothesesLength c j ψ := by simp
+
+/-! ## The rule spines, indices and constructor -/
+
+theorem spineFit_append_iff {A B : List Term} {σ : Nat → V} {xs ys : List V} (hx : xs.length = A.length) :
+    SpineFit σ (A ++ B) (xs ++ ys) ↔ SpineFit σ A xs ∧ SpineFit (consList xs σ) B ys := by
+  constructor
+  · intro h
+    obtain ⟨as₁, as₂, he, h₁, h₂⟩ := spineFit_append_inv h
+    obtain ⟨rfl, rfl⟩ := List.append_inj he.symm (hx.trans h₁.length_eq.symm).symm
+    exact ⟨h₁, h₂⟩
+  · exact fun ⟨h₁, h₂⟩ => h₁.append h₂
+
+/-- A telescope lifted over `hs` below its own binders fits as the telescope at the frame without `hs`. -/
+theorem spineFit_liftTele (hs : List V) (ρ : Nat → V) :
+    ∀ (Ds : List Term) (ys xs : List V),
+      SpineFit (consList ys (consList hs ρ)) (Ds.mapIdx fun l D => D.liftN hs.length (ys.length + l)) xs ↔
+        SpineFit (consList ys ρ) Ds xs
+  | [], _, [] => Iff.rfl
+  | [], _, _ :: _ => Iff.rfl
+  | _ :: _, _, [] => by simp [List.mapIdx_cons, SpineFit]
+  | D :: Ds, ys, x :: xs => by
+    simp only [List.mapIdx_cons, SpineFit, Nat.add_zero]
+    rw [interp_liftN_consList2]
+    have ih := spineFit_liftTele hs ρ Ds (ys ++ [x]) xs
+    simp only [List.length_append, List.length_singleton, consList_append, consList_cons,
+      consList_nil] at ih
+    refine and_congr Iff.rfl ?_
+    rw [← ih]
+    simp only [Nat.add_assoc, Nat.add_comm 1]
+
+/-- The frame a re-indexed reading is read at, below `ys`, is the frame `σS` when the re-indexing lands on `σS`'s values. -/
+theorem remapFrame_eq {f : Nat → Nat} {σR σS : Nat → V} (hrel : ∀ m, σR (f m) = σS m) (ys : List V) :
+    (fun i => if i < ys.length then consList ys σR i else consList ys σR (ys.length + f (i - ys.length)))
+      = consList ys σS := by
+  funext i
+  split
+  · rename_i hi
+    rw [consList_getD_of_lt _ _ _ hi, consList_getD_of_lt _ _ _ hi]
+  · rename_i hi
+    rw [Nat.add_comm, consList_apply_add, hrel]
+    obtain ⟨m, rfl⟩ : ∃ m, i = m + ys.length := ⟨i - ys.length, by omega⟩
+    rw [consList_apply_add, Nat.add_sub_cancel]
+
+/-- A re-indexed telescope fits as the original one at the frame its re-indexing lands on. -/
+theorem spineFit_remapTele {f : Nat → Nat} {σR σS : Nat → V} (hrel : ∀ m, σR (f m) = σS m) :
+    ∀ (Ds : List Term) (ys fs : List V),
+      SpineFit (consList ys σR) (Ds.mapIdx fun l D => remapAV f D (ys.length + l)) fs ↔
+        SpineFit (consList ys σS) Ds fs
+  | [], _, [] => Iff.rfl
+  | [], _, _ :: _ => Iff.rfl
+  | _ :: _, _, [] => by simp [List.mapIdx_cons, SpineFit]
+  | D :: Ds, ys, x :: xs => by
+    simp only [List.mapIdx_cons, SpineFit, Nat.add_zero]
+    rw [interp_remapAV, remapFrame_eq hrel]
+    have ih := spineFit_remapTele hrel Ds (ys ++ [x]) xs
+    simp only [List.length_append, List.length_singleton, consList_append, consList_cons,
+      consList_nil] at ih
+    refine and_congr Iff.rfl ?_
+    rw [← ih]
+    simp only [Nat.add_assoc, Nat.add_comm 1]
+
+/-- The rule frame reads the stored parameters below the motives and minors, and the base above the recursor chain. -/
+theorem storedToRule_frame {K nP : Nat} {xs : List V} {hs : List V} {ρ : Nat → V}
+    (hhs : hs.length = K) (hnP : nP ≤ xs.length) :
+    ∀ m, consList xs (consList hs ρ) (storedToRule nP xs.length K m) = consList (xs.take nP) ρ m := by
+  intro m
+  unfold storedToRule
+  split
+  · rename_i hm
+    have hl : (xs.take nP).length = nP := by simp; omega
+    rw [consList_getD_of_lt _ _ _ (by omega), consList_getD_of_lt _ _ _ (by omega), hl,
+      List.getD_eq_getElem?_getD, List.getD_eq_getElem?_getD, List.getElem?_take, ite_eq_left (by omega)]
+    congr 2
+    omega
+  · rename_i hm
+    obtain ⟨n, rfl⟩ : ∃ n, m = n + nP := ⟨m - nP, by omega⟩
+    have hl : (xs.take nP).length = nP := by simp; omega
+    rw [show n + nP + (xs.length - nP) + K = (n + hs.length) + xs.length by omega, consList_apply_add,
+      consList_apply_add]
+    conv_rhs => rw [show n + nP = n + (xs.take nP).length by rw [hl]]
+    rw [consList_apply_add]
+
+section Tower
+
+variable {r : BlockReading} {pre : (Name → Nat) → List Term} {minor : Nat → Nat → Nat}
+  {level : (Name → Nat) → Nat} {suffix : Nat → (Name → Nat) → List Term}
+  {conclusion : Nat → (Name → Nat) → Term}
+  {minorBound : ∀ c, c < r.names.length → ∀ j, j < (r.ctors c).length → ∀ ψ,
+    r.nP + r.names.length + minor c j < (pre ψ).length}
+
+omit [SetTheory V] in
+theorem chainFrame_eq (K : Nat) (a ρ : Nat → V) : chainFrame K a ρ = consList ((List.range K).map a) ρ := rfl
+
+/-- **The rule spines**: the lifted prefix and re-indexed fields fit exactly the shared prefix and the stored constructor fields at its parameters. -/
+theorem recursorTower_ruleSpines (ψ : Name → Nat) (ρ : Nat → V) (a : Nat → V) {c : Nat}
+    (hc : c < r.names.length) {j : Nat} (hj : j < (r.ctors c).length) (xs fs : List V)
+    (hxl : xs.length = (pre ψ).length) :
+    SpineFit (chainFrame r.names.length a ρ)
+        ((r.recursorTower (V := V) pre minor level suffix conclusion minorBound).rulePrefix ψ ++
+          (r.recursorTower (V := V) pre minor level suffix conclusion minorBound).fields c j ψ) (xs ++ fs) ↔
+      SpineFit ρ (pre ψ) xs ∧ SpineFit (consList (xs.take r.nP) ρ) (r.fields c j ψ) fs := by
+  have hnP : r.nP ≤ xs.length := by have := minorBound c hc j hj ψ; omega
+  have hlen : ((List.range r.names.length).map a).length = r.names.length := by simp
+  rw [spineFit_append_iff (by rw [BlockRecursorTower.rulePrefix_length]; exact hxl)]
+  refine and_congr ?_ ?_
+  · have h := spineFit_liftTele ((List.range r.names.length).map a) ρ (pre ψ) [] xs
+    simp only [List.length_nil, Nat.zero_add, consList_nil, hlen] at h
+    rw [chainFrame_eq]
+    exact h
+  · have h := spineFit_remapTele (storedToRule_frame (ρ := ρ) (xs := xs) hlen hnP) (r.fields c j ψ) [] fs
+    simp only [List.length_nil, Nat.zero_add, consList_nil] at h
+    rw [chainFrame_eq]
+    show SpineFit _ ((r.fields c j ψ).mapIdx fun i D =>
+      remapAV (storedToRule r.nP (pre ψ).length r.names.length) D i) fs ↔ _
+    rw [← hxl]
+    exact h
+
+/-- **The result indices**: the re-indexed result indices read the constructor's stored result indices. -/
+theorem recursorTower_indicesRead (ψ : Name → Nat) (ρ : Nat → V) (a : Nat → V) {c : Nat}
+    (hc : c < r.names.length) {j : Nat} (hj : j < (r.ctors c).length) (xs fs : List V)
+    (hp : SpineFit ρ (pre ψ) xs) (hf : SpineFit (consList (xs.take r.nP) ρ) (r.fields c j ψ) fs) :
+    ((r.recursorTower (V := V) pre minor level suffix conclusion minorBound).indices c j ψ).map
+        (interp V (consList (xs ++ fs) (chainFrame r.names.length a ρ)))
+      = (r.results c j ψ).map (interp V (consList fs (consList (xs.take r.nP) ρ))) := by
+  have hxl := hp.length_eq
+  have hnP : r.nP ≤ xs.length := by have := minorBound c hc j hj ψ; omega
+  have hlen : ((List.range r.names.length).map a).length = r.names.length := by simp
+  have hrel := storedToRule_frame (ρ := ρ) (xs := xs) hlen hnP
+  show ((r.results c j ψ).map fun E =>
+      remapAV (storedToRule r.nP (pre ψ).length r.names.length) E (r.fields c j ψ).length).map _ = _
+  rw [List.map_map]
+  refine List.map_congr_left fun E _ => ?_
+  simp only [Function.comp]
+  rw [interp_remapAV, chainFrame_eq, consList_append, ← hxl, ← hf.length_eq, remapFrame_eq hrel fs]
+
+/-- **The constructor application**: the constructor's leaf applied to the prefix's parameters and the fields reads as the block's injection. -/
+theorem recursorTower_constructorRead (shape : r.Shape) {acval : Name → (Name → Nat) → ConLeche.Term.Term}
+    {cval : Name → (Name → Nat) → V} (agrees : ∀ n φ ρ, cval n φ = interp V ρ (acval n φ))
+    (constructorLeaves : ∀ c, c < r.names.length → ∀ (j : Nat) (cA : ConstantVal × Nat),
+      (r.ctors c)[j]? = some cA → ∀ ψ : Name → Nat, acval cA.1.name ψ = r.constructorLeaf (V := V) c j ψ)
+    (model : BlockModelAtValuation cval r.names (r.data (V := V)))
+    (preParams : ∀ ψ, (pre ψ).take r.nP = r.params ψ)
+    (ψ : Name → Nat) (ρ : Nat → V) (a : Nat → V) {c : Nat}
+    (hc : c < r.names.length) {j : Nat} (hj : j < (r.ctors c).length) (xs fs : List V)
+    (hp : SpineFit ρ (pre ψ) xs) (hf : SpineFit (consList (xs.take r.nP) ρ) (r.fields c j ψ) fs) :
+    interp V (consList (xs ++ fs) (chainFrame r.names.length a ρ))
+        ((r.recursorTower (V := V) pre minor level suffix conclusion minorBound).constructor c j ψ)
+      = (r.data (V := V)).inj ψ c j fs := by
+  have hxl := hp.length_eq
+  have hnP : r.nP ≤ xs.length := by have := minorBound c hc j hj ψ; omega
+  obtain ⟨cA, hcA⟩ : ∃ cA, (r.ctors c)[j]? = some cA := ⟨_, List.getElem?_eq_getElem hj⟩
+  have hfl := hf.length_eq
+  show interp V _ (Term.mkAppN (r.constructorLeaf (V := V) c j ψ)
+    ((prefVarsAV (pre ψ).length (r.fields c j ψ).length).take r.nP ++ prefVarsAV (r.fields c j ψ).length 0)) = _
+  rw [interp_mkAppN, foldl_app_map, List.map_append, List.map_take]
+  have hpre : (prefVarsAV (pre ψ).length (r.fields c j ψ).length).map
+      (interp V (consList (xs ++ fs) (chainFrame r.names.length a ρ))) = xs := by
+    rw [← hfl]; exact interp_prefVarsAV hxl
+  have hfs : (prefVarsAV (r.fields c j ψ).length 0).map
+      (interp V (consList (xs ++ fs) (chainFrame r.names.length a ρ))) = fs := by
+    have := interp_prefVarsAV (V := V) (xs := fs) (bs := []) (ρ := consList xs (chainFrame r.names.length a ρ))
+      hfl
+    simpa [consList_append] using this
+  have hleaf : interp V (consList (xs ++ fs) (chainFrame r.names.length a ρ)) (r.constructorLeaf (V := V) c j ψ)
+      = cval cA.1.name ψ := by
+    rw [agrees cA.1.name ψ (consList (xs ++ fs) (chainFrame r.names.length a ρ)),
+      constructorLeaves c hc j cA hcA ψ]
+  rw [hpre, hfs, hleaf]
+  · have hparams : SpineFit ρ ((r.data (V := V)).params ψ) (xs.take r.nP) := by
+      rw [BlockReading.data_params shape, ← preParams ψ]
+      have hsplit := (spineFit_append_iff (σ := ρ) (A := (pre ψ).take r.nP) (B := (pre ψ).drop r.nP)
+        (xs := xs.take r.nP) (ys := xs.drop r.nP) (by simp; omega)).mp
+        (by rw [List.take_append_drop, List.take_append_drop]; exact hp)
+      exact hsplit.1
+    have hfields : SpineFit (consList (xs.take r.nP) ρ) (((r.data (V := V)).Fss c ψ).getD j []) fs := by
+      rw [BlockReading.data_Fss shape hj]; exact hf
+    exact model.ctor c hc j cA hcA ψ ρ (xs.take r.nP) fs hparams hfields
+end Tower
+
 end Kernel.Proof.ModelConstruction
