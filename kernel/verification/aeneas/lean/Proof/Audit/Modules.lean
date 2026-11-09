@@ -1372,6 +1372,7 @@ import Proof.Reader.Tables
 import Proof.Reader.TermReachability
 import Proof.Reader.Utf8
 import Proof.Spec.BlockModelConstruction
+import Proof.Spec.CheckedPrefix
 import Proof.Spec.CleanDerivation
 import Proof.Spec.CleanModel
 import Proof.Spec.CleanModelInterface
