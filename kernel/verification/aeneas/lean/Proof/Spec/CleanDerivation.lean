@@ -578,15 +578,34 @@ inductive ScopedDerives (W : World) (Rd : Reading V) (allowed : Name → Prop) :
       ScopedDerives W Rd allowed Δ (.infer .io σ f T) → ScopedDerives W Rd allowed Δ (.whnf T P) → IsPi P → PiAvoids W P →
       ScopedDerives W Rd allowed Δ (.inst P .unused τ) → Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.infer .io σ e τ)) →
       ScopedDerives W Rd allowed Δ (.infer .io σ e τ)
-  | appFullUses {Δ σ e f a T P D ta A τ} : W.node e = some (.App f a) →
-      ScopedDerives W Rd allowed Δ (.infer .full σ f T) → ScopedDerives W Rd allowed Δ (.whnf T P) → IsPi P →
-      ScopedDerives W Rd allowed Δ (.dom P D) → ScopedDerives W Rd allowed Δ (.infer .full σ a ta) → ScopedDerives W Rd allowed Δ (.conv D ta) → PiUses W P →
-      ScopedDerives W Rd allowed Δ (.eval σ a A) → ScopedDerives W Rd allowed Δ (.inst P A τ) → Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.infer .full σ e τ)) →
+  | appFullUses {Δ σ e f a T P D ta dir A τ} :
+      W.node e = some (.App f a) →
+      ScopedDerives W Rd allowed Δ (.infer .full σ f T) →
+      ScopedDerives W Rd allowed Δ (.whnf T P) →
+      IsPi P →
+      ScopedDerives W Rd allowed Δ (.dom P D) →
+      ScopedDerives W Rd allowed Δ (.infer .full σ a ta) →
+      (dir = true → ScopedDerives W Rd allowed Δ (.conv D ta)) →
+      (dir = false → ScopedDerives W Rd allowed Δ (.conv ta D)) →
+      PiUses W P →
+      ScopedDerives W Rd allowed Δ (.eval σ a A) →
+      ScopedDerives W Rd allowed Δ (.inst P A τ) →
+      Supported Rd allowed (.frame Δ) →
+      Supported Rd allowed (.form (.infer .full σ e τ)) →
       ScopedDerives W Rd allowed Δ (.infer .full σ e τ)
-  | appFullAvoids {Δ σ e f a T P D ta τ} : W.node e = some (.App f a) →
-      ScopedDerives W Rd allowed Δ (.infer .full σ f T) → ScopedDerives W Rd allowed Δ (.whnf T P) → IsPi P →
-      ScopedDerives W Rd allowed Δ (.dom P D) → ScopedDerives W Rd allowed Δ (.infer .full σ a ta) → ScopedDerives W Rd allowed Δ (.conv D ta) → PiAvoids W P →
-      ScopedDerives W Rd allowed Δ (.inst P .unused τ) → Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.infer .full σ e τ)) →
+  | appFullAvoids {Δ σ e f a T P D ta dir τ} :
+      W.node e = some (.App f a) →
+      ScopedDerives W Rd allowed Δ (.infer .full σ f T) →
+      ScopedDerives W Rd allowed Δ (.whnf T P) →
+      IsPi P →
+      ScopedDerives W Rd allowed Δ (.dom P D) →
+      ScopedDerives W Rd allowed Δ (.infer .full σ a ta) →
+      (dir = true → ScopedDerives W Rd allowed Δ (.conv D ta)) →
+      (dir = false → ScopedDerives W Rd allowed Δ (.conv ta D)) →
+      PiAvoids W P →
+      ScopedDerives W Rd allowed Δ (.inst P .unused τ) →
+      Supported Rd allowed (.frame Δ) →
+      Supported Rd allowed (.form (.infer .full σ e τ)) →
       ScopedDerives W Rd allowed Δ (.infer .full σ e τ)
   | lamIO {Δ σ σ' e dom body d} : W.node e = some (.Lam dom body) →
       ScopedDerives W Rd allowed Δ (.eval σ dom d) → Agree W e σ σ' →
@@ -607,11 +626,18 @@ inductive ScopedDerives (W : World) (Rd : Reading V) (allowed : Name → Prop) :
   | letIO {Δ σ e t v b x τ} : W.node e = some (.Let t v b) → ScopedDerives W Rd allowed Δ (.eval σ v x) →
       ScopedDerives W Rd allowed Δ (.infer .io (σ.push x) b τ) → Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.infer .io σ e τ)) →
       ScopedDerives W Rd allowed Δ (.infer .io σ e τ)
-  | letFull {Δ σ e t v b tt u vt tv x τ} : W.node e = some (.Let t v b) →
-      ScopedDerives W Rd allowed Δ (.infer .full σ t tt) → ScopedDerives W Rd allowed Δ (.whnf tt (.sort u)) →
-      ScopedDerives W Rd allowed Δ (.infer .full σ v vt) → ScopedDerives W Rd allowed Δ (.eval σ t tv) → ScopedDerives W Rd allowed Δ (.conv tv vt) →
-      ScopedDerives W Rd allowed Δ (.eval σ v x) → ScopedDerives W Rd allowed Δ (.infer .full (σ.push x) b τ) →
-      Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.infer .full σ e τ)) →
+  | letFull {Δ σ e t v b tt u vt tv dir x τ} :
+      W.node e = some (.Let t v b) →
+      ScopedDerives W Rd allowed Δ (.infer .full σ t tt) →
+      ScopedDerives W Rd allowed Δ (.whnf tt (.sort u)) →
+      ScopedDerives W Rd allowed Δ (.infer .full σ v vt) →
+      ScopedDerives W Rd allowed Δ (.eval σ t tv) →
+      (dir = true → ScopedDerives W Rd allowed Δ (.conv tv vt)) →
+      (dir = false → ScopedDerives W Rd allowed Δ (.conv vt tv)) →
+      ScopedDerives W Rd allowed Δ (.eval σ v x) →
+      ScopedDerives W Rd allowed Δ (.infer .full (σ.push x) b τ) →
+      Supported Rd allowed (.frame Δ) →
+      Supported Rd allowed (.form (.infer .full σ e τ)) →
       ScopedDerives W Rd allowed Δ (.infer .full σ e τ)
   | inferProj {Δ g σ e n i s st sv τ} : W.node e = some (.Proj n i s) →
       ScopedDerives W Rd allowed Δ (.infer g σ s st) → ScopedDerives W Rd allowed Δ (.eval σ s sv) →
@@ -652,16 +678,29 @@ inductive ScopedDerives (W : World) (Rd : Reading V) (allowed : Name → Prop) :
   | vNeutral {Δ g h es T τ} : ScopedDerives W Rd allowed Δ (.headTy g h T) →
       ScopedDerives W Rd allowed Δ (.spine g (.neutral h []) T es τ) → Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.vtype g (.neutral h es) τ)) →
       ScopedDerives W Rd allowed Δ (.vtype g (.neutral h es) τ)
+  | vtypeVariant {Δ g c c' τ} :
+      TagVariant W.ClassFits c c' →
+      ScopedDerives W Rd allowed Δ (.vtype g c' τ) →
+      Supported Rd allowed (.frame Δ) →
+      Supported Rd allowed (.form (.vtype g c τ)) →
+      ScopedDerives W Rd allowed Δ (.vtype g c τ)
   | spineNil {Δ g c T} : Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.spine g c T [] T)) →
       ScopedDerives W Rd allowed Δ (.spine g c T [] T)
   | spineAppIO {Δ c T P a T' es τ} : ScopedDerives W Rd allowed Δ (.whnf T P) → IsPi P →
       ScopedDerives W Rd allowed Δ (.inst P a T') → ScopedDerives W Rd allowed Δ (.spine .io (c.snoc (.app a)) T' es τ) →
       Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.spine .io c T (.app a :: es) τ)) →
       ScopedDerives W Rd allowed Δ (.spine .io c T (.app a :: es) τ)
-  | spineAppFull {Δ c T P D a ta T' es τ} : ScopedDerives W Rd allowed Δ (.whnf T P) → IsPi P →
-      ScopedDerives W Rd allowed Δ (.dom P D) → ScopedDerives W Rd allowed Δ (.vtype .full a ta) → ScopedDerives W Rd allowed Δ (.conv D ta) →
-      ScopedDerives W Rd allowed Δ (.inst P a T') → ScopedDerives W Rd allowed Δ (.spine .full (c.snoc (.app a)) T' es τ) →
-      Supported Rd allowed (.frame Δ) → Supported Rd allowed (.form (.spine .full c T (.app a :: es) τ)) →
+  | spineAppFull {Δ c T P D a ta dir T' es τ} :
+      ScopedDerives W Rd allowed Δ (.whnf T P) →
+      IsPi P →
+      ScopedDerives W Rd allowed Δ (.dom P D) →
+      ScopedDerives W Rd allowed Δ (.vtype .full a ta) →
+      (dir = true → ScopedDerives W Rd allowed Δ (.conv D ta)) →
+      (dir = false → ScopedDerives W Rd allowed Δ (.conv ta D)) →
+      ScopedDerives W Rd allowed Δ (.inst P a T') →
+      ScopedDerives W Rd allowed Δ (.spine .full (c.snoc (.app a)) T' es τ) →
+      Supported Rd allowed (.frame Δ) →
+      Supported Rd allowed (.form (.spine .full c T (.app a :: es) τ)) →
       ScopedDerives W Rd allowed Δ (.spine .full c T (.app a :: es) τ)
   | spineProj {Δ g c T n i T' es τ} : ScopedDerives W Rd allowed Δ (.projType g c T n i T') →
       ScopedDerives W Rd allowed Δ (.spine g (c.snoc (.proj n i)) T' es τ) →
@@ -871,6 +910,7 @@ theorem ScopedDerives.forget {W : World} {R : Reading V} {allowed Δ J}
   case vPiFull => apply Derives.vPiFull <;> assumption
   case vLamTypeFull => apply Derives.vLamTypeFull <;> assumption
   case vNeutral => apply Derives.vNeutral <;> assumption
+  case vtypeVariant => apply Derives.vtypeVariant <;> assumption
   case spineNil => apply Derives.spineNil
   case spineAppIO => apply Derives.spineAppIO <;> assumption
   case spineAppFull => apply Derives.spineAppFull <;> assumption
@@ -1037,6 +1077,7 @@ theorem ScopedDerives.mono {W : World} {R : Reading V} {a b : Name → Prop} {Δ
   case vPiFull => apply ScopedDerives.vPiFull <;> first | assumption | exact Supported.mono ‹_› hab
   case vLamTypeFull => apply ScopedDerives.vLamTypeFull <;> first | assumption | exact Supported.mono ‹_› hab
   case vNeutral => apply ScopedDerives.vNeutral <;> first | assumption | exact Supported.mono ‹_› hab
+  case vtypeVariant => apply ScopedDerives.vtypeVariant <;> first | assumption | exact Supported.mono ‹_› hab
   case spineNil => apply ScopedDerives.spineNil <;> exact Supported.mono ‹_› hab
   case spineAppIO => apply ScopedDerives.spineAppIO <;> first | assumption | exact Supported.mono ‹_› hab
   case spineAppFull => apply ScopedDerives.spineAppFull <;> first | assumption | exact Supported.mono ‹_› hab

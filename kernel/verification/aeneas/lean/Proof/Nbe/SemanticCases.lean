@@ -7,6 +7,8 @@ open ConLeche ConLeche.SetModel ConLeche.SetTheory
 
 namespace Kernel.Proof.Nbe
 
+variable {history : Spec.DeclHistory}
+
 /-! # Acceptance cases of the semantic theorems
 
 The rigid-head case of `VTypeSound`, at both grades, and the ordinary-Π
@@ -36,7 +38,7 @@ satisfaction, a directly witnessed selected view is one, and the selected
 views of the ready type are graded, so it satisfies the membership and
 infer-only clauses, at either grade. -/
 theorem vtypeSound_rigid {W : World} {R : Reading V} (hGV : ReadyViewsGraded W R) {g : Grade}
-    {Δ θ k ty τ x κ w T} (hSW : SemWorld W R) (hFS : FrameSat W R Δ θ) (hΔc : FrameComplete W Δ)
+    {Δ θ k ty τ x κ w T} (hSW : SemWorld history W R) (hFS : FrameSat W R Δ θ) (hΔc : FrameComplete W Δ)
     (hc : CVal.Complete W (.neutral (.rigid k ty) []))
     (hleaf : LeafSat W R Δ θ (.neutral (.rigid k ty) []))
     (ht : VTypeD W Δ g (.neutral (.rigid k ty) []) τ)
@@ -56,7 +58,7 @@ theorem vtypeSound_rigid {W : World} {R : Reading V} (hGV : ReadyViewsGraded W R
 graded-views lemma. -/
 theorem vtypeSound_rigid_case (W : World) (R : Reading V) (hGV : ReadyViewsGraded W R)
     (g : Grade) :
-    ∀ Δ θ k ty τ x κ w T, SemWorld W R → FrameSat W R Δ θ → FrameComplete W Δ →
+    ∀ Δ θ k ty τ x κ w T, SemWorld history W R → FrameSat W R Δ θ → FrameComplete W Δ →
       CVal.Complete W (.neutral (.rigid k ty) []) →
       LeafSat W R Δ θ (.neutral (.rigid k ty) []) → VTypeD W Δ g (.neutral (.rigid k ty) []) τ →
       ValDenotes W R Δ θ (.neutral (.rigid k ty) []) x →

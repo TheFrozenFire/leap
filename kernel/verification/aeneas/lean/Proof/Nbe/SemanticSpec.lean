@@ -1,4 +1,6 @@
 import Proof.Nbe.SemanticReady
+import Proof.Spec.History
+import Proof.Spec.Read
 import Proof.Nbe.Use
 import ConLeche.Denotes
 
@@ -57,7 +59,7 @@ def Reading.TypeTele (R : Reading V) (φ : Assign) (ty : Std.U32) (args : List V
 /-- The semantic laws of the declarations of `W` under reading `R`, in the form
 the evaluation, reduction and typing rules use them, each with the premises the
 kernel's checks establish before the rule fires: the reading is the world's;
-declared constants belong to their types; definitions denote their values;
+declared constants clean in the declaration history belong to their types; definitions denote their values;
 authorized native operations compute their BigUint results at every universe
 arguments of matching arity; recursors and quotient eliminators compute on
 redexes meeting their firing premises; constructor projections select fields;
@@ -69,9 +71,10 @@ quotient eliminators fire by membership of the major premise in the family, and
 the fields and representative they use fit their telescopes.
 The soundness package derives them from the installer invariant and the
 con-leche model of the environment image. -/
-structure SemWorld (W : World) (R : Reading V) : Prop where
+structure SemWorld (history : Spec.DeclHistory) (W : World) (R : Reading V) : Prop where
   reads : ReadingMatches W R
-  constTyped : ∀ n d (us : List Lvl) φ C T, W.decl n = some d → d.params.length = us.length →
+  constTyped : ∀ n d (us : List Lvl) φ C T, W.decl n = some d →
+    (∃ nm, Spec.CNameReads R.env n nm ∧ Spec.Clean history nm) → d.params.length = us.length →
     R.ConstDen n us φ C → TermDen R (substOf d.params us φ) (fun _ => pt) (fun _ => pt) d.ty T →
     C ∈ˢ T
   delta : ∀ n d value hints (us : List Lvl) φ C x, W.decl n = some d →
@@ -196,7 +199,7 @@ def SubjectNeutral (W : World) (Δ : Ctx) (σ : CEnv) (e : Std.U32) : Prop :=
 usable type view, and the checked term has a denotation. Infer-only
 realization stays delayed: an unchecked lambda's type is a suspended inference. -/
 def RealizeFull (W : World) (R : Reading V) : Prop :=
-  ∀ Δ θ σ e τ ρ, SemWorld W R → FrameSat W R Δ θ → CapturesSat W R Δ θ .full σ e ρ →
+  ∀ {history : Spec.DeclHistory} Δ θ σ e τ ρ, SemWorld history W R → FrameSat W R Δ θ → CapturesSat W R Δ θ .full σ e ρ →
     InferD W Δ .full σ e τ →
     (∃ T, TypeRealizes W Δ R θ τ T ∧ T.Graded ∧ LeafSat W R Δ θ τ) ∧
       ∃ y, TermDen R (σ.subst θ.φ) (θ.free Δ) ρ e y
@@ -205,7 +208,7 @@ def RealizeFull (W : World) (R : Reading V) : Prop :=
 infer-only relation of the type view its inferred type realizes, with the
 membership clause when its subject is neutral. -/
 def InferSoundIO (W : World) (R : Reading V) : Prop :=
-  ∀ Δ θ σ e τ₀ ι τ ρ y T, SemWorld W R → FrameSat W R Δ θ → TypedCaptures W R Δ θ σ e ρ →
+  ∀ {history : Spec.DeclHistory} Δ θ σ e τ₀ ι τ ρ y T, SemWorld history W R → FrameSat W R Δ θ → TypedCaptures W R Δ θ σ e ρ →
     ReadyTerm W Δ σ e τ₀ ι → InferD W Δ .io σ e τ → TermDen R (σ.subst θ.φ) (θ.free Δ) ρ e y →
     TypeRealizes W Δ R θ τ T → IORelN (SubjectNeutral W Δ σ e) T y
 
@@ -216,7 +219,7 @@ variables the evaluation binds (the binders of the closures it applies and the
 definitions it unfolds), whose values have satisfied leaves and mention only
 rigid variables the term's cells mention. -/
 def EvalSound (W : World) (R : Reading V) : Prop :=
-  ∀ Δ θ σ e τ ι v ρ y, SemWorld W R → FrameSat W R Δ θ → TypedCaptures W R Δ θ σ e ρ →
+  ∀ {history : Spec.DeclHistory} Δ θ σ e τ ι v ρ y, SemWorld history W R → FrameSat W R Δ θ → TypedCaptures W R Δ θ σ e ρ →
     ReadyTerm W Δ σ e τ ι → TermDen R (σ.subst θ.φ) (θ.free Δ) ρ e y → EvalD W Δ σ e v →
     ValDenotes W R Δ θ v y ∧
       (∃ ε, ReadyInst W Δ (ε ++ ι) ∧ (∀ entry ∈ ε, LeafSat W R Δ θ entry.val) ∧
@@ -228,21 +231,21 @@ def EvalSound (W : World) (R : Reading V) : Prop :=
 /-- **The typed fundamental lemma**: a satisfied-ready value with satisfied
 leaves denotes, is in the typed relation at its descriptor, and is good. -/
 def ReadySound (W : World) (R : Reading V) : Prop :=
-  ∀ Δ θ v A, SemWorld W R → FrameSat W R Δ θ → ReadySat W R Δ θ v A → LeafSat W R Δ θ v →
+  ∀ {history : Spec.DeclHistory} Δ θ v A, SemWorld history W R → FrameSat W R Δ θ → ReadySat W R Δ θ v A → LeafSat W R Δ θ v →
     (∃ x, ValDenotes W R Δ θ v x) ∧ (∀ x, ValDenotes W R Δ θ v x → TypedRel W R Δ θ A v x) ∧
       Good W R Δ θ v
 
 /-- **Ready terms denote and are well-denoted**: con-leche's grading is a
 consequence of typed provenance. -/
 def ReadyWellDenoted (W : World) (R : Reading V) : Prop :=
-  ∀ Δ θ σ e τ ι ρ, SemWorld W R → FrameSat W R Δ θ → TypedCaptures W R Δ θ σ e ρ →
+  ∀ {history : Spec.DeclHistory} Δ θ σ e τ ι ρ, SemWorld history W R → FrameSat W R Δ θ → TypedCaptures W R Δ θ σ e ρ →
     ReadyTerm W Δ σ e τ ι → TermWD R (σ.subst θ.φ) (θ.free Δ) ρ e ∧
       ∃ y, TermDen R (σ.subst θ.φ) (θ.free Δ) ρ e y
 
 /-- **Weak head reduction**, con-leche's `RedSem`: at a valuation where a good
 subject is not the proof point, its reduct is good with the same denotation. -/
 def WhnfSound (W : World) (R : Reading V) : Prop :=
-  ∀ Δ θ a b x, SemWorld W R → FrameSat W R Δ θ → Good W R Δ θ a →
+  ∀ {history : Spec.DeclHistory} Δ θ a b x, SemWorld history W R → FrameSat W R Δ θ → Good W R Δ θ a →
     ValDenotes W R Δ θ a x → x ≠ pt → WhnfD W Δ a b →
     Good W R Δ θ b ∧ ValDenotes W R Δ θ b x
 
@@ -263,7 +266,7 @@ def PiCapturesSat (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) : CV
 premises of typed instantiation, on realizations, whatever satisfies the fibre's view hereditarily
 satisfies the instantiated type's view. -/
 def InstRefines (W : World) (R : Reading V) : Prop :=
-  ∀ Δ θ p a τ code D B x T, SemWorld W R → FrameSat W R Δ θ → LeafSat W R Δ θ p →
+  ∀ {history : Spec.DeclHistory} Δ θ p a τ code D B x T, SemWorld history W R → FrameSat W R Δ θ → LeafSat W R Δ θ p →
     LeafSat W R Δ θ a → TypeRealizes W Δ R θ p (.pi code D B) → ValDenotes W R Δ θ a x →
     x ∈ˢ D → PiCapturesSat W R Δ θ p → InstCompatible W Δ p a → InstD W Δ p a τ → TypeRealizes W Δ R θ τ T →
     ∀ y, IORel (B x) y → IORel T y
@@ -274,7 +277,7 @@ that is not a λ type. A λ type denotes through any of the realizations its
 body admits; a directly witnessed one denotes its selected view's meaning
 (`ViewDen.lamType_denotes`). -/
 def RealizesDenote (W : World) (R : Reading V) : Prop :=
-  ∀ Δ θ τ T y, SemWorld W R → FrameSat W R Δ θ → LeafSat W R Δ θ τ → ValGraded W R Δ θ τ →
+  ∀ {history : Spec.DeclHistory} Δ θ τ T y, SemWorld history W R → FrameSat W R Δ θ → LeafSat W R Δ θ τ → ValGraded W R Δ θ τ →
     ReadyTypeSat W R Δ θ τ → ¬ τ.IsLamType → TypeRealizes W Δ R θ τ T → ValDenotes W R Δ θ τ y →
     T.meaning = y
 
@@ -282,7 +285,7 @@ def RealizesDenote (W : World) (R : Reading V) : Prop :=
 satisfied leaves, realizes some type view. Full-grade result realization
 (`RealizeFull`) is its instance at inferred types. -/
 def ReadyRealizes (W : World) (R : Reading V) : Prop :=
-  ∀ Δ θ τ, SemWorld W R → FrameSat W R Δ θ → LeafSat W R Δ θ τ → ValGraded W R Δ θ τ →
+  ∀ {history : Spec.DeclHistory} Δ θ τ, SemWorld history W R → FrameSat W R Δ θ → LeafSat W R Δ θ τ → ValGraded W R Δ θ τ →
     ReadyTypeSat W R Δ θ τ → ∃ T, TypeRealizes W Δ R θ τ T
 
 /-- **Ready Π types have ready parts**: the domain of a Π type ready at a sort,
@@ -328,7 +331,7 @@ the frame
 satisfied, and the variable itself is a satisfied, graded capture with its
 domain as its type. -/
 def BinderSat (W : World) (R : Reading V) : Prop :=
-  ∀ Δ θ k d x, SemWorld W R → FrameSat W R Δ θ → LeafSat W R Δ θ d → d.Fresh k →
+  ∀ {history : Spec.DeclHistory} Δ θ k d x, SemWorld history W R → FrameSat W R Δ θ → LeafSat W R Δ θ d → d.Fresh k →
     (∀ i l, Δ.locals i = some l → l.ty.Fresh k) →
     (∀ D, TypeRealizes W Δ R θ d D → x ∈ˢ D.meaning) →
     FrameSat W R Δ (θ.bind k d x) ∧ LeafSat W R Δ (θ.bind k d x) (.rigidVar k d) ∧
@@ -337,18 +340,18 @@ def BinderSat (W : World) (R : Reading V) : Prop :=
 
 /-- **Universe levels**: a type of level `u` belongs to the universe at `u`. -/
 def LevelSound (W : World) (R : Reading V) : Prop :=
-  ∀ Δ θ T u S, SemWorld W R → FrameSat W R Δ θ → LeafSat W R Δ θ T → Derives W Δ (.level T u) →
+  ∀ {history : Spec.DeclHistory} Δ θ T u S, SemWorld history W R → FrameSat W R Δ θ → LeafSat W R Δ θ T → Derives W Δ (.level T u) →
     TypeRealizes W Δ R θ T S → S.Graded → S.meaning ∈ˢ univ (u θ.φ)
 
 /-- **The proposition test**: a type the kernel finds to be a proposition is one. -/
 def IsPropSound (W : World) (R : Reading V) : Prop :=
-  ∀ Δ θ T S, SemWorld W R → FrameSat W R Δ θ → LeafSat W R Δ θ T →
+  ∀ {history : Spec.DeclHistory} Δ θ T S, SemWorld history W R → FrameSat W R Δ θ → LeafSat W R Δ θ T →
     Derives W Δ (.isProp T true) → TypeRealizes W Δ R θ T S → S.Graded → S.meaning ∈ˢ univ 0
 
 /-- **Projection typing**, at grade `g`: the projection of a typed structure
 value realizes the projected field's type. -/
 def ProjTypeSound (W : World) (R : Reading V) (g : Grade) : Prop :=
-  ∀ Δ θ s st n i τ x Ts T, SemWorld W R → FrameSat W R Δ θ → LeafSat W R Δ θ s →
+  ∀ {history : Spec.DeclHistory} Δ θ s st n i τ x Ts T, SemWorld history W R → FrameSat W R Δ θ → LeafSat W R Δ θ s →
     LeafSat W R Δ θ st → ProjTypeD W Δ g s st n i τ →
     ValDenotes W R Δ θ s x → TypeRealizes W Δ R θ st Ts → IOMem Ts x →
     TypeRealizes W Δ R θ τ T → R.ProjAt n i → (g = .full → IOMem T (field (i + 1) x)) ∧
