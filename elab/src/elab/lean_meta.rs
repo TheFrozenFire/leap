@@ -31,6 +31,9 @@ use rustc_hash::FxHashMap;
 #[derive(Default, Clone, Copy)]
 pub struct HostFns {
     run_tactic: u32,
+    run_command: u32,
+    new_records: u32,
+    record_extensions: u32,
     mk_error: u32,
     options_empty: u32,
     phm_empty: u32,
@@ -38,6 +41,10 @@ pub struct HostFns {
     io_error_to_string: u32,
     exception_to_string: u32,
 }
+
+/// Persistent extensions whose entries do not bear on elaboration (documentation, source ranges, alias
+/// information), which a dependency's command may change.
+const IGNORED_EXTENSIONS: &[&str] = &["Lean.docStringExt", "Batteries.Tactic.Alias.aliasExt"];
 
 /// The interpreter's host: the elaborator it runs on behalf of.
 pub struct MetaHost<C: Core> {
@@ -72,6 +79,10 @@ pub struct MetaHost<C: Core> {
     /// Realizations in progress (`realizeConst`), each whether it is for a declaration before the one being
     /// elaborated.
     realizing: Vec<bool>,
+    /// Whether a command elaborator runs: `addDecl` adds the module's constants.
+    command: bool,
+    /// The extensions whose entries become records (`LeapMeta.recordExtensions`), on first use.
+    record_exts: Option<Vec<String>>,
 }
 
 impl<C: Core> MetaHost<C> {
@@ -236,6 +247,8 @@ impl<C: Core> Meta<C> {
             sync_instr: 0,
             core_state: None,
             realizing: Vec::new(),
+            command: false,
+            record_exts: None,
             parsing: parser::Parsing::default(),
             parsing_fns: parser::Fns::default(),
         };
@@ -284,7 +297,7 @@ impl<C: Core> Meta<C> {
             beq_mvar: fun(&mut rt, "Lean.instBEqMVarId"),
             hash_mvar: fun(&mut rt, "Lean.instHashableMVarId"),
         };
-        rt.host.fns = HostFns { run_tactic: fun(&mut rt, "Leap.runTactic"), mk_error: fun(&mut rt, "Leap.mkError"), options_empty: fun(&mut rt, "Lean.Options.empty"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), exception_to_string: fun(&mut rt, "Leap.exceptionToString") };
+        rt.host.fns = HostFns { run_tactic: fun(&mut rt, "Leap.runTactic"), run_command: fun(&mut rt, "Leap.runCommand"), new_records: fun(&mut rt, "Leap.newRecords"), record_extensions: fun(&mut rt, "Leap.recordExtensions"), mk_error: fun(&mut rt, "Leap.mkError"), options_empty: fun(&mut rt, "Lean.Options.empty"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), exception_to_string: fun(&mut rt, "Leap.exceptionToString") };
         // `IO.appPath` is the toolchain's `lean`, whose directory has the `cadical` that `bv_decide` runs; the
         // toolchain's `lib/lean` is on the search path.
         rt.io.app_path = path
@@ -453,6 +466,79 @@ impl<C: Core> Meta<C> {
             dec(r);
             dec(stx);
             out
+        }
+    }
+
+    /// Run the command elaborator `f` on `stx` (consumed): `Ok(Some(records))`, the records of what it added to
+    /// extensions (its constants are added as it adds them), or `Ok(None)` when it throws `unsupportedSyntax`.
+    fn run_command(&mut self, f: u32, stx: O) -> Result<Option<Vec<String>>, String> {
+        let rt = &mut self.rt;
+        let tr = |Trap(t)| format!("meta layer: {t}");
+        let arity = rt.arity(f).unwrap_or(4);
+        let cmd = unsafe { alloc_closure(f as usize, arity as u16, 0) };
+        let opts = rt.call(rt.host.fns.options_empty, &[]).map_err(tr)?;
+        let e = rt.host.elab();
+        let (module_n, ns) = (e.module, e.scope.ns);
+        let module = syntax::lean_name(&mut rt.host, module_n);
+        let ns = syntax::lean_name(&mut rt.host, ns);
+        let env0 = env::environment(rt, module_n).map_err(tr)?;
+        let scope = rt.host.next_scope;
+        rt.host.runs += 1;
+        let prefix = lean_rt::name::mk_name_num(lean_rt::name::mk_name_str(bx(0), "_leap_uniq"), rt.host.runs);
+        let opens = open_decls(&mut rt.host);
+        let args = [cmd as u64, stx as u64, env0 as u64, opts, module as u64, ns as u64, opens as u64, bx(scope) as u64, prefix as u64, bx(0) as u64];
+        // The engine's metavariable state as an empty first version, which the command's Lean code starts from and
+        // the engine returns to.
+        let m0 = state::initial(rt, &[]).map_err(tr)?;
+        dec(m0);
+        rt.host.command = true;
+        let r = rt.call(rt.host.fns.run_command, &args);
+        rt.host.command = false;
+        let r = r.map_err(|Trap(t)| format!("meta layer: {t} (in {})", rt.trap_frames()));
+        let first = rt.host.sync.versions[0].obj;
+        let back = state::sync(rt, first);
+        for v in rt.host.sync.versions.drain(..) {
+            dec(v.obj);
+        }
+        back.map_err(tr)?;
+        let r = r? as O;
+        unsafe {
+            // `EST.Out.ok (Except String (Environment × Nat))`.
+            let ex = ctor_get(r, 0);
+            if tag(ex) == 0 {
+                let msg = str_ref(ctor_get(ex, 0)).to_string();
+                dec(r);
+                return if msg.contains("unsupported syntax") { Ok(None) } else { Err(msg) };
+            }
+            let t = ctor_get(ex, 0);
+            let (env1, next) = (ctor_get(t, 0), ctor_get(t, 1));
+            rt.host.next_scope = unbx(next);
+            let changed = env::changed_extensions(rt, env0, env1).map_err(tr)?;
+            if rt.host.record_exts.is_none() {
+                let out = rt.call(rt.host.fns.record_extensions, &[bx(0) as u64]).map_err(tr)? as O;
+                let arr = ctor_get(out, 0);
+                let names = (0..array_size(arr)).map(|i| lean_rt::name::name_string(array_get(arr, i))).collect();
+                dec(out);
+                rt.host.record_exts = Some(names);
+            }
+            let known = rt.host.record_exts.as_ref().unwrap();
+            let (taken, rest): (Vec<_>, Vec<_>) = changed.into_iter().partition(|(n, _)| known.contains(n));
+            let rest: Vec<String> = rest.into_iter().map(|(n, _)| n).filter(|n| !IGNORED_EXTENSIONS.contains(&n.as_str())).collect();
+            if !rest.is_empty() {
+                dec(r);
+                return Err(format!("meta layer: a dependency's command changed extensions whose entries the engine does not take up: {}", rest.join(", ")));
+            }
+            let names = lean_rt::prims::array::mk_array(&taken.iter().map(|&(_, o)| {
+                inc(o);
+                o
+            }).collect::<Vec<_>>());
+            inc(env1);
+            let out = rt.call(rt.host.fns.new_records, &[env0 as u64, env1 as u64, names as u64, bx(0) as u64]).map_err(tr)? as O;
+            dec(r);
+            let arr = ctor_get(out, 0);
+            let recs = (0..array_size(arr)).map(|i| str_ref(array_get(arr, i)).to_string()).collect();
+            dec(out);
+            Ok(Some(recs))
         }
     }
 
@@ -711,10 +797,55 @@ impl<C: Core> Elab<C> {
                 return self.elab_command(&s);
             }
         }
-        if !es.is_empty() {
-            return err(format!("command elaborators of dependencies are not run yet: {kind}"));
+        // Lean's `elabCommandUsing`: an elaborator that throws `unsupportedSyntax` lets the next one run.
+        for &f in es {
+            let inp = mk_string("");
+            let l = parser::encode_stx(&mut meta.rt.host, inp, stx);
+            dec(inp);
+            match meta.run_command(f, l) {
+                Ok(Some(recs)) => {
+                    for r in recs {
+                        let v: serde_json::Value = serde_json::from_str(&r).map_err(|e| crate::meta::Ex::Error(format!("meta layer: a record {r}: {e}")))?;
+                        self.m.add_entry(&v);
+                        self.effects.entries.push(v);
+                    }
+                    return Ok(());
+                }
+                Ok(None) => continue,
+                Err(msg) => return err(msg),
+            }
         }
         err(format!("elaboration function for '{kind}' has not been implemented"))
+    }
+
+    /// Lean's `addDecl` from a dependency's command elaborator: the constant is the module's from now on, exported
+    /// to importers as `addDeclCore` exports it (`exporting` is the environment's `isExporting`, `force` the
+    /// call's `forceExpose`).
+    pub(super) fn add_lean_const(&mut self, d: super::decl::AuxDecl, exporting: bool, force: bool) -> R<()> {
+        let (ty, value) = (self.m.instantiate_mvars(d.ty), self.m.instantiate_mvars(d.value));
+        let (ty, value) = (self.m.st().strip_mdata(ty), self.m.st().strip_mdata(value));
+        let st = self.m.st_ref();
+        if [ty, value].iter().any(|&e| st.has_fvar(e) || st.has_mvar(e)) {
+            return err(format!("addDecl from Lean code: {} has free variables or metavariables", st.names.display(d.name)));
+        }
+        let thm = matches!(d.kind, super::decl::AuxKind::Thm);
+        let kind = match d.kind {
+            super::decl::AuxKind::Thm => crate::env::Kind::Thm { value },
+            super::decl::AuxKind::Def(hints) => crate::env::Kind::Def { value, hints },
+            super::decl::AuxKind::Opaque => crate::env::Kind::Opaque { value },
+        };
+        let private = self.m.st_ref().names.display(self.m.st_ref().names.root(d.name)) == "_private";
+        let export = match () {
+            _ if !self.module_file => crate::modules::Exported::AsIs,
+            _ if private => crate::modules::Exported::Absent,
+            _ if !force && (thm || !exporting) => crate::modules::Exported::Axiom,
+            _ => crate::modules::Exported::AsIs,
+        };
+        let c = crate::env::Const { name: d.name, lparams: d.lparams, ty, kind, unsafe_: false };
+        self.m.add_const(c.clone(), export);
+        self.register_name_prefixes(c.name)?;
+        self.effects.consts.push(c);
+        Ok(())
     }
 
     /// Lean's `expandMacro?` on `stx`: the expansion by the latest macro of its kind that does not reject it as

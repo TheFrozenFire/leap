@@ -222,7 +222,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `registerNamePrefixes` (in `addDecl`): the proper prefixes of a declared name, as a user name, are
     /// namespaces, unless its last component starts with `_`; only prefixes made of strings count.
-    fn register_name_prefixes(&mut self, name: Name) -> R<()> {
+    pub(super) fn register_name_prefixes(&mut self, name: Name) -> R<()> {
         let user = self.private_to_user(name);
         let internal = self.m.st_ref().names.last_str(user).is_none_or(|s| s.starts_with('_'));
         if internal {
