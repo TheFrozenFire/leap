@@ -9,7 +9,7 @@ theorem SourceBody.closed {target parameters term source sourceParameters repres
     (body : SourceBody target parameters term source sourceParameters representative)
     (targetNodes : target.SyntaxStored) (sourceNodes : source.SyntaxStored)
     (closed : TermClosed source representative) : TermClosed target term := by
-  obtain ⟨_, expression, targetRead, actual, sourceRead, agreement⟩ := body
+  obtain ⟨_, expression, targetRead, ⟨actual, sourceRead, agreement⟩, _⟩ := body
   have sourceBound := (sourceRead.closed_iff sourceNodes).mp closed
   have sameBound := agreement.bvarBound
   rw [instantiateLevelParams_bvarBound] at sameBound

@@ -115,7 +115,7 @@ theorem _root_.Kernel.Proof.Spec.ExprReads.universeAgreement {W names engine ter
 /-- A retained source-body certificate excludes term-level locals in its installed syntax. -/
 theorem CheckedBody.termScoped {W parameters term} (certificate : CheckedBody W parameters term)
     (nodes : W.SyntaxStored) : TermScoped W 0 term := by
-  obtain ⟨arity, expression, reading, source⟩ := certificate.reading
+  obtain ⟨arity, expression, reading, source, _⟩ := certificate.reading
   exact reading.termScoped nodes
 
 /-- Every installed declaration type is local-free, including signatures with renamed universe parameters. -/
@@ -140,7 +140,7 @@ theorem CheckedBody.universeSupport_of_parameters {W names engine parameters ter
     (parametersEq : certificate.sourceParameters = parameters)
     (matching : StructuralWorldMatches W names engine) (nodes : W.SyntaxStored) :
     UniverseTemplateSupport W parameters term := by
-  obtain ⟨arity, expression, targetRead, actual, sourceRead, agreement⟩ := certificate.reading
+  obtain ⟨arity, expression, targetRead, ⟨actual, sourceRead, agreement⟩, _⟩ := certificate.reading
   rw [parametersEq, ConLeche.Expr.instantiateLevelParams_self] at agreement
   obtain ⟨sourceNames, sourceEngine, sourceMatching⟩ := certificate.sourceMatching
   refine ⟨targetRead.termScoped nodes, ?_⟩
@@ -173,24 +173,33 @@ theorem undeclared_parameter_not_supported {parameters : List ConLeche.Name} {pa
     simp only [different, ↓reduceIte])
   simpa only [ConLeche.Level.eval, ↓reduceIte, Nat.zero_ne_one] using impossible
 
-/-- Type checks whose original formal parameters agree with the installed signature. Supplied parameter renaming needs an independent universe-hygiene certificate before this property can be issued. -/
-def DeclarationTypeSourcesAligned (W : World) : Prop :=
-  ∀ handle declaration, W.decl handle = some declaration →
-    ∃ certificate : CheckedBody W declaration.params declaration.ty,
-      certificate.sourceParameters = declaration.params
+/-- Source certificates carry either the same formal parameter names as their check or direct support of the supplied syntax in its own parameters. -/
+theorem CheckedBody.universeSupport {W names engine parameters term}
+    (certificate : CheckedBody W parameters term)
+    (matching : StructuralWorldMatches W names engine) (nodes : W.SyntaxStored) :
+    UniverseTemplateSupport W parameters term := by
+  obtain ⟨arity, expression, reading, source, hygiene⟩ := certificate.reading
+  rcases hygiene with same | supported
+  · exact certificate.universeSupport_of_parameters same.symm matching nodes
+  · exact ⟨reading.termScoped nodes, fun level leaf left right agree =>
+      ((reading.universeAgreement matching nodes left right).mpr (supported left right agree)) level leaf⟩
+
+/-- Checked declarations retain universe support for every installed type, including supplied signatures checked under positional parameter renaming. -/
+theorem WorldMatches.declarationTypeUniverseSupport {W names engine}
+    (matching : WorldMatches W names engine) {handle declaration}
+    (found : W.decl handle = some declaration) :
+    UniverseTemplateSupport W declaration.params declaration.ty := by
+  obtain ⟨certificate⟩ := matching.checkedDeclarations.types handle declaration found
+  exact certificate.universeSupport matching.toStructuralWorldMatches matching.syntaxStored
 
 /-- Matching declarations export universe support from their source type certificates, persistent definition checks and actual installed-rule checks. -/
 theorem WorldMatches.declarationUniverseSupport {W names engine}
-    (matching : WorldMatches W names engine) (sources : DeclarationTypeSourcesAligned W)
-    (rules : RecursorRulesTyped W) :
-    DeclarationUniverseSupport W where
-  types handle declaration found := by
-    obtain ⟨certificate, parameters⟩ := sources handle declaration found
-    exact certificate.universeSupport_of_parameters parameters matching.toStructuralWorldMatches matching.syntaxStored
+    (matching : WorldMatches W names engine) : DeclarationUniverseSupport W where
+  types handle declaration found := matching.declarationTypeUniverseSupport found
   definitions handle declaration value hints found kind safe := by
     exact matching.definitionUniverseSupport found kind safe
   rules handle declaration np ni nm minors rs k parent rule found kind member := by
     obtain ⟨certificate⟩ := matching.checkedDeclarations.rules handle declaration np ni nm minors rs k parent rule found kind member
-    exact rules.universeSupport found kind member (certificate.body.termScoped matching.syntaxStored)
+    exact certificate.body.universeSupport matching.toStructuralWorldMatches matching.syntaxStored
 
 end Kernel.Proof.Nbe

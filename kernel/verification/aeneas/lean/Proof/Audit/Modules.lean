@@ -139,6 +139,7 @@ import Proof.Inductive.Package
 import Proof.Inductive.PackageAssembly
 import Proof.Inductive.PackageCertificates
 import Proof.Inductive.ParameterLevels
+import Proof.Inductive.ParameterSupport
 import Proof.Inductive.ParameterTelescopeCount
 import Proof.Inductive.PiOpeningIntegration
 import Proof.Inductive.PiOpeningInterface
@@ -206,6 +207,8 @@ import Proof.Inductive.SuppliedRuleCertificates
 import Proof.Inductive.SuppliedRuleRefinement
 import Proof.Inductive.SuppliedSignatureMetadata
 import Proof.Inductive.SuppliedStructuralRefinement
+import Proof.Inductive.SuppliedUniverseGuard
+import Proof.Inductive.SuppliedUniverseSupport
 import Proof.Inductive.Syntax
 import Proof.Inductive.TelescopeArity
 import Proof.Inductive.TelescopeRefinement
