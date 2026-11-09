@@ -356,6 +356,7 @@ impl<C: Core> Elab<C> {
 
     /// Elaborate a declaration of the corpus.
     pub fn elab_declaration(&mut self, stx: &Syntax, vars: &[Var]) -> R<Elaborated> {
+        self.decl_short = Name::ANON;
         let d = stx.arg(1);
         let k = d.kind();
         let kind = if k == self.k.theorem {
@@ -399,6 +400,17 @@ impl<C: Core> Elab<C> {
                     self.scope.active.push(ns);
                 }
             }
+            // Lean's `mkDeclName`: the short name recursive calls use, qualified by the last namespace component
+            // for a `protected` declaration.
+            let last = self.m.st_ref().names.last_str(id).unwrap_or_default().to_string();
+            let short = self.m.n(&last);
+            self.decl_short = match self.m.st_ref().names.last_str(self.scope.ns).map(|s| s.to_string()) {
+                Some(ns) if stx.arg(0).has_atom("protected") => {
+                    let q = self.m.n(&ns);
+                    self.m.st().names.str(q, &last)
+                }
+                _ => short,
+            };
             let us = decl_id.arg(1);
             if us.nargs() > 0 {
                 for u in us.arg(1).args() {
@@ -563,10 +575,8 @@ impl<C: Core> Elab<C> {
         // local is an auxiliary declaration that tactics do not use as a hypothesis; this one exists only when
         // the body mentions the name.
         let fun_local = {
-            let user = self.private_to_user(self.decl_name);
-            let short = self.m.st_ref().names.last_str(user).map(|s| s.to_string()).unwrap_or_default();
-            let short = self.m.n(&short);
-            if self.mentions_ident(body_stx, short) {
+            let short = self.decl_short;
+            if short != Name::ANON && self.mentions_ident(body_stx, short) {
                 let t = self.m.instantiate_mvars(header);
                 let f = self.m.push_local(short, t, None, BI::Default, false);
                 Some(self.m.fvar_id(f))
