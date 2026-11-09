@@ -916,18 +916,6 @@ impl Meta {
         self.transparency = old;
         r
     }
-    /// Lean's `zeta` and `zetaUnused` set as given. The caches of `whnf` and `isDefEq` hold results under the
-    /// setting they were made in, so they are emptied when it changes.
-    pub fn set_zeta(&mut self, zeta: bool, zeta_unused: bool) {
-        if (self.cfg.zeta, self.cfg.zeta_unused) == (zeta, zeta_unused) {
-            return;
-        }
-        self.cfg.zeta = zeta;
-        self.cfg.zeta_unused = zeta_unused;
-        self.caches.whnf.clear();
-        self.caches.defeq.clear();
-        self.whnf_memo = vec![(0, 0, 0, Transparency::Default); 1 << IMV_MEMO_BITS].into_boxed_slice();
-    }
     /// Run `f` with structure eta on or off. Lean keys its `whnf` and `isDefEq` caches by the configuration, so
     /// under a setting other than the current one `f` runs on fresh caches and the current ones come back after.
     pub fn with_eta_struct<T>(&mut self, on: bool, f: impl FnOnce(&mut Self) -> T) -> T {

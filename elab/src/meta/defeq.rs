@@ -34,15 +34,11 @@ pub struct Cfg {
     pub proj_i: bool,
     /// Whether whnfCore leaves projections alone (`proj := .no`), as simp indexes theorems and terms.
     pub proj_none: bool,
-    /// Lean's `zeta`: whnfCore reduces `let`s.
-    pub zeta: bool,
-    /// Lean's `zetaUnused`: unused `let`s are dropped (`consumeUnusedLet`), also without `zeta`.
-    pub zeta_unused: bool,
 }
 
 impl Cfg {
     pub fn bits(&self) -> u32 {
-        [self.fo_approx, self.ctx_approx, self.quasi_pattern_approx, self.const_approx, self.stuck_ex, self.univ_approx, self.assign_synthetic_opaque, self.in_tc, self.proj_i, self.proj_none, self.zeta, self.zeta_unused]
+        [self.fo_approx, self.ctx_approx, self.quasi_pattern_approx, self.const_approx, self.stuck_ex, self.univ_approx, self.assign_synthetic_opaque, self.in_tc, self.proj_i, self.proj_none]
             .iter()
             .enumerate()
             .fold(0, |acc, (i, &b)| acc | ((b as u32) << i))
@@ -60,8 +56,6 @@ impl Cfg {
             in_tc: b(7),
             proj_i: b(8),
             proj_none: b(9),
-            zeta: b(10),
-            zeta_unused: b(11),
         }
     }
 }
@@ -79,8 +73,6 @@ impl Default for Cfg {
             in_tc: false,
             proj_i: false,
             proj_none: false,
-            zeta: true,
-            zeta_unused: true,
         }
     }
 }
@@ -1221,8 +1213,8 @@ impl Meta {
     }
 
     fn quick(&mut self, t: Expr, s: Expr) -> R<LB> {
-        // `consumeLetIfZeta`.
-        let (t, s) = if self.cfg.zeta || self.cfg.zeta_unused { (self.consume_let(t), self.consume_let(s)) } else { (t, s) };
+        let t = self.consume_let(t);
+        let s = self.consume_let(s);
         match (self.st.get(t), self.st.get(s)) {
             (E::Nat(_) | E::BigNat(_) | E::Str(_), E::Nat(_) | E::BigNat(_) | E::Str(_)) => Ok(lb(t == s)),
             (E::Sort(u), E::Sort(v)) => Ok(lb(self.is_level_defeq(u, v))),

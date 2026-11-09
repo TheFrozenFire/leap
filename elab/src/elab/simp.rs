@@ -317,12 +317,7 @@ impl<C: Core> Elab<C> {
         if self.m.is_proof(e) {
             return Ok(SRes::same(e));
         }
-        // Simp's `MetaM` configuration: `Simp.neutralConfig` has `zeta` and `zetaUnused` off.
-        let cfg = *self.m.cfg_mut();
-        self.m.set_zeta(!ctx.cfg.neutral, !ctx.cfg.neutral);
-        let r = self.simp_loop(ctx, e);
-        self.m.set_zeta(cfg.zeta, cfg.zeta_unused);
-        r
+        self.simp_loop(ctx, e)
     }
 
     fn simp_loop(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<SRes> {

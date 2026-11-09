@@ -148,7 +148,6 @@ impl Meta {
                 Some(v) => self.whnf_core(v),
                 None => e,
             },
-            E::Let(..) if !self.cfg.zeta => e,
             E::Let(_, _, v, b, _) => {
                 let r = self.st.instantiate1(b, v);
                 self.whnf_core(r)
