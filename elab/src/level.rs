@@ -243,27 +243,20 @@ impl LevelStore {
     }
     /// `max` with Lean's cheap simplifications (`mkLevelMax'`).
     pub fn max(&mut self, u: Level, v: Level) -> Level {
+        // `v ≤ u` syntactically: `v` explicit with at most `u`'s offset, or a component of `u = max u₁ u₂`.
         let subsumes = |s: &Self, u: Level, v: Level| -> bool {
-            // v ≤ u syntactically
-            if let (Some(a), Some(b)) = (s.to_nat(u), s.to_nat(v)) {
-                return b <= a;
-            }
-            if v == Self::ZERO {
+            if s.to_nat(v).is_some() && s.offset(u).1 >= s.offset(v).1 {
                 return true;
             }
-            let (ub, uk) = s.offset(u);
-            let (vb, vk) = s.offset(v);
-            if ub == vb && vk <= uk {
-                return true;
-            }
-            if let LNode::Max(a, b) = s.get(u)
-                && (a == v || b == v)
-            {
-                return true;
-            }
-            false
+            matches!(s.get(u), LNode::Max(a, b) if a == v || b == v)
         };
         if u == v {
+            return u;
+        }
+        if self.is_zero(u) {
+            return v;
+        }
+        if self.is_zero(v) {
             return u;
         }
         if subsumes(self, u, v) {
@@ -271,6 +264,10 @@ impl LevelStore {
         }
         if subsumes(self, v, u) {
             return v;
+        }
+        let ((ub, uk), (vb, vk)) = (self.offset(u), self.offset(v));
+        if ub == vb {
+            return if uk >= vk { u } else { v };
         }
         self.max_raw(u, v)
     }
