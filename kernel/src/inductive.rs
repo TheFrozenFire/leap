@@ -229,7 +229,12 @@ fn rec_arg(
 ) -> Result<Option<RecursiveArgument>> {
     let mut e = ck.whnf(e)?;
     let mut xs = Vec::new();
-    while let Node::Pi(a, b) = ck.en.t.nodes[e as usize] {
+    loop {
+        let step = match ck.en.t.nodes[e as usize] {
+            Node::Pi(a, b) => Some((a, b)),
+            _ => None,
+        };
+        let Some((a, b)) = step else { break };
         let x = ck.local(a, None);
         xs.push(x);
         let b = ck.en.t.subst(b, x);
@@ -346,11 +351,10 @@ fn check_block(
         ps,
         levels,
     } = header;
-    let recs = match &recursors {
-        RecursorRecords::Generated => &[][..],
-        RecursorRecords::Export(recs) => recs.as_slice(),
+    let mut used = match &recursors {
+        RecursorRecords::Generated => reserve_names(input, &inds, &ctors, &[])?,
+        RecursorRecords::Export(recs) => reserve_names(input, &inds, &ctors, recs)?,
     };
-    let mut used = reserve_names(input, &inds, &ctors, recs)?;
     check_ind_metadata(&inds, np, &ps, &names)?;
     check_ctor_params(input, &ctors, &ps, np, &names, &levels)?;
     reject_block_nested_names(input, &inds, &ctors)?;
@@ -1531,11 +1535,13 @@ fn check_supplied_rules(
 /// The number of leading Π binders of `e`.
 fn pi_arity(t: &Terms, mut e: Expr) -> usize {
     let mut arity = 0;
-    while let Node::Pi(_, b) = t.nodes[e as usize] {
+    loop {
+        e = match t.nodes[e as usize] {
+            Node::Pi(_, b) => b,
+            _ => return arity,
+        };
         arity += 1;
-        e = b;
     }
-    arity
 }
 /// Locals for the first `np` binders of `ty`.
 fn param_locals(ck: &mut Checker<'_>, mut ty: Expr, np: usize) -> Result<Vec<Expr>> {
@@ -1708,13 +1714,16 @@ impl Nested {
                     return Ok(input.t.apps(aux, &args[np..]));
                 }
                 let mut result = None;
-                for &j in all {
+                let mut at = 0;
+                while at < all.len() {
+                    let j = all[at];
                     let aux = self.add_auxiliary(input, j, &us, &args[..np])?;
                     if j == n {
                         let aux = input.t.constant(aux, &self.levels);
                         let aux = input.t.apps(aux, &self.params);
                         result = Some(input.t.apps(aux, &args[np..]));
                     }
+                    at += 1;
                 }
                 return result.ok_or_else(|| "nested mutual group missing its member".into());
             }
