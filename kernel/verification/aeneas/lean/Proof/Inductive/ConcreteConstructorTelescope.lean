@@ -198,7 +198,7 @@ theorem check_ctors_loop_concrete_telescopes (names : verified_arena.Arena env.N
   cases item with
   | none =>
     cases Result.ok_injective call
-    refine ⟨state, ⟨rfl, List.prefix_refl _, List.prefix_refl _, ?_, List.prefix_refl _⟩, ?_⟩
+    refine ⟨state, ⟨rfl, List.prefix_refl _, List.prefix_refl _, ?_, List.prefix_refl _, .refl _⟩, ?_⟩
     · exact .refl _ _ _
     · simp [remaining]
   | some ctor =>

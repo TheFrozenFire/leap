@@ -69,6 +69,7 @@ import Proof.Inductive.ConstructorRestart
 import Proof.Inductive.ConstructorScopes
 import Proof.Inductive.ConstructorState
 import Proof.Inductive.ConstructorTelescopeRefinement
+import Proof.Inductive.ConstructorTelescopeTyping
 import Proof.Inductive.ConstructorTypeChecking
 import Proof.Inductive.ConstructorTypeChecks
 import Proof.Inductive.ConstructorTypeProvenance
