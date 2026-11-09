@@ -35,4 +35,19 @@ theorem DerivesT.app_inv {Δ σ e f a R re} (hn : W.node e = some (.App f a))
     exact ⟨_, _, _, _, _, by simp [hd], by simp [hd], by simp [hd], h₁, h₂, h₃⟩
   | _ => simp_all
 
+/-- A bound variable's full inference types its cell, at the one dependency. -/
+theorem DerivesT.inferBound_inv {Δ σ e i τ n} (hn : W.node e = some (.Bound i))
+    (h : DerivesT W tr Δ (.infer .full σ e τ) n) :
+    ∃ a m, σ.cell i.val = some a ∧ m ∈ tr.deps n ∧ DerivesT W tr Δ (.vtype .full a τ) m := by
+  cases h with
+  | inferBound hn' hc hv hd => rw [hn] at hn'; cases hn'; exact ⟨_, _, hc, by simp [hd], hv⟩
+  | _ => simp_all
+
+/-- A bound variable evaluates to its cell. -/
+theorem DerivesT.evalBound_inv {Δ σ e i v n} (hn : W.node e = some (.Bound i))
+    (h : DerivesT W tr Δ (.eval σ e v) n) : σ.cell i.val = some v := by
+  cases h with
+  | bound hn' hc _ => rw [hn] at hn'; cases hn'; exact hc
+  | _ => simp_all
+
 end Kernel.Proof.Nbe

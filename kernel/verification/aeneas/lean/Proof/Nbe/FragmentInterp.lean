@@ -17,7 +17,8 @@ by induction on the link:
 - a tag variant of the target denotes what the target denotes
   (`ValDenotes.tagVariant`);
 - a designated rigid variable denotes at the source valuation a denotation of
-  its argument at the actual one (`Binds`);
+  its argument at the actual one (`Binds`), an argument or the other side's
+  binder;
 - two evaluations of one occurrence under environments whose mentioned cells
   denote equally denote equally: the soundness of the recorded runs, the
   premise this induction leaves to the cycle. -/
@@ -114,6 +115,13 @@ theorem ProvT.interp {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace} {arg θ
     have hc : ValComplete W _ := ⟨hy.1.tagVariant hvs, (TagVariant.isLamType_iff hvs).not.mp hy.2⟩
     exact ih hx hc X Y hX (hY.tagVariant hy.1 hy.2 hvs)
   | rigidArg harg =>
+    intro _ hy X Y hX hY
+    obtain ⟨k', ty', he, rfl⟩ | ⟨_, _, _, _, he, -⟩ | ⟨_, _, _, he, -⟩ := ValDenotes.head_inv hX
+    · cases he
+      exact ValComplete.determinate hR hy.1 hy.2 _ _ (hb.2.2.2 _ _ _ harg) hY
+    · cases he
+    · cases he
+  | binder harg _ _ =>
     intro _ hy X Y hX hY
     obtain ⟨k', ty', he, rfl⟩ | ⟨_, _, _, _, he, -⟩ | ⟨_, _, _, he, -⟩ := ValDenotes.head_inv hX
     · cases he
