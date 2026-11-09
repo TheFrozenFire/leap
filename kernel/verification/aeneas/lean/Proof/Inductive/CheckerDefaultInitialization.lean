@@ -422,4 +422,25 @@ theorem checker_new_default_inv {terms environment store params checker names pa
   · intro c i declaration absent
     cases absent
 
+/-- Source and phase certificates for default-store checker creation. The phase world matches the engine produced by the actual creation call. -/
+def DefaultCheckerReady (names : verified_arena.Arena env.NameKey)
+    (terms : term.Terms) (environment : env.Environment) (store : nbe.Store)
+    (params : alloc.vec.Vec U32) : Prop :=
+  nbe.Store.Insts.CoreDefaultDefault.default = ok store ∧
+  ∃ (world : World) (parameters : List ConLeche.Name) (assignment : U32 → Option ConLeche.Expr),
+    world.SyntaxStored ∧ Terms.TermsWF terms environment assignment ∧
+    (arenaData terms.scope.nodes).length ≤ U32.max ∧
+    List.Forall₂ (CNameReads environment) params.val parameters ∧
+    ∀ checker, check.Checker.new terms environment store params = ok checker →
+      StructuralWorldMatches world names checker.en
+
+/-- Default-store source and phase readiness discharge the checker's initialization interface with the full evaluator invariant. -/
+theorem checker_default_initialization (names : verified_arena.Arena env.NameKey) :
+    Needs.CheckerInitialization (DefaultCheckerReady names)
+      (fun engine => ∃ world ghost frame, Inv world ghost frame names engine) := by
+  intro terms environment store params checker ready created
+  obtain ⟨default, world, parameters, assignment, stored, wellformed, bound, universes, matching⟩ := ready
+  exact ⟨world, checkerInitialGhost checker.en parameters, checkerInitialFrame checker.en parameters,
+    checker_new_default_inv world default created (matching checker created) stored wellformed bound universes⟩
+
 end Kernel.Proof.Inductive
