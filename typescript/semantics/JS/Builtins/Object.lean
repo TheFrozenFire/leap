@@ -31,11 +31,14 @@ def toLength (call : CallFn) (v : Value) : M Nat := do
 def lengthOfArrayLike (call : CallFn) (o : Loc) : M Nat := do
   toLength call (← getProp call o lengthKey)
 
-/-- [[Delete]] (§10.1.10), including Array and String exotic own properties. -/
+/-- [[Delete]] (§10.1.10), including Array and String exotic own properties, and the exports of a
+module namespace object (§10.4.6.10). -/
 def deleteProperty (o : Loc) (key : PropertyKey) : M Bool := do
   let obj ← getObj o
   let some prop := obj.ownProperty? key | do
-    if obj.unmodelled.contains key then unsupported "deleting an unmodelled own property"
+    if obj.unmodelled.contains key then
+      if obj.kind matches .moduleNamespace .. then return false
+      unsupported "deleting an unmodelled own property"
     return true
   if !prop.configurable then return false
   setObj o { obj with props := obj.props.filter (·.1 != key) }
@@ -275,7 +278,7 @@ def getPrototypeOf (_ : CallFn) (_ : Value) (args : List Value) : M Value := do
 def create (call : CallFn) (_ : Value) (args : List Value) : M Value := do
   let proto ← match arg args 0 with
     | .null => pure none
-    | .object l => pure (some l)
+    | .object l => do checkPrototype l; pure (some l)
     | _ => throwError .type "Object prototype may only be an Object or null"
   let o ← allocObj { kind := .ordinary, proto }
   unless arg args 1 == .undefined do objectDefineProperties call o (arg args 1)

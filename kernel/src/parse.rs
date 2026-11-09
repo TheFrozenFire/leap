@@ -746,6 +746,9 @@ impl Input {
                     "Char.ofNat",
                     "List.nil",
                     "List.cons",
+                    "Nat",
+                    "Nat.zero",
+                    "Nat.succ",
                 ])?,
                 _ => {}
             }
@@ -1165,6 +1168,22 @@ mod tests {
             ] {
                 assert!(input_with(threads).read(source.as_bytes(), None).is_err());
             }
+        }
+    }
+
+    #[test]
+    fn string_literals_require_the_support_of_their_character_codes() {
+        let source = include_str!(
+            "../verification/counterexamples/string-literal-missing-nat-support.ndjson"
+        );
+        for threads in [1, 2, 4] {
+            let error = input_with(threads)
+                .read(source.as_bytes(), None)
+                .unwrap_err();
+            assert!(
+                error.to_string().contains("missing literal support: Nat"),
+                "{error}"
+            );
         }
     }
 

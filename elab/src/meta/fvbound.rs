@@ -95,6 +95,10 @@ impl Meta {
                 let (x2, bx) = self.absn_go(x, off, xs, lo, cache);
                 (self.st.mk(E::Proj(n, i, x2)), bx)
             }
+            E::MData(kv, x) => {
+                let (x2, bx) = self.absn_go(x, off, xs, lo, cache);
+                (self.st.mk(E::MData(kv, x2)), bx)
+            }
             _ => (e, 0),
         };
         self.fvbound.put(e, b);

@@ -5,10 +5,13 @@ mod expr;
 mod instr;
 mod info;
 mod ingest;
+mod json;
 mod known;
 mod level;
 mod meta;
+mod modules;
 mod name;
+mod parse;
 mod core;
 mod pp;
 mod qlog;
@@ -29,14 +32,28 @@ fn command() {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
         Some("build-env") => {
-            let f = std::fs::File::open(&args[2]).expect("open export");
-            let (st, env) = ingest::build(std::io::BufReader::with_capacity(1 << 22, f));
-            eprintln!("{} constants, {} nodes, {} names, {} levels", env.consts.len(), st.ex.len(), st.names.len(), st.lv.len());
-            env::save(std::path::Path::new(&args[3]), &st, &env).expect("save");
+            // build-env MODULES META DIR: the snapshot of an environment exported per module with its elaboration data,
+            // reusing DIR's snapshot up to the first module that changed since it was built.
+            let dir = std::path::Path::new(&args[4]);
+            let export = std::path::Path::new(&args[2]);
+            let (mut st, env, modules, table) = ingest::build(export, dir);
+            let env_names = st.names.len() as u32;
+            let info = info::Info::load(&mut st.names, std::path::Path::new(&args[3]));
+            eprintln!("{} constants, {} nodes, {} names, {} levels", env.len(), st.ex.len(), st.names.len(), st.lv.len());
+            let stamp = env::save(dir, &st, &env, env_names, export, &modules, &table).expect("save");
+            info.save(dir, stamp).expect("save elaboration data");
+        }
+        Some("build-meta") => {
+            // build-meta META DIR: replace the elaboration data of the snapshot in DIR by META's.
+            let dir = std::path::Path::new(&args[3]);
+            let mut names = env::env_names(dir);
+            let info = info::Info::load(&mut names, std::path::Path::new(&args[2]));
+            let stamp = env::save_names(dir, &names).expect("save names");
+            info.save(dir, stamp).expect("save elaboration data");
         }
         Some("rehash") => env::rehash(std::path::Path::new(&args[2])).expect("rehash"),
         Some("lparams") => {
-            let (mut st, env) = env::load(std::path::Path::new(&args[2]));
+            let (mut st, env, _) = env::load(std::path::Path::new(&args[2]));
             for a in &args[3..] {
                 let n = st.names.of(a);
                 match env.get(n) {
@@ -46,26 +63,18 @@ fn command() {
             }
         }
         Some("run") => {
-            // run ENV META CORPUS OUT [--only RANGES] [--qlog DIR] [--core term|nbe|hybrid] [-Dname=value] [-v]
-            let m = load(&args[2], &args[3]);
-            match core_arg(&args) {
-                "nbe" => run(elab::Elab::new(meta::nbe::Nbe::new(m)), &args),
-                "hybrid" => run(elab::Elab::new(meta::nbe::hybrid::Hybrid::new(m)), &args),
-                _ => run(elab::Elab::new(m), &args),
-            }
+            // run ENV CORPUS OUT [--only RANGES] [--qlog DIR] [--module-env] [-Dname=value] [-v]:
+            // with --module-env, each declaration sees its module's environment (its import closure and itself),
+            // otherwise the whole snapshot's.
+            run(elab::Elab::new(load(&args[2])), &args);
         }
         Some("replay") => {
-            // replay ENV META LOGDIR [--only RANGES] [--core term|nbe|hybrid] [--repeat N] [-v]: run a core over a query log.
-            let m = load(&args[2], &args[3]);
-            match core_arg(&args) {
-                "nbe" => replay(elab::Elab::new(meta::nbe::Nbe::new(m)), &args),
-                "hybrid" => replay(elab::Elab::new(meta::nbe::hybrid::Hybrid::new(m)), &args),
-                _ => replay(elab::Elab::new(m), &args),
-            }
+            // replay ENV LOGDIR [--only RANGES] [-v]: run the core over a query log.
+            replay(elab::Elab::new(load(&args[2])), &args);
         }
         Some("type") => {
-            let m = load(&args[2], &args[3]);
-            for a in &args[4..] {
+            let m = load(&args[2]);
+            for a in &args[3..] {
                 let mut m2 = m;
                 let n = m2.st.names.of(a);
                 let t = m2.env.get(n).map(|c| (c.ty, c.value()));
@@ -81,30 +90,49 @@ fn command() {
                 return;
             }
         }
+        Some("predef-lines") => {
+            // predef-lines ENV OUT: the development corpus of the definition machinery (elab/src/elab/predef/dev.rs).
+            let mut m = load(&args[2]);
+            elab::predef::dev::lines(&mut m, &args[3]);
+        }
+        Some("match-eqs-check") => {
+            // match-eqs-check ENV: the match equations leap-elab makes against the stock ones in the environment.
+            let m = load(&args[2]);
+            let mut e = elab::Elab::new(m);
+            elab::predef::dev::match_eqs_check(&mut e);
+        }
+        Some("splitter-check") => {
+            // splitter-check ENV: the splitters leap-elab makes against the stock ones in the environment.
+            let m = load(&args[2]);
+            let mut e = elab::Elab::new(m);
+            elab::matcher::splitter_check(&mut e);
+        }
+        Some("eqns-check") => {
+            // eqns-check ENV: the equation lemmas leap-elab makes against the stock ones in the environment.
+            let m = load(&args[2]);
+            let mut e = elab::Elab::new(m);
+            elab::predef::dev::eqns_check(&mut e);
+        }
+        Some("parse-diff") => {
+            // parse-diff STOCK P=ROOT... [--stock-state-scaffold]: leap's parser against stock's trees (bench/file-build).
+            parse::diff::main(&args[2..]);
+        }
         Some("probe") => {
-            let mut m = load(&args[2], &args[3]);
+            let mut m = load(&args[2]);
             probe::run(&mut m);
         }
         _ => {
-            eprintln!("usage: leap-elab build-env EXPORT DIR");
+            eprintln!("usage: leap-elab build-env MODULES META DIR");
             std::process::exit(2);
         }
     }
 }
 
-/// The core `--core` selects: `term` (the reference, the default), `nbe` or `hybrid`.
-fn core_arg(args: &[String]) -> &str {
-    match args.iter().position(|a| a == "--core").map(|i| args[i + 1].as_str()) {
-        None => "term",
-        Some(c @ ("term" | "nbe" | "hybrid")) => c,
-        Some(c) => panic!("unknown core {c}"),
-    }
-}
-
-fn run<C: core::Core + AsMut<meta::Meta>>(mut e: elab::Elab<C>, args: &[String]) {
+fn run(mut e: elab::Elab<meta::Meta>, args: &[String]) {
     let mut only = None;
     let mut verbose = false;
-    let mut i = 6;
+    let mut module_env = false;
+    let mut i = 5;
     while i < args.len() {
         match args[i].as_str() {
             "--only" => {
@@ -112,40 +140,47 @@ fn run<C: core::Core + AsMut<meta::Meta>>(mut e: elab::Elab<C>, args: &[String])
                 i += 1;
             }
             "--qlog" => {
-                let m = e.m.as_mut();
+                let m = &mut e.m;
                 m.qlog = Some(Box::new(qlog::QLog::new(&args[i + 1], m)));
                 i += 1;
             }
             "-v" => verbose = true,
+            "--module-env" => {
+                let m = &mut e.m;
+                m.modules = Some(modules::Modules::load(std::path::Path::new(&args[2]), &mut m.st.names, &m.env));
+                module_env = true;
+            }
             a if a.starts_with("-D") => {
                 let (k, v) = a[2..].split_once('=').expect("-Dname=value");
-                e.m.as_mut().project_opts.set(k, v);
+                e.m.project_opts.set(k, v);
             }
             _ => {}
         }
         i += 1;
     }
-    run::run(&mut e, &args[4], &args[5], &run::Options { only, verbose });
-    let x = &e.m.as_mut().xcache;
+    run::run(&mut e, &args[3], &args[4], &run::Options { only, verbose, module_env });
+    let x = &e.m.xcache;
     eprintln!("instance answers from earlier declarations: {} reused, {} not read for the hidden target, {} stored", x.hits, x.refused, x.stores);
-    let x = &e.m.as_mut().xcands;
+    let x = &e.m.xcands;
     eprintln!("instance candidates from earlier declarations: {} reused, {} not read for the hidden target, {} stored", x.hits, x.refused, x.stores);
-    let st = &e.m.as_mut().st;
+    let x = &e.m.lasting;
+    eprintln!("instantiated constants from earlier declarations: {} reused, {} stored", x.hits.get(), x.stores);
+    let st = &e.m.st;
     let (pl, pls) = st.lv.persisted_len();
     eprintln!("persistent segment: {} terms, {} levels, {} level lists", st.ex.persisted_len(), pl, pls);
-    if let Some(q) = &e.m.as_mut().qlog {
+    if let Some(q) = &e.m.qlog {
         eprintln!("query log: {} queries, {:.1} MB", q.queries, q.bytes as f64 / 1e6);
     }
+    // The process ends here; tearing the environment down would only cost time.
+    std::mem::forget(e);
 }
 
-fn replay<C: core::Core + AsMut<meta::Meta>>(mut e: elab::Elab<C>, args: &[String]) {
-    let names = e.m.as_mut().data_names;
+fn replay(mut e: elab::Elab<meta::Meta>, args: &[String]) {
+    let names = e.m.data_names;
     let only = args.iter().position(|a| a == "--only").map(|i| parse_ranges(&args[i + 1]));
     let verbose = args.iter().any(|a| a == "-v");
-    let repeat: usize = args.iter().position(|a| a == "--repeat").map_or(1, |i| args[i + 1].parse().unwrap());
-    let mut files: Vec<_> = std::fs::read_dir(&args[4]).expect("log dir").map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "qlog")).collect();
+    let mut files: Vec<_> = std::fs::read_dir(&args[3]).expect("log dir").map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "qlog")).collect();
     files.sort();
-    let files: Vec<_> = (0..repeat).flat_map(|_| files.iter().cloned()).collect();
     let mut stats = qlog::Stats::default();
     if std::env::var_os("LEAP_REUSE").is_some() {
         let mut r = qlog::Reuse::default();
@@ -185,28 +220,43 @@ fn replay<C: core::Core + AsMut<meta::Meta>>(mut e: elab::Elab<C>, args: &[Strin
     }
 }
 
-/// Record what the base part of the store can mention.
-fn m_limits(st: &mut env::Store) {
-    st.ex.base_limits = [
-        st.names.len() as u32,
-        st.lv.len() as u32,
-        st.lv.list_len() as u32,
-        st.ex.bignats.len() as u32,
-        st.ex.strs.len() as u32,
-    ];
-}
-
-/// Load the environment snapshot and the elaboration data.
-pub fn load(env_dir: &str, meta: &str) -> meta::Meta {
-    let (mut st, env) = env::load(std::path::Path::new(env_dir));
-    m_limits(&mut st);
-    let f = std::fs::File::open(meta).expect("open meta");
-    let info = info::Info::load(&mut st.names, std::io::BufReader::new(f));
+/// Load the environment snapshot and its elaboration data.
+pub fn load(env_dir: &str) -> meta::Meta {
+    let dir = std::path::Path::new(env_dir);
+    let (st, env, stamp) = env::load(dir);
+    let mut info = info::Info::read(dir, stamp);
+    // Deserialized maps are at their exact capacity, where the misses most lookups are probe far: room for as
+    // many entries again.
+    info.big_lits.reserve(info.big_lits.len());
+    info.red.reserve(info.red.len());
+    info.inst_index.reserve(info.inst_index.len());
+    info.default_instances.reserve(info.default_instances.len());
+    info.classes.reserve(info.classes.len());
+    info.structures.reserve(info.structures.len());
+    info.projections.reserve(info.projections.len());
+    info.matchers.reserve(info.matchers.len());
+    info.aux_recursors.reserve(info.aux_recursors.len());
+    info.match_patterns.reserve(info.match_patterns.len());
+    info.no_confusion.reserve(info.no_confusion.len());
+    info.elab_as_elim.reserve(info.elab_as_elim.len());
+    info.elab_without_expected_type.reserve(info.elab_without_expected_type.len());
+    info.coes.reserve(info.coes.len());
+    info.coe_decls.reserve(info.coe_decls.len());
+    info.aliases.reserve(info.aliases.len());
+    info.protected.reserve(info.protected.len());
+    info.namespaces.reserve(info.namespaces.len());
+    info.structural_rec.reserve(info.structural_rec.len());
+    info.custom_eliminators.reserve(info.custom_eliminators.len());
+    info.congr_thms.reserve(info.congr_thms.len());
+    info.no_index_keys.reserve(info.no_index_keys.len());
+    info.defeq.reserve(info.defeq.len());
+    info.eqns.reserve(info.eqns.len());
+    info.wf_rec.reserve(info.wf_rec.len());
+    info.partial_fixpoint.reserve(info.partial_fixpoint.len());
     let data_names = st.names.len() as u32;
     let mut m = meta::Meta::new(st, env, info);
     m.data_names = data_names;
-    let keys = std::mem::take(&mut m.info.inst_keys);
-    m.build_instance_index(&keys);
+    m.inst_trie = std::mem::take(&mut m.info.inst_trie);
     m.prepare_instance_indexes();
     m.st.lv.checkpoint();
     m.st.ex.set_checkpoint();

@@ -46,22 +46,31 @@ def resolve (env : EnvLoc) (x : String) : M EnvLoc := do
     | none => unsupported s!"the global {x}"
   unsupported "a cyclic environment chain"
 
-/-- GetBindingValue (§9.1.1.1.6) of a resolved name. -/
+/-- GetBindingValue (§9.1.1.1.6, §9.1.1.5.1) of a resolved name: the value of an initialized
+binding, or of the target binding of an import binding. -/
 def getBinding (env : EnvLoc) (x : String) : M Value := do
   let l ← resolve env x
-  match ((← getEnv l).vars.lookup x).bind (·.value) with
+  let e ← getEnv l
+  match (e.vars.lookup x).bind (·.value) with
   | some v => pure v
-  | none => throwError .reference s!"Cannot access '{x}' before initialization"
+  | none =>
+    match e.indirect.lookup x with
+    | some (target, y) => targetBindingValue target y
+    | none => throwError .reference s!"Cannot access '{x}' before initialization"
 
 def updateBinding (l : EnvLoc) (x : String) (b : Binding) : M Unit := do
   let e ← getEnv l
   setEnv l { e with vars := e.vars.map fun (y, b') => if y = x then (y, b) else (y, b') }
 
-/-- SetMutableBinding (§9.1.1.1.5), in strict mode. -/
+/-- SetMutableBinding (§9.1.1.1.5), in strict mode. An import binding is initialized and
+immutable. -/
 def setBinding (env : EnvLoc) (x : String) (v : Value) : M Unit := do
   let l ← resolve env x
-  let some b := (← getEnv l).vars.lookup x | throwError .reference s!"{x} is not defined"
-  if b.value.isNone then throwError .reference s!"Cannot access '{x}' before initialization"
+  let e ← getEnv l
+  let some b := e.vars.lookup x | throwError .reference s!"{x} is not defined"
+  if b.value.isNone then
+    if (e.indirect.lookup x).isSome then throwError .type "Assignment to constant variable."
+    throwError .reference s!"Cannot access '{x}' before initialization"
   unless b.mutable do throwError .type "Assignment to constant variable."
   updateBinding l x { b with value := some v }
 
@@ -929,6 +938,12 @@ def callFunction : Nat → Value → Value → List Value → M Value
           | unsupported "resuming an async evaluation that is not suspended"
         asyncRun fuel context (.resume type (arg args 0)) k
         pure .undefined
+      | .asyncModuleFulfilled m, _ => do
+        asyncModuleExecutionFulfilled fuel m
+        pure .undefined
+      | .asyncModuleRejected m, _ => do
+        asyncModuleExecutionRejected fuel m (arg args 0)
+        pure .undefined
       | _, _ => Builtins.Promise.callClosure (callFunction fuel) l bc args
     | _ => throwError .type "Value is not a function"
 termination_by structural fuel => fuel
@@ -951,7 +966,7 @@ def evalBody : Nat → Closure → EnvLoc → List Value → M Value
       let g ← allocObj { kind := .generatorObject (.suspendedStart venv body), proto := some proto }
       pure (.object g)
     | .async, .function (.mk _ _ _ body _) | .asyncArrow, .function (.mk _ _ _ body _) =>
-      let capability ← Builtins.Promise.newPromiseCapability (callFunction fuel) (.object (← intrinsics).promise)
+      let capability ← Builtins.Promise.newIntrinsicPromiseCapability
       match ← Builtins.Promise.catchThrow (instantiateFunction fuel c fenv args) with
       | .error v => let _ ← callValue (callFunction fuel) capability.reject .undefined [v]
       | .ok venv =>
@@ -1134,7 +1149,7 @@ def evalClass : Nat → EnvLoc → Option String → JSString → Class → M Va
           unless ← isConstructor superclass do
             throwError .type "Class extends value is not a constructor or null"
           match ← getProp (callFunction fuel) sc (ofString "prototype") with
-          | .object p => pure (some p, sc)
+          | .object p => do checkPrototype p; pure (some p, sc)
           | .null => pure (none, sc)
           | _ => throwError .type "Class extends value does not have valid prototype property"
         | _ => throwError .type "Class extends value is not a constructor or null"
@@ -2038,30 +2053,266 @@ def asyncRun : Nat → Loc → Ctrl → List Frame → M Unit
     | .yield .. => unsupported "yield in an async function"
 termination_by structural fuel => fuel
 
+/-- ExecuteModule (§16.2.1.7.3.2) of a module without top-level `await`: its body in its
+environment. -/
+def executeModule : Nat → Nat → M Unit
+  | 0, _ => throw .outOfFuel
+  | fuel + 1, m => do
+    let r ← getModule m
+    let some env := r.environment | unsupported "executing a module that is not linked"
+    match ← evalStmts fuel env r.source.body with
+    | .normal => pure ()
+    | _ => unsupported "a module body that completes abruptly"
+termination_by structural fuel => fuel
+
+/-- ExecuteAsyncModule (§16.2.1.6.1.3.2): runs the body of a module with top-level `await` as an
+async evaluation (ExecuteModule with a capability, §16.2.1.7.3.2, and AsyncBlockStart) whose
+settlement continues the evaluation of the modules waiting for it. -/
+def executeAsyncModule : Nat → Nat → M Unit
+  | 0, _ => throw .outOfFuel
+  | fuel + 1, m => do
+    let capability ← Builtins.Promise.newIntrinsicPromiseCapability
+    let onFulfilled ← Builtins.Promise.createClosure (.asyncModuleFulfilled m) 0
+    let onRejected ← Builtins.Promise.createClosure (.asyncModuleRejected m) 0
+    let .object promise := capability.promise | unsupported "a capability without a promise"
+    let _ ← Builtins.Promise.performPromiseThen promise onFulfilled onRejected none
+    let r ← getModule m
+    let some env := r.environment | unsupported "executing a module that is not linked"
+    let context ← allocObj { kind := .asyncContext capability none, proto := none }
+    asyncRun fuel context (.stmts env r.source.body) []
+termination_by structural fuel => fuel
+
+/-- GatherAvailableAncestors (§16.2.1.6.1.3.3): `execList` extended by the modules waiting for
+the module `m` that can now run. -/
+def gatherAvailableAncestors : Nat → Nat → List Nat → M (List Nat)
+  | 0, _, _ => throw .outOfFuel
+  | fuel + 1, m, execList => do
+    let mut execList := execList
+    for p in (← getModule m).asyncParentModules do
+      let some root := (← getModule p).cycleRoot | unsupported "an evaluating module without a cycle root"
+      if !execList.contains p && (← getModule root).evaluationError.isNone then
+        modifyModule p fun r => { r with pendingAsyncDependencies := r.pendingAsyncDependencies - 1 }
+        let pr ← getModule p
+        if pr.pendingAsyncDependencies = 0 then
+          execList := execList ++ [p]
+          if !Stmt.listSuspends pr.source.body then
+            execList ← gatherAvailableAncestors fuel p execList
+    pure execList
+termination_by structural fuel => fuel
+
+/-- AsyncModuleExecutionFulfilled (§16.2.1.6.1.3.4). -/
+def asyncModuleExecutionFulfilled : Nat → Nat → M Unit
+  | 0, _ => throw .outOfFuel
+  | fuel + 1, m => do
+    let r ← getModule m
+    if r.status matches .evaluated then return
+    modifyModule m fun r => { r with asyncEvaluationOrder := .done, status := .evaluated }
+    if let some c := r.topLevelCapability then
+      let _ ← callValue (callFunction fuel) c.resolve .undefined [.undefined]
+    let execList ← gatherAvailableAncestors fuel m []
+    let mut ordered := []
+    for x in execList do
+      let .order n := (← getModule x).asyncEvaluationOrder
+        | unsupported "an available ancestor without an asynchronous evaluation order"
+      ordered := ordered ++ [(n, x)]
+    for (_, x) in ordered.mergeSort (fun a b => a.1 ≤ b.1) do
+      let xr ← getModule x
+      if xr.status matches .evaluated then continue
+      if Stmt.listSuspends xr.source.body then
+        executeAsyncModule fuel x
+      else
+        match ← Builtins.Promise.catchThrow (executeModule fuel x) with
+        | .error v => asyncModuleExecutionRejected fuel x v
+        | .ok () =>
+          modifyModule x fun r => { r with asyncEvaluationOrder := .done, status := .evaluated }
+          if let some c := (← getModule x).topLevelCapability then
+            let _ ← callValue (callFunction fuel) c.resolve .undefined [.undefined]
+termination_by structural fuel => fuel
+
+/-- AsyncModuleExecutionRejected (§16.2.1.6.1.3.5). -/
+def asyncModuleExecutionRejected : Nat → Nat → Value → M Unit
+  | 0, _, _ => throw .outOfFuel
+  | fuel + 1, m, error => do
+    let r ← getModule m
+    if r.status matches .evaluated then return
+    modifyModule m fun r =>
+      { r with evaluationError := some error, status := .evaluated, asyncEvaluationOrder := .done }
+    for p in r.asyncParentModules do asyncModuleExecutionRejected fuel p error
+    if let some c := r.topLevelCapability then
+      let _ ← callValue (callFunction fuel) c.reject .undefined [error]
+termination_by structural fuel => fuel
+
 end
 
-/-- A module (§16.2.1.6.4, §16.2.1.6.5): instantiates its declarations in a new module
-environment, evaluates its body, and returns the environment. -/
-def evalModule (fuel : Nat) (m : Module) : M EnvLoc := do
-  let thisBinding : ThisBinding := { value := some .undefined, functionObject := none, newTarget := .undefined }
-  let menv ← allocEnv { outer := some (← get).globalEnv, thisBinding := some thisBinding }
-  for x in varNames m.body do declare menv x true (some .undefined)
-  instantiateLexical menv m.body
-  match ← evalStmts fuel menv m.body with
-  | .normal => pure menv
-  | _ => unsupported "a module body that completes abruptly"
+/-! ## Modules -/
 
-/-- A module whose body contains `await` at the top level (§16.2.1.5.3): ExecuteAsyncModule runs
-the body as an async evaluation (AsyncBlockStart) with a new promise capability, whose promise,
-settled by the job queue, is the module's evaluation result; with the module environment. -/
-def evalAsyncModule (fuel : Nat) (m : Module) : M (EnvLoc × Value) := do
+/-- The environment record of the module `m` (NewModuleEnvironment, §9.1.2.6), whose outer
+environment is the global one: created by InitializeEnvironment, or earlier by an import binding
+into the module from a module of its cycle that InitializeEnvironment reaches first. -/
+def moduleEnvironment (m : Nat) : M EnvLoc := do
+  if let some env := (← getModule m).environment then return env
   let thisBinding : ThisBinding := { value := some .undefined, functionObject := none, newTarget := .undefined }
-  let menv ← allocEnv { outer := some (← get).globalEnv, thisBinding := some thisBinding }
-  for x in varNames m.body do declare menv x true (some .undefined)
-  instantiateLexical menv m.body
-  let capability ← Builtins.Promise.newPromiseCapability (callFunction fuel) (.object (← intrinsics).promise)
-  let context ← allocObj { kind := .asyncContext capability none, proto := none }
-  asyncRun fuel context (.stmts menv m.body) []
-  pure (menv, capability.promise)
+  let env ← allocEnv { outer := some (← get).globalEnv, thisBinding := some thisBinding }
+  modifyModule m fun r => { r with environment := some env }
+  pure env
+
+/-- CreateImportBinding (§9.1.1.5.5). -/
+def createImportBinding (env : EnvLoc) (x : String) (target : Nat) (y : String) : M Unit := do
+  let targetEnv ← moduleEnvironment target
+  let e ← getEnv env
+  setEnv env { e with vars := e.vars ++ [(x, { value := none, mutable := false })],
+                      indirect := e.indirect ++ [(x, (targetEnv, y))] }
+
+/-- GetImportedModule (§16.2.1.9). -/
+def importedModule (r : ModuleRecord) (request : String) : M Nat :=
+  match r.importedModule? request with
+  | some m => pure m
+  | none => unsupported s!"the module request {request} without a module"
+
+/-- InitializeEnvironment (§16.2.1.7.3.1): checks that the indirect exports resolve, and creates
+the module environment with the import bindings, the `var` bindings, the uninitialized lexical
+bindings and the function objects of the declarations. -/
+def initializeEnvironment (m : Nat) : M Unit := do
+  let r ← getModule m
+  for e in r.source.indirectExports do
+    unless (← resolveExport m e.exportName) matches .resolved _ do
+      throwError .syntax s!"The requested module does not provide an export named '{e.exportName}'"
+  let env ← moduleEnvironment m
+  for i in r.source.imports do
+    let imported ← importedModule r i.moduleRequest
+    match i.importName with
+    | .namespaceObject => declare env i.localName false (some (.object (← getModuleNamespace imported)))
+    | .name n =>
+      match ← resolveExport imported n with
+      | .resolved (.namespaceObject target) =>
+        declare env i.localName false (some (.object (← getModuleNamespace target)))
+      | .resolved (.binding target y) => createImportBinding env i.localName target y
+      | _ => throwError .syntax s!"The requested module does not provide an export named '{n}'"
+  for x in varNames r.source.body do declare env x true (some .undefined)
+  instantiateLexical env r.source.body
+
+/-- InnerModuleLinking (§16.2.1.6.1.2.1) with the DFS stack and index. -/
+def innerModuleLinking : Nat → Nat → List Nat → Nat → M (List Nat × Nat)
+  | 0, _, _, _ => throw .outOfFuel
+  | fuel + 1, m, stack, index => do
+    let r ← getModule m
+    if r.status matches .linking | .linked | .evaluatingAsync | .evaluated then return (stack, index)
+    unless r.status matches .unlinked do unsupported "linking a module in an unexpected state"
+    modifyModule m fun r => { r with status := .linking, dfsIndex := index, dfsAncestorIndex := index }
+    let mut index := index + 1
+    let mut stack := stack ++ [m]
+    for request in r.source.requests do
+      let required ← importedModule r request
+      let (stack', index') ← innerModuleLinking fuel required stack index
+      stack := stack'
+      index := index'
+      let rr ← getModule required
+      if rr.status matches .linking then
+        modifyModule m fun r => { r with dfsAncestorIndex := min r.dfsAncestorIndex rr.dfsAncestorIndex }
+    initializeEnvironment m
+    let r ← getModule m
+    if r.dfsAncestorIndex = r.dfsIndex then
+      let i := stack.idxOf m
+      for x in stack.drop i do modifyModule x fun r => { r with status := .linked }
+      stack := stack.take i
+    pure (stack, index)
+termination_by structural fuel => fuel
+
+/-- Link (§16.2.1.6.1.2): on an abrupt completion, the modules on the stack, which are those
+linking, are unlinked again. -/
+def link (fuel : Nat) (m : Nat) : M Unit := do
+  match ← Builtins.Promise.catchThrow (innerModuleLinking fuel m [] 0) with
+  | .ok _ => pure ()
+  | .error v =>
+    for i in List.range (← get).modules.size do
+      if (← getModule i).status matches .linking then
+        modifyModule i fun r => { r with status := .unlinked }
+    throw (.throw v)
+
+/-- InnerModuleEvaluation (§16.2.1.6.1.3.1) with the DFS stack and index. -/
+def innerModuleEvaluation : Nat → Nat → List Nat → Nat → M (List Nat × Nat)
+  | 0, _, _, _ => throw .outOfFuel
+  | fuel + 1, m, stack, index => do
+    let r ← getModule m
+    if r.status matches .evaluatingAsync | .evaluated then
+      match r.evaluationError with
+      | none => return (stack, index)
+      | some v => throw (.throw v)
+    if r.status matches .evaluating then return (stack, index)
+    unless r.status matches .linked do unsupported "evaluating a module that is not linked"
+    modifyModule m fun r =>
+      { r with status := .evaluating, dfsIndex := index, dfsAncestorIndex := index, pendingAsyncDependencies := 0 }
+    let mut index := index + 1
+    let mut stack := stack ++ [m]
+    for request in r.source.requests do
+      let required ← importedModule r request
+      let (stack', index') ← innerModuleEvaluation fuel required stack index
+      stack := stack'
+      index := index'
+      let rr ← getModule required
+      let mut requiredModule := required
+      if rr.status matches .evaluating then
+        modifyModule m fun r => { r with dfsAncestorIndex := min r.dfsAncestorIndex rr.dfsAncestorIndex }
+      else
+        let some root := rr.cycleRoot | unsupported "an evaluated module without a cycle root"
+        requiredModule := root
+        if let some v := (← getModule root).evaluationError then throw (.throw v)
+      if (← getModule requiredModule).asyncEvaluationOrder matches .order _ then
+        modifyModule m fun r => { r with pendingAsyncDependencies := r.pendingAsyncDependencies + 1 }
+        modifyModule requiredModule fun r => { r with asyncParentModules := r.asyncParentModules ++ [m] }
+    let r ← getModule m
+    if r.pendingAsyncDependencies > 0 || Stmt.listSuspends r.source.body then
+      let count := (← get).moduleAsyncEvaluationCount
+      modify fun s => { s with moduleAsyncEvaluationCount := count + 1 }
+      modifyModule m fun r => { r with asyncEvaluationOrder := .order count }
+      if r.pendingAsyncDependencies = 0 then executeAsyncModule fuel m
+    else
+      executeModule fuel m
+    let r ← getModule m
+    if r.dfsAncestorIndex = r.dfsIndex then
+      let i := stack.idxOf m
+      for x in stack.drop i do
+        modifyModule x fun r => { r with
+          status := if r.asyncEvaluationOrder matches .unset then .evaluated else .evaluatingAsync,
+          cycleRoot := some m }
+      stack := stack.take i
+    pure (stack, index)
+termination_by structural fuel => fuel
+
+/-- Evaluate (§16.2.1.6.1.3): the promise of the evaluation of the module `m` and the modules it
+depends on. On an abrupt completion, the modules on the stack, which are those evaluating, are
+evaluated with the error. -/
+def evaluate (fuel : Nat) (m : Nat) : M Value := do
+  let r ← getModule m
+  let module ← if r.status matches .evaluatingAsync | .evaluated then
+      match r.cycleRoot with
+      | some root => pure root
+      | none => unsupported "an evaluated module without a cycle root"
+    else pure m
+  if let some c := (← getModule module).topLevelCapability then return c.promise
+  let capability ← Builtins.Promise.newIntrinsicPromiseCapability
+  modifyModule module fun r => { r with topLevelCapability := some capability }
+  match ← Builtins.Promise.catchThrow (innerModuleEvaluation fuel module [] 0) with
+  | .error v =>
+    for i in List.range (← get).modules.size do
+      if (← getModule i).status matches .evaluating then
+        modifyModule i fun r => { r with status := .evaluated, evaluationError := some v }
+    let _ ← callValue (callFunction fuel) capability.reject .undefined [v]
+  | .ok _ =>
+    if (← getModule module).status matches .evaluated then
+      let _ ← callValue (callFunction fuel) capability.resolve .undefined [.undefined]
+  pure capability.promise
+
+/-- Loads a program's modules into the state as unlinked Source Text Module Records (ParseModule,
+§16.2.1.7.1, and the loading of LoadRequestedModules, §16.2.1.6.1.1, which the frontend did). -/
+def loadProgram (p : Program) : M Unit :=
+  modify fun s => { s with modules := (p.modules.map fun pm => { source := pm.module, loaded := pm.resolved }).toArray }
+
+/-- Loads, links and evaluates a program from its entry module, the first: the promise of its
+evaluation. -/
+def evalProgram (fuel : Nat) (p : Program) : M Value := do
+  loadProgram p
+  link fuel 0
+  evaluate fuel 0
 
 end JS

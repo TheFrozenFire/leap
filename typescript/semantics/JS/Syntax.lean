@@ -228,11 +228,63 @@ inductive ForInit where
 
 end
 
-/-- A module: its body, and the names it exports with the local names they denote. Imports are
-not in the subset. -/
+/-- What an import binds (an ImportEntry's [[ImportName]], §16.2.1.6), or what an indirect export
+re-exports (an ExportEntry's [[ImportName]]): an export of the requested module by name, or its
+namespace object (namespace-object, and `all` for `export * as ns from`). -/
+inductive ImportName where
+  | name (n : String)
+  | namespaceObject
+  deriving DecidableEq, Repr, Inhabited
+
+/-- An ImportEntry (§16.2.1.6, Table 59): `import { importName as localName } from moduleRequest`,
+`import localName from moduleRequest` (the import name `default`) or
+`import * as localName from moduleRequest`. -/
+structure ImportEntry where
+  moduleRequest : String
+  importName : ImportName
+  localName : String
+  deriving DecidableEq, Repr, Inhabited
+
+/-- An ExportEntry (§16.2.1.6, Table 60) with a module request and an export name:
+`export { importName as exportName } from moduleRequest`, `export * as exportName from
+moduleRequest`, or an export of an imported binding, which ParseModule turns into a re-export. -/
+structure IndirectExport where
+  exportName : String
+  moduleRequest : String
+  importName : ImportName
+  deriving DecidableEq, Repr, Inhabited
+
+/-- A Source Text Module Record's static fields, as ParseModule (§16.2.1.6.1) computes them: its
+body; [[RequestedModules]], the specifiers of its import and export declarations in source order
+without duplicates; [[ImportEntries]]; [[LocalExportEntries]] as export names with the local names
+they denote; [[IndirectExportEntries]]; and [[StarExportEntries]], the requests of its
+`export * from` declarations.
+
+The local name of a default export (`export default …`) is `default`, the spec's `*default*`:
+`export default function () {…}` is a function declaration and `export default class {…}` a class
+declaration of that name, and `export default e` is `let default = e;`, whose NamedEvaluation gives
+an anonymous function the name `default` (§16.2.3.7). No identifier can refer to the binding, as
+`default` is a reserved word. -/
 structure Module where
   body : List Stmt
+  requests : List String
+  imports : List ImportEntry
   exports : List (String × String)
+  indirectExports : List IndirectExport
+  starExports : List String
+  deriving Inhabited
+
+/-- A module of a program: its file, its syntax, and for each of its requests the index in the
+program of the module it resolves to (HostLoadImportedModule, §16.2.1.10). -/
+structure ProgramModule where
+  file : String
+  module : Module
+  resolved : List (String × Nat)
+  deriving Inhabited
+
+/-- A program: a module graph whose modules are all loaded, the entry module first. -/
+structure Program where
+  modules : List ProgramModule
 
 instance : Inhabited Expr := ⟨.undefined⟩
 instance : Inhabited Stmt := ⟨.empty⟩

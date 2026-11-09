@@ -1,0 +1,23 @@
+[package]
+name = "lean-rt"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "Apache-2.0"
+description = "Lean 4.35's runtime object model, .olean/.ir reader and IR interpreter, part of leap"
+
+[dependencies]
+libc = "0.2"
+num-bigint = "0.4"
+num-traits = "0.2"
+num-integer = "0.1"
+rustc-hash = "2"
+
+[features]
+# Freed objects keep their memory with a poisoned header, and reference counting, field reads, `case` and borrowed
+# parameters check that the objects they touch are live (a violation raises SIGSEGV for the frame report).
+rc-check = []
+
+[profile.release]
+debug = 1
+panic = "abort"

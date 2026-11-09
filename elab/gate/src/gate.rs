@@ -2,19 +2,38 @@
 //!
 //! Reads Mathlib's export, trusting it (through its snapshot, `snapshot.rs`), then one block per corpus
 //! declaration from the elaborator's fragments: a header line
-//! `{"leapGate":{"index":I,"target":NAME,"error":null|STRING}}` and three parts, each
-//! introduced by `{"leapPart":"decl"|"ty"|"val"}` and holding export records:
+//! `{"leapGate":{"index":I,"target":NAME,"aux":[NAME...],"error":null|STRING}}` and parts, each
+//! introduced by `{"leapPart":KIND}` and holding export records. `aux` lists the constants the command
+//! that declared the target added besides it. Each auxiliary declaration the elaborator made comes as
+//! three parts (the last for definitions only), with `"stock":NAME` naming the stock constant it
+//! stands for:
+//!
+//! - `aux`: the auxiliary declaration, under a name of its own that the later parts mention;
+//! - `auxty`: the check that its type is definitionally equal to the stock constant's;
+//! - `auxval`: the check that its value is definitionally equal to the stock constant's.
+//!
+//! The target's parts come where the command added the target among its auxiliary declarations, and
+//! the later parts mention it as `leap.gate.I`:
 //!
 //! - `decl`: the elaborated declaration `leap.gate.I`;
 //! - `ty`: `leap.gate.I.ty : T := @X.{us}`, which checks that the elaborated type `T` is
 //!   definitionally equal to the type of the stock declaration `X`;
-//! - `val` (not for theorems): `leap.gate.I.val : ∀ P : T → Prop, P X → P v := fun _ h => h`,
-//!   which checks that the elaborated value `v` is definitionally equal to `X`'s value.
+//! - `val` (not for theorems and opaque constants): `leap.gate.I.val : ∀ P : T → Prop, P X → P v :=
+//!   fun _ h => h`, which checks that the elaborated value `v` is definitionally equal to `X`'s value.
+//!
+//! An auxiliary declaration whose stock constant is not in the environment (the environment holds the closure
+//! of the targets, so a matcher used only in a theorem's proof can be missing) is checked by the kernel alone:
+//! its `auxty` and `auxval` parts are skipped. Only a theorem's proof can need such a constant, and for theorems
+//! only the type is compared.
+//!
+//! An opaque constant (a `partial def`) is checked like a theorem: its value can influence nothing
+//! definitionally, and the kernel keeps no value of the stock one to compare with.
 //!
 //! A declaration passes when the kernel accepts all parts, the universe parameters of
-//! `leap.gate.I` are those of `X`, and the `decl` part mentions neither `X` nor an auxiliary
-//! declaration Lean makes for `X` (`is_hidden`). Writes one verdict line per block, with the CPU
-//! seconds its check took.
+//! `leap.gate.I` and of each auxiliary declaration are those of the stock constant, each auxiliary
+//! declaration stands for a constant the command added, and neither the `decl` nor an `aux` part
+//! mentions `X` or a constant the command added (`is_hidden`, `aux`). Writes one verdict line per
+//! block, with the CPU seconds its check took.
 //!
 //! A block whose check takes more than `BUDGET_SECS` CPU seconds gets the verdict stage `timeout`:
 //! a watchdog writes it and re-executes the gate with `LEAP_GATE_FROM` set to the next block, which
@@ -84,8 +103,17 @@ struct Block {
     index: u64,
     target: String,
     target_parts: Vec<Value>,
+    /// The constants the target's command added besides it.
+    aux: Vec<String>,
     error: Option<String>,
-    parts: Vec<(String, String)>,
+    parts: Vec<Part>,
+}
+
+struct Part {
+    kind: String,
+    /// The stock constant an auxiliary declaration stands for.
+    stock: Option<Value>,
+    records: String,
 }
 
 fn blocks(path: &str) -> Vec<Block> {
@@ -100,18 +128,19 @@ fn blocks(path: &str) -> Vec<Block> {
                 index: h["index"].as_u64().expect("index"),
                 target: name_str(&h["target"]),
                 target_parts: h["target"].as_array().expect("name").clone(),
+                aux: h["aux"].as_array().expect("aux").iter().map(name_str).collect(),
                 error: h["error"].as_str().map(String::from),
                 parts: Vec::new(),
             });
         } else if line.starts_with("{\"leapPart\"") {
             let v: Value = serde_json::from_str(&line).expect("part");
             let b = out.last_mut().expect("part before header");
-            b.parts.push((v["leapPart"].as_str().unwrap().to_string(), String::new()));
+            b.parts.push(Part { kind: v["leapPart"].as_str().unwrap().to_string(), stock: v.get("stock").cloned(), records: String::new() });
         } else if !line.is_empty() {
             let b = out.last_mut().expect("record before header");
             let p = b.parts.last_mut().expect("record before part");
-            p.1.push_str(&line);
-            p.1.push('\n');
+            p.records.push_str(&line);
+            p.records.push('\n');
         }
     }
     out
@@ -140,7 +169,7 @@ impl Scan {
                 self.names.insert(i.as_u64().unwrap(), n);
             } else if let Some(c) = v.get("const") {
                 consts.push(self.names[&c["name"].as_u64().unwrap()].clone());
-            } else if let Some(d) = v.get("def").or(v.get("thm")) {
+            } else if let Some(d) = v.get("def").or(v.get("thm")).or(v.get("opaque")) {
                 params = Some(
                     d["levelParams"].as_array().unwrap().iter().map(|p| self.names[&p.as_u64().unwrap()].clone()).collect(),
                 );
@@ -232,41 +261,74 @@ fn watchdog(watch: Arc<Watch>, w: Arc<Mutex<std::io::BufWriter<std::fs::File>>>,
     });
 }
 
+/// The universe parameters of the stock constant named by the components `parts`, `None` when the gate's
+/// environment does not have it.
+fn stock_params(input: &mut Input, parts: &[Value]) -> Option<Vec<String>> {
+    let mut n = 0;
+    for c in parts {
+        n = match c {
+            Value::String(s) => input.env.str_name(n, s),
+            c => input.env.num_name(n, c.as_u64().expect("name component").into()),
+        };
+    }
+    let stock = input.env.get(n).ok()?.clone();
+    Some(stock.params.iter().map(|p| input.env.names[*p as usize].to_string()).collect())
+}
+
 fn check(input: &mut Input, b: &Block) -> Result<(), (&'static str, String)> {
     if let Some(e) = &b.error {
         return Err(("elab", e.clone()));
     }
-    let stock = {
-        let mut n = 0;
-        for c in &b.target_parts {
-            n = match c {
-                Value::String(s) => input.env.str_name(n, s),
-                c => input.env.num_name(n, c.as_u64().expect("name component").into()),
-            };
-        }
-        input.env.get(n).map_err(|e| ("stock", e.to_string()))?.clone()
-    };
-    let stock_params: Vec<String> = stock.params.iter().map(|p| input.env.names[*p as usize].to_string()).collect();
+    let target_params = stock_params(input, &b.target_parts).ok_or(("stock", format!("unknown constant {}", b.target)))?;
+    let hidden = |c: &str| is_hidden(&b.target, c) || b.aux.iter().any(|a| a == c);
     let mut scan = Scan { names: HashMap::new() };
     let mut seen_decl = false;
-    for (part, records) in &b.parts {
-        let (consts, params) = scan.add(records);
-        if part == "decl" {
-            seen_decl = true;
-            let params = params.ok_or(("decl", "no declaration record".to_string()))?;
-            if params != stock_params {
-                return Err(("lparams", format!("{params:?} vs stock {stock_params:?}")));
+    // Whether the last `aux` part's stock constant is outside the environment: its checks against it are skipped.
+    let mut unchecked = false;
+    for part in &b.parts {
+        let (consts, params) = scan.add(&part.records);
+        let stage: &'static str = match part.kind.as_str() {
+            "decl" => "decl",
+            "ty" => "ty",
+            "val" => "val",
+            "aux" => "aux",
+            "auxty" => "auxty",
+            "auxval" => "auxval",
+            k => return Err(("parts", format!("unknown part {k}"))),
+        };
+        if unchecked && (stage == "auxty" || stage == "auxval") {
+            continue;
+        }
+        if stage == "decl" || stage == "aux" {
+            let params = params.ok_or((stage, "no declaration record".to_string()))?;
+            let expected = if stage == "decl" {
+                seen_decl = true;
+                target_params.clone()
+            } else {
+                let stock = part.stock.as_ref().ok_or(("aux", "no stock constant".to_string()))?;
+                let name = name_str(stock);
+                if !b.aux.contains(&name) {
+                    return Err(("aux", format!("{name} is not a constant the command added")));
+                }
+                match stock_params(input, stock.as_array().expect("name")) {
+                    Some(ps) => {
+                        unchecked = false;
+                        ps
+                    }
+                    None => {
+                        unchecked = true;
+                        params.clone()
+                    }
+                }
+            };
+            if params != expected {
+                return Err(("lparams", format!("{params:?} vs stock {expected:?}")));
             }
-            if let Some(c) = consts.iter().find(|c| is_hidden(&b.target, c)) {
+            if let Some(c) = consts.iter().find(|c| hidden(c)) {
                 return Err(("hidden", format!("mentions {c}")));
             }
         }
-        let stage: &'static str = match part.as_str() {
-            "decl" => "decl",
-            "ty" => "ty",
-            _ => "val",
-        };
-        feed(input, records).map_err(|e| (stage, e))?;
+        feed(input, &part.records).map_err(|e| (stage, e))?;
     }
     if !seen_decl {
         return Err(("decl", "no decl part".to_string()));

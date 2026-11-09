@@ -1,17 +1,19 @@
-import Sorting.Proofs
+import Sorting.Insertion
 
-namespace Sorting
+open JS.Verify.Lib
 
-open JS JS.Logic
+namespace Sorting.Insertion
 
-/-- The deep `sort` returns a new sorted permutation of its input when no element is NaN. -/
-theorem sort_sorts {s : State} {menv : EnvLoc} {insL sortL xsL : Loc} {xs : Array JS.Number}
-    (hw : World s) (henv : SortEnv s menv insL sortL) (ha : DenseNumbers s xsL xs) (hn : NoNaN xs) :
-    ∃ k₀ out s' ys, (∀ k, k₀ ≤ k → run (callFunction k (.object sortL) .undefined [.object xsL]) s =
-        (.ok (.object out), s')) ∧
-      DenseNumbers s' out ys ∧ Sorted ys ∧ ys.toList.Perm xs.toList ∧
-      s.objs.size ≤ out ∧ World s' ∧ Extends s s' := by
-  obtain ⟨k₀, out, s', hk, hd, hf, hw', hx⟩ := sort_call hw henv ha
-  exact ⟨k₀, out, s', sort xs, hk, hd, sort_sorted hn, sort_perm xs, hf, hw', hx⟩
+open JS JS.Logic JS.Shallow
 
-end Sorting
+/-- A call of the deep `sort`, from a world whose closure environment binds `sort` and the imported `insert`, with the environment of `insert.ts`, on an array of at most `2^32 - 1` elements without NaN returns an array holding a sorted permutation of it. -/
+theorem sort_sorts {realm s : State} {menv imenv : EnvLoc} {sortL fromL sortedL insL xsL : Loc} {xs : Array JS.Number}
+    (hw : World s) (hr : World realm) (hx : Extends realm s) (henv : sort_Env s menv realm sortL imenv fromL sortedL insL)
+    (ha : (Shape.toS xs).Holds s xsL) (hl : realm.objs.size ≤ xsL) (hok : xs.size ≤ 4294967295) (hn : NoNaN xs) :
+    ∃ ys, Sorted ys ∧ ys.toList.Perm xs.toList ∧
+      Total (callFunction · (.object sortL) .undefined [.object xsL])
+        (CallPost s realm [] (fun v st' => Ret.rel s [xsL] ys v st') False) s := by
+  obtain ⟨r, hm, hp, hs, _⟩ := sort_spec xs hok
+  exact ⟨r, (isSorted_sorted r).mp (hs (noNaN_contract_iff.mpr hn)), hp, sort_link hm s xsL hw hr hx henv ha hl⟩
+
+end Sorting.Insertion

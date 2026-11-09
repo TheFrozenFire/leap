@@ -94,6 +94,8 @@ records hold values of their types. -/
 theorem FlowOK.entry_of
     (henvs : ∀ l bs, W.envs l = some bs → (bs.map (·.1)).Nodup ∧ ∃ e, s.env? l = some e ∧
       ∀ x t, (x, t) ∈ bs → ∃ b, e.vars.lookup x = some b ∧ ∀ v, b.value = some v → ValueHasType W v t)
+    (himports : ∀ l bs, W.envs l = some bs → ∃ e, s.env? l = some e ∧
+      ∀ x t y, e.indirect.lookup x = some (t, y) → ImportOK W s l e bs x t y)
     (h : FlowOK W s env Γ σ Φ) : FlowOK W s env Γ σ (entryFlow []) := by
   refine h.retype (fun i a hi => by simp [entryFlow] at hi) (fun x t hx => by simp [entryFlow] at hx) ?_
   intro x vt l b v t hx hb hv ht
@@ -101,17 +103,12 @@ theorem FlowOK.entry_of
   subst t
   obtain ⟨l', b', bs, hb', hw, hm, _⟩ := h.vars x vt hx
   obtain ⟨rfl, rfl⟩ := hb.unique hb'
-  obtain ⟨_, e, he, hvars⟩ := henvs l bs hw
-  obtain ⟨e', he', hx'⟩ := hb.2
-  cases Option.some.inj (he.symm.trans he')
-  obtain ⟨b', hb'', htyped⟩ := hvars x _ hm
-  cases Option.some.inj (hx'.symm.trans hb'')
-  exact htyped v hv
+  exact binding_of henvs himports hb hw hm hv
 
 /-- The facts that hold whenever a function can be called hold where it is created. -/
 theorem FlowOK.entry (hs : StoreOK W s) (h : FlowOK W s env Γ σ Φ) :
     FlowOK W s env Γ σ (entryFlow []) :=
-  FlowOK.entry_of hs.envs h
+  FlowOK.entry_of hs.envs hs.imports h
 
 /-- A new closure over `env`, whose code is typed in the context `env` matches, has the
 function's type in the store typing that gains it. -/
@@ -139,8 +136,8 @@ theorem closureHasType_new {f : Function} {F : Ty} {c : Closure} (hs : StoreOK W
 
 /-- Allocating a typed closure object, and objects that are not closures, is a typed step. -/
 theorem Step.alloc_closure {F : Ty} {c : Closure} {o : Obj} {f : Function} {sm : Summary}
-    {inits : List String} (hs : StoreOK W s) (hg : Grows s s') (hcells : Logic.CellsWF s')
-    (ho : s'.obj? s.objs.size = some o) (hk : o.kind = .closure c)
+    {inits : List String} (hs : StoreOK W s) (hg : Grows s s') (hm : s'.modules = s.modules)
+    (hcells : Logic.CellsWF s') (ho : s'.obj? s.objs.size = some o) (hk : o.kind = .closure c)
     (hF : ∃ a r ps rest res, F = .fn a r ps rest res)
     (hct : ClosureHasType (W.withObj s.objs.size (.function F)) s' c F)
     (hcode : c.code = .function f) (hfrag : f.inFragment = true)
@@ -150,7 +147,7 @@ theorem Step.alloc_closure {F : Ty} {c : Closure} {o : Obj} {f : Function} {sm :
   ext := StoreTy.withObj_ext hs.objs_none
   ok := by
     have hl := hs.objs_none
-    refine ⟨fun l d hd => ?_, fun l bs hb => ?_, hcells⟩
+    refine ⟨fun l d hd => ?_, fun l bs hb => ?_, hcells, hs.imports_of_envs (StoreTy.withObj_ext hl) hg.envs hg.globalEnv⟩
     · simp only [StoreTy.withObj] at hd
       split at hd
       · rename_i he
@@ -165,7 +162,7 @@ theorem Step.alloc_closure {F : Ty} {c : Closure} {o : Obj} {f : Function} {sm :
       refine ⟨hnd, e, by rw [hg.envs]; exact he, fun x t hm => ?_⟩
       obtain ⟨b, hb', hbv⟩ := hv x t hm
       exact ⟨b, hb', fun v hv' => ValueHasType.mono (StoreTy.withObj_ext hl) _ (hbv v hv')⟩
-  preserves := hg.preserves W
+  preserves := hg.preserves W hm
   assigns := hg.assigns W env sm inits
   newObjs := fun l d h h' => by
     simp only [StoreTy.withObj] at h
@@ -257,7 +254,7 @@ theorem makeClosure_out {f : Function} {F : Ty} {nm : JSString} {sm : Summary}
         rcases hkp with rfl
         simp [Property.Valid, Value.Valid]; lomega
     have hcells := ht.store.cells.pushObj₂ h₁ h₂
-    refine ⟨_, Step.alloc_closure (o := o₁) ht.store hg hcells
+    refine ⟨_, Step.alloc_closure (o := o₁) ht.store hg rfl hcells
       (by simp [o₁, State.obj?, Array.getElem?_push]) rfl hFs
       (closureHasType_new ht.store ht.flow ht.tvars ht.closed ht.wf hf hwF hc hg rfl rfl rfl) rfl hfrag ?_, ?_⟩
     · intro l o' c' ho' hk'
@@ -281,7 +278,7 @@ theorem makeClosure_out {f : Function} {F : Ty} {nm : JSString} {sm : Summary}
         ⟨henv, fun _ h => (by cases h), fun _ _ h => (by cases h)⟩⟩
     refine ⟨_, Step.alloc_closure
       (o := arrowObj (.mk name params restPat body .arrow) env nm s.intrinsics.functionPrototype)
-      ht.store hg hcells (by simp) rfl hFs
+      ht.store hg rfl hcells (by simp) rfl hFs
       (closureHasType_new ht.store ht.flow ht.tvars ht.closed ht.wf hf hwF hc hg rfl rfl rfl) rfl hfrag ?_, ?_⟩
     · intro l o' c' ho' hk'
       simp only [Logic.obj?_pushObj] at ho'
@@ -334,7 +331,7 @@ theorem Step.alloc_storage {W : StoreTy} {s : State} {o : Obj} {d : ObjTy} {env 
   ok := by
     have hl := hs.objs_none
     have hg := Grows.push s o
-    refine ⟨fun l d' hd' => ?_, fun l bs hb => ?_, hcells⟩
+    refine ⟨fun l d' hd' => ?_, fun l bs hb => ?_, hcells, hs.imports_of_envs (StoreTy.withObj_ext hl) hg.envs hg.globalEnv⟩
     · simp only [StoreTy.withObj] at hd'
       split at hd'
       · rename_i he; subst he; cases hd'

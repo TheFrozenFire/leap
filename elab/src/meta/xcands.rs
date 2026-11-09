@@ -16,6 +16,7 @@
 use super::discr::Trie;
 use super::{MKind, Meta, R};
 use crate::expr::Expr;
+use crate::name::Name;
 use rustc_hash::FxHashMap;
 use std::rc::Rc;
 
@@ -28,16 +29,32 @@ pub struct XCands {
     pub refused: u64,
     /// The number of universe parameters of each instance, `u32::MAX` for one missing from the environment.
     lparams: Vec<u32>,
+    /// Buffers for building keys, which are copied only when stored.
+    scratch: (Vec<u32>, Vec<(bool, u32)>, Vec<u32>),
+}
+
+impl XCands {
+    /// Drop the candidates kept for later declarations.
+    pub fn clear(&mut self) {
+        self.map.clear();
+    }
 }
 
 impl Meta {
     /// `dt_get_unify` on the instance tree, by priority (a stable sort), from an earlier declaration when it
     /// retrieved the same.
     pub(crate) fn inst_unify(&mut self, trie: &Trie, body: Expr) -> R<Rc<[u32]>> {
-        let Some(key) = self.xcands_key(body) else {
+        let mut scratch = std::mem::take(&mut self.xcands.scratch);
+        let r = self.inst_unify_keyed(trie, body, &mut scratch);
+        self.xcands.scratch = scratch;
+        r
+    }
+    fn inst_unify_keyed(&mut self, trie: &Trie, body: Expr, scratch: &mut (Vec<u32>, Vec<(bool, u32)>, Vec<u32>)) -> R<Rc<[u32]>> {
+        if self.xcands_key(body, scratch).is_none() {
             return self.inst_unify_go(trie, body);
-        };
-        if let Some((c, found)) = self.xcands.map.get(&key) {
+        }
+        let key = &scratch.0;
+        if let Some((c, found)) = self.xcands.map.get(key.as_slice()) {
             if self.shared_readable(found) {
                 self.xcands.hits += 1;
                 return Ok(c.clone());
@@ -50,13 +67,21 @@ impl Meta {
         let c = r?;
         if let Some(found) = found {
             self.xcands.stores += 1;
-            self.xcands.map.insert(key, (c.clone(), found));
+            self.xcands.map.insert(scratch.0.clone(), (c.clone(), found));
         }
         Ok(c)
     }
 
     pub(super) fn prepare_instance_lparams(&mut self) {
         self.xcands.lparams = self.info.instances.iter().map(|e| self.env.get(e.name).map_or(u32::MAX, |c| c.lparams.len() as u32)).collect();
+    }
+
+    pub(super) fn push_instance_lparams(&mut self, n: Name) {
+        let k = self.env.get(n).map_or(u32::MAX, |c| c.lparams.len() as u32);
+        self.xcands.lparams.push(k);
+    }
+    pub(super) fn pop_instance_lparams(&mut self) {
+        self.xcands.lparams.pop();
     }
 
     /// The number of universe parameters of instance `i`, `None` when it is not in the environment.
@@ -71,12 +96,21 @@ impl Meta {
         Ok(c.into())
     }
 
-    fn xcands_key(&mut self, body: Expr) -> Option<Vec<u32>> {
-        let (mut toks, mut vars, mut lvars) = (Vec::with_capacity(32), Vec::new(), Vec::new());
+    /// The key of `body` in `scratch.0`, `None` when it has none.
+    fn xcands_key(&mut self, body: Expr, scratch: &mut (Vec<u32>, Vec<(bool, u32)>, Vec<u32>)) -> Option<()> {
+        let (toks, vars, lvars) = scratch;
+        toks.clear();
+        vars.clear();
+        lvars.clear();
         toks.push(self.cfg.bits());
-        self.ser(body, &mut toks, &mut vars, &mut lvars)?;
+        // The local instances are entries of the index.
+        toks.push(self.local_insts.len() as u32);
+        for &(n, prio) in &self.local_insts {
+            toks.extend([n.0, prio]);
+        }
+        self.ser(body, toks, vars, lvars)?;
         toks.push(u32::MAX);
-        for (fv, i) in vars {
+        for &(fv, i) in vars.iter() {
             if fv {
                 let d = &self.fvars[i as usize];
                 if d.val.is_some() && !d.nondep {
@@ -87,6 +121,6 @@ impl Meta {
                 toks.push(wild as u32 | (self.dassign.contains_key(&i) as u32) << 1);
             }
         }
-        Some(toks)
+        Some(())
     }
 }

@@ -135,7 +135,7 @@ theorem run_push (hw : World s) (h : DenseArray s l vals) {v : Value}
   have h1 : run (objSet call l (.ofNat vals.length) v (.object l)) s =
       (.ok true, { s with objs := s.objs.set! l (denseArray s.intrinsics.arrayPrototype (vals ++ [v])) }) := by
     simp only [Array.set!_eq_setIfInBounds] at hc
-    simp [objSet, setWithOwnDescriptor, run_bind, run_findProperty (h.findPropertyP_end hw hs),
+    simp [objSet, setWithOwnDescriptor, run_bind, run_getObj h, run_findProperty (h.findPropertyP_end hw hs),
       run_getOwnProperty h (by rfl), hown, hc, denseArray]
   have h2 : run (objSet call l (.string lengthKey) (.number (.ofNat (vals.length + 1))) (.object l))
       { s with objs := s.objs.set! l (denseArray s.intrinsics.arrayPrototype (vals ++ [v])) } =
@@ -244,7 +244,7 @@ theorem run_slice (hw : World s) (h : DenseArray s l vals) {k : Nat} {args : Lis
       rw [List.take_add_one, List.getElem?_drop]
       simp [show start + i < vals.length from hlt]
     rw [hpart] at hc
-    simp only [Nat.zero_add, run_bind, hasIndex, hasProperty, run_findProperty hfind, run_pure,
+    simp only [Nat.zero_add, run_bind, hasIndex, run_hasProperty hd (by simp [denseArray]) hfind, run_pure,
       Option.isSome_some, ↓reduceIte, getIndex, run_getProp hget, createIndex,
       createDataPropertyOrThrow, hc]
     simp [st, Array.set!_eq_setIfInBounds, push_setIfInBounds]
@@ -290,13 +290,5 @@ theorem run_floor {s : State} {call : CallFn} {thisV : Value} {x : Number} {rest
     run (Builtins.Math.exactUnary "floor" call thisV (.number x :: rest)) s =
       (.ok (.number x.floor), s) := by
   simp [Builtins.Math.exactUnary, toNumber, arg]
-
-/-- The global `Math` object of a world and its `floor` method. -/
-theorem World.mathFloor {s : State} (hw : World s) :
-    ∃ g b m f fo, s.env? s.globalEnv = some g ∧ g.vars.lookup "Math" = some b ∧
-      b.value = some (.object m) ∧ getPropP s m (ofString "floor") = some (.object f) ∧
-      s.obj? f = some fo ∧ fo.kind = .builtin "Math.floor" := by
-  obtain ⟨g, b, m, mo, hg, hb, hbv, hm, f, w, e, c, fo, hp, hf, hk⟩ := hw.realm.math
-  exact ⟨g, b, m, f, fo, hg, hb, hbv, by rw [getPropP, findPropertyP_own hm hp]; rfl, hf, hk⟩
 
 end JS.Logic

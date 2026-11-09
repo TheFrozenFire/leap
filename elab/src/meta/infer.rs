@@ -4,6 +4,7 @@ use crate::env::{Kind, TCache};
 use crate::expr::{E, Expr, BI};
 use crate::level::{Level, LNode};
 use crate::name::Name;
+use smallvec::SmallVec;
 
 impl Meta {
     /// `instantiateBetaRevRange`: instantiate loose bvars with `args`
@@ -69,6 +70,10 @@ impl Meta {
             E::Proj(s, i, x) => {
                 let x2 = self.ibr(x, off, args, cache);
                 self.st.mk(E::Proj(s, i, x2))
+            }
+            E::MData(kv, x) => {
+                let x2 = self.ibr(x, off, args, cache);
+                self.st.mdata(kv, x2)
             }
             _ => e,
         };
@@ -139,6 +144,7 @@ impl Meta {
             E::Pi(..) => self.infer_pi(e),
             E::Lam(..) | E::Let(..) => self.infer_lambda(e),
             E::Proj(s, i, x) => self.infer_proj(s, i, x),
+            E::MData(_, x) => self.infer(x),
             _ => unreachable!(),
         }
     }
@@ -234,8 +240,16 @@ impl Meta {
             return err("invalid projection: structure mismatch");
         }
         let Some((ctor, nparams, _)) = self.is_structure_like(c) else { return err("invalid projection: not a structure") };
-        let cf = self.st.cnst_l(ctor, us);
-        let mut ct = self.infer_app(cf, &targs[..nparams as usize])?;
+        // The constructor's type starts with a binder for each parameter, so this is substitution alone.
+        let mut ct = match self.caches.ctor_type.get(&t) {
+            Some(&ct) => ct,
+            None => {
+                let cf = self.st.cnst_l(ctor, us);
+                let ct = self.infer_app(cf, &targs[..nparams as usize])?;
+                self.caches.ctor_type.insert(t, ct);
+                ct
+            }
+        };
         for k in 0..i {
             ct = self.whnf(ct);
             let E::Pi(_, _, _, b) = self.st.get(ct) else { return err("invalid projection") };
@@ -326,8 +340,8 @@ impl Meta {
         match self.st.get(e) {
             E::Const(c, us) => {
                 let ci = self.find(c)?;
-                let (ty, ps) = (ci.ty, ci.lparams.clone());
-                let us = self.st.lv.list_get(us).to_vec();
+                let (ty, ps) = (ci.ty, SmallVec::from_slice(&ci.lparams));
+                let us = SmallVec::from_slice(self.st.lv.list_get(us));
                 (ps.len() == us.len()).then_some((ty, LSub(ps, us)))
             }
             E::FVar(x) => Some((self.fvars[x as usize].ty, LSub::default())),
@@ -359,6 +373,7 @@ impl Meta {
             E::Pi(..) if n == 0 => LB3::False,
             E::Pi(_, _, _, b) => self.is_arrow_prop(b, n - 1, sub),
             E::Let(_, _, _, b, _) => self.is_arrow_prop(b, n, sub),
+            E::MData(_, x) => self.is_arrow_prop(x, n, sub),
             _ => LB3::Undef,
         }
     }
@@ -375,6 +390,7 @@ impl Meta {
             E::Let(_, _, _, b, _) => self.is_prop_quick_app(b, n, sub),
             E::Lam(..) if n == 0 => LB3::False,
             E::Lam(_, _, _, b) => self.is_prop_quick_app(b, n - 1, sub),
+            E::MData(_, x) => self.is_prop_quick_app(x, n, sub),
             _ => LB3::Undef,
         }
     }
@@ -394,6 +410,7 @@ impl Meta {
                 }
             }
             E::App(f, _) => self.is_prop_quick_app(f, 1, sub),
+            E::MData(_, x) => self.is_prop_quick_sub(x, sub),
             E::BVar(_) | E::Proj(..) => LB3::Undef,
         }
     }
@@ -402,6 +419,7 @@ impl Meta {
         let r = match self.st.get(t) {
             E::Pi(_, _, d, b) if n > 0 => (self.is_arrow_proposition(b, n - 1, sub), d),
             E::Let(_, d, _, b, _) => (self.is_arrow_proposition(b, n, sub), d),
+            E::MData(_, x) => return self.is_arrow_proposition(x, n, sub),
             E::BVar(i) if n == 0 => return Err(i),
             _ if n == 0 => return Ok(self.is_prop_quick_sub(t, sub)),
             _ => return Ok(LB3::Undef),
@@ -438,6 +456,7 @@ impl Meta {
             E::Let(_, _, _, b, _) => self.is_proof_quick_app(b, n),
             E::Lam(_, _, _, b) if n == 0 => self.is_proof_quick(b),
             E::Lam(_, _, _, b) => self.is_proof_quick_app(b, n - 1),
+            E::MData(_, x) => self.is_proof_quick_app(x, n),
             _ => LB3::Undef,
         }
     }
@@ -452,6 +471,7 @@ impl Meta {
                 None => LB3::Undef,
             },
             E::App(f, _) => self.is_proof_quick_app(f, 1),
+            E::MData(_, x) => self.is_proof_quick(x),
         }
     }
     /// Whether `e` is a type (its type is a sort).
@@ -547,4 +567,4 @@ pub enum LB3 {
 
 /// A universe substitution (parameters, levels) still to be applied to a constant's type.
 #[derive(Default)]
-pub struct LSub(Vec<crate::name::Name>, Vec<Level>);
+pub struct LSub(SmallVec<[Name; 4]>, SmallVec<[Level; 4]>);

@@ -381,6 +381,8 @@ ECMAScript code:
   `values`.
 - `thenFinally`, `catchFinally`: the closures of Promise.prototype.finally (§27.2.5.3) with
   onFinally and C, and `valueThunk`, `thrower` the closures they create.
+- `asyncModuleFulfilled module`, `asyncModuleRejected module`: onFulfilled and onRejected of
+  ExecuteAsyncModule (§16.2.1.6.1.3.2), for the module record of that index.
 
 Records the closures share (§6.2.1) are `record` objects. -/
 inductive BuiltinClosure where
@@ -401,6 +403,15 @@ inductive BuiltinClosure where
   | catchFinally (onFinally : Value) (c : Value)
   | valueThunk (v : Value)
   | thrower (reason : Value)
+  | asyncModuleFulfilled (module : Nat)
+  | asyncModuleRejected (module : Nat)
+
+/-- A ResolvedBinding Record (§16.2.1.7.2.2): the module, by its index in the state's module
+records, and the name of the binding an export resolves to, or its namespace object. -/
+inductive ResolvedBinding where
+  | binding (module : Nat) (name : String)
+  | namespaceObject (module : Nat)
+  deriving DecidableEq, Inhabited
 
 /-- What kind of object an object is: its internal slots and which internal methods it has.
 
@@ -431,6 +442,10 @@ inductive BuiltinClosure where
 - `record fields`: a Record (§6.2.1) that abstract closures share, by its fields in order; never
   a language value.
 - `timer id`: the handle the host's `setTimeout` returns for its timer of that identity.
+- `moduleNamespace module exports`: a module namespace exotic object (§10.4.6) with [[Module]]
+  and [[Exports]], each export with the binding it resolves to. Its exports are its `unmodelled`
+  keys: their properties are not in `props`, and its internal methods read them from the
+  bindings.
 -/
 inductive ObjKind where
   | ordinary
@@ -451,11 +466,13 @@ inductive ObjKind where
   | asyncContext (capability : PromiseCapability) (k : Option (List Frame))
   | record (fields : Array Value)
   | timer (id : Nat)
+  | moduleNamespace (module : Nat) (exports : List (JSString × ResolvedBinding))
 
 /-- An object: its kind, its own properties in creation order, [[Prototype]] and
 [[Extensible]]. `unmodelled` lists the keys of properties the specification (or the host)
 gives the object that the semantics does not model; they are non-enumerable, and looking one
-of them up aborts. -/
+of them up aborts. The unmodelled keys of a module namespace object are its exports, whose
+properties its internal methods compute. -/
 structure Obj where
   kind : ObjKind
   props : List (PropertyKey × Property) := []
@@ -483,12 +500,16 @@ structure ThisBinding where
 /-- A declarative environment record with its outer environment (§9.1). The environment records
 with a `this` binding (HasThisBinding) are those of functions other than arrow functions and the
 module's. `unmodelled` lists names the record binds in the specification that the semantics
-does not model, resolving one of them aborts. -/
+does not model, resolving one of them aborts. `indirect` gives the import bindings of a module
+environment record (§9.1.1.5): an initialized immutable binding in `vars` without a value of its
+own whose value is that of the target binding, by the name it has in the environment record of
+the target module (CreateImportBinding, §9.1.1.5.5). -/
 structure EnvRec where
   vars : List (String × Binding) := []
   outer : Option EnvLoc
   thisBinding : Option ThisBinding := none
   unmodelled : List String := []
+  indirect : List (String × (EnvLoc × String)) := []
   deriving Inhabited
 
 /-- The intrinsic objects (§6.1.7.4) the semantics refers to directly. -/
@@ -533,13 +554,56 @@ structure Timer where
   callback : Value
   args : List Value
 
-/-- The state of the host (`JS.Host`): the output trace of `console.log`, the pending timers,
-the current time in milliseconds and the identity of the next timer. -/
+/-- A host-provided `Math.random` result in the half-open interval `[0, 1)`. -/
+structure RandomSample where
+  value : Number
+  nonnegative : Number.lessThan value Number.posZero = some false
+  belowOne : Number.lessThan value (Number.ofNat 1) = some true
+
+/-- An infinite stream of host-provided random samples. Verification quantifies over the stream. -/
+abbrev RandomOracle := Nat → RandomSample
+
+/-- The state of the host (`JS.Host`): console output, pending timers, the clock, timer identities and the random oracle's consumption cursor. -/
 structure HostState where
   output : Array JSString := #[]
   timers : List Timer := []
   now : Nat := 0
   nextTimer : Nat := 1
+  randomOracle : RandomOracle := fun _ => ⟨Number.posZero, by decide +kernel, by decide +kernel⟩
+  randomCursor : Nat := 0
+
+/-- The [[Status]] of a Cyclic Module Record (§16.2.1.6, Table 47). The loading phase is the
+frontend's, so records start `unlinked`. -/
+inductive ModuleStatus where
+  | unlinked | linking | linked | evaluating | evaluatingAsync | evaluated
+  deriving DecidableEq, Inhabited
+
+/-- [[AsyncEvaluationOrder]] of a Cyclic Module Record: unset, the order in which the module
+became asynchronously evaluating, or done. -/
+inductive AsyncEvaluationOrder where
+  | unset
+  | order (n : Nat)
+  | done
+  deriving DecidableEq, Inhabited
+
+/-- A Source Text Module Record (§16.2.1.7, Table 48, with the fields of Cyclic Module Records,
+Table 47): its syntax, the modules its requests resolve to by their indices ([[LoadedModules]]),
+and the fields linking and evaluation change. [[HasTLA]] is whether its body suspends. -/
+structure ModuleRecord where
+  source : Module
+  loaded : List (String × Nat)
+  status : ModuleStatus := .unlinked
+  environment : Option EnvLoc := none
+  namespaceObject : Option Loc := none
+  dfsIndex : Nat := 0
+  dfsAncestorIndex : Nat := 0
+  cycleRoot : Option Nat := none
+  evaluationError : Option Value := none
+  asyncEvaluationOrder : AsyncEvaluationOrder := .unset
+  topLevelCapability : Option PromiseCapability := none
+  asyncParentModules : List Nat := []
+  pendingAsyncDependencies : Nat := 0
+  deriving Inhabited
 
 /-- The machine state: the object store, the environment store, the symbol table, and the
 intrinsics. -/
@@ -556,6 +620,10 @@ structure State where
   /-- The queue of the jobs HostEnqueuePromiseJob (§9.5.5) enqueues, oldest first. -/
   jobs : List Job := []
   host : HostState := {}
+  /-- The module records of the program, by index. -/
+  modules : Array ModuleRecord := #[]
+  /-- [[ModuleAsyncEvaluationCount]] (§9.6.3). -/
+  moduleAsyncEvaluationCount : Nat := 1
 
 instance : Inhabited Obj := ⟨{ kind := .ordinary, proto := none }⟩
 instance : Inhabited State :=
