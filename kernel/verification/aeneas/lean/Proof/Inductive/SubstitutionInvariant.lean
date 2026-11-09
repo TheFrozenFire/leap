@@ -135,4 +135,39 @@ theorem checker_subst_many_inv {W G Δ names} {before : check.Checker}
   have resultRead := (Terms.subst_many_of_memo store.terms store.scopes.block store.scopes.subst source arguments call).2.2
   exact ⟨extension, valid, preserved, resultRead⟩
 
+/-- Single substitution appends source nodes and metadata and retains universe storage. -/
+theorem subst_prefix {before after body value result}
+    (call : term.Terms.subst before body value = ok (result, after)) :
+    arenaData before.scope.nodes <+: arenaData after.scope.nodes ∧
+      arenaData before.scope.meta <+: arenaData after.scope.meta ∧ after.u = before.u := by
+  unfold term.Terms.subst term.Terms.subst_at term.scope_adapter.single scope_backend.Storage.single at call
+  obtain ⟨⟨out, next⟩, substitution, call⟩ := bind_eq_ok call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  cases Result.ok_injective call
+  have growth := (Terms.subst_effect save_subst_prefix _ _ _ _ _ substitution).holds
+  exact ⟨growth.1, growth.2, rfl⟩
+
+/-- The actual single substitution used by positivity checking preserves the full evaluator and term-store invariants and records its lifted mathematical reading. -/
+theorem checker_subst_inv {W G Δ names} {before : check.Checker}
+    {body value result terms assignment expression argument}
+    (gate : Needs.NativeTermsFrame)
+    (invariant : Nbe.Inv W G Δ names before.en)
+    (store : Terms.StoreInvariant before.en.t before.en.env assignment)
+    (source : ExprReads before.en.t before.en.env assignment body expression)
+    (input : ExprReads before.en.t before.en.env assignment value argument)
+    (call : term.Terms.subst before.en.t body value = ok (result, terms)) :
+    Nbe.TermsWorldExtends W (worldWithTerms W before.en terms) before.en.t terms before.en.env ∧
+      Nbe.Inv (worldWithTerms W before.en terms) G Δ names {before.en with t := terms} ∧
+      Terms.StoreInvariant terms before.en.env assignment ∧
+      ExprReads terms before.en.env assignment result (expression.instantiate1Lift argument 0) := by
+  obtain ⟨nodes, metadata, universes⟩ := subst_prefix call
+  have bound : (arenaData terms.scope.nodes).length ≤ U32.max :=
+    Terms.subst_at_count_bound
+      invariant.termStore.choose_spec.2.2.2.2 call
+  have preserved := store.subst_at source input call
+  obtain ⟨extension, valid⟩ := inv_withTerms gate invariant nodes metadata
+    (by rw [universes]) preserved.terms bound
+  have resultRead := (Terms.terms_subst_of_memo store.terms store.scopes.subst source input call).2.2.2
+  exact ⟨extension, valid, preserved, resultRead⟩
+
 end Kernel.Proof.Inductive

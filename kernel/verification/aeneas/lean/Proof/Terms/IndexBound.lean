@@ -215,4 +215,11 @@ theorem subst_many_count_bound {t t' body values result}
     (arenaData t'.scope.nodes).length ≤ U32.max :=
   request_subst_many (P := NodeCountBound) bound call
 
+/-- Successful single substitution preserves the reserved source-index bound. -/
+theorem subst_at_count_bound {t t' body value depth result}
+    (bound : (arenaData t.scope.nodes).length ≤ U32.max)
+    (call : term.Terms.subst_at t body value depth = ok (result, t')) :
+    (arenaData t'.scope.nodes).length ≤ U32.max :=
+  request_subst_at (P := NodeCountBound) bound call
+
 end Kernel.Proof.Terms
