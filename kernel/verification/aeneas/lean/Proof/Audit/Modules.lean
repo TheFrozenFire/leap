@@ -1399,6 +1399,7 @@ import Proof.Spec.BlockRuleClosed
 import Proof.Spec.BlockRuleGood
 import Proof.Spec.BlockRuleReading
 import Proof.Spec.BlockRuleReady
+import Proof.Spec.BlockRuleRhs
 import Proof.Spec.CheckedPrefix
 import Proof.Spec.CleanDerivation
 import Proof.Spec.CleanModel
