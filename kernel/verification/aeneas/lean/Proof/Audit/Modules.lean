@@ -75,7 +75,9 @@ import Proof.Inductive.ConstructorTelescopeTyping
 import Proof.Inductive.ConstructorTypeChecking
 import Proof.Inductive.ConstructorTypeChecks
 import Proof.Inductive.ConstructorTypeProvenance
+import Proof.Inductive.DeclarationCheckingSequence
 import Proof.Inductive.DeclarationEffects
+import Proof.Inductive.DeclarationHistory
 import Proof.Inductive.DeclarationReadingGrowth
 import Proof.Inductive.Declare
 import Proof.Inductive.DeclareConstructors
@@ -777,6 +779,7 @@ import Proof.Nbe.DeclInversion
 import Proof.Nbe.DeclRules
 import Proof.Nbe.DeclSubst
 import Proof.Nbe.DeclSyntax
+import Proof.Nbe.DeclarationComposition
 import Proof.Nbe.DeclaredSignature
 import Proof.Nbe.DefinitionChecks
 import Proof.Nbe.DefinitionFootprint
