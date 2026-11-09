@@ -205,7 +205,7 @@ theorem InferCohT.lam_case {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace}
   have hD₂C : ValComplete W D₂ := hD₂.derives.sized.choose_spec.complete hW hΔc
     ⟨fun i hi => hs₂ i (Mentions.lamD hn hi), fun i a hi ha => (hc₂ i a (Mentions.lamD hn hi) ha).1⟩
   have hD : ProvT W tr Δ arg M D₁ D₂ (insert m₁ (insert m₂ S)) :=
-    ProvT.sameOcc_of_links (hl.restrict fun i hi => Mentions.lamD hn hi) hD₁ hD₂
+    ProvT.sameOcc_of_links (Or.inr (hfrag.lam_dom hn)) (hl.restrict fun i hi => Mentions.lamD hn hi) hD₁ hD₂
   have hσ : CellsLinkedT W tr Δ arg M (fun i => Mentions W b (i + 1)) σ₁' σ₂' S :=
     (hl.agree ⟨hag₁.1, fun i hi => hag₁.2 i hi⟩ ⟨hag₂.1, fun i hi => hag₂.2 i hi⟩).restrict
       fun i hi => Mentions.lamB hn hi
@@ -256,8 +256,8 @@ theorem InferCohT.step {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace}
   | bound hn =>
     exact InferCohT.var_case IH hb hK hMK hn hc₁ hc₂ hl h₁ h₂ hκ₁ hκ₂ hn₁ hn₂ hbc₁ hbc₂ hw₁ hw₂ d₁ d₂
       dc dc' ho hX hY
-  | lam hn hbody =>
-    exact InferCohT.lam_case IH hW hΔc hfr hb hK hMK hn (.lam hn hbody) hs₁ hc₁ hc₂ hl h₁ h₂ hκ₁ hκ₂
+  | lam hn hdom hbody =>
+    exact InferCohT.lam_case IH hW hΔc hfr hb hK hMK hn (.lam hn hdom hbody) hs₁ hc₁ hc₂ hl h₁ h₂ hκ₁ hκ₂
       hn₁ hn₂ hbc₁ hbc₂ hw₁ hw₂ d₁ d₂ dc dc' ho hX hY
 
 end Kernel.Proof.Nbe

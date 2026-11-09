@@ -484,7 +484,7 @@ theorem BodyCoherenceT.lam_case {W : World} {R : Reading V} {Δ : Ctx} {tr : Tra
     ⟨fun i hi => hsv i (Mentions.lamD hn hi), fun i a hi ha => (hcv i a (Mentions.lamD hn hi) ha).1⟩
   have hD : ProvT W tr Δ arg M Dg Da (insert m₃ (insert ma S)) :=
     ProvT.sameOcc_of_links (ps := Δ.params) (sc := Δ.scope) (ps' := Δ.params) (sc' := Δ.scope)
-      (hlv.restrict fun i hi => Mentions.lamD hn hi) (by simpa [Ctx.rescope] using hDg)
+      (Or.inr (hfrag.lam_dom hn)) (hlv.restrict fun i hi => Mentions.lamD hn hi) (by simpa [Ctx.rescope] using hDg)
       (by simpa [Ctx.rescope] using hDa)
   -- The inner body's captures.
   have hσ : CellsLinkedT W tr Δ arg M (fun i => Mentions W b₂ (i + 1)) σg' σv S :=
