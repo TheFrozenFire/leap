@@ -107,4 +107,33 @@ theorem ProvT.sameOcc_of_links {Δ arg} {σ σ' : CEnv} {e c c' ps sc ps' sc' n 
   exact .sameOcc (Sf := Sf) hl.1 hl.2.1 (fun i c₀ c₀' hm h₀ h₀' => (hP i (hex i hm)).2 c₀ c₀' hm h₀ h₀')
     (fun i hm => (hP i (hex i hm)).1) he he'
 
+/-- **A certificate recorded in the ghost trace**, with its roots: the atom
+certificate records nothing; a Π certificate records its domain and its
+instantiation at the fresh rigid variable; an instantiation certificate
+records its instantiation. -/
+inductive ViewCertT.OK (W : World) (tr : Trace) (Δ : Ctx) : ViewCert → CVal → Finset Nat → Prop
+  | atom {c} : ¬ c.IsLamType → ViewCertT.OK W tr Δ .atom c ∅
+  | pi {P D k A β dc bc nD nβ SD Sβ} : IsPi P → DerivesT W tr Δ (.dom P D) nD → P.Fresh k → A.Fresh k →
+      DerivesT W tr Δ (.inst P (.rigidVar k A) β) nβ → ViewCertT.OK W tr Δ dc D SD →
+      ViewCertT.OK W tr Δ bc β Sβ → ViewCertT.OK W tr Δ (.pi D k A β dc bc) P (insert nD (insert nβ (SD ∪ Sβ)))
+  | inst {P cP a τ SP n} : IsPi P → ViewCertT.OK W tr Δ cP P SP → ¬ a.IsLamType →
+      (∀ d σ b, P = .pi d σ b → cP = .atom → ∀ i, ClosureMentions W d b i →
+        ∃ c, σ.cell i = some c ∧ ¬ c.IsLamType) →
+      DerivesT W tr Δ (.inst P a τ) n → ViewCertT.OK W tr Δ (.inst P cP a) τ (insert n SP)
+
+/-- A recorded certificate fits its code. -/
+theorem ViewCertT.OK.forget {Δ κ c S} (h : ViewCertT.OK W tr Δ κ c S) : ∃ w, ViewCert.OK W Δ κ c w := by
+  induction h with
+  | atom h => exact ⟨0, .atom h⟩
+  | pi hP hD hPk hAk hβ _ _ ihD ihβ =>
+    obtain ⟨_, sD⟩ := hD.derives.sized
+    obtain ⟨_, sβ⟩ := hβ.derives.sized
+    obtain ⟨_, oD⟩ := ihD
+    obtain ⟨_, oβ⟩ := ihβ
+    exact ⟨_, .pi hP sD hPk hAk sβ oD oβ⟩
+  | inst hP _ ha hcells hi ih =>
+    obtain ⟨_, si⟩ := hi.derives.sized
+    obtain ⟨_, oP⟩ := ih
+    exact ⟨_, .inst hP oP ha hcells si⟩
+
 end Kernel.Proof.Nbe
