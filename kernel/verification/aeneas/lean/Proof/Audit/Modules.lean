@@ -1032,6 +1032,7 @@ import Proof.Nbe.ProvenanceProj
 import Proof.Nbe.ProvenanceRename
 import Proof.Nbe.ProvenanceSlot
 import Proof.Nbe.ProvenanceSupport
+import Proof.Nbe.ProvenanceTraced
 import Proof.Nbe.ProvenanceViews
 import Proof.Nbe.PruneCorrectBE
 import Proof.Nbe.PruneFinishBE

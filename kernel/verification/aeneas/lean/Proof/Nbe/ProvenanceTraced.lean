@@ -1,0 +1,110 @@
+import Proof.Nbe.TracedCases
+import Proof.Nbe.ProvenanceClosure
+
+open Aeneas Aeneas.Std
+
+namespace Kernel.Proof.Nbe
+
+/-! # Provenance links recorded in a ghost trace
+
+The fragment's links (`ProvT`) are the four kinds its cycle produces:
+reflexive links of codes free of designated variables, tag variants of a
+link's target, a designated rigid variable linked to its argument by the
+argument's recorded checks (`ArgCheckedT`), and two recorded evaluations of
+one source occurrence under environments whose mentioned cells are linked.
+A link is indexed by the trace nodes it records, its **roots**: the nodes of
+its recorded derivations and its sub-links' roots. Its support is the
+support of its roots (`Trace.supp`), so evidence shared between links counts
+once. Environments linked cell by cell (`CellsLinkedT`) record the union of
+their cells' roots. -/
+
+variable {W : World} {tr : Trace}
+
+/-- A recorded checked typing of a code: its full value type, or the full
+inference of a source occurrence evaluating to it, with their nodes. -/
+def CheckedTypingT (W : World) (tr : Trace) (Δ : Ctx) (a ta : CVal) (S : Finset Nat) : Prop :=
+  (∃ n, DerivesT W tr Δ (.vtype .full a ta) n ∧ S = {n}) ∨
+    ∃ σ e ne ni, DerivesT W tr Δ (.eval σ e a) ne ∧ DerivesT W tr Δ (.infer .full σ e ta) ni ∧
+      S = {ne, ni}
+
+/-- A recorded conversion in either orientation, at node `n`. -/
+def ConvEitherT (W : World) (tr : Trace) (Δ : Ctx) (x y : CVal) (n : Nat) : Prop :=
+  DerivesT W tr Δ (.conv x y) n ∨ DerivesT W tr Δ (.conv y x) n
+
+/-- **An argument's recorded checking evidence** against a domain `D`: a
+checked typing of the argument and a conversion of `D` with that type. -/
+def ArgCheckedT (W : World) (tr : Trace) (Δ : Ctx) (D a : CVal) (S : Finset Nat) : Prop :=
+  ∃ ta St nc, CheckedTypingT W tr Δ a ta St ∧ ConvEitherT W tr Δ D ta nc ∧ S = insert nc St
+
+/-- **Provenance links recorded in a ghost trace**, with their roots. -/
+inductive ProvT (W : World) (tr : Trace) (Δ : Ctx) (arg : Nat → CVal → Option CVal) :
+    CVal → CVal → Finset Nat → Prop
+  | refl {c} : DesigFresh arg c → ProvT W tr Δ arg c c ∅
+  | variant {c₀ c c' S} : ProvT W tr Δ arg c₀ c S → TagVariant W.ClassFits c c' → ProvT W tr Δ arg c₀ c' S
+  | rigidArg {k D a S} : arg k D = some a → ArgCheckedT W tr Δ D a S → ProvT W tr Δ arg (.rigidVar k D) a S
+  | sameOcc {σ σ' : CEnv} {e c c' ps sc ps' sc' n n' S} {Sf : Nat → Finset Nat} : σ.subst = σ'.subst →
+      (∀ i, Mentions W e i → ((σ.cell i).isSome ↔ (σ'.cell i).isSome)) →
+      (∀ i c₀ c₀', Mentions W e i → σ.cell i = some c₀ → σ'.cell i = some c₀' →
+        ProvT W tr Δ arg c₀ c₀' (Sf i)) → (∀ i, Mentions W e i → Sf i ⊆ S) →
+      DerivesT W tr (Δ.rescope ps sc) (.eval σ e c) n → DerivesT W tr (Δ.rescope ps' sc') (.eval σ' e c') n' →
+      ProvT W tr Δ arg c c' (insert n (insert n' S))
+
+/-- Two environments have the same cells on what `m` selects, linked by
+recorded links whose roots lie in `S`. -/
+def CellsLinkedT (W : World) (tr : Trace) (Δ : Ctx) (arg : Nat → CVal → Option CVal) (m : Nat → Prop)
+    (σ σ' : CEnv) (S : Finset Nat) : Prop :=
+  σ.subst = σ'.subst ∧ (∀ i, m i → ((σ.cell i).isSome ↔ (σ'.cell i).isSome)) ∧
+    ∀ i c c', m i → σ.cell i = some c → σ'.cell i = some c' → ∃ S₀, S₀ ⊆ S ∧ ProvT W tr Δ arg c c' S₀
+
+theorem CellsLinkedT.mono {Δ arg m σ σ' S S'} (h : CellsLinkedT W tr Δ arg m σ σ' S) (hS : S ⊆ S') :
+    CellsLinkedT W tr Δ arg m σ σ' S' :=
+  ⟨h.1, h.2.1, fun i c c' hm hc hc' => (h.2.2 i c c' hm hc hc').imp fun _ h => ⟨h.1.trans hS, h.2⟩⟩
+
+theorem CellsLinkedT.restrict {Δ arg m m' σ σ' S} (h : CellsLinkedT W tr Δ arg m σ σ' S)
+    (hm : ∀ i, m' i → m i) : CellsLinkedT W tr Δ arg m' σ σ' S :=
+  ⟨h.1, fun i hi => h.2.1 i (hm i hi), fun i c c' hi hc hc' => h.2.2 i c c' (hm i hi) hc hc'⟩
+
+/-- Equal environments of cells free of designated variables are linked
+without evidence. -/
+theorem CellsLinkedT.of_eq {Δ arg m} (σ : CEnv) (hf : ∀ i c, σ.cell i = some c → DesigFresh arg c) :
+    CellsLinkedT W tr Δ arg m σ σ ∅ :=
+  ⟨rfl, fun _ _ => Iff.rfl, fun i c c' _ h h' => by
+    rw [h] at h'; cases h'; exact ⟨∅, le_refl _, .refl (hf i c h)⟩⟩
+
+/-- Links extend across a tag variant of the target environment, cell by cell. -/
+theorem CellsLinkedT.variantR {Δ arg m} {σ σ' σ'' : CEnv} {S : Finset Nat}
+    (h : CellsLinkedT W tr Δ arg m σ σ' S) (hv : CEnv.TagVariant W.ClassFits σ' σ'') :
+    CellsLinkedT W tr Δ arg m σ σ'' S := by
+  refine ⟨h.1.trans (CEnv.TagVariant.subst_eq hv), fun i hm => ?_, fun i c₀ c'' hm h₀ h'' => ?_⟩
+  · rw [h.2.1 i hm]
+    exact ⟨fun hs => CEnv.TagVariant.cell_isSome hv hs, fun hs => CEnv.TagVariant.cell_isSome (TagRel.symm hv) hs⟩
+  · obtain ⟨c', h', hc⟩ := CEnv.TagVariant.cell_rev hv h''
+    obtain ⟨S₀, hS, hp⟩ := h.2.2 i c₀ c' hm h₀ h'
+    exact ⟨S₀, hS, .variant hp hc⟩
+
+/-- **A recorded same-occurrence link from linked environments**: the two
+evaluations' nodes and the cells' roots. -/
+theorem ProvT.sameOcc_of_links {Δ arg} {σ σ' : CEnv} {e c c' ps sc ps' sc' n n' S}
+    (hl : CellsLinkedT W tr Δ arg (Mentions W e) σ σ' S)
+    (he : DerivesT W tr (Δ.rescope ps sc) (.eval σ e c) n)
+    (he' : DerivesT W tr (Δ.rescope ps' sc') (.eval σ' e c') n') :
+    ProvT W tr Δ arg c c' (insert n (insert n' S)) := by
+  classical
+  let P : Nat → Finset Nat → Prop := fun i S₀ => S₀ ⊆ S ∧ ∀ c₀ c₀', Mentions W e i → σ.cell i = some c₀ →
+    σ'.cell i = some c₀' → ProvT W tr Δ arg c₀ c₀' S₀
+  let Sf : Nat → Finset Nat := fun i => if h : ∃ S₀, P i S₀ then Classical.choose h else ∅
+  have hP : ∀ i, (∃ S₀, P i S₀) → P i (Sf i) := fun i h => by
+    simp only [Sf, dif_pos h]; exact Classical.choose_spec h
+  have hex : ∀ i, Mentions W e i → ∃ S₀, P i S₀ := by
+    intro i hm
+    rcases hc : σ.cell i with _ | c₀
+    · exact ⟨∅, Finset.empty_subset _, fun _ _ _ h => by rw [hc] at h; cases h⟩
+    · rcases hc' : σ'.cell i with _ | c₀'
+      · exact ⟨∅, Finset.empty_subset _, fun _ _ _ _ h => by rw [hc'] at h; cases h⟩
+      · obtain ⟨S₀, hS, hp⟩ := hl.2.2 i c₀ c₀' hm hc hc'
+        exact ⟨S₀, hS, fun a a' _ ha ha' => by
+          rw [hc] at ha; rw [hc'] at ha'; cases ha; cases ha'; exact hp⟩
+  exact .sameOcc (Sf := Sf) hl.1 hl.2.1 (fun i c₀ c₀' hm h₀ h₀' => (hP i (hex i hm)).2 c₀ c₀' hm h₀ h₀')
+    (fun i hm => (hP i (hex i hm)).1) he he'
+
+end Kernel.Proof.Nbe
