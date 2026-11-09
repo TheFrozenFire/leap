@@ -106,6 +106,7 @@ import Proof.Inductive.HistoryBridge
 import Proof.Inductive.InputPreparationFrame
 import Proof.Inductive.InputScoping
 import Proof.Inductive.Install
+import Proof.Inductive.InstallerAssembly
 import Proof.Inductive.InstallerReadiness
 import Proof.Inductive.InstallerTermScope
 import Proof.Inductive.InstantiateParameters
@@ -146,6 +147,7 @@ import Proof.Inductive.PiOpeningInterface
 import Proof.Inductive.PreActivationCertificates
 import Proof.Inductive.PreActivationChecks
 import Proof.Inductive.ProvisionalPhase
+import Proof.Inductive.ProvisionalUniverseSupport
 import Proof.Inductive.RangeTelescope
 import Proof.Inductive.ReadbackTransport
 import Proof.Inductive.Readings
@@ -182,6 +184,7 @@ import Proof.Inductive.ReverseRange
 import Proof.Inductive.ReverseRemaining
 import Proof.Inductive.RewindInterfaces
 import Proof.Inductive.RollbackDeclarations
+import Proof.Inductive.RuleApplicationCertificates
 import Proof.Inductive.RuleApplications
 import Proof.Inductive.RuleChecking
 import Proof.Inductive.RuleInstallation
