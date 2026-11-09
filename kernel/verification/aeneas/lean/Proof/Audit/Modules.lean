@@ -1127,6 +1127,7 @@ import Proof.Nbe.SubstRootPrimitiveBR
 import Proof.Nbe.Support
 import Proof.Nbe.TableBE
 import Proof.Nbe.TableClearable
+import Proof.Nbe.TagVariant
 import Proof.Nbe.TelescopeClosure
 import Proof.Nbe.TelescopeFootprint
 import Proof.Nbe.TelescopeSignature
