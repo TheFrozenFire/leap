@@ -445,7 +445,8 @@ impl<C: Core> Meta<C> {
                 }
             }
         }
-        let args = [tac as u64, stx as u64, env as u64, opts, traces as u64, module as u64, ns as u64, bx(0) as u64, lctx as u64, insts as u64, mctx as u64, gl as u64, bx(scope) as u64, prefix as u64, bx(0) as u64];
+        let opens = open_decls(&mut rt.host);
+        let args = [tac as u64, stx as u64, env as u64, opts, traces as u64, module as u64, ns as u64, opens as u64, lctx as u64, insts as u64, mctx as u64, gl as u64, bx(scope) as u64, prefix as u64, bx(0) as u64];
         if let Some(p) = &mut rt.profile {
             p.reset();
         }
@@ -721,6 +722,39 @@ impl<C: Core> Elab<C> {
         }
         out
     }
+}
+
+/// The scope's `open`s as Lean's `List OpenDecl` (`simple ns except`, `explicit id declName`), the latest first.
+fn open_decls<C: Core>(h: &mut MetaHost<C>) -> O {
+    let opens = h.elab().scope.opens.clone();
+    let cons = |x: O, l: O| unsafe {
+        let c = alloc_ctor(1, 2, 0);
+        ctor_set(c, 0, x);
+        ctor_set(c, 1, l);
+        c
+    };
+    let mut l = bx(0);
+    for o in opens {
+        let d = unsafe {
+            match o {
+                super::OpenDecl::Simple(ns, exs) => {
+                    let ex = exs.iter().rev().fold(bx(0), |l, &n| cons(syntax::lean_name(h, n), l));
+                    let d = alloc_ctor(0, 2, 0);
+                    ctor_set(d, 0, syntax::lean_name(h, ns));
+                    ctor_set(d, 1, ex);
+                    d
+                }
+                super::OpenDecl::Explicit(id, decl) => {
+                    let d = alloc_ctor(1, 2, 0);
+                    ctor_set(d, 0, syntax::lean_name(h, id));
+                    ctor_set(d, 1, syntax::lean_name(h, decl));
+                    d
+                }
+            }
+        };
+        l = cons(d, l);
+    }
+    l
 }
 
 // `Macro.Methods`, as closures over the elaborator. Each takes its arguments owned, then the macro
