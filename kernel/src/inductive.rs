@@ -560,8 +560,9 @@ fn generate(
     let generated = recursor_declarations(&mut ck, inds, ctors, recnames, &recps, &levels, k, elim);
     (input.t, input.checks) = ck.into_parts();
     let generated = generated?;
-    declare(input, &generated)?;
+    declare(input, &without_rules(&generated))?;
     check_computation_rules(input, &generated)?;
+    install_rules(input, &generated);
     Ok((generated, recursive, reflexive))
 }
 /// Whether the block's recursor eliminates only into `Prop`, given the
@@ -1060,6 +1061,25 @@ impl Recursors<'_> {
     }
 }
 /// Verify subject reduction for each independently generated computation rule.
+/// The recursors without their computation rules, under which the rules are
+/// checked: no rule reduces before every rule of its block is checked.
+fn without_rules(recs: &[Decl]) -> Vec<Decl> {
+    let mut out = recs.to_vec();
+    for d in &mut out {
+        if let Kind::Recursor { rules, .. } = &mut d.kind {
+            rules.clear();
+        }
+    }
+    out
+}
+/// Replace the rule-free recursors by `recs`, whose rules are checked. The
+/// checks made so far saw the recursors stuck, so they are dropped.
+fn install_rules(input: &mut Input, recs: &[Decl]) {
+    for d in recs {
+        replace(input, d.clone());
+    }
+    input.checks = Store::default();
+}
 fn check_computation_rules(input: &mut Input, recs: &[Decl]) -> Result<()> {
     for d in recs {
         check_recursor_rules(input, d)?;
@@ -1232,8 +1252,12 @@ fn declare_supplied(input: &mut Input, recs: &[Rec], generated: &[Decl]) {
         {
             *a = *b;
         }
-        crate::env::copy_on_write(&mut input.env.decls).insert(d.name, std::sync::Arc::new(d));
+        replace(input, d);
     }
+}
+/// Replace a declaration of the environment by one of the same name.
+fn replace(input: &mut Input, d: Decl) {
+    crate::env::copy_on_write(&mut input.env.decls).insert(d.name, std::sync::Arc::new(d));
 }
 
 /// Check a supplied recursor against the generated one of its name.
@@ -1885,9 +1909,10 @@ fn generate_nested(
     declare_inductives(input, inds, recursive)?;
     declare_constructors(input, ctors, inds[0].params)?;
     check_ctor_types(input, inds[0].d.params.clone(), ctors)?;
-    declare(input, &restored)?;
+    declare(input, &without_rules(&restored))?;
     check_all_restored(input, &restored)?;
     check_computation_rules(input, &restored)?;
+    install_rules(input, &restored);
     Ok((restored, recursive, reflexive))
 }
 /// Declare the block's inductive types with their final metadata.
@@ -1978,5 +2003,83 @@ mod tests {
         ] {
             rejected(source, "unknown constant T.rec");
         }
+    }
+
+    /// `N : Type` with `z : N` and `s : N → N`, and an `N.rec` record of
+    /// the wrong universe arity: the block fails after its recursor is
+    /// generated, which keeps the generated terms.
+    const NAT_LIKE: &str = r#"{"meta":{"format":{"version":"3.1.0"}}}
+{"in":1,"str":{"pre":0,"str":"N"}}
+{"in":2,"str":{"pre":1,"str":"z"}}
+{"in":3,"str":{"pre":1,"str":"s"}}
+{"il":1,"succ":0}
+{"ie":0,"sort":1}
+{"ie":1,"const":{"name":1,"us":[]}}
+{"in":4,"str":{"pre":1,"str":"rec"}}
+{"ie":2,"forallE":{"name":0,"type":1,"body":1,"binderInfo":"default"}}
+{"inductive":{"types":[{"name":1,"levelParams":[],"type":0,"numParams":0,"numIndices":0,"all":[1],"ctors":[2,3],"numNested":0,"isRec":true,"isUnsafe":false,"isReflexive":false}],"ctors":[{"name":2,"levelParams":[],"type":1,"induct":1,"cidx":0,"numParams":0,"numFields":0,"isUnsafe":false},{"name":3,"levelParams":[],"type":2,"induct":1,"cidx":1,"numParams":0,"numFields":1,"isUnsafe":false}],"recs":[{"name":4,"levelParams":[],"type":0,"numParams":0,"numIndices":0,"numMotives":1,"numMinors":2,"all":[1],"k":false,"rules":[],"isUnsafe":false}]}}
+"#;
+
+    #[test]
+    fn rules_are_checked_without_reducing_by_their_own_recursor() {
+        let mut input = Input::new(NonZeroUsize::MIN);
+        let error = input.read(NAT_LIKE.as_bytes(), None).unwrap_err();
+        assert!(error.to_string().contains("universe arity"), "{error}");
+        let n = input.env.name_map["N"];
+        let z = input.env.name_map["N.z"];
+        let s = input.env.name_map["N.s"];
+        let rec = input.env.name_map["N.rec"];
+        let mut d = input.env.get(rec).unwrap().clone();
+        let u = input.t.level(Univ::Param(d.params[0]));
+        let sort_u = input.t.node(Node::Sort(u));
+        let large = input.t.level(Univ::Succ(u));
+        let Kind::Recursor { rules, .. } = &mut d.kind else {
+            panic!("recursor expected");
+        };
+        let rule = rules.iter_mut().find(|r| r.ctor == s).unwrap();
+        // The rule `fun motive hz hs n => hs n ih` becomes
+        // `fun motive hz hs n => (fun (x : R) => x) (hs n ih)`, where
+        // `R := N.rec (fun _ => Sort u) (motive (N.s n)) (fun _ ih => ih) N.z`
+        // is `motive (N.s n)` only by `N.rec`'s rule for `N.z`.
+        let mut domains = Vec::new();
+        let mut body = rule.rhs;
+        for _ in 0..4 {
+            let Node::Lam(a, b) = input.t.nodes[body as usize] else {
+                panic!("rule binder expected");
+            };
+            domains.push(a);
+            body = b;
+        }
+        let t = &mut input.t;
+        let ty = t.constant(n, &[]);
+        let motive = t.node(Node::Lam(ty, sort_u));
+        let var = |t: &mut Terms, i| t.node(Node::Bound(i));
+        let (n0, m3) = (var(t, 0), var(t, 3));
+        let succ = t.constant(s, &[]);
+        let succ_n = t.app(succ, n0);
+        let minor_z = t.app(m3, succ_n);
+        let ih = var(t, 0);
+        let minor_s = t.node(Node::Lam(sort_u, ih));
+        let minor_s = t.node(Node::Lam(ty, minor_s));
+        let zero = t.constant(z, &[]);
+        let r = t.constant(rec, &[large]);
+        let r = t.apps(r, &[motive, minor_z, minor_s, zero]);
+        let x = var(t, 0);
+        let cast = t.node(Node::Lam(r, x));
+        let mut rhs = t.app(cast, body);
+        for &a in domains.iter().rev() {
+            rhs = t.node(Node::Lam(a, rhs));
+        }
+        rule.rhs = rhs;
+        let recs = [d];
+        // The rewritten rule preserves types when its recursor reduces by
+        // the block's rules, and not under the rule-free recursor.
+        replace(&mut input, recs[0].clone());
+        input.checks = Store::default();
+        check_computation_rules(&mut input, &recs).unwrap();
+        replace(&mut input, without_rules(&recs).remove(0));
+        input.checks = Store::default();
+        let error = check_computation_rules(&mut input, &recs).unwrap_err().to_string();
+        assert!(error.contains("mismatch"), "{error}");
     }
 }
