@@ -1,0 +1,202 @@
+//! Lean's command elaboration (`Elab/Command`, `Elab/BuiltinCommand`): the commands of a file one at a time, with
+//! the scope stack kept across them and their effects collected for the file-build driver.
+use super::decl::Var;
+use super::{Elab, Scope};
+use crate::core::Core;
+use crate::meta::{R, err};
+use crate::name::Name;
+use crate::parse::stx::Stx;
+use crate::syntax::Syntax;
+
+/// A change to the parser's state a command made, applied by the driver before the next command is parsed.
+pub enum ParserEffect {
+    Register(crate::parse::state::Entry, crate::parse::module::Kind),
+    PushScope,
+    PopScope,
+    /// The scoped entries of a namespace activated (Lean's `activateScoped`).
+    Activate(Name),
+}
+
+/// What a command added: constants (auxiliary ones included, in Lean's order), elaboration data records (as
+/// `TermElab.lean meta` writes them) and parser state changes.
+#[derive(Default)]
+pub struct CommandEffects {
+    pub consts: Vec<crate::env::Const>,
+    pub entries: Vec<serde_json::Value>,
+    pub parser: Vec<ParserEffect>,
+}
+
+/// An enclosing scope (Lean's `Command.Scope` below the current one): the `namespace` or `section` component that
+/// opened the current one (`Name::ANON` for an anonymous section), and the scope it replaced.
+pub struct OuterScope {
+    pub header: Name,
+    pub saved: Scope,
+}
+
+/// The current namespace and `open`s as the parser asks for them (`open … in` inside a command, parser names in
+/// `parserOfStack`).
+pub struct NsView<'a, C: Core>(&'a Elab<C>);
+
+impl<C: Core> crate::parse::eval::NsScope for NsView<'_, C> {
+    fn current(&self) -> Name {
+        self.0.scope.ns
+    }
+    fn opened(&self) -> Vec<Name> {
+        (self.0.scope.opens.iter())
+            .map(|o| match o {
+                super::OpenDecl::Simple(ns, _) => *ns,
+                super::OpenDecl::Explicit(_, n) => *n,
+            })
+            .collect()
+    }
+    fn is_namespace(&self, n: Name) -> bool {
+        self.0.m.info().namespaces.contains(&n)
+    }
+}
+
+impl<C: Core> Elab<C> {
+    /// Lean's `elabCommand`: one command, its effects added to those `take_effects` returns. A command a syntax
+    /// command expands to is elaborated by calling this again.
+    pub fn elab_command(&mut self, stx: &Stx) -> R<()> {
+        let c = stx.to_syntax();
+        if self.scope_command(&c)? {
+            return Ok(());
+        }
+        err(format!("command not supported: {}", self.m.st_ref().names.display(c.kind())))
+    }
+
+    /// The effects of the commands since the last call.
+    pub fn take_effects(&mut self) -> CommandEffects {
+        std::mem::take(&mut self.effects)
+    }
+
+    /// The scope as the parser sees it.
+    pub fn ns_scope(&self) -> NsView<'_, C> {
+        NsView(self)
+    }
+
+    /// The scope commands: `namespace`, `section`, `end`, `open`, `variable`, `universe`, `include`, `omit`,
+    /// `attribute` and `set_option`; whether `c` is one.
+    pub(super) fn scope_command(&mut self, c: &Syntax) -> R<bool> {
+        let k = c.kind();
+        if k == self.k.namespace {
+            // Lean's `addNamespace`: a scope per component, its scoped entries activated.
+            let id = c.arg(1).ident_name().unwrap_or(Name::ANON);
+            for p in self.m.st().names.parts(id) {
+                let header = self.m.st().names.mk(Name::ANON, p);
+                self.push_scope(header);
+                self.scope.ns = self.m.st().names.mk(self.scope.ns, p);
+                let ns = self.scope.ns;
+                self.scope.active.push(ns);
+                self.effects.parser.push(ParserEffect::Activate(ns));
+            }
+        } else if k == self.k.section || k == self.k.noncomputable_section {
+            let id = c.arg(c.nargs() - 1).arg(0).ident_name();
+            let headers: Vec<Name> = match id {
+                Some(id) => self.m.st().names.parts(id).into_iter().map(|p| self.m.st().names.mk(Name::ANON, p)).collect(),
+                None => vec![Name::ANON],
+            };
+            for h in headers {
+                self.push_scope(h);
+                // `@[expose] section`.
+                if c.arg(0).arg(0).has_atom("expose") {
+                    self.scope.expose = true;
+                }
+            }
+        } else if k == self.k.end {
+            self.end_scopes(c.arg(1).arg(0).ident_name())?;
+        } else if k == self.k.open {
+            self.process_open(&c.arg(1))?;
+        } else if k == self.k.variable {
+            for b in c.arg(1).args() {
+                let mut vars = std::mem::take(&mut self.scope.vars);
+                let r = self.add_variable(&mut vars, b);
+                self.scope.vars = vars;
+                r?;
+            }
+        } else if k == self.k.universe {
+            for u in c.arg(1).args() {
+                if let Some(n) = u.ident_name() {
+                    self.scope.univs.push(n);
+                }
+            }
+        } else if k == self.k.include {
+            for u in c.arg(1).args() {
+                if let Some(n) = u.ident_name() {
+                    self.scope.includes.push(n);
+                    self.scope.omits.retain(|&x| x != n);
+                }
+            }
+        } else if k == self.k.omit {
+            for u in c.arg(1).args() {
+                if let Some(n) = u.ident_name() {
+                    self.scope.omits.push(n);
+                    self.scope.includes.retain(|&x| x != n);
+                } else if u.kind() == self.k.inst_binder {
+                    // `[x : T]` omits `x`; `[T]` the variables declared so far whose type is `T`.
+                    match u.arg(1).arg(0).ident_name() {
+                        Some(n) => {
+                            self.scope.omits.push(n);
+                            self.scope.includes.retain(|&x| x != n);
+                        }
+                        None => {
+                            let n = self.scope.vars.len();
+                            self.scope.omit_types.push((u.arg(2), n));
+                        }
+                    }
+                }
+            }
+        } else if k == self.k.attribute {
+            self.process_attribute(c)?;
+        } else if k == self.k.set_option {
+            let name = c.arg(1).ident_name().map(|n| self.m.st().names.display(n)).unwrap_or_default();
+            let value = self.text(&c.arg(2)).trim().to_string();
+            self.m.opts_mut().set(&name, &value);
+        } else {
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    /// A new scope, a copy of the current one, opened by `header`.
+    fn push_scope(&mut self, header: Name) {
+        let saved = self.scope.clone();
+        self.scopes.push(OuterScope { header, saved });
+        self.effects.parser.push(ParserEffect::PushScope);
+    }
+
+    /// Lean's `elabEnd`: `end` closes an anonymous section, `end A.B` the scopes its components opened.
+    fn end_scopes(&mut self, id: Option<Name>) -> R<()> {
+        let headers: Vec<Name> = match id {
+            Some(id) => self.m.st().names.parts(id).into_iter().map(|p| self.m.st().names.mk(Name::ANON, p)).collect(),
+            None => vec![Name::ANON],
+        };
+        if headers.len() > self.scopes.len() {
+            return err("invalid 'end', insufficient scopes");
+        }
+        for h in headers.iter().rev() {
+            let Some(outer) = self.scopes.pop() else { unreachable!() };
+            if outer.header != *h {
+                return err(match id {
+                    None => "invalid 'end', name is missing".to_string(),
+                    Some(_) => "invalid 'end', name mismatch".to_string(),
+                });
+            }
+            self.scope = outer.saved;
+            self.effects.parser.push(ParserEffect::PopScope);
+        }
+        Ok(())
+    }
+
+    /// The commands of the corpus's preamble, the scope commands before its declaration, as `elab_command` runs
+    /// them; the variables in scope after them.
+    pub fn process_preamble(&mut self, cmds: &[Syntax]) -> R<Vec<Var>> {
+        self.scope = Scope::default();
+        self.scopes.clear();
+        for c in cmds {
+            self.scope_command(c)?;
+        }
+        self.effects = CommandEffects::default();
+        Ok(self.scope.vars.clone())
+    }
+}
