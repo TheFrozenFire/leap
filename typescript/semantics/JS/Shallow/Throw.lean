@@ -110,7 +110,7 @@ theorem sim_return_undefined {α : Type} [Shape α] :
 
 /-- `return x` for an object variable `x` from a function returning `T | undefined`. -/
 theorem sim_return_someObj {α : Type} [Shape α] {sl : Slot ν} (hsl : sl ∈ scs.flatten) (hinit : sl.init = true)
-    (get : σ → α) (hget : ∀ s, Vars.val s sl.var = Shape.toS (get s)) :
+    (get : σ → α) (hget : ∀ s, Vars.val s sl.var = Shape.toS (get s)) (hfv : sl.var ∉ Δ.frozenVars) :
     Sim Δ scs (.return (some (.ident (VarNames.name sl.var)))) (SM.ret (ρ := Option α) fun s => some (some (get s)))
       scs (· = scs) := by
   intro E es s σ' ⟨L, hr⟩ _
@@ -119,7 +119,7 @@ theorem sim_return_someObj {α : Type} [Shape α] {sl : Slot ν} (hsl : sl ∈ s
   rw [hget] at hd
   exact evalStmt_labeled (evalLabeled_return (Total.of_converges
     (evalP_converges (.ident _) (v := .object (L sl.var)) (by simpa [evalP] using hl))
-    ⟨L, scs, rfl, hr, L sl.var, rfl, hd, horig⟩))
+    ⟨L, scs, rfl, hr, L sl.var, rfl, hd, horig hfv⟩))
 
 end stmts
 

@@ -156,7 +156,9 @@ theorem RepL.toForOfRow {Es : List EnvLoc} {L : ν → Loc} {s : σ} {st : State
   refine ⟨h.realmWorld, h.world, h.realm, h.keeps, h.realm_s₀, h.fresh, h.menv, h.chain.changeFn rfl fun _ => rfl,
     h.nodup, h.oks, fun y hy ho => ?_, h.distinct, fun p hp => ?_, fun p hp => ?_, fun y hy => ?_,
     fun r hr => absurd (h.recv r hr).2.1.choose_spec (hni s r _),
-    fun y _ m hm => by simp [SVal.fieldLocs.eq_def, hni s y] at hm, h.protos, h.host⟩
+    fun y _ m hm => by simp [SVal.fieldLocs.eq_def, hni s y] at hm, h.protos,
+    h.frozen.transport (fun y hy => ⟨fun m hm => ⟨hy, hm⟩, fun ho hw => ⟨hy, rfl, ho, fun _ h => h, fun _ h => h, hw⟩⟩)
+      fun m ⟨hr, hp⟩ => ⟨hr, hp.imp_right (Or.imp_left (List.mem_cons_of_mem _))⟩, h.host⟩
   rotate_left 3
   · obtain ⟨n1, n2⟩ := h.nest y hy
     refine ⟨fun m hm => ?_, n2⟩
@@ -171,7 +173,7 @@ theorem RepL.toForOfRow {Es : List EnvLoc} {L : ν → Loc} {s : σ} {st : State
       exact hn p hp y hy hoy hw (e ▸ hm)
     · exact (b hw).2 p hp
   · obtain ⟨h1, h2, h3, h4⟩ := h.objs y hy ho
-    exact ⟨h1, h2, h3, h4.imp_right fun h => List.mem_cons_of_mem _ h⟩
+    exact ⟨h1, h2, h3, fun hfv => (h4 hfv).imp_right fun h => List.mem_cons_of_mem _ h⟩
   · rcases List.mem_cons.1 hp with rfl | hp
     · rfl
     · exact h.pins p hp
@@ -184,14 +186,17 @@ omit [DecidableEq ν] in
 objects of the variables it writes nor inside them. -/
 theorem RepL.unwritten {Es : List EnvLoc} {L : ν → Loc} {s : σ} {st : State} (h : RepL Δ L Es scs s st)
     {z : ν} (hz : Live scs z) (hzo : (Vars.val s z).isObj = true) (hnw : z ∉ Δ.writable) {l : Loc}
-    (hl : l ∈ L z :: (Vars.val s z).inner st (L z)) :
+    (hl : l ∈ L z :: ((Vars.val s z).inner st (L z) ++ (Vars.val s z).frozen st (L z))) :
     ∀ y, Live scs y → (Vars.val s y).isObj = true → y ∈ Δ.writable → L y ≠ l ∧ l ∉ (Vars.val s y).inner st (L y) := by
   intro y hy hyo hyw
   have hne : y ≠ z := by rintro rfl; exact hnw hyw
   rcases List.mem_cons.1 hl with rfl | hl
   · refine ⟨h.distinct y z hy hz hyo hzo hne (.inl hyw), fun hm => ?_⟩
     exact ((h.nest y hy).1 _ hm).2.2 z hz hzo (Ne.symm hne) (.inl hyw) |>.1 rfl
-  · exact ((h.nest z hz).1 l hl).2.2 y hy hyo hne (.inr hyw)
+  · rcases List.mem_append.1 hl with hl | hl
+    · exact ((h.nest z hz).1 l hl).2.2 y hy hyo hne (.inr hyw)
+    · obtain ⟨h1, h2, -⟩ := (h.frozen z (.inl hz) l (.inr hl)).2 y (.inl hy) hyo (.inl hyw)
+      exact ⟨h1, h2⟩
 
 /-- The objects at the locations `ls` of a state. -/
 def objsAt (st : State) (ls : List Loc) : List (Loc × Obj) := ls.filterMap fun l => (st.obj? l).map (l, ·)
@@ -202,22 +207,40 @@ theorem mem_objsAt {st : State} {ls : List Loc} {p : Loc × Obj} (h : p ∈ objs
   obtain ⟨l, hl, o, ho, rfl⟩ := h
   exact ⟨hl, ho⟩
 
-/-- The arrays of the row `k` of an array of arrays at `l`, whose objects and those of the row are
-as in an earlier state `st₁`, are inside the array at `l`, for contents whose row `k` is the same. -/
+/-- The arrays and pairs of the row `k` of an array of arrays at `l`, whose objects and those of the
+row are as in an earlier state `st₁`, are inside the array at `l`, for contents whose row `k` is
+the same. -/
 theorem Nested.row_mem_innerAt {γ : Type} [Nested γ] {st₁ st : State} {l m : Loc} {vs : List Value}
     {row : Array γ} {b : Array (Array γ)} {k : Nat}
     (hd : DenseArray st₁ l vs) (hk : k < vs.length) (hvm : vs[k] = .object m) (hrow : Nested.ArrAt st₁ m row)
     (hkb : k < b.size) (hb : b[k] = row)
-    (hobj : ∀ n ∈ l :: m :: Nested.innerAt st₁ m row, st.obj? n = st₁.obj? n) (hi : st.intrinsics = st₁.intrinsics) :
-    ∀ n ∈ m :: Nested.innerAt st₁ m row, n ∈ Nested.innerAt st l b := by
+    (hobj : ∀ n ∈ l :: m :: (Nested.innerAt st₁ m row ++ Nested.frozenAt st₁ m row), st.obj? n = st₁.obj? n)
+    (hi : st.intrinsics = st₁.intrinsics) :
+    ∀ n ∈ m :: (Nested.innerAt st₁ m row ++ Nested.frozenAt st₁ m row),
+      n ∈ Nested.innerAt st l b ++ Nested.frozenAt st l b := by
   intro n hn
   have hel : elemsAt st l = vs := by rw [elemsAt_congr (hobj l (List.mem_cons_self ..)), DenseArray.elemsAt hd]
-  obtain ⟨-, hin⟩ := Nested.arrAt_frame hrow (fun n hn => hobj n (List.mem_cons_of_mem _ hn)) hi
-  simp only [Nested.innerAt, hel, List.mem_flatMap]
-  refine ⟨(vs[k], b[k]), mem_zip_iff_getElem.2 ⟨k, hk, by simpa using hkb, by simp⟩, ?_⟩
-  rw [hvm, hb]
-  show n ∈ m :: Nested.innerAt st m row
-  rw [hin]; exact hn
+  obtain ⟨-, hin, hfz⟩ := Nested.arrAt_frame hrow (fun n hn => hobj n (List.mem_cons_of_mem _ hn)) hi
+  have hz : (vs[k], b[k]) ∈ (elemsAt st l).zip b.toList := by
+    rw [hel]; exact mem_zip_iff_getElem.2 ⟨k, hk, by simpa using hkb, by simp⟩
+  rcases List.mem_cons.1 hn with rfl | hn
+  · refine List.mem_append_left _ ?_
+    simp only [Nested.innerAt, List.mem_flatMap]
+    refine ⟨(vs[k], b[k]), hz, ?_⟩
+    rw [hvm, hb]; exact List.mem_cons_self ..
+  · rcases List.mem_append.1 hn with hn | hn
+    · refine List.mem_append_left _ ?_
+      simp only [Nested.innerAt, List.mem_flatMap]
+      refine ⟨(vs[k], b[k]), hz, ?_⟩
+      rw [hvm, hb]
+      show n ∈ m :: Nested.innerAt st m row
+      rw [hin]; exact List.mem_cons_of_mem _ hn
+    · refine List.mem_append_right _ ?_
+      simp only [Nested.frozenAt, List.mem_flatMap]
+      refine ⟨(vs[k], b[k]), hz, ?_⟩
+      rw [hvm, hb]
+      show n ∈ Nested.frozenAt st m row
+      rw [hfz]; exact hn
 
 /-- `for (const [x, y] of a[k]) b` for a variable `a` holding an array of arrays of pairs, which the
 function does not write, and a body that keeps the row: the key is evaluated with `x` and `y` in
@@ -225,7 +248,7 @@ their temporal dead zone; each iteration binds them, in a new scope, to the next
 theorem sim_forOfPairs {α β : Type} [Prim α] [Prim β] [DecidableEq α] [DecidableEq β]
     {sa : Slot ν} (hsa : sa ∈ scs.flatten) (hai : sa.init = true)
     (get : σ → Array (Array (α × β))) (hget : ∀ s, Vars.val s sa.var = .nest (Nest.of (get s)))
-    (hnw : sa.var ∉ Δ.writable) {x y : ν}
+    (hnw : sa.var ∉ Δ.writable) (hfva : sa.var ∉ Δ.frozenVars) {x y : ν}
     (hnd : ("arguments" :: "this" :: names ([⟨x, true, false⟩, ⟨y, true, false⟩] :: scs)).Nodup)
     {ek : Expr} {fk : σ → Option Int} (hk : SimPure Δ ([⟨x, true, false⟩, ⟨y, true, false⟩] :: scs) ek fk)
     (toX : α → SVal) (hencX : ∀ a l, (toX a).enc l = Enc.enc a) (hscalX : ∀ a, (toX a).isObj = false)
@@ -300,11 +323,11 @@ theorem sim_forOfPairs {α β : Type} [Prim α] [Prim β] [DecidableEq α] [Deci
   have hst₀ : Δ.s₀.objs.size ≤ st₁.objs.size := hrT.keeps.objs_size
   have htmp₀ : ∀ p ∈ Δ.temps, p.1 < st₁.objs.size := fun p hp => lt_of_obj? (hrT.temps p hp).1
   have hxs : (Vars.val s₀ sa.var).isObj = true := by rw [hget]; rfl
-  have horig₀ := (hr₀.objs sa.var ⟨sa, hsa, rfl, hai⟩ hxs).2.2.2
+  have horig₀ := (hr₀.objs sa.var ⟨sa, hsa, rfl, hai⟩ hxs).2.2.2 hfva
   let row₀ := (get s₀)[k]
   have hrow₀ : getR s₀ = row₀ := getElem!_pos (get s₀) k hkk
   have hsize₀ : vals.length = row₀.size := hlenv
-  let G : List Loc := L₀ sa.var :: m :: Nested.innerAt st₁ m row₀
+  let G : List Loc := L₀ sa.var :: m :: (Nested.innerAt st₁ m row₀ ++ Nested.frozenAt st₁ m row₀)
   have hGd : ∀ l ∈ G, ∃ vs, DenseArray st₁ l vs := by
     intro l hl
     rcases List.mem_cons.1 hl with rfl | hl
@@ -375,8 +398,8 @@ theorem sim_forOfPairs {α β : Type} [Prim α] [Prim β] [DecidableEq α] [Deci
     obtain ⟨p, hvp, hdp⟩ : ∃ p, vals[j] = .object p ∧ DenseArray st₁ p [Enc.enc row₀[j].1, Enc.enc row₀[j].2] :=
       hall (vals[j], row₀[j]) (mem_zip_iff_getElem.2 ⟨j, hlt, by simpa using hj0, by simp [row₀]⟩)
     have hpG : p ∈ G := by
-      refine List.mem_cons_of_mem _ (List.mem_cons_of_mem _ ?_)
-      simp only [Nested.innerAt, DenseArray.elemsAt hdm, List.mem_flatMap]
+      refine List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_append_right _ ?_))
+      simp only [Nested.frozenAt, DenseArray.elemsAt hdm, List.mem_flatMap]
       refine ⟨(vals[j], row₀[j]), mem_zip_iff_getElem.2 ⟨j, hlt, by simpa using hj0, by simp [row₀]⟩, ?_⟩
       rw [hvp]; exact List.mem_singleton_self _
     -- the step of the row's iterator
@@ -430,13 +453,14 @@ theorem sim_forOfPairs {α β : Type} [Prim α] [Prim β] [DecidableEq α] [Deci
       simp only [set]; rw [hotherY _ _ _ hysa, hotherX _ _ _ hxsa]
     have hLive : Live ([⟨x, false, true⟩, ⟨y, false, true⟩] :: scs) sa.var := Live.tail ⟨sa, hsa, rfl, hai⟩
     have hsaO : (Vars.val (set s row₀[j]) sa.var).isObj = true := by rw [hvs, hget]; rfl
-    have hGin : ∀ l ∈ G, l ∈ L sa.var :: (Vars.val (set s row₀[j]) sa.var).inner st'' (L sa.var) := by
+    have hGin : ∀ l ∈ G, l ∈ L sa.var :: ((Vars.val (set s row₀[j]) sa.var).inner st'' (L sa.var) ++
+        (Vars.val (set s row₀[j]) sa.var).frozen st'' (L sa.var)) := by
       intro l hl
       rw [hL, hvs, hget]
       rcases List.mem_cons.1 hl with rfl | hl
       · exact List.mem_cons_self ..
       · refine List.mem_cons_of_mem _ ?_
-        show l ∈ Nested.innerAt st'' (L₀ sa.var) (get s)
+        show l ∈ Nested.innerAt st'' (L₀ sa.var) (get s) ++ Nested.frozenAt st'' (L₀ sa.var) (get s)
         refine Nested.row_mem_innerAt hdG hvk hvm ⟨vals, hdm, hlenv, hall⟩ hkS hgk (fun n hn => ?_) ?_ l hl
         · rw [hobj'' n (Nat.lt_trans (hGlt n hn) hs'1)]; exact hG' n hn
         · rw [hkept''.intrinsics]; exact hint'

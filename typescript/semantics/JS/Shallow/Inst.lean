@@ -164,6 +164,11 @@ theorem instProps_set {fs : List (PropertyKey × SVal)} {ls : List Loc} {i : Nat
         simp only [instProps] at this
         simp [instProps, this]
 
+theorem zip_getElem_mem' {α β : Type} {xs : List α} {ys : List β} {j : Nat} (hj : j < xs.length)
+    (hj' : j < ys.length) : (xs[j], ys[j]) ∈ xs.zip ys := by
+  rw [List.mem_iff_getElem]
+  exact ⟨j, by simp; omega, by simp⟩
+
 theorem zip_set_mem {fs : List (PropertyKey × SVal)} {ls : List Loc} {i : Nat} {p : PropertyKey × SVal}
     {q : (PropertyKey × SVal) × Loc} (hq : q ∈ (fs.set i p).zip ls) :
     (∃ m, ls[i]? = some m ∧ q = (p, m)) ∨
@@ -189,6 +194,25 @@ theorem zip_set_mem {fs : List (PropertyKey × SVal)} {ls : List Loc} {i : Nat} 
         · rcases ih hq with ⟨m', hm', rfl⟩ | ⟨j, hj, hj', hji, rfl⟩
           · exact .inl ⟨m', by simpa using hm', rfl⟩
           · exact .inr ⟨j + 1, by simpa using hj, by simpa using hj', by omega, by simp⟩
+
+/-- The pairs of an instance after one of its fields is replaced by one without pairs, the other
+fields keeping theirs: no new ones. -/
+theorem frozen_inst_set {st st' : State} {l : Loc} {fs : List (PropertyKey × SVal)} {P P' : Loc}
+    {ls : List Loc} {i : Nat} {p : PropertyKey × SVal}
+    (ho : st.obj? l = some (recordObject P (instProps fs ls)))
+    (ho' : st'.obj? l = some (recordObject P' (instProps (fs.set i p) ls)))
+    (hp : ∀ m, ls[i]? = some m → p.2.fieldFrozen st' m = [])
+    (hother : ∀ j (hj : j < fs.length) (hj' : j < ls.length), j ≠ i →
+      (fs[j]'hj).2.fieldFrozen st' (ls[j]'hj') = (fs[j]'hj).2.fieldFrozen st (ls[j]'hj')) :
+    ∀ m ∈ (SVal.inst (fs.set i p)).frozen st' l, m ∈ (SVal.inst fs).frozen st l := by
+  intro m hm
+  rw [SVal.frozen_inst ho', List.mem_flatMap] at hm
+  rw [SVal.frozen_inst ho, List.mem_flatMap]
+  obtain ⟨q, hq, hm⟩ := hm
+  rcases zip_set_mem hq with ⟨m', hm', rfl⟩ | ⟨j, hj, hj', hji, rfl⟩
+  · rw [hp m' hm'] at hm; cases hm
+  · refine ⟨(fs[j], ls[j]), zip_getElem_mem' hj hj', ?_⟩
+    simpa [hother j hj hj' hji] using hm
 
 /-- Distinct object fields of an instance are at distinct locations. -/
 theorem objLocs_inj {fs : List (PropertyKey × SVal)} {ls : List Loc} (hlen : ls.length = fs.length)
@@ -277,7 +301,10 @@ theorem RepL.writeFieldArr {L : ν → Loc} {s : σ} {st : State} {Es : List Env
           have hmi' : ls[i]'(hlen ▸ hi) = m := by
             rw [List.getElem?_eq_getElem (hlen ▸ hi)] at hmi; exact Option.some.inj hmi
           exact hji (objLocs_inj hlen hnd hj hi hj' (hlen ▸ hi) hqo hob (e.trans hmi'.symm))
-        exact ⟨(hf _ hmem' hqo).1.setObj hq2, (hf _ hmem' hqo).2⟩
+        have hz : m ∉ (fs[j]'hj).2.fieldFrozen st (ls[j]'hj') := fun hm' =>
+          ((h.frozen x hx m (.inr (by rw [hfs, SVal.frozen_inst ho']; exact List.mem_flatMap.2 ⟨_, hmem', hm'⟩))).2
+            x hx hobx (.inl hwr)).2.2 hminner
+        exact ⟨(SVal.FieldHolds.setObj (hf _ hmem' hqo).1 hq2 hz).1, (hf _ hmem' hqo).2⟩
     · rw [objLocs_set hi hlen (by rw [hfi]; rfl)]; exact hnd
     · have : (fs.map Prod.fst).set i (fs[i]'hi).1 = fs.map Prod.fst := by
         conv => rhs; rw [← List.set_getElem_self (as := fs.map Prod.fst) (i := i) (by simpa using hi)]
@@ -304,6 +331,9 @@ theorem RepL.writeFieldArr {L : ν → Loc} {s : σ} {st : State} {Es : List Env
       (fun _ _ k hk fs' => by simp at hk; subst hk; exact DenseArray.not_record hfm fs')
       (fun k _ => by rw [hflat]; exact List.not_mem_nil)
       (fun k hk => by simp at hk; subst hk; exact hmI y hy hne)
+      (fun k hk hm' => by
+        simp at hk; subst hk
+        exact ((h.frozen y hy k (.inr hm')).2 x hx hobx (.inl hwr)).2.2 hminner)
   have hin : ∀ y, LiveR Δ scs y →
       (Vars.val s' y).fieldLocs (RepL.arrayWrite st m vs') (L y) = (Vars.val s y).fieldLocs st (L y) := by
     intro y hy
@@ -321,7 +351,59 @@ theorem RepL.writeFieldArr {L : ν → Loc} {s : σ} {st : State} {Es : List Env
   refine ⟨h.realmWorld, hw, hxr, h.keeps.setObj (hmw hwr) hlt (fun _ => by
       unfold DenseArray at hfm; simp [protoOf, hfm, denseArray]), h.realm_s₀, h.fresh, h.menv,
     (h.chain.congr_bindings hbind).extend fun _ _ => rfl, h.nodup, ?_, ?_, ?_, h.pins, ?_,
-    NestOk.of_flat hflat, ?_, ?_, ?_, by rw [hrand]; exact h.host.congr rfl⟩
+    NestOk.of_flat hflat, ?_, ?_, ?_, ?_, by rw [hrand]; exact h.host.congr rfl⟩
+  rotate_left 7
+  · -- the pairs: the written array is none of them
+    have hmz : ∀ y, LiveR Δ scs y → m ∉ (Vars.val s y).frozen st (L y) := fun y hy hm' =>
+      ((h.frozen y hy m (.inr hm')).2 x hx hobx (.inl hwr)).2.2 hminner
+    have hdep : ∀ y, LiveR Δ scs y → y ≠ x → (Vars.val s y).isObj = true →
+        (Vars.val s y).inner (RepL.arrayWrite st m vs') (L y) = (Vars.val s y).inner st (L y) ∧
+        (Vars.val s y).frozen (RepL.arrayWrite st m vs') (L y) = (Vars.val s y).frozen st (L y) ∧
+        (Vars.val s y).fieldLocs (RepL.arrayWrite st m vs') (L y) = (Vars.val s y).fieldLocs st (L y) := by
+      intro y hy hne hoy
+      refine SVal.deps_frame (h.holdsR hy hoy) (fun k hk => hst k fun e => ?_) hint
+      subst e
+      rcases List.mem_cons.1 hk with he | hk
+      · exact hneL y hy hoy he.symm
+      · rcases List.mem_append.1 hk with hk | hk
+        · rcases List.mem_append.1 hk with hk | hk
+          · rw [hflat] at hk; cases hk
+          · exact hmz y hy hk
+        · exact hmI y hy hne hk
+    have hoN : (RepL.arrayWrite st m vs').obj? (L x) =
+        some (recordObject P (instProps (fs.set i ((fs[i]'hi).1, .arr vs')) ls)) := by
+      rw [hst _ (Ne.symm hmx), ho', instProps_set hi hlen (fun m => by rw [hfi]; rfl)]
+    have hxz : ∀ m' ∈ (Vars.val s' x).frozen (RepL.arrayWrite st m vs') (L x), m' ∈ (Vars.val s x).frozen st (L x) := by
+      rw [hx', hfs]
+      refine frozen_inst_set ho' hoN (fun _ _ => rfl) fun j hj hj' hji => ?_
+      cases hoj : (fs[j]'hj).2.isObj
+      · rw [SVal.fieldFrozen_of_not_obj hoj, SVal.fieldFrozen_of_not_obj hoj]
+      · have hmem' := zip_getElem_mem' hj hj'
+        have hq2 : ls[j]'hj' ≠ m := by
+          intro e
+          have hmi' : ls[i]'(hlen ▸ hi) = m := by
+            rw [List.getElem?_eq_getElem (hlen ▸ hi)] at hmi; exact Option.some.inj hmi
+          exact hji (objLocs_inj hlen hnd hj hi hj' (hlen ▸ hi) hoj hob (e.trans hmi'.symm))
+        have hz : m ∉ (fs[j]'hj).2.fieldFrozen st (ls[j]'hj') := fun hm' => hmz x hx (by
+          rw [hfs, SVal.frozen_inst ho']; exact List.mem_flatMap.2 ⟨_, hmem', hm'⟩)
+        exact (SVal.FieldHolds.setObj (hf _ hmem' hoj).1 hq2 hz).2
+    refine h.frozen.transport (fun y hy => ⟨fun m' hm' => ⟨hy, ?_⟩, fun hoy hwy => ⟨hy, rfl, ?_⟩⟩) fun _ h => h
+    · by_cases hye : y = x
+      · subst hye
+        rcases hm' with ⟨h1, h2, h3⟩ | hm'
+        · exact .inl ⟨h1, by rw [← hkind]; exact h2, h3⟩
+        · exact .inr (hxz m' hm')
+      · unfold FrozenAt at hm' ⊢
+        rw [hother y hye] at hm'
+        by_cases hoy : (Vars.val s y).isObj = true
+        · rwa [(hdep y hy hye hoy).2.1] at hm'
+        · have hoy' : (Vars.val s y).isObj = false := by simpa using hoy
+          simp only [SVal.frozen_of_not_obj hoy'] at hm' ⊢; exact hm'
+    · rw [hkind] at hoy
+      refine ⟨hoy, fun m' hm' => (by rw [hflat] at hm'; cases hm'), fun m' hm' => (by rwa [hin y hy] at hm'), ?_⟩
+      by_cases hye : y = x
+      · subst hye; exact .inl hwr
+      · rwa [hother y hye] at hwy
   · intro y hy
     by_cases hye : y = x
     · subst hye; exact hok'
@@ -457,11 +539,12 @@ theorem RepL.writeFieldScalar {L : ν → Loc} {s : σ} {st : State} {Es : List 
       · simp [hv] at hqo
       · have hmem' : ((fs[j]'hj), (ls[j]'hj')) ∈ fs.zip ls := zip_getElem_mem hlen hj
         obtain ⟨h1, h2⟩ := hf _ hmem' hqo
-        refine ⟨?_, h2⟩
-        cases hfj : (fs[j]'hj).2 with
-        | arr ws => rw [hfj] at h1; simp only [SVal.FieldHolds, DenseArray] at h1 ⊢; rw [hst _ h2]; exact h1
-        | record rs => rw [hfj] at h1; simp only [SVal.FieldHolds] at h1 ⊢; rw [hst _ h2]; exact h1
-        | _ => rw [hfj] at h1; exact h1.elim
+        refine ⟨(SVal.FieldHolds.frame h1 (fun k hk => hst k ?_) rfl).1, h2⟩
+        rcases List.mem_cons.1 hk with rfl | hk
+        · exact h2
+        · have hkx : k ∈ (Vars.val s x).frozen st (L x) := by
+            rw [hfs, SVal.frozen_inst ho']; exact List.mem_flatMap.2 ⟨_, hmem', hk⟩
+          exact fun e => ((h.frozen x (.inr hx) k (.inr hkx)).2 x (.inr hx) hobx (.inl hwr)).1 e.symm
     · rw [objLocs_set hi hlen (by rw [hv, hsc])]; exact hnd
     · have : (fs.map Prod.fst).set i (fs[i]'hi).1 = fs.map Prod.fst := by
         conv => rhs; rw [← List.set_getElem_self (as := fs.map Prod.fst) (i := i) (by simpa using hi)]
@@ -489,6 +572,9 @@ theorem RepL.writeFieldScalar {L : ν → Loc} {s : σ} {st : State} {Es : List 
     fun y hy hoy hne hv' => hv'.frame hst' rfl (by simpa using hxL y hy hoy hne)
       (fun rs hrs => absurd hrs (hnorecs y rs)) (fun k _ => by rw [hflat]; exact List.not_mem_nil)
       (fun k hk => by simp at hk; subst hk; exact hninner y hy)
+      (fun k hk hm => by
+        simp at hk; subst hk
+        exact ((h.frozen y hy _ (.inr hm)).2 x (.inr hx) hobx (.inl hwr)).1 rfl)
   have hin : ∀ y, LiveR Δ scs y →
       (Vars.val s' y).fieldLocs { st with objs := st.objs.set! (L x) o' } (L y) = (Vars.val s y).fieldLocs st (L y) := by
     intro y hy
@@ -511,7 +597,23 @@ theorem RepL.writeFieldScalar {L : ν → Loc} {s : σ} {st : State} {Es : List 
   refine ⟨h.realmWorld, hw, hxr, h.keeps.setObj (hown hwr) hlt (fun _ => by
       simp [protoOf, ho', recordObject, o']), h.realm_s₀, h.fresh, h.menv,
     (h.chain.congr_bindings hbind).extend fun _ _ => rfl, h.nodup, ?_, ?_, ?_, h.pins, ?_,
-    NestOk.of_flat hflat, ?_, ?_, ?_, by rw [hrand]; exact h.host.congr rfl⟩
+    NestOk.of_flat hflat, ?_, ?_, ?_, ?_, by rw [hrand]; exact h.host.congr rfl⟩
+  rotate_left 7
+  · refine h.frozenOk_write (.inr hx) hobx hwr (w := L x) (.inl rfl) hst rfl hother
+      (fun y hy hne hoy => ⟨hxL y hy hoy hne, by rw [hflat]; exact List.not_mem_nil, hninner y hy⟩)
+      (by rw [hx']; rfl) ?_ (fun m hm => by rw [hflat] at hm; cases hm) (fun m hm => by rw [hin x (.inr hx)] at hm; exact hm)
+    rw [hx', hfs]
+    refine frozen_inst_set ho' hlx (fun m _ => by rw [SVal.fieldFrozen_of_not_obj hv]) fun j hj hj' hji => ?_
+    cases hoj : (fs[j]'hj).2.isObj
+    · rw [SVal.fieldFrozen_of_not_obj hoj, SVal.fieldFrozen_of_not_obj hoj]
+    · have hmem' : ((fs[j]'hj), (ls[j]'hj')) ∈ fs.zip ls := zip_getElem_mem hlen hj
+      obtain ⟨h1, h2⟩ := hf _ hmem' hoj
+      refine (SVal.FieldHolds.frame h1 (fun k hk => hst k ?_) rfl).2
+      rcases List.mem_cons.1 hk with rfl | hk
+      · exact h2
+      · have hkx : k ∈ (Vars.val s x).frozen st (L x) := by
+          rw [hfs, SVal.frozen_inst ho']; exact List.mem_flatMap.2 ⟨_, hmem', hk⟩
+        exact fun e => ((h.frozen x (.inr hx) k (.inr hkx)).2 x (.inr hx) hobx (.inl hwr)).1 e.symm
   · intro y hy
     have hyx : y ≠ x := fun e => h.live_ne_recv hy hx e
     rw [hother y hyx]; exact h.oks y hy
@@ -581,6 +683,12 @@ theorem RepL.afterInstCall {L : ν → Loc} {s : σ} {st : State} {Es : List Env
     {st' : State} (hw : World st') (hrx : Extends Δ.realm st')
     (hk : KeepsBut st st' (L x :: (SVal.inst fs).fieldLocs st (L x))) (hd : (SVal.inst fs').Holds st' (L x))
     (hprov : ∀ m ∈ (SVal.inst fs').fieldLocs st' (L x), st.objs.size ≤ m ∨ m ∈ (SVal.inst fs).fieldLocs st (L x))
+    {ext : List Loc}
+    (hzx : ∀ m ∈ (SVal.inst fs').frozen st' (L x), m ≠ L x ∧ m ∉ (SVal.inst fs').fieldLocs st' (L x) ∧
+      (st.objs.size ≤ m ∨ m ∈ (SVal.inst fs).frozen st (L x) ∨ m ∈ ext))
+    (hext : ∀ m ∈ ext, m ≠ L x → (Δ.realm.objs.size ≤ m ∧ (Δ.s₀.objs.size ≤ m ∨ m ∈ Δ.pins.map Prod.snd ∨ m ∈ Δ.shared)) ∧
+      ∀ y, LiveR Δ scs y → y ≠ x → (Vars.val s y).isObj = true → (y ∈ Δ.writable ∨ ∃ fs, Vars.val s y = .inst fs) →
+        L y ≠ m ∧ m ∉ (Vars.val s y).fieldLocs st (L y))
     (hh : HostRep Δ.s₀ (Vars.rand s') st') :
     RepL Δ L Es scs s' st' := by
   have hobx : (Vars.val s x).isObj = true := by rw [hfs]; rfl
@@ -617,10 +725,18 @@ theorem RepL.afterInstCall {L : ν → Loc} {s : σ} {st : State} {Es : List Env
     · exact (h.inner y hy _ hm').2.2.1 x hx hobx rfl
     · rw [← hinx] at hm; exact (h.inner x hx m hm).2.2.2.1 y hy hne hm'
   have hobj : ∀ l, l < st.objs.size → l ∉ ms → st'.obj? l = st.obj? l := fun l hl hn => hk.obj l hl hn
+  have hzy : ∀ y, LiveR Δ scs y → y ≠ x → ∀ m ∈ ms, m ∉ (Vars.val s y).frozen st (L y) := by
+    intro y hy hne m hm hm'
+    obtain ⟨h1, -, h3⟩ := (h.frozen y hy m (.inr hm')).2 x hx hobx (.inl hwr)
+    simp only [hms, List.mem_cons] at hm
+    rcases hm with rfl | hm
+    · exact h1 rfl
+    · rw [← hinx] at hm; exact h3 hm
   have hframe : ∀ y, LiveR Δ scs y → (Vars.val s y).isObj = true → y ≠ x →
       (Vars.val s y).Holds st (L y) → (Vars.val s y).Holds st' (L y) :=
     fun y hy hoy hne hv => hv.frame hobj hk.intrinsics (hneR y hy hoy hne)
       (fun rs e => absurd e (hnorecs y rs)) (fun m _ => by rw [hflat]; exact List.not_mem_nil) (hninner y hy hne)
+      (hzy y hy hne)
   have hinY : ∀ y, LiveR Δ scs y → y ≠ x → (Vars.val s' y).fieldLocs st' (L y) = (Vars.val s y).fieldLocs st (L y) := by
     intro y hy hne
     rw [hother y hne]
@@ -645,9 +761,87 @@ theorem RepL.afterInstCall {L : ν → Loc} {s : σ} {st : State} {Es : List Env
     rcases hm with rfl | hm
     · exact hlx
     · rw [← hinx] at hm; exact h.fieldLocs_lt hx hm
+  have hdep : ∀ y, LiveR Δ scs y → y ≠ x → (Vars.val s y).isObj = true →
+      (Vars.val s y).inner st' (L y) = (Vars.val s y).inner st (L y) ∧
+      (Vars.val s y).frozen st' (L y) = (Vars.val s y).frozen st (L y) ∧
+      (Vars.val s y).fieldLocs st' (L y) = (Vars.val s y).fieldLocs st (L y) := by
+    intro y hy hne hoy
+    have hdy := h.holdsR hy hoy
+    refine SVal.deps_frame hdy (fun k hk => hobj k (SVal.deps_lt hdy hoy k hk) fun hm => ?_) hk.intrinsics
+    rcases List.mem_cons.1 hk with rfl | hk
+    · exact hneR y hy hoy hne hm
+    · rcases List.mem_append.1 hk with hk | hk
+      · rcases List.mem_append.1 hk with hk | hk
+        · rw [hflat] at hk; cases hk
+        · exact hzy y hy hne k hm hk
+      · exact hninner y hy hne k hm hk
   refine ⟨h.realmWorld, hw, hrx, ?_, h.realm_s₀, h.fresh, h.menv,
     (h.chain.congr_bindings hbind).extend hk.env, h.nodup, ?_, ?_, ?_, h.pins, ?_,
-    NestOk.of_flat hflat, ?_, ?_, ?_, hh⟩
+    NestOk.of_flat hflat, ?_, ?_, ?_, ?_, hh⟩
+  rotate_left 8
+  · intro y hy m hm
+    by_cases hye : y = x
+    · subst hye
+      have hm' : m ∈ (SVal.inst fs').frozen st' (L y) := by
+        rcases hm with ⟨hfv, -, rfl⟩ | hm
+        · exact absurd rfl ((h.frozen y hx (L y) (.inl ⟨hfv, hobx, rfl⟩)).2 y hx hobx (.inl hwr)).1
+        · rwa [hx'] at hm
+      obtain ⟨hne1, hne2, hp⟩ := hzx m hm'
+      have hlt : m < st'.objs.size := SVal.frozen_lt hd m hm'
+      rcases hp with hfr | hold | hext'
+      · refine ⟨⟨by have := h.keeps.objs_size; have := h.realm_s₀.objs_size; lomega,
+          .inl (by have := h.keeps.objs_size; lomega)⟩, fun z hz hoz hwz => ?_⟩
+        by_cases hzx : z = y
+        · subst hzx; rw [hx']; exact ⟨hne1.symm, by simp [SVal.inner], hne2⟩
+        · rw [hother z hzx] at hoz hwz ⊢
+          rw [(hdep z hz hzx hoz).1, (hdep z hz hzx hoz).2.2]
+          have hdz := h.holdsR hz hoz
+          refine ⟨fun e => ?_, fun hm'' => ?_, fun hm'' => ?_⟩
+          · have := hdz.lt hoz; lomega
+          · have := SVal.inner_lt hdz m hm''; lomega
+          · have := SVal.fieldLocs_lt hdz m hm''; lomega
+      · rw [← hfs] at hold
+        obtain ⟨hp', hdis⟩ := h.frozen y hx m (.inr hold)
+        refine ⟨hp', fun z hz hoz hwz => ?_⟩
+        by_cases hzx : z = y
+        · subst hzx; rw [hx']; exact ⟨hne1.symm, by simp [SVal.inner], hne2⟩
+        · rw [hother z hzx] at hoz hwz ⊢
+          rw [(hdep z hz hzx hoz).1, (hdep z hz hzx hoz).2.2]
+          exact hdis z hz hoz hwz
+      · obtain ⟨hp', hdis⟩ := hext m hext' hne1
+        refine ⟨hp', fun z hz hoz hwz => ?_⟩
+        by_cases hzx : z = y
+        · subst hzx; rw [hx']; exact ⟨hne1.symm, by simp [SVal.inner], hne2⟩
+        · rw [hother z hzx] at hoz hwz ⊢
+          rw [(hdep z hz hzx hoz).1, (hdep z hz hzx hoz).2.2, hflat]
+          obtain ⟨h1, h2⟩ := hdis z hz hzx hoz hwz
+          exact ⟨h1, List.not_mem_nil, h2⟩
+    · have hm' : FrozenAt Δ L s st y m := by
+        unfold FrozenAt at hm ⊢
+        rw [hother y hye] at hm
+        by_cases hoy : (Vars.val s y).isObj = true
+        · rwa [(hdep y hy hye hoy).2.1] at hm
+        · have hoy' : (Vars.val s y).isObj = false := by simpa using hoy
+          simp only [SVal.frozen_of_not_obj hoy'] at hm ⊢; exact hm
+      obtain ⟨hp', hdis⟩ := h.frozen y hy m hm'
+      refine ⟨hp', fun z hz hoz hwz => ?_⟩
+      by_cases hzx : z = x
+      · subst hzx
+        obtain ⟨h1, -, h3⟩ := hdis z hz hobx (.inl hwr)
+        rw [hx']
+        refine ⟨h1, by simp [SVal.inner], fun hm'' => ?_⟩
+        rcases hprov m hm'' with hfr | hold
+        · have : m < st.objs.size := by
+            rcases hm' with ⟨-, ho, rfl⟩ | hm'
+            · exact (h.holdsR hy ho).lt ho
+            · by_cases hoy : (Vars.val s y).isObj = true
+              · exact SVal.frozen_lt (h.holdsR hy hoy) m hm'
+              · rw [SVal.frozen_of_not_obj (by simpa using hoy)] at hm'; cases hm'
+          lomega
+        · rw [← hinx] at hold; exact h3 hold
+      · rw [hother z hzx] at hoz hwz ⊢
+        rw [(hdep z hz hzx hoz).1, (hdep z hz hzx hoz).2.2]
+        exact hdis z hz hoz hwz
   · refine ⟨Nat.le_trans h.keeps.objs_size hk.objs_size, Nat.le_trans h.keeps.envs_size hk.envs_size,
       fun l hl ho => ?_, fun e he => (hk.env e (Nat.lt_of_lt_of_le he h.keeps.envs_size)).trans (h.keeps.env e he),
       hk.intrinsics.trans h.keeps.intrinsics, hk.globalEnv.trans h.keeps.globalEnv,

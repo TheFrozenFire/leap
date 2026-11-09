@@ -437,7 +437,8 @@ theorem updL_self [DecidableEq ν] (L : ν → Loc) (x : ν) (l : Loc) : updL L 
 arrays that `e` allocates. -/
 theorem sim_declNest {ρ α : Type} [Ret ρ] [Nested α] [DecidableEq ν] {kind : DeclKind} (hk : kind ≠ .var)
     {sc : Scope ν} {sl : Slot ν} (hsl : sl ∈ sc) (hun : sl.init = false) {e : Expr} {f : σ → Option (Array α)}
-    (he : SimNest Δ (sc :: scs) e f) (hpin : sl.var ∉ Δ.pins.map Prod.fst)
+    (he : SimNest Δ (sc :: scs) e f) (hpin : sl.var ∉ Δ.pins.map Prod.fst) (hfv : sl.var ∉ Δ.frozenVars)
+    (hfz : ∀ (a : Array α) st l, Nested.frozenAt st l a = [])
     (upd : σ → Array α → σ) (hval : ∀ s a, Vars.val (upd s a) sl.var = .nest (Nest.of a))
     (hother : ∀ s a y, y ≠ sl.var → Vars.val (upd s a) y = Vars.val s y)
     (hrand : ∀ s a, Vars.rand (upd s a) = Vars.rand s)
@@ -470,7 +471,7 @@ theorem sim_declNest {ρ α : Type} [Ret ρ] [Nested α] [DecidableEq ν] {kind 
         Δ.realm.objs.size ≤ updL L sl.var l sl.var ∧
         (sl.var ∈ Δ.writable → Δ.s₀.objs.size ≤ updL L sl.var l sl.var ∨
           updL L sl.var l sl.var ∈ Δ.owned) ∧
-        (Δ.s₀.objs.size ≤ updL L sl.var l sl.var ∨
+        (sl.var ∉ Δ.frozenVars → Δ.s₀.objs.size ≤ updL L sl.var l sl.var ∨
           updL L sl.var l sl.var ∈ Δ.pins.map Prod.snd) ∧
         (∀ y, Live (sc :: scs) y → (Vars.val s y).isObj = true → (sl.var ∈ Δ.writable ∨ y ∈ Δ.writable) →
           L y ≠ updL L sl.var l sl.var) ∧
@@ -479,7 +480,7 @@ theorem sim_declNest {ρ α : Type} [Ret ρ] [Nested α] [DecidableEq ν] {kind 
         (∀ y, LiveR Δ (sc :: scs) y → updL L sl.var l sl.var ∉ (Vars.val s y).fieldLocs st1 (L y)) := by
     intro _
     rw [hLx, hval]
-    refine ⟨hd, by have := hr.realm.objs_size; omega, fun _ => .inl (by omega), .inl (by omega), ?_, ?_, ?_, ?_⟩
+    refine ⟨hd, by have := hr.realm.objs_size; omega, fun _ => .inl (by omega), fun _ => .inl (by omega), ?_, ?_, ?_, ?_⟩
     · intro y hy hoy _ e
       exact absurd e (Nat.ne_of_lt (Nat.lt_of_lt_of_le (hold y hy hoy).1 hfr))
     · intro _ p hp e
@@ -507,7 +508,19 @@ theorem sim_declNest {ρ α : Type} [Ret ρ] [Nested α] [DecidableEq ν] {kind 
       rw [hLx, SVal.enc_obj hobj']
       obtain ⟨_, h⟩ := Nested.arrAt_dense hd l (List.mem_cons_self ..)
       exact lt_of_obj? h)
-    (by rw [hval]; trivial) (fun fs => by rw [hval]; intro h; cases h) hprem hnest (.inl hpin)
+    (by rw [hval]; trivial) (fun fs => by rw [hval]; intro h; cases h) hprem hnest
+    (fun _ => ⟨fun m hm => by
+        rcases hm with ⟨hm, -⟩ | hm
+        · exact absurd hm hfv
+        · rw [hval] at hm; simp [SVal.frozen, Nest.of, hfz] at hm,
+      fun _ y hy m hm => by
+        have hm' : FrozenAt Δ L s st y m := by
+          unfold FrozenAt at hm ⊢
+          rwa [(hr.deps_eq hx1.obj hx1.intrinsics hy).2.1] at hm
+        have hlt := hr.frozenAt_lt hy hm'
+        rw [hLx, hval]
+        exact ⟨fun e => absurd (e ▸ hfr) (Nat.not_le.2 hlt), fun hin => absurd (hinr m hin) (Nat.not_le.2 hlt)⟩⟩)
+    (.inl hpin)
   rw [SVal.enc_obj hobj', hLx] at hr'
   exact bindPattern_ident hrE hlk (evalDecls_nil ⟨_, hr'⟩)
 

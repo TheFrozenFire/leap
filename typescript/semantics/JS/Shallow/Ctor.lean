@@ -210,7 +210,10 @@ theorem construct_newArray {s realm : State} {F P : Loc} {cenv : EnvLoc} {key : 
         Array.getElem?_push_size]
       simp [lit, literalArray, denseArray, arrayPrefix, denseProps]
     refine ⟨⟨P, [S4.objs.size], rfl, hobjO, fun p hp hpo => ?_, by simp [objLocs, SVal.isObj], by simp⟩,
-      fun p hp k hk => ?_, ?_, ?_, fun m hm => ?_⟩
+      fun p hp k hk => ?_, ?_, ?_, fun m hm => ?_, fun m hm => ?_⟩
+    rotate_left 5
+    · rw [SVal.frozen_inst hobjO] at hm
+      simp [SVal.fieldFrozen] at hm
     · simp only [List.zip_cons_cons, List.zip_nil_right, List.mem_cons, List.not_mem_nil, or_false] at hp
       subst hp
       exact ⟨hobjA, hAO⟩

@@ -234,8 +234,9 @@ theorem RepL.afterCall {L : ν → Loc} {Es : List EnvLoc} {s : σ} {st : State}
     exact DenseArray.not_record hvs fs
   have hkeep : ∀ (v : SVal) l, v.Holds st l → l ∉ eff.map (fun p => L p.1) →
       (∀ m ∈ v.inner st l, m ∉ eff.map (fun p => L p.1)) →
-      (∀ m ∈ eff.map (fun p => L p.1), m ∉ v.fieldLocs st l) → v.Holds st' l ∧ v.inner st' l = v.inner st l := by
-    intro v l hv hl hin hfi
+      (∀ m ∈ eff.map (fun p => L p.1), m ∉ v.fieldLocs st l) →
+      (∀ m ∈ eff.map (fun p => L p.1), m ∉ v.frozen st l) → v.Holds st' l ∧ v.inner st' l = v.inner st l := by
+    intro v l hv hl hin hfi hfz
     cases v with
     | arr ws => simp only [SVal.Holds, DenseArray] at hv ⊢; rw [hkept l (lt_of_obj? hv) hl, hk.intrinsics]; exact ⟨hv, rfl⟩
     | record fs => simp only [SVal.Holds] at hv ⊢; rw [hkept l (lt_of_obj? hv) hl, hk.intrinsics]; exact ⟨hv, rfl⟩
@@ -249,12 +250,15 @@ theorem RepL.afterCall {L : ν → Loc} {Es : List EnvLoc} {s : σ} {st : State}
         rw [hkept p.1 (lt_of_obj? hr) hpn, hk.intrinsics]; exact hr
     | fn => obtain ⟨o, c, ho, hc⟩ := hv; exact ⟨⟨o, c, by rw [hkept l (lt_of_obj? ho) hl]; exact ho, hc⟩, rfl⟩
     | nest N =>
-      refine N.frame hv (fun m hm => hkept m (N.lt hv m hm) ?_) hk.intrinsics
-      rcases List.mem_cons.1 hm with rfl | hm
-      · exact hl
-      · exact hin m hm
+      have := N.frame hv (fun m hm => hkept m (N.lt hv m hm) (by
+        rcases List.mem_cons.1 hm with rfl | hm
+        · exact hl
+        · rcases List.mem_append.1 hm with hm | hm
+          · exact hin m hm
+          · exact fun hme => hfz m hme hm)) hk.intrinsics
+      exact ⟨this.1, this.2.1⟩
     | inst fs =>
-      refine ⟨hv.frame hkept hk.intrinsics hl (fun _ e => by cases e) (fun m hm hm' => hin m hm' hm) hfi, rfl⟩
+      refine ⟨hv.frame hkept hk.intrinsics hl (fun _ e => by cases e) (fun m hm hm' => hin m hm' hm) hfi hfz, rfl⟩
     | _ => exact ⟨trivial, rfl⟩
   have hnin : ∀ y, Live scs y → ∀ m ∈ eff.map (fun p => L p.1), m ∉ (Vars.val s y).fieldLocs st (L y) := by
     intro y hy m hm hm'
@@ -267,12 +271,18 @@ theorem RepL.afterCall {L : ν → Loc} {Es : List EnvLoc} {s : σ} {st : State}
     obtain ⟨p, hp, rfl⟩ := List.mem_map.1 hme
     exact ((h.nest y hy).1 _ hm).2.2 p.1 (hlive p hp).1 (hobjp p hp)
       (fun e => hy' (e ▸ List.mem_map_of_mem hp)) (.inr (hwr p hp)) |>.1 rfl
-  obtain ⟨hre, hin, hpr⟩ := h.ext_changes (eff.map Prod.fst)
+  have hzf : ∀ y, LiveR Δ scs y → ∀ m ∈ eff.map (fun p => L p.1), m ∉ (Vars.val s y).frozen st (L y) := by
+    intro y hy m hm
+    obtain ⟨p, hp, rfl⟩ := List.mem_map.1 hm
+    exact h.notin_frozen (.inl (hlive p hp).1) (hobjp p hp) (.inl (hwr p hp)) y hy
+  obtain ⟨hre, hin, hpr, hfz⟩ := h.ext_changes (eff.map Prod.fst)
     (fun x hx => by obtain ⟨p, hp, rfl⟩ := List.mem_map.1 hx; exact ⟨(hlive p hp).1, hwr p hp, hobjp p hp⟩)
     (fun x hx fs => by obtain ⟨p, hp, rfl⟩ := List.mem_map.1 hx; rw [hval p hp]; intro e; cases e)
     hother hkind (fun l hl hn => hkept l hl (by rw [hmap]; exact hn)) hk.intrinsics hrecs
+    (fun x hx m hm => by obtain ⟨p, hp, rfl⟩ := List.mem_map.1 hx; rw [hval p hp] at hm; cases hm)
+    (fun x hx m hm => by obtain ⟨p, hp, rfl⟩ := List.mem_map.1 hx; rw [hval p hp] at hm; cases hm)
   refine ⟨h.realmWorld, hw, hrx, ?_, h.realm_s₀, h.fresh, h.menv,
-    (h.chain.congr_bindings hbind).extend hk.env, h.nodup, ?_, ?_, ?_, h.pins, ?_, ?_, hre, hin, hpr, hh⟩
+    (h.chain.congr_bindings hbind).extend hk.env, h.nodup, ?_, ?_, ?_, h.pins, ?_, ?_, hre, hin, hpr, hfz, hh⟩
   rotate_left 5
   · refine h.nest.transport (fun y hy hoy => ?_) rfl rfl rfl fun _ hp => hp
     rw [hkind] at hoy
@@ -281,7 +291,7 @@ theorem RepL.afterCall {L : ν → Loc} {Es : List EnvLoc} {s : σ} {st : State}
       obtain ⟨vs, hvs⟩ := (hlive p hp).2
       rw [hval p hp, hvs]; exact ⟨hy, rfl, rfl, rfl⟩
     · rw [hother y hy']
-      exact ⟨hy, hoy, rfl, (hkeep _ _ (h.objs y hy hoy).1 (hne y hy hoy hy') (hout y hy hoy hy') (hnin y hy)).2⟩
+      exact ⟨hy, hoy, rfl, (hkeep _ _ (h.objs y hy hoy).1 (hne y hy hoy hy') (hout y hy hoy hy') (hnin y hy) (hzf y (.inl hy))).2⟩
   · refine ⟨Nat.le_trans h.keeps.objs_size hk.objs_size, Nat.le_trans h.keeps.envs_size hk.envs_size,
       fun l hl ho => ?_, fun e he => (hk.env e (Nat.lt_of_lt_of_le he h.keeps.envs_size)).trans (h.keeps.env e he),
       hk.intrinsics.trans h.keeps.intrinsics, hk.globalEnv.trans h.keeps.globalEnv,
@@ -307,7 +317,7 @@ theorem RepL.afterCall {L : ν → Loc} {Es : List EnvLoc} {s : σ} {st : State}
       exact ⟨hd p hp, h3, h4, h5⟩
     · rw [hother y hy'] at hoy ⊢
       obtain ⟨hdy, h3, h4, h5⟩ := h.objs y hy hoy
-      exact ⟨(hkeep _ _ hdy (hne y hy hoy hy') (hout y hy hoy hy') (hnin y hy)).1, h3, h4, h5⟩
+      exact ⟨(hkeep _ _ hdy (hne y hy hoy hy') (hout y hy hoy hy') (hnin y hy) (hzf y (.inl hy))).1, h3, h4, h5⟩
   · intro y z hy hz hoy hoz hyz
     rw [hkind] at hoy hoz
     exact h.distinct y z hy hz hoy hoz hyz
@@ -326,10 +336,10 @@ theorem RepL.ofCall {L : ν → Loc} {Es : List EnvLoc} {s : σ} {st : State}
     (hlive : ∀ p ∈ eff, Live scs p.1 ∧ ∃ vs, Vars.val s p.1 = .arr vs) (hwr : ∀ p ∈ eff, p.1 ∈ Δ.writable)
     {s' : σ} (hval : ∀ p ∈ eff, Vars.val s' p.1 = .arr p.2)
     (hother : ∀ y, y ∉ eff.map Prod.fst → Vars.val s' y = Vars.val s y)
-    {fv : Value} {vs : List Value} {ret Q : Value → State → Prop} {host : HostState}
+    {fv : Value} {vs : List Value} {ret Q : Value → State → Prop} {host : HostState} {sh : List Loc}
     (hq : ∀ v st', ret v st' → RepL Δ L Es scs s' st' → Q v st')
     (ht : Total (callFunction · fv .undefined vs)
-      (CallPost st Δ.realm (eff.map fun p => (L p.1, .arr p.2)) ret False host) st)
+      (CallPost st Δ.realm (eff.map fun p => (L p.1, .arr p.2)) sh ret False host) st)
     (hhost : host = hostOf Δ.s₀.host (Vars.rand s')) :
     Total (callFunction · fv .undefined vs) ⟨Q, fun _ _ => False⟩ st := by
   refine Total.mono ht (fun v st' ⟨hret, hw, hx, hk, hd, hh⟩ => hq v st' hret ?_) (fun _ _ h => h.1)

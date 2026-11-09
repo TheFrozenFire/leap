@@ -45,7 +45,8 @@ theorem evalPureArgs_one {st : State} {E : EnvLoc} {e : Expr} {v : Value} (hp : 
 /-- Where an object value comes from: allocated after the state `st`, or, when `weak`, a live
 variable's object that the body does not write. -/
 def ObjFrom (Δ : Fn ν) (L : ν → Loc) (scs : List (Scope ν)) (s : σ) (st : State) (weak : Bool) (l : Loc) : Prop :=
-  st.objs.size ≤ l ∨ (weak = true ∧ ∃ x, Live scs x ∧ (Vars.val s x).isObj = true ∧ x ∉ Δ.writable ∧ L x = l)
+  st.objs.size ≤ l ∨ (weak = true ∧ ∃ x, Live scs x ∧ (Vars.val s x).isObj = true ∧ x ∉ Δ.writable ∧
+    x ∉ Δ.frozenVars ∧ L x = l)
 
 /-- An object-valued expression: it evaluates to an object holding the shallow value, in a later
 world that keeps every cell of the state. -/
@@ -64,12 +65,12 @@ theorem ObjFrom.extend {L : ν → Loc} {s : σ} {st st' : State} {weak : Bool} 
 
 omit [VarNames ν] in
 theorem ObjFrom.var {L : ν → Loc} {s : σ} {st : State} {x : ν} (hx : Live scs x) (ho : (Vars.val s x).isObj = true)
-    (hw : x ∉ Δ.writable) : ObjFrom Δ L scs s st true (L x) :=
-  .inr ⟨rfl, x, hx, ho, hw, rfl⟩
+    (hw : x ∉ Δ.writable) (hfv : x ∉ Δ.frozenVars) : ObjFrom Δ L scs s st true (L x) :=
+  .inr ⟨rfl, x, hx, ho, hw, hfv, rfl⟩
 
 theorem ObjFrom.realm {L : ν → Loc} {Es : List EnvLoc} {s : σ} {st : State} {weak : Bool} {l : Loc}
     (hr : RepL Δ L Es scs s st) (h : ObjFrom Δ L scs s st weak l) : Δ.realm.objs.size ≤ l := by
-  rcases h with h | ⟨-, x, hx, ho, -, rfl⟩
+  rcases h with h | ⟨-, x, hx, ho, -, -, rfl⟩
   · exact Nat.le_trans hr.realm.objs_size h
   · exact (hr.objs x hx ho).2.1
 
@@ -476,7 +477,7 @@ def updL [DecidableEq ν] (L : ν → Loc) (x : ν) (l : Loc) : ν → Loc := fu
 theorem sim_declObj {α : Type} [Shape α] [DecidableEq ν] {kind : DeclKind} (hk : kind ≠ .var) {sc : Scope ν}
     {sl : Slot ν} (hsl : sl ∈ sc) (hun : sl.init = false) {e : Expr} {f : σ → Option α} {weak : Bool}
     (he : SimObj Δ (sc :: scs) e f weak) (hweak : weak = true → sl.var ∉ Δ.writable)
-    (hpin : sl.var ∉ Δ.pins.map Prod.fst)
+    (hpin : sl.var ∉ Δ.pins.map Prod.fst) (hfv : sl.var ∉ Δ.frozenVars)
     (upd : σ → α → σ) (hval : ∀ s a, Vars.val (upd s a) sl.var = Shape.toS a)
     (hother : ∀ s a y, y ≠ sl.var → Vars.val (upd s a) y = Vars.val s y)
     (hrand : ∀ s a, Vars.rand (upd s a) = Vars.rand s)
@@ -503,7 +504,7 @@ theorem sim_declObj {α : Type} [Shape α] [DecidableEq ν] {kind : DeclKind} (h
         Δ.realm.objs.size ≤ updL L sl.var l sl.var ∧
         (sl.var ∈ Δ.writable → Δ.s₀.objs.size ≤ updL L sl.var l sl.var ∨
           updL L sl.var l sl.var ∈ Δ.owned) ∧
-        (Δ.s₀.objs.size ≤ updL L sl.var l sl.var ∨
+        (sl.var ∉ Δ.frozenVars → Δ.s₀.objs.size ≤ updL L sl.var l sl.var ∨
           updL L sl.var l sl.var ∈ Δ.pins.map Prod.snd) ∧
         (∀ y, Live (sc :: scs) y → (Vars.val s y).isObj = true → (sl.var ∈ Δ.writable ∨ y ∈ Δ.writable) →
           L y ≠ updL L sl.var l sl.var) ∧
@@ -512,8 +513,8 @@ theorem sim_declObj {α : Type} [Shape α] [DecidableEq ν] {kind : DeclKind} (h
         (∀ y, LiveR Δ (sc :: scs) y → updL L sl.var l sl.var ∉ (Vars.val s y).fieldLocs st1 (L y)) := by
     intro _
     rw [hLx, hval]
-    rcases hfrom with hfr | ⟨hw, z, hz, hoz, hzw, rfl⟩
-    · refine ⟨hd, by have := hr.realm.objs_size; omega, fun _ => .inl (by omega), .inl (by omega), ?_, ?_, ?_, ?_⟩
+    rcases hfrom with hfr | ⟨hw, z, hz, hoz, hzw, hzfv, rfl⟩
+    · refine ⟨hd, by have := hr.realm.objs_size; omega, fun _ => .inl (by omega), fun _ => .inl (by omega), ?_, ?_, ?_, ?_⟩
       · intro y hy hoy _ e
         exact absurd e (Nat.ne_of_lt (Nat.lt_of_lt_of_le ((hr.objs y hy hoy).1.lt hoy) hfr))
       · intro _ p hp e
@@ -526,7 +527,7 @@ theorem sim_declObj {α : Type} [Shape α] [DecidableEq ν] {kind : DeclKind} (h
         have := hr.fieldLocs_lt hy hm
         lomega
     · obtain ⟨-, hrl, -, horig⟩ := hr1.objs z hz hoz
-      refine ⟨hd, hrl, fun hx => absurd hx (hweak hw), horig, ?_, fun hx => absurd hx (hweak hw),
+      refine ⟨hd, hrl, fun hx => absurd hx (hweak hw), fun _ => horig hzfv, ?_, fun hx => absurd hx (hweak hw),
         fun r hrr e => (hr1.recv r hrr).2.2.2.2.2.2.1 z hz hoz e.symm, fun y hy hm => ?_⟩
       · intro y hy hoy hwy
         rcases hwy with hwx | hwy
@@ -540,14 +541,23 @@ theorem sim_declObj {α : Type} [Shape α] [DecidableEq ν] {kind : DeclKind} (h
     refine ⟨fun y hy hoy hwy hm => ?_, fun m hm => (by cases hm), fun _ => by simp⟩
     rw [show (Vars.val s y).inner st1 (L y) = (Vars.val s y).inner st (L y) from
       SVal.inner_kept (hr.objs y hy hoy).1 hx1.kept] at hm
-    rcases hfrom with hfr | ⟨hw, z, hz, hoz, hzw, rfl⟩
+    rcases hfrom with hfr | ⟨hw, z, hz, hoz, hzw, -, rfl⟩
     · exact absurd (Nat.lt_of_lt_of_le (SVal.inner_lt (hr.objs y hy hoy).1 _ hm) hfr) (Nat.lt_irrefl _)
     · have hyw : y ∈ Δ.writable := hwy.resolve_left (hweak hw)
       have hyz : z ≠ y := fun e => hzw (e ▸ hyw)
       exact ((hr.nest y hy).1 _ hm).2.2 z hz hoz hyz (.inl hyw) |>.1 rfl
   obtain ⟨r, hrE, hlk, hr'⟩ := hr1.declareAt (L' := updL L sl.var l) hsl hun (hother s a) (hrand s a) hL'
     (by rw [hLx, SVal.enc_obj hobj']; exact hd.lt (Shape.obj a))
-    (SVal.ok_of_obj hobj' (by rw [hval]; exact Shape.noInst a)) (by rw [hval]; exact Shape.noInst a) hprem hnest (.inl hpin)
+    (SVal.ok_of_obj hobj' (by rw [hval]; exact Shape.noInst a)) (by rw [hval]; exact Shape.noInst a) hprem hnest
+    (fun _ => frozenNew_flat hfv (by rw [hval]; exact Shape.noFrozen a _ _) (by rw [hval]; exact Shape.flat a _ _)
+      fun hwx y hy m hm => by
+        rw [hLx]
+        rcases hfrom with hfr | ⟨hw, -⟩
+        · have hm' : FrozenAt Δ L s st y m := by
+            unfold FrozenAt at hm ⊢
+            rwa [(hr.deps_eq hx1.obj hx1.intrinsics hy).2.1] at hm
+          exact Nat.ne_of_gt (Nat.lt_of_lt_of_le (hr.frozenAt_lt hy hm') hfr)
+        · exact absurd hwx (hweak hw)) (.inl hpin)
   rw [SVal.enc_obj hobj', hLx] at hr'
   exact bindPattern_ident hrE hlk (evalDecls_nil ⟨_, hr'⟩)
 
@@ -563,9 +573,9 @@ theorem sim_returnObj {α : Type} [Shape α] {e : Expr} {f : σ → Option α} {
     simp only
     refine evalStmt_labeled (evalLabeled_return (Total.mono (he L E es s st a hr hf)
       (fun v st' ⟨hw, hx, hh, l, hv, hd, hfrom⟩ => ⟨L, scs, rfl, hr.extend hw hx hh, l, hv, hd, ?_⟩) (fun _ _ h => h.elim)))
-    rcases hfrom with hfr | ⟨-, z, hz, hoz, -, rfl⟩
+    rcases hfrom with hfr | ⟨-, z, hz, hoz, -, hzfv, rfl⟩
     · exact .inl (Nat.le_trans hr.keeps.objs_size hfr)
-    · exact (hr.objs z hz hoz).2.2.2
+    · exact (hr.objs z hz hoz).2.2.2 hzfv
 
 end stmts
 
@@ -649,6 +659,7 @@ theorem eff_field {α β : Type} [Record α] [Enc β] {sl : Slot ν} (hsl : sl �
     (by rw [hval]; rfl) (by rw [hval]; simp [SVal.Holds, lt_of_obj? hd]) (by rw [hval]; trivial)
     (by rw [hget]; intro _ e; cases e) (by rw [hval]; intro _ e; cases e) (hother s _) (hrand s _)
     (fun y _ rs hrs => absurd hrs (hnorecs s y rs)) (fun _ _ => by rw [hget]; rfl) (fun _ _ => by rw [hval]; rfl)
+    (fun _ hm => by rw [hval] at hm; cases hm)
   refine evalExpr_assign_record (encode := Record.fields) (x := get s) (y := setF (get s) b)
     (by simpa [evalPure] using hl) (by rw [evalPure_eq_evalP e hpe]; exact ev) hd hold (hrep _ _) ⟨_, ?_, L, hr'⟩
   simp [SM.step, hb]
@@ -817,8 +828,8 @@ omit [VarNames ν] in
 /-- The caller's view of a call that writes no object and returns an object: allocated by the
 call, or one of the objects `ps` passed to it. -/
 theorem callPost_obj {α : Type} [Shape α] {st st1 realm st' : State} {ps : List Loc} {a : α} {v : Value}
-    {L : ν → Loc} {s : σ} {weak : Bool}
-    (h : (CallPost st1 realm [] (fun v st' => Ret.rel (self := Ret.object) st1 ps a v st') False st1.host).ok v st')
+    {L : ν → Loc} {s : σ} {weak : Bool} {sh : List Loc}
+    (h : (CallPost st1 realm [] sh (fun v st' => Ret.rel (self := Ret.object) st1 ps a v st') False st1.host).ok v st')
     (hx : st.objs.size ≤ st1.objs.size) (hps : ∀ p ∈ ps, ObjFrom Δ L scs s st weak p) :
     World st' ∧ Extends st1 st' ∧ st'.host = st1.host ∧ ∃ l, v = .object l ∧ (Shape.toS a).Holds st' l ∧
       ObjFrom Δ L scs s st weak l := by
@@ -830,7 +841,7 @@ theorem callPost_obj {α : Type} [Shape α] {st st1 realm st' : State} {ps : Lis
 
 /-- The caller's view of a call that writes no object and returns a scalar. -/
 theorem callPost_scalar {ρ : Type} [Enc ρ] {st1 realm st' : State} {r : ρ} {v : Value}
-    {host : HostState} (h : (CallPost st1 realm [] (fun v _ => v = Enc.enc r ∧ Enc.ok r) False host).ok v st') :
+    {host : HostState} {sh : List Loc} (h : (CallPost st1 realm [] sh (fun v _ => v = Enc.enc r ∧ Enc.ok r) False host).ok v st') :
     v = Enc.enc r ∧ Enc.ok r ∧ World st' ∧ Extends st1 st' ∧ st'.host = host := by
   obtain ⟨⟨hv, ho⟩, hw, -, hk, -, hh⟩ := h
   exact ⟨hv, ho, hw, KeepsBut.extends_nil (by simpa [ownedLocs] using hk), hh⟩

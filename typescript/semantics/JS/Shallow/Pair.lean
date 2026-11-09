@@ -19,7 +19,7 @@ open JSString (ofString)
 
 /-- A pair, as a variable's value. -/
 instance Pair.shape {α β : Type} [Prim α] [Prim β] : Shape (α × β) :=
-  ⟨fun p => .arr [Enc.enc p.1, Enc.enc p.2], fun _ => rfl, fun _ _ _ => rfl, fun _ _ h => by cases h⟩
+  ⟨fun p => .arr [Enc.enc p.1, Enc.enc p.2], fun _ => rfl, fun _ _ _ => rfl, fun _ _ h => (by cases h), fun _ _ _ => rfl⟩
 
 variable {σ ν : Type} [VarNames ν] [Vars σ ν]
 

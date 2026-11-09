@@ -161,6 +161,11 @@ instance (priority := low) Nested.array {α : Type} [Nested α] : Nested (Array 
     rintro st v a ⟨l, rfl, h⟩
     exact ⟨l, rfl, by simp⟩
 
+/-- An array of primitive arrays has no pairs. -/
+theorem Nested.frozenAt_prims {α : Type} [Prim α] (st : State) (l : Loc) (a : Array (Array α)) :
+    Nested.frozenAt st l a = [] := by
+  simp [Nested.frozenAt, Nested.frozen]
+
 /-- The shallow value of a variable holding an array of nested arrays. -/
 def Nest.of {α : Type} [Nested α] (a : Array α) : Nest where
   holds st l := Nested.ArrAt st l a
@@ -440,6 +445,7 @@ theorem eff_index2_assign {ρ α : Type} [Prim α] {sl : Slot ν} (hsl : sl ∈ 
     exact Nested.flatMap_rows st' refs _ (by simp; omega)
   have hr' := hr.writeInner ⟨sl, hsl, rfl, hinit⟩ hwr hobj hm hwf (s' := set s ((get s).set! i.toNat row'))
     (by rw [hval]; rfl) (by rw [hval]; exact hholds) hin' (by rw [hval]; trivial) (hother s _) (hrand s _) hni
+    (fun m hm => by rw [hval] at hm; simp [SVal.frozen, Nest.of, Nested.frozenAt, Nested.frozen] at hm)
   have hkey' : propertyKeyP (Enc.enc (Number.ofInt j) : Value) = some (.ofNat j.toNat) := by
     simp [Enc.enc, propertyKeyP, hkey, Number.toJSString_ofNat (show j.toNat < 2^52 by omega)]; rfl
   have hiKey : Number.ofInt i = Number.ofNat i.toNat := by rw [Number.ofNat_eq_ofInt, Int.toNat_of_nonneg hin.1]
