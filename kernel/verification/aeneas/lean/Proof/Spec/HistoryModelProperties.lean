@@ -26,7 +26,7 @@ structure FixedSourceModel {version : Native.ReferenceVersion}
 /-- The model fields beyond clean membership, for the history construction's
 chosen valuation. MC/SEM3 own parameter locality, MC/MCB own the closed leaf
 representation and installed-block coverage, NAT owns fixed-source replay,
-and MC owns kept-value agreement and placed projection availability. -/
+and MC owns kept-value agreement. Closed checked packages provide placed projection availability. -/
 structure HistoryConstructionFields (history : Spec.DeclHistory) (image : Env)
     (inputs : HistoryModelInputs (V := V) history)
     (pins : ∀ version, Native.VersionReading version)
@@ -39,9 +39,6 @@ structure HistoryConstructionFields (history : Spec.DeclHistory) (image : Env)
   keptAgreement : ∀ version members, Native.PackageReading image (pins version).image members →
     KeptSupportAgreement image (pins version).image members (historyValuation inputs)
       (Native.certificateVal (fixedSources version).verified.base2 (fixedSources version).frame)
-  placedProjections : ∀ version members, Native.PackageReading image (pins version).image members →
-    PlacedSupportProjections image (pins version).image
-      (Native.versionSupportExtension (pins version) image members) members
 
 /-- The package-specific conservative-support result consumed by native
 semantics: its auxiliary valuation agrees at every actual installed name.
@@ -106,7 +103,7 @@ noncomputable def construct_history_model {history finalState image}
   let sourceVal := Native.certificateVal fixed.verified.base2 fixed.frame
   obtain ⟨supportModel, supportInterpretation⟩ := fixedSupport_model (pins version) image kept
     (historyValuation inputs) sourceVal (Spec.Clean history) model types cleanInstalled package
-    (fields.keptAgreement version kept package) (fields.placedProjections version kept package)
+    (fields.keptAgreement version kept package)
   exact ⟨supportValuation image (pins version).image (Native.versionSupportPlacement image kept)
     (historyValuation inputs) sourceVal,
     fun _ _ found φ => supportValuation_actual found φ, supportModel,
