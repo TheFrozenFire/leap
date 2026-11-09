@@ -177,7 +177,7 @@ theorem Sorting.Merge.merge.loop_1.preserved -- sorting/mergeSort.ts:42:3: loop 
 
 | Lean module | obligations | automatic (share) | from summaries | hand proofs |
 | --- | ---: | ---: | ---: | ---: |
-| `Generated` | 62 | 60 (96.8%) | 0 | 2 |
+| `Generated` | 70 | 68 (97.1%) | 0 | 2 |
 | `Sorting/Insert`, `Sorting/Insertion` | 7 | 5 (71.4%) | 0 | 2 |
 | `Sorting/Merge` | 9 | 6 (66.7%) | 0 | 3 |
 | `TheAlgorithms/LinearSearch` | 4 | 3 (75.0%) | 0 | 1 |
@@ -197,12 +197,13 @@ theorem Sorting.Merge.merge.loop_1.preserved -- sorting/mergeSort.ts:42:3: loop 
 | `EsToolkit/Uniq` | 6 | 5 (83.3%) | 0 | 1 |
 | `EsToolkit/TakeWhile` | 6 | 6 (100.0%) | 0 | 0 |
 | `EsToolkit/DropWhile` | 4 | 2 (50.0%) | 0 | 2 |
+| `EsToolkit/NaN` | 2 | 1 (50.0%) | 0 | 1 |
 | `TheAlgorithms/Heap` | 25 | 6 (24.0%) | 14 | 5 |
 | `TheAlgorithms/Stack` (`stack.ts`, `array_queue.ts`) | 14 | 13 (92.9%) | 0 | 1 |
 | `TheAlgorithms/Knapsack` | 7 | 0 (0.0%) | 0 | 7 |
 | `TheAlgorithms/QuickSort` | 21 | 4 (19.0%) | 11 | 6 |
 | `TheAlgorithms/Dijkstra` | 45 | 9 (20.0%) | 27 | 9 |
-| total | 283 | 173 (61.1%) | 52 | 58 |
+| total | 293 | 182 (62.1%) | 52 | 59 |
 
 The column *from summaries* counts the obligations that the automation derives from twelve proved summaries of functions: the `_spec` theorems of the heap's `bubbleUp`, `sinkDown`, `insert` and `extract`, of the six methods of Dijkstra's `PriorityQueue` and of quick sort's `partition`, and the one-step summary `QuickSort_step`.
 
@@ -237,6 +238,7 @@ The hand proofs fall into the following groups. Names are relative to the namesp
 | `estoolkit/compact.ts` | `compact.loop_1.preserved` | Extend the prefix filter, identifying the test `if (item)` with the contract's `x !== 0 && !Number.isNaN(x)`. |
 | `estoolkit/uniq.ts` | `uniq.loop_1.preserved` | Coverage, provenance and first occurrence after a push or a skip, with SameValueZero relating the key `0` to a signed zero. |
 | `estoolkit/dropWhile.ts` | `dropWhile.ensures_2`, `dropWhile.ensures_3` | Case on `findIndexI_spec`: no rejected element, or a first one at the start of the suffix. |
+| `estoolkit/stubNaN.ts` | `stubNaN.ensures_1` | Evaluate `Number.isNaN` of the model's `NaN` result by `rfl`. |
 | `thealgorithms/dynamic_programming/knapsack.ts` | `knapsack.loop_1.init`, `knapsack.loop_1.preserved`, `knapsack.loop_2.init`, `knapsack.loop_2.preserved`, `knapsack.returns`, `knapsack.ensures_1`, `knapsack.ensures_2` | Evaluate the table's allocation, reads and writes at natural indices and unfold one step of the `best` model per cell; compose the outer iteration from the inner loop's entry and exit. The automation does not unfold `fill2`, `read2` and `upd2` or the recurrence's one-step equations. |
 | `thealgorithms/quick_sort.ts` | `choosePivot.ensures_1` | Read the safe-integer bounds as naturals and bound `Math.floor(sample * (right - left + 1))` below the interval's length for every sample (`floor_mul_lt`). |
 | `thealgorithms/quick_sort.ts` | `partition.choosePivot_1.requires`, `partition.loop_1.preserved`, `partition.loop_2.preserved`, `partition.loop_3.init`, `partition.loop_3.preserved` | Keep the scans in bounds with the pivot at `right`; compose the scans' generated entry and exit theorems for an outer iteration and evaluate its swap (`outer_step`). |
