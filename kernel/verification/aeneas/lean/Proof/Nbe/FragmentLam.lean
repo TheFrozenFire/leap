@@ -218,7 +218,7 @@ theorem lamType_coherent {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace}
     (hs₁ : ∀ i, Mentions W b (i + 1) → (σ₁.cell i).isSome)
     (hc₁ : ∀ i c, Mentions W b (i + 1) → σ₁.cell i = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θs c X)
     (hc₂ : ∀ i c, Mentions W b (i + 1) → σ₂.cell i = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θ c X)
-    (hfrag : FragTerm W b)
+    (hfrag : FragUnder W b)
     (hκ₁ : ViewCertT.OK W tr Δ κ₁ (.lamType D₁ σ₁ b) S₁) (hκ₂ : ViewCertT.OK W tr Δ κ₂ (.lamType D₂ σ₂ b) S₂)
     (hn₁ : κ₁.NoInst) (hn₂ : κ₂.NoInst) (hbc₁ : κ₁.BindersComplete W) (hbc₂ : κ₂.BindersComplete W)
     (hw₁ : CertWellLeveled W κ₁ (.lamType D₁ σ₁ b)) (hw₂ : CertWellLeveled W κ₂ (.lamType D₂ σ₂ b))

@@ -15,7 +15,27 @@ another checking scope (`ioOfFull`); the inversions see through it.
   linked cells, a type coherence across the cells' link;
 - **a λ** (`InferCohT.lam_case`): both inferences give λ types of the body,
   with domains evaluated from one occurrence under linked captures
-  (`lamType_coherent`). -/
+  (`lamType_coherent`).
+
+The fragment's occurrences under a λ are bound variables and λs
+(`FragUnder`); an application occurs only at the top of a closure body, where
+body coherence meets it. The full fundamental theorem also meets infer-only
+applications under a λ, which the kernel infers without checking the
+argument because the term was checked before. For them it obtains:
+- **the argument's typing** from that earlier full check of the same
+  occurrence: a λ type's body was fully inferred under a fresh variable of its
+  domain when the λ was checked (`lamFull`, `vLamFull`), or when its
+  declaration was checked, and readiness keeps that check with the value
+  (`PiChecked.lamType`, `ClosureProv`); an infer-only inference that is a full
+  one of another scope (`ioOfFull`) contains its own check. The full check's
+  argument conversion (`appFull`) types the argument there, and an inference
+  coherence between the full and the infer-only inference of the occurrence,
+  under linked environments, carries it to the infer-only side;
+- **a certificate of the function's type** from the same full check: its
+  recorded inference of the function, and the λ type's full body check as the
+  Π certificate's instantiation (`ioOfFull` of the recorded body inference);
+- **weak-head soundness** of the function type's reduction from the semantic
+  package (`WhnfSound`), at one valuation, outside this order. -/
 
 universe v
 
@@ -163,7 +183,7 @@ theorem InferCohT.lam_case {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace}
     (hb : Binds W R Δ arg M θs θ) (hK : ArgBelow arg K) (hMK : M ≤ K)
     {σ₁ σ₂ : CEnv} {e d b : Std.U32} {g₁ g₂ : Grade} {t₁ t₂ : CVal} {ps₁ ps₂ sc₁ sc₂}
     {S : Finset Nat} {n₁ n₂ : Nat} {κ₁ κ₂ : ViewCert} {S₁ S₂ : Finset Nat} {X Y : V}
-    (hn : W.node e = some (.Lam d b)) (hfrag : FragTerm W e)
+    (hn : W.node e = some (.Lam d b)) (hfrag : FragUnder W e)
     (hs₁ : ∀ i, Mentions W e i → (σ₁.cell i).isSome)
     (hc₁ : ∀ i c, Mentions W e i → σ₁.cell i = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θs c X)
     (hc₂ : ∀ i c, Mentions W e i → σ₂.cell i = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θ c X)
@@ -222,5 +242,22 @@ theorem InferCohT.lam_case {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace}
     · exact Or.inl ⟨j, by simp [hj], hji⟩
     · exact Or.inl ⟨j, by simp [hj], hji⟩
     · exact Or.inl ⟨j, by simp [hj], hji⟩
+
+/-- **Inference coherence's step**: at a fragment occurrence under a λ, from
+the fragment's claims strictly below. -/
+theorem InferCohT.step {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace}
+    {arg : Nat → CVal → Option CVal} {M K : Nat} {cert : CVal → Prop} {θs θ : Valuation V} {o : SupInst}
+    (IH : ∀ o', (supportOrder tr).rel o' o → ∀ arg M K θs θ, FragAll W R Δ tr arg M K cert θs θ o')
+    (hW : WorldComplete W) (hΔc : FrameComplete W Δ) (hfr : ∀ i l, Δ.locals i = some l → l.ty.Below 0) :
+    InferCohT W R Δ tr arg M K θs θ o := by
+  intro hb hK hMK σ₁ σ₂ e g₁ g₂ t₁ t₂ ps₁ sc₁ ps₂ sc₂ S n₁ n₂ κ₁ κ₂ S₁ S₂ X Y hfrag hs₁ hc₁ hc₂ hl h₁ h₂
+    hκ₁ hκ₂ hn₁ hn₂ hbc₁ hbc₂ hw₁ hw₂ d₁ d₂ dc dc' ho hX hY
+  cases hfrag with
+  | bound hn =>
+    exact InferCohT.var_case IH hb hK hMK hn hc₁ hc₂ hl h₁ h₂ hκ₁ hκ₂ hn₁ hn₂ hbc₁ hbc₂ hw₁ hw₂ d₁ d₂
+      dc dc' ho hX hY
+  | lam hn hbody =>
+    exact InferCohT.lam_case IH hW hΔc hfr hb hK hMK hn (.lam hn hbody) hs₁ hc₁ hc₂ hl h₁ h₂ hκ₁ hκ₂
+      hn₁ hn₂ hbc₁ hbc₂ hw₁ hw₂ d₁ d₂ dc dc' ho hX hY
 
 end Kernel.Proof.Nbe

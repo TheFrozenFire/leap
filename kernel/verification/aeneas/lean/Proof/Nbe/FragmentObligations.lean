@@ -153,19 +153,29 @@ def TypeCohT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (arg : Nat → 
     o = ⟨rankTypeCoh, insert n₁ (insert n₂ (S ∪ S₁ ∪ S₂))⟩ →
     Interp W R Δ κ₁ θs t₁ X → Interp W R Δ κ₂ θ t₂ Y → X = Y
 
-/-- **The fragment's occurrences**: bound variables, λs of fragment bodies, and
-applications of a bound variable to a bound variable. -/
+/-- **The fragment's occurrences under a λ**: bound variables and λs of such
+bodies. -/
+inductive FragUnder (W : World) : Std.U32 → Prop
+  | bound {e i} : W.node e = some (.Bound i) → FragUnder W e
+  | lam {e d b} : W.node e = some (.Lam d b) → FragUnder W b → FragUnder W e
+
+/-- **The fragment's closure bodies**: occurrences under a λ, and an
+application of a bound variable to a bound variable at the top. -/
 inductive FragTerm (W : World) : Std.U32 → Prop
-  | bound {e i} : W.node e = some (.Bound i) → FragTerm W e
-  | lam {e d b} : W.node e = some (.Lam d b) → FragTerm W b → FragTerm W e
+  | under {e} : FragUnder W e → FragTerm W e
   | app {e f a i j} : W.node e = some (.App f a) → W.node f = some (.Bound i) → W.node a = some (.Bound j) →
       FragTerm W e
 
-theorem FragTerm.lam_body {W : World} {e d b} (h : FragTerm W e) (hn : W.node e = some (.Lam d b)) :
-    FragTerm W b := by
+theorem FragUnder.lam_body {W : World} {e d b} (h : FragUnder W e) (hn : W.node e = some (.Lam d b)) :
+    FragUnder W b := by
   cases h with
   | bound h' => rw [hn] at h'; cases h'
   | lam h' hb => rw [hn] at h'; cases h'; exact hb
+
+theorem FragTerm.lam_body {W : World} {e d b} (h : FragTerm W e) (hn : W.node e = some (.Lam d b)) :
+    FragUnder W b := by
+  cases h with
+  | under h => exact h.lam_body hn
   | app h' => rw [hn] at h'; cases h'
 
 /-- **Inference coherence at instance `o`**: under valuations binding the
@@ -177,7 +187,7 @@ captures extended by the certificates' binders. -/
 def InferCohT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (arg : Nat → CVal → Option CVal)
     (M K : Nat) (θs θ : Valuation V) (o : SupInst) : Prop :=
   Binds W R Δ arg M θs θ → ArgBelow arg K → M ≤ K →
-  ∀ σ₁ σ₂ e g₁ g₂ t₁ t₂ ps₁ sc₁ ps₂ sc₂ S n₁ n₂ κ₁ κ₂ S₁ S₂ X Y, FragTerm W e →
+  ∀ σ₁ σ₂ e g₁ g₂ t₁ t₂ ps₁ sc₁ ps₂ sc₂ S n₁ n₂ κ₁ κ₂ S₁ S₂ X Y, FragUnder W e →
     (∀ i, Mentions W e i → (σ₁.cell i).isSome) →
     (∀ i c, Mentions W e i → σ₁.cell i = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θs c X) →
     (∀ i c, Mentions W e i → σ₂.cell i = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θ c X) →
