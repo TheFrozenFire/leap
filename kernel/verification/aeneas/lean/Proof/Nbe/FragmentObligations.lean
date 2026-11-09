@@ -12,9 +12,9 @@ The fragment's obligations are stated over traced derivations, each at an
 **instance** `⟨rank, roots⟩` of the support order (`supportOrder`): its
 kind's rank and the trace nodes its evidence and runs record. The fragment's
 own kinds are the interpretation of its links over denotations (`ProvInterpT`), the
-coherence of value types across a link (`TypeCohT`), the coherence of closure
-bodies (`BodyCoherenceT`), the soundness of β runs (`RunSoundT`) and the
-certificates of evaluated closures (`EvalCertT`).
+coherence of value types across a link (`TypeCohT`), the coherence of
+inferred types across linked environments (`InferCohT`) and the coherence of
+closure bodies (`BodyCoherenceT`).
 Conversion soundness (`ConvInterpT`) and the denotations of inferred and
 instantiated types (`InferDenotesT`, `InstDenotesT`) are the hypothesis
 families: stated at instances of the same order, so that a step of the same
@@ -31,8 +31,20 @@ inference node is dropped and nothing else reaches it. A type coherence whose
 rigid argument was checked by inferring the occurrence it came from compares
 that inference with the argument's value type, a body coherence on that
 occurrence at the link's own nodes: equal support, and the rank decreases
-(`typeCoh_body_le`). This is the second step at equal support, besides
-`linkRun_le`.
+(`typeCoh_body_le`).
+
+**Steps at equal support.** Three steps keep the support and decrease only
+the rank:
+- interpretation → run soundness (`linkRun_le`);
+- type coherence → body coherence at the link's nodes (`typeCoh_body_le`);
+- type coherence → conversion soundness of a certificate's recorded binder
+  conversion (`typeCoh_conv_le`), which lies among the certificate's roots.
+
+Conversion soundness has the lowest rank, so a step proving it may call
+type coherence, inference coherence, body coherence and link interpretation
+only strictly below in support: at equal support none of them is below it,
+and with the rank-only steps back to conversion such calls would form a
+cycle.
 
 **Uniqueness of value types** (`TypeJoinT`) is a hypothesis family too: two
 recorded value-type derivations of one code at one valuation, with recorded
@@ -186,6 +198,17 @@ theorem typeCoh_body_le {T : Trace} {L C : Finset Nat} (hC : ∀ i ∈ C, ∃ j 
   · show Prod.Lex _ _ ((T.supp C).card, rankBody) ((T.supp L).card, rankTypeCoh)
     rw [h]
     exact Prod.Lex.right _ (show rankBody < rankTypeCoh by decide)
+
+/-- **Type coherence → conversion soundness of a recorded conversion.** A
+conversion soundness recording only nodes the type coherence reaches is below
+it: the support does not grow, and the rank decreases. -/
+theorem typeCoh_conv_le {T : Trace} {L C : Finset Nat} (hC : ∀ i ∈ C, ∃ j ∈ L, T.Reach j i) :
+    (supportOrder T).rel ⟨rankConv, C⟩ ⟨rankTypeCoh, L⟩ := by
+  rcases Nat.lt_or_eq_of_le (Finset.card_le_card (Trace.supp_mono hC)) with h | h
+  · exact Prod.Lex.left _ _ h
+  · show Prod.Lex _ _ ((T.supp C).card, rankConv) ((T.supp L).card, rankTypeCoh)
+    rw [h]
+    exact Prod.Lex.right _ (show rankConv < rankTypeCoh by decide)
 
 /-- **A recorded full inference's type means something** at instance `o`
 (hypothesis family), under captures that denote. -/
