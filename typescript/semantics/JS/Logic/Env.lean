@@ -291,4 +291,128 @@ theorem run_allocEnv (r : EnvRec) :
 
 end
 
+/-! ## The `this` binding -/
+
+/-- GetThisEnvironment (§9.4.3) as a function of the state: the nearest environment record with a
+`this` binding from `env` outwards, through outer environments with smaller addresses, and the
+binding. -/
+def thisBindingP (s : State) (env : EnvLoc) : Option (EnvLoc × ThisBinding) :=
+  match s.env? env with
+  | none => none
+  | some r =>
+    match r.thisBinding with
+    | some b => some (env, b)
+    | none =>
+      match r.outer with
+      | some o => if o < env then thisBindingP s o else none
+      | none => none
+termination_by env
+
+/-- The value of `this` from `env` (ResolveThisBinding, §9.4.4). -/
+def thisValueP (s : State) (env : EnvLoc) : Option Value :=
+  (thisBindingP s env).bind (·.2.value)
+
+section this
+
+variable {s : State} {env : EnvLoc}
+
+theorem thisBindingP_eq :
+    thisBindingP s env = match s.env? env with
+      | none => none
+      | some r =>
+        match r.thisBinding with
+        | some b => some (env, b)
+        | none =>
+          match r.outer with
+          | some o => if o < env then thisBindingP s o else none
+          | none => none := by
+  rw [thisBindingP]
+
+theorem thisBindingP_here {r : EnvRec} {b : ThisBinding} (he : s.env? env = some r) (hb : r.thisBinding = some b) :
+    thisBindingP s env = some (env, b) := by
+  rw [thisBindingP_eq, he]; simp [hb]
+
+theorem thisBindingP_outer {r : EnvRec} {o : EnvLoc} (he : s.env? env = some r) (hb : r.thisBinding = none)
+    (ho : r.outer = some o) (hlt : o < env) : thisBindingP s env = thisBindingP s o := by
+  rw [thisBindingP_eq, he]; simp [hb, ho, hlt]
+
+theorem lt_of_thisBindingP {p : EnvLoc × ThisBinding} (h : thisBindingP s env = some p) : env < s.envs.size := by
+  rw [thisBindingP_eq] at h
+  split at h
+  · cases h
+  · exact lt_of_env? (by assumption)
+
+theorem run_getThisEnvironment {p : EnvLoc × ThisBinding} (h : thisBindingP s env = some p) :
+    run (getThisEnvironment env) s = (.ok p, s) := by
+  rw [getThisEnvironment, run_bind_ok run_get]
+  simp only [Std.Legacy.Range.forIn_eq_forIn_range']
+  refine run_bind_forIn_walk (rank := id) (P := fun cur => thisBindingP s cur = some p)
+    (res := p) _ _ ?_ _ ?_ _ _ h ?_
+  · intro y cur hp
+    rw [thisBindingP_eq] at hp
+    split at hp
+    · cases hp
+    · rename_i r hr
+      simp only [run_bind, run_getEnv hr]
+      split at hp
+      · rename_i b hb
+        cases hp
+        left
+        simp [hb]
+      · rename_i hb
+        split at hp
+        · rename_i o ho
+          split at hp
+          · rename_i hlt
+            right
+            refine ⟨o, hlt, hp, ?_⟩
+            simp [hb, ho]
+          · cases hp
+        · cases hp
+  · intro c; rfl
+  · have := lt_of_thisBindingP h
+    simp [Std.Legacy.Range.size]; exact Nat.lt_succ_of_lt this
+
+/-- The `this` binding is kept by a state that keeps the environment records. -/
+theorem thisBindingP_envs {s' : State} (hx : ∀ e, e < s.envs.size → s'.env? e = s.env? e)
+    {p : EnvLoc × ThisBinding} (h : thisBindingP s env = some p) : thisBindingP s' env = some p := by
+  induction env using Nat.strongRecOn with
+  | _ env ih =>
+    have hlt := lt_of_thisBindingP h
+    rw [thisBindingP_eq] at h ⊢
+    rw [hx env hlt]
+    cases hr : s.env? env with
+    | none => rw [hr] at h; cases h
+    | some r =>
+      rw [hr] at h
+      simp only at h ⊢
+      cases hb : r.thisBinding with
+      | some b => rw [hb] at h; exact h
+      | none =>
+        rw [hb] at h
+        simp only at h ⊢
+        cases ho : r.outer with
+        | none => rw [ho] at h; cases h
+        | some o =>
+          rw [ho] at h
+          simp only at h ⊢
+          by_cases hlt' : o < env
+          · simp only [hlt', ↓reduceIte] at h ⊢
+            exact ih o hlt' h
+          · simp [hlt'] at h
+
+theorem thisValueP_envs {s' : State} (hx : ∀ e, e < s.envs.size → s'.env? e = s.env? e)
+    {v : Value} (h : thisValueP s env = some v) : thisValueP s' env = some v := by
+  simp only [thisValueP, Option.bind_eq_some_iff] at h ⊢
+  obtain ⟨p, hp, hv⟩ := h
+  exact ⟨p, thisBindingP_envs hx hp, hv⟩
+
+theorem run_resolveThis {v : Value} (h : thisValueP s env = some v) : run (resolveThis env) s = (.ok v, s) := by
+  simp only [thisValueP, Option.bind_eq_some_iff] at h
+  obtain ⟨⟨e, b⟩, hb, hv⟩ := h
+  simp only at hv
+  simp [resolveThis, run_bind, run_getThisEnvironment hb, ThisBinding.get, hv]
+
+end this
+
 end JS.Logic
