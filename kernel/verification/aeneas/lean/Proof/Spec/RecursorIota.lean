@@ -224,27 +224,30 @@ theorem holeFrame_agree (D : Model.LfpDatum V) (ψ : Name → Nat) (ρp X Y : Na
   · obtain ⟨m, rfl⟩ : ∃ m, i = (m + D.k) + pre.length := ⟨i - pre.length - D.k, by omega⟩
     rw [consList_apply_add, consList_apply_add, Model.LfpDatum.frame_param, Model.LfpDatum.frame_param]
 
-/-- **Recursive calls are occurrences of every tuple at which their constructor hole-fits**: a recursive field's value lies in its target's hole at the tuple's hole frame, its arguments and indices read alike at every hole frame, and its hole field's grading makes the indices fit the target's index telescope. -/
-theorem BlockReading.recursiveCall_supported {r : BlockReading} (shape : r.Shape) (positive : r.PositiveShape)
-    (holeGraded : r.HoleFieldsGraded (V := V)) {ψ : Name → Nat} {ρp : Nat → V}
-    (hs : Sat V (r.params ψ).reverse ρp) :
-    ∀ X, InTupleSpace ((r.data (V := V)).w ψ) (r.data (V := V)).N ((r.data (V := V)).idx ψ ρp) X →
-    ∀ c, c < (r.data (V := V)).N → ∀ t, t ∈ˢ (r.data (V := V)).idx ψ ρp c → ∀ j fs,
-      (r.data (V := V)).toLfp.HFits ψ ρp X t c j fs → ∀ u, r.RecursiveCall ψ ρp (c, j, fs) u →
-      ∃ m i x, InTup (r.data (V := V)).N ((r.data (V := V)).idx ψ ρp) X (m, i, x) ∧ u = tagged m i x := by
-  intro X hX c hc _ _ j fs hfit u hu
-  obtain ⟨hj, hsp, -⟩ := hfit
-  obtain ⟨rf, htgt, hfield, args, hargs, rfl⟩ := hu
+theorem shiftPs_mono {P Q : Nat → Prop} (h : ∀ i, Q i → P i) : ∀ n i, shiftPs n Q i → shiftPs n P i
+  | 0, i, hq => h i hq
+  | n + 1, i, hq => shiftP_mono (shiftPs_mono h n) i hq
+
+theorem noBVarTele_mono : ∀ {Ds : List Term} {P Q : Nat → Prop}, (∀ i, Q i → P i) →
+    NoBVarTele P Ds → NoBVarTele Q Ds
+  | [], _, _, _, _ => trivial
+  | _ :: Ds, _, _, h, ⟨hD, hDs⟩ => ⟨hD.mono h, noBVarTele_mono (Ds := Ds) (shiftP_mono h) hDs⟩
+
+/-- **A positive recursive field mentions no hole** in its argument domains or indices, and has its target's index count. -/
+theorem BlockReading.positive_holeField {r : BlockReading} (positive : r.PositiveShape) {ψ : Name → Nat}
+    {c j : Nat} (hc : c < r.names.length) (hj : j < (r.ctors c).length) {rf : RecursiveField}
+    (htgt : rf.target < r.names.length) (hfield : (r.holeFields c j ψ)[rf.pos]? = some (rf.holeField r.names.length)) :
+    NoBVarTele (fun i => rf.pos ≤ i ∧ i < rf.pos + r.names.length) rf.args ∧
+    (∀ e ∈ rf.indices, NoBVar (shiftPs rf.args.length (fun i => rf.pos ≤ i ∧ i < rf.pos + r.names.length)) e) ∧
+    rf.indices.length = (r.indices rf.target ψ).length := by
   obtain ⟨ks, hks⟩ := positive
-  have hc' : c < r.names.length := hc
-  have hj' : j < (r.ctors c).length := hj
-  have hsp' : SpineFit ((r.data (V := V)).toLfp.frame ψ ρp X) (r.holeFields c j ψ) fs := hsp
-  obtain ⟨hpos, hmem⟩ := spineFit_get hsp' hfield
   have hh : rf.args.length + rf.pos + (r.names.length - 1 - rf.target)
       = rf.args.length + (rf.pos + (r.names.length - 1 - rf.target)) := by omega
   have hunread : unreadAt r.names.length (ks c j) rf.pos (rf.pos + (r.names.length - 1 - rf.target)) :=
     Or.inl ⟨by omega, by omega⟩
-  have hshape := hks ψ c hc' j hj' rf.pos _ hfield
+  have hholes : ∀ i, (rf.pos ≤ i ∧ i < rf.pos + r.names.length) → unreadAt r.names.length (ks c j) rf.pos i :=
+    fun i h => Or.inl h
+  have hshape := hks ψ c hc j hj rf.pos _ hfield
   unfold FieldShape at hshape
   cases hk : (ks c j).getD rf.pos false with
   | false =>
@@ -259,52 +262,68 @@ theorem BlockReading.recursiveCall_supported {r : BlockReading} (shape : r.Shape
     rw [hh, shiftQs_add, shiftQs_add] at hQ
     obtain ⟨t', ht', heq, hlen⟩ := hQ
     obtain rfl : t' = rf.target := by omega
-    -- the frames at the carrier and at the tuple agree off the unread positions
-    have hagree : AgreeOff (unreadAt r.names.length (ks c j) rf.pos) (r.callFrame ψ ρp fs rf)
-        (consList (fs.take rf.pos) ((r.data (V := V)).toLfp.frame ψ ρp X)) := by
-      have h0 := holeFrame_agree (r.data (V := V)).toLfp ψ ρp
-        ((r.data (V := V)).toLfp.carrier ψ ρp) X (fs.take rf.pos)
-      intro i hi
-      refine h0 i fun h => hi (Or.inl ?_)
-      have : (fs.take rf.pos).length = rf.pos := by simp; omega
-      rw [this] at h
-      exact h
-    have hargsX := spineFit_noBVarTele rf.args htele hagree hargs
-    have happ := Model.foldl_app_mem_mkPisAV hargsX hmem
-    have hok := (holeGraded ψ ρp hs X hX.toU c hc' j hj').1
-    obtain ⟨hwd, hty⟩ := fieldsOkB_get hok hsp' hfield
-    have hty' := mkPisAV_body_ty rf.args hwd hty hargsX
-    have hidx : rf.indices.map (interp V (consList args (r.callFrame ψ ρp fs rf)))
-        = rf.indices.map (interp V (consList args (consList (fs.take rf.pos)
-            ((r.data (V := V)).toLfp.frame ψ ρp X)))) := by
-      have hag := agreeOff_consList hagree args
-      rw [hargs.length_eq] at hag
-      exact List.map_congr_left fun e he => interp_congr_noBVar e (hes e he) hag
-    -- the hole's value at the tuple
-    have hhole : consList args (consList (fs.take rf.pos) ((r.data (V := V)).toLfp.frame ψ ρp X))
-        (rf.args.length + rf.pos + (r.names.length - 1 - rf.target))
-        = (r.data (V := V)).toLfp.holeVal ψ ρp X rf.target := by
-      have hl : (fs.take rf.pos).length = rf.pos := by simp; omega
-      rw [show rf.args.length + rf.pos + (r.names.length - 1 - rf.target)
-          = ((r.names.length - 1 - rf.target) + (fs.take rf.pos).length) + args.length by
-            rw [hl, hargs.length_eq]; omega,
-        consList_apply_add, consList_apply_add]
-      exact Model.LfpDatum.frame_hole htgt
-    rw [interp_mkAppN, foldl_app_map, interp_bvar, hhole] at happ hty'
-    have hlenE : (rf.indices.map (interp V (consList args (consList (fs.take rf.pos)
-        ((r.data (V := V)).toLfp.frame ψ ρp X))))).length = ((r.data (V := V)).toLfp.ids rf.target ψ).length := by
-      rw [List.length_map, hlen]
-      show _ = ((r.data (V := V)).IdsM rf.target ψ).length
-      rw [data_IdsM shape]
-    unfold Model.LfpDatum.holeVal at happ hty'
-    rcases Model.holeFam_foldl_full _ hlenE with ⟨hfitI, hval⟩ | ⟨-, hval | hval⟩
-    · rw [hval] at happ
-      refine ⟨rf.target, _, _, ⟨htgt, ?_, happ⟩, ?_⟩
-      · exact tupW_mem hfitI
-      · rw [hidx]; rfl
-    · rw [hval] at happ
-      exact absurd happ (not_mem_empty _)
-    · rw [hval] at hty'
-      exact absurd rfl hty'.ne_pt
+    exact ⟨noBVarTele_mono hholes htele, fun e he => (hes e he).mono (shiftPs_mono hholes rf.args.length), hlen⟩
+
+/-- **Recursive calls are occurrences of every tuple at which their constructor hole-fits**: a recursive field's value lies in its target's hole at the tuple's hole frame, its arguments and indices read alike at every hole frame, and its hole field's grading makes the indices fit the target's index telescope. -/
+theorem BlockReading.recursiveCall_supported {r : BlockReading} (shape : r.Shape) (positive : r.PositiveShape)
+    (holeGraded : r.HoleFieldsGraded (V := V)) {ψ : Name → Nat} {ρp : Nat → V}
+    (hs : Sat V (r.params ψ).reverse ρp) :
+    ∀ X, InTupleSpace ((r.data (V := V)).w ψ) (r.data (V := V)).N ((r.data (V := V)).idx ψ ρp) X →
+    ∀ c, c < (r.data (V := V)).N → ∀ t, t ∈ˢ (r.data (V := V)).idx ψ ρp c → ∀ j fs,
+      (r.data (V := V)).toLfp.HFits ψ ρp X t c j fs → ∀ u, r.RecursiveCall ψ ρp (c, j, fs) u →
+      ∃ m i x, InTup (r.data (V := V)).N ((r.data (V := V)).idx ψ ρp) X (m, i, x) ∧ u = tagged m i x := by
+  intro X hX c hc _ _ j fs hfit u hu
+  obtain ⟨hj, hsp, -⟩ := hfit
+  obtain ⟨rf, htgt, hfield, args, hargs, rfl⟩ := hu
+  have hc' : c < r.names.length := hc
+  have hj' : j < (r.ctors c).length := hj
+  have hsp' : SpineFit ((r.data (V := V)).toLfp.frame ψ ρp X) (r.holeFields c j ψ) fs := hsp
+  obtain ⟨hpos, hmem⟩ := spineFit_get hsp' hfield
+  obtain ⟨htele, hes, hlen⟩ := r.positive_holeField positive hc' hj' htgt hfield
+  -- the frames at the carrier and at the tuple agree off the holes
+  have hagree : AgreeOff (fun i => rf.pos ≤ i ∧ i < rf.pos + r.names.length) (r.callFrame ψ ρp fs rf)
+      (consList (fs.take rf.pos) ((r.data (V := V)).toLfp.frame ψ ρp X)) := by
+    have h0 := holeFrame_agree (r.data (V := V)).toLfp ψ ρp
+      ((r.data (V := V)).toLfp.carrier ψ ρp) X (fs.take rf.pos)
+    have : (fs.take rf.pos).length = rf.pos := by simp; omega
+    rw [this] at h0
+    exact h0
+  have hargsX := spineFit_noBVarTele rf.args htele hagree hargs
+  have happ := Model.foldl_app_mem_mkPisAV hargsX hmem
+  have hok := (holeGraded ψ ρp hs X hX.toU c hc' j hj').1
+  obtain ⟨hwd, hty⟩ := fieldsOkB_get hok hsp' hfield
+  have hty' := mkPisAV_body_ty rf.args hwd hty hargsX
+  have hidx : rf.indices.map (interp V (consList args (r.callFrame ψ ρp fs rf)))
+      = rf.indices.map (interp V (consList args (consList (fs.take rf.pos)
+          ((r.data (V := V)).toLfp.frame ψ ρp X)))) := by
+    have hag := agreeOff_consList hagree args
+    rw [hargs.length_eq] at hag
+    exact List.map_congr_left fun e he => interp_congr_noBVar e (hes e he) hag
+  -- the hole's value at the tuple
+  have hhole : consList args (consList (fs.take rf.pos) ((r.data (V := V)).toLfp.frame ψ ρp X))
+      (rf.args.length + rf.pos + (r.names.length - 1 - rf.target))
+      = (r.data (V := V)).toLfp.holeVal ψ ρp X rf.target := by
+    have hl : (fs.take rf.pos).length = rf.pos := by simp; omega
+    rw [show rf.args.length + rf.pos + (r.names.length - 1 - rf.target)
+        = ((r.names.length - 1 - rf.target) + (fs.take rf.pos).length) + args.length by
+          rw [hl, hargs.length_eq]; omega,
+      consList_apply_add, consList_apply_add]
+    exact Model.LfpDatum.frame_hole htgt
+  rw [interp_mkAppN, foldl_app_map, interp_bvar, hhole] at happ hty'
+  have hlenE : (rf.indices.map (interp V (consList args (consList (fs.take rf.pos)
+      ((r.data (V := V)).toLfp.frame ψ ρp X))))).length = ((r.data (V := V)).toLfp.ids rf.target ψ).length := by
+    rw [List.length_map, hlen]
+    show _ = ((r.data (V := V)).IdsM rf.target ψ).length
+    rw [data_IdsM shape]
+  unfold Model.LfpDatum.holeVal at happ hty'
+  rcases Model.holeFam_foldl_full _ hlenE with ⟨hfitI, hval⟩ | ⟨-, hval | hval⟩
+  · rw [hval] at happ
+    refine ⟨rf.target, _, _, ⟨htgt, ?_, happ⟩, ?_⟩
+    · exact tupW_mem hfitI
+    · rw [hidx]; rfl
+  · rw [hval] at happ
+    exact absurd happ (not_mem_empty _)
+  · rw [hval] at hty'
+    exact absurd rfl hty'.ne_pt
 
 end Kernel.Proof.ModelConstruction
