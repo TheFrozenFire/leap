@@ -57,7 +57,7 @@ theorem whnf_conv {W : World} {Δ v r} (h : WhnfD W Δ v r) : ConvD W Δ v r := 
 theorem ReadySat.type {V : Type v} [SetTheory V] {W : World} {R : Reading V} {Δ θ τ S u ι}
     {κ : ViewCert} (h : ReadySat W R Δ θ τ ⟨.code S κ, ι⟩) (hS : WhnfD W Δ S (.sort u)) :
     ReadyTypeSat W R Δ θ τ :=
-  ⟨u, ι, .conv (w := 0) h.1 rfl (whnf_conv hS) (.atom fun h => h), h.2⟩
+  ⟨u, ι, .conv (w := 0) h.1 rfl (.inl (whnf_conv hS)) (.atom fun h => h), h.2⟩
 
 variable {V : Type v} [SetTheory V]
 

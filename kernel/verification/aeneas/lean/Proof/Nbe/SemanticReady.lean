@@ -99,8 +99,8 @@ inductive ReadyVal (W : World) : Ctx → CVal → Descr → Prop
   | proj {Δ s s₀ A st n i τ κ w r ι ps sc} : ReadyVal W Δ s ⟨A, ι⟩ → A.Code W Δ st →
       CellInst W Δ ι s₀ s → ProjTypeD W (Δ.rescope ps sc) .full s₀ st n i τ → ViewCert.OK W Δ κ τ w →
       Derives W Δ (.project s n i r) → ReadyVal W Δ r ⟨.code τ κ, ι⟩
-  /-- A ready value at a convertible type. -/
-  | conv {Δ v A τ τ' κ w ι} : ReadyVal W Δ v ⟨A, ι⟩ → A.Code W Δ τ → ConvD W Δ τ τ' →
+  /-- A ready value at a convertible type, converted in either orientation. -/
+  | conv {Δ v A τ τ' κ w ι} : ReadyVal W Δ v ⟨A, ι⟩ → A.Code W Δ τ → (ConvD W Δ τ τ' ∨ ConvD W Δ τ' τ) →
       ViewCert.OK W Δ κ τ' w → ReadyVal W Δ v ⟨.code τ' κ, ι⟩
 
 /-- An instantiation of distinct source variables, each recorded type a code
