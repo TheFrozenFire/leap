@@ -79,4 +79,63 @@ theorem forOfCopy.loop_1.preserved := by
     all_goals omega
   · simp only [hlt, ↓reduceDIte]
 
+verify_ts "generated/moduleArrows.ts"
+verify_ts "generated/stringMore.ts"
+verify_ts "generated/unaryNumbers.ts"
+verify_ts "generated/emptyState.ts"
+
+open JS.Shallow in
+theorem arrowIncrement.ensures_1 := by
+  intro r hr
+  unfold arrowIncrement at hr
+  simp only [ts_model, arrowIncrement.body] at hr
+  ts_exec []
+  rfl
+
+example : substringBounds (.ofString "abcdef") (.ofNat 4) (.ofNat 1) = some (.ofString "bcd") := by unfold substringBounds; decide
+example : substringBounds (.ofString "") (.ofNat 4) (.ofNat 1) = some (.ofString "") := by unfold substringBounds; decide
+example : sliceNegative (.ofString "abcd") = some (.ofString "cd") := by unfold sliceNegative; decide
+set_option maxRecDepth 10000 in
+set_option exponentiation.threshold 2048 in
+example : nestedString (.ofString "XHELLO") (.ofString "ell") = some true := by unfold nestedString; simp only [ts_model, nestedString.body]; decide +kernel
+set_option maxRecDepth 10000 in
+set_option exponentiation.threshold 2048 in
+example : mixedString (.ofString "ABC") = some (.ofString "aBC") := by unfold mixedString; decide
+example : lowerString (.ofString "é") = none := by unfold lowerString; decide
+example : negateNumber .posZero = some .negZero := by unfold negateNumber; decide
+example : negateNumber .negZero = some .posZero := by unfold negateNumber; decide
+example : negativeZero = some .negZero := by unfold negativeZero; decide
+example : negativeFraction = some (JS.Number.mk 0xbfe0000000000000) := by unfold negativeFraction; decide
+example : globalNaN = some .nan := by unfold globalNaN; decide
+example : arrowCountDown 3 = some 0 := by
+  rw [arrowCountDown]
+  simp only [ts_model, arrowCountDown.body, arrowCountDown.measure]
+  rw [arrowCountDown]
+  simp only [ts_model, arrowCountDown.body, arrowCountDown.measure]
+  rw [arrowCountDown]
+  simp only [ts_model, arrowCountDown.body, arrowCountDown.measure]
+  rw [arrowCountDown]
+  rfl
+example : emptyState = some () := by unfold emptyState; rfl
+example : emptyArrow = some () := by unfold emptyArrow; rfl
+
+namespace ExportedArrows
+verify_ts "generated/moduleExports.ts"
+end ExportedArrows
+verify_ts "generated/moduleExportsClient.ts"
+verify_ts "generated/stringLoops.ts"
+
+example (n : JS.Number) : callRenamedArrow n = some n := by
+  unfold callRenamedArrow
+  simp only [ts_model, callRenamedArrow.body, ExportedArrows.exportedArrow, ExportedArrows.exportedArrow.body]
+  rfl
+example : sliceBounds (.ofString "abcdef") (JS.Number.mk 0x3ff8000000000000) (JS.Number.mk 0x4012000000000000) = some (.ofString "bcd") := by unfold sliceBounds; decide +kernel
+example : sliceBounds (.ofString "abcdef") .nan .posInf = some (.ofString "abcdef") := by unfold sliceBounds; decide +kernel
+example : stringIterations (.ofString "abc") = some 3 := by
+  unfold stringIterations
+  decide +kernel
+example : taggedStringIterations (.ofString "abc") = some 3 := by
+  unfold taggedStringIterations
+  decide +kernel
+
 end Generated

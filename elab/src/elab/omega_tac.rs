@@ -611,7 +611,19 @@ impl<C: Core> Elab<C> {
                     let rw = self.oapp("Int.ediv_neg", &[a[4], ni]);
                     self.lc_rewrite(st, rw, depth)
                 }
-                _ => self.atom_lc(st, e),
+                // A positive divisor as a literal (`toExpr i`), so that the atom's facts bound it.
+                Some(i) => {
+                    let l = self.nat_raw(&i);
+                    let it = self.int_ty();
+                    let inst = self.mk_const_app("instOfNat", &[], &[l]);
+                    let k = self.mk_const_app("OfNat.ofNat", &[LevelStore::ZERO], &[it, l, inst]);
+                    let (f, args) = self.m.st_ref().app_args(e);
+                    let mut args = args.to_vec();
+                    args[5] = k;
+                    let e2 = self.m.st().apps(f, &args);
+                    self.atom_lc(st, e2)
+                }
+                None => self.atom_lc(st, e),
             },
             ("Min.min", 4) => {
                 let rw = self.oapp("Int.min_def", &[a[2], a[3]]);
@@ -711,6 +723,56 @@ impl<C: Core> Elab<C> {
             ("Max.max", 4) => self.oapp("Int.ofNat_max", &[a[2], a[3]]),
             ("Int.toNat", 1) => self.oapp("Int.toNat_eq_max", &[a[0]]),
             ("Int.natAbs", 1) => self.oapp("Int.ofNat_natAbs", &[a[0]]),
+            ("Fin.val", 2) => {
+                // Lean's `handleFinVal`.
+                let (fin, x) = (a[0], a[1]);
+                if let E::FVar(fx) = self.m.st_ref().get(x) {
+                    let Some(v) = self.fvar_value(fx) else { return self.atom_lc(st, e) };
+                    let it = self.int_ty();
+                    let fv = self.mk_const_app("Fin.val", &[], &[fin, v]);
+                    let c = self.mk_const_app("Nat.cast", &[LevelStore::ZERO], &[it, i, fv]);
+                    let rw = self.eq_refl_hint(e, c)?;
+                    return self.lc_rewrite(st, rw, depth);
+                }
+                let m = self.nat_lit_val(fin);
+                let (xh, xa) = self.head_args(x);
+                match (xh.as_str(), xa.len()) {
+                    ("HAdd.hAdd", 6) => self.oapp("Fin.ofNat_val_add", &[fin, xa[4], xa[5]]),
+                    ("HMul.hMul", 6) => self.oapp("Fin.ofNat_val_mul", &[fin, xa[4], xa[5]]),
+                    ("HSub.hSub", 6) if m.is_some() => self.oapp("Fin.ofNat_val_sub", &[fin, xa[4], xa[5]]),
+                    ("OfNat.ofNat", 3) => match (m, matches!(self.m.st_ref().get(xa[1]), E::Nat(_) | E::BigNat(_)).then(|| self.nat_lit_val(xa[1])).flatten()) {
+                        (Some(m), Some(y)) if !m.is_zero() => {
+                            let r = &y % &m;
+                            let m1 = self.nat_raw(&(&m - Int::one()));
+                            let (yl, rl) = (self.nat_raw(&y), self.nat_raw(&r));
+                            let rfl = self.mk_eq_refl(rl)?;
+                            self.oapp("Fin.ofNat_val_natCast", &[m1, yl, rl, rfl])
+                        }
+                        _ => return self.atom_lc(st, e),
+                    },
+                    _ => return self.atom_lc(st, e),
+                }
+            }
+            ("HShiftLeft.hShiftLeft", 6) => self.oapp("Int.ofNat_shiftLeft_eq", &[a[4], a[5]]),
+            ("HShiftRight.hShiftRight", 6) => self.oapp("Int.ofNat_shiftRight_eq_div_pow", &[a[4], a[5]]),
+            // `Prod.fst`/`Prod.snd` of a pair `Prod.mk.{0, v}`/`Prod.mk.{u, 0}` (the projected component's universe zero).
+            ("Prod.fst", 3) | ("Prod.snd", 3) => {
+                let fst = h == "Prod.fst";
+                let (ph, pa) = self.head_args(a[2]);
+                let lv = match self.m.st_ref().get(self.m.st_ref().app_fn(a[2])) {
+                    E::Const(_, us) => self.m.st_ref().lv.list_get(us).to_vec(),
+                    _ => Vec::new(),
+                };
+                let zero = crate::level::LevelStore::ZERO;
+                if ph != "Prod.mk" || pa.len() != 4 || lv.len() != 2 || lv[if fst { 0 } else { 1 }] != zero {
+                    return self.atom_lc(st, e);
+                }
+                if fst {
+                    self.oapp_l("Int.ofNat_fst_mk", &[lv[1]], &[a[1], pa[2], pa[3]])
+                } else {
+                    self.oapp_l("Int.ofNat_snd_mk", &[lv[0]], &[a[0], pa[2], pa[3]])
+                }
+            }
             _ => return self.atom_lc(st, e),
         };
         self.lc_rewrite(st, rw, depth)
@@ -759,16 +821,19 @@ impl<C: Core> Elab<C> {
             ("LT.lt", 4) => match ty_name(self, a[0]).as_str() {
                 "Nat" => Some(self.oapp_l("Nat.le_of_not_lt", &[], &[a[2], a[3], h])),
                 "Int" => Some(self.oapp("Int.le_of_not_lt", &[a[2], a[3], h])),
+                "Fin" => self.fin_n(a[0]).map(|n| self.oapp("Fin.le_of_not_lt", &[n, a[2], a[3], h])),
                 _ => None,
             },
             ("LE.le", 4) => match ty_name(self, a[0]).as_str() {
                 "Nat" => Some(self.oapp_l("Nat.lt_of_not_le", &[], &[a[2], a[3], h])),
                 "Int" => Some(self.oapp("Int.lt_of_not_le", &[a[2], a[3], h])),
+                "Fin" => self.fin_n(a[0]).map(|n| self.oapp("Fin.lt_of_not_le", &[n, a[2], a[3], h])),
                 _ => None,
             },
             ("Eq", 3) => match ty_name(self, a[0]).as_str() {
                 "Nat" => Some(self.oapp_l("Nat.lt_or_gt_of_ne", &[], &[a[1], a[2], h])),
                 "Int" => Some(self.oapp("Int.lt_or_gt_of_ne", &[a[1], a[2], h])),
+                "Fin" => self.fin_n(a[0]).map(|n| self.oapp("Fin.lt_or_gt_of_ne", &[n, a[1], a[2], h])),
                 _ => None,
             },
             ("Dvd.dvd", 4) => match ty_name(self, a[0]).as_str() {
@@ -791,6 +856,12 @@ impl<C: Core> Elab<C> {
             }
             _ => None,
         })
+    }
+
+    /// `n` of the type `Fin n`.
+    fn fin_n(&mut self, t: Expr) -> Option<Expr> {
+        let (h, a) = self.head_args(t);
+        (h == "Fin" && a.len() == 1).then(|| a[0])
     }
 
     /// Lean's `addFact`: the number of facts added.
@@ -824,6 +895,10 @@ impl<C: Core> Elab<C> {
                     self.oapp("Int.sub_eq_zero_of_eq", &[a[1], a[2], h])
                 }
                 "Nat" => self.oapp("Int.ofNat_congr", &[a[1], a[2], h]),
+                "Fin" => match self.fin_n(a[0]) {
+                    Some(n) => self.oapp("Fin.val_congr", &[n, a[1], a[2], h]),
+                    None => return Ok(0),
+                },
                 _ => return Ok(0),
             },
             ("LE.le", 4) => match ty(self, a[0]).as_str() {
@@ -835,21 +910,37 @@ impl<C: Core> Elab<C> {
                     self.oapp("Int.sub_nonneg_of_le", &[a[3], a[2], h])
                 }
                 "Nat" => self.oapp("Int.ofNat_le_of_le", &[a[2], a[3], h]),
+                "Fin" => match self.fin_n(a[0]) {
+                    Some(n) => self.oapp("Fin.val_le_of_le", &[n, a[2], a[3], h]),
+                    None => return Ok(0),
+                },
                 _ => return Ok(0),
             },
             ("LT.lt", 4) => match ty(self, a[0]).as_str() {
                 "Int" => self.oapp("Int.add_one_le_of_lt", &[a[2], a[3], h]),
                 "Nat" => self.oapp("Int.ofNat_lt_of_lt", &[a[2], a[3], h]),
+                "Fin" => match self.fin_n(a[0]) {
+                    Some(n) => self.oapp("Fin.val_add_one_le_of_lt", &[n, a[2], a[3], h]),
+                    None => return Ok(0),
+                },
                 _ => return Ok(0),
             },
             ("GT.gt", 4) => match ty(self, a[0]).as_str() {
                 "Int" => self.oapp("Int.lt_of_gt", &[a[2], a[3], h]),
                 "Nat" => self.oapp_l("Nat.lt_of_gt", &[], &[a[2], a[3], h]),
+                "Fin" => match self.fin_n(a[0]) {
+                    Some(n) => self.oapp("Fin.val_add_one_le_of_gt", &[n, a[2], a[3], h]),
+                    None => return Ok(0),
+                },
                 _ => return Ok(0),
             },
             ("GE.ge", 4) => match ty(self, a[0]).as_str() {
                 "Int" => self.oapp("Int.le_of_ge", &[a[2], a[3], h]),
                 "Nat" => self.oapp_l("Nat.le_of_ge", &[], &[a[2], a[3], h]),
+                "Fin" => match self.fin_n(a[0]) {
+                    Some(n) => self.oapp("Fin.val_le_of_ge", &[n, a[2], a[3], h]),
+                    None => return Ok(0),
+                },
                 _ => return Ok(0),
             },
             ("Ne", 3) => match ty(self, a[0]).as_str() {

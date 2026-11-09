@@ -356,6 +356,7 @@ impl<C: Core> Elab<C> {
 
     /// Elaborate a declaration of the corpus.
     pub fn elab_declaration(&mut self, stx: &Syntax, vars: &[Var]) -> R<Elaborated> {
+        self.decl_short = Name::ANON;
         let d = stx.arg(1);
         let k = d.kind();
         let kind = if k == self.k.theorem {
@@ -399,6 +400,17 @@ impl<C: Core> Elab<C> {
                     self.scope.active.push(ns);
                 }
             }
+            // Lean's `mkDeclName`: the short name recursive calls use, qualified by the last namespace component
+            // for a `protected` declaration.
+            let last = self.m.st_ref().names.last_str(id).unwrap_or_default().to_string();
+            let short = self.m.n(&last);
+            self.decl_short = match self.m.st_ref().names.last_str(self.scope.ns).map(|s| s.to_string()) {
+                Some(ns) if stx.arg(0).has_atom("protected") => {
+                    let q = self.m.n(&ns);
+                    self.m.st().names.str(q, &last)
+                }
+                _ => short,
+            };
             let us = decl_id.arg(1);
             if us.nargs() > 0 {
                 for u in us.arg(1).args() {
@@ -422,14 +434,58 @@ impl<C: Core> Elab<C> {
             None
         };
         let undo = self.apply_scope_attrs();
-        let r = self.elab_decl_core(kind, &sig, &body_stx, vars, attr_expose);
+        let termination = self.termination_hints(&val)?;
+        let r = self.elab_decl_core(kind, &sig, &body_stx, vars, attr_expose, termination);
         for (n, r) in undo {
             self.m.info_mut().red.insert(n, r);
         }
         r
     }
 
-    fn elab_decl_core(&mut self, kind: DeclKind, sig: &Syntax, body_stx: &Syntax, vars: &[Var], attr_expose: Option<bool>) -> R<Elaborated> {
+    /// Whether `stx` has an identifier `x` (macro scopes erased).
+    fn mentions_ident(&mut self, stx: &Syntax, x: Name) -> bool {
+        if let Some(n) = stx.ident_name() {
+            return self.m.st().names.erase_macro_scopes(n) == x;
+        }
+        stx.args().to_vec().iter().any(|a| self.mentions_ident(a, x))
+    }
+
+    /// Lean's `declValToTerminationHint` and `elabTerminationHints`: the `termination_by` and `decreasing_by` of a
+    /// declaration's body.
+    fn termination_hints(&mut self, val: &Syntax) -> R<super::predef::TerminationHints> {
+        let suffix = if val.kind() == self.k.decl_val_simple {
+            val.arg(2)
+        } else if val.kind() == self.k.decl_val_eqns {
+            val.arg(0).arg(1)
+        } else {
+            return Ok(super::predef::TerminationHints::none());
+        };
+        let mut h = super::predef::TerminationHints::none();
+        h.ref_ = suffix.clone();
+        let t = suffix.arg(0).arg(0);
+        if !t.is_missing() {
+            let tk = t.kind();
+            if tk == self.k.termination_by {
+                let vars_stx = t.arg(2);
+                let vars: Vec<Syntax> = if vars_stx.nargs() > 0 { vars_stx.arg(0).args().to_vec() } else { Vec::new() };
+                if vars_stx.nargs() > 0 && vars.is_empty() {
+                    return err("no extra parameters bounds, please omit the `=>`");
+                }
+                h.by = Some(super::predef::TerminationBy { ref_: t.clone(), structural: t.arg(1).nargs() > 0, vars, body: t.arg(3) });
+            } else if tk == self.k.termination_by_q {
+                h.by_q = Some(t.clone());
+            } else {
+                h.partial_fixpoint = Some(t.clone());
+            }
+        }
+        let d = suffix.arg(1).arg(0);
+        if !d.is_missing() {
+            h.decreasing_by = Some(d.arg(1));
+        }
+        Ok(h)
+    }
+
+    fn elab_decl_core(&mut self, kind: DeclKind, sig: &Syntax, body_stx: &Syntax, vars: &[Var], attr_expose: Option<bool>, termination: super::predef::TerminationHints) -> R<Elaborated> {
         // Section variables (Lean's `runTermElabM`), auto-bound implicits first.
         let (var_fvars, var_autos) = self.with_auto_bound(|me| {
             let mut xs = Vec::new();
@@ -515,6 +571,19 @@ impl<C: Core> Elab<C> {
             },
         };
         self.exporting = self.exporting && exposed;
+        // Lean's `withFunLocalDecls`: the function as a local under its short name, for recursive calls. Lean's
+        // local is an auxiliary declaration that tactics do not use as a hypothesis; this one exists only when
+        // the body mentions the name.
+        let fun_local = {
+            let short = self.decl_short;
+            if short != Name::ANON && self.mentions_ident(body_stx, short) {
+                let t = self.m.instantiate_mvars(header);
+                let f = self.m.push_local(short, t, None, BI::Default, false);
+                Some(self.m.fvar_id(f))
+            } else {
+                None
+            }
+        };
         let body = (|| {
             let ty = self.m.instantiate_mvars(ty);
             let v = self.elab_ensuring(body_stx, Some(ty))?;
@@ -526,6 +595,16 @@ impl<C: Core> Elab<C> {
         let header = self.m.instantiate_mvars(header);
         let value = self.m.mk_lambda(&bfvars, body)?;
         let value = self.m.instantiate_mvars(value);
+        let recursive = fun_local.is_some_and(|f| self.depends_on(value, f));
+        let mut termination = termination;
+        termination.extra_params = {
+            let (mut n, mut e) = (0, value);
+            while let E::Lam(_, _, _, b) = self.m.st_ref().get(e) {
+                n += 1;
+                e = b;
+            }
+            n - bfvars.len()
+        };
         let used: Vec<u32> = match used_for_thm {
             Some(u) => u,
             None => self.used_vars(&var_ids, &[header, value]),
@@ -563,7 +642,32 @@ impl<C: Core> Elab<C> {
             return err(format!("elaborated term mentions free variables {}", names.join(", ")));
         }
         let lparams = self.sort_level_params(&user_univs, &[fty, fval]);
-        Ok(Elaborated { lparams, ty: fty, value: fval, kind, aux_before: self.aux_decls.len() })
+        if !recursive {
+            return Ok(Elaborated { lparams, ty: fty, value: fval, kind, aux_before: self.aux_decls.len() });
+        }
+        // Lean's `MutualClosure`: the function's local replaced by its constant, applied to the section
+        // variables the declaration takes, then the pre-definition added (structural or well-founded recursion).
+        let us: Vec<Level> = lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
+        let c = self.m.st().cnst(self.decl_name, &us);
+        let used_args: Vec<Expr> = used_ordered.iter().map(|&x| self.m.st().fvar(x)).collect();
+        let c = self.m.st().apps(c, &used_args);
+        let value = self.replace_fvar(value, fun_local.unwrap(), c);
+        let fval = self.m.mk_binding(true, &used_ordered, value, false)?;
+        let fval = self.level_mvar_to_param(fval, false);
+        let fval = self.m.instantiate_mvars(fval);
+        let pd = super::predef::PreDef {
+            ref_: Syntax::missing(),
+            kind,
+            lparams,
+            modifiers: super::predef::Modifiers { noncomputable: false, unsafe_: false, partial: false, attrs: Vec::new() },
+            name: self.decl_name,
+            binders: Syntax::missing(),
+            num_section_vars: used_ordered.len(),
+            ty: fty,
+            value: fval,
+            termination,
+        };
+        self.add_pre_definitions(vec![pd])
     }
 
     /// Lean's `withAutoBoundImplicit`: run `k`; when it meets an unbound name that may be bound

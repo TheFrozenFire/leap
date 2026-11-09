@@ -123,7 +123,7 @@ def NoIndexProps (o : Obj) : Prop :=
   ∀ i, i < 2^32 - 1 → Lacks o (.ofNat i)
 
 /-- String prototype methods certified by the logic. -/
-def stringMethodNames : List String := ["slice", "startsWith", "includes", "indexOf"]
+def stringMethodNames : List String := ["slice", "startsWith", "includes", "indexOf", "substring", "toLowerCase", "toUpperCase"]
 
 /-- Array prototype methods with callbacks, searches or removals certified by the logic. -/
 def arrayMethodNames : List String :=

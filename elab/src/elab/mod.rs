@@ -110,6 +110,8 @@ pub struct Elab<C: Core> {
     pub file_namespaces: rustc_hash::FxHashSet<Name>,
     /// The namespaces the current command registered that importers do not know yet.
     pub new_namespaces: Vec<Name>,
+    /// The short name of the declaration being elaborated (Lean's `shortDeclName`), for recursive calls.
+    pub decl_short: Name,
     /// The enclosing scopes, outermost first.
     pub scopes: Vec<command::OuterScope>,
     /// The effects of the commands since `take_effects`.
@@ -209,6 +211,7 @@ impl<C: Core> Elab<C> {
             scopes: Vec::new(),
             file_namespaces: rustc_hash::FxHashSet::default(),
             new_namespaces: Vec::new(),
+            decl_short: Name::ANON,
             effects: command::CommandEffects::default(),
             parser_view: None,
             syntax_fresh: 0,
