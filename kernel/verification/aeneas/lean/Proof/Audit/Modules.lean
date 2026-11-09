@@ -115,6 +115,7 @@ import Proof.Inductive.Install
 import Proof.Inductive.InstalledBlockPackage
 import Proof.Inductive.InstallerAssembly
 import Proof.Inductive.InstallerDeclarationCertificates
+import Proof.Inductive.InstallerEntryStorage
 import Proof.Inductive.InstallerReadiness
 import Proof.Inductive.InstallerTermScope
 import Proof.Inductive.InstantiateParameters
