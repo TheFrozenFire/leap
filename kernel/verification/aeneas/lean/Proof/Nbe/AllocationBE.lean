@@ -40,8 +40,9 @@ theorem HandlesOK.appendVals {W H H'} {R : Rd} {vals : alloc.vec.Vec nbe.Slot}
         unfold HeadOrigins at h3 ⊢
         split at h3
         · exact ⟨hx.isSome_val h3.1, by rw [hval _ h3.1, hval _ hex]; exact h3.2⟩
-        · obtain ⟨info, hi, h1, h2⟩ := h3
-          exact ⟨info, hi, hx.isSome_val h1, by rw [hval _ h1, hval _ hex]; exact h2⟩
+        · obtain ⟨info, hi, h1, h2, back, origin⟩ := h3
+          exact ⟨info, hi, hx.isSome_val h1, by rw [hval _ h1, hval _ hex]; exact h2,
+            hx.vals _ _ back, by rw [hval _ (by rw [back]; rfl), hval _ hex]; exact origin⟩
         · trivial
       · exact ⟨hv.1, by rw [henv, hval _ hex]; exact hv.2.1,
           by rw [hval _ hex]; exact hv.2.2⟩
@@ -246,7 +247,7 @@ theorem Inv.push {W G Δ names} {self self' : nbe.Engine} {val : nbe.Val} {v : n
     cases Result.ok_injective hv
     exact h.world.terms _ _ _ rfl hn
   · refine ⟨h.store.extended, ?_, h.store.emptySpine, h.store.rootEnv.mono hx, (by first | exact h.store.emptyLevels | exact hx.lvls h.store.emptyLevels), h.store.spines, h.store.universes, ?_,
-      ⟨hvlen, h.store.bounds.envs, h.store.bounds.spines, h.store.bounds.lists⟩⟩
+      ⟨hvlen, h.store.bounds.envs, h.store.bounds.spines, h.store.bounds.lists⟩, h.store.frameStorage⟩
     · intro w n l c sp hw
       obtain ⟨slot, hs, hsl⟩ := Option.map_eq_some_iff.mp hw
       by_cases hex : ((Rd.ofEngine names self).slotVal w).isSome

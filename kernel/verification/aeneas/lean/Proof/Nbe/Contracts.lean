@@ -74,10 +74,10 @@ structure StructuralWorldMatches (W : World) (names : verified_arena.Arena env.N
   natConstructors : NatConstructorCompleteness W en.env
   storage : en.t = W.terms
   environment : en.env = W.environment
-  /-- Installed constructor fields fit the evaluator's projection-index representation. -/
-  constructorFields : ∀ handle declaration parent params fields,
+  /-- Installed constructor field counts fit the runtime projection representation. -/
+  constructorFields : ∀ handle declaration,
     Spec.lookupDecl en.env handle = ok (some declaration) →
-    declaration.kind = .Constructor parent params fields → fields.val ≤ U32.max
+    ∀ parent params fields, declaration.kind = .Constructor parent params fields → fields.val ≤ U32.max
 
 /-- A declared constant's handle has the structural name read by its declaration. -/
 theorem StructuralWorldMatches.declName {W names en n di} (world : StructuralWorldMatches W names en)
@@ -151,6 +151,8 @@ structure StoreInv (W : World) (R : Rd) : Prop where
   /-- A string value retains a frozen string-literal term. -/
   strings : ∀ v e, R.slotVal v = some (.Str e) → ∃ s, W.node e = some (.Str s)
   bounds : StoreBounds R.s
+  /-- Framed environments have occupied frame records and selected captured slots. -/
+  frameStorage : FrameStorage R
 
 /-- The identity root environment, in Reduction's representation vocabulary. -/
 theorem StoreInv.root {W R} (h : StoreInv W R) : RootEnv R := h.rootEnv

@@ -68,8 +68,8 @@ theorem HandlesOK.setRed {W H} {R : Rd} {i : Std.Usize} {slot : nbe.Slot}
       unfold HeadOrigins at h3 ⊢
       split at h3
       · exact ⟨by rw [hsv]; exact h3.1, h3.2⟩
-      · obtain ⟨info, hi', h1, h2⟩ := h3
-        exact ⟨info, hi', by rw [hsv]; exact h1, h2⟩
+      · obtain ⟨info, hi', h1, h2, back, origin⟩ := h3
+        exact ⟨info, hi', by rw [hsv]; exact h1, h2, by rw [hsv]; exact back, origin⟩
       · trivial
     · exact this
     · exact this
@@ -155,7 +155,7 @@ theorem Inv.setRed {W G Δ names} {en : nbe.Engine} {v : nbe.V} {i : Std.Usize} 
     exact h.world.terms _ e n rfl hn
   store := by
     refine ⟨h.store.extended, (fun w n l c sp hw => h.store.classes w n l c sp ?_), h.store.emptySpine,
-      h.store.rootEnv.mono (StoreExtends.redMemo (Rd.ofEngine names en) i slot hs red), (by first | exact h.store.emptyLevels | exact hx.lvls h.store.emptyLevels), h.store.spines, h.store.universes, ?_, h.store.bounds.setVal _ _⟩
+      h.store.rootEnv.mono (StoreExtends.redMemo (Rd.ofEngine names en) i slot hs red), (by first | exact h.store.emptyLevels | exact hx.lvls h.store.emptyLevels), h.store.spines, h.store.universes, ?_, h.store.bounds.setVal _ _, h.store.frameStorage⟩
     · rw [← slotVal_setRed (Rd.ofEngine names en) i slot hs red w]
       exact hw
     · intro w e hw

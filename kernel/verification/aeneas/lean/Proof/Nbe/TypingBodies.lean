@@ -317,7 +317,7 @@ theorem head_type_body (W : World) (names : verified_arena.Arena env.NameKey)
     rw [hi] at hinfo'
     cases Option.some.inj hinfo'
     cases Result.ok_injective hcall
-    obtain ⟨info'', hi'', hex, href⟩ := ho
+    obtain ⟨info'', hi'', hex, href, _⟩ := ho
     rw [hi] at hi''
     cases Option.some.inj hi''
     refine ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, StoreExtends.refl _, fun t ht => ?_⟩

@@ -24,6 +24,8 @@ import Proof.Nbe.Conv
 import Proof.Nbe.ConvClosure
 import Proof.Nbe.ConvLoop
 import Proof.Nbe.Conversion
+import Proof.Nbe.ProjectionHeadValueBT
+import Proof.Nbe.KeyEnvironmentPrimitiveBE
 import Proof.Nbe.KeyEnvPrefixBE
 import Proof.Nbe.CoreApplications
 import Proof.Nbe.CoreOrder
@@ -119,6 +121,7 @@ import Proof.Nbe.Unit
 import Proof.Nbe.LeadingArgsBR
 import Proof.Nbe.DefinitionSyntaxBR
 import Proof.Nbe.RuleSyntaxBR
+import Proof.Inductive.ConstructorFieldBounds
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint Lean.Order
 
@@ -192,17 +195,17 @@ theorem stringLiteral_of_literalBT {W names} (h : NeedsBE.LiteralSpec W names) :
 
 /-- External primitive, syntax, reader and universe specifications used by the evaluator. -/
 structure CoreObligations (names : verified_arena.Arena env.NameKey) : Prop where
-  /-- The known string constructor has Constructor class in every represented world.
-  The native reduction-world invariant supplies this premise for monomorphic scope replay. -/
-  btStringConstructorClass : ∀ W, (∃ G Δ en, Inv W G Δ names en) → StringConstructorClass W
-  beKeyEnv : ∀ W, NeedsBE.KeyEnvSpec W names
+  /-- A projected string expansion retains universe support after its actual weak-head reduction.
+  No class requirement is imposed on the known `String.ofList` name. -/
+  btStringExposureUniverse : ∀ W, (∃ G Δ en, Inv W G Δ names en) → StringExposureUniverse W
   /-- Query-oriented conversion is required where Rust may replay an unordered
   cache entry. The planned resolution is to migrate `appFullUses`,
   `appFullAvoids`, `letFull` and `SpineArgBT` to either-orientation conversion. -/
   bcOrientedCacheReplay : ∀ W, NeedsBC.OrientedCacheReplaySpec W names
-  /-- Exact reconstruction of projection prefixes, at the class used by the
-  typing derivation; the class-insensitive materialization theorem does not imply it. -/
-  btProjectionHeadValue : ∀ W, ProjectionHeadValueBT W names
+  /-- Constant projection prefixes require the materialized head to retain the stored class.
+  An uncached opaque head can re-materialize with a constructor tag after declaration extension;
+  exact class transport through projection must be replaced by a justified semantic transport. -/
+  btProjectionConstantHeadValue : ∀ W, ProjectionConstantHeadValueBT W names
 
 private theorem coreSpec_of_no_inv {W names fs}
     (none : ¬ ∃ G Δ en, Inv W G Δ names en) : CoreSpec W names fs := by
@@ -228,7 +231,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     under01Boolcongruent_stepclosure_body W names fs ih,
     congruent_step_closure_body W names fs ih,
     instantiate_body W names fs ih,
-    infer_body W names fs ih typing.inferClosure (importLevel_of_invBT W names) (substLevel_of_invBT W names) (namedEmpty_of_namedBT (NeedsBE.named_spec W names)) (stringLiteral_of_literalBT (NeedsBE.literal_of_nat (NeedsBE.nat_spec W names))) (constLevels_of_invBT W names) (substList_of_invBT W names) (keyEnv_of_keyEnvBT (h.beKeyEnv W)) (scopeIndependentInfer_of_representedStringConstructorBT (h.btStringConstructorClass W)) (inferAgreement_of_rigidFreeBT W),
+    infer_body W names fs ih typing.inferClosure (importLevel_of_invBT W names) (substLevel_of_invBT W names) (namedEmpty_of_namedBT (NeedsBE.named_spec W names)) (stringLiteral_of_literalBT (NeedsBE.literal_of_nat (NeedsBE.nat_spec W names))) (constLevels_of_invBT W names) (substList_of_invBT W names) (keyEnv_of_keyEnvBT (NeedsBE.keyEnv_spec W names)) (scopeIndependentInfer_of_representedStringExposureBT (h.btStringExposureUniverse W)) (inferAgreement_of_rigidFreeBT W),
     infer_closure_call_once_body W names fs ih,
     infer_compound_body W names fs ih,
     projection_type_body W names fs ih,
@@ -248,7 +251,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     eval_body W names fs ih,
     eval_leaf_body W names fs ih (NeedsBE.importLevel_spec W names) (NeedsBE.substLevel_spec W names) (NeedsBE.constLevels_spec W names) (NeedsBE.substList_spec W names) (NeedsBE.constant_spec W names) (NeedsBE.literal_of_nat (NeedsBE.nat_spec W names)),
     local_body W names fs ih,
-    eval_memo_body W names fs ih (h.beKeyEnv W) (keyEnvPrefix_of_keyEnv (h.beKeyEnv W)),
+    eval_memo_body W names fs ih (NeedsBE.keyEnv_spec W names) (keyEnvPrefix_of_keyEnv (NeedsBE.keyEnv_spec W names)),
     eval_memo_closure_1_body W names fs ih,
     eval_compound_body W names fs ih,
     eval_let_body W names fs ih,
@@ -277,7 +280,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     lam_domain_correct W names fs ih,
     ⟨sort_level_body W names fs ih, sort_level_footprint_body W names fs hwhnf⟩,
     value_type_closure_call_once_body W names fs ih,
-    spine_type_body W names fs ih (h.btProjectionHeadValue W),
+    spine_type_body W names fs ih (projectionHeadValue_of_constantBT W names (h.btProjectionConstantHeadValue W)),
     spine_type_loop_body W names fs ih (neutralApp_of_neutralAppBT (NeedsBE.neutralApp_spec W names)),
     ⟨pi_domain_body W names fs ih, pi_domain_footprint_body W names fs ih⟩,
     ⟨ty_value_body W names fs ih, ty_value_footprint_body W names fs ih⟩,
@@ -380,8 +383,8 @@ private theorem coreSpec_and_footprints (names : verified_arena.Arena env.NameKe
         (NeedsBR.definitionSyntax_spec W names) (NeedsBR.nat_of_nat (NeedsBE.nat_spec W names))
         (NeedsBR.namedEmpty_of_named (NeedsBE.named_spec W names)) NeedsBR.shiftRight_spec hwhnf,
       typing_footprint_body_cases ih typing (fun _ _ _ inv => inv.memoPrefixes)
-        (namedEmpty_of_namedBT (NeedsBE.named_spec W names)) (keyEnv_of_keyEnvBT (h.beKeyEnv W))
-        (keyEnvPrefix_of_keyEnv (h.beKeyEnv W)) (h.btProjectionHeadValue W) (neutralApp_of_neutralAppBT (NeedsBE.neutralApp_spec W names))
+        (namedEmpty_of_namedBT (NeedsBE.named_spec W names)) (keyEnv_of_keyEnvBT (NeedsBE.keyEnv_spec W names))
+        (keyEnvPrefix_of_keyEnv (NeedsBE.keyEnv_spec W names)) (projectionHeadValue_of_constantBT W names (h.btProjectionConstantHeadValue W)) (neutralApp_of_neutralAppBT (NeedsBE.neutralApp_spec W names))
         hwhnf conversion.convTypes,
       reduction_footprint_body_cases ih next reduction core typing conversion.convTypes
         (NeedsBR.constant_of_constant (NeedsBE.constant_spec W names)) (fun valid => by

@@ -98,6 +98,6 @@ theorem constructorFieldsBound_of_matching {W names engine}
     (matching : StructuralWorldMatches W names engine) : ConstructorFieldsBound W := by
   intro handle declaration parent params fields found kind
   obtain ⟨raw, present, reading⟩ := matching.declLookup found
-  exact matching.constructorFields handle raw parent params fields present (reading.kind.symm.trans kind)
+  exact matching.constructorFields handle raw present parent params fields (reading.kind.symm.trans kind)
 
 end Kernel.Proof.Nbe.NeedsBR

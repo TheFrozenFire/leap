@@ -70,12 +70,14 @@ theorem allocate_local {W G Δ names self self2} (h : Inv W G Δ names self)
   have hparts : SlotOrigins W (G.withVal v (.dependent Δ.context)).handles
       (Rd.ofEngine names { self with s := { self.s with locals := locals, vals := vals } })
       v (.Neutral (.Local idLocal) 0#u32) := by
-    refine ⟨h.store.emptySpine, ?_, ⟨⟨i, typeVal, value, v⟩, hinfo, ?_, ?_⟩⟩
+    refine ⟨h.store.emptySpine, ?_, ⟨⟨i, typeVal, value, v⟩, hinfo, ?_, ?_, ?_, ?_⟩⟩
     · simp only [Ghost.withVal, Function.update_self]
       rw [h.handles.empty]
       exact LocalOrigin.Refines.independent _
     · exact (hs0.trans hsp).isSome_val ha.isSome
     · simpa [Ghost.withVal, Function.update_of_ne hne] using href
+    · simp [Rd.slotVal, hvals, hvlen]
+    · exact LocalOrigin.Refines.refl _
   obtain ⟨hinv1, hg1, hs1, hslot⟩ := hinv0.push (push_appendLocals hpush locals)
     (.dependent Δ.context) hparts (by intro n l c sp hc; cases hc) trivial
     (by intro e he; cases he) (by

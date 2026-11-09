@@ -67,7 +67,7 @@ theorem Inv.setUnfolded {W G Δ names} {en : nbe.Engine} {n levels value old mem
     intro view e node hv hn
     cases Result.ok_injective hv
     exact hinv.world.terms _ e node rfl hn
-  · exact ⟨hinv.store.extended, hinv.store.classes, hinv.store.emptySpine, hinv.store.rootEnv.mono hx, (by first | exact hinv.store.emptyLevels | exact hx.lvls hinv.store.emptyLevels), hinv.store.spines, hinv.store.universes, hinv.store.strings, ⟨hinv.store.bounds.vals, hinv.store.bounds.envs, hinv.store.bounds.spines, hinv.store.bounds.lists⟩⟩
+  · exact ⟨hinv.store.extended, hinv.store.classes, hinv.store.emptySpine, hinv.store.rootEnv.mono hx, (by first | exact hinv.store.emptyLevels | exact hx.lvls hinv.store.emptyLevels), hinv.store.spines, hinv.store.universes, hinv.store.strings, ⟨hinv.store.bounds.vals, hinv.store.bounds.envs, hinv.store.bounds.spines, hinv.store.bounds.lists⟩, hinv.store.frameStorage⟩
   · have h := hinv.cache
     refine {
     types := fun v t ht => by

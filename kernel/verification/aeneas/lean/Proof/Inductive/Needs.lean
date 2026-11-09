@@ -1,5 +1,6 @@
 import Proof.Nbe.Contracts
 import Proof.Nbe.FullCheckTemplate
+import Proof.Nbe.CheckedDeclarations
 import Proof.Nbe.Phases
 import Proof.Inductive.AmbientLocals
 import Proof.Inductive.Syntax

@@ -64,7 +64,7 @@ theorem Inv.registerLocal {W G Δ names self} (h : Inv W G Δ names self)
     · exact Or.inr (by simpa [hput, Model.FiniteMap.lookup_put_other _ _ _ _ heq] using hw)
   have hx := StoreExtends.localIdTable (Rd.ofEngine names self) table
   have hcache := h.cache.grow (G' := G.withLocal Δ.context i.val l) rfl hg (fun _ _ => rfl) (fun _ _ => rfl)
-  refine ⟨?_, ?_, h.scope, ?_, ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, (by first | exact h.store.emptyLevels | exact hx.lvls h.store.emptyLevels), h.store.spines, h.store.universes, h.store.strings, ⟨h.store.bounds.vals, h.store.bounds.envs, h.store.bounds.spines, h.store.bounds.lists⟩⟩,
+  refine ⟨?_, ?_, h.scope, ?_, ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, (by first | exact h.store.emptyLevels | exact hx.lvls h.store.emptyLevels), h.store.spines, h.store.universes, h.store.strings, ⟨h.store.bounds.vals, h.store.bounds.envs, h.store.bounds.spines, h.store.bounds.lists⟩, h.store.frameStorage⟩,
     hcache.setLocalId hput hv.isSome ?_,
     ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty, h.handles.localHeads, h.handles.unused, h.handles.substRoots⟩,
     ⟨h.termScopes.declarations, fun w val hw hu => h.termScopes.closures w val hw (by

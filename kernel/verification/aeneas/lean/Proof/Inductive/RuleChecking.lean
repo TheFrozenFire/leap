@@ -1,20 +1,105 @@
 import Proof.Inductive.CheckerCreation
+import Proof.Inductive.RuleApplications
 
 open Aeneas Aeneas.Std Result Proof.Fixpoint
 
 namespace Kernel.Proof.Inductive
 
-/-- An accepted computation-rule check fully infers the original RHS applied to the recursor prefix and constructor fields, and compares its inferred type positively with the left side's. Both application calls and the full inference are retained as installer ghost evidence. -/
-theorem check_rule_rhs_checked {app before after rule}
+/-- The exact subject-reduction calls for one accepted rule. The declared constructor is applied to its parameters and fields, the recursor is applied to its prefix, result indices and that constructed major, and the two full inference results are compared. -/
+structure RuleCheckCalls (app : inductive.RecursorApp) (before : check.Checker)
+    (rule : env.Rule) (after : check.Checker) where
+  declaration : env.Decl
+  declared : env.Environment.get before.en.env rule.ctor = ok (.Ok declaration)
+  parent : U32
+  constructorParameters : Usize
+  constructorFields : Usize
+  kind : declaration.kind = .Constructor parent constructorParameters constructorFields
+  fieldChecker : check.Checker
+  fields : alloc.vec.Vec U32
+  resultArguments : Slice U32
+  constructorHead : U32
+  constructorHeadTerms : term.Terms
+  parameterArguments : Slice U32
+  parameterTerm : U32
+  parameterTerms : term.Terms
+  constructorTerm : U32
+  constructorTerms : term.Terms
+  recursorHead : U32
+  recursorTerms : term.Terms
+  leftPrefix : U32
+  leftPrefixTerms : term.Terms
+  indexArguments : Slice U32
+  leftIndices : U32
+  leftIndexTerms : term.Terms
+  lhs : U32
+  lhsTerms : term.Terms
+  start : check.Checker
+  expected : U32
+  prefixTerm : U32
+  prefixTerms : term.Terms
+  appliedTerm : U32
+  appliedTerms : term.Terms
+  inferred : check.Checker
+  actual : U32
+  constructorHeadCall : term.Terms.constant fieldChecker.en.t declaration.name app.induct_levels =
+    ok (constructorHead, constructorHeadTerms)
+  parameterSlice : core.slice.index.Slice.index
+    (core.slice.index.SliceIndexRangeToUsizeSlice U32) app.induct_args
+      {«end» := constructorParameters} = ok parameterArguments
+  constructorParametersCall : term.Terms.apps constructorHeadTerms constructorHead parameterArguments =
+    ok (parameterTerm, parameterTerms)
+  constructorFieldsCall : term.Terms.apps parameterTerms parameterTerm fields.deref =
+    ok (constructorTerm, constructorTerms)
+  recursorHeadCall : term.Terms.constant constructorTerms app.name app.levels = ok (recursorHead, recursorTerms)
+  leftPrefixCall : term.Terms.apps recursorTerms recursorHead app.prefix = ok (leftPrefix, leftPrefixTerms)
+  indexSlice : core.slice.index.Slice.index
+    (core.slice.index.SliceIndexRangeFromUsizeSlice U32) resultArguments
+      {start := constructorParameters} = ok indexArguments
+  leftIndicesCall : term.Terms.apps leftPrefixTerms leftPrefix indexArguments = ok (leftIndices, leftIndexTerms)
+  leftMajorCall : term.Terms.app leftIndexTerms leftIndices constructorTerm = ok (lhs, lhsTerms)
+  leftInference : check.Checker.infer {en := {fieldChecker.en with t := lhsTerms}} lhs true =
+    ok (.Ok expected, start)
+  rightPrefixCall : term.Terms.apps start.en.t rule.rhs app.prefix = ok (prefixTerm, prefixTerms)
+  rightFieldsCall : term.Terms.apps prefixTerms prefixTerm fields.deref = ok (appliedTerm, appliedTerms)
+  rightInference : check.Checker.infer {en := {start.en with t := appliedTerms}} appliedTerm true =
+    ok (.Ok actual, inferred)
+  comparison : check.Checker.defeq inferred actual expected = ok (.Ok true, after)
+
+/-- The retained constructor-building calls identify the exact major premise used on the left. -/
+theorem RuleCheckCalls.constructorApplications {app before rule after}
+    (calls : RuleCheckCalls app before rule after) :
+    StoredApplications calls.constructorTerms calls.constructorHead
+      (calls.parameterArguments.val ++ calls.fields.val) calls.constructorTerm := by
+  obtain ⟨_, initial⟩ := apps_shape_extend
+    (.nil : StoredApplications calls.constructorHeadTerms calls.constructorHead [] calls.constructorHead)
+    calls.constructorParametersCall
+  simpa only [List.nil_append, alloc.vec.Vec.deref, Slice.from_val] using
+    (apps_shape_extend initial calls.constructorFieldsCall).2
+
+/-- The retained left-building calls identify the recursor applied to its prefix, result indices and constructed major premise. -/
+theorem RuleCheckCalls.leftApplications {app before rule after}
+    (calls : RuleCheckCalls app before rule after) :
+    StoredApplications calls.lhsTerms calls.recursorHead
+      ((app.prefix.val ++ calls.indexArguments.val) ++ [calls.constructorTerm]) calls.lhs := by
+  obtain ⟨_, initial⟩ := apps_shape_extend
+    (.nil : StoredApplications calls.recursorTerms calls.recursorHead [] calls.recursorHead)
+    calls.leftPrefixCall
+  obtain ⟨_, indexed⟩ := apps_shape_extend initial calls.leftIndicesCall
+  obtain ⟨growth, applied⟩ := app_shape calls.leftMajorCall
+  simpa only [List.nil_append] using StoredApplications.snoc (indexed.mono growth) applied
+
+/-- The retained right-building calls identify the original stored RHS applied to its prefix and fields. -/
+theorem RuleCheckCalls.rightApplications {app before rule after}
+    (calls : RuleCheckCalls app before rule after) :
+    StoredApplications calls.appliedTerms rule.rhs (app.prefix.val ++ calls.fields.val) calls.appliedTerm := by
+  simpa only [alloc.vec.Vec.deref, Slice.from_val] using rule_apps_shape calls.rightPrefixCall calls.rightFieldsCall
+
+/-- Acceptance retains both constructed applications, both actual full inferences and the positive comparison of their inferred types. -/
+theorem check_rule_applications_checked {app before after rule}
     (accepted : inductive.RecursorApp.check_rule app before rule = ok (.Ok (), after)) :
-    ∃ (start : check.Checker) (fields : alloc.vec.Vec U32), ∃ prefixTerm prefixTerms appliedTerm appliedTerms inferred actual expected,
-      term.Terms.apps start.en.t rule.rhs app.prefix = ok (prefixTerm, prefixTerms) ∧
-      term.Terms.apps prefixTerms prefixTerm (alloc.vec.Vec.deref fields) = ok (appliedTerm, appliedTerms) ∧
-      check.Checker.infer {en := {start.en with t := appliedTerms}} appliedTerm true =
-        ok (.Ok actual, inferred) ∧
-      check.Checker.defeq inferred actual expected = ok (.Ok true, after) := by
+    Nonempty (RuleCheckCalls app before rule after) := by
   unfold inductive.RecursorApp.check_rule at accepted
-  obtain ⟨declarationResult, _, accepted⟩ := bind_eq_ok accepted
+  obtain ⟨declarationResult, declared, accepted⟩ := bind_eq_ok accepted
   cases declarationResult with
   | Err error => simp at accepted
   | Ok declaration =>
@@ -42,12 +127,19 @@ theorem check_rule_rhs_checked {app before after rule}
                 rcases fieldPair with ⟨fields, result⟩
                 dsimp! only at accepted
                 obtain ⟨_, _, accepted⟩ := bind_eq_ok accepted
-                obtain ⟨_, _, accepted⟩ := bind_eq_ok accepted
+                obtain ⟨resultArguments, _, accepted⟩ := bind_eq_ok accepted
                 split at accepted
                 · obtain ⟨_, _, accepted⟩ := bind_eq_ok accepted; simp at accepted
-                · iterate 9
-                    obtain ⟨_, _, accepted⟩ := bind_eq_ok accepted
-                  obtain ⟨⟨expectedResult, expectedChecker⟩, _, accepted⟩ := bind_eq_ok accepted
+                · obtain ⟨⟨constructorHead, constructorHeadTerms⟩, constructorHeadCall, accepted⟩ := bind_eq_ok accepted
+                  obtain ⟨parameterArguments, parameterSlice, accepted⟩ := bind_eq_ok accepted
+                  obtain ⟨⟨parameterTerm, parameterTerms⟩, constructorParametersCall, accepted⟩ := bind_eq_ok accepted
+                  obtain ⟨⟨constructorTerm, constructorTerms⟩, constructorFieldsCall, accepted⟩ := bind_eq_ok accepted
+                  obtain ⟨⟨recursorHead, recursorTerms⟩, recursorHeadCall, accepted⟩ := bind_eq_ok accepted
+                  obtain ⟨⟨leftPrefix, leftPrefixTerms⟩, leftPrefixCall, accepted⟩ := bind_eq_ok accepted
+                  obtain ⟨indexArguments, indexSlice, accepted⟩ := bind_eq_ok accepted
+                  obtain ⟨⟨leftIndices, leftIndexTerms⟩, leftIndicesCall, accepted⟩ := bind_eq_ok accepted
+                  obtain ⟨⟨lhs, lhsTerms⟩, leftMajorCall, accepted⟩ := bind_eq_ok accepted
+                  obtain ⟨⟨expectedResult, expectedChecker⟩, leftInference, accepted⟩ := bind_eq_ok accepted
                   cases expectedResult with
                   | Err error => simp at accepted
                   | Ok expected =>
@@ -65,7 +157,24 @@ theorem check_rule_rhs_checked {app before after rule}
                         | false => obtain ⟨_, _, accepted⟩ := bind_eq_ok accepted; simp at accepted
                         | true =>
                           cases Result.ok_injective accepted
-                          exact ⟨expectedChecker, fields, prefixTerm, prefixTerms, appliedTerm, appliedTerms,
-                            inferred, actual, expected, prefixCall, appliedCall, inference, comparison⟩
+                          exact ⟨{
+                            declaration := declaration, declared := declared,
+                            parent := parent, constructorParameters := params, constructorFields := count, kind := kind,
+                            fieldChecker := fieldChecker, fields := fields, resultArguments := resultArguments,
+                            constructorHead := constructorHead, constructorHeadTerms := constructorHeadTerms,
+                            parameterArguments := parameterArguments, parameterTerm := parameterTerm, parameterTerms := parameterTerms,
+                            constructorTerm := constructorTerm, constructorTerms := constructorTerms,
+                            recursorHead := recursorHead, recursorTerms := recursorTerms,
+                            leftPrefix := leftPrefix, leftPrefixTerms := leftPrefixTerms,
+                            indexArguments := indexArguments, leftIndices := leftIndices, leftIndexTerms := leftIndexTerms,
+                            lhs := lhs, lhsTerms := lhsTerms, start := expectedChecker, expected := expected,
+                            prefixTerm := prefixTerm, prefixTerms := prefixTerms, appliedTerm := appliedTerm, appliedTerms := appliedTerms,
+                            inferred := inferred, actual := actual,
+                            constructorHeadCall := constructorHeadCall, parameterSlice := parameterSlice,
+                            constructorParametersCall := constructorParametersCall, constructorFieldsCall := constructorFieldsCall,
+                            recursorHeadCall := recursorHeadCall, leftPrefixCall := leftPrefixCall, indexSlice := indexSlice,
+                            leftIndicesCall := leftIndicesCall, leftMajorCall := leftMajorCall, leftInference := leftInference,
+                            rightPrefixCall := prefixCall, rightFieldsCall := appliedCall,
+                            rightInference := inference, comparison := comparison }⟩
 
 end Kernel.Proof.Inductive

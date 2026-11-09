@@ -148,7 +148,7 @@ theorem Inv.setSpines {W G Δ names} {en : nbe.Engine}
       (Rd.ofEngine names {en with s := {en.s with spines}})) :
     Inv W (G.withSpines origins) Δ names {en with s := {en.s with spines}} := by
   have hx := spines_store_extends (Rd.ofEngine names en) spines hold
-  refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes, hx.isSome_spine h.store.emptySpine, h.store.rootEnv.mono hx, h.store.emptyLevels, hm, h.store.universes, h.store.strings, ⟨h.store.bounds.vals, h.store.bounds.envs, hb, h.store.bounds.lists⟩⟩,
+  refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes, hx.isSome_spine h.store.emptySpine, h.store.rootEnv.mono hx, h.store.emptyLevels, hm, h.store.universes, h.store.strings, ⟨h.store.bounds.vals, h.store.bounds.envs, hb, h.store.bounds.lists⟩, h.store.frameStorage⟩,
     h.cache.setSpines spines hold origins,
     hh, ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl, {h.clearable with }, h.memoPrefixes.of_eq hx rfl rfl rfl rfl, h.localFresh⟩
   · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_, h.frame.termLocals, h.frame.recorded⟩
@@ -297,14 +297,19 @@ theorem neutral_allocate {W G Δ names self node parent sp spines v en ch es ce 
           rw [Function.update_self]
           exact href.trans hfo
       | loc hinfo hty =>
-        obtain ⟨info, hinfo', hex, href⟩ := hparts.2.2
-        refine ⟨info, ?_, ?_, ?_⟩
+        obtain ⟨info, hinfo', hex, href, back, origin⟩ := hparts.2.2
+        refine ⟨info, ?_, ?_, ?_, ?_, ?_⟩
         · obtain ⟨_, _, _, heng⟩ := push_structure hp; rw [heng]; exact hinfo'
         · exact hxpush.isSome_val hex
         · rw [hgv _ hex]
           change (G.handles.val _).Refines (Function.update G1.handles.val v o v)
           rw [Function.update_self]
           exact href.trans hfo
+        · exact hxpush.vals _ _ back
+        · rw [hgv _ (by rw [back]; rfl)]
+          change (G.handles.val _).Refines (Function.update G1.handles.val v o v)
+          rw [Function.update_self]
+          exact origin.trans hfo
       | const => trivial
   obtain ⟨hi2, hg2, hx2, hv⟩ := hi1.push hp o hnewparts
     (by intro n l c sp' heq; cases heq; exact hi.store.classes _ _ _ _ _ hf)
