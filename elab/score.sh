@@ -15,4 +15,4 @@ systemd-run --user --scope -q -p MemoryMax=16G "$here/target/release/leap-elab" 
   -DmaxSynthPendingDepth=3 -DautoImplicit=false ${ONLY:+--only $ONLY}
 KERNEL_THREADS=${KERNEL_THREADS:-8} "$s/heavy-run" systemd-run --user --scope -q -p MemoryMax=24G \
   "$here/gate/target/release/leap-gate" "$EXPORT" "$out/fragments.ndjson" "$out/gate.jsonl"
-python3 "$here/score.py" "$out" "$(dirname "$CORPUS")/baseline.jsonl"
+python3 "$here/score.py" "$out" "$CORPUS"

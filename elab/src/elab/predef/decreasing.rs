@@ -10,8 +10,7 @@ use crate::meta::R;
 use crate::name::Name;
 use crate::syntax::Syntax;
 
-/// A macro implemented natively: `Ok(None)` is Lean's `unsupportedSyntax`.
-pub type NativeMacro<C> = fn(&mut Elab<C>, &Syntax) -> R<Option<Syntax>>;
+use super::super::native_macros::NativeMacro;
 
 /// The expansion of `MACROS[i]` for `stx`: the recorded syntax under a fresh macro scope, with `decreasing_with`'s
 /// tactic sequence (the user's syntax, unscoped) in place of the recorded placeholder.
