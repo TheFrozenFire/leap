@@ -430,4 +430,223 @@ theorem HoleRead.shape {environment : env.Environment} {parameters : List Name} 
     exact NoBVar.mono hP (read_noBVar hcl hlook havoid hS (hsup i (List.mem_append_right _ hi))
       (fun j hj => hm j hj i (List.mem_append_right _ hi)) hit)
 
+/-! ## Readable syntax -/
+
+/-- An expression reads in a con-leche environment: every constant is declared there at its universe arity, every literal kind is supported and every projection has its structure entry. Bound variables read once their binder opens them. -/
+def Readable (env : Env) : ConLeche.Expr → Prop
+  | .bvar _ | .fvar _ _ | .sort _ => True
+  | .const n us => ∃ ci, env.find? n = some ci ∧ us.length = ci.toConstantVal.levelParams.length
+  | .app a b | .lam a b | .forallE a b => Readable env a ∧ Readable env b
+  | .letE a v b => Readable env a ∧ Readable env v ∧ Readable env b
+  | .proj sn i e => Readable env e ∧ (env.findProj? sn i).isSome
+  | .lit (.natVal _) => natLitSupported env = true
+  | .lit (.strVal _) => strLitSupported env = true
+
+theorem readable_instantiate1 {env : Env} {d : Nat} {ty : ConLeche.Expr} :
+    ∀ (e : ConLeche.Expr) (k : Nat), Readable env e → Readable env (e.instantiate1 (.fvar d ty) k) := by
+  intro e
+  induction e with
+  | bvar j =>
+    intro k _
+    simp only [ConLeche.Expr.instantiate1]
+    split
+    · trivial
+    · split <;> trivial
+  | fvar | sort | const | lit => intro k h; exact h
+  | app f a ihf iha => intro k h; exact ⟨ihf k h.1, iha k h.2⟩
+  | lam t b iht ihb => intro k h; exact ⟨iht k h.1, ihb (k + 1) h.2⟩
+  | forallE t b iht ihb => intro k h; exact ⟨iht k h.1, ihb (k + 1) h.2⟩
+  | letE t v b iht ihv ihb => intro k h; exact ⟨iht k h.1, ihv k h.2.1, ihb (k + 1) h.2.2⟩
+  | proj sn i e ih => intro k h; exact ⟨ih k h.1, h.2⟩
+
+theorem readable_renameLocals {env : Env} {f : Nat → Nat} :
+    ∀ (e : ConLeche.Expr), Readable env e → Readable env (renameLocals f e) := by
+  intro e
+  induction e with
+  | fvar => intro _; trivial
+  | bvar | sort | const | lit => intro h; simpa [renameLocals] using h
+  | app f a ihf iha => intro h; exact ⟨ihf h.1, iha h.2⟩
+  | lam t b iht ihb => intro h; exact ⟨iht h.1, ihb h.2⟩
+  | forallE t b iht ihb => intro h; exact ⟨iht h.1, ihb h.2⟩
+  | letE t v b iht ihv ihb => intro h; exact ⟨iht h.1, ihv h.2.1, ihb h.2.2⟩
+  | proj sn i e ih => intro h; exact ⟨ih h.1, h.2⟩
+
+theorem looseBVarsBounded_renameLocals {f : Nat → Nat} :
+    ∀ (e : ConLeche.Expr) (k : Nat), (renameLocals f e).looseBVarsBounded k = e.looseBVarsBounded k := by
+  intro e
+  induction e with
+  | bvar | fvar | sort | const | lit => intro k; rfl
+  | app a b iha ihb => intro k; simp [renameLocals, ConLeche.Expr.looseBVarsBounded, iha, ihb]
+  | lam a b iha ihb => intro k; simp [renameLocals, ConLeche.Expr.looseBVarsBounded, iha, ihb]
+  | forallE a b iha ihb => intro k; simp [renameLocals, ConLeche.Expr.looseBVarsBounded, iha, ihb]
+  | letE a v b iha ihv ihb => intro k; simp [renameLocals, ConLeche.Expr.looseBVarsBounded, iha, ihv, ihb]
+  | proj n j a ih => intro k; simp [renameLocals, ConLeche.Expr.looseBVarsBounded, ih]
+
+/-- **Readable locally closed syntax denotes** at any depth bounding its locals. -/
+theorem denote_of_readable {acval : Name → (Name → Nat) → Term} {env : Env} {φ : Name → Nat} :
+    ∀ (d : Nat) (e : ConLeche.Expr), Readable env e → e.looseBVarsBounded 0 = true → e.fvarsBelow d →
+      ∃ T, denote acval env φ d e = some T := by
+  intro d e
+  induction d, e using denote.induct (env := env) with
+  | case1 d u => intros; exact ⟨_, by rw [denote]⟩
+  | case2 d idx ty => intros; exact ⟨_, by rw [denote]⟩
+  | case3 d n us ci hf hlen => intros; exact ⟨_, by rw [denote, hf]; dsimp only; rw [ite_eq_left hlen]⟩
+  | case4 d n us ci hf hlen =>
+    intro hr _ _
+    obtain ⟨ci', hf', hlen'⟩ := hr
+    rw [hf] at hf'
+    cases hf'
+    exact absurd hlen' hlen
+  | case5 d n us hf =>
+    intro hr _ _
+    obtain ⟨ci', hf', -⟩ := hr
+    rw [hf] at hf'
+    exact nomatch hf'
+  | case6 d ty body ihty ihbody =>
+    intro hr hb hws
+    simp only [ConLeche.Expr.looseBVarsBounded, Bool.and_eq_true] at hb
+    obtain ⟨A, hA⟩ := ihty hr.1 hb.1 hws.1
+    obtain ⟨B, hB⟩ := ihbody (readable_instantiate1 _ 0 hr.2) (looseBVarsBounded_instantiate1 _ 0 hb.2)
+      (ConLeche.Expr.fvarsBelow_instantiate1 0 hws.2)
+    exact ⟨_, by rw [denote, hA, hB]; rfl⟩
+  | case7 d ty body ihty ihbody =>
+    intro hr hb hws
+    simp only [ConLeche.Expr.looseBVarsBounded, Bool.and_eq_true] at hb
+    obtain ⟨A, hA⟩ := ihty hr.1 hb.1 hws.1
+    obtain ⟨B, hB⟩ := ihbody (readable_instantiate1 _ 0 hr.2) (looseBVarsBounded_instantiate1 _ 0 hb.2)
+      (ConLeche.Expr.fvarsBelow_instantiate1 0 hws.2)
+    exact ⟨_, by rw [denote, hA, hB]; rfl⟩
+  | case8 d fe a ihf iha =>
+    intro hr hb hws
+    simp only [ConLeche.Expr.looseBVarsBounded, Bool.and_eq_true] at hb
+    obtain ⟨F, hF⟩ := ihf hr.1 hb.1 hws.1
+    obtain ⟨A, hA⟩ := iha hr.2 hb.2 hws.2
+    exact ⟨_, by rw [denote, hF, hA]; rfl⟩
+  | case9 d ty val body ihty ihv ihbody =>
+    intro hr hb hws
+    simp only [ConLeche.Expr.looseBVarsBounded, Bool.and_eq_true] at hb
+    obtain ⟨A, hA⟩ := ihty hr.1 hb.1.1 hws.1
+    obtain ⟨Vv, hV⟩ := ihv hr.2.1 hb.1.2 hws.2.1
+    obtain ⟨B, hB⟩ := ihbody (readable_instantiate1 _ 0 hr.2.2) (looseBVarsBounded_instantiate1 _ 0 hb.2)
+      (ConLeche.Expr.fvarsBelow_instantiate1 0 hws.2.2)
+    exact ⟨_, by rw [denote, hA, hV, hB]; rfl⟩
+  | case10 d sn i e ihe =>
+    intro hr hb hws
+    obtain ⟨E, hE⟩ := ihe hr.1 hb hws
+    obtain ⟨entry, hentry⟩ := Option.isSome_iff_exists.mp hr.2
+    exact ⟨projNV (i + 1) E, by rw [denote, hE]; simp [hentry]⟩
+  | case11 d k hsup => intros; exact ⟨_, by rw [denote, ite_eq_left hsup]⟩
+  | case12 d k hsup => intro hr _ _; exact absurd hr hsup
+  | case13 d s hsup => intros; exact ⟨_, by rw [denote, ite_eq_left hsup]⟩
+  | case14 d s hsup => intro hr _ _; exact absurd hr hsup
+  | case15 d x hxs hfv hc hpi hlam happ hlet hproj hnat hstr =>
+    intro hr hb _
+    cases x with
+    | bvar i => simp [ConLeche.Expr.looseBVarsBounded] at hb
+    | sort u => exact absurd rfl (hxs u)
+    | fvar i ty => exact absurd rfl (hfv i ty)
+    | const n vs => exact absurd rfl (hc n vs)
+    | forallE ty b => exact absurd rfl (hpi ty b)
+    | lam ty b => exact absurd rfl (hlam ty b)
+    | app fe a => exact absurd rfl (happ fe a)
+    | letE ty v b => exact absurd rfl (hlet ty v b)
+    | proj sn i e => exact absurd rfl (hproj sn i e)
+    | lit l =>
+      cases l with
+      | natVal k => exact absurd rfl (hnat k)
+      | strVal s => exact absurd rfl (hstr s)
+
+/-! ## Existence of hole readings -/
+
+theorem readable_apps {env : Env} :
+    ∀ (args : List ConLeche.Expr) (f : ConLeche.Expr), Readable env (apps f args) →
+      Readable env f ∧ ∀ a ∈ args, Readable env a
+  | [], f, h => ⟨h, fun _ ha => nomatch ha⟩
+  | a :: args, f, h => by
+    obtain ⟨hf, hargs⟩ := readable_apps args (.app f a) h
+    exact ⟨hf.1, fun b hb => (List.mem_cons.mp hb).elim (fun h => h ▸ hf.2) (hargs b)⟩
+
+theorem looseBVarsBounded_apps {k : Nat} :
+    ∀ (args : List ConLeche.Expr) (f : ConLeche.Expr), (apps f args).looseBVarsBounded k = true →
+      f.looseBVarsBounded k = true ∧ ∀ a ∈ args, a.looseBVarsBounded k = true
+  | [], f, h => ⟨h, fun _ ha => nomatch ha⟩
+  | a :: args, f, h => by
+    obtain ⟨hf, hargs⟩ := looseBVarsBounded_apps args (.app f a) h
+    simp only [ConLeche.Expr.looseBVarsBounded, Bool.and_eq_true] at hf
+    exact ⟨hf.1, fun b hb => (List.mem_cons.mp hb).elim (fun h => h ▸ hf.2) (hargs b)⟩
+
+theorem fvarsBelow_rename {pairs : List (Nat × Nat)} {d : Nat} {Γ : List Local}
+    (hlook : ∀ x ∈ Γ, ∃ lv, pairs.lookup x.id = some lv ∧ lv < d) {e : ConLeche.Expr}
+    (hsup : LocalSupport (Γ.map Local.id) e) : (renameLocals (levelOf pairs) e).fvarsBelow d := by
+  refine fvarsBelow_of_mentions _ fun lv hm => ?_
+  obtain ⟨i, hi, rfl⟩ := mentionsLocal_renameLocals e hm
+  obtain ⟨x, hx, rfl⟩ := List.mem_map.mp (hsup.mentions i hi)
+  obtain ⟨lv, hl, hlt⟩ := hlook x hx
+  simpa [levelOf, hl] using hlt
+
+theorem lookup_extend {pairs : List (Nat × Nat)} {d : Nat} {Γ : List Local} {x : Local}
+    (hlook : ∀ y ∈ Γ, ∃ lv, pairs.lookup y.id = some lv ∧ lv < d) (hfresh : x.id ∉ Γ.map Local.id) :
+    ∀ y ∈ Γ ++ [x], ∃ lv, ((x.id, d) :: pairs).lookup y.id = some lv ∧ lv < d + 1 := by
+  intro y hy
+  rcases List.mem_append.mp hy with hy | hy
+  · obtain ⟨lv, hl, hlt⟩ := hlook y hy
+    have hb : (y.id == x.id) = false := by
+      simp only [beq_eq_false_iff_ne]
+      exact fun heq => hfresh (heq ▸ List.mem_map_of_mem hy)
+    exact ⟨lv, by simp [List.lookup, hb, hl], by omega⟩
+  · obtain rfl := List.mem_singleton.mp hy
+    exact ⟨d, by simp [List.lookup], by omega⟩
+
+theorem forall₂_of_forall_exists {α β : Type} {R : α → β → Prop} :
+    ∀ (xs : List α), (∀ x ∈ xs, ∃ y, R x y) → ∃ ys, List.Forall₂ R xs ys
+  | [], _ => ⟨[], .nil⟩
+  | x :: xs, h => by
+    obtain ⟨y, hy⟩ := h x (List.mem_cons_self ..)
+    obtain ⟨ys, hys⟩ := forall₂_of_forall_exists xs fun x' hx' => h x' (List.mem_cons_of_mem _ hx')
+    exact ⟨y :: ys, .cons hy hys⟩
+
+/-- **Every independent positivity derivation has a hole reading** when the phase's weak-head results are readable and locally closed, at any layout placing the telescope's locals below the depth. -/
+theorem HoleRead.exists {environment : env.Environment} {parameters : List Name} {names : List Name}
+    {nindices : Name → Nat} {levels : List Level} {params : List ConLeche.Expr} {avoid : List Nat}
+    {acval : Name → (Name → Nat) → Term} {env : Env} {φ : Name → Nat} {holeLevel : Name → Nat}
+    (readable : ∀ Γ e w, (Checking.interpretation environment parameters).whnf Γ e w →
+      Readable env w ∧ w.looseBVarsBounded 0 = true)
+    {Γ : List Local} {e : ConLeche.Expr} {r : Bool}
+    (h : IndependentPositive (Checking.interpretation environment parameters) names nindices levels params
+      avoid Γ e r) :
+    ∀ {pairs : List (Nat × Nat)} {d : Nat}, (∀ x ∈ Γ, ∃ lv, pairs.lookup x.id = some lv ∧ lv < d) →
+      ∃ T, HoleRead (Checking.interpretation environment parameters) names nindices levels params avoid
+        acval env φ holeLevel pairs d Γ e r T := by
+  induction h with
+  | @absent Γ e w hw hocc hav =>
+    intro pairs d hlook
+    obtain ⟨hr, hb⟩ := readable _ _ _ hw
+    obtain ⟨T, hT⟩ := denote_of_readable (acval := acval) (φ := φ) d _ (readable_renameLocals _ hr)
+      (by rw [looseBVarsBounded_renameLocals]; exact hb)
+      (fvarsBelow_rename hlook (interpretation_whnf_support hw))
+    exact ⟨T, .absent hw hocc hav hT⟩
+  | @function Γ e a b x recursive hw hocc hav htype hfresh _ ih =>
+    intro pairs d hlook
+    obtain ⟨hr, hb⟩ := readable _ _ _ hw
+    simp only [ConLeche.Expr.looseBVarsBounded, Bool.and_eq_true] at hb
+    obtain ⟨A, hA⟩ := denote_of_readable (acval := acval) (φ := φ) d _ (readable_renameLocals _ hr.1)
+      (by rw [looseBVarsBounded_renameLocals]; exact hb.1)
+      (fvarsBelow_rename hlook (interpretation_whnf_support hw).1)
+    obtain ⟨B, hB⟩ := ih (lookup_extend hlook hfresh)
+    exact ⟨_, .function hw hocc hav htype hfresh hA hB⟩
+  | @family Γ e w n is hw happ hav =>
+    intro pairs d hlook
+    obtain ⟨hr, hb⟩ := readable _ _ _ hw
+    have hsup := interpretation_whnf_support hw
+    obtain ⟨hn, hlen, rfl, hfree⟩ := happ
+    have hrs := (readable_apps _ _ hr).2
+    have hbs := (looseBVarsBounded_apps _ _ hb).2
+    have hss := (localSupport_apps _ _ hsup).2
+    obtain ⟨ts, hts⟩ := forall₂_of_forall_exists (R := fun i t =>
+        denote acval env φ d (renameLocals (levelOf pairs) i) = some t) is fun i hi =>
+      denote_of_readable d _ (readable_renameLocals _ (hrs i (List.mem_append_right _ hi)))
+        (by rw [looseBVarsBounded_renameLocals]; exact hbs i (List.mem_append_right _ hi))
+        (fvarsBelow_rename hlook (hss i (List.mem_append_right _ hi)))
+    exact ⟨_, .family hw ⟨hn, hlen, rfl, hfree⟩ hav hts⟩
+
 end Kernel.Proof.ModelConstruction
