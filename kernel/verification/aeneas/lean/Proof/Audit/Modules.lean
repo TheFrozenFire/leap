@@ -1414,6 +1414,7 @@ import Proof.Spec.QuotientModel
 import Proof.Spec.QuotientReading
 import Proof.Spec.Read
 import Proof.Spec.Records
+import Proof.Spec.RecursorFires
 import Proof.Spec.RecursorIota
 import Proof.Spec.SupportAgreement
 import Proof.Spec.SupportInterface
