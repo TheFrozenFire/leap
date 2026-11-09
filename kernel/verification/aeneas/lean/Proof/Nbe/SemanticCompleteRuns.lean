@@ -92,6 +92,66 @@ theorem CVal.Complete.of_neutral {h : CHead} {es : List CElim} (hh : CVal.Comple
   | loc hty hv _ _ => exact .loc hty hv (fun a ha => (hes a ha).1) fun a ha => (hes a ha).2
   | const _ _ => exact .const (fun a ha => (hes a ha).1) fun a ha => (hes a ha).2
 
+/-- A variant is a λ type exactly when the code is. -/
+theorem TagVariant.isLamType_iff {fits} {c c' : CVal} (h : TagVariant fits c c') :
+    c.IsLamType ↔ c'.IsLamType := by
+  cases h <;> exact Iff.rfl
+
+/-- **Tag variants of complete codes are complete**: variation keeps the
+shape, the captured cells and the head types. -/
+theorem CVal.Complete.tagVariant {c : CVal} (h : CVal.Complete W c) :
+    ∀ {c'}, TagVariant W.ClassFits c c' → CVal.Complete W c' := by
+  induction h with
+  | rigid hty _ hnl _ ihes =>
+    intro c' hv
+    obtain ⟨_, _, rfl, hh, hs⟩ := hv.neutral_inv
+    obtain rfl := hh.rigid_inv
+    refine .rigid hty (fun a' ha' => ?_) (fun a' ha' => ?_) <;> obtain ⟨a, ha, hva⟩ := hs.app_rev a' ha'
+    · exact ihes a ha hva
+    · exact (TagVariant.isLamType_iff hva).not.mp (hnl a ha)
+  | loc hty hval _ hnl _ ihes =>
+    intro c' hv
+    obtain ⟨_, _, rfl, hh, hs⟩ := hv.neutral_inv
+    obtain rfl := hh.loc_inv
+    refine .loc hty hval (fun a' ha' => ?_) (fun a' ha' => ?_) <;> obtain ⟨a, ha, hva⟩ := hs.app_rev a' ha'
+    · exact ihes a ha hva
+    · exact (TagVariant.isLamType_iff hva).not.mp (hnl a ha)
+  | const _ hnl ihes =>
+    intro c' hv
+    obtain ⟨_, _, rfl, hh, hs⟩ := hv.neutral_inv
+    obtain ⟨_, rfl, -, -⟩ := hh.const_inv
+    refine .const (fun a' ha' => ?_) (fun a' ha' => ?_) <;> obtain ⟨a, ha, hva⟩ := hs.app_rev a' ha'
+    · exact ihes a ha hva
+    · exact (TagVariant.isLamType_iff hva).not.mp (hnl a ha)
+  | lam hs _ hnl ihc =>
+    intro c' hv
+    cases hv with
+    | lam hσ =>
+      refine .lam (fun i hi => CEnv.TagVariant.cell_isSome hσ (hs i hi)) (fun i a' hi ha' => ?_) (fun i a' hi ha' => ?_) <;>
+        obtain ⟨a, ha, hva⟩ := CEnv.TagVariant.cell_rev hσ ha'
+      · exact ihc i a hi ha hva
+      · exact (TagVariant.isLamType_iff hva).not.mp (hnl i a hi ha)
+  | pi hs _ hnl ihc =>
+    intro c' hv
+    cases hv with
+    | pi hσ =>
+      refine .pi (fun i hi => CEnv.TagVariant.cell_isSome hσ (hs i hi)) (fun i a' hi ha' => ?_) (fun i a' hi ha' => ?_) <;>
+        obtain ⟨a, ha, hva⟩ := CEnv.TagVariant.cell_rev hσ ha'
+      · exact ihc i a hi ha hva
+      · exact (TagVariant.isLamType_iff hva).not.mp (hnl i a hi ha)
+  | lamType _ hdl hs _ hnl ihd ihc =>
+    intro c' hv
+    cases hv with
+    | lamType hd hσ =>
+      refine .lamType (ihd hd) ((TagVariant.isLamType_iff hd).not.mp hdl) (fun i hi => CEnv.TagVariant.cell_isSome hσ (hs i hi))
+        (fun i a' hi ha' => ?_) (fun i a' hi ha' => ?_) <;> obtain ⟨a, ha, hva⟩ := CEnv.TagVariant.cell_rev hσ ha'
+      · exact ihc i a hi ha hva
+      · exact (TagVariant.isLamType_iff hva).not.mp (hnl i a hi ha)
+  | sort => intro c' hv; rw [hv.sort_inv]; exact .sort
+  | nat => intro c' hv; rw [hv.nat_inv]; exact .nat
+  | str => intro c' hv; rw [hv.str_inv]; exact .str
+  | unused => intro c' hv; cases hv; exact .unused
+
 /-- A complete neutral code is a complete value. -/
 theorem CVal.Complete.val_neutral {h : CHead} {es : List CElim} (hc : CVal.Complete W (.neutral h es)) :
     ValComplete W (.neutral h es) := ⟨hc, fun h => h⟩
@@ -420,6 +480,7 @@ theorem DerivesS.complete {W : World} (hW : WorldComplete W) {Δ f s} (h : Deriv
     intro hΔ hv
     obtain ⟨hh, hes⟩ := hv.neutral_inv
     exact ih1 hΔ hh.val_neutral (ih0 hΔ hh) hes
+  | vtypeVariant h0 h1 ih1 => intro hΔ hc; exact ih1 hΔ (hc.tagVariant h0)
   | spineNil => intro _ _ hT _; exact hT
   | spineAppIO h0 h1 h2 h3 ih0 ih2 ih3 =>
     intro hΔ hc hT hes
@@ -444,5 +505,85 @@ theorem DerivesS.complete {W : World} (hW : WorldComplete W) {Δ f s} (h : Deriv
     intro hΔ hs hT
     exact ih5 hΔ hs (ih4 hΔ (ih1 hΔ hT).1 ⟨.unused, fun h => h⟩)
   | _ => intro _; trivial
+
+/-! ## Tag variants denote equally
+
+A constant denotes independently of its class tag, and tag variation keeps
+rigid and local heads, sorts and literals, so a complete code that is not a λ
+type denotes what its tag variants denote: closures through the same terms
+under cells that denote equally, spines through the same eliminations. A λ
+type denotes through realizations its body's inference picks, which variation
+of its captures can change; links interpret only codes that are not λ types. -/
+
+section Variants
+
+universe v
+
+variable {V : Type v} [ConLeche.SetTheory V]
+
+/-- **A tag variant of a complete code that is not a λ type has its
+denotations.** -/
+theorem ValDenotes.tagVariant {W : World} {R : Reading V} {Δ θ c c' X}
+    (h : ValDenotes W R Δ θ c X) (hc : CVal.Complete W c) (hl : ¬ c.IsLamType)
+    (hv : TagVariant W.ClassFits c c') : ValDenotes W R Δ θ c' X := by
+  unfold ValDenotes at h ⊢
+  suffices H : ∀ f, Sem W R f → match f with
+      | .val Δ θ c X => ∀ c', CVal.Complete W c → ¬ c.IsLamType → TagVariant W.ClassFits c c' →
+          Sem W R (.val Δ θ c' X)
+      | _ => True from H _ h c' hc hl hv
+  intro f hf
+  induction hf with
+  | rigid => intro c' _ _ hv; rw [hv.var_inv fun _ hh => hh.rigid_inv]; exact .rigid
+  | loc => intro c' _ _ hv; rw [hv.var_inv fun _ hh => hh.loc_inv]; exact .loc
+  | const hX =>
+    intro c' _ _ hv
+    obtain ⟨_, _, rfl, hh, hs⟩ := hv.neutral_inv
+    obtain ⟨_, rfl, -, -⟩ := hh.const_inv
+    obtain rfl := hs.nil_inv
+    exact .const hX
+  | spineApp _ _ ihf iha =>
+    intro c' hc _ hv
+    obtain ⟨_, _, rfl, hh, hs⟩ := hv.neutral_inv
+    obtain ⟨es₁, last, rfl, hes, hlast⟩ := hs.append_inv
+    obtain ⟨a', rest, rfl, ha, hrest⟩ := hlast.app_inv
+    obtain rfl := hrest.nil_inv
+    obtain ⟨hhc, hesc⟩ := hc.neutral_inv
+    have hprefix : CVal.Complete W (.neutral _ _) :=
+      hhc.of_neutral fun x hx => hesc x (List.mem_append_left _ hx)
+    have harg := hesc _ (List.mem_append_right _ List.mem_cons_self)
+    exact .spineApp (ihf _ hprefix (fun h => h) (.neutral hh hes)) (iha a' harg.1 harg.2 ha)
+  | spineProj _ hp ihf =>
+    intro c' hc _ hv
+    obtain ⟨_, _, rfl, hh, hs⟩ := hv.neutral_inv
+    obtain ⟨es₁, last, rfl, hes, hlast⟩ := hs.append_inv
+    cases hlast with
+    | proj hrest =>
+      cases hrest
+      obtain ⟨hhc, hesc⟩ := hc.neutral_inv
+      exact .spineProj (ihf _ (hhc.of_neutral fun x hx => hesc x (List.mem_append_left _ hx)) (fun h => h)
+        (.neutral hh hes)) hp
+  | lam _ hD hF ihc =>
+    intro c' hc _ hv
+    cases hv with
+    | lam hσ =>
+      have hs := CEnv.TagVariant.subst_eq hσ
+      refine .lam (fun i a' hm ha' => ?_) (hs ▸ hD) (fun x hx => hs ▸ hF x hx)
+      obtain ⟨a, ha, hva⟩ := CEnv.TagVariant.cell_rev hσ ha'
+      exact ihc i a hm ha a' (hc.lam_env.2 i a hm ha).1 (hc.lam_env.2 i a hm ha).2 hva
+  | pi _ hD hF ihc =>
+    intro c' hc _ hv
+    cases hv with
+    | pi hσ =>
+      have hs := CEnv.TagVariant.subst_eq hσ
+      refine .pi (fun i a' hm ha' => ?_) (hs ▸ hD) (fun x hx => hs ▸ hF x hx)
+      obtain ⟨a, ha, hva⟩ := CEnv.TagVariant.cell_rev hσ ha'
+      exact ihc i a hm ha a' (hc.pi_env.2 i a hm ha).1 (hc.pi_env.2 i a hm ha).2 hva
+  | lamType => intro _ _ hl; exact absurd trivial hl
+  | sort => intro c' _ _ hv; rw [hv.sort_inv]; exact .sort
+  | nat hX => intro c' _ _ hv; rw [hv.nat_inv]; exact .nat hX
+  | str hX => intro c' _ _ hv; rw [hv.str_inv]; exact .str hX
+  | _ => trivial
+
+end Variants
 
 end Kernel.Proof.Nbe

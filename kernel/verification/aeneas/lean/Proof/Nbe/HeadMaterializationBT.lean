@@ -45,13 +45,27 @@ theorem Derives.spine_noProjBT {W Δ g c c' T es U}
     (h : Derives W Δ (.spine g c T es U)) (hn : NoProj es) :
     Derives W Δ (.spine g c' T es U) := spine_noProj_auxBT h _ _ _ _ _ _ rfl hn
 
-/-- Typing a neutral without projections transports across head materialization. -/
+/-- Typing a neutral without projections transports across head materialization at a class
+consistent with the world. -/
 theorem Derives.vtype_noProj_materializesBT {W Δ g h h' es T}
-    (hm : HeadMaterializesBT h h') (hn : NoProj es)
+    (hm : HeadMaterializesBT h h') (hfit : h'.ClassFitsBT W) (hn : NoProj es)
     (ht : VTypeD W Δ g (.neutral h es) T) : VTypeD W Δ g (.neutral h' es) T := by
-  cases ht with
-  | vNeutral hh hs => exact .vNeutral (Derives.headTy_materializesBT hm hh) (hs.spine_noProjBT hn)
-  | vPiIO hp _ => cases hp
+  unfold VTypeD at ht
+  generalize hf : Form.vtype g (.neutral h es) T = f at ht
+  induction ht generalizing h es with
+  | vNeutral hh hs =>
+    cases hf
+    exact .vNeutral (Derives.headTy_materializesBT hm hh) (hs.spine_noProjBT hn)
+  | vPiIO hp _ => cases hf; cases hp
+  | vtypeVariant hv typed ih =>
+    cases hf
+    obtain ⟨h₁, es₁, rfl, hh, hs⟩ := hv.neutral_inv
+    cases hm with
+    | same => exact .vtypeVariant hv typed
+    | const n us c c' =>
+      obtain ⟨c₁, rfl, -, -⟩ := hh.const_inv
+      exact .vtypeVariant (.neutral (.const hfit hfit) hs) (ih (.const n us c₁ c') (hs.noProj hn) rfl)
+  | _ => cases hf
 
 /-- A constructor projection can return a sort argument, while the opaque
 representation of the same constant can only append the projection. -/

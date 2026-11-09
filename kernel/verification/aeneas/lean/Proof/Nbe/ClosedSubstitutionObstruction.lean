@@ -44,27 +44,23 @@ private theorem whnf_sort {W Δ u r}
 
 private theorem type_local {W Δ g k t r}
     (h : Derives W Δ (.vtype g (.neutral (.loc k k t none) []) r)) : r = t := by
-  cases h with
-  | vNeutral hh hs => cases hh; cases hs; rfl
-  | vPiIO hp _ => cases hp
+  cases VTypeD.headNil_inv (fun _ hh => hh.loc_inv) h
+  rfl
 
 private theorem type_opaque {W : World} {Δ g n us r d e j u}
     (hd : W.decl n = some d) (ht : d.ty = e)
     (hn : W.node e = some (.Sort j)) (hl : W.level j = some u)
     (h : Derives W Δ (.vtype g (.neutral (.const n us .Opaque) []) r)) :
     r = .sort (u.under (CEnv.root d.params us)) := by
-  cases h with
-  | vPiIO hp _ => cases hp
-  | vNeutral hh hs =>
-    cases hs
-    cases hh with
-    | headConst hd' _ _ hc =>
+  obtain ⟨_, hh⟩ := VTypeD.constNil_inv h
+  cases hh with
+  | headConst hd' _ _ hc =>
+    cases hd.symm.trans hd'
+    cases hc with
+    | constType hd' _ he =>
       cases hd.symm.trans hd'
-      cases hc with
-      | constType hd' _ he =>
-        cases hd.symm.trans hd'
-        rw [ht] at he
-        cases he <;> simp_all
+      rw [ht] at he
+      cases he <;> simp_all
 
 private theorem not_prop_opaque {W : World} {Δ n d e j}
     (hd : W.decl n = some d) (ht : d.ty = e)
@@ -371,8 +367,8 @@ private theorem infer_rigid_bound_inv {W context Δ σ k domain type} (F : Fixtu
     cases hn
     have eq := Option.some.inj cell
     cases eq
-    cases typed with
-    | vNeutral head spine => cases head; cases spine; rfl
+    cases VTypeD.headNil_inv (fun _ hh => hh.rigid_inv) typed
+    rfl
   | _ => simp_all [F.node, nodes]
 
 /-- The fixture's constructor signature is not formed: its second binder uses a Unit inhabitant as a type. A formation invariant excludes this configuration. -/

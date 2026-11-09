@@ -49,11 +49,9 @@ theorem checked_type_closure_body (W : World) (names : verified_arena.Arena env.
       refine ⟨T, hT, hsc, hut, ?_⟩
       intro Δ'' hc ho hp hs
       have hd := hat Δ'' hc ho hp hs
-      cases hd with
-      | vSortIO =>
-        apply Derives.vSortFull
-        simpa only [Ctx.Allows, hp, hf1.extends_.params] using hal
-      | vPiIO hi _ => cases hi
+      obtain ⟨rfl, -⟩ := VTypeD.sort_inv hd
+      apply Derives.vSortFull
+      simpa only [Ctx.Allows, hp, hf1.extends_.params] using hal
   | nat hv hn =>
     obtain ⟨view, hv1, hv2⟩ := engine_view_val hv
     have he := Result.ok_injective (hview0.symm.trans hv1)
@@ -66,9 +64,8 @@ theorem checked_type_closure_body (W : World) (names : verified_arena.Arena env.
     refine ⟨T, hT, hsc, hut, ?_⟩
     intro Δ'' hc ho hp hs
     have hd := hat Δ'' hc ho hp hs
-    cases hd with
-    | vNat hk hn => exact .vNat hk hn
-    | vPiIO hi _ => cases hi
+    obtain ⟨_, hk, hn⟩ := VTypeD.nat_inv hd
+    exact .vNat hk hn
   | str hv =>
     obtain ⟨view, hv1, hv2⟩ := engine_view_val hv
     have he := Result.ok_injective (hview0.symm.trans hv1)

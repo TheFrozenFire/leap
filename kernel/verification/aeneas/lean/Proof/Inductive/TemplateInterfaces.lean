@@ -3,6 +3,7 @@ import Proof.Nbe.StoredSyntax
 import Proof.Nbe.SemanticInst
 import Proof.Nbe.SourceInstantiation
 import Proof.Inductive.WorldClosure
+import Proof.Nbe.RecursorRuleTyping
 
 open Aeneas Aeneas.Std Kernel.Proof.Spec
 

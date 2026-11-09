@@ -57,9 +57,8 @@ theorem no_conversion {W Δ k} : ¬ ConvD W Δ (.rigidVar k (.sort Lvl.zero)) (p
 
 private theorem local_type {W Δ g id index ty τ}
     (h : VTypeD W Δ g (.neutral (.loc id index ty none) []) τ) : τ = ty := by
-  cases h with
-  | vNeutral head spine => cases head; cases spine; rfl
-  | vPiIO pi _ => cases pi
+  cases VTypeD.headNil_inv (fun _ hh => hh.loc_inv) h
+  rfl
 
 private def DistinctRev (k : Nat) : Form → Prop
   | .conv x y | .cong x y =>

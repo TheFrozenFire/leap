@@ -1099,6 +1099,11 @@ structure DerivesCases (W : World) (M : Ctx → Form → Prop) : Prop where
       Derives W Δ (.spine g (.neutral h []) T es τ) →
       M Δ (.spine g (.neutral h []) T es τ) →
       M Δ (.vtype g (.neutral h es) τ)
+  vtypeVariant : ∀ {Δ g c c' τ},
+      TagVariant W.ClassFits c c' →
+      Derives W Δ (.vtype g c' τ) →
+      M Δ (.vtype g c' τ) →
+      M Δ (.vtype g c τ)
   spineNil : ∀ {Δ g c T},
       M Δ (.spine g c T [] T)
   spineAppIO : ∀ {Δ c T P a T' es τ},
@@ -1414,6 +1419,7 @@ theorem Derives.induction {W : World} {M : Ctx → Form → Prop} (hc : DerivesC
   | vPiFull h0 h1 h2 h3 h4 h5 h6 ih0 ih1 ih2 ih5 ih6 => exact hc.vPiFull h0 ih0 h1 ih1 h2 ih2 h3 h4 h5 ih5 h6 ih6
   | vLamTypeFull h0 h1 h2 h3 h4 h5 h6 ih0 ih1 ih4 ih5 ih6 => exact hc.vLamTypeFull h0 ih0 h1 ih1 h2 h3 h4 ih4 h5 ih5 h6 ih6
   | vNeutral h0 h1 ih0 ih1 => exact hc.vNeutral h0 ih0 h1 ih1
+  | vtypeVariant h0 h1 ih1 => exact hc.vtypeVariant h0 h1 ih1
   | spineNil  => exact hc.spineNil 
   | spineAppIO h0 h1 h2 h3 ih0 ih2 ih3 => exact hc.spineAppIO h0 ih0 h1 h2 ih2 h3 ih3
   | spineAppFull h0 h1 h2 h3 h4 h5 h6 h7 ih0 ih2 ih3 ih4 ih5 ih6 ih7 => exact hc.spineAppFull h0 ih0 h1 h2 ih2 h3 ih3 h4 ih4 h5 ih5 h6 ih6 h7 ih7

@@ -51,9 +51,15 @@ theorem eval_free_empty {σ v} : ¬ EvalD world emptyFrame σ 0#u32 v := by
   cases h <;> simp_all [world, emptyFrame]
 
 theorem function_type {Δ g τ} (h : VTypeD world Δ g function τ) : τ = localType := by
-  cases h with
-  | vNeutral ht hs => cases hs; cases ht; rfl
-  | vPiIO hp => exact hp.elim
+  unfold VTypeD at h
+  generalize hf : Form.vtype g function τ = f at h
+  induction h generalizing τ with
+  | vNeutral ht hs => cases hf; cases hs; cases ht; rfl
+  | vPiIO hp => cases hf; exact hp.elim
+  | vtypeVariant hv _ ih =>
+    cases hf
+    exact ih (by rw [hv.var_inv fun _ hh => hh.loc_inv]; rfl)
+  | _ => cases hf
 
 theorem bound_type {Δ g τ} (h : InferD world Δ g captures 1#u32 τ) : τ = localType := by
   cases h with

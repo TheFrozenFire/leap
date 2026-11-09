@@ -82,6 +82,34 @@ inductive UniverseVal (W : World) : CVal → Prop
   | str {e} : UniverseVal W (.str e)
   | unused : UniverseVal W .unused
 
+/-- Tag variants keep the universe-support invariant: they keep the shape,
+the constants' levels and the observed captures, up to variation. -/
+theorem UniverseVal.tagVariant {W c c'} (h : UniverseVal W c) (hv : TagVariant W.ClassFits c c') :
+    UniverseVal W c' := by
+  induction h generalizing c' with
+  | neutral hh _ ihes =>
+    obtain ⟨h', _, rfl, hh', hs⟩ := hv.neutral_inv
+    refine .neutral ?_ fun a' ha' => ?_
+    · cases hh' <;> exact hh
+    · obtain ⟨a, ha, hva⟩ := CElim.TagVariants.app_rev hs a' ha'
+      exact ihes a ha hva
+  | lam hd hb _ ihc =>
+    cases hv with
+    | lam hσ =>
+      refine .lam hd hb fun i a' hi ha' => ?_
+      obtain ⟨a, ha, hva⟩ := CEnv.TagVariant.cell_rev hσ ha'
+      exact ihc i a hi ha hva
+  | pi hd hb _ ihc =>
+    cases hv with
+    | pi hσ =>
+      refine .pi hd hb fun i a' hi ha' => ?_
+      obtain ⟨a, ha, hva⟩ := CEnv.TagVariant.cell_rev hσ ha'
+      exact ihc i a hi ha hva
+  | sort hu => rw [hv.sort_inv]; exact .sort hu
+  | nat => rw [hv.nat_inv]; exact .nat
+  | str => rw [hv.str_inv]; exact .str
+  | unused => cases hv; exact .unused
+
 /-- All observed captured values satisfy the universe-support invariant. -/
 def UniverseCaptures (W : World) (σ : CEnv) (e : U32) : Prop :=
   ∀ i a, Mentions W e i → σ.cell i = some a → UniverseVal W a
@@ -364,6 +392,7 @@ private theorem scopeClaim {W Δ f} (exposure : StringExposureUniverse W) (h : D
     intro hv ps sc
     cases hv with
     | neutral hh' hes => exact .vNeutral (ihh hh' ps sc) (ihs hes ps sc)
+  case vtypeVariant hv _ ih => exact fun hu ps sc => .vtypeVariant hv (ih (hu.tagVariant hv) ps sc)
   case spineNil => exact fun _ _ _ => .spineNil
   case spineAppIO hw hp hi hs ihw ihi ihs =>
     intro he ps sc

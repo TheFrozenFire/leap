@@ -57,9 +57,15 @@ theorem succLit_preserves_value_type {W Δ n us k type grade}
     (checked : VTypeD W Δ grade
       (.neutral (.const n us .Constructor) [.app (.nat k)]) type) :
     VTypeD W Δ grade (.nat (k + 1)) type := by
-  cases checked with
-  | vPiIO pi _ => cases pi
+  suffices h : ∀ f, Derives W Δ f → ∀ cls, f = .vtype grade (.neutral (.const n us cls) [.app (.nat k)]) type →
+      VTypeD W Δ grade (.nat (k + 1)) type from h _ checked _ rfl
+  clear checked
+  intro f derived
+  induction derived with
+  | vPiIO pi _ => intro cls hf; cases hf; cases pi
   | vNeutral head spine =>
+    intro cls hf
+    cases hf
     cases head with
     | headConst _ _ _ constantType =>
       cases spine with
@@ -69,5 +75,15 @@ theorem succLit_preserves_value_type {W Δ n us k type grade}
       | spineAppFull reduced _ _ _ _ _ instantiated rest =>
         cases rest
         exact natSucc_instantiated_type signature known tag constantType reduced instantiated
+  | vtypeVariant variant _ ih =>
+    intro cls hf
+    cases hf
+    obtain ⟨_, _, rfl, head, spine⟩ := variant.neutral_inv
+    obtain ⟨cls', rfl, -, -⟩ := head.const_inv
+    obtain ⟨_, _, rfl, argument, rest⟩ := spine.app_inv
+    obtain rfl := argument.nat_inv
+    obtain rfl := rest.nil_inv
+    exact ih cls' rfl
+  | _ => intro cls hf; cases hf
 
 end Kernel.Proof.Nbe

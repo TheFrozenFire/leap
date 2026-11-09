@@ -959,6 +959,11 @@ inductive DerivesT (W : World) (tr : Trace) : Ctx → Form → Nat → Prop
       DerivesT W tr Δ (.spine g (.neutral h []) T es τ) nd2 →
       tr.deps nd = insert nd2 (insert nd1 ∅) →
       DerivesT W tr Δ (.vtype g (.neutral h es) τ) nd
+  | vtypeVariant {Δ g c c' τ nd1 nd} :
+      TagVariant W.ClassFits c c' →
+      DerivesT W tr Δ (.vtype g c' τ) nd1 →
+      tr.deps nd = insert nd1 ∅ →
+      DerivesT W tr Δ (.vtype g c τ) nd
   | spineNil {Δ g c T nd} :
       tr.deps nd = ∅ →
       DerivesT W tr Δ (.spine g c T [] T) nd
@@ -1241,6 +1246,7 @@ theorem DerivesT.derives {W : World} {T : Trace} {Δ f n} (h : DerivesT W T Δ f
   | vPiFull h0 h1 h2 h3 h4 h5 h6 _ ih0 ih1 ih2 ih5 ih6 => exact .vPiFull ih0 ih1 ih2 h3 h4 ih5 ih6
   | vLamTypeFull h0 h1 h2 h3 h4 h5 h6 _ ih0 ih1 ih4 ih5 ih6 => exact .vLamTypeFull ih0 ih1 h2 h3 ih4 ih5 ih6
   | vNeutral h0 h1 _ ih0 ih1 => exact .vNeutral ih0 ih1
+  | vtypeVariant h0 h1 _ ih1 => exact .vtypeVariant h0 ih1
   | spineNil _ => exact .spineNil 
   | spineAppIO h0 h1 h2 h3 _ ih0 ih2 ih3 => exact .spineAppIO ih0 h1 ih2 ih3
   | spineAppFull h0 h1 h2 h3 h4 h5 h6 h7 _ ih0 ih2 ih3 ih4 ih5 ih6 ih7 => exact .spineAppFull ih0 h1 ih2 ih3 ih4 ih5 ih6 ih7
@@ -1972,6 +1978,10 @@ theorem Derives.traced {W : World} {Δ f} (h : Derives W Δ f) :
     obtain ⟨B1, nd1, k1, a1, t1⟩ := (Build.Acc.start B0).step ih0
     obtain ⟨B2, nd2, k2, a2, t2⟩ := a1.step ih1
     exact a2.close (Q := fun tr n => DerivesT W tr _ _ n) fun Bf k hd => .vNeutral (t1 Bf (k2.trans k)) (t2 Bf k) hd
+  | vtypeVariant h0 h1 ih1 =>
+    intro B0
+    obtain ⟨B1, nd1, k1, a1, t1⟩ := (Build.Acc.start B0).step ih1
+    exact a1.close (Q := fun tr n => DerivesT W tr _ _ n) fun Bf k hd => .vtypeVariant h0 (t1 Bf k) hd
   | spineNil  =>
     intro B0
     exact (Build.Acc.start B0).close (Q := fun tr n => DerivesT W tr _ _ n) fun Bf k hd => .spineNil  hd

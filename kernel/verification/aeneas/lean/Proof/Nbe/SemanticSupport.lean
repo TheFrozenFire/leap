@@ -285,6 +285,51 @@ theorem envOcc_agree {σ σ' e d b i a} (hA : Agree W e σ σ')
 end Shapes
 
 
+mutual
+
+/-- **An occurrence in a tag variant occurs in the code**: variation keeps the
+rigid heads, the head types and the shape, and captured cells and spine
+arguments vary cell by cell. -/
+theorem Occ.tagBack {W : World} :
+    ∀ {c c' : CVal} {l : Nat} {ty : CVal}, TagVariant W.ClassFits c c' → Occ W c' l ty → Occ W c l ty
+  | _, _, _, _, hv, .head => by
+    cases hv with
+    | neutral hh _ => cases hh; exact .head
+  | _, _, _, _, hv, .headTy ho => by
+    cases hv with
+    | neutral hh _ => exact .headTy (OccHead.tagBack hh ho)
+  | _, _, _, _, hv, .arg hm ho => by
+    cases hv with
+    | neutral _ hs =>
+      obtain ⟨a, ha, hva⟩ := CElim.TagVariants.app_rev hs _ hm
+      exact .arg ha (Occ.tagBack hva ho)
+  | _, _, _, _, hv, .lam hcm hcell ho => by
+    cases hv with
+    | lam hσ =>
+      obtain ⟨a, ha, hva⟩ := CEnv.TagVariant.cell_rev hσ hcell
+      exact .lam hcm ha (Occ.tagBack hva ho)
+  | _, _, _, _, hv, .pi hcm hcell ho => by
+    cases hv with
+    | pi hσ =>
+      obtain ⟨a, ha, hva⟩ := CEnv.TagVariant.cell_rev hσ hcell
+      exact .pi hcm ha (Occ.tagBack hva ho)
+  | _, _, _, _, hv, .lamTypeDom ho => by
+    cases hv with
+    | lamType hd _ => exact .lamTypeDom (Occ.tagBack hd ho)
+  | _, _, _, _, hv, .lamTypeEnv hm hcell ho => by
+    cases hv with
+    | lamType _ hσ =>
+      obtain ⟨a, ha, hva⟩ := CEnv.TagVariant.cell_rev hσ hcell
+      exact .lamTypeEnv hm ha (Occ.tagBack hva ho)
+
+theorem OccHead.tagBack {W : World} :
+    ∀ {h h' : CHead} {l : Nat} {ty : CVal}, CHead.TagVariant W.ClassFits h h' → OccHead W h' l ty →
+      OccHead W h l ty
+  | _, _, _, _, hh, .rigid ho => by cases hh; exact .rigid ho
+  | _, _, _, _, hh, .loc ho => by cases hh; exact .loc ho
+
+end
+
 theorem occ_localCode {W : World} {lc : LocalCode} {i l ty} (hb : lc.ty.Below 0) :
     ¬ Occ W (lc.code i) l ty := by
   intro ho
@@ -551,6 +596,7 @@ theorem Derives.occ {W Δ f} (h : Derives W Δ f) :
     · exact occ_neutral_extend h
     · exact .headTy (ihh hfr l ty h)
     · exact occ_of_elims h
+  | vtypeVariant hv _ ih => intro hfr l ty hp; exact Occ.tagBack hv (ih hfr l ty hp)
   | spineNil => intro _ l ty hp; exact Or.inr (Or.inl hp)
   | spineAppIO _ _ _ _ ihw ihinst ihsp =>
     intro hfr l ty hp

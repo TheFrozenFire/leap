@@ -23,6 +23,8 @@ congruence:
   supplied weak head reductions of linked majors; a stuck projection leaves a
   suspended projection, and a successful one a field;
 - `tag`: one constant recorded with two fitting classes, with linked spines;
+- `variant`: a link extended by a tag variant of its target, without further
+  evidence: a value-typing memo may type the variant (`vtypeVariant`);
 - `appRel`: a suspended application of a neutral linked to a function, and the
   result of a supplied application of that function to a linked argument;
 - `sameInfer`: two supplied infer-only inferences of one source occurrence under
@@ -68,6 +70,11 @@ def CheckedTyping (W : World) (Δ : Ctx) (a ta : CVal) (s : Nat) : Prop :=
 does not depend on the designations. -/
 def DesigFresh (arg : Nat → CVal → Option CVal) (c : CVal) : Prop :=
   ∀ k D a, arg k D = some a → c.Fresh k
+
+/-- A tag variant of a code free of designated variables is free of them. -/
+theorem DesigFresh.tagVariant {W : World} {arg c c'} (h : DesigFresh arg c)
+    (hv : TagVariant W.ClassFits c c') : DesigFresh arg c' :=
+  fun k D a ha => (hv.fresh_iff k).mp (h k D a ha)
 
 /-- **A recorded conversion in either orientation**, of size `s`. The
 conversion cache replays an entry for either orientation of its pair, and
@@ -117,6 +124,7 @@ inductive Prov (W : World) (Δ : Ctx) (arg : Nat → CVal → Option CVal) : CVa
       (∀ (j : Nat) (a a' : CVal), es[j]? = some (.app a) → es'[j]? = some (.app a') →
         Prov W Δ arg a a' (sz j)) → (∀ j, sz j ≤ m) →
       Prov W Δ arg (.neutral (.const n us c) es) (.neutral (.const n us c') es') m
+  | variant {c₀ c c' n} : Prov W Δ arg c₀ c n → TagVariant W.ClassFits c c' → Prov W Δ arg c₀ c' n
   | appRel {h es F x x' r' nf nx s} : Prov W Δ arg (.neutral h es) F nf → Prov W Δ arg x x' nx →
       DerivesS W Δ (.apply F x' r') s → Prov W Δ arg (.neutral h (es ++ [.app x])) r' (max nf nx + s)
   | sameInfer {σ σ' : CEnv} {e c c' s s' n} {sz : Nat → Nat} : σ.subst = σ'.subst →

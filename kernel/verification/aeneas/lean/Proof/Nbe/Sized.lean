@@ -816,6 +816,10 @@ inductive DerivesS (W : World) : Ctx → Form → Nat → Prop
       DerivesS W Δ (.headTy g h T) s1 →
       DerivesS W Δ (.spine g (.neutral h []) T es τ) s2 →
       DerivesS W Δ (.vtype g (.neutral h es) τ) (s1 + s2 + 1)
+  | vtypeVariant {Δ g c c' τ s1} :
+      TagVariant W.ClassFits c c' →
+      DerivesS W Δ (.vtype g c' τ) s1 →
+      DerivesS W Δ (.vtype g c τ) (s1 + 1)
   | spineNil {Δ g c T} :
       DerivesS W Δ (.spine g c T [] T) (1)
   | spineAppIO {Δ c T P a T' es τ s1 s2 s3} :
@@ -1077,6 +1081,7 @@ theorem DerivesS.derives {W : World} {Δ f s} (h : DerivesS W Δ f s) : Derives 
   | vPiFull h0 h1 h2 h3 h4 h5 h6 ih0 ih1 ih2 ih5 ih6 => exact .vPiFull ih0 ih1 ih2 h3 h4 ih5 ih6
   | vLamTypeFull h0 h1 h2 h3 h4 h5 h6 ih0 ih1 ih4 ih5 ih6 => exact .vLamTypeFull ih0 ih1 h2 h3 ih4 ih5 ih6
   | vNeutral h0 h1 ih0 ih1 => exact .vNeutral ih0 ih1
+  | vtypeVariant h0 h1 ih1 => exact .vtypeVariant h0 ih1
   | spineNil  => exact .spineNil 
   | spineAppIO h0 h1 h2 h3 ih0 ih2 ih3 => exact .spineAppIO ih0 h1 ih2 ih3
   | spineAppFull h0 h1 h2 h3 h4 h5 h6 h7 ih0 ih2 ih3 ih4 ih5 ih6 ih7 => exact .spineAppFull ih0 h1 ih2 ih3 ih4 ih5 ih6 ih7
@@ -1672,6 +1677,9 @@ theorem Derives.sized {W : World} {Δ f} (h : Derives W Δ f) : ∃ s, DerivesS 
     obtain ⟨_, ih0⟩ := ih0
     obtain ⟨_, ih1⟩ := ih1
     exact ⟨_, .vNeutral ih0 ih1⟩
+  | vtypeVariant h0 h1 ih1 =>
+    obtain ⟨_, ih1⟩ := ih1
+    exact ⟨_, .vtypeVariant h0 ih1⟩
   | spineNil  =>
     exact ⟨_, .spineNil ⟩
   | spineAppIO h0 h1 h2 h3 ih0 ih2 ih3 =>
