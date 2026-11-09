@@ -488,9 +488,10 @@ impl Meta {
         self.hidden_added.clear();
         self.hidden_added.extend_from_slice(hidden.get(1..).unwrap_or_default());
     }
-    /// The auxiliary declaration of the current declaration named `n`, without `find`'s bookkeeping.
+    /// The auxiliary declaration of the current declaration named `n`, without `find`'s bookkeeping; a later one
+    /// supersedes an earlier (the axiom a recursive function is while its definition is made).
     pub fn aux_const(&self, n: Name) -> Option<&crate::env::Const> {
-        self.aux.iter().find(|c| c.name == n)
+        self.aux.iter().rev().find(|c| c.name == n)
     }
     /// Whether `n` is the declaration being elaborated or an auxiliary its elaboration creates
     /// (an internal name under it, a matcher, an abstracted proof, an equation lemma, ...).

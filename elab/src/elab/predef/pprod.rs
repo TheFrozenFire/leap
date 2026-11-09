@@ -59,7 +59,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `mkPProdFstM`.
-    fn mk_pprod_fst_m(&mut self, e: Expr) -> R<Expr> {
+    pub(super) fn mk_pprod_fst_m(&mut self, e: Expr) -> R<Expr> {
         let t = self.m.infer(e)?;
         let t = self.m.whnf(t);
         let s = self.pprod_struct(t)?;
@@ -67,7 +67,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `mkPProdSndM`.
-    fn mk_pprod_snd_m(&mut self, e: Expr) -> R<Expr> {
+    pub(super) fn mk_pprod_snd_m(&mut self, e: Expr) -> R<Expr> {
         let t = self.m.infer(e)?;
         let t = self.m.whnf(t);
         let s = self.pprod_struct(t)?;
