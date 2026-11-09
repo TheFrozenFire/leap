@@ -153,7 +153,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `reduceMatcher?`: the matcher applied to locals for its alternatives is reduced; when the result
     /// is one of them applied to arguments, the alternative applied to those, beta-reduced.
-    fn reduce_matcher_app(&mut self, e: Expr) -> Option<Expr> {
+    pub(super) fn reduce_matcher_app(&mut self, e: Expr) -> Option<Expr> {
         let e = self.m.st().strip_mdata(e);
         let ma = self.match_matcher_app(e, false)?;
         let saved = self.m.lctx();

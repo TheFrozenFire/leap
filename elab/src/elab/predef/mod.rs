@@ -17,6 +17,7 @@ pub(in crate::elab) mod decreasing;
 mod fixed_params;
 mod guess_lex;
 mod match_eqs;
+mod match_rewrite;
 mod matcher_app;
 mod nested_proofs;
 mod inhabitant;
