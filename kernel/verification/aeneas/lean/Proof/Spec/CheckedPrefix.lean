@@ -13,6 +13,19 @@ variable {V : Type v} [SetTheory V]
 def PrefixNames (history : Spec.DeclHistory) (image : Env) : Prop :=
   ∀ n, Spec.Installed history n → (image.find? n).isSome
 
+/-- A complete reading of the checker's history snapshot supplies every
+installed prefix name in the modeled image. -/
+theorem prefixNames_of_snapshot {history terms environment image}
+    (snapshot : Spec.HistorySnapshot history terms environment)
+    (reading : Spec.EnvironmentReads terms environment image)
+    (coherent : Spec.LookupCoherent terms environment image) : PrefixNames history image := by
+  rintro n ⟨installed, member, named⟩
+  obtain ⟨id, declaration, lookup, key, association⟩ := snapshot.1 installed member
+  have nameRead : Spec.CNameReads environment id n := by
+    simpa only [key, named] using association.2.1
+  have found := (reading.lookup_iff coherent nameRead).mpr ⟨declaration, lookup, association.1⟩
+  simp [found]
+
 /-- A constant input's type and original body depend on declarations already
 installed before its insertion, even when its queued check runs later. -/
 theorem ordinary_prefix_dependencies {history finalState idx entry declaration}
