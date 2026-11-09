@@ -141,15 +141,17 @@ theorem eval_leaf_execution_support {W names f G Δ self env σ e out E}
     (call : f self env e = ok out) :
     EnginePost W names G Δ self out (fun Δ' G' =>
       ValOut σ.Below (G.termOrigin W Δ env e)
-        (fun frame value => Supported R allowed (.frame frame) →
-          ScopedDerives W R allowed frame (.eval σ e value)) Δ' G') := by
+        (fun frame value => EvalD W frame σ e value ∧
+          (Supported R allowed (.frame frame) →
+            ScopedDerives W R allowed frame (.eval σ e value))) Δ' G') := by
   obtain ⟨G', Δ', ghosts, frames, valid, growth, post⟩ :=
     semantics self env e out call G Δ σ invariant source below usable termScope
   refine ⟨G', Δ', ghosts, frames, valid, growth, fun handle success => ?_⟩
   obtain ⟨value, represented, bounded, origin, replay⟩ := post handle success
   refine ⟨value, represented, bounded, origin, ?_⟩
-  intro frame current active parameters scope supported
-  exact scoped_eval_leaf matching (replay frame current active parameters scope)
-    leaf reading supported capture sourceSupport
+  intro frame current active parameters scope
+  have evaluated := replay frame current active parameters scope
+  exact ⟨evaluated, fun supported => scoped_eval_leaf matching evaluated
+    leaf reading supported capture sourceSupport⟩
 
 end Kernel.Proof.ModelConstruction

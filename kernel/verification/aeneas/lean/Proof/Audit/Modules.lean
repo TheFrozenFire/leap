@@ -1408,6 +1408,7 @@ import Proof.Spec.ExecutionLeaves
 import Proof.Spec.ExecutionSupport
 import Proof.Spec.FixedSupport
 import Proof.Spec.History
+import Proof.Spec.HistoryExecutionSupport
 import Proof.Spec.HistoryModel
 import Proof.Spec.HistoryModelProperties
 import Proof.Spec.HistorySupport
