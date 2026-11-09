@@ -1080,6 +1080,7 @@ import Proof.Nbe.ShiftRightBR
 import Proof.Nbe.Signature
 import Proof.Nbe.SignatureFootprint
 import Proof.Nbe.SignatureRewind
+import Proof.Nbe.SignatureRewindObstruction
 import Proof.Nbe.SignatureSupport
 import Proof.Nbe.Sized
 import Proof.Nbe.SizedInversion
