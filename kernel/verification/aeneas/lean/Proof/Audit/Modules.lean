@@ -661,9 +661,13 @@ import Proof.Nbe.AppFootprintBE
 import Proof.Nbe.AppLoopFootprintBE
 import Proof.Nbe.AppendLocalBE
 import Proof.Nbe.ApplicationBE
+import Proof.Nbe.ApplicativeSubstitution
 import Proof.Nbe.ApplyBE
 import Proof.Nbe.ApplyFootprintBE
 import Proof.Nbe.AsNatFootprint
+import Proof.Nbe.AtomicSubstitution
+import Proof.Nbe.AtomicSyntax
+import Proof.Nbe.AtomicTyping
 import Proof.Nbe.BetaCompatible
 import Proof.Nbe.BinderFootprintBT
 import Proof.Nbe.BinderMaskBT
@@ -671,6 +675,7 @@ import Proof.Nbe.Bodies
 import Proof.Nbe.Bridge
 import Proof.Nbe.Cache
 import Proof.Nbe.CaptureAppendBE
+import Proof.Nbe.CaptureSubstitution
 import Proof.Nbe.CheckArgumentBT
 import Proof.Nbe.CheckArgumentFootprintBT
 import Proof.Nbe.CheckConstantBT
