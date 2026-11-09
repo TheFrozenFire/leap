@@ -29,15 +29,9 @@ A directly witnessed certificate's view is one admissible realization
 (`ViewCert.Direct`, `ViewDen.realizes`): the other fresh levels' witnesses
 are the certificate's, renamed
 (`TypeRealizes.pi_of_one`, `TypeRealizes.lamType_of_one`). A λ type therefore
-denotes its view's meaning (`ViewDen.lamType_denotes`). An ordinary Π closure
-denotes through its source terms instead (`Sem.pi`), so its bridge
-(`ViewDen.pi_denotes`) relates the selected views of the certificate's
-recorded evaluations to the terms' readings under the captured cells'
-denotations: `EvalViewSound`, below the evaluations' sizes. The installer
-statement (`ViewDen.declared_member`) gives a declared type's source
-denotation and the constant's membership from its selected view, given that
-relation for the type's evaluation and the constant's membership in the view's
-meaning. -/
+denotes its view's meaning (`ViewDen.lamType_denotes`). A code that is not a λ type
+denotes every realization's meaning (`RealizesDenote`), hence its directly
+witnessed views' (`SemanticViews.lean`). -/
 
 universe v
 
@@ -134,66 +128,5 @@ theorem ViewDen.lamType_denotes {W : World} {R : Reading V} {Δ : Ctx}
     {w} (h : ViewDen W R Δ cert θ (.lamType d σ b) T) (hok : ViewCert.OK W Δ cert (.lamType d σ b) w)
     (hd : cert.Direct (.lamType d σ b)) : ValDenotes W R Δ θ (.lamType d σ b) T.meaning :=
   .lamType (h.realizes hfr hok hd)
-
-/-- **Evaluation soundness for selected views below measure `N`**, at a
-valuation: a supplied evaluation below `N` of a term under cells denoting
-`ρ` on what the term mentions gives a code whose selected view means the
-term's denotation under `ρ`. -/
-def EvalViewSound (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (N : Nat) : Prop :=
-  ∀ (σ : CEnv) e v s cert w T (ρ : Nat → V), DerivesS W Δ (.eval σ e v) s → s < N → ViewCert.OK W Δ cert v w →
-    ViewDen W R Δ cert θ v T → (∀ i a, Mentions W e i → σ.cell i = some a → ValDenotes W R Δ θ a (ρ i)) →
-    TermDen R (σ.subst θ.φ) (θ.free Δ) ρ e T.meaning
-
-/-- **An ordinary Π closure denotes its selected view's meaning**, given the
-captured cells' denotations `ρ` and evaluation soundness for selected views
-below the certificate's recorded domain evaluation and instantiation, at the
-valuation and at its bindings of the certificate's level. -/
-theorem ViewDen.pi_denotes {W : World} {R : Reading V} {Δ : Ctx}
-    (hfr : ∀ i l, Δ.locals i = some l → l.ty.Below 0) {θ d σ b D k β dc bc DV BV sD sβ}
-    (hdom : DerivesS W Δ (.dom (.pi d σ b) D) sD) (hPk : (CVal.pi d σ b).Fresh k)
-    (hinst : DerivesS W Δ (.inst (.pi d σ b) (.rigidVar k D) β) sβ)
-    {wD wβ} (hokD : ViewCert.OK W Δ dc D wD) (hokB : ViewCert.OK W Δ bc β wβ)
-    (hD : ViewDen W R Δ dc θ D DV) (hB : ∀ x, x ∈ˢ DV.meaning → ViewDen W R Δ bc (θ.bind k D x) β (BV x))
-    {ρ : Nat → V} (hρ : ∀ i a, ClosureMentions W d b i → σ.cell i = some a → ValDenotes W R Δ θ a (ρ i))
-    (hsD : EvalViewSound W R Δ θ sD) (hsB : ∀ x, x ∈ˢ DV.meaning → EvalViewSound W R Δ (θ.bind k D x) sβ) :
-    ValDenotes W R Δ θ (.pi d σ b) (TypeShape.pi (CVal.pi d σ b) DV.meaning BV).meaning := by
-  cases hdom with
-  | domPi he =>
-    cases hinst with
-    | instPi hb =>
-      have hσk : σ.Fresh k := hPk
-      refine .pi (ρ := ρ) hρ (hsD _ _ _ _ _ _ _ _ he (by omega) hokD hD fun i a hm hc => hρ i a (Or.inl hm) hc)
-        fun x hx => ?_
-      have hbody := hsB x hx _ _ _ _ _ _ _ (push x ρ) hb (by omega) hokB (hB x hx) fun i a hm hc => ?_
-      · exact hbody
-      · cases i with
-        | zero =>
-          simp only [CEnv.cell_push_zero, Option.some.injEq] at hc
-          subst hc
-          have hr := Sem.rigid (W := W) (R := R) (Δ := Δ) (θ := θ.bind k D x) (k := k) (ty := D)
-          rw [Valuation.bind_rigid] at hr
-          exact hr
-        | succ i =>
-          have hc' : σ.cell i = some a := by simpa using hc
-          exact ((freshInvariant (W := W) (R := R) Δ θ k D x a hfr (CEnv.Fresh.cell hσk hc')).1 _).mp
-            (hρ i a (Or.inr hm) hc')
-
-/-- **A declared type's source denotation and its constant's membership, from
-its selected view.** The declaration's type, read without locals, evaluates
-under the root environment to a certified code; given evaluation soundness
-for selected views below that evaluation and the constant's membership in the
-view's meaning (the installer's soundness obligations), the type's source
-reading denotes that meaning and the constant lies in it. -/
-theorem ViewDen.declared_member {W : World} {R : Reading V} {Δ : Ctx} {θ : Valuation V}
-    {ps : List ConLeche.Name} {us : List Lvl} {ty : Std.U32} {E : ConLeche.Expr} {T₀ : CVal} {s : Nat}
-    {cert : ViewCert} {T : TypeShape CVal V} {c : V}
-    (hE : Spec.ExprReads R.t R.env Spec.noLocals ty E) (hev : DerivesS W Δ (.eval (CEnv.root ps us) ty T₀) s)
-    {w : Nat} (hok : ViewCert.OK W Δ cert T₀ w) (hT : ViewDen W R Δ cert θ T₀ T) (hs : EvalViewSound W R Δ θ (s + 1))
-    (hmem : c ∈ˢ T.meaning) :
-    ∀ ρ, ∃ X, Denotes R.cval R.image ((CEnv.root ps us).subst θ.φ) ρ E X ∧ c ∈ˢ X := by
-  intro ρ
-  have hden := hs _ _ _ _ _ _ _ ρ hev (by omega) hok hT fun i a _ hc => by
-    simp [CEnv.root, CEnv.cell, CEnv.cells] at hc
-  exact ⟨_, (readingAgrees hE).mp hden, hmem⟩
 
 end Kernel.Proof.Nbe

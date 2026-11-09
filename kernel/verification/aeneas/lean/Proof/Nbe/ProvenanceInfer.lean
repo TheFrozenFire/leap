@@ -20,9 +20,8 @@ which `omega` checks. -/
 /-- The value type of a rigid variable, at either grade, is its type. -/
 theorem vtype_rigidVar {W : World} {Δ g k D τ s} (h : DerivesS W Δ (.vtype g (.rigidVar k D) τ) s) :
     τ = D := by
-  cases h with
-  | vNeutral hh hs => cases hh; cases hs; rfl
-  | vPiIO hpi => exact hpi.elim
+  cases VTypeD.headNil_inv (fun _ hh => hh.rigid_inv) h.derives
+  rfl
 
 /-- The full inference of a bound variable whose cell is a rigid variable is
 the variable's type. -/
