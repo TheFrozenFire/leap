@@ -7,8 +7,8 @@ The pinned corpora contain 1107 exported callables. Counts below measure callabl
 | frontend | 745 |
 | typedFrontend | 227 |
 | typechecker | 58 |
-| generator | 11 |
-| verify | 7 |
+| generator | 27 |
+| verify | 27 |
 
 ## Ranked first blockers per stage
 
@@ -48,14 +48,12 @@ The five most frequent first diagnostics are ranked per stage. Each callable con
 
 | Rank | Callables | First diagnostic |
 | --- | --- | --- |
-| 1 | 306 | verification supports numbers, Booleans, strings, records, pairs of primitives, arrays of these and arrays of arrays |
-| 2 | 188 | verification requires named function declarations, classes, imports, interfaces and type aliases |
-| 3 | 64 | generic classes are unsupported |
-| 4 | 42 | records have fixed fields |
-| 5 | 37 | unsupported expression CallExpression |
+| 1 | 313 | verification supports numbers, Booleans, strings, records, pairs of primitives, arrays of these and arrays of arrays |
+| 2 | 72 | verification requires named function declarations, const arrows, classes, imports, interfaces and type aliases |
+| 3 | 65 | generic classes are unsupported |
+| 4 | 46 | unsupported expression CallExpression |
+| 5 | 44 | verification requires identifier parameters with explicit types |
 
 ### verify
 
-| Rank | Callables | First diagnostic |
-| --- | --- | --- |
-| 1 | 4 | expected '[', '{', '\|', '⦃' or term |
+No first diagnostics.

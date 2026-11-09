@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "leap": "4df86072292a054f26d2efa258ed187142620c33",
+  "leap": "8b2e468274fece9db96e79df7dafc5e24b536586",
   "node": "v26.12.1",
   "typescript": "5.9.3",
   "lean": "leanprover/lean4:v4.35.0",
@@ -40,13 +40,13 @@
     }
   ],
   "tool_sha256": {
-    "typescript/parse/contracts.ts": "0f11eea07f68524dc32b8f80e9c4a4bf12b4828e85ab46ae940fafffa8b0e7df",
+    "typescript/parse/contracts.ts": "ae1dee9931ed191dfe93ba62aef63640116a386fa2e666b426ed9ff040bde317",
     "typescript/parse/package-lock.json": "d88403679e9e7b623db2045451ce9456984cd53a3d755cd262873890c97755c9",
     "typescript/parse/project.ts": "3a3196f625510dbc980c7fe7650cdbd3478c5eca2b786b2644c1eb4accb855d8",
     "typescript/parse/spec.d.ts": "530b3d4053d7e0b792954b7733ac4f02784be08c2fea8073b47c6f27a1ec94ea",
     "typescript/parse/ts2ast.ts": "f5dd9c15c99c96aacd140234afbe2d35cb96138d359924ef9da46e3337f21ea8",
     "typescript/parse/typed.ts": "9395b9b39aa25880b0a9fb4954f833759a51aa0a5dc3649634a24e40d02b779c",
-    "typescript/parse/verify.ts": "e9f142e1fb435edf4c9d4a4a373e1743a21c6f3d1d70d0fd467af853ea6d8934",
+    "typescript/parse/verify.ts": "e88ba1e58c7f9d2c6617888e2f6577fc04646171b03e763ffec76fa56f0144c7",
     "typescript/semantics/JS/Types/Library.lean": "80dd997d8a3ad61e3b2ba1f8915724ea2e749689decc83afbfb35f52cfedf49d",
     "typescript/semantics/JSTypeCheck.lean": "8d723bc4ffe8a1165d34c18c56f756a52ce7e84e9df325ed11fb3d4b03af36c1",
     "typescript/survey/inventory.ts": "f62012bea517c70c85bd5ea8820106bd7ec81007daddaf127b94384c7d5077cb",

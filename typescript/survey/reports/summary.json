@@ -23,13 +23,13 @@
           "blocked": 39
         },
         "generator": {
-          "rejected": 86,
+          "rejected": 73,
           "blocked": 17,
-          "accepted": 2
+          "accepted": 15
         },
         "verify": {
-          "blocked": 103,
-          "accepted": 2
+          "blocked": 90,
+          "accepted": 15
         }
       },
       "callables_by_stage": {
@@ -48,13 +48,13 @@
           "blocked": 181
         },
         "generator": {
-          "rejected": 158,
+          "rejected": 145,
           "blocked": 88,
-          "accepted": 2
+          "accepted": 15
         },
         "verify": {
-          "blocked": 246,
-          "accepted": 2
+          "blocked": 233,
+          "accepted": 15
         }
       },
       "probes_by_stage": {
@@ -73,13 +73,13 @@
           "blocked": 177
         },
         "generator": {
-          "rejected": 158,
+          "rejected": 145,
           "blocked": 88,
-          "accepted": 2
+          "accepted": 15
         },
         "verify": {
-          "blocked": 246,
-          "accepted": 2
+          "blocked": 233,
+          "accepted": 15
         }
       }
     },
@@ -107,14 +107,13 @@
           "rejected": 111
         },
         "generator": {
-          "rejected": 635,
+          "rejected": 632,
           "blocked": 212,
-          "accepted": 9
+          "accepted": 12
         },
         "verify": {
-          "blocked": 847,
-          "accepted": 5,
-          "rejected": 4
+          "blocked": 844,
+          "accepted": 12
         }
       },
       "callables_by_stage": {
@@ -134,13 +133,12 @@
         },
         "generator": {
           "blocked": 246,
-          "rejected": 546,
-          "accepted": 9
+          "rejected": 543,
+          "accepted": 12
         },
         "verify": {
-          "blocked": 792,
-          "accepted": 5,
-          "rejected": 4
+          "blocked": 789,
+          "accepted": 12
         }
       },
       "probes_by_stage": {
@@ -160,13 +158,12 @@
         },
         "generator": {
           "blocked": 252,
-          "rejected": 540,
-          "accepted": 9
+          "rejected": 537,
+          "accepted": 12
         },
         "verify": {
-          "blocked": 792,
-          "accepted": 5,
-          "rejected": 4
+          "blocked": 789,
+          "accepted": 12
         }
       }
     },
@@ -238,12 +235,12 @@
       "category": "type-features",
       "label": "Type features and typing restrictions",
       "first_function_blockers": {
-        "thealgorithms": 14,
+        "thealgorithms": 15,
         "es-toolkit": 307,
         "scure-base": 36
       },
       "first_module_blockers": {
-        "thealgorithms": 18,
+        "thealgorithms": 19,
         "es-toolkit": 354,
         "scure-base": 0
       },
@@ -251,22 +248,22 @@
         "frontend": 0,
         "typedFrontend": 328,
         "typechecker": 13,
-        "generator": 356,
+        "generator": 370,
         "verify": 0
       },
       "observed_exposure": {
-        "thealgorithms": 61,
-        "es-toolkit": 582,
+        "thealgorithms": 66,
+        "es-toolkit": 583,
         "scure-base": 58
       },
       "examples": [
         {
           "corpus": "thealgorithms",
-          "file": "dynamic_programming/knapsack.ts",
-          "name": "knapsack",
-          "line": 12,
-          "stage": "typedFrontend",
-          "reason": "'any' is unsupported in typed code"
+          "file": "backtracking/generateparentheses.ts",
+          "name": "generateParentheses",
+          "line": 8,
+          "stage": "generator",
+          "reason": "verification supports numbers, Booleans, strings, records, pairs of primitives, arrays of these and arrays of arrays, not (chars: string, openParentheses: number, closedParentheses: number) => void"
         },
         {
           "corpus": "es-toolkit",
@@ -286,9 +283,9 @@
         },
         {
           "corpus": "thealgorithms",
-          "file": "dynamic_programming/lcs.ts",
-          "name": "longestCommonSubsequence",
-          "line": 8,
+          "file": "dynamic_programming/knapsack.ts",
+          "name": "knapsack",
+          "line": 12,
           "stage": "typedFrontend",
           "reason": "'any' is unsupported in typed code"
         },
@@ -463,11 +460,11 @@
         "frontend": 72,
         "typedFrontend": 72,
         "typechecker": 0,
-        "generator": 64,
+        "generator": 65,
         "verify": 0
       },
       "observed_exposure": {
-        "thealgorithms": 158,
+        "thealgorithms": 159,
         "es-toolkit": 10,
         "scure-base": 0
       },
@@ -507,7 +504,7 @@
         "frontend": 0,
         "typedFrontend": 44,
         "typechecker": 1,
-        "generator": 0,
+        "generator": 1,
         "verify": 0
       },
       "observed_exposure": {
@@ -547,66 +544,6 @@
           "line": 33,
           "stage": "typedFrontend",
           "reason": "type 'Set<unknown>' from the standard library is unsupported in typed code"
-        }
-      ]
-    },
-    {
-      "category": "declaration-shape",
-      "label": "Declaration forms and explicit signatures",
-      "first_function_blockers": {
-        "thealgorithms": 9,
-        "es-toolkit": 24,
-        "scure-base": 0
-      },
-      "first_module_blockers": {
-        "thealgorithms": 8,
-        "es-toolkit": 36,
-        "scure-base": 0
-      },
-      "stage_failures": {
-        "frontend": 0,
-        "typedFrontend": 0,
-        "typechecker": 0,
-        "generator": 295,
-        "verify": 0
-      },
-      "observed_exposure": {
-        "thealgorithms": 84,
-        "es-toolkit": 211,
-        "scure-base": 0
-      },
-      "examples": [
-        {
-          "corpus": "thealgorithms",
-          "file": "backtracking/generateparentheses.ts",
-          "name": "generateParentheses",
-          "line": 8,
-          "stage": "generator",
-          "reason": "verification requires named function declarations, classes, imports, interfaces and type aliases"
-        },
-        {
-          "corpus": "es-toolkit",
-          "file": "src/array/head.ts",
-          "name": "head",
-          "line": 50,
-          "stage": "generator",
-          "reason": "verification requires named function declarations, classes, imports, interfaces and type aliases"
-        },
-        {
-          "corpus": "thealgorithms",
-          "file": "bit_manipulation/is_power_of_2.ts",
-          "name": "isPowerOfTwo",
-          "line": 25,
-          "stage": "generator",
-          "reason": "verification requires named function declarations, classes, imports, interfaces and type aliases"
-        },
-        {
-          "corpus": "es-toolkit",
-          "file": "src/array/initial.ts",
-          "name": "initial",
-          "line": 70,
-          "stage": "generator",
-          "reason": "verification requires named function declarations, classes, imports, interfaces and type aliases"
         }
       ]
     },
@@ -731,6 +668,154 @@
       ]
     },
     {
+      "category": "declaration-shape",
+      "label": "Declaration forms and explicit signatures",
+      "first_function_blockers": {
+        "thealgorithms": 1,
+        "es-toolkit": 17,
+        "scure-base": 0
+      },
+      "first_module_blockers": {
+        "thealgorithms": 0,
+        "es-toolkit": 19,
+        "scure-base": 0
+      },
+      "stage_failures": {
+        "frontend": 0,
+        "typedFrontend": 0,
+        "typechecker": 0,
+        "generator": 224,
+        "verify": 0
+      },
+      "observed_exposure": {
+        "thealgorithms": 40,
+        "es-toolkit": 184,
+        "scure-base": 0
+      },
+      "examples": [
+        {
+          "corpus": "thealgorithms",
+          "file": "maths/fibonacci.ts",
+          "name": "nthFibonacciRecursively",
+          "line": 53,
+          "stage": "generator",
+          "reason": "a recursive function without array parameters needs a @decreases tag"
+        },
+        {
+          "corpus": "es-toolkit",
+          "file": "src/array/head.ts",
+          "name": "head",
+          "line": 50,
+          "stage": "generator",
+          "reason": "verification requires named function declarations, const arrows, classes, imports, interfaces and type aliases"
+        },
+        {
+          "corpus": "es-toolkit",
+          "file": "src/array/initial.ts",
+          "name": "initial",
+          "line": 70,
+          "stage": "generator",
+          "reason": "verification requires named function declarations, const arrows, classes, imports, interfaces and type aliases"
+        }
+      ]
+    },
+    {
+      "category": "higher-order",
+      "label": "Callbacks and closures",
+      "first_function_blockers": {
+        "thealgorithms": 0,
+        "es-toolkit": 6,
+        "scure-base": 0
+      },
+      "first_module_blockers": {
+        "thealgorithms": 0,
+        "es-toolkit": 16,
+        "scure-base": 0
+      },
+      "stage_failures": {
+        "frontend": 0,
+        "typedFrontend": 0,
+        "typechecker": 0,
+        "generator": 22,
+        "verify": 0
+      },
+      "observed_exposure": {
+        "thealgorithms": 153,
+        "es-toolkit": 405,
+        "scure-base": 58
+      },
+      "examples": [
+        {
+          "corpus": "es-toolkit",
+          "file": "src/compat/_internal/stubFour.ts",
+          "name": "stubFour",
+          "line": 1,
+          "stage": "generator",
+          "reason": "module constants initialize named arrow functions"
+        },
+        {
+          "corpus": "es-toolkit",
+          "file": "src/compat/_internal/stubNull.ts",
+          "name": "stubNull",
+          "line": 1,
+          "stage": "generator",
+          "reason": "module constants initialize named arrow functions"
+        }
+      ]
+    },
+    {
+      "category": "numeric-model",
+      "label": "Numeric operators and binary64 obligations",
+      "first_function_blockers": {
+        "thealgorithms": 5,
+        "es-toolkit": 1,
+        "scure-base": 0
+      },
+      "first_module_blockers": {
+        "thealgorithms": 5,
+        "es-toolkit": 1,
+        "scure-base": 0
+      },
+      "stage_failures": {
+        "frontend": 0,
+        "typedFrontend": 0,
+        "typechecker": 2,
+        "generator": 9,
+        "verify": 0
+      },
+      "observed_exposure": {
+        "thealgorithms": 128,
+        "es-toolkit": 41,
+        "scure-base": 56
+      },
+      "examples": [
+        {
+          "corpus": "thealgorithms",
+          "file": "bit_manipulation/is_power_of_2.ts",
+          "name": "isPowerOfTwo",
+          "line": 25,
+          "stage": "generator",
+          "reason": "unsupported operator &"
+        },
+        {
+          "corpus": "es-toolkit",
+          "file": "src/compat/_internal/compareValues.ts",
+          "name": "compareValues",
+          "line": 21,
+          "stage": "typechecker",
+          "reason": "operator cannot be applied to types 'V' and 'V'"
+        },
+        {
+          "corpus": "thealgorithms",
+          "file": "bit_manipulation/is_power_of_4.ts",
+          "name": "isPowerOfFour",
+          "line": 15,
+          "stage": "generator",
+          "reason": "unsupported operator &"
+        }
+      ]
+    },
+    {
       "category": "generics",
       "label": "Generics and constraints",
       "first_function_blockers": {
@@ -771,50 +856,6 @@
           "line": 20,
           "stage": "typedFrontend",
           "reason": "constrained type parameters are unsupported in typed code"
-        }
-      ]
-    },
-    {
-      "category": "proof-obligations",
-      "label": "Generated Lean proof obligations",
-      "first_function_blockers": {
-        "thealgorithms": 0,
-        "es-toolkit": 4,
-        "scure-base": 0
-      },
-      "first_module_blockers": {
-        "thealgorithms": 0,
-        "es-toolkit": 4,
-        "scure-base": 0
-      },
-      "stage_failures": {
-        "frontend": 0,
-        "typedFrontend": 0,
-        "typechecker": 0,
-        "generator": 0,
-        "verify": 4
-      },
-      "observed_exposure": {
-        "thealgorithms": 0,
-        "es-toolkit": 4,
-        "scure-base": 0
-      },
-      "examples": [
-        {
-          "corpus": "es-toolkit",
-          "file": "src/compat/_internal/stubA.ts",
-          "name": "stubA",
-          "line": 1,
-          "stage": "verify",
-          "reason": "expected '[', '{', '|', '\u2983' or term"
-        },
-        {
-          "corpus": "es-toolkit",
-          "file": "src/compat/_internal/stubB.ts",
-          "name": "stubB",
-          "line": 1,
-          "stage": "verify",
-          "reason": "expected '[', '{', '|', '\u2983' or term"
         }
       ]
     },
@@ -863,46 +904,38 @@
       ]
     },
     {
-      "category": "numeric-model",
-      "label": "Numeric operators and binary64 obligations",
+      "category": "loop-invariants",
+      "label": "Loop scope, measures and invariants",
       "first_function_blockers": {
         "thealgorithms": 1,
-        "es-toolkit": 1,
+        "es-toolkit": 0,
         "scure-base": 0
       },
       "first_module_blockers": {
         "thealgorithms": 1,
-        "es-toolkit": 1,
+        "es-toolkit": 0,
         "scure-base": 0
       },
       "stage_failures": {
         "frontend": 0,
         "typedFrontend": 0,
-        "typechecker": 2,
-        "generator": 0,
+        "typechecker": 0,
+        "generator": 9,
         "verify": 0
       },
       "observed_exposure": {
-        "thealgorithms": 128,
-        "es-toolkit": 41,
-        "scure-base": 56
+        "thealgorithms": 179,
+        "es-toolkit": 238,
+        "scure-base": 58
       },
       "examples": [
         {
           "corpus": "thealgorithms",
-          "file": "maths/perfect_cube.ts",
-          "name": "perfectCube",
-          "line": 7,
-          "stage": "typechecker",
-          "reason": "'**' is unsupported: the semantics does not model exponentiation exactly"
-        },
-        {
-          "corpus": "es-toolkit",
-          "file": "src/compat/_internal/compareValues.ts",
-          "name": "compareValues",
-          "line": 21,
-          "stage": "typechecker",
-          "reason": "operator cannot be applied to types 'V' and 'V'"
+          "file": "bit_manipulation/log_two.ts",
+          "name": "logTwo",
+          "line": 8,
+          "stage": "generator",
+          "reason": "cannot find a measure for this loop; add a @decreases tag"
         }
       ]
     },
@@ -934,60 +967,6 @@
       "examples": []
     },
     {
-      "category": "loop-invariants",
-      "label": "Loop scope, measures and invariants",
-      "first_function_blockers": {
-        "thealgorithms": 0,
-        "es-toolkit": 0,
-        "scure-base": 0
-      },
-      "first_module_blockers": {
-        "thealgorithms": 0,
-        "es-toolkit": 0,
-        "scure-base": 0
-      },
-      "stage_failures": {
-        "frontend": 0,
-        "typedFrontend": 0,
-        "typechecker": 0,
-        "generator": 1,
-        "verify": 0
-      },
-      "observed_exposure": {
-        "thealgorithms": 179,
-        "es-toolkit": 238,
-        "scure-base": 58
-      },
-      "examples": []
-    },
-    {
-      "category": "higher-order",
-      "label": "Callbacks and closures",
-      "first_function_blockers": {
-        "thealgorithms": 0,
-        "es-toolkit": 0,
-        "scure-base": 0
-      },
-      "first_module_blockers": {
-        "thealgorithms": 0,
-        "es-toolkit": 0,
-        "scure-base": 0
-      },
-      "stage_failures": {
-        "frontend": 0,
-        "typedFrontend": 0,
-        "typechecker": 0,
-        "generator": 0,
-        "verify": 0
-      },
-      "observed_exposure": {
-        "thealgorithms": 153,
-        "es-toolkit": 391,
-        "scure-base": 58
-      },
-      "examples": []
-    },
-    {
       "category": "module-linking",
       "label": "Imports and re-exports",
       "first_function_blockers": {
@@ -1010,6 +989,33 @@
       "observed_exposure": {
         "thealgorithms": 82,
         "es-toolkit": 526,
+        "scure-base": 0
+      },
+      "examples": []
+    },
+    {
+      "category": "proof-obligations",
+      "label": "Generated Lean proof obligations",
+      "first_function_blockers": {
+        "thealgorithms": 0,
+        "es-toolkit": 0,
+        "scure-base": 0
+      },
+      "first_module_blockers": {
+        "thealgorithms": 0,
+        "es-toolkit": 0,
+        "scure-base": 0
+      },
+      "stage_failures": {
+        "frontend": 0,
+        "typedFrontend": 0,
+        "typechecker": 0,
+        "generator": 0,
+        "verify": 0
+      },
+      "observed_exposure": {
+        "thealgorithms": 0,
+        "es-toolkit": 0,
         "scure-base": 0
       },
       "examples": []
