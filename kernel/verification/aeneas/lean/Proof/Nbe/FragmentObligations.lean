@@ -19,7 +19,31 @@ instantiated types (`InferDenotesT`, `InstDenotesT`) are the hypothesis
 families: stated at instances of the same order, so that a step of the same
 well-founded induction supplies them from the obligations strictly below
 (`FragAll`, `fragment_of_steps`). Every recorded derivation is supported:
-its constants are clean in the declaration history (`TracedClean`). -/
+its constants are clean in the declaration history (`TracedClean`).
+
+**Uniqueness of value types** (`TypeJoinT`) is a hypothesis family too: two
+recorded value-type derivations of one code at one valuation, with recorded
+certificates, mean equally. Its step is an induction on the two derivations:
+- tag variants invert (`vtypeVariant`); sorts, literals, Π codes and λ-type
+  codes are typed syntax-directedly;
+- a neutral's head types are exact for rigid and local heads and two
+  evaluations of the declared type for constants; along the spine, weak-head
+  reduction keeps meanings and a Π code's instantiation at the one argument
+  is its codomain's evaluation. Spine types are evaluation results, never λ
+  types, so the application case calls no kind of this order: it is
+  structural in the two spine derivations and uses evaluation and weak-head
+  soundness at one valuation, from the semantic package. Full spines' argument
+  checks are not consumed;
+- a closure's types `lamType D₁ σ b` and `lamType D₂ σ b` have domains
+  evaluated from one occurrence under one environment (the interpretation of
+  a same-occurrence link of reflexive cells) and fibres that are two
+  infer-only inferences of `b` under `σ` extended by the certificates' fresh
+  rigid variables bound to one value (type coherence across the binder link).
+These calls record the typing derivations' dependencies and the
+certificates' nodes, without the typing nodes themselves. The certificates
+do not reach those nodes (`TypeJoinT`'s independence premise; fresh recording
+gives it), so every call is strictly below (`typeJoin_decreases`): the step
+uses no kind at equal support. -/
 
 universe v
 
@@ -31,6 +55,7 @@ def rankConv : Nat := 0
 def rankInfer : Nat := 0
 def rankInst : Nat := 0
 def rankCert : Nat := 0
+def rankJoin : Nat := 0
 
 /-- **Every recorded derivation is supported**: its constants are clean. -/
 def TracedClean (history : Spec.DeclHistory) (W : World) (R : Reading V) (tr : Trace) : Prop :=
@@ -57,6 +82,40 @@ def ConvInterpT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (θ : Valuat
   ∀ x y κx κy n Sx Sy X Y, cert x → cert y → ConvEitherT W tr Δ x y n →
     ViewCertT.OK W tr Δ κx x Sx → ViewCertT.OK W tr Δ κy y Sy → o = ⟨rankConv, insert n (Sx ∪ Sy)⟩ →
     Interp W R Δ κx θ x X → Interp W R Δ κy θ y Y → X = Y
+
+/-- **Uniqueness of value types at instance `o`** (hypothesis family): two
+recorded value-type derivations of one code, with recorded certificates that
+do not reach the typing nodes, give types meaning equally at one valuation. -/
+def TypeJoinT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (θ : Valuation V)
+    (cert : CVal → Prop) (o : SupInst) : Prop :=
+  ∀ c g₁ g₂ t₁ t₂ n₁ n₂ κ₁ κ₂ S₁ S₂ X Y, cert t₁ → cert t₂ → DerivesT W tr Δ (.vtype g₁ c t₁) n₁ →
+    DerivesT W tr Δ (.vtype g₂ c t₂) n₂ → ViewCertT.OK W tr Δ κ₁ t₁ S₁ → ViewCertT.OK W tr Δ κ₂ t₂ S₂ →
+    n₁ ∉ tr.supp (S₁ ∪ S₂) → n₂ ∉ tr.supp (S₁ ∪ S₂) → o = ⟨rankJoin, insert n₁ (insert n₂ (S₁ ∪ S₂))⟩ →
+    Interp W R Δ κ₁ θ t₁ X → Interp W R Δ κ₂ θ t₂ Y → X = Y
+
+/-- **`TypeJoinT`'s step decreases**: a call recording the certificates' nodes
+and the typing derivations' dependencies, not the typing nodes, is strictly
+below, whatever its kind. -/
+theorem typeJoin_decreases {T : Trace} {n₁ n₂ r : Nat} {S C : Finset Nat}
+    (hC : ∀ i ∈ C, (∃ j ∈ S, T.Reach j i) ∨ (∃ j ∈ T.deps n₁, T.Reach j i) ∨ ∃ j ∈ T.deps n₂, T.Reach j i)
+    (h₁ : n₁ ∉ T.supp S) (h₂ : n₂ ∉ T.supp S) :
+    (supportOrder T).rel ⟨r, C⟩ ⟨rankJoin, insert n₁ (insert n₂ S)⟩ := by
+  have hm : max n₁ n₂ = n₁ ∨ max n₁ n₂ = n₂ := by omega
+  refine Prod.Lex.left _ _ (Trace.supp_lt (r := max n₁ n₂) (fun i hi => ?_) ?_ ?_)
+  · rcases hC i hi with ⟨j, hj, h⟩ | ⟨j, hj, h⟩ | ⟨j, hj, h⟩
+    · exact ⟨j, by simp [hj], h⟩
+    · exact ⟨n₁, by simp, .dep hj h⟩
+    · exact ⟨n₂, by simp, .dep hj h⟩
+  · exact Trace.mem_supp.mpr ⟨max n₁ n₂, by rcases hm with h | h <;> simp [h], .refl⟩
+  · intro h
+    obtain ⟨i, hi, hit⟩ := Trace.mem_supp.mp h
+    rcases hC i hi with ⟨j, hj, hji⟩ | ⟨j, hj, hji⟩ | ⟨j, hj, hji⟩
+    · have hr : max n₁ n₂ ∈ T.supp S := Trace.mem_supp.mpr ⟨j, hj, hji.trans hit⟩
+      rcases hm with hm | hm <;> rw [hm] at hr
+      · exact h₁ hr
+      · exact h₂ hr
+    · have := (hji.trans hit).le; have := T.deps_lt _ _ hj; omega
+    · have := (hji.trans hit).le; have := T.deps_lt _ _ hj; omega
 
 /-- **A recorded full inference's type means something** at instance `o`
 (hypothesis family), under captures that denote. -/
@@ -98,6 +157,8 @@ structure FragAll (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (arg : Nat
   body : BodyCoherenceT W R Δ tr arg θs θ o
   conv : ConvInterpT W R Δ tr θ cert o
   convSource : ConvInterpT W R Δ tr θs cert o
+  typeJoin : TypeJoinT W R Δ tr θ cert o
+  typeJoinSource : TypeJoinT W R Δ tr θs cert o
   infer : InferDenotesT W R Δ tr θs o
   inst : InstDenotesT W R Δ tr θs o
 
