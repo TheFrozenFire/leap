@@ -962,6 +962,7 @@ import Proof.Nbe.PushSelectedValuesBE
 import Proof.Nbe.PushValuesBE
 import Proof.Nbe.PushValuesScanBE
 import Proof.Nbe.QuotFootprint
+import Proof.Nbe.QuotSignatures
 import Proof.Nbe.QuoteBinder
 import Proof.Nbe.QuoteBinders
 import Proof.Nbe.QuoteBodies
