@@ -804,10 +804,10 @@ impl<C: Core> Elab<C> {
             dec(inp);
             match meta.run_command(f, l) {
                 Ok(Some(recs)) => {
+                    // Taken up with the command's other records when it ends.
                     for r in recs {
                         let v: serde_json::Value = serde_json::from_str(&r).map_err(|e| crate::meta::Ex::Error(format!("meta layer: a record {r}: {e}")))?;
-                        self.m.add_entry(&v);
-                        self.effects.entries.push(v);
+                        self.new_entries.push(v);
                     }
                     return Ok(());
                 }
