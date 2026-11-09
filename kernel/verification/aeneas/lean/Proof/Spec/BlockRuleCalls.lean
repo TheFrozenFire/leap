@@ -5,7 +5,7 @@ open ConLeche ConLeche.SetTheory
 namespace Kernel.Proof.ModelConstruction
 open Semantics ConLeche.Term ConLeche.Verify
 open Kernel.Proof.Inductive (Local Checking Opens FullTelescope FamilyApp IndependentPositive ReachesFamily
-  renameLocals)
+  renameLocals GeneratedPackage Constructor ConstructorView Former arguments recursiveLocals)
 
 /-! ## Openings of recursive fields -/
 
@@ -66,5 +66,67 @@ theorem FullTelescope.opening {Γ : List Local} {e : ConLeche.Expr} {xs : List L
     (h : FullTelescope J Γ e xs rest) : Opening J Γ e xs rest := by
   obtain ⟨tail, hop, hw, -⟩ := h
   exact Opens.opening hop hw
+
+/-! ## Field shapes of a package reading -/
+
+universe v
+
+/-- The index readings of a member have its former's index count. -/
+theorem BlockReadsPackage.indices_length {b : GeneratedPackage} {acval : Name → (Name → Nat) → Term} {env : Env}
+    {r : BlockReading} (reading : BlockReadsPackage b acval env r) {t : Nat} (ht : t < (Pkg.names b).length)
+    {i : Former} (hi : b.block.formers[t]? = some i) (ψ : Name → Nat) :
+    (r.indices t ψ).length = b.block.indexCount i.signature.name := by
+  have hnamesNodup : (b.block.formers.map (·.signature.name)).Nodup :=
+    (List.nodup_append.mp b.generation.checked.shape.2.1).1
+  obtain ⟨i', tail, idx, u, hi', -, -, hlen, -, hread⟩ := reading.indexReadings t ht
+  rw [hi] at hi'
+  cases hi'
+  rw [hread ψ, readTele_length, hlen, indexCount_of_getElem? hnamesNodup hi]
+
+/-- **A hole reading has its field's positive shape**: with the classification `kinds`, a recursive field's hole reading has the positive hole shape and any other field's reads no hole, neither reading an earlier recursive field. -/
+theorem BlockReadsPackage.fieldShape {b : GeneratedPackage} {acval : Name → (Name → Nat) → Term} {env : Env}
+    {r : BlockReading} (reading : BlockReadsPackage b acval env r) (hcl : ∀ n ψ, Term.Closed (acval n ψ))
+    {c j : Nat} {ctor : Constructor} {view : ConstructorView} (h : (Pkg.ctorsOf b c)[j]? = some (ctor, view))
+    {kinds : List Bool} {ψ : Name → Nat} {i : Nat} {field : Local} {T : Term}
+    (hread : HoleRead (Pkg.withFormers b) (Pkg.names b) b.block.indexCount b.block.levels
+      (arguments (Pkg.params b)) (recursiveLocals (view.fields.take i) kinds) acval env ψ (Pkg.holeLevel b)
+      (Pkg.holeLayout b view) ((Pkg.params b).length + (Pkg.names b).length + i)
+      (Pkg.params b ++ view.fields.take i) field.type (kinds.getD i false) T) :
+    FieldShape r.names.length (r.memberHoles ψ) kinds i T := by
+  obtain ⟨-, -, hmem⟩ := Pkg.ctorsOf_facts h
+  obtain ⟨-, -, ⟨tail, hop, tail', hop', -, -⟩, -, -, -⟩ := forall₂_zip_mem b.generation.checked.constructors hmem
+  have nd : ((Pkg.params b ++ view.fields).map Local.id).Nodup :=
+    (Opens.support hop' (by simpa using (Opens.support hop (by simp)).1)).1
+  obtain ⟨hlook, havoid⟩ := holeLayout_facts (k := (Pkg.names b).length) (i := i) (kinds := kinds) nd
+  rw [reading.memberNames]
+  have hshape := hread.shape hcl (S := fun lv =>
+      ((Pkg.params b).length ≤ lv ∧ lv < (Pkg.params b).length + (Pkg.names b).length) ∨
+      (∃ i', i' < i ∧ lv = (Pkg.params b).length + (Pkg.names b).length + i' ∧ kinds.getD i' false = true))
+    hlook havoid (fun lv hlv => by rcases hlv with ⟨-, h⟩ | ⟨i', hi', rfl, -⟩ <;> omega)
+    (P := unreadAt (Pkg.names b).length kinds i) (fun p hp => by
+      rcases hp with ⟨h1, h2⟩ | ⟨h1, h2⟩
+      · exact ⟨by omega, Or.inl ⟨by omega, by omega⟩⟩
+      · exact ⟨by omega, Or.inr ⟨i - 1 - p, by omega, by omega, h2⟩⟩)
+    (Q := shiftQs i (r.memberHoles ψ)) (fun n hn => by
+      have ht : (Pkg.names b).idxOf n < (Pkg.names b).length := List.idxOf_lt_length_of_mem hn
+      refine ⟨by simp only [Pkg.holeLevel]; omega, ?_⟩
+      rw [show (Pkg.params b).length + (Pkg.names b).length + i - 1 - Pkg.holeLevel b n
+          = i + ((Pkg.names b).length - 1 - (Pkg.names b).idxOf n) by simp only [Pkg.holeLevel]; omega,
+        shiftQs_add]
+      refine ⟨(Pkg.names b).idxOf n, by rw [reading.memberNames]; exact ht, by rw [reading.memberNames], ?_⟩
+      have ht' : (Pkg.names b).idxOf n < b.block.formers.length := by
+        simpa [Pkg.names, Kernel.Proof.Inductive.Block.names] using ht
+      have h1 : (Pkg.names b)[(Pkg.names b).idxOf n]? = some n :=
+        by rw [List.getElem?_eq_getElem ht, List.getElem_idxOf]
+      generalize (Pkg.names b).idxOf n = t at ht ht' h1 ⊢
+      obtain ⟨f, hf⟩ : ∃ f, b.block.formers[t]? = some f := ⟨_, List.getElem?_eq_getElem ht'⟩
+      have hfn : f.signature.name = n := by
+        rw [show Pkg.names b = b.block.formers.map (·.signature.name) from rfl, List.getElem?_map, hf] at h1
+        exact Option.some.inj h1
+      rw [reading.indices_length ht hf ψ, hfn])
+  unfold FieldShape
+  cases hk : kinds.getD i false
+  · exact hshape.2 hk
+  · exact hshape.1 hk
 
 end Kernel.Proof.ModelConstruction
