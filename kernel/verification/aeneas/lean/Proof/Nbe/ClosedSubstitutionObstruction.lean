@@ -576,7 +576,7 @@ theorem closed_source_substitution (constructor family : ConLeche.Name)
   exact ⟨rfl, rfl⟩
 
 
-private theorem eval_unit_inv {W Δ σ value} (F : Fixture W Δ)
+private theorem eval_unit_inv {W context Δ σ value} (F : Fixture W context)
     (h : EvalD W Δ σ 2#u32 value) :
     ∃ cls, value = .neutral (.const 0#u32 [] cls) [] ∧ W.ClassFits 0#u32 cls := by
   cases h with
@@ -589,7 +589,7 @@ private theorem eval_unit_inv {W Δ σ value} (F : Fixture W Δ)
     exact ⟨_, eq, fits⟩
   | _ => simp_all [F.node, nodes]
 
-private theorem whnf_unit {W Δ cls es result} (F : Fixture W Δ)
+private theorem whnf_unit {W context Δ cls es result} (F : Fixture W context)
     (fits : W.ClassFits 0#u32 cls)
     (h : WhnfD W Δ (.neutral (.const 0#u32 [] cls) es) result) :
     result = .neutral (.const 0#u32 [] cls) es := by
@@ -601,7 +601,7 @@ private theorem whnf_unit {W Δ cls es result} (F : Fixture W Δ)
     | whnfStep step _ => exact (no_step_inductive step).elim
   · exact whnf_opaque h
 
-private theorem infer_rigid_bound_inv {W Δ σ k domain type} (F : Fixture W Δ)
+private theorem infer_rigid_bound_inv {W context Δ σ k domain type} (F : Fixture W context)
     (h : InferD W Δ .full (CEnv.push σ (.rigidVar k domain)) 9#u32 type) : type = domain := by
   cases h with
   | inferBound node cell typed =>
@@ -615,7 +615,7 @@ private theorem infer_rigid_bound_inv {W Δ σ k domain type} (F : Fixture W Δ)
   | _ => simp_all [F.node, nodes]
 
 /-- The fixture's constructor signature is not formed: its second binder uses a Unit inhabitant as a type. A formation invariant excludes this configuration. -/
-theorem constructor_signature_untypable {W Δ σ type} (F : Fixture W Δ) :
+theorem constructor_signature_untypable {W context Δ σ type} (F : Fixture W context) :
     ¬ InferD W Δ .full σ 13#u32 type := by
   intro h
   cases h with

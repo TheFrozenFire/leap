@@ -195,4 +195,10 @@ def CheckerInitialization
     Ready terms environment store params →
     check.Checker.new terms environment store params = ok checker → State checker.en
 
+/-- Every installed constructor signature has a full root check in the current declaration world, at its own universe parameters. -/
+def ConstructorTypesChecked (W : World) : Prop :=
+  ∀ n d parent params fields,
+    W.decl n = some d → d.kind = .Constructor parent params fields →
+      FullCheckTemplate W d.params d.ty
+
 end Kernel.Proof.Inductive.Needs
