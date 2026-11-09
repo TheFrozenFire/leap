@@ -1,5 +1,6 @@
 import Proof.Spec.BlockPackageModel
 import ConLeche.Semantics.Tower.BlockRecTower
+import ConLeche.SetModel.UnionRec
 
 open ConLeche ConLeche.SetTheory
 
@@ -28,11 +29,25 @@ def BlockReading.RecursiveFieldsOf (r : BlockReading) (ψ : Name → Nat) (c j :
 
 variable {V : Type v} [SetTheory V]
 
-/-- The value of a recursive field's induction hypothesis: the λ-tower over its argument domains of its target recursor applied to the prefix `xs`, the field's indices and the field applied to the arguments. The argument domains read below the constructor's earlier fields at the hole frame of the carrier; they mention no hole. -/
+/-- The frame a recursive field's argument domains and indices read at: the constructor's earlier fields below the hole frame of the carrier at the parameter frame `ρp`. They mention no hole. -/
+noncomputable def BlockReading.callFrame (r : BlockReading) (ψ : Name → Nat) (ρp : Nat → V) (fs : List V)
+    (rf : RecursiveField) : Nat → V :=
+  consList (fs.take rf.pos) ((r.data (V := V)).toLfp.frame ψ ρp ((r.data (V := V)).toLfp.carrier ψ ρp))
+
+/-- **A recursive call of a decoding** `(c, j, fs)` at the parameter frame `ρp`: a recursive field of member `c`'s constructor `j`, applied to arguments fitting its argument domains, tagged with its target member and the index tuple of its indices at those arguments. -/
+def BlockReading.RecursiveCall (r : BlockReading) (ψ : Name → Nat) (ρp : Nat → V) (e : Nat × Nat × List V)
+    (v : V) : Prop :=
+  ∃ rf : RecursiveField, rf.target < r.names.length ∧
+    (r.holeFields e.1 e.2.1 ψ)[rf.pos]? = some (rf.holeField r.names.length) ∧
+    ∃ args : List V, SpineFit (r.callFrame ψ ρp e.2.2 rf) rf.args args ∧
+      v = tagged rf.target
+        (tupW (r.indexSort rf.target ψ) (rf.indices.map (interp V (consList args (r.callFrame ψ ρp e.2.2 rf)))))
+        (args.foldl SetTheory.app (e.2.2.getD rf.pos pt))
+
+/-- The value of a recursive field's induction hypothesis: the λ-tower over its argument domains of its target recursor applied to the prefix `xs`, the field's indices and the field applied to the arguments. -/
 noncomputable def BlockReading.ihValue (r : BlockReading) (ψ : Name → Nat) (ρ : Nat → V)
     (recLeaf : Nat → (Name → Nat) → Term) (xs fs : List V) (rf : RecursiveField) : V :=
-  lamTowerA (consList (fs.take rf.pos) ((r.data (V := V)).toLfp.frame ψ (consList (xs.take r.nP) ρ)
-      ((r.data (V := V)).toLfp.carrier ψ (consList (xs.take r.nP) ρ)))) [] rf.args
+  lamTowerA (r.callFrame ψ (consList (xs.take r.nP) ρ) fs rf) [] rf.args
     fun args σ => (xs ++ rf.indices.map (interp V σ) ++ [args.foldl SetTheory.app (fs.getD rf.pos pt)]).foldl
       SetTheory.app (interp V ρ (recLeaf rf.target ψ))
 
