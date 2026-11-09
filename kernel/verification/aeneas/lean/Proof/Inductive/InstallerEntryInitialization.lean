@@ -6,6 +6,7 @@ import Proof.Inductive.TypeFormerState
 import Proof.Terms.NameExtension
 import Proof.Inductive.AddInstallation
 import Proof.Inductive.ReservedNameStorage
+import Proof.Inductive.UniverseState
 
 open Aeneas Aeneas.Std Result Kernel.Proof.Spec
 
@@ -291,5 +292,107 @@ theorem nested_new_initialized
         fun _ _ h => last.decl _ _ (extension.decl _ _ h),
         last.known.trans extension.known, last.natOp.trans extension.natOp,
         fun _ h => last.authorized _ (extension.authorized _ h)⟩
+
+/-- Ordinary generation's first checking phase propagates the readable entry
+state through formal-level construction and actual reused-store checker
+creation, then issues every type-former signature source and the saved
+parameter telescope. Its entry snapshot can be the output of nested
+preparation, including when expansion produces no auxiliary declarations. -/
+theorem generate_type_former_sources
+    {names before after inds ctors recnames declarations recursive reflexive entry parameters}
+    (evaluator : ∀ world, Needs.EvaluatorCore world names) (readback : Needs.Readback names)
+    (gate : Needs.NativeTermsFrame) (state : ConstructorState names entry)
+    (snapshot : entry.en.t = before.t ∧ entry.en.env = before.env ∧ entry.en.s = before.checks)
+    (bounds : CheckerPhaseBounds state.ghost entry.en.s)
+    (known : nbe.Known.new entry.en.env = ok state.world.known)
+    (universes : ∀ first, Slice.index_usize inds 0#usize = ok first →
+      Levels.ParamsRead before.env.name_keys first.d.params.val parameters)
+    (readings : ∀ former ∈ inds.val, ∃ expression,
+      ExprReads before.t before.env noLocals former.d.ty expression)
+    (run : inductive.generate before inds ctors recnames =
+      ok (.Ok (declarations, recursive, reflexive), after)) :
+    ∃ first levels terms initial checked output result, ∃ target : ConstructorState names checked,
+      Slice.index_usize inds 0#usize = ok first ∧
+      term.Terms.param_levels before.t first.d.params.deref = ok (levels, terms) ∧
+      check.Checker.new terms before.env before.checks first.d.params = ok initial ∧
+      inductive.check_type_formers initial inds first.params (alloc.vec.Vec.new U32) =
+        ok (.Ok result, checked, output) ∧
+      CheckingJobExtension state target ∧ CheckerPhaseBounds target.ghost checked.en.s ∧
+      ConstructorParametersRead target output ∧
+      (∃ level, LevelReads checked.en.env.name_keys checked.en.t.u.levels result level) ∧
+      ∀ former ∈ inds.val, Nonempty (CheckedBody target.world parameters former.d.ty) := by
+  unfold inductive.generate at run
+  obtain ⟨iter, iteration, run⟩ := Proof.Fixpoint.bind_eq_ok run
+  cases Result.ok_injective iteration
+  obtain ⟨mapped, mapping, run⟩ := Proof.Fixpoint.bind_eq_ok run
+  cases Result.ok_injective mapping
+  obtain ⟨sourceNames, collection, run⟩ := Proof.Fixpoint.bind_eq_ok run
+  obtain ⟨first, head, run⟩ := Proof.Fixpoint.bind_eq_ok run
+  obtain ⟨ps, copiedParameters, run⟩ := Proof.Fixpoint.bind_eq_ok run
+  have copied := Reader.vec_clone_result (clone := core.clone.CloneU32) (fun _ => rfl) copiedParameters
+  subst ps
+  obtain ⟨⟨levels, terms⟩, construction, run⟩ := Proof.Fixpoint.bind_eq_ok run
+  obtain ⟨⟨takenTerms, _⟩, takeTerms, run⟩ := Proof.Fixpoint.bind_eq_ok run
+  have termsEq := mem_take_original takeTerms
+  dsimp only at termsEq
+  subst takenTerms
+  obtain ⟨⟨takenStore, _⟩, takeStore, run⟩ := Proof.Fixpoint.bind_eq_ok run
+  have storeEq := mem_take_original takeStore
+  dsimp only at storeEq
+  subst takenStore
+  obtain ⟨ps, copiedParameters, run⟩ := Proof.Fixpoint.bind_eq_ok run
+  have copied := Reader.vec_clone_result (clone := core.clone.CloneU32) (fun _ => rfl) copiedParameters
+  subst ps
+  obtain ⟨initial, created, run⟩ := Proof.Fixpoint.bind_eq_ok run
+  obtain ⟨⟨verdict, checked, output⟩, checking, run⟩ := Proof.Fixpoint.bind_eq_ok run
+  obtain ⟨_, _, run⟩ := Proof.Fixpoint.bind_eq_ok run
+  simp only [check.Checker.into_parts, nbe.Engine.into_parts, bind_ok] at run
+  cases verdict with
+  | Err error => simp at run
+  | Ok result =>
+    have levelsRun : term.Terms.param_levels entry.en.t first.d.params.deref = ok (levels, terms) := by
+      simpa only [snapshot.1] using construction
+    have inputUniverses : Levels.ParamsRead entry.en.env.name_keys first.d.params.deref.val parameters := by
+      simpa only [snapshot.2.1, alloc.vec.Vec.val, alloc.vec.Vec.deref, Slice.from_val] using universes first head
+    obtain ⟨leveled, levelGrowth, _, leveledGhost, _, _⟩ :=
+      constructorState_param_levels gate state inputUniverses levelsRun
+    have leveledBounds : CheckerPhaseBounds leveled.ghost entry.en.s := by
+      rw [leveledGhost]
+      exact bounds
+    have leveledKnown : nbe.Known.new entry.en.env = ok leveled.world.known := by
+      rw [levelGrowth.world.known]
+      exact known
+    have created' : check.Checker.new terms entry.en.env entry.en.s first.d.params = ok initial := by
+      simpa only [snapshot.2.1, snapshot.2.2] using created
+    have freshUniverses : List.Forall₂ (CNameReads entry.en.env) first.d.params.deref.val parameters :=
+      inputUniverses.imp (fun _ _ reading => reading)
+    obtain ⟨fresh, sameWorld, _, _, freshFrame, freshBounds⟩ := constructorState_fresh leveled
+      leveledBounds.contexts leveledBounds.catalog leveledBounds.scopes leveledKnown
+      (by simpa only [alloc.vec.Vec.val, alloc.vec.Vec.deref, Slice.from_val] using freshUniverses) created'
+    obtain ⟨initialTerms, initialEnv, _⟩ := checker_new_shape created'
+    have readable : ∀ former ∈ inds.val, ∃ expression,
+        ExprReads initial.en.t initial.en.env noLocals former.d.ty expression := by
+      intro former member
+      obtain ⟨expression, reading⟩ := readings former member
+      have sourceReading : ExprReads entry.en.t entry.en.env noLocals former.d.ty expression := by
+        simpa only [snapshot.1, snapshot.2.1] using reading
+      exact ⟨expression, by
+        rw [initialTerms, initialEnv]
+        exact sourceReading.mono levelGrowth.reading⟩
+    obtain ⟨target, checkingGrowth, targetBounds, outputRead, resultRead, sources⟩ :=
+      check_type_formers_source_certificates evaluator readback gate fresh freshBounds
+        (by intro parameter member
+            simp [alloc.vec.Vec.val, alloc.vec.Vec.new, alloc.vec.Vec.from, Slice.from_val] at member)
+        readable checking
+    have parametersEq : fresh.frame.params = parameters := by rw [freshFrame]; rfl
+    have firstExtension : CheckingJobExtension state fresh := by
+      exact ⟨initialEnv, by simpa only [initialTerms] using levelGrowth.nodes,
+        by simpa only [initialTerms] using levelGrowth.levels,
+        by simpa only [sameWorld, initialTerms] using levelGrowth.world⟩
+    have lastExtension : CheckingJobExtension fresh target :=
+      ⟨checkingGrowth.environment, checkingGrowth.nodes, checkingGrowth.levels, checkingGrowth.world⟩
+    exact ⟨first, levels, terms, initial, checked, output, result, target, head, construction, created,
+      checking, firstExtension.trans lastExtension, targetBounds, outputRead, resultRead,
+      by simpa only [parametersEq] using sources⟩
 
 end Kernel.Proof.Inductive
