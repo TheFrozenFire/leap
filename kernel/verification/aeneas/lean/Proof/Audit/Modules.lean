@@ -843,6 +843,7 @@ import Proof.Nbe.FieldsFootprint
 import Proof.Nbe.FootprintBE
 import Proof.Nbe.FootprintNeedsBE
 import Proof.Nbe.FootprintRun
+import Proof.Nbe.FragmentBody
 import Proof.Nbe.FragmentInterp
 import Proof.Nbe.FragmentObligations
 import Proof.Nbe.FrameGrowth
@@ -1388,6 +1389,8 @@ import Proof.Spec.BlockHoleReading
 import Proof.Spec.BlockModelConstruction
 import Proof.Spec.BlockPackageModel
 import Proof.Spec.BlockPackageReading
+import Proof.Spec.BlockRecursorFamily
+import Proof.Spec.BlockRecursorModel
 import Proof.Spec.CheckedPrefix
 import Proof.Spec.CleanDerivation
 import Proof.Spec.CleanModel
@@ -1402,6 +1405,7 @@ import Proof.Spec.QuotientModel
 import Proof.Spec.QuotientReading
 import Proof.Spec.Read
 import Proof.Spec.Records
+import Proof.Spec.RecursorIota
 import Proof.Spec.SupportAgreement
 import Proof.Spec.SupportProjection
 import Proof.Telescope
