@@ -102,6 +102,7 @@ def evalP (s : State) (env : EnvLoc) : Expr → Option Value
   | .null => some .null
   | .undefined => some .undefined
   | .ident x => lookupVar s env x
+  | .this => thisValueP s env
   | .member obj name => (evalP s env obj).bind fun b => getMemberP s b (.string (ofString name))
   | .index obj key =>
     (evalP s env obj).bind fun b => (evalP s env key).bind fun k => getMemberP s b k
@@ -438,7 +439,11 @@ theorem evalP_converges :
       obtain ⟨⟨mo, f⟩, hb, x, hx, y, hy, hv⟩ := h
       exact converges_math hb (converges_args₂ (evalP_converges _ hx) (evalP_converges _ hy)) hv
     · cases h
-  | .template _ _, v, h | .this, v, h | .array _, v, h | .object _, v, h | .function _, v, h
+  | .this, v, h => by
+    simp only [evalP] at h
+    exact (Converges.of_forall (c := fun k => evalExpr (k + 1) env .this) fun _ => by
+      simp only [evalExpr]; exact run_resolveThis h).of_succ
+  | .template _ _, v, h | .array _, v, h | .object _, v, h | .function _, v, h
   | .class _ _, v, h | .assign _ _ _, v, h | .update _ _ _, v, h
   | .superMember _, v, h | .superIndex _, v, h | .optionalChain _ _, v, h
   | .new _ _, v, h | .superCall _, v, h | .seq _ _, v, h | .yield _, v, h | .yieldStar _, v, h

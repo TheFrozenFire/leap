@@ -88,7 +88,7 @@ theorem sim_declHeadTail {α : Type} [Prim α] {kind : DeclKind} (hk : kind ≠ 
     cases hr.chain with
     | fn he => exact ⟨_, he⟩
     | blk he _ _ => exact ⟨_, he⟩
-  have hnd := nodup_cons_scope hr.nodup
+  have hnd := nodup_cons_scope hr.nodup'
   have hlk : ∀ sl ∈ sc, sl.init = false → rE.vars.lookup (VarNames.name sl.var) = some ⟨none, sl.mutable⟩ := by
     intro sl hsl hun
     cases hr.chain with
@@ -182,12 +182,13 @@ theorem sim_declHeadTail {α : Type} [Prim α] {kind : DeclKind} (hk : kind ≠ 
     (s' := updT (updH s (get s)[0]) ((get s).extract 1 (get s).size)) (hotherT _ _)
     (fun y hy => by simp [updL, hy])
     (by rw [hvalT]; simp [updL, SVal.enc, Value.Valid, hlD])
-    (by rw [hvalT]; trivial)
+    (by rw [hvalT]; trivial) (by rw [hvalT]; intro _ e; cases e)
     (fun _ => by
       rw [hvalT]
       simp only [updL, ↓reduceIte]
       refine ⟨by simpa [SVal.Holds, DenseArray, State.obj?, writeBinding] using hdT, by have := hr.realm.objs_size; omega,
-        fun _ => .inl (by have := hr.keeps.objs_size; omega), .inl (by have := hr.keeps.objs_size; omega), ?_, ?_⟩
+        fun _ => .inl (by have := hr.keeps.objs_size; omega), .inl (by have := hr.keeps.objs_size; omega), ?_, ?_,
+        fun r hrr e => ?_, fun y hy hm => ?_⟩
       · intro y hy hoy _ e
         have hy' : Live (sc :: scs) y := by
           rcases Live.of_initSlot hy with rfl | hy'
@@ -201,7 +202,19 @@ theorem sim_declHeadTail {α : Type} [Prim α] {kind : DeclKind} (hk : kind ≠ 
         lomega
       · intro _ p hp e
         have := lt_of_obj? (hr.temps p hp).1
-        lomega)
+        lomega
+      · have := (hr.recv r hrr).2.2.2.1.lt (isObj_of_inst (hr.recv r hrr).2.1)
+        lomega
+      · by_cases hys : y = sh.var
+        · subst hys; rw [hvalH] at hm
+          rw [SVal.fieldLocs_nil (by exact hscal _)] at hm; cases hm
+        · have hyR : LiveR Δ (sc :: scs) y := by
+            rcases hy with hy | hy
+            · exact .inl ((Live.of_initSlot hy).resolve_left hys)
+            · exact .inr hy
+          rw [hotherH s _ y hys, hr.fieldLocs_eq (fun l hl => by simp only [writeBinding]; exact hkF.obj l hl) hyR] at hm
+          have := hr.fieldLocs_lt hyR hm
+          lomega)
     (fun _ => nestNew_flat (fun y hy hoy m hm => by
       have hy' : Live (sc :: scs) y := by
         rcases Live.of_initSlot hy with rfl | hy'

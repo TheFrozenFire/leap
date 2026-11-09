@@ -2,8 +2,8 @@
 //! `elabDeclareSyntaxCat`): the definitions their generated commands declare, and the parser entries.
 use super::descr::{eval_num, opt_prec, to_parser_descr};
 use super::{Host, Mk, Out, R, arg, ident, is_none, kind_is, str_lit};
-use crate::env::{Const, Hints, Kind as CKind};
-use crate::expr::{E, Expr};
+use crate::env::{Const, Kind as CKind};
+use crate::expr::Expr;
 use crate::name::{Name, Part};
 use crate::parse::engine::{Behavior, MAX_PREC};
 use crate::parse::module::Kind;
@@ -53,28 +53,9 @@ fn private_to_user<H: Host>(h: &mut H, n: Name) -> Name {
 /// A definition as stock adds it: no universe parameters, regular hints one above the largest height of the
 /// regular definitions its value mentions.
 fn def<H: Host>(h: &mut H, name: Name, ty: &str, value: Expr) -> Const {
-    let mut stack = vec![value];
-    let mut seen = rustc_hash::FxHashSet::default();
-    let mut height = 0;
-    while let Some(e) = stack.pop() {
-        if !seen.insert(e) {
-            continue;
-        }
-        match h.st_ref().get(e) {
-            E::Const(c, _) => {
-                if let Some(CKind::Def { hints: Hints::Regular(k), .. }) = h.find(c).map(|c| &c.kind) {
-                    height = height.max(*k);
-                }
-            }
-            E::App(f, a) => stack.extend([f, a]),
-            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => stack.extend([t, b]),
-            E::Let(_, t, v, b, _) => stack.extend([t, v, b]),
-            E::Proj(_, _, x) | E::MData(_, x) => stack.push(x),
-            _ => {}
-        }
-    }
+    let hints = h.regular_hints(value);
     let ty = Mk(h).c(ty);
-    Const { name, lparams: Vec::new(), ty, kind: CKind::Def { value, hints: Hints::Regular(height + 1) }, unsafe_: false }
+    Const { name, lparams: Vec::new(), ty, kind: CKind::Def { value, hints }, unsafe_: false }
 }
 
 /// `isAtomLikeSyntax`.
@@ -227,8 +208,10 @@ pub fn elab_syntax<H: Host>(h: &mut H, c: &SyntaxCmd, out: &mut Out) -> R<Name> 
         None => (mk.app("Lean.ParserDescr.node", &[k, p, val]), "Lean.ParserDescr"),
     };
     let cst = def(h, decl, ty, value);
-    out.consts.push(cst);
+    out.add_const(h, cst);
     out.decorate(h, decl, &c.doc, &c.attrs);
+    // `addSyntaxNodeKind` of the parser's kinds, global whatever the attribute's kind.
+    out.parser.push((Entry::Kind(node_kind), Kind::Global));
     out.parser.push((Entry::Parser { cat, decl, prio }, kind));
     Ok(node_kind)
 }
@@ -246,12 +229,12 @@ pub fn elab_syntax_abbrev<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()>
     if private {
         decl = private_name(h, decl);
     }
-    let text = h.st_ref().names.display(id);
+    let text = super::name_to_string(&h.st_ref().names, id);
     let mut mk = Mk(h);
     let (s, k) = (mk.str(&text), mk.name(node_kind));
     let value = mk.app("Lean.ParserDescr.nodeWithAntiquot", &[s, k, val]);
     let c = def(h, decl, "Lean.ParserDescr", value);
-    out.consts.push(c);
+    out.add_const(h, c);
     out.decorate(h, decl, &arg(stx, 0), &Stx::Missing);
     Ok(())
 }
@@ -301,13 +284,13 @@ pub fn elab_declare_syntax_cat<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> 
         let node = mk.app("Lean.ParserDescr.node", &[nk, mp, seq]);
         let value = mk.app("Lean.ParserDescr.node", &[qk, mp, node]);
         let c = def(h, decl, "Lean.ParserDescr", value);
-        out.consts.push(c);
+        out.add_const(h, c);
         let term = h.st().names.str(Name::ANON, "term");
         out.parser.push((Entry::Parser { cat: term, decl, prio: 1000 }, Kind::Global));
     }
     let value = Mk(h).c("Lean.Parser.Category.mk");
     let c = def(h, cat_decl, "Lean.Parser.Category", value);
-    out.consts.push(c);
+    out.add_const(h, c);
     out.decorate(h, cat_decl, &arg(stx, 0), &Stx::Missing);
     Ok(())
 }

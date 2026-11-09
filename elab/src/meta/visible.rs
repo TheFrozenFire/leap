@@ -13,6 +13,12 @@ impl Meta {
     pub fn visible_module(&self, m: u32) -> bool {
         m == ALWAYS || self.visible.as_ref().is_none_or(|v| v.contains(m))
     }
+    /// Whether the current declaration sees an entry module `m` added on declaration `n`, which Lean exports only
+    /// at the private level when `n` is private (the simp extension's `exportEntry?`).
+    #[inline]
+    pub fn visible_entry(&self, m: u32, n: Name) -> bool {
+        m == ALWAYS || self.visible.as_ref().is_none_or(|v| self.modules.as_ref().expect("modules").sees_entry(v, m, || self.st.names.is_private(n)))
+    }
     /// The constant named `n` as the current declaration sees it (with `--module-env`, as a build of its module
     /// does: maybe not at all, or as an axiom), without noting the lookup as `find` does.
     #[inline]
@@ -105,7 +111,8 @@ impl Meta {
         // The view is over the environment's instances: the scope's local ones go first, and the next declaration
         // sets its own.
         self.set_local_instances(&[]);
-        self.info.view(|m| m == ALWAYS || visible.contains(m));
+        let modules = self.modules.as_ref().expect("modules");
+        self.info.view(&self.st.names, |m, private_name| m == ALWAYS || modules.sees_entry(&visible, m, || private_name));
         self.visible = Some(visible);
         self.inst_trie = std::mem::take(&mut self.info.inst_trie);
         self.prepare_instance_indexes();

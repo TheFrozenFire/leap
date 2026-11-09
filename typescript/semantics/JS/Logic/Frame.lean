@@ -211,7 +211,7 @@ function environment record binds the arguments object, the parameters and the b
 declarations. -/
 theorem callFunction_frame {s : State} {l : Loc} {o : Obj} {cl : Closure} {names : List String}
     {body : List Stmt} {thisV : Value} {args : List Value} {Q : Post Value} (hw : World s)
-    (ho : s.obj? l = some o) (hk : o.kind = .closure cl) (hc : SimpleFunction cl names body)
+    (ho : s.obj? l = some o) (hk : o.kind = .closure cl) (hc : SimpleCall cl names body)
     (hthis : thisV.Valid s) (hargs : ∀ a ∈ args, a.Valid s)
     (h : ∀ σ, Frame (Ctx.call s cl l thisV) (bodyVars s.objs.size names args (lexicalNames body))
       s.envs.size σ → Total (evalStmts · s.envs.size body) (StmtPost.ofCall Q).post σ) :

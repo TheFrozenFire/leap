@@ -7,12 +7,14 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::Value;
 use std::rc::Rc;
 
-/// A parser-extension entry (Lean's `ParserExtension.OLeanEntry` without node kinds): the parser of a
+/// A parser-extension entry (Lean's `ParserExtension.OLeanEntry`): the parser of a
 /// `Parser`, `TrailingParser`, `ParserDescr` or `TrailingParserDescr` declaration is read from the
 /// environment.
 #[derive(Clone, Debug)]
 pub enum Entry {
     Token(Rc<str>),
+    /// A syntax node kind (`isValidSyntaxNodeKind`).
+    Kind(Name),
     Category { cat: Name, decl: Name, behavior: Behavior },
     Parser { cat: Name, decl: Name, prio: u32 },
 }
@@ -61,11 +63,12 @@ pub fn behavior_of(v: &Value) -> Behavior {
     }
 }
 
-/// An entry as `ParseExport.lean` writes it, with its namespace if scoped; node kinds are none of the
-/// parser's business.
+/// An entry as `ParseExport.lean` writes it, with its namespace if scoped.
 fn entry_of(names: &mut Names, e: &Value) -> Option<(Option<Name>, Entry)> {
     let entry = if let Some(t) = e.get("token").and_then(Value::as_str) {
         Entry::Token(t.into())
+    } else if let Some(k) = e.get("kind") {
+        Entry::Kind(name_in(names, k))
     } else if let Some(c) = e.get("category") {
         Entry::Category { cat: name_in(names, c), decl: name_in(names, &e["decl"]), behavior: behavior_of(&e["behavior"]) }
     } else if let Some(d) = e.get("parser") {
