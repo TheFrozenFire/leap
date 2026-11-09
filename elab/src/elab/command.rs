@@ -119,8 +119,7 @@ impl<C: Core> Elab<C> {
                 let header = self.m.st().names.mk(Name::ANON, p);
                 let ns = self.m.st().names.mk(self.scope.ns, p);
                 self.push_scope(header, ns)?;
-                self.scope.active.push(ns);
-                self.effects.parser.push(ParserEffect::Activate(ns));
+                self.activate_scoped(ns);
             }
         } else if k == self.k.section || k == self.k.noncomputable_section {
             let id = c.arg(c.nargs() - 1).arg(0).ident_name();
@@ -212,6 +211,12 @@ impl<C: Core> Elab<C> {
         self.m.add_entry(&rec).map_err(crate::meta::Ex::Error)?;
         self.effects.entries.push(rec);
         Ok(())
+    }
+
+    /// Lean's `activateScoped`: the scoped entries of `ns` active, for the elaborator and the parser.
+    pub(super) fn activate_scoped(&mut self, ns: Name) {
+        self.scope.active.push(ns);
+        self.effects.parser.push(ParserEffect::Activate(ns));
     }
 
     /// Lean's `isNamespace`: a namespace of the imports, or one this file registered.

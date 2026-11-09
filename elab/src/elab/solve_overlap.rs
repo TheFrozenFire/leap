@@ -174,7 +174,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `substVars`: `subst` on the first hypothesis it applies to, until none does.
-    fn subst_vars(&mut self, g: u32) -> R<u32> {
+    pub(super) fn subst_vars(&mut self, g: u32) -> R<u32> {
         let mut g = g;
         'outer: loop {
             self.goal_type(g);
