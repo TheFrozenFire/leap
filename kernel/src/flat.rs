@@ -22,7 +22,7 @@ pub const DECL_INDEX: usize = 13;
 const SECTIONS: usize = 13;
 const WIDTHS: [u64; SECTIONS] = [20, 24, 12, 32, 32, 4, 1, 16, 8, 8, 8, 8, 4];
 const MAGIC: &[u8; 8] = b"leapbase";
-const VERSION: u64 = 1;
+const VERSION: u64 = 2;
 const HASH: &[u8; 24] = b"leap-splitmix32-v1\0\0\0\0\0\0";
 const HEADER: u64 = 8 + 8 * 7 + 24 + SECTIONS as u64 * 32;
 

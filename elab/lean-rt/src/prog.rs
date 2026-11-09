@@ -66,6 +66,9 @@ pub enum Bi {
     /// A conversion between unsigned widths: the low `bits` bits.
     Trunc(u8),
     MixHash,
+    /// `Lean.Expr.data` of a constructor object: the `u64` Lean stored after its object fields when it built it, as
+    /// the host's override of `Lean.Expr.data` reads it (its first branch); a handle goes to the override.
+    ExprData,
     ArraySize,
     ArrayUSize,
     /// `Array.getInternal` and `Array.uget` (owned element), their `Borrowed` forms, by a `Nat` or a `USize` index.
@@ -104,6 +107,7 @@ pub fn builtin(name: &str) -> Option<Bi> {
         "Array.size" => Bi::ArraySize,
         "Array.usize" => Bi::ArrayUSize,
         "mixHash" => Bi::MixHash,
+        "Lean.Expr.data" => Bi::ExprData,
         "Array.getInternal" => Bi::Get { owned: true, usize: false },
         "Array.getInternalBorrowed" => Bi::Get { owned: false, usize: false },
         "Array.uget" => Bi::Get { owned: true, usize: true },
@@ -188,6 +192,10 @@ pub fn eval_bi(bi: Bi, a: [u64; 2]) -> Option<u64> {
         Bi::ToNat(_) => small_nat(a[0]),
         Bi::Trunc(b) => Some(mask(b, a[0])),
         Bi::MixHash => Some(crate::name::mix_hash(a[0], a[1])),
+        Bi::ExprData => {
+            let o = a[0] as O;
+            if unsafe { tag(o) } != EXTERNAL { Some(unsafe { *(ctor_scalar(o, ctor_num_objs(o), 0) as *const u64) }) } else { None }
+        }
         Bi::ArraySize => Some(bx(unsafe { array_size(a[1] as O) }) as u64),
         Bi::ArrayUSize => Some(unsafe { array_size(a[1] as O) } as u64),
         _ => unreachable!("{bi:?} is not a scalar inline form"),
