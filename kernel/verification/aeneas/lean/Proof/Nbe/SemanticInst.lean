@@ -7,6 +7,8 @@ open ConLeche ConLeche.SetModel ConLeche.SetTheory
 
 namespace Kernel.Proof.Nbe
 
+variable {history : Spec.DeclHistory}
+
 /-! # The ordinary-Π case of `InstSound`
 
 The instantiated type is the body evaluated under the argument; the fibre is
@@ -92,7 +94,7 @@ theorem envInst_self {W : World} {Δ e σ} : EnvInst W Δ e [] σ σ :=
 /-- Ready captures are good, by the typed fundamental lemma. -/
 theorem ReadyCaptures.typed {V : Type v} [SetTheory V] {W : World} {R : Reading V} {Δ : Ctx}
     {θ : Valuation V} {σ : CEnv} {e : Std.U32} {ρ : Nat → V}
-    (hc : ReadyCaptures W R Δ θ σ e ρ) (hRS : ReadySound W R) (hSW : SemWorld W R)
+    (hc : ReadyCaptures W R Δ θ σ e ρ) (hRS : ReadySound W R) (hSW : SemWorld history W R)
     (hFS : FrameSat W R Δ θ) : TypedCaptures W R Δ θ σ e ρ :=
   ⟨hc, fun i a hm ha => by
     obtain ⟨A, hA, -⟩ := hc.2.2 i a hm ha
@@ -125,7 +127,7 @@ declaration terms are closed. -/
 theorem instMeaning_pi {W : World} {R : Reading V} (hE : EvalSound W R) (hRS : ReadySound W R)
     (hRD : RealizesDenote W R) (hWD : ReadyWellDenoted W R) (hFI : FreshInvariant W R)
     (hW : WorldComplete W) :
-    ∀ Δ θ d σ b a τ code D B x T, SemWorld W R → FrameSat W R Δ θ →
+    ∀ Δ θ d σ b a τ code D B x T, SemWorld history W R → FrameSat W R Δ θ →
       LeafSat W R Δ θ (.pi d σ b) → LeafSat W R Δ θ a →
       TypeRealizes W Δ R θ (.pi d σ b) (.pi code D B) → ValDenotes W R Δ θ a x → x ∈ˢ D →
       PiCapturesSat W R Δ θ (.pi d σ b) → InstCompatible W Δ (.pi d σ b) a →
@@ -280,7 +282,7 @@ realizations (`instMeaning_pi`). -/
 theorem instSound_pi {W : World} {R : Reading V} (hE : EvalSound W R) (hRS : ReadySound W R)
     (hRD : RealizesDenote W R) (hWD : ReadyWellDenoted W R) (hFI : FreshInvariant W R)
     (hW : WorldComplete W) :
-    ∀ Δ θ d σ b a τ κp wp code D B x κ w T, SemWorld W R → FrameSat W R Δ θ → FrameComplete W Δ →
+    ∀ Δ θ d σ b a τ κp wp code D B x κ w T, SemWorld history W R → FrameSat W R Δ θ → FrameComplete W Δ →
       CVal.Complete W (.pi d σ b) → ValComplete W a → LeafSat W R Δ θ (.pi d σ b) → LeafSat W R Δ θ a →
       ViewCert.OK W Δ κp (.pi d σ b) wp → κp.Direct (.pi d σ b) →
       ViewDen W R Δ κp θ (.pi d σ b) (.pi code D B) → ValDenotes W R Δ θ a x → x ∈ˢ D →

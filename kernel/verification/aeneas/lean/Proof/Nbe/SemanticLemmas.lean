@@ -6,6 +6,8 @@ open ConLeche ConLeche.SetModel ConLeche.SetTheory
 
 namespace Kernel.Proof.Nbe
 
+variable {history : Spec.DeclHistory}
+
 /-! # Lemmas of the semantic interface -/
 
 universe v
@@ -102,7 +104,7 @@ theorem FrameSat.bind {W : World} {R : Reading V} (hFI : FreshInvariant W R) {Δ
 
 /-- A satisfied instantiation has a valuation. -/
 theorem InstVal.exists {W : World} {R : Reading V} (hRS : ReadySound W R) {Δ θ}
-    (hSW : SemWorld W R) (hFS : FrameSat W R Δ θ) :
+    (hSW : SemWorld history W R) (hFS : FrameSat W R Δ θ) :
     ∀ {ι}, ReadyInst W Δ ι → (∀ e ∈ ι, LeafSat W R Δ θ e.val) → ∃ θ', InstVal W R Δ θ ι θ'
   | [], _, _ => ⟨θ, .nil⟩
   | e :: ι, h, hl => by

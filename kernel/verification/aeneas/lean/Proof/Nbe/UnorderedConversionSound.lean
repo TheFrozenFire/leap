@@ -5,10 +5,12 @@ open Aeneas Aeneas.Std
 open ConLeche ConLeche.SetModel ConLeche.SetTheory
 namespace Kernel.Proof.Nbe
 
+variable {history : Spec.DeclHistory}
+
 /-- Either orientation of conversion implies the same semantic equality. -/
 theorem ConvSound.either {V : Type u} [ConLeche.SetTheory V] {W} {R : Reading V}
     (sound : ConvSound W R) {Δ θ a b κa κb wa wb x y}
-    (world : SemWorld W R) (frame : FrameSat W R Δ θ)
+    (world : SemWorld history W R) (frame : FrameSat W R Δ θ)
     (la : LeafSat W R Δ θ a) (lb : LeafSat W R Δ θ b)
     (ga : ValGraded W R Δ θ a) (gb : ValGraded W R Δ θ b)
     (ca : ViewCert.OK W Δ κa a wa) (cb : ViewCert.OK W Δ κb b wb)

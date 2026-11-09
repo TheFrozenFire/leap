@@ -5,6 +5,8 @@ open ConLeche ConLeche.SetModel ConLeche.SetTheory
 
 namespace Kernel.Proof.Nbe
 
+variable {history : Spec.DeclHistory}
+
 /-! # The views of a ready type: grading and denotation
 
 The realizations of a complete ready type in a complete frame are graded, by
@@ -32,7 +34,7 @@ denotation, fresh-variable invariance and leaf preservation. -/
 theorem realizesGraded {W : World} {R : Reading V} (hRS : ReadySound W R)
     (hPP : ReadyPiParts W) (hRD : RealizesDenote W R) (hFI : FreshInvariant W R)
     (hLS : LeafSatPreserved W R) (hW : WorldComplete W) :
-    ∀ Δ θ τ T, SemWorld W R → FrameSat W R Δ θ → FrameComplete W Δ → CVal.Complete W τ →
+    ∀ Δ θ τ T, SemWorld history W R → FrameSat W R Δ θ → FrameComplete W Δ → CVal.Complete W τ →
       LeafSat W R Δ θ τ → ReadyTypeSat W R Δ θ τ → TypeRealizes W Δ R θ τ T → T.Graded := by
   intro Δ θ τ T hSW hFS hΔc hτc hL hτ hT
   suffices h : ∀ f, Sem W R f → ∀ Δ θ τ T, f = .realizes Δ θ τ T → FrameSat W R Δ θ →
@@ -173,7 +175,7 @@ ready type with satisfied leaves: a λ type denotes its view's meaning, and a
 code that is not a λ type denotes, and every realization means its
 denotation. -/
 theorem ViewDen.denotes {W : World} {R : Reading V} (hRS : ReadySound W R) (hRD : RealizesDenote W R)
-    {Δ θ τ κ w T} (hSW : SemWorld W R) (hFS : FrameSat W R Δ θ) (hL : LeafSat W R Δ θ τ)
+    {Δ θ τ κ w T} (hSW : SemWorld history W R) (hFS : FrameSat W R Δ θ) (hL : LeafSat W R Δ θ τ)
     (hτ : ReadyTypeSat W R Δ θ τ) (hok : ViewCert.OK W Δ κ τ w) (hd : κ.Direct τ)
     (h : ViewDen W R Δ κ θ τ T) : ValDenotes W R Δ θ τ T.meaning := by
   have hfr : ∀ i l, Δ.locals i = some l → l.ty.Below 0 := fun i l hl => (hFS i l hl).1
@@ -196,7 +198,7 @@ theorem ViewDen.declared_member {W : World} {R : Reading V} (hE : EvalSound W R)
     (hRD : RealizesDenote W R) (hWD : ReadyWellDenoted W R) (hW : WorldComplete W)
     {Δ : Ctx} {θ : Valuation V} {ps : List ConLeche.Name} {us : List Lvl} {ty : Std.U32}
     {E : ConLeche.Expr} {S T₀ : CVal} {ι : Inst} {u : Lvl} {κ : ViewCert} {w : Nat}
-    {T : TypeShape CVal V} {c : V} (hSW : SemWorld W R) (hFS : FrameSat W R Δ θ) (hΔc : FrameComplete W Δ)
+    {T : TypeShape CVal V} {c : V} (hSW : SemWorld history W R) (hFS : FrameSat W R Δ θ) (hΔc : FrameComplete W Δ)
     (hcl : TermClosed W ty) (hE' : Spec.ExprReads R.t R.env Spec.noLocals ty E)
     (hRT : ReadyTerm W Δ (CEnv.root ps us) ty S ι) (hS : WhnfD W Δ S (.sort u))
     (hι : ∀ e ∈ ι, LeafSat W R Δ θ e.val) (hev : EvalD W Δ (CEnv.root ps us) ty T₀)

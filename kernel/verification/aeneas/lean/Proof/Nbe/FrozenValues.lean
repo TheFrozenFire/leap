@@ -1,5 +1,4 @@
 import Proof.Nbe.FrozenTerms
-import Proof.Nbe.TagVariantSupport
 
 open Aeneas Aeneas.Std Kernel.Proof.Spec
 
@@ -28,43 +27,6 @@ inductive CHead.Frozen (W : World) : CHead → Prop
   | rigid {k ty} : CVal.Frozen W ty → CHead.Frozen W (.rigid k ty)
   | const {n us c} : CHead.Frozen W (.const n us c)
 end
-
-/-- Class-tag variation preserves the syntax and captures observed by frozen values. -/
-theorem CVal.Frozen.tagVariant {W c c' fits} (h : CVal.Frozen W c)
-    (variant : TagVariant fits c c') : CVal.Frozen W c' := by
-  induction h using CVal.Frozen.rec
-    (motive_2 := fun head _ => ∀ head', CHead.TagVariant fits head head' → CHead.Frozen W head')
-    generalizing c' with
-  | neutral head _ headIH args =>
-    obtain ⟨h', _, rfl, heads, spine⟩ := variant.neutral_inv
-    refine .neutral ?_ fun a' member => ?_
-    · exact headIH _ heads
-    · obtain ⟨a, member, related⟩ := CElim.TagVariants.app_rev spine a' member
-      exact args a member related
-  | lam dom body _ cells =>
-    cases variant with
-    | lam env =>
-      refine .lam dom body fun i a' used found => ?_
-      obtain ⟨a, found, related⟩ := CEnv.TagVariant.cell_rev env found
-      exact cells i a used found related
-  | pi dom body _ cells =>
-    cases variant with
-    | pi env =>
-      refine .pi dom body fun i a' used found => ?_
-      obtain ⟨a, found, related⟩ := CEnv.TagVariant.cell_rev env found
-      exact cells i a used found related
-  | lamType dom body _ domain cells =>
-    cases variant with
-    | lamType related env =>
-      refine .lamType (domain related) body fun i a' used found => ?_
-      obtain ⟨a, found, related⟩ := CEnv.TagVariant.cell_rev env found
-      exact cells i a used found related
-  | sort => rw [variant.sort_inv]; exact .sort
-  | nat => rw [variant.nat_inv]; exact .nat
-  | str term => rw [variant.str_inv]; exact .str term
-  | unused => cases variant; exact .unused
-  | rigid type ih => rename_i head related; cases related; exact .rigid type
-  | const => rename_i head related; cases related; exact .const
 
 /-- The values captured at indices observable by one term are frozen. -/
 def CEnv.FrozenOn (W : World) (σ : CEnv) (e : U32) : Prop :=

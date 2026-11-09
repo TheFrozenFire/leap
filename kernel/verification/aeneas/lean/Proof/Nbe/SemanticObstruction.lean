@@ -187,7 +187,7 @@ theorem lamId_eq_pt : lamV (unitSet : V) (fun x => x) = pt :=
 
 /-! ### The world has no declarations -/
 
-theorem semWorld : SemWorld world (reading (V := V)) where
+theorem semWorld {history : Spec.DeclHistory} : SemWorld history world (reading (V := V)) where
   reads := reads
   constTyped := by intros; simp_all [world]
   delta := by intros; simp_all [world]
@@ -393,7 +393,7 @@ infers at the infer-only grade and does not denote the point evaluates to an
 ungraded value. -/
 theorem counterexample :
     let R := reading (V := V); let θ := val (V := V); let ρ := fun _ => (pt : V)
-    SemWorld world R ∧ FrameSat world R frame θ ∧ CapturesSat world R frame θ .io σ0 7#u32 ρ ∧
+    SemWorld [] world R ∧ FrameSat world R frame θ ∧ CapturesSat world R frame θ .io σ0 7#u32 ρ ∧
       InferD world frame .io σ0 7#u32 (.sort (Lvl.under (σ0.push .unused) fun _ => 1)) ∧
       TermDen R (σ0.subst θ.φ) (θ.free frame) ρ 7#u32 (univ 0) ∧
       TermWD R (σ0.subst θ.φ) (θ.free frame) ρ 7#u32 ∧ (univ 0 : V) ≠ pt ∧
@@ -405,7 +405,7 @@ theorem counterexample :
 infer-only captures and con-leche's grading do not make the value of a term
 graded. -/
 theorem inferOnly_eval_unsound :
-    ¬ ∀ Δ (θ : Valuation V) σ e v τ ρ y, SemWorld world (reading (V := V)) → FrameSat world reading Δ θ →
+    ¬ ∀ Δ (θ : Valuation V) σ e v τ ρ y, SemWorld [] world (reading (V := V)) → FrameSat world reading Δ θ →
       CapturesSat world reading Δ θ .io σ e ρ → InferD world Δ .io σ e τ →
       TermDen reading (σ.subst θ.φ) (θ.free Δ) ρ e y → TermWD reading (σ.subst θ.φ) (θ.free Δ) ρ e →
       EvalD world Δ σ e v → ValGraded world reading Δ θ v := by
