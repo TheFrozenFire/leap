@@ -12,9 +12,11 @@
 # (`import all M` at the exported level: the bodies and private declarations of the modules
 # imported with `import all` all the way, the exported part of the others), one process per module,
 # and keeps the declarations whose replay reproduces the original and passes the kernel. Writes to
-# OUT: corpus.jsonl (each line tagged with "project": NAME, grouped by module), baseline.jsonl (stock
-# Lean's instructions per declaration, in the same order) and imports.txt (the project's built
-# modules, the environment env.sh exports), and prints the totals, the tactics and the features used.
+# OUT: corpus.jsonl (each line tagged with "project": NAME, grouped by module, with its replay's
+# auxiliary constants, `replayAux`), baseline.jsonl (stock Lean's instructions per declaration, in the
+# same order), aux-divergence.jsonl (the lines whose replay names its auxiliary constants otherwise
+# than the original build) and imports.txt (the project's built modules, the environment env.sh
+# exports), and prints the totals, the tactics and the features used.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 harness=$(cd "$here/../term-elab" && pwd)
@@ -87,8 +89,13 @@ for r in replay:
 keep = [(s, r) for s, r in zip(sample, replay) if r['ok']]
 with open(f'{out}/corpus.jsonl', 'w') as c, open(f'{out}/baseline.jsonl', 'w') as b:
     for s, r in keep:
-        c.write(json.dumps({'project': name, **s}, separators=(',', ':')) + '\n')
+        c.write(json.dumps({'project': name, **s, 'replayAux': r['replayAux']}, separators=(',', ':')) + '\n')
         b.write(json.dumps({'name': r['name'], 'instructions': r['instructions']}) + '\n')
+# Where the replay's auxiliary constants are named otherwise than the original build's: kept, listed.
+with open(f'{out}/aux-divergence.jsonl', 'w') as d:
+    for s, r in keep:
+        if r['auxDivergence'] is not None:
+            d.write(json.dumps({'project': name, 'module': s['module'], 'name': r['name'], **r['auxDivergence']}) + '\n')
 fails = collections.Counter(r['reason'][:80] for r in replay if not r['ok'])
 instr = sorted(r['instructions'] for _, r in keep)
 tactic = [s for s, _ in keep if s['tactics']]

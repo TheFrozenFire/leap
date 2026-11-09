@@ -255,12 +255,21 @@ impl Storage {
     /// or the local hints.
     #[inline]
     fn find_hinted(&self, hash: u64, base: bool, node: &Node, leaf: bool) -> Option<u32> {
-        let mut bucket = if base {
-            self.hints.get_base(&hash)
+        if base {
+            match self.hints.get_base(&hash) {
+                Some(bucket) => self.find_bucket(bucket, node, leaf),
+                None => None,
+            }
         } else {
-            self.hints.get_local(&hash)
-        };
-        while let Some(found) = bucket {
+            match self.hints.get_local(&hash) {
+                Some(bucket) => self.find_bucket(bucket, node, leaf),
+                None => None,
+            }
+        }
+    }
+    #[inline]
+    fn find_bucket(&self, mut found: &crate::verified_interner::HintBucket, node: &Node, leaf: bool) -> Option<u32> {
+        loop {
             let index = found.id;
             if let Some(old) = self.nodes.try_get(index as usize) {
                 // A leaf is shared only with one of the same parameter flag.
@@ -274,9 +283,11 @@ impl Storage {
                     return Some(index);
                 }
             }
-            bucket = found.rest.as_deref();
+            found = match &found.rest {
+                Some(next) => next,
+                None => return None,
+            };
         }
-        None
     }
     /// The node equal to `node`, appending it if there is none; `hints` is
     /// whether to look for an equal one and record it for later lookups.
