@@ -681,6 +681,7 @@ import Proof.Nbe.CheckedRuleCertificates
 import Proof.Nbe.CheckedTypePrefix
 import Proof.Nbe.ClassCacheObstruction
 import Proof.Nbe.ClassGate
+import Proof.Nbe.ClosedArgument
 import Proof.Nbe.ClosedDeclarations
 import Proof.Nbe.ClosedSubstitutionObstruction
 import Proof.Nbe.Code
