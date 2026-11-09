@@ -12,12 +12,12 @@ noncomputable section
 set_option maxHeartbeats 2000000
 set_option maxRecDepth 20000
 
-/-- Dependency traversal changes only its visited-expression bitmap. -/
+/-- Dependency traversal changes only its visited-expression bitmap and transactional undo log. -/
 def DependencyLoopFrame (before : parse.Input) :
     (parse.Input ⊕ ((core.result.Result Unit error_ast.Error) × parse.Input ×
       alloc.vec.Vec U32 × (alloc.vec.Vec U32 → alloc.vec.Vec U32))) → Prop
-  | .inl after => after = { before with dependencies := after.dependencies }
-  | .inr (_, after, _, _) => after = { before with dependencies := after.dependencies }
+  | .inl after => after = { before with dependencies := after.dependencies, dependency_undo := after.dependency_undo }
+  | .inr (_, after, _, _) => after = { before with dependencies := after.dependencies, dependency_undo := after.dependency_undo }
 
 macro "dependency_step" h:ident : tactic => `(tactic|
   first
@@ -40,14 +40,24 @@ theorem check_dependencies_loop_frame :
   repeat' dependency_step h
   all_goals first
   | (have hs := ih _ _ _ h
-     cases result <;> exact hs)
+     cases result <;> simpa only [DependencyLoopFrame] using hs)
   | (cases Result.ok_injective h
      rfl)
+
+/-- Marking a visited expression preserves all state outside dependency bookkeeping. -/
+theorem mark_dependency_frame {before : parse.Input} {id : U32} {visited after}
+    (h : parse.Input.mark_dependency before id = ok (visited, after)) :
+    after = { before with dependencies := after.dependencies, dependency_undo := after.dependency_undo } := by
+  unfold parse.Input.mark_dependency at h
+  repeat' dependency_step h
+  all_goals
+    cases Result.ok_injective h
+    rfl
 
 /-- Dependency checks preserve terms, names, declarations and queued jobs on success and failure. -/
 theorem check_dependencies_frame {before : parse.Input} {id : U32} {result after}
     (h : parse.Input.check_dependencies before id = ok (result, after)) :
-    after = { before with dependencies := after.dependencies } := by
+    after = { before with dependencies := after.dependencies, dependency_undo := after.dependency_undo } := by
   unfold parse.Input.check_dependencies at h
   repeat' (first
     | (guard_cursor_call h parse.Input.check_dependencies_loop
@@ -56,10 +66,16 @@ theorem check_dependencies_frame {before : parse.Input} {id : U32} {result after
        obtain ⟨out, hr, h⟩ := hs
        have hf := check_dependencies_loop_frame _ _ _ hr
        cases out <;> dsimp only [DependencyLoopFrame] at hf)
+    | (guard_cursor_call h parse.Input.mark_dependency
+       have hs := bind_eq_ok h
+       clear h
+       obtain ⟨⟨visited, state⟩, hr, h⟩ := hs
+       have hm := mark_dependency_frame hr
+       rw [hm] at h)
     | dependency_step h)
   all_goals
     cases Result.ok_injective h
-    first | rfl | exact hf
+    first | rfl | simpa using hf
 
 /-- Cloning a vector with an identity clone preserves its complete contents. -/
 theorem vec_clone_result {α : Type} {clone : core.clone.Clone α}
@@ -118,16 +134,18 @@ theorem declaration_clone_result {decl out : env.Decl}
   simp only [bind_ok] at h
   exact (Result.ok_injective h).symm
 
-/-- A successful declaration call enqueues the exact original job in the same term and environment snapshot, before a possible batch submission. -/
+/-- A successful declaration call enqueues the original job with its stored identity in the same term and environment snapshot, before a possible batch submission. -/
 theorem declaration_captures {before after : parse.Input} {decl : env.Decl}
     {value : Option U32} {theoremFlag : Bool}
     (h : parse.Input.declaration before decl value theoremFlag = ok (.Ok (), after)) :
-    ∃ captured : parse.Input, ∃ queued : alloc.vec.Vec parse.Job,
+    ∃ captured : parse.Input, ∃ queued : alloc.vec.Vec parse.Job, ∃ identity,
       captured.t = before.t ∧ captured.env = before.env ∧
-      alloc.vec.Vec.push captured.jobs ⟨decl, value, theoremFlag⟩ = ok queued ∧
-      ⟨decl, value, theoremFlag⟩ ∈ queued.val := by
-  cases value <;> unfold parse.Input.declaration at h
+      alloc.vec.Vec.push captured.jobs ⟨{decl with identity}, value, theoremFlag⟩ = ok queued ∧
+      ⟨{decl with identity}, value, theoremFlag⟩ ∈ queued.val := by
+  cases value <;> cases hk : decl.kind <;> unfold parse.Input.declaration at h
+  all_goals simp only [hk] at h ⊢
   all_goals repeat' (first
+    | contradiction
     | (simp only [Result.ok.injEq, Prod.mk.injEq, reduceCtorEq, false_and] at h; done)
     | (guard_cursor_call h parse.Input.check_dependencies
        have hs := bind_eq_ok h
@@ -145,7 +163,7 @@ theorem declaration_captures {before after : parse.Input} {decl : env.Decl}
        have hs := bind_eq_ok h
        clear h
        obtain ⟨queued, hp, h⟩ := hs
-       refine ⟨_, queued, rfl, rfl, hp, ?_⟩
+       refine ⟨_, queued, _, rfl, rfl, hp, ?_⟩
        rw [Levels.vec_push_val hp]
        exact List.mem_append_right _ (by simp))
     | dependency_step h)
@@ -155,13 +173,13 @@ theorem declaration_captures_reads {before after : parse.Input} {decl : env.Decl
     {value : Option U32} {theoremFlag : Bool} {source : SourceDecl}
     (hr : JobReads before.t before.env ⟨decl, value, theoremFlag⟩ source)
     (h : parse.Input.declaration before decl value theoremFlag = ok (.Ok (), after)) :
-    ∃ captured : parse.Input, ∃ queued : alloc.vec.Vec parse.Job,
+    ∃ captured : parse.Input, ∃ queued : alloc.vec.Vec parse.Job, ∃ identity,
       captured.t = before.t ∧ captured.env = before.env ∧
-      alloc.vec.Vec.push captured.jobs ⟨decl, value, theoremFlag⟩ = ok queued ∧
-      ⟨decl, value, theoremFlag⟩ ∈ queued.val ∧
-      JobReads captured.t captured.env ⟨decl, value, theoremFlag⟩ source := by
-  obtain ⟨captured, queued, ht, he, hp, hm⟩ := declaration_captures h
-  exact ⟨captured, queued, ht, he, hp, hm, by simpa [ht, he] using hr⟩
+      alloc.vec.Vec.push captured.jobs ⟨{decl with identity}, value, theoremFlag⟩ = ok queued ∧
+      ⟨{decl with identity}, value, theoremFlag⟩ ∈ queued.val ∧
+      JobReads captured.t captured.env ⟨{decl with identity}, value, theoremFlag⟩ source := by
+  obtain ⟨captured, queued, identity, ht, he, hp, hm⟩ := declaration_captures h
+  exact ⟨captured, queued, identity, ht, he, hp, hm, by simpa [JobReads, ht, he] using hr⟩
 
 /-- Fast declarations have safe flags and retain the exact association between the theorem bit, stored kind and definition body. -/
 theorem fast_declaration_flags {before : parse.Input} {rest : Slice U8}

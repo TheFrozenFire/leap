@@ -12,15 +12,15 @@ theorem fast_declaration_captured {before after : parse.Input} {tables : RecordT
     (ht : RecordTablesRead before tables)
     (hp : parse.Input.fast_declaration before rest = ok (some (decl,value,theoremFlag,len)))
     (hc : parse.Input.declaration before decl (some value) theoremFlag = ok (.Ok (),after)) :
-    ∃ (j : RecordJson) (source : SourceDecl) (captured : parse.Input) (queued : alloc.vec.Vec parse.Job),
+    ∃ (j : RecordJson) (source : SourceDecl) (captured : parse.Input) (queued : alloc.vec.Vec parse.Job) identity,
       RecordLine (Shell.firstLine rest.val) j ∧ RecordStep tables j tables (some (.constant source)) ∧
       captured.t = before.t ∧ captured.env = before.env ∧
-      alloc.vec.Vec.push captured.jobs ⟨decl,some value,theoremFlag⟩ = ok queued ∧
-      ⟨decl,some value,theoremFlag⟩ ∈ queued.val ∧
-      JobReads captured.t captured.env ⟨decl,some value,theoremFlag⟩ source := by
+      alloc.vec.Vec.push captured.jobs ⟨{decl with identity},some value,theoremFlag⟩ = ok queued ∧
+      ⟨{decl with identity},some value,theoremFlag⟩ ∈ queued.val ∧
+      JobReads captured.t captured.env ⟨{decl with identity},some value,theoremFlag⟩ source := by
   obtain ⟨j, source, hl, hs, hr⟩ := fastDeclarationBridge before tables rest decl value theoremFlag len ht hp
-  obtain ⟨captured, queued, hterms, henv, hpush, hmem, hjob⟩ := declaration_captures_reads hr hc
-  exact ⟨j,source,captured,queued,hl,hs,hterms,henv,hpush,hmem,hjob⟩
+  obtain ⟨captured, queued, identity, hterms, henv, hpush, hmem, hjob⟩ := declaration_captures_reads hr hc
+  exact ⟨j,source,captured,queued,identity,hl,hs,hterms,henv,hpush,hmem,hjob⟩
 
 end
 end Kernel.Proof.Reader
