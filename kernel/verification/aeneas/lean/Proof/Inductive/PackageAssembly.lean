@@ -44,6 +44,9 @@ structure InstalledDeclarationCertificates (W : World) (raw : env.Decl) : Prop w
   rules : ∀ declaration np ni nm minors rules k parent rule, W.decl raw.name = some declaration →
     declaration.kind = .Recursor np ni nm minors rules k parent → rule ∈ rules.val →
     Nonempty (CheckedRule W raw.name declaration rule)
+  constructorType : ∀ declaration parent params fields, W.decl raw.name = some declaration →
+    declaration.kind = .Constructor parent params fields →
+    Nonempty (CheckedConstructorType W declaration.params declaration.ty)
 
 /-- Fresh installation classifies every final declaration as an unchanged earlier declaration or a member of the actual installed package. Structural-name growth preserves the earlier record's formal universe parameters. -/
 theorem DeclarationAdditions.world_coverage {source target names sourceEngine targetEngine declarations}
@@ -63,12 +66,13 @@ theorem DeclarationAdditions.world_coverage {source target names sourceEngine ta
     exact .inl declared
   · exact .inr ⟨raw, member, key⟩
 
-/-- Fresh package installation combines retained source snapshots with per-declaration certificates into the final checked-declaration invariant. No derivation is replayed across declaration insertion. -/
+/-- Fresh package installation combines retained source snapshots with per-declaration certificates into the final checked-declaration invariant. Constructor source extensions compose through the package's world extension. -/
 theorem DeclarationAdditions.checkedDeclarations {source target sourceNames targetNames sourceEngine targetEngine declarations}
     (effect : DeclarationAdditions source.environment target.environment declarations)
     (sourceMatching : StructuralWorldMatches source sourceNames sourceEngine)
     (targetMatching : StructuralWorldMatches target targetNames targetEngine)
     (growth : ReadingExtends source.terms target.terms source.environment target.environment)
+    (extension : WorldExtends source target)
     (earlier : CheckedDeclarations source)
     (installed : ∀ raw ∈ declarations, InstalledDeclarationCertificates target raw) : CheckedDeclarations target := by
   have coverage := effect.world_coverage sourceMatching
@@ -90,6 +94,11 @@ theorem DeclarationAdditions.checkedDeclarations {source target sourceNames targ
       exact ⟨certificate.mono growth⟩
     · subst handle
       exact (installed raw rawMember).rules declaration np ni nm minors rules k parent rule found kind member
+  · intro handle declaration parent params fields found kind
+    rcases coverage handle declaration found with old | ⟨raw, member, key⟩
+    · obtain ⟨certificate⟩ := earlier.constructorTypes handle declaration parent params fields old kind
+      exact ⟨certificate.mono growth extension⟩
+    · exact (installed raw member).constructorType declaration parent params fields (key.symm ▸ found) kind
 
 /-- A fresh package's structural matching and source checking certificates establish final `WorldMatches` in the invariant evaluator engine. -/
 theorem DeclarationAdditions.worldMatches {source target sourceNames targetNames sourceEngine targetEngine declarations G Δ}
@@ -97,9 +106,10 @@ theorem DeclarationAdditions.worldMatches {source target sourceNames targetNames
     (sourceMatching : WorldMatches source sourceNames sourceEngine)
     (targetInvariant : Inv target G Δ targetNames targetEngine)
     (growth : ReadingExtends source.terms target.terms source.environment target.environment)
+    (extension : WorldExtends source target)
     (installed : ∀ raw ∈ declarations, InstalledDeclarationCertificates target raw) : WorldMatches target targetNames targetEngine :=
   WorldMatches.of_inv targetInvariant
-    (effect.checkedDeclarations sourceMatching.toStructuralWorldMatches targetInvariant.world growth
+    (effect.checkedDeclarations sourceMatching.toStructuralWorldMatches targetInvariant.world growth extension
       sourceMatching.checkedDeclarations installed)
 
 end Kernel.Proof.Inductive

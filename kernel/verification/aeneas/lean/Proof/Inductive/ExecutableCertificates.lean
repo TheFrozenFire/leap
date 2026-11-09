@@ -16,6 +16,8 @@ theorem installed_certificates_of_checked_type {W names engine raw parameters}
     (installed : lookupDecl engine.env raw.name = ok (some raw))
     (universes : List.Forall₂ (CNameReads W.environment) raw.params.val parameters)
     (checked : CheckedBody W parameters raw.ty)
+    (constructorCheck : ∀ parent params fields, raw.kind = .Constructor parent params fields →
+      Nonempty (CheckedConstructorType W parameters raw.ty))
     (nonDefinition : ∀ value hints, raw.kind ≠ .Definition value hints)
     (templates : ∀ np ni nm minors rules k parent,
       raw.kind = .Recursor np ni nm minors rules k parent →
@@ -40,6 +42,9 @@ theorem installed_certificates_of_checked_type {W names engine raw parameters}
     apply checked_rule_of_installed_template matching nodes declared kind member
     rw [parameterEq declaration declared]
     exact templates np ni nm minors rules k parent ((info declaration declared).kind.symm.trans kind) rule member
+  · intro declaration parent params fields declared kind
+    rw [parameterEq declaration declared, (info declaration declared).ty]
+    exact constructorCheck parent params fields ((info declaration declared).kind.symm.trans kind)
 
 /-- The executable constructor-type phase supplies checked source bodies for every exact stored signature, while retaining its final evaluator invariant and syntax extension. -/
 theorem ctor_types_checkedBodies {names}
@@ -58,11 +63,10 @@ theorem ctor_types_checkedBodies {names}
       ExprReads before.en.t before.en.env noLocals ctor.d.ty expression) :
     CheckerPost W names G Δ before.en (.Ok (), after.en) ambient.assignment
       (fun world _ _ _ _ => ∀ ctor ∈ constructors.val,
-        Nonempty (CheckedBody world parameters ctor.d.ty)) := by
-  have checks := (ctor_types_spec call).checkedBodies core gate readback invariant closed ambient wellformed
-    telescope root universes
+        Nonempty (CheckedConstructorType world parameters ctor.d.ty)) := by
+  have checks := (ctor_types_spec call).refines core gate readback invariant closed ambient wellformed
+    telescope root (by trivial)
     (by intro entry member; obtain ⟨ctor, present, rfl⟩ := List.mem_map.mp member; exact inputScopes ctor present)
-    (by intro entry member; obtain ⟨ctor, present, rfl⟩ := List.mem_map.mp member; exact readings ctor present)
   intro result success
   obtain ⟨world, extension, environment, locals, nodes, levels, carry, wf,
     ghost, frame, hg, hf, valid, store, bodies⟩ := checks result success
@@ -70,7 +74,11 @@ theorem ctor_types_checkedBodies {names}
     ghost, frame, hg, hf, valid, store, ?_⟩
   rw [List.forall_iff_forall_mem] at bodies
   intro ctor member
-  exact bodies (.sort, ctor.d.ty) (List.mem_map.mpr ⟨ctor, member, rfl⟩)
+  obtain ⟨expression, sourceRead⟩ := readings ctor member
+  have growth : ReadingExtends before.en.t after.en.t before.en.env after.en.env :=
+    ⟨arenaExtends_of_prefix nodes, arenaExtends_of_prefix levels, by rw [environment]; exact .refl _⟩
+  exact (bodies (.sort, ctor.d.ty) (List.mem_map.mpr ⟨ctor, member, rfl⟩)).checkedConstructorType valid
+    (sourceRead.mono growth) (hf.extends_.params.trans universes)
 
 /-- Executable constructor rechecking certifies every installed constructor declaration in its final world. The constructor kind has no executable body or recursor rules, so its actual full signature check supplies the complete declaration certificate. -/
 theorem ctor_types_installed_certificates {names}
@@ -107,7 +115,9 @@ theorem ctor_types_installed_certificates {names}
   apply installed_certificates_of_checked_type (raw := constructorDeclaration np ctor) valid.world valid.syntaxStored
     (by simpa only [environment, constructorDeclaration] using declared ctor member)
     (by simpa only [← valid.world.environment, environment, constructorDeclaration] using parameterReadings ctor member)
-    checked
+    checked.toCheckedBody
+  · intro parent params fields kind
+    exact ⟨checked⟩
   · intro value hints impossible
     cases impossible
   · intro np ni nm minors rules k parent impossible
@@ -123,6 +133,7 @@ theorem generate_worldMatches_of_certificates
     (sourceEnvironment : sourceEngine.env = before.env)
     (targetEnvironment : targetEngine.env = after.env)
     (growth : ReadingExtends source.terms target.terms source.environment target.environment)
+    (worldGrowth : WorldExtends source target)
     (certificates : ∀ first names,
       Slice.index_usize inds 0#usize = ok first → names.val = inds.val.map (·.d.name) →
       ∀ raw ∈ ((inds.val.map (formerDeclaration first.params names recursive) ++
@@ -134,6 +145,6 @@ theorem generate_worldMatches_of_certificates
         ctors.val.map (constructorDeclaration first.params)) ++ declarations.val) := by
     simpa only [← sourceMatching.environment, sourceEnvironment,
       ← targetInvariant.world.environment, targetEnvironment] using effect
-  exact installed.worldMatches sourceMatching targetInvariant growth (certificates first names head members)
+  exact installed.worldMatches sourceMatching targetInvariant growth worldGrowth (certificates first names head members)
 
 end Kernel.Proof.Inductive

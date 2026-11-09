@@ -94,6 +94,50 @@ def CheckedBody.mono {target target' parameters term}
     CheckedBody target' parameters term :=
   { certificate with reading := certificate.reading.mono growth }
 
+/-- Constructor signatures retain an exact check of the same handle and formal parameters in a closed source world extended by the current world. Rule replacements use the separate source-world body certificate. -/
+structure CheckedConstructorType (target : World) (parameters : List ConLeche.Name) (term : U32)
+    extends CheckedBody target parameters term where
+  sourceClosed : source.Closed
+  sourceExtends : WorldExtends source target
+  parametersEq : sourceParameters = parameters
+  representativeEq : representative = term
+
+/-- The recorded constructor source check transports to the current world. -/
+theorem CheckedConstructorType.template {target parameters term}
+    (certificate : CheckedConstructorType target parameters term) : FullCheckTemplate target parameters term := by
+  have checked := certificate.checked.replay certificate.sourceExtends certificate.sourceClosed
+  simpa only [certificate.parametersEq, certificate.representativeEq] using checked
+
+/-- Declaration replacement retains a constructor certificate when its original checking world still extends to the target. The intervening declaration world need not extend. -/
+def CheckedConstructorType.retarget {target target' parameters term}
+    (certificate : CheckedConstructorType target parameters term)
+    (growth : ReadingExtends target.terms target'.terms target.environment target'.environment)
+    (sourceExtends : WorldExtends certificate.source target') : CheckedConstructorType target' parameters term :=
+  { certificate.toCheckedBody.mono growth with
+    sourceClosed := certificate.sourceClosed
+    sourceExtends := sourceExtends
+    parametersEq := certificate.parametersEq
+    representativeEq := certificate.representativeEq }
+
+/-- Appending a target world preserves the original constructor checking world and its exact signature check. -/
+def CheckedConstructorType.mono {target target' parameters term}
+    (certificate : CheckedConstructorType target parameters term)
+    (growth : ReadingExtends target.terms target'.terms target.environment target'.environment)
+    (extension : WorldExtends target target') : CheckedConstructorType target' parameters term :=
+  certificate.retarget growth
+    ⟨fun _ _ h => extension.node _ _ (certificate.sourceExtends.node _ _ h),
+      fun _ _ h => extension.level _ _ (certificate.sourceExtends.level _ _ h),
+      fun _ _ h => extension.decl _ _ (certificate.sourceExtends.decl _ _ h),
+      extension.known.trans certificate.sourceExtends.known,
+      extension.natOp.trans certificate.sourceExtends.natOp,
+      fun _ h => extension.authorized _ (certificate.sourceExtends.authorized _ h)⟩
+
+/-- Every installed constructor signature has a full check in the current declaration world. -/
+def ConstructorTypesChecked (W : World) : Prop :=
+  ∀ handle declaration parent params fields,
+    W.decl handle = some declaration → declaration.kind = .Constructor parent params fields →
+    FullCheckTemplate W declaration.params declaration.ty
+
 /-- Target syntax growth retains the original rule, source checks and sized comparison. -/
 def CheckedRule.mono {target target' handle declaration rule}
     (certificate : CheckedRule target handle declaration rule)
@@ -101,7 +145,7 @@ def CheckedRule.mono {target target' handle declaration rule}
     CheckedRule target' handle declaration rule :=
   { certificate with reading := certificate.reading.mono growth }
 
-/-- Final declaration checking certificates, retaining source worlds and explicit bounded rule links across supplied-rule installation. -/
+/-- Final declaration checking certificates, retaining source worlds and explicit bounded rule links across supplied-rule installation, and source extensions for exact constructor-signature checks. -/
 structure CheckedDeclarations (W : World) : Prop where
   types : ∀ handle declaration, W.decl handle = some declaration →
     Nonempty (CheckedBody W declaration.params declaration.ty)
@@ -111,11 +155,21 @@ structure CheckedDeclarations (W : World) : Prop where
   rules : ∀ handle declaration np ni nm minors rules k parent rule,
     W.decl handle = some declaration → declaration.kind = .Recursor np ni nm minors rules k parent →
     rule ∈ rules.val → Nonempty (CheckedRule W handle declaration rule)
+  constructorTypes : ∀ handle declaration parent params fields,
+    W.decl handle = some declaration → declaration.kind = .Constructor parent params fields →
+    Nonempty (CheckedConstructorType W declaration.params declaration.ty)
+
+/-- Constructor-specific provenance in the declaration certificates supplies the current-world check required by typed substitution. -/
+theorem CheckedDeclarations.constructorTypesChecked {W} (checked : CheckedDeclarations W) :
+    ConstructorTypesChecked W := by
+  intro handle declaration parent params fields declared kind
+  obtain ⟨certificate⟩ := checked.constructorTypes handle declaration parent params fields declared kind
+  exact certificate.template
 
 /-- Appending target syntax with declarations fixed retains all source snapshots and explicit replacement comparisons. -/
 theorem CheckedDeclarations.replay {W W'} (checked : CheckedDeclarations W)
     (growth : ReadingExtends W.terms W'.terms W.environment W'.environment)
-    (declarations : W'.decl = W.decl) : CheckedDeclarations W' where
+    (declarations : W'.decl = W.decl) (extension : WorldExtends W W') : CheckedDeclarations W' where
   types handle declaration found := by
     rw [declarations] at found
     obtain ⟨certificate⟩ := checked.types handle declaration found
@@ -128,6 +182,10 @@ theorem CheckedDeclarations.replay {W W'} (checked : CheckedDeclarations W)
     rw [declarations] at found
     obtain ⟨certificate⟩ := checked.rules handle declaration np ni nm minors rules k parent rule found kind member
     exact ⟨certificate.mono growth⟩
+  constructorTypes handle declaration parent params fields found kind := by
+    rw [declarations] at found
+    obtain ⟨certificate⟩ := checked.constructorTypes handle declaration parent params fields found kind
+    exact ⟨certificate.mono growth extension⟩
 
 /-- An empty declaration world needs no definition or rule source certificates. -/
 theorem CheckedDeclarations.empty {W} (empty : ∀ handle, W.decl handle = none) :
@@ -135,11 +193,16 @@ theorem CheckedDeclarations.empty {W} (empty : ∀ handle, W.decl handle = none)
   types handle _ found := by rw [empty] at found; cases found
   definitions handle _ _ _ found _ := by rw [empty] at found; cases found
   rules handle _ _ _ _ _ _ _ _ _ found _ _ := by rw [empty] at found; cases found
+  constructorTypes handle _ _ _ _ found _ := by rw [empty] at found; cases found
 
 /-- The final semantic declaration world combines structural agreement with the full-check templates of every installed executable declaration. Provisional generation and restoration use `StructuralWorldMatches` while their generated certificates are established independently of subsequent rule checks. -/
 structure WorldMatches (W : World) (names : verified_arena.Arena env.NameKey)
     (en : nbe.Engine) : Prop extends StructuralWorldMatches W names en where
   checkedDeclarations : CheckedDeclarations W
   syntaxStored : W.SyntaxStored
+
+/-- A fully matching installed world supplies SP's current-world constructor-signature hypothesis. -/
+theorem WorldMatches.constructorTypesChecked {W names engine} (matching : WorldMatches W names engine) :
+    ConstructorTypesChecked W := matching.checkedDeclarations.constructorTypesChecked
 
 end Kernel.Proof.Nbe
