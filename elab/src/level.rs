@@ -142,9 +142,13 @@ impl LevelStore {
         self.map.insert(n, p);
         Some(p)
     }
+    /// Whether `ls` outlives the declaration, as `is_lasting`.
+    pub fn list_is_lasting(&self, ls: Levels) -> bool {
+        (ls.0 as usize) < self.base.1 || ls.0 >= PERSIST_BASE
+    }
     /// A level list copied into the persistent segment, as `persist`.
     pub fn persist_list(&mut self, ls: Levels) -> Option<Levels> {
-        if (ls.0 as usize) < self.base.1 || ls.0 >= PERSIST_BASE {
+        if self.list_is_lasting(ls) {
             return Some(ls);
         }
         let v: Vec<Level> = self.list_get(ls).to_vec();

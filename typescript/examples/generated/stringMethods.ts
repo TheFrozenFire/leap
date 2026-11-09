@@ -18,6 +18,7 @@ export function locate(text: string, needle: string): number {
   return text.indexOf(needle);
 }
 
+/** @ensures result.length === name.length + 2 + String(count).length */
 export function label(name: string, count: number): string {
   return `${name}: ${count}`;
 }

@@ -4,6 +4,9 @@ use std::cell::Cell;
 
 thread_local! {
     static FD: Cell<i32> = const { Cell::new(-2) };
+    /// Instructions of excluded spans so far, and the depth of the running ones.
+    static EXCLUDED: Cell<u64> = const { Cell::new(0) };
+    static EXCLUDING: Cell<u32> = const { Cell::new(0) };
 }
 
 fn open() -> i32 {
@@ -18,8 +21,29 @@ fn open() -> i32 {
     unsafe { libc::syscall(libc::SYS_perf_event_open, attr.as_ptr(), 0, -1, -1, 0) as i32 }
 }
 
-/// Instructions retired in user mode by this thread since the first call (0 if unavailable).
+/// Instructions retired in user mode by this thread since the first call (0 if unavailable), without those of
+/// excluded spans.
 pub fn count() -> u64 {
+    raw() - EXCLUDED.get()
+}
+
+/// Run `f` with its instructions excluded from [`count`]: work stock Lean does when it imports an environment
+/// (building environment extension states), which the meta layer does on first use. Returns `f`'s result
+/// and the instructions excluded.
+pub fn excluding<T>(f: impl FnOnce() -> T) -> (T, u64) {
+    let outer = EXCLUDING.get() == 0;
+    EXCLUDING.set(EXCLUDING.get() + 1);
+    let a = raw();
+    let r = f();
+    let d = raw() - a;
+    EXCLUDING.set(EXCLUDING.get() - 1);
+    if outer {
+        EXCLUDED.set(EXCLUDED.get() + d);
+    }
+    (r, if outer { d } else { 0 })
+}
+
+fn raw() -> u64 {
     let fd = FD.with(|f| {
         if f.get() == -2 {
             f.set(open());

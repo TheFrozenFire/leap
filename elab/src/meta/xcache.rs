@@ -44,6 +44,13 @@ pub struct XCache {
 
 type InstBlock = (Vec<u32>, Vec<(bool, u32)>, Vec<u32>);
 
+impl XCache {
+    /// Drop the answers kept for later declarations.
+    pub fn clear_answers(&mut self) {
+        self.map.clear();
+    }
+}
+
 #[derive(Clone)]
 struct XAnswer {
     expr: Vec<u32>,
@@ -75,6 +82,16 @@ impl Meta {
         self.xcache.inst_prefixes = set;
         self.xcache.scoped = self.info.instances.iter().filter_map(|i| i.scope).collect();
         self.prepare_instance_lparams();
+        self.prepare_local_instances();
+    }
+
+    /// Count `n` and its prefixes among the instances' names, for a local instance.
+    pub(super) fn note_instance_name(&mut self, n: Name) {
+        let mut n = n;
+        while n != Name::ANON && self.xcache.inst_prefixes.insert(n) {
+            n = self.st.names.prefix(n);
+        }
+        self.xcache.hidden_inst = None;
     }
 
     /// Starts a computation whose result may be shared with later declarations (see `shared_end`).
@@ -90,12 +107,14 @@ impl Meta {
         let hidden = self.searched_hidden.replace(outer || self.searched_hidden.get());
         (!hidden).then(|| self.found.clone())
     }
-    /// Whether a result shared under `found` may be used in this declaration: its target is not among them.
+    /// Whether a result shared under `found` may be used in this declaration: no hidden constant is among them,
+    /// and the declaration that stored it did not read an auxiliary declaration of its own.
     pub fn shared_readable(&self, found: &super::Found) -> bool {
-        !self.hidden.is_some_and(|h| found.borrow().contains(h))
+        let f = found.borrow();
+        !f.aux && !self.hidden_names().any(|h| f.contains(h))
     }
 
-    /// Whether the hidden target is an instance or a prefix of one, so that it may hide instances.
+    /// Whether a hidden constant is an instance or a prefix of one, so that it may hide instances.
     pub(crate) fn hidden_may_be_instance(&mut self) -> bool {
         let Some(h) = self.hidden else { return false };
         if let Some((n, inst)) = self.xcache.hidden_inst
@@ -103,7 +122,7 @@ impl Meta {
         {
             return inst;
         }
-        let inst = self.xcache.inst_prefixes.contains(&h);
+        let inst = self.hidden_names().any(|h| self.xcache.inst_prefixes.contains(&h));
         self.xcache.hidden_inst = Some((h, inst));
         inst
     }
@@ -147,10 +166,12 @@ impl Meta {
         active.sort();
         toks.push(active.len() as u32);
         toks.extend(active);
-        for ns in [&self.local_insts, &self.erased_insts] {
-            toks.push(ns.len() as u32);
-            toks.extend(ns.iter().map(|n| n.0));
+        toks.push(self.local_insts.len() as u32);
+        for &(n, prio) in &self.local_insts {
+            toks.extend([n.0, prio]);
         }
+        toks.push(self.erased_insts.len() as u32);
+        toks.extend(self.erased_insts.iter().map(|n| n.0));
         Some(XKey { toks, vars, lvars })
     }
 
@@ -189,7 +210,7 @@ impl Meta {
 
     pub(crate) fn xcache_get(&mut self, k: &XKey) -> Option<Option<Cached>> {
         let (a, found) = self.xcache.map.get(&k.toks)?;
-        if self.hidden.is_some_and(|h| found.borrow().contains(h)) {
+        if !self.shared_readable(found) {
             self.xcache.refused += 1;
             return None;
         }
@@ -210,7 +231,7 @@ impl Meta {
                 if self.st.has_mvar(c.expr) {
                     return;
                 }
-                let mut toks = Vec::new();
+                let mut toks = Vec::with_capacity(64);
                 let mut vars = k.vars.clone();
                 let mut lvars = k.lvars.clone();
                 let (n, ln) = (vars.len(), lvars.len());
@@ -226,8 +247,8 @@ impl Meta {
         self.xcache.map.insert(k.toks, (a, found));
     }
 
-    /// `e` as tokens, with variables numbered by first occurrence in `vars`, and terms that outlive the
-    /// declaration by their ids; `None` for universe metavariables, and strings and large literals of the
+    /// `e` as tokens, with variables numbered by first occurrence in `vars`, and terms made before the
+    /// declarations by their ids; `None` for universe metavariables, and strings and large literals of the
     /// declaration.
     pub(super) fn ser(&mut self, e: Expr, out: &mut Vec<u32>, vars: &mut Vec<(bool, u32)>, lvars: &mut Vec<u32>) -> Option<()> {
         let var = |fv: bool, i: u32, vars: &mut Vec<(bool, u32)>| match vars.iter().position(|&v| v == (fv, i)) {
@@ -237,8 +258,9 @@ impl Meta {
                 vars.len() as u32 - 1
             }
         };
-        // A term that outlives the declaration is the only term of its shape, as the store is hash-consed.
-        if self.st.ex.is_lasting(e) && !self.st.ex.has_fvar(e) && !self.st.ex.has_any_mvar(e) {
+        // A term made before the declarations is the only term of its shape, as the store is hash-consed. A
+        // persisted term is written by its shape, which it had before it was persisted.
+        if self.st.ex.is_before_checkpoint(e) && !self.st.ex.has_fvar(e) && !self.st.ex.has_any_mvar(e) {
             out.extend([14, e.0]);
             return Some(());
         }
@@ -286,7 +308,7 @@ impl Meta {
                 out.extend([12, s.0, i]);
                 self.ser(x, out, vars, lvars)?;
             }
-            E::BigNat(_) | E::Str(_) => return None,
+            E::BigNat(_) | E::Str(_) | E::MData(..) => return None,
         }
         Some(())
     }

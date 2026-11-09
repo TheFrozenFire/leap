@@ -417,6 +417,11 @@ structure Step (n : Nat) : Prop where
   forOfNext : ∀ env ls kd p r b k, forOfNext n env ls kd p r b k ⊑ forOfNext (n + 1) env ls kd p r b k
   generatorResume : ∀ t ty v, generatorResume n t ty v ⊑ generatorResume (n + 1) t ty v
   asyncRun : ∀ ctx ctrl k, asyncRun n ctx ctrl k ⊑ asyncRun (n + 1) ctx ctrl k
+  executeModule : ∀ m, executeModule n m ⊑ executeModule (n + 1) m
+  executeAsyncModule : ∀ m, executeAsyncModule n m ⊑ executeAsyncModule (n + 1) m
+  gatherAvailableAncestors : ∀ m l, gatherAvailableAncestors n m l ⊑ gatherAvailableAncestors (n + 1) m l
+  asyncModuleExecutionFulfilled : ∀ m, asyncModuleExecutionFulfilled n m ⊑ asyncModuleExecutionFulfilled (n + 1) m
+  asyncModuleExecutionRejected : ∀ m v, asyncModuleExecutionRejected n m v ⊑ asyncModuleExecutionRejected (n + 1) m v
 
 theorem step_zero : Step 0 := by
   constructor <;> (try unfold CallLe) <;> intros <;> exact Approx.outOfFuel _
@@ -424,7 +429,7 @@ theorem step_zero : Step 0 := by
 /-- The hypotheses of an induction step: the step at `n` for every function and admissibility of
 the built-ins, as local facts for `mono`. -/
 macro "step_context " ih:ident hB:ident : tactic => `(tactic| (
-  obtain ⟨hexpr, hnamed, helems, hargs, hpropName, href, hchain, hgetRef, hputRef, hcall, hbody, hinstantiate, hbindParams, hconstruct, hinitInstance, hdefineField, hmethod, hclass, hclassElems, hdestructure, hassignElems, hassignProps, hassignTarget, hbindPattern, hstmt, hlabeled, hblock, hcatch, hdecls, hstmts, hwhile, hdoWhile, hfor, hforBody, hforOf, hswitch, hselectCase, hrunMachine, hmachineStep, hstepExpr, hstepStmt, hstepList, hframeValue, hframeComplete, hframeThrow, hforOfNext, hgeneratorResume, hasyncRun⟩ := $ih
+  obtain ⟨hexpr, hnamed, helems, hargs, hpropName, href, hchain, hgetRef, hputRef, hcall, hbody, hinstantiate, hbindParams, hconstruct, hinitInstance, hdefineField, hmethod, hclass, hclassElems, hdestructure, hassignElems, hassignProps, hassignTarget, hbindPattern, hstmt, hlabeled, hblock, hcatch, hdecls, hstmts, hwhile, hdoWhile, hfor, hforBody, hforOf, hswitch, hselectCase, hrunMachine, hmachineStep, hstepExpr, hstepStmt, hstepList, hframeValue, hframeComplete, hframeThrow, hforOfNext, hgeneratorResume, hasyncRun, hexecuteModule, hexecuteAsyncModule, hgatherAvailableAncestors, hasyncModuleExecutionFulfilled, hasyncModuleExecutionRejected⟩ := $ih
   have := fun (name : String) (b : Builtin) (h : findBuiltin name = some b) (k : Nat) =>
     (BuiltinsAdmissible.find $hB h).call k (k + 1) (Nat.le_succ k) _ _ hcall
   have := fun (name : String) c (h : (findBuiltin name).bind (·.construct) = some c) (k : Nat) =>
@@ -769,8 +774,43 @@ theorem step_asyncRun (hB : BuiltinsAdmissible) {n : Nat} (ih : Step n) :
   intro ctx ctrl k
   fuel_step asyncRun
 
+set_option maxHeartbeats 1000000 in
+theorem step_executeModule (hB : BuiltinsAdmissible) {n : Nat} (ih : Step n) :
+    ∀ m, executeModule (n + 1) m ⊑ executeModule (n + 1 + 1) m := by
+  step_context ih hB
+  intro m
+  fuel_step executeModule
+
+set_option maxHeartbeats 1000000 in
+theorem step_executeAsyncModule (hB : BuiltinsAdmissible) {n : Nat} (ih : Step n) :
+    ∀ m, executeAsyncModule (n + 1) m ⊑ executeAsyncModule (n + 1 + 1) m := by
+  step_context ih hB
+  intro m
+  fuel_step executeAsyncModule
+
+set_option maxHeartbeats 1000000 in
+theorem step_gatherAvailableAncestors (hB : BuiltinsAdmissible) {n : Nat} (ih : Step n) :
+    ∀ m l, gatherAvailableAncestors (n + 1) m l ⊑ gatherAvailableAncestors (n + 1 + 1) m l := by
+  step_context ih hB
+  intro m l
+  fuel_step gatherAvailableAncestors
+
+set_option maxHeartbeats 2000000 in
+theorem step_asyncModuleExecutionFulfilled (hB : BuiltinsAdmissible) {n : Nat} (ih : Step n) :
+    ∀ m, asyncModuleExecutionFulfilled (n + 1) m ⊑ asyncModuleExecutionFulfilled (n + 1 + 1) m := by
+  step_context ih hB
+  intro m
+  fuel_step asyncModuleExecutionFulfilled
+
+set_option maxHeartbeats 1000000 in
+theorem step_asyncModuleExecutionRejected (hB : BuiltinsAdmissible) {n : Nat} (ih : Step n) :
+    ∀ m v, asyncModuleExecutionRejected (n + 1) m v ⊑ asyncModuleExecutionRejected (n + 1 + 1) m v := by
+  step_context ih hB
+  intro m v
+  fuel_step asyncModuleExecutionRejected
+
 theorem step_succ (hB : BuiltinsAdmissible) {n : Nat} (ih : Step n) : Step (n + 1) :=
-  ⟨step_expr hB ih, step_named hB ih, step_elems hB ih, step_args hB ih, step_propName hB ih, step_ref hB ih, step_chain hB ih, step_getRef hB ih, step_putRef hB ih, step_call hB ih, step_body hB ih, step_instantiate hB ih, step_bindParams hB ih, step_construct hB ih, step_initInstance hB ih, step_defineField hB ih, step_method hB ih, step_class_ hB ih, step_classElems hB ih, step_destructure hB ih, step_assignElems hB ih, step_assignProps hB ih, step_assignTarget hB ih, step_bindPattern hB ih, step_stmt hB ih, step_labeled hB ih, step_block hB ih, step_catch_ hB ih, step_decls hB ih, step_stmts hB ih, step_while_ hB ih, step_doWhile hB ih, step_for_ hB ih, step_forBody hB ih, step_forOf hB ih, step_switch hB ih, step_selectCase hB ih, step_runMachine hB ih, step_machineStep hB ih, step_stepExpr hB ih, step_stepStmt hB ih, step_stepList hB ih, step_frameValue hB ih, step_frameComplete hB ih, step_frameThrow hB ih, step_forOfNext hB ih, step_generatorResume hB ih, step_asyncRun hB ih⟩
+  ⟨step_expr hB ih, step_named hB ih, step_elems hB ih, step_args hB ih, step_propName hB ih, step_ref hB ih, step_chain hB ih, step_getRef hB ih, step_putRef hB ih, step_call hB ih, step_body hB ih, step_instantiate hB ih, step_bindParams hB ih, step_construct hB ih, step_initInstance hB ih, step_defineField hB ih, step_method hB ih, step_class_ hB ih, step_classElems hB ih, step_destructure hB ih, step_assignElems hB ih, step_assignProps hB ih, step_assignTarget hB ih, step_bindPattern hB ih, step_stmt hB ih, step_labeled hB ih, step_block hB ih, step_catch_ hB ih, step_decls hB ih, step_stmts hB ih, step_while_ hB ih, step_doWhile hB ih, step_for_ hB ih, step_forBody hB ih, step_forOf hB ih, step_switch hB ih, step_selectCase hB ih, step_runMachine hB ih, step_machineStep hB ih, step_stepExpr hB ih, step_stepStmt hB ih, step_stepList hB ih, step_frameValue hB ih, step_frameComplete hB ih, step_frameThrow hB ih, step_forOfNext hB ih, step_generatorResume hB ih, step_asyncRun hB ih, step_executeModule hB ih, step_executeAsyncModule hB ih, step_gatherAvailableAncestors hB ih, step_asyncModuleExecutionFulfilled hB ih, step_asyncModuleExecutionRejected hB ih⟩
 
 theorem step (hB : BuiltinsAdmissible) : ∀ n, Step n
   | 0 => step_zero
@@ -805,11 +845,48 @@ theorem interp_fuelMonotone (hB : BuiltinsAdmissible) :
   ⟨fun env e n => (step hB n).expr env e, fun f t args n => (step hB n).call f t args,
    fun env b n => (step hB n).stmts env b, step hB⟩
 
-theorem evalModule_fuelMonotone (hB : BuiltinsAdmissible) (m : Module) :
-    FuelMonotone (evalModule · m) := by
+theorem innerModuleLinking_step : ∀ n m stack index,
+    innerModuleLinking n m stack index ⊑ innerModuleLinking (n + 1) m stack index
+  | 0, _, _, _ => Approx.outOfFuel _
+  | n + 1, m, stack, index => by
+    have ih := innerModuleLinking_step n
+    conv => enter [1]; unfold innerModuleLinking
+    conv => enter [2]; unfold innerModuleLinking
+    mono
+
+theorem link_fuelMonotone (m : Nat) : FuelMonotone (link · m) := by
   intro n
-  have hstmts := (step hB n).stmts
-  unfold evalModule
+  have := innerModuleLinking_step n
+  unfold link
+  mono
+
+set_option maxHeartbeats 4000000 in
+theorem innerModuleEvaluation_step (hB : BuiltinsAdmissible) : ∀ n m stack index,
+    innerModuleEvaluation n m stack index ⊑ innerModuleEvaluation (n + 1) m stack index
+  | 0, _, _, _ => Approx.outOfFuel _
+  | n + 1, m, stack, index => by
+    have ih := innerModuleEvaluation_step hB n
+    have hexecute := (step hB n).executeModule
+    have hasync := (step hB n).executeAsyncModule
+    conv => enter [1]; unfold innerModuleEvaluation
+    conv => enter [2]; unfold innerModuleEvaluation
+    mono
+
+theorem evaluate_fuelMonotone (hB : BuiltinsAdmissible) (m : Nat) : FuelMonotone (evaluate · m) := by
+  intro n
+  have := innerModuleEvaluation_step hB n
+  have hcall := (step hB n).call
+  have := closures_mono hcall
+  unfold evaluate
+  mono
+
+/-- Evaluating a program is monotone in fuel. -/
+theorem evalProgram_fuelMonotone (hB : BuiltinsAdmissible) (p : Program) :
+    FuelMonotone (evalProgram · p) := by
+  intro n
+  have hl := link_fuelMonotone 0 n
+  have he := evaluate_fuelMonotone hB 0 n
+  unfold evalProgram
   mono
 
 /-- A call that does not run out of fuel has the same outcome and final state with more fuel. -/

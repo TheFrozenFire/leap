@@ -378,7 +378,7 @@ theorem FlowOK.call {W' : StoreTy} {s' : State} {R : EnvRec}
     (hfp : Γc.fresh names = true)
     (hfd : (Γc.enter pdecls tps recvT res₀ ia).fresh (decls.map (·.1)) = true)
     (hgrow : Grows (s.pushEnv R) s') (hRo : R.outer = some c.env) (hRu : R.unmodelled = [])
-    (hw : W ≼ W') (hwl : W'.envs s.envs.size = some (entryTy (σ ++ σc) (decls ++ pdecls)))
+    (hRi : R.indirect = []) (himp : ImportsOK W s) (hw : W ≼ W') (hwl : W'.envs s.envs.size = some (entryTy (σ ++ σc) (decls ++ pdecls)))
     (hshl : W'.shared s.envs.size = entryShared ia (decls ++ pdecls))
     (hscope : ∀ y l bs t, Resolves s' c.env y l → W'.envs l = some bs → (y, t) ∈ bs →
       (Γc.lookup y).isSome = true)
@@ -449,7 +449,7 @@ theorem FlowOK.call {W' : StoreTy} {s' : State} {R : EnvRec}
           exact hxn (htys p hp')
         simp only [Flow.typeOf, hnt, hlook, hd, Option.some_or, Option.map_some, Option.some.injEq] at ht
         subst ht
-        exact hbv v hv
+        exact hbv v (bindingValue_own hn hRi ▸ hv)
       · rw [hshl, entryShared_iff hdsnd hds] at hsh
         unfold Ctx.stable at hst
         rw [hlook, hd, Option.some_or, hlocals, hcw] at hst
@@ -478,7 +478,7 @@ theorem FlowOK.call {W' : StoreTy} {s' : State} {R : EnvRec}
             split at ht
             · exact ht
             · rw [hlook, hd, Option.none_or] at ht; rw [enter_lookup]; exact ht
-          exact hbv v hv t ht'
+          exact hbv v (bindingValue_own hn hRi ▸ hv) t ht'
         · rw [hshl, entryShared_iff hdsnd hds] at hsh
           unfold Ctx.stable at hst
           rw [hlook, hd, Option.none_or, hp, Option.some_or, hlocals, hcw] at hst
@@ -505,7 +505,8 @@ theorem FlowOK.call {W' : StoreTy} {s' : State} {R : EnvRec}
           simp only [Flow.typeOf, hnt, hlook, hd, hp, hx, Option.none_or, Option.map_some,
             Option.some.injEq] at ht
           subst ht
-          have := hval v hv vt.ty (by simp [entryFlow, Flow.typeOf, hx])
+          have := hval v (himp.bindingValue_old (fun l h => (hgrow.envs l).trans (pushEnv_env?_old h)) hwlo ▸ hv)
+            vt.ty (by simp [entryFlow, Flow.typeOf, hx])
           rw [hty₀]
           exact ValueHasType.mono hw _ this
         · rw [hsh₁]
@@ -559,13 +560,13 @@ end callflow
 /-- Entering a call: new objects other than closures and a new record, typed by the record's
 declared types; nothing typed changes. -/
 theorem Step.call_entry {W : StoreTy} {s sa : State} {r : EnvRec} {bs : List (String × Ty)}
-    {sh : List String} {env : EnvLoc} (hs : StoreOK W s) (hg : Grows s sa) (hcl : ClosuresFrom s sa)
-    (hok : StoreOK (W.withEnv s.envs.size bs sh) (sa.pushEnv r)) :
+    {sh : List String} {env : EnvLoc} (hs : StoreOK W s) (hg : Grows s sa) (hm : sa.modules = s.modules)
+    (hcl : ClosuresFrom s sa) (hok : StoreOK (W.withEnv s.envs.size bs sh) (sa.pushEnv r)) :
     Step W s (W.withEnv s.envs.size bs sh) (sa.pushEnv r) env {} [] where
   ext := hs.withEnv_ext bs sh
   ok := hok
   preserves := by
-    have hpa : Preserves W s sa := hg.preserves W
+    have hpa : Preserves W s sa := hg.preserves W hm
     have hpb : Preserves W sa (sa.pushEnv r) := Preserves.pushEnv
     exact hpa.trans (WorldExtends.refl W) (fun _ _ h h' => by rw [h] at h'; cases h') hpb
   assigns := by
@@ -598,7 +599,7 @@ theorem entry_typed {W : StoreTy} {sa : State} {c : Closure} {Γc : Ctx} {σc σ
     (hfd : (Γc.enter pdecls tps recvT res₀ ia).fresh (decls.map (·.1)) = true)
     (hwfe : ((Γc.enter pdecls tps recvT res₀ ia).extend decls).WF)
     (htv : (σ ++ σc).map (·.1) = ((Γc.enter pdecls tps recvT res₀ ia).extend decls).tvars)
-    (hcl : Closed (σ ++ σc)) (hRo : R.outer = some c.env) (hRu : R.unmodelled = [])
+    (hcl : Closed (σ ++ σc)) (hRo : R.outer = some c.env) (hRu : R.unmodelled = []) (hRi : R.indirect = [])
     (hEwf : Logic.EnvWF sa sa.envs.size R) (hdsnd : ((decls ++ pdecls).map (·.1)).Nodup)
     (hRp : ∀ x ∈ names, ∃ b, (R.vars ++ Logic.functionBindings sa.objs.size fds).lookup x = some b ∧
       b.mutable = true ∧ ∀ v, b.value = some v → ∀ t, Ψp.typeOf (Γc.enter pdecls tps recvT res₀ ia) x = some t →
@@ -632,14 +633,15 @@ theorem entry_typed {W : StoreTy} {sa : State} {c : Closure} {Γc : Ctx} {σc σ
       (bs := entryTy (σ ++ σc) (decls ++ pdecls)) (sh := entryShared ia (decls ++ pdecls)) hsa hclo))).scope
   have hflow := FlowOK.call (W' := fnTy W sa (entryTy (σ ++ σc) (decls ++ pdecls)) (entryShared ia (decls ++ pdecls))
       (σ ++ σc) decls fds) (s' := fnState sa R fds) (R := { R with vars := R.vars ++ Logic.functionBindings sa.objs.size fds })
-    (Ψ := Ψ) (Ψp := Ψp) hclo hsh hwf hσ htps hpn hpm hfp hfd fnState_grows hRo hRu (fnTy_ext hsa)
+    (Ψ := Ψ) (Ψp := Ψp) hclo hsh hwf hσ htps hpn hpm hfp hfd fnState_grows hRo hRu (by simpa using hRi) hsa.imports
+    (fnTy_ext hsa)
     (by rw [(withFns_envs _ _ _).1]; simp [StoreTy.withEnv]) (by rw [(withFns_envs _ _ _).2]; simp [StoreTy.withEnv])
     hscope hRp hRd hRn htys hbds hty hbd (hthis.elim fun v ⟨hv, ht⟩ => ⟨v, hv, ValueHasType.mono (fnTy_ext hsa) _ ht⟩)
   have hdnd : (decls.map (·.1)).Nodup := (List.nodup_append.mp (by simpa using hdsnd)).1
   have hpnd : (pdecls.map (·.1)).Nodup := (List.nodup_append.mp (by simpa using hdsnd)).2.1
   have hok : StoreOK (fnTy W sa (entryTy (σ ++ σc) (decls ++ pdecls)) (entryShared ia (decls ++ pdecls)) (σ ++ σc)
       decls fds) (fnState sa R fds) :=
-    fnState_storeOK hsa hl hEwf (by simp only [entryTy, List.map_map]; exact hdsnd) (fun x t hm => ?_) hflow
+    fnState_storeOK hsa hl hEwf hRi (by simp only [entryTy, List.map_map]; exact hdsnd) (fun x t hm => ?_) hflow
       hfd' (fun p hp => (hnorm p hp).1) hwfe htv hcl
   rotate_left
   · obtain ⟨⟨y, vt⟩, hm', he⟩ := List.mem_map.mp hm
@@ -657,7 +659,7 @@ theorem entry_typed {W : StoreTy} {sa : State} {c : Closure} {Γc : Ctx} {σc σ
         obtain ⟨u, hu⟩ := Option.isSome_iff_exists.mp (lookup_isSome_of_mem hyp)
         rw [hu, nodup_mem_eq_vt hpnd (lookup_mem hu) hp']
       exact hrecp y vt hlk
-  have hstep := Step.fnState_entry (env := c.env) hsa (Grows.refl sa) (ClosuresFrom.refl sa) hok
+  have hstep := Step.fnState_entry (env := c.env) hsa (Grows.refl sa) rfl (ClosuresFrom.refl sa) hok
     (fun p hp => (hnorm p hp).2)
   exact ⟨⟨htv, hok, hl.step hstep, hflow, hcl, hstep.closures hfc, hwfe⟩, hstep⟩
 
@@ -811,11 +813,11 @@ theorem closure_call_safe {k : Nat} (ihe : ∀ j < k, ExprSafe FragmentExpr j)
       rw [hk] at this
       exact this.1
     have hclo : FlowOK W s c.env Γc σc (entryFlow []) := henv
-    obtain ⟨sa, A, tb, hstate, hg, hcl, hcells, hA, hthis, hEwf⟩ : ∃ (sa : State)
+    obtain ⟨sa, A, tb, hstate, hg, hgm, hcl, hcells, hA, hthis, hEwf⟩ : ∃ (sa : State)
         (A : List (String × Binding)) (tb : Option ThisBinding),
         (argState s c args).pushEnv (paramRec c l thisV s.objs.size names) =
           fnState sa (paramEntry c A names tb) [] ∧
-        Grows s sa ∧ ClosuresFrom s sa ∧ Logic.CellsWF sa ∧
+        Grows s sa ∧ sa.modules = s.modules ∧ ClosuresFrom s sa ∧ Logic.CellsWF sa ∧
         (∀ x, x ≠ "arguments" → A.lookup x = none) ∧
         (∃ v, ThisIs (fnState sa (paramEntry c A names tb) []) s.envs.size v ∧
           ValueHasType W v ((if fk = .arrow then Γc.this else recv₀).subst (σ ++ σc))) ∧
@@ -829,7 +831,7 @@ theorem closure_call_safe {k : Nat} (ihe : ∀ j < k, ExprSafe FragmentExpr j)
       by_cases hfa : fk = .arrow
       · subst hfa
         have hck' : c.kind = .arrow := by rw [hkind]; rfl
-        refine ⟨s, [], none, ?_, Grows.refl s, fun _ o _ h hk => ⟨o, h, hk⟩, hs.cells,
+        refine ⟨s, [], none, ?_, Grows.refl s, rfl, fun _ o _ h hk => ⟨o, h, hk⟩, hs.cells,
           fun _ _ => rfl, ?_, ?_⟩
         · simp only [argState, paramRec, hck', paramEntry, fnState_nil, declared, List.map_map]
           simp [Function.comp_def]
@@ -847,7 +849,7 @@ theorem closure_call_safe {k : Nat} (ihe : ∀ j < k, ExprSafe FragmentExpr j)
         have htt := hl.exist s.intrinsics.throwTypeError (by simp)
         have hop := hl.objectPrototype_lt
         refine ⟨{ s with objs := s.objs.push (Logic.argumentsObj s.intrinsics args) },
-          [("arguments", ⟨some (.object s.objs.size), false⟩)], some tb, ?_, Grows.push s _,
+          [("arguments", ⟨some (.object s.objs.size), false⟩)], some tb, ?_, Grows.push s _, rfl,
           ClosuresFrom.push s _ (fun _ h => by simp [Logic.argumentsObj] at h), ?_, ?_, ?_, ?_⟩
         · simp only [argState, paramRec, hck', paramEntry, fnState_nil, declared, List.map_map, Logic.callEnv]
           simp [Function.comp_def, tb]
@@ -883,7 +885,7 @@ theorem closure_call_safe {k : Nat} (ihe : ∀ j < k, ExprSafe FragmentExpr j)
     rw [hstate, ← hsz]
     rw [← hsz] at hthis hEwf
     have hsa : StoreOK W sa := hg.storeOK hs hcells
-    have hlsa : LibraryOK W sa := hl.step (hg.step hs hcells hcl c.env {} [])
+    have hlsa : LibraryOK W sa := hl.step (hg.step hs hcells hcl c.env {} [] hgm)
     have hfca : FragmentClosures sa := hcl.fragment hfc
     have hpnd' : (pdecls.map (·.1)).Nodup := hpn ▸ hpnd
     have hwfe : (Γc.enter pdecls tps₀ (if fk = .arrow then Γc.this else recv₀) res₀
@@ -939,7 +941,7 @@ theorem closure_call_safe {k : Nat} (ihe : ∀ j < k, ExprSafe FragmentExpr j)
     obtain ⟨ht₁, hstep₁⟩ := entry_typed (W := W) (sa := sa) (decls := []) (fds := [])
       (R := paramEntry c A names tb) (Ψ := entryFlow names) (Ψp := entryFlow names) hsa hlsa hfca hclo'
       hsh' hwfc hσ htps hpn hpm (hpn ▸ hfp) (by simp [Ctx.fresh]) (by rw [Ctx.extend_nil]; exact hwfe)
-      (by simp [Ctx.extend, Ctx.enter, hσ, hσc]) (hcls.append hclc) rfl rfl hEwf (by simpa using hpnd')
+      (by simp [Ctx.extend, Ctx.enter, hσ, hσc]) (hcls.append hclc) rfl rfl rfl hEwf (by simpa using hpnd')
       (fun x hx => ⟨⟨none, true⟩, by rw [hlook₁]; simp [(fresh_lookup_none (hpn ▸ hfp) hx).2, hx], rfl,
         fun v hv => by cases hv⟩)
       (fun x vt hx => by cases hx)
@@ -950,7 +952,7 @@ theorem closure_call_safe {k : Nat} (ihe : ∀ j < k, ExprSafe FragmentExpr j)
           fun v hv => by cases hv⟩)
       (fun p hp => by simp [entryFlow] at hp) rfl rfl rfl hthis (fun p hp => by cases hp) (fun p hp => by cases hp)
     rw [Ctx.extend_nil] at ht₁
-    have hstep₀ := (Step.trans hs (hclo.this.elim fun _ hv => hv.1.exists_env) (hg.step hs hcells hcl c.env {} [])
+    have hstep₀ := (Step.trans hs (hclo.this.elim fun _ hv => hv.1.exists_env) (hg.step hs hcells hcl c.env {} [] hgm)
       hstep₁).mono (sm' := {}) (fun _ h => by simp at h) (fun h => by simp at h) (fun _ h => h)
     -- binding the parameters
     have hcovp : (Γc.enter pdecls tps₀ (if fk = .arrow then Γc.this else recv₀) res₀
@@ -1151,7 +1153,7 @@ theorem closure_call_safe {k : Nat} (ihe : ∀ j < k, ExprSafe FragmentExpr j)
         subst hbb
         refine ⟨b, by simp only [List.lookup_append, hb₀, Option.some_or], hr₂mut x hx b hb₀,
           fun v hv t ht => ?_⟩
-        exact ValueHasType.mono_objs hobjF _ (hval v hv t ht)
+        exact ValueHasType.mono_objs hobjF _ (hval v (bindingValue_of_value hv) t ht)
       have hfdl : ∀ p ∈ functionDecls body, p.1 ∉ (lexicalNames body).map (·.1) := fun p hp hm =>
         (List.nodup_append.mp hnd).2.2 _ hm _ (List.mem_map_of_mem hp) rfl
       have hcov : ((Γc.enter pdecls tps₀ (if fk = .arrow then Γc.this else recv₀) res₀ (Function.mk nm params restPat body fk).summary.innerAssigned).extend decls).Covers (Stmt.summaries body) := by
@@ -1236,7 +1238,8 @@ theorem closure_call_safe {k : Nat} (ihe : ∀ j < k, ExprSafe FragmentExpr j)
           (Stmt.summaries (body.filter (· matches .funDecl ..))).inner) (Ψp := Ψr)
         hsa₂ hl₂ hfc₂ hclo₂' hsh₂ hwfc hσ htps hpn hpm (hpn ▸ hfp) hfd (hwfe.extend hdw (fresh_arguments hfd))
         (by simp [Ctx.extend, Ctx.enter, hσ, hσc]) (hcls.append hclc) (by simp [hro₂, paramEntry])
-        (by simp [hru₂, paramEntry]) hEwf₂ hdsnd hRp₂ hRd₂ hRn₂ hrecp₂
+        (by simp [hru₂, paramEntry])
+        (show r₂.indirect = [] from (hst₂.preserves.indirect _ _ _ hn₁ hr₂).trans rfl) hEwf₂ hdsnd hRp₂ hRd₂ hRn₂ hrecp₂
         (fun q hq => by simpa [entryFlow, hnm] using htysr q hq)
         (List.eq_nil_iff_forall_not_mem.mpr fun q hq => by simpa [entryFlow] using hbdsr q hq) rfl rfl hthis₂
         hfd' (fun p hp => hnorm p hp)

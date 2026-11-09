@@ -63,8 +63,7 @@ impl<C: Core> Elab<C> {
     }
 
     fn str_lit(&mut self, s: String) -> Expr {
-        let i = self.m.st().ex.strs.len() as u32;
-        self.m.st().ex.strs.push(s.into());
+        let i = self.m.st().ex.strs.intern(s.into());
         self.m.st().mk(E::Str(i))
     }
 
@@ -109,7 +108,8 @@ impl<C: Core> Elab<C> {
             return Ok(self.m.new_mvar(ty, MKind::Natural));
         }
         if k == kk.synthetic_hole {
-            if let Some(id) = stx.arg(1).ident_name()
+            if !self.in_pattern
+                && let Some(id) = stx.arg(1).ident_name()
                 && let Some(&(_, mv)) = self.named_mvars.iter().rev().find(|(n, _)| *n == id)
             {
                 return Ok(mv);
@@ -118,7 +118,13 @@ impl<C: Core> Elab<C> {
                 Some(t) => t,
                 None => self.m.new_type_mvar(),
             };
-            return Ok(self.m.new_mvar(ty, MKind::SyntheticOpaque));
+            let kind = if self.in_pattern { MKind::Natural } else { MKind::SyntheticOpaque };
+            return Ok(self.m.new_mvar(ty, kind));
+        }
+        if k == kk.inaccessible {
+            let e = self.elab_term(&stx.arg(1), expected, true, true)?;
+            let ia = self.m.n("_inaccessible");
+            return Ok(self.mk_annotation(ia, e));
         }
         if k == kk.num {
             return self.elab_num(stx, expected);
@@ -126,8 +132,7 @@ impl<C: Core> Elab<C> {
         if k == kk.str {
             let s = stx.arg(0).atom_val().unwrap_or("\"\"").to_string();
             let s = unescape(&s);
-            let i = self.m.st().ex.strs.len() as u32;
-            self.m.st().ex.strs.push(s.into());
+            let i = self.m.st().ex.strs.intern(s.into());
             return Ok(self.m.st().mk(E::Str(i)));
         }
         if k == kk.type_ {
@@ -351,6 +356,9 @@ impl<C: Core> Elab<C> {
             return self.elab_infer_instance_as(&stx.arg(stx.nargs() - 1), expected);
         }
         if k == kk.no_implicit_lambda {
+            // `mkNoImplicitLambdaAnnotation`.
+            let nil = self.m.k().no_implicit_lambda;
+            let expected = expected.map(|t| if self.annotation(nil, t).is_some() { t } else { self.mk_annotation(nil, t) });
             return self.elab_term(&stx.arg(1), expected, true, false);
         }
         if k == kk.by_tactic || k == kk.by_tactic_ {

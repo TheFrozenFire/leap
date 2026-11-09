@@ -144,6 +144,16 @@ def newPromiseCapability (call : CallFn) (c : Value) : M PromiseCapability := do
   unless ← isCallable reject do throwError .type "Promise reject function is not callable"
   pure { promise, resolve, reject }
 
+/-- NewPromiseCapability(%Promise%) (§27.2.1.5). With %Promise% as the constructor and new.target
+the steps run no ECMAScript code: the Promise constructor (§27.2.3.1) creates a pending promise
+whose [[Prototype]] is %Promise.prototype% (the non-writable, non-configurable `prototype` of
+%Promise%) and its resolving functions, which the executor of GetCapabilitiesExecutor records,
+so the capability is the promise with those functions. -/
+def newIntrinsicPromiseCapability : M PromiseCapability := do
+  let promise ← allocObj { kind := .promise .pending [] [] false, proto := some (← intrinsics).promisePrototype }
+  let (resolve, reject) ← createResolvingFunctions promise
+  pure { promise := .object promise, resolve, reject }
+
 /-- The executor closure of NewPromiseCapability (§27.2.1.5, step 4). -/
 def capabilitiesExecutor (record : Loc) (resolve reject : Value) : M Value := do
   unless (← recordGet record 0) == .undefined do throwError .type "Promise executor has already been invoked"
@@ -474,7 +484,8 @@ def callClosure (call : CallFn) (self : Loc) (c : BuiltinClosure) (args : List V
   | .catchFinally onFinally c => finallyClosure call onFinally c (.thrower x)
   | .valueThunk v => pure v
   | .thrower reason => throw (.throw reason)
-  | .construct | .isConstructor | .generatorResume _ | .awaitResume .. =>
+  | .construct | .isConstructor | .generatorResume _ | .awaitResume .. | .asyncModuleFulfilled _
+  | .asyncModuleRejected _ =>
     unsupported "an interpreter operation called as a promise closure"
 
 def builtins : List Builtin := [

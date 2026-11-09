@@ -18,7 +18,11 @@ Annotated nodes:
 - an array or object literal: its type;
 - a call of a generic function (`Expr.call`): its type arguments, in `typeArgs`.
 
-`positions` gives every syntax node's source line and column, for messages.
+`positions` gives every syntax node's source line and column, and `requestPositions` those of the
+module's requests, for messages.
+
+A typed program is the module graph of an entry module: its typed modules, the entry first, each
+with the index of the module each of its requests resolves to.
 -/
 
 namespace JS.Types
@@ -28,9 +32,18 @@ abbrev Path := List Nat
 structure TypedModule where
   file : String
   module : Module
+  resolved : List (String × Nat)
   types : List (Path × Ty)
   typeArgs : List (Path × List Ty)
   positions : List (Path × Nat × Nat)
+  requestPositions : List (Nat × Nat)
+
+structure TypedProgram where
+  modules : List TypedModule
+
+/-- The program of a typed program's modules. -/
+def TypedProgram.program (tp : TypedProgram) : Program :=
+  ⟨tp.modules.map fun tm => ⟨tm.file, tm.module, tm.resolved⟩⟩
 
 /-- A type error at a syntax node. -/
 structure TypeError where
@@ -47,6 +60,18 @@ structure Annotations where
 def TypedModule.annotations (tm : TypedModule) : Annotations :=
   ⟨tm.types, tm.typeArgs⟩
 
+/-- Where a type error of a program is: at a syntax node of a module's body, or at one of its
+requests. -/
+inductive ErrorSite where
+  | node (path : Path)
+  | request (i : Nat)
+
+/-- A type error in the module `module` of a program. -/
+structure ProgramError where
+  module : Nat
+  site : ErrorSite
+  message : String
+
 /-- An error as `file:line:column: message`, at the nearest node with a position. -/
 def TypedModule.format (tm : TypedModule) (e : TypeError) : String :=
   let positions : Std.HashMap Path (Nat × Nat) := Std.HashMap.ofList tm.positions
@@ -57,5 +82,14 @@ def TypedModule.format (tm : TypedModule) (e : TypeError) : String :=
       | none => find p.dropLast k
   let (line, col) := find e.path e.path.length
   s!"{tm.file}:{line}:{col}: {e.message}"
+
+/-- A program's error as `file:line:column: message`. -/
+def TypedProgram.format (tp : TypedProgram) (e : ProgramError) : String :=
+  match tp.modules[e.module]?, e.site with
+  | some tm, .node path => tm.format ⟨path, e.message⟩
+  | some tm, .request i =>
+    let (line, col) := (tm.requestPositions[i]?).getD (1, 1)
+    s!"{tm.file}:{line}:{col}: {e.message}"
+  | none, _ => e.message
 
 end JS.Types

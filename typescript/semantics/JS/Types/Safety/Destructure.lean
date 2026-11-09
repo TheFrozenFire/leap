@@ -106,7 +106,7 @@ theorem SrcAt.step (h : SrcAt W s it nf σ src n i) (k : Nat) :
       fun g => ⟨fun p hp => by cases hp; exact haip, fun kp hkp => by simp at hkp, trivial⟩
     rcases run_iterStep_array hc hit hv ho hk hne hfo hfk k with ⟨v, hi, hrun, hvv, hvt, hlv, _⟩ | ⟨hi, hrun, _⟩
     · refine .inl ⟨v, _, hrun, ?_, ?_, Value.Valid.mono (by simp [Logic.stepped]) hvv, ?_, _, _, _, hit,
-        .inr (.inr ⟨_, _, _, rfl, rfl⟩), rfl, hiterWF _, hresWF _ v false hvv, hresk v false⟩
+        .inr (.inr (.inl ⟨_, _, _, rfl, rfl⟩)), rfl, hiterWF _, hresWF _ v false hvv, hresk v false⟩
       · rcases hview with ⟨t, ro, rfl, _, hn⟩ | ⟨ts, ro, rfl, _, hlen, hpos⟩
         · simp only [elemTy, Ty.elemAt, Option.getD_some]
           split
@@ -134,7 +134,7 @@ theorem SrcAt.step (h : SrcAt W s it nf σ src n i) (k : Nat) :
         rcases hview with ⟨t, ro, rfl, hv', hn⟩ | ⟨ts, ro, rfl, hv', hlen, hpos⟩
         · exact .inl ⟨t, ro, rfl, hv'.iterOnly hr hne, hn⟩
         · exact .inr ⟨ts, ro, rfl, hv'.iterOnly hr hne, hlen, hpos⟩
-    · refine .inr ⟨_, hrun, fun j hj => ?_, _, _, _, hit, .inr (.inr ⟨_, _, _, rfl, rfl⟩), rfl, hiterWF _,
+    · refine .inr ⟨_, hrun, fun j hj => ?_, _, _, _, hit, .inr (.inr (.inl ⟨_, _, _, rfl, rfl⟩)), rfl, hiterWF _,
         hresWF _ .undefined true trivial, hresk .undefined true⟩
       rcases hview with ⟨t, ro, rfl, _, hn⟩ | ⟨ts, ro, rfl, _, hlen, _⟩
       · simp only [elemTy, Ty.elemAt, Option.getD_some, show ¬ j < n by omega, ↓reduceIte]
@@ -148,7 +148,7 @@ theorem SrcAt.step (h : SrcAt W s it nf σ src n i) (k : Nat) :
     have hty : ∀ j, (src.elemAt n j).getD .never = Ty.join .string .undefined := by
       intro j; rcases hstr with rfl | ⟨x, rfl⟩ <;> rfl
     rcases run_iterStep_string hit hfo hfk k with ⟨_, hrun, _⟩ | ⟨_, hrun, _⟩
-    · refine .inl ⟨_, _, hrun, ?_, ?_, trivial, ?_, _, _, _, hit, .inr (.inr ⟨_, _, _, rfl, rfl⟩), rfl, hiterWF _,
+    · refine .inl ⟨_, _, hrun, ?_, ?_, trivial, ?_, _, _, _, hit, .inr (.inr (.inl ⟨_, _, _, rfl, rfl⟩)), rfl, hiterWF _,
         hresWF _ _ false trivial, hresk _ false⟩
       · simp only [elemTy, hty]
         exact join_undefined (.inl (by simp [ValueHasType]))
@@ -163,7 +163,7 @@ theorem SrcAt.step (h : SrcAt W s it nf σ src n i) (k : Nat) :
         exact ⟨Nat.lt_of_lt_of_le hop (by simp [Logic.stepped]), cells_stepped hc (hiterWF _) (hresWF _ _ false trivial),
           .inr ⟨str, _, fo, hstr, by rw [Logic.Iterating.obj?_stepped hitl]; simp [Nat.ne_of_lt hitl]; rfl,
             hsip, by rw [hr.objs nf hnfl hnfit]; exact hfo, hfk⟩⟩
-    · refine .inr ⟨_, hrun, fun j _ => ?_, _, _, _, hit, .inr (.inr ⟨_, _, _, rfl, rfl⟩), rfl, hiterWF _,
+    · refine .inr ⟨_, hrun, fun j _ => ?_, _, _, _, hit, .inr (.inr (.inl ⟨_, _, _, rfl, rfl⟩)), rfl, hiterWF _,
         hresWF _ .undefined true trivial, hresk .undefined true⟩
       simp only [elemTy, hty]
       exact join_undefined (.inr rfl)
@@ -294,8 +294,11 @@ theorem ClosuresFrom.stepped {s : State} {it : Loc} {o₀ o res : Obj} (ho : s.o
     · cases h
       rename_i hl
       subst hl
-      rcases hk with he | ⟨_, _, _, _, he, _⟩ | ⟨_, _, _, _, he⟩ <;> rw [he] at hc <;>
-        first | exact absurd hc (hc₀ c) | cases hc
+      rcases hk with he | ⟨_, _, _, _, he, _⟩ | ⟨_, _, _, _, he⟩ | ⟨_, hnc, _, _⟩
+      · rw [he] at hc; exact absurd hc (hc₀ c)
+      · rw [he] at hc; cases hc
+      · rw [he] at hc; cases hc
+      · exact absurd hc (hnc c)
     · exact ⟨o', h, hc⟩
 
 /-- Evaluation from `s` to `s'` creates no closures and no environment records. -/
@@ -775,8 +778,8 @@ theorem OfIter.step (hs : StoreOK W s) (h : OfIter W s it nf σ src v) {u : Ty} 
         ⟨Nat.lt_of_lt_of_le hop (by simp [Logic.stepped]), cells_stepped hc (hiterWF _) (hresWF _ x false hxv), hv,
           hW, hnf, .inl ⟨l, i + 1, fo, rfl, hne, by rw [Logic.Iterating.obj?_stepped hitl]; simp [Nat.ne_of_lt hitl],
             haip, by rw [hr.objs nf hnfl hnfit]; exact hfo, hfk, hsrc⟩⟩,
-        _, _, _, hit, .inr (.inr ⟨_, _, _, rfl, rfl⟩), rfl, hiterWF _, hresWF _ x false hxv, hresk x false⟩
-    · exact .inr ⟨_, hrun, _, _, _, hit, .inr (.inr ⟨_, _, _, rfl, rfl⟩), rfl, hiterWF _,
+        _, _, _, hit, .inr (.inr (.inl ⟨_, _, _, rfl, rfl⟩)), rfl, hiterWF _, hresWF _ x false hxv, hresk x false⟩
+    · exact .inr ⟨_, hrun, _, _, _, hit, .inr (.inr (.inl ⟨_, _, _, rfl, rfl⟩)), rfl, hiterWF _,
         hresWF _ .undefined true trivial, hresk .undefined true⟩
   · have hitl := Logic.lt_of_obj? hit
     have hiterWF : ∀ g, Logic.ObjWF s it
@@ -796,8 +799,8 @@ theorem OfIter.step (hs : StoreOK W s) (h : OfIter W s it nf σ src v) {u : Ty} 
         ⟨Nat.lt_of_lt_of_le hop (by simp [Logic.stepped]), cells_stepped hc (hiterWF _) (hresWF _ _ false trivial),
           hv, hW, hnf, .inr ⟨str, _, fo, rfl, hstr, by rw [Logic.Iterating.obj?_stepped hitl]; simp [Nat.ne_of_lt hitl]; rfl,
             hsip, by rw [hr.objs nf hnfl hnfit]; exact hfo, hfk⟩⟩,
-        _, _, _, hit, .inr (.inr ⟨_, _, _, rfl, rfl⟩), rfl, hiterWF _, hresWF _ _ false trivial, hresk _ false⟩
-    · exact .inr ⟨_, hrun, _, _, _, hit, .inr (.inr ⟨_, _, _, rfl, rfl⟩), rfl, hiterWF _,
+        _, _, _, hit, .inr (.inr (.inl ⟨_, _, _, rfl, rfl⟩)), rfl, hiterWF _, hresWF _ _ false trivial, hresk _ false⟩
+    · exact .inr ⟨_, hrun, _, _, _, hit, .inr (.inr (.inl ⟨_, _, _, rfl, rfl⟩)), rfl, hiterWF _,
         hresWF _ .undefined true trivial, hresk .undefined true⟩
 
 /-- With no fuel for the call of `next`, the step runs out of fuel. -/
@@ -989,15 +992,15 @@ theorem FlowOK.of_envs {W : StoreTy} {s s' : State} {env : EnvLoc} {Γ : Ctx} {�
     FlowOK W s' env Γ σ Ψ := by
   refine ⟨fun x vt hx => ?_, fun y l bs t hr hw hm => h.scope y l bs t (hr.of_envs he.symm) hw hm, h.types,
     fun i a hi => ?_, ?_⟩
-  · obtain ⟨l, b, bs, hb, rest⟩ := h.vars x vt hx
-    exact ⟨l, b, bs, hb.of_envs he, rest⟩
+  · obtain ⟨l, b, bs, hb, hw, hm, hmut, hval, rest⟩ := h.vars x vt hx
+    exact ⟨l, b, bs, hb.of_envs he, hw, hm, hmut, fun v hv => hval v (bindingValue_of_envs he ▸ hv), rest⟩
   · obtain ⟨h1, h2, la, ba, loc, len, w, n, hb, hv, hk, hi', hn⟩ := h.bounds i a hi
-    refine ⟨h1, h2, la, ba, loc, len, w, n, hb.of_envs he, hv, ho _ _ _ hk, ?_, hn⟩
+    refine ⟨h1, h2, la, ba, loc, len, w, n, hb.of_envs he, bindingValue_of_envs he ▸ hv, ho _ _ _ hk, ?_, hn⟩
     cases i with
     | lit m => exact hi'
     | var y =>
       obtain ⟨l, b, v, hb', hbv, hr⟩ := hi'
-      exact ⟨l, b, v, hb'.of_envs he, hbv, hr⟩
+      exact ⟨l, b, v, hb'.of_envs he, bindingValue_of_envs he ▸ hbv, hr⟩
   · obtain ⟨v, hv, ht⟩ := h.this
     exact ⟨v, hv.of_envs he, ht⟩
 

@@ -9,11 +9,13 @@ pub mod inst;
 pub mod kabstract;
 pub mod levels;
 pub mod mpool;
-pub mod nbe;
 pub mod synth;
 pub mod whnf;
 pub mod xcache;
 pub mod xcands;
+pub mod lasting;
+pub mod localinst;
+mod visible;
 
 use crate::env::{Env, Store};
 use crate::expr::{Expr, BI, E};
@@ -220,15 +222,20 @@ pub struct Meta {
     pub k: crate::known::Known,
     /// Global instances, indexed by their discrimination tree keys.
     pub inst_trie: discr::Trie,
-    /// Constants the elaborator must not see (the declaration being elaborated
-    /// and its auxiliary constants).
+    /// Constants the elaborator must not see: the declaration being elaborated, `hidden_added` (the constants its
+    /// command added), and by `is_hidden`'s rule the auxiliary constants Lean makes under its name.
     pub hidden: Option<Name>,
+    pub hidden_added: Vec<Name>,
+    /// The auxiliary declarations the current declaration's elaboration added, in order, which `find` returns
+    /// ahead of the hidden stock constants of the same names until `reset`.
+    pub aux: Vec<crate::env::Const>,
     pub caches: inst::Caches,
     pub synth: synth::State,
     /// Namespaces whose scoped instances are active.
     pub active_ns: Vec<Name>,
     /// `attribute [local instance]` constants, and erased instances.
-    pub local_insts: Vec<Name>,
+    pub local_insts: Vec<(Name, u32)>,
+    pub local: localinst::LocalInsts,
     pub erased_insts: Vec<Name>,
     pub fresh: u64,
     /// The base trail length of the last `goto`, the trail length right
@@ -264,8 +271,13 @@ pub struct Meta {
     pub dirty_l: Vec<u32>,
     /// Instance answers shared across declarations.
     pub xcache: xcache::XCache,
+    /// The environment's modules, for per-module environments (`enter_module`).
+    pub modules: Option<crate::modules::Modules>,
+    /// The modules the current declaration sees, all when none.
+    pub visible: Option<crate::modules::ModuleSet>,
     /// Instance candidates shared across declarations.
     pub xcands: xcands::XCands,
+    pub lasting: lasting::Lasting,
     /// The newest free variable of terms, for instantiating delayed assignments.
     pub fvbound: fvbound::FvBound,
     /// Exact memo tables lent to traversals.
@@ -287,11 +299,14 @@ pub type Found = Rc<std::cell::RefCell<FoundSet>>;
 pub struct FoundSet {
     pub names: rustc_hash::FxHashSet<Name>,
     recent: [Name; 256],
+    /// Whether the declaration read one of its own auxiliary declarations: its shared results may depend on
+    /// them, and later declarations see the stock constants instead.
+    pub aux: bool,
 }
 
 impl Default for FoundSet {
     fn default() -> Self {
-        FoundSet { names: Default::default(), recent: [Name::ANON; 256] }
+        FoundSet { names: Default::default(), recent: [Name::ANON; 256], aux: false }
     }
 }
 
@@ -337,10 +352,13 @@ impl Meta {
             k,
             inst_trie: discr::Trie::new(),
             hidden: None,
+            hidden_added: Vec::new(),
+            aux: Vec::new(),
             caches: inst::Caches::default(),
             synth: synth::State::default(),
             active_ns: Vec::new(),
             local_insts: Vec::new(),
+            local: localinst::LocalInsts::default(),
             erased_insts: Vec::new(),
             fresh: 0,
             snap_mark: None,
@@ -361,7 +379,10 @@ impl Meta {
             dirty_m: Vec::new(),
             dirty_l: Vec::new(),
             xcache: xcache::XCache::default(),
+            modules: None,
+            visible: None,
             xcands: xcands::XCands::default(),
+            lasting: lasting::Lasting::default(),
             fvbound: fvbound::FvBound::default(),
             memo_pool: mpool::MemoPool::default(),
             found: Default::default(),
@@ -376,6 +397,8 @@ impl Meta {
 
     /// Forget everything about the previous declaration.
     pub fn reset(&mut self) {
+        self.lasting_persist();
+        self.aux.clear();
         self.opts = self.project_opts;
         self.fvars.truncate(1);
         self.ctx_nodes.truncate(1);
@@ -405,8 +428,9 @@ impl Meta {
         self.st.lv.rewind();
     }
 
-    pub fn set_scope(&mut self, active: &[Name], local: &[Name], erased: &[Name]) {
+    pub fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]) {
         self.active_ns = active.to_vec();
+        self.set_local_instances(local);
         self.local_insts = local.to_vec();
         self.erased_insts = erased.to_vec();
         self.synth.clear_scope_caches();
@@ -416,13 +440,18 @@ impl Meta {
 
     /// A constant visible to the elaborator.
     pub fn find(&self, n: Name) -> Option<&crate::env::Const> {
+        if !self.aux.is_empty()
+            && let Some(c) = self.find_aux(n)
+        {
+            return Some(c);
+        }
         if self.is_hidden(n) {
             if self.searching > 0 {
                 self.searched_hidden.set(true);
             }
             return None;
         }
-        let c = self.env.get(n)?;
+        let c = self.seen(n)?;
         let mut found = self.found.borrow_mut();
         let slot = (n.0 & 255) as usize;
         if found.recent[slot] != n {
@@ -434,10 +463,36 @@ impl Meta {
         }
         Some(c)
     }
+    /// `find` of an auxiliary declaration of the current declaration; out of line, so that `find` stays small where
+    /// every caller inlines it.
+    #[inline(never)]
+    fn find_aux(&self, n: Name) -> Option<&crate::env::Const> {
+        let c = self.aux_const(n)?;
+        // A result that read it must not be shared: later declarations see the stock constant.
+        if self.searching > 0 {
+            self.searched_hidden.set(true);
+        }
+        self.found.borrow_mut().aux = true;
+        Some(c)
+    }
+    /// The hidden constants: the target, then the constants its command added (`set_hidden`'s list).
+    pub fn hidden_names(&self) -> impl Iterator<Item = Name> + '_ {
+        self.hidden.into_iter().chain(self.hidden_added.iter().copied())
+    }
+    pub(crate) fn set_hidden_names(&mut self, hidden: &[Name]) {
+        self.hidden = hidden.first().copied();
+        self.hidden_added.clear();
+        self.hidden_added.extend_from_slice(hidden.get(1..).unwrap_or_default());
+    }
+    /// The auxiliary declaration of the current declaration named `n`, without `find`'s bookkeeping.
+    pub fn aux_const(&self, n: Name) -> Option<&crate::env::Const> {
+        self.aux.iter().find(|c| c.name == n)
+    }
     /// Whether `n` is the declaration being elaborated or an auxiliary its elaboration creates
     /// (an internal name under it, a matcher, an abstracted proof, an equation lemma, ...).
     pub fn is_hidden(&self, n: Name) -> bool {
         let Some(h) = self.hidden else { return false };
+        let added = &self.hidden_added;
         let names = &self.st.names;
         let depth = names.num_parts(h);
         let mut cur = n;
@@ -453,10 +508,10 @@ impl Meta {
             cur = names.prefix(cur);
         }
         if cur != h {
-            return false;
+            return !added.is_empty() && added.contains(&n);
         }
         match first {
-            Some(crate::name::Part::Str(s)) => internal || is_aux_component(names.sym_str(s)),
+            Some(crate::name::Part::Str(s)) => internal || is_aux_component(names.sym_str(s)) || added.contains(&n),
             _ => true,
         }
     }

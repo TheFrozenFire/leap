@@ -1,8 +1,11 @@
-//! Interned hierarchical names.
+//! Interned hierarchical names. The names of a snapshot are a memory-mapped base with prebuilt hash tables
+//! (see [`Names::save`]); names made later are kept in maps above it.
 use rustc_hash::FxHashMap;
+use std::path::Path;
 
 /// A name: an index into [`Names`]; 0 is the anonymous name.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Default)]
+#[repr(transparent)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Default, serde::Serialize, serde::Deserialize, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Name(pub u32);
 
 impl Name {
@@ -18,52 +21,228 @@ pub enum Part {
     Num(u64),
 }
 
+/// A base name as stored: its prefix, whether its last component is a number, and the number or symbol.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct BNode {
+    pre: u32,
+    num: u32,
+    val: u64,
+}
+
+/// The hash tables of a snapshot's names and symbols, mapped from its files: open addressing over one more than
+/// each id (0 for an empty slot); the anonymous name is not in its table.
+#[derive(Default)]
+struct Base {
+    name_table: &'static [u32],
+    sym_table: &'static [u32],
+}
+
+/// A growable array of plain values in one reserved mapping, starting with a snapshot file's values mapped
+/// copy-on-write: the file is not copied, and appending never moves the values.
+struct MapVec<T: bytemuck::Pod> {
+    ptr: *mut T,
+    len: usize,
+}
+
+/// The number of values a [`MapVec`] holds at most.
+const MAPVEC_CAP: usize = 1 << 30;
+
+impl<T: bytemuck::Pod> MapVec<T> {
+    fn reserve() -> *mut T {
+        // SAFETY: an anonymous private mapping, owned by the array; pages are committed when written.
+        let p = unsafe {
+            libc::mmap(std::ptr::null_mut(), MAPVEC_CAP * size_of::<T>(), libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE, -1, 0)
+        };
+        assert!(p != libc::MAP_FAILED, "reserving a name array");
+        p as *mut T
+    }
+    /// The values of the file at `path`, then room for more.
+    fn of_file(path: &Path) -> MapVec<T> {
+        let ptr = Self::reserve();
+        let f = std::fs::File::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let bytes = f.metadata().expect("snapshot file").len() as usize;
+        assert!(bytes % size_of::<T>() == 0 && bytes / size_of::<T>() <= MAPVEC_CAP, "{}: bad length", path.display());
+        if bytes > 0 {
+            // SAFETY: replaces the start of the reservation by a private copy-on-write mapping of the file, which
+            // is only ever replaced (`env::replace`), never modified in place.
+            let p = unsafe {
+                libc::mmap(ptr as *mut libc::c_void, bytes, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_FIXED, std::os::fd::AsRawFd::as_raw_fd(&f), 0)
+            };
+            assert!(p == ptr as *mut libc::c_void, "mapping {}", path.display());
+        }
+        MapVec { ptr, len: bytes / size_of::<T>() }
+    }
+    #[inline]
+    fn len(&self) -> usize {
+        self.len
+    }
+    #[inline]
+    fn push(&mut self, x: T) {
+        assert!(self.len < MAPVEC_CAP, "more than {MAPVEC_CAP} names or symbol bytes");
+        // SAFETY: inside the reservation.
+        unsafe { self.ptr.add(self.len).write(x) };
+        self.len += 1;
+    }
+    fn extend_from_slice(&mut self, xs: &[T]) {
+        for &x in xs {
+            self.push(x);
+        }
+    }
+    #[inline]
+    fn as_slice(&self) -> &[T] {
+        // SAFETY: the first `len` values are written or mapped.
+        unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
+    }
+}
+
+impl<T: bytemuck::Pod> Default for MapVec<T> {
+    fn default() -> MapVec<T> {
+        MapVec { ptr: Self::reserve(), len: 0 }
+    }
+}
+
+impl<T: bytemuck::Pod> std::ops::Index<usize> for MapVec<T> {
+    type Output = T;
+    #[inline]
+    fn index(&self, i: usize) -> &T {
+        &self.as_slice()[i]
+    }
+}
+
+impl<T: bytemuck::Pod> Drop for MapVec<T> {
+    fn drop(&mut self) {
+        // SAFETY: the reservation made in `reserve`, with its size.
+        unsafe { libc::munmap(self.ptr as *mut libc::c_void, MAPVEC_CAP * size_of::<T>()) };
+    }
+}
+
 #[derive(Default)]
 pub struct Names {
-    nodes: Vec<(Name, Part)>,
+    base: Base,
+    /// Every name: its prefix and last component.
+    nodes: MapVec<BNode>,
     /// Number of components of each name.
-    depth: Vec<u32>,
+    depth: MapVec<u32>,
+    /// Names after the base.
     map: FxHashMap<(Name, Part), Name>,
-    strs: Vec<Box<str>>,
+    /// Every symbol: symbol `i` is `sym_bytes[sym_end[i - 1]..sym_end[i]]`.
+    sym_bytes: MapVec<u8>,
+    sym_end: MapVec<u32>,
+    /// Symbols after the base.
     str_map: FxHashMap<Box<str>, u32>,
     /// The names `of` made, by their dotted strings.
     of_map: FxHashMap<Box<str>, Name>,
 }
 
+fn part_hash(pre: Name, p: Part) -> u64 {
+    let (num, val) = match p {
+        Part::Str(s) => (0u64, s as u64),
+        Part::Num(k) => (1, k),
+    };
+    ((pre.0 as u64) << 1 | num).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ val.wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
+}
+fn str_hash(s: &str) -> u64 {
+    // FNV-1a: fixed, as the tables are written to disk.
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in s.as_bytes() {
+        h = (h ^ b as u64).wrapping_mul(0x0100_0000_01b3);
+    }
+    h
+}
+fn slot(h: u64, len: usize) -> usize {
+    (h.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) as usize & (len - 1)
+}
+
+fn map(path: &Path) -> &'static [u8] {
+    let f = std::fs::File::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    // SAFETY: snapshot files are only ever replaced (`env::replace`), never modified in place.
+    let m = unsafe { memmap2::Mmap::map(&f) }.expect("mmap");
+    let m: &'static memmap2::Mmap = Box::leak(Box::new(m));
+    &m[..]
+}
+
 impl Names {
     pub fn new() -> Self {
         let mut n = Names::default();
-        n.nodes.push((Name::ANON, Part::Num(0)));
+        n.nodes.push(BNode { pre: 0, num: 1, val: 0 });
         n.depth.push(0);
         n
     }
     pub fn len(&self) -> usize {
         self.nodes.len()
     }
+    /// The base's symbol `s`.
+    fn base_sym(&self, s: &str) -> Option<u32> {
+        let t = self.base.sym_table;
+        if t.is_empty() {
+            return None;
+        }
+        let mut i = slot(str_hash(s), t.len());
+        loop {
+            if t[i] == 0 {
+                return None;
+            }
+            let id = t[i] - 1;
+            if self.sym_str(id) == s {
+                return Some(id);
+            }
+            i = (i + 1) & (t.len() - 1);
+        }
+    }
+    /// The base's name `pre.p`.
+    fn base_find(&self, pre: Name, p: Part) -> Option<Name> {
+        let t = self.base.name_table;
+        if t.is_empty() {
+            return None;
+        }
+        let mut i = slot(part_hash(pre, p), t.len());
+        loop {
+            if t[i] == 0 {
+                return None;
+            }
+            let id = Name(t[i] - 1);
+            if self.prefix(id) == pre && self.part(id) == p {
+                return Some(id);
+            }
+            i = (i + 1) & (t.len() - 1);
+        }
+    }
     pub fn sym(&mut self, s: &str) -> u32 {
+        if let Some(i) = self.base_sym(s) {
+            return i;
+        }
         if let Some(&i) = self.str_map.get(s) {
             return i;
         }
-        let i = self.strs.len() as u32;
-        self.strs.push(s.into());
+        let i = self.sym_end.len() as u32;
+        self.sym_bytes.extend_from_slice(s.as_bytes());
+        self.sym_end.push(self.sym_bytes.len() as u32);
         self.str_map.insert(s.into(), i);
         i
     }
     pub fn sym_str(&self, i: u32) -> &str {
-        &self.strs[i as usize]
+        let start = if i == 0 { 0 } else { self.sym_end[i as usize - 1] as usize };
+        // SAFETY: the bytes of each symbol were copied from a `str`.
+        unsafe { std::str::from_utf8_unchecked(&self.sym_bytes.as_slice()[start..self.sym_end[i as usize] as usize]) }
     }
     pub fn mk(&mut self, pre: Name, p: Part) -> Name {
-        if let Some(&n) = self.map.get(&(pre, p)) {
+        if let Some(n) = self.find(pre, p) {
             return n;
         }
-        let n = Name(self.nodes.len() as u32);
-        self.nodes.push((pre, p));
-        self.depth.push(self.depth[pre.0 as usize] + 1);
+        let n = Name(self.len() as u32);
+        let (num, val) = match p {
+            Part::Str(s) => (0, s as u64),
+            Part::Num(k) => (1, k),
+        };
+        self.nodes.push(BNode { pre: pre.0, num, val });
+        let d = self.num_parts(pre) as u32 + 1;
+        self.depth.push(d);
         self.map.insert((pre, p), n);
         n
     }
     pub fn find(&self, pre: Name, p: Part) -> Option<Name> {
-        self.map.get(&(pre, p)).copied()
+        self.base_find(pre, p).or_else(|| self.map.get(&(pre, p)).copied())
     }
     pub fn str(&mut self, pre: Name, s: &str) -> Name {
         let i = self.sym(s);
@@ -84,11 +263,14 @@ impl Names {
         self.of_map.insert(s.into(), n);
         n
     }
+    #[inline]
     pub fn prefix(&self, n: Name) -> Name {
-        self.nodes[n.0 as usize].0
+        Name(self.nodes[n.0 as usize].pre)
     }
+    #[inline]
     pub fn part(&self, n: Name) -> Part {
-        self.nodes[n.0 as usize].1
+        let b = self.nodes[n.0 as usize];
+        if b.num != 0 { Part::Num(b.val) } else { Part::Str(b.val as u32) }
     }
     /// The last component as a string, if it is one.
     pub fn last_str(&self, n: Name) -> Option<&str> {
@@ -218,10 +400,75 @@ impl Names {
         }
         s
     }
-    pub fn strs(&self) -> &[Box<str>] {
-        &self.strs
+
+    /// The number of symbols.
+    pub fn sym_count(&self) -> usize {
+        self.sym_end.len()
     }
-    pub fn nodes(&self) -> &[(Name, Part)] {
-        &self.nodes
+    /// The hash tables of every name and symbol, as `map_base` reads them.
+    fn tables(&self) -> (Vec<u32>, Vec<u32>) {
+        let n = self.len();
+        let nsyms = self.sym_end.len() as u32;
+        let mut name_table = vec![0u32; (2 * n).next_power_of_two()];
+        for i in 1..n as u32 {
+            let mut j = slot(part_hash(self.prefix(Name(i)), self.part(Name(i))), name_table.len());
+            while name_table[j] != 0 {
+                j = (j + 1) & (name_table.len() - 1);
+            }
+            name_table[j] = i + 1;
+        }
+        let mut sym_table = vec![0u32; (2 * nsyms as usize).max(2).next_power_of_two()];
+        for i in 0..nsyms {
+            let mut j = slot(str_hash(self.sym_str(i)), sym_table.len());
+            while sym_table[j] != 0 {
+                j = (j + 1) & (sym_table.len() - 1);
+            }
+            sym_table[j] = i + 1;
+        }
+        (name_table, sym_table)
+    }
+    /// Write every name and symbol to `dir` as a base for `map_base`, with its hash tables.
+    pub fn save(&self, dir: &Path) -> std::io::Result<()> {
+        let (name_table, sym_table) = self.tables();
+        let write = |f: &str, b: &[u8]| crate::env::replace(&dir.join(f), b);
+        write("name_nodes.bin", bytemuck::cast_slice(self.nodes.as_slice()))?;
+        write("name_depth.bin", bytemuck::cast_slice(self.depth.as_slice()))?;
+        write("sym_end.bin", bytemuck::cast_slice(self.sym_end.as_slice()))?;
+        write("sym_bytes.bin", self.sym_bytes.as_slice())?;
+        write("name_table.bin", bytemuck::cast_slice(&name_table))?;
+        write("sym_table.bin", bytemuck::cast_slice(&sym_table))
+    }
+    /// The first `names` names and `syms` symbols that `save` wrote to `dir`, mapped, with hash tables of their own.
+    pub fn map_prefix(dir: &Path, names: usize, syms: usize) -> Names {
+        let mut n = Names {
+            nodes: MapVec::of_file(&dir.join("name_nodes.bin")),
+            depth: MapVec::of_file(&dir.join("name_depth.bin")),
+            sym_bytes: MapVec::of_file(&dir.join("sym_bytes.bin")),
+            sym_end: MapVec::of_file(&dir.join("sym_end.bin")),
+            ..Default::default()
+        };
+        assert!(names <= n.nodes.len && syms <= n.sym_end.len, "a prefix beyond the snapshot's names");
+        n.nodes.len = names;
+        n.depth.len = names;
+        n.sym_bytes.len = if syms == 0 { 0 } else { n.sym_end[syms - 1] as usize };
+        n.sym_end.len = syms;
+        let (name_table, sym_table) = n.tables();
+        n.base = Base { name_table: Vec::leak(name_table), sym_table: Vec::leak(sym_table) };
+        n
+    }
+    /// The names `save` wrote to `dir`, mapped.
+    pub fn map_base(dir: &Path) -> Names {
+        let base = Base {
+            name_table: bytemuck::cast_slice(map(&dir.join("name_table.bin"))),
+            sym_table: bytemuck::cast_slice(map(&dir.join("sym_table.bin"))),
+        };
+        Names {
+            base,
+            nodes: MapVec::of_file(&dir.join("name_nodes.bin")),
+            depth: MapVec::of_file(&dir.join("name_depth.bin")),
+            sym_bytes: MapVec::of_file(&dir.join("sym_bytes.bin")),
+            sym_end: MapVec::of_file(&dir.join("sym_end.bin")),
+            ..Default::default()
+        }
     }
 }
