@@ -2899,3 +2899,51 @@ def core.num.Usize.checked_next_power_of_two.Insts.CoreOpsFunctionFnOnceTupleUsi
 @[step] theorem core.option.Option.as_mut_drop_spec {T : Type} (value : Option T) :
     core.option.Option.as_mut value ⦃ out back => out = value ∧ back none = value ⦄ := by
   cases value <;> simp [core.option.Option.as_mut, Aeneas.Std.WP.spec_ok]
+
+/-- Comparing shared references delegates to the referenced values' ordering. -/
+@[rust_fun "core::cmp::impls::{core::cmp::Ord<&'0 @A>}::cmp"]
+def Shared0A.Insts.CoreCmpOrd.cmp {A : Type _} (ord : core.cmp.Ord A) :
+    A → A → Result Ordering := ord.cmp
+
+namespace StdModel
+
+/-- Consume the iterator left to right, retaining the first minimum on ties.
+Each comparison receives the retained value before the next yielded value. -/
+def minLoop {I T : Type _} (it : core.iter.traits.iterator.Iterator I T)
+    (ord : core.cmp.Ord T) (self : I) (best : T) : Result T := do
+  let (item, self) ← it.next self
+  match item with
+  | none => ok best
+  | some item =>
+    let order ← ord.cmp best item
+    minLoop it ord self (if order = .gt then item else best)
+partial_fixpoint
+
+end StdModel
+
+/-- Iterator minimum consumes every yielded value and returns the first minimum,
+or `none` if the first iterator call returns `none`. -/
+@[trait_default, rust_fun "core::iter::traits::iterator::Iterator::min"]
+def core.iter.traits.iterator.Iterator.min.default {I T : Type _}
+    (it : core.iter.traits.iterator.Iterator I T) (ord : core.cmp.Ord T)
+    (self : I) : Result (Option T) := do
+  let (item, self) ← it.next self
+  match item with
+  | none => ok none
+  | some item =>
+    let result ← StdModel.minLoop it ord self item
+    ok (some result)
+
+/-- String/str equality compares their UTF-8 byte sequences. -/
+@[rust_fun "alloc::string::{core::cmp::PartialEq<alloc::string::String, str>}::eq"]
+def alloc.string.String.Insts.CoreCmpPartialEqStr.eq (s : String) (bytes : Str) :
+    Result Bool := do
+  let encoded ← StdModel.strOfString s
+  ok (decide (encoded = bytes))
+
+/-- String/str inequality negates byte-sequence equality. -/
+@[rust_fun "alloc::string::{core::cmp::PartialEq<alloc::string::String, str>}::ne"]
+def alloc.string.String.Insts.CoreCmpPartialEqStr.ne (s : String) (bytes : Str) :
+    Result Bool := do
+  let equal ← alloc.string.String.Insts.CoreCmpPartialEqStr.eq s bytes
+  ok (!equal)
