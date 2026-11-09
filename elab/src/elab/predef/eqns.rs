@@ -80,6 +80,15 @@ impl<C: Core> Elab<C> {
         Ok(Some(name))
     }
 
+    /// `c.eq_def : ∀ xs, c xs = body` for the pre-definition `p` of a recursive function, realized as its statement.
+    pub(super) fn realize_unfold_eq_statement(&mut self, p: &super::PreDef) -> R<()> {
+        let name = self.eq_like_name(p.name, "eq_def");
+        let (ty, rfl) = self.unfold_eq_type(p.name, &p.lparams, p.value, false)?;
+        let ty = self.let_to_have(ty)?;
+        self.realize_eqn(name, p.lparams.clone(), ty, rfl);
+        Ok(())
+    }
+
     /// `∀ xs, c xs = body` for the value `fun xs => body` (with `letToHave` left out: realized statements keep
     /// `let`s), and whether `Eq.refl` proves it (Lean's `tryURefl`).
     fn unfold_eq_type(&mut self, c: Name, lparams: &[Name], value: Expr, cleanup: bool) -> R<(Expr, bool)> {
