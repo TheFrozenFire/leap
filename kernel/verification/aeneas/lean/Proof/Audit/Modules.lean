@@ -36,6 +36,7 @@ import Proof.Inductive.CheckerInitialization
 import Proof.Inductive.CheckerLocal
 import Proof.Inductive.CheckerLocalContext
 import Proof.Inductive.CheckerLocalReset
+import Proof.Inductive.CheckerPhaseBounds
 import Proof.Inductive.CheckerPi
 import Proof.Inductive.CheckerProposition
 import Proof.Inductive.CheckerSort
@@ -180,6 +181,7 @@ import Proof.Inductive.RuleInstallation
 import Proof.Inductive.SameTerm
 import Proof.Inductive.SavedLocalInvariant
 import Proof.Inductive.ScopeIssuance
+import Proof.Inductive.ScopePreservation
 import Proof.Inductive.ScopeSelection
 import Proof.Inductive.SpineExpressions
 import Proof.Inductive.StoredSyntax
