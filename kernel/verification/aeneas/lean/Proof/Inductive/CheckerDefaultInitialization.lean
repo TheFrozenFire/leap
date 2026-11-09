@@ -22,6 +22,7 @@ private theorem store_default_initial_facts {store names environment} (W : World
       ∀ (e : nbe.EnvId) (node : nbe.EnvNode), store.envs.val[e.val]? = some node → node.frame = nbe.NONE := by
   have root := store_default_root (names := names) (environment := environment) created
   have emptyLevels := store_default_emptyLevels (names := names) (environment := environment) created
+  have frameStorage := store_default_frameStorage (names := names) (environment := environment) created
   have extended := (defaultStore_spec store created names environment W).2.2.2.2.2
   unfold nbe.Store.Insts.CoreDefaultDefault.default at created
   simp only [std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default,
@@ -50,7 +51,7 @@ private theorem store_default_initial_facts {store names environment} (W : World
   have spineShape := vec_push spineCall
   have envShape := vec_push envCall
   have listShape := vec_push listCall
-  refine ⟨⟨extended, ?_, ?_, root, emptyLevels, spine, wf, ?_, ?_⟩, ?_, rfl, ?_⟩
+  refine ⟨⟨extended, ?_, ?_, root, emptyLevels, spine, wf, ?_, ?_, frameStorage⟩, ?_, rfl, ?_⟩
   · intro v n levels cls spine found
     by_cases zero : v.val = 0 <;> simp [Rd.slotVal, valsShape, zero] at found
   · simp [spineShape]
@@ -106,7 +107,8 @@ theorem store_invariant_scope_context {W names store environment scopes context}
   exact ⟨invariant.extended, invariant.classes, invariant.emptySpine,
     invariant.rootEnv.mono growth, growth.lvls invariant.emptyLevels, invariant.spines,
     invariant.universes, invariant.strings,
-    ⟨invariant.bounds.vals, invariant.bounds.envs, invariant.bounds.spines, invariant.bounds.lists⟩⟩
+    ⟨invariant.bounds.vals, invariant.bounds.envs, invariant.bounds.spines, invariant.bounds.lists⟩,
+    invariant.frameStorage⟩
 
 /-- Creating a checker from the default store establishes every structural store clause of the evaluator invariant. -/
 theorem checker_new_default_storeInvariant {terms environment store params checker names} (W : World)

@@ -1,6 +1,10 @@
 import Proof.Inductive.CheckingInterpretation
 import Proof.Nbe.StoredSyntax
 import Proof.Nbe.SemanticInst
+import Proof.Nbe.ValidatedSignatures
+import Proof.Nbe.RecursorRuleTyping
+import Proof.Nbe.NativeStepsTyped
+import Proof.Nbe.QuotSignatures
 
 open Aeneas Aeneas.Std Kernel.Proof.Spec
 
@@ -40,9 +44,10 @@ theorem template_arguments_closed (binders : List Local) :
 
 namespace Needs
 
-/-- SP interface: replacing the innermost capture by its fully checked, bound-variable-closed source term preserves full inference, up to conversion of the inferred type. Declaration syntax is index-free so substitution cannot capture a declaration's loose indices; installed constructor types have full checks, and safe definition values retain full inference and conversion to their declared types, in the current world. -/
+/-- SP interface: replacing the innermost capture by its fully checked, bound-variable-closed source term preserves full inference, up to conversion of the inferred type. Declaration syntax is index-free; current-world constructor checks and definition-body comparisons retain declaration formation. The successor signature and step-gated recursor, native and quotient contracts support literal exposure. -/
 def TypedTermSubstitution (W : World) : Prop :=
   W.SyntaxStored → WorldComplete W → ConstructorTypesChecked W → DefinitionBodiesChecked W →
+  NatSuccSignature W → RecursorRulesTyped W → NativeStepsTyped W → QuotSignatures W →
   ∀ Δ G names engine assignment captured body argument substituted bodyExpr argumentExpr argumentType value bodyType,
     Inv W G Δ names engine →
     ExprReads W.terms W.environment assignment body bodyExpr →

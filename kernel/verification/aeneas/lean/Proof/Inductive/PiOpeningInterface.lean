@@ -11,7 +11,7 @@ namespace Needs
 /-- SP interface for opening a fully checked Π with a recorded explicit local of its domain type. The full Π check supplies the codomain check under a fresh rigid; the conclusion instantiates that check with the local and retains its sort witness. The stored result uses the closed free-local argument, so ordinary `instantiate1` is capture-safe. -/
 def TypedPiLocalOpening (W : World) : Prop :=
   W.SyntaxStored → WorldComplete W → ConstructorTypesChecked W → DefinitionBodiesChecked W →
-  RecursorRulesTyped W →
+  NatSuccSignature W → RecursorRulesTyped W → NativeStepsTyped W → QuotSignatures W →
   ∀ Δ G names engine assignment signature domain body argument opened index declaration
       signatureType bodyExpr argumentExpr,
     Inv W G Δ names engine →

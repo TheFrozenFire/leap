@@ -16,6 +16,9 @@ theorem checker_subst_pi_local_opening
     (invariant : Inv W G Δ names before.en)
     (declarations : CheckedDeclarations W)
     (rules : RecursorRulesTyped W)
+    (successor : NatSuccSignature (worldWithTerms W before.en terms))
+    (native : NativeStepsTyped (worldWithTerms W before.en terms))
+    (quotient : QuotSignatures (worldWithTerms W before.en terms))
     (store : Terms.StoreInvariant before.en.t before.en.env assignment)
     (node : W.node signature = some (.Pi domain body))
     (checked : InferD W Δ .full (.mk id []) signature signatureType)
@@ -57,7 +60,7 @@ theorem checker_subst_pi_local_opening
     simpa only [worldWithTerms, ← invariant.world.environment] using resultRead
   refine ⟨extension, valid, preserved, ?_⟩
   exact opening _ valid.syntaxStored (retained.worldComplete valid.syntaxStored)
-    retained.constructorTypesChecked retained.definitionBodiesChecked currentRules
+    retained.constructorTypesChecked retained.definitionBodiesChecked successor currentRules native quotient
     Δ G names _ assignment signature domain body argument result index declaration signatureType bodyExpr argumentExpr
     valid (extension.node _ _ node) (extension.toWorldExtends.derives (inv_closed invariant) checked)
     localDeclaration explicit (extension.toWorldExtends.derives (inv_closed invariant) domainEvaluated)

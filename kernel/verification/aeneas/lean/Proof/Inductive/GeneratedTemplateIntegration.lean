@@ -12,6 +12,10 @@ open Nbe
 theorem checker_subst_full_body {W G Δ names} {before : check.Checker}
     {body argument result terms assignment bodyExpr argumentExpr captured argumentType value bodyType}
     (substitution : ∀ world, Needs.TypedTermSubstitution world)
+    (successor : ∀ world, NatSuccSignature world)
+    (recursors : ∀ world, RecursorRulesTyped world)
+    (native : ∀ world, NativeStepsTyped world)
+    (quotient : ∀ world, QuotSignatures world)
     (gate : Needs.NativeTermsFrame)
     (invariant : Inv W G Δ names before.en)
     (declarations : CheckedDeclarations W)
@@ -49,7 +53,8 @@ theorem checker_subst_full_body {W G Δ names} {before : check.Checker}
     simpa only [worldWithTerms, ← invariant.world.environment] using resultRead
   refine ⟨extension, valid, preserved, ?_⟩
   exact substitution _ valid.syntaxStored (retained.worldComplete valid.syntaxStored)
-    retained.constructorTypesChecked retained.definitionBodiesChecked Δ G names _ assignment captured body argument result
+    retained.constructorTypesChecked retained.definitionBodiesChecked
+      (successor _) (recursors _) (native _) (quotient _) Δ G names _ assignment captured body argument result
       bodyExpr argumentExpr argumentType value bodyType valid sourceWorld inputWorld targetWorld closedArgument
       (extension.toWorldExtends.derives (inv_closed invariant) argumentChecked)
       (extension.toWorldExtends.derives (inv_closed invariant) argumentEvaluated)
