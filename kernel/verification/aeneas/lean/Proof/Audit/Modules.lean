@@ -1231,6 +1231,8 @@ import Proof.Reader.Cursor
 import Proof.Reader.CursorEncoding
 import Proof.Reader.DecimalBytes
 import Proof.Reader.DecimalRendering
+import Proof.Reader.DeclAccessSource
+import Proof.Reader.DeclFieldSource
 import Proof.Reader.DeclarationCapture
 import Proof.Reader.DeclarationHeight
 import Proof.Reader.DeclarationInterface
@@ -1256,6 +1258,7 @@ import Proof.Reader.FastPaths
 import Proof.Reader.FastTables
 import Proof.Reader.FieldSource
 import Proof.Reader.GeneralIndexUpdates
+import Proof.Reader.HintSource
 import Proof.Reader.IndexUpdates
 import Proof.Reader.Indices
 import Proof.Reader.Initialization
@@ -1331,6 +1334,7 @@ import Proof.Reader.NaturalAccessors
 import Proof.Reader.NaturalJson
 import Proof.Reader.NaturalSource
 import Proof.Reader.RecordResolution
+import Proof.Reader.SignatureSource
 import Proof.Reader.SourceObjects
 import Proof.Reader.StringSource
 import Proof.Reader.Swar
