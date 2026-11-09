@@ -2,6 +2,7 @@
 pub mod ac;
 pub mod app;
 pub mod binders;
+pub mod command;
 pub mod congr;
 pub mod conv;
 pub mod decl;
@@ -29,6 +30,7 @@ pub mod simp_arith;
 pub mod simp_lit;
 pub mod split;
 pub mod structinst;
+pub mod syntax_cmds;
 pub mod tactic;
 pub mod tactic_basic;
 
@@ -67,6 +69,8 @@ pub struct Scope {
     pub local_red: Vec<(Name, crate::info::Red)>,
     /// An enclosing `@[expose] section`: its definitions' bodies are exported.
     pub expose: bool,
+    /// The `variable`s in scope.
+    pub vars: Vec<decl::Var>,
 }
 
 /// The pending synthetic metavariables, oldest first, and their kinds: persistent, so that saving
@@ -101,6 +105,10 @@ pub struct Elab<C: Core> {
     pub m: C,
     pub k: Kinds,
     pub scope: Scope,
+    /// The enclosing scopes, outermost first.
+    pub scopes: Vec<command::OuterScope>,
+    /// The effects of the commands since `take_effects`.
+    pub effects: command::CommandEffects,
     pub pending: Pending,
     pub synth: Synth,
     /// Universe names usable in the declaration, in order.
@@ -186,6 +194,8 @@ impl<C: Core> Elab<C> {
             m,
             k,
             scope: Scope::default(),
+            scopes: Vec::new(),
+            effects: command::CommandEffects::default(),
             pending: Pending::new(),
             synth: Synth::default(),
             level_names: Vec::new(),

@@ -1,9 +1,9 @@
 //! Building the environment snapshot from the binary lean4export streams of its modules (`leapexport --modules`,
 //! see `bench/term-elab/export/LeapExport/Binary.lean`): their records in order, each a tag byte and its fields.
 use crate::env::{Const, Env, Hints, Kind, ModuleRec, RecRule, Store};
-use crate::expr::{self, Base, E, Expr, Exprs, Node, BI};
+use crate::expr::{self, E, Expr, Node, BI};
 use crate::level::{LNode, Level, LevelStore};
-use crate::name::{Name, Names};
+use crate::name::Name;
 use num_bigint::BigUint;
 use rustc_hash::FxHashMap;
 
@@ -248,10 +248,7 @@ pub fn build(dir: &std::path::Path, snap: &std::path::Path) -> (Store, Env, Vec<
     let prefix = recs.last().map(|r| r.bounds[4] as usize);
     let (st, consts) = match recs.last() {
         Some(r) => crate::env::load_prefix(snap, &r.bounds),
-        None => {
-            let ex = Exprs::new(Base { nodes: &[], info: &[], table: &[] }, Vec::new(), Vec::new());
-            (Store { names: Names::new(), lv: LevelStore::new(), ex, pool: Default::default() }, Vec::new())
-        }
+        None => (Store::empty(), Vec::new()),
     };
     let index = consts.iter().enumerate().map(|(i, c)| (c.name, i as u32)).collect();
     let mut b = Builder { st, consts, index, names: Vec::new(), levels: Vec::new(), exprs: Vec::new() };
@@ -280,6 +277,16 @@ pub fn build(dir: &std::path::Path, snap: &std::path::Path) -> (Store, Env, Vec<
         _ => expr::build_table(&[base, new]),
     };
     (b.st, Env::new(b.consts), recs, table)
+}
+
+/// The constants of one module's export `bytes`, their terms made in `st`.
+pub fn read_module(st: Store, bytes: &[u8]) -> (Store, Vec<Const>) {
+    let mut b = Builder { st, consts: Vec::new(), index: FxHashMap::default(), names: vec![Name::ANON], levels: vec![LevelStore::ZERO], exprs: Vec::new() };
+    let mut r = R { b: bytes, at: 0 };
+    while r.at < bytes.len() {
+        b.record(&mut r);
+    }
+    (b.st, b.consts)
 }
 
 /// A hash of a module's export, to tell whether it changed.
