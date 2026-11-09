@@ -3,12 +3,26 @@
 // Explicit matches avoid requiring closure contracts in the verification path.
 #![allow(clippy::manual_map, clippy::question_mark)]
 use rustc_hash::FxHashMap;
+#[cfg(not(verus))]
+use crate::storage::{Map, StableHash};
+#[cfg(verus)]
+use rustc_hash::FxHashMap as Map;
+#[cfg(verus)]
+use std::hash::Hash as StableHash;
 use std::{hash::Hash, sync::Arc};
 #[cfg(verus)]
 use vstd::prelude::*;
 
 #[cfg(not(verus))]
-impl<K: Hash + Eq, V> Interner<K, V> {
+impl<K: Hash + Eq + StableHash, V> Interner<K, V> {
+    pub(crate) fn from_base(base: Map<K, V>) -> Self {
+        Self { base: Arc::new(base), tail: FxHashMap::default(), private: false }
+    }
+    pub(crate) fn entries(&self) -> Vec<(&K, &V)> {
+        let mut entries = self.base.iter().filter(|(key,_)| !self.tail.contains_key(*key)).collect::<Vec<_>>();
+        entries.extend(self.tail.iter());
+        entries
+    }
     pub fn allocation_counts(&self) -> (usize, usize, usize, usize) {
         (
             self.base.len(),
@@ -19,7 +33,7 @@ impl<K: Hash + Eq, V> Interner<K, V> {
     }
 }
 verified_items! {
-    pub struct Interner<K,V=u32> {base:Arc<FxHashMap<K,V>>,tail:FxHashMap<K,V>,private:bool}
+    pub struct Interner<K,V=u32> {base:Arc<Map<K,V>>,tail:FxHashMap<K,V>,private:bool}
     #[derive(Clone)]
     pub struct HintBucket {pub id:u32,pub rest:Option<Arc<HintBucket>>}
 }
@@ -33,11 +47,11 @@ verified_impl! {
     [impl<K,V> Default for Interner<K,V>] {
         fn default() -> (result:Self)
         [ensures result.frozen(),]
-        {Self {base:Arc::new(FxHashMap::default()),tail:FxHashMap::default(),private:false}}
+        {Self {base:Arc::new(Map::default()),tail:FxHashMap::default(),private:false}}
     }
 }
 verified_impl! {
-    [impl<K:Hash+Eq,V> Interner<K,V>] {
+    [impl<K:Hash+Eq+StableHash+Clone,V> Interner<K,V>] {
         pub fn get(&self,key:&K) -> (result:Option<&V>)
         []
         {
@@ -104,7 +118,7 @@ verified_impl! {
 }
 
 verified_impl! {
-    [impl<K:Hash+Eq+Copy,V:Clone> Interner<K,V>] {
+    [impl<K:Hash+Eq+StableHash+Copy,V:Clone> Interner<K,V>] {
         pub fn freeze(&mut self) -> (result:bool)
         [ensures result ==> final(self).frozen(),]
         {
