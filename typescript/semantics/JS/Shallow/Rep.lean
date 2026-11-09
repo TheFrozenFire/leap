@@ -2299,7 +2299,7 @@ theorem RepL.frozenNew_fresh {Δ : Fn ν} {L : ν → Loc} {Es : List EnvLoc} {s
         · rw [SVal.frozen_of_not_obj (by simpa using ho)] at hm; cases hm
     exact ⟨fun e => by subst e; lomega, fun hm' => by have := hin m hm'; lomega⟩
 
-omit [DecidableEq ν] in
+omit [VarNames ν] [DecidableEq ν] in
 /-- `FrozenNew` for a new object without pairs or arrays inside, not a pair variable, at a location
 that is none of the pairs where the body may write it. -/
 theorem frozenNew_flat {Δ : Fn ν} {L : ν → Loc} {scs : List (Scope ν)} {s : σ} {st : State} {x : ν}
@@ -2322,7 +2322,7 @@ theorem RepL.frozenAt_lt {Δ : Fn ν} {L : ν → Loc} {Es : List EnvLoc} {scs :
     · exact SVal.frozen_lt (h.holdsR hy ho) m hm
     · rw [SVal.frozen_of_not_obj (by simpa using ho)] at hm; cases hm
 
-omit [DecidableEq ν] in
+omit [VarNames ν] [DecidableEq ν] in
 /-- `FrozenNew` for a new value that is not an object. -/
 theorem frozenNew_scalar {Δ : Fn ν} {L : ν → Loc} {scs : List (Scope ν)} {s : σ} {st : State} {x : ν}
     {v : SVal} {l : Loc} (hv : v.isObj = false) (hfv : x ∉ Δ.frozenVars) (hwr : x ∉ Δ.writable) :

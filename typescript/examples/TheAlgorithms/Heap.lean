@@ -583,7 +583,7 @@ theorem extract_min {s : State} {l : Loc} {h : MinHeap} (hw : World s) (hrw : Wo
     ∃ m h', (h'.heap ++ #[m]).toList.Perm h.heap.toList ∧ (∀ x ∈ h'.heap.toList, JS.Number.lessThan x m = some false) ∧
       «MinHeap».Inv h' ∧
       Total (callFunction · (.object f₅) (.object l) [])
-        (CallPost s realm [(l, .inst («MinHeap_inst» h'))] (fun v _ => v = .number m ∧ True) False s.host) s := by
+        (CallPost s realm [(l, .inst («MinHeap_inst» h'))] (l :: (SVal.inst («MinHeap_inst» h)).frozen s l) (fun v _ => v = .number m ∧ True) False s.host) s := by
   obtain ⟨r, hr, hp, hm, hi, -⟩ := «MinHeap.extract_spec» h hn h0 hinv
   exact ⟨r.1, r.2, hp, (min_of_perm hp hm).2.2, hi, «MinHeap.extract_link» hr s l hw hrw hx henv hinst⟩
 

@@ -192,6 +192,7 @@ theorem link_callR {s realm : State} {l : Loc} {o : Obj} {cl : Closure} {body : 
     obtain ⟨ht, L', x, ⟨sc, rfl, hpre⟩, hL'⟩ := hv
     exact hq.2 ht L' sc st' v hpre hL'
 
+omit [VarNames ν] in
 /-- The pairs at the entry of a function without receiver: those inside its parameters, lent by
 the caller, none of them an object of a parameter the body may write or an instance. -/
 theorem frozenOk_entry {Δ : Fn ν} {L : ν → Loc} {params lex : Scope ν} {s₀ : σ} {st : State}
