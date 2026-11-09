@@ -3,6 +3,7 @@ import Proof.Inductive.StoredSyntax
 import Proof.Nbe.SemanticInst
 import Proof.Nbe.SourceInstantiation
 import Proof.Inductive.WorldClosure
+import Proof.Nbe.RecursorRuleTyping
 
 open Aeneas Aeneas.Std Kernel.Proof.Spec
 
@@ -97,14 +98,16 @@ def TypedLocalAbstraction (W : World) : Prop :=
 
 universe v
 
-/-- SEM3 interface: evaluating an actually fully checked type gives the local-type readiness clause, with no source-variable instantiation. Both capture relations are explicit; installer roots have no captured cells. -/
+/-- SEM3 interface: evaluating an actually fully checked type gives the local-type readiness clause (`ReadyLocalType`), under the source instantiation the evaluation supplies: the checks of the definition bodies it unfolds, the typings of the recursor rules it applies, and the λ body checks the type's own full inference records. Both capture relations are explicit; installer roots have no captured cells, and captured cells mention no rigid variable. -/
 def CheckedTypeEvaluationReady {V : Type v} [ConLeche.SetTheory V]
     (W : World) (R : Reading V) : Prop :=
+  DefinitionBodiesChecked W → RecursorRulesTyped W →
   ∀ Δ θ captured term type level value values,
     SemWorld W R → FrameSat W R Δ θ →
     CapturesSat W R Δ θ .full captured term values → TypedCaptures W R Δ θ captured term values →
+    (∀ i a, captured.cell i = some a → a.Below 0) →
     InferD W Δ .full captured term type → WhnfD W Δ type (.sort level) →
-    EvalD W Δ captured term value → ReadyVal W Δ value ⟨.code (.sort level) .atom, []⟩
+    EvalD W Δ captured term value → ReadyLocalType W R Δ θ value
 
 end Needs
 
@@ -123,13 +126,14 @@ theorem typedTermSubstitution (W : World) : Needs.TypedTermSubstitution W := by
 theorem checkedTypeEvaluationReady_of_semantics {V : Type v} [ConLeche.SetTheory V]
     {W : World} {R : Reading V} (realization : RealizeFull W R) (evaluation : EvalSound W R) :
     Needs.CheckedTypeEvaluationReady W R := by
-  intro Δ θ captured term type level value values semWorld frame captures typed checked sort evaluated
+  intro _ _ Δ θ captured term type level value values semWorld frame captures typed _ checked sort evaluated
   obtain ⟨_, denotation, denotes⟩ := realization Δ θ captured term type values semWorld frame captures checked
   have ready : ReadyTerm W Δ captured term type [] :=
     ⟨captured, Δ.params, Δ.scope, .nil, checked, envInst_self⟩
   have result := evaluation Δ θ captured term type [] value values denotation semWorld frame typed ready denotes evaluated
   have readyValue := result.2.1 .atom 0 (.atom (whnf_sort_not_lamType sort))
-  exact .conv readyValue rfl (whnf_conv sort) (.atom (by simp [CVal.IsLamType]))
+  exact ⟨level, [], ⟨.conv readyValue rfl (.inl (whnf_conv sort)) (.atom (by simp [CVal.IsLamType])),
+    fun _ h => by cases h⟩, fun _ h => by cases h⟩
 
 /-- Exact abstraction readings retain the original checks and the independence of the earlier ambient declarations. -/
 theorem typedLocalAbstraction (W : World) : Needs.TypedLocalAbstraction W := by

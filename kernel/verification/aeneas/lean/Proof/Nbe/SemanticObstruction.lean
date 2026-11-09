@@ -274,7 +274,7 @@ theorem frameSat : FrameSat world (reading (V := V)) frame val := by
   · subst h0
     simp only [frame, ↓reduceIte] at hl
     cases hl
-    refine ⟨trivial, fun h hin => absurd hin (frame_types_headless 0 lt rfl h), ⟨ready_lt, .gSort⟩,
+    refine ⟨trivial, fun h hin => absurd hin (frame_types_headless 0 lt rfl h), ⟨ready_lt.elim fun u h => ⟨u, [], ⟨h, fun _ h => by cases h⟩, fun _ h => by cases h⟩, .gSort⟩,
       fun T hT => ?_, fun _ h => by cases h⟩
     rw [TypeRealizes.sort_inv hT]
     show (unitSet : V) ∈ˢ univ 0
@@ -284,7 +284,7 @@ theorem frameSat : FrameSat world (reading (V := V)) frame val := by
   · subst h1
     simp only [frame, Nat.one_ne_zero, ↓reduceIte] at hl
     cases hl
-    refine ⟨trivial, fun h hin => absurd hin (frame_types_headless 1 lT rfl h), ⟨ready_lT, graded_lT⟩,
+    refine ⟨trivial, fun h hin => absurd hin (frame_types_headless 1 lT rfl h), ⟨ready_lT.elim fun u h => ⟨u, [], ⟨h, fun _ h => by cases h⟩, fun _ h => by cases h⟩, graded_lT⟩,
       fun T hT => ?_, fun _ h => by cases h⟩
     cases hT with
     | @rPi _ _ _ _ _ dc D β Bk B hd hD hβ hB he =>
@@ -460,12 +460,19 @@ noncomputable def junkVal : Valuation V := { val with rigid := fun _ _ => univ 0
 
 theorem junk_frameSat : FrameSat world (reading (V := V)) frame junkVal := by
   intro i l hl
-  obtain ⟨hb, hls, ⟨hr, hg⟩, hm, hv⟩ := frameSat (V := V) i l hl
+  obtain ⟨hb, hls, ⟨-, hg⟩, hm, hv⟩ := frameSat (V := V) i l hl
   have back : ∀ {τ T}, τ.Below 0 → TypeRealizes world frame (reading (V := V)) junkVal τ T →
       TypeRealizes world frame reading val τ T := fun hτ hT =>
     hT.agree (fun i l hl => (frameSat (V := V) i l hl).1) (val (V := V)).rigid
       fun _ _ ho => absurd ho (Occ.not_below_zero hτ)
-  refine ⟨hb, fun h hin => absurd hin (frame_types_headless i l hl h), ⟨hr, ?_⟩,
+  have hrj : ReadyLocalType world (reading (V := V)) frame junkVal l.ty := by
+    have hl' : l = lt ∨ l = lT := by
+      simp only [frame] at hl
+      split_ifs at hl <;> simp_all
+    rcases hl' with rfl | rfl
+    · exact ready_lt.elim fun u h => ⟨u, [], ⟨h, fun _ h => by cases h⟩, fun _ h => by cases h⟩
+    · exact ready_lT.elim fun u h => ⟨u, [], ⟨h, fun _ h => by cases h⟩, fun _ h => by cases h⟩
+  refine ⟨hb, fun h hin => absurd hin (frame_types_headless i l hl h), ⟨hrj, ?_⟩,
     fun T hT => hm T (back hb hT), hv⟩
   exact hg.agree (fun i l hl => (frameSat (V := V) i l hl).1) (junkVal (V := V)).rigid
     fun _ _ ho => absurd ho (Occ.not_below_zero hb)
@@ -497,6 +504,65 @@ theorem not_leafSatPreserved :
   obtain ⟨hFS, hev, hc, hng⟩ := eval_unmentioned_leaf (V := V)
   exact hng (h frame junkVal σ0 _ _ _ _ hFS (fun _ _ hc => by simp [σ0, CEnv.cell, CEnv.cells] at hc)
     hev 0 _ hc)
+
+/-! ### An instantiation certificate's view is not the instantiated type's denotation -/
+
+/-- The type of `λ x : Prop, x`. -/
+def idPropType : CVal := .lamType propV σ0 4#u32
+
+/-- A neutral type `T`, and an argument `a : T`. -/
+def nType : CVal := .rigidVar 7 propV
+def nArg : CVal := .rigidVar 8 nType
+
+/-- The certificate of `idPropType`'s view: its domain `Prop`, at level `0`. -/
+def idPropCert : ViewCert := .pi propV 0 propV propV .atom .atom
+
+/-- The certificate of `idPropType` instantiated at `a`. -/
+def nCert : ViewCert := .inst idPropType idPropCert nArg
+
+/-- Every rigid variable denotes the proposition `unitSet`. -/
+noncomputable def rigidVal : Valuation V := { val with rigid := fun _ _ => unitSet }
+
+/-- **An instantiation certificate's view need not mean the instantiated
+type's denotation.** Instantiating the type of `λ x : Prop, x` at an argument
+`a : T`, for a neutral type `T`, infers `T`; the certificate records the
+instantiation, not the argument's typing, so it fits `T`. Where `a` denotes a
+proposition, the view, the fibre `Prop`, means `univ 0`, while `T` denotes only
+`unitSet`. -/
+theorem inst_view_not_denotation :
+    (∃ w, ViewCert.OK world frame nCert nType w) ∧
+      Interp world (reading (V := V)) frame nCert rigidVal nType (univ 0) ∧
+      (∀ y, ValDenotes world (reading (V := V)) frame rigidVal nType y → y = unitSet) ∧
+      (univ 0 : V) ≠ unitSet := by
+  have hcell : ∀ c, (σ0.push c).cell (0#u32 : Std.U32).val = some c := fun c => rfl
+  have hinst : ∀ c τ, DerivesS world frame (.vtype .io c τ) 3 →
+      DerivesS world frame (.inst idPropType c τ) 5 := fun c τ h =>
+    .instLamType (.inferBound node4 (hcell c) h)
+  have hokP : ViewCert.OK world frame idPropCert idPropType 7 :=
+    .pi (P := idPropType) (D := propV) (k := 0) (A := propV) (β := propV) (dc := .atom) (bc := .atom)
+      trivial .domLamType ⟨trivial, trivial⟩ trivial
+      (hinst _ _ (.vNeutral .headRigid .spineNil)) (.atom fun h => h) (.atom fun h => h)
+  refine ⟨⟨_, .inst trivial hokP (fun h => h) (fun _ _ _ h => by cases h)
+    (hinst nArg nType (.vNeutral .headRigid .spineNil))⟩, ?_, ?_, ?_⟩
+  · have hP : ViewDen world (reading (V := V)) frame idPropCert rigidVal idPropType
+        (.pi idPropType (univ 0) fun _ => .atom (univ 0)) :=
+      .pi (DV := .atom (univ 0)) (.atom .sort) fun _ _ => .atom .sort
+    have hx : ValDenotes world (reading (V := V)) frame rigidVal nArg unitSet := .rigid
+    have hxD : (unitSet : V) ∈ˢ univ 0 := univ_zero (V := V) ▸ unitSet_mem
+    exact ⟨_, .instView hP hx hxD, rfl⟩
+  · intro y h
+    unfold ValDenotes at h
+    generalize ha : SForm.val frame rigidVal nType y = f at h
+    cases h with
+    | rigid =>
+      simp only [nType, CVal.rigidVar, SForm.val.injEq] at ha
+      obtain ⟨-, rfl, -, h⟩ := ha
+      exact h
+    | _ => simp [nType, CVal.rigidVar] at ha
+  · intro h
+    have hm := unitSet_mem (V := V)
+    rw [← h] at hm
+    exact univ_not_mem_univZero 0 hm
 
 end EvalObstruction
 

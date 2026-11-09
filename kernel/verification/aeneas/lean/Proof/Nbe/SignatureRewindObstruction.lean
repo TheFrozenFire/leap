@@ -39,16 +39,14 @@ private theorem opaque_type_missing {W Δ p info j us τ}
     (declared : W.decl p = some info) (node : W.node info.ty = some (.Sort j))
     (missing : W.level j = none)
     (h : Derives W Δ (.vtype .io (.neutral (.const p us .Opaque) []) τ)) : False := by
-  cases h with
-  | vPiIO isPi _ => exact isPi
-  | vNeutral head spine =>
-    cases head with
-    | headConst found _ _ typed =>
+  obtain ⟨_, head⟩ := VTypeD.constNil_inv h
+  cases head with
+  | headConst found _ _ typed =>
+    cases Option.some.inj (found.symm.trans declared)
+    cases typed with
+    | constType found _ evaluated =>
       cases Option.some.inj (found.symm.trans declared)
-      cases typed with
-      | constType found _ evaluated =>
-        cases Option.some.inj (found.symm.trans declared)
-        exact eval_missing_level node missing evaluated
+      exact eval_missing_level node missing evaluated
 
 private theorem opaque_level_missing {W Δ p info j us u}
     (declared : W.decl p = some info) (node : W.node info.ty = some (.Sort j))

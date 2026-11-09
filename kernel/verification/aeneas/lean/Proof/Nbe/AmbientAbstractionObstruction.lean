@@ -57,9 +57,35 @@ theorem no_conversion {W Δ k} : ¬ ConvD W Δ (.rigidVar k (.sort Lvl.zero)) (p
 
 private theorem local_type {W Δ g id index ty τ}
     (h : VTypeD W Δ g (.neutral (.loc id index ty none) []) τ) : τ = ty := by
-  cases h with
-  | vNeutral head spine => cases head; cases spine; rfl
-  | vPiIO pi _ => cases pi
+  cases VTypeD.headNil_inv (fun _ hh => hh.loc_inv) h
+  rfl
+
+private def DistinctRev (k : Nat) : Form → Prop
+  | .conv x y | .cong x y =>
+    x = proposition.code 0 → y = .rigidVar k (.sort Lvl.zero) → False
+  | _ => True
+
+private theorem distinctRev {W Δ f k} (h : Derives W Δ f) : DistinctRev k f := by
+  induction h
+  all_goals simp only [DistinctRev, proposition, LocalCode.code, CVal.rigidVar] at *
+  all_goals try trivial
+  all_goals try (intro hx hy; cases hx; cases hy)
+  all_goals try solve | simp_all [SameClosure, SameHead, natPred, NatZero, IsPi]
+  all_goals try solve | exact (no_step_rigid (by assumption)).elim
+  all_goals try solve | exact (no_step_local (by assumption)).elim
+  all_goals try solve | cases (show Derives W _ (.etaConv _ _) from by assumption)
+  case convProof =>
+    have eq := local_type (by assumption)
+    apply not_prop_sort
+    rwa [← eq]
+  case convUnit =>
+    have eq := local_type (by assumption)
+    have hw := sort_whnf_eq (by rwa [← eq])
+    cases hw
+
+/-- Nor the fixed proposition local to the fresh variable. -/
+theorem no_conversion_rev {W Δ k} : ¬ ConvD W Δ (proposition.code 0) (.rigidVar k (.sort Lvl.zero)) :=
+  fun h => distinctRev h rfl rfl
 
 /-- The let body is fully checked while its annotation and ambient value use the same proposition local. -/
 theorem source_let_typed {W Δ prop j a y body}
@@ -72,11 +98,11 @@ theorem source_let_typed {W Δ prop j a y body}
     .inferFree aNode aLocal (.vNeutral .headLoc .spineNil)
   have yTyped : InferD W Δ .full (.mk id []) y (proposition.code 0) :=
     .inferFree yNode yLocal (.vNeutral .headLoc .spineNil)
-  refine .letFull bodyNode aTyped .whnfRefl yTyped (.free aNode aLocal) .convRefl
-    (.free yNode yLocal) ?_
+  refine .letFull (dir := true) bodyNode aTyped .whnfRefl yTyped (.free aNode aLocal) (fun _ => .convRefl)
+    (fun h => absurd h (by decide)) (.free yNode yLocal) ?_
   exact .inferSort sort zero (by intro _; unfold Ctx.Allows Lvl.under Lvl.zero; simp) rfl
 
-/-- Abstracting the proposition while retaining its dependent ambient value makes the let annotation fail conversion. -/
+/-- Abstracting the proposition while retaining its dependent ambient value makes the let annotation fail conversion, in either orientation. -/
 theorem abstracted_let_untypable {W Δ} {σ : CEnv} {prop b0 y body k τ}
     (bound : W.node b0 = some (.Bound 0#u32))
     (yNode : W.node y = some (.Free 1#u32)) (yLocal : Δ.locals 1 = some hypothesis)
@@ -84,7 +110,7 @@ theorem abstracted_let_untypable {W Δ} {σ : CEnv} {prop b0 y body k τ}
     ¬ InferD W Δ .full (σ.push (.rigidVar k (.sort Lvl.zero))) body τ := by
   intro h
   cases h with
-  | letFull hn _ _ inferred evaluated conversion _ _ =>
+  | @letFull _ _ _ _ _ _ _ _ _ _ dir _ _ hn _ _ inferred evaluated conversion conversion' _ _ =>
     rw [bodyNode] at hn; cases hn
     have annotation : ∀ {v}, EvalD W Δ (σ.push (.rigidVar k (.sort Lvl.zero))) b0 v →
         v = .rigidVar k (.sort Lvl.zero) := by
@@ -104,7 +130,9 @@ theorem abstracted_let_untypable {W Δ} {σ : CEnv} {prop b0 y body k τ}
       | _ => simp_all
     cases annotation evaluated
     cases valueType inferred
-    exact no_conversion conversion
+    cases dir
+    · exact no_conversion_rev (conversion' rfl)
+    · exact no_conversion (conversion rfl)
   | _ => simp_all
 
 /-- Closing a local while retaining an ambient hypothesis of its type cannot fully infer the resulting lambda. -/

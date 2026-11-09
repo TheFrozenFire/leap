@@ -1,4 +1,5 @@
 import Proof.Nbe.Code
+import Proof.Nbe.TagVariant
 import Proof.Nbe.IORel
 import Proof.Terms.Mask
 
@@ -818,13 +819,16 @@ inductive Derives (W : World) : Ctx → Form → Prop
   | appIOAvoids {Δ σ e f a T P τ} : W.node e = some (.App f a) →
       Derives W Δ (.infer .io σ f T) → Derives W Δ (.whnf T P) → IsPi P → PiAvoids W P →
       Derives W Δ (.inst P .unused τ) → Derives W Δ (.infer .io σ e τ)
-  | appFullUses {Δ σ e f a T P D ta A τ} : W.node e = some (.App f a) →
+  /- Argument and let-value checks convert in orientation `dir`: an unordered conversion cache replays either. -/
+  | appFullUses {Δ σ e f a T P D ta dir A τ} : W.node e = some (.App f a) →
       Derives W Δ (.infer .full σ f T) → Derives W Δ (.whnf T P) → IsPi P →
-      Derives W Δ (.dom P D) → Derives W Δ (.infer .full σ a ta) → Derives W Δ (.conv D ta) → PiUses W P →
+      Derives W Δ (.dom P D) → Derives W Δ (.infer .full σ a ta) →
+      (dir = true → Derives W Δ (.conv D ta)) → (dir = false → Derives W Δ (.conv ta D)) → PiUses W P →
       Derives W Δ (.eval σ a A) → Derives W Δ (.inst P A τ) → Derives W Δ (.infer .full σ e τ)
-  | appFullAvoids {Δ σ e f a T P D ta τ} : W.node e = some (.App f a) →
+  | appFullAvoids {Δ σ e f a T P D ta dir τ} : W.node e = some (.App f a) →
       Derives W Δ (.infer .full σ f T) → Derives W Δ (.whnf T P) → IsPi P →
-      Derives W Δ (.dom P D) → Derives W Δ (.infer .full σ a ta) → Derives W Δ (.conv D ta) → PiAvoids W P →
+      Derives W Δ (.dom P D) → Derives W Δ (.infer .full σ a ta) →
+      (dir = true → Derives W Δ (.conv D ta)) → (dir = false → Derives W Δ (.conv ta D)) → PiAvoids W P →
       Derives W Δ (.inst P .unused τ) → Derives W Δ (.infer .full σ e τ)
   | lamIO {Δ σ σ' e dom body d} : W.node e = some (.Lam dom body) →
       Derives W Δ (.eval σ dom d) → Agree W e σ σ' →
@@ -841,9 +845,10 @@ inductive Derives (W : World) : Ctx → Form → Prop
       Derives W Δ (.infer g σ e (.sort (u1.imax u2)))
   | letIO {Δ σ e t v b x τ} : W.node e = some (.Let t v b) → Derives W Δ (.eval σ v x) →
       Derives W Δ (.infer .io (σ.push x) b τ) → Derives W Δ (.infer .io σ e τ)
-  | letFull {Δ σ e t v b tt u vt tv x τ} : W.node e = some (.Let t v b) →
+  | letFull {Δ σ e t v b tt u vt tv dir x τ} : W.node e = some (.Let t v b) →
       Derives W Δ (.infer .full σ t tt) → Derives W Δ (.whnf tt (.sort u)) →
-      Derives W Δ (.infer .full σ v vt) → Derives W Δ (.eval σ t tv) → Derives W Δ (.conv tv vt) →
+      Derives W Δ (.infer .full σ v vt) → Derives W Δ (.eval σ t tv) →
+      (dir = true → Derives W Δ (.conv tv vt)) → (dir = false → Derives W Δ (.conv vt tv)) →
       Derives W Δ (.eval σ v x) → Derives W Δ (.infer .full (σ.push x) b τ) →
       Derives W Δ (.infer .full σ e τ)
   | inferProj {Δ g σ e n i s st sv τ} : W.node e = some (.Proj n i s) →
@@ -874,12 +879,16 @@ inductive Derives (W : World) : Ctx → Form → Prop
       Derives W Δ (.vtype .full (.lamType d σ b) (.sort (u1.imax u2)))
   | vNeutral {Δ g h es T τ} : Derives W Δ (.headTy g h T) →
       Derives W Δ (.spine g (.neutral h []) T es τ) → Derives W Δ (.vtype g (.neutral h es) τ)
+  /- A value-typing memo may return the type computed for a tag variant, re-materialized at its constants' current classes. -/
+  | vtypeVariant {Δ g c c' τ} : TagVariant W.ClassFits c c' → Derives W Δ (.vtype g c' τ) →
+      Derives W Δ (.vtype g c τ)
   | spineNil {Δ g c T} : Derives W Δ (.spine g c T [] T)
   | spineAppIO {Δ c T P a T' es τ} : Derives W Δ (.whnf T P) → IsPi P →
       Derives W Δ (.inst P a T') → Derives W Δ (.spine .io (c.snoc (.app a)) T' es τ) →
       Derives W Δ (.spine .io c T (.app a :: es) τ)
-  | spineAppFull {Δ c T P D a ta T' es τ} : Derives W Δ (.whnf T P) → IsPi P →
-      Derives W Δ (.dom P D) → Derives W Δ (.vtype .full a ta) → Derives W Δ (.conv D ta) →
+  | spineAppFull {Δ c T P D a ta dir T' es τ} : Derives W Δ (.whnf T P) → IsPi P →
+      Derives W Δ (.dom P D) → Derives W Δ (.vtype .full a ta) →
+      (dir = true → Derives W Δ (.conv D ta)) → (dir = false → Derives W Δ (.conv ta D)) →
       Derives W Δ (.inst P a T') → Derives W Δ (.spine .full (c.snoc (.app a)) T' es τ) →
       Derives W Δ (.spine .full c T (.app a :: es) τ)
   | spineProj {Δ g c T n i T' es τ} : Derives W Δ (.projType g c T n i T') →
@@ -937,6 +946,20 @@ abbrev WhnfD (W : World) (Δ : Ctx) (v r : CVal) : Prop := Derives W Δ (.whnf v
 
 abbrev ConvD (W : World) (Δ : Ctx) (x y : CVal) : Prop := Derives W Δ (.conv x y)
 
+/-- A conversion in orientation `dir`, as the argument-checking rules take it. -/
+theorem ConvD.oriented {W Δ x y} (h : ConvD W Δ x y ∨ ConvD W Δ y x) :
+    ∃ dir : Bool, (dir = true → ConvD W Δ x y) ∧ (dir = false → ConvD W Δ y x) := by
+  rcases h with h | h
+  · exact ⟨true, fun _ => h, fun h' => absurd h' (by decide)⟩
+  · exact ⟨false, fun h' => absurd h' (by decide), fun _ => h⟩
+
+/-- The conversion an argument-checking rule records, in either orientation. -/
+theorem ConvD.of_oriented {W Δ x y} {dir : Bool} (h₁ : dir = true → ConvD W Δ x y)
+    (h₂ : dir = false → ConvD W Δ y x) : ConvD W Δ x y ∨ ConvD W Δ y x := by
+  cases dir
+  · exact .inr (h₂ rfl)
+  · exact .inl (h₁ rfl)
+
 abbrev InferD (W : World) (Δ : Ctx) (g : Grade) (σ : CEnv) (e : Std.U32) (τ : CVal) : Prop :=
   Derives W Δ (.infer g σ e τ)
 
@@ -951,5 +974,243 @@ abbrev ProjTypeD (W : World) (Δ : Ctx) (g : Grade) (s st : CVal) (n : Std.U32) 
 
 /-- A type's weak head normal form is a sort. -/
 abbrev SortOf (W : World) (Δ : Ctx) (T : CVal) (u : Lvl) : Prop := WhnfD W Δ T (.sort u)
+
+/-! ### Inverting tag variants
+
+A tag variant of a code has its shape: sorts, literals and the unused code
+are their only variants, rigid and local heads keep their types, and a
+constant head keeps its handle and levels. -/
+
+theorem TagVariant.sort_inv {fits u c} (h : TagVariant fits (.sort u) c) : c = .sort u := by
+  cases h; rfl
+
+theorem TagVariant.nat_inv {fits k c} (h : TagVariant fits (.nat k) c) : c = .nat k := by
+  cases h; rfl
+
+theorem TagVariant.str_inv {fits e c} (h : TagVariant fits (.str e) c) : c = .str e := by
+  cases h; rfl
+
+theorem TagVariant.neutral_inv {fits h es c} (hv : TagVariant fits (.neutral h es) c) :
+    ∃ h' es', c = .neutral h' es' ∧ CHead.TagVariant fits h h' ∧ CElim.TagVariants fits es es' := by
+  cases hv with
+  | neutral hh hs => exact ⟨_, _, rfl, hh, hs⟩
+
+theorem CHead.TagVariant.rigid_inv {fits k ty h} (hv : CHead.TagVariant fits (.rigid k ty) h) :
+    h = .rigid k ty := by
+  cases hv; rfl
+
+theorem CHead.TagVariant.loc_inv {fits id i ty val h} (hv : CHead.TagVariant fits (.loc id i ty val) h) :
+    h = .loc id i ty val := by
+  cases hv; rfl
+
+theorem CHead.TagVariant.const_inv {fits n us c h} (hv : CHead.TagVariant fits (.const n us c) h) :
+    ∃ c', h = .const n us c' ∧ fits n c ∧ fits n c' := by
+  cases hv with
+  | const hc hc' => exact ⟨_, rfl, hc, hc'⟩
+
+theorem CElim.TagVariants.nil_inv {fits es} (hv : CElim.TagVariants fits [] es) : es = [] := by
+  cases hv; rfl
+
+theorem CElim.TagVariants.app_inv {fits a es es'} (hv : CElim.TagVariants fits (.app a :: es) es') :
+    ∃ a' es'', es' = .app a' :: es'' ∧ TagVariant fits a a' ∧ CElim.TagVariants fits es es'' := by
+  cases hv with
+  | app ha hs => exact ⟨_, _, rfl, ha, hs⟩
+
+/-- Each application argument of a variant spine varies one of the spine's. -/
+theorem CElim.TagVariants.app_rev {fits} :
+    ∀ {es es' : List CElim}, CElim.TagVariants fits es es' → ∀ a', CElim.app a' ∈ es' →
+      ∃ a, CElim.app a ∈ es ∧ TagRel fits .val a a'
+  | [], _, h => by cases h; simp
+  | .app x :: es, _, h => by
+    cases h with
+    | app hx hr =>
+      intro a' ha'
+      rcases List.mem_cons.mp ha' with he | he
+      · cases he; exact ⟨x, List.mem_cons_self, hx⟩
+      · obtain ⟨a, ha, hv⟩ := CElim.TagVariants.app_rev hr a' he
+        exact ⟨a, List.mem_cons_of_mem _ ha, hv⟩
+  | .proj n i :: es, _, h => by
+    cases h with
+    | proj hr =>
+      intro a' ha'
+      rcases List.mem_cons.mp ha' with he | he
+      · cases he
+      · obtain ⟨a, ha, hv⟩ := CElim.TagVariants.app_rev hr a' he
+        exact ⟨a, List.mem_cons_of_mem _ ha, hv⟩
+
+/-- Corresponding cells of variant cell lists: both empty, or variant values. -/
+def CellVariant (fits : U32 → nbe.Class → Prop) (o o' : Option CVal) : Prop :=
+  (o = none ∧ o' = none) ∨ ∃ a a', o = some a ∧ o' = some a' ∧ TagVariant fits a a'
+
+theorem cellsVariant_forall₂ {fits} :
+    ∀ {cs cs' : List (Option CVal)}, TagRel fits .cells cs cs' → List.Forall₂ (CellVariant fits) cs cs'
+  | [], _, h => by cases h; exact .nil
+  | Option.none :: _, _, h => by
+    cases h with
+    | none hr => exact .cons (Or.inl ⟨rfl, rfl⟩) (cellsVariant_forall₂ hr)
+  | Option.some _ :: _, _, h => by
+    cases h with
+    | some hx hr => exact .cons (Or.inr ⟨_, _, rfl, rfl, hx⟩) (cellsVariant_forall₂ hr)
+
+theorem cellVariant_rev {fits} :
+    ∀ {cs cs' : List (Option CVal)}, List.Forall₂ (CellVariant fits) cs cs' → ∀ (i : Nat) (a' : CVal),
+      (cs'[i]?).join = some a' → ∃ a, (cs[i]?).join = some a ∧ TagVariant fits a a'
+  | _, _, .nil => by simp
+  | _, _, .cons hc hr => by
+    intro i a' h'
+    cases i with
+    | zero =>
+      rcases hc with ⟨rfl, rfl⟩ | ⟨a, a'', rfl, rfl, hv⟩
+      · simp at h'
+      · simp at h'; subst h'; exact ⟨a, rfl, hv⟩
+    | succ i => simpa using cellVariant_rev hr i a' (by simpa using h')
+
+theorem cellVariant_isSome {fits} :
+    ∀ {cs cs' : List (Option CVal)}, List.Forall₂ (CellVariant fits) cs cs' → ∀ i : Nat,
+      ((cs[i]?).join).isSome → ((cs'[i]?).join).isSome
+  | _, _, .nil => by simp
+  | _, _, .cons hc hr => by
+    intro i h'
+    cases i with
+    | zero =>
+      rcases hc with ⟨rfl, rfl⟩ | ⟨a, a'', rfl, rfl, hv⟩
+      · simp at h'
+      · simp
+    | succ i => simpa using cellVariant_isSome hr i (by simpa using h')
+
+/-- Each cell of a variant environment varies the environment's. -/
+theorem CEnv.TagVariant.cell_rev {fits σ σ'} (h : CEnv.TagVariant fits σ σ') {i a'}
+    (h' : σ'.cell i = some a') : ∃ a, σ.cell i = some a ∧ _root_.Kernel.Proof.Nbe.TagVariant fits a a' := by
+  cases h with
+  | env hc => exact cellVariant_rev (cellsVariant_forall₂ hc) i a' h'
+
+/-- A variant environment has the cells the environment has. -/
+theorem CEnv.TagVariant.cell_isSome {fits σ σ'} (h : CEnv.TagVariant fits σ σ') {i}
+    (h' : (σ.cell i).isSome) : (σ'.cell i).isSome := by
+  cases h with
+  | env hc => exact cellVariant_isSome (cellsVariant_forall₂ hc) i h'
+
+/-- A variant of an appended spine is an appended variant. -/
+theorem CElim.TagVariants.append_inv {fits} :
+    ∀ {first rest es' : List CElim}, CElim.TagVariants fits (first ++ rest) es' →
+      ∃ first' rest', es' = first' ++ rest' ∧ CElim.TagVariants fits first first' ∧
+        CElim.TagVariants fits rest rest'
+  | [], _, _, h => ⟨[], _, rfl, .nil, h⟩
+  | .app _ :: _, _, _, h => by
+    cases h with
+    | app ha hr =>
+      obtain ⟨first', rest', rfl, hf, hr'⟩ := CElim.TagVariants.append_inv hr
+      exact ⟨_ :: first', rest', rfl, .app ha hf, hr'⟩
+  | .proj _ _ :: _, _, _, h => by
+    cases h with
+    | proj hr =>
+      obtain ⟨first', rest', rfl, hf, hr'⟩ := CElim.TagVariants.append_inv hr
+      exact ⟨_ :: first', rest', rfl, .proj hf, hr'⟩
+
+/-- A variant of an application-only spine is application-only. -/
+theorem CElim.TagVariants.noProj {fits} :
+    ∀ {es es' : List CElim}, CElim.TagVariants fits es es' → NoProj es → NoProj es'
+  | [], _, h, _ => by cases h; intro e he; simp at he
+  | .app _ :: _, _, h, hn => by
+    cases h with
+    | app _ hr =>
+      intro e he
+      rcases List.mem_cons.mp he with rfl | he
+      · exact ⟨_, rfl⟩
+      · exact CElim.TagVariants.noProj hr (fun e' he' => hn e' (List.mem_cons_of_mem _ he')) e he
+  | .proj _ _ :: _, _, _, hn => by
+    obtain ⟨_, h⟩ := hn _ List.mem_cons_self
+    cases h
+
+/-- Freshness at each kind of tagged code. -/
+def TagKind.FreshAt (k : Nat) : (kind : TagKind) → kind.Code → Prop
+  | .val, c => CVal.Fresh k c
+  | .head, h => CHead.Fresh k h
+  | .spine, es => CElim.FreshAll k es
+  | .env, σ => CEnv.Fresh k σ
+  | .cells, cs => CEnv.FreshCells k cs
+
+/-- Tag variation keeps freshness: it keeps the rigid heads. -/
+theorem TagRel.freshAt_iff {fits kind l r} (k : Nat) (h : TagRel fits kind l r) :
+    kind.FreshAt k l ↔ kind.FreshAt k r := by
+  induction h <;> simp_all [TagKind.FreshAt, CVal.Fresh, CHead.Fresh, CElim.FreshAll, CEnv.Fresh,
+    CEnv.FreshCells]
+
+theorem TagVariant.fresh_iff {fits c c'} (k : Nat) (h : TagVariant fits c c') : c.Fresh k ↔ c'.Fresh k :=
+  TagRel.freshAt_iff k h
+
+/-- A variant of a rigid or local variable is itself. -/
+theorem TagVariant.var_inv {fits h c} (hh : ∀ h', CHead.TagVariant fits h h' → h' = h)
+    (hv : TagVariant fits (.neutral h []) c) : c = .neutral h [] := by
+  obtain ⟨h', es', rfl, hh', hs⟩ := hv.neutral_inv
+  rw [hh h' hh', hs.nil_inv]
+
+/-! ### Inverting value typing through tag variants
+
+A value-typing memo may type a tag variant (`vtypeVariant`). Atoms and
+variables are their own variants up to constant tags, so their typings invert
+as without the rule: a variable by its head type, a constant by its head type
+at some class, sorts, literals and strings by their rules. -/
+
+/-- A variable (a head its variants keep) with an empty spine is typed by its head type. -/
+theorem VTypeD.headNil_inv {W Δ g h τ} (hh : ∀ h', CHead.TagVariant W.ClassFits h h' → h' = h)
+    (typed : VTypeD W Δ g (.neutral h []) τ) : Derives W Δ (.headTy g h τ) := by
+  unfold VTypeD at typed
+  generalize hf : Form.vtype g (.neutral h []) τ = f at typed
+  induction typed generalizing τ with
+  | vNeutral head spine => cases hf; cases spine; exact head
+  | vPiIO pi => cases hf; exact pi.elim
+  | vtypeVariant variant _ ih => cases hf; exact ih (by rw [variant.var_inv hh])
+  | _ => cases hf
+
+/-- A constant with an empty spine is typed by its head type at a fitting class. -/
+theorem VTypeD.constNil_inv {W Δ g n us c τ} (typed : VTypeD W Δ g (.neutral (.const n us c) []) τ) :
+    ∃ c', Derives W Δ (.headTy g (.const n us c') τ) := by
+  unfold VTypeD at typed
+  generalize hf : Form.vtype g (.neutral (.const n us c) []) τ = f at typed
+  induction typed generalizing c τ with
+  | vNeutral head spine => cases hf; cases spine; exact ⟨_, head⟩
+  | vPiIO pi => cases hf; exact pi.elim
+  | vtypeVariant variant _ ih =>
+    cases hf
+    obtain ⟨_, _, rfl, head, spine⟩ := variant.neutral_inv
+    obtain ⟨c', rfl, -, -⟩ := head.const_inv
+    obtain rfl := spine.nil_inv
+    exact ih rfl
+  | _ => cases hf
+
+/-- A sort's value type is its successor, at an allowed level when full. -/
+theorem VTypeD.sort_inv {W Δ g u τ} (typed : VTypeD W Δ g (.sort u) τ) :
+    τ = .sort u.succ ∧ (g = .full → Δ.Allows u) := by
+  unfold VTypeD at typed
+  generalize hf : Form.vtype g (.sort u) τ = f at typed
+  induction typed generalizing τ with
+  | vSortIO => cases hf; exact ⟨rfl, fun h => by cases h⟩
+  | vSortFull allowed => cases hf; exact ⟨rfl, fun _ => allowed⟩
+  | vPiIO pi => cases hf; exact pi.elim
+  | vtypeVariant variant _ ih => cases hf; exact ih (by rw [variant.sort_inv])
+  | _ => cases hf
+
+/-- A numeral's value type is the named natural number type. -/
+theorem VTypeD.nat_inv {W Δ g k τ} (typed : VTypeD W Δ g (.nat k) τ) :
+    ∃ n, W.Known W.known.nat n ∧ W.Named n [] τ := by
+  unfold VTypeD at typed
+  generalize hf : Form.vtype g (.nat k) τ = f at typed
+  induction typed generalizing τ with
+  | vNat known named => cases hf; exact ⟨_, known, named⟩
+  | vPiIO pi => cases hf; exact pi.elim
+  | vtypeVariant variant _ ih => cases hf; exact ih (by rw [variant.nat_inv])
+  | _ => cases hf
+
+/-- A string literal's value type is its string type. -/
+theorem VTypeD.str_inv {W Δ g e τ} (typed : VTypeD W Δ g (.str e) τ) :
+    Derives W Δ (.stringType g (.str e) τ) := by
+  unfold VTypeD at typed
+  generalize hf : Form.vtype g (.str e) τ = f at typed
+  induction typed generalizing τ with
+  | vStr string => cases hf; exact string
+  | vPiIO pi => cases hf; exact pi.elim
+  | vtypeVariant variant _ ih => cases hf; exact ih (by rw [variant.str_inv])
+  | _ => cases hf
 
 end Kernel.Proof.Nbe

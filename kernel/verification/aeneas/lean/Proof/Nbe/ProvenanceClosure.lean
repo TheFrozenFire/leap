@@ -54,15 +54,77 @@ theorem CellsLinked.of_eq {W : World} {Δ arg m} (σ : CEnv)
   ⟨rfl, fun _ _ => Iff.rfl, fun i c c' _ h h' => by
     rw [h] at h'; cases h'; exact ⟨0, le_refl _, .refl (hf i c h)⟩⟩
 
+/-- Links extend across a tag variant of the target environment, cell by cell. -/
+theorem CellsLinked.variantR {W : World} {Δ arg m} {σ σ' σ'' : CEnv} {B : Nat}
+    (h : CellsLinked W Δ arg m σ σ' B) (hv : CEnv.TagVariant W.ClassFits σ' σ'') :
+    CellsLinked W Δ arg m σ σ'' B := by
+  refine ⟨h.1.trans (CEnv.TagVariant.subst_eq hv), fun i hm => ?_, fun i c₀ c'' hm h₀ h'' => ?_⟩
+  · rw [h.2.1 i hm]
+    exact ⟨fun hs => CEnv.TagVariant.cell_isSome hv hs, fun hs => CEnv.TagVariant.cell_isSome (TagRel.symm hv) hs⟩
+  · obtain ⟨c', h', hc⟩ := CEnv.TagVariant.cell_rev hv h''
+    obtain ⟨k, hk, hp⟩ := h.2.2 i c₀ c' hm h₀ h'
+    exact ⟨k, hk, .variant hp hc⟩
+
+/-- **A closure's infer-only value type, through tag variants**: the λ type of
+its domain evaluated under the closure's environment or a tag variant of it. -/
+theorem DerivesS.vtype_lam_io_inv {W : World} {Δ d σ b τ s}
+    (h : DerivesS W Δ (.vtype .io (.lam d σ b) τ) s) :
+    ∃ σ' D sd, (σ' = σ ∨ CEnv.TagVariant W.ClassFits σ σ') ∧ DerivesS W Δ (.eval σ' d D) sd ∧
+      τ = .lamType D σ' b ∧ sd < s := by
+  generalize hf : Form.vtype .io (.lam d σ b) τ = f at h
+  induction h generalizing σ τ with
+  | vLamIO hd =>
+    cases hf
+    cases hd with
+    | domLam he => exact ⟨_, _, _, Or.inl rfl, he, rfl, by omega⟩
+  | vPiIO hpi _ => cases hf; exact hpi.elim
+  | vtypeVariant hv _ ih =>
+    cases hf
+    cases hv with
+    | lam hσ =>
+      obtain ⟨σ', D, sd, hvar, he, rfl, hlt⟩ := ih rfl
+      refine ⟨σ', D, sd, Or.inr ?_, he, rfl, by omega⟩
+      rcases hvar with rfl | hvar
+      · exact hσ
+      · exact TagRel.trans hσ hvar
+  | _ => cases hf
+
+/-- **A closure's full value typing, through tag variants**: the domain
+evaluation and the body inference under the closure's environment or a tag
+variant of it. -/
+theorem DerivesS.vtype_lam_full_inv {W : World} {Δ d σ b T s}
+    (h : DerivesS W Δ (.vtype .full (.lam d σ b) T) s) :
+    ∃ σ' D k bt sd sb, (σ' = σ ∨ CEnv.TagVariant W.ClassFits σ σ') ∧ DerivesS W Δ (.eval σ' d D) sd ∧
+      σ'.Fresh k ∧ D.Fresh k ∧ DerivesS W Δ (.infer .full (σ'.push (.rigidVar k D)) b bt) sb ∧
+      sd + sb < s := by
+  generalize hf : Form.vtype .full (.lam d σ b) T = f at h
+  induction h generalizing σ T with
+  | vLamFull _ _ hd hfr hDf hb =>
+    cases hf
+    cases hd with
+    | domLam he => exact ⟨_, _, _, _, _, _, Or.inl rfl, he, hfr, hDf, hb, by omega⟩
+  | vtypeVariant hv _ ih =>
+    cases hf
+    cases hv with
+    | lam hσ =>
+      obtain ⟨σ', D, k, bt, sd, sb, hvar, he, hfr, hDf, hb, hlt⟩ := ih rfl
+      refine ⟨σ', D, k, bt, sd, sb, Or.inr ?_, he, hfr, hDf, hb, by omega⟩
+      rcases hvar with rfl | hvar
+      · exact hσ
+      · exact TagRel.trans hσ hvar
+  | _ => cases hf
+
 /-- **A checked λ is a source of its own certificate.** -/
 theorem closureCert_of_vLamFull {W : World} {Δ arg d σ b T s}
     (hf : ∀ i c, σ.cell i = some c → DesigFresh arg c)
     (h : DerivesS W Δ (.vtype .full (.lam d σ b) T) s) : ClosureCert W Δ arg (.lam d σ b) s := by
-  cases h with
-  | vLamFull _ _ hd hfr hDf hb =>
-    cases hd with
-    | domLam he =>
-      exact ⟨d, σ, b, σ, _, _, _, _, _, 0, rfl, he, hfr, hDf, hb, CellsLinked.of_eq σ hf, by omega⟩
+  obtain ⟨σ', D, k, bt, sd, sb, hvar, he, hfr, hDf, hb, hlt⟩ := DerivesS.vtype_lam_full_inv h
+  refine ⟨d, σ, b, σ', _, _, _, sd, sb, 0, rfl, he, hfr, hDf, hb, ?_, by omega⟩
+  rcases hvar with rfl | hvar
+  · exact CellsLinked.of_eq σ' hf
+  · refine (CellsLinked.of_eq σ' fun i c' h' => ?_).variantR (TagRel.symm hvar)
+    obtain ⟨c, hc, hv⟩ := CEnv.TagVariant.cell_rev hvar h'
+    exact (hf i c hc).tagVariant hv
 
 /-- Captures agreeing on what a λ occurrence mentions are linked without
 evidence on what its closure mentions. -/
@@ -142,39 +204,37 @@ theorem lam_result_corr_core {W : World} {Δ arg d σ b σg Ds k C a nk d₂ b�
   cases hβ with
   | lam hn'' hag' =>
     rw [hn] at hn''; cases hn''
-    cases hv with
-    | vLamIO hd =>
-      cases hd with
-      | domLam he₂ =>
-        have hcell := push_rigid_link harg hchk hc
-        have hlink : ∀ i c₀ c₀', Mentions W b i →
-            (σg.push (.rigidVar k Ds)).cell i = some c₀ → (σ.push a).cell i = some c₀' →
-            ∃ k', k' ≤ max C nk ∧ Prov W Δ arg c₀ c₀' k' :=
-          fun i c₀ c₀' hm h₀ h₀' => hcell i c₀ c₀' (fun j hj => by subst hj; exact Or.inr hm) h₀ h₀'
-        have hsupp : ∀ i, Mentions W b i →
-            (((σg.push (.rigidVar k Ds)).cell i).isSome ↔ ((σ.push a).cell i).isSome) := by
-          intro i hm
-          cases i with
-          | zero => simp
-          | succ i => simpa using hc.2.1 i (Or.inr hm)
-        have hsub : (σg.push (.rigidVar k Ds)).subst = (σ.push a).subst := by simpa using hc.1
-        refine Or.inr ⟨_, _, _, _, b₂, max C nk + _ + _, rfl, rfl, by omega,
-          Prov.sameOcc_of_links_rescope (n := max C nk) (ps' := Δ.params) (sc' := Δ.scope) ?_
-            (fun i hm => ?_) (fun i c₀ c₀' hm h₀ h₀' => ?_) he₁ he₂,
-          ⟨?_, fun i hm => ?_, fun i c₀ c₀' hm h₀ h₀' => ?_⟩⟩
-        · rw [hsub, hag'.1]
-        · rw [← hag'.2 i (.lamD hn hm)]
-          exact hsupp i (.lamD hn hm)
-        · rw [← hag'.2 i (.lamD hn hm)] at h₀'
-          exact hlink i c₀ c₀' (.lamD hn hm) h₀ h₀'
-        · rw [← hag.1, hsub, hag'.1]
-        · rw [← hag.2 i (.lamB hn hm), ← hag'.2 i (.lamB hn hm)]
-          exact hsupp i (.lamB hn hm)
-        · rw [← hag.2 i (.lamB hn hm)] at h₀
-          rw [← hag'.2 i (.lamB hn hm)] at h₀'
-          obtain ⟨k', hk', hp⟩ := hlink i c₀ c₀' (.lamB hn hm) h₀ h₀'
-          exact ⟨k', by omega, hp⟩
-    | vPiIO hpi => exact hpi.elim
+    rename_i σ₂
+    obtain ⟨σ₃, D, sd, hvar, he₂, rfl, hlt⟩ := DerivesS.vtype_lam_io_inv hv
+    have hcell := push_rigid_link harg hchk hc
+    have hlink : ∀ i c₀ c₀', Mentions W b i →
+        (σg.push (.rigidVar k Ds)).cell i = some c₀ → (σ.push a).cell i = some c₀' →
+        ∃ k', k' ≤ max C nk ∧ Prov W Δ arg c₀ c₀' k' :=
+      fun i c₀ c₀' hm h₀ h₀' => hcell i c₀ c₀' (fun j hj => by subst hj; exact Or.inr hm) h₀ h₀'
+    have hsupp : ∀ i, Mentions W b i →
+        (((σg.push (.rigidVar k Ds)).cell i).isSome ↔ ((σ.push a).cell i).isSome) := by
+      intro i hm
+      cases i with
+      | zero => simp
+      | succ i => simpa using hc.2.1 i (Or.inr hm)
+    have hsub : (σg.push (.rigidVar k Ds)).subst = (σ.push a).subst := by simpa using hc.1
+    have hcb : CellsLinked W Δ arg (Mentions W b) (σg.push (.rigidVar k Ds)) σ₂ (max C nk) :=
+      ⟨by rw [hsub, hag'.1], fun i hm => by rw [← hag'.2 i hm]; exact hsupp i hm,
+        fun i c₀ c₀' hm h₀ h₀' => by rw [← hag'.2 i hm] at h₀'; exact hlink i c₀ c₀' hm h₀ h₀'⟩
+    have hc₃ : CellsLinked W Δ arg (Mentions W b) (σg.push (.rigidVar k Ds)) σ₃ (max C nk) := by
+      rcases hvar with rfl | hvar
+      · exact hcb
+      · exact hcb.variantR hvar
+    refine Or.inr ⟨_, _, _, _, b₂, max C nk + _ + _, rfl, rfl, by omega,
+      Prov.sameOcc_of_links_rescope (n := max C nk) (ps' := Δ.params) (sc' := Δ.scope) hc₃.1
+        (fun i hm => hc₃.2.1 i (.lamD hn hm)) (fun i c₀ c₀' hm h₀ h₀' => hc₃.2.2 i c₀ c₀' (.lamD hn hm) h₀ h₀')
+        he₁ he₂,
+      ⟨?_, fun i hm => ?_, fun i c₀ c₀' hm h₀ h₀' => ?_⟩⟩
+    · rw [← hag.1]; exact hc₃.1
+    · rw [← hag.2 i (.lamB hn hm)]; exact hc₃.2.1 i (.lamB hn hm)
+    · rw [← hag.2 i (.lamB hn hm)] at h₀
+      obtain ⟨k', hk', hp⟩ := hc₃.2.2 i c₀ c₀' (.lamB hn hm) h₀ h₀'
+      exact ⟨k', by omega, hp⟩
   | _ => simp_all
 
 /-- **Left coherence.** The generic body type of a closure whose body is a λ

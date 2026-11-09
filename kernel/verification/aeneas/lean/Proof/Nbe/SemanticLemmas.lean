@@ -57,7 +57,7 @@ theorem whnf_conv {W : World} {Δ v r} (h : WhnfD W Δ v r) : ConvD W Δ v r := 
 theorem ReadySat.type {V : Type v} [SetTheory V] {W : World} {R : Reading V} {Δ θ τ S u ι}
     {κ : ViewCert} (h : ReadySat W R Δ θ τ ⟨.code S κ, ι⟩) (hS : WhnfD W Δ S (.sort u)) :
     ReadyTypeSat W R Δ θ τ :=
-  ⟨u, ι, .conv (w := 0) h.1 rfl (whnf_conv hS) (.atom fun h => h), h.2⟩
+  ⟨u, ι, .conv (w := 0) h.1 rfl (.inl (whnf_conv hS)) (.atom fun h => h), h.2⟩
 
 variable {V : Type v} [SetTheory V]
 
@@ -88,14 +88,17 @@ omit [SetTheory V] in
 theorem Valuation.bind_rigid (θ : Valuation V) (k : Nat) (d : CVal) (x : V) :
     (θ.bind k d x).rigid k d = x := by simp [Valuation.bind]
 
-/-- Binding a level keeps the frame satisfied: its local types mention no
-rigid variable. -/
+/-- Binding a level keeps the frame satisfied: its local types and their
+readiness instantiations mention no rigid variable. -/
 theorem FrameSat.bind {W : World} {R : Reading V} (hFI : FreshInvariant W R) {Δ θ}
     (h : FrameSat W R Δ θ) (k : Nat) (d : CVal) (x : V) : FrameSat W R Δ (θ.bind k d x) := by
   intro i l hl
-  obtain ⟨hb, hls, ⟨hr, hg⟩, hm, hv⟩ := h i l hl
-  have hfi := hFI Δ θ k d x l.ty (fun i l hl => (h i l hl).1) (hb.fresh (Nat.zero_le k))
-  exact ⟨hb, hfi.2.2.2.mp hls, ⟨hr, hfi.2.2.1.mp hg⟩, fun T hT => hm T ((hfi.2.1 T).mpr hT), hv⟩
+  have hrf : ∀ i l, Δ.locals i = some l → l.ty.Below 0 := fun i l hl => (h i l hl).1
+  obtain ⟨hb, hls, ⟨⟨u, ι, ⟨hr, hent⟩, hι⟩, hg⟩, hm, hv⟩ := h i l hl
+  have hfi := hFI Δ θ k d x l.ty hrf (hb.fresh (Nat.zero_le k))
+  refine ⟨hb, hfi.2.2.2.mp hls, ⟨⟨u, ι, ⟨hr, fun e he => ?_⟩, hι⟩, hfi.2.2.1.mp hg⟩,
+    fun T hT => hm T ((hfi.2.1 T).mpr hT), hv⟩
+  exact ((hFI Δ θ k d x e.val hrf ((hι e he).fresh (Nat.zero_le k))).2.2.2).mp (hent e he)
 
 /-- A satisfied instantiation has a valuation. -/
 theorem InstVal.exists {W : World} {R : Reading V} (hRS : ReadySound W R) {Δ θ}
