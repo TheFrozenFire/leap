@@ -218,6 +218,7 @@ theorem lamType_coherent {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace}
     (hs₁ : ∀ i, Mentions W b (i + 1) → (σ₁.cell i).isSome)
     (hc₁ : ∀ i c, Mentions W b (i + 1) → σ₁.cell i = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θs c X)
     (hc₂ : ∀ i c, Mentions W b (i + 1) → σ₂.cell i = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θ c X)
+    (hfrag : FragTerm W b)
     (hκ₁ : ViewCertT.OK W tr Δ κ₁ (.lamType D₁ σ₁ b) S₁) (hκ₂ : ViewCertT.OK W tr Δ κ₂ (.lamType D₂ σ₂ b) S₂)
     (hn₁ : κ₁.NoInst) (hn₂ : κ₂.NoInst) (hbc₁ : κ₁.BindersComplete W) (hbc₂ : κ₂.BindersComplete W)
     (hw₁ : CertWellLeveled W κ₁ (.lamType D₁ σ₁ b)) (hw₂ : CertWellLeveled W κ₂ (.lamType D₂ σ₂ b))
@@ -332,8 +333,8 @@ theorem lamType_coherent {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace}
       · simp only [desigSet, hk, ↓reduceIte] at ha
         obtain ⟨h₁, h₂, h₃⟩ := hK k D a ha
         exact ⟨by omega, h₂.mono (by omega), h₃.mono (by omega)⟩)
-    (by omega) _ _ b .io .io _ _ _ nI₁ nI₂ (bc₁.rename (shiftUp k₁ K'')) (bc₂.rename (shiftUp k₂ K''))
-    Sβ₁ Sβ₂ _ _
+    (by omega) _ _ b .io .io _ _ Δ.params Δ.scope Δ.params Δ.scope _ nI₁ nI₂ (bc₁.rename (shiftUp k₁ K'')) (bc₂.rename (shiftUp k₂ K''))
+    Sβ₁ Sβ₂ _ _ hfrag
     (fun i hi => by cases i with | zero => simp | succ i => simpa using hs₁ i hi)
     (fibre_cells hfr hσ₁k hK₁ hbc₁.1 hc₁) (fibre_cells hfr hσ₂k hK₂ hbc₂.1 hc₂)
     (CellsLinkedT.fibre hK hMK hKK hσ hD hconv₁ hconv₂) hI₁' hI₂'
@@ -428,7 +429,7 @@ theorem BodyCoherenceT.lam_case {W : World} {R : Reading V} {Δ : Ctx} {tr : Tra
     (hb : Binds W R Δ arg M θs θ) (hK : ArgBelow arg K) (hMK : M ≤ K)
     {σg σa : CEnv} {b d₂ b₂ : Std.U32} {bt r τ : CVal} {S : Finset Nat} {ng ne nv : Nat}
     {κbt κτ : ViewCert} {Sbt Sτ : Finset Nat} {X Y : V}
-    (hn : W.node b = some (.Lam d₂ b₂))
+    (hn : W.node b = some (.Lam d₂ b₂)) (hfrag : FragTerm W b)
     (hsg : ∀ j, Mentions W b j → (σg.cell j).isSome)
     (hcg : ∀ j c, Mentions W b j → σg.cell j = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θs c X)
     (hca : ∀ j c, Mentions W b j → σa.cell j = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θ c X)
@@ -502,7 +503,7 @@ theorem BodyCoherenceT.lam_case {W : World} {R : Reading V} {Δ : Ctx} {tr : Tra
     (fun i hi => by rw [← hagg.2 i (Mentions.lamB hn hi)]; exact hsg i (Mentions.lamB hn hi))
     (fun i c hi hc => hcg i c (Mentions.lamB hn hi) (by rw [hagg.2 i (Mentions.lamB hn hi)]; exact hc))
     (fun i c hi hc => hcv i c (Mentions.lamB hn hi) hc)
-    hκbt hκτ hn₁ hn₂ hc₁ hc₂ hw₁ hw₂ ?_ ?_ ?_ hX hY
+    (hfrag.lam_body hn) hκbt hκτ hn₁ hn₂ hc₁ hc₂ hw₁ hw₂ ?_ ?_ ?_ hX hY
   · simp only [Trace.supp_insert', Trace.supp_union', Finset.disjoint_union_right]
     exact ⟨⟨⟨(hgbt.symm.mono_right hm₃s), (hvbt.symm.mono_right hmas), hbtS⟩, hbtS⟩, hbtτ⟩
   · simp only [Trace.supp_insert', Trace.supp_union', Finset.disjoint_union_right]

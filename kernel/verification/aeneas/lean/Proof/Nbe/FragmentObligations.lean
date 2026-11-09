@@ -142,14 +142,31 @@ certificates independent of the typings, mean equally, the source endpoint's
 at the source valuation. -/
 def TypeCohT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (arg : Nat → CVal → Option CVal)
     (M K : Nat) (θs θ : Valuation V) (o : SupInst) : Prop :=
-  Binds W R Δ arg M θs θ → ArgBelow arg K → M ≤ K → ∀ x y S g₁ g₂ t₁ t₂ n₁ n₂ κ₁ κ₂ S₁ S₂ X Y, ValComplete W x → ValComplete W y →
-    ProvT W tr Δ arg M x y S → DerivesT W tr Δ (.vtype g₁ x t₁) n₁ → DerivesT W tr Δ (.vtype g₂ y t₂) n₂ →
+  Binds W R Δ arg M θs θ → ArgBelow arg K → M ≤ K →
+  ∀ x y S g₁ g₂ t₁ t₂ ps₁ sc₁ ps₂ sc₂ n₁ n₂ κ₁ κ₂ S₁ S₂ X Y, ValComplete W x → ValComplete W y →
+    ProvT W tr Δ arg M x y S → DerivesT W tr (Δ.rescope ps₁ sc₁) (.vtype g₁ x t₁) n₁ →
+    DerivesT W tr (Δ.rescope ps₂ sc₂) (.vtype g₂ y t₂) n₂ →
     ViewCertT.OK W tr Δ κ₁ t₁ S₁ → ViewCertT.OK W tr Δ κ₂ t₂ S₂ → κ₁.NoInst → κ₂.NoInst →
     κ₁.BindersComplete W → κ₂.BindersComplete W → CertWellLeveled W κ₁ t₁ → CertWellLeveled W κ₂ t₂ →
     Disjoint (tr.supp {n₁}) (tr.supp (S ∪ S₁ ∪ S₂)) → Disjoint (tr.supp {n₂}) (tr.supp (S ∪ S₁ ∪ S₂)) →
     Disjoint (tr.supp S₁) (tr.supp (S ∪ S₂)) → Disjoint (tr.supp S₂) (tr.supp S) →
     o = ⟨rankTypeCoh, insert n₁ (insert n₂ (S ∪ S₁ ∪ S₂))⟩ →
     Interp W R Δ κ₁ θs t₁ X → Interp W R Δ κ₂ θ t₂ Y → X = Y
+
+/-- **The fragment's occurrences**: bound variables, λs of fragment bodies, and
+applications of a bound variable to a bound variable. -/
+inductive FragTerm (W : World) : Std.U32 → Prop
+  | bound {e i} : W.node e = some (.Bound i) → FragTerm W e
+  | lam {e d b} : W.node e = some (.Lam d b) → FragTerm W b → FragTerm W e
+  | app {e f a i j} : W.node e = some (.App f a) → W.node f = some (.Bound i) → W.node a = some (.Bound j) →
+      FragTerm W e
+
+theorem FragTerm.lam_body {W : World} {e d b} (h : FragTerm W e) (hn : W.node e = some (.Lam d b)) :
+    FragTerm W b := by
+  cases h with
+  | bound h' => rw [hn] at h'; cases h'
+  | lam h' hb => rw [hn] at h'; cases h'; exact hb
+  | app h' => rw [hn] at h'; cases h'
 
 /-- **Inference coherence at instance `o`**: under valuations binding the
 designations, two recorded inferences of one occurrence under linked complete
@@ -160,12 +177,13 @@ captures extended by the certificates' binders. -/
 def InferCohT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (arg : Nat → CVal → Option CVal)
     (M K : Nat) (θs θ : Valuation V) (o : SupInst) : Prop :=
   Binds W R Δ arg M θs θ → ArgBelow arg K → M ≤ K →
-  ∀ σ₁ σ₂ e g₁ g₂ t₁ t₂ S n₁ n₂ κ₁ κ₂ S₁ S₂ X Y,
+  ∀ σ₁ σ₂ e g₁ g₂ t₁ t₂ ps₁ sc₁ ps₂ sc₂ S n₁ n₂ κ₁ κ₂ S₁ S₂ X Y, FragTerm W e →
     (∀ i, Mentions W e i → (σ₁.cell i).isSome) →
     (∀ i c, Mentions W e i → σ₁.cell i = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θs c X) →
     (∀ i c, Mentions W e i → σ₂.cell i = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θ c X) →
     CellsLinkedT W tr Δ arg M (Mentions W e) σ₁ σ₂ S →
-    DerivesT W tr Δ (.infer g₁ σ₁ e t₁) n₁ → DerivesT W tr Δ (.infer g₂ σ₂ e t₂) n₂ →
+    DerivesT W tr (Δ.rescope ps₁ sc₁) (.infer g₁ σ₁ e t₁) n₁ →
+    DerivesT W tr (Δ.rescope ps₂ sc₂) (.infer g₂ σ₂ e t₂) n₂ →
     ViewCertT.OK W tr Δ κ₁ t₁ S₁ → ViewCertT.OK W tr Δ κ₂ t₂ S₂ → κ₁.NoInst → κ₂.NoInst →
     κ₁.BindersComplete W → κ₂.BindersComplete W → CertWellLeveled W κ₁ t₁ → CertWellLeveled W κ₂ t₂ →
     Disjoint (tr.supp {n₁}) (tr.supp (S ∪ S₁ ∪ S₂)) → Disjoint (tr.supp {n₂}) (tr.supp (S ∪ S₁ ∪ S₂)) →
@@ -220,7 +238,7 @@ covers it. -/
 def BodyCoherenceT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (arg : Nat → CVal → Option CVal)
     (M K : Nat) (θs θ : Valuation V) (o : SupInst) : Prop :=
   Binds W R Δ arg M θs θ → ArgBelow arg K → M ≤ K →
-  ∀ σg σa b bt r τ S ng ne nv κbt κτ Sbt Sτ X Y,
+  ∀ σg σa b bt r τ S ng ne nv κbt κτ Sbt Sτ X Y, FragTerm W b →
     (∀ i, Mentions W b i → (σg.cell i).isSome) →
     (∀ i c, Mentions W b i → σg.cell i = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θs c X) →
     (∀ i c, Mentions W b i → σa.cell i = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θ c X) →

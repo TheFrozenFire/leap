@@ -26,7 +26,7 @@ theorem BodyCoherenceT.var_case {W : World} {R : Reading V} {Δ : Ctx} {tr : Tra
     {arg : Nat → CVal → Option CVal} {M K : Nat} {cert : CVal → Prop} {θs θ : Valuation V} {o : SupInst}
     (IH : ∀ o', (supportOrder tr).rel o' o → ∀ arg M K θs θ, FragAll W R Δ tr arg M K cert θs θ o')
     (hb : Binds W R Δ arg M θs θ) (hK : ArgBelow arg K) (hMK : M ≤ K) {σg σa : CEnv} {b i bt r τ S ng ne nv κbt κτ Sbt Sτ X Y}
-    (hn : W.node b = some (.Bound i))
+    (hn : W.node b = some (.Bound i)) (_hfrag : FragTerm W b)
     (_hsg : ∀ j, Mentions W b j → (σg.cell j).isSome)
     (hcg : ∀ j c, Mentions W b j → σg.cell j = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θs c X)
     (hca : ∀ j c, Mentions W b j → σa.cell j = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θ c X)
@@ -74,7 +74,7 @@ theorem BodyCoherenceT.var_case {W : World} {R : Reading V} {Δ : Ctx} {tr : Tra
         rcases Finset.mem_insert.mp hj with rfl | hj
         · exact Trace.mem_supp.mpr ⟨j, by simp, hjr⟩
         · exact hrest (Trace.mem_supp.mpr ⟨j, hj, hjr⟩)
-  exact (IH _ hlt arg M K θs θ).typeCoh hb hK hMK cg r S₀ .full .io bt τ m nv κbt κτ Sbt Sτ X Y (hcg _ _ (Mentions.bound hn) hcgi).1
+  exact (IH _ hlt arg M K θs θ).typeCoh hb hK hMK cg r S₀ .full .io bt τ Δ.params Δ.scope Δ.params Δ.scope m nv κbt κτ Sbt Sτ X Y (hcg _ _ (Mentions.bound hn) hcgi).1
     (hca _ _ (Mentions.bound hn) hr).1 hp hvg hv hκbt hκτ hn₁ hn₂ hc₁ hc₂ hw₁ hw₂ (hdg.mono hm_ng hrest)
     (hdv.mono_right (Trace.supp_mono fun j hj => ⟨j, by
       simp only [Finset.mem_union] at hj
