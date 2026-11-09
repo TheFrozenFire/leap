@@ -42,6 +42,7 @@ import Proof.Inductive.CheckerSort
 import Proof.Inductive.CheckerSortEval
 import Proof.Inductive.CheckerTerms
 import Proof.Inductive.CheckerWhnf
+import Proof.Inductive.CheckerWorldMatching
 import Proof.Inductive.CheckingAlphaClosure
 import Proof.Inductive.CheckingCertificates
 import Proof.Inductive.CheckingEvidence
@@ -64,6 +65,7 @@ import Proof.Inductive.ConstructorGenerationTransport
 import Proof.Inductive.ConstructorMutations
 import Proof.Inductive.ConstructorOrder
 import Proof.Inductive.ConstructorPackageMetadata
+import Proof.Inductive.ConstructorRestart
 import Proof.Inductive.ConstructorScopes
 import Proof.Inductive.ConstructorState
 import Proof.Inductive.ConstructorTelescopeRefinement
