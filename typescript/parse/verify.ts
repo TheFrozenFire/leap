@@ -2835,7 +2835,8 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
           const fl = pairsField((t1 as ts.ElementAccessExpression).expression)!;
           if (!ts.isElementAccessExpression(t2) || pairsField(t2.expression) !== fl) fail(e, 'destructuring assignment to two elements of one array');
           const k1 = asInt(pure((t1 as ts.ElementAccessExpression).argumentExpression, scs), t1), k2 = asInt(pure(t2.argumentExpression, scs), t2);
-          const v1 = obj(e.right.elements[0], scs, fl.ty.el), v2 = obj(e.right.elements[1], scs, fl.ty.el);
+          const el = (fl.ty as { el: Ty }).el;
+          const v1 = obj(e.right.elements[0], scs, el), v2 = obj(e.right.elements[1], scs, el);
           const [a, b, c, d, a1, a2] = [nm(), nm(), nm(), nm(), nm(), nm()];
           unlinkedOnly(e, 'a swap of elements of an array of pairs');
           return {
