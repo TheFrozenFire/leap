@@ -33,10 +33,15 @@ that inference with the argument's value type, a body coherence on that
 occurrence at the link's own nodes: equal support, and the rank decreases
 (`typeCoh_body_le`).
 
-**Steps at equal support.** Two steps keep the support and decrease only
+**Steps at equal support.** Three steps keep the support and decrease only
 the rank:
 - interpretation → run soundness (`linkRun_le`);
-- type coherence → body coherence at the link's nodes (`typeCoh_body_le`).
+- type coherence → body coherence at the link's nodes (`typeCoh_body_le`);
+- type coherence → uniqueness of value types (`typeCoh_join_le`): a rigid
+  argument's recorded checked type against the target's typing, whose node
+  the type coherence records. Uniqueness of value types has a lower rank, so
+  its step may call type coherence only strictly below in support, as its
+  calls drop both typing nodes (`typeJoin_decreases`).
 
 A type coherence's calls of conversion soundness, on its certificates'
 binder conversions and its links' recorded conversions, drop both typing
@@ -47,8 +52,8 @@ strictly below in support: at equal support none of them is below it, and
 with the rank-only steps such calls would form a cycle.
 
 **Uniqueness of value types** (`TypeJoinT`) is a hypothesis family too: two
-recorded value-type derivations of one code at one valuation, with recorded
-certificates, mean equally. Its step is an induction on the two derivations:
+recorded value-type derivations of one code up to tag variants at one
+valuation, with recorded certificates, mean equally. Its step is an induction on the two derivations:
 - tag variants invert (`vtypeVariant`); sorts, literals, Π codes and λ-type
   codes are typed syntax-directedly;
 - a neutral's head types are exact for rigid and local heads and two
@@ -123,13 +128,15 @@ def ConvInterpT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (θ : Valuat
     Interp W R Δ κx θ x X → Interp W R Δ κy θ y Y → X = Y
 
 /-- **Uniqueness of value types at instance `o`** (hypothesis family): two
-recorded value-type derivations of one code, with recorded certificates
-recorded independently of the typing derivations, give types meaning equally
-at one valuation. -/
+recorded value-type derivations of one code up to tag variants, in any
+universe-parameter scopes, with certificates recorded independently of the
+typing derivations, give types meaning equally at one valuation. -/
 def TypeJoinT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (θ : Valuation V)
     (cert : CVal → Prop) (o : SupInst) : Prop :=
-  ∀ c g₁ g₂ t₁ t₂ n₁ n₂ κ₁ κ₂ S₁ S₂ X Y, cert t₁ → cert t₂ → DerivesT W tr Δ (.vtype g₁ c t₁) n₁ →
-    DerivesT W tr Δ (.vtype g₂ c t₂) n₂ → ViewCertT.OK W tr Δ κ₁ t₁ S₁ → ViewCertT.OK W tr Δ κ₂ t₂ S₂ →
+  ∀ c c' g₁ g₂ t₁ t₂ ps₁ sc₁ ps₂ sc₂ n₁ n₂ κ₁ κ₂ S₁ S₂ X Y, cert t₁ → cert t₂ →
+    (c' = c ∨ TagVariant W.ClassFits c c') → DerivesT W tr (Δ.rescope ps₁ sc₁) (.vtype g₁ c t₁) n₁ →
+    DerivesT W tr (Δ.rescope ps₂ sc₂) (.vtype g₂ c' t₂) n₂ → ViewCertT.OK W tr Δ κ₁ t₁ S₁ →
+    ViewCertT.OK W tr Δ κ₂ t₂ S₂ →
     Disjoint (tr.supp {n₁}) (tr.supp (S₁ ∪ S₂)) → Disjoint (tr.supp {n₂}) (tr.supp (S₁ ∪ S₂)) →
     o = ⟨rankJoin, insert n₁ (insert n₂ (S₁ ∪ S₂))⟩ →
     Interp W R Δ κ₁ θ t₁ X → Interp W R Δ κ₂ θ t₂ Y → X = Y
@@ -212,6 +219,17 @@ theorem typeCoh_body_le {T : Trace} {L C : Finset Nat} (hC : ∀ i ∈ C, ∃ j 
   · show Prod.Lex _ _ ((T.supp C).card, rankBody) ((T.supp L).card, rankTypeCoh)
     rw [h]
     exact Prod.Lex.right _ (show rankBody < rankTypeCoh by decide)
+
+/-- **Type coherence → uniqueness of value types at the link's nodes.** A
+uniqueness of value types recording only nodes the type coherence reaches is
+below it: the support does not grow, and the rank decreases. -/
+theorem typeCoh_join_le {T : Trace} {L C : Finset Nat} (hC : ∀ i ∈ C, ∃ j ∈ L, T.Reach j i) :
+    (supportOrder T).rel ⟨rankJoin, C⟩ ⟨rankTypeCoh, L⟩ := by
+  rcases Nat.lt_or_eq_of_le (Finset.card_le_card (Trace.supp_mono hC)) with h | h
+  · exact Prod.Lex.left _ _ h
+  · show Prod.Lex _ _ ((T.supp C).card, rankJoin) ((T.supp L).card, rankTypeCoh)
+    rw [h]
+    exact Prod.Lex.right _ (show rankJoin < rankTypeCoh by decide)
 
 /-- **A recorded full inference's type means something** at instance `o`
 (hypothesis family), under captures that denote. -/
