@@ -112,6 +112,7 @@ import Proof.Inductive.HistoryBridge
 import Proof.Inductive.InputPreparationFrame
 import Proof.Inductive.InputScoping
 import Proof.Inductive.Install
+import Proof.Inductive.InstalledBlockPackage
 import Proof.Inductive.InstallerAssembly
 import Proof.Inductive.InstallerDeclarationCertificates
 import Proof.Inductive.InstallerReadiness
