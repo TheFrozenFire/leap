@@ -394,16 +394,21 @@ impl<H: Host> Rt<H> {
         c
     }
 
-    /// The inline form of calls of `f`: a primitive of lean-rt's (not one the host registered with `over`) with an inline
-    /// form, which either consumes its owned arguments as the inline form does or has only borrowed object parameters.
+    /// The inline form of calls of `f`: a primitive of lean-rt's (not one the host registered with `over`, but for
+    /// `Lean.Expr.data`) with an inline form, which either consumes its owned arguments as the inline form does or has
+    /// only borrowed object parameters.
     fn builtin(&self, f: u32) -> Option<Bi> {
         let fun = &self.fns[f as usize];
         let h = fun.head.as_ref()?;
         let Kind::Prim(_, own) = fun.kind else { return None };
-        if fun.host || h.params.len() > 4 {
+        if h.params.len() > 4 {
             return None;
         }
         let bi = builtin(&name_string(fun.name))?;
+        // Host replacements stay calls, except `Lean.Expr.data`, whose inline form is the replacement's own read.
+        if fun.host && bi != Bi::ExprData {
+            return None;
+        }
         let owned = h.params.iter().any(|p| p.ty.is_obj() && !p.borrow);
         if bi.consumes() { (own == Own::Decl).then_some(bi) } else { (!owned).then_some(bi) }
     }
