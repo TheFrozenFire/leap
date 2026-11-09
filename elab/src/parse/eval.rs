@@ -653,9 +653,22 @@ impl<'a> Eval<'a> {
         let (n, args) = match x {
             Stx::Missing => ("Lean.Syntax.missing", vec![]),
             Stx::Atom(i, v) => ("Lean.Syntax.atom", vec![info(self, *i), V::Str(v.clone())]),
-            Stx::Ident(i, (a, b), v) => {
-                let nil = ctor(self, "List.nil", vec![V::Erased]);
-                ("Lean.Syntax.ident", vec![info(self, *i), substr(self, *a, *b), V::Name(*v), nil])
+            Stx::Ident(i, (a, b), v, pre) => {
+                let mut l = ctor(self, "List.nil", vec![V::Erased]);
+                for p in pre.iter().rev() {
+                    let p = match p {
+                        crate::syntax::Pre::Namespace(ns) => ctor(self, "Lean.Syntax.Preresolved.namespace", vec![V::Name(*ns)]),
+                        crate::syntax::Pre::Decl(n, fs) => {
+                            let mut fl = ctor(self, "List.nil", vec![V::Erased]);
+                            for f in fs.iter().rev() {
+                                fl = ctor(self, "List.cons", vec![V::Erased, V::Str(f.clone()), fl]);
+                            }
+                            ctor(self, "Lean.Syntax.Preresolved.decl", vec![V::Name(*n), fl])
+                        }
+                    };
+                    l = ctor(self, "List.cons", vec![V::Erased, p, l]);
+                }
+                ("Lean.Syntax.ident", vec![info(self, *i), substr(self, *a, *b), V::Name(*v), l])
             }
             Stx::Node(i, k, a) => {
                 let mut l = ctor(self, "List.nil", vec![V::Erased]);
