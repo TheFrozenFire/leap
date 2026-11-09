@@ -263,6 +263,92 @@ theorem as_natural_reads {value source number}
   rw [spelling, numberEq]
   exact decimal_bytes_nat nonempty digitBytes
 
+/-- A decimal accumulator cannot decrease while consuming bytes. -/
+theorem decimalFold_ge (bytes : List U8) (acc : Nat) :
+    acc ≤ bytes.foldl (fun n byte => n * 10 + (byte.val - 48)) acc := by
+  induction bytes generalizing acc with
+  | nil => exact Nat.le_refl _
+  | cons byte bytes ih =>
+    exact (by omega : acc ≤ acc * 10 + (byte.val - 48)).trans (ih _)
+
+/-- Digit-only decimal parsing fails only when the complete value exceeds its bound. -/
+theorem parseDigits_overflow {bytes : List U8} {bound acc error}
+    (digits : ∀ byte ∈ bytes, 48 ≤ byte.val ∧ byte.val ≤ 57)
+    (parsed : StdModel.parseDigits 10 bound bytes acc = .Err error) :
+    bound < bytes.foldl (fun n byte => n * 10 + (byte.val - 48)) acc := by
+  induction bytes generalizing acc with
+  | nil => cases parsed
+  | cons byte bytes ih =>
+    obtain ⟨lower, upper⟩ := digits byte (by simp)
+    have small : byte.val - 48 < 10 := by omega
+    simp only [StdModel.parseDigits, StdModel.digit, lower, upper, and_self,
+      ↓reduceIte, small] at parsed
+    split at parsed
+    · exact ih (fun b member => digits b (by simp [member])) parsed
+    · have tail := decimalFold_ge bytes (acc * 10 + (byte.val - 48))
+      simp only [List.foldl_cons]
+      omega
+
+/-- A nonempty digit-only unsigned token fails precisely beyond the bound. -/
+theorem parseUnsigned_overflow {bytes : Str} {bound error}
+    (nonempty : bytes.val ≠ []) (digits : ∀ byte ∈ bytes.val, 48 ≤ byte.val ∧ byte.val ≤ 57)
+    (parsed : StdModel.parseUnsigned 10 bound bytes = .Err error) :
+    bound < decimalBytes bytes.val := by
+  cases shape : bytes.val with
+  | nil => exact (nonempty shape).elim
+  | cons byte rest =>
+    obtain ⟨lower, upper⟩ := digits byte (by simp [shape])
+    have noPlus : byte.val ≠ 43 := by omega
+    simp only [StdModel.parseUnsigned, shape, noPlus, ↓reduceIte] at parsed
+    rw [shape] at digits
+    exact parseDigits_overflow digits parsed
+
+/-- The machine-word accessor rejects a natural token only on mathematical overflow. -/
+theorem u64_fromStr_overflow {bytes : Str} {error}
+    (nonempty : bytes.val ≠ []) (digits : ∀ byte ∈ bytes.val, 48 ≤ byte.val ∧ byte.val ≤ 57)
+    (parsed : U64.Insts.CoreStrTraitsFromStrParseIntError.from_str bytes = ok (.Err error)) :
+    U64.max < decimalBytes bytes.val := by
+  unfold U64.Insts.CoreStrTraitsFromStrParseIntError.from_str at parsed
+  cases checked : StdModel.parseUnsigned 10 U64.max bytes with
+  | Err failure => exact parseUnsigned_overflow nonempty digits checked
+  | Ok value =>
+    simp only [checked] at parsed
+    split at parsed
+    · cases Result.ok_injective parsed
+    · simp at parsed
+
+/-- The generated arbitrary-precision path is used only beyond the U64 range. -/
+theorem as_natural_big_overflow {value big}
+    (called : json.Value.as_natural value = ok (.Ok (.Err big))) : U64.max < big.val := by
+  obtain ⟨digits, extracted, nonempty, numberEq⟩ := as_natural_decimal called
+  unfold json.Value.as_natural at called
+  rw [extracted, bind_ok] at called
+  obtain ⟨parsed, parsedCall, called⟩ := bind_eq_ok called
+  change U64.Insts.CoreStrTraitsFromStrParseIntError.from_str digits = ok parsed at parsedCall
+  cases parsed with
+  | Ok word =>
+    simp only [core.result.Result.map_err, bind_ok] at called
+    cases Result.ok_injective called
+  | Err error =>
+    have overflow := u64_fromStr_overflow nonempty (natural_digits_bytes extracted).1 parsedCall
+    change big.val = decimalBytes digits.val at numberEq
+    omega
+
+/-- Every generated big export index is the unique representation beyond the U64 range. -/
+theorem index_big_overflow {value big}
+    (called : ingest.index value = ok (.Ok (.Big big))) : U64.max < big.val := by
+  unfold ingest.index at called
+  obtain ⟨result, parsed, called⟩ := bind_eq_ok called
+  cases result with
+  | Err error => cases Result.ok_injective called
+  | Ok natural =>
+    cases natural with
+    | Ok word => cases Result.ok_injective called
+    | Err value =>
+      cases core.result.Result.Ok.inj (Result.ok_injective called)
+      exact as_natural_big_overflow parsed
+
+
 /-- Generated export-index decoding preserves the complete mathematical source natural. -/
 theorem index_reads {value source index}
     (reading : JsonValueReads value source)
@@ -280,7 +366,7 @@ theorem index_reads {value source index}
       exact ⟨word.val, sourceRead, .small⟩
     | Err big =>
       cases core.result.Result.Ok.inj (Result.ok_injective called)
-      exact ⟨big.val, sourceRead, .big rfl⟩
+      exact ⟨big.val, sourceRead, .big rfl (as_natural_big_overflow converted)⟩
 
 end
 end Kernel.Proof.Reader

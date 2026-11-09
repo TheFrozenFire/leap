@@ -169,7 +169,24 @@ theorem SyntaxAgrees.const_nil {n e} (h : SyntaxAgrees (.const n []) e) : e = .c
 /-- Export indices resolve to a mathematical natural using the shared BigUint model. -/
 inductive IndexValue : ingest.Index → Nat → Prop
   | small {n} : IndexValue (.Small n) n.val
-  | big {b n} : NatReads b n → IndexValue (.Big b) n
+  | big {b n} : NatReads b n → U64.max < n → IndexValue (.Big b) n
+
+/-- A mathematical export index has a unique generated representation. -/
+theorem IndexValue.injective {left right number} (a : IndexValue left number)
+    (b : IndexValue right number) : left = right := by
+  generalize same : number = other at b
+  cases a <;> cases b
+  · congr 1
+    apply UScalar.eq_of_val_eq
+    assumption
+  · have bound : (‹U64›).val ≤ U64.max := by scalar_tac
+    omega
+  · have bound : (‹U64›).val ≤ U64.max := by scalar_tac
+    omega
+  · congr 1
+    apply num_bigint.biguint.BigUint.ext
+    dsimp only [NatReads] at *
+    omega
 
 /-- An index is present in the generated sparse/dense map with its actual arena handle. -/
 def IndexResolves (map : parse.IndexMap) (n : Nat) (id : Std.U32) : Prop :=
