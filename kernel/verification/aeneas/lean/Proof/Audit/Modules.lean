@@ -1388,6 +1388,7 @@ import Proof.Spec.FixedSupport
 import Proof.Spec.History
 import Proof.Spec.Public
 import Proof.Spec.QuotientModel
+import Proof.Spec.QuotientReading
 import Proof.Spec.Read
 import Proof.Spec.Records
 import Proof.Telescope
