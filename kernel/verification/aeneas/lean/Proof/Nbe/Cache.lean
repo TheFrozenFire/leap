@@ -122,6 +122,10 @@ theorem classFits (hx : WorldExtends W W') {n c} (h : W.ClassFits n c) : W'.Clas
     · left; rw [h, hx.cls hd]
   · exact Or.inr h
 
+theorem tagVariant (hx : WorldExtends W W') {a a'} (h : TagVariant W.ClassFits a a') :
+    TagVariant W'.ClassFits a a' :=
+  TagRel.mono (fun _ _ => hx.classFits) h
+
 theorem classIs (hx : WorldExtends W W') {n c} (h : W.ClassIs n c) : W'.ClassIs n c := by
   obtain ⟨h, hc⟩ := h
   rcases hd : W.decl n with _ | d
@@ -322,6 +326,7 @@ theorem derives (hx : WorldExtends W W') (hc : W.Closed) {Δ f} (h : Derives W �
     | exact hx.nat_succ ‹_›
     | exact hx.nat_zero ‹_›
     | rwa [hx.natPred_eq]
+    | exact hx.tagVariant ‹_›
     | (rw [hx.known]; exact hx.known' ‹_›)
 
 end WorldExtends

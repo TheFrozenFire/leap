@@ -6,6 +6,8 @@ open ConLeche ConLeche.SetModel ConLeche.SetTheory
 
 namespace Kernel.Proof.Nbe
 
+variable {history : Spec.DeclHistory}
+
 /-! # β by execution-specific compatibility
 
 The β step of evaluation applies an actual closure to an actual argument. It is
@@ -124,7 +126,7 @@ domain. Then it lies in the closure's own domain. The proof uses conversion
 soundness on the domains only, which are types: what the closure denotes,
 the proof point included, plays no part. -/
 theorem ownDomain_of_check {W : World} {R : Reading V} (hCS : ConvSound W R) {Δ θ d σ b Dc P z}
-    (hSW : SemWorld W R) (hFS : FrameSat W R Δ θ)
+    (hSW : SemWorld history W R) (hFS : FrameSat W R Δ θ)
     (hown : ∀ ρ D, (∀ i a, ClosureMentions W d b i → σ.cell i = some a → ValDenotes W R Δ θ a (ρ i)) →
       TermDen R (σ.subst θ.φ) (θ.free Δ) ρ d D → ValDenotes W R Δ θ Dc D ∧ D ≠ pt)
     (hDc : ValGraded W R Δ θ Dc ∧ LeafSat W R Δ θ Dc) (hDcL : ¬ Dc.IsLamType)
@@ -170,7 +172,7 @@ theorem ownDomain_of_check {W : World} {R : Reading V} (hCS : ConvSound W R) {Δ
 /-- **A closure exposed by β or δ**: a closure whose own type is the Π-like
 code it is used at needs no comparison; its domain code is its own. -/
 theorem ownDomain_of_own_type {W : World} {R : Reading V} (hCS : ConvSound W R)
-    {Δ θ d σ b Dc z} (hSW : SemWorld W R) (hFS : FrameSat W R Δ θ)
+    {Δ θ d σ b Dc z} (hSW : SemWorld history W R) (hFS : FrameSat W R Δ θ)
     (hown : ∀ ρ D, (∀ i a, ClosureMentions W d b i → σ.cell i = some a → ValDenotes W R Δ θ a (ρ i)) →
       TermDen R (σ.subst θ.φ) (θ.free Δ) ρ d D → ValDenotes W R Δ θ Dc D ∧ D ≠ pt)
     (hDc : ValGraded W R Δ θ Dc ∧ LeafSat W R Δ θ Dc) (hDcL : ¬ Dc.IsLamType)

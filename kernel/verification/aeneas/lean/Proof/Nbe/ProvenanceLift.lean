@@ -111,6 +111,9 @@ theorem Prov.lift {W : World} {Δ arg x y n} (h : Prov W Δ arg x y n) : Prov.Li
         exact hb k hk D a)
     exact ⟨b, fun k hk D a => .tag hc hc' hlen hshape
       (fun j x x' hj hj' => hb j ⟨x, x', hj, hj'⟩ k hk D a x x' hj hj') hsz⟩
+  | variant _ hv ih =>
+    obtain ⟨b, hb⟩ := ih
+    exact ⟨b, fun k hk D a => .variant (hb k hk D a) hv⟩
   | appRel _ _ hap ih₁ ih₂ =>
     obtain ⟨b₁, hb₁⟩ := ih₁
     obtain ⟨b₂, hb₂⟩ := ih₂

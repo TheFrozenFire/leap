@@ -12,9 +12,8 @@ def AtomicNode : expr_ast.Node → Prop
 /-- The type of an empty local head is the type stored with that head. -/
 theorem LocalCode.value_type_eq {W frame grade index type} {declaration : LocalCode}
     (typed : VTypeD W frame grade (declaration.code index) type) : type = declaration.ty := by
-  cases typed with
-  | vNeutral head spine => cases head; cases spine; rfl
-  | vPiIO pi _ => cases pi
+  cases VTypeD.headNil_inv (fun _ hh => hh.loc_inv) typed
+  rfl
 
 /-- Empty local heads admit their stored type at every inference grade. -/
 theorem LocalCode.value_type {W frame grade} (declaration : LocalCode) (index : Nat) :
@@ -56,13 +55,14 @@ theorem EvalD.atomic_infer_of_value_type {W frame captured term node type value}
     | exact .inferBound (by assumption) (by assumption) typed
     | (rw [LocalCode.value_type_eq typed]
        exact .inferFree (by assumption) (by assumption) (LocalCode.value_type _ _))
-  all_goals cases typed
   all_goals first
-    | exact .inferSort (by assumption) (by assumption) (by intro _; assumption) rfl
-    | exact .inferNat (by assumption) (by assumption) (by assumption)
-    | exact .inferStr (by assumption) (by assumption)
-    | (cases ‹Derives W frame (.spine .full _ _ [] _)›
-       exact .inferConst (by assumption) (by assumption) (by assumption))
+    | (obtain ⟨rfl, allowed⟩ := VTypeD.sort_inv typed
+       exact .inferSort (by assumption) (by assumption) allowed rfl)
+    | (obtain ⟨_, known, named⟩ := VTypeD.nat_inv typed
+       exact .inferNat (by assumption) known named)
+    | exact .inferStr (by assumption) (VTypeD.str_inv typed)
+    | (obtain ⟨_, head⟩ := VTypeD.constNil_inv typed
+       exact .inferConst (by assumption) (by assumption) head)
 
 /-- Replacing the innermost capture by an atomic source term preserves the bound variable's exact inferred type. -/
 theorem InferD.substitute_bound_atomic {W frame captured body argument node value type}

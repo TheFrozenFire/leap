@@ -37,9 +37,10 @@ theorem Derives.spine_split {W frame grade value type first rest result}
     | spineAppIO reduced pi instantiated tail =>
       obtain ⟨middle, segment, continuation⟩ := ih tail
       exact ⟨middle, .spineAppIO reduced pi instantiated segment, continuation⟩
-    | spineAppFull reduced pi domain argument comparison instantiated tail =>
+    | spineAppFull reduced pi domain argument comparison comparison' instantiated tail =>
       obtain ⟨middle, segment, continuation⟩ := ih tail
-      exact ⟨middle, .spineAppFull reduced pi domain argument comparison instantiated segment, continuation⟩
+      exact ⟨middle, .spineAppFull reduced pi domain argument comparison comparison' instantiated segment,
+        continuation⟩
     | spineProj projected tail =>
       obtain ⟨middle, segment, continuation⟩ := ih tail
       exact ⟨middle, .spineProj projected segment, continuation⟩
@@ -55,8 +56,8 @@ theorem Derives.spine_compose {W frame grade value type first middle rest result
     cases segment with
     | spineAppIO reduced pi instantiated tail =>
       exact .spineAppIO reduced pi instantiated (ih tail continuation)
-    | spineAppFull reduced pi domain argument comparison instantiated tail =>
-      exact .spineAppFull reduced pi domain argument comparison instantiated (ih tail continuation)
+    | spineAppFull reduced pi domain argument comparison comparison' instantiated tail =>
+      exact .spineAppFull reduced pi domain argument comparison comparison' instantiated (ih tail continuation)
     | spineProj projected tail => exact .spineProj projected (ih tail continuation)
 
 /-- Actual elimination execution splits at a segment and retains its actual intermediate result, including reductions before projections. -/
@@ -92,16 +93,35 @@ theorem Derives.applyElims_compose {W frame value first middle rest result}
       exact .elimsProjRed reducible reduced projected (ih tail)
     | elimsProj irreducible projected tail => exact .elimsProj irreducible projected (ih tail)
 
-/-- A value-typing spine for a neutral head supplies the full continuation after any recorded segment. -/
+/-- A value-typing spine for a neutral head supplies the full continuation after any recorded segment,
+for the neutral itself or for the tag variant a value-typing memo typed. -/
 theorem VTypeD.neutral_continuation {W frame grade head first rest result}
     (typed : VTypeD W frame grade (.neutral head (first ++ rest)) result) :
-    ∃ initial middle, Derives W frame (.headTy grade head initial) ∧
-      Derives W frame (.spine grade (.neutral head []) initial first middle) ∧
-      Derives W frame (.spine grade (.neutral head first) middle rest result) := by
-  cases typed with
-  | vPiIO pi => cases pi
+    ∃ head' first' rest' initial middle,
+      (head' = head ∧ first' = first ∧ rest' = rest ∨
+        CHead.TagVariant W.ClassFits head head' ∧ CElim.TagVariants W.ClassFits first first' ∧
+          CElim.TagVariants W.ClassFits rest rest') ∧
+      Derives W frame (.headTy grade head' initial) ∧
+      Derives W frame (.spine grade (.neutral head' []) initial first' middle) ∧
+      Derives W frame (.spine grade (.neutral head' first') middle rest' result) := by
+  unfold VTypeD at typed
+  generalize hf : Form.vtype grade (.neutral head (first ++ rest)) result = f at typed
+  induction typed generalizing head first rest result with
+  | vPiIO pi => cases hf; cases pi
   | vNeutral headType spine =>
+    cases hf
     obtain ⟨middle, segment, continuation⟩ := spine.spine_split
-    exact ⟨_, middle, headType, segment, by simpa only [CVal.snocAll_neutral, List.nil_append] using continuation⟩
+    exact ⟨_, _, _, _, middle, Or.inl ⟨rfl, rfl, rfl⟩, headType, segment,
+      by simpa only [CVal.snocAll_neutral, List.nil_append] using continuation⟩
+  | vtypeVariant variant _ ih =>
+    cases hf
+    obtain ⟨head₁, _, rfl, hh, hs⟩ := variant.neutral_inv
+    obtain ⟨first₁, rest₁, rfl, hfirst, hrest⟩ := hs.append_inv
+    obtain ⟨head', first', rest', initial, middle, hv, hty, segment, continuation⟩ := ih rfl
+    refine ⟨head', first', rest', initial, middle, Or.inr ?_, hty, segment, continuation⟩
+    rcases hv with ⟨rfl, rfl, rfl⟩ | ⟨hh', hf', hr'⟩
+    · exact ⟨hh, hfirst, hrest⟩
+    · exact ⟨TagRel.trans hh hh', TagRel.trans hfirst hf', TagRel.trans hrest hr'⟩
+  | _ => cases hf
 
 end Kernel.Proof.Nbe

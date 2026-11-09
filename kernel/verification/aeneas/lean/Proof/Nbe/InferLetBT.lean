@@ -172,6 +172,7 @@ theorem inferLet_specBT {W names fs} (ih : CoreSpec W names fs)
       | false => exact .letIO hn (hval Δ'' hc ho hp hs) (hatT Δ'' hc ho hp hs)
       | true =>
         obtain ⟨tt, u, vt, tv, ht, hw, hv, he, hconv⟩ := hguard Δ'' hc ho hp hs rfl
-        exact .letFull hn ht hw hv he hconv (hval Δ'' hc ho hp hs) (hatT Δ'' hc ho hp hs)
+        obtain ⟨_, hconv₁, hconv₂⟩ := ConvD.oriented (.inl hconv)
+        exact .letFull hn ht hw hv he hconv₁ hconv₂ (hval Δ'' hc ho hp hs) (hatT Δ'' hc ho hp hs)
 
 end Kernel.Proof.Nbe

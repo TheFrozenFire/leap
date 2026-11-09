@@ -23,17 +23,21 @@ theorem leadingArgs_cut (eliminations : List CElim) (count : Nat) :
   rw [← List.append_assoc, ← List.map_append, List.take_append_drop]
   exact leadingArgs_reconstruct eliminations
 
-/-- A checked recursor application retains the exact full continuation after its major premise. -/
+/-- A checked recursor application retains the full continuation after its major premise, for the
+application itself or for the tag variant a value-typing memo typed. -/
 theorem VTypeD.recursor_continuation {W frame handle levels eliminations result} (count : Nat)
     (typed : VTypeD W frame .full (.neutral (.const handle levels .Recursor) eliminations) result) :
-    ∃ initial middle,
-      Derives W frame (.headTy .full (.const handle levels .Recursor) initial) ∧
-      Derives W frame (.spine .full (.neutral (.const handle levels .Recursor) []) initial
-        (appElims ((leadingArgs eliminations).1.take count)) middle) ∧
-      Derives W frame (.spine .full
-        (.neutral (.const handle levels .Recursor)
-          (appElims ((leadingArgs eliminations).1.take count))) middle
-        (appElims ((leadingArgs eliminations).1.drop count) ++ (leadingArgs eliminations).2) result) := by
+    ∃ head' first' rest' initial middle,
+      (head' = .const handle levels .Recursor ∧
+          first' = appElims ((leadingArgs eliminations).1.take count) ∧
+          rest' = appElims ((leadingArgs eliminations).1.drop count) ++ (leadingArgs eliminations).2 ∨
+        CHead.TagVariant W.ClassFits (.const handle levels .Recursor) head' ∧
+          CElim.TagVariants W.ClassFits (appElims ((leadingArgs eliminations).1.take count)) first' ∧
+          CElim.TagVariants W.ClassFits
+            (appElims ((leadingArgs eliminations).1.drop count) ++ (leadingArgs eliminations).2) rest') ∧
+      Derives W frame (.headTy .full head' initial) ∧
+      Derives W frame (.spine .full (.neutral head' []) initial first' middle) ∧
+      Derives W frame (.spine .full (.neutral head' first') middle rest' result) := by
   have reindexed := typed
   rw [← leadingArgs_cut eliminations count] at reindexed
   exact reindexed.neutral_continuation

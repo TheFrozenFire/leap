@@ -48,21 +48,23 @@ theorem appFromCell_instance {W : World} {Δ σg σa e f x bt r sb se sv n C cs}
     (ha : DerivesS W Δ (.eval σa e r) se) (hr : IsLam r) (hC : C ≤ n) (hcs : cs ≤ n) :
     ∃ T P D tx sf sA sD stx sc sxg F Xa sF sX sβ dF σF bF, DerivesS W Δ (.infer .full σg f T) sf ∧
       DerivesS W Δ (.whnf T P) sA ∧ DerivesS W Δ (.dom P D) sD ∧ DerivesS W Δ (.infer .full σg x tx) stx ∧
-      DerivesS W Δ (.conv D tx) sc ∧ ((∃ Xg, DerivesS W Δ (.eval σg x Xg) sxg) ∨ sxg = 0) ∧
+      ConvEither W Δ D tx sc ∧ ((∃ Xg, DerivesS W Δ (.eval σg x Xg) sxg) ∨ sxg = 0) ∧
       DerivesS W Δ (.eval σa f F) sF ∧ F = .lam dF σF bF ∧ DerivesS W Δ (.eval σa x Xa) sX ∧
       DerivesS W Δ (.eval (σF.push Xa) bF r) sβ ∧
       Transition ⟨.bodyCoherence, max (max C cs) n, [sxg + stx + sc, sX, sβ, sv]⟩
         ⟨.bodyCoherence, n, [sb, se, sv]⟩ := by
   have hgen : ∃ T P D tx sf sA sD stx sc sxg, DerivesS W Δ (.infer .full σg f T) sf ∧
       DerivesS W Δ (.whnf T P) sA ∧ DerivesS W Δ (.dom P D) sD ∧ DerivesS W Δ (.infer .full σg x tx) stx ∧
-      DerivesS W Δ (.conv D tx) sc ∧ ((∃ Xg, DerivesS W Δ (.eval σg x Xg) sxg) ∨ sxg = 0) ∧
+      ConvEither W Δ D tx sc ∧ ((∃ Xg, DerivesS W Δ (.eval σg x Xg) sxg) ∨ sxg = 0) ∧
       sxg + stx + sc < sb := by
     cases hg with
-    | appFullUses hn' h1 h2 _ h3 h4 h5 _ h6 _ =>
+    | appFullUses hn' h1 h2 _ h3 h4 h5 h5' _ h6 _ =>
       rw [hn] at hn'; cases hn'
+      obtain ⟨_, h5, hle⟩ := ConvEither.of_oriented h5 h5'
       exact ⟨_, _, _, _, _, _, _, _, _, _, h1, h2, h3, h4, h5, Or.inl ⟨_, h6⟩, by omega⟩
-    | appFullAvoids hn' h1 h2 _ h3 h4 h5 _ _ =>
+    | appFullAvoids hn' h1 h2 _ h3 h4 h5 h5' _ _ =>
       rw [hn] at hn'; cases hn'
+      obtain ⟨_, h5, hle⟩ := ConvEither.of_oriented h5 h5'
       exact ⟨_, _, _, _, _, _, _, _, _, 0, h1, h2, h3, h4, h5, Or.inr rfl, by omega⟩
     | _ => simp_all
   obtain ⟨T, P, D, tx, sf, sA, sD, stx, sc, sxg, h1, h2, h3, h4, h5, h6, hlt⟩ := hgen

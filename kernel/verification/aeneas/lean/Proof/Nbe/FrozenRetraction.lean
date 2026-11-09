@@ -218,6 +218,49 @@ elab "frozen_prepare" : tactic => do
 set_option maxRecDepth 20000
 set_option maxHeartbeats 1000000
 
+mutual
+
+/-- A tag variant of a frozen value is frozen: variation keeps the rigid heads'
+types, the terms and the shape, and varies captured cells and spine arguments
+cell by cell. -/
+theorem CVal.Frozen.tagVariant {W : World} {fits : U32 → nbe.Class → Prop} :
+    ∀ {c c' : CVal}, CVal.Frozen W c → TagVariant fits c c' → CVal.Frozen W c'
+  | _, _, .neutral hh hes, hv => by
+    cases hv with
+    | neutral hh' hs =>
+      refine .neutral (CHead.Frozen.tagVariant hh hh') fun a' ha' => ?_
+      obtain ⟨a, ha, hva⟩ := CElim.TagVariants.app_rev hs a' ha'
+      exact CVal.Frozen.tagVariant (hes a ha) hva
+  | _, _, .lam hd hb hc, hv => by
+    cases hv with
+    | lam hσ =>
+      refine .lam hd hb fun i a' hm ha' => ?_
+      obtain ⟨a, ha, hva⟩ := CEnv.TagVariant.cell_rev hσ ha'
+      exact CVal.Frozen.tagVariant (hc i a hm ha) hva
+  | _, _, .pi hd hb hc, hv => by
+    cases hv with
+    | pi hσ =>
+      refine .pi hd hb fun i a' hm ha' => ?_
+      obtain ⟨a, ha, hva⟩ := CEnv.TagVariant.cell_rev hσ ha'
+      exact CVal.Frozen.tagVariant (hc i a hm ha) hva
+  | _, _, .lamType hd hb hc, hv => by
+    cases hv with
+    | lamType hd' hσ =>
+      refine .lamType (CVal.Frozen.tagVariant hd hd') hb fun i a' hm ha' => ?_
+      obtain ⟨a, ha, hva⟩ := CEnv.TagVariant.cell_rev hσ ha'
+      exact CVal.Frozen.tagVariant (hc i a hm ha) hva
+  | _, _, .sort, hv => by cases hv; exact .sort
+  | _, _, .nat, hv => by cases hv; exact .nat
+  | _, _, .str he, hv => by cases hv; exact .str he
+  | _, _, .unused, hv => by cases hv; exact .unused
+
+theorem CHead.Frozen.tagVariant {W : World} {fits : U32 → nbe.Class → Prop} :
+    ∀ {h h' : CHead}, CHead.Frozen W h → CHead.TagVariant fits h h' → CHead.Frozen W h'
+  | _, _, .rigid hty, hh => by cases hh; exact .rigid hty
+  | _, _, .const, hh => by cases hh; exact .const
+
+end
+
 /-- Supported declaration computations restrict to their stored baseline syntax across scratch rewind. -/
 theorem Derives.frozen_retraction {W W' names engine frame form}
     (matching : StructuralWorldMatches W names engine) (stored : W.SyntaxStored)
@@ -239,6 +282,10 @@ theorem Derives.frozen_retraction {W W' names engine frame form}
     exact ⟨CVal.frozen_const _ _ _ _, .const sourceNode
       (growth.args_source (inputs.1.const_levels sourceNode) ‹_›)
       (WorldExtends.classFits_source declarations ‹_›) rfl⟩
+  case vtypeVariant variant _ ih =>
+    have variant := TagRel.mono (fun _ _ fits => WorldExtends.classFits_source declarations fits) variant
+    obtain ⟨output, derived⟩ := ih (CVal.Frozen.tagVariant inputs variant)
+    exact ⟨output, .vtypeVariant variant derived⟩
   case nat => exact ⟨.nat, .nat sourceNode ‹_›⟩
   case str => exact ⟨.str inputs.1, .str sourceNode⟩
   case lam =>
