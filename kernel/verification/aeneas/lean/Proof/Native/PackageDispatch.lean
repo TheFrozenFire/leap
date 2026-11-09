@@ -58,7 +58,8 @@ theorem matches_operation_package {V : Type v} {W : World} {R : Reading V}
       nbe.nat_op (alloc.sync.Arc.deref s) = ok (W.natOp n))
     (hn : NativeDispatchNames W R) (ho : W.natOp handle = some op)
     (hr : Spec.EnvironmentReads R.t R.env R.image)
-    (hw : Spec.LookupCoherent R.t R.env R.image) (hp : ReferenceReads r pinned) :
+    (hw : Spec.LookupCoherent R.t R.env R.image) (hp : ReferenceReads r pinned)
+    (groups : ReferenceGroups r pinned) :
     ∃ ids, CheckedPackage R.t R.env r ids ∧
       PackageReading R.image pinned (packageNames r pinned ids) ∧
       operationName op ∈ packageNames r pinned ids := by
@@ -69,7 +70,7 @@ theorem matches_operation_package {V : Type v} {W : World} {R : Reading V}
     obtain ⟨B, hB, heB⟩ := hB
     exact hb.namesInjective a b A B hA hB (heA.symm.trans heB)
   obtain ⟨text, root, ids, ht, hroot, hm, hc, hpkg, hnames⟩ :=
-    matches_package_reading h hr hw hp hi
+    matches_package_reading h hr hw hp hi groups
   obtain ⟨out, hcheck, _⟩ := hc root hm
   have hname := hcheck.dispatched_root ha hb hd hn hp ht hroot ho
   obtain ⟨nm, hnmem, hnm⟩ := hnames root hm

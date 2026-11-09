@@ -1392,8 +1392,13 @@ import Proof.Spec.BlockHoleReading
 import Proof.Spec.BlockModelConstruction
 import Proof.Spec.BlockPackageModel
 import Proof.Spec.BlockPackageReading
+import Proof.Spec.BlockRecursorAssembly
 import Proof.Spec.BlockRecursorFamily
+import Proof.Spec.BlockRecursorMatching
 import Proof.Spec.BlockRecursorModel
+import Proof.Spec.BlockRecursorPackage
+import Proof.Spec.BlockRecursorSplit
+import Proof.Spec.BlockRuleReading
 import Proof.Spec.CheckedPrefix
 import Proof.Spec.CleanDerivation
 import Proof.Spec.CleanModel
@@ -1403,6 +1408,10 @@ import Proof.Spec.FixedSupport
 import Proof.Spec.History
 import Proof.Spec.HistoryModel
 import Proof.Spec.HistoryModelProperties
+import Proof.Spec.HistorySupport
+import Proof.Spec.NestedBlockFixedPoint
+import Proof.Spec.NestedBlockStatements
+import Proof.Spec.OpeningsAgree
 import Proof.Spec.Public
 import Proof.Spec.QuotientModel
 import Proof.Spec.QuotientReading
@@ -1410,6 +1419,7 @@ import Proof.Spec.Read
 import Proof.Spec.Records
 import Proof.Spec.RecursorIota
 import Proof.Spec.SupportAgreement
+import Proof.Spec.SupportInterface
 import Proof.Spec.SupportProjection
 import Proof.Telescope
 import Proof.Terms

@@ -1,5 +1,6 @@
 import Proof.Native.Versions
 import Proof.Native.Parameters
+import Proof.Native.PackageClosure
 
 open Aeneas Aeneas.Std Result ConLeche
 
@@ -26,6 +27,14 @@ theorem ReferenceReads.functional {r : native.Reference} {a b : Env}
   simp_all only [Env.mk.injEq, true_and]
   exact ha.projections.trans hb.projections.symm
 
+/-- Every fixed inductive's constructor names occur in its loader group.
+This is a structural property of the fixed group map, independent of models. -/
+def ReferenceGroups (reference : native.Reference) (image : Env) : Prop :=
+  ∀ n cv caps, image.find? n = some (.indInfo cv caps) →
+    ∀ id, Spec.CNameReads reference.input.env id n →
+      ∃ group, reference.group.contents.lookup id = some group ∧
+        ∀ ctor ∈ caps.ctors, ∃ k ∈ group.val, Spec.CNameReads reference.input.env k ctor
+
 /-- The source image is tied to this version's embedded bytes. The reference
 and its image are witnesses of fixed data, not choices made from the actual
 input. `ReferenceReads` exposes the loader's readability obligation. -/
@@ -34,6 +43,7 @@ structure VersionReading (version : ReferenceVersion) where
   loaded : native.Reference.load version.source = ok reference
   image : Env
   reads : ReferenceReads reference image
+  groups : ReferenceGroups reference image
 
 /-- Successful loads of the same embedded release have the same full image.
 This is the determinism fact used when model and authorization witnesses
@@ -43,21 +53,45 @@ theorem versionReading_unique {version : ReferenceVersion} (a b : VersionReading
   have hr := Result.ok_injective (a.loaded.symm.trans b.loaded)
   exact (hr ▸ a.reads).functional b.reads
 
-/-- Agreement of whole package readings at their member names, up to renaming
+/-- Agreement of selected declaration readings, up to renaming
 of bound universe parameters and reducibility hints. Members are declaration
 names, so enumeration order and hash-table capacity do not enter the relation. -/
-def PackageReading (actual pinned : Env) (members : List Name) : Prop :=
+def DeclarationsMatch (actual pinned : Env) (members : List Name) : Prop :=
   ∀ n ∈ members, ∃ a b, actual.find? n = some a ∧ pinned.find? n = some b ∧ BoundReadingEq a b
 
 /-- Every selected member has a declaration on both sides; an absent member
 cannot satisfy package equality. -/
-theorem PackageReading.member {actual pinned : Env} {members : List Name}
-    (h : PackageReading actual pinned members) {n : Name} (hn : n ∈ members) :
+theorem DeclarationsMatch.member {actual pinned : Env} {members : List Name}
+    (h : DeclarationsMatch actual pinned members) {n : Name} (hn : n ∈ members) :
     ∃ a b, actual.find? n = some a ∧ pinned.find? n = some b ∧ BoundReadingEq a b := h n hn
 
-/-- A package equality restricts to every subset of its member names. -/
-theorem PackageReading.restrict {actual pinned : Env} {members needed : List Name}
-    (h : PackageReading actual pinned members) (hs : ∀ n ∈ needed, n ∈ members) :
-    PackageReading actual pinned needed := fun n hn => h n (hs n hn)
+/-- Declaration agreement restricts to every subset of its selected names. -/
+theorem DeclarationsMatch.restrict {actual pinned : Env} {members needed : List Name}
+    (h : DeclarationsMatch actual pinned members) (hs : ∀ n ∈ needed, n ∈ members) :
+    DeclarationsMatch actual pinned needed := fun n hn => h n (hs n hn)
+
+/-- Structural names of the complete checked handle list in source-image order. -/
+noncomputable def packageNames (r : native.Reference) (pinned : Env) (ids : List U32) : List Name := by
+  classical
+  exact (pinned.consts.map ConstantInfo.name).filter
+    (fun nm => decide (∃ n ∈ ids, Spec.CNameReads r.input.env n nm))
+
+/-- A whole matched package retains the exact successful comparisons, their
+complete dependency/group closure and the association of checked handles with
+structural member names. Both complete images read those same comparisons. -/
+structure PackageReading (actual pinned : Env) (members : List Name) : Prop where
+  declarations : DeclarationsMatch actual pinned members
+  closed : ∃ t e reference ids,
+    Spec.EnvironmentReads t e actual ∧ Spec.LookupCoherent t e actual ∧
+    ReferenceReads reference pinned ∧
+    (∀ a b nm, Spec.CNameReads reference.input.env a nm →
+      Spec.CNameReads reference.input.env b nm → a = b) ∧ ReferenceGroups reference pinned ∧
+    CheckedPackage t e reference ids ∧ members = packageNames reference pinned ids
+
+/-- A closed package exposes the full matched declarations of each member. -/
+theorem PackageReading.member {actual pinned members}
+    (h : PackageReading actual pinned members) {n} (hn : n ∈ members) :
+    ∃ a b, actual.find? n = some a ∧ pinned.find? n = some b ∧ BoundReadingEq a b :=
+  h.declarations n hn
 
 end Kernel.Proof.Native

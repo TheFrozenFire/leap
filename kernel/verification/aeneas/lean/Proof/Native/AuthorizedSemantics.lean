@@ -57,7 +57,7 @@ theorem native_of_authorizedWorld {W : World} {R : Reading V}
   have hb : Reader.NamesCoherent reference.input.env :=
     reference_load_names_coherent version.source_readable loaded
   obtain ⟨ids, hchecked, hpackage, hoperation⟩ :=
-    matches_operation_package hmatch ha hb hd' hn' hop hr hw pin.reads
+    matches_operation_package hmatch ha hb hd' hn' hop hr hw pin.reads pin.groups
   have hi : ∀ a b nm, Spec.CNameReads reference.input.env a nm →
       Spec.CNameReads reference.input.env b nm → a = b := by
     intro a b nm hA hB

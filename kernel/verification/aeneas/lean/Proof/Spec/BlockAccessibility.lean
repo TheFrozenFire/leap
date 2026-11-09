@@ -19,6 +19,13 @@ def shiftQs : Nat → (Nat → Nat → Prop) → Nat → Nat → Prop
   | 0, Q => Q
   | l + 1, Q => shiftQ (shiftQs l Q)
 
+theorem shiftQs_add (Q : Nat → Nat → Prop) : ∀ (i m n : Nat), shiftQs i Q (i + m) n ↔ Q m n
+  | 0, m, n => by simp [shiftQs]
+  | i + 1, m, n => by
+    show shiftQ (shiftQs i Q) (i + 1 + m) n ↔ Q m n
+    rw [show i + 1 + m = (i + m) + 1 by omega]
+    exact shiftQs_add Q i m n
+
 /-- The support bound of a positive field: the Π bounds over its domains of the hole's unit bound. -/
 noncomputable def holeBound (w : Nat) : Term → (Nat → V) → V
   | .pi D B => piBound w D (holeBound w B)

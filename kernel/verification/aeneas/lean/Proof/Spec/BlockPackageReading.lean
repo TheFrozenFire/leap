@@ -200,13 +200,6 @@ structure BlockReadsPackage (b : InstalledOrdinaryBlock W) (acval : Name → (Na
 
 /-! ## Package facts -/
 
-theorem shiftQs_add (Q : Nat → Nat → Prop) : ∀ (i m n : Nat), shiftQs i Q (i + m) n ↔ Q m n
-  | 0, m, n => by simp [shiftQs]
-  | i + 1, m, n => by
-    show shiftQ (shiftQs i Q) (i + 1 + m) n ↔ Q m n
-    rw [show i + 1 + m = (i + m) + 1 by omega]
-    exact shiftQs_add Q i m n
-
 theorem mem_recursiveLocals : ∀ {xs : List Local} {kinds : List Bool} {i : Nat} {x : Local},
     xs[i]? = some x → kinds.getD i false = true → x.id ∈ recursiveLocals xs kinds
   | [], _, _, _, h, _ => nomatch h
