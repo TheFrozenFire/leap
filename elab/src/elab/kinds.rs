@@ -107,6 +107,7 @@ kinds! {
     namespace = "Lean.Parser.Command.namespace",
     section = "Lean.Parser.Command.section",
     noncomputable_section = "Lean.Parser.Command.noncomputableSection",
+    end = "Lean.Parser.Command.end",
     open = "Lean.Parser.Command.open",
     open_simple = "Lean.Parser.Command.openSimple",
     open_scoped = "Lean.Parser.Command.openScoped",

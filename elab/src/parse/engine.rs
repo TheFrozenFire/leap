@@ -249,6 +249,8 @@ pub struct Graph {
     pub closures: Vec<V>,
     /// The parser of each declaration read.
     pub decls: FxHashMap<Name, Pid>,
+    /// The parser of each constant parser alias (`register_parser_alias`).
+    pub aliases: FxHashMap<Name, Pid>,
 }
 
 impl Graph {
@@ -1075,6 +1077,10 @@ impl<'a> Engine<'a> {
                     self.category(cat, c, s);
                 } else {
                     match self.rt.resolve_parser(id).as_slice() {
+                        [] if self.g.aliases.contains_key(&cat) => {
+                            let p = self.g.aliases[&cat];
+                            self.run(p, c, s);
+                        }
                         [] => {
                             let k = self.g_name_parser_of_stack();
                             *self.unsupported.entry(k).or_default() += 1;

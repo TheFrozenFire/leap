@@ -335,7 +335,9 @@ impl Meta {
         }
         major = self.to_ctor_if_lit(major);
         major = self.cleanup_nat_offset(major);
-        if let Some(ind) = induct {
+        if let Some(ind) = induct
+            && self.eta_struct
+        {
             major = self.to_ctor_when_structure(ind, major);
         }
         let (mf, margs) = self.st.app_args(major);

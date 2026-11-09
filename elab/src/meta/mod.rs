@@ -212,6 +212,9 @@ pub struct Meta {
     pub depth: u32,
     pub allow_level_assign: bool,
     pub transparency: Transparency,
+    /// Lean's `Meta.Config.etaStruct` as `.all` (on) or `.none` (off): structure eta in `whnf_core`'s recursor
+    /// reduction and in `is_def_eq`.
+    pub eta_struct: bool,
     /// Inside match reduction below default transparency (Lean's `canUnfoldAtMatcher`).
     pub at_matcher: bool,
     pub cfg: defeq::Cfg,
@@ -344,6 +347,7 @@ impl Meta {
             depth: 0,
             allow_level_assign: false,
             transparency: Transparency::Default,
+            eta_struct: true,
             at_matcher: false,
             cfg: defeq::Cfg::default(),
             opts: Opts::default(),
@@ -910,6 +914,21 @@ impl Meta {
         self.transparency = t;
         let r = f(self);
         self.transparency = old;
+        r
+    }
+    /// Run `f` with structure eta on or off. Lean keys its `whnf` and `isDefEq` caches by the configuration, so
+    /// under a setting other than the current one `f` runs on fresh caches and the current ones come back after.
+    pub fn with_eta_struct<T>(&mut self, on: bool, f: impl FnOnce(&mut Self) -> T) -> T {
+        if self.eta_struct == on {
+            return f(self);
+        }
+        let caches = std::mem::take(&mut self.caches);
+        let memo = std::mem::replace(&mut self.whnf_memo, vec![(0, 0, 0, Transparency::Default); 1 << IMV_MEMO_BITS].into_boxed_slice());
+        self.eta_struct = on;
+        let r = f(self);
+        self.eta_struct = !on;
+        self.caches = caches;
+        self.whnf_memo = memo;
         r
     }
     /// Run `f` with the current local context restored afterwards.
