@@ -82,6 +82,22 @@ impl Consts {
     }
 }
 
+/// Lean's `ParserAliasInfo` of an alias, and how many parsers it takes (0, 1 or 2).
+#[derive(Clone, Copy, Debug)]
+pub struct AliasInfo {
+    pub decl: Name,
+    /// The number of syntax nodes the parser produces; `None` for the sum of its arguments'.
+    pub stack_sz: Option<u32>,
+    /// Whether its arguments are wrapped in `group` unless they produce exactly one node.
+    pub auto_group: bool,
+    pub arity: usize,
+}
+
+impl AliasInfo {
+    /// `getParserAliasInfo`'s default, for a name that is no alias.
+    pub const DEFAULT: AliasInfo = AliasInfo { decl: Name::ANON, stack_sz: Some(1), auto_group: true, arity: 0 };
+}
+
 /// The parsers of an environment.
 pub struct Parsers {
     pub g: Graph,
@@ -91,6 +107,8 @@ pub struct Parsers {
     /// The builtin state.
     pub builtin: Scope,
     aliases: FxHashMap<Name, V>,
+    /// Each alias's `ParserAliasInfo` and arity (`registerAlias`).
+    pub alias_info: FxHashMap<Name, AliasInfo>,
     /// Parser declarations compiled so far, with whether they are leading.
     decls: FxHashMap<Name, (bool, Pid)>,
     /// The entries of the modules read so far.
@@ -132,6 +150,7 @@ impl Parsers {
             memo: Memo::default(),
             builtin: Scope { tokens: TokenTable::default(), cats: FxHashMap::default(), scoped: Default::default(), active: Default::default() },
             aliases: FxHashMap::default(),
+            alias_info: FxHashMap::default(),
             decls: FxHashMap::default(),
             modules: FxHashMap::default(),
             antiquot_expr: 0,
@@ -209,11 +228,34 @@ impl Parsers {
             return Ok(());
         }
         if head == self.c.register_alias {
-            let (n, v) = self.eval(src, |e| -> R<(Name, V)> {
+            let (n, v, info) = self.eval(src, |e| -> R<(Name, V, AliasInfo)> {
                 let n = e.eval(&empty, args[0])?;
                 let n = e.name(&Eval::thunk(n))?;
-                Ok((n, e.eval(&empty, args[2])?))
+                let decl = e.eval(&empty, args[1])?;
+                let decl = e.name(&Eval::thunk(decl))?;
+                // `ParserAliasInfo.mk declName stackSz? autoGroupArgs`, its declaration set by `registerAlias`.
+                let V::App(Head::Ctor(_), f) = e.eval(&empty, args[4])? else { return Err("parser alias info".into()) };
+                let stack_sz = match e.force_pub(&f[1])? {
+                    V::App(Head::Ctor(_), o) if o.len() == 2 => Some(e.nat(&o[1])? as u32),
+                    V::App(Head::Ctor(_), o) if o.len() == 1 => None,
+                    _ => return Err("parser alias stack size".into()),
+                };
+                let auto_group = e.bool(&f[2])?;
+                Ok((n, e.eval(&empty, args[2])?, AliasInfo { decl, stack_sz, auto_group, arity: 0 }))
             })?;
+            let mut info = info;
+            if let V::App(Head::Ctor(ac), _) = &v {
+                info.arity = *self.c.alias_ctors.get(ac).ok_or("parser alias value")?;
+            }
+            self.alias_info.insert(n, info);
+            // A parser alias (`AliasValue.const`) is also a parser `parserOfStack` may name.
+            if let V::App(Head::Ctor(ac), args) = &v
+                && self.c.alias_ctors.get(ac) == Some(&0)
+            {
+                let p = self.eval(src, |e| e.force_pub(&args[1]).and_then(|p| e.to_parser(p)))?;
+                self.g.info(p);
+                self.g.aliases.insert(n, p);
+            }
             self.aliases.insert(n, v);
             return Ok(());
         }
