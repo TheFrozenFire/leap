@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Profile-guided build for this machine's processor: an instrumented elaborator elaborates a fixed tenth of the
-# corpus (declarations 5, 15, 25, ...), and the profile it records steers the optimized build. Needs rustup's
-# llvm-tools. Inputs as in score.sh.
+# corpus (declarations 5, 15, 25, ...) and Mathlib tactic declarations with the meta layer on, and the profile it
+# records steers the optimized build. Needs rustup's llvm-tools. Inputs as in score.sh.
 set -euo pipefail
 cd "$(dirname "$0")"
 s=${SCRATCH:-$HOME/code/leap-scratch}
@@ -17,5 +17,11 @@ trap 'rm -rf "$work"' EXIT
 RUSTFLAGS="-Ctarget-cpu=native -Cprofile-generate=$work/profile" cargo build --release -q --target-dir target/pgo-generate
 systemd-run --user --scope -q -p MemoryMax=16G target/pgo-generate/release/leap-elab run "$ENV" "$CORPUS" "$work/out" \
   -DmaxSynthPendingDepth=3 -DautoImplicit=false --only "$(seq -s, 5 10 990)" 2>/dev/null
+# The meta layer's interpreter: Mathlib tactic declarations (none of the boards'), elaborated with the meta layer on
+# Mathlib's IR, whose load runs Lean's initializers from IR too.
+(cd lean-meta && lake build -q)
+LEAP_LEAN_PATH="$(cat "$s/pgo/mathlib-lean-path.txt"):$PWD/lean-meta/.lake/build/lib/lean" LEAP_LEAN_IMPORTS="$s/term-elab/mathlib-modules/modules.txt" \
+  systemd-run --user --scope -q -p MemoryMax=16G -E LEAP_LEAN_PATH -E LEAP_LEAN_IMPORTS target/pgo-generate/release/leap-elab run "$ENV" "$s/pgo/meta-train.jsonl" "$work/meta" \
+  -DmaxSynthPendingDepth=3 -DautoImplicit=false --module-env > "$work/meta.log" 2>&1 || { echo "build.sh: the meta-layer training run failed, which loses its profile:" >&2; tail -3 "$work/meta.log" >&2; exit 1; }
 "$profdata" merge -o "$work/merged.profdata" "$work/profile"
 RUSTFLAGS="-Ctarget-cpu=native -Cprofile-use=$work/merged.profdata" cargo build --release -q
