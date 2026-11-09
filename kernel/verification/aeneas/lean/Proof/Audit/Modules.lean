@@ -80,6 +80,8 @@ import Proof.Inductive.ConstructorTypeProvenance
 import Proof.Inductive.DeclarationCheckingSequence
 import Proof.Inductive.DeclarationEffects
 import Proof.Inductive.DeclarationHistory
+import Proof.Inductive.DeclarationInitialization
+import Proof.Inductive.DeclarationJobReadings
 import Proof.Inductive.DeclarationReadingGrowth
 import Proof.Inductive.Declare
 import Proof.Inductive.DeclareConstructors
@@ -110,6 +112,7 @@ import Proof.Inductive.InputPreparationFrame
 import Proof.Inductive.InputScoping
 import Proof.Inductive.Install
 import Proof.Inductive.InstallerAssembly
+import Proof.Inductive.InstallerDeclarationCertificates
 import Proof.Inductive.InstallerReadiness
 import Proof.Inductive.InstallerTermScope
 import Proof.Inductive.InstantiateParameters
@@ -886,6 +889,7 @@ import Proof.Nbe.InferPiFootprintBT
 import Proof.Nbe.InferProjectionFootprintBT
 import Proof.Nbe.InferStampBT
 import Proof.Nbe.InferSupportBT
+import Proof.Nbe.InstalledDeclarationComposition
 import Proof.Nbe.InstantiatePrefix
 import Proof.Nbe.IotaApplyFootprint
 import Proof.Nbe.IotaCheckFootprint
