@@ -1402,6 +1402,7 @@ import Proof.Spec.QuotientReading
 import Proof.Spec.Read
 import Proof.Spec.Records
 import Proof.Spec.SupportAgreement
+import Proof.Spec.SupportInterface
 import Proof.Spec.SupportProjection
 import Proof.Telescope
 import Proof.Terms

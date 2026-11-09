@@ -1,5 +1,5 @@
 import Proof.Spec.CleanModel
-import Proof.Native.ModelConstruction
+import Proof.Spec.SupportProjection
 
 open ConLeche ConLeche.SetTheory ConLeche.SetModel
 
@@ -36,37 +36,20 @@ theorem supportValuation_fresh {actual source place before sourceVal n ci}
   simp only [supportValuation, fresh, Option.isSome_none, Bool.false_eq_true, ↓reduceIte,
     dite_eq_left witness, chosen]
 
-/-- Positional value agreement for the part of a fixed source that native
-authorization retains at actual names. Fresh leaves require no such premise. -/
-def KeptSupportAgreement (actual source : Env) (members : List Name)
-    (before sourceVal : Name → (Name → Nat) → V) : Prop :=
-  ∀ n ∈ members, ∀ a b, actual.find? n = some a → source.find? n = some b →
-    ∀ us φ, us.length = b.toConstantVal.levelParams.length →
-      sourceVal n (Level.substFn φ b.toConstantVal.levelParams us) =
-        before n (Level.substFn φ a.toConstantVal.levelParams us)
-
-/-- The exact structural projection handoff for placing a fixed source.
-It concerns only availability of field positions, not their semantic values. -/
-def PlacedSupportProjections (actual source extended : Env) (members : List Name) : Prop :=
-  ∀ n i entry, source.findProj? n i = some entry →
-    ∃ copied, extended.findProj? (Native.versionSupportPlacement actual members n) i = some copied
-
 /-- Actual matched leaves and the interpreted fresh copies jointly give
 the fixed-source agreement consumed by native certificate transport. -/
 theorem fixedSupport_interpretation {version : Native.ReferenceVersion}
     (pins : Native.VersionReading version) (actual : Env) (members : List Name)
     (before sourceVal : Name → (Name → Nat) → V)
     (package : Native.PackageReading actual pins.image members)
-    (kept : KeptSupportAgreement actual pins.image members before sourceVal)
-    (projections : PlacedSupportProjections actual pins.image
-      (Native.versionSupportExtension pins actual members) members) :
+    (kept : KeptSupportAgreement actual pins.image members before sourceVal) :
     Native.SupportInterpretation pins.image (Native.versionSupportExtension pins actual members)
       (Native.versionSupportPlacement actual members) sourceVal
       (supportValuation actual pins.image (Native.versionSupportPlacement actual members) before sourceVal) where
   constants n ci found := by
     classical
     by_cases hn : n ∈ members
-    · obtain ⟨a, b, ha, hb, same⟩ := package n hn
+    · obtain ⟨a, b, ha, hb, same⟩ := package.member hn
       have eq : b = ci := Option.some.inj (hb.symm.trans found)
       subst b
       have placed : Native.versionSupportPlacement actual members n = n :=
@@ -89,7 +72,7 @@ theorem fixedSupport_interpretation {version : Native.ReferenceVersion}
         rw [Native.renameSupportDecl_params]
         exact (supportValuation_fresh (place := Native.versionSupportPlacement actual members)
           (Native.supportPlacement_injective _ members) found absent _).symm
-  projections := projections
+  projections := placedSupportProjections_of_package pins package
 
 /-- Preserving all resolved leaves preserves a clean model whenever its
 clean declaration types use only resolved names. Public `False` and equality
@@ -175,7 +158,7 @@ theorem fixedSupport_reserved {version : Native.ReferenceVersion}
       · have placed : Native.versionSupportPlacement actual members original.name = original.name :=
           Native.supportPlacement_kept _ members kept
         rw [placed] at named
-        obtain ⟨actualDecl, _, present, _, _⟩ := package original.name kept
+        obtain ⟨actualDecl, _, present, _, _⟩ := package.member kept
         rw [named, found] at present
         cases present
       · exact nonNumeric original.name _ (by simpa [Native.versionSupportPlacement,
@@ -228,15 +211,13 @@ theorem fixedSupport_model {version : Native.ReferenceVersion}
       ExprSupported (fun n => (actual.find? n).isSome) ci.toConstantVal.type)
     (installed : ∀ n, clean n → (actual.find? n).isSome)
     (package : Native.PackageReading actual pins.image members)
-    (kept : KeptSupportAgreement actual pins.image members before sourceVal)
-    (projections : PlacedSupportProjections actual pins.image
-      (Native.versionSupportExtension pins actual members) members) :
+    (kept : KeptSupportAgreement actual pins.image members before sourceVal) :
     let after := supportValuation actual pins.image (Native.versionSupportPlacement actual members) before sourceVal
     Native.RelevantValuation (Native.versionSupportExtension pins actual members) clean after ∧
       Native.SupportInterpretation pins.image (Native.versionSupportExtension pins actual members)
         (Native.versionSupportPlacement actual members) sourceVal after := by
   refine ⟨relevantValuation_extension (relevantValuation_support model types) installed ?_,
-    fixedSupport_interpretation pins actual members before sourceVal package kept projections⟩
+    fixedSupport_interpretation pins actual members before sourceVal package kept⟩
   intro n hn
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hn
   rcases hn with rfl | rfl

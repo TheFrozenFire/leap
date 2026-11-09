@@ -54,23 +54,20 @@ theorem PositionalSupportAgreement.denotes {source actual allowed}
   | strLit _ ih => exact .strLit (ih fun n use => support n (.str use))
 
 omit [SetTheory V] in
-/-- The retained part of a structurally matching package supplies positional
-support agreement once the construction has established its value agreement
-and its retained projection positions. Syntax matching is not a substitute
-for either construction premise. -/
+/-- A closed matched package supplies positional support agreement once the
+construction establishes its retained values. Constructor closure supplies
+its projection positions independently of the valuation. -/
 theorem positionalSupportAgreement_of_kept {actual source members}
     {actualVal sourceVal : Name → (Name → Nat) → V}
     (package : Native.PackageReading actual source members)
-    (kept : KeptSupportAgreement actual source members actualVal sourceVal)
-    (projections : ∀ n ∈ members, ∀ i entry, source.findProj? n i = some entry →
-      ∃ actualEntry, actual.findProj? n i = some actualEntry) :
+    (kept : KeptSupportAgreement actual source members actualVal sourceVal) :
     PositionalSupportAgreement source actual (fun n => n ∈ members) sourceVal actualVal where
   constants n member ci found := by
-    obtain ⟨a, b, actualFound, sourceFound, same⟩ := package n member
+    obtain ⟨a, b, actualFound, sourceFound, same⟩ := package.member member
     obtain rfl := Option.some.inj (sourceFound.symm.trans found)
     exact ⟨a, actualFound, same.1.symm, fun us φ arity =>
       kept n member a b actualFound sourceFound us φ arity⟩
-  projections := projections
+  projections := fun n hn i entry found => retainedSupportProjections_of_package package hn found
 
 /-- A retained definition gets its fixed-source value when its value is
 chosen as the denotation of its closed body. Only its dependencies need
