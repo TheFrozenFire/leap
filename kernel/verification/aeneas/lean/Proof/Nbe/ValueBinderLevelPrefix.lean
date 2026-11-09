@@ -79,7 +79,7 @@ theorem checked_type_closure_closure_2_prefix_body {W names fs} (ih : CoreSpec W
       exact ⟨foot.trans foot2, prefixes2, memos2, fun _ _ => trivial⟩
     | Ok t =>
       obtain ⟨G2, Δ2, hg2, hf2, inv2, growth2, resultT⟩ :=
-        ih.checked_type en b _ typed G1 Δ1 B inv1 hB belowB useB
+        (ih.checked_type.exact) en b _ typed G1 Δ1 B inv1 hB belowB useB
       obtain ⟨T, hT, scopeT, usableT, _⟩ := resultT t rfl
       obtain ⟨T', hT', boundedT⟩ := result2 t rfl
       cases Reads.functional hT' hT

@@ -107,7 +107,7 @@ theorem conv_unit_body (W : World) (names : verified_arena.Arena env.NameKey)
     | false =>
       have hnY := not_isTypeV hy hyt
       obtain ⟨⟨r1, en1⟩, hc1, h⟩ := bind_eq_ok h
-      obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := ih.value_type self x _ hc1 G Δ a hi hx hba hux
+      obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := (ih.value_type.exact) self x _ hc1 G Δ a hi hx hba hux
       cases r1 with
       | Err err =>
         cases Result.ok_injective h
@@ -189,7 +189,7 @@ theorem conv_unit_body (W : World) (names : verified_arena.Arena env.NameKey)
                             · simp at hfieldless
                           obtain ⟨parent, params, hck⟩ := hck
                           obtain ⟨⟨r3, en3⟩, hc3, h⟩ := bind_eq_ok h
-                          obtain ⟨G3, Δ3, hg3, hf3, hi3, hs3, hq3⟩ := ih.value_type en2 y _ hc3 G2 Δ2 b hi2
+                          obtain ⟨G3, Δ3, hg3, hf3, hi3, hs3, hq3⟩ := (ih.value_type.exact) en2 y _ hc3 G2 Δ2 b hi2
                             (hy.mono hs02) (by rw [hf02.depth]; exact hbb) (hg02.usableVal hf02 hy huy)
                           have hg03 := hg02.trans hg3 hs02
                           have hf03 := hf02.trans hf3

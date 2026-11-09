@@ -244,7 +244,7 @@ theorem type_level_closure_call_once_body (W : World)
       subst slot
       obtain ⟨⟨r1, en1⟩, ht, h⟩ := bind_eq_ok h
       obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ :=
-        ih.value_type en p _ ht G1 Δ1 _ hi1 hp0 hbp hup1
+        (ih.value_type.exact) en p _ ht G1 Δ1 _ hi1 hp0 hbp hup1
       cases r1 with
       | Err e =>
         cases Result.ok_injective h
@@ -433,7 +433,7 @@ theorem checked_type_closure_closure_2_call_once_body (W : World)
       hu _ (LocalOrigin.allows_frameBT (LocalOrigin.join_allows hup hua) hf1)
     obtain ⟨⟨r2, en2⟩, ht, h⟩ := bind_eq_ok h
     obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ :=
-      ih.checked_type en b _ ht G1 Δ1 B hi1 hB (hsc _ ⟨hf1.depth ▸ hbp, hf1.depth ▸ hba⟩) hub
+      (ih.checked_type.exact) en b _ ht G1 Δ1 B hi1 hB (hsc _ ⟨hf1.depth ▸ hbp, hf1.depth ▸ hba⟩) hub
     cases r2 with
     | Err err =>
       cases Result.ok_injective h
@@ -493,7 +493,7 @@ theorem is_prop_type_closure_call_once_body (W : World)
     have he := Result.ok_injective (hslot.symm.trans hv2)
     subst slot
     obtain ⟨⟨r1, en1⟩, ht, h⟩ := bind_eq_ok h
-    obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := ih.value_type self p _ ht G Δ _ hinv hp0 hb hu
+    obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := (ih.value_type.exact) self p _ ht G Δ _ hinv hp0 hb hu
     cases r1 with
     | Err e =>
       cases Result.ok_injective h
@@ -795,6 +795,7 @@ theorem value_type_body (W : World) (names : verified_arena.Arena env.NameKey)
     (spinePrefix : SpineTypeFootprintContractBT W names false (fun self h sp =>
       Proof.Core.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once fs (h, sp) self)) :
     Contract.value_type W names (Proof.Core.body fs) := by
+  apply ValContract.variant
   intro self v out h G Δ a hinv ha hb hu
   dsimp only [Proof.Core.value_type, Proof.Core.body] at h
   obtain ⟨view0, hview0, h⟩ := bind_eq_ok h
@@ -826,7 +827,7 @@ theorem value_type_body (W : World) (names : verified_arena.Arena env.NameKey)
         have he := Reads.functional ha0 hA
         subst A
         exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, EngineExtends.refl _,
-          fun _ he => by cases he; exact ⟨T, hT, hsc, huse, fun Δ'' hc ho _ _ => hev Δ'' hc ho⟩⟩
+          fun _ he => by cases he; exact ⟨T, hT, hsc, huse, fun Δ'' hc ho _ _ => (hev Δ'' hc ho).exact⟩⟩
       | none =>
         obtain ⟨⟨r, en⟩, hguard, h⟩ := bind_eq_ok h
         have hpost : EnginePost W names G Δ self (r, en) (fun Δ' G' =>
@@ -834,7 +835,7 @@ theorem value_type_body (W : World) (names : verified_arena.Arena env.NameKey)
               (fun Δ'' T => VTypeD W Δ'' .io (.neutral ch es) T) Δ' G') := by
           apply guarded_postBT hinv hguard
           intro depth out hc
-          exact ih.value_type_closure_call_once _ hhead sp out hc G Δ v ch es
+          exact (ih.value_type_closure_call_once.exact) _ hhead sp out hc G Δ v ch es
             (hinv.setDepthBT depth) hv hh hsp hb hu
         obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := hpost
         cases r with
@@ -848,7 +849,7 @@ theorem value_type_body (W : World) (names : verified_arena.Arena env.NameKey)
           have huse' : UsableBy (G1.handles.val v) (G1.handles.val t) := by rwa [hg1.valBT ha0]
           have hev : TypeEvidence W G1.locals (G1.handles.val v) (.neutral ch es) T := by
             rw [hg1.valBT ha0]
-            exact hat.evidence rfl
+            exact (hat.evidence rfl).variant (ha0.tagsFit hinv.store.classes)
           have bounded := guarded_read_property
             { call_once := Proof.Core.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once fs }
             (fun n => (CVal.neutral ch es).LocalPrefix W n)
@@ -1000,6 +1001,7 @@ theorem checked_type_body (W : World) (names : verified_arena.Arena env.NameKey)
     (closurePrefix : ValFootprintContract W names (fun self v =>
       Proof.Core.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFailure.call_once fs v self)) :
     Contract.checked_type W names (Proof.Core.body fs) := by
+  apply ValContract.variant
   intro self v out h G Δ a hinv ha hb hu
   dsimp only [Proof.Core.checked_type, Proof.Core.body] at h
   obtain ⟨key, hkey, h⟩ := bind_eq_ok h
@@ -1020,15 +1022,15 @@ theorem checked_type_body (W : World) (names : verified_arena.Arena env.NameKey)
     exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, EngineExtends.refl _,
       fun _ he => by
         cases he
-        exact ⟨T, hT, hsc, hut, fun Δ'' hc ho hp hs => hev Δ'' hc hp
-          (hs.trans hinv.frame.scope) ho⟩⟩
+        exact ⟨T, hT, hsc, hut, fun Δ'' hc ho hp hs => (hev Δ'' hc hp
+          (hs.trans hinv.frame.scope) ho).exact⟩⟩
   | none =>
     obtain ⟨⟨r, en⟩, hguard, h⟩ := bind_eq_ok h
     have hpost : EnginePost W names G Δ self (r, en) (fun Δ' G' =>
         ValOut a.Below (G.handles.val v) (fun Δ'' T => VTypeD W Δ'' .full a T) Δ' G') := by
       apply guarded_postBT hinv hguard
       intro depth out hc
-      exact ih.checked_type_closure_call_once _ v out hc G Δ a (hinv.setDepthBT depth) ha hb hu
+      exact (ih.checked_type_closure_call_once.exact) _ v out hc G Δ a (hinv.setDepthBT depth) ha hb hu
     obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := hpost
     cases r with
     | Err err =>

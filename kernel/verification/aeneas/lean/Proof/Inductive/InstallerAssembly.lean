@@ -273,10 +273,6 @@ namespace Needs
 def CoreCacheOrientation (names : verified_arena.Arena env.NameKey) : Prop :=
   ∀ W, NeedsBC.OrientedCacheReplaySpec W names
 
-/-- Constant-head materialization at the evaluator's projection prefix. -/
-def CoreProjectionHead (names : verified_arena.Arena env.NameKey) : Prop :=
-  ∀ W, ProjectionConstantHeadValueBT W names
-
 end Needs
 
 /-- Final installer exports for evaluator clients and subsequent reader jobs. -/
@@ -292,8 +288,8 @@ structure InstallerConclusion (W : World) (names : verified_arena.Arena env.Name
 
 /-- Public installation, covering both ordinary and nested blocks, establishes all
 final world exports and the evaluator obligation bundle. The checking-source
-issuance premises are separate from final invariant propagation and the two
-remaining evaluator-side obligations. -/
+issuance premises are separate from final invariant propagation and the
+remaining evaluator-side obligation. -/
 theorem add_worldMatches_and_core
     {before after value source target sourceNames names sourceEngine targetEngine G frame}
     (accepted : inductive.add before value = ok (.Ok (), after))
@@ -307,8 +303,7 @@ theorem add_worldMatches_and_core
     (constructorSources : ∀ trace : InstallerTrace before after, Needs.InstallerConstructorSources trace target)
     (fieldLevels : ∀ trace : InstallerTrace before after, Needs.InstallerFieldLevels trace target)
     (ruleSources : ∀ trace : InstallerTrace before after, Needs.InstallerRuleSources trace target)
-    (cacheOrientation : Needs.CoreCacheOrientation names)
-    (projectionHead : Needs.CoreProjectionHead names) :
+    (cacheOrientation : Needs.CoreCacheOrientation names) :
     InstallerConclusion target names targetEngine := by
   obtain ⟨trace⟩ := installer_trace accepted
   have matching := trace.worldMatches initialMatching finalInvariant
@@ -319,6 +314,6 @@ theorem add_worldMatches_and_core
   exact ⟨matching, NeedsBR.constructorFieldsBound_of_matching matching.toStructuralWorldMatches,
     matching.declarationUniverseSupport, matching.worldComplete,
     fun coherent rendered store parameters => matching.checkerWorldReady coherent rendered store parameters,
-    ⟨cacheOrientation, projectionHead⟩⟩
+    ⟨cacheOrientation⟩⟩
 
 end Kernel.Proof.Inductive

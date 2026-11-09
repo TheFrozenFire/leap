@@ -292,7 +292,7 @@ theorem checked_type_closure_footprint_body {W names fs} (ih : CoreSpec W names 
     have originD := (inv.slotOriginsBT hv).2.1
     obtain ⟨⟨r1, en1⟩, typed, call⟩ := bind_eq_ok call
     obtain ⟨foot1, prefixes1, bound1⟩ := checked self d _ typed G Δ D inv hd below.1 (originD _ usable) n prefixes within.1
-    obtain ⟨G1, Δ1, ghost1, frame1, inv1, growth1, result1⟩ := ih.checked_type self d _ typed G Δ D inv hd below.1 (originD _ usable)
+    obtain ⟨G1, Δ1, ghost1, frame1, inv1, growth1, result1⟩ := (ih.checked_type.exact) self d _ typed G Δ D inv hd below.1 (originD _ usable)
     cases r1 with
     | Err err =>
       cases Result.ok_injective call

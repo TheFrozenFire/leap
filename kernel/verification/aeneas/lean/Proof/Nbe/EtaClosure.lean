@@ -75,7 +75,7 @@ theorem conv_eta_closure_body (W : World) (names : verified_arena.Arena env.Name
         obtain ⟨cv, hcv⟩ := Option.isSome_iff_exists.mp (Reads.isSome hc)
         have huC3 : UsableBy o (G3.handles.val c) := by
           rw [hg3.vals c cv hcv]; exact huC2
-        obtain ⟨G4, Δ4, hg4, hf4, hi4, hs4, hq4⟩ := ih.checked_type en3 c _ hc4 G3 Δ3 C hi3
+        obtain ⟨G4, Δ4, hg4, hf4, hi4, hs4, hq4⟩ := (ih.checked_type.exact) en3 c _ hc4 G3 Δ3 C hi3
           (hc.mono hs3) (by rw [hf03.depth]; exact hscC Δ.depth ⟨hbQ, hba⟩)
           (huC3 Δ3 (hf03.allows ho))
         have hg04 := hg03.trans hg4 hs03

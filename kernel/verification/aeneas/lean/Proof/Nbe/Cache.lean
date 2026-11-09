@@ -1,5 +1,6 @@
 import Proof.Nbe.Reads
 import Proof.Nbe.Judgments
+import Proof.Nbe.VariantTyping
 import Proof.Nbe.Rebuild
 import Proof.Levels.Invariant
 
@@ -458,7 +459,7 @@ abbrev EvalEvidence (W : World) (T : LocalTable) (origin : LocalOrigin) (σ : CE
 
 /-- A cached value type replays in every current frame its origin allows. -/
 abbrev TypeEvidence (W : World) (T : LocalTable) (origin : LocalOrigin) (a τ : CVal) : Prop :=
-  Evidence W T origin (.vtype .io a τ)
+  ValueTypingEvidence W T origin .io a τ
 
 /-- A domain memo replays in every current frame its origin allows. -/
 abbrev DomainEvidence (W : World) (T : LocalTable) (origin : LocalOrigin) (a D : CVal) : Prop :=
@@ -537,7 +538,7 @@ structure CacheOK (W : World) (G : Ghost) (R : Rd) : Prop where
     ∃ (v : nbe.V) (scope : Std.U32) (a τ : CVal), k.val = v.val * 2 ^ 32 + scope.val ∧
       ReadsVal R v a ∧ ReadsVal R t τ ∧ ScopedBy a.Below τ ∧
       UsableBy (G.handles.val v) (G.handles.val t) ∧
-      ScopedEvidence W G (G.handles.val v) scope.val (.vtype .full a τ)
+      ScopedValueTypingEvidence W G.locals G.scopes (G.handles.val v) scope.val a τ
   props : ∀ (v : nbe.V) (b : Bool), Kernel.Model.FiniteMap.lookup R.s.props.contents v = some b →
     ∃ a, ReadsVal R v a ∧ Evidence W G.locals (G.handles.val v) (.isProp a b)
   constTypes : ∀ (n : Std.U32) (l : nbe.List) (t : nbe.V),
@@ -681,6 +682,30 @@ theorem InferEvidence.replay {W W' G origin stamp σ e τ}
     InferEvidence W' G origin stamp σ e τ :=
   ⟨fun z => (h.1 z).replay hx hc, fun a => (h.2.1 a).replay hx hc,
     fun z a => (h.2.2 z a).replay hx hc⟩
+
+/-- A variant check replays its actual derivation and both fitting endpoint tags. -/
+theorem VariantVTypeD.replay {W W' frame grade subject type}
+    (growth : WorldExtends W W') (closed : W.Closed)
+    (checked : VariantVTypeD W frame grade subject type) :
+    VariantVTypeD W' frame grade subject type := by
+  obtain ⟨actual, related, derived⟩ := checked
+  exact ⟨actual, related.mono (fun _ _ fitting => growth.classFits fitting), growth.derives closed derived⟩
+
+/-- Memoized variant typing persists through declaration-world extension. -/
+theorem ValueTypingEvidence.replay {W W' T origin grade subject type}
+    (growth : WorldExtends W W') (closed : W.Closed)
+    (checked : ValueTypingEvidence W T origin grade subject type) :
+    ValueTypingEvidence W' T origin grade subject type :=
+  fun frame current allowed => (checked frame current allowed).replay growth closed
+
+/-- Scoped memoized variant typing retains its scope and actual checking witness in a later world. -/
+theorem ScopedValueTypingEvidence.replay {W W' locals scopes origin stamp subject type}
+    (growth : WorldExtends W W') (closed : W.Closed)
+    (checked : ScopedValueTypingEvidence W locals scopes origin stamp subject type) :
+    ScopedValueTypingEvidence W' locals scopes origin stamp subject type := by
+  obtain ⟨parameters, present, checked⟩ := checked
+  exact ⟨parameters, present, fun frame current params scope allowed =>
+    (checked frame current params scope allowed).replay growth closed⟩
 
 /-- Cache entries retain their exact readings and derivations in a later
 declaration world. -/

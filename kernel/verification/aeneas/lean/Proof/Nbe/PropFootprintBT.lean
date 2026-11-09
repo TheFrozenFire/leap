@@ -88,7 +88,7 @@ theorem is_prop_type_closure_footprint_body {W names fs} (ih : CoreSpec W names 
       cases Result.ok_injective call
       exact ⟨foot1, prefixes1⟩
     | Ok t =>
-      obtain ⟨G1, Δ1, _, frame1, inv1, _, result1⟩ := ih.value_type self p _ typed G Δ _ inv hp0 below usable
+      obtain ⟨G1, Δ1, _, frame1, inv1, _, result1⟩ := (ih.value_type.exact) self p _ typed G Δ _ inv hp0 below usable
       obtain ⟨T, hT, scopeT, useT, _⟩ := result1 t rfl
       obtain ⟨T', hT', withinT⟩ := bounded1 t rfl
       cases Reads.functional hT' hT

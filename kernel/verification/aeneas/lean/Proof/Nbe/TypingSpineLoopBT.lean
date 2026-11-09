@@ -104,7 +104,7 @@ theorem spineArgStep_specBT {W names fs} (ih : CoreSpec W names fs)
       try simp only [Aeneas.Std.uncurry, Aeneas.Std.bind_assoc] at h
       obtain ⟨D, hD, hscD, huD, hatD⟩ := hq1 d rfl
       obtain ⟨⟨r2, en2⟩, hc2, h⟩ := bind_eq_ok h
-      obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ := ih.checked_type en1 a _ hc2 G1 Δ1 A hi1 (ha.mono hs1)
+      obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ := (ih.checked_type.exact) en1 a _ hc2 G1 Δ1 A hi1 (ha.mono hs1)
         (hscA _ (hf1.depth ▸ hk)) (by
           change (G1.handles.val a).Allows Δ1
           rw [hg1.valBT ha]
@@ -406,7 +406,7 @@ theorem spine_type_loop_body (W : World) (names : verified_arena.Arena env.NameK
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) (happ : NeutralAppBT W names) :
     Contract.spine_type_loop W names (Proof.Core.body fs) := by
   intro iter self h sp check t cur ty s s1 e e1 s2 s3 e2 out hcall
-    G Δ v ch es done rest tc hi hv hb hu hes helims hty hcur htrail
+    G Δ v ch es done rest tc source hi hv hb hu hes helims hty hcur htrail
   dsimp only [Proof.Core.spine_type_loop, Proof.Core.body] at hcall
   change (do
     let (o, it) ← smallvec.IntoIter.Insts.CoreIterTraitsIteratorIterator.next

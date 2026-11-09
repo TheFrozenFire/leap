@@ -194,16 +194,11 @@ theorem stringLiteral_of_literalBT {W names} (h : NeedsBE.LiteralSpec W names) :
   have heq : a = .str e := by cases heval <;> simp_all
   exact ⟨a, ha, fun k _ => hs k, by rw [ho]; exact .refl _, fun _ _ _ _ _ => heq⟩
 
-/-- Cache replay and projection-head specifications used by the evaluator. -/
+/-- Query-oriented conversion-cache replay required by directional conversion contracts. -/
 structure CoreObligations (names : verified_arena.Arena env.NameKey) : Prop where
-  /-- Query-oriented conversion is required where Rust may replay an unordered
-  cache entry. The planned resolution is to migrate `appFullUses`,
-  `appFullAvoids`, `letFull` and `SpineArgBT` to either-orientation conversion. -/
+  /-- The conversion traversal and congruence cache-hit branches return query-oriented
+  conversion evidence. Unordered cache evidence alone supplies either orientation. -/
   bcOrientedCacheReplay : ∀ W, NeedsBC.OrientedCacheReplaySpec W names
-  /-- Constant projection prefixes require the materialized head to retain the stored class.
-  An uncached opaque head can re-materialize with a constructor tag after declaration extension;
-  exact class transport through projection must be replaced by a justified semantic transport. -/
-  btProjectionConstantHeadValue : ∀ W, ProjectionConstantHeadValueBT W names
 
 private theorem coreSpec_of_no_inv {W names fs}
     (none : ¬ ∃ G Δ en, Inv W G Δ names en) : CoreSpec W names fs := by
@@ -278,7 +273,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     lam_domain_correct W names fs ih,
     ⟨sort_level_body W names fs ih, sort_level_footprint_body W names fs hwhnf⟩,
     value_type_closure_call_once_body W names fs ih,
-    spine_type_body W names fs ih (projectionHeadValue_of_constantBT W names (h.btProjectionConstantHeadValue W)),
+    spine_type_body W names fs ih (headValue_of_invBT W names),
     spine_type_loop_body W names fs ih (neutralApp_of_neutralAppBT (NeedsBE.neutralApp_spec W names)),
     ⟨pi_domain_body W names fs ih, pi_domain_footprint_body W names fs ih⟩,
     ⟨ty_value_body W names fs ih, ty_value_footprint_body W names fs ih⟩,
@@ -382,7 +377,7 @@ private theorem coreSpec_and_footprints (names : verified_arena.Arena env.NameKe
         (NeedsBR.namedEmpty_of_named (NeedsBE.named_spec W names)) NeedsBR.shiftRight_spec hwhnf,
       typing_footprint_body_cases ih typing (fun _ _ _ inv => inv.memoPrefixes)
         (namedEmpty_of_namedBT (NeedsBE.named_spec W names)) (keyEnv_of_keyEnvBT (NeedsBE.keyEnv_spec W names))
-        (keyEnvPrefix_of_keyEnv (NeedsBE.keyEnv_spec W names)) (projectionHeadValue_of_constantBT W names (h.btProjectionConstantHeadValue W)) (neutralApp_of_neutralAppBT (NeedsBE.neutralApp_spec W names))
+        (keyEnvPrefix_of_keyEnv (NeedsBE.keyEnv_spec W names)) (headValue_of_invBT W names) (neutralApp_of_neutralAppBT (NeedsBE.neutralApp_spec W names))
         hwhnf conversion.convTypes,
       reduction_footprint_body_cases ih next reduction core typing conversion.convTypes
         (NeedsBR.constant_of_constant (NeedsBE.constant_spec W names)) (fun valid => by

@@ -164,7 +164,7 @@ theorem string_type_footprint_body (W : World) (names : verified_arena.Arena env
                 rw [hopair] at huC hatC
                 have hoC := LocalOrigin.refines_independentBT Δ5 huC
                 obtain ⟨⟨r6, en6⟩, hc6, h⟩ := bind_eq_ok h
-                obtain ⟨G6, Δ6, hg6, hf6, hi6, hs6, hq6⟩ := ih.checked_type en5 ctor _ hc6 G5 Δ5 C hi5 hC
+                obtain ⟨G6, Δ6, hg6, hf6, hi6, hs6, hq6⟩ := (ih.checked_type.exact) en5 ctor _ hc6 G5 Δ5 C hi5 hC
                   (hscC _ ⟨hscOL _ trivial, hscL _ trivial⟩) (huC _ trivial)
                 obtain ⟨foot6, prefixes6, _⟩ := checked en5 ctor _ hc6 G5 Δ5 C hi5 hC
                   (hscC _ ⟨hscOL _ trivial, hscL _ trivial⟩) (huC _ trivial) bound prefixes5

@@ -78,7 +78,7 @@ theorem k_constructor_footprint_body (W : World) (names : verified_arena.Arena e
   dsimp only [Proof.Core.k_constructor, Proof.Core.body] at h
   obtain ⟨⟨rt, en1⟩, ht, h⟩ := bind_eq_ok h
   obtain ⟨G1, Δ1, hg1, hfg1, hinv1, hx1, hq1⟩ :=
-    ih.value_type self major _ ht G Δ m hinv hm hbm hum
+    (ih.value_type.exact) self major _ ht G Δ m hinv hm hbm hum
   obtain ⟨foot1, prefixes1, bounded1⟩ := valueType self major _ ht G Δ m hinv hm hbm hum bound prefixes bounded
   cases rt with
   | Err err =>
@@ -234,7 +234,7 @@ theorem k_constructor_footprint_body (W : World) (names : verified_arena.Arena e
                     dsimp! at h
                     obtain ⟨⟨rc, en5⟩, hct, h⟩ := bind_eq_ok h
                     obtain ⟨G5, Δ5, hg5, hfg5, hinv5, hx5, hq5⟩ :=
-                      ih.value_type en4 constructed _ hct G4 Δ4 C hinv4 hC
+                      (ih.value_type.exact) en4 constructed _ hct G4 Δ4 C hinv4 hC
                         (hscC _ (hfg1234.depth ▸ hbm)) (huC _ (hfg1234.usable hum))
                     obtain ⟨foot5, prefixes5, bounded5⟩ := valueType en4 constructed _ hct G4 Δ4 C hinv4 hC
                       (hscC _ (hfg1234.depth ▸ hbm)) (huC _ (hfg1234.usable hum)) bound prefixes4 constructedBounded

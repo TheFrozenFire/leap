@@ -29,7 +29,7 @@ theorem conv_unit_footprint_body {W names fs} (ih : CoreSpec W names fs)
     | false =>
       obtain ⟨⟨r1, en1⟩, typed, call⟩ := bind_eq_ok call
       obtain ⟨foot1, prefixes1, bound1⟩ := value self x _ typed G Δ a inv hx ba ux n prefixes withinA
-      obtain ⟨G1, Δ1, ghost1, frame1, inv1, growth1, result1⟩ := ih.value_type self x _ typed G Δ a inv hx ba ux
+      obtain ⟨G1, Δ1, ghost1, frame1, inv1, growth1, result1⟩ := (ih.value_type.exact) self x _ typed G Δ a inv hx ba ux
       cases r1 with
       | Err err => cases Result.ok_injective call; exact foot1
       | Ok t =>
@@ -85,7 +85,7 @@ theorem conv_unit_footprint_body {W names fs} (ih : CoreSpec W names fs)
                           have uy2 := ghost02.usableVal frame02 hy uy
                           obtain ⟨foot3, prefixes3, bound3⟩ := value en2 y _ typedY G2 Δ2 b inv2
                             (hy.mono growth02) (frame02.depth ▸ bb) uy2 n prefixes2 withinB
-                          obtain ⟨G3, Δ3, ghost3, frame3, inv3, growth3, result3⟩ := ih.value_type en2 y _ typedY G2 Δ2 b inv2
+                          obtain ⟨G3, Δ3, ghost3, frame3, inv3, growth3, result3⟩ := (ih.value_type.exact) en2 y _ typedY G2 Δ2 b inv2
                             (hy.mono growth02) (frame02.depth ▸ bb) uy2
                           cases r3 with
                           | Err err => cases Result.ok_injective call; exact foot02.trans foot3

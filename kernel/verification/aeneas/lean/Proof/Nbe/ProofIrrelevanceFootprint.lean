@@ -89,7 +89,7 @@ theorem proof_irrelevant_footprint_body {W names fs} (ih : CoreSpec W names fs)
           have ux2 := ghost02.usableVal frame02 hx ux
           obtain ⟨foot3, prefixes3, bound3⟩ := value en2 x _ typedX G2 Δ2 A inv2
             (hx.mono growth02) (frame02.depth ▸ ba) ux2 n inv2.prefixes withinA
-          obtain ⟨G3, Δ3, ghost3, frame3, inv3, growth3, result3⟩ := ih.value_type en2 x _ typedX G2 Δ2 A inv2
+          obtain ⟨G3, Δ3, ghost3, frame3, inv3, growth3, result3⟩ := (ih.value_type.exact) en2 x _ typedX G2 Δ2 A inv2
             (hx.mono growth02) (frame02.depth ▸ ba) ux2
           have foot03 := foot02.trans foot3
           cases r3 with
@@ -118,7 +118,7 @@ theorem proof_irrelevant_footprint_body {W names fs} (ih : CoreSpec W names fs)
                 have uy4 := ghost04.usableVal frame04 hy uy
                 obtain ⟨foot5, prefixes5, bound5⟩ := value en4 y _ typedY G4 Δ4 B inv4
                   (hy.mono growth04) (frame04.depth ▸ bb) uy4 n prefixes4 withinB
-                obtain ⟨G5, Δ5, ghost5, frame5, inv5, growth5, result5⟩ := ih.value_type en4 y _ typedY G4 Δ4 B inv4
+                obtain ⟨G5, Δ5, ghost5, frame5, inv5, growth5, result5⟩ := (ih.value_type.exact) en4 y _ typedY G4 Δ4 B inv4
                   (hy.mono growth04) (frame04.depth ▸ bb) uy4
                 have foot05 := foot04.trans foot5
                 cases r5 with

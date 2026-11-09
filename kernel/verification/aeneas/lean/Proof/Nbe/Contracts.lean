@@ -7,6 +7,8 @@ import Proof.Nbe.PrefixCodeBE
 import Proof.Nbe.DomainPrefixInv
 import Proof.Nbe.StringCodeBE
 import Proof.Nbe.Use
+import Proof.Nbe.VariantEvidence
+import Proof.Nbe.TagVariantSupport
 import Proof.Nbe.TermStore
 import Proof.Nbe.TermRootDefs
 import Proof.Nbe.SpineMetadata
@@ -939,7 +941,7 @@ def SpineTypeContractBT (W : World) (names : verified_arena.Arena env.NameKey) (
     (CVal.neutral ch es).Below Δ.depth → G.UsableVal Δ v →
     EnginePost W names G Δ self out (fun Δ' G' =>
       ValOut (CVal.neutral ch es).Below (G.handles.val v)
-        (fun Δ'' τ => VTypeD W Δ'' (if check then .full else .io) (.neutral ch es) τ) Δ' G')
+        (fun Δ'' τ => VariantVTypeD W Δ'' (if check then .full else .io) (.neutral ch es) τ) Δ' G')
 
 /-- Applying a suspended Π returns its body under the extended environment. -/
 def ApplyTermContractBT (W : World) (names : verified_arena.Arena env.NameKey)
@@ -1064,8 +1066,8 @@ def SpineLoopContractBT (W : World) (names : verified_arena.Arena env.NameKey)
         (core.result.Result nbe.V nbe.Failure × nbe.Engine))) : Prop :=
   ∀ iter self h sp check t cur ty s s1 e e1 s2 s3 e2 out,
     f iter self h sp check t cur ty s s1 e e1 s2 s3 e2 = ok out →
-    ∀ G Δ v ch es done rest tc, Inv W G Δ names self →
-      ReadsVal (Rd.ofEngine names self) v (.neutral ch es) →
+    ∀ G Δ v ch es done rest tc {source}, Inv W G Δ names self →
+      ReadsVal (Rd.ofEngine names self) v source →
       (CVal.neutral ch es).Below Δ.depth → G.UsableVal Δ v → es = done ++ rest →
       List.Forall₂ (fun x ce => Reads (Rd.ofEngine names self) .elim x ce ∧ ElimUseBT G (G.handles.val v) x)
         iter.remaining rest →
@@ -1075,6 +1077,65 @@ def SpineLoopContractBT (W : World) (names : verified_arena.Arena env.NameKey)
       EnginePost W names G Δ self (loopResultBT out) (fun Δ' G' =>
         ValOut (CVal.neutral ch es).Below (G.handles.val v)
           (fun Δ'' T => VTypeD W Δ'' (if check then .full else .io) (.neutral ch es) T) Δ' G')
+
+
+/-- Exact checks of represented values retain a fitting tag-variant witness. -/
+theorem ValContract.variant {W names grade f}
+    (checked : ValContract W names (fun frame subject type => VTypeD W frame grade subject type) f) :
+    ValContract W names (fun frame subject type => VariantVTypeD W frame grade subject type) f := by
+  intro self value out call G frame subject inv reading below usable
+  obtain ⟨G', frame', ghost, growth, inv', store, result⟩ :=
+    checked self value out call G frame subject inv reading below usable
+  refine ⟨G', frame', ghost, growth, inv', store, fun handle returned => ?_⟩
+  obtain ⟨type, readType, typeScope, origin, typed⟩ := result handle returned
+  exact ⟨type, readType, typeScope, origin, typed.mono fun _ h =>
+    h.variant (reading.tagsFit inv.store.classes)⟩
+
+/-- Value-typing consumers recover their exact subject by the judgment's variant rule. -/
+theorem ValContract.exact {W names grade f}
+    (checked : ValContract W names (fun frame subject type => VariantVTypeD W frame grade subject type) f) :
+    ValContract W names (fun frame subject type => VTypeD W frame grade subject type) f := by
+  intro self value out call G frame subject inv reading below usable
+  obtain ⟨G', frame', ghost, growth, inv', store, result⟩ :=
+    checked self value out call G frame subject inv reading below usable
+  refine ⟨G', frame', ghost, growth, inv', store, fun handle returned => ?_⟩
+  obtain ⟨type, readType, typeScope, origin, typed⟩ := result handle returned
+  exact ⟨type, readType, typeScope, origin, typed.mono fun _ h => h.exact⟩
+
+/-- Spine-entry contracts retain the actual checked variant of their represented subject. -/
+theorem SpineTypeContractBT.variant {W names check f}
+    (checked : ∀ self h sp out, f self h sp = ok out → ∀ G frame value head spine,
+      Inv W G frame names self → (Rd.ofEngine names self).slotVal value = some (.Neutral h sp) →
+      Reads (Rd.ofEngine names self) .head h head → Reads (Rd.ofEngine names self) .spine sp spine →
+      (CVal.neutral head spine).Below frame.depth → G.UsableVal frame value →
+      EnginePost W names G frame self out (fun frame' G' =>
+        ValOut (CVal.neutral head spine).Below (G.handles.val value)
+          (fun current type => VTypeD W current (if check then .full else .io) (.neutral head spine) type) frame' G')) :
+    SpineTypeContractBT W names check f := by
+  intro self h sp out call G frame value head spine inv stored readHead readSpine below usable
+  obtain ⟨G', frame', ghost, growth, inv', store, result⟩ :=
+    checked self h sp out call G frame value head spine inv stored readHead readSpine below usable
+  refine ⟨G', frame', ghost, growth, inv', store, fun handle returned => ?_⟩
+  obtain ⟨type, readType, typeScope, origin, typed⟩ := result handle returned
+  exact ⟨type, readType, typeScope, origin, typed.mono fun _ h =>
+    h.variant (ReadsVal.tagsFit inv.store.classes (.neutral stored readHead readSpine))⟩
+
+/-- Exact spine-entry consumers use the retained witness through `vtypeVariant`. -/
+theorem SpineTypeContractBT.exact {W names check f} (checked : SpineTypeContractBT W names check f) :
+    ∀ self h sp out, f self h sp = ok out → ∀ G frame value head spine,
+      Inv W G frame names self → (Rd.ofEngine names self).slotVal value = some (.Neutral h sp) →
+      Reads (Rd.ofEngine names self) .head h head → Reads (Rd.ofEngine names self) .spine sp spine →
+      (CVal.neutral head spine).Below frame.depth → G.UsableVal frame value →
+      EnginePost W names G frame self out (fun frame' G' =>
+        ValOut (CVal.neutral head spine).Below (G.handles.val value)
+          (fun current type => VTypeD W current (if check then .full else .io) (.neutral head spine) type) frame' G') := by
+  intro self h sp out call G frame value head spine inv stored readHead readSpine below usable
+  obtain ⟨G', frame', ghost, growth, inv', store, result⟩ :=
+    checked self h sp out call G frame value head spine inv stored readHead readSpine below usable
+  refine ⟨G', frame', ghost, growth, inv', store, fun handle returned => ?_⟩
+  obtain ⟨type, readType, typeScope, origin, typed⟩ := result handle returned
+  exact ⟨type, readType, typeScope, origin, typed.mono fun _ h => h.exact⟩
+
 
 /-- Materializing a constructor's remaining field telescope supplies the traversed
 fields, its final Π view, the projected domain, and the Prop restriction. -/
@@ -1592,10 +1653,10 @@ def string_list_loop (W : World) (names : verified_arena.Arena env.NameKey)
           AtOrigin G' o Δ' fun Δ'' => Derives W Δ'' (.strList check1 (chars.reverse ++ suffix) hr.code))
 def checked_type (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
-   ValContract W names (fun Δ a b => VTypeD W Δ .full a b) (Proof.Core.checked_type fs)
+   ValContract W names (fun Δ a b => VariantVTypeD W Δ .full a b) (Proof.Core.checked_type fs)
 def checked_type_closure_call_once (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
-  ValContract W names (fun Δ a b => VTypeD W Δ .full a b)
+  ValContract W names (fun Δ a b => VariantVTypeD W Δ .full a b)
     (fun self v => Proof.Core.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFailure.call_once fs v self)
 
 def string_type (W : World) (names : verified_arena.Arena env.NameKey)
@@ -1637,7 +1698,7 @@ def conv_unit (W : World) (names : verified_arena.Arena env.NameKey)
   ConvContract W names (Proof.Core.conv_unit fs)
 def value_type (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
-   ValContract W names (fun Δ a b => VTypeD W Δ .io a b) (Proof.Core.value_type fs)
+   ValContract W names (fun Δ a b => VariantVTypeD W Δ .io a b) (Proof.Core.value_type fs)
 def type_level (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : Prop :=
    LevelContract W names (fun Δ a u => Derives W Δ (.level a u)) (Proof.Core.type_level fs)
@@ -2587,11 +2648,11 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
           AtOrigin G' o Δ' fun Δ'' => Derives W Δ'' (.strList check1 (chars.reverse ++ suffix) hr.code))) (by admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.checked_type.admissible
-      (ValContract W names (fun Δ a b => VTypeD W Δ .full a b))
+      (ValContract W names (fun Δ a b => VariantVTypeD W Δ .full a b))
       (by unfold ValContract; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFailure.call_once.admissible
-      (fun f => ValContract W names (fun Δ a b => VTypeD W Δ .full a b) (fun self v => f v self))
+      (fun f => ValContract W names (fun Δ a b => VariantVTypeD W Δ .full a b) (fun self v => f v self))
       (by unfold ValContract; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.string_type.admissible (StringTypeContract W names)
@@ -2633,7 +2694,7 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
       (by unfold ConvContract; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.value_type.admissible
-      (ValContract W names (fun Δ a b => VTypeD W Δ .io a b))
+      (ValContract W names (fun Δ a b => VariantVTypeD W Δ .io a b))
       (by unfold ValContract; admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.type_level.admissible

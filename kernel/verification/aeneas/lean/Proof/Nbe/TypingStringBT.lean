@@ -139,7 +139,7 @@ theorem string_type_body (W : World) (names : verified_arena.Arena env.NameKey)
                 rw [hopair] at huC hatC
                 have hoC := LocalOrigin.refines_independentBT Δ5 huC
                 obtain ⟨⟨r6, en6⟩, hc6, h⟩ := bind_eq_ok h
-                obtain ⟨G6, Δ6, hg6, hf6, hi6, hs6, hq6⟩ := ih.checked_type en5 ctor _ hc6 G5 Δ5 C hi5 hC
+                obtain ⟨G6, Δ6, hg6, hf6, hi6, hs6, hq6⟩ := (ih.checked_type.exact) en5 ctor _ hc6 G5 Δ5 C hi5 hC
                   (hscC _ ⟨hscOL _ trivial, hscL _ trivial⟩) (huC _ trivial)
                 have hg06 := hg05.trans hg6 hs05
                 have hf06 := hf05.trans hf6

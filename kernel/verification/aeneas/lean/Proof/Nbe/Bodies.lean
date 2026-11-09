@@ -203,7 +203,7 @@ theorem CacheOK.ghost {W G G'} {R : Rd} (h : CacheOK W G R) (hs : G'.scopes = G.
     obtain ⟨v, sc, a, τ, hkey, ha, hτ, hsc, hu, hev⟩ := h.checked k t hk
     refine ⟨v, sc, a, τ, hkey, ha, hτ, hsc, ?_, ?_⟩
     · rw [hv _ ha.isSome, hv _ hτ.isSome]; exact hu
-    · rw [hv _ ha.isSome]; exact sev hev
+    · rw [hv _ ha.isSome, hl, hs]; exact hev
   props := fun v b hp => by
     obtain ⟨a, ha, hev⟩ := h.props v b hp
     exact ⟨a, ha, by rw [hv _ ha.isSome, hl]; exact hev⟩

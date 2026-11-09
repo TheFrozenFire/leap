@@ -147,4 +147,36 @@ theorem InferEvidence.restrict {W G a b stamp σ e τ} (ho : a.Refines b)
   ⟨fun z => (h.1 z).restrict ho, fun z => (h.2.1 z).restrict ho,
     fun hz ha => (h.2.2 hz ha).restrict ho⟩
 
+/-- Frame extension preserves the actual derivation of a tag-variant check. -/
+theorem VariantVTypeD.locals_mono {W frame frame' grade subject type}
+    (checked : VariantVTypeD W frame grade subject type) (growth : FrameExtends frame frame') :
+    VariantVTypeD W frame' grade subject type := by
+  obtain ⟨actual, related, derived⟩ := checked
+  exact ⟨actual, related, derived.locals_mono growth⟩
+
+/-- Variant value-type memos replay when a local table grows. -/
+theorem ValueTypingEvidence.grow {W T T' origin grade subject type}
+    (growth : LocalTable.Grows T T') (checked : ValueTypingEvidence W T origin grade subject type) :
+    ValueTypingEvidence W T' origin grade subject type := by
+  intro frame current allowed
+  have retained := checked (frame.restrictTo T) rfl (by cases origin <;> exact allowed)
+  apply retained.locals_mono
+  refine ⟨rfl, fun index declaration present => ?_⟩
+  rw [current]
+  exact growth _ _ _ present
+
+/-- Scoped variant checks retain their original scope when ghost locals and issued scopes grow. -/
+theorem ScopedValueTypingEvidence.grow {W} {G G' : Ghost} {origin stamp subject type}
+    (scopes : ∀ scope parameters, G.scopes scope = some parameters → G'.scopes scope = some parameters)
+    (growth : LocalTable.Grows G.locals G'.locals)
+    (checked : ScopedValueTypingEvidence W G.locals G.scopes origin stamp subject type) :
+    ScopedValueTypingEvidence W G'.locals G'.scopes origin stamp subject type := by
+  obtain ⟨parameters, present, checked⟩ := checked
+  refine ⟨parameters, scopes _ _ present, fun frame current params scope allowed => ?_⟩
+  have retained := checked (frame.restrictTo G.locals) rfl params scope (by cases origin <;> exact allowed)
+  apply retained.locals_mono
+  refine ⟨rfl, fun index declaration present => ?_⟩
+  rw [current]
+  exact growth _ _ _ present
+
 end Kernel.Proof.Nbe

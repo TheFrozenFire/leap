@@ -18,7 +18,7 @@ theorem k_constructor_body (W : World) (names : verified_arena.Arena env.NameKey
   dsimp only [Proof.Core.k_constructor, Proof.Core.body] at h
   obtain ⟨⟨rt, en1⟩, ht, h⟩ := bind_eq_ok h
   obtain ⟨G1, Δ1, hg1, hfg1, hinv1, hx1, hq1⟩ :=
-    ih.value_type self major _ ht G Δ m hinv hm hbm hum
+    (ih.value_type.exact) self major _ ht G Δ m hinv hm hbm hum
   cases rt with
   | Err err =>
     dsimp! at h
@@ -146,7 +146,7 @@ theorem k_constructor_body (W : World) (names : verified_arena.Arena env.NameKey
                     dsimp! at h
                     obtain ⟨⟨rc, en5⟩, hct, h⟩ := bind_eq_ok h
                     obtain ⟨G5, Δ5, hg5, hfg5, hinv5, hx5, hq5⟩ :=
-                      ih.value_type en4 constructed _ hct G4 Δ4 C hinv4 hC
+                      (ih.value_type.exact) en4 constructed _ hct G4 Δ4 C hinv4 hC
                         (hscC _ (hfg1234.depth ▸ hbm)) (huC _ (hfg1234.usable hum))
                     have hg12345 := hg1234.trans hg5 hx1234
                     have hx12345 := hx1234.trans hx5

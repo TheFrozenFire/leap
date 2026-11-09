@@ -121,7 +121,7 @@ theorem iotaCheckChoice_spec {W names fs} (ih : CoreSpec W names fs)
       dsimp! at h
       obtain ⟨⟨r2, en2⟩, hvt, h⟩ := bind_eq_ok h
       obtain ⟨G2, Δ2, hg2, hf2, hi2, hx2, hq2⟩ :=
-        ih.value_type en1 expected _ hvt G1 Δ1 E hi1 hE (hbE _ (hf1.depth ▸ hb))
+        (ih.value_type.exact) en1 expected _ hvt G1 Δ1 E hi1 hE (hbE _ (hf1.depth ▸ hb))
           (huE _ (hf1.usable hu))
       have hg12 := hg1.trans hg2 hx1
       have hx12 := hx1.trans hx2
@@ -162,7 +162,7 @@ theorem iotaCheckChoice_spec {W names fs} (ih : CoreSpec W names fs)
           · obtain ⟨⟨r4, en4⟩, hct, h⟩ := bind_eq_ok h
             have hum3 : (G3.handles.val major).Refines o := by rw [hg123.val_read hm]; exact hum
             obtain ⟨G4, Δ4, hg4, hf4, hi4, hx4, hq4⟩ :=
-              ih.checked_type en3 major _ hct G3 Δ3 M hi3 (hm.mono hx123)
+              (ih.checked_type.exact) en3 major _ hct G3 Δ3 M hi3 (hm.mono hx123)
                 (hbm _ (hf123.depth ▸ hb)) (hum3 _ (hf123.usable hu))
             have hg1234 := hg123.trans hg4 hx123
             have hx1234 := hx123.trans hx4
