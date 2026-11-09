@@ -595,6 +595,26 @@ pub fn end_declaration<C: Core>() {
 
 impl<C: Core> Elab<C> {
     /// Run the Lean macros or tactic elaborators of `stx`'s kind; `None` when it has none.
+    /// Lean's `expandMacro?` on `stx`: the expansion by the latest macro of its kind that does not reject it as
+    /// unsupported, `None` when no macro applies, the error a macro throws otherwise.
+    pub(super) fn lean_meta_expand_macro(&mut self, stx: &Stx) -> Option<Result<Stx, String>> {
+        let meta = Meta::<C>::get()?;
+        let saved = meta.rt.host.elab;
+        meta.rt.host.elab = self as *mut Elab<C>;
+        let lstx = syntax::to_lean(&mut meta.rt.host, stx);
+        let out = match meta.expand(lstx) {
+            Ok(Some(e)) => {
+                let s = syntax::of_lean(&mut meta.rt.host, e);
+                dec(e);
+                Some(Ok(s))
+            }
+            Ok(None) => None,
+            Err(m) => Some(Err(m)),
+        };
+        meta.rt.host.elab = saved;
+        out
+    }
+
     pub(super) fn lean_meta_tactic(&mut self, stx: &Stx, goals: &mut Goals) -> Option<R<()>> {
         let meta = Meta::<C>::get()?;
         let kind = self.m.st_ref().names.display(stx.kind());
@@ -655,7 +675,9 @@ impl<C: Core> Elab<C> {
             let next = unsafe { unbx(ctor_get(*cell_val(s), 1)) };
             meta.rt.host.next_scope = meta.rt.host.next_scope.max(next);
         }
-        let mut out = Some(Err(first.unwrap_or_else(|| crate::meta::Ex::Error(format!("unsupported syntax {kind}")))));
+        // Lean's `handleEx`: an elaborator's error (the engine back at the run's base) lets the next one run, and the
+        // first failure is reported when none succeeds; a trap of the meta layer ends the search.
+        let mut out = None;
         for f in fs {
             let lstx = syntax::to_lean(&mut meta.rt.host, stx);
             let r = meta.run_tactic(f, lstx, goals);
@@ -674,11 +696,15 @@ impl<C: Core> Elab<C> {
                     if meta.rt.trace_frames {
                         eprintln!("[meta] {kind} failed: {}", msg.chars().take(600).collect::<String>());
                     }
-                    out = Some(err(msg));
-                    break;
+                    if msg.starts_with("meta layer:") {
+                        out = Some(err(msg));
+                        break;
+                    }
+                    first.get_or_insert(crate::meta::Ex::Error(msg));
                 }
             }
         }
+        let out = out.or_else(|| Some(Err(first.unwrap_or_else(|| crate::meta::Ex::Error(format!("unsupported syntax {kind}"))))));
         meta.rt.host.sync.versions = outer;
         meta.rt.host.sync.depth = outer_depth;
         if let Some(s) = core_state {

@@ -282,6 +282,8 @@ pub fn proj<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O, i: usize) -> R<O> {
     }
     let r = proj_go(h, k, id, i)?;
     if i < 4 {
+        // A cached field is never released (`kvmap` makes a fresh map).
+        mark_persistent(r);
         h.hs.slot(d).fields[i] = r as usize;
     }
     Ok(r)
