@@ -159,4 +159,88 @@ theorem interp_readAt_rule_bridge (hacl : ∀ n ψ k, (acval n ψ).liftN 1 k = a
   rw [show P.length + MN.length + (Fa.length + Fb.length) + a = n + Fb.length + MN.length by omega,
     step2, frame₁, step1, frame₂]
 
+theorem lookup_append_of_none {xs ys : List (Nat × Nat)} {y : Nat} (h : xs.lookup y = none) :
+    (xs ++ ys).lookup y = ys.lookup y := by
+  induction xs with
+  | nil => rfl
+  | cons p ps ih =>
+    have hb : (y == p.1) = false ∨ (y == p.1) = true := by cases (y == p.1) <;> simp
+    rcases hb with hb | hb
+    · simp only [List.lookup, List.cons_append, hb] at h ⊢; exact ih h
+    · simp only [List.lookup, hb] at h; exact nomatch h
+
+/-- **From the hole layout to a field's context**: an expression over the parameters, the first `i` fields and the first `a` of the locals `ys` pushed after them reads in the hole layout — parameters, `K` holes, fields, pushed locals — as in the context layout at the frame without the hole values. -/
+theorem interp_readAt_hole_bridge (hacl : ∀ n ψ k, (acval n ψ).liftN 1 k = acval n ψ) {V : Type v} [SetTheory V]
+    {P F ys : List Local} {i K a : Nat} (hi : i ≤ F.length) (hndPF : ((P ++ F).map Local.id).Nodup)
+    (hnd : ((P ++ F.take i ++ ys).map Local.id).Nodup) {e : ConLeche.Expr}
+    (hgood : Good E (((P ++ F.take i ++ ys).take (P.length + i + a)).map Local.id) e)
+    {xsP fsA hs zs : List V} (hzs : zs.length = a) (hfs : fsA.length = i) (hhs : hs.length = K)
+    (ρ : Nat → V) (ψ : Name → Nat) :
+    interp V (consList zs (consList fsA (consList hs (consList xsP ρ))))
+        (readAt acval E (pushLocals ys (P.length + K + i) (place P 0 ++ place F (P.length + K)))
+          (P.length + K + i + a) e ψ) =
+      interp V (consList zs (consList (xsP ++ fsA) ρ))
+        (readAt acval E (place (P ++ F.take i ++ ys) 0) (P.length + i + a) e ψ) := by
+  set L := P ++ F.take i ++ ys
+  have hFi : (F.take i).length = i := by simp; omega
+  have hlev : ∀ y ∈ L.map Local.id,
+      levelOf (pushLocals ys (P.length + K + i) (place P 0 ++ place F (P.length + K))) y =
+        (shiftUp P.length)^[K] (levelOf (place L 0) y) := by
+    intro y hy
+    obtain ⟨z, hz, rfl⟩ := List.mem_map.mp hy
+    obtain ⟨b, hb⟩ := List.getElem?_of_mem hz
+    have hblt := (List.getElem?_eq_some_iff.mp hb).1
+    rw [levelOf_place hnd hb, shiftUp_iterate]
+    have hndL := hnd
+    simp only [L, List.map_append, List.nodup_append] at hndL
+    by_cases hbP : b < P.length + i
+    · -- a parameter or an earlier field: not pushed
+      have hzys : z.id ∉ ys.map Local.id := by
+        intro hmem
+        have hzPF : z.id ∈ (P ++ F.take i).map Local.id := by
+          have : (P ++ F.take i)[b]? = some z := by
+            rw [show L = (P ++ F.take i) ++ ys by simp [L]] at hb
+            rwa [List.getElem?_append_left (by simp; omega)] at hb
+          exact List.mem_map_of_mem (List.mem_of_getElem? this)
+        simp only [List.map_append] at hzPF
+        exact hndL.2.2 _ hzPF _ hmem rfl
+      simp only [levelOf, lookup_pushLocals_not ys _ _ hzys]
+      by_cases hbP' : b < P.length
+      · have hzP : P[b]? = some z := by
+          rw [show L = P ++ (F.take i ++ ys) by simp [L]] at hb
+          rwa [List.getElem?_append_left hbP'] at hb
+        have hndP : (P.map Local.id).Nodup := (List.nodup_append.mp (by simpa using hndPF)).1
+        rw [lookup_append_left (by simpa using lookup_place (base := 0) hndP hzP)]
+        simp [if_neg (by omega : ¬ P.length ≤ b)]
+      · have hzF : F[b - P.length]? = some z := by
+          rw [show L = P ++ (F.take i ++ ys) by simp [L], List.getElem?_append_right (by omega),
+            List.getElem?_append_left (by simp; omega), List.getElem?_take_of_lt (by omega)] at hb
+          exact hb
+        have hPF := List.nodup_append.mp (by simpa using hndPF : (P.map Local.id ++ F.map Local.id).Nodup)
+        have hzP : z.id ∉ P.map Local.id := fun hm =>
+          hPF.2.2 _ hm _ (List.mem_map_of_mem (List.mem_of_getElem? hzF)) rfl
+        rw [lookup_append_of_none (lookup_place_none hzP), lookup_place (base := P.length + K) hPF.2.1 hzF]
+        simp only [Option.getD_some, if_pos (by omega : P.length ≤ b)]
+        omega
+    · -- a pushed local
+      have hzys : ys[b - (P.length + i)]? = some z := by
+        rw [show L = (P ++ F.take i) ++ ys by simp [L], List.getElem?_append_right (by simp; omega)] at hb
+        simpa [hFi] using hb
+      have hndys : (ys.map Local.id).Nodup := hndL.2.1
+      simp only [levelOf, lookup_pushLocals_mem ys _ _ hndys _ z hzys, Option.getD_some,
+        if_pos (by omega : P.length ≤ b)]
+      omega
+  have hmem : ∀ y, mentionsLocal y e = true → y ∈ L.map Local.id := fun y hy => by
+    have := hgood.2.2 y hy; rw [List.map_take] at this; exact List.mem_of_mem_take this
+  have step := interp_readAt_shift (V := V) (E := E) (ψ := ψ) hacl (pairs₁ := place L 0)
+    (pairs₂ := pushLocals ys (P.length + K + i) (place P 0 ++ place F (P.length + K))) (p := P.length)
+    (d := P.length + i + a) (K := K) (by omega) (e := e)
+    (fun y hy => ⟨levelOf_place_lt hnd (hgood.2.2 y hy), hlev y (hmem y hy)⟩) (denote_good_place hnd hgood ψ)
+  rw [show P.length + K + i + a = P.length + i + a + K by omega, step,
+    show P.length + i + a - P.length = (fsA ++ zs).length by simp [hfs, hzs]; omega,
+    show consList zs (consList fsA (consList hs (consList xsP ρ))) =
+      consList (fsA ++ zs) (consList ([] ++ hs) (consList xsP ρ)) by simp [consList_append],
+    shiftE_consList_drop rfl hhs]
+  simp [consList_append]
+
 end Kernel.Proof.ModelConstruction
