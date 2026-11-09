@@ -200,6 +200,23 @@ theorem Overrides.checkedDeclarations
       exact ⟨certificate.retarget growth origin⟩
     · exact (installed raw member).constructorType declaration parent params fields (key.symm ▸ found) kind
 
+/-- Declaration replacement preserves the source field-universe checks of retained constructors; replacement constructors carry their own original checks. -/
+theorem Overrides.constructorFieldLevels
+    {source target sourceNames targetNames sourceEngine targetEngine declarations}
+    (trace : Overrides source.environment target.environment declarations)
+    (sourceMatching : StructuralWorldMatches source sourceNames sourceEngine)
+    (targetMatching : StructuralWorldMatches target targetNames targetEngine)
+    (growth : ReadingExtends source.terms target.terms source.environment target.environment)
+    (earlier : ConstructorFieldLevels source)
+    (installed : ∀ raw ∈ declarations, InstalledDeclarationCertificates target raw) : ConstructorFieldLevels target := by
+  have coverage := trace.world_coverage sourceMatching targetMatching growth
+  intro handle declaration parent params fields found kind
+  rcases coverage handle declaration found with old | ⟨raw, member, key⟩
+  · obtain ⟨certificate⟩ := earlier handle declaration parent params fields old kind
+    exact ⟨certificate.mono growth⟩
+  · subst handle
+    exact (installed raw member).constructorFieldLevels declaration parent params fields found kind
+
 /-- A completed supplied-recursors overwrite establishes final world matching from actual replacement certificates and retained original checking sources. -/
 theorem Overrides.worldMatches
     {source target sourceNames targetNames sourceEngine targetEngine declarations G Δ}
@@ -214,6 +231,8 @@ theorem Overrides.worldMatches
   WorldMatches.of_inv targetInvariant
     (trace.checkedDeclarations sourceMatching.toStructuralWorldMatches targetInvariant.world growth
       sourceMatching.checkedDeclarations constructorSources definitionSources installed)
+    (trace.constructorFieldLevels sourceMatching.toStructuralWorldMatches targetInvariant.world growth
+      sourceMatching.constructorFieldLevels installed)
 
 /-- The actual supplied-recursors installation uses the overwrite bridge while retaining all original type, value and rule checking sources. -/
 theorem declare_supplied_worldMatches

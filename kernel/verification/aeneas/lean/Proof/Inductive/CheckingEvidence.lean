@@ -1,3 +1,4 @@
+import Proof.Inductive.StoredSyntax
 import Proof.Inductive.CheckingInterpretation
 import Proof.Inductive.CheckSequence
 import Proof.Inductive.CheckerWhnf

@@ -1,3 +1,4 @@
+import Proof.Inductive.StoredSyntax
 import Proof.Inductive.PiOpeningInterface
 import Proof.Inductive.SubstitutionInvariant
 import Proof.Nbe.ClosedDeclarations

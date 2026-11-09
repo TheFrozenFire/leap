@@ -735,6 +735,7 @@ import Proof.Nbe.CongruentStep
 import Proof.Nbe.ConstLevelsPrimitiveBE
 import Proof.Nbe.ConstantFootprintBT
 import Proof.Nbe.ConstantPrimitiveBE
+import Proof.Nbe.ConstructorFieldLevels
 import Proof.Nbe.Contracts
 import Proof.Nbe.Conv
 import Proof.Nbe.ConvActionFootprint
