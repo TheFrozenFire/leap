@@ -31,7 +31,7 @@ theorem CheckedDeclarations.worldComplete {W} (checked : CheckedDeclarations W)
     (nodes : W.SyntaxStored) : WorldComplete W where
   value handle declaration value hints found kind := by
     obtain ⟨certificate⟩ := checked.definitions handle declaration value hints found kind
-    exact certificate.closed nodes
+    exact certificate.toCheckedBody.closed nodes
   ty handle declaration found := by
     obtain ⟨certificate⟩ := checked.types handle declaration found
     exact certificate.closed nodes

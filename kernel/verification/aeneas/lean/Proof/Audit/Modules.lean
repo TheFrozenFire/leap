@@ -29,8 +29,10 @@ import Proof.Inductive.CheckerAmbientReset
 import Proof.Inductive.CheckerBinding
 import Proof.Inductive.CheckerConversion
 import Proof.Inductive.CheckerCreation
+import Proof.Inductive.CheckerDefaultInitialization
 import Proof.Inductive.CheckerDefeq
 import Proof.Inductive.CheckerInfer
+import Proof.Inductive.CheckerInitialization
 import Proof.Inductive.CheckerLocal
 import Proof.Inductive.CheckerLocalContext
 import Proof.Inductive.CheckerLocalReset
@@ -51,6 +53,7 @@ import Proof.Inductive.CloseInterval
 import Proof.Inductive.CloseLocals
 import Proof.Inductive.ComputationCheckingFrame
 import Proof.Inductive.ComputationPhase
+import Proof.Inductive.ConcreteConstructorTelescope
 import Proof.Inductive.ConsecutiveLocals
 import Proof.Inductive.ConstructorArityBound
 import Proof.Inductive.ConstructorCheckingFrame
@@ -58,9 +61,14 @@ import Proof.Inductive.ConstructorExtraction
 import Proof.Inductive.ConstructorFieldArity
 import Proof.Inductive.ConstructorFieldBounds
 import Proof.Inductive.ConstructorGenerationTransport
+import Proof.Inductive.ConstructorMutations
 import Proof.Inductive.ConstructorOrder
 import Proof.Inductive.ConstructorPackageMetadata
+import Proof.Inductive.ConstructorScopes
+import Proof.Inductive.ConstructorState
+import Proof.Inductive.ConstructorTelescopeRefinement
 import Proof.Inductive.ConstructorTypeChecking
+import Proof.Inductive.ConstructorTypeProvenance
 import Proof.Inductive.DeclarationEffects
 import Proof.Inductive.DeclarationReadingGrowth
 import Proof.Inductive.Declare
@@ -68,7 +76,9 @@ import Proof.Inductive.DeclareConstructors
 import Proof.Inductive.DeclareInductives
 import Proof.Inductive.DeclareSupplied
 import Proof.Inductive.DefinitionChecking
+import Proof.Inductive.DefinitionValueCertificates
 import Proof.Inductive.EvaluatorSequences
+import Proof.Inductive.ExecutableCertificates
 import Proof.Inductive.Expansion
 import Proof.Inductive.ExportLevel
 import Proof.Inductive.ExportLevelInvariant
@@ -112,6 +122,8 @@ import Proof.Inductive.Nested
 import Proof.Inductive.NestedPreparationFrame
 import Proof.Inductive.NodeEquality
 import Proof.Inductive.Package
+import Proof.Inductive.PackageAssembly
+import Proof.Inductive.PackageCertificates
 import Proof.Inductive.ParameterLevels
 import Proof.Inductive.ParameterTelescopeCount
 import Proof.Inductive.ProvisionalPhase
@@ -122,6 +134,7 @@ import Proof.Inductive.Recursor
 import Proof.Inductive.RecursorDeclarationMetadata
 import Proof.Inductive.RecursorGenerationMetadata
 import Proof.Inductive.RecursorRuleMetadata
+import Proof.Inductive.ReplacementCertificates
 import Proof.Inductive.RestorationClosure
 import Proof.Inductive.RestorationLookup
 import Proof.Inductive.RestorationReading
@@ -146,6 +159,7 @@ import Proof.Inductive.RestoredRuleCertificates
 import Proof.Inductive.RestoredTypeChecking
 import Proof.Inductive.ReverseRange
 import Proof.Inductive.ReverseRemaining
+import Proof.Inductive.RewindInterfaces
 import Proof.Inductive.RollbackDeclarations
 import Proof.Inductive.RuleApplications
 import Proof.Inductive.RuleChecking
@@ -153,6 +167,7 @@ import Proof.Inductive.RuleTemplateObstruction
 import Proof.Inductive.SameTerm
 import Proof.Inductive.SpineExpressions
 import Proof.Inductive.StoredSyntax
+import Proof.Inductive.SubstitutionInvariant
 import Proof.Inductive.SuppliedChecking
 import Proof.Inductive.SuppliedCheckingFrame
 import Proof.Inductive.SuppliedComparison
@@ -169,6 +184,9 @@ import Proof.Inductive.SuppliedStructuralRefinement
 import Proof.Inductive.Syntax
 import Proof.Inductive.TelescopeArity
 import Proof.Inductive.TelescopeRefinement
+import Proof.Inductive.TemplateBinderTyping
+import Proof.Inductive.TemplateClosure
+import Proof.Inductive.TemplateInterfaces
 import Proof.Inductive.TermsExtension
 import Proof.Inductive.ValidationFrame
 import Proof.Inductive.VerifiedInstallationMetadata

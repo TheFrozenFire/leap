@@ -96,7 +96,7 @@ theorem inv_withTerms {W G Δ names} {en : nbe.Engine} {t' : term.Terms} {locals
       obtain ⟨info, term, ht, hi, hidx, hv, hr, he⟩ := h.frame.locals i l hl
       exact ⟨info, term, ht, hi, hidx, hv, hr, extension.derives closed he⟩
     · refine ⟨h.world.nameKeys, ?_, ?_, h.world.decls, ?_, h.world.known, h.world.natOp, ?_, ?_,
-        h.world.natConstructors, rfl, h.world.environment⟩
+        h.world.natConstructors, rfl, h.world.environment, h.world.constructorFields⟩
       · intro view id node hv hn
         cases Result.ok_injective hv
         exact view_node_stored (h.termStore.choose_spec.2.1.trans nodes) hn

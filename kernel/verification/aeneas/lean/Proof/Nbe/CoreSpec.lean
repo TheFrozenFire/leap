@@ -203,7 +203,6 @@ structure CoreObligations (names : verified_arena.Arena env.NameKey) : Prop wher
   /-- Exact reconstruction of projection prefixes, at the class used by the
   typing derivation; the class-insensitive materialization theorem does not imply it. -/
   btProjectionHeadValue : ∀ W, ProjectionHeadValueBT W names
-  brConstructorFieldsBound : ∀ W, (∃ G Δ en, Inv W G Δ names en) → NeedsBR.ConstructorFieldsBound W
 
 private theorem coreSpec_of_no_inv {W names fs}
     (none : ¬ ∃ G Δ en, Inv W G Δ names en) : CoreSpec W names fs := by
@@ -220,6 +219,9 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
   classical
   by_cases valid : ∃ G Δ en, Inv W G Δ names en
   case neg => exact coreSpec_of_no_inv valid
+  have fields : NeedsBR.ConstructorFieldsBound W := by
+    obtain ⟨G, Δ, engine, invariant⟩ := valid
+    exact NeedsBR.constructorFieldsBound_of_matching invariant.world
   have hwhnf := reduction.whnfFootprint
   have hchecked := typing.checked
   exact ⟨
@@ -318,7 +320,7 @@ theorem core_body_cases (names : verified_arena.Arena env.NameKey) (h : CoreObli
     major_premise_body W names fs ih,
     major_premise_loop_body W names fs ih,
     iota_body W names fs ih (NeedsBR.leadingArgs_spec W names) (NeedsBC.natConstructor_spec W names) (NeedsBR.substRoot_spec W names) (NeedsBR.ruleSyntax_spec W names) (applyMany_of_core ih) (applyElims_of_core ih),
-    structure_eta_body W names fs ih (NeedsBR.constant_of_constant (NeedsBE.constant_spec W names)) (applyMany_of_core ih) (h.brConstructorFieldsBound W valid),
+    structure_eta_body W names fs ih (NeedsBR.constant_of_constant (NeedsBE.constant_spec W names)) (applyMany_of_core ih) fields,
     structure_eta_loop_body W names fs ih,
     proof_only_structure_body W names fs ih,
     proof_only_structure_loop_body W names fs ih,
@@ -382,7 +384,9 @@ private theorem coreSpec_and_footprints (names : verified_arena.Arena env.NameKe
         (keyEnvPrefix_of_keyEnv (h.beKeyEnv W)) (h.btProjectionHeadValue W) (neutralApp_of_neutralAppBT (NeedsBE.neutralApp_spec W names))
         hwhnf conversion.convTypes,
       reduction_footprint_body_cases ih next reduction core typing conversion.convTypes
-        (NeedsBR.constant_of_constant (NeedsBE.constant_spec W names)) (h.brConstructorFieldsBound W),
+        (NeedsBR.constant_of_constant (NeedsBE.constant_spec W names)) (fun valid => by
+          obtain ⟨G, Δ, engine, invariant⟩ := valid
+          exact NeedsBR.constructorFieldsBound_of_matching invariant.world),
       conversion_footprint_body_cases ih conversion typing hwhnf reduction.stepFootprint⟩
 
 /-- The generated evaluator satisfies all its contracts in every declaration world. -/

@@ -1,6 +1,7 @@
 import Proof.Inductive.CheckingAlphaClosure
 import Proof.Nbe.Contracts
 import Proof.Inductive.LocalRenamingSupport
+import Proof.Inductive.StoredSyntax
 
 open Aeneas Aeneas.Std Kernel.Proof.Spec
 
@@ -18,6 +19,7 @@ structure CodeCheckingFrame (environment : env.Environment) (parameters : List C
   environment_eq : engine.env = environment
   worldMatches : StructuralWorldMatches world environment.name_keys engine
   frameMatches : FrameMatches world environment.name_keys frame engine
+  syntaxStored : world.SyntaxStored
   depth : frame.depth = 0
   params : frame.params = parameters
   telescope : LocalContextReads engine.t environment engine.locals.val context
