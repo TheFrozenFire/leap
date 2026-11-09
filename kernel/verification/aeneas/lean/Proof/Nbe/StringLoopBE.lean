@@ -139,7 +139,7 @@ theorem string_list_loop_body (W : World) (names : verified_arena.Arena env.Name
           split at hstep1
           · obtain ⟨⟨r5, self5⟩, hcheck, hstep1⟩ := bind_eq_ok hstep1
             obtain ⟨G5, Δ5, hg5, hf5, hinv5, hs5, hq5⟩ :=
-              ih.checked_type self4 li _ hcheck G4 Δ4 li4.code hinv4 li4.reads (li4.closed _)
+              (ih.checked_type.exact) self4 li _ hcheck G4 Δ4 li4.code hinv4 li4.reads (li4.closed _)
                 (li4.origin _ (hf04.allows ho))
             cases r5 with
             | Err err =>

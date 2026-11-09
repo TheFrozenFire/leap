@@ -42,7 +42,7 @@ ordinary Π through the atom certificate having the cells its terms mention,
 not λ types. -/
 inductive ViewCert.OK (W : World) (Δ : Ctx) : ViewCert → CVal → Nat → Prop
   | atom {c} : ¬ c.IsLamType → ViewCert.OK W Δ .atom c 0
-  | pi {P D k A β dc bc sD sβ wD wβ} : IsPi P → DerivesS W Δ (.dom P D) sD → P.Fresh k → A.Fresh k →
+  | pi {P D k A β dc bc sD sβ wD wβ} : IsPi P → DerivesS W Δ (.dom P D) sD → P.Below k → A.Below k →
       DerivesS W Δ (.inst P (.rigidVar k A) β) sβ → ViewCert.OK W Δ dc D wD → ViewCert.OK W Δ bc β wβ →
       ViewCert.OK W Δ (.pi D k A β dc bc) P (sD + sβ + wD + wβ + 1)
   | inst {P cP a τ wP s} : IsPi P → ViewCert.OK W Δ cP P wP → ¬ a.IsLamType →

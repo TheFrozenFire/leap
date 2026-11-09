@@ -35,7 +35,7 @@ theorem PiOpenedTemplate.source_codomain
       declaration signatureType bodyExpr argumentExpr) :
     ∃ domainValue fresh bodyType level,
       EvalD source frame (.mk id []) domain domainValue ∧
-      (CEnv.mk id []).Fresh fresh ∧ domainValue.Fresh fresh ∧
+      (CEnv.mk id []).Below fresh ∧ domainValue.Below fresh ∧
       InferD source frame .full ((CEnv.mk id []).push (.rigidVar fresh domainValue)) body bodyType ∧
       WhnfD source frame bodyType (.sort level) := by
   have checked := certificate.signatureChecked

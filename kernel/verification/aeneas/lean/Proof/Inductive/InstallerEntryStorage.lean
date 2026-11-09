@@ -37,7 +37,8 @@ theorem worldMatches_withoutMetadata {W names engine}
       {engine with t := withoutMetadata engine.t} := by
     refine ⟨matching.nameKeys, ?_, matching.levels, matching.decls, ?_, matching.known,
       matching.natOp, ?_, matching.levelsComplete, matching.natConstructors,
-      storage, matching.environment, matching.constructorFields⟩
+      storage, matching.environment, matching.constructorFields,
+      matching.declarationUniverses.congr rfl rfl rfl⟩
     · intro view handle node created read
       cases Result.ok_injective created
       apply matching.terms _ handle node rfl

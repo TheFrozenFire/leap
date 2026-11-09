@@ -32,6 +32,15 @@ the supplied instantiations). The comparison's codomain comparison at `k'` is
 then available at the argument; no Π-injectivity and no missing intermediate
 exposure is used. -/
 
+private theorem sized_comparison {W Δ x y} {dir : Bool} {s t : Nat}
+    (forward : dir = true → DerivesS W Δ (.conv x y) s)
+    (reverse : dir = false → DerivesS W Δ (.conv y x) t) :
+    ∃ size, size ≤ s + t ∧
+      (DerivesS W Δ (.conv x y) size ∨ DerivesS W Δ (.conv y x) size) := by
+  cases dir with
+  | false => exact ⟨t, by omega, Or.inr (reverse rfl)⟩
+  | true => exact ⟨s, by omega, Or.inl (forward rfl)⟩
+
 /-- **A recorded comparison with a λ type exposes the other side.** It reduces
 the other side inside itself, then reaches the λ type, or compares the
 reduct with it by `convPi`. -/
@@ -40,11 +49,11 @@ theorem conv_lamType_exposure {W : World} {Δ DG σG bG} : ∀ s {x},
     ∃ D' sw, DerivesS W Δ (.whnf x D') sw ∧
       ((D' = .lamType DG σG bG ∧ sw ≤ s) ∨
        ∃ dx dy k' b1 b2 s₁ s₂ s₃ s₄ s₅ s₆, IsPi D' ∧ DerivesS W Δ (.dom D' dx) s₁ ∧
-        DerivesS W Δ (.dom (.lamType DG σG bG) dy) s₂ ∧ DerivesS W Δ (.conv dx dy) s₃ ∧
-        D'.Fresh k' ∧ (CVal.lamType DG σG bG).Fresh k' ∧ dx.Fresh k' ∧ dy.Fresh k' ∧
+        DerivesS W Δ (.dom (.lamType DG σG bG) dy) s₂ ∧ (DerivesS W Δ (.conv dx dy) s₃ ∨ DerivesS W Δ (.conv dy dx) s₃) ∧
+        D'.Below k' ∧ (CVal.lamType DG σG bG).Below k' ∧ dx.Below k' ∧ dy.Below k' ∧
         DerivesS W Δ (.inst D' (.rigidVar k' dx) b1) s₄ ∧
         DerivesS W Δ (.inst (.lamType DG σG bG) (.rigidVar k' dx) b2) s₅ ∧
-        DerivesS W Δ (.conv b1 b2) s₆ ∧ sw + s₁ + s₂ + s₃ + s₄ + s₅ + s₆ ≤ s) := by
+        (DerivesS W Δ (.conv b1 b2) s₆ ∨ DerivesS W Δ (.conv b2 b1) s₆) ∧ sw + s₁ + s₂ + s₃ + s₄ + s₅ + s₆ ≤ s) := by
   intro s
   induction s using Nat.strong_induction_on with
   | _ s ih =>
@@ -54,11 +63,11 @@ theorem conv_lamType_exposure {W : World} {Δ DG σG bG} : ∀ s {x},
       ∃ D' sw, DerivesS W Δ (.whnf x D') sw ∧
         ((D' = .lamType DG σG bG ∧ sw < s) ∨
          ∃ dx dy k' b1 b2 s₁ s₂ s₃ s₄ s₅ s₆, IsPi D' ∧ DerivesS W Δ (.dom D' dx) s₁ ∧
-          DerivesS W Δ (.dom (.lamType DG σG bG) dy) s₂ ∧ DerivesS W Δ (.conv dx dy) s₃ ∧
-          D'.Fresh k' ∧ (CVal.lamType DG σG bG).Fresh k' ∧ dx.Fresh k' ∧ dy.Fresh k' ∧
+          DerivesS W Δ (.dom (.lamType DG σG bG) dy) s₂ ∧ (DerivesS W Δ (.conv dx dy) s₃ ∨ DerivesS W Δ (.conv dy dx) s₃) ∧
+          D'.Below k' ∧ (CVal.lamType DG σG bG).Below k' ∧ dx.Below k' ∧ dy.Below k' ∧
           DerivesS W Δ (.inst D' (.rigidVar k' dx) b1) s₄ ∧
           DerivesS W Δ (.inst (.lamType DG σG bG) (.rigidVar k' dx) b2) s₅ ∧
-          DerivesS W Δ (.conv b1 b2) s₆ ∧ sw + s₁ + s₂ + s₃ + s₄ + s₅ + s₆ < s) := by
+          (DerivesS W Δ (.conv b1 b2) s₆ ∨ DerivesS W Δ (.conv b2 b1) s₆) ∧ sw + s₁ + s₂ + s₃ + s₄ + s₅ + s₆ < s) := by
     intro s' hs' x hc
     cases hc with
     | congConv hc' =>
@@ -77,9 +86,11 @@ theorem conv_lamType_exposure {W : World} {Δ DG σG bG} : ∀ s {x},
   | convClosure hs =>
     obtain ⟨_, _, _, _, h, -⟩ := hs
     rcases h with ⟨-, h⟩ | ⟨-, h⟩ <;> cases h
-  | convPi hx _ h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉ h₁₀ =>
-    exact ⟨x, 1, .whnfRefl, Or.inr ⟨_, _, _, _, _, _, _, _, _, _, _, hx, h₁, h₂, h₃, h₄, h₅, h₆, h₇,
-      h₈, h₉, h₁₀, by omega⟩⟩
+  | convPi hx _ h₁ h₂ h₃ h₃' h₄ h₅ h₆ h₇ h₈ h₉ h₁₀ h₁₀' =>
+    obtain ⟨sD, hDle, hD⟩ := sized_comparison h₃ h₃'
+    obtain ⟨sB, hBle, hB⟩ := sized_comparison h₁₀ h₁₀'
+    exact ⟨x, 1, .whnfRefl, Or.inr ⟨_, _, _, _, _, _, _, sD, _, _, sB, hx, h₁, h₂, hD, h₄, h₅, h₆, h₇,
+      h₈, h₉, hB, by omega⟩⟩
   | convStepL hst hc =>
     obtain ⟨D', sw, hw, hr⟩ := ih _ (by omega) hc
     refine ⟨D', _, .whnfStep hst hw, ?_⟩
@@ -182,10 +193,10 @@ theorem pi_align {W : World} {Δ arg} {D₀ P D DG σG bG sA sc sD} (hal : PiAli
       ((D' = .lamType DG σG bG ∧ PiCorrB W Δ arg D' P (sw + sA)) ∨
        ∃ dx dy k' b1 b2 s₁ s₂ s₃ s₄ s₅ s₆, PiCorrB W Δ arg D' P (sw + sA) ∧
         DerivesS W Δ (.dom D' dx) s₁ ∧ DerivesS W Δ (.dom (.lamType DG σG bG) dy) s₂ ∧
-        DerivesS W Δ (.conv dx dy) s₃ ∧ D'.Fresh k' ∧ (CVal.lamType DG σG bG).Fresh k' ∧ dx.Fresh k' ∧
-        dy.Fresh k' ∧ DerivesS W Δ (.inst D' (.rigidVar k' dx) b1) s₄ ∧
+        (DerivesS W Δ (.conv dx dy) s₃ ∨ DerivesS W Δ (.conv dy dx) s₃) ∧ D'.Below k' ∧ (CVal.lamType DG σG bG).Below k' ∧ dx.Below k' ∧
+        dy.Below k' ∧ DerivesS W Δ (.inst D' (.rigidVar k' dx) b1) s₄ ∧
         DerivesS W Δ (.inst (.lamType DG σG bG) (.rigidVar k' dx) b2) s₅ ∧
-        DerivesS W Δ (.conv b1 b2) s₆ ∧ sw + s₁ + s₂ + s₃ + s₄ + s₅ + s₆ ≤ sc ∧
+        (DerivesS W Δ (.conv b1 b2) s₆ ∨ DerivesS W Δ (.conv b2 b1) s₆) ∧ sw + s₁ + s₂ + s₃ + s₄ + s₅ + s₆ ≤ sc ∧
         (∃ k, k ≤ sw + sA + s₁ + sD ∧ Prov W Δ arg dx D k) ∧
         ∀ X bt kx sP, Prov W Δ arg (.rigidVar k' dx) X kx → DerivesS W Δ (.inst P X bt) sP →
           ∃ n', n' ≤ max (sw + sA) kx + s₄ + sP ∧ Prov W Δ arg b1 bt n') := by

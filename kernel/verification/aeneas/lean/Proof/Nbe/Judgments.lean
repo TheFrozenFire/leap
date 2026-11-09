@@ -240,6 +240,72 @@ def CEnv.FreshCells (k : Nat) : List (Option CVal) → Prop
 
 end
 
+/-! ## Scoping of codes
+
+A binder introduces its rigid variable above every rigid variable it meets
+(`Below`): the kernel binds at its current depth. -/
+
+mutual
+
+/-- Every rigid variable of a value has level below `k`. -/
+def CVal.Below (k : Nat) : CVal → Prop
+  | .neutral h es => h.Below k ∧ CElim.BelowAll k es
+  | .lam _ σ _ | .pi _ σ _ => σ.Below k
+  | .lamType d σ _ => d.Below k ∧ σ.Below k
+  | .sort _ | .nat _ | .str _ | .unused => True
+
+def CHead.Below (k : Nat) : CHead → Prop
+  | .rigid l ty => l < k ∧ ty.Below k
+  | .loc _ _ ty _ => ty.Below k
+  | .const .. => True
+
+def CElim.BelowAll (k : Nat) : List CElim → Prop
+  | [] => True
+  | .app a :: es => a.Below k ∧ CElim.BelowAll k es
+  | .proj .. :: es => CElim.BelowAll k es
+
+def CEnv.Below (k : Nat) : CEnv → Prop
+  | .mk _ cells => CEnv.BelowCells k cells
+
+def CEnv.BelowCells (k : Nat) : List (Option CVal) → Prop
+  | [] => True
+  | none :: cs => CEnv.BelowCells k cs
+  | some a :: cs => a.Below k ∧ CEnv.BelowCells k cs
+
+end
+
+mutual
+
+/-- A value whose rigid variables lie below `k` is fresh for every level from `k` on. -/
+theorem CVal.Below.fresh {k j : Nat} (hj : k ≤ j) : ∀ {a : CVal}, a.Below k → a.Fresh j
+  | .neutral _ _, ⟨hh, hs⟩ => ⟨CHead.Below.fresh hj hh, CElim.BelowAll.fresh hj hs⟩
+  | .lam _ _ _, h => CEnv.Below.fresh hj h
+  | .pi _ _ _, h => CEnv.Below.fresh hj h
+  | .lamType _ _ _, ⟨hd, hσ⟩ => ⟨CVal.Below.fresh hj hd, CEnv.Below.fresh hj hσ⟩
+  | .sort _, _ | .nat _, _ | .str _, _ | .unused, _ => trivial
+
+theorem CHead.Below.fresh {k j : Nat} (hj : k ≤ j) : ∀ {h : CHead}, h.Below k → h.Fresh j
+  | .rigid _ _, ⟨hl, hty⟩ => ⟨by omega, CVal.Below.fresh hj hty⟩
+  | .loc _ _ _ _, h => CVal.Below.fresh hj h
+  | .const .., _ => trivial
+
+theorem CElim.BelowAll.fresh {k j : Nat} (hj : k ≤ j) : ∀ {es : List CElim},
+    CElim.BelowAll k es → CElim.FreshAll j es
+  | [], _ => trivial
+  | .app _ :: _, ⟨ha, hs⟩ => ⟨CVal.Below.fresh hj ha, CElim.BelowAll.fresh hj hs⟩
+  | .proj .. :: es, h => CElim.BelowAll.fresh (es := es) hj h
+
+theorem CEnv.Below.fresh {k j : Nat} (hj : k ≤ j) : ∀ {σ : CEnv}, σ.Below k → σ.Fresh j
+  | .mk _ _, h => CEnv.BelowCells.fresh hj h
+
+theorem CEnv.BelowCells.fresh {k j : Nat} (hj : k ≤ j) : ∀ {cs : List (Option CVal)},
+    CEnv.BelowCells k cs → CEnv.FreshCells j cs
+  | [], _ => trivial
+  | none :: cs, h => CEnv.BelowCells.fresh (cs := cs) hj h
+  | some _ :: _, ⟨ha, hs⟩ => ⟨CVal.Below.fresh hj ha, CEnv.BelowCells.fresh hj hs⟩
+
+end
+
 /-- A spine whose eliminations are all applications. -/
 def NoProj (es : List CElim) : Prop := ∀ e ∈ es, ∃ a, e = .app a
 
@@ -461,8 +527,8 @@ inductive Form where
 /-- Successful computations of the evaluator, cache-free and syntax-directed:
 each rule is one branch of the kernel that returns a result, with exactly the
 checks that branch performs before it returns, and with the premises of its
-recursive calls. A binder introduces a rigid variable at any level fresh for
-the values it meets; the kernel uses its binder depth. Recorded constant
+recursive calls. A binder introduces a rigid variable at a level above every
+rigid variable of the values it meets, as the kernel binds at its depth. Recorded constant
 classes gate reductions only where the world's declaration agrees with them.
 Evaluation, reduction and conversion results are memoised across checking
 scopes, so the full checks they perform (iota and quotient inhabitation, lambda
@@ -646,7 +712,7 @@ inductive Derives (W : World) : Ctx → Form → Prop
       Derives W Δ (.fieldsProofs T) → Derives W Δ (.proofOnly induct us targs)
   | fieldsEnd {Δ T P} : Derives W Δ (.whnf T P) → ¬ IsPi P → Derives W Δ (.fieldsProofs T)
   | fieldsNext {Δ T P D k B} : Derives W Δ (.whnf T P) → IsPi P → Derives W Δ (.dom P D) →
-      Derives W Δ (.isProp D true) → P.Fresh k → D.Fresh k →
+      Derives W Δ (.isProp D true) → P.Below k → D.Below k →
       Derives W Δ (.inst P (.rigidVar k D) B) → Derives W Δ (.fieldsProofs B) →
       Derives W Δ (.fieldsProofs T)
   | instNil {Δ T} : Derives W Δ (.instMany T [] T)
@@ -670,7 +736,7 @@ inductive Derives (W : World) : Ctx → Form → Prop
       Derives W Δ (.conv (.str a) (.str b))
   | convLam {Δ d1 σ1 b1 d2 σ2 b2 dx dy k bx by'} :
       Derives W Δ (.dom (.lam d1 σ1 b1) dx) → Derives W Δ (.dom (.lam d2 σ2 b2) dy) →
-      Derives W Δ (.conv dx dy) → σ1.Fresh k → σ2.Fresh k → dx.Fresh k → dy.Fresh k →
+      Derives W Δ (.conv dx dy) → σ1.Below k → σ2.Below k → dx.Below k → dy.Below k →
       Derives W Δ (.apply (.lam d1 σ1 b1) (.rigidVar k dx) bx) →
       Derives W Δ (.apply (.lam d2 σ2 b2) (.rigidVar k dx) by') →
       Derives W Δ (.lamBodies (.lam d1 σ1 b1) (.lam d2 σ2 b2) (.rigidVar k dx) bx by') →
@@ -680,10 +746,10 @@ inductive Derives (W : World) : Ctx → Form → Prop
       Derives W (Δ.rescope ps sc) (.infer .full (σ1.push v) b1 tx) →
       Derives W (Δ.rescope ps sc) (.infer .full (σ2.push v) b2 ty) →
       Derives W Δ (.conv tx ty) → Derives W Δ (.lamBodies (.lam d1 σ1 b1) (.lam d2 σ2 b2) v bx by')
-  | convPi {Δ x y dx dy k bx by'} : IsPi x → IsPi y → Derives W Δ (.dom x dx) →
-      Derives W Δ (.dom y dy) → Derives W Δ (.conv dx dy) → x.Fresh k → y.Fresh k → dx.Fresh k →
-      dy.Fresh k → Derives W Δ (.inst x (.rigidVar k dx) bx) →
-      Derives W Δ (.inst y (.rigidVar k dx) by') → Derives W Δ (.conv bx by') →
+  | convPi {Δ x y dx dy k bx by' dirD dirB} : IsPi x → IsPi y → Derives W Δ (.dom x dx) →
+      Derives W Δ (.dom y dy) → (dirD = true → Derives W Δ (.conv dx dy)) → (dirD = false → Derives W Δ (.conv dy dx)) → x.Below k → y.Below k → dx.Below k →
+      dy.Below k → Derives W Δ (.inst x (.rigidVar k dx) bx) →
+      Derives W Δ (.inst y (.rigidVar k dx) by') → (dirB = true → Derives W Δ (.conv bx by')) → (dirB = false → Derives W Δ (.conv by' bx)) →
       Derives W Δ (.conv x y)
   | convNatSucc {Δ x y px py} : natPred W x = some px → natPred W y = some py →
       Derives W Δ (.conv px py) → Derives W Δ (.conv x y)
@@ -695,13 +761,13 @@ inductive Derives (W : World) : Ctx → Form → Prop
   | convStepR {Δ x y y'} : Derives W Δ (.step y y') → Derives W Δ (.conv x y') →
       Derives W Δ (.conv x y)
   | convCong {Δ x y} : Derives W Δ (.cong x y) → Derives W Δ (.conv x y)
-  | convProof {Δ x y tx ty} : ¬ IsTypeOrLit x → ¬ IsTypeOrLit y → Derives W Δ (.vtype .io x tx) →
-      Derives W Δ (.isProp tx true) → Derives W Δ (.vtype .io y ty) → Derives W Δ (.conv tx ty) →
+  | convProof {Δ x y tx ty dir} : ¬ IsTypeOrLit x → ¬ IsTypeOrLit y → Derives W Δ (.vtype .io x tx) →
+      Derives W Δ (.isProp tx true) → Derives W Δ (.vtype .io y ty) → (dir = true → Derives W Δ (.conv tx ty)) → (dir = false → Derives W Δ (.conv ty tx)) →
       Derives W Δ (.conv x y)
   | convEta {Δ d σ b h es t P dl dt k bl bo ps sc tl tb} :
       Derives W Δ (.vtype .io (.neutral h es) t) → Derives W Δ (.whnf t P) → IsPi P →
       Derives W Δ (.dom (.lam d σ b) dl) → Derives W Δ (.dom P dt) → Derives W Δ (.conv dl dt) →
-      σ.Fresh k → (CVal.neutral h es).Fresh k → P.Fresh k → dl.Fresh k → dt.Fresh k →
+      σ.Below k → (CVal.neutral h es).Below k → P.Below k → dl.Below k → dt.Below k →
       Derives W Δ (.apply (.lam d σ b) (.rigidVar k dl) bl) →
       Derives W Δ (.apply (.neutral h es) (.rigidVar k dl) bo) →
       Derives W (Δ.rescope ps sc) (.infer .full (σ.push (.rigidVar k dl)) b tl) →
@@ -711,7 +777,7 @@ inductive Derives (W : World) : Ctx → Form → Prop
   | convEtaR {Δ d σ b h es t P dl dt k bl bo ps sc tl tb} :
       Derives W Δ (.vtype .io (.neutral h es) t) → Derives W Δ (.whnf t P) → IsPi P →
       Derives W Δ (.dom (.lam d σ b) dl) → Derives W Δ (.dom P dt) → Derives W Δ (.conv dl dt) →
-      σ.Fresh k → (CVal.neutral h es).Fresh k → P.Fresh k → dl.Fresh k → dt.Fresh k →
+      σ.Below k → (CVal.neutral h es).Below k → P.Below k → dl.Below k → dt.Below k →
       Derives W Δ (.apply (.lam d σ b) (.rigidVar k dl) bl) →
       Derives W Δ (.apply (.neutral h es) (.rigidVar k dl) bo) →
       Derives W (Δ.rescope ps sc) (.infer .full (σ.push (.rigidVar k dl)) b tl) →
@@ -728,12 +794,13 @@ inductive Derives (W : World) : Ctx → Form → Prop
       Derives W Δ (.conv (.neutral h es) c') → Derives W Δ (.conv (.neutral h es) (.str e))
   | convStructEta {Δ x y} : Derives W Δ (.etaConv x y) → Derives W Δ (.conv x y)
   | convStructEtaR {Δ x y} : Derives W Δ (.etaConv y x) → Derives W Δ (.conv x y)
-  | convUnit {Δ x y t i is tes d np ni ctors recursive all ctor cd cparent cparams ty} :
+  | convUnit {Δ x y t i is tes d np ni ctors recursive all ctor cd cparent cparams ty dir} :
       ¬ IsTypeV x → ¬ IsTypeV y → Derives W Δ (.vtype .io x t) →
       Derives W Δ (.whnf t (.neutral (.const i is .Inductive) tes)) → NonrecStructure W i →
       W.decl i = some d → d.kind = .Inductive np ni ctors recursive all → ctors.val[0]? = some ctor →
       W.decl ctor = some cd → cd.kind = .Constructor cparent cparams 0#usize →
-      Derives W Δ (.vtype .io y ty) → Derives W Δ (.conv (.neutral (.const i is .Inductive) tes) ty) →
+      Derives W Δ (.vtype .io y ty) → (dir = true → Derives W Δ (.conv (.neutral (.const i is .Inductive) tes) ty)) →
+      (dir = false → Derives W Δ (.conv ty (.neutral (.const i is .Inductive) tes))) →
       Derives W Δ (.conv x y)
   | etaConv {Δ x c cus yes yargs cd induct params fields tx ty} : ¬ IsTypeV x →
       appArgs yes = some yargs → W.decl c = some cd → cd.kind = .Constructor induct params fields →
@@ -753,24 +820,24 @@ inductive Derives (W : World) : Ctx → Form → Prop
       Derives W Δ (.cong (.neutral hx ex) (.neutral hy ey))
   | congLam {Δ d1 σ1 b1 d2 σ2 b2 dx dy k bx by'} :
       Derives W Δ (.dom (.lam d1 σ1 b1) dx) → Derives W Δ (.dom (.lam d2 σ2 b2) dy) →
-      Derives W Δ (.cong dx dy) → σ1.Fresh k → σ2.Fresh k → dx.Fresh k → dy.Fresh k →
+      Derives W Δ (.cong dx dy) → σ1.Below k → σ2.Below k → dx.Below k → dy.Below k →
       Derives W Δ (.apply (.lam d1 σ1 b1) (.rigidVar k dx) bx) →
       Derives W Δ (.apply (.lam d2 σ2 b2) (.rigidVar k dx) by') →
       Derives W Δ (.cong bx by') → Derives W Δ (.cong (.lam d1 σ1 b1) (.lam d2 σ2 b2))
   | congPi {Δ d1 σ1 b1 d2 σ2 b2 dx dy k bx by'} :
       Derives W Δ (.dom (.pi d1 σ1 b1) dx) → Derives W Δ (.dom (.pi d2 σ2 b2) dy) →
-      Derives W Δ (.cong dx dy) → σ1.Fresh k → σ2.Fresh k → dx.Fresh k → dy.Fresh k →
+      Derives W Δ (.cong dx dy) → σ1.Below k → σ2.Below k → dx.Below k → dy.Below k →
       Derives W Δ (.inst (.pi d1 σ1 b1) (.rigidVar k dx) bx) →
       Derives W Δ (.inst (.pi d2 σ2 b2) (.rigidVar k dx) by') →
       Derives W Δ (.cong bx by') → Derives W Δ (.cong (.pi d1 σ1 b1) (.pi d2 σ2 b2))
   | congElimsNil {Δ} : Derives W Δ (.congElims [] [])
-  | congElimsApp {Δ a b xs ys} : Derives W Δ (.cong a b) → Derives W Δ (.congElims xs ys) →
+  | congElimsApp {Δ a b xs ys dir} : (dir = true → Derives W Δ (.cong a b)) → (dir = false → Derives W Δ (.cong b a)) → Derives W Δ (.congElims xs ys) →
       Derives W Δ (.congElims (.app a :: xs) (.app b :: ys))
   | congElimsProj {Δ n i xs ys} : Derives W Δ (.congElims xs ys) →
       Derives W Δ (.congElims (.proj n i :: xs) (.proj n i :: ys))
   /- Spines of equal heads; proofs and absent arguments need no comparison. -/
   | spinesNil {Δ h} : Derives W Δ (.spines h [] [])
-  | spinesApp {Δ h xs ys a b} : Derives W Δ (.spines h xs ys) → Derives W Δ (.conv a b) →
+  | spinesApp {Δ h xs ys a b dir} : Derives W Δ (.spines h xs ys) → (dir = true → Derives W Δ (.conv a b)) → (dir = false → Derives W Δ (.conv b a)) →
       Derives W Δ (.spines h (xs ++ [.app a]) (ys ++ [.app b]))
   | spinesProj {Δ h xs ys n i} : Derives W Δ (.spines h xs ys) →
       Derives W Δ (.spines h (xs ++ [.proj n i]) (ys ++ [.proj n i]))
@@ -785,7 +852,7 @@ inductive Derives (W : World) : Ctx → Form → Prop
   | teleHere {Δ T k P D u} : Derives W Δ (.whnf T P) → IsPi P → Derives W Δ (.dom P D) →
       Derives W Δ (.level D u) → u = Lvl.zero → Derives W Δ (.teleArg T k k)
   | teleNext {Δ T j k P D x B} : Derives W Δ (.whnf T P) → IsPi P → Derives W Δ (.dom P D) →
-      P.Fresh x → D.Fresh x → Derives W Δ (.inst P (.rigidVar x D) B) →
+      P.Below x → D.Below x → Derives W Δ (.inst P (.rigidVar x D) B) →
       Derives W Δ (.teleArg B (j + 1) k) → Derives W Δ (.teleArg T j k)
   /- Binder domains and constant types. -/
   | domLam {Δ d σ b D} : Derives W Δ (.eval σ d D) → Derives W Δ (.dom (.lam d σ b) D)
@@ -835,12 +902,12 @@ inductive Derives (W : World) : Ctx → Form → Prop
       Derives W Δ (.infer .io σ e (.lamType d σ' body))
   | lamFull {Δ σ σ' e dom body dt u d k bt} : W.node e = some (.Lam dom body) →
       Derives W Δ (.infer .full σ dom dt) → Derives W Δ (.whnf dt (.sort u)) →
-      Derives W Δ (.eval σ dom d) → σ.Fresh k → d.Fresh k →
+      Derives W Δ (.eval σ dom d) → σ.Below k → d.Below k →
       Derives W Δ (.infer .full (σ.push (.rigidVar k d)) body bt) → Agree W e σ σ' →
       Derives W Δ (.infer .full σ e (.lamType d σ' body))
   | inferPi {Δ g σ e dom body dt u1 d k bt u2} : W.node e = some (.Pi dom body) →
       Derives W Δ (.infer g σ dom dt) → Derives W Δ (.whnf dt (.sort u1)) →
-      Derives W Δ (.eval σ dom d) → σ.Fresh k → d.Fresh k →
+      Derives W Δ (.eval σ dom d) → σ.Below k → d.Below k →
       Derives W Δ (.infer g (σ.push (.rigidVar k d)) body bt) → Derives W Δ (.whnf bt (.sort u2)) →
       Derives W Δ (.infer g σ e (.sort (u1.imax u2)))
   | letIO {Δ σ e t v b x τ} : W.node e = some (.Let t v b) → Derives W Δ (.eval σ v x) →
@@ -864,16 +931,16 @@ inductive Derives (W : World) : Ctx → Form → Prop
   | vLamIO {Δ d σ b D} : Derives W Δ (.dom (.lam d σ b) D) →
       Derives W Δ (.vtype .io (.lam d σ b) (.lamType D σ b))
   | vLamFull {Δ d σ b dt u D k bt} : Derives W Δ (.infer .full σ d dt) →
-      Derives W Δ (.whnf dt (.sort u)) → Derives W Δ (.dom (.lam d σ b) D) → σ.Fresh k → D.Fresh k →
+      Derives W Δ (.whnf dt (.sort u)) → Derives W Δ (.dom (.lam d σ b) D) → σ.Below k → D.Below k →
       Derives W Δ (.infer .full (σ.push (.rigidVar k D)) b bt) →
       Derives W Δ (.vtype .full (.lam d σ b) (.lamType D σ b))
   | vPiIO {Δ v u} : IsPi v → Derives W Δ (.level v u) → Derives W Δ (.vtype .io v (.sort u))
   | vPiFull {Δ d σ b dt u1 D k bt u2} : Derives W Δ (.infer .full σ d dt) →
-      Derives W Δ (.whnf dt (.sort u1)) → Derives W Δ (.dom (.pi d σ b) D) → σ.Fresh k → D.Fresh k →
+      Derives W Δ (.whnf dt (.sort u1)) → Derives W Δ (.dom (.pi d σ b) D) → σ.Below k → D.Below k →
       Derives W Δ (.infer .full (σ.push (.rigidVar k D)) b bt) → Derives W Δ (.whnf bt (.sort u2)) →
       Derives W Δ (.vtype .full (.pi d σ b) (.sort (u1.imax u2)))
   | vLamTypeFull {Δ d σ b dt u1 k B bt u2} : Derives W Δ (.vtype .full d dt) →
-      Derives W Δ (.whnf dt (.sort u1)) → d.Fresh k → σ.Fresh k →
+      Derives W Δ (.whnf dt (.sort u1)) → d.Below k → σ.Below k →
       Derives W Δ (.inst (.lamType d σ b) (.rigidVar k d) B) →
       Derives W Δ (.vtype .full B bt) → Derives W Δ (.whnf bt (.sort u2)) →
       Derives W Δ (.vtype .full (.lamType d σ b) (.sort (u1.imax u2)))
@@ -901,14 +968,14 @@ inductive Derives (W : World) : Ctx → Form → Prop
   /- Universe levels and the proposition test. -/
   | levelSort {Δ T u} : Derives W Δ (.whnf T (.sort u)) → Derives W Δ (.level T u.succ)
   | levelPi {Δ T P D u1 k B u2} : Derives W Δ (.whnf T P) → IsPi P → Derives W Δ (.dom P D) →
-      Derives W Δ (.level D u1) → P.Fresh k → D.Fresh k → Derives W Δ (.inst P (.rigidVar k D) B) →
+      Derives W Δ (.level D u1) → P.Below k → D.Below k → Derives W Δ (.inst P (.rigidVar k D) B) →
       Derives W Δ (.level B u2) → Derives W Δ (.level T (u1.imax u2))
   | levelNeutral {Δ T h es S u} : Derives W Δ (.whnf T (.neutral h es)) →
       Derives W Δ (.vtype .io (.neutral h es) S) → Derives W Δ (.whnf S (.sort u)) →
       Derives W Δ (.level T u)
   | propSort {Δ T u} : Derives W Δ (.whnf T (.sort u)) → Derives W Δ (.isProp T false)
   | propPi {Δ T P D k B b} : Derives W Δ (.whnf T P) → IsPi P → Derives W Δ (.dom P D) →
-      P.Fresh k → D.Fresh k → Derives W Δ (.inst P (.rigidVar k D) B) →
+      P.Below k → D.Below k → Derives W Δ (.inst P (.rigidVar k D) B) →
       Derives W Δ (.isProp B b) → Derives W Δ (.isProp T b)
   | propYes {Δ T h es S l} : Derives W Δ (.whnf T (.neutral h es)) →
       Derives W Δ (.vtype .io (.neutral h es) S) → Derives W Δ (.whnf S (.sort l)) → l = Lvl.zero →
@@ -946,14 +1013,14 @@ abbrev WhnfD (W : World) (Δ : Ctx) (v r : CVal) : Prop := Derives W Δ (.whnf v
 
 abbrev ConvD (W : World) (Δ : Ctx) (x y : CVal) : Prop := Derives W Δ (.conv x y)
 
-/-- A conversion in orientation `dir`, as the argument-checking rules take it. -/
+/-- A recorded conversion in orientation `dir`, including an unordered cache hit. -/
 theorem ConvD.oriented {W Δ x y} (h : ConvD W Δ x y ∨ ConvD W Δ y x) :
     ∃ dir : Bool, (dir = true → ConvD W Δ x y) ∧ (dir = false → ConvD W Δ y x) := by
   rcases h with h | h
   · exact ⟨true, fun _ => h, fun h' => absurd h' (by decide)⟩
   · exact ⟨false, fun h' => absurd h' (by decide), fun _ => h⟩
 
-/-- The conversion an argument-checking rule records, in either orientation. -/
+/-- A conditional recorded conversion yields evidence in either orientation. -/
 theorem ConvD.of_oriented {W Δ x y} {dir : Bool} (h₁ : dir = true → ConvD W Δ x y)
     (h₂ : dir = false → ConvD W Δ y x) : ConvD W Δ x y ∨ ConvD W Δ y x := by
   cases dir

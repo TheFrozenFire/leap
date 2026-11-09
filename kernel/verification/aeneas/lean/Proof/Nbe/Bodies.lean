@@ -203,7 +203,7 @@ theorem CacheOK.ghost {W G G'} {R : Rd} (h : CacheOK W G R) (hs : G'.scopes = G.
     obtain ⟨v, sc, a, τ, hkey, ha, hτ, hsc, hu, hev⟩ := h.checked k t hk
     refine ⟨v, sc, a, τ, hkey, ha, hτ, hsc, ?_, ?_⟩
     · rw [hv _ ha.isSome, hv _ hτ.isSome]; exact hu
-    · rw [hv _ ha.isSome]; exact sev hev
+    · rw [hv _ ha.isSome, hl, hs]; exact hev
   props := fun v b hp => by
     obtain ⟨a, ha, hev⟩ := h.props v b hp
     exact ⟨a, ha, by rw [hv _ ha.isSome, hl]; exact hev⟩
@@ -486,7 +486,7 @@ theorem Inv.extend {W G Δ names} {en : nbe.Engine} {env env' : nbe.EnvId} {a : 
       obtain ⟨l, hl, hr⟩ := h.frame.created i ty value v hv
       exact ⟨l, hl, hr.mono hx⟩
   · refine ⟨h.world.nameKeys, ?_, h.world.levels, h.world.decls, h.world.installer, h.world.known,
-      h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment, h.world.constructorFields⟩
+      h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment, h.world.constructorFields, h.world.declarationUniverses⟩
     intro view e n hv hn
     cases Result.ok_injective hv
     exact h.world.terms _ e n rfl hn
@@ -643,7 +643,7 @@ theorem Inv.setDom {W G Δ names} {en : nbe.Engine} {v : nbe.V} {i : Std.Usize} 
   scope := h.scope
   world := by
     refine ⟨h.world.nameKeys, ?_, h.world.levels, h.world.decls, h.world.installer, h.world.known,
-      h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment, h.world.constructorFields⟩
+      h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment, h.world.constructorFields, h.world.declarationUniverses⟩
     intro view e n hv hn
     cases Result.ok_injective hv
     exact h.world.terms _ e n rfl hn

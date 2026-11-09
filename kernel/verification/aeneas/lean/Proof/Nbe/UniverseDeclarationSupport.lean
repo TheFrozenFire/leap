@@ -7,24 +7,6 @@ open Aeneas Aeneas.Std
 
 namespace Kernel.Proof.Nbe
 
-/-- Installed syntax has no term-level locals, and each explicit universe leaf depends only on its declaration's formal parameters. The support is a syntax certificate, independent of rerunning inference after instantiation. -/
-def UniverseTemplateSupport (W : World) (parameters : List ConLeche.Name) (term : U32) : Prop :=
-  TermScoped W 0 term ∧ ∀ level, UniverseLeaf W term level →
-    ∀ left right : Assign, (∀ parameter ∈ parameters, left parameter = right parameter) →
-      level left = level right
-
-/-- Universe and local support for the declaration syntax consumed by type materialization, delta unfolding and installed iota rules. Rule support belongs to the actual checked RHS that is installed. -/
-structure DeclarationUniverseSupport (W : World) : Prop where
-  types : ∀ handle declaration, W.decl handle = some declaration →
-    UniverseTemplateSupport W declaration.params declaration.ty
-  definitions : ∀ handle declaration value hints, W.decl handle = some declaration →
-    declaration.kind = .Definition value hints → declaration.Safe →
-    UniverseTemplateSupport W declaration.params value
-  rules : ∀ handle declaration np ni nm minors rules k parent rule,
-    W.decl handle = some declaration →
-    declaration.kind = .Recursor np ni nm minors rules k parent → rule ∈ rules.val →
-    UniverseTemplateSupport W declaration.params rule.rhs
-
 /-- A recorded full source check supplies universe support; absence of term-level locals comes from the stored syntax reading. -/
 theorem FullCheckTemplate.universeSupport {W parameters term}
     (checked : FullCheckTemplate W parameters term) (localFree : TermScoped W 0 term) :

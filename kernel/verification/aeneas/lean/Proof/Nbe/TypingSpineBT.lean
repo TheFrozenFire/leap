@@ -12,9 +12,11 @@ set_option synthInstance.maxSize 1048576
 traverses its eliminations with an empty checked prefix. -/
 theorem spine_type_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
-    (hheadValue : ProjectionHeadValueBT W names) :
+    (hheadValue : HeadValueBT W names) :
     Contract.spine_type W names (Proof.Core.body fs) := by
-  intro check self h sp out hcall G Δ v ch es hinv hv hh hsp hb hu
+  intro check
+  apply SpineTypeContractBT.variant
+  intro self h sp out hcall G Δ v ch es hinv hv hh hsp hb hu
   have ha : ReadsVal (Rd.ofEngine names self) v (.neutral ch es) := .neutral hv hh hsp
   have ho := (hinv.slotOriginsBT hv).2.2
   dsimp only [Proof.Core.spine_type, Proof.Core.body] at hcall

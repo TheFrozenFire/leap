@@ -286,6 +286,19 @@ theorem Derives.frozen_retraction {W W' names engine frame form}
     have variant := TagRel.mono (fun _ _ fits => WorldExtends.classFits_source declarations fits) variant
     obtain ⟨output, derived⟩ := ih (CVal.Frozen.tagVariant inputs variant)
     exact ⟨output, .vtypeVariant variant derived⟩
+  case convPi Δ x y dx dy k bx by' dirD dirB hx hy domx domy comparisonD comparisonD'
+      fx fy fdx fdy instx insty comparisonB comparisonB' ihdx ihdy ihD ihD' ihx ihy ihB ihB' =>
+    frozen_ihs W
+    refine ⟨by frozen_inputs, .convPi (dirD := dirD) (dirB := dirB) hx hy
+      (by assumption) (by assumption) ?_ ?_ fx fy fdx fdy (by assumption) (by assumption) ?_ ?_⟩
+    · intro selected
+      exact (ihD selected ⟨by frozen_inputs, by frozen_inputs⟩).2
+    · intro selected
+      exact (ihD' selected ⟨by frozen_inputs, by frozen_inputs⟩).2
+    · intro selected
+      exact (ihB selected ⟨by frozen_inputs, by frozen_inputs⟩).2
+    · intro selected
+      exact (ihB' selected ⟨by frozen_inputs, by frozen_inputs⟩).2
   case nat => exact ⟨.nat, .nat sourceNode ‹_›⟩
   case str => exact ⟨.str inputs.1, .str sourceNode⟩
   case lam =>

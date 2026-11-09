@@ -136,7 +136,7 @@ theorem conv_structure_eta_body (W : World) (names : verified_arena.Arena env.Na
                     repeat' (first | dsimp! at h | simp only [bind_ok, Aeneas.Std.bind_assoc] at h)
                     obtain ⟨⟨r1, en1⟩, hc1, h⟩ := bind_eq_ok h
                     obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ :=
-                      ih.value_type self x _ hc1 G Δ a hi hx hba hux
+                      (ih.value_type.exact) self x _ hc1 G Δ a hi hx hba hux
                     cases r1 with
                     | Err err =>
                       repeat' (first | dsimp! at h | simp only [bind_ok, Aeneas.Std.bind_assoc] at h)
@@ -147,7 +147,7 @@ theorem conv_structure_eta_body (W : World) (names : verified_arena.Arena env.Na
                       repeat' (first | dsimp! at h | simp only [bind_ok, Aeneas.Std.bind_assoc] at h)
                       obtain ⟨⟨r2, en2⟩, hc2, h⟩ := bind_eq_ok h
                       obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ :=
-                        ih.value_type en1 y _ hc2 G1 Δ1 _ hi1 (hy.mono hs1)
+                        (ih.value_type.exact) en1 y _ hc2 G1 Δ1 _ hi1 (hy.mono hs1)
                           (by rw [hf1.depth]; exact hbb) (hg1.usableVal hf1 hy huy)
                       have hg02 := hg1.trans hg2 hs1
                       have hf02 := hf1.trans hf2

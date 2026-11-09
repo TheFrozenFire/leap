@@ -124,11 +124,11 @@ private theorem small_index {p j e : U32} (small : e.val < 4) :
   exact Option.isSome_iff_exists.mpr ⟨_,
     List.getElem?_eq_some_iff.mpr ⟨by simpa [nodes] using small, rfl⟩⟩
 
-/-- Structural matching alone permits replacing a frozen view while leaving its recorded term arena unchanged. -/
+/-- Replacing a frozen view preserves structural matching when the shadow syntax has declaration universe support. -/
 theorem matching {W names en p j} (matched : StructuralWorldMatches W names en)
-    (bound : 4 ≤ en.nodes.val.length) :
+    (bound : 4 ≤ en.nodes.val.length) (support : DeclarationUniverseSupport (world W p j)) :
     StructuralWorldMatches (world W p j) names (engine en p j bound) := by
-  refine {matched with terms := ?_}
+  refine {matched with terms := ?_, declarationUniverses := support}
   intro view e value hv called
   cases Result.ok_injective hv
   dsimp only [world]
@@ -242,7 +242,7 @@ theorem missing_argument {W n fnInfo p propInfo j Δ}
   · simp [world, node, propType, nodes]
   · exact missing
 
-/-- Rewind without recorded source syntax excludes matching closed worlds with ordinary zero-parameter axioms: their frozen views may shadow the arena with unsupported universe references. -/
+/-- Rewind without recorded source syntax excludes supported shadow worlds with ordinary zero-parameter axioms and unsupported universe references. -/
 theorem excludes_matching_world
     (rewind : ∀ (frozen scratch : World) names engine,
       StructuralWorldMatches frozen names engine → frozen.Closed →
@@ -256,11 +256,11 @@ theorem excludes_matching_world
     (declared : W.decl n = some fnInfo) (fnType : fnInfo.ty = 0#u32)
     (propDeclared : W.decl p = some propInfo) (propType : propInfo.ty = 1#u32)
     (propKind : propInfo.kind = .Axiom) (propParams : propInfo.params = [])
-    (missing : W.level j = none) : False := by
+    (missing : W.level j = none) (support : DeclarationUniverseSupport (world W p j)) : False := by
   let table : LocalTable := fun _ _ => none
   have forward := completed_argument (j := j) (table := table) declared fnType propDeclared propType propParams
   have backward := rewind (world W p j) (completed (world W p j) j) names (engine en p j bound)
-    (matching matched bound) (closed sourceClosed) (completed_extends (W := world W p j) missing) rfl (fun _ h => h)
+    (matching matched bound support) (closed sourceClosed) (completed_extends (W := world W p j) missing) rfl (fun _ h => h)
     table n 0 forward
   let frame : Ctx := ⟨0, [], 0, fun _ => none, 0, []⟩
   exact missing_argument declared fnType propDeclared propType propKind missing

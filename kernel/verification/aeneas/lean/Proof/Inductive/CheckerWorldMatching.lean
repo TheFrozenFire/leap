@@ -115,7 +115,8 @@ theorem checker_world_ready_of_matching {W names source}
   intro store params checker created
   obtain ⟨termsEq, envEq, _⟩ := checker_new_shape created
   refine ⟨?_, checker_new_terms_match nodes matching.storage created, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
-    termsEq.trans matching.storage, envEq.trans matching.environment, ?_⟩
+    termsEq.trans matching.storage, envEq.trans matching.environment, ?_,
+    matching.declarationUniverses.congr rfl rfl rfl⟩
   · simpa only [envEq] using matching.nameKeys
   · simpa only [termsEq] using matching.levels
   · simpa only [envEq] using matching.decls

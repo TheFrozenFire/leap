@@ -217,7 +217,7 @@ theorem typing_footprint_body_cases {W names fs} (ih : CoreSpec W names fs)
     (foot : TypingFootprints W names fs)
     (memos : ∀ G Δ en, Inv W G Δ names en → MemoPrefixes W (Rd.ofEngine names en))
     (named : NamedEmptyBT W names) (key : KeyEnvBT W names)
-    (keyPrefix : NeedsBE.KeyEnvPrefixSpec W names) (headValue : ProjectionHeadValueBT W names)
+    (keyPrefix : NeedsBE.KeyEnvPrefixSpec W names) (headValue : HeadValueBT W names)
     (neutralApp : NeutralAppBT W names)
     (whnf : ValFootprintContract W names (Proof.Core.whnf fs))
     (conv : Scalar2FootprintContract W names (Proof.Core.conv_types fs)) :
@@ -234,7 +234,7 @@ theorem typing_footprint_body_cases {W names fs} (ih : CoreSpec W names fs)
   checked := by
     intro self v out call G Δ a inv read below usable n prefixes within
     exact (checked_type_prefix_body W names fs ih
-      (valuePrefix_of_footprint memos ih.checked_type_closure_call_once foot.checkedClosure)
+      (valuePrefix_of_footprint memos (ih.checked_type_closure_call_once.exact) foot.checkedClosure)
       self v out call G Δ a inv read below usable (memos G Δ self inv) n prefixes within).1
   checkedClosure := checked_type_closure_footprint_body ih foot.infer foot.value foot.checked foot.string
     (foot.spine true) foot.checkedLamBinder foot.checkedPiBinder foot.checkedTypeBinder

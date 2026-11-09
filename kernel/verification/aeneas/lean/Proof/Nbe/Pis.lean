@@ -88,7 +88,8 @@ theorem conv_pis_body (W : World) (names : verified_arena.Arena env.NameKey)
           have hdc := (((hq3 true rfl rfl).evidence trivial).grow hg4.locals).restrict hdoms
           intro Δ'' hcur ho hps hscope
           obtain ⟨k, B, C, hfa, hfb, hfD, hfE, hiB, hiC, hcBC⟩ := hbodies Δ'' hcur ho hps hscope
-          exact .convPi hpa hpb (hd0 Δ'' hcur ho) (he0 Δ'' hcur ho) (hdc Δ'' hcur ho)
-            hfa hfb hfD hfE hiB hiC hcBC
+          exact .convPi (dirD := true) (dirB := true) hpa hpb (hd0 Δ'' hcur ho) (he0 Δ'' hcur ho)
+            (fun _ => hdc Δ'' hcur ho) (fun h => Bool.noConfusion h)
+            hfa hfb hfD hfE hiB hiC (fun _ => hcBC) (fun h => Bool.noConfusion h)
 
 end Kernel.Proof.Nbe

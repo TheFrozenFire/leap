@@ -1,5 +1,5 @@
 import Proof.Nbe.UniverseScopeBT
-import Proof.Nbe.UniverseInstanceScope
+import Proof.Nbe.UniverseSupport
 import Proof.Nbe.NeedsBT
 import Proof.Nbe.TermMetadataBE
 import Proof.Nbe.ImportLevelPrimitiveBE
@@ -10,15 +10,6 @@ namespace Kernel.Proof.Nbe
 
 set_option maxHeartbeats 2000000
 set_option maxRecDepth 20000
-
-/-- A universe level whose value is independent of its assignment. -/
-def Lvl.Constant (u : Lvl) : Prop := ∀ φ ψ, u φ = u ψ
-
-theorem Lvl.Constant.under {u : Lvl} (hu : u.Constant) (σ : CEnv) : (u.under σ).Constant :=
-  fun φ ψ => hu (σ.subst φ) (σ.subst ψ)
-
-theorem Lvl.Constant.allows {u : Lvl} (hu : u.Constant) (Δ : Ctx) : Δ.Allows u :=
-  fun φ ψ _ => hu φ ψ
 
 /-- Parameter-free syntax, with universe leaves read in the evaluator world. -/
 inductive UniverseClosed (W : World) : U32 → Prop
@@ -60,53 +51,6 @@ theorem proj_inv {W e n i s} (h : UniverseClosed W e) (hn : W.node e = some (.Pr
     UniverseClosed W s := by cases h <;> simp_all
 
 end UniverseClosed
-
-/-- Every universe leaf is constant after the environment's captured substitution. -/
-def UniverseUnder (W : World) (σ : CEnv) (e : U32) : Prop :=
-  ∀ level, UniverseLeaf W e level → (level.under σ).Constant
-
-namespace UniverseUnder
-
-theorem sub {W σ e c} (h : UniverseUnder W σ e)
-    (leaves : ∀ level, UniverseLeaf W c level → UniverseLeaf W e level) :
-    UniverseUnder W σ c := fun level leaf => h level (leaves level leaf)
-
-theorem push {W σ e a} (h : UniverseUnder W σ e) : UniverseUnder W (σ.push a) e := h
-
-theorem agree {W σ σ' e} (h : UniverseUnder W σ e) (same : σ.subst = σ'.subst) :
-    UniverseUnder W σ' e := by
-  intro level leaf left right
-  change level (σ'.subst left) = level (σ'.subst right)
-  rw [← same]
-  exact h level leaf left right
-
-theorem sort_inv {W σ e j u} (h : UniverseUnder W σ e) (hn : W.node e = some (.Sort j))
-    (hl : W.level j = some u) : (u.under σ).Constant := h u (.sort hn hl)
-
-theorem const_inv {W σ e n us ls} (h : UniverseUnder W σ e) (hn : W.node e = some (.Const n us))
-    (hl : W.args us = some ls) : ∀ u ∈ ls, (u.under σ).Constant :=
-  fun u member => h u (.constant hn hl member)
-
-theorem app_inv {W σ e f a} (h : UniverseUnder W σ e) (hn : W.node e = some (.App f a)) :
-    UniverseUnder W σ f ∧ UniverseUnder W σ a :=
-  ⟨h.sub (fun _ => .appFunction hn), h.sub (fun _ => .appArgument hn)⟩
-
-theorem lam_inv {W σ e d b} (h : UniverseUnder W σ e) (hn : W.node e = some (.Lam d b)) :
-    UniverseUnder W σ d ∧ UniverseUnder W σ b :=
-  ⟨h.sub (fun _ => .lamDomain hn), h.sub (fun _ => .lamBody hn)⟩
-
-theorem pi_inv {W σ e d b} (h : UniverseUnder W σ e) (hn : W.node e = some (.Pi d b)) :
-    UniverseUnder W σ d ∧ UniverseUnder W σ b :=
-  ⟨h.sub (fun _ => .piDomain hn), h.sub (fun _ => .piBody hn)⟩
-
-theorem let_inv {W σ e t v b} (h : UniverseUnder W σ e) (hn : W.node e = some (.Let t v b)) :
-    UniverseUnder W σ t ∧ UniverseUnder W σ v ∧ UniverseUnder W σ b :=
-  ⟨h.sub (fun _ => .letType hn), h.sub (fun _ => .letValue hn), h.sub (fun _ => .letBody hn)⟩
-
-theorem proj_inv {W σ e n i s} (h : UniverseUnder W σ e) (hn : W.node e = some (.Proj n i s)) :
-    UniverseUnder W σ s := h.sub (fun _ => .projection hn)
-
-end UniverseUnder
 
 /-- Raw parameter-free syntax remains constant under every captured substitution. -/
 theorem UniverseClosed.under {W e} (h : UniverseClosed W e) (σ : CEnv) : UniverseUnder W σ e := by

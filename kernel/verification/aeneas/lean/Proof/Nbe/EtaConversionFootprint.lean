@@ -59,7 +59,7 @@ theorem conv_eta_closure_footprint_body {W names fs} (ih : CoreSpec W names fs)
         obtain ⟨TB, htb, btb, utb, withinTB⟩ := result3 tb rfl
         obtain ⟨⟨r4, en4⟩, typedC, call⟩ := bind_eq_ok call
         obtain ⟨G4, Δ4, ghost4, frame4, inv4, growth4, foot4, prefixes4, result4⟩ :=
-          ValContract.prefixRun ih.checked_type checked typedC inv3 (hc.mono growth3)
+          ValContract.prefixRun (ih.checked_type.exact) checked typedC inv3 (hc.mono growth3)
             (frame3.depth ▸ bc) (ghost3.usableVal frame3 hc uc) withinC
         have foot04 := foot03.trans foot4
         cases r4 with
@@ -98,7 +98,7 @@ theorem conv_eta_footprint_body {W names fs} (ih : CoreSpec W names fs)
   dsimp only [Proof.Core.conv_eta, Proof.Core.body] at call
   obtain ⟨⟨r1, en1⟩, typed, call⟩ := bind_eq_ok call
   obtain ⟨G1, Δ1, ghost1, frame1, inv1, growth1, foot1, prefixes1, result1⟩ :=
-    ValContract.prefixRun ih.value_type value typed inv hy bb uy withinB
+    ValContract.prefixRun (ih.value_type.exact) value typed inv hy bb uy withinB
   cases r1 with
   | Err err => cases Result.ok_injective call; exact ⟨foot1, prefixes1⟩
   | Ok t =>

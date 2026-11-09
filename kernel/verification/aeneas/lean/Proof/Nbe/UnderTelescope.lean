@@ -17,6 +17,6 @@ theorem under_telescope_spec (W : World) (names : verified_arena.Arena env.NameK
   intro Δ2 G2 R sig bits i hi bit Δ'' current allowed
   obtain ⟨B, instantiated, tail⟩ := bits i hi bit Δ'' current
     (entry.pairRefines hp up ud Δ'' allowed)
-  exact ⟨Δ.depth, B, bp.fresh (Nat.le_refl _), bd.fresh (Nat.le_refl _), instantiated, tail⟩
+  exact ⟨Δ.depth, B, bp, bd, instantiated, tail⟩
 
 end Kernel.Proof.Nbe

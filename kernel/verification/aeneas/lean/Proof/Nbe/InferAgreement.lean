@@ -48,28 +48,24 @@ theorem inferS_agree : ∀ s, ∀ {W Δ g σ σ' e T},
     | lamIO hn hd ha =>
       exact .lamIO hn (EvalD.agree hd.derives (hA.sub fun _ h => .lamD hn h)) (hA.symm.trans ha)
     | @lamFull _ σ σc e dom body dt u d k bt sd sw se sb hn hd hw he hσ hD hb ha =>
-      obtain ⟨k', _, hdk, hσk⟩ := exists_fresh [d] [σ, σ'] 0
-      have hd' : d.Fresh k' := hdk _ (by simp)
-      have hs' : σ.Fresh k' := hσk _ (by simp)
-      have ht' : σ'.Fresh k' := hσk _ (by simp)
-      have hb' := hb.alpha ⟨hσ, hs'⟩ ⟨hD, hd'⟩
-        (fun i l hl => ⟨(hf i l hl).fresh (by omega), (hf i l hl).fresh (by omega)⟩)
+      obtain ⟨K, hK⟩ := CEnv.exists_below σ'
+      have hb' := hb.alpha (k' := max k K) (Nat.le_max_left _ _) hσ hD
+        (fun i l hl => (hf i l hl).mono (Nat.zero_le _))
       exact .lamFull hn (ih _ (by omega) hd hf (hA.sub fun _ h => .lamD hn h)) hw.derives
-        (EvalD.agree he.derives (hA.sub fun _ h => .lamD hn h)) ht' hd'
+        (EvalD.agree he.derives (hA.sub fun _ h => .lamD hn h)) (hK.mono (Nat.le_max_right _ _))
+        (hD.mono (Nat.le_max_left _ _))
         (ih _ (by omega) hb' hf (hA.under (fun _ h => .lamB hn h) _)) (hA.symm.trans ha)
     | @inferPi _ g σ e dom body dt u1 d k bt u2 sd sw se sb swb hn hd hw he hσ hD hb hwb =>
-      obtain ⟨k', _, hdk, hσk⟩ := exists_fresh [d] [σ, σ'] 0
-      have hd' : d.Fresh k' := hdk _ (by simp)
-      have hs' : σ.Fresh k' := hσk _ (by simp)
-      have ht' : σ'.Fresh k' := hσk _ (by simp)
-      have hb' := hb.alpha ⟨hσ, hs'⟩ ⟨hD, hd'⟩
-        (fun i l hl => ⟨(hf i l hl).fresh (by omega), (hf i l hl).fresh (by omega)⟩)
-      have hΔ : Δ.rename (Equiv.swap k k') = Δ := Ctx.rename_eq_self
+      obtain ⟨K, hK⟩ := CEnv.exists_below σ'
+      have hb' := hb.alpha (k' := max k K) (Nat.le_max_left _ _) hσ hD
+        (fun i l hl => (hf i l hl).mono (Nat.zero_le _))
+      have hΔ : Δ.rename (shiftUp k (max k K)) = Δ := Ctx.rename_eq_self
         (fun j _ i l hl => (hf i l hl).fresh (Nat.zero_le j))
-      have hwb' := hwb.derives.rename (Equiv.swap k k').injective
+      have hwb' := hwb.derives.rename (shiftUp_strictMono (k := k) (k' := max k K))
       simp only [Form.rename, CVal.rename_sort, hΔ] at hwb'
       exact .inferPi hn (ih _ (by omega) hd hf (hA.sub fun _ h => .piD hn h)) hw.derives
-        (EvalD.agree he.derives (hA.sub fun _ h => .piD hn h)) ht' hd'
+        (EvalD.agree he.derives (hA.sub fun _ h => .piD hn h)) (hK.mono (Nat.le_max_right _ _))
+        (hD.mono (Nat.le_max_left _ _))
         (ih _ (by omega) hb' hf (hA.under (fun _ h => .piB hn h) _)) hwb'
     | letIO hn hv hb =>
       exact .letIO hn (EvalD.agree hv.derives (hA.sub fun _ h => .letV hn h))

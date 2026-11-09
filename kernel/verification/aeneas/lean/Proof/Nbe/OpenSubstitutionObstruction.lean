@@ -91,8 +91,8 @@ theorem source_lambda_typed {W Δ prop j b0 b1 app lam}
     .inferSort sort zero (by intro _; unfold Ctx.Allows Lvl.under Lvl.zero; simp) rfl
   refine ⟨.inferBound bound0 rfl (vtyped 0 P), .bound bound0 rfl, ?_⟩
   refine Derives.lamFull (k := 1) (bt := .sort Lvl.zero) lambda sortTyped .whnfRefl (evaluated _) ?_ ?_ ?_ (.refl _ _ _)
-  · simp [CEnv.Fresh, CEnv.FreshCells, CEnv.push, CEnv.subst, CEnv.cells,
-      CVal.rigidVar, CVal.Fresh, CHead.Fresh, CElim.FreshAll]
+  · simp [CEnv.Below, CEnv.BelowCells, CEnv.push, CEnv.subst, CEnv.cells,
+      CVal.rigidVar, CVal.Below, CHead.Below, CElim.BelowAll]
   · exact True.intro
   · refine Derives.appFullAvoids (dir := true) application
       (.inferBound bound1 rfl (vtyped 0 P)) .whnfRefl (by trivial)
