@@ -610,7 +610,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `isInductivePredicate` on the type of an inductive.
-    fn is_inductive_predicate(&mut self, ind_ty: Expr) -> bool {
+    pub(super) fn is_inductive_predicate(&mut self, ind_ty: Expr) -> bool {
         let saved = self.m.lctx();
         let (_, t) = self.m.forall_telescope_reducing(ind_ty);
         let t = self.whnf_d(t);
@@ -774,7 +774,7 @@ impl<C: Core> Elab<C> {
                     let y = self.m.push_local(x, t, Some(v), BI::Default, nd);
                     let b = self.m.st().instantiate1(b, y);
                     let b = self.replace_rec_apps(infos, positions, below, b)?;
-                    Ok(self.let_close(y, b, false))
+                    self.let_close(y, b, false)
                 })();
                 self.m.set_lctx(saved);
                 r
