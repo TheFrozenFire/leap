@@ -729,6 +729,7 @@ import Proof.Nbe.DeclRules
 import Proof.Nbe.DeclSubst
 import Proof.Nbe.DeclSyntax
 import Proof.Nbe.DeclaredSignature
+import Proof.Nbe.DefinitionChecks
 import Proof.Nbe.DefinitionFootprint
 import Proof.Nbe.DefinitionSyntaxBR
 import Proof.Nbe.DelayedType
