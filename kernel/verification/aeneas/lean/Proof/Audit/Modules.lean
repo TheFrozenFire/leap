@@ -225,6 +225,7 @@ import Proof.Inductive.TemplateBinderTyping
 import Proof.Inductive.TemplateClosure
 import Proof.Inductive.TemplateInterfaces
 import Proof.Inductive.TermsExtension
+import Proof.Inductive.TypeFormerState
 import Proof.Inductive.TypedDeclarationChecking
 import Proof.Inductive.UniverseState
 import Proof.Inductive.ValidationFrame
