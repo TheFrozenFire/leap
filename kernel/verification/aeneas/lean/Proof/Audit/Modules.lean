@@ -1373,6 +1373,7 @@ import Proof.Reader.TableUpdates
 import Proof.Reader.Tables
 import Proof.Reader.TermReachability
 import Proof.Reader.Utf8
+import Proof.Spec.BlockAccessibility
 import Proof.Spec.BlockModelConstruction
 import Proof.Spec.BlockPackageModel
 import Proof.Spec.CheckedPrefix
