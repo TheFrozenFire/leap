@@ -441,7 +441,7 @@ theorem PairsW.toR {α β : Type} [Prim α] [Prim β] {ae : Expr} {get : σ → 
 /-- `a.push(e)` of a shareable pair onto an array of pairs. -/
 theorem eff_pushP {α β : Type} [Prim α] [Prim β] {ae : Expr} {get : σ → Array (α × β)}
     {set : σ → Array (α × β) → σ} (ha : PairsW Δ scs ae get set) {e : Expr} {fe : σ → Option (α × β)}
-    (he : SimPair Δ scs e fe) (hpe : pureSyntax e = true) (hpa : pureSyntax ae = true) :
+    (he : SimPair Δ scs e fe) :
     SimEff (ρ := ρ) Δ scs (.call (.member ae "push") [.expr e])
       (SM.step fun s => (fe s).bind fun v => (pushA (get s) v).map (set s)) := by
   intro E es s st ⟨L, hr⟩ hns
@@ -469,8 +469,13 @@ theorem eff_pushP {α β : Type} [Prim α] [Prim β] {ae : Expr} {get : σ → A
       rcases List.mem_append.1 hq with hq | hq
       · exact hz q hq
       · simp at hq; subst hq; exact hsp)
-  refine evalExpr_call_push hr.world (by rw [evalPure_eq_evalP ae hpa]; exact hl) hd
-    (by rw [evalPure_eq_evalP e hpe]; exact ev) (by simpa [hlen] using hsize) ⟨set s ((get s).push v), ?_, L, ?_⟩
+  obtain ⟨f, fo, hf, hfo, hk⟩ := hd.getPropP_method (key := .string (ofString "push"))
+    (name := "Array.prototype.push") hr.world (by decide) (by decide) (fun o ho => by
+      obtain ⟨ao, hao, _, _, hpush, _⟩ := hr.world.realm.arrayPrototype
+      rw [hao] at ho; cases ho; exact hpush)
+  refine evalExpr_call_memberP hl hf (argsK_pure ev (argsK_nil hr.world ?_)).evalArgs
+  refine ⟨⟨f, fo, rfl, hfo, Or.inr ⟨_, hk⟩⟩, callFunction_builtin hfo hk findBuiltin_push ?_⟩
+  refine Total.of_forall (fun _ => run_push hr.world hd (by simpa [hlen] using hsize)) ⟨set s ((get s).push v), ?_, L, ?_⟩
   · simp [SM.step, hv, pushA, hsize]
   · simpa [RepL.arrayWrite] using hr'
 
@@ -676,5 +681,23 @@ theorem sim_return_pairVar {α β : Type} [Prim α] [Prim β] {sl : Slot ν} (hs
   exact evalStmt_labeled (evalLabeled_return (Total.of_converges
     (evalP_converges (.ident _) (v := .object (L sl.var)) (by simpa [evalP] using hl))
     ⟨L, scs, rfl, hr, L sl.var, rfl, by simpa [Pair.shape, Shape.toS, SVal.Holds] using hd⟩))
+
+/-- The pairs a call of a method of the receiver `x` may leave in it: those it had and the shareable
+pairs `ls` passed to it. -/
+theorem RepL.sharedOk {L : ν → Loc} {Es : List EnvLoc} {s : σ} {st : State} (h : RepL Δ L Es scs s st) {x : ν}
+    (hx : Δ.recv = some x) {fs : List (PropertyKey × SVal)} (hfs : Vars.val s x = .inst fs) {ls : List Loc}
+    (hls : ∀ l ∈ ls, FrozenSafe Δ L scs s st l) :
+    ∀ m ∈ L x :: (ls ++ (SVal.inst fs).frozen st (L x)), m ≠ L x →
+      (Δ.realm.objs.size ≤ m ∧ (Δ.s₀.objs.size ≤ m ∨ m ∈ Δ.pins.map Prod.snd ∨ m ∈ Δ.shared)) ∧
+      ∀ y, LiveR Δ scs y → y ≠ x → (Vars.val s y).isObj = true → (y ∈ Δ.writable ∨ ∃ fs, Vars.val s y = .inst fs) →
+        L y ≠ m ∧ m ∉ (Vars.val s y).fieldLocs st (L y) := by
+  intro m hm hne
+  have hsafe : FrozenSafe Δ L scs s st m := by
+    rcases List.mem_cons.1 hm with rfl | hm
+    · exact absurd rfl hne
+    rcases List.mem_append.1 hm with hm | hm
+    · exact hls m hm
+    · exact h.frozen x (.inr hx) m (.inr (by rw [hfs]; exact hm))
+  exact ⟨hsafe.1, fun y hy _ hoy hwy => ⟨(hsafe.2 y hy hoy hwy).1, (hsafe.2 y hy hoy hwy).2.2⟩⟩
 
 end JS.Shallow

@@ -1208,19 +1208,6 @@ theorem SVal.fieldLocs_nil {v : SVal} (h : v.isObj = false) (st : State) (l : Lo
     v.fieldLocs st l = [] := by
   cases v <;> simp_all [SVal.isObj, SVal.fieldLocs]
 
-/-- An instance without arrays of pairs has no pairs. -/
-theorem SVal.frozen_inst_flat {fs : List (PropertyKey × SVal)} (h : ∀ p ∈ fs, ∀ N, p.2 ≠ .nest N)
-    (st : State) (l : Loc) : (SVal.inst fs).frozen st l = [] := by
-  simp only [SVal.frozen]
-  split
-  · simp only [instFrozen, List.flatMap_eq_nil_iff]
-    intro p hp
-    split
-    · have := h p.1 (List.of_mem_zip hp).1
-      cases hv : p.1.2 <;> simp_all [SVal.fieldFrozen]
-    · rfl
-  · rfl
-
 /-- The locations an object's contents depend on are allocated. -/
 theorem SVal.deps_lt {st : State} {l : Loc} {v : SVal} (h : v.Holds st l) (hv : v.isObj = true) :
     ∀ m ∈ l :: (v.inner st l ++ v.frozen st l ++ v.fieldLocs st l), m < st.objs.size := by
