@@ -253,7 +253,9 @@ theorem step (h : Iterating s₀ σ r l vals i) (hi : i < vals.length) :
 theorem finish (h : Iterating s₀ σ r l vals vals.length) :
     ∃ σ', (∀ k, run (iteratorStep (callFunction (k + 1)) r) σ = (.ok none, σ')) ∧
       (∀ k, run (iteratorStepValue (callFunction (k + 1)) r) σ = (.ok none, σ')) ∧
-      CellsWF σ' ∧ Kept s₀ σ' ∧ σ'.envs = σ.envs := by
+      CellsWF σ' ∧ Kept s₀ σ' ∧ σ'.envs = σ.envs ∧
+      σ' = stepped σ r.iterator (completedIterator s₀.intrinsics.arrayIteratorPrototype)
+        (iterResult σ.intrinsics.objectPrototype .undefined true) := by
   obtain ⟨nf, fo, hnf, hfo, hfk⟩ := h.next
   have hw := h.world
   have hlen := h.array.length_le hw
@@ -291,7 +293,7 @@ theorem finish (h : Iterating s₀ σ r l vals vals.length) :
     obtain ⟨hc, hk⟩ := h.setPush (o := completedIterator s₀.intrinsics.arrayIteratorPrototype)
       (res := iterResult σ.intrinsics.objectPrototype .undefined true)
       (h.iterator_wf _ rfl rfl ⟨_, rfl⟩) (h.iterResult_wf (v := .undefined) trivial true)
-    exact ⟨hc, hk, rfl⟩
+    exact ⟨hc, hk, rfl, rfl⟩
 
 /-- IteratorToList from index `i`: the remaining elements, with fuel for more steps than remain. -/
 theorem toList (h : Iterating s₀ σ r l vals i) :
@@ -303,7 +305,7 @@ theorem toList (h : Iterating s₀ σ r l vals i) :
   | zero =>
     have hi : i = vals.length := by have := h.le; omega
     subst hi
-    obtain ⟨σ', -, hrun, hc, hk, he⟩ := h.finish
+    obtain ⟨σ', -, hrun, hc, hk, he, -⟩ := h.finish
     refine ⟨σ', fun n k hn => ?_, hc, hk, he⟩
     obtain ⟨n, rfl⟩ : ∃ n', n = n' + 1 := ⟨n - 1, by omega⟩
     simp [iteratorToList, run_bind, hrun k]

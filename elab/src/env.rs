@@ -2,9 +2,8 @@
 //! their terms, and the snapshot that maps it from disk.
 use crate::expr::{self, Base, Expr, Exprs, Info, Node};
 use crate::level::{LNode, Level, LevelStore, Levels};
-use crate::name::{Name, Names, Part};
+use crate::name::{Name, Names};
 use num_bigint::BigUint;
-use std::io::Write;
 use std::path::Path;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,9 +125,9 @@ impl TCache {
 }
 
 pub struct Env {
-    pub consts: Vec<Const>,
+    consts: Vec<Const>,
     /// The constant of each name id, `u32::MAX` for names without one.
-    index: Vec<u32>,
+    index: &'static [u32],
 }
 
 impl Env {
@@ -138,12 +137,20 @@ impl Env {
         for (i, c) in consts.iter().enumerate() {
             index[c.name.0 as usize] = i as u32;
         }
-        Env { consts, index }
+        Env { consts, index: Vec::leak(index) }
+    }
+    pub fn len(&self) -> usize {
+        self.consts.len()
     }
     #[inline]
     pub fn get(&self, n: Name) -> Option<&Const> {
+        self.get_indexed(n).map(|(_, c)| c)
+    }
+    /// The constant named `n` with its position among the environment's constants.
+    #[inline]
+    pub fn get_indexed(&self, n: Name) -> Option<(usize, &Const)> {
         match self.index.get(n.0 as usize) {
-            Some(&i) if i != u32::MAX => Some(&self.consts[i as usize]),
+            Some(&i) if i != u32::MAX => Some((i as usize, &self.consts[i as usize])),
             _ => None,
         }
     }
@@ -154,9 +161,6 @@ impl Env {
 struct W(Vec<u8>);
 impl W {
     fn u32(&mut self, x: u32) {
-        self.0.extend_from_slice(&x.to_le_bytes());
-    }
-    fn u64(&mut self, x: u64) {
         self.0.extend_from_slice(&x.to_le_bytes());
     }
     fn bytes(&mut self, b: &[u8]) {
@@ -178,11 +182,6 @@ impl R<'_> {
         self.1 += 4;
         x
     }
-    fn u64(&mut self) -> u64 {
-        let x = u64::from_le_bytes(self.0[self.1..self.1 + 8].try_into().unwrap());
-        self.1 += 8;
-        x
-    }
     fn bytes(&mut self) -> &[u8] {
         let n = self.u32() as usize;
         let b = &self.0[self.1..self.1 + n];
@@ -198,28 +197,91 @@ impl R<'_> {
     }
 }
 
-pub fn save(dir: &Path, st: &Store, env: &Env) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)?;
-    // Names.
-    let mut w = W(Vec::new());
-    w.u32(st.names.strs().len() as u32);
-    for s in st.names.strs() {
-        w.bytes(s.as_bytes());
+/// Write the snapshot to `dir`, whose terms mention the first `env_names` names; its stamp, which data built
+/// against its name table records (see `load`).
+/// A module of the environment as `build-env` ingested it: the hash of its export, and the numbers of names, symbols,
+/// levels, level lists, terms, big numbers, strings and constants after it.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct ModuleRec {
+    pub hash: u64,
+    pub bounds: [u32; 8],
+}
+
+/// The modules the snapshot in `dir` was built from (`modules.bin`), none if it records none.
+pub fn read_modules(dir: &Path) -> Vec<ModuleRec> {
+    match std::fs::read(dir.join("modules.bin")) {
+        Ok(b) => b.chunks_exact(size_of::<ModuleRec>()).map(bytemuck::pod_read_unaligned).collect(),
+        Err(_) => Vec::new(),
     }
-    w.u32(st.names.nodes().len() as u32 - 1);
-    for &(pre, p) in &st.names.nodes()[1..] {
-        w.u32(pre.0);
-        match p {
-            Part::Str(s) => {
-                w.u32(0);
-                w.u64(s as u64);
-            }
-            Part::Num(k) => {
-                w.u32(1);
-                w.u64(k);
-            }
+}
+
+/// The snapshot state after the modules whose last record has `bounds`: the snapshot in `dir` up to them, with hash
+/// tables of their own, and their constants.
+pub fn load_prefix(dir: &Path, bounds: &[u32; 8]) -> (Store, Vec<Const>) {
+    let [names, syms, levels, lists, nodes, nbig, nstr, nconsts] = bounds.map(|x| x as usize);
+    let data = std::fs::read(dir.join("env.bin")).expect("env.bin");
+    let mut r = R(&data, 0);
+    r.u32();
+    let mut lv = LevelStore::new();
+    for i in 0..r.u32() as usize {
+        let (t, a, b) = (r.u32(), r.u32(), r.u32());
+        if i + 1 < levels {
+            lv.mk(match t {
+                0 => LNode::Succ(Level(a)),
+                1 => LNode::Max(Level(a), Level(b)),
+                2 => LNode::IMax(Level(a), Level(b)),
+                _ => LNode::Param(Name(a)),
+            });
         }
     }
+    for i in 0..r.u32() as usize {
+        let ls: Vec<Level> = (0..r.u32()).map(|_| Level(r.u32())).collect();
+        if i + 1 < lists {
+            lv.list(&ls);
+        }
+    }
+    let mut bignats: Vec<BigUint> = (0..r.u32()).map(|_| BigUint::from_bytes_le(r.bytes())).collect();
+    let mut lit_strs: Vec<Box<str>> = (0..r.u32()).map(|_| std::str::from_utf8(r.bytes()).unwrap().into()).collect();
+    bignats.truncate(nbig);
+    lit_strs.truncate(nstr);
+    assert!(lv.len() == levels && lv.list_len() == lists && bignats.len() == nbig && lit_strs.len() == nstr, "a prefix beyond the snapshot");
+    let node_s: &'static [Node] = &bytemuck::cast_slice(map(&dir.join("nodes.bin")))[..nodes];
+    let info: &'static [Info] = &bytemuck::cast_slice(map(&dir.join("info.bin")))[..nodes];
+    let table = Vec::leak(prefix_table(dir, nodes));
+    let mut ex = Exprs::new(Base { nodes: node_s, info, table }, bignats, lit_strs);
+    ex.base_limits = [names as u32, levels as u32, lists as u32, nbig as u32, nstr as u32];
+    let mut r = R(map(&dir.join("consts.bin")), 0);
+    let consts = (0..nconsts).map(|_| read_const(&mut r)).collect();
+    (Store { names: Names::map_prefix(dir, names, syms), lv, ex, pool: MapPool::default() }, consts)
+}
+
+/// The term table of the snapshot in `dir` as it was after its first `nodes` terms: its table, from which the later
+/// terms are removed, last first. The table keeps its size.
+pub fn prefix_table(dir: &Path, nodes: usize) -> Vec<u32> {
+    let path = dir.join("table.bin");
+    let mut f = std::fs::File::open(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let mut t = vec![0u32; f.metadata().expect("table.bin").len() as usize / 4];
+    std::io::Read::read_exact(&mut f, bytemuck::cast_slice_mut(&mut t)).expect("table.bin");
+    let info: &[Info] = bytemuck::cast_slice(map(&dir.join("info.bin")));
+    for id in (nodes..info.len()).rev() {
+        expr::table_remove_last(&mut t, id as u32, info[id].hash);
+    }
+    t
+}
+
+/// Write the snapshot of `st` and `env`, built from the module exports in `export` that `modules` records, to `dir`,
+/// with the export's module list and imports. Its `modules.bin` is removed first and written last, so that only a
+/// complete snapshot records its modules.
+pub fn save(dir: &Path, st: &Store, env: &Env, env_names: u32, export: &Path, modules: &[ModuleRec], table: &[u32]) -> std::io::Result<u64> {
+    std::fs::create_dir_all(dir)?;
+    match std::fs::remove_file(dir.join("modules.bin")) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    let stamp = save_names(dir, &st.names)?;
+    let mut w = W(Vec::new());
+    w.u32(env_names);
     // Levels and level lists.
     w.u32(st.lv.len() as u32 - 1);
     for i in 1..st.lv.len() {
@@ -265,111 +327,86 @@ pub fn save(dir: &Path, st: &Store, env: &Env) -> std::io::Result<()> {
     for s in &st.ex.strs {
         w.bytes(s.as_bytes());
     }
-    // Constants.
-    w.u32(env.consts.len() as u32);
+    replace(&dir.join("env.bin"), &w.0)?;
+    // Constants and the constant of each name.
+    let mut w = W(Vec::new());
     for c in &env.consts {
-        w.u32(c.name.0);
-        w.names(&c.lparams);
-        w.u32(c.ty.0);
-        w.u32(c.unsafe_ as u32);
-        match &c.kind {
-            Kind::Axiom => w.u32(0),
-            Kind::Def { value, hints } => {
-                w.u32(1);
-                w.u32(value.0);
-                match hints {
-                    Hints::Opaque => w.u32(0),
-                    Hints::Abbrev => w.u32(1),
-                    Hints::Regular(h) => {
-                        w.u32(2);
-                        w.u32(*h)
-                    }
-                }
-            }
-            Kind::Thm { value } => {
-                w.u32(2);
-                w.u32(value.0);
-            }
-            Kind::Opaque { value } => {
-                w.u32(3);
-                w.u32(value.0);
-            }
-            Kind::Quot(k) => {
-                w.u32(4);
-                w.u32(*k as u32);
-            }
-            Kind::Induct { nparams, nindices, all, ctors, is_rec, reflexive, nnested } => {
-                w.u32(5);
-                w.u32(*nparams);
-                w.u32(*nindices);
-                w.names(all);
-                w.names(ctors);
-                w.u32(*is_rec as u32);
-                w.u32(*reflexive as u32);
-                w.u32(*nnested);
-            }
-            Kind::Ctor { induct, cidx, nparams, nfields } => {
-                w.u32(6);
-                w.u32(induct.0);
-                w.u32(*cidx);
-                w.u32(*nparams);
-                w.u32(*nfields);
-            }
-            Kind::Rec { all, nparams, nindices, nmotives, nminors, rules, k } => {
-                w.u32(7);
-                w.names(all);
-                w.u32(*nparams);
-                w.u32(*nindices);
-                w.u32(*nmotives);
-                w.u32(*nminors);
-                w.u32(*k as u32);
-                w.u32(rules.len() as u32);
-                for r in rules {
-                    w.u32(r.ctor.0);
-                    w.u32(r.nfields);
-                    w.u32(r.rhs.0);
-                }
-            }
-        }
+        write_const(&mut w, c);
     }
-    std::fs::write(dir.join("env.bin"), &w.0)?;
+    replace(&dir.join("consts.bin"), &w.0)?;
+    replace(&dir.join("const_index.bin"), bytemuck::cast_slice(env.index))?;
+
     // Expression nodes, infos and their index.
-    let n = st.ex.local_len();
-    let nodes: Vec<Node> = (0..n).map(|i| *st.ex.node(Expr(i as u32))).collect();
-    let info: Vec<Info> = (0..n).map(|i| st.ex.info(Expr(i as u32))).collect();
-    let table = expr::build_table(&info);
-    let mut f = std::fs::File::create(dir.join("nodes.bin"))?;
-    f.write_all(bytemuck::cast_slice(&nodes))?;
-    let mut f = std::fs::File::create(dir.join("info.bin"))?;
-    f.write_all(bytemuck::cast_slice(&info))?;
-    let mut f = std::fs::File::create(dir.join("table.bin"))?;
-    f.write_all(bytemuck::cast_slice(&table))?;
-    Ok(())
+    let [n0, n1] = st.ex.node_parts();
+    let [i0, i1] = st.ex.info_parts();
+    replace_parts(&dir.join("nodes.bin"), &[bytemuck::cast_slice(n0), bytemuck::cast_slice(n1)])?;
+    replace_parts(&dir.join("info.bin"), &[bytemuck::cast_slice(i0), bytemuck::cast_slice(i1)])?;
+    replace(&dir.join("table.bin"), bytemuck::cast_slice(table))?;
+    for f in ["modules.txt", "imports.txt", "visibility.jsonl"] {
+        replace(&dir.join(f), &std::fs::read(export.join(f))?)?;
+    }
+    replace(&dir.join("modules.bin"), bytemuck::cast_slice(modules))?;
+    Ok(stamp)
 }
 
-fn map(path: &Path) -> &'static [u8] {
+/// Write `bytes` to `path` as a new file renamed over the old one: snapshot files are never modified in place, so
+/// that processes which mapped the old file keep reading it.
+pub(crate) fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    replace_parts(path, &[bytes])
+}
+
+/// `replace` with the concatenation of `parts`.
+pub(crate) fn replace_parts(path: &Path, parts: &[&[u8]]) -> std::io::Result<()> {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".new");
+    let mut f = std::fs::File::create(&tmp)?;
+    for p in parts {
+        std::io::Write::write_all(&mut f, p)?;
+    }
+    drop(f);
+    std::fs::rename(&tmp, path)
+}
+
+pub(crate) fn map(path: &Path) -> &'static [u8] {
     let f = std::fs::File::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    // SAFETY: the snapshot files are written once by `save` and not modified
-    // while mapped.
+    // SAFETY: snapshot files are only ever replaced (`replace`), never modified in place.
     let m = unsafe { memmap2::Mmap::map(&f) }.expect("mmap");
     let m: &'static memmap2::Mmap = Box::leak(Box::new(m));
     &m[..]
 }
 
-pub fn load(dir: &Path) -> (Store, Env) {
+/// Write the name table of the snapshot in `dir` with a new stamp, which it returns.
+pub fn save_names(dir: &Path, names: &Names) -> std::io::Result<u64> {
+    names.save(dir)?;
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("clock");
+    let stamp = (t.as_nanos() as u64) ^ (std::process::id() as u64) << 48;
+    replace(&dir.join("stamp.bin"), &stamp.to_le_bytes())?;
+    Ok(stamp)
+}
+
+/// The names the terms of the snapshot in `dir` mention, without those its elaboration data added.
+pub fn env_names(dir: &Path) -> Names {
+    let data = std::fs::read(dir.join("env.bin")).expect("env.bin");
+    let n = R(&data, 0).u32();
+    let all = Names::map_base(dir);
+    let mut names = Names::new();
+    for i in 1..n {
+        let part = match all.part(Name(i)) {
+            crate::name::Part::Str(s) => crate::name::Part::Str(names.sym(all.sym_str(s))),
+            p => p,
+        };
+        let m = names.mk(all.prefix(Name(i)), part);
+        assert_eq!(m, Name(i), "names of the environment in order");
+    }
+    names
+}
+
+/// The snapshot in `dir` and its stamp.
+pub fn load(dir: &Path) -> (Store, Env, u64) {
     let data = std::fs::read(dir.join("env.bin")).expect("env.bin");
     let mut r = R(&data, 0);
-    let mut names = Names::new();
-    let nstr = r.u32();
-    let strs: Vec<u32> = (0..nstr).map(|_| names.sym(std::str::from_utf8(r.bytes()).unwrap())).collect();
-    let nn = r.u32();
-    for _ in 0..nn {
-        let pre = Name(r.u32());
-        let tag = r.u32();
-        let x = r.u64();
-        let p = if tag == 0 { Part::Str(strs[x as usize]) } else { Part::Num(x) };
-        names.mk(pre, p);
-    }
+    let env_names = r.u32();
+    let names = Names::map_base(dir);
     let mut lv = LevelStore::new();
     let nl = r.u32();
     for _ in 0..nl {
@@ -391,57 +428,23 @@ pub fn load(dir: &Path) -> (Store, Env) {
     let bignats = (0..nb).map(|_| BigUint::from_bytes_le(r.bytes())).collect();
     let ns = r.u32();
     let lit_strs = (0..ns).map(|_| std::str::from_utf8(r.bytes()).unwrap().into()).collect();
-    let nc = r.u32();
-    let mut consts = Vec::with_capacity(nc as usize);
-    for _ in 0..nc {
-        let name = Name(r.u32());
-        let lparams = r.names();
-        let ty = Expr(r.u32());
-        let unsafe_ = r.u32() != 0;
-        let kind = match r.u32() {
-            0 => Kind::Axiom,
-            1 => {
-                let value = Expr(r.u32());
-                let hints = match r.u32() {
-                    0 => Hints::Opaque,
-                    1 => Hints::Abbrev,
-                    _ => Hints::Regular(r.u32()),
-                };
-                Kind::Def { value, hints }
-            }
-            2 => Kind::Thm { value: Expr(r.u32()) },
-            3 => Kind::Opaque { value: Expr(r.u32()) },
-            4 => Kind::Quot(r.u32() as u8),
-            5 => Kind::Induct {
-                nparams: r.u32(),
-                nindices: r.u32(),
-                all: r.names(),
-                ctors: r.names(),
-                is_rec: r.u32() != 0,
-                reflexive: r.u32() != 0,
-                nnested: r.u32(),
-            },
-            6 => Kind::Ctor { induct: Name(r.u32()), cidx: r.u32(), nparams: r.u32(), nfields: r.u32() },
-            _ => {
-                let all = r.names();
-                let nparams = r.u32();
-                let nindices = r.u32();
-                let nmotives = r.u32();
-                let nminors = r.u32();
-                let k = r.u32() != 0;
-                let nr = r.u32();
-                let rules = (0..nr).map(|_| RecRule { ctor: Name(r.u32()), nfields: r.u32(), rhs: Expr(r.u32()) }).collect();
-                Kind::Rec { all, nparams, nindices, nmotives, nminors, rules, k }
-            }
-        };
-        consts.push(Const { name, lparams, ty, kind, unsafe_ });
-    }
     assert!(r.done());
     let nodes: &'static [Node] = bytemuck::cast_slice(map(&dir.join("nodes.bin")));
     let info: &'static [Info] = bytemuck::cast_slice(map(&dir.join("info.bin")));
     let table: &'static [u32] = bytemuck::cast_slice(map(&dir.join("table.bin")));
-    let ex = Exprs::new(Base { nodes, info, table }, bignats, lit_strs);
-    (Store { names, lv, ex, pool: MapPool::default() }, Env::new(consts))
+    let mut ex = Exprs::new(Base { nodes, info, table }, bignats, lit_strs);
+    // What the environment's terms can mention, so that interning probes the environment's table only for nodes
+    // that may be there.
+    ex.base_limits = [env_names, lv.len() as u32, lv.list_len() as u32, ex.bignats.len() as u32, ex.strs.len() as u32];
+    let stamp = u64::from_le_bytes(std::fs::read(dir.join("stamp.bin")).expect("stamp.bin").try_into().expect("stamp"));
+    let src = map(&dir.join("consts.bin"));
+    let mut r = R(src, 0);
+    let mut consts = Vec::new();
+    while !r.done() {
+        consts.push(read_const(&mut r));
+    }
+    let env = Env { consts, index: bytemuck::cast_slice(map(&dir.join("const_index.bin"))) };
+    (Store { names, lv, ex, pool: MapPool::default() }, env, stamp)
 }
 
 /// Recompute the hashes of a snapshot's nodes and its index (after a change of `hash_node`).
@@ -449,10 +452,117 @@ pub fn rehash(dir: &Path) -> std::io::Result<()> {
     let nodes: &[Node] = bytemuck::cast_slice(map(&dir.join("nodes.bin")));
     let old: &[Info] = bytemuck::cast_slice(map(&dir.join("info.bin")));
     let info: Vec<Info> = nodes.iter().zip(old).map(|(n, i)| Info { hash: expr::hash_node(n), data: i.data }).collect();
-    let table = expr::build_table(&info);
-    std::fs::File::create(dir.join("info.bin.new"))?.write_all(bytemuck::cast_slice(&info))?;
-    std::fs::File::create(dir.join("table.bin.new"))?.write_all(bytemuck::cast_slice(&table))?;
-    std::fs::rename(dir.join("info.bin.new"), dir.join("info.bin"))?;
-    std::fs::rename(dir.join("table.bin.new"), dir.join("table.bin"))?;
-    Ok(())
+    let table = expr::build_table(&[&info]);
+    replace(&dir.join("info.bin"), bytemuck::cast_slice(&info))?;
+    replace(&dir.join("table.bin"), bytemuck::cast_slice(&table))
+}
+
+fn write_const(w: &mut W, c: &Const) {
+    w.u32(c.name.0);
+    w.names(&c.lparams);
+    w.u32(c.ty.0);
+    w.u32(c.unsafe_ as u32);
+    match &c.kind {
+        Kind::Axiom => w.u32(0),
+        Kind::Def { value, hints } => {
+            w.u32(1);
+            w.u32(value.0);
+            match hints {
+                Hints::Opaque => w.u32(0),
+                Hints::Abbrev => w.u32(1),
+                Hints::Regular(h) => {
+                    w.u32(2);
+                    w.u32(*h)
+                }
+            }
+        }
+        Kind::Thm { value } => {
+            w.u32(2);
+            w.u32(value.0);
+        }
+        Kind::Opaque { value } => {
+            w.u32(3);
+            w.u32(value.0);
+        }
+        Kind::Quot(k) => {
+            w.u32(4);
+            w.u32(*k as u32);
+        }
+        Kind::Induct { nparams, nindices, all, ctors, is_rec, reflexive, nnested } => {
+            w.u32(5);
+            w.u32(*nparams);
+            w.u32(*nindices);
+            w.names(all);
+            w.names(ctors);
+            w.u32(*is_rec as u32);
+            w.u32(*reflexive as u32);
+            w.u32(*nnested);
+        }
+        Kind::Ctor { induct, cidx, nparams, nfields } => {
+            w.u32(6);
+            w.u32(induct.0);
+            w.u32(*cidx);
+            w.u32(*nparams);
+            w.u32(*nfields);
+        }
+        Kind::Rec { all, nparams, nindices, nmotives, nminors, rules, k } => {
+            w.u32(7);
+            w.names(all);
+            w.u32(*nparams);
+            w.u32(*nindices);
+            w.u32(*nmotives);
+            w.u32(*nminors);
+            w.u32(*k as u32);
+            w.u32(rules.len() as u32);
+            for r in rules {
+                w.u32(r.ctor.0);
+                w.u32(r.nfields);
+                w.u32(r.rhs.0);
+            }
+        }
+    }
+}
+
+fn read_const(r: &mut R) -> Const {
+    let name = Name(r.u32());
+    let lparams = r.names();
+    let ty = Expr(r.u32());
+    let unsafe_ = r.u32() != 0;
+    let kind = match r.u32() {
+        0 => Kind::Axiom,
+        1 => {
+            let value = Expr(r.u32());
+            let hints = match r.u32() {
+                0 => Hints::Opaque,
+                1 => Hints::Abbrev,
+                _ => Hints::Regular(r.u32()),
+            };
+            Kind::Def { value, hints }
+        }
+        2 => Kind::Thm { value: Expr(r.u32()) },
+        3 => Kind::Opaque { value: Expr(r.u32()) },
+        4 => Kind::Quot(r.u32() as u8),
+        5 => Kind::Induct {
+            nparams: r.u32(),
+            nindices: r.u32(),
+            all: r.names(),
+            ctors: r.names(),
+            is_rec: r.u32() != 0,
+            reflexive: r.u32() != 0,
+            nnested: r.u32(),
+        },
+        6 => Kind::Ctor { induct: Name(r.u32()), cidx: r.u32(), nparams: r.u32(), nfields: r.u32() },
+        _ => {
+            let all = r.names();
+            let nparams = r.u32();
+            let nindices = r.u32();
+            let nmotives = r.u32();
+            let nminors = r.u32();
+            let k = r.u32() != 0;
+            let nr = r.u32();
+            let rules = (0..nr).map(|_| RecRule { ctor: Name(r.u32()), nfields: r.u32(), rhs: Expr(r.u32()) }).collect();
+            Kind::Rec { all, nparams, nindices, nmotives, nminors, rules, k }
+        }
+    };
+    Const { name, lparams, ty, kind, unsafe_ }
 }

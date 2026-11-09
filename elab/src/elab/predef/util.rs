@@ -1,0 +1,210 @@
+//! Lean's telescopes and small `MetaM` helpers the definition machinery uses, on `Core`. Locals they introduce
+//! stay in the local context; callers restore it.
+use super::super::Elab;
+use crate::core::Core;
+use crate::expr::{BI, E, Expr};
+use crate::level::Level;
+use crate::meta::{R, Transparency, err};
+use crate::name::Name;
+
+impl<C: Core> Elab<C> {
+    /// Lean's `mapLetDecl` closing: the `let` of the local `y` (its `nonDep` flag kept) around `b`, dropped when
+    /// `used_only` and `b` does not use it.
+    pub(super) fn let_close(&mut self, y: Expr, b: Expr, used_only: bool) -> Expr {
+        if used_only && !self.has_local(b, y) {
+            return b;
+        }
+        let id = self.m.fvar_id(y);
+        let d = self.m.fdecl(id).clone();
+        let b = self.m.st().abstract_fvars(b, &[id]);
+        self.m.st().mk(E::Let(d.name, d.ty, d.val.expect("a let-bound local"), b, d.nondep))
+    }
+
+    /// Lean's `lambdaTelescope` (no `let`s): the leading lambdas of `e` as locals, and the body.
+    pub(super) fn lambda_telescope(&mut self, e: Expr) -> (Vec<Expr>, Expr) {
+        self.lambda_bounded(e, usize::MAX)
+    }
+
+    /// `lambdaTelescope (cleanupAnnotations := true)`: binder types without annotations.
+    pub(super) fn lambda_telescope_clean(&mut self, e: Expr) -> (Vec<Expr>, Expr) {
+        let mut xs: Vec<Expr> = Vec::new();
+        let mut body = e;
+        while let E::Lam(x, bi, d, b) = self.m.st_ref().get(body) {
+            let d = self.m.st().instantiate_rev(d, &xs);
+            let d = self.cleanup_annotations(d);
+            xs.push(self.m.push_local(x, d, None, bi, false));
+            body = b;
+        }
+        let body = self.m.st().instantiate_rev(body, &xs);
+        (xs, body)
+    }
+
+    /// Lean's `lambdaBoundedTelescope`: at most `n` leading lambdas.
+    pub(super) fn lambda_bounded(&mut self, e: Expr, n: usize) -> (Vec<Expr>, Expr) {
+        let mut xs: Vec<Expr> = Vec::new();
+        let mut body = e;
+        while xs.len() < n {
+            let E::Lam(x, bi, d, b) = self.m.st_ref().get(body) else { break };
+            let d = self.m.st().instantiate_rev(d, &xs);
+            xs.push(self.m.push_local(x, d, None, bi, false));
+            body = b;
+        }
+        let body = self.m.st().instantiate_rev(body, &xs);
+        (xs, body)
+    }
+
+    /// Lean's `forallBoundedTelescope`: at most `n` binders, putting the type in weak head normal form where no
+    /// binder is manifest.
+    pub(super) fn forall_bounded(&mut self, t: Expr, n: usize) -> (Vec<Expr>, Expr) {
+        self.forall_bounded_core(t, n, false)
+    }
+
+    /// `forallBoundedTelescope` with `cleanupAnnotations`: the locals' types without `optParam`, `autoParam` and
+    /// `outParam`.
+    pub(super) fn forall_bounded_clean(&mut self, t: Expr, n: usize) -> (Vec<Expr>, Expr) {
+        self.forall_bounded_core(t, n, true)
+    }
+
+    fn forall_bounded_core(&mut self, t: Expr, n: usize, clean: bool) -> (Vec<Expr>, Expr) {
+        let mut xs: Vec<Expr> = Vec::new();
+        let mut t = t;
+        while xs.len() < n {
+            let tt = match self.m.st_ref().get(t) {
+                E::Pi(..) => t,
+                _ => {
+                    let w = self.m.whnf(t);
+                    if !matches!(self.m.st_ref().get(w), E::Pi(..)) {
+                        break;
+                    }
+                    w
+                }
+            };
+            let E::Pi(x, bi, d, b) = self.m.st_ref().get(tt) else { unreachable!() };
+            let d = if clean { self.cleanup_annotations(d) } else { d };
+            let x = self.m.push_local(x, d, None, bi, false);
+            xs.push(x);
+            t = self.m.st().instantiate1(b, x);
+        }
+        (xs, t)
+    }
+
+    /// Lean's `instantiateForall`: the body of `t`'s binders instantiated with `args`.
+    pub(in crate::elab) fn instantiate_forall(&mut self, t: Expr, args: &[Expr]) -> R<Expr> {
+        let mut t = t;
+        for &a in args {
+            if !matches!(self.m.st_ref().get(t), E::Pi(..)) {
+                t = self.m.whnf(t);
+            }
+            match self.m.st_ref().get(t) {
+                E::Pi(_, _, _, b) => t = self.m.st().instantiate1(b, a),
+                _ => return err("invalid instantiateForall, too many arguments"),
+            }
+        }
+        Ok(t)
+    }
+
+    /// Lean's `instantiateLambda`.
+    pub(super) fn instantiate_lambda(&mut self, e: Expr, args: &[Expr]) -> R<Expr> {
+        let mut e = e;
+        for &a in args {
+            match self.m.st_ref().get(e) {
+                E::Lam(_, _, _, b) => e = self.m.st().instantiate1(b, a),
+                _ => return err("invalid instantiateLambda, too many arguments"),
+            }
+        }
+        Ok(e)
+    }
+
+    /// Lean's `arrowDomainsN`: the domains of the first `n` binders of `t`, none depending on another.
+    pub(super) fn arrow_domains_n(&mut self, n: usize, t: Expr) -> R<Vec<Expr>> {
+        let saved = self.m.lctx();
+        let r = (|| {
+            let (xs, _) = self.forall_bounded(t, n);
+            if xs.len() != n {
+                return err(format!("type {} does not have {n} parameters", self.show(t)));
+            }
+            let mut tys = Vec::new();
+            for &x in &xs {
+                let ty = self.m.fdecl(self.m.fvar_id(x)).ty;
+                if xs.iter().any(|&y| self.has_local(ty, y)) {
+                    return err(format!("unexpected dependent type in {}", self.show(t)));
+                }
+                tys.push(ty);
+            }
+            Ok(tys)
+        })();
+        self.m.set_lctx(saved);
+        r
+    }
+
+    /// Lean's `inferArgumentTypesN`.
+    pub(super) fn infer_argument_types_n(&mut self, n: usize, e: Expr) -> R<Vec<Expr>> {
+        let t = self.m.infer(e)?;
+        self.arrow_domains_n(n, t)
+    }
+
+    /// Whether the local `x` occurs in `e`.
+    pub(super) fn has_local(&self, e: Expr, x: Expr) -> bool {
+        let st = self.m.st_ref();
+        if !st.has_fvar(e) {
+            return false;
+        }
+        let mut seen = rustc_hash::FxHashSet::default();
+        let mut stack = vec![e];
+        while let Some(e) = stack.pop() {
+            if e == x {
+                return true;
+            }
+            if !st.has_fvar(e) || !seen.insert(e) {
+                continue;
+            }
+            match st.get(e) {
+                E::App(f, a) => stack.extend([f, a]),
+                E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => stack.extend([t, b]),
+                E::Let(_, t, v, b, _) => stack.extend([t, v, b]),
+                E::Proj(_, _, x) | E::MData(_, x) => stack.push(x),
+                _ => {}
+            }
+        }
+        false
+    }
+
+    /// Lean's `dependsOn` for a local given as a term.
+    pub(super) fn depends_on_local(&mut self, e: Expr, x: Expr) -> bool {
+        let i = self.m.fvar_id(x);
+        self.depends_on(e, i)
+    }
+
+    /// Lean's `whnfD`: `whnf` at default transparency.
+    pub(super) fn whnf_d(&mut self, e: Expr) -> Expr {
+        self.m.with_transparency(Transparency::Default, |m| m.whnf(e))
+    }
+
+    /// `isDefEq` at reducible transparency.
+    pub(super) fn is_def_eq_reducible(&mut self, a: Expr, b: Expr) -> R<bool> {
+        self.m.with_transparency(Transparency::Reducible, |m| m.is_def_eq(a, b))
+    }
+
+    /// `isDefEq` that leaves the metavariable context as it was when it fails (Lean's `isDefEqGuarded` minus
+    /// exceptions).
+    pub(super) fn is_def_eq_guarded(&mut self, a: Expr, b: Expr) -> bool {
+        let s = self.m.save();
+        match self.m.is_def_eq(a, b) {
+            Ok(true) => true,
+            _ => {
+                self.m.restore(s);
+                false
+            }
+        }
+    }
+
+    /// `Expr.const n us`.
+    pub(super) fn cnst(&mut self, n: Name, us: &[Level]) -> Expr {
+        self.m.st().cnst(n, us)
+    }
+
+    /// A fresh local of type `ty`.
+    pub(super) fn local(&mut self, n: Name, ty: Expr) -> Expr {
+        self.m.push_local(n, ty, None, BI::Default, false)
+    }
+}

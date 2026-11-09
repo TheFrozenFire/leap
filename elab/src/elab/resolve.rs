@@ -182,17 +182,23 @@ impl<C: Core> Elab<C> {
     }
 
     /// A constant with the given explicit universe levels (the rest fresh).
+    /// Lean's `mkFreshLevelMVars` (behind `mkConst` and `mkConstWithFreshMVarLevels`): `n` new level
+    /// metavariables, the list built by prepending, so the last parameter gets the first one. The
+    /// order decides the names `levelMVarToParam` gives a declaration's universes.
+    pub(super) fn fresh_levels(&mut self, n: usize) -> Vec<Level> {
+        let mut us: Vec<Level> = (0..n).map(|_| self.m.new_lmvar()).collect();
+        us.reverse();
+        us
+    }
+
     pub fn mk_const(&mut self, c: Name, explicit: &[Level]) -> R<Expr> {
         let Some(ci) = self.m.find(c) else { return err(format!("unknown constant {}", self.m.st().names.display(c))) };
         let n = ci.lparams.len();
         if explicit.len() > n {
             return err(format!("too many explicit universe levels for {}", self.m.st().names.display(c)));
         }
-        // Lean's `mkFreshLevelMVars` builds its list by prepending: the last parameter gets the
-        // first metavariable, which decides the names `levelMVarToParam` gives them.
-        let fresh: Vec<Level> = (explicit.len()..n).map(|_| self.m.new_lmvar()).collect();
         let mut us: Vec<Level> = explicit.to_vec();
-        us.extend(fresh.into_iter().rev());
+        us.extend(self.fresh_levels(n - explicit.len()));
         Ok(self.m.st().cnst(c, &us))
     }
 

@@ -1,0 +1,56 @@
+module
+
+public import Lean
+
+/-!
+Entry points of leap-elab's meta layer (`elab/META.md`), compiled by stock Lean to IR and run by its
+interpreter. The environment, metavariable context and local context they receive are the engine's handles;
+these functions only set up Lean's monad stack around a tactic elaborator.
+-/
+
+public section
+
+namespace Leap
+open Lean Elab Meta
+
+/-- Run the tactic elaborator `tac` on `stx` with goals `goals`: the goals left, the metavariable context, the
+next macro scope and the trace messages, or the error message. Fresh names start with `namePrefix`, distinct for
+each run; `traces` names the trace classes to enable. The environment the tactic leaves is checked to be one. Messages print terms raw (`pp.raw`): their text is only
+reported, and the delaborator would need the unexpanders of the whole import closure. -/
+def runTactic (tac : Tactic.Tactic) (stx : Syntax) (env : Environment) (opts : Options) (traces : List Name) (mainModule currNamespace : Name)
+    (openDecls : List OpenDecl) (lctx : LocalContext) (localInstances : LocalInstances) (mctx : MetavarContext)
+    (goals : List MVarId) (nextMacroScope : Nat) (namePrefix : Name) :
+    IO (Except String (List MVarId × MetavarContext × Nat × String)) := do
+  let opts := traces.foldl (fun o c => o.setBool (`trace ++ c) true) (opts.setBool `pp.raw true)
+  let coreCtx : Core.Context := {
+    fileName := "<leap>", fileMap := default, options := opts, currNamespace, openDecls, maxHeartbeats := 0,
+    quotContext := mainModule, currMacroScope := nextMacroScope }
+  let coreState : Core.State := { env, nextMacroScope := nextMacroScope + 1, ngen := { namePrefix } }
+  let x : Tactic.TacticM (List MVarId) := do
+    tac stx
+    Tactic.getUnsolvedGoals
+  let m : TermElabM (List MVarId) := x.run { elaborator := .anonymous } |>.run' { goals }
+  let r ← ((m.run' {}).run { lctx, localInstances } { mctx }).toIO coreCtx coreState |>.toBaseIO
+  match r with
+  | .ok ((gs, ms), s) =>
+    -- The lookup checks that the environment the tactic leaves is one (the meta layer's lookups trap on
+    -- anything else).
+    unless s.env.contains ``Nat do
+      return .error "the environment the tactic leaves lacks Nat"
+    let traceMsgs ← s.traceState.traces.toList.mapM fun t => t.msg.toString
+    if s.messages.hasErrors then
+      let msgs ← s.messages.toList.filterMapM fun m =>
+        if m.severity == .error then some <$> m.data.toString else pure none
+      return .error (String.intercalate "\n" msgs)
+    return .ok (gs, ms.mctx, s.nextMacroScope, String.intercalate "\n" traceMsgs)
+  | .error e => return .error (toString e)
+
+/-- The exception `throwError msg` raises. -/
+def mkError (msg : String) : Exception :=
+  .error .missing (MessageData.ofFormat (.text msg))
+
+/-- The message of exception `e`. -/
+def exceptionToString (e : Exception) : IO String :=
+  e.toMessageData.toString
+
+end Leap

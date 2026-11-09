@@ -23,5 +23,59 @@ verify_ts "generated/stringMethods.ts"
 verify_ts "generated/records.ts"
 verify_ts "generated/inPlace.ts"
 verify_ts "generated/mutual.ts"
+verify_ts "generated/nested.ts"
+verify_ts "generated/forOfCopy.ts"
+verify_ts "generated/bag.ts"
+verify_ts "generated/walker.ts"
+verify_ts "generated/callbacks.ts"
+verify_ts "generated/pairs.ts"
+
+/-- The length predicates compute the parity of the length, by induction on it. -/
+theorem evenLength_oddLength (n : Nat) : ∀ xs : Array JS.Number, xs.size = n →
+    evenLength xs = some (decide (n % 2 = 0)) ∧ oddLength xs = some (decide (n % 2 = 1)) := by
+  induction n with
+  | zero =>
+    intro xs h
+    constructor
+    · unfold evenLength; simp only [ts_model, evenLength.body]; ts_exec []
+      all_goals ts_auto [] []
+    · unfold oddLength; simp only [ts_model, oddLength.body]; ts_exec []
+      all_goals ts_auto [] []
+  | succ n ih =>
+    intro xs h
+    have ht := ih (xs.extract 1 xs.size) (by simp [h])
+    constructor
+    · unfold evenLength; simp only [ts_model, evenLength.body]; ts_exec []
+      all_goals ts_auto [] []
+    · unfold oddLength; simp only [ts_model, oddLength.body]; ts_exec []
+      all_goals ts_auto [] []
+
+/-- `ts_auto` does not induct over mutual recursion: the residual postcondition of `evenLength`, from the parity of the length. -/
+theorem evenLength.ensures_1 := by
+  intro r hr
+  have h := evenLength_oddLength xs.size xs rfl
+  rw [h.1] at hr
+  cases hr
+  rw [h.2]
+  simp only [Option.some.injEq, decide_eq_true_eq]
+  omega
+
+open JS.Shallow in
+theorem forOfCopy.loop_1.preserved := by
+  simp only [forOfCopy.loop_1.frame, forOfCopy.loop_1.invariant] at hframe hinv
+  obtain ⟨hxs, _hs, _⟩ := hframe
+  obtain ⟨hi, hout⟩ := hinv
+  constructor
+  · exact hi
+  unfold SM.ForOfStep forOfCopy.loop_1.array
+  by_cases hlt : iteration < sOuter.xs.size
+  · simp only [hlt, ↓reduceDIte]
+    have hixs : iteration < xs.size := by simpa [hxs] using hlt
+    have hiCap : iteration < 4294967295 := by omega
+    simp (disch := omega) [ts_model, forOfCopy.loop_1.set, forOfCopy.loop_1.body, forOfCopy.loop_1.frame,
+      forOfCopy.loop_1.invariant, SM.seq, SM.bind, SM.step, SM.skip,
+      JS.Shallow.pushA, hout, hxs, hiCap]
+    all_goals omega
+  · simp only [hlt, ↓reduceDIte]
 
 end Generated

@@ -1,0 +1,670 @@
+//! Lean's runtime object layout (`lean.h` of Lean 4.35), so that objects of compacted `.olean` and `.ir`
+//! images are used in place next to objects the interpreter allocates.
+//!
+//! A value is a pointer-sized word: a pointer to an object, or a scalar `n` boxed as `2n + 1`. Objects
+//! start with Lean's header; a reference count of 0 marks a persistent object (from an image, or a
+//! cached constant), which reference counting never touches.
+use num_bigint::BigInt;
+use std::alloc::{Layout, alloc};
+#[cfg(not(feature = "rc-check"))]
+use std::alloc::dealloc;
+use std::ptr;
+
+#[repr(C)]
+pub struct Header {
+    pub rc: i32,
+    pub cs_sz: u16,
+    pub other: u8,
+    pub tag: u8,
+}
+
+/// A Lean value: an object pointer or a boxed scalar.
+pub type O = *mut Header;
+
+pub const MAX_CTOR_TAG: u8 = 243;
+pub const PROMISE: u8 = 244;
+pub const CLOSURE: u8 = 245;
+pub const ARRAY: u8 = 246;
+pub const STRUCT_ARRAY: u8 = 247;
+pub const SCALAR_ARRAY: u8 = 248;
+pub const STRING: u8 = 249;
+pub const MPZ: u8 = 250;
+pub const THUNK: u8 = 251;
+pub const TASK: u8 = 252;
+pub const REF: u8 = 253;
+pub const EXTERNAL: u8 = 254;
+
+/// `m_other` of a big number allocated here (its payload is a `BigInt`), as opposed to one of an image
+/// (GMP's layout).
+const MPZ_OURS: u8 = 0xab;
+
+#[inline(always)]
+pub fn is_scalar(o: O) -> bool {
+    (o as usize) & 1 == 1
+}
+#[inline(always)]
+pub fn bx(n: usize) -> O {
+    ((n << 1) | 1) as O
+}
+#[inline(always)]
+pub fn unbx(o: O) -> usize {
+    (o as usize) >> 1
+}
+#[inline(always)]
+pub unsafe fn tag(o: O) -> u8 {
+    check_live(o, "tag");
+    unsafe { (*o).tag }
+}
+
+/// Under `rc-check`, the object `LEAN_RT_WATCH` names (an address in hexadecimal): its allocation, reference
+/// counting, stores and releases are printed with the IR functions running (the addresses of a run are
+/// deterministic there, since nothing is freed).
+#[cfg(feature = "rc-check")]
+pub static WATCH: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+#[cfg(feature = "rc-check")]
+pub static mut WATCH_FRAMES: Option<fn() -> String> = None;
+#[inline(always)]
+pub fn watch(o: O, what: &str) {
+    #[cfg(feature = "rc-check")]
+    {
+        let w = WATCH.load(std::sync::atomic::Ordering::Relaxed);
+        if w != 0 && o as usize == w {
+            let rc = if is_scalar(o) { 0 } else { unsafe { (*o).rc } };
+            let fr = unsafe { WATCH_FRAMES.map(|f| f()).unwrap_or_default() };
+            eprintln!("[watch] {what} rc {rc} tag {} in {fr}", unsafe { (*o).tag });
+        }
+    }
+    #[cfg(not(feature = "rc-check"))]
+    let _ = (o, what);
+}
+
+/// The reference count of a freed object under `rc-check`.
+#[cfg(feature = "rc-check")]
+const POISON: i32 = -0x5eadbeef;
+
+/// Under `rc-check`: that `o` (an object) is live and its count is not negative.
+#[inline(always)]
+pub fn check_live(o: O, what: &str) {
+    #[cfg(feature = "rc-check")]
+    unsafe {
+        if !is_scalar(o) && !o.is_null() && (*o).rc < 0 {
+            let why = if (*o).rc == POISON { "a freed object" } else { "an object with a negative count" };
+            eprintln!("rc-check: {what} of {why} {o:?} (tag {})", (*o).tag);
+            libc::raise(libc::SIGSEGV);
+        }
+    }
+    #[cfg(not(feature = "rc-check"))]
+    let _ = (o, what);
+}
+#[inline(always)]
+pub unsafe fn other(o: O) -> u8 {
+    unsafe { (*o).other }
+}
+/// `lean_obj_tag`: the constructor index of a boxed scalar or an object.
+#[inline(always)]
+pub fn obj_tag(o: O) -> usize {
+    if is_scalar(o) { unbx(o) } else { unsafe { (*o).tag as usize } }
+}
+#[inline(always)]
+pub unsafe fn is_persistent(o: O) -> bool {
+    unsafe { (*o).rc == 0 }
+}
+
+// Allocation.
+//
+// Cells up to `SMALL` bytes come from per-thread free lists by size class (multiples of 8 bytes), carved from
+// chunks that are never returned, as Lean's small-object allocator does; larger ones from the global allocator.
+// A cell is freed with the size it was allocated with, which `byte_size` recomputes from the object.
+
+const SMALL: usize = 512;
+const CHUNK: usize = 1 << 16;
+
+struct Free {
+    /// The head of each size class's list; a free cell's first word is the next one.
+    heads: [*mut u8; SMALL / 8 + 1],
+    /// The unused rest of the current chunk.
+    next: *mut u8,
+    end: *mut u8,
+}
+
+thread_local! {
+    static FREE: std::cell::UnsafeCell<Free> = const {
+        std::cell::UnsafeCell::new(Free { heads: [ptr::null_mut(); SMALL / 8 + 1], next: ptr::null_mut(), end: ptr::null_mut() })
+    };
+}
+
+#[inline(always)]
+unsafe fn raw_alloc(sz: usize) -> O {
+    if sz > SMALL {
+        return unsafe { big_alloc(sz) };
+    }
+    let c = (sz + 7) / 8;
+    FREE.with(|f| unsafe {
+        let f = &mut *f.get();
+        let h = f.heads[c];
+        if !h.is_null() {
+            f.heads[c] = *(h as *mut *mut u8);
+            return h as O;
+        }
+        carve(f, 8 * c)
+    })
+}
+
+#[cold]
+unsafe fn carve(f: &mut Free, sz: usize) -> O {
+    unsafe {
+        if (f.end as usize) - (f.next as usize) < sz {
+            f.next = big_alloc(CHUNK) as *mut u8;
+            f.end = f.next.add(CHUNK);
+        }
+        let p = f.next;
+        f.next = p.add(sz);
+        p as O
+    }
+}
+
+#[cold]
+unsafe fn big_alloc(sz: usize) -> O {
+    unsafe {
+        let p = alloc(Layout::from_size_align_unchecked(sz, 8)) as O;
+        if p.is_null() {
+            panic!("out of memory");
+        }
+        p
+    }
+}
+
+#[inline(always)]
+unsafe fn raw_free(o: O, sz: usize) {
+    #[cfg(feature = "rc-check")]
+    unsafe {
+        let _ = sz;
+        (*o).rc = POISON;
+    }
+    #[cfg(not(feature = "rc-check"))]
+    unsafe {
+        if sz > SMALL {
+            dealloc(o as *mut u8, Layout::from_size_align_unchecked(sz, 8));
+            return;
+        }
+        let c = (sz + 7) / 8;
+        FREE.with(|f| {
+            let f = &mut *f.get();
+            *(o as *mut *mut u8) = f.heads[c];
+            f.heads[c] = o as *mut u8;
+        });
+    }
+}
+#[inline(always)]
+fn align8(n: usize) -> usize {
+    (n + 7) & !7
+}
+unsafe fn init(o: O, tag: u8, other: u8, cs_sz: u16) {
+    unsafe {
+        (*o).rc = 1;
+        (*o).tag = tag;
+        (*o).other = other;
+        (*o).cs_sz = cs_sz;
+    }
+}
+
+/// `lean_alloc_ctor`, with the scalar area zeroed (fields not set read as 0, `false`).
+pub unsafe fn alloc_ctor(tag: u8, num_objs: usize, scalar_sz: usize) -> O {
+    let sz = align8(8 + 8 * num_objs + scalar_sz);
+    unsafe {
+        let o = raw_alloc(sz);
+        init(o, tag, num_objs as u8, sz as u16);
+        // The scalar area is whole words, usually few.
+        let w = (o as *mut u64).add(1 + num_objs);
+        match (sz - 8 - 8 * num_objs) / 8 {
+            0 => {}
+            1 => *w = 0,
+            2 => {
+                *w = 0;
+                *w.add(1) = 0;
+            }
+            n => ptr::write_bytes(w, 0, n),
+        }
+        watch(o, "alloc_ctor");
+        o
+    }
+}
+#[inline(always)]
+pub unsafe fn ctor_num_objs(o: O) -> usize {
+    unsafe { (*o).other as usize }
+}
+#[inline(always)]
+pub unsafe fn ctor_objs(o: O) -> *mut O {
+    unsafe { (o as *mut u8).add(8) as *mut O }
+}
+#[inline(always)]
+pub unsafe fn ctor_get(o: O, i: usize) -> O {
+    check_live(o, "field read");
+    unsafe { *ctor_objs(o).add(i) }
+}
+#[inline(always)]
+pub unsafe fn ctor_set(o: O, i: usize, v: O) {
+    watch(o, "ctor_set");
+    watch(v, "stored by ctor_set");
+    unsafe { *ctor_objs(o).add(i) = v }
+}
+/// The address of byte `off` of the scalar area past the first `n` pointer-sized fields
+/// (the IR's `sproj[n, off]`).
+#[inline(always)]
+pub unsafe fn ctor_scalar(o: O, n: usize, off: usize) -> *mut u8 {
+    unsafe { (o as *mut u8).add(8 + 8 * n + off) }
+}
+
+pub unsafe fn alloc_array(size: usize, cap: usize) -> O {
+    unsafe {
+        let o = raw_alloc(24 + 8 * cap);
+        init(o, ARRAY, 0, 0);
+        *((o as *mut u8).add(8) as *mut usize) = size;
+        *((o as *mut u8).add(16) as *mut usize) = cap;
+        o
+    }
+}
+#[inline(always)]
+pub unsafe fn array_size(o: O) -> usize {
+    unsafe { *((o as *mut u8).add(8) as *const usize) }
+}
+#[inline(always)]
+pub unsafe fn set_array_size(o: O, n: usize) {
+    unsafe { *((o as *mut u8).add(8) as *mut usize) = n }
+}
+#[inline(always)]
+pub unsafe fn array_cap(o: O) -> usize {
+    unsafe { *((o as *mut u8).add(16) as *const usize) }
+}
+#[inline(always)]
+pub unsafe fn array_data(o: O) -> *mut O {
+    unsafe { (o as *mut u8).add(24) as *mut O }
+}
+#[inline(always)]
+pub unsafe fn array_get(o: O, i: usize) -> O {
+    unsafe { *array_data(o).add(i) }
+}
+
+/// A scalar array of `elem` bytes per element (`ByteArray`, `FloatArray`).
+pub unsafe fn alloc_sarray(elem: usize, size: usize, cap: usize) -> O {
+    unsafe {
+        let o = raw_alloc(24 + elem * cap);
+        init(o, SCALAR_ARRAY, elem as u8, 0);
+        *((o as *mut u8).add(8) as *mut usize) = size;
+        *((o as *mut u8).add(16) as *mut usize) = cap;
+        o
+    }
+}
+#[inline(always)]
+pub unsafe fn sarray_data(o: O) -> *mut u8 {
+    unsafe { (o as *mut u8).add(24) }
+}
+
+/// A string object for `s`, with capacity `cap` bytes (at least `s.len() + 1`).
+pub unsafe fn alloc_string_cap(s: &[u8], cap: usize, len_chars: usize) -> O {
+    unsafe {
+        let o = raw_alloc(32 + cap);
+        init(o, STRING, 0, 0);
+        let p = o as *mut u8;
+        *(p.add(8) as *mut usize) = s.len() + 1;
+        *(p.add(16) as *mut usize) = cap;
+        *(p.add(24) as *mut usize) = len_chars;
+        ptr::copy_nonoverlapping(s.as_ptr(), p.add(32), s.len());
+        *p.add(32 + s.len()) = 0;
+        o
+    }
+}
+pub fn mk_string(s: &str) -> O {
+    unsafe { alloc_string_cap(s.as_bytes(), s.len() + 1, s.chars().count()) }
+}
+/// The bytes of a string object, without the terminator.
+#[inline(always)]
+pub unsafe fn str_bytes<'a>(o: O) -> &'a [u8] {
+    unsafe {
+        let p = o as *mut u8;
+        std::slice::from_raw_parts(p.add(32), *(p.add(8) as *const usize) - 1)
+    }
+}
+#[inline(always)]
+pub unsafe fn str_ref<'a>(o: O) -> &'a str {
+    unsafe { std::str::from_utf8_unchecked(str_bytes(o)) }
+}
+#[inline(always)]
+pub unsafe fn str_size(o: O) -> usize {
+    unsafe { *((o as *mut u8).add(8) as *const usize) }
+}
+#[inline(always)]
+pub unsafe fn str_cap(o: O) -> usize {
+    unsafe { *((o as *mut u8).add(16) as *const usize) }
+}
+#[inline(always)]
+pub unsafe fn str_len(o: O) -> usize {
+    unsafe { *((o as *mut u8).add(24) as *const usize) }
+}
+
+/// A closure of `arity` arguments of which `fixed` are given; `fun` is the interpreter's function id.
+pub unsafe fn alloc_closure(fun: usize, arity: u16, fixed: u16) -> O {
+    unsafe {
+        let o = raw_alloc(24 + 8 * fixed as usize);
+        init(o, CLOSURE, 0, 0);
+        let p = o as *mut u8;
+        *(p.add(8) as *mut usize) = fun;
+        *(p.add(16) as *mut u16) = arity;
+        *(p.add(18) as *mut u16) = fixed;
+        o
+    }
+}
+#[inline(always)]
+pub unsafe fn closure_fun(o: O) -> usize {
+    unsafe { *((o as *mut u8).add(8) as *const usize) }
+}
+#[inline(always)]
+pub unsafe fn closure_arity(o: O) -> usize {
+    unsafe { *((o as *mut u8).add(16) as *const u16) as usize }
+}
+#[inline(always)]
+pub unsafe fn closure_fixed(o: O) -> usize {
+    unsafe { *((o as *mut u8).add(18) as *const u16) as usize }
+}
+#[inline(always)]
+pub unsafe fn closure_args(o: O) -> *mut O {
+    unsafe { (o as *mut u8).add(24) as *mut O }
+}
+
+/// A one-field cell: `ST.Ref`, or a thunk or task (value, and for a thunk the closure computing it).
+pub unsafe fn alloc_cell(tag: u8, v: O, f: O) -> O {
+    unsafe {
+        let o = raw_alloc(24);
+        init(o, tag, 0, 24);
+        *((o as *mut u8).add(8) as *mut O) = v;
+        *((o as *mut u8).add(16) as *mut O) = f;
+        o
+    }
+}
+#[inline(always)]
+pub unsafe fn cell_val(o: O) -> *mut O {
+    unsafe { (o as *mut u8).add(8) as *mut O }
+}
+#[inline(always)]
+pub unsafe fn cell_fun(o: O) -> *mut O {
+    unsafe { (o as *mut u8).add(16) as *mut O }
+}
+
+/// An external object: a kind and a payload, both chosen by the host (store handles).
+pub unsafe fn alloc_external(kind: usize, data: usize) -> O {
+    unsafe {
+        let o = raw_alloc(24);
+        init(o, EXTERNAL, 0, 24);
+        *((o as *mut u8).add(8) as *mut usize) = kind;
+        *((o as *mut u8).add(16) as *mut usize) = data;
+        o
+    }
+}
+#[inline(always)]
+pub unsafe fn external_kind(o: O) -> usize {
+    unsafe { *((o as *mut u8).add(8) as *const usize) }
+}
+#[inline(always)]
+pub unsafe fn external_data(o: O) -> usize {
+    unsafe { *((o as *mut u8).add(16) as *const usize) }
+}
+
+/// A big number (`Nat` beyond `2^63 - 1`, `Int` beyond 32 bits).
+pub fn alloc_mpz(v: BigInt) -> O {
+    unsafe {
+        let o = raw_alloc(8 + std::mem::size_of::<BigInt>());
+        init(o, MPZ, MPZ_OURS, 0);
+        ptr::write((o as *mut u8).add(8) as *mut BigInt, v);
+        o
+    }
+}
+/// The value of a big number, from either layout.
+pub unsafe fn mpz_value(o: O) -> BigInt {
+    unsafe {
+        if (*o).other == MPZ_OURS {
+            return (*((o as *mut u8).add(8) as *const BigInt)).clone();
+        }
+        // GMP's `__mpz_struct` { int alloc; int size; limb* d } with the limbs following the object.
+        let p = o as *mut u8;
+        let size = *(p.add(12) as *const i32);
+        let n = size.unsigned_abs() as usize;
+        let limbs = std::slice::from_raw_parts(p.add(24) as *const u64, n);
+        let mut digits = Vec::with_capacity(n * 2);
+        for &l in limbs {
+            digits.push(l as u32);
+            digits.push((l >> 32) as u32);
+        }
+        let mag = num_bigint::BigUint::from_slice(&digits);
+        BigInt::from_biguint(if size < 0 { num_bigint::Sign::Minus } else { num_bigint::Sign::Plus }, mag)
+    }
+}
+
+
+// Reference counting.
+
+#[inline(always)]
+pub fn inc(o: O) {
+    if !is_scalar(o) {
+        check_live(o, "inc");
+        watch(o, "inc");
+        unsafe {
+            if (*o).rc > 0 {
+                (*o).rc += 1;
+            }
+        }
+    }
+}
+#[inline(always)]
+pub fn inc_n(o: O, n: u32) {
+    if !is_scalar(o) {
+        check_live(o, "inc");
+        watch(o, "inc_n");
+        unsafe {
+            if (*o).rc > 0 {
+                (*o).rc += n as i32;
+            }
+        }
+    }
+}
+#[inline(always)]
+pub fn dec(o: O) {
+    if !is_scalar(o) {
+        check_live(o, "dec");
+        watch(o, "dec");
+        unsafe {
+            if (*o).rc > 1 {
+                (*o).rc -= 1;
+            } else if (*o).rc == 1 {
+                free_rec(o);
+            }
+        }
+    }
+}
+/// `lean_is_exclusive`: the only reference, so that it may be updated in place.
+#[inline(always)]
+pub unsafe fn is_exclusive(o: O) -> bool {
+    unsafe { (*o).rc == 1 }
+}
+/// `isShared`: more than one reference (persistent objects count as shared).
+#[inline(always)]
+pub unsafe fn is_shared(o: O) -> bool {
+    unsafe { (*o).rc != 1 }
+}
+/// Make `o` and everything it reaches persistent (cached constants).
+pub fn mark_persistent(o: O) {
+    let mut todo = vec![o];
+    while let Some(o) = todo.pop() {
+        // A thunk not forced yet holds a null value.
+        if is_scalar(o) || o.is_null() {
+            continue;
+        }
+        unsafe {
+            if (*o).rc == 0 {
+                continue;
+            }
+            (*o).rc = 0;
+            children(o, &mut todo);
+        }
+    }
+}
+
+unsafe fn children(o: O, out: &mut Vec<O>) {
+    unsafe {
+        let t = (*o).tag;
+        if t <= MAX_CTOR_TAG {
+            for i in 0..ctor_num_objs(o) {
+                out.push(ctor_get(o, i));
+            }
+        } else {
+            match t {
+                ARRAY => {
+                    for i in 0..array_size(o) {
+                        out.push(array_get(o, i));
+                    }
+                }
+                CLOSURE => {
+                    for i in 0..closure_fixed(o) {
+                        out.push(*closure_args(o).add(i));
+                    }
+                }
+                REF | THUNK | TASK => {
+                    out.push(*cell_val(o));
+                    out.push(*cell_fun(o));
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// The byte size of an object allocated here.
+unsafe fn byte_size(o: O) -> usize {
+    unsafe {
+        let t = (*o).tag;
+        if t <= MAX_CTOR_TAG {
+            return (*o).cs_sz as usize;
+        }
+        match t {
+            ARRAY => 24 + 8 * array_cap(o),
+            SCALAR_ARRAY => 24 + (*o).other as usize * array_cap(o),
+            STRING => 32 + str_cap(o),
+            CLOSURE => 24 + 8 * closure_fixed(o),
+            REF | THUNK | TASK | EXTERNAL => 24,
+            MPZ => 8 + std::mem::size_of::<BigInt>(),
+            _ => unreachable!("byte size of an object with tag {t}"),
+        }
+    }
+}
+
+/// Free `o` (reference count 1) and release what it references.
+#[cold]
+unsafe fn free_rec(o: O) {
+    thread_local! {
+        static TODO: std::cell::UnsafeCell<Vec<O>> = const { std::cell::UnsafeCell::new(Vec::new()) };
+    }
+    // A free running inside another (an `MPZ`'s drop does not reach here) is not possible, so one work list serves.
+    TODO.with(|t| unsafe {
+        let todo = &mut *t.get();
+        debug_assert!(todo.is_empty());
+        todo.push(o);
+        while let Some(o) = todo.pop() {
+            release_children(o, todo);
+            free_cell(o);
+        }
+    })
+}
+
+/// Release the references `o` holds: those dropping to zero are pushed on `todo` to be freed.
+#[inline(always)]
+unsafe fn release_children(o: O, todo: &mut Vec<O>) {
+    #[inline(always)]
+    fn rel(c: O, todo: &mut Vec<O>) {
+        check_live(c, "release of a field");
+        watch(c, "release as a field");
+        if !is_scalar(c) && !c.is_null() {
+            unsafe {
+                if (*c).rc > 1 {
+                    (*c).rc -= 1;
+                } else if (*c).rc == 1 {
+                    todo.push(c);
+                }
+            }
+        }
+    }
+    unsafe {
+        let t = (*o).tag;
+        if t <= MAX_CTOR_TAG {
+            for i in 0..ctor_num_objs(o) {
+                rel(ctor_get(o, i), todo);
+            }
+        } else {
+            match t {
+                ARRAY => {
+                    for i in 0..array_size(o) {
+                        rel(array_get(o, i), todo);
+                    }
+                }
+                CLOSURE => {
+                    for i in 0..closure_fixed(o) {
+                        rel(*closure_args(o).add(i), todo);
+                    }
+                }
+                REF | THUNK | TASK => {
+                    rel(*cell_val(o), todo);
+                    rel(*cell_fun(o), todo);
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// Free the memory of `o` alone (the IR's `del`, and after `free_rec` released its children).
+pub unsafe fn free_cell(o: O) {
+    unsafe {
+        if (*o).tag == MPZ {
+            ptr::drop_in_place((o as *mut u8).add(8) as *mut BigInt);
+        }
+        let sz = byte_size(o);
+        raw_free(o, sz);
+    }
+}
+
+/// `lean_dec_ref` of `o`'s fields and free its cell, for `reset` when the object is unique: the fields
+/// are released and the cell is kept for `reuse`.
+pub unsafe fn release_fields(o: O) {
+    unsafe {
+        for i in 0..ctor_num_objs(o) {
+            dec(ctor_get(o, i));
+            ctor_set(o, i, bx(0));
+        }
+    }
+}
+
+/// A copy of a constructor object (fields shared, reference counts incremented).
+pub unsafe fn copy_ctor(o: O) -> O {
+    unsafe {
+        let sz = (*o).cs_sz as usize;
+        let r = raw_alloc(sz);
+        ptr::copy_nonoverlapping(o as *const u8, r as *mut u8, sz);
+        (*r).rc = 1;
+        for i in 0..ctor_num_objs(r) {
+            inc(ctor_get(r, i));
+        }
+        r
+    }
+}
+
+/// A copy of an array with capacity `cap` (elements shared).
+pub unsafe fn copy_array(o: O, cap: usize) -> O {
+    unsafe {
+        let n = array_size(o);
+        let r = alloc_array(n, cap.max(n));
+        for i in 0..n {
+            let x = array_get(o, i);
+            inc(x);
+            *array_data(r).add(i) = x;
+        }
+        r
+    }
+}

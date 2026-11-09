@@ -94,6 +94,18 @@ def atan2 (call : CallFn) (_this : Value) (args : List Value) : M Value := do
     return .number (if y.isNegative then .negZero else .posZero)
   unsupported "implementation-approximated Math.atan2"
 
+/-- `Math.random` consumes one sample from the host's oracle. -/
+def random : M Value := do
+  let s ← get
+  let sample := s.host.randomOracle s.host.randomCursor
+  set { s with host := { s.host with randomCursor := s.host.randomCursor + 1 } }
+  return .number sample.value
+
+/-- The random result and next host state for every oracle and cursor. -/
+theorem random_run (s : State) :
+    random s = (.ok (.number (s.host.randomOracle s.host.randomCursor).value),
+      { s with host := { s.host with randomCursor := s.host.randomCursor + 1 } }) := rfl
+
 def transcendentals : List String := ["cbrt", "exp", "expm1", "log", "log1p", "log2", "log10",
   "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh"]
 
@@ -104,7 +116,7 @@ def builtins : List Builtin :=
   [{ name := "Math.max", call := fun _ => extremum true }, { name := "Math.min", call := fun _ => extremum false },
    { name := "Math.pow", call := fun _ => pow }, { name := "Math.hypot", call := fun _ => hypot },
    { name := "Math.atan2", call := fun _ => atan2 }, { name := "Math.sqrt", call := fun _ => sqrt },
-   { name := "Math.random", call := fun _ _ _ _ => unsupported "implementation-defined Math.random" }]
+   { name := "Math.random", call := fun _ _ _ _ => random }]
 
 /-- Math (§21.3). The constants are the correctly rounded binary64 values, with bit patterns obtained from Node. -/
 def install (global : EnvLoc) : M Unit := do

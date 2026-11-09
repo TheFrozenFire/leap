@@ -1,0 +1,6 @@
+name = "LeapMeta"
+defaultTargets = ["LeapMeta"]
+
+[[lean_lib]]
+name = "LeapMeta"
+defaultTargets = ["LeapMeta"]

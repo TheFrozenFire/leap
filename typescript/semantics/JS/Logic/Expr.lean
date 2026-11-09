@@ -340,13 +340,13 @@ private theorem Post.call_succ {f thisV : Value} {args : List ArrayElem} {Q : Po
       Total (fun k => callFunction (k + 1) f thisV argv) Q s1, Q.throw⟩ s :=
   Total.mono h.succ (fun _ _ ⟨hc, ht⟩ => ⟨hc, ht.succ⟩) (fun _ _ h => h)
 
-/-- A call of a function bound to a name: its `this` is `undefined`. -/
+/-- A call of a function bound to a name, or imported by it: its `this` is `undefined`. -/
 theorem evalExpr_call_ident {x : String} {args : List ArrayElem} {f : Value}
-    (hf : lookupVar s env x = some f) (h : Total (evalArgs · env args) (Q.call f .undefined) s) :
+    (hf : lookupValue s env x = some f) (h : Total (evalArgs · env args) (Q.call f .undefined) s) :
     Total (evalExpr · env (.call (.ident x) args)) Q s := by
   apply Total.of_succ; apply Total.of_succ
   conv => enter [1, k]; simp only [evalExpr, evalRef, getRef, bind_assoc, pure_bind, Ref.thisValue]
-  refine Total.bind_run (fun _ => run_getBinding_of_lookupVar hf) ?_
+  refine Total.bind_run (fun _ => run_getBinding_of_lookupValue hf) ?_
   exact total_call_tail (Post.call_succ h)
 
 /-- A call of a method found as a data property of an object: its `this` is the object. -/

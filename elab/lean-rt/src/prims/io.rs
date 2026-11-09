@@ -1,0 +1,404 @@
+//! Files and processes: what `bv_decide` needs to run its SAT solver as stock Lean does (a temporary file for
+//! the problem, the solver as a child process with piped output, the proof read back).
+//!
+//! A handle is an external object of kind [`K_HANDLE`] indexing [`Io::handles`]; a child process is Lean's
+//! `Child` (its three handles, `Unit` when not piped, and the pid as a `UInt32` scalar). The solver's
+//! instructions are counted apart from the interpreter's (a counter that follows children, from spawn to
+//! exit), so that they can be reported beside the in-process count, as stock's baseline counts in-process only.
+use super::string::{byte_array, mk_byte_array};
+use super::sys::{io_error_msg, io_ok};
+use crate::interp::{Host, Own, R, Rt};
+use crate::obj::*;
+use std::io::{BufRead, Read, Write};
+
+pub const K_HANDLE: usize = 200;
+
+pub enum Handle {
+    File(std::io::BufReader<std::fs::File>),
+    Out(std::process::ChildStdout),
+    Err(std::process::ChildStderr),
+    In(std::process::ChildStdin),
+    Closed,
+}
+
+#[derive(Default)]
+pub struct Io {
+    pub handles: Vec<Handle>,
+    pub children: Vec<(u32, std::process::Child, Counter)>,
+    /// The path `IO.appPath` reports: the `lean` executable of the toolchain, next to its `cadical`.
+    pub app_path: String,
+    /// Instructions of child processes (the SAT solver) since the last [`Io::take_child_instructions`], and
+    /// the number of runs.
+    pub child_instructions: u64,
+    pub child_runs: u64,
+}
+
+impl Io {
+    /// Close the handles and end the processes of a declaration.
+    pub fn end_declaration(&mut self) {
+        for h in &mut self.handles {
+            *h = Handle::Closed;
+        }
+        for (_, mut c, counter) in self.children.drain(..) {
+            let _ = c.kill();
+            let _ = c.wait();
+            counter.close();
+        }
+    }
+    pub fn take_child_instructions(&mut self) -> (u64, u64) {
+        let r = (self.child_instructions, self.child_runs);
+        self.child_instructions = 0;
+        self.child_runs = 0;
+        r
+    }
+}
+
+/// A user-mode instruction counter of this thread and the processes it spawns after opening it, with this
+/// thread's own count at the start, to tell the children's apart.
+pub struct Counter {
+    fd: i32,
+    own_start: u64,
+}
+
+fn perf_open(inherit: bool) -> i32 {
+    let mut attr = [0u8; 128];
+    attr[4..8].copy_from_slice(&128u32.to_ne_bytes());
+    attr[8..16].copy_from_slice(&1u64.to_ne_bytes()); // PERF_COUNT_HW_INSTRUCTIONS
+    // exclude_kernel, exclude_hv, and inherit.
+    let mut flags = (1u64 << 5) | (1u64 << 6);
+    if inherit {
+        flags |= 1 << 1;
+    }
+    attr[40..48].copy_from_slice(&flags.to_ne_bytes());
+    unsafe { libc::syscall(libc::SYS_perf_event_open, attr.as_ptr(), 0, -1, -1, 0) as i32 }
+}
+fn perf_read(fd: i32) -> u64 {
+    let mut v: u64 = 0;
+    if fd >= 0 {
+        unsafe { libc::read(fd, &mut v as *mut u64 as *mut libc::c_void, 8) };
+    }
+    v
+}
+thread_local! {
+    static OWN: i32 = perf_open(false);
+}
+fn own_count() -> u64 {
+    OWN.with(|fd| perf_read(*fd))
+}
+impl Counter {
+    fn start() -> Counter {
+        Counter { fd: perf_open(true), own_start: own_count() }
+    }
+    /// The children's instructions so far.
+    fn children(&self) -> u64 {
+        let all = perf_read(self.fd);
+        let own = own_count() - self.own_start;
+        all.saturating_sub(own)
+    }
+    fn close(self) -> u64 {
+        let n = self.children();
+        if self.fd >= 0 {
+            unsafe { libc::close(self.fd) };
+        }
+        n
+    }
+}
+
+fn o(x: O) -> R<u64> {
+    Ok(x as u64)
+}
+fn ok(v: O) -> R<u64> {
+    o(io_ok(v))
+}
+fn err(e: impl std::fmt::Display) -> R<u64> {
+    o(io_error_msg(&e.to_string()))
+}
+fn handle_obj<H: Host>(rt: &mut Rt<H>, h: Handle) -> O {
+    rt.io.handles.push(h);
+    unsafe { alloc_external(K_HANDLE, rt.io.handles.len() - 1) }
+}
+fn handle<'a, H: Host>(rt: &'a mut Rt<H>, o: O) -> &'a mut Handle {
+    let i = unsafe { external_data(o) };
+    &mut rt.io.handles[i]
+}
+
+fn app_path<H: Host>(rt: &mut Rt<H>, _: &[u64]) -> R<u64> {
+    let p = rt.io.app_path.clone();
+    ok(mk_string(&p))
+}
+// `IO.FS.Handle.mk (path : @&) (mode : FS.Mode) (world)`.
+fn handle_mk<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
+    let path = unsafe { str_ref(a[0] as O) }.to_string();
+    let mut oo = std::fs::OpenOptions::new();
+    match a[1] {
+        0 => oo.read(true),
+        1 => oo.write(true).create(true).truncate(true),
+        2 => oo.write(true).create_new(true),
+        3 => oo.read(true).write(true),
+        _ => oo.append(true).create(true),
+    };
+    match oo.open(&path) {
+        Ok(f) => {
+            let h = handle_obj(rt, Handle::File(std::io::BufReader::new(f)));
+            ok(h)
+        }
+        Err(e) => err(format!("{path}: {e}")),
+    }
+}
+fn write_bytes<H: Host>(rt: &mut Rt<H>, h: O, b: &[u8]) -> R<u64> {
+    let r = match handle(rt, h) {
+        Handle::File(f) => f.get_mut().write_all(b),
+        Handle::In(f) => f.write_all(b),
+        _ => return err("handle not open for writing"),
+    };
+    match r {
+        Ok(()) => ok(bx(0)),
+        Err(e) => err(e),
+    }
+}
+fn put_str<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
+    let b = unsafe { str_bytes(a[1] as O) }.to_vec();
+    write_bytes(rt, a[0] as O, &b)
+}
+fn write<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
+    let b = unsafe { byte_array(a[1] as O) }.to_vec();
+    write_bytes(rt, a[0] as O, &b)
+}
+fn flush<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
+    let r = match handle(rt, a[0] as O) {
+        Handle::File(f) => f.get_mut().flush(),
+        Handle::In(f) => f.flush(),
+        _ => Ok(()),
+    };
+    match r {
+        Ok(()) => ok(bx(0)),
+        Err(e) => err(e),
+    }
+}
+// `IO.FS.Handle.read (h : @&) (n : USize)`: at most `n` bytes, empty at the end.
+fn read<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
+    let mut buf = vec![0u8; a[1] as usize];
+    let r = match handle(rt, a[0] as O) {
+        Handle::File(f) => f.read(&mut buf),
+        Handle::Out(f) => f.read(&mut buf),
+        Handle::Err(f) => f.read(&mut buf),
+        _ => Ok(0),
+    };
+    match r {
+        Ok(n) => ok(mk_byte_array(&buf[..n])),
+        Err(e) => err(e),
+    }
+}
+fn get_line<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
+    let mut s = Vec::new();
+    let r = match handle(rt, a[0] as O) {
+        Handle::File(f) => f.read_until(b'\n', &mut s),
+        Handle::Out(f) => std::io::BufReader::new(f).read_until(b'\n', &mut s),
+        _ => Ok(0),
+    };
+    match r {
+        Ok(_) => ok(super::string::mk_string_bytes(&s)),
+        Err(e) => err(e),
+    }
+}
+fn is_tty<H: Host>(_: &mut Rt<H>, _: &[u64]) -> R<u64> {
+    Ok(0)
+}
+fn unit_ok<H: Host>(_: &mut Rt<H>, _: &[u64]) -> R<u64> {
+    ok(bx(0))
+}
+fn create_temp_file<H: Host>(rt: &mut Rt<H>, _: &[u64]) -> R<u64> {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let dir = std::env::temp_dir();
+    for _ in 0..100 {
+        let k = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let p = dir.join(format!("leap-meta-{}-{k}", std::process::id()));
+        if let Ok(f) = std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(&p) {
+            let h = handle_obj(rt, Handle::File(std::io::BufReader::new(f)));
+            let pair = unsafe {
+                let pr = alloc_ctor(0, 2, 0);
+                ctor_set(pr, 0, h);
+                ctor_set(pr, 1, mk_string(&p.to_string_lossy()));
+                pr
+            };
+            return ok(pair);
+        }
+    }
+    err("could not create a temporary file")
+}
+fn remove_file<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+    match std::fs::remove_file(unsafe { str_ref(a[0] as O) }) {
+        Ok(()) => ok(bx(0)),
+        Err(e) => err(e),
+    }
+}
+/// `System.FilePath.metadata`: `IO.FS.Metadata` { accessed, modified; byteSize, numLinks, type }.
+fn metadata<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+    let p = unsafe { str_ref(a[0] as O) };
+    let m = match std::fs::metadata(p) {
+        Ok(m) => m,
+        Err(e) => return err(format!("{p}: {e}")),
+    };
+    let time = |t: std::io::Result<std::time::SystemTime>| unsafe {
+        let d = t.ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).unwrap_or_default();
+        let st = alloc_ctor(0, 1, 4);
+        ctor_set(st, 0, super::num::mk_int_i64(d.as_secs() as i64));
+        *(ctor_scalar(st, 1, 0) as *mut u32) = d.subsec_nanos();
+        st
+    };
+    unsafe {
+        let md = alloc_ctor(0, 2, 17);
+        ctor_set(md, 0, time(m.accessed()));
+        ctor_set(md, 1, time(m.modified()));
+        *(ctor_scalar(md, 2, 0) as *mut u64) = m.len();
+        *(ctor_scalar(md, 2, 8) as *mut u64) = 1;
+        *ctor_scalar(md, 2, 16) = if m.is_dir() { 0 } else if m.is_file() { 1 } else { 3 };
+        ok(md)
+    }
+}
+
+/// `IO.Process.spawn (args)`: `SpawnArgs` { stdio config; cmd, args, cwd, env; inheritEnv, setsid }.
+fn spawn<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
+    let sa = a[0] as O;
+    unsafe {
+        let cfg = ctor_get(sa, 0);
+        let mode = |i: usize| *ctor_scalar(cfg, 0, i);
+        let cmd = str_ref(ctor_get(sa, 1)).to_string();
+        let args_arr = ctor_get(sa, 2);
+        let args: Vec<String> = (0..array_size(args_arr)).map(|i| str_ref(array_get(args_arr, i)).to_string()).collect();
+        let mut c = std::process::Command::new(&cmd);
+        c.args(&args);
+        let cwd = ctor_get(sa, 3);
+        if !is_scalar(cwd) {
+            c.current_dir(str_ref(ctor_get(cwd, 0)));
+        }
+        let stdio = |m: u8| match m {
+            0 => std::process::Stdio::piped(),
+            1 => std::process::Stdio::inherit(),
+            _ => std::process::Stdio::null(),
+        };
+        c.stdin(stdio(mode(0))).stdout(stdio(mode(1))).stderr(stdio(mode(2)));
+        let counter = Counter::start();
+        let mut child = match c.spawn() {
+            Ok(ch) => ch,
+            Err(e) => {
+                counter.close();
+                return err(format!("{cmd}: {e}"));
+            }
+        };
+        let pid = child.id();
+        let h_in = match child.stdin.take() {
+            Some(s) => handle_obj(rt, Handle::In(s)),
+            None => bx(0),
+        };
+        let h_out = match child.stdout.take() {
+            Some(s) => handle_obj(rt, Handle::Out(s)),
+            None => bx(0),
+        };
+        let h_err = match child.stderr.take() {
+            Some(s) => handle_obj(rt, Handle::Err(s)),
+            None => bx(0),
+        };
+        rt.io.children.push((pid, child, counter));
+        let ch = alloc_ctor(0, 3, 4);
+        ctor_set(ch, 0, h_in);
+        ctor_set(ch, 1, h_out);
+        ctor_set(ch, 2, h_err);
+        *(ctor_scalar(ch, 3, 0) as *mut u32) = pid;
+        ok(ch)
+    }
+}
+fn child_pid(ch: O) -> u32 {
+    unsafe { *(ctor_scalar(ch, 3, 0) as *const u32) }
+}
+/// The exit code Lean reports: the status, or 128 plus the signal.
+fn exit_code(s: std::process::ExitStatus) -> u32 {
+    use std::os::unix::process::ExitStatusExt;
+    s.code().map(|c| c as u32).unwrap_or_else(|| 128 + s.signal().unwrap_or(0) as u32)
+}
+fn finish<H: Host>(rt: &mut Rt<H>, i: usize) {
+    let (_, _, counter) = rt.io.children.swap_remove(i);
+    rt.io.child_instructions += counter.close();
+    rt.io.child_runs += 1;
+}
+// `Child.wait (cfg : @&) (child : @&)`.
+fn child_wait<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
+    let pid = child_pid(a[1] as O);
+    let Some(i) = rt.io.children.iter().position(|c| c.0 == pid) else { return err("no such child process") };
+    let r = rt.io.children[i].1.wait();
+    finish(rt, i);
+    match r {
+        Ok(s) => ok(bx(exit_code(s) as usize)),
+        Err(e) => err(e),
+    }
+}
+// `Child.tryWait (cfg : @&) (child : @&)`: `Option UInt32`.
+fn child_try_wait<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
+    let pid = child_pid(a[1] as O);
+    let Some(i) = rt.io.children.iter().position(|c| c.0 == pid) else { return err("no such child process") };
+    match rt.io.children[i].1.try_wait() {
+        Ok(Some(s)) => {
+            finish(rt, i);
+            let some = unsafe {
+                let o = alloc_ctor(1, 1, 0);
+                ctor_set(o, 0, bx(exit_code(s) as usize));
+                o
+            };
+            ok(some)
+        }
+        Ok(None) => ok(bx(0)),
+        Err(e) => err(e),
+    }
+}
+fn child_kill<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
+    let pid = child_pid(a[1] as O);
+    if let Some(i) = rt.io.children.iter().position(|c| c.0 == pid) {
+        let _ = rt.io.children[i].1.kill();
+    }
+    ok(bx(0))
+}
+fn child_pid_prim<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+    let pid = child_pid(a[1] as O);
+    dec(a[1] as O);
+    Ok(pid as u64)
+}
+fn get_env<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+    match std::env::var(unsafe { str_ref(a[0] as O) }) {
+        Ok(v) => unsafe {
+            let s = alloc_ctor(1, 1, 0);
+            ctor_set(s, 0, mk_string(&v));
+            Ok(s as u64)
+        },
+        Err(_) => Ok(bx(0) as u64),
+    }
+}
+
+pub fn register<H: Host>(rt: &mut Rt<H>) {
+    let b = Own::Borrow;
+    let d = Own::Decl;
+    let ps: &[(&str, crate::interp::Prim<H>, Own)] = &[
+        ("IO.appPath", app_path, b),
+        ("IO.FS.Handle.mk", handle_mk, b),
+        ("IO.FS.Handle.putStr", put_str, b),
+        ("IO.FS.Handle.write", write, b),
+        ("IO.FS.Handle.flush", flush, b),
+        ("IO.FS.Handle.read", read, b),
+        ("IO.FS.Handle.getLine", get_line, b),
+        ("IO.FS.Handle.isTty", is_tty, b),
+        ("IO.FS.Handle.lock", unit_ok, b),
+        ("IO.FS.Handle.tryLock", unit_ok, b),
+        ("IO.FS.Handle.unlock", unit_ok, b),
+        ("IO.FS.createTempFile", create_temp_file, b),
+        ("IO.FS.removeFile", remove_file, b),
+        ("System.FilePath.metadata", metadata, b),
+        ("IO.Process.spawn", spawn, b),
+        ("IO.Process.Child.wait", child_wait, b),
+        ("IO.Process.Child.tryWait", child_try_wait, b),
+        ("IO.Process.Child.kill", child_kill, b),
+        ("IO.Process.Child.pid", child_pid_prim, d),
+        ("IO.getEnv", get_env, b),
+    ];
+    for (n, f, own) in ps {
+        rt.prim(n, *f, *own);
+    }
+}

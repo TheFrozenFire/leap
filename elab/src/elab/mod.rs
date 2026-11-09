@@ -1,19 +1,32 @@
 //! The term elaborator: Lean's `TermElabM` on the engine.
+pub mod ac;
 pub mod app;
 pub mod binders;
 pub mod congr;
+pub mod conv;
 pub mod decl;
+pub mod dep_rw;
 pub mod elim;
 pub mod ext;
 pub mod goal;
 pub mod induction;
+pub mod match_elab;
+pub mod matcher;
+pub mod solve_overlap;
+pub mod pattern_vars;
+pub mod meta_cases;
+pub mod norm_cast;
 pub mod kinds;
+pub mod lean_meta;
 pub mod notation;
 pub mod omega;
 pub mod omega_tac;
+pub mod predef;
 pub mod rcases;
 pub mod resolve;
 pub mod simp;
+pub mod simp_arith;
+pub mod simp_lit;
 pub mod split;
 pub mod structinst;
 pub mod tactic;
@@ -46,11 +59,14 @@ pub struct Scope {
     pub omit_types: Vec<(Syntax, usize)>,
     /// Namespaces whose scoped entries are active.
     pub active: Vec<Name>,
-    pub local_instances: Vec<Name>,
+    /// Local instances with their priorities, in the order they were added.
+    pub local_instances: Vec<(Name, u32)>,
     pub erased_instances: Vec<Name>,
     /// `attribute [-simp]` declarations.
     pub erased_simp: Vec<Name>,
     pub local_red: Vec<(Name, crate::info::Red)>,
+    /// An enclosing `@[expose] section`: its definitions' bodies are exported.
+    pub expose: bool,
 }
 
 /// The pending synthetic metavariables, oldest first, and their kinds: persistent, so that saving
@@ -97,6 +113,9 @@ pub struct Elab<C: Core> {
     /// Global simp lemmas, with the arguments left out, whose left side did not unify with a metavariable-free
     /// term in this declaration: unification at reducible transparency fails again on the same term.
     pub simp_unify_failed: rustc_hash::FxHashSet<(Name, u32, Expr)>,
+    /// Simp's parameter information of metavariable-free functions, by function, number of arguments and
+    /// transparency (as Lean's `getFunInfo` cache).
+    pub simp_param_deps: rustc_hash::FxHashMap<(Expr, usize, crate::meta::Transparency), std::rc::Rc<Vec<simp::ParamDeps>>>,
     /// Whether the last simp theorem tried failed at unifying its left side.
     pub simp_last_unify_failed: bool,
     /// The simp theorems a constant gives (by constant and direction), with their keys, shared across
@@ -105,6 +124,12 @@ pub struct Elab<C: Core> {
     /// Whether the synthesis step runs tactic blocks.
     run_tactics: bool,
     pub trace_simp: bool,
+    /// `Rewrite.Config.transparency` of the running rewrite: reducible, default for `erw`.
+    pub rw_transparency: crate::meta::Transparency,
+    /// `Rewrite.Config.occs` of the running rewrite: all occurrences, or the given ones (`nth_rw`).
+    pub rw_occs: Option<Vec<u32>>,
+    /// omega's rendered head constant names, for this declaration.
+    pub omega_heads: rustc_hash::FxHashMap<Name, std::rc::Rc<str>>,
     pub trace_omega: bool,
     pub module: Name,
     /// Errors raised while resuming postponed problems with `postponeOnError` off.
@@ -117,6 +142,40 @@ pub struct Elab<C: Core> {
     pub expr_stx: Vec<Expr>,
     /// Inside `withAutoBoundImplicit` with `autoImplicit` on: the implicit locals bound so far.
     pub auto_bound: Option<Vec<Expr>>,
+    /// Inside `withAutoBoundImplicit`: the errors of the unknown identifiers this pass elaborated as
+    /// `sorry` (Lean's `errToSorry`), which a local bound when the pass restarts may resolve.
+    pub auto_bound_sorries: Vec<String>,
+    /// The error of the last unknown dotted identifier whose first component may be bound implicitly.
+    pub unknown_dotted: Option<String>,
+    /// Inside pattern destructuring: the variables a `casesOn` generalized, with their replacements
+    /// in its minor premise.
+    pub pat_renames: Vec<(Expr, Expr)>,
+    /// The auxiliary declarations the current declaration's elaboration added, in order.
+    pub aux_decls: Vec<decl::AuxDecl>,
+    /// The entries their matcher infos and reducibility replaced in the elaboration data, restored at `reset`.
+    aux_restore: Vec<decl::AuxRestore>,
+    /// The matchers and sparse `casesOn`s the module made before the current declaration (Lean's module-local
+    /// `matcherExt` and `sparseCasesOnCacheExt`), from the corpus line.
+    pub module_matchers: Vec<Name>,
+    /// The auxiliary lemmas the module made before the current declaration (Lean's module-local `auxLemmasExt`),
+    /// from the corpus line, then the current declaration's.
+    pub module_aux_lemmas: Vec<Name>,
+    /// The declaration being elaborated, which auxiliary declarations are named after (Lean's `declName?`).
+    pub decl_name: Name,
+    /// The declaration auxiliary declarations are named after (Lean's `declName?` and the name generator's prefix,
+    /// set by `withDeclName`/`withDeclNameForAuxNaming` while a helper's parts elaborate).
+    pub aux_name_base: Name,
+    /// The next index of Lean's declaration name generator for `aux_name_base` (`DeclNameGenerator.idx`).
+    pub aux_name_idx: usize,
+    /// Whether the declaration's module is a `module` file (Lean's `env.header.isModule`).
+    pub module_file: bool,
+    /// Whether elaboration is in an exporting context (Lean's `env.isExporting`): auxiliary declarations made
+    /// outside one are private in a `module` file.
+    pub exporting: bool,
+    /// The matcher `mk_matcher` closed, added once its info is known.
+    pending_matcher: Option<(decl::AuxDecl, Option<crate::info::Red>)>,
+    /// Elaborating a `match` pattern (Lean's `inPattern`): holes and `?x` make fresh natural metavariables.
+    pub in_pattern: bool,
 }
 
 
@@ -135,6 +194,9 @@ impl<C: Core> Elab<C> {
             may_postpone: true,
             run_tactics: false,
             trace_simp: std::env::var_os("LEAP_TRACE_SIMP").is_some(),
+            rw_transparency: crate::meta::Transparency::Reducible,
+            rw_occs: None,
+            omega_heads: Default::default(),
             trace_omega: std::env::var_os("LEAP_TRACE_OMEGA").is_some(),
             module: Name::ANON,
             errors: Vec::new(),
@@ -143,13 +205,36 @@ impl<C: Core> Elab<C> {
             named_mvars: Vec::new(),
             expr_stx: Vec::new(),
             auto_bound: None,
+            auto_bound_sorries: Vec::new(),
+            unknown_dotted: None,
+            pat_renames: Vec::new(),
+            aux_decls: Vec::new(),
+            aux_restore: Vec::new(),
+            module_matchers: Vec::new(),
+            module_aux_lemmas: Vec::new(),
+            decl_name: Name::ANON,
+            aux_name_base: Name::ANON,
+            aux_name_idx: 1,
+            module_file: false,
+            exporting: true,
+            pending_matcher: None,
+            in_pattern: false,
             simp_unify_failed: Default::default(),
+            simp_param_deps: Default::default(),
             simp_last_unify_failed: false,
             simp_const_thms: Default::default(),
         }
     }
 
     pub fn reset(&mut self) {
+        for r in std::mem::take(&mut self.aux_restore).into_iter().rev() {
+            match r {
+                decl::AuxRestore::Matcher(n, Some(mi)) => drop(self.m.info_mut().matchers.insert(n, mi)),
+                decl::AuxRestore::Matcher(n, None) => drop(self.m.info_mut().matchers.remove(&n)),
+                decl::AuxRestore::Red(n, Some(r)) => drop(self.m.info_mut().red.insert(n, r)),
+                decl::AuxRestore::Red(n, None) => drop(self.m.info_mut().red.remove(&n)),
+            }
+        }
         self.m.reset();
         self.pending.clear();
         self.synth.clear();
@@ -161,7 +246,13 @@ impl<C: Core> Elab<C> {
         self.named_mvars.clear();
         self.expr_stx.clear();
         self.auto_bound = None;
+        self.auto_bound_sorries.clear();
+        self.unknown_dotted = None;
+        self.pat_renames.clear();
+        self.aux_decls.clear();
         self.simp_unify_failed.clear();
+        self.omega_heads.clear();
+        self.simp_param_deps.clear();
     }
 
     /// Syntax standing for an elaborated term.
@@ -267,7 +358,7 @@ impl<C: Core> Elab<C> {
                 E::Pi(_, _, d, b) | E::Lam(_, _, d, b) => stack.extend([d, b]),
                 E::Let(_, t, v, b, _) => stack.extend([t, v, b]),
                 E::App(f, a) => stack.extend([f, a]),
-                E::Proj(_, _, b) => stack.push(b),
+                E::Proj(_, _, b) | E::MData(_, b) => stack.push(b),
                 E::FVar(x) => stack.extend(self.m.fdecl(x).val),
                 E::MVar(m) => {
                     let i = self.m.instantiate_mvars(e);
@@ -441,6 +532,9 @@ impl<C: Core> Elab<C> {
         prios
     }
 
+    pub(super) fn synthesize_using_default_pub(&mut self) -> R<bool> {
+        self.synthesize_using_default()
+    }
     fn synthesize_using_default(&mut self) -> R<bool> {
         let pending = self.pending.clone();
         for prio in self.default_prios() {
@@ -473,7 +567,7 @@ impl<C: Core> Elab<C> {
                 let s = self.m.save();
                 let Some(ci) = self.m.find(inst) else { continue };
                 let n = ci.lparams.len();
-                let us: Vec<Level> = (0..n).map(|_| self.m.new_lmvar()).collect();
+                let us = self.fresh_levels(n);
                 let mut cand = self.m.st().cnst(inst, &us);
                 let mut ct = self.m.infer(cand)?;
                 let mut inst_mvars = Vec::new();
@@ -699,6 +793,20 @@ impl<C: Core> Elab<C> {
                 self.restore_elab(&s);
                 self.postpone_elab(stx, expected)
             }
+            // `exceptionToSorry` on an unknown dotted identifier while binding names implicitly: the pass
+            // goes on, as a later name may be bound and the pass restarted.
+            (Err(Ex::Error(msg)), _) if self.auto_bound.is_some() && self.unknown_dotted.as_ref() == Some(&msg) => {
+                self.unknown_dotted = None;
+                self.auto_bound_sorries.push(msg);
+                let ty = match expected {
+                    Some(t) => t,
+                    None => self.m.new_type_mvar(),
+                };
+                let u = self.m.get_level(ty)?;
+                let bt = self.m.k().bool_true;
+                let tt = self.m.st().cnst(bt, &[]);
+                Ok(self.mk_const_app("sorryAx", &[u], &[ty, tt]))
+            }
             (r, _) => r,
         }
     }
@@ -714,10 +822,57 @@ impl<C: Core> Elab<C> {
         Ok(mv)
     }
 
+    /// Lean's `annotation?`: the term that `e` annotates with `kind` alone.
+    pub(crate) fn annotation(&self, kind: Name, e: Expr) -> Option<Expr> {
+        let st = self.m.st_ref();
+        let E::MData(kv, x) = st.get(e) else { return None };
+        match st.kv_entries(kv) {
+            [(k, crate::expr::KVal::Bool(true))] if *k == kind => Some(x),
+            _ => None,
+        }
+    }
+
+    /// Lean's `cleanupAnnotations`: `e` without metadata and type annotations at the root.
+    pub(crate) fn cleanup_annotations(&mut self, mut e: Expr) -> Expr {
+        loop {
+            let mut e2 = e;
+            while let E::MData(_, x) = self.m.st_ref().get(e2) {
+                e2 = x;
+            }
+            let e2 = self.m.consume_type_annotations(e2);
+            if e2 == e {
+                return e;
+            }
+            e = e2;
+        }
+    }
+
+    /// Lean's `Expr.isTrue`.
+    pub(crate) fn is_true(&mut self, e: Expr) -> bool {
+        let e = self.cleanup_annotations(e);
+        self.m.st_ref().is_const_of(e, self.m.k().true_)
+    }
+
+    /// Lean's `Expr.isFalse`.
+    pub(crate) fn is_false(&mut self, e: Expr) -> bool {
+        let e = self.cleanup_annotations(e);
+        self.m.st_ref().is_const_of(e, self.m.k().false_)
+    }
+
+    /// Lean's `mkAnnotation`.
+    pub(crate) fn mk_annotation(&mut self, kind: Name, e: Expr) -> Expr {
+        let kv = self.m.st().kv(&[(kind, crate::expr::KVal::Bool(true))]);
+        self.m.st().mdata(kv, e)
+    }
+
     fn blocks_implicit_lambda(&self, stx: &Syntax) -> bool {
         let k = stx.kind();
         let kk = &self.k;
         if k == kk.explicit || k == kk.no_implicit_lambda || k == kk.type_ascription && false || k == kk.hole || k == kk.synthetic_hole {
+            return true;
+        }
+        // `isTacticBlock` and `isExplicitApp`.
+        if k == kk.by_tactic || k == kk.app && stx.arg(0).kind() == kk.explicit {
             return true;
         }
         if k == kk.fun_ {
@@ -739,7 +894,7 @@ impl<C: Core> Elab<C> {
     }
 
     fn try_implicit_lambda(&mut self, stx: &Syntax, expected: Expr) -> R<ImplicitLambda> {
-        if self.blocks_implicit_lambda(stx) {
+        if self.blocks_implicit_lambda(stx) || self.annotation(self.m.k().no_implicit_lambda, expected).is_some() {
             return Ok(ImplicitLambda::No);
         }
         let et = self.m.instantiate_mvars(expected);
@@ -821,6 +976,9 @@ impl<C: Core> Elab<C> {
 
     /// `coerce?`: `Ok(None)` if no coercion exists, `Err(Stuck)` if it cannot be decided yet.
     pub fn coerce(&mut self, e: Expr, expected: Expr) -> R<Option<Expr>> {
+        if let Some(r) = self.coerce_monad_lift(e, expected)? {
+            return Ok(Some(r));
+        }
         let ex = self.m.whnf_r(expected);
         if matches!(self.m.st().get(ex), E::Pi(..))
             && let Some(f) = self.coerce_to_function(e)?
@@ -831,6 +989,91 @@ impl<C: Core> Elab<C> {
             }
         }
         self.coerce_simple(e, expected)
+    }
+
+    /// Lean's `isTypeApp?`: `m α` of `t` at reducible transparency.
+    fn type_app(&mut self, t: Expr) -> Option<(Expr, Expr)> {
+        let w = self.m.with_transparency(crate::meta::Transparency::Reducible, |m| m.whnf(t));
+        match self.m.st_ref().get(w) {
+            E::App(m, a) => Some((self.m.instantiate_mvars(m), self.m.instantiate_mvars(a))),
+            _ => None,
+        }
+    }
+
+    /// The universes `u, v` of a type constructor `m : Type u → Type v`.
+    fn type_ctor_levels(&mut self, m: Expr) -> R<Option<(Level, Level)>> {
+        let t = self.m.infer(m)?;
+        let t = self.m.whnf(t);
+        let E::Pi(_, _, d, b) = self.m.st_ref().get(t) else { return Ok(None) };
+        let (E::Sort(a), E::Sort(c)) = (self.m.st_ref().get(d), self.m.st_ref().get(b)) else { return Ok(None) };
+        Ok(self.m.dec_level(a).zip(self.m.dec_level(c)))
+    }
+
+    /// Lean's `isMonad?`: a `Monad m` instance.
+    fn monad_inst(&mut self, m: Expr) -> R<Option<Expr>> {
+        let Some((u, v)) = self.type_ctor_levels(m)? else { return Ok(None) };
+        let monad = self.n("Monad");
+        let c = self.m.st().cnst(monad, &[u, v]);
+        let ty = self.m.st().app(c, m);
+        self.m.synth_instance(ty).or(Ok(None))
+    }
+
+    /// Lean's `coerceMonadLift?`: `e : m α` at expected type `n β`, by `coeM` when `m` and `n`
+    /// unify, else by `liftM` through `MonadLiftT m n` (`autoLift`).
+    fn coerce_monad_lift(&mut self, e: Expr, expected: Expr) -> R<Option<Expr>> {
+        let expected = self.m.instantiate_mvars(expected);
+        let et = self.m.infer(e)?;
+        let et = self.m.instantiate_mvars(et);
+        let Some((n, beta)) = self.type_app(expected) else { return Ok(None) };
+        let Some((m, alpha)) = self.type_app(et) else { return Ok(None) };
+        let saved = self.save_elab();
+        if self.m.is_def_eq(m, n)? {
+            let Some(monad) = self.monad_inst(n)? else {
+                self.restore_elab(&saved);
+                return Ok(None);
+            };
+            // `Lean.Internal.coeM` with its `∀ a, CoeT α a β` instance synthesized.
+            let r = (|| -> R<Option<Expr>> {
+                let Some((u, v)) = self.type_ctor_levels(n)? else { return Ok(None) };
+                let x = self.n("a");
+                let coe_t = self.m.k().coe_t;
+                let su = self.m.st().lv.succ(u);
+                let ct = self.m.st().cnst(coe_t, &[su, su]);
+                let saved_lctx = self.m.lctx();
+                let a = self.m.push_local(x, alpha, None, BI::Default, false);
+                let body = self.m.st().apps(ct, &[alpha, a, beta]);
+                let pi = self.m.mk_forall(&[a], body);
+                self.m.set_lctx(saved_lctx);
+                let Some(inst) = self.m.synth_instance(pi?)? else { return Ok(None) };
+                let coe_m = self.n("Lean.Internal.coeM");
+                let f = self.m.st().cnst(coe_m, &[u, v]);
+                let r = self.m.st().apps(f, &[m, alpha, beta, inst, monad, e]);
+                Ok(Some(self.expand_coe(r)))
+            })();
+            return match r {
+                Ok(Some(r)) => Ok(Some(r)),
+                _ => {
+                    self.restore_elab(&saved);
+                    Ok(None)
+                }
+            };
+        }
+        self.restore_elab(&saved);
+        // `liftM` through `MonadLiftT m n`, the domains of `m` and `n` at one universe.
+        let (Some((u, v)), Some((u2, w))) = (self.type_ctor_levels(m)?, self.type_ctor_levels(n)?) else { return Ok(None) };
+        let (su, su2) = (self.m.st().sort(u), self.m.st().sort(u2));
+        if !self.m.is_def_eq(su, su2)? {
+            return Ok(None);
+        }
+        let lift_t = self.n("MonadLiftT");
+        let c = self.m.st().cnst(lift_t, &[u, v, w]);
+        let ty = self.m.st().apps(c, &[m, n]);
+        let Ok(Some(inst)) = self.m.synth_instance(ty) else { return Ok(None) };
+        let lift_m = self.n("liftM");
+        let f = self.m.st().cnst(lift_m, &[u, v, w]);
+        let r = self.m.st().apps(f, &[m, n, inst, alpha, e]);
+        let rt = self.m.infer(r)?;
+        if self.m.is_def_eq(expected, rt)? { Ok(Some(r)) } else { Ok(None) }
     }
 
     fn coerce_simple(&mut self, e: Expr, expected: Expr) -> R<Option<Expr>> {
@@ -1047,7 +1290,7 @@ impl<C: Core> Elab<C> {
                 self.collect_level_mvars(v, out, seen);
                 self.collect_level_mvars(b, out, seen);
             }
-            E::Proj(_, _, x) => self.collect_level_mvars(x, out, seen),
+            E::Proj(_, _, x) | E::MData(_, x) => self.collect_level_mvars(x, out, seen),
             _ => {}
         }
     }
@@ -1098,6 +1341,10 @@ fn expand_coe_go<C: Core>(m: &mut C, e: Expr, depth: u32) -> Expr {
             let t2 = expand_coe_go(m, t, depth + 1);
             let b2 = expand_coe_go(m, b, depth + 1);
             m.st().pi(x, bi, t2, b2)
+        }
+        E::MData(kv, x) => {
+            let x2 = expand_coe_go(m, x, depth + 1);
+            m.st().mdata(kv, x2)
         }
         _ => e,
     }

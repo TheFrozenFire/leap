@@ -1,7 +1,7 @@
 import Lean
 import JS.Syntax
 
-/-! JSON decoding for the constructor encoding of `JS.Module`. Errors include the path from
+/-! JSON decoding for the constructor encoding of `JS.Program` and `JS.Module`. Errors include the path from
 `$` to the field or constructor argument that violates the syntax contract. -/
 
 namespace JS
@@ -498,9 +498,56 @@ end
 
 end Decode
 
-def Module.ofJson (j : Lean.Json) : Except String Module := do
-  Decode.fields "$" j ["body", "exports"]
-  return ⟨← Decode.list Decode.stmt "$.body" (← Decode.field "$" j "body"),
-    ← Decode.list (Decode.pair Decode.string Decode.string) "$.exports" (← Decode.field "$" j "exports")⟩
+def ImportName.ofJson : Decode.Decoder ImportName := fun p j => do
+  let (tag, args) ← Decode.node p j
+  match tag with
+  | "name" => do
+    Decode.arity p tag args 1
+    pure (.name (← Decode.string s!"{p}.args[0]" args[0]!))
+  | "namespaceObject" => do
+    Decode.arity p tag args 0
+    pure .namespaceObject
+  | _ => Decode.bad p s!"unknown ImportName constructor {tag}"
+
+def ImportEntry.ofJson : Decode.Decoder ImportEntry := fun p j => do
+  Decode.fields p j ["moduleRequest", "importName", "localName"]
+  return ⟨← Decode.string s!"{p}.moduleRequest" (← Decode.field p j "moduleRequest"),
+    ← ImportName.ofJson s!"{p}.importName" (← Decode.field p j "importName"),
+    ← Decode.string s!"{p}.localName" (← Decode.field p j "localName")⟩
+
+def IndirectExport.ofJson : Decode.Decoder IndirectExport := fun p j => do
+  Decode.fields p j ["exportName", "moduleRequest", "importName"]
+  return ⟨← Decode.string s!"{p}.exportName" (← Decode.field p j "exportName"),
+    ← Decode.string s!"{p}.moduleRequest" (← Decode.field p j "moduleRequest"),
+    ← ImportName.ofJson s!"{p}.importName" (← Decode.field p j "importName")⟩
+
+/-- A module at the JSON path `p`. -/
+def Module.ofJson : Decode.Decoder Module := fun p j => do
+  Decode.fields p j ["body", "requests", "imports", "exports", "indirectExports", "starExports"]
+  return ⟨← Decode.list Decode.stmt s!"{p}.body" (← Decode.field p j "body"),
+    ← Decode.list Decode.string s!"{p}.requests" (← Decode.field p j "requests"),
+    ← Decode.list ImportEntry.ofJson s!"{p}.imports" (← Decode.field p j "imports"),
+    ← Decode.list (Decode.pair Decode.string Decode.string) s!"{p}.exports" (← Decode.field p j "exports"),
+    ← Decode.list IndirectExport.ofJson s!"{p}.indirectExports" (← Decode.field p j "indirectExports"),
+    ← Decode.list Decode.string s!"{p}.starExports" (← Decode.field p j "starExports")⟩
+
+def ProgramModule.ofJson : Decode.Decoder ProgramModule := fun p j => do
+  Decode.fields p j ["file", "module", "resolved"]
+  return ⟨← Decode.string s!"{p}.file" (← Decode.field p j "file"),
+    ← Module.ofJson s!"{p}.module" (← Decode.field p j "module"),
+    ← Decode.list (Decode.pair Decode.string (fun p j => j.getNat?.mapError fun _ => s!"{p}: expected natural number"))
+        s!"{p}.resolved" (← Decode.field p j "resolved")⟩
+
+/-- A program; every request of every module resolves to one of its modules. -/
+def Program.ofJson (j : Lean.Json) : Except String Program := do
+  Decode.fields "$" j ["modules"]
+  let modules ← Decode.list ProgramModule.ofJson "$.modules" (← Decode.field "$" j "modules")
+  if modules.isEmpty then Decode.bad "$.modules" "expected an entry module"
+  for (pm, i) in modules.zipIdx do
+    for request in pm.module.requests do
+      match pm.resolved.lookup request with
+      | some n => if n ≥ modules.length then Decode.bad s!"$.modules[{i}].resolved" s!"no module {n}"
+      | none => Decode.bad s!"$.modules[{i}].resolved" s!"the request {request} is not resolved"
+  return ⟨modules⟩
 
 end JS

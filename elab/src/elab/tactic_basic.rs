@@ -95,7 +95,10 @@ impl<C: Core> Elab<C> {
     pub(super) fn tac_clear(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
         let mut g = self.main_goal_pub(goals)?;
         self.goal_type(g);
-        let xs = self.local_ids(&stx.arg(1))?;
+        // `sortFVarIds`: cleared from the last in the context.
+        let mut xs = self.local_ids(&stx.arg(1))?;
+        let order = self.m.ctx_fvars(self.m.lctx());
+        xs.sort_by_key(|x| order.iter().position(|y| y == x));
         for &x in xs.iter().rev() {
             g = self.clear(g, x)?;
         }
@@ -140,7 +143,16 @@ impl<C: Core> Elab<C> {
             [h] => self.m.fdecl(*h).ty,
             _ => return err("change: one location expected"),
         };
-        let t = self.with_synthesize_partial(|el| el.elab_type(t_stx))?;
+        // Lean's `elabChange`: `runTermElab` synthesizes everything (tactic blocks included) after
+        // unifying with the old type, retried once after synthesizing with postponement.
+        let t = self.with_synthesize(|el| {
+            let t = el.elab_type(t_stx)?;
+            if !el.m.is_def_eq(t, old)? {
+                el.synthesize(super::Postpone::Partial)?;
+                el.m.is_def_eq(t, old)?;
+            }
+            Ok(t)
+        })?;
         let ok = {
             let o = self.m.cfg_mut().assign_synthetic_opaque;
             self.m.cfg_mut().assign_synthetic_opaque = true;
@@ -161,6 +173,108 @@ impl<C: Core> Elab<C> {
             [h] => goals[0] = self.replace_local_defeq(g, *h, t)?,
             _ => unreachable!(),
         }
+        Ok(())
+    }
+
+    /// Mathlib's `apply t at h`: `t`'s binders as metavariables up to the first whose type is `h`'s
+    /// (`forallMetaTelescopeReducingUntilDefEq`), the unassigned instance arguments synthesized where
+    /// they can be, then `note h := t ms h` with the old `h` cleared where possible; the other
+    /// metavariables are new goals.
+    pub(super) fn tac_apply_at(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        let g = self.main_goal_pub(goals)?;
+        self.goal_type(g);
+        let new = self.with_synthesize(|me| {
+            let f = me.elab_term_for_apply(&stx.arg(1))?;
+            let Some(n) = stx.arg(3).ident_name() else { return err("apply at: hypothesis expected") };
+            let Some((hx, fs)) = me.resolve_local(n) else { return err("apply at: unknown hypothesis") };
+            if !fs.is_empty() {
+                return err("apply at: unknown hypothesis");
+            }
+            let hid = me.m.fvar_id(hx);
+            let (hname, hty) = {
+                let d = me.m.fdecl(hid);
+                (d.name, d.ty)
+            };
+            let mut t = me.m.infer(f)?;
+            let mut ms = Vec::new();
+            let mut bis = Vec::new();
+            loop {
+                let (m1, b1, rest) = me.meta_telescope(t, 1);
+                if m1.len() != 1 {
+                    return err("apply at: the hypothesis is no argument of the term");
+                }
+                ms.push(m1[0]);
+                bis.push(b1[0]);
+                t = rest;
+                let mt = me.m.infer(m1[0])?;
+                if me.m.is_def_eq(mt, hty)? {
+                    break;
+                }
+            }
+            for (&m, &b) in ms.iter().zip(&bis) {
+                if b == BI::Inst && !me.m.is_assigned(me.mvar_id(m)) {
+                    let ty = me.m.infer(m)?;
+                    if let Ok(Some(v)) = me.m.synth_instance(ty) {
+                        me.m.is_def_eq(m, v)?;
+                    }
+                }
+            }
+            let mut args = ms[..ms.len() - 1].to_vec();
+            args.push(hx);
+            let v = me.m.st().apps(f, &args);
+            let vt = me.m.infer(v)?;
+            let vt = me.m.instantiate_mvars(vt);
+            let g2 = me.assert_hyp(g, hname, vt, v)?;
+            let (_, g3) = me.intro_n(g2, 1, &[hname], false, true)?;
+            let g4 = me.try_clear(g3, hid);
+            let mut new = vec![g4];
+            new.extend(ms[..ms.len() - 1].iter().map(|&m| me.mvar_id(m)));
+            Ok(new)
+        })?;
+        let new: Goals = new.into_iter().filter(|&m| !self.m.is_assigned(m)).collect();
+        goals.splice(0..1, new);
+        Ok(())
+    }
+
+    /// Mathlib's `beta_reduce (at loc)?` (`runDefEqTactic` with `Core.betaReduce`, no defeq
+    /// check): every head beta redex reduced, in the target or the hypotheses.
+    pub(super) fn tac_beta_reduce(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        let mut g = self.main_goal_pub(goals)?;
+        self.goal_type(g);
+        let loc = stx.arg(1);
+        let (hyps, target) = if loc.nargs() == 0 {
+            (Vec::new(), true)
+        } else {
+            match self.expand_location(&loc.arg(0)) {
+                Some((hs, t)) => {
+                    let mut xs = Vec::new();
+                    for h in &hs {
+                        let Some(n) = h.ident_name() else { return err("beta_reduce at: hypothesis expected") };
+                        let Some((x, _)) = self.resolve_local(n) else { return err("beta_reduce at: unknown hypothesis") };
+                        xs.push(self.m.fvar_id(x));
+                    }
+                    (xs, t)
+                }
+                None => (self.m.ctx_fvars(self.m.lctx()), true),
+            }
+        };
+        for x in hyps {
+            self.goal_type(g);
+            let ty = self.m.fdecl(x).ty;
+            let ty = self.m.instantiate_mvars(ty);
+            let ty2 = beta_reduce_all(self.m.st(), ty);
+            if ty2 != ty {
+                g = self.replace_local_defeq(g, x, ty2)?;
+            }
+        }
+        if target {
+            let t = self.goal_type(g);
+            let t2 = beta_reduce_all(self.m.st(), t);
+            let ng = self.m.new_mvar(t2, MKind::SyntheticOpaque);
+            self.m.assign(g, ng);
+            g = self.mvar_id(ng);
+        }
+        goals[0] = g;
         Ok(())
     }
 
@@ -328,6 +442,10 @@ impl<C: Core> Elab<C> {
             [it] if it.arg(0).nargs() == 2 && it.arg(0).arg(0).atom_val() == Some("+") && it.arg(0).arg(1).ident_name() == Some(self.m.n("kernel")) => true,
             _ => return err("decide: configuration not supported"),
         };
+        self.decide_core(kernel, goals)
+    }
+
+    fn decide_core(&mut self, kernel: bool, goals: &mut Goals) -> R<()> {
         let g = self.main_goal_pub(goals)?;
         let p = self.goal_type(g);
         if self.m.st_ref().has_mvar(p) {
@@ -356,6 +474,348 @@ impl<C: Core> Elab<C> {
         self.m.assign(g, v);
         goals.remove(0);
         Ok(())
+    }
+
+    /// `generalize (h :)? e = x, … (at loc)?` (Lean's `evalGeneralize` and `generalizeHyp`): the
+    /// hypotheses of `loc` that mention one of the terms are reverted, generalized with the target,
+    /// and introduced again.
+    pub(super) fn tac_generalize(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        let g = self.main_goal_pub(goals)?;
+        self.goal_type(g);
+        let hyps: Vec<u32> = match self.expand_location(&stx.arg(2)) {
+            _ if stx.arg(2).nargs() == 0 => Vec::new(),
+            Some((hs, _)) => {
+                let mut out = Vec::new();
+                for h in &hs {
+                    let Some(n) = h.ident_name() else { return err("generalize at: hypothesis expected") };
+                    let Some((x, _)) = self.resolve_local(n) else { return err("generalize at: unknown hypothesis") };
+                    out.push(self.m.fvar_id(x));
+                }
+                out
+            }
+            // `at *`: every hypothesis (`getLocalHyps`).
+            None => self.m.ctx_fvars(self.m.lctx()),
+        };
+        let mut args = Vec::new();
+        for (i, a) in stx.arg(1).args().iter().enumerate() {
+            if i % 2 == 1 {
+                continue;
+            }
+            let h = if a.arg(0).nargs() > 0 { a.arg(0).arg(0).ident_name() } else { None };
+            let e = self.with_synthesize(|el| el.elab_term(&a.arg(1), None, true, true))?;
+            args.push((e, a.arg(3).ident_name(), h));
+        }
+        let mut revert = Vec::new();
+        for x in hyps {
+            let t = self.m.fdecl(x).ty;
+            let t = self.m.instantiate_mvars(t);
+            let mut found = false;
+            for &(e, _, _) in &args {
+                let e = self.m.instantiate_mvars(e);
+                let a = self.m.with_transparency(T::Reducible, |m| m.kabstract(t, e))?;
+                found |= self.m.st_ref().ex.lbr(a) > 0;
+            }
+            if found {
+                revert.push(x);
+            }
+        }
+        if revert.is_empty() {
+            let (_, g2) = self.generalize(g, &args)?;
+            goals[0] = g2;
+            return Ok(());
+        }
+        let (reverted, g1) = self.revert(g, &revert, true)?;
+        let (_, g2) = self.generalize(g1, &args)?;
+        let names: Vec<Name> = reverted.iter().map(|&x| self.m.fdecl(x).name).collect();
+        let (_, g3) = self.intro_n(g2, reverted.len(), &names, false, true)?;
+        goals[0] = g3;
+        Ok(())
+    }
+
+    /// `classical tacs` (Lean's `Elab.Tactic.classical`): `tacs` with `Classical.propDecidable` a
+    /// local instance at priority 10.
+    pub(super) fn tac_classical(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        let (active, erased) = (self.scope.active.clone(), self.scope.erased_instances.clone());
+        let local = self.scope.local_instances.clone();
+        let mut inner = local.clone();
+        inner.push((self.m.n("Classical.propDecidable"), 10));
+        self.scope.local_instances = inner.clone();
+        self.m.set_scope(&active, &inner, &erased);
+        let r = self.eval_tactic(&stx.arg(1), goals);
+        self.scope.local_instances = local.clone();
+        self.m.set_scope(&active, &local, &erased);
+        r
+    }
+
+    /// `trivial`: the first of its `macro_rules` expansions that succeeds, the latest first:
+    /// `apply And.intro <;> trivial`, `apply True.intro`, `decide`, `contradiction`, `rfl`,
+    /// `assumption`.
+    pub(super) fn tac_trivial(&mut self, goals: &mut Goals) -> R<()> {
+        let and_intro = self.m.n("And.intro");
+        let and = self.backtracking(goals, |me, gs| {
+            let g = me.main_goal_pub(gs)?;
+            let mut inner = vec![g];
+            me.apply_const_pub(and_intro, &mut inner)?;
+            let mut out = Vec::new();
+            for h in inner {
+                let mut one = vec![h];
+                me.tac_trivial(&mut one)?;
+                out.extend(one);
+            }
+            gs.splice(0..1, out);
+            Ok(())
+        });
+        if and.is_ok() {
+            return Ok(());
+        }
+        let true_intro = self.m.n("True.intro");
+        let alts: [fn(&mut Self, &mut Goals) -> R<()>; 4] = [
+            |me, gs| me.decide_core(false, gs),
+            |me, gs| me.tac_contradiction(gs),
+            |me, gs| me.tac_rfl(gs),
+            |me, gs| me.tac_assumption_pub(gs),
+        ];
+        if self.backtracking(goals, |me, gs| me.apply_const_pub(true_intro, gs)).is_ok() {
+            return Ok(());
+        }
+        for alt in alts {
+            if self.backtracking(goals, alt).is_ok() {
+                return Ok(());
+            }
+        }
+        and
+    }
+
+    /// `contradiction` (Lean's `MVarId.contradictionCore` with the default configuration): a proof
+    /// of `False` nested in the target as `False.elim`, or a hypothesis that refutes itself: `¬p`
+    /// with `p` among the hypotheses, `a ≠ a`, an equation between different constructors, a
+    /// closed proposition that `decide` evaluates to `false`, or a type that `cases` eliminates
+    /// without alternatives.
+    pub(super) fn tac_contradiction(&mut self, goals: &mut Goals) -> R<()> {
+        let g = self.main_goal_pub(goals)?;
+        if !self.contradiction_core(g)? {
+            return err("contradiction: failed");
+        }
+        goals.remove(0);
+        Ok(())
+    }
+
+    /// Lean's `MVarId.contradictionCore` with the default configuration: whether `g` was closed.
+    pub(super) fn contradiction_core(&mut self, g: u32) -> R<bool> {
+        let target = self.goal_type(g);
+        let u = self.m.get_level(target)?;
+        if let Some(p) = self.nested_false_elim(target) {
+            let v = self.mk_const_app("False.elim", &[u], &[target, p]);
+            self.m.assign(g, v);
+            return Ok(true);
+        }
+        let xs = self.m.ctx_fvars(self.m.lctx());
+        for &x in &xs {
+            let t = self.m.fdecl(x).ty;
+            let t = self.m.instantiate_mvars(t);
+            let h = self.m.st().fvar(x);
+            // `(h : ¬p) (h' : p)`.
+            if let Some(p) = self.match_not(t) {
+                for &y in xs.iter().rev() {
+                    let yt = self.m.fdecl(y).ty;
+                    let s = self.m.save();
+                    if self.m.is_def_eq(p, yt)? {
+                        let hy = self.m.st().fvar(y);
+                        let f = self.m.st().app(h, hy);
+                        let v = self.mk_const_app("False.elim", &[u], &[target, f]);
+                        self.m.assign(g, v);
+                        return Ok(true);
+                    }
+                    self.m.restore(s);
+                }
+            }
+            // `(h : Nat.hasNotBit mask i)` with that bit set.
+            if let Some(prf) = self.refutable_has_not_bit(t)? {
+                let p = self.m.infer(prf)?;
+                let v = self.mk_const_app("absurd", &[u], &[p, target, prf, h]);
+                self.m.assign(g, v);
+                return Ok(true);
+            }
+            let tw = self.m.whnf_r(t);
+            let (f, args) = self.m.st_ref().app_args(tw);
+            let head = self.m.st_ref().const_name(f).map(|c| self.m.st_ref().names.display(c));
+            // `(h : a ≠ a)`.
+            if head.as_deref() == Some("Ne") && args.len() == 3 {
+                let s = self.m.save();
+                if self.m.is_def_eq(args[1], args[2])? {
+                    let refl = self.mk_eq_refl(args[1])?;
+                    let eq = self.mk_eq(args[1], args[1])?;
+                    let v = self.mk_const_app("absurd", &[u], &[eq, target, refl, h]);
+                    self.m.assign(g, v);
+                    return Ok(true);
+                }
+                self.m.restore(s);
+            }
+            let is_eq = head.as_deref() == Some("Eq") && args.len() == 3;
+            // `(h : ctor₁ … = ctor₂ …)`.
+            if is_eq && self.different_ctors(args[1], args[2]) {
+                let v = self.mk_no_confusion(target, h)?;
+                self.m.assign(g, v);
+                return Ok(true);
+            }
+            // `(h : p)` with `decide p` evaluating to `false`.
+            if !self.m.st_ref().has_fvar(t) && !self.m.st_ref().has_mvar(t) && self.m.is_prop(t) {
+                let dec = self.mk_const_app("Decidable", &[], &[t]);
+                if let Ok(Some(inst)) = self.m.synth_instance(dec) {
+                    let d = self.mk_const_app("Decidable.decide", &[], &[t, inst]);
+                    let fls = self.mk_const_app("Bool.false", &[], &[]);
+                    let r = self.m.with_transparency(T::Default, |m| m.whnf(d));
+                    if r == fls {
+                        let one = self.m.st().lv.one();
+                        let boolc = self.mk_const_app("Bool", &[], &[]);
+                        let refl = self.mk_const_app("Eq.refl", &[one], &[boolc, d]);
+                        let hn = self.mk_const_app("of_decide_eq_false", &[], &[t, inst, refl]);
+                        let v = self.mk_const_app("absurd", &[u], &[t, target, h, hn]);
+                        self.m.assign(g, v);
+                        return Ok(true);
+                    }
+                }
+            }
+            // `(h : HEq (ctor₁ …) (ctor₂ …))` over one type.
+            let is_heq = head.as_deref() == Some("HEq") && args.len() == 4;
+            if is_heq && self.different_ctors(args[1], args[3]) {
+                let s = self.m.save();
+                if self.m.is_def_eq(args[0], args[2])? {
+                    let u = self.m.get_level(args[0])?;
+                    let eq = self.mk_const_app("eq_of_heq", &[u], &[args[0], args[1], args[3], h]);
+                    let v = self.mk_no_confusion(target, eq)?;
+                    self.m.assign(g, v);
+                    return Ok(true);
+                }
+                self.m.restore(s);
+            }
+            // `(h : T)` for an inductive `T` without constructors or with indices.
+            if !is_eq && !is_heq && self.elim_empty_candidate(t) {
+                let s = self.save_elab();
+                let g2 = self.exfalso_goal(g)?;
+                let mut fuel = 16;
+                if self.elim_empty_inductive(g2, x, &mut fuel)? {
+                    return Ok(true);
+                }
+                self.restore_elab(&s);
+                self.goal_type(g);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Lean's `ElimEmptyInductive.elim`: `cases` on `x` leaves only goals with a field that is itself eliminated.
+    fn elim_empty_inductive(&mut self, g: u32, x: u32, fuel: &mut usize) -> R<bool> {
+        if *fuel == 0 {
+            return Ok(false);
+        }
+        *fuel -= 1;
+        let s = self.save_elab();
+        let Ok(subgoals) = self.meta_cases(g, x, &[], false, None) else {
+            self.restore_elab(&s);
+            return Ok(false);
+        };
+        for sg in subgoals {
+            self.goal_type(sg.g);
+            let mut found = false;
+            for &f in &sg.fields {
+                let f = self.fsub_apply(&sg.subst, f);
+                if let E::FVar(y) = self.m.st_ref().get(f) {
+                    let yt = self.m.fdecl(y).ty;
+                    if self.elim_empty_candidate(yt) && self.elim_empty_inductive(sg.g, y, fuel)? {
+                        found = true;
+                        break;
+                    }
+                }
+            }
+            if !found {
+                self.restore_elab(&s);
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Lean's `refutableHasNotBit?`: a proof that the bit `Nat.hasNotBit mask i` denies is set, for a closed `i`.
+    fn refutable_has_not_bit(&mut self, t: Expr) -> R<Option<Expr>> {
+        let (f, args) = self.m.st_ref().app_args(t);
+        let hnb = self.m.n("Nat.hasNotBit");
+        if self.m.st_ref().const_name(f) != Some(hnb) || args.len() != 2 {
+            return Ok(None);
+        }
+        let (mask, bit) = (args[0], args[1]);
+        let bit = self.m.whnf(bit);
+        if self.m.st_ref().has_fvar(bit) {
+            return Ok(None);
+        }
+        let t2 = self.mk_const_app("Nat.hasNotBit", &[], &[mask, bit]);
+        let Some(ne) = self.m.unfold_definition(t2) else { return Ok(None) };
+        let ne = self.m.st().head_beta(ne);
+        let (_, nargs) = self.m.st_ref().app_args(ne);
+        if nargs.len() != 3 {
+            return Ok(None);
+        }
+        let (lhs, rhs) = (nargs[1], nargs[2]);
+        if !self.m.is_def_eq(lhs, rhs)? {
+            return Ok(None);
+        }
+        let one = self.m.st().lv.one();
+        let b = self.mk_const_app("Bool", &[], &[]);
+        let tt = self.mk_const_app("Bool.true", &[], &[]);
+        let rfl = self.mk_const_app("Eq.refl", &[one], &[b, tt]);
+        Ok(Some(self.mk_const_app("Nat.eq_of_beq_eq_true", &[], &[lhs, rhs, rfl])))
+    }
+
+    /// Lean's `nestedFalseElim`: the proof `p` of some `False.elim p` in `e` without loose bound
+    /// variables.
+    fn nested_false_elim(&mut self, e: Expr) -> Option<Expr> {
+        let fe = self.m.n("False.elim");
+        let mut stack = vec![e];
+        while let Some(e) = stack.pop() {
+            let (f, args) = self.m.st_ref().app_args(e);
+            if self.m.st_ref().const_name(f) == Some(fe) && args.len() == 2 && self.m.st_ref().ex.lbr(args[1]) == 0 {
+                return Some(args[1]);
+            }
+            match self.m.st_ref().get(e) {
+                E::App(f, a) => stack.extend([f, a]),
+                E::Lam(_, _, d, b) | E::Pi(_, _, d, b) => stack.extend([d, b]),
+                E::Let(_, t, v, b, _) => stack.extend([t, v, b]),
+                E::Proj(_, _, x) | E::MData(_, x) => stack.push(x),
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// Lean's `matchNot?`: `p` of `¬p` or `p → False`.
+    pub(super) fn match_not(&mut self, t: Expr) -> Option<Expr> {
+        let t = self.m.whnf_r(t);
+        let (f, args) = self.m.st_ref().app_args(t);
+        if self.m.st_ref().const_name(f) == Some(self.m.n("Not")) && args.len() == 1 {
+            return Some(args[0]);
+        }
+        if let E::Pi(_, _, d, b) = self.m.st_ref().get(t)
+            && self.m.st_ref().ex.lbr(b) == 0
+            && self.m.st_ref().const_name(b) == Some(self.m.n("False"))
+        {
+            return Some(d);
+        }
+        None
+    }
+
+    /// Whether `a` and `b` are applications of different constructors.
+    fn different_ctors(&mut self, a: Expr, b: Expr) -> bool {
+        let (Some(ca), Some(cb)) = (self.ctor_app_pub(a), self.ctor_app_pub(b)) else { return false };
+        ca != cb
+    }
+
+    /// Lean's `isElimEmptyInductiveCandidate`: an inductive type without constructors, or with
+    /// indices.
+    fn elim_empty_candidate(&mut self, t: Expr) -> bool {
+        let t = self.m.with_transparency(T::Default, |m| m.whnf(t));
+        let f = self.m.st_ref().app_fn(t);
+        let Some(c) = self.m.st_ref().const_name(f) else { return false };
+        matches!(self.m.const_kind(c), Some(crate::env::Kind::Induct { ctors, nindices, .. }) if ctors.is_empty() || *nindices > 0)
     }
 
     /// `funext x y …`: `apply funext; intro x` per name; without names, `repeat (apply funext; intro)`.
@@ -395,4 +855,17 @@ impl<C: Core> Elab<C> {
         let ctor = ctors[right as usize];
         self.apply_const_pub(ctor, goals)
     }
+}
+
+/// Lean's `Core.betaReduce`: every subterm that is a head beta redex reduced, the result again.
+fn beta_reduce_all(st: &mut crate::env::Store, e: Expr) -> Expr {
+    st.replace(e, &mut |st, sub, _| {
+        let f = st.app_fn(sub);
+        if st.app_nargs(sub) > 0 && matches!(st.get(f), E::Lam(..)) {
+            let h = st.head_beta(sub);
+            Some(beta_reduce_all(st, h))
+        } else {
+            None
+        }
+    })
 }

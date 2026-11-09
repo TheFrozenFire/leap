@@ -211,9 +211,10 @@ structure IterOnly (s s' : State) (it : Loc) : Prop where
   size : s.objs.size ≤ s'.objs.size
   objs : ∀ l, l < s.objs.size → l ≠ it → s'.obj? l = s.obj? l
   closures : ClosuresFrom s s'
+  modules : s'.modules = s.modules
 
 theorem IterOnly.refl (s : State) (it : Loc) : IterOnly s s it :=
-  ⟨rfl, rfl, rfl, Nat.le_refl _, fun _ _ _ => rfl, fun _ o _ h hk => ⟨o, h, hk⟩⟩
+  ⟨rfl, rfl, rfl, Nat.le_refl _, fun _ _ _ => rfl, fun _ o _ h hk => ⟨o, h, hk⟩, rfl⟩
 
 theorem IterOnly.trans {s₁ s₂ s₃ : State} {it : Loc} (h₁ : IterOnly s₁ s₂ it) (h₂ : IterOnly s₂ s₃ it) :
     IterOnly s₁ s₃ it :=
@@ -221,11 +222,11 @@ theorem IterOnly.trans {s₁ s₂ s₃ : State} {it : Loc} (h₁ : IterOnly s₁
     Nat.le_trans h₁.size h₂.size, fun l hl hne => (h₂.objs l (Nat.lt_of_lt_of_le hl h₁.size) hne).trans (h₁.objs l hl hne),
     fun l o c h hk => by
       obtain ⟨o', h', hk'⟩ := h₂.closures l o c h hk
-      exact h₁.closures l o' c h' hk'⟩
+      exact h₁.closures l o' c h' hk', h₂.modules.trans h₁.modules⟩
 
 theorem IterOnly.stepped {it : Loc} {o res : Obj} (hit : it < s.objs.size) (ho : ∀ c, o.kind ≠ .closure c)
     (hres : ∀ c, res.kind ≠ .closure c) : IterOnly s (Logic.stepped s it o res) it := by
-  refine ⟨rfl, rfl, rfl, by simp [Logic.stepped], fun l hl hne => ?_, fun l o' c h hk => ?_⟩
+  refine ⟨rfl, rfl, rfl, by simp [Logic.stepped], fun l hl hne => ?_, fun l o' c h hk => ?_, rfl⟩
   · rw [Logic.Iterating.obj?_stepped hit]
     simp [Nat.ne_of_lt hl, hne]
   · rw [Logic.Iterating.obj?_stepped hit] at h

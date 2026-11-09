@@ -20,7 +20,7 @@ variable {W : StoreTy} {s : State}
 theorem IterOnly.push {o : Obj} (hk : ∀ c, o.kind ≠ .closure c) (it : Loc) :
     IterOnly s { s with objs := s.objs.push o } it :=
   ⟨rfl, rfl, rfl, by simp, fun l hl _ => by simp [State.obj?, Array.getElem?_push, Nat.ne_of_lt hl],
-    ClosuresFrom.push s o hk⟩
+    ClosuresFrom.push s o hk, rfl⟩
 
 /-- Changes only to an object allocated after `s` and to newer objects grow `s`. -/
 theorem IterOnly.grows {s' : State} {it : Loc} (h : IterOnly s s' it) (hit : s.objs.size ≤ it) : Grows s s' :=
@@ -61,7 +61,8 @@ theorem out_iterate_view (hs : StoreOK W s) (hl : LibraryOK W s) {l : Loc} {u : 
     intro h; simp only at h; subst h; trivial
   · rw [hrun']
     have hg := (hr₁.trans hr').grows (Nat.le_refl _)
-    exact ⟨W, hg.step hs hc' (hr₁.trans hr').closures env sm inits, rfl, hg, fun v hv => ⟨(hvs v hv).2.1, (hvs v hv).1⟩⟩
+    exact ⟨W, hg.step hs hc' (hr₁.trans hr').closures env sm inits (hr₁.trans hr').modules, rfl, hg,
+      fun v hv => ⟨(hvs v hv).2.1, (hvs v hv).1⟩⟩
 
 /-- Iterating a string: the strings of its code points. -/
 theorem out_iterate_string (hs : StoreOK W s) (hl : LibraryOK W s) (str : JSString)
@@ -88,7 +89,7 @@ theorem out_iterate_string (hs : StoreOK W s) (hl : LibraryOK W s) (str : JSStri
     intro h; simp only at h; subst h; trivial
   · rw [hrun']
     have hg := (hr₁.trans hr').grows (Nat.le_refl _)
-    refine ⟨W, hg.step hs hc' (hr₁.trans hr').closures env sm inits, rfl, hg, fun v hv => ?_⟩
+    refine ⟨W, hg.step hs hc' (hr₁.trans hr').closures env sm inits (hr₁.trans hr').modules, rfl, hg, fun v hv => ?_⟩
     obtain ⟨x, rfl⟩ := hvs v hv
     exact ⟨⟨x, rfl⟩, trivial⟩
 

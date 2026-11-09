@@ -414,7 +414,7 @@ theorem safe_index {P : Expr → Prop} {j : Nat} (ih : ExprSafe P j) {o k : Expr
 below its length. -/
 theorem FlowOK.hasBound {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ : List (String × Ty)}
     {Φ : Flow} {I : Idx} {a : String} (hf : FlowOK W s env Γ σ Φ) (h : Φ.hasBound I a = true) :
-    ∃ la ba loc len w n, BindingAt s env a la ba ∧ ba.value = some (.object loc) ∧
+    ∃ la ba loc len w n, BindingAt s env a la ba ∧ bindingValue s la a ba = some (.object loc) ∧
       (s.obj? loc).map (·.kind) = some (.array len w) ∧ IdxValue s env I n ∧ n < len := by
   cases I with
   | var y =>
@@ -473,7 +473,7 @@ theorem safe_elem {j : Nat} {a : String} {k : Expr} {I : Idx} {τ : Ty} {ro : Bo
         simp only [idxOf?, Option.some.injEq] at hI
         subst hI
         obtain ⟨ly, by', x, hby, hvy, hx⟩ := hidx
-        exact ⟨x, by rw [evalExpr_ident]; exact Logic.run_getBinding (hby.lookupBinding ht.store) hvy, hx⟩
+        exact ⟨x, by rw [evalExpr_ident]; exact run_getBinding_some ht.store hby hvy, hx⟩
       | num m =>
         obtain ⟨n', rfl, hm⟩ := idxOf?_num hI
         simp only [IdxValue] at hidx
@@ -482,7 +482,7 @@ theorem safe_elem {j : Nat} {a : String} {k : Expr} {I : Idx} {τ : Ty} {ro : Bo
       | _ => simp [idxOf?] at hI
     obtain ⟨x, hrk, hx⟩ := hkey
     obtain ⟨v, hrun, hvv, hvt'⟩ := hview.read (call := callFunction (j + 1)) ht.store hk hx hlt
-    rw [run_bind, evalExpr_ident, Logic.run_getBinding (hba.lookupBinding ht.store) hv]
+    rw [run_bind, evalExpr_ident, run_getBinding_some ht.store hba hv]
     dsimp only
     rw [run_bind, hrk]
     dsimp only

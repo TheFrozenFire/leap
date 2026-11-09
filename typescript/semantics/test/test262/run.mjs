@@ -150,7 +150,7 @@ writeFileSync(join(report, 'summary.md'), [
   '# test262 results', '',
   `Suite: tc39/test262 at \`${pin.commit}\`. Semantics: \`${semanticsCommit}\`, ${lean}. Node ${process.version}; Lean fuel ${fuel}; ${workers} workers; ${timeoutMs / 1000}s wall time per test; ${memoryBytes / 1024 ** 3} GiB address-space limit per worker and inherited by its children; 256 MiB Node old space.`, '',
   'Each selected positive/runtime-negative test is the official harness and body concatenated as one strict ECMAScript module. These counts describe the subset under module execution; they are not an official test262 conformance score. Frontend rejections and unsupported aborts are separate from JavaScript failures. Node checks every candidate failure using the identical module; an incompatible Node outcome is reported separately.', '',
-  `Early negatives: ${Object.entries(early).map(([name, n]) => `${name}: ${n}`).join('; ')}. Only syntax rejections confirmed by Node count as correctly rejected; resolution is not modelled.`, '',
+  `Early negatives: ${Object.entries(early).map(([name, n]) => `${name}: ${n}`).join('; ')}. Only syntax rejections confirmed by Node count as correctly rejected.`, '',
   `| Directory (recursive) | ${categories.join(' | ')} |`,
   `| --- | ${categories.map(() => '---:').join(' | ')} |`,
   `| TOTAL | ${categories.map(c => total[c]).join(' | ')} |`,

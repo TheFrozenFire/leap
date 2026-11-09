@@ -1,5 +1,5 @@
-import { readFileSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { readFileSync, writeFileSync, mkdirSync, rmSync, existsSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { translate } from '../../../parse/ts2ast.ts';
@@ -22,37 +22,69 @@ function run(command, args) {
   return result.stdout.trimEnd();
 }
 
+// The modules a test imports, transitively, by relative specifier from its directory: the test
+// itself is the assembled source, the others are copied unchanged, keeping their names.
+const specifier = /(?:\bfrom|\bimport)\s*(['"])(\.\.?\/[^'"]+)\1/g;
+function stage(path, combined) {
+  const dir = join(temp, 'test');
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir);
+  const file = join(dir, basename(path));
+  writeFileSync(file, combined);
+  const pending = [[combined, dirname(path)]];
+  const seen = new Set([basename(path)]);
+  while (pending.length) {
+    const [text, from] = pending.pop();
+    for (const [, , spec] of text.matchAll(specifier)) {
+      const target = join(from, spec);
+      if (dirname(target) !== dirname(path) || seen.has(basename(target))) continue;
+      seen.add(basename(target));
+      if (!existsSync(join(suite, target))) continue;
+      const fixture = readFileSync(join(suite, target), 'utf8');
+      writeFileSync(join(dir, basename(target)), fixture);
+      pending.push([fixture, dirname(target)]);
+    }
+  }
+  return file;
+}
+
 process.on('message', task => {
   try {
     const { path, includes, negative, async } = task;
     const source = readFileSync(join(suite, path), 'utf8');
-    const early = negative && ['parse', 'resolution'].includes(negative.phase);
+    const early = negative?.phase === 'parse';
     const combined = early ? source : (async ? asyncPrelude : '') +
       [...new Set(['assert.js', 'sta.js', ...includes])].map(include).join('\n') + '\n' + source;
-    const file = join(temp, 'test.js');
-    writeFileSync(file, combined);
+    const file = stage(path, combined);
     let ast;
     try {
       ast = translate(file);
     } catch (error) {
-      const reason = error.message.replaceAll(temp + '/', '');
-      if (!early) {
+      const reason = error.message.replaceAll(dirname(file) + '/', '');
+      // A rejection is an early error only for syntax the subset covers, confirmed by Node on the
+      // module the diagnostic is about.
+      const failing = /^([^:]+\.js):\d+:\d+:/.exec(reason)?.[1];
+      const syntaxRejection = failing && !/unsupported|outside Expr\.assign|requires an identifier|only relative module specifiers|cannot find module/.test(reason);
+      if (!negative || !['parse', 'resolution'].includes(negative.phase)) {
         process.send({ category: 'frontend-rejected', reason });
         return;
       }
-      // Translation rejection for unsupported syntax is not a successful early-error check.
-      const check = spawnSync(process.execPath, ['--check', '--input-type=module'], { input: source,
+      const check = spawnSync(process.execPath, ['--check', '--input-type=module'], {
+        input: failing ? readFileSync(join(dirname(file), failing), 'utf8') : source,
         encoding: 'utf8', timeout: timeoutMs, killSignal: 'SIGKILL' });
       if (check.error || check.signal) throw new Error(`early-error oracle: ${check.error?.code ?? check.signal}`);
-      const syntaxRejection = !/unsupported|outside Expr\.assign|only local named value exports|requires an identifier/.test(reason);
       process.send({ category: 'early-negative', reason,
-        early: negative.phase === 'parse' && check.status !== 0 && syntaxRejection ? 'correctly-rejected'
-          : negative.phase === 'resolution' ? 'resolution-not-modelled'
-          : 'unsupported-or-module-only', node: check.status === 0 ? 'syntax accepted' : 'syntax rejected' });
+        early: check.status !== 0 && syntaxRejection ? 'correctly-rejected' : 'unsupported-or-module-only',
+        node: check.status === 0 ? 'syntax accepted' : 'syntax rejected' });
       return;
     }
     if (early) {
-      process.send({ category: 'early-negative', early: 'missed', reason: 'frontend accepted an early negative', expected: `${negative.phase}: ${negative.type}` });
+      // A negative for the Script goal, such as one using `import`, can be a valid module.
+      const check = spawnSync(process.execPath, ['--check', '--input-type=module'], { input: source, encoding: 'utf8', timeout: timeoutMs, killSignal: 'SIGKILL' });
+      if (check.error || check.signal) throw new Error(`early-error oracle: ${check.error?.code ?? check.signal}`);
+      process.send({ category: 'early-negative', early: check.status === 0 ? 'unsupported-or-module-only' : 'missed',
+        reason: 'frontend accepted an early negative', expected: `${negative.phase}: ${negative.type}`,
+        node: check.status === 0 ? 'syntax accepted' : 'syntax rejected' });
       return;
     }
     const astFile = join(temp, 'ast.json');
@@ -72,9 +104,7 @@ process.on('message', task => {
       return;
     }
     // Confirm the expected outcome with the identical module in an isolated Node realm.
-    const moduleFile = join(temp, 'test.mjs');
-    writeFileSync(moduleFile, combined);
-    const node = JSON.parse(run(process.execPath, [join(here, 'node-module.mjs'), moduleFile]));
+    const node = JSON.parse(run(process.execPath, [join(here, 'node-module.mjs'), file]));
     const display = result => (result.status === 'completed' ? 'normal completion'
       : result.status === 'pending' ? 'pending'
       : `throw:${readable(result.value)} (${result.errorType ?? 'non-error'})`) +

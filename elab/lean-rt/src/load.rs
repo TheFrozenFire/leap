@@ -1,0 +1,71 @@
+//! An interpreter for an import closure: every IR declaration, externs resolved to primitives or to their
+//! `@[export]` implementations, and `[init]` declarations bound to their initializers.
+use crate::images::Images;
+use crate::interp::{Host, Rt};
+use crate::name::{NameKey, name_string};
+use crate::obj::*;
+use crate::region;
+use rustc_hash::FxHashMap;
+
+/// The `ParametricAttribute` entries `(declName, value)` of extension `ext` in the private part of each
+/// module's `.olean` (which holds those of the other parts too).
+fn parametric(im: &mut Images, ext: &str) -> Result<Vec<(O, O)>, region::Error> {
+    let mut v = Vec::new();
+    for i in 0..im.modules.len() {
+        let parts = im.olean(i)?;
+        if let Some(es) = Images::entries(parts[2].root, ext) {
+            for k in 0..unsafe { array_size(es) } {
+                let p = unsafe { array_get(es, k) };
+                v.push(unsafe { (ctor_get(p, 0), ctor_get(p, 1)) });
+            }
+        }
+    }
+    Ok(v)
+}
+
+/// Build the interpreter for `roots` and their imports. `setup` registers the host's overrides. The initializers
+/// (`[builtin_init]`, then `[init]`, each in import order) are listed in `init_order`, for [`Rt::run_inits`].
+pub fn load<H: Host>(host: H, search: Vec<std::path::PathBuf>, roots: &[O], setup: impl FnOnce(&mut Rt<H>)) -> Result<(Rt<H>, Images), region::Error> {
+    let mut rt = Rt::new(host);
+    crate::prims::register(&mut rt);
+    setup(&mut rt);
+    let mut im = Images::new(search);
+    im.load(roots)?;
+    for m in &im.modules {
+        if let Some(ds) = Images::entries(m.ir.root, "Lean.IR.declMapExt") {
+            for i in 0..unsafe { array_size(ds) } {
+                rt.add_decl(unsafe { array_get(ds, i) });
+            }
+        }
+    }
+    rt.link_reduced();
+    let mut exports: FxHashMap<String, O> = FxHashMap::default();
+    for (decl, sym) in parametric(&mut im, "Lean.exportAttr")? {
+        exports.insert(name_string(sym), decl);
+    }
+    for f in 0..rt.fns.len() {
+        let syms = match &rt.fns[f].head {
+            Some(h) => h.ext.clone().unwrap_or_default(),
+            None => continue,
+        };
+        for s in syms {
+            if let Some(&imp) = exports.get(&s)
+                && let Some(i) = rt.by_name.get(&NameKey(imp)).copied()
+            {
+                rt.export(f as u32, i);
+            }
+        }
+    }
+    for ext in ["Lean.builtinInitAttr", "Lean.regularInitAttr"] {
+        for (decl, init) in parametric(&mut im, ext)? {
+            let Some(d) = rt.find(decl) else { continue };
+            if is_scalar(init) {
+                rt.init_order.push(d);
+            } else if let Some(i) = rt.find(init) {
+                rt.inits.insert(d, i);
+                rt.init_order.push(d);
+            }
+        }
+    }
+    Ok((rt, im))
+}
