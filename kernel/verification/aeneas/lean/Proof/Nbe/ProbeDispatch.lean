@@ -131,7 +131,7 @@ theorem probeSpinesDispatch_spec (W : World) (names : verified_arena.Arena env.N
   have hly' := spine_len_spec hi.store.spines hspy hly
   split at hc
   · cases Result.ok_injective hc
-    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, StoreExtends.refl _,
+    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, EngineExtends.refl _,
       fun _ hr ht => by cases hr; cases ht⟩
   · rename_i hlen
     have hlen' : ex.length = ey.length := by

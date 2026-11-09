@@ -101,7 +101,7 @@ theorem neutral_proj_insert {W names G Δ self G1 Δ1 en1 f elim v ids ch es ce}
     (ho : G1.handles.val v = G1.handles.val f)
     (hg : GhostExtends G G1 (Rd.ofEngine names self))
     (hframe : FrameGrows Δ Δ1)
-    (hx : StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names en1))
+    (hx : EngineExtends G G1 (Rd.ofEngine names self) (Rd.ofEngine names en1))
     (hins : std.collections.hash.map.HashMap.insert
       (Pair.Insts.CoreCmpEq nbe.V.Insts.CoreCmpEq nbe.Elim.Insts.CoreCmpEq)
       (Pair.Insts.CoreHashHash nbe.V.Insts.CoreHashHash nbe.Elim.Insts.CoreHashHash)
@@ -124,7 +124,7 @@ theorem neutral_proj_insert {W names G Δ self G1 Δ1 en1 f elim v ids ch es ce}
     · rw [Model.FiniteMap.lookup_put_other _ _ _ _ hk] at ht
       exact hi.cache.projApps f' e' r ht
   have hx2 := projApps_store_extends (Rd.ofEngine names en1) ids.2
-  exact ⟨G1, Δ1, hg, hframe, hi.setProjApps ids.2 hids, hx.trans hx2,
+  exact ⟨G1, Δ1, hg, hframe, hi.setProjApps ids.2 hids, hx.trans hx2.issued,
     fun r h => by cases h; exact ⟨hr.mono hx2, hres⟩⟩
 
 end Kernel.Proof.Nbe
@@ -204,8 +204,8 @@ theorem neutralAppMiss_spec {W names self f elim slot v en G Δ ch es ce o}
   obtain ⟨G1, Δ1, hg1, hframe, hi1, hx1, hq⟩ := neutral_allocate hi hfraw.1 hfraw.2.1 hfraw.2.2 he
     hparent hlen hproj hid hspines hp oi (hio Δ ho) hfi hai
   obtain ⟨hr, horigin⟩ := hq w rfl
-  have hreadf := hf.mono hx1
-  have hreade := he.mono hx1
+  have hreadf := hf.mono hx1.toStoreExtends
+  have hreade := he.mono hx1.toStoreExtends
   have hres : (G1.handles.val w).Refines o := by rw [horigin]; exact hio
   cases slot with
   | none =>
@@ -235,7 +235,7 @@ theorem neutralAppMiss_spec {W names self f elim slot v en G Δ ch es ce o}
             exact .refl _
           · exact hi1.cache.apps k r ht
         have hx2 := apps_store_extends (Rd.ofEngine names en1) apps
-        exact ⟨G1, Δ1, hg1, hframe, hi1.setApps apps hentries (TableClearable.insert_at hins), hx1.trans hx2,
+        exact ⟨G1, Δ1, hg1, hframe, hi1.setApps apps hentries (TableClearable.insert_at hins), hx1.trans hx2.issued,
           fun _ h => by cases h; exact ⟨hr.mono hx2, hres⟩⟩
     | Proj n i =>
       obtain ⟨ids, hins, hc⟩ := bind_eq_ok hc
@@ -261,7 +261,7 @@ theorem NeedsBE.neutralApp_spec (W : World) (names : verified_arena.Arena env.Na
     obtain ⟨⟨probe, apps⟩, hp, hd⟩ := bind_eq_ok hd
     obtain ⟨hsub, hfound⟩ := probe_has hp
     have hi0 := hi.setApps apps (fun k r hr => hi.cache.apps k r (hsub k r hr)) (hi.clearable.apps.probe hp)
-    have hx0 := apps_store_extends (Rd.ofEngine names self) apps
+    have hx0 := (apps_store_extends (Rd.ofEngine names self) apps).issued (G := G) (G' := G)
     cases probe with
     | Found w =>
       cases Result.ok_injective hd

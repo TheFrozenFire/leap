@@ -249,6 +249,8 @@ pub struct Graph {
     pub closures: Vec<V>,
     /// The parser of each declaration read.
     pub decls: FxHashMap<Name, Pid>,
+    /// The parser of each constant parser alias (`register_parser_alias`).
+    pub aliases: FxHashMap<Name, Pid>,
 }
 
 impl Graph {
@@ -353,12 +355,15 @@ pub struct Scope {
     /// The scoped entries of the visible modules by namespace, and the namespaces whose entries are active.
     pub scoped: Rc<FxHashMap<Name, Vec<Scoped>>>,
     pub active: FxHashSet<Name>,
+    /// The syntax node kinds (`isValidSyntaxNodeKind`).
+    pub kinds: Rc<FxHashSet<Name>>,
 }
 
 /// A parser-extension entry, its parser already read.
 #[derive(Clone)]
 pub enum Scoped {
     Token(Rc<str>),
+    Kind(Name),
     Category(Name, Category),
     Parser { cat: Name, decl: Name, leading: bool, p: Pid, prio: u32, first: First },
 }
@@ -378,6 +383,11 @@ impl Scope {
     pub fn apply(&mut self, e: &Scoped) {
         match e {
             Scoped::Token(t) => self.tokens.insert(t),
+            Scoped::Kind(k) => {
+                if !self.kinds.contains(k) {
+                    Rc::make_mut(&mut self.kinds).insert(*k);
+                }
+            }
             Scoped::Category(c, ct) => {
                 self.cats.entry(*c).or_insert_with(|| ct.clone());
             }
@@ -1075,6 +1085,10 @@ impl<'a> Engine<'a> {
                     self.category(cat, c, s);
                 } else {
                     match self.rt.resolve_parser(id).as_slice() {
+                        [] if self.g.aliases.contains_key(&cat) => {
+                            let p = self.g.aliases[&cat];
+                            self.run(p, c, s);
+                        }
                         [] => {
                             let k = self.g_name_parser_of_stack();
                             *self.unsupported.entry(k).or_default() += 1;

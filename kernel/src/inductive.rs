@@ -55,6 +55,40 @@ fn has_occ(t: &Terms, e: Expr, names: &[Name]) -> bool {
     }
     false
 }
+/// Whether the sorts and constants of `e` mention only universe parameters `ps`.
+fn params_within(t: &Terms, e: Expr, ps: &[Name]) -> bool {
+    let mut todo = vec![e];
+    let mut seen = FxHashSet::default();
+    while let Some(e) = todo.pop() {
+        if !t.meta[e as usize].polymorphic || !seen.insert(e) {
+            continue;
+        }
+        match &t.nodes[e as usize] {
+            Node::Sort(l) => {
+                if !t.u.level_allowed(*l, ps) {
+                    return false;
+                }
+            }
+            Node::Const(_, us) => {
+                if us.as_slice().iter().any(|&l| !t.u.level_allowed(l, ps)) {
+                    return false;
+                }
+            }
+            Node::App(a, b) | Node::Pi(a, b) | Node::Lam(a, b) => {
+                todo.push(*a);
+                todo.push(*b);
+            }
+            Node::Let(a, b, c) => {
+                todo.push(*a);
+                todo.push(*b);
+                todo.push(*c);
+            }
+            Node::Proj(_, _, a) => todo.push(*a),
+            _ => {}
+        }
+    }
+    true
+}
 /// Whether `a` and `b` are the same term, whatever their sharing. `seen`
 /// holds pairs already found the same.
 fn same_term(t: &Terms, a: Expr, b: Expr, seen: &mut FxHashSet<(Expr, Expr)>) -> bool {
@@ -560,8 +594,9 @@ fn generate(
     let generated = recursor_declarations(&mut ck, inds, ctors, recnames, &recps, &levels, k, elim);
     (input.t, input.checks) = ck.into_parts();
     let generated = generated?;
-    declare(input, &generated)?;
+    declare(input, &without_rules(&generated))?;
     check_computation_rules(input, &generated)?;
+    install_rules(input, &generated);
     Ok((generated, recursive, reflexive))
 }
 /// Whether the block's recursor eliminates only into `Prop`, given the
@@ -1060,6 +1095,25 @@ impl Recursors<'_> {
     }
 }
 /// Verify subject reduction for each independently generated computation rule.
+/// The recursors without their computation rules, under which the rules are
+/// checked: no rule reduces before every rule of its block is checked.
+fn without_rules(recs: &[Decl]) -> Vec<Decl> {
+    let mut out = recs.to_vec();
+    for d in &mut out {
+        if let Kind::Recursor { rules, .. } = &mut d.kind {
+            rules.clear();
+        }
+    }
+    out
+}
+/// Replace the rule-free recursors by `recs`, whose rules are checked. The
+/// checks made so far saw the recursors stuck, so they are dropped.
+fn install_rules(input: &mut Input, recs: &[Decl]) {
+    for d in recs {
+        replace(input, d.clone());
+    }
+    input.checks = Store::default();
+}
 fn check_computation_rules(input: &mut Input, recs: &[Decl]) -> Result<()> {
     for d in recs {
         check_recursor_rules(input, d)?;
@@ -1208,6 +1262,11 @@ fn verify_recs(input: &mut Input, recs: &[Rec], generated: &[Decl], names: &[Nam
     // The supplied terms have now been checked against the independently generated package.
     // Keep them so the scratch expressions produced by elaboration can be reclaimed.
     declare_supplied(input, recs, generated);
+    // An omitted recursor's terms are such scratch expressions: it is not declared.
+    let decls = crate::env::copy_on_write(&mut input.env.decls);
+    for n in &omitted {
+        decls.remove(n);
+    }
     Ok(())
 }
 fn reject_omitted_reductions(input: &Input, recs: &[Rec], omitted: &[Name]) -> Result<()> {
@@ -1232,8 +1291,12 @@ fn declare_supplied(input: &mut Input, recs: &[Rec], generated: &[Decl]) {
         {
             *a = *b;
         }
-        crate::env::copy_on_write(&mut input.env.decls).insert(d.name, std::sync::Arc::new(d));
+        replace(input, d);
     }
+}
+/// Replace a declaration of the environment by one of the same name.
+fn replace(input: &mut Input, d: Decl) {
+    crate::env::copy_on_write(&mut input.env.decls).insert(d.name, std::sync::Arc::new(d));
 }
 
 /// Check a supplied recursor against the generated one of its name.
@@ -1247,6 +1310,21 @@ fn verify_rec(input: &mut Input, actual: &Rec, generated: &[Decl], names: &[Name
         .ok_or("unexpected recursor name")?;
     if actual.d.params.len() != expected.params.len() {
         return Err("recursor universe arity mismatch".into());
+    }
+    // The supplied terms are compared after renaming the record's own
+    // universe parameters to the generated ones, so they may mention no other.
+    // Under the generated names the renaming is the identity, and a term that
+    // is not the generated one is checked under exactly those parameters.
+    let Kind::Recursor { rules, .. } = &actual.d.kind else {
+        unreachable!()
+    };
+    if actual.d.params != expected.params
+        && (!params_within(&input.t, actual.d.ty, &actual.d.params)
+            || rules
+                .iter()
+                .any(|r| !params_within(&input.t, r.rhs, &actual.d.params)))
+    {
+        return Err("recursor mentions an undeclared universe parameter".into());
     }
     let (
         Kind::Recursor {
@@ -1878,14 +1956,17 @@ fn generate_nested(
         generate(input, &nested.inds, &nested.ctors, &auxrecnames)?;
     let restored = nested.restore_recursors(input, generated, &recmap)?;
     input.env.decls = original;
-    // The group's recursors are declared again, with their own types.
+    // The group's recursors are declared again, with their own types. The
+    // constructor types, whose nested parameters no earlier stage checks, are
+    // checked before the recursors exist, so they cannot mention them.
     input.checks = Store::default();
     declare_inductives(input, inds, recursive)?;
     declare_constructors(input, ctors, inds[0].params)?;
-    declare(input, &restored)?;
     check_ctor_types(input, inds[0].d.params.clone(), ctors)?;
+    declare(input, &without_rules(&restored))?;
     check_all_restored(input, &restored)?;
     check_computation_rules(input, &restored)?;
+    install_rules(input, &restored);
     Ok((restored, recursive, reflexive))
 }
 /// Declare the block's inductive types with their final metadata.
@@ -1944,4 +2025,178 @@ fn check_all_restored(input: &mut Input, restored: &[Decl]) -> Result<()> {
         check_restored(input, d)?;
     }
     Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::num::NonZeroUsize;
+
+    /// Check a fixture of `tests/nested/`, made by its `Nest.lean`, which also
+    /// prints Lean 4.35.0's kernel verdict on each.
+    fn check(source: &str) -> Result<()> {
+        Input::new(NonZeroUsize::MIN).read(source.as_bytes(), None)
+    }
+
+    fn rejected(source: &str, message: &str) {
+        let error = check(source).unwrap_err().to_string();
+        assert!(error.contains(message), "{error}");
+    }
+
+    #[test]
+    fn nested_parameters_are_checked_without_the_block_recursors() {
+        rejected(
+            include_str!("../tests/nested/nested-phantom-illtyped-parameter.ndjson"),
+            "function type expected",
+        );
+        // Lean rejects this one too; the other two it accepts, typing the
+        // parameters with the restored recursor and its computation rule.
+        for source in [
+            include_str!("../tests/nested/nested-phantom-recursor-iota-mismatch.ndjson"),
+            include_str!("../tests/nested/nested-phantom-mentions-recursor.ndjson"),
+            include_str!("../tests/nested/nested-phantom-recursor-iota.ndjson"),
+        ] {
+            rejected(source, "unknown constant T.rec");
+        }
+    }
+
+    /// `N : Type` with `z : N` and `s : N → N`, and an `N.rec` record of
+    /// the wrong universe arity: the block fails after its recursor is
+    /// generated, which keeps the generated terms.
+    const NAT_LIKE: &str = r#"{"meta":{"format":{"version":"3.1.0"}}}
+{"in":1,"str":{"pre":0,"str":"N"}}
+{"in":2,"str":{"pre":1,"str":"z"}}
+{"in":3,"str":{"pre":1,"str":"s"}}
+{"il":1,"succ":0}
+{"ie":0,"sort":1}
+{"ie":1,"const":{"name":1,"us":[]}}
+{"in":4,"str":{"pre":1,"str":"rec"}}
+{"ie":2,"forallE":{"name":0,"type":1,"body":1,"binderInfo":"default"}}
+{"inductive":{"types":[{"name":1,"levelParams":[],"type":0,"numParams":0,"numIndices":0,"all":[1],"ctors":[2,3],"numNested":0,"isRec":true,"isUnsafe":false,"isReflexive":false}],"ctors":[{"name":2,"levelParams":[],"type":1,"induct":1,"cidx":0,"numParams":0,"numFields":0,"isUnsafe":false},{"name":3,"levelParams":[],"type":2,"induct":1,"cidx":1,"numParams":0,"numFields":1,"isUnsafe":false}],"recs":[{"name":4,"levelParams":[],"type":0,"numParams":0,"numIndices":0,"numMotives":1,"numMinors":2,"all":[1],"k":false,"rules":[],"isUnsafe":false}]}}
+"#;
+
+    #[test]
+    fn rules_are_checked_without_reducing_by_their_own_recursor() {
+        let mut input = Input::new(NonZeroUsize::MIN);
+        let error = input.read(NAT_LIKE.as_bytes(), None).unwrap_err();
+        assert!(error.to_string().contains("universe arity"), "{error}");
+        let n = input.env.name_map["N"];
+        let z = input.env.name_map["N.z"];
+        let s = input.env.name_map["N.s"];
+        let rec = input.env.name_map["N.rec"];
+        let mut d = input.env.get(rec).unwrap().clone();
+        let u = input.t.level(Univ::Param(d.params[0]));
+        let sort_u = input.t.node(Node::Sort(u));
+        let large = input.t.level(Univ::Succ(u));
+        let Kind::Recursor { rules, .. } = &mut d.kind else {
+            panic!("recursor expected");
+        };
+        let rule = rules.iter_mut().find(|r| r.ctor == s).unwrap();
+        // The rule `fun motive hz hs n => hs n ih` becomes
+        // `fun motive hz hs n => (fun (x : R) => x) (hs n ih)`, where
+        // `R := N.rec (fun _ => Sort u) (motive (N.s n)) (fun _ ih => ih) N.z`
+        // is `motive (N.s n)` only by `N.rec`'s rule for `N.z`.
+        let mut domains = Vec::new();
+        let mut body = rule.rhs;
+        for _ in 0..4 {
+            let Node::Lam(a, b) = input.t.nodes[body as usize] else {
+                panic!("rule binder expected");
+            };
+            domains.push(a);
+            body = b;
+        }
+        let t = &mut input.t;
+        let ty = t.constant(n, &[]);
+        let motive = t.node(Node::Lam(ty, sort_u));
+        let var = |t: &mut Terms, i| t.node(Node::Bound(i));
+        let (n0, m3) = (var(t, 0), var(t, 3));
+        let succ = t.constant(s, &[]);
+        let succ_n = t.app(succ, n0);
+        let minor_z = t.app(m3, succ_n);
+        let ih = var(t, 0);
+        let minor_s = t.node(Node::Lam(sort_u, ih));
+        let minor_s = t.node(Node::Lam(ty, minor_s));
+        let zero = t.constant(z, &[]);
+        let r = t.constant(rec, &[large]);
+        let r = t.apps(r, &[motive, minor_z, minor_s, zero]);
+        let x = var(t, 0);
+        let cast = t.node(Node::Lam(r, x));
+        let mut rhs = t.app(cast, body);
+        for &a in domains.iter().rev() {
+            rhs = t.node(Node::Lam(a, rhs));
+        }
+        rule.rhs = rhs;
+        let recs = [d];
+        // The rewritten rule preserves types when its recursor reduces by
+        // the block's rules, and not under the rule-free recursor.
+        replace(&mut input, recs[0].clone());
+        input.checks = Store::default();
+        check_computation_rules(&mut input, &recs).unwrap();
+        replace(&mut input, without_rules(&recs).remove(0));
+        input.checks = Store::default();
+        let error = check_computation_rules(&mut input, &recs).unwrap_err().to_string();
+        assert!(error.contains("mismatch"), "{error}");
+    }
+
+    /// A definition by `N.rec`, which the stream's `N` package leaves out.
+    const OMITTED_RECURSOR: &str = r#"{"meta":{"format":{"version":"3.1.0"}}}
+{"in":1,"str":{"pre":0,"str":"N"}}
+{"in":2,"str":{"pre":1,"str":"z"}}
+{"in":3,"str":{"pre":1,"str":"s"}}
+{"il":1,"succ":0}
+{"ie":0,"sort":1}
+{"ie":1,"const":{"name":1,"us":[]}}
+{"ie":2,"forallE":{"name":0,"type":1,"body":1,"binderInfo":"default"}}
+{"inductive":{"types":[{"name":1,"levelParams":[],"type":0,"numParams":0,"numIndices":0,"all":[1],"ctors":[2,3],"numNested":0,"isRec":true,"isUnsafe":false,"isReflexive":false}],"ctors":[{"name":2,"levelParams":[],"type":1,"induct":1,"cidx":0,"numParams":0,"numFields":0,"isUnsafe":false},{"name":3,"levelParams":[],"type":2,"induct":1,"cidx":1,"numParams":0,"numFields":1,"isUnsafe":false}],"recs":[]}}
+{"in":4,"str":{"pre":1,"str":"rec"}}
+{"in":5,"str":{"pre":0,"str":"f"}}
+{"il":2,"succ":1}
+{"ie":3,"sort":2}
+{"ie":4,"lam":{"name":0,"type":1,"body":0,"binderInfo":"default"}}
+{"ie":5,"const":{"name":4,"us":[2]}}
+{"ie":6,"app":{"fn":5,"arg":4}}
+{"ie":7,"app":{"fn":6,"arg":1}}
+{"ie":8,"bvar":0}
+{"ie":9,"lam":{"name":0,"type":0,"body":8,"binderInfo":"default"}}
+{"ie":10,"lam":{"name":0,"type":1,"body":9,"binderInfo":"default"}}
+{"ie":11,"app":{"fn":7,"arg":10}}
+{"ie":12,"forallE":{"name":0,"type":1,"body":0,"binderInfo":"default"}}
+{"def":{"name":5,"levelParams":[],"type":12,"value":11,"hints":"opaque","safety":"safe","all":[5]}}
+"#;
+
+    #[test]
+    fn an_omitted_recursor_is_not_declared() {
+        rejected(OMITTED_RECURSOR, "unknown constant N.rec");
+    }
+
+    /// A supplied `Eq.rec` declaring universe parameters `rogue_rec_v` and
+    /// `rogue_rec_w` while its terms mention `u` and `u_1`, the generated
+    /// recursor's.
+    const UNIVERSE_CAPTURE: &str =
+        include_str!("../verification/counterexamples/recursor-universe-parameter-capture.ndjson");
+
+    #[test]
+    fn supplied_recursors_mention_only_their_own_universe_parameters() {
+        rejected(
+            UNIVERSE_CAPTURE,
+            "recursor mentions an undeclared universe parameter",
+        );
+        let own =
+            UNIVERSE_CAPTURE.replace(r#""levelParams": [900, 901]"#, r#""levelParams": [2, 14]"#);
+        check(&own).unwrap();
+        // The record's parameters are renamed to the generated ones by position.
+        let renamed = own
+            .replace(r#""str":"u"}"#, r#""str":"v"}"#)
+            .replace(r#""str":"u_1"}"#, r#""str":"w"}"#);
+        check(&renamed).unwrap();
+        let swapped =
+            UNIVERSE_CAPTURE.replace(r#""levelParams": [900, 901]"#, r#""levelParams": [14, 2]"#);
+        rejected(&swapped, "recursor type mismatch");
+        // Under the generated names, a term mentioning another parameter is
+        // not the generated one and is checked under those names.
+        let stray = own.replace(
+            r#"{"il":1,"param":2}"#,
+            concat!(r#"{"in":902,"str":{"pre":0,"str":"x"}}"#, "\n", r#"{"il":1,"param":902}"#),
+        );
+        rejected(&stray, "undeclared universe parameter");
+    }
 }

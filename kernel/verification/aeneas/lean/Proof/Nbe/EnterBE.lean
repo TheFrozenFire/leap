@@ -98,7 +98,7 @@ theorem enter_lams_loop_spec (W : World) (names : verified_arena.Arena env.NameK
       o.Allows Δ → (G.handles.env env2).Refines o →
       (∀ v ∈ args.val, (G.handles.val v).Refines o) → (HasFree W body → o ≠ .independent) →
       ∃ G', GhostExtends G G' (Rd.ofEngine names self) ∧ Inv W G' Δ names out.1 ∧
-        StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names out.1) ∧
+        EngineExtends G G' (Rd.ofEngine names self) (Rd.ofEngine names out.1) ∧
         ∃ τ', EnvRep (Rd.ofEngine names out.1) out.2.2.2 τ' ∧
           (∀ k, τ.Below k → (∀ a ∈ xs, a.Below k) → τ'.Below k) ∧
           (G'.handles.env out.2.2.2).Refines o ∧
@@ -107,7 +107,7 @@ theorem enter_lams_loop_spec (W : World) (names : verified_arena.Arena env.NameK
   intro loop ih self body i env2 out h G Δ τ xs o hinv hτ has huo huτ huas hfree
   have hdone : ∀ hret : out = (self, body, i, env2),
       ∃ G', GhostExtends G G' (Rd.ofEngine names self) ∧ Inv W G' Δ names out.1 ∧
-        StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names out.1) ∧
+        EngineExtends G G' (Rd.ofEngine names self) (Rd.ofEngine names out.1) ∧
         ∃ τ', EnvRep (Rd.ofEngine names out.1) out.2.2.2 τ' ∧
           (∀ k, τ.Below k → (∀ a ∈ xs, a.Below k) → τ'.Below k) ∧
           (G'.handles.env out.2.2.2).Refines o ∧
@@ -134,9 +134,10 @@ theorem enter_lams_loop_spec (W : World) (names : verified_arena.Arena env.NameK
       obtain ⟨⟨env3, self1⟩, hext, hs⟩ := bind_eq_ok hs
       obtain ⟨hx, hok, hr, -, -, envs, ext, rfl, hold, hnew, hext2, hret⟩ :=
         extend_spec names self env2 arg env3 self1 τ a hinv.store.extended hext hτ hra
-      obtain ⟨G1, hinv1, hg1, -, -, -, huenv1, href1⟩ :=
+      obtain ⟨G1, hinv1, hg1, scopes1, locals1, vals1, huenv1, href1⟩ :=
         hinv.extend hx hok ((extend_clearable hinv.clearable hext).extended) hold hnew hext2 hret hτ.isSome hra.isSome
           (huτ _ huo) (huas arg (List.mem_of_getElem? ha') _ huo)
+      have hx := hx.issued (EvaluatorIssuance.of_eq rfl rfl scopes1 locals1 rfl vals1 rfl)
       have henv : (G1.handles.env env3).Refines o :=
         href1.trans (LocalOrigin.Refines.join huτ (huas arg (List.mem_of_getElem? ha')))
       obtain ⟨i1, hi1, hs⟩ := bind_eq_ok hs
@@ -168,7 +169,7 @@ theorem enter_lams_spec {W : World} {names : verified_arena.Arena env.NameKey}
     (huas : ∀ v ∈ args.val, (G.handles.val v).Refines o)
     (hfree : HasFree W body → o ≠ .independent) :
     ∃ G', GhostExtends G G' (Rd.ofEngine names self) ∧ Inv W G' Δ names out.2 ∧
-      StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names out.2) ∧
+      EngineExtends G G' (Rd.ofEngine names self) (Rd.ofEngine names out.2) ∧
       ∃ τ', EnvRep (Rd.ofEngine names out.2) out.1.1 τ' ∧
         (∀ k, τ.Below k → (∀ a ∈ xs, a.Below k) → τ'.Below k) ∧
         (G'.handles.env out.1.1).Refines o ∧
@@ -187,9 +188,10 @@ theorem enter_lams_spec {W : World} {names : verified_arena.Arena env.NameKey}
   obtain ⟨⟨env1, self1⟩, hext, h⟩ := bind_eq_ok h
   obtain ⟨hx, hok, hr, -, -, envs, ext, rfl, hold, hnew, hext2, hret⟩ :=
     extend_spec names self env arg env1 self1 τ a hinv.store.extended hext hτ hra
-  obtain ⟨G1, hinv1, hg1, -, -, -, huenv1, href1⟩ :=
+  obtain ⟨G1, hinv1, hg1, scopes1, locals1, vals1, huenv1, href1⟩ :=
     hinv.extend hx hok ((extend_clearable hinv.clearable hext).extended) hold hnew hext2 hret hτ.isSome hra.isSome
       (huτ _ huo) (huas arg (List.mem_of_getElem? ha') _ huo)
+  have hx := hx.issued (EvaluatorIssuance.of_eq rfl rfl scopes1 locals1 rfl vals1 rfl)
   have henv : (G1.handles.env env1).Refines o :=
     href1.trans (LocalOrigin.Refines.join huτ (huas arg (List.mem_of_getElem? ha')))
   obtain ⟨i1, hi1, h⟩ := bind_eq_ok h

@@ -33,7 +33,7 @@ theorem generate_constructorFields {before after inds ctors recnames decls recur
     (bounds : ∀ ctor ∈ ctors.val, ctor.fields.val ≤ U32.max)
     (run : inductive.generate before inds ctors recnames = ok (.Ok (decls, recursive, reflexive), after)) :
     ConstructorFieldsInvariant after.env := by
-  obtain ⟨first, names, _, _, additions⟩ := generate_declarations run
+  obtain ⟨first, names, _, _, additions, _⟩ := generate_declarations run
   obtain ⟨_, _, _, _, _, _, metadata⟩ := generate_recursor_arguments run
   apply additions.constructorFields old
   intro declaration member parent params fields kind
@@ -103,7 +103,12 @@ theorem verify_recs_constructorFields {before after recs generated names}
   obtain ⟨declarations', selected', replacements⟩ := verify_recs_installation accepted
   have same : declarations = declarations' := Option.some.inj (selected.symm.trans selected')
   subst declarations'
-  exact replacements.constructorFields old (supplied_declarations_constructorFields verification.metadata
-    (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using selected))
+  have fresh := supplied_declarations_constructorFields verification.metadata
+    (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using selected)
+  intro handle declaration found
+  rcases replacements.coverage found with prior | ⟨member, key⟩
+  · exact old _ _ prior
+  · exact fresh declaration member
+
 
 end Kernel.Proof.Inductive

@@ -2,6 +2,9 @@
 //! what a build of M sees.
 use super::Meta;
 use crate::info::ALWAYS;
+use crate::env::{Const, Kind, RecRule};
+use crate::expr::Expr;
+use crate::modules::Exported;
 use crate::name::Name;
 
 impl Meta {
@@ -9,6 +12,12 @@ impl Meta {
     #[inline]
     pub fn visible_module(&self, m: u32) -> bool {
         m == ALWAYS || self.visible.as_ref().is_none_or(|v| v.contains(m))
+    }
+    /// Whether the current declaration sees an entry module `m` added on declaration `n`, which Lean exports only
+    /// at the private level when `n` is private (the simp extension's `exportEntry?`).
+    #[inline]
+    pub fn visible_entry(&self, m: u32, n: Name) -> bool {
+        m == ALWAYS || self.visible.as_ref().is_none_or(|v| self.modules.as_ref().expect("modules").sees_entry(v, m, || self.st.names.is_private(n)))
     }
     /// The constant named `n` as the current declaration sees it (with `--module-env`, as a build of its module
     /// does: maybe not at all, or as an axiom), without noting the lookup as `find` does.
@@ -30,11 +39,71 @@ impl Meta {
     pub fn module_view(&self) -> Vec<(Name, bool)> {
         self.modules.as_ref().expect("modules").view(self.visible.as_ref().expect("module_view before enter_module"))
     }
+    /// Lean's `hasExposedBody`: whether the definition `n` has its value in its module's public view.
+    pub fn has_exposed_body(&self, n: Name) -> bool {
+        let Some((i, c)) = self.env.get_indexed(n) else { return false };
+        c.value().is_some() && self.modules.as_ref().expect("the snapshot's modules").exposed(i)
+    }
+    /// Add a constant the elaboration of a command made (Lean's `addDecl`), for the rest of the run: its terms are
+    /// persisted, `find` sees it at once, and with the snapshot's modules it is a constant of the current module,
+    /// which importers not seeing that module's private part see as `export` says.
+    pub fn add_const(&mut self, c: Const, export: Exported) {
+        let st = &mut self.st;
+        let mut persist = |e: Expr| st.persist(e).expect("the persistent segment is full");
+        let ty = persist(c.ty);
+        let kind = match c.kind {
+            Kind::Def { value, hints } => Kind::Def { value: persist(value), hints },
+            Kind::Thm { value } => Kind::Thm { value: persist(value) },
+            Kind::Opaque { value } => Kind::Opaque { value: persist(value) },
+            Kind::Rec { all, nparams, nindices, nmotives, nminors, rules, k } => {
+                let rules = rules.into_iter().map(|r| RecRule { rhs: persist(r.rhs), ..r }).collect();
+                Kind::Rec { all, nparams, nindices, nmotives, nminors, rules, k }
+            }
+            k => k,
+        };
+        let c = Const { ty, kind, ..c };
+        let i = self.env.push(c.clone());
+        if let Some(modules) = &mut self.modules {
+            let m = modules.current.expect("add_const outside a module");
+            modules.push_const(m, i, &c, export);
+        }
+    }
+    /// Take up a record of `TermElab.lean meta` (an attribute, an instance, reducibility, …) that the current
+    /// module adds (Lean's `modifyEnv` on an extension), for the rest of the run: in force at once, with the caches
+    /// built on instances dropped.
+    pub fn add_entry(&mut self, v: &serde_json::Value) -> Result<(), String> {
+        let module = self.modules.as_ref().and_then(|m| m.current).expect("add_entry outside a module");
+        // The scope's local instances are the last instances; the environment's go before them.
+        let local = self.local_insts.clone();
+        self.set_local_instances(&[]);
+        let first = self.info.instances.len();
+        let r = self.info.add_record(&mut self.st.names, &crate::json::J::parse(&v.to_string()), module);
+        if let Ok(true) = r {
+            for i in first..self.info.instances.len() {
+                let n = self.info.instances[i].name;
+                // As at load: a re-registered instance keeps its first slot, with the new priority.
+                match self.info.inst_index.get(&n) {
+                    Some(&j) => self.info.instances[j as usize].prio = self.info.instances[i].prio,
+                    None => {
+                        let keys = self.info.inst_keys(i).to_vec();
+                        self.inst_trie.insert(&keys, i as u32);
+                        self.info.inst_index.insert(n, i as u32);
+                    }
+                }
+            }
+            self.prepare_instance_indexes();
+            self.xcache.clear_answers();
+            self.xcands.clear();
+        }
+        self.set_local_instances(&local);
+        r.map(|_| ())
+    }
     /// Elaborate the following declarations as declarations of `module`: see only its import closure and itself.
     /// Cross-declaration results that depend on what is visible (instance answers and candidates) are dropped.
     pub fn enter_module(&mut self, module: Name) {
-        let modules = self.modules.as_ref().expect("enter_module without the snapshot's modules");
+        let modules = self.modules.as_mut().expect("enter_module without the snapshot's modules");
         let m = modules.index(module).unwrap_or_else(|| panic!("module {} not in the environment", self.st.names.display(module)));
+        modules.current = Some(m);
         let visible = modules.visible(m);
         if self.visible.as_ref() == Some(&visible) {
             return;
@@ -42,7 +111,8 @@ impl Meta {
         // The view is over the environment's instances: the scope's local ones go first, and the next declaration
         // sets its own.
         self.set_local_instances(&[]);
-        self.info.view(|m| m == ALWAYS || visible.contains(m));
+        let modules = self.modules.as_ref().expect("modules");
+        self.info.view(&self.st.names, |m, private_name| m == ALWAYS || modules.sees_entry(&visible, m, || private_name));
         self.visible = Some(visible);
         self.inst_trie = std::mem::take(&mut self.info.inst_trie);
         self.prepare_instance_indexes();

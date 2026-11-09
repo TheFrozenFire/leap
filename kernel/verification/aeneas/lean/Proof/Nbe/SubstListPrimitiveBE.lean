@@ -172,7 +172,7 @@ theorem substList_loop_inv : ∀ env, ∀ iter self acc after result,
     EnvRep (Rd.ofEngine names self) env σ →
     List.Forall₂ (Rd.LvlReads (Rd.ofEngine names self)) (iter.slice.val.drop iter.i) us →
     List.Forall₂ (Rd.LvlReads (Rd.ofEngine names self)) acc.val done →
-    Inv W G Δ names after ∧ StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names after) ∧
+    Inv W G Δ names after ∧ EngineExtends G G (Rd.ofEngine names self) (Rd.ofEngine names after) ∧
       List.Forall₂ (Rd.LvlReads (Rd.ofEngine names after)) result.val
         (done ++ us.map (·.under σ)) ∧ LocalFootprint 0 self after := by
   intro env
@@ -244,7 +244,7 @@ theorem substList_inv {W G Δ names self env l r en σ us}
     (he : EnvRep (Rd.ofEngine names self) env σ)
     (hl : (Rd.ofEngine names self).LvlsReads l us)
     (hc : nbe.Engine.subst_list self env l = ok (r, en)) :
-    Inv W G Δ names en ∧ StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names en) ∧
+    Inv W G Δ names en ∧ EngineExtends G G (Rd.ofEngine names self) (Rd.ofEngine names en) ∧
       (Rd.ofEngine names en).LvlsReads r (us.map (·.under σ)) ∧ LocalFootprint 0 self en := by
   unfold nbe.Engine.subst_list at hc
   simp only [lift, bind_ok] at hc
@@ -311,7 +311,7 @@ theorem substList_inv {W G Δ names self env l r en σ us}
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hc)
         have hx01 := hx0.trans hx1
         have hi2 := substList_insert hi1 (hx01.subst hs) (hx01.lvls hl) hr hins
-        exact ⟨hi2, hx01.trans (substLists_store_extends _ _), hr, hf0.trans hf1⟩
+        exact ⟨hi2, hx01.trans (substLists_store_extends _ _).issued, hr, hf0.trans hf1⟩
 
 /-- Evaluation uses list substitution and its empty local footprint. -/
 theorem NeedsBE.substList_spec (W : World) (names : verified_arena.Arena env.NameKey) :

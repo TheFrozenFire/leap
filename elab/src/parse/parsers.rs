@@ -5,13 +5,12 @@
 //! definitions.
 use super::engine::{Behavior, Category, Ctx, Graph, Kinds, P, Pid, Scope, Scoped, Tables};
 use super::eval::{Eval, Head, Memo, V};
-use super::state::{Export, name_in};
+use super::state::{Entry, Export, name_in};
 use super::tokens::TokenTable;
 use crate::env::Env;
 use crate::expr::{E, Expr, Exprs};
 use crate::name::{Name, Names};
 use rustc_hash::{FxHashMap, FxHashSet};
-use serde_json::Value;
 use std::rc::Rc;
 
 type R<T> = Result<T, String>;
@@ -83,13 +82,22 @@ impl Consts {
     }
 }
 
-/// A parser-extension entry (Lean's `ParserExtension.OLeanEntry` without node kinds): the parser of a
-/// `Parser`, `TrailingParser`, `ParserDescr` or `TrailingParserDescr` declaration is read from the
-/// environment.
-pub enum Entry {
-    Token(Rc<str>),
-    Category { cat: Name, decl: Name, behavior: Behavior },
-    Parser { cat: Name, decl: Name, prio: u32 },
+/// Lean's `ParserAliasInfo` of an alias, and how many parsers it takes (0, 1 or 2).
+#[derive(Clone, Copy, Debug)]
+pub struct AliasInfo {
+    pub decl: Name,
+    /// The number of syntax nodes the parser produces; `None` for the sum of its arguments'.
+    pub stack_sz: Option<u32>,
+    /// Whether its arguments are wrapped in `group` unless they produce exactly one node.
+    pub auto_group: bool,
+    pub arity: usize,
+    /// The node kind it produces (`registerAlias`'s `kind?`).
+    pub kind: Option<Name>,
+}
+
+impl AliasInfo {
+    /// `getParserAliasInfo`'s default, for a name that is no alias.
+    pub const DEFAULT: AliasInfo = AliasInfo { decl: Name::ANON, stack_sz: Some(1), auto_group: true, arity: 0, kind: None };
 }
 
 /// The parsers of an environment.
@@ -101,6 +109,8 @@ pub struct Parsers {
     /// The builtin state.
     pub builtin: Scope,
     aliases: FxHashMap<Name, V>,
+    /// Each alias's `ParserAliasInfo` and arity (`registerAlias`).
+    pub alias_info: FxHashMap<Name, AliasInfo>,
     /// Parser declarations compiled so far, with whether they are leading.
     decls: FxHashMap<Name, (bool, Pid)>,
     /// The entries of the modules read so far.
@@ -140,8 +150,9 @@ impl Parsers {
             k,
             c,
             memo: Memo::default(),
-            builtin: Scope { tokens: TokenTable::default(), cats: FxHashMap::default(), scoped: Default::default(), active: Default::default() },
+            builtin: Scope { tokens: TokenTable::default(), cats: FxHashMap::default(), scoped: Default::default(), active: Default::default(), kinds: Default::default() },
             aliases: FxHashMap::default(),
+            alias_info: FxHashMap::default(),
             decls: FxHashMap::default(),
             modules: FxHashMap::default(),
             antiquot_expr: 0,
@@ -161,6 +172,8 @@ impl Parsers {
                 }
             }
         }
+        let kinds = export.builtin["kinds"].as_array().expect("builtin kinds").iter().map(|k| name_in(src.names, k)).collect();
+        ps.builtin.kinds = Rc::new(kinds);
         let antiquot_expr = src.names.of("Lean.Parser.antiquotExpr");
         let header = src.names.of("Lean.Parser.Module.header");
         let (ae, h) = ps.eval(src, |e| (e.parser_of(antiquot_expr), e.parser_of(header)));
@@ -219,11 +232,38 @@ impl Parsers {
             return Ok(());
         }
         if head == self.c.register_alias {
-            let (n, v) = self.eval(src, |e| -> R<(Name, V)> {
+            let (n, v, info) = self.eval(src, |e| -> R<(Name, V, AliasInfo)> {
                 let n = e.eval(&empty, args[0])?;
                 let n = e.name(&Eval::thunk(n))?;
-                Ok((n, e.eval(&empty, args[2])?))
+                let decl = e.eval(&empty, args[1])?;
+                let decl = e.name(&Eval::thunk(decl))?;
+                // `ParserAliasInfo.mk declName stackSz? autoGroupArgs`, its declaration set by `registerAlias`.
+                let V::App(Head::Ctor(_), f) = e.eval(&empty, args[4])? else { return Err("parser alias info".into()) };
+                let stack_sz = match e.force_pub(&f[1])? {
+                    V::App(Head::Ctor(_), o) if o.len() == 2 => Some(e.nat(&o[1])? as u32),
+                    V::App(Head::Ctor(_), o) if o.len() == 1 => None,
+                    _ => return Err("parser alias stack size".into()),
+                };
+                let auto_group = e.bool(&f[2])?;
+                let kind = match e.eval(&empty, args[3])? {
+                    V::App(Head::Ctor(_), o) if o.len() == 2 => Some(e.name(&o[1])?),
+                    _ => None,
+                };
+                Ok((n, e.eval(&empty, args[2])?, AliasInfo { decl, stack_sz, auto_group, arity: 0, kind }))
             })?;
+            let mut info = info;
+            if let V::App(Head::Ctor(ac), _) = &v {
+                info.arity = *self.c.alias_ctors.get(ac).ok_or("parser alias value")?;
+            }
+            self.alias_info.insert(n, info);
+            // A parser alias (`AliasValue.const`) is also a parser `parserOfStack` may name.
+            if let V::App(Head::Ctor(ac), args) = &v
+                && self.c.alias_ctors.get(ac) == Some(&0)
+            {
+                let p = self.eval(src, |e| e.force_pub(&args[1]).and_then(|p| e.to_parser(p)))?;
+                self.g.info(p);
+                self.g.aliases.insert(n, p);
+            }
             self.aliases.insert(n, v);
             return Ok(());
         }
@@ -375,16 +415,14 @@ impl Parsers {
         let mut out = Vec::new();
         // The categories syntax may refer to: those in scope, and those the module declares before.
         let mut cats: FxHashSet<Name> = scope.cats.keys().copied().collect();
-        for e in &export.modules[m].entries {
-            let ns = e.get("scoped").map(|ns| name_in(src.names, ns));
-            match self.entry(src, &cats, e) {
-                Ok(Some(x)) => {
+        for (ns, e) in &export.modules[m].entries {
+            match self.read(src, &cats, e) {
+                Ok(x) => {
                     if let Scoped::Category(c, _) = &x {
                         cats.insert(*c);
                     }
-                    out.push((ns, x))
+                    out.push((*ns, x))
                 }
-                Ok(None) => {}
                 Err(err) => self.failures.push((Name::ANON, format!("{m}: {err}"))),
             }
         }
@@ -393,25 +431,12 @@ impl Parsers {
         out
     }
 
-    /// An exported entry (`ParseExport.lean`'s form): node kinds are none of the parser's business.
-    fn entry(&mut self, src: &mut Src, cats: &FxHashSet<Name>, e: &Value) -> R<Option<Scoped>> {
-        let entry = if let Some(t) = e.get("token").and_then(Value::as_str) {
-            Entry::Token(t.into())
-        } else if let Some(c) = e.get("category") {
-            Entry::Category { cat: name_in(src.names, c), decl: name_in(src.names, &e["decl"]), behavior: behavior_of(&e["behavior"]) }
-        } else if let Some(d) = e.get("parser") {
-            Entry::Parser { cat: name_in(src.names, &e["cat"]), decl: name_in(src.names, d), prio: e["prio"].as_u64().expect("priority") as u32 }
-        } else {
-            return Ok(None);
-        };
-        self.read(src, cats, &entry).map(Some)
-    }
-
     /// An entry with its parser read (`ParserExtension.OLeanEntry.toEntry`), the categories in scope being
     /// `cats`.
     pub fn read(&mut self, src: &mut Src, cats: &FxHashSet<Name>, e: &Entry) -> R<Scoped> {
         Ok(match *e {
             Entry::Token(ref t) => Scoped::Token(t.clone()),
+            Entry::Kind(k) => Scoped::Kind(k),
             Entry::Category { cat, decl, behavior } => {
                 let f = self.c.mk_category_antiquot;
                 let antiquot = self.eval(src, |e| e.apply_parser(f, vec![V::Name(cat)]))?;
@@ -425,34 +450,17 @@ impl Parsers {
         })
     }
 
-    /// Register an entry the file makes (`parserExtension.add`): global entries take effect at once, scoped
-    /// ones when their namespace is active.
-    pub fn register(&mut self, src: &mut Src, scope: &mut Scope, e: &Entry, scoped: Option<Name>) -> R<()> {
-        let cats = scope.cats.keys().copied().collect();
-        let x = self.read(src, &cats, e)?;
-        match scoped {
-            None => scope.apply(&x),
-            Some(ns) => {
-                Rc::make_mut(&mut scope.scoped).entry(ns).or_default().push(x.clone());
-                if scope.active.contains(&ns) {
-                    scope.apply(&x);
-                }
-            }
-        }
-        Ok(())
+    /// Record a parser declaration that cannot be read, so that a parse naming it fails rather than asks
+    /// for it again.
+    pub fn mark_unsupported(&mut self, d: Name) {
+        let u = self.g.add(P::Unsupported(d));
+        self.g.info(u);
+        self.g.decls.insert(d, u);
     }
 
     /// The context a command is parsed in.
     pub fn ctx(scope: Rc<Scope>) -> Ctx {
         Ctx { prec: 0, quot_depth: 0, suppress_inside_quot: false, saved_pos: None, forbidden: Rc::new(Vec::new()), scope, verso: false, verso_module: None }
-    }
-}
-
-pub fn behavior_of(v: &Value) -> Behavior {
-    match v.as_str() {
-        Some("default") => Behavior::Default,
-        Some("symbol") => Behavior::Symbol,
-        _ => Behavior::Both,
     }
 }
 

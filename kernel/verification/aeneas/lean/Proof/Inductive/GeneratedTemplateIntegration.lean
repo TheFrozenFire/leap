@@ -1,24 +1,17 @@
 import Proof.Inductive.SubstitutionInvariant
 import Proof.Inductive.TemplateClosure
 import Proof.Inductive.TemplateBinderTyping
-import Proof.Nbe.ClosedDeclarations
 
 open Aeneas Aeneas.Std Result Kernel.Proof.Spec Proof.Fixpoint
 
 namespace Kernel.Proof.Inductive
 open Nbe
 
-/-- Executable single substitution by a closed argument preserves full body typing through SP's named interface. Its input declaration certificates are transported through the actual syntax extension; the output retains both storage invariants and the inferred-type comparison. -/
-theorem checker_subst_full_body {W G Δ names} {before : check.Checker}
+/-- Executable closed-argument substitution preserves storage and retains the exact source checks in an instantiation certificate. The source world's checks precede the target syntax extension; the target term is certified by its exact substitution reading. -/
+theorem checker_subst_source_instantiation {W G Δ names} {before : check.Checker}
     {body argument result terms assignment bodyExpr argumentExpr captured argumentType value bodyType}
-    (substitution : ∀ world, Needs.TypedTermSubstitution world)
-    (successor : ∀ world, NatSuccSignature world)
-    (recursors : ∀ world, RecursorRulesTyped world)
-    (native : ∀ world, NativeStepsTyped world)
-    (quotient : ∀ world, QuotSignatures world)
     (gate : Needs.NativeTermsFrame)
     (invariant : Inv W G Δ names before.en)
-    (declarations : CheckedDeclarations W)
     (store : Terms.StoreInvariant before.en.t before.en.env assignment)
     (source : ExprReads before.en.t before.en.env assignment body bodyExpr)
     (input : ExprReads before.en.t before.en.env assignment argument argumentExpr)
@@ -31,7 +24,9 @@ theorem checker_subst_full_body {W G Δ names} {before : check.Checker}
     TermsWorldExtends W target before.en.t terms before.en.env ∧
     Inv target G Δ names {before.en with t := terms} ∧
     Terms.StoreInvariant terms before.en.env assignment ∧
-    ∃ resultType, InferD target Δ .full captured result resultType ∧ ConvD target Δ resultType bodyType := by
+    ExprReads target.terms target.environment assignment result (bodyExpr.instantiate1 argumentExpr) ∧
+    InstantiatedTemplate W target Δ assignment captured body argument result
+      bodyExpr argumentExpr argumentType value bodyType := by
   obtain ⟨extension, valid, preserved, resultRead⟩ := checker_subst_inv gate invariant store source input call
   obtain ⟨nodes, _, universes⟩ := subst_prefix call
   have growth : ReadingExtends before.en.t terms before.en.env before.en.env :=
@@ -39,26 +34,20 @@ theorem checker_subst_full_body {W G Δ names} {before : check.Checker}
   have worldGrowth : ReadingExtends W.terms (worldWithTerms W before.en terms).terms
       W.environment (worldWithTerms W before.en terms).environment := by
     simpa only [invariant.world.storage, invariant.world.environment, worldWithTerms] using growth
-  have retained := declarations.replay worldGrowth rfl extension.toWorldExtends
-  have inputWorld : ExprReads (worldWithTerms W before.en terms).terms
-      (worldWithTerms W before.en terms).environment assignment argument argumentExpr := by
-    simpa only [worldWithTerms, ← invariant.world.environment] using input.mono growth
-  have sourceWorld : ExprReads (worldWithTerms W before.en terms).terms
-      (worldWithTerms W before.en terms).environment assignment body bodyExpr := by
-    simpa only [worldWithTerms, ← invariant.world.environment] using source.mono growth
+  have inputWorld : ExprReads W.terms W.environment assignment argument argumentExpr := by
+    simpa only [invariant.world.storage, invariant.world.environment] using input
+  have sourceWorld : ExprReads W.terms W.environment assignment body bodyExpr := by
+    simpa only [invariant.world.storage, invariant.world.environment] using source
   have targetWorld : ExprReads (worldWithTerms W before.en terms).terms
       (worldWithTerms W before.en terms).environment assignment result (bodyExpr.instantiate1 argumentExpr) := by
     rw [ConLeche.Expr.instantiate1Lift_eq_instantiate1
       (ConLeche.Expr.looseBVarsBounded_iff.mpr (by omega))] at resultRead
     simpa only [worldWithTerms, ← invariant.world.environment] using resultRead
-  refine ⟨extension, valid, preserved, ?_⟩
-  exact substitution _ valid.syntaxStored (retained.worldComplete valid.syntaxStored)
-    retained.constructorTypesChecked retained.definitionBodiesChecked
-      (successor _) (recursors _) (native _) (quotient _) Δ G names _ assignment captured body argument result
-      bodyExpr argumentExpr argumentType value bodyType valid sourceWorld inputWorld targetWorld closedArgument
-      (extension.toWorldExtends.derives (inv_closed invariant) argumentChecked)
-      (extension.toWorldExtends.derives (inv_closed invariant) argumentEvaluated)
-      (extension.toWorldExtends.derives (inv_closed invariant) bodyChecked)
+  refine ⟨extension, valid, preserved, targetWorld, ?_⟩
+  exact typedTermSubstitution W invariant.syntaxStored (inv_closed invariant)
+    _ Δ assignment captured body argument result bodyExpr argumentExpr argumentType value bodyType
+    extension.toWorldExtends worldGrowth sourceWorld inputWorld targetWorld closedArgument
+    argumentChecked argumentEvaluated bodyChecked
 
 /-- Successive actual lambda-closing calls, in their execution order. -/
 inductive LambdaClosing : check.Checker → U32 → List (Slice U32) → U32 → check.Checker → Prop
@@ -142,12 +131,14 @@ theorem LambdaClosing.reading {before after body closed groups binders assignmen
         Terms.readingExtends_trans growth (by simpa only [environment] using finalGrowth), ?_⟩
       simpa only [environment, closingBinders_cons, bindLambda, List.foldr_append] using finalRead
 
-/-- The final invariant and SP's independent-ambient abstraction lemma type the entire executed binder sequence at once. Intermediate closing calls need no evaluator invariant or assumed typing certificate. -/
-theorem LambdaClosing.template {W G Δ names before after body closed groups binders assignment expression bodyType parameters ambient}
+/-- Executed binder groups retain their combined abstraction and original checking source. The source world's annotation and body checks are recorded once, independently of any inference on intermediate or final closures. -/
+theorem LambdaClosing.source_abstraction
+    {W target G Δ names before after body closed groups binders assignment expression bodyType ambient}
     (trace : LambdaClosing before body groups closed after)
-    (abstraction : Needs.TypedLocalAbstraction W)
-    (invariant : Inv W G Δ names after.en)
-    (complete : WorldComplete W)
+    (invariant : Inv W G Δ names before.en)
+    (extension : WorldExtends W target)
+    (storage : target.terms = after.en.t)
+    (environment : target.environment = before.en.env)
     (sourceNames : Levels.NamesInjective before.en.env.name_keys)
     (store : Terms.StoreInvariant before.en.t before.en.env assignment)
     (source : ExprReads before.en.t before.en.env assignment body expression)
@@ -161,17 +152,21 @@ theorem LambdaClosing.template {W G Δ names before after body closed groups bin
       LocalSupport (ambient ++ ((closingBinders binders).take index).map Local.id) binder.type)
     (annotations : ∀ binder ∈ closingBinders binders, CheckedTemplateBinder W Δ assignment binder)
     (supported : LocalSupport (ambient ++ (closingBinders binders).map Local.id) expression)
-    (checked : InferD W Δ .full (.mk id []) body bodyType)
-    (universes : Δ.params = parameters) : FullCheckTemplate W parameters closed := by
-  obtain ⟨shape, _, growth, target⟩ := trace.reading sourceNames store source bounded readings
-  have environment : after.en.env = before.en.env := by rw [shape]
+    (checked : InferD W Δ .full (.mk id []) body bodyType) :
+    Terms.StoreInvariant after.en.t before.en.env assignment ∧
+    ExprReads target.terms target.environment assignment closed (bindLambda (closingBinders binders) expression) ∧
+    AbstractedTemplate W target Δ assignment ambient (closingBinders binders) body closed expression bodyType := by
+  obtain ⟨_, preserved, growth, targetRead⟩ := trace.reading sourceNames store source bounded readings
+  have readingGrowth : ReadingExtends W.terms target.terms W.environment target.environment := by
+    simpa only [invariant.world.storage, invariant.world.environment, storage, environment] using growth
   have sourceWorld : ExprReads W.terms W.environment assignment body expression := by
-    simpa only [← environment, invariant.world.storage, invariant.world.environment] using source.mono growth
-  have targetWorld : ExprReads W.terms W.environment assignment closed (bindLambda (closingBinders binders) expression) := by
-    simpa only [← environment, invariant.world.storage, invariant.world.environment] using target
-  exact fullCheckTemplate_of_typedLocalAbstraction abstraction invariant.syntaxStored
-    complete invariant distinct independent ordered annotations
-    supported sourceWorld targetWorld checked universes
+    simpa only [invariant.world.storage, invariant.world.environment] using source
+  have targetWorld : ExprReads target.terms target.environment assignment closed
+      (bindLambda (closingBinders binders) expression) := by
+    simpa only [storage, environment] using targetRead
+  exact ⟨preserved, targetWorld, typedLocalAbstraction W target Δ G names before.en assignment ambient
+    (closingBinders binders) body closed expression bodyType invariant extension readingGrowth distinct
+    independent ordered annotations supported sourceWorld targetWorld checked⟩
 
 /-- Actual rule construction closes fields, minors, motives and parameters in that order, after applying the selected minor to its fields and generated induction hypotheses. -/
 theorem recursor_rule_closing {generator before after ctor fields recursive minor rule}

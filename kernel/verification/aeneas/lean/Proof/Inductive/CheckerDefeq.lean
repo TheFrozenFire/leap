@@ -21,7 +21,7 @@ def CheckerPost {α : Type} (W : World) (names : verified_arena.Arena env.NameKe
     Needs.StoreInvariantPreserved before out.2 ∧
     Terms.TermsWF out.2.t out.2.env locals ∧
     ∃ G' Δ', GhostExtends G G' (Rd.ofEngine names before) ∧ FrameGrows Δ Δ' ∧
-      Inv W' G' Δ' names out.2 ∧ StoreExtends (Rd.ofEngine names before) (Rd.ofEngine names out.2) ∧
+      Inv W' G' Δ' names out.2 ∧ EngineExtends G G' (Rd.ofEngine names before) (Rd.ofEngine names out.2) ∧
       Q W' Δ' G' (Rd.ofEngine names out.2) v
 
 /-- Successful conversion compares evaluations of the two input terms in the final world and frame. Existing value handles and their usability survive the intervening calls. -/

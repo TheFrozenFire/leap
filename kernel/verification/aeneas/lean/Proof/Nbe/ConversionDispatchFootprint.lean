@@ -52,7 +52,7 @@ theorem headSpineAction_footprint {W names fs} (ih : CoreSpec W names fs)
   · cases Result.ok_injective call
     exact ⟨foot, inv1.prefixes, fun _ _ h => by cases h⟩
   · obtain ⟨foot2, prefixes2, bounded⟩ := boolAction_footprint spines en x y out call G1 Δ1 a b inv1
-      (hx.mono growth1) (hy.mono growth1) (frame1.depth ▸ ba) (frame1.depth ▸ bb)
+      (hx.mono growth1.toStoreExtends) (hy.mono growth1.toStoreExtends) (frame1.depth ▸ ba) (frame1.depth ▸ bb)
       (ghost1.usableVal frame1 hx ux) (ghost1.usableVal frame1 hy uy) n inv1.prefixes withinA withinB
     exact ⟨foot.trans foot2, prefixes2, bounded⟩
 
@@ -166,7 +166,7 @@ theorem definitionAction_footprint {W names fs} (ih : CoreSpec W names fs)
           ConvStepFootprintPost W names n self (actionOut out) := by
         intro action safe call
         obtain ⟨foot2, prefixes2, bounded2⟩ := safe en x y out call G1 Δ1 a b inv1
-          (hx.mono growth1) (hy.mono growth1) (frame1.depth ▸ ba) (frame1.depth ▸ bb)
+          (hx.mono growth1.toStoreExtends) (hy.mono growth1.toStoreExtends) (frame1.depth ▸ ba) (frame1.depth ▸ bb)
           (ghost1.usableVal frame1 hx ux) (ghost1.usableVal frame1 hy uy) n inv1.prefixes withinA withinB
         exact ⟨foot.trans foot2, prefixes2, bounded2⟩
       dsimp! at call
@@ -214,7 +214,7 @@ theorem afterAction_for_footprint {W names P f next} (semantic : ActionFor W nam
     obtain ⟨G1, Δ1, ghost1, frame1, inv1, growth1, _⟩ :=
       semantic self x y _ called G Δ a b inv hx hy ba bb ux uy saved
     obtain ⟨foot2, prefixes2, bounded2⟩ := rest en x y out call G1 Δ1 a b inv1
-      (hx.mono growth1) (hy.mono growth1) (frame1.depth ▸ ba) (frame1.depth ▸ bb)
+      (hx.mono growth1.toStoreExtends) (hy.mono growth1.toStoreExtends) (frame1.depth ▸ ba) (frame1.depth ▸ bb)
       (ghost1.usableVal frame1 hx ux) (ghost1.usableVal frame1 hy uy) saved
       n prefixes1 withinA withinB
     exact ⟨foot1.trans foot2, prefixes2, bounded2⟩
@@ -273,7 +273,7 @@ theorem conv_delta_footprint_body {W names fs} (ih : CoreSpec W names fs)
     obtain ⟨_, _, call⟩ := bind_eq_ok call
     obtain ⟨⟨rank, _⟩, _, call⟩ := bind_eq_ok call
     obtain ⟨foot2, prefixes2, bounded2⟩ := deltaTail_footprint ih step congruent spines probe proof cold same rank
-      en x y out call G1 Δ1 a b inv1 (hx.mono growth1) (hy.mono growth1)
+      en x y out call G1 Δ1 a b inv1 (hx.mono growth1.toStoreExtends) (hy.mono growth1.toStoreExtends)
       (frame1.depth ▸ ba) (frame1.depth ▸ bb) (ghost1.usableVal frame1 hx ux) (ghost1.usableVal frame1 hy uy)
       (result1 same rfl) n inv1.prefixes withinA withinB
     exact ⟨foot.trans foot2, prefixes2, bounded2⟩

@@ -37,7 +37,11 @@ EOF
   export LEAP_LEAN_IMPORTS="$corpus/$p/imports.txt"
   for part in term tac; do
     d="$out/$part/$p"
-    echo "$part $p: $(systemd-run --user --scope -q -p MemoryMax=16G -E LEAP_LEAN_PATH -E LEAP_LEAN_IMPORTS "$here/target/release/leap-elab" run "$out/$p-env" "$d/corpus.jsonl" "$d" --module-env 2>&1 | grep elaborated)"
+    # The run's exit status: a crash leaves the declarations after it without results, which verif.py counts.
+    status=0
+    systemd-run --user --scope -q -p MemoryMax=16G -E LEAP_LEAN_PATH -E LEAP_LEAN_IMPORTS "$here/target/release/leap-elab" \
+      run "$out/$p-env" "$d/corpus.jsonl" "$d" --module-env > "$d/run.log" 2>&1 || status=$?
+    echo "$part $p: $(grep elaborated "$d/run.log" || echo 'no summary') (exit $status)"
     KERNEL_THREADS=${KERNEL_THREADS:-8} "$s/heavy-run" systemd-run --user --scope -q -p MemoryMax=24G \
       "$here/gate/target/release/leap-gate" "$corpus/$p-env/export.ndjson" "$d/fragments.ndjson" "$d/gate.jsonl" 2>&1 | tail -1
   done

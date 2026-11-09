@@ -94,8 +94,8 @@ theorem local_step_footprint_body (W : World) (names : verified_arena.Arena env.
           unfold Ghost.termOrigin
           rw [inv.handles.root]
           exact termOrigin_refines usable (fun _ => inv.handles.localHeads v lid sp raw)
-        have readings := elims_spec (spine.mono growth1) listed
-        have origins := elims_origins inv1.handles (spine.mono growth1) spineOrigin listed
+        have readings := elims_spec (spine.mono growth1.toStoreExtends) listed
+        have origins := elims_origins inv1.handles (spine.mono growth1.toStoreExtends) spineOrigin listed
         have allowed1 : (G.handles.val v).Allows Δ1 := by
           cases origin : G.handles.val v with
           | independent => trivial

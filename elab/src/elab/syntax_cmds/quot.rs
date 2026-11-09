@@ -1,0 +1,1022 @@
+//! Syntax quotations (Lean's `Lean.Elab.Quotation`): a quotation becomes the term that builds its syntax
+//! (`stxQuot.expand`), and a `match` with quotation patterns the term that tests and takes apart its
+//! discriminants (`match_syntax.expand`). Both are expansions to term syntax, which the term elaborator then
+//! elaborates against the expected type, as stock does. [`to_syntax`] turns a parser tree into the elaborator's
+//! with its quotations expanded: the expansion needs the identifiers' source text, which only the parser's tree
+//! keeps.
+use super::{Host, R, arg, kind_is};
+use crate::name::{Name, Part};
+use crate::parse::stx::Stx;
+use crate::syntax::{Node, Pre, Syntax};
+use std::rc::Rc;
+
+/// The elaborator's tree of `stx`, with its quotations and syntax matches expanded.
+pub fn to_syntax<H: Host>(h: &mut H, stx: &Stx) -> R<Syntax> {
+    Q { h }.conv(stx)
+}
+
+pub struct Q<'a, H: Host> {
+    pub h: &'a mut H,
+}
+
+/// A pattern of a syntax match: a quotation's content, `_`, a variable, or `x@p`.
+#[derive(Clone)]
+pub enum Pat {
+    Quot(Stx),
+    Hole,
+    Var(Name),
+    At(Name, Box<Pat>),
+}
+
+type Alt = (Vec<Pat>, Syntax);
+
+fn s_ident(n: Name) -> Syntax {
+    Syntax::ident(n)
+}
+
+impl<H: Host> Q<'_, H> {
+    fn n(&mut self, s: &str) -> Name {
+        self.h.st().names.of(s)
+    }
+    fn kind(&self, stx: &Stx) -> String {
+        stx.node_kind().map(|k| self.h.st_ref().names.display(k)).unwrap_or_default()
+    }
+    fn node(&mut self, k: &str, args: Vec<Syntax>) -> Syntax {
+        let k = self.n(k);
+        Syntax::node(k, args)
+    }
+    fn null(&mut self, args: Vec<Syntax>) -> Syntax {
+        self.node("null", args)
+    }
+    /// `mkCIdent c`: an identifier that refers to the constant `c` whatever is in scope.
+    pub(super) fn cid(&mut self, c: &str) -> Syntax {
+        let n = self.n(c);
+        Syntax(Rc::new(Node::Ident(n, vec![Pre::Decl(n, Vec::new())])))
+    }
+    /// A fresh hygienic name for a variable the expansion binds.
+    fn fresh(&mut self, base: &str) -> Name {
+        self.h.fresh_name(base)
+    }
+    pub(super) fn app(&mut self, f: Syntax, args: Vec<Syntax>) -> Syntax {
+        if args.is_empty() {
+            return f;
+        }
+        let a = self.null(args);
+        self.node("Lean.Parser.Term.app", vec![f, a])
+    }
+    pub(super) fn capp(&mut self, c: &str, args: Vec<Syntax>) -> Syntax {
+        let f = self.cid(c);
+        self.app(f, args)
+    }
+    pub(super) fn explicit(&mut self, c: &str) -> Syntax {
+        let i = self.cid(c);
+        self.node("Lean.Parser.Term.explicit", vec![Syntax::atom("@"), i])
+    }
+    fn str_lit(&mut self, s: &str) -> Syntax {
+        let q = quote_str(s);
+        self.node("str", vec![Syntax::atom(&q)])
+    }
+    fn num_lit(&mut self, k: u64) -> Syntax {
+        self.node("num", vec![Syntax::atom(&k.to_string())])
+    }
+    fn hole(&mut self) -> Syntax {
+        self.node("Lean.Parser.Term.hole", vec![Syntax::atom("_")])
+    }
+    fn fun1(&mut self, x: Name, body: Syntax) -> Syntax {
+        let b = self.null(vec![s_ident(x)]);
+        let t = self.null(vec![]);
+        let basic = self.node("Lean.Parser.Term.basicFun", vec![b, t, Syntax::atom("=>"), body]);
+        self.node("Lean.Parser.Term.fun", vec![Syntax::atom("fun"), basic])
+    }
+    /// `have x := v; b`.
+    fn have(&mut self, x: Syntax, v: Syntax, b: Syntax) -> Syntax {
+        let lid = self.node("Lean.Parser.Term.letId", vec![x]);
+        let (n1, n2) = (self.null(vec![]), self.null(vec![]));
+        let id_decl = self.node("Lean.Parser.Term.letIdDecl", vec![lid, n1, n2, Syntax::atom(":="), v]);
+        let decl = self.node("Lean.Parser.Term.letDecl", vec![id_decl]);
+        let cfg_args = self.null(vec![]);
+        let cfg = self.node("Lean.Parser.Term.letConfig", vec![cfg_args]);
+        let semi = self.null(vec![Syntax::atom(";")]);
+        self.node("Lean.Parser.Term.have", vec![Syntax::atom("have"), cfg, decl, semi, b])
+    }
+
+    // `quote` of values (Lean's `Quote` instances).
+    fn q_bool(&mut self, b: bool) -> Syntax {
+        self.cid(if b { "Bool.true" } else { "Bool.false" })
+    }
+    pub(super) fn q_name(&mut self, n: Name) -> Syntax {
+        let names = &self.h.st_ref().names;
+        let parts = names.parts(n);
+        let escaped: Option<Vec<String>> = if parts.is_empty() {
+            None
+        } else {
+            parts.iter().map(|p| match p {
+                Part::Str(s) => escape_part(names.sym_str(*s)),
+                Part::Num(_) => None,
+            }).collect()
+        };
+        match escaped {
+            Some(ss) => {
+                let lit = format!("`{}", ss.join("."));
+                let l = self.node("name", vec![Syntax::atom(&lit)]);
+                self.node("Lean.Parser.Term.quotedName", vec![l])
+            }
+            None => self.quote_name_mk(n),
+        }
+    }
+    /// `quoteNameMk`.
+    fn quote_name_mk(&mut self, n: Name) -> Syntax {
+        if n.is_anon() {
+            return self.cid("Lean.Name.anonymous");
+        }
+        let pre = self.h.st_ref().names.prefix(n);
+        let p = self.quote_name_mk(pre);
+        match self.h.st_ref().names.part(n) {
+            Part::Str(s) => {
+                let s = self.h.st_ref().names.sym_str(s).to_string();
+                let s = self.str_lit(&s);
+                self.capp("Lean.Name.mkStr", vec![p, s])
+            }
+            Part::Num(k) => {
+                let k = self.num_lit(k);
+                self.capp("Lean.Name.mkNum", vec![p, k])
+            }
+        }
+    }
+    fn q_list(&mut self, xs: Vec<Syntax>) -> Syntax {
+        let mut out = self.cid("List.nil");
+        for x in xs.into_iter().rev() {
+            out = self.capp("List.cons", vec![x, out]);
+        }
+        out
+    }
+    fn q_array(&mut self, xs: Vec<Syntax>) -> Syntax {
+        if xs.len() <= 8 {
+            let c = format!("Array.mkArray{}", xs.len());
+            self.capp(&c, xs)
+        } else {
+            let l = self.q_list(xs);
+            self.capp("List.toArray", vec![l])
+        }
+    }
+    fn q_names(&mut self, ks: &[Name]) -> Syntax {
+        let xs = ks.iter().map(|k| self.q_name(*k)).collect();
+        self.q_list(xs)
+    }
+
+    /// The elaborator's tree of `stx`, quotations and syntax matches expanded.
+    pub fn conv(&mut self, stx: &Stx) -> R<Syntax> {
+        match stx {
+            Stx::Missing => Ok(Syntax::missing()),
+            Stx::Atom(_, v) => Ok(Syntax(Rc::new(Node::Atom(v.clone())))),
+            Stx::Ident(_, _, n) => Ok(Syntax::ident(*n)),
+            Stx::Node(_, k, args) => {
+                if self.is_quot(stx) {
+                    return self.stx_quot_expand(stx);
+                }
+                if self.kind(stx) == "Lean.Parser.Term.match"
+                    && let Some(r) = self.match_syntax(stx)
+                {
+                    return r;
+                }
+                if self.kind(stx) == "Lean.Parser.Term.fun" && self.is_fun_match_quot(stx) {
+                    return self.fun_match_alts(stx);
+                }
+                let a = args.iter().map(|x| self.conv(x)).collect::<R<Vec<_>>>()?;
+                Ok(Syntax::node(*k, a))
+            }
+        }
+    }
+
+    /// `Syntax.isQuot`.
+    pub fn is_quot(&self, stx: &Stx) -> bool {
+        match stx.node_kind() {
+            Some(k) => {
+                let names = &self.h.st_ref().names;
+                names.last_str(k) == Some("quot") || names.display(k) == "Lean.Parser.Term.dynamicQuot"
+            }
+            None => false,
+        }
+    }
+    /// `getQuotContent`.
+    fn quot_content(&self, stx: &Stx) -> Stx {
+        let stx = if stx.args().len() == 1 { arg(stx, 0) } else { stx.clone() };
+        if self.kind(&stx) == "Lean.Parser.Term.dynamicQuot" { arg(&stx, 3) } else { arg(&stx, 1) }
+    }
+
+    pub fn kind_pub(&self, stx: &Stx) -> String {
+        self.kind(stx)
+    }
+    pub fn quot_content_pub(&self, stx: &Stx) -> Stx {
+        self.quot_content(stx)
+    }
+    pub fn fresh_pub(&mut self, base: &str) -> Name {
+        self.fresh(base)
+    }
+    pub fn pat_pub(&mut self, p: &Stx) -> R<Pat> {
+        self.pat(p)
+    }
+    pub fn fun_pub(&mut self, x: Name, body: Syntax) -> Syntax {
+        self.fun1(x, body)
+    }
+    /// `throw e` for the exception constant `e`.
+    pub fn throw_unsupported(&mut self, e: &str) -> Syntax {
+        let ex = self.cid(e);
+        self.capp("MonadExcept.throw", vec![ex])
+    }
+
+    /// `getQuotKind`.
+    fn quot_kind(&mut self, stx: &Stx) -> R<Name> {
+        let k = self.kind(stx);
+        Ok(match k.as_str() {
+            "Lean.Parser.Command.quot" => self.n("command"),
+            "Lean.Parser.Term.quot" => self.n("term"),
+            "Lean.Parser.Tactic.quot" => self.n("tactic"),
+            "Lean.Parser.Tactic.quotSeq" => self.n("tactic.seq"),
+            "Lean.Parser.Term.dynamicQuot" => {
+                let id = super::ident(&arg(stx, 1)).ok_or("unsupported syntax")?;
+                return super::descr::quot_kind_of(self.h, id);
+            }
+            _ => {
+                let kn = stx.node_kind().unwrap();
+                if self.h.st_ref().names.last_str(kn) == Some("quot") {
+                    self.h.st_ref().names.prefix(kn)
+                } else {
+                    return Err(format!("unexpected quotation kind {k}"));
+                }
+            }
+        })
+    }
+
+    /// `stxQuot.expand`.
+    fn stx_quot_expand(&mut self, stx: &Stx) -> R<Syntax> {
+        let stx = if stx.args().len() == 1 { arg(stx, 0) } else { stx.clone() };
+        let kind = self.quot_kind(&stx)?;
+        let content = self.quot_content(&stx);
+        let body = self.quote_syntax(&content)?;
+        self.mk_syntax_quotation(body, kind)
+    }
+
+    /// `mkSyntaxQuotation`.
+    fn mk_syntax_quotation(&mut self, stx: Syntax, kind: Name) -> R<Syntax> {
+        let (info, scp, ctx) = (self.h.quot_var("info"), self.h.quot_var("scp"), self.h.quot_var("quotCtx"));
+        let k = self.q_name(kind);
+        let mk = self.explicit("Lean.TSyntax.mk");
+        let t = self.app(mk, vec![k, stx]);
+        let pure = self.capp("Pure.pure", vec![t]);
+        let f3 = self.fun1(ctx, pure);
+        let get_ctx = self.cid("Lean.MonadQuotation.getContext");
+        let b3 = self.capp("Bind.bind", vec![get_ctx, f3]);
+        let f2 = self.fun1(scp, b3);
+        let get_scp = self.cid("Lean.MonadQuotation.getCurrMacroScope");
+        let b2 = self.capp("Bind.bind", vec![get_scp, f2]);
+        let f1 = self.fun1(info, b2);
+        let get_info = self.cid("Lean.MonadRef.mkInfoFromRefPos");
+        Ok(self.capp("Bind.bind", vec![get_info, f1]))
+    }
+
+    fn antiquot_kind(&self, stx: &Stx) -> Option<(Name, bool)> {
+        let k = stx.node_kind()?;
+        let names = &self.h.st_ref().names;
+        if names.last_str(k) != Some("antiquot") {
+            return None;
+        }
+        let p = names.prefix(k);
+        if names.last_str(p) == Some("pseudo") { Some((names.prefix(p), true)) } else { Some((p, false)) }
+    }
+    fn is_antiquot(&self, stx: &Stx) -> bool {
+        self.antiquot_kind(stx).is_some()
+    }
+    /// `isAntiquots`.
+    fn is_antiquots(&self, stx: &Stx) -> bool {
+        self.is_antiquot(stx) || (kind_is(self.h, stx, "choice") && !stx.args().is_empty() && stx.args().iter().all(|a| self.is_antiquot(a)))
+    }
+    fn canonical_antiquot(&self, stx: &Stx) -> Stx {
+        if kind_is(self.h, stx, "choice") { arg(stx, 0) } else { stx.clone() }
+    }
+    fn is_escaped(&self, stx: &Stx) -> bool {
+        !arg(stx, 1).args().is_empty()
+    }
+    /// `antiquotKinds`.
+    fn antiquot_kinds(&self, stx: &Stx) -> Vec<(Name, bool)> {
+        if kind_is(self.h, stx, "choice") {
+            stx.args().iter().filter_map(|a| self.antiquot_kind(a)).collect()
+        } else {
+            self.antiquot_kind(stx).into_iter().collect()
+        }
+    }
+    /// `getAntiquotTerm`: the term after `$`.
+    fn antiquot_term(&mut self, stx: &Stx) -> Stx {
+        let e = if self.is_antiquot(stx) { arg(stx, 2) } else { arg(stx, 3) };
+        match &e {
+            Stx::Ident(..) => e,
+            Stx::Atom(..) => {
+                let k = self.n("Lean.Parser.Term.hole");
+                Stx::node(k, vec![e])
+            }
+            _ => arg(&e, 1),
+        }
+    }
+    fn suffix_splice_kind(&self, stx: &Stx) -> Option<Name> {
+        let k = stx.node_kind()?;
+        let names = &self.h.st_ref().names;
+        (names.last_str(k) == Some("antiquot_suffix_splice")).then(|| names.prefix(k))
+    }
+    fn splice_kind(&self, stx: &Stx) -> Option<Name> {
+        let k = stx.node_kind()?;
+        let names = &self.h.st_ref().names;
+        (names.last_str(k) == Some("antiquot_scope")).then(|| names.prefix(k))
+    }
+    fn is_token_antiquot(&self, stx: &Stx) -> bool {
+        kind_is(self.h, stx, "token_antiquot")
+    }
+
+    /// `quoteSyntax`.
+    fn quote_syntax(&mut self, stx: &Stx) -> R<Syntax> {
+        let info = Syntax::ident(self.h.quot_var("info"));
+        match stx {
+            Stx::Ident(_, (a, b), val) => {
+                let raw = self.h.source()[*a as usize..*b as usize].to_string();
+                let mut pre = Vec::new();
+                for (c, fields) in self.h.resolve_global(*val) {
+                    let n = self.q_name(c);
+                    let fs: Vec<Syntax> = fields.iter().map(|f| self.str_lit(f)).collect();
+                    let fs = self.q_list(fs);
+                    pre.push(self.capp("Lean.Syntax.Preresolved.decl", vec![n, fs]));
+                }
+                // `resolveSectionVariable`: a section variable, or one followed by fields.
+                let mut id = *val;
+                while self.h.st_ref().names.last_str(id).is_some() {
+                    if self.h.is_section_var(id) {
+                        let d = self.h.st_ref().names.display(id);
+                        return Err(format!("section variable `{d}` in a quotation: its unique name (stock's varUIds) is not reproduced"));
+                    }
+                    id = self.h.st_ref().names.prefix(id);
+                }
+                for ns in self.h.resolve_namespace(*val) {
+                    let n = self.q_name(ns);
+                    pre.push(self.capp("Lean.Syntax.Preresolved.namespace", vec![n]));
+                }
+                let raw = self.str_lit(&raw);
+                let raw = self.capp("String.toRawSubstring'", vec![raw]);
+                let v = self.q_name(*val);
+                let (ctx, scp) = (Syntax::ident(self.h.quot_var("quotCtx")), Syntax::ident(self.h.quot_var("scp")));
+                let scoped = self.capp("Lean.addMacroScope", vec![ctx, v, scp]);
+                let pre = self.q_list(pre);
+                Ok(self.capp("Lean.Syntax.ident", vec![info, raw, scoped, pre]))
+            }
+            Stx::Atom(_, v) => {
+                let v = self.str_lit(v);
+                Ok(self.capp("Lean.Syntax.atom", vec![info, v]))
+            }
+            Stx::Missing => Err("missing syntax in a quotation".into()),
+            Stx::Node(_, k, args) => {
+                if self.is_antiquots(stx) && !self.is_escaped(&self.canonical_antiquot(stx)) {
+                    let ks: Vec<Name> = self.antiquot_kinds(stx).into_iter().map(|x| x.0).collect();
+                    let ks = self.q_names(&ks);
+                    let c = self.canonical_antiquot(stx);
+                    let t = self.antiquot_term(&c);
+                    let t = self.conv(&t)?;
+                    let raw = self.explicit("Lean.TSyntax.raw");
+                    return Ok(self.app(raw, vec![ks, t]));
+                }
+                if self.is_token_antiquot(stx) && !self.is_escaped(stx) {
+                    let Stx::Atom(_, val) = arg(stx, 0) else { return Err("expected token".into()) };
+                    let t = self.antiquot_term(stx);
+                    let t = self.conv(&t)?;
+                    let canonical = s_ident(self.n("canonical"));
+                    let tru = self.cid("Bool.true");
+                    let named = self.node("Lean.Parser.Term.namedArgument", vec![Syntax::atom("("), canonical, Syntax::atom(":="), tru, Syntax::atom(")")]);
+                    let from = self.capp("Lean.SourceInfo.fromRef", vec![t, named]);
+                    let v = self.str_lit(&val);
+                    return Ok(self.capp("Lean.Syntax.atom", vec![from, v]));
+                }
+                if self.suffix_splice_kind(stx).is_some() || self.splice_kind(stx).is_some() {
+                    return Err("unexpected antiquotation splice".into());
+                }
+                // `unescapeAntiquot`.
+                let mut args: Vec<Stx> = args.to_vec();
+                if self.is_antiquot(stx) {
+                    let mut esc = arg(stx, 1).args().to_vec();
+                    esc.pop();
+                    let null = self.n("null");
+                    args[1] = Stx::node(null, esc);
+                }
+                let null = self.h.st().names.of("null");
+                // The arguments: elements, or an array once a splice is appended (`ArrayStxBuilder`).
+                let mut elems: Vec<Syntax> = Vec::new();
+                let mut arr: Option<Syntax> = None;
+                for a in &args {
+                    if *k == null
+                        && let Some(sk) = self.suffix_splice_kind(a)
+                    {
+                        let inner = arg(a, 0);
+                        if !self.is_escaped(&self.canonical_antiquot(&inner)) {
+                            let ks: Vec<Name> = self.antiquot_kinds(&inner).into_iter().map(|x| x.0).collect();
+                            let c = self.canonical_antiquot(&inner);
+                            let val = self.antiquot_term(&c);
+                            let val = self.conv(&val)?;
+                            let part = match self.h.st_ref().names.display(sk).as_str() {
+                                "many" => {
+                                    let ks = self.q_names(&ks);
+                                    let raw = self.explicit("Lean.TSyntaxArray.raw");
+                                    self.app(raw, vec![ks, val])
+                                }
+                                "sepBy" => {
+                                    let Stx::Atom(_, suffix) = arg(a, 1) else { return Err("unexpected antiquotation splice".into()) };
+                                    let sep = suffix.strip_suffix('*').unwrap_or(&suffix).to_string();
+                                    let ks = self.q_names(&ks);
+                                    let sep = self.str_lit(&sep);
+                                    let f = self.explicit("Lean.Syntax.TSepArray.elemsAndSeps");
+                                    self.app(f, vec![ks, sep, val])
+                                }
+                                // `match Option.map (@TSyntax.raw ks) val with | some x => Array.empty.push x | none => Array.empty`.
+                                "optional" => {
+                                    let ks = self.q_names(&ks);
+                                    let raw = self.explicit("Lean.TSyntax.raw");
+                                    let raw = self.app(raw, vec![ks]);
+                                    let d = self.capp("Option.map", vec![raw, val]);
+                                    let x = self.fresh("x");
+                                    let some = self.capp("Option.some", vec![s_ident(x)]);
+                                    let empty = self.cid("Array.empty");
+                                    let pushed = self.capp("Array.push", vec![empty.clone(), s_ident(x)]);
+                                    let none = self.cid("Option.none");
+                                    self.mk_match(vec![d], vec![(vec![some], pushed), (vec![none], empty)])
+                                }
+                                other => return Err(format!("antiquotation suffix splice `{other}`")),
+                            };
+                            let built = match arr.take() {
+                                Some(x) => x,
+                                None => self.q_array(std::mem::take(&mut elems)),
+                            };
+                            arr = Some(self.capp("Array.append", vec![built, part]));
+                            continue;
+                        }
+                    }
+                    if *k == null
+                        && let Some(sk) = self.splice_kind(a)
+                        && !self.is_escaped(a)
+                    {
+                        let part = self.quote_splice(sk, a)?;
+                        let built = match arr.take() {
+                            Some(x) => x,
+                            None => self.q_array(std::mem::take(&mut elems)),
+                        };
+                        arr = Some(self.capp("Array.append", vec![built, part]));
+                        continue;
+                    }
+                    let q = self.quote_syntax(a)?;
+                    match arr.take() {
+                        Some(x) => arr = Some(self.capp("Array.push", vec![x, q])),
+                        None => elems.push(q),
+                    }
+                }
+                let kq = self.q_name(*k);
+                Ok(match arr {
+                    Some(a) => self.capp("Lean.Syntax.node", vec![info, kq, a]),
+                    None if (1..=8).contains(&elems.len()) => {
+                        let c = format!("Lean.Syntax.node{}", elems.len());
+                        let mut all = vec![info, kq];
+                        all.extend(elems);
+                        self.capp(&c, all)
+                    }
+                    None => {
+                        let a = self.q_array(elems);
+                        self.capp("Lean.Syntax.node", vec![info, kq, a])
+                    }
+                })
+            }
+        }
+    }
+
+    /// `fun | alts`, its alternatives' patterns quotations: `expandMatchAltsIntoMatch`.
+    fn is_fun_match_quot(&self, stx: &Stx) -> bool {
+        let alts = arg(stx, 1);
+        kind_is(self.h, &alts, "Lean.Parser.Term.matchAlts") && arg(&alts, 0).args().iter().any(|alt| self.has_quot_pat(alt))
+    }
+    fn fun_match_alts(&mut self, stx: &Stx) -> R<Syntax> {
+        let alts = arg(&arg(stx, 1), 0).args().to_vec();
+        let n = alt_pats(&alts[0])?.len();
+        let xs: Vec<Name> = (0..n).map(|_| self.fresh("x")).collect();
+        let discrs = xs.iter().map(|x| Syntax::ident(*x)).collect();
+        let body = self.compile_alts(discrs, &alts)?;
+        let mut out = body;
+        for x in xs.into_iter().rev() {
+            out = self.fun1(x, out);
+        }
+        Ok(out)
+    }
+
+    /// `match_syntax.expand` on a `match`, `None` when no pattern is a quotation.
+    fn match_syntax(&mut self, stx: &Stx) -> Option<R<Syntax>> {
+        let alts = arg(&arg(stx, 5), 0).args().to_vec();
+        let any_quot = alts.iter().any(|alt| self.has_quot_pat(alt));
+        if !any_quot {
+            return None;
+        }
+        let discrs = arg(stx, 4).args().iter().filter(|d| !matches!(d, Stx::Atom(..))).map(|d| self.conv(&arg(d, 1))).collect::<R<Vec<_>>>();
+        Some(discrs.and_then(|ds| self.compile_alts(ds, &alts)))
+    }
+
+    /// The array of nodes an antiquotation splice `$[...]?`, `$[...]*` or `$[...],*` in a quotation stands for.
+    fn quote_splice(&mut self, sk: Name, splice: &Stx) -> R<Syntax> {
+        let ids = self.antiquotation_ids(splice)?;
+        if ids.is_empty() {
+            return Err("antiquotation splice must contain at least one antiquotation".into());
+        }
+        let inner = arg(splice, 3).args().iter().map(|c| self.quote_syntax(c)).collect::<R<Vec<_>>>()?;
+        let id_terms: Vec<Syntax> = ids.iter().map(|x| s_ident(*x)).collect();
+        let kind = self.h.st_ref().names.display(sk);
+        let arr = if kind == "optional" {
+            let somes = id_terms.iter().map(|x| self.capp("Option.some", vec![x.clone()])).collect();
+            let holes = ids.iter().map(|_| self.hole()).collect();
+            let yes = self.q_array(inner);
+            let empty = self.cid("Array.empty");
+            self.mk_match(id_terms, vec![(somes, yes), (holes, empty)])
+        } else {
+            let last = id_terms.last().unwrap().clone();
+            let zipped = id_terms[..id_terms.len() - 1].iter().rev().fold(last, |acc, x| self.capp("Array.zip", vec![x.clone(), acc]));
+            let tuple = self.mk_tuple(&id_terms);
+            let body = inner.into_iter().next().ok_or("unsupported syntax")?;
+            let f = self.fun_pat(tuple, body);
+            self.capp("Array.map", vec![f, zipped])
+        };
+        if kind == "sepBy" {
+            let Stx::Atom(_, suffix) = arg(splice, 5) else { return Err("unsupported syntax".into()) };
+            let sep = suffix.strip_suffix('*').unwrap_or(&suffix).to_string();
+            let sep = if sep.is_empty() {
+                self.cid("Lean.mkNullNode")
+            } else {
+                let lit = self.str_lit(&sep);
+                self.capp("Lean.mkAtom", vec![lit])
+            };
+            return Ok(self.capp("Lean.mkSepArray", vec![arr, sep]));
+        }
+        Ok(arr)
+    }
+
+    /// `getAntiquotationIds`: the identifiers of the antiquotations in `stx`, the first interpretation of a choice.
+    fn antiquotation_ids(&mut self, stx: &Stx) -> R<Vec<Name>> {
+        let mut out = Vec::new();
+        let mut stack = vec![stx.clone()];
+        while let Some(x) = stack.pop() {
+            if (self.is_antiquot(&x) || self.is_token_antiquot(&x)) && !self.is_escaped(&x) {
+                let t = self.antiquot_term(&x);
+                match &t {
+                    // `floatOutAntiquotTerms` lifts the others into `let`s.
+                    Stx::Ident(_, _, n) if self.h.st_ref().names.prefix(*n).is_anon() => out.push(*n),
+                    _ if kind_is(self.h, &t, "Lean.Parser.Term.hole") => {}
+                    _ => return Err("antiquotation splice with a term other than an identifier".into()),
+                }
+            }
+            let args = if kind_is(self.h, &x, "choice") { x.args().first().cloned().into_iter().collect() } else { x.args().to_vec() };
+            stack.extend(args.into_iter().rev());
+        }
+        Ok(out)
+    }
+
+    /// `mkTuple`: `Unit.unit`, `e`, or `Prod.mk e₀ (mkTuple es)`.
+    fn mk_tuple(&mut self, es: &[Syntax]) -> Syntax {
+        match es {
+            [] => self.cid("Unit.unit"),
+            [e] => e.clone(),
+            [e, rest @ ..] => {
+                let r = self.mk_tuple(rest);
+                self.capp("Prod.mk", vec![e.clone(), r])
+            }
+        }
+    }
+
+    /// `fun p => b` for a binder pattern `p`.
+    fn fun_pat(&mut self, p: Syntax, body: Syntax) -> Syntax {
+        let b = self.null(vec![p]);
+        let t = self.null(vec![]);
+        let basic = self.node("Lean.Parser.Term.basicFun", vec![b, t, Syntax::atom("=>"), body]);
+        self.node("Lean.Parser.Term.fun", vec![Syntax::atom("fun"), basic])
+    }
+
+    /// `match d₀, … with | p₀, … => rhs | …`.
+    fn mk_match(&mut self, discrs: Vec<Syntax>, alts: Vec<(Vec<Syntax>, Syntax)>) -> Syntax {
+        let comma = |xs: Vec<Syntax>| -> Vec<Syntax> {
+            let mut out = Vec::new();
+            for (i, x) in xs.into_iter().enumerate() {
+                if i > 0 {
+                    out.push(Syntax::atom(","));
+                }
+                out.push(x);
+            }
+            out
+        };
+        let ds = discrs
+            .into_iter()
+            .map(|d| {
+                let h = self.null(vec![]);
+                self.node("Lean.Parser.Term.matchDiscr", vec![h, d])
+            })
+            .collect();
+        let ds = self.null(comma(ds));
+        let alts = alts
+            .into_iter()
+            .map(|(ps, rhs)| {
+                let ps = self.null(comma(ps));
+                let groups = self.null(vec![ps]);
+                self.node("Lean.Parser.Term.matchAlt", vec![Syntax::atom("|"), groups, Syntax::atom("=>"), rhs])
+            })
+            .collect();
+        let alts = self.null(alts);
+        let alts = self.node("Lean.Parser.Term.matchAlts", vec![alts]);
+        let (g, m) = (self.null(vec![]), self.null(vec![]));
+        self.node("Lean.Parser.Term.match", vec![Syntax::atom("match"), g, m, ds, Syntax::atom("with"), alts])
+    }
+
+    /// Whether an alternative has a quotation pattern (`x@` of one included).
+    fn has_quot_pat(&self, alt: &Stx) -> bool {
+        alt_groups(alt).iter().flatten().any(|p| self.is_quot(p) || (kind_is(self.h, p, "Lean.Parser.Term.namedPattern") && self.is_quot(&arg(p, 3))))
+    }
+
+    /// The patterns of a match alternative.
+    fn pat(&mut self, p: &Stx) -> R<Pat> {
+        if self.is_quot(p) {
+            return Ok(Pat::Quot(self.quot_content(p)));
+        }
+        match self.kind(p).as_str() {
+            "Lean.Parser.Term.hole" => Ok(Pat::Hole),
+            "Lean.Parser.Term.namedPattern" => {
+                let x = super::ident(&arg(p, 0)).ok_or("unsupported pattern")?;
+                if !super::is_none(self.h, &arg(p, 2)) {
+                    return Err("match (syntax) : unexpected pattern kind namedPattern".into());
+                }
+                let inner = self.pat(&arg(p, 3))?;
+                Ok(Pat::At(x, Box::new(inner)))
+            }
+            _ => match p {
+                Stx::Ident(_, _, n) => Ok(Pat::Var(*n)),
+                _ => Err(format!("match (syntax) : unexpected pattern kind {}", self.kind(p))),
+            },
+        }
+    }
+
+    fn compile_alts(&mut self, discrs: Vec<Syntax>, alts: &[Stx]) -> R<Syntax> {
+        let mut out = Vec::new();
+        for alt in alts {
+            let pats = alt_pats(alt)?.iter().map(|p| self.pat(p)).collect::<R<Vec<_>>>()?;
+            let rhs = self.conv(&arg(alt, 3))?;
+            out.push((pats, rhs));
+        }
+        self.compile(discrs, out)
+    }
+}
+
+/// A match alternative's pattern groups (`| p, q | r, s => rhs`), each its patterns.
+pub fn alt_groups(alt: &Stx) -> Vec<Vec<Stx>> {
+    arg(alt, 1).args().iter().filter(|g| !matches!(g, Stx::Atom(..))).map(|g| g.args().iter().filter(|p| !matches!(p, Stx::Atom(..))).cloned().collect()).collect()
+}
+
+/// The patterns of an alternative with one pattern group.
+pub fn alt_pats(alt: &Stx) -> R<Vec<Stx>> {
+    let mut gs = alt_groups(alt);
+    if gs.len() != 1 {
+        return Err("match alternative with several pattern groups".into());
+    }
+    Ok(gs.pop().unwrap())
+}
+
+/// `String.quote`.
+fn quote_str(s: &str) -> String {
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            c if (c as u32) < 0x20 || c as u32 == 0x7f => out.push_str(&format!("\\x{:02x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// `Name.escapePart` without forcing: the part as an identifier writes it, `None` when it cannot be written.
+fn escape_part(s: &str) -> Option<String> {
+    use crate::parse::chars::{is_id_first, is_id_rest};
+    let mut cs = s.chars();
+    let plain = cs.next().is_some_and(is_id_first) && cs.all(is_id_rest);
+    if plain {
+        Some(s.to_string())
+    } else if !s.contains('»') {
+        Some(format!("«{s}»"))
+    } else {
+        None
+    }
+}
+
+/// What a head pattern tests (`HeadCheck`).
+#[derive(Clone)]
+enum Check {
+    Unconditional,
+    Shape(Vec<Name>, Option<usize>),
+    Other(Stx),
+}
+
+/// How an alternative's right-hand side binds what its pattern matched.
+#[derive(Clone)]
+enum Bind {
+    None,
+    /// `have x := __discr`.
+    Var(Name),
+    /// `have x := @TSyntax.mk ks __discr`.
+    TSyntax(Name, Vec<Name>),
+    /// `have x := @TSyntaxArray.mk ks (Syntax.getArgs __discr)` and the like for splices.
+    Splice(Name, Vec<Name>, String, String),
+    /// `x@p`: `p`'s, then `have x := __discr`.
+    At(Name, Box<Bind>),
+}
+
+/// `getHeadInfo` of an alternative's first pattern.
+#[derive(Clone)]
+enum Head {
+    /// Matches unconditionally, binding as given.
+    Unconditional(Bind),
+    /// An antiquotation of the kinds `ks` (`$x:k`), binding `x`.
+    Antiquot(Vec<Name>, Bind),
+    /// A node of `kind` with the argument patterns, an identifier or a literal (`lit`).
+    Node { quoted: Stx, kind: Name, args: Vec<Stx>, ident: bool, lit: bool },
+}
+
+enum MatchResult {
+    /// Covered: the alternative's patterns after the test, and whether the test decides it.
+    Covered(Alt, bool),
+    Uncovered,
+    Undecided,
+}
+
+impl<H: Host> Q<'_, H> {
+    fn head(&mut self, pat: &Pat) -> R<Head> {
+        match pat {
+            Pat::Hole => Ok(Head::Unconditional(Bind::None)),
+            Pat::Var(x) => Ok(Head::Unconditional(Bind::Var(*x))),
+            Pat::At(x, p) => Ok(match self.head(p)? {
+                Head::Unconditional(b) => Head::Unconditional(Bind::At(*x, Box::new(b))),
+                Head::Antiquot(ks, b) => Head::Antiquot(ks, Bind::At(*x, Box::new(b))),
+                Head::Node { .. } => return Err("match (syntax) : `x@` of a node pattern".into()),
+            }),
+            Pat::Quot(quoted) => {
+                if matches!(quoted, Stx::Atom(..)) || kind_is(self.h, quoted, "patternIgnore") {
+                    return Ok(Head::Unconditional(Bind::None));
+                }
+                if self.is_token_antiquot(quoted) {
+                    let t = self.antiquot_term(quoted);
+                    let x = super::ident(&t).ok_or("unsupported antiquotation kind in pattern")?;
+                    return Ok(Head::Unconditional(Bind::Var(x)));
+                }
+                if self.is_antiquots(quoted) && !self.is_escaped(&self.canonical_antiquot(quoted)) {
+                    let kinds = self.antiquot_kinds(quoted);
+                    let ks: Vec<Name> = kinds.iter().map(|k| k.0).collect();
+                    let c = self.canonical_antiquot(quoted);
+                    let t = self.antiquot_term(&c);
+                    let b = match &t {
+                        Stx::Ident(_, _, x) => Bind::TSyntax(*x, ks.clone()),
+                        _ if kind_is(self.h, &t, "Lean.Parser.Term.hole") => Bind::None,
+                        _ => return Err("unsupported antiquotation kind in pattern".into()),
+                    };
+                    let unnamed = super::is_none(self.h, &arg(&c, 3));
+                    return Ok(if unnamed || kinds.iter().all(|k| k.1) { Head::Unconditional(b) } else { Head::Antiquot(ks, b) });
+                }
+                if self.suffix_splice_kind(quoted).is_some() || self.splice_kind(quoted).is_some() {
+                    return Err("unexpected antiquotation splice".into());
+                }
+                if quoted.args().len() == 1 && let Some(sk) = self.suffix_splice_kind(&arg(quoted, 0)) {
+                    let inner = arg(&arg(quoted, 0), 0);
+                    let ks: Vec<Name> = self.antiquot_kinds(&inner).into_iter().map(|k| k.0).collect();
+                    let c = self.canonical_antiquot(&inner);
+                    let t = self.antiquot_term(&c);
+                    let sk = self.h.st_ref().names.display(sk);
+                    let sep = match arg(&arg(quoted, 0), 1) {
+                        Stx::Atom(_, v) => v.strip_suffix('*').unwrap_or(&v).to_string(),
+                        _ => String::new(),
+                    };
+                    return Ok(Head::Unconditional(match &t {
+                        Stx::Ident(_, _, x) => Bind::Splice(*x, ks, sk, sep),
+                        _ if kind_is(self.h, &t, "Lean.Parser.Term.hole") => Bind::None,
+                        _ => return Err("unsupported antiquotation kind in pattern".into()),
+                    }));
+                }
+                if quoted.args().len() == 1 && self.splice_kind(&arg(quoted, 0)).is_some() {
+                    return Err("match (syntax) : antiquotation splice `$[...]` pattern".into());
+                }
+                if quoted.args().iter().any(|a| self.suffix_splice_kind(a).is_some() || self.splice_kind(a).is_some()) {
+                    return Err("match (syntax) : a pattern with a splice among other arguments".into());
+                }
+                let quoted = if self.is_antiquot(quoted) {
+                    let mut a = quoted.args().to_vec();
+                    let mut esc = arg(quoted, 1).args().to_vec();
+                    esc.pop();
+                    let null = self.n("null");
+                    a[1] = Stx::node(null, esc);
+                    Stx::node(quoted.node_kind().unwrap(), a)
+                } else {
+                    quoted.clone()
+                };
+                let (kind, ident) = match &quoted {
+                    Stx::Ident(..) => (self.n("ident"), true),
+                    _ => (quoted.node_kind().unwrap(), false),
+                };
+                let lit = ["str", "num", "scientific", "char", "name", "fieldIdx"].iter().any(|l| self.h.st_ref().names.display(kind) == *l);
+                Ok(Head::Node { args: quoted.args().to_vec(), quoted, kind, ident, lit })
+            }
+        }
+    }
+
+    fn check(h: &Head) -> Check {
+        match h {
+            Head::Unconditional(_) => Check::Unconditional,
+            Head::Antiquot(ks, _) => Check::Shape(ks.clone(), None),
+            Head::Node { quoted, kind, args, ident, lit } => {
+                if *ident || *lit { Check::Other(quoted.clone()) } else { Check::Shape(vec![*kind], Some(args.len())) }
+            }
+        }
+    }
+
+    /// `noOpMatchAdaptPats`.
+    fn adapt(taken: &Check, mut alt: Alt) -> Alt {
+        if let Check::Shape(_, Some(sz)) = taken {
+            let mut pats = vec![Pat::Hole; *sz];
+            pats.extend(alt.0);
+            alt.0 = pats;
+        }
+        alt
+    }
+
+    fn bind_rhs(&mut self, b: &Bind, discr: Name, rhs: Syntax) -> Syntax {
+        let d = Syntax::ident(discr);
+        match b {
+            Bind::None => rhs,
+            Bind::Var(x) => self.have(Syntax::ident(*x), d, rhs),
+            Bind::TSyntax(x, ks) => {
+                let ks = self.q_names(ks);
+                let mk = self.explicit("Lean.TSyntax.mk");
+                let v = self.app(mk, vec![ks, d]);
+                self.have(Syntax::ident(*x), v, rhs)
+            }
+            Bind::Splice(x, ks, kind, sep) => {
+                let ks = self.q_names(ks);
+                let v = match kind.as_str() {
+                    "optional" => {
+                        let mk = self.explicit("Lean.TSyntax.mk");
+                        let f = self.app(mk, vec![ks]);
+                        let opt = self.capp("Lean.Syntax.getOptional?", vec![d]);
+                        self.capp("Option.map", vec![f, opt])
+                    }
+                    "many" => {
+                        let mk = self.explicit("Lean.TSyntaxArray.mk");
+                        let args = self.capp("Lean.Syntax.getArgs", vec![d]);
+                        self.app(mk, vec![ks, args])
+                    }
+                    _ => {
+                        let mk = self.explicit("Lean.Syntax.TSepArray.mk");
+                        let sep = self.str_lit(sep);
+                        let args = self.capp("Lean.Syntax.getArgs", vec![d]);
+                        self.app(mk, vec![ks, sep, args])
+                    }
+                };
+                self.have(Syntax::ident(*x), v, rhs)
+            }
+            Bind::At(x, inner) => {
+                let r = self.bind_rhs(inner, discr, rhs);
+                self.have(Syntax::ident(*x), Syntax::ident(discr), r)
+            }
+        }
+    }
+
+    /// `onMatch` of `head` (the alternative's own head) under the test `taken`, with the alternative's
+    /// remaining patterns.
+    fn on_match(&mut self, head: &Head, taken: &Check, rest: Alt, discr: Name) -> MatchResult {
+        match head {
+            Head::Unconditional(b) => {
+                let (pats, rhs) = Self::adapt(taken, rest);
+                let rhs = self.bind_rhs(b, discr, rhs);
+                MatchResult::Covered((pats, rhs), matches!(taken, Check::Unconditional))
+            }
+            Head::Antiquot(ks, b) => match taken {
+                Check::Shape(ks2, sz) => {
+                    if ks2 == ks {
+                        let (pats, rhs) = Self::adapt(taken, rest);
+                        let rhs = self.bind_rhs(b, discr, rhs);
+                        MatchResult::Covered((pats, rhs), sz.is_none())
+                    } else {
+                        MatchResult::Uncovered
+                    }
+                }
+                _ => MatchResult::Undecided,
+            },
+            Head::Node { quoted, kind, args, ident, lit } => match taken {
+                Check::Other(stx2) => {
+                    if *ident || *lit {
+                        if quoted.struct_eq(stx2) { MatchResult::Covered(rest, true) } else { MatchResult::Uncovered }
+                    } else {
+                        MatchResult::Undecided
+                    }
+                }
+                Check::Shape(ks, sz) => {
+                    if ks.len() == 1 && ks[0] == *kind && *sz == Some(args.len()) {
+                        let (pats, rhs) = rest;
+                        let mut all: Vec<Pat> = args.iter().map(|a| Pat::Quot(a.clone())).collect();
+                        all.extend(pats);
+                        MatchResult::Covered((all, rhs), true)
+                    } else {
+                        MatchResult::Uncovered
+                    }
+                }
+                Check::Unconditional => MatchResult::Undecided,
+            },
+        }
+    }
+
+    /// `compileStxMatch`.
+    pub fn compile(&mut self, discrs: Vec<Syntax>, alts: Vec<Alt>) -> R<Syntax> {
+        if discrs.is_empty() {
+            return match alts.into_iter().next() {
+                Some((pats, rhs)) if pats.is_empty() => Ok(rhs),
+                Some(_) => Err("match (syntax): patterns left".into()),
+                None => Err("non-exhaustive 'match' (syntax)".into()),
+            };
+        }
+        let Some(first) = alts.first() else { return Err("non-exhaustive 'match' (syntax)".into()) };
+        let head = self.head(&first.0[0])?;
+        let taken = Self::check(&head);
+        let discr_var = self.fresh("__discr");
+        let mut yes = Vec::new();
+        let mut non_exhaustive = Vec::new();
+        for (i, alt) in alts.iter().enumerate() {
+            let h = if i == 0 { head.clone() } else { self.head(&alt.0[0])? };
+            let rest = (alt.0[1..].to_vec(), alt.1.clone());
+            match self.on_match(&h, &taken, rest, discr_var) {
+                MatchResult::Covered(a, exh) => {
+                    yes.push(a);
+                    if !exh {
+                        non_exhaustive.push(alt.clone());
+                    }
+                }
+                MatchResult::Undecided => return Err("match (syntax): alternatives the first one's test does not decide".into()),
+                MatchResult::Uncovered => non_exhaustive.push(alt.clone()),
+            }
+        }
+        let d = Syntax::ident(discr_var);
+        let rest: Vec<Syntax> = discrs[1..].to_vec();
+        let body = match &head {
+            Head::Unconditional(_) => self.compile(rest, yes)?,
+            Head::Antiquot(ks, _) => {
+                let mut cond = self.cid("Bool.false");
+                for k in ks.clone() {
+                    let kq = self.q_name(k);
+                    let is = self.capp("Lean.Syntax.isOfKind", vec![d.clone(), kq]);
+                    cond = self.capp("Bool.or", vec![cond, is]);
+                }
+                let y = self.compile(rest, yes)?;
+                let n = self.compile(discrs.clone(), non_exhaustive)?;
+                self.capp("cond", vec![cond, y, n])
+            }
+            Head::Node { quoted, kind, args, ident, lit } => {
+                let (cond, new) = if *lit {
+                    let kq = self.q_name(*kind);
+                    let Stx::Atom(_, v) = arg(quoted, 0) else { return Err("literal pattern".into()) };
+                    let val = self.lit_value(*kind, &v)?;
+                    (self.capp("Lean.Syntax.matchesLit", vec![d.clone(), kq, val]), Vec::new())
+                } else {
+                    let names = &self.h.st_ref().names;
+                    let cond = if names.display(*kind) == "null" {
+                        let n = self.num_lit(args.len() as u64);
+                        self.capp("Lean.Syntax.matchesNull", vec![d.clone(), n])
+                    } else if *ident {
+                        let Stx::Ident(_, _, id) = quoted else { unreachable!() };
+                        let q = self.q_name(*id);
+                        self.capp("Lean.Syntax.matchesIdent", vec![d.clone(), q])
+                    } else {
+                        let kq = self.q_name(*kind);
+                        self.capp("Lean.Syntax.isOfKind", vec![d.clone(), kq])
+                    };
+                    let new: Vec<Syntax> = (0..args.len()).map(|i| {
+                        let n = self.num_lit(i as u64);
+                        self.capp("Lean.Syntax.getArg", vec![d.clone(), n])
+                    }).collect();
+                    (cond, new)
+                };
+                let mut ds = new;
+                ds.extend(rest);
+                let y = self.compile(ds, yes)?;
+                let n = self.compile(discrs.clone(), non_exhaustive)?;
+                let tru = self.cid("Bool.true");
+                let eq = self.capp("Eq", vec![cond, tru]);
+                self.capp("ite", vec![eq, y, n])
+            }
+        };
+        Ok(self.have(d, discrs[0].clone(), body))
+    }
+
+    /// A literal pattern's value (`isLit?`): the atom's text.
+    fn lit_value(&mut self, _kind: Name, v: &str) -> R<Syntax> {
+        Ok(self.str_lit(v))
+    }
+}

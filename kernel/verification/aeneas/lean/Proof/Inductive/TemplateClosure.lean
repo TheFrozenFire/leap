@@ -1,3 +1,4 @@
+import Proof.Inductive.StoredSyntax
 import Proof.Inductive.CheckerBinding
 import Proof.Inductive.TemplateInterfaces
 
@@ -6,11 +7,13 @@ open Aeneas Aeneas.Std Result Kernel.Proof.Spec
 namespace Kernel.Proof.Inductive
 open Nbe
 
-/-- The actual lambda-closing call used by recursor generation supplies a full-check template through the independent-ambient abstraction interface. The returned source reading is derived from both executable binder-closing paths. -/
-theorem checker_bind_rule_template
-    {before after vars body closed assignment expression binders ambient bodyType parameters W G Δ names}
-    (abstraction : Needs.TypedLocalAbstraction W) (complete : WorldComplete W)
-    (invariant : Inv W G Δ names after.en)
+/-- The actual lambda-closing call retains its source checks and exact abstraction reading. World extension and target storage agreement identify the checking source and the stored closure without requiring a new closure inference. -/
+theorem checker_bind_source_abstraction
+    {before after vars body closed assignment expression binders ambient bodyType W target G Δ names}
+    (invariant : Inv W G Δ names before.en)
+    (extension : WorldExtends W target)
+    (storage : target.terms = after.en.t)
+    (environment : target.environment = before.en.env)
     (sourceNames : Levels.NamesInjective before.en.env.name_keys)
     (store : Terms.StoreInvariant before.en.t before.en.env assignment)
     (source : ExprReads before.en.t before.en.env assignment body expression)
@@ -25,19 +28,20 @@ theorem checker_bind_rule_template
     (annotations : ∀ binder ∈ binders, CheckedTemplateBinder W Δ assignment binder)
     (supported : LocalSupport (ambient ++ binders.map Local.id) expression)
     (checked : InferD W Δ .full (.mk id []) body bodyType)
-    (universes : Δ.params = parameters)
     (call : check.Checker.bind before vars body true = ok (closed, after)) :
-    Terms.StoreInvariant after.en.t before.en.env assignment ∧ FullCheckTemplate W parameters closed := by
-  obtain ⟨shape, preserved, growth, target⟩ := checker_bind_spec types sourceNames
+    Terms.StoreInvariant after.en.t before.en.env assignment ∧
+    ExprReads target.terms target.environment assignment closed (bindLambda binders expression) ∧
+    AbstractedTemplate W target Δ assignment ambient binders body closed expression bodyType := by
+  obtain ⟨_, preserved, growth, targetRead⟩ := checker_bind_spec types sourceNames
     store source bounded readings agreement call
-  have environment : after.en.env = before.en.env := by
-    have equal := congrArg (fun checker : check.Checker => checker.en.env) shape
-    exact equal
+  have readingGrowth : ReadingExtends W.terms target.terms W.environment target.environment := by
+    simpa only [invariant.world.storage, invariant.world.environment, storage, environment] using growth
   have sourceWorld : ExprReads W.terms W.environment assignment body expression := by
-    simpa only [← environment, invariant.world.storage, invariant.world.environment] using source.mono growth
-  have targetWorld : ExprReads W.terms W.environment assignment closed (bindLambda binders expression) := by
-    simpa only [↓reduceIte, ← environment, invariant.world.storage, invariant.world.environment] using target
-  exact ⟨preserved, fullCheckTemplate_of_typedLocalAbstraction abstraction invariant.syntaxStored complete invariant
-    distinct independent ordered annotations supported sourceWorld targetWorld checked universes⟩
+    simpa only [invariant.world.storage, invariant.world.environment] using source
+  have targetWorld : ExprReads target.terms target.environment assignment closed (bindLambda binders expression) := by
+    simpa only [storage, environment, ↓reduceIte] using targetRead
+  exact ⟨preserved, targetWorld, typedLocalAbstraction W target Δ G names before.en assignment ambient
+    binders body closed expression bodyType invariant extension readingGrowth distinct independent
+    ordered annotations supported sourceWorld targetWorld checked⟩
 
 end Kernel.Proof.Inductive

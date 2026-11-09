@@ -15,7 +15,7 @@ theorem apply_many_loop_body (W : World) (names : verified_arena.Arena env.NameK
   have finish : ∀ (self' : nbe.Engine) f' (next : Usize) G' Δ' a',
       GhostExtends G G' (Rd.ofEngine names self) → FrameGrows Δ Δ' →
       Inv W G' Δ' names self' →
-      StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names self') →
+      EngineExtends G G' (Rd.ofEngine names self) (Rd.ofEngine names self') →
       ReadsVal (Rd.ofEngine names self') f' a' →
       ScopedBy (fun k => a.Below k ∧ ∀ a ∈ xs, a.Below k) a' →
       (G'.handles.val f').Refines o →

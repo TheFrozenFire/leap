@@ -8,7 +8,7 @@ namespace Kernel.Proof.Nbe
 theorem under_telescope_spec (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) : NeedsBC.TelescopeBinderSpec W names fs := by
   intro callback self dom p k out call G Δ P D inv hp hd bp bd up ud
-  apply under_contract _ _ call inv hd (fun _ _ _ _ h => h)
+  apply under_contract _ _ call inv hd ud (fun _ _ _ _ h => h)
   intro en x G1 Δ1 result entry invoked
   obtain ⟨hp1, bp1, up1⟩ := entry.val hp bp up
   obtain ⟨bx, ux⟩ := entry.argument bd ud

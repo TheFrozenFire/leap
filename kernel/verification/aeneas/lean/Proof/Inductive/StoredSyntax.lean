@@ -55,7 +55,7 @@ def checkedDefinitionValue_of_inv {W G Δ names engine parameters handle declare
 
 /-- Final source certificates and the actual evaluator invariant establish a fully matching declaration world. -/
 theorem WorldMatches.of_inv {W G Δ names engine} (invariant : Inv W G Δ names engine)
-    (checked : CheckedDeclarations W) : WorldMatches W names engine :=
-  ⟨invariant.world, checked, invariant.syntaxStored⟩
+    (checked : CheckedDeclarations W) (levels : ConstructorFieldLevels W) : WorldMatches W names engine :=
+  ⟨invariant.world, checked, invariant.syntaxStored, levels⟩
 
 end Kernel.Proof.Nbe

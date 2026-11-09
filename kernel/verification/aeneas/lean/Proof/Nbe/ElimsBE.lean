@@ -200,7 +200,7 @@ theorem apply_elims_loop_body (W : World) (names : verified_arena.Arena env.Name
           have after : ∀ (self2 : nbe.Engine) val2 G2 Δ2 b',
               GhostExtends G1 G2 (Rd.ofEngine names self1) → FrameGrows Δ1 Δ2 →
               Inv W G2 Δ2 names self2 →
-              StoreExtends (Rd.ofEngine names self1) (Rd.ofEngine names self2) →
+              EngineExtends G1 G2 (Rd.ofEngine names self1) (Rd.ofEngine names self2) →
               ReadsVal (Rd.ofEngine names self2) val2 b' →
               ScopedBy (fun k => a.Below k ∧ (∀ a ∈ xs, a.Below k) ∧ CElim.BelowAll k (.proj n i.val :: cs)) b' →
               (G2.handles.val val2).Refines o →

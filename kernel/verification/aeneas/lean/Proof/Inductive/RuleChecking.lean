@@ -14,7 +14,15 @@ structure RuleCheckCalls (app : inductive.RecursorApp) (before : check.Checker)
   constructorParameters : Usize
   constructorFields : Usize
   kind : declaration.kind = .Constructor parent constructorParameters constructorFields
+  instantiatedType : U32
+  instantiatedTerms : term.Terms
+  parameterChecker : check.Checker
+  parameters : alloc.vec.Vec U32
+  parameterTail : U32
   fieldChecker : check.Checker
+  fieldTail : U32
+  resultHead : U32
+  resultSpine : small_args.Arguments
   fields : alloc.vec.Vec U32
   resultArguments : Slice U32
   constructorHead : U32
@@ -41,6 +49,15 @@ structure RuleCheckCalls (app : inductive.RecursorApp) (before : check.Checker)
   appliedTerms : term.Terms
   inferred : check.Checker
   actual : U32
+  instantiateCall : term.Terms.instantiate_levels before.en.t declaration.ty declaration.params.deref
+    app.induct_levels = ok (instantiatedType, instantiatedTerms)
+  parameterCall : check.Checker.telescope
+    inductive.RecursorApp.check_rule.closure.Insts.CoreOpsFunctionFnMutTupleMut5CheckerUsizeU32ResultOptionU32Error
+    {en := {before.en with t := instantiatedTerms}} instantiatedType (app.induct_args, constructorParameters) =
+      ok (.Ok (parameters, parameterTail), parameterChecker)
+  fieldCall : inductive.whnf_fields parameterChecker parameterTail = ok (.Ok (fields, fieldTail), fieldChecker)
+  resultSpineCall : term.Terms.spine fieldChecker.en.t fieldTail = ok (resultHead, resultSpine)
+  resultArgumentsCall : small_args.Arguments.Insts.CoreOpsDerefDerefSliceU32.deref resultSpine = ok resultArguments
   constructorHeadCall : term.Terms.constant fieldChecker.en.t declaration.name app.induct_levels =
     ok (constructorHead, constructorHeadTerms)
   parameterSlice : core.slice.index.Slice.index
@@ -111,8 +128,8 @@ theorem check_rule_applications_checked {app before after rule}
       · obtain ⟨_, _, accepted⟩ := bind_eq_ok accepted; simp at accepted
       · split at accepted
         · obtain ⟨_, _, accepted⟩ := bind_eq_ok accepted; simp at accepted
-        · obtain ⟨_, _, accepted⟩ := bind_eq_ok accepted
-          obtain ⟨⟨parameterResult, parameterChecker⟩, _, accepted⟩ := bind_eq_ok accepted
+        · obtain ⟨⟨instantiatedType, instantiatedTerms⟩, instantiateCall, accepted⟩ := bind_eq_ok accepted
+          obtain ⟨⟨parameterResult, parameterChecker⟩, parameterCall, accepted⟩ := bind_eq_ok accepted
           cases parameterResult with
           | Err error => simp at accepted
           | Ok parameterPair =>
@@ -120,14 +137,14 @@ theorem check_rule_applications_checked {app before after rule}
             dsimp! only at accepted
             split at accepted
             · obtain ⟨_, _, accepted⟩ := bind_eq_ok accepted; simp at accepted
-            · obtain ⟨⟨fieldResult, fieldChecker⟩, _, accepted⟩ := bind_eq_ok accepted
+            · obtain ⟨⟨fieldResult, fieldChecker⟩, fieldCall, accepted⟩ := bind_eq_ok accepted
               cases fieldResult with
               | Err error => simp at accepted
               | Ok fieldPair =>
                 rcases fieldPair with ⟨fields, result⟩
                 dsimp! only at accepted
-                obtain ⟨_, _, accepted⟩ := bind_eq_ok accepted
-                obtain ⟨resultArguments, _, accepted⟩ := bind_eq_ok accepted
+                obtain ⟨⟨resultHead, resultSpine⟩, resultSpineCall, accepted⟩ := bind_eq_ok accepted
+                obtain ⟨resultArguments, resultArgumentsCall, accepted⟩ := bind_eq_ok accepted
                 split at accepted
                 · obtain ⟨_, _, accepted⟩ := bind_eq_ok accepted; simp at accepted
                 · obtain ⟨⟨constructorHead, constructorHeadTerms⟩, constructorHeadCall, accepted⟩ := bind_eq_ok accepted
@@ -160,7 +177,12 @@ theorem check_rule_applications_checked {app before after rule}
                           exact ⟨{
                             declaration := declaration, declared := declared,
                             parent := parent, constructorParameters := params, constructorFields := count, kind := kind,
-                            fieldChecker := fieldChecker, fields := fields, resultArguments := resultArguments,
+                            instantiatedType := instantiatedType, instantiatedTerms := instantiatedTerms,
+                            parameterChecker := parameterChecker, parameters := parameters, parameterTail := tail,
+                            fieldChecker := fieldChecker, fieldTail := result, fields := fields,
+                            resultHead := resultHead, resultSpine := resultSpine, resultArguments := resultArguments,
+                            instantiateCall := instantiateCall, parameterCall := parameterCall, fieldCall := fieldCall,
+                            resultSpineCall := resultSpineCall, resultArgumentsCall := resultArgumentsCall,
                             constructorHead := constructorHead, constructorHeadTerms := constructorHeadTerms,
                             parameterArguments := parameterArguments, parameterTerm := parameterTerm, parameterTerms := parameterTerms,
                             constructorTerm := constructorTerm, constructorTerms := constructorTerms,

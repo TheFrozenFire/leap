@@ -28,7 +28,7 @@ theorem andAction_for_spec {W names P first next}
     exact ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩
   | inl en =>
     exact convStep_prepend hx hy hg1 hf1 hs1
-      (hnext en x y out hc G1 Δ1 a b hi1 (hx.mono hs1) (hy.mono hs1)
+      (hnext en x y out hc G1 Δ1 a b hi1 (hx.mono hs1.toStoreExtends) (hy.mono hs1.toStoreExtends)
         (by rw [hf1.depth]; exact hba) (by rw [hf1.depth]; exact hbb)
         (hg1.usableVal hf1 hx hux) (hg1.usableVal hf1 hy huy) hP)
 

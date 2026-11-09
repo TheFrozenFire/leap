@@ -42,12 +42,14 @@ impl Info {
                 info.record(names, &v, module);
             }
         }
-        info.view(|_| true);
+        info.view(names, |_, _| true);
         info
     }
-    /// Make the maps of entries modules add ([`Added`], instances) from those of the modules `visible` holds, in
-    /// load order: what a declaration seeing those modules sees.
-    pub fn view(&mut self, visible: impl Fn(u32) -> bool) {
+    /// Make the maps of entries modules add ([`Added`], instances) from those `sees` holds, in load order: what a
+    /// declaration seeing them sees. `sees(m, private_name)` decides for an entry of module `m` whose declaration
+    /// has a private name or not: Lean exports an instance on a private name only at the private level, and a default
+    /// instance only when its constant is at the exported level, which an instance is when its name is not private.
+    pub fn view(&mut self, names: &Names, sees: impl Fn(u32, bool) -> bool) {
         self.red.clear();
         self.default_instances.clear();
         self.custom_eliminators.clear();
@@ -59,56 +61,65 @@ impl Info {
         self.aliases.clear();
         self.namespaces.clear();
         self.eqns.clear();
-        for (m, a) in &self.added {
-            if !visible(*m) {
-                continue;
-            }
-            match a.clone() {
-                Added::Red(n, r) => {
-                    self.red.insert(n, r);
-                }
-                Added::DefaultInstance { class, inst, prio } => self.default_instances.entry(class).or_default().push((inst, prio)),
-                Added::CustomEliminator { induction, types, elim } => {
-                    self.custom_eliminators.insert((induction, types), elim);
-                }
-                Added::Ext(e) => self.ext_theorems.push(e),
-                Added::Congr { fun, thm } => {
-                    // `addSimpCongrTheoremEntry`'s insertion: before the first of no higher priority.
-                    let es = self.congr_thms.entry(fun).or_default();
-                    let at = es.iter().position(|e| thm.prio >= e.prio).unwrap_or(es.len());
-                    es.insert(at, thm);
-                }
-                Added::Refl(n, keys) => self.refl_lemmas.push((n, keys)),
-                Added::MatchPattern(n) => {
-                    self.match_patterns.insert(n);
-                }
-                Added::Coe(n, c) => {
-                    self.coes.insert(n, c);
-                }
-                Added::Alias(a, t) => {
-                    // As Lean's `addAliasEntry`: a new target goes first.
-                    let ts = self.aliases.entry(a).or_default();
-                    if !ts.contains(&t) {
-                        ts.insert(0, t);
-                    }
-                }
-                Added::Namespace(n) => {
-                    self.namespaces.insert(n);
-                }
-                Added::Eqns(n, thms) => {
-                    self.eqns.insert(n, thms);
-                }
+        for i in 0..self.added.len() {
+            let (m, a) = self.added[i].clone();
+            let private_name = match &a {
+                Added::DefaultInstance { inst, .. } => names.is_private(*inst),
+                _ => false,
+            };
+            if sees(m, private_name) {
+                self.apply(a);
             }
         }
+        let visible: Vec<bool> = self.instances.iter().map(|e| sees(e.module, names.is_private(e.name))).collect();
         self.build_instance_trie(&visible);
+    }
+    /// Take up an entry a module added into the maps a declaration seeing it consults.
+    fn apply(&mut self, a: Added) {
+        match a {
+            Added::Red(n, r) => {
+                self.red.insert(n, r);
+            }
+            Added::DefaultInstance { class, inst, prio } => self.default_instances.entry(class).or_default().push((inst, prio)),
+            Added::CustomEliminator { induction, types, elim } => {
+                self.custom_eliminators.insert((induction, types), elim);
+            }
+            Added::Ext(e) => self.ext_theorems.push(e),
+            Added::Congr { fun, thm } => {
+                // `addSimpCongrTheoremEntry`'s insertion: before the first of no higher priority.
+                let es = self.congr_thms.entry(fun).or_default();
+                let at = es.iter().position(|e| thm.prio >= e.prio).unwrap_or(es.len());
+                es.insert(at, thm);
+            }
+            Added::Refl(n, keys) => self.refl_lemmas.push((n, keys)),
+            Added::MatchPattern(n) => {
+                self.match_patterns.insert(n);
+            }
+            Added::Coe(n, c) => {
+                self.coes.insert(n, c);
+            }
+            Added::Alias(a, t) => {
+                // As Lean's `addAliasEntry`: a new target goes first.
+                let ts = self.aliases.entry(a).or_default();
+                if !ts.contains(&t) {
+                    ts.insert(0, t);
+                }
+            }
+            Added::Namespace(n) => {
+                self.namespaces.insert(n);
+            }
+            Added::Eqns(n, thms) => {
+                self.eqns.insert(n, thms);
+            }
+        }
     }
     /// The instance index of the visible instances from the exported keys. Re-registered instances keep their first
     /// visible slot with the last visible priority.
-    fn build_instance_trie(&mut self, visible: &impl Fn(u32) -> bool) {
+    fn build_instance_trie(&mut self, visible: &[bool]) {
         let mut first: FxHashMap<Name, u32> = FxHashMap::default();
         let mut last_prio: FxHashMap<Name, u32> = FxHashMap::default();
         for (i, e) in self.instances.iter().enumerate() {
-            if visible(e.module) {
+            if visible[i] {
                 first.entry(e.name).or_insert(i as u32);
                 last_prio.insert(e.name, self.inst_prio[i]);
             }
@@ -116,18 +127,38 @@ impl Info {
         self.inst_trie = crate::meta::discr::Trie::new();
         self.inst_index.clear();
         for (i, ks) in self.inst_keys.iter().enumerate() {
-            let e = &self.instances[i];
-            if !visible(e.module) {
+            if !visible[i] {
                 continue;
             }
+            let e = &self.instances[i];
             self.inst_index.insert(e.name, i as u32);
             if first[&e.name] == i as u32 {
                 self.inst_trie.insert(ks, i as u32);
             }
         }
-        for e in self.instances.iter_mut().filter(|e| visible(e.module)) {
+        for (e, _) in self.instances.iter_mut().zip(visible).filter(|(_, v)| **v) {
             e.prio = last_prio[&e.name];
         }
+    }
+    /// The discrimination tree keys of the `i`-th instance.
+    pub fn inst_keys(&self, i: usize) -> &[crate::meta::discr::Key] {
+        &self.inst_keys[i]
+    }
+    /// Take up one record of `TermElab.lean meta` that module `module` adds while it is elaborated: as loading
+    /// does, and into the maps at once (instances are left to the caller's instance index). Whether it added
+    /// instances is returned; simp theorems and simprocs, which the mapped simp sets hold, are not supported yet.
+    pub fn add_record(&mut self, names: &mut Names, v: &J, module: u32) -> Result<bool, String> {
+        let k: &str = v.as_object().unwrap().iter().next().unwrap().0;
+        if k == "simp" || k == "simproc" {
+            return Err(format!("{k} entries are not supported yet"));
+        }
+        let (added, instances) = (self.added.len(), self.instances.len());
+        self.record(names, v, module);
+        for i in added..self.added.len() {
+            let a = self.added[i].1.clone();
+            self.apply(a);
+        }
+        Ok(self.instances.len() > instances)
     }
     fn record(&mut self, names: &mut Names, v: &J, module: u32) {
         let o = v.as_object().unwrap();

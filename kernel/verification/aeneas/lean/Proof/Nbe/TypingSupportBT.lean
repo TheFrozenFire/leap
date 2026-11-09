@@ -81,7 +81,7 @@ theorem guarded_postBT {α C : Type} {W G Δ names} {self : nbe.Engine} {c : C}
     obtain ⟨_, -, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
     exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ,
-      hinv.setDepthBT depth', StoreExtends.refl _, fun _ h => by cases h⟩
+      hinv.setDepthBT depth', EngineExtends.refl _, fun _ h => by cases h⟩
   · obtain ⟨⟨r, en⟩, hc, h⟩ := bind_eq_ok h
     obtain ⟨G', Δ', hg, hfg, hinv', hs, hq⟩ := hcall depth (r, en) hc
     obtain ⟨depth', _, h⟩ := bind_eq_ok h
@@ -185,8 +185,8 @@ theorem typeLevelBinder_specBT {W names fs} (ih : CoreSpec W names fs)
       exact ⟨G2, Δ2, hg1.trans hg2 hs1, hf1.trans hf2, hi2, hs1.trans hs2, fun _ h => by cases h⟩
     | Ok l =>
       obtain ⟨u, hlu, hatu⟩ := hq2 l rfl
-      have hp2 := hp.mono (hs1.trans hs2)
-      have hD2 := hD.mono hs2
+      have hp2 := hp.mono (hs1.trans hs2).toStoreExtends
+      have hD2 := hD.mono hs2.toStoreExtends
       have hup2 : G2.UsableVal Δ2 p := by
         unfold Ghost.UsableVal
         rw [hg2.valBT (hp.mono hs1)]
@@ -243,8 +243,9 @@ theorem inferLevelBinder_specBT {W names fs} (ih : CoreSpec W names fs) (check :
   obtain ⟨⟨inner, en⟩, hx, h⟩ := bind_eq_ok h
   obtain ⟨hs0, hok0, hr0, -, -, envs, ext, rfl, hold, hnew, hext, hret⟩ :=
     extend_spec names self env a inner en σ ca hinv.store.extended hx henv ha
-  obtain ⟨G0, hi0, hg0, -, -, _, huse0, href0⟩ :=
+  obtain ⟨G0, hi0, hg0, scopes0, locals0, vals0, huse0, href0⟩ :=
     hinv.extend hs0 hok0 ((extend_clearable hinv.clearable hx).extended) hold hnew hext hret (EnvRep.isSome henv) (Reads.isSome ha) hu hua
+  have hs0 := hs0.issued (EvaluatorIssuance.of_eq rfl rfl scopes0 locals0 rfl vals0 rfl)
   obtain ⟨⟨r, en1⟩, hinfer, h⟩ := bind_eq_ok h
   obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ :=
     ih.infer _ check inner body _ hinfer G0 Δ (σ.push ca) hi0 hr0 (hb.push hba) huse0 hterms

@@ -30,7 +30,7 @@ theorem env_index_mut {envs : alloc.vec.Vec nbe.EnvNode} {env : nbe.EnvId} {node
 /-- Recording a proved restriction completes the pruning postcondition. -/
 theorem prune_finish {W names G G' Δ self en env σ target τ mask node back}
     (hi : Inv W G' Δ names en)
-    (growth : StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names en))
+    (growth : EngineExtends G G' (Rd.ofEngine names self) (Rd.ofEngine names en))
     (ghost : GhostExtends G G' (Rd.ofEngine names self))
     (source : EnvRep (Rd.ofEngine names self) env σ)
     (result : EnvRep (Rd.ofEngine names en) target τ)
@@ -52,7 +52,7 @@ theorem prune_finish {W names G G' Δ self en env σ target τ mask node back}
     exact origin
   have hi' := hi.setPruned raw (source.mono growth) result assignment cells origin'
   have grow := setPruned_extends (Rd.ofEngine names en) raw mask target
-  exact ⟨G', Δ, ghost, .refl _, hi', growth.trans grow, fun key hk => by
+  exact ⟨G', Δ, ghost, .refl _, hi', growth.trans grow.issued, fun key hk => by
     cases hk
     exact ⟨τ, result.mono grow, assignment, cells, origin⟩⟩
 

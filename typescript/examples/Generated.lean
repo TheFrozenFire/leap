@@ -27,6 +27,7 @@ verify_ts "generated/nested.ts"
 verify_ts "generated/forOfCopy.ts"
 verify_ts "generated/bag.ts"
 verify_ts "generated/walker.ts"
+verify_ts "generated/conditions.ts"
 verify_ts "generated/callbacks.ts"
 verify_ts "generated/pairs.ts"
 

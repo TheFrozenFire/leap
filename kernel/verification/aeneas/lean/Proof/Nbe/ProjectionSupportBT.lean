@@ -51,7 +51,7 @@ theorem projectionGuard_specBT {W names fs} (ih : CoreSpec W names fs)
   cases prop with
   | false =>
     cases Result.ok_injective h
-    exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hi, StoreExtends.refl _,
+    exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hi, EngineExtends.refl _,
       fun _ he => by cases he; exact fun _ _ _ _ _ => .guardData⟩
   | true =>
     obtain ⟨⟨r, en⟩, hc, hres⟩ := bind_eq_ok h

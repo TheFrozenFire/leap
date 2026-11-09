@@ -1,3 +1,4 @@
+mod build;
 mod elab;
 mod env;
 mod export;
@@ -31,6 +32,29 @@ fn main() {
 fn command() {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
+        Some("build") => {
+            // build PROJECT EXPORT META PARSE KERNEL OUT: build every module of the project checked out at PROJECT
+            // (build/driver.rs).
+            let p = |i: usize| std::path::Path::new(&args[i]);
+            build::driver::build(p(2), p(3), p(4), p(5), p(6), p(7));
+        }
+        Some("equiv") => {
+            // equiv STOCK.bin OURS.bin [STOCK.jsonl OURS.jsonl]
+            let read = |i: usize| std::fs::read(&args[i]).unwrap_or_else(|e| panic!("{}: {e}", args[i]));
+            let st = env::Store::empty();
+            let (st, mut r) = build::equiv::constants(st, &read(2), &read(3));
+            if args.len() > 5 {
+                let s = |i: usize| String::from_utf8(read(i)).expect("UTF-8");
+                build::equiv::records(&s(4), &s(5), &mut r);
+            }
+            let show = |n: name::Name| st.names.display(n);
+            for n in &r.missing { println!("missing {}", show(*n)); }
+            for n in &r.extra { println!("extra {}", show(*n)); }
+            for (n, f) in &r.differ { println!("differs {}: {f}", show(*n)); }
+            for x in &r.missing_records { println!("missing record {x}"); }
+            for x in &r.extra_records { println!("extra record {x}"); }
+            println!("{}", if r.equivalent() { "equivalent" } else { "not equivalent" });
+        }
         Some("build-env") => {
             // build-env MODULES META DIR: the snapshot of an environment exported per module with its elaboration data,
             // reusing DIR's snapshot up to the first module that changed since it was built.
@@ -97,7 +121,8 @@ fn command() {
         }
         Some("match-eqs-check") => {
             // match-eqs-check ENV: the match equations leap-elab makes against the stock ones in the environment.
-            let m = load(&args[2]);
+            let mut m = load(&args[2]);
+            m.modules = Some(modules::Modules::load(std::path::Path::new(&args[2]), &mut m.st.names, &m.env));
             let mut e = elab::Elab::new(m);
             elab::predef::dev::match_eqs_check(&mut e);
         }
@@ -107,15 +132,26 @@ fn command() {
             let mut e = elab::Elab::new(m);
             elab::matcher::splitter_check(&mut e);
         }
+        Some("rec-census") => {
+            // rec-census ENV: the environment's theorems by structural recursion, over inductive predicates or not.
+            let m = load(&args[2]);
+            let mut e = elab::Elab::new(m);
+            elab::predef::dev::rec_census(&mut e);
+        }
         Some("eqns-check") => {
             // eqns-check ENV: the equation lemmas leap-elab makes against the stock ones in the environment.
-            let m = load(&args[2]);
+            let mut m = load(&args[2]);
+            m.modules = Some(modules::Modules::load(std::path::Path::new(&args[2]), &mut m.st.names, &m.env));
             let mut e = elab::Elab::new(m);
             elab::predef::dev::eqns_check(&mut e);
         }
         Some("parse-diff") => {
             // parse-diff STOCK P=ROOT... [--stock-state-scaffold]: leap's parser against stock's trees (bench/file-build).
             parse::diff::main(&args[2..]);
+        }
+        Some("syntax-check") => {
+            // syntax-check STOCK P=ROOT=ENV...: the syntax-extending commands' constants and parser entries against stock's.
+            elab::syntax_cmds::check::main(&args[2..]);
         }
         Some("probe") => {
             let mut m = load(&args[2]);
@@ -132,6 +168,10 @@ fn run(mut e: elab::Elab<meta::Meta>, args: &[String]) {
     let mut only = None;
     let mut verbose = false;
     let mut module_env = false;
+    {
+        let m = &mut e.m;
+        m.modules = Some(modules::Modules::load(std::path::Path::new(&args[2]), &mut m.st.names, &m.env));
+    }
     let mut i = 5;
     while i < args.len() {
         match args[i].as_str() {
@@ -145,11 +185,7 @@ fn run(mut e: elab::Elab<meta::Meta>, args: &[String]) {
                 i += 1;
             }
             "-v" => verbose = true,
-            "--module-env" => {
-                let m = &mut e.m;
-                m.modules = Some(modules::Modules::load(std::path::Path::new(&args[2]), &mut m.st.names, &m.env));
-                module_env = true;
-            }
+            "--module-env" => module_env = true,
             a if a.starts_with("-D") => {
                 let (k, v) = a[2..].split_once('=').expect("-Dname=value");
                 e.m.project_opts.set(k, v);

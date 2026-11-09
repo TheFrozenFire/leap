@@ -37,7 +37,7 @@ theorem as_nat_loop_body (W : World) (names : verified_arena.Arena env.NameKey)
         (fun d g _ o => ∀ n, o = some n → ∃ k, Spec.NatReads n (k + succs.val) ∧
           AtOrigin g (G1.handles.val val) d fun d' => Derives W d' (.asNat b k)) := by
       subst out
-      exact ⟨G1, Δ1, GhostExtends.refl G1 _, FrameGrows.refl Δ1, hinv1, StoreExtends.refl _,
+      exact ⟨G1, Δ1, GhostExtends.refl G1 _, FrameGrows.refl Δ1, hinv1, EngineExtends.refl _,
         fun _ ho _ hn => by cases ho; cases hn⟩
     cases hr with
     | @nat _ i k hv hn =>
@@ -48,7 +48,7 @@ theorem as_nat_loop_body (W : World) (names : verified_arena.Arena env.NameKey)
         alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize, U32.cast_Usize_val_eq,
         alloc.vec.Vec.getElem?_Nat_eq, hnum, Shared0BigUint.Insts.CoreOpsArithAddU64BigUint.add_spec] at h
       cases Result.ok_injective h
-      refine ⟨G1, Δ1, GhostExtends.refl G1 _, FrameGrows.refl Δ1, hinv1, StoreExtends.refl _,
+      refine ⟨G1, Δ1, GhostExtends.refl G1 _, FrameGrows.refl Δ1, hinv1, EngineExtends.refl _,
         fun o ho n hn => ?_⟩
       cases ho
       cases hn
@@ -83,7 +83,7 @@ theorem as_nat_loop_body (W : World) (names : verified_arena.Arena env.NameKey)
           have hzero' : W.known.nat_zero = some c := by
             rw [hinv1.world.known]
             exact hz.symm
-          refine ⟨G1, Δ1, GhostExtends.refl G1 _, FrameGrows.refl Δ1, hinv1, StoreExtends.refl _,
+          refine ⟨G1, Δ1, GhostExtends.refl G1 _, FrameGrows.refl Δ1, hinv1, EngineExtends.refl _,
             fun o ho n hn => ?_⟩
           cases ho
           cases hn

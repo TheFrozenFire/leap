@@ -42,6 +42,7 @@ theorem sourceBody_of_instantiate_levels
     (levelsRead : List.Forall₂ (LevelReads source.environment.name_keys initial.u.levels)
       levels.val (sourceParameters.map ConLeche.Level.param))
     (arity : parameters.length = sourceParameters.length)
+    (hygiene : parameters = sourceParameters ∨ Terms.UniverseSupported parameters expression)
     (call : term.Terms.instantiate_levels initial raw params levels = ok (representative, source.terms)) :
     SourceBody target parameters raw source sourceParameters representative := by
   have closed := Terms.ExprReads.noLocals_hasFvar rawRead
@@ -49,7 +50,7 @@ theorem sourceBody_of_instantiate_levels
     exprReads_assignment_mono rawRead (by intro i type assigned; simp [noLocals] at assigned)
   obtain ⟨_, _, _, representativeRead⟩ := Terms.instantiate_levels_of_memo names
     invariant.terms invariant.instances ambientRead closed paramsRead levelsRead call
-  refine ⟨arity, expression, installed, closed_eval_reading_rebind representativeRead ?_⟩
+  refine ⟨arity, expression, installed, closed_eval_reading_rebind representativeRead ?_, hygiene⟩
   simpa only [ConLeche.Expr.hasFvar_instantiateLevelParams] using closed
 
 /-- A positive supplied-rule comparison retains the actual generated evaluation, supplied evaluation and conversion, with a finite explicit bound. All derivations remain in the checking world. -/
@@ -73,12 +74,13 @@ theorem CheckedConversion.fullCheckTemplate {W frame terms environment locals ac
 theorem sourceBody_of_same_terms
     {target source parameters sourceParameters finalTerm actual generated expression}
     (arity : parameters.length = sourceParameters.length)
+    (hygiene : parameters = sourceParameters ∨ Terms.UniverseSupported parameters expression)
     (installed : ExprReads target.terms target.environment noLocals finalTerm expression)
     (instantiated : Terms.EvalExprReads source.terms source.environment noLocals actual
       (expression.instantiateLevelParams parameters (sourceParameters.map .param)))
     (same : SameTerms source.terms source.environment noLocals actual generated) :
     SourceBody target parameters finalTerm source sourceParameters generated :=
-  ⟨arity, expression, installed, same.evalReads instantiated⟩
+  ⟨arity, expression, installed, same.evalReads instantiated, hygiene⟩
 
 /-- A positive flag produced by supplied-rule comparison yields the source-body equality certificate for that exact indexed rule. Its equality is obtained from the proved flag invariant. -/
 theorem sourceBody_of_positive_flag
@@ -88,11 +90,12 @@ theorem sourceBody_of_positive_flag
     (flag : flags[index]? = some true) (rhs : rhss[index]? = some actual)
     (rule : rules[index]? = some generated)
     (arity : parameters.length = sourceParameters.length)
+    (hygiene : parameters = sourceParameters ∨ Terms.UniverseSupported parameters expression)
     (installed : ExprReads target.terms target.environment noLocals finalTerm expression)
     (instantiated : Terms.EvalExprReads source.terms source.environment noLocals actual
       (expression.instantiateLevelParams parameters (sourceParameters.map .param))) :
     SourceBody target parameters finalTerm source sourceParameters generated.rhs :=
-  sourceBody_of_same_terms arity installed instantiated (sound index actual generated flag rhs rule)
+  sourceBody_of_same_terms arity hygiene installed instantiated (sound index actual generated flag rhs rule)
 
 /-- A structurally equal supplied body retains the generated rule's full check and an identity link of bound zero. The installed raw body is connected to that representative by its actual universe instantiation and structural comparison. -/
 theorem checked_rule_of_same_terms
@@ -103,6 +106,7 @@ theorem checked_rule_of_same_terms
       sourceDeclaration.kind = .Recursor np ni nm minors rules k parent ∧ original ∈ rules.val)
     (constructor : original.ctor = rule.ctor) (fields : original.nfields = rule.nfields)
     (arity : declaration.params.length = sourceDeclaration.params.length)
+    (hygiene : declaration.params = sourceDeclaration.params ∨ Terms.UniverseSupported declaration.params expression)
     (installed : ExprReads target.terms target.environment noLocals rule.rhs expression)
     (instantiated : Terms.EvalExprReads source.terms source.environment noLocals actual
       (expression.instantiateLevelParams declaration.params (sourceDeclaration.params.map .param)))
@@ -112,7 +116,7 @@ theorem checked_rule_of_same_terms
   obtain ⟨frame, type, parameters, inference⟩ := generatedCheck
   exact ⟨⟨source, matching, nodes, sourceDeclaration, original, original.rhs, frame, 0, declared,
     recursor, constructor, fields, parameters,
-    sourceBody_of_same_terms arity installed instantiated same,
+    sourceBody_of_same_terms arity hygiene installed instantiated same,
     ⟨frame, type, parameters, inference⟩, ⟨frame, type, parameters, inference⟩, .same rfl⟩⟩
 
 /-- A changed supplied body retains its own full check and the actual sized conversion to the generated rule. The source world is unchanged by certificate construction. -/
@@ -148,8 +152,8 @@ theorem checked_rule_of_resolved
       CheckedConversion source frame (.mk id []) source.terms source.environment noLocals actual original.rhs) :
     Nonempty (CheckedRule target handle declaration rule) := by
   rcases resolved with same | compared
-  · obtain ⟨arity, expression, raw, instantiated⟩ := installed
-    exact checked_rule_of_same_terms matching nodes declared recursor constructor fields arity raw instantiated same generatedCheck
+  · obtain ⟨arity, expression, raw, instantiated, hygiene⟩ := installed
+    exact checked_rule_of_same_terms matching nodes declared recursor constructor fields arity hygiene raw instantiated same generatedCheck
   · exact checked_rule_of_conversion matching nodes declared recursor constructor fields parameters installed generatedCheck compared
 
 /-- Every nonstructural supplied-rule check produces its full source template and a sized rule link from the actual accepted inference and conversion calls. Structural flags are retained for the separate syntax-equality certificate. -/

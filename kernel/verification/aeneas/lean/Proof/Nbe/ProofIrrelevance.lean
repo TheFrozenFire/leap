@@ -22,7 +22,7 @@ theorem proof_irrelevant_body (W : World) (names : verified_arena.Arena env.Name
   cases isX with
   | true =>
     cases Result.ok_injective h
-    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, StoreExtends.refl _,
+    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, EngineExtends.refl _,
       fun _ hr ht => by cases hr; cases ht⟩
   | false =>
     have hna := not_typeOrLit ha hx
@@ -30,7 +30,7 @@ theorem proof_irrelevant_body (W : World) (names : verified_arena.Arena env.Name
     cases isY with
     | true =>
       cases Result.ok_injective h
-      exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, StoreExtends.refl _,
+      exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, EngineExtends.refl _,
         fun _ hr ht => by cases hr; cases ht⟩
     | false =>
       have hnb := not_typeOrLit hb hy

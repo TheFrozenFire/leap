@@ -1,6 +1,6 @@
 //! Scope commands and declarations (Lean's `Command.lean`, `MutualDef.lean`).
 use crate::core::Core;
-use super::{Elab, OpenDecl, Postpone, Scope};
+use super::{Elab, OpenDecl, Postpone};
 use crate::expr::{E, Expr, BI};
 use crate::info::Red;
 use crate::level::{LNode, Level};
@@ -201,70 +201,6 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// Interpret the preamble's scope commands.
-    pub fn process_preamble(&mut self, cmds: &[Syntax]) -> R<Vec<Var>> {
-        self.scope = Scope::default();
-        let mut vars: Vec<Var> = Vec::new();
-        for c in cmds {
-            let k = c.kind();
-            if k == self.k.namespace {
-                let id = c.arg(1).ident_name().unwrap_or(Name::ANON);
-                for p in self.m.st().names.parts(id) {
-                    self.scope.ns = self.m.st().names.mk(self.scope.ns, p);
-                    let ns = self.scope.ns;
-                    self.scope.active.push(ns);
-                }
-            } else if k == self.k.section || k == self.k.noncomputable_section {
-                // `@[expose] section`.
-                if c.arg(0).arg(0).has_atom("expose") {
-                    self.scope.expose = true;
-                }
-            } else if k == self.k.open {
-                self.process_open(&c.arg(1))?;
-            } else if k == self.k.variable {
-                for b in c.arg(1).args() {
-                    self.add_variable(&mut vars, b)?;
-                }
-            } else if k == self.k.universe {
-                for u in c.arg(1).args() {
-                    if let Some(n) = u.ident_name() {
-                        self.scope.univs.push(n);
-                    }
-                }
-            } else if k == self.k.include {
-                for u in c.arg(1).args() {
-                    if let Some(n) = u.ident_name() {
-                        self.scope.includes.push(n);
-                        self.scope.omits.retain(|&x| x != n);
-                    }
-                }
-            } else if k == self.k.omit {
-                for u in c.arg(1).args() {
-                    if let Some(n) = u.ident_name() {
-                        self.scope.omits.push(n);
-                        self.scope.includes.retain(|&x| x != n);
-                    } else if u.kind() == self.k.inst_binder {
-                        // `[x : T]` omits `x`; `[T]` the variables declared so far whose type is `T`.
-                        match u.arg(1).arg(0).ident_name() {
-                            Some(n) => {
-                                self.scope.omits.push(n);
-                                self.scope.includes.retain(|&x| x != n);
-                            }
-                            None => self.scope.omit_types.push((u.arg(2), vars.len())),
-                        }
-                    }
-                }
-            } else if k == self.k.attribute {
-                self.process_attribute(c)?;
-            } else if k == self.k.set_option {
-                let name = c.arg(1).ident_name().map(|n| self.m.st().names.display(n)).unwrap_or_default();
-                let value = self.text(&c.arg(2)).trim().to_string();
-                self.m.opts_mut().set(&name, &value);
-            }
-        }
-        Ok(vars)
-    }
-
     pub(super) fn process_open(&mut self, o: &Syntax) -> R<()> {
         let k = o.kind();
         if k == self.k.open_simple {
@@ -272,14 +208,14 @@ impl<C: Core> Elab<C> {
                 let n = id.ident_name().unwrap_or(Name::ANON);
                 for ns in self.resolve_namespace(n)? {
                     self.scope.opens.push(OpenDecl::Simple(ns, Vec::new()));
-                    self.scope.active.push(ns);
+                    self.activate_scoped(ns);
                 }
             }
         } else if k == self.k.open_scoped {
             for id in o.arg(1).args() {
                 let n = id.ident_name().unwrap_or(Name::ANON);
                 for ns in self.resolve_namespace(n)? {
-                    self.scope.active.push(ns);
+                    self.activate_scoped(ns);
                 }
             }
         } else if k == self.k.open_only {
@@ -296,7 +232,7 @@ impl<C: Core> Elab<C> {
             let ns = self.resolve_namespace(n)?[0];
             let hidden: Vec<Name> = o.arg(2).args().iter().filter_map(|i| i.ident_name()).collect();
             self.scope.opens.push(OpenDecl::Simple(ns, hidden));
-            self.scope.active.push(ns);
+            self.activate_scoped(ns);
         } else if k == self.k.open_renaming {
             let n = o.arg(0).ident_name().unwrap_or(Name::ANON);
             let ns = self.resolve_namespace(n)?[0];
@@ -312,7 +248,7 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    fn process_attribute(&mut self, c: &Syntax) -> R<()> {
+    pub(super) fn process_attribute(&mut self, c: &Syntax) -> R<()> {
         let targets: Vec<Name> = c.arg(4).args().iter().filter_map(|i| i.ident_name()).collect();
         for a in c.arg(2).args() {
             if a.kind() == self.k.erase_attr {
@@ -372,7 +308,7 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    fn add_variable(&mut self, vars: &mut Vec<Var>, b: &Syntax) -> R<()> {
+    pub(super) fn add_variable(&mut self, vars: &mut Vec<Var>, b: &Syntax) -> R<()> {
         let k = b.kind();
         // Without a type, identifiers naming variables update their binder annotation (Lean's
         // `replaceBinderAnnotation`); the others are new variables.

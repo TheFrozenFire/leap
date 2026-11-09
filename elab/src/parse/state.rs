@@ -1,27 +1,38 @@
-//! The parser state a file starts from: the builtin tokens, and the parser-extension entries of the modules in
-//! its import closure, from `bench/file-build/ParseExport.lean`'s output.
-use super::lex::{Kind, Lexer};
-use super::tokens::TokenTable;
+//! The parser state a file starts from: the builtin state, and the parser-extension entries of the modules in
+//! its import closure with the imports that decide which of them a file sees. `ParseExport.lean`'s output
+//! provides them for stock's modules; a driver adds the modules it builds itself ([`Export::add`]).
+use super::engine::Behavior;
 use crate::name::{Name, Names};
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::Value;
+use std::rc::Rc;
 
+/// A parser-extension entry (Lean's `ParserExtension.OLeanEntry`): the parser of a
+/// `Parser`, `TrailingParser`, `ParserDescr` or `TrailingParserDescr` declaration is read from the
+/// environment.
+#[derive(Clone, Debug)]
+pub enum Entry {
+    Token(Rc<str>),
+    /// A syntax node kind (`isValidSyntaxNodeKind`).
+    Kind(Name),
+    Category { cat: Name, decl: Name, behavior: Behavior },
+    Parser { cat: Name, decl: Name, prio: u32 },
+}
+
+/// What a module contributes to its importers' parser state.
 #[derive(Default)]
 pub struct Module {
     /// The modules it imports, in order.
     pub imports: Vec<String>,
     /// The modules it imports and makes visible to its importers (Lean's `Import.isExported`).
     pub exported: Vec<String>,
-    /// Tokens the module declares globally.
-    pub tokens: Vec<String>,
-    /// Its parser-extension entries as `ParseExport.lean` writes them.
-    pub entries: Vec<Value>,
+    /// Its exported entries in the order it added them, each global or scoped to a namespace.
+    pub entries: Vec<(Option<Name>, Entry)>,
 }
 
 #[derive(Default)]
 pub struct Export {
-    pub builtin_tokens: Vec<String>,
-    /// The builtin state as `ParseExport.lean` writes it.
+    /// The builtin state as `ParseExport.lean` writes it: Lean's builtin initializers and stock's tables.
     pub builtin: Value,
     pub modules: FxHashMap<String, Module>,
 }
@@ -44,30 +55,50 @@ pub fn name_of(v: &Value) -> String {
     parts.join(".")
 }
 
+pub fn behavior_of(v: &Value) -> Behavior {
+    match v.as_str() {
+        Some("default") => Behavior::Default,
+        Some("symbol") => Behavior::Symbol,
+        _ => Behavior::Both,
+    }
+}
+
+/// An entry as `ParseExport.lean` writes it, with its namespace if scoped.
+fn entry_of(names: &mut Names, e: &Value) -> Option<(Option<Name>, Entry)> {
+    let entry = if let Some(t) = e.get("token").and_then(Value::as_str) {
+        Entry::Token(t.into())
+    } else if let Some(k) = e.get("kind") {
+        Entry::Kind(name_in(names, k))
+    } else if let Some(c) = e.get("category") {
+        Entry::Category { cat: name_in(names, c), decl: name_in(names, &e["decl"]), behavior: behavior_of(&e["behavior"]) }
+    } else if let Some(d) = e.get("parser") {
+        Entry::Parser { cat: name_in(names, &e["cat"]), decl: name_in(names, d), prio: e["prio"].as_u64().expect("priority") as u32 }
+    } else {
+        return None;
+    };
+    Some((e.get("scoped").map(|ns| name_in(names, ns)), entry))
+}
+
 impl Export {
-    pub fn load(path: &str) -> Export {
+    pub fn load(path: &str, names: &mut Names) -> Export {
         let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
         let mut out = Export::default();
         for line in text.lines() {
             let v: Value = serde_json::from_str(line).expect("export line");
             if let Some(b) = v.get("builtin") {
-                out.builtin_tokens = b["tokens"].as_array().unwrap().iter().map(|t| t.as_str().unwrap().to_string()).collect();
                 out.builtin = b.clone();
                 continue;
             }
             let imports = v["imports"].as_array().unwrap().iter().map(|i| name_of(&i["module"])).collect();
             let exported = v["imports"].as_array().unwrap().iter().filter(|i| i["exported"].as_bool() == Some(true)).map(|i| name_of(&i["module"])).collect();
-            let mut m = Module { imports, exported, tokens: Vec::new(), entries: v["entries"].as_array().unwrap().clone() };
-            for e in v["entries"].as_array().unwrap() {
-                if let Some(t) = e.get("token").and_then(Value::as_str)
-                    && e.get("scoped").is_none()
-                {
-                    m.tokens.push(t.to_string());
-                }
-            }
-            out.modules.insert(name_of(&v["module"]), m);
+            let entries = v["entries"].as_array().unwrap().iter().filter_map(|e| entry_of(names, e)).collect();
+            out.add(name_of(&v["module"]), Module { imports, exported, entries });
         }
         out
+    }
+    /// Add a module, or replace the one of that name.
+    pub fn add(&mut self, name: String, m: Module) {
+        self.modules.insert(name, m);
     }
     /// The modules whose entries a file importing `imports` sees, in the order Lean imports them: the
     /// imports and transitively the imports each of them exports, ordered as Lean's `importModules` visits
@@ -102,55 +133,4 @@ impl Export {
         }
         out.push(m);
     }
-    /// The builtin tokens and the global tokens of the modules a file importing `imports` sees.
-    pub fn token_table(&self, imports: &[String]) -> TokenTable {
-        let mut t = TokenTable::default();
-        for tk in &self.builtin_tokens {
-            t.insert(tk);
-        }
-        for m in self.visible(imports) {
-            for tk in &self.modules[m].tokens {
-                t.insert(tk);
-            }
-        }
-        t
-    }
-}
-
-/// The header's own token table (Lean's `Module.updateTokens` on an empty table).
-pub fn header_tokens() -> TokenTable {
-    let mut t = TokenTable::default();
-    for tk in ["module", "prelude", "public", "meta", "all", "import"] {
-        t.insert(tk);
-    }
-    t
-}
-
-/// The modules a file's header imports (`module`, `prelude`, then `public`/`meta` `import` `all`? name), with
-/// `Init` unless the header says `prelude` (Lean's `HeaderSyntax.imports`).
-pub fn header_imports(src: &str) -> Vec<String> {
-    let tokens = header_tokens();
-    let lx = Lexer::new(src, &tokens);
-    let mut out = Vec::new();
-    let mut prelude = false;
-    let Ok(mut i) = lx.whitespace(0) else { return out };
-    let mut want_name = false;
-    while let Ok(t) = lx.token(i) {
-        let text = &src[t.start..t.stop];
-        match (t.kind, text) {
-            (Kind::Atom, "prelude") if !want_name => prelude = true,
-            (Kind::Atom, "module" | "public" | "meta" | "all") if !want_name || text == "all" => {}
-            (Kind::Atom, "import") => want_name = true,
-            (Kind::Ident, _) if want_name => {
-                out.push(text.replace(['«', '»'], ""));
-                want_name = false;
-            }
-            _ => break,
-        }
-        i = t.trail;
-    }
-    if !prelude {
-        out.insert(0, "Init".to_string());
-    }
-    out
 }

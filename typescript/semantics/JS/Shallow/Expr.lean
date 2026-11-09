@@ -81,6 +81,20 @@ theorem pure_some {e : Expr} {f : σ → Option Int} (h : SimPure Δ scs e f) :
   obtain ⟨k, hk, rfl⟩ := ha
   exact h L E es s st k hr hk
 
+theorem pure_nullN : SimPure (α := NullNum) Δ scs .null (fun (_ : σ) => some none) := by
+  intro L E es s st a h ha; cases ha; exact ⟨by simp [evalP, Enc.enc], trivial⟩
+
+/-- A Number as a value of `number | null`. -/
+theorem pure_someN {e : Expr} {f : σ → Option Number} (h : SimPure Δ scs e f) :
+    SimPure (α := NullNum) Δ scs e (fun s => (f s).map some) := by
+  intro L E es s st a hr ha
+  simp only at ha
+  cases hk : f s with
+  | none => rw [hk] at ha; cases ha
+  | some k =>
+    rw [hk] at ha; cases ha
+    exact ⟨(h L E es s st k hr hk).1, trivial⟩
+
 /-- `c ? t : e`. -/
 theorem pure_cond {α : Type} [Enc α] {c t e : Expr} {fc : σ → Option Bool} {ft fe : σ → Option α}
     (hc : SimPure Δ scs c fc) (ht : SimPure Δ scs t ft) (he : SimPure Δ scs e fe) :

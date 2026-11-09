@@ -26,12 +26,22 @@ structure ConstructorStateExtension {names before after}
   levels : arenaData before.en.t.u.levels <+: arenaData after.en.t.u.levels
   world : TermsWorldExtends source.world target.world before.en.t after.en.t before.en.env
   context : source.context <+: target.context
+  frame : FrameExtends source.frame target.frame
+  issuance : EvaluatorIssuance source.ghost target.ghost before.en.s after.en.s
 
 theorem ConstructorStateExtension.reading {names before after source target}
     (extension : @ConstructorStateExtension names before after source target) :
     ReadingExtends before.en.t after.en.t before.en.env after.en.env :=
   ⟨arenaExtends_of_prefix extension.nodes, arenaExtends_of_prefix extension.levels,
     by rw [extension.environment]; exact .refl _⟩
+
+/-- The arena readings of a checker phase agree with its source and target worlds. -/
+theorem ConstructorStateExtension.worldReading {names before after source target}
+    (extension : @ConstructorStateExtension names before after source target) :
+    ReadingExtends source.world.terms target.world.terms source.world.environment target.world.environment := by
+  rw [← source.invariant.world.storage, ← target.invariant.world.storage,
+    ← source.invariant.world.environment, ← target.invariant.world.environment]
+  exact extension.reading
 
 theorem ConstructorStateExtension.trans {names before middle after source current target}
     (first : @ConstructorStateExtension names before middle source current)
@@ -43,7 +53,16 @@ theorem ConstructorStateExtension.trans {names before middle after source curren
     ⟨arenaExtends_of_prefix second.nodes, arenaExtends_of_prefix second.levels, .refl _⟩
   exact ⟨second.environment.trans first.environment, first.nodes.trans second.nodes,
     first.levels.trans second.levels, first.world.trans world first.nodes first.levels growth,
-    first.context.trans second.context⟩
+    first.context.trans second.context,
+    ⟨second.frame.params.trans first.frame.params,
+      fun index declaration present => second.frame.locals _ _ (first.frame.locals _ _ present)⟩,
+    first.issuance.trans second.issuance⟩
+
+/-- Actual checks in a constructor state persist through its syntax, world and local-frame extension. -/
+theorem ConstructorStateExtension.derives {names before after source target form}
+    (extension : @ConstructorStateExtension names before after source target)
+    (checked : Derives source.world source.frame form) : Derives target.world target.frame form :=
+  extension.world.toWorldExtends.derives (inv_closed source.invariant) (checked.locals_mono extension.frame)
 
 /-- A successful checker postcondition re-establishes the complete readable constructor state without changing its explicit telescope. -/
 theorem constructorState_post {α names before after result Q}
@@ -62,7 +81,7 @@ theorem constructorState_post {α names before after result Q}
   let target : ConstructorState names after :=
     ⟨world, ghost, frame, state.context, state.ambient, valid,
       carry _ (by intro index bound; rfl) state.store, targetTelescope⟩
-  exact ⟨target, ⟨environment, nodes, levels, extension, List.prefix_refl _⟩, rfl, checked⟩
+  exact ⟨target, ⟨environment, nodes, levels, extension, List.prefix_refl _, hf.extends_, storage.issuance⟩, rfl, checked⟩
 
 theorem exprReads_context_prefix {terms environment before after handle expression}
     (reading : ExprReads terms environment (localTypes before) handle expression)
@@ -93,7 +112,7 @@ theorem constructorState_whnf {names before after term result expression}
   let target : ConstructorState names after :=
     ⟨world, ghost, frame, state.context, state.ambient, valid,
       carry _ (by intro index bound; rfl) state.store, targetTelescope⟩
-  exact ⟨target, ⟨environment, nodes, levels, extension, List.prefix_refl _⟩, expr, resultRead⟩
+  exact ⟨target, ⟨environment, nodes, levels, extension, List.prefix_refl _, hf.extends_, storage.issuance⟩, expr, resultRead⟩
 
 /-- Parameter inference preserves the constructor state and exposes its inferred type in the active telescope. -/
 theorem constructorState_infer {names before after term checking result expression}
@@ -109,6 +128,23 @@ theorem constructorState_infer {names before after term checking result expressi
       (checker_input_scoping_of_inv state.invariant state.telescope reading))
   exact ⟨target, extension, expr, by simpa only [context] using resultRead⟩
 
+/-- Sort inference preserves its actual check, sort reduction and exported universe reading in the complete final constructor state. -/
+theorem constructorState_infer_sort_checked {names before after term checking result expression}
+    (core : ∀ world, Needs.EvaluatorCore world names) (gate : Needs.NativeTermsFrame)
+    (state : ConstructorState names before)
+    (reading : ExprReads before.en.t before.en.env (localTypes state.context) term expression)
+    (call : check.Checker.infer_sort before term checking = ok (.Ok result, after)) :
+    ∃ target : ConstructorState names after, ConstructorStateExtension state target ∧
+      ∃ code level,
+        InferD target.world target.frame (if checking then .full else .io) (.mk id []) term code ∧
+        WhnfD target.world target.frame code (.sort (fun valuation => level.eval valuation)) ∧
+        LevelReads after.en.env.name_keys after.en.t.u.levels result level := by
+  obtain ⟨target, extension, _, checked⟩ := constructorState_post state
+    (checker_infer_sort_spec core gate call state.invariant (inv_closed state.invariant) state.store.terms
+      state.invariant.store.rootEnv (by trivial)
+      (checker_input_scoping_of_inv state.invariant state.telescope reading))
+  exact ⟨target, extension, checked⟩
+
 /-- Sort inference preserves the constructor state at the actual requested checking grade. -/
 theorem constructorState_infer_sort {names before after term checking result expression}
     (core : ∀ world, Needs.EvaluatorCore world names) (gate : Needs.NativeTermsFrame)
@@ -116,10 +152,7 @@ theorem constructorState_infer_sort {names before after term checking result exp
     (reading : ExprReads before.en.t before.en.env (localTypes state.context) term expression)
     (call : check.Checker.infer_sort before term checking = ok (.Ok result, after)) :
     ∃ target : ConstructorState names after, ConstructorStateExtension state target := by
-  obtain ⟨target, extension, _⟩ := constructorState_post state
-    (checker_infer_sort_spec core gate call state.invariant (inv_closed state.invariant) state.store.terms
-      state.invariant.store.rootEnv (by trivial)
-      (checker_input_scoping_of_inv state.invariant state.telescope reading))
+  obtain ⟨target, extension, _⟩ := constructorState_infer_sort_checked core gate state reading call
   exact ⟨target, extension⟩
 
 /-- Parameter comparison preserves the constructor state with both operands read in its active telescope. -/
@@ -153,7 +186,10 @@ theorem constructorState_local {names before after type handle expression}
     ⟨world, state.ghost, {state.frame with termLocals := after.en.locals.val},
       state.context ++ [⟨expression, none⟩], state.ambient.append ⟨expression, none⟩,
       valid, by simpa only [environment] using store, telescope⟩
-  exact ⟨target, ⟨environment, nodes, by rw [universes], extension, List.prefix_append _ _⟩, resultRead⟩
+  exact ⟨target, ⟨environment, nodes, by rw [universes], extension, List.prefix_append _ _,
+    ⟨rfl, fun _ _ present => present⟩, by
+      have storeEq : after.en.s = before.en.s := by rw [shape]
+      simpa only [storeEq] using EvaluatorIssuance.refl state.ghost before.en.s⟩, resultRead⟩
 
 private theorem locallyScoped_lift {expression : ConLeche.Expr} {bound amount cutoff}
     (scopeBound : LocallyScoped bound expression) :
@@ -185,7 +221,7 @@ theorem constructorState_subst {names before body argument result terms expressi
   let target : ConstructorState names {en := {before.en with t := terms}} :=
     ⟨worldWithTerms state.world before.en terms, state.ghost, state.frame, state.context,
       state.ambient, valid, store, localContextReads_mono state.telescope growth⟩
-  exact ⟨target, ⟨rfl, nodes, by rw [universes], extension, List.prefix_refl _⟩,
+  exact ⟨target, ⟨rfl, nodes, by rw [universes], extension, List.prefix_refl _, .refl _, .refl _ _⟩,
     state.ambient.active_reads resultRead (locallyScoped_subst
       (exprReads_locallyScoped state.telescope reading) (exprReads_locallyScoped state.telescope input))⟩
 
@@ -227,7 +263,7 @@ theorem constructorState_subst_many {names before body arguments result terms ex
   let target : ConstructorState names {en := {before.en with t := terms}} :=
     ⟨worldWithTerms state.world before.en terms, state.ghost, state.frame, state.context,
       state.ambient, valid, store, localContextReads_mono state.telescope growth⟩
-  exact ⟨target, ⟨rfl, nodes, by rw [universes], extension, List.prefix_refl _⟩,
+  exact ⟨target, ⟨rfl, nodes, by rw [universes], extension, List.prefix_refl _, .refl _, .refl _ _⟩,
     state.ambient.active_reads resultRead
       (locallyScoped_many (exprReads_locallyScoped state.telescope reading) scopes)⟩
 
@@ -307,7 +343,7 @@ theorem constructor_callback_state {names before after np params result inds lev
       ∃ expr, ExprReads after.en.t after.en.env (localTypes target.context) handle expr := by
   rcases constructor_callback_calls call with
     ⟨parameter, type, inferred, selected, inference, comparison, equal⟩ |
-    ⟨level, sorted, positive, sorting, positivity, allocation⟩
+    ⟨level, sorted, positive, sorting, universeGuard, positivity, allocation⟩
   · have member : parameter ∈ params.val := by
       have entry : params.val[position.val]? = some parameter := by
         unfold Slice.index_usize at selected

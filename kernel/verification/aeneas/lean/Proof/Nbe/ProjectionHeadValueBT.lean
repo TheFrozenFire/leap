@@ -13,7 +13,7 @@ theorem projectionHeadValue_of_constantBT (W : World) (names : verified_arena.Ar
   intro self h t en G Δ v ch sp g T call hi raw head parts below usable projections typed
   cases head with
   | @rigid k ty τ read =>
-    obtain ⟨G', Δ', ghost, frame, inv, grow, result⟩ := fresh_spec W names self k ty t en call G Δ τ hi read
+    obtain ⟨G', Δ', ghost, frame, inv, grow, result⟩ := fresh_spec W names self k ty t en call G Δ τ hi read (parts.2 _ usable)
     refine ⟨G', Δ', ghost, frame, inv, grow, fun r hr => ?_⟩
     obtain ⟨reading, origin⟩ := result r hr
     refine ⟨_, reading, fun _ h => h, origin.trans parts.2, fun _ _ _ _ _ => rfl⟩

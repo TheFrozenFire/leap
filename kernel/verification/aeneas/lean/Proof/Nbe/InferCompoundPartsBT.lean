@@ -317,7 +317,7 @@ theorem inferLamGuard_specBT {W names fs} (ih : CoreSpec W names fs)
   cases check with
   | false =>
     cases Result.ok_injective h
-    exact ⟨rfl, rfl, G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hi, StoreExtends.refl _,
+    exact ⟨rfl, rfl, G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hi, EngineExtends.refl _,
       fun _ he => by cases he; exact fun _ _ _ _ _ he => by cases he⟩
   | true =>
     obtain ⟨⟨r1, en1⟩, hc1, h⟩ := bind_eq_ok h

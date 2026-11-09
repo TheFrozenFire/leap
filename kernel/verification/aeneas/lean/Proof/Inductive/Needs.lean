@@ -71,7 +71,7 @@ def TermsEnginePost {α : Type} (W : World) (names : verified_arena.Arena env.Na
     StoreInvariantPreserved before out.2 ∧
     Terms.TermsWF out.2.t out.2.env locals ∧
     ∃ G' Δ', GhostExtends G G' (Rd.ofEngine names before) ∧ FrameGrows Δ Δ' ∧
-      Inv W' G' Δ' names out.2 ∧ StoreExtends (Rd.ofEngine names before) (Rd.ofEngine names out.2) ∧
+      Inv W' G' Δ' names out.2 ∧ EngineExtends G G' (Rd.ofEngine names before) (Rd.ofEngine names out.2) ∧
       Q Δ' G' (Rd.ofEngine names out.2) v
 
 /-- The evaluator's inference contract applies to the generated method called by `Checker.infer` and `Checker.infer_sort`. -/
@@ -128,7 +128,7 @@ def Readback (names : verified_arena.Arena env.NameKey) : Prop :=
     nbe.Engine.read_back before handle = ok out → ∀ result, out.1 = .Ok result →
     ∃ W' G' Δ', TermsWorldExtends W W' before.t out.2.t before.env ∧ ReadbackStorage before out.2 ∧
       GhostExtends G G' (Rd.ofEngine names before) ∧ FrameGrows Δ Δ' ∧
-      Inv W' G' Δ' names out.2 ∧ StoreExtends (Rd.ofEngine names before) (Rd.ofEngine names out.2) ∧
+      Inv W' G' Δ' names out.2 ∧ EngineExtends G G' (Rd.ofEngine names before) (Rd.ofEngine names out.2) ∧
       Terms.TermsWF out.2.t out.2.env ambient.assignment ∧
       StoreInvariantPreserved before out.2 ∧ ∃ expr,
         ExprReads out.2.t out.2.env (localTypes context) result expr ∧
@@ -179,14 +179,6 @@ def ExportLevel (Ready : nbe.Engine → Prop) : Prop :=
     ReadingExtends before.t after.t before.env after.env ∧
       ∃ v, LevelReads after.env.name_keys after.t.u.levels result v ∧
         Inductive.LevelEq u v
-
-/-- Provisional generated-rule obligation: the typed recursor builder and nested restoration establish full RHS checking templates at their declared universe parameters, before any later computation-rule or restored-type checks. Such rules are already installed and may fire iota during those checks, so their semantic justification cannot come from the check that is currently using them. The certificate is indexed by the actual generated declaration data and its structural parameter reading. -/
-def GeneratedRuleTemplates (W : World) (declarations : List env.Decl) : Prop :=
-  ∀ declaration ∈ declarations, ∀ parameters,
-    List.Forall₂ (CNameReads W.environment) declaration.params.val parameters →
-    ∀ np ni nm minors rules k parent,
-      declaration.kind = .Recursor np ni nm minors rules k parent →
-      ∀ rule ∈ rules.val, FullCheckTemplate W parameters rule.rhs
 
 /-- A checker creation/reset obligation is separate from evaluator execution: clients must establish the phase's invariant after `Checker.new` and after a saved local telescope is restored. -/
 def CheckerInitialization

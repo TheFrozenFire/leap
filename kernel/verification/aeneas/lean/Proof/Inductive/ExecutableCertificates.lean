@@ -18,6 +18,9 @@ theorem installed_certificates_of_checked_type {W names engine raw parameters}
     (checked : CheckedBody W parameters raw.ty)
     (constructorCheck : ∀ parent params fields, raw.kind = .Constructor parent params fields →
       Nonempty (CheckedConstructorType W parameters raw.ty))
+    (fieldLevels : ∀ declaration parent params fields, W.decl raw.name = some declaration →
+      declaration.kind = .Constructor parent params fields →
+      Nonempty (ConstructorFieldLevelCheck W raw.name declaration parent params fields))
     (nonDefinition : ∀ value hints, raw.kind ≠ .Definition value hints)
     (templates : ∀ np ni nm minors rules k parent,
       raw.kind = .Recursor np ni nm minors rules k parent →
@@ -45,6 +48,7 @@ theorem installed_certificates_of_checked_type {W names engine raw parameters}
   · intro declaration parent params fields declared kind
     rw [parameterEq declaration declared, (info declaration declared).ty]
     exact constructorCheck parent params fields ((info declaration declared).kind.symm.trans kind)
+  · exact fieldLevels
 
 /-- The executable constructor-type phase supplies checked source bodies for every exact stored signature, while retaining its final evaluator invariant and syntax extension. -/
 theorem ctor_types_checkedBodies {names}
@@ -80,7 +84,7 @@ theorem ctor_types_checkedBodies {names}
   exact (bodies (.sort, ctor.d.ty) (List.mem_map.mpr ⟨ctor, member, rfl⟩)).checkedConstructorType valid
     (sourceRead.mono growth) (hf.extends_.params.trans universes)
 
-/-- Executable constructor rechecking certifies every installed constructor declaration in its final world. The constructor kind has no executable body or recursor rules, so its actual full signature check supplies the complete declaration certificate. -/
+/-- Executable constructor rechecking certifies every installed constructor declaration in its final world. The constructor kind has no executable body or recursor rules. The full signature check combines with its retained earlier field-universe certificate. -/
 theorem ctor_types_installed_certificates {names}
     (core : ∀ world, Needs.EvaluatorCore world names)
     (gate : Needs.NativeTermsFrame) (readback : Needs.Readback names)
@@ -98,7 +102,8 @@ theorem ctor_types_installed_certificates {names}
     (declared : ∀ ctor ∈ constructors.val,
       lookupDecl before.en.env ctor.d.name = ok (some (constructorDeclaration np ctor)))
     (parameterReadings : ∀ ctor ∈ constructors.val,
-      List.Forall₂ (CNameReads before.en.env) ctor.d.params.val parameters) :
+      List.Forall₂ (CNameReads before.en.env) ctor.d.params.val parameters)
+    (fieldLevels : ConstructorFieldLevels W) :
     CheckerPost W names G Δ before.en (.Ok (), after.en) ambient.assignment
       (fun world _ _ _ _ => ∀ ctor ∈ constructors.val,
         InstalledDeclarationCertificates world (constructorDeclaration np ctor)) := by
@@ -118,6 +123,11 @@ theorem ctor_types_installed_certificates {names}
     checked.toCheckedBody
   · intro parent params fields kind
     exact ⟨checked⟩
+  · intro declaration parent params fields found kind
+    have growth : ReadingExtends W.terms world.terms W.environment world.environment := by
+      rw [← invariant.world.storage, ← valid.world.storage, ← invariant.world.environment, ← valid.world.environment, environment]
+      exact ⟨arenaExtends_of_prefix nodes, arenaExtends_of_prefix levels, .refl _⟩
+    exact fieldLevels.replay growth extension.declarations _ _ _ _ _ found kind
   · intro value hints impossible
     cases impossible
   · intro np ni nm minors rules k parent impossible
@@ -139,7 +149,7 @@ theorem generate_worldMatches_of_certificates
       ∀ raw ∈ ((inds.val.map (formerDeclaration first.params names recursive) ++
         ctors.val.map (constructorDeclaration first.params)) ++ declarations.val),
         InstalledDeclarationCertificates target raw) : WorldMatches target targetNames targetEngine := by
-  obtain ⟨first, names, head, members, effect⟩ := generate_declarations run
+  obtain ⟨first, names, head, members, effect, _⟩ := generate_declarations run
   have installed : DeclarationAdditions source.environment target.environment
       ((inds.val.map (formerDeclaration first.params names recursive) ++
         ctors.val.map (constructorDeclaration first.params)) ++ declarations.val) := by

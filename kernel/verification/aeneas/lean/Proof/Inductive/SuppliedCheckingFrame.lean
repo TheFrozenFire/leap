@@ -1,3 +1,4 @@
+import Proof.Inductive.SuppliedUniverseGuard
 import Proof.Inductive.VerifySupplied
 import Proof.Inductive.CheckerCreation
 
@@ -127,30 +128,42 @@ theorem verify_rec_frame {input after actual generated names result}
           rfl
         · cases actualKind : actual.d.kind <;> simp only [actualKind] at h <;> try {simp at h}
           case Recursor ap ai am an ar ak parent =>
-            cases expectedKind : expected.kind <;> simp only [expectedKind] at h <;> try {simp at h}
-            case Recursor ep ei em en er ek expectedParent =>
-              obtain ⟨different, _, h⟩ := bind_eq_ok h
-              cases different with
-              | true =>
-                simp only [↓reduceIte] at h
-                obtain ⟨_, _, h⟩ := bind_eq_ok h
-                cases Result.ok_injective h
-                rfl
-              | false =>
-                simp only [Bool.false_eq_true, ↓reduceIte] at h
-                split at h
-                · obtain ⟨_, _, h⟩ := bind_eq_ok h
+            obtain ⟨different, _, h⟩ := bind_eq_ok h
+            obtain ⟨guarded, guardCall, h⟩ := bind_eq_ok h
+            have guardCall : suppliedUniverseGuard input actual ar different = ok guarded := by
+              simpa only [suppliedUniverseGuard, core.slice.Slice.iter, bind_ok, core.convert.IntoFrom.into] using guardCall
+            have preserved := suppliedUniverseGuard_frame (input := input) (actual := actual) (rules := ar)
+              (different := different) guardCall
+            rcases preserved with same | ⟨error, rejected⟩
+            · subst guarded
+              dsimp! only at h
+              cases expectedKind : expected.kind <;> simp only [expectedKind] at h <;> try {simp at h}
+              case Recursor ep ei em en er ek expectedParent =>
+                obtain ⟨different, _, h⟩ := bind_eq_ok h
+                cases different with
+                | true =>
+                  simp only [↓reduceIte] at h
+                  obtain ⟨_, _, h⟩ := bind_eq_ok h
                   cases Result.ok_injective h
                   rfl
-                · simp only [core.slice.Slice.iter,
-                    core.iter.traits.iterator.Iterator.zip.trait_default,
-                    core.iter.traits.iterator.Iterator.zip.default,
-                    SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter,
-                    bind_ok] at h
-                  obtain ⟨out, loop, h⟩ := bind_eq_ok h
-                  have frame := verify_rec_loop0_frame _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ loop
-                  cases out <;> cases Result.ok_injective h <;> exact frame
+                | false =>
+                  simp only [Bool.false_eq_true, ↓reduceIte] at h
+                  split at h
+                  · obtain ⟨_, _, h⟩ := bind_eq_ok h
+                    cases Result.ok_injective h
+                    rfl
+                  · simp only [core.slice.Slice.iter,
+                      core.iter.traits.iterator.Iterator.zip.trait_default,
+                      core.iter.traits.iterator.Iterator.zip.default,
+                      SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter,
+                      bind_ok] at h
+                    obtain ⟨out, loop, h⟩ := bind_eq_ok h
+                    have frame := verify_rec_loop0_frame _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ loop
+                    cases out <;> cases Result.ok_injective h <;> exact frame
 
+            · subst guarded
+              cases Result.ok_injective h
+              rfl
 /-- The complete ordered verification phase keeps the generated declarations installed until source recursors are substituted. -/
 theorem SuppliedVerifications.frame {generated names before after recs}
     (h : SuppliedVerifications generated names before recs after) :
@@ -166,7 +179,7 @@ theorem SuppliedVerifications.frame {generated names before after recs}
 theorem verify_recs_installation {input after recs generated names}
     (h : inductive.verify_recs input recs generated names = ok (.Ok (), after)) :
     ∃ ds, suppliedDeclarations generated.val recs.val = some ds ∧
-      Overrides input.env after.env ds := by
+      PrunedOverrides input.env after.env ds generated.val := by
   obtain ⟨checked, ds, environment, verification, declarations, frame, overrides⟩ := verify_recs_spec h
   have verificationFrame := verification.frame
   refine ⟨ds, declarations, ?_⟩

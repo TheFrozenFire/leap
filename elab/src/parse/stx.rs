@@ -34,6 +34,28 @@ impl Stx {
     pub fn node(kind: Name, args: Vec<Stx>) -> Stx {
         Stx::Node(Info::None, kind, args.into())
     }
+    /// The elaborator's tree (`crate::syntax::Syntax`): this one without its source information, identifiers
+    /// with no preresolved names (the parser never makes any).
+    pub fn to_syntax(&self) -> crate::syntax::Syntax {
+        use crate::syntax::{Node, Syntax};
+        match self {
+            Stx::Missing => Syntax::missing(),
+            Stx::Atom(_, v) => Syntax(Rc::new(Node::Atom(v.clone()))),
+            Stx::Ident(_, _, n) => Syntax::ident(*n),
+            Stx::Node(_, k, a) => Syntax::node(*k, a.iter().map(Stx::to_syntax).collect()),
+        }
+    }
+    /// The parser's tree of an elaborator's tree (one made by a macro): no source information, identifiers
+    /// without source text.
+    pub fn of_syntax(s: &crate::syntax::Syntax) -> Stx {
+        use crate::syntax::Node;
+        match &*s.0 {
+            Node::Missing => Stx::Missing,
+            Node::Atom(v) => Stx::Atom(Info::None, v.clone()),
+            Node::Ident(n, _) => Stx::Ident(Info::None, (0, 0), *n),
+            Node::Node(k, a) => Stx::node(*k, a.iter().map(Stx::of_syntax).collect()),
+        }
+    }
     /// Lean's `Syntax.structEq`: equal up to source information.
     pub fn struct_eq(&self, o: &Stx) -> bool {
         match (self, o) {

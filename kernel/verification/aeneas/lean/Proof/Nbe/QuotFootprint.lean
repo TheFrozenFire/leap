@@ -62,7 +62,7 @@ theorem quot_footprint_body (W : World) (names : verified_arena.Arena env.NameKe
   let key := (CVal.neutral (.const n us cls) es).Below
   let orig := G.handles.val v
   have empty : ∀ {G' Δ' en}, GhostExtends G G' (Rd.ofEngine names self) → FrameGrows Δ Δ' →
-      Inv W G' Δ' names en → StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names en) →
+      Inv W G' Δ' names en → EngineExtends G G' (Rd.ofEngine names self) (Rd.ofEngine names en) →
       ∀ res, (∀ r, res = .Ok (some r) → False) → LocalFootprint bound self en →
         StepFootprintPost W names bound self (res, en) := by
     intro G' Δ' en _ _ inv _ res fail foot
@@ -92,7 +92,7 @@ theorem quot_footprint_body (W : World) (names : verified_arena.Arena env.NameKe
     obtain ⟨len, hlen, h⟩ := bind_eq_ok h
     split at h
     · cases Result.ok_injective h
-      exact empty (GhostExtends.refl G _) (FrameGrows.refl Δ) hinv (StoreExtends.refl _) _ (by simp) (.refl _ _)
+      exact empty (GhostExtends.refl G _) (FrameGrows.refl Δ) hinv (EngineExtends.refl _) _ (by simp) (.refl _ _)
     · obtain ⟨major, hmajor, h⟩ := bind_eq_ok h
       obtain ⟨M0, hM0idx, hM0, hbM0, huM0⟩ := hai.index (smallvec_index hmajor)
       obtain ⟨⟨rw, en1⟩, hw, h⟩ := bind_eq_ok h
@@ -176,7 +176,7 @@ theorem quot_footprint_body (W : World) (names : verified_arena.Arena env.NameKe
                   subst us
                   dsimp! at hchoice
                   cases Result.ok_injective hchoice
-                  exact ⟨⟨G1, Δ1, GhostExtends.refl G1 _, FrameGrows.refl Δ1, hinv1, StoreExtends.refl _,
+                  exact ⟨⟨G1, Δ1, GhostExtends.refl G1 _, FrameGrows.refl Δ1, hinv1, EngineExtends.refl _,
                     fun _ hv _ _ _ _ _ => .quotNoLevel⟩, .refl _ _⟩
                 | some lev =>
                   obtain ⟨u, us', heq, hlev⟩ := levels_first_spec hlevelReads hlevel
@@ -187,7 +187,7 @@ theorem quot_footprint_body (W : World) (names : verified_arena.Arena env.NameKe
                   · rename_i hpos
                     cases Result.ok_injective hchoice
                     have hp := hlev.positive (hpos ▸ hpositive)
-                    exact ⟨⟨G1, Δ1, GhostExtends.refl G1 _, FrameGrows.refl Δ1, hinv1, StoreExtends.refl _,
+                    exact ⟨⟨G1, Δ1, GhostExtends.refl G1 _, FrameGrows.refl Δ1, hinv1, EngineExtends.refl _,
                       fun _ hv _ _ _ _ _ => .quotPositive hp⟩, .refl _ _⟩
                   · obtain ⟨pre, hpre, hchoice⟩ := bind_eq_ok hchoice
                     obtain ⟨hprebound, hpreeq⟩ := smallvec_prefix hpre
@@ -346,9 +346,9 @@ theorem quot_footprint_body (W : World) (names : verified_arena.Arena env.NameKe
                   obtain ⟨G4, Δ4, hg4, hfg4, hinv4, hx4, hq4⟩ :=
                     hmany en3 applied tail _ hmanycall G3 Δ3 A
                       ((leadingArgs es).1.drop (quotMajor cls + 1)) key orig hinv3 hA hbA huA
-                      (by rw [htaileq, ← hstart]; exact ArgsIn.grow (List.forall₂_drop _ hai) hx123 hg123)
+                      (by rw [htaileq, ← hstart]; exact ArgsIn.grow (List.forall₂_drop _ hai) hx123.toStoreExtends hg123)
                       (hfg123.depth ▸ hb) (hfg123.usable hu)
-                  have tailReads := ArgsIn.grow (List.forall₂_drop (quotMajor cls + 1) hai) hx123 hg123
+                  have tailReads := ArgsIn.grow (List.forall₂_drop (quotMajor cls + 1) hai) hx123.toStoreExtends hg123
                   obtain ⟨foot4, prefixes4, bounded4⟩ := ih.apply_many_footprint en3 applied tail _ hmanycall
                     G3 Δ3 A ((leadingArgs es).1.drop (quotMajor cls + 1)) orig hinv3 hA
                     (by rw [htaileq, hstart]; exact List.Forall₂.imp (fun _ _ h => h.1) tailReads)
@@ -383,13 +383,13 @@ theorem quot_footprint_body (W : World) (names : verified_arena.Arena env.NameKe
                     obtain ⟨G5, Δ5, hg5, hfg5, hinv5, hx5, hq5⟩ :=
                       helims en4 appliedMany rest.data.slice _ helimcall G4 Δ4 B (leadingArgs es).2 key orig
                         hinv4 hB (List.Forall₂.imp (fun _ _ he => he.mono hx1234) hei) hbB hbe huB
-                        (hoe.grow hei hx1234 hg1234) (hfg1234.depth ▸ hb) (hfg1234.usable hu)
+                        (hoe.grow hei hx1234.toStoreExtends hg1234) (hfg1234.depth ▸ hb) (hfg1234.usable hu)
                     obtain ⟨foot5, prefixes5, bounded5⟩ := ih.apply_elims_footprint en4 appliedMany rest.data.slice
                       _ helimcall G4 Δ4 B (leadingArgs es).2 orig hinv4 hB
                       (List.Forall₂.imp (fun _ _ he => he.mono hx1234) hei)
                       (hbB _ (hfg1234.depth ▸ hb)) (hbe _ (hfg1234.depth ▸ hb))
                       (hfg1234.usable hu) huB
-                      (fun w hw => (hoe.grow hei hx1234 hg1234) w (by simpa only [alloc.vec.Vec.val] using hw))
+                      (fun w hw => (hoe.grow hei hx1234.toStoreExtends hg1234) w (by simpa only [alloc.vec.Vec.val] using hw))
                       bound prefixes4 manyBounded restBounded
                     have hg12345 := hg1234.trans hg5 hx1234
                     have hx12345 := hx1234.trans hx5

@@ -181,7 +181,7 @@ theorem fields_are_proofs_body (W : World) (names : verified_arena.Arena env.Nam
               under_bool_spec W names { call_once := Proof.Core.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFailure.call_once fs }
                 (fun d a b => ∃ B, InstD W d a b B ∧ Derives W d (.fieldsProofs B))
                 ih.fields_are_proofs_closure_call_once en3 dom P out h G3 Δ3 a D hinv3
-                ((ha.mono hx2).mono hx3) (hD.mono hx3)
+                ((ha.mono hx2.toStoreExtends).mono hx3) (hD.mono hx3)
                 (by rw [hfg3.depth, hfg2.depth, hfg1.depth]; exact hsca _ hb)
                 (by rw [hfg3.depth, hfg2.depth, hfg1.depth]; exact hscD _ (hsca _ hb))
                 (hua3 _ hu3) (huD3 _ hu3)

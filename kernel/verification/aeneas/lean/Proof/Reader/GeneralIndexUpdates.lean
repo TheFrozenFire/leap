@@ -222,6 +222,34 @@ theorem index_fresh_push_adds {m : parse.IndexMap} {n : U64} {id : U32}
         simp [index_get_eq, habsent] at hg
       exact ⟨query, hq, by simpa [index_get_eq, index_fresh_push hf hp, he] using hg⟩
 
+/-- A failed generated membership test excludes every representation of the mathematical index. -/
+theorem index_contains_false_resolves {map index number}
+    (reading : IndexValue index number)
+    (called : parse.IndexMap.contains_key map index = ok false) :
+    ∀ handle, ¬ IndexResolves map number handle := by
+  have checked := index_contains_spec map index
+  rw [called, spec_ok] at checked
+  have absent : indexLookup map index = none := by
+    cases stored : indexLookup map index with
+    | none => rfl
+    | some value => rw [stored] at checked; cases checked
+  rintro handle ⟨other, otherRead, found⟩
+  have same := reading.injective otherRead
+  cases same
+  rw [index_get_eq, absent] at found
+  cases Result.ok_injective found
+
+/-- A successful new-key probe certifies absence from the complete source universe table. -/
+theorem level_contains_false_source {before tables index number}
+    (tablesRead : RecordTablesRead before tables) (indexRead : IndexValue index number)
+    (called : parse.IndexMap.contains_key before.levels index = ok false) : tables.levels number = none := by
+  cases present : tables.levels number with
+  | none => rfl
+  | some source =>
+    obtain ⟨handle, value, resolved, _, _⟩ := tablesRead.levels number source present
+    exact (index_contains_false_resolves indexRead called handle resolved).elim
+
+
 end
 
 end Kernel.Proof.Reader

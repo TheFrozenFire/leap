@@ -46,9 +46,10 @@ struct Import {
     all: bool,
 }
 
-/// How a constant of a `module` file appears in its module's exported part.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Form {
+/// How a constant of a `module` file appears in its module's exported part, which importers that do not see the
+/// module's private part see.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Exported {
     AsIs,
     /// As an axiom: a definition whose body it does not expose, or a theorem.
     Axiom,
@@ -57,6 +58,8 @@ enum Form {
 }
 
 pub struct Modules {
+    /// The module the current declarations are of (`Meta::enter_module`).
+    pub current: Option<u32>,
     names: Vec<Name>,
     by_name: FxHashMap<Name, u32>,
     imports: Vec<Vec<Import>>,
@@ -64,7 +67,7 @@ pub struct Modules {
     is_module: Vec<bool>,
     /// The module of each constant, in the environment's order.
     of_const: Vec<u32>,
-    form: Vec<Form>,
+    form: Vec<Exported>,
     /// The axiom form of the constants exported as axioms.
     axioms: FxHashMap<u32, Const>,
 }
@@ -95,24 +98,44 @@ impl Modules {
             of_const.resize(r.bounds[7] as usize, m as u32);
         }
         let mut is_module = Vec::new();
-        let mut form = vec![Form::AsIs; of_const.len()];
+        let mut form = vec![Exported::AsIs; of_const.len()];
         let mut axioms = FxHashMap::default();
         for line in read("visibility.jsonl").lines() {
             let v: Value = serde_json::from_str(line).expect("visibility.jsonl");
             is_module.push(v["module"].as_bool().expect("visibility.jsonl"));
-            for (key, f) in [("absent", Form::Absent), ("axioms", Form::Axiom)] {
+            for (key, f) in [("absent", Exported::Absent), ("axioms", Exported::Axiom)] {
                 for n in v[key].as_array().into_iter().flatten() {
                     let n = crate::info::name(names, n);
                     let Some((i, c)) = env.get_indexed(n) else { continue };
                     form[i] = f;
-                    if f == Form::Axiom {
+                    if f == Exported::Axiom {
                         axioms.insert(i as u32, Const { kind: Kind::Axiom, ..c.clone() });
                     }
                 }
             }
         }
         assert_eq!(is_module.len(), imports.len(), "visibility.jsonl and imports.txt of different exports");
-        Modules { names: module_names, by_name, imports, is_module, of_const, form, axioms }
+        Modules { current: None, names: module_names, by_name, imports, is_module, of_const, form, axioms }
+    }
+    /// Add a module after the snapshot's (one a file build makes): its name, its imports as (module, public, import
+    /// all), and whether it is a `module` file. Its index is returned.
+    pub fn add_module(&mut self, name: Name, imports: &[(u32, bool, bool)], is_module: bool) -> u32 {
+        let m = self.imports.len() as u32;
+        assert!(self.by_name.insert(name, m).is_none(), "a second module of one name");
+        self.names.push(name);
+        self.imports.push(imports.iter().map(|&(module, public, all)| Import { module, public, all }).collect());
+        self.is_module.push(is_module);
+        m
+    }
+    /// Note the environment's `i`-th constant, `c`, just added, as a constant of module `m` that importers not
+    /// seeing `m`'s private part see as `export` says.
+    pub fn push_const(&mut self, m: u32, i: usize, c: &Const, export: Exported) {
+        assert_eq!(i, self.of_const.len(), "constants noted out of order");
+        self.of_const.push(m);
+        self.form.push(export);
+        if export == Exported::Axiom {
+            self.axioms.insert(i as u32, Const { kind: Kind::Axiom, ..c.clone() });
+        }
     }
     pub fn index(&self, module: Name) -> Option<u32> {
         self.by_name.get(&module).copied()
@@ -124,6 +147,17 @@ impl Modules {
             .filter(|&m| v.contains(m))
             .map(|m| (self.names[m as usize], v.private(m) || !self.is_module[m as usize]))
             .collect()
+    }
+    /// Whether a declaration seeing `v` sees an entry module `m` added; `private_only` says whether Lean exports the
+    /// entry only at the private level, which takes `m`'s private part.
+    #[inline]
+    pub fn sees_entry(&self, v: &ModuleSet, m: u32, private_only: impl FnOnce() -> bool) -> bool {
+        v.contains(m) && (v.private(m) || !self.is_module[m as usize] || !private_only())
+    }
+    /// Whether the `i`-th constant's module shows it as it is to importers that do not see its private part: in
+    /// a `module` file, neither left out nor turned into an axiom; outside the module system, always.
+    pub fn exposed(&self, i: usize) -> bool {
+        !self.is_module[self.of_const[i] as usize] || self.form[i] == Exported::AsIs
     }
     /// The module of the `i`-th constant.
     #[inline]
@@ -141,9 +175,9 @@ impl Modules {
             return Some(c);
         }
         match self.form[i] {
-            Form::AsIs => Some(c),
-            Form::Axiom => Some(&self.axioms[&(i as u32)]),
-            Form::Absent => None,
+            Exported::AsIs => Some(c),
+            Exported::Axiom => Some(&self.axioms[&(i as u32)]),
+            Exported::Absent => None,
         }
     }
     /// What a build of module `m` sees: `importModulesCore` at the exported level from `import all m`, with a module

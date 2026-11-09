@@ -44,7 +44,7 @@ theorem telescope_signature_body (W : World) (names : verified_arena.Arena env.N
     core.default.DefaultU64.default, bind_ok] at h
   split at h
   · cases Result.ok_injective h
-    refine ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, StoreExtends.refl _, ?_⟩
+    refine ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, EngineExtends.refl _, ?_⟩
     intro sig hr i hlt hbit
     cases hr
     change (0 : Nat).testBit i = true at hbit

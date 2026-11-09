@@ -130,7 +130,7 @@ theorem inferCacheRun_specBT {W names fs} (ih : CoreSpec W names fs)
         rw [termOrigin_closed (hfree rfl)]
         cases G.handles.env env <;> rfl
       rw [horigin] at hot hat
-      have he1 := he.mono hs1
+      have he1 := he.mono hs1.toStoreExtends
       have henv : G1.handles.env env = G.handles.env env := hg1.envBT he
       have hscope : self.scope = en1.scope := UScalar.eq_of_val_eq (hi.frame.scope.symm.trans (hf1.scope.symm.trans hi1.frame.scope))
       have hst1 : (check = false → stamp = 0#u32) ∧
@@ -150,7 +150,7 @@ theorem inferCacheRun_specBT {W names fs} (ih : CoreSpec W names fs)
         exact Reads.functional read ht ▸ pref
       have hi2 := hi1.insertInferBT he1 ht hsc (by change UsableBy _ _; simpa only [henv] using hot) hev bound hp htab
       have hs2 := inferStoreExtendsBT (Rd.ofEngine names en1) tab
-      exact ⟨G1, Δ1, hg1, hf1, hi2, hs1.trans hs2, fun _ h => by
+      exact ⟨G1, Δ1, hg1, hf1, hi2, hs1.trans hs2.issued, fun _ h => by
         cases h
         exact ⟨T, ht.mono hs2, hsc, horigin.symm ▸ hot, horigin.symm ▸ hat⟩⟩
 

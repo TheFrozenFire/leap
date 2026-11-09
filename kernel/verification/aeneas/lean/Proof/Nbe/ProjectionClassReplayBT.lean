@@ -1,4 +1,5 @@
 import Proof.Nbe.HeadMaterializationBT
+import Proof.Nbe.TagVariantSupport
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 namespace Kernel.Proof.Nbe
@@ -66,5 +67,29 @@ theorem projection_constant_replay_obstructionBT {W names G Δ self en n l t v u
   have same := exactPrefix.here inv'.current (LocalOrigin.allows_frameBT usable frame)
   rw [same] at reading
   exact head_value_stale_opaque_not_exact packed miss viewed classified call reading
+
+/-- Constant-head re-materialization supplies a tag variant while preserving the exact name and universe instance. No rigid or local head type changes. -/
+theorem head_value_const_variantBT {W names self en n l us v tag G Δ}
+    (inv : Inv W G Δ names self) (structural : ∃ nm, Spec.CNameReads self.env n nm)
+    (levels : (Rd.ofEngine names self).LvlsReads l us) (fitting : W.ClassFits n tag)
+    (call : nbe.Engine.head_value self (.Const n l tag) = ok (v, en)) :
+    EnginePost W names G Δ self (.Ok v, en) (fun _ G' R r =>
+      ∃ tag', ReadsVal R r (.neutral (.const n us tag') []) ∧
+        G'.handles.val r = .independent ∧
+        TagVariant W.ClassFits (.neutral (.const n us tag) []) (.neutral (.const n us tag') [])) := by
+  obtain ⟨G', Δ', ghost, frame, inv', growth, result⟩ :=
+    head_value_const_materializesBT inv structural levels call
+  refine ⟨G', Δ', ghost, frame, inv', growth, fun r returned => ?_⟩
+  obtain ⟨tag', fitting', reading, independent, _⟩ := result r returned
+  exact ⟨tag', reading, independent, .neutral (.const fitting fitting') .nil⟩
+
+/-- The projection-prefix scenario varies only the constant head's class. Appending the same projection preserves that relation. -/
+theorem constant_projection_tagVariantBT {W : World} {n levels tag tag' spine parent field}
+    (fitting : W.ClassFits n tag) (fitting' : W.ClassFits n tag')
+    (arguments : CElim.TagVariants W.ClassFits spine spine) :
+    TagVariant W.ClassFits
+      (.neutral (.const n levels tag) (spine ++ [.proj parent field]))
+      (.neutral (.const n levels tag') (spine ++ [.proj parent field])) :=
+  .neutral (.const fitting fitting') (arguments.append (.proj .nil))
 
 end Kernel.Proof.Nbe
