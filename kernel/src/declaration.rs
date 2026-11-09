@@ -1,0 +1,208 @@
+//! Declarations over handles interned in one [`Input`].
+//!
+//! Construct names through `input.env` and expressions and universes through
+//! `input.t`. Handles and every handle embedded in a node belong to that input;
+//! they must remain stored while declarations refer to them. `declare` queues
+//! ordinary declarations. A sequence is accepted only after `flush` succeeds;
+//! discard the input if declaring or flushing fails.
+use crate::{
+    check::Result,
+    env::{Decl, Hints, Kind},
+    parse::Input,
+    term::{Expr, Name},
+};
+
+#[derive(Clone, Debug)]
+pub struct Signature {
+    pub name: Name,
+    /// Universe-parameter names, in instantiation order.
+    pub params: Vec<Name>,
+    pub ty: Expr,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Safety {
+    Safe,
+    Unsafe,
+    Partial,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum QuotientKind {
+    Type,
+    Constructor,
+    Lift,
+    Induction,
+}
+impl QuotientKind {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Type => "type",
+            Self::Constructor => "ctor",
+            Self::Lift => "lift",
+            Self::Induction => "ind",
+        }
+    }
+}
+
+/// One mutual block. Constructor indices and the block's mutual-name lists
+/// are derived from the order of `types` and their `constructors`.
+#[derive(Clone, Debug)]
+pub struct InductiveBlock {
+    /// Initial term binders shared by every type and constructor in the block.
+    pub params: u32,
+    pub types: Vec<Inductive>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Inductive {
+    pub signature: Signature,
+    pub indices: u32,
+    pub constructors: Vec<Constructor>,
+    /// Auxiliary inductive types needed to unfold the nested occurrences.
+    pub nested: u32,
+    /// Whether the mutual block has recursive fields.
+    pub recursive: bool,
+    /// Whether a field is a function into a type of the mutual block.
+    pub reflexive: bool,
+    pub unsafe_: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Constructor {
+    pub signature: Signature,
+    /// Constructor binders after the block's shared parameters.
+    pub fields: u32,
+    pub unsafe_: bool,
+}
+
+/// Input declarations. Constructor and recursor declarations can only be
+/// installed by the inductive validator; recursors are generated internally.
+#[derive(Clone, Debug)]
+pub enum Declaration {
+    Axiom {
+        signature: Signature,
+        unsafe_: bool,
+    },
+    Definition {
+        signature: Signature,
+        value: Expr,
+        hints: Hints,
+        safety: Safety,
+    },
+    Theorem {
+        signature: Signature,
+        value: Expr,
+    },
+    Opaque {
+        signature: Signature,
+        value: Expr,
+        unsafe_: bool,
+    },
+    Inductive(InductiveBlock),
+    Quotient {
+        signature: Signature,
+        kind: QuotientKind,
+    },
+}
+
+impl Signature {
+    pub(crate) fn into_decl(
+        self,
+        input: &Input,
+        kind: Kind,
+        unsafe_: bool,
+        partial: bool,
+    ) -> Result<Decl> {
+        input.valid_name(self.name)?;
+        for &param in &self.params {
+            input.valid_name(param)?;
+        }
+        if crate::parse::has_duplicates(&self.params) {
+            return Err("duplicate universe parameters".into());
+        }
+        input.valid_expr(self.ty)?;
+        Ok(Decl {
+            name: self.name,
+            params: self.params,
+            ty: self.ty,
+            kind,
+            unsafe_,
+            partial,
+        })
+    }
+}
+
+impl Input {
+    fn valid_name(&self, name: Name) -> Result<()> {
+        if self.env.names.try_get(name as usize).is_none() {
+            return Err("unknown name handle".into());
+        }
+        Ok(())
+    }
+    fn valid_expr(&self, expr: Expr) -> Result<()> {
+        if self.t.nodes.try_get(expr as usize).is_none()
+            || self.t.meta.try_get(expr as usize).is_none()
+        {
+            return Err("unknown expression handle".into());
+        }
+        Ok(())
+    }
+
+    /// Declare using this input's interned handles. This has the same safety,
+    /// scope, dependency and typing checks as the NDJSON reader. Ordinary
+    /// declarations are queued: call [`Input::flush`] to obtain their verdict.
+    /// Inductive blocks retain all generated recursors and their terms.
+    pub fn declare(&mut self, declaration: Declaration) -> Result<()> {
+        match declaration {
+            Declaration::Axiom { signature, unsafe_ } => {
+                let d = signature.into_decl(self, Kind::Axiom, unsafe_, false)?;
+                self.declaration(d, None, false)
+            }
+            Declaration::Definition {
+                signature,
+                value,
+                hints,
+                safety,
+            } => {
+                self.valid_expr(value)?;
+                let d = signature.into_decl(
+                    self,
+                    Kind::Definition { value, hints },
+                    matches!(safety, Safety::Unsafe),
+                    matches!(safety, Safety::Partial),
+                )?;
+                self.declaration(d, Some(value), false)
+            }
+            Declaration::Theorem { signature, value } => {
+                self.valid_expr(value)?;
+                let d = signature.into_decl(self, Kind::Opaque, false, false)?;
+                self.declaration(d, Some(value), true)
+            }
+            Declaration::Opaque {
+                signature,
+                value,
+                unsafe_,
+            } => {
+                self.valid_expr(value)?;
+                let d = signature.into_decl(self, Kind::Opaque, unsafe_, false)?;
+                self.declaration(d, Some(value), false)
+            }
+            Declaration::Inductive(block) => {
+                crate::inductive::add_typed(self, block)?;
+                self.count += 1;
+                Ok(())
+            }
+            Declaration::Quotient { signature, kind } => {
+                let kind = kind.as_str();
+                let d = signature.into_decl(self, Kind::Quot(kind.into()), false, false)?;
+                crate::quotient::declare(self, d, kind)?;
+                self.count += 1;
+                Ok(())
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

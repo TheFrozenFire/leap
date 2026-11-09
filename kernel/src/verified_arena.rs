@@ -3,11 +3,18 @@
 // rejects let chains and need not reason through Option::map's closure here.
 #![allow(clippy::collapsible_if, clippy::manual_map)]
 use std::sync::Arc;
+#[cfg(not(verus))]
+use crate::storage::Base;
+#[cfg(verus)]
+type Base<T> = Vec<T>;
 #[cfg(verus)]
 use vstd::prelude::*;
 
 #[cfg(not(verus))]
 impl<T> Arena<T> {
+    pub(crate) fn from_base(base: Base<T>) -> Self {
+        Self { base: Arc::new(base), tail: Vec::new(), private: false }
+    }
     pub fn allocation_counts(&self) -> (usize, usize) {
         (self.base.capacity(), self.tail.capacity())
     }
@@ -16,7 +23,7 @@ impl<T> Arena<T> {
         self.base.len()
     }
     /// The frozen prefix, shared with every fork.
-    pub fn base(&self) -> &Arc<Vec<T>> {
+    pub fn base(&self) -> &Arc<Base<T>> {
         &self.base
     }
     /// Make room for `n` more elements in an unshared arena; the contents do
@@ -32,7 +39,7 @@ impl<T> Arena<T> {
 
 verified_items! {
     pub struct Arena<T> {
-        base: Arc<Vec<T>>,
+        base: Arc<Base<T>>,
         tail: Vec<T>,
         private: bool,
     }
@@ -57,7 +64,7 @@ verified_impl! {
     [impl<T> Default for Arena<T>] {
         fn default() -> (result: Self)
         [ ensures result.wf(), result@.len() == 0, ]
-        { Self { base: Arc::new(Vec::new()), tail: Vec::new(), private: false } }
+        { Self { base: Arc::new(Base::new()), tail: Vec::new(), private: false } }
     }
 }
 
@@ -73,8 +80,7 @@ verified_impl! {
             if self.tail.is_empty() {return true;}
             if self.private {return false;}
             if let Some(base)=Arc::get_mut(&mut self.base) {
-                if base.is_empty() {std::mem::swap(base,&mut self.tail);}
-                else {base.append(&mut self.tail);}
+                base.append(&mut self.tail);
                 true
             } else {false}
         }
@@ -99,6 +105,8 @@ verified_impl! {
             } else if self.private || !self.tail.is_empty() {
                 false
             } else if let Some(base) = Arc::get_mut(&mut self.base) {
+                #[cfg(not(verus))]
+                if !base.can_rewind(n) { return false; }
                 base.truncate(n);
                 true
             } else {
@@ -119,6 +127,8 @@ verified_impl! {
             } else if self.private || !self.tail.is_empty() {
                 None
             } else if let Some(base) = Arc::get_mut(&mut self.base) {
+                #[cfg(not(verus))]
+                if !base.can_rewind(n) { return None; }
                 Some(base.split_off(n))
             } else {
                 None
@@ -137,8 +147,10 @@ verified_impl! {
         [ requires i < self@.len(),
           ensures *result == self@[i as int], ]
         {
-            if i < self.base.len() { &self.base[i] }
-            else { &self.tail[i - self.base.len()] }
+            #[cfg(not(verus))]
+            { self.base.get_with_tail(i, &self.tail).expect("arena index out of bounds") }
+            #[cfg(verus)]
+            { if i < self.base.len() { &self.base[i] } else { &self.tail[i - self.base.len()] } }
         }
 
         pub fn try_get(&self, i: usize) -> (result: Option<&T>)
@@ -147,12 +159,13 @@ verified_impl! {
             None => i >= self@.len(),
           }, ]
         {
-            if i < self.base.len() {
-                Some(&self.base[i])
-            } else if i - self.base.len() < self.tail.len() {
-                Some(&self.tail[i - self.base.len()])
-            } else {
-                None
+            #[cfg(not(verus))]
+            { self.base.get_with_tail(i, &self.tail) }
+            #[cfg(verus)]
+            {
+                if i < self.base.len() { Some(&self.base[i]) }
+                else if i - self.base.len() < self.tail.len() { Some(&self.tail[i - self.base.len()]) }
+                else { None }
             }
         }
     }

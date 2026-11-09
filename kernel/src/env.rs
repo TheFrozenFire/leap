@@ -1,7 +1,7 @@
 use crate::term::*;
 use num_bigint::BigUint;
 use num_traits::ToPrimitive;
-use rustc_hash::FxHashMap;
+use crate::storage::{Map, StableHash, mix};
 use std::sync::Arc;
 #[derive(Clone, Debug)]
 pub struct Rule {
@@ -56,18 +56,18 @@ pub struct Decl {
     pub partial: bool,
 }
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
-enum NameKey {
+pub(crate) enum NameKey {
     Root,
     Str(Name, Arc<str>),
     Num(Name, BigUint),
 }
 #[derive(Default)]
 pub struct Environment {
-    pub decls: Arc<FxHashMap<Name, Arc<Decl>>>,
+    pub decls: Arc<Map<Name, Arc<Decl>>>,
     pub names: crate::arena::Arena<Arc<str>>,
-    pub name_map: Arc<FxHashMap<Arc<str>, Name>>,
-    name_keys: crate::arena::Arena<NameKey>,
-    name_intern: FxHashMap<NameKey, Name>,
+    pub name_map: Arc<Map<Arc<str>, Name>>,
+    pub(crate) name_keys: crate::arena::Arena<NameKey>,
+    pub(crate) name_intern: Map<NameKey, Name>,
 }
 impl Environment {
     pub fn new() -> Self {
@@ -88,7 +88,7 @@ impl Environment {
             names: self.names.fork(),
             name_map: Arc::clone(&self.name_map),
             name_keys: self.name_keys.fork(),
-            name_intern: FxHashMap::default(),
+            name_intern: Map::default(),
         }
     }
     pub fn name(&mut self, s: &str) -> Name {
@@ -119,8 +119,8 @@ impl Environment {
     fn intern_name(&mut self, key: NameKey) -> Name {
         let n = Name::try_from(self.names.len()).expect("name arena exhausted its index type");
         let entry = match self.name_intern.entry(key) {
-            std::collections::hash_map::Entry::Occupied(found) => return *found.get(),
-            std::collections::hash_map::Entry::Vacant(entry) => entry,
+            crate::storage::Entry::Occupied(found) => return found,
+            crate::storage::Entry::Vacant(entry) => entry,
         };
         let key = entry.key().clone();
         let (pre, part) = match &key {
@@ -371,5 +371,21 @@ mod tests {
         let text = e.str_name(a, "#0");
         assert_ne!(number, text);
         assert_eq!(path, e.str_name(a, "b"));
+    }
+}
+
+impl StableHash for NameKey {
+    fn stable_hash(&self) -> u32 {
+        let mut h = match self {
+            Self::Root => return 0,
+            Self::Str(pre,_) => mix(1,*pre as u64),
+            Self::Num(pre,_) => mix(2,*pre as u64),
+        };
+        match self {
+            Self::Str(_,s) => { for &b in s.as_bytes() { h=mix(h,b as u64); } }
+            Self::Num(_,n) => { for word in n.to_u32_digits() { h=mix(h,word as u64); } }
+            Self::Root => unreachable!(),
+        }
+        (h>>32) as u32
     }
 }

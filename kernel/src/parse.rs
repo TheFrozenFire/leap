@@ -67,7 +67,7 @@ impl FromIterator<(Index, u32)> for IndexMap {
         result
     }
 }
-fn has_duplicates(names: &[Name]) -> bool {
+pub(crate) fn has_duplicates(names: &[Name]) -> bool {
     let mut seen = FxHashSet::default();
     for &n in names {
         if !seen.insert(n) {
@@ -123,7 +123,7 @@ pub struct Input {
     stores: Vec<Store>,
     /// The value store of the term-level checks of one inductive or
     /// quotient declaration.
-    pub checks: Store,
+    pub(crate) checks: Store,
     dependencies: Vec<bool>,
 }
 /// A count from the input. Counts are at most `u32::MAX`, so sums of a few
@@ -148,6 +148,10 @@ impl Drop for Input {
     }
 }
 impl Input {
+    pub(crate) fn ensure_quiescent(&self) -> std::io::Result<()> {
+        if self.jobs.is_empty() && self.pending.is_empty() { Ok(()) }
+        else { Err(std::io::Error::other("snapshot requires a reader without pending checks")) }
+    }
     pub fn new(threads: NonZeroUsize) -> Self {
         Self {
             t: Terms::new(),
@@ -609,7 +613,7 @@ impl Input {
     }
     /// Add an axiom, definition, opaque constant or theorem and queue it for
     /// checking.
-    fn declaration(&mut self, d: Decl, value: Option<Expr>, theorem: bool) -> Result<()> {
+    pub(crate) fn declaration(&mut self, d: Decl, value: Option<Expr>, theorem: bool) -> Result<()> {
         if self.env.decls.contains_key(&d.name) {
             return Err(
                 format!("duplicate declaration {}", self.env.names[d.name as usize]).into(),
@@ -781,7 +785,9 @@ impl Input {
         }
         crate::verified_driver::Results::finish(result)
     }
-    fn flush(&mut self) -> Result<()> {
+    /// Finish all queued declaration checks, reporting the first failing
+    /// declaration in submission order. A failed sequence must be discarded.
+    pub fn flush(&mut self) -> Result<()> {
         self.submit()?;
         self.finish()
     }
@@ -1293,3 +1299,5 @@ mod tests {
         }
     }
 }
+
+pub mod trusted;

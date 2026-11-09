@@ -797,7 +797,7 @@ impl<'a> Engine<'a> {
                 }
                 match s.back() {
                     Stx::Atom(_, v) if *v == **sym => {}
-                    Stx::Ident(info, (a, b), _) if self.src[a as usize..b as usize] == **sym => {
+                    Stx::Ident(info, (a, b), _, _) if self.src[a as usize..b as usize] == **sym => {
                         s.pop();
                         s.stack.push(Stx::Atom(info, sym.clone()));
                     }
@@ -824,7 +824,7 @@ impl<'a> Engine<'a> {
                 self.expect_token(self.k.ident, &"identifier".into(), c, s);
                 if !c.forbidden.is_empty()
                     && !s.has_error()
-                    && let Stx::Ident(_, (a, b), _) = s.back()
+                    && let Stx::Ident(_, (a, b), _, _) = s.back()
                     && c.forbidden.iter().any(|f| **f == self.src[a as usize..b as usize])
                 {
                     s.mk_error_at("forbidden token", pos, Some(ini));
@@ -859,7 +859,7 @@ impl<'a> Engine<'a> {
                     return;
                 }
                 match s.back() {
-                    Stx::Ident(_, _, v) => {
+                    Stx::Ident(_, _, v, _) => {
                         if v != *id {
                             let m = format!("identifier '{}'", self.rt.names().display(*id));
                             s.mk_unexpected_token(vec![m.into()], 0);
@@ -879,7 +879,7 @@ impl<'a> Engine<'a> {
                 } else {
                     (s.pos, s.pos)
                 };
-                let id = Stx::Ident(Info::Orig { lead: pos, pos, trail: trailing_stop, end: pos }, (pos, pos), Name::ANON);
+                let id = Stx::Ident(Info::Orig { lead: pos, pos, trail: trailing_stop, end: pos }, (pos, pos), Name::ANON, Vec::new());
                 s.stack.push(Stx::node(self.k.hygiene_info, vec![id]));
             }
             P::FieldIdxFn => {
@@ -1093,7 +1093,7 @@ impl<'a> Engine<'a> {
                 if n < *offset as usize + 1 {
                     return s.mk_unexpected("failed to determine parser using syntax stack, stack is too small", true);
                 }
-                let Stx::Ident(_, _, id) = s.stack[s.drop + n - *offset as usize - 1].clone() else {
+                let Stx::Ident(_, _, id, _) = s.stack[s.drop + n - *offset as usize - 1].clone() else {
                     return s.mk_unexpected("failed to determine parser using syntax stack, the specified element on the stack is not an identifier", true);
                 };
                 // `resolveParserNameCore`: a category, or else the parser declarations the name resolves to.
@@ -1159,7 +1159,7 @@ impl<'a> Engine<'a> {
                 let mut scope = (*c.scope).clone();
                 let mut opened = Vec::new();
                 for id in ids {
-                    let Stx::Ident(_, _, n) = id else { continue };
+                    let Stx::Ident(_, _, n, _) = id else { continue };
                     for ns in self.rt.resolve_namespace(n, &opened) {
                         if add_simple {
                             opened.insert(0, ns);
@@ -1607,7 +1607,7 @@ impl<'a> Engine<'a> {
         let find = |k: &str| map.get(k).cloned().unwrap_or_default();
         Some(match &tk {
             Stx::Atom(_, v) => find(v),
-            Stx::Ident(_, _, val) => {
+            Stx::Ident(_, _, val, _) => {
                 let simple = (self.rt.names().prefix(*val) == Name::ANON).then(|| self.rt.names().last_str(*val)).flatten();
                 let by_val = simple.and_then(|v| map.get(v));
                 match (b, by_val) {
@@ -1768,7 +1768,7 @@ impl<'a> Engine<'a> {
         for &(a, b) in parts {
             n = self.rt.names_mut().str(n, &self.src[a..b]);
         }
-        Stx::Ident(orig(t), (t.start as u32, t.stop as u32), n)
+        Stx::Ident(orig(t), (t.start as u32, t.stop as u32), n, Vec::new())
     }
 }
 

@@ -130,7 +130,7 @@ pub fn header_imports(names: &Names, header: &Stx) -> Vec<String> {
     let prelude = a.get(1).is_some_and(|p| !p.args().is_empty());
     let mut out: Vec<String> = if prelude { Vec::new() } else { vec!["Init".into()] };
     for i in a.get(2).map(Stx::args).unwrap_or_default() {
-        if let Some(m) = i.args().iter().find_map(|a| if let Stx::Ident(_, _, m) = a { Some(*m) } else { None }) {
+        if let Some(m) = i.args().iter().find_map(|a| if let Stx::Ident(_, _, m, _) = a { Some(*m) } else { None }) {
             out.push(names.display(m));
         }
     }
