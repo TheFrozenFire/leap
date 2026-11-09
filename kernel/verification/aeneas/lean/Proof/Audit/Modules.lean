@@ -982,6 +982,7 @@ import Proof.Nbe.Reads
 import Proof.Nbe.Realize
 import Proof.Nbe.Rebuild
 import Proof.Nbe.RecursorOwners
+import Proof.Nbe.RecursorRulesTyped
 import Proof.Nbe.Reduction
 import Proof.Nbe.ReductionChoice
 import Proof.Nbe.ReductionClosedMemo
@@ -1147,6 +1148,7 @@ import Proof.Nbe.UnorderedConversionSound
 import Proof.Nbe.Use
 import Proof.Nbe.ValidatedSignatures
 import Proof.Nbe.ValueBinderLevelPrefix
+import Proof.Nbe.ValueTypeAgreement
 import Proof.Nbe.ValueTypeFootprintBT
 import Proof.Nbe.WhnfPrefix
 import Proof.QuoteBlock
