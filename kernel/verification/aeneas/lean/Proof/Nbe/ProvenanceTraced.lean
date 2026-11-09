@@ -2,6 +2,7 @@ import Proof.Nbe.TracedCases
 import Proof.Nbe.ProvenanceClosure
 
 open Aeneas Aeneas.Std
+open ConLeche ConLeche.SetModel ConLeche.SetTheory
 
 namespace Kernel.Proof.Nbe
 
@@ -18,7 +19,9 @@ support of its roots (`Trace.supp`), so evidence shared between links counts
 once. Environments linked cell by cell (`CellsLinkedT`) record the union of
 their cells' roots. -/
 
-variable {W : World} {tr : Trace}
+universe v
+
+variable {V : Type v} [SetTheory V] {W : World} {tr : Trace}
 
 /-- A recorded checked typing of a code: its full value type, or the full
 inference of a source occurrence evaluating to it, with their nodes. -/
@@ -31,19 +34,40 @@ def CheckedTypingT (W : World) (tr : Trace) (Δ : Ctx) (a ta : CVal) (S : Finset
 def ConvEitherT (W : World) (tr : Trace) (Δ : Ctx) (x y : CVal) (n : Nat) : Prop :=
   DerivesT W tr Δ (.conv x y) n ∨ DerivesT W tr Δ (.conv y x) n
 
-/-- **A certificate recorded in the ghost trace**, with its roots: the atom
-certificate records nothing; a Π certificate records its domain and its
-instantiation at the fresh rigid variable; an instantiation certificate
-records its instantiation. -/
+/-- **A certificate recorded in the ghost trace**, with its roots. Views are
+selected only at λ types: a code that is not a λ type has the atom
+certificate, which records nothing and means its denotation; a λ type has a Π
+certificate, recording its domain and its instantiation at the fresh rigid
+variable, or, as the result of an instantiation, the instantiation
+certificate recording that instantiation. -/
 inductive ViewCertT.OK (W : World) (tr : Trace) (Δ : Ctx) : ViewCert → CVal → Finset Nat → Prop
   | atom {c} : ¬ c.IsLamType → ViewCertT.OK W tr Δ .atom c ∅
-  | pi {P D k A β dc bc nD nβ SD Sβ} : IsPi P → DerivesT W tr Δ (.dom P D) nD → P.Fresh k → A.Fresh k →
+  | pi {P D k A β dc bc nD nβ SD Sβ} : P.IsLamType → DerivesT W tr Δ (.dom P D) nD → P.Fresh k → A.Fresh k →
       DerivesT W tr Δ (.inst P (.rigidVar k A) β) nβ → ViewCertT.OK W tr Δ dc D SD →
       ViewCertT.OK W tr Δ bc β Sβ → ViewCertT.OK W tr Δ (.pi D k A β dc bc) P (insert nD (insert nβ (SD ∪ Sβ)))
-  | inst {P cP a τ SP n} : IsPi P → ViewCertT.OK W tr Δ cP P SP → ¬ a.IsLamType →
+  | inst {P cP a τ SP n} : τ.IsLamType → IsPi P → ViewCertT.OK W tr Δ cP P SP → ¬ a.IsLamType →
       (∀ d σ b, P = .pi d σ b → cP = .atom → ∀ i, ClosureMentions W d b i →
         ∃ c, σ.cell i = some c ∧ ¬ c.IsLamType) →
       DerivesT W tr Δ (.inst P a τ) n → ViewCertT.OK W tr Δ (.inst P cP a) τ (insert n SP)
+
+theorem CVal.IsLamType.isPi {c : CVal} (h : c.IsLamType) : IsPi c := by
+  cases c <;> simp_all [CVal.IsLamType, IsPi]
+
+/-- A recorded certificate of a code that is not a λ type is the atom
+certificate. -/
+theorem ViewCertT.OK.atom_of_not {Δ κ c S} (h : ViewCertT.OK W tr Δ κ c S) (hc : ¬ c.IsLamType) :
+    κ = .atom ∧ S = ∅ := by
+  cases h with
+  | atom => exact ⟨rfl, rfl⟩
+  | pi hP => exact absurd hP hc
+  | inst hτ => exact absurd hτ hc
+
+/-- Through a recorded certificate, a code that is not a λ type means its
+denotation. -/
+theorem ViewCertT.OK.interp_atom {R : Reading V} {Δ κ c S θ X} (h : ViewCertT.OK W tr Δ κ c S)
+    (hc : ¬ c.IsLamType) : Interp W R Δ κ θ c X ↔ ValDenotes W R Δ θ c X := by
+  obtain ⟨rfl, -⟩ := h.atom_of_not hc
+  exact Interp.atom_iff
 
 /-- A recorded certificate fits its code. -/
 theorem ViewCertT.OK.forget {Δ κ c S} (h : ViewCertT.OK W tr Δ κ c S) : ∃ w, ViewCert.OK W Δ κ c w := by
@@ -54,8 +78,8 @@ theorem ViewCertT.OK.forget {Δ κ c S} (h : ViewCertT.OK W tr Δ κ c S) : ∃ 
     obtain ⟨_, sβ⟩ := hβ.derives.sized
     obtain ⟨_, oD⟩ := ihD
     obtain ⟨_, oβ⟩ := ihβ
-    exact ⟨_, .pi hP sD hPk hAk sβ oD oβ⟩
-  | inst hP _ ha hcells hi ih =>
+    exact ⟨_, .pi (CVal.IsLamType.isPi hP) sD hPk hAk sβ oD oβ⟩
+  | inst _ hP _ ha hcells hi ih =>
     obtain ⟨_, si⟩ := hi.derives.sized
     obtain ⟨_, oP⟩ := ih
     exact ⟨_, .inst hP oP ha hcells si⟩

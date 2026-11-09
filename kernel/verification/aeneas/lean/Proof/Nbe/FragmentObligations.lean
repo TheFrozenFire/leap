@@ -43,7 +43,10 @@ These calls record the typing derivations' dependencies and the
 certificates' nodes, without the typing nodes themselves. The certificates
 do not reach those nodes (`TypeJoinT`'s independence premise; fresh recording
 gives it), so every call is strictly below (`typeJoin_decreases`): the step
-uses no kind at equal support. -/
+uses no kind at equal support. The evaluation and weak-head soundness it
+uses consume no type join: `Fundamental` states them given conversion
+soundness alone, over readiness (`ReadyTerm`, `ReadyVal`), which changes a
+value's type only along a recorded conversion (`ReadyVal.conv`). -/
 
 universe v
 
