@@ -95,6 +95,26 @@ structure InstalledNestedBlock (W : World) where
     (packageDeclarations source recursive (supplied.map (·.recursor)) restored)
     (omittedRecursors supplied restored)
 
+/-- A complete generation package in its actual phases: the block it generates for, its recursor universes and names, and its generated recursors. An ordinary block generates for its source block; a nested block generates for its expanded block. -/
+structure GeneratedPackage where
+  block : Block
+  phases : BlockPhases
+  recursorUniverses : List Name
+  recnames : Name → Name
+  generated : List Recursor
+  generation : GeneratedBlock (Checking.interpretation phases.before block.universes)
+    (Checking.interpretation phases.withFormers block.universes)
+    (Checking.interpretation phases.withConstructors recursorUniverses)
+    (Checking.interpretation phases.withRecursors recursorUniverses) block recnames generated
+
+/-- The generation package of an installed ordinary block. -/
+def InstalledOrdinaryBlock.package {W} (b : InstalledOrdinaryBlock W) : GeneratedPackage :=
+  ⟨b.block, b.phases, b.recursorUniverses, recursorName, b.generated, b.generation⟩
+
+/-- The generation package of an installed nested block, over its expanded block. -/
+def InstalledNestedBlock.package {W} (b : InstalledNestedBlock W) : GeneratedPackage :=
+  ⟨b.expanded, b.phases, b.recursorUniverses, b.recnames, b.generated, b.generation⟩
+
 /-- The installer's block export: every installed inductive block of `W` is an ordinary or nested installed block, and every stored type former belongs to one. -/
 inductive InstalledBlock (W : World) where
   | ordinary : InstalledOrdinaryBlock W → InstalledBlock W

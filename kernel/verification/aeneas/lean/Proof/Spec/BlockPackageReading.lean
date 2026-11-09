@@ -125,7 +125,7 @@ theorem Opens.support {environment : env.Environment} {parameters : List Name} :
 
 /-! ## The package's reading -/
 
-open Kernel.Proof.Inductive (InstalledOrdinaryBlock recursiveLocals arguments FieldsIndependentOfRecursive
+open Kernel.Proof.Inductive (GeneratedPackage recursiveLocals arguments FieldsIndependentOfRecursive
   ConstructorView Constructor Former FormerChecked LevelEq)
 
 /-- **(Q/NAT, representation) A phase's syntax reads in the model environment**: every weak-head result and every conversion argument of the phase is readable in `env` and locally closed. The phase's constants are declared in `env` at their universe arity. -/
@@ -133,11 +133,10 @@ def PhaseSyntaxReads (env : Env) (J : Checking) : Prop :=
   (∀ Γ e w, J.whnf Γ e w → Readable env w ∧ w.looseBVarsBounded 0 = true) ∧
   (∀ Γ a b, J.defeq Γ a b → Readable env b ∧ b.looseBVarsBounded 0 = true)
 
-variable {W : Nbe.World}
 
 namespace Pkg
 
-variable (b : InstalledOrdinaryBlock W)
+variable (b : GeneratedPackage)
 
 /-- The common parameter locals. -/
 def params : List Local := b.generation.checked.params
@@ -171,8 +170,8 @@ def holeLayout (view : ConstructorView) : List (Nat × Nat) :=
 
 end Pkg
 
-/-- **A block reading reads an installed ordinary block**: its members, parameters, result sort and constructors are the package's; its parameter, index and field telescopes and result indices are the package's opened locals read at their levels; and every hole field is a hole reading of the field's independent positivity derivation, with one classification of recursive fields per constructor. -/
-structure BlockReadsPackage (b : InstalledOrdinaryBlock W) (acval : Name → (Name → Nat) → Term) (env : Env)
+/-- **A block reading reads a generation package**: its members, parameters, result sort and constructors are the package's; its parameter, index and field telescopes and result indices are the package's opened locals read at their levels; and every hole field is a hole reading of the field's independent positivity derivation, with one classification of recursive fields per constructor. -/
+structure BlockReadsPackage (b : GeneratedPackage) (acval : Name → (Name → Nat) → Term) (env : Env)
     (r : BlockReading) : Prop where
   memberNames : r.names = Pkg.names b
   paramCount : r.nP = (Pkg.params b).length
@@ -252,7 +251,7 @@ theorem exists_list {α : Type} [Inhabited α] {R : Nat → α → Prop} (n : Na
   choose f hf using h'
   refine ⟨(List.range n).map f, by simp, fun i hi => ⟨f i, by simp [List.getElem?_range hi], hf i hi⟩⟩
 
-theorem Pkg.ctorsOf_facts {b : InstalledOrdinaryBlock W} {c j : Nat} {ctor : Constructor} {view : ConstructorView}
+theorem Pkg.ctorsOf_facts {b : GeneratedPackage} {c j : Nat} {ctor : Constructor} {view : ConstructorView}
     (h : (Pkg.ctorsOf b c)[j]? = some (ctor, view)) :
     c < (Pkg.names b).length ∧ ctor.parent = (Pkg.names b).getD c .anonymous ∧
       (ctor, view) ∈ b.block.constructors.zip b.generation.checked.views := by
@@ -307,8 +306,8 @@ theorem holeLayout_facts {P F : List Local} {k i : Nat} {kinds : List Bool}
       · obtain rfl : i' = i'' := by omega
         exact mem_recursiveLocals (by rw [List.getElem?_take, ite_eq_left hi']; exact hget) hk
 
-/-- **Every installed ordinary block has a reading**, at any index-tuple sorts: it reads the package, satisfies the arity facts, and its hole fields are positive, given the fields' independence of earlier recursive fields and readable syntax in the phase with the formers. -/
-theorem exists_blockReading (b : InstalledOrdinaryBlock W) {acval : Name → (Name → Nat) → Term} {env : Env}
+/-- **Every generation package has a reading**, at any index-tuple sorts: it reads the package, satisfies the arity facts, and its hole fields are positive, given the fields' independence of earlier recursive fields and readable syntax in the phase with the formers. -/
+theorem exists_blockReading (b : GeneratedPackage) {acval : Name → (Name → Nat) → Term} {env : Env}
     (hcl : ∀ n ψ, Term.Closed (acval n ψ)) (independent : FieldsIndependentOfRecursive b)
     (readable : PhaseSyntaxReads env (Pkg.withFormers b)) (indexSort : Nat → (Name → Nat) → Nat) :
     ∃ r : BlockReading, r.indexSort = indexSort ∧ BlockReadsPackage b acval env r ∧ r.Shape ∧
@@ -495,8 +494,8 @@ theorem exists_blockReading (b : InstalledOrdinaryBlock W) {acval : Name → (Na
     · exact hshape.2 hk
     · exact hshape.1 hk
 
-/-- **The block model of an installed ordinary block.** At any index-tuple sorts the block has a reading of its package; given its leaves and the named semantic premises at that reading, the eleven least-fixed-point laws hold. -/
-theorem blockModelAtValuation_of_package {V : Type v} [SetTheory V] (b : InstalledOrdinaryBlock W)
+/-- **The block model of a generation package.** At any index-tuple sorts the block has a reading of its package; given its leaves and the named semantic premises at that reading, the eleven least-fixed-point laws hold. -/
+theorem blockModelAtValuation_of_package {V : Type v} [SetTheory V] (b : GeneratedPackage)
     {acval : Name → (Name → Nat) → Term} {env : Env} (hcl : ∀ n ψ, Term.Closed (acval n ψ))
     (cval : Name → (Name → Nat) → V) (agrees : ∀ n φ ρ, cval n φ = interp V ρ (acval n φ))
     (independent : FieldsIndependentOfRecursive b) (readable : PhaseSyntaxReads env (Pkg.withFormers b))
