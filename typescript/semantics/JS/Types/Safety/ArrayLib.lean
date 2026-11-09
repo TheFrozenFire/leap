@@ -48,7 +48,7 @@ theorem ArrayView.element (hv : ArrayView W s l t) (ho : s.obj? l = some o) (hk 
 theorem ArrayView.hasIndex (hv : ArrayView W s l t) (ho : s.obj? l = some o) (hk : o.kind = .array len w)
     {i : Nat} (hi : i < len) : run (Builtins.Array.hasIndex l i) s = (.ok true, s) := by
   obtain ⟨v, hf, _⟩ := hv.element ho hk hi
-  simp [Builtins.Array.hasIndex, hasProperty, Logic.run_map, Logic.run_findProperty hf]
+  simp [Builtins.Array.hasIndex, Logic.run_hasProperty ho (by simp [hk]) hf]
 
 theorem ArrayView.getIndex (hv : ArrayView W s l t) (ho : s.obj? l = some o) (hk : o.kind = .array len w)
     {i : Nat} (hi : i < len) (call : CallFn) : ∃ v, run (Builtins.Array.getIndex call l i) s = (.ok v, s) := by
@@ -346,8 +346,8 @@ theorem builtinOK_slice (t : Ty) :
       rw [List.take_add_one, List.getElem?_drop, List.getElem?_eq_getElem (by omega)]
       simp [← hvv]
     rw [hpart] at hcr
-    simp only [Nat.zero_add, run_bind, Builtins.Array.hasIndex, hasProperty,
-      Logic.run_findProperty hfind, run_pure, Option.isSome_some, ↓reduceIte, Builtins.Array.getIndex,
+    simp only [Nat.zero_add, run_bind, Builtins.Array.hasIndex,
+      Logic.run_hasProperty hoi (by simp [hk]) hfind, run_pure, Option.isSome_some, ↓reduceIte, Builtins.Array.getIndex,
       Logic.run_getProp hget, Builtins.Array.createIndex, createDataPropertyOrThrow, hcr]
     simp [st, Array.set!_eq_setIfInBounds, Logic.push_setIfInBounds]
   have hsc : run (Builtins.Array.speciesCreate (callFunction (k + 1)) l count) s = (.ok s.objs.size, st 0) := by

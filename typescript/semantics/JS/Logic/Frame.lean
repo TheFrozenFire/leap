@@ -199,11 +199,6 @@ def Ctx.call (s : State) (cl : Closure) (l : Loc) (thisV : Value) : Ctx :=
 
 @[simp] theorem Ctx.call_s₀ {s : State} {cl : Closure} {l : Loc} {thisV : Value} :
     (Ctx.call s cl l thisV).s₀ = s := rfl
-@[simp] theorem Ctx.call_fenv {s : State} {cl : Closure} {l : Loc} {thisV : Value} :
-    (Ctx.call s cl l thisV).fenv = s.envs.size := rfl
-@[simp] theorem Ctx.call_menv {s : State} {cl : Closure} {l : Loc} {thisV : Value} :
-    (Ctx.call s cl l thisV).menv = cl.env := rfl
-
 /-- The bindings of the function environment record when the body of a simple function starts:
 the arguments object at `argsL`, the parameters and the uninitialized lexical declarations. -/
 def bodyVars (argsL : Loc) (names : List String) (args : List Value) (lex : List (String × Bool)) :
@@ -247,22 +242,6 @@ theorem Kept.write {s s' : State} (h : Kept s s') {l : EnvLoc} (hl : l ≠ s.glo
     (x : String) (b : Binding) : Kept s (writeBinding s' l r x b) :=
   h.setEnv hl _
 
-/-- `let x = e;` or `const x = e;` at the top of a function body: the binding is initialized with
-the value of `e`. -/
-theorem Frame.declIdent {kind : DeclKind} {x : String} {m : Bool} {e : Expr} {rest : List Stmt}
-    (_ : Frame c Γ c.fenv σ) (hk : kind ≠ .var) (_hx : Γ.lookup x = some ⟨none, m⟩) (hf : ∀ f, e ≠ .function f)
-    (hc : ∀ n cl, e ≠ .class n cl)
-    (he : Total (evalExpr · c.fenv e) ⟨fun v σ1 => ∃ Γ1, Frame c Γ1 c.fenv σ1 ∧ Γ1.lookup x = some ⟨none, m⟩ ∧ v.Valid σ1 ∧
-      ∀ σ2, Frame c (updateVars Γ1 x ⟨some v, m⟩) c.fenv σ2 → Kept σ1 σ2 →
-        Total (evalStmts · c.fenv rest) Q.post σ2, Q.throw⟩ σ) :
-    Total (evalStmts · c.fenv (.decl kind [(.ident x, some e)] :: rest)) Q.post σ := by
-  refine evalStmts_cons (evalStmt_labeled (evalLabeled_decl (evalDecls_cons hk
-    (evalNamed_expr hf hc (Total.mono he (fun v σ1 hv => ?_) (fun _ _ h => h))))))
-  obtain ⟨Γ1, hF1, hx1, hv, hk1⟩ := hv
-  refine bindPattern_ident hF1.record hx1 (evalDecls_nil ?_)
-  exact hk1 _ (hF1.write (b := ⟨some v, m⟩) fun w hw => by cases hw; exact hv)
-    ((Kept.refl σ1).write hF1.fenv_ne_global _ _ _)
-
 theorem run_allocArray {s : State} {vals : List Value} (h : vals.length ≤ 2^32 - 1) :
     run (allocArray vals) s =
       (.ok s.objs.size, { s with objs := s.objs.push (denseArray s.intrinsics.arrayPrototype vals) }) := by
@@ -283,92 +262,6 @@ theorem Extends.of_kept {s₀ σ σ' : State} (hx : Extends s₀ σ) (hk : Kept 
    fun l hl => (hk.obj l (Nat.lt_of_lt_of_le hl hx.objs_size)).trans (hx.obj l hl),
    fun e h => (he e h).trans (hx.env e h), hk.intrinsics.trans hx.intrinsics,
    hk.globalEnv.trans hx.globalEnv⟩
-
-/-- `const [h, ...t] = e;` at the top of a function body, with `e` a nonempty dense array: `h` is
-initialized with its first element and `t` with a new dense array of the others. -/
-theorem Frame.declHeadRest {kind : DeclKind} {h t : String} {mh mt : Bool} {e : Expr}
-    {rest : List Stmt} {l : Loc} {vals : List Value} {v₀ : Value} (hF : Frame c Γ c.fenv σ)
-    (hk : kind ≠ .var) (hh : Γ.lookup h = some ⟨none, mh⟩)
-    (ht : (updateVars Γ h ⟨some v₀, mh⟩).lookup t = some ⟨none, mt⟩) (hf : ∀ f, e ≠ .function f)
-    (hc : ∀ n cl, e ≠ .class n cl) (he : evalPure σ c.fenv e = some (.object l))
-    (hd : DenseArray σ l vals) (h₀ : vals[0]? = some v₀)
-    (hrest : ∀ tl σ', Frame c (updateVars (updateVars Γ h ⟨some v₀, mh⟩) t ⟨some (.object tl), mt⟩)
-      c.fenv σ' → Kept σ σ' → σ.objs.size ≤ tl → DenseArray σ' tl (vals.drop 1) →
-      Total (evalStmts · c.fenv rest) Q.post σ') :
-    Total (evalStmts · c.fenv (.decl kind [(.array [some (.ident h)] (some (.ident t)), some e)] :: rest))
-      Q.post σ := by
-  have hw := hF.world
-  have hlen := hd.length_le hw
-  have hne : 0 < vals.length := by
-    cases vals with
-    | nil => simp at h₀
-    | cons => simp
-  have hv0 : vals[0] = v₀ := by simpa [hne] using h₀
-  have hglob : c.fenv ≠ σ.globalEnv := hF.fenv_ne_global
-  obtain ⟨r, σA, -, hget, hitA, heA⟩ := run_getIterator hw (Kept.refl σ) hw.cells hd
-  obtain ⟨σB, -, hstepB, hitB, heB⟩ := hitA.step hne
-  have hRB : σB.env? c.fenv = some (c.record Γ) := by
-    simp only [State.env?, heB, heA]; exact hF.record
-  have hvalid0 : v₀.Valid σB := by
-    rw [← hv0]; exact hitB.array.valid hitB.world _ (List.getElem_mem hne)
-  generalize hσC : writeBinding σB c.fenv (c.record Γ) h ⟨some v₀, mh⟩ = σC
-  have hitC : Iterating σ σC r l vals 1 := by
-    rw [← hσC]; exact hitB.write hRB hglob fun w hw' => by cases hw'; exact hvalid0
-  obtain ⟨σD, hlistD, hcD, hkD, heD⟩ := hitC.toList
-  let R' := c.record (updateVars Γ h ⟨some v₀, mh⟩)
-  have hlt : c.fenv < σB.envs.size := by rw [heB, heA]; exact hF.fenv_lt
-  have hRD : σD.env? c.fenv = some R' := by
-    have : σD.env? c.fenv = σC.env? c.fenv := by simp [State.env?, heD]
-    rw [this, ← hσC, writeBinding_env?]
-    simp [hlt]; rfl
-  generalize hσE : ({ σD with objs := σD.objs.push (denseArray σD.intrinsics.arrayPrototype (vals.drop 1)) } : State) = σE
-  generalize hσF : writeBinding σE c.fenv R' t ⟨some (.object σD.objs.size), mt⟩ = σF
-  have hrun : ∀ k, vals.length ≤ k →
-      run (bindPattern (k + 2) c.fenv .init (.array [some (.ident h)] (some (.ident t))) (.object l)) σ =
-        (.ok ⟨⟩, σF) := by
-    intro k hk'
-    simp only [bindPattern, List.forIn_cons, List.forIn_nil, stepUnlessDone, closeUnlessDone, bind_assoc,
-      pure_bind, Bool.false_eq_true, ↓reduceIte, run_bind, hget k, hstepB k, run_pure, closeIfAbrupt,
-      run_tryCatch, run_initializeBinding hRB hh, hv0, hσC]
-    have hRE : σE.env? c.fenv = some R' := by rw [← hσE]; exact hRD
-    rw [hlistD (k + 1) k (by lomega)]
-    have hlen : (vals.drop 1).length ≤ 2^32 - 1 := by
-      have := hd.length_le hw; simp; omega
-    simp only [run_allocArray hlen, hσE, run_initializeBinding hRE ht, hσF]
-  -- The state after the declaration.
-  have hwD : World σD := hw.of_kept hkD hcD
-  have hcE : CellsWF σE := by
-    rw [← hσE]
-    refine hcD.pushObj (ObjWF.denseArray hwD.arrayPrototype_lt (by simp; lomega) fun w hw' => ?_)
-    exact (hd.valid hw w (List.mem_of_mem_drop hw')).mono (Nat.le_trans hkD.objs_size (by simp))
-  have hRE : σE.env? c.fenv = some R' := by rw [← hσE]; exact hRD
-  have hkF : Kept σ σF := by
-    rw [← hσF, ← hσE]; exact (hkD.pushObj _).write hglob _ _ _
-  have hcF : CellsWF σF := by
-    rw [← hσF]; exact hcE.write hRE fun w hw' => by cases hw'; rw [← hσE]; simp [Value.Valid]
-  have henvs : ∀ e, e ≠ c.fenv → σF.env? e = σ.env? e := by
-    intro e hne'
-    rw [← hσF, writeBinding_env?]
-    have h1 : σE.env? e = σC.env? e := by rw [← hσE]; simp [State.env?, heD]
-    simp only [Ne.symm hne', ↓reduceIte, h1, ← hσC, writeBinding_env?]
-    simp [State.env?, heB, heA]
-  have hsize : σF.envs.size = σ.envs.size := by
-    rw [← hσF, ← hσE]; simp [heD, ← hσC, heB, heA]
-  have hFF : Frame c (updateVars (updateVars Γ h ⟨some v₀, mh⟩) t ⟨some (.object σD.objs.size), mt⟩)
-      c.fenv σF := by
-    refine ⟨hF.base, hw.of_kept hkF hcF, Extends.of_kept hF.ext hkF (by lomega)
-      fun e he' => henvs e (by have := hF.fresh; lomega), hF.fresh, hF.menv, ?_, .refl _⟩
-    rw [← hσF, writeBinding_env?]
-    have : c.fenv < σE.envs.size := by rw [← hσE]; simp [heD, ← hσC, hlt]
-    simp [this]; rfl
-  refine evalStmts_cons (evalStmt_labeled (evalLabeled_decl (evalDecls_cons hk
-    (evalNamed_expr hf hc (Total.evalPure he ?_)))))
-  refine ⟨(.ok ⟨⟩, σF), ⟨vals.length + 2, fun k hk' => ?_⟩, ?_⟩
-  · obtain ⟨k, rfl⟩ : ∃ k', k = k' + 2 := ⟨k - 2, by lomega⟩
-    exact hrun k (by lomega)
-  · refine evalDecls_nil ?_
-    refine hrest σD.objs.size σF hFF hkF hkD.objs_size ?_
-    rw [← hσF]; simp [DenseArray, ← hσE]
 
 end decls
 
@@ -392,14 +285,6 @@ theorem Frame.array {elems : List ArrayElem} {Q : Post Value} (_ : Frame c Γ en
   refine hk _ (hF.alloc (ObjWF.denseArray hF.world.arrayPrototype_lt hlen
     fun w hw => (hws w hw).mono (by simp))) (Extends.pushObj _).kept ?_
   simp [DenseArray, State.obj?]
-
-/-- A block without declarations: its statements run in a new block record above the code's
-environment, in a state of the frame that keeps the objects. -/
-theorem Frame.blockStmt {body : List Stmt} {Q : StmtPost} (hF : Frame c Γ env σ)
-    (hl : lexicalNames body = []) (hf : functionDecls body = [])
-    (h : ∀ σ', Frame c Γ σ.envs.size σ' → Kept σ σ' → Total (evalStmts · σ.envs.size body) Q.post σ') :
-    Total (evalStmt · env (.block body)) Q.post σ :=
-  evalStmt_labeled (evalLabeled_block hl hf (h _ hF.block (Extends.pushEnv _).kept))
 
 /-- `a.push(x);` on a dense array allocated during the call. -/
 theorem Frame.push {objE argE : Expr} {l : Loc} {vals : List Value} {v : Value} {Q : StmtPost}
@@ -485,15 +370,6 @@ theorem Total.returnsNumbers {c : Nat → M Value} {s s₀ : State} {ys : Array 
   · cases e <;> cases hq
   · obtain ⟨out, rfl, hd, hf, hw, hx⟩ := hq
     exact ⟨k₀, out, s', hk, hd, hf, hw, hx⟩
-
-/-- A call in a frame that returns an array of Numbers continues in a later state of the frame. -/
-theorem Total.returnsNumbers_frame {c : Ctx} {Γ : List (String × Binding)} {env : EnvLoc}
-    {σ : State} {call : Nat → M Value} {ys : Array Number} {fresh : Loc → Prop} {Q : Post Value}
-    (hF : Frame c Γ env σ) (h : Total call (ReturnsNumbers σ ys fresh) σ)
-    (hk : ∀ out σ', Frame c Γ env σ' → Kept σ σ' → DenseNumbers σ' out ys → fresh out →
-      Q.ok (.object out) σ') : Total call Q σ :=
-  Total.mono h (fun _ σ' ⟨out, hv, hd, hf, hw, hx⟩ => hv ▸ hk out σ' (hF.extend hw hx) hx.kept hd hf)
-    (fun _ _ h => h.elim)
 
 /-- Returning an array of Numbers from the body of a call. -/
 theorem Frame.returnsNumbers {c : Ctx} {Γ : List (String × Binding)} {env : EnvLoc} {σ : State}

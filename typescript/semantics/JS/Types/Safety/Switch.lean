@@ -120,9 +120,9 @@ theorem HasType.member_ident_inv {Γ : Ctx} {Φ : Fl} {e : Expr} {τ : Ty} {t f 
 /-- What evaluating a discriminant that is a variable, or a property of a variable, says about its
 value: the variable's binding holds it, or holds an object from which it is read. -/
 def Disc (Γ : Ctx) (s : State) (env : EnvLoc) : Expr → Value → Prop
-  | .ident x, v => ∃ vt l b, Γ.lookup x = some vt ∧ BindingAt s env x l b ∧ b.value = some v
+  | .ident x, v => ∃ vt l b, Γ.lookup x = some vt ∧ BindingAt s env x l b ∧ bindingValue s l x b = some v
   | .member (.ident x) name, v => ∃ vt l b xv, Γ.lookup x = some vt ∧ BindingAt s env x l b ∧
-      b.value = some xv ∧ ∀ loc o, xv = .object loc → s.obj? loc = some o → FieldRead s (.ofString name) o v
+      bindingValue s l x b = some xv ∧ ∀ loc o, xv = .object loc → s.obj? loc = some o → FieldRead s (.ofString name) o v
   | _, _ => True
 
 /-- Reading a property a type has from a value of the type: a value read as a field, without a
@@ -175,15 +175,15 @@ theorem disc_eval {k : Nat} {Γ : Ctx} {σ : List (String × Ty)} {Φ : Flow} {W
     (hd : HasType Γ (some Φ) d δ t f) (hr : run (evalExpr k env d) s = (.ok v, s')) : Disc Γ s' env d v := by
   have binding : ∀ {x vt}, Γ.lookup x = some vt → ∀ {β : Type} {g : Value → M β} {a : β} {s'' : State},
       run (getBinding env x >>= g) s = (.ok a, s'') →
-      ∃ l b xv, BindingAt s env x l b ∧ b.value = some xv ∧ run (getBinding env x >>= g) s = run (g xv) s := by
+      ∃ l b xv, BindingAt s env x l b ∧ bindingValue s l x b = some xv ∧ run (getBinding env x >>= g) s = run (g xv) s := by
     intro x vt hx β g a s'' hrun
-    obtain ⟨l, b, bs, hb, _⟩ := ht.flow.vars x vt hx
-    cases hv : b.value with
+    obtain ⟨l, b, bs, hb, hbs, _⟩ := ht.flow.vars x vt hx
+    cases hv : bindingValue s l x b with
     | none =>
-      rw [run_bind, run_getBinding_none ht.store hb hv, run_throwError] at hrun
+      rw [run_bind, run_getBinding_none ht.store hb hbs hv, run_throwError] at hrun
       cases hrun
     | some xv =>
-      exact ⟨l, b, xv, hb, hv, by rw [run_bind, Logic.run_getBinding (hb.lookupBinding ht.store) hv]⟩
+      exact ⟨l, b, xv, hb, hv, by rw [run_bind, run_getBinding_some ht.store hb hv]⟩
   cases d with
   | ident x =>
     obtain ⟨vt, τx, hx, _, _⟩ := hd.ident_type_inv x Φ rfl rfl
@@ -540,16 +540,16 @@ theorem safe_switchStmt {k : Nat} (ihe : ∀ j ≤ k, ExprSafe FragmentExpr j)
   have hwfb : Logic.EnvWF s₁ s₁.envs.size rb :=
     ⟨fun o ho => by cases ho; exact Logic.lt_of_env? he₁, fun _ h => by simp [rb] at h, fun _ h => by cases h⟩
   have hokb : StoreOK (W₁.withEnv s₁.envs.size [] []) (s₁.pushEnv rb) :=
-    hs₁.pushEnv (by simp) (fun _ _ h => by cases h) hwfb
+    hs₁.pushEnv (by simp) (fun _ _ h => by cases h) hwfb rfl
   have henb : Step W₁ s₁ (W₁.withEnv s₁.envs.size [] []) (s₁.pushEnv rb) env {} [] :=
-    Step.call_entry hs₁ (Grows.refl s₁) (fun l o c ho hk => ⟨o, ho, hk⟩) hokb
+    Step.call_entry hs₁ (Grows.refl s₁) rfl (fun l o c ho hk => ⟨o, ho, hk⟩) hokb
   have enter : ∀ {Ψ : Flow}, FlowOK W₁ s₁ env (Γ.pushJump .switch) σ Ψ →
       FlowOK (W₁.withEnv s₁.envs.size [] []) (s₁.pushEnv rb) s₁.envs.size (Γ.pushJump .switch) σ Ψ := by
     intro Ψ h
     have h₂ := FlowOK.pushEnv (r := rb) (bs := []) (sh := []) hs₁ h
     obtain ⟨tv, htv, htt⟩ := h.this
     have := FlowOK.enter_rec (env := env) (Φ := Ψ) (Ψ := Ψ) (decls := []) (by simp [Ctx.fresh]) h₂.vars
-      h₂.scope h₂.types h₂.bounds pushEnv_env?_new rfl rfl (fun x _ _ => rfl) (fun x vt h => by cases h)
+      h₂.scope h₂.types h₂.bounds pushEnv_env?_new rfl rfl rfl (fun x _ _ => rfl) (fun x vt h => by cases h)
       (by simp [StoreTy.withEnv, blockTy]) (by simp [StoreTy.withEnv, blockShared]) rfl rfl
       ⟨tv, .outer pushEnv_env?_new rfl rfl ((Preserves.pushEnv (W := W₁)).this htv),
         ValueHasType.mono (hs₁.withEnv_ext [] []) _ htt⟩

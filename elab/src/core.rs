@@ -46,15 +46,19 @@ pub trait Core {
 
     // The declaration being elaborated.
     fn reset(&mut self);
-    fn set_hidden(&mut self, n: Option<Name>);
-    fn set_scope(&mut self, active: &[Name], local: &[Name], erased: &[Name]);
+    /// Hide the declaration being elaborated and the constants its command added (the target first).
+    fn set_hidden(&mut self, hidden: &[Name]);
+    /// Add an auxiliary declaration the current declaration's elaboration made: `find` returns it, ahead of the
+    /// hidden stock constant of the same name, until `reset`.
+    fn add_aux(&mut self, c: Const);
+    /// The open namespaces, the local instances with their priorities in the order they were added, and the
+    /// erased instances.
+    fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]);
     fn opts(&self) -> &Opts;
     fn opts_mut(&mut self) -> &mut Opts;
     fn cfg_mut(&mut self) -> &mut Cfg;
     /// Fuel for the current declaration; false when it is spent.
     fn tick(&mut self) -> bool;
-    fn qlog_start(&mut self, index: usize, target: Name);
-    fn qlog_finish(&mut self);
 
     // Local contexts.
     fn lctx(&self) -> Ctx;
@@ -65,6 +69,8 @@ pub trait Core {
     fn push_local_raw(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI) -> Expr;
     fn ctx_fvars(&self, c: Ctx) -> Vec<u32>;
     fn ctx_erase(&mut self, c: Ctx, xs: &[u32]) -> Ctx;
+    /// The context `c` extended by the existing fvar `x`.
+    fn ctx_push(&mut self, c: Ctx, x: u32) -> Ctx;
 
     // Metavariables.
     fn new_mvar(&mut self, ty: Expr, kind: MKind) -> Expr;
@@ -78,6 +84,7 @@ pub trait Core {
     fn is_assigned(&self, m: u32) -> bool;
     fn is_assignable(&self, m: u32) -> bool;
     fn delayed(&self, m: u32) -> Option<&Delayed>;
+    fn assign_delayed(&mut self, m: u32, fvars: Vec<u32>, pending: u32);
     fn assign(&mut self, m: u32, v: Expr);
     fn lassignment(&self, m: u32) -> Option<Level>;
     fn is_lassignable(&self, m: u32) -> bool;
@@ -131,15 +138,19 @@ pub trait Core {
 
     // For tactics.
     fn is_prop(&mut self, e: Expr) -> bool;
+    /// Lean's `evalNat`.
+    fn eval_nat(&mut self, e: Expr) -> Option<num_bigint::BigUint>;
     fn is_proof(&mut self, e: Expr) -> bool;
     /// Field `i` of a constructor application.
     fn project_core(&mut self, e: Expr, i: u32) -> Option<Expr>;
     fn is_constructor_app(&mut self, e: Expr) -> Option<Name>;
     /// The values of the patterns in `trie` that `e` is an instance of (`getMatchWithExtra`), with the
     /// number of trailing arguments of `e` left out.
-    fn dt_get_match_with_extra(&mut self, trie: &crate::meta::discr::Trie, e: Expr) -> R<Vec<(u32, u32)>>;
+    fn dt_get_match_with_extra<T: crate::meta::discr::TrieRead + ?Sized>(&mut self, trie: &T, e: Expr) -> R<Vec<(u32, u32)>>;
     /// The discrimination tree path of a pattern.
     fn dt_path(&mut self, e: Expr) -> R<Vec<crate::meta::discr::Key>>;
+    /// Whether the current declaration sees entries module `m` added (see `Meta::visible_module`).
+    fn visible_module(&self, m: u32) -> bool;
 }
 
 /// The reference core: Lean's `MetaM` on terms.
@@ -196,10 +207,13 @@ impl Core for Meta {
     fn reset(&mut self) {
         Meta::reset(self)
     }
-    fn set_hidden(&mut self, n: Option<Name>) {
-        self.hidden = n;
+    fn set_hidden(&mut self, hidden: &[Name]) {
+        self.set_hidden_names(hidden);
     }
-    fn set_scope(&mut self, active: &[Name], local: &[Name], erased: &[Name]) {
+    fn add_aux(&mut self, c: Const) {
+        self.aux.push(c);
+    }
+    fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]) {
         Meta::set_scope(self, active, local, erased)
     }
     fn opts(&self) -> &Opts {
@@ -213,12 +227,6 @@ impl Core for Meta {
     }
     fn tick(&mut self) -> bool {
         Meta::tick(self)
-    }
-    fn qlog_start(&mut self, index: usize, target: Name) {
-        Meta::qlog_start(self, index, target)
-    }
-    fn qlog_finish(&mut self) {
-        Meta::qlog_finish(self)
     }
 
     fn lctx(&self) -> Ctx {
@@ -244,6 +252,9 @@ impl Core for Meta {
     }
     fn ctx_erase(&mut self, c: Ctx, xs: &[u32]) -> Ctx {
         Meta::ctx_erase(self, c, xs)
+    }
+    fn ctx_push(&mut self, c: Ctx, x: u32) -> Ctx {
+        Meta::push_node_pub(self, c, x)
     }
 
     fn new_mvar(&mut self, ty: Expr, kind: MKind) -> Expr {
@@ -272,6 +283,9 @@ impl Core for Meta {
     }
     fn delayed(&self, m: u32) -> Option<&Delayed> {
         self.dassign.get(&m)
+    }
+    fn assign_delayed(&mut self, m: u32, fvars: Vec<u32>, pending: u32) {
+        Meta::assign_delayed(self, m, fvars, pending)
     }
     fn assign(&mut self, m: u32, v: Expr) {
         Meta::assign(self, m, v)
@@ -411,6 +425,9 @@ impl Core for Meta {
         Meta::mk_nat_big(self, n)
     }
 
+    fn eval_nat(&mut self, e: Expr) -> Option<num_bigint::BigUint> {
+        Meta::eval_nat(self, e)
+    }
     fn is_prop(&mut self, e: Expr) -> bool {
         Meta::is_prop(self, e)
     }
@@ -423,8 +440,11 @@ impl Core for Meta {
     fn is_constructor_app(&mut self, e: Expr) -> Option<Name> {
         Meta::is_constructor_app(self, e)
     }
-    fn dt_get_match_with_extra(&mut self, trie: &crate::meta::discr::Trie, e: Expr) -> R<Vec<(u32, u32)>> {
+    fn dt_get_match_with_extra<T: crate::meta::discr::TrieRead + ?Sized>(&mut self, trie: &T, e: Expr) -> R<Vec<(u32, u32)>> {
         Meta::dt_get_match_with_extra(self, trie, e)
+    }
+    fn visible_module(&self, m: u32) -> bool {
+        Meta::visible_module(self, m)
     }
     fn dt_path(&mut self, e: Expr) -> R<Vec<crate::meta::discr::Key>> {
         Meta::dt_path(self, e)

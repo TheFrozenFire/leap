@@ -21,6 +21,7 @@ export function labelText(label: Label): string {
   return label.text;
 }
 
+/** @ensures same(swapped(result), point) */
 export function swapped(point: Point): Point {
   const result: Point = { x: point.x, y: point.y };
   result.x = point.y;

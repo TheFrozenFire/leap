@@ -95,8 +95,10 @@ def putV (call : CallFn) (base : Value) (k : PropertyKey) (x : Value) (receiver 
     | _ => do setWithOwnDescriptor call k x receiver (← findPrimitiveProperty? base k)
   unless ok do throwError .type s!"Cannot assign to read only property '{k.describe}'"
 
-/-- HasProperty (§7.3.11). -/
+/-- HasProperty (§7.3.11), with [[HasProperty]] of a module namespace object (§10.4.6.7). -/
 def hasProperty (l : Loc) (k : PropertyKey) : M Bool := do
+  if let .moduleNamespace _ exports := (← getObj l).kind then
+    if let .string name := k then return (exports.lookup name).isSome
   pure (← findProperty? l k).isSome
 
 /-- Call (§7.3.13): throws a TypeError if the callee is not callable. -/

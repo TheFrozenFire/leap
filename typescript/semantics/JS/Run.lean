@@ -3,9 +3,9 @@ import JS.Realm
 /-!
 # Running modules
 
-Evaluating a module and calling one of its exports, the host's event loop that runs the jobs and
-timers afterwards (`JS.Host`), and a serialization of the result and the output trace that a
-JavaScript engine can produce too, for differential testing.
+Evaluating a program and calling one of its entry module's exports, the host's event loop that
+runs the jobs and timers afterwards (`JS.Host`), and a serialization of the result and the output
+trace that a JavaScript engine can produce too, for differential testing.
 -/
 
 namespace JS
@@ -64,8 +64,8 @@ def promiseState (p : Value) : M (Option PromiseState) := do
   | _ => pure none
 
 /-- Runs the event loop one job or timer at a time until the promise settles, and tells whether
-it does. The promise of an asynchronous module's evaluation must settle with an empty job queue:
-Node then calls the export before any other job, which the run does too; otherwise the run is
+it does. The promise of a program's evaluation must settle with an empty job queue: Node then
+calls the export before any other job, which the run does too; otherwise the run is
 unsupported. -/
 def runUntilSettled (fuel : Nat) (p : Value) : M Bool := do
   for _ in [0:fuel] do
@@ -80,15 +80,6 @@ def runUntilSettled (fuel : Nat) (p : Value) : M Bool := do
       let some t := nextTimer (← get).host.timers | return false
       runTimer fuel t
   throw .outOfFuel
-
-/-- Evaluates the module: its environment, and for a module with top-level `await` the promise of
-its evaluation. -/
-def evaluateModule (fuel : Nat) (m : Module) : M (EnvLoc × Option Value) := do
-  if Stmt.listSuspends m.body then
-    let (menv, p) ← evalAsyncModule fuel m
-    pure (menv, some p)
-  else
-    pure (← evalModule fuel m, none)
 
 /-- The observable result of a run whose value is `result`, after the event loop: the value, or
 for a promise its fulfillment value or rejection reason, or `pending`; a JavaScript exception
@@ -113,34 +104,28 @@ def runOutcome (prog : M Outcome) : Outcome × State :=
   | (.error (.unsupported what), s) => (.unsupported what, s)
   | (.error (.limit what), s) => (.limit what, s)
 
-/-- Evaluates a module body without calling an export, then runs the event loop. The outcome of
-a module that completes is `undefined`; of a module with top-level `await`, the settlement of its
-evaluation's promise. -/
-def runModule (fuel : Nat) (m : Module) : Outcome × State :=
-  runOutcome do
-    finishRun fuel do
-      let (_, p) ← evaluateModule fuel m
-      pure (p.getD .undefined)
+/-- Evaluates a program without calling an export, then runs the event loop: the outcome is the
+settlement of the promise of its evaluation, `undefined` when it completes. -/
+def runModule (fuel : Nat) (p : Program) : Outcome × State :=
+  runOutcome (finishRun fuel (evalProgram fuel p))
 
-/-- Evaluates the module, calls its export `entry` with the arguments and runs the event loop; a
-promise the export returns is awaited. A module with top-level `await` is evaluated before the
-call as Node imports it (`runUntilSettled`). -/
-def runExport (fuel : Nat) (m : Module) (entry : String) (args : List Value) : Outcome × State :=
+/-- Evaluates the program, calls the export `entry` of its entry module with the arguments and
+runs the event loop; a promise the export returns is awaited. The program's evaluation settles
+before the call, as Node imports the entry module (`runUntilSettled`). -/
+def runExport (fuel : Nat) (p : Program) (entry : String) (args : List Value) : Outcome × State :=
   runOutcome do
     let r ← Builtins.Promise.catchThrow do
-      let (menv, p) ← evaluateModule fuel m
-      if let some p := p then
-        if !(← runUntilSettled fuel p) then return none
-        if let some (.rejected x) ← promiseState p then throw (.throw x)
-      pure (some menv)
+      let promise ← evalProgram fuel p
+      if !(← runUntilSettled fuel promise) then return false
+      if let some (.rejected x) ← promiseState promise then throw (.throw x)
+      pure true
     match r with
-    | .ok none => pure .pending
+    | .ok false => pure .pending
     | .error v => finishRun fuel (throw (.throw v))
-    | .ok (some menv) =>
+    | .ok true =>
       finishRun fuel do
-        let some (_, localName) := m.exports.find? (·.1 = entry) | unsupported s!"no export {entry}"
-        let f ← getBinding menv localName
-        callFunction fuel f .undefined args
+        let .resolved b ← resolveExport 0 entry | unsupported s!"no export {entry}"
+        callFunction fuel (← namespaceValue b) .undefined args
 
 def hexDigits (n : Nat) (width : Nat) : String :=
   let s := String.ofList (Nat.toDigits 16 n)
@@ -158,7 +143,7 @@ serialization of their description, arrays as `[e,…]` with holes
 empty, functions as `function`, error objects as `error:` and the serialization of their
 `name` (messages of the errors the engine throws are implementation-defined), other objects as
 `{key:value,…}` over their own enumerable String-keyed properties in [[OwnPropertyKeys]] order, an accessor
-property's value as `accessor`. Nesting deeper than `depth` is `…`. -/
+property's value as `accessor`, a module namespace object's uninitialized export as `uninitialized`. Nesting deeper than `depth` is `…`. -/
 partial def serialize (s : State) (depth : Nat) (v : Value) : String :=
   match v with
   | .undefined => "u"
@@ -183,6 +168,12 @@ partial def serialize (s : State) (depth : Nat) (v : Value) : String :=
           | some (.accessor ..) => "accessor"
         "[" ++ ",".intercalate elems ++ "]"
       | .closure _ | .builtin _ | .builtinClosure _ => "function"
+      | .moduleNamespace _ exports =>
+        let fields := exports.map fun (k, b) => serializeString k ++ ":" ++
+          match ((namespaceValue b).run.run s).1 with
+          | .ok v => serialize s (depth - 1) v
+          | .error _ => "uninitialized"
+        "{" ++ ",".intercalate fields ++ "}"
       | .error =>
         "error:" ++ (match ((findProperty? l (ofString "name")).run.run s).1 with
           | .ok (some (.data v ..)) => serialize s (depth - 1) v

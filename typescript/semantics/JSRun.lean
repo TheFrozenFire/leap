@@ -30,10 +30,10 @@ def moduleOutcome (fuel : Nat) (state : State) (outcome : Outcome) : Lean.Json :
 
 def main (args : List String) : IO UInt32 := do
   try
-    let [file, entry, fuel] := args | throw (IO.userError "usage: jsrun AST.json EXPORT|--module FUEL")
+    let [file, entry, fuel] := args | throw (IO.userError "usage: jsrun PROGRAM.json EXPORT|--module FUEL")
     let some fuel := fuel.toNat? | throw (IO.userError "fuel must be a natural number")
     let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile file))
-    let ast ← IO.ofExcept (Module.ofJson json)
+    let ast ← IO.ofExcept (Program.ofJson json)
     let (outcome, state) := if entry == "--module" then runModule fuel ast else runExport fuel ast entry []
     IO.println (if entry == "--module" then (moduleOutcome fuel state outcome).compress else outcome.serializeRun state)
     return 0

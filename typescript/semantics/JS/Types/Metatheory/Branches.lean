@@ -9,7 +9,7 @@ theorem EnvMatches.narrowTruthy {W : StoreTy} {s : State} {env : EnvLoc} {Γ : C
     (h : EnvMatches W s env Γ σ (some Φ)) {x : String} {vt : VarTy} {t : Ty}
     {l : EnvLoc} {b : Binding} {v : Value} {pass : Bool} (hx : Γ.lookup x = some vt)
     (ht : Φ.typeOf Γ x = some t)
-    (hb : BindingAt s env x l b) (hv : b.value = some v) (htest : toBoolean v = pass) :
+    (hb : BindingAt s env x l b) (hv : bindingValue s l x b = some v) (htest : toBoolean v = pass) :
     EnvMatches W s env Γ σ (Φ.refine x (t.narrowTruthy pass)) := by
   have hn := (h.current_value hx ht hb hv).narrowTruthy_subst htest
   exact h.refine_value (by simp [hx]) hb hv hn.members_nonempty_of_subst (by simpa using hn)
@@ -19,7 +19,7 @@ theorem EnvMatches.narrowEq {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} 
     (h : EnvMatches W s env Γ σ (some Φ)) {x : String} {vt : VarTy} {t u : Ty}
     {l : EnvLoc} {b : Binding} {v w : Value} {pass : Bool} (hx : Γ.lookup x = some vt)
     (ht : Φ.typeOf Γ x = some t)
-    (hb : BindingAt s env x l b) (hv : b.value = some v) (hu : SingletonValue u w)
+    (hb : BindingAt s env x l b) (hv : bindingValue s l x b = some v) (hu : SingletonValue u w)
     (htest : isStrictlyEqual v w = pass) : EnvMatches W s env Γ σ (Φ.refine x (t.narrowEq u pass)) := by
   have hn := (h.current_value hx ht hb hv).narrowEq_subst hu htest
   exact h.refine_value (by simp [hx]) hb hv hn.members_nonempty_of_subst (by simpa using hn)
@@ -30,7 +30,7 @@ theorem EnvMatches.narrowTypeof {W : StoreTy} {s : State} {env : EnvLoc} {Γ : C
     {x : String} {vt : VarTy} {t : Ty} {l : EnvLoc} {b : Binding} {v : Value}
     {actual tag : String} {pass : Bool} (hx : Γ.lookup x = some vt)
     (ht : Φ.typeOf Γ x = some t)
-    (hb : BindingAt s env x l b) (hv : b.value = some v)
+    (hb : BindingAt s env x l b) (hv : bindingValue s l x b = some v)
     (hr : (typeOf v).run s = (.ok (JSString.ofString actual), s)) (htest : (actual == tag) = pass) :
     EnvMatches W s env Γ σ (Φ.refine x (t.narrowTypeof tag pass)) := by
   have hn := (h.current_value hx ht hb hv).narrowTypeof_subst hs hr htest
@@ -42,7 +42,7 @@ theorem EnvMatches.narrowTypeof_test {W : StoreTy} {s : State} {env : EnvLoc} {�
     {x : String} {vt : VarTy} {t : Ty} {l : EnvLoc} {b : Binding} {v : Value}
     {actual : String} {tag : JSString} {pass : Bool} (hx : Γ.lookup x = some vt)
     (ht : Φ.typeOf Γ x = some t)
-    (hb : BindingAt s env x l b) (hv : b.value = some v)
+    (hb : BindingAt s env x l b) (hv : bindingValue s l x b = some v)
     (hr : (typeOf v).run s = (.ok (JSString.ofString actual), s))
     (htest : isStrictlyEqual (.string (JSString.ofString actual)) (.string tag) = pass) :
     EnvMatches W s env Γ σ (Φ.refine x (t.narrowTypeof tag.toString pass)) := by

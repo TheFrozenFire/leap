@@ -160,15 +160,6 @@ theorem Total.returnsRecord {α : Type} {encode : α → List (PropertyKey × Pr
   | error e => cases e <;> cases hq
   | ok v => obtain ⟨l, rfl, hd, hi, hw, hx⟩ := hq; exact ⟨k₀, l, σ, hk, hd, hi, hw, hx⟩
 
-theorem Total.returnsRecord_frame {α : Type} {encode : α → List (PropertyKey × Property)}
-    {c : Ctx} {Γ : List (String × Binding)} {env : EnvLoc} {σ : State}
-    {call : Nat → M Value} {x : α} {identity : Loc → Prop} {Q : Post Value}
-    (hF : Frame c Γ env σ) (h : Total call (ReturnsRecord encode σ x identity) σ)
-    (hk : ∀ l σ', Frame c Γ env σ' → Kept σ σ' → RecordValues encode σ' l x → identity l →
-      Q.ok (.object l) σ') : Total call Q σ :=
-  Total.mono h (fun _ σ' ⟨l, hv, hd, hi, hw, hx⟩ => hv ▸ hk l σ' (hF.extend hw hx) hx.kept hd hi)
-    (fun _ _ h => h.elim)
-
 end JS.Logic
 
 namespace JS.Logic
@@ -310,15 +301,5 @@ theorem Total.returnsRecords {α : Type} {encode : α → List (PropertyKey × P
   cases r with
   | error e => cases e <;> cases hq
   | ok v => obtain ⟨l, rfl, hd, hi, hw, hx⟩ := hq; exact ⟨k₀, l, σ, hk, hd, hi, hw, hx⟩
-
-theorem Total.returnsRecords_frame {α : Type} {encode : α → List (PropertyKey × Property)}
-    {c : Ctx} {Γ : List (String × Binding)} {env : EnvLoc} {σ : State}
-    {call : Nat → M Value} {x : Array α} {identity : Loc → Prop} {Q : Post Value}
-    (hF : Frame c Γ env σ) (h : Total call (ReturnsRecords encode σ x identity) σ)
-    (hk : ∀ l σ', Frame c Γ env σ' → Kept σ σ' → DenseRecords encode σ' l x → identity l →
-      Q.ok (.object l) σ') : Total call Q σ :=
-  Total.mono h (fun _ σ' ⟨l, hv, hd, hi, hw, hx⟩ => hv ▸ hk l σ' (hF.extend hw hx) hx.kept hd hi)
-    (fun _ _ h => h.elim)
-
 
 end JS.Logic

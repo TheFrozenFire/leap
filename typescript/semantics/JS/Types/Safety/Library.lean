@@ -164,4 +164,64 @@ theorem LibraryOK.step {W W' : StoreTy} {s s' : State} {env : EnvLoc} {sm : Summ
     exact MethodAtKey.step hf hp hst.ext (fun l d h h' => (hst.newObjs l d h h').1)
       (hstorage _ (by simp [libraryObjects]))
 
+/-! ## New objects -/
+
+theorem MethodAtKey.grows {W : StoreTy} {s s' : State} {proto : Loc} {key : PropertyKey} {b : String}
+    (h : MethodAtKey W s proto key b) (hg : Grows s s') : MethodAtKey W s' proto key b := by
+  obtain ⟨o, w, e, c, f, fo, ho, hown, hu, hf, hk, hfs⟩ := h
+  exact ⟨o, w, e, c, f, fo, hg.objs _ _ ho, hown, hu, hg.objs _ _ hf, hk, hfs⟩
+
+/-- New objects keep the realm typed. -/
+theorem RealmOK.grows {W : StoreTy} {s s' : State} (h : RealmOK W s) (hg : Grows s s') : RealmOK W s' := by
+  obtain ⟨hgt, hgs, hgb, hobj, harrp, hstrp, hstorage, hprotos, hres,
+    hvalues, hnext, haip, hip, hsvalues, hsnext, hsip, hctor, hnat⟩ := h
+  have hi := hg.intrinsics
+  have hge := hg.globalEnv
+  have hlib : libraryObjects s' = libraryObjects s := by simp [libraryObjects, hi]
+  refine ⟨by rw [hge]; exact hgt, by rw [hge]; exact hgs, fun x vt hx => ?_, ?_, ?_, ?_,
+    by rw [hlib]; exact hstorage, fun l hl => ?_, ?_, by rw [hi]; exact hvalues.grows hg,
+    by rw [hi]; exact hnext.grows hg, ?_, ?_, by rw [hi]; exact hsvalues.grows hg,
+    by rw [hi]; exact hsnext.grows hg, ?_, ?_, fun l hl o ho => ?_⟩
+  · obtain ⟨b, hb, hv⟩ := hgb x vt hx
+    rw [hge]
+    exact ⟨b, hg.binding hb, hv⟩
+  · obtain ⟨o, ho, hp, hn⟩ := hobj
+    exact ⟨o, by rw [hi]; exact hg.objs _ _ ho, hp, hn⟩
+  · obtain ⟨o, ho, hp, hn⟩ := harrp
+    exact ⟨o, by rw [hi]; exact hg.objs _ _ ho, by rw [hi]; exact hp, hn⟩
+  · obtain ⟨o, ho, hp, hn⟩ := hstrp
+    exact ⟨o, by rw [hi]; exact hg.objs _ _ ho, by rw [hi]; exact hp, hn⟩
+  · rw [hi] at hl
+    exact Nat.lt_of_lt_of_le (hprotos l hl) hg.objs_size
+  · obtain ⟨o, ho, hn⟩ := hres
+    exact ⟨o, by rw [hi]; exact hg.objs _ _ ho, hn⟩
+  · obtain ⟨o, ho, hp, hl⟩ := haip
+    exact ⟨o, by rw [hi]; exact hg.objs _ _ ho, by rw [hi]; exact hp, hl⟩
+  · obtain ⟨o, ho, hp, hl⟩ := hip
+    exact ⟨o, by rw [hi]; exact hg.objs _ _ ho, by rw [hi]; exact hp, hl⟩
+  · obtain ⟨o, ho, hp, hl⟩ := hsip
+    exact ⟨o, by rw [hi]; exact hg.objs _ _ ho, by rw [hi]; exact hp, hl⟩
+  · obtain ⟨ao, f, w, e, c, fo, g, ge, gc, go, hao, hf, hfo, hfk, hfs, hsp, hgo, hgk, hgs'⟩ := hctor
+    exact ⟨ao, f, w, e, c, fo, g, ge, gc, go, by rw [hi]; exact hg.objs _ _ hao, hf, hg.objs _ _ hfo, hfk, hfs,
+      hsp, hg.objs _ _ hgo, hgk, hgs'⟩
+  · rw [hi] at hl
+    cases hs : s.obj? l with
+    | none =>
+      exfalso
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hl
+      rcases hl with rfl | rfl
+      · obtain ⟨o', ho', _⟩ := hobj; rw [hs] at ho'; cases ho'
+      · obtain ⟨o', ho', _⟩ := harrp; rw [hs] at ho'; cases ho'
+    | some o' =>
+      rw [hg.objs _ _ hs] at ho
+      obtain rfl := Option.some.inj ho
+      exact hnat l hl o' hs
+
+/-- New objects keep the library typed. -/
+theorem LibraryOK.grows {W : StoreTy} {s s' : State} (h : LibraryOK W s) (hg : Grows s s') : LibraryOK W s' :=
+  ⟨h.toRealmOK.grows hg, h.builtins,
+    fun t ro m F hm => (h.arrayMethods t ro m F hm).imp fun _ ⟨hf, hc⟩ => ⟨by rw [hg.intrinsics]; exact hf.grows hg, hc⟩,
+    fun m F hm => (h.stringMethods m F hm).imp fun _ ⟨hf, hc⟩ => ⟨by rw [hg.intrinsics]; exact hf.grows hg, hc⟩⟩
+
+
 end JS.Types

@@ -1,0 +1,2 @@
+comppoly CompPoly.CBivariate.kroneckerUnpack_kroneckerPack CompPoly.CBivariate.support_toPoly_outer
+aeneas BitVec.ofNat_two_pow

@@ -37,18 +37,6 @@ theorem DenseValues.getMemberP_index {α : Type} {encode : α → Value} {s : St
   have hget := h.dense.getMemberP_index (by simpa using hs) (i := i) (by simpa using hi)
   simpa using hget
 
-/-- Slicing commutes with any element representation. -/
-theorem values_slice {α : Type} (encode : α → Value) (xs : Array α) (a stop : Nat) :
-    ((xs.toList.map encode).drop (min a xs.size)).take (stop - min a xs.size) =
-      (xs.extract a stop).toList.map encode := by
-  simp only [Array.toList_extract, List.extract_eq_take_drop, List.map_take, List.map_drop]
-  by_cases ha : a ≤ xs.size
-  · rw [Nat.min_eq_left ha]
-  · rw [Nat.min_eq_right (by omega)]
-    simp [List.drop_eq_nil_of_le (show (xs.toList.map encode).length ≤ xs.size by simp),
-      List.drop_eq_nil_of_le (show (xs.toList.map encode).length ≤ a by simp; omega)]
-
-
 /-- A call returns a represented array with an explicit identity or freshness contract. -/
 def ReturnsValues {α : Type} (encode : α → Value) (s : State) (ys : Array α)
     (fresh : Loc → Prop) : Post Value :=
@@ -71,14 +59,5 @@ theorem Total.returnsValues {α : Type} {encode : α → Value} {call : Nat → 
   · cases e <;> cases hq
   · obtain ⟨out, rfl, hd, hf, hw, hx⟩ := hq
     exact ⟨k₀, out, s', hk, hd, hf, hw, hx⟩
-
-theorem Total.returnsValues_frame {α : Type} {encode : α → Value} {c : Ctx}
-    {Γ : List (String × Binding)} {env : EnvLoc} {σ : State} {call : Nat → M Value}
-    {ys : Array α} {fresh : Loc → Prop} {Q : Post Value}
-    (hF : Frame c Γ env σ) (h : Total call (ReturnsValues encode σ ys fresh) σ)
-    (hk : ∀ out σ', Frame c Γ env σ' → Kept σ σ' → DenseValues encode σ' out ys → fresh out →
-      Q.ok (.object out) σ') : Total call Q σ :=
-  Total.mono h (fun _ σ' ⟨out, hv, hd, hf, hw, hx⟩ => hv ▸ hk out σ' (hF.extend hw hx) hx.kept hd hf)
-    (fun _ _ h => h.elim)
 
 end JS.Logic

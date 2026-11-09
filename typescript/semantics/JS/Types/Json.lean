@@ -1,9 +1,11 @@
 import JS.Json
 import JS.Types.Annot
 
-/-! JSON decoding for typed modules, in the constructor encoding of `JS.Json`:
-`{"file": String, "module": Module, "types": [[Path, Ty], ...], "typeArgs": [[Path, [Ty]], ...],
-"positions": [[Path, [line, column]], ...]}`, where a `Path` is an array of natural numbers. -/
+/-! JSON decoding for typed programs, in the constructor encoding of `JS.Json`:
+`{"modules": [TypedModule, ...]}`, the entry first, where a typed module is
+`{"file": String, "module": Module, "resolved": [[String, Nat], ...], "types": [[Path, Ty], ...],
+"typeArgs": [[Path, [Ty]], ...], "positions": [[Path, [line, column]], ...],
+"requestPositions": [[line, column], ...]}` and a `Path` is an array of natural numbers. -/
 
 namespace JS.Types.Decode
 
@@ -56,16 +58,25 @@ partial def ty : Decoder Ty := fun p j => do
 
 end Decode
 
-def TypedModule.ofJson (j : Lean.Json) : Except String TypedModule := do
-  JS.Decode.fields "$" j ["file", "module", "types", "typeArgs", "positions"]
-  let field := JS.Decode.field "$" j
+def TypedModule.ofJson : JS.Decode.Decoder TypedModule := fun p j => do
+  JS.Decode.fields p j ["file", "module", "resolved", "types", "typeArgs", "positions", "requestPositions"]
+  let field := JS.Decode.field p j
   return {
-    file := ← JS.Decode.string "$.file" (← field "file")
-    module := ← Module.ofJson (← field "module")
-    types := ← JS.Decode.list (JS.Decode.pair Decode.path Decode.ty) "$.types" (← field "types")
-    typeArgs := ← JS.Decode.list (JS.Decode.pair Decode.path (JS.Decode.list Decode.ty)) "$.typeArgs"
+    file := ← JS.Decode.string s!"{p}.file" (← field "file")
+    module := ← Module.ofJson s!"{p}.module" (← field "module")
+    resolved := ← JS.Decode.list (JS.Decode.pair JS.Decode.string Decode.nat) s!"{p}.resolved" (← field "resolved")
+    types := ← JS.Decode.list (JS.Decode.pair Decode.path Decode.ty) s!"{p}.types" (← field "types")
+    typeArgs := ← JS.Decode.list (JS.Decode.pair Decode.path (JS.Decode.list Decode.ty)) s!"{p}.typeArgs"
       (← field "typeArgs")
     positions := ← JS.Decode.list (JS.Decode.pair Decode.path (JS.Decode.pair Decode.nat Decode.nat))
-      "$.positions" (← field "positions") }
+      s!"{p}.positions" (← field "positions")
+    requestPositions := ← JS.Decode.list (JS.Decode.pair Decode.nat Decode.nat) s!"{p}.requestPositions"
+      (← field "requestPositions") }
+
+def TypedProgram.ofJson (j : Lean.Json) : Except String TypedProgram := do
+  JS.Decode.fields "$" j ["modules"]
+  let modules ← JS.Decode.list TypedModule.ofJson "$.modules" (← JS.Decode.field "$" j "modules")
+  if modules.isEmpty then JS.Decode.bad "$.modules" "expected an entry module"
+  return ⟨modules⟩
 
 end JS.Types

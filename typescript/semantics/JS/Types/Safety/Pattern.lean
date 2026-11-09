@@ -620,7 +620,7 @@ theorem safe_decls {k : Nat} (ihe : ∀ j ≤ k, ExprSafe FragmentExpr j) {kind 
         | succ n =>
         have hrun : run (evalNamed (n + 2) env (.ident a) p.name) s = (.ok (.object loc), s) := by
           simp only [evalNamed, evalExpr_ident]
-          exact Logic.run_getBinding (hba.lookupBinding ht.store) hbv
+          exact run_getBinding_some ht.store hba hbv
         rw [hrun] at hout ⊢
         obtain ⟨W₁, hst, hR⟩ := hout
         refine ⟨W₁, hst, hR, fun _ _ l o len w _ hl ho hok => ?_⟩

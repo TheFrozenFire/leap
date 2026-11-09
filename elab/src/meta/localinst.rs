@@ -1,0 +1,103 @@
+//! Local instances (Lean's `addInstance … .local prio`, from `attribute [local instance]` and `classical`): entries
+//! of the instance index while their scope lasts, ranked by priority with the environment's. Each is inserted
+//! after the entries the index already has, at the leaf of its keys (Lean's `mkInstanceKey`), so the candidates of
+//! a goal come in Lean's order. As in `DiscrTree.insertCore`, a constant already visible as an instance is not
+//! inserted again and keeps its own priority. A scope's entries are the last ones of `Info::instances`, removed
+//! when the next scope is set.
+use super::discr::Key;
+use super::{MKind, Meta, Transparency as T};
+use crate::expr::E;
+use crate::name::Name;
+use rustc_hash::FxHashMap;
+
+#[derive(Default)]
+pub struct LocalInsts {
+    /// The number of the environment's instances: the entries after them are the scope's.
+    base: usize,
+    /// The keys of each of the scope's entries.
+    entries: Vec<Vec<Key>>,
+    /// The instance entries of each constant among the environment's.
+    by_name: FxHashMap<Name, Vec<u32>>,
+    /// The keys and class of a constant as an instance, `None` when its type is not a class; they depend only on
+    /// its type.
+    keys: FxHashMap<Name, Option<(Vec<Key>, Name)>>,
+}
+
+impl Meta {
+    pub(super) fn prepare_local_instances(&mut self) {
+        let mut by_name: FxHashMap<Name, Vec<u32>> = FxHashMap::default();
+        for (i, e) in self.info.instances.iter().enumerate() {
+            by_name.entry(e.name).or_default().push(i as u32);
+        }
+        self.local.base = self.info.instances.len();
+        self.local.by_name = by_name;
+    }
+
+    /// Replace the scope's local instances by `local`, with their priorities, in order.
+    pub(super) fn set_local_instances(&mut self, local: &[(Name, u32)]) {
+        while let Some(keys) = self.local.entries.pop() {
+            let i = self.info.instances.len() - 1;
+            self.inst_trie.pop(&keys, i as u32);
+            self.info.instances.pop();
+            self.pop_instance_lparams();
+        }
+        for &(n, prio) in local {
+            if self.instance_visible(n) {
+                continue;
+            }
+            let Some((keys, class)) = self.local_instance_keys(n) else { continue };
+            let Some(c) = self.env.get(n) else { continue };
+            let ty = c.ty;
+            let synth_order = std::rc::Rc::new(self.inst_binder_positions(ty));
+            let i = self.info.instances.len() as u32;
+            self.info.instances.push(crate::info::InstEntry { name: n, class, prio, synth_order, scope: None, module: crate::info::ALWAYS });
+            self.push_instance_lparams(n);
+            self.inst_trie.insert(&keys, i);
+            self.local.entries.push(keys);
+            self.note_instance_name(n);
+        }
+    }
+
+    /// Whether `n` is an entry of the instance index that the current scope sees.
+    fn instance_visible(&self, n: Name) -> bool {
+        let env = self.local.by_name.get(&n).is_some_and(|is| {
+            is.iter().any(|&i| self.info.instances[i as usize].scope.is_none_or(|ns| self.active_ns.contains(&ns)))
+        });
+        env || self.info.instances[self.local.base..].iter().any(|e| e.name == n)
+    }
+
+    /// `mkInstanceKey`: the keys of `n`'s type with its binders as fresh metavariables, at reducible transparency.
+    /// The metavariables are made and dropped here, with the epochs moved on, and no query is logged: the state the
+    /// declaration sees is unchanged.
+    fn local_instance_keys(&mut self, n: Name) -> Option<(Vec<Key>, Name)> {
+        if let Some(k) = self.local.keys.get(&n) {
+            return k.clone();
+        }
+        let ty = self.env.get(n)?.ty;
+        let (nm, nl, lctx) = (self.mvars.len(), self.lmvars.len(), self.lctx);
+        self.qdepth += 1;
+        let r = self.with_transparency(T::Reducible, |m| {
+            let mut t = ty;
+            loop {
+                if !matches!(m.st.get(t), E::Pi(..)) {
+                    t = m.whnf(t);
+                }
+                let E::Pi(_, _, d, b) = m.st.get(t) else { break };
+                let x = m.new_mvar_in(d, lctx, MKind::Natural, Name::ANON);
+                t = m.st.instantiate1(b, x);
+            }
+            let class = m.is_class(t)?;
+            Some((m.dt_path(t).ok()?, class))
+        });
+        self.qdepth -= 1;
+        self.mvars.truncate(nm);
+        self.massign.truncate(nm);
+        self.lmvars.truncate(nl);
+        self.lassign.truncate(nl);
+        self.assign_epoch += 1;
+        self.undo_epoch += 1;
+        self.local.keys.insert(n, r.clone());
+        r
+    }
+}
+
