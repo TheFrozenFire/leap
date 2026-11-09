@@ -1220,6 +1220,7 @@ import Proof.Reader.NameRendering
 import Proof.Reader.NameSnapshots
 import Proof.Reader.NameStrings
 import Proof.Reader.Natural
+import Proof.Reader.NaturalAccessors
 import Proof.Reader.NaturalJson
 import Proof.Reader.NaturalSource
 import Proof.Reader.RecordResolution
