@@ -11,7 +11,7 @@ namespace Kernel.Proof.Nbe
 The fragment's obligations are stated over traced derivations, each at an
 **instance** `⟨rank, roots⟩` of the support order (`supportOrder`): its
 kind's rank and the trace nodes its evidence and runs record. The fragment's
-own kinds are the interpretation of its links (`ProvInterpT`), the
+own kinds are the interpretation of its links over denotations (`ProvInterpT`), the
 coherence of closure bodies (`BodyCoherenceT`), the soundness of β runs
 (`RunSoundT`) and the certificates of evaluated closures (`EvalCertT`).
 Conversion soundness (`ConvInterpT`) and the denotations of inferred and
@@ -37,13 +37,18 @@ def TracedClean (history : Spec.DeclHistory) (W : World) (R : Reading V) (tr : T
   ∀ Δ J n, DerivesT W tr Δ J n → ModelConstruction.CleanDerives history W R Δ J
 
 /-- **The interpretation of a recorded link at instance `o`**: under
-valuations binding the designations, its certified endpoints mean equally,
-the source endpoint at the source valuation. -/
+valuations binding the designations, its endpoints denote equally, the
+source endpoint at the source valuation. The fragment's links connect
+environment cells, evaluation results, designated rigid variables and their
+arguments: complete codes that are not λ types, which mean their
+denotations. Two certificates of one λ type select independently recorded
+witnesses, so a link between λ types has no certificate-independent
+meaning; λ types are compared only through the certificates a run records
+(`BodyCoherenceT`). -/
 def ProvInterpT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (arg : Nat → CVal → Option CVal)
-    (cert : CVal → Prop) (θs θ : Valuation V) (o : SupInst) : Prop :=
-  Binds W R Δ arg θs θ → ∀ x y κx κy S Sx Sy X Y, cert x → cert y → ProvT W tr Δ arg x y S →
-    ViewCertT.OK W tr Δ κx x Sx → ViewCertT.OK W tr Δ κy y Sy → o = ⟨rankInterp, S ∪ Sx ∪ Sy⟩ →
-    Interp W R Δ κx θs x X → Interp W R Δ κy θ y Y → X = Y
+    (θs θ : Valuation V) (o : SupInst) : Prop :=
+  Binds W R Δ arg θs θ → ∀ x y S X Y, ValComplete W x → ValComplete W y → ProvT W tr Δ arg x y S →
+    o = ⟨rankInterp, S⟩ → ValDenotes W R Δ θs x X → ValDenotes W R Δ θ y Y → X = Y
 
 /-- **Conversion soundness at instance `o`** (hypothesis family): a recorded
 conversion between certified codes relates their meanings. -/
@@ -89,7 +94,7 @@ def BodyCoherenceT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (arg : Na
 /-- **The fragment's obligations and hypothesis families at one instance.** -/
 structure FragAll (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (arg : Nat → CVal → Option CVal)
     (cert : CVal → Prop) (θs θ : Valuation V) (o : SupInst) : Prop where
-  interp : ProvInterpT W R Δ tr arg cert θs θ o
+  interp : ProvInterpT W R Δ tr arg θs θ o
   body : BodyCoherenceT W R Δ tr arg θs θ o
   conv : ConvInterpT W R Δ tr θ cert o
   convSource : ConvInterpT W R Δ tr θs cert o
