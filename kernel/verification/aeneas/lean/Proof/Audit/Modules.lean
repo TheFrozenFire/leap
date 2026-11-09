@@ -1392,11 +1392,13 @@ import Proof.Spec.DependencySyntax
 import Proof.Spec.FixedSupport
 import Proof.Spec.History
 import Proof.Spec.HistoryModel
+import Proof.Spec.HistoryModelProperties
 import Proof.Spec.Public
 import Proof.Spec.QuotientModel
 import Proof.Spec.QuotientReading
 import Proof.Spec.Read
 import Proof.Spec.Records
+import Proof.Spec.SupportAgreement
 import Proof.Telescope
 import Proof.Terms
 import Proof.Terms.AbstractMemo
