@@ -91,11 +91,13 @@ pub struct AliasInfo {
     /// Whether its arguments are wrapped in `group` unless they produce exactly one node.
     pub auto_group: bool,
     pub arity: usize,
+    /// The node kind it produces (`registerAlias`'s `kind?`).
+    pub kind: Option<Name>,
 }
 
 impl AliasInfo {
     /// `getParserAliasInfo`'s default, for a name that is no alias.
-    pub const DEFAULT: AliasInfo = AliasInfo { decl: Name::ANON, stack_sz: Some(1), auto_group: true, arity: 0 };
+    pub const DEFAULT: AliasInfo = AliasInfo { decl: Name::ANON, stack_sz: Some(1), auto_group: true, arity: 0, kind: None };
 }
 
 /// The parsers of an environment.
@@ -148,7 +150,7 @@ impl Parsers {
             k,
             c,
             memo: Memo::default(),
-            builtin: Scope { tokens: TokenTable::default(), cats: FxHashMap::default(), scoped: Default::default(), active: Default::default() },
+            builtin: Scope { tokens: TokenTable::default(), cats: FxHashMap::default(), scoped: Default::default(), active: Default::default(), kinds: Default::default() },
             aliases: FxHashMap::default(),
             alias_info: FxHashMap::default(),
             decls: FxHashMap::default(),
@@ -170,6 +172,8 @@ impl Parsers {
                 }
             }
         }
+        let kinds = export.builtin["kinds"].as_array().expect("builtin kinds").iter().map(|k| name_in(src.names, k)).collect();
+        ps.builtin.kinds = Rc::new(kinds);
         let antiquot_expr = src.names.of("Lean.Parser.antiquotExpr");
         let header = src.names.of("Lean.Parser.Module.header");
         let (ae, h) = ps.eval(src, |e| (e.parser_of(antiquot_expr), e.parser_of(header)));
@@ -241,7 +245,11 @@ impl Parsers {
                     _ => return Err("parser alias stack size".into()),
                 };
                 let auto_group = e.bool(&f[2])?;
-                Ok((n, e.eval(&empty, args[2])?, AliasInfo { decl, stack_sz, auto_group, arity: 0 }))
+                let kind = match e.eval(&empty, args[3])? {
+                    V::App(Head::Ctor(_), o) if o.len() == 2 => Some(e.name(&o[1])?),
+                    _ => None,
+                };
+                Ok((n, e.eval(&empty, args[2])?, AliasInfo { decl, stack_sz, auto_group, arity: 0, kind }))
             })?;
             let mut info = info;
             if let V::App(Head::Ctor(ac), _) = &v {
@@ -428,6 +436,7 @@ impl Parsers {
     pub fn read(&mut self, src: &mut Src, cats: &FxHashSet<Name>, e: &Entry) -> R<Scoped> {
         Ok(match *e {
             Entry::Token(ref t) => Scoped::Token(t.clone()),
+            Entry::Kind(k) => Scoped::Kind(k),
             Entry::Category { cat, decl, behavior } => {
                 let f = self.c.mk_category_antiquot;
                 let antiquot = self.eval(src, |e| e.apply_parser(f, vec![V::Name(cat)]))?;
