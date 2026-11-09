@@ -122,15 +122,21 @@ theorem CompatPi.domain_eq {W : World} {R : Reading V} {Δ θ}
     · exact ih D X (hagree _ _ D hsc.symm hD) hX
     · obtain ⟨Y, hY⟩ := hden _ _ cP' hdy
       obtain ⟨Z, hZ⟩ := hden _ _ cP hdx
-      rw [hdet _ _ _ _ _ hD hdy hX hY,
-        ← hconv _ _ _ _ (hcertD _ _ cP hdx) (hcertD _ _ cP' hdy) hc hZ hY]
+      have eq : Z = Y := by
+        rcases hc with hc | hc
+        · exact hconv _ _ _ _ (hcertD _ _ cP hdx) (hcertD _ _ cP' hdy) hc hZ hY
+        · exact (hconv _ _ _ _ (hcertD _ _ cP' hdy) (hcertD _ _ cP hdx) hc hY hZ).symm
+      rw [hdet _ _ _ _ _ hD hdy hX hY, ← eq]
       exact ih dx Z hdx hZ
     · exact ih D X hD hX
     · exact ih D X (hagree _ _ D hsc hD) hX
     · obtain ⟨Y, hY⟩ := hden _ _ cP hdy
       obtain ⟨Z, hZ⟩ := hden _ _ cP' hdx
-      rw [hdet _ _ _ _ _ hD hdx hX hZ,
-        hconv _ _ _ _ (hcertD _ _ cP' hdx) (hcertD _ _ cP hdy) hc hZ hY]
+      have eq : Z = Y := by
+        rcases hc with hc | hc
+        · exact hconv _ _ _ _ (hcertD _ _ cP' hdx) (hcertD _ _ cP hdy) hc hZ hY
+        · exact (hconv _ _ _ _ (hcertD _ _ cP hdy) (hcertD _ _ cP' hdx) hc hY hZ).symm
+      rw [hdet _ _ _ _ _ hD hdx hX hZ, eq]
       exact ih dy Y hdy hY
 
 /-- **The advisor's counterexample is excluded.** A closure whose own domain

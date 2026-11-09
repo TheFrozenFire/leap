@@ -680,10 +680,10 @@ inductive Derives (W : World) : Ctx → Form → Prop
       Derives W (Δ.rescope ps sc) (.infer .full (σ1.push v) b1 tx) →
       Derives W (Δ.rescope ps sc) (.infer .full (σ2.push v) b2 ty) →
       Derives W Δ (.conv tx ty) → Derives W Δ (.lamBodies (.lam d1 σ1 b1) (.lam d2 σ2 b2) v bx by')
-  | convPi {Δ x y dx dy k bx by'} : IsPi x → IsPi y → Derives W Δ (.dom x dx) →
-      Derives W Δ (.dom y dy) → Derives W Δ (.conv dx dy) → x.Fresh k → y.Fresh k → dx.Fresh k →
+  | convPi {Δ x y dx dy k bx by' dirD dirB} : IsPi x → IsPi y → Derives W Δ (.dom x dx) →
+      Derives W Δ (.dom y dy) → (dirD = true → Derives W Δ (.conv dx dy)) → (dirD = false → Derives W Δ (.conv dy dx)) → x.Fresh k → y.Fresh k → dx.Fresh k →
       dy.Fresh k → Derives W Δ (.inst x (.rigidVar k dx) bx) →
-      Derives W Δ (.inst y (.rigidVar k dx) by') → Derives W Δ (.conv bx by') →
+      Derives W Δ (.inst y (.rigidVar k dx) by') → (dirB = true → Derives W Δ (.conv bx by')) → (dirB = false → Derives W Δ (.conv by' bx)) →
       Derives W Δ (.conv x y)
   | convNatSucc {Δ x y px py} : natPred W x = some px → natPred W y = some py →
       Derives W Δ (.conv px py) → Derives W Δ (.conv x y)
@@ -695,8 +695,8 @@ inductive Derives (W : World) : Ctx → Form → Prop
   | convStepR {Δ x y y'} : Derives W Δ (.step y y') → Derives W Δ (.conv x y') →
       Derives W Δ (.conv x y)
   | convCong {Δ x y} : Derives W Δ (.cong x y) → Derives W Δ (.conv x y)
-  | convProof {Δ x y tx ty} : ¬ IsTypeOrLit x → ¬ IsTypeOrLit y → Derives W Δ (.vtype .io x tx) →
-      Derives W Δ (.isProp tx true) → Derives W Δ (.vtype .io y ty) → Derives W Δ (.conv tx ty) →
+  | convProof {Δ x y tx ty dir} : ¬ IsTypeOrLit x → ¬ IsTypeOrLit y → Derives W Δ (.vtype .io x tx) →
+      Derives W Δ (.isProp tx true) → Derives W Δ (.vtype .io y ty) → (dir = true → Derives W Δ (.conv tx ty)) → (dir = false → Derives W Δ (.conv ty tx)) →
       Derives W Δ (.conv x y)
   | convEta {Δ d σ b h es t P dl dt k bl bo ps sc tl tb} :
       Derives W Δ (.vtype .io (.neutral h es) t) → Derives W Δ (.whnf t P) → IsPi P →
@@ -728,12 +728,13 @@ inductive Derives (W : World) : Ctx → Form → Prop
       Derives W Δ (.conv (.neutral h es) c') → Derives W Δ (.conv (.neutral h es) (.str e))
   | convStructEta {Δ x y} : Derives W Δ (.etaConv x y) → Derives W Δ (.conv x y)
   | convStructEtaR {Δ x y} : Derives W Δ (.etaConv y x) → Derives W Δ (.conv x y)
-  | convUnit {Δ x y t i is tes d np ni ctors recursive all ctor cd cparent cparams ty} :
+  | convUnit {Δ x y t i is tes d np ni ctors recursive all ctor cd cparent cparams ty dir} :
       ¬ IsTypeV x → ¬ IsTypeV y → Derives W Δ (.vtype .io x t) →
       Derives W Δ (.whnf t (.neutral (.const i is .Inductive) tes)) → NonrecStructure W i →
       W.decl i = some d → d.kind = .Inductive np ni ctors recursive all → ctors.val[0]? = some ctor →
       W.decl ctor = some cd → cd.kind = .Constructor cparent cparams 0#usize →
-      Derives W Δ (.vtype .io y ty) → Derives W Δ (.conv (.neutral (.const i is .Inductive) tes) ty) →
+      Derives W Δ (.vtype .io y ty) → (dir = true → Derives W Δ (.conv (.neutral (.const i is .Inductive) tes) ty)) →
+      (dir = false → Derives W Δ (.conv ty (.neutral (.const i is .Inductive) tes))) →
       Derives W Δ (.conv x y)
   | etaConv {Δ x c cus yes yargs cd induct params fields tx ty} : ¬ IsTypeV x →
       appArgs yes = some yargs → W.decl c = some cd → cd.kind = .Constructor induct params fields →
@@ -764,13 +765,13 @@ inductive Derives (W : World) : Ctx → Form → Prop
       Derives W Δ (.inst (.pi d2 σ2 b2) (.rigidVar k dx) by') →
       Derives W Δ (.cong bx by') → Derives W Δ (.cong (.pi d1 σ1 b1) (.pi d2 σ2 b2))
   | congElimsNil {Δ} : Derives W Δ (.congElims [] [])
-  | congElimsApp {Δ a b xs ys} : Derives W Δ (.cong a b) → Derives W Δ (.congElims xs ys) →
+  | congElimsApp {Δ a b xs ys dir} : (dir = true → Derives W Δ (.cong a b)) → (dir = false → Derives W Δ (.cong b a)) → Derives W Δ (.congElims xs ys) →
       Derives W Δ (.congElims (.app a :: xs) (.app b :: ys))
   | congElimsProj {Δ n i xs ys} : Derives W Δ (.congElims xs ys) →
       Derives W Δ (.congElims (.proj n i :: xs) (.proj n i :: ys))
   /- Spines of equal heads; proofs and absent arguments need no comparison. -/
   | spinesNil {Δ h} : Derives W Δ (.spines h [] [])
-  | spinesApp {Δ h xs ys a b} : Derives W Δ (.spines h xs ys) → Derives W Δ (.conv a b) →
+  | spinesApp {Δ h xs ys a b dir} : Derives W Δ (.spines h xs ys) → (dir = true → Derives W Δ (.conv a b)) → (dir = false → Derives W Δ (.conv b a)) →
       Derives W Δ (.spines h (xs ++ [.app a]) (ys ++ [.app b]))
   | spinesProj {Δ h xs ys n i} : Derives W Δ (.spines h xs ys) →
       Derives W Δ (.spines h (xs ++ [.proj n i]) (ys ++ [.proj n i]))
@@ -946,14 +947,14 @@ abbrev WhnfD (W : World) (Δ : Ctx) (v r : CVal) : Prop := Derives W Δ (.whnf v
 
 abbrev ConvD (W : World) (Δ : Ctx) (x y : CVal) : Prop := Derives W Δ (.conv x y)
 
-/-- A conversion in orientation `dir`, as the argument-checking rules take it. -/
+/-- A recorded conversion in orientation `dir`, including an unordered cache hit. -/
 theorem ConvD.oriented {W Δ x y} (h : ConvD W Δ x y ∨ ConvD W Δ y x) :
     ∃ dir : Bool, (dir = true → ConvD W Δ x y) ∧ (dir = false → ConvD W Δ y x) := by
   rcases h with h | h
   · exact ⟨true, fun _ => h, fun h' => absurd h' (by decide)⟩
   · exact ⟨false, fun h' => absurd h' (by decide), fun _ => h⟩
 
-/-- The conversion an argument-checking rule records, in either orientation. -/
+/-- A conditional recorded conversion yields evidence in either orientation. -/
 theorem ConvD.of_oriented {W Δ x y} {dir : Bool} (h₁ : dir = true → ConvD W Δ x y)
     (h₂ : dir = false → ConvD W Δ y x) : ConvD W Δ x y ∨ ConvD W Δ y x := by
   cases dir

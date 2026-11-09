@@ -219,8 +219,9 @@ theorem conv_unit_body (W : World) (names : verified_arena.Arena env.NameKey)
                             have hconv := (hq4 verdict hr hv).restrict
                               (LocalOrigin.Refines.join (huP3.trans hol) (huY.trans hor))
                             intro Δ'' hcur ho hps hscope
-                            exact .convUnit hnX hnY (hT Δ'' hcur ho) (hP Δ'' hcur ho) hnr hdi
-                              (hrdi.kind.trans hkind) hctor0 hci hck (hY Δ'' hcur ho) (hconv Δ'' hcur ho hps hscope)
+                            exact .convUnit (dir := true) hnX hnY (hT Δ'' hcur ho) (hP Δ'' hcur ho) hnr hdi
+                              (hrdi.kind.trans hkind) hctor0 hci hck (hY Δ'' hcur ho)
+                              (fun _ => hconv Δ'' hcur ho hps hscope) (fun h => Bool.noConfusion h)
                     · exact hfalse out h
               · exact hfalse out h
             · exact hfalse out h
