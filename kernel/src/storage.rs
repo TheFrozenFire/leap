@@ -11,7 +11,7 @@
 //! for Aeneas. The checking algorithms above this interface use ordinary loops
 //! and the same terms as an eagerly decoded store.
 use crate::flat::Image;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::{
     borrow::Borrow,
     hash::Hash,
@@ -21,158 +21,151 @@ use std::{
 
 const PAGE: usize = 256;
 
-pub enum Base<T> {
-    Owned(Vec<T>),
-    Flat {
-        image: Arc<Image>,
-        len: usize,
-        pages: Box<[OnceLock<Box<[T]>>]>,
-        decode: fn(&Image, usize) -> T,
-    },
-    Joined {
-        prefix: Arc<Base<T>>,
-        suffix: Vec<T>,
-    },
+pub struct Base<T> {
+    values: Vec<T>,
+    len: usize,
+    flat: Option<Flat<T>>,
+}
+struct Flat<T> {
+    image: Arc<Image>,
+    prefix_len: usize,
+    tail: Vec<T>,
+    pages: Box<[OnceLock<Box<[T]>>]>,
+    decode: fn(&Image, usize) -> T,
 }
 impl<T> Default for Base<T> {
     fn default() -> Self {
-        Self::Owned(Vec::new())
+        Self::new()
     }
 }
 impl<T> Base<T> {
     pub fn new() -> Self {
-        Self::Owned(Vec::new())
+        Self {
+            values: Vec::new(),
+            len: 0,
+            flat: None,
+        }
     }
     pub fn flat(image: Arc<Image>, len: usize, decode: fn(&Image, usize) -> T) -> Self {
-        Self::Flat {
-            image,
+        Self {
+            values: Vec::new(),
             len,
-            decode,
-            pages: (0..len.div_ceil(PAGE)).map(|_| OnceLock::new()).collect(),
-        }
-    }
-    pub fn len(&self) -> usize {
-        match self {
-            Self::Owned(v) => v.len(),
-            Self::Flat { len, .. } => *len,
-            Self::Joined { prefix, suffix } => prefix.len() + suffix.len(),
-        }
-    }
-    pub fn get(&self, i: usize) -> Option<&T> {
-        if i >= self.len() {
-            return None;
-        }
-        Some(match self {
-            Self::Owned(v) => &v[i],
-            Self::Joined { prefix, suffix } => {
-                if i < prefix.len() {
-                    &prefix[i]
-                } else {
-                    &suffix[i - prefix.len()]
-                }
-            }
-            Self::Flat {
+            flat: Some(Flat {
                 image,
-                len,
-                pages,
+                prefix_len: len,
+                tail: Vec::new(),
                 decode,
-            } => {
-                let page = i / PAGE;
-                let values = pages[page].get_or_init(|| {
-                    let start = page * PAGE;
-                    let end = (start + PAGE).min(*len);
-                    let mut values = Vec::with_capacity(end - start);
-                    for j in start..end {
-                        values.push(decode(image, j));
-                    }
-                    values.into_boxed_slice()
-                });
-                &values[i % PAGE]
-            }
-        })
+                pages: (0..len.div_ceil(PAGE)).map(|_| OnceLock::new()).collect(),
+            }),
+        }
+    }
+    #[inline(always)]
+    pub fn len(&self) -> usize {
+        self.len
+    }
+    /// Direct slice for ordinary frozen terms; packed bases use indexed access.
+    #[inline]
+    pub fn contiguous(&self) -> &[T] {
+        &self.values
+    }
+    #[inline(always)]
+    pub fn get(&self, i: usize) -> Option<&T> {
+        if let Some(value) = self.values.get(i) { return Some(value); }
+        if self.flat.is_none() { return None; }
+        self.get_packed(i)
+    }
+    /// Lookup in the frozen sequence followed by an arena's private suffix.
+    /// Subtracting with wrap lets out-of-range packed-prefix indices miss the
+    /// suffix bounds check before the cold lookup; a well-formed arena cannot
+    /// span that wrap.
+    #[inline(always)]
+    pub fn get_with_tail<'a>(&'a self, i: usize, tail: &'a [T]) -> Option<&'a T> {
+        if let Some(value) = self.values.get(i) { return Some(value); }
+        if let Some(value) = tail.get(i.wrapping_sub(self.len)) { return Some(value); }
+        self.get_packed(i)
+    }
+    #[cold]
+    fn get_packed(&self, i: usize) -> Option<&T> {
+        let flat = self.flat.as_ref()?;
+        if i >= flat.prefix_len { return flat.tail.get(i - flat.prefix_len); }
+        let page = i / PAGE;
+        let values = flat.pages[page].get_or_init(|| self.decode_page(page));
+        Some(&values[i % PAGE])
+    }
+    #[cold]
+    fn decode_page(&self, page: usize) -> Box<[T]> {
+        let flat = self.flat.as_ref().expect("flat prefix");
+        let start = page * PAGE;
+        let end = (start + PAGE).min(flat.prefix_len);
+        let mut values = Vec::with_capacity(end - start);
+        for j in start..end {
+            values.push((flat.decode)(&flat.image, j));
+        }
+        values.into_boxed_slice()
     }
     pub fn capacity(&self) -> usize {
-        match self {
-            Self::Owned(v) => v.capacity(),
-            Self::Flat { len, .. } => *len,
-            Self::Joined { prefix, suffix } => prefix.len() + suffix.capacity(),
+        match &self.flat {
+            Some(flat) => flat.prefix_len + flat.tail.capacity(),
+            None => self.values.capacity(),
         }
     }
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
+    #[inline]
+    pub fn is_empty(&self) -> bool { self.len == 0 }
     pub fn reserve(&mut self, n: usize) {
-        if let Self::Owned(v) = self {
-            v.reserve(n);
+        match &mut self.flat {
+            Some(flat) => flat.tail.reserve(n),
+            None => self.values.reserve(n),
         }
     }
     pub fn append(&mut self, tail: &mut Vec<T>) {
-        if tail.is_empty() {
-            return;
-        }
-        if let Self::Owned(v) = self {
-            if v.is_empty() {
-                std::mem::swap(v, tail);
-            } else {
-                v.append(tail);
-            }
-        } else if let Self::Joined { suffix, .. } = self {
-            suffix.append(tail);
-        } else {
-            *self = Self::Joined {
-                prefix: Arc::new(std::mem::take(self)),
-                suffix: std::mem::take(tail),
-            };
-        }
+        self.len += tail.len();
+        let values = match &mut self.flat {
+            Some(flat) => &mut flat.tail,
+            None => &mut self.values,
+        };
+        if values.is_empty() { std::mem::swap(values, tail); }
+        else { values.append(tail); }
     }
     pub fn can_rewind(&self, n: usize) -> bool {
-        match self {
-            Self::Owned(_) => true,
-            Self::Flat { len, .. } => n >= *len,
-            Self::Joined { prefix, .. } => n >= prefix.len(),
-        }
+        self.flat.as_ref().is_none_or(|flat| n >= flat.prefix_len)
     }
     pub fn truncate(&mut self, n: usize) {
-        match self {
-            Self::Owned(v) => v.truncate(n),
-            Self::Joined { prefix, suffix } => {
-                suffix.truncate(n.checked_sub(prefix.len()).expect("rewind below base"))
-            }
-            Self::Flat { len, .. } => assert!(n >= *len, "rewind below base"),
+        match &mut self.flat {
+            Some(flat) => flat.tail.truncate(n.checked_sub(flat.prefix_len).expect("rewind below base")),
+            None => self.values.truncate(n),
         }
+        self.len = self.len.min(n);
     }
     pub fn split_off(&mut self, n: usize) -> Vec<T> {
-        match self {
-            Self::Owned(v) => v.split_off(n),
-            Self::Joined { prefix, suffix } => {
-                suffix.split_off(n.checked_sub(prefix.len()).expect("rewind below base"))
-            }
-            Self::Flat { len, .. } => {
-                assert_eq!(n, *len);
-                Vec::new()
-            }
-        }
+        let result = match &mut self.flat {
+            Some(flat) => flat.tail.split_off(n.checked_sub(flat.prefix_len).expect("rewind below base")),
+            None => self.values.split_off(n),
+        };
+        self.len = n;
+        result
     }
     pub fn iter(&self) -> impl Iterator<Item = &T> {
         (0..self.len()).map(|i| &self[i])
     }
     #[cfg(test)]
+    pub fn decoded_pages(&self) -> usize {
+        self.flat
+            .as_ref()
+            .map_or(0, |f| f.pages.iter().filter(|p| p.get().is_some()).count())
+    }
+    #[cfg(test)]
     pub fn as_ptr(&self) -> *const T {
-        match self {
-            Self::Owned(v) => v.as_ptr(),
-            _ => panic!("owned base required"),
-        }
+        self.values.as_ptr()
     }
     #[cfg(test)]
     pub fn as_slice(&self) -> &[T] {
-        match self {
-            Self::Owned(v) => v,
-            _ => panic!("owned base required"),
-        }
+        assert!(self.flat.is_none());
+        &self.values
     }
 }
 impl<T> Index<usize> for Base<T> {
     type Output = T;
+    #[inline(always)]
     fn index(&self, i: usize) -> &T {
         self.get(i).expect("base index out of bounds")
     }
@@ -263,7 +256,8 @@ pub struct FlatMap<K, V> {
 }
 pub struct Map<K, V> {
     flat: Option<Arc<FlatMap<K, V>>>,
-    local: FxHashMap<K, Option<V>>,
+    local: FxHashMap<K, V>,
+    removed: FxHashSet<K>,
     len: usize,
 }
 impl<K, V> Default for Map<K, V> {
@@ -271,6 +265,7 @@ impl<K, V> Default for Map<K, V> {
         Self {
             flat: None,
             local: FxHashMap::default(),
+            removed: FxHashSet::default(),
             len: 0,
         }
     }
@@ -280,7 +275,43 @@ impl<K: Clone, V: Clone> Clone for Map<K, V> {
         Self {
             flat: self.flat.clone(),
             local: self.local.clone(),
+            removed: self.removed.clone(),
             len: self.len,
+        }
+    }
+}
+/// Name interning holds one ordinary hash-table probe while building its value.
+pub(crate) enum Entry<'a, K, V> {
+    Occupied(V),
+    Vacant(VacantEntry<'a, K, V>),
+}
+pub(crate) enum VacantEntry<'a, K, V> {
+    Local(std::collections::hash_map::VacantEntry<'a, K, V>),
+    Overlay(&'a mut Map<K, V>, K),
+}
+impl<K: Hash + Eq + StableHash, V> VacantEntry<'_, K, V> {
+    pub fn key(&self) -> &K {
+        match self {
+            Self::Local(entry) => entry.key(),
+            Self::Overlay(_, key) => key,
+        }
+    }
+    pub fn insert(self, value: V) {
+        match self {
+            Self::Local(entry) => { entry.insert(value); }
+            Self::Overlay(map, key) => map.insert(key, value),
+        }
+    }
+}
+impl<K: Hash + Eq + StableHash, V: Clone> Map<K, V> {
+    pub(crate) fn entry(&mut self, key: K) -> Entry<'_, K, V> {
+        if self.flat.is_some() {
+            if let Some(value) = self.get(&key) { return Entry::Occupied(value.clone()); }
+            return Entry::Vacant(VacantEntry::Overlay(self, key));
+        }
+        match self.local.entry(key) {
+            std::collections::hash_map::Entry::Occupied(entry) => Entry::Occupied(entry.get().clone()),
+            std::collections::hash_map::Entry::Vacant(entry) => Entry::Vacant(VacantEntry::Local(entry)),
         }
     }
 }
@@ -293,6 +324,7 @@ impl<K: Hash + Eq + StableHash, V> Map<K, V> {
                 lookup: Lookup::Hash(slots),
             })),
             local: FxHashMap::default(),
+            removed: FxHashSet::default(),
             len,
         }
     }
@@ -304,11 +336,12 @@ impl<K: Hash + Eq + StableHash, V> Map<K, V> {
                 lookup: Lookup::Dense(index),
             })),
             local: FxHashMap::default(),
+            removed: FxHashSet::default(),
             len,
         }
     }
     pub fn len(&self) -> usize {
-        self.len
+        if self.flat.is_none() { self.local.len() } else { self.len }
     }
     pub fn capacity(&self) -> usize {
         self.local.capacity()
@@ -317,15 +350,20 @@ impl<K: Hash + Eq + StableHash, V> Map<K, V> {
                 Lookup::Dense(s) => s.len(),
             })
     }
+    #[inline(always)]
     pub fn get<Q: Hash + Eq + StableHash + ?Sized>(&self, key: &Q) -> Option<&V>
     where
         K: Borrow<Q>,
     {
         if let Some(value) = self.local.get(key) {
-            return value.as_ref();
+            return Some(value);
+        }
+        if self.flat.is_none() || self.removed.contains(key) {
+            return None;
         }
         self.get_base(key)
     }
+    #[cold]
     fn get_base<Q: Hash + Eq + StableHash + ?Sized>(&self, key: &Q) -> Option<&V>
     where
         K: Borrow<Q>,
@@ -369,41 +407,47 @@ impl<K: Hash + Eq + StableHash, V> Map<K, V> {
     {
         self.get(key).is_some()
     }
+    #[inline]
     pub fn insert(&mut self, key: K, value: V) {
+        if self.flat.is_none() {
+            self.local.insert(key, value);
+            return;
+        }
         if !self.contains_key(&key) {
             self.len += 1;
         }
-        self.local.insert(key, Some(value));
+        self.removed.remove(&key);
+        self.local.insert(key, value);
     }
     pub fn remove(&mut self, key: &K) -> bool
     where
         K: Clone,
     {
+        if self.flat.is_none() {
+            return self.local.remove(key).is_some();
+        }
         if !self.contains_key(key) {
             return false;
         }
         if self.get_base(key).is_some() {
-            self.local.insert(key.clone(), None);
-        } else {
-            self.local.remove(key);
+            self.removed.insert(key.clone());
         }
+        self.local.remove(key);
         self.len -= 1;
         true
     }
     /// Enumerating the whole map is a producer operation, not a loading step.
     pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
-        let mut entries = Vec::with_capacity(self.len);
+        let mut entries = Vec::with_capacity(self.len());
         if let Some(flat) = &self.flat {
             for (k, v) in flat.entries.iter() {
-                if !self.local.contains_key(k) {
+                if !self.local.contains_key(k) && !self.removed.contains(k) {
                     entries.push((k, v));
                 }
             }
         }
         for (k, v) in &self.local {
-            if let Some(v) = v {
-                entries.push((k, v));
-            }
+            entries.push((k, v));
         }
         entries.into_iter()
     }
@@ -439,7 +483,8 @@ mod tests {
     }
     #[test]
     fn probing_compares_full_keys_and_overlays_shadow_shared_entries() {
-        let base = Base::Owned(vec![(Key(1), 10), (Key(2), 20), (Key(3), 30)]);
+        let mut base = Base::new();
+        base.append(&mut vec![(Key(1), 10), (Key(2), 20), (Key(3), 30)]);
         let mut map = Map::from_flat(base, Arc::new(table(&[7, 7, 7])));
         let fork = map.clone();
         assert_eq!(map.get(&Key(2)), Some(&20));
@@ -455,6 +500,6 @@ mod tests {
         assert_eq!(map.iter().count(), 3);
         assert!(map.remove(&Key(4)));
         assert!(!map.local.contains_key(&Key(4)));
-        assert!(map.local.contains_key(&Key(1)));
+        assert!(map.removed.contains(&Key(1)));
     }
 }

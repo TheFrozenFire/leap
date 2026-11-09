@@ -1,4 +1,4 @@
-use leap_kernel::{parse, verified_driver};
+include!("modules.rs");
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
@@ -9,7 +9,7 @@ fn main() {
             let export = std::path::PathBuf::from(&args[1]);
             let worker = std::thread::Builder::new()
                 .stack_size(parse::STACK_BYTES)
-                .spawn(move || leap_kernel::snapshot::create(&export));
+                .spawn(move || snapshot::create(&export));
             match worker
                 .expect("snapshot worker")
                 .join()

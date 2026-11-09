@@ -147,8 +147,10 @@ verified_impl! {
         [ requires i < self@.len(),
           ensures *result == self@[i as int], ]
         {
-            if i < self.base.len() { &self.base[i] }
-            else { &self.tail[i - self.base.len()] }
+            #[cfg(not(verus))]
+            { self.base.get_with_tail(i, &self.tail).expect("arena index out of bounds") }
+            #[cfg(verus)]
+            { if i < self.base.len() { &self.base[i] } else { &self.tail[i - self.base.len()] } }
         }
 
         pub fn try_get(&self, i: usize) -> (result: Option<&T>)
@@ -157,12 +159,13 @@ verified_impl! {
             None => i >= self@.len(),
           }, ]
         {
-            if i < self.base.len() {
-                Some(&self.base[i])
-            } else if i - self.base.len() < self.tail.len() {
-                Some(&self.tail[i - self.base.len()])
-            } else {
-                None
+            #[cfg(not(verus))]
+            { self.base.get_with_tail(i, &self.tail) }
+            #[cfg(verus)]
+            {
+                if i < self.base.len() { Some(&self.base[i]) }
+                else if i - self.base.len() < self.tail.len() { Some(&self.tail[i - self.base.len()]) }
+                else { None }
             }
         }
     }

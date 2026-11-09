@@ -656,8 +656,8 @@ enum Step {
 pub struct Engine<'a> {
     pub t: Terms,
     /// The frozen terms, indexed directly; later terms are read through `t`.
-    nodes: Option<&'a crate::storage::Base<Node>>,
-    meta: Option<&'a crate::storage::Base<Meta>>,
+    nodes: &'a [Node],
+    meta: &'a [Meta],
     pub env: &'a Environment,
     s: Store,
     params: Vec<Name>,
@@ -687,8 +687,8 @@ pub struct Engine<'a> {
 struct View<'v, 'a: 'v> {
     t: &'v Terms,
     s: &'v Store,
-    nodes: Option<&'a crate::storage::Base<Node>>,
-    meta: Option<&'a crate::storage::Base<Meta>>,
+    nodes: &'a [Node],
+    meta: &'a [Meta],
     env: &'a Environment,
     locals: &'v [(Expr, Option<Expr>)],
     known: &'v Known,
@@ -834,7 +834,7 @@ impl<'v, 'a> View<'v, 'a> {
 
     #[inline(always)]
     fn meta(self, e: Expr) -> Meta {
-        match self.meta.and_then(|m| m.get(e as usize)) {
+        match self.meta.get(e as usize) {
             Some(&m) => m,
             None => self.t.meta[e as usize],
         }
@@ -848,7 +848,7 @@ impl<'v, 'a> View<'v, 'a> {
 
     #[inline(always)]
     fn node(self, e: Expr) -> &'v Node {
-        match self.nodes.and_then(|n| n.get(e as usize)) {
+        match self.nodes.get(e as usize) {
             Some(n) => n,
             None => &self.t.nodes[e as usize],
         }
@@ -1096,9 +1096,9 @@ impl<'a> Engine<'a> {
             .entry((params.clone(), unsafe_, partial))
             .or_insert(next);
         Self {
+            nodes: nodes.map_or(&[], |b| b.contiguous()),
+            meta: meta.map_or(&[], |b| b.contiguous()),
             t,
-            nodes,
-            meta,
             env,
             s,
             params,

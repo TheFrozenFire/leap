@@ -123,7 +123,7 @@ pub struct Input {
     stores: Vec<Store>,
     /// The value store of the term-level checks of one inductive or
     /// quotient declaration.
-    pub checks: Store,
+    pub(crate) checks: Store,
     dependencies: Vec<bool>,
 }
 /// A count from the input. Counts are at most `u32::MAX`, so sums of a few

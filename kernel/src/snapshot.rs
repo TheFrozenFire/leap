@@ -648,10 +648,7 @@ mod tests {
         let original = fixture();
         write(&original, &f.0).unwrap();
         let mut loaded = load(&f.0, NonZeroUsize::MIN).unwrap();
-        match loaded.t.nodes.base().as_ref() {
-            Base::Flat { pages, .. } => assert!(pages.iter().all(|p| p.get().is_none())),
-            _ => panic!("expected flat base"),
-        }
+        assert_eq!(loaded.t.nodes.base().decoded_pages(),0);
         assert_eq!(original.count, loaded.count);
         for i in 0..original.t.nodes.len() {
             assert_eq!(original.t.nodes[i], loaded.t.nodes[i]);
@@ -674,10 +671,16 @@ mod tests {
         }
         let prefix = original.env.name_map["test"];
         assert_eq!(loaded.t.constant(prefix, &[0, 1]), 1);
+        let frozen_overlay = loaded.t.app(1, 0);
+        let expected = loaded.t.nodes[frozen_overlay as usize].clone();
         let checkpoint = loaded.t.checkpoint();
         loaded.t.freeze();
         let mut fork = loaded.t.fork();
+        assert_eq!(fork.nodes[frozen_overlay as usize], expected);
+        assert!(fork.nodes.try_get(usize::MAX).is_none());
+        assert!(fork.nodes.try_get(checkpoint.0).is_none());
         let added = fork.app(0, 0);
+        assert_eq!(fork.nodes[added as usize], Node::App(0, 0));
         assert_eq!(loaded.t.nodes.len(), checkpoint.0);
         fork.rewind(checkpoint);
         assert_eq!(fork.nodes.len(), checkpoint.0);

@@ -118,7 +118,11 @@ impl Environment {
     }
     fn intern_name(&mut self, key: NameKey) -> Name {
         let n = Name::try_from(self.names.len()).expect("name arena exhausted its index type");
-        if let Some(&found) = self.name_intern.get(&key) { return found; }
+        let entry = match self.name_intern.entry(key) {
+            crate::storage::Entry::Occupied(found) => return found,
+            crate::storage::Entry::Vacant(entry) => entry,
+        };
+        let key = entry.key().clone();
         let (pre, part) = match &key {
             NameKey::Root => return 0,
             NameKey::Str(pre, part) => (
@@ -149,7 +153,7 @@ impl Environment {
             text.push_str(&part);
             text.into()
         };
-        self.name_intern.insert(key.clone(), n);
+        entry.insert(n);
         self.name_keys.push(key);
         self.names.push(display.clone());
         copy_on_write(&mut self.name_map).insert(display, n);
