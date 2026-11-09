@@ -245,6 +245,7 @@ import Proof.Inductive.VerifySupplied
 import Proof.Inductive.WorldClosure
 import Proof.Levels
 import Proof.Levels.Arena
+import Proof.Levels.Base
 import Proof.Levels.Cache
 import Proof.Levels.Choices
 import Proof.Levels.Comparison
@@ -1406,6 +1407,7 @@ import Proof.Spec.QuotientReading
 import Proof.Spec.Read
 import Proof.Spec.Records
 import Proof.Spec.RecursorIota
+import Proof.Spec.Storage
 import Proof.Spec.SupportAgreement
 import Proof.Spec.SupportProjection
 import Proof.Telescope

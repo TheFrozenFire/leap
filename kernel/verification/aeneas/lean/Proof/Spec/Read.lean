@@ -1,6 +1,6 @@
 module
 
-public import Kernel.Shell
+public import Proof.Spec.Storage
 public import ConLeche.Denotes
 
 @[expose] public section
@@ -10,17 +10,6 @@ open Aeneas Aeneas.Std Result
 namespace Kernel.Proof.Spec
 
 noncomputable section
-
-/-- The logical contents of a frozen base: ordinary values or the immutable
-packed sequence followed by its frozen append suffix. -/
-def baseData (base : storage.Base α) : List α :=
-  match base.flat with
-  | none => base.values.val
-  | some flat => (show List α from flat.pages) ++ flat.tail.val
-
-/-- The logical contents of an arena, independent of freezing and private suffixes. -/
-def arenaData (a : verified_arena.Arena α) : List α :=
-  baseData (alloc.sync.Arc.deref a.base) ++ a.tail.val
 
 /-- Append-only growth: every occupied index retains its value. -/
 def ArenaExtends (a b : verified_arena.Arena α) : Prop :=
