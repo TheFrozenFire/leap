@@ -4,3 +4,5 @@ pub mod check;
 pub mod format;
 pub mod formatter;
 pub mod names;
+pub mod parenthesizer;
+pub mod sanitize;
