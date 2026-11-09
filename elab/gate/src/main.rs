@@ -110,14 +110,14 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    if args.len() != 4 {
-        eprintln!("usage: leap-gate EXPORT FRAGMENTS OUT");
+    if args.len() != 5 {
+        eprintln!("usage: leap-gate EXPORT CORPUS FRAGMENTS OUT");
         std::process::exit(2);
     }
     let worker = std::thread::Builder::new()
         .name("gate".into())
         .stack_size(parse::STACK_BYTES)
-        .spawn(move || gate::run(&args[1], &args[2], &args[3]))
+        .spawn(move || gate::run(&args[1], &args[2], &args[3], &args[4]))
         .expect("gate thread");
     std::process::exit(worker.join().map_or(1, |r| r));
 }

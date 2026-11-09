@@ -64,7 +64,7 @@ EOF
       run "$env" "$d/corpus.jsonl" "$d" --module-env > "$d/run.log" 2>&1 || status=$?
     echo "$part $p: $(grep elaborated "$d/run.log" || echo 'no summary') (exit $status)"
     KERNEL_THREADS=${KERNEL_THREADS:-8} "$s/heavy-run" systemd-run --user --scope -q -p MemoryMax=24G \
-      "$here/gate/target/release/leap-gate" "$corpus/$p-env/export.ndjson" "$d/fragments.ndjson" "$d/gate.jsonl" 2>&1 | tail -1
+      "$here/gate/target/release/leap-gate" "$corpus/$p-env/export.ndjson" "$d/corpus.jsonl" "$d/fragments.ndjson" "$d/gate.jsonl" 2>&1 | tail -1
   done
 done
 python3 "$here/verif.py" "$out" "$corpus/baseline.jsonl"

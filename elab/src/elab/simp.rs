@@ -3225,7 +3225,10 @@ impl<C: Core> Elab<C> {
         let xe = self.m.st().fvar(x);
         let hv = match r.proof {
             None => xe,
-            Some(p) => self.mk_const_app("Eq.mp", &[crate::level::LevelStore::ZERO], &[ty, r.expr, p, xe]),
+            Some(p) => {
+                let u = self.m.get_level(ty)?;
+                self.mk_const_app("Eq.mp", &[u], &[ty, r.expr, p, xe])
+            }
         };
         if self.is_false(r.expr) {
             let u = self.m.get_level(target)?;
@@ -3477,7 +3480,10 @@ impl<C: Core> Elab<C> {
         let r = self.simp(&mut ctx, et)?;
         let h = match r.proof {
             None => e,
-            Some(p) => self.mk_const_app("Eq.mp", &[crate::level::LevelStore::ZERO], &[et, r.expr, p, e]),
+            Some(p) => {
+                let u = self.m.get_level(et)?;
+                self.mk_const_app("Eq.mp", &[u], &[et, r.expr, p, e])
+            }
         };
         let t = self.m.instantiate_mvars(t);
         if self.is_false(r.expr) {

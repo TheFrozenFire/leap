@@ -5,6 +5,7 @@ use super::super::Elab;
 use crate::core::Core;
 use crate::expr::{E, Expr};
 use crate::meta::{MKind, R, Transparency};
+use crate::name::Name;
 
 /// A rewrite of `e`: the new expression and the proof `e = expr`, `None` when nothing changed or the change is
 /// definitional (Lean's `Simp.Result`).
@@ -67,7 +68,7 @@ impl<C: Core> Elab<C> {
                     e = self.m.st().head_beta(r);
                     continue;
                 }
-                let e2 = self.m.whnf_core(e);
+                let e2 = self.m.st().head_beta(e);
                 if e2 == e {
                     break;
                 }
@@ -99,13 +100,72 @@ impl<C: Core> Elab<C> {
         }
         let c = self.m.st_ref().const_name(self.m.st_ref().app_fn(e))?;
         if matches!(self.m.const_kind(c), Some(crate::env::Kind::Rec { .. })) {
-            let r = self.m.whnf_core(e);
-            return (r != e).then_some(r);
+            return self.reduce_rec_once(e);
         }
         if self.m.info().aux_recursors.contains(&c) || self.m.info().no_confusion.contains(&c) {
             return self.m.with_transparency(Transparency::All, |m| m.unfold_definition(e));
         }
         None
+    }
+
+    /// Lean's `reduceRec`: one iota step of a recursor application whose major premise is (after `whnf`, and eta for a
+    /// structure) a constructor application.
+    fn reduce_rec_once(&mut self, e: Expr) -> Option<Expr> {
+        let (f, args) = self.m.st_ref().app_args(e);
+        let E::Const(rec, us) = self.m.st_ref().get(f) else { return None };
+        let ci = self.m.find(rec)?.clone();
+        let crate::env::Kind::Rec { nparams, nindices, nmotives, nminors, rules, all, .. } = &ci.kind else { return None };
+        let (np, pre) = (*nparams as usize, (*nparams + *nmotives + *nminors) as usize);
+        let major_idx = pre + *nindices as usize;
+        if major_idx >= args.len() {
+            return None;
+        }
+        let mut major = self.m.whnf(args[major_idx]);
+        if self.m.st_ref().const_name(self.m.st_ref().app_fn(major)).is_none_or(|c| !rules.iter().any(|r| r.ctor == c)) {
+            major = self.struct_eta_ctor(all.first().copied()?, major)?;
+        }
+        let (mf, margs) = self.m.st_ref().app_args(major);
+        let ctor = self.m.st_ref().const_name(mf)?;
+        let rule = rules.iter().find(|r| r.ctor == ctor)?;
+        let usv = self.m.st_ref().lv.list_get(us).to_vec();
+        let rhs = self.m.st().instantiate_lparams(rule.rhs, &ci.lparams, &usv);
+        let nfields = rule.nfields as usize;
+        if margs.len() < nfields {
+            return None;
+        }
+        let mut r = self.m.st().apps(rhs, &args[..pre]);
+        r = self.m.st().apps(r, &margs[margs.len() - nfields..]);
+        Some(self.m.st().apps(r, &args[major_idx + 1..]))
+    }
+
+    /// Lean's `toCtorWhenStructure` for the structure `ind`: `major` as its constructor applied to the projection
+    /// functions of `major`; `None` unless `major`'s type is `ind` and not a proposition.
+    fn struct_eta_ctor(&mut self, ind: Name, major: Expr) -> Option<Expr> {
+        let (ctor, nparams, nfields) = self.m.is_structure_like(ind)?;
+        let t = self.m.infer(major).ok()?;
+        let t = self.m.whnf(t);
+        let (tf, targs) = self.m.st_ref().app_args(t);
+        let E::Const(d, us) = self.m.st_ref().get(tf) else { return None };
+        if d != ind || self.m.is_prop(t) {
+            return None;
+        }
+        let params = targs[..nparams as usize].to_vec();
+        let si = self.m.info().structures.get(&ind).cloned();
+        let c = self.m.st().cnst_l(ctor, us);
+        let mut r = self.m.st().apps(c, &params);
+        for i in 0..nfields {
+            let pf = si.as_ref().and_then(|si| si.field(*si.field_names.get(i as usize)?).map(|fi| fi.proj_fn));
+            let p = match pf {
+                Some(pf) => {
+                    let pc = self.m.st().cnst_l(pf, us);
+                    let pc = self.m.st().apps(pc, &params);
+                    self.m.st().app(pc, major)
+                }
+                None => self.m.st().mk(E::Proj(ind, i, major)),
+            };
+            r = self.m.st().app(r, p);
+        }
+        Some(r)
     }
 
     fn rw_matcher_core(&mut self, thm: crate::name::Name, ma: &super::matcher_app::MatcherApp, e: Expr) -> R<Option<Rewrite>> {
