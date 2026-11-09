@@ -776,6 +776,7 @@ import Proof.Nbe.DerivesCases
 import Proof.Nbe.DomainFootprintBE
 import Proof.Nbe.DomainPrefix
 import Proof.Nbe.DomainPrefixInv
+import Proof.Nbe.EliminationTyping
 import Proof.Nbe.ElimsBE
 import Proof.Nbe.ElimsFootprintBE
 import Proof.Nbe.ElimsLoopFootprintBE
@@ -919,7 +920,6 @@ import Proof.Nbe.NatConstructorNames
 import Proof.Nbe.NatPredecessorBC
 import Proof.Nbe.NatPrimitiveBE
 import Proof.Nbe.NativeFootprint
-import Proof.Nbe.NativeStepsTyped
 import Proof.Nbe.NeedsBC
 import Proof.Nbe.NeedsBE
 import Proof.Nbe.NeedsBR
@@ -1019,6 +1019,7 @@ import Proof.Nbe.Readback
 import Proof.Nbe.Reads
 import Proof.Nbe.Realize
 import Proof.Nbe.Rebuild
+import Proof.Nbe.RecursorEliminations
 import Proof.Nbe.RecursorOwners
 import Proof.Nbe.RecursorRuleTyping
 import Proof.Nbe.Reduction
@@ -1099,6 +1100,7 @@ import Proof.Nbe.SizedRename
 import Proof.Nbe.SortFootprintBT
 import Proof.Nbe.SortLevelPrefix
 import Proof.Nbe.SortPrimitiveBE
+import Proof.Nbe.SourceInstantiation
 import Proof.Nbe.SpineAllocationBE
 import Proof.Nbe.SpineCollect
 import Proof.Nbe.SpineCollectSupport
@@ -1137,6 +1139,8 @@ import Proof.Nbe.SubstRootPrimitiveBR
 import Proof.Nbe.Support
 import Proof.Nbe.TableBE
 import Proof.Nbe.TableClearable
+import Proof.Nbe.TagVariant
+import Proof.Nbe.TagVariantSupport
 import Proof.Nbe.TelescopeClosure
 import Proof.Nbe.TelescopeFootprint
 import Proof.Nbe.TelescopeSignature
@@ -1150,6 +1154,7 @@ import Proof.Nbe.TermStore
 import Proof.Nbe.TransportObstruction
 import Proof.Nbe.TypeDescriptorFootprintBT
 import Proof.Nbe.TypeLevelFootprintBT
+import Proof.Nbe.TypedOrientation
 import Proof.Nbe.TypingBodies
 import Proof.Nbe.TypingCacheBT
 import Proof.Nbe.TypingCheckedBT
@@ -1180,8 +1185,11 @@ import Proof.Nbe.UnderTypeLevel
 import Proof.Nbe.UnfoldFootprint
 import Proof.Nbe.Unit
 import Proof.Nbe.UnitFootprint
+import Proof.Nbe.UniverseDeclarationSupport
+import Proof.Nbe.UniverseInstanceScope
 import Proof.Nbe.UniverseNativeBT
 import Proof.Nbe.UniverseScopeBT
+import Proof.Nbe.UniverseSpecialization
 import Proof.Nbe.UniverseSyntaxBT
 import Proof.Nbe.UnorderedCacheReplayBC
 import Proof.Nbe.UnorderedConversionSound
@@ -1190,6 +1198,8 @@ import Proof.Nbe.ValidatedSignatures
 import Proof.Nbe.ValueBinderLevelPrefix
 import Proof.Nbe.ValueTypeAgreement
 import Proof.Nbe.ValueTypeFootprintBT
+import Proof.Nbe.VariantEvidence
+import Proof.Nbe.VariantTyping
 import Proof.Nbe.WhnfPrefix
 import Proof.QuoteBlock
 import Proof.Reader.BytewiseNatural
