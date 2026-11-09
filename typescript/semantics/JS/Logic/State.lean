@@ -125,10 +125,10 @@ def NoIndexProps (o : Obj) : Prop :=
 /-- String prototype methods certified by the logic. -/
 def stringMethodNames : List String := ["slice", "startsWith", "includes", "indexOf"]
 
-/-- Array prototype methods with callbacks or searches certified by the logic. -/
+/-- Array prototype methods with callbacks, searches or removals certified by the logic. -/
 def arrayMethodNames : List String :=
   ["filter", "map", "some", "every", "find", "findIndex", "forEach", "reduce", "includes", "indexOf",
-   "concat", "join"]
+   "concat", "join", "pop", "shift"]
 
 /-- The realm has the built-ins whose specifications the logic proves: `Object.prototype` ends
 prototype chains, `Array.prototype` inherits from it and has `push`, `slice`, `constructor`

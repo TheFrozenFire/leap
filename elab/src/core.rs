@@ -161,6 +161,8 @@ pub trait Core {
     fn dt_path(&mut self, e: Expr) -> R<Vec<crate::meta::discr::Key>>;
     /// Whether the current declaration sees entries module `m` added (see `Meta::visible_module`).
     fn visible_module(&self, m: u32) -> bool;
+    /// Whether the current declaration sees an entry module `m` added on declaration `n` (see `Meta::visible_entry`).
+    fn visible_entry(&self, m: u32, n: Name) -> bool;
 }
 
 /// The reference core: Lean's `MetaM` on terms.
@@ -467,6 +469,9 @@ impl Core for Meta {
     }
     fn visible_module(&self, m: u32) -> bool {
         Meta::visible_module(self, m)
+    }
+    fn visible_entry(&self, m: u32, n: Name) -> bool {
+        Meta::visible_entry(self, m, n)
     }
     fn dt_path(&mut self, e: Expr) -> R<Vec<crate::meta::discr::Key>> {
         Meta::dt_path(self, e)
