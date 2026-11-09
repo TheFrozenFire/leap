@@ -71,6 +71,10 @@ impl<C: Core> Elab<C> {
             self.m.add_entry(&rec).map_err(crate::meta::Ex::Error)?;
             self.effects.entries.push(rec);
         }
+        for rec in std::mem::take(&mut self.new_entries) {
+            self.m.add_entry(&rec).map_err(crate::meta::Ex::Error)?;
+            self.effects.entries.push(rec);
+        }
         Ok(())
     }
 
@@ -106,12 +110,14 @@ impl<C: Core> Elab<C> {
     /// Lean's `Frontend` state for a new file: the module `module` (a `module` file when `module_file`), with no
     /// scopes open, no options set, and none of the module's matchers or auxiliary lemmas made yet.
     pub fn new_file(&mut self, module: Name, module_file: bool) {
+        self.in_file = true;
         self.module = module;
         self.module_file = module_file;
         self.scope = Scope::default();
         self.scopes.clear();
         self.file_namespaces.clear();
         self.new_namespaces.clear();
+        self.new_entries.clear();
         self.module_matchers.clear();
         self.module_aux_lemmas.clear();
         self.effects = CommandEffects::default();
@@ -136,9 +142,6 @@ impl<C: Core> Elab<C> {
         let k = d.kind();
         if k != self.k.theorem && k != self.k.definition && k != self.k.abbrev {
             return err(format!("declaration not supported: {}", self.m.st_ref().names.display(k)));
-        }
-        if mods.arg(1).nargs() > 0 {
-            return err("declaration attributes not supported yet");
         }
         if mods.has_atom("unsafe") || mods.has_atom("partial") {
             return err("unsafe and partial declarations not supported yet");
@@ -211,11 +214,46 @@ impl<C: Core> Elab<C> {
             self.register_name_prefixes(c.name)?;
             self.effects.consts.push(c);
         }
+        // The declaration's attributes, after `addDecl` (Lean's `applyAttributes`).
+        let attrs: Vec<Syntax> = if mods.arg(1).nargs() > 0 { mods.arg(1).arg(0).arg(1).args().to_vec() } else { Vec::new() };
+        for a in attrs.iter().filter(|a| a.atom_val().is_none()) {
+            self.apply_attr(name, a)?;
+        }
         if el.kind == super::decl::DeclKind::Abbrev {
             // `abbrev` is `@[reducible]`.
             let rec = serde_json::json!({ "reducibility": crate::run::name_json(&self.m.st_ref().names, name), "status": "reducible", "scope": null });
-            self.m.add_entry(&rec).map_err(crate::meta::Ex::Error)?;
-            self.effects.entries.push(rec);
+            self.new_entries.push(rec);
+        }
+        Ok(())
+    }
+
+    /// Lean's attribute application in a file: `inst`, an `attrInstance`, applied to the constant `decl`, its
+    /// elaboration data records queued for the end of the command. Code generation hints leave no record;
+    /// reducibility is a record when global and the scope's when `local` or `scoped`; an attribute without a record
+    /// kind (`implemented_by`, `extern`, …) is an error naming it.
+    pub(super) fn apply_attr(&mut self, decl: Name, inst: &Syntax) -> R<()> {
+        let local = inst.arg(0).has_atom("local") || inst.arg(0).has_atom("scoped");
+        let attr = inst.arg(1);
+        let name = attr.head_token(&self.m.st().names);
+        let (red, status) = match name.as_str() {
+            // Code generation hints, which no record carries.
+            "inline" | "noinline" | "macro_inline" | "always_inline" | "inline_if_reduce" | "specialize" | "nospecialize"
+            | "never_extract" | "csimp" => return Ok(()),
+            // Taken up when the declaration is elaborated: whether importers see its body (the `Exported` its
+            // constants are added with).
+            "expose" | "no_expose" => return Ok(()),
+            "reducible" => (crate::info::Red::Reducible, "reducible"),
+            "irreducible" => (crate::info::Red::Irreducible, "irreducible"),
+            "semireducible" => (crate::info::Red::Semireducible, "semireducible"),
+            "instance_reducible" => (crate::info::Red::InstanceReducible, "instanceReducible"),
+            "implicit_reducible" => (crate::info::Red::ImplicitReducible, "implicitReducible"),
+            _ => return err(format!("attribute not supported: {name}")),
+        };
+        if local {
+            self.scope.local_red.push((decl, red));
+        } else if red != crate::info::Red::Semireducible {
+            let rec = serde_json::json!({ "reducibility": crate::run::name_json(&self.m.st_ref().names, decl), "status": status, "scope": null });
+            self.new_entries.push(rec);
         }
         Ok(())
     }
@@ -390,10 +428,12 @@ impl<C: Core> Elab<C> {
     /// The commands of the corpus's preamble, the scope commands before its declaration, as `elab_command` runs
     /// them; the variables in scope after them.
     pub fn process_preamble(&mut self, cmds: &[Syntax]) -> R<Vec<Var>> {
+        self.in_file = false;
         self.scope = Scope::default();
         self.scopes.clear();
         self.file_namespaces.clear();
         self.new_namespaces.clear();
+        self.new_entries.clear();
         for c in cmds {
             self.scope_command(c)?;
         }

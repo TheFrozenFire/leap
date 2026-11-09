@@ -110,6 +110,11 @@ pub struct Elab<C: Core> {
     pub file_namespaces: rustc_hash::FxHashSet<Name>,
     /// The namespaces the current command registered that importers do not know yet.
     pub new_namespaces: Vec<Name>,
+    /// The elaboration data records the current command made, for importers (`TermElab.lean meta`'s kinds).
+    pub new_entries: Vec<serde_json::Value>,
+    /// Whether commands come from a file being built (`new_file`), rather than a corpus preamble's replay, whose
+    /// effects are already in the snapshot.
+    pub in_file: bool,
     /// The short name of the declaration being elaborated (Lean's `shortDeclName`), for recursive calls.
     pub decl_short: Name,
     /// The enclosing scopes, outermost first.
@@ -208,6 +213,8 @@ impl<C: Core> Elab<C> {
             scopes: Vec::new(),
             file_namespaces: rustc_hash::FxHashSet::default(),
             new_namespaces: Vec::new(),
+            new_entries: Vec::new(),
+            in_file: false,
             decl_short: Name::ANON,
             effects: command::CommandEffects::default(),
             parser_view: None,
