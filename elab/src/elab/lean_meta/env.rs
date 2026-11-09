@@ -40,6 +40,9 @@ pub struct Exts {
     /// `.olean.private` part) rather than the exported ones (its `.olean`); all when the declarations do not see their
     /// modules' environments.
     pub visible: Option<FxHashMap<usize, bool>>,
+    /// Why the current module's view is incomplete (a module outside the meta layer's imports, in a run that is no
+    /// file build): Lean code does not run in it.
+    pub module_error: Option<String>,
     /// The persistent Lean names `contains` found in this declaration and module (a constant found stays found
     /// until either changes), by address, and the persistent environment object last checked.
     pub found: rustc_hash::FxHashSet<usize>,
@@ -455,15 +458,17 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
 pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)]) {
     let index: FxHashMap<String, usize> = rt.host.im.modules.iter().enumerate().map(|(i, m)| (lean_rt::name::name_string(m.name), i)).collect();
     let mut visible = FxHashMap::default();
+    let mut missing = None;
     for (n, private) in view {
         let Some(&i) = index.get(n) else {
-            if super::file_build() {
-                continue;
+            if !super::file_build() && missing.is_none() {
+                missing = Some(format!("meta layer: module {n} is not among LEAP_LEAN_IMPORTS's"));
             }
-            panic!("meta layer: module {n} is not among LEAP_LEAN_IMPORTS's")
+            continue;
         };
         visible.insert(i, *private);
     }
+    rt.host.exts.module_error = missing;
     if rt.host.exts.visible.as_ref() == Some(&visible) {
         return;
     }

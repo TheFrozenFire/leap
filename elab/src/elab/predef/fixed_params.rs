@@ -196,7 +196,7 @@ impl FixedParamPerms {
 
 impl<C: Core> Elab<C> {
     /// Lean's `getParamRevDeps`.
-    fn param_rev_deps(&mut self, value: Expr) -> Vec<Vec<usize>> {
+    pub(super) fn param_rev_deps(&mut self, value: Expr) -> Vec<Vec<usize>> {
         let saved = self.m.lctx();
         let (xs, _) = self.lambda_telescope(value);
         let mut out = Vec::new();

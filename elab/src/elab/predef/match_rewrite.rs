@@ -63,11 +63,11 @@ impl<C: Core> Elab<C> {
         if matches!(head.as_deref(), Some("PSum.casesOn" | "PSigma.casesOn")) {
             let mut e = e;
             loop {
-                if let Some(r) = self.reduce_matcher_app(e) {
+                if let Some(r) = self.reduce_rec_matcher(e) {
                     e = self.m.st().head_beta(r);
                     continue;
                 }
-                let e2 = self.m.st().head_beta(e);
+                let e2 = self.m.whnf_core(e);
                 if e2 == e {
                     break;
                 }
@@ -86,6 +86,26 @@ impl<C: Core> Elab<C> {
                 Ok(Rewrite { expr: e, proof: None })
             }
         }
+    }
+
+    /// Lean's `reduceRecMatcher?`: a matcher application reduced to its alternative, a recursor application by its
+    /// rule, an auxiliary recursor (`casesOn`, `recOn`, `brecOn`) or `noConfusion` application unfolded.
+    pub(super) fn reduce_rec_matcher(&mut self, e: Expr) -> Option<Expr> {
+        if !matches!(self.m.st_ref().get(e), E::App(..)) {
+            return None;
+        }
+        if let Some(r) = self.reduce_matcher_app(e) {
+            return Some(r);
+        }
+        let c = self.m.st_ref().const_name(self.m.st_ref().app_fn(e))?;
+        if matches!(self.m.const_kind(c), Some(crate::env::Kind::Rec { .. })) {
+            let r = self.m.whnf_core(e);
+            return (r != e).then_some(r);
+        }
+        if self.m.info().aux_recursors.contains(&c) || self.m.info().no_confusion.contains(&c) {
+            return self.m.with_transparency(Transparency::All, |m| m.unfold_definition(e));
+        }
+        None
     }
 
     fn rw_matcher_core(&mut self, thm: crate::name::Name, ma: &super::matcher_app::MatcherApp, e: Expr) -> R<Option<Rewrite>> {

@@ -85,7 +85,8 @@ pub struct MatcherInfo {
     pub uelim_pos: Option<u32>,
     /// The name of each discriminant's equation hypothesis (`h : d = p`), if it has one.
     pub discr_hnames: Vec<Option<Name>>,
-    /// For each alternative that later ones overlap, the indices of those later alternatives.
+    /// For each alternative that earlier ones overlap, the indices of those earlier alternatives (Lean's
+    /// `Overlaps`: an overlapped alternative to the alternatives overlapping it).
     pub overlaps: Vec<(u32, Vec<u32>)>,
 }
 
@@ -280,6 +281,57 @@ impl FlatSet {
     }
 }
 
+/// A simp set as a run sees it: the mapped one, then what the run added to it. Theorem indices run on from the
+/// mapped set's into the added ones.
+#[derive(Clone, Copy)]
+pub struct SimpSetView<'a> {
+    flat: Option<&'a FlatSet>,
+    added: Option<&'a SimpSet>,
+}
+
+impl<'a> SimpSetView<'a> {
+    /// The index of the first added theorem: the added trees' indices are numbered from it.
+    pub fn added_from(&self) -> u32 {
+        self.flat.map_or(0, |f| f.thms.len() as u32)
+    }
+    pub fn thm(&self, i: u32) -> SetThm {
+        let n = self.added_from();
+        if i < n {
+            return self.flat.expect("a mapped theorem").thm(i);
+        }
+        let t = &self.added.expect("an added theorem").thms[(i - n) as usize];
+        SetThm { origin: t.origin, inv: t.inv, proof: t.proof, prio: t.prio, perm: t.perm, rfl: t.rfl, scope: t.scope, module: t.module }
+    }
+    /// The discrimination tree path of theorem `i`'s left side.
+    pub fn keys(&self, i: u32) -> Vec<crate::meta::discr::Key> {
+        let n = self.added_from();
+        if i < n {
+            return self.flat.expect("a mapped theorem").keys(i);
+        }
+        self.added.expect("an added theorem").thms[(i - n) as usize].keys.clone()
+    }
+    /// The mapped set's tree of pre or post theorems.
+    pub fn trie(&self, post: bool) -> Option<crate::meta::discr::FlatTrie<'static>> {
+        self.flat.map(|f| if post { f.post } else { f.pre })
+    }
+    /// The tree of the theorems the run added, its values numbered from [`SimpSetView::added_from`] on.
+    pub fn added_trie(&self, post: bool) -> Option<&'a crate::meta::discr::Trie> {
+        self.added.map(|s| if post { &s.post } else { &s.pre })
+    }
+    /// Declarations unfolded by the set, with the namespace that scopes them and the module that added them.
+    pub fn unfold(&self) -> impl Iterator<Item = (Name, Option<Name>, u32)> + 'a {
+        let flat = self.flat.into_iter().flat_map(|f| f.unfold());
+        flat.chain(self.added.into_iter().flat_map(|s| s.unfold.iter().copied()))
+    }
+    /// The equation lemmas of definition `c` in the set, with the module that added them.
+    pub fn unfold_thms(&self, c: Name) -> Option<(&'a [Name], u32)> {
+        if let Some(x) = self.flat.and_then(|f| f.unfold_thms(c)) {
+            return Some(x);
+        }
+        self.added.and_then(|s| s.unfold_thms.get(&c)).map(|(ns, m)| (ns.as_slice(), *m))
+    }
+}
+
 /// The simp sets by name, mapped from `simp.bin`.
 #[derive(Default)]
 pub struct SimpSets(FxHashMap<Name, FlatSet>);
@@ -293,6 +345,9 @@ impl SimpSets {
     }
     pub fn values(&self) -> impl Iterator<Item = &FlatSet> {
         self.0.values()
+    }
+    pub fn names(&self) -> impl Iterator<Item = Name> + '_ {
+        self.0.keys().copied()
     }
     /// Write `sets` to `path`, after the stamp of the snapshot whose name table holds their names and the
     /// fingerprint of the types they are written as: a header, a directory of the arrays below as byte ranges,
@@ -433,7 +488,8 @@ pub struct Info {
     /// The simp sets, mapped from `simp.bin`.
     #[serde(skip)]
     pub simp_sets: SimpSets,
-    /// The simp sets while the data is read, which `save` writes to `simp.bin`.
+    /// The simp sets while the data is read, which `save` writes to `simp.bin`; during a run, what the run adds to
+    /// them (`Meta::add_entry`), which [`Info::simp_set`] shows after the mapped sets.
     #[serde(skip)]
     simp_data: FxHashMap<Name, SimpSet>,
     pub simprocs: Vec<SimprocEntry>,
