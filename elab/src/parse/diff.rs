@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use std::rc::Rc;
 
 /// One JSON line: syntax trees nest deeper than serde_json's default limit.
-fn parse_json(line: &str) -> Value {
+pub(crate) fn parse_json(line: &str) -> Value {
     use serde::Deserialize;
     let mut de = serde_json::Deserializer::from_str(line);
     de.disable_recursion_limit();
@@ -96,7 +96,7 @@ fn first_diff(ours: &Value, stock: &Value, path: &mut Vec<String>) -> String {
 }
 
 /// The end of stock's command: the trailing whitespace end of its last token.
-fn stock_end(v: &Value) -> Option<u64> {
+pub(crate) fn stock_end(v: &Value) -> Option<u64> {
     if let Some(s) = v.get("s").and_then(Value::as_array)
         && s.first().and_then(Value::as_str) == Some("o")
         && (v.get("a").is_some() || v.get("i").is_some())
@@ -108,8 +108,8 @@ fn stock_end(v: &Value) -> Option<u64> {
 
 /// The namespace scope as the file's own `namespace`, `section`, `end` and `open` commands make it (what the
 /// elaborator's scope tracks).
-struct NsTrack<'a> {
-    cur: Name,
+pub(crate) struct NsTrack<'a> {
+    pub(crate) cur: Name,
     opened: Vec<Name>,
     stack: Vec<(Name, Vec<Name>)>,
     namespaces: &'a FxHashSet<Name>,
@@ -127,8 +127,11 @@ impl NsScope for NsTrack<'_> {
     }
 }
 
-impl NsTrack<'_> {
-    fn update(&mut self, names: &mut Names, stx: &Stx) {
+impl<'a> NsTrack<'a> {
+    pub(crate) fn new(namespaces: &'a FxHashSet<Name>) -> NsTrack<'a> {
+        NsTrack { cur: Name::ANON, opened: Vec::new(), stack: Vec::new(), namespaces }
+    }
+    pub(crate) fn update(&mut self, names: &mut Names, stx: &Stx) {
         let Some(k) = stx.node_kind() else { return };
         let ident = |s: &Stx| if let Stx::Ident(_, _, n) = s { Some(*n) } else { None };
         match names.display(k).as_str() {
@@ -200,7 +203,7 @@ pub struct Stats {
 }
 
 /// Apply the change stock's command made to the parser state (measurement scaffolding only).
-fn apply_stock_state(ps: &mut Parsers, src: &mut Src, scope: &mut super::engine::Scope, s: &Value) {
+pub(crate) fn apply_stock_state(ps: &mut Parsers, src: &mut Src, scope: &mut super::engine::Scope, s: &Value) {
     for t in s["tokAdd"].as_array().into_iter().flatten() {
         scope.tokens.insert(t.as_str().unwrap());
     }
@@ -245,7 +248,7 @@ fn apply_stock_state(ps: &mut Parsers, src: &mut Src, scope: &mut super::engine:
 /// changes stock's commands make are applied after each command (measurement scaffolding only).
 #[allow(clippy::too_many_arguments)]
 pub fn diff_file(ps: &mut Parsers, srcenv: &mut Src, namespaces: &FxHashSet<Name>, export: &Export, src: &str, stock: &str, scaffold: bool, name: &str, st: &mut Stats) {
-    let mut ns = NsTrack { cur: Name::ANON, opened: Vec::new(), stack: Vec::new(), namespaces };
+    let mut ns = NsTrack::new(namespaces);
     let mut fe = None;
     let mut ok = true;
     for (idx, line) in stock.lines().enumerate() {
@@ -452,7 +455,7 @@ pub fn main(args: &[String]) {
     }
 }
 
-fn collect(dir: &std::path::Path, out: &mut Vec<String>) {
+pub(crate) fn collect(dir: &std::path::Path, out: &mut Vec<String>) {
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let p = e.path();
         if p.is_dir() {
