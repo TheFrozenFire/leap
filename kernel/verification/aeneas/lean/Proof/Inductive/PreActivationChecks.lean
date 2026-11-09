@@ -1,5 +1,6 @@
 import Proof.Inductive.ComputationPhase
 import Proof.Inductive.RuleChecking
+import Proof.Terms.EvalConstruction
 
 open Aeneas Aeneas.Std Result Kernel.Proof.Spec Proof.Fixpoint
 
@@ -91,10 +92,24 @@ structure RecursorCheckCalls (before : check.Checker) (declaration : env.Decl)
     signatureChecker declaration.ty leadingCount = ok (.Ok (leadingArguments, signatureTail), telescopeChecker)
   application : inductive.RecursorApp
   recursorName : application.name = declaration.name
+  recursorLevels : application.levels = levels.deref
+  prefixArguments : alloc.vec.Vec U32
+  prefixCall : alloc.vec.Vec.truncate alloc.alloc.Global leadingArguments prefixCount = ok prefixArguments
+  recursorPrefix : application.prefix = prefixArguments.deref
   ruleChecker : check.Checker
   majorType : U32
   majorBody : U32
   majorCall : check.Checker.pi telescopeChecker signatureTail = ok (.Ok (majorType, majorBody), ruleChecker)
+  majorHead : U32
+  majorArguments : small_args.Arguments
+  majorUniverses : expr_ast.universe_args.UniverseArgs
+  majorSpineCall : term.Terms.spine ruleChecker.en.t majorType = ok (majorHead, majorArguments)
+  majorNode : (arenaData ruleChecker.en.t.scope.nodes)[majorHead.val]? =
+    some (.Const application.induct majorUniverses)
+  majorUniverseSlice : expr_ast.universe_args.UniverseArgs.Insts.CoreOpsDerefDerefSliceU32.deref
+    majorUniverses = ok application.induct_levels
+  majorArgumentSlice : small_args.Arguments.Insts.CoreOpsDerefDerefSliceU32.deref
+    majorArguments = ok application.induct_args
   checked : RuleCheckSequence application ruleChecker rules.val after
 
 /-- A passing recursor check supplies the signature check and the ordered calls for every proposed rule without using installed rule-typing certificates. -/
@@ -121,23 +136,33 @@ theorem recursor_rules_preActivation_checks {before after declaration}
         dsimp! (config := {zeta := true, iota := true, proj := true}) only at run
         split at run
         · obtain ⟨_, _, run⟩ := bind_eq_ok run; simp at run
-        · obtain ⟨_, _, run⟩ := bind_eq_ok run
-          obtain ⟨prefixArguments, _, run⟩ := bind_eq_ok run
+        · obtain ⟨prefixCountAgain, prefixCountAgainCall, run⟩ := bind_eq_ok run
+          cases Result.ok_injective (prefixCountCall.symm.trans prefixCountAgainCall)
+          obtain ⟨prefixArguments, prefixCall, run⟩ := bind_eq_ok run
           obtain ⟨⟨verdict, exposed⟩, majorCall, run⟩ := bind_eq_ok run
           cases verdict with
           | Err error => simp at run
           | Ok pair =>
             rcases pair with ⟨major, body⟩
             dsimp! (config := {zeta := true, iota := true, proj := true}) only at run
-            obtain ⟨⟨head, arguments⟩, _, run⟩ := bind_eq_ok run
-            obtain ⟨_, _, run⟩ := bind_eq_ok run
-            obtain ⟨_, _, run⟩ := bind_eq_ok run
-            obtain ⟨_, _, run⟩ := bind_eq_ok run
-            obtain ⟨node, _, run⟩ := bind_eq_ok run
-            cases node <;> try { obtain ⟨_, _, run⟩ := bind_eq_ok run; simp at run }
-            case Const majorName universeArguments =>
-              obtain ⟨_, _, run⟩ := bind_eq_ok run
-              obtain ⟨_, _, run⟩ := bind_eq_ok run
+            obtain ⟨⟨head, arguments⟩, majorSpineCall, run⟩ := bind_eq_ok run
+            obtain ⟨storage, storageCall, run⟩ := bind_eq_ok run
+            cases Result.ok_injective storageCall
+            obtain ⟨offset, offsetCall, run⟩ := bind_eq_ok run
+            have offsetEq : offset.val = head.val := by
+              simp only [lift] at offsetCall
+              cases Result.ok_injective offsetCall
+              exact U32.cast_Usize_val_eq head
+            obtain ⟨storedNode, indexed, run⟩ := bind_eq_ok run
+            obtain ⟨node, cloned, run⟩ := bind_eq_ok run
+            rw [Terms.clone_node storedNode] at cloned
+            cases Result.ok_injective cloned
+            cases storedNode <;> try { obtain ⟨_, _, run⟩ := bind_eq_ok run; simp at run }
+            case Const =>
+              rename_i majorName universeArguments originalRun
+              dsimp! (config := {zeta := true, iota := true, proj := true}) only at run
+              obtain ⟨universeSlice, majorUniverseSlice, run⟩ := bind_eq_ok run
+              obtain ⟨argumentSlice, majorArgumentSlice, run⟩ := bind_eq_ok run
               obtain ⟨iter, iteration, run⟩ := bind_eq_ok run
               simp only [SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter] at iteration
               cases Result.ok_injective iteration
@@ -156,9 +181,15 @@ theorem recursor_rules_preActivation_checks {before after declaration}
                   leadingCount := leadingCount, leadingCountCall := leadingCountCall,
                   leadingArguments := leadingArguments, signatureTail := rest, telescopeChecker := telescope,
                   telescopeCall := telescopeCall,
-                  application := _, recursorName := rfl, ruleChecker := exposed,
-                  majorType := major, majorBody := body, majorCall := majorCall,
-                  checked := by simpa [alloc.vec.Vec.val] using sequence after (.inl rfl) }⟩
+                  application := ⟨declaration.name, levels.deref, prefixArguments.deref, majorName, universeSlice, argumentSlice⟩,
+                  checked := by simpa [alloc.vec.Vec.val] using sequence after (.inl rfl),
+                  recursorName := rfl, recursorLevels := rfl,
+                  prefixArguments := prefixArguments, prefixCall := prefixCall, recursorPrefix := rfl,
+                  ruleChecker := exposed, majorType := major, majorBody := body, majorCall := majorCall,
+                  majorHead := head, majorArguments := arguments, majorUniverses := universeArguments,
+                  majorSpineCall := majorSpineCall,
+                  majorNode := by simpa only [offsetEq] using Terms.node_index indexed,
+                  majorUniverseSlice := majorUniverseSlice, majorArgumentSlice := majorArgumentSlice }⟩
               | inr result =>
                 cases Result.ok_injective run
                 exact ⟨{
@@ -171,9 +202,15 @@ theorem recursor_rules_preActivation_checks {before after declaration}
                   leadingCount := leadingCount, leadingCountCall := leadingCountCall,
                   leadingArguments := leadingArguments, signatureTail := rest, telescopeChecker := telescope,
                   telescopeCall := telescopeCall,
-                  application := _, recursorName := rfl, ruleChecker := exposed,
-                  majorType := major, majorBody := body, majorCall := majorCall,
-                  checked := by simpa [alloc.vec.Vec.val] using sequence after (.inr rfl) }⟩
+                  application := ⟨declaration.name, levels.deref, prefixArguments.deref, majorName, universeSlice, argumentSlice⟩,
+                  checked := by simpa [alloc.vec.Vec.val] using sequence after (.inr rfl),
+                  recursorName := rfl, recursorLevels := rfl,
+                  prefixArguments := prefixArguments, prefixCall := prefixCall, recursorPrefix := rfl,
+                  ruleChecker := exposed, majorType := major, majorBody := body, majorCall := majorCall,
+                  majorHead := head, majorArguments := arguments, majorUniverses := universeArguments,
+                  majorSpineCall := majorSpineCall,
+                  majorNode := by simpa only [offsetEq] using Terms.node_index indexed,
+                  majorUniverseSlice := majorUniverseSlice, majorArgumentSlice := majorArgumentSlice }⟩
 
 /-- Every proposed recursor in an accepted computation phase has its pre-install checker creation, signature check and ordered successful rule checks. -/
 theorem check_computation_rules_preActivation_checks {before after declarations}
