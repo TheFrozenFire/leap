@@ -61,7 +61,7 @@ theorem installedDeclarationsCheckedHistory
   have finalInvariant : Inv target state.ghost state.frame names first.en := by
     simpa only [worldEq] using state.invariant
   have installer := add_worldMatches_and_core accepted initialMatching
-    ⟨sourceShape.1, sourceShape.2.1⟩ finalInvariant ⟨finalShape.1, finalShape.2.1⟩
+    sourceCreated finalInvariant ⟨finalShape.1, finalShape.2.1⟩
     syntaxGrowth worldGrowth typeSources constructorSources fieldLevels ruleSources
     stringExposure cacheOrientation projectionHead
   have historyReads : ArenaHistorySnapshot batches first.en.t first.en.env := by

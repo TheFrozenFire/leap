@@ -22,6 +22,23 @@ private theorem recursion_predicate (recursive reflexive : Bool) (i : inductive.
   dsimp! (config := {zeta := true, iota := true, proj := true}) only
   split <;> rfl
 
+/-- Executed preparation of an inductive block retains its first formal
+parameter vector, universe construction and reserved-name allocation. -/
+structure InstallerPreparation (before prepared : parse.Input)
+    (inds : Slice inductive.Ind) (recnames : Slice U32) where
+  store : nbe.Store
+  default : nbe.Store.Insts.CoreDefaultDefault.default = ok store
+  first : inductive.Ind
+  firstRead : Slice.index_usize inds 0#usize = ok first
+  levels : alloc.vec.Vec U32
+  terms : term.Terms
+  construction : term.Terms.param_levels before.t first.d.params.deref = ok (levels, terms)
+  names : Slice U32
+  allocated : alloc.vec.Vec U32
+  allocatedRead : allocated.deref = recnames
+  naming : inductive.reserved_recursor_names {before with t := terms, checks := store}
+    names = ok (allocated, prepared)
+
 /-- The public inductive installer generates its recursors, verifies every supplied replacement, and validates the reserved declarations. The final environment differs from generation's environment exactly by the verified source replacements. -/
 theorem add_installation {before after value}
     (h : inductive.add before value = ok (.Ok (), after)) :
@@ -35,9 +52,10 @@ theorem add_installation {before after value}
       (∀ former ∈ inds.val, former.recursive = recursive ∧ former.reflexive = reflexive) ∧
       (∀ declaration ∈ generated.val,
         lookupDecl generatedState.env declaration.name = ok (some declaration)) ∧
-      prepared.env.decls.contents = before.env.decls.contents := by
+      prepared.env.decls.contents = before.env.decls.contents ∧
+      Nonempty (InstallerPreparation before prepared inds recnames) := by
   unfold inductive.add at h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨initialStore, defaultStore, h⟩ := bind_eq_ok h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨shape, _, h⟩ := bind_eq_ok h
   cases shape with
@@ -59,9 +77,15 @@ theorem add_installation {before after value}
           simp at h
         | false =>
           simp only [Bool.false_eq_true, ↓reduceIte] at h
-          iterate 5
+          iterate 2
             obtain ⟨_, _, h⟩ := bind_eq_ok h
-          obtain ⟨⟨levels, terms⟩, _, h⟩ := bind_eq_ok h
+          obtain ⟨blockNames, _, h⟩ := bind_eq_ok h
+          obtain ⟨first, firstRead, h⟩ := bind_eq_ok h
+          obtain ⟨formalParameters, copiedParameters, h⟩ := bind_eq_ok h
+          have formalEq := Reader.vec_clone_result (clone := core.clone.CloneU32)
+            (fun _ => rfl) copiedParameters
+          subst formalParameters
+          obtain ⟨⟨levels, terms⟩, construction, h⟩ := bind_eq_ok h
           obtain ⟨ctorRecords, _, h⟩ := bind_eq_ok h
           cases ctorRecords with
           | Err error => simp at h
@@ -147,11 +171,18 @@ theorem add_installation {before after value}
                                         have result := List.any_eq_false.mp flags.symm former
                                           (by simpa [alloc.vec.Vec.deref, alloc.vec.Vec.val] using member)
                                         exact flags_guard (by simpa only [Bool.not_eq_true] using result)
-                                      · have typeFrame := read_inds_frame readTypesCall
-                                        have ctorFrame := read_ctors_frame readCtorsCall
-                                        have recFrame := read_recs_frame readRecsCall
-                                        have namingFrame := reserved_recursor_names_declarations namingCall
-                                        simpa only [recFrame, ctorFrame, typeFrame] using
-                                          congrArg (·.contents) namingFrame
+                                      · constructor
+                                        · have typeFrame := read_inds_frame readTypesCall
+                                          have ctorFrame := read_ctors_frame readCtorsCall
+                                          have recFrame := read_recs_frame readRecsCall
+                                          have namingFrame := reserved_recursor_names_declarations namingCall
+                                          simpa only [recFrame, ctorFrame, typeFrame] using
+                                            congrArg (·.contents) namingFrame
+                                        · refine ⟨⟨initialStore, defaultStore, first, ?_, levels, terms, ?_, blockNames.deref, recnames, rfl, ?_⟩⟩
+                                          · simpa only [alloc.vec.Vec.index, core.slice.index.Usize.index, Slice.index_usize,
+                                              Slice.getElem?_Usize_eq, alloc.vec.Vec.deref, alloc.vec.Vec.val, Slice.from_val] using firstRead
+                                          · simpa only [read_inds_frame readTypesCall] using construction
+                                          · simpa only [read_recs_frame readRecsCall, read_ctors_frame readCtorsCall,
+                                              read_inds_frame readTypesCall] using namingCall
 
 end Kernel.Proof.Inductive
