@@ -29,7 +29,6 @@ function runLean(source) {
 const blocked = [
   ['counting_sort.ts', 'verification supports numbers, Booleans, strings, records, pairs of primitives, arrays of these and arrays of arrays, not any'],
   ['cycle_sort.ts', 'cannot find a measure for this loop; add a @decreases tag'],
-  ['quick_sort.ts', 'unsupported Math.random'],
 ];
 
 try {
@@ -57,6 +56,12 @@ try {
     assert.equal(accepted.output.trim(), '', 'TheAlgorithms/BellmanFord.lean: accepted proofs must be warning-free');
   }
   console.log('Verified semantic link and shortest walks or negative cycles: bellmanFord');
+  {
+    const accepted = runLean(readFileSync(join(examples, 'TheAlgorithms/QuickSort.lean'), 'utf8'));
+    assert.equal(accepted.status, 0, accepted.output);
+    assert.equal(accepted.output.trim(), '', 'TheAlgorithms/QuickSort.lean: accepted proofs must be warning-free');
+  }
+  console.log('Verified semantic links and sorted permutations for every random stream: QuickSort');
 
   // The upstream heap's loop condition: the postcondition of sinkDown is refuted at the input
   // [1, 0], which #ts_check finds, and inserting 0, 0, 1 extracts 0, 1, 0.
@@ -119,7 +124,7 @@ end Unfixed
   const upstreamBinary = (await load(original('search/binary_search.ts'))).binarySearchIterative;
   const localBinary = (await load(readFileSync(join(here, 'shallow/binary_search.ts'), 'utf8'))).binarySearchIterative;
   const upstreamQuickSort = (await load(original('sorts/quick_sort.ts'))).QuickSort;
-  const localQuickSort = (await load(readFileSync(join(here, 'blocked/quick_sort.ts'), 'utf8'))).QuickSort;
+  const localQuickSort = (await load(readFileSync(join(here, 'quick_sort.ts'), 'utf8'))).QuickSort;
   const randomStreams = [[0], [0.5], [1 - Number.EPSILON / 2], [0, 0.25, 0.75, 1 - Number.EPSILON / 2]];
   function randomSort(sort, xs, stream) {
     const random = Math.random;

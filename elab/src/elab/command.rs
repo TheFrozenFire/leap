@@ -161,7 +161,12 @@ impl<C: Core> Elab<C> {
         } else if k == self.k.end {
             self.end_scopes(c.arg(1).arg(0).ident_name())?;
         } else if k == self.k.open {
+            // Lean's `activateScoped` for the namespaces it opens.
+            let before = self.scope.active.len();
             self.process_open(&c.arg(1))?;
+            for i in before..self.scope.active.len() {
+                self.effects.parser.push(ParserEffect::Activate(self.scope.active[i]));
+            }
         } else if k == self.k.variable {
             for b in c.arg(1).args() {
                 let mut vars = std::mem::take(&mut self.scope.vars);

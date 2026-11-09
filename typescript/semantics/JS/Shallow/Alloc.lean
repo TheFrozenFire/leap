@@ -52,7 +52,7 @@ world that keeps every cell of the state. -/
 def SimObj {α : Type} [Shape α] (Δ : Fn ν) (scs : List (Scope ν)) (e : Expr) (f : σ → Option α) (weak : Bool) :
     Prop :=
   ∀ L E es s st a, RepL Δ L (E :: es) scs s st → f s = some a →
-    Total (evalExpr · E e) ⟨fun v st' => World st' ∧ Extends st st' ∧ ∃ l, v = .object l ∧
+    Total (evalExpr · E e) ⟨fun v st' => World st' ∧ Extends st st' ∧ st'.host = st.host ∧ ∃ l, v = .object l ∧
       (Shape.toS a).Holds st' l ∧ ObjFrom Δ L scs s st weak l, fun _ _ => False⟩ st
 
 omit [VarNames ν] in
@@ -76,7 +76,7 @@ theorem ObjFrom.realm {L : ν → Loc} {Es : List EnvLoc} {s : σ} {st : State} 
 theorem SimObj.weaken {α : Type} [Shape α] {e : Expr} {f : σ → Option α} {weak : Bool} (h : SimObj Δ scs e f weak) :
     SimObj Δ scs e f true := by
   intro L E es s st a hr ha
-  refine Total.mono (h L E es s st a hr ha) (fun v st' ⟨hw, hx, l, hv, hh, hf⟩ => ⟨hw, hx, l, hv, hh, ?_⟩)
+  refine Total.mono (h L E es s st a hr ha) (fun v st' ⟨hw, hx, hh', l, hv, hh, hf⟩ => ⟨hw, hx, hh', l, hv, hh, ?_⟩)
     (fun _ _ h => h)
   rcases hf with hf | ⟨-, hf⟩
   · exact .inl hf
@@ -106,13 +106,13 @@ world that keeps every cell. -/
 def SimElems {α : Type} [Prim α] (Δ : Fn ν) (scs : List (Scope ν)) (elems : List ArrayElem)
     (f : σ → Option (Array α)) : Prop :=
   ∀ L E es s st a, RepL Δ L (E :: es) scs s st → f s = some a →
-    Total (evalElems · E elems) ⟨fun vals st' => World st' ∧ Extends st st' ∧
+    Total (evalElems · E elems) ⟨fun vals st' => World st' ∧ Extends st st' ∧ st'.host = st.host ∧
       vals = (a.toList.map Enc.enc).map some, fun _ _ => False⟩ st
 
 theorem elems_nil {α : Type} [Prim α] : SimElems (α := α) Δ scs [] (fun (_ : σ) => some #[]) := by
   intro L E es s st a hr ha
   cases ha
-  exact evalElems_nil ⟨hr.world, Extends.refl st, rfl⟩
+  exact evalElems_nil ⟨hr.world, Extends.refl st, rfl, rfl⟩
 
 /-- An element without effects. -/
 theorem elems_expr {α : Type} [Prim α] {e : Expr} {fe : σ → Option α} {rest : List ArrayElem}
@@ -123,7 +123,7 @@ theorem elems_expr {α : Type} [Prim α] {e : Expr} {fe : σ → Option α} {res
   obtain ⟨x, hx, r, hrr, rfl⟩ := ha
   obtain ⟨ev, -⟩ := he L E es s st x hrep hx
   refine evalElems_expr (Total.of_converges (evalP_converges e ev) ?_)
-  refine Total.mono (hr L E es s st r hrep hrr) (fun vals st' ⟨hw, hx', hv⟩ => ⟨hw, hx', ?_⟩) (fun _ _ h => h)
+  refine Total.mono (hr L E es s st r hrep hrr) (fun vals st' ⟨hw, hx', hh', hv⟩ => ⟨hw, hx', hh', ?_⟩) (fun _ _ h => h)
   rw [hv]; simp
 
 /-- A spread element over an array variable. -/
@@ -138,9 +138,9 @@ theorem elems_spreadVar {α : Type} [Prim α] {sl : Slot ν} (hsl : sl ∈ scs.f
   have hl := hrep.read_obj hsl hinit (hget s) rfl
   have hd : DenseArray st (L sl.var) ((get s).toList.map Enc.enc) := hrep.holds ⟨sl, hsl, rfl, hinit⟩ (hget s) rfl
   refine evalElems_spread (Total.of_converges (evalP_converges (.ident _) (v := .object (L sl.var))
-    (by simpa [evalP] using hl)) ⟨_, _, rfl, hrep.world, hd, fun st2 hw2 hx2 => ?_⟩)
-  refine Total.mono (hr L E es s st2 r (hrep.extend hw2 hx2) hrr)
-    (fun vals st' ⟨hw, hx', hv⟩ => ⟨hw, hx2.trans hx', ?_⟩) (fun _ _ h => h)
+    (by simpa [evalP] using hl)) ⟨_, _, rfl, hrep.world, hd, fun st2 hw2 hx2 hh2 => ?_⟩)
+  refine Total.mono (hr L E es s st2 r (hrep.extend hw2 hx2 hh2) hrr)
+    (fun vals st' ⟨hw, hx', hh', hv⟩ => ⟨hw, hx2.trans hx', hh'.trans hh2, ?_⟩) (fun _ _ h => h)
   rw [hv]; simp
 
 /-- A spread element over an object-valued expression. -/
@@ -150,10 +150,10 @@ theorem elems_spreadObj {α : Type} [Prim α] {e : Expr} {fe : σ → Option (Ar
   intro L E es s st a hrep ha
   simp only [Option.bind_eq_some_iff, Option.map_eq_some_iff] at ha
   obtain ⟨x, hx, r, hrr, rfl⟩ := ha
-  refine evalElems_spread (Total.mono (he L E es s st x hrep hx) (fun v st1 ⟨hw1, hx1, l, hv, hd, _⟩ =>
-    ⟨l, _, hv, hw1, hd, fun st2 hw2 hx2 => ?_⟩) (fun _ _ h => h))
-  refine Total.mono (hr L E es s st2 r ((hrep.extend hw1 hx1).extend hw2 hx2) hrr)
-    (fun vals st' ⟨hw, hx', hv'⟩ => ⟨hw, (hx1.trans hx2).trans hx', ?_⟩) (fun _ _ h => h)
+  refine evalElems_spread (Total.mono (he L E es s st x hrep hx) (fun v st1 ⟨hw1, hx1, hh1, l, hv, hd, _⟩ =>
+    ⟨l, _, hv, hw1, hd, fun st2 hw2 hx2 hh2 => ?_⟩) (fun _ _ h => h))
+  refine Total.mono (hr L E es s st2 r ((hrep.extend hw1 hx1 hh1).extend hw2 hx2 hh2) hrr)
+    (fun vals st' ⟨hw, hx', hh', hv'⟩ => ⟨hw, (hx1.trans hx2).trans hx', (hh'.trans hh2).trans hh1, ?_⟩) (fun _ _ h => h)
   rw [hv']; simp
 
 /-- An array of at most `2^32 - 1` elements, the arrays JavaScript can allocate. -/
@@ -168,7 +168,7 @@ theorem simObj_array {α : Type} [Prim α] {elems : List ArrayElem} {f : σ → 
   unfold arrayOf at hs
   split at hs <;> cases hs
   rename_i hsize
-  refine evalExpr_array (Total.mono (h L E es s st a hr ha') (fun vals st1 ⟨hw1, hx1, hv⟩ => ?_) (fun _ _ h => h))
+  refine evalExpr_array (Total.mono (h L E es s st a hr ha') (fun vals st1 ⟨hw1, hx1, hh1, hv⟩ => ?_) (fun _ _ h => h))
   subst hv
   refine ⟨by simpa using hsize, ?_⟩
   rw [literalArray_some]
@@ -176,7 +176,7 @@ theorem simObj_array {α : Type} [Prim α] {elems : List ArrayElem} {f : σ → 
       st1.objs.size (denseArray st1.intrinsics.arrayPrototype (a.toList.map Enc.enc)) :=
     ObjWF.denseArray hw1.arrayPrototype_lt (by simpa using hsize) fun w hw => by
       obtain ⟨x, -, rfl⟩ := List.mem_map.1 hw; exact Prim.valid x _
-  refine ⟨hw1.pushObj hwf, hx1.trans (Extends.pushObj _), st1.objs.size, rfl, ?_, .inl hx1.objs_size⟩
+  refine ⟨hw1.pushObj hwf, hx1.trans (Extends.pushObj _), hh1, st1.objs.size, rfl, ?_, .inl hx1.objs_size⟩
   show DenseArray _ _ _
   simp [DenseArray, State.obj?]
 
@@ -247,7 +247,7 @@ theorem simObj_slice {α : Type} [Prim α] {sl : Slot ν} (hsl : sl ∈ scs.flat
       (ObjWF.denseArray hr.world.arrayPrototype_lt (by simp; omega) fun w hw => by
         obtain ⟨x, -, rfl⟩ := List.mem_map.1 (List.mem_of_mem_drop (List.mem_of_mem_take hw))
         exact Prim.valid x _)
-    refine ⟨hw', Extends.pushObj _, st.objs.size, rfl, ?_, .inl (Nat.le_refl _)⟩
+    refine ⟨hw', Extends.pushObj _, rfl, st.objs.size, rfl, ?_, .inl (Nat.le_refl _)⟩
     show DenseArray _ _ _
     simp only [DenseArray, State.obj?, Array.getElem?_push_size, List.length_map, Array.length_toList]
     rw [extract_map]
@@ -391,11 +391,11 @@ theorem total_recordParts {st₀ : State} {E : EnvLoc} {l : Loc} (hw₀ : World 
       (parts.map Prod.snd).map (evalP st₀ E) = vs.map some → (∀ v ∈ vs, ∀ m, v ≠ .object m) →
       Total (fun k => recordParts k E l parts) ⟨fun _ st' => World st' ∧ Extends st₀ st' ∧
         st'.objs.size = st.objs.size ∧ (∀ m, m ≠ l → st'.obj? m = st.obj? m) ∧ st'.intrinsics = st.intrinsics ∧
-        st'.obj? l = some (recordObject st.intrinsics.objectPrototype (done ++ dataFields (parts.map Prod.fst) vs)),
-        fun _ _ => False⟩ st
+        st'.obj? l = some (recordObject st.intrinsics.objectPrototype (done ++ dataFields (parts.map Prod.fst) vs)) ∧
+        st'.host = st.host, fun _ _ => False⟩ st
   | [], vs, done, st, hw, hx, ho, _, _, _, _, hv, _ => by
     cases vs with
-    | nil => exact recordParts_nil ⟨hw, hx, rfl, fun _ _ => rfl, rfl, by simpa [dataFields] using ho⟩
+    | nil => exact recordParts_nil ⟨hw, hx, rfl, fun _ _ => rfl, rfl, by simpa [dataFields] using ho, rfl⟩
     | cons => simp at hv
   | (k, e) :: rest, vs, done, st, hw, hx, ho, hfree, hnd, hproto, hfn, hv, hprim => by
     cases vs with
@@ -431,7 +431,7 @@ theorem total_recordParts {st₀ : State} {E : EnvLoc} {l : Loc} (hw₀ : World 
         simp only [List.lookup, hb]
       refine Total.mono (total_recordParts hw₀ hl rest vs _ _ hw' hx' ho' hfree' hnd.2 hproto.2
         (fun p hp => hfn p (by simp [hp])) hvs (fun w hw m => hprim w (by simp [hw]) m))
-        (fun _ st'' ⟨h1, h2, h3, h4, h5, h6⟩ => ⟨h1, h2, by simpa using h3, fun m hm => ?_, h5, ?_⟩) (fun _ _ h => h)
+        (fun _ st'' ⟨h1, h2, h3, h4, h5, h6, h7⟩ => ⟨h1, h2, by simpa using h3, fun m hm => ?_, h5, ?_, h7⟩) (fun _ _ h => h)
       · rw [h4 m hm]; simp [Ne.symm hm]
       · rw [h6]; simp [dataFields]
 
@@ -455,7 +455,7 @@ theorem simObj_record {α : Type} [Record α] (keys : List JSString) {exprs : Li
   refine Total.mono (total_recordParts hr.world (Nat.le_refl _) (keys.zip exprs) vs [] _ hw1 (Extends.pushObj _)
     (by simp) (by simp) (by rw [hzip1]; exact hnd) (by rw [hzip1]; exact hproto)
     (fun p hp => hfn p.2 (by rw [← hzip2]; exact List.mem_map_of_mem hp)) (by rw [hzip2]; exact hev) hprim)
-    (fun _ st' ⟨h1, h2, _, _, _, h6⟩ => ⟨h1, h2, st.objs.size, rfl, ?_, .inl (Nat.le_refl _)⟩) (fun _ _ h => h)
+    (fun _ st' ⟨h1, h2, _, _, _, h6, h7⟩ => ⟨h1, h2, h7, st.objs.size, rfl, ?_, .inl (Nat.le_refl _)⟩) (fun _ _ h => h)
   show st'.obj? st.objs.size = some (recordObject st'.intrinsics.objectPrototype (Record.fields a))
   rw [h6, hfa, hzip1, h2.intrinsics]
   simp
@@ -479,6 +479,7 @@ theorem sim_declObj {α : Type} [Shape α] [DecidableEq ν] {kind : DeclKind} (h
     (hpin : sl.var ∉ Δ.pins.map Prod.fst)
     (upd : σ → α → σ) (hval : ∀ s a, Vars.val (upd s a) sl.var = Shape.toS a)
     (hother : ∀ s a y, y ≠ sl.var → Vars.val (upd s a) y = Vars.val s y)
+    (hrand : ∀ s a, Vars.rand (upd s a) = Vars.rand s)
     (hf : ∀ fn, e ≠ .function fn) (hc : ∀ n c, e ≠ .class n c) (A : List (Scope ν) → Prop) :
     Sim (ρ := ρ) Δ (sc :: scs) (.decl kind [(.ident (VarNames.name sl.var), some e)])
       (SM.step fun s => (f s).map (upd s)) (sc.initSlot sl.var :: scs) A := by
@@ -489,10 +490,10 @@ theorem sim_declObj {α : Type} [Shape α] [DecidableEq ν] {kind : DeclKind} (h
   have hm : (SM.step (ρ := ρ) fun s => (f s).map (upd s)) s = .ok () (upd s a) := by simp [SM.step, ha]
   rw [hm]
   refine evalStmt_labeled (evalLabeled_decl (evalDecls_cons hk ?_))
-  refine Total.mono (evalNamed_expr hf hc (he L E es s st a hr ha)) (fun v st1 ⟨hw1, hx1, l, hv, hd, hfrom⟩ => ?_)
+  refine Total.mono (evalNamed_expr hf hc (he L E es s st a hr ha)) (fun v st1 ⟨hw1, hx1, hh1, l, hv, hd, hfrom⟩ => ?_)
     (fun _ _ h => h)
   subst hv
-  have hr1 := hr.extend hw1 hx1
+  have hr1 := hr.extend hw1 hx1 hh1
   have hobj' : (Vars.val (upd s a) sl.var).isObj = true := by rw [hval]; exact Shape.obj a
   have hL' : ∀ y, y ≠ sl.var → updL L sl.var l y = L y := fun y hy => by simp [updL, hy]
   have hLx : updL L sl.var l sl.var = l := by simp [updL]
@@ -544,7 +545,7 @@ theorem sim_declObj {α : Type} [Shape α] [DecidableEq ν] {kind : DeclKind} (h
     · have hyw : y ∈ Δ.writable := hwy.resolve_left (hweak hw)
       have hyz : z ≠ y := fun e => hzw (e ▸ hyw)
       exact ((hr.nest y hy).1 _ hm).2.2 z hz hoz hyz (.inl hyw) |>.1 rfl
-  obtain ⟨r, hrE, hlk, hr'⟩ := hr1.declareAt (L' := updL L sl.var l) hsl hun (hother s a) hL'
+  obtain ⟨r, hrE, hlk, hr'⟩ := hr1.declareAt (L' := updL L sl.var l) hsl hun (hother s a) (hrand s a) hL'
     (by rw [hLx, SVal.enc_obj hobj']; exact hd.lt (Shape.obj a))
     (SVal.ok_of_obj hobj' (by rw [hval]; exact Shape.noInst a)) (by rw [hval]; exact Shape.noInst a) hprem hnest (.inl hpin)
   rw [SVal.enc_obj hobj', hLx] at hr'
@@ -561,7 +562,7 @@ theorem sim_returnObj {α : Type} [Shape α] {e : Expr} {f : σ → Option α} {
   | some a =>
     simp only
     refine evalStmt_labeled (evalLabeled_return (Total.mono (he L E es s st a hr hf)
-      (fun v st' ⟨hw, hx, l, hv, hd, hfrom⟩ => ⟨L, scs, rfl, hr.extend hw hx, l, hv, hd, ?_⟩) (fun _ _ h => h.elim)))
+      (fun v st' ⟨hw, hx, hh, l, hv, hd, hfrom⟩ => ⟨L, scs, rfl, hr.extend hw hx hh, l, hv, hd, ?_⟩) (fun _ _ h => h.elim)))
     rcases hfrom with hfr | ⟨-, z, hz, hoz, -, rfl⟩
     · exact .inl (Nat.le_trans hr.keeps.objs_size hfr)
     · exact (hr.objs z hz hoz).2.2.2
@@ -584,7 +585,8 @@ theorem eff_push {α : Type} [Prim α] {sl : Slot ν} (hsl : sl ∈ scs.flatten)
     (get : σ → Array α) (hget : ∀ s, Vars.val s sl.var = .arr ((get s).toList.map Enc.enc))
     {e : Expr} {fe : σ → Option α} (he : SimPure Δ scs e fe) (hpe : pureSyntax e = true)
     (set : σ → Array α → σ) (hval : ∀ s a, Vars.val (set s a) sl.var = .arr (a.toList.map Enc.enc))
-    (hother : ∀ s a y, y ≠ sl.var → Vars.val (set s a) y = Vars.val s y) :
+    (hother : ∀ s a y, y ≠ sl.var → Vars.val (set s a) y = Vars.val s y)
+    (hrand : ∀ s a, Vars.rand (set s a) = Vars.rand s) :
     SimEff (ρ := ρ) Δ scs (.call (.member (.ident (VarNames.name sl.var)) "push") [.expr e])
       (SM.step fun s => (fe s).bind fun v => (pushA (get s) v).map (set s)) := by
   intro E es s st ⟨L, hr⟩ hns
@@ -600,7 +602,7 @@ theorem eff_push {α : Type} [Prim α] {sl : Slot ν} (hsl : sl ∈ scs.flatten)
   have hr' := hr.writeArr ⟨sl, hsl, rfl, hinit⟩ hwr (hget s)
     (vs' := ((get s).push v).toList.map Enc.enc) (by simp; omega)
     (fun w hw => by obtain ⟨x, -, rfl⟩ := List.mem_map.1 hw; exact Prim.valid x st)
-    (hval s _) (hother s _)
+    (hval s _) (hother s _) (hrand s _)
   refine evalExpr_call_push hr.world (by simpa [evalPure] using hl) hd
     (by rw [evalPure_eq_evalP e hpe]; exact ev) (by simpa using hsize) ⟨set s ((get s).push v), ?_, L, ?_⟩
   · simp [SM.step, hv, pushA, hsize]
@@ -618,6 +620,7 @@ theorem eff_field {α β : Type} [Record α] [Enc β] {sl : Slot ν} (hsl : sl �
     (hrep : ∀ (r : α) (b : β), replaceData (Record.fields r) (.string (ofString key)) (Enc.enc b) = Record.fields (setF r b))
     (set : σ → α → σ) (hval : ∀ s a, Vars.val (set s a) sl.var = .record (Record.fields a))
     (hother : ∀ s a y, y ≠ sl.var → Vars.val (set s a) y = Vars.val s y)
+    (hrand : ∀ s a, Vars.rand (set s a) = Vars.rand s)
     (hnorecs : ∀ (s : σ) y rs, Vars.val s y ≠ .records rs) :
     SimEff (ρ := ρ) Δ scs (.assign none (.member (.ident (VarNames.name sl.var)) key) e)
       (SM.step fun s => (fe s).map fun b => set s (setF (get s) b)) := by
@@ -644,7 +647,7 @@ theorem eff_field {α β : Type} [Record α] [Enc β] {sl : Slot ν} (hsl : sl �
   have hr' := hr.writeObj ⟨sl, hsl, rfl, hinit⟩ hwr (by rw [hget]; rfl) hwf (by simp [protoOf, hd, recordObject])
     (s' := set s (setF (get s) b))
     (by rw [hval]; rfl) (by rw [hval]; simp [SVal.Holds, lt_of_obj? hd]) (by rw [hval]; trivial)
-    (by rw [hget]; intro _ e; cases e) (by rw [hval]; intro _ e; cases e) (hother s _)
+    (by rw [hget]; intro _ e; cases e) (by rw [hval]; intro _ e; cases e) (hother s _) (hrand s _)
     (fun y _ rs hrs => absurd hrs (hnorecs s y rs)) (fun _ _ => by rw [hget]; rfl) (fun _ _ => by rw [hval]; rfl)
   refine evalExpr_assign_record (encode := Record.fields) (x := get s) (y := setF (get s) b)
     (by simpa [evalPure] using hl) (by rw [evalPure_eq_evalP e hpe]; exact ev) hd hold (hrep _ _) ⟨_, ?_, L, hr'⟩
@@ -785,7 +788,7 @@ theorem simObj_records {α : Type} [Record α] {elems : List ArrayElem} {f : σ 
       have := hf (refs[i], (a.toList.map Record.fields)[i]'(by simp; omega))
         (List.mem_iff_getElem.2 ⟨i, by simp [hn]; omega, by simp⟩)
       exact Nat.lt_of_lt_of_le (lt_of_obj? this) (by simp)
-  refine ⟨hr.world.pushObj hwf, Extends.pushObj _, st.objs.size, rfl, ⟨refs, ?_, by simp [hn], fun p hp => ?_⟩,
+  refine ⟨hr.world.pushObj hwf, Extends.pushObj _, rfl, st.objs.size, rfl, ⟨refs, ?_, by simp [hn], fun p hp => ?_⟩,
     .inl (Nat.le_refl _)⟩
   · simp [DenseArray, State.obj?]
   · have := hf p hp
@@ -801,33 +804,35 @@ theorem KeepsBut.extends_nil {s s' : State} (h : KeepsBut s s' []) : Extends s s
 theorem simObj_call {α : Type} [Shape α] {g : String} {args : List ArrayElem} {f : σ → Option α} {weak : Bool}
     (h : ∀ L E es s st a, RepL Δ L (E :: es) scs s st → f s = some a →
       ∃ fv, lookupValue st E g = some fv ∧ ArgsK E st args fun vs st1 => Callable st1 fv ∧
-        Total (callFunction · fv .undefined vs) ⟨fun v st' => World st' ∧ Extends st1 st' ∧ ∃ l, v = .object l ∧
-          (Shape.toS a).Holds st' l ∧ ObjFrom Δ L scs s st weak l, fun _ _ => False⟩ st1) :
+        Total (callFunction · fv .undefined vs) ⟨fun v st' => World st' ∧ Extends st1 st' ∧ st'.host = st1.host ∧
+          ∃ l, v = .object l ∧ (Shape.toS a).Holds st' l ∧ ObjFrom Δ L scs s st weak l, fun _ _ => False⟩ st1) :
     SimObj Δ scs (.call (.ident g) args) f weak := by
   intro L E es s st a hr ha
   obtain ⟨fv, hl, hargs⟩ := h L E es s st a hr ha
-  refine evalExpr_call_ident hl (hargs.mono fun vs st1 _ hx1 ⟨hc, ht⟩ => ⟨hc, ?_⟩).evalArgs
-  exact Total.mono ht (fun v st' ⟨hw, hx, l, hv, hd, hf⟩ => ⟨hw, hx1.trans hx, l, hv, hd, hf⟩) (fun _ _ h => h)
+  refine evalExpr_call_ident hl (hargs.mono fun vs st1 _ hx1 hh1 ⟨hc, ht⟩ => ⟨hc, ?_⟩).evalArgs
+  exact Total.mono ht (fun v st' ⟨hw, hx, hh, l, hv, hd, hf⟩ => ⟨hw, hx1.trans hx, hh.trans hh1, l, hv, hd, hf⟩)
+    (fun _ _ h => h)
 
 omit [VarNames ν] in
 /-- The caller's view of a call that writes no object and returns an object: allocated by the
 call, or one of the objects `ps` passed to it. -/
 theorem callPost_obj {α : Type} [Shape α] {st st1 realm st' : State} {ps : List Loc} {a : α} {v : Value}
     {L : ν → Loc} {s : σ} {weak : Bool}
-    (h : (CallPost st1 realm [] (fun v st' => Ret.rel (self := Ret.object) st1 ps a v st') False).ok v st')
+    (h : (CallPost st1 realm [] (fun v st' => Ret.rel (self := Ret.object) st1 ps a v st') False st1.host).ok v st')
     (hx : st.objs.size ≤ st1.objs.size) (hps : ∀ p ∈ ps, ObjFrom Δ L scs s st weak p) :
-    World st' ∧ Extends st1 st' ∧ ∃ l, v = .object l ∧ (Shape.toS a).Holds st' l ∧ ObjFrom Δ L scs s st weak l := by
-  obtain ⟨⟨l, hv, hd, hl⟩, hw, -, hk, -⟩ := h
-  refine ⟨hw, KeepsBut.extends_nil (by simpa [ownedLocs] using hk), l, hv, hd, ?_⟩
+    World st' ∧ Extends st1 st' ∧ st'.host = st1.host ∧ ∃ l, v = .object l ∧ (Shape.toS a).Holds st' l ∧
+      ObjFrom Δ L scs s st weak l := by
+  obtain ⟨⟨l, hv, hd, hl⟩, hw, -, hk, -, hh⟩ := h
+  refine ⟨hw, KeepsBut.extends_nil (by simpa [ownedLocs] using hk), hh, l, hv, hd, ?_⟩
   rcases hl with hl | hl
   · exact .inl (Nat.le_trans hx hl)
   · exact hps l hl
 
 /-- The caller's view of a call that writes no object and returns a scalar. -/
 theorem callPost_scalar {ρ : Type} [Enc ρ] {st1 realm st' : State} {r : ρ} {v : Value}
-    (h : (CallPost st1 realm [] (fun v _ => v = Enc.enc r ∧ Enc.ok r) False).ok v st') :
-    v = Enc.enc r ∧ Enc.ok r ∧ World st' ∧ Extends st1 st' := by
-  obtain ⟨⟨hv, ho⟩, hw, -, hk, -⟩ := h
-  exact ⟨hv, ho, hw, KeepsBut.extends_nil (by simpa [ownedLocs] using hk)⟩
+    {host : HostState} (h : (CallPost st1 realm [] (fun v _ => v = Enc.enc r ∧ Enc.ok r) False host).ok v st') :
+    v = Enc.enc r ∧ Enc.ok r ∧ World st' ∧ Extends st1 st' ∧ st'.host = host := by
+  obtain ⟨⟨hv, ho⟩, hw, -, hk, -, hh⟩ := h
+  exact ⟨hv, ho, hw, KeepsBut.extends_nil (by simpa [ownedLocs] using hk), hh⟩
 
 end JS.Shallow
