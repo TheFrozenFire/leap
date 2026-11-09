@@ -32,7 +32,7 @@ theorem under_pair_footprint {α W names self dom p q out G Δ D P Q n}
     (ud : G.UsableVal Δ dom) (up : G.UsableVal Δ p) (uq : G.UsableVal Δ q)
     (withinD : D.LocalPrefix W n) (withinP : P.LocalPrefix W n) (withinQ : Q.LocalPrefix W n) :
     LocalFootprint n self out.2 ∧ StorePrefixInv W (Rd.ofEngine names out.2) := by
-  have safe := under_footprint_contract fn (fun _ _ => True) call inv hd withinD (by
+  have safe := under_footprint_contract fn (fun _ _ => True) call inv hd ud withinD (by
     intro en x G1 Δ1 result entry withinX invoked
     obtain ⟨hp1, bp1, up1⟩ := entry.val hp bp up
     obtain ⟨hq1, bq1, uq1⟩ := entry.val hq bq uq

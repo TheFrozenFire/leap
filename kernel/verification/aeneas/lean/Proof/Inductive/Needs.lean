@@ -71,7 +71,7 @@ def TermsEnginePost {α : Type} (W : World) (names : verified_arena.Arena env.Na
     StoreInvariantPreserved before out.2 ∧
     Terms.TermsWF out.2.t out.2.env locals ∧
     ∃ G' Δ', GhostExtends G G' (Rd.ofEngine names before) ∧ FrameGrows Δ Δ' ∧
-      Inv W' G' Δ' names out.2 ∧ StoreExtends (Rd.ofEngine names before) (Rd.ofEngine names out.2) ∧
+      Inv W' G' Δ' names out.2 ∧ EngineExtends G G' (Rd.ofEngine names before) (Rd.ofEngine names out.2) ∧
       Q Δ' G' (Rd.ofEngine names out.2) v
 
 /-- The evaluator's inference contract applies to the generated method called by `Checker.infer` and `Checker.infer_sort`. -/
@@ -128,7 +128,7 @@ def Readback (names : verified_arena.Arena env.NameKey) : Prop :=
     nbe.Engine.read_back before handle = ok out → ∀ result, out.1 = .Ok result →
     ∃ W' G' Δ', TermsWorldExtends W W' before.t out.2.t before.env ∧ ReadbackStorage before out.2 ∧
       GhostExtends G G' (Rd.ofEngine names before) ∧ FrameGrows Δ Δ' ∧
-      Inv W' G' Δ' names out.2 ∧ StoreExtends (Rd.ofEngine names before) (Rd.ofEngine names out.2) ∧
+      Inv W' G' Δ' names out.2 ∧ EngineExtends G G' (Rd.ofEngine names before) (Rd.ofEngine names out.2) ∧
       Terms.TermsWF out.2.t out.2.env ambient.assignment ∧
       StoreInvariantPreserved before out.2 ∧ ∃ expr,
         ExprReads out.2.t out.2.env (localTypes context) result expr ∧

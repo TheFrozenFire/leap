@@ -46,7 +46,7 @@ theorem string_list_loop_footprint_body (W : World) (names : verified_arena.Aren
     rw [hbu'] at hcode
     let code1 : ClosedHandle G1 (Rd.ofEngine names self1) o code :=
       ⟨.nat c.toNat, hcode, fun _ => trivial, by rw [hcodeOrigin]; exact .independent _⟩
-    let st1 := st.grow hg1 hf1 hs1
+    let st1 := st.grow hg1 hf1 hs1.toStoreExtends
     obtain ⟨⟨r2, self2⟩, happ2, h⟩ := bind_eq_ok h
     have pp2 := closed_apply_footprint ih hinv1 st1.ofNatVal code1 (hf1.allows ho)
       ((hpre of_nat1 (by simp)).mono hs1) ⟨_, code1.reads, trivial⟩ happ2
@@ -65,7 +65,7 @@ theorem string_list_loop_footprint_body (W : World) (names : verified_arena.Aren
     | Ok ch =>
       obtain ⟨ch2, hat2⟩ := hq2 ch rfl
       have chp := (pp2.2.2 ch rfl).code ch2.reads
-      let st2 := st.grow hg02 hf02 hs02
+      let st2 := st.grow hg02 hf02 hs02.toStoreExtends
       obtain ⟨step, hstep, h⟩ := bind_eq_ok h
       obtain ⟨⟨r3, self3⟩, happ3, hstep⟩ := bind_eq_ok hstep
       have pp3 := closed_apply_footprint ih hinv2 st2.partialVal ch2 (hf02.allows ho)
@@ -86,7 +86,7 @@ theorem string_list_loop_footprint_body (W : World) (names : verified_arena.Aren
       | Ok pa =>
         obtain ⟨pa3, hat3⟩ := hq3 pa rfl
         have pap := (pp3.2.2 pa rfl).code pa3.reads
-        let st3 := st.grow hg03 hf03 hs03
+        let st3 := st.grow hg03 hf03 hs03.toStoreExtends
         obtain ⟨step1, hstep1, hstep⟩ := bind_eq_ok hstep
         obtain ⟨⟨r4, self4⟩, happ4, hstep1⟩ := bind_eq_ok hstep1
         have pp4 := closed_apply_footprint ih hinv3 pa3 st3.listVal (hf03.allows ho)
@@ -136,7 +136,7 @@ theorem string_list_loop_footprint_body (W : World) (names : verified_arena.Aren
             intro G5 Δ5 self5 hg45 hf45 hs45 hinv5 fp45 hbuilt hloop
             have hg05 := hg04.trans hg45 hs04
             have hf05 := hf04.trans hf45
-            have hs05 := hs04.trans hs45
+            have hs05 := hs04.toStoreExtends.trans hs45
             let st5 := st.grow hg05 hf05 hs05
             let newState : StringBuildState W check G5 Δ5 (Rd.ofEngine names self5) o
                 char_ty cons1 of_nat1 li cons2 (c :: suffix) :=

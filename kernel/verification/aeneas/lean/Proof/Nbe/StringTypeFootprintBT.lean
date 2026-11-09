@@ -64,7 +64,7 @@ theorem string_type_footprint_body (W : World) (names : verified_arena.Arena env
     | true =>
       obtain ⟨view1, hv1, h⟩ := bind_eq_ok h
       obtain ⟨slot, hslot, h⟩ := bind_eq_ok h
-      have ha1 := ha.mono hs1
+      have ha1 := ha.mono hs1.toStoreExtends
       cases ha1 with
       | str hstr =>
         obtain ⟨view', hv', hval⟩ := engine_view_val hstr
@@ -88,10 +88,10 @@ theorem string_type_footprint_body (W : World) (names : verified_arena.Arena env
           exact namedResult hi1 (.refl _) foot1
         | false =>
           obtain ⟨⟨r2, en2⟩, hc2, h⟩ := bind_eq_ok h
-          obtain ⟨foot2, prefixes2, _⟩ := ih.string_list_footprint true en1 s _ hc2 G1 Δ1 (.str e) hi1 (ha.mono hs1) trivial
+          obtain ⟨foot2, prefixes2, _⟩ := ih.string_list_footprint true en1 s _ hc2 G1 Δ1 (.str e) hi1 (ha.mono hs1.toStoreExtends) trivial
             (by change (G1.handles.val s).Allows Δ1; rw [hg1.valBT ha]; exact hf1.usable hu)
             bound hi1.prefixes trivial
-          obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ := hlist en1 s _ hc2 G1 Δ1 e hi1 (ha.mono hs1)
+          obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ := hlist en1 s _ hc2 G1 Δ1 e hi1 (ha.mono hs1.toStoreExtends)
             (by change (G1.handles.val s).Allows Δ1; rw [hg1.valBT ha]; exact LocalOrigin.allows_frameBT hu hf1)
           have hg02 := hg1.trans hg2 hs1
           have hf02 := hf1.trans hf2
@@ -181,7 +181,7 @@ theorem string_type_footprint_body (W : World) (names : verified_arena.Arena env
                   rw [hoC] at huA hatA
                   have hoA := LocalOrigin.refines_independentBT Δ6 huA
                   obtain ⟨⟨r7, en7⟩, hc7, h⟩ := bind_eq_ok h
-                  have hT6 := hT.mono (hs2.trans (hs3.trans (hs4.trans (hs5.trans hs6))))
+                  have hT6 := hT.mono (hs2.trans (hs3.trans (hs4.trans (hs5.trans hs6)))).toStoreExtends
                   have hoT6 : G6.handles.val string = .independent := by
                     rw [(hg2.trans (hg3.trans (hg4.trans (hg5.trans hg6 hs5) hs4) hs3) hs2).valBT hT, hoT]
                   obtain ⟨G7, Δ7, hg7, hf7, hi7, hs7, hq7⟩ := hconv en6 actual string _ hc7 G6 Δ6 A T n hi6 hA hT6 hnamedT
@@ -235,6 +235,6 @@ theorem string_type_footprint_body (W : World) (names : verified_arena.Arena env
                         · rw [Kernel.Model.FiniteMap.lookup_put_other _ _ _ _ hk] at he
                           exact hi7.cache.stringTypes _ _ _ he
                       have hs8 := stringTypes_store_extendsBT (Rd.ofEngine names en7) string_types
-                      exact namedResult hi8 ((hs2.trans (hs3.trans (hs4.trans (hs5.trans (hs6.trans hs7))))).trans hs8) foot07
+                      exact namedResult hi8 ((hs2.trans (hs3.trans (hs4.trans (hs5.trans (hs6.trans hs7))))).toStoreExtends.trans hs8) foot07
 
 end Kernel.Proof.Nbe

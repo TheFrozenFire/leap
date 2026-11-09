@@ -26,7 +26,7 @@ theorem iota_body (W : World) (names : verified_arena.Arena env.NameKey)
   let Q := fun d g R opt => ∀ r, opt = some r → VQ d g R r
   change EnginePost W names G Δ self out Q
   have empty : ∀ {G' Δ' en}, GhostExtends G G' (Rd.ofEngine names self) → FrameGrows Δ Δ' →
-      Inv W G' Δ' names en → StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names en) →
+      Inv W G' Δ' names en → EngineExtends G G' (Rd.ofEngine names self) (Rd.ofEngine names en) →
       ∀ res, (∀ r, res = .Ok (some r) → False) → EnginePost W names G Δ self (res, en) Q := by
     intro G' Δ' en hg hf hi hx res hn
     exact ⟨G', Δ', hg, hf, hi, hx, fun opt ho r hr => (hn r (by cases ho; cases hr; rfl)).elim⟩
@@ -293,7 +293,7 @@ theorem iota_body (W : World) (names : verified_arena.Arena env.NameKey)
                                       (fun j _ => hbRHS j trivial) (huRHS.trans (LocalOrigin.Refines.independent _))
                                       (hai.grow hx123456 hg123456) (hcsp.mono hx56) hces hsporig
                                       (fun j hj => (hbM4 j hj).2)
-                                      (hei.imp fun _ _ he => he.mono hx123456) (hoe.grow hei hx123456 hg123456)
+                                      (hei.imp fun _ _ he => he.mono hx123456) (hoe.grow hei hx123456.toStoreExtends hg123456)
                                       hbe (hf123456.depth ▸ hb) (hf123456.usable hu)
                                   have hx67 := hx6.trans hx7
                                   have hg67 := hg6.trans hg7 hx6

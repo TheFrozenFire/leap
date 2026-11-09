@@ -35,7 +35,7 @@ theorem projectionProp_specBT {W names fs} (ih : CoreSpec W names fs)
   cases check with
   | false =>
     cases Result.ok_injective h
-    exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hi, StoreExtends.refl _,
+    exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hi, EngineExtends.refl _,
       fun _ he => by cases he; exact fun _ _ _ _ _ => .projPropIO⟩
   | true =>
     obtain ⟨⟨r, en⟩, hc, h⟩ := bind_eq_ok h
@@ -213,7 +213,7 @@ theorem projectionNamed_specBT {W names fs} (ih : CoreSpec W names fs)
   split at h
   · obtain ⟨err, _, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hi, StoreExtends.refl _, fun _ h => by cases h⟩
+    exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hi, EngineExtends.refl _, fun _ h => by cases h⟩
   · rename_i hname
     have heq : sn = n := UScalar.eq_of_val_eq (by simpa using hname)
     subst sn
@@ -222,22 +222,22 @@ theorem projectionNamed_specBT {W names fs} (ih : CoreSpec W names fs)
     | true =>
       obtain ⟨err, _, h⟩ := bind_eq_ok h
       cases Result.ok_injective h
-      exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hi, StoreExtends.refl _, fun _ h => by cases h⟩
+      exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hi, EngineExtends.refl _, fun _ h => by cases h⟩
     | false =>
       obtain ⟨decl, hd, h⟩ := bind_eq_ok h
       cases decl with
       | Err err =>
         simp only [] at h
         cases Result.ok_injective h
-        exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hi, StoreExtends.refl _, fun _ h => by cases h⟩
+        exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hi, EngineExtends.refl _, fun _ h => by cases h⟩
       | Ok d =>
         obtain ⟨di, hdi, hkind⟩ := (declKind_of_worldBT W names) self view n d G Δ hview hd hi
-        cases hdk : d.kind <;> simp only [hdk] at h <;> try (obtain ⟨err, _, h⟩ := bind_eq_ok h; cases Result.ok_injective h; exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hi, StoreExtends.refl _, fun _ h => by cases h⟩)
+        cases hdk : d.kind <;> simp only [hdk] at h <;> try (obtain ⟨err, _, h⟩ := bind_eq_ok h; cases Result.ok_injective h; exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hi, EngineExtends.refl _, fun _ h => by cases h⟩)
         rename_i params indices ctors recursive all
         split at h
         · obtain ⟨err, _, h⟩ := bind_eq_ok h
           cases Result.ok_injective h
-          exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hi, StoreExtends.refl _, fun _ h => by cases h⟩
+          exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hi, EngineExtends.refl _, fun _ h => by cases h⟩
         · rename_i hctors
           have hctorsLen : ctors.val.length = 1 := by simpa using hctors
           obtain ⟨len, hlength, h⟩ := bind_eq_ok h
@@ -251,7 +251,7 @@ theorem projectionNamed_specBT {W names fs} (ih : CoreSpec W names fs)
           split at h
           · obtain ⟨err, _, h⟩ := bind_eq_ok h
             cases Result.ok_injective h
-            exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hi, StoreExtends.refl _, fun _ h => by cases h⟩
+            exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hi, EngineExtends.refl _, fun _ h => by cases h⟩
           · rename_i harity
             have hsumEq : cast.val = sum.val := by simpa using harity
             obtain ⟨phase, hphase, h⟩ := bind_eq_ok h

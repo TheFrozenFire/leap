@@ -168,7 +168,7 @@ theorem projectionFinish_specBT {W names fs} (ih : CoreSpec W names fs)
             have hp := (hq3 true rfl).restrict hod
             exact ⟨G3, Δ3, hg03, hf03, hi3, hs03, fun _ he => by
               cases he
-              exact ⟨D, hD.mono hs3, hscD, by rw [hg3.valBT hD]; exact hod,
+              exact ⟨D, hD.mono hs3.toStoreExtends, hscD, by rw [hg3.valBT hD]; exact hod,
                 fun Δ'' hc ho hps hs =>
                   let ⟨T, hm, hw⟩ := hbase' Δ'' hc ho hps hs
                   ⟨T, P, hm, hw, hP.isPiBT, hd Δ'' hc ho hps hs,

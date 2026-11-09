@@ -68,7 +68,7 @@ theorem inferArgCheck_specBT {W names fs} (ih : CoreSpec W names fs)
   cases check with
   | false =>
     cases Result.ok_injective h
-    exact ⟨rfl, G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hi, StoreExtends.refl _,
+    exact ⟨rfl, G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hi, EngineExtends.refl _,
       fun _ he => by cases he; exact fun _ _ _ _ _ h => by cases h⟩
   | true =>
     obtain ⟨⟨r1, en1⟩, hc1, h⟩ := bind_eq_ok h
@@ -135,7 +135,7 @@ theorem inferArgEval_specBT {W names fs} (ih : CoreSpec W names fs) (hunused : U
   | false =>
     cases Result.ok_injective h
     obtain ⟨hr, ho⟩ := hunused self G Δ hi
-    exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hi, StoreExtends.refl _, fun _ he => by
+    exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hi, EngineExtends.refl _, fun _ he => by
       cases he
       exact ⟨.unused, hr, fun _ _ => trivial, by rw [ho]; exact LocalOrigin.Refines.independent _,
         fun _ _ _ _ _ => rfl⟩⟩

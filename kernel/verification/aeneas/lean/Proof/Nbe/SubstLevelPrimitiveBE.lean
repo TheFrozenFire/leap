@@ -231,7 +231,7 @@ theorem substLevel_inv {W G Δ names self env l r en σ u}
     (he : EnvRep (Rd.ofEngine names self) env σ)
     (hl : (Rd.ofEngine names self).LvlReads l u)
     (hc : nbe.Engine.subst_level self env l = ok (r, en)) :
-    Inv W G Δ names en ∧ StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names en) ∧
+    Inv W G Δ names en ∧ EngineExtends G G (Rd.ofEngine names self) (Rd.ofEngine names en) ∧
       (Rd.ofEngine names en).LvlReads r (u.under σ) ∧ LocalFootprint 0 self en := by
   unfold nbe.Engine.subst_level at hc
   simp only [lift, bind_ok] at hc
@@ -327,7 +327,7 @@ theorem substLevel_inv {W G Δ names self env l r en σ u}
           have hs0 : (Rd.ofEngine names {self with s := {self.s with u := levels'}}).SubstReads
               node.subst σ.subst := hx0.subst hsSaved
           obtain ⟨hi1, hx1, hr1⟩ := substLevel_insert hi0 hs0 (hx0.lvl ⟨cu, hcu, rfl⟩) hr hins
-          exact ⟨hi1, hx0.trans hx1, hr1, .of_eq rfl⟩
+          exact ⟨hi1, (hx0.trans hx1).issued, hr1, .of_eq rfl⟩
         · rw [ite_eq_right hlen] at hc
           have hlen' : ps.length ≠ us.length := by
             intro heq
@@ -347,7 +347,7 @@ theorem substLevel_inv {W G Δ names self env l r en σ u}
           obtain ⟨ids, hins, hc⟩ := bind_eq_ok hc
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hc)
           obtain ⟨hi1, hx1, hr1⟩ := substLevel_insert hi hsSaved hl hr hins
-          exact ⟨hi1, hx1, hr1, .of_eq rfl⟩
+          exact ⟨hi1, hx1.issued, hr1, .of_eq rfl⟩
 
 end Kernel.Proof.Nbe
 

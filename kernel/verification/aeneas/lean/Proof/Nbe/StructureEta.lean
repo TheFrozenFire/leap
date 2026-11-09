@@ -53,14 +53,14 @@ theorem conv_structure_eta_body (W : World) (names : verified_arena.Arena env.Na
         AtOrigin G' (G.pairOrigin x y) Δ' fun Δ'' => Derives W Δ'' (.etaConv a b)) := by
     intro out heq
     cases Result.ok_injective heq
-    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, StoreExtends.refl _,
+    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, EngineExtends.refl _,
       fun _ hr ht => by cases hr; cases ht⟩
   have herr : ∀ err out, ok (.Err err, self) = ok out →
       EnginePost W names G Δ self out (fun Δ' G' _ r => r = true →
         AtOrigin G' (G.pairOrigin x y) Δ' fun Δ'' => Derives W Δ'' (.etaConv a b)) := by
     intro err out heq
     cases Result.ok_injective heq
-    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, StoreExtends.refl _,
+    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, EngineExtends.refl _,
       fun _ hr => by cases hr⟩
   repeat' (first | dsimp! at h | simp only [bind_ok, Aeneas.Std.bind_assoc] at h)
   obtain ⟨view, hv, h⟩ := bind_eq_ok h

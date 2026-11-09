@@ -33,7 +33,7 @@ theorem iota_footprint_body (W : World) (names : verified_arena.Arena env.NameKe
   let key := (CVal.neutral (.const n us .Recursor) es).Below
   let orig := G.handles.val v
   have empty : ∀ {G' Δ' en}, GhostExtends G G' (Rd.ofEngine names self) → FrameGrows Δ Δ' →
-      Inv W G' Δ' names en → StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names en) →
+      Inv W G' Δ' names en → EngineExtends G G' (Rd.ofEngine names self) (Rd.ofEngine names en) →
       ∀ res, (∀ r, res = .Ok (some r) → False) → LocalFootprint bound self en →
         StepFootprintPost W names bound self (res, en) := by
     intro G' Δ' en _ _ inv _ res fail foot
@@ -336,7 +336,7 @@ theorem iota_footprint_body (W : World) (names : verified_arena.Arena env.NameKe
                                       (fun j _ => hbRHS j trivial) (huRHS.trans (LocalOrigin.Refines.independent _))
                                       (hai.grow hx123456 hg123456) (hcsp.mono hx56) hces hsporig
                                       (fun j hj => (hbM4 j hj).2)
-                                      (hei.imp fun _ _ he => he.mono hx123456) (hoe.grow hei hx123456 hg123456)
+                                      (hei.imp fun _ _ he => he.mono hx123456) (hoe.grow hei hx123456.toStoreExtends hg123456)
                                       hbe (hf123456.depth ▸ hb) (hf123456.usable hu)
                                       prefixes6 withinRHS argsBounded (CElim.localPrefix_appElims.mp (hces ▸ withinM4.2)) restBounded
                                   exact ⟨foot123456.trans foot7, prefixes7, bounded7⟩

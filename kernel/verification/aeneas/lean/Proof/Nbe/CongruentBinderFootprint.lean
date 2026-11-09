@@ -100,7 +100,7 @@ theorem under_congruent_footprint_body {W names fs}
   dsimp only [Proof.Core.under01Boolcongruent_stepclosure, Proof.Core.body] at call
   obtain ⟨⟨x, en1⟩, allocated, call⟩ := bind_eq_ok call
   obtain ⟨G1, Δ1, ghost1, frame1, inv1, growth1, result1⟩ :=
-    fresh_spec W names self self.d dom x en1 allocated G Δ D inv hd
+    fresh_spec W names self self.d dom x en1 allocated G Δ D inv hd ud
   obtain ⟨rx, ux⟩ := result1 x rfl
   have foot1 : LocalFootprint n self en1 := .of_eq (congrArg (·.contents) (fresh_local_ids allocated))
   obtain ⟨upDepth, incremented, call⟩ := bind_eq_ok call

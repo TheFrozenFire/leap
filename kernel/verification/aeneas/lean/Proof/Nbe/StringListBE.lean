@@ -79,9 +79,9 @@ theorem string_list_body (W : World) (names : verified_arena.Arena env.NameKey)
       have hg05 := hg04.trans hg5 hs04
       have hf05 := hf04.trans hf5
       have hs05 := hs04.trans hs5
-      let ch5 := ch2.grow ((hg3.trans hg4 hs3).trans hg5 (hs3.trans hs4)) ((hs3.trans hs4).trans hs5)
-      let ni5 := ni3.grow (hg4.trans hg5 hs4) (hs4.trans hs5)
-      let co5 := co4.grow hg5 hs5
+      let ch5 := ch2.grow ((hg3.trans hg4 hs3).trans hg5 (hs3.trans hs4)) ((hs3.trans hs4).trans hs5).toStoreExtends
+      let ni5 := ni3.grow (hg4.trans hg5 hs4) (hs4.trans hs5).toStoreExtends
+      let co5 := co4.grow hg5 hs5.toStoreExtends
       obtain ⟨⟨r6, self6⟩, happ6, h⟩ := bind_eq_ok h
       obtain ⟨G6, Δ6, hg6, hf6, hinv6, hs6, hq6⟩ :=
         closed_apply ih hinv5 ni5 ch5 True.intro happ6
@@ -96,7 +96,7 @@ theorem string_list_body (W : World) (names : verified_arena.Arena env.NameKey)
         obtain ⟨li6, hat6⟩ := hq6 li rfl
         obtain ⟨prepared, hprepared, h⟩ := bind_eq_ok h
         have after_check : ∀ G7 Δ7 self7 (hg67 : GhostExtends G6 G7 (Rd.ofEngine names self6))
-            (hf67 : FrameGrows Δ6 Δ7) (hs67 : StoreExtends (Rd.ofEngine names self6) (Rd.ofEngine names self7)),
+            (hf67 : FrameGrows Δ6 Δ7) (hs67 : EngineExtends G6 G7 (Rd.ofEngine names self6) (Rd.ofEngine names self7)),
             Inv W G7 Δ7 names self7 →
             AtOrigin G7 o Δ7 (fun Δ'' => Derives W Δ'' (.strList check [] li6.code)) →
             prepared = Sum.inl self7 →
@@ -107,9 +107,9 @@ theorem string_list_body (W : World) (names : verified_arena.Arena env.NameKey)
           have hg07 := hg06.trans hg67 hs06
           have hf07 := hf06.trans hf67
           have hs07 := hs06.trans hs67
-          let ch7 := ch5.grow (hg6.trans hg67 hs6) (hs6.trans hs67)
-          let co7 := co5.grow (hg6.trans hg67 hs6) (hs6.trans hs67)
-          let cn7 := cn5.grow (hg6.trans hg67 hs6) (hs6.trans hs67)
+          let ch7 := ch5.grow (hg6.trans hg67 hs6) (hs6.trans hs67).toStoreExtends
+          let co7 := co5.grow (hg6.trans hg67 hs6) (hs6.trans hs67).toStoreExtends
+          let cn7 := cn5.grow (hg6.trans hg67 hs6) (hs6.trans hs67).toStoreExtends
           obtain ⟨⟨r8, self8⟩, happ8, h⟩ := bind_eq_ok h
           obtain ⟨G8, Δ8, hg8, hf8, hinv8, hs8, hq8⟩ :=
             closed_apply ih hinv7 co7 ch7 True.intro happ8

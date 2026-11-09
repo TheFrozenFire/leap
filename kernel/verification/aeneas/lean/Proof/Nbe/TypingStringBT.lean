@@ -23,7 +23,7 @@ theorem string_type_body (W : World) (names : verified_arena.Arena env.NameKey)
   cases r with
   | Err err =>
     cases Result.ok_injective h
-    exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, StoreExtends.refl _, fun _ h => by cases h⟩
+    exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, EngineExtends.refl _, fun _ h => by cases h⟩
   | Ok n =>
     have hkn := (knownConstant_of_worldBT W names) self view self.known.string _ n G Δ hv hk hinv
     have hkn' : W.Known W.known.string n := by simpa only [hinv.world.known] using hkn
@@ -47,7 +47,7 @@ theorem string_type_body (W : World) (names : verified_arena.Arena env.NameKey)
     | true =>
       obtain ⟨view1, hv1, h⟩ := bind_eq_ok h
       obtain ⟨slot, hslot, h⟩ := bind_eq_ok h
-      have ha1 := ha.mono hs1
+      have ha1 := ha.mono hs1.toStoreExtends
       cases ha1 with
       | str hstr =>
         obtain ⟨view', hv', hval⟩ := engine_view_val hstr
@@ -74,7 +74,7 @@ theorem string_type_body (W : World) (names : verified_arena.Arena env.NameKey)
               fun Δ'' hcur _ hp hs => hev Δ'' hcur hp (hs.trans hi1.frame.scope) trivial⟩⟩
         | false =>
           obtain ⟨⟨r2, en2⟩, hc2, h⟩ := bind_eq_ok h
-          obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ := hlist en1 s _ hc2 G1 Δ1 e hi1 (ha.mono hs1)
+          obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ := hlist en1 s _ hc2 G1 Δ1 e hi1 (ha.mono hs1.toStoreExtends)
             (by change (G1.handles.val s).Allows Δ1; rw [hg1.valBT ha]; exact LocalOrigin.allows_frameBT hu hf1)
           have hg02 := hg1.trans hg2 hs1
           have hf02 := hf1.trans hf2
@@ -153,7 +153,7 @@ theorem string_type_body (W : World) (names : verified_arena.Arena env.NameKey)
                   rw [hoC] at huA hatA
                   have hoA := LocalOrigin.refines_independentBT Δ6 huA
                   obtain ⟨⟨r7, en7⟩, hc7, h⟩ := bind_eq_ok h
-                  have hT6 := hT.mono (hs2.trans (hs3.trans (hs4.trans (hs5.trans hs6))))
+                  have hT6 := hT.mono (hs2.trans (hs3.trans (hs4.trans (hs5.trans hs6)))).toStoreExtends
                   have hoT6 : G6.handles.val string = .independent := by
                     rw [(hg2.trans (hg3.trans (hg4.trans (hg5.trans hg6 hs5) hs4) hs3) hs2).valBT hT, hoT]
                   obtain ⟨G7, Δ7, hg7, hf7, hi7, hs7, hq7⟩ := hconv en6 actual string _ hc7 G6 Δ6 A T n hi6 hA hT6 hnamedT
@@ -202,9 +202,9 @@ theorem string_type_body (W : World) (names : verified_arena.Arena env.NameKey)
                         · rw [Kernel.Model.FiniteMap.lookup_put_other _ _ _ _ hk] at he
                           exact hi7.cache.stringTypes _ _ _ he
                       have hs8 := stringTypes_store_extendsBT (Rd.ofEngine names en7) string_types
-                      have hT7 := hT6.mono hs7
+                      have hT7 := hT6.mono hs7.toStoreExtends
                       have hoT7 : G7.handles.val string = .independent := by rw [hg7.valBT hT6, hoT6]
-                      exact ⟨G7, Δ7, hg07, hf07, hi8, hs07.trans hs8, fun _ he => by
+                      exact ⟨G7, Δ7, hg07, hf07, hi8, hs07.trans hs8.issued, fun _ he => by
                         cases he
                         exact ⟨T, hT7.mono hs8, fun k _ => hscT k trivial,
                           by rw [hoT7]; exact LocalOrigin.Refines.independent _,

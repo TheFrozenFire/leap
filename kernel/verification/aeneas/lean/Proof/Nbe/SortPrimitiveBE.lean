@@ -198,7 +198,7 @@ theorem NeedsBE.sort_spec (W : World) (names : verified_arena.Arena env.NameKey)
         exact hi1.cache.sorts l' w hw
     have hx2 := sorts_store_extends (Rd.ofEngine names en1) sorts
     refine ⟨⟨G.withVal v .independent, Δ, hg1, .refl _, hi1.setSorts sorts hs,
-      hx1.trans hx2, fun _ h => by cases h; exact ⟨hr.mono hx2, ho⟩⟩, ?_⟩
+      (hx1.issued (EvaluatorIssuance.push (G := G) (o := .independent) hp (by intro c equal; cases equal))).trans hx2.issued, fun _ h => by cases h; exact ⟨hr.mono hx2, ho⟩⟩, ?_⟩
     obtain ⟨_, _, _, he⟩ := push_structure hp
     intro c i ty value ht
     change Model.FiniteMap.lookup en1.s.local_ids.contents _ = _

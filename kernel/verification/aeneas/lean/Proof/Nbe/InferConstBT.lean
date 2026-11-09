@@ -63,7 +63,7 @@ theorem inferConstHit_specBT {W names}
         have hi1 := hi.insertConstInferBT hp hnew htab
         have hs1 := const_inferStoreExtendsBT (Rd.ofEngine names self) tab
         have hat := inferConstAtBT (check := true) hn ha hct (fun _ => hc)
-        exact ⟨G, Δ, .refl _ _, .refl _, hi1, hs1, fun _ h => by
+        exact ⟨G, Δ, .refl _ _, .refl _, hi1, hs1.issued, fun _ h => by
           cases h
           exact ⟨T, ht.mono hs1, fun k _ => hsc k, by rw [ho]; exact .refl _, hat⟩⟩
     · rename_i hstamp

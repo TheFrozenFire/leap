@@ -246,7 +246,7 @@ theorem under_value_level_footprint {W names G Δ self dom D p P out n}
     (ud : G.UsableVal Δ dom) (up : G.UsableVal Δ p)
     (domWithin : D.LocalPrefix W n) (within : P.LocalPrefix W n) :
     ReadFootprintPost W names n self out (fun _ _ => True) := by
-  apply under_footprint_contract fn (fun _ _ => True) call inv hd domWithin
+  apply under_footprint_contract fn (fun _ _ => True) call inv hd ud domWithin
   intro en x G1 Δ1 result entry argWithin invoked
   obtain ⟨hp1, bp1, up1⟩ := entry.val hp bp up
   obtain ⟨bx, ux⟩ := entry.argument bd ud
@@ -265,7 +265,7 @@ theorem under_infer_footprint {W names G Δ self dom D env body σ out n}
     (ud : G.UsableVal Δ dom) (ue : G.UsableEnv Δ env) (terms : TermScoped W Δ.termLocals.length body)
     (domWithin : D.LocalPrefix W n) (within : σ.LocalPrefix W n) (term : TermScoped W n body) :
     PrefixPost W names n self out := by
-  apply under_footprint_contract fn (fun R v => PrefixValReads W n R v) call inv hd domWithin
+  apply under_footprint_contract fn (fun R v => PrefixValReads W n R v) call inv hd ud domWithin
   intro en x G1 Δ1 result entry argWithin invoked
   obtain ⟨he1, be1, ue1⟩ := entry.env he be ue
   obtain ⟨bx, ux⟩ := entry.argument bd ud
@@ -284,7 +284,7 @@ theorem under_infer_level_footprint {W names G Δ self dom D env body σ out n}
     (ud : G.UsableVal Δ dom) (ue : G.UsableEnv Δ env) (terms : TermScoped W Δ.termLocals.length body)
     (domWithin : D.LocalPrefix W n) (within : σ.LocalPrefix W n) (term : TermScoped W n body) :
     ReadFootprintPost W names n self out (fun _ _ => True) := by
-  apply under_footprint_contract fn (fun _ _ => True) call inv hd domWithin
+  apply under_footprint_contract fn (fun _ _ => True) call inv hd ud domWithin
   intro en x G1 Δ1 result entry argWithin invoked
   obtain ⟨he1, be1, ue1⟩ := entry.env he be ue
   obtain ⟨bx, ux⟩ := entry.argument bd ud

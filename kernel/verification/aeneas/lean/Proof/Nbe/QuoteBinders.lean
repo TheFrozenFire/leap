@@ -91,7 +91,7 @@ theorem quote_continuation_binder (W : World) (names : verified_arena.Arena env.
           obtain ⟨view2, viewed2, call⟩ := bind_eq_ok call
           obtain ⟨value2, selected2, call⟩ := bind_eq_ok call
           have raw2 := view_val_slot (names := names) viewed2 selected2
-          have read2 := original.mono (hs01.trans hs2)
+          have read2 := original.mono (hs01.trans hs2).toStoreExtends
           clear ht0 he0 hl0
           cases value2 <;> cases read2
           all_goals simp_all only [Option.some.injEq]

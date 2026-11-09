@@ -27,7 +27,7 @@ theorem under_quote_contract {W names}
         {Δ' with depth := Δ'.depth + 1} B expr) := by
   unfold nbe.Engine.under at call
   obtain ⟨⟨x, en1⟩, allocated, call⟩ := bind_eq_ok call
-  obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hx⟩ := fresh_spec W names self self.d dom x en1 allocated G Δ D inv hd
+  obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hx⟩ := fresh_spec W names self self.d dom x en1 allocated G Δ D inv hd ud
   obtain ⟨rx, ux⟩ := hx x rfl
   have ht : en1.t = self.t := hi1.world.storage.trans inv.world.storage.symm
   have he : en1.env = self.env := hi1.world.environment.trans inv.world.environment.symm

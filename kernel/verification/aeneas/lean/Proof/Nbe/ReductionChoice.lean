@@ -44,7 +44,7 @@ theorem stepChoice {W names fs self v out G Δ a key o}
 /-- Two optional reductions reconstruct conversion of their original pair. -/
 theorem ReductionChoice.next {W names G Δ self out G1 Δ1 en x y a b x' y'}
     (hg : GhostExtends G G1 (Rd.ofEngine names self)) (hf : FrameGrows Δ Δ1)
-    (hi : Inv W G1 Δ1 names en) (hs : StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names en))
+    (hi : Inv W G1 Δ1 names en) (hs : EngineExtends G G1 (Rd.ofEngine names self) (Rd.ofEngine names en))
     (hx : ReductionChoice W (Rd.ofEngine names en) G1 (fun k => a.Below k ∧ b.Below k) (G.pairOrigin x y) a x')
     (hy : ReductionChoice W (Rd.ofEngine names en) G1 (fun k => a.Below k ∧ b.Below k) (G.pairOrigin x y) b y')
     (hout : out = (.Ok (.Next x' y'), en)) :

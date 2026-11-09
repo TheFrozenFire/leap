@@ -94,7 +94,7 @@ theorem conv_unit_body (W : World) (names : verified_arena.Arena env.NameKey)
   cases xType with
   | true =>
     cases Result.ok_injective h
-    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, StoreExtends.refl _,
+    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, EngineExtends.refl _,
       fun _ hr ht => by cases hr; cases ht⟩
   | false =>
     have hnX := not_isTypeV hx hxt
@@ -102,7 +102,7 @@ theorem conv_unit_body (W : World) (names : verified_arena.Arena env.NameKey)
     cases yType with
     | true =>
       cases Result.ok_injective h
-      exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, StoreExtends.refl _,
+      exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, EngineExtends.refl _,
         fun _ hr ht => by cases hr; cases ht⟩
     | false =>
       have hnY := not_isTypeV hy hyt

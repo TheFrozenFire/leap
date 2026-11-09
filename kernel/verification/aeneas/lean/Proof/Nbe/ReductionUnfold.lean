@@ -64,8 +64,8 @@ theorem unfold_body (W : World) (names : verified_arena.Arena env.NameKey)
             have hsporig : (G2.handles.spine sp).Refines (G.handles.val v) := by
               rw [hg12.spines sp node hn]
               exact hsorig.2.1
-            have hrels := elims_spec (hsp.mono hx12) hels
-            have horigs := elims_origins hinv2.handles (hsp.mono hx12) hsporig hels
+            have hrels := elims_spec (hsp.mono hx12.toStoreExtends) hels
+            have horigs := elims_origins hinv2.handles (hsp.mono hx12.toStoreExtends) hsporig hels
             obtain ⟨G3, Δ3, hg3, hfg3, hinv3, hx3, hq3⟩ :=
               helims en2 head _ _ happ G2 Δ2 B es (CVal.neutral (.const n us .Definition) es).Below
                 (G.handles.val v) hinv2 hB hrels (fun k _ => hscB k trivial)

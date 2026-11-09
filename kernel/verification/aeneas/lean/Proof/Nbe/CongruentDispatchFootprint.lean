@@ -120,8 +120,8 @@ theorem congruent_step_footprint_body {W names fs} (ih : CoreSpec W names fs)
         cases Result.ok_injective hv1
         obtain ⟨lenX, lenx, h⟩ := bind_eq_ok h
         obtain ⟨lenY, leny, h⟩ := bind_eq_ok h
-        have lx := spine_len_spec inv1.store.spines (hspx.mono growth1) lenx
-        have ly := spine_len_spec inv1.store.spines (hspy.mono growth1) leny
+        have lx := spine_len_spec inv1.store.spines (hspx.mono growth1.toStoreExtends) lenx
+        have ly := spine_len_spec inv1.store.spines (hspy.mono growth1.toStoreExtends) leny
         repeat' (first | dsimp! at h | simp only [bind_ok, Aeneas.Std.bind_assoc] at h)
         split at h
         · repeat' (first | dsimp! at h | simp only [bind_ok, Aeneas.Std.bind_assoc] at h)
@@ -138,7 +138,7 @@ theorem congruent_step_footprint_body {W names fs} (ih : CoreSpec W names fs)
           obtain ⟨synode, systored⟩ := Option.isSome_iff_exists.mp nodeY
           obtain ⟨foot2, prefixes2⟩ := loop en1 x y budget rh sx rh1 sy sx sy sx sy self.env
             en1.nodes en1.meta en1.env loopOut traversed G1 Δ1 xs ys (G.pairOrigin x y) inv1
-            (hspx.mono growth1) (hspy.mono growth1) len (frame1.depth ▸ ba.2) (frame1.depth ▸ bb.2)
+            (hspx.mono growth1.toStoreExtends) (hspy.mono growth1.toStoreExtends) len (frame1.depth ▸ ba.2) (frame1.depth ▸ bb.2)
             (by rw [ghost1.spines _ _ sxstored]; exact useX.trans (.join_left _ _))
             (by rw [ghost1.spines _ _ systored]; exact useY.trans (.join_right ux uy))
             (frame1.allows (LocalOrigin.join_allows ux uy)) n inv1.prefixes wa.2 wb.2

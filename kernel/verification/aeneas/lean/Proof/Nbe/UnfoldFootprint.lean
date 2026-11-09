@@ -87,8 +87,8 @@ theorem unfold_footprint_body (W : World) (names : verified_arena.Arena env.Name
             have spineOrigin : (G2.handles.spine sp).Refines (G.handles.val v) := by
               rw [ghost.spines sp node stored]
               exact parts.2.1
-            have readings := elims_spec (spine.mono growth) listed
-            have origins := elims_origins inv2.handles (spine.mono growth) spineOrigin listed
+            have readings := elims_spec (spine.mono growth.toStoreExtends) listed
+            have origins := elims_origins inv2.handles (spine.mono growth.toStoreExtends) spineOrigin listed
             obtain ⟨foot3, prefixes3, bounded3⟩ := ih.apply_elims_footprint en2 h _ _ applied G2 Δ2 B es
               (G.handles.val v) inv2 hB readings (belowB _ trivial) (by rw [frame.depth]; exact below.2)
               (frame.usable usable) (useB.trans (.independent _)) origins bound prefixes2 boundedB bounded.2

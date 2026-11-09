@@ -15,7 +15,7 @@ theorem apply_many_loop_footprint_body (W : World) (names : verified_arena.Arena
   intro args self f i out h G Δ a xs o hinv ha has hba hbas huo huf huas n hp hap hxp
   have finish : ∀ (self' : nbe.Engine) f' (next : Usize) G' Δ' a',
       GhostExtends G G' (Rd.ofEngine names self) → FrameGrows Δ Δ' → Inv W G' Δ' names self' →
-      StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names self') →
+      EngineExtends G G' (Rd.ofEngine names self) (Rd.ofEngine names self') →
       ReadsVal (Rd.ofEngine names self') f' a' → a'.Below Δ'.depth → (G'.handles.val f').Refines o →
       LocalFootprint n self self' → a'.LocalPrefix W n →
       Proof.Core.apply_many_loop fs args self' f' next = ok out → PrefixPost W names n self out := by

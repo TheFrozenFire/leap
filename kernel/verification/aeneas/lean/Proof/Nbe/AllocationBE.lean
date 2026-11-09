@@ -94,6 +94,33 @@ theorem push_structure {self self' : nbe.Engine} {val : nbe.Val} {v : nbe.V}
   cases Result.ok_injective h
   exact ⟨id_val hi, vals, vec_push hp, rfl⟩
 
+/-- A pushed value inherits an origin usable in the active context. -/
+theorem EvaluatorIssuance.push {G : Ghost} {self self' : nbe.Engine} {val v o}
+    (hp : nbe.Engine.push self val = ok (v, self'))
+    (active : ∀ c, o = .dependent c → c = self.s.context.val) :
+    EvaluatorIssuance G (G.withVal v o) self.s self'.s := by
+  classical
+  obtain ⟨atEnd, vals, appended, rfl⟩ := push_structure hp
+  refine ⟨rfl, rfl, rfl, fun _ _ _ h => .inl h, ?_, fun _ _ _ _ _ h => .inl h⟩
+  intro w value c present origin
+  by_cases same : w = v
+  · subst w
+    simp only [Ghost.withVal, Function.update_self] at origin
+    exact .inr (active c origin)
+  · simp only [Ghost.withVal, Function.update_of_ne same] at origin
+    refine .inl ⟨value, ?_, origin⟩
+    have low : w.val < self.s.vals.val.length := by
+      by_contra high
+      have high : self.s.vals.val.length ≤ w.val := by omega
+      change (vals.val[w.val]?).map nbe.Slot.val = some value at present
+      rw [appended, List.getElem?_append_right high] at present
+      have offset : w.val - self.s.vals.val.length = 0 := by
+        by_contra different
+        simp [different] at present
+      exact same (UScalar.eq_of_val_eq (by omega))
+    change (vals.val[w.val]?).map nbe.Slot.val = some value at present
+    simpa only [appended, List.getElem?_append_left low] using present
+
 /-- A pushed value's index is below `STUCK`. -/
 theorem push_bound {self self' : nbe.Engine} {val : nbe.Val} {v : nbe.V}
     (h : nbe.Engine.push self val = ok (v, self')) : v.val < U32.max - 1 := by

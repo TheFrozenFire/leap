@@ -88,9 +88,9 @@ theorem string_list_footprint_body (W : World) (names : verified_arena.Arena env
       have hg05 := hg04.trans hg5 hs04
       have hf05 := hf04.trans hf5
       have hs05 := hs04.trans hs5
-      let ch5 := ch2.grow ((hg3.trans hg4 hs3).trans hg5 (hs3.trans hs4)) ((hs3.trans hs4).trans hs5)
-      let ni5 := ni3.grow (hg4.trans hg5 hs4) (hs4.trans hs5)
-      let co5 := co4.grow hg5 hs5
+      let ch5 := ch2.grow ((hg3.trans hg4 hs3).trans hg5 (hs3.trans hs4)) ((hs3.trans hs4).trans hs5).toStoreExtends
+      let ni5 := ni3.grow (hg4.trans hg5 hs4) (hs4.trans hs5).toStoreExtends
+      let co5 := co4.grow hg5 hs5.toStoreExtends
       obtain ⟨⟨r6, self6⟩, happ6, h⟩ := bind_eq_ok h
       have pp6 := closed_apply_footprint ih hinv5 ni5 ch5 (hf05.allows hu)
         ((pp3.2.2 nil1 rfl).mono (hs4.trans hs5))
@@ -110,7 +110,7 @@ theorem string_list_footprint_body (W : World) (names : verified_arena.Arena env
         have lip := (pp6.2.2 li rfl).code li6.reads
         obtain ⟨prepared, hprepared, h⟩ := bind_eq_ok h
         have after_check : ∀ G7 Δ7 self7 (hg67 : GhostExtends G6 G7 (Rd.ofEngine names self6))
-            (hf67 : FrameGrows Δ6 Δ7) (hs67 : StoreExtends (Rd.ofEngine names self6) (Rd.ofEngine names self7)),
+            (hf67 : FrameGrows Δ6 Δ7) (hs67 : EngineExtends G6 G7 (Rd.ofEngine names self6) (Rd.ofEngine names self7)),
             Inv W G7 Δ7 names self7 → LocalFootprint bound self6 self7 →
             AtOrigin G7 o Δ7 (fun Δ'' => Derives W Δ'' (.strList check [] li6.code)) →
             prepared = Sum.inl self7 →
@@ -120,9 +120,9 @@ theorem string_list_footprint_body (W : World) (names : verified_arena.Arena env
           have hg07 := hg06.trans hg67 hs06
           have hf07 := hf06.trans hf67
           have hs07 := hs06.trans hs67
-          let ch7 := ch5.grow (hg6.trans hg67 hs6) (hs6.trans hs67)
-          let co7 := co5.grow (hg6.trans hg67 hs6) (hs6.trans hs67)
-          let cn7 := cn5.grow (hg6.trans hg67 hs6) (hs6.trans hs67)
+          let ch7 := ch5.grow (hg6.trans hg67 hs6) (hs6.trans hs67).toStoreExtends
+          let co7 := co5.grow (hg6.trans hg67 hs6) (hs6.trans hs67).toStoreExtends
+          let cn7 := cn5.grow (hg6.trans hg67 hs6) (hs6.trans hs67).toStoreExtends
           obtain ⟨⟨r8, self8⟩, happ8, h⟩ := bind_eq_ok h
           have pp8 := closed_apply_footprint ih hinv7 co7 ch7 (hf07.allows hu)
             ((pp4.2.2 cons1 rfl).mono (hs5.trans (hs6.trans hs67)))

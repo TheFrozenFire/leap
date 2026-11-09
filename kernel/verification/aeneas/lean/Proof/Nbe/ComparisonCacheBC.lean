@@ -195,7 +195,7 @@ theorem equal_insert_inv {W G Δ names self eager t back key t'}
     (hins : table.Table.insert (BuiltinCopy Unit) Tuple.Insts.CoreDefaultDefault t key () = ok t')
     (hkey : ConversionKey W G (Rd.ofEngine names self) key) :
     Inv W G Δ names {self with s := {self.s with equal := back t'}} ∧
-      StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names {self with s := {self.s with equal := back t'}}) := by
+      EngineExtends G G (Rd.ofEngine names self) (Rd.ofEngine names {self with s := {self.s with equal := back t'}}) := by
   obtain ⟨hbound, rfl, rfl⟩ := array_index_mut hindex
   have hentries : ∀ (i : Nat) (hib : i < 2) k,
       TableHas ((Aeneas.Std.Array.set self.s.equal eager t').val[i]'(by simpa using hib)) k () →
@@ -215,7 +215,7 @@ theorem equal_insert_inv {W G Δ names self eager t back key t'}
     · subst i
       simpa only [Array.set_val_eq, List.getElem_set_self] using (hi.clearable.equal eager.val hib).insert hins
     · simpa only [Array.set_val_eq, List.getElem_set_ne heq] using hi.clearable.equal i hib),
-    comparisons_store_extends _ _ _ _⟩
+    (comparisons_store_extends _ _ _ _).issued⟩
 
 /-- Recording a congruence verdict preserves the invariant and its equality evidence. -/
 theorem NeedsBC.recordCongruence_spec (W : World) (names : verified_arena.Arena env.NameKey) :
@@ -240,7 +240,7 @@ theorem NeedsBC.recordCongruence_spec (W : World) (names : verified_arena.Arena 
       obtain ⟨t', hins, hc⟩ := bind_eq_ok hc
       cases Result.ok_injective hc
       exact ⟨hi.setComparisons self.s.equal self.s.unequal (back t') hi.cache.equal hi.clearable.equal,
-        comparisons_store_extends _ _ _ _⟩
+        (comparisons_store_extends _ _ _ _).issued⟩
 
 end Kernel.Proof.Nbe
 
@@ -281,6 +281,6 @@ theorem NeedsBC.recordComparisons_spec (W : World) (names : verified_arena.Arena
           obtain ⟨t', hins, hc⟩ := bind_eq_ok hc
           have hi' := hi.setComparisons self.s.equal (back t') self.s.incongruent hi.cache.equal hi.clearable.equal
           obtain ⟨hi'', hx'⟩ := ih _ _ _ hc G Δ hi' (by simp)
-          exact ⟨hi'', (comparisons_store_extends _ _ _ _).trans hx'⟩
+          exact ⟨hi'', ((comparisons_store_extends _ _ _ _).issued (G := G) (G' := G)).trans hx'⟩
 
 end Kernel.Proof.Nbe

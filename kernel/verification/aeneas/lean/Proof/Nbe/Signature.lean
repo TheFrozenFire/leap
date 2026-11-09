@@ -26,7 +26,7 @@ theorem signature_body (W : World) (names : verified_arena.Arena env.NameKey)
   cases hit with
   | some sig =>
     cases Result.ok_injective h
-    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, StoreExtends.refl _,
+    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, EngineExtends.refl _,
       fun _ hv => by cases hv; exact fun i hi => hinv.cache.signatures n sig i hlookup hi⟩
   | none =>
     simp only [core.option.Option.take] at h
@@ -70,7 +70,7 @@ theorem signature_body (W : World) (names : verified_arena.Arena env.NameKey)
         exact hi2.cache.signatures k sig' i hk hi
     refine ⟨G2, Δ2, hg1.trans hg2 hx1, hf1.trans hf2,
       (hi2.withSignatures sigs hcert).probeControls self.probe self.exhausted,
-      (hx1.trans hx2).trans (StoreExtends.signatures _ sigs), ?_⟩
+      (hx1.trans hx2).trans (StoreExtends.signatures _ sigs).issued, ?_⟩
     intro result hr
     cases hr
     exact fun i hi => ⟨fun hb => (hsArgs i hi hb).grow hg2.locals, hsAbsent i hi⟩

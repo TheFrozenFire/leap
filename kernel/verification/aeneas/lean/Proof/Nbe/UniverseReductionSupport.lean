@@ -184,6 +184,39 @@ theorem native {W op x y r} (h : NativeResult W op x y r) : RuntimeUniverse W r 
     | (obtain ⟨_, rfl⟩ := h; exact .nat)
     | (obtain ⟨k, _, hk⟩ := h; exact .named hk (by simp))
 
+/-- Class variation retains runtime universe support and fixed rigid type codes. -/
+theorem tagVariant {W v v'} (supported : RuntimeUniverse W v)
+    (variant : TagVariant W.ClassFits v v') : RuntimeUniverse W v' := by
+  induction supported generalizing v' with
+  | rigid ht he iht ihe =>
+    obtain ⟨head, spine, rfl, relatedHead, relatedSpine⟩ := variant.neutral_inv
+    cases relatedHead
+    refine .rigid ht fun a' ha' => ?_
+    obtain ⟨a, ha, related⟩ := CElim.TagVariants.app_rev relatedSpine a' ha'
+    exact ihe a ha related
+  | constant hu he ihe =>
+    obtain ⟨head, spine, rfl, relatedHead, relatedSpine⟩ := variant.neutral_inv
+    cases relatedHead
+    refine .constant hu fun a' ha' => ?_
+    obtain ⟨a, ha, related⟩ := CElim.TagVariants.app_rev relatedSpine a' ha'
+    exact ihe a ha related
+  | lam hd hb he ihe =>
+    cases variant with
+    | lam captures =>
+      refine .lam (hd.agree (CEnv.TagVariant.subst_eq captures)) (hb.agree (CEnv.TagVariant.subst_eq captures)) fun i a' hi ha' => ?_
+      obtain ⟨a, ha, related⟩ := CEnv.TagVariant.cell_rev captures ha'
+      exact ihe i a hi ha related
+  | pi hd hb he ihe =>
+    cases variant with
+    | pi captures =>
+      refine .pi (hd.agree (CEnv.TagVariant.subst_eq captures)) (hb.agree (CEnv.TagVariant.subst_eq captures)) fun i a' hi ha' => ?_
+      obtain ⟨a, ha, related⟩ := CEnv.TagVariant.cell_rev captures ha'
+      exact ihe i a hi ha related
+  | sort hu => cases variant; exact .sort hu
+  | nat => cases variant; exact .nat
+  | str => cases variant; exact .str
+  | unused => cases variant; exact .unused
+
 theorem universeVal {W v} (h : RuntimeUniverse W v) : UniverseVal W v := by
   induction h with
   | rigid _ he _ ihe => exact .neutral trivial ihe
@@ -198,6 +231,18 @@ theorem universeVal {W v} (h : RuntimeUniverse W v) : UniverseVal W v := by
 end RuntimeUniverse
 
 namespace TypeUniverse
+
+/-- Inferred type support is stable under structural class variation. -/
+theorem tagVariant {W v v'} (supported : TypeUniverse W v)
+    (variant : TagVariant W.ClassFits v v') : TypeUniverse W v' := by
+  cases supported with
+  | value h => exact .value (h.tagVariant variant)
+  | lamType hd hb he =>
+    cases variant with
+    | lamType domain captures =>
+      refine .lamType (hd.tagVariant domain) (hb.agree (CEnv.TagVariant.subst_eq captures)) fun i a' hi ha' => ?_
+      obtain ⟨a, ha, related⟩ := CEnv.TagVariant.cell_rev captures ha'
+      exact (he i a hi ha).tagVariant related
 
 theorem neutral_inv {W h es} (hU : TypeUniverse W (.neutral h es)) : RuntimeUniverse W (.neutral h es) := by
   cases hU with | value h => exact h
@@ -439,11 +484,11 @@ theorem Derives.universe_support {W Δ f} (support : DeclarationUniverseSupport 
   | appIOAvoids h0 h1 h2 h3 h4 h5 ih1 ih2 ih5 =>
     intro hs he
     exact ih5 (TypeUniverse.whnf h2 ih2 (ih1 (hs.app_inv h0).1 (he.mono fun _ => .appF h0))) .unused
-  | appFullUses h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 ih1 ih2 ih4 ih5 ih6 ih8 ih9 =>
+  | appFullUses h0 h1 h2 h3 h4 h5 h6 h6b h7 h8 h9 ih1 ih2 ih4 ih5 ih6 ih6b ih8 ih9 =>
     intro hs he
     exact ih9 (TypeUniverse.whnf h2 ih2 (ih1 (hs.app_inv h0).1 (he.mono fun _ => .appF h0)))
       (ih8 (hs.app_inv h0).2 (he.mono fun _ => .appA h0))
-  | appFullAvoids h0 h1 h2 h3 h4 h5 h6 h7 h8 ih1 ih2 ih4 ih5 ih6 ih8 =>
+  | appFullAvoids h0 h1 h2 h3 h4 h5 h6 h6b h7 h8 ih1 ih2 ih4 ih5 ih6 ih6b ih8 =>
     intro hs he
     exact ih8 (TypeUniverse.whnf h2 ih2 (ih1 (hs.app_inv h0).1 (he.mono fun _ => .appF h0))) .unused
   | lamIO h0 h1 h2 ih1 =>
@@ -463,7 +508,7 @@ theorem Derives.universe_support {W Δ f} (support : DeclarationUniverseSupport 
     intro hs he
     exact ih2 (hs.let_inv h0).2.2 (.push (he.mono fun _ => .letB h0)
       (ih1 (hs.let_inv h0).2.1 (he.mono fun _ => .letV h0)))
-  | letFull h0 h1 h2 h3 h4 h5 h6 h7 ih1 ih2 ih3 ih4 ih5 ih6 ih7 =>
+  | letFull h0 h1 h2 h3 h4 h5 h5b h6 h7 ih1 ih2 ih3 ih4 ih5 ih5b ih6 ih7 =>
     intro hs he
     exact ih7 (hs.let_inv h0).2.2 (.push (he.mono fun _ => .letB h0)
       (ih6 (hs.let_inv h0).2.1 (he.mono fun _ => .letV h0)))
@@ -499,12 +544,13 @@ theorem Derives.universe_support {W Δ f} (support : DeclarationUniverseSupport 
     intro hv
     obtain ⟨hh, hes⟩ := hv.neutral_inv.neutral_inv
     exact ih1 hh (ih0 hh) hes
+  | vtypeVariant related typed ih => intro hv; exact ih (hv.tagVariant related)
   | spineNil => intro _ hT _; exact hT
   | spineAppIO h0 h1 h2 h3 ih0 ih2 ih3 =>
     intro hc hT hes
     exact ih3 (hc.snoc fun a he => by cases he; exact hes.head)
       (ih2 (TypeUniverse.whnf h0 ih0 hT) hes.head) hes.tail
-  | spineAppFull h0 h1 h2 h3 h4 h5 h6 ih0 ih2 ih3 ih4 ih5 ih6 =>
+  | spineAppFull h0 h1 h2 h3 h4 h4b h5 h6 ih0 ih2 ih3 ih4 ih4b ih5 ih6 =>
     intro hc hT hes
     exact ih6 (hc.snoc fun a he => by cases he; exact hes.head)
       (ih5 (TypeUniverse.whnf h0 ih0 hT) hes.head) hes.tail

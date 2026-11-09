@@ -122,7 +122,7 @@ theorem iotaApplyStage_footprint {W names fs} (ih : CoreSpec W names fs)
     obtain ⟨⟨r2, en2⟩, helimcall, h⟩ := bind_eq_ok h
     obtain ⟨foot2, prefixes2, bounded2⟩ := ih.apply_elims_footprint en1 r _ _ helimcall G1 Δ1 B res o
       hi1 hB (hr.imp fun _ _ hr => hr.mono hx1) (hbB _ (hf1.depth ▸ hb))
-      (hbr _ (hf1.depth ▸ hb)) (hf1.usable hu) huB (hro.grow hr hx1 hg1)
+      (hbr _ (hf1.depth ▸ hb)) (hf1.usable hu) huB (hro.grow hr hx1.toStoreExtends hg1)
       n prefixes1 withinB restWithin
     cases r2 with
     | Err err =>

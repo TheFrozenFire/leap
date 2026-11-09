@@ -222,7 +222,9 @@ theorem NeedsBE.nat_spec (W : World) (names : verified_arena.Arena env.NameKey) 
         exact hi1.cache.natIds b r hb
     have hx2 := nats_store_extends (Rd.ofEngine names en1) en1.s.nats ids (fun _ _ h => h)
     exact ⟨G.withVal v .independent, Δ, (GhostExtends.refl G (Rd.ofEngine names self)).trans hg1 hx0, .refl _,
-      hi1.setNats en1.s.nats ids (fun _ _ h => h) hids, hx0.trans (hx1.trans hx2),
+      hi1.setNats en1.s.nats ids (fun _ _ h => h) hids, (hx0.issued (G := G) (G' := G)).trans
+        ((hx1.issued (EvaluatorIssuance.push (G := G) (o := .independent) hp
+          (by intro c equal; cases equal))).trans hx2.issued),
       fun _ h => by cases h; exact ⟨hr.mono hx2, ho⟩⟩
 
 end Kernel.Proof.Nbe

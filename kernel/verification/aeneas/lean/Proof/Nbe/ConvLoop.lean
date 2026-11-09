@@ -53,7 +53,7 @@ theorem convLoop_return {W names self G Δ x y a b visited verdict}
     (hv : verdict = true → Evidence W G.locals (G.pairOrigin x y) (.conv a b)) :
     EnginePost W names G Δ self (.Ok verdict, self)
       (ConvLoopPost W (G.pairOrigin x y) a b (.inl (self, x, y, visited, verdict))) := by
-  refine ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, StoreExtends.refl _, fun v hr => ?_⟩
+  refine ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, EngineExtends.refl _, fun v hr => ?_⟩
   cases hr
   refine ⟨fun ht Δ' hc ho _ _ => hv ht Δ' hc ho, ?_⟩
   intro en u v keys b heq ht
@@ -261,7 +261,7 @@ theorem convVisit_spec (W : World) (names : verified_arena.Arena env.NameKey)
             have hold : Evidence W G2.locals (G.pairOrigin curX curY) (.conv a b) := by
               intro Δ' hc ho
               exact htransfer G2.locals hg2.locals Δ' hc ho (hev Δ' hc (href _ ho))
-            exact hpushed G2 R2 (hg1.trans hg2 hs1) (hs1.trans hs2) hold
+            exact hpushed G2 R2 (hg1.trans hg2 hs1) (hs1.toStoreExtends.trans hs2) hold
           have hcurrent : (G.pairOrigin curX curY).Allows Δ1 := hf1.allows (LocalOrigin.join_allows hux huy)
           obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ :=
             ih.conv_loop0 en1 x y newX newY visited1 eager env out h G1 Δ1 a' b' hi1 hx' hy'
@@ -284,7 +284,7 @@ theorem conv_loop0_body (W : World) (names : verified_arena.Arena env.NameKey)
   intro self x y curX curY visited eager env out h G Δ a b hi hx hy hba hbb hux huy hpending
   dsimp only [Proof.Core.conv_loop0, Proof.Core.body] at h
   have grow : ∀ G1 Δ1 en1, GhostExtends G G1 (Rd.ofEngine names self) → FrameGrows Δ Δ1 →
-      StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names en1) →
+      EngineExtends G G1 (Rd.ofEngine names self) (Rd.ofEngine names en1) →
       EnginePost W names G1 Δ1 en1
         (match out with | .inl t => (.Ok t.2.2.2.2, t.1) | .inr p => p)
         (ConvLoopPost W (G1.pairOrigin curX curY) a b out) →

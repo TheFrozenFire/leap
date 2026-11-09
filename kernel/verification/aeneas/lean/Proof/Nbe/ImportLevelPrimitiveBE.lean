@@ -197,7 +197,7 @@ theorem imported_insert {W G Δ names self j l u ids}
 theorem importLevel_inv : ∀ (self : nbe.Engine) j l en,
     nbe.Engine.import_level self j = ok (l, en) → ∀ W G Δ names,
     Inv W G Δ names self → ∃ u, W.level j = some u ∧ Inv W G Δ names en ∧
-      StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names en) ∧
+      EngineExtends G G (Rd.ofEngine names self) (Rd.ofEngine names en) ∧
       (Rd.ofEngine names en).LvlReads l u ∧ LocalFootprint 0 self en := by
   partial_induct nbe.Engine.import_level
   intro recurse ih self j l en hc W G Δ names hi
@@ -222,7 +222,7 @@ theorem importLevel_inv : ∀ (self : nbe.Engine) j l en,
     cases hsource'
     obtain ⟨⟨middle, node⟩, hb, hc⟩ := bind_eq_ok hc
     have built : Inv W G Δ names middle ∧
-        StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names middle) ∧
+        EngineExtends G G (Rd.ofEngine names self) (Rd.ofEngine names middle) ∧
         (∃ c', Levels.NodeReads names middle.s.u.levels node c' ∧
           (fun φ => ConLeche.Level.eval φ c) = (fun φ => ConLeche.Level.eval φ c')) ∧
         LocalFootprint 0 self middle := by
@@ -290,10 +290,10 @@ theorem importLevel_inv : ∀ (self : nbe.Engine) j l en,
     · obtain ⟨ids, hins, hc⟩ := bind_eq_ok hc
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hc)
       have hx2 := imported_store_extends (Rd.ofEngine names {middle with s := {middle.s with u := levels}}) ids.2
-      exact ⟨_, hw, imported_insert hi1 hw hr hins, hx0.trans (hx1.trans hx2), hr,
+      exact ⟨_, hw, imported_insert hi1 hw hr hins, hx0.trans ((hx1.issued (G := G) (G' := G)).trans hx2.issued), hr,
         hf0.trans (.of_eq rfl)⟩
     · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hc)
-      exact ⟨_, hw, hi1, hx0.trans hx1, hr, hf0.trans (.of_eq rfl)⟩
+      exact ⟨_, hw, hi1, hx0.trans hx1.issued, hr, hf0.trans (.of_eq rfl)⟩
 
 end Kernel.Proof.Nbe
 

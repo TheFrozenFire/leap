@@ -40,7 +40,7 @@ theorem checked_type_closure_body (W : World) (names : verified_arena.Arena env.
     | false =>
       obtain ⟨err, _, h⟩ := bind_eq_ok h
       cases Result.ok_injective h
-      exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, StoreExtends.refl _, fun _ h => by cases h⟩
+      exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, EngineExtends.refl _, fun _ h => by cases h⟩
     | true =>
       have hal := levelAllowed_of_invBT W names self _ G Δ _ hinv hl hallow
       obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := ih.value_type self v out h G Δ _ hinv ha0 hb hu
@@ -84,7 +84,7 @@ theorem checked_type_closure_body (W : World) (names : verified_arena.Arena env.
     subst slot
     obtain ⟨err, _, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, StoreExtends.refl _, fun _ h => by cases h⟩
+    exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hinv, EngineExtends.refl _, fun _ h => by cases h⟩
   | @lam _ dom env body σ hv henv =>
     obtain ⟨view, hv1, hv2⟩ := engine_view_val hv
     have he := Result.ok_injective (hview0.symm.trans hv1)

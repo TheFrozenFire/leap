@@ -109,7 +109,7 @@ theorem projectionFinish_footprint {W names fs} (ih : CoreSpec W names fs)
             cases Result.ok_injective h
             exact ⟨(foot1.trans foot2).trans foot3, prefixes3, fun _ he => by
               cases he
-              exact ⟨D, hD.mono hs3, withinD⟩⟩
+              exact ⟨D, hD.mono hs3.toStoreExtends, withinD⟩⟩
 
 /-- A successful dependent-field restriction records precisely its conditional evidence. -/
 theorem projectionCheck_footprint {W names fs} (ih : CoreSpec W names fs)

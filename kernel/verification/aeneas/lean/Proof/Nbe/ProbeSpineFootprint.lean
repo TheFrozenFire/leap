@@ -53,7 +53,7 @@ theorem probe_spines_loop1_footprint_body {W names fs} (ih : CoreSpec W names fs
       have tailPrefix : ElimPairsPrefix W n tail := fun p hp => within p (by simp [hp])
       have recurse : ∀ en G1 Δ1 decided1, GhostExtends G G1 (Rd.ofEngine names self) →
           FrameGrows Δ Δ1 → Inv W G1 Δ1 names en →
-          StoreExtends (Rd.ofEngine names self) (Rd.ofEngine names en) →
+          EngineExtends G G1 (Rd.ofEngine names self) (Rd.ofEngine names en) →
           LocalFootprint n self en → StorePrefixInv W (Rd.ofEngine names en) →
           Proof.Core.probe_spines_loop1 fs iter' en x y sx sy ignored pairs sx1 sy1 decided1 slice env nodes metadata env1 = ok out →
           LocalFootprint n self (probeSpinesEngine out) ∧
@@ -61,7 +61,7 @@ theorem probe_spines_loop1_footprint_body {W names fs} (ih : CoreSpec W names fs
         intro en G1 Δ1 decided1 ghost frame inv1 growth foot prefixes1 called
         obtain ⟨foot2, prefixes2⟩ := loop iter' en x y sx sy ignored pairs sx1 sy1 decided1 slice env nodes metadata env1 out called
           G1 Δ1 tail key o inv1 (frame.depth ▸ hk) (frame.allows ho)
-          (ElimPairsIn.grow tailReads growth ghost) n prefixes1 tailPrefix
+          (ElimPairsIn.grow tailReads growth.toStoreExtends ghost) n prefixes1 tailPrefix
         cases out <;> exact ⟨foot.trans foot2, prefixes2⟩
       cases ex with
       | App ax =>

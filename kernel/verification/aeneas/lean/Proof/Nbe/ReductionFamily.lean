@@ -61,7 +61,7 @@ theorem same_family_instance_loop_body (W : World) (names : verified_arena.Arena
     obtain ⟨rfl, rfl⟩ := hxy
     dsimp! at h
     cases Result.ok_injective h
-    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, StoreExtends.refl _,
+    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, EngineExtends.refl _,
       fun b hb _ => by cases hb; exact fun _ _ _ _ _ => .convArgsNil⟩
   | some pair =>
     obtain ⟨a, b⟩ := pair
