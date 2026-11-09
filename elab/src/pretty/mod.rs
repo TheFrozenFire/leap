@@ -2,3 +2,7 @@
 //! syntax back into text along the parsers' definitions, the delaborator (`Expr` to `Syntax`), and message data.
 pub mod check;
 pub mod format;
+pub mod formatter;
+pub mod names;
+pub mod parenthesizer;
+pub mod sanitize;

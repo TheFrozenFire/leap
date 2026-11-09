@@ -87,6 +87,17 @@ pub enum P {
     Skip,
     /// A parser whose implementation leap does not have: running it is an error naming the declaration.
     Unsupported(Name),
+    /// A pretty-printing combinator (`ppSpace`, `ppLine`, ...): nothing to the parser, layout to the formatter.
+    Pp(PpOp),
+    /// A pretty-printing combinator around a parser (`ppIndent p`, `ppRealGroup p`, ...): the parser, laid out.
+    PpWrap(PpOp, Pid),
+    /// `sepByIndent p sep psep` (or `sepBy1Indent`): the parser `inner` it unfolds to, and its parsers `p` and
+    /// `psep`, which its formatter takes apart.
+    SepByIndent { inner: Pid, p: Pid, psep: Pid },
+    /// `leadingNode kind prec p`: the parser `inner` it unfolds to, with what its parenthesizer reads.
+    LeadingNode { kind: Name, prec: u32, p: Pid, inner: Pid },
+    /// `trailingNode kind prec lhsPrec p`: the parser `inner` it unfolds to, with what its parenthesizer reads.
+    TrailingNode { kind: Name, prec: u32, lhs_prec: u32, p: Pid, inner: Pid },
     /// A parser written in Lean ([`LeanParsers`]): its handle, its declaration, and its info.
     Lean(u32, Name, Rc<PInfo>),
     /// A parser structure: its function and its info.
@@ -110,6 +121,30 @@ pub enum P {
 }
 
 /// What runs the Lean functions parsers take as arguments: predicates on characters and on syntax.
+/// A symbol parser's arguments as written: the symbol, the ASCII one of a unicode symbol, and whether the
+/// pretty printer keeps the one the syntax has (`preserveForPP`).
+#[derive(Clone, Debug)]
+pub struct Written {
+    pub sym: Rc<str>,
+    pub ascii: Option<Rc<str>>,
+    pub preserve: bool,
+}
+
+/// The pretty-printing combinators of `Lean.Parser.Extra`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PpOp {
+    HardSpace,
+    Space,
+    Line,
+    AllowUngrouped,
+    HardLineUnlessUngrouped,
+    RealFill,
+    RealGroup,
+    Indent,
+    Dedent,
+    DedentIfGrouped,
+}
+
 /// The parsers written in Lean (a `Parser` structure around a function of its own, like Mathlib's
 /// superscripts), which the meta layer runs from IR.
 pub trait LeanParsers {
@@ -267,6 +302,10 @@ pub struct Graph {
     pub lean: Option<Rc<dyn LeanParsers>>,
     /// The parsers written in Lean, by declaration and arguments.
     pub lean_apps: FxHashMap<(Name, Vec<Pid>), Pid>,
+    /// The symbols of the symbol parsers as written (the parser matches them trimmed), which the formatter emits.
+    pub symbols: FxHashMap<Pid, Written>,
+    /// The parser declaration each declaration node stands for.
+    pub decl_nodes: FxHashMap<Pid, Name>,
 }
 
 impl Graph {
@@ -302,6 +341,8 @@ impl Graph {
         match p {
             P::Hole(n) => panic!("parser info of {n:?} while it is being defined"),
             P::Lean(_, _, i) => (*i).clone(),
+            P::Pp(_) => PInfo::eps(),
+            P::PpWrap(_, q) | P::SepByIndent { inner: q, .. } | P::LeadingNode { inner: q, .. } | P::TrailingNode { inner: q, .. } => same(self, q),
             P::Alias(q) | P::Atomic(q) | P::Lookahead(q) | P::Many1NoAntiquot(q) | P::TokenWithAntiquot(q) | P::WithPosition(q) | P::WithPositionAfterLinebreak(q) | P::AddQuotDepth(_, q) | P::SuppressInsideQuot(q) | P::WithoutPosition(q) | P::WithForbidden(_, q) | P::WithoutForbidden(q) | P::WithCache(_, q) | P::WithResetCache(q) | P::SetExpected(_, q) | P::Recover(q, _) | P::Node(_, q) | P::TrailingNodeAux(_, q) | P::WithForbiddens(_, q) | P::WithoutVerso(q) | P::WithOpen(q, _) => same(self, q),
             P::Mk(_, i) => (*i).clone(),
             P::AndThen(a, b) | P::WithAntiquotSuffixSplice(_, a, b) => {
@@ -1015,7 +1056,8 @@ impl<'a> Engine<'a> {
                     }
                 }
             }
-            P::Skip => {}
+            P::Skip | P::Pp(_) => {}
+            P::PpWrap(_, q) | P::SepByIndent { inner: q, .. } | P::LeadingNode { inner: q, .. } | P::TrailingNode { inner: q, .. } => self.run(*q, c, s),
             P::Mk(f, _) => self.run(*f, c, s),
             P::WithForbiddens(tks, p) => {
                 let f = if c.forbidden.is_empty() {

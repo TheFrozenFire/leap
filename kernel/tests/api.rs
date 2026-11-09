@@ -1,7 +1,7 @@
 //! The library's public handles and declarations also extend a loaded base.
 use leap_kernel::{
     declaration::{Constructor, Declaration, Inductive, InductiveBlock, Safety, Signature},
-    env::{Hints, Kind},
+    env::{Hints, Kind, NameKey},
     parse::Input,
     snapshot,
     term::Node,
@@ -101,9 +101,6 @@ fn unsafe_inductive_signatures_survive_snapshots_and_reject_safe_uses() {
                     ty: loaded.env.get(n).unwrap().ty,
                 },
                 indices: 0,
-                nested: 0,
-                recursive: false,
-                reflexive: false,
                 unsafe_: true,
                 constructors: vec![Constructor {
                     signature: Signature {
@@ -128,4 +125,108 @@ fn unsafe_inductive_signatures_survive_snapshots_and_reject_safe_uses() {
 "#;
     let error = loaded.read(records.as_bytes(), None).unwrap_err();
     assert!(error.to_string().contains("unsafe or partial constant"));
+}
+
+#[test]
+fn generated_recursors_are_readable_through_public_handles() {
+    let mut input = Input::new(NonZeroUsize::MIN);
+    let unit = input.env.str_name(0, "Unit'");
+    let mk = input.env.str_name(unit, "mk");
+    let one = input.t.succ(0);
+    let ty = input.t.node(Node::Sort(one));
+    let mk_ty = input.t.constant(unit, &[]);
+    input
+        .declare(Declaration::Inductive(InductiveBlock {
+            params: 0,
+            types: vec![Inductive {
+                signature: Signature {
+                    name: unit,
+                    params: vec![],
+                    ty,
+                },
+                indices: 0,
+                unsafe_: false,
+                constructors: vec![Constructor {
+                    signature: Signature {
+                        name: mk,
+                        params: vec![],
+                        ty: mk_ty,
+                    },
+                    fields: 0,
+                    unsafe_: false,
+                }],
+            }],
+        }))
+        .unwrap();
+    input.flush().unwrap();
+    assert!(matches!(input.env.get(unit).unwrap().kind,
+        Kind::Inductive { recursive: false, reflexive: false, nested: 0, .. }));
+    let rec = input.env.str_name(unit, "rec");
+    assert!(matches!(input.env.name_key(rec), NameKey::Str(p, s) if *p == unit && &**s == "rec"));
+    let d = input.env.get(rec).unwrap();
+    assert_eq!(d.params.len(), 1);
+    let Kind::Recursor {
+        params,
+        indices,
+        motives,
+        minors,
+        rules,
+        k,
+        induct,
+    } = &d.kind
+    else {
+        panic!("not a recursor");
+    };
+    assert_eq!(
+        (*params, *indices, *motives, *minors, *induct),
+        (0, 0, 1, 1, unit)
+    );
+    assert!(!k);
+    assert_eq!(rules.len(), 1);
+    assert_eq!((rules[0].ctor, rules[0].nfields), (mk, 0));
+    assert!(matches!(
+        input.t.nodes[rules[0].rhs as usize],
+        Node::Lam(..)
+    ));
+    assert!(matches!(input.t.nodes[d.ty as usize], Node::Pi(..)));
+}
+
+#[test]
+fn computed_reflexive_metadata_survives_a_snapshot_and_redeclaration() {
+    let export = Export(std::env::temp_dir().join(format!(
+        "leap-computed-metadata-{}.ndjson", std::process::id()
+    )));
+    std::fs::write(&export.0, b"computed metadata fixture").unwrap();
+    let mut input = Input::new(NonZeroUsize::MIN);
+    let n = input.env.str_name(0, "Branch");
+    let mk = input.env.str_name(n, "mk");
+    let one = input.t.succ(0);
+    let ty = input.t.node(Node::Sort(one));
+    let prop = input.t.node(Node::Sort(0));
+    let self_ty = input.t.constant(n, &[]);
+    let field = input.t.node(Node::Pi(prop, self_ty));
+    let ctor_ty = input.t.node(Node::Pi(field, self_ty));
+    let block = InductiveBlock {
+        params: 0,
+        types: vec![Inductive {
+            signature: Signature { name: n, params: vec![], ty },
+            indices: 0,
+            constructors: vec![Constructor {
+                signature: Signature { name: mk, params: vec![], ty: ctor_ty },
+                fields: 1,
+                unsafe_: false,
+            }],
+            unsafe_: false,
+        }],
+    };
+    input.declare(Declaration::Inductive(block.clone())).unwrap();
+    input.flush().unwrap();
+    assert!(matches!(input.env.get(n).unwrap().kind,
+        Kind::Inductive { recursive: true, reflexive: true, nested: 0, .. }));
+    snapshot::write(&input, &export.0).unwrap();
+    let mut loaded = snapshot::load(&export.0, NonZeroUsize::MIN).unwrap();
+    assert!(matches!(loaded.env.get(n).unwrap().kind,
+        Kind::Inductive { recursive: true, reflexive: true, nested: 0, .. }));
+    loaded.declare(Declaration::Inductive(block)).unwrap();
+    assert_eq!(loaded.count, 1);
 }

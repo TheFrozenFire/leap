@@ -114,6 +114,11 @@ pub enum Prim {
     WithAntiquotSuffixSplice,
     Skip,
     CommentBody,
+    Pp(super::engine::PpOp),
+    PpWrap(super::engine::PpOp),
+    SepByIndent(bool),
+    LeadingNode,
+    TrailingNode,
     /// Combinators that only change the options or debugging output, which the parse does not read: the
     /// parser argument itself (the last).
     Identity,
@@ -156,6 +161,7 @@ pub enum Prim {
 }
 
 fn prim_table(n: &mut Names) -> FxHashMap<Name, (Prim, usize)> {
+    use super::engine::PpOp;
     use Prim::*;
     let parser = [
         ("andthen", AndThen, 2),
@@ -218,6 +224,20 @@ fn prim_table(n: &mut Names) -> FxHashMap<Name, (Prim, usize)> {
         ("withoutInfo", WithoutInfo, 1),
         ("withAntiquotSuffixSplice", WithAntiquotSuffixSplice, 3),
         ("skip", Skip, 0),
+        ("ppHardSpace", Pp(PpOp::HardSpace), 0),
+        ("ppSpace", Pp(PpOp::Space), 0),
+        ("ppLine", Pp(PpOp::Line), 0),
+        ("ppAllowUngrouped", Pp(PpOp::AllowUngrouped), 0),
+        ("ppHardLineUnlessUngrouped", Pp(PpOp::HardLineUnlessUngrouped), 0),
+        ("ppRealFill", PpWrap(PpOp::RealFill), 1),
+        ("ppRealGroup", PpWrap(PpOp::RealGroup), 1),
+        ("ppIndent", PpWrap(PpOp::Indent), 1),
+        ("ppDedent", PpWrap(PpOp::Dedent), 1),
+        ("ppDedentIfGrouped", PpWrap(PpOp::DedentIfGrouped), 1),
+        ("leadingNode", LeadingNode, 3),
+        ("trailingNode", TrailingNode, 4),
+        ("sepByIndent", SepByIndent(false), 4),
+        ("sepBy1Indent", SepByIndent(true), 4),
         ("Command.commentBody", CommentBody, 0),
         ("evalInsideQuot", Identity, 2),
         ("dbgTraceState", Identity, 2),
@@ -537,6 +557,7 @@ impl<'a> Eval<'a> {
     /// A parser declaration: a node that refers to its definition, so that the definition may refer to it.
     fn parser_const(&mut self, n: Name, value: Expr) -> R<V> {
         let hole = self.g.add(P::Hole(n));
+        self.g.decl_nodes.insert(hole, n);
         self.consts.insert(n, V::P(hole));
         self.stack.push(n);
         let r = self.eval(&Rc::new(Vec::new()), value).and_then(|v| self.to_parser(v));
@@ -786,6 +807,17 @@ impl<'a> Eval<'a> {
         V::App(Head::Ctor(self.kn.decidable_intro), Rc::new(vec![Self::val(V::Erased), Self::val(self.of_bool(b)), Self::val(V::Erased)]))
     }
 
+    /// The parser the definition of combinator `c` applied to `args` unfolds to.
+    fn unfold(&mut self, c: &str, args: &[Th]) -> R<Pid> {
+        let n = self.names.of(c);
+        let body = self.env.get(n).and_then(|c| c.value()).ok_or_else(|| format!("the definition of {c}"))?;
+        let mut f = self.eval(&Rc::new(Vec::new()), body)?;
+        for x in args {
+            f = self.apply(f, x.clone())?;
+        }
+        self.to_parser(f)
+    }
+
     fn add(&mut self, p: P) -> R<V> {
         Ok(V::P(self.g.add(p)))
     }
@@ -863,15 +895,21 @@ impl<'a> Eval<'a> {
             }
             SymbolNoAntiquot => {
                 let s = self.str(&a[0])?;
-                return self.add(P::SymbolNoAntiquot(s.trim_ascii().into()));
+                let id = self.g.add(P::SymbolNoAntiquot(s.trim_ascii().into()));
+                self.g.symbols.insert(id, super::engine::Written { sym: s, ascii: None, preserve: false });
+                V::P(id)
             }
             NonReservedSymbolNoAntiquot => {
                 let (s, i) = (self.str(&a[0])?, self.bool(&a[1])?);
-                return self.add(P::NonReservedSymbolNoAntiquot(s.trim_ascii().into(), i));
+                let id = self.g.add(P::NonReservedSymbolNoAntiquot(s.trim_ascii().into(), i));
+                self.g.symbols.insert(id, super::engine::Written { sym: s, ascii: None, preserve: false });
+                V::P(id)
             }
             UnicodeSymbolNoAntiquot => {
-                let (s, t) = (self.str(&a[0])?, self.str(&a[1])?);
-                return self.add(P::UnicodeSymbolNoAntiquot(s.trim_ascii().into(), t.trim_ascii().into()));
+                let (s, t, keep) = (self.str(&a[0])?, self.str(&a[1])?, self.bool(&a[2])?);
+                let id = self.g.add(P::UnicodeSymbolNoAntiquot(s.trim_ascii().into(), t.trim_ascii().into()));
+                self.g.symbols.insert(id, super::engine::Written { sym: s, ascii: Some(t), preserve: keep });
+                V::P(id)
             }
             NumLit => return self.add(P::Lit { kind: k.num, key: "num".into(), desc: "numeral".into() }),
             ScientificLit => return self.add(P::Lit { kind: k.scientific, key: "scientific".into(), desc: "scientific number".into() }),
@@ -928,6 +966,27 @@ impl<'a> Eval<'a> {
                 return self.add(P::WithAntiquotSuffixSplice(n, x, s));
             }
             Skip => return self.add(P::Skip),
+            Pp(op) => return self.add(P::Pp(op)),
+            SepByIndent(one) => {
+                // The parser its definition unfolds to, and its parsers for the formatter.
+                let inner = self.unfold(if one { "Lean.Parser.sepBy1Indent" } else { "Lean.Parser.sepByIndent" }, &a)?;
+                let (p, psep) = (self.parser(&a[0])?, self.parser(&a[2])?);
+                return self.add(P::SepByIndent { inner, p, psep });
+            }
+            LeadingNode => {
+                let inner = self.unfold("Lean.Parser.leadingNode", &a)?;
+                let (kind, prec, p) = (self.name(&a[0])?, self.nat(&a[1])? as u32, self.parser(&a[2])?);
+                return self.add(P::LeadingNode { kind, prec, p, inner });
+            }
+            TrailingNode => {
+                let inner = self.unfold("Lean.Parser.trailingNode", &a)?;
+                let (kind, prec, lhs_prec, p) = (self.name(&a[0])?, self.nat(&a[1])? as u32, self.nat(&a[2])? as u32, self.parser(&a[3])?);
+                return self.add(P::TrailingNode { kind, prec, lhs_prec, p, inner });
+            }
+            PpWrap(op) => {
+                let x = self.parser(&a[0])?;
+                return self.add(P::PpWrap(op, x));
+            }
             CommentBody => return self.add(P::CommentBody),
             Identity => return self.force(a.last().unwrap()),
             FieldIdxFn => V::Fn(self.g.add(P::FieldIdxFn)),
