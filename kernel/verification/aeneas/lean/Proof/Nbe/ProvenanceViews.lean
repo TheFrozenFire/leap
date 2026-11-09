@@ -73,13 +73,16 @@ theorem PiJoinV.certified {W : World} {Δ arg cert x y κx κy B} (h : PiJoinV W
   | symm _ ih => exact ⟨ih.2, ih.1⟩
   | trans _ _ ih₁ ih₂ => exact ⟨ih₁.1, ih₂.2⟩
 
-/-- **The source and actual valuations of a designation map**: they agree on
-universe assignments, locals and every rigid variable without a designation,
-and each designated rigid variable is bound to a denotation of its argument
-under the actual valuation. -/
-def Binds (W : World) (R : Reading V) (Δ : Ctx) (arg : Nat → CVal → Option CVal) (θs θ : Valuation V) :
-    Prop :=
-  θs.φ = θ.φ ∧ θs.loc = θ.loc ∧ (∀ k D, arg k D = none → θs.rigid k D = θ.rigid k D) ∧
+/-- **The source and actual valuations of a designation map, in scope `M`**:
+they agree on universe assignments, locals and every rigid variable below `M`
+without a designation, and each designated rigid variable is bound to a
+denotation of its argument under the actual valuation. The scope is the depth
+of what the compared codes mention: applied to an actual check, `M` is the
+depth of the checked declaration's context, `0` for a closed declaration, and
+every variable a fibre comparison binds lies at or above it. -/
+def Binds (W : World) (R : Reading V) (Δ : Ctx) (arg : Nat → CVal → Option CVal) (M : Nat)
+    (θs θ : Valuation V) : Prop :=
+  θs.φ = θ.φ ∧ θs.loc = θ.loc ∧ (∀ k D, k < M → arg k D = none → θs.rigid k D = θ.rigid k D) ∧
     ∀ k D a, arg k D = some a → ValDenotes W R Δ θ a (θs.rigid k D)
 
 /-- **The provenance interpretation across two valuations below measure
@@ -88,7 +91,7 @@ certified codes mean equally through their certificates, run A's at the
 source valuation and run B's at the actual one. -/
 def ProvInterpV (W : World) (R : Reading V) (Δ : Ctx) (arg : Nat → CVal → Option CVal)
     (cert : CVal → Prop) (θs θ : Valuation V) (N : Nat) : Prop :=
-  Binds W R Δ arg θs θ →
+  ∀ M, Binds W R Δ arg M θs θ →
     (∀ x y κx κy n X Y, cert x → cert y → LinkV W Δ arg x y κx κy n → n < N →
       Interp W R Δ κx θs x X → Interp W R Δ κy θ y Y → X = Y) ∧
     (∀ P P' κ κ' B X Y, cert P → cert P' → CorrV W Δ arg P P' κ κ' B → B < N →

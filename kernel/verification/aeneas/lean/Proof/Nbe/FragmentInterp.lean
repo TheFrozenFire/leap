@@ -1,5 +1,6 @@
 import Proof.Nbe.FragmentObligations
 import Proof.Nbe.SemanticFreshInv
+import Proof.Nbe.SemanticRename
 
 open Aeneas Aeneas.Std
 open ConLeche ConLeche.SetModel ConLeche.SetTheory
@@ -69,13 +70,13 @@ theorem ValComplete.determinate {W : World} {R : Reading V} (hR : ReadingMatches
 /-- **A code free of designated variables denotes alike** at valuations
 binding the designations, in a frame whose local types mention no rigid
 variable. -/
-theorem Binds.denotes_fresh {W : World} {R : Reading V} {Δ arg θs θ} {x : CVal} {X : V}
-    (hb : Binds W R Δ arg θs θ) (hfr : ∀ i l, Δ.locals i = some l → l.ty.Below 0)
-    (hf : DesigFresh arg x) (h : ValDenotes W R Δ θs x X) : ValDenotes W R Δ θ x X := by
+theorem Binds.denotes_fresh {W : World} {R : Reading V} {Δ arg M θs θ} {x : CVal} {X : V}
+    (hb : Binds W R Δ arg M θs θ) (hfr : ∀ i l, Δ.locals i = some l → l.ty.Below 0)
+    (hx : x.Below M) (hf : DesigFresh arg x) (h : ValDenotes W R Δ θs x X) : ValDenotes W R Δ θ x X := by
   have hagree : ∀ l ty, Occ W x l ty → θs.rigid l ty = θ.rigid l ty := by
     intro l ty ho
     rcases hA : arg l ty with _ | a
-    · exact hb.2.2.1 l ty hA
+    · exact hb.2.2.1 l ty (ho.below_pair hx).1 hA
     · exact absurd rfl (Occ.level_ne ho (hf l ty a hA))
   have h' := Sem.agree (f := .val Δ θs x X) h hfr θ.rigid hagree
   have heq : ({ θs with rigid := θ.rigid } : Valuation V) = θ := by
@@ -93,22 +94,22 @@ theorem Binds.denotes_fresh {W : World} {R : Reading V} {Δ arg θs θ} {x : CVa
 soundness of the recorded same-occurrence runs: two evaluations of one
 occurrence denote equally when the cells the occurrence mentions denote
 equally. -/
-theorem ProvT.interp {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace} {arg K θs θ}
+theorem ProvT.interp {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace} {arg M θs θ}
     (hR : ReadingMatches W R) (hfr : ∀ i l, Δ.locals i = some l → l.ty.Below 0)
-    (hb : Binds W R Δ arg θs θ)
+    (hb : Binds W R Δ arg M θs θ)
     (hocc : ∀ {σ σ' : CEnv} {e c c' ps sc ps' sc' n n'},
       (∀ i c₀ c₀', Mentions W e i → σ.cell i = some c₀ → σ'.cell i = some c₀' →
         ValComplete W c₀ → ValComplete W c₀' → ∀ X₀ Y₀, ValDenotes W R Δ θs c₀ X₀ →
           ValDenotes W R Δ θ c₀' Y₀ → X₀ = Y₀) →
       DerivesT W tr (Δ.rescope ps sc) (.eval σ e c) n → DerivesT W tr (Δ.rescope ps' sc') (.eval σ' e c') n' →
       ValComplete W c → ValComplete W c' → ∀ X Y, ValDenotes W R Δ θs c X → ValDenotes W R Δ θ c' Y → X = Y) :
-    ∀ {x y S}, ProvT W tr Δ arg K x y S → ValComplete W x → ValComplete W y →
+    ∀ {x y S}, ProvT W tr Δ arg M x y S → ValComplete W x → ValComplete W y →
       ∀ X Y, ValDenotes W R Δ θs x X → ValDenotes W R Δ θ y Y → X = Y := by
   intro x y S h
   induction h with
-  | refl _ hf =>
+  | refl hc hf =>
     intro hx _ X Y hX hY
-    exact ValComplete.determinate hR hx.1 hx.2 _ _ (hb.denotes_fresh hfr hf hX) hY
+    exact ValComplete.determinate hR hx.1 hx.2 _ _ (hb.denotes_fresh hfr hc hf hX) hY
   | variant _ hv ih =>
     intro hx hy X Y hX hY
     have hvs := TagRel.symm hv

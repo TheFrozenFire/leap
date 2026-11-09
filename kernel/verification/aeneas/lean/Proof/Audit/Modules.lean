@@ -845,6 +845,7 @@ import Proof.Nbe.FootprintNeedsBE
 import Proof.Nbe.FootprintRun
 import Proof.Nbe.FragmentBody
 import Proof.Nbe.FragmentInterp
+import Proof.Nbe.FragmentLevels
 import Proof.Nbe.FragmentObligations
 import Proof.Nbe.FrameGrowth
 import Proof.Nbe.FrameStorageBE

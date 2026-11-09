@@ -15,10 +15,11 @@ argument's recorded checks (`ArgCheckedT`), a designated fresh rigid variable
 linked to the other side's fresh rigid variable of a linked type (the binders
 of two certificates' fibres), and two recorded evaluations of one source
 occurrence under environments whose mentioned cells are linked.
-Links carry a level bound `K`, the depth of the runs they come from: a
-reflexive link's code is below `K`, as every value a run at that depth
-touches is (`Derives.occ`). With designations below `K` too (`ArgBelow`), a
-designation at a level from `K` on keeps every link a link (`ProvT.extend`).
+Links carry their scope `M`, the depth of what they compare: a reflexive
+link's code is below `M`, as every value a run at that depth touches is
+(`Derives.occ`). With designations below a bound `K ≥ M` (`ArgBelow`), a
+designation at a level from `K` on keeps every link a link, in the same scope
+(`ProvT.extend`).
 A link is indexed by the trace nodes it records, its **roots**: the nodes of
 its recorded derivations and its sub-links' roots. Its support is the
 support of its roots (`Trace.supp`), so evidence shared between links counts
@@ -183,13 +184,13 @@ def ArgBelow (arg : Nat → CVal → Option CVal) (K : Nat) : Prop :=
 theorem ArgBelow.mono {arg K K'} (h : ArgBelow arg K) (hK : K ≤ K') : ArgBelow arg K' :=
   fun k D a ha => (h k D a ha).imp (by omega) fun h => ⟨h.1.mono hK, h.2.mono hK⟩
 
-/-- **A designation from the level bound on keeps every link a link**, under
-a higher bound. -/
-theorem ProvT.extend {Δ arg K K' k₀ D₀ a₀} (harg : ArgBelow arg K) (hK : K ≤ K') (hk : K ≤ k₀) :
-    ∀ {x y S}, ProvT W tr Δ arg K x y S → ProvT W tr Δ (desigSet arg k₀ D₀ a₀) K' x y S := by
+/-- **A designation from the designation bound on keeps every link a link**,
+in the same scope. -/
+theorem ProvT.extend {Δ arg M K k₀ D₀ a₀} (harg : ArgBelow arg K) (hMK : M ≤ K) (hk : K ≤ k₀) :
+    ∀ {x y S}, ProvT W tr Δ arg M x y S → ProvT W tr Δ (desigSet arg k₀ D₀ a₀) M x y S := by
   intro x y S h
   induction h with
-  | refl hb hf => exact .refl (hb.mono hK) (hf.set (hb.fresh hk))
+  | refl hb hf => exact .refl hb (hf.set (hb.fresh (hMK.trans hk)))
   | variant _ hv ih => exact .variant ih hv
   | rigidArg ha hchk =>
     have hne := (harg _ _ _ ha).1
@@ -199,11 +200,12 @@ theorem ProvT.extend {Δ arg K K' k₀ D₀ a₀} (harg : ArgBelow arg K) (hK : 
     exact .binder (by rw [desigSet_other (by omega)]; exact ha) ih
   | sameOcc hs hcells _ hSf he he' ih => exact .sameOcc hs hcells ih hSf he he'
 
-/-- Linked environments stay linked under a designation from the level bound on. -/
-theorem CellsLinkedT.extend {Δ arg K K' k₀ D₀ a₀ m σ σ' S} (harg : ArgBelow arg K) (hK : K ≤ K')
-    (hk : K ≤ k₀) (h : CellsLinkedT W tr Δ arg K m σ σ' S) :
-    CellsLinkedT W tr Δ (desigSet arg k₀ D₀ a₀) K' m σ σ' S :=
+/-- Linked environments stay linked under a designation from the designation
+bound on. -/
+theorem CellsLinkedT.extend {Δ arg M K k₀ D₀ a₀ m σ σ' S} (harg : ArgBelow arg K) (hMK : M ≤ K)
+    (hk : K ≤ k₀) (h : CellsLinkedT W tr Δ arg M m σ σ' S) :
+    CellsLinkedT W tr Δ (desigSet arg k₀ D₀ a₀) M m σ σ' S :=
   ⟨h.1, h.2.1, fun i c c' hm hc hc' => (h.2.2 i c c' hm hc hc').imp fun _ h =>
-    ⟨h.1, ProvT.extend harg hK hk h.2⟩⟩
+    ⟨h.1, ProvT.extend harg hMK hk h.2⟩⟩
 
 end Kernel.Proof.Nbe

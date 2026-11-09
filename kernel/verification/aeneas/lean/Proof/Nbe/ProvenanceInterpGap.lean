@@ -36,8 +36,8 @@ noncomputable def θ : Valuation V where
 /-- The source valuation binds the designation to `a`'s denotation. -/
 noncomputable def θs (D : CVal) : Valuation V := (θ (V := V)).bind 0 D pt
 
-theorem binds (W : World) (R : Reading V) (Δ : Ctx) (D : CVal) : Binds W R Δ (arg D) (θs D) θ := by
-  refine ⟨rfl, rfl, fun k D' h => ?_, fun k D' a' h => ?_⟩
+theorem binds (W : World) (R : Reading V) (Δ : Ctx) (D : CVal) : Binds W R Δ (arg D) M (θs D) θ := by
+  refine ⟨rfl, rfl, fun k D' _ h => ?_, fun k D' a' h => ?_⟩
   · simp only [arg] at h
     split_ifs at h with hk
     simp only [θs, Valuation.bind]
