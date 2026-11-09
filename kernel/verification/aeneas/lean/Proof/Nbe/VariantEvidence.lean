@@ -1,4 +1,4 @@
-import Proof.Nbe.LocalContext
+import Proof.Nbe.Use
 import Proof.Nbe.VariantTyping
 
 namespace Kernel.Proof.Nbe
@@ -34,10 +34,10 @@ theorem ValueTypingEvidence.replay {W W' T origin grade subject type}
   fun frame current allowed => (checked frame current allowed).replay growth closed
 
 /-- Scoped memoized variant typing retains its scope and actual checking witness in a later world. -/
-theorem ScopedValueTypingEvidence.replay {W W'} {G : Ghost} {origin stamp subject type}
+theorem ScopedValueTypingEvidence.replay {W W' locals scopes origin stamp subject type}
     (growth : WorldExtends W W') (closed : W.Closed)
-    (checked : ScopedValueTypingEvidence W G.locals G.scopes origin stamp subject type) :
-    ScopedValueTypingEvidence W' G.locals G.scopes origin stamp subject type := by
+    (checked : ScopedValueTypingEvidence W locals scopes origin stamp subject type) :
+    ScopedValueTypingEvidence W' locals scopes origin stamp subject type := by
   obtain ⟨parameters, present, checked⟩ := checked
   exact ⟨parameters, present, fun frame current params scope allowed =>
     (checked frame current params scope allowed).replay growth closed⟩
@@ -86,5 +86,42 @@ theorem ScopedValueTypingEvidence.restrict {W} {G : Ghost} {first second stamp s
   obtain ⟨parameters, present, checked⟩ := checked
   exact ⟨parameters, present, fun frame current params scope allowed =>
     checked frame current params scope (origin frame allowed)⟩
+
+/-- Infer-only variant typing retains its actual subject when checking parameters and scope change. -/
+theorem VariantVTypeD.unscoped {W frame frame' subject type}
+    (checked : VariantVTypeD W frame .io subject type)
+    (growth : LocalsExtend frame frame') : VariantVTypeD W frame' .io subject type := by
+  obtain ⟨actual, related, derived⟩ := checked
+  exact ⟨actual, related, derived.unscoped rfl growth⟩
+
+/-- A caller's variant check supplies the evidence stored by an infer-only value-type memo. -/
+theorem AtOrigin.variantEvidence {W G origin frame subject type}
+    (checked : AtOrigin G origin frame fun current => VariantVTypeD W current .io subject type) :
+    ValueTypingEvidence W G.locals origin .io subject type := by
+  intro current locals allowed
+  have retained := checked (current.rescope frame.params frame.scope) locals
+    (by cases origin <;> exact allowed) rfl rfl
+  exact retained.unscoped (fun _ _ present => present)
+
+/-- A caller's full variant check supplies a checked-type memo at its recorded issued scope. -/
+theorem AtOrigin.variantScopedEvidence {W G origin frame subject type}
+    (issued : G.scopes frame.scope = some frame.params)
+    (checked : AtOrigin G origin frame fun current => VariantVTypeD W current .full subject type) :
+    ScopedValueTypingEvidence W G.locals G.scopes origin frame.scope subject type :=
+  ⟨frame.params, issued, fun current locals params scope allowed =>
+    checked current locals allowed params scope⟩
+
+/-- Origin-local variant checks retain their witnesses when the local table grows. -/
+theorem AtOrigin.growVariant {W G G' origin frame grade subject type}
+    (growth : LocalTable.Grows G.locals G'.locals)
+    (checked : AtOrigin G origin frame fun current => VariantVTypeD W current grade subject type) :
+    AtOrigin G' origin frame fun current => VariantVTypeD W current grade subject type := by
+  intro current locals allowed params scope
+  have retained := checked (current.restrictTo G.locals) rfl
+    (by cases origin <;> exact allowed) params scope
+  apply retained.locals_mono
+  refine ⟨rfl, fun index declaration present => ?_⟩
+  rw [locals]
+  exact growth _ _ _ present
 
 end Kernel.Proof.Nbe
