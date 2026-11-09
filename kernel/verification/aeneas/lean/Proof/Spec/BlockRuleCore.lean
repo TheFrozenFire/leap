@@ -5,7 +5,7 @@ open ConLeche ConLeche.SetTheory
 namespace Kernel.Proof.ModelConstruction
 open Semantics ConLeche.Term ConLeche.Verify
 open Kernel.Proof.Inductive (Local GeneratedPackage Constructor ConstructorView Minor Recursion renameLocals
-  mentionsLocal recursiveCall ClassificationAgreement)
+  mentionsLocal recursiveCall ClassificationAgreement bindLambda rename_closed)
 
 universe v
 
@@ -122,5 +122,80 @@ theorem Pkg.calls_ihValues (reads : ∀ J ∈ Pkg.phases b, PhaseSyntaxReads E J
       beta_reduce
       rw [hC, Option.getD_some]
       exact hval C hC
+
+/-- **The generated computation rule reads as its ι residue.** Member `c`'s constructor `j` has a block position `k` and minor premise `m`; the generated rule's right-hand side is closed and reads as a term which, applied to a prefix fitting the recursors' prefix and fields fitting the constructor's stored fields, is the constructor's minor applied to the fields and the induction hypotheses of the hole-shaped fields. -/
+theorem Pkg.generatedRule_reads (reads : ∀ J ∈ Pkg.phases b, PhaseSyntaxReads E J)
+    (consts : PackageConstantsRead E b) (hcl : ∀ n ψ, Term.Closed (acval n ψ))
+    (opening : OpeningsAgree (V := V) b acval E) (agreement : ClassificationAgreement b)
+    (reading : BlockReadsPackage b acval E r) {recLeaf : Nat → (Name → Nat) → Term} {ψ : Name → Nat}
+    (recLeaves : ∀ c', c' < b.block.names.length → ∀ d, denote acval E ψ d
+      (.const (b.recnames (b.block.names.getD c' .anonymous)) (b.generation.universes.map Level.param)) =
+        some (recLeaf c' ψ))
+    {c j : Nat} {ctor : Constructor} {view : ConstructorView} (hcv : (Pkg.ctorsOf b c)[j]? = some (ctor, view)) :
+    ∃ (k : Nat) (m : Minor), b.block.constructors[k]? = some ctor ∧ b.generation.minors[k]? = some m ∧
+      (Pkg.rule b ctor m).rhs.hasFvar = false ∧ ∃ rhs, denote acval E ψ 0 (Pkg.rule b ctor m).rhs = some rhs ∧
+      ∀ (ρ : Nat → V) (xs fs : List V), SpineFit ρ (Pkg.pre b acval E ψ) xs →
+        SpineFit (consList (xs.take r.nP) ρ) (r.fields c j ψ) fs →
+        (xs ++ fs).foldl SetTheory.app (interp V ρ rhs) =
+          (fs ++ (r.recursiveOf ψ c j).map (r.ihValue ψ ρ recLeaf xs fs)).foldl SetTheory.app
+            (xs.getD (r.nP + r.names.length + Pkg.minorIndex b c j) pt) := by
+  obtain ⟨-, -, hmem⟩ := Pkg.ctorsOf_facts hcv
+  obtain ⟨k, hc, hv⟩ := zip_getElem?_of_mem hmem
+  simp only at hc hv
+  obtain ⟨m, hm⟩ : ∃ m, b.generation.minors[k]? = some m := by
+    have h1 := b.generation.minorsChecked.length_eq
+    have h2 := b.generation.checked.constructors.length_eq
+    have hk := (List.getElem?_eq_some_iff.mp hc).1
+    rw [List.length_zip, ← h2, Nat.min_self] at h1
+    exact ⟨_, List.getElem?_eq_getElem (by omega)⟩
+  obtain ⟨hfields, -, -, -, -⟩ := Pkg.minorChecked hc hv hm
+  -- the rule is closed
+  have htele : GoodTele E [] (Pkg.prefixLocals b ++ m.fields) := by
+    refine goodTele_append (Pkg.prefix_good reads consts) ?_
+    rw [hfields]
+    refine (Pkg.view_good reads hc hv).2.1.mono fun y hy => ?_
+    simp only [List.nil_append, Pkg.prefixLocals, List.map_append, List.mem_append]
+    exact Or.inl (Or.inl hy)
+  have hgood : Good E [] (Pkg.rule b ctor m).rhs := by
+    rw [Pkg.rule_rhs]
+    exact good_bindLambda _ _ htele (by simpa using Pkg.ruleBody_good reads consts hc hv hm)
+  have hclosed : (Pkg.rule b ctor m).rhs.hasFvar = false :=
+    hasFvar_false_of_mentions _ fun y => by
+      cases h : mentionsLocal y (Pkg.rule b ctor m).rhs
+      · rfl
+      · exact absurd (hgood.2.2 y h) (by simp)
+  obtain ⟨B, hB, hrhs⟩ := Pkg.rule_rhs_reads (acval := acval) reads consts hc hv hm ψ
+  rw [rename_closed _ _ hclosed] at hrhs
+  refine ⟨k, m, hc, hm, hclosed, _, hrhs, fun ρ xs fs hxs hfs => ?_⟩
+  have hxsl : xs.length = (Pkg.prefixLocals b).length := by rw [hxs.length_eq, Pkg.pre, readTele_length]
+  have hfsl : fs.length = m.fields.length := by
+    rw [hfs.length_eq, (reading.fieldReadings c j ctor view hcv ψ).1, readTele_length, hfields]
+  have hnP : r.nP = (Pkg.params b).length := reading.paramCount
+  -- the rule's telescope fits
+  have hfit : SpineFit ρ (readTele acval E (place (Pkg.prefixLocals b ++ m.fields) 0) 0
+      (Pkg.prefixLocals b ++ m.fields) ψ) (xs ++ fs) := by
+    rw [Pkg.rule_prefix_reads reads consts hm ψ, spineFit_append_iff (by rw [hxsl, Pkg.pre, readTele_length])]
+    refine ⟨hxs, (Pkg.rule_fields_fit reads (fun n ψ k => ConLeche.Semantics.liftN_eq_self_of_closed (hcl n ψ) k 1)
+      hc hv hm ψ hxsl ρ fs).mpr ?_⟩
+    rw [← (reading.fieldReadings c j ctor view hcv ψ).1, ← hnP]
+    exact hfs
+  rw [foldl_app_mkLamsAV B hfit]
+  -- the body reads as the minor applied to the fields and calls
+  obtain ⟨Cs, hCs, hB'⟩ := Pkg.ruleBody_reads (acval := acval) reads consts hc hv hm ψ
+  rw [hB] at hB'
+  cases hB'
+  have hk : (Pkg.params b).length + (Pkg.motiveLocals b).length + k < xs.length := by
+    have := (List.getElem?_eq_some_iff.mp hm).1
+    rw [hxsl]; simp [Pkg.prefixLocals, Pkg.minorLocals]; omega
+  rw [show (Pkg.prefixLocals b ++ m.fields).length = xs.length + m.fields.length by simp [hxsl],
+    show (Pkg.prefixLocals b).length = xs.length from hxsl.symm,
+    interp_body_reading hk hfsl Cs ρ, forall₂_some_map hCs, List.map_map]
+  have hcalls := Pkg.calls_ihValues (V := V) reads consts hcl opening agreement reading recLeaves hcv hc hv hm
+    hxs hfs
+  rw [← hcalls, Pkg.minorIndex_eq hcv hc, hnP, reading.memberNames]
+  have hM : (Pkg.motiveLocals b).length = (Pkg.names b).length := by
+    simp [Pkg.motiveLocals, Pkg.names, Kernel.Proof.Inductive.Block.names, b.generation.motivesChecked.length_eq]
+  rw [hM]
+  rfl
 
 end Kernel.Proof.ModelConstruction
