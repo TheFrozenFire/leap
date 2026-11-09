@@ -1401,6 +1401,7 @@ import Proof.Spec.BlockRuleCallLayout
 import Proof.Spec.BlockRuleCallMatch
 import Proof.Spec.BlockRuleCalls
 import Proof.Spec.BlockRuleClosed
+import Proof.Spec.BlockRuleCore
 import Proof.Spec.BlockRuleFields
 import Proof.Spec.BlockRuleGood
 import Proof.Spec.BlockRuleIh
