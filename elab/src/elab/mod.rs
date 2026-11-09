@@ -105,6 +105,8 @@ pub struct Elab<C: Core> {
     pub m: C,
     pub k: Kinds,
     pub scope: Scope,
+    /// The namespaces this file's `namespace` and `section` commands registered.
+    pub file_namespaces: rustc_hash::FxHashSet<Name>,
     /// The enclosing scopes, outermost first.
     pub scopes: Vec<command::OuterScope>,
     /// The effects of the commands since `take_effects`.
@@ -199,6 +201,7 @@ impl<C: Core> Elab<C> {
             k,
             scope: Scope::default(),
             scopes: Vec::new(),
+            file_namespaces: rustc_hash::FxHashSet::default(),
             effects: command::CommandEffects::default(),
             parser_view: None,
             syntax_fresh: 0,

@@ -39,6 +39,8 @@ pub struct OuterScope {
 pub struct NsView<'a> {
     pub scope: &'a Scope,
     pub namespaces: &'a rustc_hash::FxHashSet<Name>,
+    /// The namespaces the file's `namespace` and `section` commands registered.
+    pub file: &'a rustc_hash::FxHashSet<Name>,
 }
 
 impl crate::parse::eval::NsScope for NsView<'_> {
@@ -54,7 +56,7 @@ impl crate::parse::eval::NsScope for NsView<'_> {
             .collect()
     }
     fn is_namespace(&self, n: Name) -> bool {
-        self.namespaces.contains(&n)
+        self.namespaces.contains(&n) || self.file.contains(&n)
     }
 }
 
@@ -69,6 +71,10 @@ impl<C: Core> Elab<C> {
         if self.scope_command(&c)? {
             return Ok(());
         }
+        // Lean's `addMainModuleDoc`: the docstring extension only, which the build's records do not carry.
+        if c.kind() == self.k.module_doc {
+            return Ok(());
+        }
         err(format!("command not supported: {}", self.m.st_ref().names.display(c.kind())))
     }
 
@@ -79,6 +85,7 @@ impl<C: Core> Elab<C> {
         self.module_file = module_file;
         self.scope = Scope::default();
         self.scopes.clear();
+        self.file_namespaces.clear();
         self.module_matchers.clear();
         self.module_aux_lemmas.clear();
         self.effects = CommandEffects::default();
@@ -101,7 +108,7 @@ impl<C: Core> Elab<C> {
 
     /// The scope as the parser sees it.
     pub fn ns_scope(&self) -> NsView<'_> {
-        NsView { scope: &self.scope, namespaces: &self.m.info().namespaces }
+        NsView { scope: &self.scope, namespaces: &self.m.info().namespaces, file: &self.file_namespaces }
     }
 
     /// The scope commands: `namespace`, `section`, `end`, `open`, `variable`, `universe`, `include`, `omit`,
@@ -113,9 +120,8 @@ impl<C: Core> Elab<C> {
             let id = c.arg(1).ident_name().unwrap_or(Name::ANON);
             for p in self.m.st().names.parts(id) {
                 let header = self.m.st().names.mk(Name::ANON, p);
-                self.push_scope(header);
-                self.scope.ns = self.m.st().names.mk(self.scope.ns, p);
-                let ns = self.scope.ns;
+                let ns = self.m.st().names.mk(self.scope.ns, p);
+                self.push_scope(header, ns)?;
                 self.scope.active.push(ns);
                 self.effects.parser.push(ParserEffect::Activate(ns));
             }
@@ -126,7 +132,8 @@ impl<C: Core> Elab<C> {
                 None => vec![Name::ANON],
             };
             for h in headers {
-                self.push_scope(h);
+                let ns = self.scope.ns;
+                self.push_scope(h, ns)?;
                 // `@[expose] section`.
                 if c.arg(0).arg(0).has_atom("expose") {
                     self.scope.expose = true;
@@ -187,11 +194,32 @@ impl<C: Core> Elab<C> {
         Ok(true)
     }
 
-    /// A new scope, a copy of the current one, opened by `header`.
-    fn push_scope(&mut self, header: Name) {
+    /// Lean's `addScope`: a new scope, a copy of the current one, opened by `header`, in the namespace `ns`, which
+    /// is registered as a namespace.
+    fn push_scope(&mut self, header: Name, ns: Name) -> R<()> {
+        self.register_namespace(ns)?;
         let saved = self.scope.clone();
         self.scopes.push(OuterScope { header, saved });
+        self.scope.ns = ns;
         self.effects.parser.push(ParserEffect::PushScope);
+        Ok(())
+    }
+
+    /// Lean's `registerNamespace`: `ns` a namespace for the rest of the file, and for importers unless it is the
+    /// anonymous one (which a top-level `section` registers, and which the module's records never carry).
+    fn register_namespace(&mut self, ns: Name) -> R<()> {
+        if !self.file_namespaces.insert(ns) || ns == Name::ANON || self.m.info().namespaces.contains(&ns) {
+            return Ok(());
+        }
+        let rec = serde_json::json!({ "namespace": crate::run::name_json(&self.m.st_ref().names, ns) });
+        self.m.add_entry(&rec).map_err(crate::meta::Ex::Error)?;
+        self.effects.entries.push(rec);
+        Ok(())
+    }
+
+    /// Lean's `isNamespace`: a namespace of the imports, or one this file registered.
+    pub fn is_namespace(&self, n: Name) -> bool {
+        self.m.info().namespaces.contains(&n) || self.file_namespaces.contains(&n)
     }
 
     /// Lean's `elabEnd`: `end` closes an anonymous section, `end A.B` the scopes its components opened.
@@ -222,6 +250,7 @@ impl<C: Core> Elab<C> {
     pub fn process_preamble(&mut self, cmds: &[Syntax]) -> R<Vec<Var>> {
         self.scope = Scope::default();
         self.scopes.clear();
+        self.file_namespaces.clear();
         for c in cmds {
             self.scope_command(c)?;
         }

@@ -128,7 +128,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
     let e = &mut cx.e;
     let i0 = crate::instr::count();
     let (mut fe, header) = {
-        let ns = crate::elab::command::NsView { scope: &e.scope, namespaces: &e.m.info.namespaces };
+        let ns = crate::elab::command::NsView { scope: &e.scope, namespaces: &e.m.info.namespaces, file: &e.file_namespaces };
         let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env };
         let (mut fe, header) = Frontend::new(&cx.ps, &mut src, &text, &ns);
         fe.start(&mut cx.ps, &mut src, &cx.export);
@@ -141,7 +141,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
     for k in 0.. {
         let i0 = crate::instr::count();
         let stx = {
-            let ns = crate::elab::command::NsView { scope: &e.scope, namespaces: &e.m.info.namespaces };
+            let ns = crate::elab::command::NsView { scope: &e.scope, namespaces: &e.m.info.namespaces, file: &e.file_namespaces };
             let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env };
             fe.next_command(&mut cx.ps, &mut src, &ns)
         };
