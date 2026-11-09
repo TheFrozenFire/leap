@@ -69,6 +69,14 @@ pub struct Handles {
     pub lmvar_of: FxHashMap<NameKey, u32>,
     /// The engine's universe metavariables in the order they got Lean names.
     pub lmvar_log: Vec<u32>,
+    /// Names of metavariables (universe ones with `true`) as Lean declared them, with the engine metavariable
+    /// they named before, in order: a version records how many it has seen, and restoring it undoes the later
+    /// ones, so that the names of a context Lean dropped are unknown to the steps that do not synchronize (Lean
+    /// code that resets its name generator, as grind's `withFreshNGen`, declares them anew).
+    pub renamed: Vec<(O, Option<u32>, bool)>,
+    /// The engine metavariables of names restoring made unknown: a name declared again with the same type names
+    /// the same one, which terms the engine made still mention.
+    pub retired: FxHashMap<NameKey, u32>,
     /// Lean's constructors of `Expr` (by tag) and `Level`, which compute `data`.
     pub expr_ctor: [u32; 12],
     pub level_ctor: [u32; 6],
@@ -96,6 +104,8 @@ impl Handles {
         self.lmvar_name.clear();
         self.lmvar_of.clear();
         self.lmvar_log.clear();
+        self.renamed.clear();
+        self.retired.clear();
     }
 }
 
@@ -114,7 +124,7 @@ const LOCAL: usize = 1 << 40;
 
 impl Handles {
     /// Forget the converted objects, releasing them.
-    fn release_conversions(&mut self) {
+    pub fn release_conversions(&mut self) {
         for o in self.conv_held.drain(..) {
             dec(o);
         }

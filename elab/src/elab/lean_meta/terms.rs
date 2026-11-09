@@ -3,7 +3,7 @@
 //! with Lean's constructors (`Lean.Expr.app._override`, ...), so their `data` is Lean's; subterms may be
 //! handles, read through the same views as the interpreter's `case` and `proj`.
 use super::MetaHost;
-use super::handles::{case_tag, expr_data, proj, sproj};
+use super::handles::{case_tag, expr, expr_data, proj, sproj, try_expr};
 use crate::core::Core;
 use lean_rt::interp::{R, Rt};
 use lean_rt::name::name_eq;
@@ -15,6 +15,7 @@ type H<C> = MetaHost<C>;
 const BVAR: usize = 0;
 const FVAR: usize = 1;
 const MVAR: usize = 2;
+const CONST: usize = 4;
 const APP: usize = 5;
 const LAM: usize = 6;
 const FORALL: usize = 7;
@@ -122,6 +123,45 @@ fn go<C: Core>(rt: &mut Rt<H<C>>, e: O, off: u32, f: &mut dyn FnMut(&mut Rt<H<C>
 fn keep(e: O) -> R<Option<O>> {
     inc(e);
     Ok(Some(e))
+}
+
+/// `instantiateMVars e`: each largest subterm with metavariables that the engine knows instantiated by the engine
+/// (owned).
+pub fn instantiate_mvars<C: Core>(rt: &mut Rt<H<C>>, e: O) -> R<O> {
+    replace(rt, e, &mut |rt, m, _| {
+        if (expr_data(rt, m)? >> 41) & 3 == 0 {
+            return keep(m);
+        }
+        match try_expr(&mut rt.host, m)? {
+            Some(x) => {
+                let r = rt.host.elab().m.instantiate_mvars(x);
+                Ok(Some(expr(&mut rt.host, r)))
+            }
+            None => Ok(None),
+        }
+    })
+}
+
+/// `e` with each free variable and metavariable the engine does not know replaced by a constant of its name
+/// (`?` before a metavariable's), to show it (owned).
+pub fn name_unknown<C: Core>(rt: &mut Rt<H<C>>, e: O) -> R<O> {
+    replace(rt, e, &mut |rt, m, _| {
+        if (expr_data(rt, m)? >> 40) & 3 == 0 {
+            return keep(m);
+        }
+        let t = tag_of(rt, m)?;
+        if (t == FVAR || t == MVAR) && try_expr(&mut rt.host, m)?.is_none() {
+            let n = field(rt, m, 0)?;
+            let n = if t == FVAR {
+                inc(n);
+                n
+            } else {
+                lean_rt::name::mk_name_str(bx(0), &format!("?{}", lean_rt::name::name_string(n)))
+            };
+            return Ok(Some(build(rt, CONST, &[n as u64, bx(0) as u64])?));
+        }
+        Ok(None)
+    })
 }
 
 /// `liftLooseBVars e s d`: loose bound variables `≥ s` raised by `d` (owned).
