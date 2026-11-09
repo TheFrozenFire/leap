@@ -172,6 +172,8 @@ import Proof.Inductive.RuleChecking
 import Proof.Inductive.RuleTemplateObstruction
 import Proof.Inductive.SameTerm
 import Proof.Inductive.SavedLocalInvariant
+import Proof.Inductive.ScopeIssuance
+import Proof.Inductive.ScopeSelection
 import Proof.Inductive.SpineExpressions
 import Proof.Inductive.StoredSyntax
 import Proof.Inductive.SubstitutionInvariant
