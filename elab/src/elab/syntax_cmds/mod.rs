@@ -248,7 +248,7 @@ pub fn is_none<H: Host>(h: &H, stx: &Stx) -> bool {
 
 pub fn ident(stx: &Stx) -> Option<Name> {
     match stx {
-        Stx::Ident(_, _, n) => Some(*n),
+        Stx::Ident(_, _, n, _) => Some(*n),
         _ => None,
     }
 }

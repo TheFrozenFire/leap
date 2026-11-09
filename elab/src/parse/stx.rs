@@ -25,8 +25,9 @@ impl Info {
 pub enum Stx {
     Missing,
     Atom(Info, Rc<str>),
-    /// An identifier: its source span `raw` and its value.
-    Ident(Info, (u32, u32), Name),
+    /// An identifier: its source span `raw`, its value, and its preresolved names (Lean's `Syntax.Preresolved`:
+    /// namespaces, and declarations with fields; only macro expansions and quotations make any).
+    Ident(Info, (u32, u32), Name, Vec<crate::syntax::Pre>),
     Node(Info, Name, Rc<[Stx]>),
 }
 
@@ -34,14 +35,13 @@ impl Stx {
     pub fn node(kind: Name, args: Vec<Stx>) -> Stx {
         Stx::Node(Info::None, kind, args.into())
     }
-    /// The elaborator's tree (`crate::syntax::Syntax`): this one without its source information, identifiers
-    /// with no preresolved names (the parser never makes any).
+    /// The elaborator's tree (`crate::syntax::Syntax`): this one without its source information.
     pub fn to_syntax(&self) -> crate::syntax::Syntax {
         use crate::syntax::{Node, Syntax};
         match self {
             Stx::Missing => Syntax::missing(),
             Stx::Atom(_, v) => Syntax(Rc::new(Node::Atom(v.clone()))),
-            Stx::Ident(_, _, n) => Syntax::ident(*n),
+            Stx::Ident(_, _, n, pre) => Syntax(Rc::new(Node::Ident(*n, pre.clone()))),
             Stx::Node(_, k, a) => Syntax::node(*k, a.iter().map(Stx::to_syntax).collect()),
         }
     }
@@ -52,16 +52,17 @@ impl Stx {
         match &*s.0 {
             Node::Missing => Stx::Missing,
             Node::Atom(v) => Stx::Atom(Info::None, v.clone()),
-            Node::Ident(n, _) => Stx::Ident(Info::None, (0, 0), *n),
+            Node::Ident(n, pre) => Stx::Ident(Info::None, (0, 0), *n, pre.clone()),
             Node::Node(k, a) => Stx::node(*k, a.iter().map(Stx::of_syntax).collect()),
         }
     }
-    /// Lean's `Syntax.structEq`: equal up to source information.
+    /// Lean's `Syntax.structEq`: equal up to source information, identifiers by value and preresolved names (not
+    /// by their source text, which the tree does not keep).
     pub fn struct_eq(&self, o: &Stx) -> bool {
         match (self, o) {
             (Stx::Missing, Stx::Missing) => true,
             (Stx::Atom(_, a), Stx::Atom(_, b)) => a == b,
-            (Stx::Ident(_, _, a), Stx::Ident(_, _, b)) => a == b,
+            (Stx::Ident(_, _, a, p), Stx::Ident(_, _, b, q)) => a == b && p == q,
             (Stx::Node(_, k, a), Stx::Node(_, l, b)) => k == l && a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.struct_eq(y)),
             _ => false,
         }
@@ -116,7 +117,7 @@ impl Stx {
     fn set_head_aux(&self, info: Info) -> Option<Stx> {
         match self {
             Stx::Atom(_, v) => Some(Stx::Atom(info, v.clone())),
-            Stx::Ident(_, r, v) => Some(Stx::Ident(info, *r, *v)),
+            Stx::Ident(_, r, v, pre) => Some(Stx::Ident(info, *r, *v, pre.clone())),
             Stx::Node(i, k, a) => {
                 for j in 0..a.len() {
                     if let Some(x) = a[j].set_head_aux(info) {
@@ -133,7 +134,7 @@ impl Stx {
     fn set_tail_aux(&self, info: Info) -> Option<Stx> {
         match self {
             Stx::Atom(_, v) => Some(Stx::Atom(info, v.clone())),
-            Stx::Ident(_, r, v) => Some(Stx::Ident(info, *r, *v)),
+            Stx::Ident(_, r, v, pre) => Some(Stx::Ident(info, *r, *v, pre.clone())),
             Stx::Node(i, k, a) => {
                 for j in (0..a.len()).rev() {
                     if let Some(x) = a[j].set_tail_aux(info) {

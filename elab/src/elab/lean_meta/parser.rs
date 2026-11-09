@@ -422,12 +422,40 @@ fn encode_stx<C: Core>(h: &mut H<C>, inp: O, s: &Stx) -> O {
                 ctor_set(o, 1, mk_string(v));
                 o
             }
-            Stx::Ident(i, (a, b), n) => {
+            Stx::Ident(i, (a, b), n, pre) => {
                 let o = alloc_ctor(3, 4, 0);
                 ctor_set(o, 0, encode_info(inp, *i));
                 ctor_set(o, 1, substring(inp, *a, *b));
                 ctor_set(o, 2, lean_name(h, *n));
-                ctor_set(o, 3, bx(0));
+                // `List Syntax.Preresolved`: `namespace ns` (tag 0) and `decl n fields` (tag 1).
+                let mut l = bx(0);
+                for p in pre.iter().rev() {
+                    let x = match p {
+                        crate::syntax::Pre::Namespace(ns) => {
+                            let x = alloc_ctor(0, 1, 0);
+                            ctor_set(x, 0, lean_name(h, *ns));
+                            x
+                        }
+                        crate::syntax::Pre::Decl(d, fs) => {
+                            let mut fl = bx(0);
+                            for f in fs.iter().rev() {
+                                let c = alloc_ctor(1, 2, 0);
+                                ctor_set(c, 0, mk_string(f));
+                                ctor_set(c, 1, fl);
+                                fl = c;
+                            }
+                            let x = alloc_ctor(1, 2, 0);
+                            ctor_set(x, 0, lean_name(h, *d));
+                            ctor_set(x, 1, fl);
+                            x
+                        }
+                    };
+                    let c = alloc_ctor(1, 2, 0);
+                    ctor_set(c, 0, x);
+                    ctor_set(c, 1, l);
+                    l = c;
+                }
+                ctor_set(o, 3, l);
                 o
             }
         }
@@ -448,7 +476,24 @@ fn decode_stx<C: Core>(h: &mut H<C>, o: O) -> R<Stx> {
             2 => Stx::Atom(info, Rc::from(str_ref(ctor_get(o, 1)))),
             3 => {
                 let raw = ctor_get(o, 1);
-                Stx::Ident(info, (nat(ctor_get(raw, 1))? as u32, nat(ctor_get(raw, 2))? as u32), native_name(h, ctor_get(o, 2)))
+                let mut pre = Vec::new();
+                let mut l = ctor_get(o, 3);
+                while !is_scalar(l) {
+                    let x = ctor_get(l, 0);
+                    pre.push(if tag(x) == 0 {
+                        crate::syntax::Pre::Namespace(native_name(h, ctor_get(x, 0)))
+                    } else {
+                        let mut fs = Vec::new();
+                        let mut fl = ctor_get(x, 1);
+                        while !is_scalar(fl) {
+                            fs.push(Rc::from(str_ref(ctor_get(fl, 0))));
+                            fl = ctor_get(fl, 1);
+                        }
+                        crate::syntax::Pre::Decl(native_name(h, ctor_get(x, 0)), fs)
+                    });
+                    l = ctor_get(l, 1);
+                }
+                Stx::Ident(info, (nat(ctor_get(raw, 1))? as u32, nat(ctor_get(raw, 2))? as u32), native_name(h, ctor_get(o, 2)), pre)
             }
             t => return trap(format!("syntax with tag {t}")),
         })
