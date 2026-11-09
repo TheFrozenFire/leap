@@ -967,6 +967,9 @@ pub fn matcher_transform_check<C: Core>(e: &mut Elab<C>) {
             Err(x) => {
                 failed += 1;
                 let s = format!("{x:?}");
+                if std::env::var_os("LEAP_PREDEF_SHOW").is_some() && s.contains("pre-splitter") {
+                    eprintln!("pre-splitter: {}", e.m.st_ref().names.display(m));
+                }
                 *reasons.entry(s[..s.len().min(120)].to_string()).or_default() += 1;
             }
         }
