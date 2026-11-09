@@ -1197,6 +1197,7 @@ import Proof.Reader.JsonUnicodeComplete
 import Proof.Reader.JsonUnicodeEscape
 import Proof.Reader.JsonUtf8
 import Proof.Reader.JsonUtf8Boundaries
+import Proof.Reader.LevelDecoder
 import Proof.Reader.LevelRecords
 import Proof.Reader.Levels
 import Proof.Reader.Lines

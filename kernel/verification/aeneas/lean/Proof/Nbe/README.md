@@ -350,3 +350,5 @@ The main key-environment specification retains the generated `prune` allocation 
 `Reader/NaturalAccessors.lean` proves that successful generated natural-number and export-index accessors read the exact original JSON decimal value. Both the U64 parser and the BigUint overflow fallback agree with the positional byte accumulator; the digit scan covers the complete token, whose UTF-8 reading is its original source span.
 
 `Reader/JsonArrays.lean` proves that the generated array collector retains the complete mathematical element sequence in order, including every remaining iterator element and the reverse accumulator. Successful pair decoding establishes exactly two source elements and preserves both mathematical indices through the U64 and BigUint paths.
+
+`Reader/LevelDecoder.lean` proves that every successful generated universe-record decode from a completely read object preserves its mathematical index and constructor payload. Success establishes the exact duplicate-free two-field source shape for `succ`, `param`, `max` and `imax`; pair payloads retain both original arguments in order.
