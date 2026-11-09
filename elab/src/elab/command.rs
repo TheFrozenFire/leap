@@ -64,7 +64,10 @@ impl<C: Core> Elab<C> {
     /// Lean's `elabCommand`: one command, its effects added to those `take_effects` returns. A command a syntax
     /// command expands to is elaborated by calling this again.
     pub fn elab_command(&mut self, stx: &Stx) -> R<()> {
-        let c = stx.to_syntax();
+        if let Some(r) = self.syntax_command(stx) {
+            return r;
+        }
+        let c = self.command_syntax(stx)?;
         if self.scope_command(&c)? {
             return Ok(());
         }
