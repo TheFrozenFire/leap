@@ -717,6 +717,7 @@ import Proof.Nbe.CheckedClosure
 import Proof.Nbe.CheckedDeclarations
 import Proof.Nbe.CheckedRuleCertificates
 import Proof.Nbe.CheckedTypePrefix
+import Proof.Nbe.CheckedUniverseSupport
 import Proof.Nbe.ClassCacheObstruction
 import Proof.Nbe.ClassGate
 import Proof.Nbe.ClosedArgument
