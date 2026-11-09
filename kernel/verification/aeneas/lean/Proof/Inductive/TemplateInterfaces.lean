@@ -97,7 +97,7 @@ theorem checkedTypeEvaluationReady_of_semantics {V : Type v} [ConLeche.SetTheory
     ⟨captured, Δ.params, Δ.scope, .nil, checked, envInst_self⟩
   have result := evaluation Δ θ captured term type [] value values denotation semWorld frame typed ready denotes evaluated
   have readyValue := result.2.1 .atom 0 (.atom (whnf_sort_not_lamType sort))
-  exact .conv readyValue rfl (whnf_conv sort) (.atom (by simp [CVal.IsLamType]))
+  exact .conv readyValue rfl (.inl (whnf_conv sort)) (.atom (by simp [CVal.IsLamType]))
 
 /-- The abstraction interface supplies the exact stored term's full-check template at the checking frame's formal parameters. -/
 theorem fullCheckTemplate_of_typedLocalAbstraction {W G Δ names engine assignment ambient binders body closed expression bodyType parameters}

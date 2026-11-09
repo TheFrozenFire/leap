@@ -66,7 +66,7 @@ theorem succLit_preserves_value_type {W Δ n us k type grade}
       | spineAppIO reduced _ instantiated rest =>
         cases rest
         exact natSucc_instantiated_type signature known tag constantType reduced instantiated
-      | spineAppFull reduced _ _ _ _ instantiated rest =>
+      | spineAppFull reduced _ _ _ _ _ instantiated rest =>
         cases rest
         exact natSucc_instantiated_type signature known tag constantType reduced instantiated
 

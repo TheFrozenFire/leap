@@ -11,8 +11,9 @@ unformed constructor `C : (x : U) → x → S x`. Locals `a : U` and `b : U`
 retain current and opaque tags for `U`, respectively. The comparison of `a`
 with `b` succeeds only in that orientation. With `z : b` and `f : b → Prop`,
 `(C a z).0` fully infers type `a` and evaluates to `z`. The source `f #0`
-checks with captured `z`; its closed substitution `f ((C a z).0)` has no full
-inference. The constructor signature has no full inference either.
+checks with captured `z`, and so does its closed substitution `f ((C a z).0)`:
+argument checks convert in either orientation. The constructor signature has
+no full inference.
 
 The fixture records syntax, declaration metadata and local codes. It does
 not assert an evaluator `Inv` or a reachable installer state. Its role is to
@@ -203,12 +204,12 @@ private theorem eval_free_z {W Δ σ} (F : Fixture W Δ) : EvalD W Δ σ 7#u32 z
 
 private theorem source_typed {W Δ} (F : Fixture W Δ) :
     InferD W Δ .full ((CEnv.mk id []).push z) 17#u32 (.sort Lvl.zero) := by
-  refine .appFullAvoids (f := 8#u32) (a := 9#u32) (P := fty) ((F.node _).trans rfl)
+  refine .appFullAvoids (dir := true) (f := 8#u32) (a := 9#u32) (P := fty) ((F.node _).trans rfl)
     (.inferFree (i := 3#u32) (l := localCodes[3]) ((F.node _).trans rfl) ((F.locals _).trans rfl)
       (.vNeutral .headLoc .spineNil)) .whnfRefl trivial
     (.domPi (eval_free_b F))
     (.inferBound (i := 0#u32) (a := z) ((F.node _).trans rfl) rfl (.vNeutral .headLoc .spineNil))
-    .convRefl (.sort (l := 0#u32) ((F.node _).trans rfl)) ?_
+    (fun _ => .convRefl) (fun h => absurd h (by decide)) (.sort (l := 0#u32) ((F.node _).trans rfl)) ?_
   exact .instPi (.sort ((F.node _).trans rfl) F.zero rfl)
 
 
@@ -253,18 +254,18 @@ private theorem constructor_typed {W Δ} (F : Fixture W Δ) :
     .inferFree (i := 0#u32) (l := localCodes[0]) ((F.node _).trans rfl)
       ((F.locals _).trans rfl) (.vNeutral .headLoc .spineNil)
   have applied : InferD W Δ .full root 14#u32 secondPi := by
-    refine .appFullUses (f := 4#u32) (a := 5#u32) ((F.node _).trans rfl) head
+    refine .appFullUses (dir := true) (f := 4#u32) (a := 5#u32) ((F.node _).trans rfl) head
       .whnfRefl trivial (.domPi (eval_constant F 0#u32 2#u32 ((F.node _).trans rfl)))
-      checkedA .convRefl ?_ (eval_free_a F) (parameter_instantiation F)
+      checkedA (fun _ => .convRefl) (fun h => absurd h (by decide)) ?_ (eval_free_a F) (parameter_instantiation F)
     refine ⟨_, .pi ((F.node _).trans rfl) (.bound ((F.node _).trans rfl))
       (.app ((F.node _).trans rfl) (.const ((F.node _).trans rfl)) (.bound ((F.node _).trans rfl))), ?_⟩
     exact .inr (.piD (e := 12#u32) (d := 9#u32) (b := 11#u32)
       ((F.node _).trans rfl) (.bound (i := 0#u32) ((F.node _).trans rfl)))
-  refine .appFullAvoids (f := 14#u32) (a := 7#u32) ((F.node _).trans rfl) applied
+  refine .appFullAvoids (dir := true) (f := 14#u32) (a := 7#u32) ((F.node _).trans rfl) applied
     .whnfRefl trivial (.domPi (.bound (i := 0#u32) ((F.node _).trans rfl) rfl))
     (.inferFree (i := 2#u32) (l := localCodes[2]) ((F.node _).trans rfl)
       ((F.locals _).trans rfl) (.vNeutral .headLoc .spineNil))
-    (orientation F).1 ?_ (result_instantiation F)
+    (fun _ => (orientation F).1) (fun h => absurd h (by decide)) ?_ (result_instantiation F)
   exact .app ((F.node _).trans rfl) (.const ((F.node _).trans rfl))
     (.bound ((F.node _).trans rfl) (by decide))
 
@@ -303,267 +304,27 @@ private theorem projection_evaluated {W Δ} (F : Fixture W Δ) : EvalD W Δ root
     (by simp [NoProj]) rfl
 
 
-private theorem whnf_pi {W Δ dom σ body value}
-    (h : WhnfD W Δ (.pi dom σ body) value) : value = .pi dom σ body := by
-  cases h with
-  | whnfRefl => rfl
-  | whnfStep step _ => cases step
-
-private theorem eval_a_inv {W Δ σ value} (F : Fixture W Δ)
-    (h : EvalD W Δ σ 5#u32 value) : value = a := by
-  cases h with
-  | free node present =>
-    have eq := (F.node 5#u32).symm.trans node
-    change some (expr_ast.Node.Free 0#u32) = some (expr_ast.Node.Free _) at eq
-    cases eq
-    have eq := (F.locals 0).symm.trans present
-    cases eq
-    rfl
-  | _ => simp_all [F.node, nodes]
-
-private theorem eval_pi_inv {W Δ σ term dom body value}
-    (node : W.node term = some (expr_ast.Node.Pi dom body)) (h : EvalD W Δ σ term value) :
-    ∃ capture, value = .pi dom capture body ∧ Agree W term σ capture := by
-  cases h <;> simp_all
-
-private theorem constructor_type_inv {W Δ levels value} (F : Fixture W Δ)
-    (h : Derives W Δ (.constType 3#u32 levels value)) :
-    levels = [] ∧ ∃ capture, value = .pi 2#u32 capture 12#u32 := by
-  cases h with
-  | constType declared length evaluated =>
-    simp only [F.decl, declarations] at declared
-    cases declared
-    have levelsNil : levels = [] := by simpa [declarations] using length.symm
-    refine ⟨levelsNil, ?_⟩
-    obtain ⟨capture, eq, _⟩ := eval_pi_inv ((F.node _).trans rfl) evaluated
-    exact ⟨capture, eq⟩
-
-private theorem infer_constructor_head {W Δ σ type} (F : Fixture W Δ)
-    (h : InferD W Δ .full σ 4#u32 type) :
-    ∃ capture, type = .pi 2#u32 capture 12#u32 := by
-  cases h with
-  | inferConst node _ head =>
-    simp only [F.node, nodes] at node
-    cases node
-    cases head with
-    | headConst _ _ _ typed => exact (constructor_type_inv F typed).2
-  | _ => simp_all [F.node, nodes]
-
-private theorem not_avoids_parameter {W Δ σ} (F : Fixture W Δ) :
-    ¬ PiAvoids W (.pi 2#u32 σ 12#u32) := by
-  intro h
-  cases h with
-  | pi node dom _ =>
-    have eq := (F.node 12#u32).symm.trans node
-    change some (expr_ast.Node.Pi 9#u32 11#u32) = some (expr_ast.Node.Pi _ _) at eq
-    cases eq
-    cases dom <;> simp_all [F.node, nodes]
-  | _ => simp_all [F.node, nodes]
-
-private theorem instantiate_parameter_inv {W Δ σ value} (F : Fixture W Δ)
-    (h : InstD W Δ (.pi 2#u32 σ 12#u32) a value) :
-    ∃ capture, value = .pi 9#u32 capture 11#u32 ∧ capture.cell 0 = some a := by
-  cases h with
-  | instPi evaluated =>
-    obtain ⟨capture, rfl, agreement⟩ := eval_pi_inv ((F.node _).trans rfl) evaluated
-    refine ⟨capture, rfl, ?_⟩
-    exact (agreement.2 0 (.piD ((F.node _).trans rfl)
-      (.bound (i := 0#u32) ((F.node _).trans rfl)))).symm
-
-private theorem infer_partial_constructor {W Δ σ type} (F : Fixture W Δ)
-    (h : InferD W Δ .full σ 14#u32 type) :
-    ∃ capture, type = .pi 9#u32 capture 11#u32 ∧ capture.cell 0 = some a := by
-  cases h with
-  | appFullUses node function reduced _ _ _ _ _ evaluated instantiated =>
-    simp only [F.node, nodes] at node
-    cases node
-    obtain ⟨capture, rfl⟩ := infer_constructor_head F function
-    cases whnf_pi reduced
-    cases eval_a_inv F evaluated
-    exact instantiate_parameter_inv F instantiated
-  | appFullAvoids node function reduced _ _ _ _ avoids _ =>
-    simp only [F.node, nodes] at node
-    cases node
-    obtain ⟨capture, rfl⟩ := infer_constructor_head F function
-    cases whnf_pi reduced
-    exact (not_avoids_parameter F avoids).elim
-  | _ => simp_all [F.node, nodes]
-
-
-private theorem eval_result_inv {W Δ} {σ : CEnv} {value result} (F : Fixture W Δ)
-    (cell : σ.cell 0 = some a) (h : EvalD W Δ (σ.push value) 11#u32 result) :
-    ∃ cls, result = .neutral (.const 2#u32 [] cls) [.app a] ∧ W.ClassFits 2#u32 cls := by
-  cases h with
-  | app node function argument applied =>
-    have eq := (F.node 11#u32).symm.trans node
-    change some (expr_ast.Node.App 3#u32 10#u32) = some (expr_ast.Node.App _ _) at eq
-    cases eq
-    cases function with
-    | const node levels fits eq =>
-      have hn := (F.node 3#u32).symm.trans node
-      change some (expr_ast.Node.Const 2#u32 none) = some (expr_ast.Node.Const _ _) at hn
-      cases hn
-      have levelsNil : _ = some ([] : List Lvl) := rfl
-      cases levels.symm.trans levelsNil
-      cases eq
-      cases argument with
-      | bound node found =>
-        have hn := (F.node 10#u32).symm.trans node
-        change some (expr_ast.Node.Bound 1#u32) = some (expr_ast.Node.Bound _) at hn
-        cases hn
-        have eq := cell.symm.trans found
-        cases eq
-        cases applied with
-        | neutralApp _ => exact ⟨_, rfl, fits⟩
-      | _ => simp_all [F.node, nodes]
-    | _ => simp_all [F.node, nodes]
-  | _ => simp_all [F.node, nodes]
-
-private theorem infer_constructor_inv {W Δ σ type} (F : Fixture W Δ)
-    (h : InferD W Δ .full σ 15#u32 type) :
-    ∃ cls, type = .neutral (.const 2#u32 [] cls) [.app a] ∧ W.ClassFits 2#u32 cls := by
-  cases h with
-  | appFullUses node function reduced _ _ _ _ _ _ instantiated =>
-    have eq := (F.node 15#u32).symm.trans node
-    change some (expr_ast.Node.App 14#u32 7#u32) = some (expr_ast.Node.App _ _) at eq
-    cases eq
-    obtain ⟨capture, rfl, cell⟩ := infer_partial_constructor F function
-    cases whnf_pi reduced
-    cases instantiated with
-    | instPi evaluated => exact eval_result_inv F cell evaluated
-  | appFullAvoids node function reduced _ _ _ _ _ instantiated =>
-    have eq := (F.node 15#u32).symm.trans node
-    change some (expr_ast.Node.App 14#u32 7#u32) = some (expr_ast.Node.App _ _) at eq
-    cases eq
-    obtain ⟨capture, rfl, cell⟩ := infer_partial_constructor F function
-    cases whnf_pi reduced
-    cases instantiated with
-    | instPi evaluated => exact eval_result_inv F cell evaluated
-  | _ => simp_all [F.node, nodes]
 
 private theorem no_step_inductive {W Δ n us es result} :
     ¬ Derives W Δ (.step (.neutral (.const n us .Inductive) es) result) := by
   intro h
   cases h; simp_all
 
-private theorem whnf_family {W Δ cls es result} (F : Fixture W Δ)
-    (fits : W.ClassFits 2#u32 cls)
-    (h : WhnfD W Δ (.neutral (.const 2#u32 [] cls) es) result) :
-    result = .neutral (.const 2#u32 [] cls) es := by
-  rcases fits with eq | rfl
-  · have classEq : cls = .Inductive := by simpa [World.cls, F.decl, declarations, classOf] using eq
-    rw [classEq] at h ⊢
-    cases h with
-    | whnfRefl => rfl
-    | whnfStep step _ => exact (no_step_inductive step).elim
-  · exact whnf_opaque h
 
-private theorem instantiate_many_parameter_inv {W Δ σ value} (F : Fixture W Δ)
-    (h : Derives W Δ (.instMany (.pi 2#u32 σ 12#u32) [a] value)) :
-    ∃ capture, value = .pi 9#u32 capture 11#u32 ∧ capture.cell 0 = some a := by
-  cases h with
-  | instCons reduced _ instantiated rest =>
-    cases whnf_pi reduced
-    cases rest
-    exact instantiate_parameter_inv F instantiated
+private theorem target_typed {W Δ} (F : Fixture W Δ) : InferD W Δ .full root 18#u32 (.sort Lvl.zero) := by
+  refine .appFullAvoids (dir := false) (f := 8#u32) (a := 16#u32) (P := fty) ((F.node _).trans rfl)
+    (.inferFree (i := 3#u32) (l := localCodes[3]) ((F.node _).trans rfl) ((F.locals _).trans rfl)
+      (.vNeutral .headLoc .spineNil)) .whnfRefl trivial
+    (.domPi (eval_free_b F)) (projection_typed F)
+    (fun h => absurd h (by decide)) (fun _ => (orientation F).1) (.sort (l := 0#u32) ((F.node _).trans rfl)) ?_
+  exact .instPi (.sort ((F.node _).trans rfl) F.zero rfl)
 
-private theorem proj_fields_zero {W Δ s prop type result}
-    (h : Derives W Δ (.projFields s 2#u32 prop 0 0 type result)) : result = type := by
-  cases h <;> (first | rfl | omega)
-
-private theorem projection_type_inv {W Δ σ type} (F : Fixture W Δ)
-    (h : InferD W Δ .full σ 16#u32 type) : type = a := by
-  cases h with
-  | inferProj node inferred _ projected =>
-    have eq := (F.node 16#u32).symm.trans node
-    change some (expr_ast.Node.Proj 2#u32 0#u32 15#u32) = some (expr_ast.Node.Proj _ _ _) at eq
-    cases eq
-    obtain ⟨cls, rfl, fits⟩ := infer_constructor_inv F inferred
-    cases projected with
-    | projType reduced args declared kind ctors _ _ constType parameters fields reducedField _ domain _ =>
-      have eq := whnf_family F fits reduced
-      cases eq
-      have eq := (F.decl 2#u32).symm.trans declared
-      cases eq
-      have eq := env.Kind.Inductive.inj kind
-      rcases eq with ⟨rfl, rfl, rfl, rfl, rfl⟩
-      have ctorEq := (List.cons.inj ctors).1
-      cases ctorEq
-      have argsEq : _ = [a] := Option.some.inj args.symm
-      cases argsEq
-      obtain ⟨_, capture, rfl⟩ := constructor_type_inv F constType
-      obtain ⟨capture, rfl, cell⟩ := instantiate_many_parameter_inv F parameters
-      cases proj_fields_zero fields
-      cases whnf_pi reducedField
-      cases domain with
-      | domPi evaluated =>
-        cases evaluated with
-        | bound node found =>
-          have eq := (F.node 9#u32).symm.trans node
-          change some (expr_ast.Node.Bound 0#u32) = some (expr_ast.Node.Bound _) at eq
-          cases eq
-          exact Option.some.inj (found.symm.trans cell)
-        | _ => simp_all [F.node, nodes]
-  | _ => simp_all [F.node, nodes]
-
-
-private theorem infer_function_inv {W Δ σ type} (F : Fixture W Δ)
-    (h : InferD W Δ .full σ 8#u32 type) : type = fty := by
-  cases h with
-  | inferFree node present typed =>
-    have eq := (F.node 8#u32).symm.trans node
-    change some (expr_ast.Node.Free 3#u32) = some (expr_ast.Node.Free _) at eq
-    cases eq
-    have eq := (F.locals 3).symm.trans present
-    cases eq
-    exact type_local typed
-  | _ => simp_all [F.node, nodes]
-
-private theorem function_domain_inv {W Δ type} (F : Fixture W Δ)
-    (h : Derives W Δ (.dom fty type)) : type = b := by
-  cases h with
-  | domPi evaluated =>
-    cases evaluated with
-    | free node present =>
-      have eq := (F.node 6#u32).symm.trans node
-      change some (expr_ast.Node.Free 1#u32) = some (expr_ast.Node.Free _) at eq
-      cases eq
-      have eq := (F.locals 1).symm.trans present
-      cases eq
-      rfl
-    | _ => simp_all [F.node, nodes]
-
-private theorem target_untypable {W Δ σ type} (F : Fixture W Δ) :
-    ¬ InferD W Δ .full σ 18#u32 type := by
-  intro h
-  cases h with
-  | appFullUses node function reduced _ domain argument conversion _ _ _ =>
-    have eq := (F.node 18#u32).symm.trans node
-    change some (expr_ast.Node.App 8#u32 16#u32) = some (expr_ast.Node.App _ _) at eq
-    cases eq
-    cases infer_function_inv F function
-    cases whnf_pi reduced
-    cases function_domain_inv F domain
-    cases projection_type_inv F argument
-    exact (orientation F).2 conversion
-  | appFullAvoids node function reduced _ domain argument conversion _ _ =>
-    have eq := (F.node 18#u32).symm.trans node
-    change some (expr_ast.Node.App 8#u32 16#u32) = some (expr_ast.Node.App _ _) at eq
-    cases eq
-    cases infer_function_inv F function
-    cases whnf_pi reduced
-    cases function_domain_inv F domain
-    cases projection_type_inv F argument
-    exact (orientation F).2 conversion
-  | _ => simp_all [F.node, nodes]
-
-/-- A fully checked, closed projection can evaluate to a value with a different recorded type when a constructor field is not formed. Replacing a captured occurrence by that projection then destroys full inference. -/
-theorem closed_substitution_failure {W Δ} (F : Fixture W Δ) :
+/-- A fully checked, closed projection can evaluate to a value with a different recorded type when a constructor field is not formed. Replacing a captured occurrence by that projection keeps full inference: the argument check converts the projection's type `a` with the domain `b` in the orientation that holds. -/
+theorem closed_substitution_typed {W Δ} (F : Fixture W Δ) :
     InferD W Δ .full root 16#u32 a ∧ EvalD W Δ root 16#u32 z ∧
     InferD W Δ .full (root.push z) 17#u32 (.sort Lvl.zero) ∧
-    ¬ ∃ type, InferD W Δ .full root 18#u32 type := by
-  exact ⟨projection_typed F, projection_evaluated F, source_typed F,
-    fun ⟨_, checked⟩ => target_untypable F checked⟩
+    InferD W Δ .full root 18#u32 (.sort Lvl.zero) :=
+  ⟨projection_typed F, projection_evaluated F, source_typed F, target_typed F⟩
 
 /-- The replacement projection contains no bound indices and is exactly the result of substituting it for the innermost capture. -/
 theorem closed_source_substitution (constructor family : ConLeche.Name)
