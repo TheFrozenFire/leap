@@ -133,6 +133,7 @@ import Proof.Inductive.Recursor
 import Proof.Inductive.RecursorDeclarationMetadata
 import Proof.Inductive.RecursorGenerationMetadata
 import Proof.Inductive.RecursorRuleMetadata
+import Proof.Inductive.ReplacementCertificates
 import Proof.Inductive.RestorationClosure
 import Proof.Inductive.RestorationLookup
 import Proof.Inductive.RestorationReading
@@ -182,6 +183,7 @@ import Proof.Inductive.SuppliedStructuralRefinement
 import Proof.Inductive.Syntax
 import Proof.Inductive.TelescopeArity
 import Proof.Inductive.TelescopeRefinement
+import Proof.Inductive.TemplateBinderTyping
 import Proof.Inductive.TemplateClosure
 import Proof.Inductive.TemplateInterfaces
 import Proof.Inductive.TermsExtension
