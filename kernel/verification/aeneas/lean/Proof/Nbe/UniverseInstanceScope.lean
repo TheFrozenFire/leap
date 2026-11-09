@@ -1,4 +1,5 @@
 import Proof.Nbe.UniverseSpecialization
+import Proof.Nbe.UniverseSupport
 import Proof.Nbe.FullCheckTemplate
 import Proof.Nbe.Sized
 
@@ -47,33 +48,6 @@ theorem Derives.sort_universe_instance {W source target level} (levels : List Lv
       (.sort ((level.under (CEnv.root source.params levels)).succ)) := by
   cases checked with
   | vSortFull supported => exact .vSortFull (supported.under_root levels arity arguments)
-
-/-- A universe leaf occurring in stored syntax. Bound and free term indices introduce no universe leaf. -/
-inductive UniverseLeaf (W : World) : U32 → Lvl → Prop
-  | sort {term handle level} : W.node term = some (.Sort handle) → W.level handle = some level →
-      UniverseLeaf W term level
-  | constant {term constantName handles levels level} : W.node term = some (.Const constantName handles) →
-      W.args handles = some levels → level ∈ levels → UniverseLeaf W term level
-  | appFunction {term function argument level} : W.node term = some (.App function argument) →
-      UniverseLeaf W function level → UniverseLeaf W term level
-  | appArgument {term function argument level} : W.node term = some (.App function argument) →
-      UniverseLeaf W argument level → UniverseLeaf W term level
-  | lamDomain {term domain body level} : W.node term = some (.Lam domain body) →
-      UniverseLeaf W domain level → UniverseLeaf W term level
-  | lamBody {term domain body level} : W.node term = some (.Lam domain body) →
-      UniverseLeaf W body level → UniverseLeaf W term level
-  | piDomain {term domain body level} : W.node term = some (.Pi domain body) →
-      UniverseLeaf W domain level → UniverseLeaf W term level
-  | piBody {term domain body level} : W.node term = some (.Pi domain body) →
-      UniverseLeaf W body level → UniverseLeaf W term level
-  | letType {term type value body level} : W.node term = some (.Let type value body) →
-      UniverseLeaf W type level → UniverseLeaf W term level
-  | letValue {term type value body level} : W.node term = some (.Let type value body) →
-      UniverseLeaf W value level → UniverseLeaf W term level
-  | letBody {term type value body level} : W.node term = some (.Let type value body) →
-      UniverseLeaf W body level → UniverseLeaf W term level
-  | projection {term constantName index subject level} : W.node term = some (.Proj constantName index subject) →
-      UniverseLeaf W subject level → UniverseLeaf W term level
 
 /-- Every explicit universe leaf of a fully checked expression is supported at its actual captured assignment. -/
 theorem inferFull_universeLeaves : ∀ size, ∀ {W frame captured term type},

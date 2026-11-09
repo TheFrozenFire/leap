@@ -37,5 +37,6 @@ theorem worldMatches_embedded {W : World} {names : verified_arena.Arena env.Name
   storage := h.storage
   environment := h.environment
   constructorFields := h.constructorFields
+  declarationUniverses := h.declarationUniverses.congr rfl rfl rfl
 
 end Kernel.Proof.Native

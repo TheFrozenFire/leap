@@ -1211,6 +1211,8 @@ import Proof.Nbe.UniverseInstanceScope
 import Proof.Nbe.UniverseNativeBT
 import Proof.Nbe.UniverseScopeBT
 import Proof.Nbe.UniverseSpecialization
+import Proof.Nbe.UniverseSupport
+import Proof.Nbe.UniverseSupportReplay
 import Proof.Nbe.UniverseSyntaxBT
 import Proof.Nbe.UnorderedCacheReplayBC
 import Proof.Nbe.UnorderedConversionSound

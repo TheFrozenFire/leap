@@ -1,3 +1,4 @@
+import Proof.Nbe.UniverseSupportReplay
 import Proof.Inductive.WorldClosure
 import Proof.Inductive.ExportLevel
 import Proof.Inductive.CheckerDefeq
@@ -97,7 +98,8 @@ theorem inv_withLevels {W G Δ names} {en : nbe.Engine} {t' : term.Terms} {local
       obtain ⟨info, term, ht, hi, hidx, hv, hr, he⟩ := h.frame.locals i l hl
       exact ⟨info, term, ht, hi, hidx, hv, hr, extends_.derives closed he⟩
     · refine ⟨h.world.nameKeys, ?_, ?_, h.world.decls, ?_, h.world.known, h.world.natOp, ?_, ?_,
-        h.world.natConstructors, rfl, h.world.environment, h.world.constructorFields⟩
+        h.world.natConstructors, rfl, h.world.environment, h.world.constructorFields,
+        h.declarationUniverses_replay extends_ rfl⟩
       · intro view e n hv hn
         cases Result.ok_injective hv
         apply h.world.terms _ e n rfl

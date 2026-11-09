@@ -1,5 +1,6 @@
 import Proof.Nbe.Lookup
 import Proof.Nbe.TermScope
+import Proof.Nbe.UniverseSupport
 import Proof.Nbe.EvaluationCodeBE
 import Proof.Nbe.PrefixCodeBE
 import Proof.Nbe.DomainPrefixInv
@@ -78,6 +79,8 @@ structure StructuralWorldMatches (W : World) (names : verified_arena.Arena env.N
   constructorFields : ∀ handle declaration,
     Spec.lookupDecl en.env handle = ok (some declaration) →
     ∀ parent params fields, declaration.kind = .Constructor parent params fields → fields.val ≤ U32.max
+  /-- Installed declaration syntax has local closure and support in its own universe parameters. -/
+  declarationUniverses : DeclarationUniverseSupport W
 
 /-- A declared constant's handle has the structural name read by its declaration. -/
 theorem StructuralWorldMatches.declName {W names en n di} (world : StructuralWorldMatches W names en)
