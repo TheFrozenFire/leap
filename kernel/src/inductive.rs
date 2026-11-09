@@ -1228,6 +1228,11 @@ fn verify_recs(input: &mut Input, recs: &[Rec], generated: &[Decl], names: &[Nam
     // The supplied terms have now been checked against the independently generated package.
     // Keep them so the scratch expressions produced by elaboration can be reclaimed.
     declare_supplied(input, recs, generated);
+    // An omitted recursor's terms are such scratch expressions: it is not declared.
+    let decls = crate::env::copy_on_write(&mut input.env.decls);
+    for n in &omitted {
+        decls.remove(n);
+    }
     Ok(())
 }
 fn reject_omitted_reductions(input: &Input, recs: &[Rec], omitted: &[Name]) -> Result<()> {
@@ -2081,5 +2086,36 @@ mod tests {
         input.checks = Store::default();
         let error = check_computation_rules(&mut input, &recs).unwrap_err().to_string();
         assert!(error.contains("mismatch"), "{error}");
+    }
+
+    /// A definition by `N.rec`, which the stream's `N` package leaves out.
+    const OMITTED_RECURSOR: &str = r#"{"meta":{"format":{"version":"3.1.0"}}}
+{"in":1,"str":{"pre":0,"str":"N"}}
+{"in":2,"str":{"pre":1,"str":"z"}}
+{"in":3,"str":{"pre":1,"str":"s"}}
+{"il":1,"succ":0}
+{"ie":0,"sort":1}
+{"ie":1,"const":{"name":1,"us":[]}}
+{"ie":2,"forallE":{"name":0,"type":1,"body":1,"binderInfo":"default"}}
+{"inductive":{"types":[{"name":1,"levelParams":[],"type":0,"numParams":0,"numIndices":0,"all":[1],"ctors":[2,3],"numNested":0,"isRec":true,"isUnsafe":false,"isReflexive":false}],"ctors":[{"name":2,"levelParams":[],"type":1,"induct":1,"cidx":0,"numParams":0,"numFields":0,"isUnsafe":false},{"name":3,"levelParams":[],"type":2,"induct":1,"cidx":1,"numParams":0,"numFields":1,"isUnsafe":false}],"recs":[]}}
+{"in":4,"str":{"pre":1,"str":"rec"}}
+{"in":5,"str":{"pre":0,"str":"f"}}
+{"il":2,"succ":1}
+{"ie":3,"sort":2}
+{"ie":4,"lam":{"name":0,"type":1,"body":0,"binderInfo":"default"}}
+{"ie":5,"const":{"name":4,"us":[2]}}
+{"ie":6,"app":{"fn":5,"arg":4}}
+{"ie":7,"app":{"fn":6,"arg":1}}
+{"ie":8,"bvar":0}
+{"ie":9,"lam":{"name":0,"type":0,"body":8,"binderInfo":"default"}}
+{"ie":10,"lam":{"name":0,"type":1,"body":9,"binderInfo":"default"}}
+{"ie":11,"app":{"fn":7,"arg":10}}
+{"ie":12,"forallE":{"name":0,"type":1,"body":0,"binderInfo":"default"}}
+{"def":{"name":5,"levelParams":[],"type":12,"value":11,"hints":"opaque","safety":"safe","all":[5]}}
+"#;
+
+    #[test]
+    fn an_omitted_recursor_is_not_declared() {
+        rejected(OMITTED_RECURSOR, "unknown constant N.rec");
     }
 }
