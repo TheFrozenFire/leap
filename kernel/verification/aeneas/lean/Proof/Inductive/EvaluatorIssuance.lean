@@ -35,6 +35,14 @@ theorem CheckerPhaseBounds.evaluator {source target before after}
     exact bounds.catalog stamp parameters (by simpa only [issued.catalog] using present)
   · simpa only [StoreScopeBoundsBT, issued.scopes] using bounds.scopes
 
+/-- Every constructor-state extension retains issuance bounds for its exact
+output ghost and store, including telescope callbacks and pure syntax steps. -/
+theorem ConstructorStateExtension.bounds {names before after source target}
+    (extension : @ConstructorStateExtension names before after source target)
+    (bounds : CheckerPhaseBounds source.ghost before.en.s) :
+    CheckerPhaseBounds target.ghost after.en.s :=
+  bounds.evaluator extension.issuance
+
 namespace Needs
 
 /-- The checker postcondition retains operational issuance for its actual output ghost together with its semantic result. -/

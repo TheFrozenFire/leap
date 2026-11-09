@@ -19,7 +19,7 @@ theorem declarationCheckingSequence {names before after jobs}
   run.refines (fun world => coreSpec world names obligations) state bounds known readings
 
 /-- Successful generated declaration jobs complete an installed arena history under the evaluator's named obligations and the installer's initialization and package-certificate handoffs. -/
-theorem declarationsCheckedHistory {names before installed after batches jobs history source}
+theorem declarationsCheckedHistory {names sourceNames before installed after batches jobs history source}
     (obligations : CoreObligations names)
     (installations : Inductive.ArenaInstallations before batches installed.en)
     (checks : Inductive.DeclarationCheckingSequence installed jobs after)
@@ -27,7 +27,7 @@ theorem declarationsCheckedHistory {names before installed after batches jobs hi
     (bounds : Inductive.CheckerPhaseBounds state.ghost installed.en.s)
     (known : nbe.Known.new installed.en.env = .ok state.world.known)
     (readings : ∀ job ∈ jobs, job.Reads installed.en.t installed.en.env)
-    (initialMatching : WorldMatches source names before)
+    (initialMatching : WorldMatches source sourceNames before)
     (initialHistory : Inductive.ArenaHistorySnapshot history before.t before.env)
     (worldExtension : WorldExtends source state.world)
     (ordinaryJobs : ∀ raw ∈ batches.declarations, Inductive.OrdinaryDeclaration raw →

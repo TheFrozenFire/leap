@@ -27,7 +27,7 @@ theorem constructorState_app {names before function argument result terms functi
   let target : ConstructorState names {en := {before.en with t := terms}} :=
     ⟨worldWithTerms state.world before.en terms, state.ghost, state.frame, state.context,
       state.ambient, invariant, stored, localContextReads_mono state.telescope growth⟩
-  exact ⟨target, ⟨rfl, nodes, by rw [universes], extension, List.prefix_refl _, .refl _⟩,
+  exact ⟨target, ⟨rfl, nodes, by rw [universes], extension, List.prefix_refl _, .refl _, .refl _ _⟩,
     rfl, rfl, rfl, (Terms.app_spec functionRead argumentRead run).2⟩
 
 set_option maxRecDepth 4096
@@ -57,7 +57,7 @@ theorem constructorState_apps_loop {names} (gate : Needs.NativeTermsFrame) :
     rw [remaining] at argumentsRead
     cases argumentsRead
     exact ⟨state, ⟨rfl, List.prefix_refl _, List.prefix_refl _, TermsWorldExtends.refl _ _ _,
-      List.prefix_refl _, .refl _⟩, rfl, rfl, rfl, functionRead⟩
+      List.prefix_refl _, .refl _, .refl _ _⟩, rfl, rfl, rfl, functionRead⟩
   | some argument =>
     rw [remaining] at argumentsRead
     cases argumentsRead with

@@ -6,14 +6,6 @@ open Aeneas Aeneas.Std Result Kernel.Proof.Spec Proof.Fixpoint
 namespace Kernel.Proof.Inductive
 open Nbe
 
-/-- Readings in constructor states also extend between their exact evaluator worlds. -/
-theorem ConstructorStateExtension.worldReading {names before after source target}
-    (extension : @ConstructorStateExtension names before after source target) :
-    ReadingExtends source.world.terms target.world.terms source.world.environment target.world.environment := by
-  rw [← source.invariant.world.storage, ← target.invariant.world.storage,
-    ← source.invariant.world.environment, ← target.invariant.world.environment]
-  exact extension.reading
-
 /-- The actual full constructor-signature check survives all telescope substitutions, positivity callbacks and field allocations. The final state retains the original signature's check and its sort witness; no fresh inference of an opened codomain is asserted. -/
 theorem check_ctor_concrete_typing {names before after ctor inds params levels result sourceNames reflexive expression}
     (core : ∀ world, Needs.EvaluatorCore world names) (readback : Needs.Readback names)
@@ -71,7 +63,7 @@ theorem check_ctors_loop_concrete_typing (names : verified_arena.Arena env.NameK
   | none =>
     cases Result.ok_injective call
     refine ⟨state, ⟨rfl, List.prefix_refl _, List.prefix_refl _,
-      TermsWorldExtends.refl _ _ _, List.prefix_refl _, .refl _⟩, ?_⟩
+      TermsWorldExtends.refl _ _ _, List.prefix_refl _, .refl _, .refl _ _⟩, ?_⟩
     simp [remaining]
   | some ctor =>
     dsimp only at remaining
