@@ -110,8 +110,12 @@ impl<C: Core> Elab<C> {
             if xs.is_empty() {
                 return Ok(e);
             }
-            let body = self.process_param_let(body)?;
-            self.m.mk_lambda(&xs, body)
+            let mut body = self.process_param_let(body)?;
+            // `mkLetFVars (usedLetOnly := false) (generalizeNondepLet := false)`: the `let`s and `have`s kept.
+            for &x in xs.iter().rev() {
+                body = self.let_close(x, body, false)?;
+            }
+            Ok(body)
         })();
         self.m.set_lctx(saved);
         r
@@ -138,6 +142,7 @@ impl<C: Core> Elab<C> {
             let mut ctx = super::super::simp::SimpCtx::new(vec![set], cfg);
             ctx.simprocs = false;
             ctx.wf_param = true;
+            ctx.user_congr = false;
             let r = self.simp(&mut ctx, body)?;
             let e = self.erase_wf_param(r.expr);
             let e = self.non_prop_have_to_let(e)?;
