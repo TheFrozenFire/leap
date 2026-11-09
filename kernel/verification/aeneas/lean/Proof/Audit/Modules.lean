@@ -842,6 +842,8 @@ import Proof.Nbe.FieldsFootprint
 import Proof.Nbe.FootprintBE
 import Proof.Nbe.FootprintNeedsBE
 import Proof.Nbe.FootprintRun
+import Proof.Nbe.FragmentInterp
+import Proof.Nbe.FragmentObligations
 import Proof.Nbe.FrameGrowth
 import Proof.Nbe.FrameStorageBE
 import Proof.Nbe.FrameStoreInvariantBE
@@ -1033,6 +1035,7 @@ import Proof.Nbe.ProvenanceProj
 import Proof.Nbe.ProvenanceRename
 import Proof.Nbe.ProvenanceSlot
 import Proof.Nbe.ProvenanceSupport
+import Proof.Nbe.ProvenanceTraced
 import Proof.Nbe.ProvenanceViews
 import Proof.Nbe.PruneCorrectBE
 import Proof.Nbe.PruneFinishBE
