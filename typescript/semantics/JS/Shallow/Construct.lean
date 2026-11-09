@@ -169,6 +169,10 @@ def ArrayEnv (s₀ : State) (menv : EnvLoc) (realm : State) (ao : Loc) : Prop :=
 def InfinityEnv (s : State) (menv : EnvLoc) : Prop :=
   lookupVar s menv "Infinity" = some (.number .posInf)
 
+/-- From the closure's environment, `NaN` is the canonical Number NaN. -/
+def NaNEnv (s : State) (menv : EnvLoc) : Prop :=
+  lookupVar s menv "NaN" = some (.number .nan)
+
 theorem ArrayRealm.kept {s s' : State} {ao : Loc} (h : ArrayRealm s ao) (hx : Kept s s') : ArrayRealm s' ao := by
   obtain ⟨⟨o, w, e, c, ho, hk, hp⟩, ap, hap, hns, hf, hm⟩ := h
   refine ⟨⟨o, w, e, c, (hx.obj ao (lt_of_obj? ho)).trans ho, hk, by rw [hx.intrinsics]; exact hp⟩, ap, ?_, hns,
@@ -189,6 +193,10 @@ theorem ArrayEnv.keepsBut {s s' realm : State} {menv : EnvLoc} {ao : Loc} {owned
 
 theorem InfinityEnv.keepsBut {s s' : State} {menv : EnvLoc} {owned : List Loc}
     (h : InfinityEnv s menv) (hk : KeepsBut s s' owned) (hm : menv < s.envs.size) : InfinityEnv s' menv :=
+  lookupVar_keepsBut h hk hm
+
+theorem NaNEnv.keepsBut {s s' : State} {menv : EnvLoc} {owned : List Loc}
+    (h : NaNEnv s menv) (hk : KeepsBut s s' owned) (hm : menv < s.envs.size) : NaNEnv s' menv :=
   lookupVar_keepsBut h hk hm
 
 theorem lookupValue_of_lookupVar {s : State} {env : EnvLoc} {x : String} {v : Value}
@@ -216,6 +224,13 @@ theorem pure_infinity (hI : InfinityEnv Δ.s₀ Δ.menv) (hn : "Infinity" ∉ na
   intro L E es s st c hr hc
   cases hc
   exact ⟨by simpa [evalP, Enc.enc] using hr.lookupGlobal hI hn (by decide), trivial⟩
+
+/-- Reading the numeric global `NaN`. -/
+theorem pure_nan (hN : NaNEnv Δ.s₀ Δ.menv) (hn : "NaN" ∉ names scs) :
+    SimPure Δ scs (.ident "NaN") (fun (_ : σ) => some Number.nan) := by
+  intro L E es s st c hr hc
+  cases hc
+  exact ⟨by simpa [evalP, Enc.enc] using hr.lookupGlobal hN hn (by decide), trivial⟩
 
 end rep
 

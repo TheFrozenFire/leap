@@ -48,11 +48,11 @@ use std::sync::{Arc, Mutex};
 /// The CPU seconds one declaration's check may take. Every declaration that passes takes far less.
 const BUDGET_SECS: u64 = 120;
 /// `/proc` reports CPU time in these ticks per second on Linux.
-pub(crate) const TICKS_PER_SEC: u64 = 100;
+const TICKS_PER_SEC: u64 = 100;
 const NONE: usize = usize::MAX;
 
 /// The process's CPU time in ticks (`utime + stime` of `/proc/self/stat`).
-pub(crate) fn cpu_ticks() -> u64 {
+fn cpu_ticks() -> u64 {
     let stat = std::fs::read_to_string("/proc/self/stat").expect("/proc/self/stat");
     let fields: Vec<&str> = stat[stat.rfind(')').expect("stat") + 2..].split(' ').collect();
     // Fields 14 and 15 of the line, counted from the state, the third.
@@ -179,7 +179,7 @@ impl Scan {
     }
 }
 
-pub(crate) fn feed(input: &mut Input, records: &str) -> Result<(), String> {
+fn feed(input: &mut Input, records: &str) -> Result<(), String> {
     let text = format!("{META}{records}");
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| input.read(text.as_bytes(), None)))
         .map_err(|_| "kernel panic".to_string())?
@@ -205,7 +205,7 @@ pub fn run(export: &str, fragments: &str, out: &str) -> i32 {
     for (i, b) in blocks.iter().enumerate().skip(from) {
         watch.start.store(cpu_ticks(), Ordering::SeqCst);
         watch.current.store(i, Ordering::SeqCst);
-        let verdict = check(&mut input, b);
+        let verdict = check_transaction(&mut input, b);
         let secs = (cpu_ticks() - watch.start.load(Ordering::SeqCst)) as f64 / TICKS_PER_SEC as f64;
         // The watchdog may have claimed this block already.
         if watch.current.compare_exchange(i, NONE, Ordering::SeqCst, Ordering::SeqCst).is_err() {
@@ -273,6 +273,16 @@ fn stock_params(input: &mut Input, parts: &[Value]) -> Option<Vec<String>> {
     }
     let stock = input.env.get(n).ok()?.clone();
     Some(stock.params.iter().map(|p| input.env.names[*p as usize].to_string()).collect())
+}
+
+fn check_transaction(input: &mut Input, b: &Block) -> Result<(), (&'static str, String)> {
+    let checkpoint = input.checkpoint().map_err(|e| ("decl", e.to_string()))?;
+    let verdict = check(input, b)
+        .and_then(|()| input.commit_checkpoint(&checkpoint).map_err(|e| ("decl", e.to_string())));
+    if verdict.is_err() {
+        input.rollback(checkpoint).map_err(|e| ("decl", e.to_string()))?;
+    }
+    verdict
 }
 
 fn check(input: &mut Input, b: &Block) -> Result<(), (&'static str, String)> {

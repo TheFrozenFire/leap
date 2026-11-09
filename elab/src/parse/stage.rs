@@ -59,6 +59,9 @@ pub fn main(args: &[String]) {
     // The modules whose parser state became incomplete, with why.
     let mut incomplete: Vec<Option<String>> = vec![None; layout.names.len()];
     let mut counts = [0usize; 4];
+    // With `LEAP_PP_DUMPS` (`PPDump.lean`'s output directory), the formatter on each module's printed expressions.
+    let pp_dumps = std::env::var("LEAP_PP_DUMPS").ok();
+    let mut fmt_total = crate::pretty::check::FormatCheck::default();
     for k in layout.deps..layout.names.len() {
         let name = &layout.names[k];
         let exported: Vec<String> = (layout.imports[k].iter()).filter(|(_, f)| f.contains('p')).map(|(j, _)| layout.names[*j].clone()).collect();
@@ -77,7 +80,11 @@ pub fn main(args: &[String]) {
             todo.extend(layout.imports[j].iter().map(|&(i, _)| i));
         }
         let rel = name.replace('.', "/");
-        let r = module(&mut e, &mut ps, &mut pexport, project, &stock.join(format!("{rel}.jsonl")), name, exported);
+        let mut fmt = pp_dumps.as_ref().and_then(|d| crate::pretty::check::FormatCheck::load(&Path::new(d).join(format!("{name}.jsonl"))));
+        let r = module(&mut e, &mut ps, &mut pexport, project, &stock.join(format!("{rel}.jsonl")), name, exported, fmt.as_mut());
+        if let Some(f) = fmt {
+            fmt_total.add(f);
+        }
         // An import's incomplete parser state reaches the importers through this module too, as the cause.
         incomplete[k] = upstream.clone().or_else(|| r.incomplete.clone());
         let line = match (&r.first_difference, r.incomplete_at, &upstream) {
@@ -103,6 +110,9 @@ pub fn main(args: &[String]) {
         counts[3] += 1;
     }
     println!("{} modules: {} identical, {} different, {} blocked", counts[3], counts[0], counts[1], counts[2]);
+    if pp_dumps.is_some() {
+        fmt_total.report();
+    }
     for (d, why) in &ps.failures {
         println!("   parser declaration {} not read: {why}", e.m.st.names.display(*d));
     }
@@ -122,7 +132,8 @@ struct ModuleParse {
     error: Option<String>,
 }
 
-fn module(e: &mut Elab<Meta>, ps: &mut Parsers, export: &mut Export, project: &Path, stock: &Path, m: &str, exported: Vec<String>) -> ModuleParse {
+#[allow(clippy::too_many_arguments)]
+fn module(e: &mut Elab<Meta>, ps: &mut Parsers, export: &mut Export, project: &Path, stock: &Path, m: &str, exported: Vec<String>, mut fmt: Option<&mut crate::pretty::check::FormatCheck>) -> ModuleParse {
     let mut r = ModuleParse { commands: 0, first_difference: None, incomplete_at: None, incomplete: None, incomplete_blocks: false, error: None };
     let (text, stock_text) = match (std::fs::read_to_string(source(project, m)), std::fs::read_to_string(stock)) {
         (Ok(t), Ok(s)) => (t, s),
@@ -180,6 +191,10 @@ fn module(e: &mut Elab<Meta>, ps: &mut Parsers, export: &mut Export, project: &P
             break;
         }
         let before = f.scope().clone();
+        if let Some(fc) = fmt.as_deref_mut() {
+            let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env };
+            fc.at_command(idx as u64, ps, &mut src, &before.tokens, m);
+        }
         e.set_parser_view(ParserView { scope: f.scope().clone(), aliases: Rc::new(ps.alias_info.clone()), src: f.file.src.clone() });
         let res = e.elab_command(&got);
         let effects = e.take_effects();

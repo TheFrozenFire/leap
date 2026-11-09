@@ -193,42 +193,6 @@ impl<H: Host> Mk<'_, H> {
 }
 
 /// The parts of a syntax tree the commands read.
-/// Lean's `Name.toString`: components escaped with `«»` where they are no identifiers, except in names with
-/// macro scopes, inaccessible names and the delaborator's pseudo-syntax.
-pub fn name_to_string(names: &crate::name::Names, n: Name) -> String {
-    use crate::parse::chars::{is_id_first, is_id_rest};
-    let parts = names.parts(n);
-    if parts.is_empty() {
-        return "[anonymous]".into();
-    }
-    let strs: Vec<String> = parts
-        .iter()
-        .map(|p| match p {
-            Part::Str(s) => names.sym_str(*s).to_string(),
-            Part::Num(k) => k.to_string(),
-        })
-        .collect();
-    let inaccessible = parts.iter().rev().find_map(|p| match p {
-        Part::Str(s) => Some(names.sym_str(*s)),
-        Part::Num(_) => None,
-    });
-    let inaccessible = inaccessible.is_some_and(|s| s.contains('✝') || s == "_inaccessible");
-    let pseudo = strs.len() == 1 && strs[0] == "_" || matches!(parts[0], Part::Str(_)) && (strs[0].starts_with('#') || strs[0].starts_with('?'));
-    let escape = !inaccessible && !names.has_macro_scopes(n) && !pseudo;
-    parts
-        .iter()
-        .zip(strs)
-        .map(|(p, s)| match p {
-            Part::Str(_) if escape => {
-                let mut cs = s.chars();
-                if cs.next().is_some_and(is_id_first) && cs.all(is_id_rest) || s.contains('»') { s } else { format!("«{s}»") }
-            }
-            _ => s,
-        })
-        .collect::<Vec<_>>()
-        .join(".")
-}
-
 pub fn kind_is<H: Host>(h: &H, stx: &Stx, k: &str) -> bool {
     stx.node_kind().is_some_and(|n| h.st_ref().names.display(n) == k)
 }

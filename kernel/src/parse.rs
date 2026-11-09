@@ -14,6 +14,13 @@ use std::num::NonZeroUsize;
 struct IndexMap {
     dense: Vec<u32>,
     sparse: FxHashMap<Index, u32>,
+    undo: Option<IndexUndo>,
+}
+#[derive(Default)]
+struct IndexUndo {
+    dense: usize,
+    replacements: Vec<(usize, u32)>,
+    sparse: Vec<(Index, Option<u32>)>,
 }
 impl IndexMap {
     fn get(&self, index: &Index) -> Option<&u32> {
@@ -33,16 +40,42 @@ impl IndexMap {
             && let Ok(n) = usize::try_from(*n)
         {
             if n < self.dense.len() {
+                if let Some(undo) = &mut self.undo {
+                    if n < undo.dense { undo.replacements.push((n, self.dense[n])); }
+                }
                 self.dense[n] = value;
                 return;
             }
             if n == self.dense.len() {
-                self.sparse.remove(&index);
+                let old = self.sparse.remove(&index);
+                if let Some(undo) = &mut self.undo {
+                    if old.is_some() { undo.sparse.push((index, old)); }
+                }
                 self.dense.push(value);
                 return;
             }
         }
-        self.sparse.insert(index, value);
+        let undo_key = self.undo.as_ref().map(|_| index.clone());
+        let old = self.sparse.insert(index, value);
+        if let Some(key) = undo_key {
+            self.undo.as_mut().unwrap().sparse.push((key, old));
+        }
+    }
+    fn begin(&mut self) {
+        assert!(self.undo.is_none(), "nested index checkpoint");
+        self.undo = Some(IndexUndo { dense: self.dense.len(), ..IndexUndo::default() });
+    }
+    fn commit(&mut self) { self.undo = None; }
+    fn rollback(&mut self) {
+        let mut undo = self.undo.take().expect("missing index checkpoint");
+        self.dense.truncate(undo.dense);
+        while let Some((n, value)) = undo.replacements.pop() { self.dense[n] = value; }
+        while let Some((key, old)) = undo.sparse.pop() {
+            match old {
+                Some(value) => { self.sparse.insert(key, value); }
+                None => { self.sparse.remove(&key); }
+            }
+        }
     }
 }
 impl IndexMap {
@@ -125,6 +158,9 @@ pub struct Input {
     /// quotient declaration.
     pub(crate) checks: Store,
     dependencies: Vec<bool>,
+    transaction: Option<std::sync::Arc<()>>,
+    dependency_undo: Vec<usize>,
+    transaction_failed: bool,
 }
 /// A count from the input. Counts are at most `u32::MAX`, so sums of a few
 /// of them cannot overflow.
@@ -149,7 +185,7 @@ impl Drop for Input {
 }
 impl Input {
     pub(crate) fn ensure_quiescent(&self) -> std::io::Result<()> {
-        if self.jobs.is_empty() && self.pending.is_empty() { Ok(()) }
+        if self.jobs.is_empty() && self.pending.is_empty() && self.transaction.is_none() { Ok(()) }
         else { Err(std::io::Error::other("snapshot requires a reader without pending checks")) }
     }
     pub fn new(threads: NonZeroUsize) -> Self {
@@ -166,6 +202,9 @@ impl Input {
             stores: Vec::new(),
             checks: Store::default(),
             dependencies: Vec::new(),
+            transaction: None,
+            dependency_undo: Vec::new(),
+            transaction_failed: false,
         }
     }
     pub fn name(&self, v: Value<'_>) -> Result<Name> {
@@ -205,12 +244,18 @@ impl Input {
             kind,
             unsafe_,
             partial: false,
+            identity: None,
         })
     }
     /// Read and check an export. `size` is its length in bytes, if known: the
     /// term tables are allocated for it at once, as growing them by copying
     /// would briefly hold them twice.
     pub fn read(&mut self, input: impl Read + Send, size: Option<u64>) -> Result<()> {
+        self.transaction_ready()?;
+        let result = self.read_inner(input, size);
+        self.transaction_result(result)
+    }
+    fn read_inner(&mut self, input: impl Read + Send, size: Option<u64>) -> Result<()> {
         if let Some(size) = size {
             // An export spends more than 48 bytes on each expression record.
             let nodes = usize::try_from(size / 48).unwrap_or(usize::MAX);
@@ -284,6 +329,11 @@ impl Input {
         }
     }
     pub fn commit(&mut self, record: Record<'_>) -> Result<()> {
+        self.transaction_ready()?;
+        let result = self.commit_inner(record);
+        self.transaction_result(result)
+    }
+    fn commit_inner(&mut self, record: Record<'_>) -> Result<()> {
         if let Some(v) = self.commit_term(record)? {
             let cp = self.t.checkpoint();
             self.record(v)?;
@@ -613,7 +663,7 @@ impl Input {
     }
     /// Add an axiom, definition, opaque constant or theorem and queue it for
     /// checking.
-    pub(crate) fn declaration(&mut self, d: Decl, value: Option<Expr>, theorem: bool) -> Result<()> {
+    pub(crate) fn declaration(&mut self, mut d: Decl, value: Option<Expr>, theorem: bool) -> Result<()> {
         if self.env.decls.contains_key(&d.name) {
             return Err(
                 format!("duplicate declaration {}", self.env.names[d.name as usize]).into(),
@@ -625,6 +675,9 @@ impl Input {
         self.check_dependencies(d.ty)?;
         if let Some(value) = value {
             self.check_dependencies(value)?;
+        }
+        if matches!(d.kind, Kind::Opaque) && d.identity.is_none() {
+            d.identity = Some(std::sync::Arc::new(crate::env::Identity::Body { value: value.expect("opaque body"), theorem }));
         }
         self.jobs.push(Job {
             decl: d.clone(),
@@ -690,6 +743,7 @@ impl Input {
             kind,
             unsafe_: false,
             partial: false,
+            identity: if theorem { Some(std::sync::Arc::new(crate::env::Identity::Body { value, theorem })) } else { None },
         };
         Some((d, value, theorem, len))
     }
@@ -715,13 +769,15 @@ impl Input {
         }
         // An expression is marked when it is first reached: a missing
         // constant rejects the whole export.
-        if std::mem::replace(&mut self.dependencies[e as usize], true) {
+        if self.mark_dependency(e) {
             return Ok(());
         }
         let mut todo = vec![e];
         while let Some(e) = todo.pop() {
+            let transactional = self.transaction.is_some();
             let mut visit = |e: Expr| {
                 if !std::mem::replace(&mut self.dependencies[e as usize], true) {
+                    if transactional { self.dependency_undo.push(e as usize); }
                     todo.push(e);
                 }
             };
@@ -759,6 +815,11 @@ impl Input {
         }
         Ok(())
     }
+    fn mark_dependency(&mut self, e: Expr) -> bool {
+        let old = std::mem::replace(&mut self.dependencies[e as usize], true);
+        if !old && self.transaction.is_some() { self.dependency_undo.push(e as usize); }
+        old
+    }
     fn literal_dependencies(&self, names: &[&str]) -> Result<()> {
         for name in names {
             let n = self
@@ -786,10 +847,12 @@ impl Input {
         crate::verified_driver::Results::finish(result)
     }
     /// Finish all queued declaration checks, reporting the first failing
-    /// declaration in submission order. A failed sequence must be discarded.
+    /// declaration in submission order. After failure, roll back the active
+    /// checkpoint or discard the input.
     pub fn flush(&mut self) -> Result<()> {
-        self.submit()?;
-        self.finish()
+        self.transaction_ready()?;
+        let result = self.submit().and_then(|()| self.finish());
+        self.transaction_result(result)
     }
     fn submit(&mut self) -> Result<()> {
         self.finish()?;
@@ -1301,3 +1364,30 @@ mod tests {
 }
 
 pub mod trusted;
+#[path = "parse/transaction.rs"]
+mod transaction;
+pub use transaction::Checkpoint;
+
+#[cfg(test)]
+mod redeclaration_tests {
+    use super::*;
+    use crate::declaration::{Declaration, Signature};
+    #[test]
+    fn identical_typed_declaration_does_not_queue_or_copy_the_environment() {
+        let mut input = Input::new(NonZeroUsize::MIN);
+        let name = input.env.name("A");
+        let ty = input.t.node(Node::Sort(0));
+        let declaration = Declaration::Axiom {
+            signature: Signature { name, params: vec![], ty }, unsafe_: false,
+        };
+        input.declare(declaration.clone()).unwrap();
+        let environment = input.env.decls.clone();
+        let count = input.count;
+        let jobs = input.jobs.len();
+        input.declare(declaration).unwrap();
+        assert!(std::sync::Arc::ptr_eq(&environment, &input.env.decls));
+        assert_eq!(input.count, count);
+        assert_eq!(input.jobs.len(), jobs);
+        input.flush().unwrap();
+    }
+}

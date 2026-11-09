@@ -9,6 +9,11 @@ impl Input {
     /// their validators. Unsafe inductive packages retain their exported
     /// signatures as unsafe axioms, with no structural reduction rules.
     pub fn read_trusted(&mut self, input: impl Read + Send, size: Option<u64>) -> Result<()> {
+        self.transaction_ready()?;
+        let result = self.read_trusted_inner(input, size);
+        self.transaction_result(result)
+    }
+    fn read_trusted_inner(&mut self, input: impl Read + Send, size: Option<u64>) -> Result<()> {
         if let Some(size) = size {
             let nodes = usize::try_from(size / 48).unwrap_or(usize::MAX);
             self.t.reserve(nodes);
@@ -102,6 +107,11 @@ impl Input {
                         _ => return Err("unknown definition safety".into()),
                     }
                 }
+                if key == "thm" || key == "opaque" {
+                    d.identity = Some(std::sync::Arc::new(crate::env::Identity::Body {
+                        value: self.expr(v.field("value")?)?, theorem: key == "thm",
+                    }));
+                }
                 return self.trusted_declaration(d);
             }
         }
@@ -126,6 +136,19 @@ impl Input {
             for record in block.field(key)?.elements()? {
                 let mut d = self.base_decl(record, Kind::Axiom)?;
                 d.unsafe_ = true;
+                if key == "types" {
+                    d.identity = Some(std::sync::Arc::new(crate::env::Identity::Inductive {
+                        params: uint(record, "numParams")?, indices: uint(record, "numIndices")?,
+                        ctors: self.names(record.field("ctors")?)?, all: self.names(record.field("all")?)?,
+                        nested: uint(record, "numNested")?, recursive: flag(record, "isRec")?,
+                        reflexive: flag(record, "isReflexive")?, unsafe_: flag(record, "isUnsafe")?,
+                    }));
+                } else if key == "ctors" {
+                    d.identity = Some(std::sync::Arc::new(crate::env::Identity::Constructor {
+                        induct: self.name(record.field("induct")?)?, params: uint(record, "numParams")?,
+                        fields: uint(record, "numFields")?, unsafe_: flag(record, "isUnsafe")?,
+                    }));
+                }
                 self.trusted_entry(d)?;
             }
         }

@@ -214,7 +214,7 @@ impl<C: Core> Elab<C> {
         if el.kind == super::decl::DeclKind::Abbrev {
             // `abbrev` is `@[reducible]`.
             let rec = serde_json::json!({ "reducibility": crate::run::name_json(&self.m.st_ref().names, name), "status": "reducible", "scope": null });
-            self.m.add_entry(&rec).map_err(crate::meta::Ex::Error)?;
+            self.m.add_entry(&rec);
             self.effects.entries.push(rec);
         }
         Ok(())

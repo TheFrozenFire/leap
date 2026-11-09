@@ -26,7 +26,7 @@ const accepted = () => ({ status: 'accepted' });
 const blocked = (by: string) => ({ status: 'blocked', by });
 const run = (cmd: string, args: string[]) => {
   const p = spawnSync('/usr/bin/prlimit', ['--as=17179869184', '--', cmd, ...args], {
-    cwd: join(job.repo, 'typescript/semantics'), encoding: 'utf8', timeout: 60000, maxBuffer: 2 ** 20, env: { ...process.env, LEAN_NUM_THREADS: '1' },
+    cwd: join(job.repo, 'typescript/semantics'), encoding: 'utf8', timeout: 300000, maxBuffer: 2 ** 20, env: { ...process.env, LEAN_NUM_THREADS: '1' },
   });
   if (p.error || p.signal) return { status: 'resource-limit', diagnostic: issue(`${p.error?.message ?? p.signal}\n${p.stdout ?? ''}${p.stderr ?? ''}`) };
   const output = `${p.stdout}${p.stderr}`;

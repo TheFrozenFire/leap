@@ -1,7 +1,7 @@
+use crate::storage::{Map, StableHash, mix};
 use crate::term::*;
 use num_bigint::BigUint;
 use num_traits::ToPrimitive;
-use crate::storage::{Map, StableHash, mix};
 use std::sync::Arc;
 #[derive(Clone, Debug)]
 pub struct Rule {
@@ -46,6 +46,30 @@ pub enum Kind {
     },
     Quot(String),
 }
+/// Source data erased or normalized by the evaluator, retained for exact redeclaration checks.
+#[derive(Clone, Debug)]
+pub(crate) enum Identity {
+    Body {
+        value: Expr,
+        theorem: bool,
+    },
+    Inductive {
+        params: usize,
+        indices: usize,
+        ctors: Vec<Name>,
+        all: Vec<Name>,
+        nested: usize,
+        recursive: bool,
+        reflexive: bool,
+        unsafe_: bool,
+    },
+    Constructor {
+        induct: Name,
+        params: usize,
+        fields: usize,
+        unsafe_: bool,
+    },
+}
 #[derive(Clone, Debug)]
 pub struct Decl {
     pub name: Name,
@@ -54,9 +78,10 @@ pub struct Decl {
     pub kind: Kind,
     pub unsafe_: bool,
     pub partial: bool,
+    pub(crate) identity: Option<Arc<Identity>>,
 }
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
-pub(crate) enum NameKey {
+pub enum NameKey {
     Root,
     Str(Name, Arc<str>),
     Num(Name, BigUint),
@@ -70,6 +95,45 @@ pub struct Environment {
     pub(crate) name_intern: Map<NameKey, Name>,
 }
 impl Environment {
+    pub(crate) fn begin_transaction(&mut self) -> crate::check::Result<usize> {
+        if Arc::strong_count(&self.decls) != 1 || Arc::strong_count(&self.name_map) != 1 {
+            return Err("checkpoint requires exclusive environment maps".into());
+        }
+        assert!(
+            self.names.freeze() && self.name_keys.freeze(),
+            "cannot freeze names"
+        );
+        Arc::get_mut(&mut self.decls).unwrap().begin();
+        Arc::get_mut(&mut self.name_map).unwrap().begin();
+        self.name_intern.begin();
+        Ok(self.names.len())
+    }
+    pub(crate) fn commit_transaction(&mut self) {
+        Arc::get_mut(&mut self.decls)
+            .expect("shared transaction environment")
+            .commit();
+        Arc::get_mut(&mut self.name_map)
+            .expect("shared transaction names")
+            .commit();
+        self.name_intern.commit();
+    }
+    pub(crate) fn rollback_transaction(&mut self, names: usize) {
+        Arc::get_mut(&mut self.decls)
+            .expect("shared transaction environment")
+            .rollback();
+        Arc::get_mut(&mut self.name_map)
+            .expect("shared transaction names")
+            .rollback();
+        self.name_intern.rollback();
+        assert!(
+            self.names.freeze() && self.name_keys.freeze(),
+            "cannot freeze names"
+        );
+        assert!(
+            self.names.truncate(names) && self.name_keys.truncate(names),
+            "cannot rewind names"
+        );
+    }
     pub fn new() -> Self {
         let mut e = Self::default();
         e.names.push(Arc::from(""));
@@ -116,13 +180,17 @@ impl Environment {
     pub fn num_name(&mut self, pre: Name, num: BigUint) -> Name {
         self.intern_name(NameKey::Num(pre, num))
     }
+    /// The structural form of `n`: its prefix and last component.
+    pub fn name_key(&self, n: Name) -> &NameKey {
+        &self.name_keys[n as usize]
+    }
     fn intern_name(&mut self, key: NameKey) -> Name {
         let n = Name::try_from(self.names.len()).expect("name arena exhausted its index type");
         let entry = match self.name_intern.entry(key) {
             crate::storage::Entry::Occupied(found) => return found,
             crate::storage::Entry::Vacant(entry) => entry,
         };
-        let key = entry.key().clone();
+        let (key, entry) = entry.with_key();
         let (pre, part) = match &key {
             NameKey::Root => return 0,
             NameKey::Str(pre, part) => (
@@ -292,14 +360,30 @@ mod tests {
     fn checking_snapshots_share_maps_until_a_writer_needs_them() {
         let mut env = Environment::new();
         let first = env.name("first");
-        env.insert(Decl { name: first, params: Vec::new(), ty: 0, kind: Kind::Axiom,
-            unsafe_: false, partial: false }).unwrap();
+        env.insert(Decl {
+            name: first,
+            params: Vec::new(),
+            ty: 0,
+            kind: Kind::Axiom,
+            unsafe_: false,
+            partial: false,
+            identity: None,
+        })
+        .unwrap();
         let snapshot = env.snapshot_for_checking();
         assert!(Arc::ptr_eq(&env.decls, &snapshot.decls));
         assert!(Arc::ptr_eq(&env.name_map, &snapshot.name_map));
         let second = env.name("second");
-        env.insert(Decl { name: second, params: Vec::new(), ty: 0, kind: Kind::Axiom,
-            unsafe_: false, partial: false }).unwrap();
+        env.insert(Decl {
+            name: second,
+            params: Vec::new(),
+            ty: 0,
+            kind: Kind::Axiom,
+            unsafe_: false,
+            partial: false,
+            identity: None,
+        })
+        .unwrap();
         assert!(!Arc::ptr_eq(&env.decls, &snapshot.decls));
         assert!(!Arc::ptr_eq(&env.name_map, &snapshot.name_map));
         assert!(snapshot.decls.get(&second).is_none());
@@ -308,8 +392,16 @@ mod tests {
         let decls = Arc::as_ptr(&env.decls);
         let names = Arc::as_ptr(&env.name_map);
         let third = env.name("third");
-        env.insert(Decl { name: third, params: Vec::new(), ty: 0, kind: Kind::Axiom,
-            unsafe_: false, partial: false }).unwrap();
+        env.insert(Decl {
+            name: third,
+            params: Vec::new(),
+            ty: 0,
+            kind: Kind::Axiom,
+            unsafe_: false,
+            partial: false,
+            identity: None,
+        })
+        .unwrap();
         assert_eq!(Arc::as_ptr(&env.decls), decls);
         assert_eq!(Arc::as_ptr(&env.name_map), names);
     }
@@ -322,7 +414,14 @@ mod tests {
             push_decimal(&mut text, n);
             assert_eq!(text, format!("suffix{n}"));
         }
-        for digits in ["0", "9", "10", "18446744073709551615", "18446744073709551616", "12345678901234567890123456789012345678901234567890"] {
+        for digits in [
+            "0",
+            "9",
+            "10",
+            "18446744073709551615",
+            "18446744073709551616",
+            "12345678901234567890123456789012345678901234567890",
+        ] {
             let number = BigUint::parse_bytes(digits.as_bytes(), 10).unwrap();
             let name = env.num_name(prefix, number);
             let display = format!("prefix.#{digits}");
@@ -378,14 +477,22 @@ impl StableHash for NameKey {
     fn stable_hash(&self) -> u32 {
         let mut h = match self {
             Self::Root => return 0,
-            Self::Str(pre,_) => mix(1,*pre as u64),
-            Self::Num(pre,_) => mix(2,*pre as u64),
+            Self::Str(pre, _) => mix(1, *pre as u64),
+            Self::Num(pre, _) => mix(2, *pre as u64),
         };
         match self {
-            Self::Str(_,s) => { for &b in s.as_bytes() { h=mix(h,b as u64); } }
-            Self::Num(_,n) => { for word in n.to_u32_digits() { h=mix(h,word as u64); } }
+            Self::Str(_, s) => {
+                for &b in s.as_bytes() {
+                    h = mix(h, b as u64);
+                }
+            }
+            Self::Num(_, n) => {
+                for word in n.to_u32_digits() {
+                    h = mix(h, word as u64);
+                }
+            }
             Self::Root => unreachable!(),
         }
-        (h>>32) as u32
+        (h >> 32) as u32
     }
 }

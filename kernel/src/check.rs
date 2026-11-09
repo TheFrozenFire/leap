@@ -288,6 +288,7 @@ mod tests {
             kind: Kind::Axiom,
             unsafe_: false,
             partial: false,
+            identity: None,
         })
         .unwrap();
         name
@@ -307,6 +308,7 @@ mod tests {
             kind: Kind::Axiom,
             unsafe_: false,
             partial: false,
+            identity: None,
         })
         .unwrap();
         let nat = t.constant(nat_name, &[]);
@@ -318,6 +320,7 @@ mod tests {
             kind: Kind::Axiom,
             unsafe_: false,
             partial: false,
+            identity: None,
         })
         .unwrap();
         let z = t.constant(z_name, &[]);
@@ -333,6 +336,7 @@ mod tests {
             kind: Kind::Axiom,
             unsafe_: false,
             partial: false,
+            identity: None,
         })
         .unwrap();
         let prop_family = t.constant(family_name, &[0]);
@@ -376,6 +380,7 @@ mod tests {
             },
             unsafe_: false,
             partial: false,
+            identity: None,
         })
         .unwrap();
         let tail = t.node(Node::Pi(q, both_expr));
@@ -391,6 +396,7 @@ mod tests {
             },
             unsafe_: false,
             partial: false,
+            identity: None,
         })
         .unwrap();
         let h = axiom(&mut env, "h", both_expr);
@@ -430,6 +436,7 @@ mod tests {
             },
             unsafe_: false,
             partial: false,
+            identity: None,
         })
         .unwrap();
         let motive = t.node(Node::Lam(both_expr, nat));

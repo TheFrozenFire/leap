@@ -1,7 +1,7 @@
 //! The library's public handles and declarations also extend a loaded base.
 use leap_kernel::{
-    declaration::{Declaration, Safety, Signature},
-    env::{Hints, Kind},
+    declaration::{Constructor, Declaration, Inductive, InductiveBlock, Safety, Signature},
+    env::{Hints, Kind, NameKey},
     parse::Input,
     snapshot,
     term::Node,
@@ -45,6 +45,7 @@ fn typed_declarations_extend_a_trusted_base_with_public_api_only() {
     assert_eq!(dependency, name);
     let copy = loaded.env.str_name(0, "CopyAlias");
     let value = loaded.t.constant(dependency, &[]);
+    let checkpoint = loaded.checkpoint().unwrap();
     loaded
         .declare(Declaration::Definition {
             signature: Signature {
@@ -57,12 +58,21 @@ fn typed_declarations_extend_a_trusted_base_with_public_api_only() {
             safety: Safety::Safe,
         })
         .unwrap();
-    loaded.flush().unwrap();
+    loaded.commit_checkpoint(&checkpoint).unwrap();
     assert!(matches!(
         loaded.env.get(copy).unwrap().kind,
         Kind::Definition { .. }
     ));
     assert_eq!(loaded.count, 2);
+    let prefix = loaded.t.checkpoint();
+    let checkpoint = loaded.checkpoint().unwrap();
+    loaded.env.str_name(copy, "speculative");
+    loaded.t.app(value, value);
+    loaded.rollback(checkpoint).unwrap();
+    assert_eq!(loaded.t.checkpoint(), prefix);
+    assert_eq!(loaded.env.str_name(0, "CopyAlias"), copy);
+    assert_eq!(loaded.t.constant(dependency, &[]), value);
+    assert!(loaded.env.get(copy).is_ok());
 }
 
 #[test]
@@ -79,6 +89,35 @@ fn unsafe_inductive_signatures_survive_snapshots_and_reject_safe_uses() {
         assert!(d.unsafe_);
         assert!(matches!(d.kind, Kind::Axiom));
     }
+    let n = loaded.env.name("UnsafeBox");
+    let c = loaded.env.name("UnsafeBox.mk");
+    loaded
+        .declare(Declaration::Inductive(InductiveBlock {
+            params: 0,
+            types: vec![Inductive {
+                signature: Signature {
+                    name: n,
+                    params: vec![],
+                    ty: loaded.env.get(n).unwrap().ty,
+                },
+                indices: 0,
+                nested: 0,
+                recursive: false,
+                reflexive: false,
+                unsafe_: true,
+                constructors: vec![Constructor {
+                    signature: Signature {
+                        name: c,
+                        params: vec![],
+                        ty: loaded.env.get(c).unwrap().ty,
+                    },
+                    fields: 0,
+                    unsafe_: false,
+                }],
+            }],
+        }))
+        .unwrap();
+    assert_eq!(loaded.count, 1);
     let records = r#"{"meta":{"format":{"version":"3.1.0"}}}
 {"in":1,"str":{"pre":0,"str":"UnsafeBox"}}
 {"in":2,"str":{"pre":1,"str":"mk"}}
@@ -89,4 +128,69 @@ fn unsafe_inductive_signatures_survive_snapshots_and_reject_safe_uses() {
 "#;
     let error = loaded.read(records.as_bytes(), None).unwrap_err();
     assert!(error.to_string().contains("unsafe or partial constant"));
+}
+
+#[test]
+fn generated_recursors_are_readable_through_public_handles() {
+    let mut input = Input::new(NonZeroUsize::MIN);
+    let unit = input.env.str_name(0, "Unit'");
+    let mk = input.env.str_name(unit, "mk");
+    let one = input.t.succ(0);
+    let ty = input.t.node(Node::Sort(one));
+    let mk_ty = input.t.constant(unit, &[]);
+    input
+        .declare(Declaration::Inductive(InductiveBlock {
+            params: 0,
+            types: vec![Inductive {
+                signature: Signature {
+                    name: unit,
+                    params: vec![],
+                    ty,
+                },
+                indices: 0,
+                nested: 0,
+                recursive: false,
+                reflexive: false,
+                unsafe_: false,
+                constructors: vec![Constructor {
+                    signature: Signature {
+                        name: mk,
+                        params: vec![],
+                        ty: mk_ty,
+                    },
+                    fields: 0,
+                    unsafe_: false,
+                }],
+            }],
+        }))
+        .unwrap();
+    input.flush().unwrap();
+    let rec = input.env.str_name(unit, "rec");
+    assert!(matches!(input.env.name_key(rec), NameKey::Str(p, s) if *p == unit && &**s == "rec"));
+    let d = input.env.get(rec).unwrap();
+    assert_eq!(d.params.len(), 1);
+    let Kind::Recursor {
+        params,
+        indices,
+        motives,
+        minors,
+        rules,
+        k,
+        induct,
+    } = &d.kind
+    else {
+        panic!("not a recursor");
+    };
+    assert_eq!(
+        (*params, *indices, *motives, *minors, *induct),
+        (0, 0, 1, 1, unit)
+    );
+    assert!(!k);
+    assert_eq!(rules.len(), 1);
+    assert_eq!((rules[0].ctor, rules[0].nfields), (mk, 0));
+    assert!(matches!(
+        input.t.nodes[rules[0].rhs as usize],
+        Node::Lam(..)
+    ));
+    assert!(matches!(input.t.nodes[d.ty as usize], Node::Pi(..)));
 }

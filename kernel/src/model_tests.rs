@@ -202,6 +202,7 @@ fn constant(
         kind: Kind::Axiom,
         unsafe_: false,
         partial: false,
+        identity: None,
     })
     .unwrap();
     model.constants.insert(name, value);

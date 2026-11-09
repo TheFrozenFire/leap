@@ -29,6 +29,10 @@ import JS.Shallow.Map
 import JS.Shallow.Contract
 import JS.Shallow.Random
 
+import JS.Shallow.NamedArrow
+import JS.Shallow.StringMethods
+import JS.Shallow.UnaryNumbers
+
 /-!
 # Shallow models over explicit state
 
