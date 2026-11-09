@@ -216,7 +216,7 @@ theorem RepL.ofInstCall {L : ν → Loc} {Es : List EnvLoc} {s : σ} {st : State
   refine h.afterInstCall hx hwr hfs hx' hother hok hnorecs hflat hw hrx ?_ hd ?_ (ext := sh)
     (fun m hm => by
       obtain ⟨h1, h2, -, h4⟩ := hz m hm
-      exact ⟨h1, h2, by rcases h4 with h4 | h4; exacts [.inl h4, .inr (.inr h4)]⟩) hsh (hh.trans hhost)
+      exact ⟨h1, h2, h4.elim (fun h => .inl h) (fun h => .inr (.inr h))⟩) hsh (hh.trans hhost)
   · exact hk.mono fun l hl => by simpa [ownedLocs, SVal.fieldLocs] using hl
   · intro m hm
     rcases hprov m hm with h1 | h1
@@ -380,7 +380,8 @@ theorem InstAt.ofCallPost_nil {s realm st' : State} {l P : Loc} {fs : List (Prop
     fun m hm => ?_⟩, hret, hw, hx, hx'⟩
   · rw [SVal.fieldLocs_kept (hx'.obj l hl)] at hm
     exact hinner m hm
-  · rw [SVal.frozen_kept hd hx'.kept, SVal.fieldLocs_kept (st := s) (hx'.obj l hl)] at hm ⊢
+  · rw [SVal.frozen_kept hd hx'.kept] at hm
+    rw [SVal.fieldLocs_kept (hx'.obj l hl)]
     exact hz m hm
 
 end client

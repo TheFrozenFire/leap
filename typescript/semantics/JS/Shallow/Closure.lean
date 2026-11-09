@@ -102,7 +102,7 @@ variable {σ ν ρ : Type} [VarNames ν] [Vars σ ν] [Ret ρ]
 /-- The fixed parts of a call of the arrow function `cl` from `s`, which is its own realm: the
 body keeps every cell of the caller's state and writes no object of it. -/
 def arrowCtx (s : State) (cl : Closure) : Fn ν :=
-  ⟨s, s, s.envs.size, cl.env, ⟨none, none, .undefined⟩, 0, [], [], [], [], true, none, []⟩
+  ⟨s, s, s.envs.size, cl.env, ⟨none, none, .undefined⟩, 0, [], [], [], [], true, none, [], [], []⟩
 
 theorem paramBindings_valid {s : State} {params : Scope ν} {L : ν → Loc} {s₀ : σ} {args : List Value}
     (hscalar : ∀ sl ∈ params, (Vars.val s₀ sl.var).isObj = false)
@@ -160,7 +160,13 @@ theorem link_arrow {s : State} {l : Loc} {o : Obj} {cl : Closure} {body : List S
     refine ⟨hw, hw', Extends.pushEnv R, KeepsBut.of_extends (Extends.pushEnv R), Extends.refl s, Nat.le_refl _,
       hw.closure_env ho hk, .fn (by rw [← hrec]; exact env?_top), hnd, ?_, ?_, ?_, (fun p hp => by cases hp),
       (fun p hp => by cases hp), ?_, fun r hr => by simp [Δ, arrowCtx] at hr, ?_,
-      fun p hp => by simp [Δ, arrowCtx] at hp, hhost.congr rfl⟩
+      fun p hp => by simp [Δ, arrowCtx] at hp,
+      FrozenOk.of_none rfl fun x hx => by
+        rcases hx with hx | hx
+        · obtain ⟨sl, hsl, rfl⟩ := hlive x hx
+          exact SVal.frozen_of_not_obj (hscalar sl hsl)
+        · simp [Δ, arrowCtx] at hx,
+      hhost.congr rfl⟩
     · intro x hx
       obtain ⟨sl, hsl, rfl⟩ := hlive x hx
       exact hoks sl hsl
@@ -737,7 +743,8 @@ variable {σ ν : Type} [VarNames ν] [Vars σ ν] {Δ : Fn ν} {scs : List (Sco
 /-- `return [x, y]` for two array variables: a new array of their objects. -/
 theorem sim_return_pair {α : Type} [Prim α] {sx sy : Slot ν} (hsx : sx ∈ scs.flatten) (hix : sx.init = true)
     (hsy : sy ∈ scs.flatten) (hiy : sy.init = true) (gx gy : σ → Array α)
-    (hgx : ∀ s, Vars.val s sx.var = Shape.toS (gx s)) (hgy : ∀ s, Vars.val s sy.var = Shape.toS (gy s)) :
+    (hgx : ∀ s, Vars.val s sx.var = Shape.toS (gx s)) (hgy : ∀ s, Vars.val s sy.var = Shape.toS (gy s))
+    (hfx : sx.var ∉ Δ.frozenVars) (hfy : sy.var ∉ Δ.frozenVars) :
     Sim Δ scs (.return (some (.array [.expr (.ident (VarNames.name sx.var)), .expr (.ident (VarNames.name sy.var))])))
       (SM.ret (ρ := Array α × Array α) fun s => some (gx s, gy s)) scs (· = scs) := by
   intro E es s st ⟨L, hr⟩ _
@@ -763,7 +770,7 @@ theorem sim_return_pair {α : Type} [Prim α] {sx sy : Slot ν} (hsx : sx ∈ sc
   refine evalStmt_labeled (evalLabeled_return (evalExpr_array (evalElems_pure (vs := vals) hargs ⟨by simp [vals], ?_⟩)))
   rw [literalArray_some]
   refine ⟨L, scs, rfl, hr.extendH hw' hx', st.objs.size, L sx.var, L sy.var, rfl, ?_, hdx.kept hx'.kept, hdy.kept hx'.kept,
-    hr.keeps.objs_size, hox, hoy⟩
+    hr.keeps.objs_size, hox hfx, hoy hfy⟩
   simp [DenseArray, State.obj?, vals]
 
 end pair
