@@ -134,6 +134,13 @@ inductive UniverseVal (W : World) : CVal → Prop
   | str {e} : UniverseVal W (.str e)
   | unused : UniverseVal W .unused
 
+/-- Universe support under an environment depends only on its substitution. -/
+theorem UniverseUnder.of_subst {W σ σ' e} (h : UniverseUnder W σ e) (hs : σ.subst = σ'.subst) :
+    UniverseUnder W σ' e := fun level hl => by
+  have he : level.under σ' = level.under σ := by funext φ; simp only [Lvl.under, hs]
+  rw [he]
+  exact h level hl
+
 /-- Tag variants keep the universe-support invariant: they keep the shape,
 the constants' levels and the observed captures, up to variation. -/
 theorem UniverseVal.tagVariant {W c c'} (h : UniverseVal W c) (hv : TagVariant W.ClassFits c c') :
@@ -148,13 +155,15 @@ theorem UniverseVal.tagVariant {W c c'} (h : UniverseVal W c) (hv : TagVariant W
   | lam hd hb _ ihc =>
     cases hv with
     | lam hσ =>
-      refine .lam hd hb fun i a' hi ha' => ?_
+      have hs := CEnv.TagVariant.subst_eq hσ
+      refine .lam (hd.of_subst hs) (hb.of_subst hs) fun i a' hi ha' => ?_
       obtain ⟨a, ha, hva⟩ := CEnv.TagVariant.cell_rev hσ ha'
       exact ihc i a hi ha hva
   | pi hd hb _ ihc =>
     cases hv with
     | pi hσ =>
-      refine .pi hd hb fun i a' hi ha' => ?_
+      have hs := CEnv.TagVariant.subst_eq hσ
+      refine .pi (hd.of_subst hs) (hb.of_subst hs) fun i a' hi ha' => ?_
       obtain ⟨a, ha, hva⟩ := CEnv.TagVariant.cell_rev hσ ha'
       exact ihc i a hi ha hva
   | sort hu => rw [hv.sort_inv]; exact .sort hu
