@@ -54,10 +54,9 @@ impl<H: Host> Clone for Entry<H> {
 }
 impl<H: Host> Copy for Entry<H> {}
 
-/// Where a call between IR functions returns to: the caller, its body, the operation after the call, its frame, and
-/// the variable the result goes to.
+/// Where a call between IR functions returns to: the caller's body, the operation after the call, its frame, and the
+/// variable the result goes to (the caller is the innermost of `frames` once the callee's is popped).
 struct Return {
-    f: u32,
     p: &'static Prog,
     pc: u32,
     fp: *mut u64,
@@ -686,14 +685,14 @@ impl<H: Host> Rt<H> {
     }
 
     fn run_loop(&mut self, mut f: u32, mut p: &'static Prog, mut fp: *mut u64, base: usize) -> R<u64> {
-        let (mut ops, mut args, mut tables) = (&p.ops[..], &p.args[..], &p.tables[..]);
+        let (mut ops, mut args, mut tables) = (p.ops.as_ptr(), p.args.as_ptr(), p.tables.as_ptr());
         // Inline primitives run unless calls are traced or sampled (set when the layer loads, constant during a run).
         let inline = !self.trace && self.profile.is_none();
         // Argument list `n` from `a` of the side array.
         macro_rules! sl {
             ($a:expr, $n:expr) => {{
                 #[allow(unused_unsafe)]
-                let s = unsafe { args.get_unchecked($a as usize..($a + $n) as usize) };
+                let s = unsafe { std::slice::from_raw_parts(args.add($a as usize), $n as usize) };
                 s
             }};
         }
@@ -715,7 +714,7 @@ impl<H: Host> Rt<H> {
         }
         let mut pc = 0usize;
         loop {
-            let op = unsafe { ops.get_unchecked(pc) };
+            let op = unsafe { &*ops.add(pc) };
             pc += 1;
             match *op {
                 Op::Fap { x, f: g, a, n } => {
@@ -734,9 +733,9 @@ impl<H: Host> Rt<H> {
                             unsafe { *nfp.add(i) = val(fp, y) };
                         }
                         self.frames.push(g);
-                        self.ctl.push(Return { f, p, pc: pc as u32, fp, x });
+                        self.ctl.push(Return { p, pc: pc as u32, fp, x });
                         (f, p, fp, pc) = (g, q, nfp, 0);
-                        (ops, args, tables) = (&p.ops[..], &p.args[..], &p.tables[..]);
+                        (ops, args, tables) = (p.ops.as_ptr(), p.args.as_ptr(), p.tables.as_ptr());
                         continue;
                     }
                     let v = self.invoke(g, fp, sl!(a, n))?;
@@ -778,7 +777,7 @@ impl<H: Host> Rt<H> {
                     } else {
                         v as usize
                     };
-                    let e = unsafe { if tg < len as usize { *tables.get_unchecked(t as usize + tg) } else { *tables.get_unchecked((t + len) as usize) } };
+                    let e = unsafe { if tg < len as usize { *tables.add(t as usize + tg) } else { *tables.add((t + len) as usize) } };
                     if e == NONE {
                         return trap(format!("no alternative for tag {tg} of x_{y} = {v:x} in {}", self.name_of(f)));
                     }
@@ -789,17 +788,19 @@ impl<H: Host> Rt<H> {
                     if self.ctl.len() == base {
                         return Ok(v);
                     }
-                    let r = self.ctl.pop().unwrap();
+                    let r = unsafe { self.ctl.pop().unwrap_unchecked() };
                     self.stack.pop(fp);
                     self.frames.pop();
-                    (f, p, fp, pc) = (r.f, r.p, r.fp, r.pc as usize);
-                    (ops, args, tables) = (&p.ops[..], &p.args[..], &p.tables[..]);
+                    // The caller is the innermost frame again.
+                    f = unsafe { *self.frames.last().unwrap_unchecked() };
+                    (p, fp, pc) = (r.p, r.fp, r.pc as usize);
+                    (ops, args, tables) = (p.ops.as_ptr(), p.args.as_ptr(), p.tables.as_ptr());
                     wr!(r.x, v);
                 }
                 Op::Ctor { x, cidx, size, scalar, a } => unsafe {
                     let o = alloc_ctor(cidx as u8, size as usize, scalar as usize);
                     for i in 0..size as usize {
-                        ctor_set(o, i, val(fp, *args.get_unchecked(a as usize + i)) as O);
+                        ctor_set(o, i, val(fp, *args.add(a as usize + i)) as O);
                     }
                     wr!(x, o as u64);
                 },
@@ -877,7 +878,7 @@ impl<H: Host> Rt<H> {
                         (*o).tag = cidx as u8;
                     }
                     for i in 0..size as usize {
-                        ctor_set(o, i, val(fp, *args.get_unchecked(a as usize + i)) as O);
+                        ctor_set(o, i, val(fp, *args.add(a as usize + i)) as O);
                     }
                     wr!(x, o as u64);
                 },
@@ -907,7 +908,7 @@ impl<H: Host> Rt<H> {
                     unsafe {
                         let c = alloc_closure(g as usize, arity as u16, n as u16);
                         for i in 0..n as usize {
-                            *closure_args(c).add(i) = val(fp, *args.get_unchecked(a as usize + i)) as O;
+                            *closure_args(c).add(i) = val(fp, *args.add(a as usize + i)) as O;
                         }
                         wr!(x, c as u64);
                     }
