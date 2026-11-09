@@ -1405,6 +1405,7 @@ import Proof.Spec.Read
 import Proof.Spec.Records
 import Proof.Spec.RecursorIota
 import Proof.Spec.SupportAgreement
+import Proof.Spec.SupportProjection
 import Proof.Telescope
 import Proof.Terms
 import Proof.Terms.AbstractMemo
