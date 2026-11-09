@@ -152,9 +152,6 @@ fn typed_record(input: &mut Input, v: crate::json::Value<'_>) -> Result<()> {
                 signature: raw_signature(input, i),
                 indices: crate::parse::uint(i, "numIndices")? as u32,
                 constructors,
-                nested: crate::parse::uint(i, "numNested")? as u32,
-                recursive: crate::parse::flag(i, "isRec")?,
-                reflexive: crate::parse::flag(i, "isReflexive")?,
                 unsafe_: crate::parse::flag(i, "isUnsafe")?,
             });
         }
@@ -239,14 +236,11 @@ fn ctor(name: Name, params: &[Name], ty: Expr, fields: u32) -> Constructor {
         unsafe_: false,
     }
 }
-fn ind(signature: Signature, constructors: Vec<Constructor>, recursive: bool) -> Inductive {
+fn ind(signature: Signature, constructors: Vec<Constructor>) -> Inductive {
     Inductive {
         signature,
         indices: 0,
         constructors,
-        nested: 0,
-        recursive,
-        reflexive: false,
         unsafe_: false,
     }
 }
@@ -264,7 +258,6 @@ fn nat_block(input: &mut Input) -> (InductiveBlock, Name, Name, Name, Expr) {
             types: vec![ind(
                 sig(n, &[], ty),
                 vec![ctor(z, &[], nt, 0), ctor(s, &[], st, 1)],
-                true,
             )],
         },
         n,
@@ -279,6 +272,8 @@ fn generated_recursors_and_their_terms_survive_and_reduce() {
     let (block, n, z, s, nt) = nat_block(&mut input);
     input.declare(Declaration::Inductive(block)).unwrap();
     input.flush().unwrap();
+    assert!(matches!(input.env.get(n).unwrap().kind,
+        Kind::Inductive { recursive: true, reflexive: false, nested: 0, .. }));
     let rec = input.env.str_name(n, "rec");
     assert!(matches!(
         input.env.get(rec).unwrap().kind,
@@ -327,9 +322,8 @@ fn mutual_inductives_generate_each_recursor() {
                 ind(
                     sig(a, &[], ty),
                     vec![ctor(z, &[], at, 0), ctor(s, &[], st, 1)],
-                    true,
                 ),
-                ind(sig(b, &[], ty), vec![ctor(t, &[], tt, 1)], true),
+                ind(sig(b, &[], ty), vec![ctor(t, &[], tt, 1)]),
             ],
         }))
         .unwrap();
@@ -344,17 +338,14 @@ fn mutual_inductives_generate_each_recursor() {
 
 #[test]
 fn typed_inductives_reject_negative_occurrences_and_bad_metadata() {
-    for case in 0..4 {
+    for case in 0..3 {
         let mut input = input();
         let (mut block, _, _, _, nt) = nat_block(&mut input);
         match case {
             0 => {
-                block.types[0].recursive = false;
-            }
-            1 => {
                 block.types[0].unsafe_ = true;
             }
-            2 => {
+            1 => {
                 block.types[0].constructors[1].fields = 2;
             }
             _ => {
@@ -414,7 +405,6 @@ fn nested_inductives_retain_auxiliary_recursors() {
             types: vec![ind(
                 sig(list, &[u], list_ty),
                 vec![ctor(nil, &[u], nil_ty, 0), ctor(cons, &[u], cons_ty, 2)],
-                true,
             )],
         }))
         .unwrap();
@@ -427,12 +417,10 @@ fn nested_inductives_retain_auxiliary_recursors() {
     let lf = input.t.constant(list, &[0]);
     let children = input.t.app(lf, tree_term);
     let node_ty = input.t.node(Node::Pi(children, tree_term));
-    let mut tree_info = ind(
+    let tree_info = ind(
         sig(tree, &[], sort),
         vec![ctor(node, &[], node_ty, 1)],
-        true,
     );
-    tree_info.nested = 1;
     input
         .declare(Declaration::Inductive(InductiveBlock {
             params: 0,
@@ -440,6 +428,8 @@ fn nested_inductives_retain_auxiliary_recursors() {
         }))
         .unwrap();
     input.flush().unwrap();
+    assert!(matches!(input.env.get(tree).unwrap().kind,
+        Kind::Inductive { recursive: true, reflexive: false, nested: 1, .. }));
     for suffix in ["rec", "rec_1"] {
         let rec = input.env.str_name(tree, suffix);
         assert!(matches!(
@@ -508,7 +498,7 @@ fn identical_plain_declarations_are_noops_and_conflicts_fail() {
 
 #[test]
 fn identical_block_is_noop_and_every_source_field_is_compared() {
-    for change in 0..13 {
+    for change in 0..10 {
         let mut i = input();
         let (block, _, _, _, _) = nat_block(&mut i);
         i.declare(Declaration::Inductive(block.clone())).unwrap();
@@ -524,12 +514,9 @@ fn identical_block_is_noop_and_every_source_field_is_compared() {
             3 => bad.types[0].constructors[0].signature.ty = bad.types[0].signature.ty,
             4 => bad.types[0].constructors[0].fields += 1,
             5 => bad.types[0].constructors[0].unsafe_ = true,
-            6 => bad.types[0].recursive = false,
-            7 => bad.types[0].reflexive = true,
-            8 => bad.types[0].nested += 1,
-            9 => bad.types[0].unsafe_ = true,
-            10 => bad.types[0].constructors.pop().map(|_| ()).unwrap(),
-            11 => {
+            6 => bad.types[0].unsafe_ = true,
+            7 => bad.types[0].constructors.pop().map(|_| ()).unwrap(),
+            8 => {
                 let name = bad.types[0].signature.name;
                 bad.types[0].signature.params.push(name);
             }
@@ -764,4 +751,31 @@ fn separately_existing_types_cannot_be_redeclared_as_a_mutual_group() {
             .contains("metadata")
     );
     assert_eq!(unchanged(&i), state);
+}
+
+#[test]
+fn typed_metadata_is_computed_and_export_metadata_is_validated() {
+    let source = include_str!("../../tests/api/quotient.ndjson");
+    for (from, to, error) in [
+        (r#""numNested":0"#, r#""numNested":1"#, "nested inductive count mismatch"),
+        (r#""isRec":false"#, r#""isRec":true"#, "recursion metadata mismatch"),
+        (r#""isReflexive":false"#, r#""isReflexive":true"#, "recursion metadata mismatch"),
+    ] {
+        assert!(source.contains(from));
+        let modified = source.replace(from, to);
+        let mut exported = input();
+        assert!(exported.read(modified.as_bytes(), None).unwrap_err().to_string().contains(error));
+        let mut typed = input();
+        let mut doc = Document::default();
+        for line in modified.lines().skip(1) {
+            match crate::ingest::decode(&mut doc, line).unwrap() {
+                Record::Other(v) => typed_record(&mut typed, v).unwrap(),
+                term => typed.commit(term).unwrap(),
+            }
+        }
+        typed.flush().unwrap();
+        let eq = typed.env.name_map["Eq"];
+        assert!(matches!(typed.env.get(eq).unwrap().kind,
+            Kind::Inductive { recursive: false, reflexive: false, nested: 0, .. }));
+    }
 }

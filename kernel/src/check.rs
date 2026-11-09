@@ -376,6 +376,8 @@ mod tests {
                 indices: 0,
                 ctors: vec![ctor],
                 recursive: false,
+                reflexive: false,
+                nested: 0,
                 all: vec![both],
             },
             unsafe_: false,

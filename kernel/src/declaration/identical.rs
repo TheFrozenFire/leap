@@ -237,20 +237,16 @@ impl Input {
                 indices,
                 ctors,
                 all,
-                nested,
-                recursive,
-                reflexive,
                 unsafe_,
+                ..
             }) = old.identity.as_deref()
             else {
                 return Err("conflicting duplicate inductive kind".into());
             };
+            // Identical signatures and block structure determine the computed metadata.
             if *params != block.params as usize
                 || *indices != i.indices as usize
                 || *all != names
-                || *nested != i.nested as usize
-                || *recursive != i.recursive
-                || *reflexive != i.reflexive
                 || *unsafe_ != i.unsafe_
                 || ctors.len() != i.constructors.len()
             {

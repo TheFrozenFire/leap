@@ -101,14 +101,16 @@ mod tests {
                     fields: 0,
                     unsafe_: false,
                 }],
-                nested: 0,
-                recursive: true,
-                reflexive: false,
                 unsafe_: false,
             }],
         };
-        let error = i.declare(Declaration::Inductive(block)).unwrap_err();
-        assert!(error.to_string().contains("recursion metadata mismatch"));
+        i.declare(Declaration::Inductive(block)).unwrap();
+        let bad = i.env.name("Bad");
+        let ty = i.t.node(Node::Bound(0));
+        i.declare(Declaration::Axiom {
+            signature: Signature { name: bad, params: vec![], ty }, unsafe_: false,
+        }).unwrap();
+        assert!(i.flush().is_err());
         assert!(i.env.get(n).is_ok() && i.env.get(z).is_ok());
         assert!(i.env.get(i.env.name_map["N.rec"]).is_ok());
         i.rollback(cp).unwrap();
