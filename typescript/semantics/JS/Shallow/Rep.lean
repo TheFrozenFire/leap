@@ -363,13 +363,17 @@ value. -/
 def FrozenAt (Δ : Fn ν) (L : ν → Loc) (s : σ) (st : State) (x : ν) (m : Loc) : Prop :=
   (x ∈ Δ.frozenVars ∧ (Vars.val s x).isObj = true ∧ m = L x) ∨ m ∈ (Vars.val s x).frozen st (L x)
 
-/-- The immutable pairs: allocated during the call, pinned or lent by the caller, and none of them an
-object the body may write or an instance or its object fields. -/
-def FrozenOk (Δ : Fn ν) (L : ν → Loc) (scs : List (Scope ν)) (s : σ) (st : State) : Prop :=
-  ∀ x, LiveR Δ scs x → ∀ m, FrozenAt Δ L s st x m →
-    (Δ.realm.objs.size ≤ m ∧ (Δ.s₀.objs.size ≤ m ∨ m ∈ Δ.pins.map Prod.snd ∨ m ∈ Δ.shared)) ∧
+/-- A location values may share as an immutable pair: newer than the realm, allocated during the
+call, pinned or lent by the caller, and neither the object of a variable the body may write or of
+an instance, nor an array inside one or an object field. -/
+abbrev FrozenSafe (Δ : Fn ν) (L : ν → Loc) (scs : List (Scope ν)) (s : σ) (st : State) (m : Loc) : Prop :=
+  (Δ.realm.objs.size ≤ m ∧ (Δ.s₀.objs.size ≤ m ∨ m ∈ Δ.pins.map Prod.snd ∨ m ∈ Δ.shared)) ∧
     ∀ y, LiveR Δ scs y → (Vars.val s y).isObj = true → (y ∈ Δ.writable ∨ ∃ fs, Vars.val s y = .inst fs) →
       L y ≠ m ∧ m ∉ (Vars.val s y).inner st (L y) ∧ m ∉ (Vars.val s y).fieldLocs st (L y)
+
+/-- The immutable pairs of the live values are shareable. -/
+def FrozenOk (Δ : Fn ν) (L : ν → Loc) (scs : List (Scope ν)) (s : σ) (st : State) : Prop :=
+  ∀ x, LiveR Δ scs x → ∀ m, FrozenAt Δ L s st x m → FrozenSafe Δ L scs s st m
 
 /-- The host `h` with the random stream `r`: its oracle, and its cursor at the next sample. -/
 def Rand.host (h : HostState) (r : Rand) : HostState := { h with randomOracle := r.oracle, randomCursor := r.cursor }

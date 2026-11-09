@@ -51,20 +51,57 @@ theorem simObj_pair {α β : Type} [Prim α] [Prim β] {e₁ e₂ : Expr} {f₁ 
   simp [DenseArray, State.obj?]
 
 /-- An expression without effects whose value is a pair that `f` gives: a dense array of its two
-encodings. -/
+encodings, which values may share. -/
 def SimPair {α β : Type} [Prim α] [Prim β] (Δ : Fn ν) (scs : List (Scope ν)) (e : Expr) (f : σ → Option (α × β)) :
     Prop :=
   ∀ L E es s st p, RepL Δ L (E :: es) scs s st → f s = some p →
-    ∃ l, evalP st E e = some (.object l) ∧ DenseArray st l [Enc.enc p.1, Enc.enc p.2]
+    ∃ l, evalP st E e = some (.object l) ∧ DenseArray st l [Enc.enc p.1, Enc.enc p.2] ∧ FrozenSafe Δ L scs s st l
+
+/-- A pair variable the body does not write is shareable. -/
+theorem RepL.frozenSafe_var {L : ν → Loc} {Es : List EnvLoc} {s : σ} {st : State} (h : RepL Δ L Es scs s st)
+    {x : ν} (hx : Live scs x) {vs : List Value} (hxv : Vars.val s x = .arr vs) (hnw : x ∉ Δ.writable) :
+    FrozenSafe Δ L scs s st (L x) := by
+  have hox : (Vars.val s x).isObj = true := by rw [hxv]; rfl
+  by_cases hfv : x ∈ Δ.frozenVars
+  · exact h.frozen x (.inl hx) (L x) (.inl ⟨hfv, hox, rfl⟩)
+  obtain ⟨hd, hrl, -, horig⟩ := h.objs x hx hox
+  refine ⟨⟨hrl, ?_⟩, fun y hy hoy hwy => ?_⟩
+  · rcases horig hfv with h1 | h1
+    · exact .inl h1
+    · exact .inr (.inl h1)
+  have hyx : y ≠ x := by
+    rintro rfl
+    rcases hwy with hw | ⟨fs, hfs⟩
+    · exact hnw hw
+    · rw [hxv] at hfs; cases hfs
+  refine ⟨?_, ?_, fun hm => (h.inner y hy _ hm).2.2.1 x (.inl hx) hox rfl⟩
+  · rcases hy with hy | hy
+    · rcases hwy with hw | ⟨fs, hfs⟩
+      · exact h.distinct y x hy hx hoy hox hyx (.inl hw)
+      · intro e
+        have hdy := (h.objs y hy hoy).1
+        rw [hfs] at hdy
+        obtain ⟨P, ls, -, hoy', -⟩ := hdy
+        rw [hxv] at hd
+        rw [e, show st.obj? (L x) = _ from hd] at hoy'
+        simp [denseArray, recordObject, arrayPrefix] at hoy'
+    · exact fun e => (h.recv y hy).2.2.2.2.2.2.1 x hx hox e.symm
+  · rcases hy with hy | hy
+    · intro hm
+      rcases hwy with hw | ⟨fs, hfs⟩
+      · exact ((h.nest y hy).1 _ hm).2.2 x hx hox hyx.symm (.inl hw) |>.1 rfl
+      · rw [hfs] at hm; cases hm
+    · obtain ⟨fs, hfs⟩ := (h.recv y hy).2.1
+      rw [hfs]; exact List.not_mem_nil
 
 /-- A pair variable. -/
 theorem pair_var {α β : Type} [Prim α] [Prim β] {sl : Slot ν} (hsl : sl ∈ scs.flatten) (hinit : sl.init = true)
-    (get : σ → α × β) (hget : ∀ s, Vars.val s sl.var = Shape.toS (get s)) :
+    (get : σ → α × β) (hget : ∀ s, Vars.val s sl.var = Shape.toS (get s)) (hnw : sl.var ∉ Δ.writable) :
     SimPair Δ scs (.ident (VarNames.name sl.var)) (fun s => some (get s)) := by
   intro L E es s st p hr hp
   cases hp
   exact ⟨L sl.var, by simpa [evalP] using hr.read_obj hsl hinit (hget s) rfl,
-    hr.holds ⟨sl, hsl, rfl, hinit⟩ (hget s) rfl⟩
+    hr.holds ⟨sl, hsl, rfl, hinit⟩ (hget s) rfl, hr.frozenSafe_var ⟨sl, hsl, rfl, hinit⟩ (hget s) hnw⟩
 
 /-- The element `a[i]` of a variable holding an array of pairs. -/
 theorem pair_elem {α β : Type} [Prim α] [Prim β] {sl : Slot ν} (hsl : sl ∈ scs.flatten) (hinit : sl.init = true)
@@ -79,9 +116,10 @@ theorem pair_elem {α β : Type} [Prim α] [Prim β] {sl : Slot ν} (hsl : sl �
   rename_i hin
   have hl := hr.read_obj hsl hinit (hget s) rfl
   have hh : Nested.ArrAt st (L sl.var) (get s) := hr.holds ⟨sl, hsl, rfl, hinit⟩ (hget s) rfl
-  obtain ⟨v, hv, ⟨m, rfl, hdm⟩, -⟩ := getMemberP_elem hr.world hh hin
-  refine ⟨m, ?_, hdm⟩
-  simp only [evalP, hl, Option.bind_some, (hi L E es s st i hr hiv).1, Enc.enc, hv]
+  obtain ⟨v, hv, ⟨m, rfl, hdm⟩, -, hfz⟩ := getMemberP_elem hr.world hh hin
+  refine ⟨m, ?_, hdm, hr.frozen sl.var (.inl ⟨sl, hsl, rfl, hinit⟩) m (.inr ?_)⟩
+  · simp only [evalP, hl, Option.bind_some, (hi L E es s st i hr hiv).1, Enc.enc, hv]
+  · rw [hget]; exact hfz m (by simp [Nested.frozen])
 
 /-- `p[0]` of a pair. -/
 theorem pure_fst {α β : Type} [Prim α] [Prim β] {e ek : Expr} {f : σ → Option (α × β)} (h : SimPair Δ scs e f)
@@ -89,7 +127,7 @@ theorem pure_fst {α β : Type} [Prim α] [Prim β] {e ek : Expr} {f : σ → Op
   intro L E es s st a hr ha
   simp only [Option.map_eq_some_iff] at ha
   obtain ⟨p, hp, rfl⟩ := ha
-  obtain ⟨l, hev, hd⟩ := h L E es s st p hr hp
+  obtain ⟨l, hev, hd, -⟩ := h L E es s st p hr hp
   refine ⟨?_, Prim.okay p.1⟩
   have hkey := (hk L E es s st 0 hr rfl).1
   simp only [evalP, hev, hkey, Option.bind_some, Enc.enc]
@@ -102,7 +140,7 @@ theorem pure_snd {α β : Type} [Prim α] [Prim β] {e ek : Expr} {f : σ → Op
   intro L E es s st a hr ha
   simp only [Option.map_eq_some_iff] at ha
   obtain ⟨p, hp, rfl⟩ := ha
-  obtain ⟨l, hev, hd⟩ := h L E es s st p hr hp
+  obtain ⟨l, hev, hd, -⟩ := h L E es s st p hr hp
   refine ⟨?_, Prim.okay p.2⟩
   have hkey := (hk L E es s st 1 hr rfl).1
   simp only [evalP, hev, hkey, Option.bind_some, Enc.enc]
@@ -255,7 +293,7 @@ theorem sim_declPair {α β : Type} [Prim α] [Prim β] {kind : DeclKind} (hk : 
   have hm : (SM.step (ρ := ρ) fun s => (f s).map fun p => setY (setX s p.1) p.2) s = .ok () (setY (setX s p.1) p.2) := by
     simp [SM.step, hp]
   rw [hm]
-  obtain ⟨l, hev, hd⟩ := he L E es s st p hr hp
+  obtain ⟨l, hev, hd, -⟩ := he L E es s st p hr hp
   obtain ⟨st', hrun, -, hr'⟩ := hr.bindPair hsx hsy hxi hyi hne hd toX hencX hscalX hokX toY hencY hscalY hokY
     (hvalX s _) (hotherX s _) (hrandX s _) (hvalY _ _) (hotherY _ _) (hrandY _ _)
   refine evalStmt_labeled (evalLabeled_decl (evalDecls_cons hk

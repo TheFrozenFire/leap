@@ -18,6 +18,7 @@ import JS.Shallow.Pair
 import JS.Shallow.ForOfPairs
 import JS.Shallow.Hoare
 import JS.Shallow.Class
+import JS.Shallow.PairField
 import JS.Shallow.ReadOnly
 import JS.Shallow.Ctor
 import JS.Shallow.Callback
