@@ -249,6 +249,24 @@ end
 
 section
 
+/-- Renaming at each kind of tagged code. -/
+def TagKind.rename (ρ : Nat → Nat) : (kind : TagKind) → kind.Code → kind.Code
+  | .val, c => CVal.rename ρ c
+  | .head, h => CHead.rename ρ h
+  | .spine, es => CElim.renameAll ρ es
+  | .env, σ => CEnv.rename ρ σ
+  | .cells, cs => CEnv.renameCells ρ cs
+
+/-- Renaming preserves tag variation. -/
+theorem TagRel.rename {fits kind l r} (ρ : Nat → Nat) (h : TagRel fits kind l r) :
+    TagRel fits kind (kind.rename ρ l) (kind.rename ρ r) := by
+  induction h <;> simp only [TagKind.rename, CVal.rename, CHead.rename, CElim.renameAll, CEnv.rename,
+    CEnv.renameCells] at * <;> constructor <;> assumption
+
+theorem tagVariant_rename {ρ : Nat → Nat} {fits a a'} (h : TagVariant fits a a') :
+    TagVariant fits (a.rename ρ) (a'.rename ρ) :=
+  TagRel.rename ρ h
+
 variable {ρ : Nat → Nat}
 
 theorem NoProj.rename {es : List CElim} (h : NoProj es) : NoProj (CElim.renameAll ρ es) := by
@@ -540,6 +558,7 @@ theorem Derives.rename {W Δ f} (h : Derives W Δ f) {ρ : Nat → Nat} (hρ : F
     | exact natPred_rename ‹_›
     | exact natZero_rename ‹_›
     | exact nativeResult_rename ‹_›
+    | exact tagVariant_rename ‹_›
     | (simp only [Ctx.locals_rename]; rw [‹Ctx.locals _ _ = _›]; rfl)
     | (simp only [CEnv.cell_rename]; rw [‹CEnv.cell _ _ = _›]; rfl)
     | (simp only [leadingArgs_fst_renameAll, List.getElem?_map]; rw [‹(leadingArgs _).1[_]? = _›]; rfl)

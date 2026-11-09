@@ -48,6 +48,7 @@ theorem DerivesS.rename {W Δ f s} (h : DerivesS W Δ f s) {ρ : Nat → Nat} (h
     | exact natPred_rename ‹_›
     | exact natZero_rename ‹_›
     | exact nativeResult_rename ‹_›
+    | exact tagVariant_rename ‹_›
     | (simp only [Ctx.locals_rename]; rw [‹Ctx.locals _ _ = _›]; rfl)
     | (simp only [CEnv.cell_rename]; rw [‹CEnv.cell _ _ = _›]; rfl)
     | (simp only [leadingArgs_fst_renameAll, List.getElem?_map]; rw [‹(leadingArgs _).1[_]? = _›]; rfl)

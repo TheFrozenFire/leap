@@ -43,6 +43,61 @@ theorem ls_const_nil {n us c} : LeafSat W R Δ θ (.neutral (.const n us c) []) 
 theorem ls_named {n us c} (h : W.Named n us c) : LeafSat W R Δ θ c := by
   obtain ⟨_, _, rfl⟩ := h; exact ls_const_nil
 
+mutual
+
+/-- **A head reachable in a tag variant is reachable in the code**, unless it
+is a constant head: variation keeps rigid and local heads and their types,
+and captured cells and spine arguments vary cell by cell. -/
+theorem HeadIn.tagBack {W : World} {h : CHead} :
+    ∀ {c c' : CVal}, TagVariant W.ClassFits c c' → HeadIn W h c' →
+      (∃ n us cl, h = .const n us cl) ∨ HeadIn W h c
+  | _, _, hv, .head => by
+    cases hv with
+    | neutral hh _ =>
+      cases hh with
+      | rigid _ => exact Or.inr .head
+      | loc _ => exact Or.inr .head
+      | const _ _ => exact Or.inl ⟨_, _, _, rfl⟩
+  | _, _, hv, .headTy hin => by
+    cases hv with
+    | neutral hh _ => exact (HeadInHead.tagBack hh hin).imp id .headTy
+  | _, _, hv, .arg hm hin => by
+    cases hv with
+    | neutral _ hs =>
+      obtain ⟨a, ha, hva⟩ := CElim.TagVariants.app_rev hs _ hm
+      exact (HeadIn.tagBack hva hin).imp id (.arg ha)
+  | _, _, hv, .lam hcm hcell hin => by
+    cases hv with
+    | lam hσ =>
+      obtain ⟨a, ha, hva⟩ := CEnv.TagVariant.cell_rev hσ hcell
+      exact (HeadIn.tagBack hva hin).imp id (.lam hcm ha)
+  | _, _, hv, .pi hcm hcell hin => by
+    cases hv with
+    | pi hσ =>
+      obtain ⟨a, ha, hva⟩ := CEnv.TagVariant.cell_rev hσ hcell
+      exact (HeadIn.tagBack hva hin).imp id (.pi hcm ha)
+  | _, _, hv, .lamTypeDom hin => by
+    cases hv with
+    | lamType hd _ => exact (HeadIn.tagBack hd hin).imp id .lamTypeDom
+  | _, _, hv, .lamTypeEnv hm hcell hin => by
+    cases hv with
+    | lamType _ hσ =>
+      obtain ⟨a, ha, hva⟩ := CEnv.TagVariant.cell_rev hσ hcell
+      exact (HeadIn.tagBack hva hin).imp id (.lamTypeEnv hm ha)
+
+theorem HeadInHead.tagBack {W : World} {h : CHead} :
+    ∀ {hd hd' : CHead}, CHead.TagVariant W.ClassFits hd hd' → HeadInHead W h hd' →
+      (∃ n us cl, h = .const n us cl) ∨ HeadInHead W h hd
+  | _, _, hh, .rigid hin => by cases hh; exact Or.inr (.rigid hin)
+  | _, _, hh, .loc hin => by cases hh; exact Or.inr (.loc hin)
+
+end
+
+/-- A tag variant of a code with satisfied leaves has satisfied leaves. -/
+theorem LeafSat.tagVariant {c c'} (hl : LeafSat W R Δ θ c) (hv : TagVariant W.ClassFits c c') :
+    LeafSat W R Δ θ c' := fun h hin =>
+  (HeadIn.tagBack hv hin).elim (fun ⟨_, _, _, he⟩ => by subst he; trivial) (hl h)
+
 theorem ls_sort {u} : LeafSat W R Δ θ (.sort u) := fun _ hin => by cases hin
 theorem ls_nat {k} : LeafSat W R Δ θ (.nat k) := fun _ hin => by cases hin
 theorem ls_str {e} : LeafSat W R Δ θ (.str e) := fun _ hin => by cases hin
@@ -335,11 +390,11 @@ theorem Derives.leafSat {W : World} {R : Reading V} {θ : Valuation V} {Δ f} (h
   | appIOAvoids hn _ _ _ _ _ ihf ihw ihinst =>
     intro hfl henv
     exact ihinst hfl (ihw hfl (ihf hfl (cellsSat_mono henv fun _ hm => .appF hn hm))) ls_unused
-  | appFullUses hn _ _ _ _ _ _ _ _ _ ihf ihw _ _ _ iha ihinst =>
+  | appFullUses hn _ _ _ _ _ _ _ _ _ _ ihf ihw _ _ _ _ iha ihinst =>
     intro hfl henv
     exact ihinst hfl (ihw hfl (ihf hfl (cellsSat_mono henv fun _ hm => .appF hn hm)))
       (iha hfl (cellsSat_mono henv fun _ hm => .appA hn hm))
-  | appFullAvoids hn _ _ _ _ _ _ _ _ ihf ihw _ _ _ ihinst =>
+  | appFullAvoids hn _ _ _ _ _ _ _ _ _ ihf ihw _ _ _ _ ihinst =>
     intro hfl henv
     exact ihinst hfl (ihw hfl (ihf hfl (cellsSat_mono henv fun _ hm => .appF hn hm))) ls_unused
   | lamIO hn _ hA ihd =>
@@ -357,7 +412,7 @@ theorem Derives.leafSat {W : World} {R : Reading V} {θ : Valuation V} {Δ f} (h
     intro hfl henv
     exact ihb hfl (cellsSat_push (ihv hfl (cellsSat_mono henv fun _ hm => .letV hn hm))
       fun i c hi hc => henv i c (.letB hn hi) hc)
-  | letFull hn _ _ _ _ _ _ _ _ _ _ _ _ ihv ihb =>
+  | letFull hn _ _ _ _ _ _ _ _ _ _ _ _ _ _ ihv ihb =>
     intro hfl henv
     exact ihb hfl (cellsSat_push (ihv hfl (cellsSat_mono henv fun _ hm => .letV hn hm))
       fun i c hi hc => henv i c (.letB hn hi) hc)
@@ -385,12 +440,13 @@ theorem Derives.leafSat {W : World} {R : Reading V} {θ : Valuation V} {Δ f} (h
   | vNeutral _ _ ihh ihsp =>
     intro hfl hv
     exact ihsp hfl (ls_neutral_head hv) (ihh hfl (ls_neutral_head hv)) (ls_neutral_elims hv)
+  | vtypeVariant hv _ ih => intro hfl hc; exact ih hfl (hc.tagVariant hv)
   | spineNil => intro _ _ hT _; exact hT
   | spineAppIO _ _ _ _ ihw ihinst ihsp =>
     intro hfl hc hT hes
     exact ihsp hfl (ls_snoc_app hc (hes _ List.mem_cons_self))
       (ihinst hfl (ihw hfl hT) (hes _ List.mem_cons_self)) (elimsSat_tail hes)
-  | spineAppFull _ _ _ _ _ _ _ ihw _ _ _ ihinst ihsp =>
+  | spineAppFull _ _ _ _ _ _ _ _ ihw _ _ _ _ ihinst ihsp =>
     intro hfl hc hT hes
     exact ihsp hfl (ls_snoc_app hc (hes _ List.mem_cons_self))
       (ihinst hfl (ihw hfl hT) (hes _ List.mem_cons_self)) (elimsSat_tail hes)

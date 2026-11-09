@@ -89,6 +89,10 @@ theorem classFits (activation : WorldActivates W W') {n c} (fits : W.ClassFits n
     | some declaration => exact .inl (fits.trans (activation.cls found).symm)
   · exact .inr opaqueClass
 
+theorem tagVariant (activation : WorldActivates W W') {a a'} (h : TagVariant W.ClassFits a a') :
+    TagVariant W'.ClassFits a a' :=
+  TagRel.mono (fun _ _ => activation.classFits) h
+
 theorem classIs (activation : WorldActivates W W') {n c} (isClass : W.ClassIs n c) :
     W'.ClassIs n c := by
   obtain ⟨isClass, opaqueClass⟩ := isClass
@@ -318,6 +322,7 @@ theorem derives (activation : WorldActivates W W') (closed : W.Closed) {frame fo
     | exact activation.nat_succ ‹_›
     | exact activation.nat_zero ‹_›
     | rwa [activation.natPred_eq]
+    | exact activation.tagVariant ‹_›
     | (rw [activation.known]; exact activation.known' ‹_›)
 
 end WorldActivates

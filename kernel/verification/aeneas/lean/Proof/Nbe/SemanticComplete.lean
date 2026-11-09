@@ -1,6 +1,7 @@
 import Proof.Nbe.Realize
 import Proof.Nbe.SemanticLocality
 import Proof.Nbe.SemanticLiterals
+import Proof.Nbe.SemanticCert
 
 open Aeneas Aeneas.Std
 open ConLeche ConLeche.SetModel ConLeche.SetTheory
@@ -29,22 +30,27 @@ def Determinate (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (c : C
 
 /-- **Capture completeness**: every closure and λ-type body has the cells
 its terms mention, and those cells, spine arguments and head types are
-complete; a let-bound local's value term mentions no index. -/
+complete; the values among them (cells, spine arguments, a λ type's domain)
+are not λ types; a let-bound local's value term mentions no index. -/
 inductive CVal.Complete (W : World) : CVal → Prop
   | rigid {k ty es} : CVal.Complete W ty → (∀ a, CElim.app a ∈ es → CVal.Complete W a) →
-      CVal.Complete W (.neutral (.rigid k ty) es)
+      (∀ a, CElim.app a ∈ es → ¬ a.IsLamType) → CVal.Complete W (.neutral (.rigid k ty) es)
   | loc {id i ty v es} : CVal.Complete W ty → (∀ t, v = some t → ∀ j, ¬ Mentions W t j) →
-      (∀ a, CElim.app a ∈ es → CVal.Complete W a) → CVal.Complete W (.neutral (.loc id i ty v) es)
+      (∀ a, CElim.app a ∈ es → CVal.Complete W a) → (∀ a, CElim.app a ∈ es → ¬ a.IsLamType) →
+      CVal.Complete W (.neutral (.loc id i ty v) es)
   | const {n us c es} : (∀ a, CElim.app a ∈ es → CVal.Complete W a) →
-      CVal.Complete W (.neutral (.const n us c) es)
+      (∀ a, CElim.app a ∈ es → ¬ a.IsLamType) → CVal.Complete W (.neutral (.const n us c) es)
   | lam {d σ b} : (∀ i, ClosureMentions W d b i → (σ.cell i).isSome) →
       (∀ i a, ClosureMentions W d b i → σ.cell i = some a → CVal.Complete W a) →
+      (∀ i a, ClosureMentions W d b i → σ.cell i = some a → ¬ a.IsLamType) →
       CVal.Complete W (.lam d σ b)
   | pi {d σ b} : (∀ i, ClosureMentions W d b i → (σ.cell i).isSome) →
       (∀ i a, ClosureMentions W d b i → σ.cell i = some a → CVal.Complete W a) →
+      (∀ i a, ClosureMentions W d b i → σ.cell i = some a → ¬ a.IsLamType) →
       CVal.Complete W (.pi d σ b)
-  | lamType {d σ b} : CVal.Complete W d → (∀ i, Mentions W b (i + 1) → (σ.cell i).isSome) →
+  | lamType {d σ b} : CVal.Complete W d → ¬ d.IsLamType → (∀ i, Mentions W b (i + 1) → (σ.cell i).isSome) →
       (∀ i a, Mentions W b (i + 1) → σ.cell i = some a → CVal.Complete W a) →
+      (∀ i a, Mentions W b (i + 1) → σ.cell i = some a → ¬ a.IsLamType) →
       CVal.Complete W (.lamType d σ b)
   | sort {u} : CVal.Complete W (.sort u)
   | nat {k} : CVal.Complete W (.nat k)
@@ -199,17 +205,17 @@ theorem CVal.Complete.determinate {W : World} {R : Reading V} (hR : ReadingMatch
     (hLT : ∀ d σ b, CVal.Complete W (.lamType d σ b) → Determinate W R Δ θ (.lamType d σ b)) {c : CVal}
     (hc : CVal.Complete W c) : Determinate W R Δ θ c := by
   induction hc with
-  | rigid _ _ _ ih => exact spine_determinate _ _ ih
-  | loc _ _ _ _ ih => exact spine_determinate _ _ ih
-  | const _ ih => exact spine_determinate _ _ ih
-  | lamType hd hs hcells => exact hLT _ _ _ (.lamType hd hs hcells)
+  | rigid _ _ _ _ ih => exact spine_determinate _ _ ih
+  | loc _ _ _ _ _ ih => exact spine_determinate _ _ ih
+  | const _ _ ih => exact spine_determinate _ _ ih
+  | lamType hd hdl hs hcells hcl => exact hLT _ _ _ (.lamType hd hdl hs hcells hcl)
   | sort => intro X Y hX hY; rw [hX.sort_inv, hY.sort_inv]
   | nat =>
     intro X Y hX hY
     exact Denotes_functional (ValDenotes.nat_inv hX) (ValDenotes.nat_inv hY)
   | str => intro X Y hX hY; exact hX.str_inv.functional hY.str_inv
   | unused => intro X Y hX; exact hX.unused_inv.elim
-  | @lam d σ b hs _ ih =>
+  | @lam d σ b hs _ _ ih =>
     intro X Y hX hY
     obtain ⟨ρ, D, F, hc, hD, hF, rfl⟩ := hX.lam_inv
     obtain ⟨ρ', D', F', hc', hD', hF', rfl⟩ := hY.lam_inv
@@ -220,7 +226,7 @@ theorem CVal.Complete.determinate {W : World} {R : Reading V} (hR : ReadingMatch
     obtain rfl : D = D' := (hD.local hR fun i hm => hρ i (Or.inl hm)).functional hD'
     exact lamV_congr fun x hx => ((hF x hx).local hR
       (push_agree (P := Mentions W b) fun i hm => hρ i (Or.inr hm))).functional (hF' x hx)
-  | @pi d σ b hs _ ih =>
+  | @pi d σ b hs _ _ ih =>
     intro X Y hX hY
     obtain ⟨ρ, D, B, hc, hD, hB, rfl⟩ := hX.pi_inv
     obtain ⟨ρ', D', B', hc', hD', hB', rfl⟩ := hY.pi_inv

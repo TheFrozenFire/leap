@@ -45,8 +45,17 @@ theorem Derives.sort_universe_instance {W source target level} (levels : List Lv
     (checked : VTypeD W source .full (.sort level) (.sort level.succ)) :
     VTypeD W target .full (.sort (level.under (CEnv.root source.params levels)))
       (.sort ((level.under (CEnv.root source.params levels)).succ)) := by
-  cases checked with
-  | vSortFull supported => exact .vSortFull (supported.under_root levels arity arguments)
+  unfold VTypeD at checked
+  generalize hf : Form.vtype .full (.sort level) (.sort level.succ) = f at checked
+  induction checked with
+  | vSortFull supported =>
+    cases hf
+    exact .vSortFull (supported.under_root levels arity arguments)
+  | vPiIO => cases hf
+  | vtypeVariant hv _ ih =>
+    cases hf
+    exact ih arity (by rw [hv.sort_inv])
+  | _ => cases hf
 
 /-- A universe leaf occurring in stored syntax. Bound and free term indices introduce no universe leaf. -/
 inductive UniverseLeaf (W : World) : U32 → Lvl → Prop
@@ -110,7 +119,7 @@ theorem inferFull_universeLeaves : ∀ size, ∀ {W frame captured term type},
       cases leaf <;> simp_all
       · exact ih _ (by omega) domain _ (by assumption)
       · exact ih _ (by omega) body _ (by assumption)
-    | letFull node annotation _ value _ _ _ body =>
+    | letFull node annotation _ value _ _ _ _ body =>
       cases leaf <;> simp_all
       · exact ih _ (by omega) annotation _ (by assumption)
       · exact ih _ (by omega) value _ (by assumption)

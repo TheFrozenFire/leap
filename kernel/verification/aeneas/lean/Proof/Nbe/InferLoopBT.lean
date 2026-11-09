@@ -163,7 +163,7 @@ theorem infer_compound_loop_body (W : World) (names : verified_arena.Arena env.N
             | true =>
               obtain ⟨D, ta, hd, ht, hv⟩ := hchecks rfl
               cases uses with
-              | false => subst A; exact .avoids hm hw hP.isPiBT (hno rfl) (fun _ => ⟨hd, ht, hv⟩) hinst hrest
-              | true => exact .uses hm hw hP.isPiBT (hyes rfl) (fun _ => ⟨hd, ht, hv⟩) harg hinst hrest
+              | false => subst A; exact .avoids hm hw hP.isPiBT (hno rfl) (fun _ => ⟨hd, ht, .inl hv⟩) hinst hrest
+              | true => exact .uses hm hw hP.isPiBT (hyes rfl) (fun _ => ⟨hd, ht, .inl hv⟩) harg hinst hrest
 
 end Kernel.Proof.Nbe

@@ -14,12 +14,19 @@ universe v
 /-- The type of a rigid variable is the type it records, in either grade. -/
 theorem vtype_rigid_inv {W Δ g k ty τ} (h : VTypeD W Δ g (.neutral (.rigid k ty) []) τ) :
     τ = ty := by
-  cases h with
+  unfold VTypeD at h
+  generalize hf : Form.vtype g (.neutral (.rigid k ty) []) τ = f at h
+  induction h generalizing τ with
   | vNeutral ht hs =>
+    cases hf
     cases hs
     cases ht
     rfl
-  | vPiIO hp => exact hp.elim
+  | vPiIO hp => cases hf; exact hp.elim
+  | vtypeVariant hv _ ih =>
+    cases hf
+    exact ih (by rw [hv.var_inv fun _ hh => hh.rigid_inv])
+  | _ => cases hf
 
 /-- Inferring a bound variable types the captured value itself: infer-only
 by its value type, or by a checked type of some scope. -/

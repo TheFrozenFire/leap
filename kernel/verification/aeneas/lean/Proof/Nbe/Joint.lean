@@ -107,7 +107,7 @@ def Fibre (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (P : CVal) (
 satisfied cells evaluates to a satisfied value denoting the term, at which the
 β invariant holds for the term's type. -/
 def EvalClause (W : World) (R : Reading V) (Δ : Ctx) (σ : CEnv) (e : Std.U32) (v : CVal) : Prop :=
-  ∀ θ σ₀ ps sc τ ρ y, SemWorld W R → FrameSat W R Δ θ →
+  ∀ {history : Spec.DeclHistory} θ σ₀ ps sc τ ρ y, SemWorld history W R → FrameSat W R Δ θ →
     InferD W (Δ.rescope ps sc) .full σ₀ e τ → EnvMatch W R Δ θ (Mentions W e) σ₀ σ →
     (∀ i c, Mentions W e i → σ.cell i = some c → Sat W R Δ θ c ∧ ValDenotes W R Δ θ c (ρ i)) →
     TermDen R (σ.subst θ.φ) (θ.free Δ) ρ e y →
@@ -116,7 +116,7 @@ def EvalClause (W : World) (R : Reading V) (Δ : Ctx) (σ : CEnv) (e : Std.U32) 
 /-- **Application**: a satisfied function applied to a satisfied argument in its
 own domain gives a satisfied result denoting the application. -/
 def ApplyClause (W : World) (R : Reading V) (Δ : Ctx) (F A r : CVal) : Prop :=
-  ∀ θ f z, SemWorld W R → FrameSat W R Δ θ → Sat W R Δ θ F → Sat W R Δ θ A →
+  ∀ {history : Spec.DeclHistory} θ f z, SemWorld history W R → FrameSat W R Δ θ → Sat W R Δ θ F → Sat W R Δ θ A →
     ValDenotes W R Δ θ F f → ValDenotes W R Δ θ A z →
     (∀ d σ b, F = .lam d σ b → OwnDomain W R Δ θ d σ b z) →
     Sat W R Δ θ r ∧ ValDenotes W R Δ θ r (app f z)
@@ -125,26 +125,26 @@ def ApplyClause (W : World) (R : Reading V) (Δ : Ctx) (F A r : CVal) : Prop :=
 to a satisfied code of the same denotation; and any two head-final reducts
 correspond. -/
 def WhnfClause (W : World) (R : Reading V) (Δ : Ctx) (a r : CVal) : Prop :=
-  ∀ θ x, SemWorld W R → FrameSat W R Δ θ → Sat W R Δ θ a → ValDenotes W R Δ θ a x → x ≠ pt →
+  ∀ {history : Spec.DeclHistory} θ x, SemWorld history W R → FrameSat W R Δ θ → Sat W R Δ θ a → ValDenotes W R Δ θ a x → x ≠ pt →
     Sat W R Δ θ r ∧ ValDenotes W R Δ θ r x ∧
       ∀ r', WhnfD W Δ a r' → HeadFinal W Δ r → HeadFinal W Δ r' → Corr W R Δ θ r r'
 
 /-- **One reduction step**, as `WhnfClause` without determinacy. -/
 def StepClause (W : World) (R : Reading V) (Δ : Ctx) (a r : CVal) : Prop :=
-  ∀ θ x, SemWorld W R → FrameSat W R Δ θ → Sat W R Δ θ a → ValDenotes W R Δ θ a x → x ≠ pt →
+  ∀ {history : Spec.DeclHistory} θ x, SemWorld history W R → FrameSat W R Δ θ → Sat W R Δ θ a → ValDenotes W R Δ θ a x → x ≠ pt →
     Sat W R Δ θ r ∧ ValDenotes W R Δ θ r x
 
 /-- **Conversion and congruence**: satisfied codes the kernel identifies have
 equal denotations away from the proof point. -/
 def ConvClause (W : World) (R : Reading V) (Δ : Ctx) (a b : CVal) : Prop :=
-  ∀ θ x y, SemWorld W R → FrameSat W R Δ θ → Sat W R Δ θ a → Sat W R Δ θ b →
+  ∀ {history : Spec.DeclHistory} θ x y, SemWorld history W R → FrameSat W R Δ θ → Sat W R Δ θ a → Sat W R Δ θ b →
     ValDenotes W R Δ θ a x → ValDenotes W R Δ θ b y → x ≠ pt → y ≠ pt → x = y
 
 /-- **Instantiation**: a satisfied Π-like code instantiated at a satisfied
 argument in the meaning of its domain gives a satisfied type denoting its own
 fibre there. -/
 def InstClause (W : World) (R : Reading V) (Δ : Ctx) (P a τ : CVal) : Prop :=
-  ∀ θ z, SemWorld W R → FrameSat W R Δ θ → Sat W R Δ θ P → Sat W R Δ θ a →
+  ∀ {history : Spec.DeclHistory} θ z, SemWorld history W R → FrameSat W R Δ θ → Sat W R Δ θ P → Sat W R Δ θ a →
     ValDenotes W R Δ θ a z → (∀ D S, Derives W Δ (.dom P D) → ValDenotes W R Δ θ D S → z ∈ˢ S) →
     Sat W R Δ θ τ ∧ ∀ y, Fibre W R Δ θ P z y → ValDenotes W R Δ θ τ y
 
@@ -152,7 +152,7 @@ def InstClause (W : World) (R : Reading V) (Δ : Ctx) (P a τ : CVal) : Prop :=
 inferred type is satisfied, and its every denotation contains the term's. -/
 def InferClause (W : World) (R : Reading V) (Δ : Ctx) (σ : CEnv) (e : Std.U32) (τ : CVal) :
     Prop :=
-  ∀ θ σ₀ ps sc τ₀ ρ y, SemWorld W R → FrameSat W R Δ θ →
+  ∀ {history : Spec.DeclHistory} θ σ₀ ps sc τ₀ ρ y, SemWorld history W R → FrameSat W R Δ θ →
     InferD W (Δ.rescope ps sc) .full σ₀ e τ₀ → EnvMatch W R Δ θ (Mentions W e) σ₀ σ →
     (∀ i c, Mentions W e i → σ.cell i = some c → Sat W R Δ θ c ∧ ValDenotes W R Δ θ c (ρ i)) →
     TermDen R (σ.subst θ.φ) (θ.free Δ) ρ e y →
@@ -161,20 +161,20 @@ def InferClause (W : World) (R : Reading V) (Δ : Ctx) (σ : CEnv) (e : Std.U32)
 /-- **Value typing**: a satisfied value's derived type is satisfied and contains
 its denotation. -/
 def VTypeClause (W : World) (R : Reading V) (Δ : Ctx) (a τ : CVal) : Prop :=
-  ∀ θ x, SemWorld W R → FrameSat W R Δ θ → Sat W R Δ θ a → ValDenotes W R Δ θ a x →
+  ∀ {history : Spec.DeclHistory} θ x, SemWorld history W R → FrameSat W R Δ θ → Sat W R Δ θ a → ValDenotes W R Δ θ a x →
     Sat W R Δ θ τ ∧ ∀ X, ValDenotes W R Δ θ τ X → x ∈ˢ X
 
 /-- **Domains**: the domain of a satisfied Π-like code or closure is satisfied. -/
 def DomClause (W : World) (R : Reading V) (Δ : Ctx) (P D : CVal) : Prop :=
-  ∀ θ, SemWorld W R → FrameSat W R Δ θ → Sat W R Δ θ P → Sat W R Δ θ D
+  ∀ {history : Spec.DeclHistory} θ, SemWorld history W R → FrameSat W R Δ θ → Sat W R Δ θ P → Sat W R Δ θ D
 
 /-- **The joint motive**, by judgment form. -/
 def Form.Joint (W : World) (R : Reading V) (Δ : Ctx) : Form → Prop
   | .eval σ e v => EvalClause W R Δ σ e v
   | .apply F A r => ApplyClause W R Δ F A r
-  | .applyElims F es r => ∀ θ, SemWorld W R → FrameSat W R Δ θ → Sat W R Δ θ F →
+  | .applyElims F es r => ∀ {history : Spec.DeclHistory} θ, SemWorld history W R → FrameSat W R Δ θ → Sat W R Δ θ F →
       (∀ a, CElim.app a ∈ es → Sat W R Δ θ a) → Sat W R Δ θ r
-  | .project s _ _ r => ∀ θ, SemWorld W R → FrameSat W R Δ θ → Sat W R Δ θ s → Sat W R Δ θ r
+  | .project s _ _ r => ∀ {history : Spec.DeclHistory} θ, SemWorld history W R → FrameSat W R Δ θ → Sat W R Δ θ s → Sat W R Δ θ r
   | .whnf a r => WhnfClause W R Δ a r
   | .step a r => StepClause W R Δ a r
   | .conv a b => ConvClause W R Δ a b
