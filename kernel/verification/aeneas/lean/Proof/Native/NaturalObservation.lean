@@ -230,8 +230,8 @@ theorem authorized_nat_leaves {W : World} {R : Reading V}
     matches_operation_package matched ha coherent hd rendered operation hr hw pin.reads pin.groups
   obtain ⟨zeroMember, succMember, _⟩ := checked.native_constructors pin.reads injective
     ((pins version).packageLayout reference loaded) member
-  obtain ⟨zero, _, hz, _, _⟩ := package.member natZeroName zeroMember
-  obtain ⟨succ, _, hs, _, _⟩ := package.member natSuccName succMember
+  obtain ⟨zero, _, hz, _, _⟩ := package.declarations natZeroName zeroMember
+  obtain ⟨succ, _, hs, _, _⟩ := package.declarations natSuccName succMember
   exact ⟨zero, succ, hz, hs⟩
 
 /-- Actual authorization selects the fixed-source interpretation of the

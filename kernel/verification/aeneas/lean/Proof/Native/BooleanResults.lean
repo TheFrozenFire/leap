@@ -40,7 +40,7 @@ theorem authorized_bool_syntax {V : Type v} {W : World} {R : Reading V}
   have boolMember := checked.named_type_dependency pin.reads injective member
     (fun ci => layout.boolDependency op ci comparison)
   constructor
-  · obtain ⟨a, b, actual, expected, equal⟩ := package.member boolName boolMember
+  · obtain ⟨a, b, actual, expected, equal⟩ := package.declarations boolName boolMember
     cases Option.some.inj (expected.symm.trans (pins version).boolInductive)
     have eq := equal.parameter_free rfl
     have same : a = nativeResultInductive boolName [boolFalseName, boolTrueName] := by
@@ -48,7 +48,7 @@ theorem authorized_bool_syntax {V : Type v} {W : World} {R : Reading V}
     exact same ▸ actual
   · have boolMembers := (checked.native_constructors pin.reads injective layout member).2.2 comparison
     intro nm hnm
-    obtain ⟨a, b, actual, expected, equal⟩ := package.member nm (boolMembers nm hnm)
+    obtain ⟨a, b, actual, expected, equal⟩ := package.declarations nm (boolMembers nm hnm)
     obtain ⟨cv, ctor⟩ := (pins version).boolConstructors nm hnm
     cases Option.some.inj (expected.symm.trans ctor)
     obtain ⟨ci, lookup, params⟩ := (pins version).referenceLayout.bools nm hnm

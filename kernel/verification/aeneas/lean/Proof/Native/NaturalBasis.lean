@@ -62,9 +62,9 @@ theorem nativeNatBasis_of_conservative_support {version : ReferenceVersion}
   rw [succPin] at checkedSuccLookup
   have rawZero := source.enrichment.symm.constructor checkedZeroLookup
   have rawSucc := source.enrichment.symm.constructor checkedSuccLookup
-  obtain ⟨actualZero, expectedZero, actualZeroLookup, expectedZeroLookup, zeroEq⟩ := hp.member natZeroName hz
-  obtain ⟨actualSucc, expectedSucc, actualSuccLookup, expectedSuccLookup, succEq⟩ := hp.member natSuccName hs
-  obtain ⟨actualNat, expectedNat, actualNatLookup, expectedNatLookup, natEq⟩ := hp.member natName hn
+  obtain ⟨actualZero, expectedZero, actualZeroLookup, expectedZeroLookup, zeroEq⟩ := hp.declarations natZeroName hz
+  obtain ⟨actualSucc, expectedSucc, actualSuccLookup, expectedSuccLookup, succEq⟩ := hp.declarations natSuccName hs
+  obtain ⟨actualNat, expectedNat, actualNatLookup, expectedNatLookup, natEq⟩ := hp.declarations natName hn
   rw [rawZero] at expectedZeroLookup
   rw [rawSucc] at expectedSuccLookup
   rw [natLayout] at expectedNatLookup
