@@ -101,9 +101,9 @@ theorem proof_only_structure_loop_body (W : World) (names : verified_arena.Arena
             have hscB' : ScopedBy key B := fun k hk => hscB _ ⟨hsc _ (hb _ hk), hbar _ hk⟩
             obtain ⟨G3, Δ3, hg3, hfg3, hinv3, hx3, hq3⟩ :=
               ih.proof_only_structure_loop iter' en2 induct ls sp params ctors i v i1 params1 i2
-                b v1 b1 b2 next type_args s s1 s2 e e1 s3 s4 e2 out h G2 Δ2 B rest key o
+                b reflexive nested v1 b1 b2 identity next type_args s s1 s2 e e1 s3 s4 e2 out h G2 Δ2 B rest key o
                 hinv2 hB hscB' (huB.trans hj) (by rw [hfg2.depth, hfg1.depth]; exact hk)
-                (hfg2.usable (hfg1.usable hu)) ((ArgsIn.grow hars hx1 hg1).grow hx2 hg2)
+                (hfg2.usable (hfg1.usable hu)) ((ArgsIn.grow hars hx1 hg1).grow hx2.toStoreExtends hg2)
             have hatp' := ((hatp.restrict hus).grow (hg2.trans hg3 hx2).locals).frameGrows
               (hfg2.trans hfg3)
             have hatB' := ((hatB.restrict hj).grow hg3.locals).frameGrows hfg3

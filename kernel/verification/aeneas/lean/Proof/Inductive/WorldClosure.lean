@@ -11,7 +11,8 @@ private theorem arena_get_complete {α : Type} {a : verified_arena.Arena α} {i 
   simp only [lift, bind_ok]
   rw [Levels.base_get_with_tail storage.base _ _
     (by simpa [arenaData, alloc.vec.Vec.deref, Slice.from_val] using storage.bounded)]
-  simp only [alloc.vec.Vec.deref, Slice.from_val, ← arenaData, h, bind_ok,
+  have stored : (baseData (alloc.sync.Arc.deref a.base) ++ a.tail.val)[i.val]? = some x := h
+  simp only [alloc.vec.Vec.deref, Slice.from_val, stored, bind_ok,
     core.option.Option.expect, Result.ofOption]
 
 /-- Every occupied engine term identity is present in its world, including nodes beyond the frozen view. -/

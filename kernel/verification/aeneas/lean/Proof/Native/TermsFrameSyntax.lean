@@ -17,7 +17,8 @@ theorem arena_index_of_read {α : Type} {arena : verified_arena.Arena α} {i : U
   simp only [lift, bind_ok]
   rw [Levels.base_get_with_tail storage.base _ _
     (by simpa [arenaData, alloc.vec.Vec.deref, Slice.from_val] using storage.bounded)]
-  simp only [alloc.vec.Vec.deref, Slice.from_val, ← arenaData, h, bind_ok,
+  have stored : (baseData (alloc.sync.Arc.deref arena.base) ++ arena.tail.val)[i.val]? = some node := h
+  simp only [alloc.vec.Vec.deref, Slice.from_val, stored, bind_ok,
     core.option.Option.expect, Result.ofOption]
 
 private theorem arena_index_u32_of_read {α : Type} {arena : verified_arena.Arena α}
