@@ -26,6 +26,27 @@ private theorem related_exists {α β : Type} (relation : α → β → Prop) (i
     obtain ⟨values, tail⟩ := ih (fun item member => readings item (by simp [member]))
     exact ⟨value :: values, .cons reading tail⟩
 
+theorem slice_index_mem {α : Type} {v : Slice α} {i : Usize} {x : α} (h : Slice.index_usize v i = ok x) :
+    x ∈ v.val := by
+  unfold Slice.index_usize at h
+  split at h
+  · simp at h
+  · rename_i y found
+    have hy : y = x := Result.ok_injective h
+    subst hy
+    exact List.mem_of_getElem? (show v.val[i.val]? = some y by simpa using found)
+
+/-- Members and constructors sharing one universe parameter list share the first member's. -/
+theorem memberUniverses_of_shared {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {ps : List U32}
+    (formers : ∀ former ∈ inds.val, former.d.params.val = ps)
+    (constructors : ∀ ctor ∈ ctors.val, ctor.d.params.val = ps) :
+    ∀ first, Slice.index_usize inds 0#usize = ok first →
+      (∀ former ∈ inds.val, former.d.params = first.d.params) ∧ ∀ ctor ∈ ctors.val, ctor.d.params = first.d.params := by
+  intro first head
+  have hfirst := formers first (slice_index_mem head)
+  exact ⟨fun former member => alloc.vec.Vec.ext _ _ ((formers former member).trans hfirst.symm),
+    fun ctor member => alloc.vec.Vec.ext _ _ ((constructors ctor member).trans hfirst.symm)⟩
+
 /-- Ordinary generation constructs the complete provisional checker state after
 constructor installation from its actual type-former and constructor checks.
 Both kinds of source certificates are retained at that checkpoint. -/
@@ -219,16 +240,16 @@ theorem generate_constructor_state
           ⟨by simpa only [ctorTerms] using firstReading.nodes,
             by simpa only [ctorTerms] using firstReading.levels,
             by rw [ctorEnvironment, nameKeys]; exact .refl _⟩
-        have parameterRead : ∀ parameter ∈ parameterHandles.val, ∃ expression,
-            ExprReads initialCtor.en.t initialCtor.en.env (localTypes restarted.context) parameter expression := by
+        have parameterRead : ∀ parameter ∈ parameterHandles.val, ∃ binder,
+            OpenedLocal restarted parameter binder := by
           intro parameter member
-          obtain ⟨expression, reading⟩ := parameterReadings parameter member
+          obtain ⟨binder, opened⟩ := parameterReadings parameter member
           have targetNames : ReadingExtends formerChecker.en.t initialCtor.en.t
               formerChecker.en.env initialCtor.en.env :=
             ⟨by rw [ctorTerms]; exact .refl _, by rw [ctorTerms]; exact .refl _, by
               rw [ctorEnvironment, formerGrowth.environment, snapshot.2.1, nameKeys]; exact .refl _⟩
-          exact ⟨expression, by
-            simpa only [sameContext, context] using reading.mono targetNames⟩
+          exact ⟨binder, by simpa only [sameContext, context] using opened.1.mono targetNames,
+            by simpa only [sameContext, context] using opened.2⟩
         obtain ⟨sourceImage, sourceInstaller⟩ := formerState.invariant.world.installer
         have entryInstaller : InstallerInvariant initialCtor.en.t before.env sourceImage := by
           simpa only [ctorTerms, formerGrowth.environment, snapshot.2.1] using sourceInstaller
@@ -301,9 +322,10 @@ theorem generate_constructor_state
           flag, _, installed, head, checking, constructors, rfl, ctorEnvironment.symm, rfl,
           target, total, targetBounds, outputGrowth, ?_, ?_, ?_⟩
         · intro parameter member
-          obtain ⟨expression, reading⟩ := parameterRead parameter member
-          exact ⟨expression, by
-            simpa only [targetContext] using (checkingGrowth.expr reading).mono finalReading⟩
+          obtain ⟨binder, opened⟩ := parameterRead parameter member
+          have current := opened.extend checkingGrowth
+          exact ⟨binder, by simpa only [targetContext] using current.1.mono finalReading,
+            by simpa only [targetContext] using current.2⟩
         · intro former member
           obtain ⟨certificate⟩ := formerSources former member
           exact ⟨certificate.mono targetNames⟩

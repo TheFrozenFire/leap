@@ -240,8 +240,7 @@ theorem check_ctors_install_state
     (sources : inductive.Ctor → ConLeche.Expr)
     (sourceReadings : ∀ ctor ∈ ctors.val,
       ExprReads checkBefore.en.t checkBefore.en.env noLocals ctor.d.ty (sources ctor))
-    (parameterReadings : ∀ parameter ∈ parameters.val, ∃ expression,
-      ExprReads checkBefore.en.t checkBefore.en.env (localTypes state.context) parameter expression)
+    (parameterReadings : ∀ parameter ∈ parameters.val, ∃ binder, OpenedLocal state parameter binder)
     (formerReadings : ∀ former ∈ inds.val, ∃ ci, DeclReads checkBefore.en.t checkBefore.en.env
       (formerDeclaration first.params ⟨blockNames⟩ recursive former) ci)
     (constructorReadings : ∀ ctor ∈ ctors.val, ∃ ci,

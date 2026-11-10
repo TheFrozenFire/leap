@@ -34,8 +34,7 @@ theorem ConstructorSignaturePhase.source_certificates {constructors names}
     (sources : inductive.Ctor → ConLeche.Expr)
     (readings : ∀ ctor ∈ constructors.val,
       ExprReads phase.before.en.t phase.before.en.env noLocals ctor.d.ty (sources ctor))
-    (parameters : ∀ parameter ∈ phase.parameters.val, ∃ expression,
-      ExprReads phase.before.en.t phase.before.en.env (localTypes state.context) parameter expression) :
+    (parameters : ∀ parameter ∈ phase.parameters.val, ∃ binder, OpenedLocal state parameter binder) :
     ∃ target : ConstructorState names phase.after, ConstructorStateExtension state target ∧
       CheckerPhaseBounds target.ghost phase.after.en.s ∧
       ∀ ctor ∈ constructors.val,

@@ -103,7 +103,7 @@ theorem DeclarationReading.matches {t e raw declaration}
   cases h with
   | former signature kind np ni ctors all safety hpartial =>
     refine ⟨.decl signature ?_, signature.nm, rfl, rfl, syntax_agrees_of_read signature.type,
-      ?_, ?_, ?_, ?_⟩
+      ?_, ?_, ?_, ?_, ?_, ?_⟩
     · rw [kind]
       simpa only [PackageDeclaration.installed, ← np] using KindReads.inductiveK all ctors
     · rw [kind]
@@ -111,9 +111,11 @@ theorem DeclarationReading.matches {t e raw declaration}
     · simp only [kind, PackageDeclaration.installed]
     · simp only [kind, PackageDeclaration.installed, reduceCtorEq]
     · simpa only [kind, PackageDeclaration.installed] using all
+    · simpa [PackageDeclaration.installed, SourceDecl.unsafeFlag] using safety
+    · simpa [PackageDeclaration.installed, SourceDecl.partialFlag] using hpartial
   | constructor signature kind parent np nf safety hpartial =>
     refine ⟨.decl signature ?_, signature.nm, rfl, rfl, syntax_agrees_of_read signature.type,
-      ?_, ?_, ?_, ?_⟩
+      ?_, ?_, ?_, ?_, ?_, ?_⟩
     · rw [kind]
       simpa only [PackageDeclaration.installed, ← np, ← nf] using KindReads.constructorK
     · rw [kind]
@@ -121,11 +123,13 @@ theorem DeclarationReading.matches {t e raw declaration}
     · simp only [kind, PackageDeclaration.installed]
     · simp only [kind, PackageDeclaration.installed, reduceCtorEq]
     · simp only [kind, PackageDeclaration.installed]
+    · simpa [PackageDeclaration.installed, SourceDecl.unsafeFlag] using safety
+    · simpa [PackageDeclaration.installed, SourceDecl.partialFlag] using hpartial
   | recursor signature kind parent np ni nm minors rules safety hpartial =>
     have images := rule_images rules
     have sources := rule_sources rules
     refine ⟨.decl signature ?_, signature.nm, rfl, rfl, syntax_agrees_of_read signature.type,
-      ?_, ?_, ?_, ?_⟩
+      ?_, ?_, ?_, ?_, ?_, ?_⟩
     · rw [kind]
       simpa only [PackageDeclaration.installed, ← np, ← ni, ← nm, ← minors] using KindReads.recursor images
     · rw [kind]
@@ -133,6 +137,8 @@ theorem DeclarationReading.matches {t e raw declaration}
     · simp only [kind, PackageDeclaration.installed]
     · simp only [kind, PackageDeclaration.installed, reduceCtorEq]
     · simp only [kind, PackageDeclaration.installed]
+    · simpa [PackageDeclaration.installed, SourceDecl.unsafeFlag] using safety
+    · simpa [PackageDeclaration.installed, SourceDecl.partialFlag] using hpartial
 
 /-- Installing declarations with complete mathematical package readings appends exactly the corresponding package to the ghost history. -/
 theorem Insertions.package_history {history before after ds t declarations entry}

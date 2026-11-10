@@ -222,7 +222,7 @@ theorem fibre_cells {σ : CEnv} {K'' : Nat} {A : CVal} {b : Std.U32} (hA : ValCo
   | zero =>
     simp only [CEnv.cell_push_zero, Option.some.injEq] at h
     subst h
-    exact ⟨.rigid hA.1 (by simp) (by simp), by simp [CVal.rigidVar, CVal.IsLamType]⟩
+    exact ⟨.rigid hA.1 hA.2 (by simp) (by simp), by simp [CVal.rigidVar, CVal.IsLamType]⟩
   | succ i =>
     simp only [CEnv.cell_push_succ] at h
     exact hc i c hm h
@@ -421,7 +421,7 @@ theorem DerivesT.vtype_lam_io_inv {Δ d σ b τ n} (h : DerivesT W tr Δ (.vtype
       exact ⟨_, _, _, Or.inl rfl, he, .dep (show nd₁ ∈ tr.deps nd by simp [hdd])
         (.dep (show ne₁ ∈ tr.deps nd₁ by simp [hde]) .refl), rfl⟩
   | vPiIO hpi _ _ => cases hf; exact hpi.elim
-  | @vtypeVariant _ _ _ _ _ nd₁ nd hv _ hdd ih =>
+  | @vtypeVariant _ _ _ _ _ nd₁ nd hv _ hdd _ ih =>
     cases hf
     cases hv with
     | lam hσ =>

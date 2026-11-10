@@ -139,10 +139,12 @@ theorem declarationMatches_kind_dependency {terms environment raw installed n}
     cases kind with
     | inductiveK all ctors =>
       rcases List.mem_append.mp member with member | member
-      · have members := association.2.2.2.2.2.2.2.2
+      · have members := association.2.2.2.2.2.2.2.2.1
         rw [hk] at members
         obtain ⟨source, member, reading⟩ := Spec.forall₂_mem_left members member
-        exact .inr (.inr (.inl (named.functional reading ▸ member)))
+        refine .inr (.inr (.inl ?_))
+        simpa only [Spec.SourceGroupUses, hs] using
+          (show n ∈ installed.declaration.all from named.functional reading ▸ member)
       · obtain ⟨source, member, reading⟩ := Spec.forall₂_mem_left ctors member
         exact .inr (.inr (.inr (named.functional reading ▸ member)))
   | constructorParent named =>

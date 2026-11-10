@@ -40,15 +40,15 @@ theorem CEnv.cell_rename_some {σ : CEnv} {i : Nat} {a : CVal} (h : (σ.rename �
 /-- Renaming keeps a code complete. -/
 theorem CVal.Complete.rename {W : World} {c : CVal} (h : CVal.Complete W c) : CVal.Complete W (c.rename ρ) := by
   induction h with
-  | rigid _ _ hnl ihty ihes =>
+  | @rigid _ ty _ _ hl _ hnl ihty ihes =>
     simp only [CVal.rename_neutral, CHead.rename_rigid]
-    refine .rigid ihty (fun a ha => ?_) (fun a ha => ?_) <;>
+    refine .rigid ihty ((CVal.isLamType_rename ty).not.mpr hl) (fun a ha => ?_) (fun a ha => ?_) <;>
       obtain ⟨a₀, h₀, rfl⟩ := CElim.mem_renameAll_app ha
     · exact ihes a₀ h₀
     · exact (CVal.isLamType_rename a₀).not.mpr (hnl a₀ h₀)
-  | loc _ hv _ hnl ihty ihes =>
+  | @loc _ _ ty _ _ _ hl hv _ hnl ihty ihes =>
     simp only [CVal.rename_neutral, CHead.rename_loc]
-    refine .loc ihty hv (fun a ha => ?_) (fun a ha => ?_) <;>
+    refine .loc ihty ((CVal.isLamType_rename ty).not.mpr hl) hv (fun a ha => ?_) (fun a ha => ?_) <;>
       obtain ⟨a₀, h₀, rfl⟩ := CElim.mem_renameAll_app ha
     · exact ihes a₀ h₀
     · exact (CVal.isLamType_rename a₀).not.mpr (hnl a₀ h₀)

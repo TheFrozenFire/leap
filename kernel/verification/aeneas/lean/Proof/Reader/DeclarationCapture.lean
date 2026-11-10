@@ -137,13 +137,14 @@ theorem declaration_clone_result {decl out : env.Decl}
 /-- A successful declaration call enqueues the original job with its stored identity in the same term and environment snapshot, before a possible batch submission. -/
 theorem declaration_captures {before after : parse.Input} {decl : env.Decl}
     {value : Option U32} {theoremFlag : Bool}
+    (safe : decl.unsafe_ = false) (total : decl.partial = false)
     (h : parse.Input.declaration before decl value theoremFlag = ok (.Ok (), after)) :
     ∃ captured : parse.Input, ∃ queued : alloc.vec.Vec parse.Job, ∃ identity,
       captured.t = before.t ∧ captured.env = before.env ∧
       alloc.vec.Vec.push captured.jobs ⟨{decl with identity}, value, theoremFlag⟩ = ok queued ∧
       ⟨{decl with identity}, value, theoremFlag⟩ ∈ queued.val := by
   cases value <;> cases hk : decl.kind <;> unfold parse.Input.declaration at h
-  all_goals simp only [hk] at h ⊢
+  all_goals simp only [hk, safe, total, Bool.false_eq_true, ↓reduceIte] at h ⊢
   all_goals repeat' (first
     | contradiction
     | (simp only [Result.ok.injEq, Prod.mk.injEq, reduceCtorEq, false_and] at h; done)
@@ -178,7 +179,7 @@ theorem declaration_captures_reads {before after : parse.Input} {decl : env.Decl
       alloc.vec.Vec.push captured.jobs ⟨{decl with identity}, value, theoremFlag⟩ = ok queued ∧
       ⟨{decl with identity}, value, theoremFlag⟩ ∈ queued.val ∧
       JobReads captured.t captured.env ⟨{decl with identity}, value, theoremFlag⟩ source := by
-  obtain ⟨captured, queued, identity, ht, he, hp, hm⟩ := declaration_captures h
+  obtain ⟨captured, queued, identity, ht, he, hp, hm⟩ := declaration_captures hr.2.2.2.2.2.2.1 hr.2.2.2.2.2.2.2.1 h
   exact ⟨captured, queued, identity, ht, he, hp, hm, by simpa [JobReads, ht, he] using hr⟩
 
 /-- Fast declarations have safe flags and retain the exact association between the theorem bit, stored kind and definition body. -/

@@ -23,11 +23,12 @@ theorem ordinary_input_dependencies {history : Spec.DeclHistory} {finalState} {i
     {entry : Spec.HistoryEntry} {declaration : Spec.SourceDecl} {n}
     (installed : Spec.HistoryInstalled history finalState)
     (atEntry : history[idx]? = some entry) (input : entry.source.event = .constant declaration)
+    (safe : declaration.Safe)
     (use : Spec.ExprUses declaration.type n ∨
       (∃ body, declaration.value = some body ∧ Spec.ExprUses body n) ∨
       Spec.SourceKindUses declaration.kind n) :
     Spec.Installed history n ∧ Spec.DependsOn history declaration.name n := by
-  obtain ⟨prior, path⟩ := ordinary_prefix_dependencies installed atEntry input use
+  obtain ⟨prior, path⟩ := ordinary_prefix_dependencies installed atEntry input safe use
   exact ⟨installed_of_take prior, path⟩
 
 /-- A closed declaration reading is unchanged by the checking frame's local
@@ -64,7 +65,7 @@ theorem ordinary_job_dependency_support {history : Spec.DeclHistory} {finalState
   obtain ⟨type, typeRead, typeSame⟩ := jobReading.2.2.1
   refine ⟨supported_term_of_reading (closed_reading_at_locals typeRead R.locals) ?_, ?_⟩
   · intro n use
-    exact ordinary_input_dependencies installed atEntry input
+    exact ordinary_input_dependencies installed atEntry input jobReading.2.2.2.2.2.2.2.2.2.2
       (.inl ((syntaxAgrees_uses typeSame n).mpr use))
   · intro handle value
     have bodyReading := jobReading.2.2.2.1
@@ -76,7 +77,7 @@ theorem ordinary_job_dependency_support {history : Spec.DeclHistory} {finalState
       obtain ⟨actual, bodyRead, bodySame⟩ := bodyReading
       refine supported_term_of_reading (closed_reading_at_locals bodyRead R.locals) ?_
       intro n use
-      exact ordinary_input_dependencies installed atEntry input
+      exact ordinary_input_dependencies installed atEntry input jobReading.2.2.2.2.2.2.2.2.2.2
         (.inr (.inl ⟨body, original, (syntaxAgrees_uses bodySame n).mpr use⟩))
 
 end Kernel.Proof.ModelConstruction

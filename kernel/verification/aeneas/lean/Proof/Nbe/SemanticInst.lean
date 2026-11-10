@@ -240,7 +240,7 @@ theorem instMeaning_pi {W : World} {R : Reading V} (hE : EvalSound W R) (hRS : R
       · simp only [List.mem_singleton] at he; subst he; exact hLv₂⟩ hbts
   have hBm : (Bk k x).meaning = yb :=
     hRD Δ _ (β k) (Bk k x) yb hSW hFS₂ hLβ hgβ hRTβ
-      (hbodyL _ _ ⟨(CVal.Complete.rigid (hdomC _ hd).1 (by simp) (by simp)), fun h => h⟩ hβk)
+      (hbodyL _ _ ⟨(CVal.Complete.rigid (hdomC _ hd).1 (hdomC _ hd).2 (by simp) (by simp)), fun h => h⟩ hβk)
       (hB k (le_of_max_le_right hkK) x hxD) hvβ
   -- The instantiated type.
   have hcapa' : ReadyCaptures W R Δ θ (σ.push a) b (push x ρ) := by
