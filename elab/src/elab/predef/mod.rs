@@ -118,7 +118,9 @@ impl<C: Core> Elab<C> {
                     out = Some(e);
                 }
             } else if clique.iter().any(|p| p.modifiers.unsafe_) {
-                return err("unsafe recursive definitions are not supported");
+                if let Some(e) = self.add_and_compile_unsafe(&clique, target)? {
+                    out = Some(e);
+                }
             } else if clique.iter().any(|p| p.modifiers.partial) {
                 if !clique.iter().all(|p| p.termination.is_none()) {
                     return err("termination hints on a partial definition");
@@ -152,6 +154,7 @@ impl<C: Core> Elab<C> {
                         }
                     }
                 };
+                self.add_and_compile_partial_rec(&clique)?;
                 if r.is_some() {
                     out = r;
                 }
@@ -264,9 +267,9 @@ impl<C: Core> Elab<C> {
             DeclKind::Def | DeclKind::Instance => AuxKind::Def(Hints::Regular(self.max_height_with(p.value, heights) + 1)),
         };
         if p.name == target {
-            return Ok(Some(Elaborated { lparams: p.lparams, ty: p.ty, value: p.value, kind: p.kind, aux_before: self.aux_decls.len() }));
+            return Ok(Some(Elaborated { lparams: p.lparams, ty: p.ty, value: p.value, kind: p.kind, aux_before: self.aux_decls.len(), hints: None }));
         }
-        self.add_aux_decl(AuxDecl { name: p.name, lparams: p.lparams, ty: p.ty, value: p.value, kind }, None, None);
+        self.add_aux_decl(AuxDecl { name: p.name, lparams: p.lparams, ty: p.ty, value: p.value, kind, unsafe_: false }, None, None);
         Ok(None)
     }
 
@@ -301,6 +304,7 @@ impl<C: Core> Elab<C> {
                 out = Some(e);
             }
         }
+        self.add_and_compile_partial_rec(clique)?;
         Ok(out)
     }
 

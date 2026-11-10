@@ -943,6 +943,13 @@ impl<C: Core> Elab<C> {
         r.unwrap_or_default()
     }
 
+    /// Which arguments of `f`'s parameters, all of them, its simp congruence lemma rewrites (`.eq` among
+    /// `mkCongrSimp?`'s kinds).
+    pub(super) fn congr_simp_eq_args(&mut self, f: Expr) -> Vec<bool> {
+        let infos = self.param_deps(f, usize::MAX);
+        Self::congr_kinds(&infos).into_iter().map(|k| k == Kind::Eq).collect()
+    }
+
     /// Lean's `getCongrSimpKinds` with `fixKindsForDependencies`.
     fn congr_kinds(infos: &[ParamDeps]) -> Vec<Kind> {
         let mut kinds: Vec<Kind> = Vec::with_capacity(infos.len());
