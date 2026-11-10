@@ -2,12 +2,13 @@
 //! kinds that need no E-matching pattern are native: `cases`, `ext`, `funCC`, `inj` of a constant, `symbol`, and
 //! `norm` and `unfold` (grind's normalizer, a simp set). Their entries are the elaboration-data records stock writes
 //! (`TermElab.lean meta`'s `emitGrindEntries`). The pattern kinds (`=`, `.`, `→`, `←`, `intro`, a bare attribute and
-//! the rest) run Lean's own attribute code on the meta layer, which gives the records.
+//! the rest) and `inj` of a function of several symbols run Lean's own attribute code on the meta layer, which gives
+//! the records.
 use super::Elab;
 use super::instances::AttrKind;
 use crate::core::Core;
 use crate::env::Kind;
-use crate::expr::E;
+use crate::expr::{E, Expr};
 use crate::meta::{Ex, R, err};
 use crate::name::Name;
 use crate::syntax::Syntax;
@@ -22,8 +23,10 @@ impl<C: Core> Elab<C> {
         let m = if modifier.nargs() > 0 { self.text(&modifier.arg(0)) } else { String::new() };
         let toks: Vec<&str> = m.split_whitespace().collect();
         let simple = matches!(toks.as_slice(), ["cases"] | ["cases", "eager"] | ["ext"] | ["funCC"] | ["inj"] | ["symbol", ..] | ["norm", ..] | ["unfold"]);
-        if !simple {
-            return err(format!("@[{name}] with a pattern kind runs through the meta layer's grind bridge, not on main yet"));
+        if !simple || toks.as_slice() == ["inj"] && !self.injective_of_constant(decl) {
+            let recs = self.lean_meta_grind_attribute(decl, inst, name)?;
+            self.new_entries.extend(recs);
+            return Ok(());
         }
         if kind == AttrKind::Local {
             return err("local grind attribute not supported yet");
@@ -81,24 +84,36 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// `mkInjectiveTheorem`'s function: `f` of the conclusion `Function.Injective f`, a constant (one with more
-    /// symbols, whose order is Lean's name hashing's, takes the meta layer's route).
+    /// `mkInjectiveTheorem`'s function: `f` of the conclusion `Function.Injective f`, a constant.
     fn injective_fn(&mut self, decl: Name) -> R<Name> {
+        match self.injective_conclusion(decl)? {
+            Some(f) => match self.m.st_ref().get(f) {
+                E::Const(n, _) => Ok(n),
+                _ => err("`[grind inj]` of a function of several symbols is the meta layer's"),
+            },
+            None => err("invalid `[grind inj]` theorem, resulting type is not of the form `Function.Injective <fun>`"),
+        }
+    }
+
+    /// Whether `decl`'s conclusion is `Function.Injective f` with `f` a constant (else the attribute is the meta
+    /// layer's, which also reports a conclusion of another form).
+    fn injective_of_constant(&mut self, decl: Name) -> bool {
+        matches!(self.injective_conclusion(decl), Ok(Some(f)) if matches!(self.m.st_ref().get(f), E::Const(..)))
+    }
+
+    /// The `f` of `decl`'s conclusion `Function.Injective f`, eta-reduced.
+    fn injective_conclusion(&mut self, decl: Name) -> R<Option<Expr>> {
         let c = self.m.find(decl).cloned().ok_or_else(|| Ex::Error("unknown constant".into()))?;
         let lctx = self.m.lctx();
         let (_, body) = self.m.forall_telescope(c.ty);
         let inj = self.m.n("Function.Injective");
         let r = if self.m.st_ref().is_app_of(body, inj, 3) {
             let f = self.m.st_ref().app_arg(body, 2);
-            let f = super::instances::eta_expanded_strict(self.m.st_ref(), f).unwrap_or(f);
-            match self.m.st_ref().get(f) {
-                E::Const(n, _) => Ok(n),
-                _ => err("@[grind inj] of a function of several symbols runs through the meta layer's grind bridge, not on main yet"),
-            }
+            Some(super::instances::eta_expanded_strict(self.m.st_ref(), f).unwrap_or(f))
         } else {
-            err("invalid `[grind inj]` theorem, resulting type is not of the form `Function.Injective <fun>`")
+            None
         };
         self.m.set_lctx(lctx);
-        r
+        Ok(r)
     }
 }

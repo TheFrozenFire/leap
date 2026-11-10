@@ -1,0 +1,452 @@
+//! Lean's `BuiltinDo` elements other than `for`, `match` and `try`: expressions, `let`s and reassignments, `if`,
+//! `unless`, the jumps and the debugging elements.
+use super::super::Elab;
+use super::{DoCont, DoCtx, DoK, MutVar};
+use crate::core::Core;
+use crate::expr::{BI, Expr};
+use crate::meta::{R, err};
+use crate::name::Name;
+use crate::syntax::Syntax;
+use std::rc::Rc;
+
+/// Lean's `LetOrReassign`.
+#[derive(Clone, Copy, PartialEq)]
+enum LetKind {
+    Let { mutable: bool },
+    Have,
+    Reassign,
+}
+
+impl<C: Core> Elab<C> {
+    /// The elaborator of the `do` element `stx` (Lean's `doElemElabAttribute` entries).
+    pub(super) fn elab_do_elem_core(&mut self, ctx: &DoCtx<C>, stx: &Syntax, dec: DoCont<C>) -> R<Expr> {
+        let k = stx.kind();
+        let kk = &self.k;
+        if k == kk.do_expr {
+            return self.elab_do_expr(ctx, stx, dec);
+        }
+        if k == kk.do_nested {
+            return self.elab_do_seq(ctx, &stx.arg(1), dec, true);
+        }
+        if k == kk.do_let {
+            let mutable = stx.arg(1).nargs() > 0;
+            self.check_let_config(&stx.arg(2))?;
+            return self.elab_do_let_or_reassign(ctx, LetKind::Let { mutable }, &stx.arg(3), dec);
+        }
+        if k == kk.do_have {
+            self.check_let_config(&stx.arg(1))?;
+            return self.elab_do_let_or_reassign(ctx, LetKind::Have, &stx.arg(2), dec);
+        }
+        if k == kk.do_reassign {
+            let d = stx.arg(0);
+            let d = if d.kind() == self.k.let_id_decl_no_binders { Syntax::node(self.k.let_id_decl, d.args().to_vec()) } else { d };
+            let decl = Syntax::node(self.k.let_decl, vec![d]);
+            return self.elab_do_let_or_reassign(ctx, LetKind::Reassign, &decl, dec);
+        }
+        if k == kk.do_let_arrow {
+            self.check_let_config(&stx.arg(2))?;
+            return self.elab_do_let_arrow(ctx, stx.arg(1).nargs() > 0, &stx.arg(3), dec);
+        }
+        if k == kk.do_reassign_arrow {
+            return self.elab_do_reassign_arrow(ctx, &stx.arg(0), dec);
+        }
+        if k == kk.do_let_else {
+            return self.elab_do_let_else(ctx, stx, dec);
+        }
+        if k == kk.do_let_rec {
+            return self.elab_do_let_rec(ctx, stx, dec);
+        }
+        if k == kk.do_if {
+            return self.elab_do_if(ctx, stx, dec);
+        }
+        if k == kk.do_unless {
+            // `if cond then skip else body`.
+            let cond = Syntax::node(self.k.do_if_prop, vec![self.null(vec![]), stx.arg(1)]);
+            let skip = Syntax::node(self.k.do_skip, vec![Syntax::atom("skip")]);
+            let then = self.do_seq(vec![skip]);
+            let els = self.null(vec![Syntax::atom("else"), stx.arg(3)]);
+            let s = Syntax::node(self.k.do_if, vec![Syntax::atom("if"), cond, Syntax::atom("then"), then, self.null(vec![]), els]);
+            return self.elab_do_elem(ctx, &s, dec, true);
+        }
+        if k == kk.do_skip {
+            let dec = self.ensure_unit(ctx, dec)?;
+            return self.continue_with_unit(ctx, dec);
+        }
+        if k == kk.do_return {
+            let ret = ctx.ci.ret.clone();
+            let e = if stx.arg(1).nargs() == 0 {
+                let u = self.punit_unit(ctx);
+                self.ensure_has_type(Some(ret.ty), u)?
+            } else {
+                self.elab_ensuring(&stx.arg(1).arg(0), Some(ret.ty))?
+            };
+            return (ret.k)(self, ctx, e);
+        }
+        if k == kk.do_break {
+            let Some(b) = ctx.ci.brk.clone() else { return err("`break` must be nested inside a loop") };
+            return b(self, ctx);
+        }
+        if k == kk.do_continue {
+            let Some(c) = ctx.ci.cont.clone() else { return err("`continue` must be nested inside a loop") };
+            return c(self, ctx);
+        }
+        if k == kk.do_for {
+            return self.elab_do_for(ctx, stx, dec);
+        }
+        if k == kk.do_match {
+            return self.elab_do_match(ctx, stx, dec);
+        }
+        if k == kk.do_try {
+            return self.elab_do_try(ctx, stx, dec);
+        }
+        if k == kk.do_match_expr {
+            return self.elab_do_match_expr(ctx, stx, dec);
+        }
+        if k == kk.do_repeat {
+            return self.elab_do_repeat(ctx, stx, dec);
+        }
+        err(format!("elaboration function for `{}` has not been implemented", self.m.st_ref().names.display(k)))
+    }
+
+    /// `elabDoExpr`: `e >>= dec`.
+    fn elab_do_expr(&mut self, ctx: &DoCtx<C>, stx: &Syntax, dec: DoCont<C>) -> R<Expr> {
+        let ma = self.monad_app(ctx, dec.ty);
+        let e = self.elab_ensuring(&stx.arg(0), Some(ma))?;
+        self.mk_bind_unless_pure(ctx, dec, e)
+    }
+
+    /// A `do` block's `let` takes no configuration options here.
+    fn check_let_config(&self, cfg: &Syntax) -> R<()> {
+        if cfg.arg(0).nargs() > 0 {
+            return err("let configuration options in `do` blocks not supported yet");
+        }
+        Ok(())
+    }
+
+    /// The variables a `letDecl` declares (`getLetDeclVars`).
+    fn let_decl_vars(&mut self, decl: &Syntax) -> R<Vec<Name>> {
+        let d = decl.arg(0);
+        if d.kind() == self.k.let_pat_decl {
+            return self.pattern_var_names(&d.arg(0));
+        }
+        // `letId`: an identifier, `_`, or a hygiene placeholder (`this`).
+        let id = d.arg(0).arg(0);
+        if id.is_ident() {
+            return Ok(id.ident_name().into_iter().collect());
+        }
+        if id.kind() == self.k.hole {
+            return Ok(Vec::new());
+        }
+        Ok(vec![self.m.n("this")])
+    }
+
+    fn find_mut_var(ctx: &DoCtx<C>, n: Name) -> Option<&MutVar> {
+        ctx.muts.iter().rev().find(|v| v.name == n)
+    }
+
+    /// `checkMutVarsForShadowing`.
+    pub(super) fn check_mut_shadowing(&mut self, ctx: &DoCtx<C>, vars: &[Name]) -> R<()> {
+        for &x in vars {
+            if Self::find_mut_var(ctx, x).is_some() {
+                return err(format!("mutable variable `{}` cannot be shadowed", self.m.st_ref().names.display(x)));
+            }
+        }
+        Ok(())
+    }
+
+    /// `throwUnlessMutVarsDeclared`.
+    fn check_mut_declared(&mut self, ctx: &DoCtx<C>, vars: &[Name]) -> R<()> {
+        for &x in vars {
+            if Self::find_mut_var(ctx, x).is_none() {
+                let s = self.m.st_ref().names.display(x);
+                return err(format!(
+                    "Variable `{s}` cannot be mutated. Only variables declared using `let mut` can be mutated.\nIf you did not intend to mutate but define `{s}`, consider using `let {s}` instead"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// `declareMutVars`: the context with `vars` (just bound) as `mut` variables.
+    fn declare_mut_vars(&self, ctx: &DoCtx<C>, vars: &[Name]) -> DoCtx<C> {
+        let mut muts = (*ctx.muts).clone();
+        muts.extend(vars.iter().map(|&name| MutVar { name }));
+        DoCtx { muts: Rc::new(muts), ..ctx.clone() }
+    }
+
+    /// `elabWithReassignments` then `continueWithUnit`.
+    fn continue_with_reassignments(&mut self, ctx: &DoCtx<C>, kind: LetKind, vars: &[Name], dec: DoCont<C>) -> R<Expr> {
+        let ctx = if kind == (LetKind::Let { mutable: true }) { self.declare_mut_vars(ctx, vars) } else { ctx.clone() };
+        self.continue_with_unit(&ctx, dec)
+    }
+
+    /// `elabDoLetOrReassign`.
+    fn elab_do_let_or_reassign(&mut self, ctx: &DoCtx<C>, kind: LetKind, decl: &Syntax, dec: DoCont<C>) -> R<Expr> {
+        let vars = self.let_decl_vars(decl)?;
+        match kind {
+            LetKind::Reassign => self.check_mut_declared(ctx, &vars)?,
+            _ => self.check_mut_shadowing(ctx, &vars)?,
+        }
+        let dec = self.ensure_unit(ctx, dec)?;
+        let decl = if kind == LetKind::Reassign { self.push_type_into_reassignment(decl)? } else { decl.clone() };
+        let mg = self.monad_app(ctx, ctx.block_ty);
+        let d = decl.arg(0);
+        if d.kind() == self.k.let_pat_decl {
+            // `let_mvar% ?m := rhs; wait_if_type_mvar% ?m; match (motive := ∀ _, m γ) ?m with | pattern => body`.
+            let rhs = if d.arg(2).nargs() > 0 { self.type_ascription(d.arg(4), d.arg(2).arg(0).arg(1)) } else { d.arg(4) };
+            let (vars2, ctx2) = (vars.clone(), ctx.clone());
+            let body = self.do_elab_to_syntax(ctx, move |me, _, _| me.continue_with_reassignments(&ctx2, kind, &vars2, dec.clone()));
+            let mgs = self.expr_syntax(mg);
+            let hole = Syntax::node(self.k.hole, vec![Syntax::atom("_")]);
+            let motive_ty = Syntax::node(self.k.forall, vec![Syntax::atom("∀"), self.null(vec![hole]), self.null(vec![]), Syntax::atom(","), mgs]);
+            let motive = Syntax::node(self.k.motive, vec![Syntax::atom("("), Syntax::atom("motive"), Syntax::atom(":="), motive_ty, Syntax::atom(")")]);
+            let pat = d.arg(0);
+            let term = self.let_mvar_wait(rhs, |me, m| {
+                let mut s = me.mk_match_one(m, pat, body);
+                let mut args = s.args().to_vec();
+                args[2] = me.null(vec![motive]);
+                s = Syntax::node(s.kind(), args);
+                s
+            });
+            let term = self.expand_term_macros(&term).map_err(crate::meta::Ex::Error)?;
+            return self.elab_ensuring(&term, Some(mg));
+        }
+        if d.kind() != self.k.let_id_decl {
+            return err("`let` with equations in `do` blocks not supported yet");
+        }
+        let id = d.arg(0).arg(0);
+        let Some(name) = id.ident_name() else { return err("`let` without a name in `do` blocks not supported yet") };
+        let binders: Vec<Syntax> = d.arg(1).args().to_vec();
+        let ty_stx = if d.arg(2).nargs() > 0 { d.arg(2).arg(0).arg(1) } else { self.do_hole() };
+        let val_stx = d.arg(4);
+        let nondep = kind == LetKind::Have;
+        let lctx = self.m.lctx();
+        let tv = (|| {
+            let xs = self.elab_binders(&binders)?;
+            let ty = self.with_synthesize_as(super::super::Postpone::Partial, |me| me.elab_type(&ty_stx))?;
+            let val = self.elab_ensuring(&val_stx, Some(ty))?;
+            let val = self.m.mk_lambda(&xs, val)?;
+            let ty = self.m.mk_forall(&xs, ty)?;
+            Ok((ty, val))
+        })();
+        self.m.set_lctx(lctx);
+        let (ty, val) = tv?;
+        let r = (|| {
+            let x = self.m.push_local(name, ty, Some(val), BI::Default, nondep);
+            let body = self.continue_with_reassignments(ctx, kind, &vars, dec)?;
+            let id = self.m.fvar_id(x);
+            self.m.mk_let_fvars(&[id], body, false)
+        })();
+        self.m.set_lctx(lctx);
+        r
+    }
+
+    /// `pushTypeIntoReassignment`: a reassignment's declaration with the type of the variables it assigns.
+    fn push_type_into_reassignment(&mut self, decl: &Syntax) -> R<Syntax> {
+        let d = decl.arg(0);
+        if d.kind() == self.k.let_id_decl {
+            let x = d.arg(0).arg(0);
+            let given = if d.arg(2).nargs() > 0 { Some(self.elab_type(&d.arg(2).arg(0).arg(1))?) } else { None };
+            self.elab_ensuring(&x, given)?;
+            let n = x.ident_name().unwrap();
+            let t = self.local_type(n)?;
+            let ts = self.expr_syntax(t);
+            let ty = self.null(vec![Syntax::node(self.k.type_spec, vec![Syntax::atom(":"), ts])]);
+            let mut args = d.args().to_vec();
+            args[2] = ty;
+            return Ok(Syntax::node(self.k.let_decl, vec![Syntax::node(d.kind(), args)]));
+        }
+        let pat = if d.arg(2).nargs() > 0 { self.type_ascription(d.arg(0), d.arg(2).arg(0).arg(1)) } else { d.arg(0) };
+        let e = self.elab(&pat, None)?;
+        let t = self.m.infer(e)?;
+        let ts = self.expr_syntax(t);
+        let rhs = self.type_ascription(d.arg(4), ts);
+        let args = vec![pat, self.null(vec![]), self.null(vec![]), Syntax::atom(":="), rhs];
+        Ok(Syntax::node(self.k.let_decl, vec![Syntax::node(self.k.let_pat_decl, args)]))
+    }
+
+    /// `elabDoIdDecl`: `rhs` bound to `x`, then `k` in the local context of the element.
+    pub(super) fn elab_do_id_decl(&mut self, ctx: &DoCtx<C>, x: Name, ty: Option<Syntax>, rhs: &Syntax, k: DoK<C>, dup: bool) -> R<Expr> {
+        let ty_stx = ty.unwrap_or_else(|| self.do_hole());
+        let ty = self.elab_type(&ty_stx)?;
+        let lctx = self.m.lctx();
+        let muts = ctx.muts.clone();
+        let cont: DoK<C> = Rc::new(move |me: &mut Self, cur: &DoCtx<C>| me.with_lctx_keeping_mut_var_defs(cur, lctx, muts.clone(), x, |me, ctx| k(me, ctx)));
+        self.elab_do_elem(ctx, rhs, DoCont { name: x, ty, k: cont, dup }, true)
+    }
+
+    /// `elabDoLetArrow`.
+    fn elab_do_let_arrow(&mut self, ctx: &DoCtx<C>, mutable: bool, decl: &Syntax, dec: DoCont<C>) -> R<Expr> {
+        let ty = |d: &Syntax| (d.arg(1).nargs() > 0).then(|| d.arg(1).arg(0).arg(1));
+        if decl.kind() == self.k.do_id_decl {
+            let x = decl.arg(0).ident_name().unwrap();
+            self.check_mut_shadowing(ctx, &[x])?;
+            let dec = self.ensure_unit(ctx, dec)?;
+            let dup = dec.dup;
+            let k: DoK<C> = Rc::new(move |me: &mut Self, ctx: &DoCtx<C>| {
+                let ctx = if mutable { me.declare_mut_vars(ctx, &[x]) } else { ctx.clone() };
+                me.continue_with_unit(&ctx, dec.clone())
+            });
+            return self.elab_do_id_decl(ctx, x, ty(decl), &decl.arg(3), k, dup);
+        }
+        let pat = decl.arg(0);
+        let x = self.fresh_user_name("__x");
+        if pat.kind() == self.k.hole {
+            let dec = self.ensure_unit(ctx, dec)?;
+            let dup = dec.dup;
+            let k: DoK<C> = Rc::new(move |me: &mut Self, ctx: &DoCtx<C>| me.continue_with_unit(ctx, dec.clone()));
+            return self.elab_do_id_decl(ctx, x, ty(decl), &decl.arg(3), k, dup);
+        }
+        // `let mut? pattern := x | otherwise rest?`, or without the alternative `let mut? pattern := x`.
+        let alt = decl.arg(4);
+        let mut_tk = if mutable { self.null(vec![Syntax::atom("mut")]) } else { self.null(vec![]) };
+        let el = if alt.nargs() > 0 {
+            Syntax::node(self.k.do_let_else, vec![
+                Syntax::atom("let"),
+                mut_tk,
+                self.empty_let_config(),
+                pat,
+                Syntax::atom(":="),
+                Syntax::ident(x),
+                Syntax::atom("|"),
+                alt.arg(1),
+                alt.arg(2),
+            ])
+        } else {
+            let d = Syntax::node(self.k.let_pat_decl, vec![pat, self.null(vec![]), self.null(vec![]), Syntax::atom(":="), Syntax::ident(x)]);
+            Syntax::node(self.k.do_let, vec![Syntax::atom("let"), mut_tk, self.empty_let_config(), Syntax::node(self.k.let_decl, vec![d])])
+        };
+        let k: DoK<C> = Rc::new(move |me: &mut Self, ctx: &DoCtx<C>| me.elab_do_elem(ctx, &el, dec.clone(), true));
+        self.elab_do_id_decl(ctx, x, ty(decl), &decl.arg(3), k, false)
+    }
+
+    /// `elabDoReassignArrow`.
+    fn elab_do_reassign_arrow(&mut self, ctx: &DoCtx<C>, decl: &Syntax, dec: DoCont<C>) -> R<Expr> {
+        let y = self.fresh_user_name("__x");
+        let dup = dec.dup;
+        let ty = (decl.arg(1).nargs() > 0).then(|| decl.arg(1).arg(0).arg(1));
+        let (lhs, ty) = if decl.kind() == self.k.do_id_decl {
+            let x = decl.arg(0);
+            self.check_mut_declared(ctx, &[x.ident_name().unwrap()])?;
+            let ty = match ty {
+                Some(t) => t,
+                None => {
+                    let t = self.local_type(x.ident_name().unwrap())?;
+                    self.expr_syntax(t)
+                }
+            };
+            let id = Syntax::node(self.k.let_id, vec![x]);
+            (Syntax::node(self.k.let_id_decl_no_binders, vec![id, self.null(vec![]), self.null(vec![]), Syntax::atom(":="), Syntax::ident(y)]), Some(ty))
+        } else {
+            if decl.arg(4).nargs() > 0 {
+                return err("reassignment with `|` (i.e., \"else clause\") is not supported");
+            }
+            (Syntax::node(self.k.let_pat_decl, vec![decl.arg(0), self.null(vec![]), self.null(vec![]), Syntax::atom(":="), Syntax::ident(y)]), ty)
+        };
+        let el = Syntax::node(self.k.do_reassign, vec![lhs]);
+        let k: DoK<C> = Rc::new(move |me: &mut Self, ctx: &DoCtx<C>| me.elab_do_elem(ctx, &el, dec.clone(), true));
+        self.elab_do_id_decl(ctx, y, ty, &decl.arg(3), k, dup)
+    }
+
+    /// `elabDoLetElse`: `match rhs with | pattern => body | _ => otherwise`.
+    fn elab_do_let_else(&mut self, ctx: &DoCtx<C>, stx: &Syntax, dec: DoCont<C>) -> R<Expr> {
+        self.check_let_config(&stx.arg(2))?;
+        let pat = stx.arg(3);
+        let vars = self.pattern_var_names(&pat)?;
+        self.check_mut_shadowing(ctx, &vars)?;
+        let mut body = if stx.arg(8).nargs() > 0 {
+            stx.arg(8).arg(0)
+        } else {
+            let unit = self.do_global("PUnit.unit");
+            let p = self.do_global("pure");
+            let app = Syntax::node(self.k.app, vec![p, self.null(vec![unit])]);
+            self.do_seq(vec![Syntax::node(self.k.do_expr, vec![app])])
+        };
+        if stx.arg(1).nargs() > 0 {
+            for v in &vars {
+                // `let mut v := v; do body`.
+                let id = Syntax::node(self.k.let_id, vec![Syntax::ident(*v)]);
+                let d = Syntax::node(self.k.let_id_decl, vec![id, self.null(vec![]), self.null(vec![]), Syntax::atom(":="), Syntax::ident(*v)]);
+                let l = Syntax::node(self.k.do_let, vec![Syntax::atom("let"), self.null(vec![Syntax::atom("mut")]), self.empty_let_config(), Syntax::node(self.k.let_decl, vec![d])]);
+                let nested = Syntax::node(self.k.do_nested, vec![Syntax::atom("do"), body]);
+                body = self.do_seq(vec![l, nested]);
+            }
+        }
+        let hole = Syntax::node(self.k.hole, vec![Syntax::atom("_")]);
+        let alt = |me: &Self, p: Syntax, rhs: Syntax| Syntax::node(me.k.match_alt, vec![Syntax::atom("|"), me.null(vec![me.null(vec![p])]), Syntax::atom("=>"), rhs]);
+        let alts = Syntax::node(self.k.match_alts, vec![self.null(vec![alt(self, pat, body), alt(self, hole, stx.arg(7))])]);
+        let discr = Syntax::node(self.k.match_discr, vec![self.null(vec![]), stx.arg(5)]);
+        let m = Syntax::node(self.k.do_match, vec![Syntax::atom("match"), self.null(vec![]), self.null(vec![]), self.null(vec![]), self.null(vec![discr]), Syntax::atom("with"), alts]);
+        self.elab_do_elem(ctx, &m, dec, true)
+    }
+
+    /// `elabDoLetRec`: `let rec decls; body`.
+    fn elab_do_let_rec(&mut self, ctx: &DoCtx<C>, stx: &Syntax, dec: DoCont<C>) -> R<Expr> {
+        let dec = self.ensure_unit(ctx, dec)?;
+        let mg = self.monad_app(ctx, ctx.block_ty);
+        let body = self.do_elab_to_syntax(ctx, move |me, ctx, _| me.continue_with_unit(ctx, dec.clone()));
+        let t = Syntax::node(self.k.letrec, vec![stx.arg(0), stx.arg(1), Syntax::atom(";"), body]);
+        self.elab(&t, Some(mg))
+    }
+
+    /// `elabDoIf`: `if cond then t else e` with both branches continued by the shared continuation.
+    fn elab_do_if(&mut self, ctx: &DoCtx<C>, stx: &Syntax, dec: DoCont<C>) -> R<Expr> {
+        if stx.arg(4).nargs() > 0 || stx.arg(5).nargs() == 0 || stx.arg(1).kind() != self.k.do_if_prop {
+            return err("`if` in a `do` block not expanded to `if c then t else e`");
+        }
+        let (cond, then, els) = (stx.arg(1), stx.arg(3), stx.arg(5).arg(1));
+        let ti = self.control_info_seq(&then)?;
+        let ei = self.control_info_seq(&els)?;
+        let info = ti.alternative(&ei);
+        let caller = Rc::new(move |me: &mut Self, ctx: &DoCtx<C>, dec: DoCont<C>| {
+            let (dt, de) = (dec.clone(), dec);
+            let (then2, els2) = (then.clone(), els.clone());
+            let t = me.do_elab_to_syntax(ctx, move |me, ctx, _| me.elab_do_seq(ctx, &then2, dt.clone(), true));
+            let e = me.do_elab_to_syntax(ctx, move |me, ctx, _| me.elab_do_seq(ctx, &els2, de.clone(), true));
+            let mg = me.monad_app(ctx, ctx.block_ty);
+            let h = cond.arg(0);
+            let c = cond.arg(1);
+            let term = if h.nargs() == 0 {
+                me.let_mvar_wait(c, |me, m| {
+                    let ite = me.do_global("ite");
+                    Syntax::node(me.k.app, vec![ite, me.null(vec![m, t, e])])
+                })
+            } else {
+                let h = h.arg(0);
+                me.let_mvar_wait(c, |me, m| {
+                    let dite = me.do_global("dite");
+                    let f = |me: &Self, b: Syntax| {
+                        let bf = Syntax::node(me.k.basic_fun, vec![me.null(vec![h.clone()]), me.null(vec![]), Syntax::atom("=>"), b]);
+                        Syntax::node(me.k.fun_, vec![Syntax::atom("fun"), bf])
+                    };
+                    let (ft, fe) = (f(me, t), f(me, e));
+                    Syntax::node(me.k.app, vec![dite, me.null(vec![m, ft, fe])])
+                })
+            };
+            me.elab_ensuring(&term, Some(mg))
+        });
+        self.with_duplicable_cont(ctx, dec, &info, caller)
+    }
+
+    /// `elabDoRepeat`: `for _ in Loop.mk do seq`, then `unreachable!` when the loop has no `break` and the block goes
+    /// on with another type than `PUnit`.
+    fn elab_do_repeat(&mut self, ctx: &DoCtx<C>, stx: &Syntax, dec: DoCont<C>) -> R<Expr> {
+        if stx.arg(1).nargs() > 0 || stx.arg(2).nargs() > 0 {
+            return err("loop annotations (`invariant`, `decreasing`) not supported yet");
+        }
+        let seq = stx.arg(3);
+        let hole = Syntax::node(self.k.hole, vec![Syntax::atom("_")]);
+        let lm = self.do_global("Lean.Loop.mk");
+        let d = Syntax::node(self.k.do_for_decl, vec![self.null(vec![]), hole, Syntax::atom("in"), lm]);
+        let mut expanded = Syntax::node(self.k.do_for, vec![Syntax::atom("for"), self.null(vec![d]), self.null(vec![]), self.null(vec![]), Syntax::atom("do"), seq.clone()]);
+        let info = self.control_info_seq(&seq)?;
+        let unit = self.punit(ctx);
+        if !info.breaks && !self.do_def_eq_guarded(dec.ty, unit) {
+            let u = Syntax::node(self.k.unreachable, vec![Syntax::atom("unreachable!")]);
+            let u = self.expand_term_macros(&u).map_err(crate::meta::Ex::Error)?;
+            let u = Syntax::node(self.k.do_expr, vec![u]);
+            expanded = Syntax::node(self.k.do_nested, vec![Syntax::atom("do"), self.do_seq(vec![expanded, u])]);
+        }
+        self.elab_do_elem(ctx, &expanded, dec, true)
+    }
+}

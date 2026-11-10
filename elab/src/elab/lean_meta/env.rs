@@ -661,6 +661,11 @@ fn add_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         };
         aux.push(crate::elab::decl::AuxDecl { name, lparams, ty, value, kind });
     }
+    if let Some(attr) = rt.host.adds_native.clone() {
+        let names: Vec<String> = aux.iter().map(|x| rt.host.elab().m.st_ref().names.display(x.name).to_string()).collect();
+        let msg = format!("attribute {attr}: Lean's code adds {}, which must be the native elaborator's", names.join(", "));
+        return super::boundary::meta_error(rt, &msg);
+    }
     // From a command elaborator: the module's constants, exported as the environment's `isExporting` and the
     // call's `forceExpose` say (`addDecl (decl) (forceExpose)` and the Core context and state).
     if rt.host.command && rt.host.realizing.is_empty() {

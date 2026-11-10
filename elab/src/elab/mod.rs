@@ -11,6 +11,7 @@ pub mod congr;
 pub mod conv;
 pub mod decl;
 pub mod deriving;
+pub mod do_elab;
 pub mod dep_rw;
 pub mod elim;
 pub mod ext;
@@ -178,6 +179,8 @@ pub struct Elab<C: Core> {
     pub named_mvars: Vec<(Name, Expr)>,
     /// Terms embedded in syntax by `leap.exprStx` nodes.
     pub expr_stx: Vec<Expr>,
+    /// The elaborators `elabToSyntax%` nodes stand for (Lean's `fixedTermElabs`).
+    pub fixed_elabs: Vec<do_elab::FixedElab<C>>,
     /// Inside `withAutoBoundImplicit` with `autoImplicit` on: the implicit locals bound so far.
     pub auto_bound: Option<Vec<Expr>>,
     /// Inside `withAutoBoundImplicit`: the errors of the unknown identifiers this pass elaborated as
@@ -257,6 +260,7 @@ impl<C: Core> Elab<C> {
             depth: 0,
             named_mvars: Vec::new(),
             expr_stx: Vec::new(),
+            fixed_elabs: Vec::new(),
             auto_bound: None,
             auto_bound_sorries: Vec::new(),
             unknown_dotted: None,
@@ -312,6 +316,7 @@ impl<C: Core> Elab<C> {
         self.errors.clear();
         self.named_mvars.clear();
         self.expr_stx.clear();
+        self.fixed_elabs.clear();
         self.auto_bound = None;
         self.auto_bound_sorries.clear();
         self.unknown_dotted = None;
