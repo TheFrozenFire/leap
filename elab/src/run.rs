@@ -1,9 +1,9 @@
-//! The corpus driver: elaborate each declaration of the term-elab corpus and
-//! write the gate's fragments and per-declaration results.
+//! The corpus driver: elaborate each declaration of the term-elab corpus, write its result, and check it with the
+//! gate (`crate::gate`). With `LEAP_RUN_FROM` set (by the gate's restart), it goes on from that corpus line, appending
+//! to the results.
 use crate::core::Core;
 use crate::elab::Elab;
 use crate::elab::decl::{AuxKind, DeclKind};
-use crate::export::Writer;
 use crate::expr::{BI, Expr};
 use crate::meta::Ex;
 use crate::name::Name;
@@ -19,19 +19,20 @@ pub struct Options {
     pub module_env: bool,
 }
 
-pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, out_dir: &str, opts: &Options) {
+pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, export: &str, out_dir: &str, opts: &Options) {
     std::fs::create_dir_all(out_dir).expect("out dir");
+    let from: usize = std::env::var("LEAP_RUN_FROM").ok().map_or(0, |v| v.parse().expect("LEAP_RUN_FROM"));
+    let mut gated = crate::gate::Gate::new(std::path::Path::new(export), std::path::Path::new(&format!("{out_dir}/gate.jsonl")), from > 0);
     crate::elab::lean_meta::preload::<crate::meta::Meta>();
     let lines: Vec<String> = std::io::BufReader::new(std::fs::File::open(corpus).expect("corpus")).lines().map(|l| l.unwrap()).collect();
-    let mut frag = std::io::BufWriter::new(std::fs::File::create(format!("{out_dir}/fragments.ndjson")).unwrap());
-    let mut res = std::io::BufWriter::new(std::fs::File::create(format!("{out_dir}/elab.jsonl")).unwrap());
+    let results = format!("{out_dir}/elab.jsonl");
+    let file = if from > 0 { std::fs::OpenOptions::new().append(true).open(&results) } else { std::fs::File::create(&results) };
+    let mut res = std::io::BufWriter::new(file.expect("elab.jsonl"));
     let mut total_instr = 0u64;
     let mut ok = 0;
     let mut n = 0;
     for (i, line) in lines.iter().enumerate() {
-        if let Some(only) = &opts.only
-            && !only.contains(&i)
-        {
+        if i < from || opts.only.as_ref().is_some_and(|only| !only.contains(&i)) {
             continue;
         }
         n += 1;
@@ -80,8 +81,8 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, out_dir: &str, opts: &
         let instr = i1 - i0;
         total_instr += instr;
         let tname = e.m.st().names.display(target);
-        let added: Vec<Value> = hidden[1..].iter().map(|&a| name_json(&e.m.st_ref().names, a)).collect();
-        let header = |err: Option<String>| json!({"leapGate": {"index": i, "target": v["name"], "aux": added, "error": err}}).to_string();
+        let replay = v.get("replayAux").map(|r| r.as_array().expect("replayAux").as_slice());
+        let block = |error: Option<String>, steps: Vec<crate::gate::Step>| crate::gate::Block { index: i, target, aux: &hidden[1..], error, steps, replay };
         match r {
             Ok(mut d) => {
                 ok += 1;
@@ -116,57 +117,58 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, out_dir: &str, opts: &
                         };
                         let x = e.m.st().cnst(reference, &us);
                         let check = matches!(a.kind, AuxKind::Def(_)).then(|| val_check(e, a.ty, x, a.value));
-                        (an, an_ty, an_val, x, check, name_json(&e.m.st_ref().names, a.name))
+                        (an, an_ty, an_val, x, check)
                     })
                     .collect();
-                let mut w = Writer::new(e.m.st_ref(), (1u64 << 40) + ((i as u64) << 28));
-                w.line(&header(None));
+                use crate::gate::{Part, Step, decl};
+                let mut steps = Vec::new();
                 // Each auxiliary declaration under its gate name, checked against the stock constant it stands
-                // for; the later parts mention it by its gate name, and the target by its own once it is written.
-                let write_aux = |w: &mut Writer, k: usize| {
-                    let (a, (an, an_ty, an_val, x, check, stock)) = (&aux[k], &aux_parts[k]);
-                    w.part(&json!({"leapPart": "aux", "stock": stock}).to_string());
-                    match a.kind {
-                        AuxKind::Thm => w.thm(*an, &a.lparams, a.ty, a.value),
-                        AuxKind::Def(_) => w.def(*an, &a.lparams, a.ty, a.value),
-                        AuxKind::Opaque => w.opaque(*an, &a.lparams, a.ty, a.value),
-                    }
+                // for; the later parts mention it by its gate name, and the target by its own once it is declared.
+                let aux_steps = |steps: &mut Vec<Step>, k: usize| {
+                    let (a, (an, an_ty, an_val, x, check)) = (&aux[k], &aux_parts[k]);
+                    steps.push(Step::Part("aux", Some(a.name)));
+                    let kind = match a.kind {
+                        AuxKind::Thm => Part::Thm,
+                        AuxKind::Def(_) => Part::Def,
+                        AuxKind::Opaque => Part::Opaque,
+                    };
+                    steps.push(Step::Decl(decl(*an, &a.lparams, a.ty, a.value, kind)));
                     // `auxty : T := @X.{us}`.
-                    w.part(r#"{"leapPart":"auxty"}"#);
-                    w.def(*an_ty, &a.lparams, a.ty, *x);
+                    steps.push(Step::Part("auxty", None));
+                    steps.push(Step::Decl(decl(*an_ty, &a.lparams, a.ty, *x, Part::Def)));
                     if let Some((vt, vv)) = check {
-                        w.part(r#"{"leapPart":"auxval"}"#);
-                        w.thm(*an_val, &a.lparams, *vt, *vv);
+                        steps.push(Step::Part("auxval", None));
+                        steps.push(Step::Decl(decl(*an_val, &a.lparams, *vt, *vv, Part::Thm)));
                     }
-                    w.rename(a.name, *an);
+                    steps.push(Step::Rename(a.name, *an));
                 };
                 for k in 0..d.aux_before {
-                    write_aux(&mut w, k);
+                    aux_steps(&mut steps, k);
                 }
-                w.part(r#"{"leapPart":"decl"}"#);
-                match d.kind {
-                    DeclKind::Theorem => w.thm(me, &d.lparams, d.ty, d.value),
-                    DeclKind::Opaque => w.opaque(me, &d.lparams, d.ty, d.value),
-                    _ => w.def(me, &d.lparams, d.ty, d.value),
-                }
+                steps.push(Step::Part("decl", None));
+                let kind = match d.kind {
+                    DeclKind::Theorem => Part::Thm,
+                    DeclKind::Opaque => Part::Opaque,
+                    _ => Part::Def,
+                };
+                steps.push(Step::Decl(decl(me, &d.lparams, d.ty, d.value, kind)));
                 // `ty : T := @X.{us}`.
-                w.part(r#"{"leapPart":"ty"}"#);
-                w.def(ty_name, &d.lparams, d.ty, x);
+                steps.push(Step::Part("ty", None));
+                steps.push(Step::Decl(decl(ty_name, &d.lparams, d.ty, x, Part::Def)));
                 if let Some((vt, vv)) = check {
                     // `val : ∀ P : T → Prop, P X → P v := fun P h => h`.
-                    w.part(r#"{"leapPart":"val"}"#);
-                    w.thm(val_name, &d.lparams, vt, vv);
+                    steps.push(Step::Part("val", None));
+                    steps.push(Step::Decl(decl(val_name, &d.lparams, vt, vv, Part::Thm)));
                 }
-                w.rename(target, me);
+                steps.push(Step::Rename(target, me));
                 for k in d.aux_before..aux.len() {
-                    write_aux(&mut w, k);
+                    aux_steps(&mut steps, k);
                 }
-                frag.write_all(w.out.as_bytes()).unwrap();
-                frag.flush().unwrap();
                 let core = crate::elab::lean_meta::core_tactics_json(&crate::elab::lean_meta::take_core_tactics::<crate::meta::Meta>());
                 let r = json!({"index": i, "name": tname, "ok": true, "instructions": instr, "coreTactics": core});
                 writeln!(res, "{r}").unwrap();
                 res.flush().unwrap();
+                gated.check(e.m.st_ref(), &block(None, steps));
                 if opts.verbose {
                     eprintln!("[{i}] ok {tname} ({} M) : {}", instr / 1_000_000, crate::pp::pp(&e.m, d.ty, 40));
                 }
@@ -179,13 +181,11 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, out_dir: &str, opts: &
                     Ex::Stuck => "stuck".to_string(),
                     Ex::AutoBound(n) => format!("unknown identifier '{}'", e.m.st().names.display(n)),
                 };
-                frag.write_all(header(Some(msg.clone())).as_bytes()).unwrap();
-                frag.write_all(b"\n").unwrap();
-                frag.flush().unwrap();
                 let core = crate::elab::lean_meta::core_tactics_json(&crate::elab::lean_meta::take_core_tactics::<crate::meta::Meta>());
                 let r = json!({"index": i, "name": tname, "ok": false, "error": msg, "instructions": instr, "coreTactics": core});
                 writeln!(res, "{r}").unwrap();
                 res.flush().unwrap();
+                gated.check(e.m.st_ref(), &block(Some(msg.clone()), Vec::new()));
                 if opts.verbose {
                     eprintln!("[{i}] FAIL {tname}: {}", msg.chars().take(300).collect::<String>());
                 }
@@ -194,7 +194,6 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, out_dir: &str, opts: &
     }
     crate::elab::lean_meta::end_declaration::<crate::meta::Meta>();
     e.m.qlog_finish();
-    frag.flush().unwrap();
     res.flush().unwrap();
     eprintln!("elaborated {ok} of {n}; {:.3} G instructions", total_instr as f64 / 1e9);
 }

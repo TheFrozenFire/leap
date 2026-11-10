@@ -97,6 +97,8 @@ kinds! {
     definition = "Lean.Parser.Command.definition",
     initialize = "Lean.Parser.Command.initialize",
     abbrev = "Lean.Parser.Command.abbrev",
+    inductive = "Lean.Parser.Command.inductive",
+    structure = "Lean.Parser.Command.structure",
     instance = "Lean.Parser.Command.instance",
     decl_val_simple = "Lean.Parser.Command.declValSimple",
     decl_val_eqns = "Lean.Parser.Command.declValEqns",

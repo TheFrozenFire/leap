@@ -3,6 +3,8 @@ pub mod ac;
 pub mod app;
 pub mod binders;
 pub mod command;
+pub mod constructions;
+mod inductive;
 pub mod congr;
 pub mod conv;
 pub mod decl;
@@ -116,6 +118,8 @@ pub struct Elab<C: Core> {
     /// Whether commands come from a file being built (`new_file`), rather than a corpus preamble's replay, whose
     /// effects are already in the snapshot.
     pub in_file: bool,
+    /// The subobject fields of the structure being elaborated (`toP`, `P`), in `extends` order.
+    pub struct_subobjects: Vec<(Name, Name)>,
     /// The short name of the declaration being elaborated (Lean's `shortDeclName`), for recursive calls.
     pub decl_short: Name,
     /// The enclosing scopes, outermost first.
@@ -195,6 +199,8 @@ pub struct Elab<C: Core> {
     pub aux_name_base: Name,
     /// The next index of Lean's declaration name generator for `aux_name_base` (`DeclNameGenerator.idx`).
     pub aux_name_idx: usize,
+    /// The declaration name generator's branch indices (Lean's `parentIdxs`), outermost first.
+    pub aux_name_parents: Vec<usize>,
     /// Whether the declaration's module is a `module` file (Lean's `env.header.isModule`).
     pub module_file: bool,
     /// Whether elaboration is in an exporting context (Lean's `env.isExporting`): auxiliary declarations made
@@ -219,6 +225,7 @@ impl<C: Core> Elab<C> {
             new_namespaces: Vec::new(),
             new_entries: Vec::new(),
             in_file: false,
+            struct_subobjects: Vec::new(),
             decl_short: Name::ANON,
             effects: command::CommandEffects::default(),
             parser_view: None,
@@ -253,6 +260,7 @@ impl<C: Core> Elab<C> {
             decl_name: Name::ANON,
             aux_name_base: Name::ANON,
             aux_name_idx: 1,
+            aux_name_parents: Vec::new(),
             module_file: false,
             exporting: true,
             pending_matcher: None,

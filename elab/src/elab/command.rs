@@ -3,7 +3,7 @@
 use super::decl::Var;
 use super::{Elab, Scope};
 use crate::core::Core;
-use crate::meta::{R, err};
+use crate::meta::{Ex, R, err};
 use crate::name::Name;
 use crate::parse::stx::Stx;
 use crate::syntax::Syntax;
@@ -79,6 +79,12 @@ impl<C: Core> Elab<C> {
     }
 
     fn elab_command_core(&mut self, stx: &Stx) -> R<()> {
+        // Lean's `elabChoice`: the alternatives in order, the next one only on `unsupportedSyntax`, which
+        // `elabCommand` never lets out (no elaborator, or all of them declining, is an error of its own); so the
+        // first alternative, its error the command's.
+        if stx.node_kind() == Some(self.k.choice) {
+            return self.elab_command_core(&stx.args()[0]);
+        }
         // `cmd₁ in cmd₂` is Lean's macro for `section cmd₁ cmd₂ end`.
         if stx.node_kind() == Some(self.k.in_cmd) {
             let ns = self.scope.ns;
@@ -138,6 +144,9 @@ impl<C: Core> Elab<C> {
         let mods = c.arg(0);
         let d = c.arg(1);
         let k = d.kind();
+        if k == self.k.inductive || k == self.k.structure {
+            return self.file_inductive(c);
+        }
         if k != self.k.theorem && k != self.k.definition && k != self.k.abbrev {
             return err(format!("declaration not supported: {}", self.m.st_ref().names.display(k)));
         }
@@ -145,22 +154,13 @@ impl<C: Core> Elab<C> {
             return err("unsafe and partial declarations not supported yet");
         }
         let private = mods.arg(2).has_atom("private");
-        let id = d.arg(1).arg(0).ident_name().unwrap_or(Name::ANON);
-        let id = self.m.st().names.erase_macro_scopes(id);
-        let root = self.m.k().root_prefix;
-        let name = match self.m.st().names.strip_prefix(root, id) {
-            Some(n) => n,
-            None => self.m.st().names.append(self.scope.ns, id),
-        };
-        let name = if private { self.mk_private_name(name) } else { name };
-        if self.m.find(name).is_some() {
-            return err(format!("'{}' has already been declared", self.m.st_ref().names.display(name)));
-        }
+        let name = self.file_decl_name(c)?;
         self.reset();
         self.m.set_hidden(&[name]);
         self.decl_name = name;
         self.aux_name_base = name;
         self.aux_name_idx = 1;
+        self.aux_name_parents.clear();
         self.exporting = !private;
         let vars = self.scope.vars.clone();
         let scope = self.scope.clone();
@@ -226,6 +226,270 @@ impl<C: Core> Elab<C> {
             self.new_entries.push(rec);
         }
         Ok(())
+    }
+
+    /// Lean's `mkDeclName` for the declaration command `c` of a file: its identifier in the current namespace, or
+    /// at the root under `_root_`, private under `private`; an error when the name is taken.
+    fn file_decl_name(&mut self, c: &Syntax) -> R<Name> {
+        let private = c.arg(0).arg(2).has_atom("private");
+        let id = c.arg(1).arg(1).arg(0).ident_name().unwrap_or(Name::ANON);
+        let id = self.m.st().names.erase_macro_scopes(id);
+        let root = self.m.k().root_prefix;
+        let name = match self.m.st().names.strip_prefix(root, id) {
+            Some(n) => n,
+            None => self.m.st().names.append(self.scope.ns, id),
+        };
+        let name = if private { self.mk_private_name(name) } else { name };
+        if self.m.find(name).is_some() {
+            return err(format!("'{}' has already been declared", self.m.st_ref().names.display(name)));
+        }
+        Ok(name)
+    }
+
+    /// Lean's `elabInductives` for one `inductive` command of a file: the block elaborated (`elab_inductive`) and
+    /// declared through the kernel, which adds the type, its constructors and its recursor.
+    fn file_inductive(&mut self, c: &Syntax) -> R<()> {
+        let mods = c.arg(0);
+        if mods.has_atom("unsafe") || mods.has_atom("partial") || mods.arg(1).nargs() > 0 {
+            return err("inductive modifiers not supported yet");
+        }
+        let private = mods.arg(2).has_atom("private");
+        let name = self.file_decl_name(c)?;
+        self.reset();
+        self.m.set_hidden(&[name]);
+        self.decl_name = name;
+        self.exporting = !private;
+        let vars = self.scope.vars.clone();
+        let scope = self.scope.clone();
+        self.m.set_scope(&scope.active, &scope.local_instances, &scope.erased_instances);
+        let d = c.arg(1);
+        let ctors = d.arg(4);
+        let r = if d.kind() == self.k.inductive {
+            self.elab_inductive(&d, super::inductive::Ctors::Inductive(&ctors), name, &vars)
+        } else {
+            let parents = d.arg(3);
+            let class = d.arg(0).has_atom("class");
+            self.elab_inductive(&d, super::inductive::Ctors::Structure { block: &ctors, parents: &parents, class }, name, &vars)
+        };
+        self.scope = scope;
+        let block = r?;
+        // `addDecl`: the kernel declares the block and adds its types, constructors and recursor.
+        let exported = if !self.module_file {
+            crate::modules::Exported::AsIs
+        } else if private {
+            crate::modules::Exported::Absent
+        } else {
+            crate::modules::Exported::AsIs
+        };
+        self.m.declare_inductive(&block, exported).map_err(Ex::Error)?;
+        // The type was hidden only while it was elaborated; its constructions and the commands after it see it.
+        self.m.set_hidden(&[]);
+        let mut names: Vec<Name> = block.iter().map(|c| c.name).collect();
+        names.push(self.m.st().names.str(name, "rec"));
+        for n in names {
+            self.register_name_prefixes(n)?;
+            let added = self.m.env().get(n).cloned().expect("a constant declare_inductive added");
+            self.effects.consts.push(added);
+        }
+        let structure = c.arg(1).kind() == self.k.structure;
+        let class = structure && c.arg(1).arg(0).has_atom("class");
+        self.add_constructions(name, exported)?;
+        if structure {
+            self.add_structure(name, class, exported)?;
+        }
+        let deriving = if c.arg(1).kind() == self.k.inductive { c.arg(1).arg(6) } else { c.arg(1).arg(5) };
+        if deriving.arg(0).nargs() > 0 {
+            return err("deriving not supported yet");
+        }
+        Ok(())
+    }
+
+    /// A constant a command derives (`addDecl`), its name's prefixes registered, with the records Lean's
+    /// constructions give it: `reducible`, `protected`, `auxRecursor`, `elabAsElim`.
+    fn add_derived(&mut self, c: crate::env::Const, exported: crate::modules::Exported, tags: &[&str]) -> R<()> {
+        let n = c.name;
+        self.m.add_const(c, exported);
+        self.register_name_prefixes(n)?;
+        let added = self.m.env().get(n).cloned().expect("a constant add_const added");
+        self.effects.consts.push(added);
+        let nj = crate::run::name_json(&self.m.st_ref().names, n);
+        for t in tags {
+            let rec = match *t {
+                "reducible" => serde_json::json!({ "reducibility": nj, "status": "reducible", "scope": null }),
+                "protected" => serde_json::json!({ "protected": nj }),
+                "auxRecursor" => serde_json::json!({ "auxRecursor": nj }),
+                "elabAsElim" => serde_json::json!({ "elabAsElim": nj }),
+                _ => unreachable!("a construction's record"),
+            };
+            self.new_entries.push(rec);
+        }
+        Ok(())
+    }
+
+    /// Lean's `mkAuxConstructions` for the inductive type `ind`: `casesOn`, `recOn`, `ctorIdx`, and `ctorElimType`,
+    /// `ctorElim` and the constructors' `elim`, with their records.
+    fn add_constructions(&mut self, ind: Name, exported: crate::modules::Exported) -> R<()> {
+        let c = self.mk_cases_on(ind)?;
+        self.add_derived(c, exported, &["reducible", "auxRecursor"])?;
+        let c = self.mk_rec_on(ind)?;
+        self.add_derived(c, exported, &["reducible", "protected", "auxRecursor"])?;
+        if let Some(c) = self.mk_ctor_idx(ind)? {
+            self.add_derived(c, exported, &["protected"])?;
+        }
+        let elims = self.mk_ctor_elims(ind)?;
+        for c in elims {
+            let last = self.m.st_ref().names.last_str(c.name).unwrap_or_default().to_string();
+            let tags: &[&str] = match last.as_str() {
+                "ctorElimType" => &["reducible", "protected"],
+                "ctorElim" => &["reducible", "protected", "auxRecursor"],
+                _ => &["reducible", "elabAsElim", "protected", "auxRecursor"],
+            };
+            self.add_derived(c, exported, tags)?;
+        }
+        // Lean's `mkNoConfusion`, for a type that eliminates into every universe and is not a proposition.
+        let cases_on = self.m.st().names.str(ind, "casesOn");
+        let large = self.m.env().get(cases_on).map(|c| c.lparams.len()) > self.m.env().get(ind).map(|c| c.lparams.len());
+        let prop = {
+            let mut t = self.m.env().get(ind).map(|c| c.ty).expect("an inductive type");
+            while let crate::expr::E::Pi(_, _, _, b) = self.m.st_ref().get(t) {
+                t = b;
+            }
+            matches!(self.m.st_ref().get(t), crate::expr::E::Sort(l) if l == crate::level::LevelStore::ZERO)
+        };
+        if self.is_enum_type(ind) {
+            let (t, c) = self.mk_no_confusion_enum(ind)?;
+            self.add_derived(t, exported, &["reducible"])?;
+            let n = c.name;
+            self.add_derived(c, exported, &["reducible"])?;
+            let rec = serde_json::json!({ "noConfusion": crate::run::name_json(&self.m.st_ref().names, n), "arity": 4, "lhs": 1, "rhs": 2 });
+            self.new_entries.push(rec);
+        } else if large && !prop {
+            let t = self.mk_no_confusion_type(ind)?;
+            self.add_derived(t, exported, &["reducible", "protected"])?;
+            let c = self.mk_no_confusion_const(ind)?;
+            let n = c.name;
+            self.add_derived(c, exported, &["reducible", "protected"])?;
+            let Some(crate::env::Kind::Induct { nparams, nindices, .. }) = self.m.env().get(ind).map(|c| c.kind.clone()) else { unreachable!("an inductive type") };
+            let k = nparams + nindices + 1;
+            let rec = serde_json::json!({ "noConfusion": crate::run::name_json(&self.m.st_ref().names, n), "arity": 1 + 3 * k, "lhs": nparams + nindices + 1, "rhs": 2 * nparams + 2 * nindices + 2 });
+            self.new_entries.push(rec);
+            for (c, arity, fields) in self.mk_no_confusion_ctors(ind)? {
+                let n = c.name;
+                self.add_derived(c, exported, &["reducible"])?;
+                let rec = serde_json::json!({ "noConfusion": crate::run::name_json(&self.m.st_ref().names, n), "arity": arity, "fields": fields });
+                self.new_entries.push(rec);
+            }
+        }
+        Ok(())
+    }
+
+    /// Lean's structure finalization: the projections (`mkProjections`) with their projection records, the
+    /// structure's record (`registerStructure`, `setStructureParents`), and a class's (`addClass`).
+    fn add_structure(&mut self, s: Name, class: bool, exported: crate::modules::Exported) -> R<()> {
+        let Some(crate::env::Kind::Induct { nparams, ctors, .. }) = self.m.env().get(s).map(|c| c.kind.clone()) else {
+            return err("not an inductive type");
+        };
+        let ctor = ctors[0];
+        let projs = self.mk_projections(s, class)?;
+        let names = |me: &Self, n: Name| crate::run::name_json(&me.m.st_ref().names, n);
+        let subobjects = self.struct_subobjects.clone();
+        let mut fields = Vec::new();
+        let mut field_names = Vec::new();
+        // The field binder kinds, from the constructor's binders after the parameters.
+        let mut bis = Vec::new();
+        {
+            let mut t = self.m.env().get(ctor).map(|c| c.ty).expect("a constructor");
+            let mut k = 0;
+            while let crate::expr::E::Pi(_, bi, _, b) = self.m.st_ref().get(t) {
+                if k >= nparams {
+                    bis.push(bi);
+                }
+                k += 1;
+                t = b;
+            }
+        }
+        for (i, (c, reducible)) in projs.into_iter().enumerate() {
+            let pname = c.name;
+            let f = self.m.st_ref().names.last_str(pname).map(|x| x.to_string()).unwrap_or_default();
+            let fname = self.m.n(&f);
+            self.add_derived(c, exported, if reducible { &["reducible"] } else { &[] })?;
+            let rec = serde_json::json!({ "projection": names(self, pname), "ctor": names(self, ctor), "nparams": nparams, "i": i, "fromClass": class });
+            self.new_entries.push(rec);
+            let sub = subobjects.iter().find(|(p, _)| *p == fname).map(|(_, q)| names(self, *q));
+            let bi = match bis.get(i) {
+                Some(crate::expr::BI::Implicit) => "implicit",
+                Some(crate::expr::BI::StrictImplicit) => "strictImplicit",
+                Some(crate::expr::BI::Inst) => "instImplicit",
+                _ => "default",
+            };
+            fields.push(serde_json::json!({
+                "autoParam": null, "binderInfo": bi, "default": null, "inheritedDefault": null,
+                "name": names(self, fname), "projFn": names(self, pname), "subobject": sub,
+            }));
+            field_names.push(names(self, fname));
+        }
+        // Lean's C3 resolution order: the structure, then its parents' orders merged.
+        let mut lists: Vec<Vec<Name>> = Vec::new();
+        let mut parents = Vec::new();
+        for &(proj, p) in &subobjects {
+            let order = self.m.info().structures.get(&p).map(|si| si.resolution_order.clone()).unwrap_or_default();
+            lists.push(if order.is_empty() { vec![p] } else { order });
+            let pj = self.m.st().names.append(s, proj);
+            parents.push(serde_json::json!({ "projFn": names(self, pj), "structName": names(self, p), "subobject": true }));
+        }
+        lists.push(subobjects.iter().map(|&(_, p)| p).collect());
+        let mut order = vec![s];
+        loop {
+            lists.retain(|l| !l.is_empty());
+            if lists.is_empty() {
+                break;
+            }
+            let Some(head) = lists.iter().map(|l| l[0]).find(|&h| !lists.iter().any(|l| l[1..].contains(&h))) else {
+                return err("structure resolution order: inconsistent parents not supported yet");
+            };
+            order.push(head);
+            for l in lists.iter_mut() {
+                if l[0] == head {
+                    l.remove(0);
+                }
+            }
+        }
+        // Lean's `mkFlatCtor`, here for a structure without parents.
+        if subobjects.is_empty() {
+            let c = self.mk_flat_ctor(s)?;
+            self.add_derived(c, exported, &[])?;
+        }
+        let order: Vec<_> = order.iter().map(|&n| names(self, n)).collect();
+        let rec = serde_json::json!({ "structure": names(self, s), "fieldNames": field_names, "fields": fields, "parents": parents, "resolutionOrder": order });
+        self.new_entries.push(rec);
+        if class {
+            if !subobjects.is_empty() {
+                return err("class parents' instances not supported yet");
+            }
+            let out_params = self.out_params(s);
+            if !out_params.is_empty() {
+                return err("classes with out-parameters not supported yet");
+            }
+            let rec = serde_json::json!({ "class": names(self, s), "outParams": out_params, "outLevelParams": [] });
+            self.new_entries.push(rec);
+        }
+        Ok(())
+    }
+
+    /// The positions of the binders of `c`'s type that are out-parameters (`outParam T`).
+    fn out_params(&mut self, c: Name) -> Vec<u32> {
+        let mut t = self.m.env().get(c).map(|k| k.ty).expect("a constant");
+        let mut out = Vec::new();
+        let mut i = 0;
+        while let crate::expr::E::Pi(_, _, d, b) = self.m.st_ref().get(t) {
+            let h = self.m.st().app_args(d).0;
+            if matches!(self.m.st_ref().get(h), crate::expr::E::Const(n, _) if self.m.st_ref().names.display(n) == "outParam") {
+                out.push(i);
+            }
+            i += 1;
+            t = b;
+        }
+        out
     }
 
     /// Lean's attribute application in a file: `inst`, an `attrInstance`, applied to the constant `decl`, its

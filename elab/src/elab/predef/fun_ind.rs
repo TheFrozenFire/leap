@@ -825,30 +825,8 @@ impl<C: Core> Elab<C> {
         let decls = self.m.ctx_fvars(lctx);
         let mut g = g;
         for &x in &decls[idx + 1..] {
-            g = self.heq_to_eq(g, x)?;
+            g = self.heq_to_eq(g, x)?.1;
         }
-        Ok(g)
-    }
-
-    /// Lean's `heqToEq`: a heterogeneous equation between terms of definitionally equal types made homogeneous.
-    fn heq_to_eq(&mut self, g: u32, x: u32) -> R<u32> {
-        self.goal_type(g);
-        let d = self.m.fdecl(x).clone();
-        let t = self.m.whnf(d.ty);
-        let (hf, args) = self.m.st_ref().app_args(t);
-        if !(args.len() == 4 && self.m.st_ref().const_name(hf) == Some(self.m.n("HEq"))) {
-            return Ok(g);
-        }
-        if !self.m.is_def_eq(args[0], args[2])? {
-            return Ok(g);
-        }
-        let u = self.m.get_level(args[0])?;
-        let xe = self.m.st().fvar(x);
-        let pr = self.mk_const_app("eq_of_heq", &[u], &[args[0], args[1], args[3], xe]);
-        let eq = self.mk_eq(args[1], args[3])?;
-        let g = self.assert_hyp(g, d.name, eq, pr)?;
-        let g = self.try_clear(g, x);
-        let (_, g) = self.intro_n(g, 1, &[], false, true)?;
         Ok(g)
     }
 
