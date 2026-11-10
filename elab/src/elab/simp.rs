@@ -2944,7 +2944,7 @@ impl<C: Core> Elab<C> {
     fn local_proof_keys_val(&mut self, p: LocalProof) -> R<Option<(Vec<crate::meta::discr::Key>, bool)>> {
         let s = self.m.save();
         self.m.enter_depth();
-        let r = self.local_proof(p).and_then(|v| self.thm_keys(v));
+        let r = self.local_proof(p).and_then(|v| self.thm_keys(v, false));
         self.m.exit_depth();
         self.m.restore(s);
         r
@@ -3068,7 +3068,7 @@ impl<C: Core> Elab<C> {
     /// The theorems of the term `h` over the universe parameters `ps`.
     fn add_term_thm(&mut self, ctx: &mut SimpCtx, h: Expr, ps: Levels, inv: bool, pre: bool, origin: Option<Name>, prio: u32) -> R<()> {
         for p in self.preprocess(h, inv)? {
-            let Some((keys, perm)) = self.thm_keys(p)? else { continue };
+            let Some((keys, perm)) = self.thm_keys(p, ctx.cfg.zeta_delta)? else { continue };
             // `mkSimpTheoremFromExpr` indexes a proof term with `noIndexAtArgs`: the arguments of
             // its left side's head are wildcards.
             use crate::meta::discr::Key;
@@ -3083,8 +3083,9 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// The discrimination tree path of the left side of a theorem's equation.
-    pub(super) fn thm_keys(&mut self, val: Expr) -> R<Option<(Vec<crate::meta::discr::Key>, bool)>> {
+    /// The discrimination tree path of the left side of a theorem's equation, under the index configuration's
+    /// `zetaDelta` (Lean's `simpGlobalConfig`, or a simp call's `indexConfig` for its local hypotheses).
+    pub(super) fn thm_keys(&mut self, val: Expr, zeta_delta: bool) -> R<Option<(Vec<crate::meta::discr::Key>, bool)>> {
         let s = self.m.save();
         self.m.enter_depth();
         let r = (|| {
@@ -3096,7 +3097,7 @@ impl<C: Core> Elab<C> {
             let lhs = self.m.instantiate_mvars(lhs);
             let rhs = self.m.instantiate_mvars(rhs);
             let perm = self.is_perm(lhs, rhs, &mut FxHashMap::default());
-            let keys = self.with_simp_index(|me| me.m.dt_path(lhs))?;
+            let keys = self.with_simp_index(|me| me.m.with_zeta_delta(zeta_delta, Default::default(), |m| m.dt_path(lhs)))?;
             if self.trace_simp {
                 eprintln!("  keys of {}: {:?}", self.show(lhs), keys);
             }

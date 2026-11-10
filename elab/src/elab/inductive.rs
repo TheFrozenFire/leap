@@ -767,10 +767,11 @@ impl<C: Core> Elab<C> {
 }
 
 impl<C: Core> Elab<C> {
-    /// Lean's `mkFlatCtor` for a structure `s` without parents: `s.mk._flat_ctor := fun params fields => s.mk
-    /// params fields`, the parameters with the header's binder kinds and the fields with theirs, its type's
-    /// parameters implicit where inferable.
-    pub(super) fn mk_flat_ctor(&mut self, s: Name) -> R<Const> {
+    /// Lean's `mkFlatCtor`: `s.mk._flat_ctor := fun params fields => s.mk params fields`, the parameters with the
+    /// header's binder kinds and the fields with theirs, its type's parameters implicit where inferable. A subobject
+    /// field `toP` (of `subobjects`) contributes the fields of `P`'s flat constructor in its place and its value
+    /// `P.mk …` as the constructor's argument; the result is in Lean's field normal form over `ancestors`.
+    pub(super) fn mk_flat_ctor(&mut self, s: Name, subobjects: &[(Name, Name)], ancestors: &[Name]) -> R<Const> {
         let Some(info) = self.m.env().get(s).cloned() else { return err("not an inductive type") };
         let Kind::Induct { nparams, ctors, .. } = info.kind.clone() else { return err("not an inductive type") };
         let Some(ctor) = self.m.env().get(ctors[0]).cloned() else { return err("no constructor") };
@@ -794,24 +795,126 @@ impl<C: Core> Elab<C> {
             t = self.m.st().instantiate1(b, h);
         }
         let mut fields = Vec::new();
+        let mut args = xs.clone();
         while let E::Pi(x, bi, d, b) = self.m.st_ref().get(t) {
             let x = self.m.st().names.erase_macro_scopes(x);
-            let h = self.m.push_local(x, d, None, bi, false);
-            fields.push(h);
-            t = self.m.st().instantiate1(b, h);
+            let v = match subobjects.iter().find(|&&(proj, _)| proj == x) {
+                Some(&(_, p)) => self.flat_parent_fields(p, d, &mut fields)?,
+                None => {
+                    let h = self.m.push_local(x, d, None, bi, false);
+                    fields.push(h);
+                    h
+                }
+            };
+            args.push(v);
+            t = self.m.st().instantiate1(b, v);
         }
         let k = self.m.st().cnst(ctor.name, &lvls);
-        let mut args = xs.clone();
-        args.extend(&fields);
         let app = self.m.st().apps(k, &args);
         let mut bs = xs;
         bs.extend(&fields);
         let value = self.m.mk_lambda(&bs, app)?;
+        let value = self.reduce_field_projs(value, ancestors);
         let ty = self.m.infer(value)?;
         let ty = self.infer_implicit(ty, np);
         self.m.set_lctx(lctx);
         let name = self.m.st().names.str(ctor.name, "_flat_ctor");
         Ok(Const { name, lparams: info.lparams.clone(), ty, kind: Kind::Def { value, hints: crate::env::Hints::Abbrev }, unsafe_: info.unsafe_ })
+    }
+
+    /// The fields of the parent `p` at the subobject type `ty` (`p` applied to its parameters), as locals pushed onto
+    /// `fields` with the binders of `p`'s flat constructor, and the parent's value in them.
+    fn flat_parent_fields(&mut self, p: Name, ty: Expr, fields: &mut Vec<Expr>) -> R<Expr> {
+        let (head, params) = self.m.st().app_args(ty);
+        let E::Const(_, us) = self.m.st_ref().get(head) else { return err("a subobject field's type is not a structure") };
+        let ctor = match self.m.find(p).map(|k| k.kind.clone()) {
+            Some(Kind::Induct { ctors, .. }) => ctors.first().copied(),
+            _ => None,
+        };
+        let flat = ctor.map(|c| self.m.st().names.str(c, "_flat_ctor"));
+        let Some(c) = flat.and_then(|f| self.m.find(f).cloned()) else {
+            return err(format!("parent `{}` has no flat constructor", self.m.st_ref().names.display(p)));
+        };
+        let Some(v) = c.value() else { return err("a flat constructor is not a definition") };
+        let us = self.m.st_ref().lv.list_get(us).to_vec();
+        let v = self.m.st().instantiate_lparams(v, &c.lparams, &us);
+        let mut v = self.m.st().beta(v, &params);
+        while let E::Lam(x, bi, d, b) = self.m.st_ref().get(v) {
+            let h = self.m.push_local(x, d, None, bi, false);
+            fields.push(h);
+            v = self.m.st().instantiate1(b, h);
+        }
+        Ok(v)
+    }
+
+    /// Lean's `reduceFieldProjs`: applications of projection functions of the structures `ancestors` to their
+    /// constructors reduced to the field, bottom-up, each result visited again.
+    fn reduce_field_projs(&mut self, e: Expr, ancestors: &[Name]) -> Expr {
+        let mut cache = rustc_hash::FxHashMap::default();
+        self.reduce_field_projs_go(e, ancestors, &mut cache)
+    }
+
+    fn reduce_field_projs_go(&mut self, e: Expr, ancestors: &[Name], cache: &mut rustc_hash::FxHashMap<Expr, Expr>) -> Expr {
+        if let Some(&r) = cache.get(&e) {
+            return r;
+        }
+        let r = match self.m.st_ref().get(e) {
+            E::App(..) => {
+                let (f, args) = self.m.st_ref().app_args(e);
+                let args = args.to_vec();
+                let f = self.reduce_field_projs_go(f, ancestors, cache);
+                let args: Vec<Expr> = args.iter().map(|&a| self.reduce_field_projs_go(a, ancestors, cache)).collect();
+                match self.field_proj_step(f, &args, ancestors) {
+                    Some(r) => self.reduce_field_projs_go(r, ancestors, cache),
+                    None => self.m.st().apps(f, &args),
+                }
+            }
+            E::Lam(x, bi, t, b) => {
+                let t = self.reduce_field_projs_go(t, ancestors, cache);
+                let b = self.reduce_field_projs_go(b, ancestors, cache);
+                self.m.st().lam(x, bi, t, b)
+            }
+            E::Pi(x, bi, t, b) => {
+                let t = self.reduce_field_projs_go(t, ancestors, cache);
+                let b = self.reduce_field_projs_go(b, ancestors, cache);
+                self.m.st().pi(x, bi, t, b)
+            }
+            E::Let(x, t, v, b, nd) => {
+                let t = self.reduce_field_projs_go(t, ancestors, cache);
+                let v = self.reduce_field_projs_go(v, ancestors, cache);
+                let b = self.reduce_field_projs_go(b, ancestors, cache);
+                self.m.st().mk(E::Let(x, t, v, b, nd))
+            }
+            E::MData(kv, x) => {
+                let x = self.reduce_field_projs_go(x, ancestors, cache);
+                self.m.st().mk(E::MData(kv, x))
+            }
+            E::Proj(n, i, x) => {
+                let x = self.reduce_field_projs_go(x, ancestors, cache);
+                self.m.st().mk(E::Proj(n, i, x))
+            }
+            _ => e,
+        };
+        cache.insert(e, r);
+        r
+    }
+
+    /// `f args` reduced when `f` is a projection function of one of `ancestors` and its structure argument a full
+    /// application of the constructor.
+    fn field_proj_step(&mut self, f: Expr, args: &[Expr], ancestors: &[Name]) -> Option<Expr> {
+        let E::Const(c, _) = self.m.st_ref().get(f) else { return None };
+        let p = self.m.info().projections.get(&c).copied()?;
+        let Some(Kind::Ctor { induct, nparams, nfields, .. }) = self.m.find(p.ctor).map(|k| k.kind.clone()) else { return None };
+        if !ancestors.contains(&induct) {
+            return None;
+        }
+        let &major = args.get(p.nparams as usize)?;
+        let (h, margs) = self.m.st_ref().app_args(major);
+        if !matches!(self.m.st_ref().get(h), E::Const(k, _) if k == p.ctor) || margs.len() != (nparams + nfields) as usize {
+            return None;
+        }
+        let field = margs[(p.nparams + p.i) as usize];
+        Some(self.m.st().apps(field, &args[p.nparams as usize + 1..]))
     }
 }
 

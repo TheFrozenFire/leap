@@ -489,11 +489,8 @@ impl<C: Core> Elab<C> {
                 }
             }
         }
-        // Lean's `mkFlatCtor`, here for a structure without parents.
-        if subobjects.is_empty() {
-            let c = self.mk_flat_ctor(s)?;
-            self.add_derived(c, exported, &[])?;
-        }
+        let c = self.mk_flat_ctor(s, &subobjects, &order[1..])?;
+        self.add_derived(c, exported, &[])?;
         // Lean's `addDefaults`: `S.x._default`, the default value as an abbreviation over the parameters and the
         // fields it uses.
         let lparams = self.m.env().get(s).map(|c| c.lparams.clone()).expect("the structure");
@@ -519,14 +516,38 @@ impl<C: Core> Elab<C> {
         let rec = serde_json::json!({ "structure": names(self, s), "fieldNames": field_names, "fields": fields, "parents": parents, "resolutionOrder": order });
         self.new_entries.push(rec);
         if class {
-            if !subobjects.is_empty() {
-                return err("class parents' instances not supported yet");
-            }
+            self.add_parent_instances(s, &subobjects)?;
             let out_params = self.out_params(s);
             if !out_params.is_empty() {
                 return err("classes with out-parameters not supported yet");
             }
             let rec = serde_json::json!({ "class": names(self, s), "outParams": out_params, "outLevelParams": [] });
+            self.new_entries.push(rec);
+        }
+        Ok(())
+    }
+
+    /// The class `s`'s parents that are classes (Lean's `addParentInstances`, after its subobject projections to
+    /// classes are made instance-reducible): those not an ancestor of another such parent, their projections global
+    /// instances of default priority.
+    fn add_parent_instances(&mut self, s: Name, subobjects: &[(Name, Name)]) -> R<()> {
+        let names = |me: &Self, n: Name| crate::run::name_json(&me.m.st_ref().names, n);
+        let mut inst_parents = Vec::new();
+        for &(field, p) in subobjects {
+            if !self.m.info().classes.contains_key(&p) {
+                continue;
+            }
+            let proj = self.m.st().names.append(s, field);
+            let rec = serde_json::json!({ "reducibility": names(self, proj), "status": "instanceReducible", "scope": null });
+            self.new_entries.push(rec);
+            inst_parents.push((proj, p));
+        }
+        let orders: Vec<Vec<Name>> = inst_parents.iter().map(|&(_, p)| self.m.info().structures.get(&p).map(|si| si.resolution_order.clone()).unwrap_or_default()).collect();
+        for &(proj, p) in &inst_parents {
+            if orders.iter().any(|o| o.iter().skip(1).any(|&a| a == p)) {
+                continue;
+            }
+            let rec = self.instance_record(proj, 1000)?;
             self.new_entries.push(rec);
         }
         Ok(())
