@@ -174,6 +174,7 @@ import Proof.Inductive.ParameterTelescopeCount
 import Proof.Inductive.PhaseSourceIssuance
 import Proof.Inductive.PiOpeningIntegration
 import Proof.Inductive.PiOpeningInterface
+import Proof.Inductive.PositiveIndependence
 import Proof.Inductive.PreActivationCertificates
 import Proof.Inductive.PreActivationChecks
 import Proof.Inductive.ProvisionalConstructorMetadata
