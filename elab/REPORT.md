@@ -47,6 +47,8 @@ The term elaborator ports postponement (postponed terms and delayed coercions ar
 
 Declarations follow Lean's command elaborator: scope commands of the preamble (`variable`, `open`, `namespace`, local attributes), section variables included as Lean includes them, universe names in declaration order with `Type*`/`Category*` names inserted where Lean inserts them, and `levelMVarToParam` on the result.
 
+Private-name resolution checks the current module before its effective `import all` modules, in environment order. Imported private names resolve only in a non-exporting context of a `module` file; ordinary imports retain their public visibility.
+
 `apply` and `rw` postpone failed instance arguments and retry them when a later instance resolves out-parameters. `get_elem_tactic` runs the imported polymorphic-range extension before the Fin rule, simplifying range membership, vector and slice sizes before `omega`; failed alternatives restore implicit-name errors with the elaboration state.
 
 Array literal patterns split on the literal lengths, expose elements with `Array.getLit` and substitute `Array.toArrayLit_eq`; nested patterns, polymorphic elements, dependent targets and catchall branches use the same matcher compilation.
