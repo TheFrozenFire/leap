@@ -192,12 +192,6 @@ impl<C: Core> Elab<C> {
             let su = self.smart_unfolding_pre_def(&p, pos)?;
             self.add_non_rec(su, target, &nr.heights, true)?;
         }
-        // Each function's recursion argument, which smart unfolding reduces on, and its record.
-        for (&n, &pos) in names.iter().zip(&nr.rec_arg_pos) {
-            self.m.info_mut().structural_rec.insert(n, pos as u32);
-            let rec = serde_json::json!({ "structuralRec": crate::run::name_json(&self.m.st_ref().names, n), "recArgPos": pos });
-            self.new_entries.push(rec);
-        }
         Ok(out)
     }
 
@@ -208,9 +202,6 @@ impl<C: Core> Elab<C> {
         let info = std::rc::Rc::new(fun_ind::RecEqnInfo::Wf { decl_names: names.clone(), non_rec: nr.unary.name, ap: nr.ap.clone(), perms: nr.perms.clone() });
         for &n in &names {
             self.rec_eqn_infos.insert(n, info.clone());
-            self.m.info_mut().wf_rec.insert(n);
-            let rec = serde_json::json!({ "wfRec": crate::run::name_json(&self.m.st_ref().names, n) });
-            self.new_entries.push(rec);
         }
         // `registerEqnsInfo` (`WF.eqnInfoExt`), unless the clique is all theorems or all propositions.
         if !clique.iter().all(|p| p.kind == DeclKind::Theorem) && !clique.iter().all(|p| self.m.is_prop(p.ty)) {
