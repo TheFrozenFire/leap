@@ -182,6 +182,15 @@ impl<H: Host> Q<'_, H> {
                 if self.kind(stx) == "Lean.Parser.Term.fun" && self.is_fun_match_quot(stx) {
                     return self.fun_match_alts(stx);
                 }
+                // A `do` `match`'s patterns are the `do` elaborator's, which makes a syntax match of them a term
+                // `match` (`expand_syntax_match`).
+                let kind = self.kind(stx);
+                if kind == "Lean.Parser.Term.doMatch" || kind == "Lean.Parser.Term.doCatchMatch" {
+                    let last = args.len() - 1;
+                    let mut a = args[..last].iter().map(|x| self.conv(x)).collect::<R<Vec<_>>>()?;
+                    a.push(self.conv_do_match_alts(&args[last])?);
+                    return Ok(Syntax::node(*k, a));
+                }
                 let a = args.iter().map(|x| self.conv(x)).collect::<R<Vec<_>>>()?;
                 Ok(Syntax::node(*k, a))
             }
@@ -529,8 +538,49 @@ impl<H: Host> Q<'_, H> {
         if !any_quot {
             return None;
         }
-        let discrs = arg(stx, 4).args().iter().filter(|d| !matches!(d, Stx::Atom(..))).map(|d| self.conv(&arg(d, 1))).collect::<R<Vec<_>>>();
+        let discrs = arg(stx, 3).args().iter().filter(|d| !matches!(d, Stx::Atom(..))).map(|d| self.conv(&arg(d, 1))).collect::<R<Vec<_>>>();
         Some(discrs.and_then(|ds| self.compile_alts(ds, &alts)))
+    }
+
+    /// A `do` `match`'s `matchAlts`: the right-hand sides converted, the patterns as written (their antiquotations'
+    /// terms converted).
+    fn conv_do_match_alts(&mut self, alts: &Stx) -> R<Syntax> {
+        let Stx::Node(_, k, args) = alts else { return self.conv(alts) };
+        let mut out = Vec::new();
+        for list in args.iter() {
+            let Stx::Node(_, lk, xs) = list else { return Err("unsupported syntax".into()) };
+            let mut ys = Vec::new();
+            for alt in xs.iter() {
+                let Stx::Node(_, ak, a) = alt else { return Err("unsupported syntax".into()) };
+                let groups = self.conv_pattern(&a[1])?;
+                ys.push(Syntax::node(*ak, vec![self.conv(&a[0])?, groups, self.conv(&a[2])?, self.conv(&a[3])?]));
+            }
+            out.push(Syntax::node(*lk, ys));
+        }
+        Ok(Syntax::node(*k, out))
+    }
+
+    /// A pattern as written, the terms of its antiquotations converted.
+    fn conv_pattern(&mut self, p: &Stx) -> R<Syntax> {
+        match p {
+            Stx::Node(_, k, args) if !self.is_antiquot(p) => Ok(Syntax::node(*k, args.iter().map(|x| self.conv_pattern(x)).collect::<R<Vec<_>>>()?)),
+            Stx::Node(_, k, args) => Ok(Syntax::node(*k, args.iter().map(|x| self.conv(x)).collect::<R<Vec<_>>>()?)),
+            _ => self.conv(p),
+        }
+    }
+
+    /// `match_syntax.expand` on a term `match` given as the elaborator's syntax, its right-hand sides as they are.
+    pub fn match_syntax_of(&mut self, m: &Syntax) -> R<Syntax> {
+        let discrs = m.arg(3).args().iter().filter(|d| d.atom_val().is_none()).map(|d| d.arg(1)).collect();
+        let mut alts = Vec::new();
+        for alt in m.arg(5).arg(0).args() {
+            let gs = alt.arg(1);
+            let groups: Vec<&Syntax> = gs.args().iter().filter(|g| g.atom_val().is_none()).collect();
+            let [g] = groups.as_slice() else { return Err("match alternative with several pattern groups".into()) };
+            let pats = g.args().iter().filter(|p| p.atom_val().is_none()).map(|p| self.pat(&Stx::of_syntax(p))).collect::<R<Vec<_>>>()?;
+            alts.push((pats, alt.arg(3)));
+        }
+        self.compile(discrs, alts)
     }
 
     /// The array of nodes an antiquotation splice `$[...]?`, `$[...]*` or `$[...],*` in a quotation stands for.

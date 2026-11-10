@@ -252,6 +252,17 @@ inductive HasType : Ctx → Fl → Expr → Ty → Fl → Fl → Prop
       Fl.callable Φa = true →
       HasType Γ (some Φ) (.call (.member o m) args) (res.subst (tps.zip targs))
         (Φa.map (·.afterCall Γ)) (Φa.map (·.afterCall Γ))
+  /-- `Array.isArray(x)`, with `A` holding the intrinsic `Array`, narrows the current type of `x`;
+  the built-in changes nothing. -/
+  | isArray : Γ.lookup a = some va → Φ.uninit.contains a = false → Φ.typeOf Γ a = some (.intrinsic "Array" c) →
+      Γ.lookup x = some vt → Φ.uninit.contains x = false → Φ.typeOf Γ x = some τ →
+      HasType Γ (some Φ) (.call (.member (.ident a) "isArray") [.expr (.ident x)]) .boolean
+        (Φ.refine x (τ.narrowArray true)) (Φ.refine x (τ.narrowArray false))
+  /-- Constructing with an intrinsic object, which runs no code of the program, without arguments
+  beyond its parameters: an error with a message. -/
+  | construct : HasType Γ (some Φ) callee (.intrinsic n c) t f → intrinsicConstruct n = some ps →
+      args.length ≤ ps.length → HasArgs Γ (Fl.val t f) args ps none Φa →
+      HasType Γ (some Φ) (.new callee args) .unknown Φa Φa
   /-- A call of a function value: the receiver is `undefined`. -/
   | call : isPropRef callee = false → HasType Γ (some Φ) callee (.fn tps recv ps rest res) ct cf →
       targs.length = tps.length → targs.all Γ.wf = true → Ty.argsAvoid recv ps rest res targs = true →

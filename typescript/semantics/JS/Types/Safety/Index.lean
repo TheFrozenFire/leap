@@ -172,6 +172,8 @@ theorem ValueHasType.arrayView {σ : List (String × Ty)} {b : Value} {e : Ty} {
   | function F | builtin _ F =>
     obtain ⟨_, _, _, _, _, rfl⟩ := hok.1
     simp [ObjTy.view, sub] at hview
+  | intrinsic _ =>
+    rcases ObjTy.intrinsic_view_sub hview with h | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, _, _, h⟩ <;> first | cases h | simp_all
 
 theorem run_getMember_number {call : CallFn} {l : Loc} {x : Number} {r : Option Property}
     (hs : StoreOK W s) (h : FindsProp s (.string x.toJSString) l r) :
@@ -249,6 +251,8 @@ theorem ValueHasType.tupleView {σ : List (String × Ty)} {b : Value} {ts : List
   | function F | builtin _ F =>
     obtain ⟨_, _, _, _, _, rfl⟩ := hok.1
     simp [ObjTy.view, sub] at hview
+  | intrinsic _ =>
+    rcases ObjTy.intrinsic_view_sub hview with h | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, _, _, h⟩ <;> first | cases h | simp_all
 
 /-- A Number key read from a value of an array type: an element or `undefined`. -/
 theorem array_read {σ : List (String × Ty)} {b : Value} {e : Ty} {ro : Bool} {x : Number}
@@ -323,6 +327,8 @@ theorem tuple_read {σ : List (String × Ty)} {b : Value} {ts : List Ty} {ro : B
   | function F | builtin _ F =>
     obtain ⟨_, _, _, _, _, rfl⟩ := hok.1
     simp [ObjTy.view, sub] at hview
+  | intrinsic _ =>
+    rcases ObjTy.intrinsic_view_sub hview with h | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, _, _, h⟩ <;> first | cases h | simp_all
 
 end reads
 

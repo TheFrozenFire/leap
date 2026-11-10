@@ -25,7 +25,7 @@ theorem ValueHasType.mono {W W' : StoreTy} (hw : W ≼ W') {v : Value} :
   | .union ms, h => by
     simp only [ValueHasType] at h ⊢
     exact AnyHasType.mono hw ms h
-  | .array .., h | .tuple .., h | .object _, h | .fn .., h => by
+  | .array .., h | .tuple .., h | .object _, h | .fn .., h | .intrinsic .., h => by
     simp only [ValueHasType] at h ⊢
     obtain ⟨l, d, hv, hd, hs⟩ := h
     exact ⟨l, d, hv, hw.1 l d hd, hs⟩
@@ -40,6 +40,19 @@ theorem AnyHasType.mono {W W' : StoreTy} (hw : W ≼ W') {v : Value} :
     · exact Or.inr (AnyHasType.mono hw ts h)
 
 end
+
+/-- An intrinsic object agrees with its storage type in an extended store typing, in any state with
+the same intrinsics. -/
+theorem ObjOK.intrinsic_mono {W W' : StoreTy} (hw : W ≼ W') {s s' : State} (hi : s'.intrinsics = s.intrinsics)
+    {o : Obj} {n : String} (h : ObjOK W s o (.intrinsic n)) : ObjOK W' s' o (.intrinsic n) := by
+  refine ⟨h.1, fun m b t hm => ?_, by rw [hi]; exact h.2.2⟩
+  obtain ⟨v, w, e, c, hown, hu, hv⟩ := h.2.1 m b t hm
+  refine ⟨v, w, e, c, hown, hu, ?_⟩
+  cases b with
+  | none => exact ValueHasType.mono hw t hv
+  | some bn =>
+    obtain ⟨f, rfl, hf⟩ := hv
+    exact ⟨f, rfl, hw.1 f _ hf⟩
 
 theorem ArgsHaveTypes.mono {W W' : StoreTy} (hw : W ≼ W') :
     (args : List Value) → (ps : List Ty) → (rest : Option Ty) →

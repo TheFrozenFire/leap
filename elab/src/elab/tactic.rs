@@ -333,6 +333,19 @@ impl<C: Core> Elab<C> {
             return self.tac_simpa(stx, goals);
         }
         if k == kk.tactic_omega {
+            // Lean's `evalOmega`: `assumption` first, at reducible and instance transparency, to avoid constructing
+            // an unneeded proof.
+            let s = self.save_elab();
+            let mut gs = goals.clone();
+            let old = self.m.transparency();
+            self.m.set_transparency(T::Instances);
+            let r = self.tac_assumption(&mut gs);
+            self.m.set_transparency(old);
+            if r.is_ok() {
+                *goals = gs;
+                return Ok(());
+            }
+            self.restore_elab(&s);
             return self.tac_omega(goals);
         }
         if k == kk.tactic_rcases {

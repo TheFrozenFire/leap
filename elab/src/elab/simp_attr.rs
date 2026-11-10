@@ -219,14 +219,9 @@ impl<C: Core> Elab<C> {
     /// transparency (`inferDefEqAttr`).
     fn mk_simp_aux_lemma(&mut self, decl: Name, lparams: Vec<Name>, ty: Expr, value: Expr, defeq: bool) -> R<Name> {
         let ty = self.m.st().strip_mdata(ty);
-        for n in self.module_aux_lemmas.clone().into_iter().rev() {
-            if self.exporting && self.m.st_ref().names.is_private(n) {
-                continue;
-            }
-            let Some(k) = self.m.find(n) else { continue };
-            if k.lparams == lparams && self.alpha_eq(k.ty, ty) && self.m.info().defeq.contains(&n) == defeq {
-                return Ok(n);
-            }
+        let private = !(self.module_file && self.exporting);
+        if let Some(n) = self.cached_aux_lemma(&lparams, ty, private, defeq) {
+            return Ok(n);
         }
         // A fresh name generator for `decl` (the attribute's, not the elaboration's), past the names already taken.
         let name = self.with_aux_name_base(Name::ANON, |me| me.with_aux_name_base(decl, |me| me.mk_aux_decl_name("_simp")));
@@ -235,11 +230,17 @@ impl<C: Core> Elab<C> {
         self.m.add_const(Const { name, lparams, ty, kind: Kind::Thm { value }, unsafe_: false }, crate::modules::Exported::AsIs);
         let added = self.m.env().get(name).cloned().expect("a constant add_const added");
         self.effects.consts.push(added);
-        self.module_aux_lemmas.push(name);
-        if defeq || (self.is_rfl_proof(ty, value) && self.strict_defeq(ty)?) {
+        self.module_aux_lemmas.push(super::AuxLemma { name, private, defeq });
+        if defeq || self.infers_defeq(ty, value) {
             self.tag_defeq(name);
         }
         Ok(name)
+    }
+
+    /// Lean's `inferDefEqAttr`: whether `value` is a `rfl` proof of the equation `ty`, definitionally true at
+    /// implicit transparency.
+    pub(super) fn infers_defeq(&mut self, ty: Expr, value: Expr) -> bool {
+        self.is_rfl_proof(ty, value) && self.strict_defeq(ty).unwrap_or(false)
     }
 
     /// `isRflProofCore`: a proof of an equation by `Eq.refl` or `rfl`, `Eq.symm` of one, or an application of a

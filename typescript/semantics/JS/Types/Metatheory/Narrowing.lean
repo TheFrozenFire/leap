@@ -235,7 +235,7 @@ private theorem singleton_sub_of_subst_type {W : StoreTy} {v w : Value} {σ : Li
   cases t with
   | var _ => exact Or.inl rfl
   | union ms => exact False.elim (ha ms rfl)
-  | array _ _ | tuple _ _ | object _ | fn _ _ _ _ _ =>
+  | array _ _ | tuple _ _ | object _ | fn _ _ _ _ _ | intrinsic _ _ =>
     simp only [Ty.subst] at hv
     obtain ⟨l, d, rfl, _, _⟩ := hv
     rw [hu.object_ne l] at he

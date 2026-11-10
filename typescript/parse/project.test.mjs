@@ -128,7 +128,7 @@ test('predicates return boolean without call-site narrowing, and assertions are 
   assert.match(nonNull.stdout, /the type assertion to 'number' is not justified/);
 }));
 
-test('callable globals have sound types and immutable bindings', () => projectTest((root, put) => {
+test('callable globals and intrinsic statics have sound types and immutable bindings', () => projectTest((root, put) => {
   const good = checkTyped(root, `export function main(x: number): number { return Number(x); }
 export function truth(x: unknown): boolean { return Boolean(x); }`, put);
   assert.equal(good.status, 0, good.stdout + good.stderr);
@@ -136,6 +136,8 @@ export function truth(x: unknown): boolean { return Boolean(x); }`, put);
   assert.equal(bad.status, 1);
   assert.match(bad.stdout, /immutable|constant|read.only|readonly/);
   const statics = checkTyped(root, 'export function main(x: number): boolean { return Number.isInteger(x); }', put);
-  assert.equal(statics.status, 1);
-  assert.match(statics.stdout, /no method/);
+  assert.equal(statics.status, 0, statics.stdout + statics.stderr);
+  const other = checkTyped(root, 'export function main(x: string): number { return Number.parseFloat(x); }', put);
+  assert.equal(other.status, 1);
+  assert.match(other.stdout, /type 'typeof Number' has no method 'parseFloat'/);
 }));

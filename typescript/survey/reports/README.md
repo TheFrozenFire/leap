@@ -6,7 +6,7 @@ The pinned corpora contain 1107 exported callables. Counts below measure callabl
 | --- | --- |
 | frontend | 959 |
 | typedFrontend | 345 |
-| typechecker | 106 |
+| typechecker | 140 |
 | generator | 27 |
 | verify | 27 |
 
@@ -38,11 +38,11 @@ The five most frequent first diagnostics are ranked per stage. Each callable con
 
 | Rank | Callables | First diagnostic |
 | --- | --- | --- |
-| 1 | 24 | type '(this: unknown, number) => number' has no method 'isInteger' |
-| 2 | 23 | regular expressions are unsupported in typed code |
-| 3 | 19 | cannot find name 'Array' |
-| 4 | 17 | 'new' is unsupported in typed code |
-| 5 | 7 | type '(this: unknown, number) => number' has no method 'isNaN' |
+| 1 | 23 | regular expressions are unsupported in typed code |
+| 2 | 12 | type 'typeof Array' is not a function type |
+| 3 | 11 | 'new' of 'Array' is unsupported in typed code |
+| 4 | 9 | argument 1: type 'unknown' is not assignable to type 'number' |
+| 5 | 7 | the declaration of 'result' shadows a binding in scope; typed code does not shadow bindings |
 
 ### generator
 

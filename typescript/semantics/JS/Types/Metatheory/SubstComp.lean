@@ -37,6 +37,10 @@ namespace JS.Types
   · congr 1; simp
   · cases rest <;> rfl
 
+@[simp] theorem Ty.freeVars_intrinsic (n : String) (c : Option Ty) :
+    (Ty.intrinsic n c).freeVars = (c.map (·.freeVars)).getD [] := by
+  rw [Ty.freeVars]; cases c <;> rfl
+
 theorem Ty.lookup_under (σ : List (String × Ty)) (tps : List String) (a : String) :
     (Ty.under σ tps).lookup a = if a ∈ tps then none else σ.lookup a := by
   unfold Ty.under
@@ -103,6 +107,12 @@ theorem Ty.subst_congr (A B : List (String × Ty)) :
     | some u =>
       simp only [Option.map_some, Option.some.injEq]
       exact Ty.subst_congr _ _ u (hl _ (by intro x hx; simp [hx]))
+  | .intrinsic n c, h => by
+    cases c with
+    | none => simp
+    | some g =>
+      simp only [Ty.subst_intrinsic, Option.map_some, Ty.intrinsic.injEq, Option.some.injEq, true_and]
+      exact Ty.subst_congr A B g fun a ha => h a (by simpa using ha)
   | .never, _ | .unknown, _ | .undefined, _ | .null, _ | .boolean, _ | .number, _ | .nat, _
   | .string, _ | .lit _, _ => by simp
 termination_by t => sizeOf t
@@ -153,6 +163,10 @@ theorem Ty.subst_subst {A : List (String × Ty)} (hA : Closed A) (B : List (Stri
     cases rest with
     | none => rfl
     | some u => simp only [Option.map_some, Function.comp_apply, Ty.subst_subst hA' _ u]
+  | .intrinsic n c => by
+    cases c with
+    | none => simp
+    | some g => simp only [Ty.subst_intrinsic, Option.map_some, Ty.subst_subst hA B g]
   | .never | .unknown | .undefined | .null | .boolean | .number | .nat | .string | .lit _ => by
     simp
 termination_by t => sizeOf t
@@ -236,6 +250,10 @@ namespace JS.Types
     (Ty.object fs).binders = fs.flatMap (·.2.2.binders) := by
   rw [Ty.binders]; simp only [List.flatMap]; congr 1; exact List.attach_map_eq fs (fun f => f.2.2.binders)
 
+@[simp] theorem Ty.binders_intrinsic (n : String) (c : Option Ty) :
+    (Ty.intrinsic n c).binders = (c.map (·.binders)).getD [] := by
+  rw [Ty.binders]; cases c <;> rfl
+
 @[simp] theorem Ty.binders_fn (tps : List String) (r : Ty) (ps : List Ty) (rest : Option Ty) (res : Ty) :
     (Ty.fn tps r ps rest res).binders =
       tps ++ r.binders ++ res.binders ++ ps.flatMap (·.binders) ++ ((rest.map (·.binders)).getD []) := by
@@ -312,6 +330,12 @@ theorem Ty.subst_subst_args {σ : List (String × Ty)} (hσ : Closed σ) :
     | some u =>
       simp only [Option.map_some, Function.comp_apply, Option.some.injEq]
       exact conv u (Ty.subst_subst_args hσ' _ u (hyg u fun b hb => by simp [hb]))
+  | Z, .intrinsic n c, h => by
+    cases c with
+    | none => simp
+    | some g =>
+      simp only [Ty.subst_intrinsic, Option.map_some]
+      rw [Ty.subst_subst_args hσ Z g fun p hp a ha hb => h p hp a ha (by simpa using hb)]
   | Z, .never, _ | Z, .unknown, _ | Z, .undefined, _ | Z, .null, _ | Z, .boolean, _ | Z, .number, _
   | Z, .nat, _ | Z, .string, _ | Z, .lit _, _ => by simp
 termination_by _ t => sizeOf t
@@ -394,6 +418,12 @@ theorem Ty.freeVars_subst {σ : List (String × Ty)} (hσ : Closed σ) :
         | some u =>
           simp only [Option.map_some, Option.getD_some] at h
           exact fix (Ty.freeVars_subst hσ' u a h).2
+  | .intrinsic n c, a, ha => by
+    cases c with
+    | none => simp at ha
+    | some g =>
+      simp only [Ty.subst_intrinsic, Option.map_some, Ty.freeVars_intrinsic, Option.getD_some] at ha ⊢
+      exact Ty.freeVars_subst hσ g a ha
   | .never, _, ha | .unknown, _, ha | .undefined, _, ha | .null, _, ha | .boolean, _, ha
   | .number, _, ha | .nat, _, ha | .string, _, ha | .lit _, _, ha => by simp [Ty.freeVars] at ha
 termination_by t => sizeOf t

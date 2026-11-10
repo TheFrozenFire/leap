@@ -663,20 +663,6 @@ theorem entry_typed {W : StoreTy} {sa : State} {c : Closure} {Γc : Ctx} {σc σ
     (fun p hp => (hnorm p hp).2)
   exact ⟨⟨htv, hok, hl.step hstep, hflow, hcl, hstep.closures hfc, hwfe⟩, hstep⟩
 
-/-- A step of the call from the caller's state is a typed call when what it assigns through the
-closure's environment is shared. -/
-theorem CallStep.of_step {W W' : StoreTy} {s s' : State} {env : EnvLoc} {sm : Summary}
-    (hst : Step W s W' s' env sm [])
-    (hsh : ∀ y ∈ sm.assigned, ∀ l bs t, Resolves s env y l → W.envs l = some bs → (y, t) ∈ bs → y ∈ W.shared l) :
-    CallStep W s W' s' := by
-  refine ⟨hst.ext, hst.ok, hst.preserves, fun l bs x t e e' hwl hm hx he he' => ?_, hst.newObjs, hst.newEnvs,
-    hst.closures⟩
-  rcases hst.assigns l bs x t e e' hwl hm he he' with h | ⟨hxa, hres⟩ | ⟨_, hsh₁⟩ | ⟨h, _⟩
-  · exact h
-  · exact absurd (hsh x hxa l bs t hres hwl hm) hx
-  · exact absurd hsh₁ hx
-  · cases h
-
 /-- The call's outcome from its body's: the value it returns, or `undefined` when it completes. -/
 theorem callOut_bodyResult {W : StoreTy} {s s₀ : State} {env n : EnvLoc} {Γ : Ctx} {σ : List (String × Ty)}
     {Φend : Fl} {sm : Summary} {X : M Completion}

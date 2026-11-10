@@ -76,6 +76,8 @@ theorem ValueHasType.record_read {W : StoreTy} {s : State} {v field : Value} {fs
   | function F | builtin _ F =>
     obtain ⟨a, r, ps, rest, res, rfl⟩ := hok.1
     simp [ObjTy.view, sub] at hview
+  | intrinsic _ =>
+    rcases ObjTy.intrinsic_view_sub hview with h | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, _, _, h⟩ <;> first | cases h | simp_all
   | record ds =>
     simp only [ObjTy.view, sub, Bool.or_eq_true, beq_iff_eq] at hview
     rcases hview with rfl | hview

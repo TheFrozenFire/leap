@@ -127,7 +127,7 @@ impl<C: Core> Elab<C> {
                 return Err("elaboration: an auxiliary declaration has metavariables left".into());
             }
             let kind = match a.kind {
-                crate::elab::decl::AuxKind::Thm => crate::env::Kind::Thm { value },
+                crate::elab::decl::AuxKind::Thm | crate::elab::decl::AuxKind::ExposedThm => crate::env::Kind::Thm { value },
                 crate::elab::decl::AuxKind::Def(hints) => crate::env::Kind::Def { value, hints },
                 crate::elab::decl::AuxKind::Opaque => crate::env::Kind::Opaque { value },
             };
@@ -156,6 +156,13 @@ impl<C: Core> Elab<C> {
     pub fn command_syntax(&mut self, stx: &Stx) -> crate::meta::R<crate::syntax::Syntax> {
         let mut h = self.host()?;
         super::quot::to_syntax(&mut h, stx).map_err(crate::meta::Ex::Error)
+    }
+
+    /// `match_syntax.expand` on a term `match` with quotation patterns, made by the `do` elaborator: its patterns as
+    /// written, its right-hand sides as they are.
+    pub(crate) fn expand_syntax_match(&mut self, m: &crate::syntax::Syntax) -> crate::meta::R<crate::syntax::Syntax> {
+        let mut h = self.host()?;
+        super::quot::Q { h: &mut h }.match_syntax_of(m).map_err(crate::meta::Ex::Error)
     }
 
     /// A syntax-extending command, its effects added to the command's; `None` when `stx` is none of them.

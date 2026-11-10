@@ -10,7 +10,7 @@ Property: The output is a sorted permutation of the input under NoNaN; lengths a
 
 Needs: Array allocation at a computed capacity, indexed writes with post-increment, three sequential merge loops, initialized-prefix and partition invariants, recursive slice-size decrease, and frame proofs for fresh output. Keep the existing binary64 order, including signed zero and infinities.
 
-Measured first blocker: typechecker / Built-ins and method contracts: cannot find name 'Array'
+Measured first blocker: typechecker / Type features and typing restrictions: type 'typeof Array' is not a function type
 
 ## 2. thealgorithms: QuickSort
 
@@ -50,7 +50,7 @@ Property: Return shortest distances or report a reachable negative cycle, with u
 
 Needs: Nested tuple arrays, Array.fill allocation, arrow/union results, nested for/for-of loops, indexed writes and edge-relaxation invariants. Assume valid vertices and exact bounded integer path sums, and state reachable-negative-cycle behavior rather than rejecting cycles disconnected from the source.
 
-Measured first blocker: typechecker / Built-ins and method contracts: cannot find name 'Array'
+Measured first blocker: typechecker / Type features and typing restrictions: type 'typeof Array' is not a function type
 
 ## 6. thealgorithms: knapsack
 
@@ -60,7 +60,7 @@ Property: The result is the maximum total value among subsets of the items whose
 
 Needs: Array.fill/map initialization with a callback, nested arrays and indexed writes, nested loops, exceptions and Math.max. Use positive integer weights, nonnegative integer capacity, equal input lengths and exact bounded sums; prove each table cell is optimal for its item prefix and capacity.
 
-Measured first blocker: typechecker / Built-ins and method contracts: 'new' is unsupported in typed code
+Measured first blocker: typechecker / Declaration forms and explicit signatures: 'new' of 'Array' is unsupported in typed code
 
 ## 7. thealgorithms: MinHeap.insert
 
@@ -90,7 +90,7 @@ Property: For positive integer size, flattening the chunks reconstructs the inpu
 
 Needs: Parametric readonly element arrays and nested results, Number.isInteger, Error/throw, Array allocation, Math.ceil, multiplication/division and header-loop scope. Prove slice-interval coverage and capacity/rounding bounds; include an empty-input branch and explicit resource limits.
 
-Measured first blocker: typechecker / Built-ins and method contracts: type '(this: unknown, number) => number' has no method 'isInteger'
+Measured first blocker: typechecker / Type features and typing restrictions: type 'typeof Array' is not a function type
 
 ## 10. es-toolkit: sortedIndex
 
