@@ -14,11 +14,12 @@ Runtime decoding of the embedded references is outside this proof target. -/
 structure PinnedReferenceArenaReads (version : ReferenceVersion)
     (reference : native.Reference) : Prop where
   declarations : ReferenceReads reference (embeddedImage version)
+  names : Reader.NamesCoherent reference.input.env
   groups : GroupMapReads reference.input.env reference.group.contents (embeddedGroups version)
 
 /-- Runtime reference initialization yields the pinned images. This is the
 single runtime-initialization premise: every successful embedded reference
-initialization supplies the fixed arena/declaration readings and group layout.
+initialization supplies the fixed arena/declaration readings, name-map coherence and group layout.
 It is checked mechanically by Rust test
 `native::image_tests::runtime_reference_initialization_yields_pinned_images`,
 using compact direct-construction fixtures emitted alongside the Lean images by `generate_images.py`.
@@ -35,6 +36,7 @@ def RuntimeReferenceInitialization.certificates (runtime : RuntimeReferenceIniti
   embeddedLoaderCertificate version
     (fun reference loaded => (runtime version reference loaded).declarations)
     (fun reference loaded => (runtime version reference loaded).groups)
+    (fun reference loaded => (runtime version reference loaded).names)
 
 /-- Native simulation over the fixed reference inputs, under the single
 runtime-initialization trust premise. The remaining hypotheses are arena

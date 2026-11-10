@@ -76,7 +76,7 @@ theorem builtin_expected_nat_succ {before after : check.Checker} {locals nat res
           subst binder; rfl) bound
     refine ⟨Terms.readingExtends_trans g0 (Terms.readingExtends_trans g1
       (Terms.readingExtends_trans g2 (Terms.readingExtends_trans g3
-        (Terms.readingExtends_trans g4 (Terms.readingExtends_trans g5 g6))))), by simpa only [frame3] using hw6.terms.nodes, ?_⟩
+        (Terms.readingExtends_trans g4 (Terms.readingExtends_trans g5 g6))))), hw6.terms.nodes, ?_⟩
     simpa only [Inductive.bindPi, List.foldr_cons, List.foldr_nil,
       Inductive.closeLocal, Bool.false_eq_true, ↓reduceIte, natExpr, assigned,
       Expr.abstract1] using read

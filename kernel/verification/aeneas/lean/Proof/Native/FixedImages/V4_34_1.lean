@@ -418,17 +418,20 @@ theorem packageLayout (reference : native.Reference)
   natGroup id hn := hg.constructors injective hn nat_group_lookup nat_group_members
   boolGroup id hn := hg.constructors injective hn bool_group_lookup bool_group_members
 
-/-- Assembly of this release's successful-load certificate. The two
+/-- Assembly of this release's successful-load certificate. The
 remaining premises concern the actual generated private maps; the fixed
 head layout, operation dependencies and constructor packages are checked data. -/
 def loaderCertificate
     (reads : ∀ reference, native.Reference.load ReferenceVersion.v4_34_1.source = Aeneas.Std.Result.ok reference →
       ReferenceReads reference image)
     (groupReads : ∀ reference, native.Reference.load ReferenceVersion.v4_34_1.source = Aeneas.Std.Result.ok reference →
-      GroupMapReads reference.input.env reference.group.contents groups) :
+      GroupMapReads reference.input.env reference.group.contents groups)
+    (names : ∀ reference, native.Reference.load ReferenceVersion.v4_34_1.source = Aeneas.Std.Result.ok reference →
+      Reader.NamesCoherent reference.input.env) :
     SuccessfulLoaderCertificate .v4_34_1 where
   image := image
   reads := reads
+  names := names
   referenceLayout := referenceLayout
   operationTypes := operationTypes
   boolConstructors := boolConstructors
@@ -437,7 +440,7 @@ def loaderCertificate
   boolInductive := by rfl
   packageLayout reference loaded := packageLayout reference (by
     intro a b nm ha hb
-    have coherent := reference_load_names_coherent ReferenceVersion.v4_34_1.source_readable loaded
+    have coherent := names reference loaded
     obtain ⟨A, hA, heA⟩ := ha
     obtain ⟨B, hB, heB⟩ := hb
     exact coherent.namesInjective a b A B hA hB (heA.symm.trans heB))

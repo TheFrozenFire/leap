@@ -113,7 +113,7 @@ theorem builtin_expected_atomic {before after : check.Checker} {locals result}
     obtain ⟨frame, store, growth, reading⟩ :=
       builtin_named_constant_reads (before := ⟨{before.en with t := t3}⟩)
         hw3 names lookup named .nil run
-    exact ⟨Terms.readingExtends_trans prefixGrowth growth, by simpa only [frame] using store.terms.nodes, reading⟩
+    exact ⟨Terms.readingExtends_trans prefixGrowth growth, store.terms.nodes, reading⟩
 
 /-- Atomic reserved-signature comparison certifies the installed type itself. -/
 theorem builtin_checked_atomic {before after : check.Checker} {locals ty}

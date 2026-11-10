@@ -22,7 +22,7 @@ theorem authorized_operation_signature {V : Type v} {W : World} {R : Reading V}
       ci.toConstantVal.levelParams = [] ∧ ci.toConstantVal.type = nativeOperationType op := by
   obtain ⟨version, reference, loaded, matched⟩ := authorized_version (gate n authorized)
   let pin := (pins version).reading loaded
-  have coherent := reference_load_names_coherent version.source_readable loaded
+  have coherent := (pins version).names reference loaded
   obtain ⟨ids, checked, package, member⟩ :=
     matches_operation_package matched ha coherent hd rendered operation hr hw pin.reads pin.groups
   obtain ⟨actual, expected, actualFound, expectedFound, equal⟩ := package.declarations _ member
@@ -92,7 +92,7 @@ theorem authorized_result_type_present {V : Type v} {W : World} {R : Reading V}
     ∃ ci, R.image.find? (nativeOperationResultName op) = some ci := by
   obtain ⟨version, reference, loaded, matched⟩ := authorized_version (gate n authorized)
   let pin := (pins version).reading loaded
-  have coherent := reference_load_names_coherent version.source_readable loaded
+  have coherent := (pins version).names reference loaded
   have injective : ∀ a b nm, Spec.CNameReads reference.input.env a nm →
       Spec.CNameReads reference.input.env b nm → a = b := by
     intro a b nm hA hB
@@ -136,7 +136,7 @@ theorem authorized_bool_signatures {V : Type v} {W : World} {R : Reading V}
     · exact ⟨boolFalseName, by simp, hR.known (W.known.bool_false, boolFalseName) (by simp [knownNames]) k h.1⟩
   obtain ⟨version, reference, loaded, matched⟩ := authorized_version (gate n authorized)
   let pin := (pins version).reading loaded
-  have coherent := reference_load_names_coherent version.source_readable loaded
+  have coherent := (pins version).names reference loaded
   have injective : ∀ a b nm, Spec.CNameReads reference.input.env a nm →
       Spec.CNameReads reference.input.env b nm → a = b := by
     intro a b nm hA hB

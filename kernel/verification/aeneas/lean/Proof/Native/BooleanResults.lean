@@ -27,7 +27,7 @@ theorem authorized_bool_syntax {V : Type v} {W : World} {R : Reading V}
         R.image.find? nm = some (.ctorInfo cv 0 0) ∧ cv.levelParams = [] ∧ cv.type = .const boolName [] := by
   obtain ⟨version, reference, loaded, matched⟩ := authorized_version (gate n authorized)
   let pin := (pins version).reading loaded
-  have coherent := reference_load_names_coherent version.source_readable loaded
+  have coherent := (pins version).names reference loaded
   have injective : ∀ a b nm, Spec.CNameReads reference.input.env a nm →
       Spec.CNameReads reference.input.env b nm → a = b := by
     intro a b nm hA hB

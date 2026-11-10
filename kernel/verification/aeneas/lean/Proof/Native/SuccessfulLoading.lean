@@ -28,6 +28,9 @@ structure SuccessfulLoaderCertificate (version : ReferenceVersion) where
   image : Env
   reads : ∀ reference, native.Reference.load version.source = ok reference →
     ReferenceReads reference image
+  /-- Runtime initialization retains structural interning and display-map coherence. -/
+  names : ∀ reference, native.Reference.load version.source = ok reference →
+    Reader.NamesCoherent reference.input.env
   referenceLayout : NativeReferenceLayout image
   /-- The fixed type of every matched operation is binary and parameter-free. -/
   operationTypes : ∀ operation ci, image.find? (operationName operation) = some ci →

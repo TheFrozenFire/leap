@@ -45,7 +45,7 @@ theorem authorizedMeaning_of_authorizedWorld {W : World} {R : Reading V}
   obtain ⟨version, reference, loaded, hmatch⟩ := authorized_version hgate
   let pin := (pins version).reading loaded
   have hb : Reader.NamesCoherent reference.input.env :=
-    reference_load_names_coherent version.source_readable loaded
+    (pins version).names reference loaded
   obtain ⟨ids, hchecked, hpackage, hoperation⟩ :=
     matches_operation_package hmatch ha hb hd' rendered hop hr hw pin.reads pin.groups
   have hi : ∀ a b nm, Spec.CNameReads reference.input.env a nm →

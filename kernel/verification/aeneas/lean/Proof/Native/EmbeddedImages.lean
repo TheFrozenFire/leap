@@ -50,18 +50,20 @@ theorem embeddedImage_packageLayout (version : ReferenceVersion) (reference : na
   · exact FixedImages.V4_34_1.packageLayout reference injective hg
   · exact FixedImages.V4_35_0.packageLayout reference injective hg
 
-/-- The two successful-run map refinements assemble the fixed native loader
+/-- The successful-run map and name refinements assemble the fixed native loader
 certificate. The head layouts and Nat/Bool constructor package data are
 kernel-checked for each release; initialization success comes from the run. -/
 def embeddedLoaderCertificate (version : ReferenceVersion)
     (reads : ∀ reference, native.Reference.load version.source = ok reference →
       ReferenceReads reference (embeddedImage version))
     (groups : ∀ reference, native.Reference.load version.source = ok reference →
-      GroupMapReads reference.input.env reference.group.contents (embeddedGroups version)) :
+      GroupMapReads reference.input.env reference.group.contents (embeddedGroups version))
+    (names : ∀ reference, native.Reference.load version.source = ok reference →
+      Reader.NamesCoherent reference.input.env) :
     SuccessfulLoaderCertificate version := by
   cases version
-  · exact FixedImages.V4_29_1.loaderCertificate reads groups
-  · exact FixedImages.V4_34_1.loaderCertificate reads groups
-  · exact FixedImages.V4_35_0.loaderCertificate reads groups
+  · exact FixedImages.V4_29_1.loaderCertificate reads groups names
+  · exact FixedImages.V4_34_1.loaderCertificate reads groups names
+  · exact FixedImages.V4_35_0.loaderCertificate reads groups names
 
 end Kernel.Proof.Native

@@ -219,7 +219,7 @@ theorem authorized_nat_leaves {W : World} {R : Reading V}
       R.image.find? natSuccName = some succ := by
   obtain ⟨version, reference, loaded, matched⟩ := authorized_version (gate n authorized)
   let pin := (pins version).reading loaded
-  have coherent := reference_load_names_coherent version.source_readable loaded
+  have coherent := (pins version).names reference loaded
   have injective : ∀ a b nm, Spec.CNameReads reference.input.env a nm →
       Spec.CNameReads reference.input.env b nm → a = b := by
     intro a b nm hA hB
@@ -252,7 +252,7 @@ theorem authorized_nat_basis {W : World} {R : Reading V}
     NativeNatBasis R.image R.cval := by
   obtain ⟨version, reference, loaded, matched⟩ := authorized_version (gate n authorized)
   let pin := (pins version).reading loaded
-  have coherent := reference_load_names_coherent version.source_readable loaded
+  have coherent := (pins version).names reference loaded
   have injective : ∀ a b nm, Spec.CNameReads reference.input.env a nm →
       Spec.CNameReads reference.input.env b nm → a = b := by
     intro a b nm hA hB
