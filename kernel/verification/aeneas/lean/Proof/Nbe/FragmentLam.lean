@@ -421,7 +421,7 @@ theorem DerivesT.vtype_lam_io_inv {Δ d σ b τ n} (h : DerivesT W tr Δ (.vtype
       exact ⟨_, _, _, Or.inl rfl, he, .dep (show nd₁ ∈ tr.deps nd by simp [hdd])
         (.dep (show ne₁ ∈ tr.deps nd₁ by simp [hde]) .refl), rfl⟩
   | vPiIO hpi _ _ => cases hf; exact hpi.elim
-  | @vtypeVariant _ _ _ _ _ nd₁ nd hv _ hdd ih =>
+  | @vtypeVariant _ _ _ _ _ nd₁ nd hv _ hdd _ ih =>
     cases hf
     cases hv with
     | lam hσ =>

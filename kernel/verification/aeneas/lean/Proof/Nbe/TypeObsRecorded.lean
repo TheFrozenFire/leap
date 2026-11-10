@@ -255,4 +255,17 @@ theorem Derives.readsCells {Δ f} (h : Derives W Δ f) : f.ReadsCells W := by
     · trivial
   | _ => trivial
 
+/-- **A node determines its rule**, so recorded derivations of different
+forms sit at different nodes: an inference is not a weak-head reduction. -/
+theorem DerivesT.ne_infer_whnf {Δ Δ' g σ e τ v r n₁ n₂} (h₁ : DerivesT W tr Δ (.infer g σ e τ) n₁)
+    (h₂ : DerivesT W tr Δ' (.whnf v r) n₂) : n₁ ≠ n₂ := by
+  rintro rfl
+  cases h₁ <;> cases h₂ <;> simp_all
+
+/-- An inference is not an evaluation. -/
+theorem DerivesT.ne_infer_eval {Δ Δ' g σ e τ σ' e' v n₁ n₂} (h₁ : DerivesT W tr Δ (.infer g σ e τ) n₁)
+    (h₂ : DerivesT W tr Δ' (.eval σ' e' v) n₂) : n₁ ≠ n₂ := by
+  rintro rfl
+  cases h₁ <;> cases h₂ <;> simp_all
+
 end Kernel.Proof.Nbe

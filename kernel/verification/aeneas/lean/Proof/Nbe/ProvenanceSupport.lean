@@ -40,6 +40,8 @@ nodes. -/
 structure Trace where
   deps : Nat → Finset Nat
   deps_lt : ∀ i j, j ∈ deps i → j < i
+  /-- The rule recorded at each node. -/
+  rule : Nat → Nat
 
 /-- Node `j` is reachable from node `i` along dependencies, `i` included. -/
 inductive Trace.Reach (T : Trace) : Nat → Nat → Prop
@@ -264,19 +266,20 @@ structure Build where
 /-- The empty trace. -/
 def Build.empty : Build where
   n := 0
-  trace := ⟨fun _ => ∅, fun _ _ h => absurd h (Finset.notMem_empty _)⟩
+  trace := ⟨fun _ => ∅, fun _ _ h => absurd h (Finset.notMem_empty _), fun _ => 0⟩
   recorded _ h := absurd rfl h
   linear _ _ _ h := absurd h (Finset.notMem_empty _)
 
-/-- **Recording a derivation**: a fresh node `B.n` depending on recorded
-nodes that no node consumes yet. -/
-def Build.record (B : Build) (ds : Finset Nat) (hlt : ∀ j ∈ ds, j < B.n)
+/-- **Recording a derivation**: a fresh node `B.n` of rule `l` depending on
+recorded nodes that no node consumes yet. -/
+def Build.record (B : Build) (ds : Finset Nat) (l : Nat) (hlt : ∀ j ∈ ds, j < B.n)
     (hfree : ∀ j ∈ ds, ∀ i, j ∉ B.trace.deps i) : Build where
   n := B.n + 1
   trace := ⟨fun i => if i = B.n then ds else B.trace.deps i, fun i j hj => by
     by_cases hi : i = B.n
     · simp only [hi, ↓reduceIte] at hj; exact hi ▸ hlt j hj
-    · simp only [hi, ↓reduceIte] at hj; exact B.trace.deps_lt i j hj⟩
+    · simp only [hi, ↓reduceIte] at hj; exact B.trace.deps_lt i j hj,
+    fun i => if i = B.n then l else B.trace.rule i⟩
   recorded i h := by
     by_cases hi : i = B.n
     · omega
@@ -288,12 +291,20 @@ def Build.record (B : Build) (ds : Finset Nat) (hlt : ∀ j ∈ ds, j < B.n)
     · exact absurd h (hfree j h' i)
     · exact B.linear i i' j h h'
 
-theorem Build.record_deps {B : Build} {ds hlt hfree} : (B.record ds hlt hfree).trace.deps B.n = ds := by
+theorem Build.record_deps {B : Build} {ds l hlt hfree} : (B.record ds l hlt hfree).trace.deps B.n = ds := by
+  simp [Build.record]
+
+theorem Build.record_rule {B : Build} {ds l hlt hfree} : (B.record ds l hlt hfree).trace.rule B.n = l := by
   simp [Build.record]
 
 /-- Nodes recorded before keep their dependencies. -/
-theorem Build.record_deps_old {B : Build} {ds hlt hfree} {i : Nat} (hi : i ≠ B.n) :
-    (B.record ds hlt hfree).trace.deps i = B.trace.deps i := by
+theorem Build.record_deps_old {B : Build} {ds l hlt hfree} {i : Nat} (hi : i ≠ B.n) :
+    (B.record ds l hlt hfree).trace.deps i = B.trace.deps i := by
+  simp [Build.record, hi]
+
+/-- Nodes recorded before keep their rules. -/
+theorem Build.record_rule_old {B : Build} {ds l hlt hfree} {i : Nat} (hi : i ≠ B.n) :
+    (B.record ds l hlt hfree).trace.rule i = B.trace.rule i := by
   simp [Build.record, hi]
 
 /-! ### Recording derivations
@@ -304,8 +315,9 @@ previous one left, and then a fresh node depending on their roots
 nodes it added (`Build.Ext`); what a recorded node depends on survives every
 later recording (`Build.Keeps`). -/
 
-/-- `B'` keeps `B`'s nodes and their dependencies. -/
-def Build.Keeps (B B' : Build) : Prop := B.n ≤ B'.n ∧ ∀ i < B.n, B'.trace.deps i = B.trace.deps i
+/-- `B'` keeps `B`'s nodes, their dependencies and their rules. -/
+def Build.Keeps (B B' : Build) : Prop :=
+  B.n ≤ B'.n ∧ (∀ i < B.n, B'.trace.deps i = B.trace.deps i) ∧ ∀ i < B.n, B'.trace.rule i = B.trace.rule i
 
 /-- `B'` extends `B`: it keeps `B`, and its new nodes consume only new nodes. -/
 def Build.Ext (B B' : Build) : Prop := B.Keeps B' ∧ ∀ i j, B.n ≤ i → j ∈ B'.trace.deps i → B.n ≤ j
@@ -313,10 +325,11 @@ def Build.Ext (B B' : Build) : Prop := B.Keeps B' ∧ ∀ i j, B.n ≤ i → j �
 /-- A recorded node no node consumes yet. -/
 def Build.Root (B : Build) (n : Nat) : Prop := n < B.n ∧ ∀ i, n ∉ B.trace.deps i
 
-theorem Build.Keeps.refl (B : Build) : B.Keeps B := ⟨le_refl _, fun _ _ => rfl⟩
+theorem Build.Keeps.refl (B : Build) : B.Keeps B := ⟨le_refl _, fun _ _ => rfl, fun _ _ => rfl⟩
 
 theorem Build.Keeps.trans {B₁ B₂ B₃ : Build} (h₁ : B₁.Keeps B₂) (h₂ : B₂.Keeps B₃) : B₁.Keeps B₃ :=
-  ⟨h₁.1.trans h₂.1, fun i hi => (h₂.2 i (Nat.lt_of_lt_of_le hi h₁.1)).trans (h₁.2 i hi)⟩
+  ⟨h₁.1.trans h₂.1, fun i hi => (h₂.2.1 i (Nat.lt_of_lt_of_le hi h₁.1)).trans (h₁.2.1 i hi),
+    fun i hi => (h₂.2.2 i (Nat.lt_of_lt_of_le hi h₁.1)).trans (h₁.2.2 i hi)⟩
 
 theorem Build.Ext.refl (B : Build) : B.Ext B :=
   ⟨.refl B, fun i j hi hj => by
@@ -328,7 +341,7 @@ theorem Build.Ext.trans {B₁ B₂ B₃ : Build} (h₁ : B₁.Ext B₂) (h₂ : 
   ⟨h₁.1.trans h₂.1, fun i j hi hj => by
     by_cases hi₂ : B₂.n ≤ i
     · exact Nat.le_trans h₁.1.1 (h₂.2 i j hi₂ hj)
-    · exact h₁.2 i j hi (h₂.1.2 i (Nat.lt_of_not_le hi₂) ▸ hj)⟩
+    · exact h₁.2 i j hi (h₂.1.2.1 i (Nat.lt_of_not_le hi₂) ▸ hj)⟩
 
 /-- A node of `B` no node consumes stays unconsumed in an extension. -/
 theorem Build.Root.ext {B B' : Build} {n : Nat} (h : B.Root n) (e : B.Ext B') : B'.Root n := by
@@ -337,7 +350,7 @@ theorem Build.Root.ext {B B' : Build} {n : Nat} (h : B.Root n) (e : B.Ext B') : 
   · have := e.2 i n hiB hi
     have := h.1
     omega
-  · exact h.2 i (e.1.2 i (Nat.lt_of_not_le hiB) ▸ hi)
+  · exact h.2 i (e.1.2.1 i (Nat.lt_of_not_le hiB) ▸ hi)
 
 /-- A predicate on nodes of a trace is **recordable**: from every trace under
 construction, an extension records it at a new unconsumed node, and it
@@ -386,20 +399,24 @@ theorem Build.Acc.stepOpt {B₀ B : Build} {S : Finset Nat} {c : Prop} {P : Trac
     rw [this]
     exact a
 
-/-- **Recording a rule's conclusion**: a fresh node depending on its
-premises' roots. -/
-theorem Build.Acc.close {B₀ B : Build} {S : Finset Nat} {Q : Trace → Nat → Prop} (a : B₀.Acc B S)
-    (mk : ∀ B'', B.Keeps B'' → B''.trace.deps B.n = S → Q B''.trace B.n) :
+/-- **Recording a rule's conclusion**: a fresh node of rule `l` depending on
+its premises' roots. -/
+theorem Build.Acc.close {B₀ B : Build} {S : Finset Nat} {l : Nat} {Q : Trace → Nat → Prop} (a : B₀.Acc B S)
+    (mk : ∀ B'', B.Keeps B'' → B''.trace.deps B.n = S → B''.trace.rule B.n = l → Q B''.trace B.n) :
     ∃ B' n, B₀.Ext B' ∧ B₀.n ≤ n ∧ B'.Root n ∧ ∀ B'', B'.Keeps B'' → Q B''.trace n := by
   have hlt : ∀ j ∈ S, j < B.n := fun j hj => (a.roots j hj).1.1
   have hfree : ∀ j ∈ S, ∀ i, j ∉ B.trace.deps i := fun j hj => (a.roots j hj).1.2
-  let B' := B.record S hlt hfree
-  have hk : B.Keeps B' := ⟨Nat.le_succ _, fun i hi => Build.record_deps_old (Nat.ne_of_lt hi)⟩
+  let B' := B.record S l hlt hfree
+  have hk : B.Keeps B' := ⟨Nat.le_succ _, fun i hi => Build.record_deps_old (Nat.ne_of_lt hi),
+    fun i hi => Build.record_rule_old (Nat.ne_of_lt hi)⟩
   have hd : B'.trace.deps B.n = S := Build.record_deps
-  refine ⟨B', B.n, ⟨⟨Nat.le_trans a.ext.1.1 (Nat.le_succ _), fun i hi => ?_⟩, fun i j hi hj => ?_⟩,
-    a.ext.1.1, ⟨Nat.lt_succ_self _, fun i hi => ?_⟩, fun B'' k => ?_⟩
-  · rw [hk.2 i (Nat.lt_of_lt_of_le hi a.ext.1.1)]
-    exact a.ext.1.2 i hi
+  have hl : B'.trace.rule B.n = l := Build.record_rule
+  refine ⟨B', B.n, ⟨⟨Nat.le_trans a.ext.1.1 (Nat.le_succ _), fun i hi => ?_, fun i hi => ?_⟩,
+    fun i j hi hj => ?_⟩, a.ext.1.1, ⟨Nat.lt_succ_self _, fun i hi => ?_⟩, fun B'' k => ?_⟩
+  · rw [hk.2.1 i (Nat.lt_of_lt_of_le hi a.ext.1.1)]
+    exact a.ext.1.2.1 i hi
+  · rw [hk.2.2 i (Nat.lt_of_lt_of_le hi a.ext.1.1)]
+    exact a.ext.1.2.2 i hi
   · by_cases hiB : i = B.n
     · subst hiB; rw [hd] at hj; exact (a.roots j hj).2
     · rw [Build.record_deps_old hiB] at hj; exact a.ext.2 i j hi hj
@@ -409,7 +426,8 @@ theorem Build.Acc.close {B₀ B : Build} {S : Finset Nat} {Q : Trace → Nat →
       have := B.trace.deps_lt i _ hi
       have := B.recorded i (Finset.ne_empty_of_mem hi)
       omega
-  · exact mk B'' (hk.trans k) ((k.2 B.n (Nat.lt_succ_self _)).trans hd)
+  · exact mk B'' (hk.trans k) ((k.2.1 B.n (Nat.lt_succ_self _)).trans hd)
+      ((k.2.2 B.n (Nat.lt_succ_self _)).trans hl)
 
 /-- **The fragment's cycle decreases on a constructed trace**, from the
 recording order alone: the body's evidence was recorded before its

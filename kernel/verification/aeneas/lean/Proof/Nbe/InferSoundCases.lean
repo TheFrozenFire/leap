@@ -199,7 +199,7 @@ theorem Build.Ext.before {B B' B'' : Build} {S : Finset Nat} {n : Nat} (hS : ∀
     | refl => exact fun h _ => h
     | @dep i j _ hj _ ih =>
       intro hi hi'
-      have hj' : j ∈ B'.trace.deps i := k.2 i hi' ▸ hj
+      have hj' : j ∈ B'.trace.deps i := k.2.1 i hi' ▸ hj
       have := B''.trace.deps_lt i j hj
       exact ih (e.2 i j hi hj') (by omega)
   intro j hj m hm

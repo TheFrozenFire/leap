@@ -78,7 +78,7 @@ theorem DerivesT.vtype_lam_any_inv {Δ g d σ b τ n} (h : DerivesT W tr Δ (.vt
       have h₂ : ne₁ ∈ tr.deps nd₃ := by simp [hde]
       exact ⟨_, _, _, Or.inl rfl, he, Trace.Reach.lt_of_dep h₁ (.dep h₂ .refl), .dep h₁ (.dep h₂ .refl), rfl⟩
   | vPiIO hpi _ _ => cases hf; exact hpi.elim
-  | @vtypeVariant _ _ _ _ _ nd₁ nd hv _ hdd ih =>
+  | @vtypeVariant _ _ _ _ _ nd₁ nd hv _ hdd _ ih =>
     cases hf
     cases hv with
     | lam hσ =>
