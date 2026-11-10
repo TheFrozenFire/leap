@@ -231,11 +231,11 @@ theorem Insertions.former_world
   obtain ⟨image, invariant⟩ := trace.former_installer installed readings formers pending
   refine trace.declaration_world matching invariant ?_ ?_ universes
   · intro raw member parent params count kind
-    obtain ⟨_, _, _, _, _, former⟩ := formers raw member
+    obtain ⟨_, _, _, _, _, _, _, former⟩ := formers raw member
     rw [former] at kind
     cases kind
   · intro raw member parent params count kind
-    obtain ⟨_, _, _, _, _, former⟩ := formers raw member
+    obtain ⟨_, _, _, _, _, _, _, former⟩ := formers raw member
     rw [former] at kind
     cases kind
 
@@ -352,8 +352,8 @@ theorem declare_checked_inductives_state
     simpa only [snapshot.1, snapshot.2] using readings former included
   · intro raw member
     obtain ⟨former, _, rfl⟩ := List.mem_map.mp member
-    exact ⟨_, _, _, _, _, rfl⟩
-  · intro raw member np ni declaredCtors recursive' all kind ctor included
+    exact ⟨_, _, _, _, _, _, _, rfl⟩
+  · intro raw member np ni declaredCtors recursive' reflexive nested all kind ctor included
     obtain ⟨former, present, rfl⟩ := List.mem_map.mp member
     simp only [formerDeclaration] at kind
     cases kind
