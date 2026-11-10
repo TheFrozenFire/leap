@@ -1295,6 +1295,8 @@ import Proof.Spec.ExecutionCodes
 import Proof.Spec.ExecutionCompound
 import Proof.Spec.ExecutionContracts
 import Proof.Spec.ExecutionDispatch
+import Proof.Spec.ExecutionEliminations
+import Proof.Spec.ExecutionElimsSupport
 import Proof.Spec.ExecutionFrameSupport
 import Proof.Spec.ExecutionFrames
 import Proof.Spec.ExecutionKeyEnvironment
