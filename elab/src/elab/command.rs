@@ -132,17 +132,19 @@ impl<C: Core> Elab<C> {
     /// as `mkDeclName` does (the current namespace, `_root_`, `private`), elaborated, and its constants added as
     /// `addDecl` adds them, the auxiliary ones in their order around it.
     fn file_declaration(&mut self, c: &Syntax) -> R<()> {
+        let c = &if c.arg(1).kind() == self.k.instance { self.instance_decl(c)? } else { c.clone() };
         let mods = c.arg(0);
         let d = c.arg(1);
         let k = d.kind();
-        if k != self.k.theorem && k != self.k.definition && k != self.k.abbrev {
+        if k != self.k.theorem && k != self.k.definition && k != self.k.abbrev && k != self.k.instance {
             return err(format!("declaration not supported: {}", self.m.st_ref().names.display(k)));
         }
         if mods.has_atom("unsafe") || mods.has_atom("partial") {
             return err("unsafe and partial declarations not supported yet");
         }
         let private = mods.arg(2).has_atom("private");
-        let id = d.arg(1).arg(0).ident_name().unwrap_or(Name::ANON);
+        let decl_id = if k == self.k.instance { d.arg(3).arg(0) } else { d.arg(1) };
+        let id = decl_id.arg(0).ident_name().unwrap_or(Name::ANON);
         let id = self.m.st().names.erase_macro_scopes(id);
         let root = self.m.k().root_prefix;
         let name = match self.m.st().names.strip_prefix(root, id) {
@@ -212,6 +214,10 @@ impl<C: Core> Elab<C> {
             let added = self.m.env().get(name).cloned().expect("a constant add_const added");
             self.effects.consts.push(added);
         }
+        if k == self.k.instance {
+            self.m.set_hidden(&[]);
+            self.instance_command(c, name)?;
+        }
         // The declaration's attributes, after `addDecl` (Lean's `applyAttributes`).
         let attrs: Vec<Syntax> = if mods.arg(1).nargs() > 0 { mods.arg(1).arg(0).arg(1).args().to_vec() } else { Vec::new() };
         for a in attrs.iter().filter(|a| a.atom_val().is_none()) {
@@ -245,6 +251,8 @@ impl<C: Core> Elab<C> {
             "semireducible" => (crate::info::Red::Semireducible, "semireducible"),
             "instance_reducible" => (crate::info::Red::InstanceReducible, "instanceReducible"),
             "implicit_reducible" => (crate::info::Red::ImplicitReducible, "implicitReducible"),
+            "instance" => return self.instance_attr(decl, inst),
+            "default_instance" => return self.default_instance_attr(decl, inst),
             _ => return err(format!("attribute not supported: {name}")),
         };
         if local {

@@ -181,7 +181,7 @@ impl<C: Core> Elab<C> {
 
     /// The value of a `prio` (Lean's `evalPrio`): a numeral, `default`, `low`, `mid`, `high`, sums,
     /// differences and parentheses.
-    fn priority(&self, stx: &Syntax) -> R<u32> {
+    pub(super) fn priority(&self, stx: &Syntax) -> R<u32> {
         if let Some(a) = stx.atom_val() {
             return match a {
                 "default" => Ok(1000),
@@ -391,6 +391,8 @@ impl<C: Core> Elab<C> {
                 return err("unsupported declaration body: where declarations");
             }
             self.expand_match_alts_into_match(&maw.arg(0), true)
+        } else if val.kind() == self.k.where_struct_inst {
+            self.expand_where_struct_inst(&val)?
         } else {
             return err("unsupported declaration body");
         };
@@ -697,7 +699,7 @@ impl<C: Core> Elab<C> {
     /// again. An unknown dotted identifier on the way is elaborated as `sorry`, as a later name may be bound
     /// and resolve it; a pass that ends without that fails with its error. Returns `k`'s result with the
     /// locals bound, oldest first.
-    fn with_auto_bound<T>(&mut self, mut k: impl FnMut(&mut Self) -> R<T>) -> R<(T, Vec<Expr>)> {
+    pub(super) fn with_auto_bound<T>(&mut self, mut k: impl FnMut(&mut Self) -> R<T>) -> R<(T, Vec<Expr>)> {
         if !self.m.opts().auto_implicit {
             return Ok((k(self)?, Vec::new()));
         }
