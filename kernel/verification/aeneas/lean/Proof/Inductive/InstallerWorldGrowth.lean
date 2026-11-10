@@ -42,7 +42,7 @@ theorem source_created_with_unoccupied_natOp
     (structural_worldWithNatOpAt matching.toStructuralWorldMatches
       (by simpa only [environmentEq] using unoccupied)) matching.syntaxStored
 
-/-- The global operation-map equality in `WorldExtends` cannot be obtained
+/-- Global operation-map equality cannot be obtained
 from source creation and matching when a previously unoccupied name is
 allocated. All source syntax, declaration-input storage and checker execution
 are retained; the obstructing value lies outside the source name arena. -/
@@ -58,7 +58,7 @@ theorem source_creation_does_not_fix_future_natOp
       source'.node = source.node ∧ source'.level = source.level ∧ source'.decl = source.decl ∧
       source'.known = source.known ∧ source'.terms = source.terms ∧
       source'.environment = source.environment ∧
-      ∀ final finalNames, StructuralWorldMatches final finalNames engine → ¬ WorldExtends source' final := by
+      ∀ final finalNames, StructuralWorldMatches final finalNames engine → final.natOp ≠ source'.natOp := by
   let operation : Option nbe.NatOp := if (target.natOp handle).isSome then none else some .Add
   have incompatible : target.natOp handle ≠ operation := by
     dsimp only [operation]
@@ -66,10 +66,10 @@ theorem source_creation_does_not_fix_future_natOp
   refine ⟨worldWithNatOpAt source handle operation,
     source_created_with_unoccupied_natOp sourceCreated empty initialMatching unoccupied,
     rfl, rfl, rfl, rfl, rfl, rfl, ?_⟩
-  intro final finalNames matching extension
+  intro final finalNames matching equal
   have same := Result.ok_injective
     ((matching.natOp handle text allocated).symm.trans (finalMatching.natOp handle text allocated))
-  have fixed := congrFun extension.natOp handle
+  have fixed := congrFun equal handle
   simp only [worldWithNatOpAt, if_pos rfl] at fixed
   exact incompatible (same.symm.trans fixed)
 

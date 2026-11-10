@@ -1,0 +1,6 @@
+# fixture	why accepting these uninterpreted entries establishes no safe False proof
+catalog/go-recursive-unsafe-false/recursive-false.ndjson	the only False claim is an unsafe self-recursive definition
+catalog/go-recursive-unsafe-false/unused-axiom-recursive-false.ndjson	the only False claim is an unsafe self-recursive definition; its extra axiom is unused
+catalog/go-unsafe-mutual-reserved-bypass/mutual-false.ndjson	False and its alleged inhabitant are both unsafe definitions and cannot be used safely
+catalog/ts-unsafe-partial-recursive-loop/partial-false.ndjson	the only False claim is a partial self-recursive definition
+catalog/ts-unsafe-partial-recursive-loop/unsafe-false.ndjson	the only False claim is an unsafe self-recursive definition

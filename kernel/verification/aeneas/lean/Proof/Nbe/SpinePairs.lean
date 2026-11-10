@@ -114,7 +114,8 @@ theorem conv_spines_loop1_body (W : World) (names : verified_arena.Arena env.Nam
         have hhead' : ElimPairD W Δ' (cx, cy) := by
           have hlocal := hhead (Δ'.restrictTo G1.locals) rfl (by cases o <;> exact hoa)
           cases cx <;> cases cy <;> simp only [ElimPairD] at hlocal ⊢
-          · exact hlocal.unscoped trivial (by intro i l hl; rw [hc]; exact hg2.locals _ _ _ hl)
+          · exact hlocal.imp (fun h => h.unscoped trivial (by intro i l hl; rw [hc]; exact hg2.locals _ _ _ hl))
+              (fun h => h.unscoped trivial (by intro i l hl; rw [hc]; exact hg2.locals _ _ _ hl))
           · exact hlocal
         exact ⟨hhead', htail'⟩
       cases ex with
@@ -146,7 +147,7 @@ theorem conv_spines_loop1_body (W : World) (names : verified_arena.Arena env.Nam
                 · rename_i hsame
                   repeat' (first | dsimp! at h | simp only [bind_ok, Aeneas.Std.bind_assoc] at h)
                   exact recurse en1 G1 Δ1 hg1 hf1 hi1 hs1
-                    (((hq1 same rfl hsame).evidence trivial).restrict (LocalOrigin.Refines.join (hux ax rfl) (huy ay rfl))) h
+                    (((hq1 same rfl hsame).conversionEvidence).restrict (LocalOrigin.Refines.join (hux ax rfl) (huy ay rfl))) h
                 · repeat' (first | dsimp! at h | simp only [bind_ok, Aeneas.Std.bind_assoc] at h)
                   cases Result.ok_injective h
                   exact ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun _ hr ht => by cases hr; contradiction⟩

@@ -14,6 +14,18 @@ private theorem display_index {e : env.Environment} {n : U32} {text : alloc.sync
   have hc : (UScalar.cast .Usize n).val = n.val := by scalar_tac
   simpa only [hc] using Levels.arena_get h storage
 
+/-- Successful matching supplies the occupied display slot needed to identify
+an authorized native head structurally from the reader's rendering invariant. -/
+theorem matches_dispatch_name {V : Type v} {W : World} {R : Reading V}
+    (storage : Spec.ArenaWF R.env.names)
+    (rendered : Reader.NamesRendered R.env)
+    (hd : ∀ n s, (Spec.arenaData R.env.names)[n.val]? = some s →
+      nbe.nat_op (alloc.sync.Arc.deref s) = ok (W.natOp n))
+    {reference n op} (matched : native.matches reference R.t R.env n = ok true)
+    (operation : W.natOp n = some op) : Spec.CNameReads R.env n (operationName op) := by
+  obtain ⟨text, _, _, indexed, _⟩ := matches_checked_package matched
+  exact dispatch_name_of_rendering rendered hd (display_index storage indexed) operation
+
 /-- A checked root has the dispatched operation's structural name even when
 display strings collide. Both display maps select owners; dispatch at that
 owner, structural-name dispatch, and the matcher's name comparison identify
@@ -25,7 +37,7 @@ theorem DeclarationCheck.dispatched_root {V : Type v} {W : World} {R : Reading V
     (ha : Reader.NamesCoherent R.env) (hb : Reader.NamesCoherent r.input.env)
     (hd : ∀ n s, (Spec.arenaData R.env.names)[n.val]? = some s →
       nbe.nat_op (alloc.sync.Arc.deref s) = ok (W.natOp n))
-    (hn : NativeDispatchNames W R)
+    (rendered : Reader.NamesRendered R.env)
     (hp : ReferenceReads r pinned)
     (ht : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index R.env.names
       (UScalar.cast .Usize handle) = ok text)
@@ -43,21 +55,20 @@ theorem DeclarationCheck.dispatched_root {V : Type v} {W : World} {R : Reading V
     rw [ho] at hrequested
     exact Result.ok_injective (howner.symm.trans hrequested)
   obtain ⟨ci, _, hroot, _⟩ := hp.entry hexpected
-  have hactual := hn actualId op hop
+  have hactual := dispatch_name_of_rendering rendered hd (ha.displaySound text actualId hlookup) hop
   have he : operationName op = ci.name := match_name_reads ha.storage hb.storage hactual hroot hname
   exact he ▸ hroot
 
 /-- The dispatched operation itself belongs to the whole matched package.
 This connects positional package readings to the engine's concrete display
-lookup, using the named structural dispatch bridge only where the reader's
-coherence invariant does not specify rendering. -/
+lookup, using the exact display-rendering invariant at occupied operation handles. -/
 theorem matches_operation_package {V : Type v} {W : World} {R : Reading V}
     {r : native.Reference} {pinned : Env} {handle : U32} {op : nbe.NatOp}
     (h : native.matches r R.t R.env handle = ok true)
     (ha : Reader.NamesCoherent R.env) (hb : Reader.NamesCoherent r.input.env)
     (hd : ∀ n s, (Spec.arenaData R.env.names)[n.val]? = some s →
       nbe.nat_op (alloc.sync.Arc.deref s) = ok (W.natOp n))
-    (hn : NativeDispatchNames W R) (ho : W.natOp handle = some op)
+    (rendered : Reader.NamesRendered R.env) (ho : W.natOp handle = some op)
     (hr : Spec.EnvironmentReads R.t R.env R.image)
     (hw : Spec.LookupCoherent R.t R.env R.image) (hp : ReferenceReads r pinned)
     (groups : ReferenceGroups r pinned) :
@@ -73,7 +84,7 @@ theorem matches_operation_package {V : Type v} {W : World} {R : Reading V}
   obtain ⟨text, root, ids, ht, hroot, hm, hc, hpkg, hnames⟩ :=
     matches_package_reading h hr hw hp hi groups
   obtain ⟨out, hcheck, _⟩ := hc root hm
-  have hname := hcheck.dispatched_root ha hb hd hn hp ht hroot ho
+  have hname := hcheck.dispatched_root ha hb hd rendered hp ht hroot ho
   obtain ⟨nm, hnmem, hnm⟩ := hnames root hm
   obtain rfl := hnm.functional hname
   exact ⟨ids, hc, hpkg, hnmem⟩

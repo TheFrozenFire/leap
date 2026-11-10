@@ -97,6 +97,7 @@ kinds! {
     // Commands.
     theorem = "Lean.Parser.Command.theorem",
     definition = "Lean.Parser.Command.definition",
+    initialize = "Lean.Parser.Command.initialize",
     abbrev = "Lean.Parser.Command.abbrev",
     inductive = "Lean.Parser.Command.inductive",
     opaque = "Lean.Parser.Command.opaque",
@@ -151,6 +152,7 @@ kinds! {
     eventually_eq = "Filter.eventuallyEqStx",
     eventually_le = "Filter.eventuallyLEStx",
     delta_stx = "Mathlib.Util.TermReduce.deltaStx",
+    with_decl_name = "Lean.Parser.Term.withDeclName",
     group = "group",
     expr_stx = "leap.exprStx",
     bundle_of = "CategoryTheory.term↧_",

@@ -322,14 +322,6 @@ theorem InstallerTrace.worldMatches
   · subst handle
     exact fieldLevels raw member declaration parent params fields found kind
 
-namespace Needs
-
-/-- Query-oriented replay for the evaluator's unordered conversion cache. -/
-def CoreCacheOrientation (names : verified_arena.Arena env.NameKey) : Prop :=
-  ∀ W, NeedsBC.OrientedCacheReplaySpec W names
-
-end Needs
-
 /-- Final installer exports for evaluator clients and subsequent reader jobs. -/
 structure InstallerConclusion (W : World) (names : verified_arena.Arena env.NameKey)
     (engine : nbe.Engine) : Prop where
@@ -339,12 +331,10 @@ structure InstallerConclusion (W : World) (names : verified_arena.Arena env.Name
   complete : WorldComplete W
   checkerReady : Reader.NamesCoherent engine.env → Reader.NamesRendered engine.env →
     ∀ store parameters, Reader.CheckerWorldReady names engine.t engine.env store parameters
-  core : CoreObligations names
 
 /-- Public installation, covering both ordinary and nested blocks, establishes all
-final world exports and the evaluator obligation bundle. The checking-source
-issuance premises are separate from final invariant propagation and the
-remaining evaluator-side obligation. -/
+final world exports. The checking-source issuance premises are separate from
+final invariant propagation. -/
 theorem add_worldMatches_and_core
     {before after value source target sourceNames names sourceStore sourceParams sourceChecker targetEngine G frame}
     (accepted : inductive.add before value = ok (.Ok (), after))
@@ -358,8 +348,7 @@ theorem add_worldMatches_and_core
     (typeSources : ∀ trace : InstallerTrace before after, Needs.InstallerTypeSources trace target)
     (constructorSources : ∀ trace : InstallerTrace before after, Needs.InstallerConstructorSources trace target)
     (fieldLevels : ∀ trace : InstallerTrace before after, Needs.InstallerFieldLevels trace target)
-    (ruleSources : ∀ trace : InstallerTrace before after, Needs.InstallerRuleSources trace target)
-    (cacheOrientation : Needs.CoreCacheOrientation names) :
+    (ruleSources : ∀ trace : InstallerTrace before after, Needs.InstallerRuleSources trace target) :
     InstallerConclusion target names targetEngine := by
   obtain ⟨trace⟩ := installer_trace accepted
   have sourceShape := checker_new_shape sourceCreated
@@ -370,7 +359,6 @@ theorem add_worldMatches_and_core
     (fieldLevels trace) (ruleSources trace)
   exact ⟨matching, NeedsBR.constructorFieldsBound_of_matching matching.toStructuralWorldMatches,
     matching.declarationUniverseSupport, matching.worldComplete,
-    fun coherent rendered store parameters => matching.checkerWorldReady coherent rendered store parameters,
-    ⟨cacheOrientation⟩⟩
+    fun coherent rendered store parameters => matching.checkerWorldReady coherent rendered store parameters⟩
 
 end Kernel.Proof.Inductive

@@ -256,7 +256,7 @@ theorem ArenaInstallations.checkedAfterJobs {names sourceNames before installed 
     ⟨fun _ _ present => extension.world.node _ _ (worldExtension.node _ _ present),
       fun _ _ present => extension.world.level _ _ (worldExtension.level _ _ present),
       fun _ _ present => extension.world.decl _ _ (worldExtension.decl _ _ present),
-      extension.world.known.trans worldExtension.known, extension.world.natOp.trans worldExtension.natOp,
+      extension.world.known.trans worldExtension.known, fun n h => (extension.world.natOp n (worldExtension.classIs h)).trans (worldExtension.natOp n h),
       fun _ authorized => extension.world.authorized _ (worldExtension.authorized _ authorized)⟩
   exact ⟨target, extension, finalBounds, checked,
     (installations.historySnapshot initialHistory).mono extension.reading

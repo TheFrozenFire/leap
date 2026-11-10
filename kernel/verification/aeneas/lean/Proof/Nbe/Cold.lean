@@ -84,7 +84,7 @@ theorem coldBool_post {W names G Δ self x y a b key o f out}
     (h : coldBool f self x y = ok out)
     (hcall : ∀ result, f self x y = ok result →
       EnginePost W names G Δ self result (fun Δ' G' _ r =>
-        r = true → AtOrigin G' o Δ' fun Δ'' => ConvD W Δ'' a b)) :
+        r = true → AtOrigin G' o Δ' fun Δ'' => ConvD W Δ'' a b ∨ ConvD W Δ'' b a)) :
     EnginePost W names G Δ self out (ConvStepOut W key o a b) := by
   unfold coldBool at h
   obtain ⟨⟨result, en1⟩, hc, h⟩ := bind_eq_ok h
@@ -117,7 +117,9 @@ theorem coldRuntime_spec (W : World) (names : verified_arena.Arena env.NameKey)
       obtain ⟨σ', rfl⟩ := lam_of_runtime hy hvy
       apply coldBool_post h
       intro result hc
-      exact ih.conv_lambdas self x y result hc G Δ _ _ hi hx hy hba hbb hux huy trivial trivial)
+      obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ :=
+        ih.conv_lambdas self x y result hc G Δ _ _ hi hx hy hba hbb hux huy trivial trivial
+      exact ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun r hr ht => (hq1 r hr ht).mono fun _ hd => .inl hd⟩)
     | (
       obtain ⟨σ, rfl⟩ := lam_of_runtime hx hvx
       obtain ⟨ch, es, rfl, hh, hsp⟩ := neutral_of_runtime hy hvy
@@ -126,7 +128,7 @@ theorem coldRuntime_spec (W : World) (names : verified_arena.Arena env.NameKey)
       obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ :=
         ih.conv_eta self x y result hc G Δ _ _ hi hx hy hba hbb hux huy trivial trivial
       exact ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun r hr ht Δ' hc ho hp hs =>
-        (hq1 r hr ht Δ' hc ho hp hs).1⟩)
+        .inl (hq1 r hr ht Δ' hc ho hp hs).1⟩)
     | (
       obtain ⟨ch, es, rfl, hh, hsp⟩ := neutral_of_runtime hx hvx
       obtain ⟨σ, rfl⟩ := lam_of_runtime hy hvy
@@ -137,7 +139,7 @@ theorem coldRuntime_spec (W : World) (names : verified_arena.Arena env.NameKey)
       refine ⟨G1, Δ1, hg1, hf1, hi1, hs1, ?_⟩
       intro r hr ht
       have he := (hq1 r hr ht).restrict (G.reversePair_refines hux huy)
-      exact fun Δ' hc ho hp hs => (he Δ' hc ho hp hs).2)
+      exact fun Δ' hc ho hp hs => .inl (he Δ' hc ho hp hs).2)
     | (
       obtain ⟨k, rfl, hk⟩ := nat_of_runtime hx hvx
       obtain ⟨ch, es, rfl, hh, hsp⟩ := neutral_of_runtime hy hvy
@@ -181,7 +183,7 @@ theorem conv_cold_body (W : World) (names : verified_arena.Arena env.NameKey)
         cases hr
         intro ht
         cases ht
-        exact hq1 (some true) rfl rfl⟩
+        exact (hq1 (some true) rfl rfl).mono fun _ hd => .inl hd⟩
     | none =>
       apply convStep_prepend hx hy hg1 hf1 hs1
       exact coldRuntime_spec W names fs ih hNat en1 x y out h G1 Δ1 a b hi1

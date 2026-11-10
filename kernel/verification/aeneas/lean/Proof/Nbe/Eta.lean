@@ -135,13 +135,16 @@ theorem conv_eta_body (W : World) (names : verified_arena.Arena env.NameKey)
                 have hP := ((((hatP.evidence trivial).grow hg25.locals).grow hg6.locals).restrict huT).restrict hor
                 have hD := ((((hatD.evidence trivial).grow hg4.locals).grow hg5.locals).grow hg6.locals).restrict hol
                 have hE := (((hatE.evidence trivial).grow hg5.locals).grow hg6.locals).restrict (huP3.trans hor)
-                have hDE := (((hq5 true rfl rfl).evidence trivial).grow hg6.locals).restrict hdoms
+                have hDE := (((hq5 true rfl rfl).conversionEvidence).grow hg6.locals).restrict hdoms
                 intro Δ'' hcur ho hps hscope
                 obtain ⟨k, B, C, TL, TC, ps, sc, hfσ, hfN, hfP, hfD, hfE, hAppL, hAppN, hInf, hCheck, hTypes, hVals⟩ :=
                   hbodies Δ'' hcur ho hps hscope
-                exact ⟨.convEta (hT Δ'' hcur ho) (hP Δ'' hcur ho) hpi (hD Δ'' hcur ho)
-                    (hE Δ'' hcur ho) (hDE Δ'' hcur ho) hfσ hfN hfP hfD hfE hAppL hAppN hInf hCheck hTypes hVals,
-                  .convEtaR (hT Δ'' hcur ho) (hP Δ'' hcur ho) hpi (hD Δ'' hcur ho)
-                    (hE Δ'' hcur ho) (hDE Δ'' hcur ho) hfσ hfN hfP hfD hfE hAppL hAppN hInf hCheck hTypes hVals⟩
+                obtain ⟨dirD, hdForward, hdReverse⟩ := ConvD.oriented (hDE Δ'' hcur ho)
+                obtain ⟨dirT, htForward, htReverse⟩ := ConvD.oriented hTypes
+                obtain ⟨dirB, hbForward, hbReverse⟩ := ConvD.oriented hVals
+                exact ⟨.convEta (dirD := dirD) (dirT := dirT) (dirB := dirB) (hT Δ'' hcur ho) (hP Δ'' hcur ho) hpi (hD Δ'' hcur ho)
+                    (hE Δ'' hcur ho) hdForward hdReverse hfσ hfN hfP hfD hfE hAppL hAppN hInf hCheck htForward htReverse hbForward hbReverse,
+                  .convEtaR (dirD := dirD) (dirT := dirT) (dirB := dirB) (hT Δ'' hcur ho) (hP Δ'' hcur ho) hpi (hD Δ'' hcur ho)
+                    (hE Δ'' hcur ho) hdForward hdReverse hfσ hfN hfP hfD hfE hAppL hAppN hInf hCheck htForward htReverse hbForward hbReverse⟩
 
 end Kernel.Proof.Nbe

@@ -32,7 +32,6 @@ theorem installedDeclarationsCheckedHistory
       Inductive.Needs.InstallerConstructorSources trace target)
     (fieldLevels : ∀ trace : InstallerTrace before installed, Inductive.Needs.InstallerFieldLevels trace target)
     (ruleSources : ∀ trace : InstallerTrace before installed, Inductive.Needs.InstallerRuleSources trace target)
-    (cacheOrientation : Inductive.Needs.CoreCacheOrientation names)
     (checks : DeclarationCheckingSequence first jobs after)
     (jobsInstalled : ∀ job ∈ jobs, job.declaration ∈ batches.declarations)
     (bodies : ∀ job ∈ jobs, ∀ body, job.value = some body →
@@ -65,7 +64,6 @@ theorem installedDeclarationsCheckedHistory
   have installer := add_worldMatches_and_core accepted initialMatching
     entryConstructorClosure sourceCreated finalInvariant ⟨finalShape.1, finalShape.2.1⟩
     syntaxGrowth worldGrowth typeSources constructorSources fieldLevels ruleSources
-    cacheOrientation
   have historyReads : ArenaHistorySnapshot batches first.en.t first.en.env := by
     simpa only [List.nil_append] using installations.historySnapshot initialHistory
   have readings : ∀ job ∈ jobs, job.Reads first.en.t first.en.env :=
@@ -75,7 +73,7 @@ theorem installedDeclarationsCheckedHistory
   have installer' : InstallerConclusion state.world names first.en := by
     simpa only [worldEq] using installer
   obtain ⟨final, extension, finalBounds, checked, finalHistory, matching⟩ :=
-    installations.checkedAfterJobs (fun world => coreSpec world names installer.core) checks state bounds
+    installations.checkedAfterJobs (fun world => coreSpec world names) checks state bounds
       known readings initialMatching initialHistory (by simpa only [worldEq] using worldGrowth)
       (fun final extension _ raw _ => installer'.checkedPackages final extension raw)
   exact ⟨state, worldEq, final, extension, finalBounds, checked,

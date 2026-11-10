@@ -121,6 +121,295 @@ fn plain_declarations_match_ndjson_verdicts_and_errors() {
     );
 }
 
+fn uninterpreted(input: &Input, variant: usize, ty: u32, value: u32) -> (Declaration, String) {
+    let signature = signature(input, ty);
+    match variant {
+        0 => (
+            Declaration::Axiom {
+                signature,
+                unsafe_: true,
+            },
+            format!(r#"{{"axiom":{{"name":1,"levelParams":[],"type":{ty},"isUnsafe":true}}}}"#),
+        ),
+        1 => (
+            Declaration::Opaque {
+                signature,
+                value: expr(input, value),
+                unsafe_: true,
+            },
+            format!(
+                r#"{{"opaque":{{"name":1,"levelParams":[],"type":{ty},"value":{value},"isUnsafe":true,"all":[1]}}}}"#
+            ),
+        ),
+        _ => {
+            let (safety, label) = if variant == 2 {
+                (Safety::Unsafe, "unsafe")
+            } else {
+                (Safety::Partial, "partial")
+            };
+            (
+                Declaration::Definition {
+                    signature,
+                    value: expr(input, value),
+                    hints: Hints::Abbrev,
+                    safety,
+                },
+                format!(
+                    r#"{{"def":{{"name":1,"levelParams":[],"type":{ty},"value":{value},"hints":"abbrev","safety":"{label}","all":[1]}}}}"#
+                ),
+            )
+        }
+    }
+}
+
+#[test]
+fn unsafe_and_partial_plain_entries_skip_typing_but_reject_safe_uses() {
+    for variant in 0..4 {
+        for ndjson in [false, true] {
+            let mut i = input();
+            i.read(PREFIX.as_bytes(), None).unwrap();
+            // Type is Prop, but value is Type: accepting this body requires
+            // skipping typing rather than merely relaxing the use guard.
+            let (declaration, record) = uninterpreted(&i, variant, 0, 1);
+            if ndjson {
+                i.read(
+                    format!("{{\"meta\":{{\"format\":{{\"version\":\"3.1.0\"}}}}}}\n{record}\n")
+                        .as_bytes(),
+                    None,
+                )
+                .unwrap();
+            } else {
+                i.declare(declaration.clone()).unwrap();
+            }
+            i.flush().unwrap();
+            assert_eq!(i.count, 1);
+            let d = i.env.get(i.env.name_map["D"]).unwrap();
+            assert_eq!((d.unsafe_, d.partial), (variant != 3, variant == 3));
+            i.declare(declaration).unwrap();
+            assert_eq!(i.count, 1, "identical uninterpreted entries are no-ops");
+            let constant = expr(&i, 8);
+            let mut ck = Checker::new(std::mem::take(&mut i.t), &i.env, Store::default(), vec![]);
+            assert_eq!(
+                ck.whnf(constant).unwrap(),
+                constant,
+                "flagged bodies are inert"
+            );
+            assert!(
+                ck.infer(constant, true)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("unsafe or partial constant")
+            );
+            let (terms, _) = ck.en.into_parts();
+            i.t = terms;
+            let safe_name = i.env.str_name(0, "SafeUse");
+            if ndjson {
+                let text = format!(
+                    r#"{{"meta":{{"format":{{"version":"3.1.0"}}}}}}
+{{"in":3,"str":{{"pre":0,"str":"SafeUse"}}}}
+{{"def":{{"name":3,"levelParams":[],"type":0,"value":8,"hints":"abbrev","safety":"safe","all":[3]}}}}
+"#
+                );
+                assert!(
+                    i.read(text.as_bytes(), None)
+                        .unwrap_err()
+                        .to_string()
+                        .contains("unsafe or partial constant")
+                );
+            } else {
+                i.declare(Declaration::Definition {
+                    signature: sig(safe_name, &[], expr(&i, 0)),
+                    value: constant,
+                    hints: Hints::Abbrev,
+                    safety: Safety::Safe,
+                })
+                .unwrap();
+                assert!(
+                    i.flush()
+                        .unwrap_err()
+                        .to_string()
+                        .contains("unsafe or partial constant")
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn uninterpreted_entries_validate_syntax_universes_and_dependency_scope_on_both_paths() {
+    for variant in 0..4 {
+        for (ty, value, error) in [
+            (2, 0, "loose bound variables"),
+            (9, 0, "undeclared universe parameter"),
+            (8, 0, "unknown constant"),
+            (0, 2, "loose bound variables"),
+            (0, 9, "undeclared universe parameter"),
+        ] {
+            if variant == 0 && ty == 0 {
+                continue;
+            }
+            for ndjson in [false, true] {
+                let mut i = input();
+                i.read(PREFIX.as_bytes(), None).unwrap();
+                let (declaration, record) = uninterpreted(&i, variant, ty, value);
+                let result = if ndjson {
+                    i.read(
+                        format!(
+                            "{{\"meta\":{{\"format\":{{\"version\":\"3.1.0\"}}}}}}\n{record}\n"
+                        )
+                        .as_bytes(),
+                        None,
+                    )
+                } else {
+                    i.declare(declaration)
+                };
+                assert!(result.unwrap_err().to_string().contains(error));
+                assert_eq!(i.count, 0);
+                assert_eq!(i.env.decls.len(), 0);
+            }
+        }
+    }
+    let mut i = input();
+    i.read(PREFIX.as_bytes(), None).unwrap();
+    let free = i.t.node(Node::Free(0));
+    let d = Declaration::Axiom {
+        signature: sig(i.env.name_map["D"], &[], free),
+        unsafe_: true,
+    };
+    assert!(
+        i.declare(d)
+            .unwrap_err()
+            .to_string()
+            .contains("free locals")
+    );
+}
+
+#[test]
+fn recursive_unsafe_and_partial_bodies_are_installed_without_unfolding() {
+    for variant in [2, 3] {
+        let mut i = input();
+        i.read(PREFIX.as_bytes(), None).unwrap();
+        let (declaration, record) = uninterpreted(&i, variant, 0, 8);
+        differential(&record, |i| uninterpreted(i, variant, 0, 8).0);
+        i.declare(declaration).unwrap();
+        i.flush().unwrap();
+        let recursive = expr(&i, 8);
+        let mut ck = Checker::new(std::mem::take(&mut i.t), &i.env, Store::default(), vec![]);
+        assert_eq!(ck.whnf(recursive).unwrap(), recursive);
+        assert!(ck.infer(recursive, true).is_err());
+    }
+}
+
+#[test]
+fn uninterpreted_signatures_require_scoped_universe_arguments_and_unique_parameters() {
+    for variant in 0..4 {
+        for (levels, duplicate, error) in [
+            ("[]", false, "universe arity mismatch"),
+            ("[2]", false, "undeclared universe parameter"),
+            ("[2]", true, "duplicate universe parameters"),
+        ] {
+            for ndjson in [false, true] {
+                let mut i = input();
+                i.read(
+                    format!(
+                        r#"{PREFIX}{{"in":3,"str":{{"pre":0,"str":"P"}}}}
+{{"axiom":{{"name":3,"levelParams":[2],"type":9,"isUnsafe":false}}}}
+{{"ie":10,"const":{{"name":3,"us":{levels}}}}}
+"#
+                    )
+                    .as_bytes(),
+                    None,
+                )
+                .unwrap();
+                let (mut declaration, mut record) = uninterpreted(&i, variant, 10, 1);
+                if duplicate {
+                    let signature = match &mut declaration {
+                        Declaration::Axiom { signature, .. }
+                        | Declaration::Opaque { signature, .. }
+                        | Declaration::Definition { signature, .. } => signature,
+                        _ => unreachable!(),
+                    };
+                    signature.params = vec![i.env.name_map["u"]; 2];
+                    record = record.replace("\"levelParams\":[]", "\"levelParams\":[2,2]");
+                }
+                let result = if ndjson {
+                    i.read(
+                        format!(
+                            "{{\"meta\":{{\"format\":{{\"version\":\"3.1.0\"}}}}}}\n{record}\n"
+                        )
+                        .as_bytes(),
+                        None,
+                    )
+                } else {
+                    i.declare(declaration)
+                };
+                assert!(result.unwrap_err().to_string().contains(error));
+                assert_eq!(i.count, 1);
+                assert_eq!(i.env.decls.len(), 1);
+            }
+        }
+    }
+}
+
+#[test]
+fn closed_untyped_unsafe_axioms_are_accepted_but_safe_uses_in_erased_terms_are_rejected() {
+    for variant in 0..4 {
+        for erased in [false, true] {
+            let mut i = input();
+            i.read(PREFIX.as_bytes(), None).unwrap();
+            let declaration = uninterpreted(&i, variant, 0, 1).0;
+            i.declare(declaration).unwrap();
+            let prop = expr(&i, 0);
+            let flagged = expr(&i, 8);
+            let name = i.env.str_name(0, "SafeUse");
+            let ty = if erased { expr(&i, 1) } else { flagged };
+            let value = if erased {
+                let f = i.t.node(Node::Lam(prop, prop));
+                i.t.app(f, flagged)
+            } else {
+                prop
+            };
+            i.declare(Declaration::Definition {
+                signature: sig(name, &[], ty),
+                value,
+                hints: Hints::Abbrev,
+                safety: Safety::Safe,
+            })
+            .unwrap();
+            assert!(
+                i.flush()
+                    .unwrap_err()
+                    .to_string()
+                    .contains("unsafe or partial constant")
+            );
+        }
+    }
+    for ndjson in [false, true] {
+        let mut i = input();
+        i.read(
+            format!(
+                r#"{PREFIX}{{"ie":10,"app":{{"fn":0,"arg":0}}}}
+"#
+            )
+            .as_bytes(),
+            None,
+        )
+        .unwrap();
+        let (declaration, record) = uninterpreted(&i, 0, 10, 0);
+        if ndjson {
+            i.read(
+                format!("{{\"meta\":{{\"format\":{{\"version\":\"3.1.0\"}}}}}}\n{record}\n")
+                    .as_bytes(),
+                None,
+            )
+            .unwrap();
+        } else {
+            i.declare(declaration).unwrap();
+        }
+        i.flush().unwrap();
+    }
+}
+
 fn raw_signature(input: &Input, v: crate::json::Value<'_>) -> Signature {
     let d = input.base_decl(v, Kind::Axiom).unwrap();
     Signature {

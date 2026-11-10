@@ -96,36 +96,12 @@ theorem swap_eq (q : «PriorityQueue») (a b : Int) (hk : Keyed q.heap q.keys) (
   obtain ⟨hvb, heb⟩ := hk.key_of (by omega) (show b.toNat < q.heap.size by omega)
   generalize keyAt q.heap a.toNat = va at hva hea ⊢
   generalize keyAt q.heap b.toNat = vb at hvb heb ⊢
-  have hva' : 0 ≤ (va : Int) ∧ (va : Int) < q.keys.size := by omega
-  have hvb' : 0 ≤ (vb : Int) ∧ (vb : Int) < q.keys.size := by omega
-  have han : a.toNat < q.heap.size := by omega
-  have hbn : b.toNat < q.heap.size := by omega
-  have hbody : «PriorityQueue.swap».body ⟨q, a, b, 0, 0⟩ =
-      .ok () ⟨⟨swE q.heap a.toNat b.toNat, sw q.keys va vb⟩, a, b, va, vb⟩ := by
-    unfold «PriorityQueue.swap».body
-    rw [seq_ok (step_ok (s' := ⟨q, a, b, va, 0⟩) ?h1), seq_ok (step_ok (s' := ⟨q, a, b, va, vb⟩) ?h2),
-      seq_ok (step_ok (s' := ⟨⟨q.heap, sw q.keys va vb⟩, a, b, va, vb⟩) ?h3),
-      seq_ok (step_ok (s' := ⟨⟨swE q.heap a.toNat b.toNat, sw q.keys va vb⟩, a, b, va, vb⟩) ?h4)]
-    case h1 =>
-      simp only [idx_lt q.heap a ha, Option.bind_some, keys_index_eq, Option.map_some, hea, toIntP_ofNat' va (by omega),
-        «PriorityQueue.swap».set_akey]
-    case h2 =>
-      simp only [idx_lt q.heap b hb, Option.bind_some, keys_index_eq, Option.map_some, heb, toIntP_ofNat' vb (by omega),
-        «PriorityQueue.swap».set_bkey]
-    case h3 =>
-      dsimp only
-      rw [Option.bind_some, read_lt q.keys vb hvb' hn, Option.bind_some, id_eq, Option.bind_some, Option.bind_some,
-        read_lt q.keys va hva' hn, Option.bind_some, id_eq, Option.bind_some, Option.bind_some, Option.bind_some,
-        upd_lt q.keys va _ hva', Option.bind_some, upd_lt _ _ _ ?hb2, Option.map_some, «PriorityQueue.swap».set_this_keys]
-      case hb2 => simp; omega
-      simp only [sw, Int.toNat_natCast, getElem!_pos q.keys va hva, getElem!_pos q.keys vb hvb]
-    case h4 =>
-      simp only [idx_lt q.heap b hb, idx_lt q.heap a ha, Option.bind_some, upd_lt q.heap a _ ha, swE,
-        getElem!_pos q.heap a.toNat han, getElem!_pos q.heap b.toNat hbn]
-      rw [upd_lt (q.heap.set! a.toNat q.heap[b.toNat]) b q.heap[a.toNat] (by simp; omega), Option.map_some]
-    rfl
   unfold «PriorityQueue.swap»
-  simp only [JS.Shallow.runModel, hbody]
+  have : (va : Int) < 4294967295 := by omega
+  have : (vb : Int) < 4294967295 := by omega
+  simp [«PriorityQueue.swap».body, ts_model, JS.Shallow.idx, JS.Shallow.read, JS.Shallow.upd, keys_index_eq, ha.1, hb.1,
+    toIntP_ofNat' va (by omega), toIntP_ofNat' vb (by omega), sw, swE,
+    show a.toNat < q.heap.size by omega, show b.toNat < q.heap.size by omega, *]
 
 /-! ## The class invariant -/
 
@@ -532,12 +508,9 @@ theorem «PriorityQueue.sinkDown_spec» := by
 
 theorem constructor_eq (n : Nat) (hn : n < 4294967295) :
     «PriorityQueue.constructor» (JS.Number.ofNat n) = some ⟨#[], Array.replicate n (JS.Number.ofInt (-1))⟩ := by
-  have hf : JS.Shallow.fillA (n : Int) (JS.Number.ofInt (-1)) = some (Array.replicate n (JS.Number.ofInt (-1))) := by
-    rw [JS.Shallow.fillA, JS.Shallow.ite_pos (by omega), Int.toNat_natCast]
   unfold «PriorityQueue.constructor»
-  simp only [JS.Shallow.runModel, «PriorityQueue.constructor».body, JS.Shallow.SM.seq, JS.Shallow.SM.bind,
-    JS.Shallow.SM.step, JS.Shallow.SM.skip, Option.map_some, Option.bind_some]
-  rw [toIntP_ofNat' n (by omega), Option.bind_some, hf, Option.map_some]
+  simp [«PriorityQueue.constructor».body, ts_model, toIntP_ofNat' n (by omega), JS.Shallow.fillA,
+    show (n : Int) < 4294967296 by omega]
 
 theorem keyed_empty (n : Nat) : Keyed #[] (Array.replicate n (JS.Number.ofInt (-1))) :=
   ⟨fun i hi => by simp at hi, fun v hv => .inl (by simp), fun v hv i hi => by simp at hi⟩
@@ -1002,8 +975,8 @@ theorem Search.queued_some (hs : Search g start W q d D) (hn : g.size ≤ 2 ^ 53
   subst hev; exact ⟨c, hD⟩
 
 theorem lessThan_ofInt' {a b : Int} (ha : a.natAbs ≤ 2 ^ 53) (hb : b.natAbs ≤ 2 ^ 53) :
-    JS.Number.lessThan (JS.Number.ofInt a) (JS.Number.ofInt b) = some (decide (a < b)) :=
-  JS.Number.lessThan_ofInt a b ha hb
+    JS.Number.lessThan (JS.Number.ofInt a) (JS.Number.ofInt b) = some (decide (a < b)) := by
+  simpa only [JS.Shallow.decide_intDecLt] using JS.Number.lessThan_ofInt a b ha hb
 
 /-- After `extract` from a nonempty queue: the root's vertex `u` leaves the queue, its distance is
 at most every queued one and at least that of every vertex with a distance outside the queue. -/

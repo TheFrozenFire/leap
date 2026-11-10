@@ -1,4 +1,8 @@
-import Proof.Native.SupportPlacement
+module
+
+public import Proof.Native.SupportPlacement
+
+@[expose] public section
 
 open ConLeche ConLeche.SetTheory ConLeche.SetModel
 

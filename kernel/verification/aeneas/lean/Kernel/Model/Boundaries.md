@@ -98,6 +98,10 @@ OnceLock tokens erase cell identity and state. The projection recomputes the ini
 - `LibraryModel.effectfulSort` — Rust leaves key-call scheduling unspecified outside the pure lawful SortWitness domain.
 - `Kernel.Model.arcStrongCount` — erased allocation identity and concurrent ownership activity determine the observed count; the subtype asserts positivity for every live Arc observation.
 
+The payload-only abstraction admits `none` even immediately after `Arc.new`. In `env.copy_on_write`, refusing the first borrow causes a clone into a fresh Arc; refusing the second borrow then causes a spurious panic. Rust's fresh allocation has unique ownership, so that second refusal cannot occur there. With a value-preserving clone the two abstract borrow queries even have identical arguments. This is a modelling gap, not a panic in the Rust helper.
+
+Success-conditional content and writeback theorems remain valid: they inspect only executions returning `ok` and exclude both panic branches by their premise. This abstraction supplies no unconditional successful initialization or absence-of-panic theorem. A model retaining allocation identity and ownership transitions is needed for those progress claims and for an operational refinement preserving fresh-allocation behavior; it is not needed for the success-conditional content proofs.
+
 ### Process contracts (4)
 
 - `Kernel.Shell.lines_spec` — universal process input-line contract against the sequential reader model.

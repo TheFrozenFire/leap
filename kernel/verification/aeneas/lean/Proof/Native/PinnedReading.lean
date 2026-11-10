@@ -1,6 +1,10 @@
-import Proof.Native.Versions
-import Proof.Native.Parameters
-import Proof.Native.PackageClosure
+module
+
+public import Proof.Native.ReferenceData
+public import Proof.Native.BoundReadings
+public import Proof.Native.MatchData
+
+@[expose] public section
 
 open Aeneas Aeneas.Std Result ConLeche
 

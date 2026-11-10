@@ -24,7 +24,7 @@ theorem absoluteValue.contract (n : Int) (hn : n.natAbs ≤ 2^53) :
   unfold absoluteValue
   simp only [ts_model, absoluteValue.body]
   have hcmp : (JS.Number.ofInt n).lessThan .posZero = some (decide (n < 0)) := by
-    simpa only [JS.Number.ofInt_zero] using JS.Number.lessThan_ofInt n 0 hn (by decide)
+    simpa only [JS.Number.ofInt_zero, JS.Shallow.decide_intDecLt] using JS.Number.lessThan_ofInt n 0 hn (by decide)
   by_cases hneg : n < 0
   · simp [hcmp, hneg,
       neg_ofInt_negative n hn hneg]

@@ -87,10 +87,12 @@ theorem conv_lambdas_body (W : World) (names : verified_arena.Arena env.NameKey)
           have hbodies := (hq4 verdict hr hv).restrict hcaptures
           have hd0 := ((((hatD.evidence trivial).grow hg2.locals).grow hg3.locals).grow hg4.locals).restrict hol
           have he0 := (((hatE.evidence trivial).grow hg3.locals).grow hg4.locals).restrict hor
-          have hdc := (((hq3 true rfl rfl).evidence trivial).grow hg4.locals).restrict hdoms
+          have hdc := (((hq3 true rfl rfl).conversionEvidence).grow hg4.locals).restrict hdoms
           intro Δ'' hcur ho hps hscope
           obtain ⟨k, B, C, hfa, hfb, hfD, hfE, hiB, hiC, hBodies, hcBC⟩ := hbodies Δ'' hcur ho hps hscope
-          exact .convLam (hd0 Δ'' hcur ho) (he0 Δ'' hcur ho) (hdc Δ'' hcur ho)
-            hfa hfb hfD hfE hiB hiC hBodies hcBC
+          obtain ⟨dirD, hdForward, hdReverse⟩ := ConvD.oriented (hdc Δ'' hcur ho)
+          obtain ⟨dirB, hbForward, hbReverse⟩ := ConvD.oriented hcBC
+          exact .convLam (dirD := dirD) (dirB := dirB) (hd0 Δ'' hcur ho) (he0 Δ'' hcur ho) hdForward hdReverse
+            hfa hfb hfD hfE hiB hiC hBodies hbForward hbReverse
 
 end Kernel.Proof.Nbe

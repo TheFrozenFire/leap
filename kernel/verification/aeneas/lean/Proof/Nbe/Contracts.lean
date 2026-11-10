@@ -408,7 +408,7 @@ def SpineContract (W : World) (names : verified_arena.Arena env.NameKey)
       (CVal.neutral hx ex).Below Δ.depth → (CVal.neutral hy ey).Below Δ.depth →
       G.UsableVal Δ x → G.UsableVal Δ y → SameHead hx hy →
       EnginePost W names G Δ self out (fun d g _ b => b = true →
-        AtOrigin g (G.pairOrigin x y) d fun d' => ConvD W d' (.neutral hx ex) (.neutral hy ey))
+        AtOrigin g (G.pairOrigin x y) d fun d' => ConvD W d' (.neutral hx ex) (.neutral hy ey) ∨ ConvD W d' (.neutral hy ey) (.neutral hx ex))
 
 /-- The contract of conversion: a positive verdict is a conversion derivation. -/
 def ConvContract (W : World) (names : verified_arena.Arena env.NameKey)
@@ -420,19 +420,19 @@ def ConvContract (W : World) (names : verified_arena.Arena env.NameKey)
       ReadsVal (Rd.ofEngine names self) w b → a.Below Δ.depth → b.Below Δ.depth →
       G.UsableVal Δ v → G.UsableVal Δ w →
       EnginePost W names G Δ self out fun Δ' G' _ r =>
-        r = true → AtOrigin G' (G.pairOrigin v w) Δ' fun Δ'' => ConvD W Δ'' a b
+        r = true → AtOrigin G' (G.pairOrigin v w) Δ' fun Δ'' => ConvD W Δ'' a b ∨ ConvD W Δ'' b a
 
 /-- Conversion of a successor pair implies conversion of the original pair,
 even after the local table grows. -/
 def ConvTransfer (W : World) (T : LocalTable) (o : LocalOrigin) (a b a' b' : CVal) : Prop :=
   ∀ T', LocalTable.Grows T T' → ∀ Δ, Δ.Current T' → o.Allows Δ →
-    ConvD W Δ a' b' → ConvD W Δ a b
+    (ConvD W Δ a' b' ∨ ConvD W Δ b' a') → ConvD W Δ a b ∨ ConvD W Δ b a
 
 /-- A conversion step either certifies its positive verdict, or supplies a
 scoped, usable successor pair with a persistent conversion continuation. -/
 def ConvStepOut (W : World) (key : Nat → Prop) (o : LocalOrigin) (a b : CVal)
     (Δ : Ctx) (G : Ghost) (R : Rd) : nbe.Step → Prop
-  | .Done verdict => verdict = true → AtOrigin G o Δ fun Δ'' => ConvD W Δ'' a b
+  | .Done verdict => verdict = true → AtOrigin G o Δ fun Δ'' => ConvD W Δ'' a b ∨ ConvD W Δ'' b a
   | .Next x y => ∃ a' b', ReadsVal R x a' ∧ ReadsVal R y b' ∧
       ScopedBy key a' ∧ ScopedBy key b' ∧
       UsableBy o (G.handles.val x) ∧ UsableBy o (G.handles.val y) ∧
@@ -459,7 +459,7 @@ def CongruentContract (W : World) (names : verified_arena.Arena env.NameKey)
       ReadsVal (Rd.ofEngine names self) y b → a.Below Δ.depth → b.Below Δ.depth →
       G.UsableVal Δ x → G.UsableVal Δ y →
       EnginePost W names G Δ self (out.1, out.2.1) (fun Δ' G' _ result => result = true →
-        AtOrigin G' (G.pairOrigin x y) Δ' fun Δ'' => Derives W Δ'' (.cong a b))
+        AtOrigin G' (G.pairOrigin x y) Δ' fun Δ'' => Derives W Δ'' (.cong a b) ∨ Derives W Δ'' (.cong b a))
 
 /-- The congruence continuation applies or instantiates its two captured
 binders at one argument, and compares the resulting codes. -/
@@ -475,7 +475,7 @@ def CongruentClosureContract (W : World) (names : verified_arena.Arena env.NameK
         AtOrigin G' ((G.pairOrigin p q).join (G.handles.val x)) Δ' fun Δ'' =>
           ∃ B C, Derives W Δ'' (if useApply then .apply P a B else .inst P a B) ∧
             Derives W Δ'' (if useApply then .apply Q a C else .inst Q a C) ∧
-            Derives W Δ'' (.cong B C))
+            (Derives W Δ'' (.cong B C) ∨ Derives W Δ'' (.cong C B)))
 
 /-- The congruence binder compares bodies at the rigid variable at the caller's
  depth and restores that depth on every return. -/
@@ -491,7 +491,7 @@ def UnderCongruentContract (W : World) (names : verified_arena.Arena env.NameKey
         AtOrigin G' ((G.pairOrigin p q).join (G.handles.val dom)) Δ' fun Δ'' =>
           ∃ B C, Derives W Δ'' (if useApply then .apply P (.rigidVar Δ.depth D) B else .inst P (.rigidVar Δ.depth D) B) ∧
             Derives W Δ'' (if useApply then .apply Q (.rigidVar Δ.depth D) C else .inst Q (.rigidVar Δ.depth D) C) ∧
-            Derives W Δ'' (.cong B C))
+            (Derives W Δ'' (.cong B C) ∨ Derives W Δ'' (.cong C B)))
 
 /-- A comparison-cache entry with conversion evidence at its pair's origin. -/
 def ConversionKey (W : World) (G : Ghost) (R : Rd) (key : U64) : Prop :=
@@ -506,7 +506,7 @@ def ConversionBatch (W : World) (G : Ghost) (R : Rd) (keys : List U64) : Prop :=
 def PendingConversions (W : World) (G : Ghost) (R : Rd) (o : LocalOrigin)
     (a b : CVal) (keys : List U64) : Prop :=
   ∀ G' R', GhostExtends G G' R → StoreExtends R R' →
-    Evidence W G'.locals o (.conv a b) → ConversionBatch W G' R' keys
+    ConversionEvidence W G'.locals o a b → ConversionBatch W G' R' keys
 
 /-- A runtime spine comparison pair, with its argument position. -/
 abbrev SpinePair := U32 × nbe.Elim × nbe.Elim
@@ -521,7 +521,7 @@ def ElimPairsIn (R : Rd) (G : Ghost) (key : Nat → Prop) (o : LocalOrigin)
 
 /-- A positive elimination comparison converts arguments and matches projections. -/
 def ElimPairD (W : World) (Δ : Ctx) : CElim × CElim → Prop
-  | (.app a, .app b) => ConvD W Δ a b
+  | (.app a, .app b) => ConvD W Δ a b ∨ ConvD W Δ b a
   | (.proj n i, .proj m j) => n = m ∧ i = j
   | _ => False
 
@@ -1323,7 +1323,7 @@ def CheckArgumentContractBT (W : World) (names : verified_arena.Arena env.NameKe
     G.UsableEnv Δ env → G.UsableVal Δ dom → TermScoped W Δ.termLocals.length a →
     EnginePost W names G Δ self out (fun Δ' G' _ _ =>
       AtOrigin G' ((G.termOrigin W Δ env a).join (G.handles.val dom)) Δ' fun Δ'' =>
-        ∃ ta, InferD W Δ'' .full σ a ta ∧ ConvD W Δ'' D ta)
+        ∃ ta, InferD W Δ'' .full σ a ta ∧ (ConvD W Δ'' D ta ∨ ConvD W Δ'' ta D))
 /-- Every term-level local of the engine has a type in the assignment `locals`. -/
 def CoversLocals (en : nbe.Engine) (locals : U32 → Option ConLeche.Expr) : Prop :=
   ∀ i : U32, i.val < en.locals.val.length → (locals i).isSome
@@ -1688,7 +1688,7 @@ def conv_loop0 (W : World) (names : verified_arena.Arena env.NameKey)
       EnginePost W names G Δ self
         (match out with | .inl t => (.Ok t.2.2.2.2, t.1) | .inr p => p)
         (fun Δ' G' R result =>
-          (result = true → AtOrigin G' (G.pairOrigin curX curY) Δ' fun Δ'' => ConvD W Δ'' a b) ∧
+          (result = true → AtOrigin G' (G.pairOrigin curX curY) Δ' fun Δ'' => ConvD W Δ'' a b ∨ ConvD W Δ'' b a) ∧
           ∀ en u v keys verdict, out = .inl (en, u, v, keys, verdict) → verdict = true →
             ConversionBatch W G' R keys.data.val)
 def conv_closure_call_once (W : World) (names : verified_arena.Arena env.NameKey)
@@ -1838,7 +1838,7 @@ def conv_lambdas_closure_call_once (W : World) (names : verified_arena.Arena env
       EnginePost W names G Δ self out (fun Δ' G' _ r => r = true →
         AtOrigin G' ((G.pairOrigin p q).join (G.handles.val x)) Δ' fun Δ'' =>
           ∃ B C, Derives W Δ'' (.apply P a B) ∧ Derives W Δ'' (.apply Q a C) ∧
-            Derives W Δ'' (.lamBodies P Q a B C) ∧ ConvD W Δ'' B C)
+            Derives W Δ'' (.lamBodies P Q a B C) ∧ (ConvD W Δ'' B C ∨ ConvD W Δ'' C B))
 /-- A lambda's body type is inferred at full grade under its captured
   environment extended by the supplied argument. -/
 def body_type (W : World) (names : verified_arena.Arena env.NameKey)
@@ -1872,7 +1872,7 @@ def conv_eta_closure_call_once (W : World) (names : verified_arena.Arena env.Nam
             Derives W Δ'' (.apply Q a C) ∧
             InferD W (Δ''.rescope ps sc) .full (σ.push a) body TL ∧
             VTypeD W (Δ''.rescope ps sc) .full C TC ∧
-            ConvD W Δ'' TL TC ∧ ConvD W Δ'' B C)
+            (ConvD W Δ'' TL TC ∨ ConvD W Δ'' TC TL) ∧ (ConvD W Δ'' B C ∨ ConvD W Δ'' C B))
 /-- The proof-irrelevance probe derives conversion whenever it returns
   `some true`, and preserves the invariant on every return. -/
 def proof_irrelevant (W : World) (names : verified_arena.Arena env.NameKey)
@@ -2014,7 +2014,7 @@ def conv_pis_closure_call_once (W : World) (names : verified_arena.Arena env.Nam
       G.UsableVal Δ p → G.UsableVal Δ q → G.UsableVal Δ x →
       EnginePost W names G Δ self out (fun Δ' G' _ r => r = true →
         AtOrigin G' ((G.pairOrigin p q).join (G.handles.val x)) Δ' fun Δ'' =>
-          ∃ B C, InstD W Δ'' P a B ∧ InstD W Δ'' Q a C ∧ ConvD W Δ'' B C)
+          ∃ B C, InstD W Δ'' P a B ∧ InstD W Δ'' Q a C ∧ (ConvD W Δ'' B C ∨ ConvD W Δ'' C B))
 def checked_type_closure_closure_2_call_once (W : World)
     (names : verified_arena.Arena env.NameKey) (fs : Proof.Core.Functions) : Prop :=
   ∀ self p a out,
@@ -2684,7 +2684,7 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
       EnginePost W names G Δ self
         (match out with | .inl t => (.Ok t.2.2.2.2, t.1) | .inr p => p)
         (fun Δ' G' R result =>
-          (result = true → AtOrigin G' (G.pairOrigin curX curY) Δ' fun Δ'' => ConvD W Δ'' a b) ∧
+          (result = true → AtOrigin G' (G.pairOrigin curX curY) Δ' fun Δ'' => ConvD W Δ'' a b ∨ ConvD W Δ'' b a) ∧
           ∀ en u v keys verdict, out = .inl (en, u, v, keys, verdict) → verdict = true →
             ConversionBatch W G' R keys.data.val))
       (by admissible_ok_imp)
@@ -2860,7 +2860,7 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
       EnginePost W names G Δ self out (fun Δ' G' _ r => r = true →
         AtOrigin G' ((G.pairOrigin p q).join (G.handles.val x)) Δ' fun Δ'' =>
           ∃ B C, Derives W Δ'' (.apply P a B) ∧ Derives W Δ'' (.apply Q a C) ∧
-            Derives W Δ'' (.lamBodies P Q a B C) ∧ ConvD W Δ'' B C))
+            Derives W Δ'' (.lamBodies P Q a B C) ∧ (ConvD W Δ'' B C ∨ ConvD W Δ'' C B)))
       (by admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.body_type.admissible
@@ -2895,7 +2895,7 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
             Derives W Δ'' (.apply Q a C) ∧
             InferD W (Δ''.rescope ps sc) .full (σ.push a) body TL ∧
             VTypeD W (Δ''.rescope ps sc) .full C TC ∧
-            ConvD W Δ'' TL TC ∧ ConvD W Δ'' B C))
+            (ConvD W Δ'' TL TC ∨ ConvD W Δ'' TC TL) ∧ (ConvD W Δ'' B C ∨ ConvD W Δ'' C B)))
       (by admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.proof_irrelevant.admissible
@@ -3044,7 +3044,7 @@ theorem coreSpec_admissible (W : World) (names : verified_arena.Arena env.NameKe
       G.UsableVal Δ p → G.UsableVal Δ q → G.UsableVal Δ x →
       EnginePost W names G Δ self out (fun Δ' G' _ r => r = true →
         AtOrigin G' ((G.pairOrigin p q).join (G.handles.val x)) Δ' fun Δ'' =>
-          ∃ B C, InstD W Δ'' P a B ∧ InstD W Δ'' Q a C ∧ ConvD W Δ'' B C))
+          ∃ B C, InstD W Δ'' P a B ∧ InstD W Δ'' Q a C ∧ (ConvD W Δ'' B C ∨ ConvD W Δ'' C B)))
       (by admissible_ok_imp)
   apply admissible_and
   · exact Proof.Core.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Failure.call_once.admissible
