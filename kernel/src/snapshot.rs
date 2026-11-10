@@ -256,6 +256,8 @@ fn decode_decl_entry(image: &Image, i: usize) -> (u32, Arc<Decl>) {
             params: p[0] as usize,
             indices: p[1] as usize,
             recursive: p[2] != 0,
+            reflexive: p[7] != 0,
+            nested: p[8] as usize,
             ctors: words(image, p[3], p[4]).to_vec(),
             all: words(image, p[5], p[6]).to_vec(),
         },
@@ -295,7 +297,7 @@ fn decode_decl_entry(image: &Image, i: usize) -> (u32, Arc<Decl>) {
         ),
         _ => panic!("invalid base declaration tag"),
     };
-    let prefix = match r[4] { 0 | 2 => 0, 1 | 4 | 6 => 3, 3 => 7, 5 => 8, _ => unreachable!() };
+    let prefix = match r[4] { 0 | 2 => 0, 1 | 4 | 6 => 3, 3 => 9, 5 => 8, _ => unreachable!() };
     let identity = &p[prefix..];
     let identity = match identity[0] {
         0 => None,
@@ -440,6 +442,8 @@ fn encode(input: &Input) -> Image {
                 indices,
                 ctors,
                 recursive,
+                reflexive,
+                nested,
                 all,
             } => {
                 let (cs, ncs) = pool.words(ctors);
@@ -454,6 +458,8 @@ fn encode(input: &Input) -> Image {
                         ncs,
                         all,
                         nall,
+                        *reflexive as u32,
+                        narrow(*nested),
                     ],
                 )
             }
@@ -623,6 +629,8 @@ mod tests {
                 indices: 3,
                 ctors: vec![prefix],
                 recursive: true,
+                reflexive: true,
+                nested: 7,
                 all: vec![prefix],
             },
             Kind::Constructor {

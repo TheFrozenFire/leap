@@ -319,6 +319,7 @@ def synth (Γ : Ctx) : (Φ : Fl) → (e : Expr) → Path →
   | some _, .superMember _, p | some _, .superIndex _, p | some _, .superCall _, p =>
     fail p "'super' is unsupported in typed code"
   | some _, .optionalChain .., p => fail p "optional chaining is unsupported in typed code"
+  | some _, .regexp .., p => fail p "regular expressions are unsupported in typed code"
   | some _, .yield _, p | some _, .yieldStar _, p | some _, .await _, p =>
     fail p "generators and async functions are unsupported in typed code"
 termination_by _ e => 8 * sizeOf e

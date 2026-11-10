@@ -1,4 +1,5 @@
 import JS.Syntax
+import JS.RegExp.Pattern
 
 /-!
 # Values and the machine state
@@ -160,20 +161,25 @@ inductive IterationKind where
   | key | value | keyValue
   deriving DecidableEq
 
-/-- The [[GeneratorBrand]] of the built-in iterators (§23.1.5, §22.1.5, §24.1.5, §24.2.6). -/
+/-- The [[GeneratorBrand]] of the built-in iterators (§23.1.5, §22.1.5, §24.1.5, §24.2.6,
+§22.2.9). -/
 inductive GeneratorBrand where
-  | arrayIterator | stringIterator | mapIterator | setIterator
+  | arrayIterator | stringIterator | mapIterator | setIterator | regExpStringIterator
   deriving DecidableEq
 
 /-- The variables the abstract closure of a built-in iterator captures, at the point where it is
 suspended: CreateArrayIterator (§23.1.5.1), String.prototype[@@iterator] (§22.1.3.36),
 CreateMapIterator (§24.1.5.1) and CreateSetIterator (§24.2.6.1), with the index of the next
-element to visit. -/
+element to visit, and CreateRegExpStringIterator (§22.2.9.1) with its regular expression, string
+and flags. `returning` is a closure suspended at its last GeneratorYield, which returns when
+resumed. -/
 inductive IteratorClosure where
   | array (array : Loc) (kind : IterationKind) (index : Nat)
   | string (s : JSString) (position : Nat)
   | map (map : Loc) (kind : IterationKind) (index : Nat)
   | set (set : Loc) (kind : IterationKind) (index : Nat)
+  | regExpString (r : Loc) (s : JSString) (global fullUnicode : Bool)
+  | returning
 
 /-- [[GeneratorState]] (§27.5.2) of a built-in iterator, with its suspended closure; the
 suspended-start and suspended-yield states are not distinguished, as no operation on built-in
@@ -442,6 +448,9 @@ inductive ResolvedBinding where
 - `record fields`: a Record (§6.2.1) that abstract closures share, by its fields in order; never
   a language value.
 - `timer id`: the handle the host's `setTimeout` returns for its timer of that identity.
+- `regexp originalSource originalFlags pattern`: a RegExp (§22.2.6) with [[OriginalSource]] and
+  [[OriginalFlags]]; its [[RegExpRecord]] and [[RegExpMatcher]] are those of the flags and of the
+  parse of the source, `pattern`, which the matcher is compiled from.
 - `moduleNamespace module exports`: a module namespace exotic object (§10.4.6) with [[Module]]
   and [[Exports]], each export with the binding it resolves to. Its exports are its `unmodelled`
   keys: their properties are not in `props`, and its internal methods read them from the
@@ -467,6 +476,7 @@ inductive ObjKind where
   | record (fields : Array Value)
   | timer (id : Nat)
   | moduleNamespace (module : Nat) (exports : List (JSString × ResolvedBinding))
+  | regexp (originalSource originalFlags : JSString) (pattern : RegExp.Pattern)
 
 /-- An object: its kind, its own properties in creation order, [[Prototype]] and
 [[Extensible]]. `unmodelled` lists the keys of properties the specification (or the host)
@@ -543,6 +553,9 @@ structure Intrinsics where
   aggregateErrorPrototype : Loc
   construct : Loc
   isConstructor : Loc
+  regExp : Loc
+  regExpPrototype : Loc
+  regExpStringIteratorPrototype : Loc
   deriving Inhabited
 
 /-- A timer of the host's `setTimeout`: its identity, which orders timers due at the same time

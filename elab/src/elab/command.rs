@@ -123,13 +123,8 @@ impl<C: Core> Elab<C> {
         self.effects = CommandEffects::default();
     }
 
-    /// The end of the file: every `namespace` and `section` closed, as Lean requires.
+    /// The end of the file: Lean leaves the namespaces and sections still open as they are.
     pub fn end_file(&mut self) -> R<()> {
-        if let Some(open) = self.scopes.last() {
-            let h = open.header;
-            let shown = if h == Name::ANON { "section".to_string() } else { format!("'{}'", self.m.st_ref().names.display(h)) };
-            return err(format!("invalid 'end', {shown} is not closed"));
-        }
         Ok(())
     }
 
@@ -203,9 +198,12 @@ impl<C: Core> Elab<C> {
         // The matcher information and reducibility the auxiliary declarations set stay: they are the module's now.
         self.aux_restore.clear();
         for (c, e) in consts {
-            self.m.add_const(c.clone(), e);
-            self.register_name_prefixes(c.name)?;
-            self.effects.consts.push(c);
+            let name = c.name;
+            self.m.add_const(c, e);
+            self.register_name_prefixes(name)?;
+            // The environment's copy, whose terms outlive this declaration's.
+            let added = self.m.env().get(name).cloned().expect("a constant add_const added");
+            self.effects.consts.push(added);
         }
         // The declaration's attributes, after `addDecl` (Lean's `applyAttributes`).
         let attrs: Vec<Syntax> = if mods.arg(1).nargs() > 0 { mods.arg(1).arg(0).arg(1).args().to_vec() } else { Vec::new() };
@@ -306,7 +304,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `registerNamePrefixes` (in `addDecl`): the proper prefixes of a declared name, as a user name, are
     /// namespaces, unless its last component starts with `_`; only prefixes made of strings count.
-    fn register_name_prefixes(&mut self, name: Name) -> R<()> {
+    pub(super) fn register_name_prefixes(&mut self, name: Name) -> R<()> {
         let user = self.private_to_user(name);
         let internal = self.m.st_ref().names.last_str(user).is_none_or(|s| s.starts_with('_'));
         if internal {

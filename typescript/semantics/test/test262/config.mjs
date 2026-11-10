@@ -4,7 +4,7 @@ export const roots = [
     'NativeErrors', 'parseInt', 'parseFloat', 'isNaN', 'isFinite', 'Symbol', 'Map', 'Set', 'Iterator',
     'ArrayIteratorPrototype', 'StringIteratorPrototype', 'MapIteratorPrototype',
     'SetIteratorPrototype', 'Promise', 'GeneratorPrototype', 'GeneratorFunction', 'AsyncFunction',
-    'AggregateError'].map(name => `test/built-ins/${name}`),
+    'AggregateError', 'RegExp', 'RegExpStringIteratorPrototype'].map(name => `test/built-ins/${name}`),
 ];
 
 // These features can occur in the subset; individual APIs can still abort as unsupported.
@@ -29,6 +29,9 @@ export const features = new Set([
   'generators', 'async-functions', 'top-level-await', 'Promise', 'Promise.prototype.finally',
   'Promise.allSettled', 'Promise.any', 'promise-with-resolvers', 'promise-try', 'AggregateError',
   'export-star-as-namespace-from-module', 'arbitrary-module-namespace-names',
+  'regexp-dotall', 'regexp-lookbehind', 'regexp-named-groups', 'regexp-match-indices',
+  'regexp-v-flag', 'regexp-modifiers', 'regexp-duplicate-named-groups', 'String.prototype.matchAll',
+  'RegExp.escape', 'regexp-unicode-property-escapes',
 ]);
 
 export const workers = 12;
