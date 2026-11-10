@@ -3640,9 +3640,9 @@ enum HypResult {
 
 #[derive(Clone, Default, Debug)]
 pub struct ParamDeps {
-    inst: bool,
+    pub(super) inst: bool,
     explicit: bool,
-    fwd: bool,
+    pub(super) fwd: bool,
     res_dep: bool,
     is_prop: bool,
     is_dec: bool,
