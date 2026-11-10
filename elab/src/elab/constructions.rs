@@ -1,5 +1,6 @@
 //! Lean's auxiliary constructions of an inductive type from its recursor (`Lean.Meta.Constructions`): `casesOn`
-//! (Lean's `mkCasesOn`, through the projections for a structure-like proposition) and `recOn` (`mkRecOn`).
+//! (Lean's `mkCasesOn`, through the projections for a structure-like proposition), `recOn` (`mkRecOn`) and
+//! `ctorIdx` (`mkCtorIdx`).
 use super::Elab;
 use crate::core::Core;
 use crate::env::{Const, Hints, Kind};
@@ -216,6 +217,92 @@ impl<C: Core> Elab<C> {
     }
 }
 
+impl<C: Core> Elab<C> {
+    /// Lean's `mkCtorIdx`: `I.ctorIdx : ∀ {params indices}, I params indices → Nat`, the constructor index of a
+    /// value through `casesOn`, the literal `0` with one constructor; none for a proposition or a type that
+    /// eliminates only into propositions.
+    pub fn mk_ctor_idx(&mut self, ind: Name) -> R<Option<Const>> {
+        let Some(c) = self.m.env().get(ind).cloned() else { return err("not an inductive type") };
+        let Kind::Induct { nparams, nindices, ctors, .. } = c.kind.clone() else { return err("not an inductive type") };
+        let mut t = c.ty;
+        while let E::Pi(_, _, _, b) = self.m.st_ref().get(t) {
+            t = b;
+        }
+        if matches!(self.m.st_ref().get(t), E::Sort(l) if l == crate::level::LevelStore::ZERO) {
+            return Ok(None);
+        }
+        let cases_on = self.m.st().names.str(ind, "casesOn");
+        let Some(cases) = self.m.env().get(cases_on).cloned() else { return err("casesOn first") };
+        if cases.lparams.len() <= c.lparams.len() {
+            return Ok(None);
+        }
+        let (np, ni) = (nparams as usize, nindices as usize);
+        let us: Vec<Level> = c.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
+        let lctx = self.m.lctx();
+        // `withImplicitBinderInfos`: the parameters and indices implicit.
+        let mut xs = Vec::new();
+        let mut t = c.ty;
+        for _ in 0..np + ni {
+            let E::Pi(x, _, d, b) = self.m.st_ref().get(t) else { unreachable!("the type's binders") };
+            let h = self.m.push_local(x, d, None, crate::expr::BI::Implicit, false);
+            xs.push(h);
+            t = self.m.st().instantiate1(b, h);
+        }
+        let k = self.m.st().cnst(ind, &us);
+        let ind_ty = self.m.st().apps(k, &xs);
+        let nat = self.m.n("Nat");
+        let nat = self.m.st().cnst(nat, &[]);
+        let xn = self.m.n("x");
+        let x = self.m.push_local(xn, ind_ty, None, crate::expr::BI::Default, false);
+        let value = if ctors.len() == 1 {
+            self.m.st().nat_lit(0)
+        } else {
+            let mut ixs = xs[np..].to_vec();
+            ixs.push(x);
+            let motive = self.m.mk_lambda(&ixs, nat)?;
+            let mut cus = vec![self.m.st().lv.succ(crate::level::LevelStore::ZERO)];
+            cus.extend(&us);
+            let f = self.m.st().cnst(cases_on, &cus);
+            let mut args = xs[..np].to_vec();
+            args.push(motive);
+            args.extend(&xs[np..]);
+            args.push(x);
+            for &ctor in &ctors {
+                let Some(Kind::Ctor { cidx, nfields, .. }) = self.m.env().get(ctor).map(|k| k.kind.clone()) else { unreachable!("a constructor") };
+                let cty = self.m.env().get(ctor).map(|k| k.ty).expect("a constructor");
+                let cty = self.m.st().instantiate_lparams(cty, &c.lparams, &us);
+                let inner = self.m.lctx();
+                let mut cty = cty;
+                for &p in &xs[..np] {
+                    let E::Pi(_, _, _, b) = self.m.st_ref().get(cty) else { unreachable!("the constructor's parameters") };
+                    cty = self.m.st().instantiate1(b, p);
+                }
+                let mut ys = Vec::new();
+                for _ in 0..nfields {
+                    let E::Pi(y, bi, d, b) = self.m.st_ref().get(cty) else { unreachable!("the constructor's fields") };
+                    let h = self.m.push_local(y, d, None, bi, false);
+                    ys.push(h);
+                    cty = self.m.st().instantiate1(b, h);
+                }
+                let lit = self.m.st().nat_lit(cidx as u64);
+                let alt = self.m.mk_lambda(&ys, lit)?;
+                self.m.set_lctx(inner);
+                args.push(alt);
+            }
+            self.m.st().apps(f, &args)
+        };
+        let arrow = self.m.st().pi(xn, crate::expr::BI::Default, ind_ty, nat);
+        let ty = self.m.mk_forall(&xs, arrow)?;
+        let mut all = xs.clone();
+        all.push(x);
+        let value = self.m.mk_lambda(&all, value)?;
+        self.m.set_lctx(lctx);
+        let hints = self.regular_hints(value);
+        let name = self.m.st().names.str(ind, "ctorIdx");
+        Ok(Some(Const { name, lparams: c.lparams.clone(), ty, kind: Kind::Def { value, hints }, unsafe_: c.unsafe_ }))
+    }
+}
+
 /// `constructions-check ENV`: `casesOn` and `recOn` made for every inductive type of the environment against the
 /// stock ones: type and value up to binder names, binder kinds, universe parameters.
 pub fn constructions_check<C: Core>(e: &mut Elab<C>) {
@@ -230,7 +317,7 @@ pub fn constructions_check<C: Core>(e: &mut Elab<C>) {
         }
     }
     inds.sort_by_key(|&d| e.m.st_ref().names.display(d));
-    for which in ["casesOn", "recOn"] {
+    for which in ["casesOn", "recOn", "ctorIdx"] {
         let (mut same, mut differ, mut failed, mut absent) = (0, 0, 0, 0);
         let mut reasons: rustc_hash::FxHashMap<String, usize> = Default::default();
         for &ind in &inds {
@@ -243,7 +330,15 @@ pub fn constructions_check<C: Core>(e: &mut Elab<C>) {
                 continue;
             };
             e.reset();
-            let ours = if which == "casesOn" { e.mk_cases_on(ind) } else { e.mk_rec_on(ind) };
+            let ours = match which {
+                "casesOn" => e.mk_cases_on(ind),
+                "recOn" => e.mk_rec_on(ind),
+                _ => match e.mk_ctor_idx(ind) {
+                    Ok(Some(c)) => Ok(c),
+                    Ok(None) => crate::meta::err("no ctorIdx for this type"),
+                    Err(x) => Err(x),
+                },
+            };
             let ours = match ours {
                 Ok(c) => c,
                 Err(x) => {
