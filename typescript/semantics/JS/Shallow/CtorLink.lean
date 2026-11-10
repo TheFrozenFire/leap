@@ -226,6 +226,11 @@ def fieldAssigns : List (String × Expr) → List Stmt
   | [] => []
   | (k, e) :: rest => .expr (.assign none (.member .this k) e) :: fieldAssigns rest
 
+/-- The right-hand side of a field assignment `this.key = e`. -/
+def fieldAssignExpr : Stmt → Expr
+  | .expr (.assign none (.member .this _) e) => e
+  | _ => .this
+
 theorem instProps_append (fs : List (PropertyKey × SVal)) (ls : List Loc) (hlen : ls.length = fs.length)
     (f : PropertyKey × SVal) (l : Loc) : instProps (fs ++ [f]) (ls ++ [l]) = instProps fs ls ++ [(f.1, .data (f.2.enc l))] := by
   simp [instProps, List.zip_append hlen.symm]
@@ -271,6 +276,25 @@ theorem lookup_ctorProps {fs : List (PropertyKey × SVal)} {ls : List Loc} {k : 
     obtain ⟨q, hq, rfl⟩ := hp
     exact hk (List.mem_map.2 ⟨q.1, (List.of_mem_zip hq).1, e.symm⟩)
   simp [ctorProps, List.lookup_append, h1, List.lookup]
+
+theorem ctorModel_cases {σ ρ : Type} (fs : List (σ → Option σ)) (s : σ) :
+    (∃ s', ctorModel (ρ := ρ) fs s = .ok () s') ∨ ctorModel (ρ := ρ) fs s = .stuck := by
+  induction fs generalizing s with
+  | nil => exact .inl ⟨s, rfl⟩
+  | cons f fs ih =>
+    simp only [ctorModel, SM.seq, SM.bind, SM.step]
+    cases f s with
+    | none => exact .inr rfl
+    | some s1 => exact ih s1
+
+/-- A constructor's model that returns its receiver's final state `g s`. -/
+theorem runModel_ctorModel {σ ρ α : Type} {fs : List (σ → Option σ)} {s₀ : σ} {onRet : ρ → σ → Option α}
+    {g : σ → α} {r : α} (h : runModel (ctorModel fs) s₀ onRet (fun s => some (g s)) = some r) :
+    ∃ s', ctorModel (ρ := ρ) fs s₀ = .ok () s' ∧ g s' = r := by
+  rcases ctorModel_cases (ρ := ρ) fs s₀ with ⟨s', hs⟩ | hs
+  · simp only [runModel, hs, Option.some.injEq] at h
+    exact ⟨s', hs, h⟩
+  · simp [runModel, hs] at h
 
 section run
 
@@ -355,6 +379,14 @@ theorem CtorStep.ofObj {α : Type} [Shape α] {F : σ → List (PropertyKey × S
   intro s s' hs
   obtain ⟨a, ha, rfl⟩ := Option.map_eq_some_iff.1 hs
   exact ⟨hvars s a, hrand s a, _, FieldInit.ofObj h ha (hok a) (fun st l => hf st l a), hset s a⟩
+
+theorem CtorStep.emptyNest {α : Type} [Nested α] {F : σ → List (PropertyKey × SVal)} {j : Nat} {key : String}
+    (set : σ → Array α → σ) (hset : ∀ s, F (set s #[]) = (F s).set j (.string (ofString key), .nest (Nest.of (#[] : Array α))))
+    (hvars : ∀ s x, Live scs x → Vars.val (set s #[]) x = Vars.val s x) (hrand : ∀ s, Vars.rand (set s #[]) = Vars.rand s) :
+    CtorStep Δ scs F j key (.array []) (fun s => (some #[]).map (set s)) := by
+  intro s s' hs
+  cases hs
+  exact ⟨hvars s, hrand s, _, FieldInit.emptyNest, hset s⟩
 
 end run
 

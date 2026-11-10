@@ -21,6 +21,7 @@ import JS.Shallow.Class
 import JS.Shallow.PairField
 import JS.Shallow.ReadOnly
 import JS.Shallow.Ctor
+import JS.Shallow.CtorLink
 import JS.Shallow.Callback
 import JS.Shallow.Closure
 import JS.Shallow.Nested
