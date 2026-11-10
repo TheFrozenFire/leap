@@ -225,20 +225,27 @@ inductive TypeObsT (W : World) (tr : Trace) (Δ : Ctx) : CVal → ViewCert → F
       τ.IsLamType → P.IsLamType → TypeObsT W tr Δ P cP SP → ¬ a.IsLamType →
       DerivesT W tr Δ (.inst P a τ) n → TypeObsT W tr Δ τ (.inst P cP a) (insert n SP)
 
+/-- A certificate's codes and binder levels are below `K`. -/
+def ViewCert.LevelsBelow (K : Nat) : ViewCert → Prop
+  | .atom => True
+  | .pi D k A β dc bc => k < K ∧ D.Below K ∧ A.Below K ∧ β.Below K ∧ dc.LevelsBelow K ∧ bc.LevelsBelow K
+  | .inst P cP a => P.Below K ∧ a.Below K ∧ cP.LevelsBelow K
+
 /-- **A cell's origin recorded in the trace**, at depth `K`, with the nodes it
 records: a binder assumption is a rigid variable below `K` at its complete
 domain and records nothing; a produced value is the recorded evaluation of a
 source term whose mentioned cells are complete, below `K` and have recorded
-origins, and whose full inference and result descriptor are recorded; a
+origins, and whose full inference and result descriptor are recorded, the
+checked type and the descriptor's codes and binder levels below `K`; a
 compared origin adds the recorded comparison of the origin's type with the
-slot's domain. The producing run's results are below `K` as its inputs are
-(`Derives.occ`). -/
+slot's domain. Every recorded origin has such a depth (`OriginT.mono`,
+`ViewCert.exists_levelsBelow`). -/
 inductive OriginT (W : World) (tr : Trace) (Δ : Ctx) (K : Nat) : Origin → CVal → Finset Nat → Prop
   | binder {k D} : k < K → D.Below k → ValComplete W D → OriginT W tr Δ K (.binder k D) (.rigidVar k D) ∅
   | produced {σ₀ : CEnv} {t : Std.U32} {ta : CVal} {κ : ViewCert} {Γ₀ : Nat → Origin} {a : CVal}
       {ni ne : Nat} {Sκ S₀ : Finset Nat} (Sc : Nat → Finset Nat) :
       DerivesT W tr Δ (.infer .full σ₀ t ta) ni → DerivesT W tr Δ (.eval σ₀ t a) ne →
-      TypeObsT W tr Δ ta κ Sκ →
+      TypeObsT W tr Δ ta κ Sκ → ta.Below K → κ.LevelsBelow K →
       (∀ j c, Mentions W t j → σ₀.cell j = some c → ValComplete W c) →
       (∀ j c, Mentions W t j → σ₀.cell j = some c → c.Below K) →
       (∀ j c, Mentions W t j → σ₀.cell j = some c → OriginT W tr Δ K (Γ₀ j) c (Sc j)) →

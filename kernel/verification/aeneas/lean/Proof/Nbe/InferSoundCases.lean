@@ -1,4 +1,4 @@
-import Proof.Nbe.TypeObsRecorded
+import Proof.Nbe.OriginLevels
 import Proof.Nbe.Contracts
 
 open Aeneas Aeneas.Std
@@ -162,7 +162,7 @@ theorem Origin.base_ne_compared : ∀ (o o' : Origin) (D : CVal), o.base ≠ .co
 theorem OriginT.base {K o a S} (h : OriginT W tr Δ K o a S) : ∃ S', S' ⊆ S ∧ OriginT W tr Δ K o.base a S' := by
   induction h with
   | binder hk hD hc => exact ⟨_, subset_rfl, .binder hk hD hc⟩
-  | produced Sc hi he hκ hc hb ho hS _ => exact ⟨_, subset_rfl, .produced Sc hi he hκ hc hb ho hS⟩
+  | produced Sc hi he hκ hta hκK hc hb ho hS _ => exact ⟨_, subset_rfl, .produced Sc hi he hκ hta hκK hc hb ho hS⟩
   | compared _ _ ih =>
     obtain ⟨S', hS', h'⟩ := ih
     exact ⟨S', hS'.trans (Finset.subset_insert _ _), h'⟩
