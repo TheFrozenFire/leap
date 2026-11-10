@@ -16,10 +16,6 @@ use std::sync::OnceLock;
 
 pub use crate::verified_shift::shift_right;
 
-#[cfg(test)]
-#[path = "nat_reference/image_tests.rs"]
-mod image_tests;
-
 struct Reference {
     input: Input,
     declarations: FxHashMap<Name, Decl>,
@@ -499,3 +495,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "nat_reference/image_tests.rs"]
+mod image_tests;
