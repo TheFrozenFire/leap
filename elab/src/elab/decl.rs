@@ -465,9 +465,11 @@ impl<C: Core> Elab<C> {
 
         // Lean's `@[expose]`/`@[no_expose]` on the declaration.
         let mods = stx.arg(0);
-        let attr_expose = if mods.has_atom("no_expose") || mods.arg(1).args().iter().any(|a| a.head_token(&self.m.st().names) == "no_expose") {
+        let attrs: Vec<Syntax> = if mods.arg(1).nargs() > 0 { mods.arg(1).arg(0).arg(1).args().to_vec() } else { Vec::new() };
+        let has_attr = |me: &Self, n: &str| attrs.iter().any(|a| a.kind() == me.k.attr_instance && a.arg(1).head_token(&me.m.st_ref().names) == n);
+        let attr_expose = if has_attr(self, "no_expose") {
             Some(false)
-        } else if mods.arg(1).args().iter().any(|a| a.head_token(&self.m.st().names) == "expose") {
+        } else if has_attr(self, "expose") {
             Some(true)
         } else {
             None
