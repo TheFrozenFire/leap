@@ -239,7 +239,9 @@ def simpSets : IO (Array (Name × SimpExtension)) := do
   let sets := (← simpExtensionMapRef.get).toArray.qsort (fun a b => Name.lt a.1 b.1)
   return sets ++ #[(`Lean.Meta.NormCast.normCastExt.up, NormCast.normCastExt.up),
     (`Lean.Meta.NormCast.normCastExt.down, NormCast.normCastExt.down),
-    (`Lean.Meta.NormCast.normCastExt.squash, NormCast.normCastExt.squash)]
+    (`Lean.Meta.NormCast.normCastExt.squash, NormCast.normCastExt.squash),
+    -- `grind`'s normalizer (`@[grind norm]`, `@[grind unfold]`), which is not a simp attribute either.
+    (`Lean.Meta.Grind.normExt, Grind.normExt)]
 
 /-- Whether `n` is an attribute `env`'s imports register: 0 when not, 1 for a simp attribute (a simp set, as
 `getSimpExtension?` finds it), 2 for another. -/
@@ -277,6 +279,99 @@ unsafe def eqnsEntryUnsafe (e : EnvExtensionEntry) : Name × Array Name := unsaf
 @[implemented_by eqnsEntryUnsafe]
 opaque eqnsEntry (e : EnvExtensionEntry) : Name × Array Name
 
+/-- The entries `env` adds beyond `env₀` to the current module's entries of the persistent extension named `n`. -/
+def newModuleEntries (env₀ env : Environment) (n : Name) : IO (Array EnvExtensionEntry) := do
+  let some ext := (← persistentEnvExtensionsRef.get).find? (·.name == n) | return #[]
+  let es := moduleEntries env ext
+  return es.extract (moduleEntries env₀ ext).size es.size
+
+/-- The name of `grind`'s private `symbolPrioExt`. -/
+def grindSymbolPrioExtName : Name := `Lean.Meta.Grind.symbolPrioExt
+
+unsafe def grindSymbolPrioUnsafe (e : EnvExtensionEntry) : Json × Name × Nat :=
+  let e : ScopedEnvExtension.Entry Grind.SymbolPriorityEntry := unsafeCast e
+  let (scope, e) := scopeOf e
+  (scope, e.declName, e.prio)
+
+/-- An entry of `grind`'s `symbolPrioExt` (`@[grind symbol]`): its scope, declaration and priority. -/
+@[implemented_by grindSymbolPrioUnsafe]
+opaque grindSymbolPrio (e : EnvExtensionEntry) : Json × Name × Nat
+
+def binderInfoToString : BinderInfo → String
+  | .default => "default"
+  | .implicit => "implicit"
+  | .strictImplicit => "strictImplicit"
+  | .instImplicit => "instImplicit"
+
+/-- A universe level of a `grind` record. -/
+partial def levelJson : Level → Json
+  | .zero => "zero"
+  | .succ l => Json.mkObj [("succ", levelJson l)]
+  | .max a b => Json.mkObj [("max", Json.arr #[levelJson a, levelJson b])]
+  | .imax a b => Json.mkObj [("imax", Json.arr #[levelJson a, levelJson b])]
+  | .param n => Json.mkObj [("param", nameToJson n)]
+  | .mvar _ => Json.mkObj [("mvar", Json.null)]
+
+/-- A term of a `grind` record: bound variables as indices, no binder names, metadata maps dropped. -/
+partial def exprJson : Expr → Json
+  | .bvar i => Json.mkObj [("bvar", i)]
+  | .sort u => Json.mkObj [("sort", levelJson u)]
+  | .const n us => Json.mkObj [("const", nameToJson n), ("us", Json.arr (us.toArray.map levelJson))]
+  | .app f a => Json.mkObj [("app", Json.arr #[exprJson f, exprJson a])]
+  | .lam _ t b bi => Json.mkObj [("lam", Json.arr #[exprJson t, exprJson b, binderInfoToString bi])]
+  | .forallE _ t b bi => Json.mkObj [("forallE", Json.arr #[exprJson t, exprJson b, binderInfoToString bi])]
+  | .letE _ t v b _ => Json.mkObj [("letE", Json.arr #[exprJson t, exprJson v, exprJson b])]
+  | .lit (.natVal k) => Json.mkObj [("natVal", toString k)]
+  | .lit (.strVal s) => Json.mkObj [("strVal", s)]
+  | .mdata _ e => Json.mkObj [("mdata", exprJson e)]
+  | .proj s i e => Json.mkObj [("proj", Json.arr #[nameToJson s, i, exprJson e])]
+  | .fvar _ => Json.mkObj [("fvar", Json.null)]
+  | .mvar _ => Json.mkObj [("mvar", Json.null)]
+
+def headJson : HeadIndex → Json
+  | .const n => Json.mkObj [("const", nameToJson n)]
+  | .proj s i => Json.mkObj [("proj", Json.arr #[nameToJson s, i])]
+  | .lit (.natVal k) => Json.mkObj [("lit", toString k)]
+  | .lit (.strVal s) => Json.mkObj [("lit", s)]
+  | .fvar _ => "fvar"
+  | .mvar _ => "mvar"
+  | .sort => "sort"
+  | .lam => "lam"
+  | .forallE => "forallE"
+
+/-- The constant a theorem's proof is, as the simp records write it. -/
+def proofConst : Expr → Json
+  | .const p _ => nameToJson p
+  | _ => Json.null
+
+def originDecl : Meta.Grind.Origin → Json
+  | .decl n => nameToJson n
+  | _ => Json.null
+
+def cnstrJson : Meta.Grind.EMatchTheoremConstraint → Json
+  | .notDefEq lhs rhs => Json.mkObj [("notDefEq", Json.arr #[lhs, Json.mkObj [("levelNames", Json.arr (rhs.levelNames.map nameToJson)),
+      ("numMVars", rhs.numMVars), ("expr", exprJson rhs.expr)]])]
+  | c => Json.mkObj [("unexported", toString (repr c))]
+
+/-- The record of an entry of the extension of `grind` attribute `attr`, as `TermElab.emitGrindEntries` writes it. -/
+def grindRecord (attr : Name) (scope : Json) : Grind.Entry → String
+  | .cases n eager => record [("grind", nameToJson attr), ("cases", nameToJson n), ("eager", toJson eager), ("scope", scope)]
+  | .ext n => record [("grind", nameToJson attr), ("ext", nameToJson n), ("scope", scope)]
+  | .funCC n => record [("grind", nameToJson attr), ("funCC", nameToJson n), ("scope", scope)]
+  | .inj t => record [("grind", nameToJson attr), ("inj", originDecl t.origin), ("proof", proofConst t.proof),
+      ("symbols", Json.arr (t.symbols.toArray.map headJson)), ("levelParams", Json.arr (t.levelParams.map nameToJson)),
+      ("scope", scope)]
+  | .ematch t => record [("grind", nameToJson attr), ("ematch", originDecl t.origin), ("proof", proofConst t.proof), ("kind", t.kind.toAttributeCore),
+      ("minIndexable", toJson t.minIndexable), ("numParams", t.numParams),
+      ("patterns", Json.arr (t.patterns.toArray.map exprJson)), ("symbols", Json.arr (t.symbols.toArray.map headJson)),
+      ("levelParams", Json.arr (t.levelParams.map nameToJson)), ("cnstrs", Json.arr (t.cnstrs.toArray.map cnstrJson)),
+      ("scope", scope)]
+
+/-- The `grind` attributes' extensions (`grind`, `lia`, and those registered with `register_grind_attr`), in
+attribute name order. -/
+def grindExtensions : IO (Array (Name × Grind.Extension)) :=
+  return (← Grind.extensionMapRef.get).toArray.qsort (fun a b => Name.lt a.1 b.1)
+
 /-- The name of Lean's private `namespacesExt`. -/
 def namespacesExtName : Name :=
   Name.mkStr (Name.mkStr (Name.mkNum (Name.mkStr (Name.mkStr (Name.mkStr .anonymous "_private") "Lean") "Namespace") 0) "Lean") "namespacesExt"
@@ -286,7 +381,7 @@ def recordExtensions : IO (Array Name) := do
   let procs := (← Simp.simprocExtensionMapRef.get).toArray
   return (← simpSets).map (·.2.ext.name) ++ procs.map (·.2.ext.name) ++
     #[instanceExtension.ext.name, reducibilityExtraExt.ext.name, reducibilityCoreExt.name, protectedExt.name,
-      namespacesExtName, `eqnsAttribute]
+      namespacesExtName, `eqnsAttribute, grindSymbolPrioExtName] ++ (← grindExtensions).map (·.2.ext.name)
 
 /-- The records of what `env` adds beyond `env₀` to the extensions named `changed`. -/
 def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Array String) := do
@@ -338,6 +433,15 @@ def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Array Str
       for e in moduleEntries env ext do
         let (n, thms) := eqnsEntry e
         out := out.push <| record [("eqns", nameToJson n), ("thms", Json.arr (thms.map nameToJson))]
+  for (attr, ext) in ← grindExtensions do
+    unless changed.contains ext.ext.name do continue
+    for e in newEntries ext env₀ env do
+      let (scope, e) := scopeOf e
+      out := out.push (grindRecord attr scope e)
+  if changed.contains grindSymbolPrioExtName then
+    for e in ← newModuleEntries env₀ env grindSymbolPrioExtName do
+      let (scope, n, prio) := grindSymbolPrio e
+      out := out.push <| record [("grindSymbolPrio", nameToJson n), ("prio", prio), ("scope", scope)]
   if changed.contains namespacesExtName then
     for n in env.getNamespaces do
       unless env₀.isNamespace n do
