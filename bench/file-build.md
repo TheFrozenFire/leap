@@ -27,7 +27,7 @@ A project module's output is only ever produced by our stack: stock's version of
 
 Wall time is not recorded. A module that is not built is reported with the first command that failed and why, and the counts of blocking command kinds and features across a project are the list of what to build next.
 
-`bench/file-build/board.sh OUT` is the board: it builds every module of the three projects with `leap-elab build` (the pinned checkouts, their environment exports, stock's parser export and the dependencies' lean4export from the scratch directory) and prints `board.py`'s table, with stock's per-module baseline (`baseline.sh`) for the instructions. A module that fails is stood in for by stock's export of it, so that its importers are built too, as a measurement of them: the modules rows count only modules whose import closure is ours, each failed one under its first blocker, and the rows on stand-ins rank the failures of every module, the list of what to build next. A stand-in fails when stock's constants mention one our build of an import does not make (an auxiliary proof or a realized lemma under another name); its importers are blocked. The board on main:
+`bench/file-build/board.sh OUT` is the board: it builds every module of the three projects with `leap-elab build` (the pinned checkouts, their environment exports, stock's parser export and the dependencies' lean4export from the scratch directory) and prints `board.py`'s table, with stock's per-module baseline (`baseline.sh`) for the instructions. A module that fails is stood in for by stock's export of it, so that its importers are built too, as a measurement of them: the modules rows count only modules whose import closure is ours, each failed one under its first blocker, and the rows on stand-ins rank the failures of every module, the list of what to build next. A stand-in fails when stock's constants mention one our build of an import does not make (an auxiliary proof or a realized lemma under another name); its importers are blocked. The board on main at `79b8c66e`:
 
 | | aeneas | comppoly | compstark |
 | --- | ---: | ---: | ---: |
@@ -44,9 +44,9 @@ Wall time is not recorded. A module that is not built is reported with the first
 | **failures by stage** | | | |
 | elaborate | 15 | 18 | 9 |
 | **on stand-ins** | | | |
-| built | 25 | 192 | 38 |
+| built | 25 | 193 | 38 |
 | blocked | 171 | 75 | 95 |
-| failed | 51 | 135 | 49 |
+| failed | 51 | 134 | 49 |
 | **on stand-ins: failures of all modules by command kind or reason** | | | |
 | Aeneas.Simp.Parser.Command.registerSimpAttr | 9 | 0 | 0 |
 | meta layer: building the entries of a module's records failed: an E-matching theorem kind  (in _priv | 0 | 9 | 0 |
@@ -56,7 +56,7 @@ Wall time is not recorded. A module that is not built is reported with the first
 | match: array literal patterns are not supported | 3 | 0 | 0 |
 | tactic not supported: null | 1 | 1 | 1 |
 | attribute not supported: rust_type | 3 | 0 | 0 |
-| `let` without a name in `do` blocks not supported yet | 3 | 0 | 0 |
+| tactic not supported: Aeneas.Utils.tacticSplit_conjs_ | 3 | 0 | 0 |
 | the elab's elab_rules: not ported yet | 3 | 0 | 0 |
 | `grind` failed | 0 | 3 | 0 |
 | aesop: internal error: extracted proof has metavariables. | 0 | 3 | 0 |
@@ -81,12 +81,12 @@ Wall time is not recorded. A module that is not built is reported with the first
 | write | 0.00 | 0.01 | 0.00 |
 | stock | 8.63 | 38.37 | 4.37 |
 | **speed** | | | |
-| geomean of stock over ours | 10.5x | 16.2x | 33.4x |
+| geomean of stock over ours | 10.5x | 16.2x | 33.3x |
 | **interpreted core tactics** | | | |
 | modules | 14 | 83 | 21 |
-| runs | 27 | 161 | 105 |
-| instructions (G) | 0.39 | 10.67 | 1.39 |
-| share of elaboration (%) | 16.5 | 3.0 | 2.7 |
+| runs | 28 | 161 | 105 |
+| instructions (G) | 0.39 | 10.66 | 1.39 |
+| share of elaboration (%) | 15.8 | 3.0 | 2.7 |
 
 `bench/file-build/standin_causes.py OUT` classifies a board's failed stand-ins by the construct of the constant stock's export mentions that our build of an import does not make, weighted by the modules each one blocks.
 
