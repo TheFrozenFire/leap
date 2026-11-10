@@ -26,6 +26,27 @@ private theorem related_exists {α β : Type} (relation : α → β → Prop) (i
     obtain ⟨values, tail⟩ := ih (fun item member => readings item (by simp [member]))
     exact ⟨value :: values, .cons reading tail⟩
 
+theorem slice_index_mem {α : Type} {v : Slice α} {i : Usize} {x : α} (h : Slice.index_usize v i = ok x) :
+    x ∈ v.val := by
+  unfold Slice.index_usize at h
+  split at h
+  · simp at h
+  · rename_i y found
+    have hy : y = x := Result.ok_injective h
+    subst hy
+    exact List.mem_of_getElem? (show v.val[i.val]? = some y by simpa using found)
+
+/-- Members and constructors sharing one universe parameter list share the first member's. -/
+theorem memberUniverses_of_shared {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {ps : List U32}
+    (formers : ∀ former ∈ inds.val, former.d.params.val = ps)
+    (constructors : ∀ ctor ∈ ctors.val, ctor.d.params.val = ps) :
+    ∀ first, Slice.index_usize inds 0#usize = ok first →
+      (∀ former ∈ inds.val, former.d.params = first.d.params) ∧ ∀ ctor ∈ ctors.val, ctor.d.params = first.d.params := by
+  intro first head
+  have hfirst := formers first (slice_index_mem head)
+  exact ⟨fun former member => alloc.vec.Vec.ext _ _ ((formers former member).trans hfirst.symm),
+    fun ctor member => alloc.vec.Vec.ext _ _ ((constructors ctor member).trans hfirst.symm)⟩
+
 /-- Ordinary generation constructs the complete provisional checker state after
 constructor installation from its actual type-former and constructor checks.
 Both kinds of source certificates are retained at that checkpoint. -/
