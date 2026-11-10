@@ -726,6 +726,8 @@ impl<C: Core> Elab<C> {
         let mut out = Vec::new();
         let mut i = 0u32;
         while let E::Pi(f, _, d, b) = self.m.st_ref().get(t) {
+            // The projection's type is the field's without its auto-param annotation.
+            let d = self.m.consume_type_annotations(d);
             let d = self.m.st().strip_mdata(d);
             let is_prop = self.m.is_prop(d);
             let name = self.m.st().names.append(s, f);

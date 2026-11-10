@@ -2698,10 +2698,11 @@ impl<C: Core> Elab<C> {
                 self.add_local_thm(&mut ctx, c, false, false, Some(c), DEFAULT_PRIO)?;
             }
         }
-        // Local `attribute [-simp]` erasures of the scope.
+        // Local `attribute [-simp]` erasures of the scope, of a theorem or of a simproc.
         for &n in &self.scope.erased_simp.clone() {
             ctx.erased.insert(n);
             ctx.unfold.remove(&n);
+            ctx.erased_simprocs.insert(n);
         }
         if args.nargs() == 0 {
             return Ok(ctx);
