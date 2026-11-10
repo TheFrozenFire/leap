@@ -205,19 +205,22 @@ theorem positive_independent (names : verified_arena.Arena env.NameKey)
     {memberNames : List ConLeche.Name} {levelValues : List ConLeche.Level} {paramValues : List ConLeche.Expr}
     (formers : FormersRead environment nindices inds memberNames)
     (injective : Levels.NamesInjective environment.name_keys) (avoid : List Nat) :
-    ∀ before input earlier recursive after,
-      inductive.positive before input inds params levels earlier = ok (.Ok recursive, after) →
+    ∀ before input earlier xs outcome after,
+      inductive.positive before input inds params levels earlier xs = ok (.Ok outcome, after) →
       ∀ (state : ConstructorState names before) (active : List Local) expression,
         PositiveContext names state environment parameters params levels earlier levelValues paramValues avoid active →
         LocalSupport (active.map Local.id) expression →
         ExprReads before.en.t before.en.env (localTypes state.context) input expression →
         ∃ target : ConstructorState names after, ConstructorStateExtension state target ∧
           IndependentPositive (Checking.interpretation environment parameters) memberNames nindices levelValues
-            paramValues avoid active expression recursive := by
+            paramValues avoid active expression outcome.isSome ∧
+          ∀ family ys, outcome = some (family, ys) → ∃ fresh binders familyExpression,
+            ys.val = xs.val ++ fresh ∧ List.Forall₂ (OpenedLocal target) fresh binders ∧
+            ExprReads after.en.t after.en.env (localTypes target.context) family familyExpression := by
   intro before input earlier
   revert before input
   partial_induct inductive.positive
-  intro rec ih before input recursive after call state active expression context supported reading
+  intro rec ih before input xs outcome after call state active expression context supported reading
   dsimp only at call
   obtain ⟨⟨verdict, normalized⟩, normalization, call⟩ := bind_eq_ok call
   cases verdict with
@@ -262,7 +265,7 @@ theorem positive_independent (names : verified_arena.Arena env.NameKey)
       | Ok _ =>
         simp only [ok.injEq, Prod.mk.injEq, core.result.Result.Ok.injEq] at call
         obtain ⟨rfl, rfl⟩ := call
-        refine ⟨current, growth, .absent whnfStep ?_ ?_⟩
+        refine ⟨current, growth, .absent whnfStep ?_ ?_, fun family ys same => by cases same⟩
         · exact has_occ_false currentStore.nodes memberRead occurrenceCall ambientRead
         · exact independent_avoids currentStore.nodes currentStore.metas currentStore.metadata earlierAmbient
             independenceCall ambientRead
@@ -291,8 +294,11 @@ theorem positive_independent (names : verified_arena.Arena env.NameKey)
           | Ok _ =>
             dsimp only at call
             obtain ⟨⟨handle, allocated⟩, allocation, call⟩ := bind_eq_ok call
-            obtain ⟨allocatedState, allocationGrowth, allocatedContext, handleRead⟩ :=
-              constructorState_local_exact gate current domainRead allocation
+            obtain ⟨allocatedState, allocationGrowth, allocatedContext, handleOpened⟩ :=
+              constructorState_local_opened gate current domainRead allocation
+            have handleRead : ExprReads allocated.en.t allocated.en.env (localTypes allocatedState.context) handle
+                (.fvar current.context.length domainExpr) := handleOpened.1
+            obtain ⟨pushed, push, call⟩ := bind_eq_ok call
             obtain ⟨⟨substituted, terms⟩, substitution, call⟩ := bind_eq_ok call
             have bodyAllocated := exprReads_context_prefix (bodyRead.mono allocationGrowth.reading)
               allocationGrowth.context
@@ -331,10 +337,17 @@ theorem positive_independent (names : verified_arena.Arena env.NameKey)
                 · exact LocalSupport.mono grow (currentContext.typesSupported other member)
                 · rw [List.mem_singleton.mp member]
                   exact LocalSupport.mono grow piSupport.1
-            obtain ⟨target, tail, positive⟩ := ih _ _ _ _ call substitutedState (active ++ [binder]) _ nextContext
-              (LocalSupport.instantiate1 binderSupport 0 (LocalSupport.mono grow piSupport.2)) substitutedRead
+            obtain ⟨target, tail, positive, recursive⟩ := ih _ _ _ _ _ call substitutedState (active ++ [binder]) _
+              nextContext (LocalSupport.instantiate1 binderSupport 0 (LocalSupport.mono grow piSupport.2)) substitutedRead
             refine ⟨target, (growth.trans allocationGrowth).trans (substitutionGrowth.trans tail),
-              .function whnfStep ?_ ?_ rfl fresh positive⟩
+              .function whnfStep ?_ ?_ rfl fresh positive, ?_⟩
+            rotate_left 2
+            · intro family ys same
+              obtain ⟨rest, binders, familyExpression, restEq, restOpened, familyRead⟩ := recursive family ys same
+              refine ⟨handle :: rest, binder :: binders, familyExpression, ?_,
+                .cons (handleOpened.extend (substitutionGrowth.trans tail)) restOpened, familyRead⟩
+              rw [restEq, Levels.vec_push_val push]
+              simp
             · exact has_occ_false currentStore.nodes memberRead domainCall (current.ambient.reads domainRead)
             · exact independent_avoids currentStore.nodes currentStore.metas currentStore.metadata earlierAmbient
                 domainIndependenceCall (current.ambient.reads domainRead)
@@ -362,7 +375,11 @@ theorem positive_independent (names : verified_arena.Arena env.NameKey)
               (by rw [currentContext.environment_eq]; exact formers.memberHandles injective)
               (by rw [currentContext.environment_eq]; exact currentContext.levelReads)
               (by rw [currentContext.environment_eq]; exact currentContext.paramReads) inspection
-            refine ⟨current, growth, .family whnfStep family ?_⟩
+            refine ⟨current, growth, .family whnfStep family ?_, ?_⟩
+            rotate_left
+            · intro family ys same
+              cases same
+              exact ⟨[], [], _, by simp, .nil, resultRead⟩
             exact independent_avoids currentStore.nodes currentStore.metas currentStore.metadata earlierAmbient
               independenceCall ambientRead
 
