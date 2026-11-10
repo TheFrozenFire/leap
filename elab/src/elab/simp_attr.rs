@@ -47,7 +47,7 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    fn tag_defeq(&mut self, decl: Name) {
+    pub(super) fn tag_defeq(&mut self, decl: Name) {
         self.m.info_mut().defeq.insert(decl);
         self.new_entries.push(serde_json::json!({ "defeq": crate::run::name_json(&self.m.st_ref().names, decl) }));
     }
