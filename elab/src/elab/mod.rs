@@ -145,6 +145,8 @@ pub struct Elab<C: Core> {
     pub struct_auto_params: Vec<(Name, Name)>,
     /// The short name of the declaration being elaborated (Lean's `shortDeclName`), for recursive calls.
     pub decl_short: Name,
+    /// Lean's `auxDeclToFullName`: the locals standing for definitions being defined, with their full names.
+    pub aux_rec_decls: Vec<(u32, Name)>,
     /// The enclosing scopes, outermost first.
     pub scopes: Vec<command::OuterScope>,
     /// The effects of the commands since `take_effects`.
@@ -179,7 +181,7 @@ pub struct Elab<C: Core> {
     /// `Rewrite.Config.transparency` of the running rewrite: reducible, default for `erw`.
     pub rw_transparency: crate::meta::Transparency,
     /// `Rewrite.Config.occs` of the running rewrite: all occurrences, or the given ones (`nth_rw`).
-    pub rw_occs: Option<Vec<u32>>,
+    pub rw_occs: tactic::Occs,
     /// omega's rendered head constant names, for this declaration.
     pub omega_heads: rustc_hash::FxHashMap<Name, std::rc::Rc<str>>,
     pub trace_omega: bool,
@@ -251,6 +253,7 @@ impl<C: Core> Elab<C> {
             struct_defaults: Vec::new(),
             struct_auto_params: Vec::new(),
             decl_short: Name::ANON,
+            aux_rec_decls: Vec::new(),
             effects: command::CommandEffects::default(),
             parser_view: None,
             syntax_fresh: 0,
@@ -263,7 +266,7 @@ impl<C: Core> Elab<C> {
             run_tactics: false,
             trace_simp: std::env::var_os("LEAP_TRACE_SIMP").is_some(),
             rw_transparency: crate::meta::Transparency::Reducible,
-            rw_occs: None,
+            rw_occs: tactic::Occs::All,
             omega_heads: Default::default(),
             trace_omega: std::env::var_os("LEAP_TRACE_OMEGA").is_some(),
             module: Name::ANON,

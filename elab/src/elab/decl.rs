@@ -419,6 +419,7 @@ impl<C: Core> Elab<C> {
     /// Elaborate a declaration of the corpus.
     pub fn elab_declaration(&mut self, stx: &Syntax, vars: &[Var]) -> R<Elaborated> {
         self.decl_short = Name::ANON;
+        self.aux_rec_decls.clear();
         let d = stx.arg(1);
         let k = d.kind();
         let kind = if k == self.k.theorem {
@@ -523,10 +524,17 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    /// Whether `stx` has an identifier `x` (macro scopes erased).
+    /// Whether `stx` has an identifier naming `x`: `x` ends it or a prefix of it (macro scopes erased).
     fn mentions_ident(&mut self, stx: &Syntax, x: Name) -> bool {
         if let Some(n) = stx.ident_name() {
-            return self.m.st().names.erase_macro_scopes(n) == x;
+            let mut n = self.m.st().names.erase_macro_scopes(n);
+            while !n.is_anon() {
+                if self.name_is_suffix_of(x, n) {
+                    return true;
+                }
+                n = self.m.st().names.prefix(n);
+            }
+            return false;
         }
         stx.args().to_vec().iter().any(|a| self.mentions_ident(a, x))
     }
@@ -666,6 +674,10 @@ impl<C: Core> Elab<C> {
             let c = self.m.ctx_erase(self.m.lctx(), &ids);
             self.m.set_lctx(c);
             let f = (short != Name::ANON && self.mentions_ident(body_stx, short)).then(|| self.m.push_local(short, t, None, BI::Default, false));
+            if let Some(f) = f {
+                let id = self.m.fvar_id(f);
+                self.aux_rec_decls.push((id, self.decl_name));
+            }
             let mut xs = Vec::with_capacity(bfvars.len());
             let mut rest = t;
             for _ in 0..bfvars.len() {
