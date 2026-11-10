@@ -155,6 +155,8 @@ pub struct Elab<C: Core> {
     pub parser_view: Option<syntax_cmds::elab_host::ParserView>,
     /// The hygienic names the syntax commands' expansions have made.
     pub syntax_fresh: u64,
+    /// Lean's `sectionFVars`: the section variables' unique names (`varUIds`) with their locals in the declaration.
+    pub section_fvars: Vec<(Name, Expr)>,
     pub pending: Pending,
     pub synth: Synth,
     /// Universe names usable in the declaration, in order.
@@ -257,6 +259,7 @@ impl<C: Core> Elab<C> {
             effects: command::CommandEffects::default(),
             parser_view: None,
             syntax_fresh: 0,
+            section_fvars: Vec::new(),
             pending: Pending::new(),
             synth: Synth::default(),
             level_names: Vec::new(),

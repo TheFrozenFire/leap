@@ -62,8 +62,8 @@ impl<C: Core> Host for ElabHost<'_, C> {
     fn resolve_namespace(&mut self, id: Name) -> Vec<Name> {
         self.e.resolve_namespace(id).unwrap_or_default()
     }
-    fn is_section_var(&self, id: Name) -> bool {
-        self.e.scope.vars.iter().any(|v| v.name == id)
+    fn section_var_uid(&self, id: Name) -> Option<Name> {
+        self.e.scope.vars.iter().rev().find(|v| v.name == id).map(|v| v.uid)
     }
     fn source(&self) -> &str {
         &self.view.src

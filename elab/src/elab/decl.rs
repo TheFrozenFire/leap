@@ -12,6 +12,9 @@ use crate::syntax::Syntax;
 #[derive(Clone, Debug)]
 pub struct Var {
     pub name: Name,
+    /// Lean's `varUIds` entry: the name with a fresh macro scope, which quotations in the section preresolve the
+    /// variable to.
+    pub uid: Name,
     pub bi: BI,
     pub ty: Syntax,
     /// An anonymous instance binder (`[C]`), named afresh by each declaration that elaborates it.
@@ -367,6 +370,21 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// Lean's `addMacroScope` under a fresh macro scope (`withFreshMacroScope`): `n._@.module._hyg.k`, or `n.k` when
+    /// `n` carries macro scopes (of this module's expansions) already.
+    pub(super) fn add_macro_scope(&mut self, n: Name) -> Name {
+        self.syntax_fresh += 1;
+        let k = self.syntax_fresh;
+        let names = &mut self.m.st().names;
+        if names.has_macro_scopes(n) {
+            return names.num(n, k);
+        }
+        let at = names.str(n, "_@");
+        let m = names.append(at, self.module);
+        let hyg = names.str(m, "_hyg");
+        names.num(hyg, k)
+    }
+
     pub(super) fn add_variable(&mut self, vars: &mut Vec<Var>, b: &Syntax) -> R<()> {
         let k = b.kind();
         // Without a type, identifiers naming variables update their binder annotation (Lean's
@@ -392,7 +410,8 @@ impl<C: Core> Elab<C> {
             }
             for name in new {
                 let ty = Syntax::node(self.k.hole, vec![Syntax::atom("_")]);
-                vars.push(Var { name, bi, ty, anonymous: false });
+                let uid = self.add_macro_scope(name);
+                vars.push(Var { name, uid, bi, ty, anonymous: false });
             }
             return Ok(());
         }
@@ -400,7 +419,8 @@ impl<C: Core> Elab<C> {
         // (`expandOptIdent`).
         let anonymous = b.kind() == self.k.inst_binder && b.arg(1).nargs() == 0;
         for v in self.binder_views(b)? {
-            vars.push(Var { name: v.id, bi: v.bi, ty: v.ty, anonymous });
+            let uid = self.add_macro_scope(if anonymous { Name::ANON } else { v.id });
+            vars.push(Var { name: v.id, uid, bi: v.bi, ty: v.ty, anonymous });
         }
         Ok(())
     }
@@ -420,6 +440,7 @@ impl<C: Core> Elab<C> {
     pub fn elab_declaration(&mut self, stx: &Syntax, vars: &[Var]) -> R<Elaborated> {
         self.decl_short = Name::ANON;
         self.aux_rec_decls.clear();
+        self.section_fvars.clear();
         let d = stx.arg(1);
         let k = d.kind();
         let kind = if k == self.k.theorem {
@@ -587,6 +608,7 @@ impl<C: Core> Elab<C> {
             me.synthesize(Postpone::No)?;
             Ok(xs)
         })?;
+        self.section_fvars = vars.iter().map(|v| v.uid).zip(var_fvars.iter().copied()).collect();
         let var_fvars = self.add_auto_bound(var_autos, var_fvars)?;
         let var_names: Vec<Name> = var_fvars.iter().map(|&x| self.m.fdecl(self.m.fvar_id(x)).name).collect();
         let n_autos = var_fvars.len() - vars.len();
