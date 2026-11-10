@@ -118,6 +118,7 @@ impl Meta {
     /// built on instances dropped.
     pub fn add_entry(&mut self, v: &serde_json::Value) {
         let module = self.modules.as_ref().and_then(|m| m.current).expect("add_entry outside a module");
+        crate::elab::lean_meta::take_record(|| self.st.names.display(self.modules.as_ref().expect("modules").name(module)).to_string(), v);
         // The scope's local instances are the last instances; the environment's go before them.
         let local = self.local_insts.clone();
         self.set_local_instances(&[]);

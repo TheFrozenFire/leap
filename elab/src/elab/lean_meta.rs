@@ -38,6 +38,8 @@ pub struct HostFns {
     run_attribute: u32,
     new_records: u32,
     record_extensions: u32,
+    decoded_extensions: u32,
+    record_entries: u32,
     mk_error: u32,
     options_empty: u32,
     phm_empty: u32,
@@ -137,6 +139,23 @@ thread_local! {
     static META_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The modules a file build's meta layer imports (its dependencies' roots), given before the meta layer loads.
     static IMPORTS: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
+    /// The records of a file build's own modules that `LeapMeta.recordEntriesUnsafe` decodes (simp sets, `grind`), by
+    /// module, in the order the modules added them.
+    static RECORDS: std::cell::RefCell<FxHashMap<String, Vec<String>>> = std::cell::RefCell::new(FxHashMap::default());
+}
+
+/// Take up a record that module `module` of a file build adds (its own or, for a module that failed, stock's):
+/// those of the extensions Lean code reads from the meta layer's states (simp sets, `grind`), whose entries the
+/// build's own modules cannot take from an image, enter those states for the modules that see it.
+pub fn take_record(module: impl FnOnce() -> String, v: &serde_json::Value) {
+    if file_build() && ["simp", "grind", "grindSymbolPrio"].iter().any(|k| v.get(*k).is_some()) {
+        RECORDS.with(|r| r.borrow_mut().entry(module()).or_default().push(v.to_string()));
+    }
+}
+
+/// The records `take_record` kept of `module`, from the `from`-th on.
+fn records_of(module: &str, from: usize) -> Vec<String> {
+    RECORDS.with(|r| r.borrow().get(module).map(|v| v[from.min(v.len())..].to_vec()).unwrap_or_default())
 }
 
 /// The builtin entries of the `KeyedDeclsAttribute` constant `attr` (`[builtin_tactic]`, `[builtin_macro]`), which
@@ -328,7 +347,7 @@ impl<C: Core> Meta<C> {
             beq_mvar: fun(&mut rt, "Lean.instBEqMVarId"),
             hash_mvar: fun(&mut rt, "Lean.instHashableMVarId"),
         };
-        rt.host.fns = HostFns { run_tactic: fun(&mut rt, "Leap.runTactic"), run_term: fun(&mut rt, "Leap.runTerm"), run_command: fun(&mut rt, "Leap.runCommand"), attribute_kind: fun(&mut rt, "Leap.attributeKind"), attribute_ref: fun(&mut rt, "Leap.attributeRef"), run_attribute: fun(&mut rt, "Leap.runAttribute"), new_records: fun(&mut rt, "Leap.newRecords"), record_extensions: fun(&mut rt, "Leap.recordExtensions"), mk_error: fun(&mut rt, "Leap.mkError"), options_empty: fun(&mut rt, "Lean.Options.empty"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), exception_to_string: fun(&mut rt, "Leap.exceptionToString") };
+        rt.host.fns = HostFns { run_tactic: fun(&mut rt, "Leap.runTactic"), run_term: fun(&mut rt, "Leap.runTerm"), run_command: fun(&mut rt, "Leap.runCommand"), attribute_kind: fun(&mut rt, "Leap.attributeKind"), attribute_ref: fun(&mut rt, "Leap.attributeRef"), run_attribute: fun(&mut rt, "Leap.runAttribute"), new_records: fun(&mut rt, "Leap.newRecords"), record_extensions: fun(&mut rt, "Leap.recordExtensions"), decoded_extensions: fun(&mut rt, "Leap.decodedExtensions"), record_entries: fun(&mut rt, "Leap.recordEntriesUnsafe"), mk_error: fun(&mut rt, "Leap.mkError"), options_empty: fun(&mut rt, "Lean.Options.empty"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), exception_to_string: fun(&mut rt, "Leap.exceptionToString") };
         // `IO.appPath` is the toolchain's `lean`, whose directory has the `cadical` that `bv_decide` runs; the
         // toolchain's `lib/lean` is on the search path.
         rt.io.app_path = path

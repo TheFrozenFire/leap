@@ -38,8 +38,9 @@ EOF
   if [ "$ok" = "$total" ]; then echo "ok   $p $decls"; else echo "FAIL $p $decls ($ok of $total, $d/run.log)"; fail=1; fi
 done < "$here/meta-regress.txt"
 # The file-build case (meta-regress/CompPoly.lean in place of CompPoly's root module): `irreducible_def` (command 2)
-# elaborates, its Mathlib `eqns` attribute running through the meta layer, and the build stops at command 3 because
-# `extern`, an attribute Lean itself registers, is not supported rather than run interpreted.
+# elaborates, its Mathlib `eqns` attribute running through the meta layer; `grind` (command 5) proves its goal with
+# the `@[grind .]` theorem of command 4, whose record the meta layer's grind state takes up; and the build stops at
+# command 6 because `extern`, an attribute Lean itself registers, is not supported rather than run interpreted.
 d="$out/file"
 mkdir -p "$d"
 LEAP_LEAN_PATH="$(cat "$corpus/comppoly-env/lean-path.txt"):$here/lean-meta/.lake/build/lib/lean" \
@@ -47,5 +48,5 @@ LEAP_LEAN_PATH="$(cat "$corpus/comppoly-env/lean-path.txt"):$here/lean-meta/.lak
   "$here/target/rc/release/leap-elab" build "$here/meta-regress" "$corpus/comppoly-env/modules" "$corpus/comppoly-env/meta" \
   "$s/parse/stock/comppoly/export.jsonl" "$s/kernel-deps/comppoly.ndjson" "$d" CompPoly > "$d/run.log" 2>&1 || true
 got=$(python3 -c 'import json, sys; j = json.loads(open(sys.argv[1]).readline()); print(j.get("command"), j.get("reason"))' "$d/status.jsonl" 2>/dev/null || echo none)
-if [ "$got" = "3 attribute not supported: extern" ]; then echo "ok   file build: a dependency attribute runs, a core one is not supported"; else echo "FAIL file build: $got ($d/run.log)"; fail=1; fi
+if [ "$got" = "6 attribute not supported: extern" ]; then echo "ok   file build: a dependency attribute runs, grind uses the module's own grind theorem, a core attribute is not supported"; else echo "FAIL file build: $got ($d/run.log)"; fail=1; fi
 exit $fail

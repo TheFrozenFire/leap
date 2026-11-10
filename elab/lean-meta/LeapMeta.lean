@@ -372,6 +372,206 @@ attribute name order. -/
 def grindExtensions : IO (Array (Name × Grind.Extension)) :=
   return (← Grind.extensionMapRef.get).toArray.qsort (fun a b => Name.lt a.1 b.1)
 
+/-! Records back into entries: the engine's records of the build's own modules, decoded as the extension entries
+`TermElab.lean meta` wrote them from, for the meta layer's states of those extensions. -/
+
+def nameOfJson (j : Json) : Except String Name := do
+  let parts ← j.getArr?
+  parts.foldlM (init := .anonymous) fun n p =>
+    match p with
+    | .str s => pure (.str n s)
+    | .num _ => do pure (.num n (← p.getNat?))
+    | _ => throw s!"a name component {p}"
+
+partial def levelOfJson (j : Json) : Except String Level := do
+  if j == "zero" then return .zero
+  if let .ok l := j.getObjVal? "succ" then return .succ (← levelOfJson l)
+  if let .ok ls := j.getObjVal? "max" then
+    let ls ← ls.getArr?
+    return .max (← levelOfJson ls[0]!) (← levelOfJson ls[1]!)
+  if let .ok ls := j.getObjVal? "imax" then
+    let ls ← ls.getArr?
+    return .imax (← levelOfJson ls[0]!) (← levelOfJson ls[1]!)
+  if let .ok n := j.getObjVal? "param" then return .param (← nameOfJson n)
+  throw s!"a level {j}"
+
+def binderInfoOfString : String → Except String BinderInfo
+  | "default" => pure .default
+  | "implicit" => pure .implicit
+  | "strictImplicit" => pure .strictImplicit
+  | "instImplicit" => pure .instImplicit
+  | s => throw s!"a binder info {s}"
+
+/-- A term of a `grind` record (`exprJson`), binders named `x`. -/
+partial def exprOfJson (j : Json) : Except String Expr := do
+  let arr (k : String) : Except String (Array Json) := do (← j.getObjVal? k).getArr?
+  if let .ok i := j.getObjValAs? Nat "bvar" then return .bvar i
+  if let .ok l := j.getObjVal? "sort" then return .sort (← levelOfJson l)
+  if let .ok n := j.getObjVal? "const" then
+    return .const (← nameOfJson n) (← (← arr "us").toList.mapM levelOfJson)
+  if let .ok a := arr "app" then return .app (← exprOfJson a[0]!) (← exprOfJson a[1]!)
+  if let .ok a := arr "lam" then
+    return .lam `x (← exprOfJson a[0]!) (← exprOfJson a[1]!) (← binderInfoOfString (← a[2]!.getStr?))
+  if let .ok a := arr "forallE" then
+    return .forallE `x (← exprOfJson a[0]!) (← exprOfJson a[1]!) (← binderInfoOfString (← a[2]!.getStr?))
+  if let .ok a := arr "letE" then return .letE `x (← exprOfJson a[0]!) (← exprOfJson a[1]!) (← exprOfJson a[2]!) false
+  if let .ok k := j.getObjValAs? String "natVal" then
+    if let some k := k.toNat? then return .lit (.natVal k)
+  if let .ok s := j.getObjValAs? String "strVal" then return .lit (.strVal s)
+  if let .ok e := j.getObjVal? "mdata" then return .mdata {} (← exprOfJson e)
+  if let .ok a := arr "proj" then return .proj (← nameOfJson a[0]!) (← a[1]!.getNat?) (← exprOfJson a[2]!)
+  throw s!"a term {j.compress}"
+
+def headOfJson (j : Json) : Except String HeadIndex := do
+  if let .ok n := j.getObjVal? "const" then return .const (← nameOfJson n)
+  if let .ok a := j.getObjVal? "proj" then
+    let a ← a.getArr?
+    return .proj (← nameOfJson a[0]!) (← a[1]!.getNat?)
+  match j with
+  | "sort" => pure .sort
+  | "lam" => pure .lam
+  | "forallE" => pure .forallE
+  | _ => throw s!"a head symbol {j.compress}"
+
+def ematchKindOfString : String → Except String Grind.EMatchTheoremKind
+  | "= gen" => pure (.eqLhs true)
+  | "=" => pure (.eqLhs false)
+  | "=_ gen" => pure (.eqRhs true)
+  | "=_" => pure (.eqRhs false)
+  | "_=_" => pure (.eqBoth false)
+  | "_=_ gen" => pure (.eqBoth true)
+  | "←=" => pure .eqBwd
+  | "→" => pure .fwd
+  | "←" => pure (.bwd false)
+  | "← gen" => pure (.bwd true)
+  | "=>" => pure .leftRight
+  | "<=" => pure .rightLeft
+  | "." => pure (.default false)
+  | ". gen" => pure (.default true)
+  | s => throw s!"an E-matching theorem kind {s}"
+
+def cnstrOfJson (j : Json) : Except String Grind.EMatchTheoremConstraint := do
+  let a ← (← j.getObjVal? "notDefEq").getArr?
+  let rhs := a[1]!
+  return .notDefEq (← a[0]!.getNat?) {
+    levelNames := ← (← (← rhs.getObjVal? "levelNames").getArr?).mapM nameOfJson
+    numMVars := ← rhs.getObjValAs? Nat "numMVars"
+    expr := ← exprOfJson (← rhs.getObjVal? "expr") }
+
+/-- The proof a record names: the constant at its universe parameters. -/
+def proofOfJson (env : Environment) (j : Json) : Except String Expr := do
+  let p ← nameOfJson j
+  let some c := env.find? p | throw s!"a record's proof {p} is not in the environment"
+  return mkConst p (c.levelParams.map Level.param)
+
+def scopedOf {α} (j : Json) (a : α) : Except String (ScopedEnvExtension.Entry α) := do
+  match j.getObjValD "scope" with
+  | .null => pure (.global a)
+  | ns => pure (.scoped (← nameOfJson ns) a)
+
+def namesOfJson (j : Json) (k : String) : Except String (Array Name) := do
+  (← (← j.getObjVal? k).getArr?).mapM nameOfJson
+
+def headsOfJson (j : Json) (k : String) : Except String (List HeadIndex) := do
+  return (← (← (← j.getObjVal? k).getArr?).mapM headOfJson).toList
+
+/-- A `grind` record as the entry of its attribute's extension. -/
+def grindEntryOfJson (env : Environment) (j : Json) : Except String (ScopedEnvExtension.Entry Grind.Entry) := do
+  let name (k : String) := do nameOfJson (← j.getObjVal? k)
+  let e : Grind.Entry ← if let .ok n := j.getObjVal? "ematch" then
+      pure <| .ematch {
+        levelParams := ← namesOfJson j "levelParams"
+        proof := ← proofOfJson env (← j.getObjVal? "proof")
+        numParams := ← j.getObjValAs? Nat "numParams"
+        patterns := (← (← (← j.getObjVal? "patterns").getArr?).mapM exprOfJson).toList
+        symbols := ← headsOfJson j "symbols"
+        origin := .decl (← nameOfJson n)
+        kind := ← ematchKindOfString (← j.getObjValAs? String "kind")
+        minIndexable := ← j.getObjValAs? Bool "minIndexable"
+        cnstrs := (← (← (← j.getObjVal? "cnstrs").getArr?).mapM cnstrOfJson).toList }
+    else if let .ok n := j.getObjVal? "inj" then
+      pure <| .inj {
+        levelParams := ← namesOfJson j "levelParams"
+        proof := ← proofOfJson env (← j.getObjVal? "proof")
+        symbols := ← headsOfJson j "symbols"
+        origin := .decl (← nameOfJson n) }
+    else if j.getObjVal? "cases" |>.isOk then
+      pure <| .cases (← name "cases") (← j.getObjValAs? Bool "eager")
+    else if j.getObjVal? "ext" |>.isOk then pure <| .ext (← name "ext")
+    else if j.getObjVal? "funCC" |>.isOk then pure <| .funCC (← name "funCC")
+    else throw s!"a grind record {j.compress}"
+  scopedOf j e
+
+/-- A key of a simp record (`keyToString`). -/
+def keyOfString (s : String) : Except String DiscrTree.Key := do
+  let name (t : String) : Except String Name :=
+    match Syntax.decodeNameLit ("`" ++ t) with | some n => pure n | none => throw s!"a key's name {t}"
+  let nat (t : String) : Except String Nat :=
+    match t.toNat? with | some k => pure k | none => throw s!"a key's number {t}"
+  match s with
+  | "*" => pure .star
+  | "other" => pure .other
+  | "arrow" => pure .arrow
+  | _ =>
+    if s.startsWith "const:" then
+      let ps := (s.drop 6).toString.splitOn ":"
+      return .const (← name (":".intercalate ps.dropLast)) (← nat ps.getLast!)
+    else if s.startsWith "proj:" then
+      let ps := (s.drop 5).toString.splitOn ":"
+      let n := ps.length
+      return .proj (← name (":".intercalate (ps.take (n - 2)))) (← nat ps[n - 2]!) (← nat ps[n - 1]!)
+    else if s.startsWith "lit:\"" then
+      match Syntax.decodeStrLit (s.drop 4).toString with
+      | some v => pure (.lit (.strVal v))
+      | none => throw s!"a key {s}"
+    else if s.startsWith "lit:" then
+      return .lit (.natVal (← nat (s.drop 4).toString))
+    else throw s!"a key {s}"
+
+/-- A `simp` record as the entry of its simp set's extension. -/
+def simpEntryOfJson (env : Environment) (j : Json) : Except String (ScopedEnvExtension.Entry SimpEntry) := do
+  let e : SimpEntry ← if let .ok n := j.getObjVal? "unfold" then pure (.toUnfold (← nameOfJson n))
+    else if let .ok n := j.getObjVal? "unfoldThms" then pure (.toUnfoldThms (← nameOfJson n) (← namesOfJson j "thms"))
+    else
+      let post ← j.getObjValAs? Bool "post"
+      pure <| .thm {
+        keys := ← (← (← j.getObjVal? "keys").getArr?).mapM fun k => do keyOfString (← k.getStr?)
+        levelParams := ← namesOfJson j "levelParams"
+        proof := ← proofOfJson env (← j.getObjVal? "proof")
+        priority := ← j.getObjValAs? Nat "priority"
+        post
+        perm := ← j.getObjValAs? Bool "perm"
+        origin := .decl (← nameOfJson (← j.getObjVal? "thm")) post (← j.getObjValAs? Bool "inv")
+        rfl := ← j.getObjValAs? Bool "rfl" }
+  scopedOf j e
+
+/-- The extensions `recordEntriesUnsafe` decodes records for: every simp set's, every `grind` attribute's and `grind`'s
+symbol priorities'. -/
+def decodedExtensions : IO (Array Name) := do
+  return (← simpSets).map (·.2.ext.name) ++ (← grindExtensions).map (·.2.ext.name) ++ #[grindSymbolPrioExtName]
+
+/-- The entries of extension `ext` that the records `recs` (`TermElab.lean meta`'s, of one module) hold, decoded
+in `env` (where their proofs' constants are); the meta layer calls it. -/
+unsafe def recordEntriesUnsafe (env : Environment) (ext : Name) (recs : Array String) : IO (Array EnvExtensionEntry) := do
+  let mut out := #[]
+  let sets ← simpSets
+  let grinds ← grindExtensions
+  for r in recs do
+    let j ← IO.ofExcept (Json.parse r)
+    let attr (k : String) := (j.getObjVal? k).toOption.bind (nameOfJson · |>.toOption)
+    if let some a := attr "simp" then
+      if sets.any (fun (n, e) => n == a && e.ext.name == ext) then
+        out := out.push (unsafeCast (← IO.ofExcept (simpEntryOfJson env j)))
+    else if let some a := attr "grind" then
+      if grinds.any (fun (n, e) => n == a && e.ext.name == ext) then
+        out := out.push (unsafeCast (← IO.ofExcept (grindEntryOfJson env j)))
+    else if let some n := attr "grindSymbolPrio" then
+      if ext == grindSymbolPrioExtName then
+        let e : Grind.SymbolPriorityEntry := { declName := n, prio := ← IO.ofExcept (j.getObjValAs? Nat "prio") }
+        out := out.push (unsafeCast (← IO.ofExcept (scopedOf j e)))
+  return out
+
+
 /-- The name of Lean's private `namespacesExt`. -/
 def namespacesExtName : Name :=
   Name.mkStr (Name.mkStr (Name.mkNum (Name.mkStr (Name.mkStr (Name.mkStr .anonymous "_private") "Lean") "Namespace") 0) "Lean") "namespacesExt"
