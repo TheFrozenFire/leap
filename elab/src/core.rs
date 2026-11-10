@@ -15,7 +15,7 @@ use crate::meta::{Ctx, Delayed, FVarDecl, MKind, MVarDecl, Meta, Opts, R, Saved,
 use crate::name::Name;
 use num_bigint::BigUint;
 
-pub trait Core {
+pub trait Core: 'static {
     /// A saved state of the metavariable context, to return to.
     type Saved: Clone;
     /// The changes since a saved state, to re-establish them later.
@@ -144,6 +144,9 @@ pub trait Core {
     fn mk_lambda(&mut self, xs: &[Expr], e: Expr) -> R<Expr>;
     fn mk_forall(&mut self, xs: &[Expr], e: Expr) -> R<Expr>;
     fn mk_binding(&mut self, lambda: bool, xs: &[u32], e: Expr, used_only: bool) -> R<Expr>;
+    /// `mkLetFVars xs e (generalizeNondepLet := false)`: the let variables `xs` bound as `let`s over `e`, the
+    /// nondependent ones too.
+    fn mk_let_fvars(&mut self, xs: &[u32], e: Expr, used_only: bool) -> R<Expr>;
     fn elim_mvar_deps(&mut self, xs: &[u32], e: Expr) -> R<Expr>;
     fn forall_telescope(&mut self, t: Expr) -> (Vec<Expr>, Expr);
     fn forall_telescope_reducing(&mut self, t: Expr) -> (Vec<Expr>, Expr);
@@ -441,6 +444,9 @@ impl Core for Meta {
     }
     fn mk_binding(&mut self, lambda: bool, xs: &[u32], e: Expr, used_only: bool) -> R<Expr> {
         Meta::mk_binding(self, lambda, xs, e, used_only)
+    }
+    fn mk_let_fvars(&mut self, xs: &[u32], e: Expr, used_only: bool) -> R<Expr> {
+        Meta::mk_binding_ext(self, false, xs, e, used_only, false)
     }
     fn elim_mvar_deps(&mut self, xs: &[u32], e: Expr) -> R<Expr> {
         Meta::elim_mvar_deps(self, xs, e)

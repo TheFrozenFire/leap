@@ -247,6 +247,15 @@ impl<C: Core> Elab<C> {
             let i: usize = stx.arg(0).atom_val().unwrap().parse().unwrap();
             return Ok(self.expr_stx[i]);
         }
+        if k == kk.elab_to_syntax {
+            return self.elab_fixed(stx, expected);
+        }
+        if k == kk.term_do {
+            return self.elab_do(stx, expected);
+        }
+        if k == kk.nested_action {
+            return err("Nested action must be nested inside a `do` expression.");
+        }
         if k == kk.bundle_of {
             return self.elab_bundle_of(stx, expected);
         }
@@ -385,32 +394,10 @@ impl<C: Core> Elab<C> {
         if k == kk.default_or_of_nonempty {
             return self.elab_default_or_of_nonempty(expected);
         }
-        if k == kk.term_do {
-            if let Some(e) = self.single_do_expr(stx) {
-                return self.elab_term(&e, expected, true, true);
-            }
-        }
         if let Some(r) = self.lean_meta_term(stx, expected) {
             return r;
         }
         err(format!("unsupported syntax {}", self.m.st().names.display(k)))
-    }
-
-    /// The term of a `do` block that is one expression (`do e`, Lean's do-notation giving `e` itself).
-    fn single_do_expr(&self, stx: &Syntax) -> Option<Syntax> {
-        let seq = stx.arg(1);
-        let items = if seq.kind() == self.k.do_seq_indent {
-            seq.arg(0)
-        } else if seq.kind() == self.k.do_seq_bracketed {
-            seq.arg(1)
-        } else {
-            return None;
-        };
-        if items.nargs() != 1 {
-            return None;
-        }
-        let elem = items.arg(0).arg(0);
-        (elem.kind() == self.k.do_expr).then(|| elem.arg(0))
     }
 
     /// Lean's `elabDefaultOrNonempty`: `default` of the expected type (`Inhabited`), else `Classical.ofNonempty`
