@@ -207,7 +207,8 @@ impl<C: Core> Elab<C> {
     pub fn regular_hints(&self, e: Expr) -> crate::env::Hints {
         crate::env::Hints::Regular(self.max_height(e) + 1)
     }
-    fn max_height(&self, e: Expr) -> u32 {
+    /// Lean's `getMaxHeight`.
+    pub(super) fn max_height(&self, e: Expr) -> u32 {
         let mut seen = rustc_hash::FxHashSet::default();
         let mut stack = vec![e];
         let mut h = 0;
@@ -216,6 +217,9 @@ impl<C: Core> Elab<C> {
                 continue;
             }
             match self.m.st_ref().get(e) {
+                // A height override first (`defHeightOverrideExt`).
+                E::Const(c, _) if self.height_overrides.contains_key(&c) => h = h.max(self.height_overrides[&c]),
+                E::Const(c, _) if self.target_height.is_some_and(|(t, _)| t == c) => h = h.max(self.target_height.unwrap().1),
                 // `getMaxHeight` reads the environment as the declaration's context sees it: when exporting, a
                 // definition whose body is not exposed is an axiom.
                 E::Const(c, _) if !self.exporting || self.has_exposed_body(c) => {
@@ -442,6 +446,7 @@ impl<C: Core> Elab<C> {
         self.aux_rec_decls.clear();
         self.section_fvars.clear();
         self.let_recs_to_lift.clear();
+        self.target_height = None;
         let d = stx.arg(1);
         let k = d.kind();
         let kind = if k == self.k.theorem {

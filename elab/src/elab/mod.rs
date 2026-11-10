@@ -161,6 +161,10 @@ pub struct Elab<C: Core> {
     pub section_fvars: Vec<(Name, Expr)>,
     /// Lean's `letRecsToLift`: the `let rec` blocks registered, in registration order.
     pub let_recs_to_lift: Vec<Vec<let_rec::LetRecToLift>>,
+    /// Lean's `defHeightOverrideExt`: the heights `getMaxHeight` takes for the structural `_f` helpers, abbreviations.
+    pub height_overrides: rustc_hash::FxHashMap<Name, u32>,
+    /// The height of the declaration being elaborated once its definition is made, before the command adds it.
+    pub target_height: Option<(Name, u32)>,
     pub pending: Pending,
     pub synth: Synth,
     /// Universe names usable in the declaration, in order.
@@ -265,6 +269,8 @@ impl<C: Core> Elab<C> {
             syntax_fresh: 0,
             section_fvars: Vec::new(),
             let_recs_to_lift: Vec::new(),
+            height_overrides: rustc_hash::FxHashMap::default(),
+            target_height: None,
             pending: Pending::new(),
             synth: Synth::default(),
             level_names: Vec::new(),
