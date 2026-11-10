@@ -66,6 +66,7 @@ import Proof.Inductive.ConstructorCheckingFrame
 import Proof.Inductive.ConstructorExtraction
 import Proof.Inductive.ConstructorFieldArity
 import Proof.Inductive.ConstructorFieldBounds
+import Proof.Inductive.ConstructorFieldPositivity
 import Proof.Inductive.ConstructorFrameClosed
 import Proof.Inductive.ConstructorGenerationTransport
 import Proof.Inductive.ConstructorInstallation
