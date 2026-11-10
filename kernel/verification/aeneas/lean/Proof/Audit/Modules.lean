@@ -281,7 +281,6 @@ import Proof.MutualFixpoint
 import Proof.Native.Authorization
 import Proof.Native.AuthorizedSemantics
 import Proof.Native.AuthorizedSignatures
-import Proof.Native.BaseDeclarationReading
 import Proof.Native.BooleanResults
 import Proof.Native.BoundPositions
 import Proof.Native.BoundReadings
