@@ -359,6 +359,11 @@ impl<C: Core> Elab<C> {
     /// constructions give it: `reducible`, `protected`, `auxRecursor`, `elabAsElim`.
     pub(super) fn add_derived(&mut self, c: crate::env::Const, exported: crate::modules::Exported, tags: &[&str]) -> R<()> {
         let n = c.name;
+        let exported = if self.module_file && exported == crate::modules::Exported::AsIs && matches!(c.kind, crate::env::Kind::Thm { .. }) {
+            crate::modules::Exported::Axiom
+        } else {
+            exported
+        };
         self.m.add_const(c, exported);
         self.register_name_prefixes(n)?;
         let added = self.m.env().get(n).cloned().expect("a constant add_const added");
