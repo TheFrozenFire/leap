@@ -14,11 +14,11 @@ variable {V : Type v} {source : Reading V}
 
 /-- Nonlocal leaf evaluation interns universes and values without writing
 the evaluation memo table. Lazy local annotations have a recursive contract. -/
-theorem eval_leaf_nonlocal_eval_table {W names self env term out fs}
+theorem eval_leaf_nonlocal_support_tables {W names self env term out fs}
     (world : StructuralWorldMatches W names self)
     (notLocal : ∀ index, W.node term ≠ some (.Free index))
     (called : Proof.Core.eval_leaf (Proof.Core.body fs) self env term = ok out) :
-    out.2.s.eval = self.s.eval := by
+    (out.2.s.eval, out.2.s.local_ids) = (self.s.eval, self.s.local_ids) := by
   dsimp only [Proof.Core.eval_leaf, Proof.Core.body] at called
   obtain ⟨view, viewed, called⟩ := bind_eq_ok called
   obtain ⟨node, indexed, called⟩ := bind_eq_ok called
@@ -34,8 +34,8 @@ theorem eval_leaf_nonlocal_eval_table {W names self env term out fs}
       obtain ⟨⟨_, _⟩, imported, called⟩ := bind_eq_ok called
       obtain ⟨⟨_, _⟩, substituted, called⟩ := bind_eq_ok called
       obtain ⟨⟨_, _⟩, interned, called⟩ := bind_eq_ok called
-      have same := (sort_eval_table interned).trans ((substLevel_eval_table substituted).trans
-        (importLevel_eval_table _ _ _ _ imported))
+      have same := (sort_support_tables interned).trans ((substLevel_support_tables substituted).trans
+        (importLevel_support_tables _ _ _ _ imported))
       iterate 3 obtain ⟨_, _, called⟩ := bind_eq_ok called
       split at called
       · obtain ⟨_, _, called⟩ := bind_eq_ok called
@@ -52,8 +52,8 @@ theorem eval_leaf_nonlocal_eval_table {W names self env term out fs}
       obtain ⟨⟨_, _⟩, imported, called⟩ := bind_eq_ok called
       obtain ⟨⟨_, _⟩, substituted, called⟩ := bind_eq_ok called
       obtain ⟨⟨_, _⟩, interned, called⟩ := bind_eq_ok called
-      have same := (constant_eval_table interned).trans ((substList_eval_table substituted).trans
-        (constLevels_eval_table imported))
+      have same := (constant_support_tables interned).trans ((substList_support_tables substituted).trans
+        (constLevels_support_tables imported))
       iterate 3 obtain ⟨_, _, called⟩ := bind_eq_ok called
       split at called
       · obtain ⟨_, _, called⟩ := bind_eq_ok called
@@ -69,7 +69,7 @@ theorem eval_leaf_nonlocal_eval_table {W names self env term out fs}
   | Nat number | Str text =>
     obtain ⟨⟨_, _⟩, literal, called⟩ := bind_eq_ok called
     cases Result.ok_injective called
-    exact literal_eval_table literal
+    exact literal_support_tables literal
   | _ => simp at called
 
 /-- Nonlocal leaves retain the actual ordinary result and add reusable
@@ -96,9 +96,14 @@ theorem eval_leaf_nonlocal_dependency {history W names ghost frame self env capt
     intro index free
     cases stored.symm.trans free
     cases isLeaf
-  have sameTable := eval_leaf_nonlocal_eval_table invariant.world notLocal called
+  have sameTables := eval_leaf_nonlocal_support_tables invariant.world notLocal called
+  have sameIds : out.2.s.local_ids = self.s.local_ids := congrArg Prod.snd sameTables
+  have flow : DependencyFrameFlow history source frame laterFrame :=
+    .of_zero_footprint invariant.frame valid.frame frames
+      (fun _ _ _ _ _ => by rw [sameIds])
   refine ⟨laterGhost, laterFrame, ghosts, frames, valid, storage,
-    cache.mono storage.toStoreExtends ghosts sameTable, fun handle success => ?_⟩
+    cache.mono storage.toStoreExtends ghosts (congrArg Prod.fst sameTables), flow,
+    fun handle success => ?_⟩
   obtain ⟨result, resultRead, resultBelow, resultOrigin, resultOrdinary⟩ := post handle success
   have evidence := resultOrdinary.evidence trivial
   refine ⟨result, resultRead, resultBelow, resultOrigin, evidence, ?_⟩
@@ -124,7 +129,7 @@ theorem eval_leaf_dependency_body {history W names fs}
   obtain ⟨expression, reading⟩ := world_term_reading matching termsWF stored
   cases node with
   | Free index =>
-    obtain ⟨laterGhost, laterFrame, ghosts, frames, valid, storage, laterCache, post⟩ :=
+    obtain ⟨laterGhost, laterFrame, ghosts, frames, valid, storage, laterCache, flow, post⟩ :=
       localLookup self index out expanded ghost frame invariant cache
     have localOrigin : (LocalOrigin.dependent frame.context).Refines (ghost.termOrigin W frame env term) := by
       have origin : termOrigin W frame term = .dependent frame.context := by
@@ -132,7 +137,7 @@ theorem eval_leaf_dependency_body {history W names fs}
         simp [show HasFree W term from .free stored]
       rw [← origin]
       exact LocalOrigin.Refines.join_right usable (termOrigin_allows W frame term)
-    refine ⟨laterGhost, laterFrame, ghosts, frames, valid, storage, laterCache, fun handle success => ?_⟩
+    refine ⟨laterGhost, laterFrame, ghosts, frames, valid, storage, laterCache, flow, fun handle success => ?_⟩
     obtain ⟨result, resultRead, resultBelow, resultOrigin, resultOrdinary⟩ := post handle success
     have ordinary : EvalEvidence W laterGhost.locals (ghost.termOrigin W frame env term) capture term result := by
       apply AtOrigin.evidence (Δ := laterFrame) (f := .eval capture term result) ?_ trivial

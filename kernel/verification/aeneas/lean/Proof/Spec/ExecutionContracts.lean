@@ -1,4 +1,5 @@
 import Proof.Spec.ExecutionMemo
+import Proof.Spec.ExecutionFrameSupport
 import Proof.Nbe.GuardBE
 
 open Aeneas Aeneas.Std Result ConLeche Proof.Fixpoint
@@ -11,7 +12,8 @@ variable {V : Type v} {source : Reading V}
 
 /-- An execution postcondition with evaluation-memo provenance on the same
 output ghost as the ordinary invariant. The cache is retained on Rust error
-as well as success, so a caller can continue after a failed check. -/
+as well as success, so a caller can continue after a failed check. Frame
+support flows from the input frame to the same actual output frame. -/
 def DependencyEnginePost (history : Spec.DeclHistory) (W : World) (source : Reading V)
     (names : verified_arena.Arena env.NameKey) (ghost : Ghost) (frame : Ctx)
     (self : nbe.Engine) {α : Type} (out : core.result.Result α nbe.Failure × nbe.Engine)
@@ -21,6 +23,7 @@ def DependencyEnginePost (history : Spec.DeclHistory) (W : World) (source : Read
     Inv W laterGhost laterFrame names out.2 ∧
     EngineExtends ghost laterGhost (Rd.ofEngine names self) (Rd.ofEngine names out.2) ∧
     EvalSupportCache history W source laterGhost (Rd.ofEngine names out.2) ∧
+    DependencyFrameFlow history source frame laterFrame ∧
     ∀ value, out.1 = .Ok value → post laterFrame laterGhost (Rd.ofEngine names out.2) value
 
 /-- Forgetting companion memo provenance retains the ordinary execution post. -/
@@ -28,7 +31,7 @@ theorem DependencyEnginePost.forget {history W names ghost frame self α}
     {out : core.result.Result α nbe.Failure × nbe.Engine} {post}
     (execution : DependencyEnginePost history W source names ghost frame self out post) :
     EnginePost W names ghost frame self out post := by
-  obtain ⟨laterGhost, laterFrame, ghosts, frames, invariant, storage, _, result⟩ := execution
+  obtain ⟨laterGhost, laterFrame, ghosts, frames, invariant, storage, _, _, result⟩ := execution
   exact ⟨laterGhost, laterFrame, ghosts, frames, invariant, storage, result⟩
 
 /-- The actual evaluation result, with ordinary and dependency-scoped replay
@@ -104,14 +107,14 @@ theorem guarded_dependency_eval_contract {history W names T}
     obtain ⟨_, _, called⟩ := bind_eq_ok called
     cases Result.ok_injective called
     exact ⟨ghost, frame, .refl _ _, .refl _, invariant.recursionDepth depth', .refl _,
-      cache, fun _ success => by cases success⟩
+      cache, .refl _ _ _, fun _ success => by cases success⟩
   · obtain ⟨⟨result, engine⟩, invoked, called⟩ := bind_eq_ok called
-    obtain ⟨laterGhost, laterFrame, ghosts, frames, valid, storage, laterCache, post⟩ :=
+    obtain ⟨laterGhost, laterFrame, ghosts, frames, valid, storage, laterCache, flow, post⟩ :=
       callback { self with depth } env term _ invoked ghost frame substitution
         (invariant.recursionDepth depth) cache represented below usable termScope
     obtain ⟨depth', _, called⟩ := bind_eq_ok called
     cases Result.ok_injective called
     exact ⟨laterGhost, laterFrame, ghosts, frames, valid.recursionDepth depth', storage,
-      laterCache, post⟩
+      laterCache, flow, post⟩
 
 end Kernel.Proof.ModelConstruction

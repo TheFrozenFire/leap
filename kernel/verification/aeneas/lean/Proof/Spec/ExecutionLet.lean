@@ -30,13 +30,13 @@ theorem eval_let_loop_dependency_body {history W names fs}
   dsimp only [Proof.Core.eval_let_loop, Proof.Core.body] at called
   obtain ⟨⟨result, valueEngine⟩, valueCall, called⟩ := bind_eq_ok called
   obtain ⟨valueGhost, valueFrame, valueGhosts, valueFrames, valueInvariant, valueStorage,
-    valueCache, valuePost⟩ := evaluate self env value _ valueCall ghost frame capture invariant cache
+    valueCache, valueFlow, valuePost⟩ := evaluate self env value _ valueCall ghost frame capture invariant cache
       represented below usable (termScope.sub stored (by simp [nodeChildren]))
   cases result with
   | Err err =>
     cases Result.ok_injective called
     exact ⟨valueGhost, valueFrame, valueGhosts, valueFrames, valueInvariant, valueStorage,
-      valueCache, fun _ success => by cases success⟩
+      valueCache, valueFlow, fun _ success => by cases success⟩
   | Ok handle =>
     obtain ⟨bound, boundRead, boundBelow, boundOrigin, boundOrdinary, boundDependency⟩ := valuePost handle rfl
     have sameOrigin := valueGhosts.envOrigin represented
@@ -91,9 +91,9 @@ theorem eval_let_loop_dependency_body {history W names fs}
       all_goals
         exact evaluate _ _ _ out called pushedGhost valueFrame (capture.push bound)
           pushedInvariant pushedCache captured pushedBelow pushedUsable bodyScope
-    obtain ⟨laterGhost, laterFrame, ghosts, frames, valid, laterStorage, laterCache, post⟩ := bodyPost
+    obtain ⟨laterGhost, laterFrame, ghosts, frames, valid, laterStorage, laterCache, flow, post⟩ := bodyPost
     refine ⟨laterGhost, laterFrame, valueGhosts.trans (pushedGhosts.trans ghosts pushedStorage) valueStorage,
-      valueFrames.trans frames, valid, valueStorage.trans (pushedStorage.trans laterStorage), laterCache,
+      valueFrames.trans frames, valid, valueStorage.trans (pushedStorage.trans laterStorage), laterCache, valueFlow.trans flow,
       fun returned success => ?_⟩
     obtain ⟨result, resultRead, resultBelow, resultOrigin, resultOrdinary, resultDependency⟩ := post returned success
     have growth : LocalTable.Grows valueGhost.locals laterGhost.locals :=

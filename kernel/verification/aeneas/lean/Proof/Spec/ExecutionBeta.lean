@@ -136,12 +136,12 @@ theorem apply_beta_dependency_body {history W names ghost frame self function ar
         (parts.1.trans fromFunction) fromArgument))
       exact termOrigin_refines pairUsable (fun free => fromFunction.ne_independent (parts.2 free))
     obtain ⟨laterGhost, laterFrame, recursiveGhosts, frames, finalInvariant, recursiveStorage,
-      finalCache, post⟩ := evaluate _ env body out called extendedGhost frame
+      finalCache, flow, post⟩ := evaluate _ env body out called extendedGhost frame
         (capture.push value) valid (cache.mono storage ghosts rfl) captured
         (functionBound.push argumentBound) usable
         (invariant.termScopes.closures function _ slot functionUsable).2
     refine ⟨laterGhost, laterFrame, ghosts.trans recursiveGhosts issued, frames, finalInvariant,
-      issued.trans recursiveStorage, finalCache, fun handle success => ?_⟩
+      issued.trans recursiveStorage, finalCache, flow, fun handle success => ?_⟩
     obtain ⟨result, represented, bounded, resultOrigin, ordinary, dependency⟩ := post handle success
     refine ⟨result, represented, fun k bound => bounded k (bound.1.push bound.2),
       resultOrigin.trans recursiveOrigin, ?_⟩

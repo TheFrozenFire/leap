@@ -42,7 +42,7 @@ theorem normalized_eval_memo_hit {history W names ghost frame self env capture t
     have := valid.store.bounds.env_lt keyReading
     omega
   have nonempty := pack_ne_empty packed keyBound
-  have transported := cache.mono storage.toStoreExtends ghosts (keyEnv_eval_table represented normalized)
+  have transported := cache.mono storage.toStoreExtends ghosts (congrArg Prod.fst (keyEnv_support_tables represented normalized))
   obtain ⟨actualEnv, actualTerm, actualCapture, result, actualKey, actualReading,
     resultReading, resultBound, resultOrigin, ordinary⟩ :=
     valid.cache.eval key value (table_get_has nonempty found)

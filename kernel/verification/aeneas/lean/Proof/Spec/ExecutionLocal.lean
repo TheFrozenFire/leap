@@ -37,7 +37,7 @@ theorem local_dependency_body {history W names fs}
     dsimp only at called
     obtain ⟨_, _, called⟩ := bind_eq_ok called
     cases Result.ok_injective called
-    exact ⟨ghost, frame, .refl _ _, .refl _, invariant, .refl _, cache,
+    exact ⟨ghost, frame, .refl _ _, .refl _, invariant, .refl _, cache, .refl _ _ _,
       fun _ success => by cases success⟩
   | some declaration =>
     obtain ⟨type, value⟩ := declaration
@@ -59,7 +59,8 @@ theorem local_dependency_body {history W names fs}
       obtain ⟨laterGhost, laterFrame, ghosts, frames, valid, storage, post⟩ :=
         local_hit invariant index entry present handle resultRead usable
       exact ⟨laterGhost, laterFrame, ghosts, frames, valid, storage,
-        cache.mono storage.toStoreExtends ghosts rfl, post⟩
+        cache.mono storage.toStoreExtends ghosts rfl,
+        .of_zero_footprint invariant.frame valid.frame frames (.refl _ _), post⟩
     | none =>
       have sourceLocal : frame.termLocals[index.val]? = some (type, value) :=
         invariant.frame.termLocals.symm ▸ declared
@@ -72,15 +73,15 @@ theorem local_dependency_body {history W names fs}
         trivial
       obtain ⟨⟨result, engine⟩, evaluated, called⟩ := bind_eq_ok called
       obtain ⟨typeGhost, typeFrame, typeGhosts, typeFrames, typeInvariant, typeStorage,
-        typeCache, typePost⟩ := evaluate self nbe.ROOT type _ evaluated ghost frame (.mk id [])
+        typeCache, typeFlow, typePost⟩ := evaluate self nbe.ROOT type _ evaluated ghost frame (.mk id [])
           invariant cache invariant.store.rootEnv trivial rootUsable typeScoped
       cases result with
       | Err err =>
         cases Result.ok_injective called
         exact ⟨typeGhost, typeFrame, typeGhosts, typeFrames, typeInvariant, typeStorage,
-          typeCache, fun _ success => by cases success⟩
+          typeCache, typeFlow, fun _ success => by cases success⟩
       | Ok typeHandle =>
-        obtain ⟨typeValue, typeRead, typeBelow, typeOrigin, typeOrdinary, _⟩ := typePost typeHandle rfl
+        obtain ⟨typeValue, typeRead, typeBelow, typeOrigin, typeOrdinary, typeDependency⟩ := typePost typeHandle rfl
         have footprint := ordinary.eval_footprint self nbe.ROOT type _ evaluated ghost frame (.mk id [])
           invariant invariant.store.rootEnv trivial rootUsable typeScoped index.val invariant.prefixes typeScope trivial
         have absent := invariant.local_absent_of_footprint typeInvariant typeFrames index type value
@@ -110,8 +111,17 @@ theorem local_dependency_body {history W names fs}
         have sameTable : allocated.s.eval = engine.s.eval := by
           obtain ⟨_, _, _, rfl⟩ := push_structure pushed
           rfl
+        have flow : DependencyFrameFlow history source frame laterFrame := by
+          intro root supported
+          have typeFrameSupport := typeFlow root supported
+          have declarations := supported.frame_declaration sourceLocal
+          have checked := typeDependency root typeFrame typeInvariant.current allowed typeFrameSupport
+            (supported_root id) declarations.1
+          have typeSupport := (supported_eval_parts checked.formSupport).2.2
+          exact allocated_local_frame_support typeInvariant.frame valid.frame frames storage.toStoreExtends
+            typeRead identified pushed appended contents typeFrameSupport typeSupport declarations.2
         refine ⟨laterGhost, laterFrame, typeGhosts.trans ghosts typeStorage, typeFrames.trans frames,
-          valid, typeStorage.trans storage, typeCache.mono storage.toStoreExtends ghosts sameTable, ?_⟩
+          valid, typeStorage.trans storage, typeCache.mono storage.toStoreExtends ghosts sameTable, flow, ?_⟩
         intro returned success
         obtain ⟨result, resultRead, resultBelow, resultOrigin, resultOrdinary⟩ := post returned success
         refine ⟨result, resultRead, resultBelow, ?_, ?_⟩

@@ -46,12 +46,17 @@ theorem eval_memo_dependency_body (history : Spec.DeclHistory) (W : World)
     obtain ⟨keyGhost, keyFrame, keyGhosts, keyFrames, keyInvariant, keyStorage, keyPost⟩ :=
       keyEnv_execution_restricts invariant represented below usable normalized
     have keyCache := cache.mono keyStorage.toStoreExtends keyGhosts
-      (keyEnv_eval_table represented normalized)
+      (congrArg Prod.fst (keyEnv_support_tables represented normalized))
+    have keyIds : keyEngine.s.local_ids = self.s.local_ids :=
+      congrArg Prod.snd (keyEnv_support_tables represented normalized)
+    have keyFlow : DependencyFrameFlow history source frame keyFrame :=
+      .of_zero_footprint invariant.frame keyInvariant.frame keyFrames
+        (fun _ _ _ _ _ => by rw [keyIds])
     cases keyResult with
     | Err err =>
       cases Result.ok_injective called
       exact ⟨keyGhost, keyFrame, keyGhosts, keyFrames, keyInvariant, keyStorage,
-        keyCache, fun _ success => by cases success⟩
+        keyCache, keyFlow, fun _ success => by cases success⟩
     | Ok keyEnv =>
       obtain ⟨keyCapture, keyRead, restriction, keyOrigin, agreement⟩ := keyPost keyEnv rfl
       have keyBound : keyEnv.val < U32.max := by
@@ -76,7 +81,7 @@ theorem eval_memo_dependency_body (history : Spec.DeclHistory) (W : World)
           keyCache.lookup lookup (pack_ne_empty packed keyBound) (pack_val packed) keyRead
         cases Reads.functional sameRead resultRead
         refine ⟨keyGhost, keyFrame, keyGhosts, keyFrames, keyInvariant, keyStorage,
-          keyCache, fun value success => ?_⟩
+          keyCache, keyFlow, fun value success => ?_⟩
         cases success
         refine ⟨result, resultRead, fun k bound => resultBound k (restriction.below bound), ?_, ?_, ?_⟩
         · rw [origin]
@@ -94,7 +99,7 @@ theorem eval_memo_dependency_body (history : Spec.DeclHistory) (W : World)
         have keyScope : TermScoped W keyFrame.termLocals.length term := by
           rw [keyFrames.termLocals]
           exact termScope
-        obtain ⟨laterGhost, laterFrame, ghosts, frames, valid, storage, laterCache, post⟩ :=
+        obtain ⟨laterGhost, laterFrame, ghosts, frames, valid, storage, laterCache, flow, post⟩ :=
           guarded_dependency_eval_contract
             { call_once := Proof.Core.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once fs }
             (fun env term => (env, term)) miss keyEngine keyEnv term _ recursive
@@ -103,7 +108,7 @@ theorem eval_memo_dependency_body (history : Spec.DeclHistory) (W : World)
         | Err err =>
           cases Result.ok_injective called
           exact ⟨laterGhost, laterFrame, keyGhosts.trans ghosts keyStorage, keyFrames.trans frames,
-            valid, keyStorage.trans storage, laterCache, fun _ success => by cases success⟩
+            valid, keyStorage.trans storage, laterCache, keyFlow.trans flow, fun _ success => by cases success⟩
         | Ok handle =>
           obtain ⟨value, valueRead, valueBound, valueOrigin, valueEvidence, supportEvidence⟩ := post handle rfl
           rw [keyTermOrigin] at valueOrigin valueEvidence supportEvidence
@@ -126,7 +131,7 @@ theorem eval_memo_dependency_body (history : Spec.DeclHistory) (W : World)
             valueRead (by rw [sameOrigin]; exact supportEvidence)
           have written := StoreExtends.evalTable (Rd.ofEngine names engine) updated
           refine ⟨laterGhost, laterFrame, keyGhosts.trans ghosts keyStorage, keyFrames.trans frames,
-            validInserted, keyStorage.trans (storage.trans written.issued), registered,
+            validInserted, keyStorage.trans (storage.trans written.issued), registered, keyFlow.trans flow,
             fun returned success => ?_⟩
           cases success
           refine ⟨value, valueRead.mono written,

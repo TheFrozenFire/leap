@@ -24,7 +24,7 @@ theorem eval_dependency_body {history W names fs}
   split at called
   · obtain ⟨handle, looked, called⟩ := bind_eq_ok called
     cases Result.ok_injective called
-    refine ⟨ghost, frame, .refl _ _, .refl _, invariant, .refl _, cache, fun returned success => ?_⟩
+    refine ⟨ghost, frame, .refl _ _, .refl _, invariant, .refl _, cache, .refl _ _ _, fun returned success => ?_⟩
     cases success
     obtain ⟨⟨result, cell, resultRead⟩, origin⟩ :=
       lookup_spec (names := names) invariant.handles looked represented

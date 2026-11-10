@@ -116,11 +116,14 @@ theorem eval_compound_closure_dependency_body {history W names fs ghost frame se
     cases actual
     obtain ⟨⟨handle, engine⟩, pushed, expanded⟩ := bind_eq_ok expanded
     cases Result.ok_injective expanded
-    have sameTable : engine.s.eval = self.s.eval := by
+    have sameTables : engine.s.eval = self.s.eval ∧ engine.s.local_ids = self.s.local_ids := by
       obtain ⟨_, _, _, rfl⟩ := push_structure pushed
-      rfl
+      exact ⟨rfl, rfl⟩
+    have flow : DependencyFrameFlow history R frame laterFrame :=
+      .of_zero_footprint invariant.frame valid.frame frames
+        (fun _ _ _ _ _ => by rw [sameTables.2])
     refine ⟨laterGhost, laterFrame, ghosts, frames, valid, storage,
-      cache.mono storage.toStoreExtends ghosts sameTable, fun returned success => ?_⟩
+      cache.mono storage.toStoreExtends ghosts sameTables.1, flow, fun returned success => ?_⟩
     cases success
     obtain ⟨result, resultRead, resultBound, resultOrigin, resultOrdinary⟩ := post handle rfl
     cases Reads.functional resultRead (Reads.lam (pushed_slot pushed) (represented.mono storage))
@@ -131,11 +134,14 @@ theorem eval_compound_closure_dependency_body {history W names fs ghost frame se
     cases actual
     obtain ⟨⟨handle, engine⟩, pushed, expanded⟩ := bind_eq_ok expanded
     cases Result.ok_injective expanded
-    have sameTable : engine.s.eval = self.s.eval := by
+    have sameTables : engine.s.eval = self.s.eval ∧ engine.s.local_ids = self.s.local_ids := by
       obtain ⟨_, _, _, rfl⟩ := push_structure pushed
-      rfl
+      exact ⟨rfl, rfl⟩
+    have flow : DependencyFrameFlow history R frame laterFrame :=
+      .of_zero_footprint invariant.frame valid.frame frames
+        (fun _ _ _ _ _ => by rw [sameTables.2])
     refine ⟨laterGhost, laterFrame, ghosts, frames, valid, storage,
-      cache.mono storage.toStoreExtends ghosts sameTable, fun returned success => ?_⟩
+      cache.mono storage.toStoreExtends ghosts sameTables.1, flow, fun returned success => ?_⟩
     cases success
     obtain ⟨result, resultRead, resultBound, resultOrigin, resultOrdinary⟩ := post handle rfl
     cases Reads.functional resultRead (Reads.pi (pushed_slot pushed) (represented.mono storage))

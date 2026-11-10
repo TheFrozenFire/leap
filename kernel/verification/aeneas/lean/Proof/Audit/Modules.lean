@@ -1291,6 +1291,7 @@ import Proof.Spec.ExecutionClosures
 import Proof.Spec.ExecutionCodes
 import Proof.Spec.ExecutionContracts
 import Proof.Spec.ExecutionDispatch
+import Proof.Spec.ExecutionFrameSupport
 import Proof.Spec.ExecutionFrames
 import Proof.Spec.ExecutionKeyEnvironment
 import Proof.Spec.ExecutionLeaf
