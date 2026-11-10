@@ -144,7 +144,7 @@ impl<C: Core> Elab<C> {
     }
 
     fn inhabited_using(&mut self, ind: &Induct, ctor: Name, hyps: bool) -> R<bool> {
-        if self.m.info().structures.get(&ind.name).is_some_and(|s| s.fields.iter().any(|f| f.default.is_some())) {
+        if self.structure_has_defaults(ind.name) {
             return err("deriving Inhabited for a structure with default field values not supported yet");
         }
         let inst = self.derived_inst_name("Inhabited", ind)?;
@@ -707,6 +707,29 @@ impl<C: Core> Elab<C> {
         out
     }
 
+    /// `getStructureFields`: the fields of structure `t`, also when its command's records are still pending (a
+    /// `deriving` clause runs in the command); none when `t` is no structure.
+    fn structure_fields(&mut self, t: Name) -> Option<Vec<Name>> {
+        if let Some(si) = self.m.info().structures.get(&t) {
+            return Some(si.field_names.clone());
+        }
+        let tj = crate::run::name_json(&self.m.st_ref().names, t);
+        let rec = self.new_entries.iter().find(|r| r.get("structure") == Some(&tj))?.clone();
+        let names = &mut self.m.st().names;
+        Some(rec["fieldNames"].as_array()?.iter().map(|f| crate::info::name(names, f)).collect())
+    }
+
+    /// Whether structure `t` has a field with a default value, also when its command's records are still pending.
+    fn structure_has_defaults(&self, t: Name) -> bool {
+        if let Some(si) = self.m.info().structures.get(&t) {
+            return si.fields.iter().any(|f| f.default.is_some());
+        }
+        let tj = crate::run::name_json(&self.m.st_ref().names, t);
+        self.new_entries.iter().filter(|r| r.get("structure") == Some(&tj)).any(|r| {
+            r["fields"].as_array().is_some_and(|fs| fs.iter().any(|f| !f["default"].is_null() || !f["inheritedDefault"].is_null()))
+        })
+    }
+
     /// Whether `x` is a type or a proof (`isType x <||> isProof x`).
     fn type_or_proof(&mut self, x: Expr) -> bool {
         self.m.is_type(x) || self.m.is_proof(x)
@@ -729,16 +752,16 @@ impl<C: Core> Elab<C> {
         let prec = Self::fresh_src(&inst_str, "prec", 1);
         let fmt = "_root_.Std.Format";
         let target = &h.targets[0];
-        let body = if let Some(si) = self.m.info().structures.get(&t).cloned() {
+        let body = if let Some(field_names) = self.structure_fields(t) {
             let ctor = self.m.find(ind.ctors[0]).cloned().ok_or_else(|| Ex::Error("unknown constructor".into()))?;
             let lctx = self.m.lctx();
             let (xs, _) = self.m.forall_telescope_reducing(ctor.ty);
-            if xs.len() != ind.nparams + si.field_names.len() {
+            if xs.len() != ind.nparams + field_names.len() {
                 self.m.set_lctx(lctx);
                 return err("'deriving Repr' failed, unexpected number of fields in structure");
             }
             let mut fields = format!("{fmt}.nil");
-            for (i, &f) in si.field_names.iter().enumerate() {
+            for (i, &f) in field_names.iter().enumerate() {
                 let fname = self.m.st_ref().names.display(f);
                 let lit = Self::lean_str_lit(&fname);
                 if i != 0 {
