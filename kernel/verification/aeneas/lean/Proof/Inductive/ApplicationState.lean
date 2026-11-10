@@ -28,7 +28,7 @@ theorem constructorState_app {names before function argument result terms functi
     ⟨worldWithTerms state.world before.en terms, state.ghost, state.frame, state.context,
       state.ambient, invariant, stored, localContextReads_mono state.telescope growth⟩
   exact ⟨target, ⟨rfl, nodes, by rw [universes], extension, List.prefix_refl _, .refl _, .refl _ _⟩,
-    rfl, rfl, rfl, (Terms.app_spec functionRead argumentRead run).2⟩
+    rfl, rfl, rfl, (Terms.node_spec state.store.terms.nodes (.app functionRead argumentRead) run).2⟩
 
 set_option maxRecDepth 4096
 set_option maxHeartbeats 2000000

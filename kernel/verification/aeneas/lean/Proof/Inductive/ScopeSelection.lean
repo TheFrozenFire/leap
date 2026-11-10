@@ -125,7 +125,6 @@ theorem checker_new_scope_selection {terms environment store params checker}
     obtain ⟨tag, increment, context⟩ := bind_eq_ok context
     cases Result.ok_injective context
     rfl
-  simp only [lift, bind_ok] at created
   obtain ⟨engine, call, created⟩ := bind_eq_ok created
   cases Result.ok_injective created
   simpa only [unchanged] using engine_new_scope_selection call

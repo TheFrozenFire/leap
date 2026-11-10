@@ -25,7 +25,6 @@ theorem checker_new_known {terms environment store params checker}
     nbe.Known.new environment = ok checker.en.known := by
   unfold check.Checker.new at created
   obtain ⟨_, _, created⟩ := bind_eq_ok created
-  simp only [lift, bind_ok] at created
   obtain ⟨engine, call, created⟩ := bind_eq_ok created
   cases Result.ok_injective created
   exact engine_new_known call

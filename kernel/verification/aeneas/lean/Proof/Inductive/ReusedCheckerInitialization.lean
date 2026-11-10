@@ -24,7 +24,6 @@ theorem checker_new_context {terms environment store params checker}
   unfold nbe.Store.new_local_context at context
   obtain ⟨tag, added, context⟩ := bind_eq_ok context
   cases Result.ok_injective context
-  simp only [lift, bind_ok] at created
   obtain ⟨engine, call, created⟩ := bind_eq_ok created
   cases Result.ok_injective created
   obtain ⟨scopes, shape⟩ := engine_new_store_shape call
