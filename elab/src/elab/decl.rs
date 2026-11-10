@@ -107,6 +107,17 @@ impl<C: Core> Elab<C> {
         self.aux_decls.push(d);
     }
 
+    /// `f` with the declaration name generator fresh (index 1, the branch indices `parents`), as a scope that sets it
+    /// anew (`withDeclName`, `withDeclNameForAuxNaming` under a changed prefix) gives it; restored after.
+    pub(super) fn with_fresh_aux_names<T>(&mut self, parents: Vec<usize>, f: impl FnOnce(&mut Self) -> T) -> T {
+        let saved_idx = std::mem::replace(&mut self.aux_name_idx, 1);
+        let saved_parents = std::mem::replace(&mut self.aux_name_parents, parents);
+        let r = f(self);
+        self.aux_name_idx = saved_idx;
+        self.aux_name_parents = saved_parents;
+        r
+    }
+
     /// Lean's `withDeclNameForAuxNaming`: run `f` with auxiliary declarations named after `base`, the name
     /// generator's index reset unless the base is unchanged.
     pub fn with_aux_name_base<T>(&mut self, base: Name, f: impl FnOnce(&mut Self) -> T) -> T {
@@ -596,7 +607,8 @@ impl<C: Core> Elab<C> {
         } else {
             None
         };
-        let ((bfvars, ty), autos) = self.with_auto_bound(|me| {
+        // The header under `withDeclName`: a fresh name generator.
+        let ((bfvars, ty), autos) = self.with_fresh_aux_names(Vec::new(), |me| me.with_auto_bound(|me| {
             let bfvars = me.elab_binders(&binders)?;
             let ty = match &ty_stx {
                 Some(t) => me.elab_type(t)?,
@@ -604,7 +616,7 @@ impl<C: Core> Elab<C> {
             };
             me.synthesize(Postpone::No)?;
             Ok((bfvars, ty))
-        })?;
+        }))?;
         let mut bfvars = self.add_auto_bound(autos, bfvars)?;
         let mut ty = self.m.instantiate_mvars(ty);
         let mut header = self.m.mk_forall(&bfvars, ty)?;
@@ -672,21 +684,15 @@ impl<C: Core> Elab<C> {
         let header_now = self.m.instantiate_mvars(header);
         let fork = self.m.opts().elab_async && kind == DeclKind::Theorem && !self.m.st_ref().ex.has_any_mvar(header_now);
         // The branch's additions to `auxLemmasExt` (`asyncMode := .local`) are discarded with the branch.
-        let parent = fork.then(|| {
-            let p = (self.aux_name_idx, self.aux_name_parents.clone(), self.module_aux_lemmas.len());
-            self.aux_name_parents.push(self.aux_name_idx);
-            self.aux_name_idx = 1;
-            p
+        // The body under `withDeclName`: a fresh name generator, whose child the branch takes (`mkChild` of index 1).
+        let aux_lemmas = self.module_aux_lemmas.len();
+        let body = self.with_fresh_aux_names(if fork { vec![1] } else { Vec::new() }, |me| {
+            let ty = me.m.instantiate_mvars(ty);
+            let v = me.elab_ensuring(body_stx, Some(ty))?;
+            me.synthesize(Postpone::No)?;
+            Ok(me.m.instantiate_mvars(v))
         });
-        let body = (|| {
-            let ty = self.m.instantiate_mvars(ty);
-            let v = self.elab_ensuring(body_stx, Some(ty))?;
-            self.synthesize(Postpone::No)?;
-            Ok(self.m.instantiate_mvars(v))
-        })();
-        if let Some((idx, parents, aux_lemmas)) = parent {
-            self.aux_name_idx = idx + 1;
-            self.aux_name_parents = parents;
+        if fork {
             self.module_aux_lemmas.truncate(aux_lemmas);
         }
         self.m.set_lctx(saved);
