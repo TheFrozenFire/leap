@@ -89,7 +89,7 @@ theorem spineArgStep_specBT {W names fs} (ih : CoreSpec W names fs)
   cases check with
   | false =>
     cases Result.ok_injective h
-    exact ⟨rfl, G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hi, StoreExtends.refl _,
+    exact ⟨rfl, G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hi, EngineExtends.refl _,
       fun _ he => by cases he; exact fun _ _ _ _ _ hg => by cases hg⟩
   | true =>
     simp only [ite_true] at h
@@ -104,7 +104,7 @@ theorem spineArgStep_specBT {W names fs} (ih : CoreSpec W names fs)
       try simp only [Aeneas.Std.uncurry, Aeneas.Std.bind_assoc] at h
       obtain ⟨D, hD, hscD, huD, hatD⟩ := hq1 d rfl
       obtain ⟨⟨r2, en2⟩, hc2, h⟩ := bind_eq_ok h
-      obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ := ih.checked_type en1 a _ hc2 G1 Δ1 A hi1 (ha.mono hs1)
+      obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ := (ih.checked_type.exact) en1 a _ hc2 G1 Δ1 A hi1 (ha.mono hs1)
         (hscA _ (hf1.depth ▸ hk)) (by
           change (G1.handles.val a).Allows Δ1
           rw [hg1.valBT ha]
@@ -157,7 +157,7 @@ theorem spineArgStep_specBT {W names fs} (ih : CoreSpec W names fs)
             exact ⟨rfl, G3, Δ3, hg03, hf03, hi3, hs03, fun _ he => by
               cases he
               intro Δ'' hc ho hp hs _
-              exact ⟨D, TA, hdom Δ'' hc ho hp hs, hactual Δ'' hc ho hp hs, hconv Δ'' hc ho hp hs⟩⟩
+              exact ⟨D, TA, hdom Δ'' hc ho hp hs, hactual Δ'' hc ho hp hs, .inl (hconv Δ'' hc ho hp hs)⟩⟩
 
 /-- One generated elimination step, before optional prefix interning. -/
 noncomputable def spineElimStepBT (fs : Proof.Core.Functions) (self : nbe.Engine)
@@ -406,7 +406,7 @@ theorem spine_type_loop_body (W : World) (names : verified_arena.Arena env.NameK
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) (happ : NeutralAppBT W names) :
     Contract.spine_type_loop W names (Proof.Core.body fs) := by
   intro iter self h sp check t cur ty s s1 e e1 s2 s3 e2 out hcall
-    G Δ v ch es done rest tc hi hv hb hu hes helims hty hcur htrail
+    G Δ v ch es done rest tc source hi hv hb hu hes helims hty hcur htrail
   dsimp only [Proof.Core.spine_type_loop, Proof.Core.body] at hcall
   change (do
     let (o, it) ← smallvec.IntoIter.Insts.CoreIterTraitsIteratorIterator.next
@@ -458,10 +458,10 @@ theorem spine_type_loop_body (W : World) (names : verified_arena.Arena env.NameK
       subst el1
       obtain ⟨tc1, hty1, htrail1⟩ := hq1 () rfl
       have ho1 : G1.handles.val v = G.handles.val v := hg1.valBT hv
-      have hv1 := hv.mono hs1
+      have hv1 := hv.mono hs1.toStoreExtends
       have hu1 : G1.UsableVal Δ1 v := by change (G1.handles.val v).Allows Δ1; rw [show G1.handles.val v = _ from ho1]; exact LocalOrigin.allows_frameBT hu hf1
       have hes1 : es = (done ++ [ce]) ++ rest' := by simpa [List.append_assoc] using hes
-      have helims1 := elims_monoBT helims hg1 hs1
+      have helims1 := elims_monoBT helims hg1 hs1.toStoreExtends
       have hnext (cur1 : Option nbe.V) (hcur1 : CurRepBT (Rd.ofEngine names en1) G1
           (G.handles.val v) ch (done ++ [ce]) cur1)
           (hloop : Proof.Core.spine_type_loop fs ⟨xs⟩ en1 h sp check t cur1 ty1 s s1 e e1 s2 s3 e2 = ok out) :
@@ -481,8 +481,8 @@ theorem spine_type_loop_body (W : World) (names : verified_arena.Arena env.NameK
       | some c =>
         simp only [spineContinueBT, Aeneas.Std.uncurry, bind_ok, Aeneas.Std.bind_assoc] at hcont
         obtain ⟨⟨c1, en2⟩, hc1, hloop⟩ := bind_eq_ok hcont
-        have hcur0 := hcur.monoBT hg1 hs1
-        have he1 := he.1.mono hs1
+        have hcur0 := hcur.monoBT hg1 hs1.toStoreExtends
+        have he1 := he.1.mono hs1.toStoreExtends
         have hue1 : ElimUseBT G1 (G.handles.val v) el := by
           cases he.1 with
           | app ha => change (G1.handles.val _).Refines _; rw [hg1.valBT ha]; exact he.2
@@ -491,13 +491,13 @@ theorem spine_type_loop_body (W : World) (names : verified_arena.Arena env.NameK
           hcur0.1 he1 hcur0.2 hue1 (LocalOrigin.allows_frameBT hu hf1)
         obtain ⟨hc1rep, hoc1⟩ := hq2 c1 rfl
         have ho2 : G2.handles.val v = G.handles.val v := (hg1.trans hg2 hs1).valBT hv
-        have hty2 := hty1.monoBT hg2 hf2 hs2
+        have hty2 := hty1.monoBT hg2 hf2 hs2.toStoreExtends
         have htrail2 := (htrail1.growPredBT hg2.locals (fun _ _ hf h => h.locals_mono hf)).frameBT hf2
-        have helims2 := elims_monoBT helims1 hg2 hs2
+        have helims2 := elims_monoBT helims1 hg2 hs2.toStoreExtends
         rw [← ho2] at hty2 htrail2 helims2 hoc1
         obtain ⟨G3, Δ3, hg3, hf3, hi3, hs3, hq3⟩ := ih.spine_type_loop _ en2 h sp check t (some c1) ty1
           s s1 e e1 s2 s3 e2 out hloop G2 Δ2 v ch es (done ++ [ce]) rest' tc1 hi2
-          (hv1.mono hs2) ((hf1.trans hf2).depth ▸ hb)
+          (hv1.mono hs2.toStoreExtends) ((hf1.trans hf2).depth ▸ hb)
           (by change (G2.handles.val v).Allows Δ2; rw [show G2.handles.val v = _ from ho2]; exact LocalOrigin.allows_frameBT hu (hf1.trans hf2))
           hes1 helims2 hty2 ⟨hc1rep, hoc1⟩ htrail2
         rw [ho2] at hq3

@@ -37,7 +37,8 @@ theorem checked_constructor_lists_loop (inds : Slice inductive.Ind) (ctors : Sli
     | true => obtain ⟨_, _, h⟩ := bind_eq_ok h; simp at h
     | false =>
       have equal := (names_eq_of_ne_false comparison).symm.trans (ctors_of_spec collection)
-      iterate 4
+      simp only [lift, alloc.sync.Arc.new, bind_ok] at h
+      iterate 5
         obtain ⟨_, _, h⟩ := bind_eq_ok h
       obtain ⟨⟨result, environment⟩, _, h⟩ := bind_eq_ok h
       cases result with

@@ -35,16 +35,16 @@ theorem proof_only_structure_body (W : World) (names : verified_arena.Arena env.
   | Err err =>
     dsimp! at h
     cases Result.ok_injective h
-    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, StoreExtends.refl _,
+    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, EngineExtends.refl _,
       fun _ hv => by cases hv⟩
   | Ok decl =>
     obtain ⟨di, hdi, hread⟩ := hinv.world.declRead hdecl
     cases hkind : decl.kind <;> simp only [hkind] at h
     all_goals try
       cases Result.ok_injective h
-      exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, StoreExtends.refl _,
+      exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, EngineExtends.refl _,
         fun v hv ht => by cases hv; cases ht⟩
-    rename_i params indices ctors recursive all
+    rename_i params indices ctors recursive reflexive nested all
     obtain ⟨ctor, hctor, h⟩ := bind_eq_ok h
     have hctor' := vec_index hctor
     have hctor0 : ctors.val[0]? = some ctor := by simpa using hctor'
@@ -78,7 +78,7 @@ theorem proof_only_structure_body (W : World) (names : verified_arena.Arena env.
       obtain ⟨tail, htail, h⟩ := bind_eq_ok h
       obtain ⟨G2, Δ2, hg2, hfg2, hinv2, hx2, hq2⟩ :=
         ih.proof_only_structure_loop ⟨pre, 0⟩ en1 induct ls sp params ctors decl.name decl.params
-          decl.ty params indices recursive all decl.unsafe_ decl.partial ty args pre
+          decl.ty params indices recursive reflexive nested all decl.unsafe_ decl.partial decl.identity ty args pre
           self.nodes self.meta self.env self.env en1.nodes en1.meta en1.env tail htail
           G1 Δ1 T (codes.take params.val) key o hinv1 hT (fun k _ => hscT k trivial)
           (huT.trans (LocalOrigin.Refines.independent o)) (by rw [hfg1.depth]; exact hk)

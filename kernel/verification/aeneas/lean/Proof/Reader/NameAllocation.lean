@@ -1,4 +1,5 @@
 import Proof.Reader.NameCoherence
+import Proof.Terms.OverlayEntry
 
 open Aeneas Aeneas.Std Result Proof.Fixpoint
 
@@ -30,12 +31,13 @@ theorem NamesCoherent.append {before after : env.Environment} {key : env.NameKey
     {text : alloc.sync.Arc Str} {fresh : U32} {n : Lean.Name}
     (hw : NamesCoherent before)
     (hf : fresh.val = (arenaData before.name_keys).length)
-    (ha : before.name_intern.contents.lookup key = none)
+    (ha : nameLookup before key = ok none)
     (hk : arenaData after.name_keys = arenaData before.name_keys ++ [key])
     (hn : arenaData after.names = arenaData before.names ++ [text])
-    (hi : after.name_intern.contents = before.name_intern.contents.put key fresh)
-    (hd : after.name_map.contents = before.name_map.contents.put text fresh)
-    (hr : NameReads after.name_keys fresh n) : NamesCoherent after := by
+    (hi : ∀ q, nameLookup after q = if q = key then ok (some fresh) else nameLookup before q)
+    (hd : ∀ s, displayLookup after s = if s = text then ok (some fresh) else displayLookup before s)
+    (hr : NameReads after.name_keys fresh n)
+    (hkw : ArenaWF after.name_keys) (hnw : ArenaWF after.names) : NamesCoherent after := by
   have hext : ArenaExtends before.name_keys after.name_keys := by
     apply arenaExtends_of_prefix
     rw [hk]
@@ -43,29 +45,30 @@ theorem NamesCoherent.append {before after : env.Environment} {key : env.NameKey
   have oldAbsent : ∀ (id : U32), (arenaData before.name_keys)[id.val]? ≠ some key := by
     intro id hg
     have hm := (hw.intern _ _).mpr hg
-    simp [ha] at hm
+    rw [ha] at hm
+    cases Result.ok_injective hm
   have oldFresh : (arenaData before.name_keys)[fresh.val]? = none := by
     simp [hf]
   have hfNames : fresh.val = (arenaData before.names).length := hf.trans hw.aligned.symm
-  refine ⟨hext _ _ hw.root, by simp [hk, hn, hw.aligned], ?_, ?_, ?_, ?_⟩
+  refine ⟨hext _ _ hw.root, by simp [hk, hn, hw.aligned], ?_, ?_, ?_, ?_, hkw, hnw, ?_⟩
   · intro q id
     rw [hi, hk, name_arena_append_lookup hf]
     by_cases hq : q = key
     · subst q
-      rw [Model.FiniteMap.lookup_put_same]
+      simp only [ite_true]
       by_cases hid : id = fresh
       · simp [hid]
       · have hneq : fresh ≠ id := Ne.symm hid
-        simp only [if_neg hid, Option.some.injEq]
+        simp only [if_neg hid, Result.ok.injEq, Option.some.injEq]
         exact iff_of_false hneq (oldAbsent id)
-    · rw [Model.FiniteMap.lookup_put_other _ _ _ _ hq]
+    · rw [if_neg hq]
       by_cases hid : id = fresh
       · subst id
-        have hm : before.name_intern.contents.lookup q ≠ some fresh := by
+        have hm : nameLookup before q ≠ ok (some fresh) := by
           intro hg
           have := (hw.intern _ _).mp hg
           simp [oldFresh] at this
-        simpa only [ite_true, Option.some.injEq] using iff_of_false hm (Ne.symm hq)
+        simpa only [ite_true, Result.ok.injEq, Option.some.injEq] using iff_of_false hm (Ne.symm hq)
       · simpa [hid] using hw.intern q id
   · intro id q hg
     rw [hk, name_arena_append_lookup hf] at hg
@@ -77,10 +80,10 @@ theorem NamesCoherent.append {before after : env.Environment} {key : env.NameKey
     rw [hd] at hg
     by_cases hs : s = text
     · subst s
-      rw [Model.FiniteMap.lookup_put_same] at hg
-      cases Option.some.inj hg
+      simp only [ite_true] at hg
+      cases Option.some.inj (Result.ok_injective hg)
       simp [hn, hfNames]
-    · rw [Model.FiniteMap.lookup_put_other _ _ _ _ hs] at hg
+    · rw [if_neg hs] at hg
       exact (arenaExtends_of_prefix (a := before.names)
         (b := after.names) (by rw [hn]; exact List.prefix_append _ _)) _ _ (hw.displaySound _ _ hg)
   · intro id s hg
@@ -93,6 +96,12 @@ theorem NamesCoherent.append {before after : env.Environment} {key : env.NameKey
       · subst s
         exact ⟨fresh, by simp [hd]⟩
       · exact ⟨owner, by simp [hd, hs, ho]⟩
+
+  · intro query
+    rw [hd]
+    by_cases same : query = text
+    · exact ⟨some fresh, by simp only [same, ↓reduceIte]⟩
+    · simpa only [same, ↓reduceIte] using hw.displayValid query
 
 /-- A structural component's reading resolves its parentName in the current arena. -/
 inductive NameKeyReads (names : verified_arena.Arena env.NameKey) : env.NameKey → Lean.Name → Prop
@@ -119,62 +128,16 @@ theorem NameKeyReads.mono {names names' key n} (h : NameKeyReads names key n)
   | str hp hs => exact .str (hp.mono he) hs
   | num hp hn => exact .num (hp.mono he) hn
 
-private theorem lookup_update_self {K V : Type} (m : Model.FiniteMap K V) (k : K) (v : V)
-    (hk : m.lookup k = some v) (q : K) :
-    (Model.updateValue m k v).lookup q = m.lookup q := by
-  by_cases hq : q = k
-  · subst q
-    rw [Model.lookup_updateValue_same _ _ _ _ hk, hk]
-  · rw [Model.lookup_updateValue]
-    generalize hf : m.entries.find? (fun p => decide (p.1 = q)) = found
-    cases found with
-    | none => simp [Model.FiniteMap.lookup, hf]
-    | some p =>
-      have hp := Model.find_key _ _ _ hf
-      have hpk : p.1 ≠ k := by simpa [hp] using hq
-      simp [Model.FiniteMap.lookup, hf, hpk]
-
-/-- The backward entry borrow preserves occupied bindings and commits vacant insertions at exactly the requested key. -/
-theorem map_entry_effect {K V S A H : Type} {eq : core.cmp.Eq K}
-    {hash : core.hash.Hash K} {build : core.hash.BuildHasher S H}
-    {m : std.collections.hash.map.HashMap K V S A} {key : K} {e back}
-    (heq : Model.EqSpec eq)
-    (h : std.collections.hash.map.HashMap.entry eq hash build m key = ok (e, back)) :
-    match e with
-    | .Occupied o => m.contents.lookup key = some o.value ∧
-        ∀ q, (back e).contents.lookup q = m.contents.lookup q
-    | .Vacant v => v.keyValue = key ∧ m.contents.lookup key = none ∧
-        ∀ value, (back (.Vacant {v with value := some value})).contents =
-          m.contents.put key value := by
-  unfold std.collections.hash.map.HashMap.entry at h
-  rw [Model.search_identity _ heq] at h
-  simp only [bind_ok] at h
-  generalize hf : m.contents.entries.find? (fun p => decide (p.1 = key)) = found at h
-  cases found with
-  | none =>
-    dsimp only at h
-    split at h
-    · cases Result.ok_injective h
-      exact ⟨rfl, by simp [Model.FiniteMap.lookup, hf], fun _ => rfl⟩
-    · simp at h
-  | some p =>
-    rcases p with ⟨stored, value⟩
-    dsimp only at h
-    cases Result.ok_injective h
-    have hp := Model.find_key _ _ _ hf
-    change stored = key at hp
-    have hl : m.contents.lookup key = some value := by simp [Model.FiniteMap.lookup, hf]
-    exact ⟨hl, fun q => lookup_update_self _ _ _ (by simpa [hp] using hl) q⟩
-
 /-- Changes to map representation and declaration storage preserve coherence when every relevant lookup and arena slot is unchanged. -/
 theorem NamesCoherent.congr {before after : env.Environment} (hw : NamesCoherent before)
-    (hk : arenaData after.name_keys = arenaData before.name_keys)
-    (hn : arenaData after.names = arenaData before.names)
-    (hi : ∀ key, after.name_intern.contents.lookup key = before.name_intern.contents.lookup key)
-    (hd : ∀ text, after.name_map.contents.lookup text = before.name_map.contents.lookup text) :
+    (hk : after.name_keys = before.name_keys)
+    (hn : after.names = before.names)
+    (hi : ∀ key, nameLookup after key = nameLookup before key)
+    (hd : ∀ text, displayLookup after text = displayLookup before text) :
     NamesCoherent after := by
-  have hext : ArenaExtends before.name_keys after.name_keys := fun _ _ h => hk ▸ h
-  refine ⟨by simpa [hk] using hw.root, by simpa [hk, hn] using hw.aligned, ?_, ?_, ?_, ?_⟩
+  have hext : ArenaExtends before.name_keys after.name_keys := fun _ _ h => by simpa only [hk] using h
+  refine ⟨by simpa [hk] using hw.root, by simpa [hk, hn] using hw.aligned, ?_, ?_, ?_, ?_,
+    by simpa only [hk] using hw.storage, by simpa only [hn] using hw.displayStorage, ?_⟩
   · intro key id; simpa [hi, hk] using hw.intern key id
   · intro id key hg
     obtain ⟨n, hr⟩ := hw.readable id key (by simpa [hk] using hg)
@@ -184,6 +147,9 @@ theorem NamesCoherent.congr {before after : env.Environment} (hw : NamesCoherent
   · intro id text hg
     obtain ⟨owner, ho⟩ := hw.displayComplete id text (by simpa [hn] using hg)
     exact ⟨owner, by simpa [hd] using ho⟩
+
+  · intro text
+    simpa only [hd] using hw.displayValid text
 
 /-- Cloning a structural name key preserves its value. -/
 theorem name_key_clone (key : env.NameKey) : env.NameKey.Insts.CoreCloneClone.clone key = ok key := by
@@ -209,26 +175,25 @@ private theorem name_length_cast {length : Usize} {r : core.result.Result U32 co
 
 private theorem name_commit_spec {before after : env.Environment} {key : env.NameKey}
     {n : Lean.Name} {id fresh : U32} {text : alloc.sync.Arc Str}
-    {vacant : std.collections.hash.map.VacantEntry env.NameKey U32 alloc.alloc.Global}
-    {back : std.collections.hash.map.Entry env.NameKey U32 alloc.alloc.Global →
-      std.collections.hash.map.HashMap env.NameKey U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {intern : storage.Map env.NameKey U32}
     (hw : NamesCoherent before) (hr : NameKeyReads before.name_keys key n)
     (hf : fresh.val = (arenaData before.name_keys).length)
-    (ha : before.name_intern.contents.lookup key = none)
-    (hb : (back (.Vacant {vacant with value := some fresh})).contents =
-      before.name_intern.contents.put key fresh)
+    (ha : nameLookup before key = ok none)
+    (hb : ∀ q, storage.Map.get env.NameKey.Insts.CoreHashHash env.NameKey.Insts.CoreCmpEq
+      env.NameKey.Insts.Leap_kernelStorageStableHash env.NameKey.Insts.CoreHashHash
+      env.NameKey.Insts.CoreCmpEq env.NameKey.Insts.Leap_kernelStorageStableHash
+      (core.borrow.Borrow.Blanket env.NameKey) intern q =
+        if q = key then ok (some fresh) else nameLookup before q)
     (h : (do
       let keys ← verified_arena.Arena.push before.name_keys key
       let names ← verified_arena.Arena.push before.names text
       let (borrowed, commit) ← env.copy_on_write
-        (std.collections.hash.map.HashMap.Insts.CoreCloneClone
-          (core.clone.CloneArc Str) core.clone.CloneU32
-          rustc_hash.FxBuildHasher.Insts.CoreCloneClone core.clone.CloneGlobal) before.name_map
-      let (_, display) ← std.collections.hash.map.HashMap.insert
-        (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+        (storage.Map.Insts.CoreCloneClone (core.clone.CloneArc Str) core.clone.CloneU32) before.name_map
+      let display ← storage.Map.insert
         (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
-        rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher borrowed text fresh
-      ok (fresh, {before with name_keys := keys, names := names, name_map := commit display, name_intern := back (.Vacant {vacant with value := some fresh})})) = ok (id, after)) :
+        (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+        alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash (core.clone.CloneArc Str) borrowed text fresh
+      ok (fresh, {before with name_keys := keys, names := names, name_map := commit display, name_intern := intern})) = ok (id, after)) :
     NamesCoherent after ∧ ArenaExtends before.name_keys after.name_keys ∧
       NameReads after.name_keys id n := by
   have step := bind_eq_ok h
@@ -240,14 +205,23 @@ private theorem name_commit_spec {before after : env.Environment} {key : env.Nam
   have step := bind_eq_ok h
   clear h
   obtain ⟨⟨borrowed, commit⟩, hc, h⟩ := step
-  obtain ⟨contents, hcommit⟩ := Terms.copy_on_write_map (by intro k; rfl) (by intro v; rfl) hc
-  obtain ⟨⟨_, display⟩, hd, h⟩ := bind_eq_ok h
+  obtain ⟨contents, hcommit⟩ := Terms.copy_on_write_overlay
+    (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
+    (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+    alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash display_eq_spec
+    (core.clone.CloneArc Str) core.clone.CloneU32 (fun _ => rfl) (fun _ => rfl) hc
+  obtain ⟨display, hd, h⟩ := bind_eq_ok h
   simp only [hcommit] at h
   cases Result.ok_injective h
   have he := Levels.arena_push_extends hk
   have hread := (hr.mono he).at_handle (id := id) (by rw [Levels.arena_push hk, hf]; simp)
+  have hbound : (arenaData before.name_keys).length ≤ Usize.max := by
+    rw [← hf]
+    scalar_tac
+  have hkw := Levels.ArenaWF.push_full hw.storage hk hbound
+  have hnw := Levels.ArenaWF.push_full hw.displayStorage hn (by simpa [hw.aligned] using hbound)
   exact ⟨hw.append hf ha (Levels.arena_push hk) (Levels.arena_push hn) hb
-    (by rw [map_insert_contents display_eq_spec hd, contents]) hread, he, hread⟩
+    (by intro s; unfold displayLookup; rw [Terms.overlay_insert_get _ _ _ _ display_eq_spec hd, contents]; by_cases same : s = text <;> simp only [same, ↓reduceIte]) hread hkw hnw, he, hread⟩
 
 /-- Name interning preserves coherent structural identity and reads the requested component. -/
 theorem intern_name_spec {before after : env.Environment} {key : env.NameKey}
@@ -267,27 +241,32 @@ theorem intern_name_spec {before after : env.Environment} {key : env.NameKey}
   clear h
   obtain ⟨fresh, hf, h⟩ := step
   have hfresh : fresh.val = (arenaData before.name_keys).length :=
-    (name_length_cast hc hf).trans ((Levels.arena_len hlen).trans hw.aligned)
+    (name_length_cast hc hf).trans ((Levels.arena_len hlen hw.displayStorage.base).trans hw.aligned)
   have step := bind_eq_ok h
   clear h
   obtain ⟨⟨entry, back⟩, he, h⟩ := step
-  have heffect := map_entry_effect name_key_eq_spec he
+  have heffect := Terms.overlay_entry_effect _ _ _ _ _ name_key_eq_spec
+    name_key_clone (fun _ => rfl) he
   dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
   cases entry with
   | Occupied occupied =>
-    simp only [std.collections.hash.map.OccupiedEntry.get, bind_ok] at h
     cases Result.ok_injective h
     refine ⟨hw.congr rfl rfl heffect.2 (fun _ => rfl), .refl _, ?_⟩
     exact hr.at_handle ((hw.intern _ _).mp heffect.1)
   | Vacant vacant =>
     dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
-    obtain ⟨hkey, habsent, hback⟩ := heffect
-    simp only [std.collections.hash.map.VacantEntry.key, bind_ok, hkey, name_key_clone] at h
+    obtain ⟨habsent, vacancy⟩ := heffect
+    change nameLookup before key = ok none at habsent
+    obtain ⟨⟨⟨copied, prepared⟩, keyBack⟩, withKey, h⟩ := bind_eq_ok h
+    obtain ⟨hkey, hback⟩ := vacancy _ _ _ withKey
+    subst copied
     cases key with
     | Root =>
       have hex := (hw.intern .Root 0#u32).mpr hw.root
-      simp [habsent] at hex
+      rw [habsent] at hex
+      cases Result.ok_injective hex
     | Str pre component =>
+      dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
       simp only [lift, bind_ok, Aeneas.Std.bind_assoc] at h
       have step := bind_eq_ok h
       clear h
@@ -297,20 +276,21 @@ theorem intern_name_spec {before after : env.Environment} {key : env.NameKey}
       obtain ⟨part, _, h⟩ := step
       try dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
       split at h
-      · simp only [std.collections.hash.map.VacantEntry.insert, bind_ok, lift,
-          alloc.sync.Arc.clone] at h
+      · obtain ⟨inserted, insertion, h⟩ := bind_eq_ok h
+        simp only [bind_ok, lift, alloc.sync.Arc.clone] at h
         try dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
-        exact name_commit_spec hw hr hfresh habsent (hback fresh) h
+        exact name_commit_spec hw hr hfresh habsent (hback fresh inserted insertion) h
       · try simp only [lift, bind_ok] at h
         iterate 10
           have step := bind_eq_ok h
           clear h
           obtain ⟨_, _, h⟩ := step
-        simp only [std.collections.hash.map.VacantEntry.insert, bind_ok, lift,
-          alloc.sync.Arc.clone] at h
+        obtain ⟨inserted, insertion, h⟩ := bind_eq_ok h
+        simp only [bind_ok, lift, alloc.sync.Arc.clone] at h
         try dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
-        exact name_commit_spec hw hr hfresh habsent (hback fresh) h
+        exact name_commit_spec hw hr hfresh habsent (hback fresh inserted insertion) h
     | Num pre number =>
+      dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
       simp only [lift, bind_ok, Aeneas.Std.bind_assoc] at h
       have step := bind_eq_ok h
       clear h
@@ -323,19 +303,19 @@ theorem intern_name_spec {before after : env.Environment} {key : env.NameKey}
       obtain ⟨part, _, h⟩ := step
       try dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
       split at h
-      · simp only [std.collections.hash.map.VacantEntry.insert, bind_ok, lift,
-          alloc.sync.Arc.clone] at h
+      · obtain ⟨inserted, insertion, h⟩ := bind_eq_ok h
+        simp only [bind_ok, lift, alloc.sync.Arc.clone] at h
         try dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
-        exact name_commit_spec hw hr hfresh habsent (hback fresh) h
+        exact name_commit_spec hw hr hfresh habsent (hback fresh inserted insertion) h
       · try simp only [lift, bind_ok] at h
         iterate 10
           have step := bind_eq_ok h
           clear h
           obtain ⟨_, _, h⟩ := step
-        simp only [std.collections.hash.map.VacantEntry.insert, bind_ok, lift,
-          alloc.sync.Arc.clone] at h
+        obtain ⟨inserted, insertion, h⟩ := bind_eq_ok h
+        simp only [bind_ok, lift, alloc.sync.Arc.clone] at h
         try dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
-        exact name_commit_spec hw hr hfresh habsent (hback fresh) h
+        exact name_commit_spec hw hr hfresh habsent (hback fresh inserted insertion) h
 
 /-- Interning a string component preserves canonical structural names. -/
 theorem str_name_spec {before after : env.Environment} {pre id : U32}

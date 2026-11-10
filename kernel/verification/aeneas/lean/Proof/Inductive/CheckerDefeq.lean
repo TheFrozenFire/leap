@@ -18,9 +18,10 @@ def CheckerPost {α : Type} (W : World) (names : verified_arena.Arena env.NameKe
     out.2.locals = before.locals ∧
     arenaData before.t.scope.nodes <+: arenaData out.2.t.scope.nodes ∧
     arenaData before.t.u.levels <+: arenaData out.2.t.u.levels ∧
+    Needs.StoreInvariantPreserved before out.2 ∧
     Terms.TermsWF out.2.t out.2.env locals ∧
     ∃ G' Δ', GhostExtends G G' (Rd.ofEngine names before) ∧ FrameGrows Δ Δ' ∧
-      Inv W' G' Δ' names out.2 ∧ StoreExtends (Rd.ofEngine names before) (Rd.ofEngine names out.2) ∧
+      Inv W' G' Δ' names out.2 ∧ EngineExtends G G' (Rd.ofEngine names before) (Rd.ofEngine names out.2) ∧
       Q W' Δ' G' (Rd.ofEngine names out.2) v
 
 /-- Successful conversion compares evaluations of the two input terms in the final world and frame. Existing value handles and their usability survive the intervening calls. -/
@@ -45,7 +46,7 @@ theorem checker_defeq_terms_spec {W names}
     intro _ success
     cases success
   | Ok va =>
-    obtain ⟨W1, wx1, env1, locals1, nodes1, levels1, hw1, G1, Δ1, hg1, hf1, inv1, hx1, hqa⟩ :=
+    obtain ⟨W1, wx1, env1, locals1, nodes1, levels1, carry1, hw1, G1, Δ1, hg1, hf1, inv1, hx1, hqa⟩ :=
       posta va rfl
     dsimp only at env1
     dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
@@ -66,7 +67,7 @@ theorem checker_defeq_terms_spec {W names}
       intro _ success
       cases success
     | Ok vb =>
-      obtain ⟨W2, wx2, env2, locals2, nodes2, levels2, hw2, G2, Δ2, hg2, hf2, inv2, hx2, hqb⟩ :=
+      obtain ⟨W2, wx2, env2, locals2, nodes2, levels2, carry2, hw2, G2, Δ2, hg2, hf2, inv2, hx2, hqb⟩ :=
         postb vb rfl
       dsimp only at env2
       have growth2 : ReadingExtends en1.t en2.t en1.env en1.env :=
@@ -102,7 +103,7 @@ theorem checker_defeq_terms_spec {W names}
         (Needs.conv_types (core W2) en2 va vb _ hcc G2 Δ2 x y inv2
           (hrx.mono hx2) hry hbx2 hby2 huv2 huvb) hc
       intro value hv
-      obtain ⟨W3, wx3, env3, locals3, nodes3, levels3, hw3, G3, Δ3, hg3, hf3, inv3, hx3, hqc⟩ :=
+      obtain ⟨W3, wx3, env3, locals3, nodes3, levels3, carry3, hw3, G3, Δ3, hg3, hf3, inv3, hx3, hqc⟩ :=
         converted value hv
       dsimp only at env3
       have wx3' : TermsWorldExtends W2 W3 en2.t en3.t before.en.env := by
@@ -111,7 +112,8 @@ theorem checker_defeq_terms_spec {W names}
         ⟨arenaExtends_of_prefix nodes3, arenaExtends_of_prefix levels3, .refl _⟩
       refine ⟨W3, both.trans wx3' (nodes1.trans nodes2) (levels1.trans levels2) growth3,
         env3.trans (env2.trans env1), locals3.trans (locals2.trans locals1), (nodes1.trans nodes2).trans nodes3,
-        (levels1.trans levels2).trans levels3, hw3,
+        (levels1.trans levels2).trans levels3,
+        (carry1.trans carry2 locals1).trans carry3 (locals2.trans locals1), hw3,
         G3, Δ3, (hg1.trans hg2 hx1).trans hg3 (hx1.trans hx2),
         (hf1.trans hf2).trans hf3, inv3, (hx1.trans hx2).trans hx3, ?_⟩
       intro positive

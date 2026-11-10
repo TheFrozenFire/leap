@@ -65,8 +65,15 @@ theorem free_variable_wf {t : term.Terms} {env locals var ty out}
         have he : index'.val = length.val := (next_index_some.mp hconv).2
         have hb := U32.checked_add_bv_spec var 1#u32
         rw [hfree] at hb
+        have hbound : (arenaData t.scope.nodes).length < Usize.max := by
+          have hc := (next_index_some.mp hconv).1
+          rw [arena_len hlen hw.nodes.base] at hc
+          have hmax : U32.max ≤ Usize.max := by scalar_tac
+          omega
         exact hw.append_data (.free hl) trivial ⟨rfl, rfl, hb.2.1, rfl⟩
-          (he.trans (arena_len hlen)) (arena_push hn) (arena_push hm)
+          (he.trans (arena_len hlen hw.nodes.base)) (arena_push hn) (arena_push hm)
+          (Levels.ArenaWF.push hw.nodes hn hbound)
+          (Levels.ArenaWF.push hw.metas hm (by simpa [← hw.lengths] using hbound))
 
 instance (node : expr_ast.Node) (i : Nat) : Decidable (Earlier node i) := by
   cases node <;> simp only [Earlier] <;> infer_instance
@@ -98,7 +105,7 @@ theorem storage_node_wf {t env locals node x leaf hints out}
     | true =>
       have he : Earlier node (arenaData t.scope.nodes).length := by
         rw [children_before_spec] at hfits
-        simpa [arena_len hlen] using hfits
+        simpa [arena_len hlen hw.nodes.base] using hfits
       obtain ⟨hash, _, h⟩ := bind_eq_ok h
       obtain ⟨choice, hc, h⟩ := bind_eq_ok h
       cases choice with
@@ -137,16 +144,23 @@ theorem storage_node_wf {t env locals node x leaf hints out}
             obtain ⟨hint, _, h⟩ := bind_eq_ok h
             obtain ⟨nodes, hn, h⟩ := bind_eq_ok h
             obtain ⟨metas, hmetas, h⟩ := bind_eq_ok h
-            have hmeta := meta_of_spec hw.metadata hr hleaf hm
+            have hmeta := meta_of_spec hw.metadata hw.metas hr hleaf hm
             have hid : id.val = (arenaData t.scope.nodes).length := by
-              exact (next_index_some.mp hconv).2.trans (arena_len hlen)
+              exact (next_index_some.mp hconv).2.trans (arena_len hlen hw.nodes.base)
+            have hbound : (arenaData t.scope.nodes).length < Usize.max := by
+              have hc := (next_index_some.mp hconv).1
+              rw [arena_len hlen hw.nodes.base] at hc
+              have hmax : U32.max ≤ Usize.max := by scalar_tac
+              omega
+            have hnw := Levels.ArenaWF.push hw.nodes hn hbound
+            have hmw := Levels.ArenaWF.push hw.metas hmetas (by simpa [← hw.lengths] using hbound)
             cases hint with
             | none =>
               cases Result.ok_injective h
-              exact hw.append_data hr he hmeta hid (arena_push hn) (arena_push hmetas)
+              exact hw.append_data hr he hmeta hid (arena_push hn) (arena_push hmetas) hnw hmw
             | some hint =>
               obtain ⟨interner, _, h⟩ := bind_eq_ok h
               cases Result.ok_injective h
-              exact hw.append_data hr he hmeta hid (arena_push hn) (arena_push hmetas)
+              exact hw.append_data hr he hmeta hid (arena_push hn) (arena_push hmetas) hnw hmw
 
 end Kernel.Proof.Terms

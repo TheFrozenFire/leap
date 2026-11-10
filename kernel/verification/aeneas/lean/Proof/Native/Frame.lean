@@ -47,9 +47,9 @@ theorem match_level_frame : ∀ m a b out,
 
 /-- Comparing a constant's universe arguments preserves all matcher inputs. -/
 theorem match_expr_loop_frame (actual expected a us b vs s s1 s2 s3 t e t1 e1 im im1 im2 i nz
-    v v1 v2 s4 v3 hm hm1) : ∀ iter m out
+    v v1 v2 s4 v3 o v4 b1 hm hm1) : ∀ iter m out
     (hcall : native.Match.expr_loop iter m actual expected a us b vs s s1 s2 s3 t e t1 e1 im im1 im2
-      i nz v v1 v2 s4 v3 hm hm1 = ok out), MatchFrame m (out.elim id id) := by
+      i nz v v1 v2 s4 v3 o v4 b1 hm hm1 = ok out), MatchFrame m (out.elim id id) := by
   partial_induct native.Match.expr_loop
   intro rec ih iter m out h
   dsimp only at h

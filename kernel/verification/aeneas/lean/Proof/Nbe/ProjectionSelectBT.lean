@@ -88,7 +88,7 @@ theorem projectionCheck_specBT {W names fs} (ih : CoreSpec W names fs)
   cases prop with
   | false =>
     cases Result.ok_injective h
-    exact ⟨rfl, G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hi, StoreExtends.refl _,
+    exact ⟨rfl, G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hi, EngineExtends.refl _,
       fun _ he => by cases he; exact fun _ _ _ _ _ he => by cases he⟩
   | true =>
     obtain ⟨⟨r1, en1⟩, hc1, h⟩ := bind_eq_ok h
@@ -156,7 +156,7 @@ theorem projectionSelect_specBT {W names fs} (ih : CoreSpec W names fs)
   | false =>
     cases Result.ok_injective h
     obtain ⟨ha, hoa⟩ := hunused self G Δ hi
-    exact ⟨rfl, G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hi, StoreExtends.refl _,
+    exact ⟨rfl, G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hi, EngineExtends.refl _,
       fun _ he => by
         cases he
         exact ⟨.unused, ha, fun _ _ => trivial, by rw [hoa]; exact LocalOrigin.Refines.independent o,

@@ -12,7 +12,7 @@ open Nbe
 /-- A declared constructor named `Nat.zero` is available as the constructor
 form used by the exact literal reading. -/
 theorem natCtor_zero_of_named_constructor {W : World} {names : verified_arena.Arena env.NameKey}
-    {en : nbe.Engine} (hw : WorldMatches W names en) {z : U32} {d : DeclInfo} {i : U32} {p f : Usize}
+    {en : nbe.Engine} (hw : StructuralWorldMatches W names en) {z : U32} {d : DeclInfo} {i : U32} {p f : Usize}
     (hd : W.decl z = some d) (hk : d.kind = .Constructor i p f)
     (hz : Spec.CNameReads en.env z ConLeche.natZeroName) :
     NatCtor W 0 (.neutral (.const z [] .Opaque) []) :=
@@ -21,7 +21,7 @@ theorem natCtor_zero_of_named_constructor {W : World} {names : verified_arena.Ar
 /-- A declared constructor named `Nat.succ` is available as the constructor
 form used by the exact literal reading. -/
 theorem natCtor_succ_of_named_constructor {W : World} {names : verified_arena.Arena env.NameKey}
-    {en : nbe.Engine} (hw : WorldMatches W names en) {s : U32} {d : DeclInfo} {i : U32} {p f : Usize}
+    {en : nbe.Engine} (hw : StructuralWorldMatches W names en) {s : U32} {d : DeclInfo} {i : U32} {p f : Usize}
     (hd : W.decl s = some d) (hk : d.kind = .Constructor i p f)
     (hs : Spec.CNameReads en.env s ConLeche.natSuccName) (k : Nat) :
     NatCtor W (k + 1) (.neutral (.const s [] .Opaque) [.app (.nat k)]) :=
@@ -63,7 +63,7 @@ theorem natCtor_missing_known {W : World}
 /-- The installer invariant's rules give each installed rule's constructor the
 recursor's owning family, the parent equality required by the clean recursor law. -/
 theorem recursor_owner_of_world {W : World} {names : verified_arena.Arena env.NameKey}
-    {en : nbe.Engine} (hw : WorldMatches W names en)
+    {en : nbe.Engine} (hw : StructuralWorldMatches W names en)
     {n d np ni nm minors rules k parent rule cd ctorParent ctorParams}
     (hd : W.decl n = some d)
     (hk : d.kind = .Recursor np ni nm minors rules k parent) (hr : rule ∈ rules.val)

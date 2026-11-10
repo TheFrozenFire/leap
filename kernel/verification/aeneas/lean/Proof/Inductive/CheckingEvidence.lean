@@ -1,3 +1,4 @@
+import Proof.Inductive.StoredSyntax
 import Proof.Inductive.CheckingInterpretation
 import Proof.Inductive.CheckSequence
 import Proof.Inductive.CheckerWhnf
@@ -59,6 +60,7 @@ def CodeCheckingFrame.ofInv {world ghost frame names engine parameters active co
   environment_eq := rfl
   worldMatches := by simpa only [← invariant.world.nameKeys] using invariant.world
   frameMatches := by simpa only [← invariant.world.nameKeys] using invariant.frame
+  syntaxStored := invariant.syntaxStored
   depth := depth
   params := params
   telescope := telescope

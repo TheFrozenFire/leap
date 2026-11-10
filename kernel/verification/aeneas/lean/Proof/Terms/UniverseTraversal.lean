@@ -22,7 +22,7 @@ theorem instantiate_levels_go_spec (env : env.Environment) (locals : U32 → Opt
   dsimp only at h
   simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, lift, bind_ok] at h
   obtain ⟨metadata, hmeta, h⟩ := bind_eq_ok h
-  have hmetadata := hw.metadata.index hr hmeta
+  have hmetadata := hw.metadata.index hw.metas hr hmeta
   cases hpoly : metadata.polymorphic with
   | false =>
     simp only [hpoly, Bool.false_eq_true, ↓reduceIte] at h
@@ -41,7 +41,7 @@ theorem instantiate_levels_go_spec (env : env.Environment) (locals : U32 → Opt
       rw [clone_node node] at h
       simp only [bind_ok] at h
       obtain ⟨⟨next, memo, rebuilt⟩, hrebuilt, h⟩ := bind_eq_ok h
-      have hnode' : (arenaData t.scope.nodes)[e.val]? = some node := by simpa using node_index hnode
+      have hnode' : (arenaData t.scope.nodes)[e.val]? = some node := by simpa using node_index hnode hw.nodes
       have hn : NodeReads t env locals node x := by
         obtain ⟨old, hold, hread⟩ := exprReads_node hr
         rw [hold] at hnode'
@@ -133,7 +133,7 @@ theorem instantiate_levels_go_spec (env : env.Environment) (locals : U32 → Opt
         cases Result.ok_injective h
         have hout : EvalExprReads t' env locals e (x.instantiateLevelParams ks vs) := by
           obtain ⟨y, hy, he⟩ := hread
-          exact ⟨y, (same_node_reads_left hy hsame).at (by simpa using node_index hold), he⟩
+          exact ⟨y, (same_node_reads_left hy hsame).at (by simpa using node_index hold hw'.nodes), he⟩
         exact ⟨hw', hg, hm'.insert (hr.mono hg) hf hout hsave, hout⟩
       | false =>
         obtain ⟨⟨index, finalTerms⟩, hconstruct, h⟩ := bind_eq_ok h

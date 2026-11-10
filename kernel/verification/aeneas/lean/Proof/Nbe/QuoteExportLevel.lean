@@ -19,8 +19,8 @@ theorem export_level_quote {W names G Δ self l j after u}
   rw [inv.world.nameKeys] at read
   obtain ⟨assignment, valid, _⟩ := inv.termStore
   obtain ⟨frame, wf, growth, exported⟩ :=
-    Inductive.export_level_terms_spec assignment _ _ _ _ _ valid read call
-  have scope := Inductive.export_level_scope assignment _ _ _ _ _ valid read call
+    Inductive.export_level_terms_spec assignment _ _ _ _ _ valid inv.store.universes.storage read call
+  have scope := Inductive.export_level_scope assignment _ _ _ _ _ valid inv.store.universes.storage read call
   have levels := Inductive.prefix_of_arenaExtends growth.levels
   obtain ⟨extension, invariant⟩ := Inductive.inv_withLevels gate inv scope levels wf
   have environment : after.env = self.env := by rw [frame]
@@ -28,10 +28,10 @@ theorem export_level_quote {W names G Δ self l j after u}
     ⟨by rw [frame], by rw [scope], levels, by rw [frame]⟩, ?_, ?_,
     G, Δ, .refl _ _, .refl _, ?_, ?_, ?_⟩
   · intro locals _ hw
-    have result := (Inductive.export_level_terms_spec locals _ _ _ _ _ hw read call).2.1
+    have result := (Inductive.export_level_terms_spec locals _ _ _ _ _ hw inv.store.universes.storage read call).2.1
     simpa only [environment] using result
   · intro locals _ hw
-    have result := (Inductive.export_level_spec locals _ _ _ _ _ hw read call).2.1
+    have result := (Inductive.export_level_spec locals _ _ _ _ _ hw inv.store.universes.storage read call).2.1
     simpa only [environment] using result
   · rw [frame]
     exact invariant

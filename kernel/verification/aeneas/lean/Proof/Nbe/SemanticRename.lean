@@ -8,11 +8,13 @@ namespace Kernel.Proof.Nbe
 
 /-! # Renaming rigid levels in the semantic judgments
 
-A permutation of rigid levels maps a denotation, realization or grading to the
-judgment of the renamed code, at a valuation reading each renamed variable as
-the original (`Sem.rename`). Realization is therefore alpha-invariant: fibres
-realized at one fresh level are realized at every fresh level, with views that
-agree structurally (`TypeRealizes.pi_of_one`). -/
+A strictly monotone renaming of rigid levels maps a denotation, realization or
+grading to the judgment of the renamed code, at a valuation reading each
+renamed variable as the original (`Sem.rename`); it keeps every binder above
+the variables it meets. Realization is therefore alpha-invariant upwards:
+fibres realized at one level above a Π's captures and domain are realized at
+every higher level, with views that agree structurally
+(`TypeRealizes.pi_of_one`). -/
 
 universe v
 
@@ -57,32 +59,6 @@ theorem CVal.rename_id (a : CVal) : a.rename id = a :=
 theorem CEnv.rename_id (σ : CEnv) : σ.rename id = σ :=
   CEnv.rename_eq_self fun _ h => absurd rfl h
 
-theorem CVal.rename_symm (π : Equiv.Perm Nat) (a : CVal) : (a.rename π).rename π.symm = a := by
-  rw [CVal.rename_rename]
-  have : (π.symm : Nat → Nat) ∘ π = id := funext fun j => π.symm_apply_apply j
-  rw [this, CVal.rename_id]
-
-theorem CEnv.rename_symm (π : Equiv.Perm Nat) (σ : CEnv) : (σ.rename π).rename π.symm = σ := by
-  rw [CEnv.rename_rename]
-  have : (π.symm : Nat → Nat) ∘ π = id := funext fun j => π.symm_apply_apply j
-  rw [this, CEnv.rename_id]
-
-theorem CVal.rename_perm_inj (π : Equiv.Perm Nat) {a b : CVal} (h : a.rename π = b.rename π) :
-    a = b := by
-  rw [← CVal.rename_symm π a, h, CVal.rename_symm]
-
-/-- A renamed environment is fresh for a level when the environment is fresh
-for its preimage. -/
-theorem CEnv.Fresh.of_rename (π : Equiv.Perm Nat) {σ : CEnv} {k} (h : (σ.rename π).Fresh k) :
-    σ.Fresh (π.symm k) := by
-  have := h.rename (ρ := π.symm) π.symm.injective
-  rwa [CEnv.rename_symm] at this
-
-theorem CVal.Fresh.of_rename (π : Equiv.Perm Nat) {a : CVal} {k} (h : (a.rename π).Fresh k) :
-    a.Fresh (π.symm k) := by
-  have := h.rename (ρ := π.symm) π.symm.injective
-  rwa [CVal.rename_symm] at this
-
 /-! ## Type views with renamed codes -/
 
 variable {V : Type v} [SetTheory V]
@@ -113,6 +89,13 @@ theorem TypeShape.mapCode_equivalent (g : CVal → CVal) :
   | .atom _ => .atom
   | .pi c A B => .pi fun x _ => TypeShape.mapCode_equivalent g (B x)
 
+/-- Views agreeing structurally agree with their codes mapped apart. -/
+theorem TypeShape.Equivalent.mapCode₂ {T U : TypeShape CVal V} (h : T.Equivalent U)
+    (f g : CVal → CVal) : (T.mapCode f).Equivalent (U.mapCode g) := by
+  induction h with
+  | atom => exact .atom
+  | pi _ ih => exact .pi ih
+
 theorem TypeShape.Equivalent.mapCode (g : CVal → CVal) {T U : TypeShape CVal V}
     (h : T.Equivalent U) : (T.mapCode g).Equivalent (U.mapCode g) := by
   induction h with
@@ -123,312 +106,321 @@ theorem TypeShape.Equivalent.mapCode (g : CVal → CVal) {T U : TypeShape CVal V
 
 /-- The judgment of the renamed code, at the valuation with rigid part `r`, with
 the view's codes renamed. -/
-def SForm.rename (π : Equiv.Perm Nat) (r : Nat → CVal → V) : SForm V → SForm V
-  | .val Δ θ a x => .val Δ { θ with rigid := r } (a.rename π) x
-  | .realizes Δ θ τ T => .realizes Δ { θ with rigid := r } (τ.rename π) (T.mapCode (CVal.rename π))
-  | .graded Δ θ a => .graded Δ { θ with rigid := r } (a.rename π)
+def SForm.rename (ρ : Nat → Nat) (r : Nat → CVal → V) : SForm V → SForm V
+  | .val Δ θ a x => .val Δ { θ with rigid := r } (a.rename ρ) x
+  | .realizes Δ θ τ T => .realizes Δ { θ with rigid := r } (τ.rename ρ) (T.mapCode (CVal.rename ρ))
+  | .graded Δ θ a => .graded Δ { θ with rigid := r } (a.rename ρ)
 
-theorem Ctx.rename_rigidFree {Δ : Ctx} (π : Equiv.Perm Nat)
-    (hfr : ∀ i l, Δ.locals i = some l → l.ty.Below 0) : Δ.rename π = Δ :=
+theorem Ctx.rename_rigidFree {Δ : Ctx} (ρ : Nat → Nat)
+    (hfr : ∀ i l, Δ.locals i = some l → l.ty.Below 0) : Δ.rename ρ = Δ :=
   Ctx.rename_eq_self fun j _ i l hl => (hfr i l hl).fresh (Nat.zero_le j)
 
-/-- A renamed binding reads a renamed variable as the original. -/
-theorem bind_rename_rigid {θ θ' : Valuation V} (π : Equiv.Perm Nat) {k₀ dc x} {l : Nat} {ty : CVal}
-    (hr : (l = k₀ ∧ ty = dc → False) → θ'.rigid (π l) (ty.rename π) = θ.rigid l ty) :
-    (θ'.bind (π k₀) (dc.rename π) x).rigid (π l) (ty.rename π) = (θ.bind k₀ dc x).rigid l ty := by
-  by_cases hk : l = k₀ ∧ ty = dc
-  · obtain ⟨rfl, rfl⟩ := hk
-    simp [Valuation.bind]
-  · have hk' : ¬ (π l = π k₀ ∧ ty.rename π = dc.rename π) := fun ⟨h1, h2⟩ =>
-      hk ⟨π.injective h1, CVal.rename_perm_inj π h2⟩
-    simp only [Valuation.bind, hk, hk', ↓reduceIte]
-    exact hr hk
+mutual
 
-/-- **Renaming rigid levels**: a judgment holds of the renamed code at a
-valuation reading each renamed reached variable as the original. -/
-theorem Sem.rename {W : World} {R : Reading V} (π : Equiv.Perm Nat) {f : SForm V}
+theorem Occ.below_pair {W : World} {k : Nat} : ∀ {a l ty}, Occ W a l ty → a.Below k →
+    l < k ∧ ty.Below k
+  | _, _, _, .head, h => h.1
+  | _, _, _, .headTy hh, h => OccHead.below_pair hh h.1
+  | _, _, _, .arg hm ho, h => Occ.below_pair ho (CElim.BelowAll.mem h.2 hm)
+  | _, _, _, .lam _ hc ho, h => Occ.below_pair ho (CEnv.Below.cell h hc)
+  | _, _, _, .pi _ hc ho, h => Occ.below_pair ho (CEnv.Below.cell h hc)
+  | _, _, _, .lamTypeDom ho, h => Occ.below_pair ho h.1
+  | _, _, _, .lamTypeEnv _ hc ho, h => Occ.below_pair ho (CEnv.Below.cell h.2 hc)
+
+theorem OccHead.below_pair {W : World} {k : Nat} : ∀ {h l ty}, OccHead W h l ty → h.Below k →
+    l < k ∧ ty.Below k
+  | _, _, _, .rigid ho, h => Occ.below_pair ho h.2
+  | _, _, _, .loc ho, h => Occ.below_pair ho h
+
+end
+
+/-- **Renaming rigid levels**: a judgment holds of the code renamed by a
+strictly monotone map, at a valuation reading each renamed reached variable as
+the original. -/
+theorem Sem.rename {W : World} {R : Reading V} {f : SForm V}
     (h : Sem W R f) (hfr : ∀ i l, f.frame.locals i = some l → l.ty.Below 0) :
-    ∀ r : Nat → CVal → V, (∀ l ty, Occ W f.code l ty → r (π l) (ty.rename π) = f.val'.rigid l ty) →
-      Sem W R (f.rename π r) := by
+    ∀ ρ : Nat → Nat, StrictMono ρ → ∀ r : Nat → CVal → V,
+      (∀ l ty, Occ W f.code l ty → r (ρ l) (ty.rename ρ) = f.val'.rigid l ty) →
+      Sem W R (f.rename ρ r) := by
   induction h with
   | @rigid Δ θ k ty =>
-    intro r hr
-    have this : r (π k) (ty.rename π) = θ.rigid k ty := hr k ty .head
+    intro ρ hρ r hr
+    have this : r (ρ k) (ty.rename ρ) = θ.rigid k ty := hr k ty .head
     simp only [SForm.rename, CVal.rename_neutral, CHead.rename_rigid, CElim.renameAll_nil]
     rw [← this]
     exact .rigid
   | loc =>
-    intro r _
+    intro ρ hρ r _
     simp only [SForm.rename, CVal.rename_neutral, CHead.rename_loc, CElim.renameAll_nil]
     exact .loc
   | const hX =>
-    intro r _
+    intro ρ hρ r _
     simp only [SForm.rename, CVal.rename_neutral, CHead.rename_const, CElim.renameAll_nil]
     exact .const hX
   | spineApp _ _ ihF ihA =>
-    intro r hr
-    have h1 := ihF hfr r fun l ty ho => hr l ty (occ_append_left ho)
-    have h2 := ihA hfr r fun l ty ho => hr l ty (occ_append_arg ho)
+    intro ρ hρ r hr
+    have h1 := ihF hfr ρ hρ r fun l ty ho => hr l ty (occ_append_left ho)
+    have h2 := ihA hfr ρ hρ r fun l ty ho => hr l ty (occ_append_arg ho)
     simp only [SForm.rename, CVal.rename_neutral, CElim.renameAll_append, CElim.renameAll_cons,
       CElim.renameAll_nil, CElim.rename_app] at h1 h2 ⊢
     exact .spineApp h1 h2
   | spineProj _ hp ihS =>
-    intro r hr
-    have h1 := ihS hfr r fun l ty ho => hr l ty (occ_append_left ho)
+    intro ρ hρ r hr
+    have h1 := ihS hfr ρ hρ r fun l ty ho => hr l ty (occ_append_left ho)
     simp only [SForm.rename, CVal.rename_neutral, CElim.renameAll_append, CElim.renameAll_cons,
       CElim.renameAll_nil, CElim.rename_proj] at h1 ⊢
     exact .spineProj h1 hp
   | lam _ hd hb ihc =>
-    intro r hr
+    intro ρ hρ r hr
     simp only [SForm.rename, CVal.rename_lam]
     refine .lam (fun i a hi hc => ?_) (by rw [CEnv.subst_rename]; exact hd)
       (by rw [CEnv.subst_rename]; exact hb)
     rw [CEnv.cell_rename, Option.map_eq_some_iff] at hc
     obtain ⟨a₀, hc₀, rfl⟩ := hc
-    exact ihc i a₀ hi hc₀ hfr r fun l ty ho => hr l ty (.lam hi hc₀ ho)
+    exact ihc i a₀ hi hc₀ hfr ρ hρ r fun l ty ho => hr l ty (.lam hi hc₀ ho)
   | pi _ hd hb ihc =>
-    intro r hr
+    intro ρ hρ r hr
     simp only [SForm.rename, CVal.rename_pi]
     refine .pi (fun i a hi hc => ?_) (by rw [CEnv.subst_rename]; exact hd)
       (by rw [CEnv.subst_rename]; exact hb)
     rw [CEnv.cell_rename, Option.map_eq_some_iff] at hc
     obtain ⟨a₀, hc₀, rfl⟩ := hc
-    exact ihc i a₀ hi hc₀ hfr r fun l ty ho => hr l ty (.pi hi hc₀ ho)
+    exact ihc i a₀ hi hc₀ hfr ρ hρ r fun l ty ho => hr l ty (.pi hi hc₀ ho)
   | @lamType Δ θ d σ b T _ ih =>
-    intro r hr
-    have h1 := ih hfr r hr
+    intro ρ hρ r hr
+    have h1 := ih hfr ρ hρ r hr
     have h2 := Sem.lamType h1
     simp only [SForm.rename, TypeShape.meaning_mapCode] at h2 ⊢
     exact h2
-  | sort => intro r _; simp only [SForm.rename, CVal.rename_sort]; exact .sort
-  | nat hX => intro r _; simp only [SForm.rename, CVal.rename_nat]; exact .nat hX
-  | str hX => intro r _; simp only [SForm.rename, CVal.rename_str]; exact .str hX
-  | rSort => intro r _; simp only [SForm.rename, CVal.rename_sort, TypeShape.mapCode]; exact .rSort
+  | sort => intro ρ hρ r _; simp only [SForm.rename, CVal.rename_sort]; exact .sort
+  | nat hX => intro ρ hρ r _; simp only [SForm.rename, CVal.rename_nat]; exact .nat hX
+  | str hX => intro ρ hρ r _; simp only [SForm.rename, CVal.rename_str]; exact .str hX
+  | rSort => intro ρ hρ r _; simp only [SForm.rename, CVal.rename_sort, TypeShape.mapCode]; exact .rSort
   | rNeutral _ ih =>
-    intro r hr
-    have h1 := ih hfr r hr
+    intro ρ hρ r hr
+    have h1 := ih hfr ρ hρ r hr
     simp only [SForm.rename, TypeShape.mapCode] at h1 ⊢
     exact .rNeutral h1
-  | @rPi Δ θ d σ b dc D β Bk B hd _ hβ _ he ihD ihB =>
-    intro r hr
-    have hΔ : Δ.rename π = Δ := Ctx.rename_rigidFree π hfr
+  | @rPi Δ θ d σ b dc D K β Bk B hd _ hσK hdcK hβ _ he ihD ihB =>
+    intro ρ hρ r hr
+    have hΔ : ∀ f : Nat → Nat, Δ.rename f = Δ := fun f => Ctx.rename_rigidFree f hfr
     have hocc := hd.occ hfr
-    have hd' : EvalD W Δ (σ.rename π) d (dc.rename π) := by
-      have := hd.rename π.injective; rwa [hΔ] at this
-    have hD' := ihD hfr r fun l ty ho => by
+    have hd' : EvalD W Δ (σ.rename ρ) d (dc.rename ρ) := by
+      have := hd.rename hρ; rwa [hΔ] at this
+    have hD' := ihD hfr ρ hρ r fun l ty ho => by
       obtain ⟨i, a, hi, hc, ha⟩ := hocc l ty ho
       exact hr l ty (.pi (Or.inl hi) hc ha)
-    have key : Sem W R (.realizes Δ { θ with rigid := r } (.pi d (σ.rename π) b)
-        (.pi (.pi d (σ.rename π) b) (D.mapCode (CVal.rename π)).meaning
-          fun x => (B x).mapCode (CVal.rename π))) := by
-      refine .rPi (β := fun k => (β (π.symm k)).rename π)
-        (Bk := fun k x => (Bk (π.symm k) x).mapCode (CVal.rename π)) hd' hD'
-        (fun k hσ hdc => ?_) (fun k hσ hdc x hx => ?_) (fun k hσ hdc x hx => ?_)
-      · have := (hβ (π.symm k) (CEnv.Fresh.of_rename π hσ) (CVal.Fresh.of_rename π hdc)).rename
-          π.injective
+    simp only [SForm.rename] at hD'
+    have hσρ : ∀ k', σ.rename (shiftUp (ρ K) k' ∘ ρ) = σ.rename ρ := fun k' => by
+      rw [← CEnv.rename_rename]; exact CEnv.shift_eq_self (hσK.rename hρ)
+    have hdcρ : ∀ k', dc.rename (shiftUp (ρ K) k' ∘ ρ) = dc.rename ρ := fun k' => by
+      rw [← CVal.rename_rename]; exact CVal.shift_eq_self (hdcK.rename hρ)
+    have key : Sem W R (.realizes Δ { θ with rigid := r } (.pi d (σ.rename ρ) b)
+        (.pi (.pi d (σ.rename ρ) b) (D.mapCode (CVal.rename ρ)).meaning
+          fun x => (B x).mapCode (CVal.rename ρ))) := by
+      refine .rPi (K := ρ K) (β := fun k' => (β K).rename (shiftUp (ρ K) k' ∘ ρ))
+        (Bk := fun k' x => (Bk K x).mapCode (CVal.rename (shiftUp (ρ K) k' ∘ ρ))) hd' hD'
+        (hσK.rename hρ) (hdcK.rename hρ) (fun k' hk => ?_) (fun k' hk x hx => ?_)
+        (fun k' _ x hx => ?_)
+      · have := (hβ K le_rfl).rename ((shiftUp_strictMono (k := ρ K) (k' := k')).comp hρ)
         rw [hΔ] at this
-        simpa [Form.rename] using this
+        simpa [Form.rename, CEnv.push_rename, CVal.rename_rigidVar, hσρ, hdcρ, shiftUp_self hk]
+          using this
       · rw [TypeShape.meaning_mapCode] at hx
-        have hσ0 := CEnv.Fresh.of_rename π hσ
-        have hdc0 := CVal.Fresh.of_rename π hdc
-        have h1 := ihB (π.symm k) hσ0 hdc0 x hx hfr
-          ((({ θ with rigid := r } : Valuation V)).bind k (dc.rename π) x).rigid fun l ty ho => by
-            have hb := bind_rename_rigid π (θ := θ) (θ' := { θ with rigid := r }) (k₀ := π.symm k)
-              (dc := dc) (x := x) (l := l) (ty := ty) (fun hne => ?_)
-            · rw [Equiv.apply_symm_apply] at hb; exact hb
-            rcases envOcc_push ((hβ _ hσ0 hdc0).occ hfr l ty ho) with h' | ⟨i, a, hi, hc, ha⟩
+        have h1 := ihB K le_rfl x hx hfr (shiftUp (ρ K) k' ∘ ρ) ((shiftUp_strictMono (k := ρ K) (k' := k')).comp hρ)
+          ((({ θ with rigid := r } : Valuation V)).bind k' (dc.rename ρ) x).rigid fun l ty ho => by
+            have below : ∀ {l₀ ty₀}, l₀ < K → ty₀.Below K →
+                r (ρ l₀) (ty₀.rename ρ) = θ.rigid l₀ ty₀ →
+                (({ θ with rigid := r } : Valuation V).bind k' (dc.rename ρ) x).rigid
+                  ((shiftUp (ρ K) k' ∘ ρ) l₀) (ty₀.rename (shiftUp (ρ K) k' ∘ ρ)) =
+                  (θ.bind K dc x).rigid l₀ ty₀ := fun {l₀ ty₀} hl hty heq => by
+              have hρl : ρ l₀ < ρ K := hρ hl
+              have hty' : ty₀.rename (shiftUp (ρ K) k' ∘ ρ) = ty₀.rename ρ := by
+                rw [← CVal.rename_rename]; exact CVal.shift_eq_self (hty.rename hρ)
+              have hne : ¬ (ρ l₀ = k' ∧ ty₀.rename ρ = dc.rename ρ) := fun h => by omega
+              have hne' : ¬ (l₀ = K ∧ ty₀ = dc) := fun h => by omega
+              simp only [Function.comp, shiftUp_lt hρl, hty', Valuation.bind, hne, hne', ↓reduceIte]
+              exact heq
+            rcases envOcc_push ((hβ K le_rfl).occ hfr l ty ho) with h' | ⟨i, a, hi, hc, ha⟩
             · cases h' with
-              | head => exact absurd ⟨rfl, rfl⟩ hne
+              | head =>
+                simp [Valuation.bind, shiftUp_self hk, hdcρ, SForm.val']
               | headTy hh =>
                 cases hh with
                 | rigid ho' =>
+                  obtain ⟨hl, hty⟩ := ho'.below_pair hdcK
                   obtain ⟨j, a, hj, hc, ha⟩ := hocc l ty ho'
-                  exact hr l ty (.pi (Or.inl hj) hc ha)
+                  exact below hl hty (hr l ty (.pi (Or.inl hj) hc ha))
               | arg hm => simp at hm
-            · exact hr l ty (.pi (Or.inr hi) hc ha)
+            · obtain ⟨hl, hty⟩ := ha.below_pair (hσK.cell hc)
+              exact below hl hty (hr l ty (.pi (Or.inr hi) hc ha))
         exact h1
       · rw [TypeShape.meaning_mapCode] at hx
-        exact (he _ (CEnv.Fresh.of_rename π hσ) (CVal.Fresh.of_rename π hdc) x hx).mapCode _
+        exact (he K le_rfl x hx).mapCode₂ _ _
     rw [TypeShape.meaning_mapCode] at key
     simpa only [SForm.rename, CVal.rename_pi, TypeShape.mapCode] using key
-  | @rLamType Δ θ d σ b D β Bk B _ hβ _ he ihD ihB =>
-    intro r hr
-    have hΔ : Δ.rename π = Δ := Ctx.rename_rigidFree π hfr
-    have hD' := ihD hfr r fun l ty ho => hr l ty (.lamTypeDom ho)
-    have key : Sem W R (.realizes Δ { θ with rigid := r } (.lamType (d.rename π) (σ.rename π) b)
-        (.pi (.lamType (d.rename π) (σ.rename π) b) (D.mapCode (CVal.rename π)).meaning
-          fun x => (B x).mapCode (CVal.rename π))) := by
-      refine .rLamType (β := fun k => (β (π.symm k)).rename π)
-        (Bk := fun k x => (Bk (π.symm k) x).mapCode (CVal.rename π)) hD'
-        (fun k hd hσ => ?_) (fun k hd hσ x hx => ?_) (fun k hd hσ x hx => ?_)
-      · have := (hβ (π.symm k) (CVal.Fresh.of_rename π hd) (CEnv.Fresh.of_rename π hσ)).rename
-          π.injective
+  | @rLamType Δ θ d σ b D K β Bk B _ hdK hσK hβ _ he ihD ihB =>
+    intro ρ hρ r hr
+    have hΔ : ∀ f : Nat → Nat, Δ.rename f = Δ := fun f => Ctx.rename_rigidFree f hfr
+    have hD' := ihD hfr ρ hρ r fun l ty ho => hr l ty (.lamTypeDom ho)
+    simp only [SForm.rename] at hD'
+    have hσρ : ∀ k', σ.rename (shiftUp (ρ K) k' ∘ ρ) = σ.rename ρ := fun k' => by
+      rw [← CEnv.rename_rename]; exact CEnv.shift_eq_self (hσK.rename hρ)
+    have hdρ : ∀ k', d.rename (shiftUp (ρ K) k' ∘ ρ) = d.rename ρ := fun k' => by
+      rw [← CVal.rename_rename]; exact CVal.shift_eq_self (hdK.rename hρ)
+    have key : Sem W R (.realizes Δ { θ with rigid := r } (.lamType (d.rename ρ) (σ.rename ρ) b)
+        (.pi (.lamType (d.rename ρ) (σ.rename ρ) b) (D.mapCode (CVal.rename ρ)).meaning
+          fun x => (B x).mapCode (CVal.rename ρ))) := by
+      refine .rLamType (K := ρ K) (β := fun k' => (β K).rename (shiftUp (ρ K) k' ∘ ρ))
+        (Bk := fun k' x => (Bk K x).mapCode (CVal.rename (shiftUp (ρ K) k' ∘ ρ))) hD'
+        (hdK.rename hρ) (hσK.rename hρ) (fun k' hk => ?_) (fun k' hk x hx => ?_)
+        (fun k' _ x hx => ?_)
+      · have := (hβ K le_rfl).rename ((shiftUp_strictMono (k := ρ K) (k' := k')).comp hρ)
         rw [hΔ] at this
-        simpa [Form.rename] using this
+        simpa [Form.rename, CEnv.push_rename, CVal.rename_rigidVar, hσρ, hdρ, shiftUp_self hk]
+          using this
       · rw [TypeShape.meaning_mapCode] at hx
-        have hd0 := CVal.Fresh.of_rename π hd
-        have hσ0 := CEnv.Fresh.of_rename π hσ
-        have h1 := ihB (π.symm k) hd0 hσ0 x hx hfr
-          ((({ θ with rigid := r } : Valuation V)).bind k (d.rename π) x).rigid fun l ty ho => by
-            have hb := bind_rename_rigid π (θ := θ) (θ' := { θ with rigid := r }) (k₀ := π.symm k)
-              (dc := d) (x := x) (l := l) (ty := ty) (fun hne => ?_)
-            · rw [Equiv.apply_symm_apply] at hb; exact hb
-            rcases envOcc_push ((hβ _ hd0 hσ0).occ hfr l ty ho) with h' | ⟨i, a, hi, hc, ha⟩
+        have h1 := ihB K le_rfl x hx hfr (shiftUp (ρ K) k' ∘ ρ) ((shiftUp_strictMono (k := ρ K) (k' := k')).comp hρ)
+          ((({ θ with rigid := r } : Valuation V)).bind k' (d.rename ρ) x).rigid fun l ty ho => by
+            have below : ∀ {l₀ ty₀}, l₀ < K → ty₀.Below K →
+                r (ρ l₀) (ty₀.rename ρ) = θ.rigid l₀ ty₀ →
+                (({ θ with rigid := r } : Valuation V).bind k' (d.rename ρ) x).rigid
+                  ((shiftUp (ρ K) k' ∘ ρ) l₀) (ty₀.rename (shiftUp (ρ K) k' ∘ ρ)) =
+                  (θ.bind K d x).rigid l₀ ty₀ := fun {l₀ ty₀} hl hty heq => by
+              have hρl : ρ l₀ < ρ K := hρ hl
+              have hty' : ty₀.rename (shiftUp (ρ K) k' ∘ ρ) = ty₀.rename ρ := by
+                rw [← CVal.rename_rename]; exact CVal.shift_eq_self (hty.rename hρ)
+              have hne : ¬ (ρ l₀ = k' ∧ ty₀.rename ρ = d.rename ρ) := fun h => by omega
+              have hne' : ¬ (l₀ = K ∧ ty₀ = d) := fun h => by omega
+              simp only [Function.comp, shiftUp_lt hρl, hty', Valuation.bind, hne, hne', ↓reduceIte]
+              exact heq
+            rcases envOcc_push ((hβ K le_rfl).occ hfr l ty ho) with h' | ⟨i, a, hi, hc, ha⟩
             · cases h' with
-              | head => exact absurd ⟨rfl, rfl⟩ hne
-              | headTy hh => cases hh with | rigid ho' => exact hr l ty (.lamTypeDom ho')
+              | head =>
+                simp [Valuation.bind, shiftUp_self hk, hdρ, SForm.val']
+              | headTy hh =>
+                cases hh with
+                | rigid ho' =>
+                  obtain ⟨hl, hty⟩ := ho'.below_pair hdK
+                  exact below hl hty (hr l ty (.lamTypeDom ho'))
               | arg hm => simp at hm
-            · exact hr l ty (.lamTypeEnv hi hc ha)
+            · obtain ⟨hl, hty⟩ := ha.below_pair (hσK.cell hc)
+              exact below hl hty (hr l ty (.lamTypeEnv hi hc ha))
         exact h1
       · rw [TypeShape.meaning_mapCode] at hx
-        exact (he _ (CVal.Fresh.of_rename π hd) (CEnv.Fresh.of_rename π hσ) x hx).mapCode _
+        exact (he K le_rfl x hx).mapCode₂ _ _
     rw [TypeShape.meaning_mapCode] at key
     simpa only [SForm.rename, CVal.rename_lamType, TypeShape.mapCode] using key
   | gHead =>
-    intro r _
+    intro ρ hρ r _
     simp only [SForm.rename, CVal.rename_neutral, CElim.renameAll_nil]
     exact .gHead
   | gApp _ _ _ _ hc ih1 ih2 ih3 ih4 =>
-    intro r hr
-    have h1 := ih1 hfr r fun l ty ho => hr l ty (occ_append_left ho)
-    have h2 := ih2 hfr r fun l ty ho => hr l ty (occ_append_arg ho)
-    have h3 := ih3 hfr r fun l ty ho => hr l ty (occ_append_left ho)
-    have h4 := ih4 hfr r fun l ty ho => hr l ty (occ_append_arg ho)
+    intro ρ hρ r hr
+    have h1 := ih1 hfr ρ hρ r fun l ty ho => hr l ty (occ_append_left ho)
+    have h2 := ih2 hfr ρ hρ r fun l ty ho => hr l ty (occ_append_arg ho)
+    have h3 := ih3 hfr ρ hρ r fun l ty ho => hr l ty (occ_append_left ho)
+    have h4 := ih4 hfr ρ hρ r fun l ty ho => hr l ty (occ_append_arg ho)
     simp only [SForm.rename, CVal.rename_neutral, CElim.renameAll_append, CElim.renameAll_cons,
       CElim.renameAll_nil, CElim.rename_app] at h1 h2 h3 h4 ⊢
     exact .gApp h1 h2 h3 h4 hc
   | gProj _ ih =>
-    intro r hr
-    have h1 := ih hfr r fun l ty ho => hr l ty (occ_append_left ho)
+    intro ρ hρ r hr
+    have h1 := ih hfr ρ hρ r fun l ty ho => hr l ty (occ_append_left ho)
     simp only [SForm.rename, CVal.rename_neutral, CElim.renameAll_append, CElim.renameAll_cons,
       CElim.renameAll_nil, CElim.rename_proj] at h1 ⊢
     exact .gProj h1
   | gLam _ _ hd hb ihg ihv =>
-    intro r hr
+    intro ρ hρ r hr
     simp only [SForm.rename, CVal.rename_lam]
     refine .gLam (fun i a hi hc => ?_) (fun i a hi hc => ?_) (by rw [CEnv.subst_rename]; exact hd)
       (by rw [CEnv.subst_rename]; exact hb)
     · rw [CEnv.cell_rename, Option.map_eq_some_iff] at hc
       obtain ⟨a₀, hc₀, rfl⟩ := hc
-      exact ihg i a₀ hi hc₀ hfr r fun l ty ho => hr l ty (.lam hi hc₀ ho)
+      exact ihg i a₀ hi hc₀ hfr ρ hρ r fun l ty ho => hr l ty (.lam hi hc₀ ho)
     · rw [CEnv.cell_rename, Option.map_eq_some_iff] at hc
       obtain ⟨a₀, hc₀, rfl⟩ := hc
-      exact ihv i a₀ hi hc₀ hfr r fun l ty ho => hr l ty (.lam hi hc₀ ho)
+      exact ihv i a₀ hi hc₀ hfr ρ hρ r fun l ty ho => hr l ty (.lam hi hc₀ ho)
   | gPi _ _ hd hb ihg ihv =>
-    intro r hr
+    intro ρ hρ r hr
     simp only [SForm.rename, CVal.rename_pi]
     refine .gPi (fun i a hi hc => ?_) (fun i a hi hc => ?_) (by rw [CEnv.subst_rename]; exact hd)
       (by rw [CEnv.subst_rename]; exact hb)
     · rw [CEnv.cell_rename, Option.map_eq_some_iff] at hc
       obtain ⟨a₀, hc₀, rfl⟩ := hc
-      exact ihg i a₀ hi hc₀ hfr r fun l ty ho => hr l ty (.pi hi hc₀ ho)
+      exact ihg i a₀ hi hc₀ hfr ρ hρ r fun l ty ho => hr l ty (.pi hi hc₀ ho)
     · rw [CEnv.cell_rename, Option.map_eq_some_iff] at hc
       obtain ⟨a₀, hc₀, rfl⟩ := hc
-      exact ihv i a₀ hi hc₀ hfr r fun l ty ho => hr l ty (.pi hi hc₀ ho)
+      exact ihv i a₀ hi hc₀ hfr ρ hρ r fun l ty ho => hr l ty (.pi hi hc₀ ho)
   | gLamType _ hg ih =>
-    intro r hr
-    have h1 := ih hfr r hr
+    intro ρ hρ r hr
+    have h1 := ih hfr ρ hρ r hr
     simp only [SForm.rename] at h1 ⊢
     exact .gLamType h1 ((TypeShape.graded_mapCode _ _).mpr hg)
-  | gSort => intro r _; simp only [SForm.rename, CVal.rename_sort]; exact .gSort
-  | gNat => intro r _; simp only [SForm.rename, CVal.rename_nat]; exact .gNat
-  | gStr => intro r _; simp only [SForm.rename, CVal.rename_str]; exact .gStr
+  | gSort => intro ρ hρ r _; simp only [SForm.rename, CVal.rename_sort]; exact .gSort
+  | gNat => intro ρ hρ r _; simp only [SForm.rename, CVal.rename_nat]; exact .gNat
+  | gStr => intro ρ hρ r _; simp only [SForm.rename, CVal.rename_str]; exact .gStr
 
 /-! ## Alpha-invariance of realization -/
 
-mutual
 
-theorem Occ.fresh_pair {W : World} {k : Nat} : ∀ {a l ty}, Occ W a l ty → a.Fresh k →
-    l ≠ k ∧ ty.Fresh k
-  | _, _, _, .head, h => h.1
-  | _, _, _, .headTy hh, h => OccHead.fresh_pair hh h.1
-  | _, _, _, .arg hm ho, h => Occ.fresh_pair ho (CElim.FreshAll.mem h.2 hm)
-  | _, _, _, .lam _ hc ho, h => Occ.fresh_pair ho (CEnv.Fresh.cell h hc)
-  | _, _, _, .pi _ hc ho, h => Occ.fresh_pair ho (CEnv.Fresh.cell h hc)
-  | _, _, _, .lamTypeDom ho, h => Occ.fresh_pair ho h.1
-  | _, _, _, .lamTypeEnv _ hc ho, h => Occ.fresh_pair ho (CEnv.Fresh.cell h.2 hc)
-
-theorem OccHead.fresh_pair {W : World} {k : Nat} : ∀ {h l ty}, OccHead W h l ty → h.Fresh k →
-    l ≠ k ∧ ty.Fresh k
-  | _, _, _, .rigid ho, h => Occ.fresh_pair ho h.2
-  | _, _, _, .loc ho, h => Occ.fresh_pair ho h
-
-end
-
-/-- The swap of two levels fixes a code fresh for both. -/
-theorem CVal.rename_swap_eq {a : CVal} {k k' : Nat} (h : a.Fresh k) (h' : a.Fresh k') :
-    a.rename (Equiv.swap k k') = a :=
-  CVal.rename_eq_self fun j hj => by rcases swap_moved hj with rfl | rfl <;> assumption
-
-theorem CEnv.rename_swap_eq {σ : CEnv} {k k' : Nat} (h : σ.Fresh k) (h' : σ.Fresh k') :
-    σ.rename (Equiv.swap k k') = σ :=
-  CEnv.rename_eq_self fun j hj => by rcases swap_moved hj with rfl | rfl <;> assumption
-
-/-- Swapping the binder level reads the variables a fibre reaches alike. -/
-theorem swap_bind_rigid {W : World} {θ : Valuation V} {k k' : Nat} {σ : CEnv} {dc : CVal} {x : V}
-    {b : Std.U32} (hσ : σ.Fresh k) (hσ' : σ.Fresh k') (hdc : dc.Fresh k) (hdc' : dc.Fresh k')
+/-- Moving the binder level up reads the variables a fibre reaches alike. -/
+theorem shift_bind_rigid {W : World} {θ : Valuation V} {k k' : Nat} {σ : CEnv} {dc : CVal} {x : V}
+    {b : Std.U32} (hk : k ≤ k') (hσ : σ.Below k) (hdc : dc.Below k)
     {l ty} (ho : EnvOcc W (σ.push (.rigidVar k dc)) b l ty) :
-    (θ.bind k' dc x).rigid (Equiv.swap k k' l) (ty.rename (Equiv.swap k k')) =
-      (θ.bind k dc x).rigid l ty := by
-  have fixed : ∀ {l ty}, l ≠ k → l ≠ k' → ty.Fresh k → ty.Fresh k' →
-      (θ.bind k' dc x).rigid (Equiv.swap k k' l) (ty.rename (Equiv.swap k k')) =
-        (θ.bind k dc x).rigid l ty := fun h1 h2 h3 h4 => by
-    rw [Equiv.swap_apply_of_ne_of_ne h1 h2, CVal.rename_swap_eq h3 h4]
-    simp [Valuation.bind, h1, h2]
+    (θ.bind k' dc x).rigid (shiftUp k k' l) (ty.rename (shiftUp k k')) = (θ.bind k dc x).rigid l ty := by
+  have fixed : ∀ {l ty}, l < k → ty.Below k →
+      (θ.bind k' dc x).rigid (shiftUp k k' l) (ty.rename (shiftUp k k')) = (θ.bind k dc x).rigid l ty :=
+    fun {l ty} hl hty => by
+      have h1 : ¬ (l = k' ∧ ty = dc) := fun h => by omega
+      have h2 : ¬ (l = k ∧ ty = dc) := fun h => by omega
+      simp [shiftUp_lt hl, CVal.shift_eq_self hty, Valuation.bind, h1, h2]
   rcases envOcc_push ho with h' | ⟨i, a, -, hc, ha⟩
   · cases h' with
-    | head =>
-      rw [Equiv.swap_apply_left, CVal.rename_swap_eq hdc hdc']
-      simp [Valuation.bind]
+    | head => simp [shiftUp_self hk, CVal.shift_eq_self hdc, Valuation.bind]
     | headTy hh =>
       cases hh with
       | rigid ho' =>
-        obtain ⟨h1, h3⟩ := ho'.fresh_pair hdc
-        obtain ⟨h2, h4⟩ := ho'.fresh_pair hdc'
-        exact fixed h1 h2 h3 h4
+        obtain ⟨h1, h3⟩ := ho'.below_pair hdc
+        exact fixed h1 h3
     | arg hm => simp at hm
-  · obtain ⟨h1, h3⟩ := ha.fresh_pair (CEnv.Fresh.cell hσ hc)
-    obtain ⟨h2, h4⟩ := ha.fresh_pair (CEnv.Fresh.cell hσ' hc)
-    exact fixed h1 h2 h3 h4
+  · obtain ⟨h1, h3⟩ := ha.below_pair (CEnv.Below.cell hσ hc)
+    exact fixed h1 h3
 
 /-- **Alpha-invariance of realization**: a Π whose fibres are realized at one
-level fresh for it is realized, with the same fibre family, at every fresh
-level. -/
+level above its captures and domain is realized, with the same fibre family,
+at every higher level. -/
 theorem TypeRealizes.pi_of_one {W : World} {R : Reading V} {Δ θ d σ b dc D k β}
     {B : V → TypeShape CVal V} (hfr : ∀ i l, Δ.locals i = some l → l.ty.Below 0)
-    (hd : EvalD W Δ σ d dc) (hD : TypeRealizes W Δ R θ dc D) (hσ : σ.Fresh k) (hdc : dc.Fresh k)
+    (hd : EvalD W Δ σ d dc) (hD : TypeRealizes W Δ R θ dc D) (hσ : σ.Below k) (hdc : dc.Below k)
     (hβ : EvalD W Δ (σ.push (.rigidVar k dc)) b β)
     (hB : ∀ x, x ∈ˢ D.meaning → TypeRealizes W Δ R (θ.bind k dc x) β (B x)) :
     TypeRealizes W Δ R θ (.pi d σ b) (.pi (.pi d σ b) D.meaning B) := by
-  have hΔ : ∀ π : Equiv.Perm Nat, Δ.rename π = Δ := fun π => Ctx.rename_rigidFree π hfr
-  refine .rPi (β := fun k' => β.rename (Equiv.swap k k'))
-    (Bk := fun k' x => (B x).mapCode (CVal.rename (Equiv.swap k k'))) hd hD
-    (fun k' hσ' hdc' => ?_) (fun k' hσ' hdc' x hx => ?_)
-    (fun k' _ _ x _ => TypeShape.mapCode_equivalent _ _)
-  · have := hβ.rename (Equiv.swap k k').injective
+  have hΔ : ∀ f : Nat → Nat, Δ.rename f = Δ := fun f => Ctx.rename_rigidFree f hfr
+  refine .rPi (K := k) (β := fun k' => β.rename (shiftUp k k'))
+    (Bk := fun k' x => (B x).mapCode (CVal.rename (shiftUp k k'))) hd hD hσ hdc
+    (fun k' hk => ?_) (fun k' hk x hx => ?_) (fun k' _ x _ => TypeShape.mapCode_equivalent _ _)
+  · have := hβ.rename (shiftUp_strictMono (k := k) (k' := k'))
     rw [hΔ] at this
-    simpa [Form.rename, CEnv.rename_swap_eq hσ hσ', CVal.rename_swap_eq hdc hdc'] using this
-  · have h := (hB x hx).rename (Equiv.swap k k') hfr (θ.bind k' dc x).rigid fun l ty ho =>
-      swap_bind_rigid hσ hσ' hdc hdc' (hβ.occ hfr l ty ho)
-    exact h
+    simpa [Form.rename, CEnv.shift_eq_self hσ, CVal.shift_eq_self hdc, shiftUp_self hk] using this
+  · exact (hB x hx).rename hfr (shiftUp k k') shiftUp_strictMono (θ.bind k' dc x).rigid fun l ty ho =>
+      shift_bind_rigid hk hσ hdc (hβ.occ hfr l ty ho)
 
 /-- **Alpha-invariance of a lambda type's realization.** -/
 theorem TypeRealizes.lamType_of_one {W : World} {R : Reading V} {Δ θ d σ b D k β}
     {B : V → TypeShape CVal V} (hfr : ∀ i l, Δ.locals i = some l → l.ty.Below 0)
-    (hD : TypeRealizes W Δ R θ d D) (hd : d.Fresh k) (hσ : σ.Fresh k)
+    (hD : TypeRealizes W Δ R θ d D) (hd : d.Below k) (hσ : σ.Below k)
     (hβ : InferD W Δ .io (σ.push (.rigidVar k d)) b β)
     (hB : ∀ x, x ∈ˢ D.meaning → TypeRealizes W Δ R (θ.bind k d x) β (B x)) :
     TypeRealizes W Δ R θ (.lamType d σ b) (.pi (.lamType d σ b) D.meaning B) := by
-  have hΔ : ∀ π : Equiv.Perm Nat, Δ.rename π = Δ := fun π => Ctx.rename_rigidFree π hfr
-  refine .rLamType (β := fun k' => β.rename (Equiv.swap k k'))
-    (Bk := fun k' x => (B x).mapCode (CVal.rename (Equiv.swap k k'))) hD
-    (fun k' hd' hσ' => ?_) (fun k' hd' hσ' x hx => ?_)
-    (fun k' _ _ x _ => TypeShape.mapCode_equivalent _ _)
-  · have := hβ.rename (Equiv.swap k k').injective
+  have hΔ : ∀ f : Nat → Nat, Δ.rename f = Δ := fun f => Ctx.rename_rigidFree f hfr
+  refine .rLamType (K := k) (β := fun k' => β.rename (shiftUp k k'))
+    (Bk := fun k' x => (B x).mapCode (CVal.rename (shiftUp k k'))) hD hd hσ
+    (fun k' hk => ?_) (fun k' hk x hx => ?_) (fun k' _ x _ => TypeShape.mapCode_equivalent _ _)
+  · have := hβ.rename (shiftUp_strictMono (k := k) (k' := k'))
     rw [hΔ] at this
-    simpa [Form.rename, CEnv.rename_swap_eq hσ hσ', CVal.rename_swap_eq hd hd'] using this
-  · have h := (hB x hx).rename (Equiv.swap k k') hfr (θ.bind k' d x).rigid fun l ty ho =>
-      swap_bind_rigid hσ hσ' hd hd' (hβ.occ hfr l ty ho)
-    exact h
+    simpa [Form.rename, CEnv.shift_eq_self hσ, CVal.shift_eq_self hd, shiftUp_self hk] using this
+  · exact (hB x hx).rename hfr (shiftUp k k') shiftUp_strictMono (θ.bind k' d x).rigid fun l ty ho =>
+      shift_bind_rigid hk hσ hd (hβ.occ hfr l ty ho)
 
 end Kernel.Proof.Nbe

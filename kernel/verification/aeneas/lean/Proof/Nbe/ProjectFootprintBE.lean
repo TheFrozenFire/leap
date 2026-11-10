@@ -22,8 +22,8 @@ theorem CElim.LocalPrefixAll.get_app {W : World} {n j : Nat} {es : List CElim} {
 /-- Projection selects a fitting constructor field, extends a stuck neutral, or expands a string. -/
 theorem project_footprint_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
-    (hneutral : NeedsBE.NeutralAppSpec W names) (hspines : NeedsBE.SpineViewSpec W names)
-    (hneutralfp : NeedsBE.NeutralAppFootprintSpec) (hwhnfp : NeedsBE.WhnfFootprintSpec W names fs) :
+    (hneutral : NeedsBE.NeutralAppSpec W names)
+    (hwhnfp : NeedsBE.WhnfFootprintSpec W names fs) :
     Contract.project_footprint W names (Proof.Core.body fs) := by
   intro self s n i out h G Δ a hinv ha hba hu hnm bound hp hap
   dsimp only [Proof.Core.project, Proof.Core.body] at h
@@ -60,7 +60,7 @@ theorem project_footprint_body (W : World) (names : verified_arena.Arena env.Nam
         hneutral self1 s1 (.Proj n i) v self2 happ G1 Δ1 ch es (.proj n i.val)
           (G.handles.val s) hinv1 hb (.proj (hnm.imp fun _ h => hx1.cname h)) (hf1.allows hu) hub (by intros; contradiction)
       obtain ⟨hr, hur⟩ := hq2 v rfl
-      exact ⟨hfp1.trans ((hneutralfp _ _ _ _ _ happ).mono (Nat.zero_le bound)), hinv2.prefixes,
+      exact ⟨hfp1.trans ((NeedsBE.neutralAppFootprint_spec _ _ _ _ _ happ).mono (Nat.zero_le bound)), hinv2.prefixes,
         fun r he => by cases he; exact ⟨_, hr, hbp.1, hbp.2.append True.intro⟩⟩
     cases node1 with
     | Neutral head sp =>
@@ -74,7 +74,7 @@ theorem project_footprint_body (W : World) (names : verified_arena.Arena env.Nam
           obtain ⟨ch, es, rfl, hh, hsp⟩ := hb.neutral_inv hslot1
           cases hh with
           | const hnm hlevels =>
-            have hpn := hspines.projections hinv1 hv1 hsp hprojs
+            have hpn := (NeedsBE.spineView_spec W names).projections hinv1 hv1 hsp hprojs
             cases projs with
             | true =>
               apply neutral _ _ rfl ?_ h
@@ -123,7 +123,7 @@ theorem project_footprint_body (W : World) (names : verified_arena.Arena env.Nam
                     obtain ⟨pos32, hpos32, h⟩ := bind_eq_ok h
                     simp only [lift] at hpos32; cases Result.ok_injective hpos32
                     obtain ⟨len, hlen, h⟩ := bind_eq_ok h
-                    have hlen' := hspines.length hinv1 hv1 hsp hlen
+                    have hlen' := (NeedsBE.spineView_spec W names).length hinv1 hv1 hsp hlen
                     split at h
                     · obtain ⟨args, hargs, h⟩ := bind_eq_ok h
                       obtain ⟨j, hj, h⟩ := bind_eq_ok h
@@ -145,7 +145,7 @@ theorem project_footprint_body (W : World) (names : verified_arena.Arena env.Nam
                         · rename_i x hx
                           cases Result.ok_injective hindex
                           exact hx
-                      obtain ⟨xs, hes, hrs, hargsorig⟩ := hspines.args hinv1 hv1 hsp hargs
+                      obtain ⟨xs, hes, hrs, hargsorig⟩ := (NeedsBE.spineView_spec W names).args hinv1 hv1 hsp hargs
                       obtain ⟨r, hxr, hr⟩ := readsVals_index hrs pos'.val v hindex'
                       have her : es[params.val + i.val]? = some (.app r) := by
                         rw [hes, appElims, List.getElem?_map, ← hpos'', hxr]; rfl

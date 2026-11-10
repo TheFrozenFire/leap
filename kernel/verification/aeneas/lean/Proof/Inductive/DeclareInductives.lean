@@ -8,7 +8,9 @@ namespace Kernel.Proof.Inductive
 /-- An installed type former retains its signature and receives the block's common parameter count, ordered membership and computed recursion flag. -/
 def formerDeclaration (np : Usize) (names : alloc.vec.Vec U32) (recursive : Bool)
     (i : inductive.Ind) : env.Decl :=
-  { i.d with kind := .Inductive np i.indices i.ctors recursive names }
+  { i.d with
+    kind := .Inductive np i.indices i.ctors recursive i.reflexive i.nested names
+    identity := some (.Inductive i.params i.indices i.ctors i.all i.nested i.recursive i.reflexive i.d.unsafe_) }
 
 private abbrev nameIterator :=
   core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator
@@ -62,11 +64,15 @@ theorem declare_inductives_loop_spec (inds : Slice inductive.Ind) (first : induc
     obtain ⟨cloned, hc, h⟩ := bind_eq_ok h
     have he := Reader.declaration_clone_result hc
     subst cloned
-    rw [head] at h
-    simp only [bind_ok] at h
     obtain ⟨ctors, hc, h⟩ := bind_eq_ok h
     have he := Reader.vec_clone_result (clone := core.clone.CloneU32) (fun _ => rfl) hc
     subst ctors
+    obtain ⟨members, hm, h⟩ := bind_eq_ok h
+    have he := Reader.vec_clone_result (clone := core.clone.CloneU32) (fun _ => rfl) hm
+    subst members
+    simp only [alloc.sync.Arc.new, lift, bind_ok] at h
+    rw [head] at h
+    simp only [bind_ok] at h
     obtain ⟨all, ha, h⟩ := bind_eq_ok h
     have he := Reader.vec_clone_result (clone := core.clone.CloneU32) (fun _ => rfl) ha
     subst all
@@ -138,6 +144,10 @@ theorem declare_checked_inductives_loop_spec (inds : Slice inductive.Ind) (first
       obtain ⟨copied, hc, h⟩ := bind_eq_ok h
       have he := Reader.vec_clone_result (clone := core.clone.CloneU32) (fun _ => rfl) hc
       subst copied
+      obtain ⟨members, hm, h⟩ := bind_eq_ok h
+      have he := Reader.vec_clone_result (clone := core.clone.CloneU32) (fun _ => rfl) hm
+      subst members
+      simp only [alloc.sync.Arc.new, lift, bind_ok] at h
       obtain ⟨all, ha, h⟩ := bind_eq_ok h
       have hs := alloc.slice.Slice.to_vec_spec core.clone.CloneU32 names (fun _ _ => rfl)
       rw [ha] at hs

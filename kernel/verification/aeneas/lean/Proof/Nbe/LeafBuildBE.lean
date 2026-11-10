@@ -1,4 +1,5 @@
 import Proof.Nbe.LeafValueBE
+import Proof.Nbe.SortPrimitiveBE
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
 
@@ -10,7 +11,7 @@ set_option maxHeartbeats 2000000
 /-- Import, substitute and intern a source sort with environment-independent leaf evidence. -/
 theorem build_sort_leaf {W names G Δ self env σ e j l1 self1 l2 self2 v self3}
     (himport : NeedsBE.ImportLevelSpec W names) (hsubst : NeedsBE.SubstLevelSpec W names)
-    (hsort : NeedsBE.SortSpec W names) (hinv : Inv W G Δ names self)
+    (hinv : Inv W G Δ names self)
     (hσ : EnvRep (Rd.ofEngine names self) env σ) (hn : W.node e = some (.Sort j))
     (h1 : nbe.Engine.import_level self j = ok (l1, self1))
     (h2 : nbe.Engine.subst_level self1 env l1 = ok (l2, self2))
@@ -21,7 +22,7 @@ theorem build_sort_leaf {W names G Δ self env σ e j l1 self1 l2 self2 v self3}
   obtain ⟨⟨G2, Δ2, hg2, hf2, hi2, hx2, hq2⟩, hp2⟩ :=
     hsubst _ _ _ _ _ h2 G1 Δ1 σ u hi1 (hσ.mono hx1) hl1
   have hl2 := hq2 l2 rfl
-  obtain ⟨⟨G3, Δ3, hg3, hf3, hi3, hx3, hq3⟩, hp3⟩ := hsort _ _ _ _ h3 G2 Δ2 _ hi2 hl2
+  obtain ⟨⟨G3, Δ3, hg3, hf3, hi3, hx3, hq3⟩, hp3⟩ := NeedsBE.sort_spec W names _ _ _ _ h3 G2 Δ2 _ hi2 hl2
   obtain ⟨hv, hi⟩ := hq3 v rfl
   refine ⟨⟨G3, Δ3, hg1.trans (hg2.trans hg3 hx2) hx1, hf1.trans (hf2.trans hf3), hi3,
     hx1.trans (hx2.trans hx3), fun w hw => ?_⟩, hp1.trans (hp2.trans hp3)⟩

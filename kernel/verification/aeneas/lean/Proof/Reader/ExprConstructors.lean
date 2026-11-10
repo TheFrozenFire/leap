@@ -68,7 +68,7 @@ private theorem expr_record_insert {before : parse.Input} {tables : RecordTables
 /-- Committing a successfully imported expression extends precisely its source index and preserves every coverage field. -/
 theorem expr_import_tables {before after : parse.Input} {tables : RecordTables}
     {ix : ingest.Index} {index : Nat} {node : expr_ast.Node} {source value : ConLeche.Expr}
-    (ht : RecordTablesRead before tables) (hv : IndexValue ix index)
+    (ht : RecordTablesRead before tables) (storage : ArenaWF before.t.scope.nodes) (hv : IndexValue ix index)
     (hf : tables.exprs index = none)
     (hr : Terms.NodeReads before.t before.env noLocals node value) (ha : SyntaxAgrees source value)
     (h : (do
@@ -85,13 +85,13 @@ theorem expr_import_tables {before after : parse.Input} {tables : RecordTables}
   clear h
   obtain ⟨map, hm, h⟩ := step
   cases Result.ok_injective h
-  obtain ⟨he, hread⟩ := import_node_reads hr hi
+  obtain ⟨he, hread⟩ := import_node_reads storage hr hi
   exact expr_record_insert ht hv hf he hread ha hm
 
 /-- Every resolved nonconstant constructor is committed with its original syntax, up to universe normalization. -/
 theorem expr_constructor_tables {before after : parse.Input} {tables : RecordTables}
     {ix : ingest.Index} {index : Nat} {record : ingest.ExprRecord} {source : ConLeche.Expr}
-    (ht : RecordTablesRead before tables) (hv : IndexValue ix index)
+    (ht : RecordTablesRead before tables) (storage : ArenaWF before.t.scope.nodes) (hv : IndexValue ix index)
     (hf : tables.exprs index = none) (hr : ExprRecordReads tables record source)
     (h : parse.Input.expr_record before ix record = ok (.Ok (), after)) :
     RecordTablesRead after
@@ -105,7 +105,7 @@ theorem expr_constructor_tables {before after : parse.Input} {tables : RecordTab
     cases duplicate with
     | true => obtain ⟨_, _, h⟩ := bind_eq_ok h; simp at h
     | false =>
-      exact expr_import_tables ht hv hf (.bound) (.bvar _) h
+      exact expr_import_tables ht storage hv hf (.bound) (.bvar _) h
   | @sort arg ai u ha hs =>
     unfold parse.Input.expr_record at h
     have step := bind_eq_ok h
@@ -123,7 +123,7 @@ theorem expr_constructor_tables {before after : parse.Input} {tables : RecordTab
         obtain ⟨original, U, hsource, hreadU, hagreeU⟩ := level_index_reads ht ha hl
         have he : original = _ := Option.some.inj (hsource.symm.trans hs)
         subst original
-        exact expr_import_tables ht hv hf (.sort hreadU) (.sort hagreeU) h
+        exact expr_import_tables ht storage hv hf (.sort hreadU) (.sort hagreeU) h
   | @app f a fi ai F A hfi hai hF hA =>
     unfold parse.Input.expr_record at h
     have step := bind_eq_ok h
@@ -150,7 +150,7 @@ theorem expr_constructor_tables {before after : parse.Input} {tables : RecordTab
           obtain ⟨original, Av, hsource, hreadAv, hagreeAv⟩ := expr_index_reads ht hai hl
           have he : original = _ := Option.some.inj (hsource.symm.trans hA)
           subst original
-          exact expr_import_tables ht hv hf (.app hreadFv hreadAv) (.app hagreeFv hagreeAv) h
+          exact expr_import_tables ht storage hv hf (.app hreadFv hreadAv) (.app hagreeFv hagreeAv) h
   | @lam nm d b ni di bi nmSource D B hn hd hb hsN hsD hsB =>
     unfold parse.Input.expr_record at h
     have step := bind_eq_ok h
@@ -183,7 +183,7 @@ theorem expr_constructor_tables {before after : parse.Input} {tables : RecordTab
             obtain ⟨original, Bv, hsource, hreadBv, hagreeBv⟩ := expr_index_reads ht hb hl
             have he : original = _ := Option.some.inj (hsource.symm.trans hsB)
             subst original
-            exact expr_import_tables ht hv hf (.lam hreadDv hreadBv) (.lam hagreeDv hagreeBv) h
+            exact expr_import_tables ht storage hv hf (.lam hreadDv hreadBv) (.lam hagreeDv hagreeBv) h
   | @pi nm d b ni di bi nmSource D B hn hd hb hsN hsD hsB =>
     unfold parse.Input.expr_record at h
     have step := bind_eq_ok h
@@ -216,7 +216,7 @@ theorem expr_constructor_tables {before after : parse.Input} {tables : RecordTab
             obtain ⟨original, Bv, hsource, hreadBv, hagreeBv⟩ := expr_index_reads ht hb hl
             have he : original = _ := Option.some.inj (hsource.symm.trans hsB)
             subst original
-            exact expr_import_tables ht hv hf (.pi hreadDv hreadBv) (.pi hagreeDv hagreeBv) h
+            exact expr_import_tables ht storage hv hf (.pi hreadDv hreadBv) (.pi hagreeDv hagreeBv) h
   | @letE nm d v b ni di vi bi nmSource D V B hn hd hvb hb hsN hsD hsV hsB =>
     unfold parse.Input.expr_record at h
     have step := bind_eq_ok h
@@ -258,7 +258,7 @@ theorem expr_constructor_tables {before after : parse.Input} {tables : RecordTab
               obtain ⟨original, Bv, hsource, hreadBv, hagreeBv⟩ := expr_index_reads ht hb hl
               have he : original = _ := Option.some.inj (hsource.symm.trans hsB)
               subst original
-              exact expr_import_tables ht hv hf (.letE hreadDv hreadVv hreadBv) (.letE hagreeDv hagreeVv hagreeBv) h
+              exact expr_import_tables ht storage hv hf (.letE hreadDv hreadVv hreadBv) (.letE hagreeDv hagreeVv hagreeBv) h
   | @proj nm arg ni ai nmSource A field hn ha hsN hsA =>
     unfold parse.Input.expr_record at h
     have step := bind_eq_ok h
@@ -286,7 +286,7 @@ theorem expr_constructor_tables {before after : parse.Input} {tables : RecordTab
           obtain ⟨original, Av, hsource, hreadAv, hagreeAv⟩ := expr_index_reads ht ha hl
           have he : original = _ := Option.some.inj (hsource.symm.trans hsA)
           subst original
-          exact expr_import_tables ht hv hf (.proj hname hreadAv) (.proj hagreeAv) h
+          exact expr_import_tables ht storage hv hf (.proj hname hreadAv) (.proj hagreeAv) h
   | @nat number k hp =>
     unfold parse.Input.expr_record at h
     have step := bind_eq_ok h
@@ -296,7 +296,7 @@ theorem expr_constructor_tables {before after : parse.Input} {tables : RecordTab
     | true => obtain ⟨_, _, h⟩ := bind_eq_ok h; simp at h
     | false =>
       simp only [lift, bind_ok, alloc.sync.Arc.new] at h
-      exact expr_import_tables ht hv hf (.nat hp) (.lit _) h
+      exact expr_import_tables ht storage hv hf (.nat hp) (.lit _) h
   | @str bytes text hp =>
     unfold parse.Input.expr_record at h
     have step := bind_eq_ok h
@@ -313,7 +313,7 @@ theorem expr_constructor_tables {before after : parse.Input} {tables : RecordTab
       have he := string_of_str_reads hp hc
       subst value
       simp only [lift, bind_ok, alloc.sync.Arc.new] at h
-      exact expr_import_tables ht hv hf (.str) (.lit _) h
+      exact expr_import_tables ht storage hv hf (.str) (.lit _) h
 
 end
 end Kernel.Proof.Reader

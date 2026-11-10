@@ -23,6 +23,7 @@ other branches of the erased Arc model. -/
 def SuccessfulLoaderCertificate.reading {version : ReferenceVersion}
     (certificate : SuccessfulLoaderCertificate version) {reference : native.Reference}
     (loaded : native.Reference.load version.source = ok reference) : VersionReading version :=
-  ⟨reference, loaded, certificate.image, certificate.reads reference loaded⟩
+  ⟨reference, loaded, certificate.image, certificate.reads reference loaded,
+    (certificate.packageLayout reference loaded).constructorGroups⟩
 
 end Kernel.Proof.Native

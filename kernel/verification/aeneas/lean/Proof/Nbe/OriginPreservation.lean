@@ -51,7 +51,7 @@ theorem HandlesOK.part {W H R} (h : HandlesOK W H R) {a b} (hp : OriginPart R a 
   | rigid hs => exact (slot _ _ hs).2.2.2
   | localType hs hi =>
     obtain ⟨info, hi', _, ho⟩ := (slot _ _ hs).2.2
-    rw [hi] at hi'; cases hi'; exact ho
+    rw [hi] at hi'; cases hi'; exact ho.1
   | lam hs => exact (slot _ _ hs).2.1
   | pi hs => exact (slot _ _ hs).2.1
   | lamTypeEnv hs => exact (slot _ _ hs).2.2.2.1

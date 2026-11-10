@@ -71,14 +71,14 @@ inductive DecodedExprReads (tables : RecordTables) : ingest.ExprRecord → ConLe
 /-- Every decoded expression constructor preserves complete coverage and adds precisely its resolved source expression. -/
 theorem expr_record_tables {before after : parse.Input} {tables : RecordTables}
     {ix : ingest.Index} {index : Nat} {record : ingest.ExprRecord} {source : ConLeche.Expr}
-    (ht : RecordTablesRead before tables) (hv : IndexValue ix index)
+    (ht : RecordTablesRead before tables) (storage : ArenaWF before.t.scope.nodes) (hv : IndexValue ix index)
     (hf : tables.exprs index = none) (hr : DecodedExprReads tables record source)
     (h : parse.Input.expr_record before ix record = ok (.Ok (), after)) :
     RecordTablesRead after
       {tables with exprs := fun k => if k = index then some source else tables.exprs k} := by
   cases hr with
-  | constructor hr => exact expr_constructor_tables ht hv hf hr h
-  | const hn hs hu => exact const_record_tables ht hv hf hn hs hu h
+  | constructor hr => exact expr_constructor_tables ht storage hv hf hr h
+  | const hn hs hu => exact const_record_tables ht storage hv hf hn hs hu h
   | mdata ha hs => exact mdata_record_tables ht hv hf ha hs h
 
 end

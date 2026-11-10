@@ -12,7 +12,7 @@ set_option maxHeartbeats 2000000
 /-- Memo hits preserve the key prefix; guarded misses record prefix-preserving results. -/
 theorem eval_memo_footprint_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
-    (hmeta : NeedsBE.FreeMetadataSpec W names) (hkey : NeedsBE.KeyEnvSpec W names)
+    (hkey : NeedsBE.KeyEnvSpec W names)
     (hkeyp : NeedsBE.KeyEnvPrefixSpec W names) :
     EvalFootprintContract W names (Proof.Core.eval_memo (Proof.Core.body fs)) := by
   intro self env e out h G Δ σ hinv hσ hb hu hterms n hp ht hσp
@@ -85,10 +85,10 @@ theorem eval_memo_footprint_body (W : World) (names : verified_arena.Arena env.N
 /-- Memo evaluation supplies semantic evidence and a compositional local footprint. -/
 theorem eval_memo_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
-    (hmeta : NeedsBE.FreeMetadataSpec W names) (hkey : NeedsBE.KeyEnvSpec W names)
+    (hkey : NeedsBE.KeyEnvSpec W names)
     (hkeyp : NeedsBE.KeyEnvPrefixSpec W names) :
     Contract.eval_memo W names (Proof.Core.body fs) :=
-  ⟨eval_memo_semantics W names fs ih hmeta hkey,
-    eval_memo_footprint_body W names fs ih hmeta hkey hkeyp⟩
+  ⟨eval_memo_semantics W names fs ih hkey,
+    eval_memo_footprint_body W names fs ih hkey hkeyp⟩
 
 end Kernel.Proof.Nbe

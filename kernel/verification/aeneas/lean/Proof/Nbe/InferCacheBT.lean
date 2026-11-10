@@ -1,3 +1,5 @@
+import Proof.Nbe.MemoPrefixTables
+import Proof.Nbe.MemoStoreReads
 import Proof.Nbe.InferCompoundBT
 
 open Aeneas Aeneas.Std Result Kernel Proof.Fixpoint
@@ -6,14 +8,6 @@ namespace Kernel.Proof.Nbe
 
 set_option maxRecDepth 20000
 set_option maxHeartbeats 2000000
-
-/-- Updating only the infer table preserves every store reading. -/
-theorem inferStoreExtendsBT (R : Rd)
-    (infer : table.Table (nbe.V × Std.U32)) :
-    StoreExtends R ⟨R.names, { R.s with infer }, R.environment⟩ :=
-  ⟨.refl _, .refl _, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
-    fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
-    fun _ _ h => h, fun _ _ h => h, .refl _⟩
 
 /-- Replacing the infer table with justified entries preserves all cache evidence. -/
 theorem CacheOK.setInferBT {W G} {R : Rd}
@@ -135,15 +129,17 @@ theorem CacheOK.setInferBT {W G} {R : Rd}
 theorem Inv.setInferBT {W G Δ names} {en : nbe.Engine}
     (h : Inv W G Δ names en)
     (infer : table.Table (nbe.V × Std.U32))
+    (ready : TableClearable infer)
+    (memos : MemoPrefixes W (Rd.ofEngine names {en with s := {en.s with infer}}))
     (hinfer : ∀ (k : Std.U64) (t : nbe.V) (stamp : Std.U32), TableHas infer k (t, stamp) →
       ∃ (env : nbe.EnvId) (e : Std.U32) (σ : CEnv) (τ : CVal), k.val = env.val * 2 ^ 32 + e.val ∧
         EnvRep (Rd.ofEngine names en) env σ ∧ ReadsVal (Rd.ofEngine names en) t τ ∧ ScopedBy σ.Below τ ∧
         UsableBy (G.handles.env env) (G.handles.val t) ∧ InferEvidence W G (G.handles.env env) stamp.val σ e τ) :
     Inv W G Δ names { en with s := { en.s with infer } } := by
   have hx := inferStoreExtendsBT (Rd.ofEngine names en) infer
-  refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, h.store.spines, h.store.universes, h.store.strings, ⟨h.store.bounds.vals, h.store.bounds.envs, h.store.bounds.spines, h.store.bounds.lists⟩⟩,
+  refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, (by first | exact h.store.emptyLevels | exact hx.lvls h.store.emptyLevels), h.store.spines, h.store.universes, h.store.strings, ⟨h.store.bounds.vals, h.store.bounds.envs, h.store.bounds.spines, h.store.bounds.lists⟩, h.store.frameStorage⟩,
     h.cache.setInferBT infer hinfer,
-    ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty, h.handles.localHeads⟩, ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl⟩
+    ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty, h.handles.localHeads, h.handles.unused, h.handles.substRoots⟩, ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl, { h.clearable with infer := ready }, memos, h.localFresh⟩
   · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_, h.frame.termLocals, h.frame.recorded⟩
     · intro i l hl
       obtain ⟨info, term, ht, hi, hidx, hv, hr, he⟩ := h.frame.locals i l hl
@@ -152,7 +148,7 @@ theorem Inv.setInferBT {W G Δ names} {en : nbe.Engine}
       obtain ⟨l, hl, hr⟩ := h.frame.created i ty value v hv
       exact ⟨l, hl, hr.mono hx⟩
   · refine ⟨h.world.nameKeys, ?_, h.world.levels, h.world.decls, h.world.installer,
-      h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment⟩
+      h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment, h.world.constructorFields, h.world.declarationUniverses⟩
     intro view e n hv hn
     cases Result.ok_injective hv
     exact h.world.terms _ e n rfl hn
@@ -288,6 +284,7 @@ theorem CacheOK.setConstInferBT {W G} {R : Rd}
 theorem Inv.setConstInferBT {W G Δ names} {en : nbe.Engine}
     (h : Inv W G Δ names en)
     (const_infer : table.Table (nbe.V × nbe.List × Std.U32))
+    (ready : TableClearable const_infer)
     (hconstInfer : ∀ (k : Std.U64) (t : nbe.V) (l : nbe.List) (checked : Std.U32), TableHas const_infer k (t, l, checked) →
       ∃ (subst e n : Std.U32) (tus : expr_ast.universe_args.UniverseArgs) (ls : List Lvl)
         (f : Assign → Assign) (τ : CVal), k.val = subst.val * 2 ^ 32 + e.val ∧
@@ -297,9 +294,9 @@ theorem Inv.setConstInferBT {W G Δ names} {en : nbe.Engine}
         ∀ σ : CEnv, σ.subst = f → InferEvidence W G .independent checked.val σ e τ) :
     Inv W G Δ names { en with s := { en.s with const_infer } } := by
   have hx := const_inferStoreExtendsBT (Rd.ofEngine names en) const_infer
-  refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, h.store.spines, h.store.universes, h.store.strings, ⟨h.store.bounds.vals, h.store.bounds.envs, h.store.bounds.spines, h.store.bounds.lists⟩⟩,
+  refine ⟨?_, h.current, h.scope, ?_, ⟨h.store.extended, h.store.classes, h.store.emptySpine, h.store.rootEnv.mono hx, (by first | exact h.store.emptyLevels | exact hx.lvls h.store.emptyLevels), h.store.spines, h.store.universes, h.store.strings, ⟨h.store.bounds.vals, h.store.bounds.envs, h.store.bounds.spines, h.store.bounds.lists⟩, h.store.frameStorage⟩,
     h.cache.setConstInferBT const_infer hconstInfer,
-    ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty, h.handles.localHeads⟩, ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl⟩
+    ⟨h.handles.slots, h.handles.envs, h.handles.spines, h.handles.root, h.handles.empty, h.handles.localHeads, h.handles.unused, h.handles.substRoots⟩, ⟨h.termScopes.declarations, h.termScopes.closures, h.termScopes.localHeads⟩, h.prefixes.transfer hx rfl rfl, h.termStore, h.termRoots.congr rfl rfl rfl rfl, { h.clearable with constInfer := ready }, (by first | exact h.memoPrefixes | exact h.memoPrefixes.of_eq (by assumption) rfl rfl rfl rfl), h.localFresh⟩
   · refine ⟨h.frame.depth, h.frame.scope, h.frame.params, h.frame.context, ?_, h.frame.rigidFree, ?_, h.frame.termLocals, h.frame.recorded⟩
     · intro i l hl
       obtain ⟨info, term, ht, hi, hidx, hv, hr, he⟩ := h.frame.locals i l hl
@@ -308,7 +305,7 @@ theorem Inv.setConstInferBT {W G Δ names} {en : nbe.Engine}
       obtain ⟨l, hl, hr⟩ := h.frame.created i ty value v hv
       exact ⟨l, hl, hr.mono hx⟩
   · refine ⟨h.world.nameKeys, ?_, h.world.levels, h.world.decls, h.world.installer,
-      h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment⟩
+      h.world.known, h.world.natOp, h.world.authorized, h.world.levelsComplete, h.world.natConstructors, h.world.storage, h.world.environment, h.world.constructorFields, h.world.declarationUniverses⟩
     intro view e n hv hn
     cases Result.ok_injective hv
     exact h.world.terms _ e n rfl hn

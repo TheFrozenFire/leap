@@ -103,7 +103,7 @@ theorem normalize_zero {names source i u} (hw : LevelArenaWF names source)
     rw [verified_universe.normalize.eq_def] at h
     simp only [lift, bind_ok] at h
     obtain ⟨o, ho, h⟩ := bind_eq_ok h
-    have he := arena_try_get ho
+    have he := arena_try_get ho hw.storage
     simp only [U32.cast_Usize_val_eq, hi] at he
     rw [← he] at h
     simpa [zeroPoly, alloc.vec.Vec.from, alloc.slice.Slice.into_vec, Std.Array.to_slice, Std.Array.make] using
@@ -119,7 +119,7 @@ theorem normalize_zero {names source i u} (hw : LevelArenaWF names source)
     rw [verified_universe.normalize.eq_def] at h
     simp only [lift, bind_ok] at h
     obtain ⟨o, ho, h⟩ := bind_eq_ok h
-    have he := arena_try_get ho
+    have he := arena_try_get ho hw.storage
     simp only [U32.cast_Usize_val_eq, hi] at he
     rw [← he] at h
     simp only [show ¬ left ≥ index by scalar_tac,
@@ -138,7 +138,7 @@ theorem normalize_zero {names source i u} (hw : LevelArenaWF names source)
     rw [verified_universe.normalize.eq_def] at h
     simp only [lift, bind_ok] at h
     obtain ⟨o, ho, h⟩ := bind_eq_ok h
-    have he := arena_try_get ho
+    have he := arena_try_get ho hw.storage
     simp only [U32.cast_Usize_val_eq, hi] at he
     rw [← he] at h
     simp only [show ¬ left ≥ index by scalar_tac,
@@ -189,7 +189,7 @@ theorem level_eq_zero_complete {names self a b u answer}
     answer = true ↔ ∀ φ, ConLeche.Level.eval φ u = 0 := by
   constructor
   · intro ht; subst answer
-    exact level_eq_sound hu hz h
+    exact level_eq_sound hw hu hz h
   · intro hsem
     exact equivalent_zero_complete hw hu hz (hsem _) rfl h
 

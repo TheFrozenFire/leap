@@ -49,7 +49,7 @@ private theorem vector_index {α : Type} {values : alloc.vec.Vec α} {index valu
 
 /-- The supplied-rule comparison loop produces one flag per right-hand side and justifies every positive flag using the shared structural-comparison memo. -/
 theorem supplied_rule_flags (environment : env.Environment) (locals : U32 → Option ConLeche.Expr)
-    (input : parse.Input) (rules : alloc.vec.Vec env.Rule) (rhss : alloc.vec.Vec U32) :
+    (input : parse.Input) (storage : ArenaWF input.t.scope.nodes) (rules : alloc.vec.Vec env.Rule) (rhss : alloc.vec.Vec U32) :
     ∀ iter seen flags result,
       iter.start.val = flags.val.length → iter.«end».val = rhss.val.length →
       iter.start.val ≤ iter.«end».val →
@@ -73,7 +73,7 @@ theorem supplied_rule_flags (environment : env.Environment) (locals : U32 → Op
       obtain ⟨rule, he, h⟩ := bind_eq_ok h
       obtain ⟨⟨flag, seen'⟩, hs, h⟩ := bind_eq_ok h
       obtain ⟨flags', hp, h⟩ := bind_eq_ok h
-      obtain ⟨memo', same⟩ := same_term_spec input.t environment locals _ _ _ _ _ memo hs
+      obtain ⟨memo', same⟩ := same_term_spec input.t environment locals storage _ _ _ _ _ memo hs
       have rhsAt := vector_index hr
       have ruleAt := vector_index he
       have pushed := pushed_values hp

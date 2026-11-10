@@ -164,65 +164,68 @@ private theorem levelGraph_unchanged {m out : native.Match}
     (fun p hp => by simpa only [he] using hp)
 
 private theorem ExprNodes.local {m out : native.Match} {a b u v}
-    (hn : ExprNodes m a b u v) (hf : MatchFrame m out)
+    (hn : ExprNodes m a b u v) (storage : MatchStorage m) (hf : MatchFrame m out)
     (hp : ExprNodePair out (fun a b => (a, b) ∈ cacheKeys out.expressions)
       (fun a b => (a, b) ∈ cacheKeys out.levels) u v) :
-    ExprLocal out (cacheKeys out.expressions) (cacheKeys out.levels) a b :=
-  ⟨u, v, by simpa only [hf.1] using hn.1, by simpa only [hf.2.2.1] using hn.2, hp⟩
+    ExprLocal out (cacheKeys out.expressions) (cacheKeys out.levels) a b := by
+  have hca : (UScalar.cast .Usize a).val = a.val := by scalar_tac
+  have hcb : (UScalar.cast .Usize b).val = b.val := by scalar_tac
+  exact ⟨u, v, by simpa only [hca, hf.1] using Levels.arena_get hn.1 storage.actualNodes,
+    by simpa only [hcb, hf.2.2.1] using Levels.arena_get hn.2 storage.referenceNodes, hp⟩
 
 /-- Successful finite expression traces close all their new expression holes
 and preserve a closed universe graph. -/
 theorem ExprTrace.graph {m out : native.Match} {a b} (ht : ExprTrace m a b out) :
-    ∀ holes, ExprGraphOpen m holes → LevelGraphOpen m [] →
+    MatchStorage m → ∀ holes, ExprGraphOpen m holes → LevelGraphOpen m [] →
       ExprGraphOpen out holes ∧ LevelGraphOpen out [] := by
   induction ht with
   | hit hi =>
-    intro holes hg hl
+    intro storage holes hg hl
     exact ⟨hg.hit hi, levelGraph_unchanged hl ⟨rfl, rfl, rfl, rfl, rfl⟩ rfl⟩
   | bound hi hn | str hi hn =>
-    intro holes hg hl
-    refine ⟨(hg.insert hi).close (hn.local ⟨rfl, rfl, rfl, rfl, rfl⟩ ?_),
+    intro storage holes hg hl
+    refine ⟨(hg.insert hi).close (hn.local storage ⟨rfl, rfl, rfl, rfl, rfl⟩ ?_),
       levelGraph_unchanged hl ⟨rfl, rfl, rfl, rfl, rfl⟩ rfl⟩
     first | exact .bound | exact .str
   | nat hi hn _ =>
-    intro holes hg hl
-    exact ⟨(hg.insert hi).close (hn.local ⟨rfl, rfl, rfl, rfl, rfl⟩ .nat),
+    intro storage holes hg hl
+    exact ⟨(hg.insert hi).close (hn.local storage ⟨rfl, rfl, rfl, rfl, rfl⟩ .nat),
       levelGraph_unchanged hl ⟨rfl, rfl, rfl, rfl, rfl⟩ rfl⟩
   | sort hi hn child =>
-    intro holes hg hl
-    have hl' := child.graph [] (levelGraph_unchanged hl ⟨rfl, rfl, rfl, rfl, rfl⟩ rfl)
+    intro storage holes hg hl
+    have hl' := child.graph (storage.frame ⟨rfl, rfl, rfl, rfl, rfl⟩) [] (levelGraph_unchanged hl ⟨rfl, rfl, rfl, rfl, rfl⟩ rfl)
     exact ⟨((hg.insert hi).levels child.growth child.memo.expressions).close
-      (hn.local (MatchFrame.trans ⟨rfl, rfl, rfl, rfl, rfl⟩ child.frame) (.sort child.memo.records)), hl'⟩
+      (hn.local storage (MatchFrame.trans ⟨rfl, rfl, rfl, rfl, rfl⟩ child.frame) (.sort child.memo.records)), hl'⟩
   | const hi hn hd hname hlen seq =>
-    intro holes hg hl
-    have hl' := seq.graph (levelGraph_unchanged hl ⟨rfl, rfl, rfl, rfl, rfl⟩ rfl)
+    intro storage holes hg hl
+    have hl' := seq.graph (storage.frame ⟨rfl, rfl, rfl, rfl, rfl⟩) (levelGraph_unchanged hl ⟨rfl, rfl, rfl, rfl, rfl⟩ rfl)
     refine ⟨((hg.insert hi).levels seq.growth seq.memo.2.1).close
-      (hn.local (?_) (.const ?_ hlen seq.memo.2.2.2)), hl'⟩
+      (hn.local storage (?_) (.const ?_ hlen seq.memo.2.2.2)), hl'⟩
     · exact (MatchFrame.trans ⟨rfl, rfl, rfl, rfl, rfl⟩ seq.frame)
     · simpa only [native.Match.name, seq.frame.2.1, seq.frame.2.2.1] using hname
   | app hi hn left right ih₁ ih₂ | lam hi hn left right ih₁ ih₂ | pi hi hn left right ih₁ ih₂ =>
-    intro holes hg hl
-    obtain ⟨he₁, hl₁⟩ := ih₁ _ (hg.insert hi) (levelGraph_unchanged hl ⟨rfl, rfl, rfl, rfl, rfl⟩ rfl)
-    obtain ⟨he₂, hl₂⟩ := ih₂ _ he₁ hl₁
-    refine ⟨he₂.close (hn.local (?_) ?_), hl₂⟩
+    intro storage holes hg hl
+    obtain ⟨he₁, hl₁⟩ := ih₁ (storage.frame ⟨rfl, rfl, rfl, rfl, rfl⟩) _ (hg.insert hi) (levelGraph_unchanged hl ⟨rfl, rfl, rfl, rfl, rfl⟩ rfl)
+    obtain ⟨he₂, hl₂⟩ := ih₂ (storage.frame ((MatchFrame.trans ⟨rfl, rfl, rfl, rfl, rfl⟩ left.growth.1.frame))) _ he₁ hl₁
+    refine ⟨he₂.close (hn.local storage (?_) ?_), hl₂⟩
     · exact (MatchFrame.trans ⟨rfl, rfl, rfl, rfl, rfl⟩ left.growth.1.frame).trans right.growth.1.frame
     · first
       | exact .app (right.growth.1.expressions _ left.growth.2) right.growth.2
       | exact .lam (right.growth.1.expressions _ left.growth.2) right.growth.2
       | exact .pi (right.growth.1.expressions _ left.growth.2) right.growth.2
   | letE hi hn first second third ih₁ ih₂ ih₃ =>
-    intro holes hg hl
-    obtain ⟨he₁, hl₁⟩ := ih₁ _ (hg.insert hi) (levelGraph_unchanged hl ⟨rfl, rfl, rfl, rfl, rfl⟩ rfl)
-    obtain ⟨he₂, hl₂⟩ := ih₂ _ he₁ hl₁
-    obtain ⟨he₃, hl₃⟩ := ih₃ _ he₂ hl₂
-    exact ⟨he₃.close (hn.local
+    intro storage holes hg hl
+    obtain ⟨he₁, hl₁⟩ := ih₁ (storage.frame ⟨rfl, rfl, rfl, rfl, rfl⟩) _ (hg.insert hi) (levelGraph_unchanged hl ⟨rfl, rfl, rfl, rfl, rfl⟩ rfl)
+    obtain ⟨he₂, hl₂⟩ := ih₂ (storage.frame ((MatchFrame.trans ⟨rfl, rfl, rfl, rfl, rfl⟩ first.growth.1.frame))) _ he₁ hl₁
+    obtain ⟨he₃, hl₃⟩ := ih₃ (storage.frame (((MatchFrame.trans ⟨rfl, rfl, rfl, rfl, rfl⟩ first.growth.1.frame).trans second.growth.1.frame))) _ he₂ hl₂
+    exact ⟨he₃.close (hn.local storage
       (((MatchFrame.trans ⟨rfl, rfl, rfl, rfl, rfl⟩ first.growth.1.frame).trans second.growth.1.frame).trans third.growth.1.frame)
       (.letE (third.growth.1.expressions _ (second.growth.1.expressions _ first.growth.2))
         (third.growth.1.expressions _ second.growth.2) third.growth.2)), hl₃⟩
   | proj hi hn hd hname child ih =>
-    intro holes hg hl
-    obtain ⟨he, hl'⟩ := ih _ (hg.insert hi) (levelGraph_unchanged hl ⟨rfl, rfl, rfl, rfl, rfl⟩ rfl)
-    refine ⟨he.close (hn.local
+    intro storage holes hg hl
+    obtain ⟨he, hl'⟩ := ih (storage.frame ⟨rfl, rfl, rfl, rfl, rfl⟩) _ (hg.insert hi) (levelGraph_unchanged hl ⟨rfl, rfl, rfl, rfl, rfl⟩ rfl)
+    refine ⟨he.close (hn.local storage
       (MatchFrame.trans ⟨rfl, rfl, rfl, rfl, rfl⟩ child.growth.1.frame)
       (.proj ?_ child.growth.2)), hl'⟩
     simpa only [native.Match.name, child.growth.1.frame.2.1, child.growth.1.frame.2.2.1] using hname
@@ -231,6 +234,9 @@ theorem ExprTrace.graph {m out : native.Match} {a b} (ht : ExprTrace m a b out) 
 positional instantiation of bound universe parameters. Both input memos may
 already contain locally checked pairs from the declaration's earlier checks. -/
 theorem match_expr_bound_readings {m out : native.Match} {a b : U32}
+    (storage : MatchStorage m)
+    (nameStorage : Spec.ArenaWF m.env.name_keys)
+    (referenceNameStorage : Spec.ArenaWF m.reference.input.env.name_keys)
     (hg : ExprGraphOpen m []) (hl : LevelGraphOpen m [])
     (h : native.Match.expr m a b = ok (true, out))
     {ps qs : List ConLeche.Name}
@@ -245,12 +251,13 @@ theorem match_expr_bound_readings {m out : native.Match} {a b : U32}
     (us : List ConLeche.Level) (hu : us.length = ps.length) :
     A.instantiateLevelParams ps us = B.instantiateLevelParams qs us := by
   have ht := match_expr_trace _ _ _ _ h
-  obtain ⟨hout, hlout⟩ := ht.graph [] hg hl
+  obtain ⟨hout, hlout⟩ := ht.graph storage [] hg hl
   have he : ExprGraph out (cacheKeys out.expressions) (cacheKeys out.levels) :=
     fun p q hm => hout p q hm (by simp)
   have hle : LevelGraph out (cacheKeys out.levels) := fun p q hm => hlout p q hm (by simp)
   rcases ht.growth.1.frame with ⟨hactual, henv, href, hparams, hrefparams⟩
-  exact he.reads hle (by simpa only [henv] using hia) (by simpa only [href] using hib)
+  exact he.reads hle (by simpa only [henv] using nameStorage)
+    (by simpa only [href] using referenceNameStorage) (by simpa only [henv] using hia) (by simpa only [href] using hib)
     (by simpa only [henv, hparams] using hp) (by simpa only [href, hrefparams] using hq)
     (by simpa only [henv, hactual] using ha) (by simpa only [href] using hb)
     ht.growth.2 us hu

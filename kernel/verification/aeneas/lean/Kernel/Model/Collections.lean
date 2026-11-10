@@ -1183,3 +1183,26 @@ theorem FiniteMap.lookup_erase_other (m : FiniteMap K V) (k q : K) (h : q ≠ k)
   simp [smallvec.SmallVec.from_slice, alloc.vec.Vec.val]
 
 end Kernel.Model
+
+/-- Set removal uses the supplied Rust borrowing and equality dictionaries and
+preserves the original capacity, as map removal does. -/
+@[rust_fun "std::collections::hash::set::{std::collections::hash::set::HashSet<@T, @S, @A>}::remove"]
+def std.collections.hash.set.HashSet.remove
+    {T S A Q H : Type} (eqT : core.cmp.Eq T) (hashT : core.hash.Hash T)
+    (build : core.hash.BuildHasher S H) (borrow : core.borrow.Borrow T Q)
+    (hashQ : core.hash.Hash Q) (eqQ : core.cmp.Eq Q)
+    (set : std.collections.hash.set.HashSet T S A) (key : Q) :
+    Result (Bool × std.collections.hash.set.HashSet T S A) := do
+  let (old, map) ← std.collections.hash.map.HashMap.remove eqT hashT build borrow hashQ eqQ set.map key
+  ok (old.isSome, ⟨map⟩)
+
+/-- Cloning a set clones its keys through the Rust dictionary. The unit map
+payload is unchanged; allocation capacity follows the map clone model. -/
+@[rust_fun "std::collections::hash::set::{core::clone::Clone<std::collections::hash::set::HashSet<@T, @S, @A>>}::clone"]
+def std.collections.hash.set.HashSet.Insts.CoreCloneClone.clone
+    {T S A : Type} (cloneT : core.clone.Clone T) (cloneS : core.clone.Clone S)
+    (cloneA : core.clone.Clone A) (set : std.collections.hash.set.HashSet T S A) :
+    Result (std.collections.hash.set.HashSet T S A) := do
+  let map ← std.collections.hash.map.HashMap.Insts.CoreCloneClone.clone
+    cloneT { clone := fun x => ok x, clone_from := fun _ source => ok source } cloneS cloneA set.map
+  ok ⟨map⟩

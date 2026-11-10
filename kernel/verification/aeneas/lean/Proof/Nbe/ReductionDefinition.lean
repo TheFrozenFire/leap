@@ -53,7 +53,7 @@ theorem Inv.setUnfolded {W G Δ names} {en : nbe.Engine} {n levels value old mem
       Evidence W G.locals .independent (.eval (CEnv.root d.params us) body a)) :
     Inv W G Δ names { en with s := { en.s with unfolded := memo } } := by
   have hx := StoreExtends.setUnfolded (Rd.ofEngine names en) memo
-  refine ⟨?_, hinv.current, hinv.scope, ?_, ?_, ?_, ?_, ⟨hinv.termScopes.declarations, hinv.termScopes.closures, hinv.termScopes.localHeads⟩, hinv.prefixes.transfer hx rfl rfl, hinv.termStore, hinv.termRoots.congr rfl rfl rfl rfl⟩
+  refine ⟨?_, hinv.current, hinv.scope, ?_, ?_, ?_, ?_, ⟨hinv.termScopes.declarations, hinv.termScopes.closures, hinv.termScopes.localHeads⟩, hinv.prefixes.transfer hx rfl rfl, hinv.termStore, hinv.termRoots.congr rfl rfl rfl rfl, { hinv.clearable with }, (by first | exact hinv.memoPrefixes | exact hinv.memoPrefixes.of_eq (by assumption) rfl rfl rfl rfl), hinv.localFresh⟩
   · refine ⟨hinv.frame.depth, hinv.frame.scope, hinv.frame.params, hinv.frame.context,
       ?_, hinv.frame.rigidFree, ?_, hinv.frame.termLocals, hinv.frame.recorded⟩
     · intro i l hl
@@ -63,11 +63,11 @@ theorem Inv.setUnfolded {W G Δ names} {en : nbe.Engine} {n levels value old mem
       obtain ⟨l, hl, hr⟩ := hinv.frame.created i ty value v hv
       exact ⟨l, hl, hr.mono hx⟩
   · refine ⟨hinv.world.nameKeys, ?_, hinv.world.levels, hinv.world.decls,
-      hinv.world.installer, hinv.world.known, hinv.world.natOp, hinv.world.authorized, hinv.world.levelsComplete, hinv.world.natConstructors, hinv.world.storage, hinv.world.environment⟩
+      hinv.world.installer, hinv.world.known, hinv.world.natOp, hinv.world.authorized, hinv.world.levelsComplete, hinv.world.natConstructors, hinv.world.storage, hinv.world.environment, hinv.world.constructorFields, hinv.world.declarationUniverses⟩
     intro view e node hv hn
     cases Result.ok_injective hv
     exact hinv.world.terms _ e node rfl hn
-  · exact ⟨hinv.store.extended, hinv.store.classes, hinv.store.emptySpine, hinv.store.rootEnv.mono hx, hinv.store.spines, hinv.store.universes, hinv.store.strings, ⟨hinv.store.bounds.vals, hinv.store.bounds.envs, hinv.store.bounds.spines, hinv.store.bounds.lists⟩⟩
+  · exact ⟨hinv.store.extended, hinv.store.classes, hinv.store.emptySpine, hinv.store.rootEnv.mono hx, (by first | exact hinv.store.emptyLevels | exact hx.lvls hinv.store.emptyLevels), hinv.store.spines, hinv.store.universes, hinv.store.strings, ⟨hinv.store.bounds.vals, hinv.store.bounds.envs, hinv.store.bounds.spines, hinv.store.bounds.lists⟩, hinv.store.frameStorage⟩
   · have h := hinv.cache
     refine {
     types := fun v t ht => by
@@ -182,7 +182,7 @@ theorem Inv.setUnfolded {W G Δ names} {en : nbe.Engine} {n levels value old mem
       exact ⟨us, d, body, hints, a, hx.lvls hl, ha.mono hx, hb, hd, hk, hs, hn, ho, hev⟩
 
   · exact ⟨hinv.handles.slots, hinv.handles.envs, hinv.handles.spines, hinv.handles.root,
-      hinv.handles.empty, hinv.handles.localHeads⟩
+      hinv.handles.empty, hinv.handles.localHeads, hinv.handles.unused, hinv.handles.substRoots⟩
 
 /-- Definition evaluation and memo replay produce independent, scoped body evaluations. -/
 theorem definition_body (W : World) (names : verified_arena.Arena env.NameKey)
@@ -201,7 +201,7 @@ theorem definition_body (W : World) (names : verified_arena.Arena env.NameKey)
       hinv.cache.unfolded n levels v hm
     have he := Rd.LvlsReads.functional hus hus'
     subst us'
-    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, StoreExtends.refl _,
+    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, EngineExtends.refl _,
       fun opt hop r hr => by
         cases hop; cases hr
         exact ⟨a, ha, fun k _ => hb k, by rw [hu]; exact LocalOrigin.Refines.refl _,
@@ -215,31 +215,31 @@ theorem definition_body (W : World) (names : verified_arena.Arena env.NameKey)
     | Err err =>
       dsimp! at h
       cases Result.ok_injective h
-      exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, StoreExtends.refl _,
+      exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, EngineExtends.refl _,
         fun _ hv => by cases hv⟩
     | Ok decl =>
       obtain ⟨di, hdi, hread⟩ := hinv.world.declRead hdecl
       cases hk : decl.kind <;> simp only [hk] at h
       all_goals try
         cases Result.ok_injective h
-        exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, StoreExtends.refl _,
+        exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, EngineExtends.refl _,
           fun opt hop _ hr => by cases hop; cases hr⟩
       rename_i value hints
       split at h
       · cases Result.ok_injective h
-        exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, StoreExtends.refl _,
+        exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, EngineExtends.refl _,
           fun opt hop _ hr => by cases hop; cases hr⟩
       · rename_i hsafe1
         split at h
         · cases Result.ok_injective h
-          exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, StoreExtends.refl _,
+          exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, EngineExtends.refl _,
             fun opt hop _ hr => by cases hop; cases hr⟩
         · rename_i hsafe2
           obtain ⟨ls, hls, h⟩ := bind_eq_ok h
           have hrs := view_levels_spec hus hls
           split at h
           · cases Result.ok_injective h
-            exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, StoreExtends.refl _,
+            exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, EngineExtends.refl _,
               fun opt hop _ hr => by cases hop; cases hr⟩
           · rename_i hlen
             have hkind : di.kind = .Definition value hints := hread.kind.trans hk
@@ -252,7 +252,7 @@ theorem definition_body (W : World) (names : verified_arena.Arena env.NameKey)
               exact hread.params.length_eq.symm.trans (hh.trans hrs.length_eq)
             obtain ⟨⟨r1, en1⟩, hsubst, h⟩ := bind_eq_ok h
             obtain ⟨G1, Δ1, hg1, hfg1, hinv1, hx1, hq1⟩ :=
-              hroot self n levels _ hsubst G Δ us di hinv hus hdi
+              hroot self n levels _ hsubst G Δ us di hinv hus hdi harity
             cases r1 with
             | Err err =>
               dsimp! at h
@@ -287,7 +287,7 @@ theorem definition_body (W : World) (names : verified_arena.Arena env.NameKey)
                 have hmem := hinv2.setUnfolded hi
                   ⟨us, di, value, hints, a, (hx1.trans hx2).lvls hus, ha, hclosed, hdi, hkind,
                     hsafe, harity, horig, hat.evidence trivial⟩
-                exact ⟨G2, Δ2, hg1.trans hg2 hx1, hfg1.trans hfg2, hmem, (hx1.trans hx2).trans (StoreExtends.setUnfolded _ memo),
+                exact ⟨G2, Δ2, hg1.trans hg2 hx1, hfg1.trans hfg2, hmem, (hx1.trans hx2).trans (StoreExtends.setUnfolded _ memo).issued,
                   fun opt hop r hr => by
                     cases hop; cases hr
                     exact ⟨a, ha.mono (StoreExtends.setUnfolded _ memo), fun k _ => hclosed k, hu,

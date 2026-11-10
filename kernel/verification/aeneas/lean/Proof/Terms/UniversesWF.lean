@@ -10,7 +10,7 @@ theorem TermsWF.universes {t env locals u'} (hw : TermsWF t env locals)
     (hu : Kernel.Proof.Levels.UniversesWF env.name_keys u')
     (he : ArenaExtends t.u.levels u'.levels) : TermsWF {t with u := u'} env locals := by
   have hg : ReadingExtends t {t with u := u'} env env := ⟨.refl _, he, .refl _⟩
-  refine ⟨hu, hw.lengths, hw.earlier, ?_, ?_⟩
+  refine ⟨hu, hw.lengths, hw.earlier, ?_, ?_, hw.nodes, hw.metas⟩
   · intro i node hi
     obtain ⟨x, hr⟩ := hw.reads i node hi
     exact ⟨x, hr.mono hg⟩
@@ -29,7 +29,7 @@ theorem terms_level_wf {t env locals node u result t'}
   unfold term.Terms.level at h
   obtain ⟨⟨i, univs⟩, hu, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
-  obtain ⟨he, hr'⟩ := Kernel.Proof.Levels.level_spec hr hu
+  obtain ⟨he, hr'⟩ := Kernel.Proof.Levels.level_spec hw.levels.storage hr hu
   exact ⟨hw.universes (Kernel.Proof.Levels.level_wf hw.levels hr hu) he, ⟨.refl _, he, .refl _⟩, hr'⟩
 
 /-- Universe successor preserves the term invariant. -/

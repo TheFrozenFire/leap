@@ -46,4 +46,35 @@ theorem store_clear_root {s s' : nbe.Store} {names environment}
   simp only [alloc.vec.Vec.clear, bind_ok] at h
   repeat' (first | exact store_init_root rfl h | obtain ⟨x, hx, h⟩ := bind_eq_ok h)
 
+/-- Initialization installs the empty level list at identity zero. -/
+theorem store_init_emptyLevels {s s' : nbe.Store} {names environment}
+    (hl : s.lists.val = []) (h : nbe.Store.init s = ok s') :
+    Rd.LvlsReads ⟨names, s', environment⟩ 0#u32 [] := by
+  unfold nbe.Store.init at h
+  simp only [nbe.Slot.new, lift, bind_ok] at h
+  obtain ⟨vals, _, h⟩ := bind_eq_ok h
+  obtain ⟨nodes, _, h⟩ := bind_eq_ok h
+  obtain ⟨envs, _, h⟩ := bind_eq_ok h
+  obtain ⟨lists, hlists, h⟩ := bind_eq_ok h
+  obtain ⟨ids, _, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  have hv := vec_push hlists
+  rw [hl, List.nil_append] at hv
+  exact ⟨(Std.Array.empty U32).to_slice, by simp [hv], .nil⟩
+
+/-- Default store construction establishes the reserved empty level-list reading. -/
+theorem store_default_emptyLevels {s : nbe.Store} {names environment}
+    (h : nbe.Store.Insts.CoreDefaultDefault.default = ok s) :
+    Rd.LvlsReads ⟨names, s, environment⟩ 0#u32 [] := by
+  unfold nbe.Store.Insts.CoreDefaultDefault.default at h
+  simp only [alloc.vec.Vec.Insts.CoreDefaultDefault.default, alloc.vec.Vec.new, bind_ok] at h
+  repeat' (first | exact store_init_emptyLevels rfl h | obtain ⟨x, hx, h⟩ := bind_eq_ok h)
+
+/-- Clearing reinstalls the reserved empty level-list reading. -/
+theorem store_clear_emptyLevels {s s' : nbe.Store} {names environment}
+    (h : nbe.Store.clear s = ok s') : Rd.LvlsReads ⟨names, s', environment⟩ 0#u32 [] := by
+  unfold nbe.Store.clear at h
+  simp only [alloc.vec.Vec.clear, bind_ok] at h
+  repeat' (first | exact store_init_emptyLevels rfl h | obtain ⟨x, hx, h⟩ := bind_eq_ok h)
+
 end Kernel.Proof.Nbe

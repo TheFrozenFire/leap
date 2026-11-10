@@ -5,6 +5,15 @@ open Aeneas Aeneas.Std Result Kernel.Proof.Spec
 
 namespace Kernel.Proof.Inductive
 
+/-- Formal universe construction retains the exact term scope arena. -/
+theorem parameter_levels_scope {before after params levels}
+    (run : term.Terms.param_levels before params = ok (levels, after)) :
+    after.scope = before.scope := by
+  unfold term.Terms.param_levels at run
+  obtain ⟨_, _, run⟩ := Proof.Fixpoint.bind_eq_ok run
+  cases Result.ok_injective run
+  rfl
+
 /-- Constructing a declaration's parameter universes extends the term-universe arena, preserves every persistent term-store invariant, and returns the structural parameter levels in declaration order. -/
 theorem parameter_levels_spec {before after environment locals params names levels}
     (hw : Terms.StoreInvariant before environment locals)

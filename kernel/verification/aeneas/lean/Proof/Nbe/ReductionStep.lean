@@ -35,7 +35,7 @@ theorem step_closure_body (W : World) (names : verified_arena.Arena env.NameKey)
   | Var k ty =>
     dsimp! at h
     cases Result.ok_injective h
-    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, StoreExtends.refl _,
+    exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, EngineExtends.refl _,
       fun _ he _ he' => by cases he; cases he'⟩
   | Local lid =>
     cases hh with
@@ -51,7 +51,7 @@ theorem step_closure_body (W : World) (names : verified_arena.Arena env.NameKey)
         simp only [he] at h
         try dsimp! at h
         cases Result.ok_injective h
-        exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, StoreExtends.refl _,
+        exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, EngineExtends.refl _,
           fun _ he _ he' => by cases he; cases he'⟩
       | some value =>
         simp only [he] at h
@@ -85,8 +85,8 @@ theorem step_closure_body (W : World) (names : verified_arena.Arena env.NameKey)
           have hsporig : (G1.handles.spine sp).Refines (G.handles.val v) := by
             rw [hg1.spines sp node hn]
             exact hsorig.2.1
-          have hrels := elims_spec (hsp.mono hx1) hels
-          have horigs := elims_origins hinv1.handles (hsp.mono hx1) hsporig hels
+          have hrels := elims_spec (hsp.mono hx1.toStoreExtends) hels
+          have horigs := elims_origins hinv1.handles (hsp.mono hx1.toStoreExtends) hsporig hels
           have hkey : (CVal.neutral (.loc lid.val info.index.val T info.value) es).Below Δ1.depth := by
             rw [hfg1.depth]; exact hb
           obtain ⟨G2, Δ2, hg2, hfg2, hinv2, hx2, hq2⟩ :=
@@ -121,7 +121,7 @@ theorem step_closure_body (W : World) (names : verified_arena.Arena env.NameKey)
         | exact ih.quot self n levels sp out h G Δ v _ _ es hinv (Or.inl rfl) hv ha hb hu
         | exact ih.quot self n levels sp out h G Δ v _ _ es hinv (Or.inr rfl) hv ha hb hu
         | (cases Result.ok_injective h
-           exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, StoreExtends.refl _,
+           exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, EngineExtends.refl _,
              fun _ he _ he' => by cases he; cases he'⟩)
 
 end Kernel.Proof.Nbe

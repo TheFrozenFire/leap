@@ -1,4 +1,4 @@
-import Proof.Nbe.SemanticSpec
+import Proof.Nbe.SemanticSpecViews
 import Proof.Nbe.Milestone
 import Proof.Nbe.SemanticStorage
 
@@ -6,6 +6,8 @@ open Aeneas Aeneas.Std
 open ConLeche ConLeche.SetModel ConLeche.SetTheory
 
 namespace Kernel.Proof.Nbe
+
+variable {history : Spec.DeclHistory}
 
 /-! # Acceptance cases of the semantic theorems
 
@@ -30,36 +32,47 @@ theorem ValDenotes.rigid_inv {W : World} {R : Reading V} {Δ θ k ty x}
   | spineProj => simp at ha
   | lam | pi | lamType | sort | nat | str => cases ha
 
-/-- **The rigid-head case of `VTypeSound`.** A rigid variable's derived type is
-its recorded type; its value lies in every view that type realizes by leaf
-satisfaction, and the views of the ready type are graded, so it satisfies the
-membership and infer-only clauses, at either grade. -/
-theorem vtypeSound_rigid {W : World} {R : Reading V} (hGV : ReadyViewsGraded W R) {g : Grade}
-    {Δ θ k ty τ x T} (hSW : SemWorld W R) (hFS : FrameSat W R Δ θ)
+/-- **The rigid-head case of `VTypeSound`**, for a graded type that is not a
+λ type. A rigid variable's derived type is its recorded type; its value lies
+in a denotation of that type by leaf satisfaction, a directly witnessed
+selected view is a realization, which means that denotation, and the selected
+views of the ready type are graded, so it satisfies the membership and
+infer-only clauses, at either grade. -/
+theorem vtypeSound_rigid {W : World} {R : Reading V} (hGV : ReadyViewsGraded W R) (hRD : RealizesDenote W R)
+    {g : Grade} {Δ θ k ty τ x κ w T} (hSW : SemWorld history W R) (hFS : FrameSat W R Δ θ)
+    (hΔc : FrameComplete W Δ) (hgty : ValGraded W R Δ θ ty) (hlty : ¬ ty.IsLamType)
+    (hc : CVal.Complete W (.neutral (.rigid k ty) []))
     (hleaf : LeafSat W R Δ θ (.neutral (.rigid k ty) []))
     (ht : VTypeD W Δ g (.neutral (.rigid k ty) []) τ)
     (hx : ValDenotes W R Δ θ (.neutral (.rigid k ty) []) x) (hτ : ReadyTypeSat W R Δ θ τ)
-    (hT : TypeRealizes W Δ R θ τ T) :
+    (hok : ViewCert.OK W Δ κ τ w) (hd : κ.Direct τ) (hT : ViewDen W R Δ κ θ τ T) :
     (g = .full → ValGraded W R Δ θ (.neutral (.rigid k ty) []) ∧ IOMem T x) ∧
       IORelN (CVal.neutral (.rigid k ty) []).IsNeutral T x := by
-  rw [vtype_rigid_inv ht] at hT hτ
+  rw [vtype_rigid_inv ht] at hT hτ hok hd
   rw [hx.rigid_inv]
   have hty : LeafSat W R Δ θ ty := fun h hin => hleaf h (.headTy (.rigid hin))
-  have hm : IOMem T (θ.rigid k ty) := ⟨hGV Δ θ ty T hSW hFS hty hτ hT, hleaf.head T hT⟩
+  have htyC : CVal.Complete W ty := by cases hc with | rigid hty _ _ => exact hty
+  obtain ⟨X, hX, hxX⟩ := hleaf.head
+  have hTX := hRD Δ θ ty T X hSW hFS hty hgty hτ hlty (hT.realizes (fun i l hl => (hFS i l hl).1) hok hd) hX
+  have hm : IOMem T (θ.rigid k ty) := ⟨hGV Δ θ ty κ w T hSW hFS hΔc htyC hty hτ hok hd hT, hTX ▸ hxX⟩
   exact ⟨fun _ => ⟨.gHead, hm⟩, IORelN.of_mem hm⟩
 
-/-- `VTypeSound` holds on every rigid variable, at either grade, given the
-graded-views lemma. -/
+/-- `VTypeSound` holds on every rigid variable of a graded type that is not a
+λ type, at either grade, given the graded-views lemma and realization meeting
+denotation. -/
 theorem vtypeSound_rigid_case (W : World) (R : Reading V) (hGV : ReadyViewsGraded W R)
-    (g : Grade) :
-    ∀ Δ θ k ty τ x T, SemWorld W R → FrameSat W R Δ θ →
+    (hRD : RealizesDenote W R) (g : Grade) :
+    ∀ Δ θ k ty τ x κ w T, SemWorld history W R → FrameSat W R Δ θ → FrameComplete W Δ →
+      ValGraded W R Δ θ ty → ¬ ty.IsLamType →
+      CVal.Complete W (.neutral (.rigid k ty) []) →
       LeafSat W R Δ θ (.neutral (.rigid k ty) []) → VTypeD W Δ g (.neutral (.rigid k ty) []) τ →
       ValDenotes W R Δ θ (.neutral (.rigid k ty) []) x →
       (g = .io → ∃ A, ReadyVal W Δ (.neutral (.rigid k ty) []) A) → ReadyTypeSat W R Δ θ τ →
-      TypeRealizes W Δ R θ τ T →
+      ViewCert.OK W Δ κ τ w → κ.Direct τ → ViewDen W R Δ κ θ τ T →
       (g = .full → ValGraded W R Δ θ (.neutral (.rigid k ty) []) ∧ IOMem T x) ∧
         IORelN (CVal.neutral (.rigid k ty) []).IsNeutral T x :=
-  fun _ _ _ _ _ _ _ hSW hFS hl ht hx _ hτ hT => vtypeSound_rigid hGV hSW hFS hl ht hx hτ hT
+  fun _ _ _ _ _ _ _ _ _ hSW hFS hΔc hgty hlty hc hl ht hx _ hτ hok hd hT =>
+    vtypeSound_rigid hGV hRD hSW hFS hΔc hgty hlty hc hl ht hx hτ hok hd hT
 
 /-! ## Instantiating `∀ A : Type, A` at a Π type -/
 
@@ -166,17 +179,15 @@ theorem fibre_atom {R : Reading V} {Δ θ code D B}
     (hp : TypeRealizes world Δ R θ piAll (.pi code D B)) :
     ∀ x, x ∈ˢ D → B x = .atom x := by
   cases hp with
-  | @rPi _ _ _ _ _ dc D0 β Bk _ hd _ hβ hB he =>
+  | @rPi _ _ _ _ _ dc D0 K β Bk _ hd _ _ _ hβ hB he =>
     intro x hx
     obtain rfl := eval_sort hd
-    have h0 : root.Fresh 0 := by simp [root, CEnv.Fresh, CEnv.FreshCells]
-    have hs : (CVal.sort fun _ => 1).Fresh 0 := by simp [CVal.Fresh]
-    have hcell := eval_bound (hβ 0 h0 hs)
+    have hcell := eval_bound (hβ K le_rfl)
     simp only [CEnv.cell_push_zero, Option.some.injEq] at hcell
-    have hb := hB 0 h0 hs x hx
+    have hb := hB K le_rfl x hx
     rw [← hcell] at hb
     obtain ⟨X, hX, hden⟩ := realizes_neutral_atom hb
-    have he' := he 0 h0 hs x hx
+    have he' := he K le_rfl x hx
     rw [hX, show X = x from by
       rw [ValDenotes.rigid_inv hden]; simp [Valuation.bind]] at he'
     exact he'.atom_left
@@ -208,16 +219,14 @@ theorem termDen_sort {R : Reading V} (hR : ReadingMatches world R) {φ loc ρ y}
 theorem arg_meaning {R : Reading V} {Δ θ T} (hT : TypeRealizes world Δ R θ arg T) :
     T.meaning = piV (univ 1) fun _ => univ 1 := by
   cases hT with
-  | @rPi _ _ _ _ _ dc D β Bk B hd hD hβ hB he =>
+  | @rPi _ _ _ _ _ dc D K β Bk B hd hD _ _ hβ hB he =>
     obtain rfl := eval_sort hd
     have hDe := sort_realizes hD
     subst hDe
-    have h0 : root.Fresh 0 := by simp [root, CEnv.Fresh, CEnv.FreshCells]
-    have hs : (CVal.sort fun _ => 1).Fresh 0 := by simp [CVal.Fresh]
     have hB' : ∀ y, y ∈ˢ (univ 1 : V) → B y = .atom (univ 1) := fun y hy => by
-      have h1 := hB 0 h0 hs y hy
-      rw [eval_sort (hβ 0 h0 hs)] at h1
-      have h2 := he 0 h0 hs y hy
+      have h1 := hB K le_rfl y hy
+      rw [eval_sort (hβ K le_rfl)] at h1
+      have h2 := he K le_rfl y hy
       rw [sort_realizes h1] at h2
       exact h2.atom_left
     simp only [TypeShape.meaning]
@@ -246,19 +255,6 @@ theorem inst_meaning_agrees {R : Reading V} (hR : ReadingMatches world R) (Δ : 
 end InstCounterexample
 
 /-! ## Typed β application -/
-
-theorem ValDenotes.lam_inv {W : World} {R : Reading V} {Δ θ d σ b f}
-    (h : ValDenotes W R Δ θ (.lam d σ b) f) :
-    ∃ ρ D F, (∀ i a, ClosureMentions W d b i → σ.cell i = some a → ValDenotes W R Δ θ a (ρ i)) ∧
-      TermDen R (σ.subst θ.φ) (θ.free Δ) ρ d D ∧
-      (∀ x, x ∈ˢ D → TermDen R (σ.subst θ.φ) (θ.free Δ) (push x ρ) b (F x)) ∧ f = lamV D F := by
-  generalize ha : (CVal.lam d σ b : CVal) = c at h
-  cases h with
-  | lam hc hd hb => cases ha; exact ⟨_, _, _, hc, hd, hb, rfl⟩
-  | rigid | loc | const => cases ha
-  | spineApp => cases ha
-  | spineProj => cases ha
-  | pi | lamType | sort | nat | str => cases ha
 
 /-- A closure applies by β. -/
 theorem apply_lam_inv {W : World} {Δ d σ b a r} (h : Derives W Δ (.apply (.lam d σ b) a r)) :

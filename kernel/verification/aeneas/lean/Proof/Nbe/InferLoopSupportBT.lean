@@ -15,11 +15,13 @@ theorem InferAppsBT.locals_mono {W Δ Δ' g σ tc args T}
   | done hm => exact .done (hm.locals_mono hf)
   | uses hm hw hp hu hc he hi hr ihr =>
     exact .uses (hm.locals_mono hf) (hw.locals_mono hf) hp hu
-      (fun hg => ⟨(hc hg).1.locals_mono hf, (hc hg).2.1.locals_mono hf, (hc hg).2.2.locals_mono hf⟩)
+      (fun hg => ⟨(hc hg).1.locals_mono hf, (hc hg).2.1.locals_mono hf,
+        (hc hg).2.2.imp (·.locals_mono hf) (·.locals_mono hf)⟩)
       (he.locals_mono hf) (hi.locals_mono hf) ihr
   | avoids hm hw hp hu hc hi hr ihr =>
     exact .avoids (hm.locals_mono hf) (hw.locals_mono hf) hp hu
-      (fun hg => ⟨(hc hg).1.locals_mono hf, (hc hg).2.1.locals_mono hf, (hc hg).2.2.locals_mono hf⟩)
+      (fun hg => ⟨(hc hg).1.locals_mono hf, (hc hg).2.1.locals_mono hf,
+        (hc hg).2.2.imp (·.locals_mono hf) (·.locals_mono hf)⟩)
       (hi.locals_mono hf) ihr
 
 /-- The checking phase of one syntactic application. -/
@@ -66,7 +68,7 @@ theorem inferArgCheck_specBT {W names fs} (ih : CoreSpec W names fs)
   cases check with
   | false =>
     cases Result.ok_injective h
-    exact ⟨rfl, G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hi, StoreExtends.refl _,
+    exact ⟨rfl, G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hi, EngineExtends.refl _,
       fun _ he => by cases he; exact fun _ _ _ _ _ h => by cases h⟩
   | true =>
     obtain ⟨⟨r1, en1⟩, hc1, h⟩ := bind_eq_ok h
@@ -133,7 +135,7 @@ theorem inferArgEval_specBT {W names fs} (ih : CoreSpec W names fs) (hunused : U
   | false =>
     cases Result.ok_injective h
     obtain ⟨hr, ho⟩ := hunused self G Δ hi
-    exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hi, StoreExtends.refl _, fun _ he => by
+    exact ⟨G, Δ, GhostExtends.refl _ _, FrameGrows.refl _, hi, EngineExtends.refl _, fun _ he => by
       cases he
       exact ⟨.unused, hr, fun _ _ => trivial, by rw [ho]; exact LocalOrigin.Refines.independent _,
         fun _ _ _ _ _ => rfl⟩⟩
