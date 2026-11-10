@@ -23,7 +23,7 @@ theorem constructor_parent_image {W : World} {names en image k d parent np nf}
   · cases Option.some.inj (declared.symm.trans foundInfo)
     have rawKind : raw.kind = .Constructor parent np nf := rawInfo.kind.symm.trans kind
     obtain ⟨_, installer⟩ := world.installer
-    obtain ⟨p, ni, ctors, recursive, all, parentLookup, parentKind, mem⟩ :=
+    obtain ⟨p, ni, ctors, recursive, reflexive, nested, all, parentLookup, parentKind, mem⟩ :=
       installer.constructors k raw parent np nf found rawKind
     obtain ⟨ci, rawRead⟩ := world.installedDecl found
     obtain ⟨pi, parentRead⟩ := world.installedDecl parentLookup
