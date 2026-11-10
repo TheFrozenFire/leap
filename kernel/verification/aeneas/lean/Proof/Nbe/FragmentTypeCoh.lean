@@ -21,11 +21,16 @@ strictly below every instance with a larger support at the same rank
   (`TypeCohT.closure_case`), over reflexive links of its captures;
 - **a same occurrence**: a bound variable's evaluations are the linked cells,
   a link whose roots the occurrence's link records; a sort's are one sort; a
-  λ's are closures over the linked captures (`TypeCohT.closure_case`).
+  λ's are closures over the linked captures (`TypeCohT.closure_case`); an
+  application's are its β runs' results, unfolded through the function's
+  closure link into an argument cell, a linked capture or closures of one
+  inner λ. The induction carries each link's closure link with its capture
+  links' claims (`TypeCohT.of_link`). The function is a fragment value
+  (`AppFunFrag`): a sort is never applied, and a rigid variable of a non-Π
+  type applied to an argument has no value type.
 Two closures' λ types are compared by `lamType_coherent`, their domains by a
 same-occurrence link of the domain's evaluations, which lie below the typing
-nodes, so every call drops the later typing node (`pair_decreases`).
-An application occurrence is the induction's premise (`TypeCohT.of_link`). -/
+nodes, so every call drops the later typing node (`pair_decreases`). -/
 
 universe v
 
@@ -204,7 +209,7 @@ theorem TypeCohT.closure_case {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace
   have hD₂C : ValComplete W D₂ := he₂.derives.sized.choose_spec.complete hW hΔc
     ⟨fun i hi => hs₂' i (Or.inl hi), fun i a hi ha => hc₂' i a (Or.inl hi) ha⟩
   have hD : ProvT W tr Δ arg M D₁ D₂ (insert m₁ (insert m₂ Sσ)) :=
-    ProvT.sameOcc_of_links (Or.inr hd) (hl.restrict fun i hi => Or.inl hi) he₁ he₂
+    ProvT.sameOcc_of_links hd (hl.restrict fun i hi => Or.inl hi) he₁ he₂
   have hn₁L : n₁ ∉ tr.supp (L ∪ S₁ ∪ S₂) := Trace.not_mem_of_disjoint d₁
   have hn₂L : n₂ ∉ tr.supp (L ∪ S₁ ∪ S₂) := Trace.not_mem_of_disjoint d₂
   have hm₁ := Trace.supp_of_reach hr₁
@@ -251,56 +256,95 @@ def TypeCohLink (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (cert : CVal
     Disjoint (tr.supp S₁) (tr.supp (S ∪ S₂)) → Disjoint (tr.supp S₂) (tr.supp S) →
     Interp W R Δ κ₁ θs t₁ X → Interp W R Δ κ₂ θ t₂ Y → X = Y
 
-/-- **Type coherence by induction on the link**, given its application-occurrence
-case. -/
-theorem TypeCohT.of_link {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace}
+/-- **A link's claim holds with more roots.** -/
+theorem TypeCohLink.mono {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace} {cert : CVal → Prop}
+    {θs θ : Valuation V} {x y : CVal} {S₀ S : Finset Nat} (h : TypeCohLink W R Δ tr cert θs θ x y S₀) (hS : S₀ ⊆ S) :
+    TypeCohLink W R Δ tr cert θs θ x y S := by
+  intro x' y' g₁ g₂ t₁ t₂ ps₁ sc₁ ps₂ sc₂ n₁ n₂ κ₁ κ₂ S₁ S₂ X Y IH hx hy hxv h₁ hyv h₂ hκ₁ hκ₂ hn₁ hn₂ hbc₁
+    hbc₂ hw₁ hw₂ d₁ d₂ dc dc' hX hY
+  have hsub : S₀ ∪ S₁ ∪ S₂ ⊆ S ∪ S₁ ∪ S₂ :=
+    Finset.union_subset_union (Finset.union_subset_union hS le_rfl) le_rfl
+  have hsupp := Trace.supp_subset_of_subset (T := tr) hsub
+  refine h x' y' g₁ g₂ t₁ t₂ ps₁ sc₁ ps₂ sc₂ n₁ n₂ κ₁ κ₂ S₁ S₂ X Y
+    (fun o' ho' => IH o' (supportOrder_below_mono (fun j hj => ⟨j, ?_, .refl⟩) ho')) hx hy hxv h₁ hyv h₂
+    hκ₁ hκ₂ hn₁ hn₂ hbc₁ hbc₂ hw₁ hw₂ (d₁.mono_right hsupp) (d₂.mono_right hsupp)
+    (dc.mono_right (Trace.supp_subset_of_subset (Finset.union_subset_union hS le_rfl)))
+    (dc'.mono_right (Trace.supp_subset_of_subset hS)) hX hY
+  simp only [Finset.mem_insert] at hj ⊢
+  rcases hj with rfl | rfl | hj
+  · exact Or.inl rfl
+  · exact Or.inr (Or.inl rfl)
+  · exact Or.inr (Or.inr (hsub hj))
+
+/-- **A link's claim holds across a variant of its target.** -/
+theorem TypeCohLink.variant {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace} {cert : CVal → Prop}
+    {θs θ : Valuation V} {c₀ c c' : CVal} {S : Finset Nat} (h : TypeCohLink W R Δ tr cert θs θ c₀ c S)
+    (hv : TagVariant W.ClassFits c c') : TypeCohLink W R Δ tr cert θs θ c₀ c' S := by
+  intro x' y' g₁ g₂ t₁ t₂ ps₁ sc₁ ps₂ sc₂ n₁ n₂ κ₁ κ₂ S₁ S₂ X Y IH hx hy hxv h₁ hyv h₂
+  exact h x' y' g₁ g₂ t₁ t₂ ps₁ sc₁ ps₂ sc₂ n₁ n₂ κ₁ κ₂ S₁ S₂ X Y IH hx (hy.of_variant hv) hxv h₁
+    (TagRel.varOf_trans (Or.inr hv) hyv) h₂
+
+/-- **A link's claim holds across a variant of its source.** -/
+theorem TypeCohLink.variantL {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace} {cert : CVal → Prop}
+    {θs θ : Valuation V} {c₀ c₀' c : CVal} {S : Finset Nat} (h : TypeCohLink W R Δ tr cert θs θ c₀ c S)
+    (hv : TagVariant W.ClassFits c₀ c₀') : TypeCohLink W R Δ tr cert θs θ c₀' c S := by
+  intro x' y' g₁ g₂ t₁ t₂ ps₁ sc₁ ps₂ sc₂ n₁ n₂ κ₁ κ₂ S₁ S₂ X Y IH hx hy hxv h₁
+  exact h x' y' g₁ g₂ t₁ t₂ ps₁ sc₁ ps₂ sc₂ n₁ n₂ κ₁ κ₂ S₁ S₂ X Y IH (hx.of_variant hv) hy
+    (TagRel.varOf_trans (Or.inr hv) hxv) h₁
+
+/-- **The claim of a reflexive link of a fragment value.** -/
+theorem TypeCohLink.refl {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace}
     {arg : Nat → CVal → Option CVal} {M K : Nat} {cert : CVal → Prop}
     {θs θ : Valuation V} (hR : ReadingMatches W R) (hcert : ∀ c, ValComplete W c → cert c)
     (hW : WorldComplete W) (hΔc : FrameComplete W Δ) (hfr : ∀ i l, Δ.locals i = some l → l.ty.Below 0)
     (hb : Binds W R Δ arg M θs θ) (hbt : BinderTypes W R Δ arg θs θ) (hK : ArgBelow arg K) (hMK : M ≤ K)
-    (happ : ∀ (σ σ' : CEnv) (e f a : Std.U32) c c' ps sc ps' sc' n n' S (Sf : Nat → Finset Nat),
-      W.node e = some (.App f a) → FragTerm W e → σ.subst = σ'.subst →
-      (∀ i, Mentions W e i → ((σ.cell i).isSome ↔ (σ'.cell i).isSome)) →
-      (∀ i c₀ c₀', Mentions W e i → σ.cell i = some c₀ → σ'.cell i = some c₀' →
-        ProvT W tr Δ arg M c₀ c₀' (Sf i) ∧ TypeCohLink W R Δ tr cert θs θ c₀ c₀' (Sf i)) →
-      (∀ i, Mentions W e i → Sf i ⊆ S) →
-      DerivesT W tr (Δ.rescope ps sc) (.eval σ e c) n → DerivesT W tr (Δ.rescope ps' sc') (.eval σ' e c') n' →
-      TypeCohLink W R Δ tr cert θs θ c c' (insert n (insert n' S))) :
-    ∀ {x y S}, ProvT W tr Δ arg M x y S → TypeCohLink W R Δ tr cert θs θ x y S := by
+    {c : CVal} (hc : c.Below M) (hf : DesigFresh arg c) (hv : FragVal W c) :
+    TypeCohLink W R Δ tr cert θs θ c c ∅ := by
+  intro x' y' g₁ g₂ t₁ t₂ ps₁ sc₁ ps₂ sc₂ n₁ n₂ κ₁ κ₂ S₁ S₂ X Y IH hx hy hxv h₁ hyv h₂ hκ₁ hκ₂ hn₁ hn₂ hbc₁
+    hbc₂ hw₁ hw₂ d₁ d₂ dc dc' hX hY
+  cases hv with
+  | sort =>
+    obtain rfl := varOf_sort hxv
+    obtain rfl := varOf_sort hyv
+    obtain rfl := h₁.derives.vtype_sort_inv
+    obtain rfl := h₂.derives.vtype_sort_inv
+    exact hb.atom_coherent hR hfr (t := .sort _) trivial (fun _ _ _ _ => trivial) ⟨.sort, by simp [CVal.IsLamType]⟩ hκ₁ hκ₂
+      hX hY
+  | @rigid k A hA =>
+    obtain rfl := varOf_rigidVar hxv
+    obtain rfl := varOf_rigidVar hyv
+    obtain rfl := h₁.vtype_rigidVar_inv
+    obtain rfl := h₂.vtype_rigidVar_inv
+    exact hb.atom_coherent hR hfr hc.rigidVar_ty (fun k' D a ha => (hf k' D a ha).1.2)
+      ⟨hx.1.rigidVar_ty, hA.not_lamType⟩ hκ₁ hκ₂ hX hY
+  | @lam d σ b hd hbody hcells =>
+    obtain ⟨hs, hcc⟩ := hx.1.lam_cells
+    exact TypeCohT.closure_case hR hcert hW hΔc hfr hb hbt hK hMK (L := ∅) IH hd hbody
+      (CellsLinkedT.of_eq σ hc (fun i c h k D a ha => CEnv.Fresh.cell (hf k D a ha) h) hcells)
+      (Finset.empty_subset _) hs hcc hcc hxv hyv h₁ h₂ hκ₁ hκ₂ hn₁ hn₂ hbc₁ hbc₂ hw₁ hw₂ d₁ d₂ dc dc' hX hY
+
+/-- **Type coherence by induction on the link**, each link's claim together
+with its closure link, whose capture links carry their claims. An
+application occurrence's function is a fragment value: a closure, whose β run
+unfolds into its body's evaluation (`ClosLinked`); a sort, which no
+application evaluates; or a rigid variable of a non-Π type, whose application
+has no value type. -/
+theorem TypeCohT.of_link {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace}
+    {arg : Nat → CVal → Option CVal} {M K : Nat} {cert : CVal → Prop}
+    {θs θ : Valuation V} (hR : ReadingMatches W R) (hcert : ∀ c, ValComplete W c → cert c)
+    (hW : WorldComplete W) (hΔc : FrameComplete W Δ) (hfr : ∀ i l, Δ.locals i = some l → l.ty.Below 0)
+    (hb : Binds W R Δ arg M θs θ) (hbt : BinderTypes W R Δ arg θs θ) (hK : ArgBelow arg K) (hMK : M ≤ K) :
+    ∀ {x y S}, ProvT W tr Δ arg M x y S →
+      TypeCohLink W R Δ tr cert θs θ x y S ∧ ClosLinked W tr Δ arg M (TypeCohLink W R Δ tr cert θs θ) x y S := by
   intro x y S p
   induction p with
   | refl hc hf hv =>
-    intro x' y' g₁ g₂ t₁ t₂ ps₁ sc₁ ps₂ sc₂ n₁ n₂ κ₁ κ₂ S₁ S₂ X Y IH hx hy hxv h₁ hyv h₂ hκ₁ hκ₂ hn₁ hn₂ hbc₁
-      hbc₂ hw₁ hw₂ d₁ d₂ dc dc' hX hY
-    cases hv with
-    | sort =>
-      obtain rfl := varOf_sort hxv
-      obtain rfl := varOf_sort hyv
-      obtain rfl := h₁.derives.vtype_sort_inv
-      obtain rfl := h₂.derives.vtype_sort_inv
-      exact hb.atom_coherent hR hfr (t := .sort _) trivial (fun _ _ _ _ => trivial) ⟨.sort, by simp [CVal.IsLamType]⟩ hκ₁ hκ₂
-        hX hY
-    | @rigid k A hA =>
-      obtain rfl := varOf_rigidVar hxv
-      obtain rfl := varOf_rigidVar hyv
-      obtain rfl := h₁.vtype_rigidVar_inv
-      obtain rfl := h₂.vtype_rigidVar_inv
-      exact hb.atom_coherent hR hfr hc.rigidVar_ty (fun k' D a ha => (hf k' D a ha).1.2)
-        ⟨hx.1.rigidVar_ty, hA.not_lamType⟩ hκ₁ hκ₂ hX hY
-    | @lam d σ b hd hbody hcells =>
-      obtain ⟨hs, hcc⟩ := hx.1.lam_cells
-      exact TypeCohT.closure_case hR hcert hW hΔc hfr hb hbt hK hMK (L := ∅) IH hd hbody
-        (CellsLinkedT.of_eq σ hc (fun i c h k D a ha => CEnv.Fresh.cell (hf k D a ha) h) hcells)
-        (Finset.empty_subset _) hs hcc hcc hxv hyv h₁ h₂ hκ₁ hκ₂ hn₁ hn₂ hbc₁ hbc₂ hw₁ hw₂ d₁ d₂ dc dc' hX hY
-  | variant _ hv ih =>
-    intro x' y' g₁ g₂ t₁ t₂ ps₁ sc₁ ps₂ sc₂ n₁ n₂ κ₁ κ₂ S₁ S₂ X Y IH hx hy hxv h₁ hyv h₂
-    exact ih x' y' g₁ g₂ t₁ t₂ ps₁ sc₁ ps₂ sc₂ n₁ n₂ κ₁ κ₂ S₁ S₂ X Y IH hx (hy.of_variant hv) hxv h₁
-      (TagRel.varOf_trans (Or.inr hv) hyv) h₂
-  | variantL _ hv ih =>
-    intro x' y' g₁ g₂ t₁ t₂ ps₁ sc₁ ps₂ sc₂ n₁ n₂ κ₁ κ₂ S₁ S₂ X Y IH hx hy hxv h₁
-    exact ih x' y' g₁ g₂ t₁ t₂ ps₁ sc₁ ps₂ sc₂ n₁ n₂ κ₁ κ₂ S₁ S₂ X Y IH (hx.of_variant hv) hy
-      (TagRel.varOf_trans (Or.inr hv) hxv) h₁
+    exact ⟨TypeCohLink.refl hR hcert hW hΔc hfr hb hbt hK hMK hc hf hv,
+      ClosLinked.refl (fun _ hv' hc' hf' => TypeCohLink.refl hR hcert hW hΔc hfr hb hbt hK hMK hc' hf' hv') hv hc hf⟩
+  | variant _ hv ih => exact ⟨ih.1.variant hv, ih.2.variant (fun _ _ _ _ _ hP hv' => hP.variant hv') hv⟩
+  | variantL _ hv ih => exact ⟨ih.1.variantL hv, ih.2.variantL (fun _ _ _ _ _ hP hv' => hP.variantL hv') hv⟩
   | binder ha hA hA' =>
+    refine ⟨?_, .other (by simp [IsLam, CVal.rigidVar])⟩
     intro x' y' g₁ g₂ t₁ t₂ ps₁ sc₁ ps₂ sc₂ n₁ n₂ κ₁ κ₂ S₁ S₂ X Y _ _ _ hxv h₁ hyv h₂ hκ₁ hκ₂ _ _ _ _ _ _ _ _ _ _
       hX hY
     obtain rfl := varOf_rigidVar hxv
@@ -308,30 +352,14 @@ theorem TypeCohT.of_link {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace}
     obtain rfl := h₁.vtype_rigidVar_inv
     obtain rfl := h₂.vtype_rigidVar_inv
     exact hbt _ _ _ _ ha X Y ((hκ₁.interp_atom hA.2).mp hX) ((hκ₂.interp_atom hA'.2).mp hY)
-  | @sameOcc σ σ' e c c' ps sc ps' sc' n n' S Sf hfo hs hcells hlinks hSf he he' ih =>
+  | @sameOcc σ σ' e c c' ps sc ps' sc' n n' S Sf hfo hfun hs hcells hlinks hSf he he' ih =>
+    refine ⟨?_, ClosLinked.sameOcc hfo hs hcells
+      (fun i c₀ c₀' hm h h' => ⟨hlinks i c₀ c₀' hm h h', (ih i c₀ c₀' hm h h').1⟩)
+      (fun i c₀ c₀' hm h h' => (ih i c₀ c₀' hm h h').2) hSf he he'⟩
     have hS : S ⊆ insert n (insert n' S) := (Finset.subset_insert _ _).trans (Finset.subset_insert _ _)
-    -- A bound variable: the linked cells, a link the occurrence's link records.
-    have bound_case : ∀ i, W.node e = some (.Bound i) →
-        TypeCohLink W R Δ tr cert θs θ c c' (insert n (insert n' S)) := by
-      intro i hn x' y' g₁ g₂ t₁ t₂ ps₁ sc₁ ps₂ sc₂ n₁ n₂ κ₁ κ₂ S₁ S₂ X Y IH hx hy hxv h₁ hyv h₂ hκ₁ hκ₂ hn₁ hn₂
-        hbc₁ hbc₂ hw₁ hw₂ d₁ d₂ dc dc' hX hY
-      have hc := he.evalBound_inv hn
-      have hc' := he'.evalBound_inv hn
-      have hsub : Sf i.val ∪ S₁ ∪ S₂ ⊆ insert n (insert n' S) ∪ S₁ ∪ S₂ :=
-        Finset.union_subset_union (Finset.union_subset_union ((hSf _ (Mentions.bound hn)).trans hS) le_rfl)
-          le_rfl
-      have hsupp := Trace.supp_subset_of_subset (T := tr) hsub
-      refine ih i.val c c' (Mentions.bound hn) hc hc' x' y' g₁ g₂ t₁ t₂ ps₁ sc₁ ps₂ sc₂ n₁ n₂ κ₁ κ₂ S₁ S₂ X Y
-        (fun o' ho' => IH o' (supportOrder_below_mono (fun j hj => ⟨j, ?_, .refl⟩) ho')) hx hy hxv h₁ hyv h₂
-        hκ₁ hκ₂ hn₁ hn₂ hbc₁ hbc₂ hw₁ hw₂ (d₁.mono_right hsupp) (d₂.mono_right hsupp)
-        (dc.mono_right (Trace.supp_subset_of_subset (Finset.union_subset_union
-          ((hSf _ (Mentions.bound hn)).trans hS) le_rfl)))
-        (dc'.mono_right (Trace.supp_subset_of_subset ((hSf _ (Mentions.bound hn)).trans hS))) hX hY
-      simp only [Finset.mem_insert] at hj ⊢
-      rcases hj with rfl | rfl | hj
-      · exact Or.inl rfl
-      · exact Or.inr (Or.inl rfl)
-      · exact Or.inr (Or.inr (hsub hj))
+    have bound_case : ∀ i, W.node e = some (.Bound i) → TypeCohLink W R Δ tr cert θs θ c c' (insert n (insert n' S)) :=
+      fun i hn => (ih _ _ _ (Mentions.bound hn) (he.evalBound_inv hn) (he'.evalBound_inv hn)).1.mono
+        ((hSf _ (Mentions.bound hn)).trans hS)
     rcases hfo with hft | hfd
     · cases hft with
       | under hu =>
@@ -350,9 +378,69 @@ theorem TypeCohT.of_link {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace}
             ((hl.agree ⟨hag.1, fun i hi => hag.2 i hi⟩ ⟨hag'.1, fun i hi => hag'.2 i hi⟩).restrict
               fun i hi => hi.elim (Mentions.lamD hn) (Mentions.lamB hn))
             hS hs₀ hc₀ hc₀' hxv hyv h₁ h₂ hκ₁ hκ₂ hn₁ hn₂ hbc₁ hbc₂ hw₁ hw₂ d₁ d₂ dc dc' hX hY
-      | app hn hf ha =>
-        exact happ σ σ' e _ _ c c' ps sc ps' sc' n n' S Sf hn (.app hn hf ha) hs hcells
-          (fun i c₀ c₀' hm h h' => ⟨hlinks i c₀ c₀' hm h h', ih i c₀ c₀' hm h h'⟩) hSf he he'
+      | @app f a i j hn hf ha =>
+        intro x' y' g₁ g₂ t₁ t₂ ps₁ sc₁ ps₂ sc₂ n₁ n₂ κ₁ κ₂ S₁ S₂ X Y IH hx hy hxv h₁ hyv h₂ hκ₁ hκ₂ hn₁ hn₂ hbc₁
+          hbc₂ hw₁ hw₂ d₁ d₂ dc dc' hX hY
+        obtain ⟨G, A, rf, rx, ra, -, -, -, hG, hA, hap⟩ := he.app_inv hn
+        obtain ⟨G', A', rf', rx', ra', -, -, -, hG', hA', hap'⟩ := he'.app_inv hn
+        have hmf : Mentions W e i.val := Mentions.appF hn (Mentions.bound hf)
+        have hma : Mentions W e j.val := Mentions.appA hn (Mentions.bound ha)
+        have hGc := hG.evalBound_inv hf
+        have hG'c := hG'.evalBound_inv hf
+        have hAc := hA.evalBound_inv ha
+        have hA'c := hA'.evalBound_inv ha
+        have hSa : Sf j.val ⊆ insert n (insert n' S) := (hSf _ hma).trans hS
+        have hSg : Sf i.val ⊆ insert n (insert n' S) := (hSf _ hmf).trans hS
+        cases hfun f a i G hn hf hGc with
+        | sort => cases hap
+        | @rigid k A₀ hA₀ =>
+          obtain rfl := hap.apply_rigid_inv
+          refine (h₁.derives.vtype_rigidApp (k := k) hA₀ ?_).elim
+          rcases hxv with rfl | hv
+          · exact ⟨_, _, rfl⟩
+          · obtain ⟨h', es', rfl, hh, hs'⟩ := TagVariant.neutral_inv hv
+            rw [hh.rigid_inv]
+            obtain ⟨a', es'', rfl, -, -⟩ := hs'.app_inv
+            exact ⟨_, _, rfl⟩
+        | @lam d₀ σG b₀ _ hb₀ _ =>
+          cases (ih _ _ _ hmf hGc hG'c).2 with
+          | other hx₀ => exact absurd trivial hx₀
+          | @lam _ _ _ σG' _ SG _ _ hsG hcG hSG hlG _ =>
+            obtain ⟨rb, -, hbody⟩ := hap.apply_lam_inv
+            obtain ⟨rb', -, hbody'⟩ := hap'.apply_lam_inv
+            cases hb₀ with
+            | @bound _ k hk =>
+              have hc := hbody.evalBound_inv hk
+              have hc' := hbody'.evalBound_inv hk
+              have hmk : Mentions W b₀ k.val := Mentions.bound hk
+              cases hkv : k.val with
+              | zero =>
+                rw [hkv, CEnv.cell_push_zero] at hc hc'
+                cases hc; cases hc'
+                exact ((ih _ _ _ hma hAc hA'c).1.mono hSa) x' y' g₁ g₂ t₁ t₂ ps₁ sc₁ ps₂ sc₂ n₁ n₂ κ₁ κ₂ S₁ S₂ X Y
+                  IH hx hy hxv h₁ hyv h₂ hκ₁ hκ₂ hn₁ hn₂ hbc₁ hbc₂ hw₁ hw₂ d₁ d₂ dc dc' hX hY
+              | succ m =>
+                rw [hkv, CEnv.cell_push_succ] at hc hc'
+                have hcm : ClosureMentions W d₀ b₀ m := Or.inr (hkv ▸ hmk)
+                exact ((hlG m _ _ hcm hc hc').2.mono ((hSG m hcm).trans hSg)) x' y' g₁ g₂ t₁ t₂ ps₁ sc₁ ps₂
+                  sc₂ n₁ n₂ κ₁ κ₂ S₁ S₂ X Y IH hx hy hxv h₁ hyv h₂ hκ₁ hκ₂ hn₁ hn₂ hbc₁ hbc₂ hw₁ hw₂ d₁ d₂ dc dc'
+                  hX hY
+            | @lam _ d₁' b₁ hn₁' hd₁ hb₁ =>
+              obtain ⟨σ₁, hag, rfl⟩ := hbody.evalLam_inv hn₁'
+              obtain ⟨σ₁', hag', rfl⟩ := hbody'.evalLam_inv hn₁'
+              have hm₀ : ∀ l, ClosureMentions W d₁' b₁ l → Mentions W b₀ l :=
+                fun l hl => hl.elim (Mentions.lamD hn₁') (Mentions.lamB hn₁')
+              have hGl : CellsLinkedT W tr Δ arg M (fun l => Mentions W b₀ (l + 1)) σG σG' S :=
+                ⟨hsG, fun l hl => hcG l (Or.inr hl), fun l c₀ c₀' hl h h' =>
+                  ⟨SG l, (hSG l (Or.inr hl)).trans (hSf _ hmf), (hlG l c₀ c₀' (Or.inr hl) h h').1⟩⟩
+              have hpush : CellsLinkedT W tr Δ arg M (Mentions W b₀) (σG.push A) (σG'.push A') S :=
+                CellsLinkedT.push hGl fun _ => ⟨Sf j.val, hSf _ hma, hlinks _ _ _ hma hAc hA'c⟩
+              have hl₁ : CellsLinkedT W tr Δ arg M (ClosureMentions W d₁' b₁) σ₁ σ₁' S :=
+                (hpush.agree ⟨hag.1, fun l hl => hag.2 l hl⟩ ⟨hag'.1, fun l hl => hag'.2 l hl⟩).restrict hm₀
+              obtain ⟨hs₁, hc₁⟩ := hx.1.lam_cells
+              obtain ⟨-, hc₁'⟩ := hy.1.lam_cells
+              exact TypeCohT.closure_case hR hcert hW hΔc hfr hb hbt hK hMK IH hd₁ hb₁ hl₁ hS hs₁ hc₁ hc₁' hxv
+                hyv h₁ h₂ hκ₁ hκ₂ hn₁ hn₂ hbc₁ hbc₂ hw₁ hw₂ d₁ d₂ dc dc' hX hY
     · cases hfd with
       | bound hn => exact bound_case _ hn
       | sort hn =>
@@ -370,6 +458,7 @@ theorem TypeCohT.of_link {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace}
         obtain rfl := h₂.derives.vtype_sort_inv
         exact hb.atom_coherent hR hfr (t := .sort _) trivial (fun _ _ _ _ => trivial) ⟨.sort, by simp [CVal.IsLamType]⟩ hκ₁
           hκ₂ hX hY
+
 
 /-- **Type coherence from its link claims**: at an instance, under valuations
 binding the designations, every link's claim at its own instance. -/

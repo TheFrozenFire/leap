@@ -86,6 +86,93 @@ theorem TagVariant.not_lam {fits : U32 → nbe.Class → Prop} {c c' : CVal} (h 
     (hc : ¬ IsLam c) : ¬ IsLam c' := by
   cases h <;> simp_all [IsLam]
 
+/-- A fragment value is in weak-head normal form. -/
+theorem Derives.whnf_fragVal {Δ v P} (hv : FragVal W v) (h : Derives W Δ (.whnf v P)) : P = v := by
+  generalize hf : Form.whnf v P = f at h
+  cases h with
+  | whnfRefl => cases hf; rfl
+  | whnfStep hs _ =>
+    cases hf
+    cases hv with
+    | sort => cases hs
+    | rigid _ => unfold CVal.rigidVar at hs; cases hs
+    | lam _ _ _ => cases hs
+  | _ => cases hf
+
+/-- A λ type is in weak-head normal form. -/
+theorem Derives.whnf_lamType {Δ d σ b P} (h : Derives W Δ (.whnf (.lamType d σ b) P)) : P = .lamType d σ b := by
+  generalize hf : Form.whnf (.lamType d σ b) P = f at h
+  cases h with
+  | whnfRefl => cases hf; rfl
+  | whnfStep hs _ => cases hf; cases hs
+  | _ => cases hf
+
+theorem FragVal.not_isPi {c : CVal} (h : FragVal W c) : ¬ IsPi c := by
+  cases h <;> simp [IsPi, CVal.rigidVar]
+
+theorem FragVal.tagVariant {c : CVal} (h : FragVal W c) : ∀ {c'}, TagVariant W.ClassFits c c' → FragVal W c' := by
+  induction h with
+  | sort => intro c' hv; rw [hv.sort_inv]; exact .sort
+  | rigid hA _ => intro c' hv; rw [hv.rigidVar_inv]; exact .rigid hA
+  | lam hd hb _ ih =>
+    intro c' hv
+    cases hv with
+    | lam hσ =>
+      exact .lam hd hb fun i c hi h => by
+        obtain ⟨c₀, h₀, hv₀⟩ := CEnv.TagVariant.cell_rev hσ h
+        exact ih i c₀ hi h₀ hv₀
+
+/-- A rigid variable of a fragment value's type applied to an argument has no
+value type: its type is not Π-like. -/
+theorem Derives.vtype_rigidApp {Δ g k A₀ c t} (hA : FragVal W A₀) (h : Derives W Δ (.vtype g c t)) :
+    (∃ a es, c = .neutral (.rigid k A₀) (.app a :: es)) → False := by
+  generalize hf : Form.vtype g c t = f at h
+  induction h generalizing c t with
+  | vNeutral hh hs =>
+    cases hf
+    rintro ⟨a, es, heq⟩
+    cases heq
+    cases hh
+    cases hs with
+    | spineAppIO hw hpi _ _ => exact hA.not_isPi (hw.whnf_fragVal hA ▸ hpi)
+    | spineAppFull hw hpi _ _ _ _ _ _ => exact hA.not_isPi (hw.whnf_fragVal hA ▸ hpi)
+  | vtypeVariant hv _ ih =>
+    cases hf
+    rintro ⟨a, es, rfl⟩
+    obtain ⟨h', es', rfl, hh, hs⟩ := TagVariant.neutral_inv hv
+    rw [hh.rigid_inv] at ih
+    obtain ⟨a', es'', rfl, -, -⟩ := hs.app_inv
+    exact ih rfl ⟨_, _, rfl⟩
+  | vPiIO hpi _ =>
+    cases hf
+    rintro ⟨a, es, rfl⟩
+    simp [IsPi] at hpi
+  | _ => cases hf <;> rintro ⟨_, _, h⟩ <;> cases h
+
+/-- Applying a rigid variable gives the neutral with the argument appended. -/
+theorem DerivesT.apply_rigid_inv {Δ k A₀ a c t} (h : DerivesT W tr Δ (.apply (.rigidVar k A₀) a c) t) :
+    c = .neutral (.rigid k A₀) [.app a] := by
+  unfold CVal.rigidVar at h
+  cases h <;> simp_all
+
+/-- Linked environments pushed with linked cells are linked. -/
+theorem CellsLinkedT.push {Δ arg M} {m : Nat → Prop} {σ σ' : CEnv} {a a' : CVal} {S : Finset Nat}
+    (h : CellsLinkedT W tr Δ arg M (fun i => m (i + 1)) σ σ' S)
+    (h₀ : m 0 → ∃ S₀, S₀ ⊆ S ∧ ProvT W tr Δ arg M a a' S₀) :
+    CellsLinkedT W tr Δ arg M m (σ.push a) (σ'.push a') S := by
+  refine ⟨by simpa using h.1, fun i hi => ?_, fun i c c' hi hc hc' => ?_⟩
+  · cases i with
+    | zero => simp
+    | succ i => simpa using h.2.1 i hi
+  · cases i with
+    | zero =>
+      simp only [CEnv.cell_push_zero, Option.some.injEq] at hc hc'
+      subst hc hc'
+      exact h₀ hi
+    | succ i =>
+      simp only [CEnv.cell_push_succ] at hc hc'
+      exact h.2.2 i c c' hi hc hc'
+
 /-- **Closure links**: a closure source linked to a closure of the same
 fragment λ, its captures linked by recorded links satisfying `P` and again
 closure links, their roots within the link's. -/
@@ -292,7 +379,7 @@ theorem ProvT.closLinked {x y S} (h : ProvT W tr Δ arg M x y S) :
   | variant _ hv ih => exact ih.variant (fun _ _ _ _ _ _ _ => trivial) hv
   | variantL _ hv ih => exact ih.variantL (fun _ _ _ _ _ _ _ => trivial) hv
   | binder _ _ _ => exact .other (by simp [IsLam, CVal.rigidVar])
-  | sameOcc hfo hs hcells hlinks hSf he he' ih =>
+  | sameOcc hfo _ hs hcells hlinks hSf he he' ih =>
     exact ClosLinked.sameOcc hfo hs hcells (fun i c₀ c₀' hm h h' => ⟨hlinks i c₀ c₀' hm h h', trivial⟩) ih hSf
       he he'
 

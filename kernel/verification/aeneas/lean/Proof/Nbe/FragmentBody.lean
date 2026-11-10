@@ -159,7 +159,7 @@ theorem BodyCoherenceT.lam_case {W : World} {R : Reading V} {Δ : Ctx} {tr : Tra
     ⟨fun i hi => hsv i (Mentions.lamD hn hi), fun i a hi ha => (hcv i a (Mentions.lamD hn hi) ha).1⟩
   have hD : ProvT W tr Δ arg M Dg Da (insert m₃ (insert ma S)) :=
     ProvT.sameOcc_of_links (ps' := Δ.params) (sc' := Δ.scope)
-      (Or.inr (hfrag.lam_dom hn)) (hlv.restrict fun i hi => Mentions.lamD hn hi) hDg
+      (hfrag.lam_dom hn) (hlv.restrict fun i hi => Mentions.lamD hn hi) hDg
       (by simpa [Ctx.rescope] using hDa)
   -- The inner body's captures.
   have hσ : CellsLinkedT W tr Δ arg M (fun i => Mentions W b₂ (i + 1)) σg' σv S :=
@@ -263,60 +263,6 @@ theorem DerivesT.inferApp_any_inv {Δ g σ e f a τ n} (hn : W.node e = some (.A
       exact ⟨ps, sc, _, T, P, A, mT, mI, hf, hw, hpi, hi, Trace.Reach.lt_of_dep hm (.dep hmI .refl),
         .dep hm (.dep hmI .refl), hA⟩
     | _ => simp_all
-
-/-- A fragment value is in weak-head normal form. -/
-theorem Derives.whnf_fragVal {Δ v P} (hv : FragVal W v) (h : Derives W Δ (.whnf v P)) : P = v := by
-  generalize hf : Form.whnf v P = f at h
-  cases h with
-  | whnfRefl => cases hf; rfl
-  | whnfStep hs _ =>
-    cases hf
-    cases hv with
-    | sort => cases hs
-    | rigid _ => unfold CVal.rigidVar at hs; cases hs
-    | lam _ _ _ => cases hs
-  | _ => cases hf
-
-/-- A λ type is in weak-head normal form. -/
-theorem Derives.whnf_lamType {Δ d σ b P} (h : Derives W Δ (.whnf (.lamType d σ b) P)) : P = .lamType d σ b := by
-  generalize hf : Form.whnf (.lamType d σ b) P = f at h
-  cases h with
-  | whnfRefl => cases hf; rfl
-  | whnfStep hs _ => cases hf; cases hs
-  | _ => cases hf
-
-theorem FragVal.not_isPi {c : CVal} (h : FragVal W c) : ¬ IsPi c := by
-  cases h <;> simp [IsPi, CVal.rigidVar]
-
-theorem FragVal.tagVariant {c : CVal} (h : FragVal W c) : ∀ {c'}, TagVariant W.ClassFits c c' → FragVal W c' := by
-  induction h with
-  | sort => intro c' hv; rw [hv.sort_inv]; exact .sort
-  | rigid hA _ => intro c' hv; rw [hv.rigidVar_inv]; exact .rigid hA
-  | lam hd hb _ ih =>
-    intro c' hv
-    cases hv with
-    | lam hσ =>
-      exact .lam hd hb fun i c hi h => by
-        obtain ⟨c₀, h₀, hv₀⟩ := CEnv.TagVariant.cell_rev hσ h
-        exact ih i c₀ hi h₀ hv₀
-
-/-- Linked environments pushed with linked cells are linked. -/
-theorem CellsLinkedT.push {Δ arg M} {m : Nat → Prop} {σ σ' : CEnv} {a a' : CVal} {S : Finset Nat}
-    (h : CellsLinkedT W tr Δ arg M (fun i => m (i + 1)) σ σ' S)
-    (h₀ : m 0 → ∃ S₀, S₀ ⊆ S ∧ ProvT W tr Δ arg M a a' S₀) :
-    CellsLinkedT W tr Δ arg M m (σ.push a) (σ'.push a') S := by
-  refine ⟨by simpa using h.1, fun i hi => ?_, fun i c c' hi hc hc' => ?_⟩
-  · cases i with
-    | zero => simp
-    | succ i => simpa using h.2.1 i hi
-  · cases i with
-    | zero =>
-      simp only [CEnv.cell_push_zero, Option.some.injEq] at hc hc'
-      subst hc hc'
-      exact h₀ hi
-    | succ i =>
-      simp only [CEnv.cell_push_succ] at hc hc'
-      exact h.2.2 i c c' hi hc hc'
 
 /-- **Dropping the generic inference node decreases**: a call recording nodes
 below it, or reached from the rest of a body coherence's roots, which the

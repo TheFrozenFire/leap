@@ -127,7 +127,7 @@ theorem ProvT.interp {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace} {arg M 
       exact ValComplete.determinate hR hy.1 hy.2 _ _ (hb.2.2.2 _ _ _ harg) hY
     · cases he
     · cases he
-  | sameOcc _ _ _ _ _ he he' ih =>
+  | sameOcc _ _ _ _ _ _ he he' ih =>
     intro hx hy X Y hX hY
     exact hocc (fun i c₀ c₀' hm h₀ h₀' hc₀ hc₀' X₀ Y₀ hX₀ hY₀ => ih i c₀ c₀' hm h₀ h₀' hc₀ hc₀' X₀ Y₀ hX₀ hY₀)
       he he' hx hy X Y hX hY

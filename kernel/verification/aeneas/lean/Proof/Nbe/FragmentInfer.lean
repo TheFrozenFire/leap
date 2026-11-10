@@ -207,7 +207,7 @@ theorem InferCohT.lam_case {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace}
   have hD₂C : ValComplete W D₂ := hD₂.derives.sized.choose_spec.complete hW hΔc
     ⟨fun i hi => hs₂ i (Mentions.lamD hn hi), fun i a hi ha => hc₂ i a (Mentions.lamD hn hi) ha⟩
   have hD : ProvT W tr Δ arg M D₁ D₂ (insert m₁ (insert m₂ S)) :=
-    ProvT.sameOcc_of_links (Or.inr (hfrag.lam_dom hn)) (hl.restrict fun i hi => Mentions.lamD hn hi) hD₁ hD₂
+    ProvT.sameOcc_of_links (hfrag.lam_dom hn) (hl.restrict fun i hi => Mentions.lamD hn hi) hD₁ hD₂
   have hσ : CellsLinkedT W tr Δ arg M (fun i => Mentions W b (i + 1)) σ₁' σ₂' S :=
     (hl.agree ⟨hag₁.1, fun i hi => hag₁.2 i hi⟩ ⟨hag₂.1, fun i hi => hag₂.2 i hi⟩).restrict
       fun i hi => Mentions.lamB hn hi
