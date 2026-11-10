@@ -40,6 +40,8 @@ pub struct ElabSaved<C: Core> {
     synth: super::Synth,
     level_names: usize,
     next_param_idx: u32,
+    auto_bound_sorries: Vec<String>,
+    unknown_dotted: Option<String>,
     /// The auxiliary declarations, the aux lemma cache and the info they changed: Lean's environment, which `restore`
     /// rolls back (the declaration name generator stays advanced).
     aux_decls: usize,
@@ -73,6 +75,8 @@ impl<C: Core> Elab<C> {
             synth: self.synth.clone(),
             level_names: self.level_names.len(),
             next_param_idx: self.next_param_idx,
+            auto_bound_sorries: self.auto_bound_sorries.clone(),
+            unknown_dotted: self.unknown_dotted.clone(),
             aux_decls: self.aux_decls.len(),
             aux_lemmas: self.module_aux_lemmas.len(),
             aux_restore: self.aux_restore.len(),
@@ -85,6 +89,8 @@ impl<C: Core> Elab<C> {
         self.synth = s.synth.clone();
         self.level_names.truncate(s.level_names);
         self.next_param_idx = s.next_param_idx;
+        self.auto_bound_sorries = s.auto_bound_sorries.clone();
+        self.unknown_dotted = s.unknown_dotted.clone();
         self.aux_decls.truncate(s.aux_decls);
         self.module_aux_lemmas.truncate(s.aux_lemmas);
         self.let_recs_to_lift.truncate(s.let_recs);

@@ -6,11 +6,13 @@ leap-elab elaborates the 991 term-mode Mathlib declarations of the [term-elab be
 
 | | leap-elab | stock Lean |
 | --- | --- | --- |
-| declarations passing the gate | **972** of 991 (98.1%) | 991 |
-| user instructions, all 991 | **17.7 G** | 158.2 G |
-| user instructions, passing declarations | 17.5 G | |
+| declarations passing the gate | **978** of 991 (98.7%) | 991 |
+| user instructions, all 991 | **12.34 G** | 158.2 G |
+| user instructions, passing declarations | 12.23 G | |
 
 Instructions are counted in-process (`perf_event_open`, user mode, this thread) around each declaration's preamble and declaration; environment loading, the kernel check and the gate are excluded. Every declaration that elaborates passes the gate: the kernel accepts it, its universe parameters equal stock's, and its type (and value, for non-theorems) is definitionally equal to stock's.
+
+The measured binary is a release build without profile guidance, using 12.8 times fewer instructions than stock Lean.
 
 The heavy declarations are uniformly cheaper than stock by about the same factor as the median, so the gap to stock is the engine's constant factor on the same algorithm, not a few pathological cases: instance synthesis is about two thirds of all instructions, most of it in `isDefEq`.
 
@@ -18,9 +20,8 @@ The declarations that do not elaborate:
 
 | count | cause |
 | --- | --- |
-| 13 | auto-param arguments whose default is a tactic (`omega`, `lia`, `cat_disch`); leap-elab runs no tactics |
-| 2 | structure instances whose missing fields are auto-param tactics (`cat_disch`) |
-| 4 | notations not implemented: `congr(…)` (`termCongr`, 3) and `UniqueMDiffAt[…]` |
+| 8 | tactics used by auto-parameters or missing structure fields: `cat_disch` (6), `lia`, `ComposableArrows.valid` |
+| 5 | syntax forms not implemented: `congr(…)` (`termCongr`, 3), `UniqueMDiffAt[…]`, and `term_≤_` |
 
 ## Design
 
@@ -45,6 +46,10 @@ Instance synthesis is Lean's tabled resolution, with Mathlib's build options (`m
 The term elaborator ports postponement (postponed terms and delayed coercions are synthetic-opaque metavariables resumed by the synthetic-metavariable loop, with default instances), implicit lambdas, the application elaborator (named and positional arguments, expected-type propagation, out-parameters, eliminators with motives computed from the expected type), field notation and generalized field resolution, `binop%`/`binrel%` trees, coercions (`CoeT`, `CoeFun`, `CoeSort` with `expandCoe`), structure instances with defaults, anonymous constructors, pattern-matching `fun` and `let`, `▸`, `calc`, and the Mathlib notations the corpus uses (set-builder, `⊆`-family via `SubsetElabAux`, `Type*`, `Category*`, filters, `fast_instance%`).
 
 Declarations follow Lean's command elaborator: scope commands of the preamble (`variable`, `open`, `namespace`, local attributes), section variables included as Lean includes them, universe names in declaration order with `Type*`/`Category*` names inserted where Lean inserts them, and `levelMVarToParam` on the result.
+
+`apply` and `rw` postpone failed instance arguments and retry them when a later instance resolves out-parameters. `get_elem_tactic` runs the imported polymorphic-range extension before the Fin rule, simplifying range membership, vector and slice sizes before `omega`; failed alternatives restore implicit-name errors with the elaboration state.
+
+Array literal patterns split on the literal lengths, expose elements with `Array.getLit` and substitute `Array.toArrayLit_eq`; nested patterns, polymorphic elements, dependent targets and catchall branches use the same matcher compilation.
 
 ### Definitions
 

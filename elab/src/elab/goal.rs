@@ -184,6 +184,22 @@ impl<C: Core> Elab<C> {
         Ok(self.mvar_id(ng))
     }
 
+    /// Lean's `MVarId.assertExt`: introduce `name : ty` and its equality to `val`.
+    pub(super) fn assert_ext(&mut self, g: u32, name: Name, ty: Expr, val: Expr) -> R<u32> {
+        let target = self.goal_type(g);
+        let u = self.m.get_level(ty)?;
+        let x = self.m.st().bvar(0);
+        let heq = self.mk_const_app("Eq", &[u], &[ty, x, val]);
+        let hname = self.m.n("h");
+        let t = self.m.st().pi(hname, BI::Default, heq, target);
+        let t = self.m.st().pi(name, BI::Default, ty, t);
+        let ng = self.new_goal_of(g, t);
+        let refl = self.mk_eq_refl(val)?;
+        let v = self.m.st().apps(ng, &[val, refl]);
+        self.m.assign(g, v);
+        Ok(self.mvar_id(ng))
+    }
+
     /// `e` with the free variable `x` replaced by `v`.
     pub(super) fn replace_fvar(&mut self, e: Expr, x: u32, v: Expr) -> Expr {
         let ab = self.m.st().abstract_fvars(e, &[x]);

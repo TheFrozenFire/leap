@@ -40,9 +40,11 @@ done < "$here/meta-regress.txt"
 # The file-build case (meta-regress/CompPoly.lean in place of CompPoly's root module): `irreducible_def` (command 2)
 # elaborates, its Mathlib `eqns` attribute running through the meta layer; `grind` (command 5) proves its goal with
 # the `@[grind .]` theorem of command 4, whose record the meta layer's grind state takes up.
-# `lift` and `congr!` synchronize metavariables across depths and local contexts (commands 6–7). The imported
-# fixture uses a private grind theorem internally; its public theorem's registration reaches command 8, while
-# its private simp/grind annotations stay private. Command 9 stops at the unsupported core attribute `extern`.
+# `lift` and `congr!` synchronize metavariables across depths and local contexts (commands 6–7).
+# Instance synthesis for apply/rw retries after out-parameters resolve, array literal matches cover lengths and
+# nested patterns with polymorphic and dependent targets, and failed rewrites restore implicit-variable errors.
+# The imported fixture uses private grind annotations internally; command 24 uses its public registration.
+# Command 25 stops at the unsupported core attribute `extern`.
 d="$out/file"
 mkdir -p "$d"
 LEAP_LEAN_PATH="$(cat "$corpus/comppoly-env/lean-path.txt"):$here/lean-meta/.lake/build/lib/lean" \
@@ -57,8 +59,8 @@ records, root = rows
 assert records['module'] == 'CompPoly.Data.Option.Lemmas' and records['status'] == 'built', records
 assert not records['onStandIns'], records
 assert root['module'] == 'CompPoly' and root['status'] == 'failed', root
-assert root.get('command') == 9 and root.get('reason') == 'attribute not supported: extern', root
+assert root.get('command') == 25 and root.get('reason') == 'attribute not supported: extern', root
 assert not root['onStandIns'], root
 EOF
-then echo "ok   file build: dependency attributes, local and imported grind records, private record visibility, lift/congr metavariables, unsupported core attribute"; else echo "FAIL file build ($d/run.log)"; fail=1; fi
+then echo "ok   file build: dependency attributes, local and imported grind records, private record visibility, lift/congr metavariables, instance retries, array patterns, rewrite rollback, unsupported core attribute"; else echo "FAIL file build ($d/run.log)"; fail=1; fi
 exit $fail
