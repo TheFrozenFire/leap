@@ -58,7 +58,7 @@ theorem sim_declHeadTail {α : Type} [Prim α] {kind : DeclKind} (hk : kind ≠ 
     (updT : σ → Array α → σ) (hvalT : ∀ s a, Vars.val (updT s a) stl.var = .arr (a.toList.map Enc.enc))
     (hotherT : ∀ s a y, y ≠ stl.var → Vars.val (updT s a) y = Vars.val s y)
     (hrandT : ∀ s a, Vars.rand (updT s a) = Vars.rand s)
-    (hpin : stl.var ∉ Δ.pins.map Prod.fst) (A : List (Scope ν) → Prop) :
+    (hpin : stl.var ∉ Δ.pins.map Prod.fst) (hfvt : stl.var ∉ Δ.frozenVars) (A : List (Scope ν) → Prop) :
     Sim (ρ := ρ) Δ (sc :: scs)
       (.decl kind [(.array [some (.ident (VarNames.name sh.var))] (some (.ident (VarNames.name stl.var))),
         some (.ident (VarNames.name sa.var)))])
@@ -188,12 +188,12 @@ theorem sim_declHeadTail {α : Type} [Prim α] {kind : DeclKind} (hk : kind ≠ 
     (s' := updT (updH s (get s)[0]) ((get s).extract 1 (get s).size)) (hotherT _ _) (hrandT _ _)
     (fun y hy => by simp [updL, hy])
     (by rw [hvalT]; simp [updL, SVal.enc, Value.Valid, hlD])
-    (by rw [hvalT]; trivial) (by rw [hvalT]; intro _ e; cases e)
+    (by rw [hvalT]; trivial) (fun fs h => by rw [hvalT] at h; cases h)
     (fun _ => by
       rw [hvalT]
       simp only [updL, ↓reduceIte]
       refine ⟨by simpa [SVal.Holds, DenseArray, State.obj?, writeBinding] using hdT, by have := hr.realm.objs_size; omega,
-        fun _ => .inl (by have := hr.keeps.objs_size; omega), .inl (by have := hr.keeps.objs_size; omega), ?_, ?_,
+        fun _ => .inl (by have := hr.keeps.objs_size; omega), fun _ => .inl (by have := hr.keeps.objs_size; omega), ?_, ?_,
         fun r hrr e => ?_, fun y hy hm => ?_⟩
       · intro y hy hoy _ e
         have hy' : Live (sc :: scs) y := by
@@ -234,10 +234,29 @@ theorem sim_declHeadTail {α : Type} [Prim α] {kind : DeclKind} (hk : kind ≠ 
           (show k < st.objs.size from by
             rcases List.mem_cons.1 hk with rfl | hk
             · exact (hr.objs y hy' hoy).1.lt hoy
-            · exact SVal.inner_lt (hr.objs y hy' hoy).1 k hk)))
+            · rcases List.mem_append.1 hk with hk | hk
+              · exact SVal.inner_lt (hr.objs y hy' hoy).1 k hk
+              · exact SVal.frozen_lt (hr.objs y hy' hoy).1 k hk)))
         (by simp [writeBinding, hkF.intrinsics])] at hm
       have := SVal.inner_lt (hr.objs y hy' hoy).1 m hm
       simp only [updL, ↓reduceIte]; lomega) (by rw [hvalT]; rfl))
+    (fun _ => frozenNew_flat hfvt (by rw [hvalT]; rfl) (by rw [hvalT]; rfl) (by rw [hvalT]; intro fs h; cases h) fun _ y hy m hm => by
+      have hys : y ≠ sh.var := by
+        rintro rfl
+        rcases hm with ⟨-, ho, -⟩ | hm
+        · rw [hvalH] at ho; rw [hscal] at ho; cases ho
+        · rw [hvalH, SVal.frozen_of_not_obj (hscal _)] at hm; cases hm
+      have hyR : LiveR Δ (sc :: scs) y := by
+        rcases hy with hy | hy
+        · exact .inl ((Live.of_initSlot hy).resolve_left hys)
+        · exact .inr hy
+      have hm' : FrozenAt Δ L s st y m := by
+        unfold FrozenAt at hm ⊢
+        rw [hotherH s _ y hys] at hm
+        rwa [(hr.deps_eq (fun l hl => by simp only [writeBinding]; exact hkF.obj l hl)
+          (by simp [writeBinding, hkF.intrinsics]) hyR).2.1] at hm
+      have := hr.frozenAt_lt hyR hm'
+      simp only [updL, ↓reduceIte]; lomega)
     (.inl hpin)
   have hr2e : r2 = R' := by
     rw [writeBinding_env?] at hr2
