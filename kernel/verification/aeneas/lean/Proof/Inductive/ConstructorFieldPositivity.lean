@@ -1,5 +1,6 @@
 import Proof.Inductive.PositiveIndependence
 import Proof.Inductive.ConcreteConstructorTelescope
+import Proof.Inductive.CheckedConstructorFields
 
 open Aeneas Aeneas.Std Result Kernel.Proof.Spec Proof.Fixpoint
 
@@ -443,5 +444,75 @@ theorem constructor_telescope_loop_positive (names : verified_arena.Arena env.Na
     cases Result.ok_injective call
     obtain ⟨target, growth, _⟩ := constructorState_subst_many gate state input inputs substitution
     exact ⟨target, active, kinds, growth, telescope.extend growth, kindsLength, positive⟩
+
+/-- Closed declaration syntax has no explicit locals. -/
+theorem ExprReads.noLocals_localSupport {t environment handle expression}
+    (reading : ExprReads t environment noLocals handle expression) : LocalSupport [] expression := by
+  induction reading with
+  | free _ absent => cases absent
+  | app _ _ _ ihf iha | lam _ _ _ ihf iha | pi _ _ _ ihf iha => exact ⟨ihf, iha⟩
+  | letE _ _ _ _ iht ihv ihb => exact ⟨iht, ihv, ihb⟩
+  | proj _ _ _ ih => exact ih
+  | _ => trivial
+
+/-- **An accepted constructor check records every field's independent positivity**: the returned parameter and field handles read as the active telescope beginning with the supplied parameter locals, and each field is independently positive over the parameters and earlier fields, avoiding the earlier recursive fields, at its actual recursive flag. -/
+theorem check_ctor_fields_positive {names before after ctor inds params levels result sourceNames reflexive expression}
+    (core : ∀ world, Needs.EvaluatorCore world names) (readback : Needs.Readback names)
+    (gate : Needs.NativeTermsFrame) {environment : env.Environment} {parameters : List ConLeche.Name}
+    {nindices : ConLeche.Name → Nat} {memberNames : List ConLeche.Name} {levelValues : List ConLeche.Level}
+    (state : ConstructorState names before) (paramLocals : List Local)
+    (injective : Levels.NamesInjective environment.name_keys)
+    (reading : ExprReads before.en.t before.en.env noLocals ctor.d.ty expression)
+    (environmentEq : before.en.env = environment) (paramsEq : state.frame.params = parameters)
+    (depth : state.frame.depth = 0) (formers : FormersRead environment nindices inds memberNames)
+    (levelReads : List.Forall₂ (LevelReads environment.name_keys before.en.t.u.levels) levels.val levelValues)
+    (paramReads : List.Forall₂ (fun handle x => ExprReads before.en.t before.en.env (localTypes state.context) handle
+      x.expr) params.val paramLocals)
+    (paramFacts : ∀ k x, paramLocals[k]? = some x → LocalSupport ((paramLocals.take k).map Local.id) x.type ∧
+      state.context[x.id]? = some ⟨x.type, none⟩)
+    (call : inductive.check_ctor before ctor inds params levels result sourceNames = ok (.Ok reflexive, after)) :
+    ∃ first inferred level closure closureFlag values tail,
+      Slice.index_usize inds 0#usize = ok first ∧
+      check.Checker.infer_sort before ctor.d.ty true = ok (.Ok level, inferred) ∧
+      check.Checker.telescope01check_ctorclosure inferred ctor.d.ty
+        (first.params, params, result, inds, levels, alloc.vec.Vec.new U32, sourceNames, false) =
+        ok (.Ok (values, tail), after, closure, closureFlag) ∧
+      ∃ (target : ConstructorState names after) (active : List Local) (kinds : List Bool),
+        ConstructorStateExtension state target ∧ ActiveTelescope target paramLocals first.params.val values.val active ∧
+        values.val.length = first.params.val + ctor.fields.val ∧ kinds.length = ctor.fields.val ∧
+        FieldsPositive (Checking.interpretation environment parameters) memberNames nindices levelValues paramLocals
+          first.params.val active kinds := by
+  obtain ⟨first, inferred, level, closure, closureFlag, values, tail, headCall, inferCall, telescopeCall⟩ :=
+    check_ctor_telescope_final call
+  obtain ⟨first', inferred', level', opened', closure', closureFlag', values', tail', head', inference', opening', count⟩ :=
+    check_ctor_opened_fields call
+  cases Result.ok_injective (headCall.symm.trans head')
+  cases Result.ok_injective (inferCall.symm.trans inference')
+  cases Result.ok_injective (telescopeCall.symm.trans opening')
+  refine ⟨first, inferred, level, closure, closureFlag, values, tail, headCall, inferCall, telescopeCall, ?_⟩
+  have active : ExprReads before.en.t before.en.env (localTypes state.context) ctor.d.ty expression :=
+    exprReads_assignment_mono reading (by intro index type impossible; cases impossible)
+  obtain ⟨sorted, sortingGrowth⟩ := constructorState_infer_sort core gate state active inferCall
+  unfold check.Checker.telescope01check_ctorclosure at telescopeCall
+  obtain ⟨⟨verdict, checked, finalClosure, back, backFlag⟩, loop, telescopeCall⟩ := bind_eq_ok telescopeCall
+  cases Result.ok_injective telescopeCall
+  obtain ⟨target, opened, kinds, growth, telescope, kindsLength, positive⟩ :=
+    constructor_telescope_loop_positive names core readback gate paramLocals injective
+      _ _ inferred _ _ ctor.d.ty values tail after _ back backFlag expression loop sorted [] []
+      (sortingGrowth.environment.trans environmentEq) (sortingGrowth.frame.params.trans paramsEq)
+      (sortingGrowth.depth.trans depth) formers
+      (levelReads.imp fun _ _ levelRead => levelRead.mono (.refl _) sortingGrowth.reading.levels)
+      (paramReads.imp fun _ _ paramRead => sortingGrowth.expr paramRead)
+      (fun k x found => ⟨(paramFacts k x found).1, by
+        obtain ⟨suffix, extended⟩ := sortingGrowth.context
+        rw [← extended, List.getElem?_append_left (List.getElem?_eq_some_iff.mp (paramFacts k x found).2).1]
+        exact (paramFacts k x found).2⟩)
+      (sortingGrowth.expr active) (ExprReads.noLocals_localSupport reading)
+      ⟨by simp [alloc.vec.Vec.new, alloc.vec.Vec.val, alloc.vec.Vec.from, Slice.from_val], by simp, by simp, by simp⟩
+      (by simp) (by simp [alloc.vec.Vec.new, alloc.vec.Vec.val, alloc.vec.Vec.from, Slice.from_val, recursiveFieldLocals])
+      (by intro j field found; simp at found)
+  have openedLength : opened.length = values.val.length := telescope.reads.length_eq.symm
+  exact ⟨target, opened, kinds, sortingGrowth.trans growth, telescope, count,
+    by rw [kindsLength, openedLength, count, Nat.add_sub_cancel_left], positive⟩
 
 end Kernel.Proof.Inductive
