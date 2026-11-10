@@ -6,7 +6,6 @@
 use num_bigint::BigInt;
 use num_integer::Integer;
 use num_traits::{One, Signed, Zero};
-use rustc_hash::FxHashMap;
 use std::rc::Rc;
 
 pub type Int = BigInt;
@@ -170,6 +169,80 @@ pub fn tidy(s: &Constraint, x: &Coeffs) -> Option<(Constraint, Coeffs)> {
     }
 }
 
+/// Lean's `hash` of `Coeffs` (`List Int`): `mixHash` folded from 7 over the elements' hashes, an `Int`'s hash
+/// `2 * n` for `n ≥ 0` and `2 * (-n - 1) + 1` for a negative `n`, as a `UInt64`.
+fn hash_coeffs(x: &Coeffs) -> u64 {
+    x.iter().fold(7, |h, a| {
+        let k: Int = if a.is_negative() { (-a - Int::one()) * 2 + 1 } else { a * 2 };
+        lean_rt::name::mix_hash(h, k.iter_u64_digits().next().unwrap_or(0))
+    })
+}
+
+/// Lean's `Std.HashMap Coeffs α` (`DHashMap.Internal`), kept as Lean keeps it so that iterating it visits its
+/// entries in Lean's order: buckets of association lists, a power of two of them (16 for `∅`), the entry of hash
+/// `h` in bucket `scrambleHash h &&& (buckets - 1)`, a new key consed onto its bucket's head, and the buckets
+/// doubled once `size * 4 / 3` exceeds their number, their entries reinserted bucket by bucket from each head.
+/// Iteration (`fold`, `for in`) visits the buckets in order, each from its head. A bucket's head is its `Vec`'s
+/// last element.
+#[derive(Clone, Debug)]
+pub struct LeanMap<V> {
+    size: usize,
+    buckets: Vec<Vec<(Coeffs, V)>>,
+}
+
+impl<V> Default for LeanMap<V> {
+    fn default() -> Self {
+        LeanMap { size: 0, buckets: (0..16).map(|_| Vec::new()).collect() }
+    }
+}
+
+impl<V> LeanMap<V> {
+    fn index(&self, x: &Coeffs) -> usize {
+        let h = hash_coeffs(x);
+        let f = h ^ (h >> 32);
+        ((f ^ (f >> 16)) as usize) & (self.buckets.len() - 1)
+    }
+    pub fn get(&self, x: &Coeffs) -> Option<&V> {
+        self.buckets[self.index(x)].iter().find(|(k, _)| k == x).map(|(_, v)| v)
+    }
+    pub fn contains(&self, x: &Coeffs) -> bool {
+        self.get(x).is_some()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.size == 0
+    }
+    /// `insert`: a present key's value replaced in place, a new key consed onto its bucket.
+    pub fn insert(&mut self, x: Coeffs, v: V) {
+        let i = self.index(&x);
+        if let Some(e) = self.buckets[i].iter_mut().find(|(k, _)| *k == x) {
+            *e = (x, v);
+            return;
+        }
+        self.buckets[i].push((x, v));
+        self.size += 1;
+        if self.size * 4 / 3 > self.buckets.len() {
+            let n = self.buckets.len() * 2;
+            let old = std::mem::replace(&mut self.buckets, (0..n).map(|_| Vec::new()).collect());
+            for bucket in old {
+                for (k, v) in bucket.into_iter().rev() {
+                    let j = self.index(&k);
+                    self.buckets[j].push((k, v));
+                }
+            }
+        }
+    }
+    /// `HashSet.insert` (`insertIfNew`): a present key left as it is.
+    pub fn insert_if_new(&mut self, x: Coeffs, v: V) {
+        if !self.contains(&x) {
+            self.insert(x, v);
+        }
+    }
+    /// The entries in Lean's iteration order.
+    pub fn iter(&self) -> impl Iterator<Item = (&Coeffs, &V)> {
+        self.buckets.iter().flat_map(|b| b.iter().rev().map(|(k, v)| (k, v)))
+    }
+}
+
 /// Lean's `Justification`, each node with the constraint and coefficients it justifies.
 #[derive(Debug)]
 pub enum Just {
@@ -208,10 +281,9 @@ impl Fact {
 #[derive(Clone, Default)]
 pub struct Problem {
     pub num_vars: usize,
-    pub constraints: FxHashMap<Coeffs, Rc<Fact>>,
-    /// Insertion order of `constraints`, for deterministic iteration.
-    pub order: Vec<Coeffs>,
-    pub equalities: Vec<Coeffs>,
+    pub constraints: LeanMap<Rc<Fact>>,
+    /// The coefficients of exact constraints (Lean's `Std.HashSet Coeffs`; never removed from).
+    pub equalities: LeanMap<()>,
     pub eliminations: Vec<(Rc<Fact>, usize, Int)>,
     /// The fact proving an impossible constraint, once found.
     pub contradiction: Option<Rc<Fact>>,
@@ -237,11 +309,9 @@ impl Problem {
             return;
         }
         self.num_vars = self.num_vars.max(f.coeffs.len());
-        if self.constraints.insert(f.coeffs.clone(), f.clone()).is_none() {
-            self.order.push(f.coeffs.clone());
-        }
-        if f.constraint.is_exact() && !self.equalities.contains(&f.coeffs) {
-            self.equalities.push(f.coeffs.clone());
+        self.constraints.insert(f.coeffs.clone(), f.clone());
+        if f.constraint.is_exact() {
+            self.equalities.insert_if_new(f.coeffs.clone(), ());
         }
     }
 
@@ -270,7 +340,7 @@ impl Problem {
 
     fn select_equality(&self) -> Option<(Coeffs, Int)> {
         let mut best: Option<(Coeffs, Int)> = None;
-        for c in &self.equalities {
+        for (c, ()) in self.equalities.iter() {
             best = match best {
                 None => Some((c.clone(), min_nat_abs(c))),
                 Some((r, m)) => {
@@ -304,8 +374,8 @@ impl Problem {
         let Some(f) = self.constraints.get(c).cloned() else { return };
         let mut p = Problem { eliminations: self.eliminations.clone(), ..Problem::default() };
         p.eliminations.insert(0, (f.clone(), i, sign.clone()));
-        for coeffs in &self.order {
-            let g = self.constraints[coeffs].clone();
+        for (coeffs, g) in self.constraints.iter() {
+            let g = g.clone();
             let ci = coeffs_get(coeffs, i);
             if ci.is_zero() {
                 p.add_constraint(g);
@@ -357,8 +427,7 @@ impl Problem {
         }
         let n = self.num_vars;
         let mut data: Vec<Data> = (0..n).map(|_| Data { irrelevant: Vec::new(), lower: Vec::new(), upper: Vec::new(), lower_exact: true, upper_exact: true }).collect();
-        for coeffs in &self.order {
-            let f = &self.constraints[coeffs];
+        for (_, f) in self.constraints.iter() {
             for (i, d) in data.iter_mut().enumerate() {
                 let x = coeffs_get(&f.coeffs, i);
                 if x.is_zero() {
@@ -431,6 +500,20 @@ mod tests {
 
     fn ints(xs: &[i64]) -> Coeffs {
         xs.iter().map(|&x| Int::from(x)).collect()
+    }
+
+    /// Lean's `hash` and `Std.HashMap` iteration order, as `lean --run` prints them for these keys.
+    #[test]
+    fn lean_hash_map_order() {
+        assert_eq!(hash_coeffs(&ints(&[1, -2, 3, 0])), 2686706881450207442);
+        let mut m = LeanMap::default();
+        for i in 0..40 {
+            m.insert(ints(&[i, -(i % 7), 5]), i);
+        }
+        let order: Vec<i64> = m.iter().map(|(_, &v)| v).collect();
+        assert_eq!(order, [16, 39, 3, 9, 10, 5, 26, 33, 25, 0, 27, 17, 7, 13, 12, 22, 6, 4, 2, 20, 23, 8, 18, 37, 11, 31, 21, 38, 15, 35, 19, 24, 36, 32, 1, 29, 30, 34, 28, 14]);
+        m.insert(ints(&[3, -3, 5]), 100);
+        assert_eq!(m.iter().map(|(_, &v)| v).nth(2), Some(100));
     }
 
     /// `a - v - 1 ≥ 0`, `v ≥ 0`, `r = s`, `s ≥ 0`, `r ≥ 0`, `v - r - 1 ≥ 0`, `a - 1 ≥ 0`, `s = a - 1`
