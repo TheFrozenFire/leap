@@ -169,15 +169,6 @@ enum Table {
     Commands,
 }
 
-/// Whether an identifier of `s` carries preresolved names, which the parser's trees cannot hold.
-fn has_preresolved(s: &Stx) -> bool {
-    match &*s.0 {
-        crate::syntax::Node::Ident(_, pre) => !pre.is_empty(),
-        crate::syntax::Node::Node(_, args) => args.iter().any(has_preresolved),
-        _ => false,
-    }
-}
-
 /// The entries of a `KeyedDeclsAttribute` (a `ScopedEnvExtension` of `OLeanEntry { key, declName }`:
 /// `Entry.global e` or `Entry.scoped ns e`), over all modules in import order: the declaration, and the
 /// namespace a scoped one needs active.
@@ -684,6 +675,15 @@ pub fn preload<C: Core>() {
     Meta::<C>::get();
 }
 
+/// Forget the handles, conversions, names and contexts of the engine's terms and metavariables, which the store
+/// is discarding (the elaborator's `reset`, for each declaration a run or a file elaborates).
+pub fn forget_terms<C: Core>() {
+    if let Some(m) = Meta::<C>::get() {
+        m.rt.host.hs.end_declaration();
+        m.rt.host.sync.end_declaration();
+    }
+}
+
 /// Forget the declaration's terms, metavariables and contexts: the store discards them.
 pub fn end_declaration<C: Core>() {
     if let Some(m) = Meta::<C>::get() {
@@ -774,7 +774,6 @@ impl<C: Core> Elab<C> {
             let decl = self.m.n(&decl);
             let expansion = match self.native_macro(decl) {
                 Some(native) => match native(self, &stx.to_syntax())? {
-                    Some(s) if has_preresolved(&s) => return err("a macro expansion with preresolved names"),
                     Some(s) => Some(PStx::of_syntax(&s)),
                     None => None,
                 },

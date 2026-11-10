@@ -601,6 +601,44 @@ fn ex_error<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<u64> {
     }
 }
 
+// `Command.elabCommand (stx)` and the command context and state reference: the native command elaborator, for
+// Lean code of a dependency's command that elaborates a command. The macro scopes continue from the Lean code's
+// and back; a command the native elaborator runs in turn through the meta layer has metavariable versions of its
+// own.
+fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let s_ref = a[2] as O;
+    let stx = super::parser::decode_stx(&mut rt.host, a[0] as O)?;
+    // `Command.State`: env, messages, scopes, usedQuotCtxts, nextMacroScope, ….
+    let next = unbx(unsafe { ctor_get(*cell_val(s_ref), 4) });
+    rt.host.next_scope = rt.host.next_scope.max(next);
+    let outer = std::mem::take(&mut rt.host.sync.versions);
+    rt.host.sync.depth = 0;
+    let command = std::mem::replace(&mut rt.host.command, false);
+    let r = rt.host.elab().elab_command(&stx);
+    rt.host.command = command;
+    // A declaration the command makes discards the engine's terms and metavariables: the running command goes on
+    // from the engine's state now, so that Lean code using a context from before traps.
+    for v in outer {
+        dec(v.obj);
+    }
+    let m0 = state::initial(rt, &[])?;
+    dec(m0);
+    unsafe {
+        let mut st = *cell_val(s_ref);
+        if !is_exclusive(st) {
+            let c = copy_ctor(st);
+            dec(st);
+            st = c;
+        }
+        ctor_set(st, 4, bx(rt.host.next_scope));
+        *cell_val(s_ref) = st;
+    }
+    match r {
+        Ok(()) => ok(bx(0)),
+        Err(e) => ex_error(rt, e),
+    }
+}
+
 // `Term.elabTerm (stx) (expectedType?) (catchExPostpone) (implicitLambda)`, then the term, meta and core
 // contexts and references: the native term elaborator.
 fn elab_term<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
@@ -745,6 +783,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Expr.findExtImpl?", find_ext),
         ("Lean.Elab.Tactic.evalTactic", eval_tactic),
         ("Lean.Elab.Term.elabTerm", elab_term),
+        ("Lean.Elab.Command.elabCommand", elab_command),
         ("Lean.Elab.Term.synthesizeSyntheticMVars", synthesize),
         ("Lean.Elab.Term.synthesizeSyntheticMVarsNoPostponing", synthesize_no_postponing),
         ("Lean.Meta.mkLambdaFVars", mk_lambda_fvars),
