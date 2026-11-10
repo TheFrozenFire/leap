@@ -538,7 +538,7 @@ theorem sim_declObj {α : Type} [Shape α] [DecidableEq ν] {kind : DeclKind} (h
       NestNew Δ L (sc :: scs) s st1 sl.var (Vars.val (upd s a) sl.var) (updL L sl.var l sl.var) := by
     intro _
     rw [NestNew, hval, Shape.flat, hLx]
-    refine ⟨fun y hy hoy hwy hm => ?_, fun m hm => (by cases hm), fun _ => by simp⟩
+    refine ⟨fun y hy hoy hwy hm => ?_, fun m hm => (by cases hm), fun _ => by simp, fun _ _ _ _ hm => (by cases hm)⟩
     rw [show (Vars.val s y).inner st1 (L y) = (Vars.val s y).inner st (L y) from
       SVal.inner_kept (hr.objs y hy hoy).1 hx1.kept] at hm
     rcases hfrom with hfr | ⟨hw, z, hz, hoz, hzw, -, rfl⟩

@@ -111,8 +111,8 @@ theorem toForOf {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es scs
     rcases List.mem_append.1 hp with hp | hp
     · exact h4.ne_of_kind (isObj_of_inst h2) (ht p hp).1 (hkind p hp).1 (hkind p hp).2.1 (hkind p hp).2.2
     · exact h8 p hp
-  · obtain ⟨h1, h2, h3, h4, h5⟩ := h.inner y hy m hm
-    refine ⟨h1, h2, h3, h4, fun p hp => ?_⟩
+  · obtain ⟨h1, h2, h3, h4, h5, h6⟩ := h.inner y hy m hm
+    refine ⟨h1, h2, h3, h4, fun p hp => ?_, h6⟩
     rcases List.mem_append.1 hp with hp | hp
     · exact h.fieldLocs_ne_of_kind hy hm (ht p hp).1 (hkind p hp).1 (hkind p hp).2.1
     · exact h5 p hp
@@ -142,8 +142,8 @@ theorem ofForOf {Es : List EnvLoc} {scs : List (Scope ν)} {x : ν} {l : Loc} {t
   rotate_left
   · obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := h.recv r hr
     exact ⟨h1, h2, h3, h4, h5, h6, h7, fun p hp => h8 p (List.mem_append_right _ hp)⟩
-  · obtain ⟨h1, h2, h3, h4, h5⟩ := h.inner y hy m hm
-    exact ⟨h1, h2, h3, h4, fun p hp => h5 p (List.mem_append_right _ hp)⟩
+  · obtain ⟨h1, h2, h3, h4, h5, h6⟩ := h.inner y hy m hm
+    exact ⟨h1, h2, h3, h4, fun p hp => h5 p (List.mem_append_right _ hp), h6⟩
   obtain ⟨h1, h2, h3, h4⟩ := h.objs y hy ho
   refine ⟨h1, h2, h3, fun hfv => ?_⟩
   rcases h4 hfv with h4 | h4
@@ -198,14 +198,9 @@ theorem setOther {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es sc
       rw [hv] at hd
       exact SVal.fieldLocs_kept (hobj _ (hd.lt rfl) (hneR x hx (by rw [hv]; rfl)))
     | _ => rfl
-  refine ⟨h.realmWorld, hw, ⟨Nat.le_trans h.realm.objs_size hsize, by rw [he]; exact h.realm.envs_size,
-      fun l hl => ?_, fun e he' => (henv e).trans (h.realm.env e he'), hint.trans h.realm.intrinsics,
-      hglob.trans h.realm.globalEnv⟩, ?_, h.realm_s₀, h.fresh, h.menv,
-    h.chain.extend fun e _ => henv e, h.nodup, h.oks, fun x hx ho => ?_, h.distinct, h.pins, fun p hp => ?_,
-    h.nest.of_objs fun x hx => ?_, fun r hr => ?_, fun x hx m hm => ?_, fun p hp hx fs hfs => ?_, ?_,
-    h.host.congr hhost⟩
-  rotate_left 4
-  · by_cases ho : (Vars.val s x).isObj = true
+  have hinE : ∀ x, Live scs x → (Vars.val s x).inner st' (L x) = (Vars.val s x).inner st (L x) := by
+    intro x hx
+    by_cases ho : (Vars.val s x).isObj = true
     · refine SVal.inner_frame (h.objs x hx ho).1 (fun m hm => hobj m ?_ ?_) hint
       · rcases List.mem_cons.1 hm with rfl | hm
         · exact (h.objs x hx ho).1.lt ho
@@ -220,7 +215,13 @@ theorem setOther {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es sc
           · obtain ⟨vs, hd⟩ := SVal.frozen_dense (h.objs x hx ho).1 _ hm
             exact harr _ hd _ rfl
     · simp only [SVal.inner_scalar (by simpa using ho)]
-  rotate_left 3
+  refine ⟨h.realmWorld, hw, ⟨Nat.le_trans h.realm.objs_size hsize, by rw [he]; exact h.realm.envs_size,
+      fun l hl => ?_, fun e he' => (henv e).trans (h.realm.env e he'), hint.trans h.realm.intrinsics,
+      hglob.trans h.realm.globalEnv⟩, ?_, h.realm_s₀, h.fresh, h.menv,
+    h.chain.extend fun e _ => henv e, h.nodup, h.oks, fun x hx ho => ?_, h.distinct, h.pins, fun p hp => ?_,
+    h.nest.of_objs hinE, fun r hr => ?_, fun x hx m hm => ?_, fun p hp hx fs hfs => ?_, ?_,
+    h.host.congr hhost⟩
+  rotate_right
   · refine h.frozenOk_of_deps fun x hx ho => SVal.deps_frame (h.holdsR hx ho)
       (fun k hk => hobj k (SVal.deps_lt (h.holdsR hx ho) ho k hk) fun e => ?_) hint
     subst e
@@ -245,8 +246,11 @@ theorem setOther {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es sc
   · obtain ⟨h1, h2, h3, h4, h5⟩ := h.recv r hr
     exact ⟨h1, h2, h3, hkeep r (.inr hr) (isObj_of_inst h2) h4 (hrv r hr), h5⟩
   · rw [hin' x hx] at hm
-    obtain ⟨h1, h2, h3, h4, h5⟩ := h.inner x hx m hm
-    exact ⟨h1, h2, h3, fun y hy hne => by rw [hin' y hy]; exact h4 y hy hne, h5⟩
+    obtain ⟨h1, h2, h3, h4, h5, h6⟩ := h.inner x hx m hm
+    refine ⟨h1, h2, h3, fun y hy hne => by rw [hin' y hy]; exact h4 y hy hne, h5, fun y hy => ?_⟩
+    rcases hy with hy | hy
+    · rw [hinE y hy]; exact h6 y (.inl hy)
+    · obtain ⟨fs, hfs⟩ := (h.recv y hy).2.1; rw [hfs]; exact List.not_mem_nil
   · have := h.protos p hp hx fs hfs
     have hlt : L p.1 < st.objs.size := by
       simp only [protoOf, Option.bind_eq_some_iff] at this

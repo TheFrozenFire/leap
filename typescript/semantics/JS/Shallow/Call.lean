@@ -131,7 +131,10 @@ theorem link_callR {s realm : State} {l : Loc} {o : Obj} {cl : Closure} {body : 
       · simp only [SVal.inner_scalar (by simpa using hob)]
     refine ⟨hrw, hF.world, hrx.trans hF.ext, KeepsBut.of_extends hF.ext, hrx, Nat.le_refl _,
       hw.closure_env ho hk, .fn hrec, hnd, ?_, ?_, ?_, hpins, (fun p hp => by cases hp), ?_,
-      RecvOk.kept hrecv hF.ext.kept, InnerOk.kept hinner hF.ext.kept ?_, ProtosOk.kept hprotos hF.ext.kept,
+      RecvOk.kept hrecv hF.ext.kept, InnerOk.kept hinner hF.ext.kept ?_ (fun y hy => by
+        rcases hy with hy | hy
+        · exact hin y hy
+        · obtain ⟨fs, hfs⟩ := (hrecv y hy).2.1; rw [hfs]; rfl), ProtosOk.kept hprotos hF.ext.kept,
       hfrozen.kept hF.ext.obj hF.ext.intrinsics ?_, hhost.congr hσh⟩
     rotate_left 5
     · rintro x (hx | hx) hob

@@ -443,7 +443,12 @@ theorem sim_declNest {ρ α : Type} [Ret ρ] [Nested α] [DecidableEq ν] {kind 
       NestNew Δ L (sc :: scs) s st1 sl.var (Vars.val (upd s a) sl.var) (updL L sl.var l sl.var) := by
     intro _
     rw [NestNew, hval, hLx]
-    refine ⟨fun y hy hoy _ hm => ?_, fun m hm => ?_, fun _ => hnd⟩
+    refine ⟨fun y hy hoy _ hm => ?_, fun m hm => ?_, fun _ => hnd, fun y hy m hm hm' => ?_⟩
+    rotate_left 2
+    · rw [hr.fieldLocs_eq hx1.obj hy] at hm
+      have := hr.fieldLocs_lt hy hm
+      have := hinr m hm'
+      lomega
     · exact absurd ((hold y hy hoy).2 l hm) (Nat.not_lt.2 hfr)
     · have hm' := hinr m hm
       refine ⟨by have := hr.realm.objs_size; omega, fun _ => ⟨by omega, fun p hp e => ?_⟩, fun y hy hoy _ => ?_⟩

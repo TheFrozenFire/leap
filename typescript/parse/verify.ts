@@ -2421,8 +2421,8 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       const apply = `(${linkOf(g)} hcall ${stC} (L .«this»)${pairLocs.map(p => ' ' + p[0]).join('')} ${hrC}.world ${hrC}.realmWorld ${hrC}.realm hc0 (${hrC}.instAt (.inr hrecv.1) rfl (by rw [hprotos]; simp)) ${specHyps.join(' ')})`;
       const final = writes
         ? `exact RepL.ofInstCall ${hrC} (.inr hrecv.1) (by rw [hwr]; decide) rfl rfl (by intro y hy; cases y <;> first | rfl | exact absurd rfl hy)
-    (by intro y rs h; cases y <;> cases h) hrecv.2.2.2
-    (${hrC}.sharedOk hrecv.1 rfl (ls := [${pairLocs.map(p => p[0]).join(', ')}]) ${pairLocs.length ? `(fun l hl => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hl; rcases hl with ${pairLocs.map(() => 'rfl').join(' | ')} <;> assumption)` : '(fun l hl => by cases hl)'})
+    (by intro y rs h; cases y <;> cases h) (fun y _ _ => by rw [hrecv.2.2.2]; exact List.not_mem_nil)
+    (${hrC}.sharedOk (.inr hrecv.1) rfl (ls := [${pairLocs.map(p => p[0]).join(', ')}]) ${pairLocs.length ? `(fun l hl => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hl; rcases hl with ${pairLocs.map(() => 'rfl').join(' | ')} <;> assumption)` : '(fun l hl => by cases hl)'})
     ${mode === 'stmt' ? '(fun _ _ _ h => h)' : "(fun _ _ h h' => ⟨h.1, h.2, h'⟩)"}
     ${apply} ${hrC}.host`
         : mode === 'stmt'
@@ -3621,7 +3621,9 @@ def Spec (realm : JS.State) ${ctorLocs.map(l => `(${l} : Loc)`).join(' ')} ${pBi
   ∀ (s : JS.State), World s → World realm → Extends realm s →
     CtorAt realm ${ctorLocs[0]} ${cLocs[0]} (plainFields [${cls!.fields.map(fl => `.string ${jsString(fl.name)}`).join(', ')}]) (.function ${q(name)}.fn) ${ctorLocs[1]} →
     ${cEnv} s ${ctorLocs[1]} realm ${cLocs.join(' ')} → ${[...specHyps, ''].join(' → ')}Total (construct · (.object ${ctorLocs[0]}) [${args.join(', ')}] (.object ${ctorLocs[0]}))
-      ⟨fun v st' => ∃ l, v = .object l ∧ InstAt st' realm l ${cLocs[0]} (${q(cls!.name + '_inst')} r) ∧ World st' ∧ Extends s st', fun _ _ => False⟩ s`);
+      ⟨fun v st' => ∃ l, v = .object l ∧ s.objs.size ≤ l ∧ InstAt st' realm l ${cLocs[0]} (${q(cls!.name + '_inst')} r) ∧
+        (∀ m ∈ (SVal.inst (${q(cls!.name + '_inst')} r)).fieldLocs st' l, s.objs.size ≤ m) ∧
+        (SVal.inst (${q(cls!.name + '_inst')} r)).frozen st' l = [] ∧ World st' ∧ Extends s st', fun _ _ => False⟩ s`);
     /** The definitions of a linked constructor's field assignments, after the scopes'. */
     let ctorDefs: string | undefined;
     if (ctorAsg) {
@@ -3836,6 +3838,7 @@ refine link_method (σ := ${q(name)}.State) (ρ := ${q(name)}.R) (L := (fun (v :
     ${params.some(sl => sl.v.name !== 'this') ? `(by intro x hx y hy ha hb hne hw; simp only [List.mem_cons, List.not_mem_nil, or_false] at hx hy; rcases hx with ${params.filter(sl => sl.v.name !== 'this').map(() => 'rfl').join(' | ')} <;> rcases hy with ${params.filter(sl => sl.v.name !== 'this').map(() => 'rfl').join(' | ')} <;> first | exact absurd rfl hne | (cases ha; done) | (cases hb; done) | (simp at hw; done))` : '(by intro x hx; simp at hx)'}
     ${overParams('hsl fs h', '(cases h; done)')}
     ${overParams('hsl ho', `first | (cases ho; done)${objArgs.map(sl => ` | exact ⟨${q('h' + sl.v.name + '_this')}, ${q('h' + sl.v.name + '_field')}⟩`).join('')}`)}
+    ${overParams('hsl k hk hk2', '(simp [Vars.val, SVal.inner] at hk2; done)')}
     ${overParams('hsl m hm', '(simp [Vars.val, SVal.inner] at hm; done)')}
     (by simp) (by simp)
     ${overParams('hsl', 'rfl')}
@@ -3861,7 +3864,9 @@ refine Total.mono (construct_assigns (σ := ${q(name)}.State) (ρ := ${q(name)}.
     hw hrw hx hctor (by rw [${q(name)}.fn_eq]; rfl) rfl (by decide) (by decide) (by decide) (fun _ => 0) (${init} : ${q(name)}.State)
     ${q(name)}.scalars (${q(name)}.oks ${pNames}${params.filter(sl => sl.v.ty.k === 'int').map(sl => ' ' + q('h' + sl.v.name)).join('')}) (HostRep.keep s)
     (fun (s : ${q(name)}.State) => ${q(cls!.name + '_inst')} s.«this») (fun _ => rfl) (${q(name)}.steps henv) (by rw [hm']; nofun))
-  (fun v st' ⟨s'', hm'', hv, hinst, hw', hx'⟩ => ⟨_, hv, by rw [hm'] at hm''; cases hm''; rw [← hr']; exact hinst, hw', hx'⟩)
+  (fun v st' ⟨s'', hm'', hv, hinst, hfl, hz, hw', hx'⟩ => by
+    rw [hm'] at hm''; cases hm''; rw [hr'] at hinst hfl hz
+    exact ⟨_, hv, Nat.le_refl _, hinst, hfl, hz, hw', hx'⟩)
   (fun _ _ h => h)` : '';
     const specArgs = isMethod ? `${q(name)}.Spec realm menv ${cLocs.join(' ')} ${pNames} r` : ctorAsg ? `${q(name)}.Spec realm ${ctorLocs.join(' ')} ${pNames} r` : `${q(name)}.Spec realm menv ${locArgs} ${pNames} r`;
     const linkLocs = ctorAsg ? ctorLocs.map(l => `{${l} : Loc}`).join(' ') : `{menv : EnvLoc} ${isMethod ? cLocs.map(l => `{${l} : Loc}`).join(' ') : locsImplicit}`;

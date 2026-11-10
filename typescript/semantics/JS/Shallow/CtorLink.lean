@@ -618,7 +618,8 @@ theorem construct_assigns {s realm : State} {F P : Loc} {cenv : EnvLoc} {fn : Fu
     (hns : ctorModel (ρ := ρ) (rest.map fun p => p.2.2) s₀ ≠ .stuck) :
     Total (construct · (.object F) (params.map fun sl => (Vars.val s₀ sl.var).enc (L sl.var)) (.object F))
       ⟨fun v st' => ∃ s', ctorModel (ρ := ρ) (rest.map fun p => p.2.2) s₀ = .ok () s' ∧ v = .object s.objs.size ∧
-        InstAt st' realm s.objs.size P (G s') ∧ World st' ∧ Extends s st', fun _ _ => False⟩ s := by
+        InstAt st' realm s.objs.size P (G s') ∧ (∀ m ∈ (SVal.inst (G s')).fieldLocs st' s.objs.size, s.objs.size ≤ m) ∧
+        (SVal.inst (G s')).frozen st' s.objs.size = [] ∧ World st' ∧ Extends s st', fun _ _ => False⟩ s := by
   let Δ : Fn ν := ctorCtx s realm F cenv
   obtain ⟨hvar, hfun, hlex⟩ := fieldAssigns_decls (rest.map fun p => (p.1, p.2.1))
   have hPlt : P < s.objs.size := by
@@ -676,7 +677,18 @@ theorem construct_assigns {s realm : State} {F P : Loc} {cenv : EnvLoc} {fn : Fu
   refine ctor_run (Δ := Δ) hkeys hnd hsc rfl rfl rfl rfl (Nat.le_refl _) hPlt rest 0 s₀ σ' [] (by simpa using hks)
     hsteps hr (by rw [hO]; simp [newInst, recordObject, ctorProps, instProps]) rfl (Nat.zero_le _)
     (fun p hp => by simp at hp) (by simp [objLocs]) (fun p hp => by simp at hp) hOlt hns
-    (fun s' st' ls' hm hr' ho' hl' hfh' hnd' hok' => ⟨s', hm, rfl, ?_, hr'.world, hr'.keeps.toExtends⟩)
+    (fun s' st' ls' hm hr' ho' hl' hfh' hnd' hok' => ⟨s', hm, rfl, ?_, ?_, ?_, hr'.world, hr'.keeps.toExtends⟩)
+  rotate_left
+  · intro m hm
+    simp only [SVal.fieldLocs, ho', recordObject, propLocs_instProps] at hm
+    simp only [objLocs, List.mem_map, List.mem_filter] at hm
+    obtain ⟨q, ⟨hq, hob⟩, rfl⟩ := hm
+    exact Nat.le_of_lt (hfh' q hq hob).2.2
+  · rw [SVal.frozen_inst ho', List.flatMap_eq_nil_iff]
+    intro q hq
+    cases hob : q.1.2.isObj
+    · exact SVal.fieldFrozen_scalar hob
+    · exact (hfh' q hq hob).2.1
   have hfnd : ((G s').map Prod.fst).Nodup := by rw [hkeys]; exact hnd
   refine ⟨⟨P, ls', hl', ho', fun p hp hob => ⟨(hfh' p hp hob).1, fun e => ?_⟩, hnd', hfnd⟩, ?_, ?_,
     hx.objs_size, ?_, ?_⟩

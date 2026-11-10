@@ -202,18 +202,18 @@ theorem RepL.ofInstCall {L : ν → Loc} {Es : List EnvLoc} {s : σ} {st : State
     {fs : List (PropertyKey × SVal)} (hfs : Vars.val s x = .inst fs)
     {fs' : List (PropertyKey × SVal)} {s' : σ} (hx' : Vars.val s' x = .inst fs')
     (hother : ∀ y, y ≠ x → Vars.val s' y = Vars.val s y) (hnorecs : ∀ y rs, Vars.val s y ≠ .records rs)
-    (hflat : ∀ (s : σ) y st l, (Vars.val s y).inner st l = [])
+    (hxin : ∀ y, LiveR Δ scs y → y ≠ x → L x ∉ (Vars.val s y).inner st (L y))
     {fv thisV : Value} {vs : List Value} {ret Q : Value → State → Prop} {sh : List Loc}
     (hsh : ∀ m ∈ sh, m ≠ L x → (Δ.realm.objs.size ≤ m ∧ (Δ.s₀.objs.size ≤ m ∨ m ∈ Δ.pins.map Prod.snd ∨ m ∈ Δ.shared)) ∧
       ∀ y, LiveR Δ scs y → y ≠ x → (Vars.val s y).isObj = true → (y ∈ Δ.writable ∨ ∃ fs, Vars.val s y = .inst fs) →
-        L y ≠ m ∧ m ∉ (Vars.val s y).fieldLocs st (L y))
+        L y ≠ m ∧ m ∉ (Vars.val s y).inner st (L y) ∧ m ∉ (Vars.val s y).fieldLocs st (L y))
     (hq : ∀ v st', ret v st' → RepL Δ L Es scs s' st' → Q v st')
     {host : HostState} (ht : Total (callFunction · fv thisV vs) (CallPost st Δ.realm [(L x, .inst fs')] sh ret False host) st)
     (hhost : host = hostOf Δ.s₀.host (Vars.rand s')) :
     Total (callFunction · fv thisV vs) ⟨Q, fun _ _ => False⟩ st := by
   refine Total.mono ht (fun v st' ⟨hret, hw, hrx, hk, hd, hh⟩ => hq v st' hret ?_) (fun _ _ h => h.1)
   obtain ⟨hd, hok, hprov, hz⟩ := hd _ (List.mem_singleton_self _)
-  refine h.afterInstCall hx hwr hfs hx' hother hok hnorecs hflat hw hrx ?_ hd ?_ (ext := sh)
+  refine h.afterInstCall hx hwr hfs hx' hother hok hnorecs hxin hw hrx ?_ hd ?_ (ext := sh)
     (fun m hm => by
       obtain ⟨h1, h2, -, h4⟩ := hz m hm
       exact ⟨h1, h2, h4.elim (fun h => .inl h) (fun h => .inr (.inr h))⟩) hsh (hh.trans hhost)
@@ -256,6 +256,7 @@ theorem link_method {s realm : State} {l : Loc} {o : Obj} {cl : Closure} {body :
     (hflat : ∀ sl ∈ params, ∀ fs, Vars.val s₀ sl.var ≠ .inst fs)
     (hsep : ∀ sl ∈ params, (Vars.val s₀ sl.var).isObj = true →
       L sl.var ≠ thisL ∧ L sl.var ∉ (SVal.inst fs).fieldLocs s thisL)
+    (hpsep : ∀ sl ∈ params, ∀ k ∈ (SVal.inst fs).fieldLocs s thisL, k ∉ (Vars.val s₀ sl.var).inner s (L sl.var))
     (hnest : ∀ x ∈ params, ∀ m ∈ (Vars.val s₀ x.var).inner s (L x.var), realm.objs.size ≤ m ∧ x.var ∉ writable ∧
       ∀ y ∈ params, (Vars.val s₀ y.var).isObj = true → y.var ∈ writable →
         L y.var ≠ m ∧ m ∉ (Vars.val s₀ y.var).inner s (L y.var))
@@ -308,7 +309,12 @@ theorem link_method {s realm : State} {l : Loc} {o : Obj} {cl : Closure} {body :
     · cases hx
       rw [hfsi] at hk'
       refine ⟨hinner k hk', fun hwr => .inr ((hown hwr).2 k hk'), fun y hy hoy => ?_, fun y hy hne => ?_,
-        fun p hp => by cases hp⟩
+        fun p hp => (by cases hp), fun y hy => ?_⟩
+      rotate_left 2
+      · rcases hy with hy | hy
+        · obtain ⟨sl, hsl, rfl⟩ := hlive y hy
+          exact hpsep sl hsl k hk'
+        · cases hy; rw [hfs]; exact List.not_mem_nil
       · rcases hy with hy | hy
         · obtain ⟨sl, hsl, rfl⟩ := hlive y hy
           exact fun e => (hsep sl hsl hoy).2 (e ▸ hk')

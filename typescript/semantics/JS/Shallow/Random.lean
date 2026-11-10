@@ -66,7 +66,7 @@ theorem RepL.redraw {L : ν → Loc} {Es : List EnvLoc} {s s' : σ} {st st' : St
   have hrecv : RecvOk Δ L scs s' st' := by
     unfold RecvOk; rw [hfun]; exact h.recvOk_kept fun _ _ hd => hd.kept hx.kept
   have hinner : InnerOk Δ L scs s' st' := by
-    unfold InnerOk; rw [hfun]; exact h.innerOk_kept hx.obj
+    unfold InnerOk; rw [hfun]; exact h.innerOk_kept hx.obj hx.intrinsics
   have hprotos : ProtosOk Δ L scs s' st' := by
     unfold ProtosOk; rw [hfun]; exact h.protosOk_kept hx.obj
   have hfrozen : FrozenOk Δ L scs s' st' := by

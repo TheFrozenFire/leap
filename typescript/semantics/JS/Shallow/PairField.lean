@@ -143,7 +143,7 @@ theorem RepL.writeFieldPairs {α β : Type} [Prim α] [Prim β] {L : ν → Loc}
   have hmx : m ≠ L x := (hf _ hmem hob).2
   have hminner : m ∈ (Vars.val s x).fieldLocs st (L x) := by
     rw [hfs, SVal.fieldLocs_inst ho']; exact mem_objLocs hmem hob
-  obtain ⟨hmr, hmw, hmL, hmI, hmT⟩ := h.inner x hx m hminner
+  obtain ⟨hmr, hmw, hmL, hmI, hmT, -⟩ := h.inner x hx m hminner
   have hlt : m < st.objs.size := lt_of_obj? hfm
   have hvalid : ∀ v ∈ refs.map Value.object, v.Valid st := by
     intro v hv
@@ -343,9 +343,9 @@ theorem RepL.writeFieldPairs {α β : Type} [Prim α] [Prim β] {L : ν → Loc}
         fun z hz hoz => by rw [hkind] at hoz; exact h7 z hz hoz, h8⟩
   · intro y hy k hk
     rw [hin y hy] at hk
-    obtain ⟨h1, h2, h3, h4, h5⟩ := h.inner y hy k hk
+    obtain ⟨h1, h2, h3, h4, h5, -⟩ := h.inner y hy k hk
     exact ⟨h1, h2, fun z hz hoz => by rw [hkind] at hoz; exact h3 z hz hoz,
-      fun z hz hzy => by rw [hin z hz]; exact h4 z hz hzy, h5⟩
+      fun z hz hzy => by rw [hin z hz]; exact h4 z hz hzy, h5, fun z _ => by rw [hflat]; exact List.not_mem_nil⟩
   · intro p hp hy fs' hfs'
     have hold : ∃ fs'', Vars.val s p.1 = .inst fs'' := by
       by_cases hpx : p.1 = x
@@ -723,7 +723,8 @@ theorem sim_declPairShared {α β : Type} [Prim α] [Prim β] {kind : DeclKind} 
         exact (hdis r' (.inr hr') (by rw [hfs]; rfl) (.inr ⟨fs, hfs⟩)).1 e)
     (fun _ => by
       rw [NestNew, hLx, hval, Shape.flat]
-      refine ⟨fun y hy hoy hwy hm => ?_, fun m hm => (by cases hm), fun hw => absurd hw hnw⟩
+      refine ⟨fun y hy hoy hwy hm => ?_, fun m hm => (by cases hm), fun hw => absurd hw hnw,
+        fun _ _ _ _ hm => (by cases hm)⟩
       exact (hdis y (.inl hy) hoy (.inl (hwy.resolve_left hnw))).2.1 hm)
     (fun _ => by
       rw [hLx, hval]
@@ -762,19 +763,19 @@ theorem sim_return_pairVar {α β : Type} [Prim α] [Prim β] {sl : Slot ν} (hs
 /-- The pairs a call of a method of the receiver `x` may leave in it: those it had and the shareable
 pairs `ls` passed to it. -/
 theorem RepL.sharedOk {L : ν → Loc} {Es : List EnvLoc} {s : σ} {st : State} (h : RepL Δ L Es scs s st) {x : ν}
-    (hx : Δ.recv = some x) {fs : List (PropertyKey × SVal)} (hfs : Vars.val s x = .inst fs) {ls : List Loc}
+    (hx : LiveR Δ scs x) {fs : List (PropertyKey × SVal)} (hfs : Vars.val s x = .inst fs) {ls : List Loc}
     (hls : ∀ l ∈ ls, FrozenSafe Δ L scs s st l) :
     ∀ m ∈ L x :: (ls ++ (SVal.inst fs).frozen st (L x)), m ≠ L x →
       (Δ.realm.objs.size ≤ m ∧ (Δ.s₀.objs.size ≤ m ∨ m ∈ Δ.pins.map Prod.snd ∨ m ∈ Δ.shared)) ∧
       ∀ y, LiveR Δ scs y → y ≠ x → (Vars.val s y).isObj = true → (y ∈ Δ.writable ∨ ∃ fs, Vars.val s y = .inst fs) →
-        L y ≠ m ∧ m ∉ (Vars.val s y).fieldLocs st (L y) := by
+        L y ≠ m ∧ m ∉ (Vars.val s y).inner st (L y) ∧ m ∉ (Vars.val s y).fieldLocs st (L y) := by
   intro m hm hne
   have hsafe : FrozenSafe Δ L scs s st m := by
     rcases List.mem_cons.1 hm with rfl | hm
     · exact absurd rfl hne
     rcases List.mem_append.1 hm with hm | hm
     · exact hls m hm
-    · exact h.frozen x (.inr hx) m (.inr (by rw [hfs]; exact hm))
-  exact ⟨hsafe.1, fun y hy _ hoy hwy => ⟨(hsafe.2 y hy hoy hwy).1, (hsafe.2 y hy hoy hwy).2.2⟩⟩
+    · exact h.frozen x hx m (.inr (by rw [hfs]; exact hm))
+  exact ⟨hsafe.1, fun y hy _ hoy hwy => hsafe.2 y hy hoy hwy⟩
 
 end JS.Shallow
