@@ -56,7 +56,7 @@ theorem constructorState_constant {names before handle cname levels universes re
       state.ambient, invariant, stored, localContextReads_mono state.telescope growth⟩
   have active : ExprReads terms before.en.env (localTypes state.context) result (.const cname universes) :=
     state.ambient.active_reads reading (by trivial)
-  exact ⟨target, ⟨rfl, nodes, by rw [universesEq], extension, List.prefix_refl _, .refl _, .refl _ _⟩,
+  exact ⟨target, ⟨rfl, nodes, by rw [universesEq], extension, List.prefix_refl _, .refl _, .refl _ _, rfl⟩,
     rfl, rfl, rfl, active⟩
 
 private theorem forall₂_take {α β} {relation : α → β → Prop} {left right}
@@ -264,7 +264,7 @@ theorem RuleCheckSequence.source_templates
   induction sequence generalizing constructorLevels recursorLevels parameters leading recursorName with
   | nil =>
     exact ⟨state, ⟨rfl, List.prefix_refl _, List.prefix_refl _, TermsWorldExtends.refl _ _ _,
-      List.prefix_refl _, .refl _, .refl _ _⟩, by simp⟩
+      List.prefix_refl _, .refl _, .refl _ _, rfl⟩, by simp⟩
   | @cons before middle after rule rules call tail ih =>
     obtain ⟨calls⟩ := check_rule_applications_checked call
     obtain ⟨expression, rhsRead⟩ := rhsReadings rule (by simp)

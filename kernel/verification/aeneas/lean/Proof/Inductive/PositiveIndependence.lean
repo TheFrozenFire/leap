@@ -38,14 +38,13 @@ theorem LocalSupport.instantiate1 {allowed : List Nat} {v : ConLeche.Expr} (valu
     · split <;> trivial
   | _ => intro k support; simp_all [ConLeche.Expr.instantiate1, LocalSupport]
 
-/-- The checker's weak-head call extends the constructor state, keeps its frame depth, and is an interpreted weak-head step in every active telescope of the state supporting its input and result. -/
+/-- The checker's weak-head call extends the constructor state and is an interpreted weak-head step in every active telescope of the state supporting its input and result. -/
 theorem constructorState_whnf_interpreted {names before after term result expression}
     (core : ∀ world, Needs.EvaluatorCore world names) (readback : Needs.Readback names)
     (state : ConstructorState names before)
     (reading : ExprReads before.en.t before.en.env (localTypes state.context) term expression)
     (call : check.Checker.whnf before term = ok (.Ok result, after)) :
     ∃ target : ConstructorState names after, ConstructorStateExtension state target ∧
-      target.frame.depth = state.frame.depth ∧
       ∃ resultExpr, ExprReads after.en.t after.en.env (localTypes target.context) result resultExpr ∧
         ∀ active : List Local, (∀ binder ∈ active, state.context[binder.id]? = some ⟨binder.type, none⟩) →
           state.frame.depth = 0 →
@@ -66,27 +65,27 @@ theorem constructorState_whnf_interpreted {names before after term result expres
     ⟨world, ghost, frame, state.context, state.ambient, valid,
       carry _ (by intro index bound; rfl) state.store, targetTelescope⟩
   have targetExtension : ConstructorStateExtension state target :=
-    ⟨environment, nodes, levels, extension, List.prefix_refl _, hf.extends_, storage.issuance⟩
+    ⟨environment, nodes, levels, extension, List.prefix_refl _, hf.extends_, storage.issuance, hf.depth⟩
   rcases exposed with same | ⟨value, normal, expr, evaluation, reduction, resultRead, reification⟩
   · subst same
-    refine ⟨target, targetExtension, hf.depth, expression, reading.mono growth, ?_⟩
+    refine ⟨target, targetExtension, expression, reading.mono growth, ?_⟩
     intro active activeTypes depth support _
     have judged := (CodeCheckingFrame.ofInv valid (hf.depth.trans depth) rfl targetTelescope activeTypes).whnf_identity
       support (reading.mono growth)
     simpa only [environment, hf.extends_.params] using judged
-  · refine ⟨target, targetExtension, hf.depth, expr, resultRead, ?_⟩
+  · refine ⟨target, targetExtension, expr, resultRead, ?_⟩
     intro active activeTypes depth support resultSupport
     have judged := (CodeCheckingFrame.ofInv valid (hf.depth.trans depth) rfl targetTelescope activeTypes).whnf
       support resultSupport (reading.mono growth) evaluation reduction reification
     simpa only [environment, hf.extends_.params] using judged
 
-/-- Field-style allocation extends the state by exactly one value-free local declaration and keeps the engine depth. -/
+/-- Field-style allocation extends the state by exactly one value-free local declaration. -/
 theorem constructorState_local_exact {names before after type handle expression}
     (gate : Needs.NativeTermsFrame) (state : ConstructorState names before)
     (reading : ExprReads before.en.t before.en.env (localTypes state.context) type expression)
     (call : check.Checker.local before type none = ok (handle, after)) :
     ∃ target : ConstructorState names after, ConstructorStateExtension state target ∧
-      target.context = state.context ++ [⟨expression, none⟩] ∧ after.en.d = before.en.d ∧
+      target.context = state.context ++ [⟨expression, none⟩] ∧
       ExprReads after.en.t after.en.env (localTypes target.context) handle
         (.fvar state.context.length expression) := by
   obtain ⟨world, extension, valid, store, telescope, resultRead⟩ :=
@@ -101,7 +100,7 @@ theorem constructorState_local_exact {names before after type handle expression}
   exact ⟨target, ⟨environment, nodes, by rw [universes], extension, List.prefix_append _ _,
     ⟨rfl, fun _ _ present => present⟩, by
       have storeEq : after.en.s = before.en.s := by rw [shape]
-      simpa only [storeEq] using EvaluatorIssuance.refl state.ghost before.en.s⟩, rfl, by rw [shape], resultRead⟩
+      simpa only [storeEq] using EvaluatorIssuance.refl state.ghost before.en.s, rfl⟩, rfl, resultRead⟩
 
 private abbrev positiveNameIterator :=
   core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator
@@ -162,7 +161,7 @@ structure PositiveContext (names : verified_arena.Arena env.NameKey) {checker : 
     (avoid : List Nat) (active : List Local) : Prop where
   environment_eq : checker.en.env = environment
   params_eq : state.frame.params = parameters
-  depth : checker.en.d.val = 0
+  depth : state.frame.depth = 0
   activeTypes : ∀ binder ∈ active, state.context[binder.id]? = some ⟨binder.type, none⟩
   typesSupported : ∀ binder ∈ active, LocalSupport (active.map Local.id) binder.type
   levelReads : List.Forall₂ (LevelReads environment.name_keys checker.en.t.u.levels) levels.val levelValues
@@ -174,7 +173,7 @@ theorem PositiveContext.extend {names before after environment parameters params
     avoid active} {source : ConstructorState names before} {target : ConstructorState names after}
     (context : PositiveContext names source environment parameters params levels earlier levelValues paramValues
       avoid active)
-    (extension : ConstructorStateExtension source target) (depth : after.en.d.val = 0) :
+    (extension : ConstructorStateExtension source target) :
     PositiveContext names target environment parameters params levels earlier levelValues paramValues avoid active := by
   have environment_eq : after.en.env = environment := extension.environment.trans context.environment_eq
   have transport : ∀ {handle expression},
@@ -185,7 +184,7 @@ theorem PositiveContext.extend {names before after environment parameters params
       rw [context.environment_eq]; exact reading
     have moved := exprReads_context_prefix (original.mono extension.reading) extension.context
     rwa [environment_eq] at moved
-  refine ⟨environment_eq, extension.frame.params.trans context.params_eq, depth,
+  refine ⟨environment_eq, extension.frame.params.trans context.params_eq, extension.depth.trans context.depth,
     fun binder member => context_prefix_entry extension.context (context.activeTypes binder member),
     context.typesSupported, ?_, context.paramReads.imp fun _ _ reading => transport reading, ?_⟩
   · refine context.levelReads.imp fun _ _ reading => ?_
@@ -196,12 +195,6 @@ theorem PositiveContext.extend {names before after environment parameters params
   · intro a member
     obtain ⟨field, fieldMember, type, reading⟩ := context.earlierReads a member
     exact ⟨field, fieldMember, type, transport reading⟩
-
-theorem PositiveContext.frameDepth {names checker environment parameters params levels earlier levelValues paramValues
-    avoid active} {state : ConstructorState names checker}
-    (context : PositiveContext names state environment parameters params levels earlier levelValues paramValues
-      avoid active) : state.frame.depth = 0 :=
-  state.invariant.frame.depth.trans context.depth
 
 /-- **An accepted positivity check is an independent positivity derivation**: along its executed recursion, each weak-head step is the checker's interpreted reduction, member occurrences and earlier recursive locals are excluded by the executed scans, and a recursive field ends in a recognized family application. -/
 theorem positive_independent (names : verified_arena.Arena env.NameKey)
@@ -230,12 +223,9 @@ theorem positive_independent (names : verified_arena.Arena env.NameKey)
   cases verdict with
   | Err error => simp at call
   | Ok result =>
-    obtain ⟨current, growth, sameDepth, resultExpr, resultRead, judged⟩ :=
+    obtain ⟨current, growth, resultExpr, resultRead, judged⟩ :=
       constructorState_whnf_interpreted evaluatorCore readback state reading normalization
-    have engineDepth : normalized.en.d.val = 0 := by
-      rw [← current.invariant.frame.depth, sameDepth, state.invariant.frame.depth]
-      exact context.depth
-    have currentContext := context.extend growth engineDepth
+    have currentContext := context.extend growth
     have resultSupport : LocalSupport (active.map Local.id) resultExpr :=
       constructorWhnfSupport evaluatorCore readback _ _ _ _ state current _ _ _ normalization growth reading resultRead (by
         intro i member
@@ -243,7 +233,7 @@ theorem positive_independent (names : verified_arena.Arena env.NameKey)
         exact ⟨binder.type, context.activeTypes binder binderMember, context.typesSupported binder binderMember⟩)
         supported
     have whnfStep : (Checking.interpretation environment parameters).whnf active expression resultExpr := by
-      have step := judged active context.activeTypes context.frameDepth supported resultSupport
+      have step := judged active context.activeTypes context.depth supported resultSupport
       rwa [context.environment_eq, context.params_eq] at step
     have currentStore := current.store.terms
     have ambientRead := current.ambient.reads resultRead
@@ -301,7 +291,7 @@ theorem positive_independent (names : verified_arena.Arena env.NameKey)
           | Ok _ =>
             dsimp only at call
             obtain ⟨⟨handle, allocated⟩, allocation, call⟩ := bind_eq_ok call
-            obtain ⟨allocatedState, allocationGrowth, allocatedContext, allocatedDepth, handleRead⟩ :=
+            obtain ⟨allocatedState, allocationGrowth, allocatedContext, handleRead⟩ :=
               constructorState_local_exact gate current domainRead allocation
             obtain ⟨⟨substituted, terms⟩, substitution, call⟩ := bind_eq_ok call
             have bodyAllocated := exprReads_context_prefix (bodyRead.mono allocationGrowth.reading)
@@ -327,8 +317,7 @@ theorem positive_independent (names : verified_arena.Arena env.NameKey)
               ⟨by simp, LocalSupport.mono grow piSupport.1⟩
             have nextContext : PositiveContext names substitutedState environment parameters params levels earlier
                 levelValues paramValues avoid (active ++ [binder]) := by
-              have extended := (currentContext.extend allocationGrowth (by rw [allocatedDepth]; exact engineDepth)).extend
-                substitutionGrowth (by rw [allocatedDepth] at *; exact engineDepth)
+              have extended := (currentContext.extend allocationGrowth).extend substitutionGrowth
               refine { extended with activeTypes := ?_, typesSupported := ?_ }
               · intro other member
                 rcases List.mem_append.mp member with member | member

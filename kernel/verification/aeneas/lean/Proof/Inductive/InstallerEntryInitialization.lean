@@ -227,7 +227,7 @@ theorem param_locals_loop_state (names : verified_arena.Arena env.NameKey)
   | none =>
     cases Result.ok_injective run
     exact ⟨state, ⟨rfl, List.prefix_refl _, List.prefix_refl _,
-      TermsWorldExtends.refl _ _ _, List.prefix_refl _, .refl _, .refl _ _⟩, inputs⟩
+      TermsWorldExtends.refl _ _ _, List.prefix_refl _, .refl _, .refl _ _, rfl⟩, inputs⟩
   | some position =>
     simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, lift, bind_ok] at run
     obtain ⟨node, indexed, run⟩ := Proof.Fixpoint.bind_eq_ok run

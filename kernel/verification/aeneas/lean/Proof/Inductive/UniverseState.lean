@@ -70,7 +70,7 @@ theorem constructorState_instantiate_levels {names before body parameters levels
   let target : ConstructorState names {en := {before.en with t := terms}} :=
     ⟨worldWithTerms state.world before.en terms, state.ghost, state.frame, state.context,
       state.ambient, invariant, stored, localContextReads_mono state.telescope growth⟩
-  exact ⟨target, ⟨rfl, nodes, levelPrefix, extension, List.prefix_refl _, .refl _, .refl _ _⟩, rfl, rfl, rfl,
+  exact ⟨target, ⟨rfl, nodes, levelPrefix, extension, List.prefix_refl _, .refl _, .refl _ _, rfl⟩, rfl, rfl, rfl,
     actual, state.ambient.active_reads actualRead (locallyScoped_of_hasFvar _ actualClosed), equivalent⟩
 
 /-- The signature's formal universe construction preserves the checker state and records one readable parameter level per declaration parameter. -/
@@ -93,7 +93,7 @@ theorem constructorState_param_levels {names before parameters result terms keys
     ⟨worldWithLevels state.world before.en _, state.ghost, state.frame, state.context,
       state.ambient, invariant, stored,
       localContextReads_mono state.telescope ⟨.refl _, growth, .refl _⟩⟩
-  exact ⟨target, ⟨rfl, List.prefix_refl _, levelPrefix, extension, List.prefix_refl _, .refl _, .refl _ _⟩,
+  exact ⟨target, ⟨rfl, List.prefix_refl _, levelPrefix, extension, List.prefix_refl _, .refl _, .refl _ _, rfl⟩,
     rfl, rfl, rfl, readings⟩
 
 end Kernel.Proof.Inductive

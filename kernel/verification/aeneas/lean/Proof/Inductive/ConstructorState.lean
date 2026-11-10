@@ -28,6 +28,7 @@ structure ConstructorStateExtension {names before after}
   context : source.context <+: target.context
   frame : FrameExtends source.frame target.frame
   issuance : EvaluatorIssuance source.ghost target.ghost before.en.s after.en.s
+  depth : target.frame.depth = source.frame.depth
 
 theorem ConstructorStateExtension.reading {names before after source target}
     (extension : @ConstructorStateExtension names before after source target) :
@@ -56,7 +57,7 @@ theorem ConstructorStateExtension.trans {names before middle after source curren
     first.context.trans second.context,
     ⟨second.frame.params.trans first.frame.params,
       fun index declaration present => second.frame.locals _ _ (first.frame.locals _ _ present)⟩,
-    first.issuance.trans second.issuance⟩
+    first.issuance.trans second.issuance, second.depth.trans first.depth⟩
 
 /-- Actual checks in a constructor state persist through its syntax, world and local-frame extension. -/
 theorem ConstructorStateExtension.derives {names before after source target form}
@@ -81,7 +82,7 @@ theorem constructorState_post {α names before after result Q}
   let target : ConstructorState names after :=
     ⟨world, ghost, frame, state.context, state.ambient, valid,
       carry _ (by intro index bound; rfl) state.store, targetTelescope⟩
-  exact ⟨target, ⟨environment, nodes, levels, extension, List.prefix_refl _, hf.extends_, storage.issuance⟩, rfl, checked⟩
+  exact ⟨target, ⟨environment, nodes, levels, extension, List.prefix_refl _, hf.extends_, storage.issuance, hf.depth⟩, rfl, checked⟩
 
 theorem exprReads_context_prefix {terms environment before after handle expression}
     (reading : ExprReads terms environment (localTypes before) handle expression)
@@ -112,7 +113,7 @@ theorem constructorState_whnf {names before after term result expression}
   let target : ConstructorState names after :=
     ⟨world, ghost, frame, state.context, state.ambient, valid,
       carry _ (by intro index bound; rfl) state.store, targetTelescope⟩
-  exact ⟨target, ⟨environment, nodes, levels, extension, List.prefix_refl _, hf.extends_, storage.issuance⟩, expr, resultRead⟩
+  exact ⟨target, ⟨environment, nodes, levels, extension, List.prefix_refl _, hf.extends_, storage.issuance, hf.depth⟩, expr, resultRead⟩
 
 /-- Parameter inference preserves the constructor state and exposes its inferred type in the active telescope. -/
 theorem constructorState_infer {names before after term checking result expression}
@@ -189,7 +190,7 @@ theorem constructorState_local {names before after type handle expression}
   exact ⟨target, ⟨environment, nodes, by rw [universes], extension, List.prefix_append _ _,
     ⟨rfl, fun _ _ present => present⟩, by
       have storeEq : after.en.s = before.en.s := by rw [shape]
-      simpa only [storeEq] using EvaluatorIssuance.refl state.ghost before.en.s⟩, resultRead⟩
+      simpa only [storeEq] using EvaluatorIssuance.refl state.ghost before.en.s, rfl⟩, resultRead⟩
 
 private theorem locallyScoped_lift {expression : ConLeche.Expr} {bound amount cutoff}
     (scopeBound : LocallyScoped bound expression) :
@@ -221,7 +222,7 @@ theorem constructorState_subst {names before body argument result terms expressi
   let target : ConstructorState names {en := {before.en with t := terms}} :=
     ⟨worldWithTerms state.world before.en terms, state.ghost, state.frame, state.context,
       state.ambient, valid, store, localContextReads_mono state.telescope growth⟩
-  exact ⟨target, ⟨rfl, nodes, by rw [universes], extension, List.prefix_refl _, .refl _, .refl _ _⟩,
+  exact ⟨target, ⟨rfl, nodes, by rw [universes], extension, List.prefix_refl _, .refl _, .refl _ _, rfl⟩,
     state.ambient.active_reads resultRead (locallyScoped_subst
       (exprReads_locallyScoped state.telescope reading) (exprReads_locallyScoped state.telescope input))⟩
 
@@ -263,7 +264,7 @@ theorem constructorState_subst_many {names before body arguments result terms ex
   let target : ConstructorState names {en := {before.en with t := terms}} :=
     ⟨worldWithTerms state.world before.en terms, state.ghost, state.frame, state.context,
       state.ambient, valid, store, localContextReads_mono state.telescope growth⟩
-  exact ⟨target, ⟨rfl, nodes, by rw [universes], extension, List.prefix_refl _, .refl _, .refl _ _⟩,
+  exact ⟨target, ⟨rfl, nodes, by rw [universes], extension, List.prefix_refl _, .refl _, .refl _ _, rfl⟩,
     state.ambient.active_reads resultRead
       (locallyScoped_many (exprReads_locallyScoped state.telescope reading) scopes)⟩
 

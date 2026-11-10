@@ -96,7 +96,7 @@ theorem check_ctors_loop_concrete_typing (names : verified_arena.Arena env.NameK
   | none =>
     cases Result.ok_injective call
     refine ⟨state, ⟨rfl, List.prefix_refl _, List.prefix_refl _,
-      TermsWorldExtends.refl _ _ _, List.prefix_refl _, .refl _, .refl _ _⟩, ?_⟩
+      TermsWorldExtends.refl _ _ _, List.prefix_refl _, .refl _, .refl _ _, rfl⟩, ?_⟩
     simp [remaining]
   | some ctor =>
     dsimp only at remaining
@@ -435,7 +435,7 @@ theorem check_ctors_loop_field_typing (names : verified_arena.Arena env.NameKey)
   | none =>
     cases Result.ok_injective call
     exact ⟨state, ⟨rfl, List.prefix_refl _, List.prefix_refl _, .refl _ _ _,
-      List.prefix_refl _, .refl _, .refl _ _⟩, by simp [remaining]⟩
+      List.prefix_refl _, .refl _, .refl _ _, rfl⟩, by simp [remaining]⟩
   | some ctor =>
     dsimp only at remaining
     rw [remaining] at readings

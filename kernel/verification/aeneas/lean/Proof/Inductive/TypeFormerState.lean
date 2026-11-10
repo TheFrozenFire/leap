@@ -141,7 +141,7 @@ private theorem type_former_telescope_loop_state (names : verified_arena.Arena e
   | bound | free | sort | const | app | lam | letE | proj | nat | str =>
     cases Result.ok_injective run
     exact ⟨state, ⟨rfl, List.prefix_refl _, List.prefix_refl _, .refl _ _ _,
-      List.prefix_refl _, .refl _, .refl _ _⟩, inputs, _, reading⟩
+      List.prefix_refl _, .refl _, .refl _ _, rfl⟩, inputs, _, reading⟩
 
 /-- Type-former opening preserves the actual readable residual type and every
 parameter handle, through local allocation, parameter comparison, substitution
@@ -222,7 +222,7 @@ private theorem check_type_formers_loop_sources (names : verified_arena.Arena en
     cases Result.ok_injective step
     cases Result.ok_injective run
     exact ⟨state, ⟨rfl, List.prefix_refl _, List.prefix_refl _, .refl _ _ _,
-      List.prefix_refl _, .refl _, .refl _ _⟩, inputs, resultReading, by simp [remaining]⟩
+      List.prefix_refl _, .refl _, .refl _ _, rfl⟩, inputs, resultReading, by simp [remaining]⟩
   | some former =>
     dsimp only at remaining
     obtain ⟨_, _, step⟩ := bind_eq_ok step
