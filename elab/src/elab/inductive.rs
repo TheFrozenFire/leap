@@ -89,6 +89,8 @@ impl<C: Core> Elab<C> {
             Ok((params, ty))
         })?;
         let params = self.add_auto_bound(autos, params)?;
+        // Lean's `allUserLevelNames`: the universe names once the header is elaborated, its auto-bound ones included.
+        let user_univs = self.level_names.clone();
         let ty = self.m.instantiate_mvars(ty);
         let (nindices, result) = {
             let (mut n, mut t) = (0u32, ty);
@@ -191,7 +193,7 @@ impl<C: Core> Elab<C> {
         es.extend(&ctor_tys);
         let used = self.used_vars(&var_ids, &es);
         let used: Vec<u32> = var_ids.iter().copied().filter(|x| used.contains(x)).collect();
-        let lparams = self.sort_level_params(&univs, &es);
+        let lparams = self.sort_level_params(&user_univs, &es);
         let us: Vec<Level> = lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
         // `replaceIndFVarsWithConsts`: the local becomes the constant applied to the section variables.
         let used_fvars: Vec<Expr> = used.iter().map(|&x| self.m.st().fvar(x)).collect();
