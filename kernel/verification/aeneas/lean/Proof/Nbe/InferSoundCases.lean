@@ -18,9 +18,9 @@ claims strictly below the instance its consumer supplies.
   domain, not a λ type; its value lies in the domain's designated meaning,
   a type, which is every denotation of the complete domain;
 - **a free variable** (`InferSoundT.free_case`): the local's recorded value
-  type is its type, complete and not a λ type as frame construction gives
-  (`FrameMatches.localTypes_complete`), and the frame places the local's value
-  in that type's designated meaning. -/
+  type is its type, complete and not a λ type as executed frame construction
+  gives (`LocalOpeningCallback.frame_localTypes_complete`), and the frame
+  places the local's value in that type's designated meaning. -/
 
 universe v
 
@@ -59,9 +59,11 @@ theorem InferSoundT.sort_case {R : Reading V} {Δ : Ctx} {θ : Valuation V} {his
       rw [ValDenotes.sort_inv hx, hy.sort_inv hSW.reads hn hl]
       exact ⟨IsTy_univ _, univ_mem_univ _⟩
 
-/-- **Frame construction's local types are complete and not λ types**: each
-is the evaluation of its closed annotation under the empty environment, in a
-complete frame of a complete world (`DerivesS.complete`). -/
+/-- **A matched frame's local types are complete and not λ types** when its
+annotations are closed: each is the evaluation of its annotation under the
+empty environment, in a complete frame of a complete world
+(`DerivesS.complete`). Executed frame construction supplies the closed
+annotations (`LocalOpeningCallback.frame_localTypes_complete`). -/
 theorem FrameMatches.localTypes_complete {names Δ en} (hm : FrameMatches W names Δ en)
     (hW : WorldComplete W) (hΔc : FrameComplete W Δ)
     (hcl : ∀ (i : Nat) t v, en.locals.val[i]? = some (t, v) → TermClosed W t) :
