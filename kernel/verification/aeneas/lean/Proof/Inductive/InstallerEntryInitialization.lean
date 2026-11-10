@@ -355,7 +355,7 @@ theorem nested_new_initialized
       exact ⟨fun _ _ h => last.node _ _ (extension.node _ _ h),
         fun _ _ h => last.level _ _ (extension.level _ _ h),
         fun _ _ h => last.decl _ _ (extension.decl _ _ h),
-        last.known.trans extension.known, fun n h => (last.natOp n (extension.toWorldExtends.classIs h)).trans (extension.natOp n h),
+        last.known.trans extension.known, fun n h => (last.natOp n (extension.classIs h)).trans (extension.natOp n h),
         fun _ h => last.authorized _ (extension.authorized _ h)⟩
 
 /-- Ordinary generation's first checking phase propagates the readable entry
