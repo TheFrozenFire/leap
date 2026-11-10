@@ -5,7 +5,6 @@ use crate::core::Core;
 use crate::env::{Const, Kind};
 use crate::expr::{E, Expr};
 use crate::meta::{R, Transparency, err};
-use crate::modules::Exported;
 use crate::name::Name;
 
 impl<C: Core> Elab<C> {
@@ -65,7 +64,7 @@ impl<C: Core> Elab<C> {
                 let lparams = self.m.find(c).unwrap().lparams.clone();
                 let v = self.m.st().strip_mdata(v);
                 let (ty, rfl) = self.unfold_eq_type(c, &lparams, v, false)?;
-                self.realize_eqn(name, lparams, ty, rfl);
+                self.realize_unfold_eqn(name, lparams, ty, rfl)?;
                 return Ok(Some(name));
             }
             // Well-founded recursion and fixpoints prove `c.eq_def` eagerly.
@@ -77,8 +76,17 @@ impl<C: Core> Elab<C> {
         let k = self.m.find(c).cloned().unwrap();
         let v = k.value().unwrap();
         let (ty, rfl) = self.unfold_eq_type(c, &k.lparams, v, true)?;
-        self.realize_eqn(name, k.lparams, ty, rfl);
+        self.realize_unfold_eqn(name, k.lparams, ty, rfl)?;
         Ok(Some(name))
+    }
+
+    /// A realized unfolding equation: in a file build one `Eq.refl` proves a constant of the module.
+    fn realize_unfold_eqn(&mut self, name: Name, lparams: Vec<Name>, ty: Expr, rfl: bool) -> R<()> {
+        if self.in_file && rfl {
+            return self.add_rfl_eqn(name, lparams, ty);
+        }
+        self.realize_eqn(name, lparams, ty, rfl);
+        Ok(())
     }
 
     /// `c.eq_def : ∀ xs, c xs = body` for the pre-definition `p` of a recursive function, realized as its statement.
@@ -158,18 +166,7 @@ impl<C: Core> Elab<C> {
         })();
         self.m.set_lctx(saved);
         let (ty, value) = r?;
-        let c = Const { name, lparams, ty, kind: Kind::Thm { value }, unsafe_: false };
-        // A module that does not import the one that realized `name` realizes it again, as its own constant too (Lean
-        // merges such realizations on import).
-        if self.m.adopt_const(&c, Exported::AsIs) {
-            self.register_name_prefixes(name)?;
-            let adopted = self.m.env().get(name).cloned().expect("an adopted constant");
-            self.effects.consts.push(adopted);
-        } else if self.m.env().get(name).is_some() {
-            return err(format!("equation lemma {} differs from the one another module realized", self.m.st_ref().names.display(name)));
-        } else {
-            self.add_derived(c, Exported::AsIs, &[])?;
-        }
+        self.add_realized_const(Const { name, lparams, ty, kind: Kind::Thm { value }, unsafe_: false })?;
         let saved = self.m.lctx();
         let (_, body) = self.m.forall_telescope(ty);
         let strict = match self.match_eq(body) {
