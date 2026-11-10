@@ -465,7 +465,15 @@ fn check(k: &mut crate::kernel::Kernel, st: &Store, b: &Block, watch: &Watch) ->
                 let stock_ps = match &replay_params {
                     Some(ps) => {
                         reference = format!("{me}.replay.{name}");
-                        Some(ps.get(&name).cloned().ok_or(("aux", format!("{name} is not a constant the command added")))?)
+                        Some(ps.get(&name).cloned().ok_or_else(|| {
+                            let ours: Vec<String> = b.steps.iter().filter_map(|s| match s {
+                                Step::Part("aux", Some(a)) => Some(st.names.display(*a)),
+                                _ => None,
+                            }).collect();
+                            let mut replay: Vec<&String> = ps.keys().collect();
+                            replay.sort();
+                            ("aux", format!("{name} is not a constant the command added (ours: {ours:?}; the replay's: {replay:?})"))
+                        })?)
                     }
                     None => {
                         if !aux.contains(&name) {

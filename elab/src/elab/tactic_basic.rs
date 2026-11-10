@@ -725,12 +725,12 @@ impl<C: Core> Elab<C> {
             let tw = self.m.whnf_r(t);
             let (f, args) = self.m.st_ref().app_args(tw);
             let head = self.m.st_ref().const_name(f).map(|c| self.m.st_ref().names.display(c));
-            // `(h : a ≠ a)`.
-            if head.as_deref() == Some("Ne") && args.len() == 3 {
+            // `(h : x ≠ x)`.
+            if let Some((_, lhs, rhs)) = self.match_ne(t) {
                 let s = self.m.save();
-                if self.m.is_def_eq(args[1], args[2])? {
-                    let refl = self.mk_eq_refl(args[1])?;
-                    let eq = self.mk_eq(args[1], args[1])?;
+                if self.m.is_def_eq(lhs, rhs)? {
+                    let refl = self.mk_eq_refl(lhs)?;
+                    let eq = self.mk_eq(lhs, lhs)?;
                     let v = self.mk_const_app("absurd", &[u], &[eq, target, refl, h]);
                     self.m.assign(g, v);
                     return Ok(true);
@@ -885,6 +885,23 @@ impl<C: Core> Elab<C> {
             && self.m.st_ref().const_name(b) == Some(self.m.n("False"))
         {
             return Some(d);
+        }
+        None
+    }
+
+    /// Lean's `matchNe?`: `a ≠ b` or `¬ a = b`, as `(α, a, b)`, of `t` or its weak head normal form.
+    fn match_ne(&mut self, t: Expr) -> Option<(Expr, Expr, Expr)> {
+        let w = self.m.whnf(t);
+        for e in [t, w] {
+            let (f, args) = self.m.st_ref().app_args(e);
+            if self.m.st_ref().const_name(f) == Some(self.m.n("Ne")) && args.len() == 3 {
+                return Some((args[0], args[1], args[2]));
+            }
+            if let Some(p) = self.match_not(e)
+                && let Some(r) = self.match_eq(p)
+            {
+                return Some(r);
+            }
         }
         None
     }
