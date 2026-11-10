@@ -1285,8 +1285,11 @@ import Proof.Spec.ExecutionContracts
 import Proof.Spec.ExecutionDispatch
 import Proof.Spec.ExecutionFrames
 import Proof.Spec.ExecutionKeyEnvironment
+import Proof.Spec.ExecutionLeaf
+import Proof.Spec.ExecutionLeafTables
 import Proof.Spec.ExecutionLeaves
 import Proof.Spec.ExecutionLet
+import Proof.Spec.ExecutionLocal
 import Proof.Spec.ExecutionMemo
 import Proof.Spec.ExecutionMemoBody
 import Proof.Spec.ExecutionMemoHit

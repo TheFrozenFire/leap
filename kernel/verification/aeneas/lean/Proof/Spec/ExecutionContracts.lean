@@ -72,6 +72,19 @@ def DependencyLetSemantics (history : Spec.DeclHistory) (W : World) (source : Re
       DependencyEnginePost history W source names ghost frame self out
         (fun _ => DependencyEvalOut history W source capture term (ghost.termOrigin W frame env term))
 
+/-- Lazy local lookup retains the ordinary local reading and the companion
+cache through evaluation of its annotation and joint local allocation. -/
+def DependencyLocalSemantics (history : Spec.DeclHistory) (W : World) (source : Reading V)
+    (names : verified_arena.Arena env.NameKey)
+    (lookup : nbe.Engine → U32 → Result (core.result.Result nbe.V nbe.Failure × nbe.Engine)) : Prop :=
+  ∀ self index out, lookup self index = ok out →
+    ∀ ghost frame, Inv W ghost frame names self →
+      EvalSupportCache history W source ghost (Rd.ofEngine names self) →
+      DependencyEnginePost history W source names ghost frame self out
+        (fun laterFrame laterGhost => ValOut (fun _ => True) (.dependent frame.context)
+          (fun replay result => ∃ entry, replay.locals index.val = some entry ∧
+            result = entry.code index.val) laterFrame laterGhost)
+
 /-- A recursion guard preserves both replay transformers and the companion
 memo invariant, including its early-error branch. -/
 theorem guarded_dependency_eval_contract {history W names T}
