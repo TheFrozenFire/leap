@@ -103,6 +103,7 @@ import Proof.Inductive.ExecutableCertificates
 import Proof.Inductive.Expansion
 import Proof.Inductive.ExportLevel
 import Proof.Inductive.ExportLevelInvariant
+import Proof.Inductive.FamilyApplication
 import Proof.Inductive.FormerInstallation
 import Proof.Inductive.FrameAnnotations
 import Proof.Inductive.GenerateConstructorState
