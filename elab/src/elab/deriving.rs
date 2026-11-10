@@ -81,6 +81,8 @@ impl<C: Core> Elab<C> {
                 "Inhabited" => self.derive_inhabited(t)?,
                 "BEq" => self.derive_beq(t)?,
                 "DecidableEq" => self.derive_dec_eq(t)?,
+                "Repr" => self.derive_repr(t)?,
+                "Hashable" => self.derive_hashable(t)?,
                 _ => return err(format!("deriving {name} not supported yet")),
             }
         }
@@ -684,6 +686,170 @@ impl<C: Core> Elab<C> {
         let cmd = format!(
             "instance : _root_.DecidableEq {t} :=\n  fun {x} {y} =>\n    if {h} : {x}.ctorIdx = {y}.ctorIdx then\n      _root_.Decidable.isTrue (by first | (have {aux} := _root_.congrArg {of_nat_s} {h}; rw [{thm_s}, {thm_s}] at {aux}; assumption) | rfl)\n    else\n      _root_.Decidable.isFalse fun {h2} => by subst {h2}; contradiction"
         );
+        self.effects.commands.push(cmd);
+        Ok(())
+    }
+}
+
+impl<C: Core> Elab<C> {
+    /// A Lean string literal of `s`.
+    fn lean_str_lit(s: &str) -> String {
+        let mut out = String::from("\"");
+        for c in s.chars() {
+            match c {
+                '"' => out.push_str("\\\""),
+                '\\' => out.push_str("\\\\"),
+                '\n' => out.push_str("\\n"),
+                c => out.push(c),
+            }
+        }
+        out.push('"');
+        out
+    }
+
+    /// Whether `x` is a type or a proof (`isType x <||> isProof x`).
+    fn type_or_proof(&mut self, x: Expr) -> bool {
+        self.m.is_type(x) || self.m.is_proof(x)
+    }
+
+    /// Lean's `Repr` handler (`mkReprInstanceHandler`): `@[no_expose] def instReprT.repr … (prec : Nat) : Format`,
+    /// a structure's fields in braces (`mkBodyForStruct`) or a constructor application per constructor
+    /// (`mkBodyForInduct`), and the instance.
+    fn derive_repr(&mut self, t: Name) -> R<()> {
+        let ind = self.induct(t)?;
+        self.plain_inductive(&ind, "Repr")?;
+        let inst = self.derived_inst_name("Repr", &ind)?;
+        let inst_str = self.m.st_ref().names.display(inst);
+        let aux = {
+            let n = self.m.n("repr");
+            self.m.st().names.append(inst, n)
+        };
+        let aux_id = crate::pretty::names::to_string(&self.m.st_ref().names, aux);
+        let h = self.header("Repr", 1, &ind, &inst_str)?;
+        let prec = Self::fresh_src(&inst_str, "prec", 1);
+        let fmt = "_root_.Std.Format";
+        let target = &h.targets[0];
+        let body = if let Some(si) = self.m.info().structures.get(&t).cloned() {
+            let ctor = self.m.find(ind.ctors[0]).cloned().ok_or_else(|| Ex::Error("unknown constructor".into()))?;
+            let lctx = self.m.lctx();
+            let (xs, _) = self.m.forall_telescope_reducing(ctor.ty);
+            if xs.len() != ind.nparams + si.field_names.len() {
+                self.m.set_lctx(lctx);
+                return err("'deriving Repr' failed, unexpected number of fields in structure");
+            }
+            let mut fields = format!("{fmt}.nil");
+            for (i, &f) in si.field_names.iter().enumerate() {
+                let fname = self.m.st_ref().names.display(f);
+                let lit = Self::lean_str_lit(&fname);
+                if i != 0 {
+                    fields = format!("({fields}) ++ \",\" ++ {fmt}.line");
+                }
+                let x = xs[ind.nparams + i];
+                if self.type_or_proof(x) {
+                    fields = format!("({fields}) ++ {lit} ++ \" := \" ++ \"_\"");
+                } else {
+                    let indent = fname.chars().count() + 4;
+                    let fid = crate::pretty::names::to_string(&self.m.st_ref().names, f);
+                    fields = format!("({fields}) ++ {lit} ++ \" := \" ++ ({fmt}.group ({fmt}.nest {indent} (_root_.repr ({target}.{fid}))))");
+                }
+            }
+            self.m.set_lctx(lctx);
+            format!("{fmt}.bracket \"{{ \" ({fields}) \" }}\"")
+        } else {
+            let mut discrs: Vec<String> = h.args[ind.nparams..].to_vec();
+            discrs.push(target.clone());
+            let mut alts = String::new();
+            let mut k = 0;
+            for &ctor in &ind.ctors.clone() {
+                let c = self.m.find(ctor).cloned().ok_or_else(|| Ex::Error("unknown constructor".into()))?;
+                let lctx = self.m.lctx();
+                let (xs, _) = self.m.forall_telescope_reducing(c.ty);
+                let cname = crate::pretty::names::to_string(&self.m.st_ref().names, ctor);
+                let mut rhs = format!("{fmt}.text {}", Self::lean_str_lit(&cname));
+                let mut args = Vec::new();
+                for (i, &x) in xs.iter().enumerate() {
+                    let a = if i < ind.nparams {
+                        h.args[i].clone()
+                    } else {
+                        k += 1;
+                        Self::fresh_src(&inst_str, "a", k)
+                    };
+                    args.push(if i < ind.nparams { "_".to_string() } else { a.clone() });
+                    let xi = match self.m.st_ref().get(x) {
+                        E::FVar(i) => i,
+                        _ => unreachable!("a telescope's local"),
+                    };
+                    if self.m.fdecl(xi).bi == BI::Default {
+                        let xt = self.m.infer(x)?;
+                        rhs = if self.m.st_ref().head_const(xt) == Some(t) {
+                            format!("({rhs}) ++ {fmt}.line ++ {aux_id} {a} 1024")
+                        } else if self.type_or_proof(x) {
+                            format!("({rhs}) ++ {fmt}.line ++ \"_\"")
+                        } else {
+                            format!("({rhs}) ++ {fmt}.line ++ _root_.reprArg {a}")
+                        };
+                    }
+                }
+                self.m.set_lctx(lctx);
+                let mut pats = vec!["_".to_string(); ind.nindices];
+                pats.push(format!("@{} {}", self.src_name(ctor)?, args.join(" ")));
+                alts.push_str(&format!(
+                    "\n  | {} => _root_.Repr.addAppParen ({fmt}.group ({fmt}.nest (if {prec} >= 1024 then 1 else 2) ({rhs}))) {prec}",
+                    pats.join(", ")
+                ));
+            }
+            format!("match {} with{alts}", discrs.join(", "))
+        };
+        let def = format!("@[no_expose] def {aux_id}{} ({prec} : _root_.Nat) : {fmt} :=\n  {body}", h.binders);
+        self.effects.commands.push(def);
+        let cmd = self.instance_cmd("Repr", &ind, inst, aux, true)?;
+        self.effects.commands.push(cmd);
+        Ok(())
+    }
+
+    /// Lean's `Hashable` handler (`mkHashableHandler`): `@[no_expose] def instHashableT.hash … : UInt64` mixing each
+    /// constructor's index with its fields' hashes, and the instance.
+    fn derive_hashable(&mut self, t: Name) -> R<()> {
+        let ind = self.induct(t)?;
+        self.plain_inductive(&ind, "Hashable")?;
+        let inst = self.derived_inst_name("Hashable", &ind)?;
+        let inst_str = self.m.st_ref().names.display(inst);
+        let aux = {
+            let n = self.m.n("hash");
+            self.m.st().names.append(inst, n)
+        };
+        let aux_id = crate::pretty::names::to_string(&self.m.st_ref().names, aux);
+        let h = self.header("Hashable", 1, &ind, &inst_str)?;
+        let mut discrs: Vec<String> = h.args[ind.nparams..].to_vec();
+        discrs.push(h.targets[0].clone());
+        let mut alts = String::new();
+        let mut k = 0;
+        for (idx, &ctor) in ind.ctors.clone().iter().enumerate() {
+            let c = self.m.find(ctor).cloned().ok_or_else(|| Ex::Error("unknown constructor".into()))?;
+            let lctx = self.m.lctx();
+            let (xs, _) = self.m.forall_telescope_reducing(c.ty);
+            let mut rhs = idx.to_string();
+            let mut args = vec!["_".to_string(); ind.nparams];
+            for &x in &xs[ind.nparams..] {
+                k += 1;
+                let a = Self::fresh_src(&inst_str, "a", k);
+                args.push(a.clone());
+                let xt = self.m.infer(x)?;
+                let xt = self.m.whnf(xt);
+                rhs = if self.m.st_ref().head_const(xt) == Some(t) {
+                    format!("_root_.mixHash ({rhs}) ({aux_id} {a})")
+                } else {
+                    format!("_root_.mixHash ({rhs}) (_root_.Hashable.hash {a})")
+                };
+            }
+            self.m.set_lctx(lctx);
+            let mut pats = vec!["_".to_string(); ind.nindices];
+            pats.push(format!("@{} {}", self.src_name(ctor)?, args.join(" ")));
+            alts.push_str(&format!("\n  | {} => {rhs}", pats.join(", ")));
+        }
+        let def = format!("@[no_expose] def {aux_id}{} : _root_.UInt64 :=\n  match {} with{alts}", h.binders, discrs.join(", "));
+        self.effects.commands.push(def);
+        let cmd = self.instance_cmd("Hashable", &ind, inst, aux, true)?;
         self.effects.commands.push(cmd);
         Ok(())
     }
