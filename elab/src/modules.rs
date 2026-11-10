@@ -206,6 +206,15 @@ impl Modules {
     pub fn of_const(&self, i: usize) -> u32 {
         self.of_const[i]
     }
+    /// How module `m` exports constant `i`, including a constant it adopts from another module.
+    pub fn exported_form(&self, m: u32, i: usize) -> Option<Exported> {
+        let form = if self.of_const.get(i) == Some(&m) {
+            self.form[i]
+        } else {
+            self.adopted.get(&(i as u32))?.iter().find(|(a, _)| *a == m)?.1
+        };
+        Some(if self.is_module[m as usize] { form } else { Exported::AsIs })
+    }
     /// The `i`-th constant `c` as a declaration seeing `v` sees it: itself, its axiom form, or nothing.
     #[inline]
     pub fn as_seen<'a>(&'a self, v: &ModuleSet, i: usize, c: &'a Const) -> Option<&'a Const> {
