@@ -98,6 +98,9 @@ impl<C: Core> Elab<C> {
             (f, a.to_vec())
         };
         let c = self.m.st_ref().const_name(f)?;
+        if let Some(v) = self.uint_dsimproc(ctx, c, &a) {
+            return Some(v);
+        }
         let k = self.m.k().clone();
         let (nat, int) = (k.nat, k.int);
         let n = a.len();
@@ -277,6 +280,22 @@ impl<C: Core> Elab<C> {
                 "LE" => x <= y,
                 _ => x == y,
             }
+        } else if let Some(&(t, bits)) = UINTS.iter().find(|(t, _)| self.m.st_ref().const_name(a[0]).is_some_and(|c| self.m.st_ref().names.display(c) == *t)) {
+            // `UIntN.reduceLT`, …, `reduceEq`, `reduceNe`: on the values (`fromExpr`, the literal modulo the size).
+            if !self.simproc_on(ctx, &format!("{t}.reduce{op}")) {
+                return Ok(None);
+            }
+            let ty = self.m.n(t);
+            let (Some(x), Some(y)) = (self.of_nat_lit(x, ty), self.of_nat_lit(y, ty)) else { return Ok(None) };
+            let (x, y) = (uint_wrap(x, bits), uint_wrap(y, bits));
+            match op {
+                "LT" => x < y,
+                "LE" => x <= y,
+                "GT" => x > y,
+                "GE" => x >= y,
+                "Eq" => x == y,
+                _ => x != y,
+            }
         } else if self.typed(&a, &[0], int) {
             if !self.simproc_on(ctx, &format!("Int.reduce{op}")) {
                 return Ok(None);
@@ -304,6 +323,88 @@ impl<C: Core> Elab<C> {
         let proof = self.mk_const_app(lemma, &[], &[e, inst, refl]);
         let expr = self.mk_const_app(res, &[], &[]);
         Ok(Some(SRes { expr, proof: Some(proof) }))
+    }
+}
+
+/// The fixed-width unsigned types with their simprocs (`declare_uint_simprocs`) and their widths.
+const UINTS: [(&str, u32); 4] = [("UInt8", 8), ("UInt16", 16), ("UInt32", 32), ("UInt64", 64)];
+
+/// `UIntN.ofNat n`'s value: `n` modulo `2 ^ bits`.
+fn uint_wrap(n: BigUint, bits: u32) -> BigUint {
+    n % (BigUint::one() << bits)
+}
+
+impl<C: Core> Elab<C> {
+    /// `toExpr` on a `UIntN` value: `OfNat.ofNat UIntN n (UIntN.instOfNat n)`.
+    fn uint_expr(&mut self, t: &str, v: BigUint) -> Expr {
+        let raw = self.m.mk_nat_big(v);
+        let ty = self.mk_const_app(t, &[], &[]);
+        let inst = self.mk_const_app(&format!("{t}.instOfNat"), &[], &[raw]);
+        self.mk_const_app("OfNat.ofNat", &[LevelStore::ZERO], &[ty, raw, inst])
+    }
+
+    /// `declare_uint_simprocs`' dsimprocs on the application of `c` to `a`: arithmetic, `==`, `!=`, `ofNat`,
+    /// `ofNatLT` and `toNat` on literals.
+    fn uint_dsimproc(&mut self, ctx: &SimpCtx, c: Name, a: &[Expr]) -> Option<Expr> {
+        let cname = self.m.st_ref().names.display(c);
+        // `UIntN.ofNat n`, `UIntN.ofNatLT n h`, `UIntN.toNat x`.
+        for &(t, bits) in &UINTS {
+            let Some(op) = cname.strip_prefix(t).and_then(|s| s.strip_prefix('.')) else { continue };
+            let ty = self.m.n(t);
+            return match (op, a.len()) {
+                ("ofNat", 1) if self.simproc_on(ctx, &format!("{t}.reduceOfNat")) => {
+                    let n = self.lit_nat(a[0])?;
+                    Some(self.uint_expr(t, uint_wrap(n, bits)))
+                }
+                ("ofNatLT", 2) if self.simproc_on(ctx, &format!("{t}.reduceOfNatLT")) => {
+                    let n = self.lit_nat(a[0])?;
+                    Some(self.uint_expr(t, uint_wrap(n, bits)))
+                }
+                ("toNat", 1) if self.simproc_on(ctx, &format!("{t}.reduceToNat")) => {
+                    let v = uint_wrap(self.of_nat_lit(a[0], ty)?, bits);
+                    Some(self.nat_expr(v))
+                }
+                _ => None,
+            };
+        }
+        let ty_of = |me: &Self, e: Expr| UINTS.iter().copied().find(|(t, _)| me.m.st_ref().const_name(e).is_some_and(|c| me.m.st_ref().names.display(c) == *t));
+        let bin = [("HAdd.hAdd", "reduceAdd"), ("HMul.hMul", "reduceMul"), ("HSub.hSub", "reduceSub"), ("HDiv.hDiv", "reduceDiv"), ("HMod.hMod", "reduceMod")];
+        if let Some(&(_, name)) = bin.iter().find(|(h, _)| *h == cname) {
+            if a.len() != 6 {
+                return None;
+            }
+            let (t, bits) = ty_of(self, a[0])?;
+            if ty_of(self, a[1]).map(|x| x.0) != Some(t) || ty_of(self, a[2]).map(|x| x.0) != Some(t) || !self.simproc_on(ctx, &format!("{t}.{name}")) {
+                return None;
+            }
+            let ty = self.m.n(t);
+            let x = uint_wrap(self.of_nat_lit(a[4], ty)?, bits);
+            let y = uint_wrap(self.of_nat_lit(a[5], ty)?, bits);
+            let size = BigUint::one() << bits;
+            let v = match name {
+                "reduceAdd" => (x + y) % &size,
+                "reduceMul" => (x * y) % &size,
+                "reduceSub" => (x + &size - y) % &size,
+                "reduceDiv" => if y.is_zero() { BigUint::zero() } else { x / y },
+                _ => if y.is_zero() { x } else { x % y },
+            };
+            return Some(self.uint_expr(t, v));
+        }
+        let pred = [("BEq.beq", "reduceBEq"), ("bne", "reduceBNe")];
+        if let Some(&(_, name)) = pred.iter().find(|(h, _)| *h == cname) {
+            if a.len() != 4 {
+                return None;
+            }
+            let (t, bits) = ty_of(self, a[0])?;
+            if !self.simproc_on(ctx, &format!("{t}.{name}")) {
+                return None;
+            }
+            let ty = self.m.n(t);
+            let x = uint_wrap(self.of_nat_lit(a[2], ty)?, bits);
+            let y = uint_wrap(self.of_nat_lit(a[3], ty)?, bits);
+            return Some(self.bool_expr(if name == "reduceBEq" { x == y } else { x != y }));
+        }
+        None
     }
 }
 
