@@ -574,7 +574,7 @@ impl<C: Core> Elab<C> {
             let f_type = self.m.instantiate_mvars(f_type);
             let f_height = self.max_height_with(f_value, &heights);
             self.add_aux_decl(
-                super::super::decl::AuxDecl { name: f_name, lparams: preds[0].lparams.clone(), ty: f_type, value: f_value, kind: super::super::decl::AuxKind::Def(crate::env::Hints::Abbrev) },
+                super::super::decl::AuxDecl { name: f_name, lparams: preds[0].lparams.clone(), ty: f_type, value: f_value, kind: super::super::decl::AuxKind::Def(crate::env::Hints::Abbrev) , unsafe_: false },
                 None,
                 Some(crate::info::Red::Reducible),
             );

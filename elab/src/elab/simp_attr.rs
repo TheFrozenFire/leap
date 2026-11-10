@@ -169,7 +169,7 @@ impl<C: Core> Elab<C> {
     /// `addSimpTheorem` (`mkSimpTheoremFromConst`): the theorem itself when its conclusion is an equation and
     /// there is no `←`, otherwise each of its preprocessed forms as an auxiliary lemma `decl._simp_i`; each one's
     /// simp set record.
-    fn add_simp_theorem(&mut self, set: Name, decl: Name, post: bool, inv: bool, prio: u32, kind: AttrKind) -> R<()> {
+    pub(super) fn add_simp_theorem(&mut self, set: Name, decl: Name, post: bool, inv: bool, prio: u32, kind: AttrKind) -> R<()> {
         let c = self.m.find(decl).cloned().ok_or_else(|| Ex::Error("unknown constant".into()))?;
         let us: Vec<_> = c.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
         let val = self.m.st().cnst(decl, &us);

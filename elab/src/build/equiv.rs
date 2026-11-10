@@ -329,7 +329,14 @@ pub fn show_difference(stock: &[u8], ours: &[u8], name: &str, depth: u32) -> Str
     let (st, s) = crate::ingest::read_module(st, stock);
     let (mut st, o) = crate::ingest::read_module(st, ours);
     let (sn, on) = name.split_once('=').unwrap_or((name, name));
-    let (sn, on) = (st.names.of(sn), st.names.of(on));
+    // Numeric components (a private name's `0`) as numbers.
+    let parse = |names: &mut crate::name::Names, s: &str| {
+        s.split('.').fold(Name::ANON, |n, p| match p.parse::<u64>() {
+            Ok(k) => names.num(n, k),
+            Err(_) => names.str(n, p),
+        })
+    };
+    let (sn, on) = (parse(&mut st.names, sn), parse(&mut st.names, on));
     let (Some(a), Some(b)) = (s.iter().find(|c| c.name == sn), o.iter().find(|c| c.name == on)) else { return format!("{name}: not in both modules") };
     let value = |c: &Const| match &c.kind {
         Kind::Def { value, .. } | Kind::Thm { value } => Some(*value),
@@ -345,14 +352,23 @@ pub fn show_difference(stock: &[u8], ours: &[u8], name: &str, depth: u32) -> Str
     }
 }
 
-/// The first pair of differing subterms of `a` and `b`, macro-scoped names compared as equal.
+/// The first pair of differing subterms of `a` and `b`, macro-scoped names compared as equal and private names as
+/// their user names.
 fn first_difference(st: &Store, a: Expr, b: Expr) -> Option<(Expr, Expr)> {
     let ex = &st.ex;
-    let name = |n: Name, m: Name| n == m || st.names.has_macro_scopes(n) && st.names.has_macro_scopes(m);
+    // A private name as its user name (`_private.M.0.x` as `x`).
+    let user = |n: Name| {
+        let s = st.names.display(n);
+        match s.strip_prefix("_private.").and_then(|r| r.split_once(".0.")) {
+            Some((_, x)) => x.to_string(),
+            None => s,
+        }
+    };
+    let name = |n: Name, m: Name| n == m || st.names.has_macro_scopes(n) && st.names.has_macro_scopes(m) || user(n) == user(m);
     let kids: Option<Vec<(Expr, Expr)>> = match (ex.get(a), ex.get(b)) {
         (E::BVar(i), E::BVar(j)) | (E::FVar(i), E::FVar(j)) | (E::MVar(i), E::MVar(j)) if i == j => Some(vec![]),
         (E::Sort(u), E::Sort(v)) if u == v => Some(vec![]),
-        (E::Const(n, us), E::Const(m, vs)) if n == m && st.lv.list_get(us) == st.lv.list_get(vs) => Some(vec![]),
+        (E::Const(n, us), E::Const(m, vs)) if name(n, m) && st.lv.list_get(us) == st.lv.list_get(vs) => Some(vec![]),
         (E::App(f, x), E::App(g, y)) => Some(vec![(f, g), (x, y)]),
         (E::Lam(n, i, t, e), E::Lam(m, j, s, f)) | (E::Pi(n, i, t, e), E::Pi(m, j, s, f)) if i == j && name(n, m) => Some(vec![(t, s), (e, f)]),
         (E::Let(n, t, v, e, _), E::Let(m, s, w, f, _)) if name(n, m) => Some(vec![(t, s), (v, w), (e, f)]),
