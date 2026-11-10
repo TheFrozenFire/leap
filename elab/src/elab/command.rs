@@ -569,6 +569,24 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// Lean's `coe` attribute (`registerCoercion`): `decl` a coercion of its first explicit argument, global only.
+    fn coe_attr(&mut self, decl: Name, local: bool) -> R<()> {
+        if local {
+            return err("attribute `coe` must be global");
+        }
+        let Some(c) = self.m.find(decl).cloned() else { return err("unknown declaration") };
+        let saved = self.m.lctx();
+        let (xs, _) = self.m.forall_telescope_reducing(c.ty);
+        let coercee = xs.iter().position(|&x| self.m.fdecl(self.m.fvar_id(x)).bi == crate::expr::BI::Default);
+        self.m.set_lctx(saved);
+        let Some(coercee) = coercee else {
+            return err(format!("{} has no explicit arguments", self.m.st_ref().names.display(decl)));
+        };
+        let rec = serde_json::json!({ "coe": crate::run::name_json(&self.m.st_ref().names, decl), "type": "coe", "numArgs": coercee + 1, "coercee": coercee, "scope": null });
+        self.new_entries.push(rec);
+        Ok(())
+    }
+
     /// The record of the matcher `n` (`Match.Extension`'s entry).
     fn matcher_record(&self, n: Name, mi: &crate::info::MatcherInfo) -> serde_json::Value {
         let names = &self.m.st_ref().names;
@@ -633,6 +651,7 @@ impl<C: Core> Elab<C> {
             "default_instance" => return self.default_instance_attr(decl, inst),
             "simp" => return self.simp_attr(decl, inst),
             "defeq" => return self.defeq_attr(decl),
+            "coe" => return self.coe_attr(decl, local),
             // Lean's `elabAsElim` tag attribute.
             "elab_as_elim" => {
                 let rec = serde_json::json!({ "elabAsElim": crate::run::name_json(&self.m.st_ref().names, decl) });
