@@ -50,7 +50,7 @@ Property: Return shortest distances or report a reachable negative cycle, with u
 
 Needs: Nested tuple arrays, Array.fill allocation, arrow/union results, nested for/for-of loops, indexed writes and edge-relaxation invariants. Assume valid vertices and exact bounded integer path sums, and state reachable-negative-cycle behavior rather than rejecting cycles disconnected from the source.
 
-Measured first blocker: typedFrontend / Type features and typing restrictions: 'any' is unsupported in typed code
+Measured first blocker: typechecker / Built-ins and method contracts: cannot find name 'Array'
 
 ## 6. thealgorithms: knapsack
 
@@ -60,7 +60,7 @@ Property: The result is the maximum total value among subsets of the items whose
 
 Needs: Array.fill/map initialization with a callback, nested arrays and indexed writes, nested loops, exceptions and Math.max. Use positive integer weights, nonnegative integer capacity, equal input lengths and exact bounded sums; prove each table cell is optimal for its item prefix and capacity.
 
-Measured first blocker: typedFrontend / Type features and typing restrictions: 'any' is unsupported in typed code
+Measured first blocker: typechecker / Built-ins and method contracts: 'new' is unsupported in typed code
 
 ## 7. thealgorithms: MinHeap.insert
 
@@ -100,7 +100,7 @@ Property: For a sorted dense NoNaN number array, return the least valid insertio
 
 Needs: Module imports, overloads, ArrayLike/nullable types, type predicates and assertions, interval loops and >>> arithmetic. Separate the bounded numeric fast path from the general sortedIndexBy callback/order semantics, preserving null, undefined, NaN and Symbol handling when broadening the theorem.
 
-Measured first blocker: frontend / Rejected source syntax: unsupported expression RegularExpressionLiteral
+Measured first blocker: typedFrontend / Built-ins and method contracts: type 'ArrayLike<T>' from the standard library is unsupported in typed code
 
 ## 11. es-toolkit: partition
 
@@ -120,7 +120,7 @@ Property: On a rectangular nonempty matrix, double transpose reconstructs the ma
 
 Needs: Constrained variadic tuple generics, mapped/indexed-access types and assertions, nested arrays, hole-filling allocation, multiple/nested loops, and initialized-cell plus dimension invariants. State the nonempty/rectangular assumptions precisely: an empty row width loses the number of rows on double transpose.
 
-Measured first blocker: typedFrontend / Type features and typing restrictions: type assertions ('as') are unsupported in typed code
+Measured first blocker: typedFrontend / Type features and typing restrictions: mapped types are unsupported in typed code
 
 ## 13. es-toolkit: difference
 
@@ -150,4 +150,4 @@ Property: Decode after encode recovers valid 5-bit words and the lowercase human
 
 Needs: The byte-codec foundation plus bitwise Number rules, 30-bit polymod invariants, regular-expression/case-folding specifications, string methods, optional limits, overloaded generic signatures and factory-returned records. Checksum acceptance needs a polynomial theorem; do not infer cryptographic collision resistance or arbitrary corruption detection from a round-trip proof.
 
-Measured first blocker: frontend / Rejected source syntax: unsupported expression RegularExpressionLiteral
+Measured first blocker: typedFrontend / Type features and typing restrictions: conditional types are unsupported in typed code

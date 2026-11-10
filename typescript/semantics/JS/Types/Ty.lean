@@ -5,7 +5,8 @@ import JS.Syntax
 
 The types of the typing layer: a stricter, flow-sensitive variant of TypeScript's types for the
 subset. `number` is binary64, including `-0` and NaN; strings are UTF-16. Unions are explicit,
-`null` and `undefined` are not in other types, and there is no `any`.
+`null` and `undefined` are not in other types, and there is no `any`: the frontend reads it as
+`unknown`.
 
 Arrays, tuples and object types with mutable properties are invariant in what can be written;
 readonly views are covariant. Object types have width subtyping. Function types have an explicit

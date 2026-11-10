@@ -315,6 +315,15 @@ def Ty.narrowField (t : Ty) (f : String) (v : Ty) (eq : Bool) : Ty :=
       else mode.optional || !sub ft v
     | none => true
 
+/-- The members of a type whose values may loosely equal `null`, which `null` and `undefined`
+do, or not equal it: the strict equality narrowings by both. -/
+def Ty.narrowNullish (t : Ty) (pass : Bool) : Ty :=
+  if pass then Ty.join (t.narrowEq .null true) (t.narrowEq .undefined true)
+  else (t.narrowEq .null false).narrowEq .undefined false
+
+/-- `null` or `undefined`. -/
+def nullishTy : Ty := .union [.undefined, .null]
+
 /-- The singleton type of a literal expression. -/
 def litExprTy : Expr → Option Ty
   | .num n => (Lit.ofNumber? n).map .lit
@@ -333,8 +342,9 @@ def idxOf? : Expr → Option Idx
 /-- The number `1`. -/
 def oneLit : Lit := .num (Number.ofNat 1)
 
-/-- The result type of a binary operator other than `instanceof`, `in`, the loose equalities and
-`**`, on operands of the given types. -/
+/-- The result type of a binary operator other than `instanceof`, `in` and `**`, on operands of
+the given types. A loose equality has an operand that is `null` or `undefined`, so that it compares
+without converting. -/
 def binopTy (op : BinaryOp) (s t : Ty) : Option Ty :=
   match op with
   | .add =>
@@ -348,6 +358,7 @@ def binopTy (op : BinaryOp) (s t : Ty) : Option Ty :=
     if (sub s .number && sub t .number) || (sub s .string && sub t .string) then some .boolean
     else none
   | .strictEq | .strictNe => some .boolean
+  | .looseEq | .looseNe => if sub s nullishTy || sub t nullishTy then some .boolean else none
   | _ => none
 
 /-- `true` for `===` and `false` for `!==`. -/
@@ -355,5 +366,16 @@ def eqSense : BinaryOp → Option Bool
   | .strictEq => some true
   | .strictNe => some false
   | _ => none
+
+/-- `true` for `==` and `false` for `!=`. -/
+def looseSense : BinaryOp → Option Bool
+  | .looseEq => some true
+  | .looseNe => some false
+  | _ => none
+
+/-- Whether an expression is the literal `null` or `undefined`. -/
+def isNullishLit : Expr → Bool
+  | .null | .undefined => true
+  | _ => false
 
 end JS.Types

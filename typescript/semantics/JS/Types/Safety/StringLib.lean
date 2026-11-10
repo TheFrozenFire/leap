@@ -2,11 +2,10 @@ import JS.Types.Safety.MathLib
 import JS.Types.Safety.Method
 
 /-!
-# The contracts of the string methods
+# Pure built-in functions
 
-The string methods the library types admit (`stringMethod`) satisfy their contracts against their
-implementations: on a string receiver, with string and optional Number arguments, they run no
-code, change nothing and return a primitive of the result type.
+Built-in functions that run no code and change nothing satisfy their contracts
+(`builtinOK_pure`), among them the string methods `slice`, `substring` and the searches.
 -/
 
 namespace JS.Types
@@ -77,11 +76,6 @@ theorem findBuiltin_stringSection (slice : Bool) :
   cases slice <;> rfl
 
 set_option maxRecDepth 100000 in
-theorem findBuiltin_charCodeAt :
-    findBuiltin "String.prototype.charCodeAt" =
-      some { name := "String.prototype.charCodeAt", call := fun _ => Builtins.String.character "charCodeAt" } := rfl
-
-set_option maxRecDepth 100000 in
 theorem findBuiltin_search {m : String}
     (h : m ∈ ["indexOf", "lastIndexOf", "includes", "startsWith", "endsWith"]) :
     findBuiltin ("String.prototype." ++ m) =
@@ -102,15 +96,6 @@ theorem builtinOK_stringSection (slice : Bool) :
     simp [Builtins.String.stringSection, run_bind, Logic.run_map, run_receiver_string, h₀, h₁, hu,
       ValueHasType, Value.Valid]
 
-/-- `charCodeAt` of strings. -/
-theorem builtinOK_charCodeAt :
-    BuiltinOK "String.prototype.charCodeAt" (.fn [] .string [optNumber] none .number) := by
-  refine builtinOK_pure findBuiltin_charCodeAt fun W s call thisV args _ hthis hargs => ?_
-  obtain ⟨x, rfl⟩ := hthis
-  obtain ⟨n₀, h₀⟩ := run_toNumber_opt (s := s) (call := call) (args_one hargs)
-  simp only [Builtins.String.character, run_bind, run_receiver_string, h₀]
-  split <;> (split <;> simp [run_pure, ValueHasType, Value.Valid])
-
 /-- `indexOf`, `lastIndexOf`, `includes`, `startsWith` and `endsWith` of strings. -/
 theorem builtinOK_search {m : String} (h : m ∈ ["indexOf", "lastIndexOf", "includes", "startsWith", "endsWith"])
     {res : Ty} (hres : res = if m ∈ ["indexOf", "lastIndexOf"] then .number else .boolean) :
@@ -126,15 +111,5 @@ theorem builtinOK_search {m : String} (h : m ∈ ["indexOf", "lastIndexOf", "inc
     simp [Builtins.String.search, Builtins.RegExp.isRegExp, run_bind, Logic.run_map, run_receiver_string, hy, h₁,
       toJSString, primitiveToString, Builtins.String.searchResult] <;>
     (try split) <;> simp [ValueHasType, Value.Valid]
-
-/-- Every string method the library admits satisfies its contract. -/
-theorem builtinOK_stringMethod {m : String} {F : Ty} (h : stringMethod m = some F) :
-    BuiltinOK ("String.prototype." ++ m) F := by
-  rcases stringMethod_name h with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
-    simp only [stringMethod, Option.some.injEq] at h <;> subst h
-  · exact builtinOK_stringSection true
-  · exact builtinOK_stringSection false
-  · exact builtinOK_charCodeAt
-  all_goals exact builtinOK_search (by simp) (by simp)
 
 end JS.Types

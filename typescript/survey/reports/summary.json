@@ -9,22 +9,22 @@
       },
       "modules_by_stage": {
         "frontend": {
-          "accepted": 88,
-          "rejected": 17
+          "accepted": 89,
+          "rejected": 16
         },
         "typedFrontend": {
-          "accepted": 66,
-          "blocked": 17,
-          "rejected": 22
+          "accepted": 77,
+          "rejected": 12,
+          "blocked": 16
         },
         "typechecker": {
-          "rejected": 54,
-          "accepted": 12,
-          "blocked": 39
+          "rejected": 64,
+          "accepted": 13,
+          "blocked": 28
         },
         "generator": {
-          "rejected": 73,
-          "blocked": 17,
+          "rejected": 74,
+          "blocked": 16,
           "accepted": 15
         },
         "verify": {
@@ -34,22 +34,22 @@
       },
       "callables_by_stage": {
         "frontend": {
-          "accepted": 160,
-          "rejected": 88
+          "accepted": 161,
+          "rejected": 87
         },
         "typedFrontend": {
-          "accepted": 67,
-          "blocked": 88,
-          "rejected": 93
+          "accepted": 78,
+          "rejected": 83,
+          "blocked": 87
         },
         "typechecker": {
-          "rejected": 59,
-          "accepted": 8,
-          "blocked": 181
+          "rejected": 69,
+          "accepted": 9,
+          "blocked": 170
         },
         "generator": {
-          "rejected": 145,
-          "blocked": 88,
+          "rejected": 146,
+          "blocked": 87,
           "accepted": 15
         },
         "verify": {
@@ -59,22 +59,22 @@
       },
       "probes_by_stage": {
         "frontend": {
-          "accepted": 160,
-          "rejected": 88
+          "accepted": 161,
+          "rejected": 87
         },
         "typedFrontend": {
-          "accepted": 71,
-          "blocked": 88,
-          "rejected": 89
+          "accepted": 82,
+          "rejected": 79,
+          "blocked": 87
         },
         "typechecker": {
-          "rejected": 62,
-          "accepted": 9,
-          "blocked": 177
+          "rejected": 72,
+          "accepted": 10,
+          "blocked": 166
         },
         "generator": {
-          "rejected": 145,
-          "blocked": 88,
+          "rejected": 146,
+          "blocked": 87,
           "accepted": 15
         },
         "verify": {
@@ -93,22 +93,22 @@
       },
       "modules_by_stage": {
         "frontend": {
-          "accepted": 644,
-          "rejected": 212
+          "accepted": 792,
+          "rejected": 64
         },
         "typedFrontend": {
-          "rejected": 451,
-          "blocked": 212,
-          "accepted": 193
+          "rejected": 484,
+          "blocked": 64,
+          "accepted": 308
         },
         "typechecker": {
-          "blocked": 663,
-          "accepted": 82,
-          "rejected": 111
+          "blocked": 548,
+          "accepted": 134,
+          "rejected": 174
         },
         "generator": {
-          "rejected": 632,
-          "blocked": 212,
+          "rejected": 780,
+          "blocked": 64,
           "accepted": 12
         },
         "verify": {
@@ -118,22 +118,22 @@
       },
       "callables_by_stage": {
         "frontend": {
-          "rejected": 246,
-          "accepted": 555
+          "rejected": 55,
+          "accepted": 746
         },
         "typedFrontend": {
-          "blocked": 246,
-          "rejected": 399,
-          "accepted": 156
+          "blocked": 55,
+          "accepted": 261,
+          "rejected": 485
         },
         "typechecker": {
-          "blocked": 645,
-          "rejected": 107,
-          "accepted": 49
+          "blocked": 540,
+          "rejected": 165,
+          "accepted": 96
         },
         "generator": {
-          "blocked": 246,
-          "rejected": 543,
+          "blocked": 55,
+          "rejected": 734,
           "accepted": 12
         },
         "verify": {
@@ -143,22 +143,22 @@
       },
       "probes_by_stage": {
         "frontend": {
-          "rejected": 252,
-          "accepted": 549
+          "rejected": 61,
+          "accepted": 740
         },
         "typedFrontend": {
-          "blocked": 252,
-          "rejected": 393,
-          "accepted": 156
+          "blocked": 61,
+          "accepted": 263,
+          "rejected": 477
         },
         "typechecker": {
-          "blocked": 645,
-          "rejected": 107,
-          "accepted": 49
+          "blocked": 538,
+          "rejected": 167,
+          "accepted": 96
         },
         "generator": {
-          "blocked": 252,
-          "rejected": 537,
+          "blocked": 61,
+          "rejected": 728,
           "accepted": 12
         },
         "verify": {
@@ -176,16 +176,16 @@
       },
       "modules_by_stage": {
         "frontend": {
-          "rejected": 1
+          "accepted": 1
         },
         "typedFrontend": {
-          "blocked": 1
+          "rejected": 1
         },
         "typechecker": {
           "blocked": 1
         },
         "generator": {
-          "blocked": 1
+          "rejected": 1
         },
         "verify": {
           "blocked": 1
@@ -193,16 +193,16 @@
       },
       "callables_by_stage": {
         "frontend": {
-          "rejected": 58
+          "accepted": 58
         },
         "typedFrontend": {
-          "blocked": 58
+          "rejected": 58
         },
         "typechecker": {
           "blocked": 58
         },
         "generator": {
-          "blocked": 58
+          "rejected": 58
         },
         "verify": {
           "blocked": 58
@@ -210,19 +210,16 @@
       },
       "probes_by_stage": {
         "frontend": {
-          "accepted": 36,
-          "rejected": 22
+          "accepted": 58
         },
         "typedFrontend": {
-          "rejected": 36,
-          "blocked": 22
+          "rejected": 58
         },
         "typechecker": {
           "blocked": 58
         },
         "generator": {
-          "rejected": 36,
-          "blocked": 22
+          "rejected": 58
         },
         "verify": {
           "blocked": 58
@@ -235,25 +232,25 @@
       "category": "type-features",
       "label": "Type features and typing restrictions",
       "first_function_blockers": {
-        "thealgorithms": 15,
-        "es-toolkit": 307,
-        "scure-base": 36
+        "thealgorithms": 4,
+        "es-toolkit": 238,
+        "scure-base": 58
       },
       "first_module_blockers": {
-        "thealgorithms": 19,
-        "es-toolkit": 354,
-        "scure-base": 0
+        "thealgorithms": 8,
+        "es-toolkit": 230,
+        "scure-base": 1
       },
       "stage_failures": {
         "frontend": 0,
-        "typedFrontend": 328,
-        "typechecker": 13,
-        "generator": 370,
+        "typedFrontend": 265,
+        "typechecker": 7,
+        "generator": 458,
         "verify": 0
       },
       "observed_exposure": {
-        "thealgorithms": 66,
-        "es-toolkit": 583,
+        "thealgorithms": 61,
+        "es-toolkit": 634,
         "scure-base": 58
       },
       "examples": [
@@ -267,11 +264,11 @@
         },
         {
           "corpus": "es-toolkit",
-          "file": "src/_internal/compareValues.ts",
-          "name": "compareValues",
-          "line": 41,
+          "file": "src/_internal/isMergeableValue.ts",
+          "name": "isMergeableValue",
+          "line": 13,
           "stage": "typedFrontend",
-          "reason": "'any' is unsupported in typed code"
+          "reason": "'typeof' types are unsupported in typed code"
         },
         {
           "corpus": "scure-base",
@@ -283,19 +280,19 @@
         },
         {
           "corpus": "thealgorithms",
-          "file": "dynamic_programming/knapsack.ts",
-          "name": "knapsack",
-          "line": 12,
-          "stage": "typedFrontend",
-          "reason": "'any' is unsupported in typed code"
+          "file": "maths/aliquot_sum.ts",
+          "name": "aliquotSum",
+          "line": 15,
+          "stage": "typechecker",
+          "reason": "unreachable code must lie in the typed language"
         },
         {
           "corpus": "es-toolkit",
-          "file": "src/_internal/isMergeableValue.ts",
-          "name": "isMergeableValue",
-          "line": 13,
+          "file": "src/_internal/isUnsafeProperty.ts",
+          "name": "isUnsafeProperty",
+          "line": 14,
           "stage": "typedFrontend",
-          "reason": "'any' is unsupported in typed code"
+          "reason": "type 'symbol' is unsupported in typed code"
         },
         {
           "corpus": "scure-base",
@@ -308,104 +305,28 @@
       ]
     },
     {
-      "category": "frontend-syntax",
-      "label": "Rejected source syntax",
-      "first_function_blockers": {
-        "thealgorithms": 2,
-        "es-toolkit": 243,
-        "scure-base": 22
-      },
-      "first_module_blockers": {
-        "thealgorithms": 2,
-        "es-toolkit": 209,
-        "scure-base": 1
-      },
-      "stage_failures": {
-        "frontend": 267,
-        "typedFrontend": 0,
-        "typechecker": 0,
-        "generator": 0,
-        "verify": 0
-      },
-      "observed_exposure": {
-        "thealgorithms": 2,
-        "es-toolkit": 246,
-        "scure-base": 22
-      },
-      "examples": [
-        {
-          "corpus": "thealgorithms",
-          "file": "ciphers/xor_cipher.ts",
-          "name": "XORCipher",
-          "line": 12,
-          "stage": "frontend",
-          "reason": "unsupported expression RegularExpressionLiteral"
-        },
-        {
-          "corpus": "es-toolkit",
-          "file": "src/_internal/bigIntRangeLength.ts",
-          "name": "bigIntRangeLength",
-          "line": 12,
-          "stage": "frontend",
-          "reason": "unsupported expression BigIntLiteral"
-        },
-        {
-          "corpus": "scure-base",
-          "file": "index.ts",
-          "name": "base32crockford.encode",
-          "line": 574,
-          "stage": "frontend",
-          "reason": "unsupported expression RegularExpressionLiteral"
-        },
-        {
-          "corpus": "thealgorithms",
-          "file": "maths/zellers_congruence.ts",
-          "name": "getWeekday",
-          "line": 17,
-          "stage": "frontend",
-          "reason": "unsupported export"
-        },
-        {
-          "corpus": "es-toolkit",
-          "file": "src/array/filterAsync.ts",
-          "name": "filterAsync",
-          "line": 36,
-          "stage": "frontend",
-          "reason": "private names are unsupported"
-        },
-        {
-          "corpus": "scure-base",
-          "file": "index.ts",
-          "name": "base32crockford.decode",
-          "line": 574,
-          "stage": "frontend",
-          "reason": "unsupported expression RegularExpressionLiteral"
-        }
-      ]
-    },
-    {
       "category": "builtins",
       "label": "Built-ins and method contracts",
       "first_function_blockers": {
-        "thealgorithms": 40,
-        "es-toolkit": 147,
+        "thealgorithms": 45,
+        "es-toolkit": 253,
         "scure-base": 0
       },
       "first_module_blockers": {
-        "thealgorithms": 34,
-        "es-toolkit": 155,
+        "thealgorithms": 40,
+        "es-toolkit": 269,
         "scure-base": 0
       },
       "stage_failures": {
         "frontend": 0,
-        "typedFrontend": 68,
-        "typechecker": 119,
+        "typedFrontend": 159,
+        "typechecker": 139,
         "generator": 0,
         "verify": 0
       },
       "observed_exposure": {
         "thealgorithms": 224,
-        "es-toolkit": 538,
+        "es-toolkit": 556,
         "scure-base": 58
       },
       "examples": [
@@ -419,11 +340,11 @@
         },
         {
           "corpus": "es-toolkit",
-          "file": "src/array/at.ts",
-          "name": "at",
-          "line": 16,
+          "file": "src/_internal/compareValues.ts",
+          "name": "compareValues",
+          "line": 41,
           "stage": "typechecker",
-          "reason": "'new' is unsupported in typed code"
+          "reason": "type '(this: unknown, number) => number' has no method 'isNaN'"
         },
         {
           "corpus": "thealgorithms",
@@ -435,11 +356,11 @@
         },
         {
           "corpus": "es-toolkit",
-          "file": "src/array/cartesianProduct.ts",
-          "name": "cartesianProduct",
-          "line": 83,
+          "file": "src/array/at.ts",
+          "name": "at",
+          "line": 16,
           "stage": "typechecker",
-          "reason": "cannot find name 'Array'"
+          "reason": "'new' is unsupported in typed code"
         }
       ]
     },
@@ -447,18 +368,18 @@
       "category": "classes",
       "label": "Classes and object invariants",
       "first_function_blockers": {
-        "thealgorithms": 144,
+        "thealgorithms": 145,
         "es-toolkit": 0,
         "scure-base": 0
       },
       "first_module_blockers": {
-        "thealgorithms": 18,
+        "thealgorithms": 19,
         "es-toolkit": 3,
         "scure-base": 0
       },
       "stage_failures": {
         "frontend": 72,
-        "typedFrontend": 72,
+        "typedFrontend": 73,
         "typechecker": 0,
         "generator": 65,
         "verify": 0
@@ -488,28 +409,132 @@
       ]
     },
     {
-      "category": "map-set",
-      "label": "Map and Set",
+      "category": "declaration-shape",
+      "label": "Declaration forms and explicit signatures",
       "first_function_blockers": {
-        "thealgorithms": 3,
-        "es-toolkit": 42,
+        "thealgorithms": 2,
+        "es-toolkit": 85,
         "scure-base": 0
       },
       "first_module_blockers": {
-        "thealgorithms": 3,
-        "es-toolkit": 46,
+        "thealgorithms": 1,
+        "es-toolkit": 86,
         "scure-base": 0
       },
       "stage_failures": {
         "frontend": 0,
-        "typedFrontend": 44,
-        "typechecker": 1,
+        "typedFrontend": 0,
+        "typechecker": 32,
+        "generator": 312,
+        "verify": 0
+      },
+      "observed_exposure": {
+        "thealgorithms": 41,
+        "es-toolkit": 280,
+        "scure-base": 0
+      },
+      "examples": [
+        {
+          "corpus": "thealgorithms",
+          "file": "ciphers/xor_cipher.ts",
+          "name": "XORCipher",
+          "line": 12,
+          "stage": "typechecker",
+          "reason": "regular expressions are unsupported in typed code"
+        },
+        {
+          "corpus": "es-toolkit",
+          "file": "src/array/head.ts",
+          "name": "head",
+          "line": 50,
+          "stage": "generator",
+          "reason": "verification requires named function declarations, const arrows, classes, imports, interfaces and type aliases"
+        },
+        {
+          "corpus": "thealgorithms",
+          "file": "maths/fibonacci.ts",
+          "name": "nthFibonacciRecursively",
+          "line": 53,
+          "stage": "generator",
+          "reason": "a recursive function without array parameters needs a @decreases tag"
+        },
+        {
+          "corpus": "es-toolkit",
+          "file": "src/array/initial.ts",
+          "name": "initial",
+          "line": 70,
+          "stage": "generator",
+          "reason": "verification requires named function declarations, const arrows, classes, imports, interfaces and type aliases"
+        }
+      ]
+    },
+    {
+      "category": "generics",
+      "label": "Generics and constraints",
+      "first_function_blockers": {
+        "thealgorithms": 0,
+        "es-toolkit": 63,
+        "scure-base": 0
+      },
+      "first_module_blockers": {
+        "thealgorithms": 0,
+        "es-toolkit": 64,
+        "scure-base": 0
+      },
+      "stage_failures": {
+        "frontend": 0,
+        "typedFrontend": 63,
+        "typechecker": 0,
+        "generator": 0,
+        "verify": 0
+      },
+      "observed_exposure": {
+        "thealgorithms": 148,
+        "es-toolkit": 455,
+        "scure-base": 58
+      },
+      "examples": [
+        {
+          "corpus": "es-toolkit",
+          "file": "src/array/countBy.ts",
+          "name": "countBy",
+          "line": 34,
+          "stage": "typedFrontend",
+          "reason": "constrained type parameters are unsupported in typed code"
+        },
+        {
+          "corpus": "es-toolkit",
+          "file": "src/array/flatMap.ts",
+          "name": "flatMap",
+          "line": 23,
+          "stage": "typedFrontend",
+          "reason": "constrained type parameters are unsupported in typed code"
+        }
+      ]
+    },
+    {
+      "category": "map-set",
+      "label": "Map and Set",
+      "first_function_blockers": {
+        "thealgorithms": 4,
+        "es-toolkit": 56,
+        "scure-base": 0
+      },
+      "first_module_blockers": {
+        "thealgorithms": 4,
+        "es-toolkit": 60,
+        "scure-base": 0
+      },
+      "stage_failures": {
+        "frontend": 0,
+        "typedFrontend": 52,
+        "typechecker": 8,
         "generator": 1,
         "verify": 0
       },
       "observed_exposure": {
-        "thealgorithms": 30,
-        "es-toolkit": 89,
+        "thealgorithms": 31,
+        "es-toolkit": 93,
         "scure-base": 0
       },
       "examples": [
@@ -531,11 +556,11 @@
         },
         {
           "corpus": "thealgorithms",
-          "file": "maths/prime_factorization.ts",
-          "name": "factorize",
-          "line": 9,
-          "stage": "typedFrontend",
-          "reason": "type 'Map<number, number>' from the standard library is unsupported in typed code"
+          "file": "maths/matrix_multiplication.ts",
+          "name": "matrixMultiplication",
+          "line": 16,
+          "stage": "typechecker",
+          "reason": "type 'number[][]' has no method 'map'"
         },
         {
           "corpus": "es-toolkit",
@@ -548,28 +573,80 @@
       ]
     },
     {
-      "category": "bounds-refinement",
-      "label": "Bounds, narrowing and safe typing",
+      "category": "frontend-syntax",
+      "label": "Rejected source syntax",
       "first_function_blockers": {
-        "thealgorithms": 21,
-        "es-toolkit": 11,
+        "thealgorithms": 1,
+        "es-toolkit": 52,
         "scure-base": 0
       },
       "first_module_blockers": {
-        "thealgorithms": 19,
-        "es-toolkit": 11,
+        "thealgorithms": 1,
+        "es-toolkit": 61,
+        "scure-base": 0
+      },
+      "stage_failures": {
+        "frontend": 53,
+        "typedFrontend": 0,
+        "typechecker": 0,
+        "generator": 0,
+        "verify": 0
+      },
+      "observed_exposure": {
+        "thealgorithms": 2,
+        "es-toolkit": 73,
+        "scure-base": 22
+      },
+      "examples": [
+        {
+          "corpus": "thealgorithms",
+          "file": "maths/zellers_congruence.ts",
+          "name": "getWeekday",
+          "line": 17,
+          "stage": "frontend",
+          "reason": "unsupported export"
+        },
+        {
+          "corpus": "es-toolkit",
+          "file": "src/_internal/bigIntRangeLength.ts",
+          "name": "bigIntRangeLength",
+          "line": 12,
+          "stage": "frontend",
+          "reason": "unsupported expression BigIntLiteral"
+        },
+        {
+          "corpus": "es-toolkit",
+          "file": "src/array/filterAsync.ts",
+          "name": "filterAsync",
+          "line": 36,
+          "stage": "frontend",
+          "reason": "private names are unsupported"
+        }
+      ]
+    },
+    {
+      "category": "bounds-refinement",
+      "label": "Bounds, narrowing and safe typing",
+      "first_function_blockers": {
+        "thealgorithms": 24,
+        "es-toolkit": 21,
+        "scure-base": 0
+      },
+      "first_module_blockers": {
+        "thealgorithms": 22,
+        "es-toolkit": 21,
         "scure-base": 0
       },
       "stage_failures": {
         "frontend": 0,
         "typedFrontend": 0,
-        "typechecker": 32,
+        "typechecker": 45,
         "generator": 1,
         "verify": 0
       },
       "observed_exposure": {
-        "thealgorithms": 21,
-        "es-toolkit": 11,
+        "thealgorithms": 24,
+        "es-toolkit": 21,
         "scure-base": 0
       },
       "examples": [
@@ -668,118 +745,22 @@
       ]
     },
     {
-      "category": "declaration-shape",
-      "label": "Declaration forms and explicit signatures",
-      "first_function_blockers": {
-        "thealgorithms": 1,
-        "es-toolkit": 17,
-        "scure-base": 0
-      },
-      "first_module_blockers": {
-        "thealgorithms": 0,
-        "es-toolkit": 19,
-        "scure-base": 0
-      },
-      "stage_failures": {
-        "frontend": 0,
-        "typedFrontend": 0,
-        "typechecker": 0,
-        "generator": 224,
-        "verify": 0
-      },
-      "observed_exposure": {
-        "thealgorithms": 40,
-        "es-toolkit": 184,
-        "scure-base": 0
-      },
-      "examples": [
-        {
-          "corpus": "thealgorithms",
-          "file": "maths/fibonacci.ts",
-          "name": "nthFibonacciRecursively",
-          "line": 53,
-          "stage": "generator",
-          "reason": "a recursive function without array parameters needs a @decreases tag"
-        },
-        {
-          "corpus": "es-toolkit",
-          "file": "src/array/head.ts",
-          "name": "head",
-          "line": 50,
-          "stage": "generator",
-          "reason": "verification requires named function declarations, const arrows, classes, imports, interfaces and type aliases"
-        },
-        {
-          "corpus": "es-toolkit",
-          "file": "src/array/initial.ts",
-          "name": "initial",
-          "line": 70,
-          "stage": "generator",
-          "reason": "verification requires named function declarations, const arrows, classes, imports, interfaces and type aliases"
-        }
-      ]
-    },
-    {
-      "category": "higher-order",
-      "label": "Callbacks and closures",
-      "first_function_blockers": {
-        "thealgorithms": 0,
-        "es-toolkit": 6,
-        "scure-base": 0
-      },
-      "first_module_blockers": {
-        "thealgorithms": 0,
-        "es-toolkit": 16,
-        "scure-base": 0
-      },
-      "stage_failures": {
-        "frontend": 0,
-        "typedFrontend": 0,
-        "typechecker": 0,
-        "generator": 22,
-        "verify": 0
-      },
-      "observed_exposure": {
-        "thealgorithms": 153,
-        "es-toolkit": 405,
-        "scure-base": 58
-      },
-      "examples": [
-        {
-          "corpus": "es-toolkit",
-          "file": "src/compat/_internal/stubFour.ts",
-          "name": "stubFour",
-          "line": 1,
-          "stage": "generator",
-          "reason": "module constants initialize named arrow functions"
-        },
-        {
-          "corpus": "es-toolkit",
-          "file": "src/compat/_internal/stubNull.ts",
-          "name": "stubNull",
-          "line": 1,
-          "stage": "generator",
-          "reason": "module constants initialize named arrow functions"
-        }
-      ]
-    },
-    {
       "category": "numeric-model",
       "label": "Numeric operators and binary64 obligations",
       "first_function_blockers": {
-        "thealgorithms": 5,
-        "es-toolkit": 1,
+        "thealgorithms": 6,
+        "es-toolkit": 2,
         "scure-base": 0
       },
       "first_module_blockers": {
         "thealgorithms": 5,
-        "es-toolkit": 1,
+        "es-toolkit": 2,
         "scure-base": 0
       },
       "stage_failures": {
         "frontend": 0,
         "typedFrontend": 0,
-        "typechecker": 2,
+        "typechecker": 4,
         "generator": 9,
         "verify": 0
       },
@@ -812,15 +793,67 @@
           "line": 15,
           "stage": "generator",
           "reason": "unsupported operator &"
+        },
+        {
+          "corpus": "es-toolkit",
+          "file": "src/compat/_internal/isEven.ts",
+          "name": "isEven",
+          "line": 1,
+          "stage": "typechecker",
+          "reason": "operator cannot be applied to types 'unknown' and '2'"
         }
       ]
     },
     {
-      "category": "generics",
-      "label": "Generics and constraints",
+      "category": "higher-order",
+      "label": "Callbacks and closures",
       "first_function_blockers": {
         "thealgorithms": 0,
-        "es-toolkit": 5,
+        "es-toolkit": 6,
+        "scure-base": 0
+      },
+      "first_module_blockers": {
+        "thealgorithms": 0,
+        "es-toolkit": 16,
+        "scure-base": 0
+      },
+      "stage_failures": {
+        "frontend": 0,
+        "typedFrontend": 0,
+        "typechecker": 0,
+        "generator": 58,
+        "verify": 0
+      },
+      "observed_exposure": {
+        "thealgorithms": 153,
+        "es-toolkit": 425,
+        "scure-base": 58
+      },
+      "examples": [
+        {
+          "corpus": "es-toolkit",
+          "file": "src/compat/_internal/stubFour.ts",
+          "name": "stubFour",
+          "line": 1,
+          "stage": "generator",
+          "reason": "module constants initialize named arrow functions"
+        },
+        {
+          "corpus": "es-toolkit",
+          "file": "src/compat/_internal/stubNull.ts",
+          "name": "stubNull",
+          "line": 1,
+          "stage": "generator",
+          "reason": "module constants initialize named arrow functions"
+        }
+      ]
+    },
+    {
+      "category": "typed-arrays",
+      "label": "Typed arrays and byte codecs",
+      "first_function_blockers": {
+        "thealgorithms": 0,
+        "es-toolkit": 6,
         "scure-base": 0
       },
       "first_module_blockers": {
@@ -830,74 +863,30 @@
       },
       "stage_failures": {
         "frontend": 0,
-        "typedFrontend": 5,
-        "typechecker": 0,
-        "generator": 0,
-        "verify": 0
-      },
-      "observed_exposure": {
-        "thealgorithms": 148,
-        "es-toolkit": 453,
-        "scure-base": 58
-      },
-      "examples": [
-        {
-          "corpus": "es-toolkit",
-          "file": "src/fp/array/countBy.ts",
-          "name": "countBy",
-          "line": 20,
-          "stage": "typedFrontend",
-          "reason": "constrained type parameters are unsupported in typed code"
-        },
-        {
-          "corpus": "es-toolkit",
-          "file": "src/fp/array/groupBy.ts",
-          "name": "groupBy",
-          "line": 20,
-          "stage": "typedFrontend",
-          "reason": "constrained type parameters are unsupported in typed code"
-        }
-      ]
-    },
-    {
-      "category": "typed-arrays",
-      "label": "Typed arrays and byte codecs",
-      "first_function_blockers": {
-        "thealgorithms": 0,
-        "es-toolkit": 3,
-        "scure-base": 0
-      },
-      "first_module_blockers": {
-        "thealgorithms": 0,
-        "es-toolkit": 3,
-        "scure-base": 0
-      },
-      "stage_failures": {
-        "frontend": 0,
-        "typedFrontend": 1,
-        "typechecker": 2,
+        "typedFrontend": 2,
+        "typechecker": 4,
         "generator": 0,
         "verify": 0
       },
       "observed_exposure": {
         "thealgorithms": 0,
-        "es-toolkit": 14,
+        "es-toolkit": 16,
         "scure-base": 58
       },
       "examples": [
         {
           "corpus": "es-toolkit",
-          "file": "src/predicate/isArrayBuffer.ts",
+          "file": "src/compat/predicate/isArrayBuffer.ts",
           "name": "isArrayBuffer",
-          "line": 19,
+          "line": 21,
           "stage": "typechecker",
           "reason": "cannot find name 'ArrayBuffer'"
         },
         {
           "corpus": "es-toolkit",
-          "file": "src/predicate/isTypedArray.ts",
+          "file": "src/compat/predicate/isTypedArray.ts",
           "name": "isTypedArray",
-          "line": 16,
+          "line": 18,
           "stage": "typechecker",
           "reason": "cannot find name 'ArrayBuffer'"
         }
@@ -949,19 +938,19 @@
       },
       "first_module_blockers": {
         "thealgorithms": 0,
-        "es-toolkit": 19,
+        "es-toolkit": 24,
         "scure-base": 0
       },
       "stage_failures": {
         "frontend": 0,
         "typedFrontend": 0,
         "typechecker": 0,
-        "generator": 17,
+        "generator": 19,
         "verify": 0
       },
       "observed_exposure": {
         "thealgorithms": 0,
-        "es-toolkit": 17,
+        "es-toolkit": 19,
         "scure-base": 0
       },
       "examples": []
