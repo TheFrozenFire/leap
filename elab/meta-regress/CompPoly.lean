@@ -1,5 +1,5 @@
 /-
-meta-regress.sh's file-build case, built in place of CompPoly's root module: a dependency attribute runs through the meta layer, grind uses a theorem the module registers, lift and congr! synchronize metavariables at their declared depths before converting local contexts, and a core attribute the elaborator lacks is reported as not supported.
+meta-regress.sh's file-build case, built in place of CompPoly's root module: a dependency attribute runs through the meta layer, grind uses local and imported public registrations while private registrations stay in their module, lift and congr! synchronize metavariables at their declared depths before converting local contexts, and command 9 reports an unsupported core attribute.
 -/
 module
 
@@ -7,6 +7,7 @@ public import Mathlib.Tactic.IrreducibleDef
 public import Mathlib.Data.ENat.Basic
 public import Mathlib.Tactic.Lift
 public import Mathlib.FieldTheory.Finite.Basic
+public import CompPoly.Data.Option.Lemmas
 
 @[expose] public section
 namespace LeapRegress
@@ -30,6 +31,9 @@ theorem leapMapProd {Fq : Type*} [Field Fq] [Fintype Fq]
   rw [Polynomial.map_prod]
   congr! with c
   rw [Polynomial.map_sub, Polynomial.map_X, Polynomial.map_C]
+
+theorem leapPublicRecord : Records.publicValue 3 = 6 := by
+  grind
 
 @[extern "leap_regress_extern"] opaque leapExtern : Nat → Nat
 

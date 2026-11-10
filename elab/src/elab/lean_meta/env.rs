@@ -48,9 +48,9 @@ pub struct Exts {
     /// Why the current module's view is incomplete (a module outside the meta layer's imports, in a run that is no
     /// file build): Lean code does not run in it.
     pub module_error: Option<String>,
-    /// The modules of the current view outside the images (a file build's own), in import order, the current one
-    /// last: their simp and `grind` entries come from their records.
-    pub project: Vec<String>,
+    /// The modules of the current view outside the images (a file build's own), each with whether the view sees
+    /// its private part, in import order, the current one last: their simp and `grind` entries come from records.
+    pub project: Vec<(String, bool)>,
     /// The extensions whose entries `LeapMeta.recordEntriesUnsafe` decodes, on first use.
     pub decoded: Option<rustc_hash::FxHashSet<String>>,
     /// The cached states of those extensions (by index), with their `PersistentEnvExtension` and how many of the
@@ -518,7 +518,7 @@ fn catch_up<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: O) -> R<O> {
     }
     let module = rt.host.elab().module;
     let env = environment(rt, module)?;
-    let entries = record_entries(rt, env, unsafe { ctor_get(p, 1) }, &recs)?;
+    let entries = record_entries(rt, env, unsafe { ctor_get(p, 1) }, true, &recs)?;
     let imported = unsafe { ctor_get(s, 0) };
     let mut st = unsafe { ctor_get(s, 1) };
     inc(st);
@@ -541,12 +541,12 @@ fn catch_up<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: O) -> R<O> {
 
 /// `LeapMeta.recordEntriesUnsafe`: the entries of the extension named `ext` that the records `recs` hold, decoded in
 /// `env`.
-fn record_entries<C: Core>(rt: &mut Rt<H<C>>, env: O, ext: O, recs: &[String]) -> R<O> {
+fn record_entries<C: Core>(rt: &mut Rt<H<C>>, env: O, ext: O, private: bool, recs: &[String]) -> R<O> {
     let strs: Vec<O> = recs.iter().map(|r| mk_string(r)).collect();
     let arr = lean_rt::prims::array::mk_array(&strs);
     inc(env);
     inc(ext);
-    let out = rt.call(rt.host.fns.record_entries, &[env as u64, ext as u64, arr as u64, bx(0) as u64])? as O;
+    let out = rt.call(rt.host.fns.record_entries, &[env as u64, ext as u64, private as u64, arr as u64, bx(0) as u64])? as O;
     est_value(rt, out, "the entries of a module's records")
 }
 
@@ -626,12 +626,12 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
     if super::file_build() && decoded(rt, &name)? {
         let current = rt.host.elab().m.st_ref().names.display(module);
         let mut held = 0;
-        for m in rt.host.exts.project.clone() {
+        for (m, private) in rt.host.exts.project.clone() {
             let recs = super::records_of(&m, 0);
             if m == current {
                 held = recs.len();
             }
-            let es = record_entries(rt, env, unsafe { ctor_get(p, 1) }, &recs)?;
+            let es = record_entries(rt, env, unsafe { ctor_get(p, 1) }, private, &recs)?;
             if std::env::var_os("LEAP_TRACE_META").is_some() && unsafe { array_size(es) } > 0 {
                 eprintln!("[ext] {name}: {} entries of {m}'s records", unsafe { array_size(es) });
             }
@@ -659,10 +659,10 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)]) {
     let index: FxHashMap<String, usize> = rt.host.im.modules.iter().enumerate().map(|(i, m)| (lean_rt::name::name_string(m.name), i)).collect();
     let mut visible = FxHashMap::default();
     let mut missing = None;
-    rt.host.exts.project.clear();
+    let mut project = Vec::new();
     for (n, private) in view {
         let Some(&i) = index.get(n) else {
-            rt.host.exts.project.push(n.clone());
+            project.push((n.clone(), *private));
             if !super::file_build() && missing.is_none() {
                 missing = Some(format!("meta layer: module {n} is not among LEAP_LEAN_IMPORTS's"));
             }
@@ -671,10 +671,11 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)]) {
         visible.insert(i, *private);
     }
     rt.host.exts.module_error = missing;
-    if rt.host.exts.visible.as_ref() == Some(&visible) {
+    if rt.host.exts.visible.as_ref() == Some(&visible) && rt.host.exts.project == project {
         return;
     }
     rt.host.exts.visible = Some(visible);
+    rt.host.exts.project = project;
     rt.host.exts.found.clear();
     for (_, s) in rt.host.exts.base.drain() {
         dec(s);

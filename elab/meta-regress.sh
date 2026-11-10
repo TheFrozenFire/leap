@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The meta layer's regression sequences (meta-regress.txt): each line names a project and declarations, which one
 # run of the elaborator built with lean-rt's `rc-check` elaborates in that order; each must elaborate. Then a file
-# build of the module meta-regress/CompPoly.lean, which must stop where its header says. Usage:
+# build of the modules in meta-regress, which must stop where CompPoly.lean's header says. Usage:
 # meta-regress.sh CORPUS OUT, with CORPUS a verification corpus as for verif.sh and the project snapshots in
 # $SNAP (default ~/code/leap-scratch/snap).
 set -euo pipefail
@@ -40,14 +40,25 @@ done < "$here/meta-regress.txt"
 # The file-build case (meta-regress/CompPoly.lean in place of CompPoly's root module): `irreducible_def` (command 2)
 # elaborates, its Mathlib `eqns` attribute running through the meta layer; `grind` (command 5) proves its goal with
 # the `@[grind .]` theorem of command 4, whose record the meta layer's grind state takes up.
-# `lift` and `congr!` synchronize metavariables across depths and local contexts (commands 6–7); the build stops at
-# command 8 because `extern`, an attribute Lean itself registers, is not supported rather than run interpreted.
+# `lift` and `congr!` synchronize metavariables across depths and local contexts (commands 6–7). The imported
+# fixture uses a private grind theorem internally; its public theorem's registration reaches command 8, while
+# its private simp/grind annotations stay private. Command 9 stops at the unsupported core attribute `extern`.
 d="$out/file"
 mkdir -p "$d"
 LEAP_LEAN_PATH="$(cat "$corpus/comppoly-env/lean-path.txt"):$here/lean-meta/.lake/build/lib/lean" \
   "$s/heavy-run" systemd-run --user --scope -q -p MemoryMax=24G -E LEAP_LEAN_PATH \
   "$here/target/rc/release/leap-elab" build "$here/meta-regress" "$corpus/comppoly-env/modules" "$corpus/comppoly-env/meta" \
   "$s/parse/stock/comppoly/export.jsonl" "$s/kernel-deps/comppoly.ndjson" "$d" CompPoly > "$d/run.log" 2>&1 || true
-got=$(python3 -c 'import json, sys; j = json.loads(open(sys.argv[1]).readline()); print(j.get("command"), j.get("reason"))' "$d/status.jsonl" 2>/dev/null || echo none)
-if [ "$got" = "8 attribute not supported: extern" ]; then echo "ok   file build: a dependency attribute runs, grind uses the module's own grind theorem, lift and congr synchronize metavariables, a core attribute is not supported"; else echo "FAIL file build: $got ($d/run.log)"; fail=1; fi
+if python3 - "$d/status.jsonl" <<'EOF'
+import json, sys
+rows = [json.loads(l) for l in open(sys.argv[1])]
+assert len(rows) == 2, rows
+records, root = rows
+assert records['module'] == 'CompPoly.Data.Option.Lemmas' and records['status'] == 'built', records
+assert not records['onStandIns'], records
+assert root['module'] == 'CompPoly' and root['status'] == 'failed', root
+assert root.get('command') == 9 and root.get('reason') == 'attribute not supported: extern', root
+assert not root['onStandIns'], root
+EOF
+then echo "ok   file build: dependency attributes, local and imported grind records, private record visibility, lift/congr metavariables, unsupported core attribute"; else echo "FAIL file build ($d/run.log)"; fail=1; fi
 exit $fail

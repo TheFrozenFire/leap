@@ -448,6 +448,7 @@ def ematchKindOfString : String → Except String Grind.EMatchTheoremKind
   | "<=" => pure .rightLeft
   | "." => pure (.default false)
   | ". gen" => pure (.default true)
+  | "" => pure .user
   | s => throw s!"an E-matching theorem kind {s}"
 
 def cnstrOfJson (j : Json) : Except String Grind.EMatchTheoremConstraint := do
@@ -551,20 +552,30 @@ def decodedExtensions : IO (Array Name) := do
   return (← simpSets).map (·.2.ext.name) ++ (← grindExtensions).map (·.2.ext.name) ++ #[grindSymbolPrioExtName]
 
 /-- The entries of extension `ext` that the records `recs` (`TermElab.lean meta`'s, of one module) hold, decoded
-in `env` (where their proofs' constants are); the meta layer calls it. -/
-unsafe def recordEntriesUnsafe (env : Environment) (ext : Name) (recs : Array String) : IO (Array EnvExtensionEntry) := do
+in `env` (where their proofs' constants are). At the exported level, simp and grind's `exportEntry?` omit
+annotations on private declarations, whose constants are only in the module's private part. -/
+unsafe def recordEntriesUnsafe (env : Environment) (ext : Name) (includePrivate : Bool)
+    (recs : Array String) : IO (Array EnvExtensionEntry) := do
   let mut out := #[]
   let sets ← simpSets
   let grinds ← grindExtensions
   for r in recs do
     let j ← IO.ofExcept (Json.parse r)
     let attr (k : String) := (j.getObjVal? k).toOption.bind (nameOfJson · |>.toOption)
+    let exported (keys : List String) : IO Bool := do
+      if includePrivate then return true
+      for k in keys do
+        if let .ok n := j.getObjVal? k then
+          return !isPrivateName (← IO.ofExcept (nameOfJson n))
+      throw <| IO.userError s!"a record's declaration {j.compress}"
     if let some a := attr "simp" then
       if sets.any (fun (n, e) => n == a && e.ext.name == ext) then
-        out := out.push (unsafeCast (← IO.ofExcept (simpEntryOfJson env j)))
+        if ← exported ["unfold", "unfoldThms", "thm"] then
+          out := out.push (unsafeCast (← IO.ofExcept (simpEntryOfJson env j)))
     else if let some a := attr "grind" then
       if grinds.any (fun (n, e) => n == a && e.ext.name == ext) then
-        out := out.push (unsafeCast (← IO.ofExcept (grindEntryOfJson env j)))
+        if ← exported ["ematch", "inj", "cases", "ext", "funCC"] then
+          out := out.push (unsafeCast (← IO.ofExcept (grindEntryOfJson env j)))
     else if let some n := attr "grindSymbolPrio" then
       if ext == grindSymbolPrioExtName then
         let e : Grind.SymbolPriorityEntry := { declName := n, prio := ← IO.ofExcept (j.getObjValAs? Nat "prio") }
