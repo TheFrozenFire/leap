@@ -26,8 +26,13 @@ pub const K_OPAQUE: usize = 12;
 pub struct Exts {
     pub base: FxHashMap<usize, O>,
     pub versions: Vec<im::HashMap<usize, O>>,
-    /// Environment objects by module.
+    /// Environment objects by module, of the current constants epoch.
     pub envs: FxHashMap<u32, O>,
+    /// The constants epoch: how many times Lean code has added constants. An environment object carries the epoch it
+    /// was made at, and does not see the constants Lean code added later (Lean's environments are values).
+    pub epoch: usize,
+    /// The epoch at which Lean code added each constant.
+    pub added_at: FxHashMap<u32, usize>,
     /// `ConstantInfo`s by constant name.
     pub consts: FxHashMap<u32, O>,
     /// The extensions in `base` that are not persistent (their state is their initial state).
@@ -90,7 +95,7 @@ pub fn environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<O> {
     if let Some(&o) = rt.host.exts.envs.get(&module.0) {
         return Ok(o);
     }
-    let consts = unsafe { alloc_external(K_CONSTS, 0) };
+    let consts = unsafe { alloc_external(K_CONSTS, rt.host.exts.epoch) };
     let exts = unsafe { alloc_external(K_EXTS, 0) };
     let empty_phm = rt.call(rt.host.fns.phm_empty, &[bx(0) as u64, bx(0) as u64, bx(0) as u64, bx(0) as u64])? as O;
     let diag = mk(0, &[empty_phm], 1);
@@ -240,6 +245,70 @@ fn env_exts(env: O) -> R<O> {
     }
 }
 
+/// The constants epoch environment `env` was made at: its kernel environment's constants object's.
+fn env_epoch(env: O) -> usize {
+    unsafe {
+        let kenv = if ctor_num_objs(env) == 6 { env } else { ctor_get(ctor_get(env, 0), 0) };
+        external_data(ctor_get(kenv, 0))
+    }
+}
+
+/// Whether environment `env` does not see constant `n`: Lean code added it after `env` was made.
+fn hidden<C: Core>(rt: &mut Rt<H<C>>, env: O, n: Name) -> bool {
+    rt.host.exts.added_at.get(&n.0).is_some_and(|&e| e > env_epoch(env))
+}
+
+/// `env` at constants epoch `epoch`: a copy whose kernel environment carries it.
+fn with_epoch(env: O, epoch: usize) -> O {
+    unsafe {
+        let consts = alloc_external(K_CONSTS, epoch);
+        let replaced = |o: O, i: usize, v: O| {
+            let c = copy_ctor(o);
+            dec(ctor_get(c, i));
+            ctor_set(c, i, v);
+            c
+        };
+        if ctor_num_objs(env) == 6 {
+            return replaced(env, 0, consts);
+        }
+        let kenv = replaced(ctor_get(ctor_get(env, 0), 0), 0, consts);
+        inc(kenv);
+        inc(kenv);
+        let base = mk(0, &[kenv, kenv], 0);
+        let checked = alloc_cell(TASK, kenv, bx(0));
+        let e = replaced(env, 0, base);
+        dec(ctor_get(e, 2));
+        ctor_set(e, 2, checked);
+        e
+    }
+}
+
+/// Lean code added the constants `names` (`addDecl`, `mkAuxTheorem`): a new constants epoch, the environment in the
+/// Core state (`state_ref`) at it, as Lean's `addDecl` sets the environment it adds to.
+pub fn added_constants<C: Core>(rt: &mut Rt<H<C>>, names: &[Name], state_ref: O) {
+    if names.is_empty() {
+        return;
+    }
+    rt.host.exts.epoch += 1;
+    let epoch = rt.host.exts.epoch;
+    for n in names {
+        rt.host.exts.added_at.insert(n.0, epoch);
+    }
+    rt.host.exts.envs.clear();
+    unsafe {
+        let st = *cell_val(state_ref);
+        let st2 = if is_exclusive(st) { st } else { copy_ctor(st) };
+        if st2 != st {
+            dec(st);
+        }
+        let env = ctor_get(st2, 0);
+        let env2 = with_epoch(env, epoch);
+        dec(env);
+        ctor_set(st2, 0, env2);
+        *cell_val(state_ref) = st2;
+    }
+}
+
 fn some(o: O) -> O {
     mk(1, &[o], 0)
 }
@@ -248,6 +317,9 @@ fn some(o: O) -> O {
 fn find<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     check_env(a[0] as O)?;
     let n = native_name(&mut rt.host, a[1] as O);
+    if hidden(rt, a[0] as O, n) {
+        return Ok(bx(0) as u64);
+    }
     Ok(match constant_info(&mut rt.host, n) {
         Some(c) => {
             inc(c);
@@ -263,6 +335,9 @@ fn constant_val(ci: O) -> O {
 fn find_const_val<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     check_env(a[0] as O)?;
     let n = native_name(&mut rt.host, a[1] as O);
+    if hidden(rt, a[0] as O, n) {
+        return Ok(bx(0) as u64);
+    }
     Ok(match constant_info(&mut rt.host, n) {
         Some(c) => {
             inc(constant_val(c));
@@ -279,6 +354,9 @@ fn find_task<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 fn find_async<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     check_env(a[0] as O)?;
     let n = native_name(&mut rt.host, a[1] as O);
+    if hidden(rt, a[0] as O, n) {
+        return Ok(bx(0) as u64);
+    }
     let Some(c) = constant_info(&mut rt.host, n) else { return Ok(bx(0) as u64) };
     let kind = match unsafe { tag(c) } {
         1 => 0,
@@ -316,6 +394,9 @@ fn contains<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         return Ok(1);
     }
     let n = native_name(&mut rt.host, name);
+    if rt.host.exts.added_at.contains_key(&n.0) {
+        return Ok((!hidden(rt, env, n) && rt.host.elab().m.find(n).is_some()) as u64);
+    }
     // Only what is found is kept: `find` notes a miss of the hidden target, and an auxiliary declaration can make
     // a miss a hit.
     let found = rt.host.elab().m.find(n).is_some();
@@ -768,6 +849,7 @@ fn add_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         let force = a[1] & 1 != 0;
         let env = unsafe { ctor_get(*cell_val(a[3] as O), 0) };
         let exporting = unsafe { *ctor_scalar(env, 8, 0) } != 0;
+        let names: Vec<Name> = aux.iter().map(|x| x.name).collect();
         for x in aux {
             if let Err(e) = rt.host.elab().add_lean_const(x, exporting, force) {
                 let msg = match e {
@@ -777,11 +859,13 @@ fn add_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
                 return super::boundary::meta_error(rt, &msg);
             }
         }
+        added_constants(rt, &names, a[3] as O);
         return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
     }
     // A constant realized for an earlier declaration is visible to later elaboration and is not the command's: the
     // gate takes it from stock's environment, as the native realizations do.
     let older = rt.host.realizing.last().copied().unwrap_or(false);
+    let names: Vec<Name> = aux.iter().map(|x| x.name).collect();
     for x in aux {
         if older {
             let kind = match x.kind {
@@ -794,6 +878,7 @@ fn add_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             rt.host.elab().add_aux_decl(x, None, None);
         }
     }
+    added_constants(rt, &names, a[3] as O);
     Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64)
 }
 

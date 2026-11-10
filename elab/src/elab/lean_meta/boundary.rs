@@ -759,7 +759,10 @@ fn mk_aux_theorem<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     };
     let e = rt.host.elab();
     let base = e.aux_name_base;
+    let before = e.aux_decls.len();
     let r = e.mk_aux_theorem_kind(ty, value, a[2] & 1 != 0, &kind, base, a[4] & 1 != 0);
+    let names: Vec<crate::name::Name> = rt.host.elab().aux_decls[before..].iter().map(|d| d.name).collect();
+    super::env::added_constants(rt, &names, a[8] as O);
     let r = match engine_err(rt, r) {
         Ok(r) => r,
         Err(e) => {

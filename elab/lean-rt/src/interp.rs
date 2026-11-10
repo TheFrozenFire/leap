@@ -252,6 +252,11 @@ pub trait Host: Sized {
     fn ext_proj(rt: &mut Rt<Self>, o: O, i: usize) -> R<O>;
     /// The scalar at `sproj[n, off]` of an external object.
     fn ext_sproj(rt: &mut Rt<Self>, o: O, n: usize, off: usize) -> R<u64>;
+    /// An `IO` task's action starts (it runs at once, to completion): what the host keeps outside Lean's values on
+    /// its behalf is the task's until `task_end`.
+    fn task_begin(_: &mut Rt<Self>) {}
+    /// The task's action has ended.
+    fn task_end(_: &mut Rt<Self>) {}
 }
 
 /// Primitives by the text of their name, as `name_string` prints it, found from a name object without building the
