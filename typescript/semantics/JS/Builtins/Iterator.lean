@@ -1,10 +1,10 @@
-import JS.Builtins.Object
+import JS.Builtins.RegExpExec
 
 /-!
 # Built-in iterators
 
 %Iterator.prototype% (§27.1.4) and the iterators the built-ins create with
-CreateIteratorFromClosure (§27.5.3.8): array, string, Map and Set iterators. Their abstract
+CreateIteratorFromClosure (§27.5.3.8): array, string, Map, Set and RegExp String iterators. Their abstract
 closures are not ECMAScript code, so a suspended closure is represented by the variables it
 captures (`IteratorClosure`), and resuming it runs to the next GeneratorYield.
 -/
@@ -32,8 +32,9 @@ def codeUnitCount (s : JSString) (position : Nat) : Nat :=
 /-- Runs a suspended closure to its next GeneratorYield: the yielded value and the closure's
 state when it is suspended again, or `none` when the closure returns. The closures are those of
 CreateArrayIterator (§23.1.5.1), String.prototype[@@iterator] (§22.1.3.36), CreateMapIterator
-(§24.1.5.1) and CreateSetIterator (§24.2.6.1); the collections' entry lists are re-read at each
-resumption, as the closures re-read their lengths. -/
+(§24.1.5.1), CreateSetIterator (§24.2.6.1) and CreateRegExpStringIterator (§22.2.9.1); the
+collections' entry lists are re-read at each resumption, as the closures re-read their
+lengths. -/
 def resumeClosure (call : CallFn) : IteratorClosure → M (Option (Value × IteratorClosure))
   | .array array kind index => do
     let len ← lengthOfArrayLike call array
@@ -69,6 +70,18 @@ def resumeClosure (call : CallFn) : IteratorClosure → M (Option (Value × Iter
           | _ => pure e
         return some (result, .set set kind (i + 1))
     pure none
+  | .regExpString r s global fullUnicode => do
+    match ← RegExp.regExpExec call r s with
+    | .object m =>
+      if !global then return some (.object m, .returning)
+      let matchStr ← toJSString call (← getProp call m (.ofNat 0))
+      if matchStr.length = 0 then
+        let thisIndex ← Object.toLength call (← getProp call r RegExp.lastIndexKey)
+        Object.set call r RegExp.lastIndexKey
+          (RegExp.num (RegExp.advanceStringIndex s thisIndex fullUnicode))
+      pure (some (.object m, .regExpString r s global fullUnicode))
+    | _ => pure none
+  | .returning => pure none
 
 def setGeneratorState (l : Loc) (brand : GeneratorBrand) (state : GeneratorState) : M Unit :=
   modifyObj l fun o => { o with kind := .generator brand state }
@@ -124,10 +137,12 @@ def builtins : List Builtin := [
   { name := "%MapIteratorPrototype%.next",
     call := fun _ call this _ => generatorResume call this .mapIterator },
   { name := "%SetIteratorPrototype%.next",
-    call := fun _ call this _ => generatorResume call this .setIterator }]
+    call := fun _ call this _ => generatorResume call this .setIterator },
+  { name := "%RegExpStringIteratorPrototype%.next",
+    call := fun _ call this _ => generatorResume call this .regExpStringIterator }]
 
 /-- Installs %Iterator.prototype% (§27.1.4) and the next methods and @@toStringTag properties of
-the built-in iterator prototypes (§23.1.5.2, §22.1.5.1, §24.1.5.2, §24.2.6.2). -/
+the built-in iterator prototypes (§23.1.5.2, §22.1.5.1, §24.1.5.2, §24.2.6.2, §22.2.9.2). -/
 def install (_ : EnvLoc) : M Unit := do
   let i ← intrinsics
   defineOwnBuiltin i.iteratorPrototype (.ofWellKnown .iterator)
@@ -139,7 +154,8 @@ def install (_ : EnvLoc) : M Unit := do
   for (proto, owner, tag) in [(i.arrayIteratorPrototype, "%ArrayIteratorPrototype%", "Array Iterator"),
       (i.stringIteratorPrototype, "%StringIteratorPrototype%", "String Iterator"),
       (i.mapIteratorPrototype, "%MapIteratorPrototype%", "Map Iterator"),
-      (i.setIteratorPrototype, "%SetIteratorPrototype%", "Set Iterator")] do
+      (i.setIteratorPrototype, "%SetIteratorPrototype%", "Set Iterator"),
+      (i.regExpStringIteratorPrototype, "%RegExpStringIteratorPrototype%", "RegExp String Iterator")] do
     defineMethod proto "next" (owner ++ ".next") 0
     defineToStringTag proto tag
 

@@ -15,6 +15,7 @@ import JS.Builtins.Map
 import JS.Builtins.Set
 import JS.Builtins.Promise
 import JS.Builtins.Generator
+import JS.Builtins.RegExp
 import JS.Host
 
 /-!
@@ -44,6 +45,7 @@ def builtins : List Builtin :=
   Builtins.Set.builtins ++
   Builtins.Promise.builtins ++
   Builtins.Generator.builtins ++
+  Builtins.RegExp.builtins ++
   Host.builtins
 
 def findBuiltin (name : String) : Option Builtin := builtins.find? (·.name = name)
@@ -67,6 +69,7 @@ def installBuiltins (global : EnvLoc) : M Unit := do
   Builtins.Set.install global
   Builtins.Promise.install global
   Builtins.Generator.install global
+  Builtins.RegExp.install global
   Host.install global
 
 end JS

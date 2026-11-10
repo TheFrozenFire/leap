@@ -152,6 +152,16 @@ pub struct SimpSet {
     pub unfold: Vec<(Name, Option<Name>, u32)>,
     /// The equation lemmas of definitions in the set.
     pub unfold_thms: FxHashMap<Name, (Vec<Name>, u32)>,
+    /// The theorems erased (Lean's `erased`), by declaration and direction: the converse of a theorem added after
+    /// it, or `attribute [-simp]`.
+    pub erased: FxHashSet<(Name, bool)>,
+    /// The theorems added and not erased since (Lean's `lemmaNames`), beyond the mapped set's.
+    pub lemma_names: FxHashSet<(Name, bool)>,
+    /// The mapped set's declarations to unfold that an erasure removed.
+    pub unfold_erased: FxHashSet<Name>,
+    /// The mapped set's theorems that a theorem with the same proof at the same keys replaced in place (Lean's
+    /// `insertVal`): the replacement's index among `thms`, which is not in the trees.
+    pub replaced: FxHashMap<u32, u32>,
 }
 
 /// A fingerprint of the sources of the types `Info` is written as, which `elab.bin` records: data written by an
@@ -188,6 +198,8 @@ const INV: u32 = 1;
 const POST: u32 = 2;
 const PERM: u32 = 4;
 const RFL: u32 = 8;
+/// Erased while the data was read: the converse of a theorem added after it.
+const ERASED: u32 = 16;
 
 /// A simp set in `simp.bin`: its name and ranges of the file's arrays.
 #[repr(C)]
@@ -236,9 +248,12 @@ pub struct SetThm {
     pub scope: Option<Name>,
     /// The module that added it.
     pub module: u32,
+    /// Whether the set erased it (Lean's `erased` holds its declaration and direction).
+    pub erased: bool,
 }
 
 /// A simp set read in place from `simp.bin`.
+#[derive(Clone, Copy)]
 pub struct FlatSet {
     thms: &'static [ThmRec],
     keys: &'static [KeyRec],
@@ -262,7 +277,20 @@ impl FlatSet {
             rfl: t.flags & RFL != 0,
             scope: (t.scope != u32::MAX).then_some(Name(t.scope)),
             module: t.module,
+            erased: t.flags & ERASED != 0,
         }
+    }
+    /// The theorem with `proof` at `keys` among the pre or post ones, which a theorem with the same proof added at
+    /// the same keys replaces (Lean's `insertVal`).
+    pub fn find(&self, post: bool, keys: &[Key], proof: Name) -> Option<u32> {
+        (0..self.thms.len() as u32).find(|&i| {
+            let t = &self.thms[i as usize];
+            t.proof == proof.0 && (t.flags & POST != 0) == post && self.keys(i) == keys
+        })
+    }
+    /// Whether the set has a theorem of declaration `origin` in direction `inv` that it did not erase.
+    pub fn has_lemma(&self, origin: Name, inv: bool) -> bool {
+        self.thms.iter().any(|t| t.origin == origin.0 && (t.flags & INV != 0) == inv && t.flags & ERASED == 0)
     }
     /// The discrimination tree path of theorem `i`'s left side.
     pub fn keys(&self, i: u32) -> Vec<Key> {
@@ -294,13 +322,19 @@ impl<'a> SimpSetView<'a> {
     pub fn added_from(&self) -> u32 {
         self.flat.map_or(0, |f| f.thms.len() as u32)
     }
+    /// Theorem `i`: a mapped one as the run replaced it, if it did, and erased if the set or the run erased it.
     pub fn thm(&self, i: u32) -> SetThm {
         let n = self.added_from();
-        if i < n {
-            return self.flat.expect("a mapped theorem").thm(i);
-        }
-        let t = &self.added.expect("an added theorem").thms[(i - n) as usize];
-        SetThm { origin: t.origin, inv: t.inv, proof: t.proof, prio: t.prio, perm: t.perm, rfl: t.rfl, scope: t.scope, module: t.module }
+        let added = |j: u32| {
+            let t = &self.added.expect("an added theorem").thms[j as usize];
+            SetThm { origin: t.origin, inv: t.inv, proof: t.proof, prio: t.prio, perm: t.perm, rfl: t.rfl, scope: t.scope, module: t.module, erased: false }
+        };
+        let mut t = match self.added.and_then(|a| if i < n { a.replaced.get(&i).copied() } else { Some(i - n) }) {
+            Some(j) => added(j),
+            None => self.flat.expect("a mapped theorem").thm(i),
+        };
+        t.erased |= self.added.is_some_and(|a| a.erased.contains(&(t.origin, t.inv)));
+        t
     }
     /// The discrimination tree path of theorem `i`'s left side.
     pub fn keys(&self, i: u32) -> Vec<crate::meta::discr::Key> {
@@ -314,21 +348,23 @@ impl<'a> SimpSetView<'a> {
     pub fn trie(&self, post: bool) -> Option<crate::meta::discr::FlatTrie<'static>> {
         self.flat.map(|f| if post { f.post } else { f.pre })
     }
-    /// The tree of the theorems the run added, its values numbered from [`SimpSetView::added_from`] on.
+    /// The tree of the theorems the run added, its values their indices among them: [`SimpSetView::thm`] numbers them
+    /// from [`SimpSetView::added_from`] on.
     pub fn added_trie(&self, post: bool) -> Option<&'a crate::meta::discr::Trie> {
         self.added.map(|s| if post { &s.post } else { &s.pre })
     }
     /// Declarations unfolded by the set, with the namespace that scopes them and the module that added them.
     pub fn unfold(&self) -> impl Iterator<Item = (Name, Option<Name>, u32)> + 'a {
-        let flat = self.flat.into_iter().flat_map(|f| f.unfold());
-        flat.chain(self.added.into_iter().flat_map(|s| s.unfold.iter().copied()))
+        let added = self.added;
+        let flat = self.flat.into_iter().flat_map(|f| f.unfold()).filter(move |u| !added.is_some_and(|a| a.unfold_erased.contains(&u.0)));
+        flat.chain(added.into_iter().flat_map(|s| s.unfold.iter().copied()))
     }
-    /// The equation lemmas of definition `c` in the set, with the module that added them.
+    /// The equation lemmas of definition `c` in the set, with the module that registered them last.
     pub fn unfold_thms(&self, c: Name) -> Option<(&'a [Name], u32)> {
-        if let Some(x) = self.flat.and_then(|f| f.unfold_thms(c)) {
-            return Some(x);
+        if let Some((ns, m)) = self.added.and_then(|s| s.unfold_thms.get(&c)) {
+            return Some((ns.as_slice(), *m));
         }
-        self.added.and_then(|s| s.unfold_thms.get(&c)).map(|(ns, m)| (ns.as_slice(), *m))
+        self.flat.and_then(|f| f.unfold_thms(c))
     }
 }
 
@@ -358,7 +394,8 @@ impl SimpSets {
         for (&name, s) in sets {
             let thms_start = thms.len() as u32;
             for t in &s.thms {
-                let flags = (t.inv as u32 * INV) | (t.post as u32 * POST) | (t.perm as u32 * PERM) | (t.rfl as u32 * RFL);
+                let erased = s.erased.contains(&(t.origin, t.inv));
+                let flags = (t.inv as u32 * INV) | (t.post as u32 * POST) | (t.perm as u32 * PERM) | (t.rfl as u32 * RFL) | (erased as u32 * ERASED);
                 let scope = t.scope.map_or(u32::MAX, |n| n.0);
                 let (keys_start, keys_len) = (keys.len() as u32, t.keys.len() as u32);
                 keys.extend(t.keys.iter().map(|k| k.rec()));

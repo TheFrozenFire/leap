@@ -472,37 +472,6 @@ theorem «partition».loop_3.init := by
     · rw [sw_get hpn hrn hrn, ite_eq_left rfl]
     · rw [sw_get hpn hrn hrn, ite_eq_left rfl]; exact JS.Number.lessThan_self_ne_true _
 
-theorem «partition».loop_1.init := by
-  intro s hs
-  simp only [«partition».loop_3.frame, «partition».loop_3.invariant, «partition».loop_3.cond, «partition».loop_1.entry,
-    «partition».loop_1.frame, «partition».loop_1.invariant] at *
-  simp only [ts_model] at *
-  obtain ⟨⟨⟨⟨⟨h1, h2⟩, -⟩, h4⟩, h5⟩, hperm, hout, hpiv, h6, h7, h8, h9⟩ := hinv
-  have hsz : sOuter.array.size = «array».size := by simpa using hperm.length_eq
-  clear h5 h6 h7 h8 h9 hout
-  ts_exec []
-  all_goals
-    and_intros
-    all_goals first | assumption | omega | (intro k hk1 hk2; omega) | skip
-
-theorem «partition».loop_2.init := by
-  intro s hs
-  ts_stage "model" =>
-    have hexit_loop_1 := «partition».loop_1.exit «array» «left» «right» «#rand» «hok_0» «hok_1» «hok_2» «requires_1»
-    have hinit_loop_1 := «partition».loop_1.init «array» «left» «right» «#rand» «hok_0» «hok_1» «hok_2» «requires_1» s₀ sOuter hframe hinv
-    simp only [«partition».loop_3.frame, «partition».loop_3.invariant, «partition».loop_3.cond, «partition».loop_2.entry, «partition».loop_2.frame, «partition».loop_2.invariant] at *; simp only [ts_model] at *
-  ts_stage "loops" =>
-    skip
-    all_goals ts_prepare [«choosePivot_spec»]
-    all_goals try ts_loop «partition».loop_1.measure (fun t h => hexit_loop_1 t t (hinit_loop_1 (by simp; omega) t h)) [«partition».loop_1.entry, «partition».loop_1.frame, «partition».loop_1.invariant, «partition».loop_1.cond, «partition».loop_1.no_break, «partition».loop_1.no_return, ts_model, «partition».body]
-  ts_stage "loop execution" =>
-    all_goals ts_exec [«choosePivot_spec»]
-  all_goals
-    have hsz : sOuter.array.size = «array».size := by simpa using hinv_2.length_eq
-    and_intros
-    all_goals first | assumption | omega | (intro k hk1 hk2; omega) | skip
-
-
 theorem «partition».loop_3.preserved := by
   have hinit1 := «partition».loop_1.init «array» «left» «right» «#rand» «hok_0» «hok_1» «hok_2» «requires_1» s₀ s hframe hinv
   have hinit2 := «partition».loop_2.init «array» «left» «right» «#rand» «hok_0» «hok_1» «hok_2» «requires_1» s₀ s hframe hinv
@@ -626,39 +595,10 @@ theorem partition_run («array» : Array JS.Number) («left» «right» : Int) (
     ↓reduceIte, hu, hri, hrr', hv1, hv2]
   rw [hur]
 
-theorem «partition».returns := by
-  obtain ⟨u, -, -, he⟩ := partition_run «array» «left» «right» «#rand» «hok_0» «hok_1» «hok_2» «requires_1»
-  exact ⟨_, he⟩
-
-theorem «partition».ensures_1 := by
-  intro r hr
+theorem «partition_spec» := by
   obtain ⟨u, hI, hij, he⟩ := partition_run «array» «left» «right» «#rand» «hok_0» «hok_1» «hok_2» «requires_1»
-  rw [he] at hr; cases hr
-  exact (final_step (by omega) (by omega) (by have := hI.2.1.length_eq; simp at this; omega) hI hij).1
-
-theorem «partition».ensures_2 := by
-  intro r hr
-  obtain ⟨u, hI, hij, he⟩ := partition_run «array» «left» «right» «#rand» «hok_0» «hok_1» «hok_2» «requires_1»
-  rw [he] at hr; cases hr
-  exact (final_step (by omega) (by omega) (by have := hI.2.1.length_eq; simp at this; omega) hI hij).2.1
-
-theorem «partition».ensures_3 := by
-  intro r hr
-  obtain ⟨u, hI, hij, he⟩ := partition_run «array» «left» «right» «#rand» «hok_0» «hok_1» «hok_2» «requires_1»
-  rw [he] at hr; cases hr
-  exact (final_step (by omega) (by omega) (by have := hI.2.1.length_eq; simp at this; omega) hI hij).2.2.1
-
-theorem «partition».ensures_4 := by
-  intro r hr
-  obtain ⟨u, hI, hij, he⟩ := partition_run «array» «left» «right» «#rand» «hok_0» «hok_1» «hok_2» «requires_1»
-  rw [he] at hr; cases hr
-  exact (final_step (by omega) (by omega) (by have := hI.2.1.length_eq; simp at this; omega) hI hij).2.2.2.1
-
-theorem «partition».ensures_5 := by
-  intro r hr
-  obtain ⟨u, hI, hij, he⟩ := partition_run «array» «left» «right» «#rand» «hok_0» «hok_1» «hok_2» «requires_1»
-  rw [he] at hr; cases hr
-  exact (final_step (by omega) (by omega) (by have := hI.2.1.length_eq; simp at this; omega) hI hij).2.2.2.2
+  have hf := final_step (by omega) (by omega) (by have := hI.2.1.length_eq; simp at this; omega) hI hij
+  exact ⟨_, he, hf.1, hf.2.1, hf.2.2.1, hf.2.2.2.1, hf.2.2.2.2, by simpa using hf.2.1.length_eq⟩
 
 /-- One step of `QuickSort`'s recursion: from the contract of its recursive calls, the contract of
 the call. -/
@@ -717,29 +657,7 @@ theorem QuickSort_step («array» : Array JS.Number) («left» : Int) («right»
       Option.map, decide_eq_true_eq, hlen, ↓reduceIte, hpr, «QuickSort».set_index, isub, iadd, safe, hm1, hm2,
       hc1, hc2]
 
-theorem «QuickSort».returns := by
-  obtain ⟨r, hr, -⟩ := QuickSort_step «array» «left» «right» «#rand» «hok_0» «hok_1» «hok_2» «requires_1» «ih_QuickSort»
-  exact ⟨r, hr⟩
-
-theorem «QuickSort».ensures_1 := by
-  intro r hr
-  obtain ⟨r', hr', hp⟩ := QuickSort_step «array» «left» «right» «#rand» «hok_0» «hok_1» «hok_2» «requires_1» «ih_QuickSort»
-  rw [hr'] at hr; cases hr; exact hp.1
-
-theorem «QuickSort».ensures_2 := by
-  intro r hr
-  obtain ⟨r', hr', hp⟩ := QuickSort_step «array» «left» «right» «#rand» «hok_0» «hok_1» «hok_2» «requires_1» «ih_QuickSort»
-  rw [hr'] at hr; cases hr; exact hp.2.1
-
-theorem «QuickSort».ensures_3 := by
-  intro r hr
-  obtain ⟨r', hr', hp⟩ := QuickSort_step «array» «left» «right» «#rand» «hok_0» «hok_1» «hok_2» «requires_1» «ih_QuickSort»
-  rw [hr'] at hr; cases hr; exact hp.2.2.1
-
-theorem «QuickSort».ensures_4 := by
-  intro r hr
-  obtain ⟨r', hr', hp⟩ := QuickSort_step «array» «left» «right» «#rand» «hok_0» «hok_1» «hok_2» «requires_1» «ih_QuickSort»
-  rw [hr'] at hr; cases hr; exact hp.2.2.2.1
+ts_summary QuickSort_step
 
 /-- A call of the deep `QuickSort` on a whole array, `QuickSort(xs, 0, xs.length - 1)`, from a world whose closure environment binds the module's functions, with any random oracle in the host: it returns the input array, which then holds a permutation of its contents, sorted when they have no NaN; the host's stream continues at the cursor after the call's samples. -/
 theorem quickSort_sorts {realm s : State} {menv : EnvLoc} {cpL pL qL mo xsL : Loc} {xs : Array JS.Number}

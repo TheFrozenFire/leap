@@ -344,7 +344,14 @@ impl<C: Core> Elab<C> {
             for i in 0..a.alts.len() {
                 let saved = self.m.lctx();
                 let r = (|| {
-                    let (xs, t) = self.forall_bounded(alt_types[i], a.alt_num_params[i]);
+                    // The alternative's own binder names are kept (`withUserNames`).
+                    let mut names = Vec::new();
+                    let mut l = a.alts[i];
+                    while let E::Lam(n, _, _, b) = self.m.st_ref().get(l) {
+                        names.push(n);
+                        l = b;
+                    }
+                    let (xs, t) = self.forall_bounded_named(alt_types[i], a.alt_num_params[i], &names);
                     let (ys4, alt_type) = self.forall_bounded(t, extra);
                     let alt = self.instantiate_lambda(a.alts[i], &xs)?;
                     let fvars = AltFVars { args: xs.clone(), fields: xs.clone(), overlaps: Vec::new(), discr_eqs: Vec::new(), extra_eqs: ys4.clone() };

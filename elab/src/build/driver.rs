@@ -2,8 +2,8 @@
 //! project checked out at PROJECT, in import order, or the named modules and the project modules they import. The
 //! environment starts as the project's dependencies alone, from their stock export (EXPORT, per module, their
 //! elaboration data in META, and their parser-extension entries in PARSE, `ParseExport.lean`'s output, of which the
-//! project's own modules are dropped; and KERNEL, their lean4export, whose trusted base `leap-kernel snapshot KERNEL`
-//! writes for the kernel check); a project module sees its imports only as our own
+//! project's own modules are dropped; and KERNEL, their lean4export, whose trusted base (the kernel's snapshot of it,
+//! made when there is none) the kernel check starts from); a project module sees its imports only as our own
 //! outputs, and stock's version of a project module is never loaded. Each module is parsed, every command
 //! elaborated, every constant it adds checked with leap-kernel, and its output written to OUT (`M.bin` in the
 //! per-module export's binary form, `M.jsonl` its elaboration data), then compared with stock's. A module whose
@@ -65,9 +65,9 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     let ps = crate::parse::parsers::Parsers::new(&mut src, &pexport);
     let load = crate::instr::count() - i0;
     eprintln!("dependencies loaded: {} constants, {:.2} G instructions", m.env.len(), load as f64 / 1e9);
+    let unloaded = start_kernel(&mut m, kernel);
     let e = crate::elab::Elab::new(m);
-    let checker = Checker::start(kernel);
-    let mut cx = Cx { e, ps, export: pexport, checker, stock_export: export.to_path_buf(), stock_meta: meta.to_path_buf(), out: out.to_path_buf() };
+    let mut cx = Cx { e, ps, export: pexport, unloaded, stock_export: export.to_path_buf(), stock_meta: meta.to_path_buf(), out: out.to_path_buf() };
     // Parsers written in Lean run on the meta layer, for the elaborator, which stays in `cx` from here on.
     cx.ps.g.lean = Some(std::rc::Rc::new(crate::elab::syntax_cmds::lean_parsers::ElabLeanParsers::new(&mut cx.e)));
     let mut status = std::io::BufWriter::new(std::fs::File::create(out.join("status.jsonl")).expect("status.jsonl"));
@@ -103,13 +103,44 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     status.flush().expect("write status");
 }
 
-/// The snapshot of the dependencies in `snap`, built from their export (reusing what `snap` has of it).
+/// The snapshot of the dependencies in `snap`, built from their export, or kept as it is when it was built by this
+/// program from the same inputs (`inputs.key`): it is the dependencies' prebuilt state, as their `.olean` files are
+/// stock's.
 pub(crate) fn deps_snapshot(export: &Path, meta: &Path, snap: &Path) {
+    let key = inputs_key(&[export, meta]);
+    let keyfile = snap.join("inputs.key");
+    if std::fs::read_to_string(&keyfile).is_ok_and(|k| k == key) {
+        return;
+    }
+    let _ = std::fs::remove_file(&keyfile);
     let (mut st, env, modules, table) = crate::ingest::build(export, snap);
     let env_names = st.names.len() as u32;
     let info = crate::info::Info::load(&mut st.names, meta);
     let stamp = crate::env::save(snap, &st, &env, env_names, export, &modules, &table).expect("save the dependencies' snapshot");
     info.save(snap, stamp).expect("save the dependencies' elaboration data");
+    crate::env::replace(&keyfile, key.as_bytes()).expect("write inputs.key");
+}
+
+/// A key of this program and the files in `dirs`: a link by its target's size and modification time, another file by
+/// its contents.
+fn inputs_key(dirs: &[&Path]) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let stamp = |m: std::fs::Metadata| (m.len(), m.modified().ok());
+    stamp(std::fs::metadata(std::env::current_exe().expect("this program")).expect("this program")).hash(&mut h);
+    for d in dirs {
+        let mut names: Vec<_> = std::fs::read_dir(d).expect("an input directory").map(|e| e.expect("an entry").path()).collect();
+        names.sort();
+        for p in names {
+            p.file_name().hash(&mut h);
+            if std::fs::symlink_metadata(&p).expect("an entry").file_type().is_symlink() {
+                stamp(std::fs::metadata(&p).expect("a link's target")).hash(&mut h);
+            } else {
+                std::fs::read(&p).expect("an input file").hash(&mut h);
+            }
+        }
+    }
+    format!("{:016x}", h.finish())
 }
 
 /// What the build keeps across modules: the environment, the parsers and the parser-extension entries of the modules
@@ -118,7 +149,8 @@ struct Cx {
     e: crate::elab::Elab<crate::meta::Meta>,
     ps: crate::parse::parsers::Parsers,
     export: crate::parse::state::Export,
-    checker: Checker,
+    /// Why the kernel did not load, if it did not.
+    unloaded: Option<String>,
     /// Stock's export and elaboration data, per module, which the equivalence check compares ours with.
     stock_export: std::path::PathBuf,
     stock_meta: std::path::PathBuf,
@@ -180,6 +212,10 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
         let kind = stx.node_kind().map(|n| e.m.st.names.display(n).to_string());
         let i0 = crate::instr::count();
         e.set_parser_view(crate::elab::syntax_cmds::elab_host::ParserView { scope: fe.scope().clone(), aliases: aliases.clone(), src: fe.file.src.clone() });
+        let stx = match expand_declaration(e, fe.scope(), &stx) {
+            Ok(s) => s,
+            Err(reason) => return Status::Failed { stage: "elaborate", command: Some(k), kind, reason },
+        };
         let r = e.elab_command(&stx);
         stages.elaborate += crate::instr::count() - i0;
         if let Err(x) = r {
@@ -218,7 +254,11 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
     if !refs.is_empty() {
         // Every constant the module added, checked by leap-kernel in the environment of the modules built before.
         let i0 = crate::instr::count_with_threads();
-        let r = cx.checker.check(&cx.e.m.st, &refs);
+        let m = &mut cx.e.m;
+        let r = match (&mut m.kernel, &cx.unloaded) {
+            (Some(k), _) => k.check(&m.st, &refs),
+            (None, e) => Err(e.clone().unwrap_or_else(|| "no kernel".into())),
+        };
         stages.check += crate::instr::count_with_threads() - i0;
         if let Err(reason) = r {
             return Status::Failed { stage: "check", command: None, kind: None, reason };
@@ -232,35 +272,55 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
 
 /// The kernel check: leap-kernel in this process, its environment the dependencies' trusted base and then the
 /// constants of every module it accepted.
-struct Checker {
-    /// The kernel's input, or why the dependencies' base did not load: every module with constants then fails the
-    /// check.
-    k: Result<leap_kernel::parse::Input, String>,
-    to: crate::kernel::ToKernel,
-}
-
 /// The kernel's worker threads, as the gate's.
 const KERNEL_THREADS: usize = 4;
 
-impl Checker {
-    /// The checker on the trusted base of the dependencies' export `kernel`.
-    fn start(kernel: &Path) -> Checker {
-        let threads = std::num::NonZeroUsize::new(KERNEL_THREADS).expect("positive");
-        let i0 = crate::instr::count_with_threads();
-        let k = leap_kernel::snapshot::load(kernel, threads).map_err(|e| format!("the trusted base of {}: {e}", kernel.display()));
-        match &k {
-            Ok(_) => eprintln!("kernel base loaded: {:.2} G instructions", (crate::instr::count_with_threads() - i0) as f64 / 1e9),
-            Err(e) => eprintln!("kernel check: {e}"),
+/// The kernel the build checks with, in the elaborator's `Meta` (inductive blocks go to it at their command, as
+/// Lean's `addDecl` does), on the trusted base of the dependencies' export `kernel`; or why it did not load: every
+/// module with constants then fails the check.
+fn start_kernel(m: &mut crate::meta::Meta, kernel: &Path) -> Option<String> {
+    let threads = std::num::NonZeroUsize::new(KERNEL_THREADS).expect("positive");
+    let i0 = crate::instr::count_with_threads();
+    match crate::kernel::Kernel::load(kernel, threads) {
+        Ok(k) => {
+            eprintln!("kernel base loaded: {:.2} G instructions", (crate::instr::count_with_threads() - i0) as f64 / 1e9);
+            m.kernel = Some(k);
+            None
         }
-        Checker { k, to: crate::kernel::ToKernel::new() }
+        Err(e) => {
+            eprintln!("kernel check: {e}");
+            Some(e)
+        }
     }
-    /// Declare and check a module's constants.
-    fn check(&mut self, st: &crate::env::Store, consts: &[&crate::env::Const]) -> Result<(), String> {
-        let k = self.k.as_mut().map_err(|e| e.clone())?;
-        let r = self.to.constants(st, k, consts);
-        self.to.reset();
-        r
+}
+
+/// A declaration command (or a `mutual` block of them) with its terms' macros expanded, as Lean's elaborator expands
+/// them on its way and as the corpora's declarations come (`TermElab.lean`'s `expand`): every node with a macro
+/// outside `by` blocks, inside them those of the term category's kinds, the tactic syntax as written. Other commands
+/// as they are.
+fn expand_declaration(e: &mut crate::elab::Elab<crate::meta::Meta>, scope: &crate::parse::engine::Scope, stx: &crate::parse::stx::Stx) -> Result<crate::parse::stx::Stx, String> {
+    let names = &mut e.m.st.names;
+    let (decl, mutual) = (names.of("Lean.Parser.Command.declaration"), names.of("Lean.Parser.Command.mutual"));
+    let by = [names.of("Lean.Parser.Term.byTactic"), names.of("Lean.Parser.Term.byTactic'")];
+    let term = names.of("term");
+    if !stx.node_kind().is_some_and(|k| k == decl || k == mutual) {
+        return Ok(stx.clone());
     }
+    let terms: rustc_hash::FxHashSet<crate::name::Name> = scope.cats.get(&term).map(|c| c.decls.keys().copied().collect()).unwrap_or_default();
+    fn go(e: &mut crate::elab::Elab<crate::meta::Meta>, terms: &rustc_hash::FxHashSet<crate::name::Name>, by: &[crate::name::Name; 2], tactic: bool, s: &crate::syntax::Syntax) -> Result<crate::syntax::Syntax, String> {
+        let crate::syntax::Node::Node(k, args) = &*s.0 else { return Ok(s.clone()) };
+        let is_by = by.contains(k);
+        if !is_by && (!tactic || terms.contains(k)) {
+            match e.lean_meta_expand_macro(s) {
+                Some(Ok(x)) => return go(e, terms, by, tactic, &x),
+                Some(Err(m)) => return Err(m),
+                None => {}
+            }
+        }
+        let args = args.iter().map(|a| go(e, terms, by, tactic || is_by, a)).collect::<Result<Vec<_>, _>>()?;
+        Ok(crate::syntax::Syntax::node(*k, args))
+    }
+    Ok(crate::parse::stx::Stx::of_syntax(&go(e, &terms, &by, false, &stx.to_syntax())?))
 }
 
 /// An elaboration error as the board shows it.

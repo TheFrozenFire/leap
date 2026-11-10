@@ -45,9 +45,9 @@ test('pipeline classification, realm isolation, and mismatch-preserving reductio
   try {
     assert.equal((await evaluate('export function main(){return [NaN,-0,"\\ud800",,Symbol("x")];}')).category, 'pass');
     assert.equal((await evaluate('export async function* main(){}')).category, 'frontend-rejected');
-    const unsupported = await evaluate('export function main(){return Math.random();}');
+    const unsupported = await evaluate('export function main(){return "a".localeCompare("b");}');
     assert.equal(unsupported.category, 'unsupported');
-    assert.match(unsupported.reason, /Math.random/);
+    assert.match(unsupported.reason, /locale-sensitive/);
     assert.equal((await evaluate('Array.prototype.x=1;export function main(){return [].x;}')).category, 'pass');
     const freshRealm = await evaluate('export function main(){return [].x;}');
     assert.equal(freshRealm.category, 'pass');

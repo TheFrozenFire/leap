@@ -545,8 +545,13 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `rwLetWith`.
     fn rw_let_with(&mut self, h: Expr, e: Expr) -> R<Rewrite> {
+        // `isDefEq` unfolds the `let`-bound `h` to its value (zeta-delta).
+        let hv = match self.m.st_ref().get(h) {
+            E::FVar(id) => self.m.fdecl(id).val.unwrap_or(h),
+            _ => h,
+        };
         if let E::Let(_, _, v, b, _) = self.m.st_ref().get(e)
-            && self.m.is_def_eq(v, h)?
+            && self.m.is_def_eq(v, hv)?
         {
             let expr = self.m.st().instantiate1(b, h);
             return Ok(Rewrite { expr, proof: None });
@@ -856,8 +861,16 @@ impl<C: Core> Elab<C> {
         let from = all.iter().position(|&y| y == x).expect("the local in the goal's context");
         let d = self.m.fdecl(x).clone();
         let Some(v) = d.val else { return err("clear_value: not a local definition") };
-        let rest: Vec<Expr> = all[from + 1..].iter().map(|&y| self.m.st().fvar(y)).collect();
-        let body = self.m.mk_forall(&rest, target)?;
+        // The locals after `x` reverted as Lean's `revert` does: every `let` kept as a `let`.
+        let mut body = target;
+        for &y in all[from + 1..].iter().rev() {
+            let yd = self.m.fdecl(y).clone();
+            let b = self.m.st().abstract_fvars(body, &[y]);
+            body = match yd.val {
+                Some(yv) => self.m.st().mk(E::Let(yd.name, yd.ty, yv, b, yd.nondep)),
+                None => self.m.st().pi(yd.name, yd.bi, yd.ty, b),
+            };
+        }
         let body = self.m.st().abstract_fvars(body, &[x]);
         let ty = self.m.st().pi(d.name, BI::Default, d.ty, body);
         let ty = self.m.instantiate_mvars(ty);
@@ -871,14 +884,12 @@ impl<C: Core> Elab<C> {
         let ng = self.m.new_mvar(ty, MKind::SyntheticOpaque);
         self.m.set_lctx(lctx);
         let mut args = vec![v];
-        let mut n = 1;
         for &y in &all[from + 1..] {
-            let yd = self.m.fdecl(y);
-            if yd.val.is_none() || yd.nondep {
+            if self.m.fdecl(y).val.is_none() {
                 args.push(self.m.st().fvar(y));
-                n += 1;
             }
         }
+        let n = all.len() - from;
         let val = self.m.st().apps(ng, &args);
         self.m.assign(g, val);
         let ng = self.mvar_id(ng);
