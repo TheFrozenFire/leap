@@ -67,6 +67,8 @@ theorem engine_new_scope_selection {terms nodes metadata environment store param
   obtain ⟨⟨entry, back⟩, entered, created⟩ := bind_eq_ok created
   have effect := Reader.map_entry_effect scope_key_eq_spec entered
   obtain ⟨⟨scope, orBack⟩, insertion, created⟩ := bind_eq_ok created
+  iterate 4
+    obtain ⟨_, _, created⟩ := bind_eq_ok created
   obtain ⟨known, _, created⟩ := bind_eq_ok created
   cases Result.ok_injective created
   cases entry with

@@ -13,12 +13,8 @@ theorem engine_new_known {terms nodes metadata environment store params unsafe_ 
     (created : nbe.Engine.new terms nodes metadata environment store params unsafe_ partial_ = ok engine) :
     nbe.Known.new environment = ok engine.known := by
   unfold nbe.Engine.new at created
-  obtain ⟨_, _, created⟩ := bind_eq_ok created
-  obtain ⟨_, _, created⟩ := bind_eq_ok created
-  obtain ⟨_, _, created⟩ := bind_eq_ok created
-  obtain ⟨_, _, created⟩ := bind_eq_ok created
-  obtain ⟨_, _, created⟩ := bind_eq_ok created
-  obtain ⟨_, _, created⟩ := bind_eq_ok created
+  iterate 10
+    obtain ⟨_, _, created⟩ := bind_eq_ok created
   obtain ⟨_, known, created⟩ := bind_eq_ok created
   cases Result.ok_injective created
   exact known

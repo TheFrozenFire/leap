@@ -12,7 +12,7 @@ theorem fast_declaration_captured {before after : parse.Input} {tables : RecordT
     (ht : RecordTablesRead before tables)
     (hp : parse.Input.fast_declaration before rest = ok (some (decl,value,theoremFlag,len)))
     (hc : parse.Input.declaration before decl (some value) theoremFlag = ok (.Ok (),after)) :
-    ∃ (j : RecordJson) (source : SourceDecl) (captured : parse.Input) (queued : alloc.vec.Vec parse.Job) identity,
+    ∃ (j : RecordJson) (source : SourceDecl) (captured : parse.Input) (queued : alloc.vec.Vec parse.Job) (identity : Option (alloc.sync.Arc env.Identity)),
       RecordLine (Shell.firstLine rest.val) j ∧ RecordStep tables j tables (some (.constant source)) ∧
       captured.t = before.t ∧ captured.env = before.env ∧
       alloc.vec.Vec.push captured.jobs ⟨{decl with identity},some value,theoremFlag⟩ = ok queued ∧

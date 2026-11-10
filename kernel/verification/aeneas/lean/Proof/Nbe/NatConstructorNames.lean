@@ -64,7 +64,7 @@ theorem engine_new_nat_constructors
     (run : nbe.Engine.new terms nodes metadata environment store params unsafe_ partial_ = ok engine)
     (knownMatches : W.known = engine.known) : NatConstructorCompleteness W engine.env := by
   unfold nbe.Engine.new at run
-  iterate 6
+  iterate 10
     obtain ⟨_, _, run⟩ := bind_eq_ok run
   obtain ⟨known, knownRun, run⟩ := bind_eq_ok run
   cases Result.ok_injective run
