@@ -154,10 +154,6 @@ theorem Reads.pi_code {R v A a e b} (hr : ReadsVal R v A)
     ∃ σ, A = .pi a σ b ∧ EnvRep R e σ := by
   cases hr <;> simp_all
 
-/-- Avoidance rules exclude every occurrence rule at the same index. -/
-theorem Avoids.not_mentions {W e i} (ha : Avoids W e i) : ¬ Mentions W e i := by
-  induction ha <;> intro hm <;> cases hm <;> simp_all
-
 /-- A mask query certifies occupancy of its source node. -/
 theorem Inv.maskOccupied {W G Δ names en view e mask} (hi : Inv W G Δ names en)
     (hv : nbe.Engine.view en = ok view) (hc : nbe.View.mask view e = ok mask) :

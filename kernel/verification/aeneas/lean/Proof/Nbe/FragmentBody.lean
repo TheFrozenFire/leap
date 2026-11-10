@@ -1,4 +1,4 @@
-import Proof.Nbe.FragmentInfer
+import Proof.Nbe.FragmentTypeCoh
 
 open Aeneas Aeneas.Std
 open ConLeche ConLeche.SetModel ConLeche.SetTheory
@@ -32,7 +32,7 @@ theorem BodyCoherenceT.var_case {W : World} {R : Reading V} {Δ : Ctx} {tr : Tra
     (_hgv : ∀ j c, Mentions W b j → σg.cell j = some c → FragVal W c)
     (hca : ∀ j c, Mentions W b j → σa.cell j = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θ c X)
     (hl : CellsLinkedT W tr Δ arg M (Mentions W b) σg σa S)
-    {g : Grade} (hg : DerivesT W tr Δ (.infer g σg b bt) ng) (he : DerivesT W tr Δ (.eval σa b r) ne)
+    {g : Grade} {ps sc} (hg : DerivesT W tr (Δ.rescope ps sc) (.infer g σg b bt) ng) (he : DerivesT W tr Δ (.eval σa b r) ne)
     (hv : DerivesT W tr Δ (.vtype .io r τ) nv) (hκbt : ViewCertT.OK W tr Δ κbt bt Sbt)
     (hκτ : ViewCertT.OK W tr Δ κτ τ Sτ) (hn₁ : κbt.NoInst) (hn₂ : κτ.NoInst)
     (hc₁ : κbt.BindersComplete W) (hc₂ : κτ.BindersComplete W) (hw₁ : CertWellLeveled W κbt bt)
@@ -109,7 +109,7 @@ theorem BodyCoherenceT.lam_case {W : World} {R : Reading V} {Δ : Ctx} {tr : Tra
     (_hgv : ∀ j c, Mentions W b j → σg.cell j = some c → FragVal W c)
     (hca : ∀ j c, Mentions W b j → σa.cell j = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θ c X)
     (hl : CellsLinkedT W tr Δ arg M (Mentions W b) σg σa S)
-    {g : Grade} (hg : DerivesT W tr Δ (.infer g σg b bt) ng) (he : DerivesT W tr Δ (.eval σa b r) ne)
+    {g : Grade} {ps sc} (hg : DerivesT W tr (Δ.rescope ps sc) (.infer g σg b bt) ng) (he : DerivesT W tr Δ (.eval σa b r) ne)
     (hv : DerivesT W tr Δ (.vtype .io r τ) nv) (hκbt : ViewCertT.OK W tr Δ κbt bt Sbt)
     (hκτ : ViewCertT.OK W tr Δ κτ τ Sτ) (hn₁ : κbt.NoInst) (hn₂ : κτ.NoInst)
     (hc₁ : κbt.BindersComplete W) (hc₂ : κτ.BindersComplete W) (hw₁ : CertWellLeveled W κbt bt)
@@ -208,5 +208,272 @@ theorem BodyCoherenceT.lam_case {W : World} {R : Reading V} {Δ : Ctx} {tr : Tra
       · exact Finset.disjoint_left.mp hgS hng (Trace.supp_subset_of_mem hj hjng)
       · exact Finset.disjoint_left.mp hgbt hng (Trace.supp_subset_of_mem hj hjng)
       · exact Finset.disjoint_left.mp hgτ hng (Trace.supp_subset_of_mem hj hjng)
+
+
+/-! ## The application body -/
+
+section AppBody
+
+variable {W : World} {tr : Trace}
+
+/-- An application's full inference infers the function, reduces its type to
+a Π-like code and instantiates it at the argument's evaluation, or at no
+argument when the body avoids its variable, at a node below. -/
+theorem DerivesT.inferApp_full_inv {Δ σ e f a τ n} (hn : W.node e = some (.App f a))
+    (h : DerivesT W tr Δ (.infer .full σ e τ) n) :
+    ∃ T P A mT mI, DerivesT W tr Δ (.infer .full σ f T) mT ∧ Derives W Δ (.whnf T P) ∧ IsPi P ∧
+      DerivesT W tr Δ (.inst P A τ) mI ∧ mI ∈ tr.deps n ∧
+      ((PiAvoids W P ∧ A = .unused) ∨ ∃ mA, DerivesT W tr Δ (.eval σ a A) mA) := by
+  cases h with
+  | @appFullUses _ _ _ _ _ _ _ _ _ _ _ _ nd₁ nd₂ nd₃ nd₄ nd₅ nd₆ nd₇ nd₈ _ hn' hf hw hpi _ _ _ _ _ ha hi hd =>
+    rw [hn] at hn'; cases hn'
+    exact ⟨_, _, _, _, _, hf, hw.derives, hpi, hi, by simp [hd], Or.inr ⟨_, ha⟩⟩
+  | @appFullAvoids _ _ _ _ _ _ _ _ _ _ _ nd₁ nd₂ nd₃ nd₄ nd₅ nd₆ nd₇ _ hn' hf hw hpi _ _ _ _ hav hi hd =>
+    rw [hn] at hn'; cases hn'
+    exact ⟨_, _, _, _, _, hf, hw.derives, hpi, hi, by simp [hd], Or.inl ⟨hav, rfl⟩⟩
+  | _ => simp_all
+
+/-- An application's inference of either grade, possibly a full inference of
+another checking scope. -/
+theorem DerivesT.inferApp_any_inv {Δ g σ e f a τ n} (hn : W.node e = some (.App f a))
+    (h : DerivesT W tr Δ (.infer g σ e τ) n) :
+    ∃ ps sc g' T P A mT mI, DerivesT W tr (Δ.rescope ps sc) (.infer g' σ f T) mT ∧
+      Derives W (Δ.rescope ps sc) (.whnf T P) ∧ IsPi P ∧ DerivesT W tr (Δ.rescope ps sc) (.inst P A τ) mI ∧
+      mI < n ∧ tr.Reach n mI ∧
+      ((PiAvoids W P ∧ A = .unused) ∨ ∃ mA, DerivesT W tr (Δ.rescope ps sc) (.eval σ a A) mA) := by
+  cases g with
+  | full =>
+    obtain ⟨T, P, A, mT, mI, hf, hw, hpi, hi, hmI, hA⟩ := h.inferApp_full_inv hn
+    exact ⟨Δ.params, Δ.scope, _, T, P, A, mT, mI, hf, hw, hpi, hi, tr.deps_lt _ _ hmI, .dep hmI .refl, hA⟩
+  | io =>
+    cases h with
+    | @appIOUses _ _ _ _ _ _ _ _ _ nd₁ nd₂ nd₃ nd₄ _ hn' hf hw hpi _ ha hi hd =>
+      rw [hn] at hn'; cases hn'
+      have hm : nd₄ ∈ tr.deps n := by simp [hd]
+      exact ⟨Δ.params, Δ.scope, _, _, _, _, _, _, hf, hw.derives, hpi, hi, tr.deps_lt _ _ hm, .dep hm .refl,
+        Or.inr ⟨_, ha⟩⟩
+    | @appIOAvoids _ _ _ _ _ _ _ _ nd₁ nd₂ nd₃ _ hn' hf hw hpi hav hi hd =>
+      rw [hn] at hn'; cases hn'
+      have hm : nd₃ ∈ tr.deps n := by simp [hd]
+      exact ⟨Δ.params, Δ.scope, _, _, _, _, _, _, hf, hw.derives, hpi, hi, tr.deps_lt _ _ hm, .dep hm .refl,
+        Or.inl ⟨hav, rfl⟩⟩
+    | @ioOfFull _ _ _ _ ps sc nd₁ _ h' hd =>
+      have hm : nd₁ ∈ tr.deps n := by simp [hd]
+      obtain ⟨T, P, A, mT, mI, hf, hw, hpi, hi, hmI, hA⟩ := h'.inferApp_full_inv hn
+      exact ⟨ps, sc, _, T, P, A, mT, mI, hf, hw, hpi, hi, Trace.Reach.lt_of_dep hm (.dep hmI .refl),
+        .dep hm (.dep hmI .refl), hA⟩
+    | _ => simp_all
+
+/-- A fragment value is in weak-head normal form. -/
+theorem Derives.whnf_fragVal {Δ v P} (hv : FragVal W v) (h : Derives W Δ (.whnf v P)) : P = v := by
+  generalize hf : Form.whnf v P = f at h
+  cases h with
+  | whnfRefl => cases hf; rfl
+  | whnfStep hs _ =>
+    cases hf
+    cases hv with
+    | sort => cases hs
+    | rigid _ => unfold CVal.rigidVar at hs; cases hs
+    | lam _ _ _ => cases hs
+  | _ => cases hf
+
+/-- A λ type is in weak-head normal form. -/
+theorem Derives.whnf_lamType {Δ d σ b P} (h : Derives W Δ (.whnf (.lamType d σ b) P)) : P = .lamType d σ b := by
+  generalize hf : Form.whnf (.lamType d σ b) P = f at h
+  cases h with
+  | whnfRefl => cases hf; rfl
+  | whnfStep hs _ => cases hf; cases hs
+  | _ => cases hf
+
+theorem FragVal.not_isPi {c : CVal} (h : FragVal W c) : ¬ IsPi c := by
+  cases h <;> simp [IsPi, CVal.rigidVar]
+
+theorem FragVal.tagVariant {c : CVal} (h : FragVal W c) : ∀ {c'}, TagVariant W.ClassFits c c' → FragVal W c' := by
+  induction h with
+  | sort => intro c' hv; rw [hv.sort_inv]; exact .sort
+  | rigid hA _ => intro c' hv; rw [hv.rigidVar_inv]; exact .rigid hA
+  | lam hd hb _ ih =>
+    intro c' hv
+    cases hv with
+    | lam hσ =>
+      exact .lam hd hb fun i c hi h => by
+        obtain ⟨c₀, h₀, hv₀⟩ := CEnv.TagVariant.cell_rev hσ h
+        exact ih i c₀ hi h₀ hv₀
+
+/-- Linked environments pushed with linked cells are linked. -/
+theorem CellsLinkedT.push {Δ arg M} {m : Nat → Prop} {σ σ' : CEnv} {a a' : CVal} {S : Finset Nat}
+    (h : CellsLinkedT W tr Δ arg M (fun i => m (i + 1)) σ σ' S)
+    (h₀ : m 0 → ∃ S₀, S₀ ⊆ S ∧ ProvT W tr Δ arg M a a' S₀) :
+    CellsLinkedT W tr Δ arg M m (σ.push a) (σ'.push a') S := by
+  refine ⟨by simpa using h.1, fun i hi => ?_, fun i c c' hi hc hc' => ?_⟩
+  · cases i with
+    | zero => simp
+    | succ i => simpa using h.2.1 i hi
+  · cases i with
+    | zero =>
+      simp only [CEnv.cell_push_zero, Option.some.injEq] at hc hc'
+      subst hc hc'
+      exact h₀ hi
+    | succ i =>
+      simp only [CEnv.cell_push_succ] at hc hc'
+      exact h.2.2 i c c' hi hc hc'
+
+/-- **Dropping the generic inference node decreases**: a call recording nodes
+below it, or reached from the rest of a body coherence's roots, which the
+generic node's support avoids, is strictly below. -/
+theorem body_drop_decreases {T : Trace} {ng ne nv r r' : Nat} {L C : Finset Nat}
+    (hdg : Disjoint (T.supp {ng}) (T.supp (insert ne (insert nv L))))
+    (hC : ∀ i ∈ C, (∃ j, j < ng ∧ T.Reach ng j ∧ T.Reach j i) ∨ ∃ j ∈ insert ne (insert nv L), T.Reach j i) :
+    (supportOrder T).rel ⟨r, C⟩ ⟨r', insert ng (insert ne (insert nv L))⟩ := by
+  refine Prod.Lex.left _ _ (Trace.supp_lt (r := ng) (fun i hi => ?_) ?_ ?_)
+  · rcases hC i hi with ⟨j, -, hj, hji⟩ | ⟨j, hj, hji⟩
+    · exact ⟨ng, by simp, hj.trans hji⟩
+    · exact ⟨j, Finset.mem_insert_of_mem hj, hji⟩
+  · exact Trace.mem_supp.mpr ⟨ng, by simp, .refl⟩
+  · intro h
+    obtain ⟨i, hi, hir⟩ := Trace.mem_supp.mp h
+    rcases hC i hi with ⟨j, hjl, -, hji⟩ | ⟨j, hj, hji⟩
+    · have := (hji.trans hir).le; omega
+    · exact Finset.disjoint_left.mp hdg (Trace.mem_supp.mpr ⟨ng, by simp, .refl⟩)
+        (Trace.mem_supp.mpr ⟨j, hj, hji.trans hir⟩)
+
+
+/-- **The body coherence of an application**, from the body coherence of the
+applied closure's body strictly below. The generic function is a fragment
+value whose type reduces to a Π-like code, so it is a closure; its link to the
+actual function is a closure link (`ProvT.closLinked`), so the actual
+function is a closure of the same λ with linked captures. The generic type is
+the infer-only inference of the body under the captures pushed with the
+generic argument, and the actual result is the body's evaluation under the
+actual captures pushed with the actual argument: the child compares them with
+the same certificates and observation. It records the instantiation's
+inference and the β run's body evaluation, below the parent's generic
+inference and evaluation, and drops the generic node. -/
+theorem BodyCoherenceT.app_case {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace}
+    {arg : Nat → CVal → Option CVal} {M K : Nat} {cert : CVal → Prop}
+    {θs θ : Valuation V} {o : SupInst}
+    (IH : ∀ o', (supportOrder tr).rel o' o → ∀ arg M K θs θ, FragAll W R Δ tr arg M K cert θs θ o')
+    (hb : Binds W R Δ arg M θs θ) (hbt : BinderTypes W R Δ arg θs θ) (hK : ArgBelow arg K) (hMK : M ≤ K)
+    {σg σa : CEnv} {b f a : Std.U32} {i j : Std.U32} {bt r τ : CVal} {S : Finset Nat} {ng ne nv : Nat}
+    {κbt κτ : ViewCert} {Sbt Sτ : Finset Nat} {X Y : V}
+    (hn : W.node b = some (.App f a)) (hf : W.node f = some (.Bound i)) (ha : W.node a = some (.Bound j))
+    (hcg : ∀ j c, Mentions W b j → σg.cell j = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θs c X)
+    (hgv : ∀ j c, Mentions W b j → σg.cell j = some c → FragVal W c)
+    (hca : ∀ j c, Mentions W b j → σa.cell j = some c → ValComplete W c ∧ ∃ X, ValDenotes W R Δ θ c X)
+    (hl : CellsLinkedT W tr Δ arg M (Mentions W b) σg σa S)
+    {g : Grade} {ps sc} (hg : DerivesT W tr (Δ.rescope ps sc) (.infer g σg b bt) ng)
+    (he : DerivesT W tr Δ (.eval σa b r) ne)
+    (hv : DerivesT W tr Δ (.vtype .io r τ) nv) (hκbt : ViewCertT.OK W tr Δ κbt bt Sbt)
+    (hκτ : ViewCertT.OK W tr Δ κτ τ Sτ) (hn₁ : κbt.NoInst) (hn₂ : κτ.NoInst)
+    (hc₁ : κbt.BindersComplete W) (hc₂ : κτ.BindersComplete W) (hw₁ : CertWellLeveled W κbt bt)
+    (hw₂ : CertWellLeveled W κτ τ)
+    (hdg : Disjoint (tr.supp {ng}) (tr.supp (insert ne (insert nv (S ∪ Sbt ∪ Sτ)))))
+    (hdv : Disjoint (tr.supp {nv}) (tr.supp (S ∪ Sbt ∪ Sτ)))
+    (hdc : Disjoint (tr.supp Sbt) (tr.supp (S ∪ Sτ))) (hdc' : Disjoint (tr.supp Sτ) (tr.supp S))
+    (ho : o = ⟨rankBody, insert ng (insert ne (insert nv (S ∪ Sbt ∪ Sτ)))⟩)
+    (hX : Interp W R Δ κbt θs bt X) (hY : Interp W R Δ κτ θ τ Y) : X = Y := by
+  have hmf : Mentions W b i.val := Mentions.appF hn (Mentions.bound hf)
+  have hma : Mentions W b j.val := Mentions.appA hn (Mentions.bound ha)
+  obtain ⟨ps₁, sc₁, g₁, T, P, A, mT, mI, hT, hwh, hpi, hI, hmIlt, hmIr, hA⟩ := hg.inferApp_any_inv hn
+  obtain ⟨cf, g₂, ps₂, sc₂, mv, hcf, -, -, hvT⟩ := hT.inferBound_any_inv hf
+  obtain ⟨hcfC, Xf, hXf⟩ := hcg _ _ hmf hcf
+  cases hgv _ _ hmf hcf with
+  | sort =>
+    obtain rfl := hvT.derives.vtype_sort_inv
+    rw [hwh.whnf_fragVal .sort] at hpi
+    simp [IsPi] at hpi
+  | rigid hA' =>
+    obtain rfl := hvT.vtype_rigidVar_inv
+    rw [hwh.whnf_fragVal hA'] at hpi
+    exact (hA'.not_isPi hpi).elim
+  | @lam dF σc bF hdF hbF hcells =>
+    obtain ⟨σc', DF, m₁, hw, -, -, -, rfl⟩ := hvT.vtype_lam_any_inv
+    obtain rfl := hwh.whnf_lamType
+    obtain ⟨nI, hnI, hIb⟩ := hI.instLamType_inv
+    obtain ⟨F, Xa, rf, rx, ra, -, -, hra, hF, hXa, hap⟩ := he.app_inv hn
+    have hFc := hF.evalBound_inv hf
+    have hXac := hXa.evalBound_inv ha
+    obtain ⟨S₀, hS₀, hp⟩ := hl.2.2 _ _ _ hmf hcf hFc
+    cases hp.closLinked with
+    | other hx => exact absurd trivial hx
+    | @lam _ _ _ σF _ Sc _ _ hsF hcF hSc hlF _ =>
+      obtain ⟨rb, hrb, hbody⟩ := hap.apply_lam_inv
+      -- The generic argument is the argument's cell whenever the body mentions it.
+      have hA₀ : Mentions W bF 0 → σg.cell j.val = some A := by
+        intro hm
+        rcases hA with ⟨hav, -⟩ | ⟨mA, hA⟩
+        · exact absurd hm hav.not_mentions
+        · exact hA.evalBound_inv ha
+      -- Captures: complete, denoting, fragment values, linked.
+      obtain ⟨hsc, hcc⟩ := hcfC.1.lam_cells
+      obtain ⟨ρ, -, -, hρ, -, -, -⟩ := ValDenotes.lam_inv hXf
+      obtain ⟨hFC, XF, hXF⟩ := hca _ _ hmf hFc
+      obtain ⟨-, hFcc⟩ := hFC.1.lam_cells
+      obtain ⟨ρF, -, -, hρF, -, -, -⟩ := ValDenotes.lam_inv hXF
+      obtain ⟨hsc', hcc'⟩ := CEnv.varOf_cells hw hsc hcc
+      have hσl : CellsLinkedT W tr Δ arg M (ClosureMentions W dF bF) σc σF S :=
+        ⟨hsF, hcF, fun k c c' hk h h' => ⟨Sc k, (hSc k hk).trans hS₀, (hlF k c c' hk h h').1⟩⟩
+      have hσl' := hσl.varOf hw (Or.inl rfl)
+      have hcell' : ∀ k c, ClosureMentions W dF bF k → σc'.cell k = some c →
+          (∃ X, ValDenotes W R Δ θs c X) ∧ FragVal W c := by
+        intro k c hk h
+        rcases hw with rfl | hw
+        · exact ⟨⟨_, hρ k c hk h⟩, hcells k c hk h⟩
+        · obtain ⟨c₀, h₀, hv₀⟩ := CEnv.TagVariant.cell_rev hw h
+          exact ⟨⟨_, (hρ k c₀ hk h₀).tagVariant (hcc k c₀ hk h₀).1 (hcc k c₀ hk h₀).2 hv₀⟩,
+            (hcells k c₀ hk h₀).tagVariant hv₀⟩
+      have hlink : CellsLinkedT W tr Δ arg M (Mentions W bF) (σc'.push A) (σF.push Xa) S :=
+        CellsLinkedT.push (hσl'.restrict fun k hk => Or.inr hk) fun hm => by
+          obtain ⟨S₁, hS₁, hp₁⟩ := hl.2.2 _ _ _ hma (hA₀ hm) hXac
+          exact ⟨S₁, hS₁, hp₁⟩
+      have hnIr : tr.Reach ng nI := hmIr.trans (.dep hnI .refl)
+      have hnIlt : nI < ng := lt_of_lt_of_le (tr.deps_lt _ _ hnI) hmIlt.le
+      have hrbr : tr.Reach ne rb := .dep hra (.dep hrb .refl)
+      have hsub : tr.supp (insert rb (insert nv (S ∪ Sbt ∪ Sτ))) ⊆ tr.supp (insert ne (insert nv (S ∪ Sbt ∪ Sτ))) :=
+        Trace.supp_mono fun x hx => by
+          rcases Finset.mem_insert.mp hx with rfl | hx
+          · exact ⟨ne, by simp, hrbr⟩
+          · exact ⟨x, Finset.mem_insert_of_mem hx, .refl⟩
+      have hlt : (supportOrder tr).rel ⟨rankBody, insert nI (insert rb (insert nv (S ∪ Sbt ∪ Sτ)))⟩ o := by
+        subst ho
+        refine body_drop_decreases hdg fun x hx => ?_
+        rcases Finset.mem_insert.mp hx with rfl | hx
+        · exact Or.inl ⟨x, hnIlt, hnIr, .refl⟩
+        rcases Finset.mem_insert.mp hx with rfl | hx
+        · exact Or.inr ⟨ne, by simp, hrbr⟩
+        · exact Or.inr ⟨x, Finset.mem_insert_of_mem hx, .refl⟩
+      refine (IH _ hlt arg M K θs θ).body hb hbt hK hMK (σc'.push A) (σF.push Xa) bF .io ps₁ sc₁ bt r τ S nI rb nv
+        κbt κτ Sbt Sτ X Y (.under hbF) (fun k hk => ?_) (fun k c hk h => ?_) (fun k c hk h => ?_)
+        (fun k c hk h => ?_) hlink hIb hbody hv hκbt hκτ hn₁ hn₂ hc₁ hc₂ hw₁ hw₂
+        (hdg.mono (Trace.supp_of_reach hnIr) hsub) hdv hdc hdc' rfl hX hY
+      · cases k with
+        | zero => simp
+        | succ k => simpa using hsc' k (Or.inr hk)
+      · cases k with
+        | zero =>
+          simp only [CEnv.cell_push_zero, Option.some.injEq] at h
+          subst h
+          exact hcg _ _ hma (hA₀ hk)
+        | succ k =>
+          simp only [CEnv.cell_push_succ] at h
+          exact ⟨hcc' k c (Or.inr hk) h, (hcell' k c (Or.inr hk) h).1⟩
+      · cases k with
+        | zero =>
+          simp only [CEnv.cell_push_zero, Option.some.injEq] at h
+          subst h
+          exact hgv _ _ hma (hA₀ hk)
+        | succ k =>
+          simp only [CEnv.cell_push_succ] at h
+          exact (hcell' k c (Or.inr hk) h).2
+      · cases k with
+        | zero =>
+          simp only [CEnv.cell_push_zero, Option.some.injEq] at h
+          subst h
+          exact hca _ _ hma hXac
+        | succ k =>
+          simp only [CEnv.cell_push_succ] at h
+          exact ⟨hFcc k c (Or.inr hk) h, _, hρF k c (Or.inr hk) h⟩
+
+end AppBody
 
 end Kernel.Proof.Nbe

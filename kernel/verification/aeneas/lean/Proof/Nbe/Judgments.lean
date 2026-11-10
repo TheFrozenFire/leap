@@ -1048,6 +1048,10 @@ A tag variant of a code has its shape: sorts, literals and the unused code
 are their only variants, rigid and local heads keep their types, and a
 constant head keeps its handle and levels. -/
 
+/-- Avoidance rules exclude every occurrence rule at the same index. -/
+theorem Avoids.not_mentions {W e i} (ha : Avoids W e i) : ¬ Mentions W e i := by
+  induction ha <;> intro hm <;> cases hm <;> simp_all
+
 theorem TagVariant.sort_inv {fits u c} (h : TagVariant fits (.sort u) c) : c = .sort u := by
   cases h; rfl
 
