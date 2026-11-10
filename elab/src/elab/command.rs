@@ -151,6 +151,7 @@ impl<C: Core> Elab<C> {
         self.decl_name = name;
         self.aux_name_base = name;
         self.aux_name_idx = 1;
+        self.aux_name_parents.clear();
         self.exporting = !private;
         let vars = self.scope.vars.clone();
         let scope = self.scope.clone();

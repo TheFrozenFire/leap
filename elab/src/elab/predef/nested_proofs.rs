@@ -174,7 +174,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `mkAuxTheorem` with `zetaDelta`: the closure of `proof : ty` as an auxiliary lemma, applied to the
     /// variables it abstracts.
-    fn mk_aux_theorem(&mut self, ty: Expr, proof: Expr, base: Name, cache: bool) -> R<Expr> {
+    pub(crate) fn mk_aux_theorem(&mut self, ty: Expr, proof: Expr, base: Name, cache: bool) -> R<Expr> {
         let c = self.mk_value_type_closure(ty, proof, true)?;
         let name = self.mk_aux_lemma(c.level_params.clone(), c.ty, c.value, base, cache);
         let f = self.cnst(name, &c.level_args);
