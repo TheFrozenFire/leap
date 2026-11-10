@@ -66,7 +66,7 @@ theorem Insertions.former_installer
     intro handle raw parent np nf found kind
     rcases trace.coverage handle raw found with old | ⟨member, _⟩
     · exact old
-    · obtain ⟨_, _, _, _, _, former⟩ := formers raw member
+    · obtain ⟨_, _, _, _, _, _, _, former⟩ := formers raw member
       rw [former] at kind
       cases kind
   have oldRecursor : ∀ handle raw np ni nm minors rules k parent,
@@ -75,7 +75,7 @@ theorem Insertions.former_installer
     intro handle raw np ni nm minors rules k parent found kind
     rcases trace.coverage handle raw found with old | ⟨member, _⟩
     · exact old
-    · obtain ⟨_, _, _, _, _, former⟩ := formers raw member
+    · obtain ⟨_, _, _, _, _, _, _, former⟩ := formers raw member
       rw [former] at kind
       cases kind
   refine ⟨image, imageRead, coherent, ?_, ?_, ?_, ?_⟩
@@ -119,7 +119,7 @@ theorem Insertions.former_installer
               next ctorCv cnp nf lookup =>
                 have imageFound : image.find? ctorName = some (.ctorInfo ctorCv cnp nf) := lookup
                 obtain ⟨cd, ctorFound, _⟩ := (imageRead.lookup_iff coherent named).mp imageFound
-                rw [pending raw fresh _ _ _ _ _ kind ctor (by simp [ctorsEq])] at ctorFound
+                rw [pending raw fresh _ _ _ _ _ _ _ kind ctor (by simp [ctorsEq])] at ctorFound
                 cases Result.ok_injective ctorFound
     obtain ⟨original, sourceReading⟩ := environment_read_lookup source.reading retained
     have same := (sourceReading.mono growth).functional reading

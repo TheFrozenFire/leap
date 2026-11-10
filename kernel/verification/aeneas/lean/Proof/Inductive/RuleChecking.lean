@@ -84,32 +84,42 @@ structure RuleCheckCalls (app : inductive.RecursorApp) (before : check.Checker)
 
 /-- The retained constructor-building calls identify the exact major premise used on the left. -/
 theorem RuleCheckCalls.constructorApplications {app before rule after}
-    (calls : RuleCheckCalls app before rule after) :
+    (calls : RuleCheckCalls app before rule after)
+    (storage : Spec.ArenaWF calls.constructorTerms.scope.nodes) :
     StoredApplications calls.constructorTerms calls.constructorHead
       (calls.parameterArguments.val ++ calls.fields.val) calls.constructorTerm := by
-  obtain ⟨_, initial⟩ := apps_shape_extend
+  have middleStorage := apps_arena_wf_before calls.constructorFieldsCall storage
+  have sourceStorage := apps_arena_wf_before calls.constructorParametersCall middleStorage
+  obtain ⟨_, initial⟩ := apps_shape_extend sourceStorage
     (.nil : StoredApplications calls.constructorHeadTerms calls.constructorHead [] calls.constructorHead)
     calls.constructorParametersCall
   simpa only [List.nil_append, alloc.vec.Vec.deref, Slice.from_val] using
-    (apps_shape_extend initial calls.constructorFieldsCall).2
+    (apps_shape_extend middleStorage initial calls.constructorFieldsCall).2
 
 /-- The retained left-building calls identify the recursor applied to its prefix, result indices and constructed major premise. -/
 theorem RuleCheckCalls.leftApplications {app before rule after}
-    (calls : RuleCheckCalls app before rule after) :
+    (calls : RuleCheckCalls app before rule after)
+    (storage : Spec.ArenaWF calls.lhsTerms.scope.nodes) :
     StoredApplications calls.lhsTerms calls.recursorHead
       ((app.prefix.val ++ calls.indexArguments.val) ++ [calls.constructorTerm]) calls.lhs := by
-  obtain ⟨_, initial⟩ := apps_shape_extend
+  have indexStorage := app_arena_wf_before calls.leftMajorCall storage
+  have prefixStorage := apps_arena_wf_before calls.leftIndicesCall indexStorage
+  have sourceStorage := apps_arena_wf_before calls.leftPrefixCall prefixStorage
+  obtain ⟨_, initial⟩ := apps_shape_extend sourceStorage
     (.nil : StoredApplications calls.recursorTerms calls.recursorHead [] calls.recursorHead)
     calls.leftPrefixCall
-  obtain ⟨_, indexed⟩ := apps_shape_extend initial calls.leftIndicesCall
-  obtain ⟨growth, applied⟩ := app_shape calls.leftMajorCall
+  obtain ⟨_, indexed⟩ := apps_shape_extend prefixStorage initial calls.leftIndicesCall
+  obtain ⟨growth, applied⟩ := app_shape indexStorage calls.leftMajorCall
   simpa only [List.nil_append] using StoredApplications.snoc (indexed.mono growth) applied
 
 /-- The retained right-building calls identify the original stored RHS applied to its prefix and fields. -/
 theorem RuleCheckCalls.rightApplications {app before rule after}
-    (calls : RuleCheckCalls app before rule after) :
+    (calls : RuleCheckCalls app before rule after)
+    (storage : Spec.ArenaWF calls.appliedTerms.scope.nodes) :
     StoredApplications calls.appliedTerms rule.rhs (app.prefix.val ++ calls.fields.val) calls.appliedTerm := by
-  simpa only [alloc.vec.Vec.deref, Slice.from_val] using rule_apps_shape calls.rightPrefixCall calls.rightFieldsCall
+  simpa only [alloc.vec.Vec.deref, Slice.from_val] using rule_apps_shape
+    (apps_arena_wf_before calls.rightPrefixCall (apps_arena_wf_before calls.rightFieldsCall storage))
+    calls.rightPrefixCall calls.rightFieldsCall
 
 /-- Acceptance retains both constructed applications, both actual full inferences and the positive comparison of their inferred types. -/
 theorem check_rule_applications_checked {app before after rule}

@@ -39,7 +39,7 @@ theorem authorized_nodes_nonempty {t : term.Terms} {e : env.Environment} {n : U3
   obtain ⟨node, read⟩ := (match_expr_trace _ _ _ _ compared).root_node empty
   have slot := Levels.arena_get read storage
   intro hn
-  simp [hn] at slot
+  simp [declarationMatcher, hn] at slot
 
 /-- Backward authorization preservation over arbitrary arena prefixes would forbid every successful authorization: the same declaration environment can be paired with an empty source expression arena. -/
 theorem nativeTermsFrame_iff_no_authorization :
@@ -50,7 +50,7 @@ theorem nativeTermsFrame_iff_no_authorization :
     let empty : term.Terms :=
       {t with scope := {t.scope with nodes :=
         {base := {values := alloc.vec.Vec.new _, len := 0#usize, flat := none},
-          tail := alloc.vec.Vec.new _, private := false}}}
+          tail := alloc.vec.Vec.new _, «private» := false}}}
     have nodes : Spec.arenaData empty.scope.nodes = [] := rfl
     have before := frame empty t e n (by rw [nodes]; exact List.nil_prefix)
       List.prefix_rfl authorized

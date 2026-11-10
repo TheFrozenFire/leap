@@ -110,7 +110,11 @@ theorem engine_new_scope_boundsBT {t nodes metas env s params unsafe_ partial_ e
       cases ho
       exact hb p (search_memBT _ _ _ hf)
   obtain ⟨⟨scope, orBack⟩, ho, h⟩ := bind_eq_ok h
-  obtain ⟨known, _, h⟩ := bind_eq_ok h
+  repeat' (first
+    | dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
+    | simp only [lift, bind_ok] at h
+    | (guard_cursor_bind h
+       obtain ⟨value, called, h⟩ := bind_eq_ok h))
   cases Result.ok_injective h
   cases entry with
   | Occupied o =>
@@ -682,7 +686,7 @@ theorem universeConstructors_of_invBT (W : World) (names : verified_arena.Arena 
   constructor
   · intro self l i u' G Δ u hc hi hu
     obtain ⟨cu, hcu, rfl⟩ := hu
-    obtain ⟨he, hr⟩ := Levels.succ_spec hcu hc
+    obtain ⟨he, hr⟩ := Levels.succ_spec hi.store.universes.storage hcu hc
     have hw := Levels.level_wf hi.store.universes (.succ hcu) hc
     refine ⟨hi.levelStore u' self.s.lists self.s.list_ids self.s.level_eqs he hw
       (fun _ _ h => h) hi.cache.listIds (hi.cache.levelEqs.mono he) hi.store.bounds.lists,
@@ -706,7 +710,7 @@ theorem levelAllowed_of_invBT (W : World) (names : verified_arena.Arena env.Name
     rw [hi.world.nameKeys]
     exact hi.frame.params
   intro φ ψ hagree
-  exact Levels.allowed_eval_ext (ps := alloc.vec.Vec.deref self.params) hcu
+  exact Levels.allowed_eval_ext (ps := alloc.vec.Vec.deref self.params) hi.store.universes.storage hcu
     (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using hp)
     (by simpa only [term.Universes.level_allowed] using h) hagree
 

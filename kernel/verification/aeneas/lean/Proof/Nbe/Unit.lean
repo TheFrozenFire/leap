@@ -28,9 +28,9 @@ theorem nonrec_structure_of_test {W G Δ names self n}
   unfold nbe.View.nonrec_structure at h
   simp only [alloc.sync.Arc.deref, lift, bind_ok] at h
   rcases hi.world.decls n with ⟨d, di, hd, hw, hr⟩ | ⟨hd, -⟩
-  · rw [show std.collections.hash.map.HashMap.get core.cmp.EqU32 U32.Insts.CoreHashHash
-        rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-        (core.borrow.Borrow.Blanket Std.U32) U32.Insts.CoreHashHash core.cmp.EqU32
+  · rw [show storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
+        U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash core.cmp.EqU32
+        U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket Std.U32)
         self.env.decls n = ok (some d) from hd] at h
     simp [bind_ok, core.option.Option.map,
       nbe.View.nonrec_structure.closure.Insts.CoreOpsFunctionFnOnceTupleShared2ArcDeclShared3Kind.call_once,
@@ -52,14 +52,14 @@ theorem nonrec_structure_of_test {W G Δ names self n}
         simp only [show (0#usize : Usize).val = 0 from rfl, Bool.false_eq_true, ite_false] at h
         split at h
         · rename_i hlen
-          refine ⟨di, np, ctors, all, hw, hr.kind.trans hk, ?_⟩
+          refine ⟨di, np, ctors, reflexive, nested, all, hw, hr.kind.trans hk, ?_⟩
           have hv := congrArg UScalar.val hlen
           simpa [alloc.vec.Vec.len] using hv
         · simp at h
     | succ k => simp [hz] at h
-  · rw [show std.collections.hash.map.HashMap.get core.cmp.EqU32 U32.Insts.CoreHashHash
-        rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-        (core.borrow.Borrow.Blanket Std.U32) U32.Insts.CoreHashHash core.cmp.EqU32
+  · rw [show storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
+        U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash core.cmp.EqU32
+        U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket Std.U32)
         self.env.decls n = ok none from hd] at h
     simp [bind_ok, core.option.Option.map] at h
 
