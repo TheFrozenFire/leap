@@ -1628,10 +1628,13 @@ impl<C: Core> Elab<C> {
         self.backtracking(goals, |me, gs| me.get_elem_extensible(gs)).or_else(|_| err("failed to prove index is valid"))
     }
 
-    /// `get_elem_tactic_extensible`: its `macro_rules` of `Init.GetElem` and `Init.Tactics`, the latest first:
-    /// `(with_reducible apply Fin.val_lt_of_le); get_elem_tactic_extensible; done`, `trivial`, `simp +arith; done`,
-    /// `omega`. The range rules of `Init.Data.Range` are not among them.
+    /// `get_elem_tactic_extensible`: the polymorphic range extension when imported, then the Fin rule,
+    /// `trivial`, `simp +arith; done`, and `omega`.
     fn get_elem_extensible(&mut self, goals: &mut Goals) -> R<()> {
+        let range = self.m.n("Init.Data.Range.Polymorphic.GetElemTactic");
+        if self.m.visible_module_named(range) && self.backtracking(goals, |me, gs| me.get_elem_range(gs)).is_ok() {
+            return Ok(());
+        }
         let fin_rule = |me: &mut Self, gs: &mut Goals| {
             let g = me.main_goal(gs)?;
             let mut main = vec![g];
@@ -1673,6 +1676,49 @@ impl<C: Core> Elab<C> {
             return Ok(());
         }
         self.backtracking(goals, |me, gs| me.tac_omega(gs))
+    }
+
+    /// `Init.Data.Range.Polymorphic.GetElemTactic`'s extension: range membership rewrites, `Vector.size`
+    /// and slice sizes, followed by `omega`.
+    fn get_elem_range(&mut self, goals: &mut Goals) -> R<()> {
+        let mut main = vec![self.main_goal(goals)?];
+        let none = Syntax::node(self.k.null, vec![]);
+        let wildcard = Syntax::node(self.k.tactic_location_wildcard, vec![Syntax::atom("*")]);
+        let loc = Syntax::node(self.k.null, vec![Syntax::node(self.k.null, vec![Syntax::atom("at"), wildcard])]);
+        for range in ["Rcc", "Rco", "Rci", "Roc", "Roo", "Roi", "Ric", "Rio", "Rii"] {
+            let c = self.m.n(&format!("Std.{range}.mem_iff"));
+            let id = Syntax(std::rc::Rc::new(crate::syntax::Node::Ident(c, vec![crate::syntax::Pre::Decl(c, vec![])])));
+            let rule = Syntax::node(self.k.null, vec![none.clone(), id]);
+            let rules = Syntax::node(self.k.null, vec![Syntax::atom("["), Syntax::node(self.k.null, vec![rule]), Syntax::atom("]")]);
+            let rw = Syntax::node(self.k.tactic_rw, vec![Syntax::atom("rw"), none.clone(), rules, loc.clone()]);
+            let _ = self.backtracking(&mut main, |me, gs| me.eval_tactic(&rw, gs));
+        }
+        let lemma_args = |me: &mut Self, names: &[&str]| {
+            let lemmas = names.iter().map(|name| {
+                let c = me.m.n(name);
+                let id = Syntax(std::rc::Rc::new(crate::syntax::Node::Ident(c, vec![crate::syntax::Pre::Decl(c, vec![])])));
+                Syntax::node(me.k.simp_lemma, vec![none.clone(), none.clone(), id])
+            }).collect();
+            Syntax::node(me.k.null, vec![Syntax::atom("["), Syntax::node(me.k.null, lemmas), Syntax::atom("]")])
+        };
+        let dsimp_args = lemma_args(self, &["Vector.size"]);
+        let field = Syntax::ident(self.m.n("zetaDelta"));
+        let config = Syntax::node(self.k.pos_config_item, vec![Syntax::atom("+"), field]);
+        let config = Syntax::node(self.k.null, vec![Syntax::node(self.k.null, vec![Syntax::node(self.k.null, vec![config])])]);
+        let only = Syntax::node(self.k.null, vec![Syntax::atom("only")]);
+        let dsimp = Syntax::node(self.k.tactic_dsimp, vec![Syntax::atom("dsimp"), config, none.clone(), only.clone(), dsimp_args, loc.clone()]);
+        let _ = self.backtracking(&mut main, |me, gs| me.tac_dsimp(&dsimp, gs));
+        let simp_args = lemma_args(self, &[
+            "Array.size_mkSlice_rco", "Array.size_mkSlice_rcc", "Array.size_mkSlice_rci",
+            "Array.size_mkSlice_roo", "Array.size_mkSlice_roc", "Array.size_mkSlice_roi",
+            "Array.size_mkSlice_rio", "Array.size_mkSlice_ric", "Array.size_mkSlice_rii",
+        ]);
+        let simp = Syntax::node(self.k.tactic_simp, vec![Syntax::atom("simp"), none.clone(), none.clone(), only, simp_args, none]);
+        let _ = self.backtracking(&mut main, |me, gs| me.tac_simp(&simp, gs));
+        let omega = Syntax::node(self.k.tactic_omega, vec![Syntax::atom("omega")]);
+        self.eval_tactic(&omega, &mut main)?;
+        goals.splice(0..1, main);
+        Ok(())
     }
 
     fn tac_assumption(&mut self, goals: &mut Goals) -> R<()> {
