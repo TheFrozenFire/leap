@@ -61,6 +61,7 @@ import Proof.Inductive.ComputationPhase
 import Proof.Inductive.ConcreteConstructorTelescope
 import Proof.Inductive.ConsecutiveLocals
 import Proof.Inductive.ConstructorArityBound
+import Proof.Inductive.ConstructorBindState
 import Proof.Inductive.ConstructorCallback
 import Proof.Inductive.ConstructorCheckingFrame
 import Proof.Inductive.ConstructorExtraction
