@@ -30,6 +30,10 @@ The fixture `kernel/verification/counterexamples/flagged-literal-dependency.ndjs
 
 `ExecutionFrameSupport` derives complete output-frame support from the actual raw local-identity table and `FrameMatches`. A zero `LocalFootprint` retains every existing local. Joint local allocation identifies each new local with its actual value reading and the recursively evaluated annotation; raw optional bodies retain their source support. `DependencyEnginePost` includes root-independent `DependencyFrameFlow`, also on Rust errors. Evaluation guards, memo normalization and insertion, beta application, let chains, closure allocation and lazy local lookup compose this flow on the same output frames and ghosts as their ordinary invariants. It is execution evidence, not an additional accepted-history premise.
 
+`ExecutionArguments` records the optimized evaluator’s actual lambda-argument, application-prefix and remaining-argument paths with scoped evaluation/application witnesses. Forgetting support recovers the corresponding ordinary paths without changing any intermediate value. Lambda consumption reconstructs beta applications while retaining every source domain and full capture. `eval_lam_args_loop_dependency_body` and its entry wrapper compose recursive evaluation and loop companions on the actual output ghost, including Rust errors, memo provenance and frame support flow.
+
+`ExecutionApply.apply_dependency_body` proves the single-application dispatcher from its recursive evaluator companion: beta uses the actual pushed environment; neutral and successor branches use their exact ordinary witnesses and structural support; non-functions retain their error returns. Primitive neutral/successor interning preserves both companion tables, so these branches preserve output-frame support and memo provenance without a recursive hypothesis.
+
 ## Native model-construction hypothesis
 
 `ModelConstructionHypothesis` has three fields. The positive-universe laws are separate fields of `SemWorld`.
