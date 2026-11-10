@@ -217,6 +217,19 @@ impl<C: Core> Elab<C> {
             },
             unsafe_: false,
         }];
+        // `addDefaults`: the parameters implicit, the type's local its constant.
+        let mut closed = Vec::new();
+        for (field, v) in std::mem::take(&mut self.struct_defaults) {
+            let v = self.m.instantiate_mvars(v);
+            let v = self.m.st().abstract_fvars(v, &[ind_id]);
+            let v = self.m.st().instantiate1(v, k);
+            let v = self.m.mk_binding(true, &param_ids, v, false)?;
+            let v = self.m.mk_binding(true, &used, v, false)?;
+            let v = self.lambda_implicit(v, used.len() + param_ids.len());
+            let v = self.closed_type(v, name)?;
+            closed.push((field, v));
+        }
+        self.struct_defaults = closed;
         for (cidx, ((cname, _), t)) in ctors.iter().zip(ctor_tys).enumerate() {
             let t = self.m.st().abstract_fvars(t, &[ind_id]);
             let t = self.m.st().instantiate1(t, k);
@@ -271,7 +284,11 @@ impl<C: Core> Elab<C> {
         // type has them replaced by those values (`mkCtorLCtx`).
         let mut lets: Vec<(u32, Expr)> = Vec::new();
         let mut taken: Vec<Name> = Vec::new();
+        let mut defaults: Vec<(u32, Name, usize, Syntax)> = Vec::new();
+        let mut auto_params: Vec<(usize, Name, Level)> = Vec::new();
         self.struct_subobjects.clear();
+        self.struct_defaults.clear();
+        self.struct_auto_params.clear();
         if parents.nargs() > 0 {
             for p in parents.arg(0).arg(1).args().to_vec() {
                 if p.atom_val().is_some() {
@@ -293,9 +310,14 @@ impl<C: Core> Elab<C> {
             if f.arg(0).args().iter().skip(1).any(|m| m.nargs() > 0) {
                 return err("structure field modifiers not supported yet");
             }
-            if default.nargs() > 0 {
-                return err("structure field defaults not supported yet");
-            }
+            // `binderDefault` (` := v`) or `binderTactic` (` := by tac`).
+            let (default, tactic) = if default.nargs() == 0 {
+                (None, None)
+            } else if default.arg(0).kind() == self.k.binder_tactic {
+                (None, Some(default.arg(0).arg(2)))
+            } else {
+                (Some(default.arg(0).arg(1)), None)
+            };
             let binders: Vec<Syntax> = sig.arg(0).args().to_vec();
             let ty_spec = sig.arg(1);
             let ty_stx = if ty_spec.kind() == self.k.type_spec {
@@ -310,14 +332,15 @@ impl<C: Core> Elab<C> {
                 let n = self.m.st().names.erase_macro_scopes(n);
                 // Lean's `elabFieldType`: the field's binders around its type.
                 let flctx = self.m.lctx();
-                let (t, autos) = self.with_auto_bound(|me| {
+                let ((t, nys), autos) = self.with_auto_bound(|me| {
                     let ys = me.elab_binders(&binders)?;
                     let t = me.elab_type(&ty_stx)?;
                     me.synthesize(Postpone::Yes)?;
                     let t = me.m.instantiate_mvars(t);
-                    me.m.mk_forall(&ys, t)
+                    Ok((me.m.mk_forall(&ys, t)?, ys.len()))
                 })?;
                 let autos = self.add_auto_bound(autos, Vec::new())?;
+                let nbinders = autos.len() + nys;
                 let t = self.m.mk_forall(&autos, t)?;
                 self.m.set_lctx(flctx);
                 if taken.contains(&n) {
@@ -325,12 +348,94 @@ impl<C: Core> Elab<C> {
                 }
                 taken.push(n);
                 let t = self.zeta_lets(t, &lets);
-                xs.push(self.m.push_local(n, t, None, bi, false));
+                let x = self.m.push_local(n, t, None, bi, false);
+                if let Some(v) = &default {
+                    defaults.push((self.m.fvar_id(x), n, nbinders, v.clone()));
+                }
+                // `elabStructFieldDefaults`' auto-param: the tactic's syntax declared as `S.x._autoParam`, the
+                // constructor's field `autoParam T S.x._autoParam` (`mkCtor`).
+                if let Some(tac) = &tactic {
+                    let proj = self.m.st().names.append(name, n);
+                    let c = self.m.st().names.str(proj, "_autoParam");
+                    self.declare_tactic_syntax(tac, c, crate::modules::Exported::AsIs)?;
+                    let u = self.m.get_level(t)?;
+                    auto_params.push((xs.len(), c, u));
+                    self.struct_auto_params.push((n, c));
+                }
+                xs.push(x);
             }
         }
+        if !defaults.is_empty() && !lets.is_empty() {
+            return err("structure field defaults with parents not supported yet");
+        }
+        self.struct_defaults = self.elab_field_defaults(&xs, &defaults)?;
         let t = self.m.mk_forall(&xs, result)?;
+        let t = self.wrap_auto_params(t, 0, &auto_params);
         self.m.set_lctx(lctx);
         Ok((cname, t))
+    }
+
+    /// `t` with the domain of its `i`-th binder `autoParam.{u} d c` for each `(i, c, u)`.
+    fn wrap_auto_params(&mut self, t: Expr, i: usize, auto_params: &[(usize, Name, Level)]) -> Expr {
+        let E::Pi(x, bi, d, b) = self.m.st_ref().get(t) else { return t };
+        let b = self.wrap_auto_params(b, i + 1, auto_params);
+        let d = match auto_params.iter().find(|(j, _, _)| *j == i) {
+            Some(&(_, c, u)) => {
+                let tac = self.m.st().cnst(c, &[]);
+                let ap = self.cnst_named("autoParam", &[u]);
+                self.m.st().apps(ap, &[d, tac])
+            }
+            None => d,
+        };
+        self.m.st().pi(x, bi, d, b)
+    }
+
+    /// Lean's `elabStructFieldDefaults` and `addDefaults`' abstraction over the fields: each default value
+    /// elaborated against its field's type under the field's binders, with every field in scope but the field and
+    /// those depending on it, then `id v` (the marker) under a binder for each field it mentions, in field order;
+    /// the parameters stay free.
+    fn elab_field_defaults(&mut self, fields: &[Expr], defaults: &[(u32, Name, usize, Syntax)]) -> R<Vec<(Name, Expr)>> {
+        let mut values = Vec::new();
+        for (x, n, nbinders, stx) in defaults {
+            let saved = self.m.lctx();
+            let deps = self.collect_forward_deps(&[*x], false);
+            let c = self.m.ctx_erase(saved, &deps);
+            self.m.set_lctx(c);
+            let r = (|| {
+                let mut ty = self.m.fdecl(*x).ty;
+                let mut ys = Vec::new();
+                for _ in 0..*nbinders {
+                    let E::Pi(y, bi, d, b) = self.m.st_ref().get(ty) else { unreachable!("a field's type binds its binders") };
+                    let d = self.m.st().instantiate_rev(d, &ys);
+                    ys.push(self.m.push_local(y, d, None, bi, false));
+                    ty = b;
+                }
+                let ty = self.m.st().instantiate_rev(ty, &ys);
+                let v = self.elab_ensuring(stx, Some(ty))?;
+                self.synthesize(Postpone::No)?;
+                let v = self.m.mk_lambda(&ys, v)?;
+                Ok(self.m.instantiate_mvars(v))
+            })();
+            self.m.set_lctx(saved);
+            values.push((*n, r?));
+        }
+        let mut out = Vec::new();
+        for (n, v) in values {
+            let t = self.m.infer(v)?;
+            let u = self.m.get_level(t)?;
+            let id = self.cnst_named("id", &[u]);
+            let mut v = self.m.st().apps(id, &[t, v]);
+            for &f in fields.iter().rev() {
+                let fid = self.m.fvar_id(f);
+                let body = self.m.st().abstract_fvars(v, &[fid]);
+                if self.m.st_ref().has_loose_bvar(body, 0) {
+                    let d = self.m.fdecl(fid).clone();
+                    v = self.m.st().lam(d.name, BI::Default, d.ty, body);
+                }
+            }
+            out.push((n, v));
+        }
+        Ok(out)
     }
 
     /// Lean's `withParents` for one `extends` entry `p` whose fields overlap no earlier field: the parent as a
@@ -413,6 +518,16 @@ impl<C: Core> Elab<C> {
             return err(format!("failed to infer universe levels in '{}'", self.m.st_ref().names.display(n)));
         }
         Ok(t)
+    }
+
+    /// The first `n` binders of the function `v` implicit (`addDefaults`' parameters).
+    fn lambda_implicit(&mut self, v: Expr, n: usize) -> Expr {
+        if n == 0 {
+            return v;
+        }
+        let E::Lam(x, _, d, b) = self.m.st_ref().get(v) else { return v };
+        let b = self.lambda_implicit(b, n - 1);
+        self.m.st().lam(x, BI::Implicit, d, b)
     }
 
     /// The first `n` binders of `t`, explicit ones made implicit.

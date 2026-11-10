@@ -130,6 +130,11 @@ pub struct Elab<C: Core> {
     pub in_file: bool,
     /// The subobject fields of the structure being elaborated (`toP`, `P`), in `extends` order.
     pub struct_subobjects: Vec<(Name, Name)>,
+    /// The default values of the structure being elaborated, by field (`addDefaults`): over the fields' locals
+    /// while its constructor is elaborated, then closed over its parameters.
+    pub struct_defaults: Vec<(Name, Expr)>,
+    /// The auto-param tactics of the structure being elaborated, by field: their `S.x._autoParam` constants.
+    pub struct_auto_params: Vec<(Name, Name)>,
     /// The short name of the declaration being elaborated (Lean's `shortDeclName`), for recursive calls.
     pub decl_short: Name,
     /// The enclosing scopes, outermost first.
@@ -238,6 +243,8 @@ impl<C: Core> Elab<C> {
             new_entries: Vec::new(),
             in_file: false,
             struct_subobjects: Vec::new(),
+            struct_defaults: Vec::new(),
+            struct_auto_params: Vec::new(),
             decl_short: Name::ANON,
             effects: command::CommandEffects::default(),
             parser_view: None,

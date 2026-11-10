@@ -747,7 +747,7 @@ impl<C: Core> Elab<C> {
         k == self.k.dynamic_quot || matches!(self.m.st_ref().names.part(k), Part::Str(s) if self.m.st_ref().names.sym_str(s) == "quot")
     }
 
-    fn is_antiquot(&self, stx: &Syntax) -> bool {
+    pub(super) fn is_antiquot(&self, stx: &Syntax) -> bool {
         matches!(&*stx.0, Node::Node(..)) && matches!(self.m.st_ref().names.part(stx.kind()), Part::Str(s) if self.m.st_ref().names.sym_str(s) == "antiquot")
     }
 

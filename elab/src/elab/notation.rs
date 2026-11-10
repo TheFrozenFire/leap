@@ -32,7 +32,7 @@ struct Analysis {
 
 impl<C: Core> Elab<C> {
     /// Lean's `toExpr` for names: `Name.mkStrN` for up to 8 string components, else `Name.str`/`Name.num`.
-    fn name_to_expr(&mut self, n: Name) -> Expr {
+    pub(super) fn name_to_expr(&mut self, n: Name) -> Expr {
         let parts = self.m.st().names.parts(n);
         let simple = (1..=8).contains(&parts.len()) && parts.iter().all(|p| matches!(p, Part::Str(_)));
         let mut args = Vec::new();

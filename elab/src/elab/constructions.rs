@@ -309,7 +309,7 @@ impl<C: Core> Elab<C> {
 
 
 impl<C: Core> Elab<C> {
-    fn cnst_named(&mut self, n: &str, us: &[Level]) -> Expr {
+    pub(super) fn cnst_named(&mut self, n: &str, us: &[Level]) -> Expr {
         let n = self.m.n(n);
         self.m.st().cnst(n, us)
     }

@@ -189,3 +189,86 @@ impl<C: Core> Elab<C> {
         }
     }
 }
+
+impl<C: Core> Elab<C> {
+    /// Lean's `declareTacticSyntax` under the name `name`: the definition `name : Lean.Syntax` of the tactic's
+    /// quotation (`quoteAutoTactic`), with opaque hints, a constant of the module.
+    pub(super) fn declare_tactic_syntax(&mut self, tactic: &Syntax, name: Name, exported: crate::modules::Exported) -> R<()> {
+        let value = self.quote_auto_tactic(tactic)?;
+        let ty = self.cnst_named("Lean.Syntax", &[]);
+        let c = crate::env::Const { name, lparams: Vec::new(), ty, kind: crate::env::Kind::Def { value, hints: crate::env::Hints::Opaque }, unsafe_: false };
+        self.add_derived(c, exported, &[])
+    }
+
+    /// Lean's `quoteAutoTactic`: the term that builds `stx` without source information.
+    fn quote_auto_tactic(&mut self, stx: &Syntax) -> R<Expr> {
+        match &*stx.0 {
+            Node::Ident(val, pre) => {
+                let none = self.cnst_named("Lean.SourceInfo.none", &[]);
+                let raw = self.m.st_ref().names.display(*val);
+                let raw = self.quoted_str_lit(&raw);
+                let raw = self.app_named("String.toRawSubstring", &[], &[raw]);
+                let v = self.name_to_expr(*val);
+                let mut items = Vec::new();
+                for p in pre {
+                    items.push(match p {
+                        Pre::Namespace(ns) => {
+                            let ns = self.name_to_expr(*ns);
+                            self.app_named("Lean.Syntax.Preresolved.namespace", &[], &[ns])
+                        }
+                        Pre::Decl(d, fields) => {
+                            let d = self.name_to_expr(*d);
+                            let fs: Vec<Expr> = fields.iter().map(|f| self.quoted_str_lit(f)).collect();
+                            let string = self.cnst_named("String", &[]);
+                            let fs = self.list_to_expr(string, &fs);
+                            self.app_named("Lean.Syntax.Preresolved.decl", &[], &[d, fs])
+                        }
+                    });
+                }
+                let pre_ty = self.cnst_named("Lean.Syntax.Preresolved", &[]);
+                let pre = self.list_to_expr(pre_ty, &items);
+                Ok(self.app_named("Lean.Syntax.ident", &[], &[none, raw, v, pre]))
+            }
+            Node::Node(k, args) => {
+                if self.is_antiquot(stx) {
+                    return err("invalid auto tactic, antiquotation is not allowed");
+                }
+                let ty = self.cnst_named("Lean.Syntax", &[]);
+                let z = crate::level::LevelStore::ZERO;
+                let mut quoted = self.app_named("Array.empty", &[z], &[ty]);
+                for a in args {
+                    let q = self.quote_auto_tactic(a)?;
+                    quoted = self.app_named("Array.push", &[z], &[ty, quoted, q]);
+                }
+                let none = self.cnst_named("Lean.SourceInfo.none", &[]);
+                let k = self.name_to_expr(*k);
+                Ok(self.app_named("Lean.Syntax.node", &[], &[none, k, quoted]))
+            }
+            Node::Atom(val) => {
+                let s = self.quoted_str_lit(val);
+                Ok(self.app_named("Lean.mkAtom", &[], &[s]))
+            }
+            Node::Missing => err("invalid auto tactic, tactic is missing"),
+        }
+    }
+
+    /// `ToExpr (List α)` at universe 0: `List.cons α x (… (List.nil α))`.
+    fn list_to_expr(&mut self, ty: Expr, xs: &[Expr]) -> Expr {
+        let z = crate::level::LevelStore::ZERO;
+        let mut e = self.app_named("List.nil", &[z], &[ty]);
+        for &x in xs.iter().rev() {
+            e = self.app_named("List.cons", &[z], &[ty, x, e]);
+        }
+        e
+    }
+
+    fn quoted_str_lit(&mut self, s: &str) -> Expr {
+        let i = self.m.st().ex.strs.intern(s.into());
+        self.m.st().mk(E::Str(i))
+    }
+
+    fn app_named(&mut self, f: &str, us: &[crate::level::Level], args: &[Expr]) -> Expr {
+        let f = self.cnst_named(f, us);
+        self.m.st().apps(f, args)
+    }
+}

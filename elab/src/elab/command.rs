@@ -480,6 +480,27 @@ impl<C: Core> Elab<C> {
             let c = self.mk_flat_ctor(s)?;
             self.add_derived(c, exported, &[])?;
         }
+        // Lean's `addDefaults`: `S.x._default`, the default value as an abbreviation over the parameters and the
+        // fields it uses.
+        let lparams = self.m.env().get(s).map(|c| c.lparams.clone()).expect("the structure");
+        for (field, value) in std::mem::take(&mut self.struct_defaults) {
+            let proj = self.m.st().names.append(s, field);
+            let name = self.m.st().names.str(proj, "_default");
+            let ty = self.m.infer(value)?;
+            let ty = self.m.instantiate_mvars(ty);
+            let c = crate::env::Const { name, lparams: lparams.clone(), ty, kind: crate::env::Kind::Def { value, hints: crate::env::Hints::Abbrev }, unsafe_: false };
+            self.add_derived(c, exported, &[])?;
+            let (fj, dj) = (names(self, field), names(self, name));
+            if let Some(f) = fields.iter_mut().find(|f| f["name"] == fj) {
+                f["default"] = dj;
+            }
+        }
+        for (field, c) in std::mem::take(&mut self.struct_auto_params) {
+            let (fj, cj) = (names(self, field), names(self, c));
+            if let Some(f) = fields.iter_mut().find(|f| f["name"] == fj) {
+                f["autoParam"] = cj;
+            }
+        }
         let order: Vec<_> = order.iter().map(|&n| names(self, n)).collect();
         let rec = serde_json::json!({ "structure": names(self, s), "fieldNames": field_names, "fields": fields, "parents": parents, "resolutionOrder": order });
         self.new_entries.push(rec);
