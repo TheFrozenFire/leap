@@ -1365,6 +1365,7 @@ impl<C: Core> Elab<C> {
             return err("rfl: the types differ");
         }
         if !self.m.is_def_eq(a, b)? {
+            if std::env::var_os("LEAP_DBG_RFL").is_some() { eprintln!("DBGRFL {}\n  =?= {}", self.show(a), self.show(b)); }
             return err("rfl: the two sides are not definitionally equal");
         }
         let r = self.m.n(refl);
