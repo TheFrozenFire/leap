@@ -342,12 +342,13 @@ def FreshInvariant (W : World) (R : Reading V) : Prop :=
     (LeafSat W R Δ θ a ↔ LeafSat W R Δ (θ.bind k d x) a)
 
 /-- **Binder extension of satisfaction**: binding a variable fresh for the
-frame's local types to a member of a designated meaning of its domain keeps
+frame's local types to a member of a designated meaning of its domain, a
+type, keeps
 the frame satisfied, and the variable itself has satisfied leaves and
 satisfies its binder origin. -/
 def BinderSat (W : World) (R : Reading V) : Prop :=
   ∀ {history : Spec.DeclHistory} Δ θ k d x, SemWorld history W R → FrameSat W R Δ θ → LeafSat W R Δ θ d → d.Fresh k →
-    (∀ i l, Δ.locals i = some l → l.ty.Fresh k) → TypeMem W R Δ θ d x →
+    (∀ i l, Δ.locals i = some l → l.ty.Fresh k) → (∃ X, ValDenotes W R Δ θ d X ∧ IsTy X ∧ x ∈ˢ X) →
     FrameSat W R Δ (θ.bind k d x) ∧ LeafSat W R Δ (θ.bind k d x) (.rigidVar k d) ∧
       OriginSat W R Δ (θ.bind k d x) (.binder k d) (.rigidVar k d) x
 

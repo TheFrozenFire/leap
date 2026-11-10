@@ -126,7 +126,7 @@ theorem conv_structure_eta_loop_body (W : World) (names : verified_arena.Arena e
             obtain ⟨slot, hslot⟩ := Option.isSome_iff_exists.mp (Reads.isSome ha)
             rw [hg1.vals arg slot hslot]
             exact hua
-          have hatc := (((hq2 same rfl hsame).evidence trivial).grow hg3.locals).restrict
+          have hatc := (((hq2 same rfl hsame).conversionEvidence).grow hg3.locals).restrict
             (LocalOrigin.Refines.join huP huA)
           have hatt := hq3 b hr ht
           intro Δ'' hcur hoa hps hscope
@@ -140,7 +140,8 @@ theorem conv_structure_eta_loop_body (W : World) (names : verified_arena.Arena e
           have htail' : Derives W Δ'' (.etaConvFields X induct (iter.start.val + 1)
               (vs.drop (params.val + iter.start.val + 1))) := by
             simpa only [hf, hstart, Nat.add_assoc] using htail
-          exact .etaConvCons (by simpa only [hiv] using hproj) hcompare htail'
+          obtain ⟨dir, hf, hr⟩ := ConvD.oriented hcompare
+          exact .etaConvCons (dir := dir) (by simpa only [hiv] using hproj) hf hr htail'
         · repeat' (first | dsimp! at h | simp only [bind_ok, Aeneas.Std.bind_assoc] at h)
           cases Result.ok_injective h
           exact ⟨G2, Δ2, hg02, hf02, hi2, hs02, fun b hr ht => by cases hr; contradiction⟩

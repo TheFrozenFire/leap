@@ -176,14 +176,15 @@ theorem conv_lambdas_closure_body (W : World) (names : verified_arena.Arena env.
                 have hAppC := (((hatC.evidence trivial).grow hg25.locals).grow hg6.locals).restrict hright
                 have hTB := (((hatTB.grow hg4.locals).grow hg5.locals).grow hg6.locals).restrict hleft
                 have hTC := ((hatTC.grow hg5.locals).grow hg6.locals).restrict hright
-                have htypes := (((hq5 true rfl rfl).evidence trivial).grow hg6.locals).restrict
+                have htypes := (((hq5 true rfl rfl).conversionEvidence).grow hg6.locals).restrict
                   (LocalOrigin.Refines.join huTB4 huTC4)
                 intro Δ'' hcur ho hps hscope
                 have hTB' := hTB (Δ''.rescope Δ3.params Δ3.scope) hcur
                   (by simpa only [LocalOrigin.allows_rescope] using ho) rfl rfl
                 have hTC' := hTC (Δ''.rescope Δ3.params Δ3.scope) hcur
                   (by simpa only [LocalOrigin.allows_rescope] using ho) hf4.extends_.params.symm hf4.scope.symm
+                obtain ⟨dir, htForward, htReverse⟩ := ConvD.oriented (htypes Δ'' hcur ho)
                 exact ⟨B, C, hAppB Δ'' hcur ho, hAppC Δ'' hcur ho,
-                  .bodiesTyped hTB' hTC' (htypes Δ'' hcur ho), hconv Δ'' hcur ho hps hscope⟩
+                  .bodiesTyped (dir := dir) hTB' hTC' htForward htReverse, hconv Δ'' hcur ho hps hscope⟩
 
 end Kernel.Proof.Nbe

@@ -33,7 +33,7 @@ theorem convStep_prepend {W names G Δ self en G1 Δ1 x y a b out}
 /-- A Boolean verdict maps directly to a final conversion transition. -/
 theorem convDone_map {W names G Δ self out a b o key}
     (hp : EnginePost W names G Δ self out (fun Δ' G' _ r =>
-      r = true → AtOrigin G' o Δ' fun Δ'' => ConvD W Δ'' a b)) :
+      r = true → AtOrigin G' o Δ' fun Δ'' => ConvD W Δ'' a b ∨ ConvD W Δ'' b a)) :
     EnginePost W names G Δ self
       ((match out.1 with | .Ok b => .Ok (.Done b) | .Err e => .Err e), out.2)
       (ConvStepOut W key o a b) := by
@@ -92,7 +92,7 @@ theorem coldFallback_spec (W : World) (names : verified_arena.Arena env.NameKey)
       cases Result.ok_injective h
       exact ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun _ hr => by
         cases hr
-        exact fun ht Δ' hc ho hp hs => .convStructEta (hq1 true rfl rfl Δ' hc ho hp hs)⟩
+        exact fun ht Δ' hc ho hp hs => .inl (.convStructEta (hq1 true rfl rfl Δ' hc ho hp hs))⟩
     | false =>
       obtain ⟨⟨r2, en2⟩, hc2, h⟩ := bind_eq_ok h
       obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ :=
@@ -115,7 +115,7 @@ theorem coldFallback_spec (W : World) (names : verified_arena.Arena env.NameKey)
           have he' := he.restrict (G.reversePair_refines hux huy)
           exact ⟨G2, Δ2, hg02, hf02, hi2, hs02, fun _ hr => by
             cases hr
-            exact fun ht Δ' hc ho hp hs => .convStructEtaR (he' Δ' hc ho hp hs)⟩
+            exact fun ht Δ' hc ho hp hs => .inl (.convStructEtaR (he' Δ' hc ho hp hs))⟩
         | false =>
           obtain ⟨⟨r3, en3⟩, hc3, h⟩ := bind_eq_ok h
           obtain ⟨G3, Δ3, hg3, hf3, hi3, hs3, hq3⟩ :=

@@ -1,4 +1,8 @@
-import Proof.Spec.Read
+module
+
+public import Proof.Spec.Read
+
+@[expose] public section
 
 namespace Kernel.Proof.Native
 

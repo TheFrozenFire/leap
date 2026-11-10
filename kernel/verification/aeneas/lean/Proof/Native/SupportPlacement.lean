@@ -1,4 +1,8 @@
-import Proof.Native.Restriction
+module
+
+public import Proof.Native.Restriction
+
+@[expose] public section
 
 open ConLeche
 

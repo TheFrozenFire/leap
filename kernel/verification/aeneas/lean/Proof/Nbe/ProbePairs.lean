@@ -63,7 +63,8 @@ theorem probe_spines_loop1_body (W : World) (names : verified_arena.Arena env.Na
         have hlocal := hhead' (Δ'.restrictTo G1.locals) rfl (by cases o <;> exact hoa)
         have hhead'' : ElimPairD W Δ' (cx, cy) := by
           cases cx <;> cases cy <;> simp only [ElimPairD] at hlocal ⊢
-          · exact hlocal.unscoped trivial (by intro i l hl; rw [hc]; exact hg2.locals _ _ _ hl)
+          · exact hlocal.imp (fun h => h.unscoped trivial (by intro i l hl; rw [hc]; exact hg2.locals _ _ _ hl))
+              (fun h => h.unscoped trivial (by intro i l hl; rw [hc]; exact hg2.locals _ _ _ hl))
           · exact hlocal
         exact ⟨hhead'', ht' Δ' hc hoa hp hs⟩
       cases ex with
@@ -100,7 +101,7 @@ theorem probe_spines_loop1_body (W : World) (names : verified_arena.Arena env.Na
                   | true =>
                     repeat' (first | dsimp! at h | simp only [bind_ok, Aeneas.Std.bind_assoc, ite_true] at h)
                     exact recurse _ G1 Δ1 decided hg1 hf1 (hi1.probeStatus none false false) hs1
-                      (fun hd => ⟨hd, ((hq1 true rfl rfl).evidence trivial).restrict
+                      (fun hd => ⟨hd, ((hq1 true rfl rfl).conversionEvidence).restrict
                         (LocalOrigin.Refines.join (hux ax rfl) (huy ay rfl))⟩) h
                   | false =>
                     repeat' (first | dsimp! at h | simp only [bind_ok, Aeneas.Std.bind_assoc, ite_false] at h)

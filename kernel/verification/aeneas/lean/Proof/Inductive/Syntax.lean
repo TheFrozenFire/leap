@@ -1,7 +1,11 @@
-import ConLeche.Kernel.ExprOps
-import ConLeche.Kernel.Env
-import ConLeche.Denotes
-import Batteries.Data.List.Basic
+module
+
+public import ConLeche.Kernel.ExprOps
+public import ConLeche.Kernel.Env
+public import ConLeche.Denotes
+public import Batteries.Data.List.Basic
+
+@[expose] public section
 
 namespace Kernel.Proof.Inductive
 

@@ -71,7 +71,8 @@ theorem SpineCompletion.compare {W T o h fullX fullY xs ys cx cy codes}
   obtain ⟨he, ht⟩ := hp
   apply hcomp T' hg Δ hc ho _ ht
   cases cx <;> cases cy <;> simp only [ElimPairD] at he
-  · exact .spinesApp (dir := true) hs (fun _ => he) (fun h => Bool.noConfusion h)
+  · obtain ⟨dir, hf, hr⟩ := ConvD.oriented he
+    exact .spinesApp (dir := dir) hs hf hr
   · obtain ⟨rfl, rfl⟩ := he
     exact .spinesProj hs
 

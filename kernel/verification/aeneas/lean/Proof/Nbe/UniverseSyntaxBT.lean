@@ -272,11 +272,12 @@ private theorem scopeClaim {W Δ f} (exposure : StringExposureUniverse W) (h : D
   case strCtor hn hL hol holC happ ihL ihapp =>
     exact ihapp (UniverseVal.named holC (by simp)) ihL.1
   case stringIO hn ht => exact fun _ _ => .stringIO hn ht
-  case stringFull hn ht hs hL hol holC happ hv hc ht' ihL ihapp ihv ihc =>
+  case stringFull hn ht hs hL hol holC happ hv hc hc' ht' ihL ihapp ihv ihc ihc' =>
     have sC := ihapp (UniverseVal.named holC (by simp)) ihL.1
     exact fun ps sc => .stringFull hn ht hs (ihL.2 ps sc) hol holC
       (happ.unscoped trivial (fun _ _ h => h)) (ihv sC ps sc)
-      (hc.unscoped trivial (fun _ _ h => h)) ht'
+      (fun selected => (hc selected).unscoped trivial (fun _ _ h => h))
+      (fun selected => (hc' selected).unscoped trivial (fun _ _ h => h)) ht'
   case headRigid => exact fun _ _ _ => .headRigid
   case headLoc => exact fun _ _ _ => .headLoc
   case headConst hd hl hs ht iht =>

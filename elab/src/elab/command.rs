@@ -110,6 +110,9 @@ impl<C: Core> Elab<C> {
         if c.kind() == self.k.export {
             return self.elab_export(&c);
         }
+        if c.kind() == self.k.initialize {
+            return self.elab_initialize(&c);
+        }
         if let Some(r) = self.lean_meta_command(stx) {
             return r;
         }
@@ -140,7 +143,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `elabDeclaration` for a non-recursive `def`, `theorem` or `abbrev` of a file: the declaration named
     /// as `mkDeclName` does (the current namespace, `_root_`, `private`), elaborated, and its constants added as
     /// `addDecl` adds them, the auxiliary ones in their order around it.
-    fn file_declaration(&mut self, c: &Syntax) -> R<()> {
+    pub(super) fn file_declaration(&mut self, c: &Syntax) -> R<()> {
         let c = &if c.arg(1).kind() == self.k.instance { self.instance_decl(c)? } else { c.clone() };
         let mods = c.arg(0);
         let d = c.arg(1);
@@ -515,6 +518,7 @@ impl<C: Core> Elab<C> {
             // Taken up when the declaration is elaborated: whether importers see its body (the `Exported` its
             // constants are added with).
             "expose" | "no_expose" => return Ok(()),
+            "init" | "builtin_init" => return self.apply_init_attr(decl, inst),
             "reducible" => (crate::info::Red::Reducible, "reducible"),
             "irreducible" => (crate::info::Red::Irreducible, "irreducible"),
             "semireducible" => (crate::info::Red::Semireducible, "semireducible"),
@@ -524,7 +528,7 @@ impl<C: Core> Elab<C> {
             "default_instance" => return self.default_instance_attr(decl, inst),
             "simp" => return self.simp_attr(decl, inst),
             "defeq" => return self.defeq_attr(decl),
-            _ => return err(format!("attribute not supported: {name}")),
+            _ => return Err(self.unsupported_attribute(&name)),
         };
         if local {
             self.scope.local_red.push((decl, red));

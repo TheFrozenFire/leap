@@ -136,6 +136,11 @@ theorem Evidence.of_current {W T Δ f} (h : Derives W Δ f) (hu : f.Unscoped) (h
 theorem Evidence.restrict {W T a b f} (ho : a.Refines b) (h : Evidence W T a f) : Evidence W T b f :=
   fun Δ hc hΔ => h Δ hc (ho Δ hΔ)
 
+/-- Restricting an unordered comparison's origin preserves its actual direction. -/
+theorem ConversionEvidence.restrict {W T a b x y} (h : ConversionEvidence W T a x y)
+    (ho : a.Refines b) : ConversionEvidence W T b x y :=
+  fun Δ hc hΔ => h Δ hc (ho Δ hΔ)
+
 theorem ScopedEvidence.restrict {W G a b stamp f} (ho : a.Refines b)
     (h : ScopedEvidence W G a stamp f) : ScopedEvidence W G b stamp f := by
   obtain ⟨ps, hp, hf⟩ := h

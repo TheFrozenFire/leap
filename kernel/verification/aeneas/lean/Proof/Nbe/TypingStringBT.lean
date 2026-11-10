@@ -185,8 +185,9 @@ theorem string_type_body (W : World) (names : verified_arena.Arena env.NameKey)
                         have hd := hls Δ'' hc trivial hp hs
                         have happ := ((hatC.grow hg6.locals).grow hg7.locals).frameBT (hf6.trans hf7)
                         have hvt := (hatA.grow hg7.locals).frameBT hf7
-                        exact .stringFull hkn' hnτ hnode hd hkol hnOL (happ Δ'' hc trivial hp hs)
-                          (hvt Δ'' hc trivial hp hs) (hatConv Δ'' hc trivial hp hs) hnamedT
+                        obtain ⟨dir, hf, hr⟩ := ConvD.oriented (hatConv Δ'' hc trivial hp hs)
+                        exact .stringFull (dir := dir) hkn' hnτ hnode hd hkol hnOL (happ Δ'' hc trivial hp hs)
+                          (hvt Δ'' hc trivial hp hs) hf hr hnamedT
                       obtain ⟨⟨old, string_types⟩, hc8, h⟩ := bind_eq_ok h
                       cases Result.ok_injective h
                       have hi8 : Inv W G7 Δ7 names { en7 with s := { en7.s with string_types } } := by

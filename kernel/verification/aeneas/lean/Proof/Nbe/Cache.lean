@@ -23,15 +23,15 @@ def World.Closed (W : World) : Prop :=
   ∀ e n, W.node e = some n → ∀ c ∈ nodeChildren n, (W.node c).isSome
 
 /-- A later declaration world: the frozen terms, levels and declarations
-persist, the known constants and native operations are unchanged, and native
-authorization persists. A constant may become declared; its recorded class
+persist, the known constants are unchanged, native operations of installed
+definitions persist, and native authorization persists. A constant may become declared; its recorded class
 from before stays a fitting class. -/
 structure WorldExtends (W W' : World) : Prop where
   node : ∀ e n, W.node e = some n → W'.node e = some n
   level : ∀ j u, W.level j = some u → W'.level j = some u
   decl : ∀ n d, W.decl n = some d → W'.decl n = some d
   known : W'.known = W.known
-  natOp : W'.natOp = W.natOp
+  natOp : ∀ n, W.ClassIs n .Definition → W'.natOp n = W.natOp n
   authorized : ∀ n, W.authorized n → W'.authorized n
 
 namespace WorldExtends
@@ -223,8 +223,8 @@ theorem natPred_eq (hx : WorldExtends W W') : natPred W' = natPred W := by
 theorem natZero (hx : WorldExtends W W') {v} (h : NatZero W v) : NatZero W' v := by
   unfold NatZero at *; rw [hx.known]; exact h
 
-theorem natOp' (hx : WorldExtends W W') {n op} (h : W.natOp n = some op) : W'.natOp n = some op := by
-  rw [hx.natOp]; exact h
+theorem natOp' (hx : WorldExtends W W') {n op} (defined : W.ClassIs n .Definition) (h : W.natOp n = some op) : W'.natOp n = some op := by
+  rw [hx.natOp n defined]; exact h
 
 theorem nat_succ (hx : WorldExtends W W') {n} (h : W.known.nat_succ = some n) :
     W'.known.nat_succ = some n := by rw [hx.known]; exact h
@@ -250,7 +250,7 @@ theorem derives (hx : WorldExtends W W') (hc : W.Closed) {Δ f} (h : Derives W �
     | exact hx.named ‹_›
     | exact hx.natCtor ‹_›
     | exact hx.nativeResult ‹_›
-    | exact hx.natOp' ‹_›
+    | exact hx.natOp' ‹_› ‹_›
     | exact hx.authorized _ ‹_›
     | exact hx.agree_node hc ‹_› ‹_›
     | exact hx.sameClosure hc ‹_›

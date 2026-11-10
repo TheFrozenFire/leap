@@ -33,7 +33,7 @@ def SourceInference.mono {W W' frame frame' term result}
     extension := ⟨fun _ _ h => growth.node _ _ (source.extension.node _ _ h),
       fun _ _ h => growth.level _ _ (source.extension.level _ _ h),
       fun _ _ h => growth.decl _ _ (source.extension.decl _ _ h),
-      growth.known.trans source.extension.known, growth.natOp.trans source.extension.natOp,
+      growth.known.trans source.extension.known, fun n h => (growth.natOp n (source.extension.classIs h)).trans (source.extension.natOp n h),
       fun _ h => growth.authorized _ (source.extension.authorized _ h)⟩
     locals := ⟨locals.params.trans source.locals.params,
       fun _ _ h => locals.locals _ _ (source.locals.locals _ _ h)⟩ }
@@ -54,7 +54,7 @@ structure RuleApplicationEvidence (W : World) (frame : Ctx)
   expectedType : CVal
   actualEvaluated : EvalD W frame (.mk id []) actual actualType
   expectedEvaluated : EvalD W frame (.mk id []) expected expectedType
-  agreement : ConvD W frame actualType expectedType
+  agreement : ConvD W frame actualType expectedType ∨ ConvD W frame expectedType actualType
 
 private def sourceInference {names checker term result assignment type expression}
     (state : ConstructorState names checker)

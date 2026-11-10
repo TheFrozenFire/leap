@@ -319,7 +319,7 @@ theorem Derives.leafSat {W : World} {R : Reading V} {θ : Valuation V} {Δ f} (h
       (ihL hfl)
   | strCtor _ _ _ holC _ ihL iha => intro hfl; exact iha hfl (ls_named holC) (ihL hfl)
   | stringIO _ hn => intro _; exact ls_named hn
-  | stringFull _ hn _ _ _ _ _ _ _ _ _ _ _ _ => intro _; exact ls_named hn
+  | stringFull _ hn _ _ _ _ _ _ _ _ _ _ _ _ _ _ => intro _; exact ls_named hn
   | whnfRefl => intro _ hv; exact hv
   | whnfStep _ _ ihs ihw => intro hfl hv; exact ihw hfl (ihs hfl hv)
   | stepLocal _ _ ihev ihel =>
@@ -352,7 +352,7 @@ theorem Derives.leafSat {W : World} {R : Reading V} {θ : Valuation V} {Δ f} (h
   | litSame => intro _ hm; exact hm
   | litNat hc => intro _ _; exact ls_natCtor hc
   | litStr _ _ ihsc ihw => intro hfl _; exact ihw hfl (ihsc hfl)
-  | kCtor _ _ _ hta _ _ _ _ hcc _ _ _ ihv ihw ihel _ _ =>
+  | kCtor _ _ _ hta _ _ _ _ hcc _ _ _ _ ihv ihw ihel _ _ _ =>
     intro hfl hm
     exact ihel hfl (ls_named hcc) (elimsSat_appElims fun a ha =>
       ls_neutral_arg (ihw hfl (ihv hfl hm)) (appArgs_mem hta (List.mem_of_mem_take ha)))

@@ -14,6 +14,7 @@ pub mod elim;
 pub mod ext;
 pub mod goal;
 pub mod induction;
+pub mod initialize;
 pub mod instances;
 pub mod match_elab;
 pub mod matcher;

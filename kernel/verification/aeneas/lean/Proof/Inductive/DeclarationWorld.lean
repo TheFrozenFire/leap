@@ -144,7 +144,7 @@ theorem Insertions.declaration_world
     intro handle info found
     obtain ⟨raw, lookup, reading⟩ := matching.declLookup found
     exact environmentDeclarations_present (trace.retains _ _ lookup) (reading.mono growth)
-  refine ⟨target, ⟨fun _ _ h => h, fun _ _ h => h, oldBinding, rfl, rfl, fun _ h => .inl h⟩,
+  refine ⟨target, ⟨fun _ _ h => h, fun _ _ h => h, oldBinding, rfl, fun _ _ => rfl, fun _ h => .inl h⟩,
     rfl, rfl, rfl, ?_⟩
   refine ⟨matching.nameKeys.trans trace.nameKeys.symm, ?_, matching.levels, ?_, ⟨image, installed⟩,
     matching.known, ?_, fun _ h => .inr h, ?_, ?_, matching.storage, rfl, ?_,

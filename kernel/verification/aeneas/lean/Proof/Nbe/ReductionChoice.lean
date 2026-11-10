@@ -57,13 +57,15 @@ theorem ReductionChoice.next {W names G Δ self out G1 Δ1 en x y a b x' y'}
   cases hr
   refine ⟨a', b', hx', hy', hbx, hby, hux, huy, ?_⟩
   intro T ht Δ' hcurrent ho hconv
-  have hright : ConvD W Δ' a' b := by
+  have hright : ConvD W Δ' a' b ∨ ConvD W Δ' b a' := by
     rcases hdy with rfl | hd
     · exact hconv
-    · exact .convStepR (hd.grow ht Δ' hcurrent ho) hconv
+    · exact hconv.imp (Derives.convStepR (hd.grow ht Δ' hcurrent ho))
+        (Derives.convStepL (hd.grow ht Δ' hcurrent ho))
   rcases hdx with rfl | hd
   · exact hright
-  · exact .convStepL (hd.grow ht Δ' hcurrent ho) hright
+  · exact hright.imp (Derives.convStepL (hd.grow ht Δ' hcurrent ho))
+      (Derives.convStepR (hd.grow ht Δ' hcurrent ho))
 
 /-- Reducing both inputs returns their available reducts or continues if neither changes. -/
 noncomputable def reduceBothAction (fs : Proof.Core.Functions) : ConvAction := fun self x y => do
