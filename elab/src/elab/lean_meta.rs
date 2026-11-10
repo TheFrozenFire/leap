@@ -842,9 +842,12 @@ impl<C: Core> Elab<C> {
             _ => crate::modules::Exported::AsIs,
         };
         let c = crate::env::Const { name: d.name, lparams: d.lparams, ty, kind, unsafe_: false };
-        self.m.add_const(c.clone(), export);
-        self.register_name_prefixes(c.name)?;
-        self.effects.consts.push(c);
+        let name = c.name;
+        self.m.add_const(c, export);
+        self.register_name_prefixes(name)?;
+        // The environment's copy, whose terms outlive this command's.
+        let added = self.m.env().get(name).cloned().expect("a constant add_const added");
+        self.effects.consts.push(added);
         Ok(())
     }
 
