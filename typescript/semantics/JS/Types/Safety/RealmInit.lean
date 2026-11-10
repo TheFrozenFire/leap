@@ -1,4 +1,4 @@
-import JS.Types.Safety.Push
+import JS.Types.Safety.StringMethods
 import JS.Logic.Initial
 
 /-!
@@ -251,8 +251,8 @@ def realm? (s : State) : Bool :=
   methodAt? s i.stringIteratorPrototype (.ofString "next") "%StringIteratorPrototype%.next" &&
   Logic.objAt? s i.stringIteratorPrototype (fun o => o.proto == some i.iteratorPrototype && Logic.Lacks? o (.ofString "return")) &&
   ["push", "slice", "indexOf", "includes"].all (fun m => methodAt? s i.arrayPrototype (.ofString m) ("Array.prototype." ++ m)) &&
-  ["slice", "substring", "charCodeAt", "indexOf", "lastIndexOf", "includes", "startsWith", "endsWith"].all
-    (fun m => methodAt? s i.stringPrototype (.ofString m) ("String.prototype." ++ m)) &&
+  stringMethodNames.all (fun m => methodAt? s i.stringPrototype (.ofString m) ("String.prototype." ++ m)) &&
+  [i.objectPrototype, i.stringPrototype].all (fun l => Logic.objAt? s l (Logic.Lacks? · (.ofWellKnown .replace))) &&
   s.objs.toList.all fun o => match o.kind with
     | .closure _ => false
     | _ => true
@@ -400,7 +400,7 @@ which satisfies the library's contracts, and has no closures. -/
 theorem realm_ok (hc : Logic.CellsWF s) (h : realm? s = true) :
     StoreOK (realmStoreTy s) s ∧ LibraryOK (realmStoreTy s) s ∧ FragmentClosures s := by
   simp only [realm?, Bool.and_eq_true, and_assoc] at h
-  obtain ⟨hmath, hglob, hop, hap, hsp, hex, hvals, hnext, haip, hip, hsvals, hsnext, hsip, harr, hstr, hcl⟩ := h
+  obtain ⟨hmath, hglob, hop, hap, hsp, hex, hvals, hnext, haip, hip, hsvals, hsnext, hsip, harr, hstr, hsym, hcl⟩ := h
   obtain ⟨m, mo, hml, hmo, hmk, hme, hmp, hmlib, hmf⟩ := mathOK?_sound hmath
   obtain ⟨g, hg, hgi, hgv⟩ : ∃ g, s.env? s.globalEnv = some g ∧ g.indirect = [] ∧
       ∀ xv ∈ globals, ∃ b, g.vars.lookup xv.1 = some b ∧ globalValue? s xv.1 b.value = true := by
@@ -511,7 +511,7 @@ theorem realm_ok (hc : Logic.CellsWF s) (h : realm? s = true) :
       methodAt?_sound hmath hnext, hlacks haip, ⟨io, hio, by simpa using hio1, Logic.Lacks?_sound hio2⟩,
       methodAt?_sound hmath hsvals, methodAt?_sound hmath hsnext, hlacks hsip,
       ⟨ao, f, w, e, c, fo, gl, ge, gc, go, hao, hcp, hf, hfk, builtin_not_storage hmath hf hfk, hgp, hg', hgk,
-        builtin_not_storage hmath hg' hgk⟩, fun l hl o ho => ?_⟩
+        builtin_not_storage hmath hg' hgk⟩, fun l hl o ho => ?_, fun l hl o ho => ?_⟩
     · obtain ⟨b, hb, hbv⟩ := hgv (x, vt) (lookup_mem_beq hx)
       refine ⟨b, ⟨.here hg (by simp [hb]), g, hg, hb⟩, ?_⟩
       cases hv : b.value <;> simp_all [globalValue?, globalFnTy, Logic.builtinAt?]
@@ -519,6 +519,9 @@ theorem realm_ok (hc : Logic.CellsWF s) (h : realm? s = true) :
       rcases hl with rfl | rfl
       · rw [hoo] at ho; cases ho; exact hoNat
       · rw [hao] at ho; cases ho; exact haNat
+    · obtain ⟨o', ho', hp⟩ := Logic.objAt?_sound (List.all_eq_true.mp hsym l hl)
+      rw [ho] at ho'; cases ho'
+      exact Logic.Lacks?_sound hp
   refine ⟨hstore, ⟨hrealm, fun l name F hl => ?_, fun t ro m F hm => ?_, fun m F hm => ?_⟩, fun l o c ho hk => ?_⟩
   · rcases realmStoreTy_objs hl with ⟨_, h⟩ | ⟨_, _, _, _, _, _, hF, h⟩
     · cases h
@@ -528,8 +531,7 @@ theorem realm_ok (hc : Logic.CellsWF s) (h : realm? s = true) :
     have := List.all_eq_true.mp harr m (by rcases arrayMethod_name hm with rfl | rfl | rfl | rfl <;> simp)
     exact methodAt?_sound hmath this
   · refine ⟨"String.prototype." ++ m, ?_, builtinOK_stringMethod hm⟩
-    have := List.all_eq_true.mp hstr m (by
-      rcases stringMethod_name hm with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp)
+    have := List.all_eq_true.mp hstr m (stringMethod_name hm)
     exact methodAt?_sound hmath this
   · have hmem : o ∈ s.objs.toList := by
       simp only [State.obj?] at ho

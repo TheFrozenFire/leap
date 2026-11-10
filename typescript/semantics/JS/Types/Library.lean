@@ -20,6 +20,8 @@ def numberFn : Ty := .fn [] .unknown [.number] none .number
 
 def optNumber : Ty := .union [.number, .undefined]
 
+def optString : Ty := .union [.string, .undefined]
+
 /-- The methods of `Math` typed code may call, read-only. -/
 def mathFields : List Field :=
   (["abs", "floor", "ceil", "round", "trunc", "sign"].map fun f => (f, ⟨true, false⟩, numberFn)) ++
@@ -58,13 +60,28 @@ def arrayMethod (t : Ty) (ro : Bool) : String → Option Ty
   | "includes" => some (.fn [] (.array t true) [t, optNumber] none .boolean)
   | _ => none
 
-/-- The type of a method of a string. -/
+/-- The type of a method of a string. `replace` and `replaceAll` replace strings by strings; case
+conversion is not admitted, since the semantics converts only ASCII strings. -/
 def stringMethod : String → Option Ty
   | "slice" | "substring" => some (.fn [] .string [optNumber, optNumber] none .string)
   | "charCodeAt" => some (.fn [] .string [optNumber] none .number)
   | "indexOf" | "lastIndexOf" => some (.fn [] .string [.string, optNumber] none .number)
   | "includes" | "startsWith" | "endsWith" => some (.fn [] .string [.string, optNumber] none .boolean)
+  | "charAt" => some (.fn [] .string [optNumber] none .string)
+  | "codePointAt" => some (.fn [] .string [optNumber] none optNumber)
+  | "at" => some (.fn [] .string [optNumber] none optString)
+  | "trim" | "trimStart" | "trimEnd" => some (.fn [] .string [] none .string)
+  | "padStart" | "padEnd" => some (.fn [] .string [.number, optString] none .string)
+  | "repeat" => some (.fn [] .string [.number] none .string)
+  | "concat" => some (.fn [] .string [] (some .string) .string)
+  | "replace" | "replaceAll" => some (.fn [] .string [.string, .string] none .string)
   | _ => none
+
+/-- The names of the admitted string methods. -/
+def stringMethodNames : List String :=
+  ["slice", "substring", "charCodeAt", "indexOf", "lastIndexOf", "includes", "startsWith", "endsWith",
+    "charAt", "codePointAt", "at", "trim", "trimStart", "trimEnd", "padStart", "padEnd", "repeat",
+    "concat", "replace", "replaceAll"]
 
 /-- The type of a method called on a value of type `t`: a function-typed property of an object
 type, or an admitted array or string method. -/
