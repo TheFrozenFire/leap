@@ -3081,7 +3081,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// The discrimination tree path of the left side of a theorem's equation.
-    fn thm_keys(&mut self, val: Expr) -> R<Option<(Vec<crate::meta::discr::Key>, bool)>> {
+    pub(super) fn thm_keys(&mut self, val: Expr) -> R<Option<(Vec<crate::meta::discr::Key>, bool)>> {
         let s = self.m.save();
         self.m.enter_depth();
         let r = (|| {
