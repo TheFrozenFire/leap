@@ -137,16 +137,21 @@ impl Meta {
 
     // Easy cases and whnfCore.
 
-    /// Whether the let variable `x` unfolds (`zetaDelta`, or `x` in `zetaDeltaSet`).
-    fn unfolds_let(&self, x: u32) -> bool {
-        self.zeta_delta || self.zeta_delta_set.contains(&x)
+    /// Whether the let variable `x` unfolds (`zetaDelta`, or `x` in `zetaDeltaSet`), noted when tracked
+    /// (`trackZetaDelta`).
+    fn unfolds_let(&mut self, x: u32) -> bool {
+        let r = self.zeta_delta || self.zeta_delta_set.contains(&x);
+        if r && let Some(t) = &mut self.zeta_tracked {
+            t.insert(x);
+        }
+        r
     }
 
     pub fn whnf_core(&mut self, e: Expr) -> Expr {
         match self.st.get(e) {
             E::Pi(..) | E::Lam(..) | E::Sort(_) | E::Nat(_) | E::BigNat(_) | E::Str(_) | E::BVar(_) | E::Const(..) => e,
-            E::FVar(x) => match self.fvars[x as usize].val {
-                Some(v) if !self.fvars[x as usize].nondep && self.unfolds_let(x) => self.whnf_core(v),
+            E::FVar(x) => match self.fvars[x as usize].val.filter(|_| !self.fvars[x as usize].nondep) {
+                Some(v) if self.unfolds_let(x) => self.whnf_core(v),
                 _ => e,
             },
             E::MVar(m) => match self.assignment(m) {
@@ -1024,8 +1029,8 @@ impl Meta {
         }
         match self.st.get(e) {
             E::Pi(..) | E::Lam(..) | E::Sort(_) | E::Nat(_) | E::BigNat(_) | E::Str(_) | E::BVar(_) => return e,
-            E::FVar(x) => match self.fvars[x as usize].val {
-                Some(v) if !self.fvars[x as usize].nondep && self.unfolds_let(x) => return self.whnf(v),
+            E::FVar(x) => match self.fvars[x as usize].val.filter(|_| !self.fvars[x as usize].nondep) {
+                Some(v) if self.unfolds_let(x) => return self.whnf(v),
                 _ => return e,
             },
             E::MVar(m) => match self.assignment(m) {

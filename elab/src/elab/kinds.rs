@@ -147,6 +147,7 @@ kinds! {
     term_if_then_else = "termIfThenElse",
     term_dep_if_then_else = "termDepIfThenElse",
     letrec = "Lean.Parser.Term.letrec",
+    let_rec_decls = "Lean.Parser.Term.letRecDecls",
     let_eqns_decl = "Lean.Parser.Term.letEqnsDecl",
     dynamic_quot = "Lean.Parser.Term.dynamicQuot",
     elab_to_syntax = "Lean.Parser.Term.elabToSyntax",

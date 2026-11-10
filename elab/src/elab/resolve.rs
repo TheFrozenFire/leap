@@ -293,6 +293,10 @@ impl<C: Core> Elab<C> {
                 _ => None,
             })
             .collect();
+        // A section variable a quotation captured (its unique name preresolved), ahead of global declarations.
+        if let Some((x, fs)) = pres.iter().find_map(|(d, fs)| self.section_fvars.iter().find(|(u, _)| u == d).map(|&(_, x)| (x, fs.clone()))) {
+            return Ok(vec![(x, fs)]);
+        }
         let cands = if pres.is_empty() { self.resolve_global(n) } else { pres };
         let cands: Vec<(Name, Vec<Name>)> = cands.into_iter().filter(|(c, _)| self.exists(*c)).collect();
         let mut out = Vec::new();

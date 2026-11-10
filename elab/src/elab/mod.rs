@@ -34,6 +34,7 @@ pub mod norm_cast;
 pub mod norm_cast_attr;
 pub mod kinds;
 pub mod lean_meta;
+pub mod let_rec;
 pub mod notation;
 pub mod omega;
 pub mod omega_tac;
@@ -156,6 +157,10 @@ pub struct Elab<C: Core> {
     pub parser_view: Option<syntax_cmds::elab_host::ParserView>,
     /// The hygienic names the syntax commands' expansions have made.
     pub syntax_fresh: u64,
+    /// Lean's `sectionFVars`: the section variables' unique names (`varUIds`) with their locals in the declaration.
+    pub section_fvars: Vec<(Name, Expr)>,
+    /// Lean's `letRecsToLift`: the `let rec` blocks registered, in registration order.
+    pub let_recs_to_lift: Vec<Vec<let_rec::LetRecToLift>>,
     pub pending: Pending,
     pub synth: Synth,
     /// Universe names usable in the declaration, in order.
@@ -258,6 +263,8 @@ impl<C: Core> Elab<C> {
             effects: command::CommandEffects::default(),
             parser_view: None,
             syntax_fresh: 0,
+            section_fvars: Vec::new(),
+            let_recs_to_lift: Vec::new(),
             pending: Pending::new(),
             synth: Synth::default(),
             level_names: Vec::new(),

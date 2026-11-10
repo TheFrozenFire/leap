@@ -237,6 +237,8 @@ pub struct Meta {
     pub zeta_delta_set: FxHashSet<u32>,
     /// The caches of each `zeta_delta` setting (with an empty `zeta_delta_set`) while the other one runs.
     zeta_stash: [Option<(inst::Caches, Box<[(u32, u32, u64, Transparency)]>)>; 2],
+    /// Lean's `zetaDeltaFVarIds` under `trackZetaDelta`: the let variables `whnf` unfolded.
+    zeta_tracked: Option<FxHashSet<u32>>,
     /// Inside match reduction below default transparency (Lean's `canUnfoldAtMatcher`).
     pub at_matcher: bool,
     pub cfg: defeq::Cfg,
@@ -378,6 +380,7 @@ impl Meta {
             zeta_delta: true,
             zeta_delta_set: FxHashSet::default(),
             zeta_stash: [None, None],
+            zeta_tracked: None,
             at_matcher: false,
             cfg: defeq::Cfg::default(),
             opts: Opts::default(),
@@ -460,6 +463,7 @@ impl Meta {
         self.zeta_delta = true;
         self.zeta_delta_set.clear();
         self.zeta_stash = [None, None];
+        self.zeta_tracked = None;
         self.synth = synth::State::default();
         self.found = Default::default();
         self.fvbound.clear();
@@ -1013,6 +1017,27 @@ impl Meta {
         }
         self.zeta_delta = saved.on;
         self.zeta_delta_set = saved.set;
+    }
+    /// Lean's `withTrackingZetaDelta`: `f`'s result and the let variables `whnf` unfolded in it, on fresh caches so
+    /// that no cached result hides an unfolding.
+    pub fn with_zeta_delta_tracking<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> (T, FxHashSet<u32>) {
+        let fuel = self.caches.fuel;
+        let caches = std::mem::take(&mut self.caches);
+        self.caches.fuel = fuel;
+        let memo = std::mem::replace(&mut self.whnf_memo, vec![(0, 0, 0, Transparency::Default); 1 << IMV_MEMO_BITS].into_boxed_slice());
+        let infer_memo = std::mem::replace(&mut self.infer_memo, vec![(0, 0, 0); 1 << IMV_MEMO_BITS].into_boxed_slice());
+        let outer = self.zeta_tracked.replace(FxHashSet::default());
+        let r = f(self);
+        let set = std::mem::replace(&mut self.zeta_tracked, outer).unwrap_or_default();
+        if let Some(o) = &mut self.zeta_tracked {
+            o.extend(set.iter().copied());
+        }
+        let fuel = self.caches.fuel;
+        self.caches = caches;
+        self.caches.fuel = fuel;
+        self.whnf_memo = memo;
+        self.infer_memo = infer_memo;
+        (r, set)
     }
     /// Run `f` with the current local context restored afterwards.
     pub fn scoped<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
