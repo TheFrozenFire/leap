@@ -103,6 +103,8 @@ pub enum UnfoldPre {
     Delta(Name),
     /// `zetaDeltaFVars`: every occurrence of the `let` variable; no proof.
     Local(u32),
+    /// `split`'s `simpMatchCore`: an application of the matcher reduced, or else rewritten by its equation.
+    Match { matcher: Name, eqn: Name },
 }
 
 /// The proof of a local theorem: a constant (instantiated with fresh universe levels at each
@@ -408,6 +410,25 @@ impl<C: Core> Elab<C> {
                     let d = self.m.fdecl(x);
                     let v = if d.nondep { e } else { d.val.unwrap_or(e) };
                     return Ok(Step::Done(SRes::same(self.replace_fvar(e, x, v))));
+                }
+                UnfoldPre::Match { matcher, eqn } => {
+                    let f = self.m.st_ref().app_fn(e);
+                    if self.m.st_ref().const_name(f) != Some(matcher) {
+                        return Ok(Step::Continue(None));
+                    }
+                    // `reduceRecMatcher?`, then the equation at reducible transparency.
+                    if let crate::meta::whnf::Matcher::Reduced(r) = self.m.reduce_matcher(e) {
+                        return Ok(Step::Done(SRes::same(r)));
+                    }
+                    let old = self.m.transparency();
+                    self.m.set_transparency(T::Reducible);
+                    let rfl = self.m.info().defeq.contains(&eqn);
+                    let r = self.try_theorem(ctx, e, LocalProof::Const(eqn), false, rfl, 0);
+                    self.m.set_transparency(old);
+                    return Ok(match r? {
+                        Some(r) => Step::Done(r),
+                        None => Step::Continue(None),
+                    });
                 }
                 UnfoldPre::EqDef { .. } => {}
             }
