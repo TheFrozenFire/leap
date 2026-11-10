@@ -661,23 +661,47 @@ impl Input {
         };
         self.declaration(d, value, c == Constant::Theorem)
     }
-    /// Add an axiom, definition, opaque constant or theorem and queue it for
-    /// checking.
-    pub(crate) fn declaration(&mut self, mut d: Decl, value: Option<Expr>, theorem: bool) -> Result<()> {
+    /// Install a plain declaration. Safe entries are queued for typing;
+    /// unsafe and partial entries receive structural checks and remain
+    /// uninterpreted, with their flags retained for the evaluator's use guard.
+    pub(crate) fn declaration(
+        &mut self,
+        mut d: Decl,
+        value: Option<Expr>,
+        theorem: bool,
+    ) -> Result<()> {
         if self.env.decls.contains_key(&d.name) {
             return Err(
                 format!("duplicate declaration {}", self.env.names[d.name as usize]).into(),
             );
         }
-        if d.unsafe_ || d.partial {
-            return Err("unsafe or partial declaration".into());
-        }
-        self.check_dependencies(d.ty)?;
-        if let Some(value) = value {
-            self.check_dependencies(value)?;
+        let uninterpreted = d.unsafe_ || d.partial;
+        if uninterpreted {
+            self.check_uninterpreted_expr(d.ty, &d.params, None)?;
+            if let Some(value) = value {
+                let recursive = if matches!(d.kind, Kind::Definition { .. }) {
+                    Some(d.name)
+                } else {
+                    None
+                };
+                self.check_uninterpreted_expr(value, &d.params, recursive)?;
+            }
+        } else {
+            self.check_dependencies(d.ty)?;
+            if let Some(value) = value {
+                self.check_dependencies(value)?;
+            }
         }
         if matches!(d.kind, Kind::Opaque) && d.identity.is_none() {
-            d.identity = Some(std::sync::Arc::new(crate::env::Identity::Body { value: value.expect("opaque body"), theorem }));
+            d.identity = Some(std::sync::Arc::new(crate::env::Identity::Body {
+                value: value.expect("opaque body"),
+                theorem,
+            }));
+        }
+        if uninterpreted {
+            self.env.insert(d)?;
+            self.count += 1;
+            return Ok(());
         }
         self.jobs.push(Job {
             decl: d.clone(),
@@ -689,6 +713,82 @@ impl Input {
             self.submit()?;
         }
         self.count += 1;
+        Ok(())
+    }
+    /// Validate closed syntax, universe arguments and declared dependencies
+    /// without inferring types or evaluating terms. A recursive definition's
+    /// own name is in scope only in its body, at its declared universe arity.
+    fn check_uninterpreted_expr(
+        &self,
+        root: Expr,
+        params: &[Name],
+        recursive: Option<Name>,
+    ) -> Result<()> {
+        let meta = self.t.meta[root as usize];
+        if meta.loose != 0 || meta.free != 0 {
+            return Err("declaration contains loose bound variables or free locals".into());
+        }
+        let mut seen = FxHashSet::default();
+        let mut todo = vec![root];
+        while let Some(expr) = todo.pop() {
+            if !seen.insert(expr) {
+                continue;
+            }
+            match &self.t.nodes[expr as usize] {
+                Node::Sort(level) => {
+                    if !self.t.u.level_allowed(*level, params) {
+                        return Err("undeclared universe parameter".into());
+                    }
+                }
+                Node::Const(name, levels) => {
+                    if self.env.names.try_get(*name as usize).is_none() {
+                        return Err("unknown name handle".into());
+                    }
+                    let arity = if recursive == Some(*name) {
+                        params.len()
+                    } else {
+                        self.env.get(*name)?.params.len()
+                    };
+                    if arity != levels.len() {
+                        return Err("universe arity mismatch".into());
+                    }
+                    for level in levels.iter() {
+                        if !self.t.u.level_allowed(*level, params) {
+                            return Err("undeclared universe parameter".into());
+                        }
+                    }
+                }
+                Node::Pi(a, b) | Node::Lam(a, b) | Node::App(a, b) => {
+                    todo.push(*a);
+                    todo.push(*b);
+                }
+                Node::Let(a, b, c) => {
+                    todo.push(*a);
+                    todo.push(*b);
+                    todo.push(*c);
+                }
+                Node::Proj(name, _, argument) => {
+                    if self.env.names.try_get(*name as usize).is_none() {
+                        return Err("unknown name handle".into());
+                    }
+                    self.env.get(*name)?;
+                    todo.push(*argument);
+                }
+                Node::Nat(_) => self.literal_dependencies(&["Nat", "Nat.zero", "Nat.succ"])?,
+                Node::Str(_) => self.literal_dependencies(&[
+                    "String",
+                    "String.ofList",
+                    "Char",
+                    "Char.ofNat",
+                    "List.nil",
+                    "List.cons",
+                    "Nat",
+                    "Nat.zero",
+                    "Nat.succ",
+                ])?,
+                Node::Bound(_) | Node::Free(_) => {}
+            }
+        }
         Ok(())
     }
     /// Read the theorem or safe definition at the start of `rest`, if its

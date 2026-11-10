@@ -3,7 +3,9 @@
 //! Construct names through `input.env` and expressions and universes through
 //! `input.t`. Handles and every handle embedded in a node belong to that input;
 //! they must remain stored while declarations refer to them. `declare` queues
-//! ordinary declarations. A sequence is accepted only after `flush` succeeds;
+//! safe ordinary declarations; unsafe and partial declarations are installed
+//! as uninterpreted entries after structural validation, without typing.
+//! Safe declarations cannot use either kind. A sequence is accepted only after `flush` succeeds;
 //! roll back an active [`crate::parse::Checkpoint`] if declaring or flushing
 //! fails, or discard the input. Declaration candidates are installed before
 //! their checks finish; failure does not remove them automatically.
@@ -158,8 +160,11 @@ impl Input {
     }
 
     /// Declare using this input's interned handles. This has the same safety,
-    /// scope, dependency and typing checks as the NDJSON reader. Ordinary
+    /// scope, dependency and typing checks as the NDJSON reader. Safe ordinary
     /// declarations are queued: call [`Input::flush`] to obtain their verdict.
+    /// Unsafe and partial plain declarations are installed after validating
+    /// closed syntax, universe parameters and dependency scope, without a
+    /// typing job. Their bodies never unfold and safe declarations cannot use them.
     /// Identical existing declarations are no-ops, including their count and
     /// queue; differing content or partially present mutual blocks is an error.
     /// Inductive blocks retain all generated recursors and their terms.

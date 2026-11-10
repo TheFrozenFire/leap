@@ -188,9 +188,9 @@ theorem pure_imul {f₁ f₂ : σ → Option Int} (h₁ : SimPure Δ scs e₁ f�
     simp only [binaryQ, Enc.enc, toNumberP, Option.bind_some, Option.map_some, Option.some.injEq,
       Value.number.injEq]
     rw [Number.mul_ofInt a b oa ob hs]
-    have : ¬ ((a * b = 0 && (decide (a < 0) != decide (b < 0))) = true) := by
-      simpa using hz
-    simp [this]
+    have hz' : ¬(a * b = 0 ∧ ¬(a < 0 ↔ b < 0)) := by simpa [decide_eq_decide] using hz
+    simp only [Bool.and_eq_true, decide_eq_true_eq, bne_iff_ne, ne_eq, decide_eq_decide]
+    simp [hz']
 
 /-- `e >> 1`. -/
 theorem pure_isar1 {f₁ : σ → Option Int} (h₁ : SimPure Δ scs e₁ f₁) {n : Number}

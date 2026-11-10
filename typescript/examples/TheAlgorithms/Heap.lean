@@ -579,7 +579,7 @@ theorem extract_step {s : State} {l : Loc} {h : MinHeap} {xs : List JS.Number} {
 from a world that extends the realm with the class's constructor and environment, each call
 completes, the extractions with these values. -/
 theorem insert_extract_001 {s : State} {F : Loc} (hw : World s) (hrw : World realm) (hx : Extends realm s)
-    (hctor : CtorAt realm F P (plainFields [.string (JS.JSString.ofString "heap")]) (.function «MinHeap.constructor».fn) cenv)
+    (hctor : CtorFieldsAt realm F P [] [.string (JS.JSString.ofString "heap")] (.function «MinHeap.constructor».fn) cenv)
     (henv : «MinHeap_Env» s cenv realm P f₁ f₂ f₃ f₄ f₅ f₆ f₇ f₈ f₉ f₁₀ f₁₁ f₁₂ mo) (hcenv : cenv < s.envs.size) :
     Total (construct · (.object F) [] (.object F)) ⟨fun v s₁ => ∃ l, v = .object l ∧
       Total (callFunction · (.object f₄) (.object l) [.number (JS.Number.ofInt 0)]) ⟨fun _ s₂ =>

@@ -201,6 +201,18 @@ end SM
 
 /-! ## Checked integer operations -/
 
+/-- `k < b` on integers, decided for a nonnegative `k` by `k.toNat < b.toNat`: the instance of the
+models' bounds and of what `simp` makes of them. `Int.decLt` decides `0 ≤ b - (k + 1)`, which the
+kernel computes for `k = ↑n` and a literal `b` by `Nat.sub (n + 1) b`, a recursion on `b` that
+exceeds the kernel's depth for array bounds; this instance compares `n` with `b.toNat` and stops
+at the variable `n`. -/
+instance (priority := high) decLtLit (k b : Int) : Decidable (k < b) :=
+  if h : 0 ≤ k then decidable_of_iff (k.toNat < b.toNat) (by omega) else Int.decLt k b
+
+/-- A decision of `k < b` by `Int.decLt`, as lemmas outside the models state it, is the models'. -/
+@[simp] theorem decide_intDecLt (k b : Int) : @decide (k < b) (Int.decLt k b) = decide (k < b) :=
+  decide_eq_decide.2 Iff.rfl
+
 /-- An integer exactly representable as a Number, beyond which a model is stuck. -/
 @[inline] def safe (k : Int) : Option Int := if k.natAbs ≤ 2^53 then some k else none
 
