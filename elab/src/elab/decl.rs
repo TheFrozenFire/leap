@@ -96,10 +96,9 @@ impl<C: Core> Elab<C> {
             let prev = self.m.info_mut().red.insert(d.name, r);
             self.aux_restore.push(AuxRestore::Red(d.name, prev));
         }
-        // With `Elab.async`, as a file build runs (the corpus's replay does not), `addDecl` checks in a task and
-        // `compileDecls` compiles in one (a definition's), each forking the declaration name generator (`wrapAsync`'s
-        // `mkChild`), which moves its index past one more.
-        if self.in_file {
+        // With `Elab.async`, `addDecl` checks in a task and `compileDecls` compiles in one (a definition's), each
+        // forking the declaration name generator (`wrapAsync`'s `mkChild`), which moves its index past one more.
+        if self.m.opts().elab_async {
             self.aux_name_idx += match d.kind {
                 AuxKind::Thm | AuxKind::ExposedThm => 1,
                 AuxKind::Def(_) | AuxKind::Opaque => 2,
@@ -668,10 +667,10 @@ impl<C: Core> Elab<C> {
             bfvars = xs;
             f.map(|f| self.m.fvar_id(f))
         };
-        // Lean's `elabAsync`: a file build (`Elab.async`) elaborates a theorem's proof on a branch, the declaration
+        // Lean's `elabAsync`: with `Elab.async`, a theorem's proof is elaborated on a branch, the declaration
         // name generator forked (`mkChild`) when the header has no metavariables.
         let header_now = self.m.instantiate_mvars(header);
-        let fork = self.in_file && kind == DeclKind::Theorem && !self.m.st_ref().ex.has_any_mvar(header_now);
+        let fork = self.m.opts().elab_async && kind == DeclKind::Theorem && !self.m.st_ref().ex.has_any_mvar(header_now);
         // The branch's additions to `auxLemmasExt` (`asyncMode := .local`) are discarded with the branch.
         let parent = fork.then(|| {
             let p = (self.aux_name_idx, self.aux_name_parents.clone(), self.module_aux_lemmas.len());
