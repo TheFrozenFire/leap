@@ -219,12 +219,21 @@ impl Renaming<'_> {
 pub fn constants(st: Store, stock: &[u8], ours: &[u8]) -> (Store, Report) {
     let (st, s) = crate::ingest::read_module(st, stock);
     let (st, o) = crate::ingest::read_module(st, ours);
+    let r = declarations(&st, &s, &o, &[]);
+    (st, r)
+}
+
+/// Structural comparison in a shared store, extending an established hygienic renaming.
+pub fn declarations(st: &Store, s: &[Const], o: &[Const], renamed: &[(Name, Name)]) -> Report {
     let mut r = Report::default();
     {
         let by_name: FxHashMap<Name, &Const> = o.iter().map(|c| (c.name, c)).collect();
         let stock_names: FxHashSet<Name> = s.iter().map(|c| c.name).collect();
         let mut paired: FxHashSet<Name> = FxHashSet::default();
-        let mut rn = Renaming { st: &st, map: FxHashMap::default(), inv: FxHashMap::default(), seen: FxHashSet::default(), trail: Vec::new() };
+        let mut rn = Renaming { st, map: FxHashMap::default(), inv: FxHashMap::default(), seen: FxHashSet::default(), trail: Vec::new() };
+        for &(a, b) in renamed {
+            assert!(rn.name(a, b), "an injective hygienic renaming");
+        }
         let mut pending: Vec<&Const> = s.iter().collect();
         loop {
             let before = pending.len();
@@ -264,7 +273,7 @@ pub fn constants(st: Store, stock: &[u8], ours: &[u8]) -> (Store, Report) {
         r.renamed = rn.map.iter().filter(|(a, b)| a != b).map(|(&a, &b)| (a, b)).collect();
         r.renamed.sort_by_key(|&(a, _)| st.names.display(a).to_string());
     }
-    (st, r)
+    r
 }
 
 /// `v` as JSON with each object's keys in order.
@@ -292,6 +301,12 @@ fn rename(v: serde_json::Value, to: &FxHashMap<String, serde_json::Value>) -> se
         Value::Object(o) => Value::Object(o.into_iter().map(|(k, x)| (k, rename(x, to))).collect()),
         v => v,
     }
+}
+
+/// Ordered exported data, with the constants' hygienic renaming applied to stock's names.
+pub fn ordered_records(names: &crate::name::Names, stock: &serde_json::Value, ours: &serde_json::Value, r: &Report) -> bool {
+    let to = r.renamed.iter().map(|&(a, b)| (canonical(&crate::run::name_json(names, a)), crate::run::name_json(names, b))).collect();
+    canonical(&rename(stock.clone(), &to)) == canonical(ours)
 }
 
 /// The check of the elaboration-data records, JSON lines compared as values, stock's names renamed as the constants'

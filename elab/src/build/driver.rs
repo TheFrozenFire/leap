@@ -20,7 +20,7 @@ use std::path::Path;
 
 /// How far a module got.
 enum Status {
-    Built { equivalent: bool, renamed: usize, first_difference: Option<String> },
+    Built { equivalent: bool, renamed: usize, first_difference: Option<String>, constants: usize, kernel_loaded: bool, compatibility: super::compat::Evidence },
     Failed { stage: &'static str, command: Option<usize>, line: Option<usize>, kind: Option<String>, reason: String },
     Blocked { by: String },
 }
@@ -79,13 +79,16 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     // `lake build` runs Lean's command line, which sets `Elab.async` where the project leaves it unset.
     m.project_opts.set("Elab.async", "true");
     let e = crate::elab::Elab::new(m);
-    let mut cx = Cx { e, ps, export: pexport, unloaded, stock_export: export.to_path_buf(), stock_meta: meta.to_path_buf(), out: out.to_path_buf() };
+    let mut cx = Cx { e, ps, export: pexport, unloaded, stock_export: export.to_path_buf(), stock_meta: meta.to_path_buf(),
+        stock_parse, visibility, out: out.to_path_buf() };
     // Parsers written in Lean run on the meta layer, for the elaborator, which stays in `cx` from here on.
     cx.ps.g.lean = Some(std::rc::Rc::new(crate::elab::syntax_cmds::lean_parsers::ElabLeanParsers::new(&mut cx.e)));
     let mut status = std::io::BufWriter::new(std::fs::File::create(out.join("status.jsonl")).expect("status.jsonl"));
     // Whether each module is in the environment (ours or its stand-in), and whether its import closure holds a stand-in.
     let mut present = vec![false; layout.names.len()];
     let mut on_stand_ins = vec![false; layout.names.len()];
+    let mut kernel_chains = vec![false; layout.names.len()];
+    let mut compatibility_chains = vec![super::compat::Outcome::Unchecked; layout.names.len()];
     for k in layout.deps..layout.names.len() {
         if !selected[k] {
             continue;
@@ -106,14 +109,21 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         present[k] = matches!(s, Status::Built { .. });
         let mut stood_in = None;
         if let Status::Failed { .. } = s {
-            let parse = stock_parse.remove(m).unwrap_or_default();
-            let r = stand_in(&mut cx, m, layout.stock[k], &visibility[layout.stock[k]], start, parse);
+            let parse = cx.stock_parse.remove(m).unwrap_or_default();
+            let visibility = cx.visibility[layout.stock[k]].clone();
+            let r = stand_in(&mut cx, m, layout.stock[k], &visibility, start, parse);
             present[k] = r.is_ok();
             stood_in = Some(r.err());
         }
         let line = match s {
-            Status::Built { equivalent, renamed, first_difference } => {
-                json!({"module": m, "status": "built", "equivalent": equivalent, "renamed": renamed, "firstDifference": first_difference})
+            Status::Built { equivalent, renamed, first_difference, constants, kernel_loaded, compatibility } => {
+                kernel_chains[k] = kernel_loaded && !upstream && project_imports().all(|j| kernel_chains[j]);
+                compatibility_chains[k] = if upstream { super::compat::Outcome::Unchecked } else {
+                    project_imports().fold(compatibility.status, |s, j| s.combine(compatibility_chains[j]))
+                };
+                json!({"module": m, "status": "built", "equivalent": equivalent, "renamed": renamed, "firstDifference": first_difference,
+                    "kernelCheck": {"status": if !kernel_loaded { "unchecked" } else if constants == 0 { "vacuous" } else { "passed" }, "constants": constants},
+                    "kernelOwnImports": kernel_chains[k], "compatibility": compatibility, "compatibilityChain": compatibility_chains[k]})
             }
             Status::Failed { stage, command, line, kind, reason } => {
                 json!({"module": m, "status": "failed", "stage": stage, "command": command, "line": line, "kind": kind, "reason": reason})
@@ -188,6 +198,8 @@ struct Cx {
     /// Stock's export and elaboration data, per module, which the equivalence check compares ours with.
     stock_export: std::path::PathBuf,
     stock_meta: std::path::PathBuf,
+    stock_parse: rustc_hash::FxHashMap<String, crate::parse::state::Module>,
+    visibility: Vec<String>,
     out: std::path::PathBuf,
 }
 
@@ -338,9 +350,10 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
             return Status::Failed { stage: "check", command: None, line: None, kind: None, reason };
         }
     }
-    let s = finish(cx, m, stock, &refs, &entries, stages);
     let imports = fe.imports.clone();
-    cx.export.add(m.to_string(), crate::parse::state::Module { imports, exported, entries: parser_entries });
+    let parser = crate::parse::state::Module { imports, exported, entries: parser_entries };
+    let s = finish(cx, m, stock, &refs, &entries, &parser, stages);
+    cx.export.add(m.to_string(), parser);
     s
 }
 
@@ -444,7 +457,7 @@ fn message(e: &crate::elab::Elab<crate::meta::Meta>, x: crate::meta::Ex) -> Stri
 
 /// Write module `m`'s output (its constants `consts`, its elaboration-data records `entries`) and compare it with
 /// stock's export of it (the `stock`-th module there).
-fn finish(cx: &mut Cx, m: &str, stock: usize, consts: &[&crate::env::Const], entries: &[serde_json::Value], stages: &mut Stages) -> Status {
+fn finish(cx: &mut Cx, m: &str, stock: usize, consts: &[&crate::env::Const], entries: &[serde_json::Value], parser: &crate::parse::state::Module, stages: &mut Stages) -> Status {
     let i0 = crate::instr::count();
     let bin = super::write::Writer::module(&cx.e.m.st, consts);
     let jsonl: String = entries.iter().map(|e| format!("{e}\n")).collect();
@@ -452,9 +465,20 @@ fn finish(cx: &mut Cx, m: &str, stock: usize, consts: &[&crate::env::Const], ent
     std::fs::write(cx.out.join(format!("{m}.bin")), &bin).expect("write the module's output");
     std::fs::write(cx.out.join(format!("{m}.jsonl")), &jsonl).expect("write the module's output");
     let read = |p: std::path::PathBuf| std::fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
-    let (st, mut r) = super::equiv::constants(crate::env::Store::empty(), &read(cx.stock_export.join(format!("{stock}.bin"))), &bin);
+    let (st, stock_consts) = crate::ingest::read_module(crate::env::Store::empty(), &read(cx.stock_export.join(format!("{stock}.bin"))));
+    let (st, our_consts) = crate::ingest::read_module(st, &bin);
+    let mut r = super::equiv::declarations(&st, &stock_consts, &our_consts, &[]);
     let stock_jsonl = String::from_utf8(read(cx.stock_meta.join(format!("{stock}.jsonl")))).expect("UTF-8");
     super::equiv::records(&st.names, &stock_jsonl, &jsonl, &mut r);
+    let stock_visibility = serde_json::from_str(&cx.visibility[stock]).expect("visibility.jsonl");
+    let our_visibility = super::compat::visibility(&cx.e.m, consts);
+    let stock_parser = cx.stock_parse.get(m).map(|p| super::compat::parser_entries(&cx.e.m.st.names, p));
+    let our_parser = super::compat::parser_entries(&cx.e.m.st.names, parser);
+    let compatibility = super::compat::compare(&st, &stock_consts, &our_consts, &r, &stock_visibility, &our_visibility,
+        &stock_jsonl, &jsonl, stock_parser.as_ref(), Some(&our_parser));
+    let checks = json!({"differential": super::compat::differential(&st, &r), "compatibility": compatibility,
+        "visibility": our_visibility, "parserEntries": our_parser});
+    std::fs::write(cx.out.join(format!("{m}.checks.json")), format!("{checks}\n")).expect("write the module's checks");
     let first_difference = if let Some(n) = r.missing.first() {
         Some(format!("missing {}", st.names.display(*n)))
     } else if let Some(n) = r.extra.first() {
@@ -466,5 +490,6 @@ fn finish(cx: &mut Cx, m: &str, stock: usize, consts: &[&crate::env::Const], ent
     } else {
         r.extra_records.first().map(|x| format!("extra record {x}"))
     };
-    Status::Built { equivalent: r.equivalent(), renamed: r.renamed.len(), first_difference }
+    Status::Built { equivalent: r.equivalent(), renamed: r.renamed.len(), first_difference,
+        constants: consts.len(), kernel_loaded: cx.e.m.kernel.is_some(), compatibility }
 }

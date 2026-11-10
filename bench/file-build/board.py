@@ -32,6 +32,36 @@ def count(row, p, k=1):
 
 
 STAGES = ('load', 'parse', 'elaborate', 'check', 'write')
+CHECKS = {'publicInterface': 'public interface', 'declarationContent': 'declaration content',
+          'elaborationRecords': 'captured elaboration records', 'parserEntries': 'parser entries',
+          'importAccess': 'source import access', 'extensionCoverage': 'extension coverage'}
+OUTCOMES = ('passed', 'different', 'unchecked')
+
+
+def outcome_counts(section, label, state, p):
+    if state not in OUTCOMES:
+        raise ValueError(f'invalid evidence status: {state!r}')
+    for result in OUTCOMES:
+        count((section, f'{label}: {result}'), p, int(state == result))
+
+
+def evidence(s, p):
+    """Evidence is explicit: legacy records and incomplete checks cannot count as compatible."""
+    checked = s.get('kernelOwnImports') is True
+    count(('kernel evidence (own-import builds)', 'chain checked' if checked else 'chain unchecked'), p)
+    if s.get('kernelCheck', {}).get('status') == 'vacuous':
+        count(('kernel evidence (own-import builds)', 'empty local constant set (vacuous local check)'), p)
+    c = s.get('compatibility') or {}
+    for key, label in CHECKS.items():
+        outcome_counts('compatibility evidence (own-import builds)', label, c.get('checks', {}).get(key, {}).get('status', 'unchecked'), p)
+    states = [s.get('compatibilityChain', 'unchecked'), c.get('status', 'unchecked'), 'passed' if checked else 'unchecked']
+    states.extend(c.get('checks', {}).get(key, {}).get('status', 'unchecked') for key in CHECKS)
+    if any(state not in OUTCOMES for state in states):
+        raise ValueError(f'invalid evidence statuses: {states!r}')
+    state = 'different' if 'different' in states else 'unchecked' if 'unchecked' in states else 'passed'
+    outcome_counts('milestone evidence (own-import builds)', 'kernel and compatibility chain', state, p)
+    for d in c.get('differences', []):
+        count(('classified declaration differences (own-import builds)', d['class']), p)
 
 
 def blocker(s):
@@ -67,6 +97,7 @@ for p in projects:
             continue
         if s['status'] == 'built':
             count(('modules', 'built'), p)
+            evidence(s, p)
             if s['equivalent']:
                 count(('modules', 'built and equal to stock exactly' if s['renamed'] == 0 else 'built and equal to stock up to hygienic names'), p)
                 ours = sum(s['instructions'][k] for k in STAGES)
@@ -88,7 +119,9 @@ for p in projects:
         count(('interpreted core tactics', 'instructions (G)'), p, core)
         count(('interpreted core tactics', 'share of elaboration (%)'), p, 100 * core / max(elaborate, 1))
 
-SECTIONS = ('modules', 'first blockers', 'failures by stage', 'on stand-ins', 'on stand-ins: failures of all modules by command kind or reason',
+SECTIONS = ('modules', 'kernel evidence (own-import builds)', 'milestone evidence (own-import builds)',
+            'compatibility evidence (own-import builds)', 'classified declaration differences (own-import builds)',
+            'first blockers', 'failures by stage', 'on stand-ins', 'on stand-ins: failures of all modules by command kind or reason',
             'instructions of the equivalent modules (G)', 'speed', 'interpreted core tactics')
 unplaced = [s for s in dict.fromkeys(s for s, _ in order) if s not in SECTIONS]
 if unplaced:
