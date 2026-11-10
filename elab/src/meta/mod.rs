@@ -276,6 +276,8 @@ pub struct Meta {
     pub xcache: xcache::XCache,
     /// The environment's modules, for per-module environments (`enter_module`).
     pub modules: Option<crate::modules::Modules>,
+    /// The kernel declarations are checked with, when a run has one (a file build does).
+    pub kernel: Option<crate::kernel::Kernel>,
     /// The modules the current declaration sees, all when none.
     pub visible: Option<crate::modules::ModuleSet>,
     /// Instance candidates shared across declarations.
@@ -384,6 +386,7 @@ impl Meta {
             dirty_l: Vec::new(),
             xcache: xcache::XCache::default(),
             modules: None,
+            kernel: None,
             visible: None,
             xcands: xcands::XCands::default(),
             lasting: lasting::Lasting::default(),

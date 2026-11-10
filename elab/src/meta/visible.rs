@@ -51,6 +51,17 @@ impl Meta {
     /// Add a constant the elaboration of a command made (Lean's `addDecl`), for the rest of the run: its terms are
     /// persisted, `find` sees it at once, and with the snapshot's modules it is a constant of the current module,
     /// which importers not seeing that module's private part see as `export` says.
+    /// Lean's `addDecl` of an inductive block (its types and constructors, `Kind::Induct`'s flags placeholders): the
+    /// kernel checks it at once, and its types with the kernel's flags, its constructors and the kernel's recursors
+    /// (their binders named as Lean's kernel names them) are added as `add_const` adds constants. Errs without a
+    /// kernel, and with the kernel's error.
+    pub fn declare_inductive(&mut self, block: &[Const], export: Exported) -> Result<(), String> {
+        let kernel = self.kernel.as_mut().ok_or("no kernel")?;
+        for c in kernel.inductive(&mut self.st, block)? {
+            self.add_const(c, export);
+        }
+        Ok(())
+    }
     pub fn add_const(&mut self, c: Const, export: Exported) {
         let st = &mut self.st;
         let mut persist = |e: Expr| st.persist(e).expect("the persistent segment is full");
