@@ -80,6 +80,7 @@ impl<C: Core> Elab<C> {
             match name.as_str() {
                 "Inhabited" => self.derive_inhabited(t)?,
                 "BEq" => self.derive_beq(t)?,
+                "DecidableEq" => self.derive_dec_eq(t)?,
                 _ => return err(format!("deriving {name} not supported yet")),
             }
         }
@@ -513,6 +514,176 @@ impl<C: Core> Elab<C> {
         };
         self.effects.commands.push(def);
         let cmd = self.instance_cmd("BEq", &ind, inst, aux, true)?;
+        self.effects.commands.push(cmd);
+        Ok(())
+    }
+}
+
+impl<C: Core> Elab<C> {
+    /// Add `c`, a constant a handler builds as a term, as `addDecl` adds a definition of the file.
+    fn add_handler_const(&mut self, c: crate::env::Const) -> R<()> {
+        let name = c.name;
+        let thm = matches!(c.kind, crate::env::Kind::Thm { .. });
+        let export = if !self.module_file || (!thm && self.scope.expose) { crate::modules::Exported::AsIs } else { crate::modules::Exported::Axiom };
+        self.m.add_const(c, export);
+        self.register_name_prefixes(name)?;
+        let added = self.m.env().get(name).cloned().expect("a constant add_const added");
+        self.effects.consts.push(added);
+        Ok(())
+    }
+
+    /// Lean's `DecidableEq` handler (`mkDecEqInstance`): for an enumeration `T.ofNat`, `T.ofNat_ctorIdx` and an
+    /// instance comparing constructor indices (`mkDecEqEnum`); otherwise the auxiliary function
+    /// `instDecidableEqT.decEq` deciding constructor by constructor (`mkMatchOld`) and the instance.
+    fn derive_dec_eq(&mut self, t: Name) -> R<()> {
+        let ind = self.induct(t)?;
+        if self.is_enum_type(t) {
+            return self.dec_eq_enum(&ind);
+        }
+        self.plain_inductive(&ind, "DecidableEq")?;
+        if ind.ctors.len() >= 10 {
+            return err("deriving DecidableEq for a type of ten or more constructors (mkMatchNew) not supported yet");
+        }
+        if ind.nindices > 0 {
+            return err("deriving DecidableEq for an indexed family (compatibleCtors) not supported yet");
+        }
+        let inst = self.derived_inst_name("DecidableEq", &ind)?;
+        let inst_str = self.m.st_ref().names.display(inst);
+        let aux = {
+            let n = self.m.n("decEq");
+            self.m.st().names.append(inst, n)
+        };
+        let aux_id = crate::pretty::names::to_string(&self.m.st_ref().names, aux);
+        let h = self.header("DecidableEq", 2, &ind, &inst_str)?;
+        let is_true = "_root_.Decidable.isTrue";
+        let is_false = "_root_.Decidable.isFalse";
+        let mut alts = String::new();
+        let mut k = 0;
+        let ctors = ind.ctors.clone();
+        for &c1 in &ctors {
+            for &c2 in &ctors {
+                if c1 != c2 {
+                    let hh = Self::fresh_src(&inst_str, "h", { k += 1; k });
+                    alts.push_str(&format!("\n  | {} .., {} .. => {is_false} (by intro {hh}; injection {hh})", self.src_name(c1)?, self.src_name(c2)?));
+                    continue;
+                }
+                let fields = self.field_views(&ind, c1, &inst_str, &mut k)?;
+                let mut p1 = vec!["_".to_string(); ind.nparams];
+                let mut p2 = p1.clone();
+                let mut todo = Vec::new();
+                for f in &fields {
+                    p1.push(f.a.clone());
+                    if f.dependent {
+                        p2.push(format!(".({})", f.a));
+                    } else {
+                        p2.push(f.b.clone());
+                        todo.push(f);
+                    }
+                }
+                // `mkSameCtorRhs`, from the last field in.
+                let mut rhs = format!("{is_true} _root_.rfl");
+                for f in todo.iter().rev() {
+                    k += 1;
+                    let (hh, n) = (Self::fresh_src(&inst_str, "h", k), Self::fresh_src(&inst_str, "n", k));
+                    let mut r = if f.prop {
+                        format!("have {hh} : @{} = @{} := _root_.rfl; (by subst {hh}; exact ({rhs}))", f.a, f.b)
+                    } else {
+                        format!("if {hh} : @{} = @{} then (by subst {hh}; exact ({rhs})) else {is_false} (by intro {n}; injection {n}; apply {hh} _; assumption)", f.a, f.b)
+                    };
+                    if f.recursive {
+                        let i = Self::fresh_src(&inst_str, "inst", k);
+                        r = format!("let {i} := {aux_id} @{} @{}; {r}", f.a, f.b);
+                    }
+                    rhs = r;
+                }
+                let c = self.src_name(c1)?;
+                alts.push_str(&format!("\n  | @{c} {}, @{c} {} => {rhs}", p1.join(" "), p2.join(" ")));
+            }
+        }
+        let rec = matches!(self.m.find(t).map(|c| &c.kind), Some(crate::env::Kind::Induct { is_rec: true, .. }));
+        let term = if rec { format!("\ntermination_by structural {}", h.targets[0]) } else { String::new() };
+        let def = format!(
+            "def {aux_id}{} : _root_.Decidable ({} = {}) :=\n  match {} with{alts}{term}",
+            h.binders, h.targets[0], h.targets[1], h.targets.join(", ")
+        );
+        self.effects.commands.push(def);
+        let cmd = self.instance_cmd("DecidableEq", &ind, inst, aux, false)?;
+        self.effects.commands.push(cmd);
+        Ok(())
+    }
+
+    /// `mkDecEqEnum`: `T.ofNat` (`mkEnumOfNat`, a binary search on the constructor index), the theorem
+    /// `T.ofNat_ctorIdx` (`mkEnumOfNatThm`), and the instance.
+    fn dec_eq_enum(&mut self, ind: &Induct) -> R<()> {
+        let st = self.m.st();
+        let us: Vec<_> = ind.lparams.iter().map(|&p| st.lv.param(p)).collect();
+        let enum_ty = st.cnst(ind.name, &us);
+        let nat = self.m.n("Nat");
+        let nat_ty = self.m.st().cnst(nat, &[]);
+        let ctors: Vec<Expr> = ind.ctors.iter().map(|&c| self.m.st().cnst(c, &us)).collect();
+        // `mkNatLookupTable`.
+        let u = self.m.get_level(enum_ty)?;
+        let cond = self.m.n("cond");
+        let ble = self.m.n("Nat.ble");
+        let lctx = self.m.lctx();
+        let nn = self.m.n("n");
+        let n = self.m.push_local(nn, nat_ty, None, BI::Default, false);
+        fn go<C: Core>(e: &mut Elab<C>, n: Expr, ty: Expr, u: crate::level::Level, cond: Name, ble: Name, es: &[Expr], start: usize, stop: usize) -> Expr {
+            if start + 1 == stop {
+                return es[start];
+            }
+            let mid = (start + stop) / 2;
+            let low = go(e, n, ty, u, cond, ble, es, start, mid);
+            let high = go(e, n, ty, u, cond, ble, es, mid, stop);
+            let st = e.m.st();
+            let c = st.cnst(cond, &[u]);
+            let b = st.cnst(ble, &[]);
+            let k = st.nat_lit((mid - 1) as u64);
+            let test = st.apps(b, &[n, k]);
+            st.apps(c, &[ty, test, low, high])
+        }
+        let body = go(self, n, enum_ty, u, cond, ble, &ctors, 0, ctors.len());
+        let value = self.m.mk_lambda(&[n], body)?;
+        self.m.set_lctx(lctx);
+        let of_nat = self.m.st().names.str(ind.name, "ofNat");
+        let ty = self.m.st().pi(Name::ANON, BI::Default, nat_ty, enum_ty);
+        self.add_handler_const(crate::env::Const { name: of_nat, lparams: ind.lparams.clone(), ty, kind: crate::env::Kind::Def { value, hints: crate::env::Hints::Abbrev }, unsafe_: false })?;
+        // `mkEnumOfNatThm`: `∀ x, T.ofNat (T.ctorIdx x) = x := fun x => T.casesOn x rfl …`.
+        let ctor_idx = self.m.st().names.str(ind.name, "ctorIdx");
+        let ci = self.m.st().cnst(ctor_idx, &us);
+        let on = self.m.st().cnst(of_nat, &us);
+        let eq = self.m.n("Eq");
+        let refl = self.m.n("Eq.refl");
+        let eq_c = self.m.st().cnst(eq, &[u]);
+        let refl_c = self.m.st().cnst(refl, &[u]);
+        let xn = self.m.n("x");
+        let x = self.m.push_local(xn, enum_ty, None, BI::Default, false);
+        let cx = self.m.st().app(ci, x);
+        let ocx = self.m.st().app(on, cx);
+        let result = self.m.st().apps(eq_c, &[enum_ty, ocx, x]);
+        let motive = self.m.mk_lambda(&[x], result)?;
+        let cases = self.m.st().names.str(ind.name, "casesOn");
+        let zero = crate::level::LevelStore::ZERO;
+        let mut cl = vec![zero];
+        cl.extend(us.iter().copied());
+        let cases_c = self.m.st().cnst(cases, &cl);
+        let mut value = self.m.st().apps(cases_c, &[motive, x]);
+        for &c in &ctors {
+            let r = self.m.st().apps(refl_c, &[enum_ty, c]);
+            value = self.m.st().app(value, r);
+        }
+        let value = self.m.mk_lambda(&[x], value)?;
+        let ty = self.m.mk_forall(&[x], result)?;
+        self.m.set_lctx(lctx);
+        let thm = self.m.st().names.str(ind.name, "ofNat_ctorIdx");
+        self.add_handler_const(crate::env::Const { name: thm, lparams: ind.lparams.clone(), ty, kind: crate::env::Kind::Thm { value }, unsafe_: false })?;
+        let inst_str = format!("{}.decEqEnum", self.m.st_ref().names.display(ind.name));
+        let f = |b: &str| Self::fresh_src(&inst_str, b, 1);
+        let (x, y, h, aux, h2) = (f("x"), f("y"), f("h"), f("aux"), Self::fresh_src(&inst_str, "h", 2));
+        let (t, of_nat_s, thm_s) = (self.src_name(ind.name)?, self.src_name(of_nat)?, self.src_name(thm)?);
+        let cmd = format!(
+            "instance : _root_.DecidableEq {t} :=\n  fun {x} {y} =>\n    if {h} : {x}.ctorIdx = {y}.ctorIdx then\n      _root_.Decidable.isTrue (by first | (have {aux} := _root_.congrArg {of_nat_s} {h}; rw [{thm_s}, {thm_s}] at {aux}; assumption) | rfl)\n    else\n      _root_.Decidable.isFalse fun {h2} => by subst {h2}; contradiction"
+        );
         self.effects.commands.push(cmd);
         Ok(())
     }
