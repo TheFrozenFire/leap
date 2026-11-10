@@ -139,7 +139,9 @@ def mathLoc (s : State) : Option Loc :=
 /-- The type of the `Math` method a built-in function of the given name is. -/
 def mathMethodTy : String → Option Ty
   | "Math.abs" | "Math.floor" | "Math.ceil" | "Math.round" | "Math.trunc" | "Math.sign" => some numberFn
+  | "Math.sqrt" => some numberFn
   | "Math.max" | "Math.min" => some (.fn [] .unknown [] (some .number) .number)
+  | "Math.random" => some (.fn [] .unknown [] none .number)
   | _ => none
 
 /-- The admitted namespace methods and callable globals. -/
@@ -331,7 +333,9 @@ theorem reservedKeys_sound {o : Obj} (hk : isOrdinary o.kind = true) (h : reserv
 
 theorem mathMethodTy_cases {name : String} {F : Ty} (h : mathMethodTy name = some F) :
     (∃ x ∈ ["abs", "floor", "ceil", "round", "trunc", "sign"], name = "Math." ++ x ∧ F = numberFn) ∨
-      ((name = "Math.max" ∨ name = "Math.min") ∧ F = .fn [] .unknown [] (some .number) .number) := by
+      (name = "Math.sqrt" ∧ F = numberFn) ∨
+      ((name = "Math.max" ∨ name = "Math.min") ∧ F = .fn [] .unknown [] (some .number) .number) ∨
+      (name = "Math.random" ∧ F = .fn [] .unknown [] none .number) := by
   unfold mathMethodTy at h
   split at h <;> simp only [Option.some.injEq, reduceCtorEq] at h <;> subst h
   · exact .inl ⟨"abs", by simp, rfl, rfl⟩
@@ -340,14 +344,16 @@ theorem mathMethodTy_cases {name : String} {F : Ty} (h : mathMethodTy name = som
   · exact .inl ⟨"round", by simp, rfl, rfl⟩
   · exact .inl ⟨"trunc", by simp, rfl, rfl⟩
   · exact .inl ⟨"sign", by simp, rfl, rfl⟩
-  · exact .inr ⟨.inl rfl, rfl⟩
-  · exact .inr ⟨.inr rfl, rfl⟩
+  · exact .inr (.inl ⟨rfl, rfl⟩)
+  · exact .inr (.inr (.inl ⟨.inl rfl, rfl⟩))
+  · exact .inr (.inr (.inl ⟨.inr rfl, rfl⟩))
+  · exact .inr (.inr (.inr ⟨rfl, rfl⟩))
 
 /-- The `Math` field of a name and its method's type. -/
 theorem mathMethodTy_field {f : Field} (hf : f ∈ mathFields) : mathMethodTy ("Math." ++ f.1) = some f.2.2 := by
   simp only [mathFields, List.map_cons, List.map_nil, List.cons_append, List.nil_append, List.mem_cons,
     List.not_mem_nil, or_false] at hf
-  rcases hf with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
+  rcases hf with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
 
 theorem realmBuiltinTy_contract {name : String} {F : Ty} (h : realmBuiltinTy name = some F) :
     (∃ a r ps rest res, F = .fn a r ps rest res) ∧ BuiltinOK name F := by
@@ -359,11 +365,13 @@ theorem realmBuiltinTy_contract {name : String} {F : Ty} (h : realmBuiltinTy nam
   | some G =>
     simp only [hm, Option.or, Option.some.injEq] at h
     subst h
-    rcases mathMethodTy_cases hm with ⟨x, hx, rfl, rfl⟩ | ⟨hn, rfl⟩
+    rcases mathMethodTy_cases hm with ⟨x, hx, rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨hn, rfl⟩ | ⟨rfl, rfl⟩
     · exact ⟨⟨_, _, _, _, _, rfl⟩, builtinOK_exactUnary hx⟩
+    · exact ⟨⟨_, _, _, _, _, rfl⟩, builtinOK_sqrt⟩
     · rcases hn with rfl | rfl
       · exact ⟨⟨_, _, _, _, _, rfl⟩, builtinOK_extremum true⟩
       · exact ⟨⟨_, _, _, _, _, rfl⟩, builtinOK_extremum false⟩
+    · exact ⟨⟨_, _, _, _, _, rfl⟩, builtinOK_random⟩
 
 /-- A callable global has its contract in the realm store typing. -/
 theorem globalFn_value (hm : mathOK? s = true) {name : String} {F : Ty} {v : Value}
@@ -439,13 +447,13 @@ theorem realm_ok (hc : Logic.CellsWF s) (h : realm? s = true) :
         have hW : (realmStoreTy s).objs f = some (.builtin ("Math." ++ n) t) := by
           simp [realmStoreTy, hfm, hf, hfk, realmBuiltinTy, mathMethodTy_field hmem]
         have hfn : ∃ a r ps rest res, t = .fn a r ps rest res := by
-          rcases mathMethodTy_cases (mathMethodTy_field hmem) with ⟨_, _, _, h⟩ | ⟨_, h⟩ <;>
+          rcases mathMethodTy_cases (mathMethodTy_field hmem) with ⟨_, _, _, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;>
             exact ⟨_, _, _, _, _, h⟩
         obtain ⟨a, r, ps, rest, res, rfl⟩ := hfn
         refine ⟨⟨f, .builtin ("Math." ++ n) _, rfl, hW, sub_refl _⟩, fun hro => ?_⟩
         · simp only [mathFields, List.map_cons, List.map_nil, List.cons_append, List.nil_append, List.mem_cons,
             List.not_mem_nil, or_false] at hmem
-          rcases hmem with h | h | h | h | h | h | h | h <;> simp only [Prod.mk.injEq] at h <;> rw [h.2.1] at hro <;>
+          rcases hmem with h | h | h | h | h | h | h | h | h | h <;> simp only [Prod.mk.injEq] at h <;> rw [h.2.1] at hro <;>
             cases hro
       · refine ⟨o, ho, ?_, hk⟩
         exact (realmBuiltinTy_contract hF).1

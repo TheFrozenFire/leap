@@ -24,9 +24,10 @@ def optString : Ty := .union [.string, .undefined]
 
 /-- The methods of `Math` typed code may call, read-only. -/
 def mathFields : List Field :=
-  (["abs", "floor", "ceil", "round", "trunc", "sign"].map fun f => (f, ⟨true, false⟩, numberFn)) ++
+  (["abs", "floor", "ceil", "round", "trunc", "sign", "sqrt"].map fun f => (f, ⟨true, false⟩, numberFn)) ++
     [("max", ⟨true, false⟩, .fn [] .unknown [] (some .number) .number),
-     ("min", ⟨true, false⟩, .fn [] .unknown [] (some .number) .number)]
+     ("min", ⟨true, false⟩, .fn [] .unknown [] (some .number) .number),
+     ("random", ⟨true, false⟩, .fn [] .unknown [] none .number)]
 
 /-- The admitted callable globals and their contracts. -/
 def globalFnTy : String → Option Ty
