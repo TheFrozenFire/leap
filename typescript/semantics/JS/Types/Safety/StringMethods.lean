@@ -195,8 +195,8 @@ theorem run_getMethod_string_replace (hs : StoreOK W s) (hr : RealmOK W s) {call
   have h := hr.stringSymbols
   obtain ⟨so, hso, hsp, _⟩ := hr.stringProto
   obtain ⟨oo, hoo, hop, _⟩ := hr.objectProto
-  obtain ⟨hso1, hso2⟩ := h _ (by simp) so hso
-  obtain ⟨hoo1, hoo2⟩ := h _ (by simp) oo hoo
+  obtain ⟨hso1, hso2⟩ := (h _ (by simp) so hso).1
+  obtain ⟨hoo1, hoo2⟩ := (h _ (by simp) oo hoo).1
   have hfind : FindsProp s (.ofWellKnown .replace) s.intrinsics.stringPrototype none :=
     .proto hso hso1 hso2 hsp (.root hoo hoo1 hoo2 hop)
   have hprim : primitiveOwnProperty? (.string str) (.ofWellKnown .replace) = none := rfl
@@ -303,13 +303,14 @@ theorem builtinOK_replace (all : Bool) :
   rw [hrun]
   exact .ok ⟨_, rfl⟩ trivial
 
-/-- Every string method the library admits satisfies its contract. -/
-theorem builtinOK_stringMethod {m : String} {F : Ty} (h : stringMethod m = some F) :
-    BuiltinOK ("String.prototype." ++ m) F := by
+/-- Every string method the library admits satisfies its contract, given that `split` does. -/
+theorem builtinOK_stringMethod
+    (hsplit : BuiltinOK "String.prototype.split" (.fn [] .string [.string, optNumber] none (.array .string false)))
+    {m : String} {F : Ty} (h : stringMethod m = some F) : BuiltinOK ("String.prototype." ++ m) F := by
   have hm := stringMethod_name h
   simp only [stringMethodNames, List.mem_cons, List.not_mem_nil, or_false] at hm
   rcases hm with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-    rfl | rfl | rfl | rfl | rfl | rfl <;>
+    rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
     simp only [stringMethod, Option.some.injEq] at h <;> subst h
   · exact builtinOK_stringSection true
   · exact builtinOK_stringSection false
@@ -331,6 +332,7 @@ theorem builtinOK_stringMethod {m : String} {F : Ty} (h : stringMethod m = some 
   · exact builtinOK_concat
   · exact builtinOK_replace false
   · exact builtinOK_replace true
+  · exact hsplit
 
 end strings
 end JS.Types

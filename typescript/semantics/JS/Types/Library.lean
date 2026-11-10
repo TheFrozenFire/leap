@@ -115,8 +115,9 @@ def arrayCallbackMethod (t : Ty) : String → Option Ty
 /-- The names of the callback methods. -/
 def callbackMethodNames : List String := ["forEach", "some", "every", "find", "findIndex", "filter", "map"]
 
-/-- The type of a method of a string. `replace` and `replaceAll` replace strings by strings; case
-conversion is not admitted, since the semantics converts only ASCII strings. -/
+/-- The type of a method of a string. `replace` and `replaceAll` replace strings by strings and
+`split` splits at a string; case conversion is not admitted, since the semantics converts only
+ASCII strings. -/
 def stringMethod : String → Option Ty
   | "slice" | "substring" => some (.fn [] .string [optNumber, optNumber] none .string)
   | "charCodeAt" => some (.fn [] .string [optNumber] none .number)
@@ -130,13 +131,14 @@ def stringMethod : String → Option Ty
   | "repeat" => some (.fn [] .string [.number] none .string)
   | "concat" => some (.fn [] .string [] (some .string) .string)
   | "replace" | "replaceAll" => some (.fn [] .string [.string, .string] none .string)
+  | "split" => some (.fn [] .string [.string, optNumber] none (.array .string false))
   | _ => none
 
 /-- The names of the admitted string methods. -/
 def stringMethodNames : List String :=
   ["slice", "substring", "charCodeAt", "indexOf", "lastIndexOf", "includes", "startsWith", "endsWith",
     "charAt", "codePointAt", "at", "trim", "trimStart", "trimEnd", "padStart", "padEnd", "repeat",
-    "concat", "replace", "replaceAll"]
+    "concat", "replace", "replaceAll", "split"]
 
 /-- The type of a method called on a value of type `t`: a function-typed property of an object
 type, an admitted array or string method, a callback method of an array, or a static method of an

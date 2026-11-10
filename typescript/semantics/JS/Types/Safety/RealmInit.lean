@@ -1,4 +1,5 @@
 import JS.Types.Safety.StringMethods
+import JS.Types.Safety.StringSplit
 import JS.Logic.Initial
 
 /-!
@@ -307,7 +308,8 @@ def realm? (s : State) : Bool :=
   callbackMethodNames.all (fun m => methodAt? s i.arrayPrototype (.ofString m) ("Array.prototype." ++ m)) &&
   errorNames.all (fun n => Logic.objAt? s (errorPrototypeOf i n) (fun o => isOrdinary o.kind) &&
     mathLoc s != some (errorPrototypeOf i n)) &&
-  [i.objectPrototype, i.stringPrototype].all (fun l => Logic.objAt? s l (Logic.Lacks? · (.ofWellKnown .replace))) &&
+  [i.objectPrototype, i.stringPrototype].all (fun l => Logic.objAt? s l (fun o =>
+    Logic.Lacks? o (.ofWellKnown .replace) && Logic.Lacks? o (.ofWellKnown .split))) &&
   s.objs.toList.all fun o => match o.kind with
     | .closure _ => false
     | .builtin n => !intrinsicNames.contains n || intrinsicOK? s o n
@@ -676,7 +678,8 @@ theorem realm_ok (hc : Logic.CellsWF s) (h : realm? s = true) :
       · rw [hao] at ho; cases ho; exact haNat
     · obtain ⟨o', ho', hp⟩ := Logic.objAt?_sound (List.all_eq_true.mp hsym l hl)
       rw [ho] at ho'; cases ho'
-      exact Logic.Lacks?_sound hp
+      simp only [Bool.and_eq_true] at hp
+      exact ⟨Logic.Lacks?_sound hp.1, Logic.Lacks?_sound hp.2⟩
     · have := List.all_eq_true.mp herrp n hn
       simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at this
       obtain ⟨hob, hnm⟩ := this
@@ -696,7 +699,7 @@ theorem realm_ok (hc : Logic.CellsWF s) (h : realm? s = true) :
   · refine ⟨"Array.prototype." ++ m, ?_, builtinOK_arrayMethod hm⟩
     have := List.all_eq_true.mp harr m (by rcases arrayMethod_name hm with rfl | rfl | rfl | rfl <;> simp)
     exact methodAt?_sound hmath this
-  · refine ⟨"String.prototype." ++ m, ?_, builtinOK_stringMethod hm⟩
+  · refine ⟨"String.prototype." ++ m, ?_, builtinOK_stringMethod builtinOK_split hm⟩
     have := List.all_eq_true.mp hstr m (stringMethod_name hm)
     exact methodAt?_sound hmath this
   · have hmem : o ∈ s.objs.toList := by

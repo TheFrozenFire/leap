@@ -375,7 +375,8 @@ names; arrays and strings iterate with the built-in array and string iterators, 
 have no `return` method; `Array.prototype.constructor` is the built-in `Array`, whose
 `@@species` getter is built in, neither of them storage; neither `Object.prototype` nor
 `Array.prototype` has a key of a natural number; neither `Object.prototype` nor
-`String.prototype` has a `@@replace` method, so that strings replace strings; and the prototypes of
+`String.prototype` has a `@@replace` or `@@split` method, so that strings replace strings and split at
+strings; and the prototypes of
 the errors typed code constructs are ordinary objects it may not write. -/
 structure RealmOK (W : StoreTy) (s : State) : Prop where
   globalTy : W.envs s.globalEnv = some (globals.map fun xv => (xv.1, xv.2.ty))
@@ -413,7 +414,7 @@ structure RealmOK (W : StoreTy) (s : State) : Prop where
   natKeys : ∀ l ∈ [s.intrinsics.objectPrototype, s.intrinsics.arrayPrototype], ∀ o, s.obj? l = some o →
     NoNatKeys o
   stringSymbols : ∀ l ∈ [s.intrinsics.objectPrototype, s.intrinsics.stringPrototype], ∀ o,
-    s.obj? l = some o → Logic.Lacks o (.ofWellKnown .replace)
+    s.obj? l = some o → Logic.Lacks o (.ofWellKnown .replace) ∧ Logic.Lacks o (.ofWellKnown .split)
   errorProtos : ∀ n ∈ errorNames, ∃ o, s.obj? (errorPrototypeOf s.intrinsics n) = some o ∧
     o.kind = .ordinary ∧ ∀ d, W.objs (errorPrototypeOf s.intrinsics n) = some d → d.storage = false
 
