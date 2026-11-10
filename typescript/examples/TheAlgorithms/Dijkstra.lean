@@ -18,8 +18,9 @@ lemmas of `TheAlgorithms.KeyedHeap` and `TheAlgorithms.HeapOrder`.
 distance outside the queue have distances at most those in it, and the distances are naturals small
 enough for their sums to be exact. `dijkstra_model` states that the model returns what
 `bellmanFord_model` describes, the least costs of walks from the start and `Infinity` for
-unreachable vertices, and `dijkstra.returns` follows. The models of classes holding arrays of pairs
-have no links, so no theorem speaks of the deep `dijkstra`.
+unreachable vertices, and `dijkstra.returns` follows. `dijkstra_correct` carries this to the deep
+`dijkstra` through its link, which links the queue's constructor and methods on the instance it
+creates.
 -/
 
 namespace TheAlgorithms.Dijkstra
@@ -1707,5 +1708,26 @@ theorem «dijkstra».«PriorityQueue.insert_1».requires := by
   refine ⟨by simp, by simp; omega, ⟨by simp, by simp⟩,
     ⟨start.toNat, by simp; omega, by rw [JS.Number.ofNat_eq_ofInt, Int.toNat_of_nonneg requires_1.1.1], by simp⟩, ?_⟩
   exact (inv_iff _).2 ⟨fun i j hj => by simp [prios] at hj, fun i hi => by simp [prios] at hi, keyed_empty graph.size⟩
+
+
+open JS.Logic JS.Shallow in
+/-- A call of the deep `dijkstra`, from a world with the module's environment, on a graph whose
+edges go to its vertices and have natural weights of at most `W`, with `g.size * W ≤ 2^53 - 1`, and
+a start vertex, returns the encoding of the model's distances, which `BFResult` describes: the
+least costs of walks from the start, and `Infinity` for unreachable vertices; it keeps every cell
+of the caller. -/
+theorem dijkstra_correct {realm s : State} {menv : EnvLoc}
+    {dijkstraL mo arrayL ctorL cenv proto f₁ f₂ f₃ f₄ f₅ f₆ f₇ f₈ f₉ f₁₀ f₁₁ f₁₂ f₁₃ f₁₄ graphL : Loc}
+    (g : Array (Array (Number × Number))) (start : Int) (W : Nat)
+    (hs : 0 ≤ start ∧ start < g.size) (hsz : g.size < 4294967295) (hwf : NonNeg g W) (hb : g.size * W ≤ 2 ^ 53 - 1)
+    (hW : World s) (hR : World realm) (hx : Extends realm s)
+    (henv : «dijkstra_Env» s menv realm dijkstraL mo arrayL ctorL cenv proto f₁ f₂ f₃ f₄ f₅ f₆ f₇ f₈ f₉ f₁₀ f₁₁ f₁₂ f₁₃ f₁₄)
+    (hg : (SVal.nest (Nest.of g)).Holds s graphL) (hgl : realm.objs.size ≤ graphL)
+    (hgi : ∀ m ∈ (SVal.nest (Nest.of g)).inner s graphL, realm.objs.size ≤ m)
+    (hgf : ∀ m ∈ (SVal.nest (Nest.of g)).frozen s graphL, realm.objs.size ≤ m) :
+    ∃ d, Total (callFunction · (.object dijkstraL) .undefined [.object graphL, .number (.ofInt start)])
+        (CallPost s realm [] [] (fun v st' => Ret.rel s [graphL] d v st') False s.host) s ∧ BFResult g start (some d) := by
+  obtain ⟨d, hm, hr⟩ := dijkstra_model g start W hs hsz hwf hb
+  exact ⟨d, «dijkstra_link» hm s graphL hW hR hx henv hg hgl hgi hgf (by omega), hr⟩
 
 end TheAlgorithms.Dijkstra

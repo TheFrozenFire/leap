@@ -14,16 +14,17 @@ namespace JS.Shallow
 open JS.Logic
 open JSString (ofString)
 
-/-- `new callee(args)` for a class constructor at `F`. -/
-theorem evalExpr_new {st : State} {E : EnvLoc} {callee : Expr} {args : List ArrayElem} {F : Loc} {Q : Post Value}
-    (hc : evalP st E callee = some (.object F))
+/-- `new C(args)` for a class constructor at `F` that the name `C` is bound to. -/
+theorem evalExpr_new {st : State} {E : EnvLoc} {x : String} {args : List ArrayElem} {F : Loc} {Q : Post Value}
+    (hc : lookupValue st E x = some (.object F))
     (h : ArgsK E st args fun vs st1 => (∃ fo c, st1.obj? F = some fo ∧ fo.kind = .closure c ∧
       ∃ k fs, c.kind = .classConstructor k fs) ∧ Total (construct · (.object F) vs (.object F)) Q st1) :
-    Total (evalExpr · E (.new callee args)) Q st := by
+    Total (evalExpr · E (.new (.ident x) args)) Q st := by
   apply Total.of_succ
   conv => enter [1, k]; simp only [evalExpr]
   apply Total.bind
-  refine Total.of_converges (evalP_converges callee hc) ?_
+  refine Total.of_converges (Converges.of_succ (Converges.of_forall fun _ => by
+    simp only [evalExpr]; exact run_getBinding_of_lookupValue hc)) ?_
   apply Total.bind
   refine ArgsK.evalArgs (h.mono fun vs st1 _ _ _ ⟨⟨fo, c, hfo, hk, k, fs, hck⟩, ht⟩ => ?_)
   have hic : run (isConstructor (.object F)) st1 = (.ok true, st1) := by
@@ -165,5 +166,76 @@ theorem sim_declNew {α : Type} [DecidableEq ν] {kind : DeclKind} (hk : kind �
   exact bindPattern_ident hrE hlk (evalDecls_nil ⟨_, hr'⟩)
 
 end decl
+
+section calls
+
+variable {σ ν : Type} [VarNames ν] [Vars σ ν] {Δ : Fn ν} {scs : List (Scope ν)}
+
+omit [VarNames ν] in
+/-- The prototypes of a function's instance variables, which are not live when its body starts. -/
+theorem protosOk_locals {L : ν → Loc} {s : σ} {st : State} (hrecv : Δ.recv = none)
+    (h : ∀ p ∈ Δ.protos, ¬Live scs p.1) : ProtosOk Δ L scs s st := by
+  intro p hp hx
+  rcases hx with hx | hx
+  · exact absurd hx (h p hp)
+  · rw [hrecv] at hx; cases hx
+
+/-- A live object variable the body may write is no array inside another variable. -/
+theorem RepL.notin_inner_live {L : ν → Loc} {Es : List EnvLoc} {s : σ} {st : State} (h : RepL Δ L Es scs s st)
+    {x : ν} (hx : Live scs x) (hob : (Vars.val s x).isObj = true) (hwr : x ∈ Δ.writable) :
+    ∀ y, LiveR Δ scs y → y ≠ x → L x ∉ (Vars.val s y).inner st (L y) := by
+  rintro y (hy | hy) hne hm
+  · exact ((h.nest y hy).1 _ hm).2.2 x hx hob (Ne.symm hne) (.inr hwr) |>.1 rfl
+  · obtain ⟨fs, hfs⟩ := (h.recv y hy).2.1
+    rw [hfs] at hm; cases hm
+
+/-- An object allocated after the state is shareable in a later world. -/
+theorem RepL.frozenSafe_new {L : ν → Loc} {Es : List EnvLoc} {s : σ} {st st' : State} (h : RepL Δ L Es scs s st)
+    (hx : Extends st st') {l : Loc} (hl : st.objs.size ≤ l) : FrozenSafe Δ L scs s st' l := by
+  have hs := h.keeps.objs_size
+  refine ⟨⟨by have := h.realm_s₀.objs_size; lomega, .inl (by lomega)⟩, fun y hy hoy _ => ⟨?_, ?_, ?_⟩⟩
+  · intro e; have := (h.holdsR hy hoy).lt hoy; lomega
+  · intro hm
+    rw [(h.deps_eq hx.obj hx.intrinsics hy).1] at hm
+    have := SVal.inner_lt (h.holdsR hy hoy) l hm; lomega
+  · intro hm
+    rw [(h.deps_eq hx.obj hx.intrinsics hy).2.2] at hm
+    have := h.fieldLocs_lt hy hm; lomega
+
+/-- An expression with effects whose value is a new pair that `m` gives, with the state after it. -/
+def SimEPair {α β : Type} [Prim α] [Prim β] (Δ : Fn ν) (scs : List (Scope ν)) (e : Expr)
+    (m : σ → Option ((α × β) × σ)) : Prop :=
+  ∀ L E es s st p s', RepL Δ L (E :: es) scs s st → m s = some (p, s') →
+    Total (evalExpr · E e) ⟨fun v st' => (∃ l, v = .object l ∧ DenseArray st' l [Enc.enc p.1, Enc.enc p.2]) ∧
+      RepL Δ L (E :: es) scs s' st', fun _ _ => False⟩ st
+
+/-- A call of a method of the object an expression without effects evaluates to, returning a pair. -/
+theorem simEPair_method {α β : Type} [Prim α] [Prim β] {recvE : Expr} {name : String} {args : List ArrayElem}
+    {m : σ → Option ((α × β) × σ)}
+    (h : ∀ L E es s st p s', RepL Δ L (E :: es) scs s st → m s = some (p, s') →
+      ∃ xl fv, evalP st E recvE = some (.object xl) ∧ getPropP st xl (.string (ofString name)) = some fv ∧
+        ArgsK E st args fun vs st1 => Callable st1 fv ∧
+          Total (callFunction · fv (.object xl) vs)
+            ⟨fun v st' => (∃ l, v = .object l ∧ DenseArray st' l [Enc.enc p.1, Enc.enc p.2]) ∧
+              RepL Δ L (E :: es) scs s' st', fun _ _ => False⟩ st1) :
+    SimEPair Δ scs (.call (.member recvE name) args) m := by
+  intro L E es s st p s' hr hm
+  obtain ⟨xl, fv, hx, hf, hargs⟩ := h L E es s st p s' hr hm
+  exact evalExpr_call_memberP hx hf hargs.evalArgs
+
+/-- `e[0]` and `e[1]` of a pair with effects. -/
+theorem simE_pairElem {α β γ : Type} [Prim α] [Prim β] [Enc γ] {e : Expr} {m : σ → Option ((α × β) × σ)}
+    (h : SimEPair Δ scs e m) (i : Nat) (hi : i < 2) (get : α × β → γ)
+    (hget : ∀ p, [Enc.enc p.1, Enc.enc p.2][i]'(by simpa using hi) = Enc.enc (get p) ∧ Enc.ok (get p)) :
+    SimE Δ scs (.index e (.num (.ofNat i))) (fun s => (m s).map fun ps => (get ps.1, ps.2)) := by
+  intro L E es s st a s' hr hm
+  simp only [Option.map_eq_some_iff, Prod.mk.injEq] at hm
+  obtain ⟨⟨p, s''⟩, hp, rfl, rfl⟩ := hm
+  refine evalExpr_index (Total.mono (h L E es s st p s'' hr hp) (fun v st1 ⟨⟨l, hv, hd⟩, hr1⟩ => ?_) (fun _ _ h => h.elim))
+  subst hv
+  exact Total.of_converges (evalP_converges (.num (.ofNat i)) rfl)
+    ⟨_, hd.getMemberP_index (by simp) (by simpa using hi), (hget p).1, (hget p).2, hr1⟩
+
+end calls
 
 end JS.Shallow

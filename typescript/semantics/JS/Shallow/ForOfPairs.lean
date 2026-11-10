@@ -143,6 +143,21 @@ section loop
 variable {ρ : Type} [Ret ρ] {Δ : Fn ν} {scs : List (Scope ν)}
 
 omit [DecidableEq ν] in
+/-- An object of a variable, an array inside it or a pair of it is no object field of an instance. -/
+theorem RepL.fieldLocs_notin_deps {Es : List EnvLoc} {L : ν → Loc} {s : σ} {st : State} (h : RepL Δ L Es scs s st)
+    {y z : ν} (hy : LiveR Δ scs y) (hz : LiveR Δ scs z) (hoz : (Vars.val s z).isObj = true) {l : Loc}
+    (hl : l ∈ L z :: ((Vars.val s z).inner st (L z) ++ (Vars.val s z).frozen st (L z))) :
+    l ∉ (Vars.val s y).fieldLocs st (L y) := by
+  intro hm
+  rcases List.mem_cons.1 hl with rfl | hl
+  · exact (h.inner y hy _ hm).2.2.1 z hz hoz rfl
+  · rcases List.mem_append.1 hl with hl | hl
+    · exact (h.inner y hy _ hm).2.2.2.2.2 z hz hl
+    · obtain ⟨fs, hfs⟩ : ∃ fs, Vars.val s y = .inst fs := by
+        cases hv : Vars.val s y <;> simp_all [SVal.fieldLocs]
+      exact ((h.frozen z hz l (.inr hl)).2 y hy (by rw [hfs]; rfl) (.inr ⟨fs, hfs⟩)).2.2 hm
+
+omit [DecidableEq ν] in
 /-- The context of the body of a `for-of` loop over a row, with the temporaries `ts`: the row's
 iterator, its `next` method and the objects of the array the row is in, which the body does not
 write. -/
@@ -151,12 +166,12 @@ theorem RepL.toForOfRow {Es : List EnvLoc} {L : ν → Loc} {s : σ} {st : State
     (ht : ∀ p ∈ ts, st.obj? p.1 = some p.2 ∧
       ∀ y, Live scs y → (Vars.val s y).isObj = true → y ∈ Δ.writable → L y ≠ p.1)
     (hn : ∀ p ∈ ts, ∀ y, Live scs y → (Vars.val s y).isObj = true → y ∈ Δ.writable →
-      p.1 ∉ (Vars.val s y).inner st (L y)) (hni : ∀ (s : σ) y fs, Vars.val s y ≠ .inst fs) :
+      p.1 ∉ (Vars.val s y).inner st (L y)) (hk : ∀ p ∈ ts, p.2.kind ≠ .ordinary)
+    (hti : ∀ p ∈ ts, ∀ y, LiveR Δ scs y → p.1 ∉ (Vars.val s y).fieldLocs st (L y)) :
     RepL (Δ.forOfCtx x (L x) ts) L Es scs s st := by
   refine ⟨h.realmWorld, h.world, h.realm, h.keeps, h.realm_s₀, h.fresh, h.menv, h.chain.changeFn rfl fun _ => rfl,
     h.nodup, h.oks, fun y hy ho => ?_, h.distinct, fun p hp => ?_, fun p hp => ?_, fun y hy => ?_,
-    fun r hr => absurd (h.recv r hr).2.1.choose_spec (hni s r _),
-    fun y _ m hm => by simp [SVal.fieldLocs.eq_def, hni s y] at hm, h.protos,
+    fun r hr => ?_, fun y hy m hm => ?_, h.protos,
     h.frozen.transport (fun y hy => ⟨fun m hm => ⟨hy, hm⟩, fun ho hw => ⟨hy, rfl, ho, fun _ h => h, fun _ h => h, hw⟩⟩)
       fun m ⟨hr, hp⟩ => ⟨hr, hp.imp_right (Or.imp_left (List.mem_cons_of_mem _))⟩, h.host⟩
   rotate_left 3
@@ -172,6 +187,21 @@ theorem RepL.toForOfRow {Es : List EnvLoc} {L : ν → Loc} {s : σ} {st : State
         · rfl
       exact hn p hp y hy hoy hw (e ▸ hm)
     · exact (b hw).2 p hp
+  · obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := h.recv r hr
+    refine ⟨h1, h2, h3, h4, h5, h6, h7, fun p hp e => ?_⟩
+    rcases List.mem_append.1 hp with hp | hp
+    · obtain ⟨fs, hfs⟩ := h2
+      have hd := h4
+      rw [hfs] at hd
+      obtain ⟨P, ls, -, ho, -⟩ := hd
+      rw [e, (ht p hp).1] at ho
+      exact hk p hp (by rw [Option.some.inj ho]; rfl)
+    · exact h8 p hp e
+  · obtain ⟨h1, h2, h3, h4, h5, h6⟩ := h.inner y hy m hm
+    refine ⟨h1, h2, h3, h4, fun p hp e => ?_, h6⟩
+    rcases List.mem_append.1 hp with hp | hp
+    · exact hti p hp y hy (e ▸ hm)
+    · exact h5 p hp e
   · obtain ⟨h1, h2, h3, h4⟩ := h.objs y hy ho
     exact ⟨h1, h2, h3, fun hfv => (h4 hfv).imp_right fun h => List.mem_cons_of_mem _ h⟩
   · rcases List.mem_cons.1 hp with rfl | hp
@@ -262,7 +292,7 @@ theorem sim_forOfPairs {α β : Type} [Prim α] [Prim β] [DecidableEq α] [Deci
     {body : Stmt} {mb : SM σ ρ Unit}
     (hb : ∀ l ts, Sim (Δ.forOfCtx sa.var l ts) ([⟨x, false, true⟩, ⟨y, false, true⟩] :: scs) body mb
       ([⟨x, false, true⟩, ⟨y, false, true⟩] :: scs) (· = [⟨x, false, true⟩, ⟨y, false, true⟩] :: scs))
-    (hnt : ∀ r : ρ, ¬ Ret.thrown r) (hni : ∀ (s : σ) y fs, Vars.val s y ≠ .inst fs) :
+    (hnt : ∀ r : ρ, ¬ Ret.thrown r) :
     Sim Δ scs (.forOf (some .const) (.array [some (.ident (VarNames.name x)), some (.ident (VarNames.name y))] none)
         (.index (.ident (VarNames.name sa.var)) ek) body)
       (SM.bind (SM.lift fun s => (fk s).bind (rowKey (get s))) fun k =>
@@ -375,8 +405,9 @@ theorem sim_forOfPairs {α β : Type} [Prim α] [Prim β] [DecidableEq α] [Deci
     intro st st' s L hr hw he hs hi hg hobj ⟨j, hiter⟩ hh
     refine hr.setOther hw he hs hi hg hobj (fun x hx ho => (hr.holds hx rfl ho).ne_of_kind ho hiter (hit_kind j) (hit_kind' j) (hit_kind'' j))
       (fun p hp e => by have := htmp₀ p hp; rw [hrit] at e; lomega) (by rw [hrit]; exact hst₀) (fun fs e => ?_)
-      (fun r hr' => absurd (hr.recv r hr').2.1.choose_spec (hni s r _))
-      (fun x _ hm => by simp [SVal.fieldLocs.eq_def, hni s x] at hm)
+      (fun r hr' => (hr.recv r hr').2.2.2.1.ne_of_kind (isObj_of_inst (hr.recv r hr').2.1) hiter (hit_kind j)
+        (hit_kind' j) (hit_kind'' j))
+      (fun x hx hm => hr.fieldLocs_ne_of_kind hx hm hiter (hit_kind j) (hit_kind' j) rfl)
       (fun o e => by rw [hiter] at e; cases e; exact hit_kind j) hh
     rw [hiter] at e; cases e
   have hG₂ : ∀ l ∈ G, st₂.obj? l = st₁.obj? l := fun l hl => by
@@ -481,7 +512,22 @@ theorem sim_forOfPairs {α β : Type} [Prim α] [Prim β] [DecidableEq α] [Deci
         refine ⟨?_, hr''.unwritten hLive hsaO hnw (hGin _ hqG)⟩
         rw [hobj'' _ (Nat.lt_trans (hGlt _ hqG) hs'1), hG' _ hqG]; exact hqo
     have hrB := hr''.toForOfRow (x := sa.var) (ts := ts) (fun q hq => ⟨(hts q hq).1, fun y' a b c => ((hts q hq).2 y' a b c).1⟩)
-      (fun q hq y' a b c => ((hts q hq).2 y' a b c).2) hni
+      (fun q hq y' a b c => ((hts q hq).2 y' a b c).2) (fun q hq => by
+        simp only [ts, List.mem_cons] at hq
+        rcases hq with rfl | rfl | hq
+        · exact hit_kind' _
+        · exact hnf_kind'
+        · obtain ⟨hqG, hqo⟩ := mem_objsAt hq
+          obtain ⟨vs, hd⟩ := hGd _ hqG
+          rw [show st₁.obj? q.1 = _ from hd] at hqo
+          rw [← Option.some.inj hqo]; simp [denseArray, arrayPrefix]) (fun q hq y' hy' hm => by
+        simp only [ts, List.mem_cons] at hq
+        rcases hq with rfl | rfl | hq
+        · exact hr''.fieldLocs_ne_of_kind hy' hm (hts _ (List.mem_cons_self ..)).1 (hit_kind _) (hit_kind' _) rfl
+        · exact hr''.fieldLocs_ne_of_kind hy' hm (hts _ (List.mem_cons_of_mem _ (List.mem_cons_self ..))).1 hnf_kind
+            hnf_kind' rfl
+        · obtain ⟨hqG, -⟩ := mem_objsAt hq
+          exact hr''.fieldLocs_notin_deps hy' (.inl hLive) hsaO (hGin _ hqG) hm)
     rw [hL] at hrB
     have hns : mb (set s row₀[j]) ≠ .stuck := by
       intro e

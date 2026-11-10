@@ -612,14 +612,15 @@ theorem construct_assigns {s realm : State} {F P : Loc} {cenv : EnvLoc} {fn : Fu
     (hp : ∀ sl ∈ params, sl.init = true ∧ sl.mutable = true)
     (hnames : ("arguments" :: "this" :: names [params]).Nodup)
     (L : ν → Loc) (s₀ : σ) (hsc : ∀ (s : σ) x, Live [params] x → (Vars.val s x).isObj = false)
-    (hoks : ∀ sl ∈ params, (Vars.val s₀ sl.var).Ok) (hhost : HostRep s (Vars.rand s₀) s)
+    (hoks : ∀ sl ∈ params, (Vars.val s₀ sl.var).Ok) (hrandc : ∀ s : σ, Vars.rand s = none)
     (G : σ → List (PropertyKey × SVal)) (hkeys : ∀ s, (G s).map Prod.fst = ks.map fun k => .string (ofString k))
     (hsteps : CtorSteps (ctorCtx s realm F cenv) [params] G 0 rest)
     (hns : ctorModel (ρ := ρ) (rest.map fun p => p.2.2) s₀ ≠ .stuck) :
     Total (construct · (.object F) (params.map fun sl => (Vars.val s₀ sl.var).enc (L sl.var)) (.object F))
       ⟨fun v st' => ∃ s', ctorModel (ρ := ρ) (rest.map fun p => p.2.2) s₀ = .ok () s' ∧ v = .object s.objs.size ∧
         InstAt st' realm s.objs.size P (G s') ∧ (∀ m ∈ (SVal.inst (G s')).fieldLocs st' s.objs.size, s.objs.size ≤ m) ∧
-        (SVal.inst (G s')).frozen st' s.objs.size = [] ∧ World st' ∧ Extends s st', fun _ _ => False⟩ s := by
+        (SVal.inst (G s')).frozen st' s.objs.size = [] ∧ World st' ∧ Extends s st' ∧ st'.host = s.host,
+        fun _ _ => False⟩ s := by
   let Δ : Fn ν := ctorCtx s realm F cenv
   obtain ⟨hvar, hfun, hlex⟩ := fieldAssigns_decls (rest.map fun p => (p.1, p.2.1))
   have hPlt : P < s.objs.size := by
@@ -656,7 +657,7 @@ theorem construct_assigns {s realm : State} {F P : Loc} {cenv : EnvLoc} {fn : Fu
   have hr : RepL Δ L [Δ.fenv] [params] s₀ σ' := by
     refine ⟨hrw, hF.world, hx.trans hF.ext, KeepsBut.of_extends hF.ext, hx, Nat.le_refl _, hF.menv,
       .fn (by simpa using hrec), hnames, ?_, ?_, ?_, fun p hp => (by cases hp), fun p hp => (by cases hp), ?_, ?_, ?_, ?_, ?_,
-      hhost.congr hσh⟩
+      by unfold HostRep; rw [hrandc]; exact hσh⟩
     · intro x hx'; obtain ⟨sl, hsl, rfl⟩ := hlive x hx'; exact hoks sl hsl
     · intro x hx' ho; rw [hsc s₀ x hx'] at ho; cases ho
     · intro x y hx' _ ho; rw [hsc s₀ x hx'] at ho; cases ho
@@ -677,7 +678,8 @@ theorem construct_assigns {s realm : State} {F P : Loc} {cenv : EnvLoc} {fn : Fu
   refine ctor_run (Δ := Δ) hkeys hnd hsc rfl rfl rfl rfl (Nat.le_refl _) hPlt rest 0 s₀ σ' [] (by simpa using hks)
     hsteps hr (by rw [hO]; simp [newInst, recordObject, ctorProps, instProps]) rfl (Nat.zero_le _)
     (fun p hp => by simp at hp) (by simp [objLocs]) (fun p hp => by simp at hp) hOlt hns
-    (fun s' st' ls' hm hr' ho' hl' hfh' hnd' hok' => ⟨s', hm, rfl, ?_, ?_, ?_, hr'.world, hr'.keeps.toExtends⟩)
+    (fun s' st' ls' hm hr' ho' hl' hfh' hnd' hok' => ⟨s', hm, rfl, ?_, ?_, ?_, hr'.world, hr'.keeps.toExtends,
+      by have := hr'.host; unfold HostRep at this; rw [hrandc] at this; exact this⟩)
   rotate_left
   · intro m hm
     simp only [SVal.fieldLocs, ho', recordObject, propLocs_instProps] at hm
