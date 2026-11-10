@@ -314,6 +314,15 @@ pub struct ModuleRec {
     pub bounds: [u32; 8],
 }
 
+/// The constants of the snapshot in `dir` that several modules have (`dups.bin`), as (module, constant) for each
+/// module after the first.
+pub fn read_dups(dir: &Path) -> Vec<[u32; 2]> {
+    match std::fs::read(dir.join("dups.bin")) {
+        Ok(b) => b.chunks_exact(8).map(bytemuck::pod_read_unaligned).collect(),
+        Err(_) => Vec::new(),
+    }
+}
+
 /// The modules the snapshot in `dir` was built from (`modules.bin`), none if it records none.
 pub fn read_modules(dir: &Path) -> Vec<ModuleRec> {
     match std::fs::read(dir.join("modules.bin")) {
@@ -379,7 +388,7 @@ pub fn prefix_table(dir: &Path, nodes: usize) -> Vec<u32> {
 /// Write the snapshot of `st` and `env`, built from the module exports in `export` that `modules` records, to `dir`,
 /// with the export's module list and imports. Its `modules.bin` is removed first and written last, so that only a
 /// complete snapshot records its modules.
-pub fn save(dir: &Path, st: &Store, env: &Env, env_names: u32, export: &Path, modules: &[ModuleRec], table: &[u32]) -> std::io::Result<u64> {
+pub fn save(dir: &Path, st: &Store, env: &Env, env_names: u32, export: &Path, modules: &[ModuleRec], table: &[u32], dups: &[[u32; 2]]) -> std::io::Result<u64> {
     std::fs::create_dir_all(dir)?;
     match std::fs::remove_file(dir.join("modules.bin")) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
@@ -451,6 +460,7 @@ pub fn save(dir: &Path, st: &Store, env: &Env, env_names: u32, export: &Path, mo
     for f in ["modules.txt", "imports.txt", "visibility.jsonl"] {
         replace(&dir.join(f), &std::fs::read(export.join(f))?)?;
     }
+    replace(&dir.join("dups.bin"), bytemuck::cast_slice(dups))?;
     replace(&dir.join("modules.bin"), bytemuck::cast_slice(modules))?;
     write_wf(dir, &env.wf)?;
     Ok(stamp)

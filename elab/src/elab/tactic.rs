@@ -1717,7 +1717,7 @@ impl<C: Core> Elab<C> {
         ab != e
     }
 
-    pub(super) fn mk_eq(&mut self, a: Expr, b: Expr) -> R<Expr> {
+    pub(in crate::elab) fn mk_eq(&mut self, a: Expr, b: Expr) -> R<Expr> {
         let t = self.m.infer(a)?;
         let u = self.m.get_level(t)?;
         let eq = self.m.n("Eq");

@@ -318,6 +318,9 @@ impl<C: Core> Elab<C> {
         if structure {
             self.add_structure(name, class, exported)?;
         }
+        if !class {
+            self.add_size_of_instances(name, exported)?;
+        }
         self.derive_clause(c, &[name])?;
         Ok(())
     }

@@ -429,16 +429,23 @@ impl<C: Core> Elab<C> {
             self.scope.local_instances.push((decl, prio));
             return Ok(());
         }
+        let mut rec = self.instance_record(decl, prio)?;
+        if kind == AttrKind::Scoped {
+            rec["scope"] = crate::run::name_json(&self.m.st_ref().names, self.scope.ns);
+        }
+        self.new_entries.push(rec);
+        Ok(())
+    }
+
+    /// The record of `decl` as a global instance of priority `prio`.
+    pub(super) fn instance_record(&mut self, decl: Name, prio: u32) -> R<serde_json::Value> {
         let (keys, class) = self.instance_keys(decl)?;
         let synth_order = self.synth_order(decl)?;
         let names = &self.m.st_ref().names;
-        let scope = if kind == AttrKind::Scoped { crate::run::name_json(names, self.scope.ns) } else { serde_json::Value::Null };
-        let rec = serde_json::json!({
+        Ok(serde_json::json!({
             "instance": crate::run::name_json(names, decl), "class": crate::run::name_json(names, class), "priority": prio,
-            "synthOrder": synth_order, "scope": scope, "keys": keys,
-        });
-        self.new_entries.push(rec);
-        Ok(())
+            "synthOrder": synth_order, "scope": serde_json::Value::Null, "keys": keys,
+        }))
     }
 
     /// `mkInstanceKey`: the discrimination tree keys of `decl`'s type after its binders, as stock writes them,
