@@ -701,6 +701,22 @@ impl<C: Core> Elab<C> {
             let which = if self.m.st().ex.has_any_mvar(fty) { "type" } else { "value" };
             return err(format!("don't know how to synthesize placeholder in {which}: {}", self.show(if which == "type" { fty } else { fval })));
         }
+        let lparams = self.sort_level_params(&user_univs, &[fty, fval]);
+        // Lean's `MutualClosure`: the function's local replaced by its constant, applied to the section
+        // variables the declaration takes.
+        let fval = match fun_local.filter(|_| recursive) {
+            Some(f) => {
+                let us: Vec<Level> = lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
+                let c = self.m.st().cnst(self.decl_name, &us);
+                let used_args: Vec<Expr> = used_ordered.iter().map(|&x| self.m.st().fvar(x)).collect();
+                let c = self.m.st().apps(c, &used_args);
+                let value = self.replace_fvar(value, f, c);
+                let fval = self.m.mk_binding(true, &used_ordered, value, false)?;
+                let fval = self.level_mvar_to_param(fval, false);
+                self.m.instantiate_mvars(fval)
+            }
+            None => fval,
+        };
         if self.m.st().has_fvar(fty) || self.m.st().has_fvar(fval) {
             let mut names = Vec::new();
             let mut seen = rustc_hash::FxHashSet::default();
@@ -722,20 +738,10 @@ impl<C: Core> Elab<C> {
             names.dedup();
             return err(format!("elaborated term mentions free variables {}", names.join(", ")));
         }
-        let lparams = self.sort_level_params(&user_univs, &[fty, fval]);
         if !recursive {
             return Ok(Elaborated { lparams, ty: fty, value: fval, kind, aux_before: self.aux_decls.len() });
         }
-        // Lean's `MutualClosure`: the function's local replaced by its constant, applied to the section
-        // variables the declaration takes, then the pre-definition added (structural or well-founded recursion).
-        let us: Vec<Level> = lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
-        let c = self.m.st().cnst(self.decl_name, &us);
-        let used_args: Vec<Expr> = used_ordered.iter().map(|&x| self.m.st().fvar(x)).collect();
-        let c = self.m.st().apps(c, &used_args);
-        let value = self.replace_fvar(value, fun_local.unwrap(), c);
-        let fval = self.m.mk_binding(true, &used_ordered, value, false)?;
-        let fval = self.level_mvar_to_param(fval, false);
-        let fval = self.m.instantiate_mvars(fval);
+        // The pre-definition added (structural or well-founded recursion).
         let pd = super::predef::PreDef {
             ref_: Syntax::missing(),
             kind,
