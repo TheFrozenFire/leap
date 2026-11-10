@@ -76,14 +76,14 @@ theorem installer_trace {before after value}
     generate_nested_declarations generation
   obtain ⟨constructorPhase⟩ := generate_nested_constructor_signature_phase generation
   obtain ⟨checked, selectedDeclarations, environment, verifications, selected', _⟩ := verify_recs_spec verification
-  have selected'' : suppliedDeclarations generated.deref.val supplied.val = some replacements := by
+  have selected'' : suppliedDeclarations generated.deref.val supplied.deref.val = some replacements := by
     simpa only [alloc.vec.Vec.deref, Slice.from_val] using selected
   have same : selectedDeclarations = replacements := Option.some.inj (selected'.symm.trans selected'')
   have suppliedKinds := supplied_recursors verifications.metadata selected'
   rw [same] at suppliedKinds
   have generatedKinds := generate_nested_recursor_kinds generation
   refine ⟨⟨generatedState, _, replacements, generated,
-    additions.maps baseline.symm rfl, overrides, ctors, prepared, inds, recnames,
+    additions.maps (fun n => by unfold lookupDecl; rw [baseline]) (fun _ => rfl), overrides, ctors, prepared, inds, recnames,
     preparation, ⟨recursive, reflexive, nested, supplied, generation⟩, constructorPhase,
     ?_, checkpoint, activation, suppliedKinds, ?_⟩⟩
   · intro raw member parent parameters fields kind
