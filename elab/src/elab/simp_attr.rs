@@ -112,6 +112,21 @@ impl<C: Core> Elab<C> {
         r
     }
 
+    /// `@[grind norm]`: the theorem `decl` in grind's normalizer `set` (`addSimpTheorem normExt`, default priority).
+    pub(super) fn grind_norm(&mut self, set: Name, decl: Name, post: bool, inv: bool, kind: AttrKind) -> R<()> {
+        let exporting = self.exporting;
+        self.exporting = !self.m.st_ref().names.is_private(decl);
+        let r = self.add_simp_theorem(set, decl, post, inv, 1000, kind);
+        self.exporting = exporting;
+        r
+    }
+
+    /// `@[grind unfold]`: `decl` unfolded by grind's normalizer `set` (`addDeclToUnfold normExt`, pre, default
+    /// priority).
+    pub(super) fn grind_unfold(&mut self, set: Name, decl: Name, kind: AttrKind) -> R<()> {
+        self.add_decl_to_unfold(set, decl, false, false, 1000, kind)
+    }
+
     /// `addDeclToUnfold`: a definition's equation theorems as simp theorems and its `unfoldThms` entry, or its
     /// `unfold` entry when Lean ignores its equations (a projection or reducible) or has none, and also when it
     /// is not recursive or has a smart unfolding (`unfoldEvenWithEqns`).

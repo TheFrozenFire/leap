@@ -531,6 +531,7 @@ impl<C: Core> Elab<C> {
             "simp" => return self.simp_attr(decl, inst),
             "defeq" => return self.defeq_attr(decl),
             "ext" => return self.ext_attr(decl, inst),
+            "grind" | "grind!" | "grind?" | "grind!?" | "lia" | "lia!" | "lia?" | "lia!?" => return self.grind_attr(decl, inst, &name),
             _ => return self.other_attr(decl, inst, &name),
         };
         if local {

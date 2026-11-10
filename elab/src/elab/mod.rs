@@ -15,6 +15,7 @@ pub mod elim;
 pub mod ext;
 pub mod ext_attr;
 pub mod goal;
+pub mod grind_attr;
 pub mod induction;
 pub mod initialize;
 pub mod instances;
