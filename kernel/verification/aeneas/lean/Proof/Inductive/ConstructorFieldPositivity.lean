@@ -1,6 +1,7 @@
 import Proof.Inductive.PositiveIndependence
 import Proof.Inductive.ConcreteConstructorTelescope
 import Proof.Inductive.CheckedConstructorFields
+import Proof.Inductive.IteratorRemaining
 
 open Aeneas Aeneas.Std Result Kernel.Proof.Spec Proof.Fixpoint
 
@@ -532,5 +533,117 @@ theorem FieldsIndependentOfRecursive.of_fieldsPositive (b : GeneratedPackage)
     exact found
   have certificate := positive j field shifted
   rwa [List.drop_left, List.take_length_add_append] at certificate
+
+/-- The field positivity certificate of one accepted constructor check, read in a later constructor state. -/
+def ConstructorFieldsPositive {names checker} (target : ConstructorState names checker) (J : Checking)
+    (memberNames : List ConLeche.Name) (nindices : ConLeche.Name → Nat) (levelValues : List ConLeche.Level)
+    (paramLocals : List Local) (inds : Slice inductive.Ind) (ctor : inductive.Ctor) : Prop :=
+  ∃ first values active kinds, Slice.index_usize inds 0#usize = ok first ∧
+    ActiveTelescope target paramLocals first.params.val (values : alloc.vec.Vec U32).val active ∧
+    values.val.length = first.params.val + ctor.fields.val ∧ kinds.length = ctor.fields.val ∧
+    FieldsPositive J memberNames nindices levelValues paramLocals first.params.val active kinds
+
+theorem ConstructorFieldsPositive.extend {names before after J memberNames nindices levelValues paramLocals inds ctor}
+    {source : ConstructorState names before} {target : ConstructorState names after}
+    (certificate : ConstructorFieldsPositive source J memberNames nindices levelValues paramLocals inds ctor)
+    (extension : ConstructorStateExtension source target) :
+    ConstructorFieldsPositive target J memberNames nindices levelValues paramLocals inds ctor := by
+  obtain ⟨first, values, active, kinds, head, telescope, count, kindsLength, positive⟩ := certificate
+  exact ⟨first, values, active, kinds, head, telescope.extend extension, count, kindsLength, positive⟩
+
+/-- Constructor-loop execution records every constructor's field positivity; later constructors only transport it. -/
+theorem check_ctors_loop_fields_positive (names : verified_arena.Arena env.NameKey)
+    (core : ∀ world, Needs.EvaluatorCore world names) (readback : Needs.Readback names)
+    (gate : Needs.NativeTermsFrame) (inds : Slice inductive.Ind) (params levels sourceNames : Slice U32)
+    (result : U32) (sources : inductive.Ctor → ConLeche.Expr) {environment : env.Environment}
+    {parameters : List ConLeche.Name} {nindices : ConLeche.Name → Nat} {memberNames : List ConLeche.Name}
+    {levelValues : List ConLeche.Level} (paramLocals : List Local)
+    (injective : Levels.NamesInjective environment.name_keys)
+    (formers : FormersRead environment nindices inds memberNames) :
+    ∀ iter before seen reflexive after,
+      inductive.check_ctors_loop inds params levels sourceNames iter before result seen = ok (.Ok reflexive, after) →
+      ∀ state : ConstructorState names before,
+      (∀ ctor ∈ iter.slice.val.drop iter.i,
+        ExprReads before.en.t before.en.env noLocals ctor.d.ty (sources ctor)) →
+      before.en.env = environment → state.frame.params = parameters → state.frame.depth = 0 →
+      List.Forall₂ (LevelReads environment.name_keys before.en.t.u.levels) levels.val levelValues →
+      List.Forall₂ (fun handle x => ExprReads before.en.t before.en.env (localTypes state.context) handle x.expr)
+        params.val paramLocals →
+      (∀ k x, paramLocals[k]? = some x → LocalSupport ((paramLocals.take k).map Local.id) x.type ∧
+        state.context[x.id]? = some ⟨x.type, none⟩) →
+      ∃ target : ConstructorState names after, ConstructorStateExtension state target ∧
+        ∀ ctor ∈ iter.slice.val.drop iter.i,
+          ConstructorFieldsPositive target (Checking.interpretation environment parameters) memberNames nindices
+            levelValues paramLocals inds ctor := by
+  partial_induct inductive.check_ctors_loop
+  intro rec ih iter before seen reflexive after call state readings environmentEq paramsEq depth levelReads
+    paramReads paramFacts
+  dsimp only at call
+  obtain ⟨⟨item, next⟩, step, call⟩ := bind_eq_ok call
+  have remaining := slice_next_remaining inductive.Ctor _ _ _ step
+  cases item with
+  | none =>
+    cases Result.ok_injective call
+    exact ⟨state, ⟨rfl, List.prefix_refl _, List.prefix_refl _, .refl _ _ _,
+      List.prefix_refl _, .refl _, .refl _ _, rfl⟩, by simp [remaining]⟩
+  | some ctor =>
+    dsimp only at remaining
+    rw [remaining] at readings
+    obtain ⟨⟨checked, middle⟩, checking, call⟩ := bind_eq_ok call
+    cases checked with
+    | Err error => simp at call
+    | Ok flag =>
+      obtain ⟨first, inferred, level, closure, closureFlag, values, tail, head, _, _,
+        current, active, kinds, firstGrowth, telescope, count, kindsLength, positive⟩ :=
+        check_ctor_fields_positive core readback gate state paramLocals injective (readings ctor (by simp))
+          environmentEq paramsEq depth formers levelReads paramReads paramFacts checking
+      have certificate : ConstructorFieldsPositive current (Checking.interpretation environment parameters)
+          memberNames nindices levelValues paramLocals inds ctor :=
+        ⟨first, values, active, kinds, head, telescope, count, kindsLength, positive⟩
+      have nextReadings : ∀ item ∈ next.slice.val.drop next.i,
+          ExprReads middle.en.t middle.en.env noLocals item.d.ty (sources item) := by
+        intro item member
+        exact (readings item (by simp [member])).mono firstGrowth.reading
+      cases flag <;> dsimp! only at call
+      all_goals
+        obtain ⟨target, lastGrowth, certificates⟩ :=
+          ih _ _ _ _ _ call current nextReadings (firstGrowth.environment.trans environmentEq)
+            (firstGrowth.frame.params.trans paramsEq) (firstGrowth.depth.trans depth)
+            (levelReads.imp fun _ _ reading => reading.mono (.refl _) firstGrowth.reading.levels)
+            (paramReads.imp fun _ _ reading => firstGrowth.expr reading)
+            (fun k x found => ⟨(paramFacts k x found).1,
+              context_entry_prefix firstGrowth.context (paramFacts k x found).2⟩)
+        refine ⟨target, firstGrowth.trans lastGrowth, ?_⟩
+        rw [remaining]
+        intro item member
+        rcases List.mem_cons.mp member with rfl | member
+        · exact certificate.extend lastGrowth
+        · exact certificates item member
+
+/-- **The accepted constructor phase records every constructor's field positivity** from its entry state, source readings and parameter locals. -/
+theorem check_ctors_fields_positive {names before after ctors inds params levels result sourceNames reflexive}
+    (core : ∀ world, Needs.EvaluatorCore world names) (readback : Needs.Readback names)
+    (gate : Needs.NativeTermsFrame) {environment : env.Environment} {parameters : List ConLeche.Name}
+    {nindices : ConLeche.Name → Nat} {memberNames : List ConLeche.Name} {levelValues : List ConLeche.Level}
+    (state : ConstructorState names before) (paramLocals : List Local) (sources : inductive.Ctor → ConLeche.Expr)
+    (injective : Levels.NamesInjective environment.name_keys)
+    (formers : FormersRead environment nindices inds memberNames)
+    (readings : ∀ ctor ∈ ctors.val, ExprReads before.en.t before.en.env noLocals ctor.d.ty (sources ctor))
+    (environmentEq : before.en.env = environment) (paramsEq : state.frame.params = parameters)
+    (depth : state.frame.depth = 0)
+    (levelReads : List.Forall₂ (LevelReads environment.name_keys before.en.t.u.levels) levels.val levelValues)
+    (paramReads : List.Forall₂ (fun handle x => ExprReads before.en.t before.en.env (localTypes state.context) handle
+      x.expr) params.val paramLocals)
+    (paramFacts : ∀ k x, paramLocals[k]? = some x → LocalSupport ((paramLocals.take k).map Local.id) x.type ∧
+      state.context[x.id]? = some ⟨x.type, none⟩)
+    (call : inductive.check_ctors before ctors inds params levels result sourceNames = ok (.Ok reflexive, after)) :
+    ∃ target : ConstructorState names after, ConstructorStateExtension state target ∧
+      ∀ ctor ∈ ctors.val, ConstructorFieldsPositive target (Checking.interpretation environment parameters)
+        memberNames nindices levelValues paramLocals inds ctor := by
+  unfold inductive.check_ctors at call
+  simp only [SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter, bind_ok] at call
+  simpa only [List.drop_zero] using check_ctors_loop_fields_positive names core readback gate inds params levels
+    sourceNames result sources paramLocals injective formers _ _ _ _ _ call state (by simpa using readings)
+    environmentEq paramsEq depth levelReads paramReads paramFacts
 
 end Kernel.Proof.Inductive
