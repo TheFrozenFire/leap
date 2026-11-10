@@ -224,6 +224,8 @@ impl<C: Core> Elab<C> {
             let added = self.m.env().get(name).cloned().expect("a constant add_const added");
             self.effects.consts.push(added);
         }
+        // The declaration is the module's now: the commands after it see it.
+        self.m.set_hidden(&[]);
         if k == self.k.instance {
             self.m.set_hidden(&[]);
             self.instance_command(c, name)?;
@@ -512,7 +514,14 @@ impl<C: Core> Elab<C> {
     pub(super) fn apply_attr(&mut self, decl: Name, inst: &Syntax) -> R<()> {
         let local = inst.arg(0).has_atom("local") || inst.arg(0).has_atom("scoped");
         let attr = inst.arg(1);
-        let name = attr.head_token(&self.m.st().names);
+        // Lean's `elabAttr`: a simple attribute's name without macro scopes (a quotation's `irreducible`).
+        let name = match attr.arg(0).ident_name() {
+            Some(n) => {
+                let n = self.m.st().names.erase_macro_scopes(n);
+                self.m.st_ref().names.display(n)
+            }
+            None => attr.head_token(&self.m.st().names),
+        };
         let (red, status) = match name.as_str() {
             // Code generation hints, which no record carries.
             "inline" | "noinline" | "macro_inline" | "always_inline" | "inline_if_reduce" | "specialize" | "nospecialize"

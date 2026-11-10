@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The meta layer's regression sequences (meta-regress.txt): each line names a project and declarations, which one
-# run of the elaborator built with lean-rt's `rc-check` elaborates in that order; each must elaborate. Usage:
+# run of the elaborator built with lean-rt's `rc-check` elaborates in that order; each must elaborate. Then a file
+# build of the module meta-regress/CompPoly.lean, which must stop where its header says. Usage:
 # meta-regress.sh CORPUS OUT, with CORPUS a verification corpus as for verif.sh and the project snapshots in
 # $SNAP (default ~/code/leap-scratch/snap).
 set -euo pipefail
@@ -36,4 +37,15 @@ EOF
   total=$(echo "$decls" | wc -w)
   if [ "$ok" = "$total" ]; then echo "ok   $p $decls"; else echo "FAIL $p $decls ($ok of $total, $d/run.log)"; fail=1; fi
 done < "$here/meta-regress.txt"
+# The file-build case (meta-regress/CompPoly.lean in place of CompPoly's root module): `irreducible_def` (command 2)
+# elaborates, its Mathlib `eqns` attribute running through the meta layer, and the build stops at command 3 because
+# `extern`, an attribute Lean itself registers, is not supported rather than run interpreted.
+d="$out/file"
+mkdir -p "$d"
+LEAP_LEAN_PATH="$(cat "$corpus/comppoly-env/lean-path.txt"):$here/lean-meta/.lake/build/lib/lean" \
+  "$s/heavy-run" systemd-run --user --scope -q -p MemoryMax=24G -E LEAP_LEAN_PATH \
+  "$here/target/rc/release/leap-elab" build "$here/meta-regress" "$corpus/comppoly-env/modules" "$corpus/comppoly-env/meta" \
+  "$s/parse/stock/comppoly/export.jsonl" "$s/kernel-deps/comppoly.ndjson" "$d" CompPoly > "$d/run.log" 2>&1 || true
+got=$(python3 -c 'import json, sys; j = json.loads(open(sys.argv[1]).readline()); print(j.get("command"), j.get("reason"))' "$d/status.jsonl" 2>/dev/null || echo none)
+if [ "$got" = "3 attribute not supported: extern" ]; then echo "ok   file build: a dependency attribute runs, a core one is not supported"; else echo "FAIL file build: $got ($d/run.log)"; fail=1; fi
 exit $fail

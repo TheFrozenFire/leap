@@ -79,7 +79,8 @@ impl<C: Core> Elab<C> {
         let n = self.m.st().names.str(Name::ANON, name);
         match self.dependency_attribute(n) {
             Some(super::lean_meta::AttrKind::Simp) => self.simp_attr_of(n, decl, inst),
-            _ => Err(self.unsupported_attribute(name)),
+            // Another a dependency registers: its handler through the meta layer.
+            _ => self.lean_meta_attribute(decl, inst, name).unwrap_or_else(|| Err(self.unsupported_attribute(name))),
         }
     }
 
