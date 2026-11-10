@@ -100,16 +100,41 @@ theorem constructor_callback_closure {np params result inds levels recursiveFiel
   · unfold inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut9CheckerUsizeU32ResultOptionU32Error.call_mut
       at call
     dsimp! (config := {zeta := true, iota := true, proj := true}) only at call
-    rw [if_pos parameter] at call
+    rw [ite_eq_left parameter] at call
     repeat' dependency_step call
     all_goals cases Result.ok_injective call
     all_goals exact ⟨rfl, rfl, rfl, rfl, fun _ => rfl⟩
   · unfold inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut9CheckerUsizeU32ResultOptionU32Error.call_mut
       at call
     dsimp! (config := {zeta := true, iota := true, proj := true}) only at call
-    rw [if_neg parameter] at call
+    rw [ite_eq_right parameter] at call
     repeat' dependency_step call
     all_goals cases Result.ok_injective call
     all_goals exact ⟨rfl, rfl, rfl, rfl, fun below => absurd below (by scalar_tac)⟩
+
+/-- A callback at a parameter position returns the supplied parameter handle. -/
+theorem constructor_callback_parameter {np params result inds levels recursiveFields sourceNames flag
+    before count domain handle after closure back backFlag} (below : count.val < np.val)
+    (call : inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut9CheckerUsizeU32ResultOptionU32Error.call_mut
+      (np, params, result, inds, levels, recursiveFields, sourceNames, flag) (before, count, domain) =
+        ok (.Ok (some handle), after, closure, back, backFlag)) :
+    params.val[count.val]? = some handle := by
+  have parameter : count < np := by scalar_tac
+  have selected : ∃ selected, Slice.index_usize params count = ok selected ∧ handle = selected := by
+    unfold inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut9CheckerUsizeU32ResultOptionU32Error.call_mut
+      at call
+    dsimp! (config := {zeta := true, iota := true, proj := true}) only at call
+    rw [ite_eq_left parameter] at call
+    repeat' dependency_step call
+    all_goals cases Result.ok_injective call
+    all_goals simp_all only
+    all_goals exact ⟨_, by first | assumption | rfl, rfl⟩
+  obtain ⟨_, selected, rfl⟩ := selected
+  unfold Slice.index_usize at selected
+  split at selected
+  · simp at selected
+  · rename_i found
+    cases Result.ok_injective selected
+    simpa using found
 
 end Kernel.Proof.Inductive
