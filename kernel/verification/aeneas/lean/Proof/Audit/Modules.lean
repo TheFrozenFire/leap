@@ -1278,6 +1278,7 @@ import Proof.Spec.CleanModelInterface
 import Proof.Spec.DependencyEdgeCoverage
 import Proof.Spec.DependencySyntax
 import Proof.Spec.ExecutionAgreement
+import Proof.Spec.ExecutionBeta
 import Proof.Spec.ExecutionClosures
 import Proof.Spec.ExecutionCodes
 import Proof.Spec.ExecutionFrames
