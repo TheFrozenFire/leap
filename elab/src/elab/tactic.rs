@@ -160,8 +160,7 @@ impl<C: Core> Elab<C> {
             if erw {
                 self.rw_transparency = T::Default;
             }
-            self.rw_occs = self.rw_config_occs(&stx.arg(1))?;
-            let r = self.tac_rewrite(&stx.arg(2), &stx.arg(3), goals);
+            let r = self.rw_config(&stx.arg(1)).and_then(|_| self.tac_rewrite(&stx.arg(2), &stx.arg(3), goals));
             self.rw_transparency = T::Reducible;
             self.rw_occs = Occs::All;
             r?;
@@ -1146,31 +1145,100 @@ impl<C: Core> Elab<C> {
         err("use_discharger: failed")
     }
 
-    /// Lean's `elabRewriteConfig` for `occs`: the value elaborated as `Lean.Meta.Occurrences` and read off its
-    /// constructor.
-    fn rw_config_occs(&mut self, cfg: &Syntax) -> R<Occs> {
-        let mut occs = Occs::All;
+    /// Lean's `elabRewriteConfig` (`declare_config_elab` for `Rewrite.Config`): the defaults, a whole
+    /// `(config := c)`, then each `(field := v)`, `+field` or `-field`; the fields read off the values' constructors.
+    /// The transparency and occurrences are set; `offsetCnstrs` and `newGoals` other than their defaults are
+    /// reported as not supported.
+    fn rw_config(&mut self, cfg: &Syntax) -> R<()> {
         for item in cfg.arg(0).args() {
             let it = item.arg(0);
-            let key = it.arg(1).ident_name().map(|n| self.m.st_ref().names.display(n).to_string());
-            if it.kind() != self.m.n("Lean.Parser.Tactic.valConfigItem") || key.as_deref() != Some("occs") {
-                return err("rw: unsupported configuration");
+            let key = it.arg(1).ident_name().map(|n| self.m.st_ref().names.display(n).to_string()).unwrap_or_default();
+            if it.kind() == self.k.pos_config_item || it.kind() == self.k.neg_config_item {
+                let on = it.kind() == self.k.pos_config_item;
+                match key.as_str() {
+                    "offsetCnstrs" if on => {}
+                    _ => return err(format!("rw: configuration `{}{key}` not supported", if on { "+" } else { "-" })),
+                }
+                continue;
             }
-            let ty = self.cnst_named("Lean.Meta.Occurrences", &[]);
-            let v = self.with_synthesize(|el| el.elab_ensuring(&it.arg(3), Some(ty)))?;
-            let v = self.m.instantiate_mvars(v);
-            let v = self.m.whnf(v);
-            let (f, args) = self.m.st_ref().app_args(v);
-            let args = args.to_vec();
-            let c = self.m.st_ref().const_name(f).map(|c| self.m.st_ref().names.display(c).to_string());
-            occs = match (c.as_deref(), args.len()) {
-                (Some("Lean.Meta.Occurrences.all"), 0) => Occs::All,
-                (Some("Lean.Meta.Occurrences.pos"), 1) => Occs::Pos(self.nat_list(args[0])?),
-                (Some("Lean.Meta.Occurrences.neg"), 1) => Occs::Neg(self.nat_list(args[0])?),
-                _ => return err(format!("rw: occurrences expected, not {}", self.show(v))),
-            };
+            match key.as_str() {
+                "config" => {
+                    let ty = self.cnst_named("Lean.Meta.Rewrite.Config", &[]);
+                    let v = self.with_synthesize(|el| el.elab_ensuring(&it.arg(3), Some(ty)))?;
+                    let v = self.m.instantiate_mvars(v);
+                    let v = self.m.whnf(v);
+                    let (f, args) = self.m.st_ref().app_args(v);
+                    let args = args.to_vec();
+                    if self.m.st_ref().const_name(f).map(|c| self.m.st_ref().names.display(c).to_string()).as_deref() != Some("Lean.Meta.Rewrite.Config.mk") || args.len() != 4 {
+                        return err("rw: a configuration expected");
+                    }
+                    self.rw_transparency = self.transparency_value(args[0])?;
+                    if !self.bool_value(args[1])? {
+                        return err("rw: configuration `offsetCnstrs := false` not supported");
+                    }
+                    self.rw_occs = self.occs_value(args[2])?;
+                    self.new_goals_default(args[3])?;
+                }
+                "occs" => {
+                    let ty = self.cnst_named("Lean.Meta.Occurrences", &[]);
+                    let v = self.with_synthesize(|el| el.elab_ensuring(&it.arg(3), Some(ty)))?;
+                    let v = self.m.instantiate_mvars(v);
+                    self.rw_occs = self.occs_value(v)?;
+                }
+                "transparency" => {
+                    let ty = self.cnst_named("Lean.Meta.TransparencyMode", &[]);
+                    let v = self.with_synthesize(|el| el.elab_ensuring(&it.arg(3), Some(ty)))?;
+                    let v = self.m.instantiate_mvars(v);
+                    self.rw_transparency = self.transparency_value(v)?;
+                }
+                _ => return err(format!("rw: configuration `{key}` not supported")),
+            }
         }
-        Ok(occs)
+        Ok(())
+    }
+
+    /// The constructor name of the value `v` (up to `whnf`), and its arguments.
+    fn value_ctor(&mut self, v: Expr) -> (Option<String>, Vec<Expr>) {
+        let v = self.m.whnf(v);
+        let (f, args) = self.m.st_ref().app_args(v);
+        let args = args.to_vec();
+        (self.m.st_ref().const_name(f).map(|c| self.m.st_ref().names.display(c).to_string()), args)
+    }
+
+    fn occs_value(&mut self, v: Expr) -> R<Occs> {
+        Ok(match self.value_ctor(v) {
+            (Some(c), args) if c == "Lean.Meta.Occurrences.all" && args.is_empty() => Occs::All,
+            (Some(c), args) if c == "Lean.Meta.Occurrences.pos" && args.len() == 1 => Occs::Pos(self.nat_list(args[0])?),
+            (Some(c), args) if c == "Lean.Meta.Occurrences.neg" && args.len() == 1 => Occs::Neg(self.nat_list(args[0])?),
+            _ => return err(format!("rw: occurrences expected, not {}", self.show(v))),
+        })
+    }
+
+    fn transparency_value(&mut self, v: Expr) -> R<T> {
+        Ok(match self.value_ctor(v).0.as_deref() {
+            Some("Lean.Meta.TransparencyMode.all") => T::All,
+            Some("Lean.Meta.TransparencyMode.default") => T::Default,
+            Some("Lean.Meta.TransparencyMode.reducible") => T::Reducible,
+            Some("Lean.Meta.TransparencyMode.instances") => T::Instances,
+            Some("Lean.Meta.TransparencyMode.implicit") => T::Implicit,
+            _ => return err(format!("rw: a transparency expected, not {}", self.show(v))),
+        })
+    }
+
+    fn bool_value(&mut self, v: Expr) -> R<bool> {
+        match self.value_ctor(v).0.as_deref() {
+            Some("Bool.true") => Ok(true),
+            Some("Bool.false") => Ok(false),
+            _ => err("rw: a Boolean expected"),
+        }
+    }
+
+    /// `newGoals := .nonDependentFirst`, the default.
+    fn new_goals_default(&mut self, v: Expr) -> R<()> {
+        match self.value_ctor(v).0.as_deref() {
+            Some("Lean.Meta.ApplyNewGoals.nonDependentFirst") => Ok(()),
+            _ => err("rw: configuration `newGoals` other than the default not supported"),
+        }
     }
 
     /// The natural numbers of a `List Nat` value, up to `whnf`.
@@ -1645,15 +1713,22 @@ impl<C: Core> Elab<C> {
             heq = self.m.st().apps(pe, &[a, b, heq]);
             ht = self.mk_eq(a, b)?;
         }
-        let ht_w = self.m.whnf_r(ht);
-        let (f, args) = self.m.st_ref().app_args(ht_w);
+        // `matchEq?`: the type itself, else its `whnf`.
         let eqn = self.m.n("Eq");
+        let is_eq = |me: &Self, t: Expr| {
+            let (f, args) = me.m.st_ref().app_args(t);
+            me.m.st_ref().is_const_of(f, eqn) && args.len() == 3
+        };
+        let ht_w = if is_eq(self, ht) { ht } else { self.m.whnf(ht) };
+        let (f, args) = self.m.st_ref().app_args(ht_w);
         if !self.m.st_ref().is_const_of(f, eqn) || args.len() != 3 {
             return err(format!("rewrite: equality or iff proof expected: {}", self.show(ht)));
         }
         let (alpha, mut lhs, mut rhs) = (args[0], args[1], args[2]);
         if symm {
-            heq = self.mk_eq_symm(heq)?;
+            // `mkEqSymm` on the equation as matched (its type may be one whose `whnf` is the equation).
+            let u = self.m.get_level(alpha)?;
+            heq = self.mk_const_app("Eq.symm", &[u], &[alpha, lhs, rhs, heq]);
             std::mem::swap(&mut lhs, &mut rhs);
         }
         let lf = self.m.st_ref().app_fn(lhs);

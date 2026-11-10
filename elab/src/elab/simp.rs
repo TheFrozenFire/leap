@@ -2603,7 +2603,11 @@ impl<C: Core> Elab<C> {
         let saved = self.m.lctx();
         let hn = self.m.n("h");
         let h = self.m.push_local(hn, e, None, BI::Default, false);
+        // `withDefault <| mkEqFalse' (… mkNoConfusion …)`.
+        let old = self.m.transparency();
+        self.m.set_transparency(T::Default);
         let lam = self.mk_no_confusion(fls, h).and_then(|val| self.m.mk_lambda(&[h], val));
+        self.m.set_transparency(old);
         self.m.set_lctx(saved);
         let proof = self.mk_const_app("eq_false'", &[], &[e, lam?]);
         Ok(Some(SRes { expr: fls, proof: Some(proof) }))
