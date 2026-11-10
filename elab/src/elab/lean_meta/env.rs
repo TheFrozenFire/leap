@@ -679,7 +679,7 @@ fn add_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     for x in aux {
         if older {
             let kind = match x.kind {
-                crate::elab::decl::AuxKind::Thm => Kind::Thm { value: x.value },
+                crate::elab::decl::AuxKind::Thm | crate::elab::decl::AuxKind::ExposedThm => Kind::Thm { value: x.value },
                 crate::elab::decl::AuxKind::Def(hints) => Kind::Def { value: x.value, hints },
                 crate::elab::decl::AuxKind::Opaque => Kind::Opaque { value: x.value },
             };

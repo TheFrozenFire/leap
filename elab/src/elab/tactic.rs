@@ -27,17 +27,39 @@ impl<C: Core> Elab<C> {
         Ok(mv)
     }
 
-    /// Lean's `runTactic`: run `code` on the goal `mvar`; every goal must be solved.
+    /// Lean's `runTactic`: run `code` on the goal `mvar`; every goal must be solved. A proof leaves a module's
+    /// exporting context: the tactics run on a fresh goal, whose proof becomes an auxiliary theorem made back in the
+    /// exporting context, so that the exported term mentions no private declaration.
     pub(super) fn run_tactic(&mut self, mvar: u32, code: &Syntax) -> R<()> {
-        // A proof leaves the exporting context.
-        let gt = self.m.mdecl(mvar).ty;
-        let saved_exporting = self.exporting;
-        if self.exporting && self.m.is_prop(gt) {
-            self.exporting = false;
+        let d = self.m.mdecl(mvar).clone();
+        let was_exporting = self.module_file && self.exporting;
+        if !(was_exporting && self.m.is_prop(d.ty)) {
+            return self.run_tactic_core(mvar, code);
         }
-        let r = self.run_tactic_core(mvar, code);
-        self.exporting = saved_exporting;
-        r
+        let saved_lctx = self.m.lctx();
+        self.m.set_lctx(d.lctx);
+        let fresh = self.m.new_mvar(d.ty, d.kind);
+        self.m.set_lctx(saved_lctx);
+        let goal = self.mvar_id(fresh);
+        self.exporting = false;
+        let r = self.run_tactic_core(goal, code);
+        self.exporting = true;
+        r?;
+        let e = self.m.instantiate_mvars(fresh);
+        let e = if matches!(self.m.st_ref().get(e), E::FVar(_)) {
+            e
+        } else {
+            let saved_lctx = self.m.lctx();
+            self.m.set_lctx(d.lctx);
+            let ty = self.m.instantiate_mvars(d.ty);
+            let cache = !self.has_sorry(e);
+            let base = self.aux_name_base;
+            let r = self.mk_aux_theorem(ty, e, base, cache);
+            self.m.set_lctx(saved_lctx);
+            r?
+        };
+        self.m.assign(mvar, e);
+        Ok(())
     }
     fn run_tactic_core(&mut self, mvar: u32, code: &Syntax) -> R<()> {
         let saved_lctx = self.m.lctx();
@@ -333,6 +355,19 @@ impl<C: Core> Elab<C> {
             return self.tac_simpa(stx, goals);
         }
         if k == kk.tactic_omega {
+            // Lean's `evalOmega`: `assumption` first, at reducible and instance transparency, to avoid constructing
+            // an unneeded proof.
+            let s = self.save_elab();
+            let mut gs = goals.clone();
+            let old = self.m.transparency();
+            self.m.set_transparency(T::Instances);
+            let r = self.tac_assumption(&mut gs);
+            self.m.set_transparency(old);
+            if r.is_ok() {
+                *goals = gs;
+                return Ok(());
+            }
+            self.restore_elab(&s);
             return self.tac_omega(goals);
         }
         if k == kk.tactic_rcases {

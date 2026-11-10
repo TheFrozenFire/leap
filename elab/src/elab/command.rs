@@ -203,7 +203,7 @@ impl<C: Core> Elab<C> {
             let (ty, value) = (self.m.st().strip_mdata(a.ty), self.m.st().strip_mdata(a.value));
             let thm = matches!(a.kind, super::decl::AuxKind::Thm);
             let kind = match a.kind {
-                super::decl::AuxKind::Thm => crate::env::Kind::Thm { value },
+                super::decl::AuxKind::Thm | super::decl::AuxKind::ExposedThm => crate::env::Kind::Thm { value },
                 super::decl::AuxKind::Def(hints) => crate::env::Kind::Def { value, hints },
                 super::decl::AuxKind::Opaque => crate::env::Kind::Opaque { value },
             };

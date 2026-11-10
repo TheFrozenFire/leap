@@ -127,7 +127,7 @@ impl<C: Core> Elab<C> {
                 return Err("elaboration: an auxiliary declaration has metavariables left".into());
             }
             let kind = match a.kind {
-                crate::elab::decl::AuxKind::Thm => crate::env::Kind::Thm { value },
+                crate::elab::decl::AuxKind::Thm | crate::elab::decl::AuxKind::ExposedThm => crate::env::Kind::Thm { value },
                 crate::elab::decl::AuxKind::Def(hints) => crate::env::Kind::Def { value, hints },
                 crate::elab::decl::AuxKind::Opaque => crate::env::Kind::Opaque { value },
             };

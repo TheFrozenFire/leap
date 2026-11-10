@@ -991,7 +991,7 @@ impl<C: Core> Elab<C> {
         }
         let thm = matches!(d.kind, super::decl::AuxKind::Thm);
         let kind = match d.kind {
-            super::decl::AuxKind::Thm => crate::env::Kind::Thm { value },
+            super::decl::AuxKind::Thm | super::decl::AuxKind::ExposedThm => crate::env::Kind::Thm { value },
             super::decl::AuxKind::Def(hints) => crate::env::Kind::Def { value, hints },
             super::decl::AuxKind::Opaque => crate::env::Kind::Opaque { value },
         };

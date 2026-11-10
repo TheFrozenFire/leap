@@ -36,7 +36,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `hasExposedBody`: outside the module system, any definition; in a module file, a definition whose
     /// body is public: for one the current command adds, one it elaborated in the exporting context.
-    fn has_exposed_body(&self, c: Name) -> bool {
+    pub(in super::super) fn has_exposed_body(&self, c: Name) -> bool {
         if !self.module_file {
             return true;
         }

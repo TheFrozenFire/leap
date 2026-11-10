@@ -65,6 +65,8 @@ pub struct AuxDecl {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AuxKind {
     Thm,
+    /// A theorem whose proof importers see (`addDecl (forceExpose := true)`).
+    ExposedThm,
     /// A definition with its reducibility hints.
     Def(crate::env::Hints),
     Opaque,
@@ -76,7 +78,7 @@ impl<C: Core> Elab<C> {
     /// the gate checks it.
     pub fn add_aux_decl(&mut self, d: AuxDecl, matcher: Option<crate::info::MatcherInfo>, red: Option<Red>) {
         let kind = match d.kind {
-            AuxKind::Thm => crate::env::Kind::Thm { value: d.value },
+            AuxKind::Thm | AuxKind::ExposedThm => crate::env::Kind::Thm { value: d.value },
             AuxKind::Def(hints) => crate::env::Kind::Def { value: d.value, hints },
             AuxKind::Opaque => crate::env::Kind::Opaque { value: d.value },
         };
@@ -95,13 +97,12 @@ impl<C: Core> Elab<C> {
     /// Lean's `withDeclNameForAuxNaming`: run `f` with auxiliary declarations named after `base`, the name
     /// generator's index reset unless the base is unchanged.
     pub fn with_aux_name_base<T>(&mut self, base: Name, f: impl FnOnce(&mut Self) -> T) -> T {
-        let saved = std::mem::replace(&mut self.aux_name_base, base);
-        let saved_idx = self.aux_name_idx;
-        let saved_parents = self.aux_name_parents.clone();
-        if saved != base {
-            self.aux_name_idx = 1;
-            self.aux_name_parents.clear();
+        if self.aux_name_base == base {
+            return f(self);
         }
+        let saved = std::mem::replace(&mut self.aux_name_base, base);
+        let saved_idx = std::mem::replace(&mut self.aux_name_idx, 1);
+        let saved_parents = std::mem::take(&mut self.aux_name_parents);
         let r = f(self);
         self.aux_name_base = saved;
         self.aux_name_idx = saved_idx;
@@ -136,9 +137,15 @@ impl<C: Core> Elab<C> {
     }
 
     /// Whether `n`, its private form or its public form names a constant (`isConflict`): the declaration's own
-    /// auxiliary declarations so far, or a constant other than the stock ones it hides.
+    /// auxiliary declarations so far, or a constant of the environment other than the stock ones it hides. An
+    /// auxiliary declaration a backtracked elaboration made is gone, as Lean's environment rolls back with it.
     fn aux_name_conflict(&mut self, n: Name) -> bool {
-        let taken = |me: &mut Self, x: Name| me.aux_decls.iter().any(|d| d.name == x) || (!me.m.is_hidden(x) && me.m.find(x).is_some());
+        // The stock constants the declaration hides include the private forms of their names.
+        let hidden = |me: &mut Self, x: Name| {
+            let user = me.private_to_user_name(x);
+            me.m.is_hidden(x) || me.m.is_hidden(user)
+        };
+        let taken = |me: &mut Self, x: Name| me.aux_decls.iter().any(|d| d.name == x) || (!hidden(me, x) && me.m.env().get(x).is_some());
         if taken(self, n) {
             return true;
         }
@@ -182,7 +189,9 @@ impl<C: Core> Elab<C> {
                 continue;
             }
             match self.m.st_ref().get(e) {
-                E::Const(c, _) => {
+                // `getMaxHeight` reads the environment as the declaration's context sees it: when exporting, a
+                // definition whose body is not exposed is an axiom.
+                E::Const(c, _) if !self.exporting || self.has_exposed_body(c) => {
                     if let Some(crate::env::Kind::Def { hints: crate::env::Hints::Regular(k), .. }) = self.m.const_kind(c) {
                         h = h.max(*k);
                     }
@@ -644,8 +653,9 @@ impl<C: Core> Elab<C> {
         // name generator forked (`mkChild`) when the header has no metavariables.
         let header_now = self.m.instantiate_mvars(header);
         let fork = self.in_file && kind == DeclKind::Theorem && !self.m.st_ref().ex.has_any_mvar(header_now);
+        // The branch's additions to `auxLemmasExt` (`asyncMode := .local`) are discarded with the branch.
         let parent = fork.then(|| {
-            let p = (self.aux_name_idx, self.aux_name_parents.clone());
+            let p = (self.aux_name_idx, self.aux_name_parents.clone(), self.module_aux_lemmas.len());
             self.aux_name_parents.push(self.aux_name_idx);
             self.aux_name_idx = 1;
             p
@@ -656,9 +666,10 @@ impl<C: Core> Elab<C> {
             self.synthesize(Postpone::No)?;
             Ok(self.m.instantiate_mvars(v))
         })();
-        if let Some((idx, parents)) = parent {
+        if let Some((idx, parents, aux_lemmas)) = parent {
             self.aux_name_idx = idx + 1;
             self.aux_name_parents = parents;
+            self.module_aux_lemmas.truncate(aux_lemmas);
         }
         self.m.set_lctx(saved);
         let body = body?;

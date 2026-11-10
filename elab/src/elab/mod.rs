@@ -194,7 +194,7 @@ pub struct Elab<C: Core> {
     pub module_matchers: Vec<Name>,
     /// The auxiliary lemmas the module made before the current declaration (Lean's module-local `auxLemmasExt`),
     /// from the corpus line, then the current declaration's.
-    pub module_aux_lemmas: Vec<Name>,
+    pub module_aux_lemmas: Vec<AuxLemma>,
     /// The structural and well-founded recursive definitions the file made (Lean's `Structural.eqnInfoExt` and
     /// `WF.eqnInfoExt`), under each function of their clique.
     pub(in crate::elab) rec_eqn_infos: rustc_hash::FxHashMap<Name, std::rc::Rc<predef::fun_ind::RecEqnInfo>>,
@@ -278,14 +278,19 @@ impl<C: Core> Elab<C> {
         }
     }
 
+    /// Undoes an auxiliary declaration's change to the matcher or reducibility info.
+    fn undo_aux(&mut self, r: decl::AuxRestore) {
+        match r {
+            decl::AuxRestore::Matcher(n, Some(mi)) => drop(self.m.info_mut().matchers.insert(n, mi)),
+            decl::AuxRestore::Matcher(n, None) => drop(self.m.info_mut().matchers.remove(&n)),
+            decl::AuxRestore::Red(n, Some(r)) => drop(self.m.info_mut().red.insert(n, r)),
+            decl::AuxRestore::Red(n, None) => drop(self.m.info_mut().red.remove(&n)),
+        }
+    }
+
     pub fn reset(&mut self) {
         for r in std::mem::take(&mut self.aux_restore).into_iter().rev() {
-            match r {
-                decl::AuxRestore::Matcher(n, Some(mi)) => drop(self.m.info_mut().matchers.insert(n, mi)),
-                decl::AuxRestore::Matcher(n, None) => drop(self.m.info_mut().matchers.remove(&n)),
-                decl::AuxRestore::Red(n, Some(r)) => drop(self.m.info_mut().red.insert(n, r)),
-                decl::AuxRestore::Red(n, None) => drop(self.m.info_mut().red.remove(&n)),
-            }
+            self.undo_aux(r);
         }
         self.m.reset();
         // A file's declaration elaborates with its scope's options.
@@ -1407,4 +1412,13 @@ fn expand_coe_go<C: Core>(m: &mut C, e: Expr, depth: u32) -> Expr {
         }
         _ => e,
     }
+}
+
+/// An entry of Lean's `auxLemmasExt`: the lemma and its key's flags besides the statement, whether it was made outside
+/// the exporting context and whether it was to be tagged `@[defeq]`.
+#[derive(Clone, Copy)]
+pub struct AuxLemma {
+    pub name: Name,
+    pub private: bool,
+    pub defeq: bool,
 }
