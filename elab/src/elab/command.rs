@@ -24,6 +24,8 @@ pub struct CommandEffects {
     pub consts: Vec<crate::env::Const>,
     pub entries: Vec<serde_json::Value>,
     pub parser: Vec<ParserEffect>,
+    /// Commands the command elaborates next, as source text in its scope (a deriving handler's `elabCommand`).
+    pub commands: Vec<String>,
 }
 
 /// An enclosing scope (Lean's `Command.Scope` below the current one): the `namespace` or `section` component that
@@ -106,6 +108,12 @@ impl<C: Core> Elab<C> {
         }
         if c.kind() == self.k.declaration {
             return self.file_declaration(&c);
+        }
+        if c.kind() == self.k.deriving_cmd {
+            return self.derive_command(&c);
+        }
+        if c.kind() == self.k.export {
+            return self.elab_export(&c);
         }
         if c.kind() == self.k.initialize {
             return self.elab_initialize(&c);
@@ -305,10 +313,7 @@ impl<C: Core> Elab<C> {
         if structure {
             self.add_structure(name, class, exported)?;
         }
-        let deriving = if c.arg(1).kind() == self.k.inductive { c.arg(1).arg(6) } else { c.arg(1).arg(5) };
-        if deriving.arg(0).nargs() > 0 {
-            return err("deriving not supported yet");
-        }
+        self.derive_clause(c, &[name])?;
         Ok(())
     }
 
@@ -552,6 +557,53 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// Lean's `elabExport`: `export ns (x …)` makes `curr.x` an alias of the constant `x` resolves to in `ns`.
+    fn elab_export(&mut self, c: &Syntax) -> R<()> {
+        let nss = self.resolve_namespace(c.arg(1).ident_name().unwrap_or(Name::ANON))?;
+        let curr = self.scope.ns;
+        if nss == [curr] {
+            return err("invalid 'export', self export");
+        }
+        for id in c.arg(3).args() {
+            let x = id.ident_name().unwrap_or(Name::ANON);
+            let decl = self.resolve_name_using_namespaces(&nss, x)?;
+            let alias = self.m.st().names.append(curr, x);
+            let names = &self.m.st_ref().names;
+            let rec = serde_json::json!({
+                "alias": crate::run::name_json(names, alias),
+                "target": crate::run::name_json(names, decl),
+            });
+            self.new_entries.push(rec);
+        }
+        Ok(())
+    }
+
+    /// Lean's `resolveNameUsingNamespaces`: the constant `x` names in exactly one of `nss`, by `resolveId`.
+    fn resolve_name_using_namespaces(&mut self, nss: &[Name], x: Name) -> R<Name> {
+        let mut found = Vec::new();
+        let mut errs = Vec::new();
+        for &ns in nss {
+            let d = self.m.st().names.append(ns, x);
+            if self.exists(d) {
+                found.push(d);
+                continue;
+            }
+            // `resolveGlobalConstNoOverloadCore`.
+            let cs: Vec<Name> = self.resolve_global(d).into_iter().filter(|(_, fs)| fs.is_empty()).map(|(n, _)| n).collect();
+            match cs[..] {
+                [n] => found.push(n),
+                [] => errs.push(format!("unknown constant '{}'", self.m.st_ref().names.display(d))),
+                _ => errs.push(format!("ambiguous identifier '{}'", self.m.st_ref().names.display(d))),
+            }
+        }
+        match (&found[..], &errs[..]) {
+            ([], [e]) => err(e.clone()),
+            ([], _) => err(format!("failed to open: {}", errs.join("; "))),
+            ([n], _) => Ok(*n),
+            _ => err(format!("ambiguous identifier '{}'", self.m.st_ref().names.display(x))),
+        }
+    }
+
     /// The effects of the commands since the last call.
     pub fn take_effects(&mut self) -> CommandEffects {
         std::mem::take(&mut self.effects)
@@ -641,8 +693,10 @@ impl<C: Core> Elab<C> {
             self.process_attribute(c)?;
         } else if k == self.k.set_option {
             let name = c.arg(1).ident_name().map(|n| self.m.st().names.display(n)).unwrap_or_default();
-            let value = self.text(&c.arg(2)).trim().to_string();
+            // The value is the node's last part (`set_option` ident ppSpace optionValue).
+            let value = self.text(&c.arg(c.nargs() - 1)).trim().to_string();
             self.m.opts_mut().set(&name, &value);
+            self.scope.options.push((name, value));
         } else {
             return Ok(false);
         }
@@ -662,7 +716,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `registerNamespace`: `ns` a namespace for the rest of the file, and for importers unless it is the
     /// anonymous one (which a top-level `section` registers, and which the module's records never carry).
-    fn register_namespace(&mut self, ns: Name) -> R<()> {
+    pub(super) fn register_namespace(&mut self, ns: Name) -> R<()> {
         if self.file_namespaces.insert(ns) && ns != Name::ANON && !self.m.info().namespaces.contains(&ns) {
             self.new_namespaces.push(ns);
         }

@@ -50,7 +50,7 @@
   "type-features": {
     "label": "Type features and typing restrictions",
     "semantics": "Most types erase; recursive records and accessors still require the corresponding heap/lookup behavior.",
-    "typing": "Handle observed any/assertions, predicates, mapped/conditional/indexed-access types, recursive shapes, index signatures, overloads, coercive comparisons and checking of unreachable code without importing TypeScript's unsound rules.",
+    "typing": "Handle observed classes, static members of built-in constructors, callback array methods, predicates, mapped/conditional/indexed-access types, recursive shapes, index signatures, overloads, coercive comparisons and checking of unreachable code without importing TypeScript's unsound rules.",
     "generator": "Elaborate types to supported representations, including nested arrays/records, unions, readonly shapes and partial results; generate explicit proof obligations for assertions."
   },
   "loop-invariants": {

@@ -379,6 +379,9 @@ impl<C: Core> Elab<C> {
         if k == kk.with_decl_name {
             return self.elab_with_decl_name(stx, expected);
         }
+        if k == kk.decl_name_stx {
+            return self.elab_decl_name();
+        }
         if k == kk.default_or_of_nonempty {
             return self.elab_default_or_of_nonempty(expected);
         }

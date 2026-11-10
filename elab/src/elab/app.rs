@@ -1086,7 +1086,17 @@ impl<C: Core> Elab<C> {
                 return Ok(true);
             }
             if self.auto_param(pt) {
-                return err("auto-param tactic arguments are not supported");
+                // Lean's `by $(evalSyntaxConstant tacticDecl)`, a tactic metavariable of the annotation-free type.
+                let tac = self.m.st_ref().app_args(pt).1[1];
+                let Some(c) = self.m.st_ref().const_name(tac) else {
+                    return err("autoParam's tactic is not a constant");
+                };
+                let code = self.eval_syntax_constant(c)?;
+                let by = Syntax::node(self.k.by_tactic, vec![Syntax::atom("by"), code]);
+                let et = self.m.consume_type_annotations(pt);
+                let mv = self.elab_by(&by, Some(et))?;
+                self.add_new_arg(s, mv);
+                return Ok(true);
             }
         }
         if s.ellipsis {
