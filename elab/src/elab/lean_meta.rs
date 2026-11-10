@@ -58,6 +58,9 @@ pub struct MetaHost<C: Core> {
     tactics: FxHashMap<String, Vec<Entry>>,
     commands: FxHashMap<String, Vec<Entry>>,
     terms: FxHashMap<String, Vec<Entry>>,
+    /// The modules (image indices) of Lean's toolchain (`Init`, `Std`, `Lean`, `Lake`), whose elaborators and
+    /// macros are core elaboration and stay the native elaborator's.
+    core_modules: rustc_hash::FxHashSet<usize>,
     /// The next fresh macro scope, past those of the corpus's syntax.
     next_scope: usize,
     hs: handles::Handles,
@@ -238,6 +241,7 @@ impl<C: Core> Meta<C> {
             tactics: FxHashMap::default(),
             commands: FxHashMap::default(),
             terms: FxHashMap::default(),
+            core_modules: Default::default(),
             next_scope: 1 << 30,
             hs: handles::Handles::default(),
             sync: state::Sync::new(state::Fns::default()),
@@ -270,6 +274,10 @@ impl<C: Core> Meta<C> {
         rt.host.tactics = keyed_entries(&mut rt, &mut im, "Lean.Elab.Tactic.tacticElabAttribute");
         rt.host.commands = keyed_entries(&mut rt, &mut im, "Lean.Elab.Command.commandElabAttribute");
         rt.host.terms = keyed_entries(&mut rt, &mut im, "Lean.Elab.Term.termElabAttribute");
+        rt.host.core_modules = (im.modules.iter().enumerate())
+            .filter(|(_, m)| matches!(name_string(m.name).split('.').next(), Some("Init" | "Std" | "Lean" | "Lake")))
+            .map(|(i, _)| i)
+            .collect();
         rt.host.im = im;
         let methods = ["expandMacro?", "getCurrNamespace", "hasDecl", "resolveNamespace", "resolveGlobalName"].map(|m| rt.fun_id(mk_name(&format!("leap.macro.{m}"))));
         let ectors = ["bvar", "fvar", "mvar", "sort", "const", "app", "lam", "forallE", "letE", "lit", "mdata", "proj"];
@@ -422,16 +430,22 @@ impl<C: Core> Meta<C> {
         Ok(None)
     }
 
-    /// The entries of `kind` in `table` that dependencies declare (not builtin) and that apply in the current scope,
-    /// the latest first.
+    /// The entries of `kind` in `table` that dependencies declare and that apply in the current scope, the latest
+    /// first: Lean's own (builtin ones and those of its toolchain's modules) are core elaboration, the native
+    /// elaborator's, which reports a kind it lacks as unsupported.
     fn imported(&mut self, table: Table, kind: &str) -> Vec<u32> {
         let t = std::mem::take(match table {
             Table::Macros => &mut self.rt.host.macros,
             Table::Commands => &mut self.rt.host.commands,
             Table::Terms => &mut self.rt.host.terms,
         });
-        let builtin: rustc_hash::FxHashSet<u32> = t.get(kind).into_iter().flatten().filter(|e| e.2 == usize::MAX).map(|e| e.0).collect();
-        let fs = self.applicable(&t, kind).into_iter().filter(|f| !builtin.contains(f)).collect();
+        let core = &self.rt.host.core_modules;
+        let lean: rustc_hash::FxHashSet<u32> = t.get(kind).into_iter().flatten().filter(|e| e.2 == usize::MAX || core.contains(&e.2)).map(|e| e.0).collect();
+        let fs: Vec<u32> = self.applicable(&t, kind).into_iter().filter(|f| !lean.contains(f)).collect();
+        for &f in &fs {
+            let e = t[kind].iter().find(|e| e.0 == f).unwrap();
+            assert!(e.2 != usize::MAX && !self.rt.host.core_modules.contains(&e.2), "meta layer: a core elaborator of {kind} selected");
+        }
         match table {
             Table::Macros => self.rt.host.macros = t,
             Table::Commands => self.rt.host.commands = t,
