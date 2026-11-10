@@ -365,7 +365,7 @@ export function loopFacts(xs: number[], target: number): number {
   }
 });
 
-test('a function that calls Math.random, directly or through a callee, takes the random stream; Math.random in an arrow function or a module with classes is rejected', () => {
+test('a function or method that calls Math.random, directly or through a called function, takes the random stream; Math.random in an arrow function and calls of methods drawing samples are rejected', () => {
   const dir = mkdtempSync(join(tmpdir(), 'leap-verify-'));
   try {
     const dice = join(dir, 'dice.ts');
@@ -376,7 +376,7 @@ test('a function that calls Math.random, directly or through a callee, takes the
     assert.match(output, /def «double» \(«n» : JS\.Number\) : Option/);
     for (const [name, text, diagnostic] of [
       ['arrow', 'export function below(xs: number[]): number[] {\n  return xs.filter(x => x < Math.random())\n}\n', /arrow\.ts:2:29: unknown variable Math/],
-      ['classes', 'class C { x = 0 }\nexport function roll(): number {\n  return Math.random()\n}\n', /Math\.random is supported in modules without classes/],
+      ['calls', 'class C {\n  x = 0\n  roll(): number {\n    return Math.random()\n  }\n  twice(): number {\n    return this.roll() + this.roll()\n  }\n}\n', /C\.roll draws random samples; calls of methods with randomness are not supported/],
     ]) {
       const file = join(dir, `${name}.ts`);
       writeFileSync(file, text);
@@ -454,4 +454,28 @@ test('module arrow contracts are checked at the variable declaration', () => {
   } finally {
     rmSync(dir, { recursive: true });
   }
+});
+
+test('constructors of classes whose first fields have literal or [] initializers, explicit or implicit, have links over the initializers\' closures', () => {
+  const output = generate(fileURLToPath(new URL('../examples/generated/initializers.ts', import.meta.url)), new Map());
+  for (const u of ['Counter\\.constructor', 'Counter\\.tick', 'Edges\\.constructor', 'Edges\\.add', 'Edges\\.size']) assert.match(output, new RegExp(`theorem «${u}_link»`));
+  assert.match(output, /CtorFieldsAt realm «Counter_ctor» «Counter_proto» \(\[\("count", «Counter\.count_init», «Counter\.count_initE», \.int \(0 : Int\)\), \("on", «Counter\.on_init», «Counter\.on_initE», \.bool true\)/);
+  assert.match(output, /construct_inits /);
+  assert.match(output, /\.defaultConstructor «Edges_cenv»/);
+  assert.match(output, /construct_default /);
+});
+
+test('a class method drawing samples takes the random stream and has a link from a host with its oracle and cursor', () => {
+  const output = generate(fileURLToPath(new URL('../examples/generated/randomClass.ts', import.meta.url)), new Map());
+  assert.match(output, /def «Dice\.roll» \(«this» : «Dice»\) \(«#rand» : JS\.Shallow\.Rand\) : Option \(\(JS\.Number × «Dice»\) × JS\.Shallow\.Rand\)/);
+  assert.match(output, /s\.host\.randomOracle = «#rand»\.oracle → s\.host\.randomCursor = «#rand»\.cursor → Total \(callFunction · \(\.object «Dice\.roll_fn»\)/);
+  for (const u of ['Dice\\.constructor', 'Dice\\.roll', 'Dice\\.count', 'pick']) assert.match(output, new RegExp(`theorem «${u}_link»`));
+});
+
+test('a function whose only object parameter is an instance it writes through its methods has a link; its callers have models only', () => {
+  const output = generate(fileURLToPath(new URL('../examples/generated/bag.ts', import.meta.url)), new Map());
+  assert.match(output, /theorem «addTwice_link»/);
+  assert.match(output, /InstAt s realm «bL» «Bag_proto» \(«Bag_inst» «b»\) → Total \(callFunction · \(\.object «addTwice_fn»\)/);
+  assert.match(output, /callPost_exitO /);
+  assert.doesNotMatch(output, /theorem «twoItems_link»/);
 });

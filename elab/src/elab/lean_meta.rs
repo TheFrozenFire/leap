@@ -33,6 +33,7 @@ pub struct HostFns {
     run_tactic: u32,
     run_term: u32,
     run_command: u32,
+    attribute_kind: u32,
     new_records: u32,
     record_extensions: u32,
     mk_error: u32,
@@ -179,6 +180,14 @@ enum Table {
     Terms,
 }
 
+/// An attribute the dependencies register.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AttrKind {
+    /// A simp set's (`register_simp_attr`).
+    Simp,
+    Other,
+}
+
 /// What a Lean term elaborator gives.
 enum TermOut {
     Term(crate::expr::Expr),
@@ -314,7 +323,7 @@ impl<C: Core> Meta<C> {
             beq_mvar: fun(&mut rt, "Lean.instBEqMVarId"),
             hash_mvar: fun(&mut rt, "Lean.instHashableMVarId"),
         };
-        rt.host.fns = HostFns { run_tactic: fun(&mut rt, "Leap.runTactic"), run_term: fun(&mut rt, "Leap.runTerm"), run_command: fun(&mut rt, "Leap.runCommand"), new_records: fun(&mut rt, "Leap.newRecords"), record_extensions: fun(&mut rt, "Leap.recordExtensions"), mk_error: fun(&mut rt, "Leap.mkError"), options_empty: fun(&mut rt, "Lean.Options.empty"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), exception_to_string: fun(&mut rt, "Leap.exceptionToString") };
+        rt.host.fns = HostFns { run_tactic: fun(&mut rt, "Leap.runTactic"), run_term: fun(&mut rt, "Leap.runTerm"), run_command: fun(&mut rt, "Leap.runCommand"), attribute_kind: fun(&mut rt, "Leap.attributeKind"), new_records: fun(&mut rt, "Leap.newRecords"), record_extensions: fun(&mut rt, "Leap.recordExtensions"), mk_error: fun(&mut rt, "Leap.mkError"), options_empty: fun(&mut rt, "Lean.Options.empty"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), exception_to_string: fun(&mut rt, "Leap.exceptionToString") };
         // `IO.appPath` is the toolchain's `lean`, whose directory has the `cadical` that `bv_decide` runs; the
         // toolchain's `lib/lean` is on the search path.
         rt.io.app_path = path
@@ -948,10 +957,17 @@ impl<C: Core> Elab<C> {
             dec(inp);
             match meta.run_command(f, l) {
                 Ok(Some(recs)) => {
-                    // Taken up with the command's other records when it ends.
+                    // Taken up with the command's other records when it ends; a namespace as the native
+                    // elaborator registers its own.
                     for r in recs {
                         let v: serde_json::Value = serde_json::from_str(&r).map_err(|e| crate::meta::Ex::Error(format!("meta layer: a record {r}: {e}")))?;
-                        self.new_entries.push(v);
+                        match v.get("namespace") {
+                            Some(n) => {
+                                let n = crate::info::name(&mut self.m.st().names, n);
+                                self.register_namespace(n)?;
+                            }
+                            None => self.new_entries.push(v),
+                        }
                     }
                     return Ok(());
                 }
@@ -1017,6 +1033,29 @@ impl<C: Core> Elab<C> {
         };
         meta.rt.host.elab = saved;
         out
+    }
+
+    /// Whether the dependencies' Lean environment registers attribute `n` (Lean's `isAttribute`), and whether it is a
+    /// simp set's (`getSimpExtension?`); `None` when it does not, or the meta layer is not loaded.
+    pub fn dependency_attribute(&mut self, n: crate::name::Name) -> Option<AttrKind> {
+        let meta = Meta::<C>::get()?;
+        let saved = meta.rt.host.elab;
+        meta.rt.host.elab = self as *mut Elab<C>;
+        let rt = &mut meta.rt;
+        let module = rt.host.elab().module;
+        let r = env::environment(rt, module).and_then(|env| {
+            let ln = syntax::lean_name(&mut rt.host, n);
+            rt.call(rt.host.fns.attribute_kind, &[env as u64, ln as u64, bx(0) as u64])
+        });
+        meta.rt.host.elab = saved;
+        let out = r.unwrap_or_else(|Trap(t)| panic!("meta layer: attributeKind: {t}")) as O;
+        let k = unsafe { unbx(ctor_get(out, 0)) };
+        dec(out);
+        match k {
+            1 => Some(AttrKind::Simp),
+            2 => Some(AttrKind::Other),
+            _ => None,
+        }
     }
 
     /// The term elaborator's fallback for a syntax kind it does not support: the kind's term elaborators that

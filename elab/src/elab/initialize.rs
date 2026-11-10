@@ -127,6 +127,63 @@ impl<C: Core> Elab<C> {
         r
     }
 
+    /// `decl_name%` (Lean's `elabDeclName`): the declaration being elaborated as a term, `quote declName`
+    /// elaborated: a name of strings only is the quoted name `` `n `` (its `toExpr`: `Name.mkStrₖ` of up to eight
+    /// strings, else the `Name.str` chain), any other the `Name.mkStr`/`Name.mkNum` applications `quote` writes.
+    pub(super) fn elab_decl_name(&mut self) -> R<crate::expr::Expr> {
+        let n = self.decl_name;
+        if n.is_anon() {
+            return err("invalid `decl_name%` macro, the declaration name is not available");
+        }
+        let parts = self.m.st_ref().names.parts(n);
+        let strings: Option<Vec<String>> = parts
+            .iter()
+            .map(|p| match p {
+                crate::name::Part::Str(s) => Some(self.m.st_ref().names.sym_str(*s).to_string()),
+                _ => None,
+            })
+            .collect();
+        // `getEscapedNameParts?`: string components, none containing `»`.
+        match strings {
+            Some(ss) if !ss.iter().any(|s| s.contains('»')) => {
+                if ss.len() <= 8 {
+                    let args: Vec<crate::expr::Expr> = ss.iter().map(|s| self.name_part_lit(s)).collect();
+                    let f = format!("Lean.Name.mkStr{}", ss.len());
+                    Ok(self.mk_const_app(&f, &[], &args))
+                } else {
+                    let mut e = self.mk_const_app("Lean.Name.anonymous", &[], &[]);
+                    for s in &ss {
+                        let l = self.name_part_lit(s);
+                        e = self.mk_const_app("Lean.Name.str", &[], &[e, l]);
+                    }
+                    Ok(e)
+                }
+            }
+            _ => {
+                let mut e = self.mk_const_app("Lean.Name.anonymous", &[], &[]);
+                for p in parts {
+                    e = match p {
+                        crate::name::Part::Str(s) => {
+                            let s = self.m.st_ref().names.sym_str(s).to_string();
+                            let l = self.name_part_lit(&s);
+                            self.mk_const_app("Lean.Name.mkStr", &[], &[e, l])
+                        }
+                        crate::name::Part::Num(k) => {
+                            let l = self.mk_nat_lit(k);
+                            self.mk_const_app("Lean.Name.mkNum", &[], &[e, l])
+                        }
+                    };
+                }
+                Ok(e)
+            }
+        }
+    }
+
+    fn name_part_lit(&mut self, s: &str) -> crate::expr::Expr {
+        let i = self.m.st().ex.strs.intern(s.into());
+        self.m.st().mk(crate::expr::E::Str(i))
+    }
+
     /// `base` with a fresh macro scope of the module (`base._@.M._hyg.k`), as a quotation gives an identifier of its
     /// own.
     fn hygienic(&mut self, base: &str) -> Name {

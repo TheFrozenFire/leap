@@ -45,7 +45,8 @@ impl<C: Core> Elab<C> {
             for v in vars {
                 let t = me.elab_type(&v.ty)?;
                 me.synthesize(Postpone::Yes)?;
-                xs.push(me.m.push_local(v.name, t, None, v.bi, false));
+                let n = v.local_name(me);
+                xs.push(me.m.push_local(n, t, None, v.bi, false));
             }
             me.synthesize(Postpone::No)?;
             Ok(xs)
@@ -425,9 +426,10 @@ impl<C: Core> Elab<C> {
         self.m.st().pi(x, bi, d, b)
     }
 
-    /// Lean's `inferResultingUniverse`: when the type's resulting universe is `?r + k` for an unassigned `?r`,
-    /// `?r := 0` for a proposition candidate (`isPropCandidate`: at most one constructor, with fields, all of them
-    /// non-recursive proofs), otherwise the least level above every field's, and above 1 when `k = 0`.
+    /// Lean's `inferResultingUniverse`: when the type's resulting universe `u` is `?r + k` for an unassigned `?r`,
+    /// `?r := 0` for a proposition candidate (`isPropCandidate`), otherwise the least `?r` meeting the constraints
+    /// the constructors' fields give (`collectUniverseConstraints`), and `1 ≤ ?r` when `k = 0`, but those `u`
+    /// already meets.
     fn infer_resulting_universe(&mut self, ty: Expr, ind: u32, ctors: &[(Name, Expr)]) -> R<()> {
         let mut r = ty;
         while let E::Pi(_, _, _, b) = self.m.st_ref().get(r) {
@@ -435,8 +437,15 @@ impl<C: Core> Elab<C> {
         }
         let E::Sort(u) = self.m.st_ref().get(r) else { unreachable!("the header ends in a sort") };
         let u = self.m.instantiate_level(u);
-        let u = self.m.normalize_level(u);
-        let (mut base, mut k) = (u, 0u32);
+        let un = self.m.normalize_level(u);
+        if let LNode::MVar(m) = self.m.st_ref().lv.get(un)
+            && self.is_prop_candidate(ind, ctors)?
+        {
+            self.m.lassign_set(m, LevelStore::ZERO);
+            return Ok(());
+        }
+        // `processResultingUniverseForInference`: `?r + k`.
+        let (mut base, mut k) = (un, 0i64);
         while let LNode::Succ(l) = self.m.st_ref().lv.get(base) {
             base = l;
             k += 1;
@@ -444,67 +453,96 @@ impl<C: Core> Elab<C> {
         let LNode::MVar(m) = self.m.st_ref().lv.get(base) else {
             return Ok(());
         };
-        // The fields of each constructor, after its parameters, with whether each is a recursive occurrence.
+        // The level metavariables of the type former, which fields may mention as constraints.
+        let mut type_lmvars = Vec::new();
+        let tyi = self.m.instantiate_mvars(ty);
+        self.collect_level_mvars(tyi, &mut type_lmvars, &mut rustc_hash::FxHashSet::default());
+        let mut acc: Vec<(Level, i64)> = Vec::new();
         let lctx = self.m.lctx();
-        let mut fields: Vec<(Level, bool, bool)> = Vec::new();
         for (_, t) in ctors {
             let mut t = *t;
             while let E::Pi(x, bi, d, b) = self.m.st_ref().get(t) {
                 let d = self.m.instantiate_mvars(d);
-                let rec = self.fvars_of(d).contains(&ind);
                 let l = self.m.get_level(d)?;
                 let l = self.m.instantiate_level(l);
                 let l = self.m.normalize_level(l);
-                let proof = self.m.is_prop(d);
-                fields.push((l, rec, proof));
+                self.acc_level(l, m, k, &type_lmvars, &mut acc)?;
                 let h = self.m.push_local(x, d, None, bi, false);
                 t = self.m.st().instantiate1(b, h);
             }
         }
         self.m.set_lctx(lctx);
-        let prop_candidate = ctors.len() <= 1 && !fields.is_empty() && fields.iter().all(|&(_, rec, proof)| !rec && proof);
-        if prop_candidate {
-            self.m.lassign_set(m, LevelStore::ZERO);
-            return Ok(());
+        if k == 0 {
+            push_min(&mut acc, LevelStore::ZERO, -1);
         }
-        let mut r = if k == 0 {
-            let z = LevelStore::ZERO;
-            Some(self.m.st().lv.succ(z))
-        } else {
-            None
-        };
-        for (l, rec, _) in fields {
-            if rec || self.m.st_ref().lv.has_mvar(l) {
+        let mut inferred = LevelStore::ZERO;
+        for &(l, off) in &acc {
+            let ideal = self.m.st().lv.add_offset(l, (k - off).max(0) as u64);
+            let st = self.m.st();
+            if st.lv.geq(&st.names, u, ideal) {
                 continue;
             }
-            let (mut b, mut n) = (l, 0u32);
-            while let LNode::Succ(x) = self.m.st_ref().lv.get(b) {
-                b = x;
-                n += 1;
-            }
-            let c = if n >= k {
-                let mut c = b;
-                for _ in 0..n - k {
-                    c = self.m.st().lv.succ(c);
-                }
-                c
-            } else if b == LevelStore::ZERO {
-                continue;
-            } else {
-                return err("universe inference: a field's universe is not below the resulting universe's offset");
-            };
-            if c == LevelStore::ZERO {
-                continue;
-            }
-            r = Some(match r {
-                Some(r) => self.m.st().lv.max(r, c),
-                None => c,
-            });
+            let lifted = self.m.st().lv.add_offset(l, (-off).max(0) as u64);
+            inferred = self.m.st().lv.max(inferred, lifted);
         }
-        let r = r.unwrap_or(LevelStore::ZERO);
-        let r = self.m.normalize_level(r);
-        self.m.lassign_set(m, r);
+        let inferred = self.m.normalize_level(inferred);
+        self.m.lassign_set(m, inferred);
         Ok(())
+    }
+
+    /// Lean's `accLevel`: the constraints `u ≤ ?r + off` gives, `max` and `imax` taken apart.
+    fn acc_level(&mut self, u: Level, r: u32, off: i64, type_lmvars: &[u32], acc: &mut Vec<(Level, i64)>) -> R<()> {
+        match self.m.st_ref().lv.get(u) {
+            LNode::Max(a, b) | LNode::IMax(a, b) => {
+                self.acc_level(a, r, off, type_lmvars, acc)?;
+                self.acc_level(b, r, off, type_lmvars, acc)
+            }
+            LNode::Param(_) => {
+                push_min(acc, u, off);
+                Ok(())
+            }
+            LNode::Succ(a) => self.acc_level(a, r, off - 1, type_lmvars, acc),
+            LNode::Zero => {
+                if off < 0 {
+                    push_min(acc, LevelStore::ZERO, off);
+                }
+                Ok(())
+            }
+            LNode::MVar(i) => {
+                if i == r {
+                    if off < 0 {
+                        return err("universe inference: a level inequality on the resulting universe is inconsistent");
+                    }
+                } else if type_lmvars.contains(&i) {
+                    push_min(acc, u, off);
+                } else if off < 0 {
+                    push_min(acc, LevelStore::ZERO, off);
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Lean's `isPropCandidate`: one constructor, with fields, all of them proofs that do not mention the type.
+    fn is_prop_candidate(&mut self, ind: u32, ctors: &[(Name, Expr)]) -> R<bool> {
+        if ctors.len() != 1 {
+            return Ok(false);
+        }
+        let lctx = self.m.lctx();
+        let mut t = ctors[0].1;
+        let mut fields = 0;
+        let mut all = true;
+        while let E::Pi(x, bi, d, b) = self.m.st_ref().get(t) {
+            let d = self.m.instantiate_mvars(d);
+            if !self.m.is_prop(d) || self.fvars_of(d).contains(&ind) {
+                all = false;
+            }
+            fields += 1;
+            let h = self.m.push_local(x, d, None, bi, false);
+            t = self.m.st().instantiate1(b, h);
+        }
+        self.m.set_lctx(lctx);
+        Ok(all && fields > 0)
     }
 }
 
@@ -655,5 +693,13 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(lctx);
         let name = self.m.st().names.str(ctor.name, "_flat_ctor");
         Ok(Const { name, lparams: info.lparams.clone(), ty, kind: Kind::Def { value, hints: crate::env::Hints::Abbrev }, unsafe_: info.unsafe_ })
+    }
+}
+
+/// A constraint recorded at its lowest offset (Lean's `AccLevelState.push`).
+fn push_min(acc: &mut Vec<(Level, i64)>, l: Level, off: i64) {
+    match acc.iter_mut().find(|(m, _)| *m == l) {
+        Some(e) => e.1 = e.1.min(off),
+        None => acc.push((l, off)),
     }
 }

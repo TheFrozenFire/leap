@@ -5,7 +5,7 @@
 - `conleche/`: con-leche's `tests/e2e` fixtures (github.com/leanprover/con-leche at e3fd221), with
   con-leche's own expectations from `tests/e2e-expected.txt`. Where con-leche gives no
   verdict (it declines, times out or crashes) we must decline or run out of time or memory too.
-- `catalog/`: langbench-eval's soundness-bug witnesses, which must be rejected.
+- `catalog/`: langbench-eval's soundness-bug witnesses. Safe False proofs must be rejected; `catalog-acceptances.tsv` identifies inputs containing only uninterpreted unsafe/partial claims, which must be accepted.
 - `official-findings/`: inputs the official kernel wrongly accepts, which must be rejected.
 - `slices/`: valid proofs by computation from verification projects (`tests/slices/`, made by
   `tests/slice.py`), which must be accepted within the timeout.
@@ -77,12 +77,23 @@ def conleche_cases():
 
 
 def rejected_cases():
+    accepted = {}
+    for line in (ROOT / "tests/catalog-acceptances.tsv").read_text().splitlines():
+        if line and not line.startswith("#"):
+            name, reason = line.split("\t")
+            accepted[name] = reason
     unsafe = [b'"isUnsafe":true', b'"safety":"unsafe"', b'"safety":"partial"']
     for prefix, root in [("catalog", CATALOG), ("official-findings", FINDINGS)]:
         for path in sorted(root.rglob("*.ndjson")):
             data = path.read_bytes()
             expected = REJECT | DECLINE if any(u in data for u in unsafe) else REJECT
-            yield expected, f"{prefix}/{path.relative_to(root)}", path, TIMEOUT
+            name = f"{prefix}/{path.relative_to(root)}"
+            if name in accepted:
+                accepted.pop(name)
+                expected = ACCEPT
+            yield expected, name, path, TIMEOUT
+    if accepted:
+        sys.exit(f"acceptance expectations for missing catalog fixtures: {sorted(accepted)}")
 
 
 def slice_cases():
