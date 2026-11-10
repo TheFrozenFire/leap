@@ -158,6 +158,13 @@ impl<C: Core> Elab<C> {
         super::quot::to_syntax(&mut h, stx).map_err(crate::meta::Ex::Error)
     }
 
+    /// `match_syntax.expand` on a term `match` with quotation patterns, made by the `do` elaborator: its patterns as
+    /// written, its right-hand sides as they are.
+    pub(crate) fn expand_syntax_match(&mut self, m: &crate::syntax::Syntax) -> crate::meta::R<crate::syntax::Syntax> {
+        let mut h = self.host()?;
+        super::quot::Q { h: &mut h }.match_syntax_of(m).map_err(crate::meta::Ex::Error)
+    }
+
     /// A syntax-extending command, its effects added to the command's; `None` when `stx` is none of them.
     pub fn syntax_command(&mut self, stx: &Stx) -> Option<crate::meta::R<()>> {
         let mut h = match self.host() {

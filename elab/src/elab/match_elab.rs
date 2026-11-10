@@ -12,16 +12,16 @@ use crate::syntax::Syntax;
 
 /// Lean's `Discr`.
 #[derive(Clone)]
-struct Discr {
-    expr: Expr,
-    h: Option<Name>,
+pub(super) struct Discr {
+    pub(super) expr: Expr,
+    pub(super) h: Option<Name>,
 }
 
 /// Lean's `MatchAltView`: the patterns and right-hand side of one alternative.
 #[derive(Clone)]
-struct AltView {
-    patterns: Vec<Syntax>,
-    rhs: Syntax,
+pub(super) struct AltView {
+    pub(super) patterns: Vec<Syntax>,
+    pub(super) rhs: Syntax,
 }
 
 /// Lean's `ToDepElimPattern` state: the pattern variables found, explicit ones as variables, implicit ones as
@@ -98,7 +98,7 @@ impl<C: Core> Elab<C> {
 
     /// The alternatives of a `match`, `| p₁ | p₂ => rhs` as one alternative per pattern sequence (Lean's
     /// `expandMatchAlts?`).
-    fn match_alt_views(&self, stx: &Syntax) -> Vec<AltView> {
+    pub(super) fn match_alt_views(&self, stx: &Syntax) -> Vec<AltView> {
         let mut out = Vec::new();
         for alt in stx.arg(5).arg(0).args() {
             let rhs = alt.arg(3);
@@ -114,7 +114,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `isPatternVar`.
-    fn is_pattern_var(&mut self, stx: &Syntax) -> R<bool> {
+    pub(super) fn is_pattern_var(&mut self, stx: &Syntax) -> R<bool> {
         let atomic = |me: &mut Self| {
             let n = stx.ident_name().unwrap_or(Name::ANON);
             let n = me.m.st().names.erase_macro_scopes(n);
@@ -265,7 +265,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `instantiateAltLHSs`: no metavariables left in the pattern variables' types or the patterns.
-    fn instantiate_alt_lhss(&mut self, lhss: Vec<AltLhs>) -> R<Vec<AltLhs>> {
+    pub(super) fn instantiate_alt_lhss(&mut self, lhss: Vec<AltLhs>) -> R<Vec<AltLhs>> {
         let mut out = Vec::new();
         for l in lhss {
             for &x in &l.fvar_decls {
@@ -616,7 +616,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `withEqs`: `h : discr = pattern` for each discriminant named `h :`.
-    fn alt_eqs(&mut self, discrs: &[Discr], pats: &[Pattern]) -> R<Vec<Expr>> {
+    pub(super) fn alt_eqs(&mut self, discrs: &[Discr], pats: &[Pattern]) -> R<Vec<Expr>> {
         let mut out = Vec::new();
         for (d, p) in discrs.iter().zip(pats) {
             if let Some(h) = d.h {
@@ -629,7 +629,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `elabPatterns`: each pattern elaborated in pattern mode against the match type's next domain.
-    fn elab_patterns(&mut self, stxs: &[Syntax], num_discrs: usize, match_type: Expr) -> R<(Vec<Expr>, Expr)> {
+    pub(super) fn elab_patterns(&mut self, stxs: &[Syntax], num_discrs: usize, match_type: Expr) -> R<(Vec<Expr>, Expr)> {
         let mut stxs = stxs.to_vec();
         if stxs.len() < num_discrs {
             return err(format!("Not enough patterns in match alternative: expected {num_discrs}, found {}", stxs.len()));
@@ -656,7 +656,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `ToDepElimPattern.main`: the patterns normalized, their variables (explicit ones and the metavariables
     /// left for implicit ones) redeclared in dependency order, and the patterns as `Pattern`s over them.
-    fn to_dep_elim_patterns(&mut self, explicit: &[u32], ps: &[Expr], match_type: Expr) -> R<(Vec<u32>, Vec<Pattern>, Expr)> {
+    pub(super) fn to_dep_elim_patterns(&mut self, explicit: &[u32], ps: &[Expr], match_type: Expr) -> R<(Vec<u32>, Vec<Pattern>, Expr)> {
         let mut st = DepElim { explicit: explicit.to_vec(), vars: Vec::new() };
         let mut ps2 = Vec::new();
         for &p in ps {

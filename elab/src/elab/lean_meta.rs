@@ -95,6 +95,8 @@ pub struct MetaHost<C: Core> {
     command: bool,
     /// The extensions whose entries become records (`LeapMeta.recordExtensions`), on first use.
     record_exts: Option<Vec<String>>,
+    /// The Lean attribute running whose constants must be the native elaborator's: `addDecl` from it is an error.
+    adds_native: Option<String>,
 }
 
 impl<C: Core> MetaHost<C> {
@@ -272,6 +274,7 @@ impl<C: Core> Meta<C> {
             realizing: Vec::new(),
             command: false,
             record_exts: None,
+            adds_native: None,
             parsing: parser::Parsing::default(),
             parsing_fns: parser::Fns::default(),
         };
@@ -1008,6 +1011,47 @@ impl<C: Core> Elab<C> {
         out
     }
 
+    /// Lean's own `grind` attribute `name` (`grind`, `lia` and their `?` and `!` forms) with a pattern kind applied to
+    /// `decl` (`inst`, an `attrInstance`): Lean's handler (`mkGrindAttr`'s `add`) run through `LeapMeta.runAttribute`
+    /// as a run of a Lean tactic (`coreTactics`, as `@[grind]`), and the records of the entries it adds. A
+    /// definition's equation lemmas, from which it makes the patterns, are the native elaborator's.
+    pub(super) fn lean_meta_grind_attribute(&mut self, decl: crate::name::Name, inst: &Stx, name: &str) -> R<Vec<serde_json::Value>> {
+        let Some(meta) = Meta::<C>::get() else { return err(format!("attribute {name} needs the meta layer")) };
+        if matches!(self.m.env().get(decl).map(|c| &c.kind), Some(crate::env::Kind::Def { .. })) {
+            self.eqns_for(decl)?;
+        }
+        let saved = meta.rt.host.elab;
+        meta.rt.host.elab = self as *mut Elab<C>;
+        meta.rt.host.adds_native = Some(name.to_string());
+        let n = self.m.n(name);
+        let out = meta.core_run(true, "@[grind]", |meta| self.run_attribute(meta, decl, n, inst));
+        meta.rt.host.adds_native = None;
+        meta.rt.host.elab = saved;
+        let recs = match out {
+            Ok(Some(recs)) => recs,
+            Ok(None) => return err(format!("attribute {name} rejects its syntax")),
+            Err(msg) => return err(msg),
+        };
+        recs.iter().map(|r| serde_json::from_str(r).map_err(|e| crate::meta::Ex::Error(format!("meta layer: a record {r}: {e}")))).collect()
+    }
+
+    /// Run attribute `n`'s handler on `decl` through `LeapMeta.runAttribute`: the records of what it adds, `None` when
+    /// it rejects its syntax.
+    fn run_attribute(&mut self, meta: &mut Meta<C>, decl: crate::name::Name, n: crate::name::Name, inst: &Stx) -> Result<Option<Vec<String>>, String> {
+        if let Some(e) = &meta.rt.host.exts.module_error {
+            return Err(e.clone());
+        }
+        let rt = &mut meta.rt;
+        let ln = syntax::lean_name(&mut rt.host, n);
+        // `attrInstance`: attrKind (`scoped`, `local` or none), then the attribute's syntax. `AttributeKind`:
+        // global, local, scoped, an enumeration the IR passes unboxed.
+        let kind = if inst.arg(0).has_atom("scoped") { 2 } else if inst.arg(0).has_atom("local") { 1 } else { 0 };
+        let stx = syntax::to_lean(&mut rt.host, &inst.arg(1));
+        let ldecl = syntax::lean_name(&mut rt.host, decl);
+        let run = rt.host.fns.run_attribute;
+        meta.run_lean_command(run, &[ln as u64, ldecl as u64, stx as u64, kind], &[])
+    }
+
     fn lean_meta_attribute_go(&mut self, meta: &mut Meta<C>, decl: crate::name::Name, inst: &Stx, name: &str) -> Option<R<()>> {
         let n = self.m.n(name);
         let rt = &mut meta.rt;
@@ -1026,16 +1070,7 @@ impl<C: Core> Elab<C> {
         if in_core {
             return None;
         }
-        if let Some(e) = &rt.host.exts.module_error {
-            return Some(err(e.clone()));
-        }
-        // `attrInstance`: attrKind (`scoped`, `local` or none), then the attribute's syntax. `AttributeKind`:
-        // global, local, scoped.
-        let kind = if inst.arg(0).has_atom("scoped") { 2 } else if inst.arg(0).has_atom("local") { 1 } else { 0 };
-        let stx = syntax::to_lean(&mut rt.host, &inst.arg(1));
-        let ldecl = syntax::lean_name(&mut rt.host, decl);
-        let run = rt.host.fns.run_attribute;
-        Some(match meta.run_lean_command(run, &[ln as u64, ldecl as u64, stx as u64, bx(kind) as u64], &[]) {
+        Some(match self.run_attribute(meta, decl, n, inst) {
             Ok(Some(recs)) => self.take_records(recs),
             Ok(None) => err(format!("attribute {name} rejects its syntax")),
             Err(msg) => err(msg),
@@ -1077,60 +1112,26 @@ impl<C: Core> Elab<C> {
 
     /// A command with its terms' macros expanded, as Lean's elaborator expands them on its way and as the corpora's
     /// commands come (`TermElab.lean`'s `expand`): every node with a macro outside `by` blocks, inside them those of the
-    /// term category's kinds, the tactic syntax as written. Expanded are a declaration's body (the declaration node and
-    /// its modifiers are `elab_command`'s), each of a `mutual` block's, both commands of `cmd in cmd`, and the scope
-    /// commands a declaration's preamble consists of; a command macro that expands to one of these (Mathlib's `lemma`)
-    /// is expanded to it first, and other commands are as they are.
+    /// term category's kinds, the tactic syntax as written. A `do` block is left whole: the `do` elaborator expands each
+    /// of its elements' terms after lifting their nested actions (`expand_term_macros`). Expanded are a declaration's
+    /// body (the declaration node and its modifiers are `elab_command`'s), each of a `mutual` block's, both commands of
+    /// `cmd in cmd`, and the scope commands a declaration's preamble consists of; a command macro that expands to one of
+    /// these (Mathlib's `lemma`) is expanded to it first, and other commands are as they are.
     pub fn expand_command(&mut self, stx: &crate::parse::stx::Stx) -> Result<crate::parse::stx::Stx, String> {
-        use crate::name::Name;
         use crate::syntax::{Node, Syntax};
-        struct Kinds {
-            decl: Name,
-            mutual: Name,
-            in_cmd: Name,
-            scope: [Name; 7],
-            by: [Name; 2],
-            terms: rustc_hash::FxHashSet<Name>,
-        }
-            let view = self.parser_view.clone().ok_or_else(|| "the parser view is not set (set_parser_view)".to_string())?;
-        let names = &mut self.m.st().names;
-        let mut k = |s: &str| names.of(&format!("Lean.Parser.{s}"));
-        let ks = Kinds {
-            decl: k("Command.declaration"),
-            mutual: k("Command.mutual"),
-            in_cmd: k("Command.in"),
-            scope: ["open", "variable", "universe", "set_option", "include", "omit", "attribute"].map(|c| k(&format!("Command.{c}"))),
-            by: [k("Term.byTactic"), k("Term.byTactic'")],
-            terms: rustc_hash::FxHashSet::default(),
-        };
-        let term = names.of("term");
-        let ks = Kinds { terms: view.scope.cats.get(&term).map(|c| c.decls.keys().copied().collect()).unwrap_or_default(), ..ks };
-        fn go<C: Core>(e: &mut Elab<C>, ks: &Kinds, tactic: bool, s: &Syntax) -> Result<Syntax, String> {
-            let Node::Node(k, args) = &*s.0 else { return Ok(s.clone()) };
-            let is_by = ks.by.contains(k);
-            if !is_by && (!tactic || ks.terms.contains(k)) {
-                match e.lean_meta_expand_macro(s) {
-                    Some(Ok(x)) => return go(e, ks, tactic, &x),
-                    Some(Err(m)) => return Err(m),
-                    None => {}
-                }
-            }
-            let args = args.iter().map(|a| go(e, ks, tactic || is_by, a)).collect::<Result<Vec<_>, _>>()?;
-            Ok(Syntax::node(*k, args))
-        }
         fn with_arg(s: &Syntax, i: usize, a: Syntax) -> Syntax {
             let mut args = s.args().to_vec();
             args[i] = a;
             Syntax::node(s.kind(), args)
         }
         // The command expanded, or `None` when it is none of the expanded kinds.
-        fn command<C: Core>(e: &mut Elab<C>, ks: &Kinds, s: &Syntax) -> Result<Option<Syntax>, String> {
+        fn command<C: Core>(e: &mut Elab<C>, ks: &ExpandKinds, s: &Syntax) -> Result<Option<Syntax>, String> {
             let k = s.kind();
             if k == ks.decl {
-                return Ok(Some(with_arg(s, 1, go(e, ks, false, &s.arg(1))?)));
+                return Ok(Some(with_arg(s, 1, expand_go(e, ks, false, &s.arg(1))?)));
             }
             if k == ks.mutual {
-                let ds = s.arg(1).args().iter().map(|d| Ok(with_arg(d, 1, go(e, ks, false, &d.arg(1))?))).collect::<Result<Vec<_>, String>>()?;
+                let ds = s.arg(1).args().iter().map(|d| Ok(with_arg(d, 1, expand_go(e, ks, false, &d.arg(1))?))).collect::<Result<Vec<_>, String>>()?;
                 return Ok(Some(with_arg(s, 1, Syntax::node(s.arg(1).kind(), ds))));
             }
             if k == ks.in_cmd {
@@ -1139,17 +1140,42 @@ impl<C: Core> Elab<C> {
                 return Ok(Some(with_arg(&with_arg(s, 0, a), 2, b)));
             }
             if ks.scope.contains(&k) {
-                return go(e, ks, false, s).map(Some);
+                return expand_go(e, ks, false, s).map(Some);
             }
             match e.lean_meta_expand_macro(s) {
                 Some(Ok(x)) if matches!(&*x.0, Node::Node(..)) => command(e, ks, &x),
                 _ => Ok(None),
             }
         }
+        let ks = self.expand_kinds()?;
         Ok(match command(self, &ks, &stx.to_syntax())? {
             Some(s) => crate::parse::stx::Stx::of_syntax(&s),
             None => stx.clone(),
         })
+    }
+
+    /// A term with its macros expanded as `expand_command` expands a command's, its `do` blocks left whole: the `do`
+    /// elaborator's expansion of an element's terms, after lifting their nested actions.
+    pub(crate) fn expand_term_macros(&mut self, stx: &Stx) -> Result<Stx, String> {
+        let ks = self.expand_kinds()?;
+        expand_go(self, &ks, false, stx)
+    }
+
+    fn expand_kinds(&mut self) -> Result<ExpandKinds, String> {
+        let view = self.parser_view.clone().ok_or_else(|| "the parser view is not set (set_parser_view)".to_string())?;
+        let names = &mut self.m.st().names;
+        let mut k = |s: &str| names.of(&format!("Lean.Parser.{s}"));
+        let ks = ExpandKinds {
+            decl: k("Command.declaration"),
+            mutual: k("Command.mutual"),
+            in_cmd: k("Command.in"),
+            scope: ["open", "variable", "universe", "set_option", "include", "omit", "attribute"].map(|c| k(&format!("Command.{c}"))),
+            by: [k("Term.byTactic"), k("Term.byTactic'")],
+            do_: k("Term.do"),
+            terms: rustc_hash::FxHashSet::default(),
+        };
+        let term = names.of("term");
+        Ok(ExpandKinds { terms: view.scope.cats.get(&term).map(|c| c.decls.keys().copied().collect()).unwrap_or_default(), ..ks })
     }
 
     /// Lean's `expandMacro?` on `stx`: the expansion by the latest macro of its kind that does not reject it as
@@ -1471,4 +1497,35 @@ fn m_resolve_namespace<C: Core>(_: &mut Rt<MetaHost<C>>, _: &[u64]) -> lean_rt::
 }
 fn m_resolve_global_name<C: Core>(_: &mut Rt<MetaHost<C>>, _: &[u64]) -> lean_rt::interp::R<u64> {
     lean_rt::interp::trap("Macro.resolveGlobalName")
+}
+
+/// The syntax kinds `expand_command`'s walk distinguishes.
+struct ExpandKinds {
+    decl: crate::name::Name,
+    mutual: crate::name::Name,
+    in_cmd: crate::name::Name,
+    scope: [crate::name::Name; 7],
+    by: [crate::name::Name; 2],
+    do_: crate::name::Name,
+    terms: rustc_hash::FxHashSet<crate::name::Name>,
+}
+
+/// `expand_command`'s walk: every node's macros expanded, inside `by` blocks (`tactic`) only the term category's; a
+/// `do` block left whole.
+fn expand_go<C: Core>(e: &mut Elab<C>, ks: &ExpandKinds, tactic: bool, s: &Stx) -> Result<Stx, String> {
+    use crate::syntax::{Node, Syntax};
+    let Node::Node(k, args) = &*s.0 else { return Ok(s.clone()) };
+    if *k == ks.do_ {
+        return Ok(s.clone());
+    }
+    let is_by = ks.by.contains(k);
+    if !is_by && (!tactic || ks.terms.contains(k)) {
+        match e.lean_meta_expand_macro(s) {
+            Some(Ok(x)) => return expand_go(e, ks, tactic, &x),
+            Some(Err(m)) => return Err(m),
+            None => {}
+        }
+    }
+    let args = args.iter().map(|a| expand_go(e, ks, tactic || is_by, a)).collect::<Result<Vec<_>, _>>()?;
+    Ok(Syntax::node(*k, args))
 }
