@@ -236,10 +236,11 @@ impl<C: Core> Elab<C> {
             if !proved {
                 self.realize_unfold_eq_statement(&unary_pre)?;
             }
+            let pending: Vec<(Name, Expr)> = clean.iter().map(|p| p.name).zip(values.iter().copied()).collect();
             for (p, &v) in clean.iter().zip(&values) {
                 if p.name != unary_name && p.kind != DeclKind::Theorem && !self.m.is_prop(p.ty) {
                     if proved {
-                        self.wf_mk_binary_unfold_eq(p, v, unary_name)?;
+                        self.wf_mk_binary_unfold_eq(p, v, unary_name, &pending)?;
                     } else {
                         self.realize_unfold_eq_statement(p)?;
                     }

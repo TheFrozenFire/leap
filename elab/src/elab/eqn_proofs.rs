@@ -1,0 +1,465 @@
+//! Proofs of the lemmas Lean proves by tactics for equation lemmas, built directly (no comparison reads a theorem's
+//! proof): the constants realized on demand (a matcher's equations and splitter, `match_N._arg_pusher`) as constants
+//! of the module in a file build, and the push of matchers' extra arguments back into their alternatives that the
+//! unfolding equation of a function by well-founded recursion needs (`WF.mkUnfoldProof`).
+use super::Elab;
+use crate::core::Core;
+use crate::env::{Const, Kind};
+use crate::expr::{BI, E, Expr};
+use crate::level::{Level, LevelStore};
+use crate::meta::{R, err};
+use crate::modules::Exported;
+use crate::name::Name;
+
+impl<C: Core> Elab<C> {
+    /// A constant realized on demand: in a file build a constant of the module (one an imported module realized too
+    /// is adopted, as Lean merges realizations on import; one that mentions the declaration's own auxiliary
+    /// declarations is added with them), elsewhere visible for the rest of the declaration only.
+    pub(in crate::elab) fn add_realized_const(&mut self, c: Const) -> R<()> {
+        if !self.in_file {
+            self.add_realized(c);
+            return Ok(());
+        }
+        let name = c.name;
+        let pending: Vec<Name> = self.aux_decls.iter().map(|d| d.name).collect();
+        let value = c.value();
+        if self.mentions_any(c.ty, &pending) || value.is_some_and(|v| self.mentions_any(v, &pending)) {
+            let (value, kind) = match c.kind {
+                Kind::Thm { value } => (value, super::decl::AuxKind::Thm),
+                Kind::Def { value, hints } => (value, super::decl::AuxKind::Def(hints)),
+                _ => return err("a realized constant is a theorem or a definition"),
+            };
+            // `realizeConst` adds it in a context of its own: the declaration's name generator does not move.
+            let idx = self.aux_name_idx;
+            self.add_aux_decl(super::decl::AuxDecl { name, lparams: c.lparams, ty: c.ty, value, kind, unsafe_: false }, None, None);
+            self.aux_name_idx = idx;
+            return Ok(());
+        }
+        if self.m.adopt_const(&c, Exported::AsIs) {
+            self.register_name_prefixes(name)?;
+            let adopted = self.m.env().get(name).cloned().expect("an adopted constant");
+            self.effects.consts.push(adopted);
+        } else if self.m.env().get(name).is_some() {
+            return err(format!("{} differs from the one another module realized", self.m.st_ref().names.display(name)));
+        } else {
+            self.add_derived(c, Exported::AsIs, &[])?;
+        }
+        Ok(())
+    }
+
+    /// A matcher's equation `name : ty` (`∀ xs, m … = alt …`): in a file build proved by `Eq.refl` when its sides are
+    /// definitionally equal (an alternative no earlier one overlaps), otherwise realized as its statement.
+    pub(in crate::elab) fn add_match_eqn(&mut self, name: Name, lparams: Vec<Name>, ty: Expr) -> R<()> {
+        if !self.in_file {
+            self.add_realized(Const { name, lparams, ty, kind: Kind::Axiom, unsafe_: false });
+            return Ok(());
+        }
+        let saved = self.m.lctx();
+        let r = (|| {
+            let (xs, body) = self.m.forall_telescope(ty);
+            let Some((alpha, lhs, rhs)) = self.match_eq(body) else { return Ok(None) };
+            if !self.m.is_def_eq(lhs, rhs)? {
+                return Ok(None);
+            }
+            let u = self.m.get_level(alpha)?;
+            let refl = self.mk_const_app("Eq.refl", &[u], &[alpha, lhs]);
+            Ok(Some(self.m.mk_lambda(&xs, refl)?))
+        })();
+        self.m.set_lctx(saved);
+        match r? {
+            Some(value) => self.add_realized_const(Const { name, lparams, ty, kind: Kind::Thm { value }, unsafe_: false }),
+            None => {
+                self.add_realized(Const { name, lparams, ty, kind: Kind::Axiom, unsafe_: false });
+                Ok(())
+            }
+        }
+    }
+
+    /// `mkArrow`: its binder named by `mkFreshUserName`.
+    fn mk_arrow_fresh(&mut self, a: Expr, b: Expr) -> Expr {
+        let x = self.fresh_size_of_name("x");
+        let b = self.m.st().lift_loose(b, 0, 1);
+        self.m.st().pi(x, BI::Default, a, b)
+    }
+
+    /// A matcher's or a `casesOn`'s information as `splitMatchOrCasesOn` reads it, and what splits on it: the
+    /// matcher's splitter (`splitMatch` realizes it and the matcher's equations) or the `casesOn` itself.
+    fn split_info(&mut self, m: Name) -> R<(crate::info::MatcherInfo, Name)> {
+        if let Some(mi) = self.m.info().matchers.get(&m).cloned() {
+            let splitter = self.match_eqns(m)?.splitter;
+            return Ok((mi, splitter));
+        }
+        let ind = self.m.st_ref().names.prefix(m);
+        let (Some(c), Some(k)) = (self.m.find(ind).cloned(), self.m.find(m).cloned()) else { return err("arg pusher: neither a matcher nor a casesOn") };
+        let Kind::Induct { nparams, nindices, ctors, .. } = c.kind else { return err("arg pusher: neither a matcher nor a casesOn") };
+        let mut alt_num_params = Vec::new();
+        for ctor in &ctors {
+            let Some(Kind::Ctor { nfields, .. }) = self.m.find(*ctor).map(|c| c.kind.clone()) else { return err("arg pusher: a constructor expected") };
+            alt_num_params.push(nfields);
+        }
+        let nd = nindices + 1;
+        let mi = crate::info::MatcherInfo {
+            num_params: nparams,
+            num_discrs: nd,
+            alt_infos: alt_num_params.iter().map(|&k| crate::info::AltInfo { num_fields: k, num_overlaps: 0, has_unit_thunk: false }).collect(),
+            alt_num_params,
+            uelim_pos: (k.lparams.len() > c.lparams.len()).then_some(0),
+            discr_hnames: vec![None; nd as usize],
+            overlaps: Vec::new(),
+        };
+        Ok((mi, m))
+    }
+
+    /// Lean's `mkMatchArgPusher`: `_private.….m._arg_pusher : ∀ params motive α β f rel discrs alts, m params (fun xs
+    /// => ((y : α) → rel xs y → β y) → motive xs) discrs alts (fun y _ => f y) = m params motive discrs (fun zs => alt
+    /// zs (fun y _ => f y)) …` for a matcher or a `casesOn` `m`, realized when missing; `None` for a matcher with
+    /// overlapping alternatives, whose cases do not reduce definitionally.
+    pub(in crate::elab) fn mk_match_arg_pusher(&mut self, m: Name) -> R<Option<Name>> {
+        let base = self.mk_private_name(m);
+        let name = self.m.st().names.str(base, "_arg_pusher");
+        if self.m.find(name).is_some() {
+            return Ok(Some(name));
+        }
+        if self.m.info().matchers.get(&m).is_some_and(|mi| !mi.overlaps.is_empty()) {
+            return Ok(None);
+        }
+        let (mi, splitter) = self.split_info(m)?;
+        let Some(c) = self.m.find(m).cloned() else { return err("arg pusher: unknown matcher") };
+        let (np, nd, na) = (mi.num_params as usize, mi.num_discrs as usize, mi.alt_num_params.len());
+        let saved = self.m.lctx();
+        let r = (|| {
+            let (xs, _) = self.forall_bounded(c.ty, np + 1);
+            let params = xs[..np].to_vec();
+            let motive_p = xs[np];
+            let (u, v) = (self.fresh_size_of_name("u"), self.fresh_size_of_name("v"));
+            let (lu, lv) = (self.m.st().lv.param(u), self.m.st().lv.param(v));
+            let alpha_ty = self.m.st().sort(lu);
+            let an = self.m.n("α");
+            let alpha = self.m.push_local(an, alpha_ty, None, BI::Default, false);
+            let sv = self.m.st().sort(lv);
+            let beta_ty = self.mk_arrow_fresh(alpha, sv);
+            let bn = self.m.n("β");
+            let beta = self.m.push_local(bn, beta_ty, None, BI::Default, false);
+            let b0 = self.m.st().bvar(0);
+            let beta_x = self.m.st().app(beta, b0);
+            let xn = self.m.n("x");
+            let f_ty = self.m.st().pi(xn, BI::Default, alpha, beta_x);
+            let fname = self.m.n("f");
+            let f = self.m.push_local(fname, f_ty, None, BI::Default, false);
+            let motive_ty = self.m.infer(motive_p)?;
+            let rel_ty = {
+                let s = self.m.lctx();
+                let (ys, _) = self.m.forall_telescope(motive_ty);
+                let prop = self.m.st().sort(LevelStore::ZERO);
+                let b = self.m.st().pi(xn, BI::Default, alpha, prop);
+                let t = self.m.mk_forall(&ys, b);
+                self.m.set_lctx(s);
+                t?
+            };
+            let reln = self.m.n("rel");
+            let rel = self.m.push_local(reln, rel_ty, None, BI::Default, false);
+            let motive = {
+                let s = self.m.lctx();
+                let (ys, _) = self.m.forall_telescope(motive_ty);
+                let body = self.m.st().apps(motive_p, &ys);
+                let mut rel_args = ys.clone();
+                rel_args.push(self.m.st().bvar(0));
+                let h_dom = self.m.st().apps(rel, &rel_args);
+                let b1 = self.m.st().bvar(1);
+                let beta_y = self.m.st().app(beta, b1);
+                let hn = self.m.n("h");
+                let h_pi = self.m.st().pi(hn, BI::Default, h_dom, beta_y);
+                let yn = self.m.n("y");
+                let extra = self.m.st().pi(yn, BI::Default, alpha, h_pi);
+                let body = self.mk_arrow_fresh(extra, body);
+                let t = self.m.mk_lambda(&ys, body);
+                self.m.set_lctx(s);
+                t?
+            };
+            let u_elim = {
+                let s = self.m.lctx();
+                let (_, body) = self.lambda_bounded(motive, nd);
+                let l = self.m.get_level(body);
+                self.m.set_lctx(s);
+                l?
+            };
+            let ms: Vec<Level> = c.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
+            let mut lhs_levels = ms.clone();
+            let mut split_levels = ms.clone();
+            match mi.uelim_pos {
+                Some(pos) => {
+                    lhs_levels[pos as usize] = u_elim;
+                    split_levels[pos as usize] = LevelStore::ZERO;
+                }
+                None if u_elim != LevelStore::ZERO => return err("arg pusher: the matcher's motive is not a proposition"),
+                None => {}
+            }
+            let lhs_c = self.m.st().cnst(m, &lhs_levels);
+            let rhs_c = self.m.st().cnst(m, &ms);
+            let lhs = self.m.st().apps(lhs_c, &params);
+            let lhs = self.m.st().app(lhs, motive);
+            let rhs = self.m.st().apps(rhs_c, &params);
+            let rhs = self.m.st().app(rhs, motive_p);
+            let lt = self.m.infer(lhs)?;
+            let (discrs, _) = self.forall_bounded(lt, nd);
+            let lhs = self.m.st().apps(lhs, &discrs);
+            let mut rhs = self.m.st().apps(rhs, &discrs);
+            let lt = self.m.infer(lhs)?;
+            let (alts, _) = self.forall_bounded(lt, na);
+            let lhs = self.m.st().apps(lhs, &alts);
+            for (&alt, &anp) in alts.iter().zip(&mi.alt_num_params) {
+                let s = self.m.lctx();
+                let alt2 = (|| {
+                    let at = self.m.infer(alt)?;
+                    let (ys, body_ty) = self.forall_bounded(at, anp as usize);
+                    let body_ty = self.m.whnf(body_ty);
+                    let E::Pi(_, _, dom, _) = self.m.st_ref().get(body_ty) else { return err("arg pusher: an alternative without the extra argument") };
+                    let s2 = self.m.lctx();
+                    let (zs, _) = self.forall_bounded(dom, 2);
+                    let fz = self.m.st().app(f, zs[0]);
+                    let arg = self.m.mk_lambda(&zs, fz);
+                    self.m.set_lctx(s2);
+                    let mut args = ys.clone();
+                    args.push(arg?);
+                    let app = self.m.st().apps(alt, &args);
+                    self.m.mk_lambda(&ys, app)
+                })();
+                self.m.set_lctx(s);
+                rhs = self.m.st().app(rhs, alt2?);
+            }
+            let mut rel_args = discrs.clone();
+            rel_args.push(self.m.st().bvar(0));
+            let h_dom = self.m.st().apps(rel, &rel_args);
+            let b1 = self.m.st().bvar(1);
+            let fy = self.m.st().app(f, b1);
+            let hn = self.m.n("h");
+            let inner = self.m.st().lam(hn, BI::Default, h_dom, fy);
+            let yn = self.m.n("y");
+            let extra = self.m.st().lam(yn, BI::Default, alpha, inner);
+            let lhs = self.m.st().app(lhs, extra);
+            let goal = self.mk_eq(lhs, rhs)?;
+            // The proof: the splitter on the goal, each case by reflexivity (both matchers reduce on its pattern).
+            let split_motive = self.m.mk_lambda(&discrs, goal)?;
+            let sp = self.m.st().cnst(splitter, &split_levels);
+            let mut proof = self.m.st().apps(sp, &params);
+            proof = self.m.st().app(proof, split_motive);
+            proof = self.m.st().apps(proof, &discrs);
+            for &anp in &mi.alt_num_params {
+                let pt = self.m.infer(proof)?;
+                let pt = self.m.whnf(pt);
+                let E::Pi(_, _, alt_ty, _) = self.m.st_ref().get(pt) else { return err("arg pusher: the splitter's type") };
+                let s = self.m.lctx();
+                let alt_proof = (|| {
+                    let (ws, case) = self.forall_bounded(alt_ty, anp as usize);
+                    let case_goal = self.m.st().head_beta(case);
+                    let Some((alpha, _, r)) = self.match_eq(case_goal) else { return err("arg pusher: a case is not an equation") };
+                    let u = self.m.get_level(alpha)?;
+                    let refl = self.mk_const_app("Eq.refl", &[u], &[alpha, r]);
+                    self.m.mk_lambda(&ws, refl)
+                })();
+                self.m.set_lctx(s);
+                proof = self.m.st().app(proof, alt_proof?);
+            }
+            let mut bs = params.clone();
+            bs.extend([motive_p, alpha, beta, f, rel]);
+            bs.extend(&discrs);
+            bs.extend(&alts);
+            let ty = self.m.mk_forall(&bs, goal)?;
+            let value = self.m.mk_lambda(&bs, proof)?;
+            let mut lparams = c.lparams.clone();
+            lparams.extend([u, v]);
+            Ok(Const { name, lparams, ty, kind: Kind::Thm { value }, unsafe_: false })
+        })();
+        self.m.set_lctx(saved);
+        self.add_realized_const(r?)?;
+        Ok(Some(name))
+    }
+
+    /// `WF.mkUnfoldProof`'s single pass of `simp` with the `matcherPushArg` simproc: every matcher application whose
+    /// first extra argument is `fun y _ => f y` (`MatcherApp.addArg` made it) rewritten by the matcher's arg pusher to
+    /// the matcher with that argument in its alternatives, top down. `e` rewritten and the proof of `e = e'`, `None`
+    /// when nothing is rewritten; `let`s on the way are unfolded (`zeta`).
+    pub(in crate::elab) fn push_matcher_args(&mut self, e: Expr) -> R<Option<(Expr, Expr)>> {
+        let e = self.m.st().head_beta(e);
+        if let Some((r, h)) = self.push_matcher_arg_step(e)? {
+            return Ok(Some(match self.push_matcher_args(r)? {
+                Some((r2, h2)) => (r2, self.push_eq_trans(e, r, r2, h, h2)?),
+                None => (r, h),
+            }));
+        }
+        match self.m.st_ref().get(e) {
+            E::App(..) => {
+                let (f, args) = self.m.st_ref().app_args(e);
+                let mut cur = f;
+                let mut cur_new = f;
+                let mut proof: Option<Expr> = None;
+                for &a in &args {
+                    let ft = self.m.infer(cur)?;
+                    let ft = self.m.whnf(ft);
+                    let E::Pi(_, _, _, b) = self.m.st_ref().get(ft) else { return err("push_matcher_args: a function type expected") };
+                    let dependent = self.m.st_ref().has_loose_bvar(b, 0);
+                    let changed = if dependent || self.m.is_proof(a) || self.is_type_like(a)? { None } else { self.push_matcher_args(a)? };
+                    let next = self.m.st().app(cur, a);
+                    proof = match (proof, changed) {
+                        (None, None) => None,
+                        (Some(p), None) => Some(self.congr_fun(cur, cur_new, p, a)?),
+                        (None, Some((a2, ha))) => Some(self.congr_arg(cur, a, a2, ha)?),
+                        (Some(p), Some((a2, ha))) => Some(self.congr(cur, cur_new, a, a2, p, ha)?),
+                    };
+                    cur_new = match changed {
+                        Some((a2, _)) => self.m.st().app(cur_new, a2),
+                        None => self.m.st().app(cur_new, a),
+                    };
+                    cur = next;
+                }
+                Ok(proof.map(|p| (cur_new, p)))
+            }
+            E::Lam(x, bi, d, b) => {
+                let s = self.m.lctx();
+                let r = (|| {
+                    let xv = self.m.push_local(x, d, None, bi, false);
+                    let body = self.m.st().instantiate1(b, xv);
+                    let Some((b2, hb)) = self.push_matcher_args(body)? else { return Ok(None) };
+                    let bt = self.m.infer(body)?;
+                    let u = self.m.get_level(d)?;
+                    let v = self.m.get_level(bt)?;
+                    let beta = self.m.mk_lambda(&[xv], bt)?;
+                    let g = self.m.mk_lambda(&[xv], b2)?;
+                    let hfun = self.m.mk_lambda(&[xv], hb)?;
+                    Ok(Some((g, self.mk_const_app("funext", &[u, v], &[d, beta, e, g, hfun]))))
+                })();
+                self.m.set_lctx(s);
+                r
+            }
+            E::Let(_, _, v, b, _) => {
+                let body = self.m.st().instantiate1(b, v);
+                self.push_matcher_args(body)
+            }
+            E::MData(_, x) => self.push_matcher_args(x),
+            _ => Ok(None),
+        }
+    }
+
+    /// Whether `e` is a type or a type family (whose type ends in a sort).
+    fn is_type_like(&mut self, e: Expr) -> R<bool> {
+        let t = self.m.infer(e)?;
+        let s = self.m.lctx();
+        let (_, body) = self.m.forall_telescope_reducing(t);
+        let body = self.m.whnf(body);
+        self.m.set_lctx(s);
+        Ok(matches!(self.m.st_ref().get(body), E::Sort(_)))
+    }
+
+    /// `matcherPushArg` at `e`: the arg pusher's right side and the proof, with the matcher's further arguments.
+    fn push_matcher_arg_step(&mut self, e: Expr) -> R<Option<(Expr, Expr)>> {
+        let Some(ma) = self.match_matcher_app(e, true) else { return Ok(None) };
+        let Some(&farg) = ma.remaining.first() else { return Ok(None) };
+        // `fun (y : α) _ => f y`, `f` mentioning neither binder.
+        let E::Lam(_, _, _, b1) = self.m.st_ref().get(farg) else { return Ok(None) };
+        let E::Lam(_, _, _, b2) = self.m.st_ref().get(b1) else { return Ok(None) };
+        let E::App(fx, y) = self.m.st_ref().get(b2) else { return Ok(None) };
+        if !matches!(self.m.st_ref().get(y), E::BVar(1)) || self.m.st_ref().has_loose_bvar(fx, 0) || self.m.st_ref().has_loose_bvar(fx, 1) {
+            return Ok(None);
+        }
+        let f_expr = self.m.st().lower_loose(fx, 2, 2);
+        let ft = self.m.infer(f_expr)?;
+        let ft = self.m.with_transparency(crate::meta::Transparency::All, |m| m.whnf(ft));
+        let E::Pi(bn, _, alpha, bb) = self.m.st_ref().get(ft) else { return Ok(None) };
+        let beta = self.m.st().lam(bn, BI::Default, alpha, bb);
+        // `isForallMotive`: the motive's body an arrow from the extra argument's type.
+        let nd = ma.num_discrs;
+        let s = self.m.lctx();
+        let shapes = (|| {
+            let (xs, t) = self.lambda_bounded(ma.motive, nd);
+            let E::Pi(_, _, dom, body) = self.m.st_ref().get(t) else { return Ok(None) };
+            if xs.len() != nd || self.m.st_ref().has_loose_bvar(body, 0) {
+                return Ok(None);
+            }
+            let body = self.m.st().lower_loose(body, 1, 1);
+            let motive2 = self.m.mk_lambda(&xs, body)?;
+            let u_elim = self.m.get_level(body)?;
+            let E::Pi(yn, _, ydom, hb) = self.m.st_ref().get(dom) else { return Ok(None) };
+            let E::Pi(_, _, hdom, _) = self.m.st_ref().get(hb) else { return Ok(None) };
+            let rel_body = self.m.st().lam(yn, BI::Default, ydom, hdom);
+            let rel = self.m.mk_lambda(&xs, rel_body)?;
+            Ok::<_, crate::meta::Ex>(Some((motive2, rel, u_elim)))
+        })();
+        self.m.set_lctx(s);
+        let Some((motive2, rel, u_elim)) = shapes? else { return Ok(None) };
+        let Some(pusher) = self.mk_match_arg_pusher(ma.matcher_name)? else { return Ok(None) };
+        let mut levels = ma.matcher_levels.clone();
+        if let Some(pos) = ma.uelim_pos {
+            levels[pos] = u_elim;
+        }
+        let u = self.m.get_level(alpha)?;
+        let v = {
+            let s = self.m.lctx();
+            let yn = self.m.n("y");
+            let yv = self.m.push_local(yn, alpha, None, BI::Default, false);
+            let by = self.m.st().app(beta, yv);
+            let by = self.m.st().head_beta(by);
+            let l = self.m.get_level(by);
+            self.m.set_lctx(s);
+            l?
+        };
+        levels.extend([u, v]);
+        let pc = self.m.st().cnst(pusher, &levels);
+        let mut proof = self.m.st().apps(pc, &ma.params);
+        proof = self.m.st().apps(proof, &[motive2, alpha, beta, f_expr, rel]);
+        proof = self.m.st().apps(proof, &ma.discrs);
+        proof = self.m.st().apps(proof, &ma.alts);
+        let pt = self.m.infer(proof)?;
+        let pt = self.m.instantiate_mvars(pt);
+        let Some((_, lhs, mut rhs)) = self.match_eq(pt) else { return err("matcherPushArg: an equation expected") };
+        let mut lhs = lhs;
+        for &a in &ma.remaining[1..] {
+            proof = self.congr_fun(lhs, rhs, proof, a)?;
+            lhs = self.m.st().app(lhs, a);
+            rhs = self.m.st().app(rhs, a);
+        }
+        Ok(Some((rhs, proof)))
+    }
+
+    fn push_eq_trans(&mut self, a: Expr, b: Expr, c: Expr, h1: Expr, h2: Expr) -> R<Expr> {
+        let t = self.m.infer(a)?;
+        let u = self.m.get_level(t)?;
+        Ok(self.mk_const_app("Eq.trans", &[u], &[t, a, b, c, h1, h2]))
+    }
+
+    /// `congrFun h a : f a = g a` for `h : f = g`.
+    fn congr_fun(&mut self, f: Expr, g: Expr, h: Expr, a: Expr) -> R<Expr> {
+        let ft = self.m.infer(f)?;
+        let ft = self.m.whnf(ft);
+        let E::Pi(x, _, d, b) = self.m.st_ref().get(ft) else { return err("congrFun: a function expected") };
+        let beta = self.m.st().lam(x, BI::Default, d, b);
+        let u = self.m.get_level(d)?;
+        let s = self.m.lctx();
+        let xv = self.m.push_local(x, d, None, BI::Default, false);
+        let bx = self.m.st().instantiate1(b, xv);
+        let v = self.m.get_level(bx);
+        self.m.set_lctx(s);
+        Ok(self.mk_const_app("congrFun", &[u, v?], &[d, beta, f, g, h, a]))
+    }
+
+    /// `congrArg f h : f a = f b` for `h : a = b`, `f` not dependent.
+    fn congr_arg(&mut self, f: Expr, a: Expr, b: Expr, h: Expr) -> R<Expr> {
+        let (d, cod) = self.arrow_parts(f)?;
+        let (u, v) = (self.m.get_level(d)?, self.m.get_level(cod)?);
+        Ok(self.mk_const_app("congrArg", &[u, v], &[d, cod, a, b, f, h]))
+    }
+
+    /// `congr h₁ h₂ : f a = g b` for `h₁ : f = g` and `h₂ : a = b`, `f` not dependent.
+    fn congr(&mut self, f: Expr, g: Expr, a: Expr, b: Expr, h1: Expr, h2: Expr) -> R<Expr> {
+        let (d, cod) = self.arrow_parts(f)?;
+        let (u, v) = (self.m.get_level(d)?, self.m.get_level(cod)?);
+        Ok(self.mk_const_app("congr", &[u, v], &[d, cod, f, g, a, b, h1, h2]))
+    }
+
+    /// The domain and codomain of the non-dependent function `f`.
+    fn arrow_parts(&mut self, f: Expr) -> R<(Expr, Expr)> {
+        let ft = self.m.infer(f)?;
+        let ft = self.m.whnf(ft);
+        let E::Pi(_, _, d, b) = self.m.st_ref().get(ft) else { return err("congruence: a function expected") };
+        Ok((d, self.m.st().lower_loose(b, 1, 1)))
+    }
+}

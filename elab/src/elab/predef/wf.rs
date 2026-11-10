@@ -780,14 +780,19 @@ impl<C: Core> Elab<C> {
             self.m.set_lctx(saved2);
             let lhs_new = self.m.st().apps(ff, &[x, fp?]);
             let body2 = if pre.name == unary_name { self.m.st().beta(preprocessed.0, &xs) } else { body };
-            if !self.m.is_def_eq(lhs_new, body2)? {
-                return Ok(None);
-            }
             let alpha = self.m.infer(lhs)?;
             let u = self.m.get_level(alpha)?;
-            let refl = self.m.n("Eq.refl");
-            let refl = self.cnst(refl, &[u]);
-            let h2 = self.m.st().apps(refl, &[alpha, body2]);
+            // `mkUnfoldProof`: the arguments `WF.Fix` added to matchers pushed back into their alternatives.
+            let pushed = self.push_matcher_args(lhs_new)?;
+            let h2 = match pushed {
+                Some((pushed, h)) if self.m.is_def_eq(pushed, body2)? => h,
+                None if self.m.is_def_eq(lhs_new, body2)? => {
+                    let refl = self.m.n("Eq.refl");
+                    let refl = self.cnst(refl, &[u]);
+                    self.m.st().apps(refl, &[alpha, body2])
+                }
+                _ => return Ok(None),
+            };
             let trans = self.m.n("Eq.trans");
             let trans = self.cnst(trans, &[u]);
             let mut prf = self.m.st().apps(trans, &[alpha, lhs, lhs_new, body2, h, h2]);
@@ -822,8 +827,9 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `WF.mkBinaryUnfoldEq`: `c.eq_def` of a function packed into the unary one, from the unary
-    /// function's `eq_def` at its packed arguments.
-    pub(super) fn wf_mk_binary_unfold_eq(&mut self, pre: &PreDef, value: Expr, unary_name: Name) -> R<bool> {
+    /// function's `eq_def` at its packed arguments. `pending` are the clique's functions with their non-recursive
+    /// values.
+    pub(super) fn wf_mk_binary_unfold_eq(&mut self, pre: &PreDef, value: Expr, unary_name: Name, pending: &[(Name, Expr)]) -> R<bool> {
         let name = self.eq_like_name(pre.name, "eq_def");
         let unary_eq = self.eq_like_name(unary_name, "eq_def");
         let us: Vec<Level> = pre.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
@@ -842,7 +848,12 @@ impl<C: Core> Elab<C> {
             let eqc = self.m.st().cnst_l(unary_eq, uus);
             let prf = self.m.st().apps(eqc, &uargs);
             let pt = self.m.infer(prf)?;
-            if !self.m.is_def_eq(pt, ty)? {
+            // The clique's functions are not added yet (Lean's `addNonRec` comes first): their calls unfolded.
+            let unfolded = self.m.st().replace(ty, &mut |st, e, _| match st.get(e) {
+                E::Const(n, _) => pending.iter().find(|(m, _)| *m == n).map(|&(_, v)| v),
+                _ => None,
+            });
+            if !self.m.is_def_eq(pt, unfolded)? {
                 return Ok(None);
             }
             Ok(Some((self.m.mk_forall(&xs, ty)?, self.m.mk_lambda(&xs, prf)?)))

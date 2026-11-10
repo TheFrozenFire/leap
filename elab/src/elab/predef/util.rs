@@ -46,7 +46,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `lambdaBoundedTelescope`: at most `n` leading lambdas.
-    pub(super) fn lambda_bounded(&mut self, e: Expr, n: usize) -> (Vec<Expr>, Expr) {
+    pub(in crate::elab) fn lambda_bounded(&mut self, e: Expr, n: usize) -> (Vec<Expr>, Expr) {
         let mut xs: Vec<Expr> = Vec::new();
         let mut body = e;
         while xs.len() < n {
@@ -61,7 +61,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `forallBoundedTelescope`: at most `n` binders, putting the type in weak head normal form where no
     /// binder is manifest.
-    pub(super) fn forall_bounded(&mut self, t: Expr, n: usize) -> (Vec<Expr>, Expr) {
+    pub(in crate::elab) fn forall_bounded(&mut self, t: Expr, n: usize) -> (Vec<Expr>, Expr) {
         self.forall_bounded_core(t, n, false)
     }
 
