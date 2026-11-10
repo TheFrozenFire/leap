@@ -1,4 +1,4 @@
-import Proof.Nbe.FragmentClosed
+import Proof.Nbe.TypeObsRecorded
 import Proof.Nbe.Contracts
 
 open Aeneas Aeneas.Std
@@ -73,11 +73,6 @@ theorem FrameMatches.localTypes_complete {names Δ en} (hm : FrameMatches W name
   obtain ⟨_, hs⟩ := Derives.sized heval
   exact hs.complete hW hΔc ⟨fun j hj => absurd hj (hcl i term l.value hloc j),
     fun j _ hj _ => absurd hj (hcl i term l.value hloc j)⟩
-
-/-- A local's value type, through tag variants, is its type. -/
-theorem vtype_loc_inv {Δ g id i ty v τ} (h : VTypeD W Δ g (.neutral (.loc id i ty v) []) τ) : τ = ty := by
-  have hh := VTypeD.headNil_inv (fun _ hh => hh.loc_inv) h
-  cases hh; rfl
 
 /-- A free variable's full inference types its local by the local's type. -/
 theorem DerivesT.inferFree_full_inv {Δ σ e j τ n} (hn : W.node e = some (.Free j))

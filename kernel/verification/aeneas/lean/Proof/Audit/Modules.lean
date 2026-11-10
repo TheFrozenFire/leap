@@ -1071,6 +1071,7 @@ import Proof.Nbe.TracedRename
 import Proof.Nbe.TransportObstruction
 import Proof.Nbe.TypeDescriptorFootprintBT
 import Proof.Nbe.TypeLevelFootprintBT
+import Proof.Nbe.TypeObsRecorded
 import Proof.Nbe.TypedOrientation
 import Proof.Nbe.TypingBodies
 import Proof.Nbe.TypingCacheBT

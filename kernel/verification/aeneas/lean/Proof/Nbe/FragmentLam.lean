@@ -222,7 +222,7 @@ theorem fibre_cells {σ : CEnv} {K'' : Nat} {A : CVal} {b : Std.U32} (hA : ValCo
   | zero =>
     simp only [CEnv.cell_push_zero, Option.some.injEq] at h
     subst h
-    exact ⟨.rigid hA.1 (by simp) (by simp), by simp [CVal.rigidVar, CVal.IsLamType]⟩
+    exact ⟨.rigid hA.1 hA.2 (by simp) (by simp), by simp [CVal.rigidVar, CVal.IsLamType]⟩
   | succ i =>
     simp only [CEnv.cell_push_succ] at h
     exact hc i c hm h
