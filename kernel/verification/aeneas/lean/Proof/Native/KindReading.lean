@@ -115,8 +115,8 @@ theorem KindTrace.reads {m out : native.Match} {a b : env.Kind} (ht : KindTrace 
     | inductiveK ha hc =>
       cases hb with
       | inductiveK hb hd =>
-        have hn := hall.reads ha hb
-        have hc := hctors.reads hc hd
+        have hn := hall.reads hi.actualStorage hi.referenceStorage ha hb
+        have hc := hctors.reads hi.actualStorage hi.referenceStorage hc hd
         simp only [instantiateReading, ReadingEq, eraseHint, hsig, hn, hc]
   | constructorK =>
     cases ha; cases hb

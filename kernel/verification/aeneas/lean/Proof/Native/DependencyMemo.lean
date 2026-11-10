@@ -43,7 +43,7 @@ private theorem ConstDependencyMemo.nonconst {m : native.Match} {a b fresh hs de
 every constant in their memo, including constants encountered before a hit. -/
 theorem ExprTrace.constDependencies {m a b out} (h : ExprTrace m a b out)
     (storage : MatchStorage m) (hm : ConstDependencyMemo m) : ConstDependencyMemo out := by
-  induction h generalizing storage with
+  induction h with
   | hit hi =>
     obtain ⟨hf, hk⟩ := cache_insert_keys Terms.u32_pair_eq_spec hi
     have hseen := of_not_not (fun hn => Bool.noConfusion (hf.mpr hn))
