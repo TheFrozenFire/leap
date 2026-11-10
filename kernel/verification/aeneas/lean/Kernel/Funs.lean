@@ -610,7 +610,7 @@ def core.result.Result.and_then
   else ok r
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::flush::{impl core::ops::function::FnOnce<((),), core::result::Result<(), leap_kernel::error_ast::Error>> for leap_kernel::parse::{leap_kernel::parse::Input}::flush::{closure}<'_0>}::call_once]:
-    Source: 'src/parse.rs', lines 854:44-854:62 -/
+    Source: 'src/parse.rs', lines 954:44-954:62 -/
 def
   parse.Input.flush.closure.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleError.call_once
   (c : parse.Input.flush.closure) (_ : Unit) :
@@ -25320,11 +25320,11 @@ def quotient.add
   | core.result.Result.Err e => ok (core.result.Result.Err e, input)
 
 /-- [leap_kernel::parse::BATCH]
-    Source: 'src/parse.rs', lines 933:0-933:27 -/
+    Source: 'src/parse.rs', lines 1033:0-1033:27 -/
 @[global_simps, irreducible] def parse.BATCH : Std.Usize := 32768#usize
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::literal_dependencies::{impl core::ops::function::FnOnce<(), alloc::string::String> for leap_kernel::parse::{leap_kernel::parse::Input}::literal_dependencies::{closure}<'_0, '_1, '_2>}::call_once]:
-    Source: 'src/parse.rs', lines 829:28-829:73 -/
+    Source: 'src/parse.rs', lines 929:28-929:73 -/
 def
   parse.Input.literal_dependencies.closure.Insts.CoreOpsFunctionFnOnceTupleString.call_once
   (c : parse.Input.literal_dependencies.closure) (_ : Unit) :
@@ -25345,7 +25345,7 @@ def
   core.hint.must_use s
 
 /-- Trait implementation: [leap_kernel::parse::{leap_kernel::parse::Input}::literal_dependencies::{impl core::ops::function::FnOnce<(), alloc::string::String> for leap_kernel::parse::{leap_kernel::parse::Input}::literal_dependencies::{closure}<'_0, '_1, '_2>}]
-    Source: 'src/parse.rs', lines 829:28-829:73 -/
+    Source: 'src/parse.rs', lines 929:28-929:73 -/
 @[reducible]
 def
   parse.Input.literal_dependencies.closure.Insts.CoreOpsFunctionFnOnceTupleString
@@ -25356,7 +25356,7 @@ def
 }
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::literal_dependencies]: loop 0:
-    Source: 'src/parse.rs', lines 824:8-833:5 -/
+    Source: 'src/parse.rs', lines 924:8-933:5 -/
 @[rust_loop]
 def parse.Input.literal_dependencies_loop
   (iter : core.slice.iter.Iter Str) (self : parse.Input) :
@@ -25392,7 +25392,7 @@ def parse.Input.literal_dependencies_loop
 partial_fixpoint
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::literal_dependencies]:
-    Source: 'src/parse.rs', lines 823:4-833:5 -/
+    Source: 'src/parse.rs', lines 923:4-933:5 -/
 def parse.Input.literal_dependencies
   (self : parse.Input) (names : Slice Str) :
   Result (core.result.Result Unit error_ast.Error)
@@ -25403,7 +25403,7 @@ def parse.Input.literal_dependencies
   parse.Input.literal_dependencies_loop iter self
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::mark_dependency]:
-    Source: 'src/parse.rs', lines 818:4-822:5 -/
+    Source: 'src/parse.rs', lines 918:4-922:5 -/
 def parse.Input.mark_dependency
   (self : parse.Input) (e : Std.U32) : Result (Bool × parse.Input) := do
   let i ← lift (UScalar.cast .Usize e)
@@ -25426,7 +25426,7 @@ def parse.Input.mark_dependency
          ok (old, { self with dependencies := v })
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::check_dependencies::{impl core::ops::function::FnMut<(u32,), ()> for leap_kernel::parse::{leap_kernel::parse::Input}::check_dependencies::{closure}<'_0, '_1, '_2, '_3>}::call_mut]:
-    Source: 'src/parse.rs', lines 778:28-783:13 -/
+    Source: 'src/parse.rs', lines 878:28-883:13 -/
 def
   parse.Input.check_dependencies.closure.Insts.CoreOpsFunctionFnMutTupleU32Tuple.call_mut
   (c : parse.Input.check_dependencies.closure) (tupled_args : Std.U32) :
@@ -25497,7 +25497,7 @@ def
       ok ((), (v4, v1, b, v3), back, back1, back2)
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::check_dependencies]: loop 0:
-    Source: 'src/parse.rs', lines 776:8-817:5 -/
+    Source: 'src/parse.rs', lines 876:8-917:5 -/
 @[rust_loop]
 def parse.Input.check_dependencies_loop
   (todo : alloc.vec.Vec Std.U32) (self : parse.Input) :
@@ -25656,7 +25656,7 @@ def parse.Input.check_dependencies_loop
 partial_fixpoint
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::check_dependencies]:
-    Source: 'src/parse.rs', lines 765:4-817:5 -/
+    Source: 'src/parse.rs', lines 865:4-917:5 -/
 def parse.Input.check_dependencies
   (self : parse.Input) (e : Std.U32) :
   Result ((core.result.Result Unit error_ast.Error) × parse.Input)
@@ -25686,6 +25686,266 @@ def parse.Input.check_dependencies
     | Sum.inl self2 => ok (core.result.Result.Ok (), self2)
     | Sum.inr t => let (r, i1, _, _) := t
                    ok (r, i1)
+
+/-- [leap_kernel::parse::{leap_kernel::parse::Input}::check_uninterpreted_expr]: loop 1:
+    Source: 'src/parse.rs', lines 755:20-759:21 -/
+@[rust_loop]
+def parse.Input.check_uninterpreted_expr_loop0_loop0
+  (params : Slice Std.U32) (iter : core.slice.iter.Iter Std.U32)
+  (i : parse.Input) (root : Std.U32) (recursive : Option Std.U32)
+  (m : scope_backend.Meta)
+  (seen : std.collections.hash.set.HashSet Std.U32 rustc_hash.FxBuildHasher
+  alloc.alloc.Global) (todo : alloc.vec.Vec Std.U32) (expr : Std.U32)
+  (expr1 : Std.U32) («name» : Std.U32)
+  (levels : expr_ast.universe_args.UniverseArgs) (s : scope_backend.Storage)
+  (arity : Std.Usize) (s1 : Slice Std.U32) (t : term.Terms) :
+  Result (_root_.Sum parse.Input error_ast.Error)
+  := do
+  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  match o with
+  | none => ok (Sum.inl i)
+  | some level =>
+    let b ← term.Universes.level_allowed i.t.u level params
+    if b
+    then
+      parse.Input.check_uninterpreted_expr_loop0_loop0 params iter1 i root
+        recursive m seen todo expr expr1 «name» levels s arity s1 t
+    else
+      let e ←
+        core.convert.IntoFrom.into
+          error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
+          "undeclared universe parameter")
+      ok (Sum.inr e)
+partial_fixpoint
+
+/-- [leap_kernel::parse::{leap_kernel::parse::Input}::check_uninterpreted_expr]: loop 0:
+    Source: 'src/parse.rs', lines 733:8-793:5 -/
+@[rust_loop]
+def parse.Input.check_uninterpreted_expr_loop0
+  (params : Slice Std.U32) (ret : alloc.vec.Vec Std.U32) (i : parse.Input)
+  (root : Std.U32) (recursive : Option Std.U32) (m : scope_backend.Meta)
+  (seen : std.collections.hash.set.HashSet Std.U32 rustc_hash.FxBuildHasher
+  alloc.alloc.Global) :
+  Result (_root_.Sum Unit (core.result.Result Unit error_ast.Error))
+  := do
+  let (o, ret1) ← alloc.vec.Vec.pop alloc.alloc.Global ret
+  match o with
+  | none => ok (Sum.inl ())
+  | some expr =>
+    let (b, seen1) ←
+      std.collections.hash.set.HashSet.insert core.cmp.EqU32
+        U32.Insts.CoreHashHash
+        rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher seen expr
+    if b
+    then
+      let s ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref i.t
+      let i1 ← lift (UScalar.cast .Usize expr)
+      let n ←
+        verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index s.nodes i1
+      let s1 : _root_.Sum _ (_root_.Sum _ (core.result.Result Unit
+        error_ast.Error)) ←
+        match n with
+        | expr_ast.Node.Sort level =>
+          do
+          let b1 ← term.Universes.level_allowed i.t.u level params
+          if b1
+          then ok (Sum.inr (Sum.inl (i.t, i.env, seen1, ret1)))
+          else
+            let e ←
+              core.convert.IntoFrom.into
+                error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
+                "undeclared universe parameter")
+            ok (Sum.inr (Sum.inr (core.result.Result.Err e)))
+        | expr_ast.Node.Const «name» levels =>
+          do
+          let i2 ← lift (UScalar.cast .Usize «name»)
+          let o1 ← verified_arena.Arena.try_get i.env.names i2
+          let b1 := core.option.Option.is_none o1
+          if b1
+          then
+            let e ←
+              core.convert.IntoFrom.into
+                error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
+                "unknown name handle")
+            ok (Sum.inr (Sum.inr (core.result.Result.Err e)))
+          else
+            let b2 ←
+              core.option.Option.Insts.CoreCmpPartialEqOption.eq
+                core.cmp.PartialEqU32 recursive (some «name»)
+            let s2 : _root_.Sum _ (core.result.Result Unit error_ast.Error) ←
+              if b2
+              then
+                let arity := Slice.len params
+                ok (Sum.inl (seen1, ret1, arity))
+              else
+                do
+                let r ← env.Environment.get i.env «name»
+                match r with
+                | core.result.Result.Ok val =>
+                  let arity := alloc.vec.Vec.len val.params
+                  ok (Sum.inl (seen1, ret1, arity))
+                | core.result.Result.Err e =>
+                  ok (Sum.inr (core.result.Result.Err e))
+            let s3 : _root_.Sum (core.result.Result Unit error_ast.Error) _ ←
+              match s2 with
+              | Sum.inl t =>
+                do
+                let (seen2, todo, arity) := t
+                let s4 ←
+                  expr_ast.universe_args.UniverseArgs.Insts.CoreOpsDerefDerefSliceU32.deref
+                    levels
+                let i3 := Slice.len s4
+                if arity != i3
+                then
+                  let e ←
+                    core.convert.IntoFrom.into
+                      error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
+                      "universe arity mismatch")
+                  ok (Sum.inl (core.result.Result.Err e))
+                else
+                  let iter ← core.slice.Slice.iter s4
+                  let s5 : _root_.Sum parse.Input error_ast.Error ←
+                    parse.Input.check_uninterpreted_expr_loop0_loop0 params
+                      iter i root recursive m seen2 todo expr expr «name»
+                      levels s arity s4 i.t
+                  match s5 with
+                  | Sum.inl i4 => ok (Sum.inr (i4.t, i4.env, seen2, todo))
+                  | Sum.inr e => ok (Sum.inl (core.result.Result.Err e))
+              | Sum.inr r => ok (Sum.inl r)
+            match s3 with
+            | Sum.inl r => ok (Sum.inr (Sum.inr r))
+            | Sum.inr t => ok (Sum.inr (Sum.inl t))
+        | expr_ast.Node.App a b1 => ok (Sum.inl (seen1, ret1, a, b1))
+        | expr_ast.Node.Lam a b1 => ok (Sum.inl (seen1, ret1, a, b1))
+        | expr_ast.Node.Pi a b1 => ok (Sum.inl (seen1, ret1, a, b1))
+        | expr_ast.Node.Let a b1 c =>
+          do
+          let ret2 ← alloc.vec.Vec.push ret1 a
+          let ret3 ← alloc.vec.Vec.push ret2 b1
+          let ret4 ← alloc.vec.Vec.push ret3 c
+          ok (Sum.inr (Sum.inl (i.t, i.env, seen1, ret4)))
+        | expr_ast.Node.Proj «name» _ argument =>
+          do
+          let i2 ← lift (UScalar.cast .Usize «name»)
+          let o1 ← verified_arena.Arena.try_get i.env.names i2
+          let b1 := core.option.Option.is_none o1
+          let s2 : _root_.Sum (core.result.Result Unit error_ast.Error) _ ←
+            if b1
+            then
+              do
+              let e ←
+                core.convert.IntoFrom.into
+                  error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
+                  "unknown name handle")
+              ok (Sum.inl (core.result.Result.Err e))
+            else
+              do
+              let r ← env.Environment.get i.env «name»
+              match r with
+              | core.result.Result.Ok _ =>
+                let ret2 ← alloc.vec.Vec.push ret1 argument
+                ok (Sum.inr (i.t, i.env, seen1, ret2))
+              | core.result.Result.Err e =>
+                ok (Sum.inl (core.result.Result.Err e))
+          match s2 with
+          | Sum.inl r => ok (Sum.inr (Sum.inr r))
+          | Sum.inr t => ok (Sum.inr (Sum.inl t))
+        | expr_ast.Node.Nat _ =>
+          do
+          let s2 ←
+            lift (Array.to_slice
+              (Array.make 3#usize [
+                toStr "Nat", toStr "Nat.zero", toStr "Nat.succ"
+                ]))
+          let r ← parse.Input.literal_dependencies i s2
+          match r with
+          | core.result.Result.Ok _ =>
+            ok (Sum.inr (Sum.inl (i.t, i.env, seen1, ret1)))
+          | core.result.Result.Err _ => ok (Sum.inr (Sum.inr r))
+        | expr_ast.Node.Str _ =>
+          do
+          let s2 ←
+            lift (Array.to_slice
+              (Array.make 9#usize [
+                toStr "String", toStr "String.ofList", toStr "Char", toStr
+                "Char.ofNat", toStr "List.nil", toStr "List.cons", toStr "Nat",
+                toStr "Nat.zero", toStr "Nat.succ"
+                ]))
+          let r ← parse.Input.literal_dependencies i s2
+          match r with
+          | core.result.Result.Ok _ =>
+            ok (Sum.inr (Sum.inl (i.t, i.env, seen1, ret1)))
+          | core.result.Result.Err _ => ok (Sum.inr (Sum.inr r))
+        | _ => ok (Sum.inr (Sum.inl (i.t, i.env, seen1, ret1)))
+      let s2 : _root_.Sum (term.Terms × env.Environment ×
+        (std.collections.hash.set.HashSet Std.U32 rustc_hash.FxBuildHasher
+        alloc.alloc.Global) × (alloc.vec.Vec Std.U32)) (core.result.Result Unit
+        error_ast.Error) ←
+        match s1 with
+        | Sum.inl t =>
+          do
+          let (seen2, todo, a, b1) := t
+          let todo1 ← alloc.vec.Vec.push todo a
+          let todo2 ← alloc.vec.Vec.push todo1 b1
+          ok (Sum.inl (i.t, i.env, seen2, todo2))
+        | Sum.inr s3 => ok s3
+      let s3 ←
+        match s2 with
+        | Sum.inl t =>
+          let (t1, e, seen2, todo) := t
+          ok (Sum.inr ({ i with t := t1, env := e }, root, recursive, m, seen2,
+            todo))
+        | Sum.inr r => ok (Sum.inl r)
+      match s3 with
+      | Sum.inl r => ok (Sum.inr r)
+      | Sum.inr t =>
+        let (i2, i3, o1, m1, hs, v) := t
+        parse.Input.check_uninterpreted_expr_loop0 params v i2 i3 o1 m1 hs
+    else
+      parse.Input.check_uninterpreted_expr_loop0 params ret1 i root recursive m
+        seen1
+partial_fixpoint
+
+/-- [leap_kernel::parse::{leap_kernel::parse::Input}::check_uninterpreted_expr]:
+    Source: 'src/parse.rs', lines 721:4-793:5 -/
+def parse.Input.check_uninterpreted_expr
+  (self : parse.Input) (root : Std.U32) (params : Slice Std.U32)
+  (recursive : Option Std.U32) :
+  Result (core.result.Result Unit error_ast.Error)
+  := do
+  let s ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref self.t
+  let i ← lift (UScalar.cast .Usize root)
+  let «meta» ←
+    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index s.meta i
+  if «meta».loose != 0#u64
+  then
+    let e ←
+      core.convert.IntoFrom.into
+        error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
+        "declaration contains loose bound variables or free locals")
+    ok (core.result.Result.Err e)
+  else
+    if «meta».free != 0#u32
+    then
+      let e ←
+        core.convert.IntoFrom.into
+          error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
+          "declaration contains loose bound variables or free locals")
+      ok (core.result.Result.Err e)
+    else
+      let seen ←
+        std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default
+          Std.U32 rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
+      let y ←
+        lift (Std.Array.to_slice (Array.make 1#usize [ root ] : Array Std.U32
+          1#usize))
+      let ret := alloc.slice.Slice.into_vec y
+      let s1 : _root_.Sum Unit (core.result.Result Unit error_ast.Error) ←
+        parse.Input.check_uninterpreted_expr_loop0 params ret self root
+          recursive «meta» seen
+      match s1 with
+      | Sum.inl _ => ok (core.result.Result.Ok ())
+      | Sum.inr r => ok r
 
 /-- [leap_kernel::env::{impl core::clone::Clone for leap_kernel::env::Hints}::clone]:
     Source: 'src/env.rs', lines 12:9-12:14
@@ -25778,7 +26038,7 @@ def env.Decl.Insts.CoreCloneClone.clone
     }
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::declaration]:
-    Source: 'src/parse.rs', lines 666:4-693:5 -/
+    Source: 'src/parse.rs', lines 667:4-717:5 -/
 def parse.Input.declaration
   (self : parse.Input) (d : env.Decl) (value : Option Std.U32)
   («theorem» : Bool) :
@@ -25811,26 +26071,48 @@ def parse.Input.declaration
       core.convert.IntoFrom.into error_ast.Error.Insts.CoreConvertFromString s1
     ok (core.result.Result.Err e, self)
   else
-    if d.unsafe_
-    then
-      let e ←
-        core.convert.IntoFrom.into
-          error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
-          "unsafe or partial declaration")
-      ok (core.result.Result.Err e, self)
-    else
-      if d.partial
+    let uninterpreted ← if d.unsafe_
+                        then ok true
+                        else ok d.partial
+    let s ←
+      if uninterpreted
       then
-        let e ←
-          core.convert.IntoFrom.into
-            error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
-            "unsafe or partial declaration")
-        ok (core.result.Result.Err e, self)
+        do
+        let s1 := alloc.vec.Vec.deref d.params
+        let r ← parse.Input.check_uninterpreted_expr self d.ty s1 none
+        match r with
+        | core.result.Result.Ok _ =>
+          let s2 : _root_.Sum (_ × (Option Std.U32)) _ ←
+            match value with
+            | none => ok (Sum.inl (d.kind, none))
+            | some value1 =>
+              do
+              let (k, b1) ←
+                match d.kind with
+                | env.Kind.Axiom => ok (env.Kind.Axiom, false)
+                | env.Kind.Definition _ _ => ok (d.kind, true)
+                | env.Kind.Opaque => ok (env.Kind.Opaque, false)
+                | _ => ok (d.kind, false)
+              let recursive ← if b1
+                              then ok (some d.name)
+                              else ok none
+              let s3 := alloc.vec.Vec.deref d.params
+              let r1 ←
+                parse.Input.check_uninterpreted_expr self value1 s3 recursive
+              match r1 with
+              | core.result.Result.Ok _ => ok (Sum.inl (k, value))
+              | core.result.Result.Err _ => ok (Sum.inr (r1, self))
+          match s2 with
+          | Sum.inl p => let (k, o) := p
+                         ok (Sum.inl (self, k, o))
+          | Sum.inr p => ok (Sum.inr p)
+        | core.result.Result.Err _ => ok (Sum.inr (r, self))
       else
+        do
         let (r, self1) ← parse.Input.check_dependencies self d.ty
         match r with
         | core.result.Result.Ok _ =>
-          let s : _root_.Sum (_ × (Option Std.U32)) _ ←
+          let s1 : _root_.Sum (_ × (Option Std.U32)) _ ←
             match value with
             | none => ok (Sum.inl (self1, none))
             | some value1 =>
@@ -25839,57 +26121,66 @@ def parse.Input.declaration
               match r1 with
               | core.result.Result.Ok _ => ok (Sum.inl (self2, value))
               | core.result.Result.Err _ => ok (Sum.inr (r1, self2))
-          match s with
-          | Sum.inl p =>
-            let (self2, value1) := p
-            let (k, b1) ←
-              match d.kind with
-              | env.Kind.Axiom => ok (env.Kind.Axiom, false)
-              | env.Kind.Opaque => ok (env.Kind.Opaque, true)
-              | _ => ok (d.kind, false)
-            let o ←
-              if b1
-              then
-                let b2 := core.option.Option.is_none d.identity
-                if b2
-                then
-                  do
-                  let i ←
-                    core.option.Option.expect value1 (toStr "opaque body")
-                  let a ←
-                    lift (alloc.sync.Arc.new (env.Identity.Body i «theorem»))
-                  ok (some a)
-                else ok d.identity
-              else ok d.identity
-            let d1 ←
-              env.Decl.Insts.CoreCloneClone.clone
-                { d with kind := k, identity := o }
-            let v ←
-              alloc.vec.Vec.push self2.jobs
-                ({ decl := d1, value := value1, «theorem» } : parse.Job)
-            let (r1, e) ←
-              env.Environment.insert self2.env
-                { d with kind := k, identity := o }
+          match s1 with
+          | Sum.inl p => let (i, o) := p
+                         ok (Sum.inl (i, d.kind, o))
+          | Sum.inr p => ok (Sum.inr p)
+        | core.result.Result.Err _ => ok (Sum.inr (r, self1))
+    match s with
+    | Sum.inl t =>
+      let (self1, k, value1) := t
+      let b1 ← match k with
+               | env.Kind.Opaque => ok true
+               | _ => ok false
+      let o ←
+        if b1
+        then
+          let b2 := core.option.Option.is_none d.identity
+          if b2
+          then
+            do
+            let i ← core.option.Option.expect value1 (toStr "opaque body")
+            let a ← lift (alloc.sync.Arc.new (env.Identity.Body i «theorem»))
+            ok (some a)
+          else ok d.identity
+        else ok d.identity
+      if uninterpreted
+      then
+        let (r, e) ←
+          env.Environment.insert self1.env { d with kind := k, identity := o }
+        match r with
+        | core.result.Result.Ok _ =>
+          let i ← self1.count + 1#usize
+          ok (core.result.Result.Ok (), { self1 with env := e, count := i })
+        | core.result.Result.Err _ => ok (r, { self1 with env := e })
+      else
+        let d1 ←
+          env.Decl.Insts.CoreCloneClone.clone
+            { d with kind := k, identity := o }
+        let v ←
+          alloc.vec.Vec.push self1.jobs
+            ({ decl := d1, value := value1, «theorem» } : parse.Job)
+        let (r, e) ←
+          env.Environment.insert self1.env { d with kind := k, identity := o }
+        match r with
+        | core.result.Result.Ok _ =>
+          let i := alloc.vec.Vec.len v
+          if i >= parse.BATCH
+          then
+            let (r1, self2) ←
+              parse.Input.submit { self1 with env := e, jobs := v }
             match r1 with
             | core.result.Result.Ok _ =>
-              let i := alloc.vec.Vec.len v
-              if i >= parse.BATCH
-              then
-                let (r2, self3) ←
-                  parse.Input.submit { self2 with env := e, jobs := v }
-                match r2 with
-                | core.result.Result.Ok _ =>
-                  let i1 ← self3.count + 1#usize
-                  ok (core.result.Result.Ok (), { self3 with count := i1 })
-                | core.result.Result.Err _ => ok (r2, self3)
-              else
-                let i1 ← self2.count + 1#usize
-                ok (core.result.Result.Ok (),
-                  { self2 with env := e, count := i1, jobs := v })
-            | core.result.Result.Err _ =>
-              ok (r1, { self2 with env := e, jobs := v })
-          | Sum.inr p => ok p
-        | core.result.Result.Err _ => ok (r, self1)
+              let i1 ← self2.count + 1#usize
+              ok (core.result.Result.Ok (), { self2 with count := i1 })
+            | core.result.Result.Err _ => ok (r1, self2)
+          else
+            let i1 ← self1.count + 1#usize
+            ok (core.result.Result.Ok (),
+              { self1 with env := e, count := i1, jobs := v })
+        | core.result.Result.Err _ =>
+          ok (r, { self1 with env := e, jobs := v })
+    | Sum.inr p => ok p
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::constant::{impl core::ops::function::FnOnce<(core::num::error::TryFromIntError,), &'_0 str> for leap_kernel::parse::{leap_kernel::parse::Input}::constant::{closure}<'_0>}::call_once]:
     Source: 'src/parse.rs', lines 634:37-634:68 -/
@@ -39134,7 +39425,7 @@ def declaration.identical.hints_equal
     | _ => ok false
 
 /-- [leap_kernel::declaration::{leap_kernel::declaration::QuotientKind}::as_str]:
-    Source: 'src/declaration.rs', lines 49:4-56:5 -/
+    Source: 'src/declaration.rs', lines 51:4-58:5 -/
 def declaration.QuotientKind.as_str
   (self : declaration.QuotientKind) : Result Str := do
   match self with
@@ -39852,7 +40143,7 @@ def declaration.identical.Input.identical_redeclaration
         ok (core.result.Result.Err e)
 
 /-- [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::Signature}::clone]:
-    Source: 'src/declaration.rs', lines 26:9-26:14
+    Source: 'src/declaration.rs', lines 28:9-28:14
     Visibility: public -/
 def declaration.Signature.Insts.CoreCloneClone.clone
   (self : declaration.Signature) : Result declaration.Signature := do
@@ -39862,7 +40153,7 @@ def declaration.Signature.Insts.CoreCloneClone.clone
   ok { «name» := i, params := v, ty := i1 }
 
 /-- Trait implementation: [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::Signature}]
-    Source: 'src/declaration.rs', lines 26:9-26:14 -/
+    Source: 'src/declaration.rs', lines 28:9-28:14 -/
 @[reducible]
 def declaration.Signature.Insts.CoreCloneClone : core.clone.Clone
   declaration.Signature := {
@@ -39870,7 +40161,7 @@ def declaration.Signature.Insts.CoreCloneClone : core.clone.Clone
 }
 
 /-- [leap_kernel::declaration::{impl core::fmt::Debug for leap_kernel::declaration::Signature}::fmt]:
-    Source: 'src/declaration.rs', lines 26:16-26:21
+    Source: 'src/declaration.rs', lines 28:16-28:21
     Visibility: public -/
 def declaration.Signature.Insts.CoreFmtDebug.fmt
   (self : declaration.Signature) (f : core.fmt.Formatter) :
@@ -39883,7 +40174,7 @@ def declaration.Signature.Insts.CoreFmtDebug.fmt
     "name") dyn (toStr "params") dyn1 (toStr "ty") dyn2
 
 /-- Trait implementation: [leap_kernel::declaration::{impl core::fmt::Debug for leap_kernel::declaration::Signature}]
-    Source: 'src/declaration.rs', lines 26:16-26:21 -/
+    Source: 'src/declaration.rs', lines 28:16-28:21 -/
 @[reducible]
 def declaration.Signature.Insts.CoreFmtDebug : core.fmt.Debug
   declaration.Signature := {
@@ -39891,14 +40182,14 @@ def declaration.Signature.Insts.CoreFmtDebug : core.fmt.Debug
 }
 
 /-- [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::Safety}::clone]:
-    Source: 'src/declaration.rs', lines 34:9-34:14
+    Source: 'src/declaration.rs', lines 36:9-36:14
     Visibility: public -/
 def declaration.Safety.Insts.CoreCloneClone.clone
   (self : declaration.Safety) : Result declaration.Safety := do
   ok self
 
 /-- Trait implementation: [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::Safety}]
-    Source: 'src/declaration.rs', lines 34:9-34:14 -/
+    Source: 'src/declaration.rs', lines 36:9-36:14 -/
 @[reducible]
 def declaration.Safety.Insts.CoreCloneClone : core.clone.Clone
   declaration.Safety := {
@@ -39906,7 +40197,7 @@ def declaration.Safety.Insts.CoreCloneClone : core.clone.Clone
 }
 
 /-- Trait implementation: [leap_kernel::declaration::{impl core::marker::Copy for leap_kernel::declaration::Safety}]
-    Source: 'src/declaration.rs', lines 34:16-34:20 -/
+    Source: 'src/declaration.rs', lines 36:16-36:20 -/
 @[reducible]
 def declaration.Safety.Insts.CoreMarkerCopy : core.marker.Copy
   declaration.Safety := {
@@ -39914,7 +40205,7 @@ def declaration.Safety.Insts.CoreMarkerCopy : core.marker.Copy
 }
 
 /-- [leap_kernel::declaration::{impl core::fmt::Debug for leap_kernel::declaration::Safety}::fmt]:
-    Source: 'src/declaration.rs', lines 34:22-34:27
+    Source: 'src/declaration.rs', lines 36:22-36:27
     Visibility: public -/
 def declaration.Safety.Insts.CoreFmtDebug.fmt
   (self : declaration.Safety) (f : core.fmt.Formatter) :
@@ -39928,7 +40219,7 @@ def declaration.Safety.Insts.CoreFmtDebug.fmt
     core.fmt.Formatter.write_str f (toStr "Partial")
 
 /-- Trait implementation: [leap_kernel::declaration::{impl core::fmt::Debug for leap_kernel::declaration::Safety}]
-    Source: 'src/declaration.rs', lines 34:22-34:27 -/
+    Source: 'src/declaration.rs', lines 36:22-36:27 -/
 @[reducible]
 def declaration.Safety.Insts.CoreFmtDebug : core.fmt.Debug declaration.Safety
   := {
@@ -39936,14 +40227,14 @@ def declaration.Safety.Insts.CoreFmtDebug : core.fmt.Debug declaration.Safety
 }
 
 /-- [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::QuotientKind}::clone]:
-    Source: 'src/declaration.rs', lines 41:9-41:14
+    Source: 'src/declaration.rs', lines 43:9-43:14
     Visibility: public -/
 def declaration.QuotientKind.Insts.CoreCloneClone.clone
   (self : declaration.QuotientKind) : Result declaration.QuotientKind := do
   ok self
 
 /-- Trait implementation: [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::QuotientKind}]
-    Source: 'src/declaration.rs', lines 41:9-41:14 -/
+    Source: 'src/declaration.rs', lines 43:9-43:14 -/
 @[reducible]
 def declaration.QuotientKind.Insts.CoreCloneClone : core.clone.Clone
   declaration.QuotientKind := {
@@ -39951,7 +40242,7 @@ def declaration.QuotientKind.Insts.CoreCloneClone : core.clone.Clone
 }
 
 /-- Trait implementation: [leap_kernel::declaration::{impl core::marker::Copy for leap_kernel::declaration::QuotientKind}]
-    Source: 'src/declaration.rs', lines 41:16-41:20 -/
+    Source: 'src/declaration.rs', lines 43:16-43:20 -/
 @[reducible]
 def declaration.QuotientKind.Insts.CoreMarkerCopy : core.marker.Copy
   declaration.QuotientKind := {
@@ -39959,7 +40250,7 @@ def declaration.QuotientKind.Insts.CoreMarkerCopy : core.marker.Copy
 }
 
 /-- [leap_kernel::declaration::{impl core::fmt::Debug for leap_kernel::declaration::QuotientKind}::fmt]:
-    Source: 'src/declaration.rs', lines 41:22-41:27
+    Source: 'src/declaration.rs', lines 43:22-43:27
     Visibility: public -/
 def declaration.QuotientKind.Insts.CoreFmtDebug.fmt
   (self : declaration.QuotientKind) (f : core.fmt.Formatter) :
@@ -39976,7 +40267,7 @@ def declaration.QuotientKind.Insts.CoreFmtDebug.fmt
     core.fmt.Formatter.write_str f (toStr "Induction")
 
 /-- Trait implementation: [leap_kernel::declaration::{impl core::fmt::Debug for leap_kernel::declaration::QuotientKind}]
-    Source: 'src/declaration.rs', lines 41:22-41:27 -/
+    Source: 'src/declaration.rs', lines 43:22-43:27 -/
 @[reducible]
 def declaration.QuotientKind.Insts.CoreFmtDebug : core.fmt.Debug
   declaration.QuotientKind := {
@@ -39984,7 +40275,7 @@ def declaration.QuotientKind.Insts.CoreFmtDebug : core.fmt.Debug
 }
 
 /-- [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::Constructor}::clone]:
-    Source: 'src/declaration.rs', lines 78:9-78:14
+    Source: 'src/declaration.rs', lines 80:9-80:14
     Visibility: public -/
 def declaration.Constructor.Insts.CoreCloneClone.clone
   (self : declaration.Constructor) : Result declaration.Constructor := do
@@ -39994,7 +40285,7 @@ def declaration.Constructor.Insts.CoreCloneClone.clone
   ok { signature := s, fields := i, unsafe_ := b }
 
 /-- Trait implementation: [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::Constructor}]
-    Source: 'src/declaration.rs', lines 78:9-78:14 -/
+    Source: 'src/declaration.rs', lines 80:9-80:14 -/
 @[reducible]
 def declaration.Constructor.Insts.CoreCloneClone : core.clone.Clone
   declaration.Constructor := {
@@ -40002,7 +40293,7 @@ def declaration.Constructor.Insts.CoreCloneClone : core.clone.Clone
 }
 
 /-- [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::Inductive}::clone]:
-    Source: 'src/declaration.rs', lines 70:9-70:14
+    Source: 'src/declaration.rs', lines 72:9-72:14
     Visibility: public -/
 def declaration.Inductive.Insts.CoreCloneClone.clone
   (self : declaration.Inductive) : Result declaration.Inductive := do
@@ -40015,7 +40306,7 @@ def declaration.Inductive.Insts.CoreCloneClone.clone
   ok { signature := s, indices := i, constructors := v, unsafe_ := b }
 
 /-- Trait implementation: [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::Inductive}]
-    Source: 'src/declaration.rs', lines 70:9-70:14 -/
+    Source: 'src/declaration.rs', lines 72:9-72:14 -/
 @[reducible]
 def declaration.Inductive.Insts.CoreCloneClone : core.clone.Clone
   declaration.Inductive := {
@@ -40023,7 +40314,7 @@ def declaration.Inductive.Insts.CoreCloneClone : core.clone.Clone
 }
 
 /-- [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::InductiveBlock}::clone]:
-    Source: 'src/declaration.rs', lines 61:9-61:14
+    Source: 'src/declaration.rs', lines 63:9-63:14
     Visibility: public -/
 def declaration.InductiveBlock.Insts.CoreCloneClone.clone
   (self : declaration.InductiveBlock) : Result declaration.InductiveBlock := do
@@ -40034,7 +40325,7 @@ def declaration.InductiveBlock.Insts.CoreCloneClone.clone
   ok { params := i, types := v }
 
 /-- Trait implementation: [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::InductiveBlock}]
-    Source: 'src/declaration.rs', lines 61:9-61:14 -/
+    Source: 'src/declaration.rs', lines 63:9-63:14 -/
 @[reducible]
 def declaration.InductiveBlock.Insts.CoreCloneClone : core.clone.Clone
   declaration.InductiveBlock := {
@@ -40042,7 +40333,7 @@ def declaration.InductiveBlock.Insts.CoreCloneClone : core.clone.Clone
 }
 
 /-- [leap_kernel::declaration::{impl core::fmt::Debug for leap_kernel::declaration::Constructor}::fmt]:
-    Source: 'src/declaration.rs', lines 78:16-78:21
+    Source: 'src/declaration.rs', lines 80:16-80:21
     Visibility: public -/
 def declaration.Constructor.Insts.CoreFmtDebug.fmt
   (self : declaration.Constructor) (f : core.fmt.Formatter) :
@@ -40055,7 +40346,7 @@ def declaration.Constructor.Insts.CoreFmtDebug.fmt
     "signature") dyn (toStr "fields") dyn1 (toStr "unsafe_") dyn2
 
 /-- Trait implementation: [leap_kernel::declaration::{impl core::fmt::Debug for leap_kernel::declaration::Constructor}]
-    Source: 'src/declaration.rs', lines 78:16-78:21 -/
+    Source: 'src/declaration.rs', lines 80:16-80:21 -/
 @[reducible]
 def declaration.Constructor.Insts.CoreFmtDebug : core.fmt.Debug
   declaration.Constructor := {
@@ -40063,7 +40354,7 @@ def declaration.Constructor.Insts.CoreFmtDebug : core.fmt.Debug
 }
 
 /-- [leap_kernel::declaration::{impl core::fmt::Debug for leap_kernel::declaration::Inductive}::fmt]:
-    Source: 'src/declaration.rs', lines 70:16-70:21
+    Source: 'src/declaration.rs', lines 72:16-72:21
     Visibility: public -/
 def declaration.Inductive.Insts.CoreFmtDebug.fmt
   (self : declaration.Inductive) (f : core.fmt.Formatter) :
@@ -40080,7 +40371,7 @@ def declaration.Inductive.Insts.CoreFmtDebug.fmt
     "unsafe_") dyn3
 
 /-- Trait implementation: [leap_kernel::declaration::{impl core::fmt::Debug for leap_kernel::declaration::Inductive}]
-    Source: 'src/declaration.rs', lines 70:16-70:21 -/
+    Source: 'src/declaration.rs', lines 72:16-72:21 -/
 @[reducible]
 def declaration.Inductive.Insts.CoreFmtDebug : core.fmt.Debug
   declaration.Inductive := {
@@ -40088,7 +40379,7 @@ def declaration.Inductive.Insts.CoreFmtDebug : core.fmt.Debug
 }
 
 /-- [leap_kernel::declaration::{impl core::fmt::Debug for leap_kernel::declaration::InductiveBlock}::fmt]:
-    Source: 'src/declaration.rs', lines 61:16-61:21
+    Source: 'src/declaration.rs', lines 63:16-63:21
     Visibility: public -/
 def declaration.InductiveBlock.Insts.CoreFmtDebug.fmt
   (self : declaration.InductiveBlock) (f : core.fmt.Formatter) :
@@ -40102,7 +40393,7 @@ def declaration.InductiveBlock.Insts.CoreFmtDebug.fmt
     (toStr "params") dyn (toStr "types") dyn1
 
 /-- Trait implementation: [leap_kernel::declaration::{impl core::fmt::Debug for leap_kernel::declaration::InductiveBlock}]
-    Source: 'src/declaration.rs', lines 61:16-61:21 -/
+    Source: 'src/declaration.rs', lines 63:16-63:21 -/
 @[reducible]
 def declaration.InductiveBlock.Insts.CoreFmtDebug : core.fmt.Debug
   declaration.InductiveBlock := {
@@ -40110,7 +40401,7 @@ def declaration.InductiveBlock.Insts.CoreFmtDebug : core.fmt.Debug
 }
 
 /-- [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::Declaration}::clone]:
-    Source: 'src/declaration.rs', lines 88:9-88:14
+    Source: 'src/declaration.rs', lines 90:9-90:14
     Visibility: public -/
 def declaration.Declaration.Insts.CoreCloneClone.clone
   (self : declaration.Declaration) : Result declaration.Declaration := do
@@ -40143,7 +40434,7 @@ def declaration.Declaration.Insts.CoreCloneClone.clone
     ok (declaration.Declaration.Quotient s qk)
 
 /-- Trait implementation: [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::Declaration}]
-    Source: 'src/declaration.rs', lines 88:9-88:14 -/
+    Source: 'src/declaration.rs', lines 90:9-90:14 -/
 @[reducible]
 def declaration.Declaration.Insts.CoreCloneClone : core.clone.Clone
   declaration.Declaration := {
@@ -40172,7 +40463,7 @@ def env.Hints.Insts.CoreFmtDebug : core.fmt.Debug env.Hints := {
 }
 
 /-- [leap_kernel::declaration::{impl core::fmt::Debug for leap_kernel::declaration::Declaration}::fmt]:
-    Source: 'src/declaration.rs', lines 88:16-88:21
+    Source: 'src/declaration.rs', lines 90:16-90:21
     Visibility: public -/
 def declaration.Declaration.Insts.CoreFmtDebug.fmt
   (self : declaration.Declaration) (f : core.fmt.Formatter) :
@@ -40223,7 +40514,7 @@ def declaration.Declaration.Insts.CoreFmtDebug.fmt
       "signature") __self_01 (toStr "kind") __self_11
 
 /-- Trait implementation: [leap_kernel::declaration::{impl core::fmt::Debug for leap_kernel::declaration::Declaration}]
-    Source: 'src/declaration.rs', lines 88:16-88:21 -/
+    Source: 'src/declaration.rs', lines 90:16-90:21 -/
 @[reducible]
 def declaration.Declaration.Insts.CoreFmtDebug : core.fmt.Debug
   declaration.Declaration := {
@@ -40231,7 +40522,7 @@ def declaration.Declaration.Insts.CoreFmtDebug : core.fmt.Debug
 }
 
 /-- [leap_kernel::declaration::{leap_kernel::parse::Input}::valid_expr]:
-    Source: 'src/declaration.rs', lines 151:4-158:5 -/
+    Source: 'src/declaration.rs', lines 153:4-160:5 -/
 def declaration.Input.valid_expr
   (self : parse.Input) (expr : Std.U32) :
   Result (core.result.Result Unit error_ast.Error)
@@ -40261,7 +40552,7 @@ def declaration.Input.valid_expr
     else ok (core.result.Result.Ok ())
 
 /-- [leap_kernel::declaration::{leap_kernel::parse::Input}::valid_name]:
-    Source: 'src/declaration.rs', lines 145:4-150:5 -/
+    Source: 'src/declaration.rs', lines 147:4-152:5 -/
 def declaration.Input.valid_name
   (self : parse.Input) («name» : Std.U32) :
   Result (core.result.Result Unit error_ast.Error)
@@ -40279,7 +40570,7 @@ def declaration.Input.valid_name
   else ok (core.result.Result.Ok ())
 
 /-- [leap_kernel::declaration::{leap_kernel::declaration::Signature}::into_decl]: loop 0:
-    Source: 'src/declaration.rs', lines 125:8-141:5 -/
+    Source: 'src/declaration.rs', lines 127:8-143:5 -/
 @[rust_loop]
 def declaration.Signature.into_decl_loop
   (iter : core.slice.iter.Iter Std.U32) (s : declaration.Signature)
@@ -40314,7 +40605,7 @@ def declaration.Signature.into_decl_loop
 partial_fixpoint
 
 /-- [leap_kernel::declaration::{leap_kernel::declaration::Signature}::into_decl]:
-    Source: 'src/declaration.rs', lines 117:4-141:5 -/
+    Source: 'src/declaration.rs', lines 119:4-143:5 -/
 def declaration.Signature.into_decl
   (self : declaration.Signature) (input : parse.Input) (kind : env.Kind)
   (unsafe_ : Bool) («partial» : Bool) :
@@ -40617,7 +40908,7 @@ def inductive.add_typed
     (alloc.vec.Vec.new inductive.Ind) (alloc.vec.Vec.new inductive.Ctor)
 
 /-- [leap_kernel::declaration::{leap_kernel::parse::Input}::declare_inner]:
-    Source: 'src/declaration.rs', lines 171:4-220:5 -/
+    Source: 'src/declaration.rs', lines 176:4-225:5 -/
 def declaration.Input.declare_inner
   (self : parse.Input) (declaration1 : declaration.Declaration) :
   Result ((core.result.Result Unit error_ast.Error) × parse.Input)
@@ -40708,7 +40999,7 @@ def declaration.Input.declare_inner
   | core.result.Result.Err e => ok (core.result.Result.Err e, self)
 
 /-- [leap_kernel::declaration::{leap_kernel::parse::Input}::declare]:
-    Source: 'src/declaration.rs', lines 166:4-170:5
+    Source: 'src/declaration.rs', lines 171:4-175:5
     Visibility: public -/
 def declaration.Input.declare
   (self : parse.Input) (declaration1 : declaration.Declaration) :
@@ -43294,7 +43585,7 @@ def term.Terms.reserve
   ok { self with scope := { self.scope with nodes := a, «meta» := a1 } }
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::flush]:
-    Source: 'src/parse.rs', lines 852:4-856:5
+    Source: 'src/parse.rs', lines 952:4-956:5
     Visibility: public -/
 def parse.Input.flush
   (self : parse.Input) :
@@ -43370,7 +43661,7 @@ def parse.IndexMap.next
   | none => ok none
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::name_list]: loop 0:
-    Source: 'src/parse.rs', lines 756:8-762:9 -/
+    Source: 'src/parse.rs', lines 856:8-862:9 -/
 @[rust_loop]
 def parse.Input.name_list_loop
   (c : ingest.Exact) (self : parse.Input) (names : alloc.vec.Vec Std.U32) :
@@ -43399,7 +43690,7 @@ def parse.Input.name_list_loop
 partial_fixpoint
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::name_list]:
-    Source: 'src/parse.rs', lines 751:4-763:5 -/
+    Source: 'src/parse.rs', lines 851:4-863:5 -/
 def parse.Input.name_list
   (self : parse.Input) (c : ingest.Exact) :
   Result ((Option (alloc.vec.Vec Std.U32)) × ingest.Exact)
@@ -43412,7 +43703,7 @@ def parse.Input.name_list
   else parse.Input.name_list_loop c1 self (alloc.vec.Vec.new Std.U32)
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::fast_declaration]:
-    Source: 'src/parse.rs', lines 697:4-749:5 -/
+    Source: 'src/parse.rs', lines 797:4-849:5 -/
 def parse.Input.fast_declaration
   (self : parse.Input) (rest : Slice Std.U8) :
   Result (Option (env.Decl × Std.U32 × Bool × Std.Usize))
@@ -45380,26 +45671,26 @@ def
     ok (r2, (line_no, i3, d1), back, back1, back2)
 
 /-- [leap_kernel::parse::STACK_BYTES]
-    Source: 'src/parse.rs', lines 927:0-927:39
+    Source: 'src/parse.rs', lines 1027:0-1027:39
     Visibility: public -/
 @[global_simps, irreducible]
 def parse.STACK_BYTES : Result Std.Usize := 1#usize <<< 30#i32
 
 /-- [leap_kernel::parse::STORE_BYTES]
-    Source: 'src/parse.rs', lines 930:0-930:37 -/
+    Source: 'src/parse.rs', lines 1030:0-1030:37 -/
 @[global_simps, irreducible]
 def parse.STORE_BYTES : Result Std.Usize := 256#usize <<< 20#i32
 
 /-- [leap_kernel::parse::MIN_RUN]
-    Source: 'src/parse.rs', lines 935:0-935:26 -/
+    Source: 'src/parse.rs', lines 1035:0-1035:26 -/
 @[global_simps, irreducible] def parse.MIN_RUN : Std.Usize := 16#usize
 
 /-- [leap_kernel::parse::MAX_RUN]
-    Source: 'src/parse.rs', lines 936:0-936:28 -/
+    Source: 'src/parse.rs', lines 1036:0-1036:28 -/
 @[global_simps, irreducible] def parse.MAX_RUN : Std.Usize := 4096#usize
 
 /-- [leap_kernel::parse::check_job]:
-    Source: 'src/parse.rs', lines 989:0-999:1 -/
+    Source: 'src/parse.rs', lines 1089:0-1099:1 -/
 def parse.check_job
   (t : term.Terms) (env1 : env.Environment) (store : nbe.Store)
   (job : parse.Job) :
@@ -45412,7 +45703,7 @@ def parse.check_job
   | core.result.Result.Err _ => ok (t1, store, r)
 
 /-- [leap_kernel::parse::check_jobs]: loop 0:
-    Source: 'src/parse.rs', lines 971:15-987:1 -/
+    Source: 'src/parse.rs', lines 1071:15-1087:1 -/
 @[rust_loop]
 def parse.check_jobs_loop
   (iter : core.slice.iter.Iter parse.Job) (t : term.Terms)
@@ -45466,7 +45757,7 @@ def parse.check_jobs_loop
 partial_fixpoint
 
 /-- [leap_kernel::parse::check_jobs]:
-    Source: 'src/parse.rs', lines 964:0-987:1 -/
+    Source: 'src/parse.rs', lines 1064:0-1087:1 -/
 def parse.check_jobs
   (t : term.Terms) (env1 : env.Environment) (store : nbe.Store)
   (jobs : Slice parse.Job) (base : (Std.Usize × Std.Usize)) :
@@ -45478,7 +45769,7 @@ def parse.check_jobs
   parse.check_jobs_loop iter t env1 store base
 
 /-- [leap_kernel::parse::check_run]:
-    Source: 'src/parse.rs', lines 949:0-960:1 -/
+    Source: 'src/parse.rs', lines 1049:0-1060:1 -/
 def parse.check_run
   (t : term.Terms) (env1 : env.Environment) (store : nbe.Store)
   (jobs : Slice parse.Job) (base : (Std.Usize × Std.Usize)) :

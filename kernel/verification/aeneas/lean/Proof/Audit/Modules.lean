@@ -600,6 +600,7 @@ import Proof.Nbe.CheckedDeclarations
 import Proof.Nbe.CheckedRuleCertificates
 import Proof.Nbe.CheckedTypePrefix
 import Proof.Nbe.CheckedUniverseSupport
+import Proof.Nbe.CheckedUses
 import Proof.Nbe.ClassCacheObstruction
 import Proof.Nbe.ClassGate
 import Proof.Nbe.ClosedArgument
@@ -1240,6 +1241,7 @@ import Proof.Reader.TableLookups
 import Proof.Reader.TableUpdates
 import Proof.Reader.Tables
 import Proof.Reader.TermReachability
+import Proof.Reader.UninterpretedInstallation
 import Proof.Reader.Utf8
 import Proof.Spec.AuthorizedBasisPinned
 import Proof.Spec.BlockAccessibility
@@ -1282,6 +1284,7 @@ import Proof.Spec.History
 import Proof.Spec.HistoryExecutionSupport
 import Proof.Spec.HistoryModel
 import Proof.Spec.HistoryModelProperties
+import Proof.Spec.HistorySafety
 import Proof.Spec.HistorySupport
 import Proof.Spec.InstalledInductiveModel
 import Proof.Spec.Model

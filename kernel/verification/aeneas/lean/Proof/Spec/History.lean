@@ -62,9 +62,15 @@ def SourceKindUses : SourceKind → ConLeche.Name → Prop
       ((kind = "lift" ∨ kind = "ind") ∧ n = ConLeche.Name.ofLeanName ``Quot.mk)
   | _, _ => False
 
-/-- A declaration depends on its original type, optional original value, original package membership and kind metadata. -/
+/-- Mutual package members are dependencies of inductive types and recursors. Plain declaration `all` lists are source metadata and are not read by checking or evaluation. -/
+def SourceGroupUses (d : SourceDecl) (n : ConLeche.Name) : Prop :=
+  match d.kind with
+  | .inductiveK .. | .recursorK .. => n ∈ d.all
+  | _ => False
+
+/-- A declaration depends on its original type, optional original value, mutual inductive package and kind metadata. -/
 def SourceDeclUses (d : SourceDecl) (n : ConLeche.Name) : Prop :=
-  ExprUses d.type n ∨ (∃ v, d.value = some v ∧ ExprUses v n) ∨ n ∈ d.all ∨ SourceKindUses d.kind n
+  ExprUses d.type n ∨ (∃ v, d.value = some v ∧ ExprUses v n) ∨ SourceGroupUses d n ∨ SourceKindUses d.kind n
 
 /-- An installed declaration retains its complete mathematical metadata as well as its denotation image. -/
 structure InstalledDecl where
@@ -115,20 +121,38 @@ def ApprovedAxiom (n : ConLeche.Name) : Prop :=
 def ForbiddenAxiom (history : DeclHistory) (n : ConLeche.Name) : Prop :=
   ∃ d ∈ history.installed, d.declaration.name = n ∧ d.declaration.kind = .axiomK ∧ ¬ ApprovedAxiom n
 
-/-- Clean installed constants have no dependency, through original or installed types, values, literal expansions, packages or generated rules, on an unapproved installed axiom. -/
+/-- An unsafe or partial installed entry, independently of its name or kind. -/
+def Flagged (history : DeclHistory) (n : ConLeche.Name) : Prop :=
+  ∃ d ∈ history.installed, d.declaration.name = n ∧ d.declaration.Flagged
+
+/-- Excluded leaves include unapproved axioms and every unsafe or partial entry, including entries with approved axiom names. -/
+def Excluded (history : DeclHistory) (n : ConLeche.Name) : Prop :=
+  ForbiddenAxiom history n ∨ Flagged history n
+
+/-- Clean installed constants have no dependency through source or installed syntax on an unapproved axiom or an unsafe/partial entry. -/
 def Clean (history : DeclHistory) (n : ConLeche.Name) : Prop :=
-  Installed history n ∧ ∀ m, DependsOn history n m → ¬ ForbiddenAxiom history m
+  Installed history n ∧ ∀ m, DependsOn history n m → ¬ Excluded history m
 
-/-- Absence of forbidden axioms makes every installed declaration clean. -/
+/-- Absence of excluded leaves makes every installed declaration clean. -/
+theorem clean_of_no_excluded {history n} (hn : Installed history n)
+    (h : ∀ m, ¬ Excluded history m) : Clean history n := ⟨hn, fun m _ => h m⟩
+
+/-- Without forbidden axioms, a declaration is clean exactly when its dependency cone avoids flagged entries. -/
 theorem clean_of_axiom_free {history n} (hn : Installed history n)
-    (h : ∀ m, ¬ ForbiddenAxiom history m) : Clean history n := ⟨hn, fun m _ => h m⟩
+    (h : ∀ m, ¬ ForbiddenAxiom history m)
+    (safe : ∀ m, DependsOn history n m → ¬ Flagged history m) : Clean history n := by
+  refine ⟨hn, fun m path bad => ?_⟩
+  exact bad.elim (h m) (safe m path)
 
-/-- A history with no installed axioms has every installed declaration clean. -/
+/-- A history without axioms or flagged entries has every installed declaration clean. -/
 theorem clean_of_no_axioms {history n} (hn : Installed history n)
-    (h : ∀ d ∈ history.installed, d.declaration.kind ≠ .axiomK) : Clean history n := by
+    (h : ∀ d ∈ history.installed, d.declaration.kind ≠ .axiomK)
+    (safe : ∀ d ∈ history.installed, d.declaration.Safe) : Clean history n := by
   apply clean_of_axiom_free hn
-  rintro m ⟨d, hd, _, hk, _⟩
-  exact h d hd hk
+  · rintro m ⟨d, hd, _, hk, _⟩
+    exact h d hd hk
+  · rintro m _ ⟨d, hd, _, bad⟩
+    exact (safe d hd).not_flagged bad
 
 /-- Dependency paths concatenate. -/
 theorem DependsOn.trans {history n m k} (h : DependsOn history n m)
@@ -143,7 +167,11 @@ theorem Clean.dependency {history n m} (h : Clean history n) (hm : Installed his
 
 /-- An unapproved installed axiom cannot be clean. -/
 theorem forbidden_not_clean {history n} (h : ForbiddenAxiom history n) : ¬ Clean history n :=
-  fun hc => hc.2 n .refl h
+  fun hc => hc.2 n .refl (.inl h)
+
+/-- Flagged entries cannot be clean, even at an approved structural name. -/
+theorem flagged_not_clean {history n} (h : Flagged history n) : ¬ Clean history n :=
+  fun hc => hc.2 n .refl (.inr h)
 
 /-- Universe syntax agrees when every natural universe assignment gives the same level. -/
 def LevelsAgree (u v : ConLeche.Level) : Prop :=
@@ -257,8 +285,8 @@ inductive SourceKindReads (t : term.Terms) (e : env.Environment) : env.Kind → 
   | axiomK : SourceKindReads t e .Axiom .axiomK
   | opaqueK : SourceKindReads t e .Opaque .opaqueK
   | theoremK : SourceKindReads t e .Opaque .theoremK
-  | definition {id hint} :
-      SourceKindReads t e (.Definition id hint) (.definition (hintsRead hint) "safe")
+  | definition {id hint safety} :
+      SourceKindReads t e (.Definition id hint) (.definition (hintsRead hint) safety)
   | inductiveK {np ni cs recursive storedReflexive storedNested all names ctors nested reflexive} :
       List.Forall₂ (CNameReads e) all.val names → List.Forall₂ (CNameReads e) cs.val ctors →
       SourceKindReads t e (.Inductive np ni cs recursive storedReflexive storedNested all)
@@ -283,7 +311,7 @@ def JobReads (t : term.Terms) (e : env.Environment) (job : parse.Job) (source : 
   job.theorem = (match source.kind with | .theoremK => true | _ => false) ∧
   SourceKindReads t e job.decl.kind source.kind ∧
   job.decl.unsafe_ = false ∧ job.decl.partial = false ∧ source.isUnsafe = false ∧
-  (match job.decl.kind with | .Definition id _ => job.value = some id | _ => True)
+  (match job.decl.kind with | .Definition id _ => job.value = some id | _ => True) ∧ source.Safe
 
 /-- Successful checking evidence for an original plain declaration, retaining the exact job/body association and the checker's snapshot. -/
 structure JobChecked (source : SourceDecl) where
@@ -310,7 +338,8 @@ def DeclarationMatches (t : term.Terms) (e : env.Environment) (d : env.Decl) (in
     (d.kind = .Axiom ↔ installed.declaration.kind = .axiomK) ∧
     (match d.kind with
      | .Inductive _ _ _ _ _ _ all => List.Forall₂ (CNameReads e) all.val installed.declaration.all
-     | _ => installed.declaration.all = [])
+     | _ => installed.declaration.all = []) ∧
+    d.unsafe_ = installed.declaration.unsafeFlag ∧ d.partial = installed.declaration.partialFlag
 
 /-- Each final installed declaration has its exact stored association. -/
 def InstalledDeclReads (i : parse.Input) (installed : InstalledDecl) : Prop :=
@@ -330,6 +359,26 @@ inductive SourceKindInstalled : SourceKind → SourceKind → Prop
       SourceKindInstalled (.recursorK np ni nm minors rules k none)
         (.recursorK np ni nm minors rules k (some parent))
 
+/-- A runtime constant-use guard with its declaration reading. Flag agreement relates the checked lookup to every retained history entry at that structural name; it is supplied by snapshot coverage, name uniqueness and declaration persistence. -/
+structure GuardedUse (history : DeclHistory) (name : ConLeche.Name) where
+  present : Installed history name
+  engine : nbe.Engine
+  handle : U32
+  levels : nbe.List
+  after : nbe.Engine
+  decl : env.Decl
+  view : nbe.View
+  viewCall : nbe.Engine.view engine = ok view
+  lookup : nbe.View.decl view handle = ok (.Ok decl)
+  checked : nbe.Engine.check_constant engine handle levels = ok (.Ok (), after)
+  flags : ∀ entry ∈ history.installed, entry.declaration.name = name →
+    decl.unsafe_ = entry.declaration.unsafeFlag ∧ decl.partial = entry.declaration.partialFlag
+
+/-- Every dependency of a safe installed name has successful constant-use safety evidence. Intrinsic literal and package dependencies use the installer's canonical package certificates. -/
+def HistoryUseGuards (history : DeclHistory) : Prop :=
+  ∀ n, Installed history n → ¬ Flagged history n → ∀ m,
+    DirectDependency history n m → Nonempty (GuardedUse history m)
+
 /-- Exact final installed coverage and source association: no installed declaration is omitted or invented, names are unique, boundaries count all preceding installed declarations, and every original declaration survives with its name, parameters and type. -/
 structure HistoryInstalled (history : DeclHistory) (finalState : parse.Input) : Prop where
   representation : ∃ image, InstallerInvariant finalState.t finalState.env image
@@ -345,7 +394,9 @@ structure HistoryInstalled (history : DeclHistory) (finalState : parse.Input) : 
     ∃ installed ∈ entry.installed, installed.declaration.name = d.name ∧
       installed.declaration.params = d.params ∧ installed.declaration.type = d.type ∧
       SourceKindInstalled d.kind installed.declaration.kind ∧
-      (match d.kind with | .definition _ _ => installed.declaration.value = d.value | _ => True)
+      (match d.kind with | .definition _ _ => installed.declaration.value = d.value | _ => True) ∧
+      installed.declaration.unsafeFlag = d.unsafeFlag ∧
+      installed.declaration.partialFlag = d.partialFlag
   plain : ∀ entry ∈ history, ∀ d, entry.source.event = .constant d → entry.installed.length = 1
   axioms : ∀ installed ∈ history.installed, installed.declaration.kind = .axiomK →
     ∃ source ∈ history.originals, source.name = installed.declaration.name ∧ source.kind = .axiomK
@@ -354,7 +405,10 @@ structure HistoryInstalled (history : DeclHistory) (finalState : parse.Input) : 
       (ExprUses source.type nm ∨ (∃ value, source.value = some value ∧ ExprUses value nm) ∨
         SourceKindUses source.kind nm) →
       Installed (history.take idx) nm ∨
-        (∃ types ctors recs, entry.source.event = .inductiveK types ctors recs ∧ Installed [entry] nm)
+        (∃ types ctors recs, entry.source.event = .inductiveK types ctors recs ∧ Installed [entry] nm) ∨
+        (source.Flagged ∧ (∃ hint safety, source.kind = .definition hint safety) ∧
+          nm = source.name ∧ Installed [entry] nm)
+  useGuards : HistoryUseGuards history
   kindDependencies : ∀ id d n, lookupDecl finalState.env id = ok (some d) →
     KindUses finalState.t finalState.env d.kind n →
     ∃ installed ∈ history.installed, CNameReads finalState.env d.name installed.declaration.name ∧
@@ -368,7 +422,39 @@ def Accepts {T : Type u} (R : alloc.io.read.Read T) (input : T) (bytes : List St
     ∃ initial, parse.Input.new threads = ok initial ∧
       parse.Input.read R initial input size = ok (.Ok (), finalState)
 
-/-- Every source event is checked in an actual history snapshot: queued plain declarations retain their original body association; synchronous package installers receive the complete original record and establish precisely the next prefix. -/
+/-- A plain source entry retains its resolved signature, original body and safety tags at the input boundary. -/
+def PlainInputReads (before : parse.Input) (decl : env.Decl) (value : Option U32)
+    (theoremFlag : Bool) (source : SourceDecl) : Prop :=
+  CNameReads before.env decl.name source.name ∧
+  List.Forall₂ (CNameReads before.env) decl.params.val source.params ∧
+  (∃ ty, ExprReads before.t before.env noLocals decl.ty ty ∧ SyntaxAgrees source.type ty) ∧
+  (match value, source.value with
+   | none, none => True
+   | some id, some body => ∃ actual, ExprReads before.t before.env noLocals id actual ∧ SyntaxAgrees body actual
+   | _, _ => False) ∧
+  SourceKindReads before.t before.env decl.kind source.kind ∧
+  theoremFlag = (match source.kind with | .theoremK => true | _ => false) ∧
+  decl.unsafe_ = source.unsafeFlag ∧ decl.partial = source.partialFlag
+
+/-- A flagged plain entry is structurally checked and installed by the actual shared declaration path, without a typing certificate. Its snapshots retain the precise before/after prefix and its queue is unchanged. -/
+structure UninterpretedInstalled (prefix : DeclHistory) (entry : HistoryEntry) (source : SourceDecl) where
+  before : parse.Input
+  after : parse.Input
+  decl : env.Decl
+  value : Option U32
+  theoremFlag : Bool
+  reading : PlainInputReads before decl value theoremFlag source
+  flagged : source.Flagged
+  signature : parse.Input.check_uninterpreted_expr before decl.ty (alloc.vec.Vec.deref decl.params) none = ok (.Ok ())
+  body : ∀ id, value = some id → parse.Input.check_uninterpreted_expr before id
+    (alloc.vec.Vec.deref decl.params)
+    (match decl.kind with | .Definition .. => some decl.name | _ => none) = ok (.Ok ())
+  installed : parse.Input.declaration before decl value theoremFlag = ok (.Ok (), after)
+  queue : after.jobs = before.jobs
+  inputSnapshot : HistorySnapshot prefix before.t before.env
+  outputSnapshot : HistorySnapshot (prefix ++ [entry]) after.t after.env
+
+/-- Safe plain entries retain actual typing certificates. Flagged plain entries retain structural installation evidence. Package checks keep their synchronous generated executions. -/
 def HistoryChecked (history : DeclHistory) : Prop :=
   ∀ (idx : Nat) (entry : HistoryEntry), history[idx]? = some entry → match entry.source.event with
   | .constant d => match d.kind with
@@ -377,7 +463,8 @@ def HistoryChecked (history : DeclHistory) : Prop :=
         PackageInputReads before raw "quot" entry.source.event ∧
         quotient.add before raw = ok (.Ok (), after) ∧
         HistorySnapshot (history.take (idx + 1)) after.t after.env
-    | _ => ∃ checked : JobChecked d, ∃ boundary,
+    | _ => if d.Flagged then Nonempty (UninterpretedInstalled (history.take idx) entry d)
+      else ∃ checked : JobChecked d, ∃ boundary,
         idx < boundary ∧ boundary ≤ history.length ∧
         HistorySnapshot (history.take boundary) checked.terms checked.environment
   | .inductiveK _ _ _ => ∃ before raw after,
@@ -404,7 +491,7 @@ theorem original_value_dependency {history d n} (hd : d ∈ history.originals) {
 /-- A dependency occurring solely in an erased original proof body still prevents cleanliness. -/
 theorem erased_proof_not_clean {history d n value} (hd : d ∈ history.originals)
     (hv : d.value = some value) (hu : ExprUses value n) (bad : ForbiddenAxiom history n) :
-    ¬ Clean history d.name := fun clean => clean.2 n (original_value_dependency hd hv hu) bad
+    ¬ Clean history d.name := fun clean => clean.2 n (original_value_dependency hd hv hu) (.inl bad)
 
 /-- A nonempty axiom-free mathematical history can have clean installed constants; cleanliness is not empty by definition. -/
 theorem clean_history_nonempty : ∃ history : DeclHistory, ∃ n, Clean history n := by
@@ -413,13 +500,18 @@ theorem clean_history_nonempty : ∃ history : DeclHistory, ∃ n, Clean history
   let installed : InstalledDecl := ⟨source,
     .indInfo ⟨ConLeche.falseName, [], .sort .zero⟩ { all := [ConLeche.falseName] }⟩
   let entry : HistoryEntry := ⟨⟨2, .inductiveK [source] [] []⟩, 0, [installed]⟩
-  refine ⟨[entry], ConLeche.falseName, clean_of_no_axioms ?_ ?_⟩
+  refine ⟨[entry], ConLeche.falseName, clean_of_no_axioms ?_ ?_ ?_⟩
   · exact ⟨installed, by simp [DeclHistory.installed, entry], rfl⟩
   · intro d hd
     simp only [DeclHistory.installed, List.flatMap_cons, List.flatMap_nil, List.append_nil,
       entry, List.mem_singleton] at hd
     subst d
     simp [installed, source]
+  · intro d hd
+    simp only [DeclHistory.installed, List.flatMap_cons, List.flatMap_nil, List.append_nil,
+      entry, List.mem_singleton] at hd
+    subst d
+    simp [installed, source, SourceDecl.Safe, SourceDecl.unsafeFlag, SourceDecl.partialFlag]
 
 end
 end Kernel.Proof.Spec

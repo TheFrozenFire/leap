@@ -16,11 +16,13 @@ theorem HistoryInstalled.original_dependency {history : DeclHistory} {finalState
       (∃ value, source.value = some value ∧ ExprUses value nm) ∨ SourceKindUses source.kind nm) :
     Installed history nm := by
   rcases installed.dependencyOrder idx entry entryAt source original nm used with
-    ⟨declaration, member, named⟩ | ⟨types, ctors, recs, _, declaration, member, named⟩
+    ⟨declaration, member, named⟩ | ⟨types, ctors, recs, _, declaration, member, named⟩ |
+      ⟨_, _, _, declaration, member, named⟩
   · obtain ⟨prefixEntry, inPrefix, inEntry⟩ := List.mem_flatMap.mp member
     exact ⟨declaration, List.mem_flatMap.mpr
       ⟨prefixEntry, List.mem_of_mem_take inPrefix, inEntry⟩, named⟩
-  · obtain ⟨packageEntry, inPackage, inEntry⟩ := List.mem_flatMap.mp member
+  all_goals obtain ⟨packageEntry, inPackage, inEntry⟩ := List.mem_flatMap.mp member
+  all_goals
     have same : packageEntry = entry := List.mem_singleton.mp inPackage
     subst packageEntry
     exact ⟨declaration, List.mem_flatMap.mpr

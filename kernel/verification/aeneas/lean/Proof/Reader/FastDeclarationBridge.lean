@@ -166,7 +166,7 @@ theorem fastDeclarationBridge : FastDeclarationBridge := by
     let source : SourceDecl := ⟨sourceName, .theoremK, paramNames, sourceType, some sourceValue, allNames, false⟩
     have jobRead : JobReads before.t before.env ⟨decl, some value, theoremFlag⟩ source := by
       refine ⟨nameRead, paramsRead, ⟨actualType, typeRead, typeAgree⟩,
-        ⟨actualValue, valueRead, valueAgree⟩, ?_, ?_, ?_, ?_, rfl, ?_⟩
+        ⟨actualValue, valueRead, valueAgree⟩, ?_, ?_, ?_, ?_, rfl, ?_, by simp [SourceDecl.Safe, SourceDecl.unsafeFlag, SourceDecl.partialFlag, source]⟩
       · exact hflag.symm
       · rw [←hd]; exact .theoremK
       · simp [←hd]
@@ -198,7 +198,7 @@ theorem fastDeclarationBridge : FastDeclarationBridge := by
     let source : SourceDecl := ⟨sourceName, .definition .abbrev "safe", paramNames, sourceType, some sourceValue, allNames, false⟩
     have jobRead : JobReads before.t before.env ⟨decl, some value, theoremFlag⟩ source := by
       refine ⟨nameRead, paramsRead, ⟨actualType, typeRead, typeAgree⟩,
-        ⟨actualValue, valueRead, valueAgree⟩, ?_, ?_, ?_, ?_, rfl, ?_⟩
+        ⟨actualValue, valueRead, valueAgree⟩, ?_, ?_, ?_, ?_, rfl, ?_, by simp [SourceDecl.Safe, SourceDecl.unsafeFlag, SourceDecl.partialFlag, source]⟩
       · exact hflag.symm
       · rw [←hd]; exact .definition
       · simp [←hd]
@@ -230,7 +230,7 @@ theorem fastDeclarationBridge : FastDeclarationBridge := by
     let source : SourceDecl := ⟨sourceName, .definition .opaque "safe", paramNames, sourceType, some sourceValue, allNames, false⟩
     have jobRead : JobReads before.t before.env ⟨decl, some value, theoremFlag⟩ source := by
       refine ⟨nameRead, paramsRead, ⟨actualType, typeRead, typeAgree⟩,
-        ⟨actualValue, valueRead, valueAgree⟩, ?_, ?_, ?_, ?_, rfl, ?_⟩
+        ⟨actualValue, valueRead, valueAgree⟩, ?_, ?_, ?_, ?_, rfl, ?_, by simp [SourceDecl.Safe, SourceDecl.unsafeFlag, SourceDecl.partialFlag, source]⟩
       · exact hflag.symm
       · rw [←hd]; exact .definition
       · simp [←hd]
@@ -273,7 +273,7 @@ theorem fastDeclarationBridge : FastDeclarationBridge := by
     let source : SourceDecl := ⟨sourceName, .definition (.regular height.val) "safe", paramNames, sourceType, some sourceValue, allNames, false⟩
     have jobRead : JobReads before.t before.env ⟨decl, some value, theoremFlag⟩ source := by
       refine ⟨nameRead, paramsRead, ⟨actualType, typeRead, typeAgree⟩,
-        ⟨actualValue, valueRead, valueAgree⟩, ?_, ?_, ?_, ?_, rfl, ?_⟩
+        ⟨actualValue, valueRead, valueAgree⟩, ?_, ?_, ?_, ?_, rfl, ?_, by simp [SourceDecl.Safe, SourceDecl.unsafeFlag, SourceDecl.partialFlag, source]⟩
       · exact hflag.symm
       · rw [←hd]; exact .definition
       · simp [←hd]

@@ -31,6 +31,7 @@ installed before its insertion, even when its queued check runs later. -/
 theorem ordinary_prefix_dependencies {history finalState idx entry declaration}
     (installed : Spec.HistoryInstalled history finalState)
     (atEntry : history[idx]? = some entry) (input : entry.source.event = .constant declaration)
+    (safe : declaration.Safe)
     {n} (use : Spec.ExprUses declaration.type n ∨
       (∃ body, declaration.value = some body ∧ Spec.ExprUses body n) ∨
       Spec.SourceKindUses declaration.kind n) :
@@ -39,10 +40,11 @@ theorem ordinary_prefix_dependencies {history finalState idx entry declaration}
     simp [input, Spec.SourceEvent.declarations]
   have prior := installed.dependencyOrder idx entry atEntry declaration member n use
   have earlier : Spec.Installed (history.take idx) n := by
-    rcases prior with prior | ⟨types, ctors, recs, package, _⟩
+    rcases prior with prior | ⟨types, ctors, recs, package, _⟩ | ⟨flagged, _⟩
     · exact prior
     · rw [input] at package
       cases package
+    · exact (safe.not_flagged flagged).elim
   refine ⟨earlier, original_dependency ?_ rfl ?_⟩
   · exact List.mem_flatMap.mpr ⟨entry, List.mem_of_getElem? atEntry, member⟩
   · rcases use with ty | body | kind
@@ -55,17 +57,19 @@ the later scheduling boundary at which their checks execute. -/
 theorem ordinary_type_prefix_support {history finalState idx entry declaration image}
     (installed : Spec.HistoryInstalled history finalState)
     (atEntry : history[idx]? = some entry) (input : entry.source.event = .constant declaration)
+    (safe : declaration.Safe)
     (names : PrefixNames (history.take idx) image) :
     ExprSupported (fun n => (image.find? n).isSome) declaration.type :=
-  fun n hn => names n (ordinary_prefix_dependencies installed atEntry input (.inl hn)).1
+  fun n hn => names n (ordinary_prefix_dependencies installed atEntry input safe (.inl hn)).1
 
 /-- Original ordinary bodies resolve in the insertion prefix as well. -/
 theorem ordinary_body_prefix_support {history finalState idx entry declaration image body}
     (installed : Spec.HistoryInstalled history finalState)
     (atEntry : history[idx]? = some entry) (input : entry.source.event = .constant declaration)
+    (safe : declaration.Safe)
     (value : declaration.value = some body) (names : PrefixNames (history.take idx) image) :
     ExprSupported (fun n => (image.find? n).isSome) body :=
-  fun n hn => names n (ordinary_prefix_dependencies installed atEntry input (.inr (.inl ⟨body, value, hn⟩))).1
+  fun n hn => names n (ordinary_prefix_dependencies installed atEntry input safe (.inr (.inl ⟨body, value, hn⟩))).1
 
 /-- The three derivations of a definition check retain one frame, one pair
 of inferred/declared codes, and dependency scope at every recursive rule. -/

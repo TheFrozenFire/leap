@@ -314,7 +314,7 @@ structure env.Decl where
   identity : Option (alloc.sync.Arc env.Identity)
 
 /-- [leap_kernel::parse::Job]
-    Source: 'src/parse.rs', lines 942:0-946:1 -/
+    Source: 'src/parse.rs', lines 1042:0-1046:1 -/
 structure parse.Job where
   decl : env.Decl
   value : Option Std.U32
@@ -591,7 +591,7 @@ structure parse.Input where
   transaction_failed : Bool
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::flush::{closure}]
-    Source: 'src/parse.rs', lines 854:44-854:62 -/
+    Source: 'src/parse.rs', lines 954:44-954:62 -/
 @[reducible]
 def parse.Input.flush.closure := parse.Input
 
@@ -1413,12 +1413,12 @@ def nbe.Engine.new.closure := Unit
 def nbe.Known.new.closure := env.Environment
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::literal_dependencies::{closure}]
-    Source: 'src/parse.rs', lines 829:28-829:73 -/
+    Source: 'src/parse.rs', lines 929:28-929:73 -/
 @[reducible]
 def parse.Input.literal_dependencies.closure := Str
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::check_dependencies::{closure}]
-    Source: 'src/parse.rs', lines 778:28-783:13 -/
+    Source: 'src/parse.rs', lines 878:28-883:13 -/
 def parse.Input.check_dependencies.closure :=
   alloc.vec.Vec Bool × alloc.vec.Vec Std.Usize × Bool × alloc.vec.Vec Std.U32
 
@@ -1855,7 +1855,7 @@ structure declaration.identical.Equal where
     rustc_hash.FxBuildHasher alloc.alloc.Global
 
 /-- [leap_kernel::declaration::Signature]
-    Source: 'src/declaration.rs', lines 27:0-32:1
+    Source: 'src/declaration.rs', lines 29:0-34:1
     Visibility: public -/
 structure declaration.Signature where
   «name» : Std.U32
@@ -1863,7 +1863,7 @@ structure declaration.Signature where
   ty : Std.U32
 
 /-- [leap_kernel::declaration::Constructor]
-    Source: 'src/declaration.rs', lines 79:0-84:1
+    Source: 'src/declaration.rs', lines 81:0-86:1
     Visibility: public -/
 structure declaration.Constructor where
   signature : declaration.Signature
@@ -1871,7 +1871,7 @@ structure declaration.Constructor where
   unsafe_ : Bool
 
 /-- [leap_kernel::declaration::Inductive]
-    Source: 'src/declaration.rs', lines 71:0-76:1
+    Source: 'src/declaration.rs', lines 73:0-78:1
     Visibility: public -/
 structure declaration.Inductive where
   signature : declaration.Signature
@@ -1880,14 +1880,14 @@ structure declaration.Inductive where
   unsafe_ : Bool
 
 /-- [leap_kernel::declaration::InductiveBlock]
-    Source: 'src/declaration.rs', lines 62:0-66:1
+    Source: 'src/declaration.rs', lines 64:0-68:1
     Visibility: public -/
 structure declaration.InductiveBlock where
   params : Std.U32
   types : alloc.vec.Vec declaration.Inductive
 
 /-- [leap_kernel::declaration::QuotientKind]
-    Source: 'src/declaration.rs', lines 42:0-47:1
+    Source: 'src/declaration.rs', lines 44:0-49:1
     Visibility: public -/
 @[discriminant isize]
 inductive declaration.QuotientKind where
@@ -1897,7 +1897,7 @@ inductive declaration.QuotientKind where
 | Induction : declaration.QuotientKind
 
 /-- [leap_kernel::declaration::Safety]
-    Source: 'src/declaration.rs', lines 35:0-39:1
+    Source: 'src/declaration.rs', lines 37:0-41:1
     Visibility: public -/
 @[discriminant isize]
 inductive declaration.Safety where
@@ -1906,7 +1906,7 @@ inductive declaration.Safety where
 | Partial : declaration.Safety
 
 /-- [leap_kernel::declaration::Declaration]
-    Source: 'src/declaration.rs', lines 89:0-114:1
+    Source: 'src/declaration.rs', lines 91:0-116:1
     Visibility: public -/
 @[discriminant isize]
 inductive declaration.Declaration where
