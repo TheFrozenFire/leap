@@ -181,7 +181,7 @@ theorem locIn_neutral_head {h es} (v : LocIn W S (.neutral h es)) : LocIn W S (.
   | arg hm => simp at hm
 
 theorem locIn_neutral_elims {h es} (v : LocIn W S (.neutral h es)) : ElimsLocIn W S es :=
-  fun a hm j ho => v j (.arg hm ho)
+  fun _ hm j ho => v j (.arg hm ho)
 
 theorem locIn_neutral_headIn {h es} (v : LocIn W S (.neutral h es)) : HeadLocIn W S h :=
   fun j ho => v j (.headTy ho)
@@ -374,5 +374,255 @@ end
 
 theorem locIn_tagVariant {W : World} {S : Nat → Prop} {c c'} (hv : TagVariant W.ClassFits c c')
     (v : LocIn W S c) : LocIn W S c' := fun j ho => v j (LocOcc.tagBack hv ho)
+
+section Closures
+
+variable {W : World} {S : Nat → Prop}
+
+theorem locIn_localCode {Δ : Ctx} {e : Std.U32} {σ : CEnv} {i : Std.U32} {l : LocalCode}
+    (frame : FrameLocIn W S Δ) (node : W.node e = some (.Free i)) (local_ : Δ.locals i.val = some l)
+    (inputs : TermLocIn W S σ e) : LocIn W S (l.code i.val) := by
+  intro j ho
+  simp only [LocalCode.code] at ho
+  cases ho with
+  | head => exact inputs.1 _ (.free node)
+  | headTy hh => exact frame _ l (inputs.1 _ (.free node)) local_ j hh
+  | arg hm => simp at hm
+
+theorem headLocIn_const {n us c} : HeadLocIn W S (.const n us c) := by
+  intro j h; cases h
+
+theorem listLocIn_take {xs} (v : ListLocIn W S xs) (n : Nat) : ListLocIn W S (xs.take n) :=
+  fun a hm => v a (List.mem_of_mem_take hm)
+
+theorem listLocIn_drop {xs} (v : ListLocIn W S xs) (n : Nat) : ListLocIn W S (xs.drop n) :=
+  fun a hm => v a (List.mem_of_mem_drop hm)
+
+theorem listLocIn_cons {a xs} (v : ListLocIn W S (a :: xs)) : LocIn W S a ∧ ListLocIn W S xs :=
+  ⟨v a List.mem_cons_self, fun b hm => v b (List.mem_cons_of_mem _ hm)⟩
+
+/-- A lambda's inferred type reaches only what its evaluated domain and its term with agreeing cells reach. -/
+theorem locIn_lamType_of {σ σ' e dom body d} (inputs : TermLocIn W S σ e) (agree : Agree W e σ σ')
+    (node : W.node e = some (.Lam dom body)) (vd : LocIn W S d) : LocIn W S (.lamType d σ' body) := by
+  intro j ho
+  cases ho with
+  | lamTypeDom h => exact vd j h
+  | lamTypeTerm h => exact inputs.1 j (.lamB node h)
+  | lamTypeEnv hm hc ha =>
+    exact inputs.2 _ _ (.lamB node hm) (by rw [agree.2 _ (.lamB node hm)]; exact hc) j ha
+
+/-- A lambda value's type reaches only what its domain value and the lambda reach. -/
+theorem locIn_lamType_of_lam {d σ b D} (v : LocIn W S (.lam d σ b)) (vD : LocIn W S D) :
+    LocIn W S (.lamType D σ b) := by
+  intro j ho
+  cases ho with
+  | lamTypeDom h => exact vD j h
+  | lamTypeTerm h => exact v j (.lamTerm (.inr h))
+  | lamTypeEnv hm hc ha => exact v j (.lam (.inr hm) hc ha)
+
+end Closures
+
+/-- **Every local a judgment's results reach lies in `S` when its inputs' locals do**, in a frame whose locals in `S` have types and let-values within `S`, over a world whose declaration terms contain no locals. -/
+theorem Derives.locIn {W Δ f} (h : Derives W Δ f) (frozen : DeclarationsFrozen W) (S : Nat → Prop) :
+    FrameLocIn W S Δ → f.LocOK W S := by
+  induction h with
+  | bound hn hc => intro _ inputs; exact inputs.2 _ _ (.bound hn) hc
+  | free hn hl => intro frame inputs; exact locIn_localCode frame hn hl inputs
+  | sort _ _ hv => intro _ _; subst hv; exact locIn_sort
+  | const _ _ _ hv => intro _ _; subst hv; exact locIn_const_nil
+  | nat => intro _ _; exact locIn_nat
+  | str => intro _ _; exact locIn_str
+  | lam hn hA =>
+    intro _ inputs
+    exact locIn_lam_of inputs hA (fun _ h => h.elim (.lamD hn) (.lamB hn)) (fun _ h => h.elim (.lamD hn) (.lamB hn))
+  | pi hn hA =>
+    intro _ inputs
+    exact locIn_pi_of inputs hA (fun _ h => h.elim (.piD hn) (.piB hn)) (fun _ h => h.elim (.piD hn) (.piB hn))
+  | app hn _ _ _ ihf iha ihr =>
+    intro frame inputs
+    exact ihr frame (ihf frame (termLocIn_sub inputs (fun _ h => .appF hn h) (fun _ h => .appF hn h)))
+      (iha frame (termLocIn_sub inputs (fun _ h => .appA hn h) (fun _ h => .appA hn h)))
+  | letE hn _ _ ihv ihb =>
+    intro frame inputs
+    have vx := ihv frame (termLocIn_sub inputs (fun _ h => .letV hn h) (fun _ h => .letV hn h))
+    exact ihb frame (termLocIn_push inputs vx (fun _ h => .letB hn h) (fun _ h => .letB hn h))
+  | proj hn _ _ ihs ihp =>
+    intro frame inputs
+    exact ihp frame (ihs frame (termLocIn_sub inputs (fun _ h => .proj hn h) (fun _ h => .proj hn h)))
+  | beta _ ihb => intro frame vf va; exact ihb frame (termLocIn_lam_body vf va)
+  | succLit => intro _ _ _; exact locIn_nat
+  | neutralApp =>
+    intro _ vf va
+    exact locIn_neutral (locIn_neutral_head vf) (elimsLocIn_append (locIn_neutral_elims vf) (elimsLocIn_app va))
+  | elimsNil => intro _ vf _; exact vf
+  | elimsApp _ _ iha ihes =>
+    intro frame vf ves
+    obtain ⟨va, vrest⟩ := elimsLocIn_cons_app ves
+    exact ihes frame (iha frame vf va) vrest
+  | elimsProjRed _ _ _ _ ihw ihp ihes =>
+    intro frame vf ves
+    exact ihes frame (ihp frame (ihw frame vf)) (elimsLocIn_cons_proj ves)
+  | elimsProj _ _ _ ihp ihes =>
+    intro frame vf ves
+    exact ihes frame (ihp frame vf) (elimsLocIn_cons_proj ves)
+  | ctorProj _ _ _ hget => intro _ vs; exact locIn_neutral_elims vs _ (List.mem_of_getElem? hget)
+  | neutralProj =>
+    intro _ vs
+    exact locIn_neutral (locIn_neutral_head vs) (elimsLocIn_append (locIn_neutral_elims vs) elimsLocIn_proj)
+  | strProj _ _ _ ihsc ihw ihp => intro frame vs; exact ihp frame (ihw frame (ihsc frame vs))
+  | strNil _ _ _ _ _ hchC hniC _ _ iha _ =>
+    intro frame; exact iha frame (locIn_named hniC) (locIn_named hchC)
+  | strCons _ _ _ _ hchC hcoC hcnC _ _ _ _ _ ihL ih1 ih2 ih3 ih4 _ =>
+    intro frame
+    exact ih4 frame (ih3 frame (ih1 frame (locIn_named hcoC) (locIn_named hchC))
+      (ih2 frame (locIn_named hcnC) locIn_nat)) (ihL frame)
+  | strCtor _ _ _ holC _ ihL iha => intro frame _; exact iha frame (locIn_named holC) (ihL frame)
+  | stringIO _ hn => intro _ _; exact locIn_named hn
+  | stringFull _ hn _ _ _ _ _ _ _ _ _ _ _ _ _ _ => intro _ _; exact locIn_named hn
+  | whnfRefl => intro _ v; exact v
+  | whnfStep _ _ ihs ihw => intro frame v; exact ihw frame (ihs frame v)
+  | stepLocal _ _ ihev ihel =>
+    intro frame v
+    have value := ihev frame (termLocIn_empty_cells fun j h => locIn_neutral_headIn v j (.locValue h))
+    exact ihel frame value (locIn_neutral_elims v)
+  | stepNative _ _ _ _ _ hr _ _ => intro _ _; exact locIn_nativeResult hr
+  | stepDelta hdecl hkind _ _ _ _ ihev ihel =>
+    intro frame v
+    exact ihel frame (ihev frame (termLocIn_root_frozen ((frozen _ _ hdecl).2.1 _ _ hkind)))
+      (locIn_neutral_elims v)
+  | stepIota hdecl hkind _ hm0 _ _ _ _ hca hrule _ _ _ _ _ _ _ _ ihK ihE ihW ihL _ ihrhs ihapp ihrest =>
+    intro frame v
+    have ves := locIn_neutral_elims v
+    have leading := listLocIn_leading ves
+    have vm3 := ihW frame (ihE frame (ihK frame (leading _ (List.mem_of_getElem? hm0))))
+    have cargs := listLocIn_appArgs hca (locIn_neutral_elims (ihL frame vm3))
+    have rhs := ihrhs frame (termLocIn_root_frozen
+      ((frozen _ _ hdecl).2.2 _ _ _ _ _ _ _ hkind _ (List.mem_of_find?_eq_some hrule)))
+    have r1 := ihapp frame rhs (elimsLocIn_of_appElims (listLocIn_append (listLocIn_append
+      (listLocIn_take leading _) (listLocIn_drop cargs _)) (listLocIn_drop leading _)))
+    exact ihrest frame r1 (elimsLocIn_leading_rest ves)
+  | stepQuot _ _ hm0 _ _ hf _ _ _ ihW _ ih1 ih2 ih3 =>
+    intro frame v
+    have ves := locIn_neutral_elims v
+    have leading := listLocIn_leading ves
+    have major := locIn_neutral_elims (ihW frame (leading _ (List.mem_of_getElem? hm0)))
+    have r1 := ih1 frame (leading _ (List.mem_of_getElem? hf)) (major _ (by simp))
+    have r2 := ih2 frame r1 (elimsLocIn_of_appElims (listLocIn_drop leading _))
+    exact ih3 frame r2 (elimsLocIn_leading_rest ves)
+  | iotaPlain => intro _ v; exact v
+  | iotaKLike _ ihk => intro frame v; exact ihk frame v
+  | etaSame => intro _ v; exact v
+  | etaExpand _ _ ihs => intro frame v; exact ihs frame v
+  | litSame => intro _ v; exact v
+  | litNat hc => intro _ _; exact locIn_natCtor hc
+  | litStr _ _ ihsc ihw => intro frame v; exact ihw frame (ihsc frame v)
+  | kCtor _ _ _ hta _ _ _ _ hcc _ _ _ _ ihv ihw ihel _ _ _ =>
+    intro frame vm
+    have targs := listLocIn_appArgs hta (locIn_neutral_elims (ihw frame (ihv frame vm)))
+    exact ihel frame (locIn_named hcc) (elimsLocIn_of_appElims (listLocIn_take targs _))
+  | structEta _ _ _ _ hta _ _ _ _ _ _ _ hcc _ _ ihv ihw _ ihel ihef =>
+    intro frame vm
+    have targs := listLocIn_appArgs hta (locIn_neutral_elims (ihw frame (ihv frame vm)))
+    exact ihef frame vm (ihel frame (locIn_named hcc) (elimsLocIn_of_appElims (listLocIn_take targs _)))
+  | etaFieldsDone => intro _ _ vacc; exact vacc
+  | etaFieldsNext _ _ _ _ ihp iha ihr =>
+    intro frame vm vacc
+    exact ihr frame vm (iha frame vacc (ihp frame vm))
+  | instNil => intro _ vT _; exact vT
+  | instCons _ _ _ _ ihw ihinst ihmany =>
+    intro frame vT vargs
+    obtain ⟨va, vrest⟩ := listLocIn_cons vargs
+    exact ihmany frame (ihinst frame (ihw frame vT) va) vrest
+  | majorPremise _ _ _ _ _ ihct ihmany ihw ihdom =>
+    intro frame vpre
+    exact ihdom frame (ihw frame (ihmany frame (ihct frame) vpre))
+  | domLam _ ihev => intro frame v; exact ihev frame (termLocIn_lam_dom v)
+  | domPi _ ihev => intro frame v; exact ihev frame (termLocIn_pi_dom v)
+  | domLamType => intro _ v; exact locIn_lamType_dom v
+  | constType hdecl _ _ ihev => intro frame; exact ihev frame (termLocIn_root_frozen (frozen _ _ hdecl).1)
+  | headRigid => intro _ vh j ho; exact vh j (.rigid ho)
+  | headLoc => intro _ vh j ho; exact vh j (.locTy ho)
+  | headConst _ _ _ _ ihct => intro frame _; exact ihct frame
+  | inferBound hn hc _ ihv => intro frame inputs; exact ihv frame (inputs.2 _ _ (.bound hn) hc)
+  | inferFree hn hl _ ihv => intro frame inputs; exact ihv frame (locIn_localCode frame hn hl inputs)
+  | inferSort _ _ _ hτ => intro _ _; subst hτ; exact locIn_sort
+  | inferConst _ _ _ ihh => intro frame _; exact ihh frame headLocIn_const
+  | inferNat _ _ hnm => intro _ _; exact locIn_named hnm
+  | inferStr _ _ ihst => intro frame _; exact ihst frame locIn_str
+  | appIOUses hn _ _ _ _ _ _ ihf ihw iha ihinst =>
+    intro frame inputs
+    exact ihinst frame (ihw frame (ihf frame (termLocIn_sub inputs (fun _ h => .appF hn h) (fun _ h => .appF hn h))))
+      (iha frame (termLocIn_sub inputs (fun _ h => .appA hn h) (fun _ h => .appA hn h)))
+  | appIOAvoids hn _ _ _ _ _ ihf ihw ihinst =>
+    intro frame inputs
+    exact ihinst frame (ihw frame (ihf frame (termLocIn_sub inputs (fun _ h => .appF hn h) (fun _ h => .appF hn h))))
+      locIn_unused
+  | appFullUses hn _ _ _ _ _ _ _ _ _ _ ihf ihw _ _ _ _ iha ihinst =>
+    intro frame inputs
+    exact ihinst frame (ihw frame (ihf frame (termLocIn_sub inputs (fun _ h => .appF hn h) (fun _ h => .appF hn h))))
+      (iha frame (termLocIn_sub inputs (fun _ h => .appA hn h) (fun _ h => .appA hn h)))
+  | appFullAvoids hn _ _ _ _ _ _ _ _ _ ihf ihw _ _ _ _ ihinst =>
+    intro frame inputs
+    exact ihinst frame (ihw frame (ihf frame (termLocIn_sub inputs (fun _ h => .appF hn h) (fun _ h => .appF hn h))))
+      locIn_unused
+  | lamIO hn _ hA ihd =>
+    intro frame inputs
+    exact locIn_lamType_of inputs hA hn (ihd frame (termLocIn_sub inputs (fun _ h => .lamD hn h) (fun _ h => .lamD hn h)))
+  | lamFull hn _ _ _ _ _ _ hA _ _ ihd _ =>
+    intro frame inputs
+    exact locIn_lamType_of inputs hA hn (ihd frame (termLocIn_sub inputs (fun _ h => .lamD hn h) (fun _ h => .lamD hn h)))
+  | inferPi => intro _ _; exact locIn_sort
+  | letIO hn _ _ ihv ihb =>
+    intro frame inputs
+    have vx := ihv frame (termLocIn_sub inputs (fun _ h => .letV hn h) (fun _ h => .letV hn h))
+    exact ihb frame (termLocIn_push inputs vx (fun _ h => .letB hn h) (fun _ h => .letB hn h))
+  | letFull hn _ _ _ _ _ _ _ _ _ _ _ _ _ _ ihv ihb =>
+    intro frame inputs
+    have vx := ihv frame (termLocIn_sub inputs (fun _ h => .letV hn h) (fun _ h => .letV hn h))
+    exact ihb frame (termLocIn_push inputs vx (fun _ h => .letB hn h) (fun _ h => .letB hn h))
+  | inferProj hn _ _ _ ihs ihsv ihpt =>
+    intro frame inputs
+    have sub := termLocIn_sub inputs (fun _ h => .proj hn h) (fun _ h => .proj hn h)
+    exact ihpt frame (ihsv frame sub) (ihs frame sub)
+  | ioOfFull _ ih => intro frame inputs; exact ih frame inputs
+  | vSortIO => intro _ _; exact locIn_sort
+  | vSortFull _ => intro _ _; exact locIn_sort
+  | vNat _ hn => intro _ _; exact locIn_named hn
+  | vStr _ ihst => intro frame v; exact ihst frame v
+  | vLamIO _ ihdom => intro frame v; exact locIn_lamType_of_lam v (ihdom frame v)
+  | vLamFull _ _ _ _ _ _ _ _ ihdom _ => intro frame v; exact locIn_lamType_of_lam v (ihdom frame v)
+  | vPiIO => intro _ _; exact locIn_sort
+  | vPiFull => intro _ _; exact locIn_sort
+  | vLamTypeFull => intro _ _; exact locIn_sort
+  | vNeutral _ _ ihh ihsp =>
+    intro frame v
+    exact ihsp frame (locIn_neutral_head v) (ihh frame (locIn_neutral_headIn v)) (locIn_neutral_elims v)
+  | vtypeVariant hv _ ih => intro frame v; exact ih frame (locIn_tagVariant hv v)
+  | spineNil => intro _ _ vT _; exact vT
+  | spineAppIO _ _ _ _ ihw ihinst ihsp =>
+    intro frame vc vT ves
+    obtain ⟨va, vrest⟩ := elimsLocIn_cons_app ves
+    exact ihsp frame (locIn_snoc_app vc va) (ihinst frame (ihw frame vT) va) vrest
+  | spineAppFull _ _ _ _ _ _ _ _ ihw _ _ _ _ ihinst ihsp =>
+    intro frame vc vT ves
+    obtain ⟨va, vrest⟩ := elimsLocIn_cons_app ves
+    exact ihsp frame (locIn_snoc_app vc va) (ihinst frame (ihw frame vT) va) vrest
+  | spineProj _ _ ihpt ihsp =>
+    intro frame vc vT ves
+    exact ihsp frame (locIn_snoc_proj vc) (ihpt frame vc vT) (elimsLocIn_cons_proj ves)
+  | instPi _ ihev => intro frame vp va; exact ihev frame (termLocIn_pi_body vp va)
+  | instLamType _ ihinf => intro frame vp va; exact ihinf frame (termLocIn_lamType_body vp va)
+  | projType _ hsa _ _ _ _ _ _ _ _ _ _ _ _ ihw _ ihct ihmany ihfields ihw2 ihdom _ =>
+    intro frame vs vst
+    have sargs := listLocIn_appArgs hsa (locIn_neutral_elims (ihw frame vst))
+    exact ihdom frame (ihw2 frame (ihfields frame vs (ihmany frame (ihct frame) (listLocIn_take sargs _))))
+  | projFieldsDone => intro _ _ vT; exact vT
+  | projFieldsUses _ _ _ _ _ _ _ _ _ ihw _ _ ihproj ihinst ihrest =>
+    intro frame vs vT
+    exact ihrest frame vs (ihinst frame (ihw frame vT) (ihproj frame vs))
+  | projFieldsAvoids _ _ _ _ _ _ ihw ihinst ihrest =>
+    intro frame vs vT
+    exact ihrest frame vs (ihinst frame (ihw frame vT) locIn_unused)
+  | _ => intro _; trivial
 
 end Kernel.Proof.Nbe
