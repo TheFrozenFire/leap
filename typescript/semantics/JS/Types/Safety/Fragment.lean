@@ -184,6 +184,9 @@ theorem fragment_step {k : Nat} (ih : ∀ j ≤ k, ExprSafe FragmentExpr j) (hca
   case eqLit =>
     intro op eq Γ x vt Φ τ l v hop hx _ hτ hl Φ₀ σ W st env hΦ _ _ ht; cases hΦ
     exact safe_eqLit hop hx hτ hl ht
+  case eqNullish =>
+    intro op eq Γ x vt Φ τ l hop hx _ hτ hl Φ₀ σ W st env hΦ _ _ ht; cases hΦ
+    exact safe_eqNullish hop hx hτ hl ht
   case eqField =>
     intro op eq Γ x vt Φ τ fname ft l v hop hx _ hτ hrf hl Φ₀ σ W st env hΦ _ _ ht; cases hΦ
     exact safe_eqField hop hx hτ hrf hl ht

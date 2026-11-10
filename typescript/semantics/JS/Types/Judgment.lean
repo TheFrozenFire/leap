@@ -204,6 +204,11 @@ inductive HasType : Ctx → Fl → Expr → Ty → Fl → Fl → Prop
       Φ.typeOf Γ x = some τ → litExprTy l = some v →
       HasType Γ (some Φ) (.binary op (.ident x) l) .boolean
         (Φ.refine x (τ.narrowEq v eq)) (Φ.refine x (τ.narrowEq v !eq))
+  /-- `x == null` and `x != null`, which test for `null` and `undefined` alike. -/
+  | eqNullish : looseSense op = some eq → Γ.lookup x = some vt → Φ.uninit.contains x = false →
+      Φ.typeOf Γ x = some τ → isNullishLit l = true →
+      HasType Γ (some Φ) (.binary op (.ident x) l) .boolean
+        (Φ.refine x (τ.narrowNullish eq)) (Φ.refine x (τ.narrowNullish !eq))
   | eqField : eqSense op = some eq → Γ.lookup x = some vt → Φ.uninit.contains x = false →
       Φ.typeOf Γ x = some τ → τ.readField fname = some ft → litExprTy l = some v →
       HasType Γ (some Φ) (.binary op (.member (.ident x) fname) l) .boolean

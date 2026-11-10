@@ -24,6 +24,17 @@ theorem EnvMatches.narrowEq {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} 
   have hn := (h.current_value hx ht hb hv).narrowEq_subst hu htest
   exact h.refine_value (by simp [hx]) hb hv hn.members_nonempty_of_subst (by simpa using hn)
 
+/-- Both branches of a loose equality test with `null` establish their computed flow facts. -/
+theorem EnvMatches.narrowNullish {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ : List (String × Ty)} {Φ : Flow}
+    (h : EnvMatches W s env Γ σ (some Φ)) {x : String} {vt : VarTy} {t : Ty}
+    {l : EnvLoc} {b : Binding} {v : Value} {pass : Bool} (hx : Γ.lookup x = some vt)
+    (ht : Φ.typeOf Γ x = some t)
+    (hb : BindingAt s env x l b) (hv : bindingValue s l x b = some v)
+    (htest : (isStrictlyEqual v .null || isStrictlyEqual v .undefined) = pass) :
+    EnvMatches W s env Γ σ (Φ.refine x (t.narrowNullish pass)) := by
+  have hn := (h.current_value hx ht hb hv).narrowNullish_subst htest
+  exact h.refine_value (by simp [hx]) hb hv hn.members_nonempty_of_subst (by simpa using hn)
+
 /-- Both branches of a typeof test establish their computed flow facts. -/
 theorem EnvMatches.narrowTypeof {W : StoreTy} {s : State} {env : EnvLoc} {Γ : Ctx} {σ : List (String × Ty)} {Φ : Flow}
     (h : EnvMatches W s env Γ σ (some Φ)) (hs : StoreOK W s)
