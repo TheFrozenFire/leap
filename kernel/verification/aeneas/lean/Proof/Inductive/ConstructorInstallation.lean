@@ -63,7 +63,7 @@ theorem projections_of_singleton_links {terms environment image}
               generalize ctorKind : cd.kind = rawCtorKind at ctorKindRead
               cases ctorKindRead <;> simp only [selected] at computed <;> try contradiction
               case constructorK parent params fields =>
-                obtain ⟨parentEq, paramsEq⟩ := links _ _ _ _ _ _ _ _ _ _ _ _
+                obtain ⟨parentEq, paramsEq⟩ := links _ _ _ _ _ _ _ _ _ _ _ _ _ _
                   found kind singleton ctorFound ctorKind
                 subst parent
                 subst params
@@ -142,7 +142,7 @@ theorem DeclarationAdditions.package_installer
   · apply projections_of_singleton_links imageRead coherent
     intro handle raw np ni ctors recursive reflexive nested all ctor cd parent params fields found kind singleton ctorFound ctorKind
     rcases effect.coverage handle raw found with old | ⟨member, key⟩
-    · obtain ⟨original, originalFound⟩ := closed _ _ _ _ _ _ _ old kind ctor (by simp [singleton])
+    · obtain ⟨original, originalFound⟩ := closed _ _ _ _ _ _ _ _ _ old kind ctor (by simp [singleton])
       have same := Option.some.inj (Result.ok_injective
         ((effect.retains _ _ originalFound).symm.trans ctorFound))
       subst original
