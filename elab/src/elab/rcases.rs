@@ -430,7 +430,9 @@ impl<C: Core> Elab<C> {
         let g = self.main_goal_pub(goals)?;
         let target = self.goal_type(g);
         let fls = self.mk_const_app("False", &[], &[]);
-        let (f, args) = self.m.st_ref().app_args(target);
+        // `falseOrByContra` reads the target at reducible transparency: `a ≠ b` is `¬ a = b`.
+        let tw = self.m.whnf_r(target);
+        let (f, args) = self.m.st_ref().app_args(tw);
         let new_ty = if self.m.st_ref().const_name(f) == Some(self.m.n("Not")) && args.len() == 1 {
             let x = self.m.n("a");
             self.m.st().pi(x, BI::Default, args[0], fls)
