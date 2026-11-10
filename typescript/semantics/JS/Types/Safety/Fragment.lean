@@ -7,6 +7,7 @@ import JS.Types.Safety.AssignPattern
 import JS.Types.Safety.Template
 import JS.Types.Safety.CallArgs
 import JS.Types.Safety.IsArray
+import JS.Types.Safety.Callback
 
 /-!
 # Expressions of the fragment
@@ -121,8 +122,9 @@ theorem namedSafe {k : Nat} (ih : ExprSafe FragmentExpr k) : NamedSafe FragmentE
 
 set_option maxHeartbeats 8000000 in
 /-- The induction step for expressions: safety at fuel `k + 1` from safety at every smaller fuel and
-that of calls with fuel `k`, by recursion over the derivation for subsumption. -/
+that of calls with fuel `k` and less, by recursion over the derivation for subsumption. -/
 theorem fragment_step {k : Nat} (ih : ∀ j ≤ k, ExprSafe FragmentExpr j) (hcall : CallSafe k)
+    (hcalls : ∀ j < k, CallSafe j)
     {Γ : Ctx} {Φ' : Fl}
     {e : Expr} {τ : Ty} {Φt Φf : Fl} (hd : HasType Γ Φ' e τ Φt Φf) :
     ∀ (Φ : Flow) (σ : List (String × Ty)) (W : StoreTy) (s : State) (env : EnvLoc), some Φ = Φ' →
@@ -366,7 +368,8 @@ theorem fragment_step {k : Nat} (ih : ∀ j ≤ k, ExprSafe FragmentExpr j) (hca
       hΦ hfo hc ht
     cases hΦ
     simp only [FragmentExpr, Expr.inFragment, Bool.and_eq_true] at hfo
-    exact safe_callMethod ih (fun n hn => argsSafe fun j hj => ih j (by omega)) hcall hfo.1
+    exact safe_callMethod ih (fun n hn => argsSafe fun j hj => ih j (by omega)) hcall hcalls
+      (fun _ _ _ h => builtinCallOK_callback h) hfo.1
       (ArrayElem.elemsInFragment_mem hfo.2) hdo hm hlen hwf hav hr ha hc ht
   case isArray =>
     intro va vt τ Γ Φ a x c ha _ hta hx _ hτ Φ₀ σ W st env hΦ _ _ ht; cases hΦ

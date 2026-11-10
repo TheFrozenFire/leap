@@ -25,11 +25,11 @@ theorem stringMethod_name {m : String} {F : Ty} (h : stringMethod m = some F) :
 /-- The key of a method name, or of `constructor`, is neither a canonical numeric key nor
 `length`. -/
 theorem method_key {m : String}
-    (h : m ∈ ["push", "constructor"] ++ stringMethodNames) :
+    (h : m ∈ ["push", "constructor"] ++ stringMethodNames ++ callbackMethodNames) :
     (∀ i, PropertyKey.ofString m ≠ .ofNat i) ∧ PropertyKey.ofString m ≠ .string lengthKey := by
   have hd : JSString.decimalValue (JSString.ofString m).units 0 = none ∧
       PropertyKey.ofString m ≠ .string lengthKey := by
-    have : ∀ m ∈ ["push", "constructor"] ++ stringMethodNames,
+    have : ∀ m ∈ ["push", "constructor"] ++ stringMethodNames ++ callbackMethodNames,
         JSString.decimalValue (JSString.ofString m).units 0 = none ∧
           PropertyKey.ofString m ≠ .string lengthKey := by decide
     exact this m h
@@ -44,9 +44,18 @@ theorem arrayMethod_key {t : Ty} {ro : Bool} {m : String} {F : Ty} (h : arrayMet
   apply method_key
   rcases arrayMethod_name h with rfl | rfl | rfl | rfl <;> simp [stringMethodNames]
 
+theorem arrayCallbackMethod_name {t : Ty} {m : String} {F : Ty} (h : arrayCallbackMethod t m = some F) :
+    m ∈ callbackMethodNames := by
+  unfold arrayCallbackMethod at h
+  split at h <;> simp_all [callbackMethodNames]
+
+theorem arrayCallbackMethod_key {t : Ty} {m : String} {F : Ty} (h : arrayCallbackMethod t m = some F) :
+    (∀ i, PropertyKey.ofString m ≠ .ofNat i) ∧ PropertyKey.ofString m ≠ .string lengthKey :=
+  method_key (List.mem_append_right _ (arrayCallbackMethod_name h))
+
 theorem stringMethod_key {m : String} {F : Ty} (h : stringMethod m = some F) :
     (∀ i, PropertyKey.ofString m ≠ .ofNat i) ∧ PropertyKey.ofString m ≠ .string lengthKey := by
-  exact method_key (List.mem_append_right _ (stringMethod_name h))
+  exact method_key (List.mem_append_left _ (List.mem_append_right _ (stringMethod_name h)))
 
 theorem arrayMethod_subst (σ : List (String × Ty)) (t : Ty) (ro : Bool) (m : String) :
     (arrayMethod t ro m).map (·.subst σ) = arrayMethod (t.subst σ) ro m := by
@@ -136,6 +145,21 @@ theorem array_method_found {σ : List (String × Ty)} (hs : StoreOK W s) (hl : L
   have hfind : FindsProp s (PropertyKey.ofString m) l (some (.data (.object f) w e c)) :=
     .proto ho (hr.ownProperty_none hk hki hkl) (by rw [hr.2.2.1]; rfl) hr.1 (.own hao hown)
   refine ⟨f, fo, b, ?_, hf, hfk, hb, hns⟩
+  rw [show PropertyKey.ofString m = .string (JSString.ofString m) from rfl] at hfind
+  rw [run_getMember_object hs hfind, run_propertyValue_data]
+
+/-- A method of `Array.prototype` read from a value of an array or tuple type. -/
+theorem array_proto_method_found (hs : StoreOK W s) {σ : List (String × Ty)} {st : Ty} {v : Value}
+    (hv : ValueHasType W v (st.subst σ)) (hst : (∃ e ro, st = .array e ro) ∨ (∃ ts ro, st = .tuple ts ro))
+    {m b : String} (hma : MethodAt W s s.intrinsics.arrayPrototype m b)
+    (hk : (∀ i, PropertyKey.ofString m ≠ .ofNat i) ∧ PropertyKey.ofString m ≠ .string lengthKey) {call : CallFn} :
+    ∃ f fo, run (getMember call v (.string (JSString.ofString m))) s = (.ok (.object f), s) ∧
+      s.obj? f = some fo ∧ fo.kind = .builtin b ∧ ∀ d, W.objs f = some d → d.storage = false := by
+  obtain ⟨ao, w, e, c, f, fo, hao, hown, _, hf, hfk, hns⟩ := hma
+  obtain ⟨l, o, t', len, wr, rfl, ho, hkd, hr⟩ := hv.array_obj hs hst
+  have hfind : FindsProp s (PropertyKey.ofString m) l (some (.data (.object f) w e c)) :=
+    .proto ho (hr.ownProperty_none hkd hk.1 hk.2) (by rw [hr.2.2.1]; rfl) hr.1 (.own hao hown)
+  refine ⟨f, fo, ?_, hf, hfk, hns⟩
   rw [show PropertyKey.ofString m = .string (JSString.ofString m) from rfl] at hfind
   rw [run_getMember_object hs hfind, run_propertyValue_data]
 
@@ -274,6 +298,16 @@ theorem readField_method {fs : List Field} {m : String} {F : Ty}
 theorem Ty.under_nil (σ : List (String × Ty)) : Ty.under σ [] = σ :=
   List.filter_eq_self.mpr (by simp)
 
+/-- Substitution passes into a callback method's type, under its type parameters. -/
+theorem arrayCallbackMethod_subst (σ : List (String × Ty)) {t : Ty} {m : String} {tps : List String}
+    {recv : Ty} {ps : List Ty} {rest : Option Ty} {res : Ty}
+    (h : arrayCallbackMethod t m = some (.fn tps recv ps rest res)) :
+    arrayCallbackMethod (t.subst (Ty.under σ tps)) m = some ((Ty.fn tps recv ps rest res).subst σ) := by
+  unfold arrayCallbackMethod at h ⊢
+  split at h <;> simp only [Option.some.injEq, Ty.fn.injEq, reduceCtorEq] at h <;>
+    obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := h <;>
+    simp [elemCallback, mapVar, Ty.lookup_under, Ty.under_nil]
+
 theorem arrayMethod_tps {t : Ty} {ro : Bool} {m : String} {tps : List String} {recv : Ty}
     {ps : List Ty} {rest : Option Ty} {res : Ty} (h : arrayMethod t ro m = some (.fn tps recv ps rest res)) :
     tps = [] := by
@@ -308,10 +342,12 @@ section methodcall
 
 variable {Γ : Ctx} {σ : List (String × Ty)} {Φ : Flow} {W : StoreTy} {s : State} {env : EnvLoc}
 
-/-- A call of a method of a value: an admitted array or string method, or a function-typed property
-of an object. -/
+/-- A call of a method of a value: an admitted array or string method, a callback method of an
+array, whose contract holds when calls with less fuel are safe, or a function-typed property of an
+object. -/
 theorem safe_callMethod {P : Expr → Prop} {k : Nat} (ih : ∀ j ≤ k, ExprSafe P j)
-    (hargs : ∀ n < k, ArgsSafe P n) (hcall : CallSafe k)
+    (hargs : ∀ n < k, ArgsSafe P n) (hcall : CallSafe k) (hcalls : ∀ n < k, CallSafe n)
+    (hcb : ∀ t m F, arrayCallbackMethod t m = some F → BuiltinCallOK ("Array.prototype." ++ m) F)
     {o : Expr} {name : String} {args : List ArrayElem} (hPo : P o)
     (hP : ∀ el ∈ args, ∃ e, (el = .expr e ∨ el = .spread e) ∧ P e) {st : Ty} {tps : List String} {recv : Ty}
     {ps : List Ty} {rest : Option Ty} {res : Ty} {ot of Φa : Fl} {targs : List Ty}
@@ -354,9 +390,61 @@ theorem safe_callMethod {P : Expr → Prop} {k : Nat} (ih : ∀ j ≤ k, ExprSaf
     exact safe_call_tail (hargs j (by omega)) hP ha hc.left.right ht₂ hfv hcf
   have hthis : ValueHasType W₁ b ((recv.subst (tps.zip targs)).subst σ) :=
     hbt.of_subtype (sub_subst σ _ _ hr)
+  have callback : ∀ e, arrayCallbackMethod e name = some (.fn tps recv ps rest res) →
+      ((∃ e' ro, st = .array e' ro) ∨ (∃ ts ro, st = .tuple ts ro)) →
+      Out W₁ s₁ env {} [] (fun W' f s' => f.Valid s' ∧ ∀ W₂ s₂ vs,
+        Step W' s' W₂ s₂ env (ArrayElem.summaries args) [] →
+        ArgsHaveTypes W₂ vs ((ps.map (·.subst (tps.zip targs))).map (·.subst σ))
+          ((rest.map (·.subst (tps.zip targs))).map (·.subst σ)) → (∀ v ∈ vs, v.Valid s₂) →
+        CallOut W₂ s₂ ((res.subst (tps.zip targs)).subst σ) (run (callFunction (j + 1) f b vs) s₂))
+        (run (getMember (callFunction j) b (.string (JSString.ofString name))) s₁) := by
+    intro e hm' hst
+    have hσ := ht.tvars
+    have hcl := ht.closed
+    obtain ⟨f, fo, hrun, hf, hfk, hns⟩ := array_proto_method_found (call := callFunction j) hs₁ hbt hst
+      (hl₁.callbackMethods name (arrayCallbackMethod_name hm')) (arrayCallbackMethod_key hm')
+    rw [hrun]
+    refine ⟨W₁, Step.refl hs₁ env {} [], Logic.lt_of_obj? hf, fun W₂ s₂ vs hst₂ hargs hvv => ?_⟩
+    let σ' := tps.zip (targs.map (·.subst σ))
+    have hσ' : σ'.map (·.1) = tps := List.map_fst_zip (by simp [hlen])
+    have hcl' : Closed σ' := by
+      intro p hp
+      have hu := (List.of_mem_zip hp).2
+      obtain ⟨u, hu', heq⟩ := List.mem_map.mp hu
+      rw [← heq]
+      exact Ty.subst_closed_of_wf hcl hσ (List.all_eq_true.mp hwf u hu')
+    have hf₂ : s₂.obj? f = some fo := keep_obj hst₂.preserves hf hns
+    have hco := hcb _ name _ (arrayCallbackMethod_subst σ hm') j (hcalls j (by omega))
+      (Ty.subst_fn σ tps recv ps rest res) hσ' hcl' hst₂.ok (hl₁.step hst₂)
+      (hst₂.closures ht₁.closures) hf₂ hfk
+      (by
+        rw [← inst_subst hcl hlen (argsAvoid_hyg hav (by simp))]
+        exact ValueHasType.mono hst₂.ext _ hthis)
+      (Value.Valid.mono hst₂.preserves.objs_size hbv)
+      (by
+        have e1 : (ps.map (·.subst (Ty.under σ tps))).map (·.subst σ') =
+            (ps.map (·.subst (tps.zip targs))).map (·.subst σ) := by
+          simp only [List.map_map]
+          exact List.map_congr_left fun p hp => (inst_subst hcl hlen (argsAvoid_hyg hav (by simp [hp]))).symm
+        have e2 : (rest.map (·.subst (Ty.under σ tps))).map (·.subst σ') =
+            (rest.map (·.subst (tps.zip targs))).map (·.subst σ) := by
+          cases rest with
+          | none => rfl
+          | some r =>
+            simp only [Option.map_some, Option.some.injEq]
+            exact (inst_subst hcl hlen (argsAvoid_hyg hav (by simp))).symm
+        rw [e1, e2]; exact hargs)
+      hvv
+    rw [← inst_subst hcl hlen (argsAvoid_hyg hav (by simp))] at hco
+    exact hco
   cases st with
   | array e ro =>
-    have hm' : arrayMethod e ro name = some (.fn tps recv ps rest res) := hm
+    cases harr : arrayMethod e ro name with
+    | none =>
+      exact callback e (by simpa [methodTy, harr] using hm) (.inl ⟨e, ro, rfl⟩)
+    | some F₀ =>
+    have hm' : arrayMethod e ro name = some (.fn tps recv ps rest res) := by
+      simpa [methodTy, harr] using hm
     obtain ⟨f, fo, bn, hrun, hf, hfk, hbo, hns⟩ :=
       array_method_found (call := callFunction j) hs₁ hl₁ hbt hm' (.inl ⟨e, rfl, rfl⟩)
     obtain rfl := arrayMethod_tps hm'
@@ -369,7 +457,12 @@ theorem safe_callMethod {P : Expr → Prop} {k : Nat} (ih : ∀ j ≤ k, ExprSaf
       (Value.Valid.mono hst₂.preserves.objs_size hbv) hargs hvv
       (hl₁.step hst₂).toRealmOK
   | tuple ts ro =>
-    have hm' : arrayMethod (Ty.ofMembers ts) true name = some (.fn tps recv ps rest res) := hm
+    cases harr : arrayMethod (Ty.ofMembers ts) true name with
+    | none =>
+      exact callback _ (by simpa [methodTy, harr] using hm) (.inr ⟨ts, ro, rfl⟩)
+    | some F₀ =>
+    have hm' : arrayMethod (Ty.ofMembers ts) true name = some (.fn tps recv ps rest res) := by
+      simpa [methodTy, harr] using hm
     obtain ⟨f, fo, bn, hrun, hf, hfk, hbo, hns⟩ :=
       array_method_found (call := callFunction j) hs₁ hl₁ hbt hm' (.inr ⟨ts, ro, rfl, rfl⟩)
     obtain rfl := arrayMethod_tps hm'

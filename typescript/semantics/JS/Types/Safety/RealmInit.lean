@@ -299,6 +299,7 @@ def realm? (s : State) : Bool :=
   Logic.objAt? s i.stringIteratorPrototype (fun o => o.proto == some i.iteratorPrototype && Logic.Lacks? o (.ofString "return")) &&
   ["push", "slice", "indexOf", "includes"].all (fun m => methodAt? s i.arrayPrototype (.ofString m) ("Array.prototype." ++ m)) &&
   stringMethodNames.all (fun m => methodAt? s i.stringPrototype (.ofString m) ("String.prototype." ++ m)) &&
+  callbackMethodNames.all (fun m => methodAt? s i.arrayPrototype (.ofString m) ("Array.prototype." ++ m)) &&
   [i.objectPrototype, i.stringPrototype].all (fun l => Logic.objAt? s l (Logic.Lacks? · (.ofWellKnown .replace))) &&
   s.objs.toList.all fun o => match o.kind with
     | .closure _ => false
@@ -489,7 +490,7 @@ which satisfies the library's contracts, and has no closures. -/
 theorem realm_ok (hc : Logic.CellsWF s) (h : realm? s = true) :
     StoreOK (realmStoreTy s) s ∧ LibraryOK (realmStoreTy s) s ∧ FragmentClosures s := by
   simp only [realm?, Bool.and_eq_true, and_assoc] at h
-  obtain ⟨hmath, hglob, hop, hap, hsp, hex, hvals, hnext, haip, hip, hsvals, hsnext, hsip, harr, hstr, hsym, hcl⟩ := h
+  obtain ⟨hmath, hglob, hop, hap, hsp, hex, hvals, hnext, haip, hip, hsvals, hsnext, hsip, harr, hstr, hcbm, hsym, hcl⟩ := h
   obtain ⟨m, mo, hml, hmo, hmk, hme, hmp, hmlib, hmf⟩ := mathOK?_sound hmath
   obtain ⟨g, hg, hgi, hgv⟩ : ∃ g, s.env? s.globalEnv = some g ∧ g.indirect = [] ∧
       ∀ xv ∈ globals, ∃ b, g.vars.lookup xv.1 = some b ∧ globalValue? s xv.1 b.value = true := by
@@ -651,7 +652,8 @@ theorem realm_ok (hc : Logic.CellsWF s) (h : realm? s = true) :
       rw [ho] at ho'; cases ho'
       exact Logic.Lacks?_sound hp
   refine ⟨hstore, ⟨hrealm, fun l name F hl => ?_, fun t ro m F hm => ?_, fun m F hm => ?_,
-    fun _ _ h => intrinsicCall_contract h⟩, fun l o c ho hk => ?_⟩
+    fun _ _ h => intrinsicCall_contract h,
+    fun m hm => methodAt?_sound hmath (List.all_eq_true.mp hcbm m hm)⟩, fun l o c ho hk => ?_⟩
   · rcases realmStoreTy_objs hl with ⟨_, h⟩ | ⟨_, _, _, _, _, _, h⟩ | ⟨_, _, _, _, _, _, _, hF, h⟩
     · cases h
     · cases h

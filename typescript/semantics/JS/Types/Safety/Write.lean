@@ -321,7 +321,8 @@ theorem LibraryOK.setObj_other (h : LibraryOK W s) (hlib : l ∉ libraryObjects 
     fun t ro m F hm => (h.arrayMethods t ro m F hm).imp fun _ ⟨hf, hc⟩ =>
       ⟨hf.setObj_other ho hb (fun h' => hlib (h' ▸ by simp [libraryObjects])), hc⟩,
     fun m F hm => (h.stringMethods m F hm).imp fun _ ⟨hf, hc⟩ =>
-      ⟨hf.setObj_other ho hb (fun h' => hlib (h' ▸ by simp [libraryObjects])), hc⟩, h.intrinsicCalls⟩
+      ⟨hf.setObj_other ho hb (fun h' => hlib (h' ▸ by simp [libraryObjects])), hc⟩, h.intrinsicCalls,
+    fun m hm => (h.callbackMethods m hm).setObj_other ho hb (fun h' => hlib (h' ▸ by simp [libraryObjects]))⟩
 
 end other
 

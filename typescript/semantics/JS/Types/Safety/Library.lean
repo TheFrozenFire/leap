@@ -154,7 +154,7 @@ theorem LibraryOK.step {W W' : StoreTy} {s s' : State} {env : EnvLoc} {sm : Summ
   have hp := hst.preserves
   have hi := hp.intrinsics
   have hstorage := h.storage
-  refine ⟨h.toRealmOK.step hst, ?_, ?_, ?_, h.intrinsicCalls⟩
+  refine ⟨h.toRealmOK.step hst, ?_, ?_, ?_, h.intrinsicCalls, fun m hm => ?_⟩
   · intro l name F hl
     cases hw : W.objs l with
     | none => exact absurd rfl ((hst.newObjs l _ hl hw).2 name F)
@@ -174,6 +174,9 @@ theorem LibraryOK.step {W W' : StoreTy} {s s' : State} {env : EnvLoc} {sm : Summ
     refine ⟨b, ?_, hc⟩
     rw [hi]
     exact MethodAtKey.step hf hp hst.ext (fun l d h h' => (hst.newObjs l d h h').1)
+      (hstorage _ (by simp [libraryObjects]))
+  · rw [hi]
+    exact MethodAtKey.step (h.callbackMethods m hm) hp hst.ext (fun l d h h' => (hst.newObjs l d h h').1)
       (hstorage _ (by simp [libraryObjects]))
 
 /-! ## New objects -/
@@ -246,7 +249,8 @@ theorem LibraryOK.grows {W : StoreTy} {s s' : State} (h : LibraryOK W s) (hg : G
   ⟨h.toRealmOK.grows hg, h.builtins,
     fun t ro m F hm => (h.arrayMethods t ro m F hm).imp fun _ ⟨hf, hc⟩ => ⟨by rw [hg.intrinsics]; exact hf.grows hg, hc⟩,
     fun m F hm => (h.stringMethods m F hm).imp fun _ ⟨hf, hc⟩ => ⟨by rw [hg.intrinsics]; exact hf.grows hg, hc⟩,
-    h.intrinsicCalls⟩
+    h.intrinsicCalls,
+    fun m hm => by rw [hg.intrinsics]; exact (h.callbackMethods m hm).grows hg⟩
 
 
 end JS.Types

@@ -8,7 +8,8 @@ The types the typing layer gives the global bindings and the methods of arrays a
 admits. Each is a contract on the realm's built-in (see `JS.Realm`): called with arguments of
 the parameter types, it returns a value of the result type or throws, and it never reaches an
 unmodelled case. Array methods that shrink an array are not admitted, so that bounds facts
-survive calls.
+survive calls. The callback methods of arrays call typed functions back, so their contracts hold
+where those calls are safe.
 -/
 
 namespace JS.Types
@@ -82,6 +83,27 @@ def arrayMethod (t : Ty) (ro : Bool) : String → Option Ty
   | "includes" => some (.fn [] (.array t true) [t, optNumber] none .boolean)
   | _ => none
 
+/-- The callback a callback method of an array with elements of type `t` passes each element,
+its index and the array, its receiver being any value. -/
+def elemCallback (t res : Ty) : Ty := .fn [] .unknown [t, .nat, .array t true] none res
+
+/-- The type parameter of `map`, which no TypeScript name is. -/
+def mapVar : String := "%U"
+
+/-- The type of a method of an array with elements of type `t` that calls a typed function for its
+elements in order: `forEach`, `some`, `every`, `find`, `findIndex`, `filter` and `map`. -/
+def arrayCallbackMethod (t : Ty) : String → Option Ty
+  | "forEach" => some (.fn [] (.array t true) [elemCallback t .unknown] none .undefined)
+  | "some" | "every" => some (.fn [] (.array t true) [elemCallback t .unknown] none .boolean)
+  | "find" => some (.fn [] (.array t true) [elemCallback t .unknown] none (.union [t, .undefined]))
+  | "findIndex" => some (.fn [] (.array t true) [elemCallback t .unknown] none .number)
+  | "filter" => some (.fn [] (.array t true) [elemCallback t .unknown] none (.array t false))
+  | "map" => some (.fn [mapVar] (.array t true) [elemCallback t (.var mapVar)] none (.array (.var mapVar) false))
+  | _ => none
+
+/-- The names of the callback methods. -/
+def callbackMethodNames : List String := ["forEach", "some", "every", "find", "findIndex", "filter", "map"]
+
 /-- The type of a method of a string. `replace` and `replaceAll` replace strings by strings; case
 conversion is not admitted, since the semantics converts only ASCII strings. -/
 def stringMethod : String → Option Ty
@@ -106,11 +128,12 @@ def stringMethodNames : List String :=
     "concat", "replace", "replaceAll"]
 
 /-- The type of a method called on a value of type `t`: a function-typed property of an object
-type, an admitted array or string method, or a static method of an intrinsic object. -/
+type, an admitted array or string method, a callback method of an array, or a static method of an
+intrinsic object. -/
 def methodTy (t : Ty) (m : String) : Option Ty :=
   match t with
-  | .array e ro => arrayMethod e ro m
-  | .tuple ts _ => arrayMethod (Ty.ofMembers ts) true m
+  | .array e ro => (arrayMethod e ro m).or (arrayCallbackMethod e m)
+  | .tuple ts _ => (arrayMethod (Ty.ofMembers ts) true m).or (arrayCallbackMethod (Ty.ofMembers ts) m)
   | .string | .lit (.str _) => stringMethod m
   | .intrinsic n _ =>
     match (intrinsicMembers n).lookup m with

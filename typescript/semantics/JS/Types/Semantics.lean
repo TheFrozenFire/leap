@@ -417,7 +417,8 @@ def BuiltinOK (name : String) (F : Ty) : Prop :=
 
 /-- The library as its types say: a typed realm whose built-in functions typed code can reach
 satisfy their contracts, the array and string methods the library admits for every element
-type, and the intrinsic objects their call signatures. -/
+type, the intrinsic objects their call signatures, and `Array.prototype` holds the callback
+methods, whose contracts depend on the safety of the calls they make. -/
 structure LibraryOK (W : StoreTy) (s : State) : Prop extends RealmOK W s where
   builtins : ∀ l name F, W.objs l = some (.builtin name F) → BuiltinOK name F
   arrayMethods : ∀ t ro m F, arrayMethod t ro m = some F →
@@ -425,6 +426,8 @@ structure LibraryOK (W : StoreTy) (s : State) : Prop extends RealmOK W s where
   stringMethods : ∀ m F, stringMethod m = some F →
     ∃ b, MethodAt W s s.intrinsics.stringPrototype m b ∧ BuiltinOK b F
   intrinsicCalls : ∀ name F, intrinsicTy name = .intrinsic name (some F) → BuiltinOK name F
+  callbackMethods : ∀ m ∈ callbackMethodNames,
+    MethodAt W s s.intrinsics.arrayPrototype m ("Array.prototype." ++ m)
 
 /-- A function object behaves as its type says when called through the interpreter, for every
 valid argument and receiver of the parameter types and closed type arguments, in every later
