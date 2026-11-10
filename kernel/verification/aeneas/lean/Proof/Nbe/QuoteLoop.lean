@@ -94,7 +94,7 @@ theorem quote_loop_body (W : World) (names : verified_arena.Arena env.NameKey)
                   ⟨fun _ _ h => wx3.node _ _ (wx2.node _ _ h),
                     fun _ _ h => wx3.level _ _ (wx2.level _ _ h),
                     fun _ _ h => wx3.decl _ _ (wx2.decl _ _ h),
-                    wx3.known.trans wx2.known, wx3.natOp.trans wx2.natOp,
+                    wx3.known.trans wx2.known, fun n h => (wx3.natOp n (wx2.toWorldExtends.classIs h)).trans (wx2.natOp n h),
                     fun _ h => wx3.authorized _ (wx2.authorized _ h)⟩)
                   (Inductive.inv_closed hi1) (Terms.readingExtends_trans st2.reading st3.reading) (hf2.trans hf3)) spine⟩
         | Proj n i =>

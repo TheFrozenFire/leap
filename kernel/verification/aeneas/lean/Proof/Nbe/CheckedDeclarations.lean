@@ -131,7 +131,7 @@ def CheckedConstructorType.mono {target target' parameters term}
       fun _ _ h => extension.level _ _ (certificate.sourceExtends.level _ _ h),
       fun _ _ h => extension.decl _ _ (certificate.sourceExtends.decl _ _ h),
       extension.known.trans certificate.sourceExtends.known,
-      extension.natOp.trans certificate.sourceExtends.natOp,
+      fun n h => (extension.natOp n (certificate.sourceExtends.classIs h)).trans (certificate.sourceExtends.natOp n h),
       fun _ h => extension.authorized _ (certificate.sourceExtends.authorized _ h)⟩
 
 /-- A definition value is fully inferred and its inferred type converts, in either cache orientation, to the evaluation of its declared type in the same frame. -/
@@ -199,7 +199,7 @@ def CheckedDefinitionValue.mono {target target' parameters term declaredType}
       fun _ _ h => extension.level _ _ (certificate.sourceExtends.level _ _ h),
       fun _ _ h => extension.decl _ _ (certificate.sourceExtends.decl _ _ h),
       extension.known.trans certificate.sourceExtends.known,
-      extension.natOp.trans certificate.sourceExtends.natOp,
+      fun n h => (extension.natOp n (certificate.sourceExtends.classIs h)).trans (certificate.sourceExtends.natOp n h),
       fun _ h => extension.authorized _ (certificate.sourceExtends.authorized _ h)⟩
 
 /-- Every installed safe definition's full inference and recorded conversion to its declared type hold in the current world at its formal universe parameters. -/
