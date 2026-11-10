@@ -82,12 +82,6 @@ def character (name : _root_.String) (call : CallFn) (this : Value) (args : List
         return .number (.ofNat (65536 + (c - 55296) * 1024 + next.toNat - 56320))
   return .number (.ofNat c)
 
-/-- IsRegExp (§7.2.6); objects with [[RegExpMatcher]] are not in the subset. -/
-def isRegExp (call : CallFn) (v : Value) : M Bool := do
-  let .object l := v | return false
-  let matcher ← getProp call l (.ofWellKnown .match)
-  pure (matcher != .undefined && toBoolean matcher)
-
 /-- Search UTF-16 code units at or beyond a clamped position, or backwards from it. -/
 def findPosition (backward : Bool) (s needle : JSString) (pos : Nat) : Option Nat := Id.run do
   let mut found : Option Nat := none
@@ -110,7 +104,7 @@ def searchResult (name : _root_.String) (s needle : JSString) (pos : Nat) : Valu
 def search (name : _root_.String) (call : CallFn) (this : Value) (args : List Value) : M Value := do
   let s ← receiver call this
   if ["includes", "startsWith", "endsWith"].contains name then
-    if ← isRegExp call (arg args 0) then
+    if ← RegExp.isRegExp call (arg args 0) then
       throwError .type "First argument must not be a regular expression"
   let needle ← toJSString call (arg args 0)
   let raw ← toNumber call (arg args 1)
@@ -186,6 +180,80 @@ def split (call : CallFn) (this : Value) (args : List Value) : M Value := do
     result := result ++ [.string ⟨s.units.drop start⟩]
   return .object (← allocArray result)
 
+/-- StringIndexOf (§6.1.4.1). -/
+def stringIndexOf (s search : JSString) (fromIndex : Nat) : Option Nat :=
+  if search.length = 0 && fromIndex ≤ s.length then some fromIndex
+  else (List.range (s.length + 1 - fromIndex)).map (· + fromIndex) |>.find? (matchesAt s search ·)
+
+/-- The method of a well-known symbol of a value that is neither undefined nor null, if it has
+one (steps 2 of match, matchAll, replace, replaceAll, search and split, §22.1.3). -/
+def symbolMethod (call : CallFn) (v : Value) (sym : WellKnownSymbol) : M (Option Value) := do
+  if v matches .undefined | .null then return none
+  let m ← getMethod call v (.ofWellKnown sym)
+  pure (if m matches .undefined then none else some m)
+
+/-- match and search (§22.1.3.13, §22.1.3.21): the regular expression's @@match or @@search
+method, or that of a new RegExp. -/
+def matchOrSearch (sym : WellKnownSymbol) (call : CallFn) (this : Value) (args : List Value) : M Value := do
+  if this == .undefined || this == .null then throwError .type "Nullish String receiver"
+  if let some m ← symbolMethod call (arg args 0) sym then return ← call m (arg args 0) [this]
+  let s ← toJSString call this
+  let rx ← RegExp.regExpCreate call (arg args 0) .undefined
+  callValue call (← getV call rx (.ofWellKnown sym)) rx [.string s]
+
+/-- Steps 2.a to 2.b of matchAll and replaceAll (§22.1.3.14, §22.1.3.20): a regular expression
+argument must have the `g` flag. -/
+def requireGlobal (call : CallFn) (v : Value) : M Unit := do
+  unless v matches .undefined | .null do
+    if ← RegExp.isRegExp call v then
+      let .object l := v | pure ()
+      let flags ← getProp call l (.ofString "flags")
+      if flags matches .undefined | .null then throwError .type "RegExp flags are undefined or null"
+      unless RegExp.hasFlag (← toJSString call flags) 'g' do
+        throwError .type "A RegExp argument must have the g flag"
+
+/-- matchAll (§22.1.3.14). -/
+def matchAll (call : CallFn) (this : Value) (args : List Value) : M Value := do
+  if this == .undefined || this == .null then throwError .type "Nullish String receiver"
+  requireGlobal call (arg args 0)
+  if let some m ← symbolMethod call (arg args 0) .matchAll then return ← call m (arg args 0) [this]
+  let s ← toJSString call this
+  let rx ← RegExp.regExpCreate call (arg args 0) (.string (ofString "g"))
+  callValue call (← getV call rx (.ofWellKnown .matchAll)) rx [.string s]
+
+/-- replace and replaceAll (§22.1.3.19, §22.1.3.20) of a string pattern, at its first or every
+occurrence. -/
+def replace (all : Bool) (call : CallFn) (this : Value) (args : List Value) : M Value := do
+  if this == .undefined || this == .null then throwError .type "Nullish String receiver"
+  let searchValue := arg args 0
+  let replaceValue := arg args 1
+  if all then requireGlobal call searchValue
+  if let some r ← symbolMethod call searchValue .replace then
+    return ← call r searchValue [this, replaceValue]
+  let string ← toJSString call this
+  let searchString ← toJSString call searchValue
+  let functionalReplace ← isCallable replaceValue
+  let template ← if functionalReplace then pure (ofString "") else toJSString call replaceValue
+  let searchLength := searchString.length
+  let advanceBy := max 1 searchLength
+  let mut positions : Array Nat := #[]
+  let mut position := stringIndexOf string searchString 0
+  for _ in [0:string.length + 2] do
+    let some p := position | break
+    positions := positions.push p
+    position := if all then stringIndexOf string searchString (p + advanceBy) else none
+  let mut endOfLastMatch := 0
+  let mut result := ofString ""
+  for p in positions do
+    let preserved := string.substring endOfLastMatch p
+    let replacement ← if functionalReplace then
+        toJSString call (← call replaceValue .undefined [.string searchString, .number (.ofNat p), .string string])
+      else RegExp.getSubstitution call searchString string p [] .undefined template
+    result := result ++ preserved ++ replacement
+    endOfLastMatch := p + searchLength
+  if positions.isEmpty then return .string string
+  pure (.string (result ++ string.substring endOfLastMatch string.length))
+
 /-- concat (§22.1.3.5) converts arguments left to right. -/
 def concat (call : CallFn) (this : Value) (args : List Value) : M Value := do
   let mut s ← receiver call this
@@ -218,6 +286,8 @@ def methods : List (_root_.String × Nat × (CallFn → Value → List Value →
    ("trim",0,trim true true), ("trimStart",0,trim true false), ("trimEnd",0,trim false true),
    ("padStart",1,pad true), ("padEnd",1,pad false), ("repeat",1,stringRepeat), ("split",2,split),
    ("concat",1,concat), ("toUpperCase",0,changeCase true), ("toLowerCase",0,changeCase false),
+   ("match",1,matchOrSearch .match), ("matchAll",1,matchAll), ("replace",2,replace false),
+   ("replaceAll",2,replace true), ("search",1,matchOrSearch .search),
    ("localeCompare",1,localeOperation true),
    ("toLocaleUpperCase",0,localeOperation false), ("toLocaleLowerCase",0,localeOperation false),
    ("toString",0,fun _ this _ => return .string (← thisStringValue this)),

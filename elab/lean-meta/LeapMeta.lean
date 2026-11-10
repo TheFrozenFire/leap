@@ -119,6 +119,135 @@ open Parser in
 def nativeParser (id : Nat) : Parser :=
   { fn := nativeParserFn id }
 
+/-- Run the command elaborator `cmd` on `stx` in the scope given by `currNamespace`, `openDecls` and `opts`, public as
+the native elaborator's declarations are unless `private`: the environment it leaves and the next macro scope, or the
+error messages. Fresh names start with `namePrefix`. -/
+def runCommand (cmd : Command.CommandElab) (stx : Syntax) (env : Environment) (opts : Options)
+    (mainModule currNamespace : Name) (openDecls : List OpenDecl) (nextMacroScope : Nat) (namePrefix : Name) :
+    IO (Except String (Environment × Nat)) := do
+  let ctx : Command.Context := {
+    fileName := "<leap>", fileMap := default, quotContext? := mainModule, currMacroScope := nextMacroScope,
+    snap? := none, cancelTk? := none }
+  let s : Command.State := { Command.mkState env {} opts with
+    scopes := [{ header := "", opts, currNamespace, openDecls, isPublic := true }]
+    nextMacroScope := nextMacroScope + 1, ngen := { namePrefix } }
+  let r ← ((cmd stx).run ctx |>.run s).toBaseIO
+  match r with
+  | .ok ((), s) =>
+    if s.messages.hasErrors then
+      let msgs ← s.messages.toList.filterMapM fun m =>
+        if m.severity == .error then some <$> m.data.toString else pure none
+      return .error (String.intercalate "\n" msgs)
+    return .ok (s.env, s.nextMacroScope)
+  | .error e => return .error (← e.toMessageData.toString)
+
+/-! Records of what a command adds to extensions, in the format of the term-elab exporter's `meta` records
+(`bench/term-elab/TermElab.lean`), which the engine takes up. -/
+
+def nameToJson (n : Name) : Json :=
+  Json.arr (go n []).toArray
+where
+  go : Name → List Json → List Json
+    | .anonymous, acc => acc
+    | .str p s, acc => go p (Json.str s :: acc)
+    | .num p k, acc => go p ((k : Json) :: acc)
+
+def keyToString : DiscrTree.Key → String
+  | .const n a => s!"const:{n}:{a}"
+  | .fvar .. => "fvar"
+  | .lit (.natVal v) => s!"lit:{v}"
+  | .lit (.strVal v) => s!"lit:{v.quote}"
+  | .star => "*"
+  | .other => "other"
+  | .arrow => "arrow"
+  | .proj s i n => s!"proj:{s}:{i}:{n}"
+
+def scopeOf {α} : ScopedEnvExtension.Entry α → Json × α
+  | .global a => (Json.null, a)
+  | .scoped ns a => (nameToJson ns, a)
+
+def reducibilityToString : ReducibilityStatus → String
+  | .reducible => "reducible"
+  | .semireducible => "semireducible"
+  | .irreducible => "irreducible"
+  | .implicitReducible => "implicitReducible"
+  | .instanceReducible => "instanceReducible"
+
+def record (fields : List (String × Json)) : String :=
+  "{" ++ ",".intercalate (fields.map fun (k, v) => s!"{(Json.str k).compress}:{v.compress}") ++ "}"
+
+/-- The entries `env` adds to scoped extension `ext` beyond those of `env₀`, oldest first. -/
+def newEntries {α β σ} [Inhabited σ] (ext : ScopedEnvExtension α β σ) (env₀ env : Environment) :
+    List (ScopedEnvExtension.Entry α) :=
+  let n₀ := (ext.ext.getState env₀).newEntries.length
+  let l := (ext.ext.getState env).newEntries
+  (l.take (l.length - n₀)).reverse
+
+/-- The simp sets, `norm_cast`'s three simp sets among them. -/
+def simpSets : IO (Array (Name × SimpExtension)) := do
+  let sets := (← simpExtensionMapRef.get).toArray.qsort (fun a b => Name.lt a.1 b.1)
+  return sets ++ #[(`Lean.Meta.NormCast.normCastExt.up, NormCast.normCastExt.up),
+    (`Lean.Meta.NormCast.normCastExt.down, NormCast.normCastExt.down),
+    (`Lean.Meta.NormCast.normCastExt.squash, NormCast.normCastExt.squash)]
+
+/-- The names of the extensions `newRecords` takes records from. -/
+def recordExtensions : IO (Array Name) := do
+  let procs := (← Simp.simprocExtensionMapRef.get).toArray
+  return (← simpSets).map (·.2.ext.name) ++ procs.map (·.2.ext.name) ++
+    #[instanceExtension.ext.name, reducibilityExtraExt.ext.name, reducibilityCoreExt.name, protectedExt.name]
+
+/-- The records of what `env` adds beyond `env₀` to the extensions named `changed`. -/
+def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Array String) := do
+  let mut out := #[]
+  for (attr, ext) in ← simpSets do
+    unless changed.contains ext.ext.name do continue
+    for e in newEntries ext env₀ env do
+      let (scope, e) := scopeOf e
+      match e with
+      | .thm t =>
+        let (n, inv) := match t.origin with
+          | .decl n _ inv => (nameToJson n, inv)
+          | _ => (Json.null, false)
+        let proof := match t.proof with
+          | .const p _ => nameToJson p
+          | _ => Json.null
+        out := out.push <| record [("simp", nameToJson attr), ("thm", n), ("proof", proof),
+          ("levelParams", Json.arr (t.levelParams.map nameToJson)), ("inv", toJson inv),
+          ("keys", toJson (t.keys.map keyToString)), ("priority", t.priority), ("post", toJson t.post),
+          ("perm", toJson t.perm), ("rfl", toJson t.rfl), ("scope", scope)]
+      | .toUnfold n => out := out.push <| record [("simp", nameToJson attr), ("unfold", nameToJson n), ("scope", scope)]
+      | .toUnfoldThms n thms =>
+        out := out.push <| record [("simp", nameToJson attr), ("unfoldThms", nameToJson n),
+          ("thms", Json.arr (thms.map nameToJson)), ("scope", scope)]
+  for (attr, ext) in (← Simp.simprocExtensionMapRef.get).toArray.qsort (fun a b => Name.lt a.1 b.1) do
+    unless changed.contains ext.ext.name do continue
+    for e in newEntries ext env₀ env do
+      let (scope, e) := scopeOf e
+      out := out.push <| record [("simproc", nameToJson e.declName), ("set", nameToJson attr), ("post", toJson e.post),
+        ("keys", toJson (e.keys.map keyToString)), ("scope", scope)]
+  if changed.contains instanceExtension.ext.name then
+    for e in newEntries instanceExtension env₀ env do
+      let (scope, e) := scopeOf e
+      let some n := e.globalName? | continue
+      let cls := match (e.keys[0]? : Option DiscrTree.Key) with | some (.const c _) => nameToJson c | _ => Json.null
+      out := out.push <| record [("instance", nameToJson n), ("class", cls), ("priority", e.priority),
+        ("synthOrder", toJson e.synthOrder), ("scope", scope), ("keys", toJson (e.keys.map keyToString))]
+  if changed.contains reducibilityExtraExt.ext.name then
+    for e in newEntries reducibilityExtraExt env₀ env do
+      let (scope, (n, status)) := scopeOf e
+      out := out.push <| record [("reducibility", nameToJson n), ("status", reducibilityToString status), ("scope", scope)]
+  if changed.contains reducibilityCoreExt.name then
+    let old := reducibilityCoreExt.getState env₀
+    for (n, status) in (reducibilityCoreExt.getState env).toList do
+      if old.find? n != some status then
+        out := out.push <| record [("reducibility", nameToJson n), ("status", reducibilityToString status), ("scope", Json.null)]
+  if changed.contains protectedExt.name then
+    let old := protectedExt.getState env₀
+    for n in (protectedExt.getState env).toList do
+      unless old.contains n do
+        out := out.push <| record [("protected", nameToJson n)]
+  return out
+
 /-- This file's text as it was built, which the meta layer checks against the text it was compiled with. -/
 def sourceText : String := include_str "LeapMeta.lean"
 

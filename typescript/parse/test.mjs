@@ -10,6 +10,7 @@ import { translateTyped } from './typed.ts';
 import { serialize, serializeString, numberBits } from './serialize.mjs';
 
 const moduleOf = file => translateModule(file).module;
+const units = s => Array.from(s, c => c.charCodeAt(0));
 
 const here = dirname(fileURLToPath(import.meta.url));
 const corpus = resolve(here, '../semantics/test/programs');
@@ -28,7 +29,7 @@ function tags(value, result) {
 
 test('corpus covers every syntax constructor and operator, and Lean decodes every module', () => {
   const found = new Set();
-  const names = [corpus, join(corpus, 'classes'), join(corpus, 'generators'), join(corpus, 'async')].flatMap(dir => readdirSync(dir).filter(f => /\.(js|ts)$/.test(f)).map(f => join(dir, f)));
+  const names = [corpus, join(corpus, 'classes'), join(corpus, 'generators'), join(corpus, 'async'), join(corpus, 'regexp')].flatMap(dir => readdirSync(dir).filter(f => /\.(js|ts)$/.test(f)).map(f => join(dir, f)));
   assert.ok(names.length >= 60);
   for (const name of names) {
     const ast = translate(name);
@@ -40,7 +41,7 @@ test('corpus covers every syntax constructor and operator, and Lean decodes ever
       assert.equal(result.stdout, 'out-of-fuel\n', name);
     });
   }
-  for (const tag of `class classDecl superMember superIndex superCall optionalChain method field get set classConstructor normal arrow num str bool null undefined template ident this array object function unary binary logical cond assign update member index call new seq expr spread hole init lit computed default mk decl funDecl block empty if while doWhile for forOf return break continue throw try labeled switch neg plus not bitNot typeof void add sub mul div rem exp lt gt le ge strictEq strictNe looseEq looseNe bitAnd bitOr bitXor shl sar shr instanceof in and or nullish var let const generator generatorMethod async asyncArrow asyncMethod yield yieldStar await`.split(' ')) {
+  for (const tag of `class classDecl superMember superIndex superCall optionalChain method field get set classConstructor normal arrow num str bool null undefined template ident this array object function unary binary logical cond assign update member index call new seq expr spread hole init lit computed default mk decl funDecl block empty if while doWhile for forOf return break continue throw try labeled switch neg plus not bitNot typeof void add sub mul div rem exp lt gt le ge strictEq strictNe looseEq looseNe bitAnd bitOr bitXor shl sar shr instanceof in and or nullish var let const generator generatorMethod async asyncArrow asyncMethod yield yieldStar await regexp`.split(' ')) {
     assert.ok(found.has(tag), `missing constructor/operator ${tag}`);
   }
 });
@@ -67,6 +68,23 @@ test('binary64 and UTF-16 literals preserve engine values', () => {
   assert.deepEqual(elements[6].args[0].args[0], [[97], [98]]);
 });
 
+test('regular expression literals keep their source text, and Lean rejects their early errors', () => {
+  const ast = fixture('js', 'export function main() { return [/a\\/[/]\\u{61}/giu, /(?<x>)/]; }', moduleOf);
+  const [first, second] = ast.body[0].args[1].args[3][0].args[0].args[0].map(e => e.args[0]);
+  assert.deepEqual(first, { tag: 'regexp', args: [[...'a\\/[/]\\u{61}'].map(c => c.charCodeAt(0)), [...'giu'].map(c => c.charCodeAt(0))] });
+  assert.deepEqual(second.args[1], []);
+  // Both frontends reject these literals too: Node's syntax check for JavaScript, TypeScript's for TypeScript.
+  for (const [pattern, flags] of [['(', ''], ['a', 'gg'], ['[b-a]', ''], ['(?<x>a)(?<x>b)', ''], ['\\k<y>(?<x>a)', ''], ['a{2,1}', ''], ['\\2(a)', 'u'], ['[\\w-a]', 'u'], ['[^\\p{RGI_Emoji}]', 'v']]) {
+    const literal = { tag: 'regexp', args: [units(pattern), units(flags)] };
+    const module = { body: [{ tag: 'expr', args: [literal] }], requests: [], imports: [], exports: [], indirectExports: [], starExports: [] };
+    fixture('json', JSON.stringify({ modules: [{ file: 'a.js', module, resolved: [] }] }), file => {
+      const result = spawnSync(runner, [file, 'main', '0'], { encoding: 'utf8' });
+      assert.equal(result.status, 1, pattern);
+      assert.match(result.stderr, /invalid regular expression/, pattern);
+    });
+  }
+});
+
 test('undefined is a literal only when it denotes the realm binding', () => {
   const global = moduleOf(join(corpus, 'global_undefined.js'));
   const shadow = moduleOf(join(corpus, 'shadow_undefined.js'));
@@ -91,7 +109,7 @@ test('strict TypeScript checking and type erasure', () => {
 test('unsupported syntax and ECMAScript early errors have source locations', () => {
   for (const source of [
     'async function* f() {}', 'const o = { async *m() {} };',
-    'delete x.a;', 'const x = /a/;',
+    'delete x.a;',
     'import x from "x";', 'export * from "x";', 'export {x} from "x";', 'import "./missing.js";',
     'import x = require("x");', 'for (const x in {}) {}', 'for await (const x of []) {}',
     'let x; x &&= true;', 'let x; x ||= true;', 'let x; x ??= true;',
