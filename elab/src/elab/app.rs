@@ -40,6 +40,11 @@ pub struct ElabSaved<C: Core> {
     synth: super::Synth,
     level_names: usize,
     next_param_idx: u32,
+    /// The auxiliary declarations, the aux lemma cache and the info they changed: Lean's environment, which `restore`
+    /// rolls back (the declaration name generator stays advanced).
+    aux_decls: usize,
+    aux_lemmas: usize,
+    aux_restore: usize,
 }
 
 struct AppState {
@@ -67,6 +72,9 @@ impl<C: Core> Elab<C> {
             synth: self.synth.clone(),
             level_names: self.level_names.len(),
             next_param_idx: self.next_param_idx,
+            aux_decls: self.aux_decls.len(),
+            aux_lemmas: self.module_aux_lemmas.len(),
+            aux_restore: self.aux_restore.len(),
         }
     }
     pub fn restore_elab(&mut self, s: &ElabSaved<C>) {
@@ -75,6 +83,12 @@ impl<C: Core> Elab<C> {
         self.synth = s.synth.clone();
         self.level_names.truncate(s.level_names);
         self.next_param_idx = s.next_param_idx;
+        self.aux_decls.truncate(s.aux_decls);
+        self.module_aux_lemmas.truncate(s.aux_lemmas);
+        while self.aux_restore.len() > s.aux_restore {
+            let r = self.aux_restore.pop().expect("an entry past the saved length");
+            self.undo_aux(r);
+        }
     }
 
     // Entry points.
@@ -493,6 +507,11 @@ impl<C: Core> Elab<C> {
     fn auto_param(&self, d: Expr) -> bool {
         let (f, args) = self.m.st_ref().app_args(d);
         self.m.st_ref().const_name(f) == Some(self.m.k().auto_param) && args.len() == 2
+    }
+    /// Lean's `getAutoParamTactic?` when the tactic is a constant: the constant of `autoParam T c`.
+    pub(super) fn auto_param_tactic(&self, d: Expr) -> Option<Name> {
+        let (f, args) = self.m.st_ref().app_args(d);
+        if self.m.st_ref().const_name(f) == Some(self.m.k().auto_param) && args.len() == 2 { self.m.st_ref().const_name(args[1]) } else { None }
     }
 
     fn resolve_lval(&mut self, e: Expr, lval: &LVal, has_args: bool) -> R<(Expr, LRes)> {

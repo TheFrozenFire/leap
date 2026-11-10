@@ -5,7 +5,7 @@ import JS.Types.Metatheory.Strings
 namespace JS.Types
 
 def ObjTy.typeofTag : ObjTy → String
-  | .function _ | .builtin _ _ => "function"
+  | .function _ | .builtin _ _ | .intrinsic _ => "function"
   | _ => "object"
 
 theorem sub_view_typeof {d : ObjTy} {t : Ty} {tag : String}
@@ -29,6 +29,9 @@ theorem sub_view_typeof {d : ObjTy} {t : Ty} {tag : String}
     obtain ⟨a, r, ps, rest, res, rfl⟩ := hf F (.inr ⟨name, rfl⟩)
     cases t <;> try (solve | simp_all [Ty.typeofTag, ObjTy.typeofTag])
     all_goals simp_all [Ty.typeofTag, ObjTy.view, sub.eq_def]
+  | intrinsic name =>
+    rcases ObjTy.intrinsic_view_sub hs with rfl | ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, _, _, _, _, rfl⟩ <;>
+      simp_all [Ty.typeofTag, ObjTy.typeofTag]
 
 private theorem typeOf_object {s : State} {l : Loc} {o : Obj} (ho : s.obj? l = some o) :
     (typeOf (.object l)).run s =
@@ -100,6 +103,7 @@ private theorem ObjOK.typeof {W : StoreTy} {s : State} {l : Loc} {o : Obj} {d : 
     have hk := hok.2
     cases he : o.kind <;> simp_all [ObjTy.typeofTag]
   | builtin name F => simp [ObjTy.typeofTag, hok.2]
+  | intrinsic name => simp [ObjTy.typeofTag, hok.1]
 
 /-- A type with a fixed typeof tag agrees with the reference semantics. -/
 theorem ValueHasType.typeofTag {W : StoreTy} {s : State} {v : Value} {t : Ty} {tag : String}
@@ -125,7 +129,7 @@ theorem ValueHasType.typeofTag {W : StoreTy} {s : State} {v : Value} {t : Ty} {t
     | bool b => subst v; cases ht; rfl
     | str str => subst v; cases ht; rfl
     | num n => obtain ⟨m, rfl, _⟩ := hv; cases ht; rfl
-  | array _ _ | tuple _ _ | object _ | fn _ _ _ _ _ =>
+  | array _ _ | tuple _ _ | object _ | fn _ _ _ _ _ | intrinsic _ _ =>
     obtain ⟨l, d, he, hw, hst⟩ := hv
     exact ref l d hw hst he
 

@@ -1,6 +1,7 @@
 //! The term elaborator: Lean's `TermElabM` on the engine.
 pub mod ac;
 pub mod app;
+pub mod axiom_example;
 mod auto_param;
 pub mod binders;
 pub mod command;
@@ -10,10 +11,13 @@ pub mod congr;
 pub mod conv;
 pub mod decl;
 pub mod deriving;
+pub mod do_elab;
 pub mod dep_rw;
 pub mod elim;
 pub mod ext;
+pub mod ext_attr;
 pub mod goal;
+pub mod grind_attr;
 pub mod induction;
 pub mod initialize;
 pub mod instances;
@@ -24,6 +28,7 @@ pub mod pattern_vars;
 pub mod meta_cases;
 pub mod native_macros;
 pub mod norm_cast;
+pub mod norm_cast_attr;
 pub mod kinds;
 pub mod lean_meta;
 pub mod notation;
@@ -41,6 +46,7 @@ pub mod structinst;
 pub mod syntax_cmds;
 pub mod tactic;
 pub mod tactic_basic;
+pub mod unsafe_partial;
 
 use crate::core::Core;
 use crate::expr::{E, Expr, BI};
@@ -77,6 +83,8 @@ pub struct Scope {
     pub local_red: Vec<(Name, crate::info::Red)>,
     /// An enclosing `@[expose] section`: its definitions' bodies are exported.
     pub expose: bool,
+    /// An enclosing `public section` (Lean's `Scope.isPublic`): in a `module` file, its declarations are public.
+    pub public: bool,
     /// The `variable`s in scope.
     pub vars: Vec<decl::Var>,
     /// The `set_option`s in force, in order, over the project's options (Lean's `Scope.opts`).
@@ -93,8 +101,9 @@ pub enum SynthKind {
     TypeClass,
     Coe { e: Expr, expected: Expr },
     Postponed { stx: Syntax, lctx: Ctx },
-    /// A `by` block: its tactic sequence and the local context it was written in.
-    Tactic { stx: Syntax, lctx: Ctx },
+    /// A `by` block: its tactic sequence, the local context it was written in and the declaration it belongs to
+    /// (Lean's `SavedContext`, whose `declName?` `decl_name%` reads).
+    Tactic { stx: Syntax, lctx: Ctx, decl_name: Name },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -126,6 +135,11 @@ pub struct Elab<C: Core> {
     pub in_file: bool,
     /// The subobject fields of the structure being elaborated (`toP`, `P`), in `extends` order.
     pub struct_subobjects: Vec<(Name, Name)>,
+    /// The default values of the structure being elaborated, by field (`addDefaults`): over the fields' locals
+    /// while its constructor is elaborated, then closed over its parameters.
+    pub struct_defaults: Vec<(Name, Expr)>,
+    /// The auto-param tactics of the structure being elaborated, by field: their `S.x._autoParam` constants.
+    pub struct_auto_params: Vec<(Name, Name)>,
     /// The short name of the declaration being elaborated (Lean's `shortDeclName`), for recursive calls.
     pub decl_short: Name,
     /// The enclosing scopes, outermost first.
@@ -175,6 +189,8 @@ pub struct Elab<C: Core> {
     pub named_mvars: Vec<(Name, Expr)>,
     /// Terms embedded in syntax by `leap.exprStx` nodes.
     pub expr_stx: Vec<Expr>,
+    /// The elaborators `elabToSyntax%` nodes stand for (Lean's `fixedTermElabs`).
+    pub fixed_elabs: Vec<do_elab::FixedElab<C>>,
     /// Inside `withAutoBoundImplicit` with `autoImplicit` on: the implicit locals bound so far.
     pub auto_bound: Option<Vec<Expr>>,
     /// Inside `withAutoBoundImplicit`: the errors of the unknown identifiers this pass elaborated as
@@ -194,7 +210,7 @@ pub struct Elab<C: Core> {
     pub module_matchers: Vec<Name>,
     /// The auxiliary lemmas the module made before the current declaration (Lean's module-local `auxLemmasExt`),
     /// from the corpus line, then the current declaration's.
-    pub module_aux_lemmas: Vec<Name>,
+    pub module_aux_lemmas: Vec<AuxLemma>,
     /// The structural and well-founded recursive definitions the file made (Lean's `Structural.eqnInfoExt` and
     /// `WF.eqnInfoExt`), under each function of their clique.
     pub(in crate::elab) rec_eqn_infos: rustc_hash::FxHashMap<Name, std::rc::Rc<predef::fun_ind::RecEqnInfo>>,
@@ -232,6 +248,8 @@ impl<C: Core> Elab<C> {
             new_entries: Vec::new(),
             in_file: false,
             struct_subobjects: Vec::new(),
+            struct_defaults: Vec::new(),
+            struct_auto_params: Vec::new(),
             decl_short: Name::ANON,
             effects: command::CommandEffects::default(),
             parser_view: None,
@@ -254,6 +272,7 @@ impl<C: Core> Elab<C> {
             depth: 0,
             named_mvars: Vec::new(),
             expr_stx: Vec::new(),
+            fixed_elabs: Vec::new(),
             auto_bound: None,
             auto_bound_sorries: Vec::new(),
             unknown_dotted: None,
@@ -278,14 +297,19 @@ impl<C: Core> Elab<C> {
         }
     }
 
+    /// Undoes an auxiliary declaration's change to the matcher or reducibility info.
+    fn undo_aux(&mut self, r: decl::AuxRestore) {
+        match r {
+            decl::AuxRestore::Matcher(n, Some(mi)) => drop(self.m.info_mut().matchers.insert(n, mi)),
+            decl::AuxRestore::Matcher(n, None) => drop(self.m.info_mut().matchers.remove(&n)),
+            decl::AuxRestore::Red(n, Some(r)) => drop(self.m.info_mut().red.insert(n, r)),
+            decl::AuxRestore::Red(n, None) => drop(self.m.info_mut().red.remove(&n)),
+        }
+    }
+
     pub fn reset(&mut self) {
         for r in std::mem::take(&mut self.aux_restore).into_iter().rev() {
-            match r {
-                decl::AuxRestore::Matcher(n, Some(mi)) => drop(self.m.info_mut().matchers.insert(n, mi)),
-                decl::AuxRestore::Matcher(n, None) => drop(self.m.info_mut().matchers.remove(&n)),
-                decl::AuxRestore::Red(n, Some(r)) => drop(self.m.info_mut().red.insert(n, r)),
-                decl::AuxRestore::Red(n, None) => drop(self.m.info_mut().red.remove(&n)),
-            }
+            self.undo_aux(r);
         }
         self.m.reset();
         // A file's declaration elaborates with its scope's options.
@@ -304,6 +328,7 @@ impl<C: Core> Elab<C> {
         self.errors.clear();
         self.named_mvars.clear();
         self.expr_stx.clear();
+        self.fixed_elabs.clear();
         self.auto_bound = None;
         self.auto_bound_sorries.clear();
         self.unknown_dotted = None;
@@ -499,13 +524,15 @@ impl<C: Core> Elab<C> {
                     r => r,
                 }
             }
-            SynthKind::Tactic { stx, lctx } => {
+            SynthKind::Tactic { stx, lctx, decl_name } => {
                 if !self.run_tactics {
                     return Ok(false);
                 }
                 let saved = self.m.lctx();
                 self.m.set_lctx(lctx);
+                let saved_name = std::mem::replace(&mut self.decl_name, decl_name);
                 let r = self.run_tactic(id, &stx);
+                self.decl_name = saved_name;
                 self.m.set_lctx(saved);
                 r.map(|()| true)
             }
@@ -1240,13 +1267,12 @@ impl<C: Core> Elab<C> {
             return Ok(self.m.st().lv.add_offset(l, v));
         }
         if k == kk.level_max || k == kk.level_imax {
-            let args = stx.arg(1);
-            let mut ls = Vec::new();
-            for a in args.args() {
-                ls.push(self.elab_level(a)?);
-            }
-            let mut r = *ls.last().ok_or(Ex::Error("max".into()))?;
-            for &l in ls.iter().rev().skip(1) {
+            // Right to left, as Lean's `foldrM` from the last argument: auto-bound universes are bound in that order.
+            let args = stx.arg(1).args().to_vec();
+            let (last, rest) = args.split_last().ok_or(Ex::Error("max".into()))?;
+            let mut r = self.elab_level(last)?;
+            for a in rest.iter().rev() {
+                let l = self.elab_level(a)?;
                 r = if k == self.k.level_max { self.m.st().lv.max(l, r) } else { self.m.st().lv.imax(l, r) };
             }
             return Ok(r);
@@ -1407,4 +1433,13 @@ fn expand_coe_go<C: Core>(m: &mut C, e: Expr, depth: u32) -> Expr {
         }
         _ => e,
     }
+}
+
+/// An entry of Lean's `auxLemmasExt`: the lemma and its key's flags besides the statement, whether it was made outside
+/// the exporting context and whether it was to be tagged `@[defeq]`.
+#[derive(Clone, Copy)]
+pub struct AuxLemma {
+    pub name: Name,
+    pub private: bool,
+    pub defeq: bool,
 }

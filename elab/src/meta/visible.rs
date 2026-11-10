@@ -55,11 +55,16 @@ impl Meta {
     /// kernel checks it at once, and its types with the kernel's flags, its constructors and the kernel's recursors
     /// (their binders named as Lean's kernel names them) are added as `add_const` adds constants. Errs without a
     /// kernel, and with the kernel's error.
+    /// The module's constants before the block are declared first, as Lean's `addDecl` has checked them at their
+    /// commands.
     pub fn declare_inductive(&mut self, block: &[Const], export: Exported) -> Result<(), String> {
         let kernel = self.kernel.as_mut().ok_or("no kernel")?;
+        let before: Vec<Const> = self.kernel_pending.iter().filter_map(|&n| self.env.get(n).cloned()).collect();
+        kernel.check(&self.st, &before.iter().collect::<Vec<_>>())?;
         for c in kernel.inductive(&mut self.st, block)? {
             self.add_const(c, export);
         }
+        self.kernel_pending.clear();
         Ok(())
     }
     pub fn add_const(&mut self, c: Const, export: Exported) {
@@ -77,11 +82,36 @@ impl Meta {
             k => k,
         };
         let c = Const { ty, kind, ..c };
+        if self.kernel.is_some() {
+            self.kernel_pending.push(c.name);
+        }
         let i = self.env.push(c.clone());
         if let Some(modules) = &mut self.modules {
             let m = modules.current.expect("add_const outside a module");
             modules.push_const(m, i, &c, export);
         }
+    }
+    /// Take up `c`, a constant the current module realizes, as the environment's constant of its name when another
+    /// module added an identical one (Lean merges such realizations on import), exported as `export`: whether it
+    /// did. Identical: the same universe parameters, type and kind, and value but for a theorem's.
+    pub fn adopt_const(&mut self, c: &Const, export: Exported) -> bool {
+        let Some((i, k)) = self.env.get_indexed(c.name) else { return false };
+        let k = k.clone();
+        let st = &mut self.st;
+        let mut persist = |e: Expr| st.persist(e).expect("the persistent segment is full");
+        let same_value = match (&c.kind, &k.kind) {
+            (Kind::Thm { .. }, Kind::Thm { .. }) | (Kind::Axiom, Kind::Axiom) => true,
+            (Kind::Def { value: a, hints: h }, Kind::Def { value: b, hints: g }) => h == g && persist(*a) == *b,
+            (Kind::Opaque { value: a }, Kind::Opaque { value: b }) => persist(*a) == *b,
+            _ => false,
+        };
+        if !same_value || c.lparams != k.lparams || c.unsafe_ != k.unsafe_ || persist(c.ty) != k.ty {
+            return false;
+        }
+        let Some(modules) = &mut self.modules else { return false };
+        let m = modules.current.expect("adopt_const outside a module");
+        modules.adopt(m, i, &k, export);
+        true
     }
     /// Take up a record of `TermElab.lean meta` (an attribute, an instance, reducibility, …) that the current
     /// module adds (Lean's `modifyEnv` on an extension), for the rest of the run: in force at once, with the caches
@@ -117,6 +147,7 @@ impl Meta {
         let modules = self.modules.as_mut().expect("enter_module without the snapshot's modules");
         let m = modules.index(module).unwrap_or_else(|| panic!("module {} not in the environment", self.st.names.display(module)));
         modules.current = Some(m);
+        self.kernel_pending.clear();
         let visible = modules.visible(m);
         if self.visible.as_ref() == Some(&visible) {
             return;

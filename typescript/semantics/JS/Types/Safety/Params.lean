@@ -27,7 +27,7 @@ theorem ValueHasType.mono_objs {W W' : StoreTy} (hw : ∀ l d, W.objs l = some d
   | .union ms, h => by
     simp only [ValueHasType] at h ⊢
     exact AnyHasType.mono_objs hw ms h
-  | .array .., h | .tuple .., h | .object _, h | .fn .., h => by
+  | .array .., h | .tuple .., h | .object _, h | .fn .., h | .intrinsic .., h => by
     simp only [ValueHasType] at h ⊢
     obtain ⟨l, d, hv, hd, hs⟩ := h
     exact ⟨l, d, hv, hw l d hd, hs⟩
@@ -310,6 +310,15 @@ theorem ObjOK.pop {W : StoreTy} {o : Obj} {d : ObjTy} (himp : ImportsOK W s) (h 
       exact hsh y hy l bs t (hr.unpop hn) hw hm
     | _ => rw [hko] at hk; exact hk.elim
   | builtin name F => exact h
+  | intrinsic name =>
+    refine ⟨h.1, fun m b t hm => ?_, h.2.2⟩
+    obtain ⟨v, w, e, c, hown, hu, hv⟩ := h.2.1 m b t hm
+    refine ⟨v, w, e, c, hown, hu, ?_⟩
+    cases b with
+    | none => exact ValueHasType.mono_objs hobjs t hv
+    | some bn =>
+      obtain ⟨f, rfl, hf⟩ := hv
+      exact ⟨f, rfl, hobjs f _ hf⟩
 
 include hn in
 theorem CellsWF.pop (hc : Logic.CellsWF s) (hclo : ∀ l o c, s.obj? l = some o → o.kind = .closure c → c.env < n) :

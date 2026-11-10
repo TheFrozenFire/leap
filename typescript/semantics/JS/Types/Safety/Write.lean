@@ -141,6 +141,7 @@ theorem setObj_objOK (hl : RealmOK W s) (hne : s.intrinsics.objectPrototype ≠ 
     · exact setObj_closureHasType ho hk
     · exact id
   | builtin name F => exact h
+  | intrinsic name => exact h
 
 include ho hk in
 /-- The write keeps the state typed when the new object agrees with the storage type, if any, and
@@ -244,7 +245,7 @@ theorem Step.setObj_fresh {W W' : StoreTy} {s s' : State} {env : EnvLoc} {sm : S
 section other
 
 variable {W : StoreTy} {s : State} {l : Loc} {o o' : Obj}
-  (ho : s.obj? l = some o) (hb : ∀ b, o.kind ≠ .builtin b)
+  (ho : s.obj? l = some o) (hb : ∀ b, o.kind ≠ .builtin b) (hord : o.kind ≠ .ordinary)
 
 include ho hb in
 theorem MethodAtKey.setObj_other {proto : Loc} {key : PropertyKey} {b : String}
@@ -259,13 +260,13 @@ theorem MethodAtKey.setObj_other {proto : Loc} {key : PropertyKey} {b : String}
   exact ⟨po, w, e, c, f, fo, by rw [setObj_obj?_ne hp]; exact hpo, hown, hu,
     by rw [setObj_obj?_ne hfl]; exact hf, hk, hfs⟩
 
-include ho hb in
-/-- A write to an object other than the library's prototypes and built-in functions keeps the
-realm typed. -/
+include ho hb hord in
+/-- A write to an object other than the library's prototypes, built-in functions and ordinary
+objects keeps the realm typed. -/
 theorem RealmOK.setObj_other (h : RealmOK W s) (hlib : l ∉ libraryObjects s) :
     RealmOK W ({ s with objs := s.objs.set! l o' } : State) := by
   obtain ⟨hgt, hgs, hgb, hobj, harrp, hstrp, hstorage, hprotos, hres,
-    hvalues, hnext, haip, hip, hsvalues, hsnext, hsip, hctor, hnat, hsym⟩ := h
+    hvalues, hnext, haip, hip, hsvalues, hsnext, hsip, hctor, hnat, hsym, herr⟩ := h
   have hne : ∀ p ∈ libraryObjects s, p ≠ l := fun p hp h => hlib (h ▸ hp)
   have hop := hne s.intrinsics.objectPrototype (by simp [libraryObjects])
   have hap := hne s.intrinsics.arrayPrototype (by simp [libraryObjects])
@@ -276,7 +277,7 @@ theorem RealmOK.setObj_other (h : RealmOK W s) (hlib : l ∉ libraryObjects s) :
   refine ⟨hgt, hgs, fun x vt hx => ?_, ?_, ?_, ?_, hstorage, fun l' hl' => by simpa using hprotos l' hl', ?_,
     hvalues.setObj_other ho hb hap, hnext.setObj_other ho hb haip', ?_, ?_,
     hsvalues.setObj_other ho hb hsp, hsnext.setObj_other ho hb hsip', ?_, ?_, fun l' hl' o₂ ho₂ => ?_,
-    fun l' hl' o₂ ho₂ => ?_⟩
+    fun l' hl' o₂ ho₂ => ?_, fun n hn => ?_⟩
   · obtain ⟨b', hb', hv⟩ := hgb x vt hx
     exact ⟨b', setObj_binding.mpr hb', hv⟩
   · obtain ⟨o₁, ho₁, hp₁, hn₁⟩ := hobj
@@ -312,15 +313,20 @@ theorem RealmOK.setObj_other (h : RealmOK W s) (hlib : l ∉ libraryObjects s) :
       · exact hsp
     rw [setObj_obj?_ne hl'l] at ho₂
     exact hsym l' (by simpa using hl') o₂ ho₂
+  · obtain ⟨o₁, ho₁, hk₁, hs₁⟩ := herr n hn
+    have hl₁ : errorPrototypeOf s.intrinsics n ≠ l := by
+      rintro he; rw [he, ho] at ho₁; cases ho₁; exact hord hk₁
+    exact ⟨o₁, by rw [setObj_obj?_ne hl₁]; exact ho₁, hk₁, hs₁⟩
 
-include ho hb in
+include ho hb hord in
 theorem LibraryOK.setObj_other (h : LibraryOK W s) (hlib : l ∉ libraryObjects s) :
     LibraryOK W ({ s with objs := s.objs.set! l o' } : State) :=
-  ⟨h.toRealmOK.setObj_other ho hb hlib, h.builtins,
+  ⟨h.toRealmOK.setObj_other ho hb hord hlib, h.builtins,
     fun t ro m F hm => (h.arrayMethods t ro m F hm).imp fun _ ⟨hf, hc⟩ =>
       ⟨hf.setObj_other ho hb (fun h' => hlib (h' ▸ by simp [libraryObjects])), hc⟩,
     fun m F hm => (h.stringMethods m F hm).imp fun _ ⟨hf, hc⟩ =>
-      ⟨hf.setObj_other ho hb (fun h' => hlib (h' ▸ by simp [libraryObjects])), hc⟩⟩
+      ⟨hf.setObj_other ho hb (fun h' => hlib (h' ▸ by simp [libraryObjects])), hc⟩, h.intrinsicCalls,
+    fun m hm => (h.callbackMethods m hm).setObj_other ho hb (fun h' => hlib (h' ▸ by simp [libraryObjects]))⟩
 
 end other
 

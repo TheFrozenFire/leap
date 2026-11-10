@@ -56,26 +56,33 @@ def runTactic (tac : Tactic.Tactic) (stx : Syntax) (env : Environment) (opts : O
     return .ok (gs, ms.mctx, s.nextMacroScope, String.intercalate "\n" traceMsgs)
   | .error e => return .error (toString e)
 
+/-- What `runTerm` gives: the term with the metavariable context, the next macro scope and the trace messages, or
+that the elaborator postpones or rejects the syntax. -/
+inductive TermResult where
+  | term (e : Expr) (mctx : MetavarContext) (nextMacroScope : Nat) (traces : String)
+  | postponed
+  | unsupported
+
 /-- Run the term elaborator `elabFn` on `stx` with expected type `expectedType?` in the local context `lctx`, its
-pending synthetic metavariables synthesized: the term, the metavariable context, the next macro scope and the trace
-messages, `none` when the elaborator postpones, or the error message. As `runTactic` otherwise. -/
+pending synthetic metavariables synthesized: what `TermResult` says, or the error message. As `runTactic` otherwise. -/
 def runTerm (elabFn : Term.TermElab) (stx : Syntax) (expectedType? : Option Expr) (env : Environment) (opts : Options)
     (traces : List Name) (mainModule currNamespace : Name) (openDecls : List OpenDecl) (lctx : LocalContext)
     (localInstances : LocalInstances) (mctx : MetavarContext) (nextMacroScope : Nat) (namePrefix : Name) :
-    IO (Except String (Option (Expr × MetavarContext × Nat × String))) := do
+    IO (Except String TermResult) := do
   let opts := traces.foldl (fun o c => o.setBool (`trace ++ c) true) (opts.setBool `pp.raw true)
   let coreCtx : Core.Context := {
     fileName := "<leap>", fileMap := default, options := opts, currNamespace, openDecls, maxHeartbeats := 0,
     quotContext := mainModule, currMacroScope := nextMacroScope }
   let coreState : Core.State := { env, nextMacroScope := nextMacroScope + 1, ngen := { namePrefix } }
-  let x : TermElabM (Except Exception (Option Expr)) := do
+  let x : TermElabM (Except Exception (Option Expr ⊕ Unit)) := do
     try
       let e ← elabFn stx expectedType?
       Term.synthesizeSyntheticMVarsNoPostponing
-      return .ok (some (← instantiateMVars e))
+      return .ok (.inl (some (← instantiateMVars e)))
     catch ex =>
       if let .internal id _ := ex then
-        if id == postponeExceptionId then return .ok none
+        if id == postponeExceptionId then return .ok (.inl none)
+        if id == unsupportedSyntaxExceptionId then return .ok (.inr ())
         throw ex
       return .error ex
   let r ← ((x.run' {}).run { lctx, localInstances } { mctx }).toIO coreCtx coreState |>.toBaseIO
@@ -83,7 +90,8 @@ def runTerm (elabFn : Term.TermElab) (stx : Syntax) (expectedType? : Option Expr
   | .ok ((e?, ms), s) =>
     let traceMsgs ← s.traceState.traces.toList.mapM fun t => t.msg.toString
     let e? ← match e? with
-      | .ok e? => pure e?
+      | .ok (.inl e?) => pure e?
+      | .ok (.inr ()) => return .ok .unsupported
       | .error ex =>
         let msg ← ex.toMessageData.toString
         return .error (if traces.isEmpty then msg else msg ++ "\n[traces]\n" ++ String.intercalate "\n" traceMsgs)
@@ -91,7 +99,9 @@ def runTerm (elabFn : Term.TermElab) (stx : Syntax) (expectedType? : Option Expr
       let msgs ← s.messages.toList.filterMapM fun m =>
         if m.severity == .error then some <$> m.data.toString else pure none
       return .error (String.intercalate "\n" msgs)
-    return .ok (e?.map fun e => (e, ms.mctx, s.nextMacroScope, String.intercalate "\n" traceMsgs))
+    return .ok <| match e? with
+      | some e => .term e ms.mctx s.nextMacroScope (String.intercalate "\n" traceMsgs)
+      | none => .postponed
   | .error e => return .error (toString e)
 
 /-- The exception `throwError msg` raises. -/
@@ -158,11 +168,11 @@ def nativeParser (id : Nat) : Parser :=
   { fn := nativeParserFn id }
 
 /-- Run the command elaborator `cmd` on `stx` in the scope given by `currNamespace`, `openDecls` and `opts`, public as
-the native elaborator's declarations are unless `private`: the environment it leaves and the next macro scope, or the
+the native elaborator's declarations are unless `private`: the environment it leaves and the next macro scope, `none` when it rejects the syntax (`unsupportedSyntax`), or the
 error messages. Fresh names start with `namePrefix`. -/
 def runCommand (cmd : Command.CommandElab) (stx : Syntax) (env : Environment) (opts : Options)
     (mainModule currNamespace : Name) (openDecls : List OpenDecl) (nextMacroScope : Nat) (namePrefix : Name) :
-    IO (Except String (Environment × Nat)) := do
+    IO (Except String (Option (Environment × Nat))) := do
   let ctx : Command.Context := {
     fileName := "<leap>", fileMap := default, quotContext? := mainModule, currMacroScope := nextMacroScope,
     snap? := none, cancelTk? := none }
@@ -176,8 +186,11 @@ def runCommand (cmd : Command.CommandElab) (stx : Syntax) (env : Environment) (o
       let msgs ← s.messages.toList.filterMapM fun m =>
         if m.severity == .error then some <$> m.data.toString else pure none
       return .error (String.intercalate "\n" msgs)
-    return .ok (s.env, s.nextMacroScope)
-  | .error e => return .error (← e.toMessageData.toString)
+    return .ok (some (s.env, s.nextMacroScope))
+  | .error e =>
+    if let .internal id _ := e then
+      if id == unsupportedSyntaxExceptionId then return .ok none
+    return .error (← e.toMessageData.toString)
 
 /-! Records of what a command adds to extensions, in the format of the term-elab exporter's `meta` records
 (`bench/term-elab/TermElab.lean`), which the engine takes up. -/
@@ -226,7 +239,9 @@ def simpSets : IO (Array (Name × SimpExtension)) := do
   let sets := (← simpExtensionMapRef.get).toArray.qsort (fun a b => Name.lt a.1 b.1)
   return sets ++ #[(`Lean.Meta.NormCast.normCastExt.up, NormCast.normCastExt.up),
     (`Lean.Meta.NormCast.normCastExt.down, NormCast.normCastExt.down),
-    (`Lean.Meta.NormCast.normCastExt.squash, NormCast.normCastExt.squash)]
+    (`Lean.Meta.NormCast.normCastExt.squash, NormCast.normCastExt.squash),
+    -- `grind`'s normalizer (`@[grind norm]`, `@[grind unfold]`), which is not a simp attribute either.
+    (`Lean.Meta.Grind.normExt, Grind.normExt)]
 
 /-- Whether `n` is an attribute `env`'s imports register: 0 when not, 1 for a simp attribute (a simp set, as
 `getSimpExtension?` finds it), 2 for another. -/
@@ -234,6 +249,128 @@ def attributeKind (env : Environment) (n : Name) : IO Nat := do
   unless isAttribute env n do return 0
   if (← simpExtensionMapRef.get).contains n then return 1
   return 2
+
+/-- The declaration that registers attribute `n` (its `ref`), when `env`'s imports register it. -/
+def attributeRef (env : Environment) (n : Name) : IO (Option Name) :=
+  return (getAttributeImpl env n).toOption.map (·.ref)
+
+/-- Run attribute `attrName`'s handler on `decl` with the attribute's syntax `stx` and kind `kind`, as `runCommand` runs a
+command (the handler under `withExporting` when `decl` is public, as Lean runs it). -/
+def runAttribute (attrName decl : Name) (stx : Syntax) (kind : AttributeKind) (env : Environment) (opts : Options)
+    (mainModule currNamespace : Name) (openDecls : List OpenDecl) (nextMacroScope : Nat) (namePrefix : Name) :
+    IO (Except String (Option (Environment × Nat))) :=
+  runCommand (fun _ => do
+      let attr ← ofExcept (getAttributeImpl (← getEnv) attrName)
+      Command.liftCoreM <| withExporting (isExporting := !isPrivateName decl) <| attr.add decl stx kind)
+    stx env opts mainModule currNamespace openDecls nextMacroScope namePrefix
+
+/-- The entries of the current module that extension `ext` exports (its `exportEntriesFn` on `env`'s state). -/
+unsafe def moduleEntriesUnsafe (env : Environment) (ext : PersistentEnvExtension EnvExtensionEntry EnvExtensionEntry EnvExtensionState) :
+    Array EnvExtensionEntry :=
+  (ext.exportEntriesFn env (ext.getState env)).private
+
+@[implemented_by moduleEntriesUnsafe]
+opaque moduleEntries (env : Environment) (ext : PersistentEnvExtension EnvExtensionEntry EnvExtensionEntry EnvExtensionState) :
+  Array EnvExtensionEntry
+
+unsafe def eqnsEntryUnsafe (e : EnvExtensionEntry) : Name × Array Name := unsafeCast e
+
+/-- An entry of Mathlib's `eqnsAttribute` (a declaration and its equation theorems). -/
+@[implemented_by eqnsEntryUnsafe]
+opaque eqnsEntry (e : EnvExtensionEntry) : Name × Array Name
+
+/-- The entries `env` adds beyond `env₀` to the current module's entries of the persistent extension named `n`. -/
+def newModuleEntries (env₀ env : Environment) (n : Name) : IO (Array EnvExtensionEntry) := do
+  let some ext := (← persistentEnvExtensionsRef.get).find? (·.name == n) | return #[]
+  let es := moduleEntries env ext
+  return es.extract (moduleEntries env₀ ext).size es.size
+
+/-- The name of `grind`'s private `symbolPrioExt`. -/
+def grindSymbolPrioExtName : Name := `Lean.Meta.Grind.symbolPrioExt
+
+unsafe def grindSymbolPrioUnsafe (e : EnvExtensionEntry) : Json × Name × Nat :=
+  let e : ScopedEnvExtension.Entry Grind.SymbolPriorityEntry := unsafeCast e
+  let (scope, e) := scopeOf e
+  (scope, e.declName, e.prio)
+
+/-- An entry of `grind`'s `symbolPrioExt` (`@[grind symbol]`): its scope, declaration and priority. -/
+@[implemented_by grindSymbolPrioUnsafe]
+opaque grindSymbolPrio (e : EnvExtensionEntry) : Json × Name × Nat
+
+def binderInfoToString : BinderInfo → String
+  | .default => "default"
+  | .implicit => "implicit"
+  | .strictImplicit => "strictImplicit"
+  | .instImplicit => "instImplicit"
+
+/-- A universe level of a `grind` record. -/
+partial def levelJson : Level → Json
+  | .zero => "zero"
+  | .succ l => Json.mkObj [("succ", levelJson l)]
+  | .max a b => Json.mkObj [("max", Json.arr #[levelJson a, levelJson b])]
+  | .imax a b => Json.mkObj [("imax", Json.arr #[levelJson a, levelJson b])]
+  | .param n => Json.mkObj [("param", nameToJson n)]
+  | .mvar _ => Json.mkObj [("mvar", Json.null)]
+
+/-- A term of a `grind` record: bound variables as indices, no binder names, metadata maps dropped. -/
+partial def exprJson : Expr → Json
+  | .bvar i => Json.mkObj [("bvar", i)]
+  | .sort u => Json.mkObj [("sort", levelJson u)]
+  | .const n us => Json.mkObj [("const", nameToJson n), ("us", Json.arr (us.toArray.map levelJson))]
+  | .app f a => Json.mkObj [("app", Json.arr #[exprJson f, exprJson a])]
+  | .lam _ t b bi => Json.mkObj [("lam", Json.arr #[exprJson t, exprJson b, binderInfoToString bi])]
+  | .forallE _ t b bi => Json.mkObj [("forallE", Json.arr #[exprJson t, exprJson b, binderInfoToString bi])]
+  | .letE _ t v b _ => Json.mkObj [("letE", Json.arr #[exprJson t, exprJson v, exprJson b])]
+  | .lit (.natVal k) => Json.mkObj [("natVal", toString k)]
+  | .lit (.strVal s) => Json.mkObj [("strVal", s)]
+  | .mdata _ e => Json.mkObj [("mdata", exprJson e)]
+  | .proj s i e => Json.mkObj [("proj", Json.arr #[nameToJson s, i, exprJson e])]
+  | .fvar _ => Json.mkObj [("fvar", Json.null)]
+  | .mvar _ => Json.mkObj [("mvar", Json.null)]
+
+def headJson : HeadIndex → Json
+  | .const n => Json.mkObj [("const", nameToJson n)]
+  | .proj s i => Json.mkObj [("proj", Json.arr #[nameToJson s, i])]
+  | .lit (.natVal k) => Json.mkObj [("lit", toString k)]
+  | .lit (.strVal s) => Json.mkObj [("lit", s)]
+  | .fvar _ => "fvar"
+  | .mvar _ => "mvar"
+  | .sort => "sort"
+  | .lam => "lam"
+  | .forallE => "forallE"
+
+/-- The constant a theorem's proof is, as the simp records write it. -/
+def proofConst : Expr → Json
+  | .const p _ => nameToJson p
+  | _ => Json.null
+
+def originDecl : Meta.Grind.Origin → Json
+  | .decl n => nameToJson n
+  | _ => Json.null
+
+def cnstrJson : Meta.Grind.EMatchTheoremConstraint → Json
+  | .notDefEq lhs rhs => Json.mkObj [("notDefEq", Json.arr #[lhs, Json.mkObj [("levelNames", Json.arr (rhs.levelNames.map nameToJson)),
+      ("numMVars", rhs.numMVars), ("expr", exprJson rhs.expr)]])]
+  | c => Json.mkObj [("unexported", toString (repr c))]
+
+/-- The record of an entry of the extension of `grind` attribute `attr`, as `TermElab.emitGrindEntries` writes it. -/
+def grindRecord (attr : Name) (scope : Json) : Grind.Entry → String
+  | .cases n eager => record [("grind", nameToJson attr), ("cases", nameToJson n), ("eager", toJson eager), ("scope", scope)]
+  | .ext n => record [("grind", nameToJson attr), ("ext", nameToJson n), ("scope", scope)]
+  | .funCC n => record [("grind", nameToJson attr), ("funCC", nameToJson n), ("scope", scope)]
+  | .inj t => record [("grind", nameToJson attr), ("inj", originDecl t.origin), ("proof", proofConst t.proof),
+      ("symbols", Json.arr (t.symbols.toArray.map headJson)), ("levelParams", Json.arr (t.levelParams.map nameToJson)),
+      ("scope", scope)]
+  | .ematch t => record [("grind", nameToJson attr), ("ematch", originDecl t.origin), ("proof", proofConst t.proof), ("kind", t.kind.toAttributeCore),
+      ("minIndexable", toJson t.minIndexable), ("numParams", t.numParams),
+      ("patterns", Json.arr (t.patterns.toArray.map exprJson)), ("symbols", Json.arr (t.symbols.toArray.map headJson)),
+      ("levelParams", Json.arr (t.levelParams.map nameToJson)), ("cnstrs", Json.arr (t.cnstrs.toArray.map cnstrJson)),
+      ("scope", scope)]
+
+/-- The `grind` attributes' extensions (`grind`, `lia`, and those registered with `register_grind_attr`), in
+attribute name order. -/
+def grindExtensions : IO (Array (Name × Grind.Extension)) :=
+  return (← Grind.extensionMapRef.get).toArray.qsort (fun a b => Name.lt a.1 b.1)
 
 /-- The name of Lean's private `namespacesExt`. -/
 def namespacesExtName : Name :=
@@ -244,7 +381,7 @@ def recordExtensions : IO (Array Name) := do
   let procs := (← Simp.simprocExtensionMapRef.get).toArray
   return (← simpSets).map (·.2.ext.name) ++ procs.map (·.2.ext.name) ++
     #[instanceExtension.ext.name, reducibilityExtraExt.ext.name, reducibilityCoreExt.name, protectedExt.name,
-      namespacesExtName]
+      namespacesExtName, `eqnsAttribute, grindSymbolPrioExtName] ++ (← grindExtensions).map (·.2.ext.name)
 
 /-- The records of what `env` adds beyond `env₀` to the extensions named `changed`. -/
 def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Array String) := do
@@ -291,6 +428,20 @@ def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Array Str
     for (n, status) in (reducibilityCoreExt.getState env).toList do
       if old.find? n != some status then
         out := out.push <| record [("reducibility", nameToJson n), ("status", reducibilityToString status), ("scope", Json.null)]
+  if changed.contains `eqnsAttribute then
+    if let some ext := (← persistentEnvExtensionsRef.get).find? (·.name == `eqnsAttribute) then
+      for e in moduleEntries env ext do
+        let (n, thms) := eqnsEntry e
+        out := out.push <| record [("eqns", nameToJson n), ("thms", Json.arr (thms.map nameToJson))]
+  for (attr, ext) in ← grindExtensions do
+    unless changed.contains ext.ext.name do continue
+    for e in newEntries ext env₀ env do
+      let (scope, e) := scopeOf e
+      out := out.push (grindRecord attr scope e)
+  if changed.contains grindSymbolPrioExtName then
+    for e in ← newModuleEntries env₀ env grindSymbolPrioExtName do
+      let (scope, n, prio) := grindSymbolPrio e
+      out := out.push <| record [("grindSymbolPrio", nameToJson n), ("prio", prio), ("scope", scope)]
   if changed.contains namespacesExtName then
     for n in env.getNamespaces do
       unless env₀.isNamespace n do

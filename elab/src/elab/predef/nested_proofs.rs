@@ -144,7 +144,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Whether `e` mentions `sorryAx`.
-    fn has_sorry(&mut self, e: Expr) -> bool {
+    pub(crate) fn has_sorry(&mut self, e: Expr) -> bool {
         let sorry = self.m.n("sorryAx");
         self.mentions_any(e, &[sorry])
     }
@@ -174,33 +174,58 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `mkAuxTheorem` with `zetaDelta`: the closure of `proof : ty` as an auxiliary lemma, applied to the
     /// variables it abstracts.
-    fn mk_aux_theorem(&mut self, ty: Expr, proof: Expr, base: Name, cache: bool) -> R<Expr> {
+    pub(crate) fn mk_aux_theorem(&mut self, ty: Expr, proof: Expr, base: Name, cache: bool) -> R<Expr> {
         let c = self.mk_value_type_closure(ty, proof, true)?;
         let name = self.mk_aux_lemma(c.level_params.clone(), c.ty, c.value, base, cache);
         let f = self.cnst(name, &c.level_args);
         Ok(self.m.st().apps(f, &c.expr_args))
     }
 
-    /// Lean's `mkAuxLemma`: a theorem `base._proof_i`, or with `cache` the module's latest auxiliary lemma of the
-    /// same statement and universe parameters (keyed by privacy: a private context also reuses public ones).
+    /// Lean's `mkAuxLemma` (`kind? := _proof`) under the name base `base`.
     fn mk_aux_lemma(&mut self, lparams: Vec<Name>, ty: Expr, value: Expr, base: Name, cache: bool) -> Name {
-        if cache {
-            let ty0 = self.m.st().strip_mdata(ty);
-            for n in self.module_aux_lemmas.clone().into_iter().rev() {
-                if self.exporting && self.m.st_ref().names.is_private(n) {
+        self.with_aux_name_base(base, |me| me.mk_aux_lemma_kind(lparams, ty, value, "_proof", cache, false, false))
+    }
+
+    /// Lean's `mkAuxLemma`: the auxiliary lemma `kind_i` of the declaration name generator, or with `cache` the
+    /// module's lemma of the same key (statement, whether made outside the exporting context, `defeq`; a private
+    /// context also reuses a public one) when it has the same universe parameters. A `_simp` lemma is exposed
+    /// (`forceExpose`); `defeq` tags it `@[defeq]`, `infer_rfl` when `inferDefEqAttr` gives the tag.
+    pub(crate) fn mk_aux_lemma_kind(&mut self, lparams: Vec<Name>, ty: Expr, value: Expr, kind: &str, cache: bool, infer_rfl: bool, defeq: bool) -> Name {
+        let private = !(self.module_file && self.exporting);
+        if cache && let Some(n) = self.cached_aux_lemma(&lparams, ty, private, defeq) {
+            return n;
+        }
+        let n = self.mk_aux_decl_name(kind);
+        let aux_kind = if kind == "_simp" { super::super::decl::AuxKind::ExposedThm } else { super::super::decl::AuxKind::Thm };
+        self.add_aux_decl(super::super::decl::AuxDecl { name: n, lparams, ty, value, kind: aux_kind, unsafe_: false }, None, None);
+        if defeq || (infer_rfl && self.infers_defeq(ty, value)) {
+            self.tag_defeq(n);
+        }
+        self.module_aux_lemmas.push(super::super::AuxLemma { name: n, private, defeq });
+        n
+    }
+
+    /// The `auxLemmasExt` lookup: the latest lemma of the key, with the given universe parameters; for a private
+    /// context, then the latest public one.
+    pub(crate) fn cached_aux_lemma(&mut self, lparams: &[Name], ty: Expr, private: bool, defeq: bool) -> Option<Name> {
+        let ty0 = self.m.st().strip_mdata(ty);
+        let keys: &[bool] = if private { &[true, false] } else { &[false] };
+        for &want in keys {
+            for l in self.module_aux_lemmas.clone().into_iter().rev() {
+                if l.private != want || l.defeq != defeq {
                     continue;
                 }
-                let Some(k) = self.m.find(n) else { continue };
+                let Some(k) = self.m.find(l.name) else { continue };
                 let (lps, t) = (k.lparams.clone(), k.ty);
-                if lps == lparams && self.alpha_eq(t, ty0) {
-                    return n;
+                if self.alpha_eq(t, ty0) {
+                    if lps == lparams {
+                        return Some(l.name);
+                    }
+                    break;
                 }
             }
         }
-        let n = self.with_aux_name_base(base, |me| me.mk_aux_decl_name("_proof"));
-        self.add_aux_decl(super::super::decl::AuxDecl { name: n, lparams, ty, value, kind: super::super::decl::AuxKind::Thm }, None, None);
-        self.module_aux_lemmas.push(n);
-        n
+        None
     }
 }
 

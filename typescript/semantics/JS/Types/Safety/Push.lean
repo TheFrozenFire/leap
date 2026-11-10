@@ -437,6 +437,8 @@ theorem builtinOK_push (t : Ty) :
   | function F | builtin _ F =>
     obtain ⟨_, _, _, _, _, rfl⟩ := hok.1
     simp [ObjTy.view, sub] at hview
+  | intrinsic _ =>
+    rcases ObjTy.intrinsic_view_sub hview with h | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, _, _, h⟩ <;> first | cases h | simp_all
 
 /-- Every array method the library admits satisfies its contract. -/
 theorem builtinOK_arrayMethod {t : Ty} {ro : Bool} {m : String} {F : Ty} (h : arrayMethod t ro m = some F) :

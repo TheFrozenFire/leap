@@ -33,60 +33,62 @@ Wall time is not recorded. A module that is not built is reported with the first
 | --- | ---: | ---: | ---: |
 | **modules** | | | |
 | all | 270 | 466 | 207 |
-| failed | 21 | 26 | 11 |
-| measured on stand-ins (not ours) | 248 | 415 | 189 |
-| built | 1 | 13 | 4 |
-| built and equal to stock up to hygienic names | 1 | 3 | 0 |
-| blocked by an import stock's export could not stand in for | 0 | 12 | 3 |
-| built and equal to stock exactly | 0 | 2 | 1 |
+| built | 8 | 24 | 8 |
+| built and equal to stock exactly | 5 | 2 | 1 |
+| failed | 15 | 25 | 9 |
+| measured on stand-ins (not ours) | 247 | 412 | 187 |
+| built and equal to stock up to hygienic names | 1 | 4 | 0 |
+| blocked by an import stock's export could not stand in for | 0 | 5 | 3 |
 | **first blockers** | | | |
-| command elaboration | 21 | 26 | 11 |
+| command elaboration | 15 | 25 | 9 |
 | **failures by stage** | | | |
-| elaborate | 21 | 26 | 11 |
+| elaborate | 15 | 25 | 9 |
 | **on stand-ins** | | | |
-| built | 21 | 73 | 10 |
-| blocked | 174 | 203 | 123 |
-| failed | 53 | 139 | 56 |
+| built | 24 | 45 | 26 |
+| blocked | 174 | 285 | 126 |
+| failed | 49 | 82 | 35 |
 | **on stand-ins: failures of all modules by command kind or reason** | | | |
-| unsupported syntax Lean.Parser.Term.do | 6 | 7 | 12 |
-| Lean.Parser.Command.initialize | 20 | 0 | 0 |
-| unsupported structure instance field binders | 1 | 13 | 6 |
-| structure field defaults not supported yet | 7 | 6 | 1 |
-| deriving not supported yet | 0 | 8 | 4 |
-| attribute not supported: grind | 0 | 11 | 0 |
-| `grind` failed | 0 | 6 | 0 |
+| structure field defaults not supported yet | 10 | 4 | 1 |
+| rfl: the two sides are not definitionally equal | 0 | 8 | 2 |
+| Aeneas.Simp.Parser.Command.registerSimpAttr | 9 | 0 | 0 |
+| invalid field on a function | 0 | 3 | 3 |
 | tactic not supported: Tactic.tacticPratt | 0 | 6 | 0 |
-| invalid field on a function | 0 | 3 | 2 |
+| section variable `EF` in a quotation: its unique name (stock's varUIds) is not reproduced | 0 | 0 | 6 |
+| class parents' instances not supported yet | 0 | 3 | 2 |
 | section variable `p` in a quotation: its unique name (stock's varUIds) is not reproduced | 0 | 0 | 5 |
-| section variable `EF` in a quotation: its unique name (stock's varUIds) is not reproduced | 0 | 0 | 5 |
 | Lean.Parser.command__Simproc__[_]_(_):=_ | 4 | 0 | 0 |
-| simp attribute on a definition (equation lemmas of file builds) not supported yet | 3 | 1 | 0 |
-| declaration not supported: Lean.Parser.Command.example | 3 | 1 | 0 |
-| failed to prove index is valid | 0 | 4 | 0 |
-| class parents' instances not supported yet | 0 | 2 | 2 |
-| fields missing: initU_toNat, finalRounds_le | 0 | 4 | 0 |
-| unsafe and partial declarations not supported yet | 3 | 0 | 0 |
-| Aeneas.Simp.Parser.Command.registerSimpAttr | 3 | 0 | 0 |
-| declaration not supported: Lean.Parser.Command.axiom | 3 | 0 | 0 |
-| Lean.Parser.Command.export | 0 | 3 | 0 |
-| auto-param tactic arguments are not supported | 0 | 2 | 1 |
-| omega could not prove the goal | 0 | 3 | 0 |
+| unsupported syntax Lean.Parser.Term.letrec | 3 | 0 | 0 |
+| attribute not supported: rust_type | 3 | 0 | 0 |
+| `grind` failed | 0 | 3 | 0 |
 | conv: `enter` supports argument positions only | 0 | 3 | 0 |
-| elaboration: unsupported syntax Lean.Parser.Term.do | 2 | 0 | 0 |
+| unsupported syntax termGF(_) | 0 | 3 | 0 |
+| unsolved goals: (LT.lt Nat instLTNat (OfNat.ofNat Nat 0 (instOfNatNat 0)) (CompPoly.Extension.Extens | 0 | 3 | 0 |
+| unsupported pattern | 2 | 0 | 0 |
+| unknown identifier 'go' | 1 | 1 | 0 |
+| unsupported syntax Lean.Parser.Term.clear | 1 | 1 | 0 |
+| attribute not supported: simp_scalar_safe | 2 | 0 | 0 |
+| tactic not supported: Aeneas.Utils.tacticDcases_:_ | 2 | 0 | 0 |
+| attribute not supported: simp_lists_safe | 2 | 0 | 0 |
+| attribute not supported: scalar_tac_simps | 2 | 0 | 0 |
+| Invalid pattern: Expected a constructor or constant marked with `[match_pattern]` | 2 | 0 | 0 |
+| the elab's elab_rules: not ported yet | 2 | 0 | 0 |
+| fields missing: modulus32_toNat, modulus64_toNat, two_lt_modulus, modulus_lt_two_pow_31, rModModulus | 0 | 2 | 0 |
 | **instructions of the equivalent modules (G)** | | | |
-| load | 0.05 | 0.25 | 0.07 |
-| parse | 0.02 | 0.11 | 0.04 |
-| elaborate | 0.01 | 0.06 | 0.01 |
-| check | 0.00 | 0.02 | 0.00 |
+| load | 3.98 | 0.50 | 0.07 |
+| parse | 1.43 | 0.13 | 0.04 |
+| elaborate | 0.03 | 0.09 | 0.01 |
+| check | 0.02 | 0.02 | 0.00 |
 | write | 0.00 | 0.00 | 0.00 |
-| stock | 1.46 | 10.32 | 4.37 |
+| stock | 8.63 | 12.12 | 4.37 |
 | **speed** | | | |
-| geomean of stock over ours | 18.2x | 21.9x | 35.0x |
+| geomean of stock over ours | 10.5x | 17.5x | 35.2x |
 | **interpreted core tactics** | | | |
-| modules | 1 | 15 | 0 |
-| runs | 1 | 18 | 0 |
-| instructions (G) | 0.00 | 4.77 | 0.00 |
-| share of elaboration (%) | 0.8 | 0.9 | 0.0 |
+| modules | 2 | 16 | 1 |
+| runs | 2 | 25 | 13 |
+| instructions (G) | 0.07 | 2.50 | 0.00 |
+| share of elaboration (%) | 5.7 | 2.3 | 0.0 |
+
+`bench/file-build/standin_causes.py OUT` classifies a board's failed stand-ins by the construct of the constant stock's export mentions that our build of an import does not make, weighted by the modules each one blocks.
 
 ## The parser
 

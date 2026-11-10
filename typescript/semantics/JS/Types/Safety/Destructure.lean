@@ -438,6 +438,8 @@ theorem ValueHasType.tupleObj {σ : List (String × Ty)} {b : Value} {ts : List 
   | function F | builtin _ F =>
     obtain ⟨_, _, _, _, _, rfl⟩ := hok.1
     simp [ObjTy.view, sub] at hview
+  | intrinsic _ =>
+    rcases ObjTy.intrinsic_view_sub hview with h | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, _, _, h⟩ <;> first | cases h | simp_all
 
 /-- GetIterator of a value of a source type: a new iterator at the start of the source. -/
 theorem SrcAt.start (hs : StoreOK W s) (hl : LibraryOK W s) {v : Value} {σ : List (String × Ty)} {src : Ty}

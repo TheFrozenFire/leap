@@ -25,7 +25,7 @@ theorem fragment_safe : ∀ k, ExprSafe FragmentExpr k ∧ StmtSafe FragmentStmt
     | zero => exact expr_zero _
     | succ m =>
       exact fun hfo hd hc ht => fragment_step (fun j hj => (ih j (by omega)).1)
-        (ih m (by omega)).2.2 hd _ _ _ _ _ rfl hfo hc ht
+        (ih m (by omega)).2.2 (fun j hj => (ih j (by omega)).2.2) hd _ _ _ _ _ rfl hfo hc ht
   · cases k with
     | zero => exact stmt_zero _
     | succ m =>

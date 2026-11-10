@@ -242,12 +242,13 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
             break;
         }
         let kind = stx.node_kind().map(|n| e.m.st.names.display(n).to_string());
+        e.enter_top_level_command(&stx, &fe.file.src);
         // The command, then those it elaborates next (a deriving handler's), each in the scope the ones before leave.
         let mut todo = std::collections::VecDeque::from([(stx, fe.file.src.clone())]);
         while let Some((stx, text)) = todo.pop_front() {
             let i0 = crate::instr::count();
             e.set_parser_view(crate::elab::syntax_cmds::elab_host::ParserView { scope: fe.scope().clone(), aliases: aliases.clone(), src: text.clone() });
-            let stx = match expand_command(e, fe.scope(), &stx) {
+            let stx = match e.expand_command(&stx) {
                 Ok(s) => s,
                 Err(reason) => return Status::Failed { stage: "elaborate", command: Some(k), kind, reason },
             };
@@ -410,82 +411,6 @@ fn start_kernel(m: &mut crate::meta::Meta, kernel: &Path) -> Option<String> {
             Some(e)
         }
     }
-}
-
-/// A command with its terms' macros expanded, as Lean's elaborator expands them on its way and as the corpora's
-/// commands come (`TermElab.lean`'s `expand`): every node with a macro outside `by` blocks, inside them those of the
-/// term category's kinds, the tactic syntax as written. Expanded are a declaration's body (the declaration node and
-/// its modifiers are `elab_command`'s), each of a `mutual` block's, both commands of `cmd in cmd`, and the scope
-/// commands a declaration's preamble consists of; a command macro that expands to one of these (Mathlib's `lemma`)
-/// is expanded to it first, and other commands are as they are.
-fn expand_command(e: &mut crate::elab::Elab<crate::meta::Meta>, scope: &crate::parse::engine::Scope, stx: &crate::parse::stx::Stx) -> Result<crate::parse::stx::Stx, String> {
-    use crate::name::Name;
-    use crate::syntax::{Node, Syntax};
-    struct Kinds {
-        decl: Name,
-        mutual: Name,
-        in_cmd: Name,
-        scope: [Name; 7],
-        by: [Name; 2],
-        terms: rustc_hash::FxHashSet<Name>,
-    }
-    let names = &mut e.m.st.names;
-    let mut k = |s: &str| names.of(&format!("Lean.Parser.{s}"));
-    let ks = Kinds {
-        decl: k("Command.declaration"),
-        mutual: k("Command.mutual"),
-        in_cmd: k("Command.in"),
-        scope: ["open", "variable", "universe", "set_option", "include", "omit", "attribute"].map(|c| k(&format!("Command.{c}"))),
-        by: [k("Term.byTactic"), k("Term.byTactic'")],
-        terms: rustc_hash::FxHashSet::default(),
-    };
-    let term = names.of("term");
-    let ks = Kinds { terms: scope.cats.get(&term).map(|c| c.decls.keys().copied().collect()).unwrap_or_default(), ..ks };
-    fn go(e: &mut crate::elab::Elab<crate::meta::Meta>, ks: &Kinds, tactic: bool, s: &Syntax) -> Result<Syntax, String> {
-        let Node::Node(k, args) = &*s.0 else { return Ok(s.clone()) };
-        let is_by = ks.by.contains(k);
-        if !is_by && (!tactic || ks.terms.contains(k)) {
-            match e.lean_meta_expand_macro(s) {
-                Some(Ok(x)) => return go(e, ks, tactic, &x),
-                Some(Err(m)) => return Err(m),
-                None => {}
-            }
-        }
-        let args = args.iter().map(|a| go(e, ks, tactic || is_by, a)).collect::<Result<Vec<_>, _>>()?;
-        Ok(Syntax::node(*k, args))
-    }
-    fn with_arg(s: &Syntax, i: usize, a: Syntax) -> Syntax {
-        let mut args = s.args().to_vec();
-        args[i] = a;
-        Syntax::node(s.kind(), args)
-    }
-    // The command expanded, or `None` when it is none of the expanded kinds.
-    fn command(e: &mut crate::elab::Elab<crate::meta::Meta>, ks: &Kinds, s: &Syntax) -> Result<Option<Syntax>, String> {
-        let k = s.kind();
-        if k == ks.decl {
-            return Ok(Some(with_arg(s, 1, go(e, ks, false, &s.arg(1))?)));
-        }
-        if k == ks.mutual {
-            let ds = s.arg(1).args().iter().map(|d| Ok(with_arg(d, 1, go(e, ks, false, &d.arg(1))?))).collect::<Result<Vec<_>, String>>()?;
-            return Ok(Some(with_arg(s, 1, Syntax::node(s.arg(1).kind(), ds))));
-        }
-        if k == ks.in_cmd {
-            let a = command(e, ks, &s.arg(0))?.unwrap_or_else(|| s.arg(0));
-            let b = command(e, ks, &s.arg(2))?.unwrap_or_else(|| s.arg(2));
-            return Ok(Some(with_arg(&with_arg(s, 0, a), 2, b)));
-        }
-        if ks.scope.contains(&k) {
-            return go(e, ks, false, s).map(Some);
-        }
-        match e.lean_meta_expand_macro(s) {
-            Some(Ok(x)) if matches!(&*x.0, Node::Node(..)) => command(e, ks, &x),
-            _ => Ok(None),
-        }
-    }
-    Ok(match command(e, &ks, &stx.to_syntax())? {
-        Some(s) => crate::parse::stx::Stx::of_syntax(&s),
-        None => stx.clone(),
-    })
 }
 
 /// An elaboration error as the board shows it.

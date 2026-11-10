@@ -48,6 +48,10 @@ def Ty.under (σ : List (String × Ty)) (tps : List String) : List (String × Ty
   · exact List.attach_map_eq ps _
   · cases rest <;> rfl
 
+@[simp] theorem Ty.subst_intrinsic (σ : List (String × Ty)) (n : String) (c : Option Ty) :
+    (Ty.intrinsic n c).subst σ = .intrinsic n (c.map (·.subst σ)) := by
+  rw [Ty.subst]; cases c <;> rfl
+
 @[simp] theorem Ty.subst_var (σ : List (String × Ty)) (a : String) :
     (Ty.var a).subst σ = (σ.lookup a).getD (.var a) := by rw [Ty.subst]
 
@@ -67,7 +71,7 @@ theorem litBelow_subst (σ : List (String × Ty)) (l : Lit) (t : Ty) (h : litBel
     rw [Ty.subst_union]
     exact litBelow_union_iff.mpr ⟨_, List.mem_map.mpr ⟨m, hm, rfl⟩, litBelow_subst σ l m hh⟩
   | var a => simp [litBelow] at h
-  | array | tuple | object | fn => simp [litBelow] at h
+  | array | tuple | object | fn | intrinsic => simp [litBelow] at h
   | lit => simpa using h
   | _ => simpa [Ty.subst] using h
 termination_by sizeOf t
@@ -315,6 +319,23 @@ theorem sub_subst (σ : List (String × Ty)) (s t : Ty) (h : sub s t = true) :
       exact paramsSub_subst _ (ps.length + ps'.length) ps rest ps' rest' (Nat.le_refl _)
         (fun a ha b hb hab => sub_subst _ a b hab) hps
     | _ => first | (rw [Ty.subst_unknown]; exact sub_unknown _) | (simp [sub] at h)
+  | intrinsic n c =>
+    cases t with
+    | union ts => exact union_right (by cases c <;> simp [sub]) h (fun t' ht' hh => sub_subst σ _ t' hh)
+    | intrinsic n' c' =>
+      simp only [sub, Bool.and_eq_true, beq_iff_eq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact sub_refl _
+    | fn tps' r' ps' rest' res' =>
+      cases c with
+      | none => simp [sub] at h
+      | some g =>
+        have hg : sub g (.fn tps' r' ps' rest' res') = true := by simpa only [sub] using h
+        have := sub_subst σ g _ hg
+        rw [Ty.subst_intrinsic, Option.map_some]
+        simp only [Ty.subst_fn, sub] at this ⊢
+        exact this
+    | _ => first | (rw [Ty.subst_unknown]; exact sub_unknown _) | (cases c <;> simp [sub] at h)
   | _ =>
     cases t with
     | union ts => exact union_right (by simp [sub]) h (fun t' ht' hh => sub_subst σ _ t' hh)

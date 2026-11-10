@@ -124,9 +124,10 @@ impl Renaming<'_> {
                     todo.extend([(t, s), (e, f)]);
                     i == j && self.name(n, m)
                 }
-                (E::Let(n, t, v, e, d), E::Let(m, s, w, f, c)) => {
+                // Stock's exports write every `let` as dependent (`have`s included): the flag is not compared.
+                (E::Let(n, t, v, e, _), E::Let(m, s, w, f, _)) => {
                     todo.extend([(t, s), (v, w), (e, f)]);
-                    d == c && self.name(n, m)
+                    self.name(n, m)
                 }
                 (E::Nat(x), E::Nat(y)) => x == y,
                 (E::BigNat(i), E::BigNat(j)) => ex.bignats[i as usize] == ex.bignats[j as usize],
@@ -317,5 +318,101 @@ pub fn records(names: &crate::name::Names, stock: &str, ours: &str, r: &mut Repo
         for _ in a.get(k).copied().unwrap_or(0)..n {
             r.extra_records.push(k.clone());
         }
+    }
+}
+
+/// The first pair of subterms where the values (else the types) of the constant `name` in the modules `stock` and
+/// `ours` differ, printed with their context up to `depth`: for finding why a constant differs. `A=B` compares stock's
+/// `A` with our `B`.
+pub fn show_difference(stock: &[u8], ours: &[u8], name: &str, depth: u32) -> String {
+    let st = Store::empty();
+    let (st, s) = crate::ingest::read_module(st, stock);
+    let (mut st, o) = crate::ingest::read_module(st, ours);
+    let (sn, on) = name.split_once('=').unwrap_or((name, name));
+    // Numeric components (a private name's `0`) as numbers.
+    let parse = |names: &mut crate::name::Names, s: &str| {
+        s.split('.').fold(Name::ANON, |n, p| match p.parse::<u64>() {
+            Ok(k) => names.num(n, k),
+            Err(_) => names.str(n, p),
+        })
+    };
+    let (sn, on) = (parse(&mut st.names, sn), parse(&mut st.names, on));
+    let (Some(a), Some(b)) = (s.iter().find(|c| c.name == sn), o.iter().find(|c| c.name == on)) else { return format!("{name}: not in both modules") };
+    let value = |c: &Const| match &c.kind {
+        Kind::Def { value, .. } | Kind::Thm { value } => Some(*value),
+        _ => None,
+    };
+    let (x, y) = match (value(a), value(b)) {
+        (Some(v), Some(w)) if first_difference(&st, v, w).is_some() => (v, w),
+        _ => (a.ty, b.ty),
+    };
+    match first_difference(&st, x, y) {
+        Some((p, q)) => format!("stock: {}\nours:  {}", show_expr(&st, p, depth), show_expr(&st, q, depth)),
+        None => "no difference up to hygienic names".into(),
+    }
+}
+
+/// The first pair of differing subterms of `a` and `b`, macro-scoped names compared as equal and private names as
+/// their user names.
+fn first_difference(st: &Store, a: Expr, b: Expr) -> Option<(Expr, Expr)> {
+    let ex = &st.ex;
+    // A private name as its user name (`_private.M.0.x` as `x`).
+    let user = |n: Name| {
+        let s = st.names.display(n);
+        match s.strip_prefix("_private.").and_then(|r| r.split_once(".0.")) {
+            Some((_, x)) => x.to_string(),
+            None => s,
+        }
+    };
+    let name = |n: Name, m: Name| n == m || st.names.has_macro_scopes(n) && st.names.has_macro_scopes(m) || user(n) == user(m);
+    let kids: Option<Vec<(Expr, Expr)>> = match (ex.get(a), ex.get(b)) {
+        (E::BVar(i), E::BVar(j)) | (E::FVar(i), E::FVar(j)) | (E::MVar(i), E::MVar(j)) if i == j => Some(vec![]),
+        (E::Sort(u), E::Sort(v)) if u == v => Some(vec![]),
+        (E::Const(n, us), E::Const(m, vs)) if name(n, m) && st.lv.list_get(us) == st.lv.list_get(vs) => Some(vec![]),
+        (E::App(f, x), E::App(g, y)) => Some(vec![(f, g), (x, y)]),
+        (E::Lam(n, i, t, e), E::Lam(m, j, s, f)) | (E::Pi(n, i, t, e), E::Pi(m, j, s, f)) if i == j && name(n, m) => Some(vec![(t, s), (e, f)]),
+        (E::Let(n, t, v, e, _), E::Let(m, s, w, f, _)) if name(n, m) => Some(vec![(t, s), (v, w), (e, f)]),
+        (E::Nat(x), E::Nat(y)) if x == y => Some(vec![]),
+        (E::BigNat(i), E::BigNat(j)) if ex.bignats[i as usize] == ex.bignats[j as usize] => Some(vec![]),
+        (E::Str(i), E::Str(j)) if ex.strs[i as usize] == ex.strs[j as usize] => Some(vec![]),
+        (E::Proj(n, i, e), E::Proj(m, j, f)) if i == j && n == m => Some(vec![(e, f)]),
+        (E::MData(k, e), E::MData(l, f)) if ex.kvs[k.0 as usize] == ex.kvs[l.0 as usize] => Some(vec![(e, f)]),
+        _ => None,
+    };
+    match kids {
+        None => Some((a, b)),
+        Some(ks) => ks.into_iter().find_map(|(x, y)| first_difference(st, x, y)),
+    }
+}
+
+fn show_expr(st: &Store, e: Expr, depth: u32) -> String {
+    if depth == 0 {
+        return "…".into();
+    }
+    let d = depth - 1;
+    let n = |x: Name| st.names.display(x);
+    match st.ex.get(e) {
+        E::BVar(i) => format!("#{i}"),
+        E::FVar(i) => format!("%{i}"),
+        E::MVar(i) => format!("?{i}"),
+        E::Sort(_) => "Sort".into(),
+        E::Const(c, _) => n(c),
+        E::App(..) => {
+            let (f, args) = st.app_args(e);
+            let mut s = format!("({}", show_expr(st, f, d));
+            for a in args.iter() {
+                s.push(' ');
+                s.push_str(&show_expr(st, *a, d));
+            }
+            s + ")"
+        }
+        E::Lam(x, _, t, b) => format!("(fun {} : {} => {})", n(x), show_expr(st, t, d), show_expr(st, b, d)),
+        E::Pi(x, _, t, b) => format!("(({} : {}) → {})", n(x), show_expr(st, t, d), show_expr(st, b, d)),
+        E::Let(x, t, v, b, nd) => format!("({} {} : {} := {}; {})", if nd { "have" } else { "let" }, n(x), show_expr(st, t, d), show_expr(st, v, d), show_expr(st, b, d)),
+        E::Nat(x) => x.to_string(),
+        E::BigNat(i) => st.ex.bignats[i as usize].to_string(),
+        E::Str(i) => format!("{:?}", st.ex.strs[i as usize]),
+        E::Proj(s, i, x) => format!("{}.{}#{}", show_expr(st, x, d), n(s), i),
+        E::MData(_, x) => format!("[mdata {}]", show_expr(st, x, d)),
     }
 }

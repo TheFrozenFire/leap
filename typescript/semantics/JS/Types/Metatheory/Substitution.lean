@@ -37,6 +37,11 @@ namespace JS.Types
     · cases rest with
       | none => rfl
       | some e => simp only [Option.attach_some, Option.map_some, Ty.subst_nil e]
+  | intrinsic n c =>
+    rw [Ty.subst]
+    cases c with
+    | none => rfl
+    | some g => simp only [Option.attach_some, Option.map_some, Ty.subst_nil g]
   | _ => simp [Ty.subst]
 termination_by sizeOf t
 decreasing_by all_goals

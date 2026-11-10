@@ -156,13 +156,16 @@ impl<C: Core> Elab<C> {
         if k == self.k.inductive || k == self.k.structure {
             return self.file_inductive(c);
         }
+        if k == self.k.example {
+            return self.file_example(c);
+        }
+        if k == self.k.axiom {
+            return self.file_axiom(c);
+        }
         if k != self.k.theorem && k != self.k.definition && k != self.k.abbrev && k != self.k.instance && k != self.k.opaque {
             return err(format!("declaration not supported: {}", self.m.st_ref().names.display(k)));
         }
-        if mods.has_atom("unsafe") || mods.has_atom("partial") {
-            return err("unsafe and partial declarations not supported yet");
-        }
-        let private = mods.arg(2).has_atom("private");
+        let private = self.decl_private(&mods);
         let name = self.file_decl_name(c)?;
         self.reset();
         self.m.set_hidden(&[name]);
@@ -191,9 +194,9 @@ impl<C: Core> Elab<C> {
             super::decl::DeclKind::Theorem => crate::env::Kind::Thm { value },
             super::decl::DeclKind::Abbrev => crate::env::Kind::Def { value, hints: crate::env::Hints::Abbrev },
             super::decl::DeclKind::Opaque => crate::env::Kind::Opaque { value },
-            _ => crate::env::Kind::Def { value, hints: self.regular_hints(value) },
+            _ => crate::env::Kind::Def { value, hints: el.hints.unwrap_or_else(|| self.regular_hints(value)) },
         };
-        let main = (crate::env::Const { name, lparams: el.lparams.clone(), ty, kind, unsafe_: false }, exported(el.kind == super::decl::DeclKind::Theorem, self.exporting));
+        let main = (crate::env::Const { name, lparams: el.lparams.clone(), ty, kind, unsafe_: mods.has_atom("unsafe") }, exported(el.kind == super::decl::DeclKind::Theorem, self.exporting));
         let mut consts = Vec::new();
         let aux = std::mem::take(&mut self.aux_decls);
         for (i, a) in aux.iter().enumerate() {
@@ -203,13 +206,13 @@ impl<C: Core> Elab<C> {
             let (ty, value) = (self.m.st().strip_mdata(a.ty), self.m.st().strip_mdata(a.value));
             let thm = matches!(a.kind, super::decl::AuxKind::Thm);
             let kind = match a.kind {
-                super::decl::AuxKind::Thm => crate::env::Kind::Thm { value },
+                super::decl::AuxKind::Thm | super::decl::AuxKind::ExposedThm => crate::env::Kind::Thm { value },
                 super::decl::AuxKind::Def(hints) => crate::env::Kind::Def { value, hints },
                 super::decl::AuxKind::Opaque => crate::env::Kind::Opaque { value },
             };
             let aux_private = self.m.st_ref().names.display(self.m.st_ref().names.root(a.name)) == "_private";
             let e = if !module_file { crate::modules::Exported::AsIs } else if aux_private { crate::modules::Exported::Absent } else if thm { crate::modules::Exported::Axiom } else { crate::modules::Exported::AsIs };
-            consts.push((crate::env::Const { name: a.name, lparams: a.lparams.clone(), ty, kind, unsafe_: false }, e));
+            consts.push((crate::env::Const { name: a.name, lparams: a.lparams.clone(), ty, kind, unsafe_: a.unsafe_ }, e));
         }
         if el.aux_before >= aux.len() {
             consts.push(main);
@@ -224,6 +227,8 @@ impl<C: Core> Elab<C> {
             let added = self.m.env().get(name).cloned().expect("a constant add_const added");
             self.effects.consts.push(added);
         }
+        // The declaration is the module's now: the commands after it see it.
+        self.m.set_hidden(&[]);
         if k == self.k.instance {
             self.m.set_hidden(&[]);
             self.instance_command(c, name)?;
@@ -244,8 +249,21 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `mkDeclName` for the declaration command `c` of a file: its identifier in the current namespace, or
     /// at the root under `_root_`, private under `private`; an error when the name is taken.
-    fn file_decl_name(&mut self, c: &Syntax) -> R<Name> {
-        let private = c.arg(0).arg(2).has_atom("private");
+    /// Lean's `Visibility.isInferredPublic`'s negation for a declaration's modifiers: `private`, or in a `module`
+    /// file neither `public` nor in a `public section`.
+    pub(super) fn decl_private(&self, mods: &Syntax) -> bool {
+        let vis = mods.arg(2);
+        if vis.has_atom("private") {
+            return true;
+        }
+        if vis.has_atom("public") {
+            return false;
+        }
+        self.module_file && !self.scope.public
+    }
+
+    pub(super) fn file_decl_name(&mut self, c: &Syntax) -> R<Name> {
+        let private = self.decl_private(&c.arg(0));
         let d = c.arg(1);
         let decl_id = if d.kind() == self.k.instance { d.arg(3).arg(0) } else { d.arg(1) };
         // The identifier with its macro scopes, as Lean's `mkDeclName` keeps them.
@@ -269,7 +287,7 @@ impl<C: Core> Elab<C> {
         if mods.has_atom("unsafe") || mods.has_atom("partial") || mods.arg(1).nargs() > 0 {
             return err("inductive modifiers not supported yet");
         }
-        let private = mods.arg(2).has_atom("private");
+        let private = self.decl_private(&mods);
         let name = self.file_decl_name(c)?;
         self.reset();
         self.m.set_hidden(&[name]);
@@ -319,7 +337,7 @@ impl<C: Core> Elab<C> {
 
     /// A constant a command derives (`addDecl`), its name's prefixes registered, with the records Lean's
     /// constructions give it: `reducible`, `protected`, `auxRecursor`, `elabAsElim`.
-    fn add_derived(&mut self, c: crate::env::Const, exported: crate::modules::Exported, tags: &[&str]) -> R<()> {
+    pub(super) fn add_derived(&mut self, c: crate::env::Const, exported: crate::modules::Exported, tags: &[&str]) -> R<()> {
         let n = c.name;
         self.m.add_const(c, exported);
         self.register_name_prefixes(n)?;
@@ -472,6 +490,27 @@ impl<C: Core> Elab<C> {
             let c = self.mk_flat_ctor(s)?;
             self.add_derived(c, exported, &[])?;
         }
+        // Lean's `addDefaults`: `S.x._default`, the default value as an abbreviation over the parameters and the
+        // fields it uses.
+        let lparams = self.m.env().get(s).map(|c| c.lparams.clone()).expect("the structure");
+        for (field, value) in std::mem::take(&mut self.struct_defaults) {
+            let proj = self.m.st().names.append(s, field);
+            let name = self.m.st().names.str(proj, "_default");
+            let ty = self.m.infer(value)?;
+            let ty = self.m.instantiate_mvars(ty);
+            let c = crate::env::Const { name, lparams: lparams.clone(), ty, kind: crate::env::Kind::Def { value, hints: crate::env::Hints::Abbrev }, unsafe_: false };
+            self.add_derived(c, exported, &[])?;
+            let (fj, dj) = (names(self, field), names(self, name));
+            if let Some(f) = fields.iter_mut().find(|f| f["name"] == fj) {
+                f["default"] = dj;
+            }
+        }
+        for (field, c) in std::mem::take(&mut self.struct_auto_params) {
+            let (fj, cj) = (names(self, field), names(self, c));
+            if let Some(f) = fields.iter_mut().find(|f| f["name"] == fj) {
+                f["autoParam"] = cj;
+            }
+        }
         let order: Vec<_> = order.iter().map(|&n| names(self, n)).collect();
         let rec = serde_json::json!({ "structure": names(self, s), "fieldNames": field_names, "fields": fields, "parents": parents, "resolutionOrder": order });
         self.new_entries.push(rec);
@@ -512,7 +551,14 @@ impl<C: Core> Elab<C> {
     pub(super) fn apply_attr(&mut self, decl: Name, inst: &Syntax) -> R<()> {
         let local = inst.arg(0).has_atom("local") || inst.arg(0).has_atom("scoped");
         let attr = inst.arg(1);
-        let name = attr.head_token(&self.m.st().names);
+        // Lean's `elabAttr`: a simple attribute's name without macro scopes (a quotation's `irreducible`).
+        let name = match attr.arg(0).ident_name() {
+            Some(n) => {
+                let n = self.m.st().names.erase_macro_scopes(n);
+                self.m.st_ref().names.display(n)
+            }
+            None => attr.head_token(&self.m.st().names),
+        };
         let (red, status) = match name.as_str() {
             // Code generation hints, which no record carries.
             "inline" | "noinline" | "macro_inline" | "always_inline" | "inline_if_reduce" | "specialize" | "nospecialize"
@@ -530,7 +576,10 @@ impl<C: Core> Elab<C> {
             "default_instance" => return self.default_instance_attr(decl, inst),
             "simp" => return self.simp_attr(decl, inst),
             "defeq" => return self.defeq_attr(decl),
-            _ => return Err(self.unsupported_attribute(&name)),
+            "ext" => return self.ext_attr(decl, inst),
+            "norm_cast" => return self.norm_cast_attr(decl, inst),
+            "grind" | "grind!" | "grind?" | "grind!?" | "lia" | "lia!" | "lia?" | "lia!?" => return self.grind_attr(decl, inst, &name),
+            _ => return self.other_attr(decl, inst, &name),
         };
         if local {
             self.scope.local_red.push((decl, red));
@@ -639,6 +688,10 @@ impl<C: Core> Elab<C> {
                 // `@[expose] section`.
                 if c.arg(0).arg(0).has_atom("expose") {
                     self.scope.expose = true;
+                }
+                // `public section`: its declarations are public unless `private` (`Scope.isPublic`, inherited).
+                if c.arg(0).arg(1).has_atom("public") {
+                    self.scope.public = true;
                 }
             }
         } else if k == self.k.end {

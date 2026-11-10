@@ -320,16 +320,21 @@ fn contains<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 // entries in an extension's `importedEntries` (reducibility, `@[simp]`, equation lemmas...).
 fn module_idx<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     check_env(a[0] as O)?;
+    let i = module_of_const(rt, a[1] as O)?;
+    Ok(match i {
+        Some(i) => some(bx(i)) as u64,
+        None => bx(0) as u64,
+    })
+}
+
+/// The module (image index) that declares the constant named `n` (a Lean name, borrowed), when an image does.
+pub fn module_of_const<C: Core>(rt: &mut Rt<H<C>>, n: O) -> R<Option<usize>> {
     if rt.host.exts.module_of.is_none() {
         let (m, d) = crate::instr::excluding(|| module_map(rt));
         rt.host.exts.excluded += d;
         rt.host.exts.module_of = Some(m?);
     }
-    let i = rt.host.exts.module_of.as_ref().unwrap().get(&NameKey(a[1] as O)).copied();
-    Ok(match i {
-        Some(i) => some(bx(i)) as u64,
-        None => bx(0) as u64,
-    })
+    Ok(rt.host.exts.module_of.as_ref().unwrap().get(&NameKey(n)).copied())
 }
 
 /// Each constant's module: the constant names of every module's `.olean` (its private part, which lists them all).
@@ -654,7 +659,12 @@ fn add_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
                 crate::elab::decl::AuxKind::Opaque
             }
         };
-        aux.push(crate::elab::decl::AuxDecl { name, lparams, ty, value, kind });
+        aux.push(crate::elab::decl::AuxDecl { name, lparams, ty, value, kind, unsafe_: false });
+    }
+    if let Some(attr) = rt.host.adds_native.clone() {
+        let names: Vec<String> = aux.iter().map(|x| rt.host.elab().m.st_ref().names.display(x.name).to_string()).collect();
+        let msg = format!("attribute {attr}: Lean's code adds {}, which must be the native elaborator's", names.join(", "));
+        return super::boundary::meta_error(rt, &msg);
     }
     // From a command elaborator: the module's constants, exported as the environment's `isExporting` and the
     // call's `forceExpose` say (`addDecl (decl) (forceExpose)` and the Core context and state).
@@ -679,7 +689,7 @@ fn add_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     for x in aux {
         if older {
             let kind = match x.kind {
-                crate::elab::decl::AuxKind::Thm => Kind::Thm { value: x.value },
+                crate::elab::decl::AuxKind::Thm | crate::elab::decl::AuxKind::ExposedThm => Kind::Thm { value: x.value },
                 crate::elab::decl::AuxKind::Def(hints) => Kind::Def { value: x.value, hints },
                 crate::elab::decl::AuxKind::Opaque => Kind::Opaque { value: x.value },
             };

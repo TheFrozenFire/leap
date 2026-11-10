@@ -50,6 +50,20 @@ theorem CallStep.step (h : CallStep W s W' s') (env : EnvLoc) {sm : Summary} (hc
   newEnvs := h.newEnvs
   closures := h.closures
 
+/-- A step of the call from the caller's state is a typed call when what it assigns through the
+closure's environment is shared. -/
+theorem CallStep.of_step {W W' : StoreTy} {s s' : State} {env : EnvLoc} {sm : Summary}
+    (hst : Step W s W' s' env sm [])
+    (hsh : ∀ y ∈ sm.assigned, ∀ l bs t, Resolves s env y l → W.envs l = some bs → (y, t) ∈ bs → y ∈ W.shared l) :
+    CallStep W s W' s' := by
+  refine ⟨hst.ext, hst.ok, hst.preserves, fun l bs x t e e' hwl hm hx he he' => ?_, hst.newObjs, hst.newEnvs,
+    hst.closures⟩
+  rcases hst.assigns l bs x t e e' hwl hm he he' with h | ⟨hxa, hres⟩ | ⟨_, hsh₁⟩ | ⟨h, _⟩
+  · exact h
+  · exact absurd (hsh x hxa l bs t hres hwl hm) hx
+  · exact absurd hsh₁ hx
+  · cases h
+
 theorem CallOut.out {τ : Ty} {o : Except Abort Value × State} {env : EnvLoc} {sm : Summary}
     {inits : List String} (h : CallOut W s τ o) (hc : sm.calls = true) :
     Out W s env sm inits (fun W' v s' => ValueHasType W' v τ ∧ v.Valid s') o := by
@@ -88,6 +102,15 @@ def CallSafe (k : Nat) : Prop :=
     ValueHasType W thisV (recv.subst σ) → thisV.Valid s →
     ArgsHaveTypes W args (ps.map (·.subst σ)) (rest.map (·.subst σ)) → (∀ a ∈ args, a.Valid s) →
     CallOut W s (res.subst σ) (run (callFunction k f thisV args) s)
+
+/-- A built-in function that calls typed function values back behaves as `F` says, when it is
+called with fuel `k + 1`, as long as calls with fuel `k`, which it makes, are safe. -/
+def BuiltinCallOK (name : String) (F : Ty) : Prop :=
+  ∀ k, CallSafe k → ∀ {tps recv ps rest res σ}, F = .fn tps recv ps rest res → σ.map (·.1) = tps → Closed σ →
+  ∀ {W s l o thisV args}, StoreOK W s → LibraryOK W s → FragmentClosures s → s.obj? l = some o →
+    o.kind = .builtin name → ValueHasType W thisV (recv.subst σ) → thisV.Valid s →
+    ArgsHaveTypes W args (ps.map (·.subst σ)) (rest.map (·.subst σ)) → (∀ a ∈ args, a.Valid s) →
+    CallOut W s (res.subst σ) (run (callFunction (k + 1) (.object l) thisV args) s)
 
 /-- A built-in's contract gives the outcome of its call. -/
 theorem CallOutcome.callOut {W : StoreTy} {s : State} {τ : Ty} {o : Except Abort Value × State}
@@ -130,5 +153,28 @@ theorem callSafe_of {k : Nat} (hcl : ClosureCallSafe k) : CallSafe k := by
       args hs hl.toRealmOK ho hk (ht.of_subtype (sub_subst σ _ _ hr)) htv
       (ArgsHaveTypes.of_paramsSub _ _ _ _ _ (paramsSub_subst_of σ hps) ha) hav
     exact (hout.callOut hkeep).mono (sub_subst σ _ _ hres)
+  | intrinsic name =>
+    have hsub' : sub (ObjTy.intrinsic name).view (.fn tps recv ps rest res) = true := hsub
+    simp only [ObjTy.view] at hsub'
+    generalize hI : intrinsicTy name = I at hsub'
+    have hIn : ∃ c, I = .intrinsic name c := ⟨_, by rw [← hI]; rfl⟩
+    obtain ⟨c, rfl⟩ := hIn
+    cases c with
+    | none => simp [sub] at hsub'
+    | some g =>
+      have hg : sub g (.fn tps recv ps rest res) = true := by simpa only [sub] using hsub'
+      have hb := hl.intrinsicCalls name g hI
+      have hgfn : ∃ tps' recv' ps' rest' res', g = .fn tps' recv' ps' rest' res' := by
+        simp only [intrinsicTy, Ty.intrinsic.injEq, true_and] at hI
+        split at hI
+        · cases hI; exact ⟨_, _, _, _, _, rfl⟩
+        · cases hI
+      obtain ⟨tps', recv', ps', rest', res', rfl⟩ := hgfn
+      simp only [sub, Bool.and_eq_true, beq_iff_eq] at hg
+      obtain ⟨⟨⟨rfl, hr⟩, hres⟩, hps⟩ := hg
+      obtain ⟨hout, hkeep⟩ := hb _ recv' ps' rest' res' σ rfl hσ W s k l o thisV
+        args hs hl.toRealmOK ho hok.1 (ht.of_subtype (sub_subst σ _ _ hr)) htv
+        (ArgsHaveTypes.of_paramsSub _ _ _ _ _ (paramsSub_subst_of σ hps) ha) hav
+      exact (hout.callOut hkeep).mono (sub_subst σ _ _ hres)
 
 end JS.Types

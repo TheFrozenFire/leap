@@ -43,6 +43,9 @@ pub struct Elaborated {
     pub kind: DeclKind,
     /// The number of auxiliary declarations added before the declaration itself.
     pub aux_before: usize,
+    /// The reducibility hints `addDecl` gives a definition, when not its regular ones (a recursive `unsafe`
+    /// definition's are opaque).
+    pub hints: Option<crate::env::Hints>,
 }
 
 /// An entry of the elaboration data an auxiliary declaration replaced.
@@ -59,12 +62,16 @@ pub struct AuxDecl {
     pub ty: Expr,
     pub value: Expr,
     pub kind: AuxKind,
+    /// Unsafe (a `partial` definition's `_unsafe_rec`, a member of an `unsafe` clique).
+    pub unsafe_: bool,
 }
 
 /// What an auxiliary declaration is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AuxKind {
     Thm,
+    /// A theorem whose proof importers see (`addDecl (forceExpose := true)`).
+    ExposedThm,
     /// A definition with its reducibility hints.
     Def(crate::env::Hints),
     Opaque,
@@ -76,11 +83,11 @@ impl<C: Core> Elab<C> {
     /// the gate checks it.
     pub fn add_aux_decl(&mut self, d: AuxDecl, matcher: Option<crate::info::MatcherInfo>, red: Option<Red>) {
         let kind = match d.kind {
-            AuxKind::Thm => crate::env::Kind::Thm { value: d.value },
+            AuxKind::Thm | AuxKind::ExposedThm => crate::env::Kind::Thm { value: d.value },
             AuxKind::Def(hints) => crate::env::Kind::Def { value: d.value, hints },
             AuxKind::Opaque => crate::env::Kind::Opaque { value: d.value },
         };
-        self.m.add_aux(crate::env::Const { name: d.name, lparams: d.lparams.clone(), ty: d.ty, kind, unsafe_: false });
+        self.m.add_aux(crate::env::Const { name: d.name, lparams: d.lparams.clone(), ty: d.ty, kind, unsafe_: d.unsafe_ });
         if let Some(mi) = matcher {
             let prev = self.m.info_mut().matchers.insert(d.name, mi);
             self.aux_restore.push(AuxRestore::Matcher(d.name, prev));
@@ -95,13 +102,12 @@ impl<C: Core> Elab<C> {
     /// Lean's `withDeclNameForAuxNaming`: run `f` with auxiliary declarations named after `base`, the name
     /// generator's index reset unless the base is unchanged.
     pub fn with_aux_name_base<T>(&mut self, base: Name, f: impl FnOnce(&mut Self) -> T) -> T {
-        let saved = std::mem::replace(&mut self.aux_name_base, base);
-        let saved_idx = self.aux_name_idx;
-        let saved_parents = self.aux_name_parents.clone();
-        if saved != base {
-            self.aux_name_idx = 1;
-            self.aux_name_parents.clear();
+        if self.aux_name_base == base {
+            return f(self);
         }
+        let saved = std::mem::replace(&mut self.aux_name_base, base);
+        let saved_idx = std::mem::replace(&mut self.aux_name_idx, 1);
+        let saved_parents = std::mem::take(&mut self.aux_name_parents);
         let r = f(self);
         self.aux_name_base = saved;
         self.aux_name_idx = saved_idx;
@@ -136,9 +142,15 @@ impl<C: Core> Elab<C> {
     }
 
     /// Whether `n`, its private form or its public form names a constant (`isConflict`): the declaration's own
-    /// auxiliary declarations so far, or a constant other than the stock ones it hides.
+    /// auxiliary declarations so far, or a constant of the environment other than the stock ones it hides. An
+    /// auxiliary declaration a backtracked elaboration made is gone, as Lean's environment rolls back with it.
     fn aux_name_conflict(&mut self, n: Name) -> bool {
-        let taken = |me: &mut Self, x: Name| me.aux_decls.iter().any(|d| d.name == x) || (!me.m.is_hidden(x) && me.m.find(x).is_some());
+        // The stock constants the declaration hides include the private forms of their names.
+        let hidden = |me: &mut Self, x: Name| {
+            let user = me.private_to_user_name(x);
+            me.m.is_hidden(x) || me.m.is_hidden(user)
+        };
+        let taken = |me: &mut Self, x: Name| me.aux_decls.iter().any(|d| d.name == x) || (!hidden(me, x) && me.m.env().get(x).is_some());
         if taken(self, n) {
             return true;
         }
@@ -182,7 +194,9 @@ impl<C: Core> Elab<C> {
                 continue;
             }
             match self.m.st_ref().get(e) {
-                E::Const(c, _) => {
+                // `getMaxHeight` reads the environment as the declaration's context sees it: when exporting, a
+                // definition whose body is not exposed is an axiom.
+                E::Const(c, _) if !self.exporting || self.has_exposed_body(c) => {
                     if let Some(crate::env::Kind::Def { hints: crate::env::Hints::Regular(k), .. }) = self.m.const_kind(c) {
                         h = h.max(*k);
                     }
@@ -465,16 +479,25 @@ impl<C: Core> Elab<C> {
 
         // Lean's `@[expose]`/`@[no_expose]` on the declaration.
         let mods = stx.arg(0);
-        let attr_expose = if mods.has_atom("no_expose") || mods.arg(1).args().iter().any(|a| a.head_token(&self.m.st().names) == "no_expose") {
+        let attrs: Vec<Syntax> = if mods.arg(1).nargs() > 0 { mods.arg(1).arg(0).arg(1).args().to_vec() } else { Vec::new() };
+        let has_attr = |me: &Self, n: &str| attrs.iter().any(|a| a.kind() == me.k.attr_instance && a.arg(1).head_token(&me.m.st_ref().names) == n);
+        let attr_expose = if has_attr(self, "no_expose") {
             Some(false)
-        } else if mods.arg(1).args().iter().any(|a| a.head_token(&self.m.st().names) == "expose") {
+        } else if has_attr(self, "expose") {
             Some(true)
         } else {
             None
         };
         let undo = self.apply_scope_attrs();
         let termination = self.termination_hints(&val)?;
-        let r = self.elab_decl_core(kind, &sig, &body_stx, vars, attr_expose, termination);
+        let mods = stx.arg(0);
+        let modifiers = super::predef::Modifiers {
+            noncomputable: mods.has_atom("noncomputable"),
+            unsafe_: mods.has_atom("unsafe"),
+            partial: mods.has_atom("partial"),
+            attrs: Vec::new(),
+        };
+        let r = self.elab_decl_core(kind, &sig, &body_stx, vars, attr_expose, termination, modifiers);
         for (n, r) in undo {
             self.m.info_mut().red.insert(n, r);
         }
@@ -524,7 +547,7 @@ impl<C: Core> Elab<C> {
         Ok(h)
     }
 
-    fn elab_decl_core(&mut self, kind: DeclKind, sig: &Syntax, body_stx: &Syntax, vars: &[Var], attr_expose: Option<bool>, termination: super::predef::TerminationHints) -> R<Elaborated> {
+    fn elab_decl_core(&mut self, kind: DeclKind, sig: &Syntax, body_stx: &Syntax, vars: &[Var], attr_expose: Option<bool>, termination: super::predef::TerminationHints, modifiers: super::predef::Modifiers) -> R<Elaborated> {
         // Section variables (Lean's `runTermElabM`), auto-bound implicits first.
         let (var_fvars, var_autos) = self.with_auto_bound(|me| {
             let mut xs = Vec::new();
@@ -614,36 +637,35 @@ impl<C: Core> Elab<C> {
         // Lean's `withFunLocalDecls`: the function as a local under its short name, for recursive calls. Lean's
         // local is an auxiliary declaration that tactics do not use as a hypothesis; this one exists only when
         // the body mentions the name. The parameters come after it, introduced again from the header (Lean's
-        // `forallBoundedTelescope`), so that a parameter of the same name shadows it.
+        // `forallBoundedTelescope` with `cleanupAnnotations`), so that a parameter of the same name shadows it and
+        // the value's binders have no `optParam`/`autoParam` annotations.
         let fun_local = {
             let short = self.decl_short;
-            if short != Name::ANON && self.mentions_ident(body_stx, short) {
-                let t = self.m.instantiate_mvars(header);
-                let ids: Vec<u32> = bfvars.iter().map(|&x| self.m.fvar_id(x)).collect();
-                let c = self.m.ctx_erase(self.m.lctx(), &ids);
-                self.m.set_lctx(c);
-                let f = self.m.push_local(short, t, None, BI::Default, false);
-                let mut xs = Vec::with_capacity(bfvars.len());
-                let mut rest = t;
-                for _ in 0..bfvars.len() {
-                    let E::Pi(x, bi, d, b) = self.m.st_ref().get(rest) else { unreachable!("the header has a binder per parameter") };
-                    let d = self.m.st().instantiate_rev(d, &xs);
-                    xs.push(self.m.push_local(x, d, None, bi, false));
-                    rest = b;
-                }
-                ty = self.m.st().instantiate_rev(rest, &xs);
-                bfvars = xs;
-                Some(self.m.fvar_id(f))
-            } else {
-                None
+            let t = self.m.instantiate_mvars(header);
+            let ids: Vec<u32> = bfvars.iter().map(|&x| self.m.fvar_id(x)).collect();
+            let c = self.m.ctx_erase(self.m.lctx(), &ids);
+            self.m.set_lctx(c);
+            let f = (short != Name::ANON && self.mentions_ident(body_stx, short)).then(|| self.m.push_local(short, t, None, BI::Default, false));
+            let mut xs = Vec::with_capacity(bfvars.len());
+            let mut rest = t;
+            for _ in 0..bfvars.len() {
+                let E::Pi(x, bi, d, b) = self.m.st_ref().get(rest) else { unreachable!("the header has a binder per parameter") };
+                let d = self.m.st().instantiate_rev(d, &xs);
+                let d = self.cleanup_annotations(d);
+                xs.push(self.m.push_local(x, d, None, bi, false));
+                rest = b;
             }
+            ty = self.m.st().instantiate_rev(rest, &xs);
+            bfvars = xs;
+            f.map(|f| self.m.fvar_id(f))
         };
         // Lean's `elabAsync`: a file build (`Elab.async`) elaborates a theorem's proof on a branch, the declaration
         // name generator forked (`mkChild`) when the header has no metavariables.
         let header_now = self.m.instantiate_mvars(header);
         let fork = self.in_file && kind == DeclKind::Theorem && !self.m.st_ref().ex.has_any_mvar(header_now);
+        // The branch's additions to `auxLemmasExt` (`asyncMode := .local`) are discarded with the branch.
         let parent = fork.then(|| {
-            let p = (self.aux_name_idx, self.aux_name_parents.clone());
+            let p = (self.aux_name_idx, self.aux_name_parents.clone(), self.module_aux_lemmas.len());
             self.aux_name_parents.push(self.aux_name_idx);
             self.aux_name_idx = 1;
             p
@@ -654,9 +676,10 @@ impl<C: Core> Elab<C> {
             self.synthesize(Postpone::No)?;
             Ok(self.m.instantiate_mvars(v))
         })();
-        if let Some((idx, parents)) = parent {
+        if let Some((idx, parents, aux_lemmas)) = parent {
             self.aux_name_idx = idx + 1;
             self.aux_name_parents = parents;
+            self.module_aux_lemmas.truncate(aux_lemmas);
         }
         self.m.set_lctx(saved);
         let body = body?;
@@ -688,6 +711,22 @@ impl<C: Core> Elab<C> {
             let which = if self.m.st().ex.has_any_mvar(fty) { "type" } else { "value" };
             return err(format!("don't know how to synthesize placeholder in {which}: {}", self.show(if which == "type" { fty } else { fval })));
         }
+        let lparams = self.sort_level_params(&user_univs, &[fty, fval]);
+        // Lean's `MutualClosure`: the function's local replaced by its constant, applied to the section
+        // variables the declaration takes.
+        let fval = match fun_local.filter(|_| recursive) {
+            Some(f) => {
+                let us: Vec<Level> = lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
+                let c = self.m.st().cnst(self.decl_name, &us);
+                let used_args: Vec<Expr> = used_ordered.iter().map(|&x| self.m.st().fvar(x)).collect();
+                let c = self.m.st().apps(c, &used_args);
+                let value = self.replace_fvar(value, f, c);
+                let fval = self.m.mk_binding(true, &used_ordered, value, false)?;
+                let fval = self.level_mvar_to_param(fval, false);
+                self.m.instantiate_mvars(fval)
+            }
+            None => fval,
+        };
         if self.m.st().has_fvar(fty) || self.m.st().has_fvar(fval) {
             let mut names = Vec::new();
             let mut seen = rustc_hash::FxHashSet::default();
@@ -709,25 +748,15 @@ impl<C: Core> Elab<C> {
             names.dedup();
             return err(format!("elaborated term mentions free variables {}", names.join(", ")));
         }
-        let lparams = self.sort_level_params(&user_univs, &[fty, fval]);
         if !recursive {
-            return Ok(Elaborated { lparams, ty: fty, value: fval, kind, aux_before: self.aux_decls.len() });
+            return Ok(Elaborated { lparams, ty: fty, value: fval, kind, aux_before: self.aux_decls.len(), hints: None });
         }
-        // Lean's `MutualClosure`: the function's local replaced by its constant, applied to the section
-        // variables the declaration takes, then the pre-definition added (structural or well-founded recursion).
-        let us: Vec<Level> = lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
-        let c = self.m.st().cnst(self.decl_name, &us);
-        let used_args: Vec<Expr> = used_ordered.iter().map(|&x| self.m.st().fvar(x)).collect();
-        let c = self.m.st().apps(c, &used_args);
-        let value = self.replace_fvar(value, fun_local.unwrap(), c);
-        let fval = self.m.mk_binding(true, &used_ordered, value, false)?;
-        let fval = self.level_mvar_to_param(fval, false);
-        let fval = self.m.instantiate_mvars(fval);
+        // The pre-definition added (structural or well-founded recursion).
         let pd = super::predef::PreDef {
             ref_: Syntax::missing(),
             kind,
             lparams,
-            modifiers: super::predef::Modifiers { noncomputable: false, unsafe_: false, partial: false, attrs: Vec::new() },
+            modifiers,
             name: self.decl_name,
             binders: Syntax::missing(),
             num_section_vars: used_ordered.len(),

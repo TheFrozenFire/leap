@@ -32,7 +32,7 @@ struct Analysis {
 
 impl<C: Core> Elab<C> {
     /// Lean's `toExpr` for names: `Name.mkStrN` for up to 8 string components, else `Name.str`/`Name.num`.
-    fn name_to_expr(&mut self, n: Name) -> Expr {
+    pub(super) fn name_to_expr(&mut self, n: Name) -> Expr {
         let parts = self.m.st().names.parts(n);
         let simple = (1..=8).contains(&parts.len()) && parts.iter().all(|p| matches!(p, Part::Str(_)));
         let mut args = Vec::new();
@@ -131,7 +131,7 @@ impl<C: Core> Elab<C> {
         }
         if k == kk.str {
             let s = stx.arg(0).atom_val().unwrap_or("\"\"").to_string();
-            let s = unescape(&s);
+            let s = super::syntax_cmds::decode_str(&s).ok_or_else(|| crate::meta::Ex::Error(format!("invalid string literal {s}")))?;
             let i = self.m.st().ex.strs.intern(s.into());
             return Ok(self.m.st().mk(E::Str(i)));
         }
@@ -246,6 +246,15 @@ impl<C: Core> Elab<C> {
         if k == kk.expr_stx {
             let i: usize = stx.arg(0).atom_val().unwrap().parse().unwrap();
             return Ok(self.expr_stx[i]);
+        }
+        if k == kk.elab_to_syntax {
+            return self.elab_fixed(stx, expected);
+        }
+        if k == kk.term_do {
+            return self.elab_do(stx, expected);
+        }
+        if k == kk.nested_action {
+            return err("Nested action must be nested inside a `do` expression.");
         }
         if k == kk.bundle_of {
             return self.elab_bundle_of(stx, expected);
@@ -385,32 +394,10 @@ impl<C: Core> Elab<C> {
         if k == kk.default_or_of_nonempty {
             return self.elab_default_or_of_nonempty(expected);
         }
-        if k == kk.term_do {
-            if let Some(e) = self.single_do_expr(stx) {
-                return self.elab_term(&e, expected, true, true);
-            }
-        }
         if let Some(r) = self.lean_meta_term(stx, expected) {
             return r;
         }
         err(format!("unsupported syntax {}", self.m.st().names.display(k)))
-    }
-
-    /// The term of a `do` block that is one expression (`do e`, Lean's do-notation giving `e` itself).
-    fn single_do_expr(&self, stx: &Syntax) -> Option<Syntax> {
-        let seq = stx.arg(1);
-        let items = if seq.kind() == self.k.do_seq_indent {
-            seq.arg(0)
-        } else if seq.kind() == self.k.do_seq_bracketed {
-            seq.arg(1)
-        } else {
-            return None;
-        };
-        if items.nargs() != 1 {
-            return None;
-        }
-        let elem = items.arg(0).arg(0);
-        (elem.kind() == self.k.do_expr).then(|| elem.arg(0))
     }
 
     /// Lean's `elabDefaultOrNonempty`: `default` of the expected type (`Inhabited`), else `Classical.ofNonempty`
@@ -1497,27 +1484,5 @@ fn decode_name_lit(s: &str) -> Vec<String> {
         }
     }
     out.push(cur);
-    out
-}
-
-pub(super) fn unescape(s: &str) -> String {
-    let inner = s.strip_prefix('"').and_then(|x| x.strip_suffix('"')).unwrap_or(s);
-    let mut out = String::new();
-    let mut it = inner.chars();
-    while let Some(c) = it.next() {
-        if c == '\\' {
-            match it.next() {
-                Some('n') => out.push('\n'),
-                Some('t') => out.push('\t'),
-                Some('\\') => out.push('\\'),
-                Some('"') => out.push('"'),
-                Some('\'') => out.push('\''),
-                Some(o) => out.push(o),
-                None => {}
-            }
-        } else {
-            out.push(c);
-        }
-    }
     out
 }

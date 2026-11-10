@@ -69,7 +69,16 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, export: &str, out_dir:
         e.exporting = e.m.st_ref().names.display(e.m.st_ref().names.root(target)) != "_private";
         e.module_file = v["moduleFile"].as_bool().unwrap_or(false);
         e.module_matchers = v["matchers"].as_array().map_or(Vec::new(), |ms| ms.iter().map(|m| syntax::name_of_json(&mut e.m.st().names, m)).collect());
-        e.module_aux_lemmas = v["auxLemmas"].as_array().map_or(Vec::new(), |ms| ms.iter().map(|m| syntax::name_of_json(&mut e.m.st().names, m)).collect());
+        e.module_aux_lemmas = v["auxLemmas"].as_array().map_or(Vec::new(), |ms| {
+            ms.iter()
+                .map(|m| {
+                    let name = syntax::name_of_json(&mut e.m.st().names, m);
+                    // The corpus names the lemmas only: a private one was made outside the exporting context.
+                    let private = !e.module_file || e.m.st_ref().names.is_private(name);
+                    crate::elab::AuxLemma { name, private, defeq: false }
+                })
+                .collect()
+        });
         e.m.qlog_start(i);
         let i0 = crate::instr::count();
         let r = (|| {
@@ -128,7 +137,7 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, export: &str, out_dir:
                     let (a, (an, an_ty, an_val, x, check)) = (&aux[k], &aux_parts[k]);
                     steps.push(Step::Part("aux", Some(a.name)));
                     let kind = match a.kind {
-                        AuxKind::Thm => Part::Thm,
+                        AuxKind::Thm | AuxKind::ExposedThm => Part::Thm,
                         AuxKind::Def(_) => Part::Def,
                         AuxKind::Opaque => Part::Opaque,
                     };

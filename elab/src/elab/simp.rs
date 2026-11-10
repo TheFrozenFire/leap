@@ -943,6 +943,13 @@ impl<C: Core> Elab<C> {
         r.unwrap_or_default()
     }
 
+    /// Which arguments of `f`'s parameters, all of them, its simp congruence lemma rewrites (`.eq` among
+    /// `mkCongrSimp?`'s kinds).
+    pub(super) fn congr_simp_eq_args(&mut self, f: Expr) -> Vec<bool> {
+        let infos = self.param_deps(f, usize::MAX);
+        Self::congr_kinds(&infos).into_iter().map(|k| k == Kind::Eq).collect()
+    }
+
     /// Lean's `getCongrSimpKinds` with `fixKindsForDependencies`.
     fn congr_kinds(infos: &[ParamDeps]) -> Vec<Kind> {
         let mut kinds: Vec<Kind> = Vec::with_capacity(infos.len());
@@ -2698,10 +2705,11 @@ impl<C: Core> Elab<C> {
                 self.add_local_thm(&mut ctx, c, false, false, Some(c), DEFAULT_PRIO)?;
             }
         }
-        // Local `attribute [-simp]` erasures of the scope.
+        // Local `attribute [-simp]` erasures of the scope, of a theorem or of a simproc.
         for &n in &self.scope.erased_simp.clone() {
             ctx.erased.insert(n);
             ctx.unfold.remove(&n);
+            ctx.erased_simprocs.insert(n);
         }
         if args.nargs() == 0 {
             return Ok(ctx);

@@ -58,6 +58,12 @@ fn command() {
             for (a, b) in &r.renamed { println!("renamed {} to {}", show(*a), show(*b)); }
             println!("{}", if r.exact() { "equal" } else if r.equivalent() { "equal up to the renaming of hygienic names" } else { "not equivalent" });
         }
+        Some("equiv-show") => {
+            // equiv-show STOCK.bin OURS.bin NAME [DEPTH]: where the constant NAME differs.
+            let read = |i: usize| std::fs::read(&args[i]).unwrap_or_else(|e| panic!("{}: {e}", args[i]));
+            let depth = args.get(5).map_or(6, |d| d.parse().expect("a depth"));
+            println!("{}", build::equiv::show_difference(&read(2), &read(3), &args[4], depth));
+        }
         Some("build-env") => {
             // build-env MODULES META DIR: the snapshot of an environment exported per module with its elaboration data,
             // reusing DIR's snapshot up to the first module that changed since it was built.

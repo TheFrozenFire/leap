@@ -523,7 +523,7 @@ impl<C: Core> Elab<C> {
 
 impl<C: Core> Elab<C> {
     /// Add `c`, a constant a handler builds as a term, as `addDecl` adds a definition of the file.
-    fn add_handler_const(&mut self, c: crate::env::Const) -> R<()> {
+    pub(super) fn add_handler_const(&mut self, c: crate::env::Const) -> R<()> {
         let name = c.name;
         let thm = matches!(c.kind, crate::env::Kind::Thm { .. });
         let export = if !self.module_file || (!thm && self.scope.expose) { crate::modules::Exported::AsIs } else { crate::modules::Exported::Axiom };

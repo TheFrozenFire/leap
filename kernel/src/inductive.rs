@@ -194,8 +194,9 @@ fn ind_app(
     Some((i, args[params.len()..].to_vec()))
 }
 /// Check that field type `e` mentions the block's types only strictly
-/// positively, and none of the `earlier` recursive fields. Returns whether
-/// the field is recursive.
+/// positively, and none of the `earlier` recursive fields. A recursive field
+/// gives the block application its reduced Π telescope ends in, and the
+/// locals of that telescope after the locals `xs` already opened.
 fn positive(
     ck: &mut Checker<'_>,
     e: Expr,
@@ -203,12 +204,13 @@ fn positive(
     params: &[Expr],
     levels: &[Level],
     earlier: &[Expr],
-) -> Result<bool> {
+    mut xs: Vec<Expr>,
+) -> Result<Option<(Expr, Vec<Expr>)>> {
     let e = ck.whnf(e)?;
     let names = inds.iter().map(|i| i.d.name).collect::<Vec<_>>();
     if !has_occ(&ck.en.t, e, &names) {
         independent(&ck.en.t, e, earlier)?;
-        return Ok(false);
+        return Ok(None);
     }
     if let Node::Pi(a, b) = ck.en.t.nodes[e as usize] {
         if has_occ(&ck.en.t, a, &names) {
@@ -216,12 +218,13 @@ fn positive(
         }
         independent(&ck.en.t, a, earlier)?;
         let x = ck.local(a, None);
+        xs.push(x);
         let b = ck.en.t.subst(b, x);
-        return positive(ck, b, inds, params, levels, earlier);
+        return positive(ck, b, inds, params, levels, earlier, xs);
     }
     if ind_app(ck, e, inds, params, levels).is_some() {
         independent(&ck.en.t, e, earlier)?;
-        Ok(true)
+        Ok(Some((e, xs)))
     } else {
         Err("invalid recursive occurrence".into())
     }
@@ -263,29 +266,6 @@ fn independent(t: &Terms, e: Expr, fields: &[Expr]) -> Result<()> {
         }
     }
     Ok(())
-}
-type RecursiveArgument = (usize, Vec<Expr>, Vec<Expr>);
-fn rec_arg(
-    ck: &mut Checker<'_>,
-    e: Expr,
-    inds: &[Ind],
-    params: &[Expr],
-    levels: &[Level],
-) -> Result<Option<RecursiveArgument>> {
-    let mut e = ck.whnf(e)?;
-    let mut xs = Vec::new();
-    loop {
-        let step = match ck.en.t.nodes[e as usize] {
-            Node::Pi(a, b) => Some((a, b)),
-            _ => None,
-        };
-        let Some((a, b)) = step else { break };
-        let x = ck.local(a, None);
-        xs.push(x);
-        let b = ck.en.t.subst(b, x);
-        e = ck.whnf(b)?;
-    }
-    Ok(ind_app(ck, e, inds, params, levels).map(|(i, is)| (i, is, xs)))
 }
 fn ctor_fields(ck: &mut Checker<'_>, c: &Ctor, params: &[Expr]) -> Result<(Vec<Expr>, Expr)> {
     let (ps, ty) = ck.telescope(c.d.ty, |_, i, _| Ok(params.get(i).copied()))?;
@@ -702,10 +682,10 @@ fn generate(
         ps.clone(),
     );
     ck.en.locals = saved_locals;
-    let reflexive = check_ctors(&mut ck, ctors, inds, &params, &levels, result, &names);
+    let checked = check_ctors(&mut ck, ctors, inds, &params, &levels, result, &names);
     let saved_locals = ck.en.locals.clone();
     (input.t, input.checks) = ck.into_parts();
-    let reflexive = reflexive?;
+    let (reflexive, shapes) = checked?;
     declare_constructors(input, ctors, np)?;
     let mut ck = Checker::new(
         std::mem::take(&mut input.t),
@@ -733,7 +713,8 @@ fn generate(
         std::mem::take(&mut input.checks),
         recps.clone(),
     );
-    let generated = recursor_declarations(&mut ck, inds, ctors, recnames, &recps, &levels, k, elim);
+    let generated =
+        recursor_declarations(&mut ck, inds, ctors, &shapes, recnames, &recps, &levels, k, elim);
     (input.t, input.checks) = ck.into_parts();
     let generated = generated?;
     declare(input, &without_rules(&generated))?;
@@ -767,6 +748,7 @@ fn recursor_declarations(
     ck: &mut Checker<'_>,
     inds: &[Ind],
     ctors: &[Ctor],
+    shapes: &[FieldShapes],
     recnames: &[Name],
     recps: &[Name],
     levels: &[Level],
@@ -778,7 +760,7 @@ fn recursor_declarations(
     let params = binder_locals(ck, inds[0].d.ty, inds[0].params)?;
     let infos = motive_infos(ck, inds, &params, levels, elim)?;
     let motives = infos.iter().map(|info| info.motive).collect::<Vec<_>>();
-    let (minors, ctor_args) = minor_premises(ck, ctors, inds, &params, levels, &motives)?;
+    let (minors, ctor_args) = minor_premises(ck, ctors, shapes, inds, &params, levels, &motives)?;
     let recursors = Recursors {
         names: recnames,
         universes: recps,
@@ -874,6 +856,12 @@ fn ctors_of(ctors: &[Ctor], induct: Name) -> Vec<Name> {
     names
 }
 /// Check the constructors' types. Returns whether one is reflexive.
+/// For each field of a constructor, whether it is recursive and if so its
+/// reduced type: the Π telescope over the parameters, the earlier fields and
+/// the field's own arguments, ending in the application of a block type.
+type FieldShapes = Vec<Option<Expr>>;
+/// Check the constructors' types. Returns whether one is reflexive, and each
+/// constructor's field shapes.
 fn check_ctors(
     ck: &mut Checker<'_>,
     ctors: &[Ctor],
@@ -882,17 +870,20 @@ fn check_ctors(
     levels: &[Level],
     result: Level,
     names: &[Name],
-) -> Result<bool> {
+) -> Result<(bool, Vec<FieldShapes>)> {
     let mut reflexive = false;
+    let mut shapes = Vec::new();
     for c in ctors {
-        if check_ctor(ck, c, inds, params, levels, result, names)? {
+        let (r, s) = check_ctor(ck, c, inds, params, levels, result, names)?;
+        if r {
             reflexive = true;
         }
+        shapes.push(s);
     }
-    Ok(reflexive)
+    Ok((reflexive, shapes))
 }
 /// Check a constructor's type. Returns whether it is reflexive: whether a
-/// field is a function into one of the block's types.
+/// field is a function into one of the block's types; and its field shapes.
 fn check_ctor(
     ck: &mut Checker<'_>,
     c: &Ctor,
@@ -901,11 +892,13 @@ fn check_ctor(
     levels: &[Level],
     result: Level,
     names: &[Name],
-) -> Result<bool> {
+) -> Result<(bool, FieldShapes)> {
     let np = inds[0].params;
     ck.infer_sort(c.d.ty, true)?;
     let mut reflexive = false;
     let mut recursive_fields = Vec::new();
+    let mut opened = Vec::new();
+    let mut shapes = Vec::new();
     let (values, ty) = ck.telescope(c.d.ty, |ck, count, a| {
         if count < np {
             let p = params[count];
@@ -913,20 +906,30 @@ fn check_ctor(
             if !ck.defeq(a, pt)? {
                 return Err("constructor parameter type mismatch".into());
             }
+            opened.push(p);
             return Ok(Some(p));
         }
         let u = ck.infer_sort(a, false)?;
         if !ck.en.t.level_eq(result, 0) && !ck.en.t.level_le(u, result) {
             return Err("constructor field universe too large".into());
         }
-        let recursive = positive(ck, a, inds, params, levels, &recursive_fields)?;
+        let shape = positive(ck, a, inds, params, levels, &recursive_fields, Vec::new())?;
         if matches!(ck.en.t.nodes[a as usize], Node::Pi(..)) && has_occ(&ck.en.t, a, names) {
             reflexive = true;
         }
         let x = ck.local(a, None);
-        if recursive {
-            recursive_fields.push(x);
+        match shape {
+            Some((family, xs)) => {
+                let mut binders = opened.clone();
+                for &y in &xs {
+                    binders.push(y);
+                }
+                shapes.push(Some(ck.bind(&binders, family, false)));
+                recursive_fields.push(x);
+            }
+            None => shapes.push(None),
         }
+        opened.push(x);
         Ok(Some(x))
     })?;
     let count = values.len();
@@ -940,7 +943,7 @@ fn check_ctor(
     {
         return Err("constructor metadata mismatch".into());
     }
-    Ok(reflexive)
+    Ok((reflexive, shapes))
 }
 /// Whether the single constructor `c` of a proposition has a field that is
 /// not a proof and does not occur in the constructor's result type.
@@ -1082,16 +1085,21 @@ fn motive_infos(
 /// arguments of its occurrence.
 type RecursiveField = (Expr, usize, Vec<Expr>, Vec<Expr>);
 /// The minor premise of constructor `c`, with the constructor's fields and
-/// its recursive ones.
+/// its recursive ones, which `shapes` gives as its constructor check found
+/// them.
 fn minor_premise(
     ck: &mut Checker<'_>,
     c: &Ctor,
+    shapes: &[Option<Expr>],
     inds: &[Ind],
     params: &[Expr],
     levels: &[Level],
     motives: &[Expr],
 ) -> Result<(Expr, Vec<Expr>, Vec<RecursiveField>)> {
     let (fields, ret) = ctor_fields(ck, c, params)?;
+    if shapes.len() != fields.len() {
+        return Err("constructor field count mismatch".into());
+    }
     let (idx, is) = ind_app(ck, ret, inds, params, levels).ok_or("invalid constructor return")?;
     let cf = ck.en.t.constant(c.d.name, levels);
     let cv = ck.en.t.apps(cf, params);
@@ -1100,9 +1108,17 @@ fn minor_premise(
     let mt = ck.en.t.app(mt, cv);
     let mut ihs = Vec::new();
     let mut recursive = Vec::new();
-    for &f in &fields {
-        let ft = ck.infer(f, false)?;
-        if let Some((idx, is, xs)) = rec_arg(ck, ft, inds, params, levels)? {
+    let mut opened = params.to_vec();
+    for (&f, &shape) in fields.iter().zip(shapes) {
+        if let Some(shape) = shape {
+            // Reopen the reduced type at this context's parameters and
+            // earlier fields, with fresh locals for the field's arguments.
+            let (values, family) = ck.telescope(shape, |ck, i, a| {
+                Ok(Some(if i < opened.len() { opened[i] } else { ck.local(a, None) }))
+            })?;
+            let xs = values[opened.len()..].to_vec();
+            let (idx, is) =
+                ind_app(ck, family, inds, params, levels).ok_or("invalid recursive field")?;
             let m = ck.en.t.apps(motives[idx], &is);
             let fx = ck.en.t.apps(f, &xs);
             let it = ck.en.t.app(m, fx);
@@ -1110,6 +1126,7 @@ fn minor_premise(
             ihs.push(ck.local(it, None));
             recursive.push((f, idx, is, xs));
         }
+        opened.push(f);
     }
     let mt = ck.bind(&ihs, mt, false);
     let mt = ck.bind(&fields, mt, false);
@@ -1122,6 +1139,7 @@ type CtorArgs = (Vec<Expr>, Vec<RecursiveField>);
 fn minor_premises(
     ck: &mut Checker<'_>,
     ctors: &[Ctor],
+    shapes: &[FieldShapes],
     inds: &[Ind],
     params: &[Expr],
     levels: &[Level],
@@ -1129,8 +1147,8 @@ fn minor_premises(
 ) -> Result<(Vec<Expr>, Vec<CtorArgs>)> {
     let mut minors = Vec::new();
     let mut ctor_args = Vec::new();
-    for c in ctors {
-        let (minor, fields, recursive) = minor_premise(ck, c, inds, params, levels, motives)?;
+    for (c, s) in ctors.iter().zip(shapes) {
+        let (minor, fields, recursive) = minor_premise(ck, c, s, inds, params, levels, motives)?;
         minors.push(minor);
         ctor_args.push((fields, recursive));
     }
@@ -2435,12 +2453,12 @@ mod tests {
         let constant = ck.en.t.node(Node::Lam(ty, prop));
         let reduced = ck.en.t.app(constant, r);
         for (field, recursive) in [(uses_r, false), (domain, true)] {
-            assert_eq!(positive(&mut ck, field, &inds, &[], &[], &[]).unwrap(), recursive);
-            let found = positive(&mut ck, field, &inds, &[], &[], &earlier).unwrap_err();
+            assert_eq!(positive(&mut ck, field, &inds, &[], &[], &[], Vec::new()).unwrap().is_some(), recursive);
+            let found = positive(&mut ck, field, &inds, &[], &[], &earlier, Vec::new()).unwrap_err();
             assert!(found.to_string().contains(error), "{found}");
         }
-        assert!(!positive(&mut ck, reduced, &inds, &[], &[], &earlier).unwrap());
+        assert!(positive(&mut ck, reduced, &inds, &[], &[], &earlier, Vec::new()).unwrap().is_none());
         // The recursive field `N` itself mentions no field.
-        assert!(positive(&mut ck, ty, &inds, &[], &[], &earlier).unwrap());
+        assert!(positive(&mut ck, ty, &inds, &[], &[], &earlier, Vec::new()).unwrap().is_some());
     }
 }

@@ -1002,7 +1002,9 @@ def emitSimpEntries (o : MetaOut) (env : Environment) (i : ModuleIdx) : IO Unit 
   let normCast := #[(`Lean.Meta.NormCast.normCastExt.up, Meta.NormCast.normCastExt.up),
     (`Lean.Meta.NormCast.normCastExt.down, Meta.NormCast.normCastExt.down),
     (`Lean.Meta.NormCast.normCastExt.squash, Meta.NormCast.normCastExt.squash)]
-  for (attr, ext) in sets ++ normCast do
+  -- `grind`'s normalizer (`@[grind norm]`, `@[grind unfold]`), which is not a simp attribute either.
+  let grindNorm := #[(`Lean.Meta.Grind.normExt, Meta.Grind.normExt)]
+  for (attr, ext) in sets ++ normCast ++ grindNorm do
     for e in ext.ext.getModuleEntries env i do
       let (scope, e) := scopeOf e
       match e with
@@ -1029,6 +1031,91 @@ def emitSimpEntries (o : MetaOut) (env : Environment) (i : ModuleIdx) : IO Unit 
       let (scope, e) := scopeOf e
       o.emit [("simproc", nameToJson e.declName), ("set", nameToJson attr), ("post", toJson e.post),
         ("keys", toJson (e.keys.map keyToString)), ("scope", scope)]
+
+/-- A universe level of a `grind` record. -/
+partial def levelJson : Level → Json
+  | .zero => "zero"
+  | .succ l => Json.mkObj [("succ", levelJson l)]
+  | .max a b => Json.mkObj [("max", Json.arr #[levelJson a, levelJson b])]
+  | .imax a b => Json.mkObj [("imax", Json.arr #[levelJson a, levelJson b])]
+  | .param n => Json.mkObj [("param", nameToJson n)]
+  | .mvar _ => Json.mkObj [("mvar", Json.null)]
+
+/-- A term of a `grind` record: bound variables as indices, no binder names, metadata maps dropped. -/
+partial def exprJson : Expr → Json
+  | .bvar i => Json.mkObj [("bvar", i)]
+  | .sort u => Json.mkObj [("sort", levelJson u)]
+  | .const n us => Json.mkObj [("const", nameToJson n), ("us", Json.arr (us.toArray.map levelJson))]
+  | .app f a => Json.mkObj [("app", Json.arr #[exprJson f, exprJson a])]
+  | .lam _ t b bi => Json.mkObj [("lam", Json.arr #[exprJson t, exprJson b, binderInfoToString bi])]
+  | .forallE _ t b bi => Json.mkObj [("forallE", Json.arr #[exprJson t, exprJson b, binderInfoToString bi])]
+  | .letE _ t v b _ => Json.mkObj [("letE", Json.arr #[exprJson t, exprJson v, exprJson b])]
+  | .lit (.natVal k) => Json.mkObj [("natVal", toString k)]
+  | .lit (.strVal s) => Json.mkObj [("strVal", s)]
+  | .mdata _ e => Json.mkObj [("mdata", exprJson e)]
+  | .proj s i e => Json.mkObj [("proj", Json.arr #[nameToJson s, i, exprJson e])]
+  | .fvar _ => Json.mkObj [("fvar", Json.null)]
+  | .mvar _ => Json.mkObj [("mvar", Json.null)]
+
+def headJson : HeadIndex → Json
+  | .const n => Json.mkObj [("const", nameToJson n)]
+  | .proj s i => Json.mkObj [("proj", Json.arr #[nameToJson s, i])]
+  | .lit (.natVal k) => Json.mkObj [("lit", toString k)]
+  | .lit (.strVal s) => Json.mkObj [("lit", s)]
+  | .fvar _ => "fvar"
+  | .mvar _ => "mvar"
+  | .sort => "sort"
+  | .lam => "lam"
+  | .forallE => "forallE"
+
+/-- The constant a theorem's proof is, as the simp records write it. -/
+def proofConst : Expr → Json
+  | .const p _ => nameToJson p
+  | _ => Json.null
+
+def originDecl : Meta.Grind.Origin → Json
+  | .decl n => nameToJson n
+  | _ => Json.null
+
+def cnstrJson : Meta.Grind.EMatchTheoremConstraint → Json
+  | .notDefEq lhs rhs => Json.mkObj [("notDefEq", Json.arr #[lhs, Json.mkObj [("levelNames", Json.arr (rhs.levelNames.map nameToJson)),
+      ("numMVars", rhs.numMVars), ("expr", exprJson rhs.expr)]])]
+  | c => Json.mkObj [("unexported", toString (repr c))]
+
+/-- The symbol priority entries of module `i` (`@[grind symbol]`), from the private `symbolPrioExt` found by name. -/
+unsafe def grindSymbolPriosImpl (env : Environment) (i : ModuleIdx) : IO (Array (Json × Name × Nat)) := do
+  let exts ← persistentEnvExtensionsRef.get
+  let some ext := exts.find? (·.name == `Lean.Meta.Grind.symbolPrioExt) | return #[]
+  return (ext.getModuleEntries env i).map fun e =>
+    let e : ScopedEnvExtension.Entry Meta.Grind.SymbolPriorityEntry := unsafeCast e
+    let (scope, e) := scopeOf e
+    (scope, e.declName, e.prio)
+
+@[implemented_by grindSymbolPriosImpl]
+opaque grindSymbolPrios (env : Environment) (i : ModuleIdx) : IO (Array (Json × Name × Nat))
+
+/-- A module's entries of every `grind` attribute's extension (`grind`, `lia`, and those registered with
+`register_grind_attr`), attributes in name order, and its `grind` symbol priorities. -/
+def emitGrindEntries (o : MetaOut) (env : Environment) (i : ModuleIdx) : IO Unit := do
+  let exts := (← Meta.Grind.extensionMapRef.get).toArray.qsort (fun a b => Name.lt a.1 b.1)
+  for (attr, ext) in exts do
+    for e in ext.ext.getModuleEntries env i do
+      let (scope, e) := scopeOf e
+      let a := nameToJson attr
+      match e with
+      | .cases n eager => o.emit [("grind", a), ("cases", nameToJson n), ("eager", toJson eager), ("scope", scope)]
+      | .ext n => o.emit [("grind", a), ("ext", nameToJson n), ("scope", scope)]
+      | .funCC n => o.emit [("grind", a), ("funCC", nameToJson n), ("scope", scope)]
+      | .inj t => o.emit [("grind", a), ("inj", originDecl t.origin), ("proof", proofConst t.proof),
+          ("symbols", Json.arr (t.symbols.toArray.map headJson)), ("levelParams", Json.arr (t.levelParams.map nameToJson)),
+          ("scope", scope)]
+      | .ematch t => o.emit [("grind", a), ("ematch", originDecl t.origin), ("proof", proofConst t.proof), ("kind", t.kind.toAttributeCore),
+          ("minIndexable", toJson t.minIndexable), ("numParams", t.numParams),
+          ("patterns", Json.arr (t.patterns.toArray.map exprJson)), ("symbols", Json.arr (t.symbols.toArray.map headJson)),
+          ("levelParams", Json.arr (t.levelParams.map nameToJson)), ("cnstrs", Json.arr (t.cnstrs.toArray.map cnstrJson)),
+          ("scope", scope)]
+  for (scope, n, prio) in ← grindSymbolPrios env i do
+    o.emit [("grindSymbolPrio", nameToJson n), ("prio", prio), ("scope", scope)]
 
 /-- The simprocs built into Lean's default simp set. -/
 def emitBuiltinSimprocs (o : MetaOut) : IO Unit := do
@@ -1074,6 +1161,7 @@ def exportMeta (dir : System.FilePath) (modules : List Name) (only? : Option (Li
       let o ← file s!"{i}.jsonl"
       emitModuleEntries o env i
       emitSimpEntries o env i
+      emitGrindEntries o env i
       for n in env.header.moduleData[i]!.constNames do
         emitConstant o n
       for (a, t) in aliasExtension.getModuleEntries env i do
