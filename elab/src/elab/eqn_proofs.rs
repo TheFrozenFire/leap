@@ -47,24 +47,15 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// A matcher's equation `name : ty` (`∀ xs, m … = alt …`): in a file build proved by `Eq.refl` when its sides are
-    /// definitionally equal (an alternative no earlier one overlaps), otherwise realized as its statement.
+    /// A matcher's equation `name : ty` (`∀ xs, hs → m … = alt …`): in a file build a constant of the module proved as
+    /// `proveCondEqThm` proves it (`prove_by_cases`), otherwise realized as its statement.
     pub(in crate::elab) fn add_match_eqn(&mut self, name: Name, lparams: Vec<Name>, ty: Expr) -> R<()> {
         if !self.in_file {
             self.add_realized(Const { name, lparams, ty, kind: Kind::Axiom, unsafe_: false });
             return Ok(());
         }
         let saved = self.m.lctx();
-        let r = (|| {
-            let (xs, body) = self.m.forall_telescope(ty);
-            let Some((alpha, lhs, rhs)) = self.match_eq(body) else { return Ok(None) };
-            if !self.m.is_def_eq(lhs, rhs)? {
-                return Ok(None);
-            }
-            let u = self.m.get_level(alpha)?;
-            let refl = self.mk_const_app("Eq.refl", &[u], &[alpha, lhs]);
-            Ok(Some(self.m.mk_lambda(&xs, refl)?))
-        })();
+        let r = self.prove_by_cases(ty, 0);
         self.m.set_lctx(saved);
         match r? {
             Some(value) => self.add_realized_const(Const { name, lparams, ty, kind: Kind::Thm { value }, unsafe_: false }),
@@ -461,5 +452,293 @@ impl<C: Core> Elab<C> {
         let ft = self.m.whnf(ft);
         let E::Pi(_, _, d, b) = self.m.st_ref().get(ft) else { return err("congruence: a function expected") };
         Ok((d, self.m.st().lower_loose(b, 1, 1)))
+    }
+}
+
+impl<C: Core> Elab<C> {
+    /// The proof of a structural unfolding equation `∀ xs, f xs = body` that one case split on the recursive
+    /// argument (at `pos`) proves: its `casesOn`, each case by `Eq.refl` (the left side unrolls `brecOn` on the
+    /// constructor, the right side reduces on it). `None` where a case is not definitional, or the argument's type
+    /// has indices.
+    pub(in crate::elab) fn structural_unfold_proof(&mut self, ty: Expr, pos: usize) -> R<Option<Expr>> {
+        let saved = self.m.lctx();
+        let r = self.structural_unfold_proof_core(ty, pos);
+        self.m.set_lctx(saved);
+        r
+    }
+
+    fn structural_unfold_proof_core(&mut self, ty: Expr, pos: usize) -> R<Option<Expr>> {
+        let (xs, goal) = self.m.forall_telescope(ty);
+        if pos >= xs.len() {
+            return Ok(None);
+        }
+        let x = xs[pos];
+        let xt = self.m.infer(x)?;
+        let xt = self.m.whnf(xt);
+        let (ih, iargs) = self.m.st_ref().app_args(xt);
+        let E::Const(ind, ius) = self.m.st_ref().get(ih) else { return Ok(None) };
+        let Some(Kind::Induct { nparams, nindices, ctors, .. }) = self.m.find(ind).map(|k| k.kind.clone()) else { return Ok(None) };
+        if nindices != 0 || iargs.len() != nparams as usize {
+            return Ok(None);
+        }
+        let ius = self.m.st_ref().lv.list_get(ius).to_vec();
+        let cases_on = self.m.st().names.str(ind, "casesOn");
+        let Some(co) = self.m.find(cases_on).cloned() else { return Ok(None) };
+        let mut levels = Vec::new();
+        if co.lparams.len() > ius.len() {
+            levels.push(LevelStore::ZERO);
+        }
+        levels.extend(&ius);
+        let later = xs[pos + 1..].to_vec();
+        let body = self.m.mk_forall(&later, goal)?;
+        let motive = self.m.mk_lambda(&[x], body)?;
+        let xid = self.m.fvar_id(x);
+        let body_abs = self.m.st().abstract_fvars(body, &[xid]);
+        let co_c = self.m.st().cnst(cases_on, &levels);
+        let mut proof = self.m.st().apps(co_c, &iargs);
+        proof = self.m.st().apps(proof, &[motive, x]);
+        for ctor in ctors {
+            let Some(ck) = self.m.find(ctor).cloned() else { return Ok(None) };
+            let s = self.m.lctx();
+            let minor = (|| {
+                let mut t = self.m.st().instantiate_lparams(ck.ty, &ck.lparams, &ius);
+                for &p in &iargs {
+                    let tw = self.m.whnf(t);
+                    let E::Pi(_, _, _, b) = self.m.st_ref().get(tw) else { return Ok(None) };
+                    t = self.m.st().instantiate1(b, p);
+                }
+                let (fields, _) = self.m.forall_telescope(t);
+                let cc = self.m.st().cnst(ctor, &ius);
+                let mut e = self.m.st().apps(cc, &iargs);
+                e = self.m.st().apps(e, &fields);
+                let case = self.m.st().instantiate1(body_abs, e);
+                let (later2, goal2) = self.m.forall_telescope(case);
+                let Some((alpha, lhs, rhs)) = self.match_eq(goal2) else { return Ok(None) };
+                if !self.m.is_def_eq(lhs, rhs)? {
+                    return Ok(None);
+                }
+                let u = self.m.get_level(alpha)?;
+                let refl = self.mk_const_app("Eq.refl", &[u], &[alpha, lhs]);
+                let inner = self.m.mk_lambda(&later2, refl)?;
+                Ok(Some(self.m.mk_lambda(&fields, inner)?))
+            })();
+            self.m.set_lctx(s);
+            let Some(minor) = minor? else { return Ok(None) };
+            proof = self.m.st().app(proof, minor);
+        }
+        proof = self.m.st().apps(proof, &later);
+        Ok(Some(self.m.mk_lambda(&xs, proof)?))
+    }
+}
+
+impl<C: Core> Elab<C> {
+    /// A proof of the closed statement `ty` (`∀ xs, a = b`) as Lean's `proveCondEqThm` makes one: `Eq.refl` when the
+    /// sides are definitionally equal, a hypothesis that an overlapping alternative does not match applied to
+    /// reflexivity where it does (`contradiction`), else `casesOn` of the local the left side's reduction is stuck on,
+    /// each case proved again. `None` when no step applies.
+    pub(in crate::elab) fn prove_by_cases(&mut self, ty: Expr, depth: usize) -> R<Option<Expr>> {
+        let saved = self.m.lctx();
+        let r = self.prove_by_cases_core(ty, depth);
+        self.m.set_lctx(saved);
+        r
+    }
+
+    fn prove_by_cases_core(&mut self, ty: Expr, depth: usize) -> R<Option<Expr>> {
+        let (xs, body) = self.m.forall_telescope(ty);
+        let Some((alpha, lhs, rhs)) = self.match_eq(body) else { return Ok(None) };
+        if self.m.is_def_eq(lhs, rhs)? {
+            let u = self.m.get_level(alpha)?;
+            let refl = self.mk_const_app("Eq.refl", &[u], &[alpha, lhs]);
+            return Ok(Some(self.m.mk_lambda(&xs, refl)?));
+        }
+        for &h in xs.iter().rev() {
+            if let Some(f) = self.refute(h)? {
+                let p = self.mk_const_app("False.elim", &[LevelStore::ZERO], &[body, f]);
+                return Ok(Some(self.m.mk_lambda(&xs, p)?));
+            }
+        }
+        if depth >= 16 {
+            return Ok(None);
+        }
+        // The local the left side's reduction is stuck on: the major premise of the recursor it reaches, through the
+        // matchers it is stuck at.
+        let mut w = self.m.whnf(lhs);
+        loop {
+            let (h, args) = self.m.st_ref().app_args(w);
+            let E::Const(c, us) = self.m.st_ref().get(h) else { break };
+            if !self.m.info().matchers.contains_key(&c) {
+                break;
+            }
+            let Some(v) = self.m.instantiate_value(c, us) else { break };
+            let b = self.m.st().beta(v, &args);
+            w = self.m.whnf(b);
+        }
+        let (rf, rargs) = self.m.st_ref().app_args(w);
+        let Some(rec) = self.m.st_ref().const_name(rf) else { return Ok(None) };
+        let Some(Kind::Rec { nparams, nindices, nmotives, nminors, .. }) = self.m.find(rec).map(|k| k.kind.clone()) else { return Ok(None) };
+        let major_pos = (nparams + nmotives + nminors + nindices) as usize;
+        let Some(&major) = rargs.get(major_pos) else { return Ok(None) };
+        let Some(i) = xs.iter().position(|&x| x == major) else { return Ok(None) };
+        let x = xs[i];
+        let xt = self.m.infer(x)?;
+        let xt = self.m.whnf(xt);
+        let (ih, iargs) = self.m.st_ref().app_args(xt);
+        let E::Const(ind, ius) = self.m.st_ref().get(ih) else { return Ok(None) };
+        let Some(Kind::Induct { nparams: inp, nindices: ini, ctors, .. }) = self.m.find(ind).map(|k| k.kind.clone()) else { return Ok(None) };
+        if ini != 0 || iargs.len() != inp as usize {
+            return Ok(None);
+        }
+        let ius = self.m.st_ref().lv.list_get(ius).to_vec();
+        let cases_on = self.m.st().names.str(ind, "casesOn");
+        let Some(co) = self.m.find(cases_on).cloned() else { return Ok(None) };
+        let mut levels = Vec::new();
+        if co.lparams.len() > ius.len() {
+            levels.push(LevelStore::ZERO);
+        }
+        levels.extend(&ius);
+        let later = xs[i + 1..].to_vec();
+        let rest = self.m.mk_forall(&later, body)?;
+        let motive = self.m.mk_lambda(&[x], rest)?;
+        let xid = self.m.fvar_id(x);
+        let rest_abs = self.m.st().abstract_fvars(rest, &[xid]);
+        let co_c = self.m.st().cnst(cases_on, &levels);
+        let mut proof = self.m.st().apps(co_c, &iargs);
+        proof = self.m.st().apps(proof, &[motive, x]);
+        for ctor in ctors {
+            let Some(ck) = self.m.find(ctor).cloned() else { return Ok(None) };
+            let s = self.m.lctx();
+            let minor = (|| {
+                let mut t = self.m.st().instantiate_lparams(ck.ty, &ck.lparams, &ius);
+                for &p in &iargs {
+                    let tw = self.m.whnf(t);
+                    let E::Pi(_, _, _, b) = self.m.st_ref().get(tw) else { return Ok(None) };
+                    t = self.m.st().instantiate1(b, p);
+                }
+                let (fields, _) = self.m.forall_telescope(t);
+                let cc = self.m.st().cnst(ctor, &ius);
+                let mut e = self.m.st().apps(cc, &iargs);
+                e = self.m.st().apps(e, &fields);
+                let case = self.m.st().instantiate1(rest_abs, e);
+                let Some(p) = self.prove_by_cases(case, depth + 1)? else { return Ok(None) };
+                Ok(Some(self.m.mk_lambda(&fields, p)?))
+            })();
+            self.m.set_lctx(s);
+            let Some(minor) = minor? else { return Ok(None) };
+            proof = self.m.st().app(proof, minor);
+        }
+        proof = self.m.st().apps(proof, &later);
+        Ok(Some(self.m.mk_lambda(&xs, proof)?))
+    }
+
+    /// A proof of `False` from the local `h : ∀ ys, a₁ = b₁ → … → False` (or `¬ a = b`) whose equations hold by
+    /// reflexivity for some `ys`.
+    fn refute(&mut self, h: Expr) -> R<Option<Expr>> {
+        let t = self.m.fdecl(self.m.fvar_id(h)).ty;
+        let s = self.m.save();
+        let r = (|| {
+            let mut t = self.m.whnf(t);
+            let mut e = h;
+            loop {
+                let E::Pi(_, _, d, b) = self.m.st_ref().get(t) else { break };
+                let d = self.m.instantiate_mvars(d);
+                let dw = self.m.whnf(d);
+                let (ef, eargs) = self.m.st_ref().app_args(dw);
+                let refl = match self.m.st_ref().const_name(ef).map(|n| self.m.st_ref().names.display(n)) {
+                    Some(n) if n == "Eq" && eargs.len() == 3 => {
+                        if !self.m.is_def_eq(eargs[1], eargs[2])? {
+                            return Ok(None);
+                        }
+                        let u = self.m.get_level(eargs[0])?;
+                        self.mk_const_app("Eq.refl", &[u], &[eargs[0], eargs[1]])
+                    }
+                    Some(n) if n == "HEq" && eargs.len() == 4 => {
+                        if !self.m.is_def_eq(eargs[0], eargs[2])? || !self.m.is_def_eq(eargs[1], eargs[3])? {
+                            return Ok(None);
+                        }
+                        let u = self.m.get_level(eargs[0])?;
+                        self.mk_const_app("HEq.refl", &[u], &[eargs[0], eargs[1]])
+                    }
+                    _ => self.m.new_mvar(d, crate::meta::MKind::Natural),
+                };
+                e = self.m.st().app(e, refl);
+                t = self.m.st().instantiate1(b, refl);
+                t = self.m.whnf(t);
+            }
+            let fls = self.m.n("False");
+            if !self.m.st_ref().is_const_of(t, fls) {
+                return Ok(None);
+            }
+            let e = self.m.instantiate_mvars(e);
+            if self.m.st_ref().ex.has_any_mvar(e) {
+                return Ok(None);
+            }
+            Ok(Some(e))
+        })();
+        if !matches!(r, Ok(Some(_))) {
+            self.m.restore(s);
+        }
+        r
+    }
+}
+
+/// What a reserved name names (Lean's reserved name predicates): an equation lemma of a definition, or an equation
+/// or the splitter of a matcher.
+#[derive(Clone, Copy)]
+pub(in crate::elab) enum Reserved {
+    Eqn(Name),
+    UnfoldEqn(Name),
+    MatchEqn(Name),
+}
+
+impl<C: Core> Elab<C> {
+    /// `n` as a reserved name not yet realized: `f.eq_N` and `f.eq_def` exactly as `mkEqLikeNameFor` names them
+    /// (`declFromEqLikeName`), and `m.eq_N` and `m.splitter` of a matcher `m` (`isMatchEqName?`).
+    pub(in crate::elab) fn reserved_name(&mut self, n: Name) -> Option<Reserved> {
+        let names = &self.m.st_ref().names;
+        let s = names.last_str(n)?.to_string();
+        let p = names.prefix(n);
+        let eqn = s.strip_prefix("eq_").is_some_and(|k| k.parse::<u32>().is_ok_and(|k| k > 0) && !k.starts_with('0'));
+        if !eqn && s != "eq_def" && s != "splitter" {
+            return None;
+        }
+        // The declaration: `p`, or the user name of a private `p` (an equation lemma of a definition whose body is
+        // not exposed is private).
+        let user = self.private_to_user(p);
+        for d in [p, user] {
+            if self.m.info().matchers.contains_key(&d) {
+                if s == "eq_def" {
+                    return None;
+                }
+                let base = self.mk_private_name(d);
+                return (self.m.st().names.str(base, &s) == n).then_some(Reserved::MatchEqn(d));
+            }
+            if s == "splitter" || !matches!(self.m.find(d).map(|k| &k.kind), Some(Kind::Def { .. })) {
+                continue;
+            }
+            if self.eq_like_name(d, &s) == n {
+                return Some(if s == "eq_def" { Reserved::UnfoldEqn(d) } else { Reserved::Eqn(d) });
+            }
+        }
+        None
+    }
+
+    /// Lean's reserved name actions for `n` when it is not a constant yet: realize the lemmas it names.
+    pub(in crate::elab) fn realize_reserved(&mut self, n: Name) -> R<()> {
+        if self.m.find(n).is_some() {
+            return Ok(());
+        }
+        match self.reserved_name(n) {
+            Some(Reserved::Eqn(d)) => {
+                self.eqns_for(d)?;
+            }
+            Some(Reserved::UnfoldEqn(d)) => {
+                self.unfold_eqn_for(d, true)?;
+            }
+            Some(Reserved::MatchEqn(m)) => {
+                self.match_eqns(m)?;
+            }
+            None => {}
+        }
+        Ok(())
     }
 }

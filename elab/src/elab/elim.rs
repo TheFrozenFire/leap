@@ -128,7 +128,7 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    fn collect_fvars(&self, e: Expr, out: &mut FxHashSet<u32>) {
+    pub(super) fn collect_fvars(&self, e: Expr, out: &mut FxHashSet<u32>) {
         if !self.m.st_ref().has_fvar(e) {
             return;
         }

@@ -8,8 +8,9 @@ use crate::name::{Name, Part};
 use crate::syntax::Pre;
 
 impl<C: Core> Elab<C> {
-    pub fn exists(&self, n: Name) -> bool {
-        self.m.find(n).is_some()
+    /// Lean's `containsDeclOrReserved`: a constant, or a reserved name its action can realize.
+    pub fn exists(&mut self, n: Name) -> bool {
+        self.m.find(n).is_some() || self.reserved_name(n).is_some()
     }
     fn is_protected(&self, n: Name) -> bool {
         self.m.info().protected.contains(&n)
@@ -24,7 +25,7 @@ impl<C: Core> Elab<C> {
     }
     fn aliases(&self, n: Name, skip_protected: bool) -> Vec<Name> {
         match self.m.info().aliases.get(&n) {
-            Some(ts) => ts.iter().copied().filter(|&t| !(skip_protected && self.is_protected(t)) && self.exists(t)).collect(),
+            Some(ts) => ts.iter().copied().filter(|&t| !(skip_protected && self.is_protected(t)) && self.m.find(t).is_some()).collect(),
             None => Vec::new(),
         }
     }
@@ -293,10 +294,15 @@ impl<C: Core> Elab<C> {
                 _ => None,
             })
             .collect();
+        // A section variable a quotation captured (its unique name preresolved), ahead of global declarations.
+        if let Some((x, fs)) = pres.iter().find_map(|(d, fs)| self.section_fvars.iter().find(|(u, _)| u == d).map(|&(_, x)| (x, fs.clone()))) {
+            return Ok(vec![(x, fs)]);
+        }
         let cands = if pres.is_empty() { self.resolve_global(n) } else { pres };
         let cands: Vec<(Name, Vec<Name>)> = cands.into_iter().filter(|(c, _)| self.exists(*c)).collect();
         let mut out = Vec::new();
         for (c, fs) in cands {
+            self.realize_reserved(c)?;
             out.push((self.mk_const(c, explicit)?, fs));
         }
         Ok(out)

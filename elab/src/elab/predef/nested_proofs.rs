@@ -175,15 +175,16 @@ impl<C: Core> Elab<C> {
     /// Lean's `mkAuxTheorem` with `zetaDelta`: the closure of `proof : ty` as an auxiliary lemma, applied to the
     /// variables it abstracts.
     pub(crate) fn mk_aux_theorem(&mut self, ty: Expr, proof: Expr, base: Name, cache: bool) -> R<Expr> {
-        let c = self.mk_value_type_closure(ty, proof, true)?;
-        let name = self.mk_aux_lemma(c.level_params.clone(), c.ty, c.value, base, cache);
-        let f = self.cnst(name, &c.level_args);
-        Ok(self.m.st().apps(f, &c.expr_args))
+        self.mk_aux_theorem_kind(ty, proof, true, "_proof", base, cache)
     }
 
-    /// Lean's `mkAuxLemma` (`kind? := _proof`) under the name base `base`.
-    fn mk_aux_lemma(&mut self, lparams: Vec<Name>, ty: Expr, value: Expr, base: Name, cache: bool) -> Name {
-        self.with_aux_name_base(base, |me| me.mk_aux_lemma_kind(lparams, ty, value, "_proof", cache, false, false))
+    /// Lean's `mkAuxTheorem (zetaDelta) (kind?) (cache)`: the lemma `kind_i` of the closure of `proof : ty`, applied to
+    /// the variables it abstracts.
+    pub(crate) fn mk_aux_theorem_kind(&mut self, ty: Expr, proof: Expr, zeta_delta: bool, kind: &str, base: Name, cache: bool) -> R<Expr> {
+        let c = self.mk_value_type_closure(ty, proof, zeta_delta)?;
+        let name = self.with_aux_name_base(base, |me| me.mk_aux_lemma_kind(c.level_params.clone(), c.ty, c.value, kind, cache, false, false));
+        let f = self.cnst(name, &c.level_args);
+        Ok(self.m.st().apps(f, &c.expr_args))
     }
 
     /// Lean's `mkAuxLemma`: the auxiliary lemma `kind_i` of the declaration name generator, or with `cache` the

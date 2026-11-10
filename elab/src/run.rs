@@ -46,6 +46,7 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, export: &str, out_dir:
         ));
         let preamble: Vec<syntax::Syntax> = v["preamble"].as_array().unwrap().iter().map(|p| syntax::of_json(&mut e.m.st().names, p)).collect();
         let decl = syntax::of_json(&mut e.m.st().names, &v["decl"]);
+        let decl = strip_attributes(&decl);
         crate::elab::lean_meta::end_declaration::<crate::meta::Meta>();
         e.reset();
         crate::stack::take_exceeded();
@@ -64,21 +65,20 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, export: &str, out_dir:
         e.m.set_hidden(&hidden);
         e.decl_name = target;
         e.aux_name_base = target;
+        // The replay names an anonymous instance `inst` (`stripForReplay`): its auxiliary declarations are `inst`'s.
+        let d = decl.arg(1);
+        if d.kind() == e.m.n("Lean.Parser.Command.instance") && d.arg(3).nargs() == 0 {
+            let ns = e.m.st_ref().names.prefix(target);
+            e.aux_name_base = e.m.st().names.str(ns, "inst");
+        }
         e.aux_name_idx = 1;
         // Lean's `elabMutualDef`: a private declaration is elaborated outside the exporting context.
         e.exporting = e.m.st_ref().names.display(e.m.st_ref().names.root(target)) != "_private";
         e.module_file = v["moduleFile"].as_bool().unwrap_or(false);
         e.module_matchers = v["matchers"].as_array().map_or(Vec::new(), |ms| ms.iter().map(|m| syntax::name_of_json(&mut e.m.st().names, m)).collect());
-        e.module_aux_lemmas = v["auxLemmas"].as_array().map_or(Vec::new(), |ms| {
-            ms.iter()
-                .map(|m| {
-                    let name = syntax::name_of_json(&mut e.m.st().names, m);
-                    // The corpus names the lemmas only: a private one was made outside the exporting context.
-                    let private = !e.module_file || e.m.st_ref().names.is_private(name);
-                    crate::elab::AuxLemma { name, private, defeq: false }
-                })
-                .collect()
-        });
+        // The replay this line is checked against imports the module, whose `mkAuxLemma` cache is not in its
+        // `.olean`: the declaration starts from an empty cache.
+        e.module_aux_lemmas = Vec::new();
         e.m.qlog_start(i);
         let i0 = crate::instr::count();
         let r = (|| {
@@ -240,4 +240,16 @@ fn val_check<C: Core>(e: &mut Elab<C>, t: Expr, x: Expr, v: Expr) -> (Expr, Expr
     let lam_h = st.lam(hn, BI::Default, px, h0);
     let val = st.lam(pn, BI::Default, pt, lam_h);
     (ty, val)
+}
+
+/// The declaration as the replay elaborates it (`TermElab.stripForReplay`): without attributes.
+fn strip_attributes(d: &syntax::Syntax) -> syntax::Syntax {
+    if d.nargs() < 2 || d.arg(0).nargs() < 2 {
+        return d.clone();
+    }
+    let mut mods = d.arg(0).args().to_vec();
+    mods[1] = syntax::Syntax::node(crate::name::Name::ANON, vec![]);
+    let mut args = d.args().to_vec();
+    args[0] = syntax::Syntax::node(d.arg(0).kind(), mods);
+    syntax::Syntax::node(d.kind(), args)
 }

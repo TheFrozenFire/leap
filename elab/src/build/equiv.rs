@@ -328,6 +328,11 @@ pub fn show_difference(stock: &[u8], ours: &[u8], name: &str, depth: u32) -> Str
     let st = Store::empty();
     let (st, s) = crate::ingest::read_module(st, stock);
     let (mut st, o) = crate::ingest::read_module(st, ours);
+    // `NAME@type`: the first difference of the types, also when the values differ.
+    let (name, types_only) = match name.strip_suffix("@type") {
+        Some(n) => (n, true),
+        None => (name, false),
+    };
     let (sn, on) = name.split_once('=').unwrap_or((name, name));
     // Numeric components (a private name's `0`) as numbers.
     let parse = |names: &mut crate::name::Names, s: &str| {
@@ -343,11 +348,15 @@ pub fn show_difference(stock: &[u8], ours: &[u8], name: &str, depth: u32) -> Str
         _ => None,
     };
     let (x, y) = match (value(a), value(b)) {
-        (Some(v), Some(w)) if first_difference(&st, v, w).is_some() => (v, w),
+        (Some(v), Some(w)) if !types_only && first_difference(&st, v, w).is_some() => (v, w),
         _ => (a.ty, b.ty),
     };
     let lps = |c: &Const| c.lparams.iter().map(|&l| st.names.display(l)).collect::<Vec<_>>().join(", ");
-    let head = format!("stock {{{}}} : {}\nours  {{{}}} : {}\n", lps(a), show_expr(&st, a.ty, depth), lps(b), show_expr(&st, b.ty, depth));
+    let hints = |c: &Const| match &c.kind {
+        Kind::Def { hints, .. } => format!(" [{hints:?}]"),
+        _ => String::new(),
+    };
+    let head = format!("stock {{{}}}{} : {}\nours  {{{}}}{} : {}\n", lps(a), hints(a), show_expr(&st, a.ty, depth), lps(b), hints(b), show_expr(&st, b.ty, depth));
     match first_difference(&st, x, y) {
         Some((p, q)) => format!("{head}stock: {}\nours:  {}", show_expr(&st, p, depth), show_expr(&st, q, depth)),
         None => match value(a) {

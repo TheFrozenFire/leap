@@ -137,16 +137,21 @@ impl Meta {
 
     // Easy cases and whnfCore.
 
-    /// Whether the let variable `x` unfolds (`zetaDelta`, or `x` in `zetaDeltaSet`).
-    fn unfolds_let(&self, x: u32) -> bool {
-        self.zeta_delta || self.zeta_delta_set.contains(&x)
+    /// Whether the let variable `x` unfolds (`zetaDelta`, or `x` in `zetaDeltaSet`), noted when tracked
+    /// (`trackZetaDelta`).
+    fn unfolds_let(&mut self, x: u32) -> bool {
+        let r = self.zeta_delta || self.zeta_delta_set.contains(&x);
+        if r && let Some(t) = &mut self.zeta_tracked {
+            t.insert(x);
+        }
+        r
     }
 
     pub fn whnf_core(&mut self, e: Expr) -> Expr {
         match self.st.get(e) {
             E::Pi(..) | E::Lam(..) | E::Sort(_) | E::Nat(_) | E::BigNat(_) | E::Str(_) | E::BVar(_) | E::Const(..) => e,
-            E::FVar(x) => match self.fvars[x as usize].val {
-                Some(v) if !self.fvars[x as usize].nondep && self.unfolds_let(x) => self.whnf_core(v),
+            E::FVar(x) => match self.fvars[x as usize].val.filter(|_| !self.fvars[x as usize].nondep) {
+                Some(v) if self.unfolds_let(x) => self.whnf_core(v),
                 _ => e,
             },
             E::MVar(m) => match self.assignment(m) {
@@ -700,23 +705,30 @@ impl Meta {
 
     pub fn unfold_definition(&mut self, e: Expr) -> Option<Expr> {
         if self.at_matcher || self.st.ex.has_any_mvar(e) {
-            return self.unfold_definition_core(e);
+            return self.unfold_definition_core(e, false);
         }
         let key = (e, self.transparency);
         if let Some(&r) = self.caches.unfold.get(&key) {
             return r;
         }
-        let r = self.unfold_definition_core(e);
+        let r = self.unfold_definition_core(e, false);
         self.caches.unfold.insert(key, r);
         r
     }
 
-    fn unfold_definition_core(&mut self, e: Expr) -> Option<Expr> {
+    /// Lean's `unfoldDefinition? (ignoreTransparency := true)`: the head definition unfolded whatever the
+    /// transparency, which the rest of the step (smart unfolding's matchers and recursion argument) keeps.
+    pub fn unfold_definition_any(&mut self, e: Expr) -> Option<Expr> {
+        self.unfold_definition_core(e, true)
+    }
+
+    fn unfold_definition_core(&mut self, e: Expr, ignore_transparency: bool) -> Option<Expr> {
+        let unfoldable = |me: &Self, c: Name| if ignore_transparency { matches!(me.find(c).map(|k| &k.kind), Some(Kind::Def { .. })) } else { me.unfoldable_value(c).is_some() };
         match self.st.get(e) {
             E::App(..) => {
                 let f = self.st.app_fn(e);
                 let E::Const(c, us) = self.st.get(f) else { return None };
-                if self.unfoldable_value(c).is_none() {
+                if !unfoldable(self, c) {
                     if matches!(self.transparency, T::Instances | T::Implicit) {
                         return self.unfold_proj_inst(e);
                     }
@@ -734,12 +746,11 @@ impl Meta {
                         if pos >= args.len() {
                             return None;
                         }
-                        let old = self.transparency;
-                        if matches!(old, T::Reducible | T::Instances | T::Implicit) {
-                            self.transparency = T::Default;
-                        }
+                        // `whnfMatcher`: below default transparency, with `canUnfoldAtMatcher`.
+                        let old = self.at_matcher;
+                        self.at_matcher = matches!(self.transparency, T::Reducible | T::Instances | T::Implicit);
                         let a = self.whnf(args[pos]);
-                        self.transparency = old;
+                        self.at_matcher = old;
                         self.is_constructor_app(a)?;
                     }
                     return Some(r);
@@ -758,7 +769,9 @@ impl Meta {
                 Some(r)
             }
             E::Const(c, us) => {
-                self.unfoldable_value(c)?;
+                if !unfoldable(self, c) {
+                    return None;
+                }
                 if self.smart_unfolding(c).is_some() {
                     return None;
                 }
@@ -1024,8 +1037,8 @@ impl Meta {
         }
         match self.st.get(e) {
             E::Pi(..) | E::Lam(..) | E::Sort(_) | E::Nat(_) | E::BigNat(_) | E::Str(_) | E::BVar(_) => return e,
-            E::FVar(x) => match self.fvars[x as usize].val {
-                Some(v) if !self.fvars[x as usize].nondep && self.unfolds_let(x) => return self.whnf(v),
+            E::FVar(x) => match self.fvars[x as usize].val.filter(|_| !self.fvars[x as usize].nondep) {
+                Some(v) if self.unfolds_let(x) => return self.whnf(v),
                 _ => return e,
             },
             E::MVar(m) => match self.assignment(m) {
@@ -1044,7 +1057,7 @@ impl Meta {
             let e1 = self.whnf_core(e);
             return if let Some(v) = self.reduce_nat(e1) {
                 v
-            } else if let Some(e2) = self.unfold_definition_core(e1) {
+            } else if let Some(e2) = self.unfold_definition_core(e1, false) {
                 self.whnf(e2)
             } else {
                 e1

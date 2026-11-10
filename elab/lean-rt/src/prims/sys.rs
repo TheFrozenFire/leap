@@ -129,21 +129,30 @@ fn task_bind<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
 }
 /// `BaseIO.asTask (act) (prio) (world)`: the task of `act`'s result (a `BaseIO` action returns its value).
 fn io_as_task<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    let r = rt.apply(a[1] as O, &[bx(0)])?;
+    H::task_begin(rt);
+    let r = rt.apply(a[1] as O, &[bx(0)]);
+    H::task_end(rt);
+    let r = r?;
     dec(a[2] as O);
     o(unsafe { alloc_cell(TASK, r, bx(0)) })
 }
 /// `BaseIO.mapTask (f) (t) (prio) (sync) (world)`.
 fn io_map_task<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let v = task_value(a[3] as O);
-    let r = rt.apply(a[2] as O, &[v, bx(0)])?;
+    H::task_begin(rt);
+    let r = rt.apply(a[2] as O, &[v, bx(0)]);
+    H::task_end(rt);
+    let r = r?;
     dec(a[4] as O);
     o(unsafe { alloc_cell(TASK, r, bx(0)) })
 }
 /// `BaseIO.bindTask (t) (f) (prio) (sync) (world)`: `f` returns the task.
 fn io_bind_task<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
     let v = task_value(a[2] as O);
-    let r = rt.apply(a[3] as O, &[v, bx(0)])?;
+    H::task_begin(rt);
+    let r = rt.apply(a[3] as O, &[v, bx(0)]);
+    H::task_end(rt);
+    let r = r?;
     dec(a[4] as O);
     o(r)
 }

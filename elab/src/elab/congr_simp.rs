@@ -47,6 +47,57 @@ impl<C: Core> Elab<C> {
         self.add_realized_const(Const { name, lparams: k.lparams, ty, kind: CKind::Thm { value }, unsafe_: false })
     }
 
+    /// The `f.congr_simp` realizations of a `Simp.main` pass over `e` that rewrites nothing (the one `splitMatch` and
+    /// `simpMatch` make over an equation's goal): simp's congruence step at each application it visits, the
+    /// arguments then visited as `congrArgs` and `tryAutoCongrTheorem?` visit them (a rewritten argument by simp; an
+    /// instance, a fixed or a cast one by dsimp or not at all, which realizes nothing).
+    pub(in crate::elab) fn realize_simp_congrs(&mut self, e: Expr) -> R<()> {
+        let saved = self.m.lctx();
+        let mut seen = rustc_hash::FxHashSet::default();
+        let r = self.realize_simp_congrs_go(e, &mut seen);
+        self.m.set_lctx(saved);
+        r
+    }
+
+    fn realize_simp_congrs_go(&mut self, e: Expr, seen: &mut rustc_hash::FxHashSet<Expr>) -> R<()> {
+        if !seen.insert(e) || self.m.is_proof(e) {
+            return Ok(());
+        }
+        match self.m.st_ref().get(e) {
+            E::App(..) => {
+                let (f, args) = self.m.st_ref().app_args(e);
+                if self.m.st_ref().const_name(f).is_some() {
+                    self.realize_congr_simp(f)?;
+                }
+                let infos = self.param_deps(f, args.len());
+                let kinds = Self::congr_kinds(&infos);
+                let auto = !kinds.iter().all(|k| matches!(k, Kind::Fixed | Kind::Eq)) && kinds.len() == args.len();
+                for (i, &a) in args.iter().enumerate() {
+                    let visit = match infos.get(i) {
+                        Some(p) if auto => kinds[i] == Kind::Eq && !p.inst,
+                        Some(p) => !p.inst && !p.fwd,
+                        None => true,
+                    };
+                    if visit {
+                        self.realize_simp_congrs_go(a, seen)?;
+                    }
+                }
+                Ok(())
+            }
+            E::Lam(x, bi, d, b) => {
+                let xv = self.m.push_local(x, d, None, bi, false);
+                let b = self.m.st().instantiate1(b, xv);
+                self.realize_simp_congrs_go(b, seen)
+            }
+            E::Let(_, _, v, b, _) => {
+                let b = self.m.st().instantiate1(b, v);
+                self.realize_simp_congrs_go(b, seen)
+            }
+            E::MData(_, x) | E::Proj(_, _, x) => self.realize_simp_congrs_go(x, seen),
+            _ => Ok(()),
+        }
+    }
+
     /// `mkCongrSimpCore?`'s `mk?`: the theorem's statement and proof, `None` where a cast would substitute a
     /// resynthesized instance.
     fn mk_congr_simp(&mut self, f: Expr, backs: &[Vec<usize>], kinds: &[Kind]) -> R<Option<(Expr, Expr)>> {

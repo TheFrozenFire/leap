@@ -124,6 +124,10 @@ pub trait Core: 'static {
     /// `with_zeta_delta` in two halves, for code outside `Core`; `None` when the configuration is already that.
     fn enter_zeta_delta(&mut self, on: bool, set: rustc_hash::FxHashSet<u32>) -> Option<crate::meta::ZetaSaved>;
     fn exit_zeta_delta(&mut self, saved: Option<crate::meta::ZetaSaved>);
+    /// Lean's `withTrackingZetaDelta`: `f`'s result and the let variables unfolded in it.
+    fn with_zeta_delta_tracking<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> (T, rustc_hash::FxHashSet<u32>);
+    /// Lean's `Meta.check`.
+    fn check(&mut self, e: Expr) -> R<()>;
     /// Lean's `hasExposedBody`: whether `n`'s body is visible to importers of its module.
     fn has_exposed_body(&self, n: Name) -> bool;
     fn transparency(&self) -> Transparency;
@@ -135,6 +139,10 @@ pub trait Core: 'static {
     fn whnf_core(&mut self, e: Expr) -> Expr;
     fn whnf_forall(&mut self, e: Expr) -> Expr;
     fn unfold_definition(&mut self, e: Expr) -> Option<Expr>;
+    /// Lean's `unfoldDefinition? (ignoreTransparency := true)`.
+    fn unfold_definition_any(&mut self, e: Expr) -> Option<Expr>;
+    /// Lean's `reduceMatcher?`.
+    fn reduce_matcher(&mut self, e: Expr) -> crate::meta::whnf::Matcher;
     fn infer(&mut self, e: Expr) -> R<Expr>;
     fn get_level(&mut self, ty: Expr) -> R<Level>;
     fn is_type(&mut self, e: Expr) -> bool;
@@ -387,6 +395,12 @@ impl Core for Meta {
     fn enter_zeta_delta(&mut self, on: bool, set: rustc_hash::FxHashSet<u32>) -> Option<crate::meta::ZetaSaved> {
         (self.zeta_delta != on || self.zeta_delta_set != set).then(|| Meta::enter_zeta_delta(self, on, set))
     }
+    fn with_zeta_delta_tracking<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> (T, rustc_hash::FxHashSet<u32>) {
+        Meta::with_zeta_delta_tracking(self, f)
+    }
+    fn check(&mut self, e: Expr) -> R<()> {
+        Meta::check(self, e)
+    }
     fn exit_zeta_delta(&mut self, saved: Option<crate::meta::ZetaSaved>) {
         if let Some(saved) = saved {
             Meta::exit_zeta_delta(self, saved)
@@ -421,6 +435,12 @@ impl Core for Meta {
     }
     fn unfold_definition(&mut self, e: Expr) -> Option<Expr> {
         Meta::unfold_definition(self, e)
+    }
+    fn unfold_definition_any(&mut self, e: Expr) -> Option<Expr> {
+        Meta::unfold_definition_any(self, e)
+    }
+    fn reduce_matcher(&mut self, e: Expr) -> crate::meta::whnf::Matcher {
+        Meta::reduce_matcher(self, e)
     }
     fn infer(&mut self, e: Expr) -> R<Expr> {
         Meta::infer(self, e)

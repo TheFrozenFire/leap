@@ -115,7 +115,7 @@ impl<C: Core> Elab<C> {
         let E::Const(rec, us) = self.m.st_ref().get(f) else { return None };
         let ci = self.m.find(rec)?.clone();
         let crate::env::Kind::Rec { nparams, nindices, nmotives, nminors, rules, all, .. } = &ci.kind else { return None };
-        let (np, pre) = (*nparams as usize, (*nparams + *nmotives + *nminors) as usize);
+        let pre = (*nparams + *nmotives + *nminors) as usize;
         let major_idx = pre + *nindices as usize;
         if major_idx >= args.len() {
             return None;

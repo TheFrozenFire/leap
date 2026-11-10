@@ -74,6 +74,19 @@ impl<C: Core> Elab<C> {
     /// Lean's `expandMatchAltsIntoMatch`: `fun x₁ … xₙ => match x₁, …, xₙ with alts` (`@fun` when `explicit`), one
     /// fresh variable per pattern of the first alternative.
     pub(super) fn expand_match_alts_into_match(&mut self, alts: &Syntax, explicit: bool) -> Syntax {
+        let none = Syntax::node(self.k.null, vec![]);
+        self.match_alts_into_match(alts, explicit, &none)
+    }
+
+    /// Lean's `expandMatchAltsWhereDecls`: as `expand_match_alts_into_match` (with `@fun`), the `where` declarations
+    /// of `matchAlts Termination.suffix (whereDecls)?` around the `match`.
+    pub(super) fn expand_match_alts_where_decls(&mut self, maw: &Syntax) -> Syntax {
+        self.match_alts_into_match(&maw.arg(0), true, &maw.arg(2))
+    }
+
+    /// The `fun`s and `match` of the alternatives `alts`, the optional `where` declarations `where_opt` around the
+    /// `match`.
+    fn match_alts_into_match(&mut self, alts: &Syntax, explicit: bool, where_opt: &Syntax) -> Syntax {
         let n = alts.arg(0).arg(0).arg(1).arg(0).args().iter().filter(|p| p.atom_val() != Some(",")).count();
         let xs: Vec<Name> = (0..n).map(|_| self.m.fresh_name("x._@._hyg")).collect();
         let mut discrs = Vec::new();
@@ -88,6 +101,9 @@ impl<C: Core> Elab<C> {
             self.k.match_,
             vec![Syntax::atom("match"), null(self, vec![]), null(self, vec![]), null(self, discrs), Syntax::atom("with"), alts.clone()],
         );
+        if where_opt.nargs() > 0 {
+            body = self.expand_where_decls(&where_opt.arg(0), body);
+        }
         for &x in xs.iter().rev() {
             let bf = Syntax::node(self.k.basic_fun, vec![null(self, vec![Syntax::ident(x)]), null(self, vec![]), Syntax::atom("=>"), body]);
             let f = Syntax::node(self.k.fun_, vec![Syntax::atom("fun"), bf]);

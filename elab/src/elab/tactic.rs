@@ -27,17 +27,39 @@ impl<C: Core> Elab<C> {
         Ok(mv)
     }
 
-    /// Lean's `runTactic`: run `code` on the goal `mvar`; every goal must be solved.
+    /// Lean's `runTactic`: run `code` on the goal `mvar`; every goal must be solved. A proof leaves a module's
+    /// exporting context: the tactics run on a fresh goal, whose proof becomes an auxiliary theorem made back in the
+    /// exporting context, so that the exported term mentions no private declaration.
     pub(super) fn run_tactic(&mut self, mvar: u32, code: &Syntax) -> R<()> {
-        // A proof leaves the exporting context.
-        let gt = self.m.mdecl(mvar).ty;
-        let saved_exporting = self.exporting;
-        if self.exporting && self.m.is_prop(gt) {
-            self.exporting = false;
+        let d = self.m.mdecl(mvar).clone();
+        let was_exporting = self.module_file && self.exporting;
+        if !(was_exporting && self.m.is_prop(d.ty)) {
+            return self.run_tactic_core(mvar, code);
         }
-        let r = self.run_tactic_core(mvar, code);
-        self.exporting = saved_exporting;
-        r
+        let saved_lctx = self.m.lctx();
+        self.m.set_lctx(d.lctx);
+        let fresh = self.m.new_mvar(d.ty, d.kind);
+        self.m.set_lctx(saved_lctx);
+        let goal = self.mvar_id(fresh);
+        self.exporting = false;
+        let r = self.run_tactic_core(goal, code);
+        self.exporting = true;
+        r?;
+        let e = self.m.instantiate_mvars(fresh);
+        let e = if matches!(self.m.st_ref().get(e), E::FVar(_)) {
+            e
+        } else {
+            let saved_lctx = self.m.lctx();
+            self.m.set_lctx(d.lctx);
+            let ty = self.m.instantiate_mvars(d.ty);
+            let cache = !self.has_sorry(e);
+            let base = self.aux_name_base;
+            let r = self.mk_aux_theorem(ty, e, base, cache);
+            self.m.set_lctx(saved_lctx);
+            r?
+        };
+        self.m.assign(mvar, e);
+        Ok(())
     }
     fn run_tactic_core(&mut self, mvar: u32, code: &Syntax) -> R<()> {
         let saved_lctx = self.m.lctx();
@@ -160,8 +182,7 @@ impl<C: Core> Elab<C> {
             if erw {
                 self.rw_transparency = T::Default;
             }
-            self.rw_occs = self.rw_config_occs(&stx.arg(1))?;
-            let r = self.tac_rewrite(&stx.arg(2), &stx.arg(3), goals);
+            let r = self.rw_config(&stx.arg(1)).and_then(|_| self.tac_rewrite(&stx.arg(2), &stx.arg(3), goals));
             self.rw_transparency = T::Reducible;
             self.rw_occs = Occs::All;
             r?;
@@ -585,6 +606,40 @@ impl<C: Core> Elab<C> {
             return self.tac_refine(&t, goals);
         }
         if k == kk.tactic_have {
+            let decl = stx.arg(2).arg(0);
+            if decl.kind() == self.k.let_id_decl && decl.arg(2).nargs() > 0 && decl.arg(4).kind() == self.k.by_tactic {
+                // `have id bs* : type := by tacs` is `focus (refine no_implicit_lambda% (have id bs* : type := ?body; ?_);
+                // case body => tacs)`: the tactics run on the goal `?body` itself, not as a term-level `by` (which
+                // would leave the exporting context for a proof).
+                // The macro's `body` is hygienic: each expansion's hole is its own.
+                let body_id = self.m.n("body");
+                let k = self.named_mvars.len() as u64;
+                let body_id = self.m.st().names.num(body_id, k);
+                let body = Syntax::node(self.k.synthetic_hole, vec![Syntax::atom("?"), Syntax::ident(body_id)]);
+                let mut dargs = decl.args().to_vec();
+                dargs[4] = body;
+                let decl2 = Syntax::node(self.k.let_id_decl, dargs);
+                let mut largs = stx.arg(2).args().to_vec();
+                largs[0] = decl2;
+                let let_decl = Syntax::node(stx.arg(2).kind(), largs);
+                let rest = Syntax::node(self.k.synthetic_hole, vec![Syntax::atom("?"), self.hole_stx()]);
+                let t = Syntax::node(self.k.have_, vec![Syntax::atom("have"), stx.arg(1), let_decl, Syntax::node(self.k.null, vec![]), rest]);
+                let t = Syntax::node(self.k.no_implicit_lambda, vec![Syntax::atom("no_implicit_lambda%"), t]);
+                let mut main = vec![self.main_goal(goals)?];
+                self.tac_refine(&t, &mut main)?;
+                // `case body => tacs`: the goal tagged `body`.
+                let i = self.find_tag(&main, body_id).ok_or_else(|| crate::meta::Ex::Error("Case tag `body` not found.".into()))?;
+                let mut gs = vec![main.remove(i)];
+                self.eval_tactic(&decl.arg(4).arg(1), &mut gs)?;
+                self.prune(&mut gs);
+                if let Some(&g) = gs.first() {
+                    let ty = self.m.mdecl(g).ty;
+                    let ty = self.m.instantiate_mvars(ty);
+                    return err(format!("unsolved goals: {}", self.show(ty)));
+                }
+                goals.splice(0..1, main);
+                return Ok(());
+            }
             // `have d` is `refine_lift have d; ?_`.
             let body = Syntax::node(self.k.synthetic_hole, vec![Syntax::atom("?"), self.hole_stx()]);
             let t = Syntax::node(self.k.have_, vec![Syntax::atom("have"), stx.arg(1), stx.arg(2), Syntax::node(self.k.null, vec![]), body]);
@@ -1146,31 +1201,100 @@ impl<C: Core> Elab<C> {
         err("use_discharger: failed")
     }
 
-    /// Lean's `elabRewriteConfig` for `occs`: the value elaborated as `Lean.Meta.Occurrences` and read off its
-    /// constructor.
-    fn rw_config_occs(&mut self, cfg: &Syntax) -> R<Occs> {
-        let mut occs = Occs::All;
+    /// Lean's `elabRewriteConfig` (`declare_config_elab` for `Rewrite.Config`): the defaults, a whole
+    /// `(config := c)`, then each `(field := v)`, `+field` or `-field`; the fields read off the values' constructors.
+    /// The transparency and occurrences are set; `offsetCnstrs` and `newGoals` other than their defaults are
+    /// reported as not supported.
+    fn rw_config(&mut self, cfg: &Syntax) -> R<()> {
         for item in cfg.arg(0).args() {
             let it = item.arg(0);
-            let key = it.arg(1).ident_name().map(|n| self.m.st_ref().names.display(n).to_string());
-            if it.kind() != self.m.n("Lean.Parser.Tactic.valConfigItem") || key.as_deref() != Some("occs") {
-                return err("rw: unsupported configuration");
+            let key = it.arg(1).ident_name().map(|n| self.m.st_ref().names.display(n).to_string()).unwrap_or_default();
+            if it.kind() == self.k.pos_config_item || it.kind() == self.k.neg_config_item {
+                let on = it.kind() == self.k.pos_config_item;
+                match key.as_str() {
+                    "offsetCnstrs" if on => {}
+                    _ => return err(format!("rw: configuration `{}{key}` not supported", if on { "+" } else { "-" })),
+                }
+                continue;
             }
-            let ty = self.cnst_named("Lean.Meta.Occurrences", &[]);
-            let v = self.with_synthesize(|el| el.elab_ensuring(&it.arg(3), Some(ty)))?;
-            let v = self.m.instantiate_mvars(v);
-            let v = self.m.whnf(v);
-            let (f, args) = self.m.st_ref().app_args(v);
-            let args = args.to_vec();
-            let c = self.m.st_ref().const_name(f).map(|c| self.m.st_ref().names.display(c).to_string());
-            occs = match (c.as_deref(), args.len()) {
-                (Some("Lean.Meta.Occurrences.all"), 0) => Occs::All,
-                (Some("Lean.Meta.Occurrences.pos"), 1) => Occs::Pos(self.nat_list(args[0])?),
-                (Some("Lean.Meta.Occurrences.neg"), 1) => Occs::Neg(self.nat_list(args[0])?),
-                _ => return err(format!("rw: occurrences expected, not {}", self.show(v))),
-            };
+            match key.as_str() {
+                "config" => {
+                    let ty = self.cnst_named("Lean.Meta.Rewrite.Config", &[]);
+                    let v = self.with_synthesize(|el| el.elab_ensuring(&it.arg(3), Some(ty)))?;
+                    let v = self.m.instantiate_mvars(v);
+                    let v = self.m.whnf(v);
+                    let (f, args) = self.m.st_ref().app_args(v);
+                    let args = args.to_vec();
+                    if self.m.st_ref().const_name(f).map(|c| self.m.st_ref().names.display(c).to_string()).as_deref() != Some("Lean.Meta.Rewrite.Config.mk") || args.len() != 4 {
+                        return err("rw: a configuration expected");
+                    }
+                    self.rw_transparency = self.transparency_value(args[0])?;
+                    if !self.bool_value(args[1])? {
+                        return err("rw: configuration `offsetCnstrs := false` not supported");
+                    }
+                    self.rw_occs = self.occs_value(args[2])?;
+                    self.new_goals_default(args[3])?;
+                }
+                "occs" => {
+                    let ty = self.cnst_named("Lean.Meta.Occurrences", &[]);
+                    let v = self.with_synthesize(|el| el.elab_ensuring(&it.arg(3), Some(ty)))?;
+                    let v = self.m.instantiate_mvars(v);
+                    self.rw_occs = self.occs_value(v)?;
+                }
+                "transparency" => {
+                    let ty = self.cnst_named("Lean.Meta.TransparencyMode", &[]);
+                    let v = self.with_synthesize(|el| el.elab_ensuring(&it.arg(3), Some(ty)))?;
+                    let v = self.m.instantiate_mvars(v);
+                    self.rw_transparency = self.transparency_value(v)?;
+                }
+                _ => return err(format!("rw: configuration `{key}` not supported")),
+            }
         }
-        Ok(occs)
+        Ok(())
+    }
+
+    /// The constructor name of the value `v` (up to `whnf`), and its arguments.
+    fn value_ctor(&mut self, v: Expr) -> (Option<String>, Vec<Expr>) {
+        let v = self.m.whnf(v);
+        let (f, args) = self.m.st_ref().app_args(v);
+        let args = args.to_vec();
+        (self.m.st_ref().const_name(f).map(|c| self.m.st_ref().names.display(c).to_string()), args)
+    }
+
+    fn occs_value(&mut self, v: Expr) -> R<Occs> {
+        Ok(match self.value_ctor(v) {
+            (Some(c), args) if c == "Lean.Meta.Occurrences.all" && args.is_empty() => Occs::All,
+            (Some(c), args) if c == "Lean.Meta.Occurrences.pos" && args.len() == 1 => Occs::Pos(self.nat_list(args[0])?),
+            (Some(c), args) if c == "Lean.Meta.Occurrences.neg" && args.len() == 1 => Occs::Neg(self.nat_list(args[0])?),
+            _ => return err(format!("rw: occurrences expected, not {}", self.show(v))),
+        })
+    }
+
+    fn transparency_value(&mut self, v: Expr) -> R<T> {
+        Ok(match self.value_ctor(v).0.as_deref() {
+            Some("Lean.Meta.TransparencyMode.all") => T::All,
+            Some("Lean.Meta.TransparencyMode.default") => T::Default,
+            Some("Lean.Meta.TransparencyMode.reducible") => T::Reducible,
+            Some("Lean.Meta.TransparencyMode.instances") => T::Instances,
+            Some("Lean.Meta.TransparencyMode.implicit") => T::Implicit,
+            _ => return err(format!("rw: a transparency expected, not {}", self.show(v))),
+        })
+    }
+
+    fn bool_value(&mut self, v: Expr) -> R<bool> {
+        match self.value_ctor(v).0.as_deref() {
+            Some("Bool.true") => Ok(true),
+            Some("Bool.false") => Ok(false),
+            _ => err("rw: a Boolean expected"),
+        }
+    }
+
+    /// `newGoals := .nonDependentFirst`, the default.
+    fn new_goals_default(&mut self, v: Expr) -> R<()> {
+        match self.value_ctor(v).0.as_deref() {
+            Some("Lean.Meta.ApplyNewGoals.nonDependentFirst") => Ok(()),
+            _ => err("rw: configuration `newGoals` other than the default not supported"),
+        }
     }
 
     /// The natural numbers of a `List Nat` value, up to `whnf`.
@@ -1645,15 +1769,22 @@ impl<C: Core> Elab<C> {
             heq = self.m.st().apps(pe, &[a, b, heq]);
             ht = self.mk_eq(a, b)?;
         }
-        let ht_w = self.m.whnf_r(ht);
-        let (f, args) = self.m.st_ref().app_args(ht_w);
+        // `matchEq?`: the type itself, else its `whnf`.
         let eqn = self.m.n("Eq");
+        let is_eq = |me: &Self, t: Expr| {
+            let (f, args) = me.m.st_ref().app_args(t);
+            me.m.st_ref().is_const_of(f, eqn) && args.len() == 3
+        };
+        let ht_w = if is_eq(self, ht) { ht } else { self.m.whnf(ht) };
+        let (f, args) = self.m.st_ref().app_args(ht_w);
         if !self.m.st_ref().is_const_of(f, eqn) || args.len() != 3 {
             return err(format!("rewrite: equality or iff proof expected: {}", self.show(ht)));
         }
         let (alpha, mut lhs, mut rhs) = (args[0], args[1], args[2]);
         if symm {
-            heq = self.mk_eq_symm(heq)?;
+            // `mkEqSymm` on the equation as matched (its type may be one whose `whnf` is the equation).
+            let u = self.m.get_level(alpha)?;
+            heq = self.mk_const_app("Eq.symm", &[u], &[alpha, lhs, rhs, heq]);
             std::mem::swap(&mut lhs, &mut rhs);
         }
         let lf = self.m.st_ref().app_fn(lhs);
@@ -1783,9 +1914,30 @@ impl<C: Core> Elab<C> {
             }
         });
         let tgt_dep = self.occurs_fvar(xe, target);
-        let c = if depends || tgt_dep { lctx } else { self.m.ctx_erase(lctx, &[x]) };
+        let clear = !(depends || tgt_dep);
+        // `assertAfter` the later of `x` and the last local `t_new` mentions (`findMaxFVar`), then `tryClear` `x`:
+        // the new hypothesis takes that place, the locals after it keep theirs.
+        let all = self.m.ctx_fvars(lctx);
+        let mut at = all.iter().position(|&y| y == x).expect("the hypothesis is in the goal's context");
+        for (i, &y) in all.iter().enumerate().skip(at + 1) {
+            let ye = self.m.st().fvar(y);
+            if self.occurs_fvar(ye, t_new) {
+                at = i;
+            }
+        }
+        let mut c = self.m.ctx_erase(lctx, &all);
+        for &y in &all[..=at] {
+            if !(clear && y == x) {
+                c = self.m.ctx_push(c, y);
+            }
+        }
         self.m.set_lctx(c);
         let h = self.m.push_local(xname, t_new, None, BI::Default, false);
+        let mut c = self.m.lctx();
+        for &y in &all[at + 1..] {
+            c = self.m.ctx_push(c, y);
+        }
+        self.m.set_lctx(c);
         let ng = self.new_goal_of(g, target);
         let lam = self.m.mk_lambda(&[h], ng)?;
         self.m.set_lctx(lctx);

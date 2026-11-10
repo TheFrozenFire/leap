@@ -28,6 +28,7 @@ impl<C: Core> Elab<C> {
     /// constructors in order.
     pub(super) fn elab_inductive(&mut self, d: &Syntax, ctors_stx: Ctors, name: Name, vars: &[Var]) -> R<Vec<Const>> {
         self.aux_rec_decls.clear();
+        self.section_fvars.clear();
         // The universe names: the scope's, then the declaration's own (`expandDeclId`).
         let decl_id = d.arg(1);
         let mut univs = self.scope.univs.clone();
@@ -52,6 +53,7 @@ impl<C: Core> Elab<C> {
             me.synthesize(Postpone::No)?;
             Ok(xs)
         })?;
+        self.section_fvars = vars.iter().map(|v| v.uid).zip(var_fvars.iter().copied()).collect();
         let var_fvars = self.add_auto_bound(var_autos, var_fvars)?;
         let var_ids: Vec<u32> = var_fvars.iter().map(|&x| self.m.fvar_id(x)).collect();
         // The header (`elabHeadersAux`): the binders are the parameters, with the auto-bound implicits they
