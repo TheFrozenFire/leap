@@ -1177,7 +1177,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `elimOptParam`.
-    fn elim_opt_param(&mut self, t: Expr) -> Expr {
+    pub(in crate::elab) fn elim_opt_param(&mut self, t: Expr) -> Expr {
         let op = self.m.n("optParam");
         self.m.st().replace(t, &mut |st, e, _| {
             let (f, args) = st.app_args(e);

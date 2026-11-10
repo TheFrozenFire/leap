@@ -333,6 +333,7 @@ impl<C: Core> Elab<C> {
         }
         if !class {
             self.add_size_of_instances(name, exported)?;
+            self.add_injective_theorems(name)?;
         }
         self.derive_clause(c, &[name])?;
         Ok(())

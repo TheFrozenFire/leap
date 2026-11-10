@@ -20,6 +20,7 @@ pub mod goal;
 pub mod grind_attr;
 pub mod induction;
 pub mod initialize;
+pub mod injective;
 pub mod instances;
 pub mod match_elab;
 pub mod matcher;

@@ -395,7 +395,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// `occursOrInType`: `x` occurs in `t`, or in the type of a local `t` mentions.
-    fn occurs_or_in_type(&mut self, x: Expr, t: Expr) -> bool {
+    pub(super) fn occurs_or_in_type(&mut self, x: Expr, t: Expr) -> bool {
         let st = self.m.st_ref();
         let mut todo = vec![t];
         let mut seen = rustc_hash::FxHashSet::default();

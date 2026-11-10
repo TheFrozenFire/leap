@@ -66,7 +66,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// `isInductivePredicate`: a type family into `Prop`.
-    fn is_inductive_predicate_name(&mut self, t: Name) -> bool {
+    pub(super) fn is_inductive_predicate_name(&mut self, t: Name) -> bool {
         let Some(ty) = self.m.find(t).map(|c| c.ty) else { return false };
         let saved = self.m.lctx();
         let (_, body) = self.m.forall_telescope_reducing(ty);
@@ -107,7 +107,7 @@ impl<C: Core> Elab<C> {
         Ok(insts)
     }
 
-    fn fresh_size_of_name(&mut self, base: &str) -> Name {
+    pub(super) fn fresh_size_of_name(&mut self, base: &str) -> Name {
         let n = self.m.n(base);
         self.inaccessible(n)
     }
