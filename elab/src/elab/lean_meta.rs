@@ -58,6 +58,10 @@ pub struct MetaHost<C: Core> {
     tactics: FxHashMap<String, Vec<Entry>>,
     commands: FxHashMap<String, Vec<Entry>>,
     terms: FxHashMap<String, Vec<Entry>>,
+    /// Lean's own tactics and tactic macros (builtin or of its toolchain's modules) run from IR in the current
+    /// declaration, by kind, with their instructions (outermost runs only), and the depth of such runs.
+    core_tactics: Vec<(String, u64)>,
+    core_depth: u32,
     /// The modules (image indices) of Lean's toolchain (`Init`, `Std`, `Lean`, `Lake`), whose elaborators and
     /// macros are core elaboration and stay the native elaborator's.
     core_modules: rustc_hash::FxHashSet<usize>,
@@ -242,6 +246,8 @@ impl<C: Core> Meta<C> {
             commands: FxHashMap::default(),
             terms: FxHashMap::default(),
             core_modules: Default::default(),
+            core_tactics: Vec::new(),
+            core_depth: 0,
             next_scope: 1 << 30,
             hs: handles::Handles::default(),
             sync: state::Sync::new(state::Fns::default()),
@@ -452,6 +458,27 @@ impl<C: Core> Meta<C> {
             Table::Terms => self.rt.host.terms = t,
         }
         fs
+    }
+
+    /// Whether `f`, an entry of `kind` in `table`, is Lean's own: builtin or of its toolchain's modules.
+    fn is_core(&self, table: &FxHashMap<String, Vec<Entry>>, kind: &str, f: u32) -> bool {
+        table.get(kind).into_iter().flatten().any(|e| e.0 == f && (e.2 == usize::MAX || self.rt.host.core_modules.contains(&e.2)))
+    }
+
+    /// Run `go` as a run of Lean's own tactic or tactic macro of `kind` when `core`: its instructions are recorded
+    /// for the declaration unless it runs inside another.
+    fn core_run<T>(&mut self, core: bool, kind: &str, go: impl FnOnce(&mut Self) -> T) -> T {
+        if !core {
+            return go(self);
+        }
+        let t = crate::instr::count();
+        self.rt.host.core_depth += 1;
+        let r = go(self);
+        self.rt.host.core_depth -= 1;
+        if self.rt.host.core_depth == 0 {
+            self.rt.host.core_tactics.push((kind.to_string(), crate::instr::count() - t));
+        }
+        r
     }
 
     /// The macros of `kind` that apply in the current scope, the latest first.
@@ -786,6 +813,22 @@ pub fn forget_terms<C: Core>() {
     }
 }
 
+/// Lean's own tactics and tactic macros that ran from IR since the last call, by kind, with their instructions.
+pub fn take_core_tactics<C: Core>() -> Vec<(String, u64)> {
+    Meta::<C>::get().map(|m| std::mem::take(&mut m.rt.host.core_tactics)).unwrap_or_default()
+}
+
+/// The core tactic runs `runs` as JSON: `{kind: [runs, instructions]}`.
+pub fn core_tactics_json(runs: &[(String, u64)]) -> serde_json::Value {
+    let mut m = serde_json::Map::new();
+    for (k, i) in runs {
+        let e = m.entry(k.clone()).or_insert(serde_json::json!([0, 0]));
+        e[0] = (e[0].as_u64().unwrap() + 1).into();
+        e[1] = (e[1].as_u64().unwrap() + i).into();
+    }
+    serde_json::Value::Object(m)
+}
+
 /// Forget the declaration's terms, metavariables and contexts: the store discards them.
 pub fn end_declaration<C: Core>() {
     if let Some(m) = Meta::<C>::get() {
@@ -1081,7 +1124,10 @@ impl<C: Core> Elab<C> {
                 Some(native) => native(self, stx),
                 None => {
                     let lstx = syntax::to_lean(&mut meta.rt.host, stx);
-                    match meta.expand_one(f, lstx) {
+                    let table = std::mem::take(&mut meta.rt.host.macros);
+                    let core = meta.is_core(&table, kind, f);
+                    meta.rt.host.macros = table;
+                    match meta.core_run(core, kind, |m| m.expand_one(f, lstx)) {
                         Ok(Some(e)) => {
                             let s = syntax::of_lean(&mut meta.rt.host, e);
                             dec(e);
@@ -1105,7 +1151,7 @@ impl<C: Core> Elab<C> {
             }
         }
         let table = std::mem::take(&mut meta.rt.host.tactics);
-        let fs = meta.applicable(&table, kind);
+        let fs: Vec<(u32, bool)> = meta.applicable(&table, kind).into_iter().map(|f| (f, meta.is_core(&table, kind, f))).collect();
         meta.rt.host.tactics = table;
         if fs.is_empty() {
             return first.map(Err);
@@ -1122,9 +1168,9 @@ impl<C: Core> Elab<C> {
         // Lean's `handleEx`: an elaborator's error (the engine back at the run's base) lets the next one run, and the
         // first failure is reported when none succeeds; a trap of the meta layer ends the search.
         let mut out = None;
-        for f in fs {
+        for (f, core) in fs {
             let lstx = syntax::to_lean(&mut meta.rt.host, stx);
-            let r = meta.run_tactic(f, lstx, goals);
+            let r = meta.core_run(core, kind, |m| m.run_tactic(f, lstx, goals));
             for v in meta.rt.host.sync.versions.drain(..) {
                 dec(v.obj);
             }
