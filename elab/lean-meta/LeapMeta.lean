@@ -228,11 +228,23 @@ def simpSets : IO (Array (Name × SimpExtension)) := do
     (`Lean.Meta.NormCast.normCastExt.down, NormCast.normCastExt.down),
     (`Lean.Meta.NormCast.normCastExt.squash, NormCast.normCastExt.squash)]
 
+/-- Whether `n` is an attribute `env`'s imports register: 0 when not, 1 for a simp attribute (a simp set, as
+`getSimpExtension?` finds it), 2 for another. -/
+def attributeKind (env : Environment) (n : Name) : IO Nat := do
+  unless isAttribute env n do return 0
+  if (← simpExtensionMapRef.get).contains n then return 1
+  return 2
+
+/-- The name of Lean's private `namespacesExt`. -/
+def namespacesExtName : Name :=
+  Name.mkStr (Name.mkStr (Name.mkNum (Name.mkStr (Name.mkStr (Name.mkStr .anonymous "_private") "Lean") "Namespace") 0) "Lean") "namespacesExt"
+
 /-- The names of the extensions `newRecords` takes records from. -/
 def recordExtensions : IO (Array Name) := do
   let procs := (← Simp.simprocExtensionMapRef.get).toArray
   return (← simpSets).map (·.2.ext.name) ++ procs.map (·.2.ext.name) ++
-    #[instanceExtension.ext.name, reducibilityExtraExt.ext.name, reducibilityCoreExt.name, protectedExt.name]
+    #[instanceExtension.ext.name, reducibilityExtraExt.ext.name, reducibilityCoreExt.name, protectedExt.name,
+      namespacesExtName]
 
 /-- The records of what `env` adds beyond `env₀` to the extensions named `changed`. -/
 def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Array String) := do
@@ -279,6 +291,10 @@ def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Array Str
     for (n, status) in (reducibilityCoreExt.getState env).toList do
       if old.find? n != some status then
         out := out.push <| record [("reducibility", nameToJson n), ("status", reducibilityToString status), ("scope", Json.null)]
+  if changed.contains namespacesExtName then
+    for n in env.getNamespaces do
+      unless env₀.isNamespace n do
+        out := out.push <| record [("namespace", nameToJson n)]
   if changed.contains protectedExt.name then
     let old := protectedExt.getState env₀
     for n in (protectedExt.getState env).toList do

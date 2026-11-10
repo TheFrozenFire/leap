@@ -16,7 +16,9 @@ Annotated nodes:
 - a name a pattern binds (`Pattern.ident`), in a declaration, a parameter, a `for-of` head or a
   `catch` clause: its declared type;
 - an array or object literal: its type;
-- a call of a generic function (`Expr.call`): its type arguments, in `typeArgs`.
+- a call of a generic function (`Expr.call`): its type arguments, in `typeArgs`;
+- an expression under type assertions (`as`, `<T>` and the non-null `!`), which the syntax erases:
+  the asserted types, innermost first, in `casts`.
 
 `positions` gives every syntax node's source line and column, and `requestPositions` those of the
 module's requests, for messages.
@@ -35,6 +37,7 @@ structure TypedModule where
   resolved : List (String × Nat)
   types : List (Path × Ty)
   typeArgs : List (Path × List Ty)
+  casts : List (Path × List Ty)
   positions : List (Path × Nat × Nat)
   requestPositions : List (Nat × Nat)
 
@@ -56,9 +59,10 @@ checker. -/
 structure Annotations where
   types : List (Path × Ty)
   typeArgs : List (Path × List Ty)
+  casts : List (Path × List Ty)
 
 def TypedModule.annotations (tm : TypedModule) : Annotations :=
-  ⟨tm.types, tm.typeArgs⟩
+  ⟨tm.types, tm.typeArgs, tm.casts⟩
 
 /-- Where a type error of a program is: at a syntax node of a module's body, or at one of its
 requests. -/

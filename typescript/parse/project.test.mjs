@@ -109,7 +109,7 @@ test('type imports erase, respecting verbatimModuleSyntax', () => projectTest((r
   assert.deepEqual([reexport.requests, reexport.indirectExports], [['./types'], []]);
 }));
 
-test('predicates return boolean without call-site narrowing or unchecked assertions', () => projectTest((root, put) => {
+test('predicates return boolean without call-site narrowing, and assertions are checked up-casts', () => projectTest((root, put) => {
   const predicate = 'function isString(x: unknown): x is string { return typeof x === "string"; }';
   const good = checkTyped(root, predicate + '\nexport function main(x: unknown): boolean { return isString(x); }', put);
   assert.equal(good.status, 0, good.stdout + good.stderr);
@@ -119,9 +119,13 @@ test('predicates return boolean without call-site narrowing or unchecked asserti
   const uninitialized = checkTyped(root, 'export function main(): number { let x!: number; return x; }', put);
   assert.equal(uninitialized.status, 1);
   assert.match(uninitialized.stdout, /undefined.*not assignable/);
-  for (const text of ['export const x = 1 as number;', 'export function f(x?: number) { return x!; }', 'export function f(x: any) { return x; }', 'export function f(x: unknown): asserts x is string {}']) {
-    assert.throws(() => translateTyped(put('main.ts', text)), /unsupported/);
-  }
+  assert.throws(() => translateTyped(put('main.ts', 'export function f(x: unknown): asserts x is string {}')), /unsupported/);
+  const upcast = checkTyped(root, 'export const n = 1 as number;\nexport function f(x: any) { return x; }', put);
+  assert.equal(upcast.status, 0, upcast.stdout + upcast.stderr);
+  assert.match(upcast.stdout, /f: \(this: unknown, unknown\) => unknown/);
+  const nonNull = checkTyped(root, 'export function f(x?: number) { return x!; }', put);
+  assert.equal(nonNull.status, 1);
+  assert.match(nonNull.stdout, /the type assertion to 'number' is not justified/);
 }));
 
 test('callable globals have sound types and immutable bindings', () => projectTest((root, put) => {

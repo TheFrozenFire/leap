@@ -352,8 +352,9 @@ prototypes of functions and of the errors the interpreter throws, and the functi
 objects hold, exist; `Object.prototype` has no property, modelled or not, outside the reserved
 names; arrays and strings iterate with the built-in array and string iterators, whose prototypes
 have no `return` method; `Array.prototype.constructor` is the built-in `Array`, whose
-`@@species` getter is built in, neither of them storage; and neither `Object.prototype` nor
-`Array.prototype` has a key of a natural number. -/
+`@@species` getter is built in, neither of them storage; neither `Object.prototype` nor
+`Array.prototype` has a key of a natural number; and neither `Object.prototype` nor
+`String.prototype` has a `@@replace` method, so that strings replace strings. -/
 structure RealmOK (W : StoreTy) (s : State) : Prop where
   globalTy : W.envs s.globalEnv = some (globals.map fun xv => (xv.1, xv.2.ty))
   globalShared : W.shared s.globalEnv = []
@@ -389,6 +390,8 @@ structure RealmOK (W : StoreTy) (s : State) : Prop where
     ∀ d, W.objs g = some d → d.storage = false
   natKeys : ∀ l ∈ [s.intrinsics.objectPrototype, s.intrinsics.arrayPrototype], ∀ o, s.obj? l = some o →
     NoNatKeys o
+  stringSymbols : ∀ l ∈ [s.intrinsics.objectPrototype, s.intrinsics.stringPrototype], ∀ o,
+    s.obj? l = some o → Logic.Lacks o (.ofWellKnown .replace)
 
 /-- The built-in function of the given name behaves as `F` says when called through the
 interpreter in a typed realm, wherever an object holds it, for every valid argument and receiver

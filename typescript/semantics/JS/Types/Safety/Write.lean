@@ -265,7 +265,7 @@ realm typed. -/
 theorem RealmOK.setObj_other (h : RealmOK W s) (hlib : l ∉ libraryObjects s) :
     RealmOK W ({ s with objs := s.objs.set! l o' } : State) := by
   obtain ⟨hgt, hgs, hgb, hobj, harrp, hstrp, hstorage, hprotos, hres,
-    hvalues, hnext, haip, hip, hsvalues, hsnext, hsip, hctor, hnat⟩ := h
+    hvalues, hnext, haip, hip, hsvalues, hsnext, hsip, hctor, hnat, hsym⟩ := h
   have hne : ∀ p ∈ libraryObjects s, p ≠ l := fun p hp h => hlib (h ▸ hp)
   have hop := hne s.intrinsics.objectPrototype (by simp [libraryObjects])
   have hap := hne s.intrinsics.arrayPrototype (by simp [libraryObjects])
@@ -275,7 +275,8 @@ theorem RealmOK.setObj_other (h : RealmOK W s) (hlib : l ∉ libraryObjects s) :
   have hsip' := hne s.intrinsics.stringIteratorPrototype (by simp [libraryObjects])
   refine ⟨hgt, hgs, fun x vt hx => ?_, ?_, ?_, ?_, hstorage, fun l' hl' => by simpa using hprotos l' hl', ?_,
     hvalues.setObj_other ho hb hap, hnext.setObj_other ho hb haip', ?_, ?_,
-    hsvalues.setObj_other ho hb hsp, hsnext.setObj_other ho hb hsip', ?_, ?_, fun l' hl' o₂ ho₂ => ?_⟩
+    hsvalues.setObj_other ho hb hsp, hsnext.setObj_other ho hb hsip', ?_, ?_, fun l' hl' o₂ ho₂ => ?_,
+    fun l' hl' o₂ ho₂ => ?_⟩
   · obtain ⟨b', hb', hv⟩ := hgb x vt hx
     exact ⟨b', setObj_binding.mpr hb', hv⟩
   · obtain ⟨o₁, ho₁, hp₁, hn₁⟩ := hobj
@@ -304,6 +305,13 @@ theorem RealmOK.setObj_other (h : RealmOK W s) (hlib : l ∉ libraryObjects s) :
       · exact hap
     rw [setObj_obj?_ne hl'l] at ho₂
     exact hnat l' (by simpa using hl') o₂ ho₂
+  · have hl'l : l' ≠ l := by
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hl'
+      rcases hl' with rfl | rfl
+      · exact hop
+      · exact hsp
+    rw [setObj_obj?_ne hl'l] at ho₂
+    exact hsym l' (by simpa using hl') o₂ ho₂
 
 include ho hb in
 theorem LibraryOK.setObj_other (h : LibraryOK W s) (hlib : l ∉ libraryObjects s) :

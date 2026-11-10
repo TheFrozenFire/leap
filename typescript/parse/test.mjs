@@ -298,7 +298,9 @@ test('typed mode keeps the module and annotates functions, bindings and literals
   assert.deepEqual(at([2, 1, 1, 1]), numberArray);
   assert.ok(typed.positions.length > typed.types.length);
   fixture('ts', 'export function main(x: any): number { return x; }', file => {
-    assert.throws(() => translateTyped(file), /fixture\.ts:1:25: 'any' is unsupported in typed code/);
+    const [fn] = translateTyped(file).modules[0].types;
+    const unknown = { tag: 'unknown', args: [] };
+    assert.deepEqual(fn, [[0, 1], { tag: 'fn', args: [[], unknown, [unknown], null, { tag: 'number', args: [] }] }]);
   });
 });
 
