@@ -88,10 +88,13 @@ for p in projects:
         count(('interpreted core tactics', 'instructions (G)'), p, core)
         count(('interpreted core tactics', 'share of elaboration (%)'), p, 100 * core / max(elaborate, 1))
 
+SECTIONS = ('modules', 'first blockers', 'failures by stage', 'on stand-ins', 'on stand-ins: failures of all modules by command kind or reason',
+            'instructions of the equivalent modules (G)', 'speed', 'interpreted core tactics')
+unplaced = [s for s in dict.fromkeys(s for s, _ in order) if s not in SECTIONS]
+if unplaced:
+    sys.exit(f'board.py: sections with no place in SECTIONS: {unplaced}')
 print('| | ' + ' | '.join(projects) + ' |')
 print('| --- |' + ' ---: |' * len(projects))
-SECTIONS = ('modules', 'first blockers', 'failures by stage', 'on stand-ins', 'on stand-ins: failures of all modules by command kind or reason',
-            'instructions of the equivalent modules (G)', 'speed')
 for section in sorted(dict.fromkeys(s for s, _ in order), key=SECTIONS.index):
     print(f'| **{section}** |' + ' |' * len(projects))
     keys = [k for s, k in order if s == section]
