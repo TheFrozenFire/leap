@@ -78,6 +78,8 @@ pub struct Scope {
     pub expose: bool,
     /// The `variable`s in scope.
     pub vars: Vec<decl::Var>,
+    /// The `set_option`s in force, in order, over the project's options (Lean's `Scope.opts`).
+    pub options: Vec<(String, String)>,
 }
 
 /// The pending synthetic metavariables, oldest first, and their kinds: persistent, so that saving
@@ -285,6 +287,12 @@ impl<C: Core> Elab<C> {
             }
         }
         self.m.reset();
+        // A file's declaration elaborates with its scope's options.
+        if self.in_file {
+            for (k, v) in &self.scope.options {
+                self.m.opts_mut().set(k, v);
+            }
+        }
         lean_meta::forget_terms::<C>();
         self.pending.clear();
         self.synth.clear();

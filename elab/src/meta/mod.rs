@@ -110,6 +110,8 @@ pub struct Opts {
     pub auto_implicit: bool,
     /// `relaxedAutoImplicit`
     pub relaxed_auto_implicit: bool,
+    /// `match.ignoreUnusedAlts`
+    pub match_ignore_unused_alts: bool,
 }
 
 impl Default for Opts {
@@ -120,6 +122,7 @@ impl Default for Opts {
             max_synth_pending_depth: 1,
             auto_implicit: true,
             relaxed_auto_implicit: true,
+            match_ignore_unused_alts: false,
         }
     }
 }
@@ -134,6 +137,7 @@ impl Opts {
             "maxSynthPendingDepth" => self.max_synth_pending_depth = value.parse().expect("maxSynthPendingDepth: number expected"),
             "autoImplicit" => self.auto_implicit = on,
             "relaxedAutoImplicit" => self.relaxed_auto_implicit = on,
+            "match.ignoreUnusedAlts" => self.match_ignore_unused_alts = on,
             _ => {}
         }
     }

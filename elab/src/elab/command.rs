@@ -643,8 +643,10 @@ impl<C: Core> Elab<C> {
             self.process_attribute(c)?;
         } else if k == self.k.set_option {
             let name = c.arg(1).ident_name().map(|n| self.m.st().names.display(n)).unwrap_or_default();
-            let value = self.text(&c.arg(2)).trim().to_string();
+            // The value is the node's last part (`set_option` ident ppSpace optionValue).
+            let value = self.text(&c.arg(c.nargs() - 1)).trim().to_string();
             self.m.opts_mut().set(&name, &value);
+            self.scope.options.push((name, value));
         } else {
             return Ok(false);
         }

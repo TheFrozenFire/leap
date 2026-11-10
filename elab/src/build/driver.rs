@@ -246,7 +246,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
         let mut todo = std::collections::VecDeque::from([(stx, fe.file.src.clone())]);
         while let Some((stx, text)) = todo.pop_front() {
             let i0 = crate::instr::count();
-            e.set_parser_view(crate::elab::syntax_cmds::elab_host::ParserView { scope: fe.scope().clone(), aliases: aliases.clone(), src: text });
+            e.set_parser_view(crate::elab::syntax_cmds::elab_host::ParserView { scope: fe.scope().clone(), aliases: aliases.clone(), src: text.clone() });
             let stx = match expand_command(e, fe.scope(), &stx) {
                 Ok(s) => s,
                 Err(reason) => return Status::Failed { stage: "elaborate", command: Some(k), kind, reason },
@@ -254,7 +254,11 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
             let r = e.elab_command(&stx);
             stages.elaborate += crate::instr::count() - i0;
             if let Err(x) = r {
-                return Status::Failed { stage: "elaborate", command: Some(k), kind, reason: message(e, x) };
+                let mut reason = message(e, x);
+                if !std::rc::Rc::ptr_eq(&text, &fe.file.src) {
+                    reason = format!("{reason} (in a deriving handler's command: {})", text.lines().find(|l| !l.starts_with("set_option")).unwrap_or(""));
+                }
+                return Status::Failed { stage: "elaborate", command: Some(k), kind, reason };
             }
             let effects = e.take_effects();
             for p in effects.parser {

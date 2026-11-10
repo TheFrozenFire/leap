@@ -79,6 +79,7 @@ impl<C: Core> Elab<C> {
         for &t in types {
             match name.as_str() {
                 "Inhabited" => self.derive_inhabited(t)?,
+                "BEq" => self.derive_beq(t)?,
                 _ => return err(format!("deriving {name} not supported yet")),
             }
         }
@@ -293,6 +294,227 @@ impl<C: Core> Elab<C> {
             }
         }
         false
+    }
+}
+
+/// A handler's view of a constructor's fields: per field (in order) its name in the patterns of the two sides, and
+/// what comparing it takes.
+pub(super) struct FieldView {
+    pub a: String,
+    pub b: String,
+    /// The field occurs in the constructor's result type (or a type of one that does): the second side's pattern is
+    /// `.(a)`.
+    pub dependent: bool,
+    pub prop: bool,
+    /// Its type is the inductive type itself.
+    pub recursive: bool,
+    /// A later field's type mentions it.
+    pub used_later: bool,
+}
+
+/// `mkHeader className arity`: the binders `{a₁} … {aₙ}`, `[className aᵢ]` for the parameters where that is
+/// type-correct, and `(x₁ : T a₁ … aₙ) …`; the argument names and target names.
+pub(super) struct Header {
+    pub binders: String,
+    pub args: Vec<String>,
+    pub targets: Vec<String>,
+    pub target_type: String,
+}
+
+impl<C: Core> Elab<C> {
+    pub(super) fn header(&mut self, class: &str, arity: usize, ind: &Induct, inst: &str) -> R<Header> {
+        let mut fresh = 0;
+        let mut next = |base: &str| {
+            fresh += 1;
+            Self::fresh_src(inst, base, fresh)
+        };
+        let args: Vec<String> = (0..ind.nparams + ind.nindices).map(|_| next("a")).collect();
+        let mut binders: String = args.iter().map(|a| format!(" {{{a}}}")).collect();
+        let cls = self.m.n(class);
+        let cls_src = self.src_name(cls)?;
+        for i in self.inst_implicit_params(class, ind)? {
+            binders.push_str(&format!(" [{cls_src} {}]", args[i]));
+        }
+        let target_type = format!("(@{} {})", self.src_name(ind.name)?, args.join(" "));
+        let targets: Vec<String> = (0..arity).map(|_| next("x")).collect();
+        for t in &targets {
+            binders.push_str(&format!(" ({t} : {target_type})"));
+        }
+        Ok(Header { binders, args, targets, target_type })
+    }
+
+    /// `mkInstImplicitBinders`: the parameters `p` for which `class p` is type-correct.
+    pub(super) fn inst_implicit_params(&mut self, class: &str, ind: &Induct) -> R<Vec<usize>> {
+        let cls = self.m.n(class);
+        let lctx = self.m.lctx();
+        let s = self.m.save();
+        let (xs, _) = self.m.forall_telescope_reducing(ind.ty);
+        let mut out = Vec::new();
+        for (i, &x) in xs[..ind.nparams].iter().enumerate() {
+            if let Ok(t) = self.mk_app_class(cls, x)
+                && self.m.is_type_correct(t)
+            {
+                out.push(i);
+            }
+        }
+        self.m.restore(s);
+        self.m.set_lctx(lctx);
+        Ok(out)
+    }
+
+    /// The fields of constructor `ctor` of `ind`, named for patterns.
+    pub(super) fn field_views(&mut self, ind: &Induct, ctor: Name, inst: &str, k: &mut usize) -> R<Vec<FieldView>> {
+        let c = self.m.find(ctor).cloned().ok_or_else(|| Ex::Error("unknown constructor".into()))?;
+        let lctx = self.m.lctx();
+        let (xs, ty) = self.m.forall_telescope_reducing(c.ty);
+        let ty = self.m.st().head_beta(ty);
+        let fields = &xs[ind.nparams..];
+        let mut out = Vec::new();
+        for (i, &x) in fields.iter().enumerate() {
+            let dependent = self.occurs_or_in_type(x, ty);
+            let xt = self.m.infer(x)?;
+            let prop = self.m.is_prop(xt);
+            let recursive = self.m.st_ref().head_const(xt) == Some(ind.name);
+            let mut used_later = false;
+            for &y in &fields[i + 1..] {
+                let yt = self.m.infer(y)?;
+                if self.uses_local(yt, x) {
+                    used_later = true;
+                }
+            }
+            *k += 1;
+            let a = Self::fresh_src(inst, "a", *k);
+            let b = Self::fresh_src(inst, "b", *k);
+            out.push(FieldView { a, b, dependent, prop, recursive, used_later });
+        }
+        self.m.set_lctx(lctx);
+        Ok(out)
+    }
+
+    /// `occursOrInType`: `x` occurs in `t`, or in the type of a local `t` mentions.
+    fn occurs_or_in_type(&mut self, x: Expr, t: Expr) -> bool {
+        let st = self.m.st_ref();
+        let mut todo = vec![t];
+        let mut seen = rustc_hash::FxHashSet::default();
+        while let Some(y) = todo.pop() {
+            if y == x {
+                return true;
+            }
+            if !seen.insert(y) {
+                continue;
+            }
+            match st.get(y) {
+                E::FVar(i) => {
+                    if self.uses_local(self.m.fdecl(i).ty, x) {
+                        return true;
+                    }
+                }
+                E::App(f, a) => todo.extend([f, a]),
+                E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => todo.extend([t, b]),
+                E::Let(_, t, v, b, _) => todo.extend([t, v, b]),
+                E::Proj(_, _, z) | E::MData(_, z) => todo.push(z),
+                _ => {}
+            }
+        }
+        false
+    }
+
+    /// `mkContext`'s checks of what the ports cover: one type, not nested, not mutual.
+    pub(super) fn plain_inductive(&mut self, ind: &Induct, what: &str) -> R<()> {
+        let c = self.m.find(ind.name).cloned().ok_or_else(|| Ex::Error("unknown type".into()))?;
+        let crate::env::Kind::Induct { all, nnested, .. } = &c.kind else { return err("not an inductive type") };
+        if all.len() != 1 || *nnested > 0 {
+            return err(format!("deriving {what} for a mutual or nested inductive type not supported yet"));
+        }
+        Ok(())
+    }
+
+    /// The `instance` command of `mkInstanceCmds`: `instance inst {a…} [class aᵢ]… : class (@T a…) := ⟨fn⟩`.
+    pub(super) fn instance_cmd(&mut self, class: &str, ind: &Induct, inst: Name, aux: Name, anon_ctor: bool) -> R<String> {
+        let inst_str = self.m.st_ref().names.display(inst);
+        let mut binders = String::new();
+        let args: Vec<String> = (0..ind.nparams + ind.nindices).map(|i| Self::fresh_src(&format!("{inst_str}.inst"), "a", i + 1)).collect();
+        for a in &args {
+            binders.push_str(&format!(" {{{a}}}"));
+        }
+        let cls = self.m.n(class);
+        let cls_src = self.src_name(cls)?;
+        for i in self.inst_implicit_params(class, ind)? {
+            binders.push_str(&format!(" [{cls_src} {}]", args[i]));
+        }
+        let inst_id = crate::pretty::names::to_string(&self.m.st_ref().names, inst);
+        let aux_id = crate::pretty::names::to_string(&self.m.st_ref().names, aux);
+        let val = if anon_ctor { format!("⟨{aux_id}⟩") } else { aux_id };
+        Ok(format!("instance {inst_id}{binders} : {cls_src} (@{} {}) := {val}", self.src_name(ind.name)?, args.join(" ")))
+    }
+
+    /// Lean's `BEq` handler (`mkBEqInstance`): the auxiliary function `instBEqT.beq` comparing constructor by
+    /// constructor (`mkMatchOld`), or the constructor indices of an enumeration, and the instance.
+    fn derive_beq(&mut self, t: Name) -> R<()> {
+        let ind = self.induct(t)?;
+        self.plain_inductive(&ind, "BEq")?;
+        let inst = self.derived_inst_name("BEq", &ind)?;
+        let inst_str = self.m.st_ref().names.display(inst);
+        let aux = {
+            let n = self.m.n("beq");
+            self.m.st().names.append(inst, n)
+        };
+        let aux_id = crate::pretty::names::to_string(&self.m.st_ref().names, aux);
+        let def = if self.is_enum_type(ind.name) {
+            let (x, y) = (Self::fresh_src(&inst_str, "x", 1), Self::fresh_src(&inst_str, "y", 1));
+            format!("def {aux_id} ({x} {y} : {}) : _root_.Bool := {x}.ctorIdx == {y}.ctorIdx", self.src_name(ind.name)?)
+        } else {
+            if ind.ctors.len() >= 10 {
+                return err("deriving BEq for a type of ten or more constructors (mkMatchNew) not supported yet");
+            }
+            let h = self.header("BEq", 2, &ind, &inst_str)?;
+            let mut discrs: Vec<String> = h.args[ind.nparams..].to_vec();
+            discrs.extend(h.targets.iter().cloned());
+            let holes = |n: usize| vec!["_".to_string(); n];
+            let mut alts = String::new();
+            let mut k = 0;
+            for &ctor in &ind.ctors.clone() {
+                let fields = self.field_views(&ind, ctor, &inst_str, &mut k)?;
+                let mut rhs: Option<String> = None;
+                for f in fields.iter().rev() {
+                    if f.dependent || f.prop {
+                        continue;
+                    }
+                    let cmp = if f.recursive { format!("{aux_id} {} {}", f.a, f.b) } else { format!("{} == {}", f.a, f.b) };
+                    rhs = Some(if f.used_later && !f.recursive {
+                        let inner = rhs.unwrap_or_else(|| "true".into());
+                        let h = Self::fresh_src(&inst_str, "h", k);
+                        k += 1;
+                        format!("if {h} : {} == {} then (by cases (_root_.LawfulBEq.eq_of_beq {h}); exact ({inner})) else false", f.a, f.b)
+                    } else {
+                        match rhs {
+                            None => cmp,
+                            Some(r) => format!("{cmp} && ({r})"),
+                        }
+                    });
+                }
+                let rhs = rhs.unwrap_or_else(|| "true".into());
+                let c = self.src_name(ctor)?;
+                let mut p1 = holes(ind.nparams);
+                let mut p2 = holes(ind.nparams);
+                for f in &fields {
+                    p1.push(f.a.clone());
+                    p2.push(if f.dependent { format!(".({})", f.a) } else { f.b.clone() });
+                }
+                let mut pats = holes(ind.nindices);
+                pats.push(format!("@{c} {}", p1.join(" ")));
+                pats.push(format!("@{c} {}", p2.join(" ")));
+                alts.push_str(&format!("\n  | {} => {rhs}", pats.join(", ")));
+            }
+            let mut pats = holes(ind.nindices);
+            pats.extend(["_".to_string(), "_".to_string()]);
+            alts.push_str(&format!("\n  | {} => false", pats.join(", ")));
+            format!("set_option match.ignoreUnusedAlts true in\ndef {aux_id}{} : _root_.Bool :=\n  match {} with{alts}", h.binders, discrs.join(", "))
+        };
+        self.effects.commands.push(def);
+        let cmd = self.instance_cmd("BEq", &ind, inst, aux, true)?;
+        self.effects.commands.push(cmd);
+        Ok(())
     }
 }
 
