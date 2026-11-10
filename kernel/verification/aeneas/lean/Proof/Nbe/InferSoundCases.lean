@@ -181,6 +181,29 @@ theorem Trace.Before.dep {T : Trace} {S : Finset Nat} {n m : Nat} (h : T.Before 
     T.Before S m :=
   fun j hj k hk => h j hj k (Trace.supp_dep hm hk)
 
+/-- **Recording order gives `Trace.Before`**: nodes recorded in `B` precede a
+derivation recorded at node `n` of an extension `B'` from `B`, in every trace
+keeping `B'`'s nodes: the extension's new nodes consume only new nodes
+(`Build.Ext`). -/
+theorem Build.Ext.before {B B' B'' : Build} {S : Finset Nat} {n : Nat} (hS : ∀ j ∈ S, j < B.n)
+    (e : B.Ext B') (k : B'.Keeps B'') (hn : B.n ≤ n) (hn' : n < B'.n) : B''.trace.Before S n := by
+  have reach : ∀ i m, B''.trace.Reach i m → B.n ≤ i → i < B'.n → B.n ≤ m := by
+    intro i m h
+    induction h with
+    | refl => exact fun h _ => h
+    | @dep i j _ hj _ ih =>
+      intro hi hi'
+      have hj' : j ∈ B'.trace.deps i := k.2 i hi' ▸ hj
+      have := B''.trace.deps_lt i j hj
+      exact ih (e.2 i j hi hj') (by omega)
+  intro j hj m hm
+  obtain ⟨i, hi, him⟩ := Trace.mem_supp.mp hm
+  simp only [Finset.mem_singleton] at hi
+  subst hi
+  have := reach _ _ him hn hn'
+  have := hS j hj
+  omega
+
 /-- **A call dropping a node decreases**: a call recording a dependency of `n`,
 nodes of the parent's other roots, and nodes that dependency reaches is
 strictly below, when the other roots do not reach `n`. -/

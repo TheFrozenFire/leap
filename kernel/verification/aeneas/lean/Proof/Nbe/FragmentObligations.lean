@@ -254,8 +254,8 @@ def EnvOriginT (W : World) (tr : Trace) (Δ : Ctx) (K : Nat) (demand : Nat → P
       ∀ i, demand i → Sc i ⊆ S
 
 /-- **Nodes `S` are recorded before node `n`'s derivation**: before every node
-`n` reaches. The trace construction records a derivation after the
-derivations it consumes (`Build.Ext`). -/
+`n` reaches. Recording order gives it: a derivation recorded in an extension
+of a trace follows that trace's nodes (`Build.Ext.before`). -/
 def Trace.Before (T : Trace) (S : Finset Nat) (n : Nat) : Prop :=
   ∀ j ∈ S, ∀ m ∈ T.supp {n}, j < m
 
