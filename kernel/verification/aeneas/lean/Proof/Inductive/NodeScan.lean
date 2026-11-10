@@ -57,7 +57,7 @@ theorem scan_insert_members {seen after : ScanSeen} {handle fresh}
   constructor
   · intro i
     simp only [scanMember, contents, Model.FiniteMap.put, Model.FiniteMap.erase,
-      List.mem_cons, Prod.mk.injEq, true_and, and_true, List.mem_filter, decide_eq_true_eq]
+      List.mem_cons, Prod.mk.injEq, and_true, List.mem_filter, decide_eq_true_eq]
     tauto
   · intro occupied
     unfold std.collections.hash.map.HashMap.insert at insertion

@@ -118,6 +118,7 @@ import Proof.Inductive.GenerationConstructorMetadata
 import Proof.Inductive.GenerationDeclarations
 import Proof.Inductive.GenerationFreshNames
 import Proof.Inductive.GenerationRecursorMetadata
+import Proof.Inductive.HasOccurrence
 import Proof.Inductive.HistoryBridge
 import Proof.Inductive.IndependentPositive
 import Proof.Inductive.InductiveMetadataInstallation
