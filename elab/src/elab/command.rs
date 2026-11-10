@@ -272,6 +272,8 @@ impl<C: Core> Elab<C> {
             crate::modules::Exported::AsIs
         };
         self.m.declare_inductive(&block, exported).map_err(Ex::Error)?;
+        // The type was hidden only while it was elaborated; its constructions and the commands after it see it.
+        self.m.set_hidden(&[]);
         let mut names: Vec<Name> = block.iter().map(|c| c.name).collect();
         names.push(self.m.st().names.str(name, "rec"));
         for n in names {
