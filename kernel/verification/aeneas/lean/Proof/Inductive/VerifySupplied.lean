@@ -117,6 +117,7 @@ theorem verify_recs_spec {input after recs generated names}
         rw [removed]
         congr 1
         unfold Spec.lookupDecl
+        change storage.Map.get _ _ _ _ _ _ _ borrowed handle = _
         rw [contents, frame]
 
 end Kernel.Proof.Inductive
