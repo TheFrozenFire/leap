@@ -178,7 +178,7 @@ elab "frozen_ihs " source:term : tactic => do
   unless (← getGoals).isEmpty do (← getMainGoal).setTag originalTag
 
 open Lean Elab Tactic Meta in
-elab "frozen_finish" : tactic => do
+elab "frozen_finish" : tactic => withMainContext do
   let tag := (← getMainTag).eraseMacroScopes
   let some last := tag.components.getLast? | throwError "untagged"
   let ctor := ``Derives ++ last
@@ -189,12 +189,17 @@ elab "frozen_finish" : tactic => do
   let authorization := mkIdent `authorization
   let source := mkIdent `W
   let caseName := last.toString
+  let direction (name : Name) : TacticM (TSyntax `term) := do
+    for declaration in (← getLCtx) do
+      if declaration.userName.eraseMacroScopes == name then
+        return ← Term.exprToSyntax declaration.toExpr
+    throwError "missing comparison direction {name}"
   let application ← if ["convLam", "congLam", "congPi"].contains caseName then
-      `(term| $(mkIdent ctor) (dirD := $(mkIdent `dirD)) (dirB := $(mkIdent `dirB)))
+      `(term| $(mkIdent ctor) (dirD := $(← direction `dirD)) (dirB := $(← direction `dirB)))
     else if ["convEta", "convEtaR"].contains caseName then
-      `(term| $(mkIdent ctor) (dirD := $(mkIdent `dirD)) (dirT := $(mkIdent `dirT)) (dirB := $(mkIdent `dirB)))
+      `(term| $(mkIdent ctor) (dirD := $(← direction `dirD)) (dirT := $(← direction `dirT)) (dirB := $(← direction `dirB)))
     else if ["stringFull", "kCtor", "convArgsCons", "bodiesTyped", "etaConv", "etaConvCons"].contains caseName then
-      `(term| $(mkIdent ctor) (dir := $(mkIdent `dir)))
+      `(term| $(mkIdent ctor) (dir := $(← direction `dir)))
     else `(term| $(mkIdent ctor))
   withSuppressedMessages <| Term.withoutErrToSorry <| withoutRecover <| evalFrozenTactic (← `(tactic| (     refine ⟨by frozen_inputs, ?_⟩; apply $application <;> first       | assumption       | exact WorldExtends.classFits_source $declarations ‹_›       | exact WorldExtends.classIs_source $declarations ‹_›       | (rw [← ($growth).known]; exact WorldExtends.known_source $declarations ‹_›)       | exact WorldExtends.named_source $declarations ‹_›       | exact ($growth).natCtor_source $declarations ‹_›       | exact ($growth).nativeResult_source $declarations ‹_›       | exact WorldExtends.nonrecStructure_source $declarations ‹_›       | exact WorldExtends.projStuck_source $declarations ‹_›       | exact ($growth).agree_source ‹_›       | exact ($growth).sameClosure_source ‹_› ‹_›       | exact ($growth).piUses_source $closed ‹_› ‹_›       | exact ($growth).piAvoids_source $closed ‹_› ‹_›       | exact ($matching).absentArg_source $closed $growth $declarations ‹_›       | exact $authorization _ ‹_›       | (solve | apply ($growth).node_source <;> first | exact FrozenTerm.present ‹_› | assumption) | exact ($growth).args_source (FrozenTerm.const_levels ‹_› ‹_›) ‹_› | (rw [← $declarations]; assumption) | (rw [← ($growth).known]; assumption) | (rw [($growth).natOp _ (WorldExtends.classIs_source $declarations ‹_›)] at *; assumption) | (rw [← ($growth).natPred_eq]; assumption) | (unfold NatZero; rw [← ($growth).known]; assumption) | (unfold SuccLit at *; rw [← ($growth).known]; assumption) | (intro _frozenCondition; frozen_ihs $source; assumption))))
 

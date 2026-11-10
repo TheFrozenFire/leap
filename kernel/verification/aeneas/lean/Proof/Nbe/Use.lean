@@ -145,6 +145,47 @@ theorem AtOrigin.evidence {W G o Δ f} (h : AtOrigin G o Δ fun Δ'' => Derives 
   have hd := h (Δ''.rescope Δ.params Δ.scope) hc (by cases o <;> exact ho) rfl rfl
   exact hd.unscoped hu fun _ _ hl => hl
 
+/-- A recorded comparison at its origin replays at every checking scope. -/
+theorem AtOrigin.conversionEvidence {W G o Δ a b}
+    (h : AtOrigin G o Δ fun d => ConvD W d a b ∨ ConvD W d b a) :
+    ConversionEvidence W G.locals o a b := by
+  intro d hc ho
+  have hd := h (d.rescope Δ.params Δ.scope) hc (by cases o <;> exact ho) rfl rfl
+  exact hd.imp (fun p => p.unscoped trivial fun _ _ hl => hl)
+    (fun p => p.unscoped trivial fun _ _ hl => hl)
+
+/-- An unordered congruence at its origin replays at every checking scope. -/
+theorem AtOrigin.congruenceEvidence {W G o Δ a b}
+    (h : AtOrigin G o Δ fun d => Derives W d (.cong a b) ∨ Derives W d (.cong b a)) :
+    ∀ d, d.Current G.locals → o.Allows d →
+      Derives W d (.cong a b) ∨ Derives W d (.cong b a) := by
+  intro d hc ho
+  have hd := h (d.rescope Δ.params Δ.scope) hc (by cases o <;> exact ho) rfl rfl
+  exact hd.imp (fun p => p.unscoped trivial fun _ _ hl => hl)
+    (fun p => p.unscoped trivial fun _ _ hl => hl)
+
+/-- An actual congruence direction supplies its two conditional premises. -/
+theorem Derives.cong_oriented {W Δ a b}
+    (h : Derives W Δ (.cong a b) ∨ Derives W Δ (.cong b a)) :
+    ∃ dir : Bool, (dir = true → Derives W Δ (.cong a b)) ∧
+      (dir = false → Derives W Δ (.cong b a)) := by
+  rcases h with h | h
+  · exact ⟨true, fun _ => h, fun impossible => Bool.noConfusion impossible⟩
+  · exact ⟨false, fun impossible => Bool.noConfusion impossible, fun _ => h⟩
+
+/-- Recorded congruence persists through local-table growth in its actual direction. -/
+theorem AtOrigin.grow_congruence {W G G' o Δ a b}
+    (h : AtOrigin G o Δ fun d => Derives W d (.cong a b) ∨ Derives W d (.cong b a))
+    (growth : LocalTable.Grows G.locals G'.locals) :
+    AtOrigin G' o Δ fun d => Derives W d (.cong a b) ∨ Derives W d (.cong b a) := by
+  intro d hc ho hp hs
+  have hd := h (d.restrictTo G.locals) rfl (by cases o <;> exact ho) hp hs
+  have frame : FrameExtends (d.restrictTo G.locals) d := by
+    refine ⟨rfl, fun i l hl => ?_⟩
+    rw [hc]
+    exact growth _ _ _ hl
+  exact hd.imp (fun p => p.locals_mono frame) (fun p => p.locals_mono frame)
+
 /-- Derivations at the origin's frames persist when the frame gains locals. -/
 theorem AtOrigin.grow {W G G' o Δ f} (hT : LocalTable.Grows G.locals G'.locals)
     (h : AtOrigin G o Δ fun Δ'' => Derives W Δ'' f) :

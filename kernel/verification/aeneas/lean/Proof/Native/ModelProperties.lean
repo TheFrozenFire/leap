@@ -70,7 +70,7 @@ theorem versionSupportExtension_fresh {version : ReferenceVersion}
 
 /-- Properties of the interpretation supplied by the accepted-history model
 construction, for one fixed source and matched package. These are semantic
-model properties, independent of the evaluator's `CoreObligations`. -/
+model properties. -/
 structure ModelConstructionHypothesis
     (sources : ∀ version, (pins : VersionReading version) → VersionCertificateSource pins)
     (actual : Env) (cval : Name → (Name → Nat) → V) (clean : Name → Prop) : Prop where

@@ -187,7 +187,7 @@ def RecordCongruenceSpec (W : World) (names : verified_arena.Arena env.NameKey) 
     nbe.Store.record_congruence self.s eager key same decided = ok store →
     ∀ G Δ x y a b, Inv W G Δ names self → PairKey key x y →
       ReadsVal (Rd.ofEngine names self) x a → ReadsVal (Rd.ofEngine names self) y b →
-      (same = true → AtOrigin G (G.pairOrigin x y) Δ fun Δ'' => ConvD W Δ'' a b) →
+      (same = true → AtOrigin G (G.pairOrigin x y) Δ fun Δ'' => ConvD W Δ'' a b ∨ ConvD W Δ'' b a) →
       Inv W G Δ names {self with s := store} ∧
         EngineExtends G G (Rd.ofEngine names self) (Rd.ofEngine names {self with s := store})
 

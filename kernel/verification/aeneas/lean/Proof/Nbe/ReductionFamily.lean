@@ -97,7 +97,8 @@ theorem same_family_instance_loop_body (W : World) (names : verified_arena.Arena
             have hat := (((hq1 verdict rfl htrue).restrict href).grow hg2.locals).frameGrows hfg2
             refine ⟨G2, Δ2, hg1.trans hg2 hx1, hfg1.trans hfg2, hinv2, hx1.trans hx2,
               fun v hv ht d hd ho hps hss => ?_⟩
-            exact .convArgsCons (dir := true) (fun _ => hat d hd ho hps hss) (by intro h; cases h) (hq2 v hv ht d hd ho hps hss)
+            obtain ⟨dir, hf, hr⟩ := (hat d hd ho hps hss).oriented
+            exact .convArgsCons (dir := dir) hf hr (hq2 v hv ht d hd ho hps hss)
           · rename_i hfalse
             repeat' (first | dsimp! at h | simp only [bind_ok, Aeneas.Std.bind_assoc] at h)
             cases Result.ok_injective h

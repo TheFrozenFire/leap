@@ -183,7 +183,7 @@ theorem conv_spines_body (W : World) (names : verified_arena.Arena env.NameKey)
     have hxy := Reads.functional hspx hspy
     subst ey
     exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, EngineExtends.refl _,
-      fun _ hr _ => by cases hr; exact fun _ _ _ _ _ => .convSpines hhead (spines_refl W _ ch ex)⟩
+      fun _ hr _ => by cases hr; exact fun _ _ _ _ _ => .inl (.convSpines hhead (spines_refl W _ ch ex))⟩
   · obtain ⟨lx, hlx, hc⟩ := bind_eq_ok hc
     obtain ⟨ly, hly, hc⟩ := bind_eq_ok hc
     have hlx' := spine_len_spec hi.store.spines hspx hlx
@@ -214,6 +214,6 @@ theorem conv_spines_body (W : World) (names : verified_arena.Arena env.NameKey)
         (hf1.allows (LocalOrigin.join_allows hux huy)) hc
       obtain ⟨G2, Δ2, hg2, hf2, hi2, hs2, hq2⟩ := hp
       exact ⟨G2, Δ2, hg1.trans hg2 hs1, hf1.trans hf2, hi2, hs1.trans hs2,
-        fun b hb ht Δ' hcur ho hp hs => .convSpines hhead (hq2 b hb ht Δ' hcur ho hp hs)⟩
+        fun b hb ht Δ' hcur ho hp hs => .inl (.convSpines hhead (hq2 b hb ht Δ' hcur ho hp hs))⟩
 
 end Kernel.Proof.Nbe

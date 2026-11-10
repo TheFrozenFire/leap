@@ -75,7 +75,7 @@ theorem conv_types_body (W : World) (names : verified_arena.Arena env.NameKey)
     cases Result.ok_injective h
     rw [Reads.functional ha hb]
     exact ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hinv, EngineExtends.refl _,
-      fun _ hv _ => by cases hv; exact fun _ _ _ _ _ => .convRefl⟩
+      fun _ hv _ => by cases hv; exact fun _ _ _ _ _ => .inl .convRefl⟩
   · obtain ⟨⟨r, self1⟩, hc, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
     obtain ⟨G1, Δ1, hg, hfg, hi, hs, hq⟩ :=

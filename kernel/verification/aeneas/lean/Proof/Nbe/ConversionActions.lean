@@ -271,8 +271,9 @@ theorem reduceAction_spec {W names fs} (ih : CoreSpec W names fs) (left : Bool) 
           rw [hg1.vals _ _ hslot]
           exact LocalOrigin.Refines.join_left _ _
         · intro T ht Δ' hcurrent ho hconv
-          exact .convStepR ((hd.evidence trivial).grow ht Δ' hcurrent
-            ((LocalOrigin.Refines.join_right hux huy) _ ho)) hconv
+          have step := (hd.evidence trivial).grow ht Δ' hcurrent
+            ((LocalOrigin.Refines.join_right hux huy) _ ho)
+          exact hconv.imp (Derives.convStepR step) (Derives.convStepL step)
   case true =>
     obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := ih.step self x _ hcall G Δ a hi hx hba hux
     cases result with
@@ -295,8 +296,9 @@ theorem reduceAction_spec {W names fs} (ih : CoreSpec W names fs) (left : Bool) 
           rw [hg1.vals _ _ hslot]
           exact LocalOrigin.Refines.join_right hux huy
         · intro T ht Δ' hcurrent ho hconv
-          exact .convStepL ((hd.evidence trivial).grow ht Δ' hcurrent
-            ((LocalOrigin.Refines.join_left _ _) _ ho)) hconv
+          have step := (hd.evidence trivial).grow ht Δ' hcurrent
+            ((LocalOrigin.Refines.join_left _ _) _ ho)
+          exact hconv.imp (Derives.convStepL step) (Derives.convStepR step)
 
 /-- A read-only heuristic selects whether to try a certified action. -/
 noncomputable def testAction (test : nbe.Engine → nbe.V → nbe.V → Result Bool)

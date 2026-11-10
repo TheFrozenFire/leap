@@ -338,6 +338,6 @@ theorem NeedsBC.sameClosure_spec (W : World) (names : verified_arena.Arena env.N
   refine ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, EngineExtends.refl _, ?_⟩
   intro answer hr htrue Δ'' hcurrent ho hp hs
   subst answer
-  exact .convClosure (hsame hr)
+  exact .inl (.convClosure (hsame hr))
 
 end Kernel.Proof.Nbe

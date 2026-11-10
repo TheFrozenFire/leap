@@ -228,7 +228,7 @@ theorem NeedsBC.recordCongruence_spec (W : World) (names : verified_arena.Arena 
     obtain ⟨⟨t, back⟩, hindex, hc⟩ := bind_eq_ok hc
     obtain ⟨t', hins, hc⟩ := bind_eq_ok hc
     cases Result.ok_injective hc
-    exact equal_insert_inv hi hindex hins ⟨x, y, a, b, hk, ha, hb, ((hev rfl).evidence trivial).conversion⟩
+    exact equal_insert_inv hi hindex hins ⟨x, y, a, b, hk, ha, hb, (hev rfl).conversionEvidence⟩
   | false =>
     simp only [Bool.false_eq_true, ite_false] at hc
     cases decided with

@@ -163,7 +163,8 @@ theorem congruent_step_loop_body (W : World) (names : verified_arena.Arena env.N
                 apply finish en1 budget1 G1 Δ1 hg1 hf1 hi1 hs1 _ h
                 have hl := (hq1 same rfl hsame).restrict (LocalOrigin.Refines.join huax huay)
                 intro Δ' hc hoa hp hs
-                exact .congElimsApp (dir := true) (fun _ => hl Δ' hc hoa hp hs) (fun h => Bool.noConfusion h) .congElimsNil
+                obtain ⟨dir, hf, hr⟩ := Derives.cong_oriented (hl Δ' hc hoa hp hs)
+                exact .congElimsApp (dir := dir) hf hr .congElimsNil
               · repeat' (first | dsimp! at h | simp only [bind_ok, Aeneas.Std.bind_assoc] at h)
                 cases Result.ok_injective h
                 exact ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun _ hr ht => by cases hr; contradiction⟩
