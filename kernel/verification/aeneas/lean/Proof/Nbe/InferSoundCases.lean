@@ -20,7 +20,13 @@ claims strictly below the instance its consumer supplies.
 - **a free variable** (`InferSoundT.free_case`): the local's recorded value
   type is its type, complete and not a λ type as executed frame construction
   gives (`LocalOpeningCallback.frame_localTypes_complete`), and the frame
-  places the local's value in that type's designated meaning. -/
+  places the local's value in that type's designated meaning;
+- **a bound variable** (`InferSoundT.bound_case`): its cell's origin, past
+  recorded comparisons, is a binder (the case above) or a produced value,
+  whose recorded full value type is described below the inference
+  (`DerivesT.typeObs`) and means what the producer's checked type means by
+  origin–observation coherence strictly below: the call drops the
+  inference node, which the origins, recorded before it, do not reach. -/
 
 universe v
 
