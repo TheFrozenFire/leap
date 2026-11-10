@@ -1303,6 +1303,7 @@ import Proof.Spec.ExecutionLeafTables
 import Proof.Spec.ExecutionLeaves
 import Proof.Spec.ExecutionLet
 import Proof.Spec.ExecutionLocal
+import Proof.Spec.ExecutionMany
 import Proof.Spec.ExecutionMemo
 import Proof.Spec.ExecutionMemoBody
 import Proof.Spec.ExecutionMemoHit
@@ -1311,6 +1312,7 @@ import Proof.Spec.ExecutionProjection
 import Proof.Spec.ExecutionSupport
 import Proof.Spec.ExecutionTerms
 import Proof.Spec.ExecutionValue
+import Proof.Spec.ExecutionValueArguments
 import Proof.Spec.FixedSupport
 import Proof.Spec.History
 import Proof.Spec.HistoryExecutionSupport
