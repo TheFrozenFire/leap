@@ -321,7 +321,7 @@ impl<C: Core> Elab<C> {
 
     /// A constant a command derives (`addDecl`), its name's prefixes registered, with the records Lean's
     /// constructions give it: `reducible`, `protected`, `auxRecursor`, `elabAsElim`.
-    fn add_derived(&mut self, c: crate::env::Const, exported: crate::modules::Exported, tags: &[&str]) -> R<()> {
+    pub(super) fn add_derived(&mut self, c: crate::env::Const, exported: crate::modules::Exported, tags: &[&str]) -> R<()> {
         let n = c.name;
         self.m.add_const(c, exported);
         self.register_name_prefixes(n)?;
@@ -539,12 +539,8 @@ impl<C: Core> Elab<C> {
             "default_instance" => return self.default_instance_attr(decl, inst),
             "simp" => return self.simp_attr(decl, inst),
             "defeq" => return self.defeq_attr(decl),
-            _ => {
-                if let Some(r) = self.lean_meta_attribute(decl, inst, &name) {
-                    return r;
-                }
-                return Err(self.unsupported_attribute(&name));
-            }
+            "ext" => return self.ext_attr(decl, inst),
+            _ => return self.other_attr(decl, inst, &name),
         };
         if local {
             self.scope.local_red.push((decl, red));

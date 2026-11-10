@@ -1422,7 +1422,7 @@ impl<C: Core> Elab<C> {
             let symm = r.arg(0).nargs() > 0;
             let term = r.arg(1);
             // A definition's name rewrites with its equation lemmas, the first that applies.
-            if let Some(eqns) = self.rw_equations(&term) {
+            if let Some(eqns) = self.rw_equations(&term)? {
                 let mut last = err("rewrite: no equation applies");
                 for eqn in eqns {
                     let s = self.save_elab();
@@ -1442,87 +1442,26 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// Lean's `getEqnsFor?` for the rule `stx`, when it names a definition: its equation lemmas, or
-    /// the unfolding equation of a non-recursive definition without pattern matching.
-    fn rw_equations(&mut self, stx: &Syntax) -> Option<Vec<Expr>> {
-        let n = stx.ident_name()?;
+    /// Lean's `getEqnsFor?` for the rule `stx`, when it names a definition: its equation lemmas.
+    fn rw_equations(&mut self, stx: &Syntax) -> R<Option<Vec<Expr>>> {
+        let Some(n) = stx.ident_name() else { return Ok(None) };
         if self.resolve_local(n).is_some() {
-            return None;
+            return Ok(None);
         }
-        let cs = self.resolve_name(n, stx.pre(), &[]).ok()?;
-        let [(f, fields)] = cs.as_slice() else { return None };
+        let Ok(cs) = self.resolve_name(n, stx.pre(), &[]) else { return Ok(None) };
+        let [(f, fields)] = cs.as_slice() else { return Ok(None) };
         if !fields.is_empty() {
-            return None;
+            return Ok(None);
         }
-        let E::Const(c, _) = self.m.st_ref().get(*f) else { return None };
-        let crate::env::Kind::Def { value, .. } = self.m.find(c)?.kind else { return None };
+        let E::Const(c, _) = self.m.st_ref().get(*f) else { return Ok(None) };
+        let Some(eqns) = self.eqns_for(c)? else { return Ok(None) };
         let mut out = Vec::new();
-        for i in 1.. {
-            let eq = self.m.st().names.str(c, &format!("eq_{i}"));
-            let Some(ci) = self.m.find(eq) else { break };
-            let k = ci.lparams.len();
+        for eq in eqns {
+            let k = self.m.find(eq).expect("a realized equation lemma").lparams.len();
             let us = self.fresh_levels(k);
             out.push(self.m.st().cnst(eq, &us));
         }
-        if !out.is_empty() {
-            return Some(out);
-        }
-        if self.m.st_ref().ex.has_any_mvar(value) || self.contains_matcher(value) || self.info_structural_rec(c) {
-            return None;
-        }
-        // `∀ xs, c xs = body`, proved by `rfl`.
-        let lps = self.m.find(c)?.lparams.clone();
-        let us: Vec<crate::level::Level> = lps.iter().map(|_| self.m.new_lmvar()).collect();
-        let fe = self.m.st().cnst(c, &us);
-        let ul = self.m.st().lv.list(&us);
-        let val = self.m.instantiate_value(c, ul)?;
-        let saved = self.m.lctx();
-        let r = (|| {
-            let mut v = val;
-            let mut xs = Vec::new();
-            while let E::Lam(x, bi, d, b) = self.m.st_ref().get(v) {
-                let d = self.m.st().instantiate_rev(d, &xs);
-                let xe = self.m.push_local(x, d, None, bi, false);
-                xs.push(xe);
-                v = b;
-            }
-            let body = self.m.st().instantiate_rev(v, &xs);
-            let lhs = self.m.st().apps(fe, &xs);
-            let eq = self.mk_eq(lhs, body).ok()?;
-            let ty = self.m.infer(lhs).ok()?;
-            let u = self.m.get_level(ty).ok()?;
-            let refl = self.m.n("Eq.refl");
-            let refl = self.m.st().cnst(refl, &[u]);
-            let prf = self.m.st().apps(refl, &[ty, lhs]);
-            let prf = self.m.mk_lambda(&xs, prf).ok()?;
-            let ety = self.m.mk_forall(&xs, eq).ok()?;
-            // `(prf : ety)`, so that its type is the equation.
-            let id = self.m.n("id");
-            let u0 = self.m.get_level(ety).ok()?;
-            let id = self.m.st().cnst(id, &[u0]);
-            Some(self.m.st().apps(id, &[ety, prf]))
-        })();
-        self.m.set_lctx(saved);
-        Some(vec![r?])
-    }
-
-    fn contains_matcher(&self, e: Expr) -> bool {
-        let st = self.m.st_ref();
-        let mut stack = vec![e];
-        while let Some(e) = stack.pop() {
-            match st.get(e) {
-                E::Const(c, _) if self.m.info().matchers.contains_key(&c) => return true,
-                E::App(f, a) => stack.extend([f, a]),
-                E::Lam(_, _, d, b) | E::Pi(_, _, d, b) => stack.extend([d, b]),
-                E::Let(_, t, v, b, _) => stack.extend([t, v, b]),
-                E::Proj(_, _, x) | E::MData(_, x) => stack.push(x),
-                _ => {}
-            }
-        }
-        false
-    }
-    fn info_structural_rec(&self, c: Name) -> bool {
-        self.m.info().structural_rec.contains_key(&c)
+        Ok(Some(out))
     }
 
     /// Lean's `expandOptLocation` on an optional `location`: `None` for `at *`, else the

@@ -47,7 +47,7 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    fn tag_defeq(&mut self, decl: Name) {
+    pub(super) fn tag_defeq(&mut self, decl: Name) {
         self.m.info_mut().defeq.insert(decl);
         self.new_entries.push(serde_json::json!({ "defeq": crate::run::name_json(&self.m.st_ref().names, decl) }));
     }
@@ -73,9 +73,26 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    /// The `simp` attribute `inst` on the constant `decl` (hook in `apply_attr`): Lean's `mkSimpAttr`'s `add` for a
-    /// theorem (`addSimpTheorem`), with the attribute's `↓`, `←` and priority.
+    /// An attribute `apply_attr` has no case for, named `name`: a simp set a dependency registers (Lean's
+    /// `register_simp_attr`) is applied as `simp` is; any other is `unsupported_attribute`'s error.
+    pub(super) fn other_attr(&mut self, decl: Name, inst: &Syntax, name: &str) -> R<()> {
+        let n = self.m.st().names.str(Name::ANON, name);
+        match self.dependency_attribute(n) {
+            Some(super::lean_meta::AttrKind::Simp) => self.simp_attr_of(n, decl, inst),
+            // Another a dependency registers: its handler through the meta layer.
+            _ => self.lean_meta_attribute(decl, inst, name).unwrap_or_else(|| Err(self.unsupported_attribute(name))),
+        }
+    }
+
+    /// The `simp` attribute `inst` on the constant `decl` (hook in `apply_attr`).
     pub(super) fn simp_attr(&mut self, decl: Name, inst: &Syntax) -> R<()> {
+        let simp = self.m.n("simp");
+        self.simp_attr_of(simp, decl, inst)
+    }
+
+    /// The attribute `inst` of the simp set `set` on `decl`: Lean's `mkSimpAttr`'s `add` for a theorem
+    /// (`addSimpTheorem`), with the attribute's `↓`, `←` and priority.
+    fn simp_attr_of(&mut self, set: Name, decl: Name, inst: &Syntax) -> R<()> {
         self.m.set_hidden(&[]);
         let attr = inst.arg(1);
         let kind = AttrKind::of(&inst.arg(0));
@@ -87,19 +104,57 @@ impl<C: Core> Elab<C> {
         let prio = if attr.arg(3).nargs() > 0 { self.priority(&attr.arg(3).arg(0))? } else { 1000 };
         let ty = self.const_type(decl)?;
         if !self.m.is_prop(ty) {
-            return err("simp attribute on a definition (equation lemmas of file builds) not supported yet");
+            return self.add_decl_to_unfold(set, decl, post, inv, prio, kind);
         }
         let exporting = self.exporting;
         self.exporting = !self.m.st_ref().names.is_private(decl);
-        let r = self.add_simp_theorem(decl, post, inv, prio, kind);
+        let r = self.add_simp_theorem(set, decl, post, inv, prio, kind);
         self.exporting = exporting;
         r
+    }
+
+    /// `addDeclToUnfold`: a definition's equation theorems as simp theorems and its `unfoldThms` entry, or its
+    /// `unfold` entry when Lean ignores its equations (a projection or reducible) or has none, and also when it
+    /// is not recursive or has a smart unfolding (`unfoldEvenWithEqns`).
+    fn add_decl_to_unfold(&mut self, set: Name, decl: Name, post: bool, inv: bool, prio: u32, kind: AttrKind) -> R<()> {
+        if !matches!(self.m.find(decl).map(|c| &c.kind), Some(Kind::Def { .. })) {
+            return err(format!("Cannot add `simp` attribute to `{}`: It is not a proposition nor a definition (to unfold)", self.m.st_ref().names.display(decl)));
+        }
+        if inv {
+            return err("Invalid `←` modifier on a declaration name to be unfolded");
+        }
+        let names = &self.m.st_ref().names;
+        let (setj, declj) = (crate::run::name_json(names, set), crate::run::name_json(names, decl));
+        let scope = if kind == AttrKind::Scoped { crate::run::name_json(names, self.scope.ns) } else { serde_json::Value::Null };
+        let unfold = serde_json::json!({ "simp": setj, "unfold": declj, "scope": scope });
+        let ignore = self.m.info().projections.contains_key(&decl) || self.m.info().red(decl) == crate::info::Red::Reducible;
+        if ignore {
+            self.new_entries.push(unfold);
+            return Ok(());
+        }
+        let Some(eqns) = self.eqns_for(decl)? else {
+            self.new_entries.push(unfold);
+            return Ok(());
+        };
+        let exporting = self.exporting;
+        self.exporting = !self.m.st_ref().names.is_private(decl);
+        let r = eqns.iter().try_for_each(|&e| self.add_simp_theorem(set, e, post, false, prio, kind));
+        self.exporting = exporting;
+        r?;
+        let names = &self.m.st_ref().names;
+        let thms: Vec<serde_json::Value> = eqns.iter().map(|&e| crate::run::name_json(names, e)).collect();
+        self.new_entries.push(serde_json::json!({ "simp": setj, "unfoldThms": declj, "thms": thms, "scope": scope }));
+        let sunfold = self.m.st().names.str(decl, "_sunfold");
+        if self.m.find(sunfold).is_some() || !self.is_recursive_definition(decl) {
+            self.new_entries.push(unfold);
+        }
+        Ok(())
     }
 
     /// `addSimpTheorem` (`mkSimpTheoremFromConst`): the theorem itself when its conclusion is an equation and
     /// there is no `←`, otherwise each of its preprocessed forms as an auxiliary lemma `decl._simp_i`; each one's
     /// simp set record.
-    fn add_simp_theorem(&mut self, decl: Name, post: bool, inv: bool, prio: u32, kind: AttrKind) -> R<()> {
+    fn add_simp_theorem(&mut self, set: Name, decl: Name, post: bool, inv: bool, prio: u32, kind: AttrKind) -> R<()> {
         let c = self.m.find(decl).cloned().ok_or_else(|| Ex::Error("unknown constant".into()))?;
         let us: Vec<_> = c.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
         let val = self.m.st().cnst(decl, &us);
@@ -124,7 +179,7 @@ impl<C: Core> Elab<C> {
             let names = &self.m.st_ref().names;
             let scope = if kind == AttrKind::Scoped { crate::run::name_json(names, self.scope.ns) } else { serde_json::Value::Null };
             let rec = serde_json::json!({
-                "simp": ["simp"], "thm": crate::run::name_json(names, decl), "proof": crate::run::name_json(names, proof),
+                "simp": crate::run::name_json(names, set), "thm": crate::run::name_json(names, decl), "proof": crate::run::name_json(names, proof),
                 "levelParams": [], "inv": inv, "keys": keys, "priority": prio, "post": post, "perm": perm, "rfl": rfl,
                 "scope": scope,
             });
