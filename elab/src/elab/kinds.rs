@@ -81,6 +81,7 @@ kinds! {
     opt_ellipsis = "Lean.Parser.Term.optEllipsis",
     struct_inst_field = "Lean.Parser.Term.structInstField",
     struct_inst_field_def = "Lean.Parser.Term.structInstFieldDef",
+    struct_inst_field_eqns = "Lean.Parser.Term.structInstFieldEqns",
     no_implicit_lambda = "Lean.Parser.Term.noImplicitLambda",
     coe_notation = "coeNotation",
     coe_fun_notation = "coeFunNotation",
