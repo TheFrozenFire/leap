@@ -295,7 +295,10 @@ impl<C: Core> Elab<C> {
                     self.m.instantiate_mvars(t)
                 }
             };
-            let Some(app) = self.find_if_on(e, cond, &mut rustc_hash::FxHashSet::default()) else { return Ok(()) };
+            let Some(app) = self.find_if_on(e, cond, &mut rustc_hash::FxHashSet::default()) else {
+                // `simpIfTarget` is a simp pass: the congruence theorems its visit realizes.
+                return self.realize_simp_congrs(e);
+            };
             let (f, args) = self.m.st_ref().app_args(app);
             let us = match self.m.st_ref().get(f) {
                 E::Const(_, us) => self.m.st_ref().lv.list_get(us).to_vec(),
