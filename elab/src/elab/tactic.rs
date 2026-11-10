@@ -1456,7 +1456,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// The given name, or an inaccessible one for none or `_` (Lean's `mkAuxNameImp`).
-    fn intro_name(&mut self, given: Option<Name>, binder: Name) -> Name {
+    pub(super) fn intro_name(&mut self, given: Option<Name>, binder: Name) -> Name {
         let underscore = self.m.n("_");
         match given {
             Some(n) if n != underscore => n,

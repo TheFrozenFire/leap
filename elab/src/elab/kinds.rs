@@ -273,6 +273,8 @@ kinds! {
     conv_arg = "Lean.Parser.Tactic.Conv.arg",
     conv_arg_arg = "Lean.Parser.Tactic.Conv.argArg",
     conv_enter = "Lean.Parser.Tactic.Conv.enter",
+    conv_ext = "Lean.Parser.Tactic.Conv.ext",
+    binder_ident = "Lean.binderIdent",
     conv_congr = "Lean.Parser.Tactic.Conv.congr",
     conv_rewrite = "Lean.Parser.Tactic.Conv.rewrite",
     conv_rw = "Lean.Parser.Tactic.Conv.convRw__",

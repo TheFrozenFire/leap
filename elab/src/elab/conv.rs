@@ -7,6 +7,7 @@ use super::tactic::Goals;
 use crate::core::Core;
 use crate::expr::{Expr, E};
 use crate::meta::{MKind, R, Transparency as T, err};
+use crate::name::Name;
 use crate::syntax::Syntax;
 
 impl<C: Core> Elab<C> {
@@ -198,11 +199,23 @@ impl<C: Core> Elab<C> {
             for (i, a) in stx.arg(2).args().iter().enumerate() {
                 if i % 2 == 0 {
                     let a = a.arg(0);
-                    if a.kind() != self.k.conv_arg_arg {
-                        return err("conv: `enter` supports argument positions only");
+                    if a.kind() == self.k.conv_arg_arg {
+                        self.conv_arg_stx(&a, goals)?;
+                    } else if a.kind() == self.k.binder_ident {
+                        self.conv_ext(a.arg(0).ident_name(), goals)?;
+                    } else {
+                        return err("conv enter: pattern steps are not supported");
                     }
-                    self.conv_arg_stx(&a, goals)?;
                 }
+            }
+            return Ok(());
+        }
+        if k == kk.conv_ext {
+            if stx.arg(1).nargs() == 0 {
+                return self.conv_ext(None, goals);
+            }
+            for id in stx.arg(1).args() {
+                self.conv_ext(id.arg(0).ident_name(), goals)?;
             }
             return Ok(());
         }
@@ -268,6 +281,79 @@ impl<C: Core> Elab<C> {
             return r;
         }
         err(format!("conv tactic not supported: {}", self.m.st_ref().names.display(k)))
+    }
+
+    /// Lean's `extCore`: enter a function, forall, or let body.
+    fn conv_ext(&mut self, name: Option<Name>, goals: &mut Goals) -> R<()> {
+        let g = self.main_goal(goals)?;
+        let (lhs, rhs) = self.conv_sides(g)?;
+        let lhs = self.cleanup_annotations(lhs);
+        if let E::Pi(n, bi, d, b) = self.m.st_ref().get(lhs) {
+            let saved = self.m.lctx();
+            let r = (|| {
+                let p = self.m.st().lam(n, bi, d, b);
+                let n = self.intro_name(name, n);
+                let a = self.m.push_local(n, d, None, bi, false);
+                let pa = self.m.st().instantiate1(b, a);
+                let (qa, ng) = self.conv_goal_for(pa)?;
+                let q = self.m.mk_lambda(&[a], qa)?;
+                let h = self.m.mk_lambda(&[a], ng)?;
+                let rhs2 = self.m.mk_forall(&[a], qa)?;
+                let u = self.m.get_level(d)?;
+                let proof = self.mk_const_app("forall_congr", &[u], &[d, p, q, h]);
+                self.conv_resolve(g, rhs, SRes { expr: rhs2, proof: Some(proof) }, vec![ng], goals)
+            })();
+            self.m.set_lctx(saved);
+            return r;
+        }
+        if let E::Let(n, d, v, b, _) = self.m.st_ref().get(lhs) {
+            let saved = self.m.lctx();
+            let r = (|| {
+                let bi = crate::expr::BI::Default;
+                let f = self.m.st().lam(n, bi, d, b);
+                let a = self.m.push_local(n, d, None, bi, false);
+                let body = self.m.st().instantiate1(b, a);
+                let ty = self.m.infer(body)?;
+                let beta = self.m.mk_lambda(&[a], ty)?;
+                let rb = self.m.new_mvar(ty, MKind::Natural);
+                let f2 = self.m.mk_lambda(&[a], rb)?;
+                let E::Lam(_, _, _, rb) = self.m.st_ref().get(f2) else { unreachable!() };
+                let rhs2 = self.m.st().mk(E::Let(n, d, v, rb, false));
+                if !self.m.is_def_eq(rhs, rhs2)? {
+                    return err("conv ext: failed to resolve the let body");
+                }
+                self.m.set_lctx(saved.clone());
+                let a = self.m.push_local(n, d, None, bi, false);
+                let lb = self.m.st().instantiate1(b, a);
+                let rb = self.m.st().instantiate1(rb, a);
+                let eq = self.mk_eq(lb, rb)?;
+                let ng = self.m.new_mvar(eq, MKind::SyntheticOpaque);
+                let h = self.m.mk_lambda(&[a], ng)?;
+                let u = self.m.get_level(d)?;
+                let ty = self.m.infer(lb)?;
+                let w = self.m.get_level(ty)?;
+                let proof = self.mk_const_app("let_body_congr", &[u, w], &[d, beta, f, f2, v, h]);
+                self.m.assign(g, proof);
+                goals[0] = self.mvar_id(ng);
+                Ok(())
+            })();
+            self.m.set_lctx(saved);
+            return r;
+        }
+        let ty = self.m.infer(lhs)?;
+        let ty = self.m.whnf(ty);
+        if !matches!(self.m.st_ref().get(ty), E::Pi(..)) {
+            return err("conv ext: function or arrow expected");
+        }
+        let funext = self.m.n("funext");
+        let mut inner = vec![g];
+        self.apply_const_pub(funext, &mut inner)?;
+        if inner.len() != 1 {
+            return err("conv ext: unexpected funext goals");
+        }
+        inner[0] = self.intro1(inner[0], name)?;
+        goals.splice(0..1, inner);
+        Ok(())
     }
 
     /// `arg @? -? i`.
