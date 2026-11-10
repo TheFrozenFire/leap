@@ -75,7 +75,7 @@ theorem builtin_expected_atomic {before after : check.Checker} {locals result}
     (invariant : Terms.StoreInvariant before.en.t before.en.env locals)
     (names : Levels.NamesInjective before.en.env.name_keys)
     (dependencies : ∀ target, atom.parent = some target → ∃ handle,
-      before.en.env.name_map.contents.lookup (toStr target) = some handle ∧
+      Reader.displayLookup before.en.env (toStr target) = ok (some handle) ∧
         CNameReads before.en.env handle (.str .anonymous target))
     (run : builtins.expected_type before (toStr atom.spelling) 0#u32 = ok (.Ok result, after)) :
     ReadingExtends before.en.t after.en.t before.en.env before.en.env ∧
@@ -120,7 +120,7 @@ theorem builtin_checked_atomic {before after : check.Checker} {locals ty}
     (invariant : Terms.StoreInvariant before.en.t before.en.env locals)
     (names : Levels.NamesInjective before.en.env.name_keys)
     (dependencies : ∀ target, atom.parent = some target → ∃ handle,
-      before.en.env.name_map.contents.lookup (toStr target) = some handle ∧
+      Reader.displayLookup before.en.env (toStr target) = ok (some handle) ∧
         CNameReads before.en.env handle (.str .anonymous target))
     (accepted : builtins.check_signature before (toStr atom.spelling) 0#u32 ty = ok (.Ok (), after)) :
     ReadingExtends before.en.t after.en.t before.en.env before.en.env ∧

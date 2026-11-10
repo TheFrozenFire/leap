@@ -11,18 +11,14 @@ namespace Kernel.Proof.Native
 /-- A display lookup in signature construction is the same map lookup used
 by the engine's known-name table. -/
 theorem builtin_display_get (environment : env.Environment) (spelling : Str) :
-    std.collections.hash.map.HashMap.get (alloc.sync.Arc.Insts.CoreCmpEq
-      alloc.alloc.Global Str.Insts.CoreCmpEq)
+    storage.Map.get
       (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
-      rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-      (core.borrow.BorrowArc Str) Str.Insts.CoreHashHash Str.Insts.CoreCmpEq
-      environment.name_map spelling = ok (environment.name_map.contents.lookup spelling) := by
-  simp only [std.collections.hash.map.HashMap.get]
-  rw [Model.search_spec _ _ id ⟨by intro k; rfl, by
-    intro a b
-    simp [Str.Insts.CoreCmpEq, Str.Insts.CoreCmpPartialEqStr,
-      Str.Insts.CoreCmpPartialEqStr.eq]⟩]
-  simp [bind_ok, Model.FiniteMap.lookup]
+      (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+      alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash
+      Str.Insts.CoreHashHash Str.Insts.CoreCmpEq Str.Insts.Leap_kernelStorageStableHash
+      (core.borrow.BorrowArc Str) environment.name_map spelling =
+      Reader.displayLookup environment spelling :=
+  (Reader.displayLookup_borrowed environment spelling).symm
 
 /-- Canonical constant construction retains the exact structural name and
 universe arguments, together with all persistent syntax invariants. -/
@@ -54,7 +50,7 @@ theorem builtin_named_constant_reads {before after : check.Checker} {spelling : 
     {locals handle nm args levels result}
     (invariant : Terms.StoreInvariant before.en.t before.en.env locals)
     (names : Levels.NamesInjective before.en.env.name_keys)
-    (lookup : before.en.env.name_map.contents.lookup spelling = some handle)
+    (lookup : Reader.displayLookup before.en.env spelling = ok (some handle))
     (named : CNameReads before.en.env handle nm)
     (universes : List.Forall₂ (LevelReads before.en.env.name_keys before.en.t.u.levels) args.val levels)
     (run : check.Checker.named_const before spelling args = ok (.Ok result, after)) :

@@ -336,99 +336,91 @@ def generate(release):
     return files
 
 
-def rust_string(value):
-    # Rust's string escapes differ from JSON for control characters.
-    return '"' + ''.join(
-        ('\\"' if c == '"' else '\\\\' if c == '\\' else
-         f'\\u{{{ord(c):x}}}' if ord(c) < 32 else c) for c in value) + '"'
+def generate_fixture(release):
+    """Compact direct-construction instructions for the fixed Lean image."""
+    import struct
 
-
-def generate_rust(release):
-    """Direct constructors for the same logical data emitted as Lean syntax."""
     records = [json.loads(line) for line in (ROOT / f'v{release}.ndjson').read_text().splitlines()]
-    sizes = [max((r.get(key, 0) for r in records), default=0) + 1 for key in ('in', 'il', 'ie')]
-    statements = []
-    def ns(values):
-        return 'vec![' + ', '.join(f'b.n[{n}]' for n in values) + ']'
-    def decl(tag, d):
+    data = bytearray(b'RKNI\x01\x00\x00\x00')
+    def word(value):
+        data.extend(struct.pack('<I', value))
+    def words(values):
+        word(len(values))
+        for value in values:
+            word(value)
+    def text(value):
+        encoded = str(value).encode('utf-8')
+        word(len(encoded))
+        data.extend(encoded)
+    def op(tag, *values):
+        data.append(tag)
+        for value in values:
+            word(value)
+    for key in ('in', 'il', 'ie'):
+        word(max((r.get(key, 0) for r in records), default=0) + 1)
+    def declaration(tag, d):
+        data.append({'axiom': 17, 'def': 18, 'thm': 19, 'opaque': 19,
+                     'quot': 20, 'types': 21, 'ctors': 22, 'recs': 23}[tag])
+        word(d['name'])
+        words(d['levelParams'])
+        word(d['type'])
+        data.append(d.get('isUnsafe', False))
         if tag == 'def':
-            kind = f"Kind::Definition {{ value: b.e[{d['value']}], hints: Hints::Opaque }}"
-        elif tag in ('thm', 'opaque'):
-            kind = 'Kind::Opaque'
-        elif tag == 'axiom':
-            kind = 'Kind::Axiom'
+            word(d['value'])
         elif tag == 'quot':
-            kind = f"Kind::Quot({rust_string(d['kind'])}.into())"
+            text(d['kind'])
         elif tag == 'types':
-            kind = (f"Kind::Inductive {{ params: {d['numParams']}, indices: {d['numIndices']}, "
-                    f"ctors: {ns(d['ctors'])}, recursive: {str(d['isRec']).lower()}, all: {ns(d['all'])} }}")
+            word(d['numParams']); word(d['numIndices']); words(d['ctors'])
+            data.append(d['isRec']); data.append(d['isReflexive'])
+            word(d['numNested']); words(d['all'])
         elif tag == 'ctors':
-            kind = f"Kind::Constructor {{ induct: b.n[{d['induct']}], params: {d['numParams']}, fields: {d['numFields']} }}"
+            word(d['induct']); word(d['numParams']); word(d['numFields'])
         elif tag == 'recs':
-            rules = ', '.join(f"Rule {{ ctor: b.n[{r['ctor']}], nfields: {r['nfields']}, rhs: b.e[{r['rhs']}] }}" for r in d['rules'])
-            kind = (f"Kind::Recursor {{ params: {d['numParams']}, indices: {d['numIndices']}, "
-                    f"motives: {d['numMotives']}, minors: {d['numMinors']}, rules: vec![{rules}], "
-                    f"k: {str(d['k']).lower()}, induct: 0 }}")
-        else:
-            raise ValueError(tag)
-        return (f"Decl {{ name: b.n[{d['name']}], params: {ns(d['levelParams'])}, ty: b.e[{d['type']}], "
-                f"kind: {kind}, unsafe_: {str(d.get('isUnsafe', False)).lower()}, partial: false }}")
+            for key in ('numParams', 'numIndices', 'numMotives', 'numMinors'):
+                word(d[key])
+            word(len(d['rules']))
+            for rule in d['rules']:
+                word(rule['ctor']); word(rule['nfields']); word(rule['rhs'])
+            data.append(d['k'])
     for r in records:
         if 'in' in r:
             if 'str' in r:
-                d = r['str']; v = f"b.reference.input.env.str_name(b.n[{d['pre']}], {rust_string(d['str'])})"
+                d = r['str']; op(0, r['in'], d['pre']); text(d['str'])
             else:
-                d = r['num']; v = f"b.reference.input.env.num_name(b.n[{d['pre']}], {rust_string(str(d['i']))}.parse().unwrap())"
-            statements.append(f"b.n[{r['in']}] = {v};")
+                d = r['num']; op(1, r['in'], d['pre']); text(d['i'])
         elif 'il' in r:
-            if 'param' in r: v = f"Univ::Param(b.n[{r['param']}])"
-            elif 'succ' in r: v = f"Univ::Succ(b.u[{r['succ']}])"
-            else:
-                tag = 'max' if 'max' in r else 'imax'; a, c = r[tag]
-                v = f"Univ::{'Max' if tag == 'max' else 'IMax'}(b.u[{a}], b.u[{c}])"
-            # No smart-constructor simplification: these are the exact Lean image levels.
-            statements.append(f"b.u[{r['il']}] = b.reference.input.t.level({v});")
+            if 'param' in r: op(2, r['il'], r['param'])
+            elif 'succ' in r: op(3, r['il'], r['succ'])
+            elif 'max' in r: op(4, r['il'], *r['max'])
+            else: op(5, r['il'], *r['imax'])
         elif 'ie' in r:
             i = r['ie']
-            if 'mdata' in r:
-                statements.append(f"b.e[{i}] = b.e[{r['mdata']['expr']}];")
-                continue
-            if 'bvar' in r: v = f"Node::Bound({r['bvar']})"
-            elif 'sort' in r: v = f"Node::Sort(b.u[{r['sort']}])"
+            if 'bvar' in r: op(6, i, r['bvar'])
+            elif 'sort' in r: op(7, i, r['sort'])
             elif 'const' in r:
-                d=r['const']; us=', '.join(f'b.u[{u}]' for u in d['us'])
-                v=f"Node::Const(b.n[{d['name']}], vec![{us}].into())"
+                d = r['const']; op(8, i, d['name']); words(d['us'])
             elif 'app' in r:
-                d=r['app']; v=f"Node::App(b.e[{d['fn']}], b.e[{d['arg']}])"
+                d = r['app']; op(9, i, d['fn'], d['arg'])
             elif 'lam' in r or 'forallE' in r:
-                tag='lam' if 'lam' in r else 'forallE'; d=r[tag]
-                v=f"Node::{'Lam' if tag == 'lam' else 'Pi'}(b.e[{d['type']}], b.e[{d['body']}])"
+                tag = 'lam' if 'lam' in r else 'forallE'; d = r[tag]
+                op(10 if tag == 'lam' else 11, i, d['type'], d['body'])
             elif 'letE' in r:
-                d=r['letE']; v=f"Node::Let(b.e[{d['type']}], b.e[{d['value']}], b.e[{d['body']}])"
+                d = r['letE']; op(12, i, d['type'], d['value'], d['body'])
             elif 'proj' in r:
-                d=r['proj']; v=f"Node::Proj(b.n[{d['typeName']}], {d['idx']}, b.e[{d['struct']}])"
-            elif 'natVal' in r: v=f"Node::Nat(std::sync::Arc::new({rust_string(str(r['natVal']))}.parse().unwrap()))"
-            elif 'strVal' in r: v=f"Node::Str(std::sync::Arc::new({rust_string(r['strVal'])}.into()))"
+                d = r['proj']; op(13, i, d['typeName'], d['idx'], d['struct'])
+            elif 'natVal' in r: op(14, i); text(r['natVal'])
+            elif 'strVal' in r: op(15, i); text(r['strVal'])
+            elif 'mdata' in r: op(16, i, r['mdata']['expr'])
             else: raise ValueError(r)
-            statements.append(f"b.e[{i}] = b.reference.input.t.import_node({v});")
-        elif 'meta' in r: continue
-        else:
+        elif 'meta' not in r:
             if 'inductive' in r:
-                ds=[(tag,d) for tag in ('types','ctors','recs') for d in r['inductive'][tag]]
+                ds = [(tag, d) for tag in ('types', 'ctors', 'recs') for d in r['inductive'][tag]]
             else:
-                tag,d=next(iter(r.items())); ds=[(tag,d)]
-            members=[d['name'] for _,d in ds]
-            statements.extend(f"b.insert({decl(tag,d)});" for tag,d in ds)
-            statements.append(f"b.group({ns(members)});")
-    header='// Generated by kernel/src/nat_reference/generate_images.py; checked with --check.'
-    chunks=[statements[i:i+CHUNK_SIZE] for i in range(0,len(statements),CHUNK_SIZE)]
-    out=[header, 'use super::*;', '', 'pub(super) fn image() -> Reference {',
-         f'    let mut b = ImageBuilder::new({sizes[0]}, {sizes[1]}, {sizes[2]});']
-    out += [f'    chunk{i}(&mut b);' for i in range(len(chunks))]
-    out += ['    b.reference', '}', '']
-    for i,chunk in enumerate(chunks):
-        out += [f'fn chunk{i}(b: &mut ImageBuilder) {{', *('    '+s for s in chunk), '}', '']
-    return '\n'.join(out)
+                tag, d = next(iter(r.items())); ds = [(tag, d)]
+            for tag, d in ds:
+                declaration(tag, d)
+            op(24); words([d['name'] for _, d in ds])
+    return bytes(data)
 
 
 def main():
@@ -438,14 +430,14 @@ def main():
     files = {}
     for release in RELEASES:
         files.update(generate(release))
-        rust_path = ROOT / 'images' / ('v' + release.replace('.', '_') + '.rs')
-        rust_source = generate_rust(release)
+        rust_path = ROOT / 'images' / ('v' + release.replace('.', '_') + '.bin')
+        rust_source = generate_fixture(release)
         if args.check:
-            if not rust_path.exists() or rust_path.read_text() != rust_source:
-                raise SystemExit(f'stale fixed Rust image: {rust_path}')
+            if not rust_path.exists() or rust_path.read_bytes() != rust_source:
+                raise SystemExit(f'stale fixed image fixture: {rust_path}')
         else:
             rust_path.parent.mkdir(parents=True, exist_ok=True)
-            rust_path.write_text(rust_source)
+            rust_path.write_bytes(rust_source)
     existing = set(OUTPUT.rglob('*.lean')) if OUTPUT.exists() else set()
     expected = {OUTPUT / path for path in files}
     if args.check and existing != expected:

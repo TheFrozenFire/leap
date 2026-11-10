@@ -91,7 +91,7 @@ theorem builtin_atomic_world_reading_of_committed_validation
       (UScalar.cast .Usize declaration.name) = Aeneas.Std.Result.ok (toStr atom.spelling))
     (gate : declaration.kind ≠ .Axiom)
     (dependencies : ∀ target, atom.parent = some target → ∃ handle,
-      environment.name_map.contents.lookup (toStr target) = some handle ∧
+      Reader.displayLookup environment (toStr target) = ok (some handle) ∧
         CNameReads environment handle (.str .anonymous target))
     (accepted : builtins.validate before environment declaration =
       Aeneas.Std.Result.ok (.Ok (), after))
@@ -111,7 +111,7 @@ theorem builtin_nat_succ_world_shape_of_committed_validation
     (display : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index environment.names
       (UScalar.cast .Usize declaration.name) = Aeneas.Std.Result.ok (toStr "Nat.succ"))
     (constructor : declaration.kind = .Constructor parent params fields)
-    (lookup : environment.name_map.contents.lookup (toStr "Nat") = some nat)
+    (lookup : Reader.displayLookup environment (toStr "Nat") = ok (some nat))
     (named : CNameReads environment nat (.str .anonymous "Nat"))
     (accepted : builtins.validate before environment declaration =
       Aeneas.Std.Result.ok (.Ok (), after))

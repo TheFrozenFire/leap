@@ -57,7 +57,7 @@ theorem builtin_validated_atomic {before after : term.Terms} {environment declar
       (UScalar.cast .Usize declaration.name) = ok (toStr atom.spelling))
     (gate : declaration.kind ≠ .Axiom)
     (dependencies : ∀ target, atom.parent = some target → ∃ handle,
-      environment.name_map.contents.lookup (toStr target) = some handle ∧
+      Reader.displayLookup environment (toStr target) = ok (some handle) ∧
         CNameReads environment handle (.str .anonymous target))
     (accepted : builtins.validate before environment declaration = ok (.Ok (), after)) :
     ReadingExtends before after environment environment ∧
@@ -83,7 +83,7 @@ theorem builtin_validated_nat_succ {before after : term.Terms}
     (display : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index environment.names
       (UScalar.cast .Usize declaration.name) = ok (toStr "Nat.succ"))
     (constructor : declaration.kind = .Constructor parent params fields)
-    (lookup : environment.name_map.contents.lookup (toStr "Nat") = some nat)
+    (lookup : Reader.displayLookup environment (toStr "Nat") = ok (some nat))
     (named : CNameReads environment nat (.str .anonymous "Nat"))
     (accepted : builtins.validate before environment declaration = ok (.Ok (), after)) :
     ReadingExtends before after environment environment ∧

@@ -103,7 +103,7 @@ theorem check_job_nat_succ_world_shape
     (display : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index environment.names
       (UScalar.cast .Usize job.decl.name) = ok (toStr "Nat.succ"))
     (constructor : job.decl.kind = .Constructor parent params fields)
-    (lookup : environment.name_map.contents.lookup (toStr "Nat") = some nat)
+    (lookup : Reader.displayLookup environment (toStr "Nat") = ok (some nat))
     (named : Spec.CNameReads environment nat (.str .anonymous "Nat"))
     (accepted : parse.check_job before environment store job = ok (after, finalStore, .Ok ()))
     (committed : Spec.ExprReads before environment Spec.noLocals job.decl.ty expression)

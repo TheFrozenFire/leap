@@ -23,7 +23,7 @@ lemma discharges that assignment independently of older checking telescopes. -/
 theorem builtin_expected_nat_succ {before after : check.Checker} {locals nat result}
     (invariant : Terms.StoreInvariant before.en.t before.en.env locals)
     (names : Levels.NamesInjective before.en.env.name_keys)
-    (lookup : before.en.env.name_map.contents.lookup (toStr "Nat") = some nat)
+    (lookup : Reader.displayLookup before.en.env (toStr "Nat") = ok (some nat))
     (named : CNameReads before.en.env nat (.str .anonymous "Nat"))
     (run : builtins.expected_type before (toStr "Nat.succ") 0#u32 = ok (.Ok result, after)) :
     ReadingExtends before.en.t after.en.t before.en.env before.en.env ∧
@@ -85,7 +85,7 @@ as the syntactic arrow from the structural Nat constant to itself. -/
 theorem builtin_checked_nat_succ {before after : check.Checker} {locals nat ty}
     (invariant : Terms.StoreInvariant before.en.t before.en.env locals)
     (names : Levels.NamesInjective before.en.env.name_keys)
-    (lookup : before.en.env.name_map.contents.lookup (toStr "Nat") = some nat)
+    (lookup : Reader.displayLookup before.en.env (toStr "Nat") = ok (some nat))
     (named : CNameReads before.en.env nat (.str .anonymous "Nat"))
     (accepted : builtins.check_signature before (toStr "Nat.succ") 0#u32 ty = ok (.Ok (), after)) :
     ReadingExtends before.en.t after.en.t before.en.env before.en.env ∧
