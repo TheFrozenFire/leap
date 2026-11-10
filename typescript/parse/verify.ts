@@ -1410,7 +1410,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       if (fl && fl.ty.k === 'arr') return { el: fl.ty.el, get: `s.«this».${q(fl.name)}`, setter: `set_this_${fl.name}`, sl: find(scs, (e as ts.PropertyAccessExpression).expression), field: fl };
       return undefined;
     };
-    /** An array-of-pairs field of the receiver, which units without links read and write. */
+    /** An array-of-pairs field of the receiver. */
     const pairsField = (e: ts.Expression): FieldInfo | undefined => {
       const fl = thisField(e);
       return fl && fl.ty.k === 'nest' && fl.ty.el.k === 'tuple' ? fl : undefined;
