@@ -82,6 +82,7 @@ import Proof.Inductive.ConstructorTelescopeTyping
 import Proof.Inductive.ConstructorTypeChecking
 import Proof.Inductive.ConstructorTypeChecks
 import Proof.Inductive.ConstructorTypeProvenance
+import Proof.Inductive.ConstructorWhnfSupport
 import Proof.Inductive.DeclarationCheckingSequence
 import Proof.Inductive.DeclarationEffects
 import Proof.Inductive.DeclarationEnvironmentInvariant

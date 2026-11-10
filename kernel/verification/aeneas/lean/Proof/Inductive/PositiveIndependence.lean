@@ -1,4 +1,5 @@
 import Proof.Inductive.ConstructorState
+import Proof.Inductive.ConstructorWhnfSupport
 import Proof.Inductive.CheckingEvidence
 import Proof.Inductive.IndependentPositive
 import Proof.Inductive.Independence
@@ -17,8 +18,8 @@ set_option maxRecDepth 8192
 An accepted `inductive.positive` run is an `IndependentPositive` derivation in
 the interpreted checking phase. Each weak-head step is the checker's actual
 reduction; occurrence, independence and family recognition are the executed
-syntax scans. The weak-head results' local support is the premise
-`ConstructorWhnfSupport`. -/
+syntax scans. The weak-head results stay within the active telescope's locals
+(`constructorWhnfSupport`). -/
 
 theorem LocalSupport.mono {allowed allowed' : List Nat} (sub : ∀ i ∈ allowed, i ∈ allowed') :
     ∀ {e : ConLeche.Expr}, LocalSupport allowed e → LocalSupport allowed' e := by
@@ -36,17 +37,6 @@ theorem LocalSupport.instantiate1 {allowed : List Nat} {v : ConLeche.Expr} (valu
     · exact value
     · split <;> trivial
   | _ => intro k support; simp_all [ConLeche.Expr.instantiate1, LocalSupport]
-
-/-- **The weak-head results of constructor checking stay within their inputs' locals**: a checker reduction of an expression supported in `allowed`, whose locals carry no values and have types supported in `allowed`, reads back to an expression supported in `allowed`. -/
-def ConstructorWhnfSupport (names : verified_arena.Arena env.NameKey) : Prop :=
-  ∀ (before after : check.Checker) term result (state : ConstructorState names before)
-    (target : ConstructorState names after) expression resultExpr (allowed : List Nat),
-    check.Checker.whnf before term = ok (.Ok result, after) →
-    ConstructorStateExtension state target →
-    ExprReads before.en.t before.en.env (localTypes state.context) term expression →
-    ExprReads after.en.t after.en.env (localTypes target.context) result resultExpr →
-    (∀ i ∈ allowed, ∃ type, state.context[i]? = some ⟨type, none⟩ ∧ LocalSupport allowed type) →
-    LocalSupport allowed expression → LocalSupport allowed resultExpr
 
 /-- The checker's weak-head call extends the constructor state, keeps its frame depth, and is an interpreted weak-head step in every active telescope of the state supporting its input and result. -/
 theorem constructorState_whnf_interpreted {names before after term result expression}
@@ -216,7 +206,7 @@ theorem PositiveContext.frameDepth {names checker environment parameters params 
 /-- **An accepted positivity check is an independent positivity derivation**: along its executed recursion, each weak-head step is the checker's interpreted reduction, member occurrences and earlier recursive locals are excluded by the executed scans, and a recursive field ends in a recognized family application. -/
 theorem positive_independent (names : verified_arena.Arena env.NameKey)
     (evaluatorCore : ∀ world, Needs.EvaluatorCore world names) (readback : Needs.Readback names)
-    (gate : Needs.NativeTermsFrame) (support : ConstructorWhnfSupport names)
+    (gate : Needs.NativeTermsFrame)
     (inds : Slice inductive.Ind) (params levels : Slice U32)
     {environment : env.Environment} {parameters : List ConLeche.Name} {nindices : ConLeche.Name → Nat}
     {memberNames : List ConLeche.Name} {levelValues : List ConLeche.Level} {paramValues : List ConLeche.Expr}
@@ -247,7 +237,7 @@ theorem positive_independent (names : verified_arena.Arena env.NameKey)
       exact context.depth
     have currentContext := context.extend growth engineDepth
     have resultSupport : LocalSupport (active.map Local.id) resultExpr :=
-      support _ _ _ _ state current _ _ _ normalization growth reading resultRead (by
+      constructorWhnfSupport evaluatorCore readback _ _ _ _ state current _ _ _ normalization growth reading resultRead (by
         intro i member
         obtain ⟨binder, binderMember, rfl⟩ := List.mem_map.mp member
         exact ⟨binder.type, context.activeTypes binder binderMember, context.typesSupported binder binderMember⟩)

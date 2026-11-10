@@ -688,7 +688,7 @@ theorem FreeMentions.reads {W : World} {t : term.Terms} {environment locals}
     | letT node _ ih | letV node _ ih | letB node _ ih | proj node _ ih =>
     obtain ⟨_, stored, shape⟩ := Terms.exprReads_node reading
     cases (nodes _ _ stored).symm.trans node
-    cases shape <;> simp only [LocalFreeIn] <;> first
+    cases shape; simp only [LocalFreeIn]; first
       | exact .inl (ih ‹_›)
       | exact .inr (ih ‹_›)
       | exact .inr (.inl (ih ‹_›))
