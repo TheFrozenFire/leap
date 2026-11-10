@@ -40,7 +40,7 @@ theorem entry_constructor_closure_fresh_disjoint
     (included : ctor ∈ ctors.val) (fresh : declaration ∈ declarations) :
     declaration.name ≠ ctor := by
   intro equal
-  obtain ⟨original, present⟩ := closed _ _ _ _ _ _ _ found kind ctor included
+  obtain ⟨original, present⟩ := closed _ _ _ _ _ _ _ _ _ found kind ctor included
   have absent := trace.fresh declaration fresh
   rw [equal, present] at absent
   cases Result.ok_injective absent
@@ -74,8 +74,8 @@ theorem Insertions.former_matching_without_entry_closure
   refine ⟨result, extension, matching, ?_⟩
   intro closure
   obtain ⟨raw, included, np, ni, ctors, recursive, reflexive, nested, all, ctor, kind, member⟩ := nonempty
-  obtain ⟨declaration, present⟩ := closure _ _ _ _ _ _ _ (trace.present raw included) kind ctor member
-  rw [pending raw included _ _ _ _ _ kind ctor member] at present
+  obtain ⟨declaration, present⟩ := closure _ _ _ _ _ _ _ _ _ (trace.present raw included) kind ctor member
+  rw [pending raw included _ _ _ _ _ _ _ kind ctor member] at present
   cases Result.ok_injective present
 
 /-- A present constructor selected by a singleton former's projection table
@@ -119,7 +119,7 @@ theorem installer_singleton_constructor
             exact List.mem_filterMap.mpr ⟨formerImage,
               (invariant.reading.mem_iff formerImage).mpr ⟨former, raw, formerFound, completeRead⟩,
               computed⟩
-          obtain ⟨id, d, np', ni', ctors', recursive', all', ctor', cd', nf',
+          obtain ⟨id, d, np', ni', ctors', recursive', reflexive', nested', all', ctor', cd', nf',
             tableName, declared, kind, one, ctorDeclared, ctorKind', _, _⟩ :=
             invariant.projections table included
           rw [projectionTable_name computed] at tableName
