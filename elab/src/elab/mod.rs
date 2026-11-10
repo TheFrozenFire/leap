@@ -11,6 +11,7 @@ pub mod elim;
 pub mod ext;
 pub mod goal;
 pub mod induction;
+pub mod initialize;
 pub mod match_elab;
 pub mod matcher;
 pub mod solve_overlap;

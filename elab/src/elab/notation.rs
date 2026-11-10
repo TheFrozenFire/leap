@@ -376,6 +376,9 @@ impl<C: Core> Elab<C> {
         if k == kk.delta_stx {
             return self.elab_delta(stx, expected);
         }
+        if k == kk.with_decl_name {
+            return self.elab_with_decl_name(stx, expected);
+        }
         if let Some(r) = self.lean_meta_term(stx, expected) {
             return r;
         }
