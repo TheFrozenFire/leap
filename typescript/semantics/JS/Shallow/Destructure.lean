@@ -188,7 +188,7 @@ theorem sim_declHeadTail {α : Type} [Prim α] {kind : DeclKind} (hk : kind ≠ 
     (s' := updT (updH s (get s)[0]) ((get s).extract 1 (get s).size)) (hotherT _ _) (hrandT _ _)
     (fun y hy => by simp [updL, hy])
     (by rw [hvalT]; simp [updL, SVal.enc, Value.Valid, hlD])
-    (by rw [hvalT]; trivial) (by rw [hvalT]; intro _ e; cases e)
+    (by rw [hvalT]; trivial) (fun fs h => by rw [hvalT] at h; cases h)
     (fun _ => by
       rw [hvalT]
       simp only [updL, ↓reduceIte]
@@ -240,7 +240,7 @@ theorem sim_declHeadTail {α : Type} [Prim α] {kind : DeclKind} (hk : kind ≠ 
         (by simp [writeBinding, hkF.intrinsics])] at hm
       have := SVal.inner_lt (hr.objs y hy' hoy).1 m hm
       simp only [updL, ↓reduceIte]; lomega) (by rw [hvalT]; rfl))
-    (fun _ => frozenNew_flat hfvt (by rw [hvalT]; rfl) (by rw [hvalT]; rfl) fun _ y hy m hm => by
+    (fun _ => frozenNew_flat hfvt (by rw [hvalT]; rfl) (by rw [hvalT]; rfl) (by rw [hvalT]; intro fs h; cases h) fun _ y hy m hm => by
       have hys : y ≠ sh.var := by
         rintro rfl
         rcases hm with ⟨-, ho, -⟩ | hm

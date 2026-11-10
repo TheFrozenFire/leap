@@ -548,8 +548,10 @@ theorem sim_declObj {α : Type} [Shape α] [DecidableEq ν] {kind : DeclKind} (h
       exact ((hr.nest y hy).1 _ hm).2.2 z hz hoz hyz (.inl hyw) |>.1 rfl
   obtain ⟨r, hrE, hlk, hr'⟩ := hr1.declareAt (L' := updL L sl.var l) hsl hun (hother s a) (hrand s a) hL'
     (by rw [hLx, SVal.enc_obj hobj']; exact hd.lt (Shape.obj a))
-    (SVal.ok_of_obj hobj' (by rw [hval]; exact Shape.noInst a)) (by rw [hval]; exact Shape.noInst a) hprem hnest
+    (SVal.ok_of_obj hobj' (by rw [hval]; exact Shape.noInst a)) (fun fs h => by rw [hval] at h; exact absurd h (Shape.noInst a fs))
+    hprem hnest
     (fun _ => frozenNew_flat hfv (by rw [hval]; exact Shape.noFrozen a _ _) (by rw [hval]; exact Shape.flat a _ _)
+      (by rw [hval]; exact Shape.noInst a)
       fun hwx y hy m hm => by
         rw [hLx]
         rcases hfrom with hfr | ⟨hw, -⟩

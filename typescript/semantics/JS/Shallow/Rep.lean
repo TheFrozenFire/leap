@@ -2268,15 +2268,17 @@ def FrozenNew (Δ : Fn ν) (L : ν → Loc) (scs : List (Scope ν)) (s : σ) (st
     (Δ.realm.objs.size ≤ m ∧ (Δ.s₀.objs.size ≤ m ∨ m ∈ Δ.pins.map Prod.snd ∨ m ∈ Δ.shared)) ∧
     (∀ y, LiveR Δ scs y → (Vars.val s y).isObj = true → (y ∈ Δ.writable ∨ ∃ fs, Vars.val s y = .inst fs) →
       L y ≠ m ∧ m ∉ (Vars.val s y).inner st (L y) ∧ m ∉ (Vars.val s y).fieldLocs st (L y)) ∧
-    (x ∈ Δ.writable → l ≠ m ∧ m ∉ v.inner st l)) ∧
-  (x ∈ Δ.writable → ∀ y, LiveR Δ scs y → ∀ m, FrozenAt Δ L s st y m → l ≠ m ∧ m ∉ v.inner st l)
+    ((x ∈ Δ.writable ∨ ∃ fs, v = .inst fs) → l ≠ m ∧ m ∉ v.inner st l ∧ m ∉ v.fieldLocs st l)) ∧
+  ((x ∈ Δ.writable ∨ ∃ fs, v = .inst fs) → ∀ y, LiveR Δ scs y → ∀ m, FrozenAt Δ L s st y m →
+    l ≠ m ∧ m ∉ v.inner st l ∧ m ∉ v.fieldLocs st l)
 
 omit [DecidableEq ν] in
 /-- `FrozenNew` for a new object without pairs, not a pair variable, at a location after the
 state's objects with the arrays inside it. -/
 theorem RepL.frozenNew_fresh {Δ : Fn ν} {L : ν → Loc} {Es : List EnvLoc} {scs : List (Scope ν)} {s : σ}
     {st : State} (h : RepL Δ L Es scs s st) {x : ν} {v : SVal} {l : Loc} (hl : st.objs.size ≤ l)
-    (hin : ∀ m ∈ v.inner st l, st.objs.size ≤ m) (hfv : x ∉ Δ.frozenVars) (hz : v.frozen st l = []) :
+    (hin : ∀ m ∈ v.inner st l, st.objs.size ≤ m) (hfl : ∀ m ∈ v.fieldLocs st l, st.objs.size ≤ m)
+    (hfv : x ∉ Δ.frozenVars) (hz : v.frozen st l = []) :
     FrozenNew Δ L scs s st x v l := by
   refine ⟨fun m hm => ?_, fun _ y hy m hm => ?_⟩
   · rcases hm with ⟨hm, -⟩ | hm
@@ -2288,16 +2290,19 @@ theorem RepL.frozenNew_fresh {Δ : Fn ν} {L : ν → Loc} {Es : List EnvLoc} {s
       · by_cases ho : (Vars.val s y).isObj = true
         · exact SVal.frozen_lt (h.holdsR hy ho) m hm
         · rw [SVal.frozen_of_not_obj (by simpa using ho)] at hm; cases hm
-    exact ⟨fun e => by subst e; lomega, fun hm' => by have := hin m hm'; lomega⟩
+    exact ⟨fun e => by subst e; lomega, fun hm' => by have := hin m hm'; lomega,
+      fun hm' => by have := hfl m hm'; lomega⟩
 
 omit [VarNames ν] [DecidableEq ν] in
 /-- `FrozenNew` for a new object without pairs or arrays inside, not a pair variable, at a location
 that is none of the pairs where the body may write it. -/
 theorem frozenNew_flat {Δ : Fn ν} {L : ν → Loc} {scs : List (Scope ν)} {s : σ} {st : State} {x : ν}
     {v : SVal} {l : Loc} (hfv : x ∉ Δ.frozenVars) (hz : v.frozen st l = []) (hin : v.inner st l = [])
-    (hne : x ∈ Δ.writable → ∀ y, LiveR Δ scs y → ∀ m, FrozenAt Δ L s st y m → l ≠ m) :
+    (hni : ∀ fs, v ≠ .inst fs) (hne : x ∈ Δ.writable → ∀ y, LiveR Δ scs y → ∀ m, FrozenAt Δ L s st y m → l ≠ m) :
     FrozenNew Δ L scs s st x v l := by
-  refine ⟨fun m hm => ?_, fun hw y hy m hm => ⟨hne hw y hy m hm, by rw [hin]; exact List.not_mem_nil⟩⟩
+  have hfl : v.fieldLocs st l = [] := by cases v <;> first | rfl | exact absurd rfl (hni _)
+  refine ⟨fun m hm => ?_, fun hw y hy m hm => ⟨hne (hw.resolve_right fun ⟨fs, h⟩ => hni fs h) y hy m hm,
+    by rw [hin]; exact List.not_mem_nil, by rw [hfl]; exact List.not_mem_nil⟩⟩
   rcases hm with ⟨hm, -⟩ | hm
   · exact absurd hm hfv
   · rw [hz] at hm; cases hm
@@ -2318,7 +2323,7 @@ omit [VarNames ν] [DecidableEq ν] in
 theorem frozenNew_scalar {Δ : Fn ν} {L : ν → Loc} {scs : List (Scope ν)} {s : σ} {st : State} {x : ν}
     {v : SVal} {l : Loc} (hv : v.isObj = false) (hfv : x ∉ Δ.frozenVars) (hwr : x ∉ Δ.writable) :
     FrozenNew Δ L scs s st x v l := by
-  refine ⟨fun m hm => ?_, fun hw => absurd hw hwr⟩
+  refine ⟨fun m hm => ?_, fun hw => absurd (hw.resolve_right fun ⟨fs, h⟩ => by rw [h] at hv; cases hv) hwr⟩
   rcases hm with ⟨hm, -⟩ | hm
   · exact absurd hm hfv
   · rw [SVal.frozen_of_not_obj hv] at hm; cases hm
@@ -2327,14 +2332,20 @@ namespace RepL
 
 variable {Δ : Fn ν} {L : ν → Loc} {s : σ} {st : State}
 
-/-- Initializing a variable of the innermost scope, with `L'` its location, to a value that is not
-an instance. -/
+/-- Initializing a variable of the innermost scope, with `L'` its location; an instance has the
+prototype of its variable's class and new object fields. -/
 theorem declareAt {E : EnvLoc} {es : List EnvLoc} {sc : Scope ν} {scs : List (Scope ν)}
     (h : RepL Δ L (E :: es) (sc :: scs) s st) {sl : Slot ν} (hsl : sl ∈ sc) (hun : sl.init = false)
     {s' : σ} (hother : ∀ y, y ≠ sl.var → Vars.val s' y = Vars.val s y) (hrand : Vars.rand s' = Vars.rand s)
     {L' : ν → Loc} (hL' : ∀ y, y ≠ sl.var → L' y = L y)
     (hvalid : ((Vars.val s' sl.var).enc (L' sl.var)).Valid st)
-    (hok : (Vars.val s' sl.var).Ok) (hni : ∀ fs, Vars.val s' sl.var ≠ .inst fs)
+    (hok : (Vars.val s' sl.var).Ok)
+    (hinst : ∀ fs, Vars.val s' sl.var = .inst fs →
+      (∀ p ∈ Δ.protos, p.1 = sl.var → protoOf st (L' sl.var) = some p.2) ∧
+      ∀ m ∈ (Vars.val s' sl.var).fieldLocs st (L' sl.var), Δ.realm.objs.size ≤ m ∧
+        (sl.var ∈ Δ.writable → Δ.s₀.objs.size ≤ m ∨ m ∈ Δ.owned) ∧ m ≠ L' sl.var ∧
+        (∀ y, LiveR Δ (sc :: scs) y → (Vars.val s y).isObj = true →
+          L y ≠ m ∧ m ∉ (Vars.val s y).fieldLocs st (L y)) ∧ ∀ p ∈ Δ.temps, m ≠ p.1)
     (hobj : (Vars.val s' sl.var).isObj = true →
       (Vars.val s' sl.var).Holds st (L' sl.var) ∧ Δ.realm.objs.size ≤ L' sl.var ∧
         (sl.var ∈ Δ.writable → Δ.s₀.objs.size ≤ L' sl.var ∨ L' sl.var ∈ Δ.owned) ∧
@@ -2387,10 +2398,10 @@ theorem declareAt {E : EnvLoc} {es : List EnvLoc} {sc : Scope ν} {scs : List (S
     · obtain ⟨h1, h2, h3⟩ := hold y hy hne; exact ⟨h1, h2, .inl h3⟩
     · exact ⟨hother y hne, hL' y hne, .inr hy⟩
   have hobjs : ∀ l, (writeBinding st E r (VarNames.name sl.var) ⟨some ((Vars.val s' sl.var).enc (L' sl.var)), sl.mutable⟩).obj? l = st.obj? l := fun l => rfl
-  have hinx : (Vars.val s' sl.var).fieldLocs (writeBinding st E r (VarNames.name sl.var) ⟨some ((Vars.val s' sl.var).enc (L' sl.var)), sl.mutable⟩) (L' sl.var) = [] := by
-    cases hv : Vars.val s' sl.var <;> simp_all [SVal.fieldLocs]
   have hin : ∀ y, y ≠ sl.var → (Vars.val s' y).fieldLocs (writeBinding st E r (VarNames.name sl.var) ⟨some ((Vars.val s' sl.var).enc (L' sl.var)), sl.mutable⟩) (L' y) = (Vars.val s y).fieldLocs st (L y) := by
     intro y hy; rw [hother y hy, hL' y hy]; exact SVal.fieldLocs_kept (hobjs _)
+  have hinN : (Vars.val s' sl.var).fieldLocs (writeBinding st E r (VarNames.name sl.var) ⟨some ((Vars.val s' sl.var).enc (L' sl.var)), sl.mutable⟩) (L' sl.var) = (Vars.val s' sl.var).fieldLocs st (L' sl.var) :=
+    SVal.fieldLocs_kept (hobjs _)
   refine ⟨h.realmWorld, hw, hx, ?_, h.realm_s₀, h.fresh, h.menv, hc, by rw [names_initSlot]; exact h.nodup,
     ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by rw [hrand]; exact h.host.congr rfl⟩
   · exact h.keeps.of_objs rfl (by simp) (fun e' he' => by
@@ -2485,9 +2496,8 @@ theorem declareAt {E : EnvLoc} {es : List EnvLoc} {sc : Scope ν} {scs : List (S
       refine ⟨hp, fun z hz hoz hwz => ?_⟩
       by_cases hze : z = sl.var
       · subst hze
-        have hwz' : sl.var ∈ Δ.writable := hwz.resolve_right fun ⟨fs, hfs⟩ => hni fs hfs
-        obtain ⟨h1, h2⟩ := hself hwz'
-        exact ⟨h1, by rw [(hdeps' hox).1]; exact h2, by rw [hinx]; exact List.not_mem_nil⟩
+        obtain ⟨h1, h2, h3⟩ := hself hwz
+        exact ⟨h1, by rw [(hdeps' hox).1]; exact h2, by rw [(hdeps' hox).2.2]; exact h3⟩
       · obtain ⟨h1, h2, h3⟩ := holdR z hz hze
         rw [h1] at hoz hwz ⊢; rw [h2, (hdeps z h3 hoz).1, (hdeps z h3 hoz).2.2]
         exact hdis z h3 hoz hwz
@@ -2496,9 +2506,8 @@ theorem declareAt {E : EnvLoc} {es : List EnvLoc} {sc : Scope ν} {scs : List (S
       refine ⟨hp, fun z hz hoz hwz => ?_⟩
       by_cases hze : z = sl.var
       · subst hze
-        have hwz' : sl.var ∈ Δ.writable := hwz.resolve_right fun ⟨fs, hfs⟩ => hni fs hfs
-        obtain ⟨h4, h5⟩ := (hfrz hoz).2 hwz' y h3 m (hfold y hy hye m hm)
-        exact ⟨h4, by rw [(hdeps' hoz).1]; exact h5, by rw [hinx]; exact List.not_mem_nil⟩
+        obtain ⟨h4, h5, h6⟩ := (hfrz hoz).2 hwz y h3 m (hfold y hy hye m hm)
+        exact ⟨h4, by rw [(hdeps' hoz).1]; exact h5, by rw [(hdeps' hoz).2.2]; exact h6⟩
       · obtain ⟨h4, h5, h6⟩ := holdR z hz hze
         rw [h4] at hoz hwz ⊢; rw [h5, (hdeps z h6 hoz).1, (hdeps z h6 hoz).2.2]
         exact hdis z h6 hoz hwz
@@ -2554,7 +2563,22 @@ theorem declareAt {E : EnvLoc} {es : List EnvLoc} {sc : Scope ν} {scs : List (S
     · obtain ⟨h9, h10, h11⟩ := hold y hy hye
       rw [h9] at hoy; rw [h10]; exact h7 y h11 hoy
   · intro y hy m hm
-    have hye : y ≠ sl.var := by rintro rfl; rw [hinx] at hm; cases hm
+    by_cases hye : y = sl.var
+    · subst hye
+      obtain ⟨fs, hfs⟩ : ∃ fs, Vars.val s' sl.var = .inst fs := by
+        cases hv : Vars.val s' sl.var <;> simp_all [SVal.fieldLocs]
+      rw [hinN] at hm
+      obtain ⟨h1, h2, h3, h4, h5⟩ := (hinst fs hfs).2 m hm
+      refine ⟨h1, h2, fun z hz hoz => ?_, fun z hz hzy => ?_, h5⟩
+      · by_cases hze : z = sl.var
+        · subst hze; exact fun e => h3 e.symm
+        · obtain ⟨h9, h10, h11⟩ := holdR z hz hze
+          rw [h9] at hoz; rw [h10]; exact (h4 z h11 hoz).1
+      · obtain ⟨-, -, h11⟩ := holdR z hz hzy
+        rw [hin z hzy]
+        by_cases hoz : (Vars.val s z).isObj = true
+        · exact (h4 z h11 hoz).2
+        · rw [SVal.fieldLocs_nil (by simpa using hoz)]; exact List.not_mem_nil
     obtain ⟨-, -, hyR⟩ := holdR y hy hye
     rw [hin y hye] at hm
     obtain ⟨h1, h2, h3, h4, h5⟩ := h.inner y hyR m hm
@@ -2564,11 +2588,23 @@ theorem declareAt {E : EnvLoc} {es : List EnvLoc} {sc : Scope ν} {scs : List (S
       · obtain ⟨h9, h10, h11⟩ := holdR z hz hze
         rw [h9] at hoz; rw [h10]; exact h3 z h11 hoz
     · by_cases hze : z = sl.var
-      · subst hze; rw [hinx]; exact List.not_mem_nil
+      · subst hze
+        rw [hinN]
+        intro hm'
+        obtain ⟨fs, hfs⟩ : ∃ fs, Vars.val s' sl.var = .inst fs := by
+          cases hv : Vars.val s' sl.var <;> simp_all [SVal.fieldLocs]
+        have hoy : (Vars.val s y).isObj = true := by
+          cases hb : (Vars.val s y).isObj
+          · rw [SVal.fieldLocs_nil hb] at hm; cases hm
+          · rfl
+        exact ((hinst fs hfs).2 m hm').2.2.2.1 y hyR hoy |>.2 hm
       · obtain ⟨-, -, h11⟩ := holdR z hz hze
         rw [hin z hze]; exact h4 z h11 hzy
   · intro p hp hy fs hfs
-    have hye : p.1 ≠ sl.var := by intro e; rw [e] at hfs; exact hni fs hfs
+    by_cases hye : p.1 = sl.var
+    · simp only [protoOf, hobjs]
+      rw [hye] at hfs ⊢
+      exact (hinst fs hfs).1 p hp hye
     obtain ⟨h9, h10, h11⟩ := holdR p.1 hy hye
     rw [h9] at hfs; rw [h10]
     simp only [protoOf, hobjs]

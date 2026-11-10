@@ -712,7 +712,7 @@ theorem sim_declPairShared {α β : Type} [Prim α] [Prim β] {kind : DeclKind} 
     | _ => rw [hv] at hm; simp [SVal.fieldLocs] at hm
   obtain ⟨r, hrE, hlk, hr'⟩ := hr.declareAt (L' := updL L sl.var l) hsl hun (hother s a) (hrand s a) hL'
     (by rw [hLx, SVal.enc_obj hobj']; exact lt_of_obj? hd)
-    (by rw [hval]; exact SVal.ok_of_obj (Shape.obj a) (Shape.noInst a)) (by rw [hval]; exact Shape.noInst a)
+    (by rw [hval]; exact SVal.ok_of_obj (Shape.obj a) (Shape.noInst a)) (fun fs h => by rw [hval] at h; exact absurd h (Shape.noInst a fs))
     (fun _ => by
       rw [hLx, hval]
       refine ⟨by simpa [Pair.shape, Shape.toS, SVal.Holds] using hd, hrl, fun hw => absurd hw hnw,
@@ -727,9 +727,11 @@ theorem sim_declPairShared {α β : Type} [Prim α] [Prim β] {kind : DeclKind} 
       exact (hdis y (.inl hy) hoy (.inl (hwy.resolve_left hnw))).2.1 hm)
     (fun _ => by
       rw [hLx, hval]
-      refine ⟨fun m hm => ?_, fun hw => absurd hw hnw⟩
+      have hnw' : ¬(sl.var ∈ Δ.writable ∨ ∃ fs, Shape.toS a = SVal.inst fs) :=
+        fun h => h.elim hnw fun ⟨fs, e⟩ => Shape.noInst a fs e
+      refine ⟨fun m hm => ?_, fun hw => absurd hw hnw'⟩
       rcases hm with ⟨-, rfl⟩ | hm
-      · exact ⟨⟨hrl, hprov⟩, fun y hy hoy hwy => hdis y hy hoy hwy, fun hw => absurd hw hnw⟩
+      · exact ⟨⟨hrl, hprov⟩, fun y hy hoy hwy => hdis y hy hoy hwy, fun hw => absurd hw hnw'⟩
       · rw [Shape.noFrozen] at hm; cases hm)
     (.inl hpin)
   rw [SVal.enc_obj hobj', hLx] at hr'

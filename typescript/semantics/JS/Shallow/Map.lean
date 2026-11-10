@@ -455,7 +455,7 @@ theorem sim_declNest {ρ α : Type} [Ret ρ] [Nested α] [DecidableEq ν] {kind 
       rw [hLx, SVal.enc_obj hobj']
       obtain ⟨_, h⟩ := Nested.arrAt_dense hd l (List.mem_cons_self ..)
       exact lt_of_obj? h)
-    (by rw [hval]; trivial) (fun fs => by rw [hval]; intro h; cases h) hprem hnest
+    (by rw [hval]; trivial) (fun fs h => by rw [hval] at h; cases h) hprem hnest
     (fun _ => ⟨fun m hm => by
         rcases hm with ⟨hm, -⟩ | hm
         · exact absurd hm hfv
@@ -466,7 +466,8 @@ theorem sim_declNest {ρ α : Type} [Ret ρ] [Nested α] [DecidableEq ν] {kind 
           rwa [(hr.deps_eq hx1.obj hx1.intrinsics hy).2.1] at hm
         have hlt := hr.frozenAt_lt hy hm'
         rw [hLx, hval]
-        exact ⟨fun e => absurd (e ▸ hfr) (Nat.not_le.2 hlt), fun hin => absurd (hinr m hin) (Nat.not_le.2 hlt)⟩⟩)
+        exact ⟨fun e => absurd (e ▸ hfr) (Nat.not_le.2 hlt), fun hin => absurd (hinr m hin) (Nat.not_le.2 hlt),
+          by simp [SVal.fieldLocs]⟩⟩)
     (.inl hpin)
   rw [SVal.enc_obj hobj', hLx] at hr'
   exact bindPattern_ident hrE hlk (evalDecls_nil ⟨_, hr'⟩)
