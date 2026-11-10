@@ -53,7 +53,7 @@ def Form.CompleteOut (W : World) : Form → Prop
   | .project s _ _ r => ValComplete W s → ValComplete W r
   | .strList _ _ r => ValComplete W r
   | .strCtor _ r => ValComplete W r
-  | .stringType _ _ τ => CVal.Complete W τ
+  | .stringType _ _ τ => ValComplete W τ
   | .whnf v r => CVal.Complete W v → CVal.Complete W r ∧ (¬ v.IsLamType → ¬ r.IsLamType)
   | .step v r => CVal.Complete W v → ValComplete W r
   | .iotaK _ _ _ m m' => ValComplete W m → ValComplete W m'
@@ -65,13 +65,13 @@ def Form.CompleteOut (W : World) : Form → Prop
   | .instMany T args R => CVal.Complete W T → (∀ a ∈ args, ValComplete W a) → CVal.Complete W R
   | .majorPremise _ _ pre D => (∀ a ∈ pre, ValComplete W a) → CVal.Complete W D
   | .dom v D => CVal.Complete W v → ValComplete W D
-  | .constType _ _ T => CVal.Complete W T
-  | .headTy _ h τ => CVal.Complete W (.neutral h []) → CVal.Complete W τ
+  | .constType _ _ T => ValComplete W T
+  | .headTy _ h τ => CVal.Complete W (.neutral h []) → ValComplete W τ
   | .infer _ σ e τ => EnvComplete W (Mentions W e) σ → CVal.Complete W τ
   | .vtype _ v τ => CVal.Complete W v → CVal.Complete W τ
-  | .inst p a τ => CVal.Complete W p → ValComplete W a → CVal.Complete W τ
-  | .spine _ c T es τ => ValComplete W c → CVal.Complete W T → ElimsComplete W es → CVal.Complete W τ
-  | .projType _ s st _ _ τ => ValComplete W s → CVal.Complete W st → CVal.Complete W τ
+  | .inst p a τ => CVal.Complete W p → ValComplete W a → CVal.Complete W τ ∧ (¬ p.IsLamType → ¬ τ.IsLamType)
+  | .spine _ c T es τ => ValComplete W c → ValComplete W T → ElimsComplete W es → ValComplete W τ
+  | .projType _ s st _ _ τ => ValComplete W s → CVal.Complete W st → ValComplete W τ
   | .projFields s _ _ _ _ T R => ValComplete W s → CVal.Complete W T → CVal.Complete W R
   | _ => True
 
@@ -360,8 +360,8 @@ theorem DerivesS.complete {W : World} (hW : WorldComplete W) {Δ f s} (h : Deriv
     intro hΔ
     exact ih10 hΔ (ih9 hΔ (ih7 hΔ (.named h5) (.named h4)) (ih8 hΔ (.named h6) .nat)) (ih0 hΔ)
   | strCtor h0 h1 h2 h3 h4 ih1 ih4 => intro hΔ; exact ih4 hΔ (.named h3) (ih1 hΔ)
-  | stringIO h0 h1 => intro _; exact (ValComplete.named h1).1
-  | stringFull h0 h1 h2 h3 h4 h5 h6 h7 h8 h8' h9 ih3 ih6 ih7 ih8 ih8' => intro _; exact (ValComplete.named h1).1
+  | stringIO h0 h1 => intro _; exact ValComplete.named h1
+  | stringFull h0 h1 h2 h3 h4 h5 h6 h7 h8 h8' h9 ih3 ih6 ih7 ih8 ih8' => intro _; exact ValComplete.named h1
   | whnfRefl => intro _ hv; exact ⟨hv, id⟩
   | whnfStep h0 h1 ih0 ih1 =>
     intro hΔ hv
@@ -422,35 +422,35 @@ theorem DerivesS.complete {W : World} (hW : WorldComplete W) {Δ f s} (h : Deriv
   | instNil => intro _ hT _; exact hT
   | instCons h0 h1 h2 h3 ih0 ih2 ih3 =>
     intro hΔ hT hargs
-    exact ih3 hΔ (ih2 hΔ (ih0 hΔ hT).1 (hargs _ List.mem_cons_self))
+    exact ih3 hΔ (ih2 hΔ (ih0 hΔ hT).1 (hargs _ List.mem_cons_self)).1
       fun b hb => hargs b (List.mem_cons_of_mem _ hb)
   | majorPremise h0 h1 h2 h3 h4 ih0 ih1 ih2 ih4 =>
-    intro hΔ hpre; exact (ih4 hΔ (ih2 hΔ (ih1 hΔ (ih0 hΔ) hpre)).1).1
+    intro hΔ hpre; exact (ih4 hΔ (ih2 hΔ (ih1 hΔ (ih0 hΔ).1 hpre)).1).1
   | domLam h0 ih0 => intro hΔ hl; exact ih0 hΔ (hl.lam_env.mono fun _ hi => Or.inl hi)
   | domPi h0 ih0 => intro hΔ hl; exact ih0 hΔ (hl.pi_env.mono fun _ hi => Or.inl hi)
   | domLamType => intro _ hl; exact hl.lamType_inv.1
-  | constType h0 h1 h2 ih2 => intro hΔ; exact (ih2 hΔ (.closed (hW.ty _ _ h0))).1
-  | headRigid => intro _ hh; exact hh.head_ty (Or.inl ⟨_, rfl⟩)
-  | headLoc => intro _ hh; exact hh.head_ty (Or.inr ⟨_, _, _, rfl⟩)
+  | constType h0 h1 h2 ih2 => intro hΔ; exact ih2 hΔ (.closed (hW.ty _ _ h0))
+  | headRigid => intro _ hh; cases hh with | rigid hty hl _ _ => exact ⟨hty, hl⟩
+  | headLoc => intro _ hh; cases hh with | loc hty hl _ _ _ => exact ⟨hty, hl⟩
   | headConst h0 h1 h2 h3 ih3 => intro hΔ _; exact ih3 hΔ
   | inferBound h0 h1 h2 ih2 => intro hΔ henv; exact ih2 hΔ (henv.2 _ _ (.bound h0) h1).1
   | inferFree h0 h1 h2 ih2 => intro hΔ _; exact ih2 hΔ (ValComplete.local hΔ h1).1
   | inferSort h0 h1 h2 h3 => intro _ _; subst h3; exact .sort
-  | inferConst h0 h1 h2 ih2 => intro hΔ _; exact ih2 hΔ (.const (by simp) (by simp))
+  | inferConst h0 h1 h2 ih2 => intro hΔ _; exact (ih2 hΔ (.const (by simp) (by simp))).1
   | inferNat h0 h1 h2 => intro _ _; exact (ValComplete.named h2).1
-  | inferStr h0 h1 ih1 => intro hΔ _; exact ih1 hΔ
+  | inferStr h0 h1 ih1 => intro hΔ _; exact (ih1 hΔ).1
   | appIOUses h0 h1 h2 h3 h4 h5 h6 ih1 ih2 ih5 ih6 =>
     intro hΔ henv
-    exact ih6 hΔ (ih2 hΔ (ih1 hΔ (henv.mono fun _ hi => .appF h0 hi))).1 (ih5 hΔ (henv.mono fun _ hi => .appA h0 hi))
+    exact (ih6 hΔ (ih2 hΔ (ih1 hΔ (henv.mono fun _ hi => .appF h0 hi))).1 (ih5 hΔ (henv.mono fun _ hi => .appA h0 hi))).1
   | appIOAvoids h0 h1 h2 h3 h4 h5 ih1 ih2 ih5 =>
     intro hΔ henv
-    exact ih5 hΔ (ih2 hΔ (ih1 hΔ (henv.mono fun _ hi => .appF h0 hi))).1 ⟨.unused, fun h => h⟩
+    exact (ih5 hΔ (ih2 hΔ (ih1 hΔ (henv.mono fun _ hi => .appF h0 hi))).1 ⟨.unused, fun h => h⟩).1
   | appFullUses h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 ih1 ih2 ih4 ih5 ih6 ih7 ih9 ih10 =>
     intro hΔ henv
-    exact ih10 hΔ (ih2 hΔ (ih1 hΔ (henv.mono fun _ hi => .appF h0 hi))).1 (ih9 hΔ (henv.mono fun _ hi => .appA h0 hi))
+    exact (ih10 hΔ (ih2 hΔ (ih1 hΔ (henv.mono fun _ hi => .appF h0 hi))).1 (ih9 hΔ (henv.mono fun _ hi => .appA h0 hi))).1
   | appFullAvoids h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 ih1 ih2 ih4 ih5 ih6 ih7 ih9 =>
     intro hΔ henv
-    exact ih9 hΔ (ih2 hΔ (ih1 hΔ (henv.mono fun _ hi => .appF h0 hi))).1 ⟨.unused, fun h => h⟩
+    exact (ih9 hΔ (ih2 hΔ (ih1 hΔ (henv.mono fun _ hi => .appF h0 hi))).1 ⟨.unused, fun h => h⟩).1
   | lamIO h0 h1 h2 ih1 =>
     intro hΔ henv
     exact .lamType_of h0 h2 henv (ih1 hΔ (henv.mono fun _ hi => .lamD h0 hi))
@@ -466,12 +466,12 @@ theorem DerivesS.complete {W : World} (hW : WorldComplete W) {Δ f s} (h : Deriv
     exact ih8 hΔ (.push (henv.mono fun _ hi => .letB h0 hi) (ih7 hΔ (henv.mono fun _ hi => .letV h0 hi)))
   | inferProj h0 h1 h2 h3 ih1 ih2 ih3 =>
     intro hΔ henv
-    exact ih3 hΔ (ih2 hΔ (henv.mono fun _ hi => .proj h0 hi)) (ih1 hΔ (henv.mono fun _ hi => .proj h0 hi))
+    exact (ih3 hΔ (ih2 hΔ (henv.mono fun _ hi => .proj h0 hi)) (ih1 hΔ (henv.mono fun _ hi => .proj h0 hi))).1
   | ioOfFull h0 ih0 => intro hΔ henv; exact ih0 hΔ henv
   | vSortIO => intro _ _; exact .sort
   | vSortFull h0 => intro _ _; exact .sort
   | vNat h0 h1 => intro _ _; exact (ValComplete.named h1).1
-  | vStr h0 ih0 => intro hΔ _; exact ih0 hΔ
+  | vStr h0 ih0 => intro hΔ _; exact (ih0 hΔ).1
   | vLamIO h0 ih0 => intro hΔ hl; exact hl.lamType_of_lam (ih0 hΔ hl)
   | vLamFull h0 h1 h2 h3 h4 h5 ih0 ih1 ih2 ih5 => intro hΔ hl; exact hl.lamType_of_lam (ih2 hΔ hl)
   | vPiIO h0 h1 ih1 => intro _ _; exact .sort
@@ -480,31 +480,38 @@ theorem DerivesS.complete {W : World} (hW : WorldComplete W) {Δ f s} (h : Deriv
   | vNeutral h0 h1 ih0 ih1 =>
     intro hΔ hv
     obtain ⟨hh, hes⟩ := hv.neutral_inv
-    exact ih1 hΔ hh.val_neutral (ih0 hΔ hh) hes
+    exact (ih1 hΔ hh.val_neutral (ih0 hΔ hh) hes).1
   | vtypeVariant h0 h1 ih1 => intro hΔ hc; exact ih1 hΔ (hc.tagVariant h0)
   | spineNil => intro _ _ hT _; exact hT
   | spineAppIO h0 h1 h2 h3 ih0 ih2 ih3 =>
     intro hΔ hc hT hes
-    exact ih3 hΔ (hc.snoc fun a he => by cases he; exact hes.head) (ih2 hΔ (ih0 hΔ hT).1 hes.head) hes.tail
+    have hP := ih0 hΔ hT.1
+    have hT' := ih2 hΔ hP.1 hes.head
+    exact ih3 hΔ (hc.snoc fun a he => by cases he; exact hes.head) ⟨hT'.1, hT'.2 (hP.2 hT.2)⟩ hes.tail
   | spineAppFull h0 h1 h2 h3 h4 h5 h6 h7 ih0 ih2 ih3 ih4 ih5 ih6 ih7 =>
     intro hΔ hc hT hes
-    exact ih7 hΔ (hc.snoc fun a he => by cases he; exact hes.head) (ih6 hΔ (ih0 hΔ hT).1 hes.head) hes.tail
+    have hP := ih0 hΔ hT.1
+    have hT' := ih6 hΔ hP.1 hes.head
+    exact ih7 hΔ (hc.snoc fun a he => by cases he; exact hes.head) ⟨hT'.1, hT'.2 (hP.2 hT.2)⟩ hes.tail
   | spineProj h0 h1 ih0 ih1 =>
     intro hΔ hc hT hes
-    exact ih1 hΔ (hc.snoc fun a he => by cases he) (ih0 hΔ hc hT) hes.tail
-  | instPi h0 ih0 => intro hΔ hp ha; exact (ih0 hΔ (.push (hp.pi_env.mono fun _ hi => Or.inr hi) ha)).1
-  | instLamType h0 ih0 => intro hΔ hp ha; exact ih0 hΔ (.push hp.lamType_inv.2 ha)
+    exact ih1 hΔ (hc.snoc fun a he => by cases he) (ih0 hΔ hc hT.1) hes.tail
+  | instPi h0 ih0 =>
+    intro hΔ hp ha
+    have h := ih0 hΔ (.push (hp.pi_env.mono fun _ hi => Or.inr hi) ha)
+    exact ⟨h.1, fun _ => h.2⟩
+  | instLamType h0 ih0 => intro hΔ hp ha; exact ⟨ih0 hΔ (.push hp.lamType_inv.2 ha), fun h => absurd trivial h⟩
   | projType h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 ih0 ih6 ih7 ih8 ih9 ih10 ih12 ih13 =>
     intro hΔ hs hst
     have hargs := ElimsComplete.appArgs h1 (ih0 hΔ hst).1.neutral_inv.2
-    exact (ih12 hΔ (ih10 hΔ (ih9 hΔ hs (ih8 hΔ (ih7 hΔ) fun a ha => hargs a (List.mem_of_mem_take ha)))).1).1
+    exact ih12 hΔ (ih10 hΔ (ih9 hΔ hs (ih8 hΔ (ih7 hΔ).1 fun a ha => hargs a (List.mem_of_mem_take ha)))).1
   | projFieldsDone => intro _ _ hT; exact hT
   | projFieldsUses h0 h1 h2 h3 h4 h5 h6 h7 h8 ih1 ih4 ih5 ih6 ih7 ih8 =>
     intro hΔ hs hT
-    exact ih8 hΔ hs (ih7 hΔ (ih1 hΔ hT).1 (ih6 hΔ hs))
+    exact ih8 hΔ hs (ih7 hΔ (ih1 hΔ hT).1 (ih6 hΔ hs)).1
   | projFieldsAvoids h0 h1 h2 h3 h4 h5 ih1 ih4 ih5 =>
     intro hΔ hs hT
-    exact ih5 hΔ hs (ih4 hΔ (ih1 hΔ hT).1 ⟨.unused, fun h => h⟩)
+    exact ih5 hΔ hs (ih4 hΔ (ih1 hΔ hT).1 ⟨.unused, fun h => h⟩).1
   | _ => intro _; trivial
 
 /-! ## Tag variants denote equally
