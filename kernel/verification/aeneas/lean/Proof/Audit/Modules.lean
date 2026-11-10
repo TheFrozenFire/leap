@@ -1292,6 +1292,7 @@ import Proof.Spec.ExecutionArguments
 import Proof.Spec.ExecutionBeta
 import Proof.Spec.ExecutionClosures
 import Proof.Spec.ExecutionCodes
+import Proof.Spec.ExecutionCompound
 import Proof.Spec.ExecutionContracts
 import Proof.Spec.ExecutionDispatch
 import Proof.Spec.ExecutionFrameSupport
@@ -1306,8 +1307,10 @@ import Proof.Spec.ExecutionMemo
 import Proof.Spec.ExecutionMemoBody
 import Proof.Spec.ExecutionMemoHit
 import Proof.Spec.ExecutionNeutral
+import Proof.Spec.ExecutionProjection
 import Proof.Spec.ExecutionSupport
 import Proof.Spec.ExecutionTerms
+import Proof.Spec.ExecutionValue
 import Proof.Spec.FixedSupport
 import Proof.Spec.History
 import Proof.Spec.HistoryExecutionSupport

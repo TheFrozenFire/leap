@@ -36,6 +36,8 @@ The fixture `kernel/verification/counterexamples/flagged-literal-dependency.ndjs
 
 `ExecutionApplication` composes the optimized application loop and its entry point from the actual recursive calls. Its scoped prefix paths retain every evaluated argument and intermediate function, including consecutive lambda consumption. Peeling reconstructs the original application syntax with the same result, bounds, origin, memo evidence and output-frame support flow.
 
+`ExecutionValue` states unary companion contracts on the original result and proves support-aware replay through local-table growth. `ExecutionProjection` proves projection from the actual string-construction and reduction callbacks; stored-field selection and neutral projection preserve both companion tables. `ExecutionCompound` dispatches every compound branch, composing application, let, closure and projection evidence without replacing the recursive results or output ghosts. The recursive unary callbacks and their memo families remain obligations of the complete mutual execution proof.
+
 ## Native model-construction hypothesis
 
 `ModelConstructionHypothesis` has three fields. The positive-universe laws are separate fields of `SemWorld`.
