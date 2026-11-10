@@ -24,6 +24,7 @@ import JS.Shallow.Ctor
 import JS.Shallow.CtorLink
 import JS.Shallow.CtorInit
 import JS.Shallow.InstVar
+import JS.Shallow.InstParam
 import JS.Shallow.Callback
 import JS.Shallow.Closure
 import JS.Shallow.Nested

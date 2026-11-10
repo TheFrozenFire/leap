@@ -38,7 +38,7 @@ open JS JS.Logic JS.Shallow
 
 theorem append_singleton_inj {α : Type} {a b : Array α} {x y : α} (h : a ++ #[x] = b ++ #[y]) : a = b ∧ x = y := by
   have := congrArg Array.toList h
-  simp only [Array.toList_append, List.cons.injEq] at this
+  simp only [Array.toList_append] at this
   obtain ⟨h1, h2⟩ := List.append_inj' this rfl
   exact ⟨Array.ext' h1, by simpa using h2⟩
 

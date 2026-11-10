@@ -471,3 +471,11 @@ test('a class method drawing samples takes the random stream and has a link from
   assert.match(output, /s\.host\.randomOracle = «#rand»\.oracle → s\.host\.randomCursor = «#rand»\.cursor → Total \(callFunction · \(\.object «Dice\.roll_fn»\)/);
   for (const u of ['Dice\\.constructor', 'Dice\\.roll', 'Dice\\.count', 'pick']) assert.match(output, new RegExp(`theorem «${u}_link»`));
 });
+
+test('a function whose only object parameter is an instance it writes through its methods has a link; its callers have models only', () => {
+  const output = generate(fileURLToPath(new URL('../examples/generated/bag.ts', import.meta.url)), new Map());
+  assert.match(output, /theorem «addTwice_link»/);
+  assert.match(output, /InstAt s realm «bL» «Bag_proto» \(«Bag_inst» «b»\) → Total \(callFunction · \(\.object «addTwice_fn»\)/);
+  assert.match(output, /callPost_exitO /);
+  assert.doesNotMatch(output, /theorem «twoItems_link»/);
+});

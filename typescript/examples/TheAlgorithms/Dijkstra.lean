@@ -100,7 +100,7 @@ theorem swap_eq (q : «PriorityQueue») (a b : Int) (hk : Keyed q.heap q.keys) (
   have : (va : Int) < 4294967295 := by omega
   have : (vb : Int) < 4294967295 := by omega
   simp [«PriorityQueue.swap».body, ts_model, JS.Shallow.idx, JS.Shallow.read, JS.Shallow.upd, keys_index_eq, ha.1, hb.1,
-    hea, heb, toIntP_ofNat' va (by omega), toIntP_ofNat' vb (by omega), sw, swE, hva, hvb,
+    toIntP_ofNat' va (by omega), toIntP_ofNat' vb (by omega), sw, swE,
     show a.toNat < q.heap.size by omega, show b.toNat < q.heap.size by omega, *]
 
 /-! ## The class invariant -/

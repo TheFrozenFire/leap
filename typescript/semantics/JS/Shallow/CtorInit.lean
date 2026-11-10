@@ -294,7 +294,7 @@ theorem forIn_yield_append {α : Type} (g : α → M PUnit) (l₁ l₂ : List α
           forIn l₂ PUnit.unit (fun x _ => do g x; pure (ForInStep.yield PUnit.unit))) := by
   induction l₁ with
   | nil => simp
-  | cons x xs ih => simp [List.forIn_cons, ih]
+  | cons x xs ih => simp
 
 /-- The fields `fs` of an instance at `O`, with `ls` the locations of its object fields, which hold
 them without pairs and are newer than `O`. -/
@@ -457,7 +457,7 @@ theorem construct_frame_inits {s realm : State} {F P : Loc} {cenv : EnvLoc} {ini
       fun b hb => ?_⟩
     simp only [R0, ctorThis, Option.some.injEq] at hb; subst hb
     refine ⟨fun v hv => ?_, fun f hf => ?_, ?_⟩
-    · cases hv; simp [Value.Valid, O]
+    · cases hv; simp [Value.Valid]
     · cases hf; simp only [Array.size_push]; lomega
     · simp only [Value.Valid, Array.size_push]; lomega
   have w1 : World S1 := w0.pushEnv hR0
@@ -481,8 +481,8 @@ theorem construct_frame_inits {s realm : State} {F P : Loc} {cenv : EnvLoc} {ini
   simp only [hk, hck, forIn_yield_append]
   apply Total.bind
   apply Total.bind
-  refine total_initFields hw hx (Nat.le_refl _) hPlt inits S1 [] [] w1 x1 (by simp [S1, O]) hinits
-    ⟨by simp [S1, O, oO, State.obj?, recordObject, instProps], ⟨rfl, by simp, by simp [objLocs], by simp⟩⟩
+  refine total_initFields hw hx (Nat.le_refl _) hPlt inits S1 [] [] w1 x1 (by simp [S1]) hinits
+    ⟨by simp [S1, oO, State.obj?, recordObject, instProps], ⟨rfl, by simp, by simp [objLocs], by simp⟩⟩
     (by simpa using (List.nodup_append.1 hks).1) (fun st' ls' hw' hx' hh' he' hI' => ?_)
   -- The fields without initializers.
   simp only [List.nil_append] at hI'
@@ -524,7 +524,7 @@ theorem construct_frame_inits {s realm : State} {F P : Loc} {cenv : EnvLoc} {ini
   have hR1 : EnvWF X s.envs.size R1 := by
     refine ⟨fun o ho => by simp only [R1, R0, Option.some.injEq] at ho; subst ho; exact hcenvlt,
       fun xb hxb v hv => ?_, fun b hb => ?_⟩
-    · simp only [R1, bodyVarsOf, List.mem_append, List.mem_map, List.mem_cons, List.mem_nil_iff, or_false,
+    · simp only [R1, bodyVarsOf, List.mem_append, List.mem_cons, List.mem_nil_iff, or_false,
         List.map_nil, List.append_nil] at hxb
       rcases hxb with rfl | hxb
       · cases hv; simp [Value.Valid, X]
@@ -551,7 +551,7 @@ theorem construct_frame_inits {s realm : State} {F P : Loc} {cenv : EnvLoc} {ini
     intro m hm
     simp [State.obj?, X, Array.getElem?_push, Nat.ne_of_lt hm]
   have hF2 : FieldsAt st2 O (initVals inits) ls' :=
-    hI'.fields.frame (fun m _ hm => by rw [obj?_setObj, if_neg (Ne.symm hm)]) rfl
+    hI'.fields.frame (fun m _ hm => by rw [obj?_setObj]; exact ite_eq_right_iff.2 fun h => absurd h (Ne.symm hm)) rfl
   refine h _ st2.objs.size ls' hFr (by rw [show st2.host = st'.host from rfl, hh'])
     (hF2.frame (fun m hm _ => hobjσ m hm) rfl) ?_
   rw [hobjσ O (by simp [st2]; exact hOlt')]
@@ -582,6 +582,7 @@ theorem ctorModel_append_ok {fs gs : List (σ → Option σ)} {s s' : σ} (h : c
     | none => rw [hf] at h; cases h
     | some s1 => rw [hf] at h; exact ih h
 
+omit [VarNames ν] in
 /-- The model's steps for the fields with initializers run, unless the model is stuck, and set the
 fields to their values. -/
 theorem initSteps_run {scs : List (Scope ν)} {G : σ → List (PropertyKey × SVal)} {n : Nat}
@@ -757,6 +758,7 @@ theorem construct_inits {s realm : State} {F P : Loc} {cenv : EnvLoc} {fn : Func
     · rw [SVal.fieldFrozen_scalar hob] at hm; cases hm
     · rw [(hfh' q hq hob).2.1] at hm; cases hm
 
+omit [VarNames ν] in
 /-- `new C()` for a base class `C` without a constructor whose fields all have initializers,
 literals or `[]`: the new instance, at `s.objs.size`, holds the fields of the receiver's final
 state in the model of the initializers' steps from `s₀`. -/
@@ -808,8 +810,8 @@ theorem construct_default {s realm : State} {F P : Loc} {cenv : EnvLoc} {inits :
   refine Total.bind_run (fun _ => run_getObj hF1) ?_
   simp only [hk, hck, plainFields, List.map_nil, List.append_nil]
   apply Total.bind
-  refine total_initFields hw hx (Nat.le_refl _) hPlt inits S1 [] [] w1 (Extends.pushObj _) (by simp [S1, O]) hinits
-    ⟨by simp [S1, O, oO, State.obj?, recordObject, instProps], ⟨rfl, by simp, by simp [objLocs], by simp⟩⟩
+  refine total_initFields hw hx (Nat.le_refl _) hPlt inits S1 [] [] w1 (Extends.pushObj _) (by simp [S1]) hinits
+    ⟨by simp [S1, oO, State.obj?, recordObject, instProps], ⟨rfl, by simp, by simp [objLocs], by simp⟩⟩
     (by simpa [initVals, Function.comp_def] using hnd) (fun st' ls' hw' hx' hh' _ hI' => ?_)
   simp only [List.nil_append] at hI'
   refine Total.pure (Total.pure ⟨s', hm, rfl, ?_, ?_, ?_, hw', hx', hh'⟩)

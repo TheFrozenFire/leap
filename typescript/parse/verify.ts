@@ -467,13 +467,20 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     ${env} st Δ.menv Δ.realm ${locArgs} :=
   h.keepsBut hr.keeps hr.menv hown`);
   // The units without links, which have models only: constructors other than those
-  // `construct_assigns` covers, units with instance parameters or creating instances of classes
+  // `construct_inits` and `construct_default` cover, units with instance parameters or creating instances of classes
   // with other constructors, the units of classes with a field holding an array of arrays, and the
   // units calling them.
   const unlinkedUnits = new Set<string>();
+  /** The instance parameters of a unit. */
+  const instParamsOf = (d: Unit) => unitParams(d).filter(p => p.type && ts.isTypeReferenceNode(p.type) && ts.isIdentifier(p.type.typeName) && classes.has(p.type.typeName.text));
+  /** The functions with an instance parameter that `callPost_exitO` covers: their other parameters
+  are primitives, and the instance's fields hold primitives and arrays of primitives. */
+  const instParamFns = new Set(decls.filter(d => ts.isFunctionDeclaration(d) && instParamsOf(d).length === 1 &&
+    unitParams(d).every(p => instParamsOf(d).includes(p) || (p.type && [ts.SyntaxKind.NumberKeyword, ts.SyntaxKind.BooleanKeyword, ts.SyntaxKind.StringKeyword].includes(p.type.kind))) &&
+    instParamsOf(d).every(p => classes.get(((p.type as ts.TypeReferenceNode).typeName as ts.Identifier).text)!.fields.every(fl => ['arr', 'num', 'int', 'bool', 'str'].includes(fl.ty.k)))).map(nameOf));
   for (const d of decls) {
     const c = classOf.get(d);
-    let over = unitParams(d).some(p => p.type && ts.isTypeReferenceNode(p.type) && ts.isIdentifier(p.type.typeName) && classes.has(p.type.typeName.text)) ||
+    let over = (instParamsOf(d).length > 0 && !instParamFns.has(nameOf(d))) ||
       (!!c && c.fields.some(fl => fl.ty.k === 'nest' && fl.ty.el.k !== 'tuple'));
     // A field of a record field of the receiver.
     const recField = (n: ts.Node) => c && ts.isPropertyAccessExpression(n) && ts.isPropertyAccessExpression(strip(n.expression)) &&
@@ -481,7 +488,8 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       c.fields.find(fl => fl.name === (strip(n.expression) as ts.PropertyAccessExpression).name.text)?.ty.k === 'rec';
     const scan = (n: ts.Node) => {
       if ((ts.isNewExpression(n) && ts.isIdentifier(n.expression) && classes.has(n.expression.text) &&
-        !ctorAssigns(classes.get(n.expression.text)!)) || recField(n)) over = true;
+        !ctorAssigns(classes.get(n.expression.text)!)) || recField(n) ||
+        (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && instParamFns.has(n.expression.text))) over = true;
       ts.forEachChild(n, scan);
     };
     unitRoots(d).forEach(scan);
@@ -3701,6 +3709,10 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
         specHyps.push(`Callback s [] ${q(sl.v.name + 'L')} ${x}`, `realm.objs.size ≤ ${q(sl.v.name + 'L')}`);
         specHypNames.push(q('h' + sl.v.name), q('h' + sl.v.name + '_own'));
         args.push(`.object ${q(sl.v.name + 'L')}`);
+      } else if (sl.v.ty.k === 'cls') {
+        specHyps.push(`InstAt s realm ${q(sl.v.name + 'L')} ${q(sl.v.ty.name + '_proto')} (${q(sl.v.ty.name + '_inst')} ${x})`);
+        specHypNames.push(q('h' + sl.v.name));
+        args.push(`.object ${q(sl.v.name + 'L')}`);
       } else if (sl.v.ty.k === 'nest') {
         // An array of arrays: its arrays, also those inside it, are allocated after the realm.
         specHyps.push(`(${sval(sl.v.ty, x)}).Holds s ${q(sl.v.name + 'L')}`, `realm.objs.size ≤ ${q(sl.v.name + 'L')}`,
@@ -3788,7 +3800,7 @@ def Spec (realm : JS.State) ${ctorLocs.map(l => `(${l} : Loc)`).join(' ')} ${pBi
         const m = isObj(fl.ty) ? obj(fl.init!, [fnScope], fl.ty).model : stored(fl.init!, [fnScope], fl.ty).model;
         return `fun (s : State) => (${m}).map (${set} s)`;
       });
-      const iproofs = ctorAsg.inits.map(() => `fun s s' h => by simp [${['JS.Shallow.arrayOf']}] at h; subst h; exact ⟨fun x ⟨sl, hsl, hx, _⟩ => by subst hx; ${liveCases}, rfl, rfl⟩`);
+      const iproofs = isteps.map(t => `fun s s' h => by simp${t.includes('arrayOf') ? ' [JS.Shallow.arrayOf]' : ''} at h; subst h; exact ⟨fun x ⟨sl, hsl, hx, _⟩ => by subst hx; ${liveCases}, rfl, rfl⟩`);
       ctorDefs = (`\n/-- The steps of the constructor's model for the fields with initializers. -/
 def initSteps : List (State → Option State) :=
   [${isteps.join(',\n   ')}]
@@ -3899,8 +3911,14 @@ theorem ${ref(name)}.callback${capB} (st : JS.State) (E : EnvLoc) (l : Loc) (o :
     const Lfun = all.length ? `(fun (v : ${q(name)}.Var) => match v with ${locParams.map(sl => `| .${q(sl.v.name)} => ${q(sl.v.name + 'L')} `).join('')}${locParams.length < all.length ? '| _ => 0' : ''})` : `(fun (v : ${q(name)}.Var) => nomatch v)`;
     const pins = `([${locParams.map(sl => `(.${q(sl.v.name)}, ${q(sl.v.name + 'L')})`).join(', ')}] : List (${q(name)}.Var × Loc))`;
     const wpins = `([${effParams.map(sl => `(.${q(sl.v.name)}, ${q(sl.v.name + 'L')})`).join(', ')}] : List (${q(name)}.Var × Loc))`;
-    const callCtx = ts.isArrowFunction(f) ? 'namedArrowCtx' : 'fnCtx';
-    const hownProof = effParams.length
+    /** The instance parameter of a function that `callPost_exitO` covers. */
+    const ip = !cls && ts.isFunctionDeclaration(f) && instParamFns.has(name) ? params.find(sl => sl.v.ty.k === 'cls') : undefined;
+    const ipH = ip ? q('h' + ip.v.name) : '';
+    const ownInit = `[${effParams.map(sl => `(${q(sl.v.name + 'L')}, ${sval(sl.v.ty, q(sl.v.name))})`).join(', ')}]`;
+    /** A proof over the live slots of the function scope, by cases on the slot. */
+    const slotCases = (intro: string, tac: string) => `(by ${intro}; simp only [List.flatten_cons, List.flatten_nil, List.append_nil, List.mem_cons, List.not_mem_nil, or_false${lex.length ? ', List.mem_append, or_assoc' : ''}] at hsl; rcases hsl with ${[...params, ...lex].map(() => 'rfl').join(' | ')} <;> ${tac})`;
+    const callCtx = ts.isArrowFunction(f) ? 'namedArrowCtx' : ip ? 'fnCtxR' : 'fnCtx';
+    const hownProof = ip ? (effParams.length ? `(ownedLocs_inst_not_closure ${ipH}.1)` : `(by intro l' hl; simp [ownedLocs] at hl)`) : effParams.length
       ? `(by intro l' hl o' ho' c'; simp only [${callCtx}, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false] at hl; rcases hl with ${effParams.map(() => 'rfl').join(' | ')} <;> first ${effParams.map(sl => `| exact SVal.Holds.not_closure ${q('h' + sl.v.name)} rfl (fun h => nomatch h) ho' c'`).join(' ')})`
       : `(by intro l' hl; simp [${callCtx}] at hl)`;
     const recLink = recursive ? scc.map(g => {
@@ -3913,10 +3931,17 @@ theorem ${ref(name)}.callback${capB} (st : JS.State) (E : EnvLoc) (l : Loc) (o :
       ? `(by intro p hp; simp only [List.mem_cons, List.not_mem_nil, or_false] at hp; rcases hp with ${effParams.map(() => 'rfl').join(' | ')} <;> first ${effParams.map(sl => `| exact ⟨${slotLit(sl)}, by simp, rfl, rfl, rfl⟩`).join(' ')})`
       : '(by simp)';
     const retProof = resultTy.k === 'unit' ? '⟨rfl, trivial⟩' : 'hrel';
-    const exit = `${ts.isArrowFunction(f) ? 'callPost_exitArrow' : 'callPost_exit'} (params := (${scopeLit(params)} : Scope ${q(name)}.Var)) (wpins := ${wpins})`;
+    const exit = ip
+      ? `callPost_exitO (params := (${scopeLit(params)} : Scope ${q(name)}.Var)) (wpins := ${wpins}) (own := ${ownInit}) (hown := rfl) (hsub := by intro m hm; exact hm)
+    (hfl := ${effParams.length ? `by intro p hp m _ hm hn; simp only [List.mem_cons, List.not_mem_nil, or_false] at hp; subst hp; simp only [ownedLocs, List.flatMap_cons, List.flatMap_nil, List.append_nil, List.mem_cons, List.map_cons, List.map_nil, List.not_mem_nil, or_false] at hm hn; exact hm.resolve_left hn` : 'by intro p hp; cases hp'})`
+      : `${ts.isArrowFunction(f) ? 'callPost_exitArrow' : 'callPost_exit'} (params := (${scopeLit(params)} : Scope ${q(name)}.Var)) (wpins := ${wpins})`;
     // The arrays the function writes hold no pairs.
+    /** The proof that the instance parameter's fields hold no pairs. */
+    const ipFlat = (ip: Slot) => `(by intro p hp N; simp only [${q((ip.v.ty as { name: string }).name + '_inst')}, List.mem_cons, List.not_mem_nil, or_false] at hp; rcases hp with ${classes.get((ip.v.ty as { name: string }).name)!.fields.map(() => 'rfl').join(' | ')} <;> nofun)`;
     const exitSh = effParams.length
-      ? `(by intro p hp m hm; simp only [List.mem_cons, List.not_mem_nil, or_false] at hp; rcases hp with ${effParams.map(() => 'rfl').join(' | ')} <;> exact nomatch (show m ∈ ([] : List Loc) from hm))`
+      ? `(by intro p hp m hm; simp only [List.mem_cons, List.not_mem_nil, or_false] at hp; rcases hp with ${effParams.map(() => 'rfl').join(' | ')} <;> ${ip && effParams.includes(ip)
+        ? `exact absurd hm (by show m ∉ SVal.frozen st' ${q(ip.v.name + 'L')} (SVal.inst (${q((ip.v.ty as { name: string }).name + '_inst')} s'.${q(ip.v.name)})); rw [SVal.frozen_inst_flat ${ipFlat(ip)}]; exact List.not_mem_nil)`
+        : 'exact nomatch (show m ∈ ([] : List Loc) from hm)'})`
       : '(by simp)';
     // The pairs inside the parameters, which the caller lends.
     const pairParams = params.filter(sl => sl.v.name !== 'this' && hasPairs(sl.v.ty));
@@ -3924,7 +3949,7 @@ theorem ${ref(name)}.callback${capB} (st : JS.State) (E : EnvLoc) (l : Loc) (o :
     const frozenProof = params.length
       ? `(frozenOk_entry (by decide) rfl (by simp [${callCtx}])
         (by intro sl hsl m hm; simp only [List.mem_cons, List.not_mem_nil, or_false] at hsl
-            rcases hsl with ${params.map(() => 'rfl').join(' | ')} <;> first | exact nomatch (show m ∈ ([] : List Loc) from hm) | exact absurd hm (by show m ∉ Nested.frozenAt _ _ _; rw [Nested.frozenAt_prims]; exact List.not_mem_nil)${pairParams.map((sl, i) => ` | exact ⟨${q('h' + sl.v.name + '_frozen')} m hm, ${memAppend(i, pairParams.length, 'hm')}, fun y hy _ hw => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hy; rcases hy with ${params.map(() => 'rfl').join(' | ')} <;> rcases hw with hw | ⟨_, hw⟩ <;> first | (simp [${callCtx}] at hw; done) | cases hw⟩`).join('')}))`
+            rcases hsl with ${params.map(() => 'rfl').join(' | ')} <;> first | exact nomatch (show m ∈ ([] : List Loc) from hm) | exact absurd hm (by show m ∉ Nested.frozenAt _ _ _; rw [Nested.frozenAt_prims]; exact List.not_mem_nil)${ip ? ` | exact absurd (show m ∈ (SVal.inst (${q((ip.v.ty as { name: string }).name + '_inst')} ${q(ip.v.name)})).frozen s ${q(ip.v.name + 'L')} from hm) (by rw [SVal.frozen_inst_flat (by intro p hp N; simp only [${q((ip.v.ty as { name: string }).name + '_inst')}, List.mem_cons, List.not_mem_nil, or_false] at hp; rcases hp with ${classes.get((ip.v.ty as { name: string }).name)!.fields.map(() => 'rfl').join(' | ')} <;> nofun)]; exact List.not_mem_nil)` : ''}${pairParams.map((sl, i) => ` | exact ⟨${q('h' + sl.v.name + '_frozen')} m hm, ${memAppend(i, pairParams.length, 'hm')}, fun y hy _ hw => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hy; rcases hy with ${params.map(() => 'rfl').join(' | ')} <;> rcases hw with hw | ⟨_, hw⟩ <;> first | (simp [${callCtx}] at hw; done) | cases hw⟩`).join('')}))`
       : '(frozenOk_entry (by decide) rfl (by simp) (by simp))';
     // The arrays inside the nested arrays of the parameters, which the function does not write.
     const nestProof = params.length
@@ -3935,20 +3960,22 @@ theorem ${ref(name)}.callback${capB} (st : JS.State) (E : EnvLoc) (l : Loc) (o :
     const proof = `intro s ${locParams.map(sl => q(sl.v.name + 'L')).join(' ')} hw hrw hrx henv ${specHypNames.join(' ')}
 obtain ⟨o, cl, ho, hk, hcode, hcenv, hkind⟩ := henv.${q(name + '_closure')}
 subst hcenv
-refine ${ts.isArrowFunction(f) ? 'link_runArrow' : 'link_run'} (σ := ${q(name)}.State) (ρ := ${q(name)}.R) (s₀ := (${init} : ${q(name)}.State)) (L := ${Lfun})
-    (owned := (${wpins}).map Prod.snd) (pins := ${pins}) (writable := [${writable.map(v => `.${q(v.name)}`).join(', ')}])${params.length ? '' : ' (hflat := by intro sl hsl; cases hsl)'}
+refine ${ts.isArrowFunction(f) ? 'link_runArrow' : ip ? 'link_runR' : 'link_run'} (σ := ${q(name)}.State) (ρ := ${q(name)}.R) (s₀ := (${init} : ${q(name)}.State)) (L := ${Lfun})
+    (owned := ${ip ? `ownedLocs s ${ownInit}` : `(${wpins}).map Prod.snd`})${ip ? ' (thisV := .undefined) (recv := none)' : ''} (pins := ${pins}) (writable := [${writable.map(v => `.${q(v.name)}`).join(', ')}])${params.length ? '' : ' (hflat := by intro sl hsl; cases hsl)'}
     ${ts.isArrowFunction(f) ? '' : `(protos := ${protosOf(`${q(name)}.Var`)}) (frozenVars := ${fvLit}) `}(shared := ${sharedTerm})
-  hw hrw hrx ho hk (${scopeLit(params)} : Scope ${q(name)}.Var) (${scopeLit(lex)} : Scope ${q(name)}.Var)
-    ⟨hkind, ⟨${ts.isArrowFunction(f) ? '_' : '_, _'}, by rw [hcode, ${q(name)}.fn_eq]; rfl⟩, by rfl, by rfl, by decide, by decide⟩
+  hw hrw hrx ${ip ? 'trivial ' : ''}ho hk (${scopeLit(params)} : Scope ${q(name)}.Var) (${scopeLit(lex)} : Scope ${q(name)}.Var)
+    ⟨${ip ? '.inl hkind' : 'hkind'}, ⟨${ts.isArrowFunction(f) ? '_' : '_, _'}, by rw [hcode, ${q(name)}.fn_eq]; rfl⟩, by rfl, by rfl, by decide, by decide⟩
     (by decide) (by rfl) (by decide) (by decide) (by simp)
     ${params.length ? `(by intro sl hsl; simp only [List.mem_cons, List.not_mem_nil, or_false] at hsl
-        rcases hsl with ${params.map(() => 'rfl').join(' | ')} <;> first | exact True.intro${params.filter(sl => sl.v.ty.k === 'int').map(sl => ` | exact ${q('h' + sl.v.name)}`).join('')})` : '(by intro sl hsl; cases hsl)'}
+        rcases hsl with ${params.map(() => 'rfl').join(' | ')} <;> first | exact True.intro${params.filter(sl => sl.v.ty.k === 'int').map(sl => ` | exact ${q('h' + sl.v.name)}`).join('')}${ip ? ` | exact ${ipH}.2.1` : ''})` : '(by intro sl hsl; cases hsl)'}
     ${params.length ? `(by intro sl hsl ho; simp only [List.mem_cons, List.not_mem_nil, or_false] at hsl
-        rcases hsl with ${params.map(() => 'rfl').join(' | ')} <;> first | (cases ho; done)${arrParams.map(sl => ` | exact ⟨${q('h' + sl.v.name)}, ${q('h' + sl.v.name + '_own')}, by simp, by simp⟩`).join('')}${fnParams.map(sl => ` | exact ⟨${q('h' + sl.v.name)}.closure, ${q('h' + sl.v.name + '_own')}, by simp, by simp⟩`).join('')})` : '(by intro sl hsl; cases hsl)'}
+        rcases hsl with ${params.map(() => 'rfl').join(' | ')} <;> first | (cases ho; done)${ip ? ` | exact ⟨${ipH}.1, ${ipH}.2.2.2.1, fun _ => by simp [ownedLocs], by simp⟩` : ''}${arrParams.filter(sl => sl !== ip).map(sl => ` | exact ⟨${q('h' + sl.v.name)}, ${q('h' + sl.v.name + '_own')}, by simp, by simp⟩`).join('')}${fnParams.map(sl => ` | exact ⟨${q('h' + sl.v.name)}.closure, ${q('h' + sl.v.name + '_own')}, by simp, by simp⟩`).join('')})` : '(by intro sl hsl; cases hsl)'}
     ${params.length ? `(by intro x hx y hy ha hb hne hwx; simp only [List.mem_cons, List.not_mem_nil, or_false] at hx hy
         rcases hx with ${params.map(() => 'rfl').join(' | ')} <;> rcases hy with ${params.map(() => 'rfl').join(' | ')} <;>
           first | exact absurd rfl hne | (cases ha; done) | (cases hb; done) | (simp at hwx; done)${distinctPairs.map(p => ` | exact ${p[2]} | exact Ne.symm ${p[2]}`).join('')})` : '(by intro x hx; cases hx)'}
-    ${nestProof}${ts.isArrowFunction(f) ? '' : ` (protosOk_locals rfl ${instLocals.length ? `(by intro p hp; simp only [fnCtx, List.mem_cons, List.not_mem_nil, or_false] at hp; rcases hp with ${instLocals.map(() => 'rfl').join(' | ')} <;> simp [Live])` : '(fun p hp => by cases hp)'})`}
+    ${nestProof}${ts.isArrowFunction(f) ? '' : ip ? ` (by intro r hr; cases hr)
+    (innerOk_single rfl rfl .${q(ip.v.name)} rfl ${ipH}.1 ${ipH}.2.2.2.2.1 (fun _ m hm => List.mem_flatMap.2 ⟨(${q(ip.v.name + 'L')}, ${sval(ip.v.ty, q(ip.v.name))}), by simp, List.mem_cons_of_mem _ hm⟩) ${slotCases('rintro y ⟨sl, hsl, rfl, hi⟩ hne', 'first | rfl | exact absurd rfl hne | (cases hi; done)')} ${slotCases('rintro y ⟨sl, hsl, rfl, hi⟩', 'first | rfl | (cases hi; done)')})
+    (protosOk_single rfl .${q(ip.v.name)} _ ${ipH}.2.2.1 (by intro p hp hl; simp only [fnCtxR, List.mem_cons, List.not_mem_nil, or_false] at hp; rcases hp with ${instLocals.map(() => 'rfl').join(' | ')} <;> first | rfl | exact absurd hl (by simp [Live])))` : ` (protosOk_locals rfl ${instLocals.length ? `(by intro p hp; simp only [fnCtx, List.mem_cons, List.not_mem_nil, or_false] at hp; rcases hp with ${instLocals.map(() => 'rfl').join(' | ')} <;> simp [Live])` : '(fun p hp => by cases hp)'})`}
     ${frozenProof}
     ${info.random ? '(HostRep.init hro hrc)' : '(HostRep.keep s)'}
     (${q(name)}.body_sim _ henv ${hownProof} rfl rfl rfl rfl${recLink}${fnParams.map(sl => ` (by simp [${callCtx}]) ${q('h' + sl.v.name)}`).join('')}) hm ?_ ?_ ?_
