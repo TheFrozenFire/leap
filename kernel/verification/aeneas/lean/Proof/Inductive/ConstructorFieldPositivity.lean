@@ -515,4 +515,22 @@ theorem check_ctor_fields_positive {names before after ctor inds params levels r
   exact ⟨target, opened, kinds, sortingGrowth.trans growth, telescope, count,
     by rw [kindsLength, openedLength, count, Nat.add_sub_cancel_left], positive⟩
 
+/-- **(IND3) Field independence from per-constructor positivity**: a generation package whose every constructor view, opened after the common parameters, carries the field positivity certificate of an accepted constructor check has no field depending on an earlier recursive field. -/
+theorem FieldsIndependentOfRecursive.of_fieldsPositive (b : GeneratedPackage)
+    (certified : ∀ c view, (c, view) ∈ b.block.constructors.zip b.generation.checked.views →
+      ∃ kinds : List Bool, kinds.length = view.fields.length ∧
+        FieldsPositive (Checking.interpretation b.phases.withFormers b.block.universes) b.block.names
+          b.block.indexCount b.block.levels b.generation.checked.params b.generation.checked.params.length
+          (b.generation.checked.params ++ view.fields) kinds) :
+    FieldsIndependentOfRecursive b := by
+  intro c view member
+  obtain ⟨kinds, kindsLength, positive⟩ := certified c view member
+  refine ⟨kinds, kindsLength, fun j field found => ?_⟩
+  have shifted : ((b.generation.checked.params ++ view.fields).drop b.generation.checked.params.length)[j]? =
+      some field := by
+    rw [List.drop_left]
+    exact found
+  have certificate := positive j field shifted
+  rwa [List.drop_left, List.take_length_add_append] at certificate
+
 end Kernel.Proof.Inductive
