@@ -17,8 +17,9 @@ coherence of value types across a link (`TypeCohT`), the coherence of
 inferred types across linked environments (`InferCohT`) and the coherence of
 closure bodies (`BodyCoherenceT`).
 Conversion soundness (`ConvInterpT`), the soundness of full inference
-(`InferSoundT`) and of instantiation (`InstSoundT`) are the hypothesis
-families: stated at instances of the same order, so that a step of the same
+(`InferSoundT`) and of instantiation (`InstSoundT`), and the coherence of a
+produced value's observed type with its producer's (`OriginCohT`) are the
+hypothesis families: stated at instances of the same order, so that a step of the same
 well-founded induction supplies them from the obligations strictly below
 (`FragAll`, `fragment_of_steps`). Every recorded derivation is supported:
 its constants are clean in the declaration history (`TracedClean`). Typing
@@ -79,6 +80,7 @@ def rankInfer : Nat := 0
 def rankInst : Nat := 0
 def rankCert : Nat := 0
 def rankJoin : Nat := 0
+def rankOriginCoh : Nat := 0
 def rankTypeCoh : Nat := 1
 def rankInferCoh : Nat := 1
 
@@ -251,20 +253,42 @@ def EnvOriginT (W : World) (tr : Trace) (Δ : Ctx) (K : Nat) (demand : Nat → P
     (∀ i c, demand i → σ.cell i = some c → ValComplete W c ∧ OriginT W tr Δ K (Γ i) c (Sc i)) ∧
       ∀ i, demand i → Sc i ⊆ S
 
+/-- **Nodes `S` are recorded before node `n`'s derivation**: before every node
+`n` reaches. The trace construction records a derivation after the
+derivations it consumes (`Build.Ext`). -/
+def Trace.Before (T : Trace) (S : Finset Nat) (n : Nat) : Prop :=
+  ∀ j ∈ S, ∀ m ∈ T.supp {n}, j < m
+
 /-- **Full inference at instance `o`** (hypothesis family): under recorded,
 satisfied environment evidence in a satisfied frame, a recorded full
 inference's type has a source descriptor recorded below the inference, whose
 selected view exists, and a denotation of the inferred term is well-denoted
 and a member of every selected view of it, which is graded. The instance
-records the inference and its environment's origins. -/
+records the inference and its environment's origins, recorded before it. -/
 def InferSoundT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (θ : Valuation V) (o : SupInst) :
     Prop :=
   ∀ {history : Spec.DeclHistory} K σ e τ ρ n Γ Sσ, SemWorld history W R → FrameSat W R Δ θ →
     EnvOriginT W tr Δ K (Mentions W e) σ Γ Sσ → EnvSat W R Δ θ (Mentions W e) σ ρ Γ →
-    DerivesT W tr Δ (.infer .full σ e τ) n → o = ⟨rankInfer, insert n Sσ⟩ →
+    DerivesT W tr Δ (.infer .full σ e τ) n → tr.Before Sσ n → o = ⟨rankInfer, insert n Sσ⟩ →
     ∃ κ Sκ, TypeObsT W tr Δ τ κ Sκ ∧ tr.supp Sκ ⊆ tr.supp {n} ∧ (∃ T, ViewDen W R Δ κ θ τ T) ∧
       ∀ y, TermDen R (σ.subst θ.φ) (θ.free Δ) ρ e y →
         TermWD R (σ.subst θ.φ) (θ.free Δ) ρ e ∧ ∀ T, ViewDen W R Δ κ θ τ T → IOMem T y
+
+/-- **Origin–observation coherence at instance `o`** (hypothesis family): a
+produced value's recorded full value type, with a descriptor recorded below
+it, is described as its producer's checked type is: when the producer's
+descriptor selects graded views, the observation's descriptor selects one, and
+every view it selects is graded and means what the producer's views mean. The
+origin is recorded before the observation. -/
+def OriginCohT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (θ : Valuation V) (o : SupInst) :
+    Prop :=
+  ∀ {history : Spec.DeclHistory} K σ₀ t ta κ Γ₀ a S τ m κτ Sτ, SemWorld history W R → FrameSat W R Δ θ →
+    OriginT W tr Δ K (.produced σ₀ t ta κ Γ₀) a S → DerivesT W tr Δ (.vtype .full a τ) m →
+    TypeObsT W tr Δ τ κτ Sτ → tr.supp Sτ ⊆ tr.supp {m} → tr.Before S m →
+    o = ⟨rankOriginCoh, insert m (S ∪ Sτ)⟩ →
+    (∃ T, ViewDen W R Δ κ θ ta T) → (∀ T, ViewDen W R Δ κ θ ta T → T.Graded) →
+    (∃ T', ViewDen W R Δ κτ θ τ T') ∧
+      ∀ T T', ViewDen W R Δ κ θ ta T → ViewDen W R Δ κτ θ τ T' → T'.Graded ∧ T'.meaning = T.meaning
 
 /-- **Instantiation at instance `o`** (hypothesis family): a recorded
 instantiation at an argument with a recorded, satisfied origin, denoting `x`
@@ -337,6 +361,7 @@ structure FragAll (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (arg : Nat
   typeJoinSource : TypeJoinT W R Δ tr θs cert o
   infer : InferSoundT W R Δ tr θs o
   inst : InstSoundT W R Δ tr θs o
+  originCoh : OriginCohT W R Δ tr θs o
 
 /-- **The fragment closes under the support order**, given each kind's step:
 its claim at an instance, under every designation map and pair of
