@@ -273,7 +273,7 @@ impl<C: Core> Elab<C> {
         let et = self.m.infer(e)?;
         let abst = self.m.kabstract(target, e)?;
         let t = self.m.st().pi(name, BI::Default, et, abst);
-        let ng = self.m.new_mvar(t, MKind::SyntheticOpaque);
+        let ng = self.new_goal_of(g, t);
         let v = self.m.st().app(ng, e);
         self.m.assign(g, v);
         let ng = self.mvar_id(ng);

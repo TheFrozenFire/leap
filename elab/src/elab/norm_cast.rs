@@ -385,7 +385,7 @@ impl<C: Core> Elab<C> {
             Some(p) => self.replace_target_eq(g, t, r.expr, p, Vec::new(), goals),
             None if r.expr == t => Ok(()),
             None => {
-                let ng = self.m.new_mvar(r.expr, MKind::SyntheticOpaque);
+                let ng = self.new_goal_of(g, r.expr);
                 self.m.assign(g, ng);
                 goals[0] = self.mvar_id(ng);
                 Ok(())

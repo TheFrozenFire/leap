@@ -51,7 +51,8 @@ impl<C: Core> Elab<C> {
                 let h = self.m.n("h");
                 self.inaccessible(h)
             });
-            let (gp, gn) = self.by_cases_core(g, cond, name)?;
+            let tags = self.by_cases_dec_tags(g);
+            let (gp, gn) = self.by_cases_core(g, cond, name, tags)?;
             vec![gp, gn]
         };
         let mut out = Vec::new();
@@ -102,6 +103,12 @@ impl<C: Core> Elab<C> {
             }
         }
         Ok(None)
+    }
+
+    /// `byCasesDec`'s goal tags: the goal's tag with `isTrue` and with `isFalse`.
+    fn by_cases_dec_tags(&mut self, g: u32) -> (Name, Name) {
+        let tag = self.m.mdecl(g).user_name;
+        (self.m.st().names.str(tag, "isTrue"), self.m.st().names.str(tag, "isFalse"))
     }
 
     /// `findIfToSplit?`: the condition of the first `ite`/`dite` in pre-order with a closed
@@ -198,7 +205,8 @@ impl<C: Core> Elab<C> {
         };
         let h = self.m.n("h");
         let h = self.inaccessible(h);
-        let (gp, gn) = self.by_cases_core(g, cond, h)?;
+        let tags = self.by_cases_dec_tags(g);
+        let (gp, gn) = self.by_cases_core(g, cond, h, tags)?;
         let mut out = Vec::new();
         for (sg, pos) in [(gp, true), (gn, false)] {
             let mut gs: Goals = vec![sg];

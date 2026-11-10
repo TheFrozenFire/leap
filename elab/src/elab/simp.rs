@@ -2591,7 +2591,7 @@ impl<C: Core> Elab<C> {
             self.m.assign(g, v);
             return Ok(None);
         }
-        let ng = self.m.new_mvar(r.expr, crate::meta::MKind::SyntheticOpaque);
+        let ng = self.new_goal_of(g, r.expr);
         let u = self.m.get_level(t)?;
         let v = match r.proof {
             // `replaceTargetDefEq`: the new goal under `mkExpectedTypeHint` for the old target.
@@ -3254,13 +3254,13 @@ impl<C: Core> Elab<C> {
         let true_ = self.is_true(r.expr);
         if true_ && !depends {
             // A hypothesis that became `True` is cleared.
-            let ng = self.m.new_mvar(target, crate::meta::MKind::SyntheticOpaque);
+            let ng = self.new_goal_of(g, target);
             self.m.set_lctx(lctx);
             self.m.assign(g, ng);
             return Ok(HypResult::New(self.mvar_id(ng)));
         }
         let h = self.m.push_local(name, r.expr, None, BI::Default, false);
-        let ng = self.m.new_mvar(target, crate::meta::MKind::SyntheticOpaque);
+        let ng = self.new_goal_of(g, target);
         let lam = self.m.mk_lambda(&[h], ng)?;
         self.m.set_lctx(lctx);
         let v = self.m.st().app(lam, hv);
@@ -3586,7 +3586,7 @@ impl<C: Core> Elab<C> {
         if t2 == t {
             return Ok(false);
         }
-        let ng = self.m.new_mvar(t2, crate::meta::MKind::SyntheticOpaque);
+        let ng = self.new_goal_of(g, t2);
         self.m.assign(g, ng);
         goals[0] = self.mvar_id(ng);
         Ok(true)

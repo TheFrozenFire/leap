@@ -11,6 +11,12 @@ use rustc_hash::FxHashMap;
 pub type FVarSubst = FxHashMap<u32, Expr>;
 
 impl<C: Core> Elab<C> {
+    /// A goal of type `ty` replacing goal `g`, with `g`'s tag (as Lean's goal replacements keep it).
+    pub(super) fn new_goal_of(&mut self, g: u32, ty: Expr) -> Expr {
+        let tag = self.m.mdecl(g).user_name;
+        self.m.new_mvar_named(ty, MKind::SyntheticOpaque, tag)
+    }
+
     /// The goal's instantiated type, with the local context set to the goal's.
     pub(super) fn goal_type(&mut self, g: u32) -> Expr {
         let d = self.m.mdecl(g);
@@ -62,7 +68,7 @@ impl<C: Core> Elab<C> {
         let ty = self.m.mk_forall(&fvars, target)?;
         let new_lctx = self.m.ctx_erase(lctx, &to_revert);
         self.m.set_lctx(new_lctx);
-        let ng = self.m.new_mvar(ty, MKind::SyntheticOpaque);
+        let ng = self.new_goal_of(g, ty);
         self.m.set_lctx(lctx);
         // `mk_forall` makes binders of variables and of nondependent `let`s (`have`), the
         // arguments of the new goal.
@@ -122,7 +128,7 @@ impl<C: Core> Elab<C> {
             };
             xs.push(x);
         }
-        let ng = self.m.new_mvar(t, MKind::SyntheticOpaque);
+        let ng = self.new_goal_of(g, t);
         let v = self.m.mk_lambda(&xs, ng)?;
         self.m.set_lctx(lctx);
         self.m.assign(g, v);
@@ -150,7 +156,7 @@ impl<C: Core> Elab<C> {
         }
         let c = self.m.ctx_erase(lctx, &[x]);
         self.m.set_lctx(c);
-        let ng = self.m.new_mvar(target, MKind::SyntheticOpaque);
+        let ng = self.new_goal_of(g, target);
         self.m.set_lctx(lctx);
         self.m.assign(g, ng);
         Ok(self.mvar_id(ng))
@@ -172,7 +178,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn assert_hyp(&mut self, g: u32, name: Name, ty: Expr, val: Expr) -> R<u32> {
         let target = self.goal_type(g);
         let t = self.m.st().pi(name, BI::Default, ty, target);
-        let ng = self.m.new_mvar(t, MKind::SyntheticOpaque);
+        let ng = self.new_goal_of(g, t);
         let v = self.m.st().app(ng, val);
         self.m.assign(g, v);
         Ok(self.mvar_id(ng))
@@ -241,7 +247,7 @@ impl<C: Core> Elab<C> {
             (m, self.replace_fvar(ty, a2, b))
         };
         let major = if symm { he } else { self.mk_eq_symm(he)? };
-        let ng = self.m.new_mvar(new_ty, MKind::SyntheticOpaque);
+        let ng = self.new_goal_of(g, new_ty);
         let u1 = self.m.get_level(alpha)?;
         let mt = self.m.infer(motive)?;
         let u2 = self.motive_level(mt)?;
@@ -440,7 +446,7 @@ impl<C: Core> Elab<C> {
             self.m.set_lctx(saved);
             new_t = r?;
         }
-        let tag_goal = self.m.new_mvar(new_t, MKind::SyntheticOpaque);
+        let tag_goal = self.new_goal_of(g, new_t);
         let mut v = self.m.st().apps(tag_goal, &es);
         v = self.m.st().apps(v, &rfls);
         self.m.assign(g, v);

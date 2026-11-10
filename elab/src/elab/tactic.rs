@@ -921,7 +921,7 @@ impl<C: Core> Elab<C> {
             }
             _ => return err("intro: insufficient number of binders"),
         };
-        let ng = self.m.new_mvar(body, MKind::SyntheticOpaque);
+        let ng = self.new_goal_of(g, body);
         let v = self.m.mk_lambda(&[x], ng)?;
         self.m.assign(g, v);
         Ok(self.mvar_id(ng))
@@ -1646,7 +1646,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `replaceTargetEq` on the main goal `g`: `Eq.mpr prf ?g'` with `prf : target = t_new`,
     /// then the goals `new`.
     pub(super) fn replace_target_eq(&mut self, g: u32, target: Expr, t_new: Expr, prf: Expr, new: Goals, goals: &mut Goals) -> R<()> {
-        let ng = self.m.new_mvar(t_new, MKind::SyntheticOpaque);
+        let ng = self.new_goal_of(g, t_new);
         let u = self.m.get_level(target)?;
         let mpr = self.m.n("Eq.mpr");
         let mpr = self.m.st().cnst(mpr, &[u]);
@@ -1699,7 +1699,7 @@ impl<C: Core> Elab<C> {
         let c = if depends || tgt_dep { lctx } else { self.m.ctx_erase(lctx, &[x]) };
         self.m.set_lctx(c);
         let h = self.m.push_local(xname, t_new, None, BI::Default, false);
-        let ng = self.m.new_mvar(target, MKind::SyntheticOpaque);
+        let ng = self.new_goal_of(g, target);
         let lam = self.m.mk_lambda(&[h], ng)?;
         self.m.set_lctx(lctx);
         let v = self.m.st().app(lam, hv);

@@ -381,7 +381,8 @@ impl<C: Core> Elab<C> {
         };
         let p = self.with_synthesize(|el| el.elab_type(&stx.arg(2)))?;
         let p = self.m.instantiate_mvars(p);
-        let (gp, gn) = self.by_cases_core(g, p, name)?;
+        let tags = (self.m.n("pos"), self.m.n("neg"));
+        let (gp, gn) = self.by_cases_core(g, p, name, tags)?;
         goals.splice(0..1, [gp, gn]);
         Ok(())
     }
@@ -392,7 +393,7 @@ impl<C: Core> Elab<C> {
         let gt = self.goal_type(g2);
         let E::Pi(n, bi, _, b) = self.m.st_ref().get(gt) else { return err("replaceLocalDeclDefEq: unexpected goal") };
         let nt = self.m.st().pi(n, bi, t, b);
-        let ng = self.m.new_mvar(nt, MKind::SyntheticOpaque);
+        let ng = self.new_goal_of(g, nt);
         self.m.assign(g2, ng);
         let ng = self.mvar_id(ng);
         let names: Vec<Name> = reverted.iter().map(|&x| self.m.fdecl(x).name).collect();
@@ -414,7 +415,8 @@ impl<C: Core> Elab<C> {
         };
         let p = self.with_synthesize(|el| el.elab_type(&stx.arg(a)))?;
         let p = self.m.instantiate_mvars(p);
-        let (gp, gn) = self.by_cases_core(g, p, name)?;
+        let tags = (self.m.n("pos"), self.m.n("neg"));
+        let (gp, gn) = self.by_cases_core(g, p, name, tags)?;
         let mut out = Vec::new();
         for (sg, branch) in [(gp, stx.arg(a + 2)), (gn, stx.arg(a + 4))] {
             if branch.kind() == self.k.hole || branch.kind() == self.k.synthetic_hole {
@@ -495,7 +497,7 @@ impl<C: Core> Elab<C> {
 
     /// The goals `name : p ⊢ target` and `name : ¬p ⊢ target` of goal `g`, by `dite p` at `p`'s
     /// `Decidable` instance, else `Classical.propDecidable`.
-    pub(super) fn by_cases_core(&mut self, g: u32, p: Expr, name: Name) -> R<(u32, u32)> {
+    pub(super) fn by_cases_core(&mut self, g: u32, p: Expr, name: Name, tags: (Name, Name)) -> R<(u32, u32)> {
         let target = self.goal_type(g);
         let dec = self.mk_const_app("Decidable", &[], &[p]);
         let inst = match self.m.synth_instance(dec)? {
@@ -504,16 +506,16 @@ impl<C: Core> Elab<C> {
         };
         let u = self.m.get_level(target)?;
         let lctx = self.m.lctx();
-        let branch = |me: &mut Self, ty: Expr| -> R<(Expr, u32)> {
+        let branch = |me: &mut Self, ty: Expr, tag: Name| -> R<(Expr, u32)> {
             let h = me.m.push_local(name, ty, None, BI::Default, false);
-            let m = me.m.new_mvar(target, MKind::SyntheticOpaque);
+            let m = me.m.new_mvar_named(target, MKind::SyntheticOpaque, tag);
             let l = me.m.mk_lambda(&[h], m)?;
             me.m.set_lctx(lctx);
             Ok((l, me.mvar_id(m)))
         };
-        let (pos, gp) = branch(self, p)?;
+        let (pos, gp) = branch(self, p, tags.0)?;
         let notp = self.mk_const_app("Not", &[], &[p]);
-        let (neg, gn) = branch(self, notp)?;
+        let (neg, gn) = branch(self, notp, tags.1)?;
         let v = self.mk_const_app("dite", &[u], &[target, p, inst, pos, neg]);
         self.m.assign(g, v);
         Ok((gp, gn))

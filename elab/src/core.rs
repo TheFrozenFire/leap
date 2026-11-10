@@ -86,6 +86,8 @@ pub trait Core: 'static {
 
     // Metavariables.
     fn new_mvar(&mut self, ty: Expr, kind: MKind) -> Expr;
+    /// A metavariable with the user name (a goal's tag) `name`.
+    fn new_mvar_named(&mut self, ty: Expr, kind: MKind, name: Name) -> Expr;
     fn new_type_mvar(&mut self) -> Expr;
     fn new_lmvar(&mut self) -> Level;
     fn mdecl(&self, m: u32) -> &MVarDecl;
@@ -295,6 +297,10 @@ impl Core for Meta {
 
     fn new_mvar(&mut self, ty: Expr, kind: MKind) -> Expr {
         Meta::new_mvar(self, ty, kind)
+    }
+    fn new_mvar_named(&mut self, ty: Expr, kind: MKind, name: Name) -> Expr {
+        let lctx = self.lctx;
+        Meta::new_mvar_in(self, ty, lctx, kind, name)
     }
     fn new_type_mvar(&mut self) -> Expr {
         Meta::new_type_mvar(self)

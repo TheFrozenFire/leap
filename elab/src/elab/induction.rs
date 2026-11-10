@@ -500,7 +500,7 @@ impl<C: Core> Elab<C> {
         let vt = self.m.whnf(vt);
         let E::Pi(_, _, nt, _) = self.m.st_ref().get(vt) else { return err("injection: ill-formed noConfusion") };
         let nt = self.m.st().head_beta(nt);
-        let ng = self.m.new_mvar(nt, MKind::SyntheticOpaque);
+        let ng = self.new_goal_of(g, nt);
         let v = self.m.st().app(val, ng);
         self.m.assign(g, v);
         Ok(Some((self.mvar_id(ng), nfields)))
