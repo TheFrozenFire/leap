@@ -324,15 +324,18 @@ impl<C: Core> Elab<C> {
 
     // The main loop.
 
-    /// Simp's `Meta` configuration (`withSimpContext`): `zetaDelta` as configured, the let variables given as
-    /// arguments unfolding regardless.
+    /// Simp's `Meta` configuration (`withSimpContext`'s `mkMetaConfig`): reducible transparency, `zetaDelta` as
+    /// configured, the let variables given as arguments unfolding regardless.
     pub fn simp(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<SRes> {
         if self.m.is_proof(e) {
             return Ok(SRes::same(e));
         }
         let set = if ctx.cfg.zeta_delta { Default::default() } else { ctx.unfold_fvars.clone() };
         let saved = self.m.enter_zeta_delta(ctx.cfg.zeta_delta, set);
+        let t = self.m.transparency();
+        self.m.set_transparency(T::Reducible);
         let r = self.simp_loop(ctx, e);
+        self.m.set_transparency(t);
         self.m.exit_zeta_delta(saved);
         r
     }
@@ -575,7 +578,7 @@ impl<C: Core> Elab<C> {
                     let sunfold = self.m.st().names.str(c, "_sunfold");
                     let partial_ok = ctx.cfg.unfold_partial_app || self.m.find(sunfold).is_some();
                     if (partial_ok || arity <= args.len()) && self.m.info().red(c) != crate::info::Red::Irreducible {
-                        if let Some(r) = self.m.with_transparency(T::All, |m| m.unfold_definition(e)) {
+                        if let Some(r) = self.m.unfold_definition_any(e) {
                             return Ok(r);
                         }
                     }
@@ -2322,7 +2325,10 @@ impl<C: Core> Elab<C> {
         }
         let set = if ctx.cfg.zeta_delta { Default::default() } else { ctx.unfold_fvars.clone() };
         let saved = self.m.enter_zeta_delta(ctx.cfg.zeta_delta, set);
+        let t = self.m.transparency();
+        self.m.set_transparency(T::Reducible);
         let r = self.dsimp_go(ctx, e, 0, &mut FxHashMap::default());
+        self.m.set_transparency(t);
         self.m.exit_zeta_delta(saved);
         r
     }
