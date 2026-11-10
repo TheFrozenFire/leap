@@ -228,7 +228,7 @@ theorem authorized_nat_leaves {W : World} {R : Reading V}
     exact coherent.namesInjective a b A B hA hB (heA.symm.trans heB)
   obtain ⟨ids, checked, package, member⟩ :=
     matches_operation_package matched ha coherent hd rendered operation hr hw pin.reads pin.groups
-  obtain ⟨zeroMember, succMember, _⟩ := checked.native_constructors pin.reads injective
+  obtain ⟨zeroMember, succMember, _⟩ := checked.native_constructors hw.nodeStorage hw.levelStorage pin.reads injective
     ((pins version).packageLayout reference loaded) member
   obtain ⟨zero, _, hz, _, _⟩ := package.declarations natZeroName zeroMember
   obtain ⟨succ, _, hs, _, _⟩ := package.declarations natSuccName succMember
@@ -262,8 +262,8 @@ theorem authorized_nat_basis {W : World} {R : Reading V}
   obtain ⟨ids, checked, package, member⟩ :=
     matches_operation_package matched ha coherent hd rendered operation hr hw pin.reads pin.groups
   have layout := (pins version).packageLayout reference loaded
-  have natMember := checked.named_type_dependency pin.reads injective member (layout.natDependency op)
-  obtain ⟨zeroMember, succMember, _⟩ := checked.native_constructors pin.reads injective layout member
+  have natMember := checked.named_type_dependency hw.nodeStorage hw.levelStorage pin.reads injective member (layout.natDependency op)
+  obtain ⟨zeroMember, succMember, _⟩ := checked.native_constructors hw.nodeStorage hw.levelStorage pin.reads injective layout member
   exact nativeNatBasis_of_conservative_support hc package
     (pins version).referenceLayout (pins version).natInductive natMember zeroMember succMember
 

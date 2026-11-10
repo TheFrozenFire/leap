@@ -1,6 +1,6 @@
 import Proof.Nbe.NatConstructorNames
 
-open Aeneas Aeneas.Std Result Kernel.Proof.Spec
+open Aeneas Aeneas.Std Result Kernel.Proof.Spec Proof.Fixpoint
 namespace Kernel.Proof.Native
 open Nbe Reader
 

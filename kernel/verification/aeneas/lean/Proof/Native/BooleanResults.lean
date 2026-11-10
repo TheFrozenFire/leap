@@ -37,7 +37,7 @@ theorem authorized_bool_syntax {V : Type v} {W : World} {R : Reading V}
   obtain ⟨ids, checked, package, member⟩ :=
     matches_operation_package matched ha coherent hd rendered operation hr hw pin.reads pin.groups
   have layout := (pins version).packageLayout reference loaded
-  have boolMember := checked.named_type_dependency pin.reads injective member
+  have boolMember := checked.named_type_dependency hw.nodeStorage hw.levelStorage pin.reads injective member
     (fun ci => layout.boolDependency op ci comparison)
   constructor
   · obtain ⟨a, b, actual, expected, equal⟩ := package.declarations boolName boolMember
@@ -46,7 +46,7 @@ theorem authorized_bool_syntax {V : Type v} {W : World} {R : Reading V}
     have same : a = nativeResultInductive boolName [boolFalseName, boolTrueName] := by
       cases a <;> simp_all [ReadingEq, eraseHint, nativeResultInductive]
     exact same ▸ actual
-  · have boolMembers := (checked.native_constructors pin.reads injective layout member).2.2 comparison
+  · have boolMembers := (checked.native_constructors hw.nodeStorage hw.levelStorage pin.reads injective layout member).2.2 comparison
     intro nm hnm
     obtain ⟨a, b, actual, expected, equal⟩ := package.declarations nm (boolMembers nm hnm)
     obtain ⟨cv, ctor⟩ := (pins version).boolConstructors nm hnm

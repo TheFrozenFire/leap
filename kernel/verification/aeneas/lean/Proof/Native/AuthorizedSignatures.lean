@@ -107,7 +107,7 @@ theorem authorized_result_type_present {V : Type v} {W : World} {R : Reading V}
     have signature := ((pins version).operationTypes op ci found).2
     rw [signature]
     exact .piBody (.piBody (.const []))
-  have resultMember := checked.named_type_dependency pin.reads injective member dependency
+  have resultMember := checked.named_type_dependency hw.nodeStorage hw.levelStorage pin.reads injective member dependency
   obtain ⟨actual, expected, located, _, _⟩ := package.declarations _ resultMember
   exact ⟨actual, located⟩
 
@@ -145,7 +145,7 @@ theorem authorized_bool_signatures {V : Type v} {W : World} {R : Reading V}
     exact coherent.namesInjective a b A B hA hB (heA.symm.trans heB)
   obtain ⟨ids, checked, package, member⟩ :=
     matches_operation_package matched ha coherent hd rendered operation hr hw pin.reads pin.groups
-  have boolMembers := (checked.native_constructors pin.reads injective
+  have boolMembers := (checked.native_constructors hw.nodeStorage hw.levelStorage pin.reads injective
     ((pins version).packageLayout reference loaded) member).2.2 comparison
   obtain ⟨actual, expected, actualFound, expectedFound, equal⟩ := package.declarations nm (boolMembers nm nmMember)
   obtain ⟨cv, ctor⟩ := (pins version).boolConstructors nm nmMember
@@ -154,7 +154,7 @@ theorem authorized_bool_signatures {V : Type v} {W : World} {R : Reading V}
   have eq := equal.parameter_free parameters
   have same : actual = .ctorInfo cv 0 0 := by
     cases actual <;> simp_all [ReadingEq, eraseHint]
-  obtain ⟨raw, rawFound, safe, total⟩ := checked.safe_named hr hw ha (boolMembers nm nmMember) named
+  obtain ⟨raw, rawFound, safe, total⟩ := checked.safe_named hr hw ha pin.reads.nameStorage (boolMembers nm nmMember) named
   exact ⟨nm, cv, raw, named, same ▸ actualFound, parameters, signature, rawFound, safe, total⟩
 
 end Kernel.Proof.Native
