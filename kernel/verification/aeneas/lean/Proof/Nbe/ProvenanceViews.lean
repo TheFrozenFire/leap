@@ -85,18 +85,6 @@ def Binds (W : World) (R : Reading V) (Δ : Ctx) (arg : Nat → CVal → Option 
   θs.φ = θ.φ ∧ θs.loc = θ.loc ∧ (∀ k D, k < M → arg k D = none → θs.rigid k D = θ.rigid k D) ∧
     ∀ k D a, arg k D = some a → ValDenotes W R Δ θ a (θs.rigid k D)
 
-/-- **The provenance interpretation across two valuations below measure
-`N`**: under valuations binding the designations, linked and corresponding
-certified codes mean equally through their certificates, run A's at the
-source valuation and run B's at the actual one. -/
-def ProvInterpV (W : World) (R : Reading V) (Δ : Ctx) (arg : Nat → CVal → Option CVal)
-    (cert : CVal → Prop) (θs θ : Valuation V) (N : Nat) : Prop :=
-  ∀ M, Binds W R Δ arg M θs θ →
-    (∀ x y κx κy n X Y, cert x → cert y → LinkV W Δ arg x y κx κy n → n < N →
-      Interp W R Δ κx θs x X → Interp W R Δ κy θ y Y → X = Y) ∧
-    (∀ P P' κ κ' B X Y, cert P → cert P' → CorrV W Δ arg P P' κ κ' B → B < N →
-      Interp W R Δ κ θs P X → Interp W R Δ κ' θ P' Y → X = Y)
-
 /-- **Conversion soundness at a valuation below measure `N`**, on certified
 codes: a conversion below `N` relates codes meaning equally through their
 certificates. -/

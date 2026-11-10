@@ -29,13 +29,7 @@ actual types:
   bounds plus the certificate's and the observation's sizes;
 - **right** (`lam_inst_link`): `bt` is linked by `sameInfer` to the actual
   instantiation `ta` of the closure's type at `a`, within the certificate,
-  the designation and the instantiation.
-
-The cross-valuation equality `⟦τ⟧ = ⟦ta⟧` is derived from the two coherences
-(`lam_result_coherent`), interpreting each at its explicit bound, which is
-below the observation's measure, at the source valuation for `bt` and the
-actual valuation for `τ` and `ta`. The comparison in the middle is reflexive
-here: the slot type is the closure's own type. -/
+  the designation and the instantiation. -/
 
 universe v
 
@@ -299,55 +293,5 @@ measure. -/
 def InferDenotes (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (N : Nat) : Prop :=
   ∀ σ e τ s κ w, (∀ i c, σ.cell i = some c → ∃ X, ValDenotes W R Δ θ c X) →
     DerivesS W Δ (.infer .full σ e τ) s → ViewCert.OK W Δ κ τ w → s + w < N → ∃ X, Interp W R Δ κ θ τ X
-
-/-- **A certificate's generic body type means something** through a fitting
-certificate, under a valuation of its rigid variable whose source captures
-denote, by inference soundness at the certificate's own size. -/
-theorem cert_denotes {W : World} {R : Reading V} {Δ θs N} {σs : CEnv} {k Ds b bt sb κ w}
-    (hD : InferDenotes W R Δ θs N)
-    (hcells : ∀ i c, σs.cell i = some c → ∃ X, ValDenotes W R Δ θs c X)
-    (hb : DerivesS W Δ (.infer .full (σs.push (.rigidVar k Ds)) b bt) sb) (hf : ViewCert.OK W Δ κ bt w)
-    (hN : sb + w < N) : ∃ G, Interp W R Δ κ θs bt G := by
-  refine hD _ _ _ _ _ _ (fun i c hc => ?_) hb hf hN
-  cases i with
-  | zero =>
-    simp only [CEnv.cell_push_zero, Option.some.injEq] at hc
-    subst hc
-    exact ⟨_, .rigid⟩
-  | succ i => exact hcells i c (by simpa using hc)
-
-/-- **The β-produced closure's observed type is the closure type's actual
-instantiation.** A checked closure (`ClosureCert` components) whose body is a
-λ, applied by β to an argument designated for its rigid variable with
-checking evidence, returns a closure whose infer-only value type `τ` means,
-through its certificate, what the actual instantiation `ta` of the closure's
-type at the argument means through its own. Both coherences, and the
-certificate's meaning, are interpreted below the observation's measure: the
-certificate, the designation, the instantiation, the observation and the
-three certificates. -/
-theorem lam_result_coherent {W : World} {R : Reading V} {Δ arg cert θs θ}
-    {d σ b σs σt Ds k bt sb C C' a nk d₂ b₂ r τ sr sv ta si κbt κτ κta wbt wτ wta}
-    (hI : ProvInterpV W R Δ arg cert θs θ (C + C' + nk + sb + si + sv + wbt + wτ + wta + 2))
-    (hcbt : cert bt) (hcτ : cert τ) (hcta : cert ta)
-    (hfbt : ViewCert.OK W Δ κbt bt wbt) (hfτ : ViewCert.OK W Δ κτ τ wτ) (hfta : ViewCert.OK W Δ κta ta wta)
-    (hD : InferDenotes W R Δ θs (C + C' + nk + sb + si + sv + wbt + wτ + wta + 2))
-    (hbind : Binds W R Δ arg M θs θ)
-    (hcells : ∀ i c, σs.cell i = some c → ∃ X, ValDenotes W R Δ θs c X)
-    (hb : DerivesS W Δ (.infer .full (σs.push (.rigidVar k Ds)) b bt) sb)
-    (hc : CellsLinked W Δ arg (ClosureMentions W d b) σs σ C)
-    (hct : CellsLinked W Δ arg (fun i => Mentions W b (i + 1)) σs σt C')
-    (harg : arg k Ds = some a) (hchk : ArgChecked W Δ Ds a nk)
-    (hn : W.node b = some (.Lam d₂ b₂))
-    (hβ : DerivesS W Δ (.eval (σ.push a) b r) sr) (hv : DerivesS W Δ (.vtype .io r τ) sv)
-    (hi : DerivesS W Δ (.infer .io (σt.push a) b ta) si) :
-    ∀ X Y, Interp W R Δ κτ θ τ X → Interp W R Δ κta θ ta Y → X = Y := by
-  intro X Y hX hY
-  obtain ⟨G, hG⟩ := cert_denotes hD hcells hb hfbt (by omega)
-  obtain ⟨hlink, hcorr⟩ := hI _ hbind
-  have hL := lam_result_corr hb hc harg hchk hn hβ hv
-  obtain ⟨n, hn', hR⟩ := lam_inst_link hb hct harg hchk hi
-  have h₁ := hcorr _ _ _ _ _ _ _ hcbt hcτ ⟨_, _, _, hL, hfbt, hfτ, rfl⟩ (by omega) hG hX
-  have h₂ := hlink _ _ _ _ _ _ _ hcbt hcta ⟨_, _, _, hR, hfbt, hfta, rfl⟩ (by omega) hG hY
-  exact h₁.symm.trans h₂
 
 end Kernel.Proof.Nbe
