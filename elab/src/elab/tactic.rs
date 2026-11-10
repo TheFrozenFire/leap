@@ -7,7 +7,7 @@
 use super::{Elab, Postpone, SynthKind};
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
-use crate::meta::{MKind, R, Transparency as T, err};
+use crate::meta::{Ex, MKind, R, Transparency as T, err};
 use crate::name::Name;
 use crate::syntax::Syntax;
 
@@ -878,18 +878,7 @@ impl<C: Core> Elab<C> {
         let Some((ms, bis)) = found else {
             return err(format!("apply: failed to unify {} with {}", self.show(ety), self.show(target)));
         };
-        // `synthAppInstances`.
-        for (i, &mv) in ms.iter().enumerate() {
-            if bis[i] == BI::Inst {
-                let ty = self.m.infer(mv)?;
-                let Some(v) = self.m.synth_instance(ty)? else {
-                    return err(format!("apply: failed to synthesize {}", self.show(ty)));
-                };
-                if !self.m.is_def_eq(mv, v)? {
-                    return err("apply: synthesized instance is not definitionally equal to the assigned one");
-                }
-            }
-        }
+        self.synth_app_instances("apply", &ms, &bis, true)?;
         let e = self.m.instantiate_mvars(e);
         let v = self.m.st().apps(e, &ms);
         self.m.assign(g, v);
@@ -911,6 +900,46 @@ impl<C: Core> Elab<C> {
             }
         }
         Ok(nondep)
+    }
+
+    /// `synthAppInstances`: retry failures when a later instance can determine their inputs
+    /// through its output parameters.
+    fn synth_app_instances(&mut self, tactic: &str, ms: &[Expr], bis: &[BI], synth_assigned: bool) -> R<()> {
+        let mut todo: Vec<Expr> = ms.iter().zip(bis).filter_map(|(&mv, &bi)| {
+            (bi == BI::Inst && (synth_assigned || !self.m.is_assigned(self.mvar_id(mv)))).then_some(mv)
+        }).collect();
+        while !todo.is_empty() {
+            let mut failure = None;
+            let mut progress_after_failure = false;
+            let mut postponed = Vec::new();
+            for mv in todo {
+                let ty = self.m.infer(mv)?;
+                let result = self.m.synth_instance(ty).and_then(|v| {
+                    v.ok_or_else(|| Ex::Error(format!("{tactic}: failed to synthesize {}", self.show(ty))))
+                });
+                match result {
+                    Ok(v) => {
+                        if !postponed.is_empty() {
+                            progress_after_failure = true;
+                        }
+                        if !self.m.is_def_eq(mv, v)? {
+                            return err(format!("{tactic}: synthesized instance is not definitionally equal to the assigned one"));
+                        }
+                    }
+                    Err(ex) => {
+                        failure = Some(ex);
+                        postponed.push(mv);
+                    }
+                }
+            }
+            if let Some(ex) = failure {
+                if !progress_after_failure {
+                    return Err(ex);
+                }
+            }
+            todo = postponed;
+        }
+        Ok(())
     }
 
     /// `elabTermForApply`: an identifier as it resolves (`resolveId?`), otherwise the term without
@@ -1880,17 +1909,7 @@ impl<C: Core> Elab<C> {
         let prf = self.m.st().apps(ca, &[alpha, ety, lhs, rhs, motive, heq]);
         // `postprocessAppMVars`: instance arguments unification left unassigned are synthesized
         // (`tactic.skipAssignedInstances`).
-        for (i, &mv) in ms.iter().enumerate() {
-            if bis[i] == BI::Inst && !self.m.is_assigned(self.mvar_id(mv)) {
-                let ty = self.m.infer(mv)?;
-                let Some(v) = self.m.synth_instance(ty)? else {
-                    return err(format!("rewrite: failed to synthesize {}", self.show(ty)));
-                };
-                if !self.m.is_def_eq(mv, v)? {
-                    return err("rewrite: synthesized instance is not definitionally equal to the assigned one");
-                }
-            }
-        }
+        self.synth_app_instances("rewrite", &ms, &bis, false)?;
         let mut new: Goals = ms.iter().map(|&m| self.mvar_id(m)).filter(|&m| !self.m.is_assigned(m)).collect();
         for m in self.mvars_no_delayed(heq_in) {
             if !new.contains(&m) {
