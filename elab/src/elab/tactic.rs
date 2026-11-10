@@ -912,14 +912,14 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `evalIntro.evalArg`/`introStep`: an identifier or `_`, optionally type-ascribed as
     /// `(h : T)`, the type definitionally equal to the binder's, which the hypothesis then takes;
-    /// `rfl` substitutes the introduced equation.
+    /// `rfl` substitutes the introduced equation; any other term a pattern.
     fn intro_arg(&mut self, t: &Syntax, goals: &mut Goals) -> R<()> {
         let (h, ty) = if t.kind() == self.k.type_ascription { (t.arg(1), t.arg(3).args().first().cloned()) } else { (t.clone(), None) };
         let underscore = self.m.n("_");
         let name = match h.ident_name() {
             Some(n) => n,
             None if h.kind() == self.k.hole => underscore,
-            None => return err("intro: patterns are not supported yet"),
+            None => return self.intro_pattern(t, goals),
         };
         let rfl = self.m.n("rfl");
         let subst = name == rfl;
@@ -947,6 +947,27 @@ impl<C: Core> Elab<C> {
             ng = sg;
         }
         goals[0] = ng;
+        Ok(())
+    }
+
+    /// `evalArg`'s pattern case: `intro h; match @h with | t => ?_; try clear h`, `h` a fresh hygienic name, the
+    /// tactic `match` as `refine no_implicit_lambda% (match …)` (`evalMatch`).
+    fn intro_pattern(&mut self, t: &Syntax, goals: &mut Goals) -> R<()> {
+        let h = self.m.fresh_name("h._@._hyg");
+        let g = self.main_goal(goals)?;
+        goals[0] = self.intro1(g, Some(h))?;
+        let d = Syntax::node(self.k.explicit, vec![Syntax::atom("@"), Syntax::ident(h)]);
+        let hole = Syntax::node(self.k.synthetic_hole, vec![Syntax::atom("?"), Syntax::node(self.k.hole, vec![Syntax::atom("_")])]);
+        let m = self.mk_match_one(d, t.clone(), hole);
+        let m = Syntax::node(self.k.no_implicit_lambda, vec![Syntax::atom("no_implicit_lambda%"), m]);
+        self.tac_refine(&m, goals)?;
+        let clear = Syntax::node(self.k.tactic_clear, vec![Syntax::atom("clear"), Syntax::node(self.k.null, vec![Syntax::ident(h)])]);
+        let s = self.save_elab();
+        let mut gs = goals.clone();
+        match self.eval_tactic(&clear, &mut gs) {
+            Ok(()) => *goals = gs,
+            Err(_) => self.restore_elab(&s),
+        }
         Ok(())
     }
 
@@ -1136,7 +1157,7 @@ impl<C: Core> Elab<C> {
                 return err("rw: unsupported configuration");
             }
             let ty = self.cnst_named("Lean.Meta.Occurrences", &[]);
-            let v = self.with_synthesize(|el| el.elab_term(&it.arg(3), Some(ty), true, true))?;
+            let v = self.with_synthesize(|el| el.elab_ensuring(&it.arg(3), Some(ty)))?;
             let v = self.m.instantiate_mvars(v);
             let v = self.m.whnf(v);
             let (f, args) = self.m.st_ref().app_args(v);
@@ -1146,7 +1167,7 @@ impl<C: Core> Elab<C> {
                 (Some("Lean.Meta.Occurrences.all"), 0) => Occs::All,
                 (Some("Lean.Meta.Occurrences.pos"), 1) => Occs::Pos(self.nat_list(args[0])?),
                 (Some("Lean.Meta.Occurrences.neg"), 1) => Occs::Neg(self.nat_list(args[0])?),
-                _ => return err("rw: occurrences expected"),
+                _ => return err(format!("rw: occurrences expected, not {}", self.show(v))),
             };
         }
         Ok(occs)
