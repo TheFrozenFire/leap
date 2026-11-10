@@ -153,6 +153,10 @@ impl Modules {
             self.axioms.insert(i as u32, Const { kind: Kind::Axiom, ..c.clone() });
         }
     }
+    /// The name of module `m`.
+    pub fn name(&self, m: u32) -> Name {
+        self.names[m as usize]
+    }
     pub fn index(&self, module: Name) -> Option<u32> {
         self.by_name.get(&module).copied()
     }

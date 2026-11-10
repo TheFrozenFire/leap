@@ -77,6 +77,8 @@ kinds! {
     unop = "Lean.Parser.Term.unop",
     infer_instance_as = "Lean.Parser.Term.inferInstanceAs",
     struct_inst = "Lean.Parser.Term.structInst",
+    where_struct_inst = "Lean.Parser.Command.whereStructInst",
+    opt_ellipsis = "Lean.Parser.Term.optEllipsis",
     struct_inst_field = "Lean.Parser.Term.structInstField",
     struct_inst_field_def = "Lean.Parser.Term.structInstFieldDef",
     no_implicit_lambda = "Lean.Parser.Term.noImplicitLambda",

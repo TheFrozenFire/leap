@@ -189,7 +189,7 @@ impl<C: Core> Elab<C> {
 
     /// The value of a `prio` (Lean's `evalPrio`): a numeral, `default`, `low`, `mid`, `high`, sums,
     /// differences and parentheses.
-    fn priority(&self, stx: &Syntax) -> R<u32> {
+    pub(super) fn priority(&self, stx: &Syntax) -> R<u32> {
         if let Some(a) = stx.atom_val() {
             return match a {
                 "default" => Ok(1000),
@@ -399,6 +399,8 @@ impl<C: Core> Elab<C> {
                 return err("unsupported declaration body: where declarations");
             }
             self.expand_match_alts_into_match(&maw.arg(0), true)
+        } else if val.kind() == self.k.where_struct_inst {
+            self.expand_where_struct_inst(&val)?
         } else {
             return err("unsupported declaration body");
         };
