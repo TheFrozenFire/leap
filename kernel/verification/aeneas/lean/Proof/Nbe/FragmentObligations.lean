@@ -1,4 +1,5 @@
 import Proof.Nbe.FragmentRename
+import Proof.Nbe.SemanticSpec
 import Proof.Spec.CleanDerivation
 
 open Aeneas Aeneas.Std
@@ -15,9 +16,9 @@ own kinds are the interpretation of its links over denotations (`ProvInterpT`), 
 coherence of value types across a link (`TypeCohT`), the coherence of
 inferred types across linked environments (`InferCohT`) and the coherence of
 closure bodies (`BodyCoherenceT`).
-Conversion soundness (`ConvInterpT`) and the denotations of inferred and
-instantiated types (`InferDenotesT`, `InstDenotesT`) are the hypothesis
-families: stated at instances of the same order, so that a step of the same
+Conversion soundness (`ConvInterpT`), the soundness of full inference
+(`InferSoundT`) and the denotations of instantiated types (`InstDenotesT`)
+are the hypothesis families: stated at instances of the same order, so that a step of the same
 well-founded induction supplies them from the obligations strictly below
 (`FragAll`, `fragment_of_steps`). Every recorded derivation is supported:
 its constants are clean in the declaration history (`TracedClean`). Typing
@@ -199,15 +200,27 @@ def InferCohT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (arg : Nat →
     o = ⟨rankInferCoh, insert n₁ (insert n₂ (S ∪ S₁ ∪ S₂))⟩ →
     Interp W R Δ κ₁ θs t₁ X → Interp W R Δ κ₂ θ t₂ Y → X = Y
 
-/-- **A recorded full inference's type means something** at instance `o`
-(hypothesis family), under captures whose cells the inferred occurrence
-mentions denote. Only the mentioned cells are assumed to denote, so its step
-must prove the claim from those cells alone. -/
-def InferDenotesT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (θ : Valuation V) (o : SupInst) :
+/-- A certificate whose Π binders are typed by their own domains, with no
+instantiation certificate: the recorded form of a directly witnessed
+certificate. -/
+def ViewCert.DirectT : ViewCert → Prop
+  | .atom => True
+  | .pi D _ A _ dc bc => A = D ∧ dc.DirectT ∧ bc.DirectT
+  | .inst .. => False
+
+/-- **Full inference at instance `o`** (hypothesis family): under satisfied
+captures in a satisfied frame, a recorded full inference's type has a
+selected view through every recorded directly witnessed certificate, and a
+denotation of the inferred term is well-denoted and a member of every such
+view, which is graded. -/
+def InferSoundT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (θ : Valuation V) (o : SupInst) :
     Prop :=
-  ∀ σ e τ n κ Sκ, (∀ i c, Mentions W e i → σ.cell i = some c → ∃ X, ValDenotes W R Δ θ c X) →
-    DerivesT W tr Δ (.infer .full σ e τ) n → ViewCertT.OK W tr Δ κ τ Sκ → o = ⟨rankInfer, insert n Sκ⟩ →
-    ∃ X, Interp W R Δ κ θ τ X
+  ∀ {history : Spec.DeclHistory} σ e τ ρ n κ Sκ, SemWorld history W R → FrameSat W R Δ θ →
+    CapturesSat W R Δ θ .full σ e ρ → DerivesT W tr Δ (.infer .full σ e τ) n →
+    ViewCertT.OK W tr Δ κ τ Sκ → κ.DirectT → o = ⟨rankInfer, insert n Sκ⟩ →
+    (∃ T, ViewDen W R Δ κ θ τ T) ∧
+      ∀ y, TermDen R (σ.subst θ.φ) (θ.free Δ) ρ e y →
+        TermWD R (σ.subst θ.φ) (θ.free Δ) ρ e ∧ ∀ T, ViewDen W R Δ κ θ τ T → IOMem T y
 
 /-- **A recorded instantiation's type means something** at instance `o`
 (hypothesis family), for a Π-like code and an argument that mean something. -/
@@ -264,7 +277,7 @@ structure FragAll (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (arg : Nat
   convSource : ConvInterpT W R Δ tr θs cert o
   typeJoin : TypeJoinT W R Δ tr θ cert o
   typeJoinSource : TypeJoinT W R Δ tr θs cert o
-  infer : InferDenotesT W R Δ tr θs o
+  infer : InferSoundT W R Δ tr θs o
   inst : InstDenotesT W R Δ tr θs o
 
 /-- **The fragment closes under the support order**, given each kind's step:

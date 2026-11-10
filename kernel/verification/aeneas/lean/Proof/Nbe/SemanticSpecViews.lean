@@ -27,9 +27,8 @@ fibre, need not mean the instantiated type's denotation
 
 - `ConvSound`: con-leche's `DefEqSem` on certified endpoints;
 - `Fundamental`: the fundamental theorem, given conversion soundness;
-- `InferSoundFull`, `VTypeSound`, `InstSound`, `ReadyViewsGraded`: full
-  inference, value typing, typed instantiation and the grading of views, over
-  selected views. -/
+- `VTypeSound`, `InstSound`, `ReadyViewsGraded`: value typing, typed
+  instantiation and the grading of views, over selected views. -/
 
 universe v
 
@@ -59,15 +58,6 @@ given conversion soundness. -/
 def Fundamental (W : World) (R : Reading V) : Prop :=
   ConvSound W R → EvalSound W R ∧ ReadySound W R ∧ RealizesDenote W R ∧ ReadyRealizes W R ∧
     ReadyWellDenoted W R ∧ ReadyPiParts W ∧ WhnfSound W R
-
-/-- **Full inference.** A fully checked term is well-denoted and belongs to the
-selected view of its inferred type through every directly witnessed
-certificate; that view is graded. -/
-def InferSoundFull (W : World) (R : Reading V) : Prop :=
-  ∀ {history : Spec.DeclHistory} Δ θ σ e τ ρ y κ w T, SemWorld history W R → FrameSat W R Δ θ → CapturesSat W R Δ θ .full σ e ρ →
-    InferD W Δ .full σ e τ → TermDen R (σ.subst θ.φ) (θ.free Δ) ρ e y →
-    ViewCert.OK W Δ κ τ w → κ.Direct τ → ViewDen W R Δ κ θ τ T →
-    TermWD R (σ.subst θ.φ) (θ.free Δ) ρ e ∧ T.Graded ∧ IOMem T y
 
 /-- **Value typing**, at grade `g`: a complete value with satisfied leaves, in
 a complete frame, belongs to the selected view of its derived, ready type
