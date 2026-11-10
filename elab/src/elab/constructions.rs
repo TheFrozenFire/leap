@@ -1,7 +1,8 @@
 //! Lean's auxiliary constructions of an inductive type from its recursor (`Lean.Meta.Constructions`): `casesOn`
 //! (Lean's `mkCasesOn`, through the projections for a structure-like proposition), `recOn` (`mkRecOn`) and
 //! `ctorIdx` (`mkCtorIdx`), `ctorElimType`, `ctorElim` and each constructor's `elim` (`mkCtorElim`), and
-//! `noConfusionType` (`mkNoConfusionType`) and `noConfusion` (`mkNoConfusionCoreImp`).
+//! `noConfusionType` (`mkNoConfusionType`), `noConfusion` (`mkNoConfusionCoreImp`) and each constructor's
+//! `noConfusion` (`mkNoConfusionCtors`).
 use super::Elab;
 use crate::core::Core;
 use crate::env::{Const, Hints, Kind};
@@ -1112,6 +1113,158 @@ impl<C: Core> Elab<C> {
     }
 }
 
+
+impl<C: Core> Elab<C> {
+    /// Lean's `mkNoConfusionCtors`: for each constructor `C` with fields, `C.noConfusion : C xs fs = C xs fs' →
+    /// (field equalities → P) → P`, by `I.noConfusion` at `rfl` parameters; with the arity and the number of
+    /// field equations of its record.
+    pub fn mk_no_confusion_ctors(&mut self, ind: Name) -> R<Vec<(Const, u32, u32)>> {
+        let Some(info) = self.m.env().get(ind).cloned() else { return err("not an inductive type") };
+        let Kind::Induct { nindices, ctors, .. } = info.kind.clone() else { return err("not an inductive type") };
+        let ni = nindices as usize;
+        let rec_name = self.m.st().names.str(ind, "rec");
+        let Some(rec) = self.m.env().get(rec_name).cloned() else { return err("unknown recursor") };
+        let lv = self.lparam_levels(&rec);
+        let (v, us) = (lv[0], lv[1..].to_vec());
+        let nc = self.m.st().names.str(ind, "noConfusion");
+        let ncc = self.m.st().cnst(nc, &lv);
+        let mut out = Vec::new();
+        for &ctor in &ctors {
+            let Some(cinfo) = self.m.env().get(ctor).cloned() else { return err("not a constructor") };
+            let Kind::Ctor { nparams, nfields, .. } = cinfo.kind else { return err("not a constructor") };
+            if nfields == 0 {
+                continue;
+            }
+            let lctx = self.m.lctx();
+            let implicit = |me: &mut Self, t: Expr, n: usize, primed: bool| -> R<(Vec<Expr>, Expr)> {
+                let mut xs = Vec::new();
+                let mut t = t;
+                for _ in 0..n {
+                    let E::Pi(x, _, d, b) = me.m.st_ref().get(t) else { return err("not enough binders") };
+                    let x = if primed { me.m.st().names.append_after(x, "'") } else { x };
+                    let h = me.m.push_local(x, d, None, crate::expr::BI::Implicit, false);
+                    xs.push(h);
+                    t = me.m.st().instantiate1(b, h);
+                }
+                Ok((xs, t))
+            };
+            let (xs, t) = implicit(self, cinfo.ty, nparams as usize, false)?;
+            let pn = self.m.n("P");
+            let sort_v = self.m.st().sort(v);
+            let p = self.m.push_local(pn, sort_v, None, crate::expr::BI::Implicit, false);
+            let (fields1, _) = implicit(self, t, nfields as usize, false)?;
+            let (fields2, _) = implicit(self, t, nfields as usize, true)?;
+            let cf = self.m.st().cnst(ctor, &us);
+            let mut a1 = xs.clone();
+            a1.extend(&fields1);
+            let ctor1 = self.m.st().apps(cf, &a1);
+            let mut a2 = xs.clone();
+            a2.extend(&fields2);
+            let ctor2 = self.m.st().apps(cf, &a2);
+            let indices_of = |me: &mut Self, e: Expr| -> R<Vec<Expr>> {
+                let t = me.m.infer(e)?;
+                let t = me.m.whnf(t);
+                let (_, args) = me.m.st().app_args(t);
+                Ok(args[args.len() - ni..].to_vec())
+            };
+            let mut is1 = indices_of(self, ctor1)?;
+            let mut is2 = indices_of(self, ctor2)?;
+            // `withNeededEqTelescope (is1.push ctor1) (is2.push ctor2)`.
+            is1.push(ctor1);
+            is2.push(ctor2);
+            let (mut eqvs, mut eqs) = (Vec::new(), Vec::new());
+            for (i, (&x, &y)) in is1.iter().zip(&is2).enumerate() {
+                if i + 1 < is1.len() && self.m.is_def_eq(x, y)? {
+                    eqs.push(self.eq_refl_of(x)?);
+                } else {
+                    let eq = self.eq_heq_of(x, y)?;
+                    let name = if is1.len() > 1 { self.m.n(&format!("eq_{}", eqs.len() + 1)) } else { self.m.n("eq") };
+                    let h = self.m.push_local(name, eq, None, crate::expr::BI::Default, false);
+                    eqvs.push(h);
+                    eqs.push(h);
+                }
+            }
+            is1.pop();
+            is2.pop();
+            let k = self.no_confusion_ctor_arg(ctor, p)?;
+            let mut ka = xs.clone();
+            ka.extend(&fields1);
+            ka.extend(&xs);
+            ka.extend(&fields2);
+            let ktype = self.m.st().beta(k, &ka);
+            let kn = self.m.n("k");
+            let kk = self.m.push_local(kn, ktype, None, crate::expr::BI::Default, false);
+            let mut args = vec![p];
+            args.extend(&xs);
+            args.extend(&is1);
+            args.push(ctor1);
+            args.extend(&xs);
+            args.extend(&is2);
+            args.push(ctor2);
+            let mut e = self.m.st().apps(ncc, &args);
+            // `rfl` for each parameter's equation.
+            for _ in 0..xs.len() {
+                let t = self.m.infer(e)?;
+                let t = self.m.whnf(t);
+                let E::Pi(_, _, d, _) = self.m.st_ref().get(t) else { return err("noConfusion's next argument") };
+                let d = self.m.whnf(d);
+                let (f, a) = self.m.st().app_args(d);
+                let hn = self.m.st_ref().const_name(f).map(|n| self.m.st_ref().names.display(n));
+                let r = match (hn.as_deref(), a.len()) {
+                    (Some("HEq"), 4) => self.heq_refl_of(a[1])?,
+                    (Some("Eq"), 3) => self.eq_refl_of(a[1])?,
+                    _ => return err("mkNoConfusion: unexpected equality"),
+                };
+                e = self.m.st().app(e, r);
+            }
+            // The equations of the indices and values, made heterogeneous where `noConfusion` wants it.
+            for &eq in &eqs {
+                let t = self.m.infer(e)?;
+                let t = self.m.whnf(t);
+                let E::Pi(_, _, d, _) = self.m.st_ref().get(t) else { return err("noConfusion's next argument") };
+                let dh = self.m.st().app_args(d).0;
+                let needs_heq = matches!(self.m.st_ref().const_name(dh).map(|n| self.m.st_ref().names.display(n)).as_deref(), Some("HEq"));
+                let et = self.m.infer(eq)?;
+                let eh = self.m.st().app_args(et).0;
+                let is_eq = matches!(self.m.st_ref().const_name(eh).map(|n| self.m.st_ref().names.display(n)).as_deref(), Some("Eq"));
+                let arg = if needs_heq && is_eq {
+                    let (a, x, y) = self.eq_sides(eq)?;
+                    let u = self.m.get_level(a)?;
+                    let f = self.cnst_named("heq_of_eq", &[u]);
+                    self.m.st().apps(f, &[a, x, y, eq])
+                } else {
+                    eq
+                };
+                e = self.m.st().app(e, arg);
+            }
+            e = self.m.st().app(e, kk);
+            // `mkExpectedTypeHint e P`.
+            let u = self.m.get_level(p)?;
+            let id = self.cnst_named("id", &[u]);
+            e = self.m.st().apps(id, &[p, e]);
+            let mut bs = xs.clone();
+            bs.push(p);
+            bs.extend(&fields1);
+            bs.extend(&fields2);
+            bs.extend(&eqvs);
+            bs.push(kk);
+            let value = self.m.mk_lambda(&bs, e)?;
+            let ty = self.m.infer(value)?;
+            let mut heads = 0u32;
+            let mut kt = ktype;
+            while let E::Pi(_, _, _, b) = self.m.st_ref().get(kt) {
+                heads += 1;
+                kt = b;
+            }
+            self.m.set_lctx(lctx);
+            let name = self.m.st().names.str(ctor, "noConfusion");
+            let arity = nparams + 1 + 2 * nfields + eqvs.len() as u32;
+            out.push((Const { name, lparams: rec.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev }, unsafe_: info.unsafe_ }, arity, heads));
+        }
+        Ok(out)
+    }
+}
+
 /// `constructions-check ENV`: `casesOn` and `recOn` made for every inductive type of the environment against the
 /// stock ones: type and value up to binder names, binder kinds, universe parameters.
 pub fn constructions_check<C: Core>(e: &mut Elab<C>) {
@@ -1174,6 +1327,55 @@ pub fn constructions_check<C: Core>(e: &mut Elab<C>) {
             }
         }
         println!("ctorElim and elim: {same} same, {differ} differ, {failed} failed, {missing} missing or extra");
+    }
+    // Each constructor's `noConfusion`, against the stock constant of its name.
+    {
+        let (mut same, mut differ, mut failed, mut missing) = (0, 0, 0, 0);
+        for &ind in &inds {
+            if only.as_ref().is_some_and(|o| *o != e.m.st_ref().names.display(ind)) {
+                continue;
+            }
+            let nc = e.m.st().names.str(ind, "noConfusion");
+            if e.is_enum_type(ind) || e.m.env().get(nc).is_none() {
+                continue;
+            }
+            e.reset();
+            let ours = match e.mk_no_confusion_ctors(ind) {
+                Ok(v) => v,
+                Err(x) => {
+                    failed += 1;
+                    if show {
+                        eprintln!("ctor noConfusion {}: {x:?}", e.m.st_ref().names.display(ind));
+                    }
+                    continue;
+                }
+            };
+            for (c, _, _) in ours {
+                let Some(stock) = e.m.env().get(c.name).cloned() else {
+                    missing += 1;
+                    continue;
+                };
+                let ok = c.lparams == stock.lparams
+                    && super::predef::dev::alpha_eq_levels(e, c.ty, stock.ty, &mut Default::default())
+                    && same_binders(e, c.ty, stock.ty)
+                    && matches!((c.value(), stock.value()), (Some(a), Some(b)) if super::predef::dev::alpha_eq_levels(e, a, b, &mut Default::default()));
+                if ok {
+                    same += 1;
+                } else {
+                    differ += 1;
+                    if show {
+                        eprintln!("ctor noConfusion {}: differs", e.m.st_ref().names.display(c.name));
+                        eprintln!("  ours:  {}", crate::pp::pp(&e.m, c.ty, 30));
+                        eprintln!("  stock: {}", crate::pp::pp(&e.m, stock.ty, 30));
+                        if let (Some(a), Some(b)) = (c.value(), stock.value()) {
+                            eprintln!("  ours  := {}", crate::pp::pp(&e.m, a, 30));
+                            eprintln!("  stock := {}", crate::pp::pp(&e.m, b, 30));
+                        }
+                    }
+                }
+            }
+        }
+        println!("constructor noConfusion: {same} same, {differ} differ, {failed} failed, {missing} missing");
     }
     for which in ["casesOn", "recOn", "ctorIdx", "noConfusionType", "noConfusion"] {
         let (mut same, mut differ, mut failed, mut absent) = (0, 0, 0, 0);

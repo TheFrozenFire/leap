@@ -361,6 +361,12 @@ impl<C: Core> Elab<C> {
             let k = nparams + nindices + 1;
             let rec = serde_json::json!({ "noConfusion": crate::run::name_json(&self.m.st_ref().names, n), "arity": 1 + 3 * k, "lhs": nparams + nindices + 1, "rhs": 2 * nparams + 2 * nindices + 2 });
             self.new_entries.push(rec);
+            for (c, arity, fields) in self.mk_no_confusion_ctors(ind)? {
+                let n = c.name;
+                self.add_derived(c, exported, &["reducible"])?;
+                let rec = serde_json::json!({ "noConfusion": crate::run::name_json(&self.m.st_ref().names, n), "arity": arity, "fields": fields });
+                self.new_entries.push(rec);
+            }
         }
         Ok(())
     }
