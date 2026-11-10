@@ -140,7 +140,7 @@ theorem CEnv.varOf_cells {m : Nat → Prop} {σ σ' : CEnv} (hv : σ' = σ ∨ C
 theorem CVal.Complete.rigidVar_ty {k : Nat} {A : CVal} (h : CVal.Complete W (.rigidVar k A)) :
     CVal.Complete W A := by
   cases h with
-  | rigid hA _ _ => exact hA
+  | rigid hA _ _ _ => exact hA
 
 theorem CVal.Complete.lam_cells {d b : Std.U32} {σ : CEnv} (h : CVal.Complete W (.lam d σ b)) :
     (∀ i, ClosureMentions W d b i → (σ.cell i).isSome) ∧

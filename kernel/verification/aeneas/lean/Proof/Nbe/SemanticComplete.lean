@@ -31,11 +31,12 @@ def Determinate (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (c : C
 /-- **Capture completeness**: every closure and λ-type body has the cells
 its terms mention, and those cells, spine arguments and head types are
 complete; the values among them (cells, spine arguments, a λ type's domain)
-are not λ types; a let-bound local's value term mentions no index. -/
+and the head types are not λ types; a let-bound local's value term mentions
+no index. -/
 inductive CVal.Complete (W : World) : CVal → Prop
-  | rigid {k ty es} : CVal.Complete W ty → (∀ a, CElim.app a ∈ es → CVal.Complete W a) →
+  | rigid {k ty es} : CVal.Complete W ty → ¬ ty.IsLamType → (∀ a, CElim.app a ∈ es → CVal.Complete W a) →
       (∀ a, CElim.app a ∈ es → ¬ a.IsLamType) → CVal.Complete W (.neutral (.rigid k ty) es)
-  | loc {id i ty v es} : CVal.Complete W ty → (∀ t, v = some t → ∀ j, ¬ Mentions W t j) →
+  | loc {id i ty v es} : CVal.Complete W ty → ¬ ty.IsLamType → (∀ t, v = some t → ∀ j, ¬ Mentions W t j) →
       (∀ a, CElim.app a ∈ es → CVal.Complete W a) → (∀ a, CElim.app a ∈ es → ¬ a.IsLamType) →
       CVal.Complete W (.neutral (.loc id i ty v) es)
   | const {n us c es} : (∀ a, CElim.app a ∈ es → CVal.Complete W a) →
@@ -205,8 +206,8 @@ theorem CVal.Complete.determinate {W : World} {R : Reading V} (hR : ReadingMatch
     (hLT : ∀ d σ b, CVal.Complete W (.lamType d σ b) → Determinate W R Δ θ (.lamType d σ b)) {c : CVal}
     (hc : CVal.Complete W c) : Determinate W R Δ θ c := by
   induction hc with
-  | rigid _ _ _ _ ih => exact spine_determinate _ _ ih
-  | loc _ _ _ _ _ ih => exact spine_determinate _ _ ih
+  | rigid _ _ _ _ _ ih => exact spine_determinate _ _ ih
+  | loc _ _ _ _ _ _ ih => exact spine_determinate _ _ ih
   | const _ _ ih => exact spine_determinate _ _ ih
   | lamType hd hdl hs hcells hcl => exact hLT _ _ _ (.lamType hd hdl hs hcells hcl)
   | sort => intro X Y hX hY; rw [hX.sort_inv, hY.sort_inv]

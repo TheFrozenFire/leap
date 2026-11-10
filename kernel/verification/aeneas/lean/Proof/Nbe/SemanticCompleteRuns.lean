@@ -31,9 +31,10 @@ def ElimsComplete (W : World) (es : List CElim) : Prop := ∀ a, CElim.app a ∈
 def EnvComplete (W : World) (m : Nat → Prop) (σ : CEnv) : Prop :=
   (∀ i, m i → (σ.cell i).isSome) ∧ ∀ i a, m i → σ.cell i = some a → ValComplete W a
 
-/-- The frame's local types are complete and its let values closed. -/
+/-- The frame's local types are complete and not λ types, and its let values
+closed. -/
 def FrameComplete (W : World) (Δ : Ctx) : Prop :=
-  ∀ i l, Δ.locals i = some l → CVal.Complete W l.ty ∧ ∀ t, l.value = some t → TermClosed W t
+  ∀ i l, Δ.locals i = some l → ValComplete W l.ty ∧ ∀ t, l.value = some t → TermClosed W t
 
 /-- The world's stored declaration terms evaluated under cell-free
 environments mention no index. -/
@@ -81,15 +82,15 @@ variable {W : World}
 theorem CVal.Complete.neutral_inv {h : CHead} {es : List CElim} (hc : CVal.Complete W (.neutral h es)) :
     CVal.Complete W (.neutral h []) ∧ ElimsComplete W es := by
   cases hc with
-  | rigid hty hes hnl => exact ⟨.rigid hty (by simp) (by simp), fun a ha => ⟨hes a ha, hnl a ha⟩⟩
-  | loc hty hv hes hnl => exact ⟨.loc hty hv (by simp) (by simp), fun a ha => ⟨hes a ha, hnl a ha⟩⟩
+  | rigid hty hl hes hnl => exact ⟨.rigid hty hl (by simp) (by simp), fun a ha => ⟨hes a ha, hnl a ha⟩⟩
+  | loc hty hl hv hes hnl => exact ⟨.loc hty hl hv (by simp) (by simp), fun a ha => ⟨hes a ha, hnl a ha⟩⟩
   | const hes hnl => exact ⟨.const (by simp) (by simp), fun a ha => ⟨hes a ha, hnl a ha⟩⟩
 
 theorem CVal.Complete.of_neutral {h : CHead} {es : List CElim} (hh : CVal.Complete W (.neutral h []))
     (hes : ElimsComplete W es) : CVal.Complete W (.neutral h es) := by
   cases hh with
-  | rigid hty _ _ => exact .rigid hty (fun a ha => (hes a ha).1) fun a ha => (hes a ha).2
-  | loc hty hv _ _ => exact .loc hty hv (fun a ha => (hes a ha).1) fun a ha => (hes a ha).2
+  | rigid hty hl _ _ => exact .rigid hty hl (fun a ha => (hes a ha).1) fun a ha => (hes a ha).2
+  | loc hty hl hv _ _ => exact .loc hty hl hv (fun a ha => (hes a ha).1) fun a ha => (hes a ha).2
   | const _ _ => exact .const (fun a ha => (hes a ha).1) fun a ha => (hes a ha).2
 
 /-- A variant is a λ type exactly when the code is. -/
@@ -102,18 +103,18 @@ shape, the captured cells and the head types. -/
 theorem CVal.Complete.tagVariant {c : CVal} (h : CVal.Complete W c) :
     ∀ {c'}, TagVariant W.ClassFits c c' → CVal.Complete W c' := by
   induction h with
-  | rigid hty _ hnl _ ihes =>
+  | rigid hty hl _ hnl _ ihes =>
     intro c' hv
     obtain ⟨_, _, rfl, hh, hs⟩ := hv.neutral_inv
     obtain rfl := hh.rigid_inv
-    refine .rigid hty (fun a' ha' => ?_) (fun a' ha' => ?_) <;> obtain ⟨a, ha, hva⟩ := hs.app_rev a' ha'
+    refine .rigid hty hl (fun a' ha' => ?_) (fun a' ha' => ?_) <;> obtain ⟨a, ha, hva⟩ := hs.app_rev a' ha'
     · exact ihes a ha hva
     · exact (TagVariant.isLamType_iff hva).not.mp (hnl a ha)
-  | loc hty hval _ hnl _ ihes =>
+  | loc hty hl hval _ hnl _ ihes =>
     intro c' hv
     obtain ⟨_, _, rfl, hh, hs⟩ := hv.neutral_inv
     obtain rfl := hh.loc_inv
-    refine .loc hty hval (fun a' ha' => ?_) (fun a' ha' => ?_) <;> obtain ⟨a, ha, hva⟩ := hs.app_rev a' ha'
+    refine .loc hty hl hval (fun a' ha' => ?_) (fun a' ha' => ?_) <;> obtain ⟨a, ha, hva⟩ := hs.app_rev a' ha'
     · exact ihes a ha hva
     · exact (TagVariant.isLamType_iff hva).not.mp (hnl a ha)
   | const _ hnl ihes =>
@@ -297,18 +298,18 @@ theorem ValComplete.native {op : nbe.NatOp} {x y : Nat} {r : CVal} (h : NativeRe
 
 theorem ValComplete.local {Δ : Ctx} {i : Nat} {l : LocalCode} (hΔ : FrameComplete W Δ)
     (hl : Δ.locals i = some l) : ValComplete W (l.code i) :=
-  ⟨.loc (hΔ i l hl).1 (fun t ht => (hΔ i l hl).2 t ht) (by simp) (by simp), fun h => h⟩
+  ⟨.loc (hΔ i l hl).1.1 (hΔ i l hl).1.2 (fun t ht => (hΔ i l hl).2 t ht) (by simp) (by simp), fun h => h⟩
 
 theorem CVal.Complete.loc_value {lid i : Nat} {ty : CVal} {value : Std.U32} {es : List CElim}
     (h : CVal.Complete W (.neutral (.loc lid i ty (some value)) es)) : TermClosed W value := by
   cases h with
-  | loc _ hv _ _ => exact hv value rfl
+  | loc _ _ hv _ _ => exact hv value rfl
 
 theorem CVal.Complete.head_ty {h : CHead} {ty : CVal} (hh : CVal.Complete W (.neutral h []))
     (hty : (∃ k, h = .rigid k ty) ∨ ∃ id i v, h = .loc id i ty v) : CVal.Complete W ty := by
   rcases hty with ⟨k, rfl⟩ | ⟨id, i, v, rfl⟩
-  · cases hh with | rigid hty _ _ => exact hty
-  · cases hh with | loc hty _ _ _ => exact hty
+  · cases hh with | rigid hty _ _ _ => exact hty
+  · cases hh with | loc hty _ _ _ _ => exact hty
 
 end Lemmas
 
