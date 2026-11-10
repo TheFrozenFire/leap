@@ -82,6 +82,7 @@ import Proof.Inductive.ConstructorTelescopeTyping
 import Proof.Inductive.ConstructorTypeChecking
 import Proof.Inductive.ConstructorTypeChecks
 import Proof.Inductive.ConstructorTypeProvenance
+import Proof.Inductive.ConstructorWhnfSupport
 import Proof.Inductive.DeclarationCheckingSequence
 import Proof.Inductive.DeclarationEffects
 import Proof.Inductive.DeclarationEnvironmentInvariant
@@ -103,6 +104,7 @@ import Proof.Inductive.ExecutableCertificates
 import Proof.Inductive.Expansion
 import Proof.Inductive.ExportLevel
 import Proof.Inductive.ExportLevelInvariant
+import Proof.Inductive.FamilyApplication
 import Proof.Inductive.FormerInstallation
 import Proof.Inductive.FrameAnnotations
 import Proof.Inductive.GenerateConstructorState
@@ -118,7 +120,9 @@ import Proof.Inductive.GenerationConstructorMetadata
 import Proof.Inductive.GenerationDeclarations
 import Proof.Inductive.GenerationFreshNames
 import Proof.Inductive.GenerationRecursorMetadata
+import Proof.Inductive.HasOccurrence
 import Proof.Inductive.HistoryBridge
+import Proof.Inductive.Independence
 import Proof.Inductive.IndependentPositive
 import Proof.Inductive.InductiveMetadataInstallation
 import Proof.Inductive.InputPreparationFrame
@@ -160,6 +164,7 @@ import Proof.Inductive.Needs
 import Proof.Inductive.Nested
 import Proof.Inductive.NestedPreparationFrame
 import Proof.Inductive.NodeEquality
+import Proof.Inductive.NodeScan
 import Proof.Inductive.OmittedRecursors
 import Proof.Inductive.Package
 import Proof.Inductive.PackageAssembly
@@ -170,6 +175,7 @@ import Proof.Inductive.ParameterTelescopeCount
 import Proof.Inductive.PhaseSourceIssuance
 import Proof.Inductive.PiOpeningIntegration
 import Proof.Inductive.PiOpeningInterface
+import Proof.Inductive.PositiveIndependence
 import Proof.Inductive.PreActivationCertificates
 import Proof.Inductive.PreActivationChecks
 import Proof.Inductive.ProvisionalConstructorMetadata
@@ -984,6 +990,7 @@ import Proof.Nbe.SemanticInst
 import Proof.Nbe.SemanticLeaf
 import Proof.Nbe.SemanticLemmas
 import Proof.Nbe.SemanticLiterals
+import Proof.Nbe.SemanticLocalSupport
 import Proof.Nbe.SemanticLocality
 import Proof.Nbe.SemanticObstruction
 import Proof.Nbe.SemanticReading
@@ -1064,6 +1071,7 @@ import Proof.Nbe.TracedRename
 import Proof.Nbe.TransportObstruction
 import Proof.Nbe.TypeDescriptorFootprintBT
 import Proof.Nbe.TypeLevelFootprintBT
+import Proof.Nbe.TypeObsRecorded
 import Proof.Nbe.TypedOrientation
 import Proof.Nbe.TypingBodies
 import Proof.Nbe.TypingCacheBT
