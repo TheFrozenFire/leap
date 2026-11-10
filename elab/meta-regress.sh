@@ -8,7 +8,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 corpus=$(cd "$1" && pwd)
 mkdir -p "$2"
 out=$(cd "$2" && pwd)
-SNAP=${SNAP:-$HOME/code/leap-scratch/snap}
+s=${SCRATCH:-$HOME/code/leap-scratch}
+SNAP=${SNAP:-$s/snap}
 (cd "$here" && cargo build --release -q --features lean-rt/rc-check --target-dir target/rc)
 (cd "$here/lean-meta" && lake build -q)
 fail=0
@@ -29,8 +30,8 @@ for l in open(src):
 open(dst, 'w').writelines(lines[n] for n in names)
 EOF
   LEAP_LEAN_PATH="$(cat "$corpus/$p-env/lean-path.txt"):$here/lean-meta/.lake/build/lib/lean" LEAP_LEAN_IMPORTS="$corpus/$p/imports.txt" \
-    systemd-run --user --scope -q -p MemoryMax=16G -E LEAP_LEAN_PATH -E LEAP_LEAN_IMPORTS \
-    "$here/target/rc/release/leap-elab" run "$SNAP/$p" "$d/corpus.jsonl" "$d" > "$d/run.log" 2>&1 || true
+    KERNEL_THREADS=${KERNEL_THREADS:-8} "$s/heavy-run" systemd-run --user --scope -q -p MemoryMax=24G -E LEAP_LEAN_PATH -E LEAP_LEAN_IMPORTS -E KERNEL_THREADS \
+    "$here/target/rc/release/leap-elab" run "$SNAP/$p" "$d/corpus.jsonl" "$corpus/$p-env/export.ndjson" "$d" > "$d/run.log" 2>&1 || true
   ok=$(python3 -c 'import json, sys; print(sum(json.loads(l)["ok"] for l in open(sys.argv[1])))' "$d/elab.jsonl" 2>/dev/null || echo 0)
   total=$(echo "$decls" | wc -w)
   if [ "$ok" = "$total" ]; then echo "ok   $p $decls"; else echo "FAIL $p $decls ($ok of $total, $d/run.log)"; fail=1; fi

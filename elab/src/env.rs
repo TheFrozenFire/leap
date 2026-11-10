@@ -185,6 +185,14 @@ impl Env {
     pub fn len(&self) -> usize {
         self.consts.len()
     }
+    /// The constants from the `i`-th on, in the order they were added.
+    pub fn since(&self, i: usize) -> &[Const] {
+        &self.consts[i..]
+    }
+    /// Drop the constant named `n` from the index: `get` no longer finds it, and a constant of its name may be added.
+    pub fn forget(&mut self, n: Name) {
+        self.index.set(n.0 as usize, u32::MAX);
+    }
     #[inline]
     pub fn get(&self, n: Name) -> Option<&Const> {
         self.get_indexed(n).map(|(_, c)| c)

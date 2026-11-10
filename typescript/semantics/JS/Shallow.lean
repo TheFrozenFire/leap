@@ -18,8 +18,11 @@ import JS.Shallow.Pair
 import JS.Shallow.ForOfPairs
 import JS.Shallow.Hoare
 import JS.Shallow.Class
+import JS.Shallow.PairField
 import JS.Shallow.ReadOnly
 import JS.Shallow.Ctor
+import JS.Shallow.CtorLink
+import JS.Shallow.InstVar
 import JS.Shallow.Callback
 import JS.Shallow.Closure
 import JS.Shallow.Nested
@@ -59,7 +62,10 @@ turn a simulation of a function body into a statement about calls of the functio
 `JS.Shallow.Hoare` gives the rules for loop invariants over the models. `JS.Shallow.Callback`
 specifies function values by `Callback` hypotheses and links the methods of arrays that call them
 to their built-ins; `JS.Shallow.Closure` creates and calls arrow functions and gives the judgments
-of expressions with function values.
+of expressions with function values. `JS.Shallow.Class`, `JS.Shallow.Inst` and `JS.Shallow.PairField`
+link the methods of classes over their instances (`link_method`), `JS.Shallow.CtorLink` their
+constructors (`construct_assigns`), and `JS.Shallow.InstVar` the variables holding instances
+(`sim_declNew`).
 
 `parse/verify.ts` generates, per function, the state, the model, a proof term of the body's
 `Sims` judgment from these lemmas, the model as a function of the arguments, its link theorem,

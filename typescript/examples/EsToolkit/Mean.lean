@@ -25,7 +25,7 @@ theorem mean_empty {realm s : State} {menv smenv : EnvLoc} {meanL sumL numsL : L
     (hw : World s) (hr : World realm) (hx : Extends realm s) (henv : mean_Env s menv realm meanL smenv sumL)
     (ha : (Shape.toS (#[] : Array JS.Number)).Holds s numsL) (hl : realm.objs.size ≤ numsL) :
     ∃ r : JS.Number, r.isNaN = true ∧ Total (callFunction · (.object meanL) .undefined [.object numsL])
-      (CallPost s realm [] (fun v st' => Ret.rel s [numsL] r v st') False s.host) s := by
+      (CallPost s realm [] [] (fun v st' => Ret.rel s [numsL] r v st') False s.host) s := by
   obtain ⟨r, hm, hn⟩ := mean_spec #[] (by decide)
   exact ⟨r, by simpa using hn, mean_link hm s numsL hw hr hx henv ha hl⟩
 

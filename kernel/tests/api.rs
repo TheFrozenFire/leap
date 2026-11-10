@@ -128,6 +128,86 @@ fn unsafe_inductive_signatures_survive_snapshots_and_reject_safe_uses() {
 }
 
 #[test]
+fn unsafe_and_partial_entries_keep_their_flags_and_identity_in_snapshots() {
+    let export = Export(std::env::temp_dir().join(format!(
+        "leap-uninterpreted-api-{}.ndjson",
+        std::process::id()
+    )));
+    std::fs::write(&export.0, b"uninterpreted entries fixture").unwrap();
+    let mut input = Input::new(NonZeroUsize::MIN);
+    let prop = input.t.node(Node::Sort(0));
+    let one = input.t.succ(0);
+    let value = input.t.node(Node::Sort(one));
+    let mut declarations = Vec::new();
+    for (variant, text) in ["UnsafeAxiom", "UnsafeOpaque", "UnsafeDef", "PartialDef"]
+        .iter()
+        .enumerate()
+    {
+        let name = input.env.str_name(0, text);
+        let signature = Signature {
+            name,
+            params: vec![],
+            ty: prop,
+        };
+        let declaration = match variant {
+            0 => Declaration::Axiom {
+                signature,
+                unsafe_: true,
+            },
+            1 => Declaration::Opaque {
+                signature,
+                value,
+                unsafe_: true,
+            },
+            _ => Declaration::Definition {
+                signature,
+                value,
+                hints: Hints::Abbrev,
+                safety: if variant == 2 {
+                    Safety::Unsafe
+                } else {
+                    Safety::Partial
+                },
+            },
+        };
+        input.declare(declaration.clone()).unwrap();
+        declarations.push((name, declaration));
+    }
+    input.flush().unwrap();
+    snapshot::write(&input, &export.0).unwrap();
+    let mut loaded = snapshot::load(&export.0, NonZeroUsize::MIN).unwrap();
+    for (variant, (name, declaration)) in declarations.into_iter().enumerate() {
+        let d = loaded.env.get(name).unwrap();
+        assert_eq!((d.unsafe_, d.partial), (variant != 3, variant == 3));
+        loaded.declare(declaration).unwrap();
+        assert_eq!(loaded.count, 4, "erased opaque identity survives loading");
+        let checkpoint = loaded.checkpoint().unwrap();
+        let value = loaded.t.constant(name, &[]);
+        let copy = loaded.env.str_name(name, "safeCopy");
+        loaded
+            .declare(Declaration::Definition {
+                signature: Signature {
+                    name: copy,
+                    params: vec![],
+                    ty: prop,
+                },
+                value,
+                hints: Hints::Abbrev,
+                safety: Safety::Safe,
+            })
+            .unwrap();
+        assert!(
+            loaded
+                .flush()
+                .unwrap_err()
+                .to_string()
+                .contains("unsafe or partial constant")
+        );
+        loaded.rollback(checkpoint).unwrap();
+    }
+}
+
+#[test]
 fn generated_recursors_are_readable_through_public_handles() {
     let mut input = Input::new(NonZeroUsize::MIN);
     let unit = input.env.str_name(0, "Unit'");

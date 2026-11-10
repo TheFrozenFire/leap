@@ -1,3 +1,4 @@
+import JS.Shallow.Closure
 import JS.Shallow.Construct
 
 /-!
@@ -6,7 +7,7 @@ import JS.Shallow.Construct
 `new Array(n).fill(v).map(() => new Array(m).fill(w))` allocates an array of `n` new arrays, each
 of `m` copies of `w`: `map` calls the arrow function once per element, and each call evaluates
 the arrow's body in a new function environment record that binds nothing, in front of the
-environment the arrow was created in.
+environment the arrow was created in (`callFunction_arrowFunction`).
 -/
 
 namespace JS.Shallow
@@ -39,61 +40,6 @@ theorem thisValueP_empty {s : State} {f env : EnvLoc} {r : EnvRec} (hr : s.env? 
   rw [thisBindingP_eq]
   simp [hr, ht, ho, hlt]
 
-/-! ## Arrow functions -/
-
-/-- The closure of an arrow function created in `env`. -/
-def arrowClosure (f : Function) (env : EnvLoc) : Closure :=
-  { code := .function f, env, kind := .arrow, homeObject := none }
-
-/-- The function object of an arrow function without parameters or name, created in `env`. -/
-def arrowObj (p : Loc) (f : Function) (env : EnvLoc) : Obj :=
-  { kind := .closure (arrowClosure f env), proto := some p,
-    props := [(.string lengthKey, .data (.number (.ofNat 0)) false false true),
-      (.string (ofString "name"), .data (.string (ofString "")) false false true)] }
-
-/-- The function environment record of a call of an arrow function created in `env`. -/
-def arrowEnv (env : EnvLoc) : EnvRec := { outer := some env, thisBinding := none }
-
-section arrows
-
-variable {s : State} {env : EnvLoc}
-
-theorem converges_arrow {body : List Stmt} :
-    Converges (evalExpr · env (.function (.mk none [] none body .arrow))) s
-      (.ok (.object s.objs.size), { s with
-        objs := s.objs.push (arrowObj s.intrinsics.functionPrototype (.mk none [] none body .arrow) env) }) := by
-  refine Converges.of_succ (Converges.of_forall fun _ => ?_)
-  simp [evalExpr, makeFunctionExpression, makeClosure, ordinaryFunctionCreate, functionPrototypeOf, intrinsics,
-    run_bind, expectedArgumentCount, Function.nameOr, arrowObj, arrowClosure]
-  rw [run_map, run_allocObj]
-
-/-- A call of an arrow function without parameters whose body is `return e`: `e` evaluates in a
-new function environment record that binds nothing, in front of the closure's environment. -/
-theorem callFunction_arrow {l : Loc} {thisV : Value} {args : List Value} {Q : Post Value}
-    {p : Loc} {e : Expr} (ho : s.obj? l = some (arrowObj p (.mk none [] none [.return (some e)] .arrow) env))
-    (h : Total (evalExpr · s.envs.size e) Q { s with envs := s.envs.push (arrowEnv env) }) :
-    Total (callFunction · (.object l) thisV args) Q s := by
-  apply Total.of_succ
-  conv => enter [1, k]; simp only [callFunction]
-  refine Total.bind_run (fun _ => run_getObj ho) ?_
-  simp only [arrowObj, arrowClosure, newFunctionEnv, Bool.false_eq_true, ↓reduceIte]
-  refine Total.bind_step (fun _ => run_allocEnv _) ?_
-  apply Total.of_succ
-  conv => enter [1, k]; simp only [evalBody]
-  apply Total.of_succ
-  conv => enter [1, k]; simp only [instantiateFunction]
-  apply Total.of_succ
-  have hb : Total (evalStmts · s.envs.size [.return (some e)]) (StmtPost.ofCall Q).post
-      { s with envs := s.envs.push (arrowEnv env) } :=
-    evalStmts_cons (evalStmt_labeled (evalLabeled_return (Total.mono h (fun _ _ hq => hq) (fun _ _ hq => hq))))
-  simp only [arrowEnv] at hb
-  simp [varNames, varNames.stmt, lexicalNames, functionDecls, instantiateLexical, bindParams]
-  apply Total.bind
-  refine Total.mono hb.succ.succ (fun cpl s1 hc => ?_) (fun _ _ h => h)
-  cases cpl <;> exact Total.pure hc
-
-end arrows
-
 /-! ## `map` -/
 
 /-- A `for` loop over consecutive numbers whose iterations converge, each keeping an invariant
@@ -116,10 +62,6 @@ theorem converges_forIn_inv {β : Type} (body : Nat → Nat → β → M (ForInS
     exact hc1.bind_ok (d := fun k r => match r with
       | .done b => pure b
       | .yield b => forIn (List.range' (a + 1) m) b (body k)) hc2
-
-set_option maxRecDepth 100000 in
-theorem findBuiltin_map :
-    findBuiltin "Array.prototype.map" = some { name := "Array.prototype.map", call := fun _ => iterate "map" } := rfl
 
 /-- `a.map(f)` on a dense array `a` at `o` of `vals` whose callback calls converge, with an
 invariant over the calls: a new array of the mapped values, at the next location, after the
@@ -216,9 +158,18 @@ def SimNest {α : Type} [Nested α] (Δ : Fn ν) (scs : List (Scope ν)) (e : Ex
       Nested.ArrAt st' l a ∧ st.objs.size ≤ l ∧ (∀ m ∈ Nested.innerAt st' l a, st.objs.size ≤ m) ∧
       (l :: Nested.innerAt st' l a).Nodup, fun _ _ => False⟩ st
 
+/-- The body of the arrow function `() => new Array(m).fill(w)`. -/
+def rowBody (isNew : Bool) (eM eW : Expr) : List Stmt :=
+  [.return (some (.call (.member (arrayCtorExpr isNew eM) "fill") [.expr eW]))]
+
 /-- The arrow function `() => new Array(m).fill(w)`. -/
-def rowFn (isNew : Bool) (eM eW : Expr) : Function :=
-  .mk none [] none [.return (some (.call (.member (arrayCtorExpr isNew eM) "fill") [.expr eW]))] .arrow
+def rowFn (isNew : Bool) (eM eW : Expr) : Function := .mk none [] none (rowBody isNew eM eW) .arrow
+
+theorem arrowFunction_row (isNew : Bool) (eM eW : Expr) (E : EnvLoc) :
+    ArrowFunction { code := .function (rowFn isNew eM eW), env := E, kind := .arrow, homeObject := none } []
+      (rowBody isNew eM eW) :=
+  ⟨rfl, ⟨none, rfl⟩, by simp [rowBody, varNames, varNames.stmt], by simp [rowBody, functionDecls],
+    by simp [rowBody, lexicalNames], by simp [rowBody, lexicalNames]⟩
 
 /-- `new Array(n).fill(v).map(() => new Array(m).fill(w))`, also with `Array(…)`: `n` new arrays of
 `m` copies of `w`. -/
@@ -272,26 +223,18 @@ theorem simNest_fillMap {α α₀ : Type} [Prim α] [Enc α₀] {ao : Loc} (hA :
     hd0 hn' (key := .string (ofString "map")) (by decide) (by decide) hap0 (hmap.extend hx0.kept)
   refine evalExpr_call_member_conv hconvX hf ?_
   -- the arrow function
-  have hfp : s0.intrinsics.functionPrototype < s0.objs.size := hw0.realm.functionPrototype
-  have hcwf : ObjWF { s0 with objs := s0.objs.push (arrowObj s0.intrinsics.functionPrototype (rowFn isNewRow eM eW) E) }
-      s0.objs.size (arrowObj s0.intrinsics.functionPrototype (rowFn isNewRow eM eW) E) := by
-    refine ⟨fun q hq => by simp [arrowObj] at hq; subst hq; exact hfp, fun kp hkp => ?_, ?_⟩
-    · simp [arrowObj] at hkp; rcases hkp with rfl | rfl <;> simp [Property.Valid, Value.Valid]
-    · exact ⟨by simp only [arrowClosure]; exact Nat.lt_of_lt_of_le hE hx0.envs_size, by simp [arrowClosure],
-        by simp [arrowClosure]⟩
-  have hw1 := hw0.pushObj hcwf
-  have hx1 : Extends s0 { s0 with objs := s0.objs.push (arrowObj s0.intrinsics.functionPrototype (rowFn isNewRow eM eW) E) } :=
+  have hw1 := World.pushArrow (f := rowFn isNewRow eM eW) hw0 (Nat.lt_of_lt_of_le hE hx0.envs_size)
+  have hx1 : Extends s0 { s0 with objs := s0.objs.push (arrowFunctionObj (rowFn isNewRow eM eW) E s0.intrinsics.functionPrototype) } :=
     Extends.pushObj _
-  generalize hs1 : ({ s0 with objs := s0.objs.push (arrowObj s0.intrinsics.functionPrototype (rowFn isNewRow eM eW) E) } : State) = s1 at hw1 hx1
-  have hlc : s1.obj? s0.objs.size = some (arrowObj s0.intrinsics.functionPrototype (rowFn isNewRow eM eW) E) := by
+  generalize hs1 : ({ s0 with objs := s0.objs.push (arrowFunctionObj (rowFn isNewRow eM eW) E s0.intrinsics.functionPrototype) } : State) = s1 at hw1 hx1
+  have hlc : s1.obj? s0.objs.size = some (arrowFunctionObj (rowFn isNewRow eM eW) E s0.intrinsics.functionPrototype) := by
     rw [← hs1]; simp
   have harg : Converges (evalArgs · E [.expr (.function (rowFn isNewRow eM eW))]) s0 (.ok [.object s0.objs.size], s1) := by
     rw [← hs1]
-    exact Converges.of_total_ok (evalArgs_total (evalElems_expr (Total.of_converges converges_arrow
-      (evalElems_nil ⟨rfl, rfl⟩))))
+    exact Converges.of_total_ok (evalArgs_total (evalElems_expr (evalExpr_arrow (evalElems_nil ⟨rfl, rfl⟩))))
   have hfo1 : s1.obj? f = some fo := (hx1.obj f (lt_of_obj? hfo)).trans hfo
   refine Total.of_converges harg ⟨⟨f, fo, rfl, hfo1, .inr ⟨_, hk⟩⟩, ?_⟩
-  refine callFunction_builtin hfo1 hk findBuiltin_map ?_
+  refine callFunction_builtin hfo1 hk findBuiltin_array_map ?_
   show Total (fun k => iterate "map" (callFunction k) (.object st.objs.size) [.object s0.objs.size]) _ s1
   have hd1 : DenseArray s1 st.objs.size (List.replicate n.toNat (Enc.enc v0)) := DenseArray.kept hx1.kept hd0
   have hcb1 : Callable s1 (.object s0.objs.size) := ⟨_, _, rfl, hlc, .inl ⟨_, rfl⟩⟩
@@ -328,13 +271,13 @@ theorem simNest_fillMap {α α₀ : Type} [Prim α] [Enc α₀] {ao : Loc} (hA :
     have hxst : Extends st t := hxs1.trans hxt
     have hintt : t.intrinsics = st.intrinsics := hxst.intrinsics
     have hEt : E < t.envs.size := Nat.lt_of_lt_of_le hE hxst.envs_size
-    have hwf_env : EnvWF t t.envs.size (arrowEnv E) :=
-      ⟨fun o ho => by simp [arrowEnv] at ho; subst ho; exact hEt, by simp [arrowEnv], by simp [arrowEnv]⟩
+    have hwf_env : EnvWF t t.envs.size ({ outer := some E } : EnvRec) :=
+      ⟨fun o ho => by simp at ho; subst ho; exact hEt, by simp, by simp⟩
     have hwt1 := hwt.pushEnv hwf_env
-    have hxt1 : Extends t { t with envs := t.envs.push (arrowEnv E) } := Extends.pushEnv _
-    generalize ht1 : ({ t with envs := t.envs.push (arrowEnv E) } : State) = t1 at hwt1 hxt1
+    have hxt1 : Extends t { t with envs := t.envs.push ({ outer := some E } : EnvRec) } := Extends.pushEnv _
+    generalize ht1 : ({ t with envs := t.envs.push ({ outer := some E } : EnvRec) } : State) = t1 at hwt1 hxt1
     have hrT1 := hr.extend hwt1 (hxst.trans hxt1) (by rw [← ht1]; exact hht.trans hs1h)
-    have hlook1 : t1.env? t.envs.size = some (arrowEnv E) := by rw [← ht1]; simp
+    have hlook1 : t1.env? t.envs.size = some ({ outer := some E } : EnvRec) := by rw [← ht1]; simp
     have hempty1 : ∀ x, lookupVar t1 t.envs.size x = lookupVar t1 E x :=
       lookupVar_empty hlook1 rfl rfl rfl hEt
     obtain ⟨hA1, hRr1⟩ := hrT1.arrayRealm hA hn
@@ -345,16 +288,20 @@ theorem simNest_fillMap {α α₀ : Type} [Prim α] [Enc α₀] {ao : Loc} (hA :
     have hrT2 := hrT1.extend hwt2 (Extends.pushObj (s := t1) (arrayPrefix t1.intrinsics.arrayPrototype m.toNat [])) rfl
     obtain ⟨evW, -⟩ := hW L E es s _ w hrT2 hwv
     have hlook2 : ({ t1 with objs := t1.objs.push (arrayPrefix t1.intrinsics.arrayPrototype m.toNat []) } : State).env?
-        t.envs.size = some (arrowEnv E) := hlook1
+        t.envs.size = some ({ outer := some E } : EnvRec) := hlook1
     have hconvR := converges_fill hr.realmWorld (hr.realm.trans (hxst.trans hxt1)) hwt1 (isNew := isNewRow)
       (env := t.envs.size) (eN := eM) (eV := eW) (by rw [hempty1]; exact hA1) hRr1
       (by rw [evalP_congr_env hempty1 (thisValueP_empty hlook1 rfl rfl hEt), evM, hkeyM]) (by omega)
       (by rw [evalP_congr_env (lookupVar_empty hlook2 rfl rfl rfl hEt) (thisValueP_empty hlook2 rfl rfl hEt), evW]) (Prim.valid w _)
-    have hlct : t.obj? s0.objs.size = some (arrowObj s0.intrinsics.functionPrototype (rowFn isNewRow eM eW) E) :=
+    have hlct : t.obj? s0.objs.size = some (arrowFunctionObj (rowFn isNewRow eM eW) E s0.intrinsics.functionPrototype) :=
       (hxt.obj _ (lt_of_obj? hlc)).trans hlc
-    have hcall := Converges.of_total_ok (callFunction_arrow (thisV := .undefined)
-      (args := [vals[i], Builtins.Array.num i, .object st.objs.size]) hlct
-      (by rw [ht1]; exact Total.of_converges hconvR ⟨rfl, rfl⟩))
+    have hcall := Converges.of_total_ok (callFunction_arrowFunction (thisV := .undefined)
+      (args := [vals[i], Builtins.Array.num i, .object st.objs.size]) hlct rfl (arrowFunction_row isNewRow eM eW E)
+      (by
+        simp only [arrowEnvRec, paramBindings, rowBody, lexicalNames, List.flatMap_cons, List.flatMap_nil,
+          List.append_nil, List.map_nil]
+        rw [ht1]
+        exact evalStmts_cons (evalStmt_labeled (evalLabeled_return (Total.of_converges hconvR ⟨rfl, rfl⟩)))))
     have ht1sz : t1.objs.size = t.objs.size := by rw [← ht1]
     have ht1int : t1.intrinsics = t.intrinsics := by rw [← ht1]
     refine ⟨_, by rw [show mapped i = .object t.objs.size by simp [mapped, hsz], ← ht1sz]; exact hcall, ?_, ?_, ?_⟩
@@ -381,7 +328,7 @@ theorem simNest_fillMap {α α₀ : Type} [Prim α] [Enc α₀] {ao : Loc} (hA :
       obtain ⟨hwF, hxF⟩ := World.setObj hr.realmWorld (hr.realm.trans ((hxst.trans hxt1).trans hxt3)) hwt3.cells
         (Nat.le_trans hr.realm.objs_size hxs1.objs_size) hwfR
       refine ⟨hwF, ((hxt.trans hxt1).trans hxt3).setObj (Nat.le_refl _) _, by rw [← ht3, ← ht1]; exact hht,
-        by simp [ht3sz]; omega, fun j hj => ?_, ?_⟩
+        by simp; omega, fun j hj => ?_, ?_⟩
       · have hne : s1.objs.size ≠ R + 1 + j := by show s1.objs.size ≠ s1.objs.size + 1 + j; omega
         simp only [obj?_setObj, hne, ↓reduceIte]
         by_cases hji : j = i
@@ -437,7 +384,8 @@ theorem updL_self [DecidableEq ν] (L : ν → Loc) (x : ν) (l : Loc) : updL L 
 arrays that `e` allocates. -/
 theorem sim_declNest {ρ α : Type} [Ret ρ] [Nested α] [DecidableEq ν] {kind : DeclKind} (hk : kind ≠ .var)
     {sc : Scope ν} {sl : Slot ν} (hsl : sl ∈ sc) (hun : sl.init = false) {e : Expr} {f : σ → Option (Array α)}
-    (he : SimNest Δ (sc :: scs) e f) (hpin : sl.var ∉ Δ.pins.map Prod.fst)
+    (he : SimNest Δ (sc :: scs) e f) (hpin : sl.var ∉ Δ.pins.map Prod.fst) (hfv : sl.var ∉ Δ.frozenVars)
+    (hfz : ∀ (a : Array α) st l, Nested.frozenAt st l a = [])
     (upd : σ → Array α → σ) (hval : ∀ s a, Vars.val (upd s a) sl.var = .nest (Nest.of a))
     (hother : ∀ s a y, y ≠ sl.var → Vars.val (upd s a) y = Vars.val s y)
     (hrand : ∀ s a, Vars.rand (upd s a) = Vars.rand s)
@@ -470,7 +418,7 @@ theorem sim_declNest {ρ α : Type} [Ret ρ] [Nested α] [DecidableEq ν] {kind 
         Δ.realm.objs.size ≤ updL L sl.var l sl.var ∧
         (sl.var ∈ Δ.writable → Δ.s₀.objs.size ≤ updL L sl.var l sl.var ∨
           updL L sl.var l sl.var ∈ Δ.owned) ∧
-        (Δ.s₀.objs.size ≤ updL L sl.var l sl.var ∨
+        (sl.var ∉ Δ.frozenVars → Δ.s₀.objs.size ≤ updL L sl.var l sl.var ∨
           updL L sl.var l sl.var ∈ Δ.pins.map Prod.snd) ∧
         (∀ y, Live (sc :: scs) y → (Vars.val s y).isObj = true → (sl.var ∈ Δ.writable ∨ y ∈ Δ.writable) →
           L y ≠ updL L sl.var l sl.var) ∧
@@ -479,7 +427,7 @@ theorem sim_declNest {ρ α : Type} [Ret ρ] [Nested α] [DecidableEq ν] {kind 
         (∀ y, LiveR Δ (sc :: scs) y → updL L sl.var l sl.var ∉ (Vars.val s y).fieldLocs st1 (L y)) := by
     intro _
     rw [hLx, hval]
-    refine ⟨hd, by have := hr.realm.objs_size; omega, fun _ => .inl (by omega), .inl (by omega), ?_, ?_, ?_, ?_⟩
+    refine ⟨hd, by have := hr.realm.objs_size; omega, fun _ => .inl (by omega), fun _ => .inl (by omega), ?_, ?_, ?_, ?_⟩
     · intro y hy hoy _ e
       exact absurd e (Nat.ne_of_lt (Nat.lt_of_lt_of_le (hold y hy hoy).1 hfr))
     · intro _ p hp e
@@ -495,7 +443,12 @@ theorem sim_declNest {ρ α : Type} [Ret ρ] [Nested α] [DecidableEq ν] {kind 
       NestNew Δ L (sc :: scs) s st1 sl.var (Vars.val (upd s a) sl.var) (updL L sl.var l sl.var) := by
     intro _
     rw [NestNew, hval, hLx]
-    refine ⟨fun y hy hoy _ hm => ?_, fun m hm => ?_, fun _ => hnd⟩
+    refine ⟨fun y hy hoy _ hm => ?_, fun m hm => ?_, fun _ => hnd, fun y hy m hm hm' => ?_⟩
+    rotate_left 2
+    · rw [hr.fieldLocs_eq hx1.obj hy] at hm
+      have := hr.fieldLocs_lt hy hm
+      have := hinr m hm'
+      lomega
     · exact absurd ((hold y hy hoy).2 l hm) (Nat.not_lt.2 hfr)
     · have hm' := hinr m hm
       refine ⟨by have := hr.realm.objs_size; omega, fun _ => ⟨by omega, fun p hp e => ?_⟩, fun y hy hoy _ => ?_⟩
@@ -507,7 +460,20 @@ theorem sim_declNest {ρ α : Type} [Ret ρ] [Nested α] [DecidableEq ν] {kind 
       rw [hLx, SVal.enc_obj hobj']
       obtain ⟨_, h⟩ := Nested.arrAt_dense hd l (List.mem_cons_self ..)
       exact lt_of_obj? h)
-    (by rw [hval]; trivial) (fun fs => by rw [hval]; intro h; cases h) hprem hnest (.inl hpin)
+    (by rw [hval]; trivial) (fun fs h => by rw [hval] at h; cases h) hprem hnest
+    (fun _ => ⟨fun m hm => by
+        rcases hm with ⟨hm, -⟩ | hm
+        · exact absurd hm hfv
+        · rw [hval] at hm; simp [SVal.frozen, Nest.of, hfz] at hm,
+      fun _ y hy m hm => by
+        have hm' : FrozenAt Δ L s st y m := by
+          unfold FrozenAt at hm ⊢
+          rwa [(hr.deps_eq hx1.obj hx1.intrinsics hy).2.1] at hm
+        have hlt := hr.frozenAt_lt hy hm'
+        rw [hLx, hval]
+        exact ⟨fun e => absurd (e ▸ hfr) (Nat.not_le.2 hlt), fun hin => absurd (hinr m hin) (Nat.not_le.2 hlt),
+          by simp [SVal.fieldLocs]⟩⟩)
+    (.inl hpin)
   rw [SVal.enc_obj hobj', hLx] at hr'
   exact bindPattern_ident hrE hlk (evalDecls_nil ⟨_, hr'⟩)
 
