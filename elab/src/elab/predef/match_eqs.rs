@@ -249,7 +249,7 @@ impl<C: Core> Elab<C> {
             if self.m.find(*n).is_some() {
                 continue;
             }
-            self.add_realized(Const { name: *n, lparams: c.lparams.clone(), ty: t, kind: Kind::Axiom, unsafe_: false });
+            self.add_match_eqn(*n, c.lparams.clone(), t)?;
         }
         // Without overlaps or named patterns the matcher is its own splitter.
         let np = self.m.n("namedPattern");
@@ -266,7 +266,7 @@ impl<C: Core> Elab<C> {
             return Ok(MatchEqns { eqn_names, splitter, splitter_info, splitter_type: c.ty });
         }
         let value = self.cnst(m, &us);
-        self.add_realized(Const { name: splitter, lparams: c.lparams.clone(), ty: c.ty, kind: Kind::Def { value, hints: crate::env::Hints::Abbrev }, unsafe_: false });
+        self.add_realized_const(Const { name: splitter, lparams: c.lparams.clone(), ty: c.ty, kind: Kind::Def { value, hints: crate::env::Hints::Abbrev }, unsafe_: false })?;
         Ok(MatchEqns { eqn_names, splitter, splitter_info, splitter_type: c.ty })
     }
 

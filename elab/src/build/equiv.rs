@@ -350,7 +350,10 @@ pub fn show_difference(stock: &[u8], ours: &[u8], name: &str, depth: u32) -> Str
     let head = format!("stock {{{}}} : {}\nours  {{{}}} : {}\n", lps(a), show_expr(&st, a.ty, depth), lps(b), show_expr(&st, b.ty, depth));
     match first_difference(&st, x, y) {
         Some((p, q)) => format!("{head}stock: {}\nours:  {}", show_expr(&st, p, depth), show_expr(&st, q, depth)),
-        None => format!("{head}no difference up to hygienic names"),
+        None => match value(a) {
+            Some(v) => format!("{head}value {}\nno difference up to hygienic names", show_expr(&st, v, depth)),
+            None => format!("{head}no difference up to hygienic names"),
+        },
     }
 }
 
