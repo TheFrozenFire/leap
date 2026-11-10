@@ -217,6 +217,7 @@ impl<C: Core> Elab<C> {
             self.m.set_hidden(&[]);
             self.instance_command(c, name)?;
         }
+        self.implicit_defeq(c, name)?;
         // The declaration's attributes, after `addDecl` (Lean's `applyAttributes`).
         let attrs: Vec<Syntax> = if mods.arg(1).nargs() > 0 { mods.arg(1).arg(0).arg(1).args().to_vec() } else { Vec::new() };
         for a in attrs.iter().filter(|a| a.atom_val().is_none()) {
@@ -518,6 +519,8 @@ impl<C: Core> Elab<C> {
             "implicit_reducible" => (crate::info::Red::ImplicitReducible, "implicitReducible"),
             "instance" => return self.instance_attr(decl, inst),
             "default_instance" => return self.default_instance_attr(decl, inst),
+            "simp" => return self.simp_attr(decl, inst),
+            "defeq" => return self.defeq_attr(decl),
             _ => return err(format!("attribute not supported: {name}")),
         };
         if local {
