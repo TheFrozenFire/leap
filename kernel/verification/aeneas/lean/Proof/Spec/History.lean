@@ -360,8 +360,8 @@ inductive SourceKindInstalled : SourceKind → SourceKind → Prop
         (.recursorK np ni nm minors rules k (some parent))
 
 /-- A runtime constant-use guard with its declaration reading. Flag agreement relates the checked lookup to every retained history entry at that structural name; it is supplied by snapshot coverage, name uniqueness and declaration persistence. -/
-structure GuardedUse (history : DeclHistory) (name : ConLeche.Name) where
-  present : Installed history name
+structure GuardedUse (history : DeclHistory) (constantName : ConLeche.Name) where
+  present : Installed history constantName
   engine : nbe.Engine
   handle : U32
   levels : nbe.List
@@ -369,9 +369,10 @@ structure GuardedUse (history : DeclHistory) (name : ConLeche.Name) where
   decl : env.Decl
   view : nbe.View
   viewCall : nbe.Engine.view engine = ok view
+  named : CNameReads view.env handle constantName
   lookup : nbe.View.decl view handle = ok (.Ok decl)
   checked : nbe.Engine.check_constant engine handle levels = ok (.Ok (), after)
-  flags : ∀ entry ∈ history.installed, entry.declaration.name = name →
+  flags : ∀ entry ∈ history.installed, entry.declaration.name = constantName →
     decl.unsafe_ = entry.declaration.unsafeFlag ∧ decl.partial = entry.declaration.partialFlag
 
 /-- Every dependency of a safe installed name has successful constant-use safety evidence. Intrinsic literal and package dependencies use the installer's canonical package certificates. -/
@@ -437,7 +438,7 @@ def PlainInputReads (before : parse.Input) (decl : env.Decl) (value : Option U32
   decl.unsafe_ = source.unsafeFlag ∧ decl.partial = source.partialFlag
 
 /-- A flagged plain entry is structurally checked and installed by the actual shared declaration path, without a typing certificate. Its snapshots retain the precise before/after prefix and its queue is unchanged. -/
-structure UninterpretedInstalled (prefix : DeclHistory) (entry : HistoryEntry) (source : SourceDecl) where
+structure UninterpretedInstalled (priorHistory : DeclHistory) (entry : HistoryEntry) (source : SourceDecl) where
   before : parse.Input
   after : parse.Input
   decl : env.Decl
@@ -451,27 +452,29 @@ structure UninterpretedInstalled (prefix : DeclHistory) (entry : HistoryEntry) (
     (match decl.kind with | .Definition .. => some decl.name | _ => none) = ok (.Ok ())
   installed : parse.Input.declaration before decl value theoremFlag = ok (.Ok (), after)
   queue : after.jobs = before.jobs
-  inputSnapshot : HistorySnapshot prefix before.t before.env
-  outputSnapshot : HistorySnapshot (prefix ++ [entry]) after.t after.env
+  inputSnapshot : HistorySnapshot priorHistory before.t before.env
+  outputSnapshot : HistorySnapshot (priorHistory ++ [entry]) after.t after.env
 
 /-- Safe plain entries retain actual typing certificates. Flagged plain entries retain structural installation evidence. Package checks keep their synchronous generated executions. -/
-def HistoryChecked (history : DeclHistory) : Prop :=
-  ∀ (idx : Nat) (entry : HistoryEntry), history[idx]? = some entry → match entry.source.event with
-  | .constant d => match d.kind with
-    | .quotient _ => ∃ before raw after,
+def HistoryChecked (history : DeclHistory) : Prop := by
+  classical
+  exact
+    ∀ (idx : Nat) (entry : HistoryEntry), history[idx]? = some entry → match entry.source.event with
+    | .constant d => match d.kind with
+      | .quotient _ => ∃ before raw after,
+          HistorySnapshot (history.take idx) before.t before.env ∧
+          PackageInputReads before raw "quot" entry.source.event ∧
+          quotient.add before raw = ok (.Ok (), after) ∧
+          HistorySnapshot (history.take (idx + 1)) after.t after.env
+      | _ => if d.Flagged then Nonempty (UninterpretedInstalled (history.take idx) entry d)
+        else ∃ checked : JobChecked d, ∃ boundary,
+          idx < boundary ∧ boundary ≤ history.length ∧
+          HistorySnapshot (history.take boundary) checked.terms checked.environment
+    | .inductiveK _ _ _ => ∃ before raw after,
         HistorySnapshot (history.take idx) before.t before.env ∧
-        PackageInputReads before raw "quot" entry.source.event ∧
-        quotient.add before raw = ok (.Ok (), after) ∧
+        PackageInputReads before raw "inductive" entry.source.event ∧
+        inductive.add before raw = ok (.Ok (), after) ∧
         HistorySnapshot (history.take (idx + 1)) after.t after.env
-    | _ => if d.Flagged then Nonempty (UninterpretedInstalled (history.take idx) entry d)
-      else ∃ checked : JobChecked d, ∃ boundary,
-        idx < boundary ∧ boundary ≤ history.length ∧
-        HistorySnapshot (history.take boundary) checked.terms checked.environment
-  | .inductiveK _ _ _ => ∃ before raw after,
-      HistorySnapshot (history.take idx) before.t before.env ∧
-      PackageInputReads before raw "inductive" entry.source.event ∧
-      inductive.add before raw = ok (.Ok (), after) ∧
-      HistorySnapshot (history.take (idx + 1)) after.t after.env
 
 /-- An exact accepted history carries final installed coverage, checking evidence and an actual generated replay from `new`, with the same complete source history. The replay retains a reachable generated execution; standalone job witnesses do not by themselves certify reachable cache contents. -/
 def AcceptedHistory (history : DeclHistory) (finalState : parse.Input) : Prop :=

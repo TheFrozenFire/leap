@@ -136,11 +136,12 @@ theorem clean_of_approved_bytes {bytes history finalState}
   · exact fun _ path => installed.safe_dependencies member safe path
 
 /-- Exact source and installed coverage preserve a theorem's declared `False` type in every denotation image. -/
-theorem false_record_survives {bytes history finalState env}
-    (hasFalse : HasTheoremFalse bytes) (approved : ApprovedAxiomsOnly bytes)
-    (preserved : SourcePreserved bytes history)
+theorem false_record_survives_safe {bytes history finalState env}
+    (hasFalse : HasTheoremFalse bytes) (preserved : SourcePreserved bytes history)
     (installed : HistoryInstalled history finalState) (reading : EnvironmentReads finalState.t finalState.env env) :
-    ∃ d ∈ env.consts, Clean history d.name ∧ d.toConstantVal.type = .const ConLeche.falseName [] := by
+    ∃ d ∈ env.consts,
+      (∃ entry ∈ history.installed, entry.declaration.name = d.name ∧ entry.declaration.Safe) ∧
+      d.toConstantVal.type = .const ConLeche.falseName [] := by
   obtain ⟨located, hl, source, hs, sourceKind, ht⟩ := hasFalse.2 _ preserved.1
   obtain ⟨entry, he, rfl⟩ := List.mem_map.mp hl
   obtain ⟨decl, hd, _hn, _, hty, _, _, unsafeEq, partialEq⟩ := installed.sources entry he source hs
@@ -151,20 +152,32 @@ theorem false_record_survives {bytes history finalState env}
     exact theorem_record_safe preserved.1 (List.mem_map.mpr ⟨entry, he, rfl⟩) hs sourceKind
   have declarationSafe : decl.declaration.Safe :=
     ⟨unsafeEq.trans sourceSafe.1, partialEq.trans sourceSafe.2⟩
-  refine ⟨decl.image, imageMem, ?_, ?_⟩
-  · rw [hmatch.2.2.1]
-    exact clean_of_approved_bytes approved preserved installed hmem declarationSafe
+  refine ⟨decl.image, imageMem, ⟨decl, hmem, hmatch.2.2.1.symm, declarationSafe⟩, ?_⟩
   have agree := hmatch.2.2.2.2.1
   rw [hty, ht] at agree
   exact agree.const_nil
+
+/-- Exact source and installed coverage preserve a theorem's declared `False` type in every denotation image. -/
+theorem false_record_survives {bytes history finalState env}
+    (hasFalse : HasTheoremFalse bytes) (preserved : SourcePreserved bytes history)
+    (installed : HistoryInstalled history finalState)
+    (reading : EnvironmentReads finalState.t finalState.env env) :
+    ∃ d ∈ env.consts, Installed history d.name ∧
+      d.toConstantVal.type = .const ConLeche.falseName [] := by
+  obtain ⟨d, member, ⟨entry, installedMember, name, _⟩, type⟩ :=
+    false_record_survives_safe hasFalse preserved installed reading
+  exact ⟨d, member, ⟨entry, installedMember, name⟩, type⟩
 
 /-- The main theorem proves the standalone byte headline without assuming the existence of a set-theory model. The caller supplies that hypothesis. -/
 theorem byteCorollary_of_main (main : MainTheorem.{u,w}) : ByteCorollary.{u,w} := by
   intro V theory T R input bytes threads size approved hasFalse accepted
   obtain ⟨finalState, accepted⟩ := accepted
   obtain ⟨history, env, checked, preserved, reading, model⟩ := main R input bytes threads size finalState accepted
-  obtain ⟨d, hd, hn, ht⟩ := false_record_survives hasFalse approved preserved checked.1 reading
-  exact (model V).no_false hd hn ht
+  obtain ⟨d, hd, ⟨entry, member, name, safe⟩, ht⟩ :=
+    false_record_survives_safe hasFalse preserved checked.1 reading
+  have clean : Clean history d.name := name ▸
+    clean_of_approved_bytes approved preserved checked.1 member safe
+  exact (model V).no_false hd clean ht
 
 /-- The two independent proof targets imply the byte-only impossibility of accepting an approved-axioms export containing a theorem of `False`. -/
 theorem byteCorollary_of_components (semantics : SemanticCore.{u,w}) (bytes : ByteComposition.{u}) :
