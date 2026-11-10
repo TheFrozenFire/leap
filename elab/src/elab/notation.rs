@@ -131,7 +131,7 @@ impl<C: Core> Elab<C> {
         }
         if k == kk.str {
             let s = stx.arg(0).atom_val().unwrap_or("\"\"").to_string();
-            let s = unescape(&s);
+            let s = super::syntax_cmds::decode_str(&s).ok_or_else(|| crate::meta::Ex::Error(format!("invalid string literal {s}")))?;
             let i = self.m.st().ex.strs.intern(s.into());
             return Ok(self.m.st().mk(E::Str(i)));
         }
@@ -1484,27 +1484,5 @@ fn decode_name_lit(s: &str) -> Vec<String> {
         }
     }
     out.push(cur);
-    out
-}
-
-pub(super) fn unescape(s: &str) -> String {
-    let inner = s.strip_prefix('"').and_then(|x| x.strip_suffix('"')).unwrap_or(s);
-    let mut out = String::new();
-    let mut it = inner.chars();
-    while let Some(c) = it.next() {
-        if c == '\\' {
-            match it.next() {
-                Some('n') => out.push('\n'),
-                Some('t') => out.push('\t'),
-                Some('\\') => out.push('\\'),
-                Some('"') => out.push('"'),
-                Some('\'') => out.push('\''),
-                Some(o) => out.push(o),
-                None => {}
-            }
-        } else {
-            out.push(c);
-        }
-    }
     out
 }
