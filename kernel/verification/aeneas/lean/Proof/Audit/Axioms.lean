@@ -56,6 +56,7 @@ def allowedAxioms : Array Name := #[
   `Kernel.Model.mapOrder,
   `Kernel.Model.mapOrder_perm,
   `Kernel.Model.setOrder,
+  -- Rust HashSet traversal yields each member once, in an unspecified permutation.
   `Kernel.Model.setOrder_perm,
   `Kernel.Model.arcGetMut,
   `Kernel.Model.arcStrongCount,

@@ -495,3 +495,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "nat_reference/image_tests.rs"]
+mod image_tests;

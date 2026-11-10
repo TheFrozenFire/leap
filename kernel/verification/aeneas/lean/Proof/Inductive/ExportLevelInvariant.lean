@@ -73,7 +73,7 @@ theorem inv_withLevels {W G Δ names} {en : nbe.Engine} {t' : term.Terms} {local
     simp only [worldWithLevels, NeedsBE.sourceLevels, dite_eq_left hex]
     rw [hr'.functional hex.choose_spec]
   have extends_ : WorldExtends W (worldWithLevels W en t') :=
-    ⟨fun _ _ h => h, reads, fun _ _ h => h, rfl, rfl, fun _ h => h⟩
+    ⟨fun _ _ h => h, reads, fun _ _ h => h, rfl, fun _ _ => rfl, fun _ h => h⟩
   refine ⟨⟨extends_, rfl, rfl, fun _ _ h => .inl h, ?_⟩, ?_⟩
   · intro j value hj
     by_cases old : j.val < (arenaData en.t.u.levels).length

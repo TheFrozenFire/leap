@@ -23,7 +23,10 @@ theorem stopBoolAction_post {W names G Δ self x y a b key o f out}
   unfold stopBoolAction at h
   obtain ⟨result, hc, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
-  exact coldBool_post hc hcall
+  apply coldBool_post hc
+  intro result call
+  obtain ⟨G1, Δ1, hg1, hf1, hi1, hs1, hq1⟩ := hcall result call
+  exact ⟨G1, Δ1, hg1, hf1, hi1, hs1, fun r hr ht => (hq1 r hr ht).mono fun _ hd => .inl hd⟩
 
 /-- Π-shaped values are compared before constructor and neutral tests. -/
 noncomputable def piAction (fs : Proof.Core.Functions) : ConvAction := fun self x y => do
@@ -94,7 +97,7 @@ theorem predecessorAction_spec {W names} (hPred : NeedsBC.NatPredecessorSpec W n
       refine ⟨G2, Δ2, hg1.trans hg2 hs1, hf1.trans hf2, hi2, hs1.trans hs2, fun _ hr => ?_⟩
       cases hr
       refine ⟨a', b', hvx.mono hs2.toStoreExtends, hvy, fun k hk => hscx k hk.1, fun k hk => hscy k hk.2, ?_, ?_,
-        fun _ _ _ _ _ hc => .convNatSucc hpx hpy hc⟩
+        fun _ _ _ _ _ hc => hc.imp (Derives.convNatSucc hpx hpy) (Derives.convNatSucc hpy hpx)⟩
       · obtain ⟨slot, hslot⟩ := Option.isSome_iff_exists.mp (Reads.isSome hvx)
         rw [hg2.vals _ _ hslot]
         exact hux'.trans (LocalOrigin.Refines.join_left _ _)
@@ -129,6 +132,6 @@ theorem zeroAction_spec (W : World) (names : verified_arena.Arena env.NameKey) :
       intro result hr
       cases hr
       exact fun _ _ _ _ _ _ =>
-        .convNatZero (NeedsBC.natZero_spec W names self view x a hv hx G Δ hi hzx) (NeedsBC.natZero_spec W names self view y b hv hy G Δ hi hzy)
+        .inl (.convNatZero (NeedsBC.natZero_spec W names self view x a hv hx G Δ hi hzx) (NeedsBC.natZero_spec W names self view y b hv hy G Δ hi hzy))
 
 end Kernel.Proof.Nbe

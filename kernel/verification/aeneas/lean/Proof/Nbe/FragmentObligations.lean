@@ -220,31 +220,36 @@ inductive TypeObsT (W : World) (tr : Trace) (Δ : Ctx) : CVal → ViewCert → F
       τ.IsLamType → P.IsLamType → TypeObsT W tr Δ P cP SP → ¬ a.IsLamType →
       DerivesT W tr Δ (.inst P a τ) n → TypeObsT W tr Δ τ (.inst P cP a) (insert n SP)
 
-/-- **A cell's origin recorded in the trace**, with the nodes it records: a
-binder assumption is a rigid variable at its complete domain and records
-nothing; a produced value is the recorded evaluation of a source term whose
-full inference and result descriptor are recorded, its mentioned cells having
-recorded origins; a compared origin adds the recorded comparison of the
-origin's type with the slot's domain. -/
-inductive OriginT (W : World) (tr : Trace) (Δ : Ctx) : Origin → CVal → Finset Nat → Prop
-  | binder {k D} : ValComplete W D → OriginT W tr Δ (.binder k D) (.rigidVar k D) ∅
+/-- **A cell's origin recorded in the trace**, at depth `K`, with the nodes it
+records: a binder assumption is a rigid variable below `K` at its complete
+domain and records nothing; a produced value is the recorded evaluation of a
+source term whose mentioned cells are complete, below `K` and have recorded
+origins, and whose full inference and result descriptor are recorded; a
+compared origin adds the recorded comparison of the origin's type with the
+slot's domain. The producing run's results are below `K` as its inputs are
+(`Derives.occ`). -/
+inductive OriginT (W : World) (tr : Trace) (Δ : Ctx) (K : Nat) : Origin → CVal → Finset Nat → Prop
+  | binder {k D} : k < K → D.Below k → ValComplete W D → OriginT W tr Δ K (.binder k D) (.rigidVar k D) ∅
   | produced {σ₀ : CEnv} {t : Std.U32} {ta : CVal} {κ : ViewCert} {Γ₀ : Nat → Origin} {a : CVal}
       {ni ne : Nat} {Sκ S₀ : Finset Nat} (Sc : Nat → Finset Nat) :
       DerivesT W tr Δ (.infer .full σ₀ t ta) ni → DerivesT W tr Δ (.eval σ₀ t a) ne →
       TypeObsT W tr Δ ta κ Sκ →
       (∀ j c, Mentions W t j → σ₀.cell j = some c → ValComplete W c) →
-      (∀ j c, Mentions W t j → σ₀.cell j = some c → OriginT W tr Δ (Γ₀ j) c (Sc j)) →
+      (∀ j c, Mentions W t j → σ₀.cell j = some c → c.Below K) →
+      (∀ j c, Mentions W t j → σ₀.cell j = some c → OriginT W tr Δ K (Γ₀ j) c (Sc j)) →
       (∀ j, Mentions W t j → Sc j ⊆ S₀) →
-      OriginT W tr Δ (.produced σ₀ t ta κ Γ₀) a (insert ni (insert ne (Sκ ∪ S₀)))
-  | compared {o D a S n} : OriginT W tr Δ o a S → ConvEitherT W tr Δ D o.type n →
-      OriginT W tr Δ (.compared o D) a (insert n S)
+      OriginT W tr Δ K (.produced σ₀ t ta κ Γ₀) a (insert ni (insert ne (Sκ ∪ S₀)))
+  | compared {o D a S n} : OriginT W tr Δ K o a S → ConvEitherT W tr Δ D o.type n →
+      OriginT W tr Δ K (.compared o D) a (insert n S)
 
-/-- **Recorded environment evidence**: each cell a computation demands is
-complete and has a recorded origin in `Γ`, within the support `S`. -/
-def EnvOriginT (W : World) (tr : Trace) (Δ : Ctx) (demand : Nat → Prop) (σ : CEnv) (Γ : Nat → Origin)
-    (S : Finset Nat) : Prop :=
-  ∃ Sc : Nat → Finset Nat, (∀ i c, demand i → σ.cell i = some c → ValComplete W c ∧ OriginT W tr Δ (Γ i) c (Sc i)) ∧
-    ∀ i, demand i → Sc i ⊆ S
+/-- **Recorded environment evidence** at depth `K`: each cell a computation
+demands is complete and has a recorded origin in `Γ`, within the support
+`S`. -/
+def EnvOriginT (W : World) (tr : Trace) (Δ : Ctx) (K : Nat) (demand : Nat → Prop) (σ : CEnv)
+    (Γ : Nat → Origin) (S : Finset Nat) : Prop :=
+  ∃ Sc : Nat → Finset Nat,
+    (∀ i c, demand i → σ.cell i = some c → ValComplete W c ∧ OriginT W tr Δ K (Γ i) c (Sc i)) ∧
+      ∀ i, demand i → Sc i ⊆ S
 
 /-- **Full inference at instance `o`** (hypothesis family): under recorded,
 satisfied environment evidence in a satisfied frame, a recorded full
@@ -254,8 +259,8 @@ and a member of every selected view of it, which is graded. The instance
 records the inference and its environment's origins. -/
 def InferSoundT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (θ : Valuation V) (o : SupInst) :
     Prop :=
-  ∀ {history : Spec.DeclHistory} σ e τ ρ n Γ Sσ, SemWorld history W R → FrameSat W R Δ θ →
-    EnvOriginT W tr Δ (Mentions W e) σ Γ Sσ → EnvSat W R Δ θ (Mentions W e) σ ρ Γ →
+  ∀ {history : Spec.DeclHistory} K σ e τ ρ n Γ Sσ, SemWorld history W R → FrameSat W R Δ θ →
+    EnvOriginT W tr Δ K (Mentions W e) σ Γ Sσ → EnvSat W R Δ θ (Mentions W e) σ ρ Γ →
     DerivesT W tr Δ (.infer .full σ e τ) n → o = ⟨rankInfer, insert n Sσ⟩ →
     ∃ κ Sκ, TypeObsT W tr Δ τ κ Sκ ∧ tr.supp Sκ ⊆ tr.supp {n} ∧ (∃ T, ViewDen W R Δ κ θ τ T) ∧
       ∀ y, TermDen R (σ.subst θ.φ) (θ.free Δ) ρ e y →
@@ -271,10 +276,10 @@ descriptor's fibre at `x`. The instance records the instantiation, the
 argument's origin and the closure's captures or the λ type's descriptor. -/
 def InstSoundT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (θ : Valuation V) (o : SupInst) :
     Prop :=
-  ∀ {history : Spec.DeclHistory} P a τ n oa Sa x, SemWorld history W R → FrameSat W R Δ θ →
-    DerivesT W tr Δ (.inst P a τ) n → OriginT W tr Δ oa a Sa → ValDenotes W R Δ θ a x →
+  ∀ {history : Spec.DeclHistory} K P a τ n oa Sa x, SemWorld history W R → FrameSat W R Δ θ →
+    DerivesT W tr Δ (.inst P a τ) n → OriginT W tr Δ K oa a Sa → ValDenotes W R Δ θ a x →
     LeafSat W R Δ θ a → OriginSat W R Δ θ oa a x →
-    (∀ d σ b ρ Γ Sσ, P = .pi d σ b → EnvOriginT W tr Δ (ClosureMentions W d b) σ Γ Sσ →
+    (∀ d σ b ρ Γ Sσ, P = .pi d σ b → EnvOriginT W tr Δ K (ClosureMentions W d b) σ Γ Sσ →
       EnvSat W R Δ θ (ClosureMentions W d b) σ ρ Γ →
       (∃ D, TermDen R (σ.subst θ.φ) (θ.free Δ) ρ d D ∧ x ∈ˢ D) → o = ⟨rankInst, insert n (Sa ∪ Sσ)⟩ →
       (∃ Y, ValDenotes W R Δ θ τ Y) ∧

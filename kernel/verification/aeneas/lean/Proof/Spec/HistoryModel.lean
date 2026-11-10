@@ -430,13 +430,16 @@ theorem accepted_history_model {history finalState}
   exact ⟨image, invariant.reading, installed_history_relevantModel accepted.1
     invariant.reading invariant.lookup inputs.values inputs.packages inputs.reserved⟩
 
-/-- The public semantic core follows from prefix-local model construction
-inputs in every set theory. The environment image is selected before the
-set theory, from the actual installation's representation invariant. -/
-theorem semanticCore_of_historyModelInputs
+/-- Prefix-local construction supplies clean relevant models in every set
+theory. The environment image is selected before the set theory, from the
+actual installation's representation invariant. Native construction fields
+are additional obligations of the public semantic core. -/
+theorem relevantModels_of_historyModelInputs
     (inputs : ∀ history finalState, Spec.AcceptedHistory.{u} history finalState →
       ∀ (X : Type v) [SetTheory X], Nonempty (HistoryModelInputs (V := X) history)) :
-    Spec.SemanticCore.{u,v} := by
+    ∀ history finalState, Spec.AcceptedHistory.{u} history finalState →
+      ∃ image, Spec.EnvironmentReads finalState.t finalState.env image ∧
+        ∀ (X : Type v) [SetTheory X], Spec.RelevantModel X image (Spec.Clean history) := by
   intro history finalState accepted
   obtain ⟨image, invariant⟩ := accepted.1.representation
   refine ⟨image, invariant.reading, ?_⟩

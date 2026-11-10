@@ -37,7 +37,7 @@ def checkedConstructorType_of_inv {W G Δ names engine parameters handle express
     (checked : FullCheckTemplate W parameters handle) : CheckedConstructorType W parameters handle :=
   { checkedBody_of_inv invariant reading checked with
     sourceClosed := Inductive.inv_closed invariant
-    sourceExtends := ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, rfl, rfl, fun _ h => h⟩
+    sourceExtends := ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, rfl, fun _ _ => rfl, fun _ h => h⟩
     parametersEq := rfl
     representativeEq := rfl }
 
@@ -48,7 +48,7 @@ def checkedDefinitionValue_of_inv {W G Δ names engine parameters handle declare
     (checked : DefinitionValueCheck W parameters handle declaredType) : CheckedDefinitionValue W parameters handle declaredType :=
   { checkedBody_of_inv invariant reading checked.template with
     sourceClosed := Inductive.inv_closed invariant
-    sourceExtends := ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, rfl, rfl, fun _ h => h⟩
+    sourceExtends := ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, rfl, fun _ _ => rfl, fun _ h => h⟩
     parametersEq := rfl
     representativeEq := rfl
     typing := checked }

@@ -360,7 +360,7 @@ theorem DerivesS.complete {W : World} (hW : WorldComplete W) {Δ f s} (h : Deriv
     exact ih10 hΔ (ih9 hΔ (ih7 hΔ (.named h5) (.named h4)) (ih8 hΔ (.named h6) .nat)) (ih0 hΔ)
   | strCtor h0 h1 h2 h3 h4 ih1 ih4 => intro hΔ; exact ih4 hΔ (.named h3) (ih1 hΔ)
   | stringIO h0 h1 => intro _; exact (ValComplete.named h1).1
-  | stringFull h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 ih3 ih6 ih7 ih8 => intro _; exact (ValComplete.named h1).1
+  | stringFull h0 h1 h2 h3 h4 h5 h6 h7 h8 h8' h9 ih3 ih6 ih7 ih8 ih8' => intro _; exact (ValComplete.named h1).1
   | whnfRefl => intro _ hv; exact ⟨hv, id⟩
   | whnfStep h0 h1 ih0 ih1 =>
     intro hΔ hv
@@ -406,7 +406,7 @@ theorem DerivesS.complete {W : World} (hW : WorldComplete W) {Δ f s} (h : Deriv
     have hc := ih0 hΔ
     have h₁ := ih1 hΔ hc.1
     exact ⟨h₁.1, h₁.2 hc.2⟩
-  | kCtor h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 ih0 ih1 ih9 ih10 ih11 =>
+  | kCtor h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h11' ih0 ih1 ih9 ih10 ih11 ih11' =>
     intro hΔ hm
     have ht := (ih1 hΔ (ih0 hΔ hm.1)).1
     exact ih9 hΔ (.named h8) (.appElims fun a ha =>

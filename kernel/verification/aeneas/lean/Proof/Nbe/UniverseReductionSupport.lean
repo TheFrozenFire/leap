@@ -391,7 +391,7 @@ theorem Derives.universe_support {W Δ f} (support : DeclarationUniverseSupport 
       (ih2 (.named hcnC (by simp)) .nat)) ihL
   | strCtor hn hL hol holC happ ihL ihapp => exact ihapp (.named holC (by simp)) ihL
   | stringIO hn ht => exact .named ht (by simp)
-  | stringFull hn ht hs hL hol holC happ hv hc ht' ihL ihapp ihv ihc => exact .named ht (by simp)
+  | stringFull hn ht hs hL hol holC happ hv hc hc' ht' ihL ihapp ihv ihc ihc' => exact .named ht (by simp)
   | whnfRefl => intro hv; exact hv
   | whnfStep hs hw ihs ihw => intro hv; exact ihw (ihs hv)
   | stepLocal => intro hv; cases hv
@@ -430,7 +430,7 @@ theorem Derives.universe_support {W Δ f} (support : DeclarationUniverseSupport 
   | litSame => intro hm; exact hm
   | litNat h0 => intro _; exact .natCtor h0
   | litStr h0 h1 ih0 ih1 => intro _; exact ih1 ih0
-  | kCtor h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 ih0 ih1 ih9 ih10 ih11 =>
+  | kCtor h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h11' ih0 ih1 ih9 ih10 ih11 ih11' =>
     intro hm
     have ht := (TypeUniverse.whnf h1 ih1 (ih0 (.value hm))).neutral_inv
     have levels := ht.constant_levels

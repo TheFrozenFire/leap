@@ -35,7 +35,7 @@ theorem checker_defeq_terms_spec {W names}
     (scopeA : Needs.TermScoping W Δ a) (scopeB : Needs.TermScoping W Δ b) :
     CheckerPost W names G Δ before.en (out.1, out.2.en) locals
       (fun world d _ _ verdict => verdict = true → ∃ x y,
-        EvalD world d σ a x ∧ EvalD world d σ b y ∧ ConvD world d x y) := by
+        EvalD world d σ a x ∧ EvalD world d σ b y ∧ (ConvD world d x y ∨ ConvD world d y x)) := by
   unfold check.Checker.defeq at h
   obtain ⟨⟨ra, en1⟩, ha, h⟩ := bind_eq_ok h
   have posta := checker_eval_term_terms (core W) ha inv hw root below scopeA.bound
@@ -120,8 +120,8 @@ theorem checker_defeq_terms_spec {W names}
       refine ⟨x, y, ?_, ?_, ?_⟩
       · exact wx3.toWorldExtends.derives closed2 (evalA2.locals_mono hf3.extends_)
       · exact wx3.toWorldExtends.derives closed2 (evalB.locals_mono hf3.extends_)
-      · exact wx3.toWorldExtends.derives closed2
-          ((hqc positive).here inv3.current
-            (hf3.usable (LocalOrigin.join_allows huv2 huvb)))
+      · exact ((hqc positive).here inv3.current
+          (hf3.usable (LocalOrigin.join_allows huv2 huvb))).imp
+            (wx3.toWorldExtends.derives closed2) (wx3.toWorldExtends.derives closed2)
 
 end Kernel.Proof.Inductive

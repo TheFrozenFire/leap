@@ -121,7 +121,7 @@ theorem shapeAction_spec {W names fs} (ih : CoreSpec W names fs) :
       cases hr
       intro ht
       rw [hq1 same rfl ht]
-      exact fun _ _ _ _ _ => .convRefl)
+      exact fun _ _ _ _ _ => .inl .convRefl)
     | (
       obtain ⟨nx, rfl, hnx⟩ := nat_of_runtime hx hvx
       obtain ⟨ny, rfl, hny⟩ := nat_of_runtime hy hvy
@@ -132,7 +132,7 @@ theorem shapeAction_spec {W names fs} (ih : CoreSpec W names fs) :
       intro ht
       have heq := compareNats_true hnx hny (ht ▸ hsame)
       rw [heq]
-      exact fun _ _ _ _ _ => .convRefl)
+      exact fun _ _ _ _ _ => .inl .convRefl)
     | (
       have ha := str_of_runtime hx hvx
       have hb := str_of_runtime hy hvy
@@ -143,6 +143,6 @@ theorem shapeAction_spec {W names fs} (ih : CoreSpec W names fs) :
       refine ⟨G, Δ, GhostExtends.refl G _, FrameGrows.refl Δ, hi, EngineExtends.refl _, fun _ hr => ?_⟩
       cases hr
       intro ht
-      exact fun _ _ _ _ _ => compareStrings_true hi hx hy (ht ▸ hsame) _)
+      exact fun _ _ _ _ _ => .inl (compareStrings_true hi hx hy (ht ▸ hsame) _))
 
 end Kernel.Proof.Nbe

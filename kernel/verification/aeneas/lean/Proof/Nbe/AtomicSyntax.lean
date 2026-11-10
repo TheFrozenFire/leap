@@ -44,11 +44,11 @@ theorem Derives.stringType_reindex {W frame grade source target string replaceme
     Derives W frame (.stringType grade (.str target) type) := by
   cases checked with
   | stringIO known named => exact .stringIO known named
-  | stringFull known named node list ofList head applied typed comparison named' =>
+  | stringFull known named node list ofList head applied typed comparison comparison' named' =>
     rw [stored] at node
     cases node
     rw [content] at list
-    exact .stringFull known named replacement list ofList head applied typed comparison named'
+    exact .stringFull known named replacement list ofList head applied typed comparison comparison' named'
 
 /-- Two stored atomic occurrences with the same expression reading admit the same full inferred type in the same captured environment. -/
 theorem InferD.atomic_reading {W frame G names engine assignment captured source target expression type}

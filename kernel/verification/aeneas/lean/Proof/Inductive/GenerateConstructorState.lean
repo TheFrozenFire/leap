@@ -14,7 +14,7 @@ private theorem extends_trans {a b c : World} (ab : WorldExtends a b) (bc : Worl
     WorldExtends a c :=
   ⟨fun _ _ h => bc.node _ _ (ab.node _ _ h), fun _ _ h => bc.level _ _ (ab.level _ _ h),
     fun _ _ h => bc.decl _ _ (ab.decl _ _ h), bc.known.trans ab.known,
-    bc.natOp.trans ab.natOp, fun _ h => bc.authorized _ (ab.authorized _ h)⟩
+    fun n h => (bc.natOp n (ab.classIs h)).trans (ab.natOp n h), fun _ h => bc.authorized _ (ab.authorized _ h)⟩
 
 private theorem related_exists {α β : Type} (relation : α → β → Prop) (items : List α)
     (readings : ∀ item ∈ items, ∃ value, relation item value) :

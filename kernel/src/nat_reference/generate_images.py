@@ -132,7 +132,7 @@ def generate(release):
     files = {}
     chunks = [definitions[i:i+CHUNK_SIZE] for i in range(0, len(definitions), CHUNK_SIZE)]
     for i, chunk in enumerate(chunks):
-        imports = ("import Proof.Native.PackageLayout" if i == 0 else
+        imports = ("import ConLeche.Denotes" if i == 0 else
                    f"import Proof.Native.FixedImages.{ns}.Chunk{i-1}")
         files[Path(ns) / f"Chunk{i}.lean"] = "\n".join([
             header, imports, "", "open ConLeche", "",
@@ -140,7 +140,7 @@ def generate(release):
             *chunk, "", f"end Kernel.Proof.Native.FixedImages.{ns}", "",
         ])
 
-    output = [header, f"import Proof.Native.FixedImages.{ns}.Chunk{len(chunks)-1}", "import Proof.Native.PackageLayout", "import Proof.Native.PrivateMapReading", "import Proof.Native.SuccessfulLoading", "",
+    data = [header, f"import Proof.Native.FixedImages.{ns}.Chunk{len(chunks)-1}", "import Proof.Spec.Read", "",
               "open ConLeche", "", f"namespace Kernel.Proof.Native.FixedImages.{ns}", "",
               "set_option maxRecDepth 1000000", "set_option maxHeartbeats 0", "",
               "/-- Fixed complete declaration syntax in the private map's newest-first order.",
@@ -148,6 +148,24 @@ def generate(release):
               f"def constants : List ConstantInfo := {seq(reversed(declarations))}", "",
               "/-- The fixed syntax carrier, including its denotation projection tables. -/",
               "def image : Env := ⟨constants, Spec.projectionTables constants⟩", ""]
+
+
+    group_names = {}
+    for i, members in enumerate(packages):
+        data += [f"def g{i} : List Name := {seq('n' + str(k) for k in members)}"]
+        for key in members:
+            group_names[names[key]] = i
+    bindings = [f"(n{key}, g{i})" for i, members in enumerate(packages) for key in members]
+    data += ["", "/-- Complete fixed group-map syntax in newest-first private-map order. -/",
+               f"def groups : List (Name × List Name) := {seq(reversed(bindings))}", ""]
+    data += [f"end Kernel.Proof.Native.FixedImages.{ns}", ""]
+    files[Path(ns) / "Data.lean"] = "\n".join(data)
+
+    output = [header, f"import Proof.Native.FixedImages.{ns}.Data",
+              "import Proof.Native.PackageLayout", "import Proof.Native.PrivateMapReading",
+              "import Proof.Native.SuccessfulLoading", "", "open ConLeche", "",
+              f"namespace Kernel.Proof.Native.FixedImages.{ns}", "",
+              "set_option maxRecDepth 1000000", "set_option maxHeartbeats 0", ""]
 
     for full in (('Nat', 'zero'), ('Nat', 'succ'), ('Bool', 'true'), ('Bool', 'false')):
         decl, tag, cv, d = by_name[full]
@@ -157,6 +175,30 @@ def generate(release):
         decl, tag, cv, d = by_name[('Nat', suffix)]
         assert tag == 'def' and not d['levelParams']
         output += [f"theorem {suffix}_lookup : image.find? (operationName .{op}) = some {decl} := by rfl", ""]
+
+    output += ["/-- The pinned Boolean results are fieldless constructors without parameters. -/",
+               "theorem boolConstructors : ∀ n ∈ [boolTrueName, boolFalseName],",
+               "    ∃ cv, image.find? n = some (.ctorInfo cv 0 0) := by",
+               "  intro n hn", "  simp only [List.mem_cons, List.not_mem_nil, or_false] at hn",
+               "  rcases hn with rfl | rfl"]
+    for full in (('Bool', 'true'), ('Bool', 'false')):
+        _, tag, cv, d = by_name[full]
+        assert tag == 'ctors' and not d['levelParams']
+        assert d['numParams'] == 0 and d['numFields'] == 0
+        output += [f"  · exact ⟨{cv}, {('_'.join(full)).lower()}_lookup⟩"]
+    output += [""]
+
+    output += ["/-- Exact parameter-free types of the pinned Boolean constructors. -/",
+               "theorem boolConstructorTypes : ∀ nm ∈ [boolTrueName, boolFalseName], ∀ cv,",
+               "    image.find? nm = some (.ctorInfo cv 0 0) →",
+               "    cv.levelParams = [] ∧ cv.type = .const boolName [] := by",
+               "  intro nm member cv found",
+               "  simp only [List.mem_cons, List.not_mem_nil, or_false] at member",
+               "  rcases member with rfl | rfl"]
+    for full in (('Bool', 'true'), ('Bool', 'false')):
+        output += [f"  · cases Option.some.inj ({('_'.join(full)).lower()}_lookup.symm.trans found)",
+                   "    exact ⟨rfl, rfl⟩"]
+    output += [""]
 
     output += ["/-- Kernel-checked head signatures for all fourteen dispatched operations",
                "and their Nat and Bool constructor results in this fixed syntax carrier. -/",
@@ -173,14 +215,14 @@ def generate(release):
     for op, suffix in OPERATIONS.items():
         _, _, cv, d = by_name[('Nat', suffix)]
         output += [f"    · exact ⟨{cv}, e{d['value']}, .opaque, {suffix}_lookup, rfl⟩"]
-    group_names = {}
-    for i, members in enumerate(packages):
-        output += [f"def g{i} : List Name := {seq('n' + str(k) for k in members)}"]
-        for key in members:
-            group_names[names[key]] = i
-    bindings = [f"(n{key}, g{i})" for i, members in enumerate(packages) for key in members]
-    output += ["", "/-- Complete fixed group-map syntax in newest-first private-map order. -/",
-               f"def groups : List (Name × List Name) := {seq(reversed(bindings))}", ""]
+    output += ["", "/-- Exact parameter-free binary signatures of the dispatched native operations. -/",
+               "theorem operationTypes (operation : nbe.NatOp) (ci : ConstantInfo)",
+               "    (found : image.find? (operationName operation) = some ci) :",
+               "    ci.toConstantVal.levelParams = [] ∧ ci.toConstantVal.type = nativeOperationType operation := by",
+               "  cases operation"]
+    for op, suffix in OPERATIONS.items():
+        output += [f"  · cases Option.some.inj ({suffix}_lookup.symm.trans found)", "    exact ⟨rfl, rfl⟩"]
+
     for label, target, ctors in (("nat", ('Nat',), "natZeroName, natSuccName"),
                                  ("bool", ('Bool',), "boolTrueName, boolFalseName")):
         i = group_names[target]
@@ -271,25 +313,116 @@ def generate(release):
                "    · exact beq_boolDependency ci hc", "    · exact ble_boolDependency ci hc",
                "  natGroup id hn := hg.constructors injective hn nat_group_lookup nat_group_members",
                "  boolGroup id hn := hg.constructors injective hn bool_group_lookup bool_group_members", "",
-               "/-- Assembly of this release's successful-load certificate. The two",
+               "/-- Assembly of this release's successful-load certificate. The",
                "remaining premises concern the actual generated private maps; the fixed",
                "head layout, operation dependencies and constructor packages are checked data. -/",
                "def loaderCertificate",
                f"    (reads : ∀ reference, native.Reference.load ReferenceVersion.v{release.replace('.', '_')}.source = Aeneas.Std.Result.ok reference →",
                "      ReferenceReads reference image)",
                f"    (groupReads : ∀ reference, native.Reference.load ReferenceVersion.v{release.replace('.', '_')}.source = Aeneas.Std.Result.ok reference →",
-               "      GroupMapReads reference.input.env reference.group.contents groups) :",
+               "      GroupMapReads reference.input.env reference.group.contents groups)",
+               f"    (names : ∀ reference, native.Reference.load ReferenceVersion.v{release.replace('.', '_')}.source = Aeneas.Std.Result.ok reference →",
+               "      Reader.NamesCoherent reference.input.env) :",
                f"    SuccessfulLoaderCertificate .v{release.replace('.', '_')} where",
-               "  image := image", "  reads := reads", "  referenceLayout := referenceLayout",
+               "  image := image", "  reads := reads", "  names := names", "  referenceLayout := referenceLayout", "  operationTypes := operationTypes",
+               "  boolConstructors := boolConstructors", "  boolConstructorTypes := boolConstructorTypes",
+               "  natInductive := by rfl", "  boolInductive := by rfl",
                "  packageLayout reference loaded := packageLayout reference (by",
                "    intro a b nm ha hb",
-               f"    have coherent := reference_load_names_coherent ReferenceVersion.v{release.replace('.', '_')}.source_readable loaded",
+               "    have coherent := names reference loaded",
                "    obtain ⟨A, hA, heA⟩ := ha", "    obtain ⟨B, hB, heB⟩ := hb",
                "    exact coherent.namesInjective a b A B hA hB (heA.symm.trans heB))",
                "    (groupReads reference loaded)", "",
                f"end Kernel.Proof.Native.FixedImages.{ns}", ""]
     files[Path(ns + '.lean')] = "\n".join(output)
     return files
+
+
+def generate_fixture(release):
+    """Compact direct-construction instructions for the fixed Lean image."""
+    import struct
+
+    records = [json.loads(line) for line in (ROOT / f'v{release}.ndjson').read_text().splitlines()]
+    data = bytearray(b'RKNI\x01\x00\x00\x00')
+    def word(value):
+        data.extend(struct.pack('<I', value))
+    def words(values):
+        word(len(values))
+        for value in values:
+            word(value)
+    def text(value):
+        encoded = str(value).encode('utf-8')
+        word(len(encoded))
+        data.extend(encoded)
+    def op(tag, *values):
+        data.append(tag)
+        for value in values:
+            word(value)
+    for key in ('in', 'il', 'ie'):
+        word(max((r.get(key, 0) for r in records), default=0) + 1)
+    def declaration(tag, d):
+        data.append({'axiom': 17, 'def': 18, 'thm': 19, 'opaque': 19,
+                     'quot': 20, 'types': 21, 'ctors': 22, 'recs': 23}[tag])
+        word(d['name'])
+        words(d['levelParams'])
+        word(d['type'])
+        data.append(d.get('isUnsafe', False))
+        if tag == 'def':
+            word(d['value'])
+        elif tag == 'quot':
+            text(d['kind'])
+        elif tag == 'types':
+            word(d['numParams']); word(d['numIndices']); words(d['ctors'])
+            data.append(d['isRec']); data.append(d['isReflexive'])
+            word(d['numNested']); words(d['all'])
+        elif tag == 'ctors':
+            word(d['induct']); word(d['numParams']); word(d['numFields'])
+        elif tag == 'recs':
+            for key in ('numParams', 'numIndices', 'numMotives', 'numMinors'):
+                word(d[key])
+            word(len(d['rules']))
+            for rule in d['rules']:
+                word(rule['ctor']); word(rule['nfields']); word(rule['rhs'])
+            data.append(d['k'])
+    for r in records:
+        if 'in' in r:
+            if 'str' in r:
+                d = r['str']; op(0, r['in'], d['pre']); text(d['str'])
+            else:
+                d = r['num']; op(1, r['in'], d['pre']); text(d['i'])
+        elif 'il' in r:
+            if 'param' in r: op(2, r['il'], r['param'])
+            elif 'succ' in r: op(3, r['il'], r['succ'])
+            elif 'max' in r: op(4, r['il'], *r['max'])
+            else: op(5, r['il'], *r['imax'])
+        elif 'ie' in r:
+            i = r['ie']
+            if 'bvar' in r: op(6, i, r['bvar'])
+            elif 'sort' in r: op(7, i, r['sort'])
+            elif 'const' in r:
+                d = r['const']; op(8, i, d['name']); words(d['us'])
+            elif 'app' in r:
+                d = r['app']; op(9, i, d['fn'], d['arg'])
+            elif 'lam' in r or 'forallE' in r:
+                tag = 'lam' if 'lam' in r else 'forallE'; d = r[tag]
+                op(10 if tag == 'lam' else 11, i, d['type'], d['body'])
+            elif 'letE' in r:
+                d = r['letE']; op(12, i, d['type'], d['value'], d['body'])
+            elif 'proj' in r:
+                d = r['proj']; op(13, i, d['typeName'], d['idx'], d['struct'])
+            elif 'natVal' in r: op(14, i); text(r['natVal'])
+            elif 'strVal' in r: op(15, i); text(r['strVal'])
+            elif 'mdata' in r: op(16, i, r['mdata']['expr'])
+            else: raise ValueError(r)
+        elif 'meta' not in r:
+            if 'inductive' in r:
+                ds = [(tag, d) for tag in ('types', 'ctors', 'recs') for d in r['inductive'][tag]]
+            else:
+                tag, d = next(iter(r.items())); ds = [(tag, d)]
+            for tag, d in ds:
+                declaration(tag, d)
+            op(24); words([d['name'] for _, d in ds])
+    return bytes(data)
 
 
 def main():
@@ -299,6 +432,14 @@ def main():
     files = {}
     for release in RELEASES:
         files.update(generate(release))
+        rust_path = ROOT / 'images' / ('v' + release.replace('.', '_') + '.bin')
+        rust_source = generate_fixture(release)
+        if args.check:
+            if not rust_path.exists() or rust_path.read_bytes() != rust_source:
+                raise SystemExit(f'stale fixed image fixture: {rust_path}')
+        else:
+            rust_path.parent.mkdir(parents=True, exist_ok=True)
+            rust_path.write_bytes(rust_source)
     existing = set(OUTPUT.rglob('*.lean')) if OUTPUT.exists() else set()
     expected = {OUTPUT / path for path in files}
     if args.check and existing != expected:

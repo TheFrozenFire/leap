@@ -94,7 +94,7 @@ def PiBinderSpec (W : World) (names : verified_arena.Arena env.NameKey)
         AtOrigin G' ((G.pairOrigin p q).join (G.handles.val dom)) Δ' fun Δ'' =>
           ∃ x B C, P.Below x ∧ Q.Below x ∧ D.Below x ∧ E.Below x ∧
             InstD W Δ'' P (.rigidVar x D) B ∧ InstD W Δ'' Q (.rigidVar x D) C ∧
-            ConvD W Δ'' B C)
+            (ConvD W Δ'' B C ∨ ConvD W Δ'' C B))
 
 /-- The binder primitive lifts a verified lambda continuation at a variable
  fresh for both closures and both domains. -/
@@ -114,7 +114,7 @@ def LambdaBinderSpec (W : World) (names : verified_arena.Arena env.NameKey)
           ∃ x B C, P.Below x ∧ Q.Below x ∧ D.Below x ∧ E.Below x ∧
             Derives W Δ'' (.apply P (.rigidVar x D) B) ∧
             Derives W Δ'' (.apply Q (.rigidVar x D) C) ∧
-            Derives W Δ'' (.lamBodies P Q (.rigidVar x D) B C) ∧ ConvD W Δ'' B C)
+            Derives W Δ'' (.lamBodies P Q (.rigidVar x D) B C) ∧ (ConvD W Δ'' B C ∨ ConvD W Δ'' C B))
 
 /-- The binder primitive lifts a verified eta continuation at a variable
  fresh for the lambda, neutral, function type and both domains. -/
@@ -139,7 +139,7 @@ def EtaBinderSpec (W : World) (names : verified_arena.Arena env.NameKey)
             Derives W Δ'' (.apply (.neutral h es) (.rigidVar x D) C) ∧
             InferD W (Δ''.rescope ps sc) .full (σ.push (.rigidVar x D)) body TL ∧
             VTypeD W (Δ''.rescope ps sc) .full C TC ∧
-            ConvD W Δ'' TL TC ∧ ConvD W Δ'' B C)
+            (ConvD W Δ'' TL TC ∨ ConvD W Δ'' TC TL) ∧ (ConvD W Δ'' B C ∨ ConvD W Δ'' C B))
 
 /-- Reading a neutral spine's application arguments preserves their codes,
  scope bounds and handle origins. -/
@@ -187,7 +187,7 @@ def RecordCongruenceSpec (W : World) (names : verified_arena.Arena env.NameKey) 
     nbe.Store.record_congruence self.s eager key same decided = ok store →
     ∀ G Δ x y a b, Inv W G Δ names self → PairKey key x y →
       ReadsVal (Rd.ofEngine names self) x a → ReadsVal (Rd.ofEngine names self) y b →
-      (same = true → AtOrigin G (G.pairOrigin x y) Δ fun Δ'' => ConvD W Δ'' a b) →
+      (same = true → AtOrigin G (G.pairOrigin x y) Δ fun Δ'' => ConvD W Δ'' a b ∨ ConvD W Δ'' b a) →
       Inv W G Δ names {self with s := store} ∧
         EngineExtends G G (Rd.ofEngine names self) (Rd.ofEngine names {self with s := store})
 
