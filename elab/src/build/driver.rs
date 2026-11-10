@@ -304,16 +304,21 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
 
 /// Stand stock's export of module `m` (the `stock`-th module there, `visibility` its exported part) in for ours, which
 /// failed: the constants our build of it added from the environment's `start`-th on are dropped from the index, and a
-/// stand-in module (`Modules::stand_in`) gets stock's constants, the safe ones checked by the kernel (which declines
-/// unsafe ones, and no safe constant mentions an unsafe one), its elaboration-data records and its parser entries
-/// (`parse`).
+/// stand-in module (`Modules::stand_in`) gets ours of them the kernel has already declared (an inductive block, at
+/// its command), stock's other constants, the safe ones checked by the kernel (which declines unsafe ones, and no
+/// safe constant mentions an unsafe one), its elaboration-data records and its parser entries (`parse`).
 fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, parse: crate::parse::state::Module) -> Result<(), String> {
     use crate::modules::Exported;
     let meta = &mut cx.e.m;
-    let partial: Vec<crate::name::Name> = meta.env.since(start).iter().map(|c| c.name).collect();
-    for n in partial {
-        meta.env.forget(n);
+    let partial: Vec<crate::env::Const> = meta.env.since(start).to_vec();
+    let mut kept = Vec::new();
+    for c in partial {
+        meta.env.forget(c.name);
+        if meta.kernel.as_mut().is_some_and(|k| k.declared(&meta.st, c.name)) {
+            kept.push(c);
+        }
     }
+    let kept_names: rustc_hash::FxHashSet<crate::name::Name> = kept.iter().map(|c| c.name).collect();
     let name = meta.st.names.of(m);
     let modules = meta.modules.as_mut().expect("the build's modules");
     let ours = modules.index(name).expect("a project module");
@@ -329,8 +334,12 @@ fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, 
             form.insert(crate::info::name(&mut meta.st.names, n), f);
         }
     }
+    for c in kept {
+        let f = form.get(&c.name).copied().unwrap_or(Exported::AsIs);
+        meta.add_const(c, f);
+    }
     let first = meta.env.len();
-    for c in consts {
+    for c in consts.into_iter().filter(|c| !kept_names.contains(&c.name)) {
         let f = form.get(&c.name).copied().unwrap_or(Exported::AsIs);
         meta.add_const(c, f);
     }

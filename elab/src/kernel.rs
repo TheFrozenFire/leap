@@ -616,6 +616,11 @@ impl Kernel {
         let text = format!("{{\"meta\":{{\"format\":{{\"version\":\"3.1.0\"}}}}}}\n{records}");
         self.input.read(text.as_bytes(), None).map_err(|e| e.to_string())
     }
+    /// Whether the kernel's environment has a constant named `n`.
+    pub fn declared(&mut self, st: &Store, n: Name) -> bool {
+        let h = self.to.name(st, &mut self.input, n);
+        self.input.env.get(h).is_ok()
+    }
     /// The universe parameters of the environment's constant `n`, `None` when it has none of that name.
     pub fn params(&mut self, st: &Store, n: Name) -> Option<Vec<String>> {
         let h = self.to.name(st, &mut self.input, n);
