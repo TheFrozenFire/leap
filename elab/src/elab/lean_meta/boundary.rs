@@ -34,14 +34,15 @@ fn transparency(cfg_with_key: O) -> R<Transparency> {
 
 /// Set the engine up for a call from `MetaM`: local context, transparency, metavariable context.
 pub(super) fn enter<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O) -> R<Transparency> {
+    // The metavariable context first: the local context's types mention its metavariables.
+    let st = unsafe { *cell_val(ms_ref) };
+    state::sync(rt, unsafe { ctor_get(st, 0) })?;
     let lctx = unsafe { ctor_get(meta_ctx, MCTX_LCTX) };
     let c = state::to_ctx(rt, lctx)?;
     rt.host.elab().m.set_lctx(c);
     let t = transparency(unsafe { ctor_get(meta_ctx, MCTX_CONFIG) })?;
     let old = rt.host.elab().m.transparency();
     rt.host.elab().m.set_transparency(t);
-    let st = unsafe { *cell_val(ms_ref) };
-    state::sync(rt, unsafe { ctor_get(st, 0) })?;
     Ok(old)
 }
 
