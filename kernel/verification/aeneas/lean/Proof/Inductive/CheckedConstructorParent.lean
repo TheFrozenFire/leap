@@ -25,7 +25,7 @@ theorem check_ctor_parent {before after ctor inds params levels result names ref
   cases checked with
   | Err error => simp at h
   | Ok sort =>
-    obtain ⟨⟨checked, checker, _, closure⟩, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨checked, checker, _, _, closure, shapes⟩, _, h⟩ := bind_eq_ok h
     cases checked with
     | Err error => simp at h
     | Ok pair =>
@@ -43,11 +43,11 @@ theorem check_ctor_parent {before after ctor inds params levels result names ref
 
 /-- Ordered constructor checking certifies parent membership for every remaining source constructor. -/
 theorem check_ctors_loop_parents (inds : Slice inductive.Ind) (params levels names : Slice U32) (result : U32) :
-    ∀ iter before seen reflexive after,
-      inductive.check_ctors_loop inds params levels names iter before result seen = ok (.Ok reflexive, after) →
+    ∀ iter before seen shapes reflexive after,
+      inductive.check_ctors_loop inds params levels names iter before result seen shapes = ok (.Ok reflexive, after) →
       ∀ ctor ∈ iter.slice.val.drop iter.i, ∃ i ∈ inds.val, i.d.name = ctor.induct := by
   partial_induct inductive.check_ctors_loop
-  intro rec ih iter before seen reflexive after h
+  intro rec ih iter before seen shapes reflexive after h
   dsimp only at h
   obtain ⟨⟨item, next⟩, step, h⟩ := bind_eq_ok h
   have remaining := slice_next_remaining inductive.Ctor _ _ _ step
@@ -59,9 +59,12 @@ theorem check_ctors_loop_parents (inds : Slice inductive.Ind) (params levels nam
     | Err error => simp at h
     | Ok flag =>
       have head := check_ctor_parent call
+      rcases flag with ⟨flag, fieldShapes⟩
       cases flag <;> dsimp! only at h
       all_goals
-        have tail := ih _ _ _ _ _ h
+        obtain ⟨_, _, h⟩ := bind_eq_ok h
+        obtain ⟨_, _, h⟩ := bind_eq_ok h
+        have tail := ih _ _ _ _ _ _ h
         dsimp only at remaining
         rw [remaining]
         intro c member
@@ -75,6 +78,6 @@ theorem check_ctors_parents {before after ctors inds params levels result names 
     ∀ ctor ∈ ctors.val, ∃ i ∈ inds.val, i.d.name = ctor.induct := by
   unfold inductive.check_ctors at h
   simp only [SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter, bind_ok] at h
-  simpa using check_ctors_loop_parents inds params levels names result _ _ _ _ _ h
+  simpa using check_ctors_loop_parents inds params levels names result _ _ _ _ _ _ h
 
 end Kernel.Proof.Inductive
