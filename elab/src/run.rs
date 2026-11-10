@@ -163,7 +163,8 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, out_dir: &str, opts: &
                 }
                 frag.write_all(w.out.as_bytes()).unwrap();
                 frag.flush().unwrap();
-                let r = json!({"index": i, "name": tname, "ok": true, "instructions": instr});
+                let core = crate::elab::lean_meta::core_tactics_json(&crate::elab::lean_meta::take_core_tactics::<crate::meta::Meta>());
+                let r = json!({"index": i, "name": tname, "ok": true, "instructions": instr, "coreTactics": core});
                 writeln!(res, "{r}").unwrap();
                 res.flush().unwrap();
                 if opts.verbose {
@@ -181,7 +182,8 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, out_dir: &str, opts: &
                 frag.write_all(header(Some(msg.clone())).as_bytes()).unwrap();
                 frag.write_all(b"\n").unwrap();
                 frag.flush().unwrap();
-                let r = json!({"index": i, "name": tname, "ok": false, "error": msg, "instructions": instr});
+                let core = crate::elab::lean_meta::core_tactics_json(&crate::elab::lean_meta::take_core_tactics::<crate::meta::Meta>());
+                let r = json!({"index": i, "name": tname, "ok": false, "error": msg, "instructions": instr, "coreTactics": core});
                 writeln!(res, "{r}").unwrap();
                 res.flush().unwrap();
                 if opts.verbose {
