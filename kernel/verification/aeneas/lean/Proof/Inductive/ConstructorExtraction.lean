@@ -75,9 +75,9 @@ theorem ctor_fields_witness {before after ctor params arguments rest}
     fieldsRead, restRead, arity⟩, rfl, rfl, rfl, HEq.rfl⟩
 
 /-- A successful minor premise's field witness refers to its exact initial checker and declaration source. Field extraction is the premise builder's first call. -/
-theorem minor_premise_fields_witness {before after ctor inds params levels motives minor fields recursive}
+theorem minor_premise_fields_witness {before after ctor shapes inds params levels motives minor fields recursive}
     (source : ConstructorExtractionSource before ctor params)
-    (call : inductive.minor_premise before ctor inds params levels motives =
+    (call : inductive.minor_premise before ctor shapes inds params levels motives =
       ok (.Ok (minor, fields, recursive), after)) :
     ∃ witness : ConstructorFieldsWitness params ctor (fields, recursive),
       witness.before = before ∧ HEq witness.source source := by

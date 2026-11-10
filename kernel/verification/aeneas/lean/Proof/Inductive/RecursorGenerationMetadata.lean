@@ -6,8 +6,9 @@ open Aeneas Aeneas.Std Result Kernel.Proof.Spec Proof.Fixpoint
 namespace Kernel.Proof.Inductive
 
 /-- The complete recursor-generation entry point certifies its original parent metadata, one minor per constructor, and the exact ordered opened-field vectors used by its computation rules. Each field vector is witnessed by the actual constructor-field extraction in minor-premise construction. -/
-theorem recursor_generation_metadata {before after inds ctors recnames recps levels k elim declarations}
-    (h : inductive.recursor_declarations before inds ctors recnames recps levels k elim =
+theorem recursor_generation_metadata {before after inds ctors shapes recnames recps levels k elim declarations}
+    (lengths : shapes.val.length = ctors.val.length)
+    (h : inductive.recursor_declarations before inds ctors shapes recnames recps levels k elim =
       ok (.Ok declarations, after)) :
     ∃ (params : Slice U32) (arguments : alloc.vec.Vec ConstructorArguments),
       arguments.val.length = ctors.val.length ∧
@@ -34,7 +35,7 @@ theorem recursor_generation_metadata {before after inds ctors recnames recps lev
         rcases premises with ⟨minors, arguments⟩
         obtain ⟨⟨result, completed⟩, declarationsCall, h⟩ := bind_eq_ok h
         cases Result.ok_injective h
-        obtain ⟨minorCount, argumentCount, extracted⟩ := minor_premises_arguments premisesCall
+        obtain ⟨minorCount, argumentCount, extracted⟩ := minor_premises_arguments lengths premisesCall
         have count : Slice.len minors.deref = Slice.len ctors := by
           apply UScalar.eq_of_val_eq
           simpa only [Slice.len_val, Slice.length, alloc.vec.Vec.deref, Slice.from_val] using minorCount
