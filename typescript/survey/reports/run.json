@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "leap": "15e0aadb4d7c520a9b193cbefb3463c990972476",
+  "leap": "499520e2a4d5320eae839374bc024d887fde2e72",
   "node": "v26.12.1",
   "typescript": "5.9.3",
   "lean": "leanprover/lean4:v4.35.0",
@@ -46,8 +46,8 @@
     "typescript/parse/spec.d.ts": "530b3d4053d7e0b792954b7733ac4f02784be08c2fea8073b47c6f27a1ec94ea",
     "typescript/parse/ts2ast.ts": "57f4c1f0f4d5be4c516669bfd69c21e616ad3bc3ad0a0c40d21384b208bd8540",
     "typescript/parse/typed.ts": "2ede22c135cbf0e963926f3ba01afda1f76c87575846f8a6226461980459bcf7",
-    "typescript/parse/verify.ts": "98d44c3908685d15d9983bb35cb4344b93ed7ae86ed5242fc4ec6035a3cfb13e",
-    "typescript/semantics/JS/Types/Library.lean": "7e79c5c703d76b5ba2383e680e47049e2c9e04f7a18e1071b523ff393093f0d8",
+    "typescript/parse/verify.ts": "6b25443fd7b8a94ad53624c21f6d507e53f5f9d260bf98416f5da662903d888e",
+    "typescript/semantics/JS/Types/Library.lean": "1c774b88cbca1cd80ded89dfdaa2a4f74b5a3018d7ed704e5ad29400c179477e",
     "typescript/semantics/JSTypeCheck.lean": "8d723bc4ffe8a1165d34c18c56f756a52ce7e84e9df325ed11fb3d4b03af36c1",
     "typescript/survey/inventory.ts": "f62012bea517c70c85bd5ea8820106bd7ec81007daddaf127b94384c7d5077cb",
     "typescript/survey/worker.ts": "19d0d0890135f01b317636d38063b8b04bc34b6741f864b77184066e2a62ff25"
