@@ -165,7 +165,7 @@ theorem ScopeCatalogBounds.checker_new {W G Δ names before params checker param
             have same := Reader.vec_clone_result (clone := core.clone.CloneU32) (fun _ => rfl) cloned
             subst copy
             obtain ⟨⟨entry, back⟩, entered, engineCall⟩ := bind_eq_ok engineCall
-            have effect := Reader.map_entry_effect scope_key_eq_spec entered
+            have effect := Terms.map_entry_effect scope_key_eq_spec entered
             cases entry with
             | Vacant vacant => simp_all
             | Occupied occupied =>

@@ -19,6 +19,7 @@ import Proof.Inductive.ArgumentSlices
 import Proof.Inductive.Arity
 import Proof.Inductive.BinderInterval
 import Proof.Inductive.Block
+import Proof.Inductive.BlockHeader
 import Proof.Inductive.CheckSequence
 import Proof.Inductive.CheckedConstructorFields
 import Proof.Inductive.CheckedConstructorLists
@@ -117,6 +118,7 @@ import Proof.Inductive.GenerationFreshNames
 import Proof.Inductive.GenerationRecursorMetadata
 import Proof.Inductive.HistoryBridge
 import Proof.Inductive.IndependentPositive
+import Proof.Inductive.InductiveMetadataInstallation
 import Proof.Inductive.InputPreparationFrame
 import Proof.Inductive.InputScoping
 import Proof.Inductive.Install

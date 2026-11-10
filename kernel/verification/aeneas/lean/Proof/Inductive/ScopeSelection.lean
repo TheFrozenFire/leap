@@ -65,7 +65,7 @@ theorem engine_new_scope_selection {terms nodes metadata environment store param
   have same := Reader.vec_clone_result (clone := core.clone.CloneU32) (fun _ => rfl) cloning
   subst copied
   obtain ⟨⟨entry, back⟩, entered, created⟩ := bind_eq_ok created
-  have effect := Reader.map_entry_effect scope_key_eq_spec entered
+  have effect := Terms.map_entry_effect scope_key_eq_spec entered
   obtain ⟨⟨scope, orBack⟩, insertion, created⟩ := bind_eq_ok created
   iterate 4
     obtain ⟨_, _, created⟩ := bind_eq_ok created
