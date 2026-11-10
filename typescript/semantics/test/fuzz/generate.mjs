@@ -27,6 +27,24 @@ export const atoms = [
 const binary = ['+', '-', '*', '/', '%', '<', '>', '<=', '>=', '===', '!==', '==', '!=', '&', '|', '^', '<<', '>>', '>>>', 'in', 'instanceof', '&&', '||', '??'];
 const unary = ['+', '-', '!', '~', 'typeof ', 'void '];
 
+const regexpAtoms = ['a', 'b', 'A', '1', '.', '\\d', '\\w', '\\W', '\\s', '[ab]', '[^a]', '[a-z]', '[\\w-]',
+  '\\u{1F600}', '\\ud83d', 'ſ', '\\k<n>', '\\1', '\\b', '\\B', '^', '$', '[\\q{ab|c}]', '[[a-z]--b]',
+  '\\p{L}', '\\P{Lu}', '{', '}', ']', '\\c', '\\0', '\\x41', '(?i:a)', '(?-i:b)'];
+
+/** A random pattern of at most `depth` nested groups, some of them invalid under some flags. */
+function regexpPattern(r, depth) {
+  const term = () => {
+    if (depth > 0 && r.int(3) === 0) {
+      const inner = regexpPattern(r, depth - 1);
+      return r.pick([`(${inner})`, `(?:${inner})`, `(?<n>${inner})`, `(?=${inner})`, `(?<=${inner})`, `(?!${inner})`, `(?<!${inner})`]);
+    }
+    return r.pick(regexpAtoms);
+  };
+  const quantifier = () => r.pick(['', '', '', '*', '+', '?', '*?', '+?', '{2}', '{0,2}', '{1,}?']);
+  const alternative = () => Array.from({ length: 1 + r.int(3) }, () => term() + quantifier()).join('');
+  return Array.from({ length: 1 + r.int(2) }, alternative).join('|');
+}
+
 function numberLiteral(r) {
   const bits = new DataView(new ArrayBuffer(8));
   bits.setUint32(0, r.int(0x100000000)); bits.setUint32(4, r.int(0x100000000));
@@ -256,6 +274,14 @@ export const scenarios = {
   },
   mapConstructorClose(r) {
     return `let n=0,log=[];const xs={[Symbol.iterator](){return this;},next(){return {value:${r.pick(['1','({get 0(){throw new TypeError();}})','[1,2]'])},done:n++>=1};},return(){log.push("close");return {};}};let m;try{m=new Map(xs);}catch(e){m=e.name;}return [m instanceof Map?[...m]:m,log];`;
+  },
+  regexps(r) {
+    const flags = r.pick(['', 'g', 'i', 'gi', 'y', 'gy', 'm', 'gs', 'u', 'gu', 'iu', 'gv', 'iv', 'd', 'gd', 'gimsuyd']);
+    const subject = r.pick(['""', '"ab"', '"aAbB12"', '"a\\nb_c"', '"abab ba"', '"x\\ud83d\\ude00y"', '"ſKk"', '"aaa"']);
+    const operation = r.pick(['show(re.exec(s))', 're.test(s)', '(m=>m&&[...m])(s.match(re))', '[...s.matchAll(re)].map(show)',
+      's.replace(re,"<$&|$1|$<n>|$`|$\'>")', 's.replace(re,(...a)=>JSON.stringify(a))', 's.split(re)', 's.split(re,2)',
+      's.search(re)', '[re.source,String(re),re.flags]']);
+    return `let re;try{re=new RegExp(${JSON.stringify(regexpPattern(r, 2))},"${flags}");}catch(e){return ["new",e.name];}const s=${subject};const show=m=>m&&[[...m],m.index,m.groups&&{...m.groups}];return [${operation},re.lastIndex];`;
   },
   tdz(r) {
     return `let log=[];try{${r.pick(['let x=x;', 'const [x=x]=[];', 'let {x=x}={};', 'for(let x of [x])log.push(x);', 'switch(0){case 0:log.push(x);break;case 1:let x=1;}', 'function f(a=b,b=2){return a;}f();'])}}catch(e){log.push(e.name);}return log;`;

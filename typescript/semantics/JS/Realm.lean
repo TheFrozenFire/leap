@@ -51,10 +51,12 @@ def prototypeProperties : List (String × List String) := [
   ("Promise.prototype", ["catch", "constructor", "finally", "then"]),
   ("GeneratorFunction.prototype", ["constructor", "prototype"]),
   ("Generator.prototype", ["constructor", "next", "return", "throw"]),
-  ("AsyncFunction.prototype", ["constructor"])]
+  ("AsyncFunction.prototype", ["constructor"]),
+  ("RegExp.prototype", ["compile", "constructor", "dotAll", "exec", "flags", "global", "hasIndices",
+    "ignoreCase", "multiline", "source", "sticky", "test", "toString", "unicode", "unicodeSets"])]
 
 /-- The String-keyed properties of the global constructors and namespace objects in ECMA-262
-and, for `Error`, in V8. -/
+and, for `Error` and `RegExp`, in V8. -/
 def globalObjectProperties : List (String × List String) := [
   ("Object", ["assign", "create", "defineProperties", "defineProperty", "entries", "freeze",
     "fromEntries", "getOwnPropertyDescriptor", "getOwnPropertyDescriptors", "getOwnPropertyNames",
@@ -83,7 +85,10 @@ def globalObjectProperties : List (String × List String) := [
   ("Set", ["prototype", "length", "name"]),
   ("AggregateError", ["prototype", "length", "name"]),
   ("Promise", ["all", "allSettled", "any", "prototype", "race", "reject", "resolve", "try",
-    "withResolvers", "length", "name"])]
+    "withResolvers", "length", "name"]),
+  ("RegExp", ["escape", "prototype", "length", "name", "input", "$_", "lastMatch", "$&",
+    "lastParen", "$+", "leftContext", "$`", "rightContext", "$'", "$1", "$2", "$3", "$4", "$5",
+    "$6", "$7", "$8", "$9"])]
 
 /-- Marks the listed properties an object does not have as unmodelled. -/
 def markUnmodelled (l : Loc) (keys : List String) : M Unit := do
@@ -106,7 +111,7 @@ def markRealmUnmodelled : M Unit := do
     ("Promise.prototype", i.promisePrototype),
     ("GeneratorFunction.prototype", i.generatorFunctionPrototype),
     ("Generator.prototype", i.generatorPrototype),
-    ("AsyncFunction.prototype", i.asyncFunctionPrototype)]
+    ("AsyncFunction.prototype", i.asyncFunctionPrototype), ("RegExp.prototype", i.regExpPrototype)]
   for (name, l) in prototypes do
     markUnmodelled l ((prototypeProperties.lookup name).getD [])
   let global ← getEnv (← get).globalEnv
@@ -159,6 +164,9 @@ def setupRealm : M Unit := do
     kind := .builtin "Array.prototype.values", proto := some functionPrototype, props := [
       (.string lengthKey, .data (.number (.ofNat 0)) false false true),
       (.ofString "name", .data (.string (ofString "values")) false false true)] }
+  let regExp ← allocObj { kind := .builtin "RegExp", proto := some functionPrototype }
+  let regExpPrototype ← allocObj { kind := .ordinary, proto := some objectPrototype }
+  let regExpStringIteratorPrototype ← iteratorKindPrototype
   modify fun s => { s with
     intrinsics := ⟨objectPrototype, functionPrototype, arrayPrototype, stringPrototype,
       numberPrototype, booleanPrototype, errorPrototype, typeErrorPrototype, rangeErrorPrototype,
@@ -166,7 +174,8 @@ def setupRealm : M Unit := do
       iteratorPrototype, arrayIteratorPrototype, stringIteratorPrototype, mapPrototype,
       setPrototype, mapIteratorPrototype, setIteratorPrototype, arrayValues,
       generatorFunctionPrototype, generatorPrototype, asyncFunctionPrototype, promise,
-      promisePrototype, aggregateErrorPrototype, construct, isConstructor⟩ }
+      promisePrototype, aggregateErrorPrototype, construct, isConstructor, regExp, regExpPrototype,
+      regExpStringIteratorPrototype⟩ }
   for (l, name) in [(errorPrototype, "Error"), (typeErrorPrototype, "TypeError"),
       (rangeErrorPrototype, "RangeError"), (referenceErrorPrototype, "ReferenceError"),
       (syntaxErrorPrototype, "SyntaxError"), (aggregateErrorPrototype, "AggregateError")] do

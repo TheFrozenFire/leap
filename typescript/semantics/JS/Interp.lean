@@ -432,7 +432,7 @@ def Expr.suspends : Expr → Bool
   | .superCall args => ArrayElem.listSuspends args
   | .class _ c => Class.suspends c
   | .optionalChain b links => b.suspends || ChainLink.listSuspends links
-  | .num _ | .str _ | .bool _ | .null | .undefined | .ident _ | .this | .function _
+  | .num _ | .str _ | .regexp _ _ | .bool _ | .null | .undefined | .ident _ | .this | .function _
   | .superMember _ => false
 
 def Expr.listSuspends : List Expr → Bool
@@ -658,6 +658,8 @@ def evalExpr : Nat → EnvLoc → Expr → M Value
     match e with
     | .num n => pure (.number n)
     | .str s => pure (.string s)
+    | .regexp pattern flags =>
+      Builtins.RegExp.regExpCreate (callFunction fuel) (.string pattern) (.string flags)
     | .bool b => pure (.bool b)
     | .null => pure .null
     | .undefined => pure .undefined

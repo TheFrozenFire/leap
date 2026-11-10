@@ -314,6 +314,7 @@ def toString (call : CallFn) (this : Value) (_ : List Value) : M Value := do
         | .closure _ | .builtin _ => "Function"
         | .error => "Error"
         | .stringWrapper _ => "String"
+        | .regexp .. => "RegExp"
         | _ => "Object"
   let tag ← match this with
     | .bool _ | .number _ =>
