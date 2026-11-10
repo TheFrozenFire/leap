@@ -348,6 +348,33 @@ theorem constructorState_bind {names before after vars body lambda closed binder
     rw [environmentEq]
     exact closedRead
 
+theorem ConstructorStateExtension.refl {names checker} (state : ConstructorState names checker) :
+    ConstructorStateExtension state state :=
+  ⟨rfl, List.prefix_refl _, List.prefix_refl _, .refl _ _ _, List.prefix_refl _, .refl _, .refl _ _, rfl⟩
+
+/-- A recursive field's shape closes positivity's family application over the opened locals and positivity's argument locals, keeping the constructor state. -/
+theorem constructor_field_bind {names positive allocated after opened family arguments closed openedBinders
+    argumentBinders familyExpression} {binders : alloc.vec.Vec U32}
+    (gate : Needs.NativeTermsFrame) {positiveState : ConstructorState names positive}
+    (allocatedState : ConstructorState names allocated)
+    (allocationGrowth : ConstructorStateExtension positiveState allocatedState)
+    (openedLocals : List.Forall₂ (OpenedLocal allocatedState) opened openedBinders)
+    (argumentLocals : List.Forall₂ (OpenedLocal positiveState) arguments argumentBinders)
+    (familyRead : ExprReads positive.en.t positive.en.env (localTypes positiveState.context) family familyExpression)
+    (bindersEq : binders.val = opened ++ arguments)
+    (closing : check.Checker.bind allocated binders.deref family false = ok (closed, after)) :
+    ∃ target : ConstructorState names after, ConstructorStateExtension allocatedState target := by
+  have bindersOpened : List.Forall₂ (OpenedLocal allocatedState) binders.deref.val
+      (openedBinders ++ argumentBinders) := by
+    have values : binders.deref.val = opened ++ arguments := by
+      simpa [alloc.vec.Vec.deref] using bindersEq
+    rw [values]
+    exact List.rel_append openedLocals (argumentLocals.imp fun _ _ entry => entry.extend allocationGrowth)
+  obtain ⟨target, closingGrowth, _, _⟩ := constructorState_bind gate allocatedState
+    (exprReads_context_prefix (familyRead.mono allocationGrowth.reading) allocationGrowth.context)
+    bindersOpened closing
+  exact ⟨target, closingGrowth⟩
+
 /-- Both successful constructor-callback branches preserve the complete readable state and return a handle reading an opened local: a block parameter or the new field local. A recursive field's shape closes its family application over the opened locals and positivity's argument locals. -/
 theorem constructor_callback_state {names before after np params opened result inds levels recursiveFields sourceNames
     flag shapes position domain handle closure back back1 back2 back3 expression openedBinders}
@@ -390,18 +417,11 @@ theorem constructor_callback_state {names before after np params opened result i
     rcases shaped with ⟨_, same, _⟩ | ⟨family, xs, binders, closed, outcome, bindersEq, closing, _⟩
     · subst same
       exact ⟨allocatedState, (sortingGrowth.trans positivityGrowth).trans allocationGrowth, _, handleOpened⟩
-    · obtain ⟨fresh, freshBinders, familyExpression, xsEq, freshOpened, _, familyRead⟩ := recursive family xs outcome
-      have chain := (sortingGrowth.trans positivityGrowth).trans allocationGrowth
-      have bindersOpened : List.Forall₂ (OpenedLocal allocatedState) binders.deref.val
-          (openedBinders ++ freshBinders) := by
-        have values : binders.deref.val = opened.val ++ fresh := by
-          simpa [alloc.vec.Vec.deref, xsEq] using bindersEq
-        rw [values]
-        exact List.rel_append (openedLocals.imp fun _ _ entry => entry.extend chain)
-          (freshOpened.imp fun _ _ entry => entry.extend allocationGrowth)
-      obtain ⟨target, closingGrowth, _, _⟩ := constructorState_bind gate allocatedState
-        (exprReads_context_prefix (familyRead.mono allocationGrowth.reading) allocationGrowth.context)
-        bindersOpened closing
+    · have chain := (sortingGrowth.trans positivityGrowth).trans allocationGrowth
+      obtain ⟨fresh, freshBinders, familyExpression, xsEq, freshOpened, _, familyRead⟩ := recursive family xs outcome
+      obtain ⟨target, closingGrowth⟩ := constructor_field_bind gate allocatedState allocationGrowth
+        (openedLocals.imp fun _ _ entry => entry.extend chain) freshOpened familyRead
+        (by simpa [alloc.vec.Vec.new, xsEq] using bindersEq) closing
       exact ⟨target, chain.trans closingGrowth, _, handleOpened.extend closingGrowth⟩
 
 /-- Constructor callbacks retain their parameter slice. -/
