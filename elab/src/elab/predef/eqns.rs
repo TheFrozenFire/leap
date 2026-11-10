@@ -3,8 +3,9 @@
 use super::super::Elab;
 use crate::core::Core;
 use crate::env::{Const, Kind};
-use crate::expr::Expr;
-use crate::meta::{R, Transparency};
+use crate::expr::{E, Expr};
+use crate::meta::{R, Transparency, err};
+use crate::modules::Exported;
 use crate::name::Name;
 
 impl<C: Core> Elab<C> {
@@ -125,6 +126,52 @@ impl<C: Core> Elab<C> {
         self.add_realized(Const { name, lparams, ty, kind: Kind::Axiom, unsafe_: false });
     }
 
+    /// Lean's `mkEqns`'s `doRealize` in a file build for an equation `tryURefl` proves: the theorem
+    /// `fun xs => @Eq.refl α lhs` over the equation's binders (`intros`), its unused hypotheses removed
+    /// (`removeUnusedEqnHypotheses`), a constant of the module, tagged `@[defeq]` by `inferDefEqAttr`.
+    fn add_rfl_eqn(&mut self, name: Name, lparams: Vec<Name>, ty: Expr) -> R<()> {
+        let saved = self.m.lctx();
+        let r = (|| {
+            let (xs, body) = self.m.forall_telescope(ty);
+            let (f, args) = self.m.st_ref().app_args(body);
+            let E::Const(_, us) = self.m.st_ref().get(f) else { return err("equation lemma statement is not an equation") };
+            let (alpha, lhs) = (args[0], args[1]);
+            let eq_refl = self.m.n("Eq.refl");
+            let eq_refl = self.m.st().cnst_l(eq_refl, us);
+            let proof = self.m.st().apps(eq_refl, &[alpha, lhs]);
+            // `removeUnusedEqnHypotheses`: the binders the statement or the proof use, with their types' uses.
+            let mut used: Vec<u32> = self.fvars_of(body);
+            used.extend(self.fvars_of(proof));
+            let mut kept = Vec::new();
+            for &x in xs.iter().rev() {
+                let id = self.m.fvar_id(x);
+                if used.contains(&id) {
+                    let t = self.m.fdecl(id).ty;
+                    used.extend(self.fvars_of(t));
+                    kept.push(x);
+                }
+            }
+            kept.reverse();
+            let ty = self.m.mk_forall(&kept, body)?;
+            let value = self.m.mk_lambda(&kept, proof)?;
+            Ok((ty, value))
+        })();
+        self.m.set_lctx(saved);
+        let (ty, value) = r?;
+        self.add_derived(Const { name, lparams, ty, kind: Kind::Thm { value }, unsafe_: false }, Exported::AsIs, &[])?;
+        let saved = self.m.lctx();
+        let (_, body) = self.m.forall_telescope(ty);
+        let strict = match self.match_eq(body) {
+            Some((_, l, r)) => self.m.with_transparency(Transparency::Implicit, |m| m.is_def_eq(l, r)).unwrap_or(false),
+            None => false,
+        };
+        self.m.set_lctx(saved);
+        if strict {
+            self.tag_defeq(name);
+        }
+        Ok(())
+    }
+
     /// Lean's `mkEqns` up to the statements: the unfolding equation split into one equation per case.
     pub fn eqn_statements(&mut self, c: Name) -> R<Vec<Expr>> {
         let target = match self.unfold_eqn_for(c, false)? {
@@ -178,7 +225,11 @@ impl<C: Core> Elab<C> {
                 self.m.set_lctx(saved);
                 r
             };
-            self.realize_eqn(n, lparams.clone(), ty, rfl);
+            if self.in_file && rfl {
+                self.add_rfl_eqn(n, lparams.clone(), ty)?;
+            } else {
+                self.realize_eqn(n, lparams.clone(), ty, rfl);
+            }
             names.push(n);
         }
         Ok(Some(names))

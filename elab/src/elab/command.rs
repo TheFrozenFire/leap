@@ -319,7 +319,7 @@ impl<C: Core> Elab<C> {
 
     /// A constant a command derives (`addDecl`), its name's prefixes registered, with the records Lean's
     /// constructions give it: `reducible`, `protected`, `auxRecursor`, `elabAsElim`.
-    fn add_derived(&mut self, c: crate::env::Const, exported: crate::modules::Exported, tags: &[&str]) -> R<()> {
+    pub(super) fn add_derived(&mut self, c: crate::env::Const, exported: crate::modules::Exported, tags: &[&str]) -> R<()> {
         let n = c.name;
         self.m.add_const(c, exported);
         self.register_name_prefixes(n)?;
