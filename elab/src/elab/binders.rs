@@ -222,22 +222,25 @@ impl<C: Core> Elab<C> {
         let body = stx.arg(4);
         let d = decl.arg(0);
         if d.kind() == self.k.let_pat_decl {
-            if d.arg(1).nargs() > 0 {
-                return err("unsupported let pattern with binders");
+            let pat = d.arg(0);
+            // Lean's `elabLetDeclCore`: `let _ := v` is an identifier declaration; another pattern is
+            // `match v with | pat => body`, with `(v : T)` when typed.
+            if pat.kind() == self.k.hole {
+                let id = Syntax::ident(self.m.fresh_name("x._@._hyg"));
+                let id_decl = Syntax::node(self.k.let_id_decl, vec![Syntax::node(self.k.let_id, vec![id]), d.arg(1), d.arg(2), d.arg(3), d.arg(4)]);
+                let decl = Syntax::node(stx.arg(2).kind(), vec![id_decl]);
+                let mut args = stx.args().to_vec();
+                args[2] = decl;
+                return self.elab_let(&Syntax::node(stx.kind(), args), expected, nondep);
             }
-            self.try_postpone_if_none_or_mvar(expected)?;
-            let Some(et) = expected else { return err("let pattern: expected type is not known") };
-            // With a type, the value is `(val : type)`.
             let val = if d.arg(2).nargs() > 0 {
                 let ty = Syntax::node(self.k.null, vec![d.arg(2).arg(0).arg(1)]);
                 Syntax::node(self.k.type_ascription, vec![Syntax::atom("("), d.arg(4), Syntax::atom(":"), ty, Syntax::atom(")")])
             } else {
                 d.arg(4)
             };
-            let v = self.elab(&val, None)?;
-            self.synthesize(super::Postpone::Yes)?;
-            let pat = d.arg(0);
-            return self.destructure(&pat, v, et, &mut |me, et| me.elab_ensuring(&body, Some(et)));
+            let m = self.mk_match_one(val, pat, body);
+            return self.elab(&m, expected);
         }
         if d.kind() != self.k.let_id_decl {
             return err("unsupported let declaration");
@@ -368,208 +371,6 @@ impl<C: Core> Elab<C> {
         self.resolve_name(n, id.pre(), &[]).is_ok_and(|c| c.iter().any(|(f, _)| matches!(self.m.st_ref().get(*f), E::Const(..))))
     }
 
-    fn destructure_all(&mut self, pats: &[(Syntax, Expr)], et: Expr, body: &Syntax) -> R<Expr> {
-        match pats.split_first() {
-            None => self.elab_ensuring(body, Some(et)),
-            Some(((p, v), rest)) => {
-                let rest = rest.to_vec();
-                let body = body.clone();
-                let v = self.pat_renamed(*v);
-                self.destructure(p, v, et, &mut |me, et| me.destructure_all(&rest, et, &body))
-            }
-        }
-    }
-
-    /// `match v with | ⟨x₁, …, xₙ⟩ => k` for a one-constructor type, as `casesOn`.
-    pub fn destructure(&mut self, pat: &Syntax, v: Expr, et: Expr, k: &mut dyn FnMut(&mut Self, Expr) -> R<Expr>) -> R<Expr> {
-        if pat.is_ident() || pat.kind() == self.k.hole {
-            // A variable pattern: bind it.
-            let name = match pat.ident_name() {
-                Some(n) => n,
-                None => self.m.fresh_name("x._@._hyg"),
-            };
-            let vt = self.m.infer(v)?;
-            let saved = self.m.lctx();
-            let r = (|| {
-                let x = self.m.push_local(name, vt, Some(v), BI::Default, false);
-                let b = k(self, et)?;
-                let xid = self.m.fvar_id(x);
-                let b = self.m.elim_mvar_deps(&[xid], b)?;
-                let b = self.m.instantiate_mvars(b);
-                let ab = self.m.st().abstract_fvars(b, &[xid]);
-                Ok(self.m.st().instantiate1(ab, v))
-            })();
-            self.m.set_lctx(saved);
-            return r;
-        }
-        if pat.kind() == self.k.paren {
-            return self.destructure(&pat.arg(1), v, et, k);
-        }
-        if !self.is_ctor_pattern(pat) {
-            return err("unsupported pattern");
-        }
-        let vt = self.m.infer(v)?;
-        let vt = self.m.instantiate_mvars(vt);
-        let vt = self.m.whnf(vt);
-        let (h, params) = self.m.st().app_args(vt);
-        let E::Const(ind, us) = self.m.st().get(h) else { return err("pattern: inductive type expected") };
-        let Some((ctor, nparams, nfields)) = self.m.is_structure_like(ind) else {
-            return err("pattern: one-constructor type expected");
-        };
-        if pat.kind() == self.k.app {
-            // `C p₁ … pₙ`: the constructor applied to its explicit fields.
-            let head = pat.arg(0).ident_name().unwrap();
-            let cands = self.resolve_name(head, pat.arg(0).pre(), &[])?;
-            if !cands.iter().any(|(c, fs)| fs.is_empty() && self.m.st().const_name(*c) == Some(ctor)) {
-                return err("pattern: constructor of the discriminant's type expected");
-            }
-        }
-        let mut args: Vec<Syntax> = if pat.kind() == self.k.app {
-            pat.arg(1).args().to_vec()
-        } else {
-            pat.arg(1).args().iter().filter(|a| a.atom_val() != Some(",")).cloned().collect()
-        };
-        if pat.kind() == self.k.anonymous_ctor && args.len() > nfields as usize && nfields > 0 {
-            let rest: Vec<Syntax> = args.split_off(nfields as usize - 1);
-            let mut inner = Vec::new();
-            for (i, r) in rest.into_iter().enumerate() {
-                if i > 0 {
-                    inner.push(Syntax::atom(","));
-                }
-                inner.push(r);
-            }
-            args.push(Syntax::node(self.k.anonymous_ctor, vec![Syntax::atom("⟨"), Syntax::node(self.k.null, inner), Syntax::atom("⟩")]));
-        }
-        if args.len() != nfields as usize {
-            return err("pattern: wrong number of fields");
-        }
-        let us_v: Vec<crate::level::Level> = self.m.st().lv.list_get(us).to_vec();
-        let saved = self.m.lctx();
-        let renames = self.pat_renames.len();
-        let r = (|| {
-            // A variable discriminant generalizes the later variables depending on it (`match`'s
-            // `generalizing := true`): the motive quantifies over them, the minor premise
-            // reintroduces them and `casesOn` is applied to them.
-            let deps: Vec<u32> = match self.m.st().get(v) {
-                E::FVar(x) => self.collect_forward_deps(&[x], true).into_iter().skip(1).collect(),
-                _ => Vec::new(),
-            };
-            let dep_fvars: Vec<Expr> = deps.iter().map(|&y| self.m.st().fvar(y)).collect();
-            let motive_ty = self.m.mk_forall(&dep_fvars, et)?;
-            // The motive, abstracting the discriminant when it is a variable.
-            let mn = self.m.fresh_name("x._@._hyg");
-            let mx = self.m.push_local_raw(mn, vt, None, BI::Default);
-            let mbody = match self.m.st().get(v) {
-                E::FVar(_) => self.m.kabstract(motive_ty, v)?,
-                _ => et,
-            };
-            let mbody = if self.m.st().ex.lbr(mbody) > 0 { self.m.st().instantiate1(mbody, mx) } else { mbody };
-            let motive = self.m.mk_lambda(&[mx], mbody)?;
-            let minor_lctx = self.m.ctx_erase(saved, &deps);
-            self.m.set_lctx(minor_lctx);
-            // The minor premise.
-            let c = self.m.st().cnst(ctor, &us_v);
-            let capp = self.m.st().apps(c, &params[..nparams as usize]);
-            let mut ct = self.m.infer(capp)?;
-            let mut fs = Vec::new();
-            for a in &args {
-                ct = self.m.whnf(ct);
-                let E::Pi(x, bi, d, b) = self.m.st().get(ct) else { return err("pattern: constructor type") };
-                let name = match a.ident_name() {
-                    Some(n) => n,
-                    None => {
-                        let _ = x;
-                        self.m.fresh_name("x._@._hyg")
-                    }
-                };
-                let f = self.m.push_local(name, d, None, bi, false);
-                fs.push((a.clone(), f));
-                ct = self.m.st().instantiate1(b, f);
-            }
-            let mut fvars: Vec<Expr> = fs.iter().map(|(_, f)| *f).collect();
-            let ctor_app = self.m.st().apps(capp, &fvars);
-            let mut et2 = self.m.st().beta(motive, &[ctor_app]);
-            let d_has_val = |me: &mut Self, y: u32| me.m.fdecl(y).val.is_some();
-            for &y in &deps {
-                let d = self.m.fdecl(y);
-                let (name, bi, nondep) = (d.name, d.bi, d.nondep);
-                let ny = match self.m.st().get(et2) {
-                    E::Pi(_, _, t, b) => {
-                        let ny = self.m.push_local(name, t, None, bi, false);
-                        et2 = self.m.st().instantiate1(b, ny);
-                        fvars.push(ny);
-                        ny
-                    }
-                    E::Let(_, t, val, b, _) => {
-                        let ny = self.m.push_local(name, t, Some(val), bi, nondep);
-                        et2 = self.m.st().instantiate1(b, ny);
-                        fvars.push(ny);
-                        ny
-                    }
-                    // A `let` nothing depends on, which the motive dropped.
-                    _ if d_has_val(self, y) => continue,
-                    _ => return err("pattern: generalized motive"),
-                };
-                let old = self.m.st().fvar(y);
-                self.pat_renames.push((old, ny));
-            }
-            let nested: Vec<(Syntax, Expr)> = fs.into_iter().filter(|(a, _)| !a.is_ident() && a.kind() != self.k.hole).collect();
-            let inner = if nested.is_empty() { k(self, et2)? } else { self.destructure_nested(&nested, et2, k)? };
-            let minor = self.m.mk_lambda(&fvars, inner)?;
-            self.m.set_lctx(saved);
-            // `@ind.casesOn params motive v minor`.
-            let cases = self.m.st().names.str(ind, "casesOn");
-            let Some(cinfo) = self.m.find(cases) else { return err("casesOn not found") };
-            let n_cases = cinfo.lparams.len();
-            let mut cus = Vec::new();
-            if n_cases > us_v.len() {
-                let mt = self.m.infer(motive_ty)?;
-                let mt = self.m.whnf(mt);
-                let E::Sort(l) = self.m.st().get(mt) else { return err("motive sort") };
-                cus.push(l);
-            }
-            cus.extend_from_slice(&us_v);
-            let cc = self.m.st().cnst(cases, &cus);
-            let kept: Vec<u32> = deps
-                .iter()
-                .copied()
-                .filter(|&y| {
-                    let d = self.m.fdecl(y);
-                    d.val.is_none() || d.nondep
-                })
-                .collect();
-            let args: Vec<Expr> = kept.iter().map(|&y| self.m.st().fvar(y)).collect();
-            Ok(self.m.st().apps(cc, &[&params[..nparams as usize], &[motive, v, minor], &args].concat()))
-        })();
-        self.m.set_lctx(saved);
-        self.pat_renames.truncate(renames);
-        r
-    }
-
-    /// What a pattern variable became after the `casesOn`s that generalized it.
-    fn pat_renamed(&self, mut v: Expr) -> Expr {
-        while let Some(&(_, n)) = self.pat_renames.iter().rev().find(|(o, _)| *o == v) {
-            v = n;
-        }
-        v
-    }
-
-    /// `⟨p₁, …⟩`, or an application of an identifier (a constructor) to patterns.
-    fn is_ctor_pattern(&self, pat: &Syntax) -> bool {
-        pat.kind() == self.k.anonymous_ctor || (pat.kind() == self.k.app && pat.arg(0).is_ident())
-    }
-
-    fn destructure_nested(&mut self, nested: &[(Syntax, Expr)], et: Expr, k: &mut dyn FnMut(&mut Self, Expr) -> R<Expr>) -> R<Expr> {
-        match nested.split_first() {
-            None => k(self, et),
-            Some(((p, v), rest)) => {
-                let rest = rest.to_vec();
-                let v = self.pat_renamed(*v);
-                self.destructure(p, v, et, &mut |me, et| me.destructure_nested(&rest, et, k))
-            }
-        }
-    }
-
     /// `show T from e` / `show T by tac`.
     /// Lean's `elabShow`: `show T from e` is `have this : T := e; this`, whose type is `T`
     /// structurally (as a `simp` or `rw` argument needs).
@@ -596,7 +397,4 @@ impl<C: Core> Elab<C> {
         self.expr_syntax(e)
     }
 
-    fn destructure_all_pub(&mut self, pats: &[(Syntax, Expr)], et: Expr, body: &Syntax) -> R<Expr> {
-        self.destructure_all(pats, et, body)
-    }
 }

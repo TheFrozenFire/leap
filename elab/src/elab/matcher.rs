@@ -1336,8 +1336,9 @@ impl<C: Core> Elab<C> {
             not_alts.push(not_alt);
             let has_params = !xs.is_empty() || !not_alt_hs.is_empty() || infos.iter().any(|i| i.h_name.is_some());
             if !has_params {
+                // `mkSimpleThunkType`: `(_ : Unit) → type`.
                 let unit = self.mk_const_app("Unit", &[], &[]);
-                let x = self.m.n("x");
+                let x = self.m.n("_");
                 minor_ty = self.m.st().pi(x, BI::Default, unit, minor_ty);
             }
             let name = self.m.n(&format!("h_{}", idx + 1));
