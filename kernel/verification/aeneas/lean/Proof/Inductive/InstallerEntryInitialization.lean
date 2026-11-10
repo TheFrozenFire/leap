@@ -81,7 +81,7 @@ theorem structural_world_withLevels {W names engine terms assignment}
     · cases present
   · obtain ⟨image, invariant⟩ := matching.installer
     exact ⟨image, installer_terms_mono invariant
-      ⟨by rw [scope]; exact .refl _, levelGrowth, .refl _⟩⟩
+      ⟨by rw [scope]; exact .refl _, levelGrowth, .refl _⟩ wellformed.nodes wellformed.levels.storage⟩
   · intro handle authorized
     exact matching.authorized handle (Native.nativeTermsFrame _ _ _ handle
       ⟨matching.installer.choose, matching.installer.choose_spec.reading⟩

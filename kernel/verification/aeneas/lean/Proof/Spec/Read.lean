@@ -493,6 +493,7 @@ structure LookupCoherent (t : term.Terms) (e : env.Environment) (image : ConLech
   nodeStorage : ArenaWF t.scope.nodes
   levelStorage : ArenaWF t.u.levels
   declarations : DeclarationLookupValid e
+  displayStorage : ArenaWF e.names
 
 /-- Every declaration reading retains its structural name. -/
 theorem DeclReads.name {t e d ci} (h : DeclReads t e d ci) : CNameReads e d.name ci.name := by

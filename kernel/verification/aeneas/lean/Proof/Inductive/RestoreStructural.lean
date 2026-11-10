@@ -94,7 +94,7 @@ theorem restore_structural_refines {locals nested recmap m expr before after han
   simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, lift, bind_ok, Terms.clone_node] at h
   obtain ⟨node, indexed, h⟩ := bind_eq_ok h
   have stored : (arenaData before.t.scope.nodes)[handle.val]? = some node := by
-    simpa using Terms.node_index indexed
+    simpa using Terms.node_index indexed hw.terms.nodes
   obtain ⟨actual, entry, shape⟩ := Terms.exprReads_node input
   have equal := Option.some.inj (entry.symm.trans stored)
   subst node

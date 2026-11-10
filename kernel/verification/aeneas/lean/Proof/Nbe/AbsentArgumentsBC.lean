@@ -13,7 +13,7 @@ theorem Inv.viewNode {W G Δ names en view e node} (hi : Inv W G Δ names en)
     (hv : nbe.Engine.view en = ok view) (hn : nbe.View.node view e = ok node) :
     W.node e = some node := by
   cases Result.ok_injective hv
-  exact hi.worldNode (Inductive.view_node_stored hi.termStore.choose_spec.2.1 hn)
+  exact hi.worldNode (Inductive.view_node_stored hi.termStore.choose_spec.1.nodes hi.termStore.choose_spec.2.1 hn)
 
 /-- Lambda scanning records the exact number of peeled binders. -/
 theorem absent_lambdas {W names} : ∀ self t e s v v1 i k b i1 i2 o b1 b2 body arity out,

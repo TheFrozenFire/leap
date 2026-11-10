@@ -18,7 +18,7 @@ theorem StructuralWorldMatches.nativeOpRead {W names en n s op} (hw : Structural
   simp only [lift, bind_ok] at hn
   obtain ⟨str, hs, hn⟩ := bind_eq_ok hn
   cases Result.ok_injective hn
-  have hr := Terms.node_index hs
+  have hr := Terms.node_index hs hw.installer.choose_spec.lookup.displayStorage
   rw [U32.cast_Usize_val_eq] at hr
   exact Result.ok_injective ((hw.natOp n str hr).symm.trans ho)
 

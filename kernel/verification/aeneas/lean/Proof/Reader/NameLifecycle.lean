@@ -31,7 +31,7 @@ theorem NamesCoherent.transport_data {before after : env.Environment} (hw : Name
     (keys : ArenaWF after.name_keys) (texts : ArenaWF after.names) : NamesCoherent after := by
   have growth : ArenaExtends before.name_keys after.name_keys := fun _ _ h => by simpa only [hk] using h
   refine ⟨by simpa only [hk] using hw.root, by simpa only [hk, hn] using hw.aligned,
-    ?_, ?_, ?_, ?_, keys, texts⟩
+    ?_, ?_, ?_, ?_, keys, texts, ?_⟩
   · intro key id; simpa only [hi, hk] using hw.intern key id
   · intro id key slot
     obtain ⟨nm, reading⟩ := hw.readable id key (by simpa only [hk] using slot)
@@ -41,6 +41,9 @@ theorem NamesCoherent.transport_data {before after : env.Environment} (hw : Name
   · intro id text slot
     obtain ⟨owner, lookup⟩ := hw.displayComplete id text (by simpa only [hn] using slot)
     exact ⟨owner, by simpa only [hd] using lookup⟩
+
+  · intro text
+    simpa only [hd] using hw.displayValid text
 
 /-- A worker snapshot leaves the parser's name interner intact, including all frozen arena slots. -/
 theorem snapshot_names_coherent {before snapshot after : env.Environment}

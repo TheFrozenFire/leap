@@ -276,7 +276,7 @@ theorem importLevel_inv : ∀ (self : nbe.Engine) j l en,
         simp only [ConLeche.Level.eval, ← congrFun heqa φ, ← congrFun heqb φ]
     obtain ⟨hi0, hx0, ⟨c', hn, heq⟩, hf0⟩ := built
     obtain ⟨⟨r, levels⟩, hlevel, hc⟩ := bind_eq_ok hc
-    have hlevels := Levels.level_spec hn hlevel
+    have hlevels := Levels.level_spec hi0.store.universes.storage hn hlevel
     have hwf := Levels.level_wf hi0.store.universes hn hlevel
     have hi1 := hi0.levelStore levels middle.s.lists middle.s.list_ids middle.s.level_eqs
       hlevels.1 hwf (fun _ _ h => h) hi0.cache.listIds

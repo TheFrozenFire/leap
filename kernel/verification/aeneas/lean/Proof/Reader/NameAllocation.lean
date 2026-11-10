@@ -50,7 +50,7 @@ theorem NamesCoherent.append {before after : env.Environment} {key : env.NameKey
   have oldFresh : (arenaData before.name_keys)[fresh.val]? = none := by
     simp [hf]
   have hfNames : fresh.val = (arenaData before.names).length := hf.trans hw.aligned.symm
-  refine ⟨hext _ _ hw.root, by simp [hk, hn, hw.aligned], ?_, ?_, ?_, ?_, hkw, hnw⟩
+  refine ⟨hext _ _ hw.root, by simp [hk, hn, hw.aligned], ?_, ?_, ?_, ?_, hkw, hnw, ?_⟩
   · intro q id
     rw [hi, hk, name_arena_append_lookup hf]
     by_cases hq : q = key
@@ -97,6 +97,12 @@ theorem NamesCoherent.append {before after : env.Environment} {key : env.NameKey
         exact ⟨fresh, by simp [hd]⟩
       · exact ⟨owner, by simp [hd, hs, ho]⟩
 
+  · intro query
+    rw [hd]
+    by_cases same : query = text
+    · exact ⟨some fresh, by simp only [same, ↓reduceIte]⟩
+    · simpa only [same, ↓reduceIte] using hw.displayValid query
+
 /-- A structural component's reading resolves its parentName in the current arena. -/
 inductive NameKeyReads (names : verified_arena.Arena env.NameKey) : env.NameKey → Lean.Name → Prop
   | root : NameKeyReads names .Root .anonymous
@@ -131,7 +137,7 @@ theorem NamesCoherent.congr {before after : env.Environment} (hw : NamesCoherent
     NamesCoherent after := by
   have hext : ArenaExtends before.name_keys after.name_keys := fun _ _ h => by simpa only [hk] using h
   refine ⟨by simpa [hk] using hw.root, by simpa [hk, hn] using hw.aligned, ?_, ?_, ?_, ?_,
-    by simpa only [hk] using hw.storage, by simpa only [hn] using hw.displayStorage⟩
+    by simpa only [hk] using hw.storage, by simpa only [hn] using hw.displayStorage, ?_⟩
   · intro key id; simpa [hi, hk] using hw.intern key id
   · intro id key hg
     obtain ⟨n, hr⟩ := hw.readable id key (by simpa [hk] using hg)
@@ -141,6 +147,9 @@ theorem NamesCoherent.congr {before after : env.Environment} (hw : NamesCoherent
   · intro id text hg
     obtain ⟨owner, ho⟩ := hw.displayComplete id text (by simpa [hn] using hg)
     exact ⟨owner, by simpa [hd] using ho⟩
+
+  · intro text
+    simpa only [hd] using hw.displayValid text
 
 /-- Cloning a structural name key preserves its value. -/
 theorem name_key_clone (key : env.NameKey) : env.NameKey.Insts.CoreCloneClone.clone key = ok key := by

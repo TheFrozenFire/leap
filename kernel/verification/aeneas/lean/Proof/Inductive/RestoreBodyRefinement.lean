@@ -25,7 +25,7 @@ theorem restore_body_refines {locals nested recmap m} (expr : ConLeche.Expr) :
   simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, lift, bind_ok, Terms.clone_node] at h
   obtain ⟨node, indexed, h⟩ := bind_eq_ok h
   have stored : (arenaData before.t.scope.nodes)[head.val]? = some node := by
-    simpa using Terms.node_index indexed
+    simpa using Terms.node_index indexed hw.terms.nodes
   generalize headEq : expr.getAppFn = sourceHead at headRead
   obtain ⟨actual, entry, shape⟩ := Terms.exprReads_node headRead
   have equal := Option.some.inj (entry.symm.trans stored)

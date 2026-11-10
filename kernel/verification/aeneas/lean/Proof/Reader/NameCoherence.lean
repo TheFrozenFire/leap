@@ -27,6 +27,26 @@ def displayLookup (e : env.Environment) (text : alloc.sync.Arc Str) : Result (Op
     alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash
     (core.borrow.Borrow.Blanket (alloc.sync.Arc Str)) e.name_map text
 
+/-- Borrowing an Arc string and querying it by value use the same display lookup. -/
+theorem displayLookup_borrowed (e : env.Environment) (text : Str) :
+    displayLookup e text = storage.Map.get
+      (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
+      (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+      alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash
+      Str.Insts.CoreHashHash Str.Insts.CoreCmpEq Str.Insts.Leap_kernelStorageStableHash
+      (core.borrow.BorrowArc Str) e.name_map text := by
+  have stable : alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash =
+      Str.Insts.Leap_kernelStorageStableHash := by
+    unfold alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash
+      Str.Insts.Leap_kernelStorageStableHash
+    congr 1
+    funext key
+    simp only [alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash.stable_hash,
+      alloc.sync.Arc.deref, lift, bind_ok]
+  unfold displayLookup
+  rw [stable]
+  rfl
+
 /-- Structural interning is authoritative. Display strings may collide, so the display map chooses an owner of each rendered string. -/
 structure NamesCoherent (e : env.Environment) : Prop where
   root : (arenaData e.name_keys)[0]? = some .Root
@@ -41,6 +61,7 @@ structure NamesCoherent (e : env.Environment) : Prop where
     ∃ owner, displayLookup e text = ok (some owner)
   storage : ArenaWF e.name_keys
   displayStorage : ArenaWF e.names
+  displayValid : ∀ text, ∃ result, displayLookup e text = ok result
 
 /-- A successful UTF-8 reading determines the original Rust byte slice. -/
 theorem StrReads.injective {a b : Str} {text : String}
@@ -205,7 +226,7 @@ theorem environment_new_names_coherent {e : env.Environment}
     (by rw [Levels.arena_default_empty hok]; simp; scalar_tac)
   have hnw := Levels.ArenaWF.push (Levels.arena_default_wf ho) hn
     (by rw [Levels.arena_default_empty ho]; simp; scalar_tac)
-  refine ⟨by simp [hkeys], by simp [hnames, hkeys], ?_, ?_, ?_, ?_, hkw, hnw⟩
+  refine ⟨by simp [hkeys], by simp [hnames, hkeys], ?_, ?_, ?_, ?_, hkw, hnw, ?_⟩
   · intro key id
     change storage.Map.get _ _ _ _ _ _ _ intern key = ok (some id) ↔ _
     rw [hki, hki', hkeys, get]
@@ -235,6 +256,12 @@ theorem environment_new_names_coherent {e : env.Environment}
       rw [hdi]
       simp
     · simp at hg
+
+  · intro key
+    by_cases same : key = text
+    · subst key
+      exact ⟨some 0#u32, by change storage.Map.get _ _ _ _ _ _ _ display text = _; rw [hdi]; simp⟩
+    · exact ⟨none, by change storage.Map.get _ _ _ _ _ _ _ display key = _; rw [hdi]; simp only [same, ↓reduceIte, contents, hdi']⟩
 
 /-- The reader's initial input has canonical structural name handles. -/
 theorem input_new_names_coherent {threads initial}

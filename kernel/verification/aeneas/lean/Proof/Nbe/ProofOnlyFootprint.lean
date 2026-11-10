@@ -27,14 +27,14 @@ def ProofOnlyFootprintContract (W : World) (names : verified_arena.Arena env.Nam
 def ProofOnlyLoopFootprintContract (W : World) (names : verified_arena.Arena env.NameKey)
     (f : core.slice.iter.Iter nbe.V → nbe.Engine → Std.U32 → nbe.List → Std.U32 →
       Std.Usize → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 →
-      Std.Usize → Std.Usize → Bool → alloc.vec.Vec Std.U32 → Bool → Bool → nbe.V →
+      Std.Usize → Std.Usize → Bool → Bool → Std.Usize → alloc.vec.Vec Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → nbe.V →
       smallvec.SmallVec (Array nbe.V 8#usize) nbe.V → Slice nbe.V →
       Slice expr_ast.Node → Slice scope_backend.Meta → env.Environment → env.Environment →
       Slice expr_ast.Node → Slice scope_backend.Meta → env.Environment →
       Result (Sum (core.result.Result Bool nbe.Failure × nbe.Engine)
         (core.result.Result Bool nbe.Failure × nbe.Engine))) : Prop :=
-  ∀ iter self induct ls sp params ctors i v i1 params1 i2 b v1 b1 b2 ty type_args s s1 s2 e e1 s3 s4 e2 out,
-    f iter self induct ls sp params ctors i v i1 params1 i2 b v1 b1 b2 ty type_args s s1 s2 e e1 s3 s4 e2 = ok out →
+  ∀ iter self induct ls sp params ctors i v i1 params1 i2 b reflexive nested v1 b1 b2 identity ty type_args s s1 s2 e e1 s3 s4 e2 out,
+    f iter self induct ls sp params ctors i v i1 params1 i2 b reflexive nested v1 b1 b2 identity ty type_args s s1 s2 e e1 s3 s4 e2 = ok out →
     ∀ G Δ T args key o, Inv W G Δ names self → ReadsVal (Rd.ofEngine names self) ty T →
       ScopedBy key T → UsableBy o (G.handles.val ty) → key Δ.depth → o.Allows Δ →
       ArgsIn (Rd.ofEngine names self) G key o (iter.slice.val.drop iter.i) args →
@@ -51,7 +51,7 @@ theorem proof_only_structure_loop_footprint_body (W : World) (names : verified_a
     (fields : ScalarFootprintContract W names (Proof.Core.fields_are_proofs fs))
     (loop : ProofOnlyLoopFootprintContract W names (Proof.Core.proof_only_structure_loop fs)) :
     ProofOnlyLoopFootprintContract W names (Proof.Core.proof_only_structure_loop (Proof.Core.body fs)) := by
-  intro iter self induct ls sp params ctors i v i1 params1 i2 b v1 b1 b2 ty type_args s
+  intro iter self induct ls sp params ctors i v i1 params1 i2 b reflexive nested v1 b1 b2 identity ty type_args s
     s1 s2 e e1 s3 s4 e2 out h G Δ T args key o hinv hr hb hus hk hu hargs n prefixes within argsWithin
   dsimp only [Proof.Core.proof_only_structure_loop, Proof.Core.body] at h
   obtain ⟨⟨arg, iter'⟩, hi, h⟩ := bind_eq_ok h
@@ -118,7 +118,7 @@ theorem proof_only_structure_loop_footprint_body (W : World) (names : verified_a
             have hscB' : ScopedBy key B := fun k hk => hscB _ ⟨hsc _ (hb _ hk), hbar _ hk⟩
             obtain ⟨foot3, prefixes3⟩ :=
               loop iter' en2 induct ls sp params ctors i v i1 params1 i2
-                b v1 b1 b2 next type_args s s1 s2 e e1 s3 s4 e2 out h G2 Δ2 B rest key o
+                b reflexive nested v1 b1 b2 identity next type_args s s1 s2 e e1 s3 s4 e2 out h G2 Δ2 B rest key o
                 hinv2 hB hscB' (huB.trans hj) (by rw [hfg2.depth, hfg1.depth]; exact hk)
                 (hfg2.usable (hfg1.usable hu)) ((ArgsIn.grow hars hx1 hg1).grow hx2 hg2)
                 n prefixes2 withinB (fun a ha => argsWithin a (by simp [ha]))

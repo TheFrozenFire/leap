@@ -27,9 +27,12 @@ def EtaFieldsFootprintContract (W : World) (names : verified_arena.Arena env.Nam
       Std.Usize →
       Std.Usize →
       Bool →
+      Bool →
+      Std.Usize →
       alloc.vec.Vec Std.U32 →
       Bool →
       Bool →
+      Option (alloc.sync.Arc env.Identity) →
       Std.U32 →
       Std.Usize →
       smallvec.SmallVec (Array nbe.V 8#usize) nbe.V →
@@ -56,8 +59,8 @@ def EtaFieldsFootprintContract (W : World) (names : verified_arena.Arena env.Nam
   (induct : Std.U32) (major : nbe.V) (ty : nbe.V) (ty1 : nbe.V) (i : Std.U32)
   (ls : nbe.List) (sp : Std.U32) (params : Std.Usize)
   (ctors : alloc.vec.Vec Std.U32) (i1 : Std.U32) (v : alloc.vec.Vec Std.U32)
-  (i2 : Std.U32) (params1 : Std.Usize) (i3 : Std.Usize) (b : Bool)
-  (v1 : alloc.vec.Vec Std.U32) (b1 : Bool) (b2 : Bool) (ctor : Std.U32)
+  (i2 : Std.U32) (params1 : Std.Usize) (i3 : Std.Usize) (b : Bool) (reflexive : Bool) (nested : Std.Usize)
+  (v1 : alloc.vec.Vec Std.U32) (b1 : Bool) (b2 : Bool) (identity : Option (alloc.sync.Arc env.Identity)) (ctor : Std.U32)
   (fields : Std.Usize)
   (type_args : smallvec.SmallVec (Array nbe.V 8#usize) nbe.V) (c : nbe.V)
   (r : nbe.V) (e : env.Environment) (s : Slice expr_ast.Node)
@@ -68,7 +71,7 @@ def EtaFieldsFootprintContract (W : World) (names : verified_arena.Arena env.Nam
   (s6 : Slice expr_ast.Node) (s7 : Slice scope_backend.Meta)
   (e4 : env.Environment) (s8 : Slice expr_ast.Node)
   (s9 : Slice scope_backend.Meta) (e5 : env.Environment) out,
-    f iter self induct major ty ty1 i ls sp params ctors i1 v i2 params1 i3 b v1 b1 b2 ctor fields type_args c r e s s1 e1 s2 s3 e2 s4 s5 e3 s6 s7 e4 s8 s9 e5 = ok out →
+    f iter self induct major ty ty1 i ls sp params ctors i1 v i2 params1 i3 b reflexive nested v1 b1 b2 identity ctor fields type_args c r e s s1 e1 s2 s3 e2 s4 s5 e3 s6 s7 e4 s8 s9 e5 = ok out →
     ∀ G Δ m acc key o, Inv W G Δ names self →
       ReadsVal (Rd.ofEngine names self) major m → ReadsVal (Rd.ofEngine names self) r acc →
       ScopedBy key m → ScopedBy key acc → UsableBy o (G.handles.val major) →
@@ -82,7 +85,7 @@ theorem structure_eta_loop_footprint_body (W : World) (names : verified_arena.Ar
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs)
     (loop : EtaFieldsFootprintContract W names (Proof.Core.structure_eta_loop fs)) :
     EtaFieldsFootprintContract W names (Proof.Core.structure_eta_loop (Proof.Core.body fs)) := by
-  intro iter self induct major ty ty1 i ls sp params ctors i1 v i2 params1 i3 b v1 b1 b2
+  intro iter self induct major ty ty1 i ls sp params ctors i1 v i2 params1 i3 b reflexive nested v1 b1 b2 identity
     ctor fields type_args c r e s s1 e1 s2 s3 e2 s4 s5 e3 s6 s7 e4 s8 s9 e5 out h
     G Δ m acc key o hinv hm ha hbm hba hum hua hk hu hle hbound hnm n prefixes withinMajor withinAcc
   dsimp only [Proof.Core.structure_eta_loop, Proof.Core.body] at h
@@ -155,7 +158,7 @@ theorem structure_eta_loop_footprint_body (W : World) (names : verified_arena.Ar
           exact hum
         obtain ⟨foot3, prefixes3, bounded3⟩ :=
           loop iter' en2 induct major ty ty1 i ls sp params ctors i1 v i2
-            params1 i3 b v1 b1 b2 ctor fields type_args c next e s s1 e1 s2 s3 e2 s4 s5 e3
+            params1 i3 b reflexive nested v1 b1 b2 identity ctor fields type_args c next e s s1 e1 s2 s3 e2 s4 s5 e3
             s6 s7 e4 s8 s9 e5 out h G2 Δ2 m A key o hinv2 ((hm.mono hx1.toStoreExtends).mono hx2) hA
             hbm hbm' hum' (huA.trans hj) (by rw [hfg2.depth, hfg1.depth]; exact hk)
             (hfg2.usable (hfg1.usable hu)) (by rw [hstart, hend]; omega) (by rw [hend]; exact hbound) (hnm.imp fun _ h => (hx1.trans hx2).cname h) n prefixes2 withinMajor withinA

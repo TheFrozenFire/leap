@@ -37,6 +37,7 @@ theorem checker_new_known {terms environment store params checker}
 /-- A newly created checker reads the complete source arena, with no frozen-node overlay. -/
 theorem checker_new_terms_match {W terms environment store params checker}
     (nodes : W.SyntaxStored) (storage : terms = W.terms)
+    (arena : ArenaWF terms.scope.nodes)
     (created : check.Checker.new terms environment store params = ok checker) :
     TermsMatch W checker.en := by
   obtain ⟨termsEq, _⟩ := checker_new_shape created
@@ -48,7 +49,7 @@ theorem checker_new_terms_match {W terms environment store params checker}
     Slice.getElem?_Usize_eq, empty, List.getElem?_nil,
     term.Terms.Insts.CoreOpsDerefDerefStorage.deref] at stored
   rw [nodes, ← storage, ← termsEq]
-  simpa only [U32.cast_Usize_val_eq] using Terms.node_index stored
+  simpa only [U32.cast_Usize_val_eq] using Terms.node_index stored (by simpa only [termsEq] using arena)
 
 /-- Source structural matching and the canonical known lookup establish matching for a fresh checker, independently of its reused store and formal parameters. -/
 theorem checker_new_structural_world {W names source terms environment store params checker}
@@ -63,7 +64,8 @@ theorem checker_new_structural_world {W names source terms environment store par
   have sameEnv : checker.en.env = source.env := envEq.trans environmentEq
   refine { matching with
     nameKeys := by simpa only [sameEnv] using matching.nameKeys
-    terms := checker_new_terms_match nodes (storage.trans matching.storage) created
+    terms := checker_new_terms_match nodes (storage.trans matching.storage)
+      (by simpa only [storage] using matching.installer.choose_spec.lookup.nodeStorage) created
     levels := ?_
     decls := ?_
     installer := ?_
@@ -97,9 +99,22 @@ theorem checker_world_ready_of_creation {W names terms environment store params 
     (matching.known ▸ checker_new_known created) call
 
 /-- Known-name construction is total and reads only the environment's display map. -/
-theorem known_new_exists (environment : env.Environment) :
+theorem known_new_exists (environment : env.Environment)
+    (coherent : Reader.NamesCoherent environment) :
     ∃ known, nbe.Known.new environment = ok known := by
-  simp only [nbe.Known.new, known_lookup_display, bind_ok]
+  obtain ⟨value0, lookup0⟩ := coherent.displayValid (toStr "Nat")
+  obtain ⟨value1, lookup1⟩ := coherent.displayValid (toStr "Nat.zero")
+  obtain ⟨value2, lookup2⟩ := coherent.displayValid (toStr "Nat.succ")
+  obtain ⟨value3, lookup3⟩ := coherent.displayValid (toStr "String")
+  obtain ⟨value4, lookup4⟩ := coherent.displayValid (toStr "String.ofList")
+  obtain ⟨value5, lookup5⟩ := coherent.displayValid (toStr "Char")
+  obtain ⟨value6, lookup6⟩ := coherent.displayValid (toStr "Char.ofNat")
+  obtain ⟨value7, lookup7⟩ := coherent.displayValid (toStr "List.nil")
+  obtain ⟨value8, lookup8⟩ := coherent.displayValid (toStr "List.cons")
+  obtain ⟨value9, lookup9⟩ := coherent.displayValid (toStr "Bool.true")
+  obtain ⟨value10, lookup10⟩ := coherent.displayValid (toStr "Bool.false")
+  obtain ⟨value11, lookup11⟩ := coherent.displayValid (toStr "eagerReduce")
+  simp only [nbe.Known.new, known_lookup_display, lookup0, lookup1, lookup2, lookup3, lookup4, lookup5, lookup6, lookup7, lookup8, lookup9, lookup10, lookup11, bind_ok]
   exact ⟨_, rfl⟩
 
 /-- Structural matching and the reader's name invariants establish a syntax-stored checker world for every successful creation on the source snapshot. The world uses the newly read known-name table, independently of any earlier engine's table. -/
@@ -109,12 +124,12 @@ theorem checker_world_ready_of_matching {W names source}
     ∃ world : World, world.SyntaxStored ∧
       ∀ store params checker, check.Checker.new source.t source.env store params = ok checker →
         StructuralWorldMatches world names checker.en := by
-  obtain ⟨known, lookup⟩ := known_new_exists source.env
+  obtain ⟨known, lookup⟩ := known_new_exists source.env coherent
   let world : World := {W with known := known}
   refine ⟨world, nodes, ?_⟩
   intro store params checker created
   obtain ⟨termsEq, envEq, _⟩ := checker_new_shape created
-  refine ⟨?_, checker_new_terms_match nodes matching.storage created, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+  refine ⟨?_, checker_new_terms_match nodes matching.storage matching.installer.choose_spec.lookup.nodeStorage created, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
     termsEq.trans matching.storage, envEq.trans matching.environment, ?_,
     matching.declarationUniverses.congr rfl rfl rfl⟩
   · simpa only [envEq] using matching.nameKeys

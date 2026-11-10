@@ -11,7 +11,8 @@ open Nbe
 /-- Metadata-erased storage retains every expression node and universe level. -/
 def withoutMetadata (terms : term.Terms) : term.Terms :=
   {terms with scope := {terms.scope with «meta» :=
-    ⟨alloc.vec.Vec.new _, alloc.vec.Vec.new _, false⟩}}
+    { base := alloc.sync.Arc.new {values := alloc.vec.Vec.new _, flat := none, len := 0#usize},
+      tail := alloc.vec.Vec.new _, «private» := false }}}
 
 /-- The logical world with the same syntax and declarations in metadata-erased storage. -/
 def worldWithoutMetadata (W : World) : World :=
@@ -45,10 +46,13 @@ theorem worldMatches_withoutMetadata {W names engine}
       simpa only [nbe.View.node, term.Terms.Insts.CoreOpsDerefDerefStorage.deref,
         withoutMetadata, bind_ok] using read
     · obtain ⟨image, invariant⟩ := matching.installer
-      exact ⟨image, installer_terms_mono invariant (withoutMetadata_reading _ _)⟩
+      exact ⟨image, installer_terms_mono invariant (withoutMetadata_reading _ _)
+        invariant.lookup.nodeStorage invariant.lookup.levelStorage⟩
     · intro handle authorized
       exact matching.authorized handle (Native.nativeTermsFrame engine.t (withoutMetadata engine.t) engine.env handle
         ⟨matching.installer.choose, matching.installer.choose_spec.reading⟩
+        matching.installer.choose_spec.lookup.nodeStorage matching.installer.choose_spec.lookup.nodeStorage
+        matching.installer.choose_spec.lookup.levelStorage matching.installer.choose_spec.lookup.levelStorage
         (List.prefix_refl _) (List.prefix_refl _) authorized)
   refine ⟨structural, matching.checkedDeclarations.replay growth rfl
     (worldWithoutMetadata_extends W), ?_, matching.constructorFieldLevels.replay growth rfl⟩

@@ -82,6 +82,7 @@ theorem DeclarationAdditions.package_installer
     (closed : Needs.InstallerEntryConstructorClosure before)
     (effect : DeclarationAdditions before after declarations)
     (nameKeys : after.name_keys = before.name_keys)
+    (displayNames : after.names = before.names)
     (readings : ∀ raw ∈ declarations, ∃ ci, DeclReads terms after raw ci)
     (package : PackageMetadata before declarations) :
     ∃ image, InstallerInvariant terms after image := by
@@ -103,6 +104,7 @@ theorem DeclarationAdditions.package_installer
     (by simpa only [nameKeys] using source.lookup.nameStorage)
     source.lookup.nodeStorage source.lookup.levelStorage
     (effect.lookup_valid source.lookup.declarations)
+    (by simpa only [displayNames] using source.lookup.displayStorage)
     (by simpa only [nameKeys] using environment_read_name_bound source.reading)
     keys (by simpa only [CNameReads, nameKeys] using source.lookup.names) readable
   have installed : ∀ raw ∈ declarations, MetadataGood after raw.name raw := by
@@ -186,7 +188,7 @@ theorem declare_checked_constructors_installer
       (ctors.val.map (constructorDeclaration first.params)) := by
     simpa only [constructorFrame, snapshot] using constructorTrace
   apply (firstTrace.append lastTrace).effect.package_installer source closed
-    (firstTrace.append lastTrace).nameKeys
+    (firstTrace.append lastTrace).nameKeys (firstTrace.append lastTrace).displayNames
   · intro raw member
     rcases List.mem_append.mp member with member | member
     · obtain ⟨former, included, rfl⟩ := List.mem_map.mp member
@@ -264,6 +266,7 @@ theorem check_ctors_install_state
   have source' := installer_terms_mono source
     (show ReadingExtends checkBefore.en.t checkAfter.en.t before.env before.env from
       ⟨arenaExtends_of_prefix growth.nodes, arenaExtends_of_prefix growth.levels, .refl _⟩)
+    current.store.terms.nodes current.store.terms.levels.storage
   obtain ⟨environment, frame, trace⟩ := declare_constructors_spec constructors
   have targetReading : ReadingExtends checkBefore.en.t checkAfter.en.t checkBefore.en.env after.env :=
     ⟨growth.reading.nodes, growth.reading.levels, by

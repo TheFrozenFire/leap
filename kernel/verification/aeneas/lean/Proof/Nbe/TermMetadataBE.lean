@@ -36,6 +36,7 @@ theorem Inv.hasFree_range {W G Δ names en locals e x} (hi : Inv W G Δ names en
 
 /-- Metadata reads from the frozen prefix or the mutable arena denote the same stored record. -/
 theorem view_meta_stored {view : nbe.View} {e m}
+    (storage : Spec.ArenaWF view.t.scope.meta)
     (storedPrefix : view.meta.val <+: Spec.arenaData view.t.scope.meta)
     (read : nbe.View.impl.meta view e = ok m) :
     (Spec.arenaData view.t.scope.meta)[e.val]? = some m := by
@@ -51,7 +52,7 @@ theorem view_meta_stored {view : nbe.View} {e m}
     exact hm
   | none =>
     simp only [hm, bind_ok, term.Terms.Insts.CoreOpsDerefDerefStorage.deref] at read
-    simpa only [U32.cast_Usize_val_eq] using Terms.node_index read
+    simpa only [U32.cast_Usize_val_eq] using Terms.node_index read storage
 
 /-- The term-store invariant supplies the exact free-local metadata used by evaluation. -/
 theorem NeedsBE.freeMetadata_spec (W : World) (names : verified_arena.Arena env.NameKey) :
@@ -62,7 +63,7 @@ theorem NeedsBE.freeMetadata_spec (W : World) (names : verified_arena.Arena env.
   obtain ⟨m, hm, hc⟩ := bind_eq_ok hc
   cases Result.ok_injective hc
   obtain ⟨locals, wf, nodes, metas, source, _⟩ := hi.termStore
-  have hmeta := view_meta_stored metas hm
+  have hmeta := view_meta_stored wf.metas metas hm
   have he : e.val < (Spec.arenaData self.t.scope.nodes).length := by
     rw [wf.lengths]
     exact (List.getElem?_eq_some_iff.mp hmeta).1

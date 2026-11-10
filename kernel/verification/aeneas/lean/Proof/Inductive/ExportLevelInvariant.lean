@@ -26,8 +26,11 @@ theorem environmentReads_terms_mono {t t' e image} (h : EnvironmentReads t e ima
 
 /-- The installer invariant survives appended terms. -/
 theorem installer_terms_mono {t t' e image} (h : InstallerInvariant t e image)
-    (growth : ReadingExtends t t' e e) : InstallerInvariant t' e image :=
-  ⟨environmentReads_terms_mono h.reading growth, ⟨h.lookup.keys, h.lookup.names, h.lookup.unique⟩,
+    (growth : ReadingExtends t t' e e)
+    (nodes : ArenaWF t'.scope.nodes) (levels : ArenaWF t'.u.levels) : InstallerInvariant t' e image :=
+  ⟨environmentReads_terms_mono h.reading growth,
+    ⟨h.lookup.keys, h.lookup.names, h.lookup.unique, h.lookup.nameStorage,
+      nodes, levels, h.lookup.declarations, h.lookup.displayStorage⟩,
     h.constructors, h.recursors, h.rules, h.projections⟩
 
 /-- An arena extension keeps the old occupied prefix. -/
@@ -112,7 +115,7 @@ theorem inv_withLevels {W G Δ names} {en : nbe.Engine} {t' : term.Terms} {local
           exact ⟨hex.choose, by simpa only [h.world.nameKeys] using hex.choose_spec, rfl⟩
         · cases hj
       · obtain ⟨image, installer⟩ := h.world.installer
-        exact ⟨image, installer_terms_mono installer ⟨by rw [scope]; exact .refl _, levelGrowth, .refl _⟩⟩
+        exact ⟨image, installer_terms_mono installer ⟨by rw [scope]; exact .refl _, levelGrowth, .refl _⟩ hw.nodes hw.levels.storage⟩
       · intro n hn
         exact h.world.authorized n (gate en.t t' en.env n
           ⟨h.world.installer.choose, h.world.installer.choose_spec.reading⟩

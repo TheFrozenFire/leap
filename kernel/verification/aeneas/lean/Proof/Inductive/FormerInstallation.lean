@@ -57,6 +57,7 @@ theorem Insertions.former_installer
     (by simpa only [trace.nameKeys] using source.lookup.nameStorage)
     source.lookup.nodeStorage source.lookup.levelStorage
     (trace.effect.lookup_valid source.lookup.declarations)
+    (by simpa only [trace.displayNames] using source.lookup.displayStorage)
     (by simpa only [trace.nameKeys] using environment_read_name_bound source.reading)
     keys (by simpa only [CNameReads, trace.nameKeys] using source.lookup.names) readable
   have oldConstructor : ∀ handle raw parent np nf,

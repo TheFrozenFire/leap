@@ -35,7 +35,7 @@ theorem usize_range_next {iter iter' : core.ops.range.Range Std.Usize} {o : Opti
 theorem structure_eta_loop_body (W : World) (names : verified_arena.Arena env.NameKey)
     (fs : Proof.Core.Functions) (ih : CoreSpec W names fs) :
     Contract.structure_eta_loop W names (Proof.Core.body fs) := by
-  intro iter self induct major ty ty1 i ls sp params ctors i1 v i2 params1 i3 b v1 b1 b2
+  intro iter self induct major ty ty1 i ls sp params ctors i1 v i2 params1 i3 b reflexive nested v1 b1 b2 identity
     ctor fields type_args c r e s s1 e1 s2 s3 e2 s4 s5 e3 s6 s7 e4 s8 s9 e5 out h
     G Δ m acc key o hinv hm ha hbm hba hum hua hk hu hle hbound hnm
   dsimp only [Proof.Core.structure_eta_loop, Proof.Core.body] at h
@@ -102,7 +102,7 @@ theorem structure_eta_loop_body (W : World) (names : verified_arena.Arena env.Na
           exact hum
         obtain ⟨G3, Δ3, hg3, hfg3, hinv3, hx3, hq3⟩ :=
           ih.structure_eta_loop iter' en2 induct major ty ty1 i ls sp params ctors i1 v i2
-            params1 i3 b v1 b1 b2 ctor fields type_args c next e s s1 e1 s2 s3 e2 s4 s5 e3
+            params1 i3 b reflexive nested v1 b1 b2 identity ctor fields type_args c next e s s1 e1 s2 s3 e2 s4 s5 e3
             s6 s7 e4 s8 s9 e5 out h G2 Δ2 m A key o hinv2 ((hm.mono hx1.toStoreExtends).mono hx2) hA
             hbm hbm' hum' (huA.trans hj) (by rw [hfg2.depth, hfg1.depth]; exact hk)
             (hfg2.usable (hfg1.usable hu)) (by rw [hstart, hend]; omega) (by rw [hend]; exact hbound) (hnm.imp fun _ h => (hx1.trans hx2).cname h)

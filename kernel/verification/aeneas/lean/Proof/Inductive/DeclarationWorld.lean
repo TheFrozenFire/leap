@@ -56,13 +56,6 @@ private theorem environmentDeclarations_read {environment handle info}
     exact ⟨present.choose, present.choose_spec.choose_spec⟩
   · cases found
 
-/-- Successful insertion preserves the display-name arena. -/
-theorem Insertions.displayNames {before after ds} (trace : Insertions before after ds) :
-    after.names = before.names := by
-  induction trace with
-  | nil => rfl
-  | cons call _ ih => exact ih.trans (environment_insert_spec call).2.2.2
-
 /-- Declaration insertion leaves the canonical known-name lookup unchanged. -/
 theorem environment_insert_known {before after declaration}
     (run : env.Environment.insert before declaration = ok (.Ok (), after)) :

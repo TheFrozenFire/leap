@@ -30,17 +30,7 @@ def LiteralDeclared (input : parse.Input) (text : Str) : Prop :=
 /-- Literal-support lookup uses the exact mathematical display-map binding. -/
 theorem literalNameLookup_eq (input : parse.Input) (text : Str) :
     literalNameLookup input text = displayLookup input.env text := by
-  have stable : alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash =
-      Str.Insts.Leap_kernelStorageStableHash := by
-    unfold alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash
-      Str.Insts.Leap_kernelStorageStableHash
-    congr 1
-    funext key
-    simp only [alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash.stable_hash,
-      alloc.sync.Arc.deref, lift, bind_ok]
-  unfold literalNameLookup displayLookup
-  rw [stable]
-  rfl
+  exact (displayLookup_borrowed input.env text).symm
 
 /-- Escape-free support displays identify their structural names, rather than only a rendered spelling. -/
 theorem LiteralDeclared.structural {input : parse.Input} {text : Str} {display : String}
