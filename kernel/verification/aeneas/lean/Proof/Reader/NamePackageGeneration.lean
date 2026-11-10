@@ -73,7 +73,7 @@ local instance inductive_Nested_replace_uncached_loop_names_coherentOrder2 : Lea
 local instance inductive_Nested_replace_uncached_loop_names_coherentOrder1 : Lean.Order.CCPO (parse.Input → Std.U32 → Std.U32 → small_args.Arguments → Std.U32 → Std.U32 → expr_ast.universe_args.UniverseArgs → alloc.sync.Arc env.Decl → Std.Usize → Std.Usize → alloc.vec.Vec Std.U32 → Bool → Bool → Std.Usize → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Std.Usize → Std.U32 → Option Std.U32 → Std.Usize → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested × parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
 local instance inductive_Nested_replace_uncached_loop_names_coherentOrder0 : Lean.Order.CCPO (inductive.Nested → parse.Input → Std.U32 → Std.U32 → small_args.Arguments → Std.U32 → Std.U32 → expr_ast.universe_args.UniverseArgs → alloc.sync.Arc env.Decl → Std.Usize → Std.Usize → alloc.vec.Vec Std.U32 → Bool → Bool → Std.Usize → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Std.Usize → Std.U32 → Option Std.U32 → Std.Usize → Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested × parse.Input)) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
 /-- Returning `inductive.Nested.replace_uncached_loop` executions preserve canonical structural names. -/
-theorem inductive_Nested_replace_uncached_loop_names_coherent : ∀ {self : inductive.Nested} {input : parse.Input} {e : Std.U32} {f : Std.U32} {args : small_args.Arguments} {n : Std.U32} {n1 : Std.U32} {us : expr_ast.universe_args.UniverseArgs} {d : alloc.sync.Arc env.Decl} {params : Std.Usize} {i : Std.Usize} {v : alloc.vec.Vec Std.U32} {b : Bool} {b1 : Bool} {i1 : Std.Usize} {all : alloc.vec.Vec Std.U32} {i2 : Std.U32} {v1 : alloc.vec.Vec Std.U32} {i3 : Std.U32} {b2 : Bool} {b3 : Bool} {o : Option (alloc.sync.Arc env.Identity)} {np : Std.Usize} {nested : Std.U32} {result : Option Std.U32} {«at» : Std.Usize} {finalResult : Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested × parse.Input)},
+theorem inductive_Nested_replace_uncached_loop_names_coherent : ∀ {self : inductive.Nested} {input : parse.Input} {e : Std.U32} {f : Std.U32} {args : small_args.Arguments} {n : Std.U32} {n1 : Std.U32} {us : expr_ast.universe_args.UniverseArgs} {d : alloc.sync.Arc env.Decl} {params : Std.Usize} {i : Std.Usize} {v : alloc.vec.Vec Std.U32} {b : Bool} {b1 : Bool} {i1 : Std.Usize} {all : alloc.vec.Vec Std.U32} {i2 : Std.U32} {v1 : alloc.vec.Vec Std.U32} {i3 : Std.U32} {b2 : Bool} {b3 : Bool} {o : Option (alloc.sync.Arc env.Identity)} {np : Std.Usize} {nested : Std.U32} {result : Option Std.U32} {«at» : Std.Usize} {finalResult : ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested × parse.Input)},
     inductive.Nested.replace_uncached_loop self input e f args n n1 us d params i v b b1 i1 all i2 v1 i3 b2 b3 o np nested result «at» = ok finalResult → NamesCoherent input.env → NamesCoherent (((finalResult).2).2).env := by
   partial_induct inductive.Nested.replace_uncached_loop
   intro loop ih self input e f args n n1 us d params i v b b1 i1 all i2 v1 i3 b2 b3 o np nested result «at» finalResult h hw
@@ -590,7 +590,7 @@ theorem inductive_generate_names_coherent : ∀ {input : parse.Input} {inds : Sl
   | exact inductive_declare_checked_inductives_names_coherent h (by name_assumption)
 
 /-- Returning `inductive.generate_nested` executions preserve canonical structural names. -/
-theorem inductive_generate_nested_names_coherent : ∀ {input : parse.Input} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recnames : Slice Std.U32} {records : inductive.BlockRecords} {finalResult : Result ((core.result.Result ((alloc.vec.Vec env.Decl) × Bool × Bool × Std.Usize) error_ast.Error) × parse.Input)},
+theorem inductive_generate_nested_names_coherent : ∀ {input : parse.Input} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recnames : Slice Std.U32} {records : inductive.BlockRecords} {finalResult : ((core.result.Result ((alloc.vec.Vec env.Decl) × Bool × Bool × Std.Usize) error_ast.Error) × parse.Input)},
     inductive.generate_nested input inds ctors recnames records = ok finalResult → NamesCoherent input.env → NamesCoherent ((finalResult).2).env := by
   intro input inds ctors recnames records finalResult h hw
   unfold inductive.generate_nested at h
@@ -789,7 +789,7 @@ local instance inductive_verify_rec_loop0_names_coherentOrder2 : Lean.Order.CCPO
 local instance inductive_verify_rec_loop0_names_coherentOrder1 : Lean.Order.CCPO (parse.Input → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input) ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
 local instance inductive_verify_rec_loop0_names_coherentOrder0 : Lean.Order.CCPO (core.iter.adapters.zip.Zip (core.slice.iter.Iter env.Rule) (core.slice.iter.Iter env.Rule) → parse.Input → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → alloc.vec.Vec Std.U32 → Std.U32 → alloc.vec.Vec Std.U32 → Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → alloc.vec.Vec env.Rule → Bool → Std.U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Slice env.Rule → Str → Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input) ((core.result.Result Unit error_ast.Error) × parse.Input))) := @Lean.Order.instCCPOPi _ _ (fun _ => inferInstance)
 /-- Returning `inductive.verify_rec_loop0` executions preserve canonical structural names. -/
-theorem inductive_verify_rec_loop0_names_coherent : ∀ {iter : core.iter.adapters.zip.Zip (core.slice.iter.Iter env.Rule) (core.slice.iter.Iter env.Rule)} {input : parse.Input} {i : Std.U32} {v : alloc.vec.Vec Std.U32} {i1 : Std.U32} {ap : Std.Usize} {ai : Std.Usize} {am : Std.Usize} {an : Std.Usize} {rules : alloc.vec.Vec env.Rule} {ak : Bool} {i2 : Std.U32} {b : Bool} {b1 : Bool} {o : Option (alloc.sync.Arc env.Identity)} {v1 : alloc.vec.Vec Std.U32} {i3 : Std.U32} {v2 : alloc.vec.Vec Std.U32} {i4 : Std.U32} {ep : Std.Usize} {ei : Std.Usize} {em : Std.Usize} {en : Std.Usize} {er : alloc.vec.Vec env.Rule} {ek : Bool} {i5 : Std.U32} {b2 : Bool} {b3 : Bool} {o1 : Option (alloc.sync.Arc env.Identity)} {s : Slice env.Rule} {s1 : Str} {finalResult : Result (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input) ((core.result.Result Unit error_ast.Error) × parse.Input))},
+theorem inductive_verify_rec_loop0_names_coherent : ∀ {iter : core.iter.adapters.zip.Zip (core.slice.iter.Iter env.Rule) (core.slice.iter.Iter env.Rule)} {input : parse.Input} {i : Std.U32} {v : alloc.vec.Vec Std.U32} {i1 : Std.U32} {ap : Std.Usize} {ai : Std.Usize} {am : Std.Usize} {an : Std.Usize} {rules : alloc.vec.Vec env.Rule} {ak : Bool} {i2 : Std.U32} {b : Bool} {b1 : Bool} {o : Option (alloc.sync.Arc env.Identity)} {v1 : alloc.vec.Vec Std.U32} {i3 : Std.U32} {v2 : alloc.vec.Vec Std.U32} {i4 : Std.U32} {ep : Std.Usize} {ei : Std.Usize} {em : Std.Usize} {en : Std.Usize} {er : alloc.vec.Vec env.Rule} {ek : Bool} {i5 : Std.U32} {b2 : Bool} {b3 : Bool} {o1 : Option (alloc.sync.Arc env.Identity)} {s : Slice env.Rule} {s1 : Str} {finalResult : (_root_.Sum ((core.result.Result Unit error_ast.Error) × parse.Input) ((core.result.Result Unit error_ast.Error) × parse.Input))},
     inductive.verify_rec_loop0 iter input i v i1 ap ai am an rules ak i2 b b1 o v1 i3 v2 i4 ep ei em en er ek i5 b2 b3 o1 s s1 = ok finalResult → NamesCoherent input.env → (match finalResult with | .inl left => NamesCoherent ((left).2).env | .inr right => NamesCoherent ((right).2).env) := by
   partial_induct inductive.verify_rec_loop0
   intro loop ih iter input i v i1 ap ai am an rules ak i2 b b1 o v1 i3 v2 i4 ep ei em en er ek i5 b2 b3 o1 s s1 finalResult h hw
@@ -1229,12 +1229,13 @@ theorem inductive_read_inds_names_coherent : ∀ {input : parse.Input} {types : 
   | (cases Result.ok_injective h; name_finish)
 
 /-- Installing computed inductive metadata preserves the canonical name tables. -/
-theorem inductive_install_inductive_metadata_loop_names_coherent :
-    ∀ iter before recursive reflexive nested after,
+theorem inductive_install_inductive_metadata_loop_names_coherent
+    (recursive reflexive : Bool) (nested : Usize) :
+    ∀ iter before after,
       inductive.install_inductive_metadata_loop iter before recursive reflexive nested = ok after →
       NamesCoherent before.env → NamesCoherent after.env := by
   partial_induct inductive.install_inductive_metadata_loop
-  intro rec ih iter before recursive reflexive nested after h hw
+  intro rec ih iter before after h hw
   dsimp only at h
   repeat' (first
     | (guard_cursor_call h inductive.replace
@@ -1242,7 +1243,7 @@ theorem inductive_install_inductive_metadata_loop_names_coherent :
        have coherent := inductive_replace_names_coherent replaced (by name_assumption))
     | dependency_step h)
   all_goals first
-  | exact ih _ _ _ _ _ _ h (by name_assumption)
+  | exact ih _ _ _ h (by name_assumption)
   | (cases Result.ok_injective h; name_finish)
 
 /-- The public metadata installer retains canonical names in both declaration paths. -/
@@ -1251,7 +1252,7 @@ theorem inductive_install_inductive_metadata_names_coherent {before inds recursi
     (hw : NamesCoherent before.env) : NamesCoherent after.env := by
   unfold inductive.install_inductive_metadata at h
   obtain ⟨iter, iteration, h⟩ := bind_eq_ok h
-  exact inductive_install_inductive_metadata_loop_names_coherent _ _ _ _ _ _ h hw
+  exact inductive_install_inductive_metadata_loop_names_coherent recursive reflexive nested _ _ _ h hw
 
 /-- Checking and installing a parsed or typed inductive block preserves canonical names. -/
 theorem inductive_check_block_names_coherent {input inds ctors header records finalResult}
