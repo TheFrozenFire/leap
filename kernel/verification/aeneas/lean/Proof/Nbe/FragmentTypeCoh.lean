@@ -1,4 +1,4 @@
-import Proof.Nbe.FragmentInfer
+import Proof.Nbe.FragmentClosLink
 
 open Aeneas Aeneas.Std
 open ConLeche ConLeche.SetModel ConLeche.SetTheory
@@ -31,51 +31,6 @@ universe v
 
 variable {V : Type v} [SetTheory V]
 
-/-! ## Variants -/
-
-theorem TagRel.varOf_trans {fits : U32 → nbe.Class → Prop} {kind : TagKind} {a b c : kind.Code}
-    (h₁ : b = a ∨ TagRel fits kind a b) (h₂ : c = b ∨ TagRel fits kind b c) : c = a ∨ TagRel fits kind a c := by
-  rcases h₁ with rfl | h₁ <;> rcases h₂ with rfl | h₂
-  · exact Or.inl rfl
-  · exact Or.inr h₂
-  · exact Or.inr h₁
-  · exact Or.inr (TagRel.trans h₁ h₂)
-
-theorem TagVariant.rigidVar_inv {fits : U32 → nbe.Class → Prop} {k : Nat} {A c : CVal}
-    (h : TagVariant fits (.rigidVar k A) c) : c = .rigidVar k A := by
-  obtain ⟨h', es', rfl, hh, hs⟩ := TagVariant.neutral_inv h
-  rw [hh.rigid_inv, hs.nil_inv]; rfl
-
-theorem varOf_rigidVar {fits : U32 → nbe.Class → Prop} {k : Nat} {A c : CVal}
-    (h : c = .rigidVar k A ∨ TagVariant fits (.rigidVar k A) c) : c = .rigidVar k A := by
-  rcases h with h | h
-  · exact h
-  · exact h.rigidVar_inv
-
-theorem varOf_sort {fits : U32 → nbe.Class → Prop} {u : Lvl} {c : CVal}
-    (h : c = .sort u ∨ TagVariant fits (.sort u) c) : c = .sort u := by
-  rcases h with h | h
-  · exact h
-  · exact h.sort_inv
-
-theorem varOf_lam {fits : U32 → nbe.Class → Prop} {d b : Std.U32} {σ : CEnv} {c : CVal}
-    (h : c = .lam d σ b ∨ TagVariant fits (.lam d σ b) c) :
-    ∃ σ', c = .lam d σ' b ∧ (σ' = σ ∨ CEnv.TagVariant fits σ σ') := by
-  rcases h with rfl | h
-  · exact ⟨σ, rfl, Or.inl rfl⟩
-  · cases h with
-    | lam hσ => exact ⟨_, rfl, Or.inr hσ⟩
-
-theorem ValComplete.varOf {W : World} {c c' : CVal} (h : ValComplete W c)
-    (hv : c' = c ∨ TagVariant W.ClassFits c c') : ValComplete W c' := by
-  rcases hv with rfl | hv
-  · exact h
-  · exact ⟨h.1.tagVariant hv, (TagVariant.isLamType_iff hv).not.mp h.2⟩
-
-theorem ValComplete.of_variant {W : World} {c c' : CVal} (h : ValComplete W c')
-    (hv : TagVariant W.ClassFits c c') : ValComplete W c :=
-  h.varOf (Or.inr (TagRel.symm hv))
-
 /-! ## Inversions -/
 
 section Inversions
@@ -95,12 +50,6 @@ theorem DerivesT.vtype_rigidVar_inv {Δ g k A τ n} (h : DerivesT W tr Δ (.vtyp
     τ = A := by
   obtain ⟨_, hs⟩ := h.derives.sized
   exact vtype_rigidVar hs
-
-theorem DerivesT.evalSort_inv {Δ σ e j v n} (hn : W.node e = some (.Sort j))
-    (h : DerivesT W tr Δ (.eval σ e v) n) : ∃ u : Lvl, W.level j = some u ∧ v = .sort (u.under σ) := by
-  cases h with
-  | sort hn' hu hv _ => rw [hn] at hn'; cases hn'; exact ⟨_, hu, hv⟩
-  | _ => simp_all
 
 /-- **A closure's value type, through tag variants**: the domain evaluated
 under the closure's environment or a variant of it, recorded below. -/

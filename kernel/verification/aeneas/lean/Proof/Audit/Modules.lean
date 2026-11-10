@@ -851,6 +851,7 @@ import Proof.Nbe.FootprintBE
 import Proof.Nbe.FootprintNeedsBE
 import Proof.Nbe.FootprintRun
 import Proof.Nbe.FragmentBody
+import Proof.Nbe.FragmentClosLink
 import Proof.Nbe.FragmentInfer
 import Proof.Nbe.FragmentInterp
 import Proof.Nbe.FragmentLam
