@@ -152,6 +152,32 @@ structure SourceDecl where
   all : List ConLeche.Name
   isUnsafe : Bool
 
+/-- Unsafe status retained by a source record, including a definition's safety tag. -/
+def SourceDecl.unsafeFlag (d : SourceDecl) : Bool :=
+  d.isUnsafe || match d.kind with | .definition _ safety => safety == "unsafe" | _ => false
+
+/-- Partial status is the definition's explicit safety tag. -/
+def SourceDecl.partialFlag (d : SourceDecl) : Bool :=
+  match d.kind with | .definition _ safety => safety == "partial" | _ => false
+
+/-- Flagged declarations are installed without a typing certificate. -/
+def SourceDecl.Flagged (d : SourceDecl) : Prop :=
+  d.unsafeFlag = true ∨ d.partialFlag = true
+
+/-- Safe, total source declarations have neither uninterpreted-entry flag. -/
+def SourceDecl.Safe (d : SourceDecl) : Prop :=
+  d.unsafeFlag = false ∧ d.partialFlag = false
+
+/-- Every source record is either safe and total or flagged. -/
+theorem SourceDecl.safe_or_flagged (d : SourceDecl) : d.Safe ∨ d.Flagged := by
+  unfold Safe Flagged
+  cases d.unsafeFlag <;> cases d.partialFlag <;> simp
+
+/-- A safe, total source cannot also be flagged. -/
+theorem SourceDecl.Safe.not_flagged {d : SourceDecl} (h : d.Safe) : ¬ d.Flagged := by
+  rcases h with ⟨hu, hp⟩
+  simp [Flagged, hu, hp]
+
 /-- A source declaration record preserves the entire original mutual package as one event. -/
 inductive SourceEvent where
   | constant : SourceDecl → SourceEvent
@@ -377,6 +403,205 @@ theorem recordsRead_satisfiable : ∃ bytes, RecordsRead bytes [] := by
   · rw [first]
     change RecordStream [] 2 RecordTables.empty [] RecordTables.empty
     exact .nil
+
+/-- Every interpreted declaration event retains its source decoder call. -/
+theorem RecordStream.event_read {bytes line tables events final}
+    (stream : RecordStream bytes line tables events final) {located}
+    (member : located ∈ events) :
+    ∃ tables tag part, readSourceEvent tables tag part = some located.event := by
+  induction stream with
+  | nil => cases member
+  | @next bytes line tables json nextTables event rest final nonempty lineRead step tail ih =>
+    cases event with
+    | none => exact ih member
+    | some event =>
+      rcases List.mem_cons.mp member with rfl | member
+      · cases step with
+        | declaration exact field read => exact ⟨_, _, _, read⟩
+      · exact ih member
+
+/-- Whole-record interpretation retains the decoder of each declaration event. -/
+theorem RecordsRead.event_read {bytes events} (reading : RecordsRead bytes events)
+    {located} (member : located ∈ events) :
+    ∃ tables tag part, readSourceEvent tables tag part = some located.event := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, stream⟩ := reading
+  exact stream.event_read member
+
+/-- Exact source objects have no fields outside their duplicate-free key list. -/
+theorem RecordJson.exact_absent {json : RecordJson} {keys : List String} {key : String}
+    (shape : json.exact keys = some ()) (unique : keys.Nodup) (absent : key ∉ keys) :
+    json.field key = none := by
+  cases json <;> simp only [RecordJson.exact, reduceCtorEq] at shape
+  rename_i fields
+  split at shape
+  · rename_i valid
+    have outside : key ∉ fields.map Prod.fst := by
+      intro member
+      have subset : key :: keys ⊆ fields.map Prod.fst := by
+        intro candidate member'
+        rcases List.mem_cons.mp member' with rfl | member'
+        · exact member
+        · exact valid.2.2 candidate member'
+      have bound := (List.nodup_cons.mpr ⟨absent, unique⟩).length_le_of_subset subset
+      simp only [List.length_cons, List.length_map] at bound
+      omega
+    unfold RecordJson.field
+    have none : fields.find? (fun p => p.1 == key) = none := by
+      apply List.find?_eq_none.mpr
+      intro pair member
+      simp only [beq_iff_eq]
+      intro equal
+      exact outside (List.mem_map.mpr ⟨pair, member, equal⟩)
+    simp [none]
+  · cases shape
+
+open Lean Elab Tactic Meta in
+/-- Inspect an Option computation before exposing its next source-decoding step. -/
+elab "guard_source_bind" h:ident : tactic => withMainContext do
+  let ht ← inferType (mkFVar (← getFVarId h))
+  let args := ht.getAppArgs
+  unless ht.getAppFn.isConstOf ``Eq && args.size == 3 do throwError "expected an equality"
+  let lhs := args[1]!
+  unless lhs.getAppFn.isConstOf ``Option.bind || lhs.getAppFn.isConstOf ``Bind.bind do
+    throwError "expected an Option bind"
+
+open Lean Elab Tactic Meta in
+/-- Split the outer source-decoding conditional before reducing either branch. -/
+elab "source_split_if" h:ident : tactic => withMainContext do
+  let ht ← inferType (mkFVar (← getFVarId h))
+  let lhs := ht.getAppArgs[1]!
+  unless lhs.isAppOfArity ``ite 5 do throwError "expected an outer conditional"
+  let proposition ← Term.exprToSyntax lhs.getAppArgs[1]!
+  evalTactic (← `(tactic| by_cases sourceCondition : ($proposition:term)))
+  evalTactic (← `(tactic| all_goals first
+    | (rw [if_pos sourceCondition] at $h:ident)
+    | (rw [if_neg sourceCondition] at $h:ident)))
+
+open Lean Elab Tactic Meta in
+/-- Split a source-decoding match at the head of the remaining computation. -/
+elab "source_split_match" h:ident : tactic => withMainContext do
+  let ht ← inferType (mkFVar (← getFVarId h))
+  unless ← isMatcherApp ht.getAppArgs[1]! do throwError "expected an outer match"
+  evalTactic (← `(tactic| split at $h:ident))
+
+/-- A resolved signature retains its specified source kind. -/
+theorem readSignature_kind {tables json kind value all source}
+    (read : readSignature tables json kind value all = some source) : source.kind = kind := by
+  unfold readSignature at read
+  simp only [Option.bind_eq_bind, Option.pure_def] at read
+  repeat' (first
+    | contradiction
+    | (guard_source_bind read; obtain ⟨_, _, read⟩ := Option.bind_eq_some_iff.mp read)
+    | split at read
+    | simp only [Option.bind_some] at read)
+  all_goals cases Option.some.inj read; rfl
+
+/-- A theorem signature without an unsafe field is safe and total. -/
+theorem readSignature_theorem_safe {tables json value all source}
+    (absent : json.field "isUnsafe" = none)
+    (read : readSignature tables json .theoremK value all = some source) : source.Safe := by
+  unfold readSignature at read
+  simp only [absent, Option.bind_eq_bind, Option.pure_def, Option.bind_some] at read
+  repeat' (rw [Option.bind_eq_some_iff] at read; obtain ⟨_, _, read⟩ := read)
+  cases Option.some.inj read
+  simp [SourceDecl.Safe, SourceDecl.unsafeFlag, SourceDecl.partialFlag]
+
+/-- Source package records never introduce theorem declarations. -/
+theorem readPackageDecl_not_theorem {tables tag json source}
+    (read : readPackageDecl tables tag json = some source) : source.kind ≠ .theoremK := by
+  unfold readPackageDecl at read
+  simp only [Option.bind_eq_bind, Option.pure_def] at read
+  obtain ⟨flag, flagRead, read⟩ := Option.bind_eq_some_iff.mp read
+  source_split_if read
+  · repeat' (guard_source_bind read; obtain ⟨_, _, read⟩ := Option.bind_eq_some_iff.mp read)
+    have actual := readSignature_kind read
+    simp [actual]
+  · source_split_if read
+    · repeat' (guard_source_bind read; obtain ⟨_, _, read⟩ := Option.bind_eq_some_iff.mp read)
+      have actual := readSignature_kind read
+      simp [actual]
+    · source_split_if read
+      · repeat' (guard_source_bind read; obtain ⟨_, _, read⟩ := Option.bind_eq_some_iff.mp read)
+        have actual := readSignature_kind read
+        simp [actual]
+      · cases read
+
+/-- Successful list decoding supplies the decoder call for every output element. -/
+theorem option_mapM_member {α β} {f : α → Option β} {inputs : List α} {outputs : List β}
+    (read : inputs.mapM f = some outputs) {output} (member : output ∈ outputs) :
+    ∃ input ∈ inputs, f input = some output := by
+  induction inputs generalizing outputs with
+  | nil => simp at read; subst outputs; cases member
+  | cons head tail ih =>
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff,
+      Option.pure_def] at read
+    obtain ⟨first, firstRead, rest, restRead, equal⟩ := read
+    cases equal
+    rcases List.mem_cons.mp member with rfl | member
+    · exact ⟨head, by simp, firstRead⟩
+    · obtain ⟨input, inputMember, inputRead⟩ := ih restRead member
+      exact ⟨input, by simp [inputMember], inputRead⟩
+
+/-- The source theorem record has no uninterpreted-entry flags. -/
+theorem readSourceEvent_theorem_safe {tables tag json event source}
+    (read : readSourceEvent tables tag json = some event)
+    (member : source ∈ event.declarations) (kind : source.kind = .theoremK) : source.Safe := by
+  by_cases inductiveTag : tag = "inductive"
+  · simp only [readSourceEvent, inductiveTag, ↓reduceIte, Option.bind_eq_bind,
+      Option.pure_def] at read
+    repeat' (guard_source_bind read; obtain ⟨_, _, read⟩ := Option.bind_eq_some_iff.mp read)
+    cases Option.some.inj read
+    simp only [SourceEvent.declarations, List.mem_append] at member
+    rcases member with (member | member) | member
+    all_goals
+      obtain ⟨input, _, called⟩ := option_mapM_member (by assumption) member
+      exact (readPackageDecl_not_theorem called kind).elim
+  · by_cases quotientTag : tag = "quot"
+    · simp only [readSourceEvent, inductiveTag, quotientTag, ↓reduceIte,
+        Option.bind_eq_bind, Option.pure_def] at read
+      repeat' (first
+        | (guard_source_bind read; obtain ⟨_, _, read⟩ := Option.bind_eq_some_iff.mp read)
+        | source_split_if read)
+      all_goals try contradiction
+      all_goals cases Option.some.inj read
+      all_goals simp only [SourceEvent.declarations, List.mem_singleton] at member
+      all_goals subst source
+      all_goals have actual := readSignature_kind (by assumption)
+      all_goals rw [actual] at kind
+      all_goals cases kind
+    · by_cases axiomTag : tag = "axiom" <;>
+        by_cases definitionTag : tag = "def" <;>
+        by_cases opaqueTag : tag = "opaque" <;>
+        by_cases theoremTag : tag = "thm"
+      all_goals try (solve | exfalso; simp_all)
+      all_goals simp only [readSourceEvent, inductiveTag, quotientTag, axiomTag,
+        definitionTag, opaqueTag, theoremTag, ↓reduceIte,
+        Option.bind_eq_bind, Option.pure_def, Option.bind_some, Option.bind_none] at read
+      all_goals repeat' (first
+        | contradiction
+        | (guard_source_bind read; obtain ⟨_, _, read⟩ := Option.bind_eq_some_iff.mp read)
+        | source_split_if read
+        | source_split_match read
+        | simp only [Option.bind_some, Option.bind_none] at read)
+      all_goals try contradiction
+      all_goals cases Option.some.inj read
+      all_goals simp only [SourceEvent.declarations, List.mem_singleton] at member
+      all_goals subst source
+      all_goals have actual := readSignature_kind (by assumption)
+      all_goals rw [actual] at kind
+      all_goals try cases kind
+      all_goals
+        have shape : json.exact ["name", "levelParams", "type", "value", "all"] = some () := by assumption
+        have absent := RecordJson.exact_absent shape (by decide) (key := "isUnsafe") (by decide)
+        apply readSignature_theorem_safe absent
+        assumption
+
+/-- Every theorem in a complete source interpretation is safe and total. -/
+theorem theorem_record_safe {bytes events located source} (reading : RecordsRead bytes events)
+    (eventMember : located ∈ events) (member : source ∈ located.event.declarations)
+    (kind : source.kind = .theoremK) : source.Safe := by
+  obtain ⟨tables, tag, part, read⟩ := reading.event_read eventMember
+  exact readSourceEvent_theorem_safe read member kind
 
 end
 end Kernel.Proof.Spec

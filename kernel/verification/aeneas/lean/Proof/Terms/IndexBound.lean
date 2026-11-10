@@ -259,4 +259,19 @@ theorem subst_at_count_bound {t t' body value depth result} (representation : Ar
     (arenaData t'.scope.nodes).length ≤ U32.max :=
   (request_subst_at (P := NodeCountBound) ⟨representation, bound⟩ call).2
 
+/-- Successful local abstraction preserves the syntax representation and the reserved source-index bound. -/
+theorem abstract_free_count_bound {t t' body var depth result} (representation : ArenaWF t.scope.nodes)
+    (bound : (arenaData t.scope.nodes).length ≤ U32.max)
+    (call : term.Terms.abstract_free t body var depth = ok (result, t')) :
+    ArenaWF t'.scope.nodes ∧ (arenaData t'.scope.nodes).length ≤ U32.max :=
+  request_abstract_free (P := NodeCountBound) ⟨representation, bound⟩ call
+
+/-- Successful range abstraction preserves the syntax representation and the reserved source-index bound. -/
+theorem abstract_range_count_bound {t t' body lo hi result} (representation : ArenaWF t.scope.nodes)
+    (bound : (arenaData t.scope.nodes).length ≤ U32.max)
+    (call : term.Terms.abstract_range t body lo hi = ok (result, t')) :
+    ArenaWF t'.scope.nodes ∧ (arenaData t'.scope.nodes).length ≤ U32.max :=
+  (abstract_range_effect (R := fun t t' => NodeCountBound t.scope → NodeCountBound t'.scope) call).holds
+    ⟨representation, bound⟩
+
 end Kernel.Proof.Terms

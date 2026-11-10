@@ -24,8 +24,8 @@ theorem ValComplete.determinate {W : World} {R : Reading V} (hR : ReadingMatches
     (hc : CVal.Complete W c) (hl : ¬ c.IsLamType) : Determinate W R Δ θ c := by
   revert hl
   induction hc with
-  | rigid _ _ hnl _ ih => intro _; exact spine_determinate _ _ fun a ha => ih a ha (hnl a ha)
-  | loc _ _ _ hnl _ ih => intro _; exact spine_determinate _ _ fun a ha => ih a ha (hnl a ha)
+  | rigid _ _ _ hnl _ ih => intro _; exact spine_determinate _ _ fun a ha => ih a ha (hnl a ha)
+  | loc _ _ _ _ hnl _ ih => intro _; exact spine_determinate _ _ fun a ha => ih a ha (hnl a ha)
   | const _ hnl ih => intro _; exact spine_determinate _ _ fun a ha => ih a ha (hnl a ha)
   | lamType => intro hl; exact absurd trivial hl
   | sort => intro _ X Y hX hY; rw [hX.sort_inv, hY.sort_inv]

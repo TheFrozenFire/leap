@@ -17,8 +17,10 @@ coherence of value types across a link (`TypeCohT`), the coherence of
 inferred types across linked environments (`InferCohT`) and the coherence of
 closure bodies (`BodyCoherenceT`).
 Conversion soundness (`ConvInterpT`), the soundness of full inference
-(`InferSoundT`) and of instantiation (`InstSoundT`) are the hypothesis
-families: stated at instances of the same order, so that a step of the same
+(`InferSoundT`) and of instantiation (`InstSoundT`), the coherence of a
+produced value's observed type with its producer's (`OriginCohT`), and the
+soundness of evaluation and of weak-head reduction of codes with a recorded
+basis (`EvalSoundT`, `WhnfSoundT`) are the hypothesis families: stated at instances of the same order, so that a step of the same
 well-founded induction supplies them from the obligations strictly below
 (`FragAll`, `fragment_of_steps`). Every recorded derivation is supported:
 its constants are clean in the declaration history (`TracedClean`). Typing
@@ -79,6 +81,9 @@ def rankInfer : Nat := 0
 def rankInst : Nat := 0
 def rankCert : Nat := 0
 def rankJoin : Nat := 0
+def rankOriginCoh : Nat := 0
+def rankEval : Nat := 0
+def rankWhnf : Nat := 0
 def rankTypeCoh : Nat := 1
 def rankInferCoh : Nat := 1
 
@@ -220,20 +225,27 @@ inductive TypeObsT (W : World) (tr : Trace) (Δ : Ctx) : CVal → ViewCert → F
       τ.IsLamType → P.IsLamType → TypeObsT W tr Δ P cP SP → ¬ a.IsLamType →
       DerivesT W tr Δ (.inst P a τ) n → TypeObsT W tr Δ τ (.inst P cP a) (insert n SP)
 
+/-- A certificate's codes and binder levels are below `K`. -/
+def ViewCert.LevelsBelow (K : Nat) : ViewCert → Prop
+  | .atom => True
+  | .pi D k A β dc bc => k < K ∧ D.Below K ∧ A.Below K ∧ β.Below K ∧ dc.LevelsBelow K ∧ bc.LevelsBelow K
+  | .inst P cP a => P.Below K ∧ a.Below K ∧ cP.LevelsBelow K
+
 /-- **A cell's origin recorded in the trace**, at depth `K`, with the nodes it
 records: a binder assumption is a rigid variable below `K` at its complete
 domain and records nothing; a produced value is the recorded evaluation of a
 source term whose mentioned cells are complete, below `K` and have recorded
-origins, and whose full inference and result descriptor are recorded; a
+origins, and whose full inference and result descriptor are recorded, the
+checked type and the descriptor's codes and binder levels below `K`; a
 compared origin adds the recorded comparison of the origin's type with the
-slot's domain. The producing run's results are below `K` as its inputs are
-(`Derives.occ`). -/
+slot's domain. Every recorded origin has such a depth (`OriginT.mono`,
+`ViewCert.exists_levelsBelow`). -/
 inductive OriginT (W : World) (tr : Trace) (Δ : Ctx) (K : Nat) : Origin → CVal → Finset Nat → Prop
   | binder {k D} : k < K → D.Below k → ValComplete W D → OriginT W tr Δ K (.binder k D) (.rigidVar k D) ∅
   | produced {σ₀ : CEnv} {t : Std.U32} {ta : CVal} {κ : ViewCert} {Γ₀ : Nat → Origin} {a : CVal}
       {ni ne : Nat} {Sκ S₀ : Finset Nat} (Sc : Nat → Finset Nat) :
       DerivesT W tr Δ (.infer .full σ₀ t ta) ni → DerivesT W tr Δ (.eval σ₀ t a) ne →
-      TypeObsT W tr Δ ta κ Sκ →
+      TypeObsT W tr Δ ta κ Sκ → ta.Below K → κ.LevelsBelow K →
       (∀ j c, Mentions W t j → σ₀.cell j = some c → ValComplete W c) →
       (∀ j c, Mentions W t j → σ₀.cell j = some c → c.Below K) →
       (∀ j c, Mentions W t j → σ₀.cell j = some c → OriginT W tr Δ K (Γ₀ j) c (Sc j)) →
@@ -251,20 +263,89 @@ def EnvOriginT (W : World) (tr : Trace) (Δ : Ctx) (K : Nat) (demand : Nat → P
     (∀ i c, demand i → σ.cell i = some c → ValComplete W c ∧ OriginT W tr Δ K (Γ i) c (Sc i)) ∧
       ∀ i, demand i → Sc i ⊆ S
 
+/-- **Nodes `S` are recorded before node `n`'s derivation**: before every node
+`n` reaches. Recording order gives it: a derivation recorded in an extension
+of a trace follows that trace's nodes (`Build.Ext.before`). -/
+def Trace.Before (T : Trace) (S : Finset Nat) (n : Nat) : Prop :=
+  ∀ j ∈ S, ∀ m ∈ T.supp {n}, j < m
+
 /-- **Full inference at instance `o`** (hypothesis family): under recorded,
 satisfied environment evidence in a satisfied frame, a recorded full
 inference's type has a source descriptor recorded below the inference, whose
 selected view exists, and a denotation of the inferred term is well-denoted
 and a member of every selected view of it, which is graded. The instance
-records the inference and its environment's origins. -/
+records the inference and its environment's origins, recorded before it. -/
 def InferSoundT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (θ : Valuation V) (o : SupInst) :
     Prop :=
   ∀ {history : Spec.DeclHistory} K σ e τ ρ n Γ Sσ, SemWorld history W R → FrameSat W R Δ θ →
     EnvOriginT W tr Δ K (Mentions W e) σ Γ Sσ → EnvSat W R Δ θ (Mentions W e) σ ρ Γ →
-    DerivesT W tr Δ (.infer .full σ e τ) n → o = ⟨rankInfer, insert n Sσ⟩ →
+    DerivesT W tr Δ (.infer .full σ e τ) n → tr.Before Sσ n → o = ⟨rankInfer, insert n Sσ⟩ →
     ∃ κ Sκ, TypeObsT W tr Δ τ κ Sκ ∧ tr.supp Sκ ⊆ tr.supp {n} ∧ (∃ T, ViewDen W R Δ κ θ τ T) ∧
       ∀ y, TermDen R (σ.subst θ.φ) (θ.free Δ) ρ e y →
         TermWD R (σ.subst θ.φ) (θ.free Δ) ρ e ∧ ∀ T, ViewDen W R Δ κ θ τ T → IOMem T y
+
+/-- **Evaluation at instance `o`** (hypothesis family): a recorded
+evaluation of a term whose full inference under the same captures is
+recorded, under recorded, satisfied environment evidence recorded before the
+inference, in a satisfied frame, gives a value with satisfied leaves denoting
+every denotation of the term. The inference and the origins do not reach the
+evaluation. -/
+def EvalSoundT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (θ : Valuation V) (o : SupInst) :
+    Prop :=
+  ∀ {history : Spec.DeclHistory} K σ e τ v ρ ni n Γ Sσ, SemWorld history W R → FrameSat W R Δ θ →
+    EnvOriginT W tr Δ K (Mentions W e) σ Γ Sσ → EnvSat W R Δ θ (Mentions W e) σ ρ Γ →
+    DerivesT W tr Δ (.infer .full σ e τ) ni → DerivesT W tr Δ (.eval σ e v) n →
+    tr.Before Sσ ni → n ∉ tr.supp (insert ni Sσ) → o = ⟨rankEval, insert n (insert ni Sσ)⟩ →
+    LeafSat W R Δ θ v ∧ ∀ y, TermDen R (σ.subst θ.φ) (θ.free Δ) ρ e y → ValDenotes W R Δ θ v y
+
+/-- **How a code's meaning is established**: by its cell origin, or as the
+type of a full inference of term `e` under `σ` whose cells have origins `Γ`. -/
+inductive Basis where
+  | origin (o : Origin)
+  | inferred (σ : CEnv) (e : Std.U32) (Γ : Nat → Origin)
+
+/-- **A code's basis recorded in the trace**, at depth `K`, with the
+nodes it records: a recorded origin, or a recorded full inference whose
+environment's origins are recorded before it. -/
+inductive BasisT (W : World) (tr : Trace) (Δ : Ctx) (K : Nat) : Basis → CVal → Finset Nat → Prop
+  | origin {o v S} : OriginT W tr Δ K o v S → BasisT W tr Δ K (.origin o) v S
+  | inferred {σ e Γ v ni Sσ} : DerivesT W tr Δ (.infer .full σ e v) ni →
+      EnvOriginT W tr Δ K (Mentions W e) σ Γ Sσ → tr.Before Sσ ni →
+      BasisT W tr Δ K (.inferred σ e Γ) v (insert ni Sσ)
+
+/-- **A basis's semantic satisfaction** at a code meaning `x`: a cell
+denoting `x` with satisfied leaves and origin, or an inferred type denoting
+`x` under satisfied environment evidence. -/
+def BasisSat (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) : Basis → CVal → V → Prop
+  | .origin o, v, x => ValDenotes W R Δ θ v x ∧ LeafSat W R Δ θ v ∧ OriginSat W R Δ θ o v x
+  | .inferred σ e Γ, v, x => ValDenotes W R Δ θ v x ∧ ∃ ρ, EnvSat W R Δ θ (Mentions W e) σ ρ Γ
+
+/-- **Weak-head reduction at instance `o`** (hypothesis family): a recorded
+weak-head reduction of a code whose meaning is established by a recorded,
+satisfied basis, in a satisfied frame, gives a code with the same
+meaning, unless that meaning is the proof point. The basis does not reach
+the reduction. -/
+def WhnfSoundT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (θ : Valuation V) (o : SupInst) :
+    Prop :=
+  ∀ {history : Spec.DeclHistory} K p v r x n S, SemWorld history W R → FrameSat W R Δ θ →
+    BasisT W tr Δ K p v S → BasisSat W R Δ θ p v x → x ≠ pt → DerivesT W tr Δ (.whnf v r) n →
+    n ∉ tr.supp S → o = ⟨rankWhnf, insert n S⟩ → ValDenotes W R Δ θ r x
+
+/-- **Origin–observation coherence at instance `o`** (hypothesis family): a
+produced value's recorded full value type, with a descriptor recorded below
+it, is described as its producer's checked type is: when the producer's
+descriptor selects graded views, the observation's descriptor selects one, and
+every view it selects is graded and means what the producer's views mean. The
+origin is recorded before the observation. -/
+def OriginCohT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (θ : Valuation V) (o : SupInst) :
+    Prop :=
+  ∀ {history : Spec.DeclHistory} K σ₀ t ta κ Γ₀ a S τ m κτ Sτ, SemWorld history W R → FrameSat W R Δ θ →
+    OriginT W tr Δ K (.produced σ₀ t ta κ Γ₀) a S → DerivesT W tr Δ (.vtype .full a τ) m →
+    TypeObsT W tr Δ τ κτ Sτ → tr.supp Sτ ⊆ tr.supp {m} → tr.Before S m →
+    o = ⟨rankOriginCoh, insert m (S ∪ Sτ)⟩ →
+    (∃ T, ViewDen W R Δ κ θ ta T) → (∀ T, ViewDen W R Δ κ θ ta T → T.Graded) →
+    (∃ T', ViewDen W R Δ κτ θ τ T') ∧
+      ∀ T T', ViewDen W R Δ κ θ ta T → ViewDen W R Δ κτ θ τ T' → T'.Graded ∧ T'.meaning = T.meaning
 
 /-- **Instantiation at instance `o`** (hypothesis family): a recorded
 instantiation at an argument with a recorded, satisfied origin, denoting `x`
@@ -337,6 +418,9 @@ structure FragAll (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (arg : Nat
   typeJoinSource : TypeJoinT W R Δ tr θs cert o
   infer : InferSoundT W R Δ tr θs o
   inst : InstSoundT W R Δ tr θs o
+  originCoh : OriginCohT W R Δ tr θs o
+  eval : EvalSoundT W R Δ tr θs o
+  whnf : WhnfSoundT W R Δ tr θs o
 
 /-- **The fragment closes under the support order**, given each kind's step:
 its claim at an instance, under every designation map and pair of

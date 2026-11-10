@@ -33,7 +33,7 @@ def traced(d, node):
     return 'DerivesT W tr ' + d[len('Derives W '):] + ' ' + node
 
 out=[]; erase=[]; record=[]
-for c in ctors:
+for idx, c in enumerate(ctors):
     m = re.match(r'(\w+)\s*(\{[^}]*\})?\s*:\s*(.*)$', c)
     name, binders, ty = m.group(1), m.group(2) or '{}', m.group(3)
     ps = split_top(ty)
@@ -58,12 +58,12 @@ for c in ctors:
             assert 'Derives' not in p, (name,p)
             newp.append(p); kinds.append('o'); conds.append(None)
     out.append('  | %s {%s} :\n      %s' % (name, ' '.join(b + nodes + ['nd']),
-        ' →\n      '.join(newp + ['tr.deps nd = %s' % S, traced(concl, 'nd')])))
+        ' →\n      '.join(newp + ['tr.deps nd = %s' % S, 'tr.rule nd = %d' % idx, traced(concl, 'nd')])))
     hs=['h%d'%i for i in range(len(prem))]
     ihs=['ih%d'%i for i,k in enumerate(kinds) if k!='o']
     # erase case
     args=[('ih%d'%i if k!='o' else 'h%d'%i) for i,k in enumerate(kinds)]
-    erase.append('  | %s %s => exact .%s %s' % (name, ' '.join(hs+['_']+ihs), name, ' '.join(args)))
+    erase.append('  | %s %s => exact .%s %s' % (name, ' '.join(hs+['_', '_']+ihs), name, ' '.join(args)))
     # record case
     lines=['  | %s %s =>' % (name, ' '.join(hs+ihs)), '    intro B0']
     K = len(nodes); acc = '(Build.Acc.start B0)'; j = 0
@@ -83,7 +83,7 @@ for c in ctors:
         j += 1
         if k == 'd': args.append('(t%d Bf %s)' % (j, chain[j]))
         else: args.append('(fun hc => t%d hc Bf %s)' % (j, chain[j]))
-    lines.append('    exact %s.close (Q := fun tr n => DerivesT W tr _ _ n) fun Bf k hd => .%s %s hd' % (acc, name, ' '.join(args)))
+    lines.append('    exact %s.close (l := %d) (Q := fun tr n => DerivesT W tr _ _ n) fun Bf k hd hr => .%s %s hd hr' % (acc, idx, name, ' '.join(args)))
     record.append('\n'.join(lines))
 
 print('''import Proof.Nbe.Judgments
@@ -99,7 +99,8 @@ namespace Kernel.Proof.Nbe
 trace `T`: rule by rule the same branches and checks, each premise
 derivation recorded at its own node, and the conclusion's node depending
 exactly on its premises' nodes (a premise required only under a condition,
-only when it holds: `Trace.opt`). `DerivesT.derives` forgets the nodes, and
+only when it holds: `Trace.opt`), and the node recording the rule, so a node
+determines the rule deriving it. `DerivesT.derives` forgets the nodes, and
 every derivation is recordable into every trace under construction with
 fresh nodes (`Derives.traced`, `Build.Records`): one node per derivation, none
 shared. The file is generated from `Judgments.lean` by `gen-traced.py`. -/

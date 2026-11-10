@@ -610,7 +610,7 @@ def core.result.Result.and_then
   else ok r
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::flush::{impl core::ops::function::FnOnce<((),), core::result::Result<(), leap_kernel::error_ast::Error>> for leap_kernel::parse::{leap_kernel::parse::Input}::flush::{closure}<'_0>}::call_once]:
-    Source: 'src/parse.rs', lines 854:44-854:62 -/
+    Source: 'src/parse.rs', lines 954:44-954:62 -/
 def
   parse.Input.flush.closure.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleError.call_once
   (c : parse.Input.flush.closure) (_ : Unit) :
@@ -25320,11 +25320,11 @@ def quotient.add
   | core.result.Result.Err e => ok (core.result.Result.Err e, input)
 
 /-- [leap_kernel::parse::BATCH]
-    Source: 'src/parse.rs', lines 933:0-933:27 -/
+    Source: 'src/parse.rs', lines 1033:0-1033:27 -/
 @[global_simps, irreducible] def parse.BATCH : Std.Usize := 32768#usize
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::literal_dependencies::{impl core::ops::function::FnOnce<(), alloc::string::String> for leap_kernel::parse::{leap_kernel::parse::Input}::literal_dependencies::{closure}<'_0, '_1, '_2>}::call_once]:
-    Source: 'src/parse.rs', lines 829:28-829:73 -/
+    Source: 'src/parse.rs', lines 929:28-929:73 -/
 def
   parse.Input.literal_dependencies.closure.Insts.CoreOpsFunctionFnOnceTupleString.call_once
   (c : parse.Input.literal_dependencies.closure) (_ : Unit) :
@@ -25345,7 +25345,7 @@ def
   core.hint.must_use s
 
 /-- Trait implementation: [leap_kernel::parse::{leap_kernel::parse::Input}::literal_dependencies::{impl core::ops::function::FnOnce<(), alloc::string::String> for leap_kernel::parse::{leap_kernel::parse::Input}::literal_dependencies::{closure}<'_0, '_1, '_2>}]
-    Source: 'src/parse.rs', lines 829:28-829:73 -/
+    Source: 'src/parse.rs', lines 929:28-929:73 -/
 @[reducible]
 def
   parse.Input.literal_dependencies.closure.Insts.CoreOpsFunctionFnOnceTupleString
@@ -25356,7 +25356,7 @@ def
 }
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::literal_dependencies]: loop 0:
-    Source: 'src/parse.rs', lines 824:8-833:5 -/
+    Source: 'src/parse.rs', lines 924:8-933:5 -/
 @[rust_loop]
 def parse.Input.literal_dependencies_loop
   (iter : core.slice.iter.Iter Str) (self : parse.Input) :
@@ -25392,7 +25392,7 @@ def parse.Input.literal_dependencies_loop
 partial_fixpoint
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::literal_dependencies]:
-    Source: 'src/parse.rs', lines 823:4-833:5 -/
+    Source: 'src/parse.rs', lines 923:4-933:5 -/
 def parse.Input.literal_dependencies
   (self : parse.Input) (names : Slice Str) :
   Result (core.result.Result Unit error_ast.Error)
@@ -25403,7 +25403,7 @@ def parse.Input.literal_dependencies
   parse.Input.literal_dependencies_loop iter self
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::mark_dependency]:
-    Source: 'src/parse.rs', lines 818:4-822:5 -/
+    Source: 'src/parse.rs', lines 918:4-922:5 -/
 def parse.Input.mark_dependency
   (self : parse.Input) (e : Std.U32) : Result (Bool × parse.Input) := do
   let i ← lift (UScalar.cast .Usize e)
@@ -25426,7 +25426,7 @@ def parse.Input.mark_dependency
          ok (old, { self with dependencies := v })
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::check_dependencies::{impl core::ops::function::FnMut<(u32,), ()> for leap_kernel::parse::{leap_kernel::parse::Input}::check_dependencies::{closure}<'_0, '_1, '_2, '_3>}::call_mut]:
-    Source: 'src/parse.rs', lines 778:28-783:13 -/
+    Source: 'src/parse.rs', lines 878:28-883:13 -/
 def
   parse.Input.check_dependencies.closure.Insts.CoreOpsFunctionFnMutTupleU32Tuple.call_mut
   (c : parse.Input.check_dependencies.closure) (tupled_args : Std.U32) :
@@ -25497,7 +25497,7 @@ def
       ok ((), (v4, v1, b, v3), back, back1, back2)
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::check_dependencies]: loop 0:
-    Source: 'src/parse.rs', lines 776:8-817:5 -/
+    Source: 'src/parse.rs', lines 876:8-917:5 -/
 @[rust_loop]
 def parse.Input.check_dependencies_loop
   (todo : alloc.vec.Vec Std.U32) (self : parse.Input) :
@@ -25656,7 +25656,7 @@ def parse.Input.check_dependencies_loop
 partial_fixpoint
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::check_dependencies]:
-    Source: 'src/parse.rs', lines 765:4-817:5 -/
+    Source: 'src/parse.rs', lines 865:4-917:5 -/
 def parse.Input.check_dependencies
   (self : parse.Input) (e : Std.U32) :
   Result ((core.result.Result Unit error_ast.Error) × parse.Input)
@@ -25686,6 +25686,266 @@ def parse.Input.check_dependencies
     | Sum.inl self2 => ok (core.result.Result.Ok (), self2)
     | Sum.inr t => let (r, i1, _, _) := t
                    ok (r, i1)
+
+/-- [leap_kernel::parse::{leap_kernel::parse::Input}::check_uninterpreted_expr]: loop 1:
+    Source: 'src/parse.rs', lines 755:20-759:21 -/
+@[rust_loop]
+def parse.Input.check_uninterpreted_expr_loop0_loop0
+  (params : Slice Std.U32) (iter : core.slice.iter.Iter Std.U32)
+  (i : parse.Input) (root : Std.U32) (recursive : Option Std.U32)
+  (m : scope_backend.Meta)
+  (seen : std.collections.hash.set.HashSet Std.U32 rustc_hash.FxBuildHasher
+  alloc.alloc.Global) (todo : alloc.vec.Vec Std.U32) (expr : Std.U32)
+  (expr1 : Std.U32) («name» : Std.U32)
+  (levels : expr_ast.universe_args.UniverseArgs) (s : scope_backend.Storage)
+  (arity : Std.Usize) (s1 : Slice Std.U32) (t : term.Terms) :
+  Result (_root_.Sum parse.Input error_ast.Error)
+  := do
+  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  match o with
+  | none => ok (Sum.inl i)
+  | some level =>
+    let b ← term.Universes.level_allowed i.t.u level params
+    if b
+    then
+      parse.Input.check_uninterpreted_expr_loop0_loop0 params iter1 i root
+        recursive m seen todo expr expr1 «name» levels s arity s1 t
+    else
+      let e ←
+        core.convert.IntoFrom.into
+          error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
+          "undeclared universe parameter")
+      ok (Sum.inr e)
+partial_fixpoint
+
+/-- [leap_kernel::parse::{leap_kernel::parse::Input}::check_uninterpreted_expr]: loop 0:
+    Source: 'src/parse.rs', lines 733:8-793:5 -/
+@[rust_loop]
+def parse.Input.check_uninterpreted_expr_loop0
+  (params : Slice Std.U32) (ret : alloc.vec.Vec Std.U32) (i : parse.Input)
+  (root : Std.U32) (recursive : Option Std.U32) (m : scope_backend.Meta)
+  (seen : std.collections.hash.set.HashSet Std.U32 rustc_hash.FxBuildHasher
+  alloc.alloc.Global) :
+  Result (_root_.Sum Unit (core.result.Result Unit error_ast.Error))
+  := do
+  let (o, ret1) ← alloc.vec.Vec.pop alloc.alloc.Global ret
+  match o with
+  | none => ok (Sum.inl ())
+  | some expr =>
+    let (b, seen1) ←
+      std.collections.hash.set.HashSet.insert core.cmp.EqU32
+        U32.Insts.CoreHashHash
+        rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher seen expr
+    if b
+    then
+      let s ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref i.t
+      let i1 ← lift (UScalar.cast .Usize expr)
+      let n ←
+        verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index s.nodes i1
+      let s1 : _root_.Sum _ (_root_.Sum _ (core.result.Result Unit
+        error_ast.Error)) ←
+        match n with
+        | expr_ast.Node.Sort level =>
+          do
+          let b1 ← term.Universes.level_allowed i.t.u level params
+          if b1
+          then ok (Sum.inr (Sum.inl (i.t, i.env, seen1, ret1)))
+          else
+            let e ←
+              core.convert.IntoFrom.into
+                error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
+                "undeclared universe parameter")
+            ok (Sum.inr (Sum.inr (core.result.Result.Err e)))
+        | expr_ast.Node.Const «name» levels =>
+          do
+          let i2 ← lift (UScalar.cast .Usize «name»)
+          let o1 ← verified_arena.Arena.try_get i.env.names i2
+          let b1 := core.option.Option.is_none o1
+          if b1
+          then
+            let e ←
+              core.convert.IntoFrom.into
+                error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
+                "unknown name handle")
+            ok (Sum.inr (Sum.inr (core.result.Result.Err e)))
+          else
+            let b2 ←
+              core.option.Option.Insts.CoreCmpPartialEqOption.eq
+                core.cmp.PartialEqU32 recursive (some «name»)
+            let s2 : _root_.Sum _ (core.result.Result Unit error_ast.Error) ←
+              if b2
+              then
+                let arity := Slice.len params
+                ok (Sum.inl (seen1, ret1, arity))
+              else
+                do
+                let r ← env.Environment.get i.env «name»
+                match r with
+                | core.result.Result.Ok val =>
+                  let arity := alloc.vec.Vec.len val.params
+                  ok (Sum.inl (seen1, ret1, arity))
+                | core.result.Result.Err e =>
+                  ok (Sum.inr (core.result.Result.Err e))
+            let s3 : _root_.Sum (core.result.Result Unit error_ast.Error) _ ←
+              match s2 with
+              | Sum.inl t =>
+                do
+                let (seen2, todo, arity) := t
+                let s4 ←
+                  expr_ast.universe_args.UniverseArgs.Insts.CoreOpsDerefDerefSliceU32.deref
+                    levels
+                let i3 := Slice.len s4
+                if arity != i3
+                then
+                  let e ←
+                    core.convert.IntoFrom.into
+                      error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
+                      "universe arity mismatch")
+                  ok (Sum.inl (core.result.Result.Err e))
+                else
+                  let iter ← core.slice.Slice.iter s4
+                  let s5 : _root_.Sum parse.Input error_ast.Error ←
+                    parse.Input.check_uninterpreted_expr_loop0_loop0 params
+                      iter i root recursive m seen2 todo expr expr «name»
+                      levels s arity s4 i.t
+                  match s5 with
+                  | Sum.inl i4 => ok (Sum.inr (i4.t, i4.env, seen2, todo))
+                  | Sum.inr e => ok (Sum.inl (core.result.Result.Err e))
+              | Sum.inr r => ok (Sum.inl r)
+            match s3 with
+            | Sum.inl r => ok (Sum.inr (Sum.inr r))
+            | Sum.inr t => ok (Sum.inr (Sum.inl t))
+        | expr_ast.Node.App a b1 => ok (Sum.inl (seen1, ret1, a, b1))
+        | expr_ast.Node.Lam a b1 => ok (Sum.inl (seen1, ret1, a, b1))
+        | expr_ast.Node.Pi a b1 => ok (Sum.inl (seen1, ret1, a, b1))
+        | expr_ast.Node.Let a b1 c =>
+          do
+          let ret2 ← alloc.vec.Vec.push ret1 a
+          let ret3 ← alloc.vec.Vec.push ret2 b1
+          let ret4 ← alloc.vec.Vec.push ret3 c
+          ok (Sum.inr (Sum.inl (i.t, i.env, seen1, ret4)))
+        | expr_ast.Node.Proj «name» _ argument =>
+          do
+          let i2 ← lift (UScalar.cast .Usize «name»)
+          let o1 ← verified_arena.Arena.try_get i.env.names i2
+          let b1 := core.option.Option.is_none o1
+          let s2 : _root_.Sum (core.result.Result Unit error_ast.Error) _ ←
+            if b1
+            then
+              do
+              let e ←
+                core.convert.IntoFrom.into
+                  error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
+                  "unknown name handle")
+              ok (Sum.inl (core.result.Result.Err e))
+            else
+              do
+              let r ← env.Environment.get i.env «name»
+              match r with
+              | core.result.Result.Ok _ =>
+                let ret2 ← alloc.vec.Vec.push ret1 argument
+                ok (Sum.inr (i.t, i.env, seen1, ret2))
+              | core.result.Result.Err e =>
+                ok (Sum.inl (core.result.Result.Err e))
+          match s2 with
+          | Sum.inl r => ok (Sum.inr (Sum.inr r))
+          | Sum.inr t => ok (Sum.inr (Sum.inl t))
+        | expr_ast.Node.Nat _ =>
+          do
+          let s2 ←
+            lift (Array.to_slice
+              (Array.make 3#usize [
+                toStr "Nat", toStr "Nat.zero", toStr "Nat.succ"
+                ]))
+          let r ← parse.Input.literal_dependencies i s2
+          match r with
+          | core.result.Result.Ok _ =>
+            ok (Sum.inr (Sum.inl (i.t, i.env, seen1, ret1)))
+          | core.result.Result.Err _ => ok (Sum.inr (Sum.inr r))
+        | expr_ast.Node.Str _ =>
+          do
+          let s2 ←
+            lift (Array.to_slice
+              (Array.make 9#usize [
+                toStr "String", toStr "String.ofList", toStr "Char", toStr
+                "Char.ofNat", toStr "List.nil", toStr "List.cons", toStr "Nat",
+                toStr "Nat.zero", toStr "Nat.succ"
+                ]))
+          let r ← parse.Input.literal_dependencies i s2
+          match r with
+          | core.result.Result.Ok _ =>
+            ok (Sum.inr (Sum.inl (i.t, i.env, seen1, ret1)))
+          | core.result.Result.Err _ => ok (Sum.inr (Sum.inr r))
+        | _ => ok (Sum.inr (Sum.inl (i.t, i.env, seen1, ret1)))
+      let s2 : _root_.Sum (term.Terms × env.Environment ×
+        (std.collections.hash.set.HashSet Std.U32 rustc_hash.FxBuildHasher
+        alloc.alloc.Global) × (alloc.vec.Vec Std.U32)) (core.result.Result Unit
+        error_ast.Error) ←
+        match s1 with
+        | Sum.inl t =>
+          do
+          let (seen2, todo, a, b1) := t
+          let todo1 ← alloc.vec.Vec.push todo a
+          let todo2 ← alloc.vec.Vec.push todo1 b1
+          ok (Sum.inl (i.t, i.env, seen2, todo2))
+        | Sum.inr s3 => ok s3
+      let s3 ←
+        match s2 with
+        | Sum.inl t =>
+          let (t1, e, seen2, todo) := t
+          ok (Sum.inr ({ i with t := t1, env := e }, root, recursive, m, seen2,
+            todo))
+        | Sum.inr r => ok (Sum.inl r)
+      match s3 with
+      | Sum.inl r => ok (Sum.inr r)
+      | Sum.inr t =>
+        let (i2, i3, o1, m1, hs, v) := t
+        parse.Input.check_uninterpreted_expr_loop0 params v i2 i3 o1 m1 hs
+    else
+      parse.Input.check_uninterpreted_expr_loop0 params ret1 i root recursive m
+        seen1
+partial_fixpoint
+
+/-- [leap_kernel::parse::{leap_kernel::parse::Input}::check_uninterpreted_expr]:
+    Source: 'src/parse.rs', lines 721:4-793:5 -/
+def parse.Input.check_uninterpreted_expr
+  (self : parse.Input) (root : Std.U32) (params : Slice Std.U32)
+  (recursive : Option Std.U32) :
+  Result (core.result.Result Unit error_ast.Error)
+  := do
+  let s ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref self.t
+  let i ← lift (UScalar.cast .Usize root)
+  let «meta» ←
+    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index s.meta i
+  if «meta».loose != 0#u64
+  then
+    let e ←
+      core.convert.IntoFrom.into
+        error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
+        "declaration contains loose bound variables or free locals")
+    ok (core.result.Result.Err e)
+  else
+    if «meta».free != 0#u32
+    then
+      let e ←
+        core.convert.IntoFrom.into
+          error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
+          "declaration contains loose bound variables or free locals")
+      ok (core.result.Result.Err e)
+    else
+      let seen ←
+        std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default
+          Std.U32 rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
+      let y ←
+        lift (Std.Array.to_slice (Array.make 1#usize [ root ] : Array Std.U32
+          1#usize))
+      let ret := alloc.slice.Slice.into_vec y
+      let s1 : _root_.Sum Unit (core.result.Result Unit error_ast.Error) ←
+        parse.Input.check_uninterpreted_expr_loop0 params ret self root
+          recursive «meta» seen
+      match s1 with
+      | Sum.inl _ => ok (core.result.Result.Ok ())
+      | Sum.inr r => ok r
 
 /-- [leap_kernel::env::{impl core::clone::Clone for leap_kernel::env::Hints}::clone]:
     Source: 'src/env.rs', lines 12:9-12:14
@@ -25778,7 +26038,7 @@ def env.Decl.Insts.CoreCloneClone.clone
     }
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::declaration]:
-    Source: 'src/parse.rs', lines 666:4-693:5 -/
+    Source: 'src/parse.rs', lines 667:4-717:5 -/
 def parse.Input.declaration
   (self : parse.Input) (d : env.Decl) (value : Option Std.U32)
   («theorem» : Bool) :
@@ -25811,26 +26071,48 @@ def parse.Input.declaration
       core.convert.IntoFrom.into error_ast.Error.Insts.CoreConvertFromString s1
     ok (core.result.Result.Err e, self)
   else
-    if d.unsafe_
-    then
-      let e ←
-        core.convert.IntoFrom.into
-          error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
-          "unsafe or partial declaration")
-      ok (core.result.Result.Err e, self)
-    else
-      if d.partial
+    let uninterpreted ← if d.unsafe_
+                        then ok true
+                        else ok d.partial
+    let s ←
+      if uninterpreted
       then
-        let e ←
-          core.convert.IntoFrom.into
-            error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
-            "unsafe or partial declaration")
-        ok (core.result.Result.Err e, self)
+        do
+        let s1 := alloc.vec.Vec.deref d.params
+        let r ← parse.Input.check_uninterpreted_expr self d.ty s1 none
+        match r with
+        | core.result.Result.Ok _ =>
+          let s2 : _root_.Sum (_ × (Option Std.U32)) _ ←
+            match value with
+            | none => ok (Sum.inl (d.kind, none))
+            | some value1 =>
+              do
+              let (k, b1) ←
+                match d.kind with
+                | env.Kind.Axiom => ok (env.Kind.Axiom, false)
+                | env.Kind.Definition _ _ => ok (d.kind, true)
+                | env.Kind.Opaque => ok (env.Kind.Opaque, false)
+                | _ => ok (d.kind, false)
+              let recursive ← if b1
+                              then ok (some d.name)
+                              else ok none
+              let s3 := alloc.vec.Vec.deref d.params
+              let r1 ←
+                parse.Input.check_uninterpreted_expr self value1 s3 recursive
+              match r1 with
+              | core.result.Result.Ok _ => ok (Sum.inl (k, value))
+              | core.result.Result.Err _ => ok (Sum.inr (r1, self))
+          match s2 with
+          | Sum.inl p => let (k, o) := p
+                         ok (Sum.inl (self, k, o))
+          | Sum.inr p => ok (Sum.inr p)
+        | core.result.Result.Err _ => ok (Sum.inr (r, self))
       else
+        do
         let (r, self1) ← parse.Input.check_dependencies self d.ty
         match r with
         | core.result.Result.Ok _ =>
-          let s : _root_.Sum (_ × (Option Std.U32)) _ ←
+          let s1 : _root_.Sum (_ × (Option Std.U32)) _ ←
             match value with
             | none => ok (Sum.inl (self1, none))
             | some value1 =>
@@ -25839,57 +26121,66 @@ def parse.Input.declaration
               match r1 with
               | core.result.Result.Ok _ => ok (Sum.inl (self2, value))
               | core.result.Result.Err _ => ok (Sum.inr (r1, self2))
-          match s with
-          | Sum.inl p =>
-            let (self2, value1) := p
-            let (k, b1) ←
-              match d.kind with
-              | env.Kind.Axiom => ok (env.Kind.Axiom, false)
-              | env.Kind.Opaque => ok (env.Kind.Opaque, true)
-              | _ => ok (d.kind, false)
-            let o ←
-              if b1
-              then
-                let b2 := core.option.Option.is_none d.identity
-                if b2
-                then
-                  do
-                  let i ←
-                    core.option.Option.expect value1 (toStr "opaque body")
-                  let a ←
-                    lift (alloc.sync.Arc.new (env.Identity.Body i «theorem»))
-                  ok (some a)
-                else ok d.identity
-              else ok d.identity
-            let d1 ←
-              env.Decl.Insts.CoreCloneClone.clone
-                { d with kind := k, identity := o }
-            let v ←
-              alloc.vec.Vec.push self2.jobs
-                ({ decl := d1, value := value1, «theorem» } : parse.Job)
-            let (r1, e) ←
-              env.Environment.insert self2.env
-                { d with kind := k, identity := o }
+          match s1 with
+          | Sum.inl p => let (i, o) := p
+                         ok (Sum.inl (i, d.kind, o))
+          | Sum.inr p => ok (Sum.inr p)
+        | core.result.Result.Err _ => ok (Sum.inr (r, self1))
+    match s with
+    | Sum.inl t =>
+      let (self1, k, value1) := t
+      let b1 ← match k with
+               | env.Kind.Opaque => ok true
+               | _ => ok false
+      let o ←
+        if b1
+        then
+          let b2 := core.option.Option.is_none d.identity
+          if b2
+          then
+            do
+            let i ← core.option.Option.expect value1 (toStr "opaque body")
+            let a ← lift (alloc.sync.Arc.new (env.Identity.Body i «theorem»))
+            ok (some a)
+          else ok d.identity
+        else ok d.identity
+      if uninterpreted
+      then
+        let (r, e) ←
+          env.Environment.insert self1.env { d with kind := k, identity := o }
+        match r with
+        | core.result.Result.Ok _ =>
+          let i ← self1.count + 1#usize
+          ok (core.result.Result.Ok (), { self1 with env := e, count := i })
+        | core.result.Result.Err _ => ok (r, { self1 with env := e })
+      else
+        let d1 ←
+          env.Decl.Insts.CoreCloneClone.clone
+            { d with kind := k, identity := o }
+        let v ←
+          alloc.vec.Vec.push self1.jobs
+            ({ decl := d1, value := value1, «theorem» } : parse.Job)
+        let (r, e) ←
+          env.Environment.insert self1.env { d with kind := k, identity := o }
+        match r with
+        | core.result.Result.Ok _ =>
+          let i := alloc.vec.Vec.len v
+          if i >= parse.BATCH
+          then
+            let (r1, self2) ←
+              parse.Input.submit { self1 with env := e, jobs := v }
             match r1 with
             | core.result.Result.Ok _ =>
-              let i := alloc.vec.Vec.len v
-              if i >= parse.BATCH
-              then
-                let (r2, self3) ←
-                  parse.Input.submit { self2 with env := e, jobs := v }
-                match r2 with
-                | core.result.Result.Ok _ =>
-                  let i1 ← self3.count + 1#usize
-                  ok (core.result.Result.Ok (), { self3 with count := i1 })
-                | core.result.Result.Err _ => ok (r2, self3)
-              else
-                let i1 ← self2.count + 1#usize
-                ok (core.result.Result.Ok (),
-                  { self2 with env := e, count := i1, jobs := v })
-            | core.result.Result.Err _ =>
-              ok (r1, { self2 with env := e, jobs := v })
-          | Sum.inr p => ok p
-        | core.result.Result.Err _ => ok (r, self1)
+              let i1 ← self2.count + 1#usize
+              ok (core.result.Result.Ok (), { self2 with count := i1 })
+            | core.result.Result.Err _ => ok (r1, self2)
+          else
+            let i1 ← self1.count + 1#usize
+            ok (core.result.Result.Ok (),
+              { self1 with env := e, count := i1, jobs := v })
+        | core.result.Result.Err _ =>
+          ok (r, { self1 with env := e, jobs := v })
+    | Sum.inr p => ok p
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::constant::{impl core::ops::function::FnOnce<(core::num::error::TryFromIntError,), &'_0 str> for leap_kernel::parse::{leap_kernel::parse::Input}::constant::{closure}<'_0>}::call_once]:
     Source: 'src/parse.rs', lines 634:37-634:68 -/
@@ -26216,7 +26507,7 @@ def json.Value.is_object (self : json.Value) : Result Bool := do
   | _ => ok false
 
 /-- [leap_kernel::inductive::read_rec]: loop 0:
-    Source: 'src/inductive.rs', lines 625:4-646:1 -/
+    Source: 'src/inductive.rs', lines 605:4-626:1 -/
 @[rust_loop]
 def inductive.read_rec_loop
   (r : json.Value) (iter : json.Elements) (input : parse.Input)
@@ -26376,7 +26667,7 @@ def inductive.read_rec_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::read_rec]:
-    Source: 'src/inductive.rs', lines 607:0-646:1 -/
+    Source: 'src/inductive.rs', lines 587:0-626:1 -/
 def inductive.read_rec
   (input : parse.Input) (r : json.Value) :
   Result ((core.result.Result inductive.Rec error_ast.Error) × parse.Input)
@@ -26418,7 +26709,7 @@ def inductive.read_rec
   | core.result.Result.Err e => ok (core.result.Result.Err e, input)
 
 /-- [leap_kernel::inductive::read_recs]: loop 0:
-    Source: 'src/inductive.rs', lines 489:4-491:5 -/
+    Source: 'src/inductive.rs', lines 469:4-471:5 -/
 @[rust_loop]
 def inductive.read_recs_loop
   (iter : json.Elements) (input : parse.Input)
@@ -26442,7 +26733,7 @@ def inductive.read_recs_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::read_recs]:
-    Source: 'src/inductive.rs', lines 487:0-493:1 -/
+    Source: 'src/inductive.rs', lines 467:0-473:1 -/
 def inductive.read_recs
   (input : parse.Input) (records : json.Value) :
   Result ((core.result.Result (alloc.vec.Vec inductive.Rec) error_ast.Error) ×
@@ -26463,7 +26754,7 @@ def inductive.read_recs
   | core.result.Result.Err e => ok (core.result.Result.Err e, input)
 
 /-- [leap_kernel::inductive::read_ctors]: loop 0:
-    Source: 'src/inductive.rs', lines 463:4-486:1 -/
+    Source: 'src/inductive.rs', lines 443:4-466:1 -/
 @[rust_loop]
 def inductive.read_ctors_loop
   (iter : json.Elements) (input : parse.Input) (d : json.Document)
@@ -26579,7 +26870,7 @@ def inductive.read_ctors_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::read_ctors]:
-    Source: 'src/inductive.rs', lines 461:0-486:1 -/
+    Source: 'src/inductive.rs', lines 441:0-466:1 -/
 def inductive.read_ctors
   (input : parse.Input) (records : json.Value) :
   Result ((core.result.Result (alloc.vec.Vec inductive.Ctor) error_ast.Error) ×
@@ -26598,7 +26889,7 @@ def inductive.read_ctors
   | core.result.Result.Err e => ok (core.result.Result.Err e, input)
 
 /-- [leap_kernel::inductive::read_inds]: loop 0:
-    Source: 'src/inductive.rs', lines 430:4-460:1 -/
+    Source: 'src/inductive.rs', lines 410:4-440:1 -/
 @[rust_loop]
 def inductive.read_inds_loop
   (iter : json.Elements) (input : parse.Input) (d : json.Document)
@@ -26786,7 +27077,7 @@ def inductive.read_inds_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::read_inds]:
-    Source: 'src/inductive.rs', lines 428:0-460:1 -/
+    Source: 'src/inductive.rs', lines 408:0-440:1 -/
 def inductive.read_inds
   (input : parse.Input) (types : json.Value) :
   Result ((core.result.Result (alloc.vec.Vec inductive.Ind) error_ast.Error) ×
@@ -26805,7 +27096,7 @@ def inductive.read_inds
   | core.result.Result.Err e => ok (core.result.Result.Err e, input)
 
 /-- [leap_kernel::inductive::replace]:
-    Source: 'src/inductive.rs', lines 1448:0-1450:1 -/
+    Source: 'src/inductive.rs', lines 1466:0-1468:1 -/
 def inductive.replace
   (input : parse.Input) (d : env.Decl) : Result parse.Input := do
   let (m, copy_on_write_back) ←
@@ -26819,7 +27110,7 @@ def inductive.replace
   ok { input with env := { input.env with decls := a1 } }
 
 /-- [leap_kernel::inductive::install_inductive_metadata]: loop 0:
-    Source: 'src/inductive.rs', lines 2142:4-2164:5 -/
+    Source: 'src/inductive.rs', lines 2160:4-2182:5 -/
 @[rust_loop]
 def inductive.install_inductive_metadata_loop
   (iter : core.slice.iter.Iter inductive.Ind) (input : parse.Input)
@@ -26857,7 +27148,7 @@ def inductive.install_inductive_metadata_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::install_inductive_metadata]:
-    Source: 'src/inductive.rs', lines 2135:0-2165:1 -/
+    Source: 'src/inductive.rs', lines 2153:0-2183:1 -/
 def inductive.install_inductive_metadata
   (input : parse.Input) (inds : Slice inductive.Ind) (recursive : Bool)
   (reflexive : Bool) (nested : Std.Usize) :
@@ -26894,7 +27185,7 @@ def check.Checker.infer
   | core.result.Result.Err e1 => ok (core.result.Result.Err e1, { en })
 
 /-- [leap_kernel::inductive::restored_types]: loop 0:
-    Source: 'src/inductive.rs', lines 2089:8-2092:5 -/
+    Source: 'src/inductive.rs', lines 2107:8-2110:5 -/
 @[rust_loop]
 def inductive.restored_types_loop
   (iter : core.slice.iter.Iter env.Rule) (ck : check.Checker) :
@@ -26912,7 +27203,7 @@ def inductive.restored_types_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::restored_types]:
-    Source: 'src/inductive.rs', lines 2086:0-2094:1 -/
+    Source: 'src/inductive.rs', lines 2104:0-2112:1 -/
 def inductive.restored_types
   (ck : check.Checker) (d : env.Decl) :
   Result ((core.result.Result Unit error_ast.Error) × check.Checker)
@@ -26935,7 +27226,7 @@ def inductive.restored_types
   | core.result.Result.Err e => ok (core.result.Result.Err e, ck1)
 
 /-- [leap_kernel::inductive::check_restored]:
-    Source: 'src/inductive.rs', lines 2075:0-2085:1 -/
+    Source: 'src/inductive.rs', lines 2093:0-2103:1 -/
 def inductive.check_restored
   (input : parse.Input) (d : env.Decl) :
   Result ((core.result.Result Unit error_ast.Error) × parse.Input)
@@ -26949,7 +27240,7 @@ def inductive.check_restored
   ok (r, { input with t := t1, checks := s1 })
 
 /-- [leap_kernel::inductive::check_all_restored]: loop 0:
-    Source: 'src/inductive.rs', lines 2224:13-2228:1 -/
+    Source: 'src/inductive.rs', lines 2242:13-2246:1 -/
 @[rust_loop]
 def inductive.check_all_restored_loop
   (iter : core.slice.iter.Iter env.Decl) (input : parse.Input) :
@@ -26966,7 +27257,7 @@ def inductive.check_all_restored_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::check_all_restored]:
-    Source: 'src/inductive.rs', lines 2223:0-2228:1 -/
+    Source: 'src/inductive.rs', lines 2241:0-2246:1 -/
 def inductive.check_all_restored
   (input : parse.Input) (restored : Slice env.Decl) :
   Result ((core.result.Result Unit error_ast.Error) × parse.Input)
@@ -26977,7 +27268,7 @@ def inductive.check_all_restored
   inductive.check_all_restored_loop iter input
 
 /-- [leap_kernel::inductive::ctor_types]: loop 0:
-    Source: 'src/inductive.rs', lines 2218:13-2222:1 -/
+    Source: 'src/inductive.rs', lines 2236:13-2240:1 -/
 @[rust_loop]
 def inductive.ctor_types_loop
   (iter : core.slice.iter.Iter inductive.Ctor) (ck : check.Checker) :
@@ -26994,7 +27285,7 @@ def inductive.ctor_types_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::ctor_types]:
-    Source: 'src/inductive.rs', lines 2217:0-2222:1 -/
+    Source: 'src/inductive.rs', lines 2235:0-2240:1 -/
 def inductive.ctor_types
   (ck : check.Checker) (ctors : Slice inductive.Ctor) :
   Result ((core.result.Result Unit error_ast.Error) × check.Checker)
@@ -27005,7 +27296,7 @@ def inductive.ctor_types
   inductive.ctor_types_loop iter ck
 
 /-- [leap_kernel::inductive::check_ctor_types]:
-    Source: 'src/inductive.rs', lines 2206:0-2216:1 -/
+    Source: 'src/inductive.rs', lines 2224:0-2234:1 -/
 def inductive.check_ctor_types
   (input : parse.Input) (ps : alloc.vec.Vec Std.U32)
   (ctors : Slice inductive.Ctor) :
@@ -27019,7 +27310,7 @@ def inductive.check_ctor_types
   ok (r, { input with t := t1, checks := s1 })
 
 /-- [leap_kernel::inductive::declare]: loop 0:
-    Source: 'src/inductive.rs', lines 2201:13-2205:1 -/
+    Source: 'src/inductive.rs', lines 2219:13-2223:1 -/
 @[rust_loop]
 def inductive.declare_loop
   (iter : core.slice.iter.Iter env.Decl) (input : parse.Input) :
@@ -27038,7 +27329,7 @@ def inductive.declare_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::declare]:
-    Source: 'src/inductive.rs', lines 2200:0-2205:1 -/
+    Source: 'src/inductive.rs', lines 2218:0-2223:1 -/
 def inductive.declare
   (input : parse.Input) (decls : Slice env.Decl) :
   Result ((core.result.Result Unit error_ast.Error) × parse.Input)
@@ -27049,7 +27340,7 @@ def inductive.declare
   inductive.declare_loop iter input
 
 /-- [leap_kernel::inductive::declare_constructors]: loop 0:
-    Source: 'src/inductive.rs', lines 2189:13-2199:1 -/
+    Source: 'src/inductive.rs', lines 2207:13-2217:1 -/
 @[rust_loop]
 def inductive.declare_constructors_loop
   (iter : core.slice.iter.Iter inductive.Ctor) (input : parse.Input)
@@ -27071,7 +27362,7 @@ def inductive.declare_constructors_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::declare_constructors]:
-    Source: 'src/inductive.rs', lines 2188:0-2199:1 -/
+    Source: 'src/inductive.rs', lines 2206:0-2217:1 -/
 def inductive.declare_constructors
   (input : parse.Input) (ctors : Slice inductive.Ctor) (np : Std.Usize) :
   Result ((core.result.Result Unit error_ast.Error) × parse.Input)
@@ -27082,7 +27373,7 @@ def inductive.declare_constructors
   inductive.declare_constructors_loop iter input np
 
 /-- [leap_kernel::inductive::declare_inductives::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::declare_inductives::{closure}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 2168:32-2168:44 -/
+    Source: 'src/inductive.rs', lines 2186:32-2186:44 -/
 def
   inductive.declare_inductives.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32.call_mut
   (c : inductive.declare_inductives.closure) (tupled_args : inductive.Ind) :
@@ -27091,7 +27382,7 @@ def
   ok (tupled_args.d.name, ())
 
 /-- [leap_kernel::inductive::declare_inductives::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::declare_inductives::{closure}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 2168:32-2168:44 -/
+    Source: 'src/inductive.rs', lines 2186:32-2186:44 -/
 def
   inductive.declare_inductives.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndU32.call_once
   (c : inductive.declare_inductives.closure) (i : inductive.Ind) :
@@ -27103,7 +27394,7 @@ def
   ok i1
 
 /-- Trait implementation: [leap_kernel::inductive::declare_inductives::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::declare_inductives::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 2168:32-2168:44 -/
+    Source: 'src/inductive.rs', lines 2186:32-2186:44 -/
 @[reducible]
 def
   inductive.declare_inductives.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndU32
@@ -27114,7 +27405,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::declare_inductives::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::declare_inductives::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 2168:32-2168:44 -/
+    Source: 'src/inductive.rs', lines 2186:32-2186:44 -/
 @[reducible]
 def
   inductive.declare_inductives.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32
@@ -27127,7 +27418,7 @@ def
 }
 
 /-- [leap_kernel::inductive::declare_inductives]: loop 0:
-    Source: 'src/inductive.rs', lines 2169:13-2187:1 -/
+    Source: 'src/inductive.rs', lines 2187:13-2205:1 -/
 @[rust_loop]
 def inductive.declare_inductives_loop
   (inds : Slice inductive.Ind) (iter : core.slice.iter.Iter inductive.Ind)
@@ -27170,7 +27461,7 @@ def inductive.declare_inductives_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::declare_inductives]:
-    Source: 'src/inductive.rs', lines 2167:0-2187:1 -/
+    Source: 'src/inductive.rs', lines 2185:0-2205:1 -/
 def inductive.declare_inductives
   (input : parse.Input) (inds : Slice inductive.Ind) (recursive : Bool) :
   Result ((core.result.Result Unit error_ast.Error) × parse.Input)
@@ -27193,7 +27484,7 @@ def inductive.declare_inductives
   inductive.declare_inductives_loop inds iter input recursive names
 
 /-- [leap_kernel::inductive::generate_nested::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::generate_nested::{closure}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 2106:27-2106:50 -/
+    Source: 'src/inductive.rs', lines 2124:27-2124:50 -/
 def
   inductive.generate_nested.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndBool.call_mut
   (c : inductive.generate_nested.closure) (tupled_args : inductive.Ind) :
@@ -27202,7 +27493,7 @@ def
   ok (tupled_args.nested != c, c)
 
 /-- [leap_kernel::inductive::generate_nested::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::generate_nested::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 2106:27-2106:50 -/
+    Source: 'src/inductive.rs', lines 2124:27-2124:50 -/
 def
   inductive.generate_nested.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndBool.call_once
   (c : inductive.generate_nested.closure) (i : inductive.Ind) :
@@ -27214,7 +27505,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::inductive::generate_nested::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::generate_nested::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 2106:27-2106:50 -/
+    Source: 'src/inductive.rs', lines 2124:27-2124:50 -/
 @[reducible]
 def
   inductive.generate_nested.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndBool
@@ -27225,7 +27516,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::generate_nested::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::generate_nested::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 2106:27-2106:50 -/
+    Source: 'src/inductive.rs', lines 2124:27-2124:50 -/
 @[reducible]
 def
   inductive.generate_nested.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndBool
@@ -27703,7 +27994,7 @@ def small_args.Arguments.Insts.CoreOpsDerefDerefSliceU32.deref
   small_args.Arguments.as_slice self
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnMut<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure#3}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1934:26-1934:46 -/
+    Source: 'src/inductive.rs', lines 1952:26-1952:46 -/
 def
   inductive.Nested.restore.closure_3.Insts.CoreOpsFunctionFnMutTupleShared2Shared0PairU32U32Bool.call_mut
   (c : inductive.Nested.restore.closure_3) (tupled_args : (Std.U32 × Std.U32))
@@ -27714,7 +28005,7 @@ def
   ok (decide (an = c), c)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnOnce<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure#3}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 1934:26-1934:46 -/
+    Source: 'src/inductive.rs', lines 1952:26-1952:46 -/
 def
   inductive.Nested.restore.closure_3.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0PairU32U32Bool.call_once
   (c : inductive.Nested.restore.closure_3) (p : (Std.U32 × Std.U32)) :
@@ -27726,7 +28017,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnOnce<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure#3}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1934:26-1934:46 -/
+    Source: 'src/inductive.rs', lines 1952:26-1952:46 -/
 @[reducible]
 def
   inductive.Nested.restore.closure_3.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0PairU32U32Bool
@@ -27737,7 +28028,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnMut<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure#3}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1934:26-1934:46 -/
+    Source: 'src/inductive.rs', lines 1952:26-1952:46 -/
 @[reducible]
 def
   inductive.Nested.restore.closure_3.Insts.CoreOpsFunctionFnMutTupleShared2Shared0PairU32U32Bool
@@ -27750,7 +28041,7 @@ def
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnMut<(&'_2 &'_0 (u32, u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure#2}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1929:46-1929:67 -/
+    Source: 'src/inductive.rs', lines 1947:46-1947:67 -/
 def
   inductive.Nested.restore.closure_2.Insts.CoreOpsFunctionFnMutTupleShared2Shared0TupleU32U32U32Bool.call_mut
   (c : inductive.Nested.restore.closure_2)
@@ -27761,7 +28052,7 @@ def
   ok (decide (an = c), c)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnOnce<(&'_2 &'_0 (u32, u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure#2}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 1929:46-1929:67 -/
+    Source: 'src/inductive.rs', lines 1947:46-1947:67 -/
 def
   inductive.Nested.restore.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0TupleU32U32U32Bool.call_once
   (c : inductive.Nested.restore.closure_2) (t : (Std.U32 × Std.U32 × Std.U32))
@@ -27774,7 +28065,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnOnce<(&'_2 &'_0 (u32, u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure#2}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1929:46-1929:67 -/
+    Source: 'src/inductive.rs', lines 1947:46-1947:67 -/
 @[reducible]
 def
   inductive.Nested.restore.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0TupleU32U32U32Bool
@@ -27785,7 +28076,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnMut<(&'_2 &'_0 (u32, u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure#2}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1929:46-1929:67 -/
+    Source: 'src/inductive.rs', lines 1947:46-1947:67 -/
 @[reducible]
 def
   inductive.Nested.restore.closure_2.Insts.CoreOpsFunctionFnMutTupleShared2Shared0TupleU32U32U32Bool
@@ -27798,7 +28089,7 @@ def
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnMut<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure#1}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1925:79-1925:99 -/
+    Source: 'src/inductive.rs', lines 1943:79-1943:99 -/
 def
   inductive.Nested.restore.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2Shared0PairU32U32Bool.call_mut
   (c : inductive.Nested.restore.closure_1) (tupled_args : (Std.U32 × Std.U32))
@@ -27809,7 +28100,7 @@ def
   ok (decide (aux = c), c)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnOnce<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure#1}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 1925:79-1925:99 -/
+    Source: 'src/inductive.rs', lines 1943:79-1943:99 -/
 def
   inductive.Nested.restore.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0PairU32U32Bool.call_once
   (c : inductive.Nested.restore.closure_1) (p : (Std.U32 × Std.U32)) :
@@ -27821,7 +28112,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnOnce<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure#1}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1925:79-1925:99 -/
+    Source: 'src/inductive.rs', lines 1943:79-1943:99 -/
 @[reducible]
 def
   inductive.Nested.restore.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0PairU32U32Bool
@@ -27832,7 +28123,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnMut<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure#1}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1925:79-1925:99 -/
+    Source: 'src/inductive.rs', lines 1943:79-1943:99 -/
 @[reducible]
 def
   inductive.Nested.restore.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2Shared0PairU32U32Bool
@@ -27845,7 +28136,7 @@ def
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnMut<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1920:56-1920:76 -/
+    Source: 'src/inductive.rs', lines 1938:56-1938:76 -/
 def
   inductive.Nested.restore.closure.Insts.CoreOpsFunctionFnMutTupleShared2Shared0PairU32U32Bool.call_mut
   (c : inductive.Nested.restore.closure) (tupled_args : (Std.U32 × Std.U32)) :
@@ -27855,7 +28146,7 @@ def
   ok (decide (old = c), c)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnOnce<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 1920:56-1920:76 -/
+    Source: 'src/inductive.rs', lines 1938:56-1938:76 -/
 def
   inductive.Nested.restore.closure.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0PairU32U32Bool.call_once
   (c : inductive.Nested.restore.closure) (p : (Std.U32 × Std.U32)) :
@@ -27867,7 +28158,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnOnce<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1920:56-1920:76 -/
+    Source: 'src/inductive.rs', lines 1938:56-1938:76 -/
 @[reducible]
 def
   inductive.Nested.restore.closure.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0PairU32U32Bool
@@ -27878,7 +28169,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnMut<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1920:56-1920:76 -/
+    Source: 'src/inductive.rs', lines 1938:56-1938:76 -/
 @[reducible]
 def
   inductive.Nested.restore.closure.Insts.CoreOpsFunctionFnMutTupleShared2Shared0PairU32U32Bool
@@ -27891,7 +28182,7 @@ def
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::bind]:
-    Source: 'src/inductive.rs', lines 1713:4-1724:5 -/
+    Source: 'src/inductive.rs', lines 1731:4-1742:5 -/
 def inductive.Nested.bind
   (self : inductive.Nested) (input : parse.Input) (e : Std.U32) (lambda : Bool)
   :
@@ -27914,7 +28205,7 @@ set_option maxHeartbeats 4000000 in
 mutual
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_all]: loop 0:
-    Source: 'src/inductive.rs', lines 1807:18-1811:5 -/
+    Source: 'src/inductive.rs', lines 1825:18-1829:5 -/
 @[rust_loop]
 def inductive.Nested.restore_all_loop
   (recmap : Slice (Std.U32 × Std.U32)) (iter : core.slice.iter.Iter Std.U32)
@@ -27936,7 +28227,7 @@ def inductive.Nested.restore_all_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_all]:
-    Source: 'src/inductive.rs', lines 1800:4-1811:5 -/
+    Source: 'src/inductive.rs', lines 1818:4-1829:5 -/
 def inductive.Nested.restore_all
   (self : inductive.Nested) (input : parse.Input) (es : Slice Std.U32)
   (recmap : Slice (Std.U32 × Std.U32)) :
@@ -27951,7 +28242,7 @@ def inductive.Nested.restore_all
 partial_fixpoint
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore]: loop 0:
-    Source: 'src/inductive.rs', lines 1953:16-1962:13 -/
+    Source: 'src/inductive.rs', lines 1971:16-1980:13 -/
 @[rust_loop]
 def inductive.Nested.restore_loop
   (recmap : Slice (Std.U32 × Std.U32)) (n : inductive.Nested)
@@ -28023,7 +28314,7 @@ def inductive.Nested.restore_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore]:
-    Source: 'src/inductive.rs', lines 1917:4-1986:5 -/
+    Source: 'src/inductive.rs', lines 1935:4-2004:5 -/
 def inductive.Nested.restore
   (self : inductive.Nested) (input : parse.Input) (e : Std.U32)
   (recmap : Slice (Std.U32 × Std.U32)) :
@@ -28225,7 +28516,7 @@ partial_fixpoint
 end
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_binders]: loop 0:
-    Source: 'src/inductive.rs', lines 2063:8-2072:5 -/
+    Source: 'src/inductive.rs', lines 2081:8-2090:5 -/
 @[rust_loop]
 def inductive.Nested.restore_binders_loop
   (recmap : Slice (Std.U32 × Std.U32)) (iter : core.slice.iter.Iter Std.U32)
@@ -28267,7 +28558,7 @@ def inductive.Nested.restore_binders_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_binders]:
-    Source: 'src/inductive.rs', lines 2056:4-2072:5 -/
+    Source: 'src/inductive.rs', lines 2074:4-2090:5 -/
 def inductive.Nested.restore_binders
   (self : inductive.Nested) (input : parse.Input) (e : Std.U32)
   (recmap : Slice (Std.U32 × Std.U32)) :
@@ -28329,7 +28620,7 @@ def term.Terms.head_arity
   verified_structural.head_arity s.nodes e
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnOnce<(&'_0 (u32, u32),), u32> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure#5}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 2030:32-2037:17 -/
+    Source: 'src/inductive.rs', lines 2048:32-2055:17 -/
 def
   inductive.Nested.restore_recursor.closure_5.Insts.CoreOpsFunctionFnOnceTupleShared0PairU32U32U32.call_once
   (c : inductive.Nested.restore_recursor.closure_5)
@@ -28346,7 +28637,7 @@ def
   | _ => fail panic
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnOnce<(&'_0 (u32, u32),), u32> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure#5}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 2030:32-2037:17 -/
+    Source: 'src/inductive.rs', lines 2048:32-2055:17 -/
 @[reducible]
 def
   inductive.Nested.restore_recursor.closure_5.Insts.CoreOpsFunctionFnOnceTupleShared0PairU32U32U32
@@ -28357,7 +28648,7 @@ def
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnMut<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure#4}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 2029:22-2029:47 -/
+    Source: 'src/inductive.rs', lines 2047:22-2047:47 -/
 def
   inductive.Nested.restore_recursor.closure_4.Insts.CoreOpsFunctionFnMutTupleShared2Shared0PairU32U32Bool.call_mut
   (c : inductive.Nested.restore_recursor.closure_4)
@@ -28368,7 +28659,7 @@ def
   ok (decide (aux = c), c)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnOnce<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure#4}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 2029:22-2029:47 -/
+    Source: 'src/inductive.rs', lines 2047:22-2047:47 -/
 def
   inductive.Nested.restore_recursor.closure_4.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0PairU32U32Bool.call_once
   (c : inductive.Nested.restore_recursor.closure_4) (p : (Std.U32 × Std.U32)) :
@@ -28380,7 +28671,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnOnce<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure#4}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 2029:22-2029:47 -/
+    Source: 'src/inductive.rs', lines 2047:22-2047:47 -/
 @[reducible]
 def
   inductive.Nested.restore_recursor.closure_4.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0PairU32U32Bool
@@ -28391,7 +28682,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnMut<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure#4}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 2029:22-2029:47 -/
+    Source: 'src/inductive.rs', lines 2047:22-2047:47 -/
 @[reducible]
 def
   inductive.Nested.restore_recursor.closure_4.Insts.CoreOpsFunctionFnMutTupleShared2Shared0PairU32U32Bool
@@ -28404,7 +28695,7 @@ def
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnOnce<(&'_0 (u32, u32, u32),), u32> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure#3}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 2018:35-2018:53 -/
+    Source: 'src/inductive.rs', lines 2036:35-2036:53 -/
 def
   inductive.Nested.restore_recursor.closure_3.Insts.CoreOpsFunctionFnOnceTupleShared0TupleU32U32U32U32.call_once
   (c : inductive.Nested.restore_recursor.closure_3)
@@ -28415,7 +28706,7 @@ def
   ok old
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnOnce<(&'_0 (u32, u32, u32),), u32> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure#3}<'_0>}]
-    Source: 'src/inductive.rs', lines 2018:35-2018:53 -/
+    Source: 'src/inductive.rs', lines 2036:35-2036:53 -/
 @[reducible]
 def
   inductive.Nested.restore_recursor.closure_3.Insts.CoreOpsFunctionFnOnceTupleShared0TupleU32U32U32U32
@@ -28426,7 +28717,7 @@ def
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnMut<(&'_2 &'_0 (u32, u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure#2}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 2017:22-2017:53 -/
+    Source: 'src/inductive.rs', lines 2035:22-2035:53 -/
 def
   inductive.Nested.restore_recursor.closure_2.Insts.CoreOpsFunctionFnMutTupleShared2Shared0TupleU32U32U32Bool.call_mut
   (c : inductive.Nested.restore_recursor.closure_2)
@@ -28437,7 +28728,7 @@ def
   ok (decide (aux = c), c)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnOnce<(&'_2 &'_0 (u32, u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure#2}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 2017:22-2017:53 -/
+    Source: 'src/inductive.rs', lines 2035:22-2035:53 -/
 def
   inductive.Nested.restore_recursor.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0TupleU32U32U32Bool.call_once
   (c : inductive.Nested.restore_recursor.closure_2)
@@ -28450,7 +28741,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnOnce<(&'_2 &'_0 (u32, u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure#2}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 2017:22-2017:53 -/
+    Source: 'src/inductive.rs', lines 2035:22-2035:53 -/
 @[reducible]
 def
   inductive.Nested.restore_recursor.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0TupleU32U32U32Bool
@@ -28461,7 +28752,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnMut<(&'_2 &'_0 (u32, u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure#2}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 2017:22-2017:53 -/
+    Source: 'src/inductive.rs', lines 2035:22-2035:53 -/
 @[reducible]
 def
   inductive.Nested.restore_recursor.closure_2.Insts.CoreOpsFunctionFnMutTupleShared2Shared0TupleU32U32U32Bool
@@ -28474,7 +28765,7 @@ def
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnOnce<(&'_0 (u32, u32),), u32> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure#1}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 1998:28-1998:43 -/
+    Source: 'src/inductive.rs', lines 2016:28-2016:43 -/
 def
   inductive.Nested.restore_recursor.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0PairU32U32U32.call_once
   (c : inductive.Nested.restore_recursor.closure_1)
@@ -28485,7 +28776,7 @@ def
   ok new
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnOnce<(&'_0 (u32, u32),), u32> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure#1}<'_0>}]
-    Source: 'src/inductive.rs', lines 1998:28-1998:43 -/
+    Source: 'src/inductive.rs', lines 2016:28-2016:43 -/
 @[reducible]
 def
   inductive.Nested.restore_recursor.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0PairU32U32U32
@@ -28496,7 +28787,7 @@ def
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnMut<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1997:18-1997:43 -/
+    Source: 'src/inductive.rs', lines 2015:18-2015:43 -/
 def
   inductive.Nested.restore_recursor.closure.Insts.CoreOpsFunctionFnMutTupleShared2Shared0PairU32U32Bool.call_mut
   (c : inductive.Nested.restore_recursor.closure)
@@ -28507,7 +28798,7 @@ def
   ok (decide (old = c), c)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnOnce<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 1997:18-1997:43 -/
+    Source: 'src/inductive.rs', lines 2015:18-2015:43 -/
 def
   inductive.Nested.restore_recursor.closure.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0PairU32U32Bool.call_once
   (c : inductive.Nested.restore_recursor.closure) (p : (Std.U32 × Std.U32)) :
@@ -28519,7 +28810,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnOnce<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1997:18-1997:43 -/
+    Source: 'src/inductive.rs', lines 2015:18-2015:43 -/
 @[reducible]
 def
   inductive.Nested.restore_recursor.closure.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0PairU32U32Bool
@@ -28530,7 +28821,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnMut<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1997:18-1997:43 -/
+    Source: 'src/inductive.rs', lines 2015:18-2015:43 -/
 @[reducible]
 def
   inductive.Nested.restore_recursor.closure.Insts.CoreOpsFunctionFnMutTupleShared2Shared0PairU32U32Bool
@@ -28543,7 +28834,7 @@ def
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor]: loop 0:
-    Source: 'src/inductive.rs', lines 2013:8-2055:5 -/
+    Source: 'src/inductive.rs', lines 2031:8-2073:5 -/
 @[rust_loop]
 def inductive.Nested.restore_recursor_loop
   (recmap : Slice (Std.U32 × Std.U32))
@@ -28578,7 +28869,7 @@ def inductive.Nested.restore_recursor_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor]:
-    Source: 'src/inductive.rs', lines 1989:4-2055:5 -/
+    Source: 'src/inductive.rs', lines 2007:4-2073:5 -/
 def inductive.Nested.restore_recursor
   (self : inductive.Nested) (input : parse.Input) (d : env.Decl)
   (recmap : Slice (Std.U32 × Std.U32)) :
@@ -28641,7 +28932,7 @@ def inductive.Nested.restore_recursor
   | core.result.Result.Err e => ok (core.result.Result.Err e, input1)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursors]: loop 0:
-    Source: 'src/inductive.rs', lines 1708:17-1712:5 -/
+    Source: 'src/inductive.rs', lines 1726:17-1730:5 -/
 @[rust_loop]
 def inductive.Nested.restore_recursors_loop
   (recmap : Slice (Std.U32 × Std.U32))
@@ -28664,7 +28955,7 @@ def inductive.Nested.restore_recursors_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursors]:
-    Source: 'src/inductive.rs', lines 1701:4-1712:5 -/
+    Source: 'src/inductive.rs', lines 1719:4-1730:5 -/
 def inductive.Nested.restore_recursors
   (self : inductive.Nested) (input : parse.Input)
   (generated : alloc.vec.Vec env.Decl) (recmap : Slice (Std.U32 × Std.U32)) :
@@ -28676,7 +28967,7 @@ def inductive.Nested.restore_recursors
     (alloc.vec.Vec.new env.Decl)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::recursor_names]: loop 0:
-    Source: 'src/inductive.rs', lines 1688:24-1700:5 -/
+    Source: 'src/inductive.rs', lines 1706:24-1718:5 -/
 @[rust_loop]
 def inductive.Nested.recursor_names_loop
   (inds : Slice inductive.Ind)
@@ -28723,7 +29014,7 @@ def inductive.Nested.recursor_names_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::recursor_names]:
-    Source: 'src/inductive.rs', lines 1680:4-1700:5 -/
+    Source: 'src/inductive.rs', lines 1698:4-1718:5 -/
 def inductive.Nested.recursor_names
   (self : inductive.Nested) (input : parse.Input) (inds : Slice inductive.Ind)
   (recnames : Slice Std.U32) :
@@ -28743,7 +29034,7 @@ def inductive.Nested.recursor_names
     (alloc.vec.Vec.new (Std.U32 × Std.U32))
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::set_nested_count]: loop 0:
-    Source: 'src/inductive.rs', lines 1673:8-1675:9 -/
+    Source: 'src/inductive.rs', lines 1691:8-1693:9 -/
 @[rust_loop]
 def inductive.Nested.set_nested_count_loop
   (iter : core.slice.iter.IterMut inductive.Ind)
@@ -28763,7 +29054,7 @@ def inductive.Nested.set_nested_count_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::set_nested_count]:
-    Source: 'src/inductive.rs', lines 1672:4-1676:5 -/
+    Source: 'src/inductive.rs', lines 1690:4-1694:5 -/
 def inductive.Nested.set_nested_count
   (self : inductive.Nested) (nnested : Std.Usize) :
   Result inductive.Nested
@@ -28776,7 +29067,7 @@ def inductive.Nested.set_nested_count
   ok { self with inds := v }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::instantiate_params]: loop 0:
-    Source: 'src/inductive.rs', lines 1726:18-1733:5 -/
+    Source: 'src/inductive.rs', lines 1744:18-1751:5 -/
 @[rust_loop]
 def inductive.Nested.instantiate_params_loop
   (iter : core.slice.iter.Iter Std.U32) (input : parse.Input) (e : Std.U32) :
@@ -28802,7 +29093,7 @@ def inductive.Nested.instantiate_params_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::instantiate_params]:
-    Source: 'src/inductive.rs', lines 1725:4-1733:5 -/
+    Source: 'src/inductive.rs', lines 1743:4-1751:5 -/
 def inductive.Nested.instantiate_params
   (self : inductive.Nested) (input : parse.Input) (e : Std.U32)
   (params : Slice Std.U32) :
@@ -28814,7 +29105,7 @@ def inductive.Nested.instantiate_params
   inductive.Nested.instantiate_params_loop iter input e
 
 /-- [leap_kernel::inductive::pi_arity]: loop 0:
-    Source: 'src/inductive.rs', lines 1593:4-1599:5 -/
+    Source: 'src/inductive.rs', lines 1611:4-1617:5 -/
 @[rust_loop]
 def inductive.pi_arity_loop
   (t : term.Terms) (e : Std.U32) (arity : Std.Usize) : Result Std.Usize := do
@@ -28829,7 +29120,7 @@ def inductive.pi_arity_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::pi_arity]:
-    Source: 'src/inductive.rs', lines 1591:0-1600:1 -/
+    Source: 'src/inductive.rs', lines 1609:0-1618:1 -/
 @[reducible]
 def inductive.pi_arity (t : term.Terms) (e : Std.U32) : Result Std.Usize := do
   inductive.pi_arity_loop t e 0#usize
@@ -28868,7 +29159,7 @@ def env.Environment.replace_prefix
 partial_fixpoint
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::add_auxiliary_ctor]:
-    Source: 'src/inductive.rs', lines 1876:4-1916:5 -/
+    Source: 'src/inductive.rs', lines 1894:4-1934:5 -/
 def inductive.Nested.add_auxiliary_ctor
   (self : inductive.Nested) (input : parse.Input) (j : Std.U32) (aux : Std.U32)
   (idx : Std.Usize) (cn : Std.U32) (us : Slice Std.U32)
@@ -28933,7 +29224,7 @@ def inductive.Nested.add_auxiliary_ctor
   | core.result.Result.Err e => ok (core.result.Result.Err e, self, input)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::auxiliary_name::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::auxiliary_name::{closure}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1868:76-1868:95 -/
+    Source: 'src/inductive.rs', lines 1886:76-1886:95 -/
 def
   inductive.Nested.auxiliary_name.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndBool.call_mut
   (c : inductive.Nested.auxiliary_name.closure) (tupled_args : inductive.Ind) :
@@ -28942,7 +29233,7 @@ def
   ok (decide (tupled_args.d.name = c), c)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::auxiliary_name::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::auxiliary_name::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 1868:76-1868:95 -/
+    Source: 'src/inductive.rs', lines 1886:76-1886:95 -/
 def
   inductive.Nested.auxiliary_name.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndBool.call_once
   (c : inductive.Nested.auxiliary_name.closure) (i : inductive.Ind) :
@@ -28954,7 +29245,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::auxiliary_name::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::auxiliary_name::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1868:76-1868:95 -/
+    Source: 'src/inductive.rs', lines 1886:76-1886:95 -/
 @[reducible]
 def
   inductive.Nested.auxiliary_name.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndBool
@@ -28965,7 +29256,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::auxiliary_name::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::auxiliary_name::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1868:76-1868:95 -/
+    Source: 'src/inductive.rs', lines 1886:76-1886:95 -/
 @[reducible]
 def
   inductive.Nested.auxiliary_name.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndBool
@@ -29003,7 +29294,7 @@ def env.Environment.append_after
   | _ => env.Environment.str_name self n suffix
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::auxiliary_name]: loop 0:
-    Source: 'src/inductive.rs', lines 1861:8-1871:9 -/
+    Source: 'src/inductive.rs', lines 1879:8-1889:9 -/
 @[rust_loop]
 def inductive.Nested.auxiliary_name_loop
   (self : inductive.Nested) (input : parse.Input) (j : Std.U32) :
@@ -29043,7 +29334,7 @@ def inductive.Nested.auxiliary_name_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::auxiliary_name]:
-    Source: 'src/inductive.rs', lines 1860:4-1872:5 -/
+    Source: 'src/inductive.rs', lines 1878:4-1890:5 -/
 @[reducible]
 def inductive.Nested.auxiliary_name
   (self : inductive.Nested) (input : parse.Input) (j : Std.U32) :
@@ -29052,7 +29343,7 @@ def inductive.Nested.auxiliary_name
   inductive.Nested.auxiliary_name_loop self input j
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::add_auxiliary]: loop 0:
-    Source: 'src/inductive.rs', lines 1836:8-1858:5 -/
+    Source: 'src/inductive.rs', lines 1854:8-1876:5 -/
 @[rust_loop]
 def inductive.Nested.add_auxiliary_loop
   (us : Slice Std.U32) (params : Slice Std.U32)
@@ -29081,7 +29372,7 @@ def inductive.Nested.add_auxiliary_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::add_auxiliary]:
-    Source: 'src/inductive.rs', lines 1814:4-1858:5 -/
+    Source: 'src/inductive.rs', lines 1832:4-1876:5 -/
 def inductive.Nested.add_auxiliary
   (self : inductive.Nested) (input : parse.Input) (j : Std.U32)
   (us : Slice Std.U32) (params : Slice Std.U32) :
@@ -29156,7 +29447,7 @@ def inductive.Nested.add_auxiliary
   | core.result.Result.Err e => ok (core.result.Result.Err e, self, input)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{impl core::ops::function::FnOnce<(), leap_kernel::error_ast::Error> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure#3}}::call_once]:
-    Source: 'src/inductive.rs', lines 1783:41-1783:91 -/
+    Source: 'src/inductive.rs', lines 1801:41-1801:91 -/
 def
   inductive.Nested.replace_uncached.closure_3.Insts.CoreOpsFunctionFnOnceTupleError.call_once
   (c : inductive.Nested.replace_uncached.closure_3) (_ : Unit) :
@@ -29166,7 +29457,7 @@ def
     (toStr "nested mutual group missing its member")
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{impl core::ops::function::FnOnce<(), leap_kernel::error_ast::Error> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure#3}}]
-    Source: 'src/inductive.rs', lines 1783:41-1783:91 -/
+    Source: 'src/inductive.rs', lines 1801:41-1801:91 -/
 @[reducible]
 def
   inductive.Nested.replace_uncached.closure_3.Insts.CoreOpsFunctionFnOnceTupleError
@@ -29177,7 +29468,7 @@ def
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{impl core::ops::function::FnMut<(&'_3 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure#2}<'_0, '_1, '_2>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1765:26-1765:69 -/
+    Source: 'src/inductive.rs', lines 1783:26-1783:69 -/
 def
   inductive.Nested.replace_uncached.closure_2.Insts.CoreOpsFunctionFnMutTupleShared3Shared0PairU32U32Bool.call_mut
   (c : inductive.Nested.replace_uncached.closure_2)
@@ -29190,7 +29481,7 @@ def
   ok (b, c)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{impl core::ops::function::FnOnce<(&'_3 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure#2}<'_0, '_1, '_2>}::call_once]:
-    Source: 'src/inductive.rs', lines 1765:26-1765:69 -/
+    Source: 'src/inductive.rs', lines 1783:26-1783:69 -/
 def
   inductive.Nested.replace_uncached.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared3Shared0PairU32U32Bool.call_once
   (c : inductive.Nested.replace_uncached.closure_2) (p : (Std.U32 × Std.U32)) :
@@ -29202,7 +29493,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{impl core::ops::function::FnOnce<(&'_3 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure#2}<'_0, '_1, '_2>}]
-    Source: 'src/inductive.rs', lines 1765:26-1765:69 -/
+    Source: 'src/inductive.rs', lines 1783:26-1783:69 -/
 @[reducible]
 def
   inductive.Nested.replace_uncached.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared3Shared0PairU32U32Bool
@@ -29213,7 +29504,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{impl core::ops::function::FnMut<(&'_3 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure#2}<'_0, '_1, '_2>}]
-    Source: 'src/inductive.rs', lines 1765:26-1765:69 -/
+    Source: 'src/inductive.rs', lines 1783:26-1783:69 -/
 @[reducible]
 def
   inductive.Nested.replace_uncached.closure_2.Insts.CoreOpsFunctionFnMutTupleShared3Shared0PairU32U32Bool
@@ -29226,7 +29517,7 @@ def
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{impl core::ops::function::FnMut<(&'_0 u32,), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure#1}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1758:41-1758:80 -/
+    Source: 'src/inductive.rs', lines 1776:41-1776:80 -/
 def
   inductive.Nested.replace_uncached.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut
   (c : inductive.Nested.replace_uncached.closure_1) (tupled_args : Std.U32) :
@@ -29238,7 +29529,7 @@ def
   ok (decide (m.loose > 0#u64), c)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{impl core::ops::function::FnOnce<(&'_0 u32,), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure#1}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 1758:41-1758:80 -/
+    Source: 'src/inductive.rs', lines 1776:41-1776:80 -/
 def
   inductive.Nested.replace_uncached.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0U32Bool.call_once
   (c : inductive.Nested.replace_uncached.closure_1) (i : Std.U32) :
@@ -29250,7 +29541,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{impl core::ops::function::FnOnce<(&'_0 u32,), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure#1}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1758:41-1758:80 -/
+    Source: 'src/inductive.rs', lines 1776:41-1776:80 -/
 @[reducible]
 def
   inductive.Nested.replace_uncached.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0U32Bool
@@ -29261,7 +29552,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{impl core::ops::function::FnMut<(&'_0 u32,), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure#1}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1758:41-1758:80 -/
+    Source: 'src/inductive.rs', lines 1776:41-1776:80 -/
 @[reducible]
 def
   inductive.Nested.replace_uncached.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool
@@ -29274,7 +29565,7 @@ def
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure}::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure}::{closure}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1754:46-1754:58 -/
+    Source: 'src/inductive.rs', lines 1772:46-1772:58 -/
 def
   inductive.Nested.replace_uncached.closure.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32.call_mut
   (c : inductive.Nested.replace_uncached.closure.closure)
@@ -29284,7 +29575,7 @@ def
   ok (tupled_args.d.name, ())
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure}::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure}::{closure}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 1754:46-1754:58 -/
+    Source: 'src/inductive.rs', lines 1772:46-1772:58 -/
 def
   inductive.Nested.replace_uncached.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndU32.call_once
   (c : inductive.Nested.replace_uncached.closure.closure) (i : inductive.Ind) :
@@ -29296,7 +29587,7 @@ def
   ok i1
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure}::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure}::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 1754:46-1754:58 -/
+    Source: 'src/inductive.rs', lines 1772:46-1772:58 -/
 @[reducible]
 def
   inductive.Nested.replace_uncached.closure.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndU32
@@ -29307,7 +29598,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure}::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure}::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 1754:46-1754:58 -/
+    Source: 'src/inductive.rs', lines 1772:46-1772:58 -/
 @[reducible]
 def
   inductive.Nested.replace_uncached.closure.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32
@@ -29405,7 +29696,7 @@ def inductive.has_occ
   inductive.has_occ_loop names ret t seen
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{impl core::ops::function::FnMut<(&'_0 u32,), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure}<'_0, '_1, '_2>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1750:41-1756:17 -/
+    Source: 'src/inductive.rs', lines 1768:41-1774:17 -/
 def
   inductive.Nested.replace_uncached.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut
   (c : inductive.Nested.replace_uncached.closure) (tupled_args : Std.U32) :
@@ -29430,7 +29721,7 @@ def
   ok (b, c)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{impl core::ops::function::FnOnce<(&'_0 u32,), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure}<'_0, '_1, '_2>}::call_once]:
-    Source: 'src/inductive.rs', lines 1750:41-1756:17 -/
+    Source: 'src/inductive.rs', lines 1768:41-1774:17 -/
 def
   inductive.Nested.replace_uncached.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U32Bool.call_once
   (c : inductive.Nested.replace_uncached.closure) (i : Std.U32) :
@@ -29442,7 +29733,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{impl core::ops::function::FnOnce<(&'_0 u32,), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure}<'_0, '_1, '_2>}]
-    Source: 'src/inductive.rs', lines 1750:41-1756:17 -/
+    Source: 'src/inductive.rs', lines 1768:41-1774:17 -/
 @[reducible]
 def
   inductive.Nested.replace_uncached.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U32Bool
@@ -29453,7 +29744,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{impl core::ops::function::FnMut<(&'_0 u32,), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure}<'_0, '_1, '_2>}]
-    Source: 'src/inductive.rs', lines 1750:41-1756:17 -/
+    Source: 'src/inductive.rs', lines 1768:41-1774:17 -/
 @[reducible]
 def
   inductive.Nested.replace_uncached.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool
@@ -29466,7 +29757,7 @@ def
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached]: loop 0:
-    Source: 'src/inductive.rs', lines 1773:16-1783:92 -/
+    Source: 'src/inductive.rs', lines 1791:16-1801:92 -/
 @[rust_loop]
 def inductive.Nested.replace_uncached_loop
   (self : inductive.Nested) (input : parse.Input) (e : Std.U32) (f : Std.U32)
@@ -29540,7 +29831,7 @@ set_option maxHeartbeats 2000000 in
 mutual
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace]:
-    Source: 'src/inductive.rs', lines 1734:4-1741:5 -/
+    Source: 'src/inductive.rs', lines 1752:4-1759:5 -/
 def inductive.Nested.replace
   (self : inductive.Nested) (input : parse.Input) (e : Std.U32) :
   Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested ×
@@ -29567,7 +29858,7 @@ def inductive.Nested.replace
 partial_fixpoint
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached]:
-    Source: 'src/inductive.rs', lines 1742:4-1799:5 -/
+    Source: 'src/inductive.rs', lines 1760:4-1817:5 -/
 def inductive.Nested.replace_uncached
   (self : inductive.Nested) (input : parse.Input) (e : Std.U32) :
   Result ((core.result.Result Std.U32 error_ast.Error) × inductive.Nested ×
@@ -29769,7 +30060,7 @@ def inductive.Ctor.Insts.CoreCloneClone.clone
   ok { d, induct := i, index := i1, params := i2, fields := i3 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_ctors]: loop 0:
-    Source: 'src/inductive.rs', lines 1663:8-1671:5 -/
+    Source: 'src/inductive.rs', lines 1681:8-1689:5 -/
 @[rust_loop]
 def inductive.Nested.replace_ctors_loop
   (self : inductive.Nested) (input : parse.Input) (idx : Std.Usize) :
@@ -29805,7 +30096,7 @@ def inductive.Nested.replace_ctors_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_ctors]:
-    Source: 'src/inductive.rs', lines 1661:4-1671:5 -/
+    Source: 'src/inductive.rs', lines 1679:4-1689:5 -/
 @[reducible]
 def inductive.Nested.replace_ctors
   (self : inductive.Nested) (input : parse.Input) :
@@ -29825,7 +30116,7 @@ def term.Terms.param_levels
   ok (v, { self with u })
 
 /-- [leap_kernel::inductive::param_locals]: loop 0:
-    Source: 'src/inductive.rs', lines 1604:13-1613:1 -/
+    Source: 'src/inductive.rs', lines 1622:13-1631:1 -/
 @[rust_loop]
 def inductive.param_locals_loop
   (iter : core.ops.range.Range Std.Usize) (c : check.Checker) (ty : Std.U32)
@@ -29856,7 +30147,7 @@ def inductive.param_locals_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::param_locals]:
-    Source: 'src/inductive.rs', lines 1602:0-1613:1 -/
+    Source: 'src/inductive.rs', lines 1620:0-1631:1 -/
 @[reducible]
 def inductive.param_locals
   (ck : check.Checker) (ty : Std.U32) (np : Std.Usize) :
@@ -29906,7 +30197,7 @@ def inductive.Ind.Insts.CoreCloneClone : core.clone.Clone inductive.Ind := {
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::new]:
-    Source: 'src/inductive.rs', lines 1631:4-1658:5 -/
+    Source: 'src/inductive.rs', lines 1649:4-1676:5 -/
 def inductive.Nested.new
   (input : parse.Input) (inds : Slice inductive.Ind)
   (ctors : Slice inductive.Ctor) :
@@ -29950,7 +30241,7 @@ def inductive.Nested.new
     ok (core.result.Result.Err e, { input with t := t2, checks := s2 })
 
 /-- [leap_kernel::inductive::whnf_fields::{impl core::ops::function::FnMut<(&'_1 mut leap_kernel::check::Checker<'_0>, usize, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error>> for leap_kernel::inductive::whnf_fields::{closure}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1392:43-1392:81 -/
+    Source: 'src/inductive.rs', lines 1410:43-1410:81 -/
 def
   inductive.whnf_fields.closure.Insts.CoreOpsFunctionFnMutTupleMut1CheckerUsizeU32ResultOptionU32Error.call_mut
   (c : inductive.whnf_fields.closure)
@@ -29963,7 +30254,7 @@ def
   ok (core.result.Result.Ok (some i), tupled_args1, ())
 
 /-- [leap_kernel::inductive::whnf_fields::{impl core::ops::function::FnOnce<(&'_1 mut leap_kernel::check::Checker<'_0>, usize, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error>> for leap_kernel::inductive::whnf_fields::{closure}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 1392:43-1392:81 -/
+    Source: 'src/inductive.rs', lines 1410:43-1410:81 -/
 def
   inductive.whnf_fields.closure.Insts.CoreOpsFunctionFnOnceTupleMut1CheckerUsizeU32ResultOptionU32Error.call_once
   (c : inductive.whnf_fields.closure)
@@ -29977,7 +30268,7 @@ def
   ok (r, c1)
 
 /-- Trait implementation: [leap_kernel::inductive::whnf_fields::{impl core::ops::function::FnOnce<(&'_1 mut leap_kernel::check::Checker<'_0>, usize, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error>> for leap_kernel::inductive::whnf_fields::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 1392:43-1392:81 -/
+    Source: 'src/inductive.rs', lines 1410:43-1410:81 -/
 @[reducible]
 def
   inductive.whnf_fields.closure.Insts.CoreOpsFunctionFnOnceTupleMut1CheckerUsizeU32ResultOptionU32Error
@@ -29989,7 +30280,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::whnf_fields::{impl core::ops::function::FnMut<(&'_1 mut leap_kernel::check::Checker<'_0>, usize, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error>> for leap_kernel::inductive::whnf_fields::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 1392:43-1392:81 -/
+    Source: 'src/inductive.rs', lines 1410:43-1410:81 -/
 @[reducible]
 def
   inductive.whnf_fields.closure.Insts.CoreOpsFunctionFnMutTupleMut1CheckerUsizeU32ResultOptionU32Error
@@ -30381,7 +30672,7 @@ def check.Checker.telescope
     next (alloc.vec.Vec.new Std.U32) e
 
 /-- [leap_kernel::inductive::whnf_fields]: loop 0:
-    Source: 'src/inductive.rs', lines 1392:25-1392:84 -/
+    Source: 'src/inductive.rs', lines 1410:25-1410:84 -/
 @[rust_loop]
 def inductive.whnf_fields_loop
   (c : check.Checker) (cty : Std.U32) (fields : alloc.vec.Vec Std.U32)
@@ -30434,7 +30725,7 @@ def inductive.whnf_fields_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::whnf_fields]:
-    Source: 'src/inductive.rs', lines 1389:0-1399:1 -/
+    Source: 'src/inductive.rs', lines 1407:0-1417:1 -/
 @[reducible]
 def inductive.whnf_fields
   (ck : check.Checker) (cty : Std.U32) :
@@ -30444,7 +30735,7 @@ def inductive.whnf_fields
   inductive.whnf_fields_loop ck cty (alloc.vec.Vec.new Std.U32) ck.en.env
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::RecursorApp<'_0>}::check_rule::{impl core::ops::function::FnMut<(&'_5 mut leap_kernel::check::Checker<'_2>, usize, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error>> for leap_kernel::inductive::{leap_kernel::inductive::RecursorApp<'_0>}::check_rule::{closure}<'_0, '_1, '_2, '_3, '_4>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1359:42-1361:9 -/
+    Source: 'src/inductive.rs', lines 1377:42-1379:9 -/
 def
   inductive.RecursorApp.check_rule.closure.Insts.CoreOpsFunctionFnMutTupleMut5CheckerUsizeU32ResultOptionU32Error.call_mut
   (c : inductive.RecursorApp.check_rule.closure)
@@ -30463,7 +30754,7 @@ def
   ok (core.result.Result.Ok o1, c, c1)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::RecursorApp<'_0>}::check_rule::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::check::Checker<'_2>, usize, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error>> for leap_kernel::inductive::{leap_kernel::inductive::RecursorApp<'_0>}::check_rule::{closure}<'_0, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/inductive.rs', lines 1359:42-1361:9 -/
+    Source: 'src/inductive.rs', lines 1377:42-1379:9 -/
 def
   inductive.RecursorApp.check_rule.closure.Insts.CoreOpsFunctionFnOnceTupleMut5CheckerUsizeU32ResultOptionU32Error.call_once
   (c : inductive.RecursorApp.check_rule.closure)
@@ -30477,7 +30768,7 @@ def
   ok (r, c1)
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::RecursorApp<'_0>}::check_rule::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::check::Checker<'_2>, usize, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error>> for leap_kernel::inductive::{leap_kernel::inductive::RecursorApp<'_0>}::check_rule::{closure}<'_0, '_1, '_2, '_3, '_4>}]
-    Source: 'src/inductive.rs', lines 1359:42-1361:9 -/
+    Source: 'src/inductive.rs', lines 1377:42-1379:9 -/
 @[reducible]
 def
   inductive.RecursorApp.check_rule.closure.Insts.CoreOpsFunctionFnOnceTupleMut5CheckerUsizeU32ResultOptionU32Error
@@ -30489,7 +30780,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::RecursorApp<'_0>}::check_rule::{impl core::ops::function::FnMut<(&'_5 mut leap_kernel::check::Checker<'_2>, usize, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error>> for leap_kernel::inductive::{leap_kernel::inductive::RecursorApp<'_0>}::check_rule::{closure}<'_0, '_1, '_2, '_3, '_4>}]
-    Source: 'src/inductive.rs', lines 1359:42-1361:9 -/
+    Source: 'src/inductive.rs', lines 1377:42-1379:9 -/
 @[reducible]
 def
   inductive.RecursorApp.check_rule.closure.Insts.CoreOpsFunctionFnMutTupleMut5CheckerUsizeU32ResultOptionU32Error
@@ -30503,7 +30794,7 @@ def
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::RecursorApp<'_0>}::check_rule]:
-    Source: 'src/inductive.rs', lines 1342:4-1385:5 -/
+    Source: 'src/inductive.rs', lines 1360:4-1403:5 -/
 def inductive.RecursorApp.check_rule
   (self : inductive.RecursorApp) (ck : check.Checker) (rule : env.Rule) :
   Result ((core.result.Result Unit error_ast.Error) × check.Checker)
@@ -30626,7 +30917,7 @@ def inductive.RecursorApp.check_rule
   | core.result.Result.Err e => ok (core.result.Result.Err e, ck)
 
 /-- [leap_kernel::inductive::recursor_rules_preserve_types::{impl core::ops::function::FnMut<(&'_2 mut leap_kernel::check::Checker<'_0>, usize, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error>> for leap_kernel::inductive::recursor_rules_preserve_types::{closure}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1299:48-1305:5 -/
+    Source: 'src/inductive.rs', lines 1317:48-1323:5 -/
 def
   inductive.recursor_rules_preserve_types.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32ResultOptionU32Error.call_mut
   (c : inductive.recursor_rules_preserve_types.closure)
@@ -30642,7 +30933,7 @@ def
   else ok (core.result.Result.Ok none, c1, c)
 
 /-- [leap_kernel::inductive::recursor_rules_preserve_types::{impl core::ops::function::FnOnce<(&'_2 mut leap_kernel::check::Checker<'_0>, usize, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error>> for leap_kernel::inductive::recursor_rules_preserve_types::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 1299:48-1305:5 -/
+    Source: 'src/inductive.rs', lines 1317:48-1323:5 -/
 def
   inductive.recursor_rules_preserve_types.closure.Insts.CoreOpsFunctionFnOnceTupleMut2CheckerUsizeU32ResultOptionU32Error.call_once
   (c : inductive.recursor_rules_preserve_types.closure)
@@ -30656,7 +30947,7 @@ def
   ok (r, c1)
 
 /-- Trait implementation: [leap_kernel::inductive::recursor_rules_preserve_types::{impl core::ops::function::FnOnce<(&'_2 mut leap_kernel::check::Checker<'_0>, usize, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error>> for leap_kernel::inductive::recursor_rules_preserve_types::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1299:48-1305:5 -/
+    Source: 'src/inductive.rs', lines 1317:48-1323:5 -/
 @[reducible]
 def
   inductive.recursor_rules_preserve_types.closure.Insts.CoreOpsFunctionFnOnceTupleMut2CheckerUsizeU32ResultOptionU32Error
@@ -30668,7 +30959,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::recursor_rules_preserve_types::{impl core::ops::function::FnMut<(&'_2 mut leap_kernel::check::Checker<'_0>, usize, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error>> for leap_kernel::inductive::recursor_rules_preserve_types::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1299:48-1305:5 -/
+    Source: 'src/inductive.rs', lines 1317:48-1323:5 -/
 @[reducible]
 def
   inductive.recursor_rules_preserve_types.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32ResultOptionU32Error
@@ -30717,7 +31008,7 @@ def check.Checker.pi
   | core.result.Result.Err e1 => ok (core.result.Result.Err e1, self1)
 
 /-- [leap_kernel::inductive::recursor_rules_preserve_types]: loop 0:
-    Source: 'src/inductive.rs', lines 1323:4-1327:1 -/
+    Source: 'src/inductive.rs', lines 1341:4-1345:1 -/
 @[rust_loop]
 def inductive.recursor_rules_preserve_types_loop
   (iter : core.slice.iter.Iter env.Rule) (ck : check.Checker)
@@ -30737,7 +31028,7 @@ def inductive.recursor_rules_preserve_types_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::recursor_rules_preserve_types]:
-    Source: 'src/inductive.rs', lines 1284:0-1327:1 -/
+    Source: 'src/inductive.rs', lines 1302:0-1345:1 -/
 def inductive.recursor_rules_preserve_types
   (ck : check.Checker) (d : env.Decl) :
   Result ((core.result.Result Unit error_ast.Error) × check.Checker)
@@ -30822,7 +31113,7 @@ def inductive.recursor_rules_preserve_types
   | _ => fail panic
 
 /-- [leap_kernel::inductive::check_recursor_rules]:
-    Source: 'src/inductive.rs', lines 1273:0-1283:1 -/
+    Source: 'src/inductive.rs', lines 1291:0-1301:1 -/
 def inductive.check_recursor_rules
   (input : parse.Input) (d : env.Decl) :
   Result ((core.result.Result Unit error_ast.Error) × parse.Input)
@@ -30836,7 +31127,7 @@ def inductive.check_recursor_rules
   ok (r, { input with t := t1, checks := s1 })
 
 /-- [leap_kernel::inductive::check_computation_rules]: loop 0:
-    Source: 'src/inductive.rs', lines 1268:13-1272:1 -/
+    Source: 'src/inductive.rs', lines 1286:13-1290:1 -/
 @[rust_loop]
 def inductive.check_computation_rules_loop
   (iter : core.slice.iter.Iter env.Decl) (input : parse.Input) :
@@ -30854,7 +31145,7 @@ def inductive.check_computation_rules_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::check_computation_rules]:
-    Source: 'src/inductive.rs', lines 1267:0-1272:1 -/
+    Source: 'src/inductive.rs', lines 1285:0-1290:1 -/
 def inductive.check_computation_rules
   (input : parse.Input) (recs : Slice env.Decl) :
   Result ((core.result.Result Unit error_ast.Error) × parse.Input)
@@ -30865,7 +31156,7 @@ def inductive.check_computation_rules
   inductive.check_computation_rules_loop iter input
 
 /-- [leap_kernel::inductive::install_rules]: loop 0:
-    Source: 'src/inductive.rs', lines 1262:4-1264:5 -/
+    Source: 'src/inductive.rs', lines 1280:4-1282:5 -/
 @[rust_loop]
 def inductive.install_rules_loop
   (iter : core.slice.iter.Iter env.Decl) (input : parse.Input) :
@@ -30881,7 +31172,7 @@ def inductive.install_rules_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::install_rules]:
-    Source: 'src/inductive.rs', lines 1261:0-1266:1 -/
+    Source: 'src/inductive.rs', lines 1279:0-1284:1 -/
 def inductive.install_rules
   (input : parse.Input) (recs : Slice env.Decl) : Result parse.Input := do
   let iter ←
@@ -30899,7 +31190,7 @@ def env.Decl.Insts.CoreCloneClone : core.clone.Clone env.Decl := {
 }
 
 /-- [leap_kernel::inductive::without_rules]: loop 0:
-    Source: 'src/inductive.rs', lines 1252:4-1256:5 -/
+    Source: 'src/inductive.rs', lines 1270:4-1274:5 -/
 @[rust_loop]
 def inductive.without_rules_loop
   (iter : core.slice.iter.IterMut env.Decl)
@@ -30928,7 +31219,7 @@ def inductive.without_rules_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::without_rules]:
-    Source: 'src/inductive.rs', lines 1250:0-1258:1 -/
+    Source: 'src/inductive.rs', lines 1268:0-1276:1 -/
 def inductive.without_rules
   (recs : Slice env.Decl) : Result (alloc.vec.Vec env.Decl) := do
   let out ← alloc.slice.Slice.to_vec env.Decl.Insts.CoreCloneClone recs
@@ -30946,7 +31237,7 @@ def universe.Terms.level_eq
   term.Universes.level_eq self.u a b
 
 /-- [leap_kernel::inductive::fresh_universe::{impl core::ops::function::FnMut<(&'_0 u32,), bool> for leap_kernel::inductive::fresh_universe::{closure}<'_0, '_1, '_2>}::call_mut]:
-    Source: 'src/inductive.rs', lines 964:24-964:64 -/
+    Source: 'src/inductive.rs', lines 967:24-967:64 -/
 def
   inductive.fresh_universe.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut
   (c : inductive.fresh_universe.closure) (tupled_args : Std.U32) :
@@ -30960,7 +31251,7 @@ def
   ok (b, c)
 
 /-- [leap_kernel::inductive::fresh_universe::{impl core::ops::function::FnOnce<(&'_0 u32,), bool> for leap_kernel::inductive::fresh_universe::{closure}<'_0, '_1, '_2>}::call_once]:
-    Source: 'src/inductive.rs', lines 964:24-964:64 -/
+    Source: 'src/inductive.rs', lines 967:24-967:64 -/
 def
   inductive.fresh_universe.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U32Bool.call_once
   (c : inductive.fresh_universe.closure) (i : Std.U32) : Result Bool := do
@@ -30970,7 +31261,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::inductive::fresh_universe::{impl core::ops::function::FnOnce<(&'_0 u32,), bool> for leap_kernel::inductive::fresh_universe::{closure}<'_0, '_1, '_2>}]
-    Source: 'src/inductive.rs', lines 964:24-964:64 -/
+    Source: 'src/inductive.rs', lines 967:24-967:64 -/
 @[reducible]
 def
   inductive.fresh_universe.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U32Bool
@@ -30980,7 +31271,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::fresh_universe::{impl core::ops::function::FnMut<(&'_0 u32,), bool> for leap_kernel::inductive::fresh_universe::{closure}<'_0, '_1, '_2>}]
-    Source: 'src/inductive.rs', lines 964:24-964:64 -/
+    Source: 'src/inductive.rs', lines 967:24-967:64 -/
 @[reducible]
 def
   inductive.fresh_universe.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool
@@ -30992,7 +31283,7 @@ def
 }
 
 /-- [leap_kernel::inductive::fresh_universe]: loop 0:
-    Source: 'src/inductive.rs', lines 964:4-968:5 -/
+    Source: 'src/inductive.rs', lines 967:4-971:5 -/
 @[rust_loop]
 def inductive.fresh_universe_loop
   (ps : Slice Std.U32) (env1 : env.Environment) (s : String) (idx : Std.U64) :
@@ -31014,7 +31305,7 @@ def inductive.fresh_universe_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::fresh_universe]:
-    Source: 'src/inductive.rs', lines 961:0-970:1 -/
+    Source: 'src/inductive.rs', lines 964:0-973:1 -/
 def inductive.fresh_universe
   (env1 : env.Environment) (ps : Slice Std.U32) :
   Result (Std.U32 × env.Environment)
@@ -31252,7 +31543,7 @@ def universe.Terms.level_le
   term.Universes.level_le self.u a b
 
 /-- [leap_kernel::inductive::independent::{impl core::ops::function::FnMut<(&'_0 u32,), u32> for leap_kernel::inductive::independent::{closure}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 233:13-236:9 -/
+    Source: 'src/inductive.rs', lines 236:13-239:9 -/
 def
   inductive.independent.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32U32.call_mut
   (c : inductive.independent.closure) (tupled_args : Std.U32) :
@@ -31266,7 +31557,7 @@ def
   | _ => fail panic
 
 /-- [leap_kernel::inductive::independent::{impl core::ops::function::FnOnce<(&'_0 u32,), u32> for leap_kernel::inductive::independent::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 233:13-236:9 -/
+    Source: 'src/inductive.rs', lines 236:13-239:9 -/
 def
   inductive.independent.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U32U32.call_once
   (c : inductive.independent.closure) (i : Std.U32) : Result Std.U32 := do
@@ -31276,7 +31567,7 @@ def
   ok i1
 
 /-- Trait implementation: [leap_kernel::inductive::independent::{impl core::ops::function::FnOnce<(&'_0 u32,), u32> for leap_kernel::inductive::independent::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 233:13-236:9 -/
+    Source: 'src/inductive.rs', lines 236:13-239:9 -/
 @[reducible]
 def inductive.independent.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U32U32
   : core.ops.function.FnOnce inductive.independent.closure Std.U32 Std.U32 := {
@@ -31285,7 +31576,7 @@ def inductive.independent.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U32U32
 }
 
 /-- Trait implementation: [leap_kernel::inductive::independent::{impl core::ops::function::FnMut<(&'_0 u32,), u32> for leap_kernel::inductive::independent::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 233:13-236:9 -/
+    Source: 'src/inductive.rs', lines 236:13-239:9 -/
 @[reducible]
 def inductive.independent.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32U32
   : core.ops.function.FnMut inductive.independent.closure Std.U32 Std.U32 := {
@@ -31296,7 +31587,7 @@ def inductive.independent.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32U32
 }
 
 /-- [leap_kernel::inductive::independent]: loop 0:
-    Source: 'src/inductive.rs', lines 243:4-266:1 -/
+    Source: 'src/inductive.rs', lines 246:4-269:1 -/
 @[rust_loop]
 def inductive.independent_loop
   (todo : alloc.vec.Vec Std.U32) (t : term.Terms) (e : Std.U32)
@@ -31392,7 +31683,7 @@ def inductive.independent_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::independent]:
-    Source: 'src/inductive.rs', lines 230:0-266:1 -/
+    Source: 'src/inductive.rs', lines 233:0-269:1 -/
 def inductive.independent
   (t : term.Terms) (e : Std.U32) (fields : Slice Std.U32) :
   Result (core.result.Result Unit error_ast.Error)
@@ -31432,7 +31723,7 @@ def inductive.independent
     | Sum.inr e1 => ok (core.result.Result.Err e1)
 
 /-- [leap_kernel::inductive::positive::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::positive::{closure}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 208:32-208:44 -/
+    Source: 'src/inductive.rs', lines 210:32-210:44 -/
 def
   inductive.positive.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32.call_mut
   (c : inductive.positive.closure) (tupled_args : inductive.Ind) :
@@ -31441,7 +31732,7 @@ def
   ok (tupled_args.d.name, ())
 
 /-- [leap_kernel::inductive::positive::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::positive::{closure}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 208:32-208:44 -/
+    Source: 'src/inductive.rs', lines 210:32-210:44 -/
 def
   inductive.positive.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndU32.call_once
   (c : inductive.positive.closure) (i : inductive.Ind) : Result Std.U32 := do
@@ -31451,7 +31742,7 @@ def
   ok i1
 
 /-- Trait implementation: [leap_kernel::inductive::positive::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::positive::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 208:32-208:44 -/
+    Source: 'src/inductive.rs', lines 210:32-210:44 -/
 @[reducible]
 def inductive.positive.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndU32 :
   core.ops.function.FnOnce inductive.positive.closure inductive.Ind Std.U32
@@ -31461,7 +31752,7 @@ def inductive.positive.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndU32 :
 }
 
 /-- Trait implementation: [leap_kernel::inductive::positive::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::positive::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 208:32-208:44 -/
+    Source: 'src/inductive.rs', lines 210:32-210:44 -/
 @[reducible]
 def inductive.positive.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32 :
   core.ops.function.FnMut inductive.positive.closure inductive.Ind Std.U32 := {
@@ -31472,11 +31763,13 @@ def inductive.positive.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32 :
 }
 
 /-- [leap_kernel::inductive::positive]:
-    Source: 'src/inductive.rs', lines 199:0-228:1 -/
+    Source: 'src/inductive.rs', lines 200:0-231:1 -/
 def inductive.positive
   (ck : check.Checker) (e : Std.U32) (inds : Slice inductive.Ind)
-  (params : Slice Std.U32) (levels : Slice Std.U32) (earlier : Slice Std.U32) :
-  Result ((core.result.Result Bool error_ast.Error) × check.Checker)
+  (params : Slice Std.U32) (levels : Slice Std.U32) (earlier : Slice Std.U32)
+  (xs : alloc.vec.Vec Std.U32) :
+  Result ((core.result.Result (Option (Std.U32 × (alloc.vec.Vec Std.U32)))
+    error_ast.Error) × check.Checker)
   := do
   let (r, ck1) ← check.Checker.whnf ck e
   match r with
@@ -31517,9 +31810,10 @@ def inductive.positive
           match r1 with
           | core.result.Result.Ok _ =>
             let (x, ck2) ← check.Checker.local ck1 a none
+            let xs1 ← alloc.vec.Vec.push xs x
             let (b3, t) ← term.Terms.subst ck2.en.t b1 x
             inductive.positive { en := { ck2.en with t } } b3 inds params
-              levels earlier
+              levels earlier xs1
           | core.result.Result.Err e1 => ok (core.result.Result.Err e1, ck1)
       | _ =>
         let (o, ck2) ← inductive.ind_app ck1 val inds params levels
@@ -31528,7 +31822,8 @@ def inductive.positive
         then
           let r1 ← inductive.independent ck2.en.t val earlier
           match r1 with
-          | core.result.Result.Ok _ => ok (core.result.Result.Ok true, ck2)
+          | core.result.Result.Ok _ =>
+            ok (core.result.Result.Ok (some (val, xs)), ck2)
           | core.result.Result.Err e1 => ok (core.result.Result.Err e1, ck2)
         else
           let e1 ←
@@ -31539,23 +31834,42 @@ def inductive.positive
     else
       let r1 ← inductive.independent ck1.en.t val earlier
       match r1 with
-      | core.result.Result.Ok _ => ok (core.result.Result.Ok false, ck1)
+      | core.result.Result.Ok _ => ok (core.result.Result.Ok none, ck1)
       | core.result.Result.Err e1 => ok (core.result.Result.Err e1, ck1)
   | core.result.Result.Err e1 => ok (core.result.Result.Err e1, ck1)
 partial_fixpoint
 
-/-- [leap_kernel::inductive::check_ctor::{impl core::ops::function::FnMut<(&'_9 mut leap_kernel::check::Checker<'_0>, usize, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error>> for leap_kernel::inductive::check_ctor::{closure}<'_0, '_1, '_2, '_3, '_4, '_5, '_6, '_7, '_8>}::call_mut]:
-    Source: 'src/inductive.rs', lines 909:44-931:5 -/
+/-- [leap_kernel::inductive::check_ctor::{impl core::ops::function::FnMut<(&'_11 mut leap_kernel::check::Checker<'_0>, usize, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error>> for leap_kernel::inductive::check_ctor::{closure}<'_0, '_1, '_2, '_3, '_4, '_5, '_6, '_7, '_8, '_9, '_10>}::call_mut]: loop 0:
+    Source: 'src/inductive.rs', lines 924:16-926:17 -/
+@[rust_loop]
 def
-  inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut9CheckerUsizeU32ResultOptionU32Error.call_mut
+  inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut11CheckerUsizeU32ResultOptionU32Error.call_mut_loop
+  (iter : core.slice.iter.Iter Std.U32) (binders : alloc.vec.Vec Std.U32) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  match o with
+  | none => ok binders
+  | some y =>
+    let binders1 ← alloc.vec.Vec.push binders y
+    inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut11CheckerUsizeU32ResultOptionU32Error.call_mut_loop
+      iter1 binders1
+partial_fixpoint
+
+/-- [leap_kernel::inductive::check_ctor::{impl core::ops::function::FnMut<(&'_11 mut leap_kernel::check::Checker<'_0>, usize, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error>> for leap_kernel::inductive::check_ctor::{closure}<'_0, '_1, '_2, '_3, '_4, '_5, '_6, '_7, '_8, '_9, '_10>}::call_mut]:
+    Source: 'src/inductive.rs', lines 902:44-934:5 -/
+def
+  inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut11CheckerUsizeU32ResultOptionU32Error.call_mut
   (c : inductive.check_ctor.closure)
   (tupled_args : (check.Checker × Std.Usize × Std.U32)) :
   Result ((core.result.Result (Option Std.U32) error_ast.Error) × check.Checker
     × inductive.check_ctor.closure × (inductive.check_ctor.closure →
     inductive.check_ctor.closure) × (inductive.check_ctor.closure →
+    inductive.check_ctor.closure) × (inductive.check_ctor.closure →
+    inductive.check_ctor.closure) × (inductive.check_ctor.closure →
     inductive.check_ctor.closure))
   := do
-  let (i, s, i1, s1, s2, v, s3, b) := c
+  let (i, s, v, i1, s1, s2, v1, s3, b, v2) := c
   let (c1, count, a) := tupled_args
   if count < i
   then
@@ -31568,15 +31882,25 @@ def
       | core.result.Result.Ok val1 =>
         if val1
         then
+          let v3 ← alloc.vec.Vec.push v p
           let back :=
             fun (c2 : inductive.check_ctor.closure) =>
-              let (_, _, _, _, _, v1, _, _) := c2
-              (i, s, i1, s1, s2, v1, s3, b)
+              let (_, _, v4, _, _, _, _, _, _, _) := c2
+              (i, s, v4, i1, s1, s2, v1, s3, b, v2)
           let back1 :=
             fun (c2 : inductive.check_ctor.closure) =>
-              let (_, _, _, _, _, _, _, b1) := c2
-              (i, s, i1, s1, s2, v, s3, b1)
-          ok (core.result.Result.Ok (some p), tupled_args1, c, back, back1)
+              let (_, _, _, _, _, _, v4, _, _, _) := c2
+              (i, s, v, i1, s1, s2, v4, s3, b, v2)
+          let back2 :=
+            fun (c2 : inductive.check_ctor.closure) =>
+              let (_, _, _, _, _, _, _, _, b1, _) := c2
+              (i, s, v, i1, s1, s2, v1, s3, b1, v2)
+          let back3 :=
+            fun (c2 : inductive.check_ctor.closure) =>
+              let (_, _, _, _, _, _, _, _, _, v4) := c2
+              (i, s, v, i1, s1, s2, v1, s3, b, v4)
+          ok (core.result.Result.Ok (some p), tupled_args1, (i, s, v3, i1, s1,
+            s2, v1, s3, b, v2), back, back1, back2, back3)
         else
           let e ←
             core.convert.IntoFrom.into
@@ -31584,40 +31908,66 @@ def
               "constructor parameter type mismatch")
           let back :=
             fun (c2 : inductive.check_ctor.closure) =>
-              let (_, _, _, _, _, v1, _, _) := c2
-              (i, s, i1, s1, s2, v1, s3, b)
+              let (_, _, v3, _, _, _, _, _, _, _) := c2
+              (i, s, v3, i1, s1, s2, v1, s3, b, v2)
           let back1 :=
             fun (c2 : inductive.check_ctor.closure) =>
-              let (_, _, _, _, _, _, _, b1) := c2
-              (i, s, i1, s1, s2, v, s3, b1)
-          ok (core.result.Result.Err e, tupled_args1, c, back, back1)
+              let (_, _, _, _, _, _, v3, _, _, _) := c2
+              (i, s, v, i1, s1, s2, v3, s3, b, v2)
+          let back2 :=
+            fun (c2 : inductive.check_ctor.closure) =>
+              let (_, _, _, _, _, _, _, _, b1, _) := c2
+              (i, s, v, i1, s1, s2, v1, s3, b1, v2)
+          let back3 :=
+            fun (c2 : inductive.check_ctor.closure) =>
+              let (_, _, _, _, _, _, _, _, _, v3) := c2
+              (i, s, v, i1, s1, s2, v1, s3, b, v3)
+          ok (core.result.Result.Err e, tupled_args1, c, back, back1, back2,
+            back3)
       | core.result.Result.Err e =>
         let back :=
           fun (c2 : inductive.check_ctor.closure) =>
-            let (_, _, _, _, _, v1, _, _) := c2
-            (i, s, i1, s1, s2, v1, s3, b)
+            let (_, _, v3, _, _, _, _, _, _, _) := c2
+            (i, s, v3, i1, s1, s2, v1, s3, b, v2)
         let back1 :=
           fun (c2 : inductive.check_ctor.closure) =>
-            let (_, _, _, _, _, _, _, b1) := c2
-            (i, s, i1, s1, s2, v, s3, b1)
-        ok (core.result.Result.Err e, tupled_args1, c, back, back1)
+            let (_, _, _, _, _, _, v3, _, _, _) := c2
+            (i, s, v, i1, s1, s2, v3, s3, b, v2)
+        let back2 :=
+          fun (c2 : inductive.check_ctor.closure) =>
+            let (_, _, _, _, _, _, _, _, b1, _) := c2
+            (i, s, v, i1, s1, s2, v1, s3, b1, v2)
+        let back3 :=
+          fun (c2 : inductive.check_ctor.closure) =>
+            let (_, _, _, _, _, _, _, _, _, v3) := c2
+            (i, s, v, i1, s1, s2, v1, s3, b, v3)
+        ok (core.result.Result.Err e, tupled_args1, c, back, back1, back2,
+          back3)
     | core.result.Result.Err e =>
       let back :=
         fun (c2 : inductive.check_ctor.closure) =>
-          let (_, _, _, _, _, v1, _, _) := c2
-          (i, s, i1, s1, s2, v1, s3, b)
+          let (_, _, v3, _, _, _, _, _, _, _) := c2
+          (i, s, v3, i1, s1, s2, v1, s3, b, v2)
       let back1 :=
         fun (c2 : inductive.check_ctor.closure) =>
-          let (_, _, _, _, _, _, _, b1) := c2
-          (i, s, i1, s1, s2, v, s3, b1)
-      ok (core.result.Result.Err e, ck, c, back, back1)
+          let (_, _, _, _, _, _, v3, _, _, _) := c2
+          (i, s, v, i1, s1, s2, v3, s3, b, v2)
+      let back2 :=
+        fun (c2 : inductive.check_ctor.closure) =>
+          let (_, _, _, _, _, _, _, _, b1, _) := c2
+          (i, s, v, i1, s1, s2, v1, s3, b1, v2)
+      let back3 :=
+        fun (c2 : inductive.check_ctor.closure) =>
+          let (_, _, _, _, _, _, _, _, _, v3) := c2
+          (i, s, v, i1, s1, s2, v1, s3, b, v3)
+      ok (core.result.Result.Err e, ck, c, back, back1, back2, back3)
   else
     let (r, ck) ← check.Checker.infer_sort c1 a false
     match r with
     | core.result.Result.Ok val =>
       let b1 ← universe.Terms.level_eq ck.en.t i1 0#u32
       let s4 : _root_.Sum _ ((core.result.Result (Option Std.U32)
-        error_ast.Error) × _ × _ × _ × _) ←
+        error_ast.Error) × _ × _ × _ × _ × _ × _) ←
         if b1
         then ok (Sum.inl ())
         else
@@ -31632,17 +31982,27 @@ def
                 "constructor field universe too large")
             let back :=
               fun (c2 : inductive.check_ctor.closure) =>
-                let (_, _, _, _, _, v1, _, _) := c2
-                (i, s, i1, s1, s2, v1, s3, b)
+                let (_, _, v3, _, _, _, _, _, _, _) := c2
+                (i, s, v3, i1, s1, s2, v1, s3, b, v2)
             let back1 :=
               fun (c2 : inductive.check_ctor.closure) =>
-                let (_, _, _, _, _, _, _, b3) := c2
-                (i, s, i1, s1, s2, v, s3, b3)
-            ok (Sum.inr (core.result.Result.Err e, ck, c, back, back1))
+                let (_, _, _, _, _, _, v3, _, _, _) := c2
+                (i, s, v, i1, s1, s2, v3, s3, b, v2)
+            let back2 :=
+              fun (c2 : inductive.check_ctor.closure) =>
+                let (_, _, _, _, _, _, _, _, b3, _) := c2
+                (i, s, v, i1, s1, s2, v1, s3, b3, v2)
+            let back3 :=
+              fun (c2 : inductive.check_ctor.closure) =>
+                let (_, _, _, _, _, _, _, _, _, v3) := c2
+                (i, s, v, i1, s1, s2, v1, s3, b, v3)
+            ok (Sum.inr (core.result.Result.Err e, ck, c, back, back1, back2,
+              back3))
       match s4 with
       | Sum.inl _ =>
-        let s5 := alloc.vec.Vec.deref v
-        let (r1, ck1) ← inductive.positive ck a s1 s s2 s5
+        let s5 := alloc.vec.Vec.deref v1
+        let (r1, ck1) ←
+          inductive.positive ck a s1 s s2 s5 (alloc.vec.Vec.new Std.U32)
         match r1 with
         | core.result.Result.Ok val1 =>
           let s6 ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref ck1.en.t
@@ -31664,67 +32024,118 @@ def
               else ok b
             else ok b
           let (x, tupled_args1) ← check.Checker.local ck1 a none
-          if val1
-          then
-            let v1 ← alloc.vec.Vec.push v x
+          match val1 with
+          | none =>
+            let v3 ← alloc.vec.Vec.push v2 none
+            let v4 ← alloc.vec.Vec.push v x
             let back :=
               fun (c2 : inductive.check_ctor.closure) =>
-                let (_, _, _, _, _, v2, _, _) := c2
-                (i, s, i1, s1, s2, v2, s3, b)
+                let (_, _, v5, _, _, _, _, _, _, _) := c2
+                (i, s, v5, i1, s1, s2, v1, s3, b, v2)
             let back1 :=
               fun (c2 : inductive.check_ctor.closure) =>
-                let (_, _, _, _, _, _, _, b4) := c2
-                (i, s, i1, s1, s2, v, s3, b4)
-            ok (core.result.Result.Ok (some x), tupled_args1, (i, s, i1, s1,
-              s2, v1, s3, b3), back, back1)
-          else
+                let (_, _, _, _, _, _, v5, _, _, _) := c2
+                (i, s, v, i1, s1, s2, v5, s3, b, v2)
+            let back2 :=
+              fun (c2 : inductive.check_ctor.closure) =>
+                let (_, _, _, _, _, _, _, _, b4, _) := c2
+                (i, s, v, i1, s1, s2, v1, s3, b4, v2)
+            let back3 :=
+              fun (c2 : inductive.check_ctor.closure) =>
+                let (_, _, _, _, _, _, _, _, _, v5) := c2
+                (i, s, v, i1, s1, s2, v1, s3, b, v5)
+            ok (core.result.Result.Ok (some x), tupled_args1, (i, s, v4, i1,
+              s1, s2, v1, s3, b3, v3), back, back1, back2, back3)
+          | some p =>
+            let (family, xs) := p
+            let binders ← alloc.vec.CloneVec.clone core.clone.CloneU32 v
+            let iter ←
+              SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter
+                alloc.alloc.Global xs
+            let binders1 ←
+              inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut11CheckerUsizeU32ResultOptionU32Error.call_mut_loop
+                iter binders
+            let s7 := alloc.vec.Vec.deref binders1
+            let (i3, tupled_args2) ←
+              check.Checker.bind tupled_args1 s7 family false
+            let v3 ← alloc.vec.Vec.push v2 (some i3)
+            let v4 ← alloc.vec.Vec.push v1 x
+            let v5 ← alloc.vec.Vec.push v x
             let back :=
               fun (c2 : inductive.check_ctor.closure) =>
-                let (_, _, _, _, _, v1, _, _) := c2
-                (i, s, i1, s1, s2, v1, s3, b)
+                let (_, _, v6, _, _, _, _, _, _, _) := c2
+                (i, s, v6, i1, s1, s2, v1, s3, b, v2)
             let back1 :=
               fun (c2 : inductive.check_ctor.closure) =>
-                let (_, _, _, _, _, _, _, b4) := c2
-                (i, s, i1, s1, s2, v, s3, b4)
-            ok (core.result.Result.Ok (some x), tupled_args1, (i, s, i1, s1,
-              s2, v, s3, b3), back, back1)
+                let (_, _, _, _, _, _, v6, _, _, _) := c2
+                (i, s, v, i1, s1, s2, v6, s3, b, v2)
+            let back2 :=
+              fun (c2 : inductive.check_ctor.closure) =>
+                let (_, _, _, _, _, _, _, _, b4, _) := c2
+                (i, s, v, i1, s1, s2, v1, s3, b4, v2)
+            let back3 :=
+              fun (c2 : inductive.check_ctor.closure) =>
+                let (_, _, _, _, _, _, _, _, _, v6) := c2
+                (i, s, v, i1, s1, s2, v1, s3, b, v6)
+            ok (core.result.Result.Ok (some x), tupled_args2, (i, s, v5, i1,
+              s1, s2, v4, s3, b3, v3), back, back1, back2, back3)
         | core.result.Result.Err e =>
           let back :=
             fun (c2 : inductive.check_ctor.closure) =>
-              let (_, _, _, _, _, v1, _, _) := c2
-              (i, s, i1, s1, s2, v1, s3, b)
+              let (_, _, v3, _, _, _, _, _, _, _) := c2
+              (i, s, v3, i1, s1, s2, v1, s3, b, v2)
           let back1 :=
             fun (c2 : inductive.check_ctor.closure) =>
-              let (_, _, _, _, _, _, _, b2) := c2
-              (i, s, i1, s1, s2, v, s3, b2)
-          ok (core.result.Result.Err e, ck1, c, back, back1)
+              let (_, _, _, _, _, _, v3, _, _, _) := c2
+              (i, s, v, i1, s1, s2, v3, s3, b, v2)
+          let back2 :=
+            fun (c2 : inductive.check_ctor.closure) =>
+              let (_, _, _, _, _, _, _, _, b2, _) := c2
+              (i, s, v, i1, s1, s2, v1, s3, b2, v2)
+          let back3 :=
+            fun (c2 : inductive.check_ctor.closure) =>
+              let (_, _, _, _, _, _, _, _, _, v3) := c2
+              (i, s, v, i1, s1, s2, v1, s3, b, v3)
+          ok (core.result.Result.Err e, ck1, c, back, back1, back2, back3)
       | Sum.inr t => ok t
     | core.result.Result.Err e =>
       let back :=
         fun (c2 : inductive.check_ctor.closure) =>
-          let (_, _, _, _, _, v1, _, _) := c2
-          (i, s, i1, s1, s2, v1, s3, b)
+          let (_, _, v3, _, _, _, _, _, _, _) := c2
+          (i, s, v3, i1, s1, s2, v1, s3, b, v2)
       let back1 :=
         fun (c2 : inductive.check_ctor.closure) =>
-          let (_, _, _, _, _, _, _, b1) := c2
-          (i, s, i1, s1, s2, v, s3, b1)
-      ok (core.result.Result.Err e, ck, c, back, back1)
+          let (_, _, _, _, _, _, v3, _, _, _) := c2
+          (i, s, v, i1, s1, s2, v3, s3, b, v2)
+      let back2 :=
+        fun (c2 : inductive.check_ctor.closure) =>
+          let (_, _, _, _, _, _, _, _, b1, _) := c2
+          (i, s, v, i1, s1, s2, v1, s3, b1, v2)
+      let back3 :=
+        fun (c2 : inductive.check_ctor.closure) =>
+          let (_, _, _, _, _, _, _, _, _, v3) := c2
+          (i, s, v, i1, s1, s2, v1, s3, b, v3)
+      ok (core.result.Result.Err e, ck, c, back, back1, back2, back3)
 
-/-- [leap_kernel::check::{leap_kernel::check::Checker<'a>}::telescope::<_, _, leap_kernel::inductive::check_ctor::{closure}<_, _, _, _, _, _, _, _, _>>]: loop 0:
+/-- [leap_kernel::check::{leap_kernel::check::Checker<'a>}::telescope::<_, _, leap_kernel::inductive::check_ctor::{closure}<_, _, _, _, _, _, _, _, _, _, _>>]: loop 0:
     Source: 'src/check.rs', lines 165:8-175:5
     Visibility: public -/
 @[rust_loop]
 def check.Checker.telescope01check_ctorclosure_loop
   (back : inductive.check_ctor.closure → alloc.vec.Vec Std.U32)
-  (back1 : inductive.check_ctor.closure → Bool) (self : check.Checker)
-  (next : inductive.check_ctor.closure) (values : alloc.vec.Vec Std.U32)
-  (body : Std.U32) :
+  (back1 : inductive.check_ctor.closure → alloc.vec.Vec Std.U32)
+  (back2 : inductive.check_ctor.closure → Bool)
+  (back3 : inductive.check_ctor.closure → alloc.vec.Vec (Option Std.U32))
+  (self : check.Checker) (next : inductive.check_ctor.closure)
+  (values : alloc.vec.Vec Std.U32) (body : Std.U32) :
   Result ((core.result.Result ((alloc.vec.Vec Std.U32) × Std.U32)
     error_ast.Error) × check.Checker × inductive.check_ctor.closure ×
     (inductive.check_ctor.closure → alloc.vec.Vec Std.U32) ×
-    (inductive.check_ctor.closure → Bool))
+    (inductive.check_ctor.closure → alloc.vec.Vec Std.U32) ×
+    (inductive.check_ctor.closure → Bool) × (inductive.check_ctor.closure →
+    alloc.vec.Vec (Option Std.U32)))
   := do
-  let (i, s, i1, s1, s2, v, s3, b) := next
+  let (i, s, v, i1, s1, s2, v1, s3, b, v2) := next
   let s4 ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref self.en.t
   let i2 ← lift (UScalar.cast .Usize body)
   let n ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index s4.nodes i2
@@ -31733,8 +32144,9 @@ def check.Checker.telescope01check_ctorclosure_loop
     let s5 := alloc.vec.Vec.deref values
     let (domain, t) ← term.Terms.subst_many self.en.t a s5
     let i3 := alloc.vec.Vec.len values
-    let (r, self1, next1, call_mut_back, call_mut_back1) ←
-      inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut9CheckerUsizeU32ResultOptionU32Error.call_mut
+    let (r, self1, next1, call_mut_back, call_mut_back1, call_mut_back2,
+      call_mut_back3) ←
+      inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut11CheckerUsizeU32ResultOptionU32Error.call_mut
         next ({ en := { self.en with t } }, i3, domain)
     match r with
     | core.result.Result.Ok val =>
@@ -31745,78 +32157,115 @@ def check.Checker.telescope01check_ctorclosure_loop
         ok (core.result.Result.Ok (values, rest),
           { en := { self1.en with t := t1 } }, next1,
           fun c =>
-            let (_, _, _, _, _, v1, _, _) := call_mut_back c
-            back (i, s, i1, s1, s2, v1, s3, b),
+            let (_, _, v3, _, _, _, _, _, _, _) := call_mut_back c
+            back (i, s, v3, i1, s1, s2, v1, s3, b, v2),
           fun c =>
-            let (_, _, _, _, _, _, _, b2) := call_mut_back1 c
-            back1 (i, s, i1, s1, s2, v, s3, b2))
-      | some v1 =>
-        let values1 ← alloc.vec.Vec.push values v1
+            let (_, _, _, _, _, _, v3, _, _, _) := call_mut_back1 c
+            back1 (i, s, v, i1, s1, s2, v3, s3, b, v2),
+          fun c =>
+            let (_, _, _, _, _, _, _, _, b2, _) := call_mut_back2 c
+            back2 (i, s, v, i1, s1, s2, v1, s3, b2, v2),
+          fun c =>
+            let (_, _, _, _, _, _, _, _, _, v3) := call_mut_back3 c
+            back3 (i, s, v, i1, s1, s2, v1, s3, b, v3))
+      | some v3 =>
+        let values1 ← alloc.vec.Vec.push values v3
         check.Checker.telescope01check_ctorclosure_loop
           (fun c =>
-            let (_, _, _, _, _, v2, _, _) := call_mut_back c
-            back (i, s, i1, s1, s2, v2, s3, b))
+            let (_, _, v4, _, _, _, _, _, _, _) := call_mut_back c
+            back (i, s, v4, i1, s1, s2, v1, s3, b, v2))
           (fun c =>
-            let (_, _, _, _, _, _, _, b2) := call_mut_back1 c
-            back1 (i, s, i1, s1, s2, v, s3, b2)) self1 next1 values1 b1
+            let (_, _, _, _, _, _, v4, _, _, _) := call_mut_back1 c
+            back1 (i, s, v, i1, s1, s2, v4, s3, b, v2))
+          (fun c =>
+            let (_, _, _, _, _, _, _, _, b2, _) := call_mut_back2 c
+            back2 (i, s, v, i1, s1, s2, v1, s3, b2, v2))
+          (fun c =>
+            let (_, _, _, _, _, _, _, _, _, v4) := call_mut_back3 c
+            back3 (i, s, v, i1, s1, s2, v1, s3, b, v4)) self1 next1 values1 b1
     | core.result.Result.Err e =>
       ok (core.result.Result.Err e, self1, next1,
         fun c =>
-          let (_, _, _, _, _, v1, _, _) := call_mut_back c
-          back (i, s, i1, s1, s2, v1, s3, b),
+          let (_, _, v3, _, _, _, _, _, _, _) := call_mut_back c
+          back (i, s, v3, i1, s1, s2, v1, s3, b, v2),
         fun c =>
-          let (_, _, _, _, _, _, _, b2) := call_mut_back1 c
-          back1 (i, s, i1, s1, s2, v, s3, b2))
+          let (_, _, _, _, _, _, v3, _, _, _) := call_mut_back1 c
+          back1 (i, s, v, i1, s1, s2, v3, s3, b, v2),
+        fun c =>
+          let (_, _, _, _, _, _, _, _, b2, _) := call_mut_back2 c
+          back2 (i, s, v, i1, s1, s2, v1, s3, b2, v2),
+        fun c =>
+          let (_, _, _, _, _, _, _, _, _, v3) := call_mut_back3 c
+          back3 (i, s, v, i1, s1, s2, v1, s3, b, v3))
   | _ =>
     let s5 := alloc.vec.Vec.deref values
     let (rest, t) ← term.Terms.subst_many self.en.t body s5
     ok (core.result.Result.Ok (values, rest), { en := { self.en with t } },
       next,
       fun (c : inductive.check_ctor.closure) =>
-        let (_, _, _, _, _, v1, _, _) := c
-        back (i, s, i1, s1, s2, v1, s3, b),
+        let (_, _, v3, _, _, _, _, _, _, _) := c
+        back (i, s, v3, i1, s1, s2, v1, s3, b, v2),
       fun (c : inductive.check_ctor.closure) =>
-        let (_, _, _, _, _, _, _, b1) := c
-        back1 (i, s, i1, s1, s2, v, s3, b1))
+        let (_, _, _, _, _, _, v3, _, _, _) := c
+        back1 (i, s, v, i1, s1, s2, v3, s3, b, v2),
+      fun (c : inductive.check_ctor.closure) =>
+        let (_, _, _, _, _, _, _, _, b1, _) := c
+        back2 (i, s, v, i1, s1, s2, v1, s3, b1, v2),
+      fun (c : inductive.check_ctor.closure) =>
+        let (_, _, _, _, _, _, _, _, _, v3) := c
+        back3 (i, s, v, i1, s1, s2, v1, s3, b, v3))
 partial_fixpoint
 
-/-- [leap_kernel::check::{leap_kernel::check::Checker<'a>}::telescope::<_, _, leap_kernel::inductive::check_ctor::{closure}<_, _, _, _, _, _, _, _, _>>]:
+/-- [leap_kernel::check::{leap_kernel::check::Checker<'a>}::telescope::<_, _, leap_kernel::inductive::check_ctor::{closure}<_, _, _, _, _, _, _, _, _, _, _>>]:
     Source: 'src/check.rs', lines 158:4-175:5
     Visibility: public -/
 def check.Checker.telescope01check_ctorclosure
   (self : check.Checker) (e : Std.U32) (next : inductive.check_ctor.closure) :
   Result ((core.result.Result ((alloc.vec.Vec Std.U32) × Std.U32)
     error_ast.Error) × check.Checker × inductive.check_ctor.closure ×
+    inductive.check_ctor.closure × inductive.check_ctor.closure ×
     inductive.check_ctor.closure)
   := do
-  let (i, s, i1, s1, s2, v, s3, b) := next
-  let (r, c, c1, back, back1) ←
+  let (i, s, v, i1, s1, s2, v1, s3, b, v2) := next
+  let (r, c, c1, back, back1, back2, back3) ←
     check.Checker.telescope01check_ctorclosure_loop
       (fun (c2 : inductive.check_ctor.closure) =>
-        let (_, _, _, _, _, v1, _, _) := c2
-        v1)
+        let (_, _, v3, _, _, _, _, _, _, _) := c2
+        v3)
       (fun (c2 : inductive.check_ctor.closure) =>
-        let (_, _, _, _, _, _, _, b1) := c2
-        b1) self next (alloc.vec.Vec.new Std.U32) e
-  let v1 := back c1
-  let b1 := back1 c1
-  ok (r, c, (i, s, i1, s1, s2, v1, s3, b), (i, s, i1, s1, s2, v, s3, b1))
+        let (_, _, _, _, _, _, v3, _, _, _) := c2
+        v3)
+      (fun (c2 : inductive.check_ctor.closure) =>
+        let (_, _, _, _, _, _, _, _, b1, _) := c2
+        b1)
+      (fun (c2 : inductive.check_ctor.closure) =>
+        let (_, _, _, _, _, _, _, _, _, v3) := c2
+        v3) self next (alloc.vec.Vec.new Std.U32) e
+  let v3 := back c1
+  let v4 := back1 c1
+  let b1 := back2 c1
+  let v5 := back3 c1
+  ok (r, c, (i, s, v3, i1, s1, s2, v1, s3, b, v2), (i, s, v, i1, s1, s2, v4,
+    s3, b, v2), (i, s, v, i1, s1, s2, v1, s3, b1, v2), (i, s, v, i1, s1, s2,
+    v1, s3, b, v5))
 
 /-- [leap_kernel::inductive::check_ctor]:
-    Source: 'src/inductive.rs', lines 896:0-944:1 -/
+    Source: 'src/inductive.rs', lines 887:0-947:1 -/
 def inductive.check_ctor
   (ck : check.Checker) (c : inductive.Ctor) (inds : Slice inductive.Ind)
   (params : Slice Std.U32) (levels : Slice Std.U32) (result : Std.U32)
   (names : Slice Std.U32) :
-  Result ((core.result.Result Bool error_ast.Error) × check.Checker)
+  Result ((core.result.Result (Bool × (alloc.vec.Vec (Option Std.U32)))
+    error_ast.Error) × check.Checker)
   := do
   let i ← Slice.index_usize inds 0#usize
   let (r, ck1) ← check.Checker.infer_sort ck c.d.ty true
   match r with
   | core.result.Result.Ok _ =>
-    let (r1, ck2, _, c1) ←
+    let (r1, ck2, _, _, c1, c2) ←
       check.Checker.telescope01check_ctorclosure ck1 c.d.ty (i.params, params,
-        result, inds, levels, alloc.vec.Vec.new Std.U32, names, false)
+        alloc.vec.Vec.new Std.U32, result, inds, levels, alloc.vec.Vec.new
+        Std.U32, names, false, alloc.vec.Vec.new (Option Std.U32))
     match r1 with
     | core.result.Result.Ok val =>
       let (values, ty) := val
@@ -31874,53 +32323,58 @@ def inductive.check_ctor
                     "constructor metadata mismatch")
                 ok (core.result.Result.Err e, ck3)
               else
-                let (_, _, _, _, _, _, _, reflexive) := c1
-                ok (core.result.Result.Ok reflexive, ck3)
+                let (_, _, _, _, _, _, _, _, reflexive, _) := c1
+                let (_, _, _, _, _, _, _, _, _, shapes) := c2
+                ok (core.result.Result.Ok (reflexive, shapes), ck3)
     | core.result.Result.Err e => ok (core.result.Result.Err e, ck2)
   | core.result.Result.Err e => ok (core.result.Result.Err e, ck1)
 
 /-- [leap_kernel::inductive::check_ctors]: loop 0:
-    Source: 'src/inductive.rs', lines 887:13-893:1 -/
+    Source: 'src/inductive.rs', lines 876:13-884:1 -/
 @[rust_loop]
 def inductive.check_ctors_loop
   (inds : Slice inductive.Ind) (params : Slice Std.U32)
   (levels : Slice Std.U32) (names : Slice Std.U32)
-  (iter : core.slice.iter.Iter inductive.Ctor) (ck : check.Checker)
-  (result : Std.U32) (reflexive : Bool) :
-  Result ((core.result.Result Bool error_ast.Error) × check.Checker)
+  (iter : core.slice.iter.Iter inductive.Ctor) (c : check.Checker)
+  (result : Std.U32) (reflexive : Bool)
+  (shapes : alloc.vec.Vec (alloc.vec.Vec (Option Std.U32))) :
+  Result ((core.result.Result (Bool × (alloc.vec.Vec (alloc.vec.Vec (Option
+    Std.U32)))) error_ast.Error) × check.Checker)
   := do
   let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
   match o with
-  | none => ok (core.result.Result.Ok reflexive, ck)
-  | some c =>
-    let (r, ck1) ← inductive.check_ctor ck c inds params levels result names
+  | none => ok (core.result.Result.Ok (reflexive, shapes), c)
+  | some c1 =>
+    let (r, ck) ← inductive.check_ctor c c1 inds params levels result names
     match r with
     | core.result.Result.Ok val =>
-      if val
-      then
-        inductive.check_ctors_loop inds params levels names iter1 ck1 result
-          true
-      else
-        inductive.check_ctors_loop inds params levels names iter1 ck1 result
-          reflexive
-    | core.result.Result.Err _ => ok (r, ck1)
+      let (r1, s) := val
+      let reflexive1 ← if r1
+                       then ok true
+                       else ok reflexive
+      let shapes1 ← alloc.vec.Vec.push shapes s
+      inductive.check_ctors_loop inds params levels names iter1 ck result
+        reflexive1 shapes1
+    | core.result.Result.Err e => ok (core.result.Result.Err e, ck)
 partial_fixpoint
 
 /-- [leap_kernel::inductive::check_ctors]:
-    Source: 'src/inductive.rs', lines 877:0-893:1 -/
+    Source: 'src/inductive.rs', lines 865:0-884:1 -/
 def inductive.check_ctors
   (ck : check.Checker) (ctors : Slice inductive.Ctor)
   (inds : Slice inductive.Ind) (params : Slice Std.U32)
   (levels : Slice Std.U32) (result : Std.U32) (names : Slice Std.U32) :
-  Result ((core.result.Result Bool error_ast.Error) × check.Checker)
+  Result ((core.result.Result (Bool × (alloc.vec.Vec (alloc.vec.Vec (Option
+    Std.U32)))) error_ast.Error) × check.Checker)
   := do
   let iter ←
     SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
       ctors
   inductive.check_ctors_loop inds params levels names iter ck result false
+    (alloc.vec.Vec.new (alloc.vec.Vec (Option Std.U32)))
 
 /-- [leap_kernel::inductive::ctors_of]: loop 0:
-    Source: 'src/inductive.rs', lines 869:4-873:5 -/
+    Source: 'src/inductive.rs', lines 851:4-855:5 -/
 @[rust_loop]
 def inductive.ctors_of_loop
   (iter : core.slice.iter.Iter inductive.Ctor) (induct : Std.U32)
@@ -31939,7 +32393,7 @@ def inductive.ctors_of_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::ctors_of]:
-    Source: 'src/inductive.rs', lines 867:0-875:1 -/
+    Source: 'src/inductive.rs', lines 849:0-857:1 -/
 def inductive.ctors_of
   (ctors : Slice inductive.Ctor) (induct : Std.U32) :
   Result (alloc.vec.Vec Std.U32)
@@ -31950,7 +32404,7 @@ def inductive.ctors_of
   inductive.ctors_of_loop iter induct (alloc.vec.Vec.new Std.U32)
 
 /-- [leap_kernel::inductive::declare_checked_inductives]: loop 0:
-    Source: 'src/inductive.rs', lines 844:4-865:1 -/
+    Source: 'src/inductive.rs', lines 826:4-847:1 -/
 @[rust_loop]
 def inductive.declare_checked_inductives_loop
   (inds : Slice inductive.Ind) (ctors : Slice inductive.Ctor)
@@ -32005,7 +32459,7 @@ def inductive.declare_checked_inductives_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::declare_checked_inductives]:
-    Source: 'src/inductive.rs', lines 837:0-865:1 -/
+    Source: 'src/inductive.rs', lines 819:0-847:1 -/
 def inductive.declare_checked_inductives
   (input : parse.Input) (inds : Slice inductive.Ind)
   (ctors : Slice inductive.Ctor) (names : Slice Std.U32) (recursive : Bool) :
@@ -32018,7 +32472,7 @@ def inductive.declare_checked_inductives
     recursive
 
 /-- [leap_kernel::inductive::has_recursive_binder]: loop 0:
-    Source: 'src/inductive.rs', lines 827:14-834:1 -/
+    Source: 'src/inductive.rs', lines 809:14-816:1 -/
 @[rust_loop]
 def inductive.has_recursive_binder_loop
   (names : Slice Std.U32) (t : term.Terms) (ty : Std.U32) : Result Bool := do
@@ -32035,14 +32489,14 @@ def inductive.has_recursive_binder_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::has_recursive_binder]:
-    Source: 'src/inductive.rs', lines 826:0-834:1 -/
+    Source: 'src/inductive.rs', lines 808:0-816:1 -/
 @[reducible]
 def inductive.has_recursive_binder
   (t : term.Terms) (ty : Std.U32) (names : Slice Std.U32) : Result Bool := do
   inductive.has_recursive_binder_loop names t ty
 
 /-- [leap_kernel::inductive::has_recursive_ctor]: loop 0:
-    Source: 'src/inductive.rs', lines 819:13-825:1 -/
+    Source: 'src/inductive.rs', lines 801:13-807:1 -/
 @[rust_loop]
 def inductive.has_recursive_ctor_loop
   (names : Slice Std.U32) (iter : core.slice.iter.Iter inductive.Ctor)
@@ -32060,7 +32514,7 @@ def inductive.has_recursive_ctor_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::has_recursive_ctor]:
-    Source: 'src/inductive.rs', lines 818:0-825:1 -/
+    Source: 'src/inductive.rs', lines 800:0-807:1 -/
 def inductive.has_recursive_ctor
   (t : term.Terms) (ctors : Slice inductive.Ctor) (names : Slice Std.U32) :
   Result Bool
@@ -32071,7 +32525,7 @@ def inductive.has_recursive_ctor
   inductive.has_recursive_ctor_loop names iter t
 
 /-- [leap_kernel::inductive::type_former_telescope]: loop 0:
-    Source: 'src/inductive.rs', lines 984:4-1006:1 -/
+    Source: 'src/inductive.rs', lines 987:4-1009:1 -/
 @[rust_loop]
 def inductive.type_former_telescope_loop
   (ck : check.Checker) (ty : Std.U32) (np : Std.Usize) (first : Bool)
@@ -32166,7 +32620,7 @@ def inductive.type_former_telescope_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::type_former_telescope]:
-    Source: 'src/inductive.rs', lines 975:0-1006:1 -/
+    Source: 'src/inductive.rs', lines 978:0-1009:1 -/
 def inductive.type_former_telescope
   (ck : check.Checker) (ty : Std.U32) (np : Std.Usize) (first : Bool)
   (params : alloc.vec.Vec Std.U32) :
@@ -32240,7 +32694,7 @@ def check.Checker.sort
   | core.result.Result.Err e1 => ok (core.result.Result.Err e1, { en })
 
 /-- [leap_kernel::inductive::check_type_formers]: loop 0:
-    Source: 'src/inductive.rs', lines 802:4-816:1 -/
+    Source: 'src/inductive.rs', lines 784:4-798:1 -/
 @[rust_loop]
 def inductive.check_type_formers_loop
   (iter : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter
@@ -32304,7 +32758,7 @@ def inductive.check_type_formers_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::check_type_formers]:
-    Source: 'src/inductive.rs', lines 795:0-816:1 -/
+    Source: 'src/inductive.rs', lines 777:0-798:1 -/
 def inductive.check_type_formers
   (ck : check.Checker) (inds : Slice inductive.Ind) (np : Std.Usize)
   (params : alloc.vec.Vec Std.U32) :
@@ -32318,7 +32772,7 @@ def inductive.check_type_formers
   inductive.check_type_formers_loop iter ck np params 0#u32
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Recursors<'_0>}::rule]: loop 0:
-    Source: 'src/inductive.rs', lines 1224:8-1233:9 -/
+    Source: 'src/inductive.rs', lines 1242:8-1251:9 -/
 @[rust_loop]
 def inductive.Recursors.rule_loop
   (self : inductive.Recursors)
@@ -32350,7 +32804,7 @@ def inductive.Recursors.rule_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Recursors<'_0>}::rule]:
-    Source: 'src/inductive.rs', lines 1215:4-1245:5 -/
+    Source: 'src/inductive.rs', lines 1233:4-1263:5 -/
 def inductive.Recursors.rule
   (self : inductive.Recursors) (ck : check.Checker) (ctor : Std.U32)
   (fields : Slice Std.U32)
@@ -32375,7 +32829,7 @@ def inductive.Recursors.rule
   ok ({ ctor, nfields := i, rhs := rhs5 }, ck4)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Recursors<'_0>}::rules]: loop 0:
-    Source: 'src/inductive.rs', lines 1206:8-1212:9 -/
+    Source: 'src/inductive.rs', lines 1224:8-1230:9 -/
 @[rust_loop]
 def inductive.Recursors.rules_loop
   (self : inductive.Recursors)
@@ -32411,7 +32865,7 @@ def inductive.Recursors.rules_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Recursors<'_0>}::rules]:
-    Source: 'src/inductive.rs', lines 1197:4-1214:5 -/
+    Source: 'src/inductive.rs', lines 1215:4-1232:5 -/
 def inductive.Recursors.rules
   (self : inductive.Recursors) (ck : check.Checker) (induct : Std.U32)
   (ctors : Slice inductive.Ctor)
@@ -32431,7 +32885,7 @@ def inductive.Recursors.rules
     (alloc.vec.Vec.new env.Rule)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Recursors<'_0>}::declarations]: loop 0:
-    Source: 'src/inductive.rs', lines 1164:8-1192:9 -/
+    Source: 'src/inductive.rs', lines 1182:8-1210:9 -/
 @[rust_loop]
 def inductive.Recursors.declarations_loop
   (self : inductive.Recursors) (inds : Slice inductive.Ind)
@@ -32489,7 +32943,7 @@ def inductive.Recursors.declarations_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Recursors<'_0>}::declarations]:
-    Source: 'src/inductive.rs', lines 1154:4-1194:5 -/
+    Source: 'src/inductive.rs', lines 1172:4-1212:5 -/
 def inductive.Recursors.declarations
   (self : inductive.Recursors) (ck : check.Checker)
   (inds : Slice inductive.Ind) (infos : Slice inductive.Info)
@@ -32505,8 +32959,68 @@ def inductive.Recursors.declarations
   inductive.Recursors.declarations_loop self inds infos ctors ctor_args iter
     self.k ck (alloc.vec.Vec.new env.Decl) 0#usize
 
+/-- [leap_kernel::inductive::minor_premise::{impl core::ops::function::FnMut<(&'_2 mut leap_kernel::check::Checker<'_0>, usize, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error>> for leap_kernel::inductive::minor_premise::{closure}<'_0, '_1>}::call_mut]:
+    Source: 'src/inductive.rs', lines 1116:55-1118:13 -/
+def
+  inductive.minor_premise.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32ResultOptionU32Error.call_mut
+  (c : inductive.minor_premise.closure)
+  (tupled_args : (check.Checker × Std.Usize × Std.U32)) :
+  Result ((core.result.Result (Option Std.U32) error_ast.Error) × check.Checker
+    × inductive.minor_premise.closure)
+  := do
+  let (c1, i, a) := tupled_args
+  let i1 := alloc.vec.Vec.len c
+  if i < i1
+  then
+    let i2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) c i
+    ok (core.result.Result.Ok (some i2), c1, c)
+  else
+    let (i2, tupled_args1) ← check.Checker.local c1 a none
+    ok (core.result.Result.Ok (some i2), tupled_args1, c)
+
+/-- [leap_kernel::inductive::minor_premise::{impl core::ops::function::FnOnce<(&'_2 mut leap_kernel::check::Checker<'_0>, usize, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error>> for leap_kernel::inductive::minor_premise::{closure}<'_0, '_1>}::call_once]:
+    Source: 'src/inductive.rs', lines 1116:55-1118:13 -/
+def
+  inductive.minor_premise.closure.Insts.CoreOpsFunctionFnOnceTupleMut2CheckerUsizeU32ResultOptionU32Error.call_once
+  (c : inductive.minor_premise.closure)
+  (t : (check.Checker × Std.Usize × Std.U32)) :
+  Result ((core.result.Result (Option Std.U32) error_ast.Error) ×
+    check.Checker)
+  := do
+  let (r, c1, _) ←
+    inductive.minor_premise.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32ResultOptionU32Error.call_mut
+      c t
+  ok (r, c1)
+
+/-- Trait implementation: [leap_kernel::inductive::minor_premise::{impl core::ops::function::FnOnce<(&'_2 mut leap_kernel::check::Checker<'_0>, usize, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error>> for leap_kernel::inductive::minor_premise::{closure}<'_0, '_1>}]
+    Source: 'src/inductive.rs', lines 1116:55-1118:13 -/
+@[reducible]
+def
+  inductive.minor_premise.closure.Insts.CoreOpsFunctionFnOnceTupleMut2CheckerUsizeU32ResultOptionU32Error
+  : core.ops.function.FnOnce inductive.minor_premise.closure (check.Checker ×
+  Std.Usize × Std.U32) ((core.result.Result (Option Std.U32) error_ast.Error) ×
+  check.Checker) := {
+  call_once :=
+    inductive.minor_premise.closure.Insts.CoreOpsFunctionFnOnceTupleMut2CheckerUsizeU32ResultOptionU32Error.call_once
+}
+
+/-- Trait implementation: [leap_kernel::inductive::minor_premise::{impl core::ops::function::FnMut<(&'_2 mut leap_kernel::check::Checker<'_0>, usize, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error>> for leap_kernel::inductive::minor_premise::{closure}<'_0, '_1>}]
+    Source: 'src/inductive.rs', lines 1116:55-1118:13 -/
+@[reducible]
+def
+  inductive.minor_premise.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32ResultOptionU32Error
+  : core.ops.function.FnMut inductive.minor_premise.closure (check.Checker ×
+  Std.Usize × Std.U32) ((core.result.Result (Option Std.U32) error_ast.Error) ×
+  check.Checker) := {
+  FnOnceInst :=
+    inductive.minor_premise.closure.Insts.CoreOpsFunctionFnOnceTupleMut2CheckerUsizeU32ResultOptionU32Error
+  call_mut :=
+    fun s a => (inductive.minor_premise.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32ResultOptionU32Error.call_mut s a) >>= fun (x0, x1, x2) => ok ((x0, x1), x2)
+}
+
 /-- [leap_kernel::inductive::ctor_fields::{impl core::ops::function::FnMut<(&'_1 mut leap_kernel::check::Checker<'_0>, usize, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error>> for leap_kernel::inductive::ctor_fields::{closure#1}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 295:21-295:59 -/
+    Source: 'src/inductive.rs', lines 275:21-275:59 -/
 def
   inductive.ctor_fields.closure_1.Insts.CoreOpsFunctionFnMutTupleMut1CheckerUsizeU32ResultOptionU32Error.call_mut
   (c : inductive.ctor_fields.closure_1)
@@ -32519,7 +33033,7 @@ def
   ok (core.result.Result.Ok (some i), tupled_args1, ())
 
 /-- [leap_kernel::inductive::ctor_fields::{impl core::ops::function::FnOnce<(&'_1 mut leap_kernel::check::Checker<'_0>, usize, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error>> for leap_kernel::inductive::ctor_fields::{closure#1}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 295:21-295:59 -/
+    Source: 'src/inductive.rs', lines 275:21-275:59 -/
 def
   inductive.ctor_fields.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut1CheckerUsizeU32ResultOptionU32Error.call_once
   (c : inductive.ctor_fields.closure_1)
@@ -32533,7 +33047,7 @@ def
   ok (r, c1)
 
 /-- Trait implementation: [leap_kernel::inductive::ctor_fields::{impl core::ops::function::FnOnce<(&'_1 mut leap_kernel::check::Checker<'_0>, usize, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error>> for leap_kernel::inductive::ctor_fields::{closure#1}<'_0>}]
-    Source: 'src/inductive.rs', lines 295:21-295:59 -/
+    Source: 'src/inductive.rs', lines 275:21-275:59 -/
 @[reducible]
 def
   inductive.ctor_fields.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut1CheckerUsizeU32ResultOptionU32Error
@@ -32545,7 +33059,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::ctor_fields::{impl core::ops::function::FnMut<(&'_1 mut leap_kernel::check::Checker<'_0>, usize, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error>> for leap_kernel::inductive::ctor_fields::{closure#1}<'_0>}]
-    Source: 'src/inductive.rs', lines 295:21-295:59 -/
+    Source: 'src/inductive.rs', lines 275:21-275:59 -/
 @[reducible]
 def
   inductive.ctor_fields.closure_1.Insts.CoreOpsFunctionFnMutTupleMut1CheckerUsizeU32ResultOptionU32Error
@@ -32559,7 +33073,7 @@ def
 }
 
 /-- [leap_kernel::inductive::ctor_fields::{impl core::ops::function::FnMut<(&'_2 mut leap_kernel::check::Checker<'_0>, usize, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error>> for leap_kernel::inductive::ctor_fields::{closure}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 291:40-291:76 -/
+    Source: 'src/inductive.rs', lines 271:40-271:76 -/
 def
   inductive.ctor_fields.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32ResultOptionU32Error.call_mut
   (c : inductive.ctor_fields.closure)
@@ -32574,7 +33088,7 @@ def
   ok (core.result.Result.Ok o1, c1, c)
 
 /-- [leap_kernel::inductive::ctor_fields::{impl core::ops::function::FnOnce<(&'_2 mut leap_kernel::check::Checker<'_0>, usize, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error>> for leap_kernel::inductive::ctor_fields::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 291:40-291:76 -/
+    Source: 'src/inductive.rs', lines 271:40-271:76 -/
 def
   inductive.ctor_fields.closure.Insts.CoreOpsFunctionFnOnceTupleMut2CheckerUsizeU32ResultOptionU32Error.call_once
   (c : inductive.ctor_fields.closure)
@@ -32588,7 +33102,7 @@ def
   ok (r, c1)
 
 /-- Trait implementation: [leap_kernel::inductive::ctor_fields::{impl core::ops::function::FnOnce<(&'_2 mut leap_kernel::check::Checker<'_0>, usize, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error>> for leap_kernel::inductive::ctor_fields::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 291:40-291:76 -/
+    Source: 'src/inductive.rs', lines 271:40-271:76 -/
 @[reducible]
 def
   inductive.ctor_fields.closure.Insts.CoreOpsFunctionFnOnceTupleMut2CheckerUsizeU32ResultOptionU32Error
@@ -32600,7 +33114,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::ctor_fields::{impl core::ops::function::FnMut<(&'_2 mut leap_kernel::check::Checker<'_0>, usize, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error>> for leap_kernel::inductive::ctor_fields::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 291:40-291:76 -/
+    Source: 'src/inductive.rs', lines 271:40-271:76 -/
 @[reducible]
 def
   inductive.ctor_fields.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32ResultOptionU32Error
@@ -32614,7 +33128,7 @@ def
 }
 
 /-- [leap_kernel::inductive::ctor_fields]:
-    Source: 'src/inductive.rs', lines 290:0-296:1 -/
+    Source: 'src/inductive.rs', lines 270:0-276:1 -/
 def inductive.ctor_fields
   (ck : check.Checker) (c : inductive.Ctor) (params : Slice Std.U32) :
   Result ((core.result.Result ((alloc.vec.Vec Std.U32) × Std.U32)
@@ -32642,168 +33156,102 @@ def inductive.ctor_fields
         ck1 ty ()
   | core.result.Result.Err _ => ok (r, ck1)
 
-/-- [leap_kernel::inductive::rec_arg::{impl core::ops::function::FnOnce<((usize, alloc::vec::Vec<u32>),), (usize, alloc::vec::Vec<u32>, alloc::vec::Vec<u32>)> for leap_kernel::inductive::rec_arg::{closure}}::call_once]:
-    Source: 'src/inductive.rs', lines 288:48-288:69 -/
-def
-  inductive.rec_arg.closure.Insts.CoreOpsFunctionFnOnceTuplePairUsizeVecU32TupleUsizeVecU32VecU32.call_once
-  (c : inductive.rec_arg.closure)
-  (tupled_args : (Std.Usize × (alloc.vec.Vec Std.U32))) :
-  Result (Std.Usize × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))
-  := do
-  let (i, is) := tupled_args
-  ok (i, is, c)
-
-/-- Trait implementation: [leap_kernel::inductive::rec_arg::{impl core::ops::function::FnOnce<((usize, alloc::vec::Vec<u32>),), (usize, alloc::vec::Vec<u32>, alloc::vec::Vec<u32>)> for leap_kernel::inductive::rec_arg::{closure}}]
-    Source: 'src/inductive.rs', lines 288:48-288:69 -/
-@[reducible]
-def
-  inductive.rec_arg.closure.Insts.CoreOpsFunctionFnOnceTuplePairUsizeVecU32TupleUsizeVecU32VecU32
-  : core.ops.function.FnOnce inductive.rec_arg.closure (Std.Usize ×
-  (alloc.vec.Vec Std.U32)) (Std.Usize × (alloc.vec.Vec Std.U32) ×
-  (alloc.vec.Vec Std.U32)) := {
-  call_once :=
-    inductive.rec_arg.closure.Insts.CoreOpsFunctionFnOnceTuplePairUsizeVecU32TupleUsizeVecU32VecU32.call_once
-}
-
-/-- [leap_kernel::inductive::rec_arg]: loop 0:
-    Source: 'src/inductive.rs', lines 277:4-289:1 -/
-@[rust_loop]
-def inductive.rec_arg_loop
-  (ck : check.Checker) (e : Std.U32) (xs : alloc.vec.Vec Std.U32) :
-  Result (_root_.Sum (check.Checker × Std.U32 × (alloc.vec.Vec Std.U32))
-    ((core.result.Result (Option (Std.Usize × (alloc.vec.Vec Std.U32) ×
-    (alloc.vec.Vec Std.U32))) error_ast.Error) × check.Checker))
-  := do
-  let s ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref ck.en.t
-  let i ← lift (UScalar.cast .Usize e)
-  let n ← verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index s.nodes i
-  let step ←
-    match n with
-    | expr_ast.Node.Pi a b => ok (some (a, b))
-    | _ => ok none
-  match step with
-  | none => ok (Sum.inl (ck, e, xs))
-  | some p =>
-    let (a, b) := p
-    let (x, ck1) ← check.Checker.local ck a none
-    let xs1 ← alloc.vec.Vec.push xs x
-    let (b1, t) ← term.Terms.subst ck1.en.t b x
-    let (r, ck2) ← check.Checker.whnf { en := { ck1.en with t } } b1
-    match r with
-    | core.result.Result.Ok val => inductive.rec_arg_loop ck2 val xs1
-    | core.result.Result.Err e1 =>
-      ok (Sum.inr (core.result.Result.Err e1, ck2))
-partial_fixpoint
-
-/-- [leap_kernel::inductive::rec_arg]:
-    Source: 'src/inductive.rs', lines 268:0-289:1 -/
-def inductive.rec_arg
-  (ck : check.Checker) (e : Std.U32) (inds : Slice inductive.Ind)
-  (params : Slice Std.U32) (levels : Slice Std.U32) :
-  Result ((core.result.Result (Option (Std.Usize × (alloc.vec.Vec Std.U32) ×
-    (alloc.vec.Vec Std.U32))) error_ast.Error) × check.Checker)
-  := do
-  let (r, ck1) ← check.Checker.whnf ck e
-  match r with
-  | core.result.Result.Ok val =>
-    let s : _root_.Sum (check.Checker × Std.U32 × (alloc.vec.Vec Std.U32))
-      ((core.result.Result (Option (Std.Usize × (alloc.vec.Vec Std.U32) ×
-      (alloc.vec.Vec Std.U32))) error_ast.Error) × check.Checker) ←
-      inductive.rec_arg_loop ck1 val (alloc.vec.Vec.new Std.U32)
-    match s with
-    | Sum.inl t =>
-      let (c, e1, xs) := t
-      let (o, ck2) ← inductive.ind_app c e1 inds params levels
-      let o1 ←
-        core.option.Option.map
-          inductive.rec_arg.closure.Insts.CoreOpsFunctionFnOnceTuplePairUsizeVecU32TupleUsizeVecU32VecU32
-          o xs
-      ok (core.result.Result.Ok o1, ck2)
-    | Sum.inr p => ok p
-  | core.result.Result.Err e1 => ok (core.result.Result.Err e1, ck1)
-
 /-- [leap_kernel::inductive::minor_premise]: loop 0:
-    Source: 'src/inductive.rs', lines 1103:4-1117:1 -/
+    Source: 'src/inductive.rs', lines 1112:4-1134:1 -/
 @[rust_loop]
 def inductive.minor_premise_loop
   (inds : Slice inductive.Ind) (params : Slice Std.U32)
   (levels : Slice Std.U32) (motives : Slice Std.U32)
-  (iter : core.slice.iter.Iter Std.U32) (c : check.Checker)
-  (c1 : inductive.Ctor) (fields : alloc.vec.Vec Std.U32) (ret : Std.U32)
-  (idx : Std.Usize) (is : alloc.vec.Vec Std.U32) (cf : Std.U32) (cv : Std.U32)
-  (cv1 : Std.U32) (mt : Std.U32) (mt1 : Std.U32) (ihs : alloc.vec.Vec Std.U32)
+  (iter : core.iter.adapters.zip.Zip (core.slice.iter.Iter Std.U32)
+  (core.slice.iter.Iter (Option Std.U32))) (c : check.Checker)
+  (fields : alloc.vec.Vec Std.U32) (mt : Std.U32) (ihs : alloc.vec.Vec Std.U32)
   (recursive : alloc.vec.Vec (Std.U32 × Std.Usize × (alloc.vec.Vec Std.U32) ×
-  (alloc.vec.Vec Std.U32))) (i : Std.U32) (s : Str) (s1 : Slice expr_ast.Node)
-  (s2 : Slice scope_backend.Meta) (e : env.Environment)
-  (s3 : Slice expr_ast.Node) (s4 : Slice scope_backend.Meta)
-  (e1 : env.Environment) :
+  (alloc.vec.Vec Std.U32))) (opened : alloc.vec.Vec Std.U32) :
   Result (_root_.Sum (Std.U32 × (alloc.vec.Vec (Std.U32 × Std.Usize ×
     (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))) × check.Checker)
     ((core.result.Result (Std.U32 × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec
     (Std.U32 × Std.Usize × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))))
     error_ast.Error) × check.Checker))
   := do
-  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  let (o, iter1) ←
+    core.iter.adapters.zip.Zip.Insts.CoreIterTraitsIteratorIteratorPair.next
+      (core.iter.traits.iterator.IteratorSliceIter Std.U32)
+      (core.iter.traits.iterator.IteratorSliceIter (Option Std.U32)) iter
   match o with
   | none =>
-    let s5 := alloc.vec.Vec.deref ihs
-    let (mt2, ck) ← check.Checker.bind c s5 mt1 false
-    let s6 := alloc.vec.Vec.deref fields
-    let (mt3, ck1) ← check.Checker.bind ck s6 mt2 false
-    let (i1, ck2) ← check.Checker.local ck1 mt3 none
-    ok (Sum.inl (i1, recursive, ck2))
-  | some f =>
-    let (r, ck) ← check.Checker.infer c f false
-    let s5 : _root_.Sum ((core.result.Result (Std.U32 × (alloc.vec.Vec Std.U32)
-      × (alloc.vec.Vec (Std.U32 × Std.Usize × (alloc.vec.Vec Std.U32) ×
-      (alloc.vec.Vec Std.U32)))) error_ast.Error) × _) _ ←
-      match r with
-      | core.result.Result.Ok val =>
+    let s := alloc.vec.Vec.deref ihs
+    let (mt1, ck) ← check.Checker.bind c s mt false
+    let s1 := alloc.vec.Vec.deref fields
+    let (mt2, ck1) ← check.Checker.bind ck s1 mt1 false
+    let (i, ck2) ← check.Checker.local ck1 mt2 none
+    ok (Sum.inl (i, recursive, ck2))
+  | some p =>
+    let (f, shape) := p
+    let s ←
+      match shape with
+      | none => ok (Sum.inl (c, ihs, recursive, iter1, f))
+      | some shape1 =>
         do
-        let (r1, ck1) ← inductive.rec_arg ck val inds params levels
-        match r1 with
-        | core.result.Result.Ok val1 =>
-          let (ck2, ihs1, recursive1) ←
-            match val1 with
-            | none => ok (ck1, ihs, recursive)
-            | some t =>
-              do
-              let (idx1, is1, xs) := t
-              let i1 ← Slice.index_usize motives idx1
-              let s6 := alloc.vec.Vec.deref is1
-              let (m, t1) ← term.Terms.apps ck1.en.t i1 s6
-              let s7 := alloc.vec.Vec.deref xs
-              let (fx, t2) ← term.Terms.apps t1 f s7
-              let (it, t3) ← term.Terms.app t2 m fx
-              let s8 := alloc.vec.Vec.deref xs
-              let (it1, ck3) ←
-                check.Checker.bind { en := { ck1.en with t := t3 } } s8 it
+        let (r, ck) ←
+          check.Checker.telescope
+            inductive.minor_premise.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32ResultOptionU32Error
+            c shape1 opened
+        let s1 : _root_.Sum ((core.result.Result (Std.U32 × (alloc.vec.Vec
+          Std.U32) × (alloc.vec.Vec (Std.U32 × Std.Usize × (alloc.vec.Vec
+          Std.U32) × (alloc.vec.Vec Std.U32)))) error_ast.Error) × _) _ ←
+          match r with
+          | core.result.Result.Ok val =>
+            do
+            let (values, family) := val
+            let i := alloc.vec.Vec.len opened
+            let s2 ←
+              alloc.vec.Vec.index
+                (core.slice.index.SliceIndexRangeFromUsizeSlice Std.U32) values
+                { start := i }
+            let xs ← alloc.slice.Slice.to_vec core.clone.CloneU32 s2
+            let (o1, ck1) ← inductive.ind_app ck family inds params levels
+            let r1 ←
+              core.option.Option.ok_or o1 (toStr "invalid recursive field")
+            match r1 with
+            | core.result.Result.Ok val1 =>
+              let (idx, is) := val1
+              let i1 ← Slice.index_usize motives idx
+              let s3 := alloc.vec.Vec.deref is
+              let (m, t) ← term.Terms.apps ck1.en.t i1 s3
+              let s4 := alloc.vec.Vec.deref xs
+              let (fx, t1) ← term.Terms.apps t f s4
+              let (it, t2) ← term.Terms.app t1 m fx
+              let s5 := alloc.vec.Vec.deref xs
+              let (it1, ck2) ←
+                check.Checker.bind { en := { ck1.en with t := t2 } } s5 it
                   false
-              let (i2, ck4) ← check.Checker.local ck3 it1 none
-              let ihs2 ← alloc.vec.Vec.push ihs i2
-              let recursive2 ← alloc.vec.Vec.push recursive (f, idx1, is1, xs)
-              ok (ck4, ihs2, recursive2)
-          ok (Sum.inr (ck2, c1, fields, ret, idx, is, cf, cv, cv1, mt, mt1,
-            ihs1, recursive1, iter1, i, s, s1, s2, e, s3, s4, e1))
-        | core.result.Result.Err e2 =>
-          ok (Sum.inl (core.result.Result.Err e2, ck1))
-      | core.result.Result.Err e2 =>
-        ok (Sum.inl (core.result.Result.Err e2, ck))
-    match s5 with
-    | Sum.inl p => ok (Sum.inr p)
-    | Sum.inr t =>
-      let (c2, c3, v, i1, i2, v1, i3, i4, i5, i6, i7, v2, v3, i8, i9, s6, s7,
-        s8, e2, s9, s10, e3) :=
-        t
-      inductive.minor_premise_loop inds params levels motives i8 c2 c3 v i1 i2
-        v1 i3 i4 i5 i6 i7 v2 v3 i9 s6 s7 s8 e2 s9 s10 e3
+              let (i2, ck3) ← check.Checker.local ck2 it1 none
+              let ihs1 ← alloc.vec.Vec.push ihs i2
+              let recursive1 ← alloc.vec.Vec.push recursive (f, idx, is, xs)
+              ok (Sum.inr (ck3, ihs1, recursive1, iter1, f))
+            | core.result.Result.Err e =>
+              let e1 ← error_ast.Error.Insts.CoreConvertFromShared0Str.«from» e
+              ok (Sum.inl (core.result.Result.Err e1, ck1))
+          | core.result.Result.Err e =>
+            ok (Sum.inl (core.result.Result.Err e, ck))
+        match s1 with
+        | Sum.inl p1 => ok (Sum.inr p1)
+        | Sum.inr t => ok (Sum.inl t)
+    match s with
+    | Sum.inl t =>
+      let (ck, ihs1, recursive1, iter2, f1) := t
+      let opened1 ← alloc.vec.Vec.push opened f1
+      inductive.minor_premise_loop inds params levels motives iter2 ck fields
+        mt ihs1 recursive1 opened1
+    | Sum.inr p1 => ok (Sum.inr p1)
 partial_fixpoint
 
 /-- [leap_kernel::inductive::minor_premise]:
-    Source: 'src/inductive.rs', lines 1086:0-1117:1 -/
+    Source: 'src/inductive.rs', lines 1090:0-1134:1 -/
 def inductive.minor_premise
-  (ck : check.Checker) (c : inductive.Ctor) (inds : Slice inductive.Ind)
-  (params : Slice Std.U32) (levels : Slice Std.U32) (motives : Slice Std.U32) :
+  (ck : check.Checker) (c : inductive.Ctor) (shapes : Slice (Option Std.U32))
+  (inds : Slice inductive.Ind) (params : Slice Std.U32)
+  (levels : Slice Std.U32) (motives : Slice Std.U32) :
   Result ((core.result.Result (Std.U32 × (alloc.vec.Vec Std.U32) ×
     (alloc.vec.Vec (Std.U32 × Std.Usize × (alloc.vec.Vec Std.U32) ×
     (alloc.vec.Vec Std.U32)))) error_ast.Error) × check.Checker)
@@ -32812,50 +33260,64 @@ def inductive.minor_premise
   match r with
   | core.result.Result.Ok val =>
     let (fields, ret) := val
-    let (o, ck2) ← inductive.ind_app ck1 ret inds params levels
-    let r1 ← core.option.Option.ok_or o (toStr "invalid constructor return")
-    match r1 with
-    | core.result.Result.Ok val1 =>
-      let (idx, is) := val1
-      let (cf, t) ← term.Terms.constant ck2.en.t c.d.name levels
-      let (cv, t1) ← term.Terms.apps t cf params
-      let s := alloc.vec.Vec.deref fields
-      let (cv1, t2) ← term.Terms.apps t1 cv s
-      let i ← Slice.index_usize motives idx
-      let s1 := alloc.vec.Vec.deref is
-      let (mt, t3) ← term.Terms.apps t2 i s1
-      let (mt1, t4) ← term.Terms.app t3 mt cv1
-      let iter ←
-        SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter
-          alloc.alloc.Global fields
-      let s2 : _root_.Sum (Std.U32 × (alloc.vec.Vec (Std.U32 × Std.Usize ×
-        (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))) × check.Checker)
-        ((core.result.Result (Std.U32 × (alloc.vec.Vec Std.U32) ×
-        (alloc.vec.Vec (Std.U32 × Std.Usize × (alloc.vec.Vec Std.U32) ×
-        (alloc.vec.Vec Std.U32)))) error_ast.Error) × check.Checker) ←
-        inductive.minor_premise_loop inds params levels motives iter
-          { en := { ck2.en with t := t4 } } c fields ret idx is cf cv cv1 mt
-          mt1 (alloc.vec.Vec.new Std.U32) (alloc.vec.Vec.new (Std.U32 ×
-          Std.Usize × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))) i
-          (toStr "invalid constructor return") ck1.en.nodes ck1.en.meta
-          ck1.en.env ck2.en.nodes ck2.en.meta ck2.en.env
-      match s2 with
-      | Sum.inl t5 =>
-        let (i1, v, ck3) := t5
-        ok (core.result.Result.Ok (i1, fields, v), ck3)
-      | Sum.inr p => ok p
-    | core.result.Result.Err e =>
-      let e1 ← error_ast.Error.Insts.CoreConvertFromShared0Str.«from» e
-      ok (core.result.Result.Err e1, ck2)
+    let i := Slice.len shapes
+    let i1 := alloc.vec.Vec.len fields
+    if i != i1
+    then
+      let e ←
+        core.convert.IntoFrom.into
+          error_ast.Error.Insts.CoreConvertFromShared0Str (toStr
+          "constructor field count mismatch")
+      ok (core.result.Result.Err e, ck1)
+    else
+      let (o, ck2) ← inductive.ind_app ck1 ret inds params levels
+      let r1 ← core.option.Option.ok_or o (toStr "invalid constructor return")
+      match r1 with
+      | core.result.Result.Ok val1 =>
+        let (idx, is) := val1
+        let (cf, t) ← term.Terms.constant ck2.en.t c.d.name levels
+        let (cv, t1) ← term.Terms.apps t cf params
+        let s := alloc.vec.Vec.deref fields
+        let (cv1, t2) ← term.Terms.apps t1 cv s
+        let i2 ← Slice.index_usize motives idx
+        let s1 := alloc.vec.Vec.deref is
+        let (mt, t3) ← term.Terms.apps t2 i2 s1
+        let (mt1, t4) ← term.Terms.app t3 mt cv1
+        let opened ← alloc.slice.Slice.to_vec core.clone.CloneU32 params
+        let s2 := alloc.vec.Vec.deref fields
+        let i3 ← core.slice.Slice.iter s2
+        let iter ←
+          core.iter.traits.iterator.Iterator.zip.trait_default
+            (core.iter.traits.iterator.IteratorSliceIter Std.U32)
+            (SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter
+            (Option Std.U32)) i3 shapes
+        let s3 : _root_.Sum (Std.U32 × (alloc.vec.Vec (Std.U32 × Std.Usize ×
+          (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))) × check.Checker)
+          ((core.result.Result (Std.U32 × (alloc.vec.Vec Std.U32) ×
+          (alloc.vec.Vec (Std.U32 × Std.Usize × (alloc.vec.Vec Std.U32) ×
+          (alloc.vec.Vec Std.U32)))) error_ast.Error) × check.Checker) ←
+          inductive.minor_premise_loop inds params levels motives iter
+            { en := { ck2.en with t := t4 } } fields mt1 (alloc.vec.Vec.new
+            Std.U32) (alloc.vec.Vec.new (Std.U32 × Std.Usize × (alloc.vec.Vec
+            Std.U32) × (alloc.vec.Vec Std.U32))) opened
+        match s3 with
+        | Sum.inl t5 =>
+          let (i4, v, ck3) := t5
+          ok (core.result.Result.Ok (i4, fields, v), ck3)
+        | Sum.inr p => ok p
+      | core.result.Result.Err e =>
+        let e1 ← error_ast.Error.Insts.CoreConvertFromShared0Str.«from» e
+        ok (core.result.Result.Err e1, ck2)
   | core.result.Result.Err e => ok (core.result.Result.Err e, ck1)
 
 /-- [leap_kernel::inductive::minor_premises]: loop 0:
-    Source: 'src/inductive.rs', lines 1132:13-1138:1 -/
+    Source: 'src/inductive.rs', lines 1150:18-1156:1 -/
 @[rust_loop]
 def inductive.minor_premises_loop
   (inds : Slice inductive.Ind) (params : Slice Std.U32)
   (levels : Slice Std.U32) (motives : Slice Std.U32)
-  (iter : core.slice.iter.Iter inductive.Ctor) (ck : check.Checker)
+  (iter : core.iter.adapters.zip.Zip (core.slice.iter.Iter inductive.Ctor)
+  (core.slice.iter.Iter (alloc.vec.Vec (Option Std.U32)))) (ck : check.Checker)
   (minors : alloc.vec.Vec Std.U32)
   (ctor_args : alloc.vec.Vec ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec (Std.U32
   × Std.Usize × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32))))) :
@@ -32864,11 +33326,17 @@ def inductive.minor_premises_loop
     (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32)))))) error_ast.Error) ×
     check.Checker)
   := do
-  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  let (o, iter1) ←
+    core.iter.adapters.zip.Zip.Insts.CoreIterTraitsIteratorIteratorPair.next
+      (core.iter.traits.iterator.IteratorSliceIter inductive.Ctor)
+      (core.iter.traits.iterator.IteratorSliceIter (alloc.vec.Vec (Option
+      Std.U32))) iter
   match o with
   | none => ok (core.result.Result.Ok (minors, ctor_args), ck)
-  | some c =>
-    let (r, ck1) ← inductive.minor_premise ck c inds params levels motives
+  | some p =>
+    let (c, s) := p
+    let s1 := alloc.vec.Vec.deref s
+    let (r, ck1) ← inductive.minor_premise ck c s1 inds params levels motives
     match r with
     | core.result.Result.Ok val =>
       let (minor, fields, recursive) := val
@@ -32880,9 +33348,10 @@ def inductive.minor_premises_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::minor_premises]:
-    Source: 'src/inductive.rs', lines 1122:0-1138:1 -/
+    Source: 'src/inductive.rs', lines 1139:0-1156:1 -/
 def inductive.minor_premises
   (ck : check.Checker) (ctors : Slice inductive.Ctor)
+  (shapes : Slice (alloc.vec.Vec (Option Std.U32)))
   (inds : Slice inductive.Ind) (params : Slice Std.U32)
   (levels : Slice Std.U32) (motives : Slice Std.U32) :
   Result ((core.result.Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec
@@ -32890,16 +33359,19 @@ def inductive.minor_premises
     (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32)))))) error_ast.Error) ×
     check.Checker)
   := do
+  let i ← core.slice.Slice.iter ctors
   let iter ←
-    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
-      ctors
+    core.iter.traits.iterator.Iterator.zip.trait_default
+      (core.iter.traits.iterator.IteratorSliceIter inductive.Ctor)
+      (SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter
+      (alloc.vec.Vec (Option Std.U32))) i shapes
   inductive.minor_premises_loop inds params levels motives iter ck
     (alloc.vec.Vec.new Std.U32) (alloc.vec.Vec.new ((alloc.vec.Vec Std.U32) ×
     (alloc.vec.Vec (Std.U32 × Std.Usize × (alloc.vec.Vec Std.U32) ×
     (alloc.vec.Vec Std.U32)))))
 
 /-- [leap_kernel::inductive::index_locals]: loop 0:
-    Source: 'src/inductive.rs', lines 1036:13-1036:26 -/
+    Source: 'src/inductive.rs', lines 1039:13-1039:26 -/
 @[rust_loop]
 def inductive.index_locals_loop
   (c : check.Checker) (ty : Std.U32) (indices : alloc.vec.Vec Std.U32)
@@ -32933,7 +33405,7 @@ def inductive.index_locals_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::index_locals]:
-    Source: 'src/inductive.rs', lines 1033:0-1044:1 -/
+    Source: 'src/inductive.rs', lines 1036:0-1047:1 -/
 @[reducible]
 def inductive.index_locals
   (ck : check.Checker) (ty : Std.U32) :
@@ -32943,7 +33415,7 @@ def inductive.index_locals
   inductive.index_locals_loop ck ty (alloc.vec.Vec.new Std.U32) ck.en.env
 
 /-- [leap_kernel::inductive::instantiate_pis]: loop 0:
-    Source: 'src/inductive.rs', lines 1026:14-1031:1 -/
+    Source: 'src/inductive.rs', lines 1029:14-1034:1 -/
 @[rust_loop]
 def inductive.instantiate_pis_loop
   (iter : core.slice.iter.Iter Std.U32) (c : check.Checker) (ty : Std.U32) :
@@ -32963,7 +33435,7 @@ def inductive.instantiate_pis_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::instantiate_pis]:
-    Source: 'src/inductive.rs', lines 1025:0-1031:1 -/
+    Source: 'src/inductive.rs', lines 1028:0-1034:1 -/
 def inductive.instantiate_pis
   (ck : check.Checker) (ty : Std.U32) (values : Slice Std.U32) :
   Result ((core.result.Result Std.U32 error_ast.Error) × check.Checker)
@@ -32974,7 +33446,7 @@ def inductive.instantiate_pis
   inductive.instantiate_pis_loop iter ck ty
 
 /-- [leap_kernel::inductive::motive_info]:
-    Source: 'src/inductive.rs', lines 1045:0-1067:1 -/
+    Source: 'src/inductive.rs', lines 1048:0-1070:1 -/
 def inductive.motive_info
   (ck : check.Checker) (i : inductive.Ind) (params : Slice Std.U32)
   (levels : Slice Std.U32) (elim : Std.U32) :
@@ -33004,7 +33476,7 @@ def inductive.motive_info
   | core.result.Result.Err e => ok (core.result.Result.Err e, ck1)
 
 /-- [leap_kernel::inductive::motive_infos]: loop 0:
-    Source: 'src/inductive.rs', lines 1076:13-1080:1 -/
+    Source: 'src/inductive.rs', lines 1079:13-1083:1 -/
 @[rust_loop]
 def inductive.motive_infos_loop
   (params : Slice Std.U32) (levels : Slice Std.U32)
@@ -33026,7 +33498,7 @@ def inductive.motive_infos_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::motive_infos]:
-    Source: 'src/inductive.rs', lines 1068:0-1080:1 -/
+    Source: 'src/inductive.rs', lines 1071:0-1083:1 -/
 def inductive.motive_infos
   (ck : check.Checker) (inds : Slice inductive.Ind) (params : Slice Std.U32)
   (levels : Slice Std.U32) (elim : Std.U32) :
@@ -33040,7 +33512,7 @@ def inductive.motive_infos
     inductive.Info)
 
 /-- [leap_kernel::inductive::binder_locals]: loop 0:
-    Source: 'src/inductive.rs', lines 1016:13-1023:1 -/
+    Source: 'src/inductive.rs', lines 1019:13-1026:1 -/
 @[rust_loop]
 def inductive.binder_locals_loop
   (iter : core.ops.range.Range Std.Usize) (c : check.Checker) (ty : Std.U32)
@@ -33066,7 +33538,7 @@ def inductive.binder_locals_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::binder_locals]:
-    Source: 'src/inductive.rs', lines 1014:0-1023:1 -/
+    Source: 'src/inductive.rs', lines 1017:0-1026:1 -/
 @[reducible]
 def inductive.binder_locals
   (ck : check.Checker) (ty : Std.U32) (n : Std.Usize) :
@@ -33077,7 +33549,7 @@ def inductive.binder_locals
     (alloc.vec.Vec.new Std.U32)
 
 /-- [leap_kernel::inductive::recursor_declarations::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Info,), u32> for leap_kernel::inductive::recursor_declarations::{closure}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 780:35-780:53 -/
+    Source: 'src/inductive.rs', lines 762:35-762:53 -/
 def
   inductive.recursor_declarations.closure.Insts.CoreOpsFunctionFnMutTupleShared0InfoU32.call_mut
   (c : inductive.recursor_declarations.closure) (tupled_args : inductive.Info)
@@ -33087,7 +33559,7 @@ def
   ok (tupled_args.motive, ())
 
 /-- [leap_kernel::inductive::recursor_declarations::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Info,), u32> for leap_kernel::inductive::recursor_declarations::{closure}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 780:35-780:53 -/
+    Source: 'src/inductive.rs', lines 762:35-762:53 -/
 def
   inductive.recursor_declarations.closure.Insts.CoreOpsFunctionFnOnceTupleShared0InfoU32.call_once
   (c : inductive.recursor_declarations.closure) (i : inductive.Info) :
@@ -33099,7 +33571,7 @@ def
   ok i1
 
 /-- Trait implementation: [leap_kernel::inductive::recursor_declarations::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Info,), u32> for leap_kernel::inductive::recursor_declarations::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 780:35-780:53 -/
+    Source: 'src/inductive.rs', lines 762:35-762:53 -/
 @[reducible]
 def
   inductive.recursor_declarations.closure.Insts.CoreOpsFunctionFnOnceTupleShared0InfoU32
@@ -33110,7 +33582,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::recursor_declarations::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Info,), u32> for leap_kernel::inductive::recursor_declarations::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 780:35-780:53 -/
+    Source: 'src/inductive.rs', lines 762:35-762:53 -/
 @[reducible]
 def
   inductive.recursor_declarations.closure.Insts.CoreOpsFunctionFnMutTupleShared0InfoU32
@@ -33123,10 +33595,11 @@ def
 }
 
 /-- [leap_kernel::inductive::recursor_declarations]:
-    Source: 'src/inductive.rs', lines 766:0-792:1 -/
+    Source: 'src/inductive.rs', lines 747:0-774:1 -/
 def inductive.recursor_declarations
   (ck : check.Checker) (inds : Slice inductive.Ind)
-  (ctors : Slice inductive.Ctor) (recnames : Slice Std.U32)
+  (ctors : Slice inductive.Ctor)
+  (shapes : Slice (alloc.vec.Vec (Option Std.U32))) (recnames : Slice Std.U32)
   (recps : Slice Std.U32) (levels : Slice Std.U32) (k : Bool) (elim : Std.U32)
   :
   Result ((core.result.Result (alloc.vec.Vec env.Decl) error_ast.Error) ×
@@ -33157,7 +33630,8 @@ def inductive.recursor_declarations
           (core.iter.traits.collect.FromIteratorVec Std.U32) m
       let s2 := alloc.vec.Vec.deref val
       let s3 := alloc.vec.Vec.deref motives
-      let (r2, ck3) ← inductive.minor_premises ck2 ctors inds s2 levels s3
+      let (r2, ck3) ←
+        inductive.minor_premises ck2 ctors shapes inds s2 levels s3
       match r2 with
       | core.result.Result.Ok val2 =>
         let (minors, ctor_args) := val2
@@ -33226,7 +33700,7 @@ def check.Checker.is_prop
   | core.result.Result.Err e1 => ok (core.result.Result.Err e1, { en })
 
 /-- [leap_kernel::inductive::has_unfixed_data_field]: loop 0:
-    Source: 'src/inductive.rs', lines 951:4-958:1 -/
+    Source: 'src/inductive.rs', lines 954:4-961:1 -/
 @[rust_loop]
 def inductive.has_unfixed_data_field_loop
   (iter : alloc.vec.into_iter.IntoIter Std.U32) (ck : check.Checker)
@@ -33268,7 +33742,7 @@ def inductive.has_unfixed_data_field_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::has_unfixed_data_field]:
-    Source: 'src/inductive.rs', lines 947:0-958:1 -/
+    Source: 'src/inductive.rs', lines 950:0-961:1 -/
 def inductive.has_unfixed_data_field
   (ck : check.Checker) (c : inductive.Ctor) (params : Slice Std.U32) :
   Result ((core.result.Result Bool error_ast.Error) × check.Checker)
@@ -33290,7 +33764,7 @@ def inductive.has_unfixed_data_field
   | core.result.Result.Err e => ok (core.result.Result.Err e, ck1)
 
 /-- [leap_kernel::inductive::eliminates_only_into_prop]:
-    Source: 'src/inductive.rs', lines 746:0-761:1 -/
+    Source: 'src/inductive.rs', lines 727:0-742:1 -/
 def inductive.eliminates_only_into_prop
   (ck : check.Checker) (inds : Slice inductive.Ind)
   (ctors : Slice inductive.Ctor) (params : Slice Std.U32) (result : Std.U32) :
@@ -33313,7 +33787,7 @@ def inductive.eliminates_only_into_prop
   else ok (core.result.Result.Ok (¬ b), ck)
 
 /-- [leap_kernel::inductive::generate::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::generate::{closure}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 680:32-680:44 -/
+    Source: 'src/inductive.rs', lines 660:32-660:44 -/
 def
   inductive.generate.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32.call_mut
   (c : inductive.generate.closure) (tupled_args : inductive.Ind) :
@@ -33322,7 +33796,7 @@ def
   ok (tupled_args.d.name, ())
 
 /-- [leap_kernel::inductive::generate::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::generate::{closure}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 680:32-680:44 -/
+    Source: 'src/inductive.rs', lines 660:32-660:44 -/
 def
   inductive.generate.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndU32.call_once
   (c : inductive.generate.closure) (i : inductive.Ind) : Result Std.U32 := do
@@ -33332,7 +33806,7 @@ def
   ok i1
 
 /-- Trait implementation: [leap_kernel::inductive::generate::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::generate::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 680:32-680:44 -/
+    Source: 'src/inductive.rs', lines 660:32-660:44 -/
 @[reducible]
 def inductive.generate.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndU32 :
   core.ops.function.FnOnce inductive.generate.closure inductive.Ind Std.U32
@@ -33342,7 +33816,7 @@ def inductive.generate.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndU32 :
 }
 
 /-- Trait implementation: [leap_kernel::inductive::generate::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::generate::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 680:32-680:44 -/
+    Source: 'src/inductive.rs', lines 660:32-660:44 -/
 @[reducible]
 def inductive.generate.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32 :
   core.ops.function.FnMut inductive.generate.closure inductive.Ind Std.U32 := {
@@ -33353,7 +33827,7 @@ def inductive.generate.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32 :
 }
 
 /-- [leap_kernel::inductive::generate]:
-    Source: 'src/inductive.rs', lines 674:0-743:1 -/
+    Source: 'src/inductive.rs', lines 654:0-724:1 -/
 def inductive.generate
   (input : parse.Input) (inds : Slice inductive.Ind)
   (ctors : Slice inductive.Ctor) (recnames : Slice Std.U32) :
@@ -33403,15 +33877,16 @@ def inductive.generate
       let s6 := alloc.vec.Vec.deref params
       let s7 := alloc.vec.Vec.deref levels
       let s8 := alloc.vec.Vec.deref names
-      let (reflexive, ck3) ←
+      let (checked, ck3) ←
         inductive.check_ctors { en := { ck2.en with locals := saved_locals } }
           ctors inds s6 s7 val s8
       let saved_locals1 ←
         alloc.vec.CloneVec.clone (BuiltinClone (Std.U32 × (Option Std.U32)))
           ck3.en.locals
       let (t4, s9) ← check.Checker.into_parts ck3
-      match reflexive with
+      match checked with
       | core.result.Result.Ok val1 =>
+        let (reflexive, shapes) := val1
         let (r1, input2) ←
           inductive.declare_constructors { input1 with t := t4, checks := s9 }
             ctors i1.params
@@ -33460,36 +33935,38 @@ def inductive.generate
             let (s13, _) ← core.mem.take nbe.Store.Insts.CoreDefaultDefault s12
             let v1 ← alloc.vec.CloneVec.clone core.clone.CloneU32 recps
             let ck7 ← check.Checker.new t8 e s13 v1
-            let s14 := alloc.vec.Vec.deref recps
-            let s15 := alloc.vec.Vec.deref levels
+            let s14 := alloc.vec.Vec.deref shapes
+            let s15 := alloc.vec.Vec.deref recps
+            let s16 := alloc.vec.Vec.deref levels
             let (generated, ck8) ←
-              inductive.recursor_declarations ck7 inds ctors recnames s14 s15 k
-                elim
-            let (t9, s16) ← check.Checker.into_parts ck8
+              inductive.recursor_declarations ck7 inds ctors s14 recnames s15
+                s16 k elim
+            let (t9, s17) ← check.Checker.into_parts ck8
             match generated with
             | core.result.Result.Ok val3 =>
-              let s17 := alloc.vec.Vec.deref val3
-              let v2 ← inductive.without_rules s17
-              let s18 := alloc.vec.Vec.deref v2
+              let s18 := alloc.vec.Vec.deref val3
+              let v2 ← inductive.without_rules s18
+              let s19 := alloc.vec.Vec.deref v2
               let (r2, input3) ←
                 inductive.declare
-                  { input2 with t := t9, env := e, checks := s16 } s18
+                  { input2 with t := t9, env := e, checks := s17 } s19
               match r2 with
               | core.result.Result.Ok _ =>
-                let s19 := alloc.vec.Vec.deref val3
-                let (r3, input4) ← inductive.check_computation_rules input3 s19
+                let s20 := alloc.vec.Vec.deref val3
+                let (r3, input4) ← inductive.check_computation_rules input3 s20
                 match r3 with
                 | core.result.Result.Ok _ =>
-                  let s20 := alloc.vec.Vec.deref val3
-                  let input5 ← inductive.install_rules input4 s20
-                  ok (core.result.Result.Ok (val3, recursive, val1), input5)
+                  let s21 := alloc.vec.Vec.deref val3
+                  let input5 ← inductive.install_rules input4 s21
+                  ok (core.result.Result.Ok (val3, recursive, reflexive),
+                    input5)
                 | core.result.Result.Err e1 =>
                   ok (core.result.Result.Err e1, input4)
               | core.result.Result.Err e1 =>
                 ok (core.result.Result.Err e1, input3)
             | core.result.Result.Err e1 =>
               ok (core.result.Result.Err e1,
-                { input2 with t := t9, env := e, checks := s16 })
+                { input2 with t := t9, env := e, checks := s17 })
           | core.result.Result.Err e =>
             ok (core.result.Result.Err e,
               { input2 with t := t6, checks := s12 })
@@ -33501,7 +33978,7 @@ def inductive.generate
     ok (core.result.Result.Err e, { input with t := t2, checks := s2 })
 
 /-- [leap_kernel::inductive::generate_nested]:
-    Source: 'src/inductive.rs', lines 2095:0-2133:1 -/
+    Source: 'src/inductive.rs', lines 2113:0-2151:1 -/
 def inductive.generate_nested
   (input : parse.Input) (inds : Slice inductive.Ind)
   (ctors : Slice inductive.Ctor) (recnames : Slice Std.U32)
@@ -33629,7 +34106,7 @@ def inductive.generate_nested
   | core.result.Result.Err e => ok (core.result.Result.Err e, input1)
 
 /-- [leap_kernel::inductive::check_supplied_rules]: loop 0:
-    Source: 'src/inductive.rs', lines 1578:4-1588:1 -/
+    Source: 'src/inductive.rs', lines 1596:4-1606:1 -/
 @[rust_loop]
 def inductive.check_supplied_rules_loop
   (iter : core.iter.adapters.zip.Zip (core.iter.adapters.zip.Zip
@@ -33669,7 +34146,7 @@ def inductive.check_supplied_rules_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::check_supplied_rules]:
-    Source: 'src/inductive.rs', lines 1572:0-1588:1 -/
+    Source: 'src/inductive.rs', lines 1590:0-1606:1 -/
 def inductive.check_supplied_rules
   (ck : check.Checker) (rhss : Slice Std.U32) (generated : Slice env.Rule)
   (same : Slice Bool) :
@@ -33691,7 +34168,7 @@ def inductive.check_supplied_rules
   inductive.check_supplied_rules_loop iter ck
 
 /-- [leap_kernel::inductive::check_supplied_recursor]:
-    Source: 'src/inductive.rs', lines 1549:0-1569:1 -/
+    Source: 'src/inductive.rs', lines 1567:0-1587:1 -/
 def inductive.check_supplied_recursor
   (ck : check.Checker) (ty_same : Bool) (actual_ty : Std.U32)
   (expected : env.Decl) (rhss : Slice Std.U32) (generated : Slice env.Rule)
@@ -33736,7 +34213,7 @@ def inductive.check_supplied_recursor
     | core.result.Result.Err e => ok (core.result.Result.Err e, ck1)
 
 /-- [leap_kernel::inductive::verify_rec::{impl core::ops::function::FnMut<(&'_0 bool,), bool> for leap_kernel::inductive::verify_rec::{closure#2}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1526:40-1526:52 -/
+    Source: 'src/inductive.rs', lines 1544:40-1544:52 -/
 def
   inductive.verify_rec.closure_2.Insts.CoreOpsFunctionFnMutTupleShared0BoolBool.call_mut
   (c : inductive.verify_rec.closure_2) (tupled_args : Bool) :
@@ -33745,7 +34222,7 @@ def
   ok (tupled_args, ())
 
 /-- [leap_kernel::inductive::verify_rec::{impl core::ops::function::FnOnce<(&'_0 bool,), bool> for leap_kernel::inductive::verify_rec::{closure#2}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 1526:40-1526:52 -/
+    Source: 'src/inductive.rs', lines 1544:40-1544:52 -/
 def
   inductive.verify_rec.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared0BoolBool.call_once
   (c : inductive.verify_rec.closure_2) (b : Bool) : Result Bool := do
@@ -33755,7 +34232,7 @@ def
   ok b1
 
 /-- Trait implementation: [leap_kernel::inductive::verify_rec::{impl core::ops::function::FnOnce<(&'_0 bool,), bool> for leap_kernel::inductive::verify_rec::{closure#2}<'_0>}]
-    Source: 'src/inductive.rs', lines 1526:40-1526:52 -/
+    Source: 'src/inductive.rs', lines 1544:40-1544:52 -/
 @[reducible]
 def
   inductive.verify_rec.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared0BoolBool
@@ -33765,7 +34242,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::verify_rec::{impl core::ops::function::FnMut<(&'_0 bool,), bool> for leap_kernel::inductive::verify_rec::{closure#2}<'_0>}]
-    Source: 'src/inductive.rs', lines 1526:40-1526:52 -/
+    Source: 'src/inductive.rs', lines 1544:40-1544:52 -/
 @[reducible]
 def
   inductive.verify_rec.closure_2.Insts.CoreOpsFunctionFnMutTupleShared0BoolBool
@@ -33913,7 +34390,7 @@ def inductive.params_within
   inductive.params_within_loop ps ret t seen
 
 /-- [leap_kernel::inductive::verify_rec::{impl core::ops::function::FnMut<(&'_0 leap_kernel::env::Rule,), bool> for leap_kernel::inductive::verify_rec::{closure#1}<'_0, '_1, '_2>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1475:21-1475:74 -/
+    Source: 'src/inductive.rs', lines 1493:21-1493:74 -/
 def
   inductive.verify_rec.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0RuleBool.call_mut
   (c : inductive.verify_rec.closure_1) (tupled_args : env.Rule) :
@@ -33925,7 +34402,7 @@ def
   ok (¬ b, c)
 
 /-- [leap_kernel::inductive::verify_rec::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::env::Rule,), bool> for leap_kernel::inductive::verify_rec::{closure#1}<'_0, '_1, '_2>}::call_once]:
-    Source: 'src/inductive.rs', lines 1475:21-1475:74 -/
+    Source: 'src/inductive.rs', lines 1493:21-1493:74 -/
 def
   inductive.verify_rec.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0RuleBool.call_once
   (c : inductive.verify_rec.closure_1) (r : env.Rule) : Result Bool := do
@@ -33935,7 +34412,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::inductive::verify_rec::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::env::Rule,), bool> for leap_kernel::inductive::verify_rec::{closure#1}<'_0, '_1, '_2>}]
-    Source: 'src/inductive.rs', lines 1475:21-1475:74 -/
+    Source: 'src/inductive.rs', lines 1493:21-1493:74 -/
 @[reducible]
 def
   inductive.verify_rec.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0RuleBool
@@ -33945,7 +34422,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::verify_rec::{impl core::ops::function::FnMut<(&'_0 leap_kernel::env::Rule,), bool> for leap_kernel::inductive::verify_rec::{closure#1}<'_0, '_1, '_2>}]
-    Source: 'src/inductive.rs', lines 1475:21-1475:74 -/
+    Source: 'src/inductive.rs', lines 1493:21-1493:74 -/
 @[reducible]
 def
   inductive.verify_rec.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0RuleBool
@@ -33957,7 +34434,7 @@ def
 }
 
 /-- [leap_kernel::inductive::verify_rec::{impl core::ops::function::FnMut<(&'_2 &'_0 leap_kernel::env::Decl,), bool> for leap_kernel::inductive::verify_rec::{closure}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1459:14-1459:41 -/
+    Source: 'src/inductive.rs', lines 1477:14-1477:41 -/
 def
   inductive.verify_rec.closure.Insts.CoreOpsFunctionFnMutTupleShared2Shared0DeclBool.call_mut
   (c : inductive.verify_rec.closure) (tupled_args : env.Decl) :
@@ -33966,7 +34443,7 @@ def
   ok (decide (tupled_args.name = c.d.name), c)
 
 /-- [leap_kernel::inductive::verify_rec::{impl core::ops::function::FnOnce<(&'_2 &'_0 leap_kernel::env::Decl,), bool> for leap_kernel::inductive::verify_rec::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 1459:14-1459:41 -/
+    Source: 'src/inductive.rs', lines 1477:14-1477:41 -/
 def
   inductive.verify_rec.closure.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0DeclBool.call_once
   (c : inductive.verify_rec.closure) (d : env.Decl) : Result Bool := do
@@ -33976,7 +34453,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::inductive::verify_rec::{impl core::ops::function::FnOnce<(&'_2 &'_0 leap_kernel::env::Decl,), bool> for leap_kernel::inductive::verify_rec::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1459:14-1459:41 -/
+    Source: 'src/inductive.rs', lines 1477:14-1477:41 -/
 @[reducible]
 def
   inductive.verify_rec.closure.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0DeclBool
@@ -33986,7 +34463,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::verify_rec::{impl core::ops::function::FnMut<(&'_2 &'_0 leap_kernel::env::Decl,), bool> for leap_kernel::inductive::verify_rec::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1459:14-1459:41 -/
+    Source: 'src/inductive.rs', lines 1477:14-1477:41 -/
 @[reducible]
 def
   inductive.verify_rec.closure.Insts.CoreOpsFunctionFnMutTupleShared2Shared0DeclBool
@@ -34123,7 +34600,7 @@ def inductive.same_term
 partial_fixpoint
 
 /-- [leap_kernel::inductive::verify_rec]: loop 1:
-    Source: 'src/inductive.rs', lines 1515:4-1517:5 -/
+    Source: 'src/inductive.rs', lines 1533:4-1535:5 -/
 @[rust_loop]
 def inductive.verify_rec_loop0_loop0
   (iter : core.slice.iter.Iter env.Rule) (i : parse.Input)
@@ -34143,7 +34620,7 @@ def inductive.verify_rec_loop0_loop0
 partial_fixpoint
 
 /-- [leap_kernel::inductive::verify_rec]: loop 2:
-    Source: 'src/inductive.rs', lines 1523:4-1525:5 -/
+    Source: 'src/inductive.rs', lines 1541:4-1543:5 -/
 @[rust_loop]
 def inductive.verify_rec_loop0_loop1
   (iter : core.ops.range.Range Std.Usize) (i : parse.Input)
@@ -34170,7 +34647,7 @@ def inductive.verify_rec_loop0_loop1
 partial_fixpoint
 
 /-- [leap_kernel::inductive::verify_rec]: loop 0:
-    Source: 'src/inductive.rs', lines 1505:4-1546:1 -/
+    Source: 'src/inductive.rs', lines 1523:4-1564:1 -/
 @[rust_loop]
 def inductive.verify_rec_loop0
   (iter : core.iter.adapters.zip.Zip (core.slice.iter.Iter env.Rule)
@@ -34280,7 +34757,7 @@ def inductive.verify_rec_loop0
 partial_fixpoint
 
 /-- [leap_kernel::inductive::verify_rec]:
-    Source: 'src/inductive.rs', lines 1453:0-1546:1 -/
+    Source: 'src/inductive.rs', lines 1471:0-1564:1 -/
 def inductive.verify_rec
   (input : parse.Input) (actual : inductive.Rec) (generated : Slice env.Decl)
   (names : Slice Std.U32) :
@@ -34415,7 +34892,7 @@ def inductive.verify_rec
         ok (core.result.Result.Err e1, input)
 
 /-- [leap_kernel::inductive::declare_supplied::{impl core::ops::function::FnMut<(&'_2 &'_0 leap_kernel::env::Decl,), bool> for leap_kernel::inductive::declare_supplied::{closure}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1438:46-1438:66 -/
+    Source: 'src/inductive.rs', lines 1456:46-1456:66 -/
 def
   inductive.declare_supplied.closure.Insts.CoreOpsFunctionFnMutTupleShared2Shared0DeclBool.call_mut
   (c : inductive.declare_supplied.closure) (tupled_args : env.Decl) :
@@ -34424,7 +34901,7 @@ def
   ok (decide (tupled_args.name = c), c)
 
 /-- [leap_kernel::inductive::declare_supplied::{impl core::ops::function::FnOnce<(&'_2 &'_0 leap_kernel::env::Decl,), bool> for leap_kernel::inductive::declare_supplied::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 1438:46-1438:66 -/
+    Source: 'src/inductive.rs', lines 1456:46-1456:66 -/
 def
   inductive.declare_supplied.closure.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0DeclBool.call_once
   (c : inductive.declare_supplied.closure) (d : env.Decl) : Result Bool := do
@@ -34434,7 +34911,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::inductive::declare_supplied::{impl core::ops::function::FnOnce<(&'_2 &'_0 leap_kernel::env::Decl,), bool> for leap_kernel::inductive::declare_supplied::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1438:46-1438:66 -/
+    Source: 'src/inductive.rs', lines 1456:46-1456:66 -/
 @[reducible]
 def
   inductive.declare_supplied.closure.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0DeclBool
@@ -34445,7 +34922,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::declare_supplied::{impl core::ops::function::FnMut<(&'_2 &'_0 leap_kernel::env::Decl,), bool> for leap_kernel::inductive::declare_supplied::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1438:46-1438:66 -/
+    Source: 'src/inductive.rs', lines 1456:46-1456:66 -/
 @[reducible]
 def
   inductive.declare_supplied.closure.Insts.CoreOpsFunctionFnMutTupleShared2Shared0DeclBool
@@ -34458,7 +34935,7 @@ def
 }
 
 /-- [leap_kernel::inductive::declare_supplied]: loop 0:
-    Source: 'src/inductive.rs', lines 1436:4-1445:5 -/
+    Source: 'src/inductive.rs', lines 1454:4-1463:5 -/
 @[rust_loop]
 def inductive.declare_supplied_loop
   (generated : Slice env.Decl) (iter : core.slice.iter.Iter inductive.Rec)
@@ -34491,7 +34968,7 @@ def inductive.declare_supplied_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::declare_supplied]:
-    Source: 'src/inductive.rs', lines 1435:0-1446:1 -/
+    Source: 'src/inductive.rs', lines 1453:0-1464:1 -/
 def inductive.declare_supplied
   (input : parse.Input) (recs : Slice inductive.Rec)
   (generated : Slice env.Decl) :
@@ -34503,7 +34980,7 @@ def inductive.declare_supplied
   inductive.declare_supplied_loop generated iter input
 
 /-- [leap_kernel::inductive::reject_omitted_reductions::{impl core::ops::function::FnMut<(&'_0 leap_kernel::env::Rule,), bool> for leap_kernel::inductive::reject_omitted_reductions::{closure}<'_0, '_1, '_2>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1427:28-1427:65 -/
+    Source: 'src/inductive.rs', lines 1445:28-1445:65 -/
 def
   inductive.reject_omitted_reductions.closure.Insts.CoreOpsFunctionFnMutTupleShared0RuleBool.call_mut
   (c : inductive.reject_omitted_reductions.closure) (tupled_args : env.Rule) :
@@ -34514,7 +34991,7 @@ def
   ok (b, c)
 
 /-- [leap_kernel::inductive::reject_omitted_reductions::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::env::Rule,), bool> for leap_kernel::inductive::reject_omitted_reductions::{closure}<'_0, '_1, '_2>}::call_once]:
-    Source: 'src/inductive.rs', lines 1427:28-1427:65 -/
+    Source: 'src/inductive.rs', lines 1445:28-1445:65 -/
 def
   inductive.reject_omitted_reductions.closure.Insts.CoreOpsFunctionFnOnceTupleShared0RuleBool.call_once
   (c : inductive.reject_omitted_reductions.closure) (r : env.Rule) :
@@ -34526,7 +35003,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::inductive::reject_omitted_reductions::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::env::Rule,), bool> for leap_kernel::inductive::reject_omitted_reductions::{closure}<'_0, '_1, '_2>}]
-    Source: 'src/inductive.rs', lines 1427:28-1427:65 -/
+    Source: 'src/inductive.rs', lines 1445:28-1445:65 -/
 @[reducible]
 def
   inductive.reject_omitted_reductions.closure.Insts.CoreOpsFunctionFnOnceTupleShared0RuleBool
@@ -34537,7 +35014,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::reject_omitted_reductions::{impl core::ops::function::FnMut<(&'_0 leap_kernel::env::Rule,), bool> for leap_kernel::inductive::reject_omitted_reductions::{closure}<'_0, '_1, '_2>}]
-    Source: 'src/inductive.rs', lines 1427:28-1427:65 -/
+    Source: 'src/inductive.rs', lines 1445:28-1445:65 -/
 @[reducible]
 def
   inductive.reject_omitted_reductions.closure.Insts.CoreOpsFunctionFnMutTupleShared0RuleBool
@@ -34550,7 +35027,7 @@ def
 }
 
 /-- [leap_kernel::inductive::reject_omitted_reductions]: loop 0:
-    Source: 'src/inductive.rs', lines 1423:18-1432:1 -/
+    Source: 'src/inductive.rs', lines 1441:18-1450:1 -/
 @[rust_loop]
 def inductive.reject_omitted_reductions_loop
   (omitted : Slice Std.U32) (iter : core.slice.iter.Iter inductive.Rec)
@@ -34581,7 +35058,7 @@ def inductive.reject_omitted_reductions_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::reject_omitted_reductions]:
-    Source: 'src/inductive.rs', lines 1422:0-1432:1 -/
+    Source: 'src/inductive.rs', lines 1440:0-1450:1 -/
 def inductive.reject_omitted_reductions
   (input : parse.Input) (recs : Slice inductive.Rec) (omitted : Slice Std.U32)
   :
@@ -34593,7 +35070,7 @@ def inductive.reject_omitted_reductions
   inductive.reject_omitted_reductions_loop omitted iter input
 
 /-- [leap_kernel::inductive::verify_recs::{closure#1}::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Rec,), bool> for leap_kernel::inductive::verify_recs::{closure#1}::{closure}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1406:37-1406:54 -/
+    Source: 'src/inductive.rs', lines 1424:37-1424:54 -/
 def
   inductive.verify_recs.closure_1.closure.Insts.CoreOpsFunctionFnMutTupleShared0RecBool.call_mut
   (c : inductive.verify_recs.closure_1.closure) (tupled_args : inductive.Rec) :
@@ -34602,7 +35079,7 @@ def
   ok (tupled_args.d.name != c, c)
 
 /-- [leap_kernel::inductive::verify_recs::{closure#1}::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Rec,), bool> for leap_kernel::inductive::verify_recs::{closure#1}::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 1406:37-1406:54 -/
+    Source: 'src/inductive.rs', lines 1424:37-1424:54 -/
 def
   inductive.verify_recs.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleShared0RecBool.call_once
   (c : inductive.verify_recs.closure_1.closure) (r : inductive.Rec) :
@@ -34614,7 +35091,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::inductive::verify_recs::{closure#1}::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Rec,), bool> for leap_kernel::inductive::verify_recs::{closure#1}::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1406:37-1406:54 -/
+    Source: 'src/inductive.rs', lines 1424:37-1424:54 -/
 @[reducible]
 def
   inductive.verify_recs.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleShared0RecBool
@@ -34625,7 +35102,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::verify_recs::{closure#1}::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Rec,), bool> for leap_kernel::inductive::verify_recs::{closure#1}::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1406:37-1406:54 -/
+    Source: 'src/inductive.rs', lines 1424:37-1424:54 -/
 @[reducible]
 def
   inductive.verify_recs.closure_1.closure.Insts.CoreOpsFunctionFnMutTupleShared0RecBool
@@ -34638,7 +35115,7 @@ def
 }
 
 /-- [leap_kernel::inductive::verify_recs::{impl core::ops::function::FnMut<(&'_1 u32,), bool> for leap_kernel::inductive::verify_recs::{closure#1}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1406:16-1406:55 -/
+    Source: 'src/inductive.rs', lines 1424:16-1424:55 -/
 def
   inductive.verify_recs.closure_1.Insts.CoreOpsFunctionFnMutTupleShared1U32Bool.call_mut
   (c : inductive.verify_recs.closure_1) (tupled_args : Std.U32) :
@@ -34652,7 +35129,7 @@ def
   ok (b, c)
 
 /-- [leap_kernel::inductive::verify_recs::{impl core::ops::function::FnOnce<(&'_1 u32,), bool> for leap_kernel::inductive::verify_recs::{closure#1}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 1406:16-1406:55 -/
+    Source: 'src/inductive.rs', lines 1424:16-1424:55 -/
 def
   inductive.verify_recs.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared1U32Bool.call_once
   (c : inductive.verify_recs.closure_1) (i : Std.U32) : Result Bool := do
@@ -34662,7 +35139,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::inductive::verify_recs::{impl core::ops::function::FnOnce<(&'_1 u32,), bool> for leap_kernel::inductive::verify_recs::{closure#1}<'_0>}]
-    Source: 'src/inductive.rs', lines 1406:16-1406:55 -/
+    Source: 'src/inductive.rs', lines 1424:16-1424:55 -/
 @[reducible]
 def
   inductive.verify_recs.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared1U32Bool
@@ -34672,7 +35149,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::verify_recs::{impl core::ops::function::FnMut<(&'_1 u32,), bool> for leap_kernel::inductive::verify_recs::{closure#1}<'_0>}]
-    Source: 'src/inductive.rs', lines 1406:16-1406:55 -/
+    Source: 'src/inductive.rs', lines 1424:16-1424:55 -/
 @[reducible]
 def
   inductive.verify_recs.closure_1.Insts.CoreOpsFunctionFnMutTupleShared1U32Bool
@@ -34684,7 +35161,7 @@ def
 }
 
 /-- [leap_kernel::inductive::verify_recs::{impl core::ops::function::FnMut<(&'_0 leap_kernel::env::Decl,), u32> for leap_kernel::inductive::verify_recs::{closure}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1405:13-1405:23 -/
+    Source: 'src/inductive.rs', lines 1423:13-1423:23 -/
 def
   inductive.verify_recs.closure.Insts.CoreOpsFunctionFnMutTupleShared0DeclU32.call_mut
   (c : inductive.verify_recs.closure) (tupled_args : env.Decl) :
@@ -34693,7 +35170,7 @@ def
   ok (tupled_args.name, ())
 
 /-- [leap_kernel::inductive::verify_recs::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::env::Decl,), u32> for leap_kernel::inductive::verify_recs::{closure}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 1405:13-1405:23 -/
+    Source: 'src/inductive.rs', lines 1423:13-1423:23 -/
 def
   inductive.verify_recs.closure.Insts.CoreOpsFunctionFnOnceTupleShared0DeclU32.call_once
   (c : inductive.verify_recs.closure) (d : env.Decl) : Result Std.U32 := do
@@ -34703,7 +35180,7 @@ def
   ok i
 
 /-- Trait implementation: [leap_kernel::inductive::verify_recs::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::env::Decl,), u32> for leap_kernel::inductive::verify_recs::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 1405:13-1405:23 -/
+    Source: 'src/inductive.rs', lines 1423:13-1423:23 -/
 @[reducible]
 def
   inductive.verify_recs.closure.Insts.CoreOpsFunctionFnOnceTupleShared0DeclU32
@@ -34714,7 +35191,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::verify_recs::{impl core::ops::function::FnMut<(&'_0 leap_kernel::env::Decl,), u32> for leap_kernel::inductive::verify_recs::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 1405:13-1405:23 -/
+    Source: 'src/inductive.rs', lines 1423:13-1423:23 -/
 @[reducible]
 def inductive.verify_recs.closure.Insts.CoreOpsFunctionFnMutTupleShared0DeclU32
   : core.ops.function.FnMut inductive.verify_recs.closure env.Decl Std.U32 := {
@@ -34725,7 +35202,7 @@ def inductive.verify_recs.closure.Insts.CoreOpsFunctionFnMutTupleShared0DeclU32
 }
 
 /-- [leap_kernel::inductive::verify_recs]: loop 0:
-    Source: 'src/inductive.rs', lines 1409:4-1411:5 -/
+    Source: 'src/inductive.rs', lines 1427:4-1429:5 -/
 @[rust_loop]
 def inductive.verify_recs_loop0
   (generated : Slice env.Decl) (names : Slice Std.U32)
@@ -34745,7 +35222,7 @@ def inductive.verify_recs_loop0
 partial_fixpoint
 
 /-- [leap_kernel::inductive::verify_recs]: loop 1:
-    Source: 'src/inductive.rs', lines 1417:4-1419:5 -/
+    Source: 'src/inductive.rs', lines 1435:4-1437:5 -/
 @[rust_loop]
 def inductive.verify_recs_loop1
   (iter : core.slice.iter.Iter Std.U32)
@@ -34763,7 +35240,7 @@ def inductive.verify_recs_loop1
 partial_fixpoint
 
 /-- [leap_kernel::inductive::verify_recs]:
-    Source: 'src/inductive.rs', lines 1400:0-1421:1 -/
+    Source: 'src/inductive.rs', lines 1418:0-1439:1 -/
 def inductive.verify_recs
   (input : parse.Input) (recs : Slice inductive.Rec)
   (generated : Slice env.Decl) (names : Slice Std.U32) :
@@ -35985,7 +36462,7 @@ def builtins.validate
   | Sum.inr p => ok p
 
 /-- [leap_kernel::inductive::validate_all]: loop 0:
-    Source: 'src/inductive.rs', lines 601:4-606:1 -/
+    Source: 'src/inductive.rs', lines 581:4-586:1 -/
 @[rust_loop]
 def inductive.validate_all_loop
   (iter : std.collections.hash.set.IntoIter Std.U32 alloc.alloc.Global)
@@ -36010,7 +36487,7 @@ def inductive.validate_all_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::validate_all]:
-    Source: 'src/inductive.rs', lines 600:0-606:1 -/
+    Source: 'src/inductive.rs', lines 580:0-586:1 -/
 def inductive.validate_all
   (input : parse.Input)
   (used : std.collections.hash.set.HashSet Std.U32 rustc_hash.FxBuildHasher
@@ -36023,7 +36500,7 @@ def inductive.validate_all
   inductive.validate_all_loop iter input
 
 /-- [leap_kernel::inductive::check_recursor_names::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ctor,), bool> for leap_kernel::inductive::check_recursor_names::{closure}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 592:32-592:50 -/
+    Source: 'src/inductive.rs', lines 572:32-572:50 -/
 def
   inductive.check_recursor_names.closure.Insts.CoreOpsFunctionFnMutTupleShared0CtorBool.call_mut
   (c : inductive.check_recursor_names.closure) (tupled_args : inductive.Ctor) :
@@ -36032,7 +36509,7 @@ def
   ok (decide (tupled_args.d.name = c), c)
 
 /-- [leap_kernel::inductive::check_recursor_names::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ctor,), bool> for leap_kernel::inductive::check_recursor_names::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 592:32-592:50 -/
+    Source: 'src/inductive.rs', lines 572:32-572:50 -/
 def
   inductive.check_recursor_names.closure.Insts.CoreOpsFunctionFnOnceTupleShared0CtorBool.call_once
   (c : inductive.check_recursor_names.closure) (c1 : inductive.Ctor) :
@@ -36044,7 +36521,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::inductive::check_recursor_names::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ctor,), bool> for leap_kernel::inductive::check_recursor_names::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 592:32-592:50 -/
+    Source: 'src/inductive.rs', lines 572:32-572:50 -/
 @[reducible]
 def
   inductive.check_recursor_names.closure.Insts.CoreOpsFunctionFnOnceTupleShared0CtorBool
@@ -36055,7 +36532,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::check_recursor_names::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ctor,), bool> for leap_kernel::inductive::check_recursor_names::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 592:32-592:50 -/
+    Source: 'src/inductive.rs', lines 572:32-572:50 -/
 @[reducible]
 def
   inductive.check_recursor_names.closure.Insts.CoreOpsFunctionFnMutTupleShared0CtorBool
@@ -36068,7 +36545,7 @@ def
 }
 
 /-- [leap_kernel::inductive::check_recursor_names]: loop 0:
-    Source: 'src/inductive.rs', lines 589:4-598:1 -/
+    Source: 'src/inductive.rs', lines 569:4-578:1 -/
 @[rust_loop]
 def inductive.check_recursor_names_loop
   (names : Slice Std.U32) (ctors : Slice inductive.Ctor)
@@ -36118,7 +36595,7 @@ def inductive.check_recursor_names_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::check_recursor_names]:
-    Source: 'src/inductive.rs', lines 583:0-598:1 -/
+    Source: 'src/inductive.rs', lines 563:0-578:1 -/
 def inductive.check_recursor_names
   (input : parse.Input) (recnames : Slice Std.U32) (names : Slice Std.U32)
   (ctors : Slice inductive.Ctor) :
@@ -36130,7 +36607,7 @@ def inductive.check_recursor_names
   inductive.check_recursor_names_loop names ctors iter input
 
 /-- [leap_kernel::inductive::reserved_recursor_names]: loop 0:
-    Source: 'src/inductive.rs', lines 578:4-580:5 -/
+    Source: 'src/inductive.rs', lines 558:4-560:5 -/
 @[rust_loop]
 def inductive.reserved_recursor_names_loop
   (iter : core.slice.iter.Iter Std.U32) (input : parse.Input)
@@ -36148,7 +36625,7 @@ def inductive.reserved_recursor_names_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::reserved_recursor_names]:
-    Source: 'src/inductive.rs', lines 576:0-582:1 -/
+    Source: 'src/inductive.rs', lines 556:0-562:1 -/
 def inductive.reserved_recursor_names
   (input : parse.Input) (names : Slice Std.U32) :
   Result ((alloc.vec.Vec Std.U32) × parse.Input)
@@ -36195,7 +36672,7 @@ def env.Environment.has_root
   env.Environment.has_root_loop root self n
 
 /-- [leap_kernel::inductive::reject_nested_names]: loop 0:
-    Source: 'src/inductive.rs', lines 651:4-673:1 -/
+    Source: 'src/inductive.rs', lines 631:4-653:1 -/
 @[rust_loop]
 def inductive.reject_nested_names_loop
   (todo : alloc.vec.Vec Std.U32) (input : parse.Input)
@@ -36282,7 +36759,7 @@ def inductive.reject_nested_names_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::reject_nested_names]:
-    Source: 'src/inductive.rs', lines 648:0-673:1 -/
+    Source: 'src/inductive.rs', lines 628:0-653:1 -/
 def inductive.reject_nested_names
   (input : parse.Input) (e : Std.U32) :
   Result (core.result.Result Unit error_ast.Error)
@@ -36297,7 +36774,7 @@ def inductive.reject_nested_names
   inductive.reject_nested_names_loop ret input seen
 
 /-- [leap_kernel::inductive::reject_block_nested_names::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ctor,), u32> for leap_kernel::inductive::reject_block_nested_names::{closure#1}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 569:32-569:42 -/
+    Source: 'src/inductive.rs', lines 549:32-549:42 -/
 def
   inductive.reject_block_nested_names.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0CtorU32.call_mut
   (c : inductive.reject_block_nested_names.closure_1)
@@ -36307,7 +36784,7 @@ def
   ok (tupled_args.d.ty, ())
 
 /-- [leap_kernel::inductive::reject_block_nested_names::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ctor,), u32> for leap_kernel::inductive::reject_block_nested_names::{closure#1}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 569:32-569:42 -/
+    Source: 'src/inductive.rs', lines 549:32-549:42 -/
 def
   inductive.reject_block_nested_names.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0CtorU32.call_once
   (c : inductive.reject_block_nested_names.closure_1) (c1 : inductive.Ctor) :
@@ -36319,7 +36796,7 @@ def
   ok i
 
 /-- Trait implementation: [leap_kernel::inductive::reject_block_nested_names::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ctor,), u32> for leap_kernel::inductive::reject_block_nested_names::{closure#1}<'_0>}]
-    Source: 'src/inductive.rs', lines 569:32-569:42 -/
+    Source: 'src/inductive.rs', lines 549:32-549:42 -/
 @[reducible]
 def
   inductive.reject_block_nested_names.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0CtorU32
@@ -36330,7 +36807,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::reject_block_nested_names::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ctor,), u32> for leap_kernel::inductive::reject_block_nested_names::{closure#1}<'_0>}]
-    Source: 'src/inductive.rs', lines 569:32-569:42 -/
+    Source: 'src/inductive.rs', lines 549:32-549:42 -/
 @[reducible]
 def
   inductive.reject_block_nested_names.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0CtorU32
@@ -36343,7 +36820,7 @@ def
 }
 
 /-- [leap_kernel::inductive::reject_block_nested_names::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::reject_block_nested_names::{closure}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 568:13-568:23 -/
+    Source: 'src/inductive.rs', lines 548:13-548:23 -/
 def
   inductive.reject_block_nested_names.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32.call_mut
   (c : inductive.reject_block_nested_names.closure)
@@ -36353,7 +36830,7 @@ def
   ok (tupled_args.d.ty, ())
 
 /-- [leap_kernel::inductive::reject_block_nested_names::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::reject_block_nested_names::{closure}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 568:13-568:23 -/
+    Source: 'src/inductive.rs', lines 548:13-548:23 -/
 def
   inductive.reject_block_nested_names.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndU32.call_once
   (c : inductive.reject_block_nested_names.closure) (i : inductive.Ind) :
@@ -36365,7 +36842,7 @@ def
   ok i1
 
 /-- Trait implementation: [leap_kernel::inductive::reject_block_nested_names::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::reject_block_nested_names::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 568:13-568:23 -/
+    Source: 'src/inductive.rs', lines 548:13-548:23 -/
 @[reducible]
 def
   inductive.reject_block_nested_names.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndU32
@@ -36376,7 +36853,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::reject_block_nested_names::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::reject_block_nested_names::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 568:13-568:23 -/
+    Source: 'src/inductive.rs', lines 548:13-548:23 -/
 @[reducible]
 def
   inductive.reject_block_nested_names.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32
@@ -36389,7 +36866,7 @@ def
 }
 
 /-- [leap_kernel::inductive::reject_block_nested_names]: loop 0:
-    Source: 'src/inductive.rs', lines 566:13-574:1 -/
+    Source: 'src/inductive.rs', lines 546:13-554:1 -/
 @[rust_loop]
 def inductive.reject_block_nested_names_loop
   (iter : core.iter.adapters.chain.Chain (core.iter.adapters.map.Map
@@ -36419,7 +36896,7 @@ def inductive.reject_block_nested_names_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::reject_block_nested_names]:
-    Source: 'src/inductive.rs', lines 565:0-574:1 -/
+    Source: 'src/inductive.rs', lines 545:0-554:1 -/
 def inductive.reject_block_nested_names
   (input : parse.Input) (inds : Slice inductive.Ind)
   (ctors : Slice inductive.Ctor) :
@@ -36631,7 +37108,7 @@ def inductive.uniform
 partial_fixpoint
 
 /-- [leap_kernel::inductive::check_ctor_params]: loop 0:
-    Source: 'src/inductive.rs', lines 557:4-564:1 -/
+    Source: 'src/inductive.rs', lines 537:4-544:1 -/
 @[rust_loop]
 def inductive.check_ctor_params_loop
   (ps : Slice Std.U32) (names : Slice Std.U32) (levels : Slice Std.U32)
@@ -36682,7 +37159,7 @@ def inductive.check_ctor_params_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::check_ctor_params]:
-    Source: 'src/inductive.rs', lines 548:0-564:1 -/
+    Source: 'src/inductive.rs', lines 528:0-544:1 -/
 def inductive.check_ctor_params
   (input : parse.Input) (ctors : Slice inductive.Ctor) (ps : Slice Std.U32)
   (np : Std.Usize) (names : Slice Std.U32) (levels : Slice Std.U32) :
@@ -36697,7 +37174,7 @@ def inductive.check_ctor_params
   inductive.check_ctor_params_loop ps names levels iter input np seen
 
 /-- [leap_kernel::inductive::check_ind_metadata]: loop 0:
-    Source: 'src/inductive.rs', lines 535:4-547:1 -/
+    Source: 'src/inductive.rs', lines 515:4-527:1 -/
 @[rust_loop]
 def inductive.check_ind_metadata_loop
   (ps : Slice Std.U32) (names : Slice Std.U32)
@@ -36749,7 +37226,7 @@ def inductive.check_ind_metadata_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::check_ind_metadata]:
-    Source: 'src/inductive.rs', lines 534:0-547:1 -/
+    Source: 'src/inductive.rs', lines 514:0-527:1 -/
 def inductive.check_ind_metadata
   (inds : Slice inductive.Ind) (np : Std.Usize) (ps : Slice Std.U32)
   (names : Slice Std.U32) :
@@ -36761,7 +37238,7 @@ def inductive.check_ind_metadata
   inductive.check_ind_metadata_loop ps names iter np
 
 /-- [leap_kernel::inductive::reserve_names::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Rec,), u32> for leap_kernel::inductive::reserve_names::{closure#2}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 526:31-526:43 -/
+    Source: 'src/inductive.rs', lines 506:31-506:43 -/
 def
   inductive.reserve_names.closure_2.Insts.CoreOpsFunctionFnMutTupleShared0RecU32.call_mut
   (c : inductive.reserve_names.closure_2) (tupled_args : inductive.Rec) :
@@ -36770,7 +37247,7 @@ def
   ok (tupled_args.d.name, ())
 
 /-- [leap_kernel::inductive::reserve_names::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Rec,), u32> for leap_kernel::inductive::reserve_names::{closure#2}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 526:31-526:43 -/
+    Source: 'src/inductive.rs', lines 506:31-506:43 -/
 def
   inductive.reserve_names.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared0RecU32.call_once
   (c : inductive.reserve_names.closure_2) (r : inductive.Rec) :
@@ -36782,7 +37259,7 @@ def
   ok i
 
 /-- Trait implementation: [leap_kernel::inductive::reserve_names::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Rec,), u32> for leap_kernel::inductive::reserve_names::{closure#2}<'_0>}]
-    Source: 'src/inductive.rs', lines 526:31-526:43 -/
+    Source: 'src/inductive.rs', lines 506:31-506:43 -/
 @[reducible]
 def
   inductive.reserve_names.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared0RecU32
@@ -36793,7 +37270,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::reserve_names::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Rec,), u32> for leap_kernel::inductive::reserve_names::{closure#2}<'_0>}]
-    Source: 'src/inductive.rs', lines 526:31-526:43 -/
+    Source: 'src/inductive.rs', lines 506:31-506:43 -/
 @[reducible]
 def
   inductive.reserve_names.closure_2.Insts.CoreOpsFunctionFnMutTupleShared0RecU32
@@ -36806,7 +37283,7 @@ def
 }
 
 /-- [leap_kernel::inductive::reserve_names::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ctor,), u32> for leap_kernel::inductive::reserve_names::{closure#1}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 525:32-525:44 -/
+    Source: 'src/inductive.rs', lines 505:32-505:44 -/
 def
   inductive.reserve_names.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0CtorU32.call_mut
   (c : inductive.reserve_names.closure_1) (tupled_args : inductive.Ctor) :
@@ -36815,7 +37292,7 @@ def
   ok (tupled_args.d.name, ())
 
 /-- [leap_kernel::inductive::reserve_names::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ctor,), u32> for leap_kernel::inductive::reserve_names::{closure#1}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 525:32-525:44 -/
+    Source: 'src/inductive.rs', lines 505:32-505:44 -/
 def
   inductive.reserve_names.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0CtorU32.call_once
   (c : inductive.reserve_names.closure_1) (c1 : inductive.Ctor) :
@@ -36827,7 +37304,7 @@ def
   ok i
 
 /-- Trait implementation: [leap_kernel::inductive::reserve_names::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ctor,), u32> for leap_kernel::inductive::reserve_names::{closure#1}<'_0>}]
-    Source: 'src/inductive.rs', lines 525:32-525:44 -/
+    Source: 'src/inductive.rs', lines 505:32-505:44 -/
 @[reducible]
 def
   inductive.reserve_names.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0CtorU32
@@ -36838,7 +37315,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::reserve_names::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ctor,), u32> for leap_kernel::inductive::reserve_names::{closure#1}<'_0>}]
-    Source: 'src/inductive.rs', lines 525:32-525:44 -/
+    Source: 'src/inductive.rs', lines 505:32-505:44 -/
 @[reducible]
 def
   inductive.reserve_names.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0CtorU32
@@ -36851,7 +37328,7 @@ def
 }
 
 /-- [leap_kernel::inductive::reserve_names::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::reserve_names::{closure}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 524:13-524:25 -/
+    Source: 'src/inductive.rs', lines 504:13-504:25 -/
 def
   inductive.reserve_names.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32.call_mut
   (c : inductive.reserve_names.closure) (tupled_args : inductive.Ind) :
@@ -36860,7 +37337,7 @@ def
   ok (tupled_args.d.name, ())
 
 /-- [leap_kernel::inductive::reserve_names::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::reserve_names::{closure}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 524:13-524:25 -/
+    Source: 'src/inductive.rs', lines 504:13-504:25 -/
 def
   inductive.reserve_names.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndU32.call_once
   (c : inductive.reserve_names.closure) (i : inductive.Ind) :
@@ -36872,7 +37349,7 @@ def
   ok i1
 
 /-- Trait implementation: [leap_kernel::inductive::reserve_names::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::reserve_names::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 524:13-524:25 -/
+    Source: 'src/inductive.rs', lines 504:13-504:25 -/
 @[reducible]
 def
   inductive.reserve_names.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndU32
@@ -36883,7 +37360,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::reserve_names::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::reserve_names::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 524:13-524:25 -/
+    Source: 'src/inductive.rs', lines 504:13-504:25 -/
 @[reducible]
 def
   inductive.reserve_names.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32
@@ -36896,7 +37373,7 @@ def
 }
 
 /-- [leap_kernel::inductive::reserve_names]: loop 0:
-    Source: 'src/inductive.rs', lines 522:4-533:1 -/
+    Source: 'src/inductive.rs', lines 502:4-513:1 -/
 @[rust_loop]
 def inductive.reserve_names_loop
   (iter : core.iter.adapters.chain.Chain (core.iter.adapters.chain.Chain
@@ -36955,7 +37432,7 @@ def inductive.reserve_names_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::reserve_names]:
-    Source: 'src/inductive.rs', lines 515:0-533:1 -/
+    Source: 'src/inductive.rs', lines 495:0-513:1 -/
 def inductive.reserve_names
   (input : parse.Input) (inds : Slice inductive.Ind)
   (ctors : Slice inductive.Ctor) (recs : Slice inductive.Rec) :
@@ -37008,7 +37485,7 @@ def inductive.reserve_names
   inductive.reserve_names_loop iter input used
 
 /-- [leap_kernel::inductive::check_block::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::check_block::{closure}<'_0, '_1, '_2>}::call_mut]:
-    Source: 'src/inductive.rs', lines 413:31-413:87 -/
+    Source: 'src/inductive.rs', lines 393:31-393:87 -/
 def
   inductive.check_block.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndBool.call_mut
   (c : inductive.check_block.closure) (tupled_args : inductive.Ind) :
@@ -37020,7 +37497,7 @@ def
   else ok (tupled_args.reflexive != b1, c)
 
 /-- [leap_kernel::inductive::check_block::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::check_block::{closure}<'_0, '_1, '_2>}::call_once]:
-    Source: 'src/inductive.rs', lines 413:31-413:87 -/
+    Source: 'src/inductive.rs', lines 393:31-393:87 -/
 def
   inductive.check_block.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndBool.call_once
   (c : inductive.check_block.closure) (i : inductive.Ind) : Result Bool := do
@@ -37030,7 +37507,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::inductive::check_block::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::check_block::{closure}<'_0, '_1, '_2>}]
-    Source: 'src/inductive.rs', lines 413:31-413:87 -/
+    Source: 'src/inductive.rs', lines 393:31-393:87 -/
 @[reducible]
 def
   inductive.check_block.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndBool
@@ -37041,7 +37518,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::check_block::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::check_block::{closure}<'_0, '_1, '_2>}]
-    Source: 'src/inductive.rs', lines 413:31-413:87 -/
+    Source: 'src/inductive.rs', lines 393:31-393:87 -/
 @[reducible]
 def inductive.check_block.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndBool
   : core.ops.function.FnMut inductive.check_block.closure inductive.Ind Bool
@@ -37053,7 +37530,7 @@ def inductive.check_block.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndBool
 }
 
 /-- [leap_kernel::inductive::check_block]: loop 0:
-    Source: 'src/inductive.rs', lines 419:12-421:13 -/
+    Source: 'src/inductive.rs', lines 399:12-401:13 -/
 @[rust_loop]
 def inductive.check_block_loop
   (iter : core.slice.iter.Iter env.Decl)
@@ -37075,7 +37552,7 @@ def inductive.check_block_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::check_block]:
-    Source: 'src/inductive.rs', lines 387:0-426:1 -/
+    Source: 'src/inductive.rs', lines 367:0-406:1 -/
 def inductive.check_block
   (input : parse.Input) (inds : alloc.vec.Vec inductive.Ind)
   (ctors : alloc.vec.Vec inductive.Ctor) (header : inductive.BlockHeader)
@@ -37192,7 +37669,7 @@ def inductive.check_block
   | Sum.inr p => ok p
 
 /-- [leap_kernel::inductive::ctor_position::{impl core::ops::function::FnMut<(&'_0 u32,), bool> for leap_kernel::inductive::ctor_position::{closure}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 503:26-503:44 -/
+    Source: 'src/inductive.rs', lines 483:26-483:44 -/
 def
   inductive.ctor_position.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut
   (c : inductive.ctor_position.closure) (tupled_args : Std.U32) :
@@ -37201,7 +37678,7 @@ def
   ok (decide (tupled_args = c.d.name), c)
 
 /-- [leap_kernel::inductive::ctor_position::{impl core::ops::function::FnOnce<(&'_0 u32,), bool> for leap_kernel::inductive::ctor_position::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 503:26-503:44 -/
+    Source: 'src/inductive.rs', lines 483:26-483:44 -/
 def
   inductive.ctor_position.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U32Bool.call_once
   (c : inductive.ctor_position.closure) (i : Std.U32) : Result Bool := do
@@ -37211,7 +37688,7 @@ def
   ok b
 
 /-- Trait implementation: [leap_kernel::inductive::ctor_position::{impl core::ops::function::FnOnce<(&'_0 u32,), bool> for leap_kernel::inductive::ctor_position::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 503:26-503:44 -/
+    Source: 'src/inductive.rs', lines 483:26-483:44 -/
 @[reducible]
 def
   inductive.ctor_position.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U32Bool
@@ -37221,7 +37698,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::ctor_position::{impl core::ops::function::FnMut<(&'_0 u32,), bool> for leap_kernel::inductive::ctor_position::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 503:26-503:44 -/
+    Source: 'src/inductive.rs', lines 483:26-483:44 -/
 @[reducible]
 def
   inductive.ctor_position.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool
@@ -37233,7 +37710,7 @@ def
 }
 
 /-- [leap_kernel::inductive::ctor_position]:
-    Source: 'src/inductive.rs', lines 502:0-504:1 -/
+    Source: 'src/inductive.rs', lines 482:0-484:1 -/
 def inductive.ctor_position
   (order : Slice Std.U32) (c : inductive.Ctor) :
   Result (Option Std.Usize)
@@ -37246,7 +37723,7 @@ def inductive.ctor_position
   ok o
 
 /-- [leap_kernel::inductive::all_ordered]: loop 0:
-    Source: 'src/inductive.rs', lines 507:13-513:1 -/
+    Source: 'src/inductive.rs', lines 487:13-493:1 -/
 @[rust_loop]
 def inductive.all_ordered_loop
   (order : Slice Std.U32) (iter : core.slice.iter.Iter inductive.Ctor) :
@@ -37264,7 +37741,7 @@ def inductive.all_ordered_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::all_ordered]:
-    Source: 'src/inductive.rs', lines 506:0-513:1 -/
+    Source: 'src/inductive.rs', lines 486:0-493:1 -/
 def inductive.all_ordered
   (order : Slice Std.U32) (ctors : Slice inductive.Ctor) : Result Bool := do
   let iter ←
@@ -37273,7 +37750,7 @@ def inductive.all_ordered
   inductive.all_ordered_loop order iter
 
 /-- [leap_kernel::inductive::ctor_order]: loop 0:
-    Source: 'src/inductive.rs', lines 497:4-499:5 -/
+    Source: 'src/inductive.rs', lines 477:4-479:5 -/
 @[rust_loop]
 def inductive.ctor_order_loop
   (iter : core.slice.iter.Iter inductive.Ind) (order : alloc.vec.Vec Std.U32) :
@@ -37289,7 +37766,7 @@ def inductive.ctor_order_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::ctor_order]:
-    Source: 'src/inductive.rs', lines 495:0-501:1 -/
+    Source: 'src/inductive.rs', lines 475:0-481:1 -/
 def inductive.ctor_order
   (inds : Slice inductive.Ind) : Result (alloc.vec.Vec Std.U32) := do
   let iter ←
@@ -37298,7 +37775,7 @@ def inductive.ctor_order
   inductive.ctor_order_loop iter (alloc.vec.Vec.new Std.U32)
 
 /-- [leap_kernel::inductive::ordered_ctors::{impl core::ops::function::FnMut<(&'_1 leap_kernel::inductive::Ctor,), core::option::Option<usize>> for leap_kernel::inductive::ordered_ctors::{closure}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 342:22-342:50 -/
+    Source: 'src/inductive.rs', lines 322:22-322:50 -/
 def
   inductive.ordered_ctors.closure.Insts.CoreOpsFunctionFnMutTupleShared1CtorOptionUsize.call_mut
   (c : inductive.ordered_ctors.closure) (tupled_args : inductive.Ctor) :
@@ -37309,7 +37786,7 @@ def
   ok (o, c)
 
 /-- [leap_kernel::inductive::ordered_ctors::{impl core::ops::function::FnOnce<(&'_1 leap_kernel::inductive::Ctor,), core::option::Option<usize>> for leap_kernel::inductive::ordered_ctors::{closure}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 342:22-342:50 -/
+    Source: 'src/inductive.rs', lines 322:22-322:50 -/
 def
   inductive.ordered_ctors.closure.Insts.CoreOpsFunctionFnOnceTupleShared1CtorOptionUsize.call_once
   (c : inductive.ordered_ctors.closure) (c1 : inductive.Ctor) :
@@ -37321,7 +37798,7 @@ def
   ok o
 
 /-- Trait implementation: [leap_kernel::inductive::ordered_ctors::{impl core::ops::function::FnOnce<(&'_1 leap_kernel::inductive::Ctor,), core::option::Option<usize>> for leap_kernel::inductive::ordered_ctors::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 342:22-342:50 -/
+    Source: 'src/inductive.rs', lines 322:22-322:50 -/
 @[reducible]
 def
   inductive.ordered_ctors.closure.Insts.CoreOpsFunctionFnOnceTupleShared1CtorOptionUsize
@@ -37332,7 +37809,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::ordered_ctors::{impl core::ops::function::FnMut<(&'_1 leap_kernel::inductive::Ctor,), core::option::Option<usize>> for leap_kernel::inductive::ordered_ctors::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 342:22-342:50 -/
+    Source: 'src/inductive.rs', lines 322:22-322:50 -/
 @[reducible]
 def
   inductive.ordered_ctors.closure.Insts.CoreOpsFunctionFnMutTupleShared1CtorOptionUsize
@@ -37345,7 +37822,7 @@ def
 }
 
 /-- [leap_kernel::inductive::ordered_ctors]:
-    Source: 'src/inductive.rs', lines 336:0-344:1 -/
+    Source: 'src/inductive.rs', lines 316:0-324:1 -/
 def inductive.ordered_ctors
   (inds : Slice inductive.Ind) (ctors : alloc.vec.Vec inductive.Ctor) :
   Result (core.result.Result (alloc.vec.Vec inductive.Ctor) error_ast.Error)
@@ -37381,7 +37858,7 @@ def inductive.ordered_ctors
       ok (core.result.Result.Err e)
 
 /-- [leap_kernel::inductive::block_header::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::block_header::{closure}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 325:32-325:44 -/
+    Source: 'src/inductive.rs', lines 305:32-305:44 -/
 def
   inductive.block_header.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32.call_mut
   (c : inductive.block_header.closure) (tupled_args : inductive.Ind) :
@@ -37390,7 +37867,7 @@ def
   ok (tupled_args.d.name, ())
 
 /-- [leap_kernel::inductive::block_header::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::block_header::{closure}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 325:32-325:44 -/
+    Source: 'src/inductive.rs', lines 305:32-305:44 -/
 def
   inductive.block_header.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndU32.call_once
   (c : inductive.block_header.closure) (i : inductive.Ind) :
@@ -37402,7 +37879,7 @@ def
   ok i1
 
 /-- Trait implementation: [leap_kernel::inductive::block_header::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::block_header::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 325:32-325:44 -/
+    Source: 'src/inductive.rs', lines 305:32-305:44 -/
 @[reducible]
 def
   inductive.block_header.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndU32
@@ -37413,7 +37890,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::block_header::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::block_header::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 325:32-325:44 -/
+    Source: 'src/inductive.rs', lines 305:32-305:44 -/
 @[reducible]
 def inductive.block_header.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32
   : core.ops.function.FnMut inductive.block_header.closure inductive.Ind
@@ -37425,7 +37902,7 @@ def inductive.block_header.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32
 }
 
 /-- [leap_kernel::inductive::block_header]:
-    Source: 'src/inductive.rs', lines 321:0-335:1 -/
+    Source: 'src/inductive.rs', lines 301:0-315:1 -/
 def inductive.block_header
   (input : parse.Input) (inds : Slice inductive.Ind) :
   Result ((core.result.Result inductive.BlockHeader error_ast.Error) ×
@@ -37460,7 +37937,7 @@ def inductive.block_header
       { input with t })
 
 /-- [leap_kernel::inductive::add]:
-    Source: 'src/inductive.rs', lines 297:0-309:1
+    Source: 'src/inductive.rs', lines 277:0-289:1
     Visibility: public -/
 def inductive.add
   (input : parse.Input) (v : json.Value) :
@@ -39134,7 +39611,7 @@ def declaration.identical.hints_equal
     | _ => ok false
 
 /-- [leap_kernel::declaration::{leap_kernel::declaration::QuotientKind}::as_str]:
-    Source: 'src/declaration.rs', lines 49:4-56:5 -/
+    Source: 'src/declaration.rs', lines 51:4-58:5 -/
 def declaration.QuotientKind.as_str
   (self : declaration.QuotientKind) : Result Str := do
   match self with
@@ -39852,7 +40329,7 @@ def declaration.identical.Input.identical_redeclaration
         ok (core.result.Result.Err e)
 
 /-- [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::Signature}::clone]:
-    Source: 'src/declaration.rs', lines 26:9-26:14
+    Source: 'src/declaration.rs', lines 28:9-28:14
     Visibility: public -/
 def declaration.Signature.Insts.CoreCloneClone.clone
   (self : declaration.Signature) : Result declaration.Signature := do
@@ -39862,7 +40339,7 @@ def declaration.Signature.Insts.CoreCloneClone.clone
   ok { «name» := i, params := v, ty := i1 }
 
 /-- Trait implementation: [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::Signature}]
-    Source: 'src/declaration.rs', lines 26:9-26:14 -/
+    Source: 'src/declaration.rs', lines 28:9-28:14 -/
 @[reducible]
 def declaration.Signature.Insts.CoreCloneClone : core.clone.Clone
   declaration.Signature := {
@@ -39870,7 +40347,7 @@ def declaration.Signature.Insts.CoreCloneClone : core.clone.Clone
 }
 
 /-- [leap_kernel::declaration::{impl core::fmt::Debug for leap_kernel::declaration::Signature}::fmt]:
-    Source: 'src/declaration.rs', lines 26:16-26:21
+    Source: 'src/declaration.rs', lines 28:16-28:21
     Visibility: public -/
 def declaration.Signature.Insts.CoreFmtDebug.fmt
   (self : declaration.Signature) (f : core.fmt.Formatter) :
@@ -39883,7 +40360,7 @@ def declaration.Signature.Insts.CoreFmtDebug.fmt
     "name") dyn (toStr "params") dyn1 (toStr "ty") dyn2
 
 /-- Trait implementation: [leap_kernel::declaration::{impl core::fmt::Debug for leap_kernel::declaration::Signature}]
-    Source: 'src/declaration.rs', lines 26:16-26:21 -/
+    Source: 'src/declaration.rs', lines 28:16-28:21 -/
 @[reducible]
 def declaration.Signature.Insts.CoreFmtDebug : core.fmt.Debug
   declaration.Signature := {
@@ -39891,14 +40368,14 @@ def declaration.Signature.Insts.CoreFmtDebug : core.fmt.Debug
 }
 
 /-- [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::Safety}::clone]:
-    Source: 'src/declaration.rs', lines 34:9-34:14
+    Source: 'src/declaration.rs', lines 36:9-36:14
     Visibility: public -/
 def declaration.Safety.Insts.CoreCloneClone.clone
   (self : declaration.Safety) : Result declaration.Safety := do
   ok self
 
 /-- Trait implementation: [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::Safety}]
-    Source: 'src/declaration.rs', lines 34:9-34:14 -/
+    Source: 'src/declaration.rs', lines 36:9-36:14 -/
 @[reducible]
 def declaration.Safety.Insts.CoreCloneClone : core.clone.Clone
   declaration.Safety := {
@@ -39906,7 +40383,7 @@ def declaration.Safety.Insts.CoreCloneClone : core.clone.Clone
 }
 
 /-- Trait implementation: [leap_kernel::declaration::{impl core::marker::Copy for leap_kernel::declaration::Safety}]
-    Source: 'src/declaration.rs', lines 34:16-34:20 -/
+    Source: 'src/declaration.rs', lines 36:16-36:20 -/
 @[reducible]
 def declaration.Safety.Insts.CoreMarkerCopy : core.marker.Copy
   declaration.Safety := {
@@ -39914,7 +40391,7 @@ def declaration.Safety.Insts.CoreMarkerCopy : core.marker.Copy
 }
 
 /-- [leap_kernel::declaration::{impl core::fmt::Debug for leap_kernel::declaration::Safety}::fmt]:
-    Source: 'src/declaration.rs', lines 34:22-34:27
+    Source: 'src/declaration.rs', lines 36:22-36:27
     Visibility: public -/
 def declaration.Safety.Insts.CoreFmtDebug.fmt
   (self : declaration.Safety) (f : core.fmt.Formatter) :
@@ -39928,7 +40405,7 @@ def declaration.Safety.Insts.CoreFmtDebug.fmt
     core.fmt.Formatter.write_str f (toStr "Partial")
 
 /-- Trait implementation: [leap_kernel::declaration::{impl core::fmt::Debug for leap_kernel::declaration::Safety}]
-    Source: 'src/declaration.rs', lines 34:22-34:27 -/
+    Source: 'src/declaration.rs', lines 36:22-36:27 -/
 @[reducible]
 def declaration.Safety.Insts.CoreFmtDebug : core.fmt.Debug declaration.Safety
   := {
@@ -39936,14 +40413,14 @@ def declaration.Safety.Insts.CoreFmtDebug : core.fmt.Debug declaration.Safety
 }
 
 /-- [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::QuotientKind}::clone]:
-    Source: 'src/declaration.rs', lines 41:9-41:14
+    Source: 'src/declaration.rs', lines 43:9-43:14
     Visibility: public -/
 def declaration.QuotientKind.Insts.CoreCloneClone.clone
   (self : declaration.QuotientKind) : Result declaration.QuotientKind := do
   ok self
 
 /-- Trait implementation: [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::QuotientKind}]
-    Source: 'src/declaration.rs', lines 41:9-41:14 -/
+    Source: 'src/declaration.rs', lines 43:9-43:14 -/
 @[reducible]
 def declaration.QuotientKind.Insts.CoreCloneClone : core.clone.Clone
   declaration.QuotientKind := {
@@ -39951,7 +40428,7 @@ def declaration.QuotientKind.Insts.CoreCloneClone : core.clone.Clone
 }
 
 /-- Trait implementation: [leap_kernel::declaration::{impl core::marker::Copy for leap_kernel::declaration::QuotientKind}]
-    Source: 'src/declaration.rs', lines 41:16-41:20 -/
+    Source: 'src/declaration.rs', lines 43:16-43:20 -/
 @[reducible]
 def declaration.QuotientKind.Insts.CoreMarkerCopy : core.marker.Copy
   declaration.QuotientKind := {
@@ -39959,7 +40436,7 @@ def declaration.QuotientKind.Insts.CoreMarkerCopy : core.marker.Copy
 }
 
 /-- [leap_kernel::declaration::{impl core::fmt::Debug for leap_kernel::declaration::QuotientKind}::fmt]:
-    Source: 'src/declaration.rs', lines 41:22-41:27
+    Source: 'src/declaration.rs', lines 43:22-43:27
     Visibility: public -/
 def declaration.QuotientKind.Insts.CoreFmtDebug.fmt
   (self : declaration.QuotientKind) (f : core.fmt.Formatter) :
@@ -39976,7 +40453,7 @@ def declaration.QuotientKind.Insts.CoreFmtDebug.fmt
     core.fmt.Formatter.write_str f (toStr "Induction")
 
 /-- Trait implementation: [leap_kernel::declaration::{impl core::fmt::Debug for leap_kernel::declaration::QuotientKind}]
-    Source: 'src/declaration.rs', lines 41:22-41:27 -/
+    Source: 'src/declaration.rs', lines 43:22-43:27 -/
 @[reducible]
 def declaration.QuotientKind.Insts.CoreFmtDebug : core.fmt.Debug
   declaration.QuotientKind := {
@@ -39984,7 +40461,7 @@ def declaration.QuotientKind.Insts.CoreFmtDebug : core.fmt.Debug
 }
 
 /-- [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::Constructor}::clone]:
-    Source: 'src/declaration.rs', lines 78:9-78:14
+    Source: 'src/declaration.rs', lines 80:9-80:14
     Visibility: public -/
 def declaration.Constructor.Insts.CoreCloneClone.clone
   (self : declaration.Constructor) : Result declaration.Constructor := do
@@ -39994,7 +40471,7 @@ def declaration.Constructor.Insts.CoreCloneClone.clone
   ok { signature := s, fields := i, unsafe_ := b }
 
 /-- Trait implementation: [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::Constructor}]
-    Source: 'src/declaration.rs', lines 78:9-78:14 -/
+    Source: 'src/declaration.rs', lines 80:9-80:14 -/
 @[reducible]
 def declaration.Constructor.Insts.CoreCloneClone : core.clone.Clone
   declaration.Constructor := {
@@ -40002,7 +40479,7 @@ def declaration.Constructor.Insts.CoreCloneClone : core.clone.Clone
 }
 
 /-- [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::Inductive}::clone]:
-    Source: 'src/declaration.rs', lines 70:9-70:14
+    Source: 'src/declaration.rs', lines 72:9-72:14
     Visibility: public -/
 def declaration.Inductive.Insts.CoreCloneClone.clone
   (self : declaration.Inductive) : Result declaration.Inductive := do
@@ -40015,7 +40492,7 @@ def declaration.Inductive.Insts.CoreCloneClone.clone
   ok { signature := s, indices := i, constructors := v, unsafe_ := b }
 
 /-- Trait implementation: [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::Inductive}]
-    Source: 'src/declaration.rs', lines 70:9-70:14 -/
+    Source: 'src/declaration.rs', lines 72:9-72:14 -/
 @[reducible]
 def declaration.Inductive.Insts.CoreCloneClone : core.clone.Clone
   declaration.Inductive := {
@@ -40023,7 +40500,7 @@ def declaration.Inductive.Insts.CoreCloneClone : core.clone.Clone
 }
 
 /-- [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::InductiveBlock}::clone]:
-    Source: 'src/declaration.rs', lines 61:9-61:14
+    Source: 'src/declaration.rs', lines 63:9-63:14
     Visibility: public -/
 def declaration.InductiveBlock.Insts.CoreCloneClone.clone
   (self : declaration.InductiveBlock) : Result declaration.InductiveBlock := do
@@ -40034,7 +40511,7 @@ def declaration.InductiveBlock.Insts.CoreCloneClone.clone
   ok { params := i, types := v }
 
 /-- Trait implementation: [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::InductiveBlock}]
-    Source: 'src/declaration.rs', lines 61:9-61:14 -/
+    Source: 'src/declaration.rs', lines 63:9-63:14 -/
 @[reducible]
 def declaration.InductiveBlock.Insts.CoreCloneClone : core.clone.Clone
   declaration.InductiveBlock := {
@@ -40042,7 +40519,7 @@ def declaration.InductiveBlock.Insts.CoreCloneClone : core.clone.Clone
 }
 
 /-- [leap_kernel::declaration::{impl core::fmt::Debug for leap_kernel::declaration::Constructor}::fmt]:
-    Source: 'src/declaration.rs', lines 78:16-78:21
+    Source: 'src/declaration.rs', lines 80:16-80:21
     Visibility: public -/
 def declaration.Constructor.Insts.CoreFmtDebug.fmt
   (self : declaration.Constructor) (f : core.fmt.Formatter) :
@@ -40055,7 +40532,7 @@ def declaration.Constructor.Insts.CoreFmtDebug.fmt
     "signature") dyn (toStr "fields") dyn1 (toStr "unsafe_") dyn2
 
 /-- Trait implementation: [leap_kernel::declaration::{impl core::fmt::Debug for leap_kernel::declaration::Constructor}]
-    Source: 'src/declaration.rs', lines 78:16-78:21 -/
+    Source: 'src/declaration.rs', lines 80:16-80:21 -/
 @[reducible]
 def declaration.Constructor.Insts.CoreFmtDebug : core.fmt.Debug
   declaration.Constructor := {
@@ -40063,7 +40540,7 @@ def declaration.Constructor.Insts.CoreFmtDebug : core.fmt.Debug
 }
 
 /-- [leap_kernel::declaration::{impl core::fmt::Debug for leap_kernel::declaration::Inductive}::fmt]:
-    Source: 'src/declaration.rs', lines 70:16-70:21
+    Source: 'src/declaration.rs', lines 72:16-72:21
     Visibility: public -/
 def declaration.Inductive.Insts.CoreFmtDebug.fmt
   (self : declaration.Inductive) (f : core.fmt.Formatter) :
@@ -40080,7 +40557,7 @@ def declaration.Inductive.Insts.CoreFmtDebug.fmt
     "unsafe_") dyn3
 
 /-- Trait implementation: [leap_kernel::declaration::{impl core::fmt::Debug for leap_kernel::declaration::Inductive}]
-    Source: 'src/declaration.rs', lines 70:16-70:21 -/
+    Source: 'src/declaration.rs', lines 72:16-72:21 -/
 @[reducible]
 def declaration.Inductive.Insts.CoreFmtDebug : core.fmt.Debug
   declaration.Inductive := {
@@ -40088,7 +40565,7 @@ def declaration.Inductive.Insts.CoreFmtDebug : core.fmt.Debug
 }
 
 /-- [leap_kernel::declaration::{impl core::fmt::Debug for leap_kernel::declaration::InductiveBlock}::fmt]:
-    Source: 'src/declaration.rs', lines 61:16-61:21
+    Source: 'src/declaration.rs', lines 63:16-63:21
     Visibility: public -/
 def declaration.InductiveBlock.Insts.CoreFmtDebug.fmt
   (self : declaration.InductiveBlock) (f : core.fmt.Formatter) :
@@ -40102,7 +40579,7 @@ def declaration.InductiveBlock.Insts.CoreFmtDebug.fmt
     (toStr "params") dyn (toStr "types") dyn1
 
 /-- Trait implementation: [leap_kernel::declaration::{impl core::fmt::Debug for leap_kernel::declaration::InductiveBlock}]
-    Source: 'src/declaration.rs', lines 61:16-61:21 -/
+    Source: 'src/declaration.rs', lines 63:16-63:21 -/
 @[reducible]
 def declaration.InductiveBlock.Insts.CoreFmtDebug : core.fmt.Debug
   declaration.InductiveBlock := {
@@ -40110,7 +40587,7 @@ def declaration.InductiveBlock.Insts.CoreFmtDebug : core.fmt.Debug
 }
 
 /-- [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::Declaration}::clone]:
-    Source: 'src/declaration.rs', lines 88:9-88:14
+    Source: 'src/declaration.rs', lines 90:9-90:14
     Visibility: public -/
 def declaration.Declaration.Insts.CoreCloneClone.clone
   (self : declaration.Declaration) : Result declaration.Declaration := do
@@ -40143,7 +40620,7 @@ def declaration.Declaration.Insts.CoreCloneClone.clone
     ok (declaration.Declaration.Quotient s qk)
 
 /-- Trait implementation: [leap_kernel::declaration::{impl core::clone::Clone for leap_kernel::declaration::Declaration}]
-    Source: 'src/declaration.rs', lines 88:9-88:14 -/
+    Source: 'src/declaration.rs', lines 90:9-90:14 -/
 @[reducible]
 def declaration.Declaration.Insts.CoreCloneClone : core.clone.Clone
   declaration.Declaration := {
@@ -40172,7 +40649,7 @@ def env.Hints.Insts.CoreFmtDebug : core.fmt.Debug env.Hints := {
 }
 
 /-- [leap_kernel::declaration::{impl core::fmt::Debug for leap_kernel::declaration::Declaration}::fmt]:
-    Source: 'src/declaration.rs', lines 88:16-88:21
+    Source: 'src/declaration.rs', lines 90:16-90:21
     Visibility: public -/
 def declaration.Declaration.Insts.CoreFmtDebug.fmt
   (self : declaration.Declaration) (f : core.fmt.Formatter) :
@@ -40223,7 +40700,7 @@ def declaration.Declaration.Insts.CoreFmtDebug.fmt
       "signature") __self_01 (toStr "kind") __self_11
 
 /-- Trait implementation: [leap_kernel::declaration::{impl core::fmt::Debug for leap_kernel::declaration::Declaration}]
-    Source: 'src/declaration.rs', lines 88:16-88:21 -/
+    Source: 'src/declaration.rs', lines 90:16-90:21 -/
 @[reducible]
 def declaration.Declaration.Insts.CoreFmtDebug : core.fmt.Debug
   declaration.Declaration := {
@@ -40231,7 +40708,7 @@ def declaration.Declaration.Insts.CoreFmtDebug : core.fmt.Debug
 }
 
 /-- [leap_kernel::declaration::{leap_kernel::parse::Input}::valid_expr]:
-    Source: 'src/declaration.rs', lines 151:4-158:5 -/
+    Source: 'src/declaration.rs', lines 153:4-160:5 -/
 def declaration.Input.valid_expr
   (self : parse.Input) (expr : Std.U32) :
   Result (core.result.Result Unit error_ast.Error)
@@ -40261,7 +40738,7 @@ def declaration.Input.valid_expr
     else ok (core.result.Result.Ok ())
 
 /-- [leap_kernel::declaration::{leap_kernel::parse::Input}::valid_name]:
-    Source: 'src/declaration.rs', lines 145:4-150:5 -/
+    Source: 'src/declaration.rs', lines 147:4-152:5 -/
 def declaration.Input.valid_name
   (self : parse.Input) («name» : Std.U32) :
   Result (core.result.Result Unit error_ast.Error)
@@ -40279,7 +40756,7 @@ def declaration.Input.valid_name
   else ok (core.result.Result.Ok ())
 
 /-- [leap_kernel::declaration::{leap_kernel::declaration::Signature}::into_decl]: loop 0:
-    Source: 'src/declaration.rs', lines 125:8-141:5 -/
+    Source: 'src/declaration.rs', lines 127:8-143:5 -/
 @[rust_loop]
 def declaration.Signature.into_decl_loop
   (iter : core.slice.iter.Iter Std.U32) (s : declaration.Signature)
@@ -40314,7 +40791,7 @@ def declaration.Signature.into_decl_loop
 partial_fixpoint
 
 /-- [leap_kernel::declaration::{leap_kernel::declaration::Signature}::into_decl]:
-    Source: 'src/declaration.rs', lines 117:4-141:5 -/
+    Source: 'src/declaration.rs', lines 119:4-143:5 -/
 def declaration.Signature.into_decl
   (self : declaration.Signature) (input : parse.Input) (kind : env.Kind)
   (unsafe_ : Bool) («partial» : Bool) :
@@ -40346,7 +40823,7 @@ def declaration.Signature.into_decl
   | core.result.Result.Err e => ok (core.result.Result.Err e)
 
 /-- [leap_kernel::inductive::add_typed::{impl core::ops::function::FnOnce<(core::num::error::TryFromIntError,), &'_0 str> for leap_kernel::inductive::add_typed::{closure#2}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 372:53-372:80 -/
+    Source: 'src/inductive.rs', lines 352:53-352:80 -/
 def
   inductive.add_typed.closure_2.Insts.CoreOpsFunctionFnOnceTupleTryFromIntErrorShared0Str.call_once
   (c : inductive.add_typed.closure_2)
@@ -40356,7 +40833,7 @@ def
   ok (toStr "too many constructors")
 
 /-- Trait implementation: [leap_kernel::inductive::add_typed::{impl core::ops::function::FnOnce<(core::num::error::TryFromIntError,), &'_0 str> for leap_kernel::inductive::add_typed::{closure#2}<'_0>}]
-    Source: 'src/inductive.rs', lines 372:53-372:80 -/
+    Source: 'src/inductive.rs', lines 352:53-352:80 -/
 @[reducible]
 def
   inductive.add_typed.closure_2.Insts.CoreOpsFunctionFnOnceTupleTryFromIntErrorShared0Str
@@ -40367,7 +40844,7 @@ def
 }
 
 /-- [leap_kernel::inductive::add_typed::{impl core::ops::function::FnMut<(&'_0 leap_kernel::declaration::Constructor,), u32> for leap_kernel::inductive::add_typed::{closure#1}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 359:51-359:71 -/
+    Source: 'src/inductive.rs', lines 339:51-339:71 -/
 def
   inductive.add_typed.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0ConstructorU32.call_mut
   (c : inductive.add_typed.closure_1) (tupled_args : declaration.Constructor) :
@@ -40376,7 +40853,7 @@ def
   ok (tupled_args.signature.name, ())
 
 /-- [leap_kernel::inductive::add_typed::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::declaration::Constructor,), u32> for leap_kernel::inductive::add_typed::{closure#1}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 359:51-359:71 -/
+    Source: 'src/inductive.rs', lines 339:51-339:71 -/
 def
   inductive.add_typed.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0ConstructorU32.call_once
   (c : inductive.add_typed.closure_1) (c1 : declaration.Constructor) :
@@ -40388,7 +40865,7 @@ def
   ok i
 
 /-- Trait implementation: [leap_kernel::inductive::add_typed::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::declaration::Constructor,), u32> for leap_kernel::inductive::add_typed::{closure#1}<'_0>}]
-    Source: 'src/inductive.rs', lines 359:51-359:71 -/
+    Source: 'src/inductive.rs', lines 339:51-339:71 -/
 @[reducible]
 def
   inductive.add_typed.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0ConstructorU32
@@ -40399,7 +40876,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::add_typed::{impl core::ops::function::FnMut<(&'_0 leap_kernel::declaration::Constructor,), u32> for leap_kernel::inductive::add_typed::{closure#1}<'_0>}]
-    Source: 'src/inductive.rs', lines 359:51-359:71 -/
+    Source: 'src/inductive.rs', lines 339:51-339:71 -/
 @[reducible]
 def
   inductive.add_typed.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0ConstructorU32
@@ -40412,7 +40889,7 @@ def
 }
 
 /-- [leap_kernel::inductive::add_typed::{impl core::ops::function::FnMut<(&'_0 leap_kernel::declaration::Inductive,), u32> for leap_kernel::inductive::add_typed::{closure}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 353:13-353:33 -/
+    Source: 'src/inductive.rs', lines 333:13-333:33 -/
 def
   inductive.add_typed.closure.Insts.CoreOpsFunctionFnMutTupleShared0InductiveU32.call_mut
   (c : inductive.add_typed.closure) (tupled_args : declaration.Inductive) :
@@ -40421,7 +40898,7 @@ def
   ok (tupled_args.signature.name, ())
 
 /-- [leap_kernel::inductive::add_typed::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::declaration::Inductive,), u32> for leap_kernel::inductive::add_typed::{closure}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 353:13-353:33 -/
+    Source: 'src/inductive.rs', lines 333:13-333:33 -/
 def
   inductive.add_typed.closure.Insts.CoreOpsFunctionFnOnceTupleShared0InductiveU32.call_once
   (c : inductive.add_typed.closure) (i : declaration.Inductive) :
@@ -40433,7 +40910,7 @@ def
   ok i1
 
 /-- Trait implementation: [leap_kernel::inductive::add_typed::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::declaration::Inductive,), u32> for leap_kernel::inductive::add_typed::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 353:13-353:33 -/
+    Source: 'src/inductive.rs', lines 333:13-333:33 -/
 @[reducible]
 def
   inductive.add_typed.closure.Insts.CoreOpsFunctionFnOnceTupleShared0InductiveU32
@@ -40444,7 +40921,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::add_typed::{impl core::ops::function::FnMut<(&'_0 leap_kernel::declaration::Inductive,), u32> for leap_kernel::inductive::add_typed::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 353:13-353:33 -/
+    Source: 'src/inductive.rs', lines 333:13-333:33 -/
 @[reducible]
 def
   inductive.add_typed.closure.Insts.CoreOpsFunctionFnMutTupleShared0InductiveU32
@@ -40457,7 +40934,7 @@ def
 }
 
 /-- [leap_kernel::inductive::add_typed]: loop 1:
-    Source: 'src/inductive.rs', lines 357:4-382:5 -/
+    Source: 'src/inductive.rs', lines 337:4-362:5 -/
 @[rust_loop]
 def inductive.add_typed_loop0_loop0
   (iter : core.iter.adapters.enumerate.Enumerate (alloc.vec.into_iter.IntoIter
@@ -40518,7 +40995,7 @@ def inductive.add_typed_loop0_loop0
 partial_fixpoint
 
 /-- [leap_kernel::inductive::add_typed]: loop 0:
-    Source: 'src/inductive.rs', lines 357:4-386:1 -/
+    Source: 'src/inductive.rs', lines 337:4-366:1 -/
 @[rust_loop]
 def inductive.add_typed_loop0
   (iter : alloc.vec.into_iter.IntoIter declaration.Inductive) (i : parse.Input)
@@ -40593,7 +41070,7 @@ def inductive.add_typed_loop0
 partial_fixpoint
 
 /-- [leap_kernel::inductive::add_typed]:
-    Source: 'src/inductive.rs', lines 345:0-386:1 -/
+    Source: 'src/inductive.rs', lines 325:0-366:1 -/
 def inductive.add_typed
   (input : parse.Input) (block : declaration.InductiveBlock) :
   Result ((core.result.Result Unit error_ast.Error) × parse.Input)
@@ -40617,7 +41094,7 @@ def inductive.add_typed
     (alloc.vec.Vec.new inductive.Ind) (alloc.vec.Vec.new inductive.Ctor)
 
 /-- [leap_kernel::declaration::{leap_kernel::parse::Input}::declare_inner]:
-    Source: 'src/declaration.rs', lines 171:4-220:5 -/
+    Source: 'src/declaration.rs', lines 176:4-225:5 -/
 def declaration.Input.declare_inner
   (self : parse.Input) (declaration1 : declaration.Declaration) :
   Result ((core.result.Result Unit error_ast.Error) × parse.Input)
@@ -40708,7 +41185,7 @@ def declaration.Input.declare_inner
   | core.result.Result.Err e => ok (core.result.Result.Err e, self)
 
 /-- [leap_kernel::declaration::{leap_kernel::parse::Input}::declare]:
-    Source: 'src/declaration.rs', lines 166:4-170:5
+    Source: 'src/declaration.rs', lines 171:4-175:5
     Visibility: public -/
 def declaration.Input.declare
   (self : parse.Input) (declaration1 : declaration.Declaration) :
@@ -43294,7 +43771,7 @@ def term.Terms.reserve
   ok { self with scope := { self.scope with nodes := a, «meta» := a1 } }
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::flush]:
-    Source: 'src/parse.rs', lines 852:4-856:5
+    Source: 'src/parse.rs', lines 952:4-956:5
     Visibility: public -/
 def parse.Input.flush
   (self : parse.Input) :
@@ -43370,7 +43847,7 @@ def parse.IndexMap.next
   | none => ok none
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::name_list]: loop 0:
-    Source: 'src/parse.rs', lines 756:8-762:9 -/
+    Source: 'src/parse.rs', lines 856:8-862:9 -/
 @[rust_loop]
 def parse.Input.name_list_loop
   (c : ingest.Exact) (self : parse.Input) (names : alloc.vec.Vec Std.U32) :
@@ -43399,7 +43876,7 @@ def parse.Input.name_list_loop
 partial_fixpoint
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::name_list]:
-    Source: 'src/parse.rs', lines 751:4-763:5 -/
+    Source: 'src/parse.rs', lines 851:4-863:5 -/
 def parse.Input.name_list
   (self : parse.Input) (c : ingest.Exact) :
   Result ((Option (alloc.vec.Vec Std.U32)) × ingest.Exact)
@@ -43412,7 +43889,7 @@ def parse.Input.name_list
   else parse.Input.name_list_loop c1 self (alloc.vec.Vec.new Std.U32)
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::fast_declaration]:
-    Source: 'src/parse.rs', lines 697:4-749:5 -/
+    Source: 'src/parse.rs', lines 797:4-849:5 -/
 def parse.Input.fast_declaration
   (self : parse.Input) (rest : Slice Std.U8) :
   Result (Option (env.Decl × Std.U32 × Bool × Std.Usize))
@@ -45380,26 +45857,26 @@ def
     ok (r2, (line_no, i3, d1), back, back1, back2)
 
 /-- [leap_kernel::parse::STACK_BYTES]
-    Source: 'src/parse.rs', lines 927:0-927:39
+    Source: 'src/parse.rs', lines 1027:0-1027:39
     Visibility: public -/
 @[global_simps, irreducible]
 def parse.STACK_BYTES : Result Std.Usize := 1#usize <<< 30#i32
 
 /-- [leap_kernel::parse::STORE_BYTES]
-    Source: 'src/parse.rs', lines 930:0-930:37 -/
+    Source: 'src/parse.rs', lines 1030:0-1030:37 -/
 @[global_simps, irreducible]
 def parse.STORE_BYTES : Result Std.Usize := 256#usize <<< 20#i32
 
 /-- [leap_kernel::parse::MIN_RUN]
-    Source: 'src/parse.rs', lines 935:0-935:26 -/
+    Source: 'src/parse.rs', lines 1035:0-1035:26 -/
 @[global_simps, irreducible] def parse.MIN_RUN : Std.Usize := 16#usize
 
 /-- [leap_kernel::parse::MAX_RUN]
-    Source: 'src/parse.rs', lines 936:0-936:28 -/
+    Source: 'src/parse.rs', lines 1036:0-1036:28 -/
 @[global_simps, irreducible] def parse.MAX_RUN : Std.Usize := 4096#usize
 
 /-- [leap_kernel::parse::check_job]:
-    Source: 'src/parse.rs', lines 989:0-999:1 -/
+    Source: 'src/parse.rs', lines 1089:0-1099:1 -/
 def parse.check_job
   (t : term.Terms) (env1 : env.Environment) (store : nbe.Store)
   (job : parse.Job) :
@@ -45412,7 +45889,7 @@ def parse.check_job
   | core.result.Result.Err _ => ok (t1, store, r)
 
 /-- [leap_kernel::parse::check_jobs]: loop 0:
-    Source: 'src/parse.rs', lines 971:15-987:1 -/
+    Source: 'src/parse.rs', lines 1071:15-1087:1 -/
 @[rust_loop]
 def parse.check_jobs_loop
   (iter : core.slice.iter.Iter parse.Job) (t : term.Terms)
@@ -45466,7 +45943,7 @@ def parse.check_jobs_loop
 partial_fixpoint
 
 /-- [leap_kernel::parse::check_jobs]:
-    Source: 'src/parse.rs', lines 964:0-987:1 -/
+    Source: 'src/parse.rs', lines 1064:0-1087:1 -/
 def parse.check_jobs
   (t : term.Terms) (env1 : env.Environment) (store : nbe.Store)
   (jobs : Slice parse.Job) (base : (Std.Usize × Std.Usize)) :
@@ -45478,7 +45955,7 @@ def parse.check_jobs
   parse.check_jobs_loop iter t env1 store base
 
 /-- [leap_kernel::parse::check_run]:
-    Source: 'src/parse.rs', lines 949:0-960:1 -/
+    Source: 'src/parse.rs', lines 1049:0-1060:1 -/
 def parse.check_run
   (t : term.Terms) (env1 : env.Environment) (store : nbe.Store)
   (jobs : Slice parse.Job) (base : (Std.Usize × Std.Usize)) :

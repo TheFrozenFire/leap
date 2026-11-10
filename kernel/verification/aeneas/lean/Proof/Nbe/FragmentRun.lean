@@ -163,17 +163,17 @@ theorem ProvT.interp (hR : ReadingMatches W R) (hfr : ∀ i l, Δ.locals i = som
           have hX' : ValDenotes W R Δ θs (.neutral (.rigid k A₀) ([] ++ [.app A])) X := hX
           have hY' : ValDenotes W R Δ θ (.neutral (.rigid k' A₀') ([] ++ [.app A'])) Y := hY
           cases hx.1 with
-          | rigid htx hcax hnlx =>
+          | rigid htx hltx hcax hnlx =>
             cases hy.1 with
-            | rigid hty hcay hnly =>
+            | rigid hty hlty hcay hnly =>
               rcases hX'.snoc_inv with ⟨a₁, F₁, A₁, he₁, hF₁, hA₁, rfl⟩ | ⟨_, _, _, he₁, -⟩
               · rcases hY'.snoc_inv with ⟨a₂, F₂, A₂, he₂, hF₂, hA₂, rfl⟩ | ⟨_, _, _, he₂, -⟩
                 · cases he₁
                   cases he₂
                   have hGx : ValComplete W (.rigidVar k A₀) :=
-                    ⟨.rigid htx (by simp) (by simp), by simp [CVal.rigidVar, CVal.IsLamType]⟩
+                    ⟨.rigid htx hltx (by simp) (by simp), by simp [CVal.rigidVar, CVal.IsLamType]⟩
                   have hGy : ValComplete W (.rigidVar k' A₀') :=
-                    ⟨.rigid hty (by simp) (by simp), by simp [CVal.rigidVar, CVal.IsLamType]⟩
+                    ⟨.rigid hty hlty (by simp) (by simp), by simp [CVal.rigidVar, CVal.IsLamType]⟩
                   rw [(ih _ _ _ hmf hGc hG'c).1.1 hGx hGy _ _ hF₁ hF₂,
                     hargs.1 ⟨hcax _ (by simp), hnlx _ (by simp)⟩ ⟨hcay _ (by simp), hnly _ (by simp)⟩ _ _ hA₁ hA₂]
                 · cases he₂

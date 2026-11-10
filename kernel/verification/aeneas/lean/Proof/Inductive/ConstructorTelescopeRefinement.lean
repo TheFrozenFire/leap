@@ -15,16 +15,16 @@ set_option maxHeartbeats 2000000
 def ConstructorTelescopeStep
     (valid : inductive.check_ctor.closure → List ConLeche.Expr → check.Checker → Prop)
     (initialTerms : term.Terms) (environment : env.Environment) (assignment : U32 → Option ConLeche.Expr) : Prop :=
-  ∀ before next values accumulated domainHandle domain terms type handle after next' back backFlag,
+  ∀ before next values accumulated domainHandle domain terms type handle after next' back back1 back2 back3,
     valid next accumulated before → before.en.env = environment →
     ReadingExtends initialTerms before.en.t environment environment →
     Terms.StoreInvariant before.en.t environment assignment →
     List.Forall₂ (ExprReads before.en.t environment assignment) values.val accumulated →
     ExprReads before.en.t environment assignment domainHandle type →
     term.Terms.subst_many before.en.t domainHandle values.deref = ok (domain, terms) →
-    inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut9CheckerUsizeU32ResultOptionU32Error.call_mut
+    inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut11CheckerUsizeU32ResultOptionU32Error.call_mut
       next ({en := {before.en with t := terms}}, alloc.vec.Vec.len values, domain) =
-        ok (.Ok (some handle), after, next', back, backFlag) →
+        ok (.Ok (some handle), after, next', back, back1, back2, back3) →
     after.en.env = environment ∧ Terms.StoreInvariant after.en.t environment assignment ∧
     ReadingExtends before.en.t after.en.t environment environment ∧
     ∃ value, ExprReads after.en.t environment assignment handle value ∧
@@ -35,24 +35,26 @@ theorem constructor_telescope_loop_refines
     (valid : inductive.check_ctor.closure → List ConLeche.Expr → check.Checker → Prop)
     (environment : env.Environment) (assignment : U32 → Option ConLeche.Expr)
     {initialTerms : term.Terms} (step : ConstructorTelescopeStep valid initialTerms environment assignment) :
-    ∀ back backFlag before next values body out rest after closure finalBack finalBackFlag accumulated source,
+    ∀ back back1 back2 back3 before next values body out rest after closure final final1 final2 final3 accumulated
+      source,
       before.en.env = environment → valid next accumulated before →
       ReadingExtends initialTerms before.en.t environment environment →
       Terms.StoreInvariant before.en.t environment assignment →
       ExprReads before.en.t environment assignment body source →
       List.Forall₂ (ExprReads before.en.t environment assignment) values.val accumulated →
-      check.Checker.telescope01check_ctorclosure_loop back backFlag before next values body =
-        ok (.Ok (out, rest), after, closure, finalBack, finalBackFlag) →
+      check.Checker.telescope01check_ctorclosure_loop back back1 back2 back3 before next values body =
+        ok (.Ok (out, rest), after, closure, final, final1, final2, final3) →
       after.en.env = environment ∧ Terms.StoreInvariant after.en.t environment assignment ∧
       ReadingExtends before.en.t after.en.t environment environment ∧
       ∃ suffix result, TelescopeOpened (fun _ _ value => value.isSome = true) accumulated source suffix result ∧
         List.Forall₂ (ExprReads after.en.t environment assignment) out.val (accumulated ++ suffix) ∧
         ExprReads after.en.t environment assignment rest result := by
   partial_induct check.Checker.telescope01check_ctorclosure_loop
-  intro rec ih back backFlag before next values body out rest after closure finalBack finalBackFlag accumulated source envEq nextValid initialGrowth hw input inputs h
+  intro rec ih back back1 back2 back3 before next values body out rest after closure final final1 final2 final3
+    accumulated source envEq nextValid initialGrowth hw input inputs h
   have inputs' : List.Forall₂ (ExprReads before.en.t environment assignment) values.deref.val accumulated := by
     simpa only [alloc.vec.Vec.deref, Slice.from_val] using inputs
-  rcases next with ⟨np, params, level, inds, levels, recursiveFields, names, flag⟩
+  rcases next with ⟨np, params, opened, result, inds, levels, recursiveFields, names, flag, shapes⟩
   dsimp! (config := {zeta := true, iota := true, proj := true}) only at h
   simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, lift, bind_ok] at h
   obtain ⟨node, indexed, h⟩ := bind_eq_ok h
@@ -64,7 +66,8 @@ theorem constructor_telescope_loop_refines
   cases shape with
   | pi domainRead bodyRead =>
     obtain ⟨⟨domain, terms⟩, substitution, h⟩ := bind_eq_ok h
-    obtain ⟨⟨verdict, middle, next', callbackBack, callbackBackFlag⟩, call, h⟩ := bind_eq_ok h
+    obtain ⟨⟨verdict, middle, next', callbackBack, callbackBack1, callbackBack2, callbackBack3⟩, call, h⟩ :=
+      bind_eq_ok h
     cases verdict with
     | Err error => simp at h
     | Ok raw =>
@@ -73,7 +76,8 @@ theorem constructor_telescope_loop_refines
       | none => cases supplied
       | some handle =>
         obtain ⟨envMiddle, invMiddle, firstGrowth, value, valueRead, validNext⟩ :=
-          step before _ values accumulated _ domain terms _ handle middle next' callbackBack callbackBackFlag nextValid envEq
+          step before _ values accumulated _ domain terms _ handle middle next' callbackBack callbackBack1 callbackBack2
+            callbackBack3 nextValid envEq
             initialGrowth hw inputs domainRead substitution call
         obtain ⟨pushed, push, h⟩ := bind_eq_ok h
         have inputTail := bodyRead.mono firstGrowth
@@ -82,7 +86,7 @@ theorem constructor_telescope_loop_refines
           rw [Levels.vec_push_val push]
           exact List.rel_append (inputs.imp (fun _ _ r => r.mono firstGrowth)) (.cons valueRead .nil)
         obtain ⟨envAfter, invAfter, tailGrowth, suffix, result, opened, outputRead, resultRead⟩ :=
-          ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ envMiddle validNext
+          ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ envMiddle validNext
             (Terms.readingExtends_trans initialGrowth firstGrowth) invMiddle inputTail valuesRead h
         exact ⟨envAfter, invAfter, Terms.readingExtends_trans firstGrowth tailGrowth,
           value :: suffix, result, .step rfl opened,
@@ -98,23 +102,25 @@ theorem constructor_telescope_loop_refines
     cases impossible
 
 /-- Public constructor telescope opening starts from the actual initial state and retains each returned source reading and the complete store invariant. -/
-theorem constructor_telescope_refines {valid environment assignment before next body out rest after closure closureFlag source}
+theorem constructor_telescope_refines {valid environment assignment before next body out rest after closure closure1 closure2
+    closure3 source}
     (step : ConstructorTelescopeStep valid before.en.t environment assignment)
     (environmentEq : before.en.env = environment) (nextValid : valid next [] before)
     (invariant : Terms.StoreInvariant before.en.t environment assignment)
     (reading : ExprReads before.en.t environment assignment body source)
-    (call : check.Checker.telescope01check_ctorclosure before body next = ok (.Ok (out, rest), after, closure, closureFlag)) :
+    (call : check.Checker.telescope01check_ctorclosure before body next =
+      ok (.Ok (out, rest), after, closure, closure1, closure2, closure3)) :
     after.en.env = environment ∧ Terms.StoreInvariant after.en.t environment assignment ∧
     ReadingExtends before.en.t after.en.t environment environment ∧
     ∃ values result, TelescopeOpened (fun _ _ value => value.isSome = true) [] source values result ∧
       List.Forall₂ (ExprReads after.en.t environment assignment) out.val values ∧
       ExprReads after.en.t environment assignment rest result := by
   unfold check.Checker.telescope01check_ctorclosure at call
-  rcases next with ⟨np, params, result, inds, levels, recursiveFields, names, flag⟩
-  obtain ⟨⟨verdict, checked, finalClosure, back, backFlag⟩, loop, call⟩ := bind_eq_ok call
+  rcases next with ⟨np, params, opened, result, inds, levels, recursiveFields, names, flag, shapes⟩
+  obtain ⟨⟨verdict, checked, finalClosure, back, back1, back2, back3⟩, loop, call⟩ := bind_eq_ok call
   cases Result.ok_injective call
-  simpa only [List.nil_append] using constructor_telescope_loop_refines valid environment assignment step _ _ before _ _ body
-    out rest after _ back backFlag [] source environmentEq nextValid ⟨.refl _, .refl _, .refl _⟩ invariant reading
+  simpa only [List.nil_append] using constructor_telescope_loop_refines valid environment assignment step _ _ _ _ before _
+    _ body out rest after _ back back1 back2 back3 [] source environmentEq nextValid ⟨.refl _, .refl _, .refl _⟩ invariant reading
     (by simp [alloc.vec.Vec.new]) loop
 
 /-- Constructor checking retains an actual successful check and its complete telescope certificate for every remaining constructor. The checker-state invariant follows the actual successful calls. -/
@@ -123,14 +129,14 @@ theorem check_ctors_loop_telescope_certificates (inds : Slice inductive.Ind) (pa
     (certify : ∀ before after ctor reflexive, state before →
       inductive.check_ctor before ctor inds params levels result names = ok (.Ok reflexive, after) →
       state after ∧ Nonempty (CheckedConstructorTelescope before ctor inds params levels result names (sources ctor))) :
-    ∀ iter before seen reflexive after,
-      inductive.check_ctors_loop inds params levels names iter before result seen = ok (.Ok reflexive, after) →
+    ∀ iter before seen shapes outcome after,
+      inductive.check_ctors_loop inds params levels names iter before result seen shapes = ok (.Ok outcome, after) →
       state before → state after ∧
       ∀ ctor ∈ iter.slice.val.drop iter.i, ∃ start finish flag,
         inductive.check_ctor start ctor inds params levels result names = ok (.Ok flag, finish) ∧
         Nonempty (CheckedConstructorTelescope start ctor inds params levels result names (sources ctor)) := by
   partial_induct inductive.check_ctors_loop
-  intro rec ih iter before seen reflexive after h initial
+  intro rec ih iter before seen shapes outcome after h initial
   dsimp only at h
   obtain ⟨⟨item, next⟩, step, h⟩ := bind_eq_ok h
   have remaining := slice_next_remaining inductive.Ctor _ _ _ step
@@ -144,9 +150,12 @@ theorem check_ctors_loop_telescope_certificates (inds : Slice inductive.Ind) (pa
     | Err error => simp at h
     | Ok flag =>
       obtain ⟨middleValid, certificate⟩ := certify before middle ctor flag initial call
-      cases flag <;> dsimp! only at h
+      rcases flag with ⟨reflexive, fieldShapes⟩
+      cases reflexive <;> dsimp! only at h
       all_goals
-        obtain ⟨finalValid, tail⟩ := ih _ _ _ _ _ h middleValid
+        obtain ⟨_, _, h⟩ := bind_eq_ok h
+        obtain ⟨_, _, h⟩ := bind_eq_ok h
+        obtain ⟨finalValid, tail⟩ := ih _ _ _ _ _ _ h middleValid
         refine ⟨finalValid, ?_⟩
         dsimp only at remaining
         rw [remaining]
@@ -167,7 +176,7 @@ theorem check_ctors_telescope_counts {before after ctors inds params levels resu
   unfold inductive.check_ctors at checked
   simp only [SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter, bind_ok] at checked
   obtain ⟨finalValid, sites⟩ := check_ctors_loop_telescope_certificates inds params levels names result sources state
-    certify _ _ _ _ _ checked initial
+    certify _ _ _ _ _ _ checked initial
   refine ⟨finalValid, ?_⟩
   intro ctor member
   obtain ⟨start, finish, flag, call, ⟨certificate⟩⟩ := sites ctor (by simpa using member)
@@ -184,7 +193,7 @@ theorem check_ctors_fields_bound {before after ctors inds params levels result n
   unfold inductive.check_ctors at checked
   simp only [SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter, bind_ok] at checked
   obtain ⟨finalValid, sites⟩ := check_ctors_loop_telescope_certificates inds params levels names result sources state
-    certify _ _ _ _ _ checked initial
+    certify _ _ _ _ _ _ checked initial
   refine ⟨finalValid, ?_⟩
   intro ctor member
   obtain ⟨start, finish, flag, call, ⟨certificate⟩⟩ := sites ctor (by simpa using member)
@@ -205,11 +214,13 @@ theorem check_ctor_telescope_certificate {W evaluatorNames G Δ before after cto
       Nbe.Inv world ghost frame evaluatorNames inferred.en →
       Terms.StoreInvariant inferred.en.t before.en.env assignment →
       ReadingExtends before.en.t inferred.en.t before.en.env before.en.env →
-      ∃ valid, valid (first.params, params, result, inds, levels, alloc.vec.Vec.new U32, names, false) [] inferred ∧
+      ∃ valid, valid (first.params, params, alloc.vec.Vec.new U32, result, inds, levels, alloc.vec.Vec.new U32, names,
+        false, alloc.vec.Vec.new (Option U32)) [] inferred ∧
         ConstructorTelescopeStep valid inferred.en.t before.en.env assignment)
     (checked : inductive.check_ctor before ctor inds params levels result names = ok (.Ok reflexive, after)) :
     Nonempty (CheckedConstructorTelescope before ctor inds params levels result names source) := by
-  obtain ⟨first, inferred, level, opened, recursiveClosure, reflexiveClosure, values, tail, headCall, inferCall, telescopeCall, _⟩ :=
+  obtain ⟨first, inferred, level, opened, openedClosure, recursiveClosure, reflexiveClosure, shapesClosure, values, tail,
+    headCall, inferCall, telescopeCall, _⟩ :=
     check_ctor_opened_fields checked
   obtain ⟨world, extension, environment, _, nodes, levelsGrowth, carry, _, ghost, frame, _, _, inv, _, _⟩ :=
     checker_infer_sort_spec core gate inferCall invariant (inv_closed invariant) store.terms
@@ -223,7 +234,8 @@ theorem check_ctor_telescope_certificate {W evaluatorNames G Δ before after cto
     headCall inferCall inv stored growth
   obtain ⟨openedEnvironment, openedInvariant, _, expressions, residual, opening, fieldReadings, _⟩ :=
     constructor_telescope_refines step environment initial stored (reading.mono growth) telescopeCall
-  exact ⟨⟨first, inferred, level, opened, recursiveClosure, reflexiveClosure, values, tail, assignment, expressions, residual,
+  exact ⟨⟨first, inferred, level, opened, openedClosure, recursiveClosure, reflexiveClosure, shapesClosure, values, tail,
+    assignment, expressions, residual,
     store, reading, headCall, inferCall, telescopeCall, by simpa only [openedEnvironment] using openedInvariant,
     opening, by simpa only [openedEnvironment] using fieldReadings⟩⟩
 

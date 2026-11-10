@@ -112,10 +112,12 @@ theorem fast_declaration_job_reads {before : parse.Input} {tables : RecordTables
     first
     | exact ⟨⟨N, .theoremK, params, T, some V, [], false⟩,
         hn, hparams, ⟨ty, hty, haty⟩, ⟨val, hv, hav⟩,
-        rfl, .theoremK, rfl, rfl, rfl, trivial⟩
+        rfl, .theoremK, rfl, rfl, rfl, trivial, by
+          simp [SourceDecl.Safe, SourceDecl.unsafeFlag, SourceDecl.partialFlag]⟩
     | exact ⟨⟨N, .definition _ "safe", params, T, some V, [], false⟩,
         hn, hparams, ⟨ty, hty, haty⟩, ⟨val, hv, hav⟩,
-        rfl, .definition, rfl, rfl, rfl, rfl⟩
+        rfl, .definition, rfl, rfl, rfl, rfl, by
+          simp [SourceDecl.Safe, SourceDecl.unsafeFlag, SourceDecl.partialFlag]⟩
 
 end
 end Kernel.Proof.Reader

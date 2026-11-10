@@ -97,7 +97,7 @@ theorem realizesGraded {W : World} {R : Reading V} (hRS : ReadySound W R)
     have hβC : ValComplete W (β k) := by
       obtain ⟨s, hs⟩ := hβk.sized
       exact (hs.complete hW hΔc) (EnvComplete.push (m := Mentions W b) (hPc.pi_env.mono fun _ hi => Or.inr hi)
-        ⟨.rigid hdcC.1 (by simp) (by simp), fun h => h⟩)
+        ⟨.rigid hdcC.1 hdcC.2 (by simp) (by simp), fun h => h⟩)
     have hLβ := (hLS Δ _ _ b hFS₂ hcells₂).1 (β k) hβk
     obtain ⟨u'', ι', hβr, hsub⟩ := hbody k (β k) hσk hdck hβk
     have hRβ : ReadyTypeSat W R Δ (θ.bind k dc x) (β k) := ⟨u'', ι', hβr, fun e he => by
@@ -148,7 +148,7 @@ theorem realizesGraded {W : World} {R : Reading V} (hRS : ReadySound W R)
     have hβC : CVal.Complete W (β k) := by
       obtain ⟨s, hs⟩ := hβk.sized
       exact (hs.complete hW hΔc) (EnvComplete.push (m := Mentions W b) henv
-        ⟨.rigid hdC.1 (by simp) (by simp), fun h => h⟩)
+        ⟨.rigid hdC.1 hdC.2 (by simp) (by simp), fun h => h⟩)
     have hLβ := (hLS Δ _ _ b hFS₂ hcells₂).2 (β k) hβk
     obtain ⟨u'', ι', hβr, hsub⟩ := hbody k (β k) hσk hdk hβk
     have hRβ : ReadyTypeSat W R Δ (θ.bind k d x) (β k) := ⟨u'', ι', hβr, fun e he => by

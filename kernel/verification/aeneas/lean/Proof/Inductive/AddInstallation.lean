@@ -73,7 +73,9 @@ theorem check_block_export_stages {before after inds ctors header supplied}
       inductive.verify_recs generatedState supplied.deref generated.deref header.names.deref = ok (.Ok (), verified) ∧
       inductive.install_inductive_metadata verified inds.deref recursive reflexive nested = ok finalized ∧
       inductive.validate_all finalized used = ok (.Ok (), after) ∧
-      (∀ former ∈ inds.val, former.recursive = recursive ∧ former.reflexive = reflexive) := by
+      (∀ former ∈ inds.val, former.recursive = recursive ∧ former.reflexive = reflexive) ∧
+      (∀ former ∈ inds.val, former.d.params.val = header.ps.val) ∧
+      ∀ ctor ∈ ctors.val, ctor.d.params.val = header.ps.val := by
   unfold inductive.check_block at h
   dsimp! only at h
   simp only [Aeneas.Std.bind_assoc] at h
@@ -87,7 +89,7 @@ theorem check_block_export_stages {before after inds ctors header supplied}
     cases metadata with
     | Err error => simp at h
     | Ok unit =>
-      obtain ⟨parameters, _, h⟩ := bind_eq_ok h
+      obtain ⟨parameters, parametersCheck, h⟩ := bind_eq_ok h
       cases parameters with
       | Err error => simp at h
       | Ok unit =>
@@ -125,7 +127,14 @@ theorem check_block_export_stages {before after inds ctors header supplied}
                   obtain ⟨finalized, installation, h⟩ := bind_eq_ok h
                   refine ⟨prepared, recnames, generatedState, verified, finalized, generated,
                     recursive, reflexive, nested, used, naming, metadataCheck, generation,
-                    verification, installation, h, ?_⟩
+                    verification, installation, h, ?_, fun former member => ?_, fun ctor member => ?_⟩
+                  rotate_left
+                  · exact (check_ind_metadata_spec metadataCheck former
+                      (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using member)).2.2.trans
+                      (by simp only [alloc.vec.Vec.deref, Slice.from_val])
+                  · exact (check_ctor_params_spec parametersCheck ctor
+                      (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using member)).1.trans
+                      (by simp only [alloc.vec.Vec.deref, Slice.from_val])
                   intro former member
                   have result := List.any_eq_false.mp flags.symm former
                     (by simpa only [alloc.vec.Vec.deref, Slice.from_val, List.drop_zero] using member)
@@ -195,7 +204,7 @@ theorem add_installation {before after value}
                   | Ok supplied =>
                     obtain ⟨prepared, recnames, generatedState, verified, finalized, generated,
                       recursive, reflexive, nested, used, naming, metadataCheck, generation,
-                      verification, installation, validation, flags⟩ := check_block_export_stages h
+                      verification, installation, validation, flags, -, -⟩ := check_block_export_stages h
                     obtain ⟨ds, declarations, replacements⟩ := verify_recs_installation verification
                     obtain ⟨generatedFirst, generatedNames, generatedHead, generatedNamesEq, additions, _⟩ :=
                       generate_nested_declarations generation
@@ -221,7 +230,7 @@ theorem add_installation {before after value}
                       have ir := flags i inputMember
                       have inode := nestedEq i inputMember
                       have inames : i.all = generatedNames := alloc.vec.Vec.ext _ _
-                        (ip.2.trans (by simpa only [alloc.vec.Vec.deref, Slice.from_val, orderedNames] using generatedNamesEq.symm))
+                        (ip.2.1.trans (by simpa only [alloc.vec.Vec.deref, Slice.from_val, orderedNames] using generatedNamesEq.symm))
                       have eqFormer : computedFormerDeclaration i recursive reflexive nested =
                           formerDeclaration first.params generatedNames recursive i := by
                         simp only [computedFormerDeclaration, formerDeclaration, ← np, ip.1,

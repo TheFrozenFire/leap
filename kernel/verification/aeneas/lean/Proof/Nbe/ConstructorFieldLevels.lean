@@ -18,6 +18,7 @@ structure ConstructorFieldLevelCheck (W : World) (handle : U32) (declaration : D
   names : Slice U32
   resultHandle : U32
   reflexive : Bool
+  shapes : alloc.vec.Vec (Option U32)
   constructor : Constructor
   block : Block
   parameters : List Local
@@ -36,7 +37,7 @@ structure ConstructorFieldLevelCheck (W : World) (handle : U32) (declaration : D
   sourceReading : ExprReads before.en.t before.en.env noLocals raw.d.ty constructor.signature.type
   targetReading : ExprReads W.terms W.environment noLocals declaration.ty constructor.signature.type
   resultReading : LevelReads before.en.env.name_keys before.en.t.u.levels resultHandle result
-  call : inductive.check_ctor before raw formers arguments levels resultHandle names = ok (.Ok reflexive, after)
+  call : inductive.check_ctor before raw formers arguments levels resultHandle names = ok (.Ok (reflexive, shapes), after)
   checked : ConstructorChecked (Checking.interpretation before.en.env declaration.params)
     block parameters result constructor view
 

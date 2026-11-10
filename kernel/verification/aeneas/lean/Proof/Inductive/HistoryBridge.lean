@@ -46,9 +46,9 @@ theorem sourceKindReads_mono {t t' e e' kind source}
 theorem declarationMatches_mono {t t' e e' d installed}
     (h : DeclarationMatches t e d installed) (growth : ReadingExtends t t' e e') :
     DeclarationMatches t' e' d installed := by
-  obtain ⟨hr, hn, hname, hparams, htype, hkind, hvalue, haxiom, hall⟩ := h
+  obtain ⟨hr, hn, hname, hparams, htype, hkind, hvalue, haxiom, hall, hunsafe, hpartial⟩ := h
   refine ⟨hr.mono growth, hn.mono growth, hname, hparams, htype,
-    sourceKindReads_mono hkind growth, ?_, haxiom, ?_⟩
+    sourceKindReads_mono hkind growth, ?_, haxiom, ?_, hunsafe, hpartial⟩
   · cases hk : d.kind <;> simp only [hk] at hvalue ⊢ <;> try trivial
     obtain ⟨value, expr, hv, he, ha⟩ := hvalue
     exact ⟨value, expr, hv, he.mono growth, ha⟩

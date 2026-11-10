@@ -100,7 +100,7 @@ theorem constructorState_post_full {α names before after result Q}
   let target : ConstructorState names after :=
     ⟨world, ghost, frame, state.context, state.ambient, valid,
       carry _ (by intro index bound; rfl) state.store, telescope⟩
-  exact ⟨target, ⟨environment, nodes, levels, extension, List.prefix_refl _, hf.extends_, storage.issuance⟩,
+  exact ⟨target, ⟨environment, nodes, levels, extension, List.prefix_refl _, hf.extends_, storage.issuance, hf.depth⟩,
     hg, hf, storage, checked⟩
 
 /-- Complete declaration checks retain the type certificate and exact declared-type agreement for an original body. -/
