@@ -103,22 +103,33 @@ impl Modules {
         let mut is_module = Vec::new();
         let mut form = vec![Exported::AsIs; of_const.len()];
         let mut axioms = FxHashMap::default();
-        for line in read("visibility.jsonl").lines() {
+        // The constants several modules have: each later module's, exported as its visibility says.
+        let mut adopted: FxHashMap<u32, Vec<(u32, Exported)>> = FxHashMap::default();
+        for [m, i] in crate::env::read_dups(dir) {
+            adopted.entry(i).or_default().push((m, Exported::AsIs));
+        }
+        for (k, line) in read("visibility.jsonl").lines().enumerate() {
             let v: Value = serde_json::from_str(line).expect("visibility.jsonl");
             is_module.push(v["module"].as_bool().expect("visibility.jsonl"));
             for (key, f) in [("absent", Exported::Absent), ("axioms", Exported::Axiom)] {
                 for n in v[key].as_array().into_iter().flatten() {
                     let n = crate::info::name(names, n);
                     let Some((i, c)) = env.get_indexed(n) else { continue };
-                    form[i] = f;
+                    if of_const.get(i) == Some(&(k as u32)) {
+                        form[i] = f;
+                    } else if let Some(a) = adopted.get_mut(&(i as u32)).and_then(|a| a.iter_mut().find(|(m, _)| *m == k as u32)) {
+                        a.1 = f;
+                    } else {
+                        continue;
+                    }
                     if f == Exported::Axiom {
-                        axioms.insert(i as u32, Const { kind: Kind::Axiom, ..c.clone() });
+                        axioms.entry(i as u32).or_insert_with(|| Const { kind: Kind::Axiom, ..c.clone() });
                     }
                 }
             }
         }
         assert_eq!(is_module.len(), imports.len(), "visibility.jsonl and imports.txt of different exports");
-        Modules { current: None, names: module_names, by_name, imports, is_module, of_const, form, axioms, adopted: FxHashMap::default() }
+        Modules { current: None, names: module_names, by_name, imports, is_module, of_const, form, axioms, adopted }
     }
     /// Add a module after the snapshot's (one a file build makes): its name, its imports as (module, public, import
     /// all), and whether it is a `module` file. Its index is returned.

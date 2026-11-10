@@ -277,14 +277,16 @@ impl<C: Core> Elab<C> {
         elab_elem(self, &ctx2, pure_cont)
     }
 
-    /// Lean's `mkAppM c args`: the constant applied to `args`, its implicit arguments and universe levels inferred.
-    fn mk_app_m(&mut self, c: &str, args: &[Expr]) -> R<Expr> {
+    /// Lean's `mkAppM c args`: the constant applied to `args`, its implicit arguments and universe levels inferred,
+    /// its instance arguments synthesized.
+    pub(in crate::elab) fn mk_app_m(&mut self, c: &str, args: &[Expr]) -> R<Expr> {
         let n = self.m.n(c);
         let Some((lparams, ty)) = self.m.find(n).map(|k| (k.lparams.clone(), k.ty)) else { return err(format!("unknown constant {c}")) };
         let us: Vec<_> = lparams.iter().map(|_| self.m.new_lmvar()).collect();
         let mut t = self.m.st().instantiate_lparams(ty, &lparams, &us);
         let mut f = self.m.st().cnst(n, &us);
         let mut args = args.iter().peekable();
+        let mut insts = Vec::new();
         while args.peek().is_some() {
             let tw = self.m.whnf(t);
             let E::Pi(_, bi, d, b) = self.m.st_ref().get(tw) else { return err(format!("mkAppM: too many arguments for {c}")) };
@@ -296,12 +298,24 @@ impl<C: Core> Elab<C> {
                 }
                 a
             } else if bi == BI::Inst {
-                self.mk_inst_mvar(d)?
+                let i = self.m.new_mvar(d, MKind::Synthetic);
+                insts.push(i);
+                i
             } else {
                 self.m.new_mvar(d, MKind::Natural)
             };
             f = self.m.st().app(f, a);
             t = self.m.st().instantiate1(b, a);
+        }
+        // The instance arguments, synthesized once the explicit ones fixed their types (`synthAppInstances`).
+        for i in insts {
+            let id = self.mvar_id(i);
+            let ty = self.m.mdecl(id).ty;
+            let ty = self.m.instantiate_mvars(ty);
+            match self.m.synth_instance(ty)? {
+                Some(v) if self.m.is_def_eq(i, v)? => {}
+                _ => return err(format!("mkAppM: failed to synthesize {}", self.show(ty))),
+            }
         }
         Ok(self.m.instantiate_mvars(f))
     }

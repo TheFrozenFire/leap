@@ -145,10 +145,10 @@ pub(crate) fn deps_snapshot(export: &Path, meta: &Path, snap: &Path) {
         return;
     }
     let _ = std::fs::remove_file(&keyfile);
-    let (mut st, env, modules, table) = crate::ingest::build(export, snap);
+    let (mut st, env, modules, table, dups) = crate::ingest::build(export, snap);
     let env_names = st.names.len() as u32;
     let info = crate::info::Info::load(&mut st.names, meta);
-    let stamp = crate::env::save(snap, &st, &env, env_names, export, &modules, &table).expect("save the dependencies' snapshot");
+    let stamp = crate::env::save(snap, &st, &env, env_names, export, &modules, &table, &dups).expect("save the dependencies' snapshot");
     info.save(snap, stamp).expect("save the dependencies' elaboration data");
     crate::env::replace(&keyfile, key.as_bytes()).expect("write inputs.key");
 }
@@ -373,6 +373,13 @@ fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, 
     let first = meta.env.len();
     for c in consts.into_iter().filter(|c| !kept_names.contains(&c.name)) {
         let f = form.get(&c.name).copied().unwrap_or(Exported::AsIs);
+        // A constant an earlier module realized too: the stand-in's as well, as Lean's import merges them.
+        if let Some((i, k)) = meta.env.get_indexed(c.name).map(|(i, k)| (i, k.clone())) {
+            let modules = meta.modules.as_mut().expect("the build's modules");
+            let m = modules.current.expect("the stand-in module");
+            modules.adopt(m, i, &k, f);
+            continue;
+        }
         meta.add_const(c, f);
     }
     let added: Vec<crate::env::Const> = meta.env.since(first).to_vec();

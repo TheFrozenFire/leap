@@ -14,6 +14,9 @@ struct Builder {
     wf: FxHashMap<Name, crate::env::WfEqnInfo>,
     consts: Vec<Const>,
     index: FxHashMap<Name, u32>,
+    /// Constants a later module's export has again (a constant several modules realize, which Lean's import merges),
+    /// as (module, constant): the first module's is the environment's.
+    dups: Vec<[u32; 2]>,
     names: Vec<Name>,
     levels: Vec<Level>,
     exprs: Vec<Expr>,
@@ -88,8 +91,12 @@ impl Builder {
         self.st.ex.intern(&self.st.lv, n)
     }
     fn add(&mut self, c: Const) {
+        if let Some(&j) = self.index.get(&c.name) {
+            self.dups.push([self.module, j]);
+            return;
+        }
         let i = self.consts.len() as u32;
-        assert!(self.index.insert(c.name, i).is_none(), "duplicate constant");
+        self.index.insert(c.name, i);
         self.consts.push(c);
     }
     fn binfo(r: &mut R) -> BI {
@@ -252,7 +259,7 @@ impl Builder {
 /// of `modules.txt`, each numbering its names, levels and expressions from its start, with the record of each module
 /// and the table of the terms. The modules up to the first whose export differs from what the snapshot in `snap`
 /// was built from are not ingested again: the snapshot up to them is the state after them, as ingesting appends.
-pub fn build(dir: &std::path::Path, snap: &std::path::Path) -> (Store, Env, Vec<ModuleRec>, Vec<u32>) {
+pub fn build(dir: &std::path::Path, snap: &std::path::Path) -> (Store, Env, Vec<ModuleRec>, Vec<u32>, Vec<[u32; 2]>) {
     let n = std::fs::read_to_string(dir.join("modules.txt")).expect("modules.txt").lines().count();
     let exports: Vec<&[u8]> = (0..n).map(|i| crate::env::map(&dir.join(format!("{i}.bin")))).collect();
     let hashes: Vec<u64> = exports.iter().map(|e| hash(e)).collect();
@@ -268,7 +275,8 @@ pub fn build(dir: &std::path::Path, snap: &std::path::Path) -> (Store, Env, Vec<
     };
     let index = consts.iter().enumerate().map(|(i, c)| (c.name, i as u32)).collect();
     let wf = old_wf.unwrap_or_default().into_iter().filter(|(_, w)| (w.module as usize) < keep).collect();
-    let mut b = Builder { st, module: 0, wf, consts, index, names: Vec::new(), levels: Vec::new(), exprs: Vec::new() };
+    let dups = crate::env::read_dups(snap).into_iter().filter(|[m, _]| (*m as usize) < keep).collect();
+    let mut b = Builder { st, module: 0, wf, consts, index, dups, names: Vec::new(), levels: Vec::new(), exprs: Vec::new() };
     for i in keep..n {
         b.module = i as u32;
         (b.names, b.levels) = (vec![Name::ANON], vec![LevelStore::ZERO]);
@@ -296,12 +304,12 @@ pub fn build(dir: &std::path::Path, snap: &std::path::Path) -> (Store, Env, Vec<
     };
     let mut env = Env::new(b.consts);
     env.wf = b.wf;
-    (b.st, env, recs, table)
+    (b.st, env, recs, table, b.dups)
 }
 
 /// The constants of one module's export `bytes`, their terms made in `st`.
 pub fn read_module(st: Store, bytes: &[u8]) -> (Store, Vec<Const>) {
-    let mut b = Builder { st, module: 0, wf: FxHashMap::default(), consts: Vec::new(), index: FxHashMap::default(), names: vec![Name::ANON], levels: vec![LevelStore::ZERO], exprs: Vec::new() };
+    let mut b = Builder { st, module: 0, wf: FxHashMap::default(), consts: Vec::new(), index: FxHashMap::default(), dups: Vec::new(), names: vec![Name::ANON], levels: vec![LevelStore::ZERO], exprs: Vec::new() };
     let mut r = R { b: bytes, at: 0 };
     while r.at < bytes.len() {
         b.record(&mut r);

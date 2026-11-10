@@ -64,6 +64,12 @@ public structure State where
   binary : Bool := false
   /-- The module whose constants are dumped, the others' being referenced by name only (`dumpModules`). -/
   module? : Option Nat := none
+  /-- In module mode, the module's own constants (its `ModuleData.constants`): each written in its own version, also
+  when an earlier module realized the same constant (which `getModuleIdxFor?` names). -/
+  own : NameMap ConstantInfo := {}
+  /-- In module mode, the module and its transitive imports: a constant the module's constants mention from a module
+  outside them (one realized in an asynchronous proof, which the module's data lacks) is written with the module's. -/
+  closure : Std.HashSet Nat := {}
   /-- Maps the name of an inductive type to a list of names of corresponding recursors.
   This is used to facilitate exporting of related inductives, constructors, and recursors as a unit. -/
   recursorMap : NameMap NameSet := {}
@@ -308,13 +314,16 @@ public partial def dumpExpr (e : Expr) : M Nat := do
     dumpExprAux <| ← if (← get).exportMData then pure e else aux e
 
 public partial def dumpConstant (c : Name) : M Unit := do
-  let some declar := (← read).env.find? c
+  let own := (← get).own.find? c
+  let some declar := own <|> (← read).env.find? c
     | if (← get).ignoreMissing then return else panic! s!"Constant {c} not found in environment."
   if (declar.isUnsafe && !(← get).exportUnsafe) || (← get).visitedConstants.contains c then
     return
   if let some m := (← get).module? then
-    if ((← read).env.getModuleIdxFor? c).map ModuleIdx.toNat != some m then
-      return
+    if own.isNone then
+      match ((← read).env.getModuleIdxFor? c).map ModuleIdx.toNat with
+      | some j => if j == m || (← get).closure.contains j then return
+      | none => return
   modify fun st => { st with visitedConstants := st.visitedConstants.insert c }
   match declar with
   | .axiomInfo val => do
@@ -536,6 +545,20 @@ public def dumpEnv
       modify fun st => { st with noMDataExprs := {} }
       dumpConstant c
 
+/-- Module `i` and the modules it imports transitively, by index. -/
+def importClosure (env : Environment) (index : NameMap Nat) (i : Nat) : Std.HashSet Nat := Id.run do
+  let mut seen : Std.HashSet Nat := ({} : Std.HashSet Nat).insert i
+  let mut todo := #[i]
+  while h : todo.size > 0 do
+    let j := todo.back
+    todo := todo.pop
+    for imp in env.header.moduleData[j]!.imports do
+      if let some k := index.find? imp.module then
+        unless seen.contains k do
+          seen := seen.insert k
+          todo := todo.push k
+  return seen
+
 /-- A name as the array of its components. -/
 def nameComponents : Name → Array Json
   | .anonymous => #[]
@@ -618,7 +641,9 @@ public def dumpModules (env : Environment) (dir : System.FilePath) (only? : Opti
       if only?.any (!·.contains modules[i]!) then continue
       modify fun st => { st with
         visitedNames := ({} : HashMap Name Nat).insert .anonymous 0, visitedLevels := ({} : HashMap Level Nat).insert .zero 0,
-        visitedExprs := {}, visitedConstants := {}, noMDataExprs := {}, module? := some i }
+        visitedExprs := {}, visitedConstants := {}, noMDataExprs := {}, module? := some i,
+        own := env.header.moduleData[i]!.constants.foldl (fun m c => m.insert c.name c) {},
+        closure := importClosure env index i }
       let h ← IO.FS.Handle.mk (dir / s!"{i}.bin") .write
       IO.withStdout (.ofHandle h) do
         for c in env.header.moduleData[i]!.constNames do

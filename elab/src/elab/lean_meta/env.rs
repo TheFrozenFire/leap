@@ -43,6 +43,14 @@ pub struct Exts {
     /// Why the current module's view is incomplete (a module outside the meta layer's imports, in a run that is no
     /// file build): Lean code does not run in it.
     pub module_error: Option<String>,
+    /// The modules of the current view outside the images (a file build's own), in import order, the current one
+    /// last: their simp and `grind` entries come from their records.
+    pub project: Vec<String>,
+    /// The extensions whose entries `LeapMeta.recordEntriesUnsafe` decodes, on first use.
+    pub decoded: Option<rustc_hash::FxHashSet<String>>,
+    /// The cached states of those extensions (by index), with their `PersistentEnvExtension` and how many of the
+    /// current module's records they hold.
+    pub applied: FxHashMap<usize, (O, usize)>,
     /// The persistent Lean names `contains` found in this declaration and module (a constant found stays found
     /// until either changes), by address, and the persistent environment object last checked.
     pub found: rustc_hash::FxHashSet<usize>,
@@ -408,7 +416,69 @@ pub fn built_state<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O) -> R<Option<O>> {
     {
         return Ok(Some(s));
     }
-    Ok(rt.host.exts.base.get(&i).copied())
+    match rt.host.exts.base.get(&i).copied() {
+        Some(s) => {
+            let (r, d) = crate::instr::excluding(|| catch_up(rt, i, s));
+            rt.host.exts.excluded += d;
+            r.map(Some)
+        }
+        None => Ok(None),
+    }
+}
+
+/// The cached state `s` of extension `i` with the records the current module has added since it was built, each
+/// entry added as Lean's `PersistentEnvExtension.addEntry` adds it.
+fn catch_up<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: O) -> R<O> {
+    let Some(&(p, n)) = rt.host.exts.applied.get(&i) else { return Ok(s) };
+    let current = { let e = rt.host.elab(); e.m.st_ref().names.display(e.module) };
+    let recs = super::records_of(&current, n);
+    if recs.is_empty() {
+        return Ok(s);
+    }
+    let module = rt.host.elab().module;
+    let env = environment(rt, module)?;
+    let entries = record_entries(rt, env, unsafe { ctor_get(p, 1) }, &recs)?;
+    let imported = unsafe { ctor_get(s, 0) };
+    let mut st = unsafe { ctor_get(s, 1) };
+    inc(st);
+    let add = unsafe { ctor_get(p, 3) };
+    for k in 0..unsafe { array_size(entries) } {
+        let e = unsafe { array_get(entries, k) };
+        inc(e);
+        inc(add);
+        st = rt.apply(add, &[st, e])?;
+    }
+    dec(entries);
+    inc(imported);
+    let out = mk(0, &[imported, st], 0);
+    if let Some(old) = rt.host.exts.base.insert(i, out) {
+        dec(old);
+    }
+    rt.host.exts.applied.insert(i, (p, n + recs.len()));
+    Ok(out)
+}
+
+/// `LeapMeta.recordEntriesUnsafe`: the entries of the extension named `ext` that the records `recs` hold, decoded in
+/// `env`.
+fn record_entries<C: Core>(rt: &mut Rt<H<C>>, env: O, ext: O, recs: &[String]) -> R<O> {
+    let strs: Vec<O> = recs.iter().map(|r| mk_string(r)).collect();
+    let arr = lean_rt::prims::array::mk_array(&strs);
+    inc(env);
+    inc(ext);
+    let out = rt.call(rt.host.fns.record_entries, &[env as u64, ext as u64, arr as u64, bx(0) as u64])? as O;
+    est_value(rt, out, "the entries of a module's records")
+}
+
+/// Whether the entries of extension `name` come from records for the build's own modules.
+fn decoded<C: Core>(rt: &mut Rt<H<C>>, name: &str) -> R<bool> {
+    if rt.host.exts.decoded.is_none() {
+        let out = rt.call(rt.host.fns.decoded_extensions, &[bx(0) as u64])? as O;
+        let arr = est_value(rt, out, "the decoded extensions")?;
+        let names = (0..unsafe { array_size(arr) }).map(|k| lean_rt::name::name_string(unsafe { array_get(arr, k) })).collect();
+        dec(arr);
+        rt.host.exts.decoded = Some(names);
+    }
+    Ok(rt.host.exts.decoded.as_ref().unwrap().contains(name))
 }
 
 fn state<C: Core>(rt: &mut Rt<H<C>>, ext: O, version: usize) -> R<O> {
@@ -419,7 +489,9 @@ fn state<C: Core>(rt: &mut Rt<H<C>>, ext: O, version: usize) -> R<O> {
         return Ok(s);
     }
     if let Some(&s) = rt.host.exts.base.get(&i) {
-        return Ok(s);
+        let (r, d) = crate::instr::excluding(|| catch_up(rt, i, s));
+        rt.host.exts.excluded += d;
+        return r;
     }
     let (r, d) = crate::instr::excluding(|| build_state(rt, ext));
     rt.host.exts.excluded += d;
@@ -468,9 +540,28 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
             None => lean_rt::prims::array::mk_array(&[]),
         });
     }
-    let entries = lean_rt::prims::array::mk_array(&per_module);
     let module = rt.host.elab().module;
     let env = environment(rt, module)?;
+    if super::file_build() && decoded(rt, &name)? {
+        let current = rt.host.elab().m.st_ref().names.display(module);
+        let mut held = 0;
+        for m in rt.host.exts.project.clone() {
+            let recs = super::records_of(&m, 0);
+            if m == current {
+                held = recs.len();
+            }
+            let es = record_entries(rt, env, unsafe { ctor_get(p, 1) }, &recs)?;
+            if std::env::var_os("LEAP_TRACE_META").is_some() && unsafe { array_size(es) } > 0 {
+                eprintln!("[ext] {name}: {} entries of {m}'s records", unsafe { array_size(es) });
+            }
+            per_module.push(es);
+        }
+        inc(p);
+        if let Some((old, _)) = rt.host.exts.applied.insert(i, (p, held)) {
+            dec(old);
+        }
+    }
+    let entries = lean_rt::prims::array::mk_array(&per_module);
     let opts = rt.call(rt.host.fns.options_empty, &[])? as O;
     let ctx = mk(0, &[env, opts], 0);
     let add = unsafe { ctor_get(p, 2) };
@@ -487,8 +578,10 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)]) {
     let index: FxHashMap<String, usize> = rt.host.im.modules.iter().enumerate().map(|(i, m)| (lean_rt::name::name_string(m.name), i)).collect();
     let mut visible = FxHashMap::default();
     let mut missing = None;
+    rt.host.exts.project.clear();
     for (n, private) in view {
         let Some(&i) = index.get(n) else {
+            rt.host.exts.project.push(n.clone());
             if !super::file_build() && missing.is_none() {
                 missing = Some(format!("meta layer: module {n} is not among LEAP_LEAN_IMPORTS's"));
             }
@@ -506,6 +599,9 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)]) {
         dec(s);
     }
     rt.host.exts.initial.clear();
+    for (_, (p, _)) in rt.host.exts.applied.drain() {
+        dec(p);
+    }
     // A constant's form (a hidden body is an axiom's) depends on the module.
     for (_, o) in rt.host.exts.consts.drain() {
         dec(o);
