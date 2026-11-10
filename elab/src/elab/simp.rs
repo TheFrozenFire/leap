@@ -324,11 +324,17 @@ impl<C: Core> Elab<C> {
 
     // The main loop.
 
+    /// Simp's `Meta` configuration (`withSimpContext`): `zetaDelta` as configured, the let variables given as
+    /// arguments unfolding regardless.
     pub fn simp(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<SRes> {
         if self.m.is_proof(e) {
             return Ok(SRes::same(e));
         }
-        self.simp_loop(ctx, e)
+        let set = if ctx.cfg.zeta_delta { Default::default() } else { ctx.unfold_fvars.clone() };
+        let saved = self.m.enter_zeta_delta(ctx.cfg.zeta_delta, set);
+        let r = self.simp_loop(ctx, e);
+        self.m.exit_zeta_delta(saved);
+        r
     }
 
     fn simp_loop(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<SRes> {
@@ -2314,7 +2320,11 @@ impl<C: Core> Elab<C> {
         if !ctx.cfg.dsimp {
             return Ok(e);
         }
-        self.dsimp_go(ctx, e, 0, &mut FxHashMap::default())
+        let set = if ctx.cfg.zeta_delta { Default::default() } else { ctx.unfold_fvars.clone() };
+        let saved = self.m.enter_zeta_delta(ctx.cfg.zeta_delta, set);
+        let r = self.dsimp_go(ctx, e, 0, &mut FxHashMap::default());
+        self.m.exit_zeta_delta(saved);
+        r
     }
     /// Cached by term within one `dsimp` (`Meta.transform`'s cache): the binders it enters add
     /// fresh variables, so a term means the same throughout.

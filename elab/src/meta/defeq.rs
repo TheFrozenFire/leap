@@ -183,10 +183,12 @@ impl Meta {
         r
     }
 
+    /// Lean's `withExactInstancesConfig` (`t` instances) and, through `with_at_least`, `withImplicitConfig` and
+    /// `withInferTypeConfig`: transparency `t` with `zetaDelta` on.
     fn with_trans<X>(&mut self, t: T, f: impl FnOnce(&mut Self) -> X) -> X {
         let old = self.transparency;
         self.transparency = t;
-        let r = f(self);
+        let r = if self.zeta_delta { f(self) } else { self.with_zeta_delta(true, Default::default(), f) };
         self.transparency = old;
         r
     }

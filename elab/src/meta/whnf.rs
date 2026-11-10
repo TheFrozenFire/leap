@@ -137,11 +137,16 @@ impl Meta {
 
     // Easy cases and whnfCore.
 
+    /// Whether the let variable `x` unfolds (`zetaDelta`, or `x` in `zetaDeltaSet`).
+    fn unfolds_let(&self, x: u32) -> bool {
+        self.zeta_delta || self.zeta_delta_set.contains(&x)
+    }
+
     pub fn whnf_core(&mut self, e: Expr) -> Expr {
         match self.st.get(e) {
             E::Pi(..) | E::Lam(..) | E::Sort(_) | E::Nat(_) | E::BigNat(_) | E::Str(_) | E::BVar(_) | E::Const(..) => e,
             E::FVar(x) => match self.fvars[x as usize].val {
-                Some(v) if !self.fvars[x as usize].nondep => self.whnf_core(v),
+                Some(v) if !self.fvars[x as usize].nondep && self.unfolds_let(x) => self.whnf_core(v),
                 _ => e,
             },
             E::MVar(m) => match self.assignment(m) {
@@ -1015,7 +1020,7 @@ impl Meta {
         match self.st.get(e) {
             E::Pi(..) | E::Lam(..) | E::Sort(_) | E::Nat(_) | E::BigNat(_) | E::Str(_) | E::BVar(_) => return e,
             E::FVar(x) => match self.fvars[x as usize].val {
-                Some(v) if !self.fvars[x as usize].nondep => return self.whnf(v),
+                Some(v) if !self.fvars[x as usize].nondep && self.unfolds_let(x) => return self.whnf(v),
                 _ => return e,
             },
             E::MVar(m) => match self.assignment(m) {

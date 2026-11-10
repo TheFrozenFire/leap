@@ -118,6 +118,12 @@ pub trait Core: 'static {
     fn with_transparency<T>(&mut self, t: Transparency, f: impl FnOnce(&mut Self) -> T) -> T;
     /// Run `f` with structure eta on or off (Lean's `Meta.Config.etaStruct`, `.all` or `.none`).
     fn with_eta_struct<T>(&mut self, on: bool, f: impl FnOnce(&mut Self) -> T) -> T;
+    /// Run `f` with Lean's `Meta.Config.zetaDelta` as `on`, the let variables of `set` unfolding regardless
+    /// (`zetaDeltaSet`).
+    fn with_zeta_delta<T>(&mut self, on: bool, set: rustc_hash::FxHashSet<u32>, f: impl FnOnce(&mut Self) -> T) -> T;
+    /// `with_zeta_delta` in two halves, for code outside `Core`; `None` when the configuration is already that.
+    fn enter_zeta_delta(&mut self, on: bool, set: rustc_hash::FxHashSet<u32>) -> Option<crate::meta::ZetaSaved>;
+    fn exit_zeta_delta(&mut self, saved: Option<crate::meta::ZetaSaved>);
     /// Lean's `hasExposedBody`: whether `n`'s body is visible to importers of its module.
     fn has_exposed_body(&self, n: Name) -> bool;
     fn transparency(&self) -> Transparency;
@@ -374,6 +380,17 @@ impl Core for Meta {
     }
     fn with_eta_struct<T>(&mut self, on: bool, f: impl FnOnce(&mut Self) -> T) -> T {
         Meta::with_eta_struct(self, on, f)
+    }
+    fn with_zeta_delta<T>(&mut self, on: bool, set: rustc_hash::FxHashSet<u32>, f: impl FnOnce(&mut Self) -> T) -> T {
+        Meta::with_zeta_delta(self, on, set, f)
+    }
+    fn enter_zeta_delta(&mut self, on: bool, set: rustc_hash::FxHashSet<u32>) -> Option<crate::meta::ZetaSaved> {
+        (self.zeta_delta != on || self.zeta_delta_set != set).then(|| Meta::enter_zeta_delta(self, on, set))
+    }
+    fn exit_zeta_delta(&mut self, saved: Option<crate::meta::ZetaSaved>) {
+        if let Some(saved) = saved {
+            Meta::exit_zeta_delta(self, saved)
+        }
     }
     fn has_exposed_body(&self, n: Name) -> bool {
         Meta::has_exposed_body(self, n)

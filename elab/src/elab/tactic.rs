@@ -360,6 +360,11 @@ impl<C: Core> Elab<C> {
         if k == kk.tactic_intros {
             return self.tac_intros(stx, goals);
         }
+        if k == kk.tactic_expose_names {
+            let g = self.main_goal_pub(goals)?;
+            goals[0] = self.expose_names(g)?;
+            return Ok(());
+        }
         if k == kk.tactic_rename_i {
             return self.tac_rename_i(stx, goals);
         }
@@ -892,13 +897,56 @@ impl<C: Core> Elab<C> {
     }
 
     /// `intro x y …`: one binder per name (none or `_` makes an inaccessible name).
-    fn tac_intro(&mut self, names: &Syntax, goals: &mut Goals) -> R<()> {
-        let ns: Vec<Option<Name>> = if names.nargs() == 0 { vec![None] } else { names.args().iter().map(|n| n.ident_name()).collect() };
-        for n in ns {
+    /// Lean's `evalIntro`: `intro` alone introduces one anonymous binder, else each argument in turn.
+    fn tac_intro(&mut self, args: &Syntax, goals: &mut Goals) -> R<()> {
+        if args.nargs() == 0 {
             let g = self.main_goal(goals)?;
-            let ng = self.intro1(g, n)?;
-            goals[0] = ng;
+            goals[0] = self.intro1(g, None)?;
+            return Ok(());
         }
+        for t in args.args() {
+            self.intro_arg(t, goals)?;
+        }
+        Ok(())
+    }
+
+    /// Lean's `evalIntro.evalArg`/`introStep`: an identifier or `_`, optionally type-ascribed as
+    /// `(h : T)`, the type definitionally equal to the binder's, which the hypothesis then takes;
+    /// `rfl` substitutes the introduced equation.
+    fn intro_arg(&mut self, t: &Syntax, goals: &mut Goals) -> R<()> {
+        let (h, ty) = if t.kind() == self.k.type_ascription { (t.arg(1), t.arg(3).args().first().cloned()) } else { (t.clone(), None) };
+        let underscore = self.m.n("_");
+        let name = match h.ident_name() {
+            Some(n) => n,
+            None if h.kind() == self.k.hole => underscore,
+            None => return err("intro: patterns are not supported yet"),
+        };
+        let rfl = self.m.n("rfl");
+        let subst = name == rfl;
+        let g = self.main_goal(goals)?;
+        let (xs, mut ng) = self.intro_n(g, 1, &[if subst { underscore } else { name }], false, false)?;
+        let x = xs[0];
+        if let Some(ty) = ty {
+            let saved = self.m.num_mvars();
+            self.enter_goal(g);
+            let t = self.with_synthesize(|el| el.elab_type(&ty))?;
+            self.enter_goal(ng);
+            let xt = self.m.fdecl(x).ty;
+            if !self.m.is_def_eq(t, xt)? {
+                return err("intro: type mismatch with the provided type annotation");
+            }
+            let t = self.m.instantiate_mvars(t);
+            if self.m.collect_mvars(t).iter().any(|&m| m as usize >= saved) {
+                return err("intro: the type annotation has unassigned metavariables");
+            }
+            ng = self.replace_local_defeq(ng, x, t)?;
+        }
+        if subst {
+            self.enter_goal(ng);
+            let (_, sg) = self.subst_eq(ng, x, Default::default())?;
+            ng = sg;
+        }
+        goals[0] = ng;
         Ok(())
     }
 

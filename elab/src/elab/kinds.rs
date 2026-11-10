@@ -310,6 +310,7 @@ kinds! {
     tactic_rintro = "Lean.Parser.Tactic.rintro",
     tactic_intros = "Lean.Parser.Tactic.intros",
     tactic_rename_i = "Lean.Parser.Tactic.renameI",
+    tactic_expose_names = "Lean.Parser.Tactic.exposeNames",
     tactic_case = "Lean.Parser.Tactic.case",
     tactic_case_prime = "Lean.Parser.Tactic.case'",
     tactic_fail = "Lean.Parser.Tactic.fail",
