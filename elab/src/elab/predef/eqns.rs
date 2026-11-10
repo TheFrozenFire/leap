@@ -17,7 +17,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Whether `c` is defined by recursion (Lean's `isRecursiveDefinition`).
-    fn is_recursive_definition(&self, c: Name) -> bool {
+    pub(in crate::elab) fn is_recursive_definition(&self, c: Name) -> bool {
         let i = self.m.info();
         i.structural_rec.contains_key(&c) || i.wf_rec.contains(&c) || i.partial_fixpoint.contains(&c)
     }

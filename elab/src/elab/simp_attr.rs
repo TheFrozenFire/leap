@@ -103,13 +103,51 @@ impl<C: Core> Elab<C> {
         let prio = if attr.arg(3).nargs() > 0 { self.priority(&attr.arg(3).arg(0))? } else { 1000 };
         let ty = self.const_type(decl)?;
         if !self.m.is_prop(ty) {
-            return err("simp attribute on a definition (equation lemmas of file builds) not supported yet");
+            return self.add_decl_to_unfold(set, decl, post, inv, prio, kind);
         }
         let exporting = self.exporting;
         self.exporting = !self.m.st_ref().names.is_private(decl);
         let r = self.add_simp_theorem(set, decl, post, inv, prio, kind);
         self.exporting = exporting;
         r
+    }
+
+    /// `addDeclToUnfold`: a definition's equation theorems as simp theorems and its `unfoldThms` entry, or its
+    /// `unfold` entry when Lean ignores its equations (a projection or reducible) or has none, and also when it
+    /// is not recursive or has a smart unfolding (`unfoldEvenWithEqns`).
+    fn add_decl_to_unfold(&mut self, set: Name, decl: Name, post: bool, inv: bool, prio: u32, kind: AttrKind) -> R<()> {
+        if !matches!(self.m.find(decl).map(|c| &c.kind), Some(Kind::Def { .. })) {
+            return err(format!("Cannot add `simp` attribute to `{}`: It is not a proposition nor a definition (to unfold)", self.m.st_ref().names.display(decl)));
+        }
+        if inv {
+            return err("Invalid `←` modifier on a declaration name to be unfolded");
+        }
+        let names = &self.m.st_ref().names;
+        let (setj, declj) = (crate::run::name_json(names, set), crate::run::name_json(names, decl));
+        let scope = if kind == AttrKind::Scoped { crate::run::name_json(names, self.scope.ns) } else { serde_json::Value::Null };
+        let unfold = serde_json::json!({ "simp": setj, "unfold": declj, "scope": scope });
+        let ignore = self.m.info().projections.contains_key(&decl) || self.m.info().red(decl) == crate::info::Red::Reducible;
+        if ignore {
+            self.new_entries.push(unfold);
+            return Ok(());
+        }
+        let Some(eqns) = self.eqns_for(decl)? else {
+            self.new_entries.push(unfold);
+            return Ok(());
+        };
+        let exporting = self.exporting;
+        self.exporting = !self.m.st_ref().names.is_private(decl);
+        let r = eqns.iter().try_for_each(|&e| self.add_simp_theorem(set, e, post, false, prio, kind));
+        self.exporting = exporting;
+        r?;
+        let names = &self.m.st_ref().names;
+        let thms: Vec<serde_json::Value> = eqns.iter().map(|&e| crate::run::name_json(names, e)).collect();
+        self.new_entries.push(serde_json::json!({ "simp": setj, "unfoldThms": declj, "thms": thms, "scope": scope }));
+        let sunfold = self.m.st().names.str(decl, "_sunfold");
+        if self.m.find(sunfold).is_some() || !self.is_recursive_definition(decl) {
+            self.new_entries.push(unfold);
+        }
+        Ok(())
     }
 
     /// `addSimpTheorem` (`mkSimpTheoremFromConst`): the theorem itself when its conclusion is an equation and
