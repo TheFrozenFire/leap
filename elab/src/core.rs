@@ -54,6 +54,10 @@ pub trait Core {
     /// Add a constant a command's elaboration made (Lean's `addDecl`), for the rest of the run: `find` sees it at
     /// once, and importers that do not see the module's private part see it as `export` says.
     fn add_const(&mut self, c: Const, export: crate::modules::Exported);
+    /// Lean's `addDecl` of an inductive block (its types and constructors): checked by the kernel at once, then its
+    /// types, constructors and the kernel's recursors added as `add_const` adds constants (see
+    /// `Meta::declare_inductive`).
+    fn declare_inductive(&mut self, block: &[Const], export: crate::modules::Exported) -> Result<(), String>;
     /// Take up a record of `TermElab.lean meta` the current module adds (Lean's `modifyEnv` on an extension), in
     /// force at once.
     fn add_entry(&mut self, e: &serde_json::Value);
@@ -227,6 +231,9 @@ impl Core for Meta {
     }
     fn add_const(&mut self, c: Const, export: crate::modules::Exported) {
         Meta::add_const(self, c, export)
+    }
+    fn declare_inductive(&mut self, block: &[Const], export: crate::modules::Exported) -> Result<(), String> {
+        Meta::declare_inductive(self, block, export)
     }
     fn add_entry(&mut self, e: &serde_json::Value) {
         Meta::add_entry(self, e)

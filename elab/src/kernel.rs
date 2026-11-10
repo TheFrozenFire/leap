@@ -263,3 +263,521 @@ impl ToKernel {
         Ok(())
     }
 }
+
+/// Our names, levels and terms from the kernel's handles: names by their keys, levels and terms by their nodes. The
+/// kernel's terms keep no binder names or kinds: binders come back anonymous and explicit.
+#[derive(Default)]
+pub struct FromKernel {
+    names: FxHashMap<kt::Name, Name>,
+    levels: FxHashMap<kt::Level, Level>,
+    exprs: FxHashMap<kt::Expr, Expr>,
+}
+
+impl FromKernel {
+    pub fn name(&mut self, st: &mut Store, k: &Input, n: kt::Name) -> Name {
+        if let Some(&x) = self.names.get(&n) {
+            return x;
+        }
+        let x = match k.env.name_key(n).clone() {
+            leap_kernel::env::NameKey::Root => Name::ANON,
+            leap_kernel::env::NameKey::Str(p, s) => {
+                let p = self.name(st, k, p);
+                st.names.str(p, &s)
+            }
+            leap_kernel::env::NameKey::Num(p, i) => {
+                let p = self.name(st, k, p);
+                st.names.num(p, num_traits::ToPrimitive::to_u64(&i).expect("a name component within u64"))
+            }
+        };
+        self.names.insert(n, x);
+        x
+    }
+
+    pub fn level(&mut self, st: &mut Store, k: &Input, l: kt::Level) -> Level {
+        if let Some(&x) = self.levels.get(&l) {
+            return x;
+        }
+        let x = match k.t.u.levels[l as usize] {
+            Univ::Zero => crate::level::LevelStore::ZERO,
+            Univ::Succ(a) => {
+                let a = self.level(st, k, a);
+                st.lv.succ(a)
+            }
+            Univ::Max(a, b) => {
+                let (a, b) = (self.level(st, k, a), self.level(st, k, b));
+                st.lv.max(a, b)
+            }
+            Univ::IMax(a, b) => {
+                let (a, b) = (self.level(st, k, a), self.level(st, k, b));
+                st.lv.imax(a, b)
+            }
+            Univ::Param(n) => {
+                let n = self.name(st, k, n);
+                st.lv.param(n)
+            }
+        };
+        self.levels.insert(l, x);
+        x
+    }
+
+    pub fn expr(&mut self, st: &mut Store, k: &Input, e: kt::Expr) -> Expr {
+        // Children first, iteratively, to bound the native stack.
+        let mut stack = vec![(e, false)];
+        while let Some((x, done)) = stack.pop() {
+            if self.exprs.contains_key(&x) {
+                continue;
+            }
+            let node = k.t.nodes[x as usize].clone();
+            let kids: Vec<kt::Expr> = match &node {
+                Node::App(f, a) | Node::Lam(f, a) | Node::Pi(f, a) => vec![*f, *a],
+                Node::Let(t, v, b) => vec![*t, *v, *b],
+                Node::Proj(_, _, y) => vec![*y],
+                _ => vec![],
+            };
+            if !done && kids.iter().any(|c| !self.exprs.contains_key(c)) {
+                stack.push((x, true));
+                stack.extend(kids.iter().filter(|c| !self.exprs.contains_key(c)).map(|&c| (c, false)));
+                continue;
+            }
+            let at = |c: &kt::Expr| self.exprs[c];
+            let r = match node {
+                Node::Bound(i) => st.bvar(i),
+                Node::Sort(l) => {
+                    let l = self.level(st, k, l);
+                    st.sort(l)
+                }
+                Node::Const(n, us) => {
+                    let n = self.name(st, k, n);
+                    let us: Vec<Level> = us.as_slice().iter().map(|&l| self.level(st, k, l)).collect();
+                    st.cnst(n, &us)
+                }
+                Node::App(f, a) => st.app(at(&f), at(&a)),
+                Node::Lam(t, b) => st.lam(Name::ANON, crate::expr::BI::Default, at(&t), at(&b)),
+                Node::Pi(t, b) => st.pi(Name::ANON, crate::expr::BI::Default, at(&t), at(&b)),
+                Node::Let(t, v, b) => st.mk(E::Let(Name::ANON, at(&t), at(&v), at(&b), false)),
+                Node::Proj(s, i, y) => {
+                    let y = at(&y);
+                    let s = self.name(st, k, s);
+                    st.mk(E::Proj(s, i, y))
+                }
+                Node::Nat(n) => match num_traits::ToPrimitive::to_u64(&*n) {
+                    Some(n) => st.nat_lit(n),
+                    None => {
+                        let i = st.ex.bignats.intern((*n).clone());
+                        st.mk(E::BigNat(i))
+                    }
+                },
+                Node::Str(s) => {
+                    let i = st.ex.strs.intern(s.as_str().into());
+                    st.mk(E::Str(i))
+                }
+                Node::Bound(_) | Node::Free(_) => unreachable!("bound variables above, no free ones in the kernel's recursors"),
+            };
+            self.exprs.insert(x, r);
+        }
+        self.exprs[&e]
+    }
+}
+
+/// The names and binder kinds of `ty`'s first `n` binders.
+fn binders(st: &Store, mut ty: Expr, n: usize) -> Vec<(Name, crate::expr::BI)> {
+    let mut out = Vec::new();
+    while out.len() < n {
+        let E::Pi(x, bi, _, b) = st.get(ty) else { break };
+        out.push((x, bi));
+        ty = b;
+    }
+    out
+}
+
+/// `e` with its first `names.len()` binders (`Π`s, or `λ`s when `lam`) named and kinded as `names` says, the domain
+/// of the `i`-th rewritten by `inner(i, domain)`.
+fn name_binders(
+    st: &mut Store,
+    e: Expr,
+    lam: bool,
+    names: &[(Name, crate::expr::BI)],
+    inner: &mut dyn FnMut(&mut Store, usize, Expr) -> Expr,
+) -> Expr {
+    let mut doms = Vec::new();
+    let mut cur = e;
+    for _ in names {
+        match st.get(cur) {
+            E::Pi(_, _, t, b) | E::Lam(_, _, t, b) => {
+                doms.push(t);
+                cur = b;
+            }
+            _ => break,
+        }
+    }
+    for i in (0..doms.len()).rev() {
+        let t = inner(st, i, doms[i]);
+        let (x, bi) = names[i];
+        cur = if lam { st.lam(x, bi, t, cur) } else { st.pi(x, bi, t, cur) };
+    }
+    cur
+}
+
+/// Lean's `infer_implicit(e, strict)`: an explicit binder made implicit when its variable occurs in the domain of a
+/// later explicit binder, or of a later implicit one that does.
+fn infer_implicit(st: &mut Store, e: Expr) -> Expr {
+    use crate::expr::BI;
+    let E::Pi(x, bi, t, b) = st.get(e) else { return e };
+    let nb = infer_implicit(st, b);
+    let bi = if bi == BI::Default && in_domain(st, nb, 0) { BI::Implicit } else { bi };
+    st.pi(x, bi, t, nb)
+}
+
+fn in_domain(st: &Store, b: Expr, v: u32) -> bool {
+    let E::Pi(_, bi, t, body) = st.get(b) else { return false };
+    if st.has_loose_bvar(t, v) && (bi == crate::expr::BI::Default || in_domain(st, body, 0)) {
+        return true;
+    }
+    in_domain(st, body, v + 1)
+}
+
+/// The domains of `ty`'s first `n` binders.
+fn domains(st: &Store, mut ty: Expr, n: usize) -> Vec<Expr> {
+    let mut out = Vec::new();
+    while out.len() < n {
+        let E::Pi(_, _, t, b) = st.get(ty) else { break };
+        out.push(t);
+        ty = b;
+    }
+    out
+}
+
+/// Lean's `Expr.consumeTypeAnnotations`: `optParam α v`, `autoParam α t`, `outParam α` and `semiOutParam α` as `α`.
+fn consume_annotations(st: &Store, mut e: Expr) -> Expr {
+    loop {
+        let (f, args) = st.app_args(e);
+        let Some(h) = st.const_name(f) else { return e };
+        let h = st.names.display(h).to_string();
+        e = match (h.as_str(), args.len()) {
+            ("optParam" | "autoParam", 2) | ("outParam" | "semiOutParam", 1) => args[0],
+            _ => return e,
+        };
+    }
+}
+
+/// `t` with the binder names and kinds of `s` where the two have the same shape (the same term but for them, and for
+/// the type annotations of `s` the kernel consumes).
+fn copy_names(st: &mut Store, t: Expr, s: Expr) -> Expr {
+    let s = if consume_annotations(st, t) == t { consume_annotations(st, s) } else { s };
+    match (st.get(t), st.get(s)) {
+        (E::Pi(_, _, a, b), E::Pi(x, bi, c, d)) => {
+            let (a, b) = (copy_names(st, a, c), copy_names(st, b, d));
+            st.pi(x, bi, a, b)
+        }
+        (E::Lam(_, _, a, b), E::Lam(x, bi, c, d)) => {
+            let (a, b) = (copy_names(st, a, c), copy_names(st, b, d));
+            st.lam(x, bi, a, b)
+        }
+        (E::App(f, a), E::App(g, c)) => {
+            let (f, a) = (copy_names(st, f, g), copy_names(st, a, c));
+            st.app(f, a)
+        }
+        _ => t,
+    }
+}
+
+/// `n` with `suffix` appended to the last component of its base (Lean's `Name.appendAfter`, through `modifyBase`): a
+/// hygienic name keeps its macro scopes (`a._@.M._hyg.0` becomes `a_ih._@.M._hyg.0`).
+fn append_after(st: &mut Store, n: Name, suffix: &str) -> Name {
+    let parts = st.names.parts(n);
+    let base = (parts.iter())
+        .position(|p| matches!(p, Part::Str(s) if st.names.sym_str(*s) == "_@"))
+        .unwrap_or(parts.len());
+    let mut out = Name::ANON;
+    for (i, &p) in parts.iter().enumerate() {
+        out = match p {
+            Part::Str(s) if i + 1 == base => {
+                let s = format!("{}{suffix}", st.names.sym_str(s));
+                st.names.str(out, &s)
+            }
+            Part::Num(_) if i + 1 == base => {
+                let n = st.names.mk(out, p);
+                st.names.str(n, suffix)
+            }
+            p => st.names.mk(out, p),
+        };
+    }
+    out
+}
+
+/// A minor premise as Lean's kernel names it: its constructor's name less the type's, and the constructor's fields,
+/// with an `_ih` hypothesis after them for each field into the block.
+struct Minor {
+    name: Name,
+    /// The fields' names and kinds, and their domains in the constructor's type.
+    fields: Vec<((Name, crate::expr::BI), Expr)>,
+    /// The fields with an induction hypothesis, in order.
+    recursive: Vec<usize>,
+}
+
+impl Minor {
+    fn of(st: &mut Store, ctor: &Const, induct: Name, nparams: usize, block: &[Name]) -> Minor {
+        let Kind::Ctor { nfields, .. } = ctor.kind else { unreachable!() };
+        let n = nparams + nfields as usize;
+        let (names, doms) = (binders(st, ctor.ty, n), domains(st, ctor.ty, n));
+        let fields: Vec<_> = names.into_iter().zip(doms).skip(nparams).collect();
+        let recursive = (0..fields.len())
+            .filter(|&j| {
+                let mut t = fields[j].1;
+                while let E::Pi(_, _, _, b) = st.get(t) {
+                    t = b;
+                }
+                st.head_const(t).is_some_and(|h| block.contains(&h))
+            })
+            .collect();
+        let short = st.names.parts(ctor.name).split_off(st.names.parts(induct).len());
+        let name = short.into_iter().fold(Name::ANON, |pre, p| st.names.mk(pre, p));
+        Minor { name, fields, recursive }
+    }
+
+    /// The minor premise's type `dom` (made by the kernel) with its binders named.
+    fn name(&self, st: &mut Store, dom: Expr) -> Expr {
+        let mut names: Vec<(Name, crate::expr::BI)> = self.fields.iter().map(|f| f.0).collect();
+        for &j in &self.recursive {
+            names.push((append_after(st, self.fields[j].0.0, "_ih"), crate::expr::BI::Default));
+        }
+        let nf = self.fields.len();
+        name_binders(st, dom, false, &names, &mut |st, i, d| {
+            if i < nf {
+                copy_names(st, d, self.fields[i].1)
+            } else {
+                // `(xs : …) → motive … (field xs)`: the field's own binders.
+                let field = self.fields[self.recursive[i - nf]].1;
+                copy_names(st, d, field)
+            }
+        })
+    }
+}
+
+/// The leap-kernel input a run checks against: the dependencies' trusted base and every declaration it accepted since,
+/// with the conversions between its handles and ours.
+pub struct Kernel {
+    pub input: Input,
+    to: ToKernel,
+}
+
+impl Kernel {
+    /// The kernel's snapshot of the export `path` (its trusted base), made when there is none for this kernel.
+    pub fn load(path: &std::path::Path, threads: std::num::NonZeroUsize) -> Result<Kernel, String> {
+        let input = leap_kernel::snapshot::load(path, threads)
+            .or_else(|e| {
+                eprintln!("kernel base of {}: {e}; making it", path.display());
+                leap_kernel::snapshot::create(path)?;
+                leap_kernel::snapshot::load(path, threads)
+            })
+            .map_err(|e| format!("the trusted base of {}: {e}", path.display()))?;
+        Ok(Kernel { input, to: ToKernel::new() })
+    }
+
+    /// Declare the constants `cs` and check them, as one transaction (see [`ToKernel::constants`]).
+    pub fn check(&mut self, st: &Store, cs: &[&Const]) -> Result<(), String> {
+        let r = self.to.constants(st, &mut self.input, cs);
+        self.to.reset();
+        r
+    }
+
+    /// Lean's `addDecl` of an inductive block: its types and constructors (`block`) declared and checked, and the
+    /// block as the kernel made it: the types with the kernel's flags (recursive, reflexive, nested), the constructors,
+    /// and the recursors, their binders named as Lean's kernel names them.
+    pub fn inductive(&mut self, st: &mut Store, block: &[Const]) -> Result<Vec<Const>, String> {
+        let refs: Vec<&Const> = block.iter().collect();
+        self.check(st, &refs)?;
+        let types: Vec<&Const> = block.iter().filter(|c| matches!(c.kind, Kind::Induct { .. })).collect();
+        let type_names: Vec<Name> = types.iter().map(|t| t.name).collect();
+        let by_name: FxHashMap<Name, &Const> = block.iter().map(|c| (c.name, c)).collect();
+        let mut fk = FromKernel::default();
+        let mut out = Vec::new();
+        let mut nested = 0;
+        for t in &types {
+            let h = self.to.name(st, &mut self.input, t.name);
+            let d = self.input.env.get(h).map_err(|e| e.to_string())?;
+            let leap_kernel::env::Kind::Inductive { recursive, reflexive, nested: n, .. } = d.kind else { unreachable!() };
+            nested = n;
+            let Kind::Induct { nparams, nindices, all, ctors, .. } = t.kind.clone() else { unreachable!() };
+            let kind = Kind::Induct { nparams, nindices, all, ctors, is_rec: recursive, reflexive, nnested: n as u32 };
+            out.push(Const { kind, ..(*t).clone() });
+        }
+        out.extend(block.iter().filter(|c| matches!(c.kind, Kind::Ctor { .. })).cloned());
+        let Kind::Induct { nparams, .. } = types[0].kind else { unreachable!() };
+        let nparams = nparams as usize;
+        // The minor premises in the block's order: each type's constructors (those of nested occurrences' auxiliary
+        // types, which the block does not have, stay anonymous).
+        let minors: Vec<Minor> = (types.iter())
+            .flat_map(|t| {
+                let Kind::Induct { ctors, .. } = &t.kind else { unreachable!() };
+                ctors.iter().map(|c| (by_name[c], t.name)).collect::<Vec<_>>()
+            })
+            .map(|(c, t)| Minor::of(st, c, t, nparams, &type_names))
+            .collect();
+        let minor_names: Vec<Name> = (types.iter())
+            .flat_map(|t| {
+                let Kind::Induct { ctors, .. } = &t.kind else { unreachable!() };
+                ctors.clone()
+            })
+            .collect();
+        let mut recs: Vec<Name> = types.iter().map(|t| st.names.str(t.name, "rec")).collect();
+        for i in 1..=nested {
+            recs.push(st.names.str(types[0].name, &format!("rec_{i}")));
+        }
+        for (r, &rec) in recs.iter().enumerate() {
+            let h = self.to.name(st, &mut self.input, rec);
+            let d = self.input.env.get(h).map_err(|e| e.to_string())?.clone();
+            let leap_kernel::env::Kind::Recursor { params, indices, motives, minors: nminors, rules, k, .. } = &d.kind else { unreachable!() };
+            let own = types.get(r).copied();
+            let ty = fk.expr(st, &self.input, d.ty);
+            let ty = self.name_recursor(st, ty, &types, own, &minors, (*params, *motives, *nminors, *indices));
+            let rules = (rules.iter())
+                .map(|rule| {
+                    let ctor = fk.name(st, &self.input, rule.ctor);
+                    let rhs = fk.expr(st, &self.input, rule.rhs);
+                    let minor = minor_names.iter().position(|&c| c == ctor).and_then(|i| minors.get(i));
+                    let rhs = self.name_rule(st, rhs, &types, minors.as_slice(), minor, (*params, *motives, *nminors));
+                    crate::env::RecRule { ctor, nfields: rule.nfields as u32, rhs }
+                })
+                .collect();
+            let lparams = d.params.iter().map(|&p| fk.name(st, &self.input, p)).collect();
+            let kind = Kind::Rec {
+                all: type_names.clone(),
+                nparams: *params as u32,
+                nindices: *indices as u32,
+                nmotives: *motives as u32,
+                nminors: *nminors as u32,
+                rules,
+                k: *k,
+            };
+            out.push(Const { name: rec, lparams, ty, kind, unsafe_: d.unsafe_ });
+        }
+        Ok(out)
+    }
+
+    /// A recursor's type `ty` (as the kernel made it) with its binders named and kinded as `mk_rec_infos` and
+    /// `infer_implicit` do: the parameters as the block's, `motive` (`motive_<i>` for several), the minor premises,
+    /// the recursor's type's indices, and the major premise `t`.
+    fn name_recursor(
+        &self,
+        st: &mut Store,
+        ty: Expr,
+        types: &[&Const],
+        own: Option<&Const>,
+        minors: &[Minor],
+        (np, nm, nmin, ni): (usize, usize, usize, usize),
+    ) -> Expr {
+        use crate::expr::BI;
+        let first = types[0].ty;
+        let mut names: Vec<(Name, BI)> = binders(st, first, np);
+        let param_doms = domains(st, first, np);
+        for i in 0..nm {
+            let m = if nm == 1 { "motive".to_string() } else { format!("motive_{}", i + 1) };
+            names.push((st.names.str(Name::ANON, &m), BI::Default));
+        }
+        for i in 0..nmin {
+            names.push((minors.get(i).map_or(Name::ANON, |m| m.name), BI::Default));
+        }
+        let (idx_names, idx_doms) = match own {
+            Some(t) => (binders(st, t.ty, np + ni).split_off(np), domains(st, t.ty, np + ni).split_off(np)),
+            None => (vec![(Name::ANON, BI::Default); ni], Vec::new()),
+        };
+        names.extend(idx_names);
+        let major = st.names.str(Name::ANON, "t");
+        names.push((major, BI::Default));
+        let ty = name_binders(st, ty, false, &names, &mut |st, i, d| {
+            if i < np {
+                copy_names(st, d, param_doms[i])
+            } else if i < np + nm {
+                name_motive(st, d, types.get(i - np).copied(), np, major)
+            } else if i < np + nm + nmin {
+                match minors.get(i - np - nm) {
+                    Some(m) => m.name(st, d),
+                    None => d,
+                }
+            } else if i < np + nm + nmin + ni {
+                idx_doms.get(i - np - nm - nmin).map_or(d, |&s| copy_names(st, d, s))
+            } else {
+                d
+            }
+        });
+        infer_implicit(st, ty)
+    }
+
+    /// A recursor rule's right-hand side `rhs` (as the kernel made it), its binders named as `mk_rec_rules` names them:
+    /// `λ params motives minors fields`, then the minor premise applied to the fields and to `λ xs, rec …` for each
+    /// recursive field, `xs` named as that field's binders.
+    fn name_rule(
+        &self,
+        st: &mut Store,
+        rhs: Expr,
+        types: &[&Const],
+        minors: &[Minor],
+        minor: Option<&Minor>,
+        (np, nm, nmin): (usize, usize, usize),
+    ) -> Expr {
+        use crate::expr::BI;
+        let Some(minor) = minor else { return rhs };
+        let first = types[0].ty;
+        let mut names: Vec<(Name, BI)> = binders(st, first, np);
+        let param_doms = domains(st, first, np);
+        for i in 0..nm {
+            let m = if nm == 1 { "motive".to_string() } else { format!("motive_{}", i + 1) };
+            names.push((st.names.str(Name::ANON, &m), BI::Default));
+        }
+        for i in 0..nmin {
+            names.push((minors.get(i).map_or(Name::ANON, |m| m.name), BI::Default));
+        }
+        names.extend(minor.fields.iter().map(|f| f.0));
+        let major = st.names.str(Name::ANON, "t");
+        // The binders, then the body with its induction hypotheses' `λ xs` named.
+        let mut doms = Vec::new();
+        let mut cur = rhs;
+        for _ in &names {
+            let E::Lam(_, _, t, b) = st.get(cur) else { break };
+            doms.push(t);
+            cur = b;
+        }
+        let (f, args) = st.app_args(cur);
+        let nf = minor.fields.len();
+        let args: Vec<Expr> = (args.iter().enumerate())
+            .map(|(j, &a)| match j.checked_sub(nf).and_then(|r| minor.recursive.get(r)) {
+                Some(&field) => {
+                    let dom = minor.fields[field].1;
+                    let n = binders(st, dom, usize::MAX);
+                    let ds = domains(st, dom, usize::MAX);
+                    name_binders(st, a, true, &n, &mut |st, i, d| copy_names(st, d, ds[i]))
+                }
+                None => a,
+            })
+            .collect();
+        cur = st.apps(f, &args);
+        for i in (0..doms.len()).rev() {
+            let d = doms[i];
+            let t = if i < np {
+                copy_names(st, d, param_doms[i])
+            } else if i < np + nm {
+                name_motive(st, d, types.get(i - np).copied(), np, major)
+            } else if i < np + nm + nmin {
+                minors.get(i - np - nm).map_or(d, |m| m.name(st, d))
+            } else {
+                copy_names(st, d, minor.fields[i - np - nm - nmin].1)
+            };
+            let (x, bi) = names[i];
+            cur = st.lam(x, bi, t, cur);
+        }
+        cur
+    }
+}
+
+/// A motive's type `d`, `(indices) → (t : I params indices) → Sort u`, its indices named as its type's (`ty`'s) and
+/// the major premise `major`.
+fn name_motive(st: &mut Store, d: Expr, ty: Option<&Const>, np: usize, major: Name) -> Expr {
+    use crate::expr::BI;
+    let Some(t) = ty else { return d };
+    let n = binders(st, t.ty, usize::MAX).len() - np;
+    let mut inner = binders(st, t.ty, np + n).split_off(np);
+    let doms = domains(st, t.ty, np + n).split_off(np);
+    inner.push((major, BI::Default));
+    name_binders(st, d, false, &inner, &mut |st, j, d| if j < doms.len() { copy_names(st, d, doms[j]) } else { d })
+}
