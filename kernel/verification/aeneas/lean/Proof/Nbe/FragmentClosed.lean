@@ -36,8 +36,8 @@ its domain through a recorded conversion (`BinderConvT`). Designations are
 binders, the valuations relating the binders' types (`BinderTypes`).
 
 **Hypothesis families.** Conversion soundness (`ConvInterpT`), uniqueness of
-value types (`TypeJoinT`), and the meaning of inferred and instantiated types
-(`InferDenotesT`, `InstDenotesT`) enter as steps: at an instance and a
+value types (`TypeJoinT`), the soundness of full inference (`InferSoundT`)
+and the meaning of instantiated types (`InstDenotesT`) enter as steps: at an instance and a
 valuation, the family's claim from every obligation and family strictly
 below the instance, under every designation map, bound and valuations
 (`FragBelow`). A family's step is a later case of the same induction.
@@ -54,8 +54,7 @@ fragment.
 
 **Constraints on future steps.** Conversion soundness and uniqueness of value
 types have the lowest rank, so their steps call the obligations only strictly
-below in support. `InferDenotesT` assumes only the cells its inference
-mentions denote, so its step proves that stronger claim.
+below in support.
 
 **The full theorem's items.** Applying a variable of Π type, whose neutral
 results are typed by instantiating the variable's type across the two
@@ -102,7 +101,7 @@ theorem fragment_closes {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace} {cer
     (hΔc : FrameComplete W Δ) (hfr : ∀ i l, Δ.locals i = some l → l.ty.Below 0)
     (hconv : ∀ o, FragBelow W R Δ tr cert o → ∀ θ, ConvInterpT W R Δ tr θ cert o)
     (hjoin : ∀ o, FragBelow W R Δ tr cert o → ∀ θ, TypeJoinT W R Δ tr θ cert o)
-    (hinfer : ∀ o, FragBelow W R Δ tr cert o → ∀ θ, InferDenotesT W R Δ tr θ o)
+    (hinfer : ∀ o, FragBelow W R Δ tr cert o → ∀ θ, InferSoundT W R Δ tr θ o)
     (hinst : ∀ o, FragBelow W R Δ tr cert o → ∀ θ, InstDenotesT W R Δ tr θ o) :
     ∀ o arg M K θs θ, FragAll W R Δ tr arg M K cert θs θ o :=
   fragment_of_steps fun o IH _ _ _ θs θ =>
