@@ -17,9 +17,10 @@ coherence of value types across a link (`TypeCohT`), the coherence of
 inferred types across linked environments (`InferCohT`) and the coherence of
 closure bodies (`BodyCoherenceT`).
 Conversion soundness (`ConvInterpT`), the soundness of full inference
-(`InferSoundT`) and of instantiation (`InstSoundT`), and the coherence of a
-produced value's observed type with its producer's (`OriginCohT`) are the
-hypothesis families: stated at instances of the same order, so that a step of the same
+(`InferSoundT`) and of instantiation (`InstSoundT`), the coherence of a
+produced value's observed type with its producer's (`OriginCohT`), and the
+soundness of evaluation and of weak-head reduction of inferred types
+(`EvalSoundT`, `WhnfSoundT`) are the hypothesis families: stated at instances of the same order, so that a step of the same
 well-founded induction supplies them from the obligations strictly below
 (`FragAll`, `fragment_of_steps`). Every recorded derivation is supported:
 its constants are clean in the declaration history (`TracedClean`). Typing
@@ -81,6 +82,8 @@ def rankInst : Nat := 0
 def rankCert : Nat := 0
 def rankJoin : Nat := 0
 def rankOriginCoh : Nat := 0
+def rankEval : Nat := 0
+def rankWhnf : Nat := 0
 def rankTypeCoh : Nat := 1
 def rankInferCoh : Nat := 1
 
@@ -274,6 +277,31 @@ def InferSoundT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (θ : Valuat
       ∀ y, TermDen R (σ.subst θ.φ) (θ.free Δ) ρ e y →
         TermWD R (σ.subst θ.φ) (θ.free Δ) ρ e ∧ ∀ T, ViewDen W R Δ κ θ τ T → IOMem T y
 
+/-- **Evaluation at instance `o`** (hypothesis family): a recorded
+evaluation of a term whose full inference under the same captures is
+recorded, under recorded, satisfied environment evidence recorded before
+both, in a satisfied frame, gives a value with satisfied leaves denoting
+every denotation of the term. -/
+def EvalSoundT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (θ : Valuation V) (o : SupInst) :
+    Prop :=
+  ∀ {history : Spec.DeclHistory} K σ e τ v ρ ni n Γ Sσ, SemWorld history W R → FrameSat W R Δ θ →
+    EnvOriginT W tr Δ K (Mentions W e) σ Γ Sσ → EnvSat W R Δ θ (Mentions W e) σ ρ Γ →
+    DerivesT W tr Δ (.infer .full σ e τ) ni → DerivesT W tr Δ (.eval σ e v) n →
+    tr.Before Sσ ni → tr.Before Sσ n → o = ⟨rankEval, insert n (insert ni Sσ)⟩ →
+    LeafSat W R Δ θ v ∧ ∀ y, TermDen R (σ.subst θ.φ) (θ.free Δ) ρ e y → ValDenotes W R Δ θ v y
+
+/-- **Weak-head reduction of an inferred type at instance `o`** (hypothesis
+family): under recorded, satisfied environment evidence recorded before the
+inference, in a satisfied frame, a recorded weak-head reduction of a recorded
+full inference's type gives a code with the type's denotations. -/
+def WhnfSoundT (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (θ : Valuation V) (o : SupInst) :
+    Prop :=
+  ∀ {history : Spec.DeclHistory} K σ e τ r ρ ni n Γ Sσ, SemWorld history W R → FrameSat W R Δ θ →
+    EnvOriginT W tr Δ K (Mentions W e) σ Γ Sσ → EnvSat W R Δ θ (Mentions W e) σ ρ Γ →
+    DerivesT W tr Δ (.infer .full σ e τ) ni → DerivesT W tr Δ (.whnf τ r) n → tr.Before Sσ ni →
+    o = ⟨rankWhnf, insert n (insert ni Sσ)⟩ →
+    ∀ X, ValDenotes W R Δ θ τ X → ValDenotes W R Δ θ r X
+
 /-- **Origin–observation coherence at instance `o`** (hypothesis family): a
 produced value's recorded full value type, with a descriptor recorded below
 it, is described as its producer's checked type is: when the producer's
@@ -362,6 +390,8 @@ structure FragAll (W : World) (R : Reading V) (Δ : Ctx) (tr : Trace) (arg : Nat
   infer : InferSoundT W R Δ tr θs o
   inst : InstSoundT W R Δ tr θs o
   originCoh : OriginCohT W R Δ tr θs o
+  eval : EvalSoundT W R Δ tr θs o
+  whnf : WhnfSoundT W R Δ tr θs o
 
 /-- **The fragment closes under the support order**, given each kind's step:
 its claim at an instance, under every designation map and pair of

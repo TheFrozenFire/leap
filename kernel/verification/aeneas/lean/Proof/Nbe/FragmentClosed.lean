@@ -37,8 +37,9 @@ binders, the valuations relating the binders' types (`BinderTypes`).
 
 **Hypothesis families.** Conversion soundness (`ConvInterpT`), uniqueness of
 value types (`TypeJoinT`), the soundness of full inference and
-instantiation (`InferSoundT`, `InstSoundT`) and origin–observation coherence
-(`OriginCohT`) enter as steps: at an instance and a
+instantiation (`InferSoundT`, `InstSoundT`), origin–observation coherence
+(`OriginCohT`), and evaluation and weak-head soundness (`EvalSoundT`,
+`WhnfSoundT`) enter as steps: at an instance and a
 valuation, the family's claim from every obligation and family strictly
 below the instance, under every designation map, bound and valuations
 (`FragBelow`). A family's step is a later case of the same induction.
@@ -104,7 +105,9 @@ theorem fragment_closes {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace} {cer
     (hjoin : ∀ o, FragBelow W R Δ tr cert o → ∀ θ, TypeJoinT W R Δ tr θ cert o)
     (hinfer : ∀ o, FragBelow W R Δ tr cert o → ∀ θ, InferSoundT W R Δ tr θ o)
     (hinst : ∀ o, FragBelow W R Δ tr cert o → ∀ θ, InstSoundT W R Δ tr θ o)
-    (horigin : ∀ o, FragBelow W R Δ tr cert o → ∀ θ, OriginCohT W R Δ tr θ o) :
+    (horigin : ∀ o, FragBelow W R Δ tr cert o → ∀ θ, OriginCohT W R Δ tr θ o)
+    (heval : ∀ o, FragBelow W R Δ tr cert o → ∀ θ, EvalSoundT W R Δ tr θ o)
+    (hwhnf : ∀ o, FragBelow W R Δ tr cert o → ∀ θ, WhnfSoundT W R Δ tr θ o) :
     ∀ o arg M K θs θ, FragAll W R Δ tr arg M K cert θs θ o :=
   fragment_of_steps fun o IH _ _ _ θs θ =>
     { interp := ProvInterpT.step hR hfr
@@ -118,6 +121,8 @@ theorem fragment_closes {W : World} {R : Reading V} {Δ : Ctx} {tr : Trace} {cer
       typeJoinSource := hjoin o IH θs
       infer := hinfer o IH θs
       inst := hinst o IH θs
-      originCoh := horigin o IH θs }
+      originCoh := horigin o IH θs
+      eval := heval o IH θs
+      whnf := hwhnf o IH θs }
 
 end Kernel.Proof.Nbe

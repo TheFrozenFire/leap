@@ -179,4 +179,80 @@ theorem DerivesT.typeObs (hW : WorldComplete W) : ∀ n,
       obtain ⟨κ, S, hobs, hS⟩ := (ih nd1 (dep hm1)).2 _ _ _ hd' hΔ (ha.tagVariant hv)
       exact ⟨κ, S, hobs, below hm1 hS⟩
 
+/-- What a full inference reads: every cell its term mentions. -/
+def Form.ReadsCells (W : World) : Form → Prop
+  | .infer .full σ e _ => ∀ i, Mentions W e i → (σ.cell i).isSome
+  | _ => True
+
+/-- **A full inference reads every mentioned cell**: it infers every subterm,
+looking up each bound variable, under binders in the extended environment. -/
+theorem Derives.readsCells {Δ f} (h : Derives W Δ f) : f.ReadsCells W := by
+  induction h with
+  | @inferBound _ g _ _ _ _ _ hn hc _ _ =>
+    cases g
+    · intro i hi
+      cases hi <;> simp_all
+    · trivial
+  | @inferFree _ g _ _ _ _ _ hn _ _ _ =>
+    cases g
+    · intro i hi; cases hi <;> simp_all
+    · trivial
+  | @inferSort _ g _ _ _ _ _ hn _ _ _ =>
+    cases g
+    · intro i hi; cases hi <;> simp_all
+    · trivial
+  | @inferConst _ g _ _ _ _ _ _ _ hn _ _ _ =>
+    cases g
+    · intro i hi; cases hi <;> simp_all
+    · trivial
+  | @inferNat _ g _ _ _ _ _ hn _ _ =>
+    cases g
+    · intro i hi; cases hi <;> simp_all
+    · trivial
+  | @inferStr _ g _ _ _ _ hn _ _ =>
+    cases g
+    · intro i hi; cases hi <;> simp_all
+    · trivial
+  | appFullUses hn _ _ _ _ _ _ _ _ _ _ ihf _ _ iha =>
+    intro i hi
+    cases hi with
+    | appF hn' h => rw [hn] at hn'; cases hn'; exact ihf i h
+    | appA hn' h => rw [hn] at hn'; cases hn'; exact iha i h
+    | _ => simp_all
+  | appFullAvoids hn _ _ _ _ _ _ _ _ _ ihf _ _ iha =>
+    intro i hi
+    cases hi with
+    | appF hn' h => rw [hn] at hn'; cases hn'; exact ihf i h
+    | appA hn' h => rw [hn] at hn'; cases hn'; exact iha i h
+    | _ => simp_all
+  | lamFull hn _ _ _ _ _ _ _ ihd _ _ ihb =>
+    intro i hi
+    cases hi with
+    | lamD hn' h => rw [hn] at hn'; cases hn'; exact ihd i h
+    | lamB hn' h => rw [hn] at hn'; cases hn'; simpa using ihb (i + 1) h
+    | _ => simp_all
+  | @inferPi _ g _ _ _ _ _ _ _ _ _ _ hn _ _ _ _ _ _ _ ihd _ _ ihb _ =>
+    cases g
+    · intro i hi
+      cases hi with
+      | piD hn' h => rw [hn] at hn'; cases hn'; exact ihd i h
+      | piB hn' h => rw [hn] at hn'; cases hn'; simpa using ihb (i + 1) h
+      | _ => simp_all
+    · trivial
+  | letFull hn _ _ _ _ _ _ _ _ iht _ ihv _ _ _ _ ihb =>
+    intro i hi
+    cases hi with
+    | letT hn' h => rw [hn] at hn'; cases hn'; exact iht i h
+    | letV hn' h => rw [hn] at hn'; cases hn'; exact ihv i h
+    | letB hn' h => rw [hn] at hn'; cases hn'; simpa using ihb (i + 1) h
+    | _ => simp_all
+  | @inferProj _ g _ _ _ _ _ _ _ _ hn _ _ _ ihs _ _ =>
+    cases g
+    · intro i hi
+      cases hi with
+      | proj hn' h => rw [hn] at hn'; cases hn'; exact ihs i h
+      | _ => simp_all
+    · trivial
+  | _ => trivial
+
 end Kernel.Proof.Nbe
