@@ -56,6 +56,20 @@ theorem recursiveFieldLocals_snoc {fields : List Local} {kinds : List Bool} (len
   rw [List.zip_append lengths, List.filterMap_append]
   cases recursive <;> simp
 
+theorem recursiveLocals_append_kinds {fields : List Local} {kinds extra : List Bool}
+    (bound : fields.length ≤ kinds.length) :
+    recursiveLocals fields (kinds ++ extra) = recursiveLocals fields kinds := by
+  unfold recursiveLocals
+  congr 1
+  induction fields generalizing kinds with
+  | nil => simp
+  | cons field fields ih =>
+    cases kinds with
+    | nil => simp at bound
+    | cons kind kinds =>
+      simp only [List.cons_append, List.zip_cons_cons]
+      rw [ih (by simp at bound; omega)]
+
 /-- Every field of the active telescope after the parameters is independently positive over the parameters and the earlier fields, avoiding the earlier recursive fields, with its recorded recursive flag. -/
 def FieldsPositive (J : Checking) (names : List ConLeche.Name) (nindices : ConLeche.Name → Nat)
     (levels : List ConLeche.Level) (paramLocals : List Local) (np : Nat) (active : List Local)
@@ -128,7 +142,7 @@ theorem constructor_callback_parameter {np params result inds levels recursiveFi
     repeat' dependency_step call
     all_goals cases Result.ok_injective call
     all_goals simp_all only
-    all_goals exact ⟨_, by first | assumption | rfl, rfl⟩
+    all_goals exact ⟨_, rfl, rfl⟩
   obtain ⟨_, selected, rfl⟩ := selected
   unfold Slice.index_usize at selected
   split at selected
@@ -136,5 +150,298 @@ theorem constructor_callback_parameter {np params result inds levels recursiveFi
   · rename_i found
     cases Result.ok_injective selected
     simpa using found
+
+private theorem forall₂_getElem? {α β : Type} {R : α → β → Prop} :
+    ∀ {xs : List α} {ys : List β}, List.Forall₂ R xs ys → ∀ {k : Nat} {x : α}, xs[k]? = some x →
+      ∃ y, ys[k]? = some y ∧ R x y
+  | _, _, .nil, _, _, h => by simp at h
+  | _, _, .cons hxy _, 0, _, h => by
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at h
+    subst h
+    exact ⟨_, rfl, hxy⟩
+  | _, _, .cons _ rest, _ + 1, _, h => by
+    simpa using forall₂_getElem? rest (by simpa using h)
+
+private theorem take_snoc_of_le {α} {xs : List α} {x : α} {k : Nat} (bound : k ≤ xs.length) :
+    (xs ++ [x]).take k = xs.take k := List.take_append_of_le_length bound
+
+/-- The constructor telescope loop extends the active telescope by the returned parameters and fields and records each field's independent positivity at its actual recursive flag. -/
+theorem constructor_telescope_loop_positive (names : verified_arena.Arena env.NameKey)
+    (core : ∀ world, Needs.EvaluatorCore world names) (readback : Needs.Readback names)
+    (gate : Needs.NativeTermsFrame) {environment : env.Environment} {parameters : List ConLeche.Name}
+    {nindices : ConLeche.Name → Nat} {memberNames : List ConLeche.Name} {levelValues : List ConLeche.Level}
+    (paramLocals : List Local) (injective : Levels.NamesInjective environment.name_keys) :
+    ∀ back backFlag before next values body out rest after closure finalBack finalBackFlag source,
+      check.Checker.telescope01check_ctorclosure_loop back backFlag before next values body =
+        ok (.Ok (out, rest), after, closure, finalBack, finalBackFlag) →
+      ∀ (state : ConstructorState names before) (active : List Local) (kinds : List Bool),
+        before.en.env = environment → state.frame.params = parameters → state.frame.depth = 0 →
+        FormersRead environment nindices next.2.2.2.1 memberNames →
+        List.Forall₂ (LevelReads environment.name_keys before.en.t.u.levels) next.2.2.2.2.1.val levelValues →
+        List.Forall₂ (fun handle x => ExprReads before.en.t before.en.env (localTypes state.context) handle x.expr)
+          next.2.1.val paramLocals →
+        (∀ k x, paramLocals[k]? = some x → LocalSupport ((paramLocals.take k).map Local.id) x.type ∧
+          state.context[x.id]? = some ⟨x.type, none⟩) →
+        ExprReads before.en.t before.en.env (localTypes state.context) body source → LocalSupport [] source →
+        ActiveTelescope state paramLocals next.1.val values.val active →
+        kinds.length = active.length - next.1.val →
+        List.Forall₂ (fun handle x => ExprReads before.en.t before.en.env (localTypes state.context) handle x.expr)
+          next.2.2.2.2.2.1.val (recursiveFieldLocals (active.drop next.1.val) kinds) →
+        FieldsPositive (Checking.interpretation environment parameters) memberNames nindices levelValues paramLocals
+          next.1.val active kinds →
+        ∃ (target : ConstructorState names after) (active' : List Local) (kinds' : List Bool),
+          ConstructorStateExtension state target ∧ ActiveTelescope target paramLocals next.1.val out.val active' ∧
+          kinds'.length = active'.length - next.1.val ∧
+          FieldsPositive (Checking.interpretation environment parameters) memberNames nindices levelValues paramLocals
+            next.1.val active' kinds' := by
+  partial_induct check.Checker.telescope01check_ctorclosure_loop
+  intro rec ih back backFlag before next values body out rest after closure finalBack finalBackFlag source call
+    state active kinds environmentEq paramsEq depth formers levelReads paramReads paramFacts input sourceFree
+    telescope kindsLength recursiveReads positive
+  rcases next with ⟨np, params, result, inds, levels, recursiveFields, sourceNames, flag⟩
+  dsimp only at formers levelReads paramReads telescope kindsLength recursiveReads positive ⊢
+  dsimp! (config := {zeta := true, iota := true, proj := true}) only at call
+  simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, lift, bind_ok] at call
+  obtain ⟨node, indexed, call⟩ := bind_eq_ok call
+  have stored : (arenaData before.en.t.scope.nodes)[body.val]? = some node := by
+    simpa using Terms.node_index indexed state.store.terms.nodes
+  obtain ⟨actual, entry, shape⟩ := Terms.exprReads_node input
+  have equal := Option.some.inj (entry.symm.trans stored)
+  subst node
+  have lengths : values.val.length = active.length := telescope.reads.length_eq
+  have inputs : List.Forall₂ (ExprReads before.en.t before.en.env (localTypes state.context))
+      values.deref.val (active.map Local.expr) := by
+    simpa only [alloc.vec.Vec.deref, Slice.from_val, List.forall₂_map_right_iff] using telescope.reads
+  have valueSupport : ∀ value ∈ active.map Local.expr, LocalSupport (active.map Local.id) value := by
+    intro value member
+    obtain ⟨x, xMember, rfl⟩ := List.mem_map.mp member
+    obtain ⟨k, found⟩ := List.mem_iff_getElem?.mp xMember
+    refine ⟨List.mem_map_of_mem xMember, LocalSupport.mono ?_ (telescope.supported k x found)⟩
+    intro i included
+    obtain ⟨y, yMember, rfl⟩ := List.mem_map.mp included
+    exact List.mem_map_of_mem (List.mem_of_mem_take yMember)
+  cases shape with
+  | @pi domainHandle bodyHandle A B domainRead bodyRead =>
+    obtain ⟨domainFree, bodyFree⟩ := sourceFree
+    obtain ⟨⟨domain, terms⟩, substitution, call⟩ := bind_eq_ok call
+    obtain ⟨⟨verdict, middle, next', callbackBack, callbackBackFlag⟩, callback, call⟩ := bind_eq_ok call
+    cases verdict with
+    | Err error => simp at call
+    | Ok raw =>
+      have supplied := constructor_callback_supplies callback
+      cases raw with
+      | none => cases supplied
+      | some handle =>
+        obtain ⟨substituted, substitutionGrowth, substitutedRead⟩ :=
+          constructorState_subst_many gate state domainRead inputs substitution
+        have domainSupport : LocalSupport (active.map Local.id)
+            (Terms.instantiateMany (active.map Local.expr) 0 _) :=
+          LocalSupport.instantiateMany valueSupport _ _ (LocalSupport.mono (by simp) domainFree)
+        obtain ⟨sameCount, sameParams, sameInds, sameLevels, parameterFields⟩ :=
+          constructor_callback_closure callback
+        obtain ⟨pushed, push, call⟩ := bind_eq_ok call
+        have pushedData := Levels.vec_push_val push
+        have takeAll : ∀ i ∈ (active.take values.val.length).map Local.id, i ∈ active.map Local.id := by
+          intro i included
+          obtain ⟨y, ym, rfl⟩ := List.mem_map.mp included
+          exact List.mem_map_of_mem (List.mem_of_mem_take ym)
+        by_cases field : np.val ≤ values.val.length
+        · obtain ⟨level, sorted, positiveChecker, recursive, sorting, positivity, allocation, update⟩ :=
+            constructor_callback_recursive_fields (by simpa [alloc.vec.Vec.len] using field) callback
+          obtain ⟨sortedState, sortingGrowth⟩ :=
+            constructorState_infer_sort core gate substituted substitutedRead sorting
+          have toSorted := substitutionGrowth.trans sortingGrowth
+          have sortedRead := sortingGrowth.expr substitutedRead
+          have sortedEnv : sorted.en.env = environment := toSorted.environment.trans environmentEq
+          have transport : ∀ {handle x}, ExprReads before.en.t before.en.env (localTypes state.context) handle x →
+              ExprReads sorted.en.t environment (localTypes sortedState.context) handle x := by
+            intro handle x reading
+            rw [← sortedEnv]
+            exact toSorted.expr reading
+          have earlier : ∀ a ∈ recursiveLocals (active.drop np.val) kinds, ∃ field ∈ recursiveFields.deref.val,
+              ∃ type, ExprReads sorted.en.t environment (localTypes sortedState.context) field (.fvar a type) := by
+            intro a member
+            rw [recursiveLocals_eq] at member
+            obtain ⟨x, xMember, rfl⟩ := List.mem_map.mp member
+            obtain ⟨field, fieldMember, fieldRead⟩ := forall₂_mem_right recursiveReads xMember
+            exact ⟨field, by simpa [alloc.vec.Vec.deref, Slice.from_val] using fieldMember, x.type, transport fieldRead⟩
+          have context : PositiveContext names sortedState environment parameters params levels
+              recursiveFields.deref levelValues (arguments paramLocals) (recursiveLocals (active.drop np.val) kinds)
+              active := by
+            refine ⟨sortedEnv, toSorted.frame.params.trans paramsEq, toSorted.depth.trans depth,
+              fun x member => (telescope.extend toSorted).entries x member, ?_, ?_, ?_, earlier⟩
+            · intro x member
+              obtain ⟨k, found⟩ := List.mem_iff_getElem?.mp member
+              refine LocalSupport.mono ?_ (telescope.supported k x found)
+              intro i included
+              obtain ⟨y, ym, rfl⟩ := List.mem_map.mp included
+              exact List.mem_map_of_mem (List.mem_of_mem_take ym)
+            · exact levelReads.imp fun _ _ reading => reading.mono (.refl _) toSorted.reading.levels
+            · exact List.forall₂_map_right_iff.mpr (paramReads.imp fun _ _ reading => transport reading)
+          obtain ⟨positiveState, positivityGrowth, independent⟩ := positive_independent names core readback gate
+            inds params levels formers injective _ _ _ _ _ _ positivity sortedState active _ context domainSupport
+            sortedRead
+          obtain ⟨allocatedState, allocationGrowth, allocatedContext, handleRead⟩ :=
+            constructorState_local_exact gate positiveState (positivityGrowth.expr sortedRead) allocation
+          have growth := toSorted.trans (positivityGrowth.trans allocationGrowth)
+          let x : Local := ⟨positiveState.context.length, Terms.instantiateMany (active.map Local.expr) 0 A⟩
+          have activeLength : np.val ≤ active.length := lengths ▸ field
+          have dropSnoc : (active ++ [x]).drop np.val = active.drop np.val ++ [x] :=
+            List.drop_append_of_le_length activeLength
+          have fieldsLength : (active.drop np.val).length = kinds.length := by
+            rw [List.length_drop, kindsLength]
+          have telescope' : ActiveTelescope allocatedState paramLocals np.val pushed.val (active ++ [x]) := by
+            refine ⟨?_, ?_, ?_, ?_⟩
+            · rw [pushedData]
+              exact List.rel_append (telescope.extend growth).reads (.cons handleRead .nil)
+            · intro y member
+              rcases List.mem_append.mp member with member | member
+              · exact (telescope.extend growth).entries y member
+              · rw [List.mem_singleton.mp member, allocatedContext]
+                simp [x]
+            · intro k y found
+              by_cases old : k < active.length
+              · rw [List.getElem?_append_left old] at found
+                rw [take_snoc_of_le (Nat.le_of_lt old)]
+                exact telescope.supported k y found
+              · have bound := (List.getElem?_eq_some_iff.mp found).1
+                simp only [List.length_append, List.length_singleton] at bound
+                have last : k = active.length := by omega
+                subst last
+                simp only [List.getElem?_append_right (Nat.le_refl _), Nat.sub_self, List.getElem?_cons_zero,
+                  Option.some.injEq] at found
+                subst found
+                rw [List.take_left' rfl]
+                exact domainSupport
+            · intro k y below found
+              rw [List.getElem?_append_left (by omega)] at found
+              exact telescope.parameters k y below found
+          have recursive' : List.Forall₂ (fun handle x => ExprReads middle.en.t middle.en.env
+              (localTypes allocatedState.context) handle x.expr) next'.2.2.2.2.2.1.val
+              (recursiveFieldLocals ((active ++ [x]).drop np.val) (kinds ++ [recursive])) := by
+            rw [update, dropSnoc, recursiveFieldLocals_snoc fieldsLength]
+            have old := recursiveReads.imp fun _ _ reading => growth.expr reading
+            cases recursive with
+            | false => simpa using old
+            | true => exact List.rel_append old (.cons handleRead .nil)
+          have positive' : FieldsPositive (Checking.interpretation environment parameters) memberNames nindices
+              levelValues paramLocals np.val (active ++ [x]) (kinds ++ [recursive]) := by
+            intro j y found
+            rw [dropSnoc] at found
+            by_cases old : j < (active.drop np.val).length
+            · rw [List.getElem?_append_left old] at found
+              have earlierField := positive j y found
+              rw [dropSnoc, List.take_append_of_le_length (Nat.le_of_lt old),
+                recursiveLocals_append_kinds (by rw [List.length_take]; omega),
+                take_snoc_of_le (by rw [List.length_drop] at old; omega),
+                List.getD_eq_getElem?_getD, List.getElem?_append_left (by omega), ← List.getD_eq_getElem?_getD]
+              exact earlierField
+            · have bound := (List.getElem?_eq_some_iff.mp found).1
+              simp only [List.length_append, List.length_singleton] at bound
+              have last : j = (active.drop np.val).length := by omega
+              subst last
+              simp only [List.getElem?_append_right (Nat.le_refl _), Nat.sub_self, List.getElem?_cons_zero,
+                Option.some.injEq] at found
+              subst found
+              rw [dropSnoc, List.take_left' rfl, fieldsLength, recursiveLocals_append_kinds (Nat.le_of_eq fieldsLength), List.getD_eq_getElem?_getD,
+                List.getElem?_append_right (Nat.le_refl _), Nat.sub_self, List.getElem?_cons_zero, Option.getD_some]
+              have whole : np.val + kinds.length = active.length := by omega
+              rw [whole, take_snoc_of_le (Nat.le_refl _), List.take_length]
+              exact independent
+          obtain ⟨target, active'', kinds'', tail, telescope'', kindsLength'', positive''⟩ :=
+            ih _ _ _ _ _ _ _ _ _ _ _ _ _ call allocatedState (active ++ [x]) (kinds ++ [recursive])
+              (growth.environment.trans environmentEq) (growth.frame.params.trans paramsEq) (growth.depth.trans depth)
+              (by rw [sameInds]; exact formers)
+              (by rw [sameLevels]; exact levelReads.imp fun _ _ reading => reading.mono (.refl _) growth.reading.levels)
+              (by rw [sameParams]; exact paramReads.imp fun _ _ reading => growth.expr reading)
+              (fun k y found => ⟨(paramFacts k y found).1,
+                context_entry_prefix growth.context (paramFacts k y found).2⟩)
+              (growth.expr bodyRead) bodyFree (by rw [sameCount]; exact telescope')
+              (by rw [sameCount]; simp; omega) (by rw [sameCount]; exact recursive') (by rw [sameCount]; exact positive')
+          rw [sameCount] at telescope'' kindsLength'' positive''
+          exact ⟨target, active'', kinds'', growth.trans tail, telescope'', kindsLength'', positive''⟩
+        · have below : values.val.length < np.val := by omega
+          have selected := constructor_callback_parameter (by simpa [alloc.vec.Vec.len] using below) callback
+          simp only [alloc.vec.Vec.len] at selected
+          obtain ⟨current, callbackGrowth, _⟩ := constructor_callback_state core readback gate substituted
+            substitutedRead (by
+              intro parameter member
+              obtain ⟨y, _, reading⟩ := forall₂_mem_left paramReads member
+              exact ⟨_, substitutionGrowth.expr reading⟩) callback
+          have growth := substitutionGrowth.trans callbackGrowth
+          obtain ⟨x, paramAt, handleRead⟩ := forall₂_getElem? paramReads selected
+          have activeLength : active.length < np.val := lengths ▸ below
+          have activeParams : active = paramLocals.take active.length := by
+            apply List.ext_getElem?
+            intro k
+            by_cases inside : k < active.length
+            · rcases found : active[k]? with _ | y
+              · simp at found; omega
+              · rw [List.getElem?_take_of_lt inside]
+                exact (telescope.parameters k y (by omega) found).symm
+            · rw [List.getElem?_eq_none (by omega), List.getElem?_eq_none (by simp; omega)]
+          have noKinds : kinds = [] := List.eq_nil_of_length_eq_zero (by omega)
+          subst noKinds
+          have noFields : ∀ extra : List Local, (active ++ extra).length ≤ np.val → (active ++ extra).drop np.val = [] :=
+            fun extra bound => List.drop_eq_nil_of_le bound
+          have telescope' : ActiveTelescope current paramLocals np.val pushed.val (active ++ [x]) := by
+            refine ⟨?_, ?_, ?_, ?_⟩
+            · rw [pushedData]
+              exact List.rel_append (telescope.extend growth).reads (.cons (growth.expr handleRead) .nil)
+            · intro y member
+              rcases List.mem_append.mp member with member | member
+              · exact (telescope.extend growth).entries y member
+              · rw [List.mem_singleton.mp member]
+                exact context_entry_prefix growth.context (paramFacts _ x paramAt).2
+            · intro k y found
+              by_cases old : k < active.length
+              · rw [List.getElem?_append_left old] at found
+                rw [take_snoc_of_le (Nat.le_of_lt old)]
+                exact telescope.supported k y found
+              · have bound := (List.getElem?_eq_some_iff.mp found).1
+                simp only [List.length_append, List.length_singleton] at bound
+                have last : k = active.length := by omega
+                subst last
+                simp only [List.getElem?_append_right (Nat.le_refl _), Nat.sub_self, List.getElem?_cons_zero,
+                  Option.some.injEq] at found
+                subst found
+                rw [List.take_left' rfl]
+                conv => arg 1; rw [activeParams]
+                exact (paramFacts _ _ (by rw [← lengths]; exact paramAt)).1
+            · intro k y within found
+              by_cases old : k < active.length
+              · rw [List.getElem?_append_left old] at found
+                exact telescope.parameters k y within found
+              · have bound := (List.getElem?_eq_some_iff.mp found).1
+                simp only [List.length_append, List.length_singleton] at bound
+                have last : k = active.length := by omega
+                subst last
+                simp only [List.getElem?_append_right (Nat.le_refl _), Nat.sub_self, List.getElem?_cons_zero,
+                  Option.some.injEq] at found
+                subst found
+                rw [← lengths]
+                exact paramAt
+          have fieldsEmpty := noFields [x] (by simp; omega)
+          obtain ⟨target, active'', kinds'', tail, telescope'', kindsLength'', positive''⟩ :=
+            ih _ _ _ _ _ _ _ _ _ _ _ _ _ call current (active ++ [x]) []
+              (growth.environment.trans environmentEq) (growth.frame.params.trans paramsEq) (growth.depth.trans depth)
+              (by rw [sameInds]; exact formers)
+              (by rw [sameLevels]; exact levelReads.imp fun _ _ reading => reading.mono (.refl _) growth.reading.levels)
+              (by rw [sameParams]; exact paramReads.imp fun _ _ reading => growth.expr reading)
+              (fun k y found => ⟨(paramFacts k y found).1,
+                context_entry_prefix growth.context (paramFacts k y found).2⟩)
+              (growth.expr bodyRead) bodyFree (by rw [sameCount]; exact telescope')
+              (by rw [sameCount]; simp; omega)
+              (by rw [sameCount, parameterFields (by simpa [alloc.vec.Vec.len] using below), fieldsEmpty]
+                  simpa [recursiveFieldLocals, List.drop_eq_nil_of_le (Nat.le_of_lt activeLength)] using
+                    recursiveReads.imp fun _ _ reading => growth.expr reading)
+              (by rw [sameCount]; intro j y found; rw [fieldsEmpty] at found; simp at found)
+          rw [sameCount] at telescope'' kindsLength'' positive''
+          exact ⟨target, active'', kinds'', growth.trans tail, telescope'', kindsLength'', positive''⟩
+  | bound | free | sort | const | app | lam | letE | proj | nat | str =>
+    obtain ⟨⟨result, finalTerms⟩, substitution, call⟩ := bind_eq_ok call
+    cases Result.ok_injective call
+    obtain ⟨target, growth, _⟩ := constructorState_subst_many gate state input inputs substitution
+    exact ⟨target, active, kinds, growth, telescope.extend growth, kindsLength, positive⟩
 
 end Kernel.Proof.Inductive
