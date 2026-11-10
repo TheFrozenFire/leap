@@ -608,3 +608,52 @@ impl<C: Core> Elab<C> {
         self.m.st().lam(x, bi, d, b)
     }
 }
+
+impl<C: Core> Elab<C> {
+    /// Lean's `mkFlatCtor` for a structure `s` without parents: `s.mk._flat_ctor := fun params fields => s.mk
+    /// params fields`, the parameters with the header's binder kinds and the fields with theirs, its type's
+    /// parameters implicit where inferable.
+    pub(super) fn mk_flat_ctor(&mut self, s: Name) -> R<Const> {
+        let Some(info) = self.m.env().get(s).cloned() else { return err("not an inductive type") };
+        let Kind::Induct { nparams, ctors, .. } = info.kind.clone() else { return err("not an inductive type") };
+        let Some(ctor) = self.m.env().get(ctors[0]).cloned() else { return err("no constructor") };
+        let np = nparams as usize;
+        let lvls: Vec<Level> = info.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
+        let lctx = self.m.lctx();
+        // The parameters with the header's binder kinds.
+        let mut header_bis = Vec::new();
+        let mut t = info.ty;
+        for _ in 0..np {
+            let E::Pi(_, bi, _, b) = self.m.st_ref().get(t) else { unreachable!("the type's parameters") };
+            header_bis.push(bi);
+            t = b;
+        }
+        let mut xs = Vec::new();
+        let mut t = ctor.ty;
+        for &bi in header_bis.iter() {
+            let E::Pi(x, _, d, b) = self.m.st_ref().get(t) else { unreachable!("the constructor's parameters") };
+            let h = self.m.push_local(x, d, None, bi, false);
+            xs.push(h);
+            t = self.m.st().instantiate1(b, h);
+        }
+        let mut fields = Vec::new();
+        while let E::Pi(x, bi, d, b) = self.m.st_ref().get(t) {
+            let x = self.m.st().names.erase_macro_scopes(x);
+            let h = self.m.push_local(x, d, None, bi, false);
+            fields.push(h);
+            t = self.m.st().instantiate1(b, h);
+        }
+        let k = self.m.st().cnst(ctor.name, &lvls);
+        let mut args = xs.clone();
+        args.extend(&fields);
+        let app = self.m.st().apps(k, &args);
+        let mut bs = xs;
+        bs.extend(&fields);
+        let value = self.m.mk_lambda(&bs, app)?;
+        let ty = self.m.infer(value)?;
+        let ty = self.infer_implicit(ty, np);
+        self.m.set_lctx(lctx);
+        let name = self.m.st().names.str(ctor.name, "_flat_ctor");
+        Ok(Const { name, lparams: info.lparams.clone(), ty, kind: Kind::Def { value, hints: crate::env::Hints::Abbrev }, unsafe_: info.unsafe_ })
+    }
+}

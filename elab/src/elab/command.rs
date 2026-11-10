@@ -444,6 +444,11 @@ impl<C: Core> Elab<C> {
                 }
             }
         }
+        // Lean's `mkFlatCtor`, here for a structure without parents.
+        if subobjects.is_empty() {
+            let c = self.mk_flat_ctor(s)?;
+            self.add_derived(c, exported, &[])?;
+        }
         let order: Vec<_> = order.iter().map(|&n| names(self, n)).collect();
         let rec = serde_json::json!({ "structure": names(self, s), "fieldNames": field_names, "fields": fields, "parents": parents, "resolutionOrder": order });
         self.new_entries.push(rec);

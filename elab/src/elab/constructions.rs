@@ -293,7 +293,9 @@ impl<C: Core> Elab<C> {
             }
             self.m.st().apps(f, &args)
         };
-        let arrow = self.m.st().pi(xn, crate::expr::BI::Default, ind_ty, nat);
+        // `mkArrow`: a fresh binder name.
+        let an = self.m.fresh_name("x._@._hyg");
+        let arrow = self.m.st().pi(an, crate::expr::BI::Default, ind_ty, nat);
         let ty = self.m.mk_forall(&xs, arrow)?;
         let mut all = xs.clone();
         all.push(x);
@@ -492,7 +494,7 @@ impl<C: Core> Elab<C> {
             let kn = self.m.n("k");
             let kk = self.m.push_local(kn, ktype, None, crate::expr::BI::Default, false);
             let mi = self.m.st().apps(motive, &ism);
-            let xn = self.m.n("x");
+            let xn = self.m.fresh_name("x._@._hyg");
             let arrow = self.m.st().pi(xn, crate::expr::BI::Default, htype, mi);
             let motive2 = self.m.mk_lambda(&ism, arrow)?;
             let f = self.m.st().cnst(cases_on, &lv);
@@ -814,7 +816,7 @@ impl<C: Core> Elab<C> {
                         ka.extend(&xs2c);
                         ka.extend(&zs2);
                         let k = me.m.st().beta(k, &ka);
-                        let xn = me.m.n("x");
+                        let xn = me.m.fresh_name("x._@._hyg");
                         let arrow = me.m.st().pi(xn, crate::expr::BI::Default, k, p);
                         let lam = me.m.mk_lambda(&zs2, arrow)?;
                         me.m.set_lctx(inner2);
@@ -841,7 +843,7 @@ impl<C: Core> Elab<C> {
                         ka.extend(&xs2);
                         ka.extend(&zs2);
                         let k = self.m.st().beta(k, &ka);
-                        let xn = self.m.n("x");
+                        let xn = self.m.fresh_name("x._@._hyg");
                         self.m.st().pi(xn, crate::expr::BI::Default, k, p)
                     } else {
                         p
