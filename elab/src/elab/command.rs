@@ -145,7 +145,7 @@ impl<C: Core> Elab<C> {
         if k == self.k.inductive || k == self.k.structure {
             return self.file_inductive(c);
         }
-        if k != self.k.theorem && k != self.k.definition && k != self.k.abbrev && k != self.k.instance {
+        if k != self.k.theorem && k != self.k.definition && k != self.k.abbrev && k != self.k.instance && k != self.k.opaque {
             return err(format!("declaration not supported: {}", self.m.st_ref().names.display(k)));
         }
         if mods.has_atom("unsafe") || mods.has_atom("partial") {
@@ -236,8 +236,8 @@ impl<C: Core> Elab<C> {
         let private = c.arg(0).arg(2).has_atom("private");
         let d = c.arg(1);
         let decl_id = if d.kind() == self.k.instance { d.arg(3).arg(0) } else { d.arg(1) };
+        // The identifier with its macro scopes, as Lean's `mkDeclName` keeps them.
         let id = decl_id.arg(0).ident_name().unwrap_or(Name::ANON);
-        let id = self.m.st().names.erase_macro_scopes(id);
         let root = self.m.k().root_prefix;
         let name = match self.m.st().names.strip_prefix(root, id) {
             Some(n) => n,

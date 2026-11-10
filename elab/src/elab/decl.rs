@@ -383,15 +383,23 @@ impl<C: Core> Elab<C> {
             DeclKind::Abbrev
         } else if k == self.k.instance {
             DeclKind::Instance
+        } else if k == self.k.opaque {
+            DeclKind::Opaque
         } else {
             return err("unsupported declaration kind");
         };
         let (decl_id, sig, val) = match kind {
             DeclKind::Instance => (d.arg(3).arg(0), d.arg(4), d.arg(5)),
+            // `opaque id sig (:= val)?`.
+            DeclKind::Opaque => (d.arg(1), d.arg(2), if d.arg(3).nargs() > 0 { d.arg(3).arg(0) } else { Syntax::missing() }),
             _ => (d.arg(1), d.arg(2), d.arg(3)),
         };
-        // Lean's `declValToTerm`: the body, `declValEqns` as `@fun x₁ … xₙ => match x₁, …, xₙ with alts`.
-        let body_stx = if val.kind() == self.k.decl_val_simple {
+        // Lean's `declValToTerm`: the body, `declValEqns` as `@fun x₁ … xₙ => match x₁, …, xₙ with alts`; an
+        // `opaque` without one is `default_or_ofNonempty%` (`mkDefViewOfOpaque`).
+        let body_stx = if kind == DeclKind::Opaque && val.is_missing() {
+            let unsafe_ = if stx.arg(0).has_atom("unsafe") { vec![Syntax::atom("unsafe")] } else { Vec::new() };
+            Syntax::node(self.k.default_or_of_nonempty, vec![Syntax::atom("default_or_ofNonempty%"), Syntax::node(self.k.null, unsafe_)])
+        } else if val.kind() == self.k.decl_val_simple {
             val.arg(1)
         } else if val.kind() == self.k.decl_val_eqns {
             let maw = val.arg(0);
