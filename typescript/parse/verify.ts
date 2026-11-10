@@ -2410,7 +2410,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       const evalRecv = onThis ? 'hr.evalP_recv hrecv' : `(evalP_objVar hr (sl := ${slotLit(recvSl!)}) (by decide) rfl rfl)`;
       const cenvFact = onThis ? 'henv' : `henv.${q(c.name + '_class')}`;
       const cenvAt = (h: string) => onThis ? `${q(c.name + '_Env')}.of_rep henv ${h}` : `(${env}.of_rep henv ${h} hown).${q(c.name + '_class')}`;
-      const hxin = (h: string) => onThis ? '(fun y _ _ => by rw [hrecv.2.2.2]; exact List.not_mem_nil)'
+      const hxin = (h: string) => onThis ? `(${h}.recv_notin_inner hrecv.1)`
         : `(${h}.notin_inner_live (x := ${rVar}) ⟨${slotLit(recvSl!)}, by decide, rfl, rfl⟩ rfl (by rw [hwr]; decide))`;
       const pairFacts = (x: string) => [`hd${x}`, `hs${x}.1.1`, `(hs${x}.2 ${rVar} ${liveR} rfl (.inr ⟨_, rfl⟩)).1.symm`,
         `(hs${x}.2 ${rVar} ${liveR} rfl (.inr ⟨_, rfl⟩)).2.2`];
@@ -3621,17 +3621,17 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
     // The array fields of the receiver, as the body reads and writes them.
     if (cls && vars.has('this')) cls.fields.forEach((fl, i) => {
       const setF = `(fun (s : State) a => { s with «this» := { s.«this» with ${q(fl.name)} := a } })`;
-      if (fl.ty.k === 'int' || fl.ty.k === 'num' || fl.ty.k === 'bool' || fl.ty.k === 'str') lines.push(`\ntheorem this_${fl.name}_W {Δ : Fn Var} {scs : List (Scope Var)} {ρ : Type} (h : RecvAt (σ := State) Δ .«this») (hwr : .«this» ∈ Δ.writable)\n    {e : Expr} {f : State → Option ${leanType(fl.ty)}} (he : SimPure Δ scs e f) :\n    SimEff (ρ := ρ) Δ scs (.assign none (.member .this ${str(fl.name)}) e) (SM.step fun (s : State) => (f s).map (${setF} s)) :=\n  eff_thisScalar h hwr (fun (s : State) => ${q(cls.name + '_inst')} s.«this») (fun _ => rfl) ${i} ${str(fl.name)} (fun (s : State) => s.«this».${q(fl.name)}) (fun _ => rfl) ${setF} (fun _ _ => rfl) (fun s a y hy => by cases y <;> first | rfl | exact absurd rfl hy) (fun _ _ => rfl) (fun s y rs h => by cases y <;> cases h) he`);
-      if (fl.ty.k === 'int' || fl.ty.k === 'num' || fl.ty.k === 'bool' || fl.ty.k === 'str') lines.push(`\ntheorem this_${fl.name}_P {Δ : Fn Var} {scs : List (Scope Var)} (h : RecvAt (σ := State) Δ .«this») :\n    SimPure Δ scs (.member .this ${str(fl.name)}) (fun (s : State) => some s.«this».${q(fl.name)}) :=\n  pure_thisScalar h (fun (s : State) => ${q(cls.name + '_inst')} s.«this») (fun _ => rfl) ${i} ${str(fl.name)} (fun (s : State) => s.«this».${q(fl.name)}) (fun _ => rfl)`);
+      if (fl.ty.k === 'int' || fl.ty.k === 'num' || fl.ty.k === 'bool' || fl.ty.k === 'str') lines.push(`\ntheorem this_${fl.name}_W {Δ : Fn Var} {scs : List (Scope Var)} {ρ : Type} (h : RecvAt Δ .«this») (hwr : .«this» ∈ Δ.writable)\n    {e : Expr} {f : State → Option ${leanType(fl.ty)}} (he : SimPure Δ scs e f) :\n    SimEff (ρ := ρ) Δ scs (.assign none (.member .this ${str(fl.name)}) e) (SM.step fun (s : State) => (f s).map (${setF} s)) :=\n  eff_thisScalar h hwr (fun (s : State) => ${q(cls.name + '_inst')} s.«this») (fun _ => rfl) ${i} ${str(fl.name)} (fun (s : State) => s.«this».${q(fl.name)}) (fun _ => rfl) ${setF} (fun _ _ => rfl) (fun s a y hy => by cases y <;> first | rfl | exact absurd rfl hy) (fun _ _ => rfl) (fun s y rs h => by cases y <;> cases h) he`);
+      if (fl.ty.k === 'int' || fl.ty.k === 'num' || fl.ty.k === 'bool' || fl.ty.k === 'str') lines.push(`\ntheorem this_${fl.name}_P {Δ : Fn Var} {scs : List (Scope Var)} (h : RecvAt Δ .«this») :\n    SimPure Δ scs (.member .this ${str(fl.name)}) (fun (s : State) => some s.«this».${q(fl.name)}) :=\n  pure_thisScalar h (fun (s : State) => ${q(cls.name + '_inst')} s.«this») (fun _ => rfl) ${i} ${str(fl.name)} (fun (s : State) => s.«this».${q(fl.name)}) (fun _ => rfl)`);
       if (fl.ty.k === 'nest' && fl.ty.el.k === 'tuple') {
         const fieldsP = `(fun (s : State) => ${q(cls.name + '_inst')} s.«this») (fun _ => rfl) ${i} ${str(fl.name)} (fun (s : State) => s.«this».${q(fl.name)}) (fun _ => rfl)`;
-        lines.push(`\ntheorem this_${fl.name}_PR {Δ : Fn Var} {scs : List (Scope Var)} (h : RecvAt (σ := State) Δ .«this») :\n    PairsR Δ scs (.member .this ${str(fl.name)}) (fun (s : State) => s.«this».${q(fl.name)}) :=\n  PairsR.this h ${fieldsP}`);
-        lines.push(`\ntheorem this_${fl.name}_PW {Δ : Fn Var} {scs : List (Scope Var)} (h : RecvAt (σ := State) Δ .«this») (hwr : .«this» ∈ Δ.writable) :\n    PairsW Δ scs (.member .this ${str(fl.name)}) (fun (s : State) => s.«this».${q(fl.name)}) set_this_${fl.name} :=\n  PairsW.this h hwr ${fieldsP} set_this_${fl.name} (fun _ _ => rfl) (fun s a y hy => by cases y <;> first | rfl | exact absurd rfl hy) (fun _ _ => rfl)`);
+        lines.push(`\ntheorem this_${fl.name}_PR {Δ : Fn Var} {scs : List (Scope Var)} (h : RecvAt Δ .«this») :\n    PairsR Δ scs (.member .this ${str(fl.name)}) (fun (s : State) => s.«this».${q(fl.name)}) :=\n  PairsR.this h ${fieldsP}`);
+        lines.push(`\ntheorem this_${fl.name}_PW {Δ : Fn Var} {scs : List (Scope Var)} (h : RecvAt Δ .«this») (hwr : .«this» ∈ Δ.writable) :\n    PairsW Δ scs (.member .this ${str(fl.name)}) (fun (s : State) => s.«this».${q(fl.name)}) set_this_${fl.name} :=\n  PairsW.this h hwr ${fieldsP} set_this_${fl.name} (fun _ _ => rfl) (fun s a y hy => by cases y <;> first | rfl | exact absurd rfl hy) (fun _ _ => rfl)`);
       }
       if (fl.ty.k !== 'arr') return;
       const fields = `(fun (s : State) => ${q(cls.name + '_inst')} s.«this») (fun _ => rfl) ${i} ${str(fl.name)} (fun (s : State) => s.«this».${q(fl.name)}) (fun _ => rfl)`;
-      lines.push(`\ntheorem this_${fl.name}_R {Δ : Fn Var} {scs : List (Scope Var)} (h : RecvAt (σ := State) Δ .«this») :\n    ArrR Δ scs (.member .this ${str(fl.name)}) (fun (s : State) => s.«this».${q(fl.name)}) :=\n  ArrR.this h ${fields}`);
-      lines.push(`\ntheorem this_${fl.name}_W {Δ : Fn Var} {scs : List (Scope Var)} (h : RecvAt (σ := State) Δ .«this») (hwr : .«this» ∈ Δ.writable) :\n    ArrW Δ scs (.member .this ${str(fl.name)}) (fun (s : State) => s.«this».${q(fl.name)}) set_this_${fl.name} :=\n  ArrW.this h hwr ${fields} set_this_${fl.name} (fun _ _ => rfl) (fun s a y hy => by cases y <;> first | rfl | exact absurd rfl hy) (fun _ _ => rfl)`);
+      lines.push(`\ntheorem this_${fl.name}_R {Δ : Fn Var} {scs : List (Scope Var)} (h : RecvAt Δ .«this») :\n    ArrR Δ scs (.member .this ${str(fl.name)}) (fun (s : State) => s.«this».${q(fl.name)}) :=\n  ArrR.this h ${fields}`);
+      lines.push(`\ntheorem this_${fl.name}_W {Δ : Fn Var} {scs : List (Scope Var)} (h : RecvAt Δ .«this») (hwr : .«this» ∈ Δ.writable) :\n    ArrW Δ scs (.member .this ${str(fl.name)}) (fun (s : State) => s.«this».${q(fl.name)}) set_this_${fl.name} :=\n  ArrW.this h hwr ${fields} set_this_${fl.name} (fun _ _ => rfl) (fun s a y hy => by cases y <;> first | rfl | exact absurd rfl hy) (fun _ _ => rfl)`);
     });
     lines.push(`\nabbrev R := ${R}`);
     // What a call does when the model gives `r`.
@@ -3774,7 +3774,7 @@ def Spec (realm : JS.State) (menv : EnvLoc) ${locs} ${pBinders} (r : ${outType})
     Sims (σ := State) Δ ${fnScs} stmts (body${cbNames}) ${afterScs}
       (FnA (ν := Var) ${scopeLit(params)}) :=\n${indent(body.proof)}`);
     if (isMethod && linkedUnit) lines.push(`\nset_option maxHeartbeats 4000000 in\nset_option maxRecDepth 100000 in\ntheorem body_sim (Δ : Fn Var) ${cLocs.map(l => `{${l} : Loc}`).join(' ')} (henv : ${cEnv} Δ.s₀ Δ.menv Δ.realm ${cLocs.join(' ')})
-    (hrecv : RecvAt (σ := State) Δ .«this») (hprotos : Δ.protos = [(.«this», ${q(cls!.name + '_proto')})])
+    (hrecv : RecvAt Δ .«this») (hprotos : Δ.protos = [(.«this», ${q(cls!.name + '_proto')})])
     (hwr : Δ.writable = [${writable.map(varLit).join(', ')}]) (hpins : Δ.pins.map Prod.fst = [${arrParams.map(sl => varLit(sl.v)).join(', ')}]) (hfv : Δ.frozenVars = ${fvLit})${recHyp} :
     Sims (σ := State) Δ ${fnScs} stmts (body${recApp}) ${afterScs}
       (FnA (ν := Var) ${scopeLit(params)}) :=\n${indent(body.proof)}`);
@@ -3935,7 +3935,7 @@ refine link_method (σ := ${q(name)}.State) (ρ := ${q(name)}.R) (L := (fun (v :
     (fun _ h => h)
     ${params.some(sl => sl.v.name !== 'this') ? `(by intro m hm sl hsl ho hw; simp only [List.mem_cons, List.not_mem_nil, or_false] at hsl; rcases hsl with ${params.filter(sl => sl.v.name !== 'this').map(() => 'rfl').join(' | ')} <;> first | (cases ho; done) | (simp at hw; done))` : '(by intro m hm sl hsl; simp at hsl)'}
     (HostRep.keep s)
-    (${q(name)}.body_sim _ henv ⟨rfl, ⟨_, rfl, by simp [fnCtxR]⟩, rfl, fun s y st l => by cases y <;> rfl⟩ rfl rfl rfl rfl) hm ?_ ?_ ?_
+    (${q(name)}.body_sim _ henv ⟨rfl, ⟨_, rfl, by simp [fnCtxR]⟩, rfl⟩ rfl rfl rfl rfl) hm ?_ ?_ ?_
 · intro x s' hout L sc st' w hpre hr hrel
   cases hout
   exact ${exitM} ${resultTy.k === 'unit' ? '⟨by cases x; exact hrel.1, trivial⟩' : 'hrel'}

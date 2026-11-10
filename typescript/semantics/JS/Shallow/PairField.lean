@@ -26,7 +26,7 @@ def PairsR {α β : Type} [Prim α] [Prim β] (Δ : Fn ν) (scs : List (Scope ν
     Nested.ArrAt st m (get s) ∧ ∀ p ∈ Nested.frozenAt st m (get s), FrozenSafe Δ L scs s st p
 
 /-- An array of pairs in a field of the receiver. -/
-theorem PairsR.this {α β : Type} [Prim α] [Prim β] {r : ν} (hrecv : RecvAt (σ := σ) Δ r)
+theorem PairsR.this {α β : Type} [Prim α] [Prim β] {r : ν} (hrecv : RecvAt Δ r)
     (F : σ → List (PropertyKey × SVal)) (hF : ∀ s, Vars.val s r = .inst (F s)) (i : Nat) (key : String)
     (get : σ → Array (α × β)) (hi : ∀ s, (F s)[i]? = some (.string (ofString key), .nest (Nest.of (get s)))) :
     PairsR Δ scs (.member .this key) get := fun L E es s st hr => by
@@ -123,8 +123,7 @@ theorem RepL.writeFieldPairs {α β : Type} [Prim α] [Prim β] {L : ν → Loc}
       DenseArray st refs[k] [Enc.enc a'[k].1, Enc.enc a'[k].2])
     (hsafe : ∀ p ∈ refs, FrozenSafe Δ L scs s st p)
     {s' : σ} (hx' : Vars.val s' x = .inst (fs.set i ((fs[i]'hi).1, .nest (Nest.of a'))))
-    (hother : ∀ y, y ≠ x → Vars.val s' y = Vars.val s y) (hrand : Vars.rand s' = Vars.rand s)
-    (hflat : ∀ (s : σ) y st l, (Vars.val s y).inner st l = []) :
+    (hother : ∀ y, y ≠ x → Vars.val s' y = Vars.val s y) (hrand : Vars.rand s' = Vars.rand s) :
     RepL Δ L Es scs s' (RepL.arrayWrite st m (refs.map .object)) := by
   have hobx : (Vars.val s x).isObj = true := by rw [hfs]; rfl
   have hd := h.holdsR hx hobx
@@ -143,7 +142,7 @@ theorem RepL.writeFieldPairs {α β : Type} [Prim α] [Prim β] {L : ν → Loc}
   have hmx : m ≠ L x := (hf _ hmem hob).2
   have hminner : m ∈ (Vars.val s x).fieldLocs st (L x) := by
     rw [hfs, SVal.fieldLocs_inst ho']; exact mem_objLocs hmem hob
-  obtain ⟨hmr, hmw, hmL, hmI, hmT, -⟩ := h.inner x hx m hminner
+  obtain ⟨hmr, hmw, hmL, hmI, hmT, hmN⟩ := h.inner x hx m hminner
   have hlt : m < st.objs.size := lt_of_obj? hfm
   have hvalid : ∀ v ∈ refs.map Value.object, v.Valid st := by
     intro v hv
@@ -231,7 +230,7 @@ theorem RepL.writeFieldPairs {α β : Type} [Prim α] [Prim β] {L : ν → Loc}
       (Vars.val s y).Holds st (L y) → (Vars.val s y).Holds (RepL.arrayWrite st m (refs.map .object)) (L y) :=
     fun y hy hoy hne hv => hv.frame hst' hint (by simpa using hneL y hy hoy)
       (fun _ _ k hk fs' => by simp at hk; subst hk; exact DenseArray.not_record hfm fs')
-      (fun k _ => by rw [hflat]; exact List.not_mem_nil)
+      (fun k hk => by simp at hk; subst hk; exact hmN y hy)
       (fun k hk => by simp at hk; subst hk; exact hmI y hy hne)
       (fun k hk => by simp at hk; subst hk; exact hmz y hy)
   have hin : ∀ y, LiveR Δ scs y →
@@ -261,7 +260,7 @@ theorem RepL.writeFieldPairs {α β : Type} [Prim α] [Prim β] {L : ν → Loc}
     · exact hneL y hy hoy he.symm
     · rcases List.mem_append.1 hk with hk | hk
       · rcases List.mem_append.1 hk with hk | hk
-        · rw [hflat] at hk; cases hk
+        · exact hmN y hy hk
         · exact hmz y hy hk
       · exact hmI y hy hne hk
   have hxz : ∀ p ∈ (Vars.val s' x).frozen (RepL.arrayWrite st m (refs.map .object)) (L x), p ∈ (Vars.val s x).frozen st (L x) ∨ p ∈ refs := by
@@ -289,15 +288,21 @@ theorem RepL.writeFieldPairs {α β : Type} [Prim α] [Prim β] {L : ν → Loc}
     by_cases hye : y = x
     · subst hye
       obtain ⟨h1, -, h3⟩ := hdis y hy hobx (.inl hwr)
-      exact ⟨h1, by rw [hflat]; exact List.not_mem_nil, by rw [hin y hy]; exact h3⟩
+      exact ⟨h1, by rw [hx']; simp [SVal.inner], by rw [hin y hy]; exact h3⟩
     · rw [hother y hye] at hoy hwy ⊢
       rw [(hdep y hy hye hoy).1, (hdep y hy hye hoy).2.2]
       exact hdis y hy hoy hwy
   refine ⟨h.realmWorld, hw, hxr, h.keeps.setObj (hmw hwr) hlt (fun _ => by
       unfold DenseArray at hfm; simp [protoOf, hfm, denseArray]), h.realm_s₀, h.fresh, h.menv,
     (h.chain.congr_bindings hbind).extend fun _ _ => rfl, h.nodup, ?_, ?_, ?_, h.pins, ?_,
-    NestOk.of_flat hflat, ?_, ?_, ?_, ?_, by rw [hrand]; exact h.host.congr rfl⟩
-  rotate_left 7
+    h.nest.transport (fun y hy hoy => ?_) rfl rfl rfl fun _ hp => hp, ?_, ?_, ?_, ?_, by rw [hrand]; exact h.host.congr rfl⟩
+  rotate_left 4
+  · rw [hkind] at hoy
+    refine ⟨hy, hoy, rfl, ?_⟩
+    by_cases hye : y = x
+    · subst hye; rw [hx', hfs]; rfl
+    · rw [hother y hye]; exact (hdep y (.inl hy) hye hoy).1
+  rotate_left 3
   · intro y hy p hp
     refine hsafe' p ?_
     by_cases hye : y = x
@@ -343,9 +348,15 @@ theorem RepL.writeFieldPairs {α β : Type} [Prim α] [Prim β] {L : ν → Loc}
         fun z hz hoz => by rw [hkind] at hoz; exact h7 z hz hoz, h8⟩
   · intro y hy k hk
     rw [hin y hy] at hk
-    obtain ⟨h1, h2, h3, h4, h5, -⟩ := h.inner y hy k hk
-    exact ⟨h1, h2, fun z hz hoz => by rw [hkind] at hoz; exact h3 z hz hoz,
-      fun z hz hzy => by rw [hin z hz]; exact h4 z hz hzy, h5, fun z _ => by rw [hflat]; exact List.not_mem_nil⟩
+    obtain ⟨h1, h2, h3, h4, h5, h6⟩ := h.inner y hy k hk
+    refine ⟨h1, h2, fun z hz hoz => by rw [hkind] at hoz; exact h3 z hz hoz,
+      fun z hz hzy => by rw [hin z hz]; exact h4 z hz hzy, h5, fun z hz => ?_⟩
+    by_cases hzx : z = x
+    · subst hzx; rw [hx']; simp [SVal.inner]
+    · rw [hother z hzx]
+      by_cases hoz : (Vars.val s z).isObj = true
+      · rw [(hdep z hz hzx hoz).1]; exact h6 z hz
+      · rw [SVal.inner_scalar (by simpa using hoz)]; exact List.not_mem_nil
   · intro p hp hy fs' hfs'
     have hold : ∃ fs'', Vars.val s p.1 = .inst fs'' := by
       by_cases hpx : p.1 = x
@@ -415,7 +426,7 @@ def PairsW {α β : Type} [Prim α] [Prim β] (Δ : Fn ν) (scs : List (Scope ν
       RepL Δ L (E :: es) scs (set s a) (RepL.arrayWrite st m (refs'.map .object))
 
 /-- An array of pairs in a field of the receiver, which the body may write. -/
-theorem PairsW.this {α β : Type} [Prim α] [Prim β] {r : ν} (hrecv : RecvAt (σ := σ) Δ r) (hwr : r ∈ Δ.writable)
+theorem PairsW.this {α β : Type} [Prim α] [Prim β] {r : ν} (hrecv : RecvAt Δ r) (hwr : r ∈ Δ.writable)
     (F : σ → List (PropertyKey × SVal)) (hF : ∀ s, Vars.val s r = .inst (F s)) (i : Nat) (key : String)
     (get : σ → Array (α × β)) (hi : ∀ s, (F s)[i]? = some (.string (ofString key), .nest (Nest.of (get s))))
     (set : σ → Array (α × β) → σ)
@@ -452,7 +463,7 @@ theorem PairsW.this {α β : Type} [Prim α] [Prim β] {r : ν} (hrecv : RecvAt 
     simp only [evalP, thisValueP_envs (fun e _ => he' e) he, Option.bind_some, getMemberP, propertyKeyP]
     exact getPropP_own ho' hpm
   · exact hr.writeFieldPairs (.inr hrecv.1) hwr (hF s) hlt (by rw [hfi]) ⟨o, ho, by rw [hfi]; exact hpm⟩
-      hl' hs' hp' hsf' (by rw [hF, hset, hfi]) (hother s a) (hrand s a) hrecv.2.2.2
+      hl' hs' hp' hsf' (by rw [hF, hset, hfi]) (hother s a) (hrand s a)
 
 theorem PairsW.toR {α β : Type} [Prim α] [Prim β] {ae : Expr} {get : σ → Array (α × β)}
     {set : σ → Array (α × β) → σ} (h : PairsW Δ scs ae get set) : PairsR Δ scs ae get := by
