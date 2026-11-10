@@ -41,11 +41,12 @@ theorem AnyHasType.mono {W W' : StoreTy} (hw : W ≼ W') {v : Value} :
 
 end
 
-/-- An intrinsic object agrees with its storage type in an extended store typing, in any state. -/
-theorem ObjOK.intrinsic_mono {W W' : StoreTy} (hw : W ≼ W') {s s' : State} {o : Obj} {n : String}
-    (h : ObjOK W s o (.intrinsic n)) : ObjOK W' s' o (.intrinsic n) := by
-  refine ⟨h.1, fun m b t hm => ?_⟩
-  obtain ⟨v, w, e, c, hown, hu, hv⟩ := h.2 m b t hm
+/-- An intrinsic object agrees with its storage type in an extended store typing, in any state with
+the same intrinsics. -/
+theorem ObjOK.intrinsic_mono {W W' : StoreTy} (hw : W ≼ W') {s s' : State} (hi : s'.intrinsics = s.intrinsics)
+    {o : Obj} {n : String} (h : ObjOK W s o (.intrinsic n)) : ObjOK W' s' o (.intrinsic n) := by
+  refine ⟨h.1, fun m b t hm => ?_, by rw [hi]; exact h.2.2⟩
+  obtain ⟨v, w, e, c, hown, hu, hv⟩ := h.2.1 m b t hm
   refine ⟨v, w, e, c, hown, hu, ?_⟩
   cases b with
   | none => exact ValueHasType.mono hw t hv

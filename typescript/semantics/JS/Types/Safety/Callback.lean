@@ -45,7 +45,8 @@ theorem CallStep.grows (hs : StoreOK W s) (hg : Grows s s₁) (hc : Logic.CellsW
 keeps the call typed. -/
 theorem CallStep.setFresh (h : CallStep W s W₁ s₁) (hl : LibraryOK W₁ s₁) {r : Loc} {o o' : Obj}
     (hr : s.objs.size ≤ r) (hW : W₁.objs r = none) (ho : s₁.obj? r = some o)
-    (hk : KindGrows o.kind o'.kind) (hb : ∀ b, o.kind ≠ .builtin b) (hc : ∀ c, o'.kind ≠ .closure c)
+    (hk : KindGrows o.kind o'.kind) (hb : ∀ b, o.kind ≠ .builtin b) (hord : o.kind ≠ .ordinary)
+    (hc : ∀ c, o'.kind ≠ .closure c)
     (hwf : Logic.ObjWF s₁ r o') (hlib : r ∉ libraryObjects s₁) :
     CallStep W s W₁ { s₁ with objs := s₁.objs.set! r o' } ∧
       LibraryOK W₁ { s₁ with objs := s₁.objs.set! r o' } := by
@@ -63,7 +64,7 @@ theorem CallStep.setFresh (h : CallStep W s W₁ s₁) (hl : LibraryOK W₁ s₁
       rw [he] at h2
       exact Nat.lt_irrefl _ h2)
   refine ⟨⟨h.ext, hst, ?_, fun l bs x t e e' hw hm hx he he' => h.unshared l bs x t e e' hw hm hx he he',
-    h.newObjs, h.newEnvs, fun hf => ?_⟩, hl.setObj_other ho hb hlib⟩
+    h.newObjs, h.newEnvs, fun hf => ?_⟩, hl.setObj_other ho hb hord hlib⟩
   · have hp := h.preserves
     refine ⟨by simpa using hp.objs_size, hp.envs_size, hp.envs, fun l o₀ ho₀ => ?_, fun l len w hlen => ?_,
       hp.intrinsics, hp.globalEnv, hp.indirect, hp.modules⟩
@@ -412,7 +413,7 @@ theorem builtinCallOK_callback {t : Ty} {m : String} {F : Ty} (h : arrayCallback
           obtain ⟨hst₃, _⟩ := hW.setFresh (hl.call hW) (Nat.le_refl _) hWR'' hR''
             (o' := Logic.arrayPrefix s.intrinsics.arrayPrototype (vals.length + 1) (vals ++ [v]))
             (.inr (.inl ⟨_, _, true, rfl, rfl, by omega⟩)) (by simp [Logic.arrayPrefix])
-            (by simp [Logic.arrayPrefix])
+            (by simp [Logic.arrayPrefix]) (by simp [Logic.arrayPrefix])
             (arrayPrefix_wf (by omega) (by omega) (by
               intro x hx
               rcases List.mem_append.mp hx with hx | hx
@@ -500,6 +501,7 @@ theorem builtinCallOK_callback {t : Ty} {m : String} {F : Ty} (h : arrayCallback
         obtain ⟨hst₃, _⟩ := hW.setFresh (hl.call hW) (Nat.le_refl _) hWR'' hR''
           (o' := Logic.arrayPrefix s.intrinsics.arrayPrototype len (vals ++ [mapped]))
           (.inl (by simp [Logic.arrayPrefix])) (by simp [Logic.arrayPrefix]) (by simp [Logic.arrayPrefix])
+          (by simp [Logic.arrayPrefix])
           (arrayPrefix_wf (by omega) (by omega) (by
             intro x hx
             rcases List.mem_append.mp hx with hx | hx

@@ -18,6 +18,12 @@ namespace JS.Types
 
 open JSString (ofString)
 
+/-- The realm's prototype of the errors the error constructor of the given name creates. -/
+def errorPrototypeOf (i : Intrinsics) : String → Loc
+  | "TypeError" => i.typeErrorPrototype
+  | "RangeError" => i.rangeErrorPrototype
+  | _ => i.errorPrototype
+
 /-- The storage type of an object: an ordinary object with these properties, a dense array, a
 dense array of fixed length, a closure, the built-in function of the given name, or the intrinsic
 object of the given name. -/
@@ -208,7 +214,8 @@ is absent throughout the prototype chain. Arrays have length below 2^32 and are 
 extensible, with a writable length; their elements are writable, enumerable and configurable
 data properties, and their other own properties are canonical numeric keys. An intrinsic object
 is the built-in function of its name, whose static members are own data properties: a method
-holds its built-in function, typed with the member's type, and a constant a value of its type. -/
+holds its built-in function, typed with the member's type, and a constant a value of its type; an
+error constructor's `prototype` is the realm's prototype of its errors. -/
 def ObjOK (W : StoreTy) (s : State) (o : Obj) : ObjTy → Prop
   | .record fs =>
     o.kind = .ordinary ∧ o.extensible = true ∧ o.proto = some s.intrinsics.objectPrototype ∧
@@ -233,12 +240,15 @@ def ObjOK (W : StoreTy) (s : State) (o : Obj) : ObjTy → Prop
     | .closure c => ClosureHasType W s c F
     | _ => False
   | .builtin name F => (∃ a r ps rest res, F = .fn a r ps rest res) ∧ o.kind = .builtin name
-  | .intrinsic name => o.kind = .builtin name ∧ ∀ m b t, (m, b, t) ∈ intrinsicMembers name →
+  | .intrinsic name => o.kind = .builtin name ∧ (∀ m b t, (m, b, t) ∈ intrinsicMembers name →
     ∃ v w e c, o.ownProperty? (.ofString m) = some (.data v w e c) ∧
       o.unmodelled.contains (.ofString m) = false ∧
       match b with
       | some bn => ∃ f, v = .object f ∧ W.objs f = some (.builtin bn t)
-      | none => ValueHasType W v t
+      | none => ValueHasType W v t) ∧
+    (name ∈ errorNames → ∃ w e c,
+      o.ownProperty? (.ofString "prototype") = some (.data (.object (errorPrototypeOf s.intrinsics name)) w e c) ∧
+      o.unmodelled.contains (.ofString "prototype") = false)
 
 /-- An import binding `x` of the typed record `l`, declared `bs`, imports the binding `y` of the typed
 record `t` of another module (CreateImportBinding, §9.1.1.5.5), an older one: the import binding is
@@ -364,8 +374,9 @@ objects hold, exist; `Object.prototype` has no property, modelled or not, outsid
 names; arrays and strings iterate with the built-in array and string iterators, whose prototypes
 have no `return` method; `Array.prototype.constructor` is the built-in `Array`, whose
 `@@species` getter is built in, neither of them storage; neither `Object.prototype` nor
-`Array.prototype` has a key of a natural number; and neither `Object.prototype` nor
-`String.prototype` has a `@@replace` method, so that strings replace strings. -/
+`Array.prototype` has a key of a natural number; neither `Object.prototype` nor
+`String.prototype` has a `@@replace` method, so that strings replace strings; and the prototypes of
+the errors typed code constructs are ordinary objects it may not write. -/
 structure RealmOK (W : StoreTy) (s : State) : Prop where
   globalTy : W.envs s.globalEnv = some (globals.map fun xv => (xv.1, xv.2.ty))
   globalShared : W.shared s.globalEnv = []
@@ -403,6 +414,8 @@ structure RealmOK (W : StoreTy) (s : State) : Prop where
     NoNatKeys o
   stringSymbols : ∀ l ∈ [s.intrinsics.objectPrototype, s.intrinsics.stringPrototype], ∀ o,
     s.obj? l = some o → Logic.Lacks o (.ofWellKnown .replace)
+  errorProtos : ∀ n ∈ errorNames, ∃ o, s.obj? (errorPrototypeOf s.intrinsics n) = some o ∧
+    o.kind = .ordinary ∧ ∀ d, W.objs (errorPrototypeOf s.intrinsics n) = some d → d.storage = false
 
 /-- The built-in function of the given name behaves as `F` says when called through the
 interpreter in a typed realm, wherever an object holds it, for every valid argument and receiver

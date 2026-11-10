@@ -82,7 +82,7 @@ theorem ObjOK.withObj {o : Obj} {d d' : ObjTy} {l : Loc} (hl : W.objs l = none) 
     revert h2
     cases o.kind <;> simp only [] <;> first | exact id | exact ClosureHasType.withObj hl
   | builtin name F => exact h
-  | intrinsic name => exact h.intrinsic_mono hw
+  | intrinsic name => exact h.intrinsic_mono hw rfl
 
 end objs
 

@@ -311,8 +311,8 @@ theorem ObjOK.pop {W : StoreTy} {o : Obj} {d : ObjTy} (himp : ImportsOK W s) (h 
     | _ => rw [hko] at hk; exact hk.elim
   | builtin name F => exact h
   | intrinsic name =>
-    refine ⟨h.1, fun m b t hm => ?_⟩
-    obtain ⟨v, w, e, c, hown, hu, hv⟩ := h.2 m b t hm
+    refine ⟨h.1, fun m b t hm => ?_, h.2.2⟩
+    obtain ⟨v, w, e, c, hown, hu, hv⟩ := h.2.1 m b t hm
     refine ⟨v, w, e, c, hown, hu, ?_⟩
     cases b with
     | none => exact ValueHasType.mono_objs hobjs t hv

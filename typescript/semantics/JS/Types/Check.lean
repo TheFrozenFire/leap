@@ -352,7 +352,15 @@ def synthExpr (Γ : Ctx) : (Φ : Fl) → (e : Expr) → Path →
     let ⟨⟨_, at', af⟩, ha⟩ ← synth Γ (some Φ) a (p ++ [0])
     let ⟨⟨_, _, _⟩, hb⟩ ← synth Γ (Fl.val at' af) b (p ++ [1])
     pure (ok (.seq ha hb))
-  | some _, .new .., p => fail p "'new' is unsupported in typed code"
+  | some Φ, .new callee args, p => do
+    let ⟨⟨s, t, f⟩, h⟩ ← synth Γ (some Φ) callee (p ++ [0])
+    match s, h with
+    | .intrinsic n c, h =>
+      let ⟨ps, hps⟩ ← needSome (intrinsicConstruct n) (p ++ [0]) s!"'new' of '{n}' is unsupported in typed code"
+      let ⟨hl⟩ ← need (args.length ≤ ps.length) p s!"'new {n}' takes only a message in typed code"
+      let ⟨Φa, ha⟩ ← checkArgs Γ (Fl.val t f) args ps none (p ++ [1]) 0 p
+      pure (ok (.construct h hps hl ha))
+    | s, _ => fail (p ++ [0]) s!"'new' of a value of type '{s}' is unsupported in typed code"
   | some _, .class .., p => fail p "classes are unsupported in typed code"
   | some _, .superMember _, p | some _, .superIndex _, p | some _, .superCall _, p =>
     fail p "'super' is unsupported in typed code"

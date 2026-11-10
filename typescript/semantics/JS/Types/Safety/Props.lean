@@ -332,7 +332,7 @@ theorem ValueHasType.intrinsic_member {call : CallFn} {W : StoreTy} {s : State} 
       run (getMember call v (.string (ofString m))) s = (.ok fv, s) ∧
       FieldRead s (.ofString m) o fv ∧ fv.Valid s ∧ ValueHasType W fv τ ∧
       ∀ bn, b = some bn → ∃ f, fv = .object f ∧ W.objs f = some (.builtin bn τ) := by
-  obtain ⟨l, o, rfl, _, ho, hk, hmem⟩ := hv.intrinsic_obj hs
+  obtain ⟨l, o, rfl, _, ho, hk, hmem, _⟩ := hv.intrinsic_obj hs
   have hin := lookup_mem_beq hm
   obtain ⟨fv, w, e, cf, hown, _, hval⟩ := hmem m b τ hin
   have hfind : FindsProp s (.string (ofString m)) l (some (.data fv w e cf)) := .own ho hown

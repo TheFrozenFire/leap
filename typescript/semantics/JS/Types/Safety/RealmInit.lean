@@ -163,12 +163,12 @@ theorem intrinsicMembers_builtin {n m bn : String} {t : Ty} (h : (m, some bn, t)
     rcases h with ⟨x, hx, rfl, hb, rfl⟩ | ⟨_, _, _, hb, _⟩
     · cases hb
       rcases hx with rfl | rfl | rfl | rfl <;>
-        simp [realmBuiltinTy, mathMethodTy, globalFnTy, intrinsicMethodTy, intrinsicNames]
+        simp [realmBuiltinTy, mathMethodTy, globalFnTy, intrinsicMethodTy, intrinsicNames, errorNames]
     · cases hb
   · simp only [List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h
     obtain ⟨rfl, hb, rfl⟩ := h
     cases hb
-    simp [realmBuiltinTy, mathMethodTy, globalFnTy, intrinsicMethodTy, intrinsicNames]
+    simp [realmBuiltinTy, mathMethodTy, globalFnTy, intrinsicMethodTy, intrinsicNames, errorNames]
   · simp at h
 
 /-- The store typing of a realm: the global environment has the types of the globals, the `Math`
@@ -274,11 +274,16 @@ def memberValue? (s : State) (v : Value) : Option String → Bool
   | none => v matches .number _
 
 /-- An intrinsic object holds its static members as own data properties that are not unmodelled:
-methods as their built-in functions, constants as Numbers. -/
+methods as their built-in functions, constants as Numbers; an error constructor's `prototype` is
+the realm's prototype of its errors. -/
 def intrinsicOK? (s : State) (o : Obj) (name : String) : Bool :=
-  (intrinsicMembers name).all fun (m, b, _) => match o.ownProperty? (.ofString m) with
+  ((intrinsicMembers name).all fun (m, b, _) => match o.ownProperty? (.ofString m) with
     | some (.data v ..) => !o.unmodelled.contains (.ofString m) && memberValue? s v b
-    | _ => false
+    | _ => false) &&
+  (!errorNames.contains name || match o.ownProperty? (.ofString "prototype") with
+    | some (.data (.object p) ..) => p == errorPrototypeOf s.intrinsics name &&
+        !o.unmodelled.contains (.ofString "prototype")
+    | _ => false)
 
 /-- The finite facts of `RealmOK` and of the library methods. -/
 def realm? (s : State) : Bool :=
@@ -300,6 +305,8 @@ def realm? (s : State) : Bool :=
   ["push", "slice", "indexOf", "includes"].all (fun m => methodAt? s i.arrayPrototype (.ofString m) ("Array.prototype." ++ m)) &&
   stringMethodNames.all (fun m => methodAt? s i.stringPrototype (.ofString m) ("String.prototype." ++ m)) &&
   callbackMethodNames.all (fun m => methodAt? s i.arrayPrototype (.ofString m) ("Array.prototype." ++ m)) &&
+  errorNames.all (fun n => Logic.objAt? s (errorPrototypeOf i n) (fun o => isOrdinary o.kind) &&
+    mathLoc s != some (errorPrototypeOf i n)) &&
   [i.objectPrototype, i.stringPrototype].all (fun l => Logic.objAt? s l (Logic.Lacks? · (.ofWellKnown .replace))) &&
   s.objs.toList.all fun o => match o.kind with
     | .closure _ => false
@@ -450,7 +457,7 @@ theorem globalFn_value (hm : mathOK? s = true) {name : String} {F : Ty} {v : Val
     split at hF <;> simp_all [mathMethodTy]
   have hin : name ∉ intrinsicNames := by
     unfold globalFnTy at hF
-    split at hF <;> simp_all [intrinsicNames]
+    split at hF <;> simp_all [intrinsicNames, errorNames]
   have hW : (realmStoreTy s).objs l = some (.builtin name F) := by
     simp [realmStoreTy, hne, ho, hk, hin, realmBuiltinTy, hmath, hF]
   obtain ⟨a, r, ps, rest, res, rfl⟩ := (globalFnTy_contract hF).1
@@ -490,7 +497,7 @@ which satisfies the library's contracts, and has no closures. -/
 theorem realm_ok (hc : Logic.CellsWF s) (h : realm? s = true) :
     StoreOK (realmStoreTy s) s ∧ LibraryOK (realmStoreTy s) s ∧ FragmentClosures s := by
   simp only [realm?, Bool.and_eq_true, and_assoc] at h
-  obtain ⟨hmath, hglob, hop, hap, hsp, hex, hvals, hnext, haip, hip, hsvals, hsnext, hsip, harr, hstr, hcbm, hsym, hcl⟩ := h
+  obtain ⟨hmath, hglob, hop, hap, hsp, hex, hvals, hnext, haip, hip, hsvals, hsnext, hsip, harr, hstr, hcbm, herrp, hsym, hcl⟩ := h
   obtain ⟨m, mo, hml, hmo, hmk, hme, hmp, hmlib, hmf⟩ := mathOK?_sound hmath
   obtain ⟨g, hg, hgi, hgv⟩ : ∃ g, s.env? s.globalEnv = some g ∧ g.indirect = [] ∧
       ∀ xv ∈ globals, ∃ b, g.vars.lookup xv.1 = some b ∧ globalValue? s xv.1 b.value = true := by
@@ -530,8 +537,9 @@ theorem realm_ok (hc : Logic.CellsWF s) (h : realm? s = true) :
         have hni : "Math." ++ n ∉ intrinsicNames := by
           intro h
           have := mathMethodTy_field hmem
-          simp only [intrinsicNames, List.mem_cons, List.not_mem_nil, or_false] at h
-          rcases h with h | h <;> rw [h] at this <;> simp [mathMethodTy] at this
+          simp only [intrinsicNames, errorNames, List.cons_append, List.nil_append, List.mem_cons,
+            List.not_mem_nil, or_false] at h
+          rcases h with h | h | h | h | h <;> rw [h] at this <;> simp [mathMethodTy] at this
         have hW : (realmStoreTy s).objs f = some (.builtin ("Math." ++ n) t) := by
           simp [realmStoreTy, hfm, hf, hfk, hni, realmBuiltinTy, mathMethodTy_field hmem]
         have hfn : ∃ a r ps rest res, t = .fn a r ps rest res := by
@@ -543,34 +551,43 @@ theorem realm_ok (hc : Logic.CellsWF s) (h : realm? s = true) :
             List.not_mem_nil, or_false] at hmem
           rcases hmem with h | h | h | h | h | h | h | h | h | h <;> simp only [Prod.mk.injEq] at h <;> rw [h.2.1] at hro <;>
             cases hro
-      · refine ⟨o, ho, hk, fun mm b t hmem => ?_⟩
-        have hoin : o ∈ s.objs.toList := by
+      · have hoin : o ∈ s.objs.toList := by
           simp only [State.obj?] at ho
           exact Array.mem_toList_iff.mpr (Array.mem_of_getElem? ho)
         have hchk := List.all_eq_true.mp hcl o hoin
         rw [hk] at hchk
         have hin' : intrinsicNames.contains name = true := List.contains_iff_mem.mpr hin
         change (!intrinsicNames.contains name || intrinsicOK? s o name) = true at hchk
-        simp only [hin', Bool.not_true, Bool.false_or, intrinsicOK?] at hchk
-        have := List.all_eq_true.mp hchk (mm, b, t) hmem
-        split at this
-        · rename_i v w e c hown
-          simp only [Bool.and_eq_true, Bool.not_eq_true'] at this
-          refine ⟨v, w, e, c, hown, this.1, ?_⟩
-          cases b with
-          | some bn =>
-            obtain ⟨f, fo, rfl, hf, hfk⟩ := Logic.builtinAt?_sound (by simpa [memberValue?] using this.2)
-            obtain ⟨hF, hbn⟩ := intrinsicMembers_builtin hmem
-            have hfm : mathLoc s ≠ some f := by
-              rw [hml]; intro he; cases he; rw [hf] at hmo; cases hmo; rw [hfk] at hmk; cases hmk
-            exact ⟨f, rfl, by simp [realmStoreTy, hfm, hf, hfk, hbn, hF]⟩
-          | none =>
-            rcases intrinsicMembers_ty hmem with ⟨h, _⟩ | ⟨_, rfl⟩
-            · cases h
-            · have := this.2
-              cases v <;> simp [memberValue?] at this
-              exact ⟨_, rfl⟩
-        · cases this
+        simp only [hin', Bool.not_true, Bool.false_or, intrinsicOK?, Bool.and_eq_true] at hchk
+        obtain ⟨hchk, hproto⟩ := hchk
+        refine ⟨o, ho, hk, fun mm b t hmem => ?_, fun hen => ?_⟩
+        · have := List.all_eq_true.mp hchk (mm, b, t) hmem
+          split at this
+          · rename_i v w e c hown
+            simp only [Bool.and_eq_true, Bool.not_eq_true'] at this
+            refine ⟨v, w, e, c, hown, this.1, ?_⟩
+            cases b with
+            | some bn =>
+              obtain ⟨f, fo, rfl, hf, hfk⟩ := Logic.builtinAt?_sound (by simpa [memberValue?] using this.2)
+              obtain ⟨hF, hbn⟩ := intrinsicMembers_builtin hmem
+              have hfm : mathLoc s ≠ some f := by
+                rw [hml]; intro he; cases he; rw [hf] at hmo; cases hmo; rw [hfk] at hmk; cases hmk
+              exact ⟨f, rfl, by simp [realmStoreTy, hfm, hf, hfk, hbn, hF]⟩
+            | none =>
+              rcases intrinsicMembers_ty hmem with ⟨h, _⟩ | ⟨_, rfl⟩
+              · cases h
+              · have := this.2
+                cases v <;> simp [memberValue?] at this
+                exact ⟨_, rfl⟩
+          · cases this
+        · have hen' : errorNames.contains name = true := List.contains_iff_mem.mpr hen
+          simp only [hen', Bool.not_true, Bool.false_or] at hproto
+          split at hproto
+          · rename_i p w e c hown
+            simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at hproto
+            obtain ⟨rfl, hu⟩ := hproto
+            exact ⟨w, e, c, hown, hu⟩
+          · cases hproto
       · refine ⟨o, ho, ?_, hk⟩
         exact (realmBuiltinTy_contract hF).1
     · simp only [realmStoreTy] at hb
@@ -586,8 +603,8 @@ theorem realm_ok (hc : Logic.CellsWF s) (h : realm? s = true) :
         refine ⟨b, hb, fun v hv => ?_⟩
         rw [hv] at hbv
         simp only [globals, List.mem_cons, List.not_mem_nil, or_false] at hxv
-        rcases hxv with rfl | rfl | rfl | rfl | rfl | rfl
-        · cases v <;> simp [globalValue?, globalFnTy, intrinsicNames, Logic.builtinAt?] at hbv
+        rcases hxv with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+        · cases v <;> simp [globalValue?, globalFnTy, intrinsicNames, errorNames, Logic.builtinAt?] at hbv
           rename_i m'
           have : m' = m := by
             unfold mathLoc at hml
@@ -596,19 +613,28 @@ theorem realm_ok (hc : Logic.CellsWF s) (h : realm? s = true) :
             exact hml
           subst this
           exact hmathTy
-        · cases v <;> simp [globalValue?, globalFnTy, intrinsicNames, Logic.builtinAt?] at hbv
+        · cases v <;> simp [globalValue?, globalFnTy, intrinsicNames, errorNames, Logic.builtinAt?] at hbv
           exact ⟨_, rfl⟩
-        · cases v <;> simp [globalValue?, globalFnTy, intrinsicNames, Logic.builtinAt?] at hbv
+        · cases v <;> simp [globalValue?, globalFnTy, intrinsicNames, errorNames, Logic.builtinAt?] at hbv
           exact ⟨_, rfl⟩
         · have hvb : Logic.builtinAt? s v "Number" = true := by
-            simpa [globalValue?, globalFnTy, intrinsicNames] using hbv
-          exact intrinsic_value hmath (by simp [intrinsicNames]) hvb
+            simpa [globalValue?, globalFnTy, intrinsicNames, errorNames] using hbv
+          exact intrinsic_value hmath (by simp [intrinsicNames, errorNames]) hvb
         · have hvb : Logic.builtinAt? s v "Boolean" = true := by
-            simpa [globalValue?, globalFnTy, intrinsicNames] using hbv
+            simpa [globalValue?, globalFnTy, intrinsicNames, errorNames] using hbv
           exact globalFn_value hmath rfl hvb
         · have hvb : Logic.builtinAt? s v "Array" = true := by
-            simpa [globalValue?, globalFnTy, intrinsicNames] using hbv
-          exact intrinsic_value hmath (by simp [intrinsicNames]) hvb
+            simpa [globalValue?, globalFnTy, intrinsicNames, errorNames] using hbv
+          exact intrinsic_value hmath (by simp [intrinsicNames, errorNames]) hvb
+        · have hvb : Logic.builtinAt? s v "Error" = true := by
+            simpa [globalValue?, globalFnTy, intrinsicNames, errorNames] using hbv
+          exact intrinsic_value hmath (by simp [intrinsicNames, errorNames]) hvb
+        · have hvb : Logic.builtinAt? s v "TypeError" = true := by
+            simpa [globalValue?, globalFnTy, intrinsicNames, errorNames] using hbv
+          exact intrinsic_value hmath (by simp [intrinsicNames, errorNames]) hvb
+        · have hvb : Logic.builtinAt? s v "RangeError" = true := by
+            simpa [globalValue?, globalFnTy, intrinsicNames, errorNames] using hbv
+          exact intrinsic_value hmath (by simp [intrinsicNames, errorNames]) hvb
       · cases hb
   -- the prototypes
   obtain ⟨oo, hoo, hoo1, hoo2⟩ := objAt?_and hop
@@ -640,10 +666,10 @@ theorem realm_ok (hc : Logic.CellsWF s) (h : realm? s = true) :
       methodAt?_sound hmath hnext, hlacks haip, ⟨io, hio, by simpa using hio1, Logic.Lacks?_sound hio2⟩,
       methodAt?_sound hmath hsvals, methodAt?_sound hmath hsnext, hlacks hsip,
       ⟨ao, f, w, e, c, fo, gl, ge, gc, go, hao, hcp, hf, hfk, builtin_not_storage hmath hf hfk, hgp, hg', hgk,
-        builtin_not_storage hmath hg' hgk⟩, fun l hl o ho => ?_, fun l hl o ho => ?_⟩
+        builtin_not_storage hmath hg' hgk⟩, fun l hl o ho => ?_, fun l hl o ho => ?_, fun n hn => ?_⟩
     · obtain ⟨b, hb, hbv⟩ := hgv (x, vt) (lookup_mem_beq hx)
       refine ⟨b, ⟨.here hg (by simp [hb]), g, hg, hb⟩, ?_⟩
-      cases hv : b.value <;> simp_all [globalValue?, globalFnTy, intrinsicNames, Logic.builtinAt?]
+      cases hv : b.value <;> simp_all [globalValue?, globalFnTy, intrinsicNames, errorNames, Logic.builtinAt?]
     · simp only [List.mem_cons, List.not_mem_nil, or_false] at hl
       rcases hl with rfl | rfl
       · rw [hoo] at ho; cases ho; exact hoNat
@@ -651,6 +677,14 @@ theorem realm_ok (hc : Logic.CellsWF s) (h : realm? s = true) :
     · obtain ⟨o', ho', hp⟩ := Logic.objAt?_sound (List.all_eq_true.mp hsym l hl)
       rw [ho] at ho'; cases ho'
       exact Logic.Lacks?_sound hp
+    · have := List.all_eq_true.mp herrp n hn
+      simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at this
+      obtain ⟨hob, hnm⟩ := this
+      obtain ⟨o, ho, hord⟩ := Logic.objAt?_sound hob
+      refine ⟨o, ho, by unfold isOrdinary at hord; split at hord <;> simp_all, fun d hd => ?_⟩
+      simp only [realmStoreTy, hnm, ↓reduceIte, ho] at hd
+      unfold isOrdinary at hord
+      split at hd <;> simp_all
   refine ⟨hstore, ⟨hrealm, fun l name F hl => ?_, fun t ro m F hm => ?_, fun m F hm => ?_,
     fun _ _ h => intrinsicCall_contract h,
     fun m hm => methodAt?_sound hmath (List.all_eq_true.mp hcbm m hm)⟩, fun l o c ho hk => ?_⟩

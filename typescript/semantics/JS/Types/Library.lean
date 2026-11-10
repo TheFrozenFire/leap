@@ -39,12 +39,20 @@ def globalFnTy : String → Option Ty
 def predicateFn : Ty := .fn [] .unknown [.unknown] none .boolean
 
 /-- The type of the intrinsic object of the given name: `Number`, callable as a conversion, and
-`Array`, whose call typed code does not use. -/
+`Array` and the error constructors, whose calls typed code does not use. -/
 def intrinsicTy (name : String) : Ty :=
   .intrinsic name (if name = "Number" then some numberFn else none)
 
+/-- The error constructors typed code may construct errors with. -/
+def errorNames : List String := ["Error", "TypeError", "RangeError"]
+
 /-- The intrinsic objects typed code may name. -/
-def intrinsicNames : List String := ["Number", "Array"]
+def intrinsicNames : List String := ["Number", "Array"] ++ errorNames
+
+/-- The parameter types of constructing with `new` the intrinsic object of the given name: an
+error constructor takes an optional message string. The object constructed has type `unknown`. -/
+def intrinsicConstruct (name : String) : Option (List Ty) :=
+  if name ∈ errorNames then some [optString] else none
 
 /-- The static members of an intrinsic object typed code may read: each with the built-in function
 it holds, if it is a method, and its type. -/
@@ -63,7 +71,10 @@ def globals : List (String × VarTy) := [
   ("Infinity", ⟨.number, false⟩),
   ("Number", ⟨intrinsicTy "Number", false⟩),
   ("Boolean", ⟨.fn ["T"] .unknown [.var "T"] none .boolean, false⟩),
-  ("Array", ⟨intrinsicTy "Array", false⟩)]
+  ("Array", ⟨intrinsicTy "Array", false⟩),
+  ("Error", ⟨intrinsicTy "Error", false⟩),
+  ("TypeError", ⟨intrinsicTy "TypeError", false⟩),
+  ("RangeError", ⟨intrinsicTy "RangeError", false⟩)]
 
 /-- The context of a module's top level. -/
 def moduleCtx : Ctx where

@@ -436,13 +436,13 @@ theorem moduleOuter_WF (cw : List String) : (moduleOuter cw).WF := by
   have hmem := lookup_mem_beq hx
   simp only [moduleOuter, moduleCtx, globals, List.mem_cons, List.not_mem_nil, or_false] at hmem
   show moduleCtx.wf vt.ty = true
-  rcases hmem with h | h | h | h | h | h <;> simp only [Prod.mk.injEq] at h <;> obtain ⟨rfl, rfl⟩ := h <;>
+  rcases hmem with h | h | h | h | h | h | h | h | h <;> simp only [Prod.mk.injEq] at h <;> obtain ⟨rfl, rfl⟩ := h <;>
     simp [Ctx.wf, moduleCtx, mathFields, numberFn, intrinsicTy, Ty.freeVars]
 
 theorem globals_immutable {x : String} {vt : VarTy} (h : globals.lookup x = some vt) : vt.mutable = false := by
   have hmem := lookup_mem_beq h
   simp only [globals, List.mem_cons, List.not_mem_nil, or_false] at hmem
-  rcases hmem with h | h | h | h | h | h <;> simp only [Prod.mk.injEq] at h <;> obtain ⟨rfl, rfl⟩ := h <;> rfl
+  rcases hmem with h | h | h | h | h | h | h | h | h <;> simp only [Prod.mk.injEq] at h <;> obtain ⟨rfl, rfl⟩ := h <;> rfl
 
 /-- The global record is the outermost. -/
 def GlobalOuter (s : State) : Prop := ∃ g, s.env? s.globalEnv = some g ∧ g.outer = none
@@ -1498,7 +1498,8 @@ theorem settle_typed {W : StoreTy} {s : State} {n : Nat} {st : PromiseState} (hs
     ⟨fun _ h => by simp [Logic.alreadyResolvedObj] at h, fun _ h => by simp [Logic.alreadyResolvedObj] at h, trivial⟩
   have hs₁ : StoreOK W s₁ :=
     setObj_storeOK hc.record hkr hs hl.toRealmOK hne₁ (fun d h => by rw [hw₁] at h; cases h) hwfr
-  have hl₁ : LibraryOK W s₁ := hl.setObj_other hc.record (fun b h => by simp [Logic.alreadyResolvedObj] at h) hlib₁
+  have hl₁ : LibraryOK W s₁ := hl.setObj_other hc.record (fun b h => by simp [Logic.alreadyResolvedObj] at h)
+    (by simp [Logic.alreadyResolvedObj]) hlib₁
   have hfc₁ : FragmentClosures s₁ := (setObj_closuresFrom hc.record hkr).fragment hfc
   have hp₁ : s₁.obj? n = some (Logic.promiseObj s.intrinsics .pending) := by
     rw [setObj_obj?_ne (show n ≠ n + 1 by omega)]; exact hc.promise
@@ -1506,7 +1507,7 @@ theorem settle_typed {W : StoreTy} {s : State} {n : Nat} {st : PromiseState} (hs
     ⟨fun q h => by simp [Logic.promiseObj] at h; subst h; exact hpp, fun _ h => by simp [Logic.promiseObj] at h,
       trivial⟩
   exact ⟨setObj_storeOK hp₁ hkp hs₁ hl₁.toRealmOK hne (fun d h => by rw [hw] at h; cases h) hwfp,
-    hl₁.setObj_other hp₁ (fun b h => by simp [Logic.promiseObj] at h) hlib,
+    hl₁.setObj_other hp₁ (fun b h => by simp [Logic.promiseObj] at h) (by simp [Logic.promiseObj]) hlib,
     (setObj_closuresFrom hp₁ hkp).fragment hfc₁⟩
 
 /-- After the body: the module's record updated and the promise of the evaluation settled, the

@@ -51,14 +51,14 @@ theorem RealmOK.step {W W' : StoreTy} {s s' : State} {env : EnvLoc} {sm : Summar
     {inits : List String} (h : RealmOK W s) (hst : Step W s W' s' env sm inits) :
     RealmOK W' s' := by
   obtain ⟨hgt, hgs, hgb, hobj, harrp, hstrp, hstorage, hprotos, hres,
-    hvalues, hnext, haip, hip, hsvalues, hsnext, hsip, hctor, hnat, hsym⟩ := h
+    hvalues, hnext, haip, hip, hsvalues, hsnext, hsip, hctor, hnat, hsym, herr⟩ := h
   have hp := hst.preserves
   have hi := hp.intrinsics
   have hg := hp.globalEnv
   have unchanged : ∀ l ∈ libraryObjects s, ∀ o, s.obj? l = some o → s'.obj? l = some o :=
     fun l hl o ho => keep_obj hp ho (hstorage l hl)
   have hlib : libraryObjects s' = libraryObjects s := by simp [libraryObjects, hi]
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun n hn => ?_⟩
   · rw [hg]; exact (hst.ext.2 _ _ hgt).1
   · rw [hg, (hst.ext.2 _ _ hgt).2]; exact hgs
   · intro x vt hx
@@ -147,6 +147,9 @@ theorem RealmOK.step {W W' : StoreTy} {s s' : State} {env : EnvLoc} {sm : Summar
       rcases hl with rfl | rfl <;> simp [libraryObjects]
     rw [unchanged l hlib o ho] at ho'
     exact Option.some.inj ho' ▸ hsym l hl o ho
+  · obtain ⟨o, ho, hk, hns⟩ := herr n hn
+    rw [hi]
+    exact ⟨o, keep_obj hp ho hns, hk, keep_storage hst.ext (fun l d h h' => (hst.newObjs l d h h').1) ho hns⟩
 
 theorem LibraryOK.step {W W' : StoreTy} {s s' : State} {env : EnvLoc} {sm : Summary}
     {inits : List String} (h : LibraryOK W s) (hst : Step W s W' s' env sm inits) :
@@ -189,14 +192,14 @@ theorem MethodAtKey.grows {W : StoreTy} {s s' : State} {proto : Loc} {key : Prop
 /-- New objects keep the realm typed. -/
 theorem RealmOK.grows {W : StoreTy} {s s' : State} (h : RealmOK W s) (hg : Grows s s') : RealmOK W s' := by
   obtain ⟨hgt, hgs, hgb, hobj, harrp, hstrp, hstorage, hprotos, hres,
-    hvalues, hnext, haip, hip, hsvalues, hsnext, hsip, hctor, hnat, hsym⟩ := h
+    hvalues, hnext, haip, hip, hsvalues, hsnext, hsip, hctor, hnat, hsym, herr⟩ := h
   have hi := hg.intrinsics
   have hge := hg.globalEnv
   have hlib : libraryObjects s' = libraryObjects s := by simp [libraryObjects, hi]
   refine ⟨by rw [hge]; exact hgt, by rw [hge]; exact hgs, fun x vt hx => ?_, ?_, ?_, ?_,
     by rw [hlib]; exact hstorage, fun l hl => ?_, ?_, by rw [hi]; exact hvalues.grows hg,
     by rw [hi]; exact hnext.grows hg, ?_, ?_, by rw [hi]; exact hsvalues.grows hg,
-    by rw [hi]; exact hsnext.grows hg, ?_, ?_, fun l hl o ho => ?_, fun l hl o ho => ?_⟩
+    by rw [hi]; exact hsnext.grows hg, ?_, ?_, fun l hl o ho => ?_, fun l hl o ho => ?_, fun n hn => ?_⟩
   · obtain ⟨b, hb, hv⟩ := hgb x vt hx
     rw [hge]
     exact ⟨b, hg.binding hb, hv⟩
@@ -243,6 +246,8 @@ theorem RealmOK.grows {W : StoreTy} {s s' : State} (h : RealmOK W s) (hg : Grows
       rw [hg.objs _ _ hs] at ho
       obtain rfl := Option.some.inj ho
       exact hsym l hl o' hs
+  · obtain ⟨o, ho, hk, hns⟩ := herr n hn
+    exact ⟨o, by rw [hi]; exact hg.objs _ _ ho, hk, by rw [hi]; exact hns⟩
 
 /-- New objects keep the library typed. -/
 theorem LibraryOK.grows {W : StoreTy} {s s' : State} (h : LibraryOK W s) (hg : Grows s s') : LibraryOK W s' :=
