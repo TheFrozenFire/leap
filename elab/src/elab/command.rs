@@ -165,9 +165,6 @@ impl<C: Core> Elab<C> {
         if k != self.k.theorem && k != self.k.definition && k != self.k.abbrev && k != self.k.instance && k != self.k.opaque {
             return err(format!("declaration not supported: {}", self.m.st_ref().names.display(k)));
         }
-        if mods.has_atom("unsafe") || mods.has_atom("partial") {
-            return err("unsafe and partial declarations not supported yet");
-        }
         let private = mods.arg(2).has_atom("private");
         let name = self.file_decl_name(c)?;
         self.reset();
@@ -197,9 +194,9 @@ impl<C: Core> Elab<C> {
             super::decl::DeclKind::Theorem => crate::env::Kind::Thm { value },
             super::decl::DeclKind::Abbrev => crate::env::Kind::Def { value, hints: crate::env::Hints::Abbrev },
             super::decl::DeclKind::Opaque => crate::env::Kind::Opaque { value },
-            _ => crate::env::Kind::Def { value, hints: self.regular_hints(value) },
+            _ => crate::env::Kind::Def { value, hints: el.hints.unwrap_or_else(|| self.regular_hints(value)) },
         };
-        let main = (crate::env::Const { name, lparams: el.lparams.clone(), ty, kind, unsafe_: false }, exported(el.kind == super::decl::DeclKind::Theorem, self.exporting));
+        let main = (crate::env::Const { name, lparams: el.lparams.clone(), ty, kind, unsafe_: mods.has_atom("unsafe") }, exported(el.kind == super::decl::DeclKind::Theorem, self.exporting));
         let mut consts = Vec::new();
         let aux = std::mem::take(&mut self.aux_decls);
         for (i, a) in aux.iter().enumerate() {
@@ -215,7 +212,7 @@ impl<C: Core> Elab<C> {
             };
             let aux_private = self.m.st_ref().names.display(self.m.st_ref().names.root(a.name)) == "_private";
             let e = if !module_file { crate::modules::Exported::AsIs } else if aux_private { crate::modules::Exported::Absent } else if thm { crate::modules::Exported::Axiom } else { crate::modules::Exported::AsIs };
-            consts.push((crate::env::Const { name: a.name, lparams: a.lparams.clone(), ty, kind, unsafe_: false }, e));
+            consts.push((crate::env::Const { name: a.name, lparams: a.lparams.clone(), ty, kind, unsafe_: a.unsafe_ }, e));
         }
         if el.aux_before >= aux.len() {
             consts.push(main);

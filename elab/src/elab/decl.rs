@@ -43,6 +43,9 @@ pub struct Elaborated {
     pub kind: DeclKind,
     /// The number of auxiliary declarations added before the declaration itself.
     pub aux_before: usize,
+    /// The reducibility hints `addDecl` gives a definition, when not its regular ones (a recursive `unsafe`
+    /// definition's are opaque).
+    pub hints: Option<crate::env::Hints>,
 }
 
 /// An entry of the elaboration data an auxiliary declaration replaced.
@@ -59,6 +62,8 @@ pub struct AuxDecl {
     pub ty: Expr,
     pub value: Expr,
     pub kind: AuxKind,
+    /// Unsafe (a `partial` definition's `_unsafe_rec`, a member of an `unsafe` clique).
+    pub unsafe_: bool,
 }
 
 /// What an auxiliary declaration is.
@@ -82,7 +87,7 @@ impl<C: Core> Elab<C> {
             AuxKind::Def(hints) => crate::env::Kind::Def { value: d.value, hints },
             AuxKind::Opaque => crate::env::Kind::Opaque { value: d.value },
         };
-        self.m.add_aux(crate::env::Const { name: d.name, lparams: d.lparams.clone(), ty: d.ty, kind, unsafe_: false });
+        self.m.add_aux(crate::env::Const { name: d.name, lparams: d.lparams.clone(), ty: d.ty, kind, unsafe_: d.unsafe_ });
         if let Some(mi) = matcher {
             let prev = self.m.info_mut().matchers.insert(d.name, mi);
             self.aux_restore.push(AuxRestore::Matcher(d.name, prev));
@@ -485,7 +490,14 @@ impl<C: Core> Elab<C> {
         };
         let undo = self.apply_scope_attrs();
         let termination = self.termination_hints(&val)?;
-        let r = self.elab_decl_core(kind, &sig, &body_stx, vars, attr_expose, termination);
+        let mods = stx.arg(0);
+        let modifiers = super::predef::Modifiers {
+            noncomputable: mods.has_atom("noncomputable"),
+            unsafe_: mods.has_atom("unsafe"),
+            partial: mods.has_atom("partial"),
+            attrs: Vec::new(),
+        };
+        let r = self.elab_decl_core(kind, &sig, &body_stx, vars, attr_expose, termination, modifiers);
         for (n, r) in undo {
             self.m.info_mut().red.insert(n, r);
         }
@@ -535,7 +547,7 @@ impl<C: Core> Elab<C> {
         Ok(h)
     }
 
-    fn elab_decl_core(&mut self, kind: DeclKind, sig: &Syntax, body_stx: &Syntax, vars: &[Var], attr_expose: Option<bool>, termination: super::predef::TerminationHints) -> R<Elaborated> {
+    fn elab_decl_core(&mut self, kind: DeclKind, sig: &Syntax, body_stx: &Syntax, vars: &[Var], attr_expose: Option<bool>, termination: super::predef::TerminationHints, modifiers: super::predef::Modifiers) -> R<Elaborated> {
         // Section variables (Lean's `runTermElabM`), auto-bound implicits first.
         let (var_fvars, var_autos) = self.with_auto_bound(|me| {
             let mut xs = Vec::new();
@@ -739,14 +751,14 @@ impl<C: Core> Elab<C> {
             return err(format!("elaborated term mentions free variables {}", names.join(", ")));
         }
         if !recursive {
-            return Ok(Elaborated { lparams, ty: fty, value: fval, kind, aux_before: self.aux_decls.len() });
+            return Ok(Elaborated { lparams, ty: fty, value: fval, kind, aux_before: self.aux_decls.len(), hints: None });
         }
         // The pre-definition added (structural or well-founded recursion).
         let pd = super::predef::PreDef {
             ref_: Syntax::missing(),
             kind,
             lparams,
-            modifiers: super::predef::Modifiers { noncomputable: false, unsafe_: false, partial: false, attrs: Vec::new() },
+            modifiers,
             name: self.decl_name,
             binders: Syntax::missing(),
             num_section_vars: used_ordered.len(),
