@@ -83,6 +83,8 @@ pub struct Scope {
     pub local_red: Vec<(Name, crate::info::Red)>,
     /// An enclosing `@[expose] section`: its definitions' bodies are exported.
     pub expose: bool,
+    /// An enclosing `public section` (Lean's `Scope.isPublic`): in a `module` file, its declarations are public.
+    pub public: bool,
     /// The `variable`s in scope.
     pub vars: Vec<decl::Var>,
     /// The `set_option`s in force, in order, over the project's options (Lean's `Scope.opts`).
@@ -1265,13 +1267,12 @@ impl<C: Core> Elab<C> {
             return Ok(self.m.st().lv.add_offset(l, v));
         }
         if k == kk.level_max || k == kk.level_imax {
-            let args = stx.arg(1);
-            let mut ls = Vec::new();
-            for a in args.args() {
-                ls.push(self.elab_level(a)?);
-            }
-            let mut r = *ls.last().ok_or(Ex::Error("max".into()))?;
-            for &l in ls.iter().rev().skip(1) {
+            // Right to left, as Lean's `foldrM` from the last argument: auto-bound universes are bound in that order.
+            let args = stx.arg(1).args().to_vec();
+            let (last, rest) = args.split_last().ok_or(Ex::Error("max".into()))?;
+            let mut r = self.elab_level(last)?;
+            for a in rest.iter().rev() {
+                let l = self.elab_level(a)?;
                 r = if k == self.k.level_max { self.m.st().lv.max(l, r) } else { self.m.st().lv.imax(l, r) };
             }
             return Ok(r);

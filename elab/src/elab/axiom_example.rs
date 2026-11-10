@@ -12,7 +12,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn file_axiom(&mut self, c: &Syntax) -> R<()> {
         let mods = c.arg(0);
         let d = c.arg(1);
-        let private = mods.arg(2).has_atom("private");
+        let private = self.decl_private(&mods);
         let name = self.file_decl_name(c)?;
         self.reset();
         self.m.set_hidden(&[name]);
