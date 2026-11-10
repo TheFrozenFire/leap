@@ -212,6 +212,10 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
         let kind = stx.node_kind().map(|n| e.m.st.names.display(n).to_string());
         let i0 = crate::instr::count();
         e.set_parser_view(crate::elab::syntax_cmds::elab_host::ParserView { scope: fe.scope().clone(), aliases: aliases.clone(), src: fe.file.src.clone() });
+        let stx = match expand_declaration(e, fe.scope(), &stx) {
+            Ok(s) => s,
+            Err(reason) => return Status::Failed { stage: "elaborate", command: Some(k), kind, reason },
+        };
         let r = e.elab_command(&stx);
         stages.elaborate += crate::instr::count() - i0;
         if let Err(x) = r {
@@ -288,6 +292,35 @@ fn start_kernel(m: &mut crate::meta::Meta, kernel: &Path) -> Option<String> {
             Some(e)
         }
     }
+}
+
+/// A declaration command (or a `mutual` block of them) with its terms' macros expanded, as Lean's elaborator expands
+/// them on its way and as the corpora's declarations come (`TermElab.lean`'s `expand`): every node with a macro
+/// outside `by` blocks, inside them those of the term category's kinds, the tactic syntax as written. Other commands
+/// as they are.
+fn expand_declaration(e: &mut crate::elab::Elab<crate::meta::Meta>, scope: &crate::parse::engine::Scope, stx: &crate::parse::stx::Stx) -> Result<crate::parse::stx::Stx, String> {
+    let names = &mut e.m.st.names;
+    let (decl, mutual) = (names.of("Lean.Parser.Command.declaration"), names.of("Lean.Parser.Command.mutual"));
+    let by = [names.of("Lean.Parser.Term.byTactic"), names.of("Lean.Parser.Term.byTactic'")];
+    let term = names.of("term");
+    if !stx.node_kind().is_some_and(|k| k == decl || k == mutual) {
+        return Ok(stx.clone());
+    }
+    let terms: rustc_hash::FxHashSet<crate::name::Name> = scope.cats.get(&term).map(|c| c.decls.keys().copied().collect()).unwrap_or_default();
+    fn go(e: &mut crate::elab::Elab<crate::meta::Meta>, terms: &rustc_hash::FxHashSet<crate::name::Name>, by: &[crate::name::Name; 2], tactic: bool, s: &crate::syntax::Syntax) -> Result<crate::syntax::Syntax, String> {
+        let crate::syntax::Node::Node(k, args) = &*s.0 else { return Ok(s.clone()) };
+        let is_by = by.contains(k);
+        if !is_by && (!tactic || terms.contains(k)) {
+            match e.lean_meta_expand_macro(s) {
+                Some(Ok(x)) => return go(e, terms, by, tactic, &x),
+                Some(Err(m)) => return Err(m),
+                None => {}
+            }
+        }
+        let args = args.iter().map(|a| go(e, terms, by, tactic || is_by, a)).collect::<Result<Vec<_>, _>>()?;
+        Ok(crate::syntax::Syntax::node(*k, args))
+    }
+    Ok(crate::parse::stx::Stx::of_syntax(&go(e, &terms, &by, false, &stx.to_syntax())?))
 }
 
 /// An elaboration error as the board shows it.
