@@ -128,6 +128,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         }
         line["onStandIns"] = json!(upstream);
         line["instructions"] = json!({"load": stages.load, "parse": stages.parse, "elaborate": stages.elaborate, "check": stages.check, "write": stages.write});
+        // Lean's own tactics that ran interpreted in the module: `{kind: [runs, instructions]}`.
+        line["coreTactics"] = crate::elab::lean_meta::core_tactics_json(&crate::elab::lean_meta::take_core_tactics::<crate::meta::Meta>());
         writeln!(status, "{line}").expect("write status");
     }
     status.flush().expect("write status");

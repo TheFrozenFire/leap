@@ -164,7 +164,8 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, export: &str, out_dir:
                 for k in d.aux_before..aux.len() {
                     aux_steps(&mut steps, k);
                 }
-                let r = json!({"index": i, "name": tname, "ok": true, "instructions": instr});
+                let core = crate::elab::lean_meta::core_tactics_json(&crate::elab::lean_meta::take_core_tactics::<crate::meta::Meta>());
+                let r = json!({"index": i, "name": tname, "ok": true, "instructions": instr, "coreTactics": core});
                 writeln!(res, "{r}").unwrap();
                 res.flush().unwrap();
                 gated.check(e.m.st_ref(), &block(None, steps));
@@ -180,7 +181,8 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, export: &str, out_dir:
                     Ex::Stuck => "stuck".to_string(),
                     Ex::AutoBound(n) => format!("unknown identifier '{}'", e.m.st().names.display(n)),
                 };
-                let r = json!({"index": i, "name": tname, "ok": false, "error": msg, "instructions": instr});
+                let core = crate::elab::lean_meta::core_tactics_json(&crate::elab::lean_meta::take_core_tactics::<crate::meta::Meta>());
+                let r = json!({"index": i, "name": tname, "ok": false, "error": msg, "instructions": instr, "coreTactics": core});
                 writeln!(res, "{r}").unwrap();
                 res.flush().unwrap();
                 gated.check(e.m.st_ref(), &block(Some(msg.clone()), Vec::new()));

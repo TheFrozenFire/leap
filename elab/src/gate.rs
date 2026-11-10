@@ -43,7 +43,9 @@
 //! A block whose check takes more than `BUDGET_SECS` CPU seconds gets the verdict stage `timeout`, and one whose
 //! check panics the stage of the part it was at with the reason `kernel panic`: the watchdog or the panic hook
 //! writes it and re-executes the driver with `LEAP_RUN_FROM` set to the next corpus line, which appends the remaining
-//! lines' results.
+//! lines' results. The lines after a restart are elaborated without the cross-declaration caches the earlier lines
+//! filled. A crash the process cannot outlive (a stack overflow, running out of memory) ends the elaboration of the
+//! remaining lines too.
 use crate::env::{Const, Hints, Kind, Store};
 use crate::expr::{E, Expr};
 use crate::level::LNode;
@@ -59,8 +61,9 @@ const BUDGET_SECS: u64 = 120;
 /// `/proc` reports CPU time in these ticks per second on Linux.
 const TICKS_PER_SEC: u64 = 100;
 const NONE: usize = usize::MAX;
-/// The stages, by number for the watch.
-const STAGES: [&str; 6] = ["decl", "ty", "val", "aux", "auxty", "auxval"];
+/// The stages a block's check goes through, by number for the watch: the stock target's lookup, the replay's
+/// records, then the parts'.
+const STAGES: [&str; 8] = ["stock", "replay", "decl", "ty", "val", "aux", "auxty", "auxval"];
 
 /// The process's CPU time in ticks (`utime + stime` of `/proc/self/stat`).
 fn cpu_ticks() -> u64 {
@@ -329,8 +332,7 @@ impl Gate {
         // Writes the verdict of a block over budget, or of one whose check panicked, then goes on from the next line.
         let claim = {
             let (watch, out) = (watch.clone(), out.clone());
-            move |stage: &str, reason: &str, secs: f64| {
-                let i = watch.current.load(Ordering::SeqCst);
+            move |i: usize, stage: &str, reason: &str, secs: f64| {
                 if i == NONE || watch.current.compare_exchange(i, NONE, Ordering::SeqCst, Ordering::SeqCst).is_err() {
                     return;
                 }
@@ -344,14 +346,16 @@ impl Gate {
         let default = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
             let secs = (cpu_ticks().saturating_sub(w.start.load(Ordering::SeqCst))) as f64 / TICKS_PER_SEC as f64;
-            on_panic(STAGES[w.stage.load(Ordering::SeqCst)], &format!("kernel panic: {info}"), secs);
+            on_panic(w.current.load(Ordering::SeqCst), STAGES[w.stage.load(Ordering::SeqCst)], &format!("kernel panic: {info}"), secs);
             default(info);
         }));
         let w = watch.clone();
         std::thread::spawn(move || loop {
             std::thread::sleep(std::time::Duration::from_secs(1));
-            if w.current.load(Ordering::SeqCst) != NONE && cpu_ticks() - w.start.load(Ordering::SeqCst) > BUDGET_SECS * TICKS_PER_SEC {
-                claim("timeout", &format!("gate timeout: over {BUDGET_SECS} CPU seconds"), BUDGET_SECS as f64);
+            let i = w.current.load(Ordering::SeqCst);
+            let start = w.start.load(Ordering::SeqCst);
+            if i != NONE && cpu_ticks().saturating_sub(start) > BUDGET_SECS * TICKS_PER_SEC {
+                claim(i, "timeout", &format!("gate timeout: over {BUDGET_SECS} CPU seconds"), BUDGET_SECS as f64);
             }
         });
         Gate { kernel, out, watch }
@@ -366,7 +370,8 @@ impl Gate {
         self.watch.current.store(b.index, Ordering::SeqCst);
         let watch = self.watch.clone();
         let verdict = self.kernel.block(|k| check(k, st, b, &watch), |e| ("decl", e));
-        let secs = (cpu_ticks() - self.watch.start.load(Ordering::SeqCst)) as f64 / TICKS_PER_SEC as f64;
+        let start = self.watch.start.load(Ordering::SeqCst);
+        let secs = cpu_ticks().saturating_sub(start) as f64 / TICKS_PER_SEC as f64;
         // The watchdog may have claimed this block already.
         if self.watch.current.compare_exchange(b.index, NONE, Ordering::SeqCst, Ordering::SeqCst).is_err() {
             loop {
@@ -394,6 +399,8 @@ fn check(k: &mut crate::kernel::Kernel, st: &Store, b: &Block, watch: &Watch) ->
     let me = format!("leap.gate.d{}", b.index);
     let own_aux = format!("{me}.aux");
     let hidden = |c: &str| is_hidden(&target, c) || aux.iter().any(|a| a == c) || (c.starts_with("leap.gate.") && c != me && !c.starts_with(&own_aux));
+    let at = |stage: &str| watch.stage.store(STAGES.iter().position(|t| *t == stage).expect("a stage"), Ordering::SeqCst);
+    at("replay");
     let replay_params = match b.replay {
         Some(recs) => {
             let (records, params) = replay_records(recs, b.index as u64).map_err(|e| ("replay", e))?;
@@ -408,7 +415,8 @@ fn check(k: &mut crate::kernel::Kernel, st: &Store, b: &Block, watch: &Watch) ->
     let mut seen_decl = false;
     // Whether the last `aux` part's stock constant is outside the environment: its checks against it are skipped.
     let mut unchecked = false;
-    let (mut stage, mut stock) = ("", None);
+    // The current part's stage and stock constant, and whether it has its declaration.
+    let (mut stage, mut stock, mut declared) = ("", None, true);
     for step in &b.steps {
         let d = match step {
             Step::Rename(from, to) => {
@@ -417,12 +425,20 @@ fn check(k: &mut crate::kernel::Kernel, st: &Store, b: &Block, watch: &Watch) ->
                 continue;
             }
             Step::Part(s, x) => {
-                (stage, stock) = (*s, *x);
-                watch.stage.store(STAGES.iter().position(|t| t == s).expect("a stage"), Ordering::SeqCst);
+                if !declared {
+                    return Err((stage, "no declaration record".to_string()));
+                }
+                if !STAGES[2..].contains(s) {
+                    return Err(("parts", format!("unknown part {s}")));
+                }
+                (stage, stock, declared) = (*s, *x, false);
+                at(s);
                 continue;
             }
+            Step::Decl(_) if declared => return Err(("parts", "a declaration outside a part of its own".to_string())),
             Step::Decl(d) => d,
         };
+        declared = true;
         if unchecked && (stage == "auxty" || stage == "auxval") {
             continue;
         }
@@ -483,6 +499,9 @@ fn check(k: &mut crate::kernel::Kernel, st: &Store, b: &Block, watch: &Watch) ->
             }
         }
         k.part(st, d).map_err(|e| (stage, e))?;
+    }
+    if !declared {
+        return Err((stage, "no declaration record".to_string()));
     }
     if !seen_decl {
         return Err(("decl", "no decl part".to_string()));

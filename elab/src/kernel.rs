@@ -591,10 +591,14 @@ impl Kernel {
         let cp = self.input.checkpoint().map_err(|e| commit_error(e.to_string()))?;
         let memo = self.to.checkpoint();
         let r = f(self).and_then(|()| self.input.commit_checkpoint(&cp).map_err(|e| commit_error(e.to_string())));
-        if r.is_err() {
-            self.input.rollback(cp).map_err(|e| commit_error(e.to_string()))?;
-            self.to.rollback(memo);
-        }
+        let r = match r {
+            Err(x) => {
+                let back = self.input.rollback(cp);
+                self.to.rollback(memo);
+                back.map_err(|e| commit_error(e.to_string())).and(Err(x))
+            }
+            ok => ok,
+        };
         self.to.reset();
         r
     }

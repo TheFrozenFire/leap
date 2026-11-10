@@ -8,7 +8,8 @@ modules by the kind of their first blocker (the parser, a command the elaborator
 check, or code of the project itself that would have to run) and by stage; the measurement on stand-ins, every
 module's failure by its command kind or reason, the ranking of what to build next; and the user instructions of
 each stage over our equal modules against stock's for the same modules, with the geometric mean of stock's over
-ours."""
+ours; and Lean's own tactics that ran interpreted in the meta layer (`coreTactics`): the modules that ran one, the
+runs, their instructions and their share of all modules' elaboration instructions."""
 import collections, json, math, os, sys
 
 out, baselines = sys.argv[1], sys.argv[2:]
@@ -49,8 +50,15 @@ def reason(s):
 
 for p in projects:
     logs = []
+    elaborate, core = 0, 0
     for s in map(json.loads, open(f'{out}/{p}/status.jsonl')):
         count(('modules', 'all'), p)
+        elaborate += s['instructions']['elaborate']
+        ct = s.get('coreTactics') or {}
+        if ct:
+            count(('interpreted core tactics', 'modules'), p)
+            count(('interpreted core tactics', 'runs'), p, sum(v[0] for v in ct.values()))
+            core += sum(v[1] for v in ct.values())
         if s['status'] == 'failed':
             count(('on stand-ins: failures of all modules by command kind or reason', reason(s)), p)
         if s['onStandIns']:
@@ -76,6 +84,9 @@ for p in projects:
             count(('modules', "blocked by an import stock's export could not stand in for"), p)
     if logs:
         count(('speed', 'geomean of stock over ours'), p, math.exp(sum(logs) / len(logs)))
+    if core:
+        count(('interpreted core tactics', 'instructions (G)'), p, core)
+        count(('interpreted core tactics', 'share of elaboration (%)'), p, 100 * core / max(elaborate, 1))
 
 print('| | ' + ' | '.join(projects) + ' |')
 print('| --- |' + ' ---: |' * len(projects))
@@ -89,5 +100,5 @@ for section in sorted(dict.fromkeys(s for s, _ in order), key=SECTIONS.index):
         keys = keys[:25]
     for k in keys:
         r = rows[(section, k)]
-        fmt = (lambda v: f'{v / 1e9:.2f}') if section.startswith('instructions') else (lambda v: f'{v:.1f}x' if section == 'speed' else str(v))
+        fmt = (lambda v: f'{v / 1e9:.2f}') if section.startswith('instructions') or k.endswith('(G)') else (lambda v: f'{v:.1f}x' if section == 'speed' else f'{v:.1f}' if k.endswith('(%)') else str(v))
         print(f'| {k} | ' + ' | '.join(fmt(r[p]) for p in projects) + ' |')
