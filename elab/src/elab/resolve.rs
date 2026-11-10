@@ -155,24 +155,31 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// A local variable named `n` (or a prefix of `n`, with the rest as fields).
+    /// Lean's `resolveLocalName`: a local variable named `n` (or a prefix of `n`, with the rest as fields). An
+    /// auxiliary declaration of a recursive definition matches by its full name (`matchAuxRecDecl?`), and is
+    /// skipped for a prefix with fields once a longer prefix named a global constant.
     pub fn resolve_local(&mut self, n: Name) -> Option<(Expr, Vec<Name>)> {
         let (base, scopes) = self.split_macro_scopes(n);
         let fvars = self.m.ctx_fvars(self.m.lctx());
+        let has_aux = fvars.iter().any(|&x| self.aux_rec_decls.iter().any(|&(y, _)| y == x));
         let mut projs: Vec<Name> = Vec::new();
         let mut cur = base;
+        let mut global_found = false;
         loop {
             if cur.is_anon() {
                 return None;
             }
-            let full = self.review(cur, scopes);
-            for &x in fvars.iter().rev() {
-                if self.m.fdecl(x).name == full {
-                    return Some((self.m.st().fvar(x), projs));
-                }
+            let skip_aux = global_found && !projs.is_empty();
+            if let Some(x) = self.find_local_decl(&fvars, cur, scopes, skip_aux) {
+                return Some((self.m.st().fvar(x), projs));
             }
             match self.m.st().names.part(cur) {
                 Part::Str(s) => {
+                    // Whether a global constant is found only matters to auxiliary declarations.
+                    if has_aux && !global_found {
+                        let given = self.review(cur, scopes);
+                        global_found = self.resolve_global(given).iter().any(|(_, fs)| fs.is_empty());
+                    }
                     let field = self.m.st().names.mk(Name::ANON, Part::Str(s));
                     projs.insert(0, field);
                 }
@@ -180,6 +187,64 @@ impl<C: Core> Elab<C> {
             }
             cur = self.m.st().names.prefix(cur);
         }
+    }
+
+    /// `findLocalDecl?`: the latest local matching the name `base` with macro scopes `scopes`, then, unless
+    /// `skip_aux`, an auxiliary declaration of exactly that name.
+    fn find_local_decl(&mut self, fvars: &[u32], base: Name, scopes: Option<Name>, skip_aux: bool) -> Option<u32> {
+        let given = self.review(base, scopes);
+        for &x in fvars.iter().rev() {
+            match self.aux_rec_decls.iter().find(|&&(y, _)| y == x).map(|&(_, full)| full) {
+                Some(full) => {
+                    if !skip_aux && self.match_aux_rec_decl(x, full, base, scopes) {
+                        return Some(x);
+                    }
+                }
+                None => {
+                    if self.m.fdecl(x).name == given {
+                        return Some(x);
+                    }
+                }
+            }
+        }
+        if skip_aux {
+            return None;
+        }
+        fvars.iter().rev().copied().find(|&x| self.aux_rec_decls.iter().any(|&(y, _)| y == x) && self.m.fdecl(x).name == given)
+    }
+
+    /// `matchAuxRecDecl?`: whether the auxiliary declaration `x` of the definition `full` matches the given name.
+    /// Under a namespace prefixing the definition's name, the local's name is a suffix of the given name and that
+    /// a suffix of the definition's (as `let rec` and `where` declarations are named); otherwise the given name in
+    /// the current namespace or one of its prefixes is the definition's name.
+    fn match_aux_rec_decl(&mut self, x: u32, full: Name, base: Name, scopes: Option<Name>) -> bool {
+        let (fbase, fscopes) = self.split_macro_scopes(full);
+        let fbase = self.private_to_user(fbase);
+        let full = self.review(fbase, fscopes);
+        let ns = self.scope.ns;
+        if self.m.st_ref().names.is_prefix_of(ns, full) {
+            let local = self.m.fdecl(x).name;
+            let (lbase, lscopes) = self.split_macro_scopes(local);
+            return lscopes == scopes && self.name_is_suffix_of(lbase, base) && scopes == fscopes && self.name_is_suffix_of(base, fbase);
+        }
+        let mut ns = ns;
+        loop {
+            let qualified = self.m.st().names.append(ns, base);
+            if self.review(qualified, scopes) == full {
+                return true;
+            }
+            if ns.is_anon() || !matches!(self.m.st().names.part(ns), Part::Str(_)) {
+                return false;
+            }
+            ns = self.m.st().names.prefix(ns);
+        }
+    }
+
+    /// `Name.isSuffixOf`: whether `a`'s components end `b`'s.
+    pub(super) fn name_is_suffix_of(&self, a: Name, b: Name) -> bool {
+        let names = &self.m.st_ref().names;
+        let (pa, pb) = (names.parts(a), names.parts(b));
+        pa.len() <= pb.len() && pb[pb.len() - pa.len()..] == pa[..]
     }
 
     /// A constant with the given explicit universe levels (the rest fresh).

@@ -27,6 +27,7 @@ impl<C: Core> Elab<C> {
     /// The constants of an `inductive` or `structure` command `d` declaring `name`: the type first, then its
     /// constructors in order.
     pub(super) fn elab_inductive(&mut self, d: &Syntax, ctors_stx: Ctors, name: Name, vars: &[Var]) -> R<Vec<Const>> {
+        self.aux_rec_decls.clear();
         // The universe names: the scope's, then the declaration's own (`expandDeclId`).
         let decl_id = d.arg(1);
         let mut univs = self.scope.univs.clone();
@@ -107,13 +108,15 @@ impl<C: Core> Elab<C> {
             return err("inductive families not supported yet");
         }
         let header = self.m.mk_forall(&params, ty)?;
-        // The type as a local under its short name (`withInductiveLocalDecls`), its type over the parameters.
+        // The type as an auxiliary declaration under its short name (`withInductiveLocalDecls`), its type over the
+        // parameters.
         let short = {
             let last = self.m.st_ref().names.last_str(name).unwrap_or_default().to_string();
             self.m.n(&last)
         };
         let ind = self.m.push_local(short, header, None, BI::Default, false);
         let ind_id = self.m.fvar_id(ind);
+        self.aux_rec_decls.push((ind_id, name));
         let ind_params = self.m.st().apps(ind, &params);
         // The constructors (`elabCtors`): binders and type under the parameters, the type `I params` when omitted;
         // each is `∀ params, binders → type`.

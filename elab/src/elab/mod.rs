@@ -145,6 +145,8 @@ pub struct Elab<C: Core> {
     pub struct_auto_params: Vec<(Name, Name)>,
     /// The short name of the declaration being elaborated (Lean's `shortDeclName`), for recursive calls.
     pub decl_short: Name,
+    /// Lean's `auxDeclToFullName`: the locals standing for definitions being defined, with their full names.
+    pub aux_rec_decls: Vec<(u32, Name)>,
     /// The enclosing scopes, outermost first.
     pub scopes: Vec<command::OuterScope>,
     /// The effects of the commands since `take_effects`.
@@ -251,6 +253,7 @@ impl<C: Core> Elab<C> {
             struct_defaults: Vec::new(),
             struct_auto_params: Vec::new(),
             decl_short: Name::ANON,
+            aux_rec_decls: Vec::new(),
             effects: command::CommandEffects::default(),
             parser_view: None,
             syntax_fresh: 0,

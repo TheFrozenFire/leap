@@ -18,7 +18,7 @@ impl<C: Core> Elab<C> {
         };
         let g = self.main_goal_pub(goals)?;
         let mut out = Vec::new();
-        self.congr_go(depth, g, false, &mut out)?;
+        self.congr_go(depth, g, None, &mut out)?;
         goals.splice(0..1, out);
         Ok(())
     }
@@ -30,6 +30,10 @@ impl<C: Core> Elab<C> {
         if stx.arg(6).nargs() > 0 {
             return err("convert: `with` patterns are not supported");
         }
+        if stx.arg(2).arg(0).nargs() > 0 {
+            return err("convert: configuration options are not supported yet");
+        }
+        let cfg = ConvertCfg { pre: T::Instances, post: if stx.arg(1).nargs() > 0 { T::Default } else { T::Reducible } };
         let symm = stx.arg(3).nargs() > 0;
         let depth = if stx.arg(5).nargs() > 0 {
             stx.arg(5).arg(1).arg(0).atom_val().and_then(|n| n.parse().ok()).ok_or_else(|| crate::meta::Ex::Error("convert: depth expected".into()))?
@@ -59,19 +63,19 @@ impl<C: Core> Elab<C> {
         holes.sort_unstable();
         let mut out = Vec::new();
         let vid = self.mvar_id(v);
-        self.congr_go(depth, vid, true, &mut out)?;
+        self.congr_go(depth, vid, Some(cfg), &mut out)?;
         out.extend(holes.into_iter().filter(|&m| !self.m.is_assigned(m)));
         goals.splice(0..1, out);
         Ok(())
     }
 
     /// `congrN.go`: `congrPre` at reducible transparency, then a congruence step on what is left.
-    /// With `bang`, Mathlib's `congrN!` as `convert` uses it: an equation with a `fun` on one side
-    /// also by `funext` (the new binders introduced), and what is left an `Iff` where it is an
-    /// equation of propositions.
-    fn congr_go(&mut self, n: u32, g: u32, bang: bool, out: &mut Goals) -> R<()> {
+    /// With `bang`, Mathlib's `congrN!` as `convert` uses it, closing goals at its configuration's pre- and
+    /// post-transparency: an equation with a `fun` on one side also by `funext` (the new binders introduced), and
+    /// what is left an `Iff` where it is an equation of propositions.
+    fn congr_go(&mut self, n: u32, g: u32, bang: Option<ConvertCfg>, out: &mut Goals) -> R<()> {
         let old = self.m.transparency();
-        self.m.set_transparency(T::Reducible);
+        self.m.set_transparency(bang.map_or(T::Reducible, |c| c.pre));
         let pre = self.congr_pre(g);
         self.m.set_transparency(old);
         let Some(g) = pre? else { return Ok(()) };
@@ -79,7 +83,7 @@ impl<C: Core> Elab<C> {
             return self.congr_finish(g, bang, out);
         }
         let s = self.save_elab();
-        let step = if bang {
+        let step = if bang.is_some() {
             match self.congr_user_lemma(g)? {
                 Some(gs) => Ok(gs),
                 None => self.congr_core(g).or_else(|_| self.obvious_funext(g)),
@@ -90,7 +94,7 @@ impl<C: Core> Elab<C> {
         match step {
             Ok(gs) => {
                 for g in gs {
-                    let g = if bang { self.intro_foralls(g)? } else { g };
+                    let g = if bang.is_some() { self.intro_foralls(g)? } else { g };
                     self.congr_go(n - 1, g, bang, out)?;
                 }
                 Ok(())
@@ -102,14 +106,16 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    fn congr_finish(&mut self, g: u32, bang: bool, out: &mut Goals) -> R<()> {
-        if !bang {
+    fn congr_finish(&mut self, g: u32, bang: Option<ConvertCfg>, out: &mut Goals) -> R<()> {
+        let Some(cfg) = bang else {
             return self.congr_post(g, out);
-        }
-        // `postCongr!`: closed by reflexivity or an assumption, else `p = q` as `p ↔ q`.
-        let mut gs = Vec::new();
-        self.congr_post(g, &mut gs)?;
-        for g in gs {
+        };
+        // `postCongr!`: closed by reflexivity or an assumption at the post-transparency, else `p = q` as `p ↔ q`.
+        let old = self.m.transparency();
+        self.m.set_transparency(cfg.post);
+        let post = self.congr_pre(g);
+        self.m.set_transparency(old);
+        for g in post? {
             let t = self.goal_type(g);
             match self.match_eq(t) {
                 Some((a, l, r)) if self.m.st_ref().get(a) == crate::expr::E::Sort(crate::level::LevelStore::ZERO) => {
@@ -378,4 +384,12 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(saved);
         r
     }
+}
+
+/// The transparencies of Mathlib's `Convert.CheapConfig` (`convert`) and `Convert.ExpensiveConfig` (`convert!`):
+/// goals closed before congruence at instances transparency, after it at reducible (`convert!`: default).
+#[derive(Clone, Copy)]
+pub(super) struct ConvertCfg {
+    pre: T,
+    post: T,
 }

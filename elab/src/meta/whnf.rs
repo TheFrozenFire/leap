@@ -509,22 +509,27 @@ impl Meta {
         let params = &targs[..nparams as usize];
         let mut r = self.st.apps(c, params);
         for i in 0..nfields {
-            // Lean's `mkProjFn`: a structure's projection function, else a primitive projection.
-            let proj_fn = self.info.structures.get(&ind).and_then(|si| {
-                let f = *si.field_names.get(i as usize)?;
-                si.field(f).map(|fi| fi.proj_fn)
-            });
-            let p = match proj_fn {
-                Some(pf) => {
-                    let pc = self.st.cnst_l(pf, us);
-                    let pc = self.st.apps(pc, params);
-                    self.st.app(pc, major)
-                }
-                None => self.st.mk(E::Proj(ind, i, major)),
-            };
+            let p = self.mk_proj_fn(ind, us, params, i, major);
             r = self.st.app(r, p);
         }
         r
+    }
+
+    /// Lean's `mkProjFn`: field `i` of `major` (of structure `ind` at levels `us` and parameters `params`) by the
+    /// structure's projection function, else a primitive projection.
+    pub(crate) fn mk_proj_fn(&mut self, ind: Name, us: crate::level::Levels, params: &[Expr], i: u32, major: Expr) -> Expr {
+        let proj_fn = self.info.structures.get(&ind).and_then(|si| {
+            let f = *si.field_names.get(i as usize)?;
+            si.field(f).map(|fi| fi.proj_fn)
+        });
+        match proj_fn {
+            Some(pf) => {
+                let pc = self.st.cnst_l(pf, us);
+                let pc = self.st.apps(pc, params);
+                self.st.app(pc, major)
+            }
+            None => self.st.mk(E::Proj(ind, i, major)),
+        }
     }
 
     fn reduce_quot(&mut self, kind: u8, args: &[Expr]) -> Option<Expr> {

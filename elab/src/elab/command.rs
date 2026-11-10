@@ -601,6 +601,12 @@ impl<C: Core> Elab<C> {
             "default_instance" => return self.default_instance_attr(decl, inst),
             "simp" => return self.simp_attr(decl, inst),
             "defeq" => return self.defeq_attr(decl),
+            // Lean's `elabAsElim` tag attribute.
+            "elab_as_elim" => {
+                let rec = serde_json::json!({ "elabAsElim": crate::run::name_json(&self.m.st_ref().names, decl) });
+                self.new_entries.push(rec);
+                return Ok(());
+            }
             "ext" => return self.ext_attr(decl, inst),
             "norm_cast" => return self.norm_cast_attr(decl, inst),
             "grind" | "grind!" | "grind?" | "grind!?" | "lia" | "lia!" | "lia?" | "lia!?" => return self.grind_attr(decl, inst, &name),
