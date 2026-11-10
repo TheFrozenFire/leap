@@ -34,6 +34,8 @@ pub struct HostFns {
     run_term: u32,
     run_command: u32,
     attribute_kind: u32,
+    attribute_ref: u32,
+    run_attribute: u32,
     new_records: u32,
     record_extensions: u32,
     mk_error: u32,
@@ -323,7 +325,7 @@ impl<C: Core> Meta<C> {
             beq_mvar: fun(&mut rt, "Lean.instBEqMVarId"),
             hash_mvar: fun(&mut rt, "Lean.instHashableMVarId"),
         };
-        rt.host.fns = HostFns { run_tactic: fun(&mut rt, "Leap.runTactic"), run_term: fun(&mut rt, "Leap.runTerm"), run_command: fun(&mut rt, "Leap.runCommand"), attribute_kind: fun(&mut rt, "Leap.attributeKind"), new_records: fun(&mut rt, "Leap.newRecords"), record_extensions: fun(&mut rt, "Leap.recordExtensions"), mk_error: fun(&mut rt, "Leap.mkError"), options_empty: fun(&mut rt, "Lean.Options.empty"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), exception_to_string: fun(&mut rt, "Leap.exceptionToString") };
+        rt.host.fns = HostFns { run_tactic: fun(&mut rt, "Leap.runTactic"), run_term: fun(&mut rt, "Leap.runTerm"), run_command: fun(&mut rt, "Leap.runCommand"), attribute_kind: fun(&mut rt, "Leap.attributeKind"), attribute_ref: fun(&mut rt, "Leap.attributeRef"), run_attribute: fun(&mut rt, "Leap.runAttribute"), new_records: fun(&mut rt, "Leap.newRecords"), record_extensions: fun(&mut rt, "Leap.recordExtensions"), mk_error: fun(&mut rt, "Leap.mkError"), options_empty: fun(&mut rt, "Lean.Options.empty"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), exception_to_string: fun(&mut rt, "Leap.exceptionToString") };
         // `IO.appPath` is the toolchain's `lean`, whose directory has the `cadical` that `bv_decide` runs; the
         // toolchain's `lib/lean` is on the search path.
         rt.io.app_path = path
@@ -527,10 +529,17 @@ impl<C: Core> Meta<C> {
     /// Run the command elaborator `f` on `stx` (consumed): `Ok(Some(records))`, the records of what it added to
     /// extensions (its constants are added as it adds them), or `Ok(None)` when it throws `unsupportedSyntax`.
     fn run_command(&mut self, f: u32, stx: O) -> Result<Option<Vec<String>>, String> {
+        let arity = self.rt.arity(f).unwrap_or(4);
+        let cmd = unsafe { alloc_closure(f as usize, arity as u16, 0) };
+        let run = self.rt.host.fns.run_command;
+        self.run_lean_command(run, &[cmd as u64, stx as u64], &[])
+    }
+
+    /// Run `LeapMeta.runCommand` or one like it (`run`), its arguments `lead`, `mid` and then the module's environment,
+    /// options, module and namespace, open declarations, next macro scope and name prefix: what `run_command` gives.
+    fn run_lean_command(&mut self, run: u32, lead: &[u64], mid: &[u64]) -> Result<Option<Vec<String>>, String> {
         let rt = &mut self.rt;
         let tr = |Trap(t)| format!("meta layer: {t}");
-        let arity = rt.arity(f).unwrap_or(4);
-        let cmd = unsafe { alloc_closure(f as usize, arity as u16, 0) };
         let opts = rt.call(rt.host.fns.options_empty, &[]).map_err(tr)?;
         let e = rt.host.elab();
         let (module_n, ns) = (e.module, e.scope.ns);
@@ -541,13 +550,15 @@ impl<C: Core> Meta<C> {
         rt.host.runs += 1;
         let prefix = lean_rt::name::mk_name_num(lean_rt::name::mk_name_str(bx(0), "_leap_uniq"), rt.host.runs);
         let opens = open_decls(&mut rt.host);
-        let args = [cmd as u64, stx as u64, env0 as u64, opts, module as u64, ns as u64, opens as u64, bx(scope) as u64, prefix as u64, bx(0) as u64];
+        let mut args = lead.to_vec();
+        args.extend_from_slice(mid);
+        args.extend_from_slice(&[env0 as u64, opts, module as u64, ns as u64, opens as u64, bx(scope) as u64, prefix as u64, bx(0) as u64]);
         // The engine's metavariable state as an empty first version, which the command's Lean code starts from and
         // the engine returns to.
         let m0 = state::initial(rt, &[]).map_err(tr)?;
         dec(m0);
         rt.host.command = true;
-        let r = rt.call(rt.host.fns.run_command, &args);
+        let r = rt.call(run, &args);
         rt.host.command = false;
         let r = r.map_err(|Trap(t)| format!("meta layer: {t} (in {})", rt.trap_frames()));
         let first = rt.host.sync.versions[0].obj;
@@ -960,27 +971,75 @@ impl<C: Core> Elab<C> {
             let l = parser::encode_stx(&mut meta.rt.host, inp, stx);
             dec(inp);
             match meta.run_command(f, l) {
-                Ok(Some(recs)) => {
-                    // Taken up with the command's other records when it ends; a namespace as the native
-                    // elaborator registers its own.
-                    for r in recs {
-                        let v: serde_json::Value = serde_json::from_str(&r).map_err(|e| crate::meta::Ex::Error(format!("meta layer: a record {r}: {e}")))?;
-                        match v.get("namespace") {
-                            Some(n) => {
-                                let n = crate::info::name(&mut self.m.st().names, n);
-                                self.register_namespace(n)?;
-                            }
-                            None => self.new_entries.push(v),
-                        }
-                    }
-                    return Ok(());
-                }
+                Ok(Some(recs)) => return self.take_records(recs),
                 Ok(None) => continue,
                 Err(msg) => return err(msg),
             }
         }
         // Lean's `elabCommand`: elaborators that all decline, or none at all.
         if es.is_empty() { err(format!("elaboration function for '{kind}' has not been implemented")) } else { err(format!("unexpected syntax {kind}")) }
+    }
+
+    /// The records a dependency's command or attribute made, taken up with the command's other records when it ends;
+    /// a namespace as the native elaborator registers its own.
+    fn take_records(&mut self, recs: Vec<String>) -> R<()> {
+        for r in recs {
+            let v: serde_json::Value = serde_json::from_str(&r).map_err(|e| crate::meta::Ex::Error(format!("meta layer: a record {r}: {e}")))?;
+            match v.get("namespace") {
+                Some(n) => {
+                    let n = crate::info::name(&mut self.m.st().names, n);
+                    self.register_namespace(n)?;
+                }
+                None => self.new_entries.push(v),
+            }
+        }
+        Ok(())
+    }
+
+    /// An attribute a dependency registers (not Lean's own: its registering declaration is in no module of Lean's
+    /// toolchain) applied to `decl` (`inst`, an `attrInstance`): its handler run through `LeapMeta.runAttribute`;
+    /// `None` when no dependency registers attribute `name`.
+    pub(super) fn lean_meta_attribute(&mut self, decl: crate::name::Name, inst: &Stx, name: &str) -> Option<R<()>> {
+        let meta = Meta::<C>::get()?;
+        let saved = meta.rt.host.elab;
+        meta.rt.host.elab = self as *mut Elab<C>;
+        let out = self.lean_meta_attribute_go(meta, decl, inst, name);
+        meta.rt.host.elab = saved;
+        out
+    }
+
+    fn lean_meta_attribute_go(&mut self, meta: &mut Meta<C>, decl: crate::name::Name, inst: &Stx, name: &str) -> Option<R<()>> {
+        let n = self.m.n(name);
+        let rt = &mut meta.rt;
+        let module = rt.host.elab().module;
+        let env = env::environment(rt, module).ok()?;
+        let ln = syntax::lean_name(&mut rt.host, n);
+        let r = rt.call(rt.host.fns.attribute_ref, &[env as u64, ln as u64, bx(0) as u64]).ok()? as O;
+        let reference = unsafe { ctor_get(r, 0) };
+        if is_scalar(reference) {
+            dec(r);
+            return None;
+        }
+        let reference = unsafe { ctor_get(reference, 0) };
+        let in_core = env::module_of_const(rt, reference).ok()?.is_none_or(|m| rt.host.core_modules.contains(&m));
+        dec(r);
+        if in_core {
+            return None;
+        }
+        if let Some(e) = &rt.host.exts.module_error {
+            return Some(err(e.clone()));
+        }
+        // `attrInstance`: attrKind (`scoped`, `local` or none), then the attribute's syntax. `AttributeKind`:
+        // global, local, scoped.
+        let kind = if inst.arg(0).has_atom("scoped") { 2 } else if inst.arg(0).has_atom("local") { 1 } else { 0 };
+        let stx = syntax::to_lean(&mut rt.host, &inst.arg(1));
+        let ldecl = syntax::lean_name(&mut rt.host, decl);
+        let run = rt.host.fns.run_attribute;
+        Some(match meta.run_lean_command(run, &[ln as u64, ldecl as u64, stx as u64, bx(kind) as u64], &[]) {
+            Ok(Some(recs)) => self.take_records(recs),
+            Ok(None) => err(format!("attribute {name} rejects its syntax")),
+            Err(msg) => err(msg),
+        })
     }
 
     /// Lean's `addDecl` from a dependency's command elaborator: the constant is the module's from now on, exported
@@ -1014,6 +1073,83 @@ impl<C: Core> Elab<C> {
         let added = self.m.env().get(name).cloned().expect("a constant add_const added");
         self.effects.consts.push(added);
         Ok(())
+    }
+
+    /// A command with its terms' macros expanded, as Lean's elaborator expands them on its way and as the corpora's
+    /// commands come (`TermElab.lean`'s `expand`): every node with a macro outside `by` blocks, inside them those of the
+    /// term category's kinds, the tactic syntax as written. Expanded are a declaration's body (the declaration node and
+    /// its modifiers are `elab_command`'s), each of a `mutual` block's, both commands of `cmd in cmd`, and the scope
+    /// commands a declaration's preamble consists of; a command macro that expands to one of these (Mathlib's `lemma`)
+    /// is expanded to it first, and other commands are as they are.
+    pub fn expand_command(&mut self, stx: &crate::parse::stx::Stx) -> Result<crate::parse::stx::Stx, String> {
+        use crate::name::Name;
+        use crate::syntax::{Node, Syntax};
+        struct Kinds {
+            decl: Name,
+            mutual: Name,
+            in_cmd: Name,
+            scope: [Name; 7],
+            by: [Name; 2],
+            terms: rustc_hash::FxHashSet<Name>,
+        }
+            let view = self.parser_view.clone().ok_or_else(|| "the parser view is not set (set_parser_view)".to_string())?;
+        let names = &mut self.m.st().names;
+        let mut k = |s: &str| names.of(&format!("Lean.Parser.{s}"));
+        let ks = Kinds {
+            decl: k("Command.declaration"),
+            mutual: k("Command.mutual"),
+            in_cmd: k("Command.in"),
+            scope: ["open", "variable", "universe", "set_option", "include", "omit", "attribute"].map(|c| k(&format!("Command.{c}"))),
+            by: [k("Term.byTactic"), k("Term.byTactic'")],
+            terms: rustc_hash::FxHashSet::default(),
+        };
+        let term = names.of("term");
+        let ks = Kinds { terms: view.scope.cats.get(&term).map(|c| c.decls.keys().copied().collect()).unwrap_or_default(), ..ks };
+        fn go<C: Core>(e: &mut Elab<C>, ks: &Kinds, tactic: bool, s: &Syntax) -> Result<Syntax, String> {
+            let Node::Node(k, args) = &*s.0 else { return Ok(s.clone()) };
+            let is_by = ks.by.contains(k);
+            if !is_by && (!tactic || ks.terms.contains(k)) {
+                match e.lean_meta_expand_macro(s) {
+                    Some(Ok(x)) => return go(e, ks, tactic, &x),
+                    Some(Err(m)) => return Err(m),
+                    None => {}
+                }
+            }
+            let args = args.iter().map(|a| go(e, ks, tactic || is_by, a)).collect::<Result<Vec<_>, _>>()?;
+            Ok(Syntax::node(*k, args))
+        }
+        fn with_arg(s: &Syntax, i: usize, a: Syntax) -> Syntax {
+            let mut args = s.args().to_vec();
+            args[i] = a;
+            Syntax::node(s.kind(), args)
+        }
+        // The command expanded, or `None` when it is none of the expanded kinds.
+        fn command<C: Core>(e: &mut Elab<C>, ks: &Kinds, s: &Syntax) -> Result<Option<Syntax>, String> {
+            let k = s.kind();
+            if k == ks.decl {
+                return Ok(Some(with_arg(s, 1, go(e, ks, false, &s.arg(1))?)));
+            }
+            if k == ks.mutual {
+                let ds = s.arg(1).args().iter().map(|d| Ok(with_arg(d, 1, go(e, ks, false, &d.arg(1))?))).collect::<Result<Vec<_>, String>>()?;
+                return Ok(Some(with_arg(s, 1, Syntax::node(s.arg(1).kind(), ds))));
+            }
+            if k == ks.in_cmd {
+                let a = command(e, ks, &s.arg(0))?.unwrap_or_else(|| s.arg(0));
+                let b = command(e, ks, &s.arg(2))?.unwrap_or_else(|| s.arg(2));
+                return Ok(Some(with_arg(&with_arg(s, 0, a), 2, b)));
+            }
+            if ks.scope.contains(&k) {
+                return go(e, ks, false, s).map(Some);
+            }
+            match e.lean_meta_expand_macro(s) {
+                Some(Ok(x)) if matches!(&*x.0, Node::Node(..)) => command(e, ks, &x),
+                _ => Ok(None),
+            }
+        }
+        Ok(match command(self, &ks, &stx.to_syntax())? {
+            Some(s) => crate::parse::stx::Stx::of_syntax(&s),
+            None => stx.clone(),
+        })
     }
 
     /// Lean's `expandMacro?` on `stx`: the expansion by the latest macro of its kind that does not reject it as

@@ -248,6 +248,35 @@ def attributeKind (env : Environment) (n : Name) : IO Nat := do
   if (← simpExtensionMapRef.get).contains n then return 1
   return 2
 
+/-- The declaration that registers attribute `n` (its `ref`), when `env`'s imports register it. -/
+def attributeRef (env : Environment) (n : Name) : IO (Option Name) :=
+  return (getAttributeImpl env n).toOption.map (·.ref)
+
+/-- Run attribute `attrName`'s handler on `decl` with the attribute's syntax `stx` and kind `kind`, as `runCommand` runs a
+command (the handler under `withExporting` when `decl` is public, as Lean runs it). -/
+def runAttribute (attrName decl : Name) (stx : Syntax) (kind : AttributeKind) (env : Environment) (opts : Options)
+    (mainModule currNamespace : Name) (openDecls : List OpenDecl) (nextMacroScope : Nat) (namePrefix : Name) :
+    IO (Except String (Option (Environment × Nat))) :=
+  runCommand (fun _ => do
+      let attr ← ofExcept (getAttributeImpl (← getEnv) attrName)
+      Command.liftCoreM <| withExporting (isExporting := !isPrivateName decl) <| attr.add decl stx kind)
+    stx env opts mainModule currNamespace openDecls nextMacroScope namePrefix
+
+/-- The entries of the current module that extension `ext` exports (its `exportEntriesFn` on `env`'s state). -/
+unsafe def moduleEntriesUnsafe (env : Environment) (ext : PersistentEnvExtension EnvExtensionEntry EnvExtensionEntry EnvExtensionState) :
+    Array EnvExtensionEntry :=
+  (ext.exportEntriesFn env (ext.getState env)).private
+
+@[implemented_by moduleEntriesUnsafe]
+opaque moduleEntries (env : Environment) (ext : PersistentEnvExtension EnvExtensionEntry EnvExtensionEntry EnvExtensionState) :
+  Array EnvExtensionEntry
+
+unsafe def eqnsEntryUnsafe (e : EnvExtensionEntry) : Name × Array Name := unsafeCast e
+
+/-- An entry of Mathlib's `eqnsAttribute` (a declaration and its equation theorems). -/
+@[implemented_by eqnsEntryUnsafe]
+opaque eqnsEntry (e : EnvExtensionEntry) : Name × Array Name
+
 /-- The name of Lean's private `namespacesExt`. -/
 def namespacesExtName : Name :=
   Name.mkStr (Name.mkStr (Name.mkNum (Name.mkStr (Name.mkStr (Name.mkStr .anonymous "_private") "Lean") "Namespace") 0) "Lean") "namespacesExt"
@@ -257,7 +286,7 @@ def recordExtensions : IO (Array Name) := do
   let procs := (← Simp.simprocExtensionMapRef.get).toArray
   return (← simpSets).map (·.2.ext.name) ++ procs.map (·.2.ext.name) ++
     #[instanceExtension.ext.name, reducibilityExtraExt.ext.name, reducibilityCoreExt.name, protectedExt.name,
-      namespacesExtName]
+      namespacesExtName, `eqnsAttribute]
 
 /-- The records of what `env` adds beyond `env₀` to the extensions named `changed`. -/
 def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Array String) := do
@@ -304,6 +333,11 @@ def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Array Str
     for (n, status) in (reducibilityCoreExt.getState env).toList do
       if old.find? n != some status then
         out := out.push <| record [("reducibility", nameToJson n), ("status", reducibilityToString status), ("scope", Json.null)]
+  if changed.contains `eqnsAttribute then
+    if let some ext := (← persistentEnvExtensionsRef.get).find? (·.name == `eqnsAttribute) then
+      for e in moduleEntries env ext do
+        let (n, thms) := eqnsEntry e
+        out := out.push <| record [("eqns", nameToJson n), ("thms", Json.arr (thms.map nameToJson))]
   if changed.contains namespacesExtName then
     for n in env.getNamespaces do
       unless env₀.isNamespace n do
