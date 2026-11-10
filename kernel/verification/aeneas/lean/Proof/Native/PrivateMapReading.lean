@@ -1,6 +1,7 @@
 import Proof.Native.PrivateRecordMaps
 import Proof.Native.PinnedReading
 import Proof.Native.ReferenceLookup
+import Proof.Terms.Invariant
 
 open Aeneas Aeneas.Std Result ConLeche
 
@@ -82,9 +83,10 @@ theorem declarationMapReads_empty (t e) :
 the complete reference reading required by whole-package matching. -/
 theorem referenceReads_of_declarationMapReads {reference : native.Reference} {constants}
     (storage : Spec.ArenaWF reference.input.env.name_keys)
+    (terms : Terms.TermsWF reference.input.t reference.input.env Spec.noLocals)
     (h : DeclarationMapReads reference.input.t reference.input.env
       reference.declarations.contents constants) :
-    ReferenceReads reference ⟨constants, Spec.projectionTables constants⟩ := ⟨h, rfl, storage⟩
+    ReferenceReads reference ⟨constants, Spec.projectionTables constants⟩ := ⟨h, rfl, storage, terms.nodes, terms.levels.storage⟩
 
 /-- Folding complete private packages has the same declaration contents as
 inserting their concatenated declaration sequences in source order. -/
@@ -104,6 +106,7 @@ declaration and the projection tables derived from that complete enumeration. -/
 theorem referenceReads_of_private_packages {reference : native.Reference}
     {packages : List PrivatePackage} {images : List ConstantInfo}
     (storage : Spec.ArenaWF reference.input.env.name_keys)
+    (terms : Terms.TermsWF reference.input.t reference.input.env Spec.noLocals)
     (hmap : privateMapContents reference = packages.foldl PrivatePackage.update
       (Model.FiniteMap.empty, Model.FiniteMap.empty))
     (injective : ∀ a b nm, Spec.CNameReads reference.input.env a nm →
@@ -112,7 +115,7 @@ theorem referenceReads_of_private_packages {reference : native.Reference}
       (packages.flatMap PrivatePackage.declarations) images) :
     ReferenceReads reference
       ⟨images.foldl insertReading [], Spec.projectionTables (images.foldl insertReading [])⟩ := by
-  apply referenceReads_of_declarationMapReads storage
+  apply referenceReads_of_declarationMapReads storage terms
   have contents := congrArg Prod.fst hmap
   change reference.declarations.contents = _ at contents
   rw [private_packages_declarations] at contents

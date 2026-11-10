@@ -1277,6 +1277,16 @@ theorem inductive_check_block_names_coherent {input inds ctors header records fi
   | (cases Result.ok_injective h; name_finish)
   | exact inductive_validate_all_names_coherent h (by name_assumption)
 
+/-- Preparing an inductive header changes term storage while retaining canonical names. -/
+theorem inductive_block_header_names_coherent {input inds finalResult}
+    (h : inductive.block_header input inds = ok finalResult)
+    (hw : NamesCoherent input.env) : NamesCoherent finalResult.2.env := by
+  unfold inductive.block_header at h
+  repeat' dependency_step h
+  all_goals
+    cases Result.ok_injective h
+    name_finish
+
 /-- Returning `inductive.add` executions preserve canonical structural names. -/
 theorem inductive_add_names_coherent : ∀ {input : parse.Input} {v : json.Value} {finalResult : ((core.result.Result Unit error_ast.Error) × parse.Input)},
     inductive.add input v = ok finalResult → NamesCoherent input.env → NamesCoherent ((finalResult).2).env := by
@@ -1359,6 +1369,9 @@ theorem inductive_add_names_coherent : ∀ {input : parse.Input} {v : json.Value
        have hf := inductive_read_inds_names_coherent hr (by name_assumption)
        rcases result with ⟨namesValue172, namesValue173⟩
        try dsimp only at hf)
+    | (guard_cursor_call h inductive.block_header
+       obtain ⟨⟨verdict, middle⟩, called, h⟩ := bind_eq_ok h
+       have coherent := inductive_block_header_names_coherent called (by name_assumption))
     | dependency_step h)
   all_goals first
   | (have hm := congrArg Result.match (by assumption : Result.fail _ = ok _); simp only [Result.match.fail, Result.match.ok, reduceCtorEq] at hm; done)

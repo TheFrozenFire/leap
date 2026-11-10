@@ -54,7 +54,7 @@ theorem restoration_parent_head {terms environment locals template pair out} {fa
   dsimp only at pairBody h
   subst template'
   obtain ⟨⟨head, count⟩, headCall, h⟩ := bind_eq_ok h
-  have headRead := (Terms.head_arity_spec body headCall).1
+  have headRead := (Terms.head_arity_spec storage body headCall).1
   simp only [NestedFamily.body, apps_head, ConLeche.Expr.getAppFn] at headRead
   simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, lift, bind_ok] at h
   obtain ⟨node, indexed, h⟩ := bind_eq_ok h
