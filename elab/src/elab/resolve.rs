@@ -15,13 +15,28 @@ impl<C: Core> Elab<C> {
     fn is_protected(&self, n: Name) -> bool {
         self.m.info().protected.contains(&n)
     }
-    /// `_private.<module>.0.n`, if it exists.
+    /// A private name in the current module, then the effective `import all` modules (Lean's `resolvePrivateName`).
     fn private_name(&mut self, n: Name) -> Option<Name> {
         let p = self.m.k().private_prefix;
         let p = self.m.st().names.append(p, self.module);
         let p = self.m.st().names.num(p, 0);
         let r = self.m.st().names.append(p, n);
-        if self.exists(r) { Some(r) } else { None }
+        if self.exists(r) {
+            return Some(r);
+        }
+        if self.module_file && !self.exporting {
+            for i in 0..self.m.import_all_modules().len() {
+                let module = self.m.import_all_modules()[i];
+                let p = self.m.k().private_prefix;
+                let p = self.m.st().names.append(p, module);
+                let p = self.m.st().names.num(p, 0);
+                let r = self.m.st().names.append(p, n);
+                if self.exists(r) {
+                    return Some(r);
+                }
+            }
+        }
+        None
     }
     fn aliases(&self, n: Name, skip_protected: bool) -> Vec<Name> {
         match self.m.info().aliases.get(&n) {
@@ -356,4 +371,58 @@ fn dedup(v: Vec<Name>) -> Vec<Name> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::env::{Const, Env, Kind, Store};
+    use crate::meta::Meta;
+
+    fn imported_private() -> (Elab<Meta>, Name, Name) {
+        let mut st = Store::empty();
+        let module = st.names.of("Importer");
+        let imported = st.names.of("Imported");
+        let id = st.names.of("Plan.helper");
+        let prefix = st.names.of("_private.Imported");
+        let prefix = st.names.num(prefix, 0);
+        let private = st.names.append(prefix, id);
+        let ty = st.sort(Level(0));
+        let env = Env::new(vec![Const { name: private, lparams: Vec::new(), ty, kind: Kind::Axiom, unsafe_: false }]);
+        let mut m = Meta::new(st, env, Default::default());
+        m.import_all_modules = vec![imported];
+        let mut e = Elab::new(m);
+        e.new_file(module, true);
+        e.exporting = false;
+        (e, id, private)
+    }
+
+    #[test]
+    fn private_import_resolves_qualified_name() {
+        let (mut e, id, private) = imported_private();
+        assert_eq!(e.resolve_global(id), vec![(private, Vec::new())]);
+        e.m.import_all_modules.clear();
+        assert!(e.resolve_global(id).is_empty());
+    }
+
+    #[test]
+    fn current_private_name_precedes_imports() {
+        let (mut e, id, _) = imported_private();
+        let prefix = e.m.st.names.of("_private.Importer");
+        let prefix = e.m.st.names.num(prefix, 0);
+        let private = e.m.st.names.append(prefix, id);
+        let ty = e.m.st.sort(Level(0));
+        e.m.env.push(Const { name: private, lparams: Vec::new(), ty, kind: Kind::Axiom, unsafe_: false });
+        assert_eq!(e.resolve_global(id), vec![(private, Vec::new())]);
+    }
+
+    #[test]
+    fn imported_private_name_requires_nonexporting_module_context() {
+        let (mut e, id, _) = imported_private();
+        e.exporting = true;
+        assert!(e.resolve_global(id).is_empty());
+        e.exporting = false;
+        e.module_file = false;
+        assert!(e.resolve_global(id).is_empty());
+    }
 }

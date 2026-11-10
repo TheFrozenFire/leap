@@ -189,6 +189,8 @@ pub trait Core: 'static {
     /// Whether the current environment sees entries of the named module; without module filtering all entries
     /// of the snapshot are in scope.
     fn visible_module_named(&self, module: Name) -> bool;
+    /// Effective `import all` modules whose private names may resolve in the current module.
+    fn import_all_modules(&self) -> &[Name];
     /// Whether the current declaration sees an entry module `m` added on declaration `n` (see `Meta::visible_entry`).
     fn visible_entry(&self, m: u32, n: Name) -> bool;
     /// The module that declared the constant `n` when an import did (Lean's `findModuleOf?`); `None` for one of the
@@ -539,6 +541,9 @@ impl Core for Meta {
     }
     fn visible_module_named(&self, module: Name) -> bool {
         self.modules.as_ref().is_none_or(|ms| ms.index(module).is_some_and(|m| self.visible_module(m)))
+    }
+    fn import_all_modules(&self) -> &[Name] {
+        &self.import_all_modules
     }
     fn visible_entry(&self, m: u32, n: Name) -> bool {
         Meta::visible_entry(self, m, n)

@@ -157,6 +157,8 @@ impl Meta {
         // sets its own.
         self.set_local_instances(&[]);
         let modules = self.modules.as_ref().expect("modules");
+        self.import_all_modules = modules.view(&visible).into_iter()
+            .filter_map(|(n, _)| (n != module && visible.private(modules.index(n).expect("visible module"))).then_some(n)).collect();
         self.info.view(&self.st.names, |m, private_name| m == ALWAYS || modules.sees_entry(&visible, m, || private_name));
         self.visible = Some(visible);
         self.inst_trie = std::mem::take(&mut self.info.inst_trie);
