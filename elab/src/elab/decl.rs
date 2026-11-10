@@ -14,6 +14,16 @@ pub struct Var {
     pub name: Name,
     pub bi: BI,
     pub ty: Syntax,
+    /// An anonymous instance binder (`[C]`), named afresh by each declaration that elaborates it.
+    pub anonymous: bool,
+}
+
+impl Var {
+    /// The name a declaration binds the variable under: a fresh hygienic one for an anonymous instance binder, as
+    /// Lean's `expandOptIdent` gives it in each declaration.
+    pub fn local_name<C: Core>(&self, e: &mut Elab<C>) -> Name {
+        if self.anonymous { e.m.fresh_name("inst._@._hyg") } else { self.name }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -349,12 +359,15 @@ impl<C: Core> Elab<C> {
             }
             for name in new {
                 let ty = Syntax::node(self.k.hole, vec![Syntax::atom("_")]);
-                vars.push(Var { name, bi, ty });
+                vars.push(Var { name, bi, ty, anonymous: false });
             }
             return Ok(());
         }
+        // `[C]`: Lean keeps the binder as written, and each declaration that elaborates it names it afresh
+        // (`expandOptIdent`).
+        let anonymous = b.kind() == self.k.inst_binder && b.arg(1).nargs() == 0;
         for v in self.binder_views(b)? {
-            vars.push(Var { name: v.id, bi: v.bi, ty: v.ty });
+            vars.push(Var { name: v.id, bi: v.bi, ty: v.ty, anonymous });
         }
         Ok(())
     }
@@ -518,7 +531,8 @@ impl<C: Core> Elab<C> {
             for v in vars {
                 let t = me.elab_type(&v.ty)?;
                 me.synthesize(Postpone::Yes)?;
-                xs.push(me.m.push_local(v.name, t, None, v.bi, false));
+                let n = v.local_name(me);
+                xs.push(me.m.push_local(n, t, None, v.bi, false));
             }
             me.synthesize(Postpone::No)?;
             Ok(xs)

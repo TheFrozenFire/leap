@@ -45,7 +45,8 @@ impl<C: Core> Elab<C> {
             for v in vars {
                 let t = me.elab_type(&v.ty)?;
                 me.synthesize(Postpone::Yes)?;
-                xs.push(me.m.push_local(v.name, t, None, v.bi, false));
+                let n = v.local_name(me);
+                xs.push(me.m.push_local(n, t, None, v.bi, false));
             }
             me.synthesize(Postpone::No)?;
             Ok(xs)
