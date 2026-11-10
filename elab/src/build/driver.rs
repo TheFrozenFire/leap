@@ -477,7 +477,7 @@ fn finish(cx: &mut Cx, m: &str, stock: usize, consts: &[&crate::env::Const], ent
     let compatibility = super::compat::compare(&st, &stock_consts, &our_consts, &r, &stock_visibility, &our_visibility,
         &stock_jsonl, &jsonl, stock_parser.as_ref(), Some(&our_parser));
     let checks = json!({"differential": super::compat::differential(&st, &r), "compatibility": compatibility,
-        "visibility": our_visibility, "parserEntries": our_parser});
+        "stockVisibility": stock_visibility, "visibility": our_visibility, "parserEntries": our_parser});
     std::fs::write(cx.out.join(format!("{m}.checks.json")), format!("{checks}\n")).expect("write the module's checks");
     let first_difference = if let Some(n) = r.missing.first() {
         Some(format!("missing {}", st.names.display(*n)))

@@ -284,13 +284,18 @@ pub fn compare(
     let op = project(ours, ov.as_ref(), &mut unknown);
     let interface = equiv::declarations(st, &sp, &op, &r.renamed);
     // Distinguish a theorem exported as an axiom from the same declaration exposed as a definition/axiom.
-    let forms_differ = stock.iter().any(|c| {
+    let mut forms_differ = false;
+    for c in stock {
         let n = renamed.get(&c.name).copied().unwrap_or(c.name);
-        ob.get(&n).is_some_and(|d| match (sv.as_ref().and_then(|v| v.form(st, c.name)), ov.as_ref().and_then(|v| v.form(st, d.name))) {
-            (Some(a), Some(b)) => a != b,
-            _ => false,
-        })
-    });
+        if let Some(d) = ob.get(&n) {
+            if let (Some(a), Some(b)) = (sv.as_ref().and_then(|v| v.form(st, c.name)), ov.as_ref().and_then(|v| v.form(st, d.name))) {
+                if a != b {
+                    forms_differ = true;
+                    differences.push(Difference { name: st.names.display(c.name), change: format!("exported form {a:?} -> {b:?}"), class: "export-visibility" });
+                }
+            }
+        }
+    }
     add(
         "publicInterface",
         if unknown {
@@ -437,6 +442,7 @@ mod tests {
         let axiom = json!({"module": true, "absent": [], "axioms": [crate::run::name_json(&f.st.names, f.proof.name)]});
         let e = f.check(&cs, &cs, &axiom, &f.exported, "", "", Some(&json!([])));
         assert_eq!(e.checks["publicInterface"].status, Outcome::Different);
+        assert_eq!(e.differences[0].class, "export-visibility");
         let e = f.check(&cs, &cs, &Value::Null, &f.exported, "", "", Some(&json!([])));
         assert_eq!(e.checks["publicInterface"].status, Outcome::Unchecked);
     }
