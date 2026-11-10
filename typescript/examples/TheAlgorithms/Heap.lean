@@ -600,7 +600,7 @@ theorem insert_extract_001 {s : State} {F : Loc} (hw : World s) (hrw : World rea
       JS.Number.ofInt 0 ∈ xs → ∀ (rest : Array JS.Number) (m : JS.Number), (rest ++ #[m]).toList.Perm xs →
       (∀ (i : Nat) (h : i < rest.size), JS.Number.lessThan rest[i] m = some false) → m = JS.Number.ofInt 0 :=
     fun xs hxs h0 rest m hp hm => (min_zero_one hp hm hxs h0).1
-  refine Total.mono («MinHeap.constructor_link» hm0 s hw hrw hx hctor henv) (fun v s₁ ⟨l, hv, -, hinst₁, -, -, hw₁, hx₁, -⟩ => ⟨l, hv, ?_⟩)
+  refine Total.mono («MinHeap.constructor_link» hm0 s hw hrw hx hctor henv) (fun v s₁ ⟨l, hv, _, hinst₁, _, _, hw₁, hx₁, _⟩ => ⟨l, hv, ?_⟩)
     (fun _ _ h => h)
   have henv₁ := henv.keepsBut (KeepsBut.of_extends (owned := []) hx₁) hcenv
   refine insert_step hw₁ hrw (hx.trans hx₁) henv₁ (Nat.lt_of_lt_of_le hcenv hx₁.envs_size) hinst₁ hinv0 (by decide) hz
