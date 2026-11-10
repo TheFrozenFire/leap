@@ -16,7 +16,7 @@ theorem builtin_successor_levels {before after : term.Terms} {environment locals
   unfold term.Terms.succ at run
   obtain ⟨⟨value, universes⟩, built, run⟩ := bind_eq_ok run
   cases Result.ok_injective run
-  obtain ⟨growth, stored⟩ := Levels.succ_spec reading built
+  obtain ⟨growth, stored⟩ := Levels.succ_spec invariant.terms.levels.storage reading built
   have valid := Levels.level_wf invariant.terms.levels (.succ reading) built
   exact ⟨invariant.levels valid growth, ⟨.refl _, growth, .refl _⟩, stored⟩
 
@@ -30,7 +30,7 @@ theorem builtin_sort_reads {before after : term.Terms} {environment locals index
     Terms.StoreInvariant after environment locals ∧
       ReadingExtends before after environment environment ∧
       ExprReads after environment locals result (.sort level) := by
-  obtain ⟨growth, stored⟩ := Terms.node_spec (.sort reading) run
+  obtain ⟨growth, stored⟩ := Terms.node_spec invariant.terms.nodes (.sort reading) run
   exact ⟨invariant.node names (.sort reading) run, growth, stored⟩
 
 end Kernel.Proof.Native

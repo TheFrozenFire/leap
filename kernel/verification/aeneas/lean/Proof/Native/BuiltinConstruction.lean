@@ -1,3 +1,4 @@
+import Proof.Reader.NameLookup
 import Proof.Native.BuiltinValidation
 import Proof.Inductive.CheckerBinding
 import Proof.Inductive.CheckerLocal
@@ -41,7 +42,7 @@ theorem builtin_constant_reads {before after : term.Terms} {environment locals}
   obtain ⟨rawName, structuralName, rfl⟩ := named
   have read : Terms.NodeReads before environment locals (.Const handle encoded) (.const (ConLeche.Name.ofLeanName rawName) levels) :=
     .const structuralName encodedRead
-  obtain ⟨growth, stored⟩ := Terms.node_spec read run
+  obtain ⟨growth, stored⟩ := Terms.node_spec invariant.terms.nodes read run
   exact ⟨invariant.node names read run, growth, stored⟩
 
 /-- The checker's named-constant primitive uses the same display lookup as
