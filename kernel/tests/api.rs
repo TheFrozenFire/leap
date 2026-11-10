@@ -230,3 +230,42 @@ fn computed_reflexive_metadata_survives_a_snapshot_and_redeclaration() {
     loaded.declare(Declaration::Inductive(block)).unwrap();
     assert_eq!(loaded.count, 1);
 }
+
+#[test]
+fn an_occupied_elimination_universe_is_named_like_lean() {
+    let mut input = Input::new(NonZeroUsize::MIN);
+    let unit = input.env.str_name(0, "PUnit'");
+    let mk = input.env.str_name(unit, "mk");
+    let u = input.env.str_name(0, "u");
+    let level = input.t.param_levels(&[u])[0];
+    let ty = input.t.node(Node::Sort(level));
+    let mk_ty = input.t.constant(unit, &[level]);
+    input
+        .declare(Declaration::Inductive(InductiveBlock {
+            params: 0,
+            types: vec![Inductive {
+                signature: Signature {
+                    name: unit,
+                    params: vec![u],
+                    ty,
+                },
+                indices: 0,
+                unsafe_: false,
+                constructors: vec![Constructor {
+                    signature: Signature {
+                        name: mk,
+                        params: vec![u],
+                        ty: mk_ty,
+                    },
+                    fields: 0,
+                    unsafe_: false,
+                }],
+            }],
+        }))
+        .unwrap();
+    input.flush().unwrap();
+    let rec = input.env.str_name(unit, "rec");
+    let params = &input.env.get(rec).unwrap().params;
+    let names: Vec<&str> = params.iter().map(|&p| &*input.env.names[p as usize]).collect();
+    assert_eq!(names, ["u_1", "u"]);
+}

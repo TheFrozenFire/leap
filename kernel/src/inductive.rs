@@ -956,18 +956,14 @@ fn has_unfixed_data_field(ck: &mut Checker<'_>, c: &Ctor, params: &[Expr]) -> Re
     }
     Ok(found)
 }
-/// A universe parameter name, `u` or `u1`, `u2`, ..., not among `ps`.
+/// A universe parameter name not among `ps`: `u`, else the first of `u_1`,
+/// `u_2`, ..., as Lean's kernel names a recursor's elimination universe.
 fn fresh_universe(env: &mut Environment, ps: &[Name]) -> Name {
     let mut s = String::from("u");
-    let mut idx = 1i32;
+    let mut idx = 1u64;
     while ps.iter().any(|&p| env.names[p as usize].as_ref() == s) {
-        s = String::from("u");
-        if idx < 0 {
-            s.push('-');
-            push_decimal(&mut s, (-(idx as i64)) as u64);
-        } else {
-            push_decimal(&mut s, idx as u64);
-        }
+        s = String::from("u_");
+        push_decimal(&mut s, idx);
         idx += 1;
     }
     env.name(&s)
