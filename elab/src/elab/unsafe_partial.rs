@@ -1,0 +1,47 @@
+//! Lean's `addAndCompileUnsafe` and `addAndCompilePartialRec` (`PreDefinition/Basic.lean`): a recursive `unsafe`
+//! definition added as itself, and the `f._unsafe_rec` definition the compiler runs for a `partial` definition and for
+//! one by structural or well-founded recursion, the clique's recursive calls renamed to their `_unsafe_rec`. Our
+//! constants have no partial safety: a partial definition is unsafe, as the export writes it.
+use super::Elab;
+use super::decl::{AuxDecl, AuxKind, DeclKind, Elaborated};
+use super::predef::PreDef;
+use crate::core::Core;
+use crate::env::Hints;
+use crate::expr::E;
+use crate::meta::R;
+use crate::name::Name;
+
+impl<C: Core> Elab<C> {
+    /// `addAndCompileUnsafe`: each pre-definition a definition with opaque hints, unsafe; the one named `target` is
+    /// the declaration's own.
+    pub(super) fn add_and_compile_unsafe(&mut self, clique: &[PreDef], target: Name) -> R<Option<Elaborated>> {
+        let mut out = None;
+        for p in clique {
+            if p.name == target {
+                out = Some(Elaborated { lparams: p.lparams.clone(), ty: p.ty, value: p.value, kind: p.kind, aux_before: self.aux_decls.len(), hints: Some(Hints::Opaque) });
+            } else {
+                self.add_aux_decl(AuxDecl { name: p.name, lparams: p.lparams.clone(), ty: p.ty, value: p.value, kind: AuxKind::Def(Hints::Opaque), unsafe_: true }, None, None);
+            }
+        }
+        Ok(out)
+    }
+
+    /// `addAndCompilePartialRec`: when code is generated for every pre-definition (none a theorem or
+    /// `noncomputable`), `f._unsafe_rec` for each, its value the pre-definition's with the clique's constants renamed
+    /// to their `_unsafe_rec`.
+    pub(super) fn add_and_compile_partial_rec(&mut self, clique: &[PreDef]) -> R<()> {
+        if !clique.iter().all(|p| p.kind != DeclKind::Theorem && !p.modifiers.noncomputable) {
+            return Ok(());
+        }
+        let names: Vec<Name> = clique.iter().map(|p| p.name).collect();
+        let recs: Vec<Name> = names.iter().map(|&n| self.m.st().names.str(n, "_unsafe_rec")).collect();
+        for (p, &rec) in clique.iter().zip(&recs) {
+            let value = self.m.st().replace(p.value, &mut |st, e, _| match st.get(e) {
+                E::Const(n, us) => names.iter().position(|&m| m == n).map(|i| st.cnst_l(recs[i], us)),
+                _ => None,
+            });
+            self.add_aux_decl(AuxDecl { name: rec, lparams: p.lparams.clone(), ty: p.ty, value, kind: AuxKind::Def(Hints::Opaque), unsafe_: true }, None, None);
+        }
+        Ok(())
+    }
+}

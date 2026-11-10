@@ -28,6 +28,7 @@ pub mod pattern_vars;
 pub mod meta_cases;
 pub mod native_macros;
 pub mod norm_cast;
+pub mod norm_cast_attr;
 pub mod kinds;
 pub mod lean_meta;
 pub mod notation;
@@ -45,6 +46,7 @@ pub mod structinst;
 pub mod syntax_cmds;
 pub mod tactic;
 pub mod tactic_basic;
+pub mod unsafe_partial;
 
 use crate::core::Core;
 use crate::expr::{E, Expr, BI};
