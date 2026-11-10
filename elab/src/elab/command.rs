@@ -324,7 +324,8 @@ impl<C: Core> Elab<C> {
         if let Some(c) = self.mk_ctor_idx(ind)? {
             self.add_derived(c, exported, &["protected"])?;
         }
-        for c in self.mk_ctor_elims(ind)? {
+        let elims = self.mk_ctor_elims(ind)?;
+        for c in elims {
             let last = self.m.st_ref().names.last_str(c.name).unwrap_or_default().to_string();
             let tags: &[&str] = match last.as_str() {
                 "ctorElimType" => &["reducible", "protected"],
@@ -332,6 +333,27 @@ impl<C: Core> Elab<C> {
                 _ => &["reducible", "elabAsElim", "protected", "auxRecursor"],
             };
             self.add_derived(c, exported, tags)?;
+        }
+        // Lean's `mkNoConfusion`, for a type that eliminates into every universe and is not a proposition.
+        let cases_on = self.m.st().names.str(ind, "casesOn");
+        let large = self.m.env().get(cases_on).map(|c| c.lparams.len()) > self.m.env().get(ind).map(|c| c.lparams.len());
+        let prop = {
+            let mut t = self.m.env().get(ind).map(|c| c.ty).expect("an inductive type");
+            while let crate::expr::E::Pi(_, _, _, b) = self.m.st_ref().get(t) {
+                t = b;
+            }
+            matches!(self.m.st_ref().get(t), crate::expr::E::Sort(l) if l == crate::level::LevelStore::ZERO)
+        };
+        if self.is_enum_type(ind) {
+            let (t, c) = self.mk_no_confusion_enum(ind)?;
+            self.add_derived(t, exported, &["reducible"])?;
+            let n = c.name;
+            self.add_derived(c, exported, &["reducible"])?;
+            let rec = serde_json::json!({ "noConfusion": crate::run::name_json(&self.m.st_ref().names, n), "arity": 4, "lhs": 1, "rhs": 2 });
+            self.new_entries.push(rec);
+        } else if large && !prop {
+            let t = self.mk_no_confusion_type(ind)?;
+            self.add_derived(t, exported, &["reducible", "protected"])?;
         }
         Ok(())
     }

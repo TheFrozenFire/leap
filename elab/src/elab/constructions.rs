@@ -1,6 +1,7 @@
 //! Lean's auxiliary constructions of an inductive type from its recursor (`Lean.Meta.Constructions`): `casesOn`
 //! (Lean's `mkCasesOn`, through the projections for a structure-like proposition), `recOn` (`mkRecOn`) and
-//! `ctorIdx` (`mkCtorIdx`), and `ctorElimType`, `ctorElim` and each constructor's `elim` (`mkCtorElim`).
+//! `ctorIdx` (`mkCtorIdx`), `ctorElimType`, `ctorElim` and each constructor's `elim` (`mkCtorElim`), and
+//! `noConfusionType` (`mkNoConfusionType`).
 use super::Elab;
 use crate::core::Core;
 use crate::env::{Const, Hints, Kind};
@@ -601,6 +602,355 @@ impl<C: Core> Elab<C> {
     }
 }
 
+
+impl<C: Core> Elab<C> {
+    /// The first `n` binders of `t` as locals, primed (`withPrimedNames`) when `primed`, with the rest of `t`.
+    fn telescope_n(&mut self, t: Expr, n: usize, primed: bool) -> R<(Vec<Expr>, Expr)> {
+        let mut xs = Vec::new();
+        let mut t = t;
+        for _ in 0..n {
+            if !matches!(self.m.st_ref().get(t), E::Pi(..)) {
+                t = self.m.whnf(t);
+            }
+            let E::Pi(x, bi, d, b) = self.m.st_ref().get(t) else { return err("not enough binders") };
+            let x = if primed { self.m.st().names.append_after(x, "'") } else { x };
+            let h = self.m.push_local(x, d, None, bi, false);
+            xs.push(h);
+            t = self.m.st().instantiate1(b, h);
+        }
+        Ok((xs, t))
+    }
+
+    /// Every binder of `t`, reducing to expose them (`forallTelescopeReducing`), primed when `primed`.
+    fn telescope_reducing_primed(&mut self, t: Expr, primed: bool) -> (Vec<Expr>, Expr) {
+        let mut xs = Vec::new();
+        let mut t = t;
+        loop {
+            if !matches!(self.m.st_ref().get(t), E::Pi(..)) {
+                let w = self.m.whnf(t);
+                if !matches!(self.m.st_ref().get(w), E::Pi(..)) {
+                    return (xs, t);
+                }
+                t = w;
+            }
+            let E::Pi(x, bi, d, b) = self.m.st_ref().get(t) else { unreachable!("a binder") };
+            let x = if primed { self.m.st().names.append_after(x, "'") } else { x };
+            let h = self.m.push_local(x, d, None, bi, false);
+            xs.push(h);
+            t = self.m.st().instantiate1(b, h);
+        }
+    }
+
+    /// Lean's `arrowDomainsN n t`: the domains of the first `n` arrows of `t`.
+    fn arrow_domains(&mut self, t: Expr, n: usize) -> R<Vec<Expr>> {
+        let mut out = Vec::new();
+        let mut t = t;
+        for _ in 0..n {
+            let E::Pi(_, _, d, b) = self.m.st_ref().get(t) else { return err("not an arrow") };
+            if self.m.st_ref().has_loose_bvar(b, 0) {
+                return err("not a non-dependent arrow");
+            }
+            out.push(d);
+            t = self.m.st().instantiate1(b, d);
+        }
+        Ok(out)
+    }
+
+    /// Lean's `mkEqHEq`: `a = b`, or `HEq a b` when their types differ.
+    fn eq_heq_of(&mut self, a: Expr, b: Expr) -> R<Expr> {
+        let at = self.m.infer(a)?;
+        let bt = self.m.infer(b)?;
+        let u = self.m.get_level(at)?;
+        if self.m.is_def_eq(at, bt)? {
+            let eq = self.cnst_named("Eq", &[u]);
+            Ok(self.m.st().apps(eq, &[at, a, b]))
+        } else {
+            let heq = self.cnst_named("HEq", &[u]);
+            Ok(self.m.st().apps(heq, &[at, a, bt, b]))
+        }
+    }
+
+    /// Lean's `mkNoConfusionCtorArg`: `fun params fields params' fields' => (f₁ = f₁' → … → P)` over the
+    /// constructor's non-proof fields, with `HEq` where their types differ.
+    fn no_confusion_ctor_arg(&mut self, ctor: Name, p: Expr) -> R<Expr> {
+        let Some(c) = self.m.env().get(ctor).cloned() else { return err("not a constructor") };
+        let Kind::Ctor { nparams, .. } = c.kind else { return err("not a constructor") };
+        let lctx = self.m.lctx();
+        let (xs1, t1) = self.telescope_n(c.ty, nparams as usize, false)?;
+        let (fields1, _) = self.telescope_reducing_primed(t1, false);
+        let (xs2, t2) = self.telescope_n(c.ty, nparams as usize, true)?;
+        let (fields2, _) = self.telescope_reducing_primed(t2, true);
+        let mut t = p;
+        for (&f1, &f2) in fields1.iter().zip(&fields2).rev() {
+            let ft = self.m.fdecl(self.m.fvar_id(f1)).ty;
+            if self.m.is_prop(ft) {
+                continue;
+            }
+            let n = self.m.fdecl(self.m.fvar_id(f1)).name;
+            let n = self.m.st().names.append_after(n, "_eq");
+            let eq = self.eq_heq_of(f1, f2)?;
+            t = self.m.st().pi(n, crate::expr::BI::Default, eq, t);
+        }
+        let mut all = xs1;
+        all.extend(fields1);
+        all.extend(xs2);
+        all.extend(fields2);
+        let r = self.m.mk_lambda(&all, t)?;
+        self.m.set_lctx(lctx);
+        Ok(r)
+    }
+
+    /// Lean's `mkIfNatEq`: `if h : e1 = e2 then … else …` at the type `p`.
+    fn if_nat_eq(&mut self, p: Expr, e1: Expr, e2: Expr, then: impl FnOnce(&mut Self, Expr) -> R<Expr>, els: impl FnOnce(&mut Self, Expr) -> R<Expr>) -> R<Expr> {
+        let one = self.m.st().lv.one();
+        let eq = self.cnst_named("Eq", &[one]);
+        let nat = self.cnst_named("Nat", &[]);
+        let heq = self.m.st().apps(eq, &[nat, e1, e2]);
+        let u = self.m.get_level(p)?;
+        let dec = self.cnst_named("Nat.decEq", &[]);
+        let dec = self.m.st().apps(dec, &[e1, e2]);
+        let dite = self.cnst_named("dite", &[u]);
+        let hn = self.m.n("h");
+        let lctx = self.m.lctx();
+        let h = self.m.push_local(hn, heq, None, crate::expr::BI::Default, false);
+        let a = then(self, h)?;
+        let a = self.m.mk_lambda(&[h], a)?;
+        self.m.set_lctx(lctx);
+        let not = self.cnst_named("Not", &[]);
+        let nheq = self.m.st().app(not, heq);
+        let h = self.m.push_local(hn, nheq, None, crate::expr::BI::Default, false);
+        let b = els(self, h)?;
+        let b = self.m.mk_lambda(&[h], b)?;
+        self.m.set_lctx(lctx);
+        Ok(self.m.st().apps(dite, &[p, heq, dec, a, b]))
+    }
+
+    /// Lean's `mkNoConfusionType` for a type that is not an enumeration: `I.noConfusionType P x y`, by
+    /// `casesOn` on `x`, then on `y` (or, with more than two constructors and their `elim`s, a test of
+    /// `ctorIdx y`), `(field equalities → P) → P` for equal constructors, `P` otherwise.
+    pub fn mk_no_confusion_type(&mut self, ind: Name) -> R<Const> {
+        let Some(info) = self.m.env().get(ind).cloned() else { return err("not an inductive type") };
+        let Kind::Induct { nparams, nindices, ctors, .. } = info.kind.clone() else { return err("not an inductive type") };
+        let (np, ni) = (nparams as usize, nindices as usize);
+        let elim_name = self.m.st().names.str(ind, "ctorElim");
+        let linear = ctors.len() > 2 && self.m.env().get(elim_name).is_some();
+        let cases_on = self.m.st().names.str(ind, "casesOn");
+        let Some(cases) = self.m.env().get(cases_on).cloned() else { return err("casesOn first") };
+        let lv = self.lparam_levels(&cases);
+        let (v, us) = (lv[0], lv[1..].to_vec());
+        let sv = self.m.st().lv.succ(v);
+        let mut cus = vec![sv];
+        cus.extend(&us);
+        let e0 = self.m.st().cnst(cases_on, &cus);
+        let t = self.m.infer(e0)?;
+        let ptype = self.m.st().sort(v);
+        let lctx = self.m.lctx();
+        let pn = self.m.n("P");
+        let p = self.m.push_local(pn, ptype, None, crate::expr::BI::Default, false);
+        let (xs1, t1) = self.telescope_n(t, np, false)?;
+        let (xs2, t2) = self.telescope_n(t, np, true)?;
+        let mut e = self.m.st().apps(e0, &xs1);
+        let motive_of = |me: &mut Self, t: Expr| -> R<Expr> {
+            let w = me.m.whnf(t);
+            let E::Pi(_, _, d, _) = me.m.st_ref().get(w) else { return err("a motive") };
+            let inner = me.m.lctx();
+            let (ys, _) = me.telescope_locals(d);
+            let r = me.m.mk_lambda(&ys, ptype)?;
+            me.m.set_lctx(inner);
+            Ok(r)
+        };
+        let motive1 = motive_of(self, t1)?;
+        let t1 = {
+            let w = self.m.whnf(t1);
+            let E::Pi(_, _, _, b) = self.m.st_ref().get(w) else { unreachable!("a motive binder") };
+            self.m.st().instantiate1(b, motive1)
+        };
+        e = self.m.st().app(e, motive1);
+        let motive2 = motive_of(self, t2)?;
+        let t2 = {
+            let w = self.m.whnf(t2);
+            let E::Pi(_, _, _, b) = self.m.st_ref().get(w) else { unreachable!("a motive binder") };
+            self.m.st().instantiate1(b, motive2)
+        };
+        let (ysx1, t1) = self.telescope_n(t1, ni + 1, false)?;
+        let (ysx2, _) = self.telescope_n(t2, ni + 1, true)?;
+        e = self.m.st().apps(e, &ysx1);
+        let alt_types = self.arrow_domains(t1, ctors.len())?;
+        let ctor_idx = self.m.st().names.str(ind, "ctorIdx");
+        let mut alts = Vec::new();
+        for (i, &alt_ty) in alt_types.iter().enumerate() {
+            let inner = self.m.lctx();
+            let (zs1, _) = self.telescope_locals(alt_ty);
+            let con = ctors[i];
+            let alt = if linear {
+                let ci = self.m.st().cnst(ctor_idx, &us);
+                let mut a = xs2.clone();
+                a.extend(&ysx2);
+                let ci = self.m.st().apps(ci, &a);
+                let lit = self.m.st().nat_lit(i as u64);
+                let (xs1c, zs1c, xs2c, ysx2c) = (xs1.clone(), zs1.clone(), xs2.clone(), ysx2.clone());
+                self.if_nat_eq(
+                    ptype,
+                    ci,
+                    lit,
+                    |me, h| {
+                        let elim = me.m.st().names.str(con, "elim");
+                        let elim = me.as_private_as(elim, ind);
+                        let f = me.m.st().cnst(elim, &cus);
+                        let mut args = xs2c.clone();
+                        args.push(motive2);
+                        args.extend(&ysx2c);
+                        args.push(h);
+                        let f = me.m.st().apps(f, &args);
+                        let ft = me.m.infer(f)?;
+                        let ft = me.m.whnf(ft);
+                        let E::Pi(_, _, d, _) = me.m.st_ref().get(ft) else { return err("an elim's alternative") };
+                        let inner2 = me.m.lctx();
+                        let (zs2, _) = me.telescope_reducing_primed(d, false);
+                        let k = me.no_confusion_ctor_arg(con, p)?;
+                        let mut ka = xs1c.clone();
+                        ka.extend(&zs1c);
+                        ka.extend(&xs2c);
+                        ka.extend(&zs2);
+                        let k = me.m.st().beta(k, &ka);
+                        let xn = me.m.n("x");
+                        let arrow = me.m.st().pi(xn, crate::expr::BI::Default, k, p);
+                        let lam = me.m.mk_lambda(&zs2, arrow)?;
+                        me.m.set_lctx(inner2);
+                        Ok(me.m.st().app(f, lam))
+                    },
+                    |_, _| Ok(p),
+                )?
+            } else {
+                let f = self.m.st().cnst(cases_on, &cus);
+                let mut args = xs2.clone();
+                args.push(motive2);
+                args.extend(&ysx2);
+                let f = self.m.st().apps(f, &args);
+                let ft = self.m.infer(f)?;
+                let alt_types2 = self.arrow_domains(ft, ctors.len())?;
+                let mut alts2 = Vec::new();
+                for (j, &at2) in alt_types2.iter().enumerate() {
+                    let inner2 = self.m.lctx();
+                    let (zs2, _) = self.telescope_locals(at2);
+                    let body = if i == j {
+                        let k = self.no_confusion_ctor_arg(con, p)?;
+                        let mut ka = xs1.clone();
+                        ka.extend(&zs1);
+                        ka.extend(&xs2);
+                        ka.extend(&zs2);
+                        let k = self.m.st().beta(k, &ka);
+                        let xn = self.m.n("x");
+                        self.m.st().pi(xn, crate::expr::BI::Default, k, p)
+                    } else {
+                        p
+                    };
+                    let lam = self.m.mk_lambda(&zs2, body)?;
+                    self.m.set_lctx(inner2);
+                    alts2.push(lam);
+                }
+                self.m.st().apps(f, &alts2)
+            };
+            let lam = self.m.mk_lambda(&zs1, alt)?;
+            self.m.set_lctx(inner);
+            alts.push(lam);
+        }
+        e = self.m.st().apps(e, &alts);
+        let mut bs = vec![p];
+        bs.extend(&xs1);
+        bs.extend(&ysx1);
+        bs.extend(&xs2);
+        bs.extend(&ysx2);
+        let value = self.m.mk_lambda(&bs, e)?;
+        let ty = self.m.infer(value)?;
+        self.m.set_lctx(lctx);
+        let name = self.m.st().names.str(ind, "noConfusionType");
+        Ok(Const { name, lparams: cases.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev }, unsafe_: info.unsafe_ })
+    }
+}
+
+
+impl<C: Core> Elab<C> {
+    /// Lean's `isEnumType`: a safe non-recursive type, not a proposition, without parameters, indices or fields,
+    /// with constructors.
+    pub fn is_enum_type(&mut self, ind: Name) -> bool {
+        let Some(c) = self.m.env().get(ind).cloned() else { return false };
+        let Kind::Induct { nparams, nindices, ctors, is_rec, all, .. } = c.kind else { return false };
+        if is_rec || c.unsafe_ || nparams != 0 || nindices != 0 || ctors.is_empty() || all.len() != 1 {
+            return false;
+        }
+        if matches!(self.m.st_ref().get(c.ty), E::Sort(l) if l == crate::level::LevelStore::ZERO) {
+            return false;
+        }
+        ctors.iter().all(|&k| matches!(self.m.env().get(k).map(|c| &c.kind), Some(Kind::Ctor { nfields: 0, .. })))
+    }
+}
+
+
+impl<C: Core> Elab<C> {
+    /// Lean's `mkNoConfusionEnum` for an enumeration `ind`: `noConfusionType P x y` by `noConfusionTypeEnum` on
+    /// `ctorIdx` (`P → P` with one constructor) and `noConfusion` by `noConfusionEnum` (`fun p => p`), both at a fresh
+    /// universe `v` before the type's.
+    pub fn mk_no_confusion_enum(&mut self, ind: Name) -> R<(Const, Const)> {
+        let Some(info) = self.m.env().get(ind).cloned() else { return err("not an inductive type") };
+        let Kind::Induct { ctors, .. } = info.kind.clone() else { return err("not an inductive type") };
+        let us = self.lparam_levels(&info);
+        let vn = self.m.fresh_name("v._@._hyg");
+        let v = self.m.st().lv.param(vn);
+        let mut lparams = vec![vn];
+        lparams.extend(&info.lparams);
+        let enum_ty = self.m.st().cnst(ind, &us);
+        let u = self.m.get_level(enum_ty)?;
+        let sort_v = self.m.st().sort(v);
+        let ctor_idx = self.m.st().names.str(ind, "ctorIdx");
+        let ci = self.m.st().cnst(ctor_idx, &us);
+        let one = ctors.len() == 1;
+        let lctx = self.m.lctx();
+        let (pn, xn, yn) = (self.m.n("P"), self.m.n("x"), self.m.n("y"));
+        // `noConfusionType`.
+        let p = self.m.push_local(pn, sort_v, None, crate::expr::BI::Default, false);
+        let x = self.m.push_local(xn, enum_ty, None, crate::expr::BI::Default, false);
+        let y = self.m.push_local(yn, enum_ty, None, crate::expr::BI::Default, false);
+        let ty = self.m.mk_forall(&[p, x, y], sort_v)?;
+        let body = if one {
+            let an = self.m.fresh_name("x._@._hyg");
+            self.m.st().pi(an, crate::expr::BI::Default, p, p)
+        } else {
+            let f = self.cnst_named("noConfusionTypeEnum", &[u, v]);
+            self.m.st().apps(f, &[enum_ty, ci, p, x, y])
+        };
+        let value = self.m.mk_lambda(&[p, x, y], body)?;
+        self.m.set_lctx(lctx);
+        let nct = self.m.st().names.str(ind, "noConfusionType");
+        let nct_c = Const { name: nct, lparams: lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev }, unsafe_: false };
+        // `noConfusion`.
+        let p = self.m.push_local(pn, sort_v, None, crate::expr::BI::Implicit, false);
+        let x = self.m.push_local(xn, enum_ty, None, crate::expr::BI::Implicit, false);
+        let y = self.m.push_local(yn, enum_ty, None, crate::expr::BI::Implicit, false);
+        let eq = self.eq_of(x, y)?;
+        let hn = self.m.n("h");
+        let h = self.m.push_local(hn, eq, None, crate::expr::BI::Default, false);
+        let mut lv = vec![v];
+        lv.extend(&us);
+        let nf = self.m.st().cnst(nct, &lv);
+        let target = self.m.st().apps(nf, &[p, x, y]);
+        let ty = self.m.mk_forall(&[p, x, y, h], target)?;
+        let body = if one {
+            let qn = self.m.n("p");
+            let q = self.m.push_local(qn, p, None, crate::expr::BI::Default, false);
+            self.m.mk_lambda(&[q], q)?
+        } else {
+            let f = self.cnst_named("noConfusionEnum", &[u, v]);
+            self.m.st().apps(f, &[enum_ty, ci, p, x, y, h])
+        };
+        let value = self.m.mk_lambda(&[p, x, y, h], body)?;
+        self.m.set_lctx(lctx);
+        let nc = self.m.st().names.str(ind, "noConfusion");
+        let nc_c = Const { name: nc, lparams, ty, kind: Kind::Def { value, hints: Hints::Abbrev }, unsafe_: false };
+        Ok((nct_c, nc_c))
+    }
+}
+
 /// `constructions-check ENV`: `casesOn` and `recOn` made for every inductive type of the environment against the
 /// stock ones: type and value up to binder names, binder kinds, universe parameters.
 pub fn constructions_check<C: Core>(e: &mut Elab<C>) {
@@ -664,7 +1014,7 @@ pub fn constructions_check<C: Core>(e: &mut Elab<C>) {
         }
         println!("ctorElim and elim: {same} same, {differ} differ, {failed} failed, {missing} missing or extra");
     }
-    for which in ["casesOn", "recOn", "ctorIdx"] {
+    for which in ["casesOn", "recOn", "ctorIdx", "noConfusionType", "noConfusion"] {
         let (mut same, mut differ, mut failed, mut absent) = (0, 0, 0, 0);
         let mut reasons: rustc_hash::FxHashMap<String, usize> = Default::default();
         for &ind in &inds {
@@ -680,6 +1030,22 @@ pub fn constructions_check<C: Core>(e: &mut Elab<C>) {
             let ours = match which {
                 "casesOn" => e.mk_cases_on(ind),
                 "recOn" => e.mk_rec_on(ind),
+                "noConfusion" => match e.is_enum_type(ind) {
+                    true => e.mk_no_confusion_enum(ind).map(|(_, c)| rename_first_lparam(e, c, stock.lparams[0])),
+                    false => crate::meta::err("noConfusion of a type that is not an enumeration not ported yet"),
+                },
+                "noConfusionType" => match e.is_enum_type(ind) {
+                    // The fresh universe `v` under the stock one's name (hygienic names compare up to renaming).
+                    true => e.mk_no_confusion_enum(ind).map(|(c, _)| rename_first_lparam(e, c, stock.lparams[0])),
+                    false => {
+                        // The constructions it builds on, as the type's command adds them first.
+                        let elims = e.mk_ctor_elims(ind).unwrap_or_default();
+                        for c in elims {
+                            e.m.add_aux(c);
+                        }
+                        e.mk_no_confusion_type(ind)
+                    }
+                },
                 _ => match e.mk_ctor_idx(ind) {
                     Ok(Some(c)) => Ok(c),
                     Ok(None) => crate::meta::err("no ctorIdx for this type"),
@@ -725,6 +1091,18 @@ pub fn constructions_check<C: Core>(e: &mut Elab<C>) {
             println!("  {k} {r}");
         }
     }
+}
+
+/// `c` with its first universe parameter renamed `to`.
+fn rename_first_lparam<C: Core>(e: &mut Elab<C>, mut c: Const, to: Name) -> Const {
+    let from = c.lparams[0];
+    let p = e.m.st().lv.param(to);
+    c.ty = e.m.st().instantiate_lparams(c.ty, &[from], &[p]);
+    if let Kind::Def { value, hints } = c.kind {
+        c.kind = Kind::Def { value: e.m.st().instantiate_lparams(value, &[from], &[p]), hints };
+    }
+    c.lparams[0] = to;
+    c
 }
 
 /// Whether the binders of `a` and `b` have the same kinds, in order.
