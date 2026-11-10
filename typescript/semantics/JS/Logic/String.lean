@@ -119,7 +119,7 @@ theorem run_string_search {s : State} {call : CallFn} (text needle : JSString) {
   have hi : integer Number.posZero = 0 := by decide +kernel
   have hmin : min (text.length : Int) 0 = 0 := by omega
   rcases hn with rfl | rfl | rfl <;>
-    simp [search, receiver, isRegExp, arg, toJSString, primitiveToString, toNumber,
+    simp [search, receiver, Builtins.RegExp.isRegExp, arg, toJSString, primitiveToString, toNumber,
       hz, clamp, hf, hi, hmin]
 
 /-- A certified string built-in called with arguments that have no effects. -/

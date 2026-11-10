@@ -1,8 +1,10 @@
 import Lean
 import JS.Syntax
+import JS.RegExp.Parser
 
 /-! JSON decoding for the constructor encoding of `JS.Program` and `JS.Module`. Errors include the path from
-`$` to the field or constructor argument that violates the syntax contract. -/
+`$` to the field or constructor argument that violates the syntax contract. A regular expression
+literal with an early error (§13.2.7.2) is rejected here, as a parser rejects it. -/
 
 namespace JS
 namespace Decode
@@ -253,6 +255,13 @@ partial def expr : Decoder Expr := fun p j => do
   | "template" => do
     arity p tag args 2
     pure (.«template» (← (list jsString) s!"{p}.args[0]" args[0]!) (← (list expr) s!"{p}.args[1]" args[1]!))
+  | "regexp" => do
+    arity p tag args 2
+    let pattern ← jsString s!"{p}.args[0]" args[0]!
+    let flags ← jsString s!"{p}.args[1]" args[1]!
+    if let some message := RegExp.literalSyntaxError pattern flags then
+      bad p s!"invalid regular expression /{pattern.toString}/{flags.toString}: {message}"
+    pure (.regexp pattern flags)
   | "ident" => do
     arity p tag args 1
     pure (.«ident» (← string s!"{p}.args[0]" args[0]!))

@@ -362,6 +362,10 @@ function translateSource(source: ts.SourceFile, checker: ts.TypeChecker, program
     if (ts.isNumericLiteral(node)) return n('num', numberBits(Number(node.text)));
     if (ts.isStringLiteral(node)) return n('str', units(node.text));
     if (ts.isNoSubstitutionTemplateLiteral(node)) return n('template', [units(node.text)], []);
+    if (ts.isRegularExpressionLiteral(node)) {
+      const slash = node.text.lastIndexOf('/');
+      return n('regexp', units(node.text.slice(1, slash)), units(node.text.slice(slash + 1)));
+    }
     if (ts.isTemplateExpression(node)) return n('template', [units(node.head.text), ...node.templateSpans.map(s => units(s.literal.text))], node.templateSpans.map(s => expr(s.expression)));
     if (ts.isIdentifier(node)) {
       if (node.text === 'undefined' && !checker.getSymbolAtLocation(node)?.declarations?.length) return n('undefined');

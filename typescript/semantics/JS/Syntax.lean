@@ -7,7 +7,8 @@ import JS.String
 The abstract syntax of the supported subset of JavaScript: an ECMAScript module body in strict
 mode, which is what a TypeScript module is once its types are erased. A frontend produces this
 syntax from source text; literals arrive already evaluated (a numeric literal as its Number, a
-string literal as its code units), so the semantics never parses.
+string literal as its code units), except regular expression literals, whose pattern the
+semantics parses (`JS.RegExp.parsePattern`).
 
 Names in the syntax are the spec's productions where one corresponds (ECMA-262, §13 to §16).
 -/
@@ -74,6 +75,8 @@ inductive Expr where
   | undefined
   /-- `` `a${x}b` ``: the cooked strings, one more than the substitutions (§13.2.8). -/
   | template (strings : List JSString) (subs : List Expr)
+  /-- A RegularExpressionLiteral `/pattern/flags` (§13.2.7), by its BodyText and FlagText. -/
+  | regexp (pattern flags : JSString)
   | ident (name : String)
   | this
   | array (elems : List ArrayElem)

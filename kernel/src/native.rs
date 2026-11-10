@@ -84,6 +84,8 @@ impl Reference {
                             indices: uint(d, "numIndices").unwrap(),
                             ctors: input.names(d.field("ctors").unwrap()).unwrap(),
                             recursive: flag(d, "isRec").unwrap(),
+                            reflexive: flag(d, "isReflexive").unwrap(),
+                            nested: uint(d, "numNested").unwrap(),
                             all: input.names(d.field("all").unwrap()).unwrap(),
                         },
                     )
@@ -264,6 +266,7 @@ impl Match<'_> {
                     ctors: ac,
                     recursive: ar,
                     all: aa,
+                    ..
                 },
                 Kind::Inductive {
                     params: bp,
@@ -271,6 +274,7 @@ impl Match<'_> {
                     ctors: bc,
                     recursive: br,
                     all: ba,
+                    ..
                 },
             ) => ap == bp && ai == bi && ar == br && self.names(ac, bc) && self.names(aa, ba),
             (

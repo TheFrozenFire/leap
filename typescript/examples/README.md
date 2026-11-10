@@ -108,6 +108,8 @@ A function that calls `Math.random`, directly or through its callees, takes the 
 
 `verify_ts` elaborates each obligation's statement and tries its generated proof. An obligation it proves becomes a theorem by its name; one it does not is a residual obligation. A residual obligation is proved in the Lean file of the `verify_ts` command, after it, by its name alone: `theorem merge.ensures_2 := by …`, whose statement is the generated one with its binders introduced under their TypeScript names. An obligation that uses another obligation or theorem waits until it exists, and its generated proof is tried again then, so a callee's residual proof also closes its callers' obligations where the automation can. At the end of the file each obligation still open is an error at the `verify_ts` command, beginning with the TypeScript position of its contract and showing its statement; `#ts_obligations "file.ts"` lists the open ones with their statements, and `set_option ts.traceObligations true` before `verify_ts` reports why each generated proof fails. Names do not depend on line numbers: they are the function, the kind, and the tag's index in its function (`f.ensures_2`), the loop's index for loop obligations (`f.loop_1.preserved`), and the callee and the index of the call among the function's calls of it for preconditions (`f.«g_1».requires`).
 
+A function's `_spec` theorem, which the generator states from its contract and proves from the obligations of the contract, can itself be proved by its name, with its generated statement: `theorem «MinHeap.sinkDown_spec» := by …`. The automation then proves the function's open `returns`, `ensures_k` and `invariant` obligations from it, with the call contract of the function in place of its model, so a proof that establishes the function's results once replaces one theorem per postcondition. `ts_summary lemma` does the same for any proved theorem in the shape of a `_spec` theorem, `∀ xs, hyps → ∃ r, f xs = some r ∧ post`, such as one step of a recursive function from its induction hypothesis (`QuickSort_step`). The obligations of the function's loops and calls keep their own proofs.
+
 A call of a function with `@requires` tags obliges its caller to establish them, including calls inside annotated loops and nested blocks: `f.«g_k».requires` states the callee's preconditions, and the bounds of its array and integer arguments, for the arguments the model computes at the call, from the caller's computed state there (`f.at_g_k`, with the enclosing invariant, loop test and branch guards as hypotheses). Callers see a callee only through its `_spec` theorem, also a callee imported from another verified module: after its contract the models are `@[irreducible]`, except those of `@spec` functions; recursive models are well-founded definitions, irreducible already. An obligation of a recursive function has, for every function of its component, the hypothesis `ih_g`: `g`'s contract for arguments with a smaller measure. The generated `f_spec_lt` combines them by induction on the measure. A call in a loop without invariant tags has no such obligation: a proof that runs the loop, with the `Runs` rules of `JS.Verify.Lib`, establishes the callee's preconditions itself.
 
 ### The automation
@@ -116,9 +118,9 @@ The generated proof of an obligation unfolds its function's model once and the m
 
 `ts_exec [facts]` executes a model on a symbolic state: it introduces leading binders, simplifies with `ts_model`, decides tests from hypotheses or arithmetic, takes hypotheses apart, substitutes equations of variables, and splits executable tests and values. It abstracts nested proof terms when looking for executable branches. Call contracts are selected by their model's name before their side conditions are proved, including calls exposed as equations in computed arguments; `ts_side` uses permutation lengths and slice arithmetic to establish capacities. A call whose contract preconditions cannot be proved remains open. An unprocessed loop stops execution with a diagnostic requesting an invariant and `ts_loop`. Search has at most 64 steps on each path and 512 steps across all branches.
 
-`ts_auto [facts] [eqs]` tries hypotheses, arithmetic, permutation lengths and structural permutation composition before simplifying with `ts_simp` and `ts_measure`. It canonicalizes index-based no-NaN and sortedness predicates, and finishes with arithmetic or bounded `grind` saturation (three generations and four splits). The structural permutation stage runs before simplification expands array slices into list operations. `ts_spec_equations` caches each specification model's unfolding equation and its specialization to empty array arguments once per function, so obligations can simplify literal empty-array calls without repeatedly unfolding the model.
+`ts_auto [facts] [eqs]` tries hypotheses, arithmetic, index steps, permutation lengths and structural permutation composition before simplifying with `ts_simp` and `ts_measure`. It canonicalizes index-based no-NaN and sortedness predicates, and finishes with arithmetic or bounded `grind` saturation (three generations and four splits). Index steps are the `ts_step` rules, which rewrite a counter's successor `(i + 1).toNat` to `i.toNat + 1`, the prefix `xs.slice(0, i + 1)` to the prefix up to `i` with `xs[i]` pushed, filters of a push, an integer index passed as a Number to the natural one and reads after writes, each under bounds that `omega` proves; after them, `ts_range` proves a quantified range `∀ k, lo ≤ k ∧ k < hi + 1 → P k` from a hypothesis over the range without its end point and `P` at the end point, as a loop that advances a counter extends its invariant. The structural permutation stage runs before simplification expands array slices into list operations. `ts_spec_equations` caches each specification model's unfolding equation and its specialization to empty array arguments once per function, so obligations can simplify literal empty-array calls without repeatedly unfolding the model.
 
-The generated stages are model normalization, loop handling, execution and closing. Model normalization, loop handling and closing have fixed budgets of 40,000 heartbeats; execution has 80,000, or 200,000 for a function with annotated loops. These limits are independent of heartbeat options in hand proofs. `ts.traceObligations` reports each stage's elapsed milliseconds and goal counts, the stage that fails, and total time for each automatic or residual obligation. Proof validation reports incomplete proof terms separately. Generated contract theorems are reported separately from obligations.
+The generated stages are model normalization, loop handling, execution and closing. Model normalization, loop handling and closing have budgets of 40,000 heartbeats; execution has 80,000, or 200,000 for a function with annotated loops; each budget is multiplied by one more than the number of loops the obligation runs, so an outer loop's preservation that runs two inner loops has three times the budget, and the closing stage's budget by the number of goals it closes. These limits are independent of heartbeat options in hand proofs. The entry theorem of an inner loop takes the enclosing loop's test before the model stage simplifies it. `ts.traceObligations` reports each stage's elapsed milliseconds and goal counts, the stage that fails, and total time for each automatic or residual obligation. Proof validation reports incomplete proof terms separately. Generated contract theorems are reported separately from obligations.
 
 A residual execution exposes tests as `h_<test>`, call results as `r_<callee>_<k>` and their contracts as `h_<callee>_<k>`. An invariant's tags have the stable names `hinv_1`, `hinv_2`, and so on in source order; facts from a loop exit use `hexit_invariant_1`, `hexit_invariant_2`, and so on. Subfacts of a tag or contract retain their parent's name with a numeric suffix. Loop states are named `loop_state`.
 
@@ -173,34 +175,37 @@ theorem Sorting.Merge.merge.loop_1.preserved -- sorting/mergeSort.ts:42:3: loop 
 
 ### Coverage on the examples
 
-| Lean module | obligations | automatic (share) | hand proofs |
-| --- | ---: | ---: | ---: |
-| `Generated` | 62 | 60 (96.8%) | 2 |
-| `Sorting/Insert`, `Sorting/Insertion` | 7 | 5 (71.4%) | 2 |
-| `Sorting/Merge` | 9 | 6 (66.7%) | 3 |
-| `TheAlgorithms/LinearSearch` | 4 | 3 (75.0%) | 1 |
-| `TheAlgorithms/MergeSort` | 9 | 6 (66.7%) | 3 |
-| `TheAlgorithms/CalculateMean` | 2 | 1 (50.0%) | 1 |
-| `TheAlgorithmsShallow/BinarySearch` | 8 | 2 (25.0%) | 6 |
-| `TheAlgorithmsShallow/BubbleSort` | 8 | 6 (75.0%) | 2 |
-| `TheAlgorithmsShallow/InsertionSort` | 8 | 4 (50.0%) | 4 |
-| `TheAlgorithmsShallow/SelectionSort` | 8 | 6 (75.0%) | 2 |
-| `EsToolkit/Sum` | 4 | 4 (100.0%) | 0 |
-| `EsToolkit/Mean` | 2 | 1 (50.0%) | 1 |
-| `EsToolkit/SortedIndex` | 6 | 5 (83.3%) | 1 |
-| `EsToolkit/Partition` | 5 | 4 (80.0%) | 1 |
-| `EsToolkit/Difference` | 5 | 4 (80.0%) | 1 |
-| `EsToolkit/Intersection` | 4 | 4 (100.0%) | 0 |
-| `EsToolkit/Compact` | 4 | 3 (75.0%) | 1 |
-| `EsToolkit/Uniq` | 6 | 5 (83.3%) | 1 |
-| `EsToolkit/TakeWhile` | 6 | 4 (66.7%) | 2 |
-| `EsToolkit/DropWhile` | 4 | 2 (50.0%) | 2 |
-| `TheAlgorithms/Heap` | 25 | 6 (24.0%) | 19 |
-| `TheAlgorithms/Stack` (`stack.ts`, `array_queue.ts`) | 14 | 11 (78.6%) | 3 |
-| `TheAlgorithms/Knapsack` | 7 | 0 (0.0%) | 7 |
-| `TheAlgorithms/QuickSort` | 21 | 2 (9.5%) | 19 |
-| `TheAlgorithms/Dijkstra` | 45 | 8 (17.8%) | 37 |
-| total | 283 | 162 (57.2%) | 121 |
+| Lean module | obligations | automatic (share) | from summaries | hand proofs |
+| --- | ---: | ---: | ---: | ---: |
+| `Generated` | 70 | 68 (97.1%) | 0 | 2 |
+| `Sorting/Insert`, `Sorting/Insertion` | 7 | 5 (71.4%) | 0 | 2 |
+| `Sorting/Merge` | 9 | 6 (66.7%) | 0 | 3 |
+| `TheAlgorithms/LinearSearch` | 4 | 3 (75.0%) | 0 | 1 |
+| `TheAlgorithms/MergeSort` | 9 | 6 (66.7%) | 0 | 3 |
+| `TheAlgorithms/CalculateMean` | 2 | 2 (100.0%) | 0 | 0 |
+| `TheAlgorithmsShallow/BinarySearch` | 8 | 3 (37.5%) | 0 | 5 |
+| `TheAlgorithmsShallow/BubbleSort` | 8 | 7 (87.5%) | 0 | 1 |
+| `TheAlgorithmsShallow/InsertionSort` | 8 | 4 (50.0%) | 0 | 4 |
+| `TheAlgorithmsShallow/SelectionSort` | 8 | 6 (75.0%) | 0 | 2 |
+| `EsToolkit/Sum` | 4 | 4 (100.0%) | 0 | 0 |
+| `EsToolkit/Mean` | 2 | 1 (50.0%) | 0 | 1 |
+| `EsToolkit/SortedIndex` | 6 | 5 (83.3%) | 0 | 1 |
+| `EsToolkit/Partition` | 5 | 5 (100.0%) | 0 | 0 |
+| `EsToolkit/Difference` | 5 | 4 (80.0%) | 0 | 1 |
+| `EsToolkit/Intersection` | 4 | 4 (100.0%) | 0 | 0 |
+| `EsToolkit/Compact` | 4 | 3 (75.0%) | 0 | 1 |
+| `EsToolkit/Uniq` | 6 | 5 (83.3%) | 0 | 1 |
+| `EsToolkit/TakeWhile` | 6 | 6 (100.0%) | 0 | 0 |
+| `EsToolkit/DropWhile` | 4 | 2 (50.0%) | 0 | 2 |
+| `EsToolkit/NaN` | 2 | 1 (50.0%) | 0 | 1 |
+| `TheAlgorithms/Heap` | 25 | 6 (24.0%) | 14 | 5 |
+| `TheAlgorithms/Stack` (`stack.ts`, `array_queue.ts`) | 14 | 13 (92.9%) | 0 | 1 |
+| `TheAlgorithms/Knapsack` | 7 | 0 (0.0%) | 0 | 7 |
+| `TheAlgorithms/QuickSort` | 21 | 4 (19.0%) | 11 | 6 |
+| `TheAlgorithms/Dijkstra` | 45 | 9 (20.0%) | 27 | 9 |
+| total | 293 | 182 (62.1%) | 52 | 59 |
+
+The column *from summaries* counts the obligations that the automation derives from twelve proved summaries of functions: the `_spec` theorems of the heap's `bubbleUp`, `sinkDown`, `insert` and `extract`, of the six methods of Dijkstra's `PriorityQueue` and of quick sort's `partition`, and the one-step summary `QuickSort_step`.
 
 Bubble sort, selection sort and iterative binary search carry their loop invariants as tags. Their loop inductions and semantic models are generated; hand proofs discharge preservation and the remaining entry or finishing obligations. Insertion sort states its held-value hole using loop-entry snapshots in nested-loop contracts. Recursive binary search's contract fixes the initial window, so its induction hypothesis does not apply to recursive subwindows; the hand proof strengthens the statement to arbitrary windows.
 
@@ -218,31 +223,30 @@ The hand proofs fall into the following groups. Names are relative to the namesp
 | `thealgorithms/linear_search.ts` | `linearSearch.ensures_1` | Distinguish normal loop exit from a matching `break`, preserving the first-match property. |
 | `thealgorithms/merge_sort.ts` | `merge.loop_1.preserved`, `merge.ensures_2` | Maintain and finish the merge invariant with the strict comparison, including no-NaN order reasoning. |
 | `thealgorithms/merge_sort.ts` | `mergeSort.ensures_2` | No-NaN propagation through slices and recursive permutations. |
-| `thealgorithms/shallow/bubble_sort.ts` | `bubbleSort.loop_1.preserved`, `bubbleSort.loop_2.preserved` | One-step swap/permutation and running-maximum reasoning; propagate the settled suffix through a generated inner-loop exit. |
+| `thealgorithms/shallow/bubble_sort.ts` | `bubbleSort.loop_1.preserved` | One-step swap/permutation and running-maximum reasoning. |
 | `thealgorithms/shallow/insertion_sort.ts` | `insertionSort.loop_1.init`, `insertionSort.loop_1.preserved`, `insertionSort.loop_2.preserved`, `insertionSort.ensures_3` | Connect the loop-entry snapshot to the held-value hole, preserve it through a shift, insert the held value into the sorted prefix and finish prefix sortedness. |
 | `thealgorithms/shallow/selection_sort.ts` | `selectionSort.loop_1.preserved`, `selectionSort.loop_2.preserved` | Maintain the running minimum and use the generated scan exit to extend the settled prefix after a swap. |
 | `thealgorithms/shallow/binary_search.ts` | `binarySearchIterative.loop_1.init`, `binarySearchIterative.loop_1.preserved`, `binarySearchIterative.ensures_2` | Checked midpoint bounds and order transitivity for the excluded regions; replay the early range checks around the generated loop exit and combine the excluded regions to prove absence. |
 | `thealgorithms/shallow/binary_search.ts` | `binarySearchRecursive.returns`, `binarySearchRecursive.ensures_1`, `binarySearchRecursive.ensures_2` | The contract fixes the initial window; its induction hypothesis therefore does not apply to recursive subwindows. The proof strengthens the contract to arbitrary windows. |
 | `estoolkit/sortedIndex.ts` | `sortedIndex.loop_1.preserved` | Order transitivity extends the excluded prefix or suffix after each unsigned midpoint comparison. |
 | `estoolkit/mean.ts` | `mean.ensures_1` | Connect the imported `sum` contract to the NaN result of `0 / 0`. |
-| `thealgorithms/data_structures/heap.ts` | `MinHeap.bubbleUp` (3), `MinHeap.sinkDown` (7) | Preserve heap order and permutations through swaps, child selection and loop exits. Registered predicate bridges translate the quantified contracts to `HeapOrd`, `UpHole`, `DownHole` and `NoNaN`. |
-| `thealgorithms/data_structures/heap.ts` | `MinHeap.insert` (4), `MinHeap.extract` (5) | Establish helper preconditions and transfer heap order, no-NaN and multiset facts through append, root removal and the helper contracts. |
-| `thealgorithms/data_structures/stack.ts`, `array_queue.ts` | `Stack.push.returns`, `Stack.push.ensures_1`, `ArrayQueue.dequeue.ensures_1` | Resolve bounded push branches and relate the shifted element and remainder to the original queue. |
-| `estoolkit/partition.ts` | `partition.loop_1.preserved` | Extend the prefix filter of the branch the predicate takes by the next element and keep the other. |
+| `thealgorithms/data_structures/heap.ts` | `MinHeap.bubbleUp.loop_1.preserved`, `MinHeap.sinkDown.loop_1.init`, `MinHeap.sinkDown.loop_1.preserved` | Preserve heap order and permutations through swaps, child selection and loop exits. Registered predicate bridges translate the quantified contracts to `HeapOrd`, `UpHole`, `DownHole` and `NoNaN`. |
+| `thealgorithms/data_structures/heap.ts` | `MinHeap.insert.«MinHeap.bubbleUp_1».requires`, `MinHeap.extract.«MinHeap.sinkDown_1».requires` | Establish the helpers' preconditions after an append and after the root's removal. |
+| `thealgorithms/data_structures/heap.ts` | proofs of `MinHeap.bubbleUp_spec`, `MinHeap.sinkDown_spec`, `MinHeap.insert_spec`, `MinHeap.extract_spec`, from which the automation derives the 14 remaining obligations of the four contracts | Run `sinkDown` to its loop's exit, and transfer heap order, no-NaN and multiset facts through append, root removal and the helper contracts. |
+| `thealgorithms/data_structures/array_queue.ts` | `ArrayQueue.dequeue.ensures_1` | Relate the shifted element and remainder to the original queue. |
 | `estoolkit/difference.ts` | `difference.ensures_4` | An element the second array does not include is a member of the filtered result. |
 | `estoolkit/compact.ts` | `compact.loop_1.preserved` | Extend the prefix filter, identifying the test `if (item)` with the contract's `x !== 0 && !Number.isNaN(x)`. |
 | `estoolkit/uniq.ts` | `uniq.loop_1.preserved` | Coverage, provenance and first occurrence after a push or a skip, with SameValueZero relating the key `0` to a signed zero. |
-| `estoolkit/takeWhile.ts` | `takeWhile.loop_1.preserved`, `takeWhile.ensures_3` | Extend the prefix by the accepted element; distinguish the normal loop exit from the `break` at a rejected element. |
 | `estoolkit/dropWhile.ts` | `dropWhile.ensures_2`, `dropWhile.ensures_3` | Case on `findIndexI_spec`: no rejected element, or a first one at the start of the suffix. |
-| `thealgorithms/calculate_mean.ts` | `calculateMean.ensures_1` | `reduceI_eq` turns the model's `reduce` into the contract's `Array.foldl`. |
+| `estoolkit/stubNaN.ts` | `stubNaN.ensures_1` | Evaluate `Number.isNaN` of the model's `NaN` result by `rfl`. |
 | `thealgorithms/dynamic_programming/knapsack.ts` | `knapsack.loop_1.init`, `knapsack.loop_1.preserved`, `knapsack.loop_2.init`, `knapsack.loop_2.preserved`, `knapsack.returns`, `knapsack.ensures_1`, `knapsack.ensures_2` | Evaluate the table's allocation, reads and writes at natural indices and unfold one step of the `best` model per cell; compose the outer iteration from the inner loop's entry and exit. The automation does not unfold `fill2`, `read2` and `upd2` or the recurrence's one-step equations. |
 | `thealgorithms/quick_sort.ts` | `choosePivot.ensures_1` | Read the safe-integer bounds as naturals and bound `Math.floor(sample * (right - left + 1))` below the interval's length for every sample (`floor_mul_lt`). |
-| `thealgorithms/quick_sort.ts` | `partition.choosePivot_1.requires`, `partition.loop_1.init`, `partition.loop_1.preserved`, `partition.loop_2.init`, `partition.loop_2.preserved`, `partition.loop_3.init`, `partition.loop_3.preserved` | Keep the scans in bounds with the pivot at `right`; compose the scans' generated entry and exit theorems for an outer iteration and evaluate its swap (`outer_step`). |
-| `thealgorithms/quick_sort.ts` | `partition.returns`, `partition.ensures_1` to `partition.ensures_5` | Run the model to the outer loop's exit and place the pivot with the final swap (`partition_run`, `final_step`). |
-| `thealgorithms/quick_sort.ts` | `QuickSort.returns`, `QuickSort.ensures_1` to `QuickSort.ensures_4` | Unfold one recursion step with the recursive calls' contracts; the sorted parts on both sides of the pivot make the interval sorted (`QuickSort_step`, `sorted_of_partition`). |
-| `thealgorithms/graph/dijkstra.ts` | `PriorityQueue.bubbleUp` (3), `PriorityQueue.sinkDown` (11) | Preserve the heap order on priorities, the positions of the keys and the multiset through swaps, child selection and loop exits; the order goes through `HeapOrder` on the priorities, the positions through `KeyedHeap.Keyed.swap`. |
-| `thealgorithms/graph/dijkstra.ts` | `PriorityQueue.constructor` (3), `insert` (5), `extract` (6), `increasePriority` (6) | Evaluate the models over the array of pairs with `simp (disch := omega)`, and `swap` and the constructor statement by statement with `rw` (`swap_eq`, `constructor_eq`); append, remove the root and replace an entry, keeping the positions (`Keyed.push`, `Keyed.popRoot`, `Keyed.setSame`) and the hole of the helper they call. |
-| `thealgorithms/graph/dijkstra.ts` | `dijkstra.returns`, `dijkstra.«PriorityQueue.constructor_1».requires`, `dijkstra.«PriorityQueue.insert_1».requires` | Run the search with `Runs` (`dijkstra_runs`): the extracted vertex has a least distance in the queue, so a relaxation inserts a vertex without a distance or lowers a queued one; `dijkstra_model` gives the least costs of walks. |
+| `thealgorithms/quick_sort.ts` | `partition.choosePivot_1.requires`, `partition.loop_1.preserved`, `partition.loop_2.preserved`, `partition.loop_3.init`, `partition.loop_3.preserved` | Keep the scans in bounds with the pivot at `right`; compose the scans' generated entry and exit theorems for an outer iteration and evaluate its swap (`outer_step`). |
+| `thealgorithms/quick_sort.ts` | proof of `partition_spec`, from which the automation derives `partition.returns` and `partition.ensures_1` to `partition.ensures_5` | Run the model to the outer loop's exit and place the pivot with the final swap (`partition_run`, `final_step`). |
+| `thealgorithms/quick_sort.ts` | `ts_summary QuickSort_step`, from which the automation derives `QuickSort.returns` and `QuickSort.ensures_1` to `QuickSort.ensures_4` | Unfold one recursion step with the recursive calls' contracts; the sorted parts on both sides of the pivot make the interval sorted (`sorted_of_partition`). |
+| `thealgorithms/graph/dijkstra.ts` | `PriorityQueue.bubbleUp.loop_1.preserved`, `PriorityQueue.sinkDown.loop_1.init`, `PriorityQueue.sinkDown.loop_1.preserved` | Preserve the heap order on priorities, the positions of the keys and the multiset through swaps, child selection and loop exits; the order goes through `HeapOrder` on the priorities, the positions through `KeyedHeap.Keyed.swap`. |
+| `thealgorithms/graph/dijkstra.ts` | the four helper preconditions of `insert`, `extract` and `increasePriority`, and proofs of the `_spec` theorems of `PriorityQueue.constructor`, `bubbleUp`, `sinkDown`, `insert`, `extract` and `increasePriority`, from which the automation derives the 27 remaining obligations of the six contracts | Evaluate the models over the array of pairs with `simp (disch := omega)`, and `swap` and the constructor statement by statement with `rw` (`swap_eq`, `constructor_eq`); append, remove the root and replace an entry, keeping the positions (`Keyed.push`, `Keyed.popRoot`, `Keyed.setSame`) and the hole of the helper they call. |
+| `thealgorithms/graph/dijkstra.ts` | `dijkstra.returns`, `dijkstra.«PriorityQueue.insert_1».requires` | Run the search with `Runs` (`dijkstra_runs`): the extracted vertex has a least distance in the queue, so a relaxation inserts a vertex without a distance or lowers a queued one; `dijkstra_model` gives the least costs of walks. |
 
 The hand proofs supply invariants or strengthened induction hypotheses, connect recursive specification models to the library's order predicates, and prove the merge invariant's order properties. They use the same execution tactics and `JS.Verify.Lib` lemmas as the automatic stages.
 

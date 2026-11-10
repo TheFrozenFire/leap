@@ -4068,17 +4068,13 @@ ${cases.join('\n')}`));
         const L = `${q(p.name)}.loop_${l.k}`;
         const exits = [...(without(l, ts.SyntaxKind.BreakStatement) ? [`${L}.no_break`] : []), ...(without(l, ts.SyntaxKind.ReturnStatement) ? [`${L}.no_return`] : [])];
         const body = exits.length === 2 ? [] : [`${L}.body`];
-        const outer = ci.route(l.node).outer;
-        const parent = ci.loops.find(j => j.k === outer);
-        const O = `${q(p.name)}.loop_${outer}`;
-        const condProof = outer ? (parent?.kind === 'forOf' ? ' (by simpa only [] using hcond)' : ` (by simpa [${O}.cond, ts_model] using hcond)`) : '';
-        const initCall = `hinit_loop_${l.k}${condProof}`;
+        const initCall = `hinit_loop_${l.k}`;
         if (l.kind === 'forOf') return `all_goals try ts_loop ${L}.array (fun t h => hexit_loop_${l.k} t 0 t (${initCall} t h)) [${L}.entry, ${L}.frame, ${L}.invariant, ${L}.array, ${L}.set, ${[...exits, ...body].join(', ')}, ${unfoldModel(p)}]; `;
         return `all_goals try ts_loop ${L}.measure (fun t h => hexit_loop_${l.k} t t (${initCall} t h)) [${[`${L}.entry`, `${L}.frame`, `${L}.invariant`, `${L}.cond`, ...exits, ...body, ...(l.kind === 'for' ? [`${L}.update`] : []), unfoldModel(p)].join(', ')}]; `;
       }).join('');
       /** The obligations and theorems the runs of the loops `ls` use. */
       const loopDeps = (ls: CPart['contractInfo']['loops']) => [...deps, ...ls.flatMap(l => [`${q(p.name)}.loop_${l.k}.init`, `${q(p.name)}.loop_${l.k}.exit`])].join(', ');
-      const auto = (pre: string, ls: CPart['contractInfo']['loops']) => `ts_stage "model" =>\n    ${ls.map(l => `have hexit_loop_${l.k} := ${q(p.name)}.loop_${l.k}.exit ${hypArgs}\n    ${ci.route(l.node).outer ? '' : `have hinit_loop_${l.k} := ${q(p.name)}.loop_${l.k}.init ${hypArgs}\n    `}`).join('')}${pre.replace(/\n  /g, '\n    ')}simp only [${[unfoldModel(p), ...inline].join(', ')}] at *\n  ts_stage "loops" =>\n    skip${ls.length ? '\n    all_goals ts_prepare [' + specs.join(', ') + ']' : ''}${ls.length ? '\n    ' + runLoops(ls).replace(/; $/, '').replace(/; all_goals/g, '\n    all_goals') : ''}\n  ts_stage "${ci.loops.length ? 'loop execution' : 'execution'}" =>\n    all_goals ts_exec [${[...specs, ...(recursive ? parts.map(g => q('ih_' + g.name)) : [])].join(', ')}]\n  ts_stage "closing" =>\n    all_goals ts_auto [${facts.join(', ')}] [${eqs.join(', ')}]`;
+      const auto = (pre: string, ls: CPart['contractInfo']['loops']) => `ts_stage "model" ${ls.length} =>\n    ${ls.map(l => `have hexit_loop_${l.k} := ${q(p.name)}.loop_${l.k}.exit ${hypArgs}\n    ${ci.route(l.node).outer ? '' : `have hinit_loop_${l.k} := ${q(p.name)}.loop_${l.k}.init ${hypArgs}\n    `}`).join('')}${pre.replace(/\n  /g, '\n    ')}simp only [${[unfoldModel(p), ...inline].join(', ')}] at *\n  ts_stage "loops" ${ls.length} =>\n    skip${ls.length ? '\n    all_goals ts_prepare [' + specs.join(', ') + ']' : ''}${ls.length ? '\n    ' + runLoops(ls).replace(/; $/, '').replace(/; all_goals/g, '\n    all_goals') : ''}\n  ts_stage "${ci.loops.length ? 'loop execution' : 'execution'}" ${ls.length} =>\n    all_goals ts_exec [${[...specs, ...(recursive ? parts.map(g => q('ih_' + g.name)) : [])].join(', ')}]\n  ts_stage "closing" ${ls.length} =>\n    all_goals ts_auto [${facts.join(', ')}] [${eqs.join(', ')}]`;
       /** The state after the top-level statements before statement `j` and the models `after`. */
       const prefixDef = (nm: string, models: string[], outer: number | undefined, doc: string) => {
         const prefix = models.reduceRight((acc, m) => `SM.seq (${m}) (${acc})`, 'SM.skip');
@@ -4110,9 +4106,10 @@ ${cases.join('\n')}`));
         const L = `${q(p.name)}.loop_${l.k}`;
         out.push(at(l.node, `/-- The invariant of the loop ${l.k} of \`${p.name}\`. -/\ndef ${L}.invariant ${invArgs(l) ? p.pBinders : ''} ${snapshots(l) ? `(snapshot : ${q(p.name)}.State) ` : ''}${l.kind === 'forOf' ? '(iteration : Nat) ' : ''}(s : ${q(p.name)}.State) : Prop :=\n  ${ci.invariant(l)}`));
       }
+      // The entry theorem of an inner loop takes the enclosing loop's test `hcond` before the model stage simplifies it.
       const captureEntries = (ls: CPart['contractInfo']['loops']) => ls.filter(j => ci.route(j.node).outer).map(j => {
         const parent = ci.loops.find(l => l.k === ci.route(j.node).outer)!;
-        return `have hinit_loop_${j.k} := ${q(p.name)}.loop_${j.k}.init ${hypArgs} s₀ ${parent.kind === 'forOf' ? 'iteration ' : ''}sOuter hframe hinv`;
+        return `all_goals try have hinit_loop_${j.k} := ${q(p.name)}.loop_${j.k}.init ${hypArgs} s₀ ${parent.kind === 'forOf' ? 'iteration ' : ''}sOuter hframe hinv hcond`;
       }).join('\n  ');
       // Loops.
       for (const l of ci.loops) {
@@ -4128,14 +4125,14 @@ ${cases.join('\n')}`));
         if (l.kind === 'forOf') {
           const I = `(fun iteration s => ${L}.frame ${xs.join(' ')} s₀ s ∧ ${inv(l, 's₀')}iteration s)`;
           out.push(at(l.node, `ts_obligation ${L}.init ${file} ${pos} "loop invariant on entry" [${loopDeps(ctx.previous)}] ${binders}${ctx.binders} :\n  ∀ s, ${L}.entry ${xs.join(' ')}${ctx.start} = some s → ${L}.frame ${xs.join(' ')} s s ∧ ${inv(l, 's')}0 s := by\n  intro s hs\n  ${auto(`${captureEntries(ctx.previous)}\n  simp only [${ctx.unfold}${L}.entry, ${L}.frame, ${L}.invariant] at *; `, ctx.previous)}`));
-          out.push(at(l.node, `ts_obligation ${L}.preserved ${file} ${pos} "loop invariant preservation" [${loopDeps(children)}] ${binders} (s₀ : ${q(p.name)}.State) (iteration : Nat) (sOuter : ${q(p.name)}.State) (hframe : ${L}.frame ${xs.join(' ')} s₀ sOuter) (hinv : ${inv(l, 's₀')}iteration sOuter) :\n  iteration ≤ (${L}.array sOuter).size ∧ SM.ForOfStep ${L}.array ${L}.set ${body} ${I} iteration sOuter := by\n  ${auto(`${children.length ? `${captureEntries(children)}\n  by_cases hcond : iteration < (${L}.array sOuter).size\n  all_goals ` : ''}simp only [SM.ForOfStep, ${L}.array, ${L}.set, ${L}.body, ${L}.frame, ${L}.invariant] at *; `, children)}`));
+          out.push(at(l.node, `ts_obligation ${L}.preserved ${file} ${pos} "loop invariant preservation" [${loopDeps(children)}] ${binders} (s₀ : ${q(p.name)}.State) (iteration : Nat) (sOuter : ${q(p.name)}.State) (hframe : ${L}.frame ${xs.join(' ')} s₀ sOuter) (hinv : ${inv(l, 's₀')}iteration sOuter) :\n  iteration ≤ (${L}.array sOuter).size ∧ SM.ForOfStep ${L}.array ${L}.set ${body} ${I} iteration sOuter := by\n  ${auto(`${children.length ? `by_cases hcond : iteration < (${L}.array sOuter).size\n  ${captureEntries(children)}\n  all_goals ` : ''}simp only [SM.ForOfStep, ${L}.array, ${L}.set, ${L}.body, ${L}.frame, ${L}.invariant] at *; `, children)}`));
           out.push(at(l.node, `ts_theorem ${L}.exit ${pos} [${L}.preserved] ${binders} :\n  ∀ s₀ iteration s, ${L}.frame ${xs.join(' ')} s₀ s ∧ ${inv(l, 's₀')}iteration s → SM.ForOfExit ${L}.array ${L}.set ${body} ${I} (SM.forOf [] ${L}.array ${L}.set ${body} iteration s) := by\n  exact fun s₀ => SM.forOf_inv (fun iteration s h => ${L}.preserved ${hypArgs} s₀ iteration s h.1 h.2)`));
           continue;
         }
         out.push(at(l.node, `ts_obligation ${L}.init ${file} ${pos} "loop invariant on entry" [${loopDeps(ctx.previous)}] ${binders}${ctx.binders} :\n  ∀ s, ${L}.entry ${xs.join(' ')}${ctx.start} = some s → ${L}.frame ${xs.join(' ')} s s ∧ ${inv(l, 's')}s := by\n  intro s hs\n  ${auto(`${captureEntries(ctx.previous)}\n  simp only [${ctx.unfold}${L}.entry, ${L}.frame, ${L}.invariant] at *; `, ctx.previous)}`));
         const I = `(fun s => ${L}.frame ${xs.join(' ')} s₀ s ∧ ${inv(l, 's₀')}s)`;
         const step = l.kind === 'while' ? `SM.LoopStep ${L}.cond ${body} ${L}.measure ${I} s` : `SM.ForStep ${L}.cond ${L}.update ${body} ${L}.measure ${I} s`;
-        out.push(at(l.node, `ts_obligation ${L}.preserved ${file} ${pos} "loop invariant preservation" [${loopDeps(children)}] ${binders} (s₀ s : ${q(p.name)}.State) (hframe : ${L}.frame ${xs.join(' ')} s₀ s) (hinv : ${inv(l, 's₀')}s) :\n  ${step} := by\n  ${auto(`${children.length ? `let sOuter := s\n  ${captureEntries(children)}\n  by_cases hcond : ${L}.cond sOuter = some true\n  all_goals ` : ''}simp only [SM.LoopStep, SM.ForStep, ${L}.cond, ${L}.body, ${L}.measure, ${L}.frame, ${L}.invariant${l.kind === 'for' ? `, ${L}.update` : ''}] at *; `, children)}`));
+        out.push(at(l.node, `ts_obligation ${L}.preserved ${file} ${pos} "loop invariant preservation" [${loopDeps(children)}] ${binders} (s₀ s : ${q(p.name)}.State) (hframe : ${L}.frame ${xs.join(' ')} s₀ s) (hinv : ${inv(l, 's₀')}s) :\n  ${step} := by\n  ${auto(`${children.length ? `let sOuter := s\n  by_cases hcond : ${L}.cond sOuter = some true\n  ${captureEntries(children)}\n  all_goals ` : ''}simp only [SM.LoopStep, SM.ForStep, ${L}.cond, ${L}.body, ${L}.measure, ${L}.frame, ${L}.invariant${l.kind === 'for' ? `, ${L}.update` : ''}] at *; `, children)}`));
         const loopTerm = l.kind === 'while' ? `SM.whileLoop [] ${L}.measure (SM.lift ${L}.cond) ${body} s` : `SM.forLoop [] ${L}.measure (SM.lift ${L}.cond) ${L}.update ${body} s`;
         const exit = l.kind === 'while' ? `SM.LoopExit ${L}.cond ${body} ${I} (${loopTerm})` : `SM.LoopExit ${L}.cond ${body} ${I} (${loopTerm})`;
         out.push(at(l.node, `ts_theorem ${L}.exit ${pos} [${L}.preserved] ${binders} :\n  ∀ s₀ s, ${L}.frame ${xs.join(' ')} s₀ s ∧ ${inv(l, 's₀')}s → ${exit} := by\n  exact fun s₀ => SM.${l.kind === 'while' ? 'whileLoop_inv' : 'forLoop_inv'} (fun s h => ${L}.preserved ${hypArgs} s₀ s h.1 h.2)`));

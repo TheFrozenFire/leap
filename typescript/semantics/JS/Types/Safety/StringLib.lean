@@ -123,7 +123,7 @@ theorem builtinOK_search {m : String} (h : m ∈ ["indexOf", "lastIndexOf", "inc
   simp only [List.mem_cons, List.not_mem_nil, or_false] at h
   subst hres
   rcases h with rfl | rfl | rfl | rfl | rfl <;>
-    simp [Builtins.String.search, Builtins.String.isRegExp, run_bind, Logic.run_map, run_receiver_string, hy, h₁,
+    simp [Builtins.String.search, Builtins.RegExp.isRegExp, run_bind, Logic.run_map, run_receiver_string, hy, h₁,
       toJSString, primitiveToString, Builtins.String.searchResult] <;>
     (try split) <;> simp [ValueHasType, Value.Valid]
 

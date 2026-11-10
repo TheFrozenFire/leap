@@ -181,15 +181,12 @@ theorem bubbleUp_post (this : MinHeap) (index : Int) (hok_0 : this.heap.size ≤
       have e : ((s₀.index - 1) / 2).toNat = (s₀.index.toNat - 1) / 2 := by omega
       rw [e] at hbv
       exact ⟨up_done hU (Or.inr hbv.symm), (hasNoNaN_noNaNs _).mp hnan, hperm⟩
-theorem «MinHeap.bubbleUp».ensures_1 := by
-  intro r hr
-  intro i hi
-  simpa (disch := omega) only [getElem!_pos] using (bubbleUp_post this index hok_0 hok_1 requires_1 requires_2 requires_3 requires_4 requires_5 r hr).1 i _ hi (Or.inl rfl)
-
-theorem «MinHeap.bubbleUp».ensures_2 := by
-  intro r hr
-  intro i hi
-  simpa (disch := omega) only [getElem!_pos] using (bubbleUp_post this index hok_0 hok_1 requires_1 requires_2 requires_3 requires_4 requires_5 r hr).1 i _ hi (Or.inr rfl)
+theorem «MinHeap.bubbleUp_spec» := by
+  obtain ⟨r, hr⟩ := «MinHeap.bubbleUp».returns this index hok_0 hok_1 requires_1 requires_2 requires_3 requires_4 requires_5
+  obtain ⟨hH, hN, hp⟩ := bubbleUp_post this index hok_0 hok_1 requires_1 requires_2 requires_3 requires_4 requires_5 r hr
+  refine ⟨r, hr, fun i hi => ?_, fun i hi => ?_, (hasNoNaN_noNaNs _).mpr hN, hp, by simpa using hp.length_eq⟩
+  · simpa (disch := omega) only [getElem!_pos] using hH i _ hi (Or.inl rfl)
+  · simpa (disch := omega) only [getElem!_pos] using hH i _ hi (Or.inr rfl)
 
 theorem toIntP_ofInt' (k : Int) (hk : k.natAbs ≤ 2 ^ 53) : JS.Shallow.toIntP (JS.Number.ofInt k) = some k :=
   JS.Shallow.toIntP_ofInt k hk
@@ -328,42 +325,30 @@ theorem sinkDown_post (this : MinHeap) (hok_0 : this.heap.size ≤ 4294967295) (
   | brk l s' => simp at hr
   | cont l s' => simp at hr
   | stuck => simp at hr
-theorem «MinHeap.sinkDown».returns := by
-  have hex := «MinHeap.sinkDown».loop_1.exit this hok_0 requires_1 requires_2 requires_3 _ _ («MinHeap.sinkDown».loop_1.init this hok_0 requires_1 requires_2 requires_3 _ (sinkDown_entry this))
-  unfold «MinHeap.sinkDown»
-  simp only [ts_model, «MinHeap.sinkDown».body,
-    getLeftChildIndex_eq this 0 (by decide), getRightChildIndex_eq this 0 (by decide), Option.map_some, Option.bind_some,
-    toIntP_ofInt' 1 (by decide), toIntP_ofInt' 2 (by decide)]
-  generalize JS.Shallow.SM.whileLoop [] «MinHeap.sinkDown».loop_1.measure (JS.Shallow.SM.lift «MinHeap.sinkDown».loop_1.cond)
-    «MinHeap.sinkDown».loop_1.body { this := this, index := 0, leftChildIndex := 1, rightChildIndex := 2, childIndexToSwap := 0 } = res at hex ⊢
-  cases res with
-  | ok u s' => exact ⟨_, rfl⟩
-  | ret v s' =>
-    simp only [JS.Shallow.SM.LoopExit] at hex
-    obtain ⟨s₀, -, -, hb⟩ := hex
-    rw [«MinHeap.sinkDown».loop_1.no_return] at hb
-    exact hb.elim
-  | brk l s' => simp [JS.Shallow.SM.LoopExit] at hex
-  | cont l s' => simp [JS.Shallow.SM.LoopExit] at hex
-  | stuck => simp [JS.Shallow.SM.LoopExit] at hex
+theorem «MinHeap.sinkDown_spec» := by
+  obtain ⟨r, hr⟩ : ∃ r, «MinHeap.sinkDown» this = some r := by
+    have hex := «MinHeap.sinkDown».loop_1.exit this hok_0 requires_1 requires_2 requires_3 _ _ («MinHeap.sinkDown».loop_1.init this hok_0 requires_1 requires_2 requires_3 _ (sinkDown_entry this))
+    unfold «MinHeap.sinkDown»
+    simp only [ts_model, «MinHeap.sinkDown».body,
+      getLeftChildIndex_eq this 0 (by decide), getRightChildIndex_eq this 0 (by decide), Option.map_some, Option.bind_some,
+      toIntP_ofInt' 1 (by decide), toIntP_ofInt' 2 (by decide)]
+    generalize JS.Shallow.SM.whileLoop [] «MinHeap.sinkDown».loop_1.measure (JS.Shallow.SM.lift «MinHeap.sinkDown».loop_1.cond)
+      «MinHeap.sinkDown».loop_1.body { this := this, index := 0, leftChildIndex := 1, rightChildIndex := 2, childIndexToSwap := 0 } = res at hex ⊢
+    cases res with
+    | ok u s' => exact ⟨_, rfl⟩
+    | ret v s' =>
+      simp only [JS.Shallow.SM.LoopExit] at hex
+      obtain ⟨s₀, -, -, hb⟩ := hex
+      rw [«MinHeap.sinkDown».loop_1.no_return] at hb
+      exact hb.elim
+    | brk l s' => simp [JS.Shallow.SM.LoopExit] at hex
+    | cont l s' => simp [JS.Shallow.SM.LoopExit] at hex
+    | stuck => simp [JS.Shallow.SM.LoopExit] at hex
+  obtain ⟨hH, hN, hp⟩ := sinkDown_post this hok_0 requires_1 requires_2 requires_3 r hr
+  refine ⟨r, hr, fun i hi => ?_, fun i hi => ?_, (hasNoNaN_noNaNs _).mpr hN, hp, by simpa using hp.length_eq⟩
+  · simpa (disch := omega) only [getElem!_pos] using hH i _ hi (Or.inl rfl)
+  · simpa (disch := omega) only [getElem!_pos] using hH i _ hi (Or.inr rfl)
 
-theorem «MinHeap.sinkDown».ensures_1 := by
-  intro r hr
-  intro i hi
-  simpa (disch := omega) only [getElem!_pos] using (sinkDown_post this hok_0 requires_1 requires_2 requires_3 r hr).1 i _ hi (Or.inl rfl)
-
-theorem «MinHeap.sinkDown».ensures_2 := by
-  intro r hr
-  intro i hi
-  simpa (disch := omega) only [getElem!_pos] using (sinkDown_post this hok_0 requires_1 requires_2 requires_3 r hr).1 i _ hi (Or.inr rfl)
-
-theorem «MinHeap.sinkDown».ensures_3 := by
-  intro r hr
-  exact (hasNoNaN_noNaNs _).mpr (sinkDown_post this hok_0 requires_1 requires_2 requires_3 r hr).2.1
-
-theorem «MinHeap.sinkDown».ensures_4 := by
-  intro r hr
-  exact (sinkDown_post this hok_0 requires_1 requires_2 requires_3 r hr).2.2
 @[ts_predicate] theorem inv_iff (h : MinHeap) : «MinHeap».Inv h ↔ HeapOrd h.heap ∧ NoNaNs h.heap := by
   simp only [«MinHeap».Inv, heap_contract_iff, ← hasNoNaN_noNaNs]
 
@@ -391,29 +376,12 @@ theorem bubbleUp_push (this : MinHeap) (value : JS.Number) (hn : this.heap.size 
     r1 g1 g2 g3 ((hasNoNaN_noNaNs _).mpr hN')
   exact ⟨w, hw, bubbleUp_post ⟨this.heap.push value⟩ this.heap.size (by simp; omega) (by simp; omega) r1 g1 g2 g3 ((hasNoNaN_noNaNs _).mpr hN') w hw⟩
 
-theorem «MinHeap.insert».returns := by
+theorem «MinHeap.insert_spec» := by
   obtain ⟨hH, hN⟩ := (inv_iff this).1 invariant
-  obtain ⟨w, hw, -⟩ := bubbleUp_push this value requires_1.1 hH hN (by simpa using requires_1.2)
-  rw [insert_run this value requires_1.1, hw]
-  exact ⟨_, rfl⟩
+  obtain ⟨w, hw, hH', hN', hp⟩ := bubbleUp_push this value requires_1.1 hH hN (by simpa using requires_1.2)
+  refine ⟨((), w.2), by rw [insert_run this value requires_1.1, hw]; rfl, by simpa using hp, (inv_iff _).2 ⟨hH', hN'⟩,
+    by simpa using hp.length_eq⟩
 
-theorem «MinHeap.insert».ensures_1 := by
-  intro r hr
-  obtain ⟨hH, hN⟩ := (inv_iff this).1 invariant
-  obtain ⟨w, hw, -, -, hp⟩ := bubbleUp_push this value requires_1.1 hH hN (by simpa using requires_1.2)
-  rw [insert_run this value requires_1.1, hw] at hr
-  simp only [Option.map_some, Option.some.injEq] at hr
-  subst hr
-  simpa using hp
-
-theorem «MinHeap.insert».invariant := by
-  intro r hr
-  obtain ⟨hH, hN⟩ := (inv_iff this).1 invariant
-  obtain ⟨w, hw, hH', hN', -⟩ := bubbleUp_push this value requires_1.1 hH hN (by simpa using requires_1.2)
-  rw [insert_run this value requires_1.1, hw] at hr
-  simp only [Option.map_some, Option.some.injEq] at hr
-  subst hr
-  exact (inv_iff _).2 ⟨hH', hN'⟩
 theorem extract_run (this : MinHeap) (hn : this.heap.size ≤ 4294967295) (h0 : 0 < this.heap.size) :
     «MinHeap.extract» this = («MinHeap.sinkDown» ⟨(this.heap.set! 0 this.heap[this.heap.size - 1]!).pop⟩).map
       (fun r => (this.heap[0]!, r.2)) := by
@@ -446,45 +414,20 @@ theorem sinkDown_popRoot (this : MinHeap) (hn : this.heap.size ≤ 4294967295) (
   obtain ⟨w, hw, -⟩ := «MinHeap.sinkDown_spec» ⟨popRoot this.heap⟩ hok g1 g2 g3
   exact ⟨w, hw, sinkDown_post ⟨popRoot this.heap⟩ hok g1 g2 g3 w hw⟩
 
-theorem «MinHeap.extract».returns := by
+theorem «MinHeap.extract_spec» := by
   obtain ⟨hH, hN⟩ := (inv_iff this).1 invariant
-  obtain ⟨w, hw, -⟩ := sinkDown_popRoot this hok_0 requires_1 hH hN
-  rw [extract_run this hok_0 requires_1, hw]
-  exact ⟨_, rfl⟩
-
-theorem «MinHeap.extract».ensures_1 := by
-  intro r hr
-  obtain ⟨hH, hN⟩ := (inv_iff this).1 invariant
-  obtain ⟨w, hw, -, -, hp⟩ := sinkDown_popRoot this hok_0 requires_1 hH hN
-  rw [extract_run this hok_0 requires_1, hw] at hr
-  simp only [Option.map_some, Option.some.injEq] at hr
-  subst hr
-  have := popRoot_perm requires_1 (a := this.heap)
-  simp only [Array.toList_append, Array.toList_push] at this ⊢
-  exact (List.Perm.append_right _ hp).trans (by simpa using this)
-
-theorem «MinHeap.extract».ensures_2 := by
-  intro r hr
-  obtain ⟨hH, hN⟩ := (inv_iff this).1 invariant
-  obtain ⟨w, hw, -, -, hp⟩ := sinkDown_popRoot this hok_0 requires_1 hH hN
-  rw [extract_run this hok_0 requires_1, hw] at hr
-  simp only [Option.map_some, Option.some.injEq] at hr
-  subst hr
-  intro i hi
+  obtain ⟨w, hw, hH', hN', hp⟩ := sinkDown_popRoot this hok_0 requires_1 hH hN
+  have hperm : (w.2.heap ++ #[this.heap[0]!]).toList.Perm this.heap.toList := by
+    have := popRoot_perm requires_1 (a := this.heap)
+    simp only [Array.toList_append, Array.toList_push] at this ⊢
+    exact (List.Perm.append_right _ hp).trans (by simpa using this)
+  refine ⟨(this.heap[0]!, w.2), by rw [extract_run this hok_0 requires_1, hw]; rfl, hperm, fun i hi => ?_,
+    (inv_iff _).2 ⟨hH', hN'⟩, by simpa using hperm.length_eq⟩
   apply mem_le_root hH hN
   have hmem : w.2.heap[i] ∈ w.2.heap.toList := by simp
   have h1 := hp.subset hmem
-  have h2 := (popRoot_perm requires_1 (a := this.heap)).subset (by simp at h1 ⊢; exact Or.inl h1)
-  exact h2
+  exact (popRoot_perm requires_1 (a := this.heap)).subset (by simp at h1 ⊢; exact Or.inl h1)
 
-theorem «MinHeap.extract».invariant := by
-  intro r hr
-  obtain ⟨hH, hN⟩ := (inv_iff this).1 invariant
-  obtain ⟨w, hw, hH', hN', -⟩ := sinkDown_popRoot this hok_0 requires_1 hH hN
-  rw [extract_run this hok_0 requires_1, hw] at hr
-  simp only [Option.map_some, Option.some.injEq] at hr
-  subst hr
-  exact (inv_iff _).2 ⟨hH', hN'⟩
 theorem «MinHeap.insert».«MinHeap.bubbleUp_1».requires := by
   intro s hs x3 hx3
   have hn := requires_1.1
