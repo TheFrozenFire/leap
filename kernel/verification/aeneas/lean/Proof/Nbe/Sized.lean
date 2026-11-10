@@ -141,7 +141,7 @@ inductive DerivesS (W : World) : Ctx → Form → Nat → Prop
       W.Known W.known.string n →
       W.Named n [] τ →
       DerivesS W Δ (.stringType .io (.str e) τ) (1)
-  | stringFull {Δ e s n τ τ' L ol olC C A s1 s2 s3 s4} :
+  | stringFull {Δ e s n τ τ' L ol olC C A dir s1 s2 s3 s4 s5} :
       W.Known W.known.string n →
       W.Named n [] τ →
       W.node e = some (.Str s) →
@@ -150,9 +150,10 @@ inductive DerivesS (W : World) : Ctx → Form → Nat → Prop
       W.Named ol [] olC →
       DerivesS W Δ (.apply olC L C) s2 →
       DerivesS W Δ (.vtype .full C A) s3 →
-      DerivesS W Δ (.conv A τ') s4 →
+      (dir = true → DerivesS W Δ (.conv A τ') s4) →
+      (dir = false → DerivesS W Δ (.conv τ' A) s5) →
       W.Named n [] τ' →
-      DerivesS W Δ (.stringType .full (.str e) τ) (s1 + s2 + s3 + s4 + 1)
+      DerivesS W Δ (.stringType .full (.str e) τ) (s1 + s2 + s3 + s4 + s5 + 1)
   | asLit {Δ v k s1} :
       DerivesS W Δ (.whnf v (.nat k)) s1 →
       DerivesS W Δ (.asNat v k) (s1 + 1)
@@ -267,7 +268,7 @@ inductive DerivesS (W : World) : Ctx → Form → Nat → Prop
       DerivesS W (Δ.rescope ps sc) (.vtype .full m A) s2 →
       DerivesS W Δ (.sameFamily A E) s3 →
       DerivesS W Δ (.quotCheck n (l :: us) pre m) (s1 + s2 + s3 + 1)
-  | kCtor {Δ induct np m ty i ls ci tes targs id inp ini ctors recursive reflexive nested all ctor cc c ct s1 s2 s3 s4 s5} :
+  | kCtor {Δ induct np m ty i ls ci tes targs id inp ini ctors recursive reflexive nested all ctor cc c ct dir s1 s2 s3 s4 s5 s6} :
       DerivesS W Δ (.vtype .io m ty) s1 →
       DerivesS W Δ (.whnf ty (.neutral (.const i ls ci) tes)) s2 →
       i = induct →
@@ -279,8 +280,9 @@ inductive DerivesS (W : World) : Ctx → Form → Nat → Prop
       W.Named ctor ls cc →
       DerivesS W Δ (.applyElims cc (appElims (targs.take np)) c) s3 →
       DerivesS W Δ (.vtype .io c ct) s4 →
-      DerivesS W Δ (.conv ct (.neutral (.const i ls ci) tes)) s5 →
-      DerivesS W Δ (.kCtor induct np m c) (s1 + s2 + s3 + s4 + s5 + 1)
+      (dir = true → DerivesS W Δ (.conv ct (.neutral (.const i ls ci) tes)) s5) →
+      (dir = false → DerivesS W Δ (.conv (.neutral (.const i ls ci) tes) ct) s6) →
+      DerivesS W Δ (.kCtor induct np m c) (s1 + s2 + s3 + s4 + s5 + s6 + 1)
   | structEta {Δ induct m ty ls ci tes targs d params ni ctors recursive reflexive nested all ctor cd cparent cparams fields cc r0 r s1 s2 s3 s4 s5} :
       NonrecStructure W induct →
       m.IsNeutral →
@@ -361,10 +363,11 @@ inductive DerivesS (W : World) : Ctx → Form → Nat → Prop
       DerivesS W Δ (.sameFamily A E) (s1 + s2 + s3 + 1)
   | convArgsNil {Δ} :
       DerivesS W Δ (.convArgs [] []) (1)
-  | convArgsCons {Δ x xs y ys s1 s2} :
-      DerivesS W Δ (.conv x y) s1 →
-      DerivesS W Δ (.convArgs xs ys) s2 →
-      DerivesS W Δ (.convArgs (x :: xs) (y :: ys)) (s1 + s2 + 1)
+  | convArgsCons {Δ x xs y ys dir s1 s2 s3} :
+      (dir = true → DerivesS W Δ (.conv x y) s1) →
+      (dir = false → DerivesS W Δ (.conv y x) s2) →
+      DerivesS W Δ (.convArgs xs ys) s3 →
+      DerivesS W Δ (.convArgs (x :: xs) (y :: ys)) (s1 + s2 + s3 + 1)
   | convRefl {Δ x} :
       DerivesS W Δ (.conv x x) (1)
   | convClosure {Δ x y} :
@@ -374,28 +377,31 @@ inductive DerivesS (W : World) : Ctx → Form → Nat → Prop
       W.node a = some (.Str s) →
       W.node b = some (.Str s) →
       DerivesS W Δ (.conv (.str a) (.str b)) (1)
-  | convLam {Δ d1 σ1 b1 d2 σ2 b2 dx dy k bx by' s1 s2 s3 s4 s5 s6 s7} :
+  | convLam {Δ d1 σ1 b1 d2 σ2 b2 dx dy k bx by' dirD dirB s1 s2 s3 s4 s5 s6 s7 s8 s9} :
       DerivesS W Δ (.dom (.lam d1 σ1 b1) dx) s1 →
       DerivesS W Δ (.dom (.lam d2 σ2 b2) dy) s2 →
-      DerivesS W Δ (.conv dx dy) s3 →
+      (dirD = true → DerivesS W Δ (.conv dx dy) s3) →
+      (dirD = false → DerivesS W Δ (.conv dy dx) s4) →
       σ1.Below k →
       σ2.Below k →
       dx.Below k →
       dy.Below k →
-      DerivesS W Δ (.apply (.lam d1 σ1 b1) (.rigidVar k dx) bx) s4 →
-      DerivesS W Δ (.apply (.lam d2 σ2 b2) (.rigidVar k dx) by') s5 →
-      DerivesS W Δ (.lamBodies (.lam d1 σ1 b1) (.lam d2 σ2 b2) (.rigidVar k dx) bx by') s6 →
-      DerivesS W Δ (.conv bx by') s7 →
-      DerivesS W Δ (.conv (.lam d1 σ1 b1) (.lam d2 σ2 b2)) (s1 + s2 + s3 + s4 + s5 + s6 + s7 + 1)
+      DerivesS W Δ (.apply (.lam d1 σ1 b1) (.rigidVar k dx) bx) s5 →
+      DerivesS W Δ (.apply (.lam d2 σ2 b2) (.rigidVar k dx) by') s6 →
+      DerivesS W Δ (.lamBodies (.lam d1 σ1 b1) (.lam d2 σ2 b2) (.rigidVar k dx) bx by') s7 →
+      (dirB = true → DerivesS W Δ (.conv bx by') s8) →
+      (dirB = false → DerivesS W Δ (.conv by' bx) s9) →
+      DerivesS W Δ (.conv (.lam d1 σ1 b1) (.lam d2 σ2 b2)) (s1 + s2 + s3 + s4 + s5 + s6 + s7 + s8 + s9 + 1)
   | bodiesLam {Δ x y v bx by'} :
       IsLam bx →
       IsLam by' →
       DerivesS W Δ (.lamBodies x y v bx by') (1)
-  | bodiesTyped {Δ d1 σ1 b1 d2 σ2 b2 v bx by' ps sc tx ty s1 s2 s3} :
+  | bodiesTyped {Δ d1 σ1 b1 d2 σ2 b2 v bx by' ps sc tx ty dir s1 s2 s3 s4} :
       DerivesS W (Δ.rescope ps sc) (.infer .full (σ1.push v) b1 tx) s1 →
       DerivesS W (Δ.rescope ps sc) (.infer .full (σ2.push v) b2 ty) s2 →
-      DerivesS W Δ (.conv tx ty) s3 →
-      DerivesS W Δ (.lamBodies (.lam d1 σ1 b1) (.lam d2 σ2 b2) v bx by') (s1 + s2 + s3 + 1)
+      (dir = true → DerivesS W Δ (.conv tx ty) s3) →
+      (dir = false → DerivesS W Δ (.conv ty tx) s4) →
+      DerivesS W Δ (.lamBodies (.lam d1 σ1 b1) (.lam d2 σ2 b2) v bx by') (s1 + s2 + s3 + s4 + 1)
   | convPi {Δ x y dx dy k bx by' dirD dirB s1 s2 s3 s4 s5 s6 s7 s8} :
       IsPi x →
       IsPi y →
@@ -445,44 +451,50 @@ inductive DerivesS (W : World) : Ctx → Form → Nat → Prop
       (dir = true → DerivesS W Δ (.conv tx ty) s4) →
       (dir = false → DerivesS W Δ (.conv ty tx) s5) →
       DerivesS W Δ (.conv x y) (s1 + s2 + s3 + s4 + s5 + 1)
-  | convEta {Δ d σ b h es t P dl dt k bl bo ps sc tl tb s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11} :
+  | convEta {Δ d σ b h es t P dl dt k bl bo ps sc tl tb dirD dirT dirB s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s14} :
       DerivesS W Δ (.vtype .io (.neutral h es) t) s1 →
       DerivesS W Δ (.whnf t P) s2 →
       IsPi P →
       DerivesS W Δ (.dom (.lam d σ b) dl) s3 →
       DerivesS W Δ (.dom P dt) s4 →
-      DerivesS W Δ (.conv dl dt) s5 →
+      (dirD = true → DerivesS W Δ (.conv dl dt) s5) →
+      (dirD = false → DerivesS W Δ (.conv dt dl) s6) →
       σ.Below k →
       (CVal.neutral h es).Below k →
       P.Below k →
       dl.Below k →
       dt.Below k →
-      DerivesS W Δ (.apply (.lam d σ b) (.rigidVar k dl) bl) s6 →
-      DerivesS W Δ (.apply (.neutral h es) (.rigidVar k dl) bo) s7 →
-      DerivesS W (Δ.rescope ps sc) (.infer .full (σ.push (.rigidVar k dl)) b tl) s8 →
-      DerivesS W (Δ.rescope ps sc) (.vtype .full bo tb) s9 →
-      DerivesS W Δ (.conv tl tb) s10 →
-      DerivesS W Δ (.conv bl bo) s11 →
-      DerivesS W Δ (.conv (.lam d σ b) (.neutral h es)) (s1 + s2 + s3 + s4 + s5 + s6 + s7 + s8 + s9 + s10 + s11 + 1)
-  | convEtaR {Δ d σ b h es t P dl dt k bl bo ps sc tl tb s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11} :
+      DerivesS W Δ (.apply (.lam d σ b) (.rigidVar k dl) bl) s7 →
+      DerivesS W Δ (.apply (.neutral h es) (.rigidVar k dl) bo) s8 →
+      DerivesS W (Δ.rescope ps sc) (.infer .full (σ.push (.rigidVar k dl)) b tl) s9 →
+      DerivesS W (Δ.rescope ps sc) (.vtype .full bo tb) s10 →
+      (dirT = true → DerivesS W Δ (.conv tl tb) s11) →
+      (dirT = false → DerivesS W Δ (.conv tb tl) s12) →
+      (dirB = true → DerivesS W Δ (.conv bl bo) s13) →
+      (dirB = false → DerivesS W Δ (.conv bo bl) s14) →
+      DerivesS W Δ (.conv (.lam d σ b) (.neutral h es)) (s1 + s2 + s3 + s4 + s5 + s6 + s7 + s8 + s9 + s10 + s11 + s12 + s13 + s14 + 1)
+  | convEtaR {Δ d σ b h es t P dl dt k bl bo ps sc tl tb dirD dirT dirB s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s14} :
       DerivesS W Δ (.vtype .io (.neutral h es) t) s1 →
       DerivesS W Δ (.whnf t P) s2 →
       IsPi P →
       DerivesS W Δ (.dom (.lam d σ b) dl) s3 →
       DerivesS W Δ (.dom P dt) s4 →
-      DerivesS W Δ (.conv dl dt) s5 →
+      (dirD = true → DerivesS W Δ (.conv dl dt) s5) →
+      (dirD = false → DerivesS W Δ (.conv dt dl) s6) →
       σ.Below k →
       (CVal.neutral h es).Below k →
       P.Below k →
       dl.Below k →
       dt.Below k →
-      DerivesS W Δ (.apply (.lam d σ b) (.rigidVar k dl) bl) s6 →
-      DerivesS W Δ (.apply (.neutral h es) (.rigidVar k dl) bo) s7 →
-      DerivesS W (Δ.rescope ps sc) (.infer .full (σ.push (.rigidVar k dl)) b tl) s8 →
-      DerivesS W (Δ.rescope ps sc) (.vtype .full bo tb) s9 →
-      DerivesS W Δ (.conv tl tb) s10 →
-      DerivesS W Δ (.conv bl bo) s11 →
-      DerivesS W Δ (.conv (.neutral h es) (.lam d σ b)) (s1 + s2 + s3 + s4 + s5 + s6 + s7 + s8 + s9 + s10 + s11 + 1)
+      DerivesS W Δ (.apply (.lam d σ b) (.rigidVar k dl) bl) s7 →
+      DerivesS W Δ (.apply (.neutral h es) (.rigidVar k dl) bo) s8 →
+      DerivesS W (Δ.rescope ps sc) (.infer .full (σ.push (.rigidVar k dl)) b tl) s9 →
+      DerivesS W (Δ.rescope ps sc) (.vtype .full bo tb) s10 →
+      (dirT = true → DerivesS W Δ (.conv tl tb) s11) →
+      (dirT = false → DerivesS W Δ (.conv tb tl) s12) →
+      (dirB = true → DerivesS W Δ (.conv bl bo) s13) →
+      (dirB = false → DerivesS W Δ (.conv bo bl) s14) →
+      DerivesS W Δ (.conv (.neutral h es) (.lam d σ b)) (s1 + s2 + s3 + s4 + s5 + s6 + s7 + s8 + s9 + s10 + s11 + s12 + s13 + s14 + 1)
   | convNatL {Δ k c h es s1} :
       NatCtor W k c →
       DerivesS W Δ (.conv c (.neutral h es)) s1 →
@@ -522,7 +534,7 @@ inductive DerivesS (W : World) : Ctx → Form → Nat → Prop
       (dir = true → DerivesS W Δ (.conv (.neutral (.const i is .Inductive) tes) ty) s4) →
       (dir = false → DerivesS W Δ (.conv ty (.neutral (.const i is .Inductive) tes)) s5) →
       DerivesS W Δ (.conv x y) (s1 + s2 + s3 + s4 + s5 + 1)
-  | etaConv {Δ x c cus yes yargs cd induct params fields tx ty s1 s2 s3 s4} :
+  | etaConv {Δ x c cus yes yargs cd induct params fields tx ty dir s1 s2 s3 s4 s5} :
       ¬ IsTypeV x →
       appArgs yes = some yargs →
       W.decl c = some cd →
@@ -531,16 +543,18 @@ inductive DerivesS (W : World) : Ctx → Form → Nat → Prop
       yargs.length = params.val + fields.val →
       DerivesS W Δ (.vtype .io x tx) s1 →
       DerivesS W Δ (.vtype .io (.neutral (.const c cus .Constructor) yes) ty) s2 →
-      DerivesS W Δ (.conv tx ty) s3 →
-      DerivesS W Δ (.etaConvFields x induct 0 (yargs.drop params.val)) s4 →
-      DerivesS W Δ (.etaConv x (.neutral (.const c cus .Constructor) yes)) (s1 + s2 + s3 + s4 + 1)
+      (dir = true → DerivesS W Δ (.conv tx ty) s3) →
+      (dir = false → DerivesS W Δ (.conv ty tx) s4) →
+      DerivesS W Δ (.etaConvFields x induct 0 (yargs.drop params.val)) s5 →
+      DerivesS W Δ (.etaConv x (.neutral (.const c cus .Constructor) yes)) (s1 + s2 + s3 + s4 + s5 + 1)
   | etaConvNil {Δ x induct f} :
       DerivesS W Δ (.etaConvFields x induct f []) (1)
-  | etaConvCons {Δ x induct f a args p s1 s2 s3} :
+  | etaConvCons {Δ x induct f a args p dir s1 s2 s3 s4} :
       DerivesS W Δ (.project x induct f p) s1 →
-      DerivesS W Δ (.conv p a) s2 →
-      DerivesS W Δ (.etaConvFields x induct (f + 1) args) s3 →
-      DerivesS W Δ (.etaConvFields x induct f (a :: args)) (s1 + s2 + s3 + 1)
+      (dir = true → DerivesS W Δ (.conv p a) s2) →
+      (dir = false → DerivesS W Δ (.conv a p) s3) →
+      DerivesS W Δ (.etaConvFields x induct (f + 1) args) s4 →
+      DerivesS W Δ (.etaConvFields x induct f (a :: args)) (s1 + s2 + s3 + s4 + 1)
   | congConv {Δ x y s1} :
       DerivesS W Δ (.conv x y) s1 →
       DerivesS W Δ (.cong x y) (s1 + 1)
@@ -551,30 +565,34 @@ inductive DerivesS (W : World) : Ctx → Form → Nat → Prop
       SameHead hx hy →
       DerivesS W Δ (.congElims ex ey) s1 →
       DerivesS W Δ (.cong (.neutral hx ex) (.neutral hy ey)) (s1 + 1)
-  | congLam {Δ d1 σ1 b1 d2 σ2 b2 dx dy k bx by' s1 s2 s3 s4 s5 s6} :
+  | congLam {Δ d1 σ1 b1 d2 σ2 b2 dx dy k bx by' dirD dirB s1 s2 s3 s4 s5 s6 s7 s8} :
       DerivesS W Δ (.dom (.lam d1 σ1 b1) dx) s1 →
       DerivesS W Δ (.dom (.lam d2 σ2 b2) dy) s2 →
-      DerivesS W Δ (.cong dx dy) s3 →
+      (dirD = true → DerivesS W Δ (.cong dx dy) s3) →
+      (dirD = false → DerivesS W Δ (.cong dy dx) s4) →
       σ1.Below k →
       σ2.Below k →
       dx.Below k →
       dy.Below k →
-      DerivesS W Δ (.apply (.lam d1 σ1 b1) (.rigidVar k dx) bx) s4 →
-      DerivesS W Δ (.apply (.lam d2 σ2 b2) (.rigidVar k dx) by') s5 →
-      DerivesS W Δ (.cong bx by') s6 →
-      DerivesS W Δ (.cong (.lam d1 σ1 b1) (.lam d2 σ2 b2)) (s1 + s2 + s3 + s4 + s5 + s6 + 1)
-  | congPi {Δ d1 σ1 b1 d2 σ2 b2 dx dy k bx by' s1 s2 s3 s4 s5 s6} :
+      DerivesS W Δ (.apply (.lam d1 σ1 b1) (.rigidVar k dx) bx) s5 →
+      DerivesS W Δ (.apply (.lam d2 σ2 b2) (.rigidVar k dx) by') s6 →
+      (dirB = true → DerivesS W Δ (.cong bx by') s7) →
+      (dirB = false → DerivesS W Δ (.cong by' bx) s8) →
+      DerivesS W Δ (.cong (.lam d1 σ1 b1) (.lam d2 σ2 b2)) (s1 + s2 + s3 + s4 + s5 + s6 + s7 + s8 + 1)
+  | congPi {Δ d1 σ1 b1 d2 σ2 b2 dx dy k bx by' dirD dirB s1 s2 s3 s4 s5 s6 s7 s8} :
       DerivesS W Δ (.dom (.pi d1 σ1 b1) dx) s1 →
       DerivesS W Δ (.dom (.pi d2 σ2 b2) dy) s2 →
-      DerivesS W Δ (.cong dx dy) s3 →
+      (dirD = true → DerivesS W Δ (.cong dx dy) s3) →
+      (dirD = false → DerivesS W Δ (.cong dy dx) s4) →
       σ1.Below k →
       σ2.Below k →
       dx.Below k →
       dy.Below k →
-      DerivesS W Δ (.inst (.pi d1 σ1 b1) (.rigidVar k dx) bx) s4 →
-      DerivesS W Δ (.inst (.pi d2 σ2 b2) (.rigidVar k dx) by') s5 →
-      DerivesS W Δ (.cong bx by') s6 →
-      DerivesS W Δ (.cong (.pi d1 σ1 b1) (.pi d2 σ2 b2)) (s1 + s2 + s3 + s4 + s5 + s6 + 1)
+      DerivesS W Δ (.inst (.pi d1 σ1 b1) (.rigidVar k dx) bx) s5 →
+      DerivesS W Δ (.inst (.pi d2 σ2 b2) (.rigidVar k dx) by') s6 →
+      (dirB = true → DerivesS W Δ (.cong bx by') s7) →
+      (dirB = false → DerivesS W Δ (.cong by' bx) s8) →
+      DerivesS W Δ (.cong (.pi d1 σ1 b1) (.pi d2 σ2 b2)) (s1 + s2 + s3 + s4 + s5 + s6 + s7 + s8 + 1)
   | congElimsNil {Δ} :
       DerivesS W Δ (.congElims [] []) (1)
   | congElimsApp {Δ a b xs ys dir s1 s2 s3} :
@@ -972,7 +990,7 @@ theorem DerivesS.derives {W : World} {Δ f s} (h : DerivesS W Δ f s) : Derives 
   | strCons h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 ih0 ih7 ih8 ih9 ih10 ih11 => exact .strCons ih0 h1 h2 h3 h4 h5 h6 ih7 ih8 ih9 ih10 ih11
   | strCtor h0 h1 h2 h3 h4 ih1 ih4 => exact .strCtor h0 ih1 h2 h3 ih4
   | stringIO h0 h1 => exact .stringIO h0 h1
-  | stringFull h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 ih3 ih6 ih7 ih8 => exact .stringFull h0 h1 h2 ih3 h4 h5 ih6 ih7 ih8 h9
+  | stringFull h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 ih3 ih6 ih7 ih8 ih9 => exact .stringFull h0 h1 h2 ih3 h4 h5 ih6 ih7 ih8 ih9 h10
   | asLit h0 ih0 => exact .asLit ih0
   | asZero h0 h1 ih0 => exact .asZero ih0 h1
   | asSucc h0 h1 h2 ih0 ih2 => exact .asSucc ih0 h1 ih2
@@ -996,7 +1014,7 @@ theorem DerivesS.derives {W : World} {Δ f s} (h : DerivesS W Δ f s) : Derives 
   | quotNoLevel  => exact .quotNoLevel 
   | quotPositive h0 => exact .quotPositive h0
   | quotFamily h0 h1 h2 ih0 ih1 ih2 => exact .quotFamily ih0 ih1 ih2
-  | kCtor h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 ih0 ih1 ih9 ih10 ih11 => exact .kCtor ih0 ih1 h2 h3 h4 h5 h6 h7 h8 ih9 ih10 ih11
+  | kCtor h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 ih0 ih1 ih9 ih10 ih11 ih12 => exact .kCtor ih0 ih1 h2 h3 h4 h5 h6 h7 h8 ih9 ih10 ih11 ih12
   | structEta h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 ih2 ih3 ih5 ih13 ih14 => exact .structEta h0 h1 ih2 ih3 h4 ih5 h6 h7 h8 h9 h10 h11 h12 ih13 ih14
   | etaNotProp h0 ih0 => exact .etaNotProp ih0
   | etaProofOnly h0 h1 ih0 ih1 => exact .etaProofOnly ih0 ih1
@@ -1010,13 +1028,13 @@ theorem DerivesS.derives {W : World} {Δ f s} (h : DerivesS W Δ f s) : Derives 
   | majorPremise h0 h1 h2 h3 h4 ih0 ih1 ih2 ih4 => exact .majorPremise ih0 ih1 ih2 h3 ih4
   | sameFamily h0 h1 h2 h3 h4 h5 ih0 ih1 ih5 => exact .sameFamily ih0 ih1 h2 h3 h4 ih5
   | convArgsNil  => exact .convArgsNil 
-  | convArgsCons h0 h1 ih0 ih1 => exact .convArgsCons ih0 ih1
+  | convArgsCons h0 h1 h2 ih0 ih1 ih2 => exact .convArgsCons ih0 ih1 ih2
   | convRefl  => exact .convRefl 
   | convClosure h0 => exact .convClosure h0
   | convStr h0 h1 => exact .convStr h0 h1
-  | convLam h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 ih0 ih1 ih2 ih7 ih8 ih9 ih10 => exact .convLam ih0 ih1 ih2 h3 h4 h5 h6 ih7 ih8 ih9 ih10
+  | convLam h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 ih0 ih1 ih2 ih3 ih8 ih9 ih10 ih11 ih12 => exact .convLam ih0 ih1 ih2 ih3 h4 h5 h6 h7 ih8 ih9 ih10 ih11 ih12
   | bodiesLam h0 h1 => exact .bodiesLam h0 h1
-  | bodiesTyped h0 h1 h2 ih0 ih1 ih2 => exact .bodiesTyped ih0 ih1 ih2
+  | bodiesTyped h0 h1 h2 h3 ih0 ih1 ih2 ih3 => exact .bodiesTyped ih0 ih1 ih2 ih3
   | convPi h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 ih2 ih3 ih4 ih5 ih10 ih11 ih12 ih13 => exact .convPi h0 h1 ih2 ih3 ih4 ih5 h6 h7 h8 h9 ih10 ih11 ih12 ih13
   | convNatSucc h0 h1 h2 ih2 => exact .convNatSucc h0 h1 ih2
   | convNatZero h0 h1 => exact .convNatZero h0 h1
@@ -1025,8 +1043,8 @@ theorem DerivesS.derives {W : World} {Δ f s} (h : DerivesS W Δ f s) : Derives 
   | convStepR h0 h1 ih0 ih1 => exact .convStepR ih0 ih1
   | convCong h0 ih0 => exact .convCong ih0
   | convProof h0 h1 h2 h3 h4 h5 h6 ih2 ih3 ih4 ih5 ih6 => exact .convProof h0 h1 ih2 ih3 ih4 ih5 ih6
-  | convEta h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 ih0 ih1 ih3 ih4 ih5 ih11 ih12 ih13 ih14 ih15 ih16 => exact .convEta ih0 ih1 h2 ih3 ih4 ih5 h6 h7 h8 h9 h10 ih11 ih12 ih13 ih14 ih15 ih16
-  | convEtaR h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 ih0 ih1 ih3 ih4 ih5 ih11 ih12 ih13 ih14 ih15 ih16 => exact .convEtaR ih0 ih1 h2 ih3 ih4 ih5 h6 h7 h8 h9 h10 ih11 ih12 ih13 ih14 ih15 ih16
+  | convEta h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 h17 h18 h19 ih0 ih1 ih3 ih4 ih5 ih6 ih12 ih13 ih14 ih15 ih16 ih17 ih18 ih19 => exact .convEta ih0 ih1 h2 ih3 ih4 ih5 ih6 h7 h8 h9 h10 h11 ih12 ih13 ih14 ih15 ih16 ih17 ih18 ih19
+  | convEtaR h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 h17 h18 h19 ih0 ih1 ih3 ih4 ih5 ih6 ih12 ih13 ih14 ih15 ih16 ih17 ih18 ih19 => exact .convEtaR ih0 ih1 h2 ih3 ih4 ih5 ih6 h7 h8 h9 h10 h11 ih12 ih13 ih14 ih15 ih16 ih17 ih18 ih19
   | convNatL h0 h1 ih1 => exact .convNatL h0 ih1
   | convNatR h0 h1 ih1 => exact .convNatR h0 ih1
   | convStrL h0 h1 h2 ih0 ih1 ih2 => exact .convStrL ih0 ih1 ih2
@@ -1034,14 +1052,14 @@ theorem DerivesS.derives {W : World} {Δ f s} (h : DerivesS W Δ f s) : Derives 
   | convStructEta h0 ih0 => exact .convStructEta ih0
   | convStructEtaR h0 ih0 => exact .convStructEtaR ih0
   | convUnit h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 ih2 ih3 ih10 ih11 ih12 => exact .convUnit h0 h1 ih2 ih3 h4 h5 h6 h7 h8 h9 ih10 ih11 ih12
-  | etaConv h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 ih6 ih7 ih8 ih9 => exact .etaConv h0 h1 h2 h3 h4 h5 ih6 ih7 ih8 ih9
+  | etaConv h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 ih6 ih7 ih8 ih9 ih10 => exact .etaConv h0 h1 h2 h3 h4 h5 ih6 ih7 ih8 ih9 ih10
   | etaConvNil  => exact .etaConvNil 
-  | etaConvCons h0 h1 h2 ih0 ih1 ih2 => exact .etaConvCons ih0 ih1 ih2
+  | etaConvCons h0 h1 h2 h3 ih0 ih1 ih2 ih3 => exact .etaConvCons ih0 ih1 ih2 ih3
   | congConv h0 ih0 => exact .congConv ih0
   | congClosure h0 => exact .congClosure h0
   | congNeutral h0 h1 ih1 => exact .congNeutral h0 ih1
-  | congLam h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 ih0 ih1 ih2 ih7 ih8 ih9 => exact .congLam ih0 ih1 ih2 h3 h4 h5 h6 ih7 ih8 ih9
-  | congPi h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 ih0 ih1 ih2 ih7 ih8 ih9 => exact .congPi ih0 ih1 ih2 h3 h4 h5 h6 ih7 ih8 ih9
+  | congLam h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 ih0 ih1 ih2 ih3 ih8 ih9 ih10 ih11 => exact .congLam ih0 ih1 ih2 ih3 h4 h5 h6 h7 ih8 ih9 ih10 ih11
+  | congPi h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 ih0 ih1 ih2 ih3 ih8 ih9 ih10 ih11 => exact .congPi ih0 ih1 ih2 ih3 h4 h5 h6 h7 ih8 ih9 ih10 ih11
   | congElimsNil  => exact .congElimsNil 
   | congElimsApp h0 h1 h2 ih0 ih1 ih2 => exact .congElimsApp ih0 ih1 ih2
   | congElimsProj h0 ih0 => exact .congElimsProj ih0
@@ -1197,12 +1215,13 @@ theorem Derives.sized {W : World} {Δ f} (h : Derives W Δ f) : ∃ s, DerivesS 
     exact ⟨_, .strCtor h0 ih1 h2 h3 ih4⟩
   | stringIO h0 h1 =>
     exact ⟨_, .stringIO h0 h1⟩
-  | stringFull h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 ih3 ih6 ih7 ih8 =>
+  | stringFull h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 ih3 ih6 ih7 ih8 ih9 =>
     obtain ⟨_, ih3⟩ := ih3
     obtain ⟨_, ih6⟩ := ih6
     obtain ⟨_, ih7⟩ := ih7
-    obtain ⟨_, ih8⟩ := ih8
-    exact ⟨_, .stringFull h0 h1 h2 ih3 h4 h5 ih6 ih7 ih8 h9⟩
+    obtain ⟨_, ih8⟩ := cond_sized ih8
+    obtain ⟨_, ih9⟩ := cond_sized ih9
+    exact ⟨_, .stringFull h0 h1 h2 ih3 h4 h5 ih6 ih7 ih8 ih9 h10⟩
   | asLit h0 ih0 =>
     obtain ⟨_, ih0⟩ := ih0
     exact ⟨_, .asLit ih0⟩
@@ -1289,13 +1308,14 @@ theorem Derives.sized {W : World} {Δ f} (h : Derives W Δ f) : ∃ s, DerivesS 
     obtain ⟨_, ih1⟩ := ih1
     obtain ⟨_, ih2⟩ := ih2
     exact ⟨_, .quotFamily ih0 ih1 ih2⟩
-  | kCtor h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 ih0 ih1 ih9 ih10 ih11 =>
+  | kCtor h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 ih0 ih1 ih9 ih10 ih11 ih12 =>
     obtain ⟨_, ih0⟩ := ih0
     obtain ⟨_, ih1⟩ := ih1
     obtain ⟨_, ih9⟩ := ih9
     obtain ⟨_, ih10⟩ := ih10
-    obtain ⟨_, ih11⟩ := ih11
-    exact ⟨_, .kCtor ih0 ih1 h2 h3 h4 h5 h6 h7 h8 ih9 ih10 ih11⟩
+    obtain ⟨_, ih11⟩ := cond_sized ih11
+    obtain ⟨_, ih12⟩ := cond_sized ih12
+    exact ⟨_, .kCtor ih0 ih1 h2 h3 h4 h5 h6 h7 h8 ih9 ih10 ih11 ih12⟩
   | structEta h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 ih2 ih3 ih5 ih13 ih14 =>
     obtain ⟨_, ih2⟩ := ih2
     obtain ⟨_, ih3⟩ := ih3
@@ -1352,32 +1372,36 @@ theorem Derives.sized {W : World} {Δ f} (h : Derives W Δ f) : ∃ s, DerivesS 
     exact ⟨_, .sameFamily ih0 ih1 h2 h3 h4 ih5⟩
   | convArgsNil  =>
     exact ⟨_, .convArgsNil ⟩
-  | convArgsCons h0 h1 ih0 ih1 =>
-    obtain ⟨_, ih0⟩ := ih0
-    obtain ⟨_, ih1⟩ := ih1
-    exact ⟨_, .convArgsCons ih0 ih1⟩
+  | convArgsCons h0 h1 h2 ih0 ih1 ih2 =>
+    obtain ⟨_, ih0⟩ := cond_sized ih0
+    obtain ⟨_, ih1⟩ := cond_sized ih1
+    obtain ⟨_, ih2⟩ := ih2
+    exact ⟨_, .convArgsCons ih0 ih1 ih2⟩
   | convRefl  =>
     exact ⟨_, .convRefl ⟩
   | convClosure h0 =>
     exact ⟨_, .convClosure h0⟩
   | convStr h0 h1 =>
     exact ⟨_, .convStr h0 h1⟩
-  | convLam h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 ih0 ih1 ih2 ih7 ih8 ih9 ih10 =>
+  | convLam h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 ih0 ih1 ih2 ih3 ih8 ih9 ih10 ih11 ih12 =>
     obtain ⟨_, ih0⟩ := ih0
     obtain ⟨_, ih1⟩ := ih1
-    obtain ⟨_, ih2⟩ := ih2
-    obtain ⟨_, ih7⟩ := ih7
+    obtain ⟨_, ih2⟩ := cond_sized ih2
+    obtain ⟨_, ih3⟩ := cond_sized ih3
     obtain ⟨_, ih8⟩ := ih8
     obtain ⟨_, ih9⟩ := ih9
     obtain ⟨_, ih10⟩ := ih10
-    exact ⟨_, .convLam ih0 ih1 ih2 h3 h4 h5 h6 ih7 ih8 ih9 ih10⟩
+    obtain ⟨_, ih11⟩ := cond_sized ih11
+    obtain ⟨_, ih12⟩ := cond_sized ih12
+    exact ⟨_, .convLam ih0 ih1 ih2 ih3 h4 h5 h6 h7 ih8 ih9 ih10 ih11 ih12⟩
   | bodiesLam h0 h1 =>
     exact ⟨_, .bodiesLam h0 h1⟩
-  | bodiesTyped h0 h1 h2 ih0 ih1 ih2 =>
+  | bodiesTyped h0 h1 h2 h3 ih0 ih1 ih2 ih3 =>
     obtain ⟨_, ih0⟩ := ih0
     obtain ⟨_, ih1⟩ := ih1
-    obtain ⟨_, ih2⟩ := ih2
-    exact ⟨_, .bodiesTyped ih0 ih1 ih2⟩
+    obtain ⟨_, ih2⟩ := cond_sized ih2
+    obtain ⟨_, ih3⟩ := cond_sized ih3
+    exact ⟨_, .bodiesTyped ih0 ih1 ih2 ih3⟩
   | convPi h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 ih2 ih3 ih4 ih5 ih10 ih11 ih12 ih13 =>
     obtain ⟨_, ih2⟩ := ih2
     obtain ⟨_, ih3⟩ := ih3
@@ -1414,32 +1438,38 @@ theorem Derives.sized {W : World} {Δ f} (h : Derives W Δ f) : ∃ s, DerivesS 
     obtain ⟨_, ih5⟩ := cond_sized ih5
     obtain ⟨_, ih6⟩ := cond_sized ih6
     exact ⟨_, .convProof h0 h1 ih2 ih3 ih4 ih5 ih6⟩
-  | convEta h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 ih0 ih1 ih3 ih4 ih5 ih11 ih12 ih13 ih14 ih15 ih16 =>
+  | convEta h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 h17 h18 h19 ih0 ih1 ih3 ih4 ih5 ih6 ih12 ih13 ih14 ih15 ih16 ih17 ih18 ih19 =>
     obtain ⟨_, ih0⟩ := ih0
     obtain ⟨_, ih1⟩ := ih1
     obtain ⟨_, ih3⟩ := ih3
     obtain ⟨_, ih4⟩ := ih4
-    obtain ⟨_, ih5⟩ := ih5
-    obtain ⟨_, ih11⟩ := ih11
+    obtain ⟨_, ih5⟩ := cond_sized ih5
+    obtain ⟨_, ih6⟩ := cond_sized ih6
     obtain ⟨_, ih12⟩ := ih12
     obtain ⟨_, ih13⟩ := ih13
     obtain ⟨_, ih14⟩ := ih14
     obtain ⟨_, ih15⟩ := ih15
-    obtain ⟨_, ih16⟩ := ih16
-    exact ⟨_, .convEta ih0 ih1 h2 ih3 ih4 ih5 h6 h7 h8 h9 h10 ih11 ih12 ih13 ih14 ih15 ih16⟩
-  | convEtaR h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 ih0 ih1 ih3 ih4 ih5 ih11 ih12 ih13 ih14 ih15 ih16 =>
+    obtain ⟨_, ih16⟩ := cond_sized ih16
+    obtain ⟨_, ih17⟩ := cond_sized ih17
+    obtain ⟨_, ih18⟩ := cond_sized ih18
+    obtain ⟨_, ih19⟩ := cond_sized ih19
+    exact ⟨_, .convEta ih0 ih1 h2 ih3 ih4 ih5 ih6 h7 h8 h9 h10 h11 ih12 ih13 ih14 ih15 ih16 ih17 ih18 ih19⟩
+  | convEtaR h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 h17 h18 h19 ih0 ih1 ih3 ih4 ih5 ih6 ih12 ih13 ih14 ih15 ih16 ih17 ih18 ih19 =>
     obtain ⟨_, ih0⟩ := ih0
     obtain ⟨_, ih1⟩ := ih1
     obtain ⟨_, ih3⟩ := ih3
     obtain ⟨_, ih4⟩ := ih4
-    obtain ⟨_, ih5⟩ := ih5
-    obtain ⟨_, ih11⟩ := ih11
+    obtain ⟨_, ih5⟩ := cond_sized ih5
+    obtain ⟨_, ih6⟩ := cond_sized ih6
     obtain ⟨_, ih12⟩ := ih12
     obtain ⟨_, ih13⟩ := ih13
     obtain ⟨_, ih14⟩ := ih14
     obtain ⟨_, ih15⟩ := ih15
-    obtain ⟨_, ih16⟩ := ih16
-    exact ⟨_, .convEtaR ih0 ih1 h2 ih3 ih4 ih5 h6 h7 h8 h9 h10 ih11 ih12 ih13 ih14 ih15 ih16⟩
+    obtain ⟨_, ih16⟩ := cond_sized ih16
+    obtain ⟨_, ih17⟩ := cond_sized ih17
+    obtain ⟨_, ih18⟩ := cond_sized ih18
+    obtain ⟨_, ih19⟩ := cond_sized ih19
+    exact ⟨_, .convEtaR ih0 ih1 h2 ih3 ih4 ih5 ih6 h7 h8 h9 h10 h11 ih12 ih13 ih14 ih15 ih16 ih17 ih18 ih19⟩
   | convNatL h0 h1 ih1 =>
     obtain ⟨_, ih1⟩ := ih1
     exact ⟨_, .convNatL h0 ih1⟩
@@ -1469,19 +1499,21 @@ theorem Derives.sized {W : World} {Δ f} (h : Derives W Δ f) : ∃ s, DerivesS 
     obtain ⟨_, ih11⟩ := cond_sized ih11
     obtain ⟨_, ih12⟩ := cond_sized ih12
     exact ⟨_, .convUnit h0 h1 ih2 ih3 h4 h5 h6 h7 h8 h9 ih10 ih11 ih12⟩
-  | etaConv h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 ih6 ih7 ih8 ih9 =>
+  | etaConv h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 ih6 ih7 ih8 ih9 ih10 =>
     obtain ⟨_, ih6⟩ := ih6
     obtain ⟨_, ih7⟩ := ih7
-    obtain ⟨_, ih8⟩ := ih8
-    obtain ⟨_, ih9⟩ := ih9
-    exact ⟨_, .etaConv h0 h1 h2 h3 h4 h5 ih6 ih7 ih8 ih9⟩
+    obtain ⟨_, ih8⟩ := cond_sized ih8
+    obtain ⟨_, ih9⟩ := cond_sized ih9
+    obtain ⟨_, ih10⟩ := ih10
+    exact ⟨_, .etaConv h0 h1 h2 h3 h4 h5 ih6 ih7 ih8 ih9 ih10⟩
   | etaConvNil  =>
     exact ⟨_, .etaConvNil ⟩
-  | etaConvCons h0 h1 h2 ih0 ih1 ih2 =>
+  | etaConvCons h0 h1 h2 h3 ih0 ih1 ih2 ih3 =>
     obtain ⟨_, ih0⟩ := ih0
-    obtain ⟨_, ih1⟩ := ih1
-    obtain ⟨_, ih2⟩ := ih2
-    exact ⟨_, .etaConvCons ih0 ih1 ih2⟩
+    obtain ⟨_, ih1⟩ := cond_sized ih1
+    obtain ⟨_, ih2⟩ := cond_sized ih2
+    obtain ⟨_, ih3⟩ := ih3
+    exact ⟨_, .etaConvCons ih0 ih1 ih2 ih3⟩
   | congConv h0 ih0 =>
     obtain ⟨_, ih0⟩ := ih0
     exact ⟨_, .congConv ih0⟩
@@ -1490,22 +1522,26 @@ theorem Derives.sized {W : World} {Δ f} (h : Derives W Δ f) : ∃ s, DerivesS 
   | congNeutral h0 h1 ih1 =>
     obtain ⟨_, ih1⟩ := ih1
     exact ⟨_, .congNeutral h0 ih1⟩
-  | congLam h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 ih0 ih1 ih2 ih7 ih8 ih9 =>
+  | congLam h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 ih0 ih1 ih2 ih3 ih8 ih9 ih10 ih11 =>
     obtain ⟨_, ih0⟩ := ih0
     obtain ⟨_, ih1⟩ := ih1
-    obtain ⟨_, ih2⟩ := ih2
-    obtain ⟨_, ih7⟩ := ih7
+    obtain ⟨_, ih2⟩ := cond_sized ih2
+    obtain ⟨_, ih3⟩ := cond_sized ih3
     obtain ⟨_, ih8⟩ := ih8
     obtain ⟨_, ih9⟩ := ih9
-    exact ⟨_, .congLam ih0 ih1 ih2 h3 h4 h5 h6 ih7 ih8 ih9⟩
-  | congPi h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 ih0 ih1 ih2 ih7 ih8 ih9 =>
+    obtain ⟨_, ih10⟩ := cond_sized ih10
+    obtain ⟨_, ih11⟩ := cond_sized ih11
+    exact ⟨_, .congLam ih0 ih1 ih2 ih3 h4 h5 h6 h7 ih8 ih9 ih10 ih11⟩
+  | congPi h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 ih0 ih1 ih2 ih3 ih8 ih9 ih10 ih11 =>
     obtain ⟨_, ih0⟩ := ih0
     obtain ⟨_, ih1⟩ := ih1
-    obtain ⟨_, ih2⟩ := ih2
-    obtain ⟨_, ih7⟩ := ih7
+    obtain ⟨_, ih2⟩ := cond_sized ih2
+    obtain ⟨_, ih3⟩ := cond_sized ih3
     obtain ⟨_, ih8⟩ := ih8
     obtain ⟨_, ih9⟩ := ih9
-    exact ⟨_, .congPi ih0 ih1 ih2 h3 h4 h5 h6 ih7 ih8 ih9⟩
+    obtain ⟨_, ih10⟩ := cond_sized ih10
+    obtain ⟨_, ih11⟩ := cond_sized ih11
+    exact ⟨_, .congPi ih0 ih1 ih2 ih3 h4 h5 h6 h7 ih8 ih9 ih10 ih11⟩
   | congElimsNil  =>
     exact ⟨_, .congElimsNil ⟩
   | congElimsApp h0 h1 h2 ih0 ih1 ih2 =>
