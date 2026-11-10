@@ -25,7 +25,7 @@ theorem withoutMetadata_reading (terms : term.Terms) (environment : env.Environm
 
 /-- Metadata is independent of the logical world's reduction and typing relations. -/
 theorem worldWithoutMetadata_extends (W : World) : WorldExtends W (worldWithoutMetadata W) :=
-  ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, rfl, rfl, fun _ h => h⟩
+  ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, rfl, fun _ _ => rfl, fun _ h => h⟩
 
 /-- Installed declaration matching imposes no invariant on the metadata arena. -/
 theorem worldMatches_withoutMetadata {W names engine}

@@ -248,9 +248,16 @@ theorem no_conv : ∀ s, (∀ Δ x y, DerivesS world Δ (.conv x y) s → Bad x 
         · simp [P] at h
         · simp only [P, Q, CVal.pi.injEq] at h₁ h₂
           exact absurd (h₁.1.trans h₂.1.symm) (by decide)
-      | congPi hdx hdy hc =>
-        rw [dom_P hdx, dom_Q hdy] at hc
-        exact (ih _ (by omega)).2 _ _ _ hc (Or.inr (Or.inr ⟨_, _, rfl, rfl, sorts_ne⟩))
+      | @congPi _ _ _ _ _ _ _ _ _ _ _ _ dir _ _ _ _ _ _ _ _ _ hdx hdy hc hc' =>
+        cases dir with
+        | true =>
+          have comparison := hc rfl
+          rw [dom_P hdx, dom_Q hdy] at comparison
+          exact (ih _ (by omega)).2 _ _ _ comparison (Or.inr (Or.inr ⟨_, _, rfl, rfl, sorts_ne⟩))
+        | false =>
+          have comparison := hc' rfl
+          rw [dom_P hdx, dom_Q hdy] at comparison
+          exact (ih _ (by omega)).2 _ _ _ comparison (Or.inr (Or.inr ⟨_, _, rfl, rfl, sorts_ne.symm⟩))
     · cases h with
       | congConv hc => exact (ih _ (by omega)).1 _ _ _ hc (Or.inr (Or.inl ⟨rfl, rfl⟩))
       | congClosure hs =>
@@ -259,9 +266,16 @@ theorem no_conv : ∀ s, (∀ Δ x y, DerivesS world Δ (.conv x y) s → Bad x 
         · simp [Q] at h
         · simp only [P, Q, CVal.pi.injEq] at h₁ h₂
           exact absurd (h₁.1.trans h₂.1.symm) (by decide)
-      | congPi hdx hdy hc =>
-        rw [dom_Q hdx, dom_P hdy] at hc
-        exact (ih _ (by omega)).2 _ _ _ hc (Or.inr (Or.inr ⟨_, _, rfl, rfl, sorts_ne.symm⟩))
+      | @congPi _ _ _ _ _ _ _ _ _ _ _ _ dir _ _ _ _ _ _ _ _ _ hdx hdy hc hc' =>
+        cases dir with
+        | true =>
+          have comparison := hc rfl
+          rw [dom_Q hdx, dom_P hdy] at comparison
+          exact (ih _ (by omega)).2 _ _ _ comparison (Or.inr (Or.inr ⟨_, _, rfl, rfl, sorts_ne.symm⟩))
+        | false =>
+          have comparison := hc' rfl
+          rw [dom_Q hdx, dom_P hdy] at comparison
+          exact (ih _ (by omega)).2 _ _ _ comparison (Or.inr (Or.inr ⟨_, _, rfl, rfl, sorts_ne⟩))
     · cases h with
       | congConv hc => exact (ih _ (by omega)).1 _ _ _ hc (Or.inr (Or.inr ⟨_, _, rfl, rfl, huv⟩))
       | congClosure hs =>

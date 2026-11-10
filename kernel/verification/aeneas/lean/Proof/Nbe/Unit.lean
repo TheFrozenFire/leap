@@ -129,13 +129,13 @@ theorem conv_unit_body (W : World) (names : verified_arena.Arena env.NameKey)
           have huP2 := huP.trans huT
           have hfalse : ∀ out, ok (core.result.Result.Ok false, en2) = ok out →
               EnginePost W names G Δ self out (fun Δ' G' _ r => r = true →
-                AtOrigin G' (G.pairOrigin x y) Δ' fun Δ'' => ConvD W Δ'' a b) := by
+                AtOrigin G' (G.pairOrigin x y) Δ' fun Δ'' => ConvD W Δ'' a b ∨ ConvD W Δ'' b a) := by
             intro out heq
             cases Result.ok_injective heq
             exact ⟨G2, Δ2, hg02, hf02, hi2, hs02, fun _ hr ht => by cases hr; cases ht⟩
           have herr : ∀ err out, ok (core.result.Result.Err err, en2) = ok out →
               EnginePost W names G Δ self out (fun Δ' G' _ r => r = true →
-                AtOrigin G' (G.pairOrigin x y) Δ' fun Δ'' => ConvD W Δ'' a b) := by
+                AtOrigin G' (G.pairOrigin x y) Δ' fun Δ'' => ConvD W Δ'' a b ∨ ConvD W Δ'' b a) := by
             intro err out heq
             cases Result.ok_injective heq
             exact ⟨G2, Δ2, hg02, hf02, hi2, hs02, fun _ hr => by cases hr⟩

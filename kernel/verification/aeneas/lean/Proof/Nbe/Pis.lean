@@ -90,8 +90,8 @@ theorem conv_pis_body (W : World) (names : verified_arena.Arena env.NameKey)
           obtain ⟨k, B, C, hfa, hfb, hfD, hfE, hiB, hiC, hcBC⟩ := hbodies Δ'' hcur ho hps hscope
           obtain ⟨dirD, hdForward, hdReverse⟩ := ConvD.oriented (hdc Δ'' hcur ho)
           obtain ⟨dirB, hbForward, hbReverse⟩ := ConvD.oriented hcBC
-          exact .convPi (dirD := dirD) (dirB := dirB) hpa hpb (hd0 Δ'' hcur ho) (he0 Δ'' hcur ho)
+          exact .inl (.convPi (dirD := dirD) (dirB := dirB) hpa hpb (hd0 Δ'' hcur ho) (he0 Δ'' hcur ho)
             hdForward hdReverse
-            hfa hfb hfD hfE hiB hiC hbForward hbReverse
+            hfa hfb hfD hfE hiB hiC hbForward hbReverse)
 
 end Kernel.Proof.Nbe
