@@ -1171,7 +1171,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       unitRoots(f).forEach(w);
       return r;
     });
-    if (random && classes.size > 0) fail(fs[0], 'Math.random is supported in modules without classes');
+
     for (const f of fs) infos.set(nameOf(f), { ...signature(f, names), random });
     if (recursive) for (let pass = 0; pass < 3; pass++) fs.forEach(f => fn(f, names, recursive, pass === 0, true));
     const parts = fs.map(f => fn(f, names, recursive));
@@ -2411,6 +2411,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       const g = uc.g;
       const gi = infos.get(g)!;
       const C = (e.expression as ts.Identifier).text;
+      if (gi.random) fail(e, `${g} draws random samples; constructions of classes whose constructors do are not supported`);
       const binds: string[] = [], callArgs: string[] = [], steps: string[] = [], dests: string[] = [], hyps: string[] = [];
       uc.args.forEach((a, i) => {
         const p = gi.params[i];
@@ -2441,6 +2442,7 @@ theorem ${env}.keepsBut {s s' : State} {owned : List Loc} {menv : EnvLoc} {realm
       const g = uc.g;
       const gi = infos.get(g)!;
       const c = classOf.get(decls.find(d => nameOf(d) === g)!)!;
+      if (gi.random) fail(e, `${g} draws random samples; calls of methods with randomness are not supported`);
       if (mode === 'obj') fail(e, 'a method returns no object');
       const rv = uc.recv ? strip(uc.recv) : undefined;
       const onThis = rv?.kind === ts.SyntaxKind.ThisKeyword;
@@ -3746,7 +3748,7 @@ outcome \`r\` says: it returns the encoding of the result${effParams.length ? ` 
 def Spec (realm : JS.State) (menv : EnvLoc) ${cLocs.map(l => `(${l} : Loc)`).join(' ')} ${pBinders} (r : ${outType}) : Prop :=
   ∀ (s : JS.State) («thisL» : Loc)${objArgs.map(sl => ` (${q(sl.v.name + 'L')} : Loc)`).join('')}, World s → World realm → Extends realm s → ${cEnv} s menv realm ${cLocs.join(' ')} →
     InstAt s realm «thisL» ${q(cls!.name + '_proto')} (${q(cls!.name + '_inst')} «this») → ${[...specHyps, ''].join(' → ')}Total (callFunction · (.object ${q(name + '_fn')}) (.object «thisL») [${args.join(', ')}])
-      (CallPost s realm ${ownedList} («thisL» :: ${objArgs.map(sl => `${q(sl.v.name + 'L')} :: `).join('')}(SVal.inst (${q(cls!.name + '_inst')} «this»)).frozen s «thisL») ${retPred} False s.host) s`);
+      (CallPost s realm ${ownedList} («thisL» :: ${objArgs.map(sl => `${q(sl.v.name + 'L')} :: `).join('')}(SVal.inst (${q(cls!.name + '_inst')} «this»)).frozen s «thisL») ${retPred} False ${info.random ? '(r.2.host s.host)' : 's.host'}) s`);
     const ctorLocs = cls ? [q(cls.name + '_ctor'), q(cls.name + '_cenv'), ...initLocs(cls).map(q), ...cLocs] : [];
     if (ctorAsg) lines.push(`\n/-- \`new ${cls!.name}(...)\`, from a world that extends the realm with the class's constructor and environment, returns a new instance whose fields are the model's \`r\`. -/
 def Spec (realm : JS.State) ${ctorLocs.map(l => `(${l} : Loc)`).join(' ')} ${pBinders} (r : ${q(cls!.name)}) : Prop :=
@@ -3793,7 +3795,7 @@ def initSteps : List (State → Option State) :=
 
 theorem initSteps_ok : InitSteps [(${scopeLit(cps)} : Scope Var)] (fun (s : State) => ${q(cls!.name + '_inst')} s.«this») 0
     [${ctorAsg.inits.map(i => `(${str(i.fl.name)}, ${i.sval})`).join(', ')}] initSteps :=
-  ⟨${[...iproofs, 'trivial'].join(',\n   ')}⟩
+  ${iproofs.reduceRight((acc, t) => `⟨${t},\n   ${acc}⟩`, 'trivial')}
 
 /-- The field assignments of the constructor's body with the steps of its model. -/
 def fieldSteps : List (String × Expr × (State → Option State)) :=
@@ -3992,7 +3994,7 @@ refine link_method (σ := ${q(name)}.State) (ρ := ${q(name)}.R) (L := (fun (v :
     ${overParams('hsl', 'rfl')}
     (fun _ h => h)
     ${params.some(sl => sl.v.name !== 'this') ? `(by intro m hm sl hsl ho hw; simp only [List.mem_cons, List.not_mem_nil, or_false] at hsl; rcases hsl with ${params.filter(sl => sl.v.name !== 'this').map(() => 'rfl').join(' | ')} <;> first | (cases ho; done) | (simp at hw; done))` : '(by intro m hm sl hsl; simp at hsl)'}
-    (HostRep.keep s)
+    ${info.random ? '(HostRep.init hro hrc)' : '(HostRep.keep s)'}
     (${q(name)}.body_sim _ henv ⟨rfl, ⟨_, rfl, by simp [fnCtxR]⟩, rfl⟩ rfl rfl rfl rfl) hm ?_ ?_ ?_
 · intro x s' hout L sc st' w hpre hr hrel
   cases hout
@@ -4011,12 +4013,13 @@ obtain ⟨s', hm', hr'⟩ := runModel_ctorModel (ρ := ${q(name)}.R) (s₀ := ($
   (fs := ${q(name)}.initSteps${cls!.ctor ? ` ++ ${q(name)}.fieldSteps.map fun (p : String × Expr × (${q(name)}.State → Option ${q(name)}.State)) => p.2.2` : ''})
   (onRet := fun r _ => some r) (g := fun (s : ${q(name)}.State) => s.«this») hm
 refine Total.mono ${cls!.ctor ? `(construct_inits (σ := ${q(name)}.State) (ρ := ${q(name)}.R)
+    (ks := [${cls!.fields.map(fl => str(fl.name)).join(', ')}])
     (params := (${scopeLit(params)} : Scope ${q(name)}.Var)) (isteps := ${q(name)}.initSteps) (rest := ${q(name)}.fieldSteps)
-    hw hrw hx hctor ${closedInits} (by rw [${q(name)}.fn_eq]; rfl) (by simp only [List.map_cons, List.map_nil, List.cons_append, List.nil_append, ${q(name)}.fieldSteps]; decide) (by decide) (by decide) (fun _ => 0) (${init} : ${q(name)}.State)
+    hw hrw hx hctor ${closedInits} (by rw [${q(name)}.fn_eq]; rfl) rfl (by decide) (by decide) (by decide) (fun _ => 0) (${init} : ${q(name)}.State)
     ${q(name)}.scalars (${q(name)}.oks ${pNames}${params.filter(sl => sl.v.ty.k === 'int').map(sl => ' ' + q('h' + sl.v.name)).join('')}) (fun _ => rfl)
     (fun (s : ${q(name)}.State) => ${q(cls!.name + '_inst')} s.«this») (fun _ => rfl) ${q(name)}.initSteps_ok (fun _ => ${q(name)}.steps henv) (by rw [hm']; nofun))` :
-  `(construct_default (σ := ${q(name)}.State) (ρ := ${q(name)}.R) (isteps := ${q(name)}.initSteps)
-    hw hx hctor ${closedInits} (by simp only [List.map_cons, List.map_nil]; decide) (${init} : ${q(name)}.State)
+  `(construct_default (σ := ${q(name)}.State) (ρ := ${q(name)}.R) (ks := [${cls!.fields.map(fl => str(fl.name)).join(', ')}]) (isteps := ${q(name)}.initSteps)
+    hw hx hctor ${closedInits} rfl (by decide) (${init} : ${q(name)}.State)
     (fun (s : ${q(name)}.State) => ${q(cls!.name + '_inst')} s.«this») (fun _ => rfl) ${q(name)}.initSteps_ok (by rw [hm']; nofun))`}
   (fun v st' ⟨s'', hm'', hv, hinst, hfl, hz, hw', hx', hh'⟩ => by
     rw [hm'] at hm''; cases hm''; rw [hr'] at hinst hfl hz

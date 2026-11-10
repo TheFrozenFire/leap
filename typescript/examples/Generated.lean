@@ -30,6 +30,8 @@ verify_ts "generated/walker.ts"
 verify_ts "generated/conditions.ts"
 verify_ts "generated/callbacks.ts"
 verify_ts "generated/pairs.ts"
+verify_ts "generated/initializers.ts"
+verify_ts "generated/randomClass.ts"
 
 /-- The length predicates compute the parity of the length, by induction on it. -/
 theorem evenLength_oddLength (n : Nat) : ∀ xs : Array JS.Number, xs.size = n →

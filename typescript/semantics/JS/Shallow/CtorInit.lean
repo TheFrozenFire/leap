@@ -632,13 +632,14 @@ theorem construct_inits {s realm : State} {F P : Loc} {cenv : EnvLoc} {fn : Func
     (hcl : ∀ p ∈ inits, ClosedInit p.2.2.1 p.2.2.2)
     (hfn : fn = .mk none (params.map fun sl => .ident (VarNames.name sl.var)) none
       (fieldAssigns (rest.map fun p => (p.1, p.2.1))) .classConstructor)
-    (hnd : ((inits.map Prod.fst ++ rest.map Prod.fst).map fun k => PropertyKey.string (ofString k)).Nodup)
+    {ks : List String} (hks : inits.map Prod.fst ++ rest.map Prod.fst = ks)
+    (hnd : (ks.map fun k => PropertyKey.string (ofString k)).Nodup)
     (hp : ∀ sl ∈ params, sl.init = true ∧ sl.mutable = true)
     (hnames : ("arguments" :: "this" :: names [params]).Nodup)
     (L : ν → Loc) (s₀ : σ) (hsc : ∀ (s : σ) x, Live [params] x → (Vars.val s x).isObj = false)
     (hoks : ∀ sl ∈ params, (Vars.val s₀ sl.var).Ok) (hrandc : ∀ s : σ, Vars.rand s = none)
     (G : σ → List (PropertyKey × SVal))
-    (hkeys : ∀ s, (G s).map Prod.fst = (inits.map Prod.fst ++ rest.map Prod.fst).map fun k => .string (ofString k))
+    (hkeys : ∀ s, (G s).map Prod.fst = ks.map fun k => .string (ofString k))
     (histeps : InitSteps [params] G 0 (inits.map fun p => (p.1, p.2.2.2)) isteps)
     (hsteps : ∀ argsL, CtorSteps (ctorCtx s realm F cenv argsL) [params] G inits.length rest)
     (hns : ctorModel (ρ := ρ) (isteps ++ rest.map fun p => p.2.2) s₀ ≠ .stuck) :
@@ -647,6 +648,7 @@ theorem construct_inits {s realm : State} {F P : Loc} {cenv : EnvLoc} {fn : Func
         InstAt st' realm s.objs.size P (G s') ∧ (∀ m ∈ (SVal.inst (G s')).fieldLocs st' s.objs.size, s.objs.size ≤ m) ∧
         (SVal.inst (G s')).frozen st' s.objs.size = [] ∧ World st' ∧ Extends s st' ∧ st'.host = s.host,
         fun _ _ => False⟩ s := by
+  subst hks
   let ks := inits.map Prod.fst ++ rest.map Prod.fst
   let n := inits.length
   have hlenG : ∀ s, (G s).length = ks.length := fun s => by simpa [ks] using congrArg List.length (hkeys s)
@@ -762,8 +764,8 @@ theorem construct_default {s realm : State} {F P : Loc} {cenv : EnvLoc} {inits :
     {isteps : List (σ → Option σ)} {args : List Value}
     (hw : World s) (hx : Extends realm s) (hctor : CtorFieldsAt realm F P inits [] .defaultConstructor cenv)
     (hcl : ∀ p ∈ inits, ClosedInit p.2.2.1 p.2.2.2)
-    (hnd : (inits.map fun p => PropertyKey.string (ofString p.1)).Nodup) (s₀ : σ)
-    (G : σ → List (PropertyKey × SVal)) (hkeys : ∀ s, (G s).map Prod.fst = inits.map fun p => .string (ofString p.1))
+    {ks : List String} (hks : inits.map Prod.fst = ks) (hnd : (ks.map fun k => PropertyKey.string (ofString k)).Nodup)
+    (s₀ : σ) (G : σ → List (PropertyKey × SVal)) (hkeys : ∀ s, (G s).map Prod.fst = ks.map fun k => .string (ofString k))
     (histeps : InitSteps [] G 0 (inits.map fun p => (p.1, p.2.2.2)) isteps)
     (hns : ctorModel (ρ := ρ) isteps s₀ ≠ .stuck) :
     Total (construct · (.object F) args (.object F))
@@ -771,6 +773,8 @@ theorem construct_default {s realm : State} {F P : Loc} {cenv : EnvLoc} {inits :
         InstAt st' realm s.objs.size P (G s') ∧ (∀ m ∈ (SVal.inst (G s')).fieldLocs st' s.objs.size, s.objs.size ≤ m) ∧
         (SVal.inst (G s')).frozen st' s.objs.size = [] ∧ World st' ∧ Extends s st' ∧ st'.host = s.host,
         fun _ _ => False⟩ s := by
+  subst hks
+  have hnd : (inits.map fun p => PropertyKey.string (ofString p.1)).Nodup := by simpa [Function.comp_def] using hnd
   have hlenG : ∀ s, (G s).length = inits.length := fun s => by simpa using congrArg List.length (hkeys s)
   obtain ⟨s', hm, -, -, hG⟩ := initSteps_run (ρ := ρ) hlenG _ isteps 0 s₀ [] histeps (by simp)
     (by simpa using hns)
