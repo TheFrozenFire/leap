@@ -665,7 +665,7 @@ theorem quickSort_sorts {realm s : State} {menv : EnvLoc} {cpL pL qL mo xsL : Lo
     (ha : (Shape.toS xs).Holds s xsL) (hl : realm.objs.size ≤ xsL) (hok : xs.size ≤ 4294967295) :
     ∃ ys : Array JS.Number, ∃ ρ : JS.Shallow.Rand, ys.toList.Perm xs.toList ∧ (NoNaN xs → Sorted ys) ∧
       Total (callFunction · (.object qL) .undefined [.object xsL, .number (.ofInt 0), .number (.ofInt (xs.size - 1))])
-        (CallPost s realm [(xsL, .arr (ys.toList.map Enc.enc))] (fun v st' => Ret.rel s [xsL] ys v st') False
+        (CallPost s realm [(xsL, .arr (ys.toList.map Enc.enc))] [] (fun v st' => Ret.rel s [xsL] ys v st') False
           (ρ.host s.host)) s := by
   obtain ⟨r, hm, hp, he, -, hs, hsz⟩ := «QuickSort_spec» xs 0 (xs.size - 1) ⟨s.host.randomOracle, s.host.randomCursor⟩
     hok (by simp) (by omega) ⟨⟨by omega, by omega⟩, by omega⟩

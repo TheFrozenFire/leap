@@ -298,7 +298,7 @@ theorem sim_return {α : Type} [Enc α] {e : Expr} {f : σ → Option α} (he : 
 
 /-- `return x` for an object variable `x`: the object itself. -/
 theorem sim_return_obj {α : Type} [Shape α] {sl : Slot ν} (hsl : sl ∈ scs.flatten) (hinit : sl.init = true)
-    (get : σ → α) (hget : ∀ s, Vars.val s sl.var = Shape.toS (get s)) :
+    (get : σ → α) (hget : ∀ s, Vars.val s sl.var = Shape.toS (get s)) (hfv : sl.var ∉ Δ.frozenVars) :
     Sim Δ scs (.return (some (.ident (VarNames.name sl.var)))) (SM.ret (ρ := α) fun s => some (get s)) scs
       (· = scs) := by
   intro E es s σ' ⟨L, hr⟩ _
@@ -307,7 +307,7 @@ theorem sim_return_obj {α : Type} [Shape α] {sl : Slot ν} (hsl : sl ∈ scs.f
   rw [hget] at hd
   exact evalStmt_labeled (evalLabeled_return (Total.of_converges
     (evalP_converges (.ident _) (v := .object (L sl.var)) (by simpa [evalP] using hl))
-    ⟨L, scs, rfl, hr, L sl.var, rfl, hd, horig⟩))
+    ⟨L, scs, rfl, hr, L sl.var, rfl, hd, horig hfv⟩))
 
 /-- `return null` from a function returning `number | null`. -/
 theorem sim_return_null :

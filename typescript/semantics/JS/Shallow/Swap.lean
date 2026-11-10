@@ -221,8 +221,8 @@ theorem change {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es scs 
     exact h.realm.obj l hl
   have hd0' : DenseArray st (L x) vs := hd0
   have hkeep : ∀ (v : SVal) l, v.Holds st l → l ≠ L x → L x ∉ v.inner st l → L x ∉ v.fieldLocs st l →
-      v.Holds st' l ∧ v.inner st' l = v.inner st l := by
-    intro v l hv hl hn hi
+      L x ∉ v.frozen st l → v.Holds st' l ∧ v.inner st' l = v.inner st l := by
+    intro v l hv hl hn hi hz
     cases v with
     | arr ws => simp only [SVal.Holds, DenseArray] at hv ⊢; rw [hobj l (lt_of_obj? hv) hl, hint]; exact ⟨hv, rfl⟩
     | record fs => simp only [SVal.Holds] at hv ⊢; rw [hobj l (lt_of_obj? hv) hl, hint]; exact ⟨hv, rfl⟩
@@ -235,26 +235,32 @@ theorem change {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es scs 
         rw [hobj p.1 (lt_of_obj? hr) hne, hint]; exact hr
     | fn => obtain ⟨o, c, ho, hc⟩ := hv; exact ⟨⟨o, c, by rw [hobj l (lt_of_obj? ho) hl]; exact ho, hc⟩, rfl⟩
     | nest N =>
-      refine N.frame hv (fun m hm => hobj m (N.lt hv m hm) ?_) hint
-      rintro rfl
-      rcases List.mem_cons.1 hm with hm | hm
-      · exact hl hm.symm
-      · exact hn hm
+      have := N.frame hv (fun m hm => hobj m (N.lt hv m hm) (by
+        rintro rfl
+        rcases List.mem_cons.1 hm with hm | hm
+        · exact hl hm.symm
+        · rcases List.mem_append.1 hm with hm | hm
+          · exact hn hm
+          · exact hz hm)) hint
+      exact ⟨this.1, this.2.1⟩
     | inst fs =>
       refine ⟨hv.frame (ms := [L x]) (fun k hk hk' => hobj k hk (by simpa using hk')) hint (by simpa using hl)
         (fun _ e => by cases e) (fun m hm => by simp at hm; subst hm; exact hn)
-        (fun m hm => by simp at hm; subst hm; exact hi), rfl⟩
+        (fun m hm => by simp at hm; subst hm; exact hi) (fun m hm => by simp at hm; subst hm; exact hz), rfl⟩
     | _ => exact ⟨trivial, rfl⟩
   have hnin : ∀ y, Live scs y → L x ∉ (Vars.val s y).fieldLocs st (L y) := fun y hy hm' =>
     (h.inner y (.inl hy) _ hm').2.2.1 x (.inl hx) hox rfl
   have hout : ∀ y, Live scs y → (Vars.val s y).isObj = true → y ≠ x → L x ∉ (Vars.val s y).inner st (L y) := by
     intro y hy hoy hne hm
     exact ((h.nest y hy).1 _ hm).2.2 x hx hox (Ne.symm hne) (.inr hwr) |>.1 rfl
-  obtain ⟨hre, hin, hpr⟩ := h.ext_changes [x] (by simpa using ⟨hx, hwr, hox⟩) (by simp [hx'])
+  have hzx : ∀ y, LiveR Δ scs y → L x ∉ (Vars.val s y).frozen st (L y) := h.notin_frozen (.inl hx) hox (.inl hwr)
+  obtain ⟨hre, hin, hpr, hfz⟩ := h.ext_changes [x] (by simpa using ⟨hx, hwr, hox⟩) (by simp [hx'])
     (fun y hy => hother y (by simpa using hy)) hkind (fun l hl hn => hobj l hl (by simpa using hn)) hint
     (fun _ _ _ _ _ hm => by simp at hm; subst hm; exact DenseArray.not_record hd0')
+    (fun y hy m hm => by simp at hy; subst hy; rw [hx'] at hm; cases hm)
+    (fun y hy m hm => by simp at hy; subst hy; rw [hx'] at hm; cases hm)
   refine ⟨h.realmWorld, hw, hrx, ?_, h.realm_s₀, h.fresh, h.menv,
-    (h.chain.congr_bindings hbind).extend henv, h.nodup, ?_, ?_, ?_, h.pins, ?_, ?_, hre, hin, hpr,
+    (h.chain.congr_bindings hbind).extend henv, h.nodup, ?_, ?_, ?_, h.pins, ?_, ?_, hre, hin, hpr, hfz,
     by rw [hrand]; exact h.host.congr hhost⟩
   rotate_left 5
   · refine h.nest.transport (fun y hy hoy => ?_) rfl rfl rfl fun _ hp => hp
@@ -263,7 +269,7 @@ theorem change {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es scs 
     · subst hye; rw [hx', ha]; exact ⟨hy, rfl, rfl, rfl⟩
     · rw [hother y hye]
       exact ⟨hy, hoy, rfl, (hkeep _ _ (h.objs y hy hoy).1 (h.distinct y x hy hx hoy hox hye (.inr hwr))
-        (hout y hy hoy hye) (hnin y hy)).2⟩
+        (hout y hy hoy hye) (hnin y hy) (hzx y (.inl hy))).2⟩
   · refine ⟨Nat.le_trans h.keeps.objs_size hosize, Nat.le_trans h.keeps.envs_size hesize, fun l hl ho => ?_,
       fun e he => (henv e (Nat.lt_of_lt_of_le he h.keeps.envs_size)).trans (h.keeps.env e he),
       hint.trans h.keeps.intrinsics, hglob.trans h.keeps.globalEnv, fun l hl => ?_⟩
@@ -293,7 +299,7 @@ theorem change {Es : List EnvLoc} {scs : List (Scope ν)} (h : RepL Δ L Es scs 
     · rw [hother y hye] at hoy ⊢
       obtain ⟨hdy, h3, h4, h5⟩ := h.objs y hy hoy
       have hne : L y ≠ L x := h.distinct y x hy hx hoy hox hye (.inr hwr)
-      exact ⟨(hkeep _ _ hdy hne (hout y hy hoy hye) (hnin y hy)).1, h3, h4, h5⟩
+      exact ⟨(hkeep _ _ hdy hne (hout y hy hoy hye) (hnin y hy) (hzx y (.inl hy))).1, h3, h4, h5⟩
   · intro y z hy hz hoy hoz hne
     rw [hkind] at hoy hoz
     exact h.distinct y z hy hz hoy hoz hne

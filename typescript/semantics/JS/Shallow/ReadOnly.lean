@@ -70,6 +70,30 @@ theorem total_assign_indexE {a key e : Expr} {l : Loc} {kv : Value} {pk : Proper
   refine Total.of_forall (o := (.ok v, st')) (fun k => ?_) hq
   simp only [bind_assoc, run_bind, run_toPropertyKey hpk, hput, run_pure]
 
+/-- `a[k] = e` with `a` without effects and `k` and `e` evaluated after it. -/
+theorem total_assign_indexKE {a key e : Expr} {l : Loc} {st : State} {Q : Post Value}
+    (ha : evalP st E a = some (.object l))
+    (hk : Total (evalExpr · E key) ⟨fun kv st1 => ∃ pk, propertyKeyP kv = some pk ∧
+      Total (evalExpr · E e) ⟨fun v st2 => ∃ st', (∀ call, run (putV call (.object l) pk v (.object l)) st2 =
+        (.ok ⟨⟩, st')) ∧ Q.ok v st', Q.throw⟩ st1, Q.throw⟩ st) :
+    Total (evalExpr · E (.assign none (.index a key) e)) Q st := by
+  apply Total.of_succ
+  apply Total.of_succ
+  change Total (fun k => (evalExpr k E a >>= fun b => evalExpr k E key >>= fun kv' => pure (Ref.prop b kv' b)) >>=
+    fun r => evalExpr (k + 1) E e >>= fun w => putRef (k + 1) E r w >>= fun _ => pure w) Q st
+  apply Total.bind
+  apply Total.bind
+  refine ⟨_, evalP_converges a ha, ?_⟩
+  apply Total.bind
+  refine Total.mono hk (fun kv st1 ⟨pk, hpk, he⟩ => ?_) (fun _ _ h => h)
+  refine Total.of_forall (o := (.ok (Ref.prop (.object l) kv (.object l)), st1)) (fun _ => rfl) ?_
+  apply Total.bind
+  refine Total.mono he.succ (fun v st2 ⟨st', hput, hq⟩ => ?_) (fun _ _ h => h)
+  change Total (fun k => (do
+      putV (callFunction k) (.object l) (← toPropertyKey (callFunction k) kv) v (.object l)) >>= fun _ => pure v) Q st2
+  refine Total.of_forall (o := (.ok v, st')) (fun k => ?_) hq
+  simp only [bind_assoc, run_bind, run_toPropertyKey hpk, hput, run_pure]
+
 end deep
 
 /-- An array read at an integer key, as `read` models it. -/
@@ -432,6 +456,41 @@ theorem eff_indexAssignAE {α : Type} [Prim α] {ae : Expr} {get : σ → Array 
   rw [map_enc_set] at hr'
   exact ⟨_, fun call => run_putV_index hd (by simpa using hsize) (by simpa using hb.2),
     set s ((get s).set! k.toNat v), by simp [SM.step, upd, hb, hkv, hv], L, hr'⟩
+
+/-- `a[k] = e` inside the array, with `k` and `e` writing nothing. -/
+theorem eff_indexAssignAKE {α : Type} [Prim α] {ae : Expr} {get : σ → Array α} {set : σ → Array α → σ}
+    (ha : ArrW Δ scs ae get set) {key e : Expr} {mk : σ → Option (Int × σ)} {mv : σ → Option (α × σ)}
+    (hk : SimER Δ scs key mk) (he : SimER Δ scs e mv) :
+    SimEff (ρ := ρ) Δ scs (.assign none (.index ae key) e)
+      (SM.step fun s => (mk s).bind fun p => (mv p.2).bind fun p' => (upd (get p'.2) p.1 p'.1).map (set p'.2)) := by
+  intro E es s st ⟨L, hr⟩ hns
+  obtain ⟨s', hs'⟩ := step_some hns
+  simp only [Option.bind_eq_some_iff, Option.map_eq_some_iff] at hs'
+  obtain ⟨⟨k, s₁⟩, hkv, ⟨v, s₂⟩, hv, a', ha', rfl⟩ := hs'
+  obtain ⟨hs₁, htk⟩ := hk L E es s st k s₁ hr hkv
+  subst s₁
+  obtain ⟨hs₂, -⟩ := he L E es s st v s₂ hr hv
+  subst s₂
+  simp only [upd] at ha'; split at ha' <;> cases ha'
+  rename_i hb
+  obtain ⟨m, hl, hd0, -, -, -⟩ := ha L E es s st hr
+  have hsize := hd0.length_le hr.world
+  simp only [List.length_map, Array.length_toList] at hsize
+  have hkey : Number.ofInt k = Number.ofNat k.toNat := by rw [Number.ofNat_eq_ofInt, Int.toNat_of_nonneg hb.1]
+  refine total_assign_indexKE (l := m) hl (Total.mono htk (fun kv st₁ ⟨hkv', _, hr₁, hx₁⟩ => ?_) (fun _ _ h => h.elim))
+  subst hkv'
+  refine ⟨.ofNat k.toNat, by simp [Enc.enc, propertyKeyP, hkey, Number.toJSString_ofNat (show k.toNat < 2^52 by omega)]; rfl, ?_⟩
+  obtain ⟨-, hte⟩ := he L E es s st₁ v s hr₁ hv
+  refine Total.mono hte (fun w st₂ ⟨hw, _, hr₂, hx₂⟩ => ?_) (fun _ _ h => h.elim)
+  subst hw
+  obtain ⟨m', hl', hd, -, -, hwr⟩ := ha L E es s st₂ hr₂
+  rw [evalP_extends (hx₁.trans hx₂) ae hl] at hl'
+  cases hl'
+  have hr' := hwr ((get s).set! k.toNat v) (by simpa using hsize)
+  rw [map_enc_set] at hr'
+  have hbi : k < ((get s).size : Int) := by omega
+  exact ⟨_, fun call => run_putV_index hd (by simpa using hsize) (by simpa using hb.2),
+    set s ((get s).set! k.toNat v), by simp [SM.step, upd, hb, hbi, hkv, hv], L, hr'⟩
 
 /-- `return e` with `e` an expression with effects whose value the result wraps. -/
 theorem simE_return_some [Ret ρ] {α : Type} [Enc α] {e : Expr} {m : σ → Option (α × σ)} (he : SimE Δ scs e m)
