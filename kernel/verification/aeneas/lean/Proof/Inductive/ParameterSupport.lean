@@ -1,4 +1,4 @@
-import Proof.Inductive.SuppliedUniverseGuard
+import Proof.Inductive.NodeScan
 import Proof.Terms.Memo
 import Proof.Terms.LevelEquiv
 import Proof.Levels.Scope
@@ -10,15 +10,6 @@ namespace Kernel.Proof.Inductive
 set_option maxHeartbeats 2000000
 set_option maxRecDepth 4096
 
-private abbrev Seen := std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global
-private def member (seen : Seen) (handle : U32) : Prop := (handle, ()) ∈ seen.map.contents.entries
-
-private def children : expr_ast.Node → List U32
-  | .App a b | .Lam a b | .Pi a b => [a, b]
-  | .Let a v b => [a, v, b]
-  | .Proj _ _ a => [a]
-  | _ => []
-
 private def compound : expr_ast.Node → Prop
   | .Sort _ | .Const _ _ => False
   | _ => True
@@ -27,21 +18,8 @@ private def Good (t : term.Terms) (environment : env.Environment) (parameters : 
     (handle : U32) : Prop :=
   ∀ expression, ExprReads t environment noLocals handle expression → Terms.UniverseSupported parameters expression
 
-private def Step (t : term.Terms) (environment : env.Environment) (parameters : List ConLeche.Name)
-    (known : U32 → Prop) (handle : U32) : Prop :=
-  Good t environment parameters handle ∨ ∃ node,
-    (arenaData t.scope.nodes)[handle.val]? = some node ∧ compound node ∧
-      ∀ child ∈ children node, known child
-
-private theorem Step.mono {t environment parameters known known' handle}
-    (step : Step t environment parameters known handle) (growth : ∀ i, known i → known' i) :
-    Step t environment parameters known' handle := by
-  rcases step with good | ⟨node, reading, kind, deps⟩
-  · exact .inl good
-  · exact .inr ⟨node, reading, kind, fun i member => growth i (deps i member)⟩
-
 private theorem closed_steps {t environment parameters known}
-    (steps : ∀ handle, known handle → Step t environment parameters known handle)
+    (steps : ∀ handle, known handle → ScanStep t (Good t environment parameters) compound known handle)
     {handle expression} (reading : ExprReads t environment noLocals handle expression)
     (included : known handle) : Terms.UniverseSupported parameters expression := by
   induction reading with
@@ -58,8 +36,8 @@ private theorem closed_steps {t environment parameters known}
     · exact good _ (by constructor <;> assumption)
     · have eq := Option.some.inj (same.symm.trans node)
       subst stored
-      have first := ih₁ (deps _ (by simp [children]))
-      have second := ih₂ (deps _ (by simp [children]))
+      have first := ih₁ (deps _ (by simp [nodeChildren]))
+      have second := ih₂ (deps _ (by simp [nodeChildren]))
       intro left right agree
       simp only [Terms.evalLevels, first left right agree, second left right agree]
   | letE node first second third ih₁ ih₂ ih₃ =>
@@ -68,16 +46,16 @@ private theorem closed_steps {t environment parameters known}
     · have eq := Option.some.inj (same.symm.trans node)
       subst stored
       intro left right agree
-      simp only [Terms.evalLevels, ih₁ (deps _ (by simp [children])) left right agree,
-        ih₂ (deps _ (by simp [children])) left right agree,
-        ih₃ (deps _ (by simp [children])) left right agree]
+      simp only [Terms.evalLevels, ih₁ (deps _ (by simp [nodeChildren])) left right agree,
+        ih₂ (deps _ (by simp [nodeChildren])) left right agree,
+        ih₃ (deps _ (by simp [nodeChildren])) left right agree]
   | proj node renderedName body ih =>
     rcases steps _ included with good | ⟨stored, same, kind, deps⟩
     · exact good _ (.proj node renderedName body)
     · have eq := Option.some.inj (same.symm.trans node)
       subst stored
       intro left right agree
-      simp only [Terms.evalLevels, ih (deps _ (by simp [children])) left right agree]
+      simp only [Terms.evalLevels, ih (deps _ (by simp [nodeChildren])) left right agree]
 
 private theorem level_nonpolymorphic {level : ConLeche.Level} (left right : ConLeche.Name → Nat)
     (flag : level.hasParam = false) : level.eval left = level.eval right := by
@@ -92,55 +70,12 @@ private theorem nonpolymorphic_supported {expression : ConLeche.Expr} {parameter
   · intro level member
     exact congrArg Terms.numeralLevel (level_nonpolymorphic left right (flag level member))
 
-private theorem insert_members {seen after : Seen} {handle fresh}
-    (run : std.collections.hash.set.HashSet.insert core.cmp.EqU32 U32.Insts.CoreHashHash
-      rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher seen handle = ok (fresh, after)) :
-    (∀ i, member after i ↔ i = handle ∨ member seen i) ∧ (fresh = false → member seen handle) := by
-  classical
-  unfold std.collections.hash.set.HashSet.insert at run
-  obtain ⟨⟨old, updated⟩, insertion, run⟩ := bind_eq_ok run
-  cases Result.ok_injective run
-  have contents := Terms.map_insert_contents Terms.u32_eq_spec insertion
-  constructor
-  · intro i
-    simp only [member, contents, Model.FiniteMap.put, Model.FiniteMap.erase,
-      List.mem_cons, Prod.mk.injEq, true_and, and_true, List.mem_filter, decide_eq_true_eq]
-    tauto
-  · intro occupied
-    unfold std.collections.hash.map.HashMap.insert at insertion
-    rw [Model.search_identity _ Terms.u32_eq_spec] at insertion
-    obtain ⟨found, finding, insertion⟩ := bind_eq_ok insertion
-    obtain ⟨_, _, insertion⟩ := bind_eq_ok insertion
-    cases Result.ok_injective insertion
-    cases found with
-    | none => simp at occupied
-    | some entry =>
-      have key := Model.find_key _ _ _ (Result.ok_injective finding)
-      have mem := List.mem_of_find?_eq_some (Result.ok_injective finding)
-      rcases entry with ⟨i, value⟩
-      cases value
-      simpa only [member, ← key] using mem
-
-private theorem push_data {todo next : alloc.vec.Vec U32} {handle}
-    (run : alloc.vec.Vec.push todo handle = ok next) : next.val = todo.val ++ [handle] := by
-  unfold alloc.vec.Vec.push at run
-  dsimp only at run
-  split at run
-  · cases Result.ok_injective run; simp
-  · simp at run
-
-private def ScanCertificate (t : term.Terms) (environment : env.Environment)
-    (parameters : List ConLeche.Name) (todo : alloc.vec.Vec U32) (seen : Seen) : Prop :=
-  ∃ known : U32 → Prop,
-    (∀ handle ∈ todo.val, known handle ∨ member seen handle) ∧
-    ∀ handle, known handle → Step t environment parameters (fun i => known i ∨ member seen i) handle
-
 private theorem params_within_loop_certificate {environment parameters ps}
     (params : Levels.ParamsRead environment.name_keys ps.val parameters) :
     ∀ todo t seen, ArenaWF t.scope.nodes → ArenaWF t.scope.meta → ArenaWF t.u.levels →
       Terms.MetadataWF t environment noLocals →
       inductive.params_within_loop ps todo t seen = ok true →
-      ScanCertificate t environment parameters todo seen := by
+      ScanCertificate t (Good t environment parameters) compound todo seen := by
   partial_induct inductive.params_within_loop
   intro rec ih todo t seen nodes metas levels invariant run
   dsimp only at run
@@ -160,13 +95,13 @@ private theorem params_within_loop_certificate {environment parameters ps}
     obtain ⟨metadata, metadataCall, run⟩ := bind_eq_ok run
     have finish : ∀ next nextSeen,
         (∀ i ∈ rest.val, i ∈ next.val) →
-        (∀ i, member nextSeen i → i = handle ∨ member seen i) →
-        Step t environment parameters (fun i => i ∈ next.val ∨ member nextSeen i) handle →
-        rec next t nextSeen = ok true → ScanCertificate t environment parameters todo seen := by
+        (∀ i, scanMember nextSeen i → i = handle ∨ scanMember seen i) →
+        ScanStep t (Good t environment parameters) compound (fun i => i ∈ next.val ∨ scanMember nextSeen i) handle →
+        rec next t nextSeen = ok true → ScanCertificate t (Good t environment parameters) compound todo seen := by
       intro next nextSeen retained seenGrowth current call
       obtain ⟨known, coverage, steps⟩ := ih next t nextSeen nodes metas levels invariant call
       let enlarged := fun i => known i ∨ i = handle
-      have grow : ∀ i, known i ∨ member nextSeen i → enlarged i ∨ member seen i := by
+      have grow : ∀ i, known i ∨ scanMember nextSeen i → enlarged i ∨ scanMember seen i := by
         intro i included
         rcases included with included | included
         · exact .inl (.inl included)
@@ -194,12 +129,12 @@ private theorem params_within_loop_certificate {environment parameters ps}
     | true =>
       simp only [flag, ↓reduceIte] at run
       obtain ⟨⟨fresh, nextSeen⟩, insertCall, run⟩ := bind_eq_ok run
-      have members := insert_members insertCall
+      have members := scan_insert_members insertCall
       cases fresh with
       | false =>
         dsimp! only at run
         obtain ⟨known, coverage, steps⟩ := ih rest t nextSeen nodes metas levels invariant run
-        have grow : ∀ i, known i ∨ member nextSeen i → known i ∨ member seen i := by
+        have grow : ∀ i, known i ∨ scanMember nextSeen i → known i ∨ scanMember seen i := by
           intro i included
           rcases included with included | included
           · exact .inl included
@@ -286,11 +221,11 @@ private theorem params_within_loop_certificate {environment parameters ps}
           try dsimp! (config := {zeta := true, iota := true, proj := true}) only at run
           try simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at run
           have data : last.val = rest.val ++ [first, second] := by
-            simp [push_data firstPush, push_data secondPush, List.append_assoc]
+            simp [scan_push_data firstPush, scan_push_data secondPush, List.append_assoc]
           apply finish last nextSeen (by intro i included; rw [data]; exact List.mem_append_left _ included) (fun i member => (members.1 i).mp member)
             (.inr ⟨_, stored, trivial, ?_⟩) run
           intro i member
-          exact .inl (by simpa only [children, data, List.mem_append, List.mem_cons, List.mem_singleton] using Or.inr member)
+          exact .inl (by simpa only [nodeChildren, data, List.mem_append, List.mem_cons, List.mem_singleton] using Or.inr member)
         case Let first second third =>
           obtain ⟨next, firstPush, run⟩ := bind_eq_ok run
           obtain ⟨next', secondPush, run⟩ := bind_eq_ok run
@@ -298,25 +233,25 @@ private theorem params_within_loop_certificate {environment parameters ps}
           try dsimp! (config := {zeta := true, iota := true, proj := true}) only at run
           try simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at run
           have data : last.val = rest.val ++ [first, second, third] := by
-            simp [push_data firstPush, push_data secondPush, push_data thirdPush, List.append_assoc]
+            simp [scan_push_data firstPush, scan_push_data secondPush, scan_push_data thirdPush, List.append_assoc]
           apply finish last nextSeen (by intro i included; rw [data]; exact List.mem_append_left _ included) (fun i member => (members.1 i).mp member)
             (.inr ⟨_, stored, trivial, ?_⟩) run
           intro i member
-          exact .inl (by simpa only [children, data, List.mem_append] using Or.inr member)
+          exact .inl (by simpa only [nodeChildren, data, List.mem_append] using Or.inr member)
         case Proj renderedName index body =>
           obtain ⟨last, push, run⟩ := bind_eq_ok run
           try dsimp! (config := {zeta := true, iota := true, proj := true}) only at run
           try simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at run
-          have data := push_data push
+          have data := scan_push_data push
           apply finish last nextSeen (by intro i included; rw [data]; exact List.mem_append_left _ included) (fun i member => (members.1 i).mp member)
             (.inr ⟨_, stored, trivial, ?_⟩) run
           intro i member
-          exact .inl (by simpa only [children, data, List.mem_append] using Or.inr member)
+          exact .inl (by simpa only [nodeChildren, data, List.mem_append] using Or.inr member)
         all_goals
           try dsimp! (config := {zeta := true, iota := true, proj := true}) only at run
           try simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at run
           exact finish rest nextSeen (fun _ member => member) (fun i member => (members.1 i).mp member)
-            (.inr ⟨_, stored, trivial, by simp [children]⟩) run
+            (.inr ⟨_, stored, trivial, by simp [nodeChildren]⟩) run
 
 /-- The executable parameter scan establishes support in exactly the supplied record's formal universe names. Memo entries retain syntax dependencies until all queued nodes have been processed. -/
 theorem params_within_support {t environment assignment ps parameters handle expression}
@@ -328,14 +263,7 @@ theorem params_within_support {t environment assignment ps parameters handle exp
   unfold inductive.params_within at run
   simp only [lift, bind_ok] at run
   obtain ⟨seen, initial, run⟩ := bind_eq_ok run
-  have empty : ∀ i, ¬ member seen i := by
-    unfold std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default at initial
-    obtain ⟨memo, creation, initial⟩ := bind_eq_ok initial
-    cases Result.ok_injective initial
-    unfold std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at creation
-    obtain ⟨builder, _, creation⟩ := bind_eq_ok creation
-    cases Result.ok_injective creation
-    simp [member, Model.FiniteMap.empty]
+  have empty : ∀ i, ¬ scanMember seen i := scan_default_empty initial
   have metadata : Terms.MetadataWF t environment noLocals := by
     intro i expression record reading found
     have ambient : ExprReads t environment assignment i expression := by

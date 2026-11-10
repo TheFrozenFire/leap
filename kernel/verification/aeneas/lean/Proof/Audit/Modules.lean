@@ -160,6 +160,7 @@ import Proof.Inductive.Needs
 import Proof.Inductive.Nested
 import Proof.Inductive.NestedPreparationFrame
 import Proof.Inductive.NodeEquality
+import Proof.Inductive.NodeScan
 import Proof.Inductive.OmittedRecursors
 import Proof.Inductive.Package
 import Proof.Inductive.PackageAssembly
