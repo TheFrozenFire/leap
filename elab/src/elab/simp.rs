@@ -2799,7 +2799,11 @@ impl<C: Core> Elab<C> {
                             // else unfolding.
                             let in_sets = self.m.info().eqns.get(&c).cloned()
                                 .or_else(|| self.m.info().simp_sets_all().find_map(|s| s.unfold_thms(c).filter(|&(_, m)| self.m.visible_entry(m, c)).map(|(ns, _)| ns.to_vec())));
-                            let eqns = in_sets.or_else(|| self.recursive_eqns(c));
+                            // `getEqnsFor?` unless `Simp.ignoreEquations` (a projection or reducible): it
+                            // realizes the equation lemmas, used here for a recursive definition.
+                            let ignore = self.m.info().projections.contains_key(&c) || self.m.info().red(c) == crate::info::Red::Reducible;
+                            let realized = if in_sets.is_none() && !ignore { self.eqns_for(c)? } else { None };
+                            let eqns = in_sets.or_else(|| realized.filter(|_| self.is_recursive_definition(c)));
                             match eqns {
                                 Some(thms) if !inv => {
                                     for t in thms {
@@ -2846,25 +2850,6 @@ impl<C: Core> Elab<C> {
         let Some(s) = self.m.info().simp_set(set) else { return };
         let ns: Vec<Name> = s.unfold().filter(|&(n, scope, m)| scope.is_none_or(|ns| self.scope.active.contains(&ns)) && self.m.visible_entry(m, n)).map(|(n, _, _)| n).collect();
         ctx.unfold.extend(ns);
-    }
-
-    /// Lean's `getEqnsFor?` for a definition by structural or well-founded recursion or by a
-    /// fixpoint: its equation lemmas `c.eq_1`, `c.eq_2`, … in the environment.
-    fn recursive_eqns(&mut self, c: Name) -> Option<Vec<Name>> {
-        let info = self.m.info();
-        let recursive = info.structural_rec.contains_key(&c) || info.wf_rec.contains(&c) || info.partial_fixpoint.contains(&c);
-        if !recursive {
-            return None;
-        }
-        let mut out = Vec::new();
-        for i in 1.. {
-            let eq = self.m.st().names.str(c, &format!("eq_{i}"));
-            if self.m.find(eq).is_none() {
-                break;
-            }
-            out.push(eq);
-        }
-        (!out.is_empty()).then_some(out)
     }
 
     pub(super) fn add_local_thm_pub(&mut self, ctx: &mut SimpCtx, c: Name) -> R<()> {
@@ -3434,10 +3419,10 @@ impl<C: Core> Elab<C> {
             let cs = self.resolve_name(n, id.pre(), &[])?;
             let [(c, fs)] = cs.as_slice() else { return err("unfold: ambiguous declaration") };
             let Some(c) = self.m.st_ref().const_name(*c).filter(|_| fs.is_empty()) else { return err("unfold: unknown declaration") };
-            let eq_def = self.m.st().names.str(c, "eq_def");
-            if let Some(ci) = self.m.find(eq_def) {
+            // `Meta.unfold`: `getUnfoldEqnFor?`, the unfolding equation of a recursive definition.
+            if let Some(eq_def) = self.unfold_eqn_for(c, false)? {
                 let mut arity = 0;
-                let mut t = ci.ty;
+                let mut t = self.m.find(eq_def).expect("an unfolding equation").ty;
                 while let E::Pi(_, _, _, b) = self.m.st_ref().get(t) {
                     arity += 1;
                     t = b;

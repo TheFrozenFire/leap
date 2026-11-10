@@ -14,7 +14,8 @@ use crate::name::Name;
 impl<C: Core> Elab<C> {
     /// A constant realized on demand: in a file build a constant of the module (one an imported module realized too
     /// is adopted, as Lean merges realizations on import; one that mentions the declaration's own auxiliary
-    /// declarations is added with them), elsewhere visible for the rest of the declaration only.
+    /// declarations is added with them), elsewhere visible for the rest of the declaration only. Its name's prefixes
+    /// do not become namespaces: `realizeConst` keeps only the constants it adds.
     pub(in crate::elab) fn add_realized_const(&mut self, c: Const) -> R<()> {
         if !self.in_file {
             self.add_realized(c);
@@ -35,15 +36,14 @@ impl<C: Core> Elab<C> {
             self.aux_name_idx = idx;
             return Ok(());
         }
-        if self.m.adopt_const(&c, Exported::AsIs) {
-            self.register_name_prefixes(name)?;
-            let adopted = self.m.env().get(name).cloned().expect("an adopted constant");
-            self.effects.consts.push(adopted);
-        } else if self.m.env().get(name).is_some() {
+        if self.m.env().get(name).is_some() && !self.m.adopt_const(&c, Exported::AsIs) {
             return err(format!("{} differs from the one another module realized", self.m.st_ref().names.display(name)));
-        } else {
-            self.add_derived(c, Exported::AsIs, &[])?;
         }
+        if self.m.env().get(name).is_none() {
+            self.m.add_const(c, Exported::AsIs);
+        }
+        let added = self.m.env().get(name).cloned().expect("a realized constant");
+        self.effects.consts.push(added);
         Ok(())
     }
 
