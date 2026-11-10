@@ -1185,12 +1185,8 @@ impl<C: Core> Elab<C> {
     /// `omega`.
     pub(super) fn tac_omega(&mut self, goals: &mut Goals) -> R<()> {
         let g = self.main_goal_pub(goals)?;
-        let main = self.false_or_by_contra(g)?;
-        let ty = self.goal_type(main);
-        // Lean's `omegaTactic`: the problem proved for a fresh goal of the same type, whose proof becomes an
-        // auxiliary theorem (`mkAuxTheorem` with `zetaDelta`).
-        let fresh = self.m.new_mvar(ty, MKind::SyntheticOpaque);
-        let g = self.mvar_id(fresh);
+        let g = self.false_or_by_contra(g)?;
+        self.goal_type(g);
         let hyps: Vec<Expr> = self.m.ctx_fvars(self.m.lctx()).into_iter().map(|x| self.m.st().fvar(x)).collect();
         let it = self.int_ty();
         let list_int = self.mk_const_app("List", &[LevelStore::ZERO], &[it]);
@@ -1208,10 +1204,6 @@ impl<C: Core> Elab<C> {
         let atoms = self.omega_impl(st, g, atoms_mv, 0)?;
         let list = self.list_expr(&atoms);
         self.m.assign(atoms_mv, list);
-        let proof = self.m.instantiate_mvars(fresh);
-        let base = self.aux_name_base;
-        let e = self.mk_aux_theorem(ty, proof, base, true)?;
-        self.m.assign(main, e);
         goals.remove(0);
         Ok(())
     }
