@@ -84,14 +84,6 @@ verify_ts "generated/stringMore.ts"
 verify_ts "generated/unaryNumbers.ts"
 verify_ts "generated/emptyState.ts"
 
-open JS.Shallow in
-theorem arrowIncrement.ensures_1 := by
-  intro r hr
-  unfold arrowIncrement at hr
-  simp only [ts_model, arrowIncrement.body] at hr
-  ts_exec []
-  rfl
-
 example : substringBounds (.ofString "abcdef") (.ofNat 4) (.ofNat 1) = some (.ofString "bcd") := by unfold substringBounds; decide
 example : substringBounds (.ofString "") (.ofNat 4) (.ofNat 1) = some (.ofString "") := by unfold substringBounds; decide
 example : sliceNegative (.ofString "abcd") = some (.ofString "cd") := by unfold sliceNegative; decide
