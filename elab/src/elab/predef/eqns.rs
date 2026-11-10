@@ -28,7 +28,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `mkEqLikeNameFor`: `c.suffix`, private to the current module unless `c`'s body is public.
-    pub(super) fn eq_like_name(&mut self, c: Name, suffix: &str) -> Name {
+    pub(in crate::elab) fn eq_like_name(&mut self, c: Name, suffix: &str) -> Name {
         let n = self.m.st().names.str(c, suffix);
         if self.has_exposed_body(c) { n } else { self.mk_private_name(n) }
     }
@@ -242,6 +242,10 @@ impl<C: Core> Elab<C> {
             };
             if self.in_file && rfl {
                 self.add_rfl_eqn(n, lparams.clone(), ty)?;
+            } else if self.in_file
+                && let Some(value) = self.prove_by_cases(ty, 0)?
+            {
+                self.add_realized_const(Const { name: n, lparams: lparams.clone(), ty, kind: Kind::Thm { value }, unsafe_: false })?;
             } else {
                 self.realize_eqn(n, lparams.clone(), ty, rfl);
             }

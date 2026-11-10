@@ -1844,7 +1844,7 @@ impl<C: Core> Elab<C> {
     /// splitter).
     fn register_splitter(&mut self) -> R<()> {
         let Some((d, red)) = self.pending_matcher.take() else { return err("match: no splitter to add") };
-        self.add_realized(crate::env::Const { name: d.name, lparams: d.lparams, ty: d.ty, kind: Kind::Def { value: d.value, hints: crate::env::Hints::Abbrev }, unsafe_: false });
+        self.add_realized_const(crate::env::Const { name: d.name, lparams: d.lparams, ty: d.ty, kind: Kind::Def { value: d.value, hints: crate::env::Hints::Abbrev }, unsafe_: false })?;
         if let Some(r) = red {
             let prev = self.m.info_mut().red.insert(d.name, r);
             self.aux_restore.push(super::decl::AuxRestore::Red(d.name, prev));
