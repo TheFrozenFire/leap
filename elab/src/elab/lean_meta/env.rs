@@ -106,8 +106,9 @@ pub fn environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<O> {
     inc(kenv);
     let checked = unsafe { alloc_cell(TASK, kenv, bx(0)) };
     // `Environment`: base, serverBaseExts, checked, asyncConstsMap, asyncCtx?, importRealizationCtx?,
-    // localRealizationCtxMap, allRealizations; isExporting.
-    let env = mk(0, &[base, opaque(4), checked, opaque(5), bx(0), bx(0), opaque(6), opaque(7)], 1);
+    // localRealizationCtxMap, allRealizations; isExporting. The server-level extension states are the states.
+    inc(exts);
+    let env = mk(0, &[base, exts, checked, opaque(5), bx(0), bx(0), opaque(6), opaque(7)], 1);
     mark_persistent(env);
     rt.host.exts.envs.insert(module.0, env);
     Ok(env)
@@ -368,6 +369,28 @@ fn exts_version(exts: O) -> R<usize> {
         }
         Ok(external_data(exts))
     }
+}
+
+/// The persistent extensions (their names, as strings and Lean names) whose states environment `env` has
+/// changed from those of `env0` (both borrowed).
+pub fn changed_extensions<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O) -> R<Vec<(String, O)>> {
+    let (v0, v) = (exts_version(env_exts(env0)?)?, exts_version(env_exts(env)?)?);
+    if v == v0 || v == 0 {
+        return Ok(Vec::new());
+    }
+    let at = |rt: &Rt<H<C>>, v: usize, i: usize| if v == 0 { None } else { rt.host.exts.versions[v - 1].get(&i).copied() };
+    let idxs: Vec<usize> = rt.host.exts.versions[v - 1].keys().copied().filter(|&i| at(rt, v, i) != at(rt, v0, i)).collect();
+    let r = rt.call(rt.host.fns.pexts_ref, &[])? as O;
+    let pexts = unsafe { *cell_val(r) };
+    let mut out = Vec::new();
+    for k in 0..unsafe { array_size(pexts) } {
+        let p = unsafe { array_get(pexts, k) };
+        if idxs.contains(&ext_idx(unsafe { ctor_get(p, 0) })) {
+            let n = unsafe { ctor_get(p, 1) };
+            out.push((lean_rt::name::name_string(n), n));
+        }
+    }
+    Ok(out)
 }
 
 /// The state of extension `ext` (an `EnvExtension`, borrowed) in environment `env`, when it has been built.
@@ -633,6 +656,23 @@ fn add_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         };
         aux.push(crate::elab::decl::AuxDecl { name, lparams, ty, value, kind });
     }
+    // From a command elaborator: the module's constants, exported as the environment's `isExporting` and the
+    // call's `forceExpose` say (`addDecl (decl) (forceExpose)` and the Core context and state).
+    if rt.host.command && rt.host.realizing.is_empty() {
+        let force = a[1] & 1 != 0;
+        let env = unsafe { ctor_get(*cell_val(a[3] as O), 0) };
+        let exporting = unsafe { *ctor_scalar(env, 8, 0) } != 0;
+        for x in aux {
+            if let Err(e) = rt.host.elab().add_lean_const(x, exporting, force) {
+                let msg = match e {
+                    crate::meta::Ex::Error(s) => s,
+                    e => format!("{e:?}"),
+                };
+                return super::boundary::meta_error(rt, &msg);
+            }
+        }
+        return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
+    }
     // A constant realized for an earlier declaration is visible to later elaboration and is not the command's: the
     // gate takes it from stock's environment, as the native realizations do.
     let older = rt.host.realizing.last().copied().unwrap_or(false);
@@ -665,6 +705,13 @@ fn compile_decls<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
     }
     trap("compiling a declaration Lean code added")
+}
+
+// `Environment.enableRealizationsForConst (env) (opts) (c)`: the environment as it is, as `realizeConst` realizes
+// in the caller's context for any constant.
+fn enable_realizations<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    inc(a[0] as O);
+    Ok(a[0])
 }
 
 // `Meta.realizeConst (forConst) (constName) (realize)` and the Meta and Core contexts and states: `realize` runs
@@ -710,6 +757,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Environment.getModuleIdxFor?", module_idx),
         ("Lean.Kernel.isDiagnosticsEnabled", kernel_diag),
         ("Lean.Environment.areRealizationsEnabledForConst", kernel_diag),
+        ("Lean.Environment.enableRealizationsForConst", enable_realizations),
         ("Lean.Environment.replayConsts", replay_consts),
         ("Lean.addDecl", add_decl),
         ("Lean.compileDecl", compile_decl),

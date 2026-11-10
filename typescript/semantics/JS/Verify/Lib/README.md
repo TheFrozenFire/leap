@@ -264,3 +264,13 @@ A kernel-checked theorem connecting a contract predicate to a library predicate 
 | `relax`, `addE`, `ltE`, `Sound.relax`, `relax_mono`, `relax_edge` | One relaxation keeps the distances sound, raises none, and bounds the target by the source plus the weight. |
 | `encE`, `add_encE`, `lessThan_encE`, `add_posInf_ofInt`, `lessThan_ofInt_posInf`, `lessThan_posInf_ofInt` | Binary64 addition and comparison of encoded distances are exact on safe integers. |
 
+## Index steps
+
+`JS.Verify.Lib.Step` holds the `ts_step` simp set, which `ts_auto` and `ts_range` apply with bounds that `omega` proves: the step of a loop invariant over a prefix or an index range by the element at the counter.
+
+| Lemma in `JS.Verify.Lib` | Statement |
+| --- | --- |
+| `toNat_add_one`, `toNat_sub_one` | The successor and predecessor of a nonnegative integer counter as natural indices. |
+| `extract_zero_succ` | The prefix up to `n + 1` is the prefix up to `n` with `xs[n]` pushed. |
+| `filterI_push`, `filter_stop` | A filter of a push extends the filter of the array when the callback selects the element; a filter with the array's size as explicit bound is the filter of the array. |
+| `getElem!_of_lt`, `getElem_setIfInBounds_eq` | An in-bounds `xs[k]!` is `xs[k]`; a read after a write is the written value at the written index and the old element elsewhere. |
