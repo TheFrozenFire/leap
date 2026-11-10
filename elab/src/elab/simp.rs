@@ -704,6 +704,9 @@ impl<C: Core> Elab<C> {
                 {
                     return Ok(r);
                 }
+                // `congrDefault`'s `mkCongrSimp?`.
+                let f = self.m.st_ref().app_args(e).0;
+                self.realize_congr_simp(f)?;
                 self.simp_app(ctx, e)
             }
             E::Lam(..) => self.with_parent(ctx, e, |me, ctx| me.simp_lambda(ctx, e)),
@@ -895,7 +898,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// The parameters of `f` applied to `n` arguments (Lean's `FunInfo`).
-    fn param_deps(&mut self, f: Expr, n: usize) -> std::rc::Rc<Vec<ParamDeps>> {
+    pub(super) fn param_deps(&mut self, f: Expr, n: usize) -> std::rc::Rc<Vec<ParamDeps>> {
         if self.m.st_ref().ex.has_any_mvar(f) {
             return self.param_deps_core(f, n).into();
         }
@@ -957,7 +960,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `getCongrSimpKinds` with `fixKindsForDependencies`.
-    fn congr_kinds(infos: &[ParamDeps]) -> Vec<Kind> {
+    pub(super) fn congr_kinds(infos: &[ParamDeps]) -> Vec<Kind> {
         let mut kinds: Vec<Kind> = Vec::with_capacity(infos.len());
         for p in infos {
             let k = if p.res_dep {
@@ -3617,12 +3620,12 @@ pub struct ParamDeps {
     is_prop: bool,
     is_dec: bool,
     /// The earlier parameters this one's type mentions.
-    back: Vec<usize>,
+    pub(super) back: Vec<usize>,
 }
 
 /// Lean's `CongrArgKind`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Kind {
+pub(super) enum Kind {
     Fixed,
     Eq,
     Cast,

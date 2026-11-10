@@ -8,6 +8,7 @@ pub mod command;
 pub mod constructions;
 mod inductive;
 pub mod congr;
+pub mod congr_simp;
 pub mod conv;
 pub mod decl;
 pub mod deriving;
