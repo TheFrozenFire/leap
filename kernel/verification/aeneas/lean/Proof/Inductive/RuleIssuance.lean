@@ -326,7 +326,10 @@ theorem RecursorCheckCalls.source_templates
     calls.rule_state core readback gate signature (toSignature.expr activeRead)
   have toRules := toSignature.trans openingGrowth
   obtain ⟨argsWF, headRead, argsRead⟩ := Terms.spine_spec majorRead calls.majorSpineCall
-  obtain ⟨constructorLevels, constructorReadings⟩ := constant_universes (Terms.node_index calls.majorNode opened.store.terms.nodes) headRead
+  have majorStored : (arenaData calls.ruleChecker.en.t.scope.nodes)[calls.majorHead.val]? =
+      some (.Const calls.application.induct calls.majorUniverses) := by
+    simpa only [U32.cast_Usize_val_eq] using Terms.node_index calls.majorNode opened.store.terms.nodes
+  obtain ⟨constructorLevels, constructorReadings⟩ := constant_universes majorStored headRead
   have constructorUniverses : List.Forall₂
       (LevelReads calls.ruleChecker.en.env.name_keys calls.ruleChecker.en.t.u.levels)
       calls.application.induct_levels.val constructorLevels := by
