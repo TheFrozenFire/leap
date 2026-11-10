@@ -44,35 +44,35 @@ Wall time is not recorded. A module that is not built is reported with the first
 | **failures by stage** | | | |
 | elaborate | 15 | 19 | 9 |
 | **on stand-ins** | | | |
-| built | 25 | 151 | 38 |
-| blocked | 171 | 125 | 95 |
-| failed | 51 | 130 | 49 |
+| built | 25 | 161 | 38 |
+| blocked | 171 | 101 | 95 |
+| failed | 51 | 144 | 49 |
 | **on stand-ins: failures of all modules by command kind or reason** | | | |
-| section variable `EF` in a quotation: its unique name (stock's varUIds) is not reproduced | 0 | 0 | 26 |
 | split: splitting a match is not supported | 1 | 4 | 6 |
 | Aeneas.Simp.Parser.Command.registerSimpAttr | 9 | 0 | 0 |
 | meta layer: building the entries of a module's records failed: an E-matching theorem kind  (in _priv | 0 | 8 | 0 |
-| unsupported syntax Lean.Parser.Term.letrec | 6 | 0 | 0 |
 | tactic not supported: Tactic.tacticPratt | 0 | 6 | 0 |
 | failed to prove index is valid | 1 | 4 | 0 |
+| invalid field on a function | 0 | 4 | 1 |
 | Lean.Parser.command__Simproc__[_]_(_):=_ | 4 | 0 | 0 |
 | omega could not prove the goal | 0 | 3 | 1 |
-| section variable `p` in a quotation: its unique name (stock's varUIds) is not reproduced | 0 | 1 | 3 |
 | unsupported syntax ConcreteBinaryTower.term《_,_》 | 0 | 4 | 0 |
+| match: array literal patterns are not supported | 3 | 0 | 0 |
 | tactic not supported: null | 1 | 1 | 1 |
 | attribute not supported: rust_type | 3 | 0 | 0 |
+| `let` without a name in `do` blocks not supported yet | 3 | 0 | 0 |
+| the elab's elab_rules: not ported yet | 3 | 0 | 0 |
 | `grind` failed | 0 | 3 | 0 |
 | aesop: internal error: extracted proof has metavariables. | 0 | 3 | 0 |
-| invalid field on a function | 0 | 2 | 1 |
+| rfl: the two sides are not definitionally equal | 0 | 2 | 1 |
 | conv: `enter` supports argument positions only | 0 | 3 | 0 |
 | unsupported syntax termGF(_) | 0 | 3 | 0 |
 | unsolved goals: (LT.lt Nat instLTNat (OfNat.ofNat Nat 0 (instOfNatNat 0)) (CompPoly.Extension.Extens | 0 | 3 | 0 |
+| meta layer: building the entries of a module's records failed: a record's proof _private.CompPoly.Un | 0 | 3 | 0 |
 | deriving Inhabited for a structure with default field values not supported yet | 2 | 0 | 0 |
-| unknown identifier 'go' | 1 | 1 | 0 |
 | unsupported syntax Lean.Parser.Term.clear | 1 | 1 | 0 |
 | attribute not supported: simp_scalar_safe | 2 | 0 | 0 |
 | tactic not supported: Aeneas.Utils.tacticDcases_:_ | 2 | 0 | 0 |
-| attribute not supported: simp_lists_safe | 2 | 0 | 0 |
 | **instructions of the equivalent modules (G)** | | | |
 | load | 3.97 | 0.67 | 0.08 |
 | parse | 1.43 | 0.21 | 0.04 |
@@ -83,10 +83,10 @@ Wall time is not recorded. A module that is not built is reported with the first
 | **speed** | | | |
 | geomean of stock over ours | 10.5x | 16.6x | 33.4x |
 | **interpreted core tactics** | | | |
-| modules | 14 | 74 | 20 |
-| runs | 27 | 146 | 104 |
-| instructions (G) | 0.39 | 10.61 | 1.22 |
-| share of elaboration (%) | 18.3 | 3.5 | 2.5 |
+| modules | 14 | 79 | 21 |
+| runs | 27 | 151 | 105 |
+| instructions (G) | 0.39 | 10.88 | 1.39 |
+| share of elaboration (%) | 16.7 | 3.2 | 2.8 |
 
 `bench/file-build/standin_causes.py OUT` classifies a board's failed stand-ins by the construct of the constant stock's export mentions that our build of an import does not make, weighted by the modules each one blocks.
 
