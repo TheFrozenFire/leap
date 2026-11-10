@@ -39,6 +39,8 @@ theorem ValueHasType.array_length {W : StoreTy} {s : State} {loc : Loc} {elem : 
   | function F | builtin _ F =>
     obtain ⟨a, r, ps, rest, res, rfl⟩ := hok.1
     cases ro <;> simp [ObjTy.view, sub] at hview
+  | intrinsic _ =>
+    rcases ObjTy.intrinsic_view_sub hview with h | ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, _, _, _, _, h⟩ <;> cases h
   | array _ =>
     obtain ⟨len, hkind, hbound, _⟩ := hok.1
     exact ⟨len, true, by simp [ho, hkind], hbound⟩

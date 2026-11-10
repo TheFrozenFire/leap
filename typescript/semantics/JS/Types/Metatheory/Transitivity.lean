@@ -57,7 +57,7 @@ private theorem litBelow_trans (l : Lit) (b c : Ty)
     · exact hbc
     · cases l <;> cases k <;> simp_all only [Bool.false_eq_true]
       exact litBelow_number_equal hab c hbc
-  | undefined | null | never | var _ | array _ _ | tuple _ _ | object _ | fn _ _ _ _ _ =>
+  | undefined | null | never | var _ | array _ _ | tuple _ _ | object _ | fn _ _ _ _ _ | intrinsic _ _ =>
     simp [litBelow] at hab
   | unknown | number | string | nat =>
     cases c with
@@ -271,6 +271,41 @@ theorem sub_trans (a b c : Ty) (hab : sub a b = true) (hbc : sub b c = true) : s
   | lit l =>
     rw [sub_lit] at hab ⊢
     exact litBelow_trans l b c hab hbc
+  | intrinsic n g =>
+    cases b with
+    | union bs =>
+      rw [sub.eq_def] at hab
+      obtain ⟨m, hm, hsub⟩ := subAny_iff.mp hab
+      exact sub_trans _ m c hsub (sub_union_left.mp hbc m hm)
+    | unknown =>
+      cases c with
+      | unknown => exact sub_unknown _
+      | union cs =>
+        rw [sub.eq_def] at hbc
+        obtain ⟨m, hm, hsub⟩ := subAny_iff.mp hbc
+        exact sub_union_intro _ hm (sub_trans _ _ m hab hsub)
+      | _ => simp [sub] at hbc
+    | intrinsic n' g' =>
+      simp only [sub, Bool.and_eq_true, beq_iff_eq] at hab
+      obtain ⟨rfl, rfl⟩ := hab
+      exact hbc
+    | fn tps r ps rest res =>
+      cases g with
+      | none => simp [sub] at hab
+      | some g =>
+        have hab' : sub g (.fn tps r ps rest res) = true := by simpa only [sub] using hab
+        cases c with
+        | unknown => exact sub_unknown _
+        | union cs =>
+          rw [sub.eq_def] at hbc
+          obtain ⟨m, hm, hsub⟩ := subAny_iff.mp hbc
+          exact sub_union_intro _ hm (sub_trans _ _ m hab hsub)
+        | fn tps' r' ps' rest' res' =>
+          have := sub_trans g _ _ hab' hbc
+          simp only [sub]
+          exact this
+        | _ => simp [sub] at hbc
+    | _ => simp [sub] at hab
   | unknown | undefined | null | number | string | nat | var _
   | array _ _ | tuple _ _ | object _ | fn _ _ _ _ _ =>
     cases b with

@@ -226,6 +226,7 @@ theorem ObjOK.pushEnv {o : Obj} {d : ObjTy} {bs : List (String × Ty)} {sh : Lis
       exact hsh y hy l bs' t hr0 hwl hm
     · exact id
   | builtin => exact h
+  | intrinsic => exact h.intrinsic_mono hw rfl
 
 theorem StoreOK.pushEnv {bs : List (String × Ty)} {sh : List String} (hs : StoreOK W s)
     (hnd : (bs.map (·.1)).Nodup)

@@ -18,8 +18,8 @@
           "blocked": 16
         },
         "typechecker": {
-          "rejected": 64,
-          "accepted": 13,
+          "rejected": 52,
+          "accepted": 25,
           "blocked": 28
         },
         "generator": {
@@ -43,8 +43,8 @@
           "blocked": 87
         },
         "typechecker": {
-          "rejected": 69,
-          "accepted": 9,
+          "rejected": 57,
+          "accepted": 21,
           "blocked": 170
         },
         "generator": {
@@ -68,8 +68,8 @@
           "blocked": 87
         },
         "typechecker": {
-          "rejected": 72,
-          "accepted": 10,
+          "rejected": 58,
+          "accepted": 24,
           "blocked": 166
         },
         "generator": {
@@ -103,8 +103,8 @@
         },
         "typechecker": {
           "blocked": 548,
-          "accepted": 134,
-          "rejected": 174
+          "accepted": 156,
+          "rejected": 152
         },
         "generator": {
           "rejected": 780,
@@ -128,8 +128,8 @@
         },
         "typechecker": {
           "blocked": 540,
-          "rejected": 165,
-          "accepted": 96
+          "rejected": 145,
+          "accepted": 116
         },
         "generator": {
           "blocked": 55,
@@ -153,8 +153,8 @@
         },
         "typechecker": {
           "blocked": 538,
-          "rejected": 167,
-          "accepted": 96
+          "rejected": 147,
+          "accepted": 116
         },
         "generator": {
           "blocked": 61,
@@ -232,24 +232,24 @@
       "category": "type-features",
       "label": "Type features and typing restrictions",
       "first_function_blockers": {
-        "thealgorithms": 4,
-        "es-toolkit": 238,
+        "thealgorithms": 10,
+        "es-toolkit": 257,
         "scure-base": 58
       },
       "first_module_blockers": {
-        "thealgorithms": 8,
-        "es-toolkit": 230,
+        "thealgorithms": 14,
+        "es-toolkit": 249,
         "scure-base": 1
       },
       "stage_failures": {
         "frontend": 0,
         "typedFrontend": 265,
-        "typechecker": 7,
+        "typechecker": 21,
         "generator": 458,
         "verify": 0
       },
       "observed_exposure": {
-        "thealgorithms": 61,
+        "thealgorithms": 65,
         "es-toolkit": 634,
         "scure-base": 58
       },
@@ -280,11 +280,11 @@
         },
         {
           "corpus": "thealgorithms",
-          "file": "maths/aliquot_sum.ts",
-          "name": "aliquotSum",
-          "line": 15,
+          "file": "dynamic_programming/coin_change.ts",
+          "name": "coinChange",
+          "line": 13,
           "stage": "typechecker",
-          "reason": "unreachable code must lie in the typed language"
+          "reason": "type 'typeof Array' is not a function type"
         },
         {
           "corpus": "es-toolkit",
@@ -308,25 +308,25 @@
       "category": "builtins",
       "label": "Built-ins and method contracts",
       "first_function_blockers": {
-        "thealgorithms": 45,
-        "es-toolkit": 253,
+        "thealgorithms": 18,
+        "es-toolkit": 204,
         "scure-base": 0
       },
       "first_module_blockers": {
-        "thealgorithms": 40,
-        "es-toolkit": 269,
+        "thealgorithms": 16,
+        "es-toolkit": 219,
         "scure-base": 0
       },
       "stage_failures": {
         "frontend": 0,
         "typedFrontend": 159,
-        "typechecker": 139,
+        "typechecker": 63,
         "generator": 0,
         "verify": 0
       },
       "observed_exposure": {
-        "thealgorithms": 224,
-        "es-toolkit": 556,
+        "thealgorithms": 223,
+        "es-toolkit": 536,
         "scure-base": 58
       },
       "examples": [
@@ -340,27 +340,27 @@
         },
         {
           "corpus": "es-toolkit",
-          "file": "src/_internal/compareValues.ts",
-          "name": "compareValues",
-          "line": 41,
-          "stage": "typechecker",
-          "reason": "type '(this: unknown, number) => number' has no method 'isNaN'"
+          "file": "src/array/reduceAsync.ts",
+          "name": "reduceAsync",
+          "line": 83,
+          "stage": "typedFrontend",
+          "reason": "type 'Promise<U>' from the standard library is unsupported in typed code"
         },
         {
           "corpus": "thealgorithms",
-          "file": "dynamic_programming/coin_change.ts",
-          "name": "coinChange",
-          "line": 13,
+          "file": "dynamic_programming/lcs.ts",
+          "name": "longestCommonSubsequence",
+          "line": 8,
           "stage": "typechecker",
-          "reason": "cannot find name 'Array'"
+          "reason": "type 'typeof Array' has no method 'from'"
         },
         {
           "corpus": "es-toolkit",
-          "file": "src/array/at.ts",
-          "name": "at",
-          "line": 16,
+          "file": "src/array/union.ts",
+          "name": "union",
+          "line": 20,
           "stage": "typechecker",
-          "reason": "'new' is unsupported in typed code"
+          "reason": "type 'readonly T[]' has no method 'concat'"
         }
       ]
     },
@@ -412,25 +412,25 @@
       "category": "declaration-shape",
       "label": "Declaration forms and explicit signatures",
       "first_function_blockers": {
-        "thealgorithms": 2,
-        "es-toolkit": 85,
+        "thealgorithms": 15,
+        "es-toolkit": 108,
         "scure-base": 0
       },
       "first_module_blockers": {
-        "thealgorithms": 1,
-        "es-toolkit": 86,
+        "thealgorithms": 11,
+        "es-toolkit": 109,
         "scure-base": 0
       },
       "stage_failures": {
         "frontend": 0,
         "typedFrontend": 0,
-        "typechecker": 32,
+        "typechecker": 50,
         "generator": 312,
         "verify": 0
       },
       "observed_exposure": {
-        "thealgorithms": 41,
-        "es-toolkit": 280,
+        "thealgorithms": 43,
+        "es-toolkit": 291,
         "scure-base": 0
       },
       "examples": [
@@ -444,25 +444,25 @@
         },
         {
           "corpus": "es-toolkit",
-          "file": "src/array/head.ts",
-          "name": "head",
-          "line": 50,
-          "stage": "generator",
-          "reason": "verification requires named function declarations, const arrows, classes, imports, interfaces and type aliases"
+          "file": "src/array/at.ts",
+          "name": "at",
+          "line": 16,
+          "stage": "typechecker",
+          "reason": "'new' of 'Array' is unsupported in typed code"
         },
         {
           "corpus": "thealgorithms",
-          "file": "maths/fibonacci.ts",
-          "name": "nthFibonacciRecursively",
-          "line": 53,
-          "stage": "generator",
-          "reason": "a recursive function without array parameters needs a @decreases tag"
+          "file": "dynamic_programming/knapsack.ts",
+          "name": "knapsack",
+          "line": 12,
+          "stage": "typechecker",
+          "reason": "'new' of 'Array' is unsupported in typed code"
         },
         {
           "corpus": "es-toolkit",
-          "file": "src/array/initial.ts",
-          "name": "initial",
-          "line": 70,
+          "file": "src/array/head.ts",
+          "name": "head",
+          "line": 50,
           "stage": "generator",
           "reason": "verification requires named function declarations, const arrows, classes, imports, interfaces and type aliases"
         }
@@ -516,25 +516,25 @@
       "category": "map-set",
       "label": "Map and Set",
       "first_function_blockers": {
-        "thealgorithms": 4,
-        "es-toolkit": 56,
+        "thealgorithms": 3,
+        "es-toolkit": 54,
         "scure-base": 0
       },
       "first_module_blockers": {
-        "thealgorithms": 4,
-        "es-toolkit": 60,
+        "thealgorithms": 3,
+        "es-toolkit": 58,
         "scure-base": 0
       },
       "stage_failures": {
         "frontend": 0,
         "typedFrontend": 52,
-        "typechecker": 8,
+        "typechecker": 5,
         "generator": 1,
         "verify": 0
       },
       "observed_exposure": {
-        "thealgorithms": 31,
-        "es-toolkit": 93,
+        "thealgorithms": 30,
+        "es-toolkit": 90,
         "scure-base": 0
       },
       "examples": [
@@ -556,11 +556,11 @@
         },
         {
           "corpus": "thealgorithms",
-          "file": "maths/matrix_multiplication.ts",
-          "name": "matrixMultiplication",
-          "line": 16,
-          "stage": "typechecker",
-          "reason": "type 'number[][]' has no method 'map'"
+          "file": "maths/prime_factorization.ts",
+          "name": "factorize",
+          "line": 9,
+          "stage": "typedFrontend",
+          "reason": "type 'Map<number, number>' from the standard library is unsupported in typed code"
         },
         {
           "corpus": "es-toolkit",
@@ -569,6 +569,66 @@
           "line": 33,
           "stage": "typedFrontend",
           "reason": "type 'Set<unknown>' from the standard library is unsupported in typed code"
+        }
+      ]
+    },
+    {
+      "category": "bounds-refinement",
+      "label": "Bounds, narrowing and safe typing",
+      "first_function_blockers": {
+        "thealgorithms": 27,
+        "es-toolkit": 29,
+        "scure-base": 0
+      },
+      "first_module_blockers": {
+        "thealgorithms": 25,
+        "es-toolkit": 28,
+        "scure-base": 0
+      },
+      "stage_failures": {
+        "frontend": 0,
+        "typedFrontend": 0,
+        "typechecker": 56,
+        "generator": 1,
+        "verify": 0
+      },
+      "observed_exposure": {
+        "thealgorithms": 27,
+        "es-toolkit": 29,
+        "scure-base": 0
+      },
+      "examples": [
+        {
+          "corpus": "thealgorithms",
+          "file": "backtracking/all_combinations_of_size_k.ts",
+          "name": "generateCombinations",
+          "line": 12,
+          "stage": "typechecker",
+          "reason": "the declaration of 'n' shadows a binding in scope; typed code does not shadow bindings"
+        },
+        {
+          "corpus": "es-toolkit",
+          "file": "src/array/chunkBy.ts",
+          "name": "chunkBy",
+          "line": 29,
+          "stage": "typechecker",
+          "reason": "type 'T[] | undefined' has no method 'push'"
+        },
+        {
+          "corpus": "thealgorithms",
+          "file": "graph/bipartite_graph.ts",
+          "name": "isBipartite",
+          "line": 33,
+          "stage": "typechecker",
+          "reason": "the index may be out of bounds; write elements within 'colors.length' or use push"
+        },
+        {
+          "corpus": "es-toolkit",
+          "file": "src/array/dropRightWhile.ts",
+          "name": "dropRightWhile",
+          "line": 19,
+          "stage": "typechecker",
+          "reason": "argument 1: type 'T | undefined' is not assignable to type 'T'"
         }
       ]
     },
@@ -621,66 +681,6 @@
           "line": 36,
           "stage": "frontend",
           "reason": "private names are unsupported"
-        }
-      ]
-    },
-    {
-      "category": "bounds-refinement",
-      "label": "Bounds, narrowing and safe typing",
-      "first_function_blockers": {
-        "thealgorithms": 24,
-        "es-toolkit": 21,
-        "scure-base": 0
-      },
-      "first_module_blockers": {
-        "thealgorithms": 22,
-        "es-toolkit": 21,
-        "scure-base": 0
-      },
-      "stage_failures": {
-        "frontend": 0,
-        "typedFrontend": 0,
-        "typechecker": 45,
-        "generator": 1,
-        "verify": 0
-      },
-      "observed_exposure": {
-        "thealgorithms": 24,
-        "es-toolkit": 21,
-        "scure-base": 0
-      },
-      "examples": [
-        {
-          "corpus": "thealgorithms",
-          "file": "backtracking/all_combinations_of_size_k.ts",
-          "name": "generateCombinations",
-          "line": 12,
-          "stage": "typechecker",
-          "reason": "the declaration of 'n' shadows a binding in scope; typed code does not shadow bindings"
-        },
-        {
-          "corpus": "es-toolkit",
-          "file": "src/array/chunkBy.ts",
-          "name": "chunkBy",
-          "line": 29,
-          "stage": "typechecker",
-          "reason": "type 'T[] | undefined' has no method 'push'"
-        },
-        {
-          "corpus": "thealgorithms",
-          "file": "graph/bipartite_graph.ts",
-          "name": "isBipartite",
-          "line": 33,
-          "stage": "typechecker",
-          "reason": "the index may be out of bounds; write elements within 'colors.length' or use push"
-        },
-        {
-          "corpus": "es-toolkit",
-          "file": "src/array/dropRightWhile.ts",
-          "name": "dropRightWhile",
-          "line": 19,
-          "stage": "typechecker",
-          "reason": "argument 1: type 'T | undefined' is not assignable to type 'T'"
         }
       ]
     },
@@ -748,25 +748,25 @@
       "category": "numeric-model",
       "label": "Numeric operators and binary64 obligations",
       "first_function_blockers": {
-        "thealgorithms": 6,
-        "es-toolkit": 2,
+        "thealgorithms": 9,
+        "es-toolkit": 3,
         "scure-base": 0
       },
       "first_module_blockers": {
-        "thealgorithms": 5,
-        "es-toolkit": 2,
+        "thealgorithms": 8,
+        "es-toolkit": 3,
         "scure-base": 0
       },
       "stage_failures": {
         "frontend": 0,
         "typedFrontend": 0,
-        "typechecker": 4,
+        "typechecker": 6,
         "generator": 9,
         "verify": 0
       },
       "observed_exposure": {
         "thealgorithms": 128,
-        "es-toolkit": 41,
+        "es-toolkit": 42,
         "scure-base": 56
       },
       "examples": [
@@ -780,11 +780,11 @@
         },
         {
           "corpus": "es-toolkit",
-          "file": "src/compat/_internal/compareValues.ts",
+          "file": "src/_internal/compareValues.ts",
           "name": "compareValues",
-          "line": 21,
+          "line": 41,
           "stage": "typechecker",
-          "reason": "operator cannot be applied to types 'V' and 'V'"
+          "reason": "operator cannot be applied to types 'unknown' and 'unknown'"
         },
         {
           "corpus": "thealgorithms",
@@ -796,11 +796,11 @@
         },
         {
           "corpus": "es-toolkit",
-          "file": "src/compat/_internal/isEven.ts",
-          "name": "isEven",
-          "line": 1,
+          "file": "src/compat/_internal/compareValues.ts",
+          "name": "compareValues",
+          "line": 21,
           "stage": "typechecker",
-          "reason": "operator cannot be applied to types 'unknown' and '2'"
+          "reason": "operator cannot be applied to types 'V' and 'V'"
         }
       ]
     },
@@ -814,7 +814,7 @@
       },
       "first_module_blockers": {
         "thealgorithms": 0,
-        "es-toolkit": 16,
+        "es-toolkit": 18,
         "scure-base": 0
       },
       "stage_failures": {
@@ -896,12 +896,12 @@
       "category": "loop-invariants",
       "label": "Loop scope, measures and invariants",
       "first_function_blockers": {
-        "thealgorithms": 1,
+        "thealgorithms": 3,
         "es-toolkit": 0,
         "scure-base": 0
       },
       "first_module_blockers": {
-        "thealgorithms": 1,
+        "thealgorithms": 3,
         "es-toolkit": 0,
         "scure-base": 0
       },
@@ -923,6 +923,14 @@
           "file": "bit_manipulation/log_two.ts",
           "name": "logTwo",
           "line": 8,
+          "stage": "generator",
+          "reason": "cannot find a measure for this loop; add a @decreases tag"
+        },
+        {
+          "corpus": "thealgorithms",
+          "file": "maths/double_factorial_iterative.ts",
+          "name": "DoubleFactorialIterative",
+          "line": 19,
           "stage": "generator",
           "reason": "cannot find a measure for this loop; add a @decreases tag"
         }
