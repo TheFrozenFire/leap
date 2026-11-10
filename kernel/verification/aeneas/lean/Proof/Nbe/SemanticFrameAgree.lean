@@ -39,8 +39,8 @@ theorem LeafSat.withRigid {θ : Valuation V} {a : CVal} (ha : ∀ k, a.Fresh k)
   cases hd with
   | rigid k ty => exact absurd rfl (hhf k).1
   | loc id i ty val =>
-    obtain ⟨h₁, h₂⟩ := h _ hin
-    exact ⟨fun T hT => h₁ T (TypeRealizes.withRigid hhf hfr hT θ.rigid), h₂⟩
+    obtain ⟨⟨X, hX, hx⟩, h₂⟩ := h _ hin
+    exact ⟨⟨X, Sem.agree (f := .val Δ θ ty X) hX hfr r fun _ _ ho => (no_occ_of_fresh hhf ho).elim, hx⟩, h₂⟩
   | const => trivial
 
 /-- **A satisfied frame stays satisfied under any rigid readings.** -/
@@ -53,6 +53,8 @@ theorem FrameSat.withRigid {θ : Valuation V} (h : FrameSat W R Δ θ) (r : Nat 
   exact ⟨hb, hleaf.withRigid hf hfr r,
     ⟨⟨u, ι, ⟨hready, fun e he => (hι e he).withRigid (fun k => (hιb e he).fresh (Nat.zero_le k)) hfr r⟩, hιb⟩,
       Sem.agree (f := .graded Δ θ l.ty) hg hfr r fun _ _ ho => (no_occ_of_fresh hf ho).elim⟩,
-    fun T hT => hmem T (TypeRealizes.withRigid hf hfr hT θ.rigid), hval⟩
+    hmem.elim fun X ⟨hX, hXt, hx⟩ =>
+      ⟨X, Sem.agree (f := .val Δ θ l.ty X) hX hfr r fun _ _ ho => (no_occ_of_fresh hf ho).elim, hXt, hx⟩,
+    hval⟩
 
 end Kernel.Proof.Nbe

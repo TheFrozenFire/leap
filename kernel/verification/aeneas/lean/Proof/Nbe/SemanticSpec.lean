@@ -197,19 +197,14 @@ def ReadyLocalType (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (τ
 
 /-- The term-level locals of the frame are satisfied: each local's type
 mentions no rigid variable (`FrameMatches.rigidFree`), has satisfied leaves and
-is a graded, ready local type (`ReadyLocalType`), its value lies in the meaning of every type
-view its type realizes, and a let-local equals its defining term's denotation. -/
+is a graded, ready local type (`ReadyLocalType`), it has a designated meaning
+that is a type and contains the local's value, as the model's telescopes state
+(`Reading.TeleSat`), and a let-local equals its defining term's denotation. -/
 def FrameSat (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) : Prop :=
   ∀ i l, Δ.locals i = some l → l.ty.Below 0 ∧ LeafSat W R Δ θ l.ty ∧
     (ReadyLocalType W R Δ θ l.ty ∧ ValGraded W R Δ θ l.ty) ∧
-    (∀ T, TypeRealizes W Δ R θ l.ty T → θ.loc l.id ∈ˢ T.meaning) ∧ ∀ t, l.value = some t → TermDen R θ.φ (θ.free Δ) (fun _ => pt) t (θ.loc l.id)
-
-/-- The cells a term mentions denote the corresponding values of `ρ` and carry
-typing evidence of grade `g`; every captured cell's leaves are satisfied. -/
-def CapturesSat (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (g : Grade) (σ : CEnv)
-    (e : Std.U32) (ρ : Nat → V) : Prop :=
-  CellsDenote (ValDenotes W R Δ θ) σ ρ ∧ EnvSat W R Δ θ g σ (Mentions W e) ∧
-    ∀ i a, σ.cell i = some a → LeafSat W R Δ θ a
+    (∃ X, ValDenotes W R Δ θ l.ty X ∧ IsTy X ∧ θ.loc l.id ∈ˢ X) ∧
+    ∀ t, l.value = some t → TermDen R θ.φ (θ.free Δ) (fun _ => pt) t (θ.loc l.id)
 
 /-- The subject of a term is neutral: its evaluation under the captures is a
 neutral value. A bound variable holding a lambda is not a neutral subject. -/
@@ -220,8 +215,8 @@ def SubjectNeutral (W : World) (Δ : Ctx) (σ : CEnv) (e : Std.U32) : Prop :=
 usable type view, and the checked term has a denotation. Infer-only
 realization stays delayed: an unchecked lambda's type is a suspended inference. -/
 def RealizeFull (W : World) (R : Reading V) : Prop :=
-  ∀ {history : Spec.DeclHistory} Δ θ σ e τ ρ, SemWorld history W R → FrameSat W R Δ θ → CapturesSat W R Δ θ .full σ e ρ →
-    InferD W Δ .full σ e τ →
+  ∀ {history : Spec.DeclHistory} Δ θ σ e τ ρ Γ, SemWorld history W R → FrameSat W R Δ θ →
+    EnvSat W R Δ θ (Mentions W e) σ ρ Γ → InferD W Δ .full σ e τ →
     (∃ T, TypeRealizes W Δ R θ τ T ∧ T.Graded ∧ LeafSat W R Δ θ τ) ∧
       ∃ y, TermDen R (σ.subst θ.φ) (θ.free Δ) ρ e y
 
@@ -347,17 +342,14 @@ def FreshInvariant (W : World) (R : Reading V) : Prop :=
     (LeafSat W R Δ θ a ↔ LeafSat W R Δ (θ.bind k d x) a)
 
 /-- **Binder extension of satisfaction**: binding a variable fresh for the
-frame's local types to a member of the meaning of its domain's every view keeps
-the frame
-satisfied, and the variable itself is a satisfied, graded capture with its
-domain as its type. -/
+frame's local types to a member of a designated meaning of its domain keeps
+the frame satisfied, and the variable itself has satisfied leaves and
+satisfies its binder origin. -/
 def BinderSat (W : World) (R : Reading V) : Prop :=
   ∀ {history : Spec.DeclHistory} Δ θ k d x, SemWorld history W R → FrameSat W R Δ θ → LeafSat W R Δ θ d → d.Fresh k →
-    (∀ i l, Δ.locals i = some l → l.ty.Fresh k) →
-    (∀ D, TypeRealizes W Δ R θ d D → x ∈ˢ D.meaning) →
+    (∀ i l, Δ.locals i = some l → l.ty.Fresh k) → TypeMem W R Δ θ d x →
     FrameSat W R Δ (θ.bind k d x) ∧ LeafSat W R Δ (θ.bind k d x) (.rigidVar k d) ∧
-      ∀ g : Grade, ∃ c : CaptureCert W Δ R (θ.bind k d x) (.rigidVar k d),
-        g = .full → IOMem c.shape c.meaning
+      OriginSat W R Δ (θ.bind k d x) (.binder k d) (.rigidVar k d) x
 
 /-- **Universe levels**: a type of level `u` belongs to the universe at `u`. -/
 def LevelSound (W : World) (R : Reading V) : Prop :=

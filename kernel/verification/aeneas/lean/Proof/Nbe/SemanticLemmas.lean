@@ -99,8 +99,10 @@ theorem FrameSat.bind {W : World} {R : Reading V} (hFI : FreshInvariant W R) {Δ
   obtain ⟨hb, hls, ⟨⟨u, ι, ⟨hr, hent⟩, hι⟩, hg⟩, hm, hv⟩ := h i l hl
   have hfi := hFI Δ θ k d x l.ty hrf (hb.fresh (Nat.zero_le k))
   refine ⟨hb, hfi.2.2.2.mp hls, ⟨⟨u, ι, ⟨hr, fun e he => ?_⟩, hι⟩, hfi.2.2.1.mp hg⟩,
-    fun T hT => hm T ((hfi.2.1 T).mpr hT), hv⟩
-  exact ((hFI Δ θ k d x e.val hrf ((hι e he).fresh (Nat.zero_le k))).2.2.2).mp (hent e he)
+    ?_, hv⟩
+  · exact ((hFI Δ θ k d x e.val hrf ((hι e he).fresh (Nat.zero_le k))).2.2.2).mp (hent e he)
+  · obtain ⟨X, hX, hXt, hx⟩ := hm
+    exact ⟨X, (hfi.1 X).mp hX, hXt, hx⟩
 
 /-- A satisfied instantiation has a valuation. -/
 theorem InstVal.exists {W : World} {R : Reading V} (hRS : ReadySound W R) {Δ θ}

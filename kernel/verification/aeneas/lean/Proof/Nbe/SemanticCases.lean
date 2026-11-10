@@ -32,13 +32,15 @@ theorem ValDenotes.rigid_inv {W : World} {R : Reading V} {Δ θ k ty x}
   | spineProj => simp at ha
   | lam | pi | lamType | sort | nat | str => cases ha
 
-/-- **The rigid-head case of `VTypeSound`.** A rigid variable's derived type is
-its recorded type; its value lies in every view that type realizes by leaf
-satisfaction, a directly witnessed selected view is one, and the selected
+/-- **The rigid-head case of `VTypeSound`**, for a graded type that is not a
+λ type. A rigid variable's derived type is its recorded type; its value lies
+in a denotation of that type by leaf satisfaction, a directly witnessed
+selected view is a realization, which means that denotation, and the selected
 views of the ready type are graded, so it satisfies the membership and
 infer-only clauses, at either grade. -/
-theorem vtypeSound_rigid {W : World} {R : Reading V} (hGV : ReadyViewsGraded W R) {g : Grade}
-    {Δ θ k ty τ x κ w T} (hSW : SemWorld history W R) (hFS : FrameSat W R Δ θ) (hΔc : FrameComplete W Δ)
+theorem vtypeSound_rigid {W : World} {R : Reading V} (hGV : ReadyViewsGraded W R) (hRD : RealizesDenote W R)
+    {g : Grade} {Δ θ k ty τ x κ w T} (hSW : SemWorld history W R) (hFS : FrameSat W R Δ θ)
+    (hΔc : FrameComplete W Δ) (hgty : ValGraded W R Δ θ ty) (hlty : ¬ ty.IsLamType)
     (hc : CVal.Complete W (.neutral (.rigid k ty) []))
     (hleaf : LeafSat W R Δ θ (.neutral (.rigid k ty) []))
     (ht : VTypeD W Δ g (.neutral (.rigid k ty) []) τ)
@@ -50,15 +52,18 @@ theorem vtypeSound_rigid {W : World} {R : Reading V} (hGV : ReadyViewsGraded W R
   rw [hx.rigid_inv]
   have hty : LeafSat W R Δ θ ty := fun h hin => hleaf h (.headTy (.rigid hin))
   have htyC : CVal.Complete W ty := by cases hc with | rigid hty _ _ => exact hty
-  have hm : IOMem T (θ.rigid k ty) := ⟨hGV Δ θ ty κ w T hSW hFS hΔc htyC hty hτ hok hd hT,
-    hleaf.head T (hT.realizes (fun i l hl => (hFS i l hl).1) hok hd)⟩
+  obtain ⟨X, hX, hxX⟩ := hleaf.head
+  have hTX := hRD Δ θ ty T X hSW hFS hty hgty hτ hlty (hT.realizes (fun i l hl => (hFS i l hl).1) hok hd) hX
+  have hm : IOMem T (θ.rigid k ty) := ⟨hGV Δ θ ty κ w T hSW hFS hΔc htyC hty hτ hok hd hT, hTX ▸ hxX⟩
   exact ⟨fun _ => ⟨.gHead, hm⟩, IORelN.of_mem hm⟩
 
-/-- `VTypeSound` holds on every rigid variable, at either grade, given the
-graded-views lemma. -/
+/-- `VTypeSound` holds on every rigid variable of a graded type that is not a
+λ type, at either grade, given the graded-views lemma and realization meeting
+denotation. -/
 theorem vtypeSound_rigid_case (W : World) (R : Reading V) (hGV : ReadyViewsGraded W R)
-    (g : Grade) :
+    (hRD : RealizesDenote W R) (g : Grade) :
     ∀ Δ θ k ty τ x κ w T, SemWorld history W R → FrameSat W R Δ θ → FrameComplete W Δ →
+      ValGraded W R Δ θ ty → ¬ ty.IsLamType →
       CVal.Complete W (.neutral (.rigid k ty) []) →
       LeafSat W R Δ θ (.neutral (.rigid k ty) []) → VTypeD W Δ g (.neutral (.rigid k ty) []) τ →
       ValDenotes W R Δ θ (.neutral (.rigid k ty) []) x →
@@ -66,8 +71,8 @@ theorem vtypeSound_rigid_case (W : World) (R : Reading V) (hGV : ReadyViewsGrade
       ViewCert.OK W Δ κ τ w → κ.Direct τ → ViewDen W R Δ κ θ τ T →
       (g = .full → ValGraded W R Δ θ (.neutral (.rigid k ty) []) ∧ IOMem T x) ∧
         IORelN (CVal.neutral (.rigid k ty) []).IsNeutral T x :=
-  fun _ _ _ _ _ _ _ _ _ hSW hFS hΔc hc hl ht hx _ hτ hok hd hT =>
-    vtypeSound_rigid hGV hSW hFS hΔc hc hl ht hx hτ hok hd hT
+  fun _ _ _ _ _ _ _ _ _ hSW hFS hΔc hgty hlty hc hl ht hx _ hτ hok hd hT =>
+    vtypeSound_rigid hGV hRD hSW hFS hΔc hgty hlty hc hl ht hx hτ hok hd hT
 
 /-! ## Instantiating `∀ A : Type, A` at a Π type -/
 

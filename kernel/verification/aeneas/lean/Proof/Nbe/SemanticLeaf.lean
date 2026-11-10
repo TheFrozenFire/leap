@@ -476,7 +476,7 @@ theorem FrameSat.frameLeaf {W : World} {R : Reading V} {Δ θ} (h : FrameSat W R
   intro i l hl hd hin
   obtain ⟨_, hls, -, hm, hv⟩ := h i l hl
   cases hin with
-  | head => exact ⟨hm, hv⟩
+  | head => obtain ⟨X, hX, -, hx⟩ := hm; exact ⟨⟨X, hX, hx⟩, hv⟩
   | headTy hh => cases hh with | loc hin => exact hls _ hin
   | arg hm' => simp at hm'
 

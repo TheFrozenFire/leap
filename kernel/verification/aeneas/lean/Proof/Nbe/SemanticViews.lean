@@ -78,11 +78,10 @@ theorem realizesGraded {W : World} {R : Reading V} (hRS : ReadySound W R)
       hk1 e.val (List.mem_cons_of_mem _ (List.mem_map_of_mem he))
     have hFS₂ := hFS.bind hFI k dc x
     have hLdc₂ : LeafSat W R Δ (θ.bind k dc x) dc := ((hFI Δ θ k dc x dc hrf hdck).2.2.2).mp hLdc
-    have hHS : HeadSat W R Δ (θ.bind k dc x) (.rigid k dc) := fun T' hT' => by
+    have hHS : HeadSat W R Δ (θ.bind k dc x) (.rigid k dc) := by
+      show TypeMem W R Δ (θ.bind k dc x) dc ((θ.bind k dc x).rigid k dc)
       rw [Valuation.bind_rigid]
-      have hT'θ := ((hFI Δ θ k dc x dc hrf hdck).2.1 T').mpr hT'
-      rw [hRD Δ θ dc T' ydc hSW hFS hLdc hgdc hRdc hdcC.2 hT'θ hydc, ← hDm]
-      exact hx
+      exact ⟨ydc, ((hFI Δ θ k dc x dc hrf hdck).1 ydc).mp hydc, hDm ▸ hx⟩
     have hLv₂ := LeafSat.rigidVar hHS hLdc₂
     have hcells₂ : ∀ i c, Mentions W b i → (σ.push (.rigidVar k dc)).cell i = some c →
         LeafSat W R Δ (θ.bind k dc x) c := by
@@ -130,11 +129,10 @@ theorem realizesGraded {W : World} {R : Reading V} (hRS : ReadySound W R)
       hk1 e.val (List.mem_cons_of_mem _ (List.mem_map_of_mem he))
     have hFS₂ := hFS.bind hFI k d x
     have hLd₂ : LeafSat W R Δ (θ.bind k d x) d := ((hFI Δ θ k d x d hrf hdk).2.2.2).mp hLd
-    have hHS : HeadSat W R Δ (θ.bind k d x) (.rigid k d) := fun T' hT' => by
+    have hHS : HeadSat W R Δ (θ.bind k d x) (.rigid k d) := by
+      show TypeMem W R Δ (θ.bind k d x) d ((θ.bind k d x).rigid k d)
       rw [Valuation.bind_rigid]
-      have hT'θ := ((hFI Δ θ k d x d hrf hdk).2.1 T').mpr hT'
-      rw [hRD Δ θ d T' yd hSW hFS hLd hgd hRd hdC.2 hT'θ hyd, ← hDm]
-      exact hx
+      exact ⟨yd, ((hFI Δ θ k d x d hrf hdk).1 yd).mp hyd, hDm ▸ hx⟩
     have hLv₂ := LeafSat.rigidVar hHS hLd₂
     have hcells₂ : ∀ i c, Mentions W b i → (σ.push (.rigidVar k d)).cell i = some c →
         LeafSat W R Δ (θ.bind k d x) c := by

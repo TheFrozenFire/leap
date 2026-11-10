@@ -176,26 +176,10 @@ abbrev TypeRealizes (W : World) (Δ : Ctx) (R : Reading V) (θ : Valuation V) (�
 abbrev ValGraded (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (a : CVal) : Prop :=
   Sem W R (.graded Δ θ a)
 
-/-- The typing evidence of a captured value: its own derived type (not a
-binder annotation, nor any type containing its denotation), that type's
-realization, the value's denotation and grading, and the infer-only claim. -/
-structure CaptureCert (W : World) (Δ : Ctx) (R : Reading V) (θ : Valuation V) (a : CVal) where
-  type : CVal
-  shape : TypeShape CVal V
-  meaning : V
-  typing : VTypeD W Δ .io a type
-  realizes : TypeRealizes W Δ R θ type shape
-  denotes : ValDenotes W R Δ θ a meaning
-  graded : ValGraded W R Δ θ a
-  claim : IORelN a.IsNeutral shape meaning
-
-/-- The captured cells a computation demands carry typing evidence; a
-full-grade capture is moreover a member of its type. Cells nothing demands,
-such as `Unused`, need none. -/
-def EnvSat (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (g : Grade) (σ : CEnv)
-    (demand : Nat → Prop) : Prop :=
-  ∀ i a, demand i → σ.cell i = some a →
-    ∃ c : CaptureCert W Δ R θ a, g = .full → IOMem c.shape c.meaning
+/-- Value `x` lies in a designated meaning of type code `ty`: a denotation of
+it, as the model's telescopes state membership (`Reading.TeleSat`). -/
+def TypeMem (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) (ty : CVal) (x : V) : Prop :=
+  ∃ X, ValDenotes W R Δ θ ty X ∧ x ∈ˢ X
 
 /-! ## Heads and leaf satisfaction -/
 
@@ -223,12 +207,11 @@ inductive HeadInHead (W : World) : CHead → CHead → Prop
 
 end
 
-/-- A rigid or local head's value lies in the meaning of every type view its
-type realizes, and a let-local's value is its defining term's denotation.
-Grading of the views comes from the type's readiness, not from the leaf. -/
+/-- A rigid or local head's value lies in a designated meaning of its type
+(`TypeMem`), and a let-local's value is its defining term's denotation. -/
 def HeadSat (W : World) (R : Reading V) (Δ : Ctx) (θ : Valuation V) : CHead → Prop
-  | .rigid k ty => ∀ T, TypeRealizes W Δ R θ ty T → θ.rigid k ty ∈ˢ T.meaning
-  | .loc id _ ty val => (∀ T, TypeRealizes W Δ R θ ty T → θ.loc id ∈ˢ T.meaning) ∧
+  | .rigid k ty => TypeMem W R Δ θ ty (θ.rigid k ty)
+  | .loc id _ ty val => TypeMem W R Δ θ ty (θ.loc id) ∧
       ∀ t, val = some t → TermDen R θ.φ (θ.free Δ) (fun _ => pt) t (θ.loc id)
   | .const .. => True
 
@@ -299,11 +282,9 @@ theorem LeafSat.rescope {W : World} {R : Reading V} {Δ θ a} (h : LeafSat W R �
     LeafSat W R (Δ.rescope ps sc) θ a := by
   intro hd hin
   have := h hd hin
-  have hback : ∀ τ T, TypeRealizes W (Δ.rescope ps sc) R θ τ T → TypeRealizes W Δ R θ τ T :=
-    fun τ T hT => hT.rescope Δ.params Δ.scope
   cases hd with
-  | rigid k ty => exact fun T hT => this T (hback _ _ hT)
-  | loc id i ty val => exact ⟨fun T hT => this.1 T (hback _ _ hT), this.2⟩
+  | rigid k ty => obtain ⟨X, hX, hx⟩ := this; exact ⟨X, hX.rescope ps sc, hx⟩
+  | loc id i ty val => obtain ⟨⟨X, hX, hx⟩, hv⟩ := this; exact ⟨⟨X, hX.rescope ps sc, hx⟩, hv⟩
   | const => trivial
 
 end Kernel.Proof.Nbe
