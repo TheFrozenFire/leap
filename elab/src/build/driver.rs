@@ -65,9 +65,9 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     let ps = crate::parse::parsers::Parsers::new(&mut src, &pexport);
     let load = crate::instr::count() - i0;
     eprintln!("dependencies loaded: {} constants, {:.2} G instructions", m.env.len(), load as f64 / 1e9);
+    let unloaded = start_kernel(&mut m, kernel);
     let e = crate::elab::Elab::new(m);
-    let checker = Checker::start(kernel);
-    let mut cx = Cx { e, ps, export: pexport, checker, stock_export: export.to_path_buf(), stock_meta: meta.to_path_buf(), out: out.to_path_buf() };
+    let mut cx = Cx { e, ps, export: pexport, unloaded, stock_export: export.to_path_buf(), stock_meta: meta.to_path_buf(), out: out.to_path_buf() };
     // Parsers written in Lean run on the meta layer, for the elaborator, which stays in `cx` from here on.
     cx.ps.g.lean = Some(std::rc::Rc::new(crate::elab::syntax_cmds::lean_parsers::ElabLeanParsers::new(&mut cx.e)));
     let mut status = std::io::BufWriter::new(std::fs::File::create(out.join("status.jsonl")).expect("status.jsonl"));
@@ -149,7 +149,8 @@ struct Cx {
     e: crate::elab::Elab<crate::meta::Meta>,
     ps: crate::parse::parsers::Parsers,
     export: crate::parse::state::Export,
-    checker: Checker,
+    /// Why the kernel did not load, if it did not.
+    unloaded: Option<String>,
     /// Stock's export and elaboration data, per module, which the equivalence check compares ours with.
     stock_export: std::path::PathBuf,
     stock_meta: std::path::PathBuf,
@@ -249,7 +250,11 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
     if !refs.is_empty() {
         // Every constant the module added, checked by leap-kernel in the environment of the modules built before.
         let i0 = crate::instr::count_with_threads();
-        let r = cx.checker.check(&cx.e.m.st, &refs);
+        let m = &mut cx.e.m;
+        let r = match (&mut m.kernel, &cx.unloaded) {
+            (Some(k), _) => k.check(&m.st, &refs),
+            (None, e) => Err(e.clone().unwrap_or_else(|| "no kernel".into())),
+        };
         stages.check += crate::instr::count_with_threads() - i0;
         if let Err(reason) = r {
             return Status::Failed { stage: "check", command: None, kind: None, reason };
@@ -263,41 +268,25 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
 
 /// The kernel check: leap-kernel in this process, its environment the dependencies' trusted base and then the
 /// constants of every module it accepted.
-struct Checker {
-    /// The kernel's input, or why the dependencies' base did not load: every module with constants then fails the
-    /// check.
-    k: Result<leap_kernel::parse::Input, String>,
-    to: crate::kernel::ToKernel,
-}
-
 /// The kernel's worker threads, as the gate's.
 const KERNEL_THREADS: usize = 4;
 
-impl Checker {
-    /// The checker on the trusted base of the dependencies' export `kernel`: the kernel's snapshot of it, made again
-    /// when there is none for this kernel (it is the export's prebuilt state, as the dependencies' own snapshot is).
-    fn start(kernel: &Path) -> Checker {
-        let threads = std::num::NonZeroUsize::new(KERNEL_THREADS).expect("positive");
-        let i0 = crate::instr::count_with_threads();
-        let k = leap_kernel::snapshot::load(kernel, threads)
-            .or_else(|e| {
-                eprintln!("kernel base of {}: {e}; making it", kernel.display());
-                leap_kernel::snapshot::create(kernel)?;
-                leap_kernel::snapshot::load(kernel, threads)
-            })
-            .map_err(|e| format!("the trusted base of {}: {e}", kernel.display()));
-        match &k {
-            Ok(_) => eprintln!("kernel base loaded: {:.2} G instructions", (crate::instr::count_with_threads() - i0) as f64 / 1e9),
-            Err(e) => eprintln!("kernel check: {e}"),
+/// The kernel the build checks with, in the elaborator's `Meta` (inductive blocks go to it at their command, as
+/// Lean's `addDecl` does), on the trusted base of the dependencies' export `kernel`; or why it did not load: every
+/// module with constants then fails the check.
+fn start_kernel(m: &mut crate::meta::Meta, kernel: &Path) -> Option<String> {
+    let threads = std::num::NonZeroUsize::new(KERNEL_THREADS).expect("positive");
+    let i0 = crate::instr::count_with_threads();
+    match crate::kernel::Kernel::load(kernel, threads) {
+        Ok(k) => {
+            eprintln!("kernel base loaded: {:.2} G instructions", (crate::instr::count_with_threads() - i0) as f64 / 1e9);
+            m.kernel = Some(k);
+            None
         }
-        Checker { k, to: crate::kernel::ToKernel::new() }
-    }
-    /// Declare and check a module's constants.
-    fn check(&mut self, st: &crate::env::Store, consts: &[&crate::env::Const]) -> Result<(), String> {
-        let k = self.k.as_mut().map_err(|e| e.clone())?;
-        let r = self.to.constants(st, k, consts);
-        self.to.reset();
-        r
+        Err(e) => {
+            eprintln!("kernel check: {e}");
+            Some(e)
+        }
     }
 }
 
