@@ -19,6 +19,11 @@ The public target is `RelevantModel V image (Clean history)` for every `SetTheor
 
 The fixture `kernel/verification/counterexamples/flagged-literal-dependency.ndjson` is accepted: it declares `Nat` as an unapproved axiom, flagged axioms `Nat.zero` and `Nat.succ`, and a safe definition of the literal zero. Literal inference names `Nat` and does not check the constructor constants. Its implicit constructor dependencies are therefore flagged, and its `Nat` dependency already excludes the definition from the clean fragment. `ApprovedDependencies` is the required qualification on dependency-edge guard coverage; explicit constant occurrences are checked even in excluded declarations. `snapshot_flags_agree` derives flag persistence from snapshot coverage and name uniqueness. `checked_template_constant_not_flagged` uses the original full-check template to exclude flagged entries for explicit constant occurrences without assuming edge coverage.
 
+
+`closed_dependency_edge_coverage` classifies every use in readable closed syntax as an explicit stored constant occurrence or an implicit literal/projection edge. `checked_dependency_edge_cases` combines that classification with actual full inference and snapshot flag agreement. The implicit cases require literal-package and installer evidence; the classification does not assume history guard coverage.
+
+`DependencyEvalEvidence` is an evaluation-memo support transformer quantified over declaration roots. It requires support of the replay frame, source syntax and complete source capture. `ScopedDerives.locals_mono` preserves all intermediate codes under local-table growth when the later frame is supported. `EvalSupportCache` associates these transformers with the actual table keys, value handles and ghost origins. Its initialization, clear, insertion, lookup and unchanged-table growth lemmas preserve that association. `normalized_eval_memo_hit` composes the generated key normalization and table lookup with the same output ghost, bounds and ordinary origin evidence. Observed-cell agreement transports evaluation, while the separately proved key restriction transports full capture support.
+
 ## Native model-construction hypothesis
 
 `ModelConstructionHypothesis` has three fields. The positive-universe laws are separate fields of `SemWorld`.
